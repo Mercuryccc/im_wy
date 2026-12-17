@@ -1,0 +1,45 @@
+// Package httpapi 组装 Gin 路由。
+//
+// Gin 只用在 HTTP 这一层：handler 只做参数绑定、校验和权限检查，
+// gin.Context 不传进业务层；各业务模块的路由在各自的任务卡里注册进来。
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/protocol"
+	"im/server/internal/version"
+)
+
+// HealthResponse 是 GET /healthz 的响应。
+type HealthResponse struct {
+	Status  string `json:"status"`
+	Version string `json:"version"`
+}
+
+// NewRouter 返回 im-server 的 HTTP 处理器。
+func NewRouter() *gin.Engine {
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	// 不用 gin.Logger：它会把查询串写进日志；访问日志在 A-18 统一实现，并过滤敏感字段。
+	r.Use(gin.Recovery())
+
+	r.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, HealthResponse{Status: "ok", Version: version.Version})
+	})
+
+	r.NoRoute(func(c *gin.Context) {
+		WriteError(c, http.StatusNotFound, protocol.Error{
+			Code: protocol.CodeNotFound,
+			Msg:  "接口不存在",
+		})
+	})
+	return r
+}
+
+// WriteError 按 docs/api/README.md 的约定写失败响应：HTTP 状态 + {"err": {...}}。
+func WriteError(c *gin.Context, status int, e protocol.Error) {
+	c.AbortWithStatusJSON(status, protocol.ErrorBody{Err: e})
+}

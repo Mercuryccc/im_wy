@@ -1,0 +1,32 @@
+# CI：代码检查、单元测试、生成结果检查。
+# 仓库迁到信息技术部门的代码托管后，按同样的步骤改写成那边的流水线。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 生成结果检查（协议改了必须提交生成的 TypeScript 类型）
+        run: make check-gen
+
+      - name: 单元测试
+        working-directory: server
+        run: go test ./...
+
+      - name: 代码检查
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.1.6
+          working-directory: server

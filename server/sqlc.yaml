@@ -1,0 +1,13 @@
+# sqlc：根据 migrations/ 里的表结构和 queries/ 里的 SQL 生成类型安全的 Go 代码。
+# make gen 在 queries/ 下有 .sql 文件时才运行它（A-01 不建业务表）。
+version: "2"
+sql:
+  - engine: "mysql"
+    schema: "migrations"
+    queries: "queries"
+    gen:
+      go:
+        package: "db"
+        out: "internal/db"
+        emit_json_tags: false
+        emit_interface: true

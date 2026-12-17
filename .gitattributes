@@ -1,0 +1,6 @@
+# 统一用 LF 换行：Windows 上检出的 Makefile、Go、Shell 文件也不能带 CRLF
+* text=auto eol=lf
+
+*.docx binary
+*.png  binary
+*.zip  binary

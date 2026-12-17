@@ -1,2 +1,21 @@
 # Office 打开文件时生成的临时锁文件
 ~$*
+
+# 构建产物
+/bin/
+/dist/
+server/bin/
+*.exe
+
+# 前端与桌面端
+node_modules/
+web/**/dist/
+desktop/src-tauri/target/
+
+# 本机配置
+.env
+.env.local
+*.local.yml
+.idea/
+.vscode/
+.DS_Store

@@ -1,0 +1,8 @@
+# tygo：把 Go 协议结构体生成为 TypeScript 类型（make gen 调用，在 server/ 目录下运行）。
+# 生成结果要提交；CI 检查生成结果与代码是否一致。
+packages:
+  - path: "im/server/internal/protocol"
+    output_path: "../web/packages/protocol/src/generated.ts"
+    frontmatter: |
+      // 由 make gen 根据 server/internal/protocol 生成，请勿手改。
+      // 字段含义、错误码和示例见 docs/api/。
