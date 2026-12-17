@@ -1,0 +1,43 @@
+// Package config 从环境变量读取服务配置。
+//
+// 骨架阶段只有监听地址和停机等待时间；MySQL、Redis、RabbitMQ、Elasticsearch
+// 等连接配置随用到它们的任务卡（A-05、A-27 等）加入。
+package config
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+// Config 是 im-server 和 im-worker 共用的配置。
+type Config struct {
+	// HTTPAddr 是 HTTP 监听地址，环境变量 IM_HTTP_ADDR，默认 ":8080"。
+	// 生产环境由 A-11、A-16 改为 443 + 服务器证书。
+	HTTPAddr string
+	// ShutdownTimeout 是收到停止信号后等待请求处理完的最长时间，
+	// 环境变量 IM_SHUTDOWN_TIMEOUT（Go 时长格式，如 "15s"），默认 15 秒。
+	ShutdownTimeout time.Duration
+}
+
+// FromEnv 读取环境变量，未设置的项用默认值。
+func FromEnv() (Config, error) {
+	c := Config{
+		HTTPAddr:        ":8080",
+		ShutdownTimeout: 15 * time.Second,
+	}
+	if v := os.Getenv("IM_HTTP_ADDR"); v != "" {
+		c.HTTPAddr = v
+	}
+	if v := os.Getenv("IM_SHUTDOWN_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("IM_SHUTDOWN_TIMEOUT 格式不对（应如 15s）：%w", err)
+		}
+		if d <= 0 {
+			return Config{}, fmt.Errorf("IM_SHUTDOWN_TIMEOUT 必须大于 0，当前为 %s", v)
+		}
+		c.ShutdownTimeout = d
+	}
+	return c, nil
+}

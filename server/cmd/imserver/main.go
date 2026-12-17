@@ -1,0 +1,96 @@
+// Command imserver 是业务服务入口。
+//
+// 子命令：
+//
+//	imserver serve    启动 HTTP 与 WebSocket 服务（im-server 容器，默认）
+//	imserver worker   启动异步任务消费者（im-worker 容器）
+//	imserver version  打印版本号
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"im/server/internal/config"
+	"im/server/internal/httpapi"
+	"im/server/internal/version"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("imserver exited", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd = args[0]
+	}
+	if cmd == "version" {
+		fmt.Println(version.Version)
+		return nil
+	}
+
+	cfg, err := config.FromEnv()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch cmd {
+	case "serve":
+		return serve(ctx, cfg)
+	case "worker":
+		return worker(ctx, cfg)
+	default:
+		return fmt.Errorf("未知子命令 %q，可用：serve、worker、version", cmd)
+	}
+}
+
+func serve(ctx context.Context, cfg config.Config) error {
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpapi.NewRouter(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		slog.Info("im-server listening", "addr", cfg.HTTPAddr, "version", version.Version)
+		errc <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+	}
+
+	slog.Info("im-server shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}
+
+// worker 在 A-27 接入 RabbitMQ 消费者框架；骨架阶段只等待退出信号。
+func worker(ctx context.Context, _ config.Config) error {
+	slog.Info("im-worker started, no consumers registered yet", "version", version.Version)
+	<-ctx.Done()
+	slog.Info("im-worker stopping")
+	return nil
+}

@@ -1,0 +1,43 @@
+# 局域网 IM 工作台 · 开发命令
+#
+# 需要：GNU make、Go（版本见 server/go.mod）、Docker 与 Compose v2；
+# 前端部分（B-01 起）另需 Node.js 和 pnpm。首次准备见 README.md。
+
+SHELL := bash
+.SHELLFLAGS := -eu -o pipefail -c
+
+COMPOSE := docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env
+
+.PHONY: help dev deps-up deps-down gen check-gen lint test release
+
+help: ## 列出可用命令
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+dev: deps-up ## 起本地依赖服务，并在前台运行 im-server
+	cd server && go run ./cmd/imserver serve
+
+deps-up: ## 起 MySQL、Redis、RabbitMQ、Elasticsearch、Gotenberg
+	$(COMPOSE) up -d --build --wait
+
+deps-down: ## 停掉本地依赖服务（数据卷保留）
+	$(COMPOSE) down
+
+gen: ## 由 Go 协议结构体生成 TypeScript 类型；有 SQL 时生成 sqlc 代码
+	mkdir -p web/packages/protocol/src
+	cd server && go tool tygo generate
+	cd server && if compgen -G "queries/*.sql" > /dev/null; then go tool sqlc generate; fi
+
+check-gen: gen ## CI 用：生成后不能有未提交的差异
+	@git diff --exit-code -- web/packages/protocol server/internal/db \
+	  || (echo "协议或 SQL 改了但没有提交生成结果，请运行 make gen 后提交" && exit 1)
+	@test -z "$$(git ls-files --others --exclude-standard -- web/packages/protocol server/internal/db)" \
+	  || (echo "有新生成的文件没有提交，请运行 make gen 后提交" && exit 1)
+
+lint: ## 代码检查
+	cd server && golangci-lint run ./...
+
+test: ## 单元测试
+	cd server && go test ./...
+
+release: ## 产出离线包（A-16 实现）
+	@echo "make release 在 A-16 实现：产出镜像、imctl、Windows 安装包、校验和与签名" && exit 1
