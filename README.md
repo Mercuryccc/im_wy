@@ -8,7 +8,7 @@
 | --- | --- |
 | [docs/产品需求文档.md](docs/产品需求文档.md) | 做什么、业务规则、上线门槛 |
 | docs/V1技术设计.md | 怎么做：模块、表、协议、安全、部署（暂未放进仓库） |
-| [docs/V1两人开发计划.md](docs/V1两人开发计划.md) | 任务卡：谁做、依赖什么、怎样算完成 |
+| [docs/V1三人开发计划.md](docs/V1三人开发计划.md) | 任务卡：谁做、依赖什么、怎样算完成 |
 | [docs/prototype/局域网 IM 工作台原型.html](docs/prototype/) | 全部界面原型，用浏览器打开 |
 | [docs/api/](docs/api/README.md) | 接口文档：通用约定、WebSocket 帧、各模块 HTTP 接口 |
 
@@ -21,14 +21,14 @@ server/      Go 服务端（im-server、im-worker、imctl）
   migrations/  数据库迁移（golang-migrate，只向前）
   queries/     SQL 语句（sqlc 生成 Go 代码）
 web/         pnpm 工作区：packages/protocol（生成的协议类型）、core、ui，apps/client、admin（B-01）
-desktop/     Tauri 2 桌面端（B-01）
+desktop/     Tauri 2 Windows 客户端（C-01）
 deploy/      Compose 文件、自建镜像、离线打包脚本
 docs/        需求、计划、原型、接口文档
 ```
 
 ## 开发
 
-需要 GNU make、Go（版本见 `server/go.mod`）、Docker 与 Compose v2；前端另需 Node.js 和 pnpm（B-01）。
+需要 GNU make、Go（版本见 `server/go.mod`）、Docker 与 Compose v2；前端另需 Node.js 和 pnpm（B-01）；Windows 客户端另需在 Windows 上装 Rust 和 Tauri 2 的构建依赖（C-01）。
 
 首次准备（在 `server/` 下，版本号按技术验证锁定的填写，写进 go.mod 后提交 go.mod 和 go.sum）：
 
