@@ -1,7 +1,8 @@
 # 局域网 IM 工作台 · 开发命令
 #
 # 需要：GNU make、Go（版本见 server/go.mod）、Docker 与 Compose v2；
-# 前端部分（B-01 起）另需 Node.js 和 pnpm。首次准备见 README.md。
+# 前端部分（B-01 起）另需 Node.js 和 pnpm；Windows 客户端（C-01 起）另需
+# 在 Windows 上装 Rust 和 Tauri 2 的构建依赖。首次准备见 README.md。
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
