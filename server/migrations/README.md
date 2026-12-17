@@ -17,4 +17,4 @@
 - `migrations_test.go` 在 CI 里检查：序号 6 位且不重复、文件名格式正确、没有 `.down.sql`。
 - 分支保护里建议勾选“合并前分支必须是最新的”，这样两个都通过 CI 的分支不会在合并后才撞号。
 
-A-01 不建业务表，第一批表在 A-05（users、user_roles、devices、sessions）。
+服务端骨架不建业务表，第一批表在「账号、登录与终端」（users、user_roles、devices、sessions）。

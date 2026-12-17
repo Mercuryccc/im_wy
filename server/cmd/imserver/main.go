@@ -87,7 +87,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 	return srv.Shutdown(shutdownCtx)
 }
 
-// worker 在 A-27 接入 RabbitMQ 消费者框架；骨架阶段只等待退出信号。
+// worker 在「即时通讯 · Redis 与异步任务框架」接入 RabbitMQ 消费者框架；骨架阶段只等待退出信号。
 func worker(ctx context.Context, _ config.Config) error {
 	slog.Info("im-worker started, no consumers registered yet", "version", version.Version)
 	<-ctx.Done()

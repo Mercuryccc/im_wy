@@ -1,8 +1,8 @@
 # 局域网 IM 工作台 · 开发命令
 #
 # 需要：GNU make、Go（版本见 server/go.mod）、Docker 与 Compose v2；
-# 前端部分（C-10 起）另需 Node.js 和 pnpm；Windows 客户端（C-01 起）另需
-# 在 Windows 上装 Rust 和 Tauri 2 的构建依赖；安卓和鸿蒙 App 的构建环境见 B-26。首次准备见 README.md。
+# 前端部分（「前端工程骨架与设计令牌」起）另需 Node.js 和 pnpm；Windows 客户端（「Windows 客户端工程骨架」起）另需
+# 在 Windows 上装 Rust 和 Tauri 2 的构建依赖；安卓和鸿蒙 App 的构建环境由 B 在「工程与技术验证」里确定。首次准备见 README.md。
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -40,5 +40,5 @@ lint: ## 代码检查
 test: ## 单元测试
 	cd server && go test ./...
 
-release: ## 产出离线包（A-16 实现）
-	@echo "make release 在 A-16 实现：产出镜像、imctl、Windows 安装包、校验和与签名" && exit 1
+release: ## 产出离线包（「部署、运维与高可用 · imctl、离线包、备份恢复与升级」实现）
+	@echo "make release 在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」实现：产出镜像、imctl、Windows 安装包、校验和与签名" && exit 1
