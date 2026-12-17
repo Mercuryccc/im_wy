@@ -1,23 +1,32 @@
 # 登录与账号接口（/api/v1/auth）
 
-**状态**：草案。提供方 A 的「账号、登录与终端」，使用方 C 的「连接层、登录与注册页」、B 的「登录、会话列表、通讯录与“我的”」。
+**状态**：草案。提供方 A 的「账号、组织与登录 · 账号、登录与终端」，使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」。
 
-- 依据：技术设计「通信协议 · 连接生命周期」「安全设计 · 身份认证」，需求「账号来源」「登录与终端管控」「账号安全」，原型 Login、Register。
-- 「账号、登录与终端」开工时，按本文写 Go 协议结构和接口桩，再把状态改为「接口桩」。
+- 依据：技术设计「数据模型」（users、user\_roles、devices、sessions）「通信协议 · 连接生命周期」「安全设计 · 身份认证」「安全设计 · 权限」，需求「账号来源」「即时通讯 · 多端同步」「终端特性」「管理后台规则 · 登录与终端管控」「安全 · 账号安全」，原型 Login、Register、Settings（登录设备）、MobileLogin、MobileMe、AdminDevices（登录限制与密码策略的设置项）。
+- Go 协议结构见 `server/internal/protocol/auth.go`；「账号、组织与登录 · 账号、登录与终端」开工时按本文做接口桩，再把状态改为「接口桩」。
 - 文中标「待确认」的规则是本草案的提议，确认前按最保守的方式实现。
 
 ## 接口一览
 
-| 方法与路径 | 用途 | 认证 |
-| --- | --- | --- |
-| `POST /api/v1/auth/login` | 登录，取得访问令牌、刷新令牌和设备 ID | 无 |
-| `POST /api/v1/auth/refresh` | 用刷新令牌换新的访问令牌 | 刷新令牌 |
-| `POST /api/v1/auth/logout` | 退出本终端的登录 | 访问令牌 |
-| `POST /api/v1/auth/password` | 修改密码（含首次登录强制改密） | 访问令牌 |
-| `GET /api/v1/auth/register/departments` | 自助注册时可选的部门 | 无 |
-| `POST /api/v1/auth/register` | 提交注册申请 | 无 |
-| `POST /api/v1/auth/register/status` | 查询自己的注册申请进度 | 工号 + 申请时设置的密码 |
-| `PUT /api/v1/auth/register` | 修改审核中的申请，或按退回原因修改后重新提交 | 工号 + 申请时设置的密码 |
+| 方法与路径 | 用途 | 谁能调 | 操作日志 |
+| --- | --- | --- | --- |
+| `POST /api/v1/auth/login` | 登录，取得访问令牌、刷新令牌和设备 ID | 任何人（不登录） | 写（成功、失败、锁定） |
+| `POST /api/v1/auth/refresh` | 用刷新令牌换新的访问令牌 | 持有刷新令牌的终端 | 不写（发现盗用时写） |
+| `POST /api/v1/auth/logout` | 退出本终端的登录 | 已登录用户 | 写 |
+| `GET /api/v1/auth/me` | 当前用户和管理角色 | 已登录用户，含必须先改密的 | 不写 |
+| `POST /api/v1/auth/password` | 修改密码（含首次登录强制改密） | 已登录用户 | 写 |
+| `GET /api/v1/auth/password-policy` | 当前密码规则，供注册页和改密页显示“密码要求” | 任何人（不登录） | 不写 |
+| `GET /api/v1/auth/devices` | 本人已登录的终端 | 已登录用户 | 不写 |
+| `POST /api/v1/auth/devices/{device_id}/logout` | 让本人的另一个终端下线 | 已登录用户 | 写 |
+| `POST /api/v1/auth/logout-others` | 让本人的其他全部终端下线 | 已登录用户 | 写 |
+| `GET /api/v1/auth/register/departments` | 自助注册时可选的部门 | 任何人（不登录） | 不写 |
+| `POST /api/v1/auth/register` | 提交注册申请 | 任何人（不登录） | 写 |
+| `POST /api/v1/auth/register/status` | 查询自己的注册申请进度 | 工号 + 申请时设置的密码 | 不写（密码错误计入失败次数） |
+| `PUT /api/v1/auth/register` | 修改审核中的申请，或按退回原因修改后重新提交 | 工号 + 申请时设置的密码 | 写 |
+
+- 管理员对账号和终端的操作（新建、禁用、重置密码、解锁、强制下线、远程擦除、注册审核，以及登录限制和密码策略的设置）见 [admin.md](admin.md)。
+- 本人资料（签名、分机、头像）和在线状态见 [org.md](org.md)。
+- 统一认证（OIDC、CAS 单点登录）见 [sso.md](../sso.md)；它的密码校验和失败锁定与本文共用同一套规则和计数。
 
 ## 令牌与终端
 
@@ -27,9 +36,18 @@
 | 刷新令牌 | 随机串，以 `rt_` 开头，有效 30 天，绑定终端；每次刷新换发新的，旧的立即作废 |
 | 浏览器端 | 刷新令牌放在 Cookie `im_rt` 里（`HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`），前端读不到；访问令牌只放内存 |
 | 桌面端 | 刷新令牌在响应体里返回，由客户端用 DPAPI 加密保存 |
-| 终端类型 | `platform`：`windows`（桌面端）或 `web`（浏览器端）；安卓为 V2 |
-| 终端数上限 | 每个账号每种终端类型默认 1 个，管理员可调。超过上限时，同类型最早登录的终端被挤下线：服务端吊销它的令牌，推送 `kicked`（`reason` 为 `same_platform_login`） |
-| 立即失效 | 禁用账号、强制下线、移除终端时，该终端的访问令牌和刷新令牌立即失效 |
+| 手机端 | 刷新令牌在响应体里返回，由 App 用系统安全存储加密保存：安卓用 Android Keystore 里的密钥加密，鸿蒙用系统密钥库（通用密钥库 HUKS）；不写进普通配置文件，也不写进日志 |
+| 终端类型 | `platform`：`windows`（桌面端）、`web`（浏览器端）、`android`（安卓 App）、`harmony`（鸿蒙 App） |
+| 终端类别 | 终端数上限按类别计算：`windows`、`web`、`mobile`；安卓和鸿蒙同属 `mobile`（待确认） |
+| 终端数上限 | 每个账号每类终端默认 1 个，管理员可调。超过上限时默认挤掉同类最早登录的终端：服务端吊销它的令牌，推送 `kicked`（`reason` 为 `same_platform_login`）；管理员也可设为“拒绝新登录”，这时登录返回 `device_limit_reached` |
+| 立即失效 | 禁用账号、强制下线、移除终端、本人让终端下线时，该终端的访问令牌和刷新令牌立即失效 |
+
+### 浏览器里的多个页面
+
+- 同一浏览器里的聊天页（可能开了多个标签页）和管理后台共用一个 `im_rt`，算同一个浏览器终端。
+- 页面刷新或新开标签页时内存里没有访问令牌，先调用刷新接口；Cookie 有效就不用再输密码。
+- 刷新会换发新的 `im_rt`、旧的立即作废。两个页面同时用同一个旧 `im_rt` 刷新时，后到的会被当成盗用，整个会话被吊销。所以同一浏览器里的刷新必须串行：客户端先用 Web Locks（`navigator.locks`）加锁再刷新（待确认）。
+- 一个终端只保留一条 WebSocket 连接（见 [ws.md](../ws.md) 关闭码 4009）；管理后台只调 REST 接口，不建 WebSocket。
 
 ## 密码规则
 
@@ -38,7 +56,7 @@
   - 含大小写字母；
   - 含数字；
   - 不能与工号相同。
-- 长度和复杂度由管理员在系统设置里调整，接口按当前设置校验。
+- 长度和复杂度由管理员在后台调整（[admin.md](admin.md)），接口按当前设置校验；当前设置用 `GET /api/v1/auth/password-policy` 取。
 - 违反规则时返回 `weak_password`，`details.failed_rules` 列出没满足的规则：
 
 | 规则 | 含义 |
@@ -46,18 +64,21 @@
 | `min_length` | 长度不够；`details.min_length` 给出当前要求的位数 |
 | `upper_lower` | 没有同时包含大写和小写字母 |
 | `digit` | 不含数字 |
+| `char_classes` | 大写、小写、数字、符号四类中包含的类数不够；`details.min_char_classes` 给出要求的类数。管理员按“至少包含 N 类字符”设置时才启用（原型 AdminDevices），见待确认 |
 | `not_username` | 与工号相同 |
 
 ## 失败计数与锁定
 
-- 同一账号连续输错密码 5 次，锁定 15 分钟；登录成功后计数清零，锁定到期后计数也清零。
+- 同一账号连续输错密码 5 次，锁定 15 分钟；次数和时长管理员可在后台调整（原型 AdminDevices）。登录成功后计数清零，锁定到期后计数也清零。
 - 锁定期间即使密码正确也返回 `account_locked`。
 - 以下接口的密码错误都计入同一个计数：
   - 登录；
   - 查询注册进度；
   - 修改注册申请；
-  - 修改密码时输错旧密码（待确认）。
+  - 修改密码时输错旧密码（待确认）；
+  - 统一认证登录页（见 [sso.md](../sso.md)）。
 - 工号不存在时，接口返回和密码错误完全相同的结果（同样的错误码和剩余次数），不暴露账号是否存在。服务端对不存在的工号也计数，计数放 Redis，15 分钟过期（待确认）。
+- 管理员可在后台立即解锁（[admin.md](admin.md)）。
 
 ## POST /api/v1/auth/login
 
@@ -69,9 +90,9 @@
 | --- | --- | --- | --- |
 | `username` | string | 是 | 工号，即登录账号 |
 | `password` | string | 是 | 密码 |
-| `device.platform` | string | 是 | `windows` 或 `web` |
+| `device.platform` | string | 是 | `windows`、`web`、`android` 或 `harmony` |
 | `device.id` | string | 否 | 本机上次登录时得到的设备 ID；属于同一账号、同一终端类型时沿用，否则服务端新建设备 |
-| `device.name` | string | 否 | 终端名称，供管理员在终端列表里识别，例如计算机名或浏览器名，最多 64 字 |
+| `device.name` | string | 否 | 终端名称，供本人和管理员在终端列表里识别，例如计算机名、浏览器名或手机型号，最多 64 字 |
 
 响应 200：
 
@@ -79,7 +100,7 @@
 | --- | --- | --- |
 | `access_token` | string | 访问令牌 |
 | `access_expires_in` | number | 访问令牌剩余有效时间，秒（7200） |
-| `refresh_token` | string | 刷新令牌，只有桌面端返回；浏览器端通过 `Set-Cookie: im_rt=...` 下发 |
+| `refresh_token` | string | 刷新令牌，只有桌面端和手机端返回；浏览器端通过 `Set-Cookie: im_rt=...` 下发 |
 | `refresh_expires_in` | number | 刷新令牌剩余有效时间，秒 |
 | `device_id` | string | 设备 ID，客户端保存，下次登录和建连时带上 |
 | `must_change_password` | boolean | 为 true 时必须先改密码，见「首次登录强制改密」 |
@@ -92,16 +113,19 @@
 | code | HTTP | 含义 | details | 原型里的提示 |
 | --- | --- | --- | --- | --- |
 | `wrong_password` | 401 | 工号或密码错误 | `remaining_attempts`：还能再试几次 | 密码错误，还可尝试 2 次；连续输错 5 次锁定 15 分钟 |
-| `account_locked` | 403 | 连续输错 5 次，账号已锁定 | `locked_until`：解锁时间；`retry_after`：还需等待的秒数 | （原型未画，草拟）连续输错 5 次，账号已锁定，请 15 分钟后再试 |
+| `account_locked` | 403 | 连续输错达到上限，账号已锁定 | `locked_until`：解锁时间；`retry_after`：还需等待的秒数 | （原型未画，草拟）连续输错 5 次，账号已锁定，请 15 分钟后再试 |
 | `registration_pending` | 403 | 注册申请还在审核中 | — | 工号 IT0040 的注册申请还在审核中，审核通过后才能登录。 |
 | `registration_rejected` | 403 | 注册申请被退回 | `reason`：退回原因 | 工号 IT0040 的注册申请被退回：工号与人事记录不一致，请核对后重新申请。 |
 | `account_disabled` | 403 | 账号已停用 | — | （草拟）账号已被停用，如有疑问请联系管理员 |
 | `ip_not_allowed` | 403 | 当前 IP 不在允许登录的网段 | — | （草拟）当前网络不允许登录，请在单位内网的指定网段使用 |
+| `device_limit_reached` | 403 | 同类终端已达上限，且管理员设为拒绝新登录 | `device_class`：终端类别；`max`：上限 | （草拟）你的账号已在另一台同类设备上登录，请先在那台设备上退出，或联系管理员 |
+| `device_wiped` | 403 | 请求里的 `device.id` 已被管理员远程擦除（[admin.md](admin.md)） | `device_id` | （草拟）本设备的数据已被管理员清除，请重新登录 |
 | `invalid_request` | 400 | 缺少字段或 `platform` 不合法 | `fields` | — |
 | `rate_limited` | 429 | 同一 IP 请求过于频繁 | — | — |
 
 - `wrong_password` 用 HTTP 401，但含义是“账号或密码不对”，不是“令牌过期”。
 - 客户端的通用拦截器要按错误码 `unauthorized` 判断是否刷新令牌，不要只看 HTTP 状态。
+- 手机端登录页的“需连接单位内网 Wi-Fi 才能登录”是客户端连不上服务器时的提示，不是服务端错误码。
 
 示例：
 
@@ -109,7 +133,7 @@
 POST /api/v1/auth/login
 Content-Type: application/json
 
-{"username": "IT0021", "password": "••••••••", "device": {"platform": "windows", "name": "WIN-7F3K2"}}
+{"username": "IT0002", "password": "••••••••", "device": {"platform": "windows", "name": "WIN-7F3K2"}}
 ```
 
 ```json
@@ -120,7 +144,7 @@ Content-Type: application/json
   "refresh_expires_in": 2592000,
   "device_id": "dv_…",
   "must_change_password": false,
-  "user": {"id": 21, "username": "IT0021", "display_name": "李娜"}
+  "user": {"id": 21, "username": "IT0002", "display_name": "李娜"}
 }
 ```
 
@@ -135,7 +159,7 @@ Content-Type: application/json
 请求：
 
 - 浏览器端：不带请求体，浏览器自动带上 Cookie `im_rt`。
-- 桌面端：
+- 桌面端和手机端：
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -144,7 +168,13 @@ Content-Type: application/json
 
 响应 200：
 
-- 字段同登录响应里的 `access_token`、`access_expires_in`、`refresh_token`（仅桌面端）、`refresh_expires_in`。
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `access_token` | string | 新的访问令牌 |
+| `access_expires_in` | number | 访问令牌剩余有效时间，秒 |
+| `refresh_token` | string | 换发的新刷新令牌，只有桌面端和手机端返回 |
+| `refresh_expires_in` | number | 新刷新令牌剩余有效时间，秒 |
+
 - 浏览器端通过 `Set-Cookie` 换发新的 `im_rt`。
 - 新刷新令牌的到期时间沿用登录时算出的 30 天，不顺延（待确认）。
 
@@ -153,9 +183,10 @@ Content-Type: application/json
 | code | HTTP | 含义 |
 | --- | --- | --- |
 | `unauthorized` | 401 | 刷新令牌无效、过期、已被吊销，或与设备不符；客户端回登录页 |
+| `device_wiped` | 403 | 本终端已被管理员远程擦除；客户端清除本机全部本地数据后回登录页，`details.device_id` 为被擦除的设备 |
 
 - 已经换发过的旧刷新令牌如果再次被使用，说明可能被盗用。
-- 这时服务端吊销该终端的整个会话，并返回 `unauthorized`。
+- 这时服务端吊销该终端的整个会话，写操作日志，并返回 `unauthorized`。
 
 ## POST /api/v1/auth/logout
 
@@ -165,10 +196,53 @@ Content-Type: application/json
 - 关闭本终端的 WebSocket 连接（不推送 `kicked`）；
 - 浏览器端清除 Cookie `im_rt`。
 
-桌面端退出登录不删除本地加密库，远程擦除才删除。
+桌面端和手机端退出登录不删除本地加密库，远程擦除才删除。
 
 - 请求：带 `Authorization` 头，无请求体。
 - 响应：204。令牌已失效时也返回 204，并清除 Cookie。
+
+## GET /api/v1/auth/me
+
+当前用户和管理角色。管理后台框架用它决定显示哪些菜单（「管理后台与审计 · 后台框架与公共组件」）；聊天界面用它决定导航里是否显示“管理后台”入口。
+
+- 请求：带 `Authorization` 头，无参数。
+- 必须先改密的账号也能调用，见「首次登录强制改密」。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | number | 用户 ID |
+| `username` | string | 工号 |
+| `display_name` | string | 姓名 |
+| `must_change_password` | boolean | 为 true 时必须先改密码 |
+| `roles` | object[] | 管理角色；普通用户为空列表 `[]` |
+| `roles[].role` | string | `sysadmin`（系统管理员）、`auditor`（审计员）、`dept_admin`（部门管理员） |
+| `roles[].dept` | object | 只在 `dept_admin` 时出现：所管部门 `{id, name}`；管多个部门时有多条 `dept_admin` |
+
+- 菜单只是显示；每个后台接口仍在服务端逐一校验角色（技术设计「权限」）。
+- 系统管理员和审计员分离设置，同一个人不会同时有这两个角色（由 [admin.md](admin.md) 的角色设置保证）。
+- 角色变化后，客户端下次调用本接口时生效；管理后台在每次进入和每 5 分钟调用一次（待确认）。
+
+错误：`unauthorized`（401）。
+
+示例：
+
+```json
+{
+  "id": 9, "username": "IT0021", "display_name": "王强",
+  "must_change_password": false,
+  "roles": [{"role": "sysadmin"}]
+}
+```
+
+```json
+{
+  "id": 21, "username": "IT0002", "display_name": "李娜",
+  "must_change_password": false,
+  "roles": [{"role": "dept_admin", "dept": {"id": 3, "name": "信息技术部"}}]
+}
+```
 
 ## POST /api/v1/auth/password
 
@@ -193,15 +267,98 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | `wrong_old_password` | 400 | 当前密码不对 | `remaining_attempts` |
 | `account_locked` | 403 | 输错次数达到上限 | `locked_until`、`retry_after` |
-| `weak_password` | 400 | 新密码不符合规则 | `failed_rules`、`min_length` |
+| `weak_password` | 400 | 新密码不符合规则 | `failed_rules`、`min_length`、`min_char_classes` |
 | `unauthorized` | 401 | 访问令牌无效 | — |
 
 ### 首次登录强制改密
 
-- 管理员创建账号或重置密码后，用户首次登录时 `must_change_password` 为 true。
-- 在改密前，只能调用这三个接口：修改密码、登出、刷新。
+- 管理员创建账号或重置密码后，用户首次登录时 `must_change_password` 为 true（管理员可在后台关闭这项要求，见原型 AdminDevices）。
+- 在改密前，只能调用：修改密码、登出、刷新、`GET /api/v1/auth/me`，以及不需要登录的接口。
 - 其他 REST 接口返回 403 `password_change_required`；WebSocket 的 `auth` 也返回这个错误码。
 - 自助注册的账号密码是本人设置的，不需要强制改密。
+
+## GET /api/v1/auth/password-policy
+
+当前生效的密码规则。注册页和改密页据此显示“密码要求”清单并在提交前提示；最终以服务端校验为准。不需要登录。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `min_length` | number | 最短长度 |
+| `rules` | string[] | 除长度外启用的规则：`upper_lower`、`digit`、`char_classes`、`not_username`，含义见「密码规则」 |
+| `min_char_classes` | number | `char_classes` 要求的类数（2–4），只在启用 `char_classes` 时出现 |
+
+默认规则对应的响应：
+
+```json
+{"min_length": 8, "rules": ["upper_lower", "digit", "not_username"]}
+```
+
+## GET /api/v1/auth/devices
+
+本人已登录的终端，供“个人设置 · 登录设备”（原型 Settings）和手机“我的 · 登录设备”（原型 MobileMe）显示。
+
+- 只列登录状态有效（刷新令牌未过期、未吊销）的终端；本终端在最前，其余按登录时间从新到旧。
+- 某类终端没有出现在列表里，界面显示“未登录”。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `items` | object[] | 终端，见下表 |
+| `limits` | object[] | 各类终端的上限：`class`（`windows`、`web`、`mobile`）、`max`；界面据此说明“每类设备只能登录一台” |
+| `on_exceed` | string | 超出上限时的处理：`kick_oldest`（新登录让同类旧终端下线）或 `reject`（拒绝新登录） |
+
+`items` 的字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 设备 ID |
+| `platform` | string | `windows`、`web`、`android`、`harmony` |
+| `name` | string | 登录时上报的终端名称，例如 `IT-WQ-PC`、`Edge`；可能缺省 |
+| `client_version` | string | 最近一次建连时上报的客户端版本；可能缺省 |
+| `ip` | string | 最近一次登录或建连的来源 IP |
+| `logged_in_at` | string | 本次登录时间 |
+| `last_seen_at` | string \| null | 最近一次在线的时间；从未建连为 null |
+| `online` | boolean | 现在是否有 WebSocket 连接 |
+| `current` | boolean | 是否是发起本次请求的终端（界面上的“当前设备”） |
+
+示例：
+
+```json
+{
+  "items": [
+    {"id": "dv_8KQ2…", "platform": "windows", "name": "IT-WQ-PC", "client_version": "1.0.3", "ip": "10.10.3.21",
+     "logged_in_at": "2027-01-11T00:31:00.000Z", "last_seen_at": "2027-01-11T02:40:00.000Z", "online": true, "current": true},
+    {"id": "dv_3PZ7…", "platform": "web", "name": "Edge", "client_version": "1.0.3", "ip": "10.10.3.21",
+     "logged_in_at": "2027-01-11T01:02:00.000Z", "last_seen_at": "2027-01-11T02:38:00.000Z", "online": true, "current": false}
+  ],
+  "limits": [{"class": "windows", "max": 1}, {"class": "web", "max": 1}, {"class": "mobile", "max": 1}],
+  "on_exceed": "kick_oldest"
+}
+```
+
+## POST /api/v1/auth/devices/{device_id}/logout
+
+让本人的另一个终端下线（原型 Settings 里每个终端的“下线”）。
+
+- 吊销该终端的访问令牌和刷新令牌；它在线时先推送 `kicked`（`reason` 为 `self_logout`，见 [ws.md](../ws.md#kicked)），再以关闭码 4003 断开。
+- 不删除该终端的本地加密库；要清除本地数据须由管理员远程擦除（[admin.md](admin.md)）。
+- 请求：无请求体。响应：204。
+
+错误：
+
+| code | HTTP | 含义 |
+| --- | --- | --- |
+| `not_found` | 404 | 设备不存在、不属于本人，或已经下线 |
+| `invalid_request` | 400 | `device_id` 是本终端；本终端退出用 `POST /api/v1/auth/logout` |
+
+## POST /api/v1/auth/logout-others
+
+让本人除本终端外的全部终端下线（原型 Settings 的“下线其他所有设备”）。处理同上一个接口。
+
+- 请求：无请求体。响应：204；没有其他终端时也返回 204。
 
 ## GET /api/v1/auth/register/departments
 
@@ -233,6 +390,7 @@ Content-Type: application/json
 | `phone` | string | 是 | 手机号，11 位数字 |
 | `password` | string | 是 | 设置密码，按「密码规则」校验 |
 | `note` | string | 否 | 申请说明，最多 200 字 |
+| `platform` | string | 否 | 提交申请的终端类型（`windows`、`web`、`android`、`harmony`），管理员审核列表里显示“注册终端”（原型 AdminUsers） |
 
 响应 201：申请进度对象，见下一个接口。
 
@@ -241,9 +399,11 @@ Content-Type: application/json
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
 | `username_taken` | 409 | 该工号已有账号或已有申请；已申请的人应改用查询进度和修改申请 | — |
-| `weak_password` | 400 | 密码不符合规则 | `failed_rules`、`min_length` |
+| `weak_password` | 400 | 密码不符合规则 | `failed_rules`、`min_length`、`min_char_classes` |
 | `invalid_request` | 400 | 字段缺失、超长，部门不存在或手机号格式不对 | `fields` |
 | `rate_limited` | 429 | 同一 IP 提交过于频繁 | — |
+
+- 服务端同时记下提交时的来源 IP，供管理员审核时参考。
 
 ## POST /api/v1/auth/register/status
 
@@ -256,7 +416,7 @@ Content-Type: application/json
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `status` | string | `pending`（审核中）、`approved`（已通过）、`rejected`（已退回） |
-| `username`、`name`、`dept_id`、`dept_name`、`title`、`phone`、`note` | — | 申请时填写的内容，不含密码 |
+| `username`、`name`、`dept_id`、`dept_name`、`title`、`phone`、`note` | — | 申请时填写的内容，不含密码；`title`、`note` 没填时缺省 |
 | `submitted_at` | string | 提交时间；重新提交后为最近一次提交的时间 |
 | `reviewed_at` | string \| null | 审核时间，未审核为 null |
 | `reviewer.name`、`reviewer.role` | string | 审核人姓名和角色（如 `sysadmin`），未审核时 `reviewer` 为 null |
@@ -305,16 +465,57 @@ Content-Type: application/json
 | code | HTTP | 含义 |
 | --- | --- | --- |
 | `wrong_password` | 401 | 工号或密码错误，计入失败次数 |
+| `account_locked` | 403 | 输错次数达到上限 |
 | `already_approved` | 409 | 申请已通过，直接登录即可 |
 | `username_taken` | 409 | 改后的工号已有账号或申请 |
 | `weak_password`、`invalid_request` | 400 | 同提交申请 |
 
-## 日志与安全
+## 管理后台的登录
 
-- 密码、令牌、Cookie 不写进任何日志。
-- 登录成功、失败、锁定、改密、被挤下线都写入安全日志，供后台“登录与终端管控”查看。
-- 管理员的操作（强制下线、重置密码）由「管理后台与审计 · 管理后台接口」写入操作日志。
+- 管理后台（含审计员的入口）不另设登录接口：用同一个 `POST /api/v1/auth/login`，`device.platform` 为 `web`；同一浏览器里已登录聊天页时，直接用刷新接口取访问令牌（见「浏览器里的多个页面」）。
+- 登录后调用 `GET /api/v1/auth/me`：`roles` 为空时显示“没有管理后台的权限”，不进入后台；有角色时按角色显示菜单。
+- `must_change_password` 为 true 时，先进入改密页。
+
+## 频率限制
+
+超过限制返回 429 `rate_limited`，带 `Retry-After`。计数放 Redis（令牌桶，「即时通讯 · Redis 与异步任务框架」）。下表是草案值（待确认）：
+
+| 接口 | 按什么计数 | 限额 |
+| --- | --- | --- |
+| `POST /auth/login` | 来源 IP | 每分钟 20 次 |
+| `POST /auth/refresh` | 设备 | 每分钟 10 次 |
+| `POST /auth/password` | 用户 | 每分钟 5 次 |
+| `POST /auth/devices/{device_id}/logout`、`POST /auth/logout-others` | 用户 | 每分钟 10 次 |
+| `POST /auth/register` | 来源 IP | 每小时 10 次 |
+| `POST /auth/register/status`、`PUT /auth/register` | 来源 IP | 每分钟 10 次 |
+| `GET /auth/register/departments`、`GET /auth/password-policy` | 来源 IP | 每分钟 60 次 |
+
+- 同一账号的密码猜测另由「失败计数与锁定」限制，与按 IP 的限额同时生效。
+
+## 操作日志
+
+下列事件写入操作日志（技术设计「操作日志防篡改」的 audit\_log；写入接口由「管理后台与审计 · 审计与操作日志」提供，该交付项合并前先写服务日志）。动作名是草案，以 [audit.md](audit.md) 为准。
+
+| 事件 | 动作 | 记录 |
+| --- | --- | --- |
+| 登录成功 | `auth.login` | 用户、终端类型、设备 ID、IP |
+| 登录失败（含工号不存在） | `auth.login_failed` | 尝试的工号、失败原因（错误码）、IP；不记密码 |
+| 账号被锁定 | `auth.locked` | 用户、解锁时间、IP |
+| 退出登录 | `auth.logout` | 用户、设备 ID |
+| 修改密码 | `auth.password_changed` | 用户、IP |
+| 被挤下线 | `auth.kicked` | 用户、被挤下线的设备 ID、原因 |
+| 本人让其他终端下线 | `auth.device_logout` | 用户、被下线的设备 ID |
+| 刷新令牌被重复使用 | `auth.refresh_reused` | 用户、设备 ID、IP |
+| 提交、修改注册申请 | `auth.register_submitted`、`auth.register_updated` | 工号、姓名、部门、IP |
+
+- 管理员的操作（强制下线、重置密码、解锁、注册审核）由「管理后台与审计 · 管理后台接口」写入。
+- 后台“登录与终端管控”页的锁定账号列表、最近登录时间都从这些记录和 users 表取。
+
+## 安全
+
+- 密码、令牌、Cookie 不写进任何日志（含操作日志和服务日志）。
 - 所有接口只走 HTTPS；浏览器端页面的内容安全策略见技术设计「页面安全」。
+- 手机端的刷新令牌、本地库密钥都只放系统密钥库保护的存储里；退出登录清除刷新令牌，远程擦除时删除本地库和密钥（「即时通讯 · 聊天、同步与本地库」）。
 
 ## 待确认
 
@@ -324,5 +525,12 @@ Content-Type: application/json
 4. **不存在的工号也计数**：本文计数，避免借剩余次数判断账号是否存在，计数放 Redis。
 5. **注册页的部门列表**：不登录即可看到全部部门名称。如果有部门要对外隐藏（可见性规则中的部门隔离），需要确认这个列表是否也要隐藏。
 6. **字段长度**：姓名、职务最多 32 字，申请说明最多 200 字，终端名称最多 64 字，手机号为 11 位数字，均为草拟。
-7. **账号锁定、停用、IP 限制的提示文案**：原型没有画，表中是按界面规则草拟的短句。
-8. **登录接口的频率限制**：技术设计只说登录要限频，没给数值；「账号、登录与终端」实现时定具体限额并写进本文。
+7. **账号锁定、停用、IP 限制、终端数达上限的提示文案**：原型没有画，表中是按界面规则草拟的短句。
+8. **频率限制的数值**：技术设计只说登录要限频，没给数值；「频率限制」表是草案值。手机经单位 Wi-Fi 的网关做地址转换时，多人共用一个出口 IP，按 IP 的限额可能误伤，需按实际网络调整。请「账号、组织与登录 · 账号、登录与终端」实现时与信息技术部门确认。
+9. **鸿蒙和安卓是否共用一个名额**：需求写“同一账号可同时登录 Windows、浏览器、安卓各一个终端”，没提鸿蒙。本文把安卓和鸿蒙都算“手机”（`mobile`），共用一个名额：一人通常只有一部手机，这样最保守。请项目负责人确认。
+10. **超出终端数上限时“拒绝新登录”**：需求只写了“新登录挤掉同类旧终端”；后台原型 AdminDevices 另有“拒绝新登录”选项。本文两种都支持，默认挤掉旧终端，选项由管理员设置（[admin.md](admin.md)）。
+11. **本人让其他终端下线的 kicked 原因**：ws.md 的 `kicked` 原因表已新增 `self_logout`，提示“你已在其他设备上让本机下线，请重新登录”（草拟），文案待确认。
+12. **密码复杂度的表示方式**：注册页原型是固定规则（含大小写字母、含数字），后台原型 AdminDevices 是“至少包含 N 类字符（大写、小写、数字、符号）”。本文默认沿用前者（更严格），管理员改为按类数要求时启用 `char_classes`。后台设置项的最终形式由 [admin.md](admin.md) 定，两边要一致。
+13. **普通用户的登录记录写哪里**：技术设计没有单独的安全日志表，本文写入操作日志（audit\_log），每天约 500–2000 条。如担心哈希链增长过快，可改为单独的登录记录表（需改技术设计的数据模型）。
+14. **浏览器多页面的刷新竞争**：本文要求客户端用 Web Locks 串行刷新。也可以改为服务端允许旧刷新令牌在换发后 10 秒内再用一次（但服务端只存哈希，返回同一个新令牌做不到），需技术负责人确认。
+15. **管理后台多久重新取一次角色**：本文为每次进入和每 5 分钟；角色被撤销后，后台接口立即拒绝，菜单最多晚 5 分钟消失。

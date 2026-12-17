@@ -14,3 +14,15 @@ const (
 	CodeInternal               = "internal"                 // 500 服务端内部错误
 	CodeUnavailable            = "unavailable"              // 503 依赖的服务暂不可用
 )
+
+// 跨模块共用的业务错误码，含义见 docs/api/README.md「通用错误码」。
+const (
+	CodeNotMember          = "not_member"            // 403 不是该会话的成员，或已退出、被移出
+	CodeFileTooLarge       = "file_too_large"        // 413 超过管理员设置的单文件大小上限
+	CodeFileTypeNotAllowed = "file_type_not_allowed" // 400 文件类型被管理员禁止
+	CodeFeatureDisabled    = "feature_disabled"      // 403 功能已被管理员关闭
+	CodeSpaceReadOnly      = "space_readonly"        // 403 本人是该文件库空间的只读成员，不能上传、修改
+	CodeSpaceQuotaExceeded = "space_quota_exceeded"  // 409 文件库空间剩余容量不足
+	CodeIPNotAllowed       = "ip_not_allowed"        // 403 来源 IP 不在允许范围：登录的允许网段、应用的 IP 白名单
+	CodeRecallExpired      = "recall_expired"        // 403 超过撤回时限；details.limit_seconds 为时限（秒）
+)

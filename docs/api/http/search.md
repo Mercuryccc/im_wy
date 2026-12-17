@@ -1,0 +1,313 @@
+# 搜索接口（/api/v1/search）
+
+**状态**：草案。提供方 A 的「即时通讯 · 服务端搜索」（公告和 Office 正文的索引由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「即时通讯 · 搜索界面」「公告与文件库 · 公告、文件库与预览界面」（搜索这个空间），B 的「即时通讯 · 聊天、同步与本地库」。
+
+- 依据：技术设计「全文搜索」（检索分工、索引与一致性、消息检索、性能与限制），需求「即时通讯 · 历史与搜索」「性能与容量」，原型 Search、Files。
+- 结构定义在 `server/internal/protocol/search.go`。
+- 文中标「待确认」的规则是本草案的提议，确认前按最保守的方式实现。
+
+## 搜索分工
+
+| 对象 | 在哪里搜 | 接口 |
+| --- | --- | --- |
+| 联系人 | 客户端本地：姓名、全拼、拼音首字母、工号 | 不经服务端；通讯录和拼音见 [org.md](org.md) |
+| 群 | 客户端本地：自己加入的群的群名 | 不经服务端 |
+| 消息 | 服务端 Elasticsearch | `GET /api/v1/search/messages` |
+| 文件（文件名和正文） | 服务端 Elasticsearch；聊天文件和文件库文件分开 | `GET /api/v1/search/files` |
+| 公告 | 服务端 Elasticsearch | `GET /api/v1/search/notices` |
+| 本地历史 | 桌面端本地加密库，降级时也可用 | 不经服务端，见 C 的「即时通讯 · 本地加密库、登录态与本地搜索」 |
+| 后台按人筛选的人员检索 | 服务端人员索引 | [admin.md](admin.md) |
+| 审计检索（不加成员过滤，含已撤回） | 服务端 | [audit.md](audit.md) |
+| 知识库问答的检索 | 服务端知识库索引 | [ai.md](ai.md) |
+
+## 接口一览
+
+| 方法与路径 | 用途 | 谁能调 | 操作日志 |
+| --- | --- | --- | --- |
+| `GET /api/v1/search/messages` | 搜消息：全局搜索或会话内搜索 | 登录用户 | 不写 |
+| `GET /api/v1/search/files` | 搜文件名和文件正文；`scope` 区分聊天文件和文件库文件 | 登录用户 | 不写 |
+| `GET /api/v1/search/notices` | 搜公告标题和正文 | 登录用户 | 不写 |
+
+- 全局搜索（原型 Search，Ctrl K）：客户端在本地搜联系人和群，同时并发调用消息、聊天文件（`scope=chat`）、文件库文件（`scope=space`）、公告四个查询，用各自的 `total` 显示分类数量。
+- 会话内搜索：消息接口带 `conv_id`。
+- 文件库页的“搜索这个空间”：文件接口带 `scope=space&space_id=…`；“搜索全部空间”不带 `space_id`。
+
+## 通用规则
+
+### 关键词
+
+- 参数 `q`：去掉首尾空白后 1–100 个字（待确认）。
+- 关键词一律按普通文字匹配，不当作查询语法：服务端只用 `match` 一类的查询，不用 `query_string`；`AND`、`OR`、`NOT`、`*`、`?`、`"`、`:`、`(`、`)`、`[`、`]`、`{`、`}`、`~`、`^`、`\`、`/` 等都按字面处理，不会报语法错误。
+- 用空格分开的多个词要求都出现（`operator: and`）。
+- 中文按 IK 分词，另有二元 ngram 子字段，单字、人名、项目代号等词典里没有的词也能搜到。
+- 新消息、新文件约 5 秒内可搜到（异步建索引）；文件正文要等正文抽取完成后才能搜到，在此之前只按文件名匹配。
+
+### 筛选、排序与翻页
+
+- `from`、`to`：时间范围，RFC 3339；`from` 含、`to` 不含。原型里的“最近 30 天”“最近 7 天”“今天”由客户端换算成时间范围。
+- `sort`：`time`（默认，按时间从近到远）或 `relevance`（按相关度，同分按时间）。
+- `limit`：默认 50，最大 50。
+- `cursor`：上一页响应里的 `next_cursor`（内部是 Elasticsearch 的 `search_after`），不透明字符串，客户端原样回传。换了 `q`、筛选条件或排序要从首页重新开始，否则返回 `invalid_request`。
+- `next_cursor` 为空或缺省表示没有下一页。
+- `total`：命中总数。超过 10000 时 `total` 为 10000、`total_capped` 为 true，客户端显示“10000+”（待确认）。
+- 一页结果返回前，服务端回 MySQL 复核成员身份、撤回状态和保留期，复核不通过的不返回；所以一页可能少于 `limit` 条，`total` 也是近似值。
+
+### 命中片段与高亮
+
+- 片段里命中的文字用 U+E000 开头、U+E001 结尾标出（Go 常量 `SearchHighlightStart`、`SearchHighlightEnd`；JSON 里写作 ``、``）。
+- 片段的其余部分是纯文本：客户端按纯文本显示，只把两个标记之间的文字加高亮样式；不要当 HTML 解析。
+- 建索引时去掉原文里本来就有的 U+E000、U+E001，避免冲突。
+- 消息片段最长约 100 字，围绕第一个命中；文件正文、公告正文最多给 2 个片段。
+
+### 超时与搜索服务不可用
+
+| 情况 | 返回 | 客户端显示 |
+| --- | --- | --- |
+| 查询 2 秒内没完成 | 422 `search_too_broad`，`details.suggest` 列出可以加的筛选 | 结果过多，请缩小范围（并提示按会话、发送人或时间筛选） |
+| Elasticsearch 不可用，会话内消息搜索（带 `conv_id`） | 200，退回 MySQL 的结果，`degraded` 为 true | 结果照常显示，另提示只搜了这个会话最近 1 万条消息 |
+| Elasticsearch 不可用，其他搜索 | 503 `unavailable` | 搜索服务暂不可用 |
+
+- 搜索不可用时收发消息不受影响；桌面端的本地搜索照常可用。
+
+### 权限
+
+| 对象 | 能搜到什么 |
+| --- | --- |
+| 消息 | 本人当前所在会话里、序号大于本人 `joined_seq` 的消息；不含已撤回、已过保留期和 `system` 消息；退群、被移出后搜不到该会话 |
+| 聊天文件 | 同消息，按文件所在的消息判断 |
+| 文件库文件 | 本人有查看权限的空间里的文件，不含回收站里的 |
+| 公告 | 本人在接收范围内或本人发布的、没有撤回的公告 |
+
+- 查询时带上本人所在会话的 `conv_id` 列表，中途入群的会话附加 `seq > joined_seq`；文件按会话成员或空间权限过滤，公告按接收人过滤（技术设计「性能与限制」）。
+- 系统管理员、部门管理员、审计员在这里没有额外权限；审计员的检索见 [audit.md](audit.md)。
+
+### 频率限制
+
+每人每秒最多 5 次，三个接口合计（待确认）。超过时返回 429 `rate_limited`。
+
+## GET /api/v1/search/messages
+
+搜消息。谁能调：登录用户。
+
+查询参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `q` | string | 是 | 关键词 |
+| `conv_id` | number | 否 | 只搜这个会话（会话内搜索）；不是该会话成员返回 `not_member` |
+| `sender_id` | number | 否 | 发送人的用户 ID |
+| `from` | string | 否 | 起始时间（含） |
+| `to` | string | 否 | 截止时间（不含） |
+| `sort` | string | 否 | `time`（默认）或 `relevance` |
+| `limit` | number | 否 | 默认 50，最大 50 |
+| `cursor` | string | 否 | 翻页游标 |
+
+- 搜索的是消息的检索文本（`content_text`）：文字正文、文件名等，由「即时通讯 · 网关、会话与消息写入」按消息类型确定。
+- 时间按消息的 `created_at`。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `items` | object[] | 命中的消息，见下 |
+| `next_cursor` | string | 下一页游标 |
+| `total` | number | 命中总数 |
+| `total_capped` | boolean | `total` 达到上限 10000 |
+| `degraded` | boolean | true 表示 Elasticsearch 不可用，本页是退回 MySQL 的结果 |
+| `scanned` | number | `degraded` 时扫描的消息条数（最多 10000） |
+
+`items` 的每一项：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `message` | object | 消息，结构见 [messages.md](../messages.md)；点击后按 `conv_id` 和 `seq` 定位到聊天 |
+| `highlight` | string | 命中片段，带高亮标记 |
+
+- 会话名、发送人姓名由客户端按会话列表和通讯录显示（原型 Search：“信息技术部 李娜 今天 10:42”）。
+- 原型里“命中消息前后的聊天”“定位到聊天”按 `conv_id`、`seq` 取前后的消息，接口见 [convs.md](convs.md) 和 [../ws.md](../ws.md) 的 `sync.msgs`。
+- 原型里“这个会话里的其他结果”：再带 `conv_id` 查一次。
+
+### 退回 MySQL（会话内搜索）
+
+Elasticsearch 不可用且请求带 `conv_id` 时：
+
+- 取该会话最近 1 万条消息（按序号从大到小，且序号大于本人的 `joined_seq`），在 `content_text` 上逐行做不区分大小写的包含匹配；空格分开的多个词要求都包含。
+- 支持 `sender_id`、`from`、`to`；只按时间倒序，`sort=relevance` 被忽略。
+- 高亮片段由服务端按字面匹配生成，格式不变。
+- `total` 是这 1 万条里的命中数，`degraded` 为 true，`scanned` 为实际扫描的条数。
+- 翻页照常用 `cursor`。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `invalid_request` | 400 | `q` 为空或超长、时间格式不对、`cursor` 与条件不符 | `fields` |
+| `not_member` | 403 | `conv_id` 不是本人所在的会话 | — |
+| `search_too_broad` | 422 | 结果过多，请缩小范围 | `suggest`：如 `["conv_id", "sender_id", "time"]` |
+| `unavailable` | 503 | 搜索服务暂不可用（全局搜索时） | — |
+| `rate_limited` | 429 | 搜索过于频繁 | — |
+
+示例：
+
+```http
+GET /api/v1/search/messages?q=评审&from=2026-12-12T16:00:00.000Z
+Authorization: Bearer at_…
+```
+
+```json
+{
+  "items": [
+    {
+      "message": {"conv_id": 1024, "seq": 356, "id": "0193f2c4-7a1e-7c3b-9f00-2b6c1d4e5f60", "sender_kind": "user", "sender_id": 21,
+                  "kind": "text", "content": {"text": "明天上午十点评审，地点三楼 301，记得带电脑。"},
+                  "hlc": "117942505439232002", "created_at": "2027-01-11T02:42:12.345Z", "origin": "online"},
+      "highlight": "明天上午十点评审，地点三楼 301，记得带电脑。"
+    }
+  ],
+  "next_cursor": "c2E6MTczNjU2MzMzMjM0NTowMTkzZjJjNA",
+  "total": 6
+}
+```
+
+```json
+{"err": {"code": "search_too_broad", "msg": "结果过多，请缩小范围", "details": {"suggest": ["conv_id", "sender_id", "time"]}}}
+```
+
+## GET /api/v1/search/files
+
+搜文件名和文件正文（每个文件最多取前 1 MB 文字）。谁能调：登录用户。
+
+聊天文件和文件库文件分开展示（技术设计「检索分工」），用 `scope` 分两次查。
+
+查询参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `q` | string | 是 | 关键词 |
+| `scope` | string | 是 | `chat` 聊天文件，`space` 文件库文件 |
+| `conv_id` | number | 否 | `scope=chat` 时只搜这个会话 |
+| `space_id` | number | 否 | `scope=space` 时只搜这个空间 |
+| `sender_id` | number | 否 | `scope=chat` 时的发送人用户 ID |
+| `from`、`to` | string | 否 | 时间范围：聊天文件按消息时间，文件库文件按最后修改时间 |
+| `sort` | string | 否 | `time`（默认）或 `relevance` |
+| `limit` | number | 否 | 默认 50，最大 50 |
+| `cursor` | string | 否 | 翻页游标 |
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `items` | object[] | 命中的文件，见下 |
+| `next_cursor` | string | 下一页游标 |
+| `total` | number | 命中总数 |
+| `total_capped` | boolean | `total` 达到上限 10000 |
+
+`items` 的每一项：
+
+| 字段 | 类型 | 适用 | 说明 |
+| --- | --- | --- | --- |
+| `file` | object | 都有 | 文件引用：`id`、`name`、`size`、`mime`（[messages.md](../messages.md)「文件引用」）；“预览”“下载”按 `file.id` 调 [files.md](files.md) |
+| `name_highlight` | string | 都有 | 文件名，命中处带标记；没命中文件名时为原文件名 |
+| `content_highlights` | string[] | 都有 | 正文里的命中片段，最多 2 个；只命中文件名时为空 |
+| `conv_id` | number | chat | 所在会话 |
+| `msg_id` | string | chat | 所在消息的 ID |
+| `seq` | number | chat | 所在消息的序号，用于定位到聊天 |
+| `sender_kind`、`sender_id` | string、number | chat | 发送者 |
+| `sent_at` | string | chat | 消息时间 |
+| `space_id` | number | space | 所在空间 |
+| `entry_id` | number | space | 目录项 ID，见 [spaces.md](spaces.md) |
+| `path` | string | space | 所在目录的路径，如 `技术方案/评审`；在根目录时为空 |
+| `modified_by` | number | space | 最后修改人的用户 ID |
+| `modified_at` | string | space | 最后修改时间 |
+
+- 同一内容出现在多个会话或空间时分别列出（各自是一条文件记录）。
+- 公告附件不在文件搜索范围内（待确认）。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `invalid_request` | 400 | 缺少 `scope`，或参数与 `scope` 不匹配 | `fields` |
+| `not_member` | 403 | `conv_id` 不是本人所在的会话 | — |
+| `not_found` | 404 | `space_id` 不存在或无权查看 | — |
+| `search_too_broad` | 422 | 结果过多，请缩小范围 | `suggest` |
+| `unavailable` | 503 | 搜索服务暂不可用；文件搜索没有 MySQL 退路 | — |
+| `rate_limited` | 429 | 搜索过于频繁 | — |
+
+示例（原型 Search 的“文件”分类）：
+
+```json
+{
+  "items": [
+    {
+      "file": {"id": 87120, "name": "V1 技术设计评审意见.docx", "size": 184320, "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+      "name_highlight": "V1 技术设计评审意见.docx",
+      "content_highlights": ["降级模式那部分的评审意见：补传要先传文件再传消息。"],
+      "conv_id": 1024, "msg_id": "0193e1a0-5b2c-7d3e-8f40-1a2b3c4d5e6f", "seq": 298,
+      "sender_kind": "user", "sender_id": 17, "sent_at": "2026-12-12T06:15:40.000Z"
+    }
+  ],
+  "total": 2
+}
+```
+
+## GET /api/v1/search/notices
+
+搜公告的标题和正文。谁能调：登录用户。
+
+查询参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `q` | string | 是 | 关键词 |
+| `from`、`to` | string | 否 | 发布时间范围 |
+| `sort` | string | 否 | `time`（默认）或 `relevance` |
+| `limit` | number | 否 | 默认 50，最大 50 |
+| `cursor` | string | 否 | 翻页游标 |
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `items` | object[] | 命中的公告，见下 |
+| `next_cursor` | string | 下一页游标 |
+| `total` | number | 命中总数 |
+| `total_capped` | boolean | `total` 达到上限 10000 |
+
+`items` 的每一项：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `notice_id` | number | 公告 ID；点开后用 [notices.md](notices.md) 的公告详情接口 |
+| `title` | string | 原标题 |
+| `title_highlight` | string | 标题，命中处带标记 |
+| `body_highlights` | string[] | 正文（去掉格式后的纯文本）里的命中片段，最多 2 个 |
+| `publisher_id` | number | 发布人的用户 ID |
+| `published_at` | string | 发布时间 |
+| `important` | boolean | 是否重要公告 |
+
+错误：`invalid_request`（400）、`search_too_broad`（422）、`unavailable`（503，公告搜索没有 MySQL 退路）、`rate_limited`（429）。
+
+```json
+{
+  "items": [
+    {"notice_id": 312, "title": "元旦假期安排", "title_highlight": "元旦假期安排",
+     "body_highlights": ["元旦放假 1 天，1 月 1 日（周五）休息。"],
+     "publisher_id": 5, "published_at": "2026-12-28T01:00:00.000Z", "important": true}
+  ],
+  "total": 1
+}
+```
+
+## 待确认
+
+1. **关键词长度**：本文为去掉首尾空白后 1–100 个字。技术设计和需求没有规定。
+2. **“结果过多”的错误码和 HTTP 状态**：技术设计只写“超时返回‘结果过多，请缩小范围’”。本文定为 422 `search_too_broad`，与 `invalid_request` 区分开，客户端据此提示按会话、发送人或时间筛选。
+3. **高亮的标记方式**：本文用 U+E000、U+E001 两个私用区字符标出命中，客户端按纯文本显示，避免把 HTML 标签交给客户端解析。也可改为返回命中区间的偏移量，但 JavaScript、Kotlin、ArkTS 对字符偏移的计算方式要另行约定。
+4. **命中总数上限**：本文按 Elasticsearch 默认只精确统计到 10000，超过时显示“10000+”。
+5. **会话内退回 MySQL 时的排序**：只按时间倒序，忽略 `sort=relevance`；客户端提示文案（“只搜索了这个会话最近 1 万条消息”）是草拟的，原型没有画。
+6. **公告附件是否进文件搜索**：本文不进，公告附件通过公告搜索找到公告后查看。
+7. **自己发布的公告**：本文让发布人也能搜到自己发布的公告（需求写的是“本人收到的公告”）。
+8. **频率限制**：每人每秒 5 次，三个接口合计，为草拟值。
+9. **发送人筛选**：原型只画了单选，本文 `sender_id` 只接受一个人。
+10. **降级消息的时间**：时间筛选和排序按 `created_at`；降级补传的消息 `created_at` 是补传入库的时间，会排在比实际发生时间更晚的位置。如需按发生时间，索引要改存 HLC 的时间部分，请「即时通讯 · 服务端搜索」确认。
