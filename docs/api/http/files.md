@@ -1,0 +1,591 @@
+# 文件接口（/api/v1/files）
+
+**状态**：草案。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+
+- 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯 · 大文件」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
+- 结构定义在 `server/internal/protocol/file.go`。
+- 文中标「待确认」的规则是本草案的提议，确认前按最保守的方式实现。
+
+## 接口一览
+
+| 方法与路径 | 用途 | 谁能调 | 操作日志 |
+| --- | --- | --- | --- |
+| `GET /api/v1/files/policy` | 文件策略：单文件上限、类型黑/白名单、分块参数，供上传前预检 | 登录用户 | 不写 |
+| `POST /api/v1/files/uploads` | 创建上传；有未完成的同一上传时取回原会话 | 登录用户，按用途校验权限 | 不写 |
+| `GET /api/v1/files/uploads/{upload_id}` | 续传查询：已收到的块位图 | 创建者本人 | 不写 |
+| `POST /api/v1/files/uploads/{upload_id}/proof` | 秒传应答 | 创建者本人 | 不写 |
+| `PUT /api/v1/files/uploads/{upload_id}/chunks/{index}` | 上传一个分块（二进制请求体） | 创建者本人 | 不写 |
+| `POST /api/v1/files/uploads/{upload_id}/complete` | 完成上传：整文件校验后入库 | 创建者本人 | 不写 |
+| `DELETE /api/v1/files/uploads/{upload_id}` | 取消上传 | 创建者本人 | 不写 |
+| `GET /api/v1/files/{file_id}` | 文件信息 | 有权访问该文件的人 | 不写 |
+| `GET /api/v1/files/{file_id}/download` | 下载，支持 Range | 有权访问的人，或持下载票据 | 写 |
+| `POST /api/v1/files/{file_id}/download-ticket` | 申请一次性下载票据 | 有权访问的人 | 不写（用票据下载时写） |
+| `GET /api/v1/files/{file_id}/thumbnail` | 图片缩略图 | 有权访问的人 | 不写（待确认） |
+| `GET /api/v1/files/{file_id}/preview` | 预览状态 | 有权访问的人 | 不写 |
+| `GET /api/v1/files/{file_id}/preview/content` | 预览内容：图片原图、PDF、转换后的 PDF、文本前 1 MB | 有权访问的人 | 写 |
+
+- “有权访问”见「访问权限」。
+- 返回文件字节的接口（下载、缩略图、预览内容）和分块上传不是 JSON；出错时仍返回 JSON 的 `{"err": {...}}`。
+
+## 上传流程
+
+1. **预检**：调 `GET /api/v1/files/policy`，先在本地检查大小和扩展名，不合规直接提示，不必创建上传。服务端仍会再查一次。
+2. **算哈希**：计算整个文件的 SHA-256。桌面端由 Rust 计算，浏览器端在 Web Worker 里流式计算（4 GB 约 20–40 秒），界面显示进度。
+3. **创建上传**：提交文件名、大小、SHA-256、用途和目标。服务端先查大小上限、类型黑/白名单和目标权限。
+   - 服务器已有相同内容：返回 `status` 为 `challenge` 和一个挑战，转第 4 步。
+   - 否则返回 `uploading`，转第 5 步。
+4. **秒传**：按挑战计算指定区间的 SHA-256 并提交。答对即完成，不用上传；答错时会话转为 `uploading`，转第 5 步。
+5. **分块上传**：按 8 MB 分块，3 路并发，每块在请求头带自己的 SHA-256。块可以任意顺序上传，一块失败只重传这一块。
+6. **断点续传**：断网、休眠或重启后，用 `GET /api/v1/files/uploads/{upload_id}` 取回位图，只传缺的块。客户端丢了 `upload_id` 时，用相同参数再创建一次上传，会取回原会话。
+7. **完成**：全部块到齐后调用完成接口。服务端顺序解密、计算整文件 SHA-256，与声明值一致才入库；不一致则删除会话和已收到的块，客户端从头重传。
+8. **使用文件**：拿到 `file.id` 后按用途使用，见「用途」。
+
+- 上传会话从创建起保留 7 天，到期删除会话和临时块。
+- 速率：千兆网单文件 ≥ 50 MB/s 靠客户端 8 MB 分块、3 路并发上传；服务端收块时流式校验并加密写盘，下载时边解密边输出，都不把整个文件读进内存。
+- 截图按图片上传（`purpose` 为 `chat`），完成后发 `image` 消息（[messages.md](../messages.md)）。
+- 暂停和继续由客户端控制：暂停就是不再发新的块，服务端不需要通知。
+
+### 用途
+
+技术设计里 files 表绑定 `conv_id` 或 `space_id`，所以创建上传时就要说明用途和目标。
+
+| purpose | 目标字段 | 创建时校验 | 完成后怎么用 |
+| --- | --- | --- | --- |
+| `chat` | `conv_id` | 本人是该会话的成员 | 发 `image`、`file` 消息时引用 `file.id`，见 [messages.md](../messages.md)「文件引用」和本文「在消息里使用文件」 |
+| `space` | `space_id`、`parent_id` | 本人有该空间的上传权限；目录存在；空间剩余容量 ≥ 文件大小 | 用文件库接口以 `file.id` 建目录项，重名、版本等规则见 [spaces.md](spaces.md) |
+| `notice` | 无 | 本人有发布公告的权限（系统管理员、部门管理员） | 发布公告时把 `file.id` 放进附件，见 [notices.md](notices.md) |
+| `open` | 无 | 只由开放接口创建；本文的 `/api/v1` 接口传 `open` 返回 `invalid_request` | 应用发消息时再绑定会话，地址和鉴权见 [../open.md](../open.md) |
+
+- 文件用掉之前（聊天文件还没发出、文件库文件还没建目录项、公告附件还没随公告发布），只有上传人能访问。
+- 7 天内没被用掉的文件记录视为无人引用，由每日任务清理（待确认）。
+
+## GET /api/v1/files/policy
+
+客户端上传前预检用的文件策略。谁能调：登录用户。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `max_file_size` | number | 单文件大小上限，字节；聊天和文件库共用，默认 4 GB（`4294967296`） |
+| `type_rule` | string | 类型限制方式：`blacklist`（只禁止列出的扩展名）或 `whitelist`（只允许列出的扩展名） |
+| `extensions` | string[] | 名单里的扩展名，小写，不带点，如 `["exe", "bat"]`；黑名单为空表示不限制 |
+| `chunk_size` | number | 分块大小，字节，当前为 `8388608`（8 MB） |
+| `upload_parallel` | number | 建议的并发块数，当前为 3 |
+
+- 默认是空的黑名单，即不拦截（技术设计「待定技术问题」：文件类型黑名单默认值）。
+- 由系统管理员在“消息与文件设置”里修改，接口见 [admin.md](admin.md)。创建上传和完成上传时都按当时的设置检查。
+- 扩展名取文件名最后一个点之后的部分，转成小写。没有扩展名的文件：黑名单下允许，白名单下拒绝。
+
+```json
+{"max_file_size": 4294967296, "type_rule": "blacklist", "extensions": [], "chunk_size": 8388608, "upload_parallel": 3}
+```
+
+## POST /api/v1/files/uploads
+
+创建上传。谁能调：登录用户，按「用途」校验目标权限。
+
+请求：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `name` | string | 是 | 文件名，含扩展名，1–255 个字符；不能含 `/ \ : * ? " < > \|` 和控制字符（待确认） |
+| `size` | number | 是 | 字节数，至少 1（空文件不能上传，待确认） |
+| `sha256` | string | 是 | 整个文件的 SHA-256，64 位小写十六进制 |
+| `purpose` | string | 是 | `chat`、`space` 或 `notice` |
+| `conv_id` | number | `chat` 时必填 | 会话 ID |
+| `space_id` | number | `space` 时必填 | 空间 ID |
+| `parent_id` | number \| null | 否 | `space` 时的目标目录，即目录项 ID（见 [spaces.md](spaces.md)）；不传、null 或 0 为空间根目录 |
+
+- MIME 类型由服务端按扩展名确定，不接受客户端提供的值。
+- 同一个人用相同的 `sha256`、`size`、`purpose` 和目标再次创建，且有未过期、未完成（`challenge` 或 `uploading`）的会话时，返回原会话（200），文件名改为本次请求的值。已完成的会话不复用。
+
+响应：新建 201，取回原会话 200。都返回上传会话对象：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `upload_id` | string | 上传会话 ID，`up_` 开头的不透明字符串 |
+| `status` | string | `challenge`：服务器已有相同内容，等待秒传应答；`uploading`：分块上传中；`completed`：已完成 |
+| `name`、`size`、`sha256`、`purpose`、`conv_id`、`space_id`、`parent_id` | — | 创建时的值 |
+| `chunk_size` | number | 分块大小，字节 |
+| `chunk_count` | number | 总块数，= ⌈size ÷ chunk\_size⌉ |
+| `received` | string | 已收到的块位图，Base64，见下 |
+| `received_count` | number | 已收到的块数 |
+| `parallel` | number | 建议的并发块数 |
+| `challenge` | object | 只在 `challenge` 状态出现：`offset` 区间起点（字节）、`length` 区间长度（字节）、`nonce` 随机数（Base64） |
+| `file` | object | 只在 `completed` 状态出现：文件信息，见「GET /api/v1/files/{file\_id}」 |
+| `created_at` | string | 创建时间 |
+| `expires_at` | string | 到期时间，创建后 7 天 |
+
+位图：
+
+- 长度为 ⌈chunk\_count ÷ 8⌉ 字节，标准 Base64（RFC 4648，带填充）编码。
+- 第 i 块（从 0 开始）对应第 ⌊i ÷ 8⌋ 个字节里从高位数起的第 (i mod 8) 位，1 表示已收到。
+- 例：共 10 块，已收到第 0、1、2、5 块 → 字节 `0xE4 0x00` → `"5AA="`。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `file_too_large` | 413 | 超过单文件上限 | `max_size` |
+| `file_type_not_allowed` | 400 | 扩展名被禁止 | `ext`、`type_rule` |
+| `not_member` | 403 | `chat`：不是该会话的成员 | — |
+| `space_readonly` | 403 | `space`：本人是该空间的只读成员 | — |
+| `forbidden` | 403 | `space`：没有该空间的上传权限；`notice`：没有发布公告的权限 | — |
+| `not_found` | 404 | 会话、空间或目录不存在，或无权知道它是否存在 | — |
+| `space_quota_exceeded` | 409 | 空间剩余容量不足 | `quota_bytes`、`used_bytes` |
+| `invalid_request` | 400 | 字段缺失或格式不对；`purpose` 为 `open` | `fields` |
+| `rate_limited` | 429 | 创建过于频繁，或本人未完成的上传太多 | `reason`：`too_frequent` 或 `too_many_uploads` |
+
+示例（服务器已有相同文件，返回秒传挑战）：
+
+```http
+POST /api/v1/files/uploads
+Content-Type: application/json
+
+{"name": "V1 技术设计.docx", "size": 2516582, "sha256": "5f2b9c0e7a4d13a8c6e2f90b1d47a3e8c2b6f0d9e4a1c7b3f8d2e6a0c9b5f1e7", "purpose": "chat", "conv_id": 2048}
+```
+
+```json
+{
+  "upload_id": "up_01JH8Z3K9QX7R2M4V6T8W0Y1B3",
+  "status": "challenge",
+  "name": "V1 技术设计.docx", "size": 2516582,
+  "sha256": "5f2b9c0e7a4d13a8c6e2f90b1d47a3e8c2b6f0d9e4a1c7b3f8d2e6a0c9b5f1e7",
+  "purpose": "chat", "conv_id": 2048,
+  "chunk_size": 8388608, "chunk_count": 1, "received": "AA==", "received_count": 0, "parallel": 3,
+  "challenge": {"offset": 1180672, "length": 1048576, "nonce": "q3Jx0b7mT9GkW2cVhL5sPw=="},
+  "created_at": "2027-01-11T01:41:02.120Z",
+  "expires_at": "2027-01-18T01:41:02.120Z"
+}
+```
+
+## POST /api/v1/files/uploads/{upload_id}/proof
+
+秒传应答。谁能调：创建者本人。
+
+挑战：
+
+- 区间为文件的 [`offset`, `offset` + `length`) 字节；`length` 为 min(文件大小, 1 MB)，`offset` 随机。
+- 应答值 = SHA-256(Base64 解码后的 `nonce` 字节 ‖ 区间内的文件字节)，64 位小写十六进制。
+- 加 `nonce` 是为了让只知道哈希值、没有文件的人答不出来（小文件的区间就是整个文件）。
+
+请求：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `sha256` | string | 是 | 应答值 |
+
+响应 200：上传会话对象，`status` 为 `completed`，`file` 是新建的文件记录（同一 blob，不重复存储）。
+
+- 每个会话只有一次应答机会。
+- 在 `challenge` 状态下也可以不应答、直接上传分块：服务端取消挑战，按普通上传处理。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `upload_proof_failed` | 400 | 应答不对；挑战作废，会话已转为 `uploading`，客户端改为分块上传 | — |
+| `conflict` | 409 | 会话不在 `challenge` 状态 | `status` |
+| `upload_expired` | 410 | 会话已过期 | — |
+| `not_found` | 404 | 会话不存在或不是本人的 | — |
+| 同「完成」的权限类错误 | — | 应答期间失去了目标权限，见「完成」 | — |
+
+## PUT /api/v1/files/uploads/{upload_id}/chunks/{index}
+
+上传一个分块。谁能调：创建者本人。
+
+请求：
+
+- 路径参数 `index`：块序号，从 0 开始。第 i 块是文件的 [i × chunk\_size, min((i + 1) × chunk\_size, size)) 字节；除最后一块外，每块长度都等于 `chunk_size`。
+- 请求头：
+
+| 请求头 | 值 |
+| --- | --- |
+| `Authorization` | `Bearer <访问令牌>` |
+| `Content-Type` | `application/octet-stream` |
+| `Content-Length` | 本块的字节数 |
+| `X-Chunk-SHA256` | 本块的 SHA-256，64 位小写十六进制 |
+
+- 请求体：本块的原始字节，**不是 JSON，也不做 Base64**。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `index` | number | 本块序号 |
+| `received_count` | number | 已收到的块数 |
+| `chunk_count` | number | 总块数 |
+
+- 服务端校验长度和 SHA-256，通过后立即加密写入临时目录，并在位图里记下；不通过不保存。
+- 已收到的块再次上传时不再写入，直接返回 200。
+- 建议 3 路并发；一块失败只重传这一块，按 1、2、4 秒退避重试。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `chunk_hash_mismatch` | 400 | 本块内容和 `X-Chunk-SHA256` 不符，重传这一块 | — |
+| `invalid_request` | 400 | 序号越界、长度不对、缺少 `X-Chunk-SHA256` | `fields` |
+| `payload_too_large` | 413 | 请求体超过 `chunk_size` | — |
+| `conflict` | 409 | 会话已完成 | `status` |
+| `upload_expired` | 410 | 会话已过期 | — |
+| `not_found` | 404 | 会话不存在、已取消或不是本人的 | — |
+| `rate_limited` | 429 | 本人同时进行的分块请求超过上限 | — |
+
+```http
+PUT /api/v1/files/uploads/up_01JH8Z…/chunks/93
+Authorization: Bearer at_…
+Content-Type: application/octet-stream
+Content-Length: 8388608
+X-Chunk-SHA256: 0c4e7d…（64 位）
+
+<8388608 字节>
+```
+
+```json
+{"index": 93, "received_count": 94, "chunk_count": 269}
+```
+
+## GET /api/v1/files/uploads/{upload_id}
+
+续传查询。谁能调：创建者本人。
+
+- 响应 200：上传会话对象，`received` 是当前位图。
+- 错误：`upload_expired`（410）、`not_found`（404）。
+
+## POST /api/v1/files/uploads/{upload_id}/complete
+
+完成上传。谁能调：创建者本人。请求体为空。
+
+服务端：
+
+1. 检查全部块都已收到；
+2. 再查一次用途对应的权限、大小上限、类型限制和空间配额；
+3. 顺序解密并计算整文件 SHA-256，与 `sha256` 一致才移入正式存储、登记 blob 和文件记录；
+4. 把缩略图、正文抽取、Office 转换交给 im-worker 异步处理（见「缩略图」「预览」）。
+
+- 同步完成，4 GB 约需 5–10 秒，客户端超时至少设 120 秒。
+- 重复调用返回同一结果，所以超时后可以放心重试。
+
+响应 200：上传会话对象，`status` 为 `completed`，`file` 是文件信息。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `upload_incomplete` | 409 | 还有块没收到 | `missing_count` |
+| `file_hash_mismatch` | 422 | 整文件 SHA-256 与声明值不符；会话和已收到的块已删除，需重新创建上传 | — |
+| `file_too_large`、`file_type_not_allowed` | 413、400 | 上传期间管理员改了文件策略 | 同创建上传 |
+| `not_member` | 403 | `chat`：已不是会话成员 | — |
+| `space_readonly` | 403 | `space`：上传期间被设为只读成员 | — |
+| `forbidden` | 403 | `space`、`notice`：已没有权限 | — |
+| `space_quota_exceeded` | 409 | 空间剩余容量已不足；会话保留，腾出空间后可再完成 | `quota_bytes`、`used_bytes` |
+| `upload_expired` | 410 | 会话已过期 | — |
+| `not_found` | 404 | 会话不存在或不是本人的 | — |
+
+## DELETE /api/v1/files/uploads/{upload_id}
+
+取消上传，删除会话和已收到的块。谁能调：创建者本人。
+
+- 响应 204；会话不存在也返回 204。
+- 已完成的会话返回 409 `conflict`：文件已入库，用不到的文件按「用途」里的规则清理。
+
+## GET /api/v1/files/{file_id}
+
+文件信息。谁能调：有权访问该文件的人。
+
+响应 200（文件对象）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | number | 文件 ID |
+| `name` | string | 文件名 |
+| `size` | number | 字节数 |
+| `mime` | string | MIME 类型，服务端按扩展名确定 |
+| `sha256` | string | 整个文件的 SHA-256，客户端可用来校验下载结果 |
+| `purpose` | string | `chat`、`space`、`notice`、`open` |
+| `conv_id` | number | `chat` 时出现 |
+| `space_id` | number | `space` 时出现 |
+| `uploader_kind` | string | `user` 或 `app` |
+| `uploader_id` | number | 用户 ID 或应用 ID；转发、发到会话、存入文件库产生的副本记为操作人 |
+| `created_at` | string | 文件记录的创建时间；文件保留期按它计算 |
+| `thumb_status` | string | 缩略图：`none` 不是图片；`pending` 生成中；`ready` 可获取；`failed` 生成失败 |
+| `preview` | object | 预览状态，见「GET /api/v1/files/{file\_id}/preview」 |
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `not_found` | 404 | 文件不存在，或无权访问 | — |
+| `file_gone` | 410 | 有权访问，但所在消息已撤回或已过保留期 | `reason`：`recalled` 或 `expired` |
+
+```json
+{
+  "id": 88213, "name": "V1 技术设计.docx", "size": 2516582,
+  "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "sha256": "5f2b9c0e7a4d13a8c6e2f90b1d47a3e8c2b6f0d9e4a1c7b3f8d2e6a0c9b5f1e7",
+  "purpose": "chat", "conv_id": 2048,
+  "uploader_kind": "user", "uploader_id": 17,
+  "created_at": "2027-01-11T01:41:03.004Z",
+  "thumb_status": "none",
+  "preview": {"kind": "office", "status": "ready", "content_type": "application/pdf"}
+}
+```
+
+## 访问权限
+
+文件信息、下载、缩略图、预览都按同一套规则校验，每次请求都重新校验（用票据下载时也一样）。
+
+| 文件 | 谁能访问 |
+| --- | --- |
+| 聊天文件，还没被消息引用 | 只有上传人 |
+| 聊天文件，已在消息里 | 当前是该会话的成员，并且该消息的序号大于本人的 `joined_seq`（入群前的消息看不到）；退群、被移出后不能访问 |
+| 文件库文件，还没建目录项 | 只有上传人 |
+| 文件库文件 | 有该空间查看权限的人（成员、只读成员、空间管理员），见 [spaces.md](spaces.md)；回收站里的文件本文按不能下载和预览处理，以 spaces.md 为准 |
+| 公告附件，还没随公告发布 | 只有上传人 |
+| 公告附件 | 公告的接收人和发布人；公告撤回后只有发布人能访问；见 [notices.md](notices.md) |
+| 开放接口上传、还没发出的文件 | 只有上传它的应用，经 [../open.md](../open.md) 使用 |
+
+- 所在消息已撤回、文件已过保留期：谁都不能访问，返回 410 `file_gone`（只对原本有权访问的人返回 410，其他人仍是 404）。
+- 无权访问时返回 404 `not_found`，不暴露文件是否存在。
+- 系统管理员、部门管理员在这里没有额外权限：管理员不能读消息内容，也不能下载聊天文件。
+- 审计员查看和导出聊天文件走 [audit.md](audit.md) 的接口，不走本文的接口。
+
+## 在消息里使用文件
+
+发送、转发文件和图片的服务端处理（由「即时通讯 · 网关、会话与消息写入」的 `msg.send` 调用 file 模块完成）：
+
+- `image`、`file` 消息的 `content.file` 只填 `id`，服务端补全 `name`、`size`、`mime`（[messages.md](../messages.md)「文件引用」）。
+- 服务端先校验发送者能访问这个文件（本文「访问权限」），否则返回 `not_found`。
+- 这个文件是目标会话的聊天文件、且还没被别的消息引用：直接绑定到这条消息。
+- 其他情况，服务端为目标会话**新建一条文件记录**（同一 blob，不重复存储，客户端不用重新上传），并把新 ID 写进消息内容：
+  - 转发别的会话里的文件；
+  - 把文件库文件“发到会话”；
+  - 在同一会话里再发一次已经发过的文件；
+  - 开放接口上传的文件（应用发消息时）。
+- 一条聊天文件记录只属于一条消息，所以撤回和保留期按消息各自生效：撤回原消息不影响已经转发出去的副本。
+- 客户端以 `msg.push` 或 `msg.send` 响应里的 `file.id` 为准，不要沿用转发前的 ID。
+- 聊天文件“存入文件库”同样是新建记录，见 [spaces.md](spaces.md)。
+
+## GET /api/v1/files/{file_id}/download
+
+下载文件。谁能调：有权访问的人；或持本文件的下载票据。写操作日志。
+
+请求：
+
+- 认证二选一：
+  - 请求头 `Authorization: Bearer <访问令牌>`（桌面端、手机端常用）；
+  - 查询参数 `ticket`：下载票据（浏览器端），这时不需要 `Authorization`。
+- 可选请求头 `Range: bytes=<起>-<止>`（只支持单段）、`If-Range`。
+
+响应 200（整个文件）或 206（Range）。响应头：
+
+| 响应头 | 值 |
+| --- | --- |
+| `Content-Type` | `application/octet-stream` |
+| `Content-Disposition` | `attachment; filename="<ASCII 回退名>"; filename*=UTF-8''<百分号编码的文件名>` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Content-Length` | 本次返回的字节数 |
+| `Accept-Ranges` | `bytes` |
+| `Content-Range` | 206 时：`bytes <起>-<止>/<总大小>` |
+| `ETag` | `"<sha256>"` |
+| `Cache-Control` | `no-store` |
+
+- 服务端边解密边输出；Range 请求只解密涉及的 1 MB 分段，可断点续下。
+- 多段 Range 不支持：忽略 `Range`，返回整个文件（200）。
+- 桌面端下载到用户选的位置；手机端也可以申请票据后交给系统下载器。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `unauthorized` | 401 | 没带令牌也没带票据，或令牌无效 | — |
+| `download_ticket_invalid` | 403 | 票据无效、过期、已用过，或不是这个文件的 | — |
+| `not_found` | 404 | 文件不存在，或无权访问 | — |
+| `file_gone` | 410 | 所在消息已撤回或已过保留期 | `reason` |
+| `range_not_satisfiable` | 416 | Range 超出文件大小；响应头带 `Content-Range: bytes */<总大小>` | `size` |
+
+## POST /api/v1/files/{file_id}/download-ticket
+
+申请一次性下载票据，供浏览器端交给浏览器原生下载（大文件不能先读进内存）。谁能调：有权访问的人。请求体为空。
+
+响应 200：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `ticket` | string | 票据，`dt_` 开头的随机串 |
+| `url` | string | 带票据的下载地址（相对路径），如 `/api/v1/files/88213/download?ticket=dt_…` |
+| `expires_at` | string | 失效时间，签发后 5 分钟 |
+
+规则：
+
+- 5 分钟内有效，只能用一次：第一次下载请求到达时即作废（存 Redis，取用即删）。
+- 只能下载签发时指定的文件；下载时按签发人的身份重新校验权限。
+- 票据是 [README.md](../README.md)「认证」里“令牌不放进 URL”的唯一例外：服务端访问日志把 `ticket` 参数的值替换成 `***`，票据不写进任何日志。
+- 浏览器端拿到 `url` 后用 `<a href download>` 交给浏览器下载。
+- 浏览器原生下载中断后，浏览器自带的“继续”会因票据已用过而失败，需要重新点下载（待确认）。
+
+错误：`not_found`（404）、`file_gone`（410）、`rate_limited`（429）。
+
+```json
+{"ticket": "dt_7Hk2xQ9mR4tV8wZ1", "url": "/api/v1/files/88213/download?ticket=dt_7Hk2xQ9mR4tV8wZ1", "expires_at": "2027-01-11T01:47:10.000Z"}
+```
+
+## GET /api/v1/files/{file_id}/thumbnail
+
+图片缩略图。谁能调：有权访问的人。
+
+- 只有图片（JPG、PNG、GIF、WebP、BMP）有缩略图：上传完成后由 im-worker 异步生成，最长边 400 像素（小图不放大），同样加密存储；GIF 取第一帧。
+- 格式为 JPEG（待确认），客户端按 `Content-Type` 处理，不要写死。
+- 响应头同下载，只是 `Content-Type` 为图片类型。
+- 浏览器端用 `fetch` 带 `Authorization` 取回后转成 blob 地址显示（`<img>` 不能带请求头）；原图同样，用 `/preview/content`。
+- 同一内容的缩略图随 blob 共享，只生成一次。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `preview_not_ready` | 409 | 缩略图还在生成，客户端先显示占位，稍后再取 | `status`：`pending` |
+| `preview_unavailable` | 409 | 不是图片，或缩略图生成失败 | `reason`：`type_unsupported` 或 `convert_failed` |
+| `not_found`、`file_gone` | 404、410 | 同下载 | — |
+
+## GET /api/v1/files/{file_id}/preview
+
+预览状态。谁能调：有权访问的人。B 的「公告与文件库」、C 的预览界面按它显示生成中、失败、不支持的提示。
+
+按文件类型决定预览方式（技术设计「缩略图与预览」）：
+
+| 文件类型（扩展名） | kind | 处理 |
+| --- | --- | --- |
+| 图片：jpg、jpeg、png、gif、webp、bmp | `image` | 返回原图，客户端直接显示 |
+| PDF：pdf | `pdf` | 返回原文件，客户端用 PDF.js 显示 |
+| Word、Excel、PowerPoint、WPS 文字/表格/演示：doc、docx、xls、xlsx、ppt、pptx、wps、et、dps | `office` | im-worker 经 Gotenberg 转成 PDF 后用 PDF.js 显示；超过 100 MB 不转换 |
+| 文本与代码：txt、log、md、csv、json、xml、yaml、yml、ini、conf、sql、sh、bat、ps1、py、go、java、js、ts、c、h、cpp、cs 等 | `text` | 返回前 1 MB，按纯文本显示 |
+| HTML、SVG 等可执行内容：html、htm、xhtml、xht、shtml、svg、svgz、mht、mhtml | `none` | 不在线渲染，只能下载 |
+| 视频、音频、压缩包和其他 | `none` | 显示文件图标，只能下载 |
+
+响应 200（预览状态对象，文件对象里的 `preview` 也是它）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `kind` | string | `image`、`pdf`、`office`、`text`、`none` |
+| `status` | string | `ready` 可以取预览内容；`queued` 排队等待转换；`converting` 转换中；`failed` 转换失败；`unsupported` 不支持预览 |
+| `reason` | string | `failed`、`unsupported` 时的原因：`unsafe_type`（可执行内容）、`type_unsupported`（类型不支持）、`too_large`（Office 文件超过 100 MB）、`convert_failed`、`convert_timeout`（超过 120 秒） |
+| `content_type` | string | `ready` 时预览内容的类型，如 `application/pdf`、`text/plain; charset=utf-8`、`image/png` |
+| `truncated` | boolean | `text`：文件超过 1 MB，只返回前 1 MB |
+
+- Office 文件上传完成后自动排队转换（≤ 100 MB、单个 120 秒超时、同时最多 2 个，技术设计「Office 转换」），结果作为新的加密 blob 保存；同一内容只转换一次，随 blob 共享。首次请求预览时如果还没有转换任务（例如功能上线前上传的文件），补排一次。
+- 转换没有百分比进度，只有 `queued`、`converting` 两种状态；客户端每 3 秒查一次（待确认）。
+- `failed`、`unsupported` 时客户端提示“暂不支持预览，请下载查看”。
+
+```json
+{"kind": "office", "status": "converting"}
+```
+
+```json
+{"kind": "none", "status": "unsupported", "reason": "unsafe_type"}
+```
+
+## GET /api/v1/files/{file_id}/preview/content
+
+预览内容。谁能调：有权访问的人。写操作日志。
+
+| kind | 返回内容 | Content-Type |
+| --- | --- | --- |
+| `image` | 原图 | 图片类型，如 `image/png` |
+| `pdf` | 原文件 | `application/pdf` |
+| `office` | 转换后的 PDF（原文件不下载到本机，原型 FilePreview） | `application/pdf` |
+| `text` | 前 1 MB 转成 UTF-8：先按 UTF-8 解码，不是合法 UTF-8 时按 GB18030 解码；截断在完整字符处（待确认） | `text/plain; charset=utf-8` |
+
+- 支持单段 Range（PDF.js 按区间加载大文件）。
+- 响应头同下载：`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；客户端用 `fetch` 取回后交给 PDF.js 或按纯文本显示，不在新窗口直接打开。
+
+错误：
+
+| code | HTTP | 含义 | details |
+| --- | --- | --- | --- |
+| `preview_not_ready` | 409 | Office 文件还在转换 | `status`：`queued` 或 `converting` |
+| `preview_unavailable` | 409 | 不支持预览或转换失败，只能下载 | `reason` |
+| `not_found`、`file_gone`、`range_not_satisfiable` | 404、410、416 | 同下载 | — |
+
+## 规则
+
+### 操作日志
+
+| 动作 | 何时写 | 记录内容 |
+| --- | --- | --- |
+| 下载文件 | 每次下载（带或不带票据）；同一终端对同一文件 10 分钟内的 Range 续传请求只记一条（待确认） | 用户、终端、IP、文件 ID、文件名、所属会话或空间、是否用票据 |
+| 预览文件 | 取预览内容时；同一终端对同一文件 10 分钟内的后续请求（如 PDF.js 的区间请求）只记一条 | 同上 |
+
+- 不记文件内容、票据和令牌。
+- 动作名和日志结构以 [audit.md](audit.md) 为准。
+
+### 频率限制
+
+| 项目 | 限额（待确认） |
+| --- | --- |
+| 创建上传 | 每人每分钟 60 次 |
+| 未完成的上传会话 | 每人同时最多 20 个 |
+| 分块上传 | 每人同时最多 6 个请求（够两个文件各 3 路并发） |
+| 申请下载票据 | 每人每分钟 60 次 |
+
+超过时返回 429 `rate_limited` 和 `Retry-After`。
+
+### 保留期与清理
+
+- 文件保留期按文件记录的创建时间计算（原型 AdminSystem：“按上传时间计算”）；到期后不能再访问，返回 `file_gone`（`expired`），随后由每日清理删除。设置和清理任务见 [admin.md](admin.md)。
+- 没有任何文件记录引用的 blob，宽限 24 小时后删除（技术设计「回收与容量」）。
+
+### 安全
+
+- 所有返回文件字节的接口都带 `attachment` 和 `nosniff`，防止上传的 HTML 被当作网页打开（技术设计「页面安全」）。
+- 秒传挑战会让上传者知道“服务器上已有相同内容”，这是秒传的固有代价；挑战带随机数，只知道哈希值拿不到文件。
+- 上传会话只有创建者能操作，其他人用 `upload_id` 一律得到 `not_found`。
+
+## 完整示例：断点续传
+
+1. 创建上传，服务器没有相同文件：
+
+```json
+{"upload_id": "up_01JH9A…", "status": "uploading", "name": "数据库备份-1213.tar.gz", "size": 2254857830,
+ "sha256": "9a0c3e5b7d1f2a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c", "purpose": "chat", "conv_id": 2048,
+ "chunk_size": 8388608, "chunk_count": 269, "received": "AAAA…", "received_count": 0, "parallel": 3,
+ "created_at": "2027-01-11T01:20:00.000Z", "expires_at": "2027-01-18T01:20:00.000Z"}
+```
+
+2. 3 路并发上传分块；上传到 37% 时断网。
+3. 网络恢复后查询会话，按 `received` 只传缺的块（原型 FileTransfer：“从断点 37% 继续”）。
+4. 全部到齐后完成：
+
+```json
+{"upload_id": "up_01JH9A…", "status": "completed", "name": "数据库备份-1213.tar.gz", "size": 2254857830,
+ "sha256": "9a0c3e5b7d1f2a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c", "purpose": "chat", "conv_id": 2048,
+ "chunk_size": 8388608, "chunk_count": 269, "received": "//…", "received_count": 269, "parallel": 3,
+ "file": {"id": 88240, "name": "数据库备份-1213.tar.gz", "size": 2254857830, "mime": "application/gzip",
+          "sha256": "9a0c3e5b7d1f2a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c", "purpose": "chat", "conv_id": 2048,
+          "uploader_kind": "user", "uploader_id": 9, "created_at": "2027-01-11T01:27:40.512Z",
+          "thumb_status": "none", "preview": {"kind": "none", "status": "unsupported", "reason": "type_unsupported"}},
+ "created_at": "2027-01-11T01:20:00.000Z", "expires_at": "2027-01-18T01:20:00.000Z"}
+```
+
+5. 发 `file` 消息：`{"file": {"id": 88240}}`。
+
+## 待确认
+
+1. **文件名规则**：本文要求 1–255 个字符，不能含 `/ \ : * ? " < > |` 和控制字符，否则返回 `invalid_request`（拒绝而不是替换）。需求和技术设计没有规定，请负责人确认。
+2. **空文件**：本文不允许上传 0 字节文件（秒传挑战和分块都无从做起）。如需支持，可在创建上传时直接完成。
+3. **秒传挑战加随机数**：技术设计写“客户端回传该区间的 SHA-256”。文件不大于区间长度时，区间就是整个文件，只知道哈希值的人也能答对，所以本文要求在区间字节前加服务端给的随机数再算哈希。请技术负责人确认后同步改技术设计。
+4. **秒传答错后的处理**：本文每个会话只给一次挑战，答错后转为普通分块上传，不再给第二次。
+5. **用不掉的文件**：已上传但 7 天内没被消息引用、没建目录项、没随公告发布的文件记录，本文按无人引用清理。技术设计只写了消息过保留期和文件库彻底删除两种情况。
+6. **一条聊天文件记录只属于一条消息**：为了让撤回、保留期按消息各自生效，同一文件每被发一次就新建一条记录。这需要 files 表记录所属消息（技术设计的 files 表只有 `conv_id` 或 `space_id`），也需要一列 `purpose` 来区分公告附件和开放接口上传的文件。
+7. **下载票据和浏览器的“继续”**：票据用后作废，浏览器原生下载中断后的“继续”会失败，用户需要重新点下载。如需支持，可改为票据在 5 分钟内可多次用于同一文件的 Range 请求。
+8. **操作日志的合并**：同一终端对同一文件 10 分钟内的 Range 请求、PDF.js 区间请求只记一条；缩略图不记。技术设计只写“下载、预览动作写入操作日志”。
+9. **频率限制的数值**：「频率限制」一节的数值都是草拟，「文件上传、加密存储与下载」实现时按压测结果定。
+10. **缩略图格式**：本文用 JPEG（透明背景填白色），客户端按 `Content-Type` 处理。
+11. **文本预览的编码**：本文先按 UTF-8、再按 GB18030 解码，统一转成 UTF-8 返回；技术设计只写“按纯文本显示”。
+12. **Office 转换进度**：C 的交付项写“转换中显示进度”，但 Gotenberg 不提供百分比，本文只给 `queued`、`converting`，客户端轮询间隔 3 秒。
+13. **Office 以外的文档格式**：ODF（odt、ods、odp）、RTF 等技术设计没有列出，本文按只能下载处理；如需预览，在「验证：Office 预览」里一并评估。
+14. **类型白名单下没有扩展名的文件**：本文拒绝。
+15. **浏览器端大文件哈希**：如果「验证：浏览器端大文件上传」不通过、采用“超过阈值的文件不做秒传”的备选，浏览器端可能来不及先算整文件哈希，届时 `sha256` 要改为可选、由服务端在完成时计算，属于协议变更。
+16. **审计员取聊天文件**：本文的接口不对审计员开放，审计员走 [audit.md](audit.md)；审计接口复用本文的下载实现，见 audit.md。

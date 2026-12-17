@@ -3,6 +3,8 @@
 packages:
   - path: "im/server/internal/protocol"
     output_path: "../web/packages/protocol/src/generated.ts"
+    type_mappings:
+      time.Time: "string /* RFC 3339 时间，UTC */"
     frontmatter: |
       // 由 make gen 根据 server/internal/protocol 生成，请勿手改。
       // 字段含义、错误码和示例见 docs/api/。
