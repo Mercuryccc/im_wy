@@ -1,7 +1,7 @@
 // Package config 从环境变量读取服务配置。
 //
 // 骨架阶段只有监听地址和停机等待时间；MySQL、Redis、RabbitMQ、Elasticsearch
-// 等连接配置随用到它们的任务卡（A-05、A-27 等）加入。
+// 等连接配置随用到它们的交付项（「账号、登录与终端」「Redis 与异步任务框架」等）加入。
 package config
 
 import (
@@ -13,7 +13,7 @@ import (
 // Config 是 im-server 和 im-worker 共用的配置。
 type Config struct {
 	// HTTPAddr 是 HTTP 监听地址，环境变量 IM_HTTP_ADDR，默认 ":8080"。
-	// 生产环境由 A-11、A-16 改为 443 + 服务器证书。
+	// 生产环境由「证书、地址表与补传」「imctl、离线包、备份恢复与升级」改为 443 + 服务器证书。
 	HTTPAddr string
 	// ShutdownTimeout 是收到停止信号后等待请求处理完的最长时间，
 	// 环境变量 IM_SHUTDOWN_TIMEOUT（Go 时长格式，如 "15s"），默认 15 秒。

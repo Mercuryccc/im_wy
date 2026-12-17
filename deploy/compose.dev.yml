@@ -58,8 +58,8 @@ services:
     build:
       context: ./elasticsearch
       args:
-        # 版本须与 IK 分词插件完全一致，在 A-02 锁定后写进 deploy/dev.env。
-        ES_VERSION: ${ES_VERSION:?请先在 deploy/dev.env 里填写 A-02 锁定的 Elasticsearch 版本}
+        # 版本须与 IK 分词插件完全一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后写进 deploy/dev.env。
+        ES_VERSION: ${ES_VERSION:?请先在 deploy/dev.env 里填写「验证：搜索、异步任务与并发」锁定的 Elasticsearch 版本}
     environment:
       discovery.type: single-node
       ES_JAVA_OPTS: -Xms1g -Xmx1g
@@ -77,7 +77,7 @@ services:
       retries: 30
 
   gotenberg:
-    # 生产用自建镜像（加中文字体，A-03）；开发先用官方镜像。
+    # 生产用自建镜像（加中文字体，见「工程与技术验证 · 验证：Office 预览」）；开发先用官方镜像。
     image: gotenberg/gotenberg:8
     ports:
       - "127.0.0.1:3000:3000"

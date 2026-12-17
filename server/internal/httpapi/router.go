@@ -1,7 +1,7 @@
 // Package httpapi 组装 Gin 路由。
 //
 // Gin 只用在 HTTP 这一层：handler 只做参数绑定、校验和权限检查，
-// gin.Context 不传进业务层；各业务模块的路由在各自的任务卡里注册进来。
+// gin.Context 不传进业务层；各业务模块的路由在各自的交付项里注册进来。
 package httpapi
 
 import (
@@ -23,7 +23,7 @@ type HealthResponse struct {
 func NewRouter() *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	// 不用 gin.Logger：它会把查询串写进日志；访问日志在 A-18 统一实现，并过滤敏感字段。
+	// 不用 gin.Logger：它会把查询串写进日志；访问日志在「安全加固」统一实现，并过滤敏感字段。
 	r.Use(gin.Recovery())
 
 	r.GET("/healthz", func(c *gin.Context) {
