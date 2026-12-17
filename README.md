@@ -1,6 +1,6 @@
 # 局域网 IM 工作台
 
-单位内网专用的聊天与协同系统：单聊、群聊、文件、公告、文件库、管理后台、审计、开放平台与统一认证、AI 助手；服务器都连不上时，桌面端自动切到局域网直连。
+单位内网专用的聊天与协同系统：单聊、群聊、文件、公告、文件库、管理后台、审计、开放平台与统一认证、AI 助手；服务器都连不上时，桌面端和手机端自动切到局域网直连。
 
 ## 资料
 
@@ -20,15 +20,17 @@ server/      Go 服务端（im-server、im-worker、imctl）
   internal/    各业务模块；protocol 是前后端协议的唯一定义
   migrations/  数据库迁移（golang-migrate，只向前）
   queries/     SQL 语句（sqlc 生成 Go 代码）
-web/         pnpm 工作区：packages/protocol（生成的协议类型）、core、ui，apps/client、admin（B-01）
+web/         pnpm 工作区：packages/protocol（生成的协议类型）、core、ui，apps/client、admin（C-10）
 desktop/     Tauri 2 Windows 客户端（C-01）
+android/     安卓 App，Kotlin（B-27 建立，目前还没有）
+harmony/     鸿蒙 App，ArkTS（B-28 建立，目前还没有）
 deploy/      Compose 文件、自建镜像、离线打包脚本
 docs/        需求、计划、原型、接口文档
 ```
 
 ## 开发
 
-需要 GNU make、Go（版本见 `server/go.mod`）、Docker 与 Compose v2；前端另需 Node.js 和 pnpm（B-01）；Windows 客户端另需在 Windows 上装 Rust 和 Tauri 2 的构建依赖（C-01）。
+需要 GNU make、Go（版本见 `server/go.mod`）、Docker 与 Compose v2；前端另需 Node.js 和 pnpm（C-10）；Windows 客户端另需在 Windows 上装 Rust 和 Tauri 2 的构建依赖（C-01）；安卓和鸿蒙 App 另需各自的开发环境（B-26 确定）。
 
 首次准备（在 `server/` 下，版本号按技术验证锁定的填写，写进 go.mod 后提交 go.mod 和 go.sum）：
 

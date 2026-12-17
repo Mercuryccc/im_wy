@@ -22,8 +22,8 @@
 | 文件 | 内容 | 提供方 | 使用方 | 状态 |
 | --- | --- | --- | --- | --- |
 | README.md（本页） | 通用约定、通用错误码、变更记录 | — | 全部 | 草案 |
-| [ws.md](ws.md) | WebSocket 连接、帧格式、auth、ping、res、强制下线 | A-05、A-07 | B-06、B-07 | 草案 |
-| [http/auth.md](http/auth.md) | 登录、刷新、登出、改密、自助注册 | A-05 | B-06 | 草案 |
+| [ws.md](ws.md) | WebSocket 连接、帧格式、auth、ping、res、强制下线 | A-05、A-07 | C-13、C-14、B-27、B-28 | 草案 |
+| [http/auth.md](http/auth.md) | 登录、刷新、登出、改密、自助注册 | A-05 | C-13、B-33、B-39 | 草案 |
 
 后续文件随任务卡加入：
 
@@ -37,7 +37,7 @@
 | http/notices.md、http/spaces.md | A-12 |
 | http/admin.md | A-13、A-15、A-16、A-17 |
 | http/audit.md | A-14 |
-| http/ai.md | B-20 至 B-25 |
+| http/ai.md | C-25 至 C-30 |
 | open/openapi.yaml | A-19、A-26 |
 | hooks.md | A-20 |
 | sso.md | A-21、A-22 |
@@ -124,3 +124,4 @@
 | 任务卡 | 文件 | 变更 |
 | --- | --- | --- |
 | A-01 | README.md、ws.md、http/auth.md | 建立接口文档目录、通用约定和错误码；登录与 WebSocket 连接的草案 |
+| A-01 | README.md、ws.md、http/auth.md | 开发计划改为 A 服务端、B 手机端、C 前端与 AI：前端和 AI 的卡移交 C 并重新编号（登录与连接层 B-06→C-13，主界面 B-07→C-14，AI 卡 B-20 至 B-25→C-25 至 C-30），新增手机端使用方 B-27 至 B-44；`ai.delta` 的定义方 B-21→C-26；只改任务卡编号，没有接口或字段变更 |

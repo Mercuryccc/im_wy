@@ -3,7 +3,7 @@
 **状态**：草案。
 
 - 本文定义连接、帧格式，以及 `auth`、`ping`、`pong`、`res` 和强制下线（`event.push` 的 `kicked`）。
-- 提供方：A-05、A-07；使用方：B-06、B-07。
+- 提供方：A-05、A-07；使用方：C-13、C-14、B-27、B-28。
 - 其余帧的字段在对应任务卡开工时补进来（见文末「其余帧」）。
 
 ## 连接
@@ -118,7 +118,7 @@
 | `msg.send`、`msg.push`、`sync.convs` | 见技术设计「帧类型」 | A-07 | 待定义 |
 | `sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall` | 同上 | A-08 | 待定义 |
 | `sync.offline`、`p2p.peers` | 同上 | A-11 | 待定义 |
-| `ai.delta` | 同上 | B-21 | 待定义 |
+| `ai.delta` | 同上 | C-26 | 待定义 |
 
 ## 待确认
 

@@ -18,5 +18,5 @@ const (
 	FrameReadPush    = "read.push"    // 服务端 → 客户端：已读变化（A-08）
 	FrameEventPush   = "event.push"   // 服务端 → 客户端：事件，含强制下线（A-05、A-08）
 	FrameP2PPeers    = "p2p.peers"    // 服务端 → 客户端：降级用的地址表（A-11）
-	FrameAIDelta     = "ai.delta"     // 服务端 → 客户端：AI 输出增量（B-21）
+	FrameAIDelta     = "ai.delta"     // 服务端 → 客户端：AI 输出增量（C-26）
 )
