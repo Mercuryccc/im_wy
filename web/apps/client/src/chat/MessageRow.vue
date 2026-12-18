@@ -1,0 +1,696 @@
+<script setup lang="ts">
+/**
+ * 消息流里的一行：日期分隔线、系统提示（含“你撤回了一条消息 · 重新编辑”）、消息。
+ * 消息分他人的（头像 + 姓名 / 角色 / 时间 + 气泡）和本人的（蓝色气泡 + 左侧一列：操作“…”、已读人数）。
+ * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人 2 分钟内的消息或群主 / 群管理员显示。
+ * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
+ */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ImFace from '../components/ImFace.vue'
+import ImIcon from '../components/ImIcon.vue'
+import ImPop from '../components/ImPop.vue'
+import { copyText } from '../im/clipboard'
+import { toast } from '../im/notify'
+import ReadList from './ReadList.vue'
+import type { MessageVM, RowVM } from './rows'
+
+const REMIND_LIMIT_MS = 3 * 86_400_000
+
+const props = defineProps<{
+  vm: RowVM
+  avatarOf: (userId: number) => number | undefined
+  nameOf: (userId: number) => string | undefined
+  /** 跳转到的消息高亮一下。 */
+  highlight: boolean
+  /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
+  now: number
+}>()
+
+const emit = defineEmits<{
+  quote: [vm: MessageVM]
+  recall: [vm: MessageVM]
+  reedit: [text: string]
+  resend: [vm: MessageVM]
+  remind: [vm: MessageVM]
+  locate: [seq: number | undefined, msgId: string]
+  /** 由后续交付项接入的功能（转发、多选、存入文件库）。 */
+  pending: [label: string]
+}>()
+
+const msg = computed(() => (props.vm.kind === 'message' ? props.vm : undefined))
+const menuOpen = ref(false)
+const readsOpen = ref(false)
+/** 本人消息距离撤回时限还剩多少毫秒；菜单打开期间每秒更新。 */
+const leftMs = ref(0)
+let timer: ReturnType<typeof setInterval> | undefined
+
+function syncLeft(): void {
+  const deadline = msg.value?.recallDeadline
+  leftMs.value = deadline === undefined ? -1 : deadline - Date.now()
+}
+
+watch(menuOpen, (open) => {
+  if (timer) clearInterval(timer)
+  timer = undefined
+  if (!open) return
+  syncLeft()
+  timer = setInterval(() => {
+    syncLeft()
+    // 时限到了：不是“随时可撤回”的情况就收起菜单
+    if (leftMs.value <= 0 && msg.value?.recallDeadline !== undefined) {
+      menuOpen.value = false
+      toast('超过 2 分钟，不能再撤回', 'warn')
+    }
+  }, 1000)
+})
+
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+})
+
+const showRecall = computed(() => !!msg.value?.canRecall && (msg.value.recallDeadline === undefined || leftMs.value > 0))
+
+const leftLabel = computed(() => {
+  if (leftMs.value <= 0 || msg.value?.recallDeadline === undefined) return ''
+  const total = Math.ceil(leftMs.value / 1000)
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return minutes > 0 ? `剩 ${minutes} 分 ${seconds} 秒` : `剩 ${seconds} 秒`
+})
+
+const canRemind = computed(() => !!msg.value && props.now - msg.value.createdAt <= REMIND_LIMIT_MS)
+
+function openMenu(): void {
+  readsOpen.value = false
+  menuOpen.value = !menuOpen.value
+}
+
+function openReads(): void {
+  menuOpen.value = false
+  readsOpen.value = !readsOpen.value
+}
+
+async function copy(): Promise<void> {
+  menuOpen.value = false
+  const ok = await copyText(msg.value?.text ?? '')
+  toast(ok ? '已复制' : '复制失败，请手动选择文字', ok ? 'ok' : 'bad')
+}
+</script>
+
+<template>
+  <div
+    class="row"
+    :class="{ hl: highlight }"
+  >
+    <div
+      v-if="vm.kind === 'date'"
+      class="dv"
+    >
+      {{ vm.label }}
+    </div>
+
+    <div
+      v-else-if="vm.kind === 'system'"
+      class="sys rcl"
+    >
+      <span>{{ vm.text }}</span>
+      <button
+        v-if="vm.canReedit"
+        type="button"
+        class="btn btn-t btn-sm"
+        @click="emit('reedit', vm.originalText)"
+      >
+        重新编辑
+      </button>
+    </div>
+
+    <div
+      v-else-if="vm.kind === 'message' && vm.mine"
+      class="mine ma"
+    >
+      <div class="mcol">
+        <div
+          class="bub my"
+          :class="{ pending: vm.state }"
+        >
+          <button
+            v-if="vm.quote"
+            type="button"
+            class="qt"
+            @click="emit('locate', vm.quote.seq, vm.quote.msgId)"
+          >
+            <b>{{ vm.quote.who }}</b>
+            <span class="ell">{{ vm.quote.text }}</span>
+          </button>
+          <template v-if="vm.segments.length">
+            <template
+              v-for="(seg, i) in vm.segments"
+              :key="i"
+            >
+              <a
+                v-if="seg.type === 'link'"
+                :href="seg.href"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ seg.text }}</a>
+              <span
+                v-else-if="seg.type === 'mention'"
+                class="at"
+              >{{ seg.text }}</span>
+              <template v-else>
+                {{ seg.text }}
+              </template>
+            </template>
+          </template>
+          <span
+            v-else
+            class="other"
+          >{{ vm.summary }}</span>
+        </div>
+        <span
+          v-if="vm.state === 'sending'"
+          class="stt"
+        >
+          <ImIcon
+            name="history"
+            :size="14"
+          />发送中…
+        </span>
+        <span
+          v-else-if="vm.state === 'failed'"
+          class="stt tx-bad"
+        >
+          {{ vm.error || '发送失败' }}
+          <button
+            type="button"
+            class="btn btn-t btn-sm"
+            @click="emit('resend', vm)"
+          >
+            重发
+          </button>
+        </span>
+      </div>
+      <div class="mside">
+        <ImPop
+          :open="menuOpen"
+          role="menu"
+          label="消息操作"
+          focus-on-open
+          @close="menuOpen = false"
+        >
+          <template #trigger>
+            <button
+              type="button"
+              class="ib sm mo"
+              aria-label="消息操作"
+              aria-haspopup="menu"
+              :aria-expanded="menuOpen"
+              @click="openMenu"
+            >
+              <ImIcon
+                name="more"
+                :size="18"
+              />
+            </button>
+          </template>
+          <div class="menu cm">
+            <button
+              v-if="vm.canQuote"
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('quote', vm)"
+            >
+              <ImIcon
+                name="reply"
+                :size="16"
+              />引用回复
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('pending', '转发')"
+            >
+              <ImIcon
+                name="forward"
+                :size="16"
+              />转发
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('pending', '多选')"
+            >
+              <ImIcon
+                name="multi-select"
+                :size="16"
+              />多选
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('pending', '存入文件库')"
+            >
+              <ImIcon
+                name="store"
+                :size="16"
+              />存入文件库
+            </button>
+            <button
+              v-if="vm.text"
+              type="button"
+              role="menuitem"
+              @click="copy"
+            >
+              <ImIcon
+                name="copy"
+                :size="16"
+              />复制
+            </button>
+            <hr>
+            <button
+              v-if="showRecall"
+              type="button"
+              class="dg"
+              role="menuitem"
+              @click="menuOpen = false; emit('recall', vm)"
+            >
+              <ImIcon
+                name="recall"
+                :size="16"
+              />撤回<span
+                v-if="leftLabel"
+                class="kd num"
+              >{{ leftLabel }}</span>
+            </button>
+            <p class="mnote">
+              发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器供审计。
+            </p>
+          </div>
+        </ImPop>
+        <ImPop
+          v-if="vm.read"
+          :open="readsOpen"
+          label="已读名单"
+          @close="readsOpen = false"
+        >
+          <template #trigger>
+            <button
+              type="button"
+              class="rd num"
+              aria-haspopup="dialog"
+              :aria-expanded="readsOpen"
+              @click="openReads"
+            >
+              <ImIcon
+                name="check-read"
+                :size="14"
+              />
+              {{ vm.read.read.length }} 人已读
+            </button>
+          </template>
+          <ReadList
+            :read="vm.read.read"
+            :unread="vm.read.unread"
+            :name-of="nameOf"
+            :avatar-of="avatarOf"
+            :can-remind="canRemind"
+            @remind="readsOpen = false; emit('remind', vm)"
+            @close="readsOpen = false"
+          />
+        </ImPop>
+      </div>
+    </div>
+
+    <div
+      v-else
+      class="msg"
+    >
+      <ImFace
+        :name="vm.senderName"
+        :shape="vm.senderKind === 'user' ? 'person' : 'square'"
+        :size="36"
+        :user="vm.senderKind === 'user' && vm.senderId !== undefined ? { id: vm.senderId, avatar_ver: avatarOf(vm.senderId) } : undefined"
+      />
+      <div class="mb">
+        <span class="who">
+          <b>{{ vm.senderName }}</b>
+          <span
+            v-if="vm.roleTag"
+            class="tg"
+          >{{ vm.roleTag }}</span>
+          <span
+            v-if="vm.tag"
+            class="tg"
+            :class="{ am: vm.tag === 'AI' }"
+          >{{ vm.tag }}</span>
+          <span class="num">{{ vm.time }}</span>
+          <ImPop
+            :open="menuOpen"
+            role="menu"
+            label="消息操作"
+            focus-on-open
+            @close="menuOpen = false"
+          >
+            <template #trigger>
+              <button
+                type="button"
+                class="ib sm mo"
+                aria-label="消息操作"
+                aria-haspopup="menu"
+                :aria-expanded="menuOpen"
+                @click="openMenu"
+              >
+                <ImIcon
+                  name="more"
+                  :size="18"
+                />
+              </button>
+            </template>
+            <div class="menu cm">
+              <button
+                v-if="vm.canQuote"
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('quote', vm)"
+              >
+                <ImIcon
+                  name="reply"
+                  :size="16"
+                />引用回复
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('pending', '转发')"
+              >
+                <ImIcon
+                  name="forward"
+                  :size="16"
+                />转发
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('pending', '多选')"
+              >
+                <ImIcon
+                  name="multi-select"
+                  :size="16"
+                />多选
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('pending', '存入文件库')"
+              >
+                <ImIcon
+                  name="store"
+                  :size="16"
+                />存入文件库
+              </button>
+              <button
+                v-if="vm.text"
+                type="button"
+                role="menuitem"
+                @click="copy"
+              >
+                <ImIcon
+                  name="copy"
+                  :size="16"
+                />复制
+              </button>
+              <hr>
+              <button
+                v-if="showRecall"
+                type="button"
+                class="dg"
+                role="menuitem"
+                @click="menuOpen = false; emit('recall', vm)"
+              >
+                <ImIcon
+                  name="recall"
+                  :size="16"
+                />撤回<span
+                  v-if="leftLabel"
+                  class="kd num"
+                >{{ leftLabel }}</span>
+              </button>
+              <p class="mnote">
+                发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器供审计。
+              </p>
+            </div>
+          </ImPop>
+        </span>
+        <div
+          class="bub"
+          :class="{ other: !vm.segments.length }"
+        >
+          <button
+            v-if="vm.quote"
+            type="button"
+            class="qt"
+            @click="emit('locate', vm.quote.seq, vm.quote.msgId)"
+          >
+            <b>{{ vm.quote.who }}</b>
+            <span class="ell">{{ vm.quote.text }}</span>
+          </button>
+          <template v-if="vm.segments.length">
+            <template
+              v-for="(seg, i) in vm.segments"
+              :key="i"
+            >
+              <a
+                v-if="seg.type === 'link'"
+                :href="seg.href"
+                target="_blank"
+                rel="noopener noreferrer"
+              >{{ seg.text }}</a>
+              <span
+                v-else-if="seg.type === 'mention'"
+                class="at"
+              >{{ seg.text }}</span>
+              <template v-else>
+                {{ seg.text }}
+              </template>
+            </template>
+          </template>
+          <span
+            v-else
+            class="other"
+          >{{ vm.summary }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.row {
+  padding: 0 24px 16px;
+  border-radius: var(--r-card);
+}
+.row.hl {
+  animation: row-flash 2s ease-out;
+}
+@keyframes row-flash {
+  0%,
+  50% {
+    background: var(--sel);
+  }
+  100% {
+    background: transparent;
+  }
+}
+/* 消息行（原型 ModeLight 的 .msg / .mine / .bub …） */
+.msg {
+  display: flex;
+  gap: 12px;
+  max-width: 680px;
+}
+.mb {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.who b {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink2);
+}
+.bub {
+  max-width: 560px;
+  padding: 10px 16px;
+  border: 1px solid var(--bub-ln);
+  border-radius: 6px var(--r-bub) var(--r-bub) var(--r-bub);
+  background: var(--bub);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.bub.other {
+  color: var(--ink2);
+}
+.bub.pending {
+  opacity: 0.7;
+}
+.mine {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: 680px;
+  margin-left: auto;
+}
+.ma {
+  position: relative;
+  z-index: 2;
+  align-items: stretch;
+}
+.mcol {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.mside {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 4px;
+}
+.bub.my {
+  border-color: var(--me);
+  border-radius: var(--r-bub) 6px var(--r-bub) var(--r-bub);
+  background: var(--me);
+  color: var(--on-me);
+}
+.bub.my a {
+  color: inherit;
+  text-decoration: underline;
+}
+.rd {
+  height: 28px;
+  padding: 0 4px;
+  margin-right: -4px;
+  border: 0;
+  border-radius: var(--r-ctl-sm);
+  background: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.rd > :first-child {
+  color: var(--link);
+}
+.rd:hover {
+  background: var(--hv);
+}
+.rd[aria-expanded='true'] {
+  color: var(--link);
+}
+.at {
+  color: var(--link);
+  font-weight: 500;
+}
+.bub.my .at {
+  color: inherit;
+  font-weight: 600;
+}
+.qt {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-left: 2px solid var(--qt-ln);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink3);
+  text-align: left;
+  cursor: pointer;
+  white-space: normal;
+}
+.qt b {
+  flex: none;
+  font-weight: 500;
+  color: var(--ink2);
+}
+.qt:hover span {
+  text-decoration: underline;
+}
+.bub.my .qt {
+  color: var(--on-me);
+  border-left-color: var(--on-me);
+  opacity: 0.9;
+}
+.bub.my .qt b {
+  color: inherit;
+}
+.stt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.sys.rcl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+/* 操作“…”：消息行悬停、键盘聚焦或菜单打开时出现 */
+.mo {
+  display: none;
+  color: var(--ink3);
+}
+.row:hover .mo,
+.row:focus-within .mo,
+.mo[aria-expanded='true'] {
+  display: inline-flex;
+}
+.mo[aria-expanded='true'] {
+  background: var(--hv);
+  color: var(--ink);
+}
+.cm {
+  width: 256px;
+}
+.kd {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.mnote {
+  margin: 4px 0 0;
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--hl);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+  white-space: normal;
+}
+</style>

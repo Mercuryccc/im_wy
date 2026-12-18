@@ -1,0 +1,169 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { Conv, ConvMember } from '@im/protocol'
+import { im } from '../../client'
+import GroupSettingsDrawer from '../GroupSettingsDrawer.vue'
+import { member, nextFrame, track, useFakeLayout } from '../../test/support'
+
+// 群设置自己取群资料和成员：把连接层换成桩；本人固定是王强（9）
+vi.mock('../../client', () => ({
+  im: {
+    state: 'anonymous',
+    onStateChange: () => () => {},
+    onPush: () => () => {},
+    convs: { get: vi.fn(), members: vi.fn() },
+  },
+}))
+vi.mock('../../im/session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../im/session')>()
+  const { ref } = await import('vue')
+  return { ...actual, meId: ref(9) }
+})
+
+useFakeLayout(800)
+
+const ME = 9
+
+async function open(conv: Partial<Conv>, roles: Array<[number, string]>): Promise<ReturnType<typeof mountDrawer>> {
+  const members: ConvMember[] = roles.map(([id, role]) => member(id, { [ME]: '王强', 12: '赵磊', 21: '李娜', 31: '刘洋' }[id]!, role))
+  vi.mocked(im.convs.get).mockResolvedValue({
+    id: 3001,
+    type: 'group',
+    name: '项目周会',
+    member_count: members.length,
+    max_seq: 40,
+    role: 'member',
+    status: 'active',
+    joined_seq: 0,
+    read_seq: 40,
+    unread: 0,
+    pinned: false,
+    muted: false,
+    created_at: '2026-12-01T00:00:00.000Z',
+    ...conv,
+  })
+  vi.mocked(im.convs.members).mockResolvedValue({ items: members })
+  const wrapper = mountDrawer()
+  await flushPromises()
+  await nextFrame()
+  await flushPromises()
+  return wrapper
+}
+
+function mountDrawer() {
+  return track(mount(GroupSettingsDrawer, { props: { convId: 3001 }, attachTo: document.body }))
+}
+
+type Wrapper = ReturnType<typeof mountDrawer>
+
+/** 成员页里某个人的那一行。 */
+function memberRow(wrapper: Wrapper, name: string) {
+  return wrapper.findAll('.vl-item .mr').find((row) => row.text().includes(name))
+}
+
+function buttonsOf(row: ReturnType<typeof memberRow> | undefined): string[] {
+  return row?.findAll('button').map((b) => b.text().trim()) ?? []
+}
+
+async function settingsTab(wrapper: Wrapper): Promise<void> {
+  await wrapper
+    .findAll('[role="tab"]')
+    .find((tab) => tab.text().includes('设置'))
+    ?.trigger('click')
+  await flushPromises()
+}
+
+function texts(wrapper: Wrapper, selector: string): string[] {
+  return wrapper.findAll(selector).map((el) => el.text().replace(/\s+/g, ' ').trim())
+}
+
+beforeEach(() => {
+  vi.mocked(im.convs.get).mockReset()
+  vi.mocked(im.convs.members).mockReset()
+})
+
+describe('群设置按角色显示入口', () => {
+  it('群主：设管理员、移出成员、转让群主、改名、群公告、全员禁言、解散；退出群聊不可用', async () => {
+    const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [21, 'admin'], [12, 'member'], [31, 'member']])
+    expect(wrapper.get('.drh .num').text()).toContain('你是群主')
+    expect(texts(wrapper, '.gsr .btn')).toContain('添加成员')
+    // 群主能移出任何人，包括群管理员（convs.md）
+    expect(buttonsOf(memberRow(wrapper, '李娜'))).toEqual(['取消管理员', '移出'])
+    expect(buttonsOf(memberRow(wrapper, '赵磊'))).toEqual(['设为管理员', '移出'])
+    expect(buttonsOf(memberRow(wrapper, '王强'))).toEqual([])
+    expect(texts(wrapper, '.note .btn')).toContain('转让群主…')
+
+    await settingsTab(wrapper)
+    expect(texts(wrapper, '.flb')).toEqual(['群名称', '群公告'])
+    expect(wrapper.get('#gs-mute-all').text()).toBe('全员禁言')
+    const leave = wrapper.findAll('.dz .btn').find((b) => b.text().includes('退出群聊'))
+    expect(leave?.attributes('disabled')).toBeDefined()
+    expect(leave?.attributes('title')).toContain('先转让群主')
+    expect(texts(wrapper, '.dz .btn')).toContain('解散群聊')
+  })
+
+  it('群管理员：能移出普通成员、改名、群公告、全员禁言、退群；不能设管理员、转让或解散', async () => {
+    const wrapper = await open({ owner_id: 12, role: 'admin' }, [[12, 'owner'], [21, 'admin'], [ME, 'admin'], [31, 'member']])
+    expect(wrapper.get('.drh .num').text()).toContain('你是群管理员')
+    expect(texts(wrapper, '.gsr .btn')).toContain('添加成员')
+    expect(buttonsOf(memberRow(wrapper, '赵磊'))).toEqual([])
+    expect(buttonsOf(memberRow(wrapper, '李娜'))).toEqual([])
+    expect(buttonsOf(memberRow(wrapper, '刘洋'))).toEqual(['移出'])
+    expect(texts(wrapper, '.note .btn')).toEqual([])
+
+    await settingsTab(wrapper)
+    expect(texts(wrapper, '.flb')).toEqual(['群名称', '群公告'])
+    expect(wrapper.find('#gs-mute-all').exists()).toBe(true)
+    expect(texts(wrapper, '.dz .btn')).toEqual(['退出群聊'])
+    expect(wrapper.get('.dz .btn').attributes('disabled')).toBeUndefined()
+  })
+
+  it('普通成员：能添加成员、能退群；看不到设管理员、移出、改名、群公告、全员禁言、解散', async () => {
+    const wrapper = await open({ owner_id: 12, role: 'member' }, [[12, 'owner'], [21, 'admin'], [ME, 'member'], [31, 'member']])
+    expect(wrapper.get('.drh .num').text()).toContain('你是群成员')
+    expect(texts(wrapper, '.gsr .btn')).toContain('添加成员')
+    for (const name of ['赵磊', '李娜', '刘洋']) expect(buttonsOf(memberRow(wrapper, name))).toEqual([])
+    expect(wrapper.get('.note').text()).toContain('群里的成员都可以添加成员')
+
+    await settingsTab(wrapper)
+    expect(texts(wrapper, '.flb')).toEqual([])
+    expect(wrapper.find('#gs-mute-all').exists()).toBe(false)
+    // @所有人 的系统规则照常显示
+    expect(wrapper.get('.sts').text()).toContain('仅群主和群管理员可以使用')
+    expect(texts(wrapper, '.dz .btn')).toEqual(['退出群聊'])
+  })
+
+  it('部门群：不显示拉人、移人、退群和解散；群管理员仍能改群公告、开全员禁言', async () => {
+    const wrapper = await open({ dept_id: 3, name: '信息技术部', role: 'admin' }, [[21, 'admin'], [ME, 'admin'], [12, 'member']])
+    expect(wrapper.get('.drh .num').text()).toContain('部门群')
+    expect(texts(wrapper, '.gsr .btn')).toEqual([])
+    for (const name of ['赵磊', '李娜']) expect(buttonsOf(memberRow(wrapper, name))).toEqual([])
+    expect(wrapper.get('.note').text()).toContain('部门群的成员随组织架构自动调整')
+
+    await settingsTab(wrapper)
+    expect(texts(wrapper, '.flb')).toEqual(['群公告'])
+    expect(wrapper.find('#gs-mute-all').exists()).toBe(true)
+    expect(wrapper.find('.dz').exists()).toBe(false)
+  })
+
+  it('已解散的群只读：不显示全员禁言、退群和解散，标题说明群已解散', async () => {
+    const wrapper = await open({ owner_id: ME, status: 'dissolved' }, [[ME, 'owner'], [21, 'member']])
+    expect(wrapper.get('.drh .num').text()).toContain('该群聊已解散')
+    expect(texts(wrapper, '.gsr .btn')).toEqual([])
+    await settingsTab(wrapper)
+    expect(wrapper.find('#gs-mute-all').exists()).toBe(false)
+    expect(wrapper.find('.dz').exists()).toBe(false)
+    expect(texts(wrapper, '.flb')).toEqual([])
+    // 消息免打扰、置顶是本人的设置，仍然可以改
+    expect(wrapper.find('[aria-labelledby="gs-mute"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-labelledby="gs-pin"]').exists()).toBe(true)
+  })
+
+  it('已退出的群：不显示添加成员、移出、退群', async () => {
+    const wrapper = await open({ owner_id: 12, role: 'member', status: 'left' }, [[12, 'owner'], [ME, 'member']])
+    expect(wrapper.get('.drh .num').text()).toContain('你已退出该群聊')
+    expect(texts(wrapper, '.gsr .btn')).toEqual([])
+    await settingsTab(wrapper)
+    expect(wrapper.find('.dz').exists()).toBe(false)
+  })
+})

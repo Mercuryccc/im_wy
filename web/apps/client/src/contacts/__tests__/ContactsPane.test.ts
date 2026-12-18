@@ -1,0 +1,178 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { OrgContact, OrgSyncResponse } from '@im/protocol'
+import { im } from '../../client'
+import { book, openDirect, view } from '../../im/session'
+import ContactsPane from '../ContactsPane.vue'
+import { deptId, query, selectedUserId } from '../state'
+import { contact, track } from '../../test/support'
+
+// 通讯录簿用真的（session 里的 book）；连接层和“发消息”换成桩，本人固定是王强（9）
+vi.mock('../../client', () => ({
+  im: {
+    state: 'online',
+    onStateChange: () => () => {},
+    onPush: () => () => {},
+    org: { user: vi.fn(), presence: vi.fn() },
+    convs: { commonGroups: vi.fn() },
+  },
+}))
+vi.mock('../../im/session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../im/session')>()
+  const { ref } = await import('vue')
+  return { ...actual, meId: ref(9), openDirect: vi.fn() }
+})
+
+// tygo 把可空的 parent_id 生成为可选 number，服务端对顶级部门实际输出 null
+const ROOT = null as unknown as number
+
+const WANG: OrgContact = contact({ id: 9, display_name: '王强', pinyin: 'wangqiang', pinyin_initials: 'wq', depts: [{ dept_id: 32, title: '系统管理员', primary: true, sort: 1 }], extension: '8021' })
+const LI: OrgContact = contact({
+  id: 21,
+  display_name: '李娜',
+  pinyin: 'lina',
+  pinyin_initials: 'ln',
+  depts: [{ dept_id: 3, title: '部门副主任', primary: true, sort: 2 }],
+  extension: '8002',
+  restricted: ['phone', 'office'],
+})
+const ZHAO: OrgContact = contact({ id: 12, display_name: '赵磊', pinyin: 'zhaolei', pinyin_initials: 'zl', depts: [{ dept_id: 3, title: '部门主任', primary: true, sort: 1 }] })
+
+const FULL: OrgSyncResponse = {
+  mode: 'full',
+  version: 'o_12873_5f2a',
+  depts: [
+    { id: 1, parent_id: ROOT, name: '本单位', sort: 0, group_conv_id: 3001 },
+    { id: 3, parent_id: 1, name: '信息技术部', sort: 2, leader_ids: [12, 21], group_conv_id: 3003 },
+    { id: 32, parent_id: 3, name: '运维组', sort: 2 },
+    { id: 31, parent_id: 3, name: '网络与安全组', sort: 1 },
+  ],
+  users: [WANG, LI, ZHAO, contact({ id: 40, display_name: '同群的人', depts: undefined, limited: true })],
+  removed_dept_ids: [],
+  removed_user_ids: [],
+}
+
+const HIDDEN = '按单位规定不公开'
+
+function mountPane() {
+  return track(mount(ContactsPane, { attachTo: document.body }))
+}
+
+function rows(wrapper: ReturnType<typeof mountPane>) {
+  return wrapper.findAll('.ct tbody tr')
+}
+
+/** 一行的六格：姓名格只取名字（头像的首字不算）。 */
+function cells(row: ReturnType<typeof rows>[number]): string[] {
+  return row.findAll('td').map((td, i) => (i === 0 ? td.get('.wn').text() : td.text()).trim())
+}
+
+function rowOf(wrapper: ReturnType<typeof mountPane>, name: string) {
+  const found = rows(wrapper).find((r) => r.text().includes(name))
+  if (!found) throw new Error(`成员表里没有 ${name}`)
+  return found
+}
+
+function kv(wrapper: ReturnType<typeof mountPane>): Record<string, string> {
+  const out: Record<string, string> = {}
+  const dts = wrapper.findAll('.kvs dt')
+  dts.forEach((dt) => {
+    const dd = dt.element.nextElementSibling
+    out[dt.text().trim()] = dd?.textContent?.trim() ?? ''
+  })
+  return out
+}
+
+async function pick(wrapper: ReturnType<typeof mountPane>, name: string): Promise<void> {
+  await rowOf(wrapper, name).trigger('click')
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.mocked(im.org.user).mockReset()
+  vi.mocked(im.org.presence).mockReset()
+  vi.mocked(im.convs.commonGroups).mockReset()
+  vi.mocked(openDirect).mockReset()
+  book.clear()
+  book.apply(FULL)
+  book.setMe(WANG)
+  deptId.value = 3
+  query.value = ''
+  selectedUserId.value = undefined
+  view.value = 'contacts'
+  vi.mocked(im.org.presence).mockResolvedValue([{ user_id: 9, status: 'online' }, { user_id: 21, status: 'busy', note: '会议中' }])
+  // 默认接口返回通讯录里已有的资料
+  vi.mocked(im.org.user).mockImplementation((id) => Promise.resolve(book.user(id) as OrgContact))
+  vi.mocked(im.convs.commonGroups).mockResolvedValue({ items: [{ id: 3001, name: '项目周会', member_count: 5 }] })
+})
+
+afterEach(() => {
+  view.value = 'messages'
+})
+
+describe('通讯录', () => {
+  it('成员表列出本部门（含下级）的人；不公开的字段显示“按单位规定不公开”，没填的显示“—”', async () => {
+    const wrapper = mountPane()
+    await flushPromises()
+    expect(wrapper.get('.pnh h2').text()).toBe('信息技术部3 人')
+    expect(wrapper.get('.pnh p').text().replace(/\s+/g, ' ')).toBe('本单位 / 信息技术部 · 部门主任 赵磊 · 含网络与安全组、运维组')
+    expect(wrapper.get('.act .btn').text()).toContain('进入部门群')
+
+    const list = rows(wrapper)
+    expect(list.map((r) => r.text())).toHaveLength(3)
+    // 部门直属的在前，再按排序
+    expect(cells(list[0]!)).toEqual(['赵磊', '部门主任', '部门领导', '—', '—', '—'])
+    expect(cells(list[1]!)).toEqual(['李娜', '部门副主任', '部门领导', '忙碌 · 会议中', '8002', HIDDEN])
+    expect(cells(list[2]!)).toEqual(['王强我', '系统管理员', '运维组', '在线', '8021', '—'])
+    expect(wrapper.get('.tfo').text().replace(/\s+/g, ' ')).toContain('共 3 人 · 在线 1 人')
+  })
+
+  it('点一行打开资料卡：字段可见性同样生效；发消息走单聊', async () => {
+    vi.mocked(im.org.user).mockResolvedValue(LI)
+    const wrapper = mountPane()
+    await flushPromises()
+    await pick(wrapper, '李娜')
+    const card = wrapper.get('.info.pf')
+    expect(card.get('h3').text()).toBe('李娜')
+    expect(card.get('.hsub').text()).toBe('部门副主任 · 信息技术部')
+    expect(kv(wrapper)).toEqual({ 部门: '信息技术部', 工号: 'IT0021', 分机: '8002', 手机: HIDDEN, 办公室: HIDDEN, 账号: '本系统账号' })
+    expect(wrapper.findAll('.hact .btn').map((b) => b.text().trim())).toEqual(['发消息', '发文件'])
+    expect(wrapper.get('.gtx').text()).toBe('项目周会')
+    expect(rowOf(wrapper, '李娜').attributes('aria-selected')).toBe('true')
+
+    await wrapper.findAll('.hact .btn')[0]!.trigger('click')
+    expect(openDirect).toHaveBeenCalledWith(21)
+  })
+
+  it('取不到最新资料时沿用通讯录里的', async () => {
+    vi.mocked(im.org.user).mockRejectedValue(new Error('404'))
+    const wrapper = mountPane()
+    await flushPromises()
+    await pick(wrapper, '赵磊')
+    expect(wrapper.get('.info.pf h3').text()).toBe('赵磊')
+    expect(kv(wrapper).工号).toBe('IT0012')
+  })
+
+  it('点到自己：显示“我的资料”，没有发消息；点了去个人设置', async () => {
+    const wrapper = mountPane()
+    await flushPromises()
+    await pick(wrapper, '王强')
+    expect(wrapper.get('.info.pf h3 .tg').text()).toBe('我')
+    expect(wrapper.findAll('.hact .btn').map((b) => b.text().trim())).toEqual(['我的资料'])
+    await wrapper.get('.hact .btn').trigger('click')
+    expect(view.value).toBe('settings')
+  })
+
+  it('没有部门群的部门不显示“进入部门群”；搜索时显示匹配的人', async () => {
+    deptId.value = 31
+    const wrapper = mountPane()
+    await flushPromises()
+    expect(wrapper.find('.act').exists()).toBe(false)
+    expect(wrapper.get('.emp').text()).toContain('这个部门还没有可显示的人')
+
+    query.value = 'zl'
+    await flushPromises()
+    expect(wrapper.get('.pnh h2').text()).toBe('搜索结果1 人')
+    expect(rows(wrapper).map((r) => r.get('b').text())).toEqual(['赵磊'])
+  })
+})

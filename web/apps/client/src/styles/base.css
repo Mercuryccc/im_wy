@@ -1,0 +1,254 @@
+/*
+ * 设计规范 · 基础组件样式（主界面、通讯录、会话列表与文本聊天交付项起，浏览器端与桌面端共用）。
+ * 由 docs/prototype 的「设计规范 · 第 2 版」逐字提取（第 3–10 节），令牌在 @im/ui 的 tokens.css。
+ * 规则同设计规范：界面样式里不写颜色值，只用 var(--…)；品牌蓝只用于操作、未读和自己的气泡；
+ * 琥珀只给 AI 和置顶；状态色只表达状态。页面独有的样式写在各自组件里，不改这个文件。
+ */
+/* ---------- 3. 基础 ---------- */
+.btn,.ib,.ibd,.chip,.prd,.seg,.st,.stx,.tg,.bdg,.av,.sq,.ck,.ro,.swt{vertical-align:middle}
+body{margin:0}
+*{box-sizing:border-box}
+[data-theme]{font-family:var(--f);font-size:14px;line-height:22px;color:var(--ink);-webkit-font-smoothing:antialiased}
+[data-theme] *{scrollbar-width:thin;scrollbar-color:var(--sb) transparent}
+a{color:var(--link);text-decoration:none}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---------- 4. 字号层级（字号/行高/字重；数字一律加 .num 等宽） ----------
+   页面标题 22/30 700 · 区域标题 18/24 700 · 卡片标题 16/24 700 · 列表主文字 15/22 500
+   正文 14/22 · 次要 13/20 · 说明 12/18 · 分组标签 12/18 500 字距 .08em · 微型（标签、徽标）11/16 · 统计数字 28/36 700
+   手机：正文 15/22，标题栏 17/24 700，一级页大标题 22/30 700，其余同上。 */
+.t-page{font-size:22px;line-height:30px;font-weight:700;letter-spacing:.02em}
+.t-h2{font-size:18px;line-height:24px;font-weight:700;letter-spacing:.01em}
+.t-h3{font-size:16px;line-height:24px;font-weight:700}
+.t-title{font-size:15px;line-height:22px;font-weight:500}
+.t-body{font-size:14px;line-height:22px}
+.t-sec{font-size:13px;line-height:20px}
+.t-cap{font-size:12px;line-height:18px}
+.t-mini{font-size:11px;line-height:16px}
+.t-stat{font-size:28px;line-height:36px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:0}
+.c-ink2{color:var(--ink2)}.c-ink3{color:var(--ink3)}
+.lb{flex:none;font-size:12px;line-height:18px;font-weight:500;letter-spacing:.08em;color:var(--ink3)}
+.lk{flex:none;padding:0;border:0;background:none;color:var(--link);font-size:12px;line-height:20px;font-weight:500}
+
+/* ---------- 5. 卡片 / 分区 / 分隔 ---------- */
+.card{background:var(--card);border:1px solid var(--card-ln);border-radius:var(--r-card);box-shadow:var(--card-sh)}
+.sec{padding:12px 16px 16px;display:flex;flex-direction:column;gap:12px}  /* 与 .card 合用：<section class="card sec"> */
+.sech{min-height:20px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hr{height:1px;border:0;margin:0;background:var(--hl)}
+.dv{flex:none;display:flex;align-items:center;gap:16px;font-size:12px;line-height:18px;color:var(--ink3)}
+.dv::before,.dv::after{content:"";flex:1;height:1px;background:var(--hl)}
+kbd,.kbd{display:inline-block;padding:0 6px;border:1px solid var(--kbd-ln);border-radius:5px;background:var(--kbd);font:11px/16px var(--f);color:var(--ink3)}
+
+/* ---------- 6. 头像 / 徽标 / 标签 / 状态 ---------- */
+.av,.sq{flex:none;color:var(--on-av);display:inline-flex;align-items:center;justify-content:center;font-weight:500;box-shadow:inset 0 0 0 1px var(--av-ring)}
+.av{border-radius:50%}                 /* 人：圆形 */
+.sq{border-radius:25%}                 /* 群、应用、机器人：圆角方块，半径 = 边长 × 0.25 */
+.aiav{background:var(--ai-av);color:var(--ai-av-fg);box-shadow:inset 0 0 0 1px var(--ai-av-ln)}
+.more{background:var(--more);color:var(--ink2);font-size:12px;box-shadow:inset 0 0 0 1px var(--more-ln)}
+.c1{background:var(--av-1)}.c2{background:var(--av-2)}.c3{background:var(--av-3)}.c4{background:var(--av-4)}.c5{background:var(--av-5)}
+.c6{background:var(--av-6)}.c7{background:var(--av-7)}.c8{background:var(--av-8)}.c9{background:var(--av-9)}.c10{background:var(--av-10)}
+.bdg{flex:none;display:inline-block;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--bl);color:var(--on-bl);font-size:11px;font-weight:500;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
+.bdg.mt{background:var(--mut);color:var(--mut-tx)}         /* 免打扰 / 次要计数 */
+.bdg.dt{min-width:8px;width:8px;height:8px;padding:0}       /* 只提示有新内容 */
+.tg{flex:none;display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--r-sm);background:var(--tg);color:var(--tg-tx);font-size:11px;font-weight:500;line-height:1;white-space:nowrap}
+.tg.am{background:var(--am-tile);color:var(--am-tx)}       /* AI 标签 */
+/* 状态标签：<span class="st s-ok"><i></i>正常</span>（圆点可省略）；表格里可用无底色的 <span class="stx s-ok"><i></i>正常</span>
+   语气类 s-ok / s-warn / s-bad / s-info / s-neu 也用在 .dot、.note、.prog 上（加前缀是为了不和 .info 信息栏等类名冲突） */
+.st{flex:none;display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:var(--r-sm);font-size:12px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neu-bg);color:var(--neu-tx)}
+.st i,.stx i,.dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
+.stx{display:inline-flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--ink)}
+.stx i{width:8px;height:8px;background:var(--neu)}
+.st.s-ok{background:var(--ok-bg);color:var(--ok-tx)}.st.s-warn{background:var(--warn-bg);color:var(--warn-tx)}.st.s-bad{background:var(--bad-bg);color:var(--bad-tx)}
+.st.s-info{background:var(--info-bg);color:var(--info-tx)}.st.s-neu{background:var(--neu-bg);color:var(--neu-tx)}
+.stx.s-ok i,.dot.s-ok{background:var(--ok)}.stx.s-warn i,.dot.s-warn{background:var(--warn)}.stx.s-bad i,.dot.s-bad{background:var(--bad)}
+.stx.s-info i,.dot.s-info{background:var(--info)}.stx.s-neu i,.dot.s-neu{background:var(--neu)}
+.tx-ok{color:var(--ok-tx)}.tx-warn{color:var(--warn-tx)}.tx-bad{color:var(--bad-tx)}.tx-info{color:var(--info-tx)}
+/* 文件图标：.fi 40（消息卡片）/ .ft 32（列表）+ .doc .xls .pdf */
+.fi,.ft{flex:none;display:flex;align-items:center;justify-content:center;font-weight:700;letter-spacing:.02em}
+.fi{width:40px;height:40px;border-radius:var(--r-ctl);font-size:11px}
+.ft{width:32px;height:32px;border-radius:8px;font-size:10px}
+.doc{background:var(--doc);color:var(--doc-tx)}.xls{background:var(--xls);color:var(--xls-tx)}.pdf{background:var(--pdf);color:var(--pdf-tx)}
+
+/* ---------- 7. 按钮 ----------
+   .btn 次按钮（有边框，默认）· .btn-p 主按钮（品牌蓝，一屏一个）· .btn-t 文字按钮 · .btn-g 无边框按钮
+   .btn-d 危险（描边）· .btn-dp 危险（实心，只在确认弹窗里）· .btn-ai AI 按钮（琥珀星芒图标 + 中性按钮）
+   尺寸：.btn-sm 28/12 · 默认 32/13 · .btn-lg 40/14 · .btn-xl 48/16（手机底部操作区）
+   图标按钮：.ib 32 无边框 · .ib.sm 28 · .ibd 32 有边框 */
+.btn{height:var(--h-md);padding:0 12px;border-radius:var(--r-ctl);border:1px solid var(--btn-ln);background:var(--btn);box-shadow:var(--btn-sh);color:var(--ink);font-size:13px;line-height:20px;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.btn:hover{background:var(--btn-hv)}
+.btn svg{flex:none}
+.btn-sm{height:var(--h-sm);padding:0 10px;border-radius:var(--r-ctl-sm);font-size:12px;gap:6px}
+.btn-lg{height:var(--h-lg);padding:0 16px;font-size:14px}
+.btn-xl{height:var(--h-xl);padding:0 20px;border-radius:12px;font-size:16px;font-weight:500}
+.btn-p{border-color:var(--bl);background:var(--bl);color:var(--on-bl);font-weight:500;box-shadow:var(--bl-sh)}
+.btn-p:hover{border-color:var(--bl-hv);background:var(--bl-hv)}
+.btn-t{border-color:transparent;background:none;box-shadow:none;color:var(--link);font-weight:500;padding:0 8px}
+.btn-g{border-color:transparent;background:none;box-shadow:none;color:var(--ink2)}
+.btn-t:hover,.btn-g:hover{background:var(--hv)}
+.btn-d{color:var(--bad-tx);border-color:var(--bad-ln)}
+.btn-dp{border-color:var(--bad-fill);background:var(--bad-fill);color:var(--on-bad);font-weight:500;box-shadow:none}
+.btn-dp:hover{border-color:var(--bad-fill);background:var(--bad-fill)}
+.btn-ai>svg:first-child,.spk{flex:none;color:var(--am)}
+.btn-soft{border-color:var(--btn-soft);background:var(--btn-soft);box-shadow:none}
+.btn[disabled],.btn[aria-disabled=true]{border-color:var(--fld-dis);background:var(--fld-dis);color:var(--ink4);box-shadow:none;cursor:not-allowed}
+.ib{flex:none;width:32px;height:32px;padding:0;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center}
+.ib:hover{background:var(--hv)}
+.ib.sm{width:28px;height:28px;border-radius:var(--r-ctl-sm)}
+.ibd{flex:none;width:32px;height:32px;padding:0;border-radius:var(--r-ctl);border:1px solid var(--inp-ln);background:var(--inp);box-shadow:var(--btn-sh);color:var(--ink2);display:inline-flex;align-items:center;justify-content:center}
+.bgrp{display:inline-flex;gap:8px;align-items:center}
+
+/* ---------- 8. 表单 ----------
+   字段：<div class="fld"><label class="flb" for="x">姓名<b class="req">*</b></label><input id="x" class="ipt"><span class="help">说明</span></div>
+   出错：输入框加 .is-err，说明换成 <span class="help errt">…</span>；静态展示焦点态加 .is-focus。
+   横排表单：<div class="frm-h"> 里放多个 .fld，标签列 120（后台设置页）。 */
+.fld{display:flex;flex-direction:column;gap:6px;min-width:0}
+.flb{font-size:13px;line-height:20px;font-weight:500;color:var(--ink2)}
+.req{margin-left:2px;font-weight:500;color:var(--bad-tx)}
+.help{font-size:12px;line-height:18px;color:var(--ink3)}
+.errt{display:flex;align-items:center;gap:4px;color:var(--bad-tx)}
+.frm-h{display:grid;grid-template-columns:120px minmax(0,1fr);column-gap:24px;row-gap:20px;align-items:start}
+.frm-h>.flb{padding-top:8px}
+.ipt{width:100%;height:var(--h-ipt);padding:0 12px;border:1px solid var(--fld-ln);border-radius:var(--r-ctl);background:var(--fld);box-shadow:var(--btn-sh);font-size:14px;line-height:22px;color:var(--ink);outline:none}
+.ipt::placeholder{color:var(--ink3)}
+.ipt:hover{border-color:var(--fld-hv)}
+.ipt:focus,.ipt.is-focus{border-color:var(--link);box-shadow:var(--focus)}
+.ipt.is-err{border-color:var(--bad)}
+.ipt.is-err:focus,.ipt.is-err.is-focus{box-shadow:var(--bad-ring)}
+.ipt[disabled],.ipt.is-dis{border-color:var(--fld-dis-ln);background:var(--fld-dis);color:var(--ink4);box-shadow:none;cursor:not-allowed}
+.ipt-sm{height:var(--h-md);font-size:13px}
+.ipt-lg{height:44px;font-size:15px}
+textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
+/* 带图标的输入框（搜索、日期）：<label class="ipt ipw"><svg/><input placeholder="…"></label> */
+.ipw{display:flex;align-items:center;gap:8px;color:var(--ink3)}
+.ipw input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;color:var(--ink);outline:none}
+.ipw input::placeholder{color:var(--ink3)}
+.ipw:focus-within{border-color:var(--link);box-shadow:var(--focus)}
+/* 外框上的搜索框（ModeLight 原样） */
+.srch{height:36px;padding:0 12px;border-radius:var(--r-ctl);border:1px solid var(--inp-ln);background:var(--inp);box-shadow:var(--btn-sh);display:flex;align-items:center;gap:8px;color:var(--ink3)}
+.srch input{flex:1;min-width:0;padding:0;border:0;background:none;font-size:13px;color:var(--ink);outline:none}
+.srch input::placeholder{color:var(--ink3)}
+/* 下拉：<span class="sel"><sc-raw-select class="ipt">…</sc-raw-select><svg 16 chevron/></span> */
+.sel{position:relative;display:inline-flex;align-items:center;min-width:0}
+.sel>select,.sel>button{appearance:none;-webkit-appearance:none;padding-right:32px;text-align:left;cursor:pointer}
+.sel>svg{position:absolute;right:10px;pointer-events:none;color:var(--ink3)}
+/* 复选 / 单选：<label class="ck"><input type="checkbox" checked><i></i>文字</label>；.ro 同理；半选给 i 加 .mix */
+.ck,.ro{position:relative;display:inline-flex;align-items:center;gap:8px;font-size:14px;line-height:22px;color:var(--ink);cursor:pointer}
+.ck input,.ro input{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+.ck i,.ro i{flex:none;position:relative;width:16px;height:16px;border:1.5px solid var(--ctl-ln);background:var(--fld)}
+.ck i{border-radius:4px}
+.ro i{border-radius:50%}
+.ck input:checked+i,.ck i.mix{border-color:var(--bl);background:var(--bl)}
+.ck input:checked+i::after{content:"";position:absolute;left:3.5px;top:.5px;width:4px;height:8px;border:solid var(--on-bl);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ck i.mix::after{content:"";position:absolute;left:2.5px;top:5.25px;width:8px;height:2px;border-radius:1px;background:var(--on-bl)}
+.ro input:checked+i{border:5px solid var(--bl);background:var(--on-bl)}
+.ck input:focus-visible+i,.ro input:focus-visible+i{box-shadow:var(--focus)}
+.ck input:disabled+i,.ro input:disabled+i{border-color:var(--fld-dis-ln);background:var(--fld-dis)}
+.ck:has(input:disabled),.ro:has(input:disabled){color:var(--ink4);cursor:not-allowed}
+/* 开关（ModeLight 原样）：<button class="swt" role="switch" aria-checked="true"><i></i></button> */
+.swt{flex:none;width:36px;height:20px;padding:2px;border:0;border-radius:10px;background:var(--sw-off);display:flex;justify-content:flex-start;transition:background .15s}
+.swt i{width:16px;height:16px;border-radius:50%;background:var(--knob-off);box-shadow:var(--knob-sh)}
+.swt[aria-checked=true]{background:var(--sw-on);justify-content:flex-end}
+.swt[aria-checked=true] i{background:var(--knob-on)}
+/* 分段控件：<div class="seg" role="group"><button aria-pressed="true">日</button><button>周</button></div> */
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--r-ctl);background:var(--seg)}
+.seg>button,.seg>a{height:28px;padding:0 12px;border:0;border-radius:var(--r-ctl-sm);background:none;color:var(--ink2);font-size:13px;line-height:20px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.seg>[aria-pressed=true],.seg>[aria-current]{background:var(--seg-on);color:var(--ink);font-weight:500;box-shadow:var(--seg-sh)}
+/* 日期 / 周期筛选：<button class="chip"><svg 日历/><span><b>最近登录：</b>不限</span><svg 下箭头/></button>
+   已筛选加 aria-pressed="true"（浅蓝底蓝字）· .prd 周期步进 [‹ 2026 年 12 月 ›] */
+.chip{height:var(--h-md);padding:0 10px 0 12px;border:1px solid var(--btn-ln);border-radius:var(--r-ctl);background:var(--btn);box-shadow:var(--btn-sh);color:var(--ink);font-size:13px;line-height:20px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.chip>svg{flex:none;color:var(--ink3)}
+.chip b{font-weight:400;color:var(--ink3)}
+.chip[aria-pressed=true]{border-color:var(--bl-ln);background:var(--bl-bg);color:var(--link);box-shadow:none}
+.chip[aria-pressed=true]>svg,.chip[aria-pressed=true] b{color:var(--link)}
+.prd{height:var(--h-md);padding:0 2px;border:1px solid var(--btn-ln);border-radius:var(--r-ctl);background:var(--btn);box-shadow:var(--btn-sh);display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+.prd .ib{width:26px;height:26px;border-radius:var(--r-ctl-sm)}
+
+/* ---------- 9. 数据展示 ---------- */
+/* 表格：放在 <div class="card tblw"> 里。数字列加 .r（右对齐）和 .num；勾选列 .w-ck；不做斑马纹 */
+.tblw{overflow:hidden}
+.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;line-height:22px;color:var(--ink)}
+.tbl th{height:40px;padding:0 16px;background:var(--th);border-bottom:1px solid var(--hl);font-size:12px;line-height:18px;font-weight:500;letter-spacing:.04em;color:var(--ink3);text-align:left;white-space:nowrap}
+.tbl td{height:52px;padding:0 16px;border-bottom:1px solid var(--hl);vertical-align:middle}
+.tbl tbody tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover td,.tbl tr.hv td{background:var(--row-hv)}
+.tbl tr[aria-selected=true] td{background:var(--row-sel)}
+.tbl .r{text-align:right}.tbl .c{text-align:center}
+.tbl .w-ck{width:48px;padding-right:0}
+.tbl small{display:block;font-size:12px;line-height:18px;color:var(--ink3)}
+.tbl-c td{height:44px}
+.cellp{display:flex;align-items:center;gap:12px;min-width:0}   /* 人员单元格：头像 32 + 姓名 / 工号 */
+/* 分页：<nav class="pager"><span class="tot">共 128 条</span><button class="ib sm">‹</button><a aria-current="page">1</a>…</nav> */
+.pager{display:flex;align-items:center;gap:4px;font-size:13px;line-height:20px;color:var(--ink3)}
+.pager .tot{margin-right:auto}
+.pager>a,.pager>button:not(.ib){min-width:32px;height:32px;padding:0 6px;border:0;border-radius:var(--r-ctl);background:none;color:var(--ink2);display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.pager>[aria-current]{background:var(--pill);color:var(--on-pill);font-weight:500;box-shadow:var(--pill-sh)}
+.pager .gap{min-width:24px;text-align:center}
+.pager [aria-disabled=true]{color:var(--ink4);cursor:not-allowed}
+/* 下划线标签页：<nav class="tabs"><a aria-current="page">全部<span class="bdg mt">12</span></a><a>…</a></nav> */
+.tabs{display:flex;gap:28px;border-bottom:1px solid var(--hl)}
+.tabs>a,.tabs>button{position:relative;height:44px;padding:0;border:0;background:none;display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--ink2);white-space:nowrap}
+.tabs>[aria-current],.tabs>[aria-selected=true]{color:var(--ink);font-weight:500}
+.tabs>[aria-current]::after,.tabs>[aria-selected=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:2px;background:var(--link)}
+/* 面包屑 */
+.crumb{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;line-height:20px;color:var(--ink3);white-space:nowrap}
+.crumb a{color:var(--ink3)}
+.crumb [aria-current]{color:var(--ink);font-weight:500}
+.crumb svg{flex:none;color:var(--ink4)}
+/* 提示条（页内）：<div class="note s-warn"><svg/>文字</div>（不加语气类 = 中性） */
+.note{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid var(--neu-ln);border-radius:var(--r-ctl);background:var(--neu-bg);font-size:13px;line-height:20px;color:var(--ink)}
+.note>svg{flex:none;margin-top:2px;color:var(--neu)}
+.note.s-ok{border-color:var(--ok-ln);background:var(--ok-bg)}.note.s-ok>svg{color:var(--ok-tx)}
+.note.s-warn{border-color:var(--warn-ln);background:var(--warn-bg)}.note.s-warn>svg{color:var(--warn-tx)}
+.note.s-bad{border-color:var(--bad-ln);background:var(--bad-bg)}.note.s-bad>svg{color:var(--bad-tx)}
+.note.s-info{border-color:var(--info-ln);background:var(--info-bg)}.note.s-info>svg{color:var(--info-tx)}
+/* AI 区块（琥珀）：<section class="aib"><div class="aibh"><span class="aic">星芒</span><strong>标题</strong>…</div>…</section> */
+.aib{padding:12px 16px 16px;border:1px solid var(--am-ln);border-radius:var(--r-card);background:var(--am-bg);display:flex;flex-direction:column;gap:8px}
+.aibh{display:flex;align-items:center;gap:12px;min-height:28px}
+.aibh strong{flex:none;font-size:14px;line-height:22px;font-weight:500;color:var(--ink)}
+.aic{flex:none;width:24px;height:24px;border-radius:8px;background:var(--am-tile);color:var(--am);display:flex;align-items:center;justify-content:center}
+.aib .btn{border-color:var(--am-btn);background:none;box-shadow:none;color:var(--ink2)}
+/* 进度 */
+.prog{height:6px;border-radius:3px;background:var(--gs);overflow:hidden}
+.prog>i{display:block;height:100%;border-radius:inherit;background:var(--bl)}
+.prog.s-ok>i{background:var(--ok)}.prog.s-warn>i{background:var(--warn)}.prog.s-bad>i{background:var(--bad)}
+/* 空状态：<div class="emp"><span class="empi">图标 28</span><b>标题</b><p>说明</p><button class="btn">操作</button></div> */
+.emp{display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 24px;text-align:center}
+.empi{width:56px;height:56px;margin-bottom:8px;border-radius:16px;background:var(--gs);color:var(--ink3);display:flex;align-items:center;justify-content:center}
+.emp b{font-size:15px;line-height:22px;font-weight:500;color:var(--ink)}
+.emp p{max-width:320px;margin:0 0 8px;font-size:13px;line-height:20px;color:var(--ink3)}
+
+/* ---------- 10. 浮层 ---------- */
+/* 下拉菜单 / 浮层面板 */
+.menu{min-width:168px;padding:4px;border-radius:var(--r-menu);background:var(--ovl);box-shadow:0 0 0 1px var(--ovl-ln),var(--pop-sh);display:flex;flex-direction:column}
+.menu>a,.menu>button{height:36px;padding:0 12px;border:0;border-radius:var(--r-ctl-sm);background:none;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);text-align:left;white-space:nowrap}
+.menu>a:hover,.menu>button:hover,.menu>.hv{background:var(--hv)}
+.menu>a>svg,.menu>button>svg{flex:none;color:var(--ink3)}
+.menu>.dg,.menu>.dg>svg{color:var(--bad-tx)}
+.menu>hr{height:1px;margin:4px 8px;border:0;background:var(--hl)}
+/* 文字提示 */
+.tip{display:inline-block;padding:4px 8px;border-radius:var(--r-sm);background:var(--tip);color:var(--on-tip);font-size:12px;line-height:18px;box-shadow:var(--pop-sh);white-space:nowrap}
+/* 轻提示（顶部居中，3 秒消失）：<div class="tst"><svg class="tx-ok"/>已保存</div> */
+.tst{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px 0 12px;border-radius:12px;background:var(--ovl);box-shadow:0 0 0 1px var(--ovl-ln),var(--pop-sh);font-size:13px;line-height:20px;color:var(--ink);white-space:nowrap}
+.tst>svg{flex:none}
+/* 遮罩：在 .sheet（position:relative）或整个框架里 position:absolute 铺满 */
+.scrim{position:absolute;inset:0;z-index:20;background:var(--scrim)}
+/* 弹窗：宽 .mdl 480（默认）· .mdl.sm 400 · .mdl.lg 640；居中放在 .scrim 里 */
+.scrim.cen{display:flex;align-items:center;justify-content:center}
+.mdl{width:480px;max-width:calc(100% - 48px);border-radius:16px;background:var(--ovl);box-shadow:0 0 0 1px var(--ovl-ln),var(--ovl-sh);display:flex;flex-direction:column}
+.mdl.sm{width:400px}.mdl.lg{width:640px}
+.mdh{padding:20px 20px 8px 24px;display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.mdh h2{margin:0;font-size:18px;line-height:26px;font-weight:700}
+.mdb{padding:8px 24px 16px;display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:22px;color:var(--ink2)}
+.mdf{padding:16px 24px 20px;display:flex;justify-content:flex-end;gap:8px}
+/* 抽屉：从右侧滑出，宽 480（2K 560）；放在 .scrim 里或直接贴在 .sheet 右边 */
+.drw{position:absolute;top:0;right:0;bottom:0;z-index:21;width:480px;background:var(--ovl);box-shadow:-1px 0 0 var(--ovl-ln),var(--ovl-sh);display:flex;flex-direction:column}
+.drh{flex:0 0 64px;padding:0 16px 0 24px;border-bottom:1px solid var(--hl);display:flex;align-items:center;justify-content:space-between;gap:16px}
+.drh h2{margin:0;font-size:18px;line-height:24px;font-weight:700}
+.drb{flex:1;min-height:0;overflow:auto;padding:24px;display:flex;flex-direction:column;gap:20px}
+.drf{flex:0 0 64px;padding:0 24px;border-top:1px solid var(--hl);display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.t2k .drw{width:560px}

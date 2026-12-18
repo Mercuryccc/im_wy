@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { ConvMember } from '@im/protocol'
+import type { MessageVM } from '../rows'
+import Composer from '../Composer.vue'
+import { member, track } from '../../test/support'
+
+interface ComposerProps {
+  members: ConvMember[]
+  nameOf: (id: number) => string | undefined
+  avatarOf: (userId: number) => number | undefined
+  canMentionAll: boolean
+  quote: MessageVM | null
+  sendKey: 'enter' | 'ctrl-enter'
+}
+
+const names: Record<number, string> = { 9: '王强', 21: '李娜', 31: '刘洋' }
+
+function mountComposer(props: Partial<ComposerProps> = {}) {
+  return track(
+    mount(Composer, {
+      props: { members: [member(21, '李娜'), member(31, '刘洋'), member(9, '王强')], nameOf: (id) => names[id], avatarOf: () => undefined, canMentionAll: false, quote: null, sendKey: 'enter', ...props },
+      attachTo: document.body,
+    }),
+  )
+}
+
+function textarea(wrapper: ReturnType<typeof mountComposer>): HTMLTextAreaElement {
+  return wrapper.get('textarea').element as HTMLTextAreaElement
+}
+
+function sent(wrapper: ReturnType<typeof mountComposer>): Array<[string, { mentions: number[]; mentionAll: boolean }]> {
+  return (wrapper.emitted('send') ?? []) as Array<[string, { mentions: number[]; mentionAll: boolean }]>
+}
+
+/** 候选项的文字：人员项是“头像首字 姓名”，“所有人”项带一句说明。 */
+function options(wrapper: ReturnType<typeof mountComposer>): string[] {
+  return wrapper.findAll('.at-panel [role="option"]').map((o) => o.text().replace(/\s+/g, ' ').trim())
+}
+
+/** 输入法组字时按下的回车（isComposing 为只读属性，只能这样造）。 */
+function composingEnter(el: HTMLTextAreaElement): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'isComposing', { value: true })
+  el.dispatchEvent(event)
+  return event
+}
+
+describe('输入区', () => {
+  it('Enter 发送：发出 send 并清空；空白不发送；Shift+Enter 换行不发送', async () => {
+    const wrapper = mountComposer()
+    const ta = wrapper.get('textarea')
+    expect(ta.attributes('placeholder')).toContain('Enter 发送，Shift + Enter 换行')
+    await ta.setValue('   ')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(wrapper)).toHaveLength(0)
+
+    await ta.setValue('第一行')
+    const shift = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })
+    ta.element.dispatchEvent(shift)
+    expect(shift.defaultPrevented).toBe(false)
+    expect(sent(wrapper)).toHaveLength(0)
+
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(wrapper)).toEqual([['第一行', { mentions: [], mentionAll: false }]])
+    await flushPromises()
+    expect(textarea(wrapper).value).toBe('')
+  })
+
+  it('Ctrl+Enter 发送时 Enter 只换行，Ctrl+Enter 或 ⌘+Enter 才发送', async () => {
+    const wrapper = mountComposer({ sendKey: 'ctrl-enter' })
+    const ta = wrapper.get('textarea')
+    expect(ta.attributes('placeholder')).toContain('Ctrl + Enter 发送，Enter 换行')
+    await ta.setValue('hello')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(wrapper)).toHaveLength(0)
+    await ta.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(sent(wrapper)).toEqual([['hello', { mentions: [], mentionAll: false }]])
+
+    await ta.setValue('mac')
+    await ta.trigger('keydown', { key: 'Enter', metaKey: true })
+    expect(sent(wrapper)).toHaveLength(2)
+  })
+
+  it('输入法组字过程中的回车是确认候选词，不发送', async () => {
+    const wrapper = mountComposer()
+    const ta = wrapper.get('textarea')
+    await ta.setValue('nihao')
+    const event = composingEnter(textarea(wrapper))
+    expect(event.defaultPrevented).toBe(false)
+    expect(sent(wrapper)).toHaveLength(0)
+    expect(textarea(wrapper).value).toBe('nihao')
+  })
+
+  it('输入 @ 弹出成员选择，选中后插入“@姓名 ”并记下被 @ 的人', async () => {
+    const wrapper = mountComposer()
+    const ta = wrapper.get('textarea')
+    await ta.setValue('@')
+    const first = wrapper.findAll('.at-panel [role="option"]')[0]!
+    expect(options(wrapper)).toEqual(['李 李娜', '刘 刘洋', '王 王强'])
+    expect(first.attributes('aria-selected')).toBe('true')
+
+    await ta.trigger('keydown', { key: 'ArrowDown' })
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(textarea(wrapper).value).toBe('@刘洋 ')
+
+    await ta.setValue('@刘洋 看一下这个')
+    expect(wrapper.find('.at-panel').exists()).toBe(false)
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(wrapper)).toEqual([['@刘洋 看一下这个', { mentions: [31], mentionAll: false }]])
+
+    // 名字过滤：只输入名字的一部分
+    await ta.setValue('@李')
+    expect(options(wrapper)).toEqual(['李 李娜'])
+  })
+
+  it('被 @ 的文字删掉后，发送时不再带这个人', async () => {
+    const wrapper = mountComposer()
+    const ta = wrapper.get('textarea')
+    await ta.setValue('@李')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(textarea(wrapper).value).toBe('@李娜 ')
+    await ta.setValue('李娜 你看')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(wrapper)).toEqual([['李娜 你看', { mentions: [], mentionAll: false }]])
+  })
+
+  it('“所有人”只有群主和群管理员能选', async () => {
+    const admin = mountComposer({ canMentionAll: true })
+    const ta = admin.get('textarea')
+    await ta.setValue('@')
+    expect(options(admin)).toEqual(['所有人 群主和群管理员可用', '李 李娜', '刘 刘洋', '王 王强'])
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(textarea(admin).value).toBe('@所有人 ')
+    await ta.setValue('@所有人 开会')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(admin)).toEqual([['@所有人 开会', { mentions: [], mentionAll: true }]])
+    admin.unmount()
+
+    const memberView = mountComposer()
+    await memberView.get('textarea').setValue('@所')
+    expect(memberView.find('.at-panel').exists()).toBe(false)
+  })
+
+  it('单聊没有可 @ 的成员：输入 @ 不弹选择', async () => {
+    const wrapper = mountComposer({ members: [] })
+    await wrapper.get('textarea').setValue('@')
+    expect(wrapper.find('.at-panel').exists()).toBe(false)
+  })
+
+  it('引用回复显示引用条，取消后抛出 cancelQuote', async () => {
+    const quote = { kind: 'message', key: 'm1', senderName: '李娜', text: '明天上午十点评审' } as MessageVM
+    const wrapper = mountComposer({ quote })
+    expect(wrapper.get('.qbar').text()).toContain('回复 李娜：明天上午十点评审')
+    await wrapper.get('[aria-label="取消引用"]').trigger('click')
+    expect(wrapper.emitted('cancelQuote')).toHaveLength(1)
+  })
+})

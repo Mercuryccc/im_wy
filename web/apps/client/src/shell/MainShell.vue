@@ -1,0 +1,161 @@
+<script setup lang="ts">
+/**
+ * 主界面外壳（原型 frames.html 的桌面窗口）：标题栏 + 导航栏 + 二级栏 + 工作区（.sheet）。
+ * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；个人设置。
+ * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
+ */
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import ChatPane from '../chat/ChatPane.vue'
+import ImDialog from '../components/ImDialog.vue'
+import ImIcon from '../components/ImIcon.vue'
+import ContactsPane from '../contacts/ContactsPane.vue'
+import ContactsTree from '../contacts/ContactsTree.vue'
+import ConversationList from '../conversations/ConversationList.vue'
+import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
+import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
+import { APP_VERSION } from '../client'
+import { logout } from '../im/session'
+import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
+import SettingsPane from '../settings/SettingsPane.vue'
+import FeedbackHost from './FeedbackHost.vue'
+import NavRail from './NavRail.vue'
+import TitleBar from './TitleBar.vue'
+import {
+  activeConvId,
+  activeConversation,
+  avatarOf,
+  book,
+  bookTick,
+  connectionLabel,
+  convDisplay,
+  convEntries,
+  hideConversation,
+  openConversation,
+  openDirect,
+  openSelfConv,
+  setMuted,
+  setPinned,
+  settingsSection,
+  view,
+} from '../im/session'
+
+/** 2K 及更宽的窗口用加宽规则（.t2k：二级栏、信息栏、弹窗更宽）。 */
+const WIDE = 2200
+const wide = ref(window.innerWidth >= WIDE)
+function onResize(): void {
+  wide.value = window.innerWidth >= WIDE
+}
+onMounted(() => window.addEventListener('resize', onResize))
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+
+const groupCreateOpen = ref(false)
+/** 从会话列表打开的群设置（不一定是当前打开的会话）。 */
+const settingsFor = ref<number>()
+const confirmingLogout = ref(false)
+
+/** 会话列表的搜索框里列出通讯录命中的人（给出“发消息”入口）。 */
+function searchContacts(q: string) {
+  void bookTick.value
+  return book.search(q)
+}
+
+async function confirmLogout(): Promise<void> {
+  confirmingLogout.value = false
+  await logout()
+}
+
+function openGroupSettings(convId: number): void {
+  settingsFor.value = convId
+}
+</script>
+
+<template>
+  <div
+    class="win"
+    :class="{ t2k: wide }"
+  >
+    <TitleBar />
+    <div class="wbody">
+      <NavRail />
+
+      <ConversationList
+        v-if="view === 'messages'"
+        :entries="convEntries"
+        :active-id="activeConvId"
+        :display="convDisplay"
+        :avatar-of="avatarOf"
+        :search-contacts="searchContacts"
+        @select="openConversation($event.conv.id)"
+        @open-direct="openDirect"
+        @open-self="openSelfConv"
+        @create-group="groupCreateOpen = true"
+        @pin="setPinned"
+        @mute="setMuted"
+        @group-settings="openGroupSettings"
+        @hide="hideConversation"
+      />
+      <ContactsTree
+        v-else-if="view === 'contacts'"
+        @create-group="groupCreateOpen = true"
+      />
+      <SettingsNav
+        v-else
+        :section="settingsSection as SettingsSection"
+        :version="APP_VERSION"
+        :connection-label="connectionLabel"
+        @select="settingsSection = $event"
+        @logout="confirmingLogout = true"
+      />
+
+      <div class="sheet">
+        <template v-if="view === 'messages'">
+          <ChatPane v-if="activeConversation" />
+          <main
+            v-else
+            class="pane"
+          >
+            <div class="emp pane-empty">
+              <span class="empi"><ImIcon
+                name="chat"
+                :size="28"
+              /></span>
+              <b>选择一个会话</b>
+              <p>从左边的列表打开一个会话，或者到通讯录里找人发消息</p>
+            </div>
+          </main>
+        </template>
+        <ContactsPane v-else-if="view === 'contacts'" />
+        <SettingsPane v-else />
+
+        <GroupSettingsDrawer
+          v-if="settingsFor"
+          :conv-id="settingsFor"
+          @close="settingsFor = undefined"
+        />
+
+        <ImDialog
+          v-if="confirmingLogout"
+          title="退出登录"
+          body="退出后要重新输入工号和密码才能回到工作台。"
+          confirm-text="退出登录"
+          danger
+          @confirm="confirmLogout"
+          @cancel="confirmingLogout = false"
+        />
+      </div>
+
+      <GroupCreateDialog
+        v-if="groupCreateOpen"
+        @close="groupCreateOpen = false"
+      />
+    </div>
+    <FeedbackHost />
+  </div>
+</template>
+
+<style scoped>
+.pane-empty {
+  align-items: center;
+  justify-content: center;
+}
+</style>

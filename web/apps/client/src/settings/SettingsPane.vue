@@ -1,0 +1,899 @@
+<script setup lang="ts">
+/**
+ * 个人设置的内容区（原型 Settings 的 .pane）：按分类显示。
+ * 这个交付项里有的：个人资料（签名、分机）、修改密码、外观、消息通知、发送方式、关于、退出登录；
+ * 只留位置的（由后续交付项接入）：上传头像（文件上传合并后）、登录设备、桌面端的全局快捷键与通用设置、本地数据。
+ * 外观、通知、发送方式只影响本机的个人设置（org.md），不跨终端同步。
+ */
+import { computed, onMounted, ref, watch } from 'vue'
+import { setThemeMode, themeMode, type ThemeMode } from '@im/ui'
+import { primaryMembership } from '@im/core'
+import { im, APP_VERSION } from '../client'
+import AppLogo from '../components/AppLogo.vue'
+import ImFace from '../components/ImFace.vue'
+import ImIcon from '../components/ImIcon.vue'
+import ImSwitch from '../components/ImSwitch.vue'
+import { policyText } from '../im/password-policy'
+import { inDndNow, prefs, savePrefs } from '../im/prefs'
+import { toast } from '../im/notify'
+import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection } from '../im/session'
+import type { SettingsSection } from './SettingsNav.vue'
+import ThemeMini from './ThemeMini.vue'
+
+const section = computed({
+  get: () => settingsSection.value as SettingsSection,
+  set: (value: SettingsSection) => (settingsSection.value = value),
+})
+
+const META: Record<SettingsSection, { title: string; desc: string }> = {
+  profile: { title: '个人资料', desc: '头像、签名和分机；姓名、部门与职务由管理员维护' },
+  password: { title: '修改密码', desc: '用于登录本系统的密码' },
+  devices: { title: '登录设备', desc: '本机、浏览器和其他终端的登录情况' },
+  appear: { title: '外观', desc: '跟随系统、浅色、深色' },
+  notify: { title: '消息通知', desc: '新消息怎么提醒你' },
+  keys: { title: '快捷键', desc: '截图、显示主窗口、发送消息' },
+  general: { title: '通用', desc: '开机启动、托盘、保存位置' },
+  local: { title: '本地数据', desc: '缓存和待补传' },
+  about: { title: '关于', desc: '版本和更新' },
+}
+const meta = computed(() => META[section.value])
+
+function pending(label: string): void {
+  toast(`「${label}」还没有开放`)
+}
+
+// ---- 个人资料 ----
+
+const me = meProfile
+const signature = ref('')
+const extension = ref('')
+
+watch(
+  me,
+  (m) => {
+    signature.value = m?.signature ?? ''
+    extension.value = m?.extension ?? ''
+  },
+  { immediate: true },
+)
+
+const profileDirty = computed(() => signature.value !== (me.value?.signature ?? '') || extension.value !== (me.value?.extension ?? ''))
+
+const deptLine = computed(() => {
+  void bookTick.value
+  return (me.value?.depts ?? [])
+    .map((d) => book.dept(d.dept_id)?.name)
+    .filter((n): n is string => !!n)
+    .join(' / ')
+})
+const titleText = computed(() => {
+  const m = me.value
+  return (m && primaryMembership(m)?.title) || ''
+})
+
+async function save(): Promise<void> {
+  const ext = extension.value.trim()
+  if (ext && !/^[\d-]{1,16}$/.test(ext)) {
+    toast('分机只能是数字和连字符，最多 16 个字符', 'bad')
+    return
+  }
+  await saveProfile({ signature: signature.value.trim(), extension: ext })
+}
+
+function resetProfile(): void {
+  signature.value = me.value?.signature ?? ''
+  extension.value = me.value?.extension ?? ''
+}
+
+// ---- 修改密码 ----
+
+const oldPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const policy = ref('')
+const passwordBusy = ref(false)
+
+onMounted(() => {
+  void im.api
+    .passwordPolicy()
+    .then((p) => (policy.value = policyText(p)))
+    .catch(() => {})
+})
+
+const passwordReady = computed(() => !!oldPassword.value && !!newPassword.value && newPassword.value === confirmPassword.value)
+
+async function submitPassword(): Promise<void> {
+  if (newPassword.value !== confirmPassword.value) {
+    toast('两次输入的新密码不一样', 'bad')
+    return
+  }
+  passwordBusy.value = true
+  const ok = await changePassword(oldPassword.value, newPassword.value)
+  passwordBusy.value = false
+  if (ok) {
+    oldPassword.value = ''
+    newPassword.value = ''
+    confirmPassword.value = ''
+  }
+}
+
+// ---- 外观 ----
+
+const themeOptions = computed(() => [
+  { value: 'system' as ThemeMode, label: '跟随系统', note: '跟随系统的设置自动切换', default: true },
+  { value: 'light' as ThemeMode, label: '浅色', note: '暖白纸色，适合白天和明亮的办公室', default: false },
+  { value: 'dark' as ThemeMode, label: '深色', note: '纯黑工作区，适合夜间和光线暗的机房', default: false },
+])
+const themeNote = computed(() => themeOptions.value.find((o) => o.value === themeMode.mode)?.note ?? '')
+
+function chooseTheme(mode: ThemeMode): void {
+  setThemeMode(mode)
+}
+
+// ---- 消息通知 ----
+
+function setNotify<K extends keyof typeof prefs.notify>(key: K, value: boolean): void {
+  prefs.notify[key] = value
+  savePrefs()
+}
+
+function setDnd<K extends 'start' | 'end'>(key: K, value: string): void {
+  if (!/^\d{2}:\d{2}$/.test(value)) return
+  prefs.dnd[key] = value
+  savePrefs()
+}
+
+// ---- 快捷键 ----
+
+function setSendKey(value: 'enter' | 'ctrl-enter'): void {
+  prefs.sendKey = value
+  savePrefs()
+}
+
+// ---- 关于 ----
+
+const serverLine = computed(() => `${location.host || '本机'} · ${connectionLabel.value}`)
+const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : connection.value === 'degraded' ? 's-bad' : 's-warn'))
+
+</script>
+
+<template>
+  <main class="pane settings-pane">
+    <header class="pnh">
+      <div class="tt">
+        <h2>{{ meta.title }}</h2>
+        <p>{{ meta.desc }}</p>
+      </div>
+    </header>
+
+    <div class="pnb">
+      <div class="sw">
+        <template v-if="section === 'profile'">
+          <section
+            v-if="me"
+            class="card pf"
+          >
+            <ImFace
+              :name="me.display_name"
+              :size="64"
+              :user="{ id: me.id, avatar_ver: avatarOf(me.id) }"
+            />
+            <span class="pfn">
+              <b>{{ me.display_name }}</b>
+              <span class="num">{{ [deptLine, titleText, me.username].filter(Boolean).join(' · ') }}</span>
+            </span>
+            <button
+              type="button"
+              class="btn"
+              @click="pending('上传头像')"
+            >
+              <ImIcon
+                name="camera"
+                :size="16"
+              />
+              更换头像
+            </button>
+          </section>
+          <h3 class="lb sgl">
+            基本信息
+          </h3>
+          <section
+            v-if="me"
+            class="card sl"
+          >
+            <div class="prow">
+              <span class="pl">
+                <b>姓名</b>
+                <small>由管理员维护</small>
+              </span>
+              <span class="pv">
+                {{ me.display_name }}
+                <span
+                  class="lk2"
+                  title="由管理员维护"
+                ><ImIcon
+                  name="lock"
+                  :size="14"
+                /></span>
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>部门与职务</b>
+                <small>由管理员维护</small>
+              </span>
+              <span class="pv">
+                {{ [deptLine, titleText].filter(Boolean).join(' · ') || '—' }}
+                <span
+                  class="lk2"
+                  title="由管理员维护"
+                ><ImIcon
+                  name="lock"
+                  :size="14"
+                /></span>
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>分机</b>
+                <small>数字和连字符，最多 16 个字符</small>
+              </span>
+              <span class="pv">
+                <input
+                  v-model="extension"
+                  class="ipt ipt-sm sig"
+                  type="text"
+                  maxlength="16"
+                  aria-label="分机"
+                >
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>个性签名</b>
+                <small>显示在名片和通讯录里</small>
+              </span>
+              <span class="pv">
+                <input
+                  v-model="signature"
+                  class="ipt ipt-sm sig"
+                  type="text"
+                  maxlength="30"
+                  aria-label="个性签名"
+                >
+              </span>
+            </div>
+          </section>
+          <div
+            v-if="profileDirty"
+            class="bar"
+          >
+            <button
+              type="button"
+              class="btn btn-p"
+              @click="save"
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              class="btn"
+              @click="resetProfile"
+            >
+              撤销
+            </button>
+          </div>
+        </template>
+
+        <template v-else-if="section === 'password'">
+          <section class="card sl">
+            <div class="prow">
+              <span class="pl">
+                <b>当前密码</b>
+              </span>
+              <span class="pv">
+                <input
+                  v-model="oldPassword"
+                  class="ipt ipt-sm sig"
+                  type="password"
+                  autocomplete="current-password"
+                  aria-label="当前密码"
+                >
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>新密码</b>
+                <small>密码要求：{{ policy || '8 位以上，含大小写字母和数字' }}</small>
+              </span>
+              <span class="pv">
+                <input
+                  v-model="newPassword"
+                  class="ipt ipt-sm sig"
+                  type="password"
+                  autocomplete="new-password"
+                  aria-label="新密码"
+                >
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>确认新密码</b>
+              </span>
+              <span class="pv">
+                <input
+                  v-model="confirmPassword"
+                  class="ipt ipt-sm sig"
+                  type="password"
+                  autocomplete="new-password"
+                  aria-label="确认新密码"
+                  @keydown.enter="passwordReady && submitPassword()"
+                >
+              </span>
+            </div>
+          </section>
+          <div class="bar">
+            <button
+              type="button"
+              class="btn btn-p"
+              :disabled="!passwordReady || passwordBusy"
+              @click="submitPassword"
+            >
+              修改密码
+            </button>
+          </div>
+        </template>
+
+        <template v-else-if="section === 'appear'">
+          <section class="card apw">
+            <div
+              class="apg"
+              role="radiogroup"
+              aria-label="外观"
+            >
+              <button
+                v-for="opt in themeOptions"
+                :key="opt.value"
+                type="button"
+                class="apc"
+                role="radio"
+                :aria-checked="themeMode.mode === opt.value"
+                @click="chooseTheme(opt.value)"
+              >
+                <span
+                  v-if="opt.value === 'system'"
+                  class="minis"
+                >
+                  <ThemeMini theme="light" />
+                  <ThemeMini
+                    theme="dark"
+                    class="mini-right"
+                  />
+                </span>
+                <ThemeMini
+                  v-else
+                  :theme="opt.value"
+                />
+                <span class="apl">
+                  <span
+                    class="rdo"
+                    aria-hidden="true"
+                  />
+                  <span class="apt">
+                    <b>{{ opt.label }}<span
+                      v-if="opt.default"
+                      class="tg"
+                    >默认</span></b>
+                    <small>{{ opt.note }}</small>
+                  </span>
+                </span>
+              </button>
+            </div>
+            <p class="apn">
+              <ImIcon
+                name="info"
+                :size="14"
+              />
+              <span>{{ themeNote }}</span>
+            </p>
+          </section>
+          <div class="note">
+            <ImIcon
+              name="info"
+              :size="16"
+            />
+            <span>标题栏右上角的月亮 / 太阳按钮也能随时切换；点过之后就不再跟随系统，想恢复可以在这里重新选「跟随系统」。只影响本台电脑。</span>
+          </div>
+        </template>
+
+        <template v-else-if="section === 'notify'">
+          <h3 class="lb sgl">
+            提醒方式
+          </h3>
+          <section class="card sl">
+            <div class="prow">
+              <span class="pl">
+                <b>新消息弹窗</b>
+                <small>在页面右下角显示，点开跳到那条消息</small>
+              </span>
+              <span class="pv">
+                <ImSwitch
+                  :model-value="prefs.notify.popup"
+                  aria-label="新消息弹窗"
+                  @update:model-value="setNotify('popup', $event)"
+                />
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>提示音</b>
+              </span>
+              <span class="pv">
+                <ImSwitch
+                  :model-value="prefs.notify.sound"
+                  aria-label="提示音"
+                  @update:model-value="setNotify('sound', $event)"
+                />
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>任务栏图标闪烁</b>
+                <small>桌面端生效</small>
+              </span>
+              <span class="pv">
+                <ImSwitch
+                  :model-value="prefs.notify.flash"
+                  aria-label="任务栏图标闪烁"
+                  @update:model-value="setNotify('flash', $event)"
+                />
+              </span>
+            </div>
+          </section>
+          <h3 class="lb sgl">
+            免打扰
+          </h3>
+          <section class="card sl">
+            <div class="prow">
+              <span class="pl">
+                <b>@我和重要公告始终提醒</b>
+                <small>即使会话设了免打扰</small>
+              </span>
+              <span class="pv">
+                <ImSwitch
+                  :model-value="prefs.notify.mentionAlways"
+                  aria-label="@我和重要公告始终提醒"
+                  @update:model-value="setNotify('mentionAlways', $event)"
+                />
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>免打扰时段</b>
+                <small>这段时间内不弹窗、不响铃，消息照常接收{{ inDndNow() && prefs.dnd.enabled ? ' · 现在就在时段内' : '' }}</small>
+              </span>
+              <span class="pv dnd">
+                <ImSwitch
+                  :model-value="prefs.dnd.enabled"
+                  aria-label="启用免打扰时段"
+                  @update:model-value="prefs.dnd.enabled = $event; savePrefs()"
+                />
+                <span class="sel">
+                  <input
+                    class="ipt ipt-sm"
+                    type="time"
+                    aria-label="免打扰开始时间"
+                    :value="prefs.dnd.start"
+                    :disabled="!prefs.dnd.enabled"
+                    @change="setDnd('start', ($event.target as HTMLInputElement).value)"
+                  >
+                </span>
+                <span class="c-ink3">至</span>
+                <span class="sel">
+                  <input
+                    class="ipt ipt-sm"
+                    type="time"
+                    aria-label="免打扰结束时间"
+                    :value="prefs.dnd.end"
+                    :disabled="!prefs.dnd.enabled"
+                    @change="setDnd('end', ($event.target as HTMLInputElement).value)"
+                  >
+                </span>
+              </span>
+            </div>
+          </section>
+        </template>
+
+        <template v-else-if="section === 'keys'">
+          <h3 class="lb sgl">
+            全局快捷键
+          </h3>
+          <section class="card sl">
+            <div class="prow">
+              <span class="pl">
+                <b>截图</b>
+                <small>框选后可标注，直接发到当前会话 · 桌面端提供</small>
+              </span>
+              <span class="pv">
+                <button
+                  type="button"
+                  class="kb"
+                  aria-label="截图快捷键 Ctrl + Alt + A"
+                  @click="pending('截图')"
+                >
+                  <kbd>Ctrl</kbd><span class="kx">+</span><kbd>Alt</kbd><span class="kx">+</span><kbd>A</kbd>
+                </button>
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>显示或隐藏主窗口</b>
+              </span>
+              <span class="pv">
+                <button
+                  type="button"
+                  class="kb"
+                  aria-label="显示或隐藏主窗口快捷键 Ctrl + Alt + W"
+                  @click="pending('全局快捷键')"
+                >
+                  <kbd>Ctrl</kbd><span class="kx">+</span><kbd>Alt</kbd><span class="kx">+</span><kbd>W</kbd>
+                </button>
+              </span>
+            </div>
+          </section>
+          <h3 class="lb sgl">
+            聊天
+          </h3>
+          <section class="card sl">
+            <div class="prow">
+              <span class="pl">
+                <b>发送消息</b>
+              </span>
+              <span class="pv">
+                <span class="sel sk">
+                  <select
+                    class="ipt ipt-sm"
+                    aria-label="发送消息"
+                    :value="prefs.sendKey"
+                    @change="setSendKey(($event.target as HTMLSelectElement).value as 'enter' | 'ctrl-enter')"
+                  >
+                    <option value="enter">
+                      Enter 发送，Shift + Enter 换行
+                    </option>
+                    <option value="ctrl-enter">
+                      Ctrl + Enter 发送，Enter 换行
+                    </option>
+                  </select>
+                  <ImIcon
+                    name="chevron-down"
+                    :size="16"
+                  />
+                </span>
+              </span>
+            </div>
+          </section>
+        </template>
+
+        <div
+          v-else-if="section === 'devices'"
+          class="note"
+        >
+          <ImIcon
+            name="info"
+            :size="16"
+          />
+          <span>登录设备的查看和下线由后续交付项接入，接入后在这里显示。</span>
+        </div>
+
+        <template v-else-if="section === 'general'">
+          <div class="note">
+            <ImIcon
+              name="info"
+              :size="16"
+            />
+            <span>开机自动启动、关闭后最小化到托盘、文件默认保存位置是桌面端的设置，由桌面端的交付项接入。</span>
+          </div>
+        </template>
+
+        <div
+          v-else-if="section === 'local'"
+          class="note"
+        >
+          <ImIcon
+            name="info"
+            :size="16"
+          />
+          <span>浏览器端不把消息和文件存进本地存储，没有需要清理的缓存；桌面端的加密本地库由「本地加密库、登录态与本地搜索」接入后在这里管理。</span>
+        </div>
+
+        <template v-else-if="section === 'about'">
+          <section class="card pf ab">
+            <AppLogo :size="48" />
+            <span class="pfn">
+              <b>局域网聊天工作台</b>
+              <span class="num">浏览器端 · 版本 {{ APP_VERSION }}</span>
+            </span>
+          </section>
+          <section class="card sl">
+            <div class="prow">
+              <span class="pl">
+                <b>当前版本</b>
+              </span>
+              <span class="pv num">{{ APP_VERSION }}</span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>服务器</b>
+              </span>
+              <span class="pv">
+                <span
+                  class="stx"
+                  :class="serverTone"
+                ><i />{{ serverLine }}</span>
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>检查更新</b>
+                <small>浏览器端每次打开都是最新版本</small>
+              </span>
+              <span class="pv">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  @click="pending('检查更新')"
+                >
+                  检查更新
+                </button>
+              </span>
+            </div>
+          </section>
+        </template>
+      </div>
+    </div>
+  </main>
+</template>
+
+<style scoped>
+.sw {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sw > * {
+  flex: none;
+}
+.sgl {
+  margin: 8px 0 -8px 4px;
+}
+.sgl:first-child {
+  margin-top: 0;
+}
+.sl {
+  padding: 0 20px;
+}
+.prow {
+  min-height: 64px;
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.prow + .prow {
+  border-top: 1px solid var(--hl);
+}
+.pl {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pl b {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.pl small {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.pv {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink2);
+}
+.lk2 {
+  display: inline-flex;
+  margin-left: -4px;
+  color: var(--ink3);
+}
+.sig {
+  width: 400px;
+  max-width: 100%;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.bar .btn > :first-child {
+  color: var(--ink2);
+}
+/* 头部卡片（个人资料 / 关于） */
+.pf {
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.pfn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pfn b {
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+}
+.pfn span {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink2);
+}
+.pf .btn > :first-child {
+  color: var(--ink2);
+}
+.ab {
+  padding: 16px 20px;
+}
+/* 外观 */
+.apw {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.apg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.apc {
+  min-width: 0;
+  padding: 8px 8px 12px;
+  border: 1px solid var(--card-ln);
+  border-radius: var(--r-card);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  color: var(--ink);
+  font: inherit;
+}
+.apc:hover {
+  border-color: var(--fld-hv);
+}
+.apc[aria-checked='true'] {
+  border-color: var(--link);
+  box-shadow: inset 0 0 0 1px var(--link);
+}
+.minis {
+  position: relative;
+  display: block;
+  height: 136px;
+}
+.minis > :deep(.mini) {
+  position: absolute;
+  inset: 0;
+}
+.minis > :deep(.mini-right) {
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+}
+.apl {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0 4px;
+}
+.rdo {
+  flex: none;
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ctl-ln);
+  background: var(--fld);
+}
+.apc[aria-checked='true'] .rdo {
+  border: 5px solid var(--bl);
+  background: var(--on-bl);
+}
+.apt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.apt b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.apt small {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.apn {
+  margin: 0;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink2);
+}
+.apn > :first-child {
+  flex: none;
+  color: var(--ink3);
+}
+/* 免打扰时段、快捷键 */
+.dnd {
+  gap: 8px;
+}
+.dnd .sel {
+  width: 112px;
+}
+.dnd .sel .ipt {
+  padding-right: 4px;
+}
+.kb {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--btn-ln);
+  border-radius: var(--r-ctl);
+  background: var(--btn);
+  box-shadow: var(--btn-sh);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink);
+}
+.kb:hover {
+  background: var(--btn-hv);
+}
+.kb kbd {
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--ink);
+}
+.kx {
+  font-size: 12px;
+  color: var(--ink3);
+}
+.sk {
+  width: 280px;
+}
+.sk .ipt {
+  padding-right: 32px;
+}
+</style>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * 头像：按姓名哈希从规范色板（--av-1…--av-10）取色；AI 头像用琥珀令牌。
- * 取色规则照原型：同一个人在所有界面同色。颜色走内联样式绑定，
- * 保证在任何渲染环境（含测试与 SSR）都来自令牌变量。
+ * 头像：按姓名哈希从规范色板（--av-1…--av-10）取色（规则在 avatar.ts，业务界面的头像也用它）；
+ * AI 头像用琥珀令牌。颜色走内联样式绑定，保证在任何渲染环境（含测试与 SSR）都来自令牌变量。
  */
 import { computed } from 'vue'
+import { avatarColorVar, avatarInitial } from '../avatar'
 
 const props = withDefaults(
   defineProps<{
@@ -15,16 +15,9 @@ const props = withDefaults(
   { size: 36, kind: 'person' },
 )
 
-const PALETTE_SIZE = 10
+const colorVar = computed(() => (props.kind === 'ai' ? 'var(--ai-av-fg)' : avatarColorVar(props.name)))
 
-const colorVar = computed(() => {
-  if (props.kind === 'ai') return 'var(--ai-av-fg)'
-  let hash = 0
-  for (const ch of props.name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0
-  return `var(--av-${(hash % PALETTE_SIZE) + 1})`
-})
-
-const label = computed(() => (props.kind === 'ai' ? 'AI' : props.name.slice(0, 1)))
+const label = computed(() => (props.kind === 'ai' ? 'AI' : avatarInitial(props.name)))
 
 const style = computed(() => ({
   width: `${props.size}px`,
