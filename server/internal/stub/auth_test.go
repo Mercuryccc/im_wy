@@ -14,10 +14,14 @@ import (
 	"im/server/internal/protocol"
 )
 
-// newTestServer 起一个只挂接口桩的服务。
-func newTestServer(t *testing.T) (*Server, *httptest.Server) {
+// newTestServer 起一个只挂接口桩的服务；opts 在服务启动前调整计时等参数。
+func newTestServer(t *testing.T, opts ...func(*Server)) (*Server, *httptest.Server) {
 	t.Helper()
 	s := New()
+	s.replyDelay = 0
+	for _, o := range opts {
+		o(s)
+	}
 	srv := httptest.NewServer(httpapi.NewRouter(s.Register))
 	t.Cleanup(srv.Close)
 	return s, srv
