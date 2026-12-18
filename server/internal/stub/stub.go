@@ -1,11 +1,12 @@
-// Package stub 是登录、连接、发消息、同步的接口桩：按 docs/api 的协议响应，数据只放在内存里，不连数据库。
+// Package stub 是 docs/api 全部接口的接口桩：按协议响应，数据只放在内存里，不连数据库。
 //
-// 用途：真实实现合并前，C 的浏览器端、桌面端和 B 的手机端照着它开发连接层、登录页、会话列表、聊天和同步。
+// 用途：真实实现合并前，C 的浏览器端、桌面端、管理后台和 B 的手机端照着它开发界面和协议层。
 // 只在环境变量 IM_STUBS=on 时挂上（make stub），生产环境不得开启。
-// 示例账号、示例会话和不模拟的规则见 docs/api/stub.md；改了这里的行为要同步那份文档。
+// 示例数据和不模拟的规则见 docs/api/stub.md；改了这里的行为要同步那份文档。
 //
-// 「账号、登录与终端」「网关、会话与消息写入」「同步、已读、撤回与群管理」的真实实现合并后，
-// 对应的路由从这里删掉，全部删完后删除本包。
+// 结构：本文件和 core.go 是公共部分（状态、示例组织、文件、会话）；auth.go、ws.go 是登录和连接；
+// 其余每个模块一个文件，在 init 里用 registerModule 登记。某个交付项的真实实现合并后，删掉对应模块的文件，
+// 全部删完后删除本包。
 package stub
 
 import (
@@ -43,20 +44,39 @@ type Server struct {
 	refresh     map[string]*session // 当前刷新令牌 → 会话
 	usedRefresh map[string]string   // 已换发过的刷新令牌 → 设备 ID，用于盗用检测
 
+	depts map[int64]*dept
+	files map[int64]*fileRec
+
 	convs   map[int64]*conv
 	msgByID map[string]msgRef // 消息 ID → 所在会话和序号，用于幂等
 	lastHLC uint64
 
 	conns map[string]*wsConn // 设备 ID → 已认证的连接
+
+	lastID int64                   // newID 分配的最后一个 ID
+	mods   map[string]any          // 各模块自己的状态，见 modState
+	frames map[string]frameHandler // 各模块登记的 WebSocket 请求帧
 }
 
 type user struct {
 	id         int64
-	username   string
+	username   string // 工号
 	name       string
 	password   string
 	mustChange bool
 	roles      []protocol.AuthRole
+
+	pinyin    string
+	initials  string
+	depts     []protocol.OrgMembership // 第一个是主部门
+	phone     string
+	extension string
+	office    string
+	signature string
+	hidden    []string // 按可见性规则不公开的字段（phone、extension、office）；只有本人看自己时不过滤
+	avatarVer int64
+	disabled  bool // 已停用（离职）
+	createdAt time.Time
 }
 
 type registration struct {
@@ -92,6 +112,9 @@ type conv struct {
 	members   map[int64]*member
 	order     []int64            // 成员加入顺序，单聊据此找对方
 	msgs      []protocol.Message // msgs[i].Seq == i+1
+	peerAppID int64              // 应用会话的应用 ID；其他会话为 0
+	title     string             // AI 对话的标题；其他会话为空
+	dissolved bool               // 群已解散
 }
 
 type member struct {
@@ -101,6 +124,11 @@ type member struct {
 	mentionSeq int64
 	pinned     bool
 	muted      bool
+	status     string    // 本人状态：left、removed、dissolved；空表示在会话中（active）
+	leftSeq    int64     // 退出、被移出、群解散时那条 system 消息的序号；在会话中时为 0
+	hiddenSeq  int64     // 从列表移除时记下的序号，0 表示没有移除
+	joinedAt   time.Time // 最近一次入会的时间；为零时按会话创建时间算（示例成员）
+	leftAt     time.Time // 最近一次退出、被移出、群解散的时间
 }
 
 type msgRef struct {
@@ -124,11 +152,24 @@ func New() *Server {
 		access:       map[string]*session{},
 		refresh:      map[string]*session{},
 		usedRefresh:  map[string]string{},
+		depts:        map[int64]*dept{},
+		files:        map[int64]*fileRec{},
 		convs:        map[int64]*conv{},
 		msgByID:      map[string]msgRef{},
 		conns:        map[string]*wsConn{},
+		lastID:       100000,
+		mods:         map[string]any{},
+		frames:       map[string]frameHandler{},
 	}
 	s.seed()
+	for _, m := range modules {
+		if m.seed != nil {
+			m.seed(s)
+		}
+		for t, h := range m.frames {
+			s.frames[t] = h
+		}
+	}
 	return s
 }
 
@@ -142,24 +183,20 @@ func (s *Server) Register(r *gin.Engine) {
 	g.POST("/password", s.handleChangePassword)
 	g.GET("/password-policy", s.handlePasswordPolicy)
 	r.GET("/ws", s.handleWS)
+
+	pub := r.Group("", s.withLock)
+	authed := r.Group("", s.withLock, s.requireLogin)
+	for _, m := range modules {
+		if m.routes != nil {
+			m.routes(s, pub, authed)
+		}
+	}
 }
 
-// seed 装入示例数据，内容与 docs/api/stub.md 的表一致。
+// seed 装入公共示例数据（组织、文件、会话），内容与 docs/api/stub.md 的表一致；各模块的示例数据由模块的 seed 装入。
 func (s *Server) seed() {
-	it := &protocol.DeptRef{ID: 3, Name: "信息技术部"}
-	for _, u := range []*user{
-		{id: 9, username: "IT0021", name: "王强", roles: []protocol.AuthRole{{Role: protocol.AuthRoleSysadmin}}},
-		{id: 21, username: "IT0002", name: "李娜", roles: []protocol.AuthRole{{Role: protocol.AuthRoleDeptAdmin, Dept: it}}},
-		{id: 17, username: "IT0012", name: "张伟"},
-		{id: 31, username: "IT0031", name: "刘洋", mustChange: true},
-	} {
-		u.password = samplePassword
-		if u.roles == nil {
-			u.roles = []protocol.AuthRole{}
-		}
-		s.users[u.id] = u
-		s.byName[u.username] = u
-	}
+	s.seedOrg()
+	s.seedFiles()
 	s.regs = map[string]registration{
 		"IT0040": {status: protocol.AuthRegStatusRejected, reason: "工号与人事记录不一致，请核对后重新提交。"},
 		"IT0041": {status: protocol.AuthRegStatusPending},

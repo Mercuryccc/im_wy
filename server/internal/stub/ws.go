@@ -1,7 +1,8 @@
 package stub
 
 // WebSocket：docs/api/ws.md 的接口桩。支持 auth、ping、msg.send、msg.push、sync.convs、sync.msgs、
-// read.mark、read.push（本人其他终端）、conv.watch（只回 {}）和 kicked；其余帧类型回 invalid_request。
+// read.mark、read.push、conv.watch 和 kicked；msg.recall 在 convs.go，sync.offline、p2p.peers 在 offline.go，
+// 其他模块登记的帧见 core.go；其余帧类型回 invalid_request。
 
 import (
 	"bytes"
@@ -45,6 +46,13 @@ type wsConn struct {
 	deviceID string
 	out      chan outFrame
 	closing  bool // 已安排关闭，不再排新帧；由 Server.mu 保护
+
+	// 以下由 Server.mu 保护。
+	convWatch int64 // conv.watch 声明的会话，0 表示没有
+	convHold  bool  // 正在处理本连接的请求帧：推给本连接的帧先暂存，响应发出后再发，保证响应在前
+	convHeld  []any // 暂存的推送帧
+	// offlineP2P 表示本连接参与降级模式（Windows 终端，auth 时上报了 lan_addrs），收 ca_crl、p2p.peers。
+	offlineP2P bool
 }
 
 type outFrame struct {
@@ -56,6 +64,10 @@ type outFrame struct {
 // push 把帧放进写队列。调用方持有 Server.mu。队列满说明客户端读得太慢，直接断开。
 func (c *wsConn) push(v any) {
 	if c.closing {
+		return
+	}
+	if c.convHold {
+		c.convHeld = append(c.convHeld, v)
 		return
 	}
 	select {
@@ -183,7 +195,11 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn) *wsConn {
 		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		_ = ws.Write(wctx, websocket.MessageText, mustJSON(errFrame(f.ID, e)))
 		cancel()
-		_ = ws.Close(protocol.WSCloseUnauthenticated, e.Code)
+		code := protocol.WSCloseUnauthenticated
+		if e.Code == protocol.CodeAdminDeviceWiped {
+			code = protocol.WSCloseKicked
+		}
+		_ = ws.Close(websocket.StatusCode(code), e.Code)
 	}
 	return conn
 }
@@ -195,6 +211,9 @@ func (s *Server) attach(ws *websocket.Conn, id int64, req protocol.WSAuthRequest
 		e = unauthorized()
 	}
 	if e != nil {
+		if w := s.adminCheckWiped(req.DeviceID); w != nil && req.Token != "" { // 离线时被远程擦除，上线才生效
+			return nil, w
+		}
 		return nil, e
 	}
 	if s.users[sess.userID].mustChange {
@@ -214,6 +233,7 @@ func (s *Server) attach(ws *websocket.Conn, id int64, req protocol.WSAuthRequest
 		PingInterval: pingInterval,
 		IdleTimeout:  int(s.idleTimeout / time.Second),
 	}))
+	s.offlineAttach(conn, req)
 	return conn, nil
 }
 
@@ -242,11 +262,13 @@ func (s *Server) closeConn(deviceID string, code websocket.StatusCode, reason st
 }
 
 // handleRequest 在 mu 内处理一个请求帧并排入响应，所以同一连接的 msg.send 按收到的顺序分配序号。
+// 处理过程中推给本连接的帧（例如撤回、补传生成的 msg.push）排在响应之后发出。
 func (s *Server) handleRequest(conn *wsConn, f protocol.Frame) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var d any
 	var e *apiError
+	conn.convHold = true
 	switch f.T {
 	case protocol.FrameMsgSend:
 		d, e = s.msgSend(conn, f.D)
@@ -257,15 +279,25 @@ func (s *Server) handleRequest(conn *wsConn, f protocol.Frame) {
 	case protocol.FrameReadMark:
 		d, e = s.readMark(conn, f.D)
 	case protocol.FrameConvWatch:
-		d = struct{}{}
+		d, e = s.convWatchFrame(conn, f.D)
 	default:
+		if h := s.frames[f.T]; h != nil {
+			d, e = h(s, conn, f.D)
+			break
+		}
 		e = fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "接口桩不支持这种帧："+f.T, map[string]any{"t": "unsupported"})
 	}
+	conn.convHold = false
 	if e != nil {
 		conn.push(errFrame(f.ID, e))
-		return
+	} else {
+		conn.push(okFrame(f.ID, d))
 	}
-	conn.push(okFrame(f.ID, d))
+	held := conn.convHeld
+	conn.convHeld = nil
+	for _, v := range held {
+		conn.push(v)
+	}
 }
 
 func notFound() *apiError {
@@ -315,33 +347,38 @@ func (s *Server) msgSend(conn *wsConn, raw json.RawMessage) (any, *apiError) {
 		}
 		return protocol.MsgSendResponse{Seq: old.Seq, HLC: old.HLC, CreatedAt: old.CreatedAt, Content: old.Content}, nil
 	}
-	if c.muteAll && mem.role == protocol.ConvRoleMember {
-		return nil, fail(http.StatusForbidden, protocol.CodeConvMuted, "全员禁言中，只有群主和群管理员可以发言", nil)
+	if e := s.convCanSend(c, mem, conn.userID); e != nil {
+		return nil, e
 	}
-	content, mentioned, e := s.checkContent(c, mem, req)
+	// AI 对话只能发文字，AI 可用、所选模型、额度、频率都通过才写入提问（docs/api/http/ai.md）
+	if e := s.aiCheckMsgSend(c, conn.userID, req); e != nil {
+		return nil, e
+	}
+	if c.typ == protocol.ConvTypeApp && req.Kind != protocol.MsgKindText { // 不是经 AI 模块建的 AI 对话也一样
+		return nil, badField("kind", "ai_text_only")
+	}
+	var content json.RawMessage
+	var mentioned []int64
+	if req.Kind == protocol.MsgKindText {
+		content, mentioned, e = s.checkContent(c, mem, req)
+	} else {
+		content, e = s.convFileContent(c, mem, conn.userID, req.Kind, req.Content)
+	}
 	if e != nil {
 		return nil, e
 	}
 	msg := s.newMsg(c, conn.userID, req.Kind, content)
 	msg.ID = req.ID
 	s.appendMsg(c, msg, mentioned, conn)
+	s.aiOnMsgSent(c, msg, req.ModelID) // AI 对话里的提问、群里 @AI 助手：开始回答
 	if c.typ == protocol.ConvTypeDirect && req.Kind == protocol.MsgKindText {
 		s.scheduleReply(c, conn.userID, content)
 	}
 	return protocol.MsgSendResponse{Seq: msg.Seq, HLC: msg.HLC, CreatedAt: msg.CreatedAt, Content: msg.Content}, nil
 }
 
-// checkContent 校验内容并返回补全后的内容和被 @ 的人。图片、文件、表情只检查 file.id，不补全文件信息。
+// checkContent 校验文字消息的内容，返回补全后的内容和被 @ 的人；图片、文件、表情见 convFileContent。
 func (s *Server) checkContent(c *conv, mem *member, req protocol.MsgSendRequest) (json.RawMessage, []int64, *apiError) {
-	if req.Kind != protocol.MsgKindText {
-		var fc struct {
-			File *protocol.FileRef `json:"file"`
-		}
-		if json.Unmarshal(req.Content, &fc) != nil || fc.File == nil || fc.File.ID <= 0 {
-			return nil, nil, invalidRequest(map[string]any{"content.file.id": "required"})
-		}
-		return req.Content, nil, nil
-	}
 	var t protocol.TextContent
 	if json.Unmarshal(req.Content, &t) != nil {
 		return nil, nil, invalidRequest(map[string]any{"content": "invalid"})
@@ -354,24 +391,24 @@ func (s *Server) checkContent(c *conv, mem *member, req protocol.MsgSendRequest)
 		fields["content.text"] = "too_long"
 	}
 	for _, id := range t.Mentions {
-		if c.members[id] == nil {
+		if m := c.members[id]; m == nil || !convActive(m) {
 			fields["content.mentions"] = "not_member"
 		}
+	}
+	if len(t.Mentions) > 0 && c.typ == protocol.ConvTypeSelf {
+		fields["content.mentions"] = "not_allowed" // 文件传输助手不能 @ 人
 	}
 	if t.MentionAll && c.typ != protocol.ConvTypeGroup {
 		fields["content.mention_all"] = "not_group"
 	}
-	if len(t.MentionApps) > 0 {
-		fields["content.mention_apps"] = "not_found" // 接口桩没有 AI 助手
+	if r := aiMentionAppsErr(c, t.MentionApps); r != "" {
+		fields["content.mention_apps"] = r
 	}
 	if t.Quote != nil {
-		ref, ok := s.msgByID[t.Quote.MsgID]
-		if !ok || ref.convID != c.id || ref.seq <= mem.joinedSeq {
-			fields["content.quote.msg_id"] = "not_found"
+		if q := s.convQuote(c, mem, t.Quote.MsgID); q != nil {
+			t.Quote = q
 		} else {
-			q := c.msgs[ref.seq-1]
-			t.Quote = &protocol.MsgQuote{MsgID: q.ID, Seq: q.Seq, SenderKind: q.SenderKind, SenderID: q.SenderID,
-				Kind: q.Kind, Summary: summary(q)}
+			fields["content.quote.msg_id"] = "not_found"
 		}
 	}
 	if len(fields) > 0 {
@@ -382,7 +419,7 @@ func (s *Server) checkContent(c *conv, mem *member, req protocol.MsgSendRequest)
 	}
 	mentioned := t.Mentions
 	if t.MentionAll {
-		mentioned = c.order
+		mentioned = convActiveIDs(c)
 	}
 	return mustJSON(t), mentioned, nil
 }
@@ -407,6 +444,25 @@ func summary(m protocol.Message) string {
 		}
 		_ = json.Unmarshal(m.Content, &fc)
 		return strings.TrimSpace("[文件] " + fc.File.Name)
+	case protocol.MsgKindMarkdown:
+		var md protocol.MarkdownContent
+		_ = json.Unmarshal(m.Content, &md)
+		if md.Title != "" {
+			return md.Title
+		}
+		return truncate(md.Text, 50)
+	case protocol.MsgKindLink:
+		var l protocol.LinkContent
+		_ = json.Unmarshal(m.Content, &l)
+		return "[链接] " + l.Title
+	case protocol.MsgKindCard:
+		var cc protocol.CardContent
+		_ = json.Unmarshal(m.Content, &cc)
+		return "[卡片] " + cc.Title
+	case protocol.MsgKindChatRecord:
+		var cr protocol.ChatRecordContent
+		_ = json.Unmarshal(m.Content, &cr)
+		return "[聊天记录] " + cr.Title
 	}
 	return ""
 }
@@ -436,18 +492,18 @@ func (s *Server) newMsg(c *conv, sender int64, kind string, content json.RawMess
 	}
 }
 
-// appendMsg 写入消息、更新被 @ 的人的 mention_seq，并推给会话成员的全部连接（except 除外）。调用方持有 mu。
+// appendMsg 写入消息、更新被 @ 的人的 mention_seq，并推给在会话中的成员的全部连接（except 除外）。调用方持有 mu。
 func (s *Server) appendMsg(c *conv, msg protocol.Message, mentioned []int64, except *wsConn) {
 	c.msgs = append(c.msgs, msg)
 	s.msgByID[msg.ID] = msgRef{convID: c.id, seq: msg.Seq}
 	for _, id := range mentioned {
-		if m := c.members[id]; m != nil && id != msg.SenderID {
+		if m := c.members[id]; m != nil && convActive(m) && (msg.SenderKind != protocol.SenderUser || id != msg.SenderID) {
 			m.mentionSeq = msg.Seq
 		}
 	}
 	push := protocol.Frame{T: protocol.FrameMsgPush, D: mustJSON(msg)}
 	for _, conn := range s.conns {
-		if conn != except && c.members[conn.userID] != nil {
+		if m := c.members[conn.userID]; conn != except && m != nil && convActive(m) {
 			conn.push(push)
 		}
 	}
@@ -474,10 +530,16 @@ func (s *Server) scheduleReply(c *conv, from int64, content json.RawMessage) {
 	})
 }
 
+// syncConvs 返回本人的会话：不含还没有消息的单聊、应用会话和文件传输助手，也不含从列表移除后没有新消息的会话。
 func (s *Server) syncConvs(userID int64) protocol.SyncConvsResponse {
 	items := []protocol.Conv{}
 	for _, c := range s.convs {
-		if c.members[userID] == nil || (c.typ != protocol.ConvTypeGroup && len(c.msgs) == 0) {
+		mem := c.members[userID]
+		if mem == nil {
+			continue
+		}
+		maxSeq := convMaxSeq(c, mem)
+		if (c.typ != protocol.ConvTypeGroup && maxSeq == 0) || (mem.hiddenSeq > 0 && maxSeq <= mem.hiddenSeq) {
 			continue
 		}
 		items = append(items, s.convView(c, userID))
@@ -501,49 +563,71 @@ func (s *Server) syncConvs(userID int64) protocol.SyncConvsResponse {
 	return protocol.SyncConvsResponse{Items: items}
 }
 
-// convView 是 userID 看到的会话对象。调用方持有 mu。
+// convView 是 userID 看到的会话对象：已退出、被移出、群已解散时只到 left_seq 为止。调用方持有 mu。
 func (s *Server) convView(c *conv, userID int64) protocol.Conv {
 	mem := c.members[userID]
+	maxSeq := convMaxSeq(c, mem)
 	v := protocol.Conv{
 		ID:         c.id,
 		Type:       c.typ,
 		CreatedAt:  c.createdAt,
-		MaxSeq:     int64(len(c.msgs)),
+		MaxSeq:     maxSeq,
 		Role:       mem.role,
-		Status:     protocol.ConvStatusActive,
+		Status:     convStatus(mem),
 		JoinedSeq:  mem.joinedSeq,
+		LeftSeq:    mem.leftSeq,
 		ReadSeq:    mem.readSeq,
 		Unread:     unread(c, userID, mem.readSeq),
 		MentionSeq: mem.mentionSeq,
 		Pinned:     mem.pinned,
 		Muted:      mem.muted,
+		HiddenSeq:  mem.hiddenSeq,
 	}
 	switch c.typ {
 	case protocol.ConvTypeGroup:
 		v.Name, v.DeptID, v.OwnerID, v.Notice, v.MuteAll = c.name, c.deptID, c.ownerID, c.notice, c.muteAll
-		v.MemberCount = len(c.members)
+		v.MemberCount = len(convActiveIDs(c))
 		if c.muteAll && mem.role == protocol.ConvRoleMember {
 			v.ReadonlyReason = protocol.ConvReadonlyMuted
 		}
 	case protocol.ConvTypeDirect:
-		peer := c.order[0]
-		if peer == userID {
-			peer = c.order[1]
-		}
+		peer := convPeer(c, userID)
 		v.PeerUser = &protocol.UserRef{ID: peer, DisplayName: s.users[peer].name}
 		v.MemberCount = 2
+		if s.users[peer].disabled {
+			v.ReadonlyReason = protocol.ConvReadonlyPeerDisabled
+		}
+	case protocol.ConvTypeApp:
+		v.PeerAppID, v.Title, v.MemberCount = c.peerAppID, c.title, 1
+		if c.peerAppID != convAIAppID { // 普通应用的会话不能回复；AI 对话可以发
+			v.ReadonlyReason = protocol.ConvReadonlyAppNotice
+		}
+	case protocol.ConvTypeSelf:
+		v.MemberCount = 1
 	}
-	if n := len(c.msgs); n > 0 {
-		last := c.msgs[n-1]
+	switch v.Status {
+	case protocol.ConvStatusLeft:
+		v.ReadonlyReason = protocol.ConvReadonlyLeft
+	case protocol.ConvStatusRemoved:
+		v.ReadonlyReason = protocol.ConvReadonlyRemoved
+	case protocol.ConvStatusDissolved:
+		v.ReadonlyReason = protocol.ConvReadonlyDissolved
+	}
+	if maxSeq > 0 {
+		last := c.msgs[maxSeq-1]
 		v.LastMsg = &last
 	}
 	return v
 }
 
-// unread 是 readSeq 之后不是本人发的、不是 system、没有撤回的消息条数。
+// unread 是本人可见范围内、readSeq 之后不是本人发的、不是 system、没有撤回的消息条数。
 func unread(c *conv, userID, readSeq int64) int64 {
+	lo, hi := readSeq, int64(len(c.msgs))
+	if mem := c.members[userID]; mem != nil {
+		lo, hi = max(lo, mem.joinedSeq), convMaxSeq(c, mem)
+	}
 	var n int64
-	for _, m := range c.msgs[min(readSeq, int64(len(c.msgs))):] {
+	for _, m := range c.msgs[min(lo, hi):hi] {
 		if (m.SenderKind != protocol.SenderUser || m.SenderID != userID) && m.Kind != protocol.MsgKindSystem && m.Recalled == nil {
 			n++
 		}
@@ -570,7 +654,7 @@ func (s *Server) syncMsgs(userID int64, raw json.RawMessage) (any, *apiError) {
 	if limit == 0 {
 		limit = syncMsgsMax
 	}
-	total := int64(len(c.msgs))
+	total := convMaxSeq(c, mem) // 已退出、被移出、群已解散时只到 left_seq
 	from := min(max(req.AfterSeq, mem.joinedSeq), total)
 	to := min(from+limit, total)
 	items := make([]protocol.Message, 0, to-from)
@@ -591,7 +675,7 @@ func (s *Server) readMark(conn *wsConn, raw json.RawMessage) (any, *apiError) {
 		return nil, e
 	}
 	changed := false
-	if seq := min(req.ReadSeq, int64(len(c.msgs))); seq > mem.readSeq {
+	if seq := min(req.ReadSeq, convMaxSeq(c, mem)); seq > mem.readSeq {
 		mem.readSeq, changed = seq, true
 	}
 	resp := protocol.ReadMarkResponse{ReadSeq: mem.readSeq, Unread: unread(c, conn.userID, mem.readSeq)}
@@ -601,6 +685,16 @@ func (s *Server) readMark(conn *wsConn, raw json.RawMessage) (any, *apiError) {
 		for _, other := range s.conns {
 			if other != conn && other.userID == conn.userID {
 				other.push(push)
+			}
+		}
+		// 成员已读变化推给用 conv.watch 打开了这个会话的其他成员；接口桩立即推，不按 2 秒合并。
+		if convActive(mem) {
+			members := protocol.Frame{T: protocol.FrameReadPush, D: mustJSON(protocol.ReadPush{
+				ConvID: c.id, Members: []protocol.ReadMember{{UserID: conn.userID, ReadSeq: mem.readSeq}}})}
+			for _, other := range s.conns {
+				if m := c.members[other.userID]; other.convWatch == c.id && other.userID != conn.userID && m != nil && convActive(m) {
+					other.push(members)
+				}
 			}
 		}
 	}
