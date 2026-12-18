@@ -101,4 +101,49 @@ describe('登录与连接', () => {
     await new Promise((r) => setTimeout(r, 2100))
     expect(MockSocket.instances.length).toBe(count) // 不重连
   })
+
+  it('auth 成功后撤掉超时：连接不会在 10 秒后被自己关掉重连', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
+      const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+      const states: string[] = []
+      client.onStateChange((s) => states.push(s))
+      await client.login('IT0021', 'Test1234')
+      const socket = MockSocket.instances.at(-1)!
+      socket.open()
+      socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: true, d: { ping_interval: 25 } })
+      await vi.advanceTimersByTimeAsync(35_000)
+      expect(client.state).toBe('online')
+      expect(states).not.toContain('reconnecting')
+      expect(socket.readyState).toBe(1)
+      expect(MockSocket.instances.length).toBe(1)
+      // 期间只发过 auth 和一次心跳
+      expect(socket.sent.map((f) => f.t)).toEqual(['auth', 'ping'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('auth 一直不回 res：10 秒后以 4001 关闭并重连', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
+      const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+      await client.login('IT0021', 'Test1234')
+      const socket = MockSocket.instances.at(-1)!
+      let closedWith: number | undefined
+      const realClose = socket.close.bind(socket)
+      socket.close = (code) => {
+        closedWith = code
+        realClose(code)
+      }
+      socket.open()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(closedWith).toBe(4001)
+      expect(MockSocket.instances.length).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
