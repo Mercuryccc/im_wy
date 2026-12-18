@@ -1,0 +1,43 @@
+# 桌面端（Tauri 2）
+
+Windows 桌面客户端：加载 `web/apps/client` 的 Vue 界面，Rust 只做浏览器做不到的系统能力（托盘、截图、SQLCipher 本地库、局域网直连、自动更新）。
+
+## 环境
+
+- 本交付项的「前端统一入口」（web/packages/core 里判断浏览器/Tauri 的 transport、store、notifier 适配）依赖 eng-web-skeleton 的 pnpm 工作区；其未合并前，本目录先用壳内占位页开发壳本身。
+
+- Rust stable（打包与正式开发用 `x86_64-pc-windows-msvc`，需要 Visual Studio Build Tools；本机只有 gnu 工具链时可做开发期编译，打包在 CI 的 windows 任务上完成）。
+- WebView2 Runtime（Win10/11 一般自带）。
+- 前端界面属于 `web/apps/client`（eng-web-skeleton，本人负责，评审见计划协作约定）；本目录不写界面。
+
+## 开发
+
+`tauri.conf.json` 的 `build.devUrl` 指向 `http://127.0.0.1:5173`，即 apps/client 的 Vite dev server：
+
+```bash
+# 1. 先起前端（apps/client 就绪后）
+cd web && pnpm --filter client dev
+
+# 2. 再跑桌面壳（也可以用 tauri-cli：cargo tauri dev）
+cd desktop/src-tauri && cargo run
+```
+
+- `frontendDist` 暂指向壳内占位页 `app-dist/`（Tauri 要求该目录存在才能编译）；apps/client 构建产物就绪后把它切成 `../web/apps/client/dist`。
+- 前端没起时窗口报加载错误，壳本身照常运行；本地想单独看壳，可 `python -m http.server 5173 -d app-dist` 起占位页。
+- `make dev` 起服务端后即可联调登录。
+
+| 命令 | 作用 |
+| --- | --- |
+| `make desktop-dev` | 运行桌面壳 |
+| `make desktop-lint` | 桌面端 clippy 检查（CI 同款） |
+| `make desktop-check` | 桌面端单元测试（默认特性；SQLCipher 加密验证在 CI 用 `--all-features`，「验证：Tauri 桌面能力」起） |
+
+## 打包（「安装包、自动更新与下载页」（ops-installer）实现）
+
+`tauri.conf.json` 的 `bundle.targets` 目前是 `["msi"]`；MSI 需 MSVC 工具链和 WiX，正式打包命令、根证书装入、代码签名和自动更新在 C-08 做。
+
+## 待确认
+
+1. `identifier`（现为 `cn.imwy.desktop`）和 `productName`（现为 IMWorkbench）：以技术设计「桌面端要点」为准，该文档暂未入库。
+2. 窗口标题「IM 工作台」和图标为占位；文案照原型（Desktop 界面），正式图标和品牌色以设计规范第 2 版为准。
+3. `app.security.csp` 现为 null；严格 CSP 在 A-18 安全加固时统一收紧。

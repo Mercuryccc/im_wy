@@ -80,3 +80,24 @@ jobs:
       - name: 构建
         working-directory: web
         run: pnpm build
+
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      # clippy 用默认特性（快速反馈）；单测带 --all-features 验证 SQLCipher
+      - name: Clippy 检查
+        working-directory: desktop/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: 单元测试
+        working-directory: desktop/src-tauri
+        run: cargo test --all-features
