@@ -62,9 +62,9 @@ type NoticeScopeDetail struct {
 type NoticeComposeOptions struct {
 	// CanPublishAll 为 true 表示能选“全员”，部门和人员也不受限制；只有系统管理员是 true。
 	CanPublishAll bool `json:"can_publish_all"`
-	// ScopeDepts 是部门管理员可选为范围的部门（各自含下级部门）；系统管理员为空数组。
+	// ScopeDepts 是部门管理员被任命的部门（各自含下级部门，也可以只选其中的下级部门）；系统管理员为空数组。
 	ScopeDepts []DeptRef `json:"scope_depts"`
-	// PublishDepts 是部门管理员可署名的发布部门；系统管理员为空数组，表示任一部门都可以。
+	// PublishDepts 是部门管理员可署名的发布部门：管理范围内的全部部门（含下级）；系统管理员为空数组，表示任一部门都可以。
 	PublishDepts []DeptRef `json:"publish_depts"`
 	// DefaultPublishDept 是默认的发布部门；系统管理员没有主部门时为 null。
 	DefaultPublishDept *DeptRef `json:"default_publish_dept"`
@@ -96,10 +96,75 @@ type NoticeCreateRequest struct {
 	Scope NoticeScope `json:"scope"`
 	// PublishDeptID 是发布部门（署名），0 或不填取默认发布部门。
 	PublishDeptID int64 `json:"publish_dept_id,omitempty"`
-	// AttachmentFileIDs 是附件的文件 ID，最多 10 个：本人用 purpose=notice 上传的文件，或本人能访问的文件库文件。
+	// AttachmentFileIDs 是附件的文件 ID，最多 10 个：本人用 purpose=notice 上传的文件（含草稿里的），或本人能访问的文件库文件。
 	AttachmentFileIDs []int64 `json:"attachment_file_ids,omitempty"`
+	// DraftID 是从草稿发布时的草稿 ID，发布成功后草稿删除；草稿不存在时返回 not_found，不发布。
+	DraftID int64 `json:"draft_id,omitempty"`
 	// RequestID 是客户端生成的 UUID，同一发布人 24 小时内重复提交只发布一次。
 	RequestID string `json:"request_id,omitempty"`
+}
+
+// NoticeDraftSaveRequest 是新建草稿（POST /api/v1/notices/drafts）和保存草稿（PUT /api/v1/notices/drafts/{draft_id}）的请求。
+// 字段都可选；PUT 整体替换，没给的字段清空。
+type NoticeDraftSaveRequest struct {
+	// Title 是标题，0–60 字。
+	Title string `json:"title,omitempty"`
+	// BodyHTML 是正文 HTML，保存前按白名单净化。
+	BodyHTML string `json:"body_html,omitempty"`
+	// Important 为 true 表示重要公告。
+	Important bool `json:"important,omitempty"`
+	// Scope 是发布范围；填了就按发布的规则检查。
+	Scope *NoticeScope `json:"scope,omitempty"`
+	// PublishDeptID 是发布部门，0 或不填表示还没选。
+	PublishDeptID int64 `json:"publish_dept_id,omitempty"`
+	// AttachmentFileIDs 是附件的文件 ID，最多 10 个，来源同发布；文件库的文件在保存时为公告新建记录。
+	AttachmentFileIDs []int64 `json:"attachment_file_ids,omitempty"`
+}
+
+// NoticeDraft 是一份公告草稿：新建、保存、GET /api/v1/notices/drafts/{draft_id} 的响应。只有起草人能看到。
+type NoticeDraft struct {
+	// ID 是草稿 ID。
+	ID int64 `json:"id"`
+	// Title 是标题，可为空字符串。
+	Title string `json:"title"`
+	// BodyHTML 是净化后的正文，可为空字符串。
+	BodyHTML string `json:"body_html"`
+	// Important 为 true 表示重要公告。
+	Important bool `json:"important"`
+	// Scope 是发布范围，带部门和人员名称；还没选时为 null。
+	Scope *NoticeScopeDetail `json:"scope"`
+	// PublishDept 是选定的发布部门；没选时为 null，发布时取默认发布部门。
+	PublishDept *DeptRef `json:"publish_dept"`
+	// Attachments 是附件，没有时为空数组；文件 ID 发布时直接使用。
+	Attachments []NoticeAttachment `json:"attachments"`
+	// CreatedAt 是创建时间。
+	CreatedAt time.Time `json:"created_at"`
+	// UpdatedAt 是最后保存时间。
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// NoticeDraftSummary 是草稿列表里的一项。
+type NoticeDraftSummary struct {
+	// ID 是草稿 ID。
+	ID int64 `json:"id"`
+	// Title 是标题，可为空字符串。
+	Title string `json:"title"`
+	// Summary 是正文的纯文本摘要，前 100 字。
+	Summary string `json:"summary"`
+	// Important 为 true 表示重要公告。
+	Important bool `json:"important"`
+	// ScopeKind 是范围类型：all、depts、users；还没选范围时缺省。
+	ScopeKind string `json:"scope_kind,omitempty"`
+	// AttachmentCount 是附件数。
+	AttachmentCount int `json:"attachment_count"`
+	// UpdatedAt 是最后保存时间。
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// NoticeDraftListResponse 是 GET /api/v1/notices/drafts 的响应，不分页（每人最多 20 份）。
+type NoticeDraftListResponse struct {
+	// Items 是我的草稿，按最后保存时间倒序。
+	Items []NoticeDraftSummary `json:"items"`
 }
 
 // NoticeAttachment 是公告的一个附件。

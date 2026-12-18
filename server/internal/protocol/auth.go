@@ -23,7 +23,7 @@ const (
 const (
 	AuthDeviceClassWindows = "windows" // Windows 桌面端
 	AuthDeviceClassWeb     = "web"     // 浏览器端，同一浏览器里的聊天页和管理后台算同一个终端
-	AuthDeviceClassMobile  = "mobile"  // 手机：安卓 App 和鸿蒙 App 共用（待确认）
+	AuthDeviceClassMobile  = "mobile"  // 手机：安卓 App 和鸿蒙 App 共用一个名额
 )
 
 // 超过终端数上限时的处理（AuthDeviceListResponse.OnExceed），由管理员在后台设置。
@@ -32,11 +32,10 @@ const (
 	AuthOnExceedReject     = "reject"      // 拒绝新登录，返回 device_limit_reached
 )
 
-// 管理角色（AuthRole.Role），对应 user_roles.role。
+// 管理角色（AuthRole.Role），对应 user_roles.role。只有这两种，没有审计员。
 const (
 	AuthRoleSysadmin  = "sysadmin"   // 系统管理员
-	AuthRoleAuditor   = "auditor"    // 审计员
-	AuthRoleDeptAdmin = "dept_admin" // 部门管理员，AuthRole.Dept 为所管部门
+	AuthRoleDeptAdmin = "dept_admin" // 部门管理员，AuthRole.Dept 为被任命的部门，管理范围含其全部下级部门
 )
 
 // 密码规则（AuthPasswordPolicy.Rules、AuthWeakPasswordDetails.FailedRules）。
@@ -120,15 +119,15 @@ type AuthRefreshResponse struct {
 	AccessExpiresIn int `json:"access_expires_in"`
 	// RefreshToken 是换发的新刷新令牌，只有桌面端和手机端返回；浏览器端经 Set-Cookie 换发。
 	RefreshToken string `json:"refresh_token,omitempty"`
-	// RefreshExpiresIn 是新刷新令牌剩余有效时间，秒；到期时间沿用登录时算出的 30 天。
+	// RefreshExpiresIn 是新刷新令牌剩余有效时间，秒；滑动续期，总是从本次刷新起算 30 天。
 	RefreshExpiresIn int `json:"refresh_expires_in"`
 }
 
 // AuthRole 是当前用户的一个管理角色。
 type AuthRole struct {
-	// Role 是角色：sysadmin、auditor、dept_admin。
+	// Role 是角色：sysadmin、dept_admin。
 	Role string `json:"role"`
-	// Dept 是部门管理员所管的部门，只在 dept_admin 时出现。
+	// Dept 是部门管理员被任命的部门（管理范围含其全部下级部门），只在 dept_admin 时出现。
 	Dept *DeptRef `json:"dept,omitempty"`
 }
 
@@ -216,7 +215,7 @@ type AuthRegisterDept struct {
 
 // AuthRegisterDeptListResponse 是 GET /api/v1/auth/register/departments 的响应。
 type AuthRegisterDeptListResponse struct {
-	// Items 是全部部门。
+	// Items 是可选的部门：启用中的部门隔离规则里的部门及其下级部门不列出。
 	Items []AuthRegisterDept `json:"items"`
 }
 
@@ -253,7 +252,7 @@ type AuthRegisterStatusRequest struct {
 type AuthReviewer struct {
 	// Name 是审核人姓名。
 	Name string `json:"name"`
-	// Role 是审核人的角色，例如 sysadmin、dept_admin。
+	// Role 是审核人的角色：sysadmin 或 dept_admin。
 	Role string `json:"role"`
 }
 

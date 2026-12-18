@@ -35,6 +35,12 @@ const (
 	RobotMsgTypeMarkdown = "markdown" // Markdown
 )
 
+// RobotWeComMentionAll 是企业微信 mentioned_list、mentioned_mobile_list 里表示 @所有人的值；本系统不支持 @所有人，忽略它。
+const RobotWeComMentionAll = "@all"
+
+// RobotMaxMentions 是机器人一条消息最多 @ 的人数：手机号和工号合并去重后、只算在群里的人，超出的忽略。
+const RobotMaxMentions = 20
+
 // 群机器人的错误码，HTTP 状态和含义见 docs/api/hooks.md「错误」和 docs/api/http/apps.md。
 const (
 	CodeRobotDisabled           = "robot_disabled"            // 403 机器人已被停用
@@ -83,11 +89,11 @@ type RobotWeComRequest struct {
 
 // RobotWeComText 是企业微信格式的文字消息。
 type RobotWeComText struct {
-	// Content 是正文，转成 text 消息。
+	// Content 是正文，转成 text 消息，原样保存。
 	Content string `json:"content"`
-	// MentionedList 是要 @ 的企业微信 userid，本系统忽略。
+	// MentionedList 是要 @ 的企业微信 userid，本系统当作工号匹配群成员；@all 忽略。
 	MentionedList []string `json:"mentioned_list,omitempty"`
-	// MentionedMobileList 是要 @ 的手机号，本系统忽略。
+	// MentionedMobileList 是要 @ 的手机号，按手机号匹配群成员；@all 忽略。
 	MentionedMobileList []string `json:"mentioned_mobile_list,omitempty"`
 }
 
@@ -105,7 +111,7 @@ type RobotDingTalkRequest struct {
 	Text *RobotDingTalkText `json:"text,omitempty"`
 	// Markdown 在 msgtype 为 markdown 时出现。
 	Markdown *RobotDingTalkMarkdown `json:"markdown,omitempty"`
-	// At 是 @ 设置，本系统忽略。
+	// At 是 @ 设置：msgtype 为 text 时按手机号、工号 @ 群成员；markdown 时忽略。
 	At *RobotDingTalkAt `json:"at,omitempty"`
 }
 
@@ -123,13 +129,13 @@ type RobotDingTalkMarkdown struct {
 	Text string `json:"text"`
 }
 
-// RobotDingTalkAt 是钉钉格式的 @ 设置，本系统接收但忽略。
+// RobotDingTalkAt 是钉钉格式的 @ 设置，只对 text 消息有效；只提醒在群里、启用状态的人，其余忽略。
 type RobotDingTalkAt struct {
-	// AtMobiles 是要 @ 的手机号。
+	// AtMobiles 是要 @ 的手机号，按手机号匹配群成员。
 	AtMobiles []string `json:"atMobiles,omitempty"`
-	// AtUserIDs 是要 @ 的钉钉 userId。
+	// AtUserIDs 是要 @ 的钉钉 userId，本系统当作工号匹配群成员。
 	AtUserIDs []string `json:"atUserIds,omitempty"`
-	// IsAtAll 表示 @所有人。
+	// IsAtAll 表示 @所有人；本系统不支持，忽略。
 	IsAtAll bool `json:"isAtAll,omitempty"`
 }
 
@@ -140,6 +146,10 @@ type RobotNativeRequest struct {
 	// Content 是消息内容，结构同 message.go 的 TextContent、MarkdownContent、LinkContent、CardContent；
 	// text 不支持 mentions、mention_all、quote，link 不支持 image。
 	Content json.RawMessage `json:"content" tstype:"unknown"`
+	// MentionMobiles 是要 @ 的群成员手机号，只在 Kind 为 text 时可用，其他类型带了返回 invalid_request。
+	MentionMobiles []string `json:"mention_mobiles,omitempty"`
+	// MentionEmployeeNos 是要 @ 的群成员工号，只在 Kind 为 text 时可用。
+	MentionEmployeeNos []string `json:"mention_employee_nos,omitempty"`
 }
 
 // ---- 群设置里的机器人 /api/v1/convs/{conv_id}/robots ----

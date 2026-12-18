@@ -1,9 +1,9 @@
-# AI 助手接口（/api/v1/ai、/api/v1/admin/ai、/api/v1/audit/ai-*、ai.delta）
+# AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
 **状态**：草案。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
-- 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、审计与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminAudit、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
-- 结构定义在 `server/internal/protocol/ai.go`；消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
+- 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
+- 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
 - 原型的 AI 界面还画着“本地模型”“内容不出内网”和 AI 服务器、向量模型。本期没有这些：模型来源只有单位内网模型平台和第三方公网模型，界面文案按本文和需求改，见「与原型的差异」。
 - 文中标「待确认」的规则是本草案的提议，确认前按最保守的方式实现。
 
@@ -13,26 +13,28 @@
 
 | 方法与路径 | 用途 | 谁能调 |
 | --- | --- | --- |
-| `GET /api/v1/ai/status` | 本人能否使用 AI、各能力状态、今日额度、AI 助手会话 | 普通用户 |
-| `POST /api/v1/ai/conv` | 取得本人的 AI 助手会话，没有就建立 | 普通用户 |
-| `POST /api/v1/ai/chat/clear-context` | “新对话”：在 AI 助手会话里插入分隔，之前的内容不再作为上下文 | 普通用户 |
-| `POST /api/v1/ai/chat/regenerate` | 对 AI 助手会话里的一个提问重新生成回答 | 提问人 |
+| `GET /api/v1/ai/status` | 本人能否使用 AI、各能力状态、今日额度 | 普通用户 |
+| `GET /api/v1/ai/models` | 本人在各能力下可选的模型 | 普通用户 |
+| `GET /api/v1/ai/chats` | 本人的 AI 对话列表 | 普通用户 |
+| `POST /api/v1/ai/chats` | 新建 AI 对话（“新对话”） | 普通用户 |
+| `PATCH /api/v1/ai/chats/{conv_id}` | 重命名 AI 对话 | 普通用户，只限本人的 AI 对话 |
+| `DELETE /api/v1/ai/chats/{conv_id}` | 删除 AI 对话：从本人的对话列表里移除 | 普通用户，只限本人的 AI 对话 |
+| `POST /api/v1/ai/chat/regenerate` | 对 AI 对话里的一个提问重新生成回答 | 提问人 |
 | `POST /api/v1/ai/summary` | 会话总结：总结未读、总结今天 | 会话成员 |
 | `POST /api/v1/ai/writing` | 写作辅助、回复建议、公告起草与润色 | 普通用户；公告场景限能发布公告的人 |
-| `POST /api/v1/ai/kb/ask` | 知识库问答：AI 助手会话的知识库模式、问这个文件 | 普通用户 |
+| `POST /api/v1/ai/kb/ask` | 知识库问答：AI 对话的知识库模式、问这个文件 | 普通用户 |
 | `GET /api/v1/ai/tasks/{task_id}` | 查任务状态和已生成的全部文本 | 发起人；写入群的任务也允许该群成员 |
 | `POST /api/v1/ai/tasks/{task_id}/stop` | 停止生成 | 发起人 |
 | `POST /api/v1/ai/forward` | 转发会话总结或 AI 回答，保留“由 AI 生成”标识 | 普通用户 |
 
-对话助手不走 REST：在 AI 助手会话里用普通的 `msg.send` 提问，在群里发 @AI 助手 的消息，见「AI 助手会话（对话助手）」「群里 @AI 助手」。
+对话助手的提问不走 REST：在 AI 对话里用普通的 `msg.send` 提问，在群里发 @AI 助手 的消息，见「在 AI 对话里提问（msg.send）」「群里 @AI 助手」。
 
 ### WebSocket
 
 | 帧 | 方向 | 用途 |
 | --- | --- | --- |
 | `ai.delta` | 服务端 → 客户端 | AI 输出的增量文本，以及排队、结束、停止、出错的状态，见「ai.delta」 |
-
-本模块不定义 `event.push` 类型。
+| `event.push`，`kind` 为 `ai_chat_updated` | 服务端 → 客户端 | AI 对话的标题变了，多端同步，见「ai\_chat\_updated」 |
 
 ### 后台
 
@@ -44,7 +46,7 @@
 | `DELETE /api/v1/admin/ai/providers/{id}` | 删除提供方 | 系统管理员 | 是 |
 | `POST /api/v1/admin/ai/providers/{id}/test` | 测试连接 | 系统管理员 | 是 |
 | `GET /api/v1/admin/ai/routes` | 四项能力的路由 | 系统管理员 | 否 |
-| `PUT /api/v1/admin/ai/routes/{feature}` | 修改一项能力的首选、备选模型和公网开放范围 | 系统管理员 | 是 |
+| `PUT /api/v1/admin/ai/routes/{feature}` | 修改一项能力的首选、备选模型、用户可选的模型和公网开放范围 | 系统管理员 | 是 |
 | `GET /api/v1/admin/ai/settings` | 额度、排队、上下文、出网代理、公网总开关、脱敏规则 | 系统管理员 | 否 |
 | `PUT /api/v1/admin/ai/settings` | 修改额度、排队、上下文、出网代理 | 系统管理员 | 是 |
 | `POST /api/v1/admin/ai/public/enable` | 开启公网大模型（二次确认） | 系统管理员 | 是 |
@@ -61,19 +63,9 @@
 | `POST /api/v1/admin/ai/kb/rebuild` | 全量重建知识库索引 | 系统管理员 | 是 |
 | `GET /api/v1/admin/ai/metrics` | 模型服务指标（AI 用量页和后台概览页共用） | 系统管理员 | 否 |
 
-- 部门管理员、审计员调用返回 `forbidden`。
+- 部门管理员调用返回 `forbidden`。
 - “否”只表示本文不额外要求；后台查询是否也记日志按 [audit.md](audit.md) 的统一规则。
-
-### 审计
-
-| 方法与路径 | 用途 | 谁能调 | 写操作日志 |
-| --- | --- | --- | --- |
-| `GET /api/v1/audit/ai-logs` | 查询发往公网的请求和回答（脱敏后的版本） | 审计员 | 是 |
-| `GET /api/v1/audit/ai-logs/{usage_id}` | 查看一条公网留存的全文 | 审计员 | 是 |
-| `GET /api/v1/audit/ai-logs/export` | 导出公网留存（Excel） | 审计员 | 是 |
-| `GET /api/v1/audit/ai-calls` | 查询 AI 调用记录（只有元数据） | 审计员 | 是 |
-
-- 系统管理员调用返回 `forbidden`。
+- 发往公网的请求和回答全文留存，但没有任何查询、导出接口（只存不查），见「公网：出网、脱敏、敏感词与留存」。
 
 ## 基本概念
 
@@ -81,10 +73,10 @@
 
 | 能力 | `feature` | 入口 | 读取的数据 | 结果去哪里 |
 | --- | --- | --- | --- | --- |
-| 对话助手 | `chat` | AI 助手会话；群里 @AI 助手 | 本次提问；AI 助手会话的最近 20 轮；群里提问时附带该群最近 20 条消息 | 写入会话，成为正式消息 |
+| 对话助手 | `chat` | AI 对话；群里 @AI 助手 | 本次提问；本对话的最近 20 轮；群里提问时附带该群最近 20 条消息 | 写入会话，成为正式消息 |
 | 会话总结 | `summary` | 会话菜单“总结未读”“总结今天” | 本人在该会话里能看到的消息 | 只给发起的终端，不写入会话；可转发 |
 | 写作辅助 | `writing` | 输入框“AI 写作”；公告编辑器“AI 起草” | 选中的文字；回复建议附带最近 10 条消息 | 只给发起的终端；用户点“替换”“插入”才进入输入框 |
-| 知识库问答 | `kb` | AI 助手会话的知识库模式；文件预览“问这份文件”；工作台“问文件库” | 本人有权限的文件库片段，最多 8 段 | 知识库模式写入会话；问这个文件只给发起的终端 |
+| 知识库问答 | `kb` | AI 对话的知识库模式；文件预览“问这份文件”；工作台“问文件库” | 本人有权限的文件库片段，最多 8 段 | 知识库模式写入该 AI 对话；问这个文件只给发起的终端 |
 
 ### 任务
 
@@ -92,28 +84,34 @@
 - 状态：`queued`（排队）→ `streaming`（生成中）→ `done`（结束）、`stopped`（用户停止）或 `error`（出错）。
 - 输出经 `ai.delta` 帧逐段推送。
 - 两类任务：
-  - **写入会话的任务**：AI 助手会话里的对话和知识库问答、群里 @AI 助手、重新生成。结束后写入一条正式消息（`sender_kind=app`），按正常流程 `msg.push`，历史、搜索、多端同步、审计照常。
-  - **不写入会话的任务**：会话总结、写作辅助、问这个文件。结果只推给发起请求的终端，在服务端保留 1 小时（待确认），期间可查询、可转发（只限总结）。
+  - **写入会话的任务**：AI 对话里的对话和知识库问答、群里 @AI 助手、重新生成。结束后写入一条正式消息（`sender_kind=app`），按正常流程 `msg.push`，历史、搜索、多端同步照常。
+  - **不写入会话的任务**：会话总结、写作辅助、问这个文件。结果只推给发起请求的终端，在服务端保留 1 小时，期间可查询、可转发（只限总结）。
 
 ### 用哪个模型
 
-- 用户不能选模型。系统管理员为每项能力配置首选和备选模型（见「后台 · 能力路由」），服务端按「规则 · 路由与切换」选出实际使用的模型。
+- 系统管理员为每项能力配置首选和备选模型，并可勾选若干“用户可选”的模型（见「后台 · 能力路由」）。
+- 用户发起时可以从本人可选的模型里选一个，请求里带 `model_id`；可选的模型由 `GET /api/v1/ai/models` 给出，只列本人能用的（公网模型还要公网总开关开启、该能力允许公网、本人在开放范围内）。不带 `model_id` 时从该能力的首选开始。
+- 服务端按「规则 · 路由与切换」选出实际使用的模型：所选模型或首选不可用、繁忙时可能改用后面的模型；内容命中敏感词时不发往公网，自动改用内网模型。
 - 实际使用的模型在 `ai.delta` 的开始帧和消息的 `ai.model` 里给出，界面据此标明模型来源。
 - 模型来源只有两类：单位内网模型平台（`intranet`）和第三方公网模型（`public`）。本期没有本地模型。
+- **模型 ID**：`model_id` 是字符串，服务端按提供方 ID 和模型名生成（如 `3:deepseek-chat`），客户端只原样回传、不解析。提供方被删除、模型从提供方的 `models` 里去掉后，这个 ID 失效。
 
-### AI 助手应用、会话和入口
+### AI 助手应用、AI 对话和入口
 
 - “AI 助手”是本系统自带的应用，名称和图标见 [apps.md](apps.md)；它的应用 ID 由 `GET /api/v1/ai/status` 的 `app_id` 给出。
-- **AI 助手会话**：用户与 AI 助手应用之间的会话，`type` 为 `app`，`peer_app_id` 为 AI 助手的应用 ID（会话结构见 [convs.md](convs.md)）。每人一个，第一次进入时调 `POST /api/v1/ai/conv` 建立；建立后出现在会话列表，像普通会话一样排序、计未读、置顶、免打扰，并在各终端同步。
+- **AI 对话**：用户与 AI 助手应用之间的一个会话，`type` 为 `app`，`peer_app_id` 为 AI 助手的应用 ID（会话对象见 [convs.md](convs.md)）。同一用户可以有多个 AI 对话（其他应用仍是每人一个应用会话）；“新对话”就是新建一个 AI 对话，每个对话各自带上下文，互不影响。
+- **标题**：会话对象的 `title`（[convs.md](convs.md)）。第一个提问写入时，服务端自动取提问的前 20 个字作标题；用户可以重命名，重命名过的不再自动改。还没提问时为空，客户端显示“新对话”。
+- **会话列表**：AI 对话和其他会话一样经 `sync.convs`、`msg.push` 同步、计未读，客户端按 `peer_app_id` 等于 AI 助手应用 ID 识别。主会话列表里不逐个显示 AI 对话，只显示一个“AI 助手”入口：未读数是全部 AI 对话之和，排序时间和摘要取最近一个 AI 对话的最后一条消息；点开进入 AI 助手页，左侧是对话列表（`GET /api/v1/ai/chats`）。主会话列表的置顶、免打扰不用于 AI 对话。
+- **删除**：只是从本人的 AI 对话列表里移除，消息在服务端按消息保留期保存，见「DELETE /api/v1/ai/chats/{conv_id}」。
 - 入口：
 
 | 位置 | 行为 | 原型 |
 | --- | --- | --- |
-| 桌面端、浏览器端左侧导航“AI 助手” | 打开 AI 助手会话 | AI |
-| 手机端通讯录“我的群组”下方的“AI 助手” | 打开 AI 助手会话 | MobileContacts |
-| 会话列表 | 会话建立后出现，名称后加“AI”标识；知识库回答的摘要显示“出处：<第一个出处的文件名> 第 N 页”，其余按 [messages.md](../messages.md) 的摘要规则 | Main、MobileChats |
-| 工作台“我的应用”里的 AI 助手 | 打开 AI 助手会话 | Workbench、MobileWorkbench |
-| 工作台“问文件库”提问框 | 打开 AI 助手会话，切到知识库模式并提问 | Workbench、MobileWorkbench |
+| 桌面端、浏览器端左侧导航“AI 助手” | 打开 AI 助手页：左侧对话列表，右侧是最近的对话或新对话 | AI |
+| 手机端通讯录“我的群组”下方的“AI 助手” | 打开 AI 助手的对话列表 | MobileContacts |
+| 会话列表 | 一个“AI 助手”入口，名称后加“AI”标识；知识库回答的摘要显示“出处：<第一个出处的文件名> 第 N 页”，其余按 [messages.md](../messages.md) 的摘要规则 | Main、MobileChats |
+| 工作台“我的应用”里的 AI 助手 | 打开 AI 助手页 | Workbench、MobileWorkbench |
+| 工作台“问文件库”提问框 | 新建 AI 对话，切到知识库模式并提问 | Workbench、MobileWorkbench |
 | 群聊 | @ 选择列表里有“AI 助手”；群头部提示“群里 @AI 助手 即可提问” | AIWriting |
 | 会话菜单 | “总结未读”“总结今天” | Main、MobileChat |
 | 输入框 | 选中文字后点“AI 写作”或按 Ctrl J；菜单里有回复建议 | AIWriting |
@@ -128,7 +126,8 @@
 - 带 `ai` 字段的消息、`ai.delta` 的生成中内容、总结和写作结果，都显示“由 AI 生成，仅供参考”，后面标模型来源：
   - 内网模型：“内网平台 · <模型名>”；
   - 公网模型：“公网 · <模型名>”；
-  - 用了备选模型（`model.fallback` 为 true）时再加“（备选）”。
+  - 没用上所选模型或首选（`model.fallback` 为 true）时再加“（备选）”；
+  - 内容命中敏感词、改用了内网模型（`model.sensitive_rerouted` 为 true）时再加“（内容含敏感信息，已改用内网模型）”。
 - V1 的 AI 只回答、不执行操作：不调用接口、不替用户发消息、不操作其他系统。
 
 ## ai.delta
@@ -158,7 +157,7 @@
 
 | 任务 | 推给谁 |
 | --- | --- |
-| AI 助手会话里的对话、知识库问答、重新生成 | 本人的全部在线终端（同一账号的其他终端同步看到） |
+| AI 对话里的对话、知识库问答、重新生成 | 本人的全部在线终端（同一账号的其他终端同步看到） |
 | 群里 @AI 助手 | 该群全部在线成员的在线终端（技术设计「对话与流式输出」）；出错帧只推给提问人 |
 | 会话总结、写作辅助、问这个文件 | 只推给发起请求的那个终端（按访问令牌对应的设备） |
 
@@ -166,7 +165,7 @@
 
 1. **排队**：需要排队时推 `state=queued`，带 `queue_pos`；排位变化时再推，最多每秒一次。
 2. **开始**：开始生成时推一帧 `state=streaming`、`chunk_no=0`、不带 `text`，带 `model`、`reply_to`、`msg_id`。
-3. **片段**：`state=streaming`，`chunk_no` 从 1 起连续递增，`text` 是新增的文本。服务端把模型输出按约 100 毫秒合并成一个片段推送（待确认）。
+3. **片段**：`state=streaming`，`chunk_no` 从 1 起连续递增，`text` 是新增的文本。服务端把模型输出按约 100 毫秒合并成一个片段推送。
 4. **结束**：推一帧 `state` 为 `done`、`stopped` 或 `error`，不带 `text`，`chunk_no` 是最后一个片段的序号（一个字也没生成时为 0）；带 `quota_used_pct`；出错时带 `err`；不写入会话的任务带 `result`。
 5. **写入会话**：写入会话的任务在结束帧之后写入正式消息（`id` 等于 `msg_id`），按正常流程 `msg.push` 给会话成员，本人的全部终端也收到。一个字也没生成就停止或出错时，不写消息。
 
@@ -175,12 +174,12 @@
 - 按 `task_id` 显示一个“正在生成…”的区域，按 `chunk_no` 顺序拼接 `text`；Markdown 内容边收边按白名单渲染（[messages.md](../messages.md#markdown)）。
 - 写入会话的任务：收到 `msg_id` 相同的 `msg.push` 后，用正式消息替换生成中的区域。
 - 发现 `chunk_no` 不连续，或断线重连后，调 `GET /api/v1/ai/tasks/{task_id}` 取已生成的全部文本。
-- 排队时显示排队位置，例如“排队中，前面还有 2 人”（原型没画，文案待确认）。
+- 排队时显示排队位置，例如“排队中，前面还有 2 人”（原型没画，文案草拟）。
 - 生成中显示“停止生成”，点了调 `POST /api/v1/ai/tasks/{task_id}/stop`。
 
 ### 示例
 
-AI 助手会话里的知识库问答（王强，用户 ID 9）：
+AI 对话里的知识库问答（王强，用户 ID 9）：
 
 ```json
 {"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 2048, "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 88, "sender_id": 9}, "state": "queued", "queue_pos": 2, "chunk_no": 0}}
@@ -205,43 +204,114 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
  "err": {"code": "ai_unavailable", "msg": "AI 服务暂时不可用，请稍后再试；聊天不受影响。", "details": {"reason": "provider_down"}}}}
 ```
 
-## AI 助手会话（对话助手）
+## AI 对话
 
-### POST /api/v1/ai/conv
+### GET /api/v1/ai/chats
 
-取得本人的 AI 助手会话，没有就建立。客户端从任何 AI 入口进入、`status.conv_id` 为 null 时调用。
+本人的 AI 对话列表，AI 助手页左侧用（原型 AI 的对话列表）。
 
-- 请求：无请求体。
-- 响应 200（`AIConvResponse`）：
+查询参数（`AIChatListQuery`）：`cursor`、`limit`（默认 50，最大 200）。
+
+响应 200（`AIChatListResponse`）：`{"items": [会话对象, ...], "next_cursor": "..."}`，会话对象见 [convs.md](convs.md)（`type` 为 `app`，带 `title`、`last_msg`、`unread`）。
+
+- 按最后一条消息的时间从新到旧排列。
+- 不返回已删除的对话（删除后又有新消息的除外），也不返回还没有任何消息的对话（同 `sync.convs`）。
+- 客户端按 `last_msg.created_at` 分组显示“今天”“本周”“更早”；最后一条是 AI 回答时，按它的 `ai.feature` 显示“对话”（`chat`）或“知识库问答”（`kb`）标签，不是 AI 回答时不显示标签。
+
+示例（`last_msg` 略去）：
+
+```json
+{"items": [
+  {"id": 2051, "type": "app", "peer_app_id": 1, "title": "出差住宿超标怎么报销", "member_count": 1, "created_at": "2027-01-11T02:29:40.000Z",
+   "max_seq": 4, "role": "member", "status": "active", "joined_seq": 0, "read_seq": 4, "unread": 0, "pinned": false, "muted": false},
+  {"id": 2048, "type": "app", "peer_app_id": 1, "title": "把会议纪要改得正式一些", "member_count": 1, "created_at": "2027-01-11T01:10:05.000Z",
+   "max_seq": 6, "role": "member", "status": "active", "joined_seq": 0, "read_seq": 6, "unread": 0, "pinned": false, "muted": false}
+], "next_cursor": ""}
+```
+
+### POST /api/v1/ai/chats
+
+新建 AI 对话（“新对话”）。无请求体。
+
+- 响应 201：新建的会话对象（[convs.md](convs.md)），`title` 为空。
+- 本人已经有一个还没有任何消息、也没删除的 AI 对话时，不再新建，直接返回它（响应 200），避免连点“新对话”留下一串空对话。
+- 新对话在第一个提问写入之前只在发起的终端显示；提问写入后，本人其他终端按 [ws.md](../ws.md) 的规则（`msg.push` 里遇到不认识的 `conv_id` 时取会话对象）得到它。
+- AI 不可用时也可以新建（只是不能提问），以便入口和历史照常显示。
+
+错误：`rate_limited`（429）新建太频繁。
+
+### PATCH /api/v1/ai/chats/{conv_id}
+
+重命名 AI 对话。
+
+请求（`AIChatUpdateRequest`）：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `title` | string | 是 | 新标题，去掉首尾空白后 1 到 30 字 |
+
+响应 200：修改后的会话对象。
+
+- 服务端向本人全部在线终端推 `ai_chat_updated`，含发起修改的终端；离线终端在下次 `sync.convs` 时拿到。
+- 重命名过的对话，第一个提问写入时不再自动取标题。
+
+错误：
+
+| code | HTTP | 含义 |
+| --- | --- | --- |
+| `not_found` | 404 | 会话不存在或不是本人的 AI 对话 |
+| `invalid_request` | 400 | 标题为空或超过 30 字 |
+
+### DELETE /api/v1/ai/chats/{conv_id}
+
+删除 AI 对话：从本人的 AI 对话列表里移除。无请求体，响应 204。
+
+- 做法同 [convs.md](convs.md) 的“从列表移除”：记下当前最大序号作为本人的 `hidden_seq`，`sync.convs` 和「GET /api/v1/ai/chats」不再返回它；多端经 `conv_settings` 同步。服务端不删消息，按消息保留期保存。
+- 该对话里本人发起、还没结束的任务立即停止，已生成的部分不写入（不让回答把对话带回列表）。
+- 之后又有新消息（例如另一个终端在删除前已打开该对话并继续提问）时，对话重新出现在列表里。
+- 已删除的对话再调本接口：不做任何事，返回 204。
+
+错误：`not_found`（404）会话不存在或不是本人的 AI 对话。
+
+### ai\_chat\_updated
+
+`event.push`，服务端 → 客户端，结构 `AIChatUpdatedEvent`。AI 对话的标题变了：本人重命名了，或第一个提问写入后服务端自动取了标题。推给本人的全部在线终端。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `conv_id` | number | AI 助手会话 ID |
-| `app_id` | number | AI 助手应用 ID，即会话的 `peer_app_id` |
-| `created` | boolean | 本次新建了会话时为 true |
+| `kind` | string | 固定为 `"ai_chat_updated"` |
+| `conv_id` | number | AI 对话的会话 ID |
+| `title` | string | 新标题 |
 
-- 新建时，本人其他在线终端按 [convs.md](convs.md) 的会话新增规则收到通知。
-- AI 不可用时也可以建立会话（只是不能提问），以便入口和历史照常显示。
+```json
+{"t": "event.push", "d": {"kind": "ai_chat_updated", "conv_id": 2051, "title": "出差住宿超标怎么报销"}}
+```
 
-### 在 AI 助手会话里提问（msg.send）
+- 本地没有这个会话时忽略；之后取会话对象时会拿到新标题。
 
-用户在 AI 助手会话里用普通的 `msg.send`（[ws.md](../ws.md)）发 `text` 消息提问，AI 的回答经 `ai.delta` 逐段推送，结束后以 AI 助手应用的身份写入同一会话。
+## 对话助手
+
+### 在 AI 对话里提问（msg.send）
+
+用户在 AI 对话里用普通的 `msg.send`（[ws.md](../ws.md)）发 `text` 消息提问，AI 的回答经 `ai.delta` 逐段推送，结束后以 AI 助手应用的身份写入同一对话。
 
 | 规则 | 说明 |
 | --- | --- |
 | 能发的类型 | 只有 `text`；发图片、文件返回 `invalid_request`。就文件提问用知识库问答 |
-| 发送前检查 | 服务端在写入消息前同步检查：AI 可用、本人额度未用完、排队未满、频率未超；命中敏感词且只能用公网模型时也拒绝。不通过时 `res` 返回下表的错误码，提问**不写入**会话 |
-| 写入 | 检查通过后提问照常写入会话、分配序号、推送；随后建立任务，开始推 `ai.delta` |
+| 选模型 | `msg.send` 的 `model_id`（可选，字段由 [ws.md](../ws.md) 的 `msg.send` 提供）：本人在 `chat` 能力下可选的模型；不带时从首选开始。发往其他会话时忽略这个字段 |
+| 发送前检查 | 服务端在写入消息前同步检查：AI 可用、所选模型在本人可选范围内、本人额度未用完、排队未满、频率未超；命中敏感词且没有可用的内网模型时也拒绝。不通过时 `res` 返回下表的错误码，提问**不写入**对话 |
+| 写入 | 检查通过后提问照常写入对话、分配序号、推送；随后建立任务，开始推 `ai.delta`。这是本对话的第一个提问、对话又没重命名过时，服务端取提问的前 20 个字作标题并推 `ai_chat_updated` |
 | 回答 | `sender_kind=app`，`sender_id` 为 AI 助手应用 ID，`kind=markdown`；`ai.feature=chat`，`ai.reply_to` 指向提问 |
-| 上下文 | 带入本会话最近一次“新对话”分隔之后的内容：最近 `context_rounds` 轮（默认 20，一问一答为一轮）原样带入，更早的先由服务端摘要成一段再带入；已撤回的消息不带入 |
-| 模式 | `msg.send` 一律按对话模式回答；知识库模式用 `POST /api/v1/ai/kb/ask` |
+| 上下文 | 只带本对话的内容：最近 `context_rounds` 轮（默认 20，一问一答为一轮）原样带入，更早的先由服务端摘要成一段再带入；已撤回的消息不带入；不带其他 AI 对话和群里的内容 |
+| 模式 | `msg.send` 一律按对话模式回答；知识库模式用 `POST /api/v1/ai/kb/ask`。两种模式可以在同一个对话里交替使用 |
 | 多端 | 生成过程推给本人全部在线终端；提问和回答按正常的多端同步 |
 
-`msg.send` 发往 AI 助手会话时 `res` 可能返回的错误：
+`msg.send` 发往 AI 对话时 `res` 可能返回的错误：
 
 | code | 含义 | details |
 | --- | --- | --- |
 | `ai_unavailable` | AI 暂不可用 | `reason`：`not_configured`、`not_allowed`、`provider_down` |
+| `ai_model_not_allowed` | 所选模型不在本人可选的范围内 | `model_id` |
 | `ai_quota_exceeded` | 今天的额度已用完 | `daily_limit`、`used`、`resets_at` |
 | `ai_sensitive_blocked` | 命中敏感词，不能交给公网模型，又没有可用的内网模型 | — |
 | `ai_queue_full` | 排队人数已满 | `retry_after`：建议等待的秒数 |
@@ -250,40 +320,18 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 - 发往其他应用的会话：V1 应用只能发、不能收（技术设计「事件回调（暂不做）」），由 [convs.md](convs.md) 规定返回 `forbidden`。
 
-### POST /api/v1/ai/chat/clear-context
-
-“新对话”：在本人的 AI 助手会话末尾写一条分隔，之后的提问不再带入之前的内容。不新建会话（技术设计是每人一个 AI 助手会话）。
-
-请求（`AIClearContextRequest`）：
-
-| 字段 | 类型 | 必填 | 说明 |
-| --- | --- | --- | --- |
-| `msg_id` | string | 是 | 分隔消息的 ID（UUIDv7），客户端生成；重发同一 ID 只写一次 |
-
-响应 200：写入的分隔消息（`Message`）。
-
-- 分隔是一条 `system` 消息，`content` 为 `{"event": "ai_context_cleared", "actor_id": <本人>}`，占用序号，各终端经正常同步得到。
-- 客户端显示为居中提示“以下是新对话，之前的内容不再作为上下文”（文案草拟）。
-- 正在生成的任务不受影响。
-
-错误：
-
-| code | HTTP | 含义 |
-| --- | --- | --- |
-| `not_found` | 404 | 本人还没有 AI 助手会话，先调 `POST /api/v1/ai/conv` |
-| `invalid_request` | 400 | `msg_id` 不是合法的 UUIDv7 |
-
 ### POST /api/v1/ai/chat/regenerate
 
-对本人 AI 助手会话里的一个提问重新生成回答。新回答作为一条新消息追加在会话末尾，`ai.reply_to` 指向同一个提问；原来的回答保留，不替换、不删除。
+对本人 AI 对话里的一个提问重新生成回答。新回答作为一条新消息追加在对话末尾，`ai.reply_to` 指向同一个提问；原来的回答保留，不替换、不删除。
 
 请求（`AIRegenerateRequest`）：
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `msg_id` | string | 是 | 提问消息的 ID，必须是本人在自己的 AI 助手会话里发的、未撤回的 `text` 消息 |
+| `msg_id` | string | 是 | 提问消息的 ID，必须是本人在自己的 AI 对话里发的、未撤回的 `text` 消息 |
 | `feature` | string | 否 | 按哪种模式回答：`chat`（默认）或 `kb` |
 | `space_ids` | number[] | 否 | 知识库模式指定的空间，规则同知识库问答 |
+| `model_id` | string | 否 | 用哪个模型，必须是本人在该能力（`feature`）下可选的；不带时从该能力的首选开始 |
 
 响应 200（`AITaskStarted`）：
 
@@ -293,24 +341,25 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `state` | string | `queued` 或 `streaming` |
 | `queue_pos` | number | 排队位置，只在 `queued` 时出现 |
 
-- 上下文按该提问所在的位置构建：提问之前、最近一次分隔之后的内容。
+- 上下文按该提问所在的位置构建：本对话里该提问之前的内容。
 - 群里的回答不能重新生成，需要时重新 @AI 助手。
 
 错误：
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `not_found` | 404 | 提问不存在、已撤回，或不是本人 AI 助手会话里的提问 |
-| `ai_unavailable`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | 同提问 |
+| `not_found` | 404 | 提问不存在、已撤回，或不是本人 AI 对话里的提问 |
+| `ai_unavailable`、`ai_model_not_allowed`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | 同提问 |
 | `rate_limited` | 429 | 发起太频繁 |
 
 ### 群里 @AI 助手
 
 | 规则 | 说明 |
 | --- | --- |
-| 触发 | 群里一条 `text` 消息 @ 了 AI 助手：`content.mention_apps` 含 AI 助手应用 ID（字段待 message.go 增加，见「待确认」）。同一条消息只触发一次，重发不重复回答 |
+| 触发 | 群里一条 `text` 消息 @ 了 AI 助手：`content.mention_apps` 含 AI 助手应用 ID（[messages.md](../messages.md)）。同一条消息只触发一次，重发不重复回答 |
 | 群消息本身 | 照常发出，不受 AI 状态、额度影响（聊天不受影响）；AI 的处理在消息写入之后进行 |
-| 带入的内容 | 该提问之前、提问人能看到的本群最近 20 条消息（入群前的、已撤回的、系统事件不算；图片和文件只带“[图片]”“[文件] 文件名”），加上提问本身；不带提问人 AI 助手会话里的内容 |
+| 带入的内容 | 该提问之前、提问人能看到的本群最近 20 条消息（入群前的、已撤回的、系统事件不算；图片和文件只带“[图片]”“[文件] 文件名”），加上提问本身；不带提问人 AI 对话里的内容 |
+| 模型 | 从 `chat` 能力的首选开始，群里不能选模型 |
 | 额度和公网 | 按提问人计算：用提问人的额度，按提问人所在部门判断能否用公网 |
 | 回答 | AI 助手以应用身份发到本群：`sender_kind=app`，`kind=markdown`，`ai.reply_to` 指向提问，`ai.context_msg_count` 为实际带入的条数 |
 | 显示 | 回答上方显示被回答的提问（原型 AIWriting）；底部显示“参考了本群最近 N 条消息 · 由 AI 生成，仅供参考 · <模型来源>” |
@@ -320,7 +369,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | 不能回答时 | AI 不可用、额度用完、命中敏感词且没有内网模型、排队已满：不写回答，只给提问人的在线终端推一帧 `state=error` 的 `ai.delta`，客户端在该提问下显示 `err.msg`；这条提示不保存 |
 | AI 助手的身份 | 不是群成员，不出现在成员列表，不计入群人数 |
 
-示例：刘洋（用户 ID 17）在信息技术部群里提问，提问消息的 `content`（`mention_apps` 待 message.go 增加）：
+示例：刘洋（用户 ID 17）在信息技术部群里提问，提问消息的 `content`：
 
 ```json
 {"text": "@AI 助手 上周定的发布窗口是哪天？", "mention_apps": [1]}
@@ -351,7 +400,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 查任务的当前状态和到目前为止生成的全部文本。用于补齐丢失的 `ai.delta` 和断线重连。
 
 - 谁能调：发起人；写入群的任务，该群能看到提问的成员也可以查。
-- 任务结束 1 小时后（待确认）返回 `not_found`。
+- 任务结束 1 小时后返回 `not_found`。
 
 响应 200（`AITask`）：
 
@@ -392,14 +441,15 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | --- | --- | --- | --- |
 | `task_id` | string | 二选一 | 要转发的会话总结任务：本人发起、已结束、仍在保留时间内 |
 | `msg_id` | string | 二选一 | 要转发的 AI 消息（带 `ai` 字段），本人须能看到它 |
-| `targets` | object[] | 是 | 1 到 9 个目标（待确认）：`conv_id` 目标会话，`msg_id` 新消息的 ID（UUIDv7，客户端生成，重发同一 ID 只写一次） |
+| `targets` | object[] | 是 | 1 到 9 个目标：`conv_id` 目标会话，`msg_id` 新消息的 ID（UUIDv7，客户端生成，重发同一 ID 只写一次） |
 
 响应 200（`AIForwardResponse`）：`{"items": [Message, ...]}`，顺序同 `targets`。
 
 - 写入的消息：`sender_kind=user`，`sender_id` 是转发人；总结转发成 `text`，AI 回答转发成 `markdown`（内容同原消息）；`ai` 字段复制原内容的，`forwarded` 为 true，去掉 `reply_to`。
-- 知识库回答转发后保留出处；收到的人点出处时照常校验文件权限，没有权限的打不开（待确认）。
-- 目标必须是本人所在的单聊或群聊，不能是应用会话。
+- 知识库回答转发后保留出处（文件名、空间、页码、片段摘录原样带上）；收到的人点出处时照常校验文件权限，没有权限的提示无权访问、打不开。
+- 目标必须是本人能发消息的单聊、群聊或文件传输助手，不能是应用会话（含 AI 对话）。
 - 写作辅助的结果不能转发，它只进输入框。
+- 在会话里多选消息（含 AI 回答）逐条转发或合并转发，走 [convs.md](convs.md) 的转发接口；会话总结不在任何会话里，只能用本接口转发。
 
 错误：
 
@@ -408,6 +458,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `invalid_request` | 400 | `task_id` 和 `msg_id` 都填或都没填；目标超过 9 个；任务不是会话总结；目标是应用会话 |
 | `not_found` | 404 | 任务不存在或已过保留时间；消息不存在、本人看不到或不带 `ai` 字段 |
 | `not_member` | 403 | 不是某个目标会话的成员 |
+| `conv_muted`、`peer_disabled` | 403 | 某个目标现在不能发消息：群开启了全员禁言而本人不是群主或群管理员，或单聊对方账号已停用（[convs.md](convs.md)） |
 | `rate_limited` | 429 | 转发太频繁 |
 
 ## 会话总结
@@ -422,6 +473,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | --- | --- | --- | --- |
 | `conv_id` | number | 是 | 要总结的会话，本人必须是成员 |
 | `range` | string | 是 | `unread`（总结未读）或 `today`（总结今天） |
+| `model_id` | string | 否 | 用哪个模型，必须是本人在 `summary` 能力下可选的；不带时从首选开始 |
 
 响应 200：`AITaskStarted`（字段同「重新生成」）。结果经 `ai.delta` 推给发起终端，结束帧的 `result.ai.summary` 给出范围和条数。
 
@@ -431,7 +483,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | 今天 | 北京时间当天 0 点起的消息 |
 | 只读本人能看到的 | 入群前的（`seq` 不大于 `joined_seq`）、已撤回的、已过保留期的都不算；系统事件不算 |
 | 带入的内容 | 文字、Markdown 正文、链接标题、卡片标题和字段；图片和文件只带“[图片]”“[文件] 文件名”；每条标明发送人和时间，与指令分开放置 |
-| 条数 | 每段最多 500 条；超过 500 条时分段总结再合并；一次最多总结最近 2000 条（待确认），超过时 `truncated` 为 true，界面提示“只总结了最近 2000 条” |
+| 条数 | 每段最多 500 条；超过 500 条时分段总结再合并；一次最多总结最近 2000 条，超过时 `truncated` 为 true，界面提示“只总结了最近 2000 条” |
 | 结果 | 纯文本，每行一个要点（原型 Main 的“未读消息总结（48 条）”卡片）；手机端会话里的“未读消息总结”卡片用同一接口 |
 | 显示 | “仅你可见 · 由 AI 生成，仅供参考 · <模型来源>”，有“转发”“关闭” |
 
@@ -442,7 +494,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `not_member` | 403 | 不是该会话的成员 |
 | `ai_no_content` | 400 | 范围内没有可总结的消息，例如没有未读 |
 | `invalid_request` | 400 | `range` 不合法 |
-| `ai_unavailable`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | — |
+| `ai_unavailable`、`ai_model_not_allowed`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | — |
 | `rate_limited` | 429 | 发起太频繁 |
 
 ## 写作辅助
@@ -461,6 +513,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `instruction` | string | 见下表 | 补充要求，例如“语气正式”；起草时是“告诉 AI 要写什么”；最多 500 字 |
 | `target_lang` | string | 翻译时必填 | `zh` 或 `en` |
 | `conv_id` | number | 回复建议时必填 | 所在会话，本人必须是成员 |
+| `model_id` | string | 否 | 用哪个模型，必须是本人在 `writing` 能力下可选的；不带时从首选开始 |
 
 | action | 含义 | 可用场景 | `text` | `instruction` |
 | --- | --- | --- | --- | --- |
@@ -474,7 +527,8 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 响应 200：`AITaskStarted`。结果经 `ai.delta` 推给发起终端，结束帧带 `result`。
 
-- 回复建议只在用户点击时生成，不自动读取会话。
+- 回复建议只在用户点击时生成，不自动读取会话；每次给一条建议。
+- 翻译只支持中英互译。
 - `scene=notice` 只允许能发布公告的人调用（系统管理员、部门管理员，按 [notices.md](notices.md)）；动作只有 `draft` 和 `polish`。
 - 结果是纯文本；公告场景按空行分段，编辑器插入时每段成为一个段落。
 - 客户端把结果显示在输入框上方（公告编辑器右侧），用户点“替换”或“插入”才进入输入框；“重新生成”就是再调一次本接口；“放弃”只在客户端关掉结果。
@@ -487,7 +541,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `forbidden` | 403 | 公告场景但本人不能发布公告 |
 | `not_member` | 403 | 回复建议时不是该会话的成员 |
 | `ai_no_content` | 400 | 回复建议时会话里没有可参考的消息 |
-| `ai_unavailable`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | — |
+| `ai_unavailable`、`ai_model_not_allowed`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | — |
 | `rate_limited` | 429 | 发起太频繁 |
 
 ## 知识库问答
@@ -496,7 +550,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 基于文件库回答问题，回答附出处。两种用法：
 
-- **AI 助手会话的知识库模式**（含工作台“问文件库”）：带 `conv_id` 和 `msg_id`，服务端把提问作为本人的 `text` 消息写入 AI 助手会话，回答结束后以 AI 助手身份写入同一会话；
+- **AI 对话的知识库模式**（含工作台“问文件库”）：带 `conv_id` 和 `msg_id`，服务端把提问作为本人的 `text` 消息写入该 AI 对话，回答结束后以 AI 助手身份写入同一对话；这是对话的第一个提问时，同样自动取标题；
 - **问这个文件**：带 `file_id`、不带 `conv_id`，结果只给发起终端，不写入任何会话。
 
 请求（`AIKBAskRequest`）：
@@ -504,10 +558,11 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `question` | string | 是 | 问题，最多 2000 字 |
-| `conv_id` | number | 否 | 本人的 AI 助手会话；填了就写入会话 |
+| `conv_id` | number | 否 | 本人的一个 AI 对话；填了就写入该对话 |
 | `msg_id` | string | 填 `conv_id` 时必填 | 提问消息的 ID（UUIDv7），客户端生成；重发同一 ID 只写一次，任务也只建一个 |
 | `space_ids` | number[] | 否 | 指定检索的空间（原型 AI 的“检索范围”），必须都是本人有权限的；不填为本人有权限的全部空间 |
 | `file_id` | number | 否 | 问这个文件：只检索这个文件，必须是本人能打开的文件库文件 |
+| `model_id` | string | 否 | 用哪个模型，必须是本人在 `kb` 能力下可选的；不带时从首选开始 |
 
 响应 200（`AITaskStarted`）：
 
@@ -516,13 +571,13 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `task_id` | string | 任务 ID |
 | `state` | string | `queued` 或 `streaming` |
 | `queue_pos` | number | 排队位置 |
-| `question` | object | 写入 AI 助手会话的提问消息（`Message`），只在带 `conv_id` 时出现 |
+| `question` | object | 写入 AI 对话的提问消息（`Message`），只在带 `conv_id` 时出现 |
 
 | 规则 | 说明 |
 | --- | --- |
-| 检索范围 | 本人有权限的空间（可读写和只读都算），可用 `space_ids` 缩小；`file_id` 时只限该文件 |
+| 检索范围 | 本人能打开的空间（可读写和只读都算），即部门空间、群空间和本人的个人空间，可用 `space_ids` 缩小；别人共享给本人的文件夹不在检索范围内（[spaces.md](spaces.md)）；`file_id` 时只限该文件 |
 | 检索 | 用问题关键词在知识库索引里检索（Elasticsearch，BM25），取最相关的 8 段；送进模型前逐段复核本人对文件的权限 |
-| 上下文 | 只带问题和检索到的片段，不带 AI 助手会话里之前的对话（待确认） |
+| 上下文 | 只带问题和检索到的片段，不带对话里之前的问答 |
 | 发给模型的内容 | 只有这几段片段和问题，片段标明文件名和页码，与指令分开放置；发往公网前同样脱敏、全文留存 |
 | 出处 | 回答正文用 `[1]`、`[2]` 标出处编号；`ai.sources` 只列回答里引用到的片段，编号是送给模型时的片段编号，所以可能不连续 |
 | 找不到依据 | 检索不到任何片段时不调用模型，直接回答“文件库里没有找到相关内容”；有片段但模型判断没有依据时，按提示词约定输出同一句话。两种情况 `ai.kb.no_answer` 都为 true，`sources` 为空 |
@@ -534,15 +589,15 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | 问题为空或超长；带 `conv_id` 没带 `msg_id`；`conv_id` 不是本人的 AI 助手会话 | `fields` |
+| `invalid_request` | 400 | 问题为空或超长；带 `conv_id` 没带 `msg_id`；`conv_id` 不是本人的 AI 对话 | `fields` |
 | `not_found` | 404 | 指定的空间或文件不存在，或本人没有权限 | — |
 | `ai_kb_not_indexed` | 409 | 问这个文件时该文件不在知识库里 | `status`：`pending`、`failed`、`skipped`；`skip_reason` |
-| `ai_unavailable`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | 带 `conv_id` 时，检查不通过的提问不写入会话 | — |
+| `ai_unavailable`、`ai_model_not_allowed`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | 带 `conv_id` 时，检查不通过的提问不写入对话 | — |
 | `rate_limited` | 429 | 发起太频繁 | — |
 
 `ai_kb_not_indexed` 的提示：`pending` 为“这个文件还在进入知识库，请稍后再问”，`failed` 为“这个文件没能进入知识库，请联系管理员”，`skipped` 为“这类文件不进入知识库，无法提问”（文案草拟）。
 
-知识库回答写入会话后的消息（`msg.push`）：
+知识库回答写入对话后的消息（`msg.push`）：
 
 ```json
 {
@@ -564,11 +619,11 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 }
 ```
 
-## 可用状态与额度
+## 可用状态、额度与可选模型
 
 ### GET /api/v1/ai/status
 
-本人能否使用 AI、各能力的状态、今日额度和 AI 助手会话。客户端在启动、重连和打开 AI 相关界面时调用，结果可缓存 60 秒。
+本人能否使用 AI、各能力的状态和今日额度。客户端在启动、重连和打开 AI 相关界面时调用，结果可缓存 60 秒。
 
 响应 200（`AIStatusResponse`）：
 
@@ -577,15 +632,14 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `available` | boolean | 至少一项能力可用时为 true |
 | `reason` | string | 全部不可用时的原因：`not_configured`、`not_allowed`、`provider_down`、`quota_exceeded` |
 | `msg` | string | 全部不可用时展示给用户的提示 |
-| `app_id` | number | AI 助手应用 ID |
-| `conv_id` | number \| null | 本人的 AI 助手会话，还没建立时为 null |
+| `app_id` | number | AI 助手应用 ID；客户端据此识别 AI 对话（会话的 `peer_app_id`） |
 | `features` | object[] | 四项能力的状态，按 `chat`、`summary`、`writing`、`kb` 的顺序，见下表 |
 | `quota.daily_limit` | number | 每人每天的 token 上限 |
 | `quota.used` | number | 今天已用的 token |
 | `quota.used_pct` | number | 已用百分比，0 到 100，界面显示“今日额度 已用 12%” |
 | `quota.resets_at` | string | 额度恢复的时间（北京时间次日 0 点） |
 | `kb_space_count` | number | 本人有权限、知识库问答会检索的空间数 |
-| `context_rounds` | number | AI 助手会话带入的上下文轮数 |
+| `context_rounds` | number | 每个 AI 对话带入的上下文轮数 |
 
 `features[]`：
 
@@ -594,10 +648,10 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `feature` | string | 能力 |
 | `available` | boolean | 本人能否使用 |
 | `reason`、`msg` | string | 不可用的原因和提示 |
-| `model` | object | 本人使用时首先会用的模型（结构同 `ai.model`）；界面显示“模型：<模型来源>（管理员配置）” |
+| `model` | object | 本人不选模型时首先会用的模型（结构同 `ai.model`）；界面在没有可选模型时显示“模型：<模型来源>（管理员配置）” |
 | `may_use_public` | boolean | 这项能力对本人可能使用第三方公网模型；为 true 时界面提示“内容会脱敏后发给第三方模型” |
 
-不可用的原因和提示（文案草拟，待确认）：
+不可用的原因和提示（文案草拟）：
 
 | reason | 什么时候 | msg |
 | --- | --- | --- |
@@ -612,7 +666,6 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 {
   "available": true,
   "app_id": 1,
-  "conv_id": 2048,
   "features": [
     {"feature": "chat", "available": true, "model": {"name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false}, "may_use_public": false},
     {"feature": "summary", "available": true, "model": {"name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false}, "may_use_public": false},
@@ -623,6 +676,48 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
   "kb_space_count": 4,
   "context_rounds": 20
 }
+```
+
+### GET /api/v1/ai/models
+
+本人在各能力下可选的模型，AI 对话输入区的“选择模型”用（原型 AI）。客户端在打开 AI 助手页、收到 `ai_model_not_allowed` 时调用，结果可缓存 60 秒。
+
+查询参数（`AIModelsQuery`）：`feature`（可选，只取某一项能力的）。
+
+响应 200（`AIModelsResponse`）：`{"items": [...]}`，按 `chat`、`summary`、`writing`、`kb` 的顺序；带 `feature` 时只有一项。
+
+`items[]`（`AIFeatureModels`）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `feature` | string | 能力 |
+| `models` | object[] | 本人可选的模型（`AIModelOption`），见下表；默认模型排第一；本人不能用这项能力时为空 |
+
+`models[]`：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `model_id` | string | 模型 ID，发起时原样放进 `model_id` |
+| `name` | string | 模型名 |
+| `provider` | string | 提供方名称 |
+| `is_public` | boolean | 是否第三方公网模型；为 true 时界面提示“内容会脱敏后发给第三方模型” |
+| `default` | boolean | 不选模型时用它 |
+| `available` | boolean | 提供方现在是否正常；为 false 时名称后显示“暂不可用”，选了它会按路由改用后面的模型 |
+
+- 列出的模型：默认模型（该能力的首选；首选是本人不能用的公网模型时为备选），加管理员勾选的用户可选模型；去重，去掉已停用的提供方的模型和本人不能用的公网模型（公网总开关关闭、该能力不允许公网，或本人不在开放范围内）。默认模型排第一、`default` 为 true，其余按管理员勾选的顺序。
+- 只有默认模型一项时，客户端不显示“选择模型”，只显示“模型：<模型来源>（管理员配置）”。
+- 管理员改了路由、开关公网后，之前拿到的 `model_id` 可能不再可选，发起时返回 `ai_model_not_allowed`，客户端重新取本接口。
+
+示例（`GET /api/v1/ai/models?feature=chat`）：
+
+```json
+{"items": [
+  {"feature": "chat", "models": [
+    {"model_id": "1:qwen2.5-72b-instruct", "name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false, "default": true, "available": true},
+    {"model_id": "1:qwen2.5-7b-instruct", "name": "qwen2.5-7b-instruct", "provider": "单位大模型平台", "is_public": false, "default": false, "available": true},
+    {"model_id": "3:deepseek-chat", "name": "deepseek-chat", "provider": "DeepSeek", "is_public": true, "default": false, "available": true}
+  ]}
+]}
 ```
 
 ## 消息上的 AI 字段（Message.ai）
@@ -636,7 +731,8 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `model.name` | string | 模型名，例如 `deepseek-chat` |
 | `model.provider` | string | 提供方名称，例如“单位大模型平台” |
 | `model.is_public` | boolean | 是否第三方公网模型 |
-| `model.fallback` | boolean | 用了备选模型时为 true |
+| `model.fallback` | boolean | 没用上所选模型或首选，改用了后面的模型时为 true |
+| `model.sensitive_rerouted` | boolean | 内容命中敏感词，没有发往公网模型，改用了内网模型时为 true |
 | `finish` | string | `done`；`stopped`（用户停止）、`error`（出错中断）时只保存了已生成的部分，客户端显示“已停止生成”“生成中断” |
 | `reply_to` | object | 对应的提问：`msg_id`、`seq`、`sender_id`；转发的副本没有 |
 | `context_msg_count` | number | 群里提问时参考的本群消息条数 |
@@ -650,7 +746,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 ## 后台（/api/v1/admin/ai）
 
-只有系统管理员能调，部门管理员和审计员返回 `forbidden`。这些接口只有配置、用量和元数据，不返回任何提问和回答的内容。界面见原型 Admin（模型与路由）、AdminAIUsage（用量与知识库）。
+只有系统管理员能调，部门管理员返回 `forbidden`。这些接口只有配置、用量和元数据，不返回任何提问和回答的内容。界面见原型 Admin（模型与路由）、AdminAIUsage（用量与知识库）；能力路由里每项能力多一列“用户可选”（原型没画）。
 
 ### 模型提供方
 
@@ -703,11 +799,11 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 响应 200：修改后的提供方。
 
-- 停用被能力路由引用的提供方是允许的，路由会改用备选；从 `models` 里去掉被路由引用的模型返回 `ai_provider_in_use`。
+- 停用被能力路由引用的提供方是允许的，路由会改用后面的模型；从 `models` 里去掉被能力路由引用（首选、备选或用户可选）的模型返回 `ai_provider_in_use`。
 
 #### DELETE /api/v1/admin/ai/providers/{id}
 
-响应 204。被能力路由引用时返回 `ai_provider_in_use`，先改路由再删除。
+响应 204。被能力路由引用（首选、备选或用户可选）时返回 `ai_provider_in_use`，先改路由再删除。
 
 #### POST /api/v1/admin/ai/providers/{id}/test
 
@@ -742,8 +838,9 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `feature` | string | `chat`、`summary`、`writing`、`kb` |
-| `primary` | object \| null | 首选模型：`provider_id`、`model`，响应里补全 `provider_name`、`provider_kind`；未配置为 null |
+| `primary` | object \| null | 首选模型：`provider_id`、`model`，响应里补全 `provider_name`、`provider_kind`、`model_id`；未配置为 null |
 | `fallback` | object \| null | 备选模型，结构同上 |
+| `selectable_models` | object[] | 管理员勾选的用户可选模型，结构同上；为空表示用户不能选，一律从首选开始 |
 | `allow_public` | boolean | 这项能力是否允许使用公网模型 |
 | `public_scope` | string | 公网开放范围：`all`（全员）或 `depts`（指定部门，含下级部门） |
 | `public_depts` | object[] | 开放公网的部门（`DeptRef`），只在 `depts` 时有意义 |
@@ -761,12 +858,15 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | --- | --- | --- | --- |
 | `primary` | object | 是 | `provider_id`、`model`；模型必须在该提供方的 `models` 里 |
 | `fallback` | object \| null | 否 | 备选模型，不能与首选相同 |
+| `selectable_models` | object[] | 否 | 用户可选的模型（`provider_id`、`model`），最多 10 个，不能重复；和首选相同的忽略（首选总是可选，作为默认）；不填为空 |
 | `allow_public` | boolean | 是 | 是否允许公网模型 |
 | `public_scope` | string | 否 | `all` 或 `depts`，默认 `depts` |
 | `public_dept_ids` | number[] | 否 | 开放公网的部门 ID |
 | `confirm_public` | boolean | 见下 | 二次确认 |
 
 响应 200：修改后的路由。
+
+- 用户可选模型里的公网模型同样只在公网总开关开启、`allow_public` 为 true、用户在开放范围内时才对用户列出；勾选公网模型本身不算新开放公网，不需要 `confirm_public`。
 
 **开启公网的二次确认**（技术设计「模型接入与路由」：开启时二次确认并写入操作日志）：
 
@@ -779,7 +879,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | `feature` 不合法；提供方或模型不存在；首选与备选相同；部门不存在 | `fields` |
+| `invalid_request` | 400 | `feature` 不合法；提供方或模型不存在；首选与备选相同；用户可选模型重复或超过 10 个；部门不存在 | `fields` |
 | `ai_public_confirm_required` | 400 | 新开放了公网但没有确认 | `allow_public`、`scope_all`、`added_dept_ids` |
 
 ### 设置与公网总开关
@@ -791,8 +891,8 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `daily_token_limit` | number | 每人每天的 token 上限，默认 200000（原型 AdminAIUsage） |
-| `on_overload` | string | 超出并发时：`queue`（排队并显示排队位置，默认）或 `fallback`（切换到备选模型），见「规则 · 排队与并发」 |
-| `context_rounds` | number | AI 助手会话带入的上下文轮数：20（默认）或 10 |
+| `on_overload` | string | 超出并发时：`queue`（排队并显示排队位置，默认）或 `fallback`（切换到后面的模型），见「规则 · 排队与并发」 |
+| `context_rounds` | number | 每个 AI 对话带入的上下文轮数：20（默认）或 10 |
 | `proxy_url` | string | 出网代理地址，空表示不用（默认） |
 | `public.enabled` | boolean | 公网总开关，默认 false |
 | `public.approval_no` | string | 保密部门的批准文号 |
@@ -833,14 +933,14 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 
 - 缺少批准文号或 `acknowledged` 不为 true：400 `ai_public_confirm_required`，`details.missing` 列出缺的项（`approval_no`、`acknowledged`）。
 - 已经开启时不做任何事，返回当前状态；要更换批准文号，先关闭再开启。
-- 写操作日志，内容含批准文号；审计员可查。
+- 写操作日志，内容含批准文号，由系统管理员在操作日志里查看（[audit.md](audit.md)）。
 
 #### POST /api/v1/admin/ai/public/disable
 
 关闭公网大模型总开关。无请求体，响应 200：`AIPublicSwitch`。
 
 - 立即生效：之后不再向公网发送任何请求；进行中的公网请求立即中断，按出错结束（已生成的部分保留）。
-- 已开放公网的能力回到内网模型；没有内网模型的能力变为不可用。
+- 已开放公网的能力回到内网模型；没有内网模型的能力变为不可用。用户之前选的公网模型不再可选。
 - 能力路由里的公网配置保留，下次开启后恢复生效。
 
 ### 公网敏感词
@@ -860,7 +960,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 整体替换补充词：`{"custom": ["…", "…"]}`，最多 1000 个，每个 1 到 32 字，去掉首尾空白后去重。响应 200：`AISensitiveWords`。错误：`invalid_request`（400）。
 
 - 敏感词只用于判断内容能否发往公网，不拦截聊天消息（聊天敏感词是 V2 的功能）。
-- 是否允许在后台维护、内置词表由谁提供，见「待确认」。
+- 内置词表由谁提供、是否允许在后台补充，见「待确认」1。
 
 ### 用量
 
@@ -873,7 +973,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `group_by` | string | `/usage` 和 `/usage/export` 必填 | `user`、`dept`、`feature`、`model` |
 | `cursor`、`limit` | — | 否 | 分页，只用于 `/usage` |
 
-- 部门按使用人**当前**的主部门统计（待确认）。
+- 部门按使用人**当前**的主部门统计。
 - 用量来自调用记录 ai\_usage；token 以模型返回的数为准，费用以供应商账单为准。
 
 #### GET /api/v1/admin/ai/usage/overview
@@ -902,7 +1002,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `user` | object | 人员（`UserRef`），按人时出现 |
 | `dept` | object | 部门（`DeptRef`）：按部门时出现；按人时是此人的主部门 |
 | `feature` | string | 能力，按能力时出现 |
-| `model` | object | 模型（`provider_id`、`model`、`provider_name`、`provider_kind`），按模型时出现 |
+| `model` | object | 模型（`provider_id`、`model`、`provider_name`、`provider_kind`、`model_id`），按模型时出现 |
 | `requests` | number | 请求次数 |
 | `tokens_in`、`tokens_out`、`tokens` | number | 输入、输出 token 和两者之和 |
 | `users` | number | 用过的人数；按人时不出现 |
@@ -978,7 +1078,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `at` | string | 采集时间 |
-| `window_s` | number | 首字延迟、失败率的统计窗口，秒，900（最近 15 分钟，待确认） |
+| `window_s` | number | 首字延迟、失败率的统计窗口，秒，900（最近 15 分钟） |
 | `queue_len` | number | 当前排队的请求数 |
 | `in_flight` | number | 当前进行中的请求数 |
 | `ttft_p95_ms` | number | 窗口内首字延迟的 P95，毫秒；窗口内没有请求为 0 |
@@ -988,81 +1088,7 @@ AI 助手会话里的知识库问答（王强，用户 ID 9）：
 | `public_requests_today` | number | 今天发往公网的请求次数（技术设计：第三方公网模型的调用量单独统计，在后台首页显示） |
 | `providers[]` | object[] | 各提供方：`id`、`name`、`kind`、`status`、`in_flight`、`max_concurrency`、`queue_len`、`ttft_p95_ms`、`fail_rate`、`requests`（窗口内） |
 
-## 审计（/api/v1/audit/ai-*）
-
-只有审计员能调，系统管理员返回 `forbidden`。查询、查看详情和导出都写操作日志。审计控制台的“AI 公网留存”标签页（原型 AdminAudit）用这些接口，页面归「AI 助手 · AI 后台页面」，其余审计接口见 [audit.md](audit.md)。
-
-- 内网模型的调用只记元数据（`/ai-calls`），不留存提问和回答；AI 助手会话和群里的 AI 回答是正式消息，用 [audit.md](audit.md) 的聊天记录查询。
-- 已过保留期被清理的记录查不到。
-
-### GET /api/v1/audit/ai-logs
-
-查询发往公网的请求和回答。查询参数（`AIPublicLogQuery`）：
-
-| 参数 | 类型 | 说明 |
-| --- | --- | --- |
-| `user_id` | number | 按人员 |
-| `dept_id` | number | 按部门（含下级部门，按提问人当前所属部门） |
-| `feature` | string | 按能力 |
-| `provider_id` | number | 按提供方 |
-| `from`、`to` | string | 时间范围（RFC 3339），含起点不含终点 |
-| `cursor`、`limit` | — | 分页 |
-
-- 不支持按关键词查（公网留存的内容只存不查，技术设计「MySQL 约定」），待确认。
-
-响应 200：`{"items": [AIPublicLog, ...], "next_cursor": "..."}`，按时间从新到旧；列表里只有预览：
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `usage_id` | number | 调用记录 ID |
-| `at` | string | 调用时间 |
-| `user` | object | 提问人（`UserRef`） |
-| `dept` | object \| null | 提问人的主部门 |
-| `feature` | string | 能力 |
-| `provider_name`、`model` | string | 提供方和模型 |
-| `status` | string | `ok`、`error`、`stopped` |
-| `tokens_in`、`tokens_out` | number | token 数 |
-| `question_preview` | string | 最后一条用户提问的前 100 字（脱敏后） |
-| `response_preview` | string | 回答的前 100 字（脱敏后） |
-
-公网未开启过、没有记录时返回空列表，界面显示“公网大模型未开启，暂无留存”（原型 AdminAudit）。
-
-### GET /api/v1/audit/ai-logs/{usage_id}
-
-一条公网留存的全文。响应 200：`AIPublicLog`，不带预览，另带：
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `request` | object[] | 发往公网的全部提示词（脱敏后）：`role`（`system`、`user`、`assistant`）、`content` |
-| `response` | string | 公网返回的回答（脱敏后、还原占位符之前的版本） |
-
-错误：`not_found`（404）。
-
-### GET /api/v1/audit/ai-logs/export
-
-参数同 `/ai-logs`（不分页），返回 Excel 文件。列：时间、人员、部门、能力、提供方、模型、结果、输入 token、输出 token、提问（脱敏后全文）、回答（脱敏后全文）。
-
-- 一次最多导出 10000 条，超过返回 400 `invalid_request`，`details.max_rows` 为 10000，提示缩小范围（待确认）。
-
-### GET /api/v1/audit/ai-calls
-
-AI 调用记录（ai\_usage），只有元数据，不含提问和回答（技术设计「审计与用量」：系统管理员看用量报表，审计员可查）。
-
-查询参数（`AICallQuery`）：`user_id`、`dept_id`、`feature`、`provider_id`、`is_public`（true 或 false，不填为全部）、`status`、`from`、`to`、`cursor`、`limit`。
-
-响应 200：`{"items": [AICall, ...], "next_cursor": "..."}`，按时间从新到旧。
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `id` | number | 调用记录 ID；公网调用可用它查 `/ai-logs/{usage_id}` |
-| `at` | string | 调用时间 |
-| `user`、`dept` | object | 使用人和主部门 |
-| `feature` | string | 能力 |
-| `provider_id`、`provider_name`、`model` | — | 提供方和模型；命中敏感词没有发出时为 0 和空 |
-| `is_public` | boolean | 是否发往公网 |
-| `tokens_in`、`tokens_out` | number | token 数 |
-| `latency_ms` | number | 总耗时，毫秒 |
-| `status` | string | `ok`、`error`、`stopped`、`blocked`（命中敏感词，没有发出） |
+- AI 的三条告警用本接口和「GET /api/v1/admin/ai/kb/stats」的数据，见「规则 · 告警」。
 
 ## 规则
 
@@ -1070,36 +1096,35 @@ AI 调用记录（ai\_usage），只有元数据，不含提问和回答（技�
 
 | 接口 | 谁能调 |
 | --- | --- |
-| `/api/v1/ai/*`、`ai.delta`、AI 助手会话和群里 @AI 助手 | 已登录的任何账号；总结和回复建议须是该会话成员；公告场景的写作须能发布公告；知识库只检索本人有权限的空间 |
+| `/api/v1/ai/*`、`ai.delta`、`ai_chat_updated`、AI 对话和群里 @AI 助手 | 已登录的任何账号；AI 对话只能操作本人的；总结和回复建议须是该会话成员；公告场景的写作须能发布公告；知识库只检索本人有权限的空间；只能选本人可选的模型 |
 | `/api/v1/admin/ai/*` | 只有系统管理员 |
-| `/api/v1/audit/ai-*` | 只有审计员 |
 
-- 系统管理员不能读任何消息内容：后台接口不返回提问和回答；公网留存只有审计员能看。
-- 审计员不能改任何 AI 设置。
+- 系统管理员不能读任何消息内容：后台接口不返回提问和回答；公网留存只存不查，任何人都没有查询、导出接口。
 - AI 读取消息和文件都按“本人能看到的”判断，不因为是 AI 就放宽：总结不读入群前和已撤回的消息，知识库送模型前逐段复核权限，出处打开时再校验一次。
 
 ### 路由与切换
 
 每次调用按下面的顺序选模型：
 
-1. 取该能力的首选、备选模型。
+1. 取候选模型：请求带了 `model_id` 时，先确认它是本人在该能力下可选的模型（即 `GET /api/v1/ai/models` 会列出的），不是就返回 `ai_model_not_allowed`；候选依次为所选模型、该能力的首选、备选（去重）。没带 `model_id` 时候选依次为首选、备选。
 2. 去掉已停用、状态为 `down` 的提供方的模型。
 3. 公网模型只在同时满足下面四条时保留：公网总开关开启；该能力 `allow_public` 为 true；本人在开放范围内（`all`，或本人所属任一部门是 `public_dept_ids` 里的部门或其下级）；这次要发出的内容没有命中敏感词。
-4. 剩下的按首选、备选的顺序选用；首选满了按 `on_overload` 处理（见「排队与并发」）。
+4. 剩下的按候选顺序选用；第一个满了按 `on_overload` 处理（见「排队与并发」）。
 5. 一个也没剩时：没配置路由或提供方 → `not_configured`；被第 3 步的开关、范围去掉 → `not_allowed`；被敏感词去掉 → `ai_sensitive_blocked`；被第 2 步去掉 → `provider_down`。
-6. 调用首选失败（连接失败、超时、返回 5xx 或 429）且**还没输出任何文字**时，自动改用备选再试一次；已经输出文字后失败，按出错结束，已生成的部分保留。
-7. 同一提供方连续 3 次失败标为 `down`，60 秒后再试（待确认）。
+6. 调用失败（连接失败、超时、返回 5xx 或 429）且**还没输出任何文字**时，自动改用下一个候选再试一次；已经输出文字后失败，按出错结束，已生成的部分保留。
+7. 同一提供方连续 3 次失败标为 `down`，60 秒后再试。
 
-- 用了备选时，结果的 `model.fallback` 为 true，界面标明“备选”。
+- 没用上第一个候选时，结果的 `model.fallback` 为 true，界面标明“备选”。
+- **命中敏感词**：要发出的内容命中敏感词时，第 3 步去掉全部公网模型，改用候选里的内网模型（用户选的是公网模型也一样），结果的 `model.sensitive_rerouted` 为 true；候选里没有可用的内网模型时拒绝，返回 `ai_sensitive_blocked`。
 - 公网总开关关闭时，路由里的公网配置可以预先保存，但第 3 步一律去掉公网模型。
 
 ### 排队与并发
 
 - 每个提供方同时最多 `max_concurrency` 个请求，超出的按先来先到排队；排队位置经 `ai.delta` 推送。
 - `on_overload`：
-  - `queue`（默认）：首选满了就在首选排队；首选不可用时才切备选。
-  - `fallback`：首选满了先切到有空位的备选；备选也满时在首选排队。
-- 每个提供方最多排 100 个请求，满了返回 `ai_queue_full`，`details.retry_after` 为建议等待的秒数（待确认）。
+  - `queue`（默认）：第一个候选满了就在它那里排队；它不可用时才切下一个。
+  - `fallback`：第一个候选满了先切到有空位的下一个候选；都满时在第一个候选排队。
+- 每个提供方最多排 100 个请求，满了返回 `ai_queue_full`，`details.retry_after` 为建议等待的秒数。
 - 一次总结分段时，各段依次进行，每段占一个并发。
 
 ### 额度
@@ -1115,35 +1140,47 @@ AI 调用记录（ai\_usage），只有元数据，不含提问和回答（技�
 - **默认关闭**：总开关、能力、部门三项都开放，内容才会发往公网。没开启时不发出任何公网请求，包括连接测试。
 - **出网**：只连接已启用的公网提供方 `base_url` 的主机，不跟随重定向到其他主机；提供方设了 `use_proxy` 时经 `proxy_url` 访问。信息技术部门在防火墙按域名放行（主备两台）。
 - **脱敏**：发往公网的全部内容（提问、上下文消息、待总结的消息、知识库片段、写作文本）先按 5 条规则把匹配内容换成占位符，如“[手机号1]”，同一个值用同一个占位符；回答返回后服务端把占位符换回原值再推给用户。流式输出时占位符可能被拆在两个片段里，服务端缓冲到占位符完整、还原后再推送。
-- **敏感词**：内置最小词表加管理员补充的词，不区分大小写按子串匹配。要发往公网的内容命中时，本次不发往公网：路由里有可用的内网模型就改用内网模型，没有就拒绝，返回 `ai_sensitive_blocked`，提示“该内容包含敏感信息，不能交给公网模型处理”。调用记录记 `blocked`，不记命中的词和内容。
-- **留存**：每次公网调用在 ai\_public\_logs 存脱敏后的请求和回答全文（回答是还原占位符之前的版本），审计员可查询、导出。
+- **敏感词**：内置最小词表加管理员补充的词，不区分大小写按子串匹配。要发往公网的内容命中时，本次不发往公网：按「路由与切换」改用候选里的内网模型，没有就拒绝，返回 `ai_sensitive_blocked`，提示“该内容包含敏感信息，不能交给公网模型处理”。拒绝时调用记录记 `blocked`，不记命中的词和内容。
+- **留存**：每次公网调用在 ai\_public\_logs 存脱敏后的请求和回答全文（回答是还原占位符之前的版本），保留期同消息。**只存不查**：没有任何查询、导出接口，后台也不显示；日后需要时由运维从数据库导出。
 - **知识库**：建索引不调用模型，文件原文不发往任何模型；问答时只把检索到的最多 8 段发给模型。
 
 ### 知识库索引
 
-- 范围：文件库里的 Word、Excel、PowerPoint、PDF、纯文本（含 WPS 对应格式）。聊天附件不进索引；压缩包、图片、音视频为 `unsupported`；有密码的为 `encrypted`；扫描件等抽不到文字的为 `no_text`（V1 不做文字识别）。
-- 文件上传或有新版本后，经 RabbitMQ 进入索引队列，直接使用 im-worker 已抽取的正文，按约 500 字切分、相邻片段重叠 50 字，写入知识库索引；每个片段带 `file_id`、`space_id` 和页码。
-- 文件删除（进回收站）、移出空间、过保留期时，同步删除对应片段；从回收站恢复后重新入队。
+- 范围：文件库（部门空间、群空间、个人空间）里的 Word、Excel、PowerPoint、PDF、纯文本（含 WPS 对应格式）。聊天附件不进索引；压缩包、图片、音视频为 `unsupported`；有密码的为 `encrypted`；扫描件等抽不到文字的为 `no_text`（V1 不做文字识别）。
+- 文件上传或有新版本后，经 RabbitMQ 进入索引队列，直接使用 im-worker 已抽取的正文，按约 500 字切分、相邻片段重叠 50 字，写入知识库索引；每个片段带 `file_id`、`space_id` 和页码。只索引最新版本；恢复旧版本也是新建一个版本，照常重新入队（[spaces.md](spaces.md)）。
+- 文件删除（进回收站）、移出空间时，同步删除对应片段；从回收站恢复后重新入队。文件库的文件不随消息保留期清理（[admin.md](admin.md)），片段也不随之删除。
 - 文件库列表的“AI 知识库”列和文件详情（原型 Files）显示索引状态，字段由 [spaces.md](spaces.md) 提供，取值用本文的 `pending`、`done`、`failed`、`skipped`。
 - 知识库索引是派生数据，不备份，可用全量重建从文件库恢复。
+
+### 告警
+
+AI 的三条告警规则写在 [monitor.md](monitor.md#告警规则) 的规则表里（`kind`、严重程度、恢复条件、通知方式以那里为准），判断用本模块的数据：
+
+| 告警 | 用的数据 |
+| --- | --- |
+| AI 排队超过 20 人，持续 5 分钟 | `AIMetrics.queue_len`（全部提供方排队数之和） |
+| AI 首选和备选模型都不可用 | 各能力路由的首选、备选对应提供方的 `status`（`AIProvider.status`） |
+| 知识库索引积压超过 10 分钟 | `AIKBStats.oldest_pending_at` |
 
 ### 频率限制与长度
 
 | 项目 | 限制 |
 | --- | --- |
-| 每人同时未结束的任务（含排队） | 最多 3 个（待确认） |
-| 每人每分钟发起的任务（含 AI 助手会话里的提问、群里 @AI 助手、总结、写作、知识库、重新生成） | 最多 20 次（待确认） |
-| 转发 | 每人每分钟最多 20 次（待确认） |
+| 每人同时未结束的任务（含排队） | 最多 3 个 |
+| 每人每分钟发起的任务（含 AI 对话里的提问、群里 @AI 助手、总结、写作、知识库、重新生成） | 最多 20 次 |
+| 转发 | 每人每分钟最多 20 次 |
+| 新建 AI 对话 | 每人每分钟最多 20 次 |
 | 提问（知识库） | 最多 2000 字 |
-| AI 助手会话里的提问 | 按 [messages.md](../messages.md) 的文字上限 |
+| AI 对话里的提问 | 按 [messages.md](../messages.md) 的文字上限 |
+| AI 对话的标题 | 1 到 30 字；自动取标题时取提问的前 20 个字 |
 | 写作文本 | 最多 5000 字；补充要求最多 500 字 |
-| 单个任务的生成时长 | 最多 5 分钟，超时按出错结束，已生成的部分保留（待确认） |
+| 单个任务的生成时长 | 最多 5 分钟，超时按出错结束，已生成的部分保留 |
 
 超出频率限制返回 429 `rate_limited`，带 `Retry-After`；在 `msg.send` 的 `res` 里返回同样的错误码。
 
 ### 任务保留与中断
 
-- 任务的状态和结果放在 Redis，任务结束后保留 1 小时（待确认），期间可以查询、转发总结；之后 `GET` 返回 `not_found`。
+- 任务的状态和结果放在 Redis，任务结束后保留 1 小时，期间可以查询、转发总结；之后 `GET` 返回 `not_found`。
 - 客户端断线不影响任务：写入会话的任务照常写正式消息，重连后经正常同步得到；不写入会话的任务，重连后用 `GET` 取结果。
 - 服务端重启或主备切换时，进行中的任务丢失，不自动重做；客户端 `GET` 得到 `not_found` 时提示“生成中断，请重试”。
 - 降级模式下客户端连不上服务端，不发起任何 AI 任务。
@@ -1155,33 +1192,31 @@ AI 调用记录（ai\_usage），只有元数据，不含提问和回答（技�
 
 ### 操作日志
 
-AI 设置变更全部写入哈希链操作日志（技术设计「审计与用量」）。动作名按 [audit.md](audit.md) 的命名规则，下表是建议：
+AI 设置变更全部写入哈希链操作日志（技术设计「留存与用量」），由系统管理员查看。动作名按 [audit.md](audit.md) 的命名规则：
 
 | 动作 | 触发 | 记录内容 |
 | --- | --- | --- |
 | `ai.provider.create`、`ai.provider.update`、`ai.provider.delete` | 添加、修改、删除提供方 | 提供方名称、类型、地址，改了哪些字段；密钥只记“已更换”，不记内容 |
 | `ai.provider.test` | 测试连接 | 提供方、结果 |
-| `ai.route.update` | 修改能力路由 | 能力、修改前后的首选、备选、公网开放范围；是否经过二次确认 |
+| `ai.route.update` | 修改能力路由 | 能力、修改前后的首选、备选、用户可选模型、公网开放范围；是否经过二次确认 |
 | `ai.settings.update` | 修改设置 | 修改前后的额度、排队方式、上下文轮数、出网代理 |
 | `ai.public.enable`、`ai.public.disable` | 开启、关闭公网总开关 | 批准文号 |
 | `ai.sensitive_words.update` | 修改补充敏感词 | 增加和删除的词 |
 | `ai.kb.retry`、`ai.kb.rebuild` | 重试失败文件、全量重建 | 文件数 |
 | `ai.usage.export` | 导出用量 | 日期范围、分组方式 |
-| `audit.ai_log.query`、`audit.ai_log.view`、`audit.ai_log.export` | 审计员查询、查看、导出公网留存 | 查询条件、记录 ID、导出条数 |
-| `audit.ai_call.query` | 审计员查询调用记录 | 查询条件 |
 
-- 普通用户使用 AI 不写操作日志，记在调用记录 ai\_usage 里。
+- 普通用户使用 AI 不写操作日志：模型调用记在调用记录 ai\_usage 里；新建、重命名、删除 AI 对话不记。
 - 日志里不记录密钥、令牌，也不记录提问和回答的内容。
 
 ### 数据保留
 
 | 数据 | 保留 |
 | --- | --- |
-| AI 助手会话和群里的 AI 回答 | 是正式消息，按消息保留期清理 |
-| 公网留存 ai\_public\_logs | 保留期同消息 |
-| 调用记录 ai\_usage | 按消息保留期（待确认） |
+| AI 对话和群里的 AI 回答 | 是正式消息，按消息保留期清理；删除的 AI 对话同样保存到保留期 |
+| 公网留存 ai\_public\_logs | 保留期同消息；只存不查 |
+| 调用记录 ai\_usage | 按消息保留期 |
 | 任务状态和结果 | Redis，任务结束后 1 小时 |
-| 知识库索引 | 随文件删除、移出空间、过保留期同步删除；派生数据，不备份 |
+| 知识库索引 | 随文件进回收站、移出空间同步删除；派生数据，不备份 |
 | AI 设置 | 在 MySQL，随主库备份 |
 
 ## 错误码
@@ -1191,6 +1226,7 @@ AI 设置变更全部写入哈希链操作日志（技术设计「审计与用�
 | code | HTTP | 含义与客户端处理 | details |
 | --- | --- | --- | --- |
 | `ai_unavailable` | 503 | AI 暂不可用：没配置模型、未对本人开放，或模型服务都不可用；显示 `msg`，聊天照常 | `reason`：`not_configured`、`not_allowed`、`provider_down` |
+| `ai_model_not_allowed` | 403 | 所选模型不在本人可选的范围内（管理员改了可选模型、公网已关闭或未对本人开放）；客户端重新取 `GET /api/v1/ai/models` | `model_id` |
 | `ai_quota_exceeded` | 429 | 本人今天的额度已用完 | `daily_limit`、`used`、`resets_at` |
 | `ai_sensitive_blocked` | 400 | 内容命中敏感词，不能交给公网模型处理，且没有可用的内网模型 | — |
 | `ai_queue_full` | 503 | 排队人数已满，稍后再试 | `retry_after`：秒 |
@@ -1206,43 +1242,46 @@ AI 设置变更全部写入哈希链操作日志（技术设计「审计与用�
 | --- | --- | --- |
 | 模型标注“本地模型”“内容不出内网”；后台有“本地 AI 服务器”、GPU 利用率；知识库路由写着向量模型 bge-m3、重排 bge-reranker | 没有本地模型、AI 服务器、向量模型；标注改为“内网平台 · <模型名>”或“公网 · <模型名>”；AI 服务器卡片换成各提供方的指标（`/metrics`） | 需求「功能范围」说明、技术设计「AI 助手」 |
 | 知识库问答“不允许公网 · 文件只用本地模型” | 知识库问答和其他能力一样可以按能力和部门开放公网；只发检索到的片段，同样脱敏、留存 | 技术设计「模型接入与路由」 |
-| AI 助手页有多个对话（左侧对话列表、“新对话”）和“对话 / 知识库问答”两种模式 | 每人一个 AI 助手会话；“新对话”只插入分隔、清空上下文；两种模式在同一个会话里切换 | 技术设计「对话与流式输出」（每个会话保留最近 20 轮），见「待确认」 |
-| “选择模型”下拉框 | 用户不能选模型，由管理员按能力配置；界面只显示将使用的模型 | 技术设计「模型接入与路由」，见「待确认」 |
+| “选择模型”里也列出没开放的来源并说明原因（“内网模型平台 未配置”“公网模型 管理员未开启 · 需审批”） | 只列本人能用的模型；没开放的不列 | 开发计划「界面规则」（不放置灰按钮） |
 | 群里 @AI 助手“参考了本群最近 50 条消息” | 20 条 | 技术设计「AI 助手」能力表、开发计划 |
 | 后台“配额 超出后排队并提示用户” | 超出每日 token 上限时拒绝并提示；超出并发时才排队 | 技术设计「模型接入与路由」 |
 | 问文件库“本地模型”、公告起草“只发给本地模型处理，不出内网” | 按能力路由；写作能力开放了公网时公告起草也可能用公网模型（脱敏、留存） | 需求「AI 助手」 |
+| 后台公网说明“发出的内容全文留存，审计员可查”，开启确认框“该操作会写入操作日志，审计员可查”；审计控制台的“AI 公网留存”标签页（AdminAudit） | 全文留存但只存不查，没有查询、导出接口；操作日志由系统管理员查看；没有审计控制台 | 项目负责人决定：不设审计员、不做消息审计 |
+
+## 可调的默认值
+
+下面的数值是默认值，实现时可按实测调整，改了要同步本文。
+
+- **重新生成**：只在 AI 对话里提供，新回答追加为新消息、原回答保留；群里不提供，需要时重新 @AI 助手（避免群里重复刷屏）。
+- **群里 @AI 助手的显示**：只给参考条数，不提供原型回答下方的“引用的消息”列表；群主不能关闭本群的 @AI 助手（需求没写，先不做）。
+- **问这个文件**：结果只给发起的终端，不写入任何会话，面板关闭即消失（不在对话列表里留下零散记录）。
+- **知识库模式的上下文**：只带问题和检索到的片段，不带对话里之前的问答（回答更严格依据文件）。
+- **总结条数**：每段 500 条，一次最多 2000 条（4 段），超过时只总结最近 2000 条并注明（技术设计的“最多 500 条”按每段理解）。
+- **“总结今天”的起点**：北京时间当天 0 点（单位在同一时区）。
+- **任务结果保留**：任务结束后 1 小时（够转发总结和断线补齐）。
+- **AI 对话只收文字**：不支持发图片、文件给 AI，就文件提问用知识库问答；检查不通过时提问不写入（避免对话里留下没有回答的提问）。
+- **新对话**：已有一个没有消息的 AI 对话时直接返回它，不再新建（避免留下一串空对话）。
+- **AI 对话的标题长度**：重命名 1 到 30 字（与群名长度一致）。
+- **用户可选模型**：每项能力最多勾选 10 个（下拉框一屏能看全）。
+- **脱敏规则**：5 条固定开启，后台只显示、不能关（只会更严格）。
+- **排队上限**：每个提供方最多排 100 个请求（防止排队无限增长）。
+- **首个片段超时**：`timeout_s` 是等待首个输出片段的超时，默认 30 秒，可设 5 到 120 秒（首个片段迟迟不来最能说明模型卡住了；整个任务另有 5 分钟上限）。
+- **故障判定**：同一提供方连续 3 次失败标为 `down`，60 秒后再试（避免反复打到故障服务）。
+- **单个任务的生成时长**：最多 5 分钟（防止任务长期占用并发）。
+- **每日额度**：每人每天 200000 token（原型）；用完拒绝，进行中的任务不截断（技术设计只写了超出并发时排队）。
+- **频率限制**：每人同时最多 3 个未结束的任务，每分钟最多发起 20 次任务，转发、新建 AI 对话每分钟各最多 20 次（够正常使用，防止脚本刷）。
+- **转发目标**：一次最多 9 个（与合并转发一致）。
+- **关闭公网时**：进行中的公网请求立即中断，按出错结束（关闭即生效）。
+- **提供方连接测试**：提供；公网总开关关闭时不能测公网提供方（保证没开启时不发出任何公网请求）。
+- **翻译语言**：只支持中英互译（先满足最常用的）。
+- **回复建议**：每次一条（原型只画了一条结果）。
+- **公告场景**：只允许能发布公告的人用，只有起草和润色；结果是纯文本，按空行分段插入（与编辑器的段落对应）。
+- **调用记录 ai\_usage 的保留期**：同消息保留期（与公网留存一致）。
+- **提示文案**：不可用原因、排队位置、`ai_kb_not_indexed` 等原型没画的文案按界面规则草拟，可按原型风格调整。
+- **AI 回答的消息类型**：一律 `markdown`（白名单渲染）；总结和写作结果是纯文本（便于插入输入框）。
+- **ai.delta 的合并间隔**：约 100 毫秒一个片段（兼顾流畅和帧数）。
+- **模型服务指标的统计窗口**：900 秒，即最近 15 分钟（窗口太短时偶发的慢请求会让指标跳动）。
 
 ## 待确认
 
-1. **多个对话**：原型 AI 有对话列表和“新对话”。本文按技术设计每人一个 AI 助手会话，“新对话”只写一条 `ai_context_cleared` 分隔、清空上下文。客户端可以把两条分隔之间的消息当作一个“对话”、用第一个提问作标题列在左侧，点击滚动过去，只是显示方式。是否需要真正的多会话，请项目负责人确认。
-2. **用户选择模型**：原型有“选择模型”。本文不让用户选，只显示管理员配置的模型。
-3. **重新生成**：本文只在 AI 助手会话里提供，新回答追加为新消息，原回答保留、不替换不删除；群里不提供，需要时重新 @。
-4. **群里 @AI 助手 的写法**：[messages.md](../messages.md) 的 `TextContent` 已增加 `mention_apps`（被 @ 的应用 ID），本文按这个字段写。原型群里回答下方的“引用的消息”列表本文不提供，只给参考条数。群主能否关闭本群的 @AI 助手，需求没写，本文不做。
-5. **群里生成过程推给谁**：技术设计是推给该群全部在线成员；500 人的群负载较大，可改为只推给打开了该会话（`conv.watch`）的终端，其余成员只收最终的 `msg.push`。本文先按技术设计。
-6. **问这个文件不写入会话**：本文按结果只给发起终端，预览页面板里的问答关闭即消失；如需留存，可改为写入 AI 助手会话。
-7. **知识库模式不带对话上下文**：本文每次只带问题和片段，追问时模型不知道上一问；这样回答更严格依据文件。
-8. **总结的条数**：技术设计写“最多 500 条”又写“超过 500 条时分段总结再合并”。本文按每段 500 条、一次最多 2000 条（4 段）处理，超过时只总结最近 2000 条并注明。
-9. **“总结今天”的“今天”**：本文按北京时间当天 0 点起。
-10. **转发 AI 内容**：本文由服务端写入目标会话并保留“由 AI 生成”标识（`ai.forwarded`），总结转发成 `text`、AI 回答转发成 `markdown`；需要 messages.md 允许用户经此接口发出带 `ai` 的消息和 `markdown`。一次最多 9 个目标。知识库回答转发后保留出处（文件名可能被没有权限的人看到），是否去掉出处待确认。
-11. **任务结果保留时间**：本文 1 小时。
-12. **AI 助手会话的建立时机**：本文在用户第一次进入时建立，会话列表在此之后才出现 AI 助手；如需所有人登录后就在会话列表里看到，可改为首次登录时建立。
-13. **AI 助手会话只能发文字**：本文不支持发图片、文件给 AI；发送前同步检查可用性和额度，不通过时提问不入库。
-14. **命中敏感词时自动改用内网模型**：开发计划写“提示改用内网模型”，但用户不能选模型，本文由服务端自动改用内网模型，没有内网模型才拒绝。
-15. **最小敏感词表**：内置词表由谁提供（建议保密部门），以及是否允许系统管理员在后台补充，需求没写。本文内置词表只读、允许补充（只会更严格）。
-16. **脱敏规则**：本文 5 条规则固定开启，后台只显示、不能关。
-17. **排队**：每个提供方最多排 100 个；`on_overload` 两种方式的含义按本文「排队与并发」；技术设计“排队过长时自动切到备选”由 `fallback` 方式体现。
-18. **超时与故障判定**：`timeout_s` 按“等待首个片段的超时”；连续 3 次失败标为不可用 60 秒；单个任务最长 5 分钟。
-19. **额度**：默认每人每天 200000 token（原型）；用完后拒绝；进行中的任务不截断。原型“超出后排队”按技术设计改为拒绝。
-20. **频率限制**：每人同时 3 个任务、每分钟 20 次、转发每分钟 20 次，都是草拟值。
-21. **公网开放范围**：本文含下级部门，一人在多个部门时任一部门在范围内即可；用量和审计按使用人当前的主部门统计。
-22. **关闭公网时中断进行中的请求**：本文立即中断，按出错结束。
-23. **提供方连接测试**：原型没有，本文提供；公网总开关关闭时不能测公网提供方。
-24. **翻译**：本文只支持中英互译。
-25. **回复建议**：本文每次只给一条建议（原型只画了一条结果）。
-26. **公告场景的权限和动作**：本文只允许能发布公告的人用，只有起草和润色；结果是纯文本，按段插入。
-27. **公网留存的查询**：不支持关键词检索（只存不查）；导出一次最多 10000 条。
-28. **AI 告警**：技术设计的告警条件里没有 AI；原型 AdminOverview 有“排队超过 20 人，持续 6 分钟”的事件。是否把“排队超过 20 人持续 5 分钟”“首选和备选都不可用”“知识库积压超过 10 分钟”加入告警，请后台负责人在 monitor.md 定。
-29. **调用记录 ai\_usage 的保留期**：技术设计没写，本文按消息保留期。
-30. **提示文案**：不可用原因、排队位置、分隔提示、`ai_kb_not_indexed` 等原型没画，文中是按界面规则草拟的短句。
-31. **AI 回答的消息类型**：本文一律用 `markdown`（白名单渲染）；总结和写作结果是纯文本。
-32. **ai.delta 的合并间隔**：本文约 100 毫秒一个片段。
+1. **最小敏感词表**：内置词表由谁提供（建议保密部门），以及是否允许系统管理员在后台补充，需求没写。本文内置词表只读、允许补充（只会更严格）。由保密部门定。

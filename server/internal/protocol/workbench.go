@@ -32,7 +32,7 @@ type WorkbenchApp struct {
 	IconURL string `json:"icon_url,omitempty"`
 	// HomeURL 是接入系统的首页；关闭免密打开时客户端直接打开它。只有 sso 有。
 	HomeURL string `json:"home_url,omitempty"`
-	// Available 为 false 表示当前不能用，例如 AI 助手没有可用的模型。
+	// Available 为 false 表示当前不能用，例如 AI 助手没有可用的模型（由 ai 模块给出，见 docs/api/http/ai.md）。
 	Available bool `json:"available"`
 	// UnavailableMsg 是不能用时显示的说明。
 	UnavailableMsg string `json:"unavailable_msg,omitempty"`

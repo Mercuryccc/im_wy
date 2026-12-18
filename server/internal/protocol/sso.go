@@ -7,7 +7,9 @@ import "time"
 // 含义和规则见 docs/api/sso.md；后台见 docs/api/http/apps.md。
 // OIDC、CAS 的字段名和错误格式按各自标准，不用本系统的 {"err": ...}；CAS 的 XML 响应只写在文档里。
 
-// SSOCookieName 是浏览器单点登录会话的 Cookie 名（HttpOnly、Secure、SameSite=Lax、Path=/）。
+// SSOCookieName 是浏览器单点登录会话的 Cookie 名（HttpOnly、Secure、SameSite=Lax、Path=/，Max-Age 为会话剩余有效秒数）。
+// 统一登录页登录、浏览器端登录聊天（POST /api/v1/auth/login，platform 为 web）、工作台免密打开时下发；
+// 浏览器端退出聊天（POST /api/v1/auth/logout）、/cas/logout 时清除。规则见 docs/api/sso.md「单点登录会话」。
 const SSOCookieName = "im_sso"
 
 // 接入系统的单点登录协议（OpenApp.SSOProtocol、SSOConnectedApp.Protocol）。
@@ -231,7 +233,7 @@ type SSOUserInfo struct {
 	Name string `json:"name,omitempty"`
 	// PreferredUsername 是登录账号，即工号（users.username）。
 	PreferredUsername string `json:"preferred_username,omitempty"`
-	// EmployeeNo 是工号（users.employee_no）。
+	// EmployeeNo 是工号（users.employee_no）；普通账号与 PreferredUsername 相同，系统内置管理员没有工号，不给。
 	EmployeeNo string `json:"employee_no,omitempty"`
 	// DeptID 是主部门 ID；没有主部门时不给。
 	DeptID int64 `json:"dept_id,omitempty"`
@@ -253,7 +255,8 @@ type SSOIDTokenClaims struct {
 	Exp int64 `json:"exp"`
 	// Iat 是签发时间（Unix 秒）。
 	Iat int64 `json:"iat"`
-	// AuthTime 是用户输入密码（或从工作台免密打开）的时间（Unix 秒）。
+	// AuthTime 是单点登录会话的登录时间（Unix 秒）：最近一次输入密码（统一登录页或浏览器端登录聊天）的时间，
+	// 从工作台免密打开建立的会话为打开的时间。
 	AuthTime int64 `json:"auth_time"`
 	// Nonce 是授权请求里的 nonce，原样带回。
 	Nonce string `json:"nonce,omitempty"`
@@ -265,7 +268,7 @@ type SSOIDTokenClaims struct {
 	Name string `json:"name,omitempty"`
 	// PreferredUsername 是登录账号（工号），profile 时给。
 	PreferredUsername string `json:"preferred_username,omitempty"`
-	// EmployeeNo 是工号，profile 时给。
+	// EmployeeNo 是工号，profile 时给；系统内置管理员没有工号，不给。
 	EmployeeNo string `json:"employee_no,omitempty"`
 	// DeptID 是主部门 ID，profile 时给。
 	DeptID int64 `json:"dept_id,omitempty"`
@@ -379,7 +382,7 @@ type SSOLoginResponse struct {
 
 // SSOSettings 是统一认证设置，GET 时在 SSOOverview 里，PUT /api/v1/admin/sso/settings 整体替换。
 type SSOSettings struct {
-	// SessionTTL 是单点登录会话有效期，秒：14400、28800（默认）、43200。
+	// SessionTTL 是单点登录会话有效期，秒：14400、28800（默认）、43200；浏览器端登录聊天建立的会话也按它。
 	SessionTTL int `json:"session_ttl"`
 	// IdleTimeout 是空闲超时，秒：1800、3600、7200（默认）、14400；不能大于 SessionTTL。
 	IdleTimeout int `json:"idle_timeout"`

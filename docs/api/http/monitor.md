@@ -24,23 +24,22 @@
 | `GET /api/v1/admin/jobs` | 定时任务的运行记录 | 系统管理员 | 不写 |
 | `GET /api/v1/admin/jobs/schedules` | 定时任务的计划和最近一次结果 | 系统管理员 | 不写 |
 | `GET /api/v1/admin/search/status` | 搜索索引、对账和重建状态 | 系统管理员 | 不写 |
-| `GET /api/v1/admin/cluster` | 集群状态 | 系统管理员 | 不写 |
-| `GET /api/v1/admin/backups` | 备份记录、备份策略、恢复说明 | 系统管理员 | 不写 |
+| `GET /api/v1/admin/cluster` | 集群状态和运维命令提示 | 系统管理员 | 不写 |
+| `GET /api/v1/admin/backups` | 备份记录、备份策略、恢复说明和运维命令提示 | 系统管理员 | 不写 |
 | `GET /api/v1/admin/backups/{backup_id}` | 备份详情（含日志） | 系统管理员 | 不写 |
-| `POST /api/v1/admin/backups` | 立即备份 | 系统管理员 | 写，`admin.backup.request` |
 | `GET /api/v1/ops/health` | 逐项健康检查 | 运维（imctl） | 不写 |
 | `GET /api/v1/ops/metrics` | 运行指标，同概览 | 运维（imctl） | 不写 |
 | `PUT /api/v1/ops/cluster` | 回写集群状态 | 运维（imctl） | 不写 |
-| `GET /api/v1/ops/backups/queued` | 取等待执行的手动备份请求 | 运维（imctl） | 不写 |
-| `POST /api/v1/ops/backups` | 登记一次开始的备份（或认领手动备份请求） | 运维（imctl） | 不写（结束时写） |
+| `POST /api/v1/ops/backups` | 登记一次开始的备份 | 运维（imctl） | 不写（结束时写） |
 | `PATCH /api/v1/ops/backups/{backup_id}` | 回写备份进度和结果 | 运维（imctl） | 结束时写，`ops.backup` |
 | `POST /api/v1/ops/events` | 回写一次运维操作（解锁、切换、升级、恢复等） | 运维（imctl） | 写，`ops.<kind>` |
 
-本文共 24 个接口（含已有的 `/healthz`）；另定义 1 个 event.push 类型 `retention`（见「保留期清理」）。
+本文共 22 个接口（含已有的 `/healthz`）；另定义 1 个 event.push 类型 `retention`（见「保留期清理」）。
 
-- `/api/v1/admin/*` 只有系统管理员能调；部门管理员、审计员返回 `forbidden`。本文的接口都不返回消息正文和文件名。
+- `/api/v1/admin/*` 只有系统管理员能调；部门管理员返回 `forbidden`。本文的接口都不返回消息正文和文件名。
 - `/api/v1/ops/*` 只在运维通道上提供，见「运维接口」；在 443 上访问返回 404。
 - 后台的读接口不写操作日志：返回的都是运行数据，不含个人信息，且概览页每 30 秒自动刷新（规则见 [audit.md](audit.md#哪些操作写日志)）。
+- **后台只看状态，不做运维操作**：集群与备份页只显示主备状态、同步、备份记录和备份策略；备份、解锁、主备切换、恢复、升级都在服务器上用 imctl 执行，网页在每个操作旁只显示对应的 imctl 命令（`commands`），没有任何触发运维操作的接口。理由：解锁口令不经网页传输；备份、切换、恢复、升级会占用资源或中断服务，应由能登录服务器的人执行。
 
 ## 健康与就绪
 
@@ -90,8 +89,9 @@
 | `alerts` | object[] | 正在告警的项目（告警对象），没有为 `[]` |
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
-- CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认，如不准改由 imctl 回写）。
+- CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
+- `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
 
 ```json
@@ -107,8 +107,8 @@
   "search": {"health": "green", "index_bytes": 4294967296, "doc_count": 2861034, "lag_seconds": 0},
   "outbox": {"pending": 0, "oldest_seconds": 0},
   "queues": [{"name": "im.search.index", "label": "搜索索引", "ready": 0, "unacked": 1, "retrying": 0, "consumers": 2, "oldest_seconds": 0, "dead": 0}],
-  "last_backup": {"id": 88, "kind": "scheduled", "status": "succeeded", "requested_by": null, "host": "server-a",
-                  "created_at": "2027-01-10T18:00:00.000Z", "started_at": "2027-01-10T18:00:02.000Z", "finished_at": "2027-01-10T18:21:40.000Z",
+  "last_backup": {"id": 88, "kind": "scheduled", "status": "succeeded", "host": "server-a",
+                  "created_at": "2027-01-10T18:00:02.000Z", "started_at": "2027-01-10T18:00:02.000Z", "finished_at": "2027-01-10T18:21:40.000Z",
                   "progress": 100, "snapshot_id": "4f1c2a9e", "added_bytes": 3650722201, "total_bytes": 2309084401664, "verified": true},
   "certs": [{"name": "https", "label": "服务器 HTTPS 证书", "subject": "CN=im.corp.local", "not_after": "2027-12-20T00:00:00.000Z", "days_left": 343}],
   "cluster": {"reported": true, "vip": "10.10.1.100", "nodes": [], "drbd": null, "quorum": null, "redundant": true, "issues": [], "switchover_ready": true,
@@ -124,11 +124,11 @@
 
 参数 `hours`：默认 24，最大 168。响应 200：`{items: [{at, peak_users, peak_devices, messages}]}`，按时间从早到晚，每小时一项，没有数据的小时数值为 0。
 
-- 服务端每 5 分钟采样一次在线人数，按小时取峰值；样本放 Redis，保留 8 天（临时数据，丢了只影响曲线，待确认）。
+- 服务端每 5 分钟采样一次在线人数，按小时取峰值；样本放 Redis，保留 8 天（临时数据，丢了只影响曲线）。
 
 ### GET /api/v1/admin/monitor/events
 
-最近事件（原型“最近事件 近 7 天”）：告警开始和恢复、备份结束、集群事件、定时任务结束、运维操作。
+最近事件（原型“最近事件 近 7 天”）：告警开始和恢复、备份结束、集群事件、定时任务结束、运维操作。开放平台限流等其他模块的事件不进入这里。
 
 | 参数 | 说明 |
 | --- | --- |
@@ -147,12 +147,12 @@
 
 ### 告警规则
 
-服务端每 30 秒检查一次（Redis 加锁，只有一个进程执行）。V1 的规则固定，不能在后台修改（技术设计「监控与告警」）。
+服务端每 30 秒检查一次（Redis 加锁，只有一个进程执行）。V1 的规则固定，不能在后台修改（技术设计「监控与告警」）。条件里的“持续 N 分钟”指 N 分钟内的每一次检查都成立。
 
 | kind | 条件 | subject | 严重程度 | 恢复条件 |
 | --- | --- | --- | --- | --- |
 | `disk_usage` | 任一挂载点使用超过 80% | 挂载点，如 `/data` | 超过 80% 为 `warn`，超过 90% 为 `bad` | 降到 80% 以下 |
-| `backup_failed` | 最近一次备份失败；或计划时间过了 2 小时还没有成功的自动备份；或手动备份请求 10 分钟没人认领 | — | `bad` | 下一次备份成功 |
+| `backup_failed` | 最近一次备份失败；或计划时间过了 2 小时还没有成功的自动备份 | — | `bad` | 下一次备份成功 |
 | `cert_expiring` | 证书 30 天内到期 | `https`、`root_ca`、`device_ca` | 30 天内 `warn`，7 天内 `bad` | 证书更新 |
 | `health_check_failed` | MySQL、Redis、RabbitMQ 任一连续 3 次检查失败；或超过 3 分钟没收到 imctl 的集群状态 | `mysql`、`redis`、`rabbitmq`、`cluster_report` | `bad` | 连续 2 次检查正常 |
 | `audit_chain_broken` | 哈希链校验发现断裂（[audit.md](audit.md#哈希链校验)） | — | `bad` | 下一次校验通过 |
@@ -161,9 +161,13 @@
 | `search_lag` | 搜索索引延迟超过 5 分钟 | — | `warn` | 降到 5 分钟以下 |
 | `search_not_green` | Elasticsearch 不是 green，连续 2 次检查 | — | yellow 为 `warn`，red 或连不上为 `bad` | 恢复 green |
 | `redundancy_lost` | imctl 上报：备机不是 running、DRBD 没连上或任一边不是 UpToDate、仲裁不可达 | — | `bad` | 恢复冗余 |
+| `cpu_high` | 主节点 CPU 使用率（`host.cpu_percent`）超过 85%，持续 5 分钟 | 主机名，如 `server-a` | `warn` | 连续 2 次检查不超过 85% |
+| `ai_queue_backlog` | AI 排队超过 20 人（排队的请求数 `queue_len`），持续 5 分钟 | — | `warn` | 连续 2 次检查不超过 20 |
+| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用（提问会返回 `ai_unavailable`，`reason` 为 `provider_down`） | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一模型恢复可用 |
+| `ai_kb_backlog` | 知识库索引积压超过 10 分钟：积压里最早一个文件入队超过 10 分钟（`oldest_pending_at`） | — | `warn` | 降到 10 分钟以下 |
 
-- 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）。
-- 原型 AdminOverview 的“CPU 超过 85% 持续 5 分钟”、[ai.md](ai.md) 提议的 AI 告警都不在技术设计里，V1 不做（待确认）。
+- 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）；`cpu_high` 和三项 AI 告警是产品负责人确定新增的（原型 AdminOverview、[ai.md](ai.md)）。
+- AI 三项判定所需的数值由 ai 模块提供，同 [ai.md](ai.md#get-apiv1adminaimetrics) 的 `GET /api/v1/admin/ai/metrics` 和 [ai.md](ai.md#get-apiv1adminaikbstats) 的 `GET /api/v1/admin/ai/kb/stats`；没有配置任何模型时不判断这三项，未配置的能力也不判断 `ai_providers_down`。
 - MySQL 不可用时服务端无法记录告警和发通知；恢复后补记一条，实时发现依靠 Pacemaker 的切换和 imctl。
 
 ### 通知
@@ -197,7 +201,7 @@
 | `kind` | 按告警类型筛选 |
 | `cursor`、`limit` | 游标分页，默认 50，最大 200 |
 
-响应 200：`{items: 告警对象[], next_cursor}`，正在告警的在前，然后按开始时间从新到旧。告警记录保留 180 天（待确认）。
+响应 200：`{items: 告警对象[], next_cursor}`，正在告警的在前，然后按开始时间从新到旧。告警记录保留 180 天。
 
 ### GET /api/v1/admin/alert-rules
 
@@ -207,7 +211,7 @@
 
 技术设计「关键取舍」：异步任务失败后按 10 秒、1 分钟、5 分钟、30 分钟重试，仍失败进入死信队列并告警。
 
-- 死信消费者（「即时通讯 · Redis 与异步任务框架」）把死信队列里的任务转存到 MySQL 的死信表（技术设计没有这张表，待补充），后台从表里读，避免反复从 RabbitMQ 取。
+- 死信消费者（「即时通讯 · Redis 与异步任务框架」）把死信队列里的任务转存到 MySQL 的死信表 `dead_tasks`（见「数据存放」），后台从表里读，避免反复从 RabbitMQ 取。
 - 重新投递：把原任务（同一个任务 ID）发回原队列，重试次数清零；消费者按任务 ID 幂等，重复投递不会重复生效。
 - 放弃：只标记，不再处理。已处理的死信记录保留 30 天。
 
@@ -247,7 +251,7 @@
 
 ## 定时任务
 
-服务端的定时任务由 task 模块统一调度（Redis 加锁，主备切换后在新主机上继续），每次运行写一条运行记录（技术设计没有这张表，待补充）。各模块的任务各自登记 `kind`，本文负责的如下：
+服务端的定时任务由 task 模块统一调度（Redis 加锁，主备切换后在新主机上继续），每次运行写一条运行记录（`job_runs`，见「数据存放」）。各模块的任务各自登记 `kind`，本文负责的如下：
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |
@@ -255,10 +259,10 @@
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed` |
-| `audit_verify` | 操作日志哈希链校验与每日锚定 | 每天 04:30 | 见 [audit.md](audit.md#哈希链校验) |
+| `audit_verify` | 操作日志哈希链校验与每日锚定 | 每天 04:30 | `from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，见 [audit.md](audit.md#哈希链校验) |
 
 - 其他模块的定时任务（文件库回收站到期删除、未引用的上传清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
-- 时间都避开 02:00 的备份（技术设计「备份与恢复」）。
+- 时间都避开 01:00 的保留期清理和 02:00 的备份（技术设计「备份与恢复」）。
 
 ### 运行记录对象
 
@@ -266,7 +270,7 @@
 | --- | --- | --- |
 | `id` | number | 运行记录 ID |
 | `kind`、`label` | string | 任务类型和中文名 |
-| `trigger` | string | `schedule`（定时）、`manual`（后台手动）、`imctl` |
+| `trigger` | string | `schedule`（定时）、`manual`（后台手动，如系统管理员立即校验哈希链）、`imctl` |
 | `status` | string | `running`、`succeeded`、`partial`（有对象处理失败，下次继续）、`failed` |
 | `started_at`、`finished_at` | string、string \| null | 开始和结束时间 |
 | `progress` | number | 进度 0–100，只在能估算的任务运行中出现 |
@@ -276,7 +280,7 @@
 
 ### GET /api/v1/admin/jobs
 
-参数 `kind`、`status`、`cursor`、`limit`（默认 50，最大 200）。响应 200：`{items: 运行记录[], next_cursor}`，按开始时间从新到旧；记录保留 180 天（待确认）。
+参数 `kind`、`status`、`cursor`、`limit`（默认 50，最大 200）。响应 200：`{items: 运行记录[], next_cursor}`，按开始时间从新到旧；记录保留 180 天。
 
 ### GET /api/v1/admin/jobs/schedules
 
@@ -284,20 +288,21 @@
 
 ## 保留期清理
 
-需求「数据保留」、技术设计「消息同步 · 保留期清理」。期限在 [admin.md](admin.md#消息与文件设置) 设置，默认不清理。
+需求「数据保留」、技术设计「消息同步 · 保留期清理」。期限在 [admin.md](admin.md#消息与文件设置) 设置，默认不清理。**文件的保留期只清理聊天文件**：文件库（部门空间、群空间、个人空间）的文件和公告附件不随保留期删除。
 
 1. 每天 01:00，task 模块投递一个 `retention` 任务，由 im-worker 执行；消息和文件都没开启清理时不运行。
 2. 计算截止时间：运行时刻减去保留年数，取那一天的 0 点。例如 2027-01-11 运行、消息保留 3 年，`messages_before` 为 2024-01-11 00:00。
 3. 删除 `created_at` 早于 `messages_before` 的消息，每批 5000 行、每批一个事务；聊天文件记录随所在消息一起删除（[files.md](files.md)）。
-4. 删除上传时间早于 `files_before` 的文件记录，含文件库文件（[admin.md](admin.md) 待确认 17）；文件库里对应的目录项一并删除，知识库片段由 ai 模块同步删除（[ai.md](ai.md)）。
+4. 删除上传时间早于 `files_before` 的聊天文件记录（消息里的文件：`purpose` 为 `chat`，以及开放接口上传后发进会话的 `open`，见 [files.md](files.md)），所在消息保留，访问文件返回 `file_gone`（`expired`）；其他用途的文件记录（文件库、公告附件、头像、表情）不动。
 5. 同步删除搜索索引里的文档；整月都已过期的月索引直接删除（技术设计「全文搜索」）。
 6. AI 公网留存记录按消息的保留期删除（技术设计「AI 助手」：公网请求和回答的留存“保留期同消息”，由 ai 模块提供删除方法）。
-7. 没有引用的 blob 由次日的 `blob_gc` 在宽限 24 小时后删除。
+7. 没有引用的 blob 由次日的 `blob_gc` 在宽限 24 小时后删除；同一份内容还被文件库等引用时 blob 不删。
 8. 写操作日志 `admin.retention.run`（`actor_role` 为 `system`），`detail` 同运行记录的 `stats`。
 9. 推送 `retention`（见下一节）给全部在线终端。
 
 - 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。
-- 删除后：普通接口和审计接口都查不到（需求“已清理的数据审计员也无法查询”）；`sync.msgs` 翻到保留期截止处即停止（[convs.md](convs.md)）。
+- 删除后任何接口都查不到；`sync.msgs` 翻到保留期截止处即停止（[convs.md](convs.md)）。
+- 降级补传的消息若时间点早于 `messages_before`，服务端不再写入，`sync.offline` 对这条返回 `rejected`、原因 `retention_expired`（[../offline.md](../offline.md#补传-syncoffline)）。
 
 ### retention
 
@@ -307,15 +312,14 @@
 | --- | --- | --- |
 | `kind` | string | 固定为 `"retention"` |
 | `messages_before` | string \| null | `created_at` 早于它的消息已在服务端删除；没开启消息清理时为 null |
-| `files_before` | string \| null | 上传时间早于它的文件已在服务端删除；没开启文件清理时为 null |
+| `files_before` | string \| null | 上传时间早于它的聊天文件已在服务端删除；没开启文件清理时为 null |
 
 ```json
 {"t": "event.push", "d": {"kind": "retention", "messages_before": "2024-01-10T16:00:00.000Z", "files_before": null}}
 ```
 
 - 推送时机：每次清理完成后推给全部在线终端；另外每次 WebSocket `auth` 成功后，若有任一类开启了清理，向这条连接推一次（离线的终端上线后也能删）。
-- 终端收到后删除本地库里 `created_at` 早于 `messages_before` 的消息，以及本地缓存的、上传时间早于 `files_before` 的文件和图片；为 null 的一类不动。重复收到无害。
-- 降级模式下补传的消息若早于截止时间，服务端直接丢弃，不再写入（待确认）。
+- 终端收到后删除本地库里 `created_at` 早于 `messages_before` 的消息，以及本地缓存的、上传时间早于 `files_before` 的聊天文件和图片（文件库文件和公告附件的缓存不动）；为 null 的一类不动。重复收到无害。
 - Go 结构：`MonitorRetentionEvent`，kind 常量 `EventRetention`。
 
 ## 全文搜索状态
@@ -332,12 +336,12 @@
 | `reconcile_items` | object[] | 最近一次对账的逐索引结果：`index`、`mysql_count`、`es_count`、`missing`、`extra`、`action` |
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
-- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；差异超过 1%（待确认）时只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
+- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；差异超过 1% 时不自动重建，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。
 
 ## 集群
 
-数据来自主节点上的 imctl 每分钟回写（`PUT /api/v1/ops/cluster`）。
+数据来自主节点上的 imctl 每分钟回写（`PUT /api/v1/ops/cluster`），超过 3 分钟没收到视为过期。
 
 ### GET /api/v1/admin/cluster
 
@@ -352,7 +356,7 @@
 | `quorum` | object \| null | 仲裁机：`name`、`addr`、`reachable` |
 | `redundant` | boolean | 是否有冗余：两节点都是 `running`、DRBD 已连接且两边 `UpToDate`、仲裁可达 |
 | `issues` | string[] | 失去冗余的原因，如“备机 server-b 等待解锁” |
-| `switchover_ready` | boolean | 是否可以做计划内切换（原型“只有备机已解锁且同步完成时才能切换”） |
+| `switchover_ready` | boolean | 是否可以做计划内切换（原型“只有备机已解锁且同步完成时才能切换”）；切换本身在服务器上执行 |
 | `collected_at` | string \| null | 最近一次上报的采集时间 |
 | `stale` | boolean | 超过 3 分钟没收到上报，显示的是旧数据 |
 | `commands` | object[] | 运维命令提示 `{label, command, note}`，只读展示 |
@@ -369,7 +373,7 @@
 | `booted_at` | 最近一次启动时间（原型“今天 06:12 因系统更新重启”） |
 | `version` | 安装的服务端版本 |
 
-- 原型的“解锁口令”输入框和“切换到 server-b”按钮不做：解锁和切换只在服务器上执行（`imctl unlock`、`imctl switchover`，技术设计「部署与运维」），网页只显示 `commands` 里的命令提示。理由：解锁口令不应经过网页传输；切换会中断服务，应由在机房或能登录服务器的人执行（待确认）。
+- 原型的“解锁口令”输入框和“切换到 server-b”按钮不做：解锁和切换只在服务器上执行（`imctl unlock`、`imctl switchover`，技术设计「部署与运维」），网页只显示 `commands` 里的命令提示。
 - `commands` 的内容由服务端固定生成，例如 `{"label": "查看集群状态", "command": "imctl status"}`、`{"label": "计划内主备切换", "command": "imctl switchover", "note": "服务中断约 1–2 分钟，客户端自动重连"}`、`{"label": "解锁重启后的服务器", "command": "imctl unlock"}`。
 
 ## 备份
@@ -381,11 +385,10 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | number | 备份记录 ID |
-| `kind` | string | `scheduled`（自动）、`manual`（手动）、`pre_upgrade`（升级前）、`pre_restore`（恢复前） |
-| `status` | string | `queued`（后台已请求，等 imctl 认领）、`running`、`succeeded`、`failed` |
-| `requested_by` | object \| null | 在后台点“立即备份”的人 |
-| `host` | string | 执行备份的主机，认领前缺省 |
-| `created_at`、`started_at`、`finished_at` | string | 请求、开始、结束时间 |
+| `kind` | string | `scheduled`（自动）、`manual`（在服务器上手动执行 `imctl backup`）、`pre_upgrade`（升级前）、`pre_restore`（恢复前） |
+| `status` | string | `running`、`succeeded`、`failed` |
+| `host` | string | 执行备份的主机 |
+| `created_at`、`started_at`、`finished_at` | string | 登记、开始、结束时间 |
 | `progress` | number | 0–100（原型“进行中 32%”） |
 | `phase` | string | 当前阶段，如“导出数据库”“写入文件”“校验” |
 | `snapshot_id` | string | restic 快照 ID，成功后出现；恢复时用 |
@@ -406,31 +409,21 @@
 | `policy` | 备份策略：`times`（如 `["02:00"]`）、`keep`（保留份数）、`target`（备份目标的说明）、`target_free_bytes`；imctl 还没上报过为 null |
 | `next_run_at` | 下一次自动备份时间 |
 | `restore_guide` | 从备份恢复的步骤（Markdown），由服务端固定生成 |
+| `commands` | 运维命令提示 `{label, command, note}`，只读展示，格式同「集群」 |
 
-- 备份策略由服务器上的 imctl 配置决定，后台只读（待确认）。原型的“每天 03:00 / 03:00 和 13:00”“保留 7 / 14 / 30 份”“备份主机 / USB 硬盘”设置项不做；技术设计定为 02:00、保留 7 份。
+- 备份策略由服务器上的 imctl 配置决定，后台只读：页面显示 imctl 上报的值（技术设计：02:00、保留 7 份）。原型的“每天 03:00 / 03:00 和 13:00”“保留 7 / 14 / 30 份”“备份主机 / USB 硬盘”设置项不做，改策略在服务器上改 imctl 配置。
+- 原型的“立即备份”按钮不做，改为显示命令 `imctl backup`；在服务器上执行后，这次备份照常登记（`kind` 为 `manual`），页面能看到进度和结果。
 - 恢复不在网页上执行：原型的“恢复”按钮改为打开 `restore_guide`，内容包括选定快照的 `imctl restore <snapshot_id>` 命令、恢复前会自动做一次 `pre_restore` 备份、恢复后要执行 `imctl search reindex`、恢复会丢失快照之后的数据、需要恢复密钥。
 - 原型的“版本升级 · 上传升级包”也不做，升级在服务器上执行 `imctl upgrade <离线包>`（技术设计「升级与回滚」）。
+- `commands` 的内容由服务端固定生成，例如 `{"label": "立即备份", "command": "imctl backup"}`、`{"label": "从备份恢复", "command": "imctl restore <snapshot_id>", "note": "会丢失快照之后的数据，先看恢复说明"}`、`{"label": "升级", "command": "imctl upgrade <离线包>", "note": "升级前自动完整备份"}`、`{"label": "回滚到上一版本", "command": "imctl rollback"}`。
 
 ### GET /api/v1/admin/backups/{backup_id}
 
 响应 200：备份对象，含 `log_tail`。错误：`not_found`（404）。
 
-### POST /api/v1/admin/backups
-
-立即备份（原型“立即备份”）。请求体为空。
-
-- 服务端新建一条 `queued` 的 `manual` 备份记录，响应 202 返回它；主节点上的 imctl 在 1 分钟内认领并执行（见「运维接口」），页面每 5 秒查一次详情显示进度。
-- 10 分钟内没被认领的请求标为 `failed`（`error` 为“服务器上的备份程序没有响应”），并触发 `backup_failed` 告警。
-
-错误：
-
-| code | HTTP | 含义 | details |
-| --- | --- | --- | --- |
-| `backup_running` | 409 | 已有一次备份在排队或进行中 | `backup_id` |
-
 ## 运维接口
 
-供服务器上的 `imctl`（运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「双机高可用」）回写备份结果、集群状态和运维事件。技术设计只写了“结果写回服务端”，下列认证和触发方式是本文的提议，需运维确认（待确认）。
+供服务器上的 `imctl`（运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「双机高可用」）回写备份结果、集群状态和运维事件。服务端不调用 imctl，也不在容器里执行宿主机命令。下面的通道和认证方式需运维确认（待确认 1）。
 
 ### 通道与认证
 
@@ -442,10 +435,9 @@
 ### imctl 与服务端的配合
 
 1. **集群状态**：主节点上的 systemd 定时器每分钟执行一次 `imctl agent`：采集 Pacemaker、DRBD、仲裁和容器状态，`PUT /api/v1/ops/cluster`。备节点不运行 im-server，不回写。
-2. **一键备份**：`imctl agent` 同时 `GET /api/v1/ops/backups/queued`；有请求时执行 `imctl backup --request <id>`，它先 `POST /api/v1/ops/backups`（带 `request_id`）认领，再按阶段 `PATCH` 进度和结果。服务端不直接调用 imctl，也不在容器里执行宿主机命令。
-3. **自动、升级前、恢复前的备份**：`imctl backup` 开始时 `POST /api/v1/ops/backups`（不带 `request_id`）登记，之后同上。
-4. **运维事件**：`imctl unlock`、加入或退出集群、`switchover`、自动切换后的新主节点、`upgrade`、`rollback`、`restore`、清理操作日志之后，`POST /api/v1/ops/events`。
-5. 服务端不可用时（升级、恢复期间），imctl 把要回写的内容先记在本机（如 `/var/lib/imctl/pending/`），服务恢复后补发。恢复会把数据库回到快照时的状态，快照之后的备份记录也随之丢失，imctl 应在恢复后补发本次恢复和恢复前备份的记录（待确认）。
+2. **备份**：`imctl backup`（cron 每日自动、在服务器上手动执行、升级前、恢复前）开始时 `POST /api/v1/ops/backups` 登记，之后按阶段 `PATCH` 进度和结果。
+3. **运维事件**：`imctl unlock`、加入或退出集群、`switchover`、自动切换后的新主节点、`upgrade`、`rollback`、`restore`、清理操作日志之后，`POST /api/v1/ops/events`。
+4. 服务端不可用时（升级、恢复期间），imctl 把要回写的内容先记在本机（如 `/var/lib/imctl/pending/`），服务恢复后补发。恢复会把数据库回到快照时的状态，快照之后的备份记录也随之丢失，imctl 在恢复后补发本次恢复和恢复前备份的记录。
 
 ### GET /api/v1/ops/health
 
@@ -492,10 +484,6 @@
 }
 ```
 
-### GET /api/v1/ops/backups/queued
-
-响应 200：`{items: 备份对象[]}`，等待认领的手动备份请求，最多 1 个。
-
 ### POST /api/v1/ops/backups
 
 登记一次开始的备份。请求：
@@ -504,9 +492,8 @@
 | --- | --- | --- | --- |
 | `kind` | string | 是 | `scheduled`、`manual`、`pre_upgrade`、`pre_restore` |
 | `host` | string | 是 | 执行备份的主机名 |
-| `request_id` | number | 否 | 认领后台的手动备份请求时填它的 ID；在服务器上直接执行的不填 |
 
-响应 201：备份对象，`status` 为 `running`。错误：`backup_not_queued`（409，请求不存在、已被认领或已超时）。
+响应 201：备份对象，`status` 为 `running`。错误：`invalid_request`（400，`kind` 不对或缺字段）。
 
 ### PATCH /api/v1/ops/backups/{backup_id}
 
@@ -533,21 +520,31 @@
 
 响应 204。写操作日志 `ops.<kind>`（`actor_role` 为 `ops`，`detail` 带 `host`、`os_user`、`ok`、`detail`），记一条最近事件。
 
+## 数据存放
+
+本文用到的表（技术设计的数据模型里原来没有，按下面补充）：
+
+| 数据 | 存放 | 主要列 | 保留 |
+| --- | --- | --- | --- |
+| 死信 | MySQL 表 `dead_tasks` | id、queue、task\_kind、task\_id、payload（原任务，由任务保证不含正文）、summary、attempts、last\_error、first\_failed\_at、dead\_at、status、handled\_by、handled\_at | 已处理的 30 天 |
+| 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
+| 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度） | 180 天 |
+| 备份记录 | MySQL 表 `backups` | id、kind、status、host、created\_at、started\_at、finished\_at、progress、phase、snapshot\_id、added\_bytes、total\_bytes、verified、error、log\_tail | 不清理（每天一条，量很小） |
+| 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
+| 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
+| 在线人数样本 | Redis | 每 5 分钟一个样本 | 8 天，丢失只影响曲线 |
+
+- 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。
+
 ## 错误码
 
-| code | HTTP | 含义 | details |
-| --- | --- | --- | --- |
-| `backup_running` | 409 | 已有一次备份在排队或进行中 | `backup_id` |
-| `backup_not_queued` | 409 | imctl 要认领的手动备份不存在、已被认领或已超时 | — |
-
-通用错误码见 [README.md](../README.md)。
+本文没有新增错误码。通用错误码（`invalid_request`、`unauthorized`、`forbidden`、`not_found`、`conflict`）见 [README.md](../README.md)。
 
 ## 操作日志
 
 | 动作 | 操作人 | target | detail |
 | --- | --- | --- | --- |
 | `admin.dead_task.requeue`、`admin.dead_task.discard` | 系统管理员 | — | `ids` 或 `queue`、`done`、`skipped` |
-| `admin.backup.request` | 系统管理员 | `backup:<id>` | — |
 | `admin.retention.run` | `system` | — | 同运行记录的 `stats` |
 | `admin.blob_gc.run` | `system` | — | `blobs_deleted`、`bytes_freed` |
 | `search.reconcile.run` | `system` | — | 有修复时才写：`repaired`、`reindex_needed` |
@@ -557,20 +554,20 @@
 
 命名规则见 [audit.md](audit.md#action-命名)。
 
+## 可调的默认值
+
+下面的数值是默认值，实现时可按实测调整，改了要同步本文。
+
+- **集群状态的上报频率和过期**：imctl 每分钟上报一次，超过 3 分钟没收到视为过期并告警（容得下一两次上报失败）。
+- **告警的重复通知**：开始和恢复各通知一次，升级为 `bad` 时再通知一次，不定时重复提醒（避免刷屏，正在告警的项目一直显示在概览页）。
+- **对账的重建阈值**：差异超过 1% 时只提示重建，不自动重建（重建耗时长，由运维挑时间执行）。
+- **概览页的“通知升级”**：只给版本较旧的终端数量，不提供通知接口（需要时由“系统通知”另发消息）。
+- **最近事件的来源**：只收告警、备份、集群、定时任务和运维操作（其他模块的事件量大，进来会淹没运维事件）。
+- **最近事件的保留**：30 天（与查询上限 `days` 最大 30 一致）。
+- **定时任务的时间**：回收 blob 03:30、对账 04:00、哈希链校验 04:30（避开 01:00 清理和 02:00 备份）。
+- **告警和运行记录的保留**：各 180 天（够回看半年的趋势）。
+
 ## 待确认
 
-1. **运维接口的通道和认证**：本文用宿主机 Unix 套接字 + 令牌文件，不开 TCP 端口（最保守）。如 imctl 更适合走 HTTPS，可改为只绑定宿主机 `127.0.0.1` 的端口，令牌不变。请运维在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」确认。
-2. **一键备份的触发方式**：本文由 imctl 每分钟拉取请求（服务端不调用宿主机命令，容器不需要额外权限），所以点“立即备份”后最多约 1 分钟才开始。如需立即开始，只能让容器能调用宿主机，权限更大，不建议。
-3. **集群状态的上报频率和过期**：每分钟一次，超过 3 分钟没收到视为过期并告警。
-4. **备份策略只读**：原型可在网页上改备份时间、份数和目标；本文只显示 imctl 配置里的值（技术设计：02:00、保留 7 份）。如需网页可改，imctl 要每次执行前读取服务端的策略。
-5. **网页上不做解锁、切换、恢复、升级**：原型 AdminBackup 有解锁口令输入、切换主备、从备份恢复、上传升级包。本文都改为显示 imctl 命令：口令不经网页传输，会中断服务的操作由能登录服务器的人执行。
-6. **告警规则之外的条件**：原型的“CPU 超过 85% 持续 5 分钟”和 [ai.md](ai.md) 待确认 28 提议的 AI 告警（排队、提供方不可用、知识库积压）不在技术设计的告警条件里，V1 不做。如要加，只需在规则表里加行。
-7. **告警的重复通知**：本文告警开始和恢复各通知一次，升级为 `bad` 时再通知一次，不定时重复提醒。
-8. **死信表、定时任务运行记录表、告警表、备份记录表、集群状态**：技术设计的数据模型没有这些表，需补充。在线人数曲线放 Redis（8 天），丢失只影响曲线。
-9. **对账的重建阈值**：差异超过 1% 时只提示重建，不自动重建。
-10. **CPU、内存的取值**：本文由服务端在容器里读 `/proc`；如读不到宿主机的真实值，改为 imctl 在集群状态里一并上报。
-11. **降级补传的消息早于保留期截止时间**：本文直接丢弃。需「降级模式 · 证书、地址表与补传」确认（[../offline.md](../offline.md)）。
-12. **概览页“通知升级”**：原型的待处理里有“14 台终端客户端版本较旧 · 通知升级”。本文只给数量，不提供通知接口（需要时由“系统通知”发消息，另行确认）。
-13. **最近事件的来源**：原型里有“巡检脚本 1 分钟内推送超过 60 条，限流”这类开放平台事件。本文只收告警、备份、集群、定时任务和运维操作；其他模块的事件是否进入这里，另行确认。
-14. **定时任务的时间**：回收 blob 03:30、对账 04:00、哈希链校验 04:30 是本文选的，避开 01:00 清理和 02:00 备份。
-15. **告警和运行记录的保留**：各 180 天。
+1. **运维接口的通道和认证**：本文用宿主机 Unix 套接字 + 令牌文件，不开 TCP 端口（最保守）。如 imctl 更适合走 HTTPS，可改为只绑定宿主机 `127.0.0.1` 的端口，令牌不变。由运维在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」定。
+2. **CPU、内存的取值**：本文由服务端在容器里读 `/proc`；如读不到宿主机的真实值，改为 imctl 在集群状态里一并上报（`cpu_high` 告警也随之改用上报的值）。由运维在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」定。

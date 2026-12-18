@@ -1,7 +1,8 @@
 package protocol
 
 // 通讯录（部门、人员、全量与增量同步）、本人资料和在线状态，含义、可见性规则和示例见 docs/api/http/org.md。
-// 所有结果都已按通讯录可见性规则过滤；后台维护人员和部门见 docs/api/http/admin.md。
+// 所有结果都已按通讯录可见性规则过滤（与当前用户隔离的部门连名称也不返回）；后台维护人员和部门见 docs/api/http/admin.md。
+// 在线状态的三个接口由「即时通讯 · 网关、会话与消息写入」提供，结构也放在本文件。
 
 // 通讯录同步方式（OrgSyncResponse.Mode）。
 const (
@@ -19,7 +20,7 @@ const (
 // 在线状态（OrgPresence.Status、OrgSetPresenceRequest.Status）。
 const (
 	OrgPresenceOnline  = "online"  // 在线；设置本人状态时表示清除手动状态、恢复自动
-	OrgPresenceAway    = "away"    // 离开：本人设置，或全部在线终端都空闲（待确认）
+	OrgPresenceAway    = "away"    // 离开：本人设置，或全部在线终端都上报了空闲
 	OrgPresenceBusy    = "busy"    // 忙碌，可带说明，例如“会议中”
 	OrgPresenceOffline = "offline" // 离线：没有任何终端连着；只出现在查询结果里，不能设置
 )
@@ -43,8 +44,11 @@ type OrgDept struct {
 	Name string `json:"name"`
 	// Sort 是同级部门的排序，小的在前。
 	Sort int `json:"sort"`
-	// LeaderIDs 是部门领导的用户 ID，按显示顺序，第一个是部门负责人；没有维护时缺省（待确认）。
+	// LeaderIDs 是部门领导的用户 ID，按显示顺序，第一个是部门负责人；没有维护时缺省。
 	LeaderIDs []int64 `json:"leader_ids,omitempty"`
+	// GroupConvID 是本部门的部门群的会话 ID，通讯录“进入部门群”据此打开会话；
+	// 部门群的成员是本部门及其全部下级部门里账号正常的人，只在当前用户是部门群成员时返回。
+	GroupConvID int64 `json:"group_conv_id,omitempty"`
 	// MemberCount 是本部门及下级部门里对当前用户可见的人数（去重）；只在部门列表接口返回，缺省为 0。
 	MemberCount int `json:"member_count,omitempty"`
 }
@@ -83,7 +87,7 @@ type OrgContact struct {
 	Office string `json:"office,omitempty"`
 	// Signature 是个性签名，本人可改。
 	Signature string `json:"signature,omitempty"`
-	// AvatarVer 是头像版本，缺省或 0 表示没有上传头像，客户端显示姓氏首字（待确认）。
+	// AvatarVer 是头像版本，缺省或 0 表示没有上传头像，客户端显示姓氏首字。
 	AvatarVer int64 `json:"avatar_ver,omitempty"`
 	// Restricted 是按可见性规则不公开的字段：phone、extension、office；客户端在这些字段处显示“按单位规定不公开”。
 	Restricted []string `json:"restricted,omitempty"`

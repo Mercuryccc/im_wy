@@ -6,12 +6,15 @@ import "time"
 // 分块上传的请求体和下载、缩略图、预览内容的响应体都是二进制，不是 JSON，没有对应的结构；
 // 分块的 SHA-256 放在请求头 UploadChunkSHA256Header 里。
 
-// 上传用途（UploadCreateRequest.Purpose、FileInfo.Purpose），决定文件绑定到哪里、谁能访问。
+// 文件用途（UploadCreateRequest.Purpose、FileInfo.Purpose），决定文件绑定到哪里、谁能访问、按什么规则删除。
+// 文件保留期只清理 chat 和 open 的文件。
 const (
-	FilePurposeChat   = "chat"   // 聊天文件，创建上传时带 conv_id
-	FilePurposeSpace  = "space"  // 文件库文件，创建上传时带 space_id 和目录；完成后用文件库接口建目录项
-	FilePurposeNotice = "notice" // 公告附件，发布公告时绑定
-	FilePurposeOpen   = "open"   // 应用经开放接口上传，发消息时再绑定会话；/api/v1 的接口不接受
+	FilePurposeChat    = "chat"    // 聊天文件，创建上传时带 conv_id
+	FilePurposeSpace   = "space"   // 文件库文件，创建上传时带 space_id 和目录；完成后用文件库接口登记，同名文件成为新版本
+	FilePurposeNotice  = "notice"  // 公告附件，存进草稿或发布公告时绑定
+	FilePurposeSticker = "sticker" // 收藏的表情图片，只接受图片；完成后用收藏表情接口添加，见 docs/api/http/stickers.md
+	FilePurposeAvatar  = "avatar"  // 头像，由上传头像的接口在服务端建立；/api/v1/files 的接口不接受，也不能经它访问
+	FilePurposeOpen    = "open"    // 应用经开放接口上传，发消息时再绑定会话；/api/v1 的接口不接受
 )
 
 // 上传会话状态（UploadSession.Status）。
@@ -108,7 +111,7 @@ type UploadCreateRequest struct {
 	Size int64 `json:"size"`
 	// SHA256 是整个文件的 SHA-256，64 位小写十六进制。
 	SHA256 string `json:"sha256"`
-	// Purpose 是用途：chat、space 或 notice。
+	// Purpose 是用途：chat、space、notice 或 sticker。
 	Purpose string `json:"purpose"`
 	// ConvID 是会话 ID，purpose 为 chat 时必填。
 	ConvID int64 `json:"conv_id,omitempty"`
@@ -185,7 +188,7 @@ type UploadChunkResponse struct {
 }
 
 // FileInfo 是一个文件记录（GET /api/v1/files/{file_id} 的响应）。
-// 同一内容（blob）可以有多条文件记录：每被发到一个会话、存入文件库一次就新建一条。
+// 同一内容（blob）可以有多条文件记录：每被发到一个会话、存入文件库、产生一个历史版本、收藏一次表情就新建一条。
 type FileInfo struct {
 	// ID 是文件 ID。
 	ID int64 `json:"id"`
@@ -197,7 +200,7 @@ type FileInfo struct {
 	Mime string `json:"mime"`
 	// SHA256 是整个文件的 SHA-256，客户端可用来校验下载结果。
 	SHA256 string `json:"sha256"`
-	// Purpose 是用途：chat、space、notice、open。
+	// Purpose 是用途：chat、space、notice、sticker、open（头像不经文件接口访问）。
 	Purpose string `json:"purpose"`
 	// ConvID 是所属会话，purpose 为 chat 时出现。
 	ConvID int64 `json:"conv_id,omitempty"`
@@ -205,9 +208,9 @@ type FileInfo struct {
 	SpaceID int64 `json:"space_id,omitempty"`
 	// UploaderKind 是上传者类型：user 或 app。
 	UploaderKind string `json:"uploader_kind"`
-	// UploaderID 是上传者的用户 ID 或应用 ID；转发等产生的副本记为操作人。
+	// UploaderID 是上传者的用户 ID 或应用 ID；转发、存入文件库、恢复旧版本、收藏表情等产生的副本记为操作人。
 	UploaderID int64 `json:"uploader_id"`
-	// CreatedAt 是文件记录的创建时间，文件保留期按它计算。
+	// CreatedAt 是文件记录的创建时间，聊天文件的保留期按它计算。
 	CreatedAt time.Time `json:"created_at"`
 	// ThumbStatus 是缩略图状态：none、pending、ready、failed。
 	ThumbStatus string `json:"thumb_status"`
