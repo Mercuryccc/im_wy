@@ -1,0 +1,238 @@
+/**
+ * WebSocket 传输（连接层交付项）：行为以 docs/api/ws.md 与 docs/api/stub.md 为准。
+ *
+ * - auth 必须是连接后的第一帧；10 秒内未认证服务端以 4001 断开；
+ * - 客户端每 25 秒发一次 ping（服务端 60 秒收不到帧断开）；
+ * - 重连间隔 1、2、3、5、5… 秒，每次加随机抖动；连续 30 秒连不上进入降级
+ *   （仍保持重试），补传完成后切回 online 由 im-core-sync 负责（resyncing）；
+ * - 关闭码：1001/4000/4008 按间隔重连；4001 先刷新令牌再重连；
+ *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换，不重连。
+ */
+import type { Frame } from '@im/protocol'
+
+export type WsStatus = 'connecting' | 'online' | 'reconnecting' | 'degraded'
+
+export interface KickedInfo {
+  code: string
+  msg: string
+  details?: Record<string, unknown>
+}
+
+interface PendingEntry {
+  resolve: (v: unknown) => void
+  reject: (e: Error) => void
+  timer?: ReturnType<typeof setTimeout>
+  auth?: boolean
+}
+
+export interface WsTransportOptions {
+  /** 每次建连时取 WebSocket 地址（相对路径经开发代理到接口桩）。 */
+  url: () => string
+  /** 每次建连取 auth 帧内容（不含 id）；令牌可能已刷新，所以做成函数。 */
+  authFrame: () => Frame
+  /** 收到推送帧（非 res）时回调；kicked 推送会先回调 onKicked。 */
+  onPush: (frame: Frame) => void
+  /** 收到 kicked 推送（随后服务端以 4003 断开）。 */
+  onKicked: (info: KickedInfo) => void
+  /** 4001 时尝试刷新令牌；返回 true 表示带新令牌重连，false 停止（回登录页）。 */
+  onAuthFailed: () => Promise<boolean>
+  /** 状态变化回调（connecting/online/reconnecting/degraded）。 */
+  onStatus: (status: WsStatus) => void
+  /** 测试注入；默认浏览器 WebSocket。 */
+  socketFactory?: (url: string) => WebSocket
+  /** 心跳间隔秒（ws.md：25）。 */
+  heartbeatSec?: number
+  /** 随机数注入（抖动用），默认 Math.random。 */
+  random?: () => number
+}
+
+const BACKOFF_SEC = [1, 2, 3, 5, 5]
+const AUTH_TIMEOUT_MS = 10_000
+const DEGRADED_AFTER_MS = 30_000
+
+export class WsTransport {
+  private readonly options: WsTransportOptions
+  private socket?: WebSocket
+  private nextId = 1
+  private readonly pending = new Map<number, PendingEntry>()
+  private heartbeatTimer?: ReturnType<typeof setInterval>
+  private reconnectTimer?: ReturnType<typeof setTimeout>
+  private degradedTimer?: ReturnType<typeof setTimeout>
+  private attempt = 0
+  private stopped = false
+  private statusValue: WsStatus = 'connecting'
+
+  constructor(options: WsTransportOptions) {
+    this.options = options
+  }
+
+  get status(): WsStatus {
+    return this.statusValue
+  }
+
+  start(): void {
+    this.stopped = false
+    this.connect()
+  }
+
+  stop(): void {
+    this.stopped = true
+    this.clearTimers()
+    const socket = this.socket
+    this.socket = undefined
+    this.rejectPending(new Error('连接已关闭'))
+    if (socket && socket.readyState <= 1) {
+      try {
+        socket.close(1000)
+      } catch {
+        /* 已关闭时 close 可能抛错，忽略 */
+      }
+    }
+  }
+
+  /** 发送请求帧并等待对应 res；未在线时直接抛错（发送排队由 im-core-sync 负责）。 */
+  request(t: string, d?: unknown, timeoutMs = 15_000): Promise<unknown> {
+    const socket = this.socket
+    if (!socket || this.statusValue !== 'online') {
+      return Promise.reject(new Error('连接未就绪'))
+    }
+    const id = this.nextId++
+    return new Promise((resolve, reject) => {
+      const entry: PendingEntry = {
+        resolve: (v) => {
+          clearTimeout(entry.timer)
+          resolve(v)
+        },
+        reject: (e) => {
+          clearTimeout(entry.timer)
+          reject(e)
+        },
+      }
+      entry.timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error('请求超时'))
+      }, timeoutMs)
+      this.pending.set(id, entry)
+      socket.send(JSON.stringify({ t, id, d }))
+    })
+  }
+
+  private setStatus(status: WsStatus): void {
+    if (this.statusValue !== status) {
+      this.statusValue = status
+      this.options.onStatus(status)
+    }
+  }
+
+  private rejectPending(error: Error): void {
+    for (const [, p] of this.pending) p.reject(error)
+    this.pending.clear()
+  }
+
+  private clearTimers(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    if (this.degradedTimer) clearTimeout(this.degradedTimer)
+    this.heartbeatTimer = undefined
+    this.reconnectTimer = undefined
+    this.degradedTimer = undefined
+  }
+
+  private connect(): void {
+    if (this.stopped) return
+    this.setStatus(this.attempt === 0 && this.statusValue !== 'degraded' ? 'connecting' : 'reconnecting')
+    // 30 秒还到不了 online 就进入降级（重试不停止）
+    this.degradedTimer = setTimeout(() => {
+      if (this.statusValue !== 'online') this.setStatus('degraded')
+    }, DEGRADED_AFTER_MS)
+    const socket = (this.options.socketFactory ?? ((url) => new WebSocket(url)))(this.options.url())
+    this.socket = socket
+
+    socket.onopen = () => {
+      // auth 必须是第一帧；走同一个 id 关联通道等 res
+      const id = this.nextId++
+      const entry: PendingEntry = {
+        auth: true,
+        resolve: () => this.onAuthOk(),
+        reject: () => {
+          /* auth 被拒：服务端随后以 4001 关闭，走 onclose 分支刷新重连 */
+        },
+      }
+      entry.timer = setTimeout(() => {
+        this.pending.delete(id)
+        socket.close(4001)
+      }, AUTH_TIMEOUT_MS)
+      this.pending.set(id, entry)
+      socket.send(JSON.stringify({ ...this.options.authFrame(), id }))
+    }
+
+    socket.onmessage = (event: MessageEvent) => {
+      let frame: Frame & { ok?: boolean; err?: KickedInfo }
+      try {
+        frame = JSON.parse(String(event.data))
+      } catch {
+        return // 非法帧服务端会主动断开（4000），这里忽略
+      }
+      if (frame.t === 'res' && typeof frame.id === 'number') {
+        const pending = this.pending.get(frame.id)
+        if (!pending) return
+        this.pending.delete(frame.id)
+        if (frame.ok) pending.resolve(frame.d)
+        else pending.reject(new Error(frame.err?.msg ?? '请求失败'))
+        return
+      }
+      const d = frame.d as { kind?: string; code?: string; msg?: string; details?: Record<string, unknown> } | undefined
+      if (d?.kind === 'kicked') {
+        this.options.onKicked({ code: d.code ?? 'admin', msg: d.msg ?? '', details: d.details })
+      }
+      this.options.onPush(frame)
+    }
+
+    socket.onclose = (event: CloseEvent) => {
+      this.clearTimers()
+      this.socket = undefined
+      this.rejectPending(new Error('连接已关闭'))
+      if (this.stopped) return
+
+      switch (event.code) {
+        case 4003: // 被强制下线：kicked 推送已回调，不重连
+        case 4009: // 被同设备新连接替换：不重连
+          return
+        case 4001: {
+          // 未认证：先刷新令牌，成功则立即带新令牌重连
+          void this.options.onAuthFailed().then((canRetry) => {
+            if (canRetry && !this.stopped) {
+              this.attempt = 0
+              this.connect()
+            }
+          })
+          return
+        }
+        default: // 1001/4000/4008 及异常断开：按间隔重连
+          this.scheduleReconnect()
+      }
+    }
+
+    socket.onerror = () => {
+      /* 错误细节随后以 close 事件到来，这里不处理 */
+    }
+  }
+
+  private scheduleReconnect(): void {
+    const sec = BACKOFF_SEC[Math.min(this.attempt, BACKOFF_SEC.length - 1)] ?? 5
+    this.attempt += 1
+    const jitter = Math.floor((this.options.random ?? Math.random)() * 400)
+    this.reconnectTimer = setTimeout(() => this.connect(), sec * 1000 + jitter)
+  }
+
+  private onAuthOk(): void {
+    this.attempt = 0
+    this.clearTimers()
+    this.setStatus('online')
+    const sec = this.options.heartbeatSec ?? 25
+    this.heartbeatTimer = setInterval(() => {
+      const socket = this.socket
+      if (socket && socket.readyState === 1) socket.send(JSON.stringify({ t: 'ping' }))
+    }, sec * 1000)
+  }
+}
