@@ -1,4 +1,4 @@
-// 管理后台入口（骨架）；按角色显示菜单的框架由「后台框架与公共组件」（admin-web-shell）交付。
+// 管理后台入口：框架（admin-web-shell 交付）+ 业务页面（A 按写法文档添加）。
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
@@ -6,8 +6,13 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import '@im/ui/styles.css'
 import App from './App.vue'
+import { createAdminRouter } from './router'
 import { initTheme } from '@im/ui'
 
 initTheme()
 
-createApp(App).use(createPinia()).use(ElementPlus).mount('#app')
+const app = createApp(App)
+app.use(createPinia())
+app.use(createAdminRouter())
+app.use(ElementPlus)
+app.mount('#app')
