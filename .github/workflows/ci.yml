@@ -28,5 +28,6 @@ jobs:
       - name: 代码检查
         uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.1.6
+          # 必须是用不低于 server/go.mod 里 Go 版本编译的发行版，否则 golangci-lint 拒绝运行（v2.1.6 是 Go 1.24 编译的）。
+          version: v2.16.0
           working-directory: server

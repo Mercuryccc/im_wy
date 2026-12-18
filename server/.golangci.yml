@@ -8,6 +8,14 @@ linters:
     - errorlint
     - gosec
     - misspell
+  exclusions:
+    rules:
+      # 协议包只有错误码和结构体，没有真实凭据；G101 按名字猜（如 CodeOpenInvalidCredentials = "invalid_credentials"）会误报。
+      # 行尾注释会生成进 TypeScript，不在行上写 nolint。
+      - path: internal/protocol/
+        linters:
+          - gosec
+        text: G101
 
 formatters:
   enable:
