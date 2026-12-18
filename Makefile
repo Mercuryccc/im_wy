@@ -9,7 +9,7 @@ SHELL := bash
 
 COMPOSE := docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env
 
-.PHONY: help dev stub deps-up deps-down gen check-gen lint test release
+.PHONY: help dev stub deps-up deps-down gen check-gen lint test web-dev web-admin-dev web-lint web-test web-build release
 
 help: ## 列出可用命令
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -43,6 +43,21 @@ lint: ## 代码检查
 
 test: ## 单元测试
 	cd server && go test ./...
+
+web-dev: ## 起浏览器端 dev server（apps/client，127.0.0.1:5173）
+	cd web && pnpm run dev:client
+
+web-admin-dev: ## 起管理后台 dev server（apps/admin，127.0.0.1:5174）
+	cd web && pnpm run dev:admin
+
+web-lint: ## 前端代码检查（ESLint）
+	cd web && pnpm run lint
+
+web-test: ## 前端单元测试（Vitest）
+	cd web && pnpm run test
+
+web-build: ## 前端构建（client + admin）
+	cd web && pnpm run build
 
 release: ## 产出离线包（「部署、运维与高可用 · imctl、离线包、备份恢复与升级」实现）
 	@echo "make release 在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」实现：产出镜像、imctl、Windows 安装包、校验和与签名" && exit 1

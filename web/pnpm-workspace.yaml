@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - apps/*
+
+# 允许跑安装脚本的依赖：esbuild 装 Vite 的平台二进制，vue-demi 按 Vue 版本切换入口
+allowBuilds:
+  esbuild: true
+  vue-demi: true

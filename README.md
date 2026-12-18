@@ -54,6 +54,8 @@ go mod tidy
 | `make gen` | 由 Go 协议结构体生成 TypeScript 类型，有 SQL 时生成 sqlc 代码 |
 | `make lint test` | 代码检查和单元测试，提合并请求前必须通过 |
 | `make deps-down` | 停掉本地依赖服务 |
+| `make web-dev` | 起浏览器端 dev server（127.0.0.1:5173；管理后台 `make web-admin-dev` 5174） |
+| `make web-lint test` | 前端 ESLint 与 Vitest 单测 |
 
 Elasticsearch 的版本要和 IK 分词插件一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后填进 `deploy/dev.env`，在此之前 `make dev` 会提示先填版本。
 

@@ -1,0 +1,16 @@
+/* 基础重置：全部用令牌，不写死颜色。 */
+html {
+  font-family: var(--f);
+}
+
+body {
+  margin: 0;
+  background: var(--frame);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+* {
+  box-sizing: border-box;
+}
