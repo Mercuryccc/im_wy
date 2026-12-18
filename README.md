@@ -32,10 +32,14 @@ docs/        需求、计划、原型、接口文档
 
 需要 GNU make、Go（版本见 `server/go.mod`）、Docker 与 Compose v2；前端另需 Node.js 和 pnpm；Windows 客户端另需在 Windows 上装 Rust 和 Tauri 2 的构建依赖；安卓和鸿蒙 App 另需各自的开发环境（由 B 在「工程与技术验证」里确定）。
 
-首次准备（在 `server/` 下，版本号按技术验证锁定的填写，写进 go.mod 后提交 go.mod 和 go.sum）：
+首次准备：
+
+- 装 Go：版本不低于 `server/go.mod` 的 `go` 行，从 go.dev 下载；ARM64 处理器的 Windows 电脑装 `windows-arm64` 版。
+- Go 依赖和生成 TypeScript 用的 tygo 已登记在 `server/go.mod`、`server/go.sum`，在 `server/` 下运行 `go mod download` 即可。
+- 代码检查用 golangci-lint，版本和 `.github/workflows/ci.yml` 里的一致（必须是用不低于 go.mod 里 Go 版本编译的发行版）。
+- sqlc 和 golang-migrate 在第一个建表的交付项里登记，版本号按技术验证锁定的填写，提交 go.mod 和 go.sum：
 
 ```bash
-go get -tool github.com/gzuidhof/tygo@<版本>
 go get -tool github.com/sqlc-dev/sqlc/cmd/sqlc@<版本>
 go get -tool github.com/golang-migrate/migrate/v4/cmd/migrate@<版本>
 go mod tidy
