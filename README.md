@@ -46,6 +46,7 @@ go mod tidy
 | 命令 | 作用 |
 | --- | --- |
 | `make dev` | 起本地依赖服务（MySQL、Redis、RabbitMQ、Elasticsearch、Gotenberg）并运行 im-server，访问 http://127.0.0.1:8080/healthz |
+| `make stub` | 只运行接口桩（数据在内存里），不需要 Docker，供客户端联调；示例账号和行为见 [docs/api/stub.md](docs/api/stub.md) |
 | `make gen` | 由 Go 协议结构体生成 TypeScript 类型，有 SQL 时生成 sqlc 代码 |
 | `make lint test` | 代码检查和单元测试，提合并请求前必须通过 |
 | `make deps-down` | 停掉本地依赖服务 |
