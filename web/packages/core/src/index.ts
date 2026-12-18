@@ -19,3 +19,21 @@ export {
 export { AuthApi, ApiError, type FetchLike } from './api'
 export { WsTransport, type WsStatus, type KickedInfo, type WsTransportOptions } from './ws'
 export { createClient, type ImClient, type ImState, type CreateClientOptions } from './client'
+export { HlcClock, parseHlc, encodeHlc, compareHlc, compareMessageOrder, type HlcValue } from './hlc'
+export { uuid7, isUuid7 } from './uuid7'
+export {
+  createMemorySyncStore,
+  type SyncStore,
+  type StoredConversation,
+  type StoredMessage,
+  type StoredContact,
+  type MemberRead,
+} from './store-adapter'
+export {
+  SyncEngine,
+  type SyncEngineOptions,
+  type SyncStore as SyncStorePort,
+  type MessageSendStatus,
+  type SendStateChange,
+  type RemindEvent,
+} from './sync'

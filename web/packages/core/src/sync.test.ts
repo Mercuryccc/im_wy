@@ -1,0 +1,472 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { compareMessageOrder, HlcClock, parseHlc, compareHlc } from './hlc'
+import { uuid7, isUuid7 } from './uuid7'
+import { SyncEngine } from './sync'
+import { createMemorySyncStore, type StoredConversation, type StoredMessage } from './store-adapter'
+import type { Frame } from '@im/protocol'
+
+// ---- HLC ----
+
+describe('HLC', () => {
+  it('编码与解析：毫秒占高 48 位，计数占低 16 位', () => {
+    const v = { millis: 1799430012000, counter: 3, node: '' }
+    const s = (BigInt(v.millis) << 16n) | 3n
+    const parsed = parseHlc(s.toString())
+    expect(parsed.millis).toBe(v.millis)
+    expect(parsed.counter).toBe(3)
+    expect(compareHlc(parsed, v)).toBe(0)
+  })
+
+  it('同一毫秒内递增计数，毫秒前进时计数清零', () => {
+    let t = 1799430012000
+    const clock = new HlcClock({ node: 'n1', now: () => t })
+    const a = parseHlc(clock.now())
+    const b = parseHlc(clock.now())
+    expect(a.millis).toBe(b.millis)
+    expect(b.counter).toBe(a.counter + 1)
+    t += 5
+    const c = parseHlc(clock.now())
+    expect(c.millis).toBe(t)
+    expect(c.counter).toBe(0)
+  })
+
+  it('recv 远端 HLC 后时钟不倒退且大于远端', () => {
+    const clock = new HlcClock({ node: 'n1', now: () => 1000 })
+    clock.recv('1700000000000000') // 远端未来时间
+    const mine = parseHlc(clock.now())
+    expect(mine.millis).toBeGreaterThanOrEqual(1700000000000000 >> 16)
+  })
+
+  it('消息按 (hlc, id) 排序', () => {
+    const msgs = [
+      { hlc: '100', id: 'b' },
+      { hlc: '99', id: 'z' },
+      { hlc: '100', id: 'a' },
+    ]
+    const sorted = [...msgs].sort(compareMessageOrder)
+    expect(sorted.map((m) => m.id)).toEqual(['z', 'a', 'b'])
+  })
+})
+
+describe('UUIDv7', () => {
+  it('形状与版本位正确，时间上后生成的字典序更大', () => {
+    const t = 1799430012000
+    const a = uuid7(() => t)
+    const b = uuid7(() => t + 1)
+    expect(isUuid7(a)).toBe(true)
+    expect(isUuid7(b)).toBe(true)
+    expect(a < b).toBe(true)
+    expect(uuid7(() => t).slice(0, 8)).toBe(a.slice(0, 8))
+  })
+})
+
+// ---- 同步引擎 ----
+
+interface FakeClient {
+  user: { id: number }
+  state: 'anonymous' | 'online' | 'reconnecting' | 'degraded'
+  wsRequest: ReturnType<typeof vi.fn>
+  pushListeners: Array<(f: Frame) => void>
+  stateListeners: Array<(s: string) => void>
+  push(frame: Frame): void
+  setOnline(): void
+}
+
+function fakeClient(): FakeClient {
+  const c: FakeClient = {
+    user: { id: 9 },
+    state: 'anonymous',
+    wsRequest: vi.fn(),
+    pushListeners: [],
+    stateListeners: [],
+    push(frame) {
+      for (const cb of c.pushListeners) cb(frame)
+    },
+    setOnline() {
+      c.state = 'online'
+      for (const cb of c.stateListeners) cb('online')
+    },
+  }
+  return c
+}
+
+type WsRoute = (t: string, d: Record<string, unknown> | undefined) => unknown
+
+function makeEngine(route: WsRoute, options?: Partial<ConstructorParameters<typeof SyncEngine>[0]>) {
+  let t = 1799430012000
+  const now = () => ++t
+  const fake = fakeClient()
+  fake.wsRequest.mockImplementation((t: string, d: Record<string, unknown> | undefined) =>
+    Promise.resolve(route(t, d ?? {})),
+  )
+  const client = {
+    get user() {
+      return fake.user
+    },
+    get state() {
+      return fake.state
+    },
+    wsRequest: fake.wsRequest,
+    onPush(cb: (f: Frame) => void) {
+      fake.pushListeners.push(cb)
+      return () => {}
+    },
+    onStateChange(cb: (s: string) => void) {
+      fake.stateListeners.push(cb)
+      return () => {}
+    },
+  } as unknown as ConstructorParameters<typeof SyncEngine>[0]['client']
+  const engine = new SyncEngine({
+    client,
+    store: createMemorySyncStore(compareMessageOrder),
+    random: () => 0,
+    ...options,
+    now: options?.now ?? now, // 显式放最后：防止 options 里的 undefined 覆盖默认值
+  })
+  return { engine, fake, now }
+}
+
+function conv(partial: Partial<StoredConversation> & { id: number }): StoredConversation {
+  return { max_seq: 0, joined_seq: 0, unread: 0, ...partial }
+}
+
+function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; id: string }): StoredMessage {
+  return {
+    sender_kind: 'user',
+    sender_id: 17,
+    kind: 'text',
+    hlc: String(1799430012000 + partial.seq!),
+    created_at: '2027-01-11T02:40:12.345Z',
+    origin: 'online',
+    ...partial,
+  }
+}
+
+const CONVS = [
+  conv({ id: 1101, type: 'group', name: '项目周会', max_seq: 12, read_seq: 12, unread: 0, pinned: true }),
+  conv({ id: 1024, type: 'group', name: '信息技术部', max_seq: 356, read_seq: 353, unread: 3, mention_seq: 340 }),
+  conv({ id: 2048, type: 'direct', peer_user: { id: 17, display_name: '张伟' }, max_seq: 88, read_seq: 88, unread: 0 }),
+]
+
+/** 信息技术部会话（1024）可填充到 356 的路由。 */
+function filledRoute(route?: WsRoute): WsRoute {
+  return (t, d) => {
+    if (t === 'sync.convs') return { items: [CONVS[1]] }
+    if (t === 'conv.watch') return {}
+    if (t === 'sync.msgs') {
+      const after = (d!.after_seq as number) ?? 0
+      const fill = [354, 355, 356]
+        .filter((s) => s > after)
+        .map((s) => msg({ conv_id: 1024, seq: s, id: `0193f2c4-0400-7000-8000-${String(s).padStart(12, '0')}` }))
+      return { items: fill, has_more: false }
+    }
+    return route ? route(t, d) : {}
+  }
+}
+
+/** 起一个引擎、上线并对账、打开 1024（拉完消息）。 */
+async function startOpened(route?: WsRoute) {
+  const ctx = makeEngine(filledRoute(route))
+  ctx.fake.setOnline()
+  ctx.engine.start()
+  await ctx.engine.openConversation(1024)
+  return ctx
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('sync.convs 对账', () => {
+  it('替换会话列表，置顶优先排序', async () => {
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: CONVS } : {}))
+    fake.setOnline()
+    engine.start()
+    await vi.waitFor(async () => expect((await engine.listConversations()).length).toBe(3))
+    const list = await engine.listConversations()
+    expect(list.map((c) => c.id)).toEqual([1101, 1024, 2048]) // 置顶的 1101 在前
+    expect(await engine.getReadSeq(1024)).toBe(353)
+  })
+})
+
+describe('msg.push 与缺口补齐', () => {
+  it('seq == local_max+1 追加，他人消息未读 +1，本人消息不加', async () => {
+    const { engine, fake } = await startOpened()
+    const before = (await engine.listConversations()).find((c) => c.id === 1024)!.unread ?? 0
+    const localMax = await engine.store.getLocalMaxSeq(1024)
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: (localMax ?? 0) + 1, id: uuid7(), sender_id: 21 }) })
+    await vi.waitFor(async () =>
+      expect(((await engine.listConversations()).find((c) => c.id === 1024)!.unread) ?? 0).toBe(before + 1),
+    )
+    const localMax2 = await engine.store.getLocalMaxSeq(1024)
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: (localMax2 ?? 0) + 1, id: uuid7(), sender_id: 9 }) }) // 本人（其他终端收到）
+    await vi.waitFor(async () =>
+      expect(((await engine.listConversations()).find((c) => c.id === 1024)!.unread) ?? 0).toBe(before + 1),
+    )
+  })
+
+  it('缺口：seq 跳跃时自动补拉，提前到达的消息只入库一次', async () => {
+    const { engine, fake } = await startOpened((t, d) => {
+      if (t === 'sync.msgs') {
+        const after = (d!.after_seq as number) ?? 0
+        // 真实服务端行为：after_seq=356 时会连 357、358（含提前到达的那条）一起返回
+        const seqs = [...[354, 355, 356], ...(after >= 356 ? [357, 358] : [])]
+        const fill = seqs
+          .filter((s) => s > after)
+          .map((s) => msg({ conv_id: 1024, seq: s, id: s === 358 ? 'early' : `0193f2c4-0400-7000-8000-${String(s).padStart(12, '0')}` }))
+        return { items: fill, has_more: false }
+      }
+      if (t === 'sync.convs') return { items: [CONVS[1]] }
+      if (t === 'conv.watch') return {}
+      return {}
+    })
+    const localMax = await engine.store.getLocalMaxSeq(1024)
+    const jumped = (localMax ?? 0) + 2 // 356 → 358：357 缺失
+    const id = uuid7()
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: jumped, id }) })
+    await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).filter((m) => m.id === id).length).toBe(1))
+    expect(await engine.store.getLocalMaxSeq(1024)).toBeGreaterThanOrEqual(jumped)
+  })
+
+  it('重复推送（seq 不大于 local_max）丢弃', async () => {
+    const { engine, fake } = await startOpened()
+    const localMax = await engine.store.getLocalMaxSeq(1024)!
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: localMax - 1, id: 'dup' }) })
+    await new Promise((r) => setTimeout(r, 20))
+    const list = await engine.store.listMessages(1024)
+    expect(list.filter((m) => m.id === 'dup').length).toBe(0)
+  })
+})
+
+describe('已读', () => {
+  it('read.mark 节流 1 秒合并上报，响应更新本地已读', async () => {
+    vi.useFakeTimers()
+    try {
+      const marked: number[] = []
+      const { engine } = makeEngine((t, d) => {
+        if (t === 'read.mark') {
+          marked.push((d as { read_seq: number }).read_seq)
+          return { read_seq: 356, unread: 0 }
+        }
+        if (t === 'conv.watch') return {}
+        if (t === 'sync.convs') return { items: [CONVS[1]] }
+        return {}
+      })
+      engine.markRead(1024, 355)
+      engine.markRead(1024, 356) // 节流：合并为一次
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(marked).toEqual([356]) // 1 秒内两次合并成一次，取最大序号
+      await engine.flushMark(1024)
+      expect(await engine.getReadSeq(1024)).toBe(356)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('read.push 的 self 同步另一端的已读（未读清零）', async () => {
+    const { engine, fake } = await startOpened()
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    await vi.waitFor(async () => expect(await engine.getReadSeq(1024)).toBe(356))
+    expect(((await engine.listConversations()).find((c) => c.id === 1024)!.unread) ?? 99).toBe(0)
+  })
+
+  it('read.push 的 members 更新成员已读表', async () => {
+    const { engine, fake } = await startOpened()
+    fake.push({ t: 'read.push', d: { conv_id: 1024, members: [{ user_id: 21, read_seq: 356 }] } })
+    await vi.waitFor(async () => expect(await engine.listMemberReads(1024)).toContainEqual({ user_id: 21, read_seq: 356 }))
+  })
+})
+
+describe('event.push', () => {
+  it('conv_settings 多端同步置顶/免打扰，hidden 会话从列表隐藏', async () => {
+    const { engine, fake } = await startOpened()
+    fake.push({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 1024, pinned: true, muted: true, hidden_seq: 0 } })
+    await vi.waitFor(async () => expect((await engine.getConversation(1024))?.muted).toBe(true))
+    fake.push({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 1024, pinned: false, muted: true, hidden_seq: 400 } })
+    await vi.waitFor(async () => expect((await engine.listConversations()).some((c) => c.id === 1024)).toBe(false))
+  })
+
+  it('msg_remind：已读不弹；同一条消息 30 分钟内不重复提醒', async () => {
+    const { engine, fake } = await startOpened()
+    const reminds: string[] = []
+    engine.onRemind((r) => reminds.push(r.msgId))
+    // 先把已读推到 356：seq 356 已读 → 不弹
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    await new Promise((r) => setTimeout(r, 10))
+    // 已读 356 >= seq 356 → 不弹
+    fake.push({ t: 'event.push', d: { kind: 'msg_remind', conv_id: 1024, msg_id: 'm0', seq: 356, sender: { id: 21, display_name: '李娜' }, summary: '看一下' } })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(reminds.length).toBe(0)
+    // seq 357 未读 → 弹一次；30 分钟内再次推送同一条不重复
+    const pushRemind = () =>
+      fake.push({
+        t: 'event.push',
+        d: { kind: 'msg_remind', conv_id: 1024, msg_id: 'm1', seq: 357, sender: { id: 21, display_name: '李娜' }, summary: '看一下' },
+      })
+    pushRemind()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(reminds).toEqual(['m1'])
+    pushRemind()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(reminds.length).toBe(1)
+  })
+
+  it('retention：删除早于截止时间的本地消息', async () => {
+    const { engine, fake } = await startOpened()
+    expect((await engine.store.listMessages(1024)).length).toBeGreaterThan(0)
+    fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2030-01-01T00:00:00.000Z', files_before: null } })
+    await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).length).toBe(0))
+  })
+})
+
+describe('发送队列', () => {
+  function onlineEngine(route: WsRoute) {
+    const e = makeEngine((t, d) => {
+      if (t === 'sync.convs') return { items: [] }
+      return route(t, d)
+    })
+    e.fake.setOnline()
+    e.engine.start()
+    return e
+  }
+
+  it('发送成功：状态转已发送，记下服务端 seq/hlc/content，本地 HLC 推进', async () => {
+    const sendRes = { seq: 357, hlc: '117942505439232100', created_at: '2027-01-11T02:15:12.345Z', content: { text: 'ok', mentions: [21] } }
+    const { engine, fake } = onlineEngine((t) => (t === 'msg.send' ? sendRes : {}))
+    const states: Array<{ status: string }> = []
+    engine.onSendState((s) => states.push({ status: s.status }))
+    const id = await engine.sendMessage(1024, 'text', { text: '你好' })
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    await vi.waitFor(() => expect(states.at(-1)?.status).toBe('sent'))
+    const sentFrame = fake.wsRequest.mock.calls.filter(([t]) => t === 'msg.send').at(-1)![1] as { id: string }
+    expect(sentFrame.id).toBe(id)
+    const stored = await engine.store.getMessage(1024, id)
+    expect(stored?.seq).toBe(357)
+    expect(stored?.hlc).toBe(sendRes.hlc)
+    expect(stored?.content).toEqual(sendRes.content)
+    expect(stored?.local).toBeUndefined()
+    // 本地 HLC 被服务端 HLC 推进
+    console.error('dbg clock =', engine.hlc.value(), '| server hlc parse =', parseHlc(sendRes.hlc), '| now() =', parseHlc(engine.hlc.now()))
+    expect(compareHlc(parseHlc(engine.hlc.now()), parseHlc(sendRes.hlc))).toBeGreaterThan(0)
+  })
+
+  it('断网时排队，上线对账后按顺序重发且不重复', async () => {
+    const sends: Array<{ id: string }> = []
+    const { engine, fake } = makeEngine((t, d) => {
+      if (t === 'sync.convs') return { items: [] }
+      if (t === 'msg.send') {
+        sends.push({ id: (d as { id: string }).id })
+        return { seq: sends.length, hlc: '117942505439232200', created_at: 'x', content: (d as { content: unknown }).content }
+      }
+      return {}
+    })
+    engine.start() // 订阅状态：上线才冲洗队列
+    const id1 = await engine.sendMessage(1024, 'text', { text: '1' })
+    const id2 = await engine.sendMessage(1024, 'text', { text: '2' })
+    expect(sends.length).toBe(0) // 未连接：只入队
+    fake.setOnline() // 触发 reconcile → 冲洗队列
+    await vi.waitFor(() => expect(sends.length).toBe(2))
+    expect(sends.map((s) => s.id)).toEqual([id1, id2]) // 按序、不重复
+  })
+
+  it('永久错误（如被移出）标失败不自动重试，手动重发用同一个 id', async () => {
+    let fail = true
+    const sends: string[] = []
+    const { engine } = onlineEngine(async (t, d) => {
+      if (t === 'msg.send') {
+        sends.push((d as { id: string }).id)
+        if (fail) throw new (await import('./ws')).WsRequestError('not_member', '你已被移出该群聊')
+        return { seq: 1, hlc: '117942505439232200', created_at: 'x', content: (d as { content: unknown }).content }
+      }
+      return {}
+    })
+    const states: Array<{ status: string; msgId: string }> = []
+    engine.onSendState((s) => states.push({ status: s.status, msgId: s.msgId }))
+    const id = await engine.sendMessage(1024, 'text', { text: '你好' })
+    await vi.waitFor(() => expect(states.at(-1)?.status).toBe('failed'))
+    expect(sends.length).toBe(1) // 不自动重试
+    const stored = await engine.store.getMessage(1024, id)
+    expect(stored?.local?.status).toBe('failed')
+    fail = false
+    engine.resend(1024, id)
+    await vi.waitFor(() => expect(states.at(-1)?.status).toBe('sent'))
+    expect(sends).toEqual([id, id]) // 手动重发用同一个 id
+  })
+
+  it('rate_limited 按 retry_after 等待后自动重发', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const { engine } = onlineEngine(async (t, d) => {
+        if (t === 'msg.send') {
+          calls += 1
+          if (calls === 1) throw new (await import('./ws')).WsRequestError('rate_limited', '发送太快', { retry_after: 3 })
+          return { seq: 1, hlc: '117942505439232200', created_at: 'x', content: (d as { content: unknown }).content }
+        }
+        return {}
+      })
+      const states: string[] = []
+      engine.onSendState((s) => states.push(s.status))
+      await engine.sendMessage(1024, 'text', { text: '你好' })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(calls).toBe(1)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(calls).toBe(2) // retry_after 到点自动重发
+      await vi.waitFor(() => expect(states.at(-1)).toBe('sent'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('5 秒无响应同 id 重发；超时 2 分钟标失败', async () => {
+    vi.useFakeTimers()
+    try {
+      const sends: string[] = []
+      const { engine } = onlineEngine((t, d) => {
+        if (t === 'msg.send') {
+          sends.push((d as { id: string }).id)
+          return new Promise(() => {}) // 永不响应
+        }
+        return {}
+      })
+      const states: string[] = []
+      engine.onSendState((s) => states.push(s.status))
+      await engine.sendMessage(1024, 'text', { text: '你好' })
+      await vi.advanceTimersByTimeAsync(5100)
+      expect(sends.length).toBe(1) // 第一次发出后 5 秒超时
+      await vi.advanceTimersByTimeAsync(5000) // 5 秒后同 id 重发
+      expect(sends.length).toBe(2)
+      expect(sends[0]).toBe(sends[1])
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(states.at(-1)).toBe('failed')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('撤回', () => {
+  it('recallMessage 成功后本地原消息替换为撤回提示', async () => {
+    const recallRes = { recalled: { by: 9, at: '2027-01-11T02:41:03.120Z' } }
+    const { engine } = makeEngine((t, d) => {
+      if (t === 'msg.recall') return recallRes
+      if (t === 'sync.convs') return { items: [CONVS[1]] }
+      if (t === 'conv.watch') return {}
+      if (t === 'sync.msgs') {
+        const after = (d!.after_seq as number) ?? 0
+        const fill = [354, 355, 356]
+          .filter((s) => s > after)
+          .map((s) => msg({ conv_id: 1024, seq: s, id: `0193f2c4-0400-7000-8000-${String(s).padStart(12, '0')}` }))
+        return { items: fill, has_more: false }
+      }
+      return {}
+    })
+    await engine.openConversation(1024)
+    const list = await engine.store.listMessages(1024)
+    const target = list.at(-1)!
+    await engine.recallMessage(1024, target.id)
+    const after = await engine.store.getMessage(1024, target.id)
+    expect(after?.content).toBeUndefined()
+    expect(after?.recalled?.by).toBe(9)
+  })
+})

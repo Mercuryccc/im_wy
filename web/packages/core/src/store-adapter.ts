@@ -1,0 +1,185 @@
+/**
+ * 存储适配接口（同步引擎交付项）：保存会话、消息、已读位置、联系人。
+ *
+ * 浏览器端用内存实现（计划禁止浏览器端把消息写进本地存储）；桌面端的
+ * SQLCipher 实现由「本地加密库、登录态与本地搜索」（im-desktop-store）交付。
+ * 实现必须保证：同一会话内消息按 (hlc, id) 有序可取；read_seq 只增不减由引擎负责。
+ */
+import type { compareMessageOrder } from './hlc'
+
+/** 会话对象（docs/api/http/convs.md「会话对象」的客户端缓存子集 + 本地状态）。 */
+export interface StoredConversation {
+  id: number
+  type?: string
+  name?: string
+  title?: string
+  peer_user?: { id: number; display_name: string }
+  peer_app_id?: number
+  member_count?: number
+  owner_id?: number
+  role?: string
+  status?: string
+  max_seq: number
+  joined_seq?: number
+  read_seq?: number
+  unread?: number
+  mention_seq?: number
+  pinned?: boolean
+  muted?: boolean
+  hidden_seq?: number
+  readonly_reason?: string
+  last_msg?: unknown
+  notice?: unknown
+  mute_all?: boolean
+}
+
+/** 消息对象（docs/api/messages.md「消息对象」+ 本地发送状态）。 */
+export interface StoredMessage {
+  conv_id: number
+  seq?: number
+  id: string
+  sender_kind?: string
+  sender_id?: number
+  kind: string
+  content?: unknown
+  hlc: string
+  created_at?: string
+  origin?: string
+  recalled?: { by_kind?: string; by: number; at: string }
+  /** 本地发送状态：服务端确认后消失（已发送）；failed 时用户可手动重发。 */
+  local?: { status: 'sending' | 'failed'; error?: string; failedAt?: number }
+}
+
+/** 成员已读位置（read.push 的 members / REST 已读名单快照）。 */
+export interface MemberRead {
+  user_id: number
+  read_seq: number
+}
+
+/** 联系人缓存（组织数据由 im-web-main 经 REST 同步后写入；桌面端持久化）。 */
+export interface StoredContact {
+  id: number
+  username?: string
+  display_name?: string
+  dept_id?: number
+  pinyin?: string
+}
+
+export interface SyncStore {
+  // 会话
+  putConversation(conv: StoredConversation): Promise<void>
+  getConversation(id: number): Promise<StoredConversation | undefined>
+  listConversations(): Promise<StoredConversation[]>
+  removeConversation(id: number): Promise<void>
+  // 消息
+  putMessage(msg: StoredMessage): Promise<void>
+  getMessage(convId: number, msgId: string): Promise<StoredMessage | undefined>
+  listMessages(convId: number): Promise<StoredMessage[]>
+  /** 删除本地缓存里 created_at 早于 cutoffIso 的消息（保留期 event.push · retention）。 */
+  pruneMessagesBefore(cutoffIso: string): Promise<void>
+  /** 会话内本地最大序号；无消息时返回 undefined。 */
+  getLocalMaxSeq(convId: number): Promise<number | undefined>
+  setLocalMaxSeq(convId: number, seq: number): Promise<void>
+  // 已读
+  getReadSeq(convId: number): Promise<number | undefined>
+  setReadSeq(convId: number, readSeq: number, unread?: number): Promise<void>
+  putMemberReads(convId: number, reads: MemberRead[]): Promise<void>
+  listMemberReads(convId: number): Promise<MemberRead[]>
+  // 联系人
+  putContacts(contacts: StoredContact[]): Promise<void>
+  listContacts(): Promise<StoredContact[]>
+  /** 登出或远程擦除时清空（远程擦除由 client 层触发）。 */
+  clear(): Promise<void>
+}
+
+/** 内存实现：浏览器端使用；排序依赖 (hlc, id)（import 自 hlc.ts 的 compareMessageOrder）。 */
+export function createMemorySyncStore(order: typeof compareMessageOrder): SyncStore {
+  const convs = new Map<number, StoredConversation>()
+  const messages = new Map<number, StoredMessage[]>()
+  const localMax = new Map<number, number>()
+  const readSeqs = new Map<number, { readSeq: number; unread?: number }>()
+  const memberReads = new Map<number, MemberRead[]>()
+  let contacts: StoredContact[] = []
+
+  function sorted(convId: number): StoredMessage[] {
+    let list = messages.get(convId)
+    if (!list) {
+      list = []
+      messages.set(convId, list)
+    }
+    return list
+  }
+
+  return {
+    async putConversation(conv) {
+      const prev = convs.get(conv.id)
+      convs.set(conv.id, { ...prev, ...conv })
+    },
+    async getConversation(id) {
+      return convs.get(id)
+    },
+    async listConversations() {
+      return [...convs.values()]
+    },
+    async removeConversation(id) {
+      convs.delete(id)
+    },
+    async putMessage(msg) {
+      const list = sorted(msg.conv_id)
+      const i = list.findIndex((m) => m.id === msg.id)
+      if (i >= 0) list[i] = { ...list[i], ...msg }
+      else list.push(msg)
+      list.sort((a, b) => order(a, b))
+    },
+    async getMessage(convId, msgId) {
+      return sorted(convId).find((m) => m.id === msgId)
+    },
+    async listMessages(convId) {
+      return [...sorted(convId)]
+    },
+    async pruneMessagesBefore(cutoffIso) {
+      const cutoff = Date.parse(cutoffIso)
+      if (Number.isNaN(cutoff)) return
+      for (const [convId, list] of messages) {
+        const kept = list.filter((m) => !m.created_at || Date.parse(m.created_at) >= cutoff)
+        messages.set(convId, kept)
+      }
+    },
+    async getLocalMaxSeq(convId) {
+      return localMax.get(convId)
+    },
+    async setLocalMaxSeq(convId, seq) {
+      localMax.set(convId, Math.max(seq, localMax.get(convId) ?? 0))
+    },
+    async getReadSeq(convId) {
+      return readSeqs.get(convId)?.readSeq
+    },
+    async setReadSeq(convId, readSeq, unread) {
+      const prev = readSeqs.get(convId)
+      const next = Math.max(readSeq, prev?.readSeq ?? 0)
+      readSeqs.set(convId, { readSeq: next, unread: unread ?? prev?.unread })
+    },
+    async putMemberReads(convId, reads) {
+      const map = new Map((memberReads.get(convId) ?? []).map((r) => [r.user_id, r.read_seq]))
+      for (const r of reads) map.set(r.user_id, Math.max(r.read_seq, map.get(r.user_id) ?? 0))
+      memberReads.set(convId, [...map].map(([user_id, read_seq]) => ({ user_id, read_seq })))
+    },
+    async listMemberReads(convId) {
+      return memberReads.get(convId) ?? []
+    },
+    async putContacts(list) {
+      contacts = list
+    },
+    async listContacts() {
+      return contacts
+    },
+    async clear() {
+      convs.clear()
+      messages.clear()
+      localMax.clear()
+      readSeqs.clear()
+      memberReads.clear()
+      contacts = []
+    },
+  }
+}
