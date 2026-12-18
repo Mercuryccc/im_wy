@@ -39,7 +39,7 @@ const (
 const (
 	OpenIDTypeEmployeeNo = "employee_no" // 工号
 	OpenIDTypeMobile     = "mobile"      // 手机号
-	OpenIDTypeEmail      = "email"       // 邮箱；users 表没有邮箱字段，V1 返回 id_type_unsupported
+	OpenIDTypeEmail      = "email"       // 邮箱：按后台录入的邮箱比较，不区分大小写；没填邮箱的人查不到
 )
 
 // 调用记录的事件（OpenCallRecord.Event）。
@@ -75,7 +75,6 @@ const (
 	CodeOpenScopeRequired       = "scope_required"        // 403 应用没有接口需要的权限范围，msg 写出缺的权限
 	CodeOpenReceiverNotAllowed  = "receiver_not_allowed"  // 403 接收人不存在、已停用或不在可见范围；或群不在可发消息的群里、已解散
 	CodeOpenMessageRecalled     = "message_recalled"      // 409 卡片已撤回，不能更新
-	CodeOpenIDTypeUnsupported   = "id_type_unsupported"   // 400 暂不支持的标识类型（邮箱）
 	CodeOpenReceiverRateLimited = "receiver_rate_limited" // 429 同一人或同一群 1 分钟内收到本应用的消息已达上限
 	CodeOpenAppIDTaken          = "app_id_taken"          // 409 后台登记应用时自定义的 app_id 已被使用
 )
@@ -254,7 +253,7 @@ type OpenResolveRequest struct {
 type OpenResolveItem struct {
 	// Value 是请求里的值。
 	Value string `json:"value"`
-	// UserID 是对应的用户 ID；找不到、已停用或不在可见范围内为 null。
+	// UserID 是对应的用户 ID；找不到、已停用、不在可见范围内或被“人员隐藏”规则隐藏时为 null，不区分原因。
 	UserID *int64 `json:"user_id"`
 }
 
@@ -298,7 +297,7 @@ type OpenGroupRef struct {
 type OpenVisibleScope struct {
 	// All 为 true 表示全部人员，此时忽略 DeptIDs、UserIDs。
 	All bool `json:"all"`
-	// DeptIDs 是部门 ID，含下级部门。
+	// DeptIDs 是部门 ID，含它的全部下级部门；一人属多个部门时任一部门在范围内即可。
 	DeptIDs []int64 `json:"dept_ids"`
 	// UserIDs 是单独加入的人员。
 	UserIDs []int64 `json:"user_ids"`
@@ -488,9 +487,9 @@ type OpenCallsQuery struct {
 	Cursor string `json:"cursor,omitempty" form:"cursor"`
 }
 
-// OpenCallRecord 是一条调用记录（开放接口调用、单点登录、单点退出通知），只有元数据，不含消息内容。
+// OpenCallRecord 是一条调用记录（开放接口调用、单点登录、单点退出通知），从操作日志读出，只有元数据，不含消息内容。
 type OpenCallRecord struct {
-	// ID 是记录 ID。
+	// ID 是对应操作日志的 ID；单点退出通知的多次尝试合并为一条，取第一次尝试的。
 	ID int64 `json:"id"`
 	// At 是时间。
 	At time.Time `json:"at"`
@@ -500,7 +499,7 @@ type OpenCallRecord struct {
 	Event string `json:"event"`
 	// Summary 是摘要，例如“发消息给群 · 监控告警群”。
 	Summary string `json:"summary"`
-	// Result 是 success、failed、rejected 或 retrying。
+	// Result 是 success、failed、rejected 或 retrying；单点退出通知为最近一次尝试的结果。
 	Result string `json:"result"`
 	// Attempts 是尝试次数；单点退出通知的多次重试合并为一条。
 	Attempts int `json:"attempts"`

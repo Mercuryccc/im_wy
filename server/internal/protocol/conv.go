@@ -50,10 +50,12 @@ type WSAuthResponse struct {
 	IdleTimeout int `json:"idle_timeout"`
 }
 
-// event.push 的 kind（本模块负责的部分），全部 kind 见 docs/api/ws.md「event.push 类型总表」。
+// event.push 的 kind（本文件负责的部分），全部 kind 见 docs/api/ws.md「event.push 类型总表」。
+// 收藏表情的 stickers_changed 在 sticker.go。
 const (
 	EventKicked       = "kicked"        // 强制下线，随后以关闭码 4003 断开
-	EventConvSettings = "conv_settings" // 本人在某个终端改了会话的置顶、免打扰
+	EventConvSettings = "conv_settings" // 本人在某个终端改了会话的置顶、免打扰，或把会话从列表移除
+	EventMsgRemind    = "msg_remind"    // 消息发送者提醒本人查看一条还没读的消息
 )
 
 // 强制下线的原因（WSKickedEvent.Reason）。
@@ -83,11 +85,12 @@ type WSKickedEvent struct {
 // 会话类型（Conv.Type）。
 const (
 	ConvTypeDirect = "direct" // 单聊：两个用户之间，唯一
-	ConvTypeGroup  = "group"  // 群聊
-	ConvTypeApp    = "app"    // 应用会话：某用户与某个应用之间，含内置的 AI 助手
+	ConvTypeGroup  = "group"  // 群聊，含部门群（带 dept_id）
+	ConvTypeApp    = "app"    // 应用会话：某用户与某个应用之间；与 AI 助手可以有多个，每个是一个 AI 对话
+	ConvTypeSelf   = "self"   // 文件传输助手：本人和自己的会话，每人一个
 )
 
-// 本人在会话里的角色（Conv.Role、ConvMember.Role）。单聊和应用会话里都是 member。
+// 本人在会话里的角色（Conv.Role、ConvMember.Role）。单聊、应用会话和文件传输助手里都是 member。
 const (
 	ConvRoleOwner  = "owner"  // 群主
 	ConvRoleAdmin  = "admin"  // 群管理员
@@ -98,8 +101,8 @@ const (
 const (
 	ConvStatusActive    = "active"    // 在会话中
 	ConvStatusLeft      = "left"      // 自己退出了群聊
-	ConvStatusRemoved   = "removed"   // 被移出了群聊
-	ConvStatusDissolved = "dissolved" // 群已解散
+	ConvStatusRemoved   = "removed"   // 被移出了群聊，含部门群里因调出部门、账号停用被自动移出
+	ConvStatusDissolved = "dissolved" // 群已解散，含部门群因部门删除而解散
 )
 
 // 不能发消息的原因（Conv.ReadonlyReason）；能发时为空。
@@ -109,13 +112,18 @@ const (
 	ConvReadonlyLeft         = "left"          // 已退出群聊
 	ConvReadonlyRemoved      = "removed"       // 已被移出群聊
 	ConvReadonlyDissolved    = "dissolved"     // 群已解散
+	ConvReadonlyMuted        = "conv_muted"    // 群开启了全员禁言，本人是普通成员
 )
 
-// 群聊的数量限制。
+// 群聊和会话操作的数量限制（默认值，见 docs/api/http/convs.md「可调的默认值」）。
+// 群人数上限是系统设置 group_max_members（默认 500），见 docs/api/http/admin.md「消息与文件设置」。
 const (
-	ConvGroupMaxMembers = 500  // 单个群最多 500 人，含群主
-	ConvNameMaxLen      = 30   // 群名最多 30 字
-	ConvNoticeMaxLen    = 1000 // 群公告最多 1000 字
+	ConvNameMaxLen        = 30     // 群名最多 30 字
+	ConvNoticeMaxLen      = 1000   // 群公告最多 1000 字
+	ConvForwardMaxMsgs    = 100    // 一次转发最多 100 条消息
+	ConvForwardMaxTargets = 9      // 一次转发最多 9 个目标会话
+	ConvRemindMaxAge      = 259200 // 只能提醒 3 天内的消息，秒
+	ConvRemindInterval    = 1800   // 同一条消息 30 分钟内只能提醒一次，秒
 )
 
 // 本模块的错误码，HTTP 状态和含义见 docs/api/http/convs.md 和 docs/api/ws.md。
@@ -123,6 +131,8 @@ const (
 	CodeConvGroupFull         = "group_full"          // 409 群成员超过上限
 	CodeConvOwnerMustTransfer = "owner_must_transfer" // 409 群主要先转让群主才能退群
 	CodeConvPeerDisabled      = "peer_disabled"       // 403 单聊对方账号已停用
+	CodeConvMuted             = "conv_muted"          // 403 群开启了全员禁言，只有群主和群管理员能发言
+	CodeConvRemindExpired     = "remind_expired"      // 403 消息发出超过 3 天，不能再提醒；details.limit_seconds 为时限（秒）
 )
 
 // Conv 是会话对象：sync.convs、会话详情、建群和单聊接口都返回它。
@@ -130,20 +140,27 @@ const (
 type Conv struct {
 	// ID 是会话 ID。
 	ID int64 `json:"id"`
-	// Type 是会话类型：direct、group、app。
+	// Type 是会话类型：direct、group、app、self。
 	Type string `json:"type"`
-	// Name 是群名；单聊、应用会话不出现，客户端显示对方姓名或应用名称。
+	// Name 是群名，部门群的群名跟随部门名称；单聊、应用会话、文件传输助手不出现，
+	// 客户端显示对方姓名、应用名称或“文件传输助手”。
 	Name string `json:"name,omitempty"`
+	// Title 是 AI 对话的标题（自动取第一个问题的前 20 个字，可重命名，见 docs/api/http/ai.md）；其他会话不出现。
+	Title string `json:"title,omitempty"`
 	// PeerUser 是单聊的对方；其他类型不出现。姓名不受通讯录可见性限制。
 	PeerUser *UserRef `json:"peer_user,omitempty"`
 	// PeerAppID 是应用会话的应用 ID（与 Message.SenderID 的应用 ID 相同）；其他类型不出现。
 	PeerAppID int64 `json:"peer_app_id,omitempty"`
-	// OwnerID 是群主的用户 ID；非群聊不出现。
+	// OwnerID 是群主的用户 ID；非群聊和部门群（没有群主）不出现。
 	OwnerID int64 `json:"owner_id,omitempty"`
-	// MemberCount 是当前成员数：群聊为在群里的人数，单聊为 2，应用会话为 1。
+	// DeptID 是部门群对应的部门 ID；其他会话不出现。
+	DeptID int64 `json:"dept_id,omitempty"`
+	// MemberCount 是当前成员数：群聊为在群里的人数，单聊为 2，应用会话和文件传输助手为 1。
 	MemberCount int `json:"member_count"`
 	// Notice 是群公告；没有公告或不是群聊时不出现。
 	Notice *ConvNotice `json:"notice,omitempty"`
+	// MuteAll 为 true 表示群开启了全员禁言，只有群主和群管理员能发言；没开或不是群聊时不出现。
+	MuteAll bool `json:"mute_all,omitempty"`
 	// CreatedAt 是会话创建时间。
 	CreatedAt time.Time `json:"created_at"`
 
@@ -169,6 +186,8 @@ type Conv struct {
 	Pinned bool `json:"pinned"`
 	// Muted 表示本人对这个会话开启了免打扰。
 	Muted bool `json:"muted"`
+	// HiddenSeq 是本人把会话从列表移除时记下的序号；MaxSeq 不大于它时会话不出现在列表里。没有移除过时不出现。
+	HiddenSeq int64 `json:"hidden_seq,omitempty"`
 	// ReadonlyReason 是本人不能在这个会话发消息的原因，取值见 ConvReadonly 开头的常量；能发时不出现。
 	ReadonlyReason string `json:"readonly_reason,omitempty"`
 }
@@ -197,18 +216,20 @@ type ConvBrief struct {
 // WebSocket：消息与同步（docs/api/ws.md）
 // ---------------------------------------------------------------------------
 
-// MsgSendRequest 是 msg.send 的 d。用户只能发 text、image、file。
+// MsgSendRequest 是 msg.send 的 d。用户只能发 text、image、file、sticker。
 type MsgSendRequest struct {
 	// ID 是客户端生成的消息 ID（UUIDv7，小写带连字符）；重发时用同一个 ID。
 	ID string `json:"id"`
 	// ConvID 是会话 ID。
 	ConvID int64 `json:"conv_id"`
-	// Kind 是消息类型：text、image、file。
+	// Kind 是消息类型：text、image、file、sticker。
 	Kind string `json:"kind"`
-	// Content 是消息内容，结构见 TextContent、ImageContent、FileContent。
+	// Content 是消息内容，结构见 TextContent、ImageContent、FileContent、StickerContent。
 	Content json.RawMessage `json:"content" tstype:"unknown"`
 	// HLC 是客户端的混合逻辑时钟，十进制字符串，可不填；在线发送时服务端用自己的 HLC 覆盖。
 	HLC string `json:"hlc,omitempty"`
+	// ModelID 只对 AI 对话里的提问有效：本人可选的模型（docs/api/http/ai.md），不填时用该能力的首选；发往其他会话时忽略。
+	ModelID string `json:"model_id,omitempty"`
 }
 
 // MsgSendResponse 是 msg.send 成功时响应的 d。同一消息 ID 重复发送时返回第一次的结果。
@@ -219,7 +240,7 @@ type MsgSendResponse struct {
 	HLC string `json:"hlc"`
 	// CreatedAt 是服务端写库时间。
 	CreatedAt time.Time `json:"created_at"`
-	// Content 是服务端补全后的内容（文件引用、引用回复）；转发文件时文件 ID 会变，客户端以这里为准。
+	// Content 是服务端补全后的内容（文件引用、引用回复）；转发文件、发表情时文件 ID 会变，客户端以这里为准。
 	Content json.RawMessage `json:"content" tstype:"unknown"`
 }
 
@@ -239,7 +260,8 @@ type MsgRecallResponse struct {
 
 // SyncConvsResponse 是 sync.convs 成功时响应的 d。请求的 d 省略或为 {}。
 type SyncConvsResponse struct {
-	// Items 是本人的全部会话，含已退出、被移出、已解散的群；不含还没有任何消息的单聊和应用会话。
+	// Items 是本人的会话，含已退出、被移出、已解散的群；
+	// 不含还没有任何消息的单聊、应用会话和文件传输助手，也不含本人从列表移除、之后没有新消息的会话。
 	Items []Conv `json:"items"`
 }
 
@@ -309,7 +331,7 @@ type ConvWatchRequest struct {
 	ConvID int64 `json:"conv_id"`
 }
 
-// ConvSettingsEvent 是 event.push 里 kind 为 conv_settings 的 d：本人改了置顶或免打扰。
+// ConvSettingsEvent 是 event.push 里 kind 为 conv_settings 的 d：本人改了置顶、免打扰，或把会话从列表移除。
 type ConvSettingsEvent struct {
 	// Kind 固定为 "conv_settings"。
 	Kind string `json:"kind"`
@@ -319,6 +341,25 @@ type ConvSettingsEvent struct {
 	Pinned bool `json:"pinned"`
 	// Muted 是修改后的免打扰状态。
 	Muted bool `json:"muted"`
+	// HiddenSeq 是修改后的“从列表移除”序号，0 表示没有移除；会话的 max_seq 不大于它时从列表里去掉。
+	HiddenSeq int64 `json:"hidden_seq"`
+}
+
+// MsgRemindEvent 是 event.push 里 kind 为 msg_remind 的 d：消息发送者提醒本人查看一条还没读的消息。
+// 只推给当时在线的终端，不保存、不补发；客户端按强提醒处理，开了免打扰也提醒。
+type MsgRemindEvent struct {
+	// Kind 固定为 "msg_remind"。
+	Kind string `json:"kind"`
+	// ConvID 是消息所在的会话。
+	ConvID int64 `json:"conv_id"`
+	// MsgID 是被提醒查看的消息 ID。
+	MsgID string `json:"msg_id"`
+	// Seq 是这条消息的序号，客户端据此跳转。
+	Seq int64 `json:"seq"`
+	// Sender 是发出提醒的人，即这条消息的发送者。
+	Sender UserRef `json:"sender"`
+	// Summary 是消息摘要，规则同引用回复的 summary。
+	Summary string `json:"summary"`
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +367,7 @@ type ConvSettingsEvent struct {
 // ---------------------------------------------------------------------------
 
 // ConvDirectRequest 是 POST /api/v1/convs/direct 的请求：获取或创建与某人的单聊。响应为 Conv。
+// 文件传输助手 POST /api/v1/convs/self 没有请求体，响应也是 Conv。
 type ConvDirectRequest struct {
 	// UserID 是对方的用户 ID，不能是自己。
 	UserID int64 `json:"user_id"`
@@ -341,10 +383,12 @@ type ConvCreateGroupRequest struct {
 
 // ConvUpdateRequest 是 PATCH /api/v1/convs/{conv_id} 的请求：只改出现的字段。响应为 Conv。
 type ConvUpdateRequest struct {
-	// Name 是新群名，1 到 30 字。
+	// Name 是新群名，1 到 30 字；部门群不能改。
 	Name *string `json:"name,omitempty"`
 	// Notice 是新群公告，最多 1000 字；空字符串表示清空公告。
 	Notice *string `json:"notice,omitempty"`
+	// MuteAll 是否开启全员禁言：开启后只有群主和群管理员能发言。
+	MuteAll *bool `json:"mute_all,omitempty"`
 }
 
 // ConvMember 是成员列表里的一项。
@@ -381,6 +425,8 @@ type ConvSettingsRequest struct {
 	Pinned *bool `json:"pinned,omitempty"`
 	// Muted 是否免打扰。
 	Muted *bool `json:"muted,omitempty"`
+	// Hidden 为 true 表示从列表移除：服务端把 hidden_seq 记为本人当前可见的最大序号；为 false 表示放回列表（hidden_seq 清零）。
+	Hidden *bool `json:"hidden,omitempty"`
 }
 
 // ConvSettings 是本人对某个会话的设置，PATCH /api/v1/convs/{conv_id}/settings 的响应。
@@ -389,6 +435,8 @@ type ConvSettings struct {
 	Pinned bool `json:"pinned"`
 	// Muted 是否免打扰。
 	Muted bool `json:"muted"`
+	// HiddenSeq 是“从列表移除”时记下的序号，0 表示没有移除。
+	HiddenSeq int64 `json:"hidden_seq"`
 }
 
 // ConvHistoryQuery 是 GET /api/v1/convs/{conv_id}/messages 的查询参数：向上翻页，或按消息 ID 取。
@@ -407,6 +455,54 @@ type ConvHistoryResponse struct {
 	Items []Message `json:"items"`
 	// HasMore 为 true 表示更早还有消息，用第一条的 seq 作 before_seq 继续翻。
 	HasMore bool `json:"has_more"`
+}
+
+// MsgRemindRequest 是 POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind 的请求：提醒还没读这条消息的人。
+type MsgRemindRequest struct {
+	// UserIDs 是要提醒的人；不填或为空表示全部未读的人。只提醒其中仍未读的。
+	UserIDs []int64 `json:"user_ids,omitempty"`
+}
+
+// MsgRemindResponse 是 POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind 的响应。
+type MsgRemindResponse struct {
+	// UserIDs 是实际提醒的人：请求范围内仍在会话中、还没读这条消息的成员。
+	UserIDs []int64 `json:"user_ids"`
+	// OnlineCount 是其中当时有在线终端、已经推送到的人数。
+	OnlineCount int `json:"online_count"`
+}
+
+// 转发方式（ConvForwardRequest.Mode）。
+const (
+	ConvForwardEach   = "each"   // 逐条转发：每条消息在目标会话里成为一条新消息
+	ConvForwardMerged = "merged" // 合并转发：打包成一条 chat_record 消息
+)
+
+// ConvForwardRequest 是 POST /api/v1/convs/{conv_id}/forward 的请求：把本会话的消息转发到其他会话。
+type ConvForwardRequest struct {
+	// ID 是客户端生成的请求 ID（UUIDv7）；重试时用同一个，服务端 24 小时内对同一个人的同一 ID 只执行一次。
+	ID string `json:"id"`
+	// MsgIDs 是要转发的消息，1 到 100 条，都在本会话里、在本人可见范围内。
+	MsgIDs []string `json:"msg_ids"`
+	// Mode 是转发方式：each 或 merged。
+	Mode string `json:"mode"`
+	// TargetConvIDs 是目标会话，1 到 9 个，不能重复。
+	TargetConvIDs []int64 `json:"target_conv_ids"`
+}
+
+// ConvForwardResponse 是 POST /api/v1/convs/{conv_id}/forward 的响应。
+type ConvForwardResponse struct {
+	// Items 是每个目标的结果，顺序同 TargetConvIDs。
+	Items []ConvForwardResult `json:"items"`
+}
+
+// ConvForwardResult 是转发到一个目标会话的结果，各目标互不影响。
+type ConvForwardResult struct {
+	// ConvID 是目标会话 ID。
+	ConvID int64 `json:"conv_id"`
+	// MsgIDs 是写入目标会话的新消息 ID，按写入顺序；失败时不出现。
+	MsgIDs []string `json:"msg_ids,omitempty"`
+	// Err 是这个目标失败的原因，错误码同 msg.send；成功时不出现。
+	Err *Error `json:"err,omitempty"`
 }
 
 // ConvMemberRead 是某个成员的已读位置，用于客户端计算已读人数和名单。

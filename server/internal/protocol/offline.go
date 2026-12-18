@@ -20,8 +20,8 @@ const (
 	CARevokeAccountDisabled = "account_disabled" // 账号被禁用
 	CARevokeDeviceRemoved   = "device_removed"   // 管理员移除了终端
 	CARevokeDeviceWiped     = "device_wiped"     // 远程擦除
-	CARevokeLoggedOut       = "logged_out"       // 退出登录（草案，见 offline.md 待确认）
-	CARevokeKicked          = "kicked"           // 被强制下线、被挤下线或改密后下线（草案）
+	CARevokeLoggedOut       = "logged_out"       // 退出登录
+	CARevokeKicked          = "kicked"           // 被强制下线、被挤下线或改密后下线
 )
 
 // 要求续期的原因（CARenewEvent.Reason）。
@@ -180,7 +180,7 @@ type OfflineSignedMessage struct {
 	V int `json:"v"`
 	// ID 是消息 ID（UUIDv7）。
 	ID string `json:"id"`
-	// ConvID 是会话 ID，只能是本地已有的会话。
+	// ConvID 是会话 ID，只能是本地已有的单聊、群聊或文件传输助手（self）会话；降级期间不能新建会话。
 	ConvID int64 `json:"conv_id"`
 	// SenderID 是发送者的用户 ID。
 	SenderID int64 `json:"sender_id"`
@@ -229,7 +229,7 @@ type OfflineFileContent struct {
 
 // OfflineSyncRequest 是 sync.offline 请求帧的 d：补传一批降级消息。
 type OfflineSyncRequest struct {
-	// Items 是 1–100 条降级消息，按 hlc 从小到大排序。
+	// Items 是 1–100 条降级消息，按 hlc 从小到大排序；整帧不超过单帧上限（1 MB）。
 	Items []OfflineSyncItem `json:"items"`
 }
 
@@ -257,10 +257,11 @@ const (
 	OfflineRejectBadSignature       = "bad_signature"        // 签名验证失败
 	OfflineRejectCertExpired        = "cert_expired"         // 消息时间点不在证书有效期（含 3 天宽限）内
 	OfflineRejectCertRevoked        = "cert_revoked"         // 消息时间点证书已被吊销
-	OfflineRejectConvNotFound       = "conv_not_found"       // 会话不存在
+	OfflineRejectRetentionExpired   = "retention_expired"    // 消息时间点早于消息保留期的截止时间，服务端不再保存
+	OfflineRejectConvNotFound       = "conv_not_found"       // 会话不存在、是应用会话或群已解散
 	OfflineRejectNotMember          = "not_member"           // 发送者在消息时间点不是会话成员
 	OfflineRejectSubmitterNotMember = "submitter_not_member" // 提交者既不是发送者也不是会话成员
-	OfflineRejectInvalidContent     = "invalid_content"      // 内容不符合 msg.send 的规则
+	OfflineRejectInvalidContent     = "invalid_content"      // 内容不符合 msg.send 的规则（含全员禁言时普通成员发言）；整条拒绝
 	OfflineRejectFileMismatch       = "file_mismatch"        // file_id 不存在或与文件描述不一致
 )
 

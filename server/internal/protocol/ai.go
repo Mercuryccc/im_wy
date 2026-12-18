@@ -9,12 +9,12 @@ import "time"
 // 枚举
 // ---------------------------------------------------------------------------
 
-// AI 能力（ai_routes.feature），也用于任务、用量统计和公网留存。
+// AI 能力（ai_routes.feature），也用于任务、可选模型和用量统计。
 const (
-	AIFeatureChat    = "chat"    // 对话助手：AI 助手会话里的对话、群里 @AI 助手
+	AIFeatureChat    = "chat"    // 对话助手：AI 对话里的对话、群里 @AI 助手
 	AIFeatureSummary = "summary" // 会话总结：总结未读、总结今天
 	AIFeatureWriting = "writing" // 写作辅助：改写、润色、缩写、扩写、翻译、回复建议、公告起草与润色
-	AIFeatureKB      = "kb"      // 知识库问答：AI 助手会话的知识库模式、文件库里“问这个文件”
+	AIFeatureKB      = "kb"      // 知识库问答：AI 对话的知识库模式、文件库里“问这个文件”
 )
 
 // AI 任务状态（AIDelta.State、AITask.State）。
@@ -81,8 +81,8 @@ const (
 
 // 超出并发时的处理方式（AISettings.OnOverload）。
 const (
-	AIOverloadQueue    = "queue"    // 在首选模型排队，界面显示排队位置；首选不可用时才切备选
-	AIOverloadFallback = "fallback" // 首选满了先切到备选；备选也满时在首选排队
+	AIOverloadQueue    = "queue"    // 在第一个候选模型排队，界面显示排队位置；它不可用时才切下一个
+	AIOverloadFallback = "fallback" // 第一个候选满了先切到有空位的下一个候选；都满时在第一个候选排队
 )
 
 // 公网开放范围（AIRoute.PublicScope）。
@@ -123,24 +123,10 @@ const (
 	AIUsageByModel   = "model"   // 按模型
 )
 
-// 一次模型调用的结果（ai_usage.status；AICall.Status、AIPublicLog.Status）。
-const (
-	AICallOK      = "ok"      // 成功
-	AICallError   = "error"   // 失败或超时
-	AICallStopped = "stopped" // 用户停止生成
-	AICallBlocked = "blocked" // 命中敏感词，没有发出
-)
-
-// 公网留存里一条提示词的角色（AIChatTurn.Role），与 OpenAI 兼容接口一致。
-const (
-	AIRoleSystem    = "system"    // 系统指令
-	AIRoleUser      = "user"      // 用户提问及带入的消息、文档片段
-	AIRoleAssistant = "assistant" // 模型此前的回答
-)
-
 // AI 模块的错误码，HTTP 状态和含义见 docs/api/http/ai.md「错误码」。
 const (
 	CodeAIUnavailable           = "ai_unavailable"             // 503 AI 暂不可用：没配置模型、未对本人开放或模型服务都不可用
+	CodeAIModelNotAllowed       = "ai_model_not_allowed"       // 403 所选模型不在本人可选的范围内；details.model_id
 	CodeAIQuotaExceeded         = "ai_quota_exceeded"          // 429 本人今天的 token 额度已用完
 	CodeAISensitiveBlocked      = "ai_sensitive_blocked"       // 400 内容命中敏感词不能发往公网，且没有可用的内网模型
 	CodeAIQueueFull             = "ai_queue_full"              // 503 排队人数已满
@@ -148,8 +134,11 @@ const (
 	CodeAIKBNotIndexed          = "ai_kb_not_indexed"          // 409 问这个文件时，该文件不在知识库里
 	CodeAIPublicConfirmRequired = "ai_public_confirm_required" // 400 开启公网缺少二次确认或批准文号
 	CodeAIPublicDisabled        = "ai_public_disabled"         // 409 公网总开关关闭时不能测试公网提供方
-	CodeAIProviderInUse         = "ai_provider_in_use"         // 409 提供方还被能力路由引用，不能删除
+	CodeAIProviderInUse         = "ai_provider_in_use"         // 409 提供方或其模型还被能力路由（首选、备选或用户可选）引用
 )
+
+// event.push 的 kind：AI 对话的标题变了（本人重命名，或第一个提问写入后自动取了标题），d 为 AIChatUpdatedEvent。
+const EventAIChatUpdated = "ai_chat_updated"
 
 // ---------------------------------------------------------------------------
 // 消息上的 AI 字段（Message.AI）
@@ -189,8 +178,10 @@ type AIModelUsed struct {
 	Provider string `json:"provider"`
 	// IsPublic 为 true 表示第三方公网模型。
 	IsPublic bool `json:"is_public"`
-	// Fallback 为 true 表示首选模型不可用或繁忙，用了备选模型。
+	// Fallback 为 true 表示没用上所选模型或首选（不可用或繁忙），改用了后面的模型。
 	Fallback bool `json:"fallback,omitempty"`
+	// SensitiveRerouted 为 true 表示内容命中敏感词，没有发往公网模型，改用了内网模型。
+	SensitiveRerouted bool `json:"sensitive_rerouted,omitempty"`
 }
 
 // AIReplyTo 是 AI 回答对应的提问消息。
@@ -297,7 +288,7 @@ type AITaskStarted struct {
 	State string `json:"state"`
 	// QueuePos 是排队位置，只在 queued 时出现。
 	QueuePos int `json:"queue_pos,omitempty"`
-	// Question 是写入 AI 助手会话的提问消息，只有在 AI 助手会话里发起的知识库问答才有。
+	// Question 是写入 AI 对话的提问消息，只有在 AI 对话里发起的知识库问答才有。
 	Question *Message `json:"question,omitempty"`
 }
 
@@ -340,7 +331,7 @@ type AITask struct {
 // 用户接口：/api/v1/ai
 // ---------------------------------------------------------------------------
 
-// AIStatusResponse 是 GET /api/v1/ai/status 的响应：本人能否使用 AI、额度和 AI 助手会话。
+// AIStatusResponse 是 GET /api/v1/ai/status 的响应：本人能否使用 AI、各能力状态和额度。
 type AIStatusResponse struct {
 	// Available 为 true 表示至少有一项能力可用。
 	Available bool `json:"available"`
@@ -348,17 +339,15 @@ type AIStatusResponse struct {
 	Reason string `json:"reason,omitempty"`
 	// Msg 是全部能力都不可用时展示给用户的提示。
 	Msg string `json:"msg,omitempty"`
-	// AppID 是“AI 助手”内置应用的 ID，应用信息见 docs/api/http/apps.md。
+	// AppID 是“AI 助手”内置应用的 ID，应用信息见 docs/api/http/apps.md；客户端据此识别 AI 对话（会话的 peer_app_id）。
 	AppID int64 `json:"app_id"`
-	// ConvID 是本人的 AI 助手会话；还没建立时为 null，进入时调 POST /api/v1/ai/conv。
-	ConvID *int64 `json:"conv_id"`
 	// Features 是四项能力各自的状态，固定按 chat、summary、writing、kb 的顺序。
 	Features []AIFeatureStatus `json:"features"`
 	// Quota 是本人今天的额度。
 	Quota AIQuota `json:"quota"`
 	// KBSpaceCount 是本人有权限、知识库问答会检索的空间数。
 	KBSpaceCount int `json:"kb_space_count"`
-	// ContextRounds 是 AI 助手会话带入的上下文轮数（10 或 20）。
+	// ContextRounds 是每个 AI 对话带入的上下文轮数（10 或 20）。
 	ContextRounds int `json:"context_rounds"`
 }
 
@@ -372,7 +361,7 @@ type AIFeatureStatus struct {
 	Reason string `json:"reason,omitempty"`
 	// Msg 是不可用时展示给用户的提示。
 	Msg string `json:"msg,omitempty"`
-	// Model 是本人使用这项能力时首先会用的模型；不可用时为空。
+	// Model 是本人不选模型时首先会用的模型；不可用时为空。
 	Model *AIModelUsed `json:"model,omitempty"`
 	// MayUsePublic 为 true 表示这项能力对本人可能使用第三方公网模型（内容脱敏后发往公网）。
 	MayUsePublic bool `json:"may_use_public"`
@@ -390,31 +379,86 @@ type AIQuota struct {
 	ResetsAt time.Time `json:"resets_at"`
 }
 
-// AIConvResponse 是 POST /api/v1/ai/conv 的响应。
-type AIConvResponse struct {
-	// ConvID 是本人的 AI 助手会话 ID（type 为 app）。
+// AIModelsQuery 是 GET /api/v1/ai/models 的查询参数。
+type AIModelsQuery struct {
+	// Feature 是只取某一项能力的可选模型：chat、summary、writing、kb；不填为全部四项。
+	Feature string `json:"feature,omitempty" form:"feature"`
+}
+
+// AIModelsResponse 是 GET /api/v1/ai/models 的响应：本人在各能力下可选的模型。
+type AIModelsResponse struct {
+	// Items 按 chat、summary、writing、kb 的顺序；带 feature 时只有一项。
+	Items []AIFeatureModels `json:"items"`
+}
+
+// AIFeatureModels 是本人在一项能力下可选的模型。
+type AIFeatureModels struct {
+	// Feature 是能力。
+	Feature string `json:"feature"`
+	// Models 是可选的模型，默认模型排第一，其余按管理员勾选的顺序；本人不能用这项能力时为空。
+	Models []AIModelOption `json:"models"`
+}
+
+// AIModelOption 是“选择模型”里的一项。
+type AIModelOption struct {
+	// ModelID 是模型 ID（服务端按提供方 ID 和模型名生成，如 3:deepseek-chat），发起时原样放进 model_id，客户端不解析。
+	ModelID string `json:"model_id"`
+	// Name 是模型名，例如 deepseek-chat。
+	Name string `json:"name"`
+	// Provider 是提供方名称，例如“单位大模型平台”。
+	Provider string `json:"provider"`
+	// IsPublic 为 true 表示第三方公网模型，界面提示“内容会脱敏后发给第三方模型”。
+	IsPublic bool `json:"is_public"`
+	// Default 为 true 表示不选模型时用它（该能力的首选；首选本人不能用时为备选）。
+	Default bool `json:"default"`
+	// Available 为 false 表示提供方现在不可用，选了它会按路由改用后面的模型。
+	Available bool `json:"available"`
+}
+
+// AIChatListQuery 是 GET /api/v1/ai/chats 的查询参数。
+type AIChatListQuery struct {
+	// Cursor 是分页游标。
+	Cursor string `json:"cursor,omitempty" form:"cursor"`
+	// Limit 是每页条数，默认 50，最大 200。
+	Limit int `json:"limit,omitempty" form:"limit"`
+}
+
+// AIChatListResponse 是 GET /api/v1/ai/chats 的响应：本人的 AI 对话，按最后一条消息的时间从新到旧。
+// 不含已删除的对话和还没有任何消息的对话。
+// POST /api/v1/ai/chats（新建 201，返回已有的空对话 200）和 PATCH /api/v1/ai/chats/{conv_id} 的响应是单个 Conv。
+type AIChatListResponse struct {
+	// Items 是本页的 AI 对话：会话对象，type 为 app，peer_app_id 为 AI 助手应用 ID，带 title。
+	Items []Conv `json:"items"`
+	// NextCursor 是下一页的游标，为空表示没有更多。
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// AIChatUpdateRequest 是 PATCH /api/v1/ai/chats/{conv_id} 的请求：重命名 AI 对话。
+type AIChatUpdateRequest struct {
+	// Title 是新标题，去掉首尾空白后 1 到 30 字。
+	Title string `json:"title"`
+}
+
+// AIChatUpdatedEvent 是 event.push 里 kind 为 ai_chat_updated 的 d：AI 对话的标题变了，推给本人的全部在线终端。
+type AIChatUpdatedEvent struct {
+	// Kind 固定为 "ai_chat_updated"。
+	Kind string `json:"kind"`
+	// ConvID 是 AI 对话的会话 ID；本地没有这个会话时忽略。
 	ConvID int64 `json:"conv_id"`
-	// AppID 是“AI 助手”应用 ID，即会话的 peer_app_id。
-	AppID int64 `json:"app_id"`
-	// Created 为 true 表示本次新建了会话。
-	Created bool `json:"created"`
+	// Title 是新标题。
+	Title string `json:"title"`
 }
 
-// AIClearContextRequest 是 POST /api/v1/ai/chat/clear-context 的请求：“新对话”。
-// 响应是写入 AI 助手会话的那条系统消息（Message）。
-type AIClearContextRequest struct {
-	// MsgID 是分隔消息的 ID（UUIDv7），由客户端生成；重发同一 ID 只写一次。
-	MsgID string `json:"msg_id"`
-}
-
-// AIRegenerateRequest 是 POST /api/v1/ai/chat/regenerate 的请求：对 AI 助手会话里的一个提问重新生成回答。
+// AIRegenerateRequest 是 POST /api/v1/ai/chat/regenerate 的请求：对 AI 对话里的一个提问重新生成回答。
 type AIRegenerateRequest struct {
-	// MsgID 是提问消息的 ID，必须是本人在自己的 AI 助手会话里发的。
+	// MsgID 是提问消息的 ID，必须是本人在自己的 AI 对话里发的、未撤回的 text 消息。
 	MsgID string `json:"msg_id"`
 	// Feature 是按哪种模式回答：chat（默认）或 kb。
 	Feature string `json:"feature,omitempty"`
 	// SpaceIDs 是知识库模式指定的空间，为空表示本人有权限的全部空间。
 	SpaceIDs []int64 `json:"space_ids,omitempty"`
+	// ModelID 是所选模型，必须是本人在该能力下可选的；不填时从首选开始。
+	ModelID string `json:"model_id,omitempty"`
 }
 
 // AISummaryRequest 是 POST /api/v1/ai/summary 的请求。
@@ -423,6 +467,8 @@ type AISummaryRequest struct {
 	ConvID int64 `json:"conv_id"`
 	// Range 是总结范围：unread 或 today。
 	Range string `json:"range"`
+	// ModelID 是所选模型，必须是本人在 summary 能力下可选的；不填时从首选开始。
+	ModelID string `json:"model_id,omitempty"`
 }
 
 // AIWritingRequest 是 POST /api/v1/ai/writing 的请求。
@@ -439,13 +485,15 @@ type AIWritingRequest struct {
 	TargetLang string `json:"target_lang,omitempty"`
 	// ConvID 是所在会话，只在 reply 时必填。
 	ConvID int64 `json:"conv_id,omitempty"`
+	// ModelID 是所选模型，必须是本人在 writing 能力下可选的；不填时从首选开始。
+	ModelID string `json:"model_id,omitempty"`
 }
 
 // AIKBAskRequest 是 POST /api/v1/ai/kb/ask 的请求。
 type AIKBAskRequest struct {
 	// Question 是问题，最多 2000 字。
 	Question string `json:"question"`
-	// ConvID 是本人的 AI 助手会话：填了就把提问和回答写入该会话（知识库模式）；不填则结果只返回给本终端（问这个文件）。
+	// ConvID 是本人的一个 AI 对话：填了就把提问和回答写入该对话（知识库模式）；不填则结果只返回给本终端（问这个文件）。
 	ConvID int64 `json:"conv_id,omitempty"`
 	// MsgID 是提问消息的 ID（UUIDv7），由客户端生成；填了 conv_id 时必填，重发同一 ID 只写一次。
 	MsgID string `json:"msg_id,omitempty"`
@@ -453,6 +501,8 @@ type AIKBAskRequest struct {
 	SpaceIDs []int64 `json:"space_ids,omitempty"`
 	// FileID 是“问这个文件”的文件，必须是本人能打开的文件库文件。
 	FileID int64 `json:"file_id,omitempty"`
+	// ModelID 是所选模型，必须是本人在 kb 能力下可选的；不填时从首选开始。
+	ModelID string `json:"model_id,omitempty"`
 }
 
 // AIForwardRequest 是 POST /api/v1/ai/forward 的请求：转发 AI 内容，保留“由 AI 生成”标识。
@@ -468,7 +518,7 @@ type AIForwardRequest struct {
 
 // AIForwardTarget 是一个转发目标。
 type AIForwardTarget struct {
-	// ConvID 是目标会话，本人必须是成员。
+	// ConvID 是目标会话：本人能发消息的单聊、群聊或文件传输助手，不能是应用会话（含 AI 对话）。
 	ConvID int64 `json:"conv_id"`
 	// MsgID 是新消息的 ID（UUIDv7），由客户端生成；重发同一 ID 只写一次。
 	MsgID string `json:"msg_id"`
@@ -580,7 +630,7 @@ type AIProviderTestResponse struct {
 	Err *Error `json:"err,omitempty"`
 }
 
-// AIModelRef 是能力路由里引用的一个模型。
+// AIModelRef 是能力路由、用量统计里引用的一个模型。
 type AIModelRef struct {
 	// ProviderID 是提供方 ID。
 	ProviderID int64 `json:"provider_id"`
@@ -590,6 +640,8 @@ type AIModelRef struct {
 	ProviderName string `json:"provider_name,omitempty"`
 	// ProviderKind 是提供方类型，响应里由服务端补全，请求里不用填。
 	ProviderKind string `json:"provider_kind,omitempty"`
+	// ModelID 是模型 ID（同 AIModelOption.ModelID），响应里由服务端补全，请求里不用填。
+	ModelID string `json:"model_id,omitempty"`
 }
 
 // AIRoute 是一项能力的路由（ai_routes）。
@@ -600,6 +652,8 @@ type AIRoute struct {
 	Primary *AIModelRef `json:"primary"`
 	// Fallback 是备选模型，未配置为 null。
 	Fallback *AIModelRef `json:"fallback"`
+	// SelectableModels 是管理员勾选的用户可选模型（首选总是可选，不在这里重复）；为空表示用户不能选。
+	SelectableModels []AIModelRef `json:"selectable_models"`
 	// AllowPublic 为 true 表示这项能力允许使用公网模型（还要公网总开关开启、本人在开放范围内）。
 	AllowPublic bool `json:"allow_public"`
 	// PublicScope 是公网开放范围：all 或 depts。
@@ -624,6 +678,8 @@ type AIRouteUpdateRequest struct {
 	Primary AIModelRef `json:"primary"`
 	// Fallback 是备选模型，可为 null。
 	Fallback *AIModelRef `json:"fallback"`
+	// SelectableModels 是用户可选的模型，最多 10 个，不能重复；和首选相同的忽略；不填为空。
+	SelectableModels []AIModelRef `json:"selectable_models,omitempty"`
 	// AllowPublic 是否允许公网模型。
 	AllowPublic bool `json:"allow_public"`
 	// PublicScope 是公网开放范围：all 或 depts；不填为 depts。
@@ -640,7 +696,7 @@ type AISettings struct {
 	DailyTokenLimit int64 `json:"daily_token_limit"`
 	// OnOverload 是超出并发时的处理：queue 或 fallback。
 	OnOverload string `json:"on_overload"`
-	// ContextRounds 是 AI 助手会话带入的上下文轮数：10 或 20。
+	// ContextRounds 是每个 AI 对话带入的上下文轮数：10 或 20。
 	ContextRounds int `json:"context_rounds"`
 	// ProxyURL 是出网代理地址，例如 http://proxy.example.local:3128；空表示不用。
 	ProxyURL string `json:"proxy_url"`
@@ -929,134 +985,4 @@ type AIProviderMetrics struct {
 	FailRate float64 `json:"fail_rate"`
 	// Requests 是窗口内的请求次数。
 	Requests int64 `json:"requests"`
-}
-
-// ---------------------------------------------------------------------------
-// 审计接口：/api/v1/audit/ai-*（只有审计员）
-// ---------------------------------------------------------------------------
-
-// AIPublicLogQuery 是公网留存查询和导出的参数。
-type AIPublicLogQuery struct {
-	// UserID 是按人员筛选。
-	UserID int64 `json:"user_id,omitempty" form:"user_id"`
-	// DeptID 是按部门筛选（含下级部门，按提问人当前所属部门）。
-	DeptID int64 `json:"dept_id,omitempty" form:"dept_id"`
-	// Feature 是按能力筛选。
-	Feature string `json:"feature,omitempty" form:"feature"`
-	// ProviderID 是按提供方筛选。
-	ProviderID int64 `json:"provider_id,omitempty" form:"provider_id"`
-	// From、To 是时间范围（RFC 3339），含起点不含终点。
-	From *time.Time `json:"from,omitempty" form:"from"`
-	To   *time.Time `json:"to,omitempty" form:"to"`
-	// Cursor 是分页游标，导出时不用。
-	Cursor string `json:"cursor,omitempty" form:"cursor"`
-	// Limit 是每页条数，默认 50，最大 200，导出时不用。
-	Limit int `json:"limit,omitempty" form:"limit"`
-}
-
-// AIPublicLog 是一条发往公网的请求和回答（ai_public_logs，脱敏后的版本）。
-// 列表里只给 question_preview、response_preview；详情里给 request、response 全文。
-type AIPublicLog struct {
-	// UsageID 是调用记录 ID。
-	UsageID int64 `json:"usage_id"`
-	// At 是调用时间。
-	At time.Time `json:"at"`
-	// User 是提问人。
-	User UserRef `json:"user"`
-	// Dept 是提问人的主部门。
-	Dept *DeptRef `json:"dept"`
-	// Feature 是能力。
-	Feature string `json:"feature"`
-	// ProviderName 是提供方名称。
-	ProviderName string `json:"provider_name"`
-	// Model 是模型名。
-	Model string `json:"model"`
-	// Status 是调用结果：ok、error、stopped。
-	Status string `json:"status"`
-	// TokensIn、TokensOut 是输入、输出 token 数。
-	TokensIn  int64 `json:"tokens_in"`
-	TokensOut int64 `json:"tokens_out"`
-	// QuestionPreview 是最后一条用户提问的前 100 字，只在列表里出现。
-	QuestionPreview string `json:"question_preview,omitempty"`
-	// ResponsePreview 是回答的前 100 字，只在列表里出现。
-	ResponsePreview string `json:"response_preview,omitempty"`
-	// Request 是发往公网的全部提示词（脱敏后），只在详情里出现。
-	Request []AIChatTurn `json:"request,omitempty"`
-	// Response 是公网返回的回答（脱敏后、还原占位符之前），只在详情里出现。
-	Response string `json:"response,omitempty"`
-}
-
-// AIChatTurn 是发往模型的一条提示词。
-type AIChatTurn struct {
-	// Role 是角色：system、user、assistant。
-	Role string `json:"role"`
-	// Content 是内容。
-	Content string `json:"content"`
-}
-
-// AIPublicLogListResponse 是 GET /api/v1/audit/ai-logs 的响应，按时间从新到旧。
-type AIPublicLogListResponse struct {
-	// Items 是本页的留存记录（只含预览，不含全文）。
-	Items []AIPublicLog `json:"items"`
-	// NextCursor 是下一页的游标，为空表示没有更多。
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
-// AICallQuery 是 GET /api/v1/audit/ai-calls 的查询参数。
-type AICallQuery struct {
-	// UserID 是按人员筛选。
-	UserID int64 `json:"user_id,omitempty" form:"user_id"`
-	// DeptID 是按部门筛选（含下级部门）。
-	DeptID int64 `json:"dept_id,omitempty" form:"dept_id"`
-	// Feature 是按能力筛选。
-	Feature string `json:"feature,omitempty" form:"feature"`
-	// ProviderID 是按提供方筛选。
-	ProviderID int64 `json:"provider_id,omitempty" form:"provider_id"`
-	// IsPublic 是只看公网或只看内网；不填为全部。
-	IsPublic *bool `json:"is_public,omitempty" form:"is_public"`
-	// Status 是按结果筛选：ok、error、stopped、blocked。
-	Status string `json:"status,omitempty" form:"status"`
-	// From、To 是时间范围（RFC 3339），含起点不含终点。
-	From *time.Time `json:"from,omitempty" form:"from"`
-	To   *time.Time `json:"to,omitempty" form:"to"`
-	// Cursor 是分页游标。
-	Cursor string `json:"cursor,omitempty" form:"cursor"`
-	// Limit 是每页条数，默认 50，最大 200。
-	Limit int `json:"limit,omitempty" form:"limit"`
-}
-
-// AICall 是一次模型调用的记录（ai_usage），只有元数据，不含提问和回答。
-type AICall struct {
-	// ID 是调用记录 ID；公网调用可用它查 /api/v1/audit/ai-logs/{usage_id}。
-	ID int64 `json:"id"`
-	// At 是调用时间。
-	At time.Time `json:"at"`
-	// User 是使用人。
-	User UserRef `json:"user"`
-	// Dept 是使用人的主部门。
-	Dept *DeptRef `json:"dept"`
-	// Feature 是能力。
-	Feature string `json:"feature"`
-	// ProviderID、ProviderName 是提供方；命中敏感词没有发出时为 0 和空。
-	ProviderID   int64  `json:"provider_id"`
-	ProviderName string `json:"provider_name"`
-	// Model 是模型名。
-	Model string `json:"model"`
-	// IsPublic 为 true 表示发往了公网。
-	IsPublic bool `json:"is_public"`
-	// TokensIn、TokensOut 是输入、输出 token 数。
-	TokensIn  int64 `json:"tokens_in"`
-	TokensOut int64 `json:"tokens_out"`
-	// LatencyMS 是总耗时，毫秒。
-	LatencyMS int `json:"latency_ms"`
-	// Status 是结果：ok、error、stopped、blocked。
-	Status string `json:"status"`
-}
-
-// AICallListResponse 是 GET /api/v1/audit/ai-calls 的响应，按时间从新到旧。
-type AICallListResponse struct {
-	// Items 是本页的调用记录。
-	Items []AICall `json:"items"`
-	// NextCursor 是下一页的游标，为空表示没有更多。
-	NextCursor string `json:"next_cursor,omitempty"`
 }

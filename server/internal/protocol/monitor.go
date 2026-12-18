@@ -2,15 +2,9 @@ package protocol
 
 import "time"
 
-// 就绪检查、运行概览、告警、后台任务与死信、保留期清理、全文搜索状态、集群与备份，
-// 以及给 imctl 回写用的运维接口（/api/v1/ops）。规则、错误码和示例见 docs/api/http/monitor.md。
-// 模型服务指标见 ai.go 的 AIMetrics，不在本文件。
-
-// monitor 模块的错误码，HTTP 状态和 details 见 docs/api/http/monitor.md。
-const (
-	CodeMonitorBackupRunning   = "backup_running"    // 409 已有一次备份在排队或进行中；details.backup_id
-	CodeMonitorBackupNotQueued = "backup_not_queued" // 409 imctl 要认领的手动备份不存在、已被认领或已超时
-)
+// 就绪检查、运行概览、告警、后台任务与死信、保留期清理、全文搜索状态、集群与备份（后台只读），
+// 以及给 imctl 回写用的运维接口（/api/v1/ops）。规则和示例见 docs/api/http/monitor.md。
+// 本模块没有新增错误码；后台不提供任何触发运维操作的接口。模型服务指标见 ai.go 的 AIMetrics，不在本文件。
 
 // event.push 的 kind：保留期清理的截止时间，终端删除更早的本地缓存。
 const EventRetention = "retention"
@@ -22,7 +16,7 @@ type MonitorRetentionEvent struct {
 	Kind string `json:"kind"`
 	// MessagesBefore 是消息的截止时间：created_at 早于它的消息已在服务端删除。
 	MessagesBefore *time.Time `json:"messages_before"`
-	// FilesBefore 是文件的截止时间：上传时间早于它的文件已在服务端删除。
+	// FilesBefore 是聊天文件的截止时间：上传时间早于它的聊天文件已在服务端删除；文件库文件和公告附件不受影响。
 	FilesBefore *time.Time `json:"files_before"`
 }
 
@@ -351,6 +345,10 @@ const (
 	MonitorAlertSearchLag         = "search_lag"          // 搜索索引延迟超过 5 分钟
 	MonitorAlertSearchNotGreen    = "search_not_green"    // Elasticsearch 不是 green
 	MonitorAlertRedundancyLost    = "redundancy_lost"     // 失去冗余：备机不在、DRBD 没同步或仲裁不可达
+	MonitorAlertCPUHigh           = "cpu_high"            // 主节点 CPU 超过 85%，持续 5 分钟
+	MonitorAlertAIQueueBacklog    = "ai_queue_backlog"    // AI 排队超过 20 人，持续 5 分钟
+	MonitorAlertAIProvidersDown   = "ai_providers_down"   // 某项 AI 能力的首选和备选模型都不可用
+	MonitorAlertAIKBBacklog       = "ai_kb_backlog"       // 知识库索引积压超过 10 分钟
 )
 
 // 告警状态（MonitorAlert.Status）。
@@ -514,7 +512,7 @@ const (
 // 任务的触发方式（MonitorJobRun.Trigger）。
 const (
 	MonitorTriggerSchedule = "schedule" // 定时
-	MonitorTriggerManual   = "manual"   // 后台手动
+	MonitorTriggerManual   = "manual"   // 后台手动，例如系统管理员立即校验哈希链
 	MonitorTriggerImctl    = "imctl"    // 服务器上的 imctl 命令
 )
 
@@ -754,15 +752,15 @@ type MonitorCluster struct {
 	CollectedAt *time.Time `json:"collected_at"`
 	// Stale 为 true 表示超过 3 分钟没有收到上报，显示的是旧数据。
 	Stale bool `json:"stale"`
-	// Commands 是运维操作的命令提示（主备切换、解锁、恢复等），只读展示，不能在网页上执行。
+	// Commands 是运维操作的命令提示（主备切换、解锁等），只读展示，不能在网页上执行。
 	Commands []MonitorCommandHint `json:"commands"`
 }
 
-// MonitorCommandHint 是一条在服务器上执行的 imctl 命令的提示。
+// MonitorCommandHint 是一条在服务器上执行的 imctl 命令的提示；后台页面只显示，不执行。
 type MonitorCommandHint struct {
-	// Label 是用途，例如“手动主备切换”。
+	// Label 是用途，例如“计划内主备切换”。
 	Label string `json:"label"`
-	// Command 是命令，例如 imctl failover。
+	// Command 是命令，例如 imctl switchover。
 	Command string `json:"command"`
 	// Note 是注意事项，可空。
 	Note string `json:"note,omitempty"`
@@ -775,35 +773,32 @@ type MonitorCommandHint struct {
 // 备份类型（MonitorBackup.Kind）。
 const (
 	MonitorBackupScheduled  = "scheduled"   // 每日自动备份
-	MonitorBackupManual     = "manual"      // 后台“立即备份”或在服务器上手动执行
+	MonitorBackupManual     = "manual"      // 在服务器上手动执行 imctl backup
 	MonitorBackupPreUpgrade = "pre_upgrade" // 升级前自动备份
 	MonitorBackupPreRestore = "pre_restore" // 恢复前对当前数据的备份
 )
 
 // 备份状态（MonitorBackup.Status）。
 const (
-	MonitorBackupQueued    = "queued"    // 后台已请求，等待服务器上的 imctl 认领
 	MonitorBackupRunning   = "running"   // 进行中
 	MonitorBackupSucceeded = "succeeded" // 成功
 	MonitorBackupFailed    = "failed"    // 失败
 )
 
-// MonitorBackup 是一次备份。
+// MonitorBackup 是一次备份；由服务器上的 imctl 登记和回写，后台只读。
 type MonitorBackup struct {
 	// ID 是备份记录 ID。
 	ID int64 `json:"id"`
 	// Kind 是 scheduled、manual、pre_upgrade、pre_restore。
 	Kind string `json:"kind"`
-	// Status 是 queued、running、succeeded、failed。
+	// Status 是 running、succeeded、failed。
 	Status string `json:"status"`
-	// RequestedBy 是在后台点“立即备份”的人；其他情况为 null。
-	RequestedBy *UserRef `json:"requested_by"`
-	// Host 是执行备份的主机，认领前为空。
-	Host string `json:"host,omitempty"`
-	// CreatedAt 是记录创建时间（请求或开始的时间）。
+	// Host 是执行备份的主机。
+	Host string `json:"host"`
+	// CreatedAt 是记录登记的时间。
 	CreatedAt time.Time `json:"created_at"`
-	// StartedAt 是开始时间，排队中为 null。
-	StartedAt *time.Time `json:"started_at"`
+	// StartedAt 是开始时间。
+	StartedAt time.Time `json:"started_at"`
 	// FinishedAt 是结束时间，未结束为 null。
 	FinishedAt *time.Time `json:"finished_at"`
 	// Progress 是进度 0–100，只在 running 时有意义。
@@ -856,6 +851,8 @@ type MonitorBackupListResponse struct {
 	NextRunAt *time.Time `json:"next_run_at"`
 	// RestoreGuide 是恢复步骤的说明（Markdown），恢复只能在服务器上用 imctl restore 执行。
 	RestoreGuide string `json:"restore_guide"`
+	// Commands 是备份、恢复、升级、回滚的 imctl 命令提示，只读展示，不能在网页上执行。
+	Commands []MonitorCommandHint `json:"commands"`
 }
 
 // MonitorBackupStartRequest 是 POST /api/v1/ops/backups 的请求：imctl 开始一次备份时登记。
@@ -864,8 +861,6 @@ type MonitorBackupStartRequest struct {
 	Kind string `json:"kind"`
 	// Host 是执行备份的主机名。
 	Host string `json:"host"`
-	// RequestID 是认领的后台请求（queued 的备份记录 ID）；不是后台请求的备份不填。
-	RequestID int64 `json:"request_id,omitempty"`
 }
 
 // MonitorBackupReport 是 PATCH /api/v1/ops/backups/{backup_id} 的请求：imctl 回写进度和结果，只改出现的字段。
@@ -888,12 +883,6 @@ type MonitorBackupReport struct {
 	Error *string `json:"error,omitempty"`
 	// LogTail 是日志的最后 100 行，覆盖旧值。
 	LogTail *string `json:"log_tail,omitempty"`
-}
-
-// MonitorQueuedBackupsResponse 是 GET /api/v1/ops/backups/queued 的响应。
-type MonitorQueuedBackupsResponse struct {
-	// Items 是等待认领的备份请求，最多 1 个。
-	Items []MonitorBackup `json:"items"`
 }
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,8 @@ import "time"
 
 // 管理后台接口（/api/v1/admin）的请求、响应和事件，规则、错误码和示例见 docs/api/http/admin.md。
 // 管理角色的取值沿用 auth.go 的 AuthRole 开头的常量；人员的部门与职务沿用 org.go 的 OrgMembership。
-// 运行监控、告警、后台任务、集群与备份见 monitor.go；审计与操作日志见 audit.go。
+// 运行监控、告警、后台任务、集群与备份见 monitor.go；操作日志见 audit.go。
+// 管理角色只有系统管理员和部门管理员；部门管理员的管理范围含所管部门的全部下级部门。
 
 // admin 模块的错误码，HTTP 状态和 details 见 docs/api/http/admin.md。
 const (
@@ -13,7 +14,6 @@ const (
 	CodeAdminSelfOperation        = "self_operation"        // 409 不能对自己做这个操作：禁用自己、撤销自己的系统管理员、下线自己正在用的终端
 	CodeAdminBuiltinAccount       = "builtin_account"       // 403 系统内置管理员不能禁用、不能在后台重置密码，工号、部门和系统管理员角色不能改
 	CodeAdminLastSysadmin         = "last_sysadmin"         // 409 至少要保留一名账号正常的系统管理员
-	CodeAdminRoleConflict         = "role_conflict"         // 409 审计员不能同时是系统管理员或部门管理员
 	CodeAdminDeptNotEmpty         = "dept_not_empty"        // 409 部门里还有人、下级部门或被引用；details 见 AdminDeptNotEmptyDetails
 	CodeAdminRegistrationReviewed = "registration_reviewed" // 409 注册申请已被处理过（已通过或已退回）
 	CodeAdminImportBadFile        = "import_bad_file"       // 400 导入文件不是本系统的模板、不是 xlsx、超过大小或行数；details.reason
@@ -57,7 +57,7 @@ type AdminUser struct {
 	EmployeeNo string `json:"employee_no"`
 	// Phone 是手机号。
 	Phone string `json:"phone"`
-	// Email 是邮箱，可空。
+	// Email 是邮箱，可空；填了就全单位唯一（不区分大小写，保存为小写），开放接口按邮箱换用户 ID 时用它。
 	Email string `json:"email,omitempty"`
 	// JoinedOn 是入职日期，格式 YYYY-MM-DD，可空。
 	JoinedOn string `json:"joined_on,omitempty"`
@@ -93,12 +93,12 @@ type AdminUserListRequest struct {
 	State string `json:"state,omitempty" form:"state"`
 	// Source 是按账号来源筛选：builtin、manual、import、register。
 	Source string `json:"source,omitempty" form:"source"`
-	// Role 是按管理角色筛选：sysadmin、auditor、dept_admin。
+	// Role 是按管理角色筛选：sysadmin、dept_admin。
 	Role string `json:"role,omitempty" form:"role"`
 	// JoinedFrom、JoinedTo 是入职日期范围（YYYY-MM-DD，含两端）。
 	JoinedFrom string `json:"joined_from,omitempty" form:"joined_from"`
 	JoinedTo   string `json:"joined_to,omitempty" form:"joined_to"`
-	// Q 是在姓名、工号、手机号里查找的片段。
+	// Q 是在姓名、工号、手机号、邮箱里查找的片段。
 	Q string `json:"q,omitempty" form:"q"`
 	// Page 是页码，从 1 开始，默认 1。
 	Page int `json:"page,omitempty" form:"page"`
@@ -122,7 +122,7 @@ type AdminUserCreateRequest struct {
 	EmployeeNo string `json:"employee_no"`
 	// Phone 是手机号，11 位数字。
 	Phone string `json:"phone"`
-	// Email 是邮箱，可空。
+	// Email 是邮箱，可空；填了不能与已有人员重复（不区分大小写）。
 	Email string `json:"email,omitempty"`
 	// JoinedOn 是入职日期，YYYY-MM-DD，可空。
 	JoinedOn string `json:"joined_on,omitempty"`
@@ -146,11 +146,12 @@ type AdminUserUpdateRequest struct {
 	EmployeeNo *string `json:"employee_no,omitempty"`
 	// Phone 是手机号。
 	Phone *string `json:"phone,omitempty"`
-	// Email 是邮箱；传空字符串表示清空。
+	// Email 是邮箱；传空字符串表示清空，填了不能与别人重复。
 	Email *string `json:"email,omitempty"`
 	// JoinedOn 是入职日期；传空字符串表示清空。
 	JoinedOn *string `json:"joined_on,omitempty"`
-	// Depts 出现时整体替换所属部门；部门管理员只能改本部门条目的职务和排序，不能增删部门。
+	// Depts 出现时整体替换所属部门。部门管理员也传完整列表：管理范围外的条目必须原样保留，
+	// 范围内的条目可以增删改，改后主部门仍须在管理范围内。
 	Depts []OrgMembership `json:"depts,omitempty"`
 }
 
@@ -194,6 +195,7 @@ type AdminUserBatchRequest struct {
 	// Reason 是禁用原因，只用于 disable。
 	Reason string `json:"reason,omitempty"`
 	// FromDeptID、ToDeptID 只用于 move_dept：原部门和新部门；职务、主部门标记和排序沿用原部门条目。
+	// 部门管理员调用时两个部门都须在管理范围内。
 	FromDeptID int64 `json:"from_dept_id,omitempty"`
 	ToDeptID   int64 `json:"to_dept_id,omitempty"`
 }
@@ -271,7 +273,7 @@ type AdminUserSearchHit struct {
 	Username string `json:"username"`
 	// Depts 是所属部门，主部门在最前。
 	Depts []DeptRef `json:"depts"`
-	// State 是账号状态，已禁用的人也会出现（审计时要按离职人员查）。
+	// State 是账号状态，已禁用的人也会出现（查操作日志时要按离职人员查）。
 	State string `json:"state"`
 }
 
@@ -291,7 +293,7 @@ type AdminRoleHolder struct {
 	User UserRef `json:"user"`
 	// Username 是工号或登录账号。
 	Username string `json:"username"`
-	// Role 是角色：sysadmin、auditor、dept_admin。
+	// Role 是角色：sysadmin、dept_admin。
 	Role string `json:"role"`
 	// Dept 是部门管理员所管的部门，只在 dept_admin 时出现。
 	Dept *DeptRef `json:"dept,omitempty"`
@@ -299,15 +301,15 @@ type AdminRoleHolder struct {
 
 // AdminRoleListResponse 是 GET /api/v1/admin/roles 的响应。
 type AdminRoleListResponse struct {
-	// Items 是全部管理角色，按 sysadmin、auditor、dept_admin 排列。
+	// Items 是全部管理角色，按 sysadmin、dept_admin 排列。
 	Items []AdminRoleHolder `json:"items"`
 }
 
 // AdminRoleGrant 是设置角色时的一项。
 type AdminRoleGrant struct {
-	// Role 是角色：sysadmin、auditor、dept_admin。
+	// Role 是角色：sysadmin、dept_admin。
 	Role string `json:"role"`
-	// DeptID 是所管部门，只在 dept_admin 时必填。
+	// DeptID 是所管部门，只在 dept_admin 时必填；此人必须是该部门的直属成员。
 	DeptID int64 `json:"dept_id,omitempty"`
 }
 
@@ -339,7 +341,7 @@ type AdminDept struct {
 	Admins []UserRef `json:"admins"`
 	// MemberCount 是直属本部门、账号未禁用的人数。
 	MemberCount int `json:"member_count"`
-	// TotalCount 是本部门及全部下级部门里账号未禁用的人数，一人多部门只算一次。
+	// TotalCount 是本部门及全部下级部门里账号未禁用的人数，一人多部门只算一次（也是部门群的人数）。
 	TotalCount int `json:"total_count"`
 }
 
@@ -383,7 +385,8 @@ type AdminDeptSortRequest struct {
 
 // AdminDeptAdminsRequest 是 PUT /api/v1/admin/depts/{dept_id}/admins 的请求：整体替换部门管理员。
 type AdminDeptAdminsRequest struct {
-	// UserIDs 是新的部门管理员，必须是本部门或下级部门的人；空列表表示不设。
+	// UserIDs 是新的部门管理员，必须是本部门的直属成员、账号正常；空列表表示不设。
+	// 部门管理员同时是本部门部门群的群管理员。
 	UserIDs []int64 `json:"user_ids"`
 }
 
@@ -407,7 +410,7 @@ type AdminDeptNotEmptyDetails struct {
 
 // 导入状态（AdminImport.Status）。
 const (
-	AdminImportChecked   = "checked"   // 已校验，等待确认
+	AdminImportChecked   = "checked"   // 已校验，等管理员确认写入
 	AdminImportImporting = "importing" // 正在写入
 	AdminImportDone      = "done"      // 已导入
 	AdminImportFailed    = "failed"    // 写入失败，已整体回滚
@@ -429,10 +432,11 @@ const (
 // 问题类型（AdminImportIssue.Code）。
 const (
 	AdminIssueRequired         = "required"           // error：必填列为空
-	AdminIssueInvalid          = "invalid"            // error：格式不对，如手机号、日期
+	AdminIssueInvalid          = "invalid"            // error：格式不对，如手机号、邮箱、日期
 	AdminIssueTooLong          = "too_long"           // error：超过长度上限
-	AdminIssueDuplicateInFile  = "duplicate_in_file"  // error：文件里有重复的工号或部门路径
+	AdminIssueDuplicateInFile  = "duplicate_in_file"  // error：文件里有重复的工号、邮箱或部门路径
 	AdminIssueEmployeeNoExists = "employee_no_exists" // error：工号已有账号或待审核的注册申请
+	AdminIssueEmailExists      = "email_exists"       // error：邮箱与已有人员相同（不区分大小写）
 	AdminIssueDeptNotFound     = "dept_not_found"     // confirm：部门不在组织里，也不在「部门」表里
 	AdminIssuePhoneExists      = "phone_exists"       // confirm：手机号与已有人员相同
 )
@@ -843,7 +847,7 @@ type AdminRetention struct {
 type AdminMessageSettings struct {
 	// RecallWindow 是发送者撤回自己消息的时限，秒，60–86400 且为 60 的整数倍，默认 120。
 	RecallWindow int `json:"recall_window"`
-	// GroupMaxMembers 是群成员上限，V1 固定 500，只读，PUT 时忽略。
+	// GroupMaxMembers 是群成员上限（含群主），50–1000，默认 500；调低后已超过的群不能再加人，部门群不受限制。
 	GroupMaxMembers int `json:"group_max_members"`
 	// MaxFileSize 是单文件大小上限，字节，聊天和文件库共用，1 MB–4 GB，默认 4 GB。
 	MaxFileSize int64 `json:"max_file_size"`
@@ -855,11 +859,13 @@ type AdminMessageSettings struct {
 	DeptSpaceQuota int64 `json:"dept_space_quota"`
 	// GroupSpaceQuota 是群空间的默认容量，字节，群主开启群空间时使用。
 	GroupSpaceQuota int64 `json:"group_space_quota"`
+	// PersonalSpaceQuota 是个人空间的默认容量，字节，默认 5 GB，每人首次使用个人空间时按它建立。
+	PersonalSpaceQuota int64 `json:"personal_space_quota"`
 	// TrashKeepDays 是文件库回收站保留天数，1–365，默认 30。
 	TrashKeepDays int `json:"trash_keep_days"`
 	// MessageRetention 是聊天消息的保留期限，按消息时间计算。
 	MessageRetention AdminRetention `json:"message_retention"`
-	// FileRetention 是文件（聊天文件和文件库文件）的保留期限，按上传时间计算。
+	// FileRetention 是聊天文件的保留期限，按上传时间计算；文件库、公告附件、头像和收藏的表情不清理。
 	FileRetention AdminRetention `json:"file_retention"`
 	// AuditLogKeepMonths 是操作日志保留几个月：0 表示不清理（默认），否则不少于 6。
 	AuditLogKeepMonths int `json:"audit_log_keep_months"`
@@ -889,9 +895,9 @@ type AdminRetentionPreview struct {
 	MessagesBefore *time.Time `json:"messages_before"`
 	// MessageCount 是会删除的消息条数。
 	MessageCount int64 `json:"message_count"`
-	// FilesBefore 是文件的截止时间；没填文件年数时为 null。
+	// FilesBefore 是聊天文件的截止时间；没填文件年数时为 null。
 	FilesBefore *time.Time `json:"files_before"`
-	// FileCount 是会删除的文件记录数。
+	// FileCount 是会删除的聊天文件记录数（文件库、公告附件等不计）。
 	FileCount int64 `json:"file_count"`
 	// FileBytes 是这些文件的总字节数（去重前，实际释放的空间可能更少）。
 	FileBytes int64 `json:"file_bytes"`

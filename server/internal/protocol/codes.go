@@ -21,7 +21,7 @@ const (
 	CodeFileTooLarge       = "file_too_large"        // 413 超过管理员设置的单文件大小上限
 	CodeFileTypeNotAllowed = "file_type_not_allowed" // 400 文件类型被管理员禁止
 	CodeFeatureDisabled    = "feature_disabled"      // 403 功能已被管理员关闭
-	CodeSpaceReadOnly      = "space_readonly"        // 403 本人是该文件库空间的只读成员，不能上传、修改
+	CodeSpaceReadOnly      = "space_readonly"        // 403 本人在这里只有只读权限（只读成员、群解散后的原群主、共享权限为 view），不能上传、修改
 	CodeSpaceQuotaExceeded = "space_quota_exceeded"  // 409 文件库空间剩余容量不足
 	CodeIPNotAllowed       = "ip_not_allowed"        // 403 来源 IP 不在允许范围：登录的允许网段、应用的 IP 白名单
 	CodeRecallExpired      = "recall_expired"        // 403 超过撤回时限；details.limit_seconds 为时限（秒）

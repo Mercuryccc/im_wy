@@ -4,12 +4,13 @@
 
 - 本文定义一条消息的结构和各消息类型的内容，所有用到消息的地方都按本文：
   - WebSocket 的 `msg.send`、`msg.push`、`sync.msgs`、`sync.offline`（[ws.md](ws.md)、[offline.md](offline.md)）；
-  - 搜索结果（[http/search.md](http/search.md)）、审计结果（[http/audit.md](http/audit.md)）；
+  - 历史消息、转发（[http/convs.md](http/convs.md)）和搜索结果（[http/search.md](http/search.md)）；
   - 开放接口和群机器人发的消息（[open.md](open.md)、[hooks.md](hooks.md)）；
   - AI 助手的消息（[http/ai.md](http/ai.md)）。
-- 提供方：A 的「即时通讯 · 网关、会话与消息写入」「同步、已读、撤回与群管理」；卡片由「开放平台与统一认证 · 应用、凭证与开放接口」使用，AI 字段由「AI 助手 · 对话助手服务」填写。
-- 使用方：C、B 的全部聊天界面，A 的搜索、审计、开放接口、AI。
+- 提供方：A 的「即时通讯 · 网关、会话与消息写入」「即时通讯 · 同步、已读、撤回与群管理」（含聊天记录）；表情由「文件与截图 · 文件上传、加密存储与下载」提供，卡片由「开放平台与统一认证 · 应用、凭证与开放接口」使用，AI 字段由「AI 助手 · 对话助手服务」填写。
+- 使用方：C、B 的全部聊天界面，A 的搜索、开放接口、AI。
 - 依据：技术设计「数据模型」（messages）「数据模型 · 关键设计」「消息同步」「开放接口」；需求「即时通讯」「开放平台与第三方对接」「AI 助手」；原型 ChatActions、AppMessages、AI。
+- 本文的规则已经确认；可调的默认值见文末。
 
 ## 消息对象
 
@@ -26,7 +27,7 @@
 | `created_at` | string | 服务端写库时间；降级消息是补传入库的时间 |
 | `origin` | string | `online`（在线发送）或 `p2p`（降级直连、恢复后补传） |
 | `recalled` | object | 已撤回时出现：`by_kind` 撤回人类型（`user` 或 `app`，缺省为 `user`），`by` 撤回人 ID（用户 ID；应用经开放接口撤回时为应用 ID），`at` 撤回时间 |
-| `ai` | object | AI 助手的回答（`sender_kind` 为 `app`），以及用户经 AI 转发接口转发的 AI 内容（`sender_kind` 为 `user`）上出现；客户端据此显示“由 AI 生成，仅供参考”和出处，见 [http/ai.md](http/ai.md) |
+| `ai` | object | AI 助手的回答（`sender_kind` 为 `app`），以及用户转发的 AI 内容（回答、会话总结；`sender_kind` 为 `user`，`ai.forwarded` 为 true）上出现；客户端据此显示“由 AI 生成，仅供参考”和出处，见 [http/ai.md](http/ai.md) |
 
 - **显示顺序**：客户端按 (`hlc`, `id`) 排序显示；`seq` 只用于发现缺口、补齐和已读。
 - **在线消息**：服务端写库时用服务端 HLC 覆盖客户端给的 HLC，所以显示顺序与序号顺序一致。
@@ -37,28 +38,30 @@
   - `robot`：显示机器人名称和“机器人”标识，机器人信息同上；
   - `system`：居中的灰色提示行，见「system」。
 - **未知类型**：客户端遇到不认识的 `kind`，显示“[暂不支持的消息，请升级客户端]”，不报错。
-- **会话状态**：`system` 消息也是会话状态变化的通知：成员、群名、群公告、群主、群管理员、本人退出或被移出、群解散，都以 `system` 消息经 `msg.push` 推送和同步，不另发 `event.push`（[ws.md](ws.md)）。客户端收到后更新本地的会话信息，再按需调 [http/convs.md](http/convs.md) 取最新资料。
+- **会话状态**：`system` 消息也是会话状态变化的通知：成员、群名、群公告、全员禁言、群主、群管理员、本人退出或被移出、群解散，都以 `system` 消息经 `msg.push` 推送和同步，不另发 `event.push`（[ws.md](ws.md)）。客户端收到后更新本地的会话信息，再按需调 [http/convs.md](http/convs.md) 取最新资料。
 
 ## 消息类型
 
 | kind | 内容 | 谁能发 | 会话列表摘要 |
 | --- | --- | --- | --- |
-| `text` | 文字（含表情、@、引用回复） | 用户、应用、AI 助手 | 正文前 50 字 |
+| `text` | 文字（含表情、@、引用回复） | 用户、应用、群机器人、AI 助手 | 正文前 50 字 |
 | `image` | 图片；截图也按图片发送 | 用户、应用 | `[图片]` |
 | `file` | 文件 | 用户、应用 | `[文件] 文件名` |
-| `markdown` | Markdown | 应用、群机器人、AI 助手；用户只能经 AI 转发接口转发 AI 回答（服务端写入，不走 `msg.send`） | `title`，没有时取正文前 50 字 |
+| `sticker` | 图片表情 | 用户 | `[表情]` |
+| `markdown` | Markdown | 应用、群机器人、AI 助手；用户转发 AI 回答时由服务端写入（不走 `msg.send`） | `title`，没有时取正文前 50 字 |
 | `link` | 链接 | 应用、群机器人（本系统格式） | `[链接] 标题` |
 | `card` | 卡片 | 应用、群机器人（本系统格式） | `[卡片] 标题` |
+| `chat_record` | 聊天记录（合并转发） | 用户经转发接口，由服务端组装写入（不走 `msg.send`） | `[聊天记录] 标题` |
 | `system` | 系统事件 | 只由服务端生成 | 见「system」 |
 
-用户通过 `msg.send` 只能发 `text`、`image`、`file`；发其他类型返回 `invalid_request`。
+用户通过 `msg.send` 只能发 `text`、`image`、`file`、`sticker`；发其他类型返回 `invalid_request`。多选转发、合并转发和转发 AI 回答用 [http/convs.md](http/convs.md#post-apiv1convsconv_idforward) 的转发接口，由服务端按消息 ID 组装内容，防止伪造他人发言。
 
 ### text
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `text` | string | 是 | 正文，按纯文本显示，最多 5000 字（待确认）；表情是 Unicode 字符 |
-| `mentions` | number[] | 否 | 被 @ 的用户 ID；只能 @ 本会话成员 |
+| `text` | string | 是 | 正文，按纯文本显示，最多 5000 字；表情是 Unicode 字符 |
+| `mentions` | number[] | 否 | 被 @ 的用户 ID；只能 @ 本会话在会话中的成员 |
 | `mention_all` | boolean | 否 | @所有人；只有群主和群管理员能用，否则返回 `forbidden` |
 | `mention_apps` | number[] | 否 | 被 @ 的应用 ID；V1 只能 @ AI 助手，群里 @AI 助手靠这个字段触发，见 [http/ai.md](http/ai.md) |
 | `quote` | object | 否 | 引用回复，见「引用」 |
@@ -69,6 +72,8 @@
 
 - `text` 里的“@姓名”只是显示文字；被 @ 的人以 `mentions` 为准，客户端据此显示“[有人@我]”并提醒。
 - 开启免打扰的会话，@我的消息和 @所有人仍然提醒（原型 GroupSettings）。
+- **群机器人 @ 人**：群机器人发的文字可以带 `mentions`，由服务端把请求里的手机号、工号换算成用户 ID（[hooks.md](hooks.md)）：只保留当时在群里的人，其他忽略；一条最多 20 人；不支持 @所有人，`mention_all` 不会出现。被 @ 的人和用户发的 @ 一样记 `mention_seq`、照常提醒。应用经开放接口发的文字不能 @ 人（[open.md](open.md)）。
+- **网址**：正文里以 `http://`、`https://` 开头的网址，客户端显示为可点击的链接，其余仍按纯文本显示；打开方式见「应用内打开的链接」。
 
 ### image
 
@@ -88,6 +93,24 @@
 | `file` | object | 是 | 文件，见「文件引用」 |
 | `quote` | object | 否 | 引用回复 |
 
+### sticker
+
+图片表情（自定义表情包）。用户从自己的收藏表情里选一个发出。
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | object | 是 | 表情图片，见「文件引用」。发送时填本人收藏表情的 `file.id`（[http/stickers.md](http/stickers.md)），或收到的表情消息里的 `file.id`（转发表情） |
+| `width`、`height` | number | 是 | 图片像素尺寸，取自收藏表情，用于加载前占位 |
+
+```json
+{"file": {"id": 90211, "name": "收到.gif", "size": 48213, "mime": "image/gif"}, "width": 240, "height": 240}
+```
+
+- 不能带引用回复。
+- 服务端校验发送者能访问这个文件、是 GIF、PNG、JPG 或 WebP 图片、大小不超过收藏表情的上限（[http/stickers.md](http/stickers.md)），然后为本会话新建一条聊天文件记录（`purpose` 为 `chat`；收藏表情本身的图片是 `sticker`，见 [http/files.md](http/files.md)；同一份内容不重复存储），入库后的 `file.id` 以 `msg.send` 的响应为准。
+- 客户端按原图显示（动图照常播放），不显示文件名；点表情可以“添加到表情”，调 [http/stickers.md](http/stickers.md) 的添加接口。
+- 用户的 Unicode 表情仍然写在 `text` 里，不是 `sticker`。
+
 ### markdown
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -95,7 +118,7 @@
 | `title` | string | 否 | 会话列表和通知里显示的摘要标题 |
 | `text` | string | 是 | Markdown 正文 |
 
-- 客户端按标签白名单渲染：标题、粗体、斜体、引用、列表、行内代码、代码块、链接、分隔线；不渲染 HTML 和图片，链接只允许 `http`、`https`，用系统浏览器（手机端用系统浏览器或 App 内浏览页）打开。
+- 客户端按标签白名单渲染：标题、粗体、斜体、引用、列表、行内代码、代码块、链接、分隔线；不渲染 HTML 和图片，链接只允许 `http`、`https`，打开方式见「应用内打开的链接」。
 - 白名单的最终范围由 C 的「开放平台与统一认证 · 应用消息与卡片显示」确定，B 的手机端照同一范围实现。
 
 ### link
@@ -104,7 +127,7 @@
 | --- | --- | --- | --- |
 | `title` | string | 是 | 标题 |
 | `desc` | string | 否 | 描述 |
-| `url` | string | 是 | 点击后打开的地址，只允许 `http`、`https` |
+| `url` | string | 是 | 点击后打开的地址，只允许 `http`、`https`；打开方式见「应用内打开的链接」 |
 | `image` | object | 否 | 配图，见「文件引用」 |
 
 ### card
@@ -132,8 +155,53 @@
 
 - V1 的按钮只能打开链接；回调应用的按钮、卡片内的表单输入不做（技术设计「开放接口」）。
 - 卡片底部的“来自 某应用”由客户端按发送应用显示，不在内容里；群机器人发的卡片显示“来自 机器人说明”（说明为空时用名称），取自 [http/apps.md](http/apps.md) 的应用和机器人信息接口。
-- 按钮地址是本服务器的公告详情 `https://<服务器>/notices/{id}` 时，客户端在应用内打开公告详情，不交给系统浏览器（[http/notices.md](http/notices.md)，待确认）。
+- 按钮的打开方式见「应用内打开的链接」。公告的会话通知就是内置应用“公告助手”在每个接收人与它的 `app` 会话里发的卡片，“查看全文”按钮指向本服务器的 `/notices/{id}`，撤回公告时卡片一并撤回（[http/notices.md](http/notices.md)）。
 - 发出卡片的应用可以更新卡片内容（例如把“审批中”改成“已通过”），更新方式和推送见 [open.md](open.md)；同步时返回最新内容。
+
+### chat\_record
+
+聊天记录：用户多选消息后“合并转发”，由服务端按消息 ID 从原会话组装，写成一条消息（[http/convs.md](http/convs.md#post-apiv1convsconv_idforward)）。客户端不能用 `msg.send` 发。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `title` | string | 标题，由服务端生成：群聊为“<群名>的聊天记录”，单聊为“<本人>和<对方>的聊天记录”，文件传输助手为“<本人>的聊天记录”，应用会话为“<应用名称>的聊天记录”；最多 64 字，超出截断 |
+| `items` | object[] | 被转发的消息，按原来的显示顺序，最多 100 条；嵌在另一条聊天记录的条目里时不出现 |
+
+`items` 的每一项是转发时的快照：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `sender_kind` | string | 原消息的发送者类型：`user`、`app`、`robot` |
+| `sender_name` | string | 转发时原发送者的姓名；应用、机器人为名称 |
+| `kind` | string | 原消息的类型：`text`、`image`、`file`、`sticker`、`markdown`、`link`、`card`、`chat_record` |
+| `content` | object | 原消息的内容，按下面的规则处理 |
+| `sent_at` | string | 原消息的发送时间：HLC 的时间部分，在线消息与 `created_at` 相同 |
+| `ai` | object | 原消息是 AI 回答时复制它的 `ai`，保留出处；没有时不出现 |
+
+内容的处理：
+
+| 原消息 | 条目里的 `content` |
+| --- | --- |
+| `text` | 只保留 `text`；`mentions`、`mention_all`、`mention_apps`、`quote` 去掉，不再提醒任何人 |
+| `image`、`file`、`sticker` | 照原内容，引用回复去掉；文件由服务端为目标会话新建聊天文件记录（`purpose` 为 `chat`），`file.id` 是新记录的 ID，目标会话的成员能下载 |
+| `link` | 照原内容；配图同上新建文件记录 |
+| `markdown`、`card` | 照原内容；卡片取转发时的最新内容，之后应用再更新卡片，聊天记录里的不变 |
+| `chat_record` | 只保留 `title`，不带 `items`；客户端只显示标题，不能再点开 |
+
+- 不能转发 `system` 消息、已撤回的消息和文件还没补传的降级消息（[http/convs.md](http/convs.md#post-apiv1convsconv_idforward)）。
+- 客户端在消息气泡里显示标题和前几条的“姓名：摘要”，点开后按顺序显示全部条目；条目的姓名用 `sender_name`，不按通讯录重新取。
+- 条目里的 AI 回答照常显示“由 AI 生成，仅供参考”和出处；收到的人点出处时按自己的文件权限判断，没有权限的打不开（[http/ai.md](http/ai.md)）。
+- 搜索按标题和各条目的文字建索引（[http/search.md](http/search.md)）。
+
+```json
+{
+  "title": "信息技术部的聊天记录",
+  "items": [
+    {"sender_kind": "user", "sender_name": "李娜", "kind": "text", "content": {"text": "明天上午十点评审，地点三楼 301，记得带电脑。"}, "sent_at": "2027-01-11T02:42:12.345Z"},
+    {"sender_kind": "user", "sender_name": "张伟", "kind": "file", "content": {"file": {"id": 87301, "name": "V1 技术设计.docx", "size": 2516582, "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}}, "sent_at": "2027-01-11T02:02:40.120Z"}
+  ]
+}
+```
 
 ### system
 
@@ -143,34 +211,48 @@
 | --- | --- | --- |
 | `event` | string | 事件类型，见下表 |
 | `actor_kind` | string | 操作人类型：`user` 或 `app`，缺省为 `user`；只有应用撤回自己的消息时为 `app` |
-| `actor_id` | number | 操作人 ID：用户 ID，`actor_kind` 为 `app` 时为应用 ID；为 0 表示系统自动操作 |
+| `actor_id` | number | 操作人 ID：用户 ID，`actor_kind` 为 `app` 时为应用 ID；为 0 表示系统自动操作（原群主停用后的自动转让、部门群随组织变化的自动调整） |
 | `user_ids` | number[] | 被操作的成员；`group_created` 时为初始成员，不含建群人 |
 | `msg_id`、`msg_sender_id` | string、number | 被撤回的消息及其发送者 |
 | `name` | string | 新群名 |
 | `text` | string | 新群公告 |
+| `mute_all` | boolean | 全员禁言的新状态：开启时为 true，关闭时不出现 |
 
 | event | 触发 | 用到的字段 | 显示示例 |
 | --- | --- | --- | --- |
 | `recall` | 撤回消息 | `actor_kind`、`actor_id`、`msg_id`、`msg_sender_id` | 李娜撤回了一条消息；李娜（群管理员）撤回了刘洋的一条消息；你撤回了一条消息；运维监控撤回了一条消息 |
-| `group_created` | 建群 | `actor_id`、`user_ids` | 王强创建了群聊 |
-| `members_added` | 加人 | `actor_id`、`user_ids` | 王强邀请张伟、陈晨加入了群聊 |
-| `member_removed` | 移出成员 | `actor_id`、`user_ids` | 王强将刘洋移出了群聊 |
+| `group_created` | 建群；部门群建立时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强创建了群聊；部门群已建立 |
+| `members_added` | 加人；部门群有人调入或启用时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强邀请张伟、陈晨加入了群聊；张伟加入了部门群 |
+| `member_removed` | 移出成员；部门群有人调出或停用时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强将刘洋移出了群聊；刘洋已不在本部门，已离开部门群 |
 | `member_left` | 退群 | `actor_id` | 刘洋退出了群聊 |
-| `group_renamed` | 改群名 | `actor_id`、`name` | 王强将群名改为“信息技术部” |
+| `group_renamed` | 改群名；部门改名时 `actor_id` 为 0 | `actor_id`、`name` | 王强将群名改为“信息技术部”；部门已改名，群名改为“信息技术部” |
 | `group_notice` | 改群公告 | `actor_id`、`text` | 王强修改了群公告 |
+| `group_mute_all` | 开启或关闭全员禁言 | `actor_id`、`mute_all` | 李娜开启了全员禁言，只有群主和群管理员可以发言；李娜关闭了全员禁言 |
 | `owner_transferred` | 转让群主；原群主账号停用后系统自动转让时 `actor_id` 为 0 | `actor_id`、`user_ids`（新群主） | 王强将群主转让给李娜；原群主账号已停用，群主已转给李娜 |
-| `admins_added` | 设群管理员 | `actor_id`、`user_ids` | 王强将张伟设为群管理员 |
-| `admins_removed` | 取消群管理员 | `actor_id`、`user_ids` | 王强取消了张伟的群管理员 |
-| `group_dissolved` | 解散群 | `actor_id` | 群主已解散该群 |
-| `ai_context_cleared` | AI 助手会话里点“新对话” | `actor_id` | 以下是新对话，之前的内容不再作为上下文 |
+| `admins_added` | 设群管理员；部门群随部门管理员任命变化时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强将张伟设为群管理员；张伟成为部门管理员，已设为群管理员 |
+| `admins_removed` | 取消群管理员；部门群同上 | `actor_id`、`user_ids` | 王强取消了张伟的群管理员；张伟不再是部门管理员，已取消群管理员 |
+| `group_dissolved` | 解散群；部门删除后部门群解散时 `actor_id` 为 0 | `actor_id` | 群主已解散该群；部门已删除，部门群已解散 |
 
 - `recall` 不单独显示成一行：客户端收到后把 `msg_id` 对应的原消息换成撤回提示，并删除本地缓存的原内容；本人撤回的文字消息可“重新编辑”（原型 ChatActions），原文只在本机内存里保留，不从服务端取。
-- 其他事件显示为居中的提示行；姓名按 ID 从通讯录取，取不到时显示“某同事”。
-- 成员变化、群资料变化的提示行是否全部显示，原型没有画（待确认）；先全部显示。
+- 其他事件显示为居中的提示行，全部显示；姓名按 ID 从通讯录取，取不到时显示“某同事”。
+- AI 助手的“新对话”是新建一个 AI 对话（[http/ai.md](http/ai.md)），不在会话里写分隔事件。
+
+## 应用内打开的链接
+
+下面这些本服务器的地址，客户端在应用内打开对应的页面，不交给系统浏览器：
+
+| 地址 | 打开什么 | 权限 |
+| --- | --- | --- |
+| `https://<服务器>/notices/{id}` | 公告详情 | 按 [http/notices.md](http/notices.md) 的公告详情接口判断 |
+| `https://<服务器>/spaces/{space_id}/entries/{entry_id}` | 文件库里的文件或文件夹（文件库的“复制链接”，即目录项详情的 `link` 字段） | 按 [http/spaces.md](http/spaces.md) 的空间权限判断：调 `GET /api/v1/spaces/{space_id}/entries/{entry_id}` |
+
+- 适用于卡片按钮、`link` 消息、Markdown 里的链接和文字消息里的网址。
+- 只认本服务器：地址的主机名和端口与客户端连接的服务器相同，路径完全符合上表。其他地址仍用系统浏览器打开（手机端用系统浏览器或 App 内浏览页）。
+- 打开时调对应的接口，按本人的权限判断；没有权限或已删除时提示“无权访问或内容已删除”，不显示任何内容。不做匿名链接，也不做给外部人员的链接。
 
 ## 文件引用
 
-`image`、`file`、`link` 里的文件引用：
+`image`、`file`、`sticker`、`link` 里的文件引用：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -181,7 +263,7 @@
 
 - 发送时只需填 `id`；服务端按文件记录补全 `name`、`size`、`mime`，客户端填的值被忽略。
 - 发送者必须能访问该文件：自己上传的、或自己有权下载的（例如转发别人发的文件）；否则返回 `not_found`。
-- 服务端可能为这条消息新建文件记录（例如转发、从文件库发到会话，同一份文件内容不重复存储），所以入库后的 `id` 可能和发送时填的不同；客户端以 `msg.send` 的响应和 `msg.push` 里的 `id` 为准，见 [http/files.md](http/files.md)「在消息里使用文件」。
+- 服务端可能为这条消息新建文件记录（例如转发、发表情、从文件库发到会话，同一份文件内容不重复存储），所以入库后的 `id` 可能和发送时填的不同；客户端以 `msg.send` 的响应和 `msg.push` 里的 `id` 为准，见 [http/files.md](http/files.md)「在消息里使用文件」。
 - `id` 为 0 表示降级期间发送的文件还没补传，客户端显示“文件未上传”，见 [offline.md](offline.md)。
 
 ## 引用
@@ -192,7 +274,7 @@
 | `seq` | number | 被引用消息的序号，客户端据此跳转 |
 | `sender_kind`、`sender_id` | string、number | 被引用消息的发送者 |
 | `kind` | string | 被引用消息的类型 |
-| `summary` | string | 摘要：文字取前 50 字；图片为“[图片]”；文件为“[文件] 文件名” |
+| `summary` | string | 摘要：文字取前 50 字；其余类型同「消息类型」表里的会话列表摘要，例如“[图片]”“[文件] 文件名”“[表情]” |
 
 - 发送时只需填 `msg_id`；其余字段由服务端从原消息补全，防止伪造引用内容。
 - 被引用的消息已撤回时，服务端返回的 `summary` 为空，客户端显示“该消息已撤回”。
@@ -205,8 +287,8 @@
  "recalled": {"by": 21, "at": "2027-01-11T02:41:03.120Z"}}
 ```
 
-- 已撤回的消息不再返回 `content`；审计员通过审计接口仍能看到原文。
-- 已撤回的文件、图片不能再下载。
+- 已撤回的消息不再返回 `content`；原文按保留期存档在服务端，任何接口都不再返回，也没有人能查询。
+- 已撤回的文件、图片、表情不能再下载。
 
 ## 完整示例
 
@@ -225,12 +307,11 @@
 }
 ```
 
-## 待确认
+## 可调的默认值
 
-1. **文字长度上限**：技术设计没有规定，本文按 5000 字；单帧大小上限一并在「网关、会话与消息写入」确定。
-2. **表情**：本文按 Unicode 表情处理，不做自定义表情包图片。
-3. **系统提示行**：原型只画了撤回提示；成员和群资料变化的提示行先全部显示。
-4. **转发与多选**：原型有“转发”“多选”。本文按逐条转发处理：客户端把原消息的内容作为新消息发出（文件填原文件 ID，服务端为目标会话建新的文件记录），不做“合并转发成聊天记录”。
-5. **`system` 发送者类型**：技术设计的 messages.sender\_kind 只列了 user、app、robot；本文为系统事件加了 `system`。
-6. **卡片按钮在应用内打开**：公告的会话通知卡片的“查看全文”按钮指向本服务器的 `/notices/{id}`，本文让客户端识别这个地址并在应用内打开；其余按钮仍用系统浏览器打开。
-7. **应用撤回的撤回人**：技术设计的撤回只考虑用户；应用经开放接口撤回自己发的消息时，本文用 `recalled.by_kind` 和 system 消息的 `actor_kind` 标出撤回人是应用（[open.md](open.md)）。
+下面的数值是默认值，实现时可按实测调整，改了要同步本文。
+
+- **文字长度上限**：`text` 正文最多 5000 字（技术设计没有规定；一条 5000 字的消息远小于 [ws.md](ws.md) 的单帧上限）。
+- **系统提示行**：成员、群资料、全员禁言变化的提示行全部显示（原型只画了撤回提示，先全部显示，试点后按反馈收敛）。
+- **聊天记录的大小**：一条聊天记录最多 100 条、标题最多 64 字（与多选转发的上限一致）。
+- **群机器人一条最多 @ 20 人**（防止机器人用 @ 刷屏）。

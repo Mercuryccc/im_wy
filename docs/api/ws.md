@@ -1,10 +1,10 @@
 # WebSocket 连接与帧
 
-**状态**：草案。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
+**状态**：草案。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「通信协议」「消息同步」「数据模型 · 关键设计」「安全设计 · 页面安全」，需求「即时通讯」「终端特性」，原型 Main、ChatActions、GroupSettings、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`；帧类型常量在 `frame_types.go`，消息在 `message.go`。
-- 消息的结构和各类型内容见 [messages.md](messages.md)；会话对象、群管理、历史分页、群已读状态见 [http/convs.md](http/convs.md)。
+- 消息的结构和各类型内容见 [messages.md](messages.md)；会话对象、群管理、历史分页、群已读状态、转发、提醒未读见 [http/convs.md](http/convs.md)；收藏表情见 [http/stickers.md](http/stickers.md)。
 - 文中标「待确认」的规则是本草案的提议，确认前按最保守的方式实现。
 
 ## 帧一览
@@ -22,7 +22,7 @@
 | `read.mark` | 客户端 → 服务端 | 上报已读 | 本文 |
 | `read.push` | 服务端 → 客户端 | 已读变化 | 本文 |
 | `conv.watch` | 客户端 → 服务端 | 声明当前打开的会话 | 本文 |
-| `event.push` | 服务端 → 客户端 | 事件：强制下线、置顶与免打扰同步、公告、文件库、证书等 | 本文「event.push 类型总表」，各 kind 的字段在负责的文件里 |
+| `event.push` | 服务端 → 客户端 | 事件：强制下线、会话设置同步、提醒未读、收藏表情、公告、文件库、证书等 | 本文「event.push 类型总表」，各 kind 的字段在负责的文件里 |
 | `sync.offline` | 客户端 → 服务端 | 恢复后补传降级期间的消息 | [offline.md](offline.md) |
 | `p2p.peers` | 服务端 → 客户端 | 降级用的地址表 | [offline.md](offline.md) |
 | `ai.delta` | 服务端 → 客户端 | AI 输出的增量文本 | [http/ai.md](http/ai.md) |
@@ -32,7 +32,7 @@
 - 地址：`wss://<服务器>/ws`；开发环境为 `ws://127.0.0.1:8080/ws`。
 - 先用 REST 接口登录拿到访问令牌和设备 ID（见 [http/auth.md](http/auth.md)），再建连。
 - 令牌放在 `auth` 帧里，不放在 URL 里，避免进入访问日志。
-- 每个设备同时只保持一条连接（见「关闭码」4009）。
+- 每个设备同时只保持一条连接（见「关闭码」4009，待确认 1）。
 
 ## 帧格式
 
@@ -47,7 +47,7 @@
 - `err` 的结构与 REST 失败响应里的 `err` 相同，通用错误码见 [README.md](README.md#通用错误码)。WebSocket 上没有 HTTP 状态和响应头，需要等待的秒数放在 `details.retry_after`。
 - 请求帧的类型未知或 `d` 不合法时，响应 `invalid_request`。客户端发来的、没有 `id` 的帧（`ping` 除外）服务端忽略。
 - 帧不是合法 JSON 或缺少 `t` 时，服务端以关闭码 4000 断开。
-- **大小上限**：客户端发出的单帧最大 1 MB（待确认），超过时服务端以关闭码 1009 断开。服务端发出的帧不设上限（`sync.msgs` 一页 200 条，最坏约 4 MB），客户端的读取上限不要低于 8 MB。
+- **大小上限**：客户端发出的单帧最大 1 MB，超过时服务端以关闭码 1009 断开。服务端发出的帧不设上限（`sync.msgs` 一页 200 条，最坏约 4 MB），客户端的读取上限不要低于 8 MB。
 - **处理顺序**：同一连接上的 `msg.send` 按收到的顺序处理和分配序号，客户端可以连续发出而不必逐条等待响应；其他请求可能并发处理，响应顺序不保证，客户端按 `id` 对应。
 - **未知字段**：双方都忽略不认识的字段；客户端遇到不认识的帧类型、`event.push` 的 `kind` 时忽略，不报错，以便服务端先升级。
 
@@ -60,7 +60,7 @@
    - 桌面端连续 30 秒连不上，进入降级模式，同时继续每 5 秒重试；手机端是否参与降级见 [offline.md](offline.md)。
    - 浏览器端连续 30 秒连不上，显示服务器不可达。
    - 只有建连失败、超时才计入这 30 秒；连上了但被关闭（4001、4003、4009 等）说明服务端可达，不进入降级。
-5. **令牌过期**：`auth` 返回 `unauthorized` 时，客户端先调用刷新接口拿新令牌，再重连；刷新失败则回登录页。连接建立后访问令牌到期，服务端不断开已认证的连接（待确认）；令牌被吊销（强制下线、停用、改密、移除终端）时服务端推送 `kicked` 后断开。
+5. **令牌过期**：`auth` 返回 `unauthorized` 时，客户端先调用刷新接口拿新令牌，再重连；刷新失败则回登录页。连接建立后访问令牌到期，服务端不断开已认证的连接，避免每 2 小时重连一次；令牌被吊销（强制下线、停用、改密、移除终端）时服务端推送 `kicked` 后断开。
 6. **强制下线**：服务端先推送 `event.push`（`kind` 为 `kicked`），再以关闭码 4003 断开。客户端清空令牌，回到登录页并提示原因，不自动重连。
 
 ### 关闭码
@@ -88,7 +88,7 @@
 | `token` | string | 是 | 访问令牌 |
 | `device_id` | string | 是 | 登录时服务端返回的设备 ID；须与令牌绑定的设备一致 |
 | `client_version` | string | 是 | 客户端版本号，例如 `"1.0.0"` |
-| `lan_addrs` | string[] | 参与降级的终端必填 | 本机局域网 IPv4 地址，降级直连用；Windows 桌面端必填，安卓、鸿蒙按 [offline.md](offline.md)；浏览器端不传 |
+| `lan_addrs` | string[] | 参与降级的终端必填 | 本机局域网 IPv4 地址，降级直连用；Windows 桌面端必填，安卓、鸿蒙按 [offline.md](offline.md)（待确认 2）；浏览器端不传 |
 | `p2p_port` | number | 参与降级的终端必填 | 本机直连端口，默认 47100；浏览器端不传 |
 
 成功时响应 `d`：
@@ -126,7 +126,7 @@
 
 ## msg.send
 
-客户端 → 服务端，发一条消息。用户只能发 `text`、`image`、`file`（[messages.md](messages.md#消息类型)）。
+客户端 → 服务端，发一条消息。用户只能发 `text`、`image`、`file`、`sticker`（[messages.md](messages.md#消息类型)）；多选转发、合并转发用 [http/convs.md](http/convs.md#post-apiv1convsconv_idforward) 的转发接口。
 
 请求 `d`：
 
@@ -134,9 +134,10 @@
 | --- | --- | --- | --- |
 | `id` | string | 是 | 消息 ID：客户端生成的 UUIDv7，小写带连字符；重发时用同一个 |
 | `conv_id` | number | 是 | 会话 ID |
-| `kind` | string | 是 | `text`、`image`、`file` |
-| `content` | object | 是 | 内容，结构见 [messages.md](messages.md#消息类型)；引用只填 `quote.msg_id`，文件只填 `file.id`，其余由服务端补全 |
+| `kind` | string | 是 | `text`、`image`、`file`、`sticker` |
+| `content` | object | 是 | 内容，结构见 [messages.md](messages.md#消息类型)；引用只填 `quote.msg_id`，文件和表情只填 `file.id`，其余由服务端补全 |
 | `hlc` | string | 否 | 本机 HLC，十进制字符串；在线发送时服务端用自己的 HLC 覆盖 |
+| `model_id` | string | 否 | 只对 AI 对话里的提问有效：从本人可选的模型里选一个（[http/ai.md](http/ai.md)），不带时用该能力的首选；发往其他会话时忽略 |
 
 成功时响应 `d`：
 
@@ -145,30 +146,34 @@
 | `seq` | number | 服务端分配的会话内序号 |
 | `hlc` | string | 服务端写库时的 HLC，十进制字符串 |
 | `created_at` | string | 服务端写库时间 |
-| `content` | object | 服务端补全后的内容：文件引用补上 `name`、`size`、`mime`，引用回复补上摘要等。转发文件时服务端为本会话新建文件记录，`file.id` 会变（[http/files.md](http/files.md)「在消息里使用文件」），发送端以这里为准，因为发出这条消息的连接收不到它的 `msg.push` |
+| `content` | object | 服务端补全后的内容：文件引用补上 `name`、`size`、`mime`，引用回复补上摘要等。转发文件、发表情时服务端为本会话新建文件记录，`file.id` 会变（[http/files.md](http/files.md)「在消息里使用文件」），发送端以这里为准，因为发出这条消息的连接收不到它的 `msg.push` |
 
 错误：
 
 | code | 含义 | details |
 | --- | --- | --- |
-| `invalid_request` | 字段缺失或格式不对；`id` 不是 UUIDv7；`kind` 不是 `text`、`image`、`file`；文字超过 5000 字；@ 了不在会话里的人；在单聊或应用会话里 @所有人；引用的消息不在本会话或本人看不到 | `fields`，如 `{"content.text": "too_long"}`、`{"content.quote.msg_id": "not_found"}` |
+| `invalid_request` | 字段缺失或格式不对；`id` 不是 UUIDv7；`kind` 不是 `text`、`image`、`file`、`sticker`；文字超过 5000 字；@ 了不在会话里的人；在单聊、应用会话或文件传输助手里 @所有人；引用的消息不在本会话或本人看不到；表情不是支持的图片或超过大小上限 | `fields`，如 `{"content.text": "too_long"}`、`{"content.quote.msg_id": "not_found"}` |
 | `not_found` | 会话不存在或你从没加入过；引用的文件不存在或你无权使用 | — |
 | `not_member` | 你已退出、被移出，或群已解散 | `status`：`left`、`removed`、`dissolved` |
+| `conv_muted` | 群开启了全员禁言，你是普通成员 | — |
 | `forbidden` | 普通成员 @所有人；普通应用的通知会话不能回复；单聊双方在通讯录里互相看不到 | — |
 | `peer_disabled` | 单聊对方账号已停用 | — |
 | `conflict` | 这个消息 ID 已被别的会话或别的发送者用过 | — |
 | `rate_limited` | 超过每人每秒 20 条 | `retry_after`：秒 |
 
-AI 助手会话里发消息的额外错误（额度、排队、暂不可用）见 [http/ai.md](http/ai.md)。
+AI 对话里发消息的额外错误（额度、排队、暂不可用、所选模型不可用）见 [http/ai.md](http/ai.md)。
 
 服务端规则：
 
 - **序号**：在一个事务里分配序号、写库，提交后推送（技术设计「会话序号」）。
-- **幂等**：同一发送者在同一会话里重复发送同一 `id`，只入库一次，返回第一次的 `seq`、`hlc`、`created_at`，不再推送；同一 `id` 出现在别的会话或别的发送者时返回 `conflict`（待确认）。
+- **幂等**：同一发送者在同一会话里重复发送同一 `id`，只入库一次，返回第一次的 `seq`、`hlc`、`created_at`，不再推送；同一 `id` 出现在别的会话或别的发送者时返回 `conflict`，防止借用别人的消息 ID。
 - **HLC**：在线消息一律用服务端 HLC，所以显示顺序与序号一致。
 - **@**：`mentions` 只能是本会话在会话中的成员；`mention_all` 只有群主和群管理员能用。被 @ 的人（@所有人时全体成员）的 `mention_seq` 更新为这条消息的序号（[http/convs.md](http/convs.md#会话对象)）。
 - **单聊**：对方账号已停用时拒绝；双方任一方能在通讯录里看到另一方才能发（[http/convs.md](http/convs.md#通讯录可见性)）。
 - **应用会话**：普通应用的会话不能发；AI 助手的会话按 [http/ai.md](http/ai.md)。
+- **全员禁言**：群开启了全员禁言（`mute_all`）时，只有群主和群管理员能发，普通成员返回 `conv_muted`；应用、群机器人和群里 @AI 助手后 AI 的回答不受影响（[http/convs.md](http/convs.md#patch-apiv1convsconv_id)）。
+- **文件传输助手**：`self` 会话按单聊的规则发，不能 @ 人。
+- **转发**：单条转发可以直接用 `msg.send` 把原消息的内容作为新消息发出（文件、表情填原文件 ID，服务端为本会话新建文件记录）；多选转发、合并转发和转发 AI 回答用 [http/convs.md](http/convs.md#post-apiv1convsconv_idforward) 的转发接口，由服务端按消息 ID 组装。
 - 发送不会自动推进本人的 `read_seq`；本人发的消息不计入本人的未读数。
 
 客户端规则（技术设计「发送可靠性」）：
@@ -193,22 +198,22 @@ AI 助手会话里发消息的额外错误（额度、排队、暂不可用）�
 服务端 → 客户端，新消息。`d` 是一条完整的[消息对象](messages.md#消息对象)。
 
 - **推送对象**：该会话里状态为 `active` 的成员的全部在线终端，包括发送者自己的其他终端，不包括发出 `msg.send` 的那条连接。
-- **system 消息**：建群、加人、移人、退群、改群资料、转让群主、设管理员、解散、撤回，都以 `system` 消息推送（[messages.md](messages.md#system)），推送给谁见 [http/convs.md](http/convs.md#写操作与-system-事件)；被移出、退群的人也收到这一条。操作人发起 REST 请求的终端同样会收到。
+- **system 消息**：建群、加人、移人、退群、改群资料、开关全员禁言、转让群主、设管理员、解散、撤回，以及部门群随组织变化的自动调整，都以 `system` 消息推送（[messages.md](messages.md#system)），推送给谁见 [http/convs.md](http/convs.md#写操作与-system-事件)；被移出、退群的人也收到这一条。操作人发起 REST 请求的终端同样会收到。
 - **应用、机器人、AI 的消息**也走 `msg.push`；AI 回答生成过程中的增量见 `ai.delta`（[http/ai.md](http/ai.md)）。
 
 客户端处理（技术设计「序号与补齐」）。每个会话记一个本地最大序号 `local_max_seq`，本地还没有消息时取会话的 `joined_seq`：
 
 | 情况 | 处理 |
 | --- | --- |
-| 本地没有这个 `conv_id` | 调 [GET /api/v1/convs/{conv_id}](http/convs.md#get-apiv1convsconv_id) 取会话对象，加入会话列表，再按下面处理 |
+| 本地没有这个 `conv_id`，或本人已把它从列表移除 | 调 [GET /api/v1/convs/{conv_id}](http/convs.md#get-apiv1convsconv_id) 取会话对象，加入会话列表（新消息使 `max_seq` 超过 `hidden_seq`，会话重新出现），再按下面处理 |
 | `seq` 等于 `local_max_seq + 1` | 追加，`local_max_seq` 更新为 `seq` |
 | `seq` 大于 `local_max_seq + 1` | 有缺口：先缓存这条，用 `sync.msgs` 从 `local_max_seq` 补齐 |
 | `seq` 不大于 `local_max_seq` | 重复推送，丢弃；本地有同一 `id` 但没有序号的降级消息时，按 [offline.md](offline.md) 合并 |
 
-- `kind` 为 `system` 时更新本地会话资料：成员、群名、公告、群主、角色；`user_ids` 含本人的 `member_removed` 把本人状态改为 `removed`，本人发起的 `member_left` 改为 `left`，`group_dissolved` 改为 `dissolved`，之后不能再发消息。字段不够时重新取会话详情。
+- `kind` 为 `system` 时更新本地会话资料：成员、群名、公告、全员禁言、群主、角色；`user_ids` 含本人的 `member_removed` 把本人状态改为 `removed`，本人发起的 `member_left` 改为 `left`，`group_dissolved` 改为 `dissolved`，之后不能再发消息。字段不够时重新取会话详情。
 - `system` 的 `recall`：把 `msg_id` 对应的原消息换成撤回提示，删除本地缓存的原内容（[messages.md](messages.md#system)）。
 - 不是本人发的、不是 `system` 的消息，且该会话当前不在屏幕上时，未读数加 1；`mentions` 含本人或 `mention_all` 为 true 时记下 `mention_seq`。
-- 提醒：开了免打扰的会话不弹窗、不响铃；@本人、@所有人、群公告（`group_notice`）仍提醒。
+- 提醒：开了免打扰的会话不弹窗、不响铃；@本人、@所有人、群公告（`group_notice`）仍提醒，提醒未读见「msg\_remind」。
 
 ## sync.convs
 
@@ -216,14 +221,14 @@ AI 助手会话里发消息的额外错误（额度、排队、暂不可用）�
 
 - 请求：`d` 省略或为 `{}`。
 - 成功时响应 `d`：`{"items": [会话对象, ...]}`，会话对象见 [http/convs.md](http/convs.md#会话对象)，按置顶优先、最后一条消息时间倒序。
-- 返回全部会话，含已退出、被移出、群已解散的；不含还没有任何消息的单聊和应用会话（待确认）。一人通常不超过几百个，不分页。
+- 返回本人的会话，含已退出、被移出、群已解散的；不含还没有任何消息的单聊、应用会话和文件传输助手（避免对方刚点开、还没发消息的单聊出现在列表里），也不含本人从列表移除、之后没有新消息的会话（`max_seq` 不大于 `hidden_seq`，[http/convs.md](http/convs.md#从列表移除)）。一人通常不超过几百个，不分页。
 
 客户端处理：
 
-- 用响应替换本地的会话资料、置顶、免打扰、`read_seq`、未读数和 `mention_seq`。
+- 用响应替换本地的会话资料、置顶、免打扰、`read_seq`、未读数和 `mention_seq`。AI 对话也在里面（带 `title`），客户端不在主会话列表里逐个显示，只显示一个“AI 助手”入口（[http/ai.md](http/ai.md)）。
 - `max_seq` 大于本地 `local_max_seq` 的会话，按最近活跃顺序用 `sync.msgs` 补齐。浏览器端不保存消息，只在打开会话时拉取；会话列表直接用 `last_msg` 显示摘要。
 - 桌面端首次登录时，每个会话预取最近 200 条：`after_seq` 取 `max(max_seq - 200, joined_seq)`。
-- 本地有、响应里没有的会话，从会话列表移除。
+- 本地有、响应里没有的会话，从会话列表移除；桌面端本地缓存的消息保留，会话重新出现时照常显示。
 
 ## sync.msgs
 
@@ -352,12 +357,12 @@ AI 助手会话里发消息的额外错误（额度、排队、暂不可用）�
 | `recalled.by` | number | 撤回人的用户 ID |
 | `recalled.at` | string | 撤回时间 |
 
-- 谁能撤回（需求「即时通讯 · 撤回」）：
+- 谁能撤回（需求「即时通讯」的撤回规则）：
   - 发送者本人，在撤回时限内；时限由系统管理员设置，默认 2 分钟（[http/admin.md](http/admin.md) 消息与文件设置的 `recall_window`）。
   - 群主和群管理员，随时可以撤回本群任何人的消息，包括应用和群机器人发的。
   - 单聊里不能撤回对方的消息；应用会话里只能撤回自己发的。应用撤回自己的消息走开放接口（[open.md](open.md)）。
-- 时限从消息的 HLC 时间（高 48 位的毫秒）算起：在线消息与 `created_at` 相同；降级补传的消息按当时发出的时间算（待确认）。
-- 服务端：把原消息标为已撤回（`recalled_at`、`recalled_by`），在会话里追加一条 `system` 消息（`event` 为 `recall`，带 `actor_id`、`msg_id`、`msg_sender_id`），推送给在会话中的成员，含撤回人自己的全部终端；搜索里排除这条消息，消息里的文件不能再下载；原文保留在服务端供审计。
+- 时限从消息的 HLC 时间（高 48 位的毫秒）算起：在线消息与 `created_at` 相同；降级补传的消息按当时发出的时间算，补传后通常已超时，只有群主和群管理员能撤回。
+- 服务端：把原消息标为已撤回（`recalled_at`、`recalled_by`），在会话里追加一条 `system` 消息（`event` 为 `recall`，带 `actor_id`、`msg_id`、`msg_sender_id`），推送给在会话中的成员，含撤回人自己的全部终端；搜索里排除这条消息，消息里的文件不能再下载；原文按保留期存档在服务端，任何接口都不再返回。
 - 已经撤回过的消息再撤回，返回原来的 `recalled`，不再追加事件。
 - `system` 消息不能撤回。
 
@@ -397,19 +402,22 @@ AI 助手会话里发消息的额外错误（额度、排队、暂不可用）�
 | kind | 用途 | 负责 | 字段定义 |
 | --- | --- | --- | --- |
 | `kicked` | 强制下线，随后以 4003 断开 | IM（`WSKickedEvent`）；由「账号、组织与登录 · 账号、登录与终端」和「管理后台与审计 · 管理后台接口」触发 | 本文「kicked」 |
-| `conv_settings` | 置顶、免打扰的多端同步 | IM | 本文「conv\_settings」 |
+| `conv_settings` | 置顶、免打扰、从列表移除的多端同步 | IM（`ConvSettingsEvent`） | 本文「conv\_settings」 |
+| `msg_remind` | 消息发送者单独提醒本人查看一条还没读的消息 | IM（`MsgRemindEvent`） | 本文「msg\_remind」 |
+| `stickers_changed` | 本人的收藏表情有变化，客户端重新取列表 | IM（`StickersChangedEvent`，在 sticker.go） | [http/stickers.md](http/stickers.md#stickers_changed) |
 | `device_wipe` | 远程擦除本终端的本地数据，随后以 4003 断开 | 后台（`AdminDeviceWipeEvent`） | [http/admin.md](http/admin.md#device_wipe) |
-| `retention` | 保留期清理后通知终端删除早于截止时间的本地缓存；`auth` 成功后只要开启了清理也推一次 | 后台（`MonitorRetentionEvent`） | [http/monitor.md](http/monitor.md#retention) |
+| `retention` | 保留期清理后通知终端删除早于截止时间的本地缓存（`files_before` 只针对聊天文件，文件库、公告附件、头像、表情不受影响）；`auth` 成功后只要开启了清理也推一次 | 后台（`MonitorRetentionEvent`） | [http/monitor.md](http/monitor.md#retention) |
 | `org_changed` | 组织数据或可见性规则有变化，客户端重新同步通讯录 | 账号（`EventOrgChanged`） | [http/org.md](http/org.md) |
-| `presence_*` | 在线状态变化（如需要；目前不推送，客户端定时查询） | 账号 | [http/org.md](http/org.md) |
+| `presence_*` | 不做：在线状态不推送，客户端每 60 秒查一次 | 账号 | [http/org.md](http/org.md) |
 | `notice_new`、`notice_recalled`、`notice_state` | 新公告送达、公告撤回、本人在其他终端读了或点了“已阅” | 公告（`EventNotice…`） | [http/notices.md](http/notices.md) |
-| `space_entries_changed`、`space_updated` | 文件库目录变化、空间本身或我的权限变化 | 公告（`EventSpace…`） | [http/spaces.md](http/spaces.md) |
+| `space_entries_changed`、`space_updated` | 文件库目录变化；`space_updated`：共享名单增减或改权限、空间状态变化、空间被删除、彻底删除后已用容量变化 | 公告（`EventSpace…`） | [http/spaces.md](http/spaces.md) |
 | `ca_crl`、`ca_renew` | 吊销列表更新、要求立即续期设备证书 | 文件（`CACRLEvent`、`CARenewEvent`） | [offline.md](offline.md) |
 | `card_updated` | 应用更新了已发出的卡片 | 开放（`OpenCardUpdatedEvent`） | [open.md](open.md) |
-| `ai_*` | 留给 AI 模块；目前没有，生成中的文字走 `ai.delta` 帧 | AI | [http/ai.md](http/ai.md) |
+| `ai_chat_updated` | AI 对话的标题变了（重命名或自动取标题），推给本人全部在线终端 | AI（`AIChatUpdatedEvent`） | [http/ai.md](http/ai.md#ai_chat_updated) |
+| `ai_*` | 留给 AI 模块；生成中的文字走 `ai.delta` 帧 | AI | [http/ai.md](http/ai.md) |
 
-- 技术设计「帧类型」把撤回、成员变化、群信息变化也列在 `event.push` 里。本文改为在会话里追加 `system` 消息、经 `msg.push` 推送（见「msg.push」）：它们占序号，推送丢了也能按序号补齐，离线终端通过正常同步得知，不需要另一套补发机制。被移出群、群解散也这样得知：被移出的人和全体成员都会收到 `member_removed` 或 `group_dissolved`，重连后 `sync.convs` 里的 `status` 也已改变。
-- `conv_*` 前缀留给本模块，以后新增的会话类事件都用它。
+- 撤回、成员变化、群信息变化（含全员禁言）不走 `event.push`，而是在会话里追加 `system` 消息、经 `msg.push` 推送（见「msg.push」）：它们占序号，推送丢了也能按序号补齐，离线终端通过正常同步得知，不需要另一套补发机制。被移出群、群解散也这样得知：被移出的人和全体成员都会收到 `member_removed` 或 `group_dissolved`，重连后 `sync.convs` 里的 `status` 也已改变。
+- 前缀分别留给负责的模块：`conv_*`、`msg_*`、`stickers_*` 归本模块，`notice_*`、`space_*` 归公告，`ca_*` 归文件，`ai_*` 归 AI，`presence_*`、`org_*` 归账号。新增 kind 时同步更新本表。
 
 ### kicked
 
@@ -438,7 +446,7 @@ AI 助手会话里发消息的额外错误（额度、排队、暂不可用）�
 
 ### conv\_settings
 
-服务端 → 客户端，本人在某个终端改了会话的置顶或免打扰（[PATCH /api/v1/convs/{conv_id}/settings](http/convs.md#patch-apiv1convsconv_idsettings)）后，推送给本人的全部在线终端，含发起修改的终端。
+服务端 → 客户端，本人在某个终端改了会话的置顶、免打扰，或把会话从列表移除（[PATCH /api/v1/convs/{conv_id}/settings](http/convs.md#patch-apiv1convsconv_idsettings)）后，推送给本人的全部在线终端，含发起修改的终端。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -446,23 +454,45 @@ AI 助手会话里发消息的额外错误（额度、排队、暂不可用）�
 | `conv_id` | number | 会话 ID |
 | `pinned` | boolean | 修改后的置顶状态 |
 | `muted` | boolean | 修改后的免打扰状态 |
+| `hidden_seq` | number | 修改后的“从列表移除”序号，0 表示没有移除 |
 
 - 客户端直接用推送的值覆盖本地；重复收到无害。
+- 会话的 `max_seq` 不大于 `hidden_seq` 时，客户端把它从会话列表里去掉（[http/convs.md](http/convs.md#从列表移除)）；之后收到这个会话的 `msg.push` 时重新显示。
 - 离线的终端在下次 `sync.convs` 时拿到最新值。
 
 ```json
-{"t": "event.push", "d": {"kind": "conv_settings", "conv_id": 1024, "pinned": true, "muted": false}}
+{"t": "event.push", "d": {"kind": "conv_settings", "conv_id": 1024, "pinned": true, "muted": false, "hidden_seq": 0}}
+```
+
+### msg\_remind
+
+服务端 → 客户端，消息发送者在已读名单里“单独提醒未读的人”（[POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind](http/convs.md#post-apiv1convsconv_idmessagesmsg_idremind)）后，推给被提醒的人当时在线的全部终端。不保存，不在线的终端不补发。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `kind` | string | 固定为 `"msg_remind"` |
+| `conv_id` | number | 消息所在的会话 |
+| `msg_id` | string | 被提醒查看的消息 ID |
+| `seq` | number | 这条消息的序号，客户端据此跳转 |
+| `sender` | object | 发出提醒的人（`UserRef`），即这条消息的发送者 |
+| `summary` | string | 消息摘要，规则同引用回复的 `summary`（[messages.md](messages.md#引用)） |
+
+- 客户端弹强提醒：桌面端弹出提醒窗口并响铃，手机端发通知，浏览器端在页面内弹出提醒；会话开了免打扰也提醒。点开后打开会话并定位到这条消息。
+- 本人已经读过这条消息（本地 `read_seq` 不小于 `seq`）时，客户端可以不弹。
+- 不产生聊天消息，也不改变未读数。
+
+```json
+{"t": "event.push", "d": {"kind": "msg_remind", "conv_id": 1024, "msg_id": "0193f2c4-7a1e-7c3b-9f00-2b6c1d4e5f60", "seq": 356, "sender": {"id": 21, "display_name": "李娜"}, "summary": "明天上午十点评审，地点三楼 301，记得带电脑。"}}
 ```
 
 ## 待确认
 
-1. **关闭码**：技术设计没有规定关闭码。本文的 4000、4001、4003、4008、4009、4010 是自定的草案（4010 采纳 [http/client.md](http/client.md) 的提议），1001、1009、1011 用 WebSocket 标准含义；「即时通讯 · 网关、会话与消息写入」实现时定稿。
-2. **同一设备的第二条连接**：本文定为新连接替换旧连接，旧连接以 4009 关闭。浏览器端同一浏览器开多个标签页时共用设备 ID，后开的标签页会挤掉先开的；是否改为允许多个标签页同时在线，需 C 在「账号、组织与登录 · 连接层、登录与注册页」里一并确认。
-3. **单帧大小上限**：技术设计没有规定。本文定为客户端发出的单帧最大 1 MB，足够一条 5000 字的消息；`sync.offline` 分批时还要按字节数控制每批大小（[offline.md](offline.md)）。服务端发出的帧不设上限。
-4. **kicked 的提示文案**：原型里没有对应界面，表中的 msg 是草拟的，按界面规则用短句说明发生了什么和怎么办。`self_logout` 按 [http/auth.md](http/auth.md) 的提议加入。
-5. **连接期间访问令牌到期**：本文不断开已认证的连接（令牌被吊销时才断开），避免每 2 小时重连一次；如要求到期即断开，客户端须在到期前刷新令牌并重连。
-6. **消息 ID 冲突**：技术设计只说同一消息重复提交返回已有序号。本文限定为同一发送者、同一会话；其他情况返回 `conflict`，防止借用别人的消息 ID。
-7. **sync.convs 不返回没有消息的单聊和应用会话**：避免对方刚点开、还没发消息的单聊出现在列表里。
-8. **撤回时限的起算点**：本文按消息的 HLC 时间算，降级补传的消息按当时发出的时间，补传后通常已超时；只有群主和群管理员能撤回。
-9. **撤回、成员变化、群信息变化不走 event.push**：见「event.push 类型总表」下的说明，需技术负责人确认后同步改技术设计「帧类型」。
-10. **手机端的 `lan_addrs`、`p2p_port`**：安卓能否参与降级以「验证：手机端降级直连」的结论为准，届时由 [offline.md](offline.md) 定是否必填。
+1. **同一设备的第二条连接**：本文定为新连接替换旧连接，旧连接以 4009 关闭。浏览器端同一浏览器开多个标签页时共用设备 ID，后开的标签页会挤掉先开的；是否改为允许多个标签页同时在线，由 C 的「账号、组织与登录 · 连接层、登录与注册页」确认。
+2. **手机端的 `lan_addrs`、`p2p_port`**：安卓、鸿蒙能否参与降级以「工程与技术验证 · 验证：手机端降级直连」的结论为准，届时由 [offline.md](offline.md) 定是否必填。
+
+## 可调的默认值
+
+下面的数值是默认值，实现时可按实测调整，改了要同步本文。
+
+- **单帧大小上限**：客户端发出的单帧最大 1 MB（足够一条 5000 字的消息；`sync.offline` 分批时还要按字节数控制每批大小，见 [offline.md](offline.md)）；服务端发出的帧不设上限。
+- **kicked 的提示文案**：「kicked」表中的 msg 是草拟的（原型里没有对应界面，按界面规则用短句说明发生了什么和怎么办）。

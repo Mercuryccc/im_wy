@@ -3,7 +3,7 @@ package protocol
 import "time"
 
 // 搜索接口的结构，含义、权限和示例见 docs/api/http/search.md。
-// 联系人和群在客户端本地搜索；后台人员检索见 admin.md，审计检索见 audit.md，知识库检索见 ai.md。
+// 联系人和群在客户端本地搜索；后台人员检索见 admin.md，知识库检索见 ai.md。
 
 // 排序方式（Search…Query.Sort）。
 const (
