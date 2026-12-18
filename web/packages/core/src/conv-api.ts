@@ -1,0 +1,119 @@
+/**
+ * 会话与群管理接口（docs/api/http/convs.md）：会话列表、聊天区、通讯录、群设置共用。
+ * 实时部分（发消息、同步、已读推送、撤回）走 WebSocket，在 SyncEngine 里。
+ */
+import type {
+  Conv,
+  ConvAddMembersRequest,
+  ConvCommonGroupsQuery,
+  ConvCommonGroupsResponse,
+  ConvCreateGroupRequest,
+  ConvDirectRequest,
+  ConvForwardRequest,
+  ConvForwardResponse,
+  ConvHistoryQuery,
+  ConvHistoryResponse,
+  ConvMembersResponse,
+  ConvReadsResponse,
+  ConvSettings,
+  ConvSettingsRequest,
+  ConvTransferOwnerRequest,
+  ConvUpdateRequest,
+  MsgRemindRequest,
+  MsgRemindResponse,
+} from '@im/protocol'
+import type { RestClient } from './rest'
+
+export class ConvApi {
+  private readonly rest: RestClient
+
+  constructor(rest: RestClient) {
+    this.rest = rest
+  }
+
+  /** 获取或创建与某人的单聊（通讯录“发消息”、资料卡、从群成员发起单聊）。 */
+  direct(req: ConvDirectRequest): Promise<Conv> {
+    return this.rest.post('/convs/direct', req)
+  }
+
+  /** 获取或创建本人的文件传输助手（每人一个，第一次使用时建立）。 */
+  selfConv(): Promise<Conv> {
+    return this.rest.post('/convs/self')
+  }
+
+  createGroup(req: ConvCreateGroupRequest): Promise<Conv> {
+    return this.rest.post('/convs/groups', req)
+  }
+
+  /** 会话详情：收到不认识的 conv_id 的推送、群资料变化的 system 消息、打开群设置时调。 */
+  get(convId: number): Promise<Conv> {
+    return this.rest.get(`/convs/${convId}`)
+  }
+
+  /** 改群名、群公告，开关全员禁言；只改请求里出现的字段，群主和群管理员能调。 */
+  update(convId: number, req: ConvUpdateRequest): Promise<Conv> {
+    return this.rest.patch(`/convs/${convId}`, req)
+  }
+
+  /** 成员列表（含角色），不分页；群设置的成员管理、@ 成员选择、已读名单的姓名用它。 */
+  members(convId: number): Promise<ConvMembersResponse> {
+    return this.rest.get(`/convs/${convId}/members`)
+  }
+
+  addMembers(convId: number, req: ConvAddMembersRequest): Promise<Conv> {
+    return this.rest.post(`/convs/${convId}/members`, req)
+  }
+
+  /** 移出一名成员：响应 204。 */
+  removeMember(convId: number, userId: number): Promise<void> {
+    return this.rest.delete(`/convs/${convId}/members/${userId}`)
+  }
+
+  setAdmin(convId: number, userId: number): Promise<void> {
+    return this.rest.put(`/convs/${convId}/admins/${userId}`)
+  }
+
+  unsetAdmin(convId: number, userId: number): Promise<void> {
+    return this.rest.delete(`/convs/${convId}/admins/${userId}`)
+  }
+
+  transferOwner(convId: number, req: ConvTransferOwnerRequest): Promise<void> {
+    return this.rest.post(`/convs/${convId}/transfer-owner`, req)
+  }
+
+  leave(convId: number): Promise<void> {
+    return this.rest.post(`/convs/${convId}/leave`)
+  }
+
+  dissolve(convId: number): Promise<void> {
+    return this.rest.post(`/convs/${convId}/dissolve`)
+  }
+
+  /** 本人设置：置顶、免打扰、从列表移除；只改出现的字段，返回修改后的三项。 */
+  settings(convId: number, req: ConvSettingsRequest): Promise<ConvSettings> {
+    return this.rest.patch(`/convs/${convId}/settings`, req)
+  }
+
+  /** 历史消息向上翻页，或按消息 ID 取（msg_ids 由 RestClient 用逗号连接）。 */
+  history(convId: number, query: ConvHistoryQuery = {}): Promise<ConvHistoryResponse> {
+    return this.rest.get(`/convs/${convId}/messages`, { ...query, msg_ids: query.msg_ids })
+  }
+
+  /** 单独提醒还没读这条消息的人（发送者本人、3 天内的消息、30 分钟一次）。 */
+  remind(convId: number, msgId: string, req: MsgRemindRequest = {}): Promise<MsgRemindResponse> {
+    return this.rest.post(`/convs/${convId}/messages/${msgId}/remind`, req)
+  }
+
+  forward(convId: number, req: ConvForwardRequest): Promise<ConvForwardResponse> {
+    return this.rest.post(`/convs/${convId}/forward`, req)
+  }
+
+  /** 全部在会话中成员的已读位置快照；打开会话时先 conv.watch 再调它，之后靠 read.push。 */
+  reads(convId: number): Promise<ConvReadsResponse> {
+    return this.rest.get(`/convs/${convId}/reads`)
+  }
+
+  commonGroups(query: ConvCommonGroupsQuery): Promise<ConvCommonGroupsResponse> {
+    return this.rest.get('/convs/common-groups', query)
+  }
+}

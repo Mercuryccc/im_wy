@@ -14,7 +14,7 @@
  * - conv_settings 多端同步置顶/免打扰/从列表移除；msg_remind 强提醒
  *   （本人已读则不弹，同一条消息 30 分钟内不重复提醒）；retention 删本地缓存。
  */
-import type { Frame } from '@im/protocol'
+import type { Frame, SystemContent } from '@im/protocol'
 import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import type { ImClient } from './client'
@@ -113,6 +113,9 @@ export class SyncEngine {
   private myId = 0
   private openedConvId = 0
   private started = false
+  /** start/stop 的代数：登出后仍在飞行中的对账、补拉、发送结果一律丢弃。 */
+  private gen = 0
+  private offs: Array<() => void> = []
   private reconciling: Promise<void> | undefined
   /** 拉取中的会话（防止重复补拉）。 */
   private readonly filling = new Set<number>()
@@ -160,15 +163,40 @@ export class SyncEngine {
     if (this.started) return
     this.started = true
     this.myId = this.client.user?.id ?? 0
-    this.client.onPush((frame) => this.handlePush(frame))
-    this.client.onStateChange((state) => {
-      if (state === 'online') {
-        void this.reconcile()
-      } else if (state === 'reconnecting' || state === 'degraded') {
-        // 断线：队列暂停（flush 在 reconcile 后触发）
-      }
-    })
+    this.offs.push(this.client.onPush((frame) => this.handlePush(frame)))
+    this.offs.push(
+      this.client.onStateChange((state) => {
+        if (state === 'online') {
+          void this.reconcile()
+        } else if (state === 'reconnecting' || state === 'degraded') {
+          // 断线：队列暂停（flush 在 reconcile 后触发）
+        }
+      }),
+    )
     if (this.client.state === 'online') void this.reconcile()
+  }
+
+  /**
+   * 登出或远程擦除：停掉重试计时、退订推送、清空发送队列与本地状态。
+   * 换账号重新登录后再 start()，会按新用户重新对账。
+   */
+  stop(): void {
+    this.started = false
+    this.gen += 1
+    for (const off of this.offs) off()
+    this.offs = []
+    for (const item of this.outbox) if (item.retryTimer) clearTimeout(item.retryTimer)
+    for (const timer of this.markTimers.values()) clearTimeout(timer)
+    this.outbox.length = 0
+    this.early.clear()
+    this.pendingMarks.clear()
+    this.markTimers.clear()
+    this.remindedWall.clear()
+    this.filling.clear()
+    this.openedConvId = 0
+    this.reconciling = undefined
+    this.flushing = false
+    void this.store.clear()
   }
 
   // ---- 会话列表 ----
@@ -204,9 +232,11 @@ export class SyncEngine {
   /** 认证成功后对账：sync.convs 替换会话资料 → 冲洗发送队列 → 补齐打开的会话。 */
   async reconcile(): Promise<void> {
     if (this.reconciling) return this.reconciling
+    const gen = this.gen
     this.reconciling = (async () => {
       try {
         const res = (await this.client.wsRequest('sync.convs', {})) as { items: StoredConversation[] }
+        if (gen !== this.gen) return
         const remote = new Set<number>()
         for (const conv of res.items) {
           remote.add(conv.id)
@@ -220,8 +250,10 @@ export class SyncEngine {
         this.events.emit('conversations', undefined)
         this.flushOutbox()
         if (this.openedConvId) void this.ensureFilled(this.openedConvId)
+      } catch {
+        // 对账失败：连接状态变化后会再触发
       } finally {
-        this.reconciling = undefined
+        if (gen === this.gen) this.reconciling = undefined
       }
     })()
     return this.reconciling
@@ -297,6 +329,7 @@ export class SyncEngine {
   // ---- 推送处理 ----
 
   private handlePush(frame: Frame): void {
+    if (!this.started) return
     const d = frame.d as Record<string, unknown> | undefined
     if (!d) return
     switch (frame.t) {
@@ -357,13 +390,17 @@ export class SyncEngine {
 
   /** 消息入库 + 会话状态联动（未读、mention、last_msg、system 联动）。 */
   private async applyMessage(msg: StoredMessage): Promise<void> {
-    // system 的 recall：把原消息替换为撤回提示
+    // system 的 recall：把原消息替换为撤回提示（撤回人是事件里的 actor，system 消息的 sender_id 恒为 0）
     if (msg.kind === 'system') {
-      const content = msg.content as { event?: string; msg_id?: string } | undefined
+      const content = msg.content as SystemContent | undefined
       if (content?.event === 'recall' && content.msg_id) {
         const orig = await this.store.getMessage(msg.conv_id, content.msg_id)
         if (orig) {
-          await this.store.putMessage({ ...orig, content: undefined, recalled: { by: msg.sender_id ?? 0, at: msg.created_at ?? '' } })
+          await this.store.putMessage({
+            ...orig,
+            content: undefined,
+            recalled: { by_kind: content.actor_kind, by: content.actor_id ?? 0, at: msg.created_at ?? '' },
+          })
           this.events.emit('messages', msg.conv_id)
         }
       }
@@ -476,6 +513,12 @@ export class SyncEngine {
       local: { status: 'sending' },
     }
     await this.store.putMessage(msg)
+    // 会话列表立刻显示“我：…”，不等服务端确认
+    const existing = await this.store.getConversation(convId)
+    if (existing) {
+      await this.store.putConversation({ ...existing, last_msg: msg })
+      this.events.emit('conversations', undefined)
+    }
     this.events.emit('messages', convId)
     this.outbox.push({ msgId: id, convId, kind, content, hlc, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
     this.flushOutbox()
@@ -505,11 +548,13 @@ export class SyncEngine {
     const item = this.outbox[0]
     if (!item) return
     this.flushing = true
+    const gen = this.gen
 
     const finish = (status: 'sent' | 'failed', errorMsg?: string) => {
       this.outbox.shift()
       this.flushing = false
       void (async () => {
+        if (gen !== this.gen) return
         const msg = await this.store.getMessage(item.convId, item.msgId)
         if (msg) {
           await this.store.putMessage({
@@ -558,26 +603,35 @@ export class SyncEngine {
           }),
           new Promise<never>((_, reject) => setTimeout(() => reject(new Error('send-timeout')), this.options.sendTimeoutMs ?? 5000)),
         ])) as { seq: number; hlc: string; created_at: string; content: unknown }
+        if (gen !== this.gen) return
         // 成功：记下 seq/hlc/created_at，用服务端 content 替换本地内容，推进本地 HLC
         const msg = await this.store.getMessage(item.convId, item.msgId)
         if (msg) {
-          await this.store.putMessage({
+          const sent: StoredMessage = {
             ...msg,
             seq: res.seq,
             hlc: res.hlc,
             created_at: res.created_at,
             content: res.content,
             local: undefined,
-          })
+          }
+          await this.store.putMessage(sent)
           await this.store.setLocalMaxSeq(item.convId, res.seq)
           this.hlc.recv(res.hlc)
           this.events.emit('messages', item.convId)
+          // 发出这条消息的连接收不到它的 msg.push：会话列表的“最后一条”在这里更新
+          const conv = await this.store.getConversation(item.convId)
+          if (conv && res.seq > conv.max_seq) {
+            await this.store.putConversation({ ...conv, max_seq: res.seq, last_msg: sent })
+            this.events.emit('conversations', undefined)
+          }
         }
         this.outbox.shift()
         this.flushing = false
         this.events.emit('sendState', { convId: item.convId, msgId: item.msgId, status: 'sent' })
         this.flushOutbox()
       } catch (e) {
+        if (gen !== this.gen) return
         if (e instanceof WsRequestError) {
           if (e.code === 'rate_limited') {
             const wait = (Number(e.details?.retry_after ?? 1) || 1) * 1000
@@ -644,7 +698,7 @@ export class SyncEngine {
   /** 撤回：发送者时限内或群主/群管理员随时；成功后本地原消息替换为撤回提示。 */
   async recallMessage(convId: number, msgId: string): Promise<void> {
     const res = (await this.client.wsRequest('msg.recall', { conv_id: convId, msg_id: msgId })) as {
-      recalled: { by: number; at: string }
+      recalled: { by_kind?: string; by: number; at: string }
     }
     const orig = await this.store.getMessage(convId, msgId)
     if (orig) {

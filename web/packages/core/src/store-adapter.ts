@@ -17,8 +17,12 @@ export interface StoredConversation {
   peer_app_id?: number
   member_count?: number
   owner_id?: number
+  /** 部门群对应的部门 ID（部门群没有群主，成员由组织架构决定）。 */
+  dept_id?: number
   role?: string
   status?: string
+  /** 退出、被移出、群解散时那条 system 消息的序号；只能看到不大于它的消息。 */
+  left_seq?: number
   max_seq: number
   joined_seq?: number
   read_seq?: number
