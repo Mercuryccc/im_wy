@@ -20,7 +20,8 @@ type HealthResponse struct {
 }
 
 // NewRouter 返回 im-server 的 HTTP 处理器。
-func NewRouter() *gin.Engine {
+// register 是各模块挂路由的函数，按顺序调用；同一路径只能由一个模块注册。
+func NewRouter(register ...func(*gin.Engine)) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	// 不用 gin.Logger：它会把查询串写进日志；访问日志在「安全加固」统一实现，并过滤敏感字段。
@@ -29,6 +30,10 @@ func NewRouter() *gin.Engine {
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, HealthResponse{Status: "ok", Version: version.Version})
 	})
+
+	for _, fn := range register {
+		fn(r)
+	}
 
 	r.NoRoute(func(c *gin.Context) {
 		WriteError(c, http.StatusNotFound, protocol.Error{

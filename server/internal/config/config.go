@@ -1,6 +1,6 @@
 // Package config 从环境变量读取服务配置。
 //
-// 骨架阶段只有监听地址和停机等待时间；MySQL、Redis、RabbitMQ、Elasticsearch
+// 骨架阶段只有监听地址、停机等待时间和接口桩开关；MySQL、Redis、RabbitMQ、Elasticsearch
 // 等连接配置随用到它们的交付项（「账号、登录与终端」「Redis 与异步任务框架」等）加入。
 package config
 
@@ -18,6 +18,10 @@ type Config struct {
 	// ShutdownTimeout 是收到停止信号后等待请求处理完的最长时间，
 	// 环境变量 IM_SHUTDOWN_TIMEOUT（Go 时长格式，如 "15s"），默认 15 秒。
 	ShutdownTimeout time.Duration
+	// Stubs 为 true 时挂上接口桩（server/internal/stub）：按内存里的示例数据响应，
+	// 不连数据库，供客户端在真实实现合并前联调，见 docs/api/stub.md。
+	// 环境变量 IM_STUBS，取 on、true 或 1 时开启，默认关闭；生产环境不得开启。
+	Stubs bool
 }
 
 // FromEnv 读取环境变量，未设置的项用默认值。
@@ -38,6 +42,13 @@ func FromEnv() (Config, error) {
 			return Config{}, fmt.Errorf("IM_SHUTDOWN_TIMEOUT 必须大于 0，当前为 %s", v)
 		}
 		c.ShutdownTimeout = d
+	}
+	switch v := os.Getenv("IM_STUBS"); v {
+	case "", "off", "false", "0":
+	case "on", "true", "1":
+		c.Stubs = true
+	default:
+		return Config{}, fmt.Errorf("IM_STUBS 只能取 on 或 off，当前为 %q", v)
 	}
 	return c, nil
 }

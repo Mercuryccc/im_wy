@@ -9,13 +9,16 @@ SHELL := bash
 
 COMPOSE := docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env
 
-.PHONY: help dev deps-up deps-down gen check-gen lint test release
+.PHONY: help dev stub deps-up deps-down gen check-gen lint test release
 
 help: ## 列出可用命令
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
 dev: deps-up ## 起本地依赖服务，并在前台运行 im-server
 	cd server && go run ./cmd/imserver serve
+
+stub: ## 只运行接口桩（不需要 Docker），供客户端联调，见 docs/api/stub.md
+	cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 deps-up: ## 起 MySQL、Redis、RabbitMQ、Elasticsearch、Gotenberg
 	$(COMPOSE) up -d --build --wait

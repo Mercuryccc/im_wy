@@ -18,8 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"im/server/internal/config"
 	"im/server/internal/httpapi"
+	"im/server/internal/stub"
 	"im/server/internal/version"
 )
 
@@ -60,9 +63,14 @@ func run(args []string) error {
 }
 
 func serve(ctx context.Context, cfg config.Config) error {
+	var modules []func(*gin.Engine)
+	if cfg.Stubs {
+		slog.Warn("接口桩已开启（IM_STUBS=on）：返回内存里的示例数据，只用于联调，生产环境不得开启")
+		modules = append(modules, stub.New().Register)
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(),
+		Handler:           httpapi.NewRouter(modules...),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -8,10 +8,14 @@ import (
 func TestFromEnvDefaults(t *testing.T) {
 	t.Setenv("IM_HTTP_ADDR", "")
 	t.Setenv("IM_SHUTDOWN_TIMEOUT", "")
+	t.Setenv("IM_STUBS", "")
 
 	c, err := FromEnv()
 	if err != nil {
 		t.Fatalf("FromEnv() error = %v", err)
+	}
+	if c.Stubs {
+		t.Error("Stubs = true, want false by default")
 	}
 	if c.HTTPAddr != ":8080" {
 		t.Errorf("HTTPAddr = %q, want %q", c.HTTPAddr, ":8080")
@@ -34,6 +38,23 @@ func TestFromEnvOverrides(t *testing.T) {
 	}
 	if c.ShutdownTimeout != 3*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want 3s", c.ShutdownTimeout)
+	}
+}
+
+func TestFromEnvStubs(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "off": false, "on": true, "true": true, "1": true} {
+		t.Setenv("IM_STUBS", v)
+		c, err := FromEnv()
+		if err != nil {
+			t.Fatalf("IM_STUBS=%q: FromEnv() error = %v", v, err)
+		}
+		if c.Stubs != want {
+			t.Errorf("IM_STUBS=%q: Stubs = %v, want %v", v, c.Stubs, want)
+		}
+	}
+	t.Setenv("IM_STUBS", "yes")
+	if _, err := FromEnv(); err == nil {
+		t.Error(`IM_STUBS="yes": want error, got nil`)
 	}
 }
 
