@@ -1,6 +1,7 @@
 package stub
 
 // 登录、刷新、登出、当前用户、改密、密码规则：docs/api/http/auth.md 的接口桩。
+// 同一份文档的本人终端在 auth_devices.go，自助注册在 auth_register.go。
 
 import (
 	"bytes"
@@ -87,7 +88,7 @@ func (s *Server) handleLogin(c *gin.Context) {
 	if !bindJSON(c, &req) {
 		return
 	}
-	resp, e := s.login(req)
+	resp, e := s.login(req, c.ClientIP())
 	if e == nil && req.Device.Platform == protocol.PlatformWeb {
 		setRefreshCookie(c, resp.RefreshToken, int(refreshTTL/time.Second))
 		resp.RefreshToken = ""
@@ -147,7 +148,7 @@ func (s *Server) handlePasswordPolicy(c *gin.Context) {
 	})
 }
 
-func (s *Server) login(req protocol.AuthLoginRequest) (*protocol.AuthLoginResponse, *apiError) {
+func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.AuthLoginResponse, *apiError) {
 	fields := map[string]any{}
 	if req.Username == "" {
 		fields["username"] = "required"
@@ -171,7 +172,7 @@ func (s *Server) login(req protocol.AuthLoginRequest) (*protocol.AuthLoginRespon
 	if e := s.checkPassword(req.Username, req.Password, now, http.StatusUnauthorized, protocol.CodeAuthWrongPassword, "密码错误"); e != nil {
 		return nil, e
 	}
-	if reg, ok := s.regs[req.Username]; ok {
+	if reg, ok := s.regs[req.Username]; ok && reg.status != protocol.AuthRegStatusApproved {
 		if reg.status == protocol.AuthRegStatusPending {
 			return nil, fail(http.StatusForbidden, protocol.CodeAuthRegistrationPending,
 				fmt.Sprintf("工号 %s 的注册申请还在审核中，审核通过后才能登录。", req.Username), nil)
@@ -181,7 +182,17 @@ func (s *Server) login(req protocol.AuthLoginRequest) (*protocol.AuthLoginRespon
 			details(protocol.AuthRejectedDetails{Reason: reg.reason}))
 	}
 	u := s.byName[req.Username]
+	if u == nil { // 申请已标为通过、账号还没开通，只在后台模块的数据不一致时出现；按密码错误处理，不计数
+		return nil, fail(http.StatusUnauthorized, protocol.CodeAuthWrongPassword, "工号或密码错误", nil)
+	}
+	if u.disabled { // 先校验密码再提示停用，不向不知道密码的人透露账号状态
+		return nil, fail(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
+	}
+	if e := s.adminCheckWiped(req.Device.ID); e != nil { // 带着已被远程擦除的设备 ID 登录
+		return nil, e
+	}
 	sess := s.newSession(u, req.Device, now)
+	s.authNoteLogin(sess.deviceID, req.Device.Name, ip, now)
 	return &protocol.AuthLoginResponse{
 		AccessToken:        sess.access,
 		AccessExpiresIn:    int(accessTTL / time.Second),
@@ -193,8 +204,13 @@ func (s *Server) login(req protocol.AuthLoginRequest) (*protocol.AuthLoginRespon
 	}, nil
 }
 
-// checkPassword 校验密码并维护失败计数；登录和改密共用一个计数，工号不存在也计数。调用方持有 mu。
+// checkPassword 校验密码并维护失败计数；登录、改密、查询和修改注册申请共用一个计数，工号不存在也计数。调用方持有 mu。
 func (s *Server) checkPassword(username, password string, now time.Time, status int, code, wrongMsg string) *apiError {
+	return s.authVerify(username, password, s.authPasswordOf(username), now, status, code, wrongMsg)
+}
+
+// authVerify 是 checkPassword 的实现：want 是这个工号应有的密码，为空时总按密码错误计数。调用方持有 mu。
+func (s *Server) authVerify(username, password, want string, now time.Time, status int, code, wrongMsg string) *apiError {
 	f := s.failures[username]
 	if f != nil && !f.lockedUntil.IsZero() {
 		if now.Before(f.lockedUntil) {
@@ -202,12 +218,6 @@ func (s *Server) checkPassword(username, password string, now time.Time, status 
 		}
 		delete(s.failures, username) // 锁定到期，计数清零
 		f = nil
-	}
-	want := ""
-	if u := s.byName[username]; u != nil {
-		want = u.password
-	} else if _, ok := s.regs[username]; ok {
-		want = samplePassword
 	}
 	if want != "" && password == want {
 		delete(s.failures, username)
@@ -284,6 +294,9 @@ func (s *Server) refreshTokens(req protocol.AuthRefreshRequest, web bool) (*prot
 			s.closeConn(deviceID, protocol.WSCloseUnauthenticated, "refresh token reused")
 		}
 		return nil, unauthorized()
+	}
+	if e := s.adminCheckWiped(req.DeviceID); !web && req.RefreshToken != "" && e != nil { // 终端已被远程擦除
+		return nil, e
 	}
 	sess := s.refresh[req.RefreshToken]
 	now := s.now()

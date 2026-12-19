@@ -1,6 +1,6 @@
 # 管理后台接口（/api/v1/admin）
 
-**状态**：草案。提供方 A 的「管理后台与审计 · 管理后台接口」，使用方 A 的「管理后台与审计 · 组织管理页面」、C 的「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）。
+**状态**：接口桩；全部 44 个接口和 `device_wipe` 推送都有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 管理后台接口」，使用方 A 的「管理后台与审计 · 组织管理页面」、C 的「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）。
 
 - 依据：技术设计「安全设计 · 权限」「数据模型」（users、departments、user\_departments、user\_roles、visibility\_rules、devices、settings）「服务端模块」（admin、org、auth）「消息同步 · 保留期清理」「回收与容量」，需求「账号来源」「组织架构」「通讯录可见性规则」「角色与权限」「管理后台规则」「数据保留」，原型 AdminUsers、AdminVisibility、AdminDevices、AdminSystem、Register。
 - Go 协议结构见 `server/internal/protocol/admin.go`；「管理后台与审计 · 管理后台接口」开工时按本文做接口桩，再把状态改为「接口桩」。

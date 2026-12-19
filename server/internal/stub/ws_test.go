@@ -138,7 +138,7 @@ func TestWSAuthAndBadFrames(t *testing.T) {
 	if f := c.read(); f.T != protocol.FramePong {
 		t.Fatalf("want pong, got %+v", f)
 	}
-	if f := c.request(protocol.FrameMsgRecall, struct{}{}); errCode(f) != protocol.CodeInvalidRequest {
+	if f := c.request("msg.unknown", struct{}{}); errCode(f) != protocol.CodeInvalidRequest {
 		t.Fatalf("unsupported frame: %+v", f)
 	}
 	c.write(`not json`)

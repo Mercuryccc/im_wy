@@ -169,6 +169,13 @@ func TestRegistrationNotApproved(t *testing.T) {
 	}
 }
 
+func TestAuthLoginDisabledAccount(t *testing.T) {
+	_, srv := newTestServer(t)
+	// 先校验密码：密码不对时与普通账号相同，不透露账号已停用。
+	apiErr(t, postLogin(t, srv, "IT0035", "Wrong123", protocol.PlatformWindows), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+	apiErr(t, postLogin(t, srv, "IT0035", samplePassword, protocol.PlatformWindows), http.StatusForbidden, protocol.CodeAuthAccountDisabled)
+}
+
 func TestRefreshRotatesAndDetectsReuse(t *testing.T) {
 	_, srv := newTestServer(t)
 	l := login(t, srv, "IT0012", protocol.PlatformAndroid)
