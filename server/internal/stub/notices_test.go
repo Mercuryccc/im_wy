@@ -253,6 +253,10 @@ func TestNoticeDetailStatsAndRecipients(t *testing.T) {
 		got.NextCursor == "" || got.Items[0].Dept == nil || got.Items[0].Dept.ID != 3 || got.Items[0].AckedAt == nil {
 		t.Fatalf("page = %+v", got)
 	}
+	// dept_id=0 只看没有主部门的人（示例人员都有主部门），不传是全部。
+	if got := noticeOK[protocol.NoticeRecipientsResponse](t, get(wang, "88/recipients?status=unread&dept_id=0"), http.StatusOK); len(got.Items) != 0 {
+		t.Fatalf("no primary dept = %+v", got)
+	}
 	apiErr(t, get(wang, "88/recipients"), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	apiErr(t, get(wang, "88/recipients?status=all"), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	apiErr(t, get(li, "88/recipients?status=read"), http.StatusNotFound, protocol.CodeNotFound)
@@ -428,7 +432,7 @@ func TestNoticePublishRemindRecall(t *testing.T) {
 	sys := decode[protocol.Message](t, f.D)
 	sc := decode[protocol.SystemContent](t, sys.Content)
 	if f.T != protocol.FrameMsgPush || sys.Kind != protocol.MsgKindSystem || sc.Event != protocol.SysEventRecall ||
-		sc.ActorKind != protocol.SenderApp || sc.ActorID != noticeAppID {
+		sc.ActorKind != protocol.SenderApp || sc.ActorID != noticeAppID || sc.MsgSenderKind != protocol.SenderApp {
 		t.Fatalf("recall event = %+v", f)
 	}
 	f = zhang.read()

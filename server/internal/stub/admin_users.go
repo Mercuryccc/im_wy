@@ -228,7 +228,7 @@ func (s *Server) adminCreateUser(r *adminReq) (int, any, *apiError) {
 	for _, m := range depts {
 		if !r.inScope(m.DeptID) {
 			return 0, nil, fail(http.StatusForbidden, protocol.CodeForbidden, "只能把人员建在你管理的部门里",
-				map[string]any{"fields": []string{"depts"}})
+				details(protocol.AdminForbiddenDetails{Fields: []string{"depts"}}))
 		}
 	}
 	if s.adminUsernameTaken(no, 0) {
@@ -342,7 +342,7 @@ func (s *Server) adminUpdateUser(r *adminReq) (int, any, *apiError) {
 	var depts []protocol.OrgMembership
 	if req.Depts != nil {
 		var why string
-		if depts, why = s.adminCheckDepts(req.Depts, u.id); why != "" {
+		if depts, why = s.adminCheckDepts(*req.Depts, u.id); why != "" {
 			fields["depts"] = why
 		}
 		given = append(given, "depts")
@@ -362,7 +362,7 @@ func (s *Server) adminUpdateUser(r *adminReq) (int, any, *apiError) {
 		}
 		if len(denied) > 0 {
 			return 0, nil, fail(http.StatusForbidden, protocol.CodeForbidden, "部门管理员不能修改这些字段",
-				map[string]any{"fields": denied})
+				details(protocol.AdminForbiddenDetails{Fields: denied}))
 		}
 	}
 	m := s.adminMeta(u)
@@ -630,7 +630,7 @@ func (s *Server) adminBatchUsers(r *adminReq) (int, any, *apiError) {
 	}
 	if req.Action == protocol.AdminBatchMoveDept && (!r.inScope(req.FromDeptID) || !r.inScope(req.ToDeptID)) {
 		return 0, nil, fail(http.StatusForbidden, protocol.CodeForbidden, "只能在你管理的部门之间调整",
-			map[string]any{"fields": []string{"from_dept_id", "to_dept_id"}})
+			details(protocol.AdminForbiddenDetails{Fields: []string{"from_dept_id", "to_dept_id"}}))
 	}
 	items := make([]protocol.AdminUserBatchResult, 0, len(req.UserIDs))
 	for _, id := range req.UserIDs {

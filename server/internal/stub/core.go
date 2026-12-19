@@ -118,6 +118,9 @@ func conflictMsg(msg string) *apiError {
 	return fail(http.StatusConflict, protocol.CodeConflict, msg, nil)
 }
 
+// ptrOf 返回 v 的指针，用于协议里“可缺省、出现时可以是 false、0 或空数组”的指针字段。
+func ptrOf[T any](v T) *T { return &v }
+
 // badField 是 invalid_request，details.fields 里只有一个字段。
 func badField(field, reason string) *apiError {
 	return invalidRequest(map[string]any{field: reason})

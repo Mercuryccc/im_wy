@@ -34,11 +34,11 @@ const (
 	convForwardPerMinute = 20              // 转发每人每分钟最多几次
 )
 
-// 本系统自带应用的应用 ID。AI 助手为 1（docs/api/http/ai.md 的 app_id 示例）；公告助手 2、系统通知 3 是接口桩的约定，文档没有写。
+// 本系统自带应用的应用 ID，见 protocol 的 AppID 开头的常量和 docs/api/http/apps.md。
 const (
-	convAIAppID        = 1
-	convNoticeAppID    = 2
-	convSysNoticeAppID = 3
+	convAIAppID        = protocol.AppIDAIAssistant
+	convNoticeAppID    = protocol.AppIDNoticeAssistant
+	convSysNoticeAppID = protocol.AppIDSystemNotice
 )
 
 // convAppNames 是自带应用的名称（docs/api/http/apps.md、notices.md、monitor.md）。
@@ -1492,15 +1492,17 @@ func convRecallFrame(s *Server, conn *wsConn, raw json.RawMessage) (any, *apiErr
 		st.goneFiles[id] = ref // 消息里的文件不能再下载、再引用
 	}
 	msg.Recalled, msg.Content = &protocol.MsgRecalled{By: conn.userID, At: s.convNow()}, nil
-	s.convSystem(c, protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: conn.userID, MsgID: msg.ID, MsgSenderID: msg.SenderID})
+	ev := protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: conn.userID, MsgID: msg.ID, MsgSenderID: msg.SenderID}
+	if msg.SenderKind != protocol.SenderUser {
+		ev.MsgSenderKind = msg.SenderKind // 群主、群管理员撤回应用、机器人或 AI 助手的消息
+	}
+	s.convSystem(c, ev)
 	return protocol.MsgRecallResponse{Recalled: *msg.Recalled}, nil
 }
 
 // convWatchFrame 处理 conv.watch：记下本连接打开的会话，read.mark 时据此推成员已读变化。调用方持有 mu。
 func (s *Server) convWatchFrame(conn *wsConn, raw json.RawMessage) (any, *apiError) {
-	var req struct {
-		ConvID *int64 `json:"conv_id"`
-	}
+	var req protocol.ConvWatchRequest
 	if json.Unmarshal(raw, &req) != nil || req.ConvID == nil || *req.ConvID < 0 {
 		return nil, badField("conv_id", "required")
 	}

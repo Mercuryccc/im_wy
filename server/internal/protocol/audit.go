@@ -126,7 +126,7 @@ const (
 type AuditChainVerify struct {
 	// ID 是校验记录 ID，即运行记录 ID。
 	ID int64 `json:"id"`
-	// Trigger 是触发方式：schedule、manual（系统管理员发起）、imctl。
+	// Trigger 是触发方式，同 monitor.go 的 MonitorTrigger 开头的常量：schedule、manual（系统管理员发起）、imctl。
 	Trigger string `json:"trigger"`
 	// Operator 是手动发起校验的系统管理员，其他情况为 null。
 	Operator *UserRef `json:"operator"`

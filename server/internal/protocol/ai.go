@@ -252,7 +252,8 @@ type AIDelta struct {
 	ConvID int64 `json:"conv_id,omitempty"`
 	// ReplyTo 是对应的提问消息，只在排队帧和开始帧（chunk_no 为 0）里给出。
 	ReplyTo *AIReplyTo `json:"reply_to,omitempty"`
-	// MsgID 是回答结束后写入会话的正式消息 ID；只有回答要写入会话的任务才有，开始生成时就分配。
+	// MsgID 是回答结束后写入会话的正式消息 ID；只有回答要写入会话的任务才有，开始生成时（streaming 的第一帧）分配，
+	// 排队帧（queued）还没有。
 	MsgID string `json:"msg_id,omitempty"`
 	// State 是任务状态：queued、streaming、done、stopped、error。
 	State string `json:"state"`
@@ -883,8 +884,8 @@ type AIKBStats struct {
 	OldestPendingAt *time.Time `json:"oldest_pending_at"`
 	// Rebuilding 为 true 表示正在全量重建。
 	Rebuilding bool `json:"rebuilding"`
-	// RebuildStartedAt 是正在进行或最近一次全量重建的开始时间。
-	RebuildStartedAt *time.Time `json:"rebuild_started_at,omitempty"`
+	// RebuildStartedAt 是正在进行或最近一次全量重建的开始时间；从没重建过为 null。
+	RebuildStartedAt *time.Time `json:"rebuild_started_at"`
 }
 
 // AIKBJobQuery 是 GET /api/v1/admin/ai/kb/jobs 的查询参数。

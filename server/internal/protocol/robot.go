@@ -168,8 +168,8 @@ type Robot struct {
 	Format string `json:"format"`
 	// SignEnabled 表示是否启用签名校验。
 	SignEnabled bool `json:"sign_enabled"`
-	// IPAllowlist 是来源 IP 白名单，为空不限制；只返回给群主、群管理员和系统管理员。
-	IPAllowlist []string `json:"ip_allowlist,omitempty"`
+	// IPAllowlist 是来源 IP 白名单，空数组表示不限制；只返回给群主、群管理员和系统管理员，其他人缺省。
+	IPAllowlist *[]string `json:"ip_allowlist,omitempty"`
 	// Status 是 active 或 disabled。
 	Status string `json:"status"`
 	// DisabledByAdmin 为 true 表示由系统管理员停用，群主和群管理员不能自行启用。

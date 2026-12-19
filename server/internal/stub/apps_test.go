@@ -169,7 +169,7 @@ func TestAppAdminCRUD(t *testing.T) {
 	}
 	if inspect.Name != "巡检脚本" || len(inspect.Groups) != 1 || inspect.Groups[0].Name != "项目周会" ||
 		inspect.SecretLast4 != "cret" || inspect.IconURL != "/api/v1/apps/7/icon?v=1" ||
-		len(inspect.VisibleScope.Depts) != 1 || inspect.VisibleScope.Depts[0].Name != "信息技术部" ||
+		inspect.VisibleScope.Depts == nil || len(*inspect.VisibleScope.Depts) != 1 || (*inspect.VisibleScope.Depts)[0].Name != "信息技术部" ||
 		len(inspect.Kinds) != 1 || inspect.Kinds[0] != protocol.OpenAppKindServer || inspect.RedirectURIs == nil {
 		t.Fatalf("app 7 = %+v", inspect)
 	}

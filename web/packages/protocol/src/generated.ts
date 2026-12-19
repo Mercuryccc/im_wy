@@ -50,6 +50,16 @@ export const CodeAdminPasswordsUnavailable = "passwords_unavailable"; // 410 初
  */
 export const CodeAdminSelfIPExcluded = "self_ip_excluded"; // 409 保存后你当前的 IP 将不能登录；details.ip
 /**
+ * AdminForbiddenDetails 是后台接口 forbidden 的 details：部门管理员越权时列出越权的字段，例如 ["depts"]。
+ * 注意与 invalid_request 不同：这里的 fields 是字段名数组，不是“字段 → 原因”的对象；没有具体字段时不带 details。
+ */
+export interface AdminForbiddenDetails {
+  /**
+   * Fields 是越权的请求字段。
+   */
+  fields: string[];
+}
+/**
  * event.push 的 kind：远程擦除本终端的本地数据。
  */
 export const EventDeviceWipe = "device_wipe";
@@ -281,7 +291,7 @@ export interface AdminUserUpdateRequest {
   joined_on?: string;
   /**
    * Depts 出现时整体替换所属部门。部门管理员也传完整列表：管理范围外的条目必须原样保留，
-   * 范围内的条目可以增删改，改后主部门仍须在管理范围内。
+   * 范围内的条目可以增删改，改后主部门仍须在管理范围内。用指针区分没传和空列表（空列表返回 invalid_request）。
    */
   depts?: OrgMembership[];
 }
@@ -634,7 +644,7 @@ export interface AdminDeptUpdateRequest {
    */
   code?: string;
   /**
-   * LeaderIDs 出现时整体替换部门领导；空列表表示清空。
+   * LeaderIDs 出现时整体替换部门领导；空列表表示清空，用指针区分没传和空列表。
    */
   leader_ids?: number /* int64 */[];
 }
@@ -1314,6 +1324,15 @@ export interface AdminDeviceListResponse {
   online_users: number /* int */;
 }
 /**
+ * AdminDeviceWipeResponse 是 POST /api/v1/admin/devices/{device_id}/wipe 的响应（202）。
+ */
+export interface AdminDeviceWipeResponse {
+  /**
+   * Wipe 是擦除进度：pending 或 delivered，见 AdminWipe 开头的常量。
+   */
+  wipe: string;
+}
+/**
  * AdminDeviceWipeEvent 是 event.push 里 kind 为 device_wipe 的 d：清除本机的本地数据后回到登录页。
  * 服务端推送后以关闭码 4003 断开，客户端不重连。
  */
@@ -1986,7 +2005,8 @@ export interface AIDelta {
    */
   reply_to?: AIReplyTo;
   /**
-   * MsgID 是回答结束后写入会话的正式消息 ID；只有回答要写入会话的任务才有，开始生成时就分配。
+   * MsgID 是回答结束后写入会话的正式消息 ID；只有回答要写入会话的任务才有，开始生成时（streaming 的第一帧）分配，
+   * 排队帧（queued）还没有。
    */
   msg_id?: string;
   /**
@@ -3090,7 +3110,7 @@ export interface AIKBStats {
    */
   rebuilding: boolean;
   /**
-   * RebuildStartedAt 是正在进行或最近一次全量重建的开始时间。
+   * RebuildStartedAt 是正在进行或最近一次全量重建的开始时间；从没重建过为 null。
    */
   rebuild_started_at?: string /* RFC 3339 时间，UTC */;
 }
@@ -3488,7 +3508,7 @@ export interface AuditChainVerify {
    */
   id: number /* int64 */;
   /**
-   * Trigger 是触发方式：schedule、manual（系统管理员发起）、imctl。
+   * Trigger 是触发方式，同 monitor.go 的 MonitorTrigger 开头的常量：schedule、manual（系统管理员发起）、imctl。
    */
   trigger: string;
   /**
@@ -3893,7 +3913,7 @@ export interface AuthDevice {
   /**
    * IP 是最近一次登录或建连的来源 IP。
    */
-  ip?: string;
+  ip: string;
   /**
    * LoggedInAt 是本次登录的时间。
    */
@@ -5105,7 +5125,7 @@ export interface ReadMember {
  */
 export interface ConvWatchRequest {
   /**
-   * ConvID 是当前打开的会话；0 表示不再看任何会话。
+   * ConvID 是当前打开的会话；0 表示不再看任何会话。必填，用指针区分没传和 0。
    */
   conv_id: number /* int64 */;
 }
@@ -5677,6 +5697,64 @@ export const CodeFilePreviewNotReady = "preview_not_ready"; // 409 缩略图或�
  * 跨模块的 file_too_large、file_type_not_allowed、not_member、space_readonly、space_quota_exceeded 在 codes.go。
  */
 export const CodeFilePreviewUnavailable = "preview_unavailable"; // 409 不支持预览或生成失败，只能下载
+/**
+ * FileTooLargeDetails 是 file_too_large 的 details。
+ */
+export interface FileTooLargeDetails {
+  /**
+   * MaxSize 是上限，字节：聊天和文件库是单文件上限，收藏表情（purpose 为 sticker）是表情图片的上限。
+   */
+  max_size: number /* int64 */;
+}
+/**
+ * FileTypeNotAllowedDetails 是 file_type_not_allowed 的 details。
+ */
+export interface FileTypeNotAllowedDetails {
+  /**
+   * Ext 是被拒绝的扩展名，小写、不带点；没有扩展名时为空字符串。
+   */
+  ext: string;
+  /**
+   * TypeRule 是生效的限制方式：blacklist 或 whitelist；收藏表情只收图片，按 whitelist 返回。
+   */
+  type_rule: string;
+}
+/**
+ * FileUploadIncompleteDetails 是 upload_incomplete 的 details。
+ */
+export interface FileUploadIncompleteDetails {
+  /**
+   * MissingCount 是还没收到的分块数。
+   */
+  missing_count: number /* int */;
+}
+/**
+ * FileReasonDetails 是 file_gone、preview_unavailable 的 details。
+ */
+export interface FileReasonDetails {
+  /**
+   * Reason 是原因：file_gone 时见 FileGone 开头的常量，preview_unavailable 时见 FilePreviewReason 开头的常量。
+   */
+  reason: string;
+}
+/**
+ * FilePreviewNotReadyDetails 是 preview_not_ready 的 details。
+ */
+export interface FilePreviewNotReadyDetails {
+  /**
+   * Status 是当前状态：缩略图为 pending；Office 预览为 queued 或 converting。
+   */
+  status: string;
+}
+/**
+ * FileRangeDetails 是 range_not_satisfiable 的 details。
+ */
+export interface FileRangeDetails {
+  /**
+   * Size 是文件总大小，字节。
+   */
+  size: number /* int64 */;
+}
 /**
  * FilePolicyResponse 是 GET /api/v1/files/policy 的响应：客户端上传前预检用的文件策略。
  */
@@ -6568,6 +6646,11 @@ export interface SystemContent {
   msg_id?: string;
   msg_sender_id?: number /* int64 */;
   /**
+   * MsgSenderKind 是被撤回消息的发送者类型（recall）：user、app、robot，同 Message.SenderKind；缺省为 user。
+   * 群主、群管理员撤回应用、群机器人或 AI 助手的消息时为 app 或 robot。
+   */
+  msg_sender_kind?: string;
+  /**
    * Name 是新群名（group_renamed）。
    */
   name?: string;
@@ -7296,9 +7379,13 @@ export interface MonitorAlertRule {
    */
   condition: string;
   /**
-   * Tone 是严重程度：warn 或 bad。
+   * Tone 是触发时的严重程度：warn 或 bad。
    */
   tone: string;
+  /**
+   * BadCondition 只在分两级的规则里出现：从 warn 升为 bad 的条件，例如“超过 90%”。
+   */
+  bad_condition?: string;
 }
 /**
  * MonitorAlertRuleListResponse 是 GET /api/v1/admin/alert-rules 的响应。
@@ -7875,7 +7962,8 @@ export interface MonitorCluster {
    */
   issues: string[];
   /**
-   * SwitchoverReady 为 true 表示可以做计划内的主备切换（有冗余即可）；切换本身在服务器上执行。
+   * SwitchoverReady 为 true 表示可以做计划内的主备切换：备机已解锁（running）且同步完成（DRBD 两边 UpToDate），
+   * 条件与 Redundant 相同（原型“只有备机已解锁且同步完成时才能切换”）；切换本身在服务器上执行。
    */
   switchover_ready: boolean;
   /**
@@ -8251,6 +8339,37 @@ export const CodeNoticeRecalled = "notice_recalled"; // 410 公告已撤回
  * 公告模块的错误码。
  */
 export const CodeNoticeScopeNotAllowed = "notice_scope_not_allowed"; // 403 发布范围或发布部门超出本人可发布的范围
+/**
+ * NoticeScopeNotAllowedDetails 是 notice_scope_not_allowed 的 details：超出本人可发布范围的部门和人员，没有的不出现。
+ */
+export interface NoticeScopeNotAllowedDetails {
+  /**
+   * DeptIDs 是超出范围的部门。
+   */
+  dept_ids?: number /* int64 */[];
+  /**
+   * UserIDs 是超出范围的人员。
+   */
+  user_ids?: number /* int64 */[];
+}
+/**
+ * NoticeRemindLimitedDetails 是提醒未读时 rate_limited 的 details。
+ */
+export interface NoticeRemindLimitedDetails {
+  /**
+   * LastRemindedAt 是上次提醒的时间；1 小时内只能提醒一次。
+   */
+  last_reminded_at: string /* RFC 3339 时间，UTC */;
+}
+/**
+ * NoticeDraftLimitDetails 是新建草稿时 conflict（草稿已满）的 details。
+ */
+export interface NoticeDraftLimitDetails {
+  /**
+   * Limit 是每人最多保存的草稿数。
+   */
+  limit: number /* int */;
+}
 /**
  * NoticeScope 是发布范围，三选一。
  */
@@ -8802,7 +8921,7 @@ export interface NoticeRecipientsQuery {
    */
   status: string;
   /**
-   * DeptID 只看某个主部门的人，0 或不填表示全部。
+   * DeptID 只看主部门是它的人；0 表示没有主部门的人（阅读统计里的“未分配部门”），不填表示全部。
    */
   dept_id?: number /* int64 */;
   /**
@@ -9414,6 +9533,21 @@ export interface OfflineSyncResult {
 // source: open.go
 
 /**
+ * 本系统自带应用的应用 ID，固定不变，也是这些应用会话的 peer_app_id 和消息的 sender_id（sender_kind 为 app）。
+ * 后台登记的应用从别的号开始，不会与它们重复；客户端据此显示内置图标。
+ */
+export const AppIDAIAssistant: number /* int64 */ = 1; // AI 助手
+/**
+ * 本系统自带应用的应用 ID，固定不变，也是这些应用会话的 peer_app_id 和消息的 sender_id（sender_kind 为 app）。
+ * 后台登记的应用从别的号开始，不会与它们重复；客户端据此显示内置图标。
+ */
+export const AppIDNoticeAssistant: number /* int64 */ = 2; // 公告助手：发布公告时给接收人发卡片
+/**
+ * 本系统自带应用的应用 ID，固定不变，也是这些应用会话的 peer_app_id 和消息的 sender_id（sender_kind 为 app）。
+ * 后台登记的应用从别的号开始，不会与它们重复；客户端据此显示内置图标。
+ */
+export const AppIDSystemNotice: number /* int64 */ = 3; // 系统通知：给系统管理员发告警等卡片
+/**
  * 应用的权限范围（OpenApp.Scopes）。
  */
 export const OpenScopeMsgSend = "msg:send"; // 发消息、撤回、更新卡片
@@ -9931,11 +10065,11 @@ export interface OpenVisibleScope {
    */
   user_ids: number /* int64 */[];
   /**
-   * Depts 只在响应里出现：DeptIDs 对应的部门。
+   * Depts 只在响应里出现（可以是空数组）：DeptIDs 对应的部门；请求里不传。
    */
   depts?: DeptRef[];
   /**
-   * Users 只在响应里出现：UserIDs 对应的人员。
+   * Users 只在响应里出现（可以是空数组）：UserIDs 对应的人员；请求里不传。
    */
   users?: UserRef[];
 }
@@ -10710,7 +10844,7 @@ export interface OrgPresence {
    */
   note?: string;
   /**
-   * Manual 为 true 表示状态是本人手动设置的；只在查询本人时返回。
+   * Manual 为 true 表示状态是本人手动设置的；只在查询本人时返回（false 也返回），查询别人时缺省。
    */
   manual?: boolean;
 }
@@ -10741,7 +10875,7 @@ export interface OrgSetPresenceRequest {
  */
 export interface OrgIdleRequest {
   /**
-   * Idle 为 true 表示本终端已空闲（例如 10 分钟没有键盘鼠标操作），false 表示恢复使用。
+   * Idle 为 true 表示本终端已空闲（例如 10 分钟没有键盘鼠标操作），false 表示恢复使用；必填，用指针区分没传和 false。
    */
   idle: boolean;
 }
@@ -11022,7 +11156,7 @@ export interface Robot {
    */
   sign_enabled: boolean;
   /**
-   * IPAllowlist 是来源 IP 白名单，为空不限制；只返回给群主、群管理员和系统管理员。
+   * IPAllowlist 是来源 IP 白名单，空数组表示不限制；只返回给群主、群管理员和系统管理员，其他人缺省。
    */
   ip_allowlist?: string[];
   /**
@@ -11348,11 +11482,11 @@ export interface SearchMessagesResponse {
   /**
    * TotalCapped 为 true 表示命中数达到上限 10000，客户端显示“10000+”。
    */
-  total_capped?: boolean;
+  total_capped: boolean;
   /**
    * Degraded 为 true 表示搜索服务不可用，本页是会话内搜索退回 MySQL 的结果。
    */
-  degraded?: boolean;
+  degraded: boolean;
   /**
    * Scanned 是 Degraded 时扫描的消息条数，最多 10000。
    */
@@ -11435,7 +11569,7 @@ export interface SearchFilesResponse {
   /**
    * TotalCapped 为 true 表示命中数达到上限 10000。
    */
-  total_capped?: boolean;
+  total_capped: boolean;
 }
 /**
  * SearchFileHit 是一个命中的文件。聊天文件带会话和消息字段，文件库文件带空间和目录字段。
@@ -11543,7 +11677,7 @@ export interface SearchNoticesResponse {
   /**
    * TotalCapped 为 true 表示命中数达到上限 10000。
    */
-  total_capped?: boolean;
+  total_capped: boolean;
 }
 /**
  * SearchNoticeHit 是一条命中的公告。详情用 docs/api/http/notices.md 的接口取。
@@ -11576,7 +11710,7 @@ export interface SearchNoticeHit {
   /**
    * Important 为 true 表示重要公告。
    */
-  important?: boolean;
+  important: boolean;
 }
 
 //////////
@@ -11686,6 +11820,32 @@ export const EventSpaceUpdated = "space_updated"; // 空间本身、我的权限
  * 文件库模块的错误码。跨模块的 space_readonly、space_quota_exceeded 在 codes.go，上传到空间时 files 模块也返回它们。
  */
 export const CodeSpaceNameExists = "space_name_exists"; // 409 目标目录已有同名项（登记同名文件不报错，成为新版本）
+/**
+ * SpaceQuotaExceededDetails 是 space_quota_exceeded 的 details；文件库操作和上传到空间（files 模块）都用它。
+ */
+export interface SpaceQuotaExceededDetails {
+  /**
+   * QuotaBytes 是空间容量，字节。
+   */
+  quota_bytes: number /* int64 */;
+  /**
+   * UsedBytes 是已用量，字节。
+   */
+  used_bytes: number /* int64 */;
+  /**
+   * NeedBytes 是这次操作需要的空间，字节。
+   */
+  need_bytes: number /* int64 */;
+}
+/**
+ * SpaceNameExistsDetails 是 space_name_exists 的 details。
+ */
+export interface SpaceNameExistsDetails {
+  /**
+   * SuggestedName 是服务端建议的新名称，例如“技术方案 (1)”。
+   */
+  suggested_name: string;
+}
 /**
  * Space 是一个文件库空间。
  */
@@ -11810,7 +11970,7 @@ export interface SpaceEntry {
   updated_at: string /* RFC 3339 时间，UTC */;
   /**
    * Path 只在详情里返回：从根目录下第一级到上级目录的各级目录，在根目录下时为空数组；
-   * 被共享的人看到的路径从共享的文件夹开始。
+   * 被共享的人看到的路径从共享的文件夹开始。列表里的目录项不带（缺省），所以用指针区分缺省和空数组。
    */
   path?: SpacePathItem[];
   /**
@@ -12496,6 +12656,15 @@ export const CodeSSOAccessDenied = "sso_access_denied"; // 403 不在该系统�
  * 统一登录页接口（/api/v1/sso）的错误码；密码错误、锁定、停用等沿用 docs/api/http/auth.md 的错误码。
  */
 export const CodeSSOAppUnavailable = "sso_app_unavailable"; // 403 接入系统已停用或没有开通单点登录
+/**
+ * SSOAccessDeniedDetails 是 sso_access_denied 的 details。
+ */
+export interface SSOAccessDeniedDetails {
+  /**
+   * AppName 是接入系统的名称，用于统一登录页的提示。
+   */
+  app_name: string;
+}
 /**
  * SSODiscovery 是 GET /.well-known/openid-configuration 的响应。
  */
@@ -13245,6 +13414,15 @@ export const StickerMaxBytes = 1048576; // 单个表情图片最大 1 MB
  * 收藏表情的错误码，HTTP 状态见 docs/api/http/stickers.md。
  */
 export const CodeStickerFull = "sticker_full"; // 409 收藏的表情已达上限；details.max_count 为上限
+/**
+ * StickerFullDetails 是 sticker_full 的 details。
+ */
+export interface StickerFullDetails {
+  /**
+   * MaxCount 是收藏上限，即 StickerMaxCount。
+   */
+  max_count: number /* int */;
+}
 /**
  * event.push 的 kind：本人的收藏表情有变化，客户端重新取列表。
  */

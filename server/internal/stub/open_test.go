@@ -202,7 +202,7 @@ func TestOpenSendRecallCard(t *testing.T) {
 	var sc protocol.SystemContent
 	_ = json.Unmarshal(sys.Content, &sc)
 	if rc.MessageID != fresh.MessageID || sys.SenderKind != protocol.SenderSystem || sc.Event != protocol.SysEventRecall ||
-		sc.ActorKind != protocol.SenderApp || sc.MsgID != fresh.MessageID {
+		sc.ActorKind != protocol.SenderApp || sc.MsgID != fresh.MessageID || sc.MsgSenderKind != protocol.SenderApp {
 		t.Fatalf("recall = %+v sys = %+v %+v", rc, sys, sc)
 	}
 	appWant[protocol.OpenRecallResponse](t, recall(fresh.MessageID), http.StatusOK)

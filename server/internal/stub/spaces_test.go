@@ -231,13 +231,15 @@ func TestSpaceEntriesAndDetail(t *testing.T) {
 	// 详情：路径到上级目录、我的权限、链接。
 	r := call(t, srv, http.MethodGet, "/api/v1/spaces/3/entries/901", zw, "", nil)
 	d := decode[protocol.SpaceEntry](t, r.body)
-	if r.status != http.StatusOK || len(d.Path) != 1 || d.Path[0].ID != 880 || d.MyPerm != protocol.SpacePermReadWrite || d.Version != 3 ||
+	if r.status != http.StatusOK || d.Path == nil || len(*d.Path) != 1 || (*d.Path)[0].ID != 880 || d.MyPerm != protocol.SpacePermReadWrite || d.Version != 3 ||
 		d.File.ID != 6001 || d.Link != srv.URL+"/spaces/3/entries/901" {
 		t.Fatalf("detail = %d %s", r.status, r.body)
 	}
-	// 根目录下的项：文档说 path 为空数组，但 SpaceEntry.Path 带 omitempty，空数组不出现（已报给协调人）。
-	if d := decode[protocol.SpaceEntry](t, call(t, srv, http.MethodGet, "/api/v1/spaces/3/entries/902", zw, "", nil).body); len(d.Path) != 0 || d.MyPerm == "" {
-		t.Fatalf("root detail = %+v", d)
+	// 根目录下的项：path 为空数组（不是缺省）。
+	r = call(t, srv, http.MethodGet, "/api/v1/spaces/3/entries/902", zw, "", nil)
+	if d := decode[protocol.SpaceEntry](t, r.body); d.Path == nil || len(*d.Path) != 0 || d.MyPerm == "" ||
+		!strings.Contains(string(r.body), `"path":[]`) {
+		t.Fatalf("root detail = %s", r.body)
 	}
 	apiErr(t, call(t, srv, http.MethodGet, "/api/v1/spaces/3/entries/907", wq, "", nil), http.StatusNotFound, protocol.CodeNotFound)
 	apiErr(t, call(t, srv, http.MethodGet, "/api/v1/spaces/12/entries/901", wq, "", nil), http.StatusNotFound, protocol.CodeNotFound)
@@ -249,7 +251,7 @@ func TestSpaceEntriesAndDetail(t *testing.T) {
 	}
 	apiErr(t, call(t, srv, http.MethodGet, "/api/v1/spaces/40/entries", zw, "", nil), http.StatusNotFound, protocol.CodeNotFound)
 	apiErr(t, call(t, srv, http.MethodGet, "/api/v1/spaces/40/entries/1201", zw, "", nil), http.StatusNotFound, protocol.CodeNotFound)
-	if d := decode[protocol.SpaceEntry](t, call(t, srv, http.MethodGet, "/api/v1/spaces/40/entries/1206", zw, "", nil).body); len(d.Path) != 1 || d.Path[0].ID != 1205 {
+	if d := decode[protocol.SpaceEntry](t, call(t, srv, http.MethodGet, "/api/v1/spaces/40/entries/1206", zw, "", nil).body); d.Path == nil || len(*d.Path) != 1 || (*d.Path)[0].ID != 1205 {
 		t.Fatalf("shared detail = %+v", d)
 	}
 	if d := decode[protocol.SpaceEntry](t, call(t, srv, http.MethodGet, "/api/v1/spaces/40/entries/1205", zw, "", nil).body); d.ShareCount != 0 || d.MyPerm != protocol.SpaceSharePermView {

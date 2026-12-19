@@ -38,6 +38,26 @@ const (
 	CodeNoticeScopeNotAllowed = "notice_scope_not_allowed" // 403 发布范围或发布部门超出本人可发布的范围
 )
 
+// NoticeScopeNotAllowedDetails 是 notice_scope_not_allowed 的 details：超出本人可发布范围的部门和人员，没有的不出现。
+type NoticeScopeNotAllowedDetails struct {
+	// DeptIDs 是超出范围的部门。
+	DeptIDs []int64 `json:"dept_ids,omitempty"`
+	// UserIDs 是超出范围的人员。
+	UserIDs []int64 `json:"user_ids,omitempty"`
+}
+
+// NoticeRemindLimitedDetails 是提醒未读时 rate_limited 的 details。
+type NoticeRemindLimitedDetails struct {
+	// LastRemindedAt 是上次提醒的时间；1 小时内只能提醒一次。
+	LastRemindedAt time.Time `json:"last_reminded_at"`
+}
+
+// NoticeDraftLimitDetails 是新建草稿时 conflict（草稿已满）的 details。
+type NoticeDraftLimitDetails struct {
+	// Limit 是每人最多保存的草稿数。
+	Limit int `json:"limit"`
+}
+
 // NoticeScope 是发布范围，三选一。
 type NoticeScope struct {
 	// Kind 是范围类型：all、depts、users。
@@ -345,8 +365,8 @@ type NoticeStats struct {
 type NoticeRecipientsQuery struct {
 	// Status 是名单类型：read、unread、unacked。
 	Status string `json:"status" form:"status"`
-	// DeptID 只看某个主部门的人，0 或不填表示全部。
-	DeptID int64 `json:"dept_id,omitempty" form:"dept_id"`
+	// DeptID 只看主部门是它的人；0 表示没有主部门的人（阅读统计里的“未分配部门”），不填表示全部。
+	DeptID *int64 `json:"dept_id,omitempty" form:"dept_id"`
 	// Limit 是每页条数，默认 50，最大 200。
 	Limit int `json:"limit,omitempty" form:"limit"`
 	// Cursor 是上一页返回的 next_cursor，首页不传。

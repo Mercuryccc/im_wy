@@ -598,7 +598,7 @@ func (s *Server) openRecall(c *gin.Context) {
 	m.Recalled = &protocol.MsgRecalled{ByKind: protocol.SenderApp, By: a.info.ID, At: x.now}
 	m.Content = nil
 	sys := s.newMsg(cv, 0, protocol.MsgKindSystem, mustJSON(protocol.SystemContent{Event: protocol.SysEventRecall,
-		ActorKind: protocol.SenderApp, ActorID: a.info.ID, MsgID: id, MsgSenderID: a.info.ID}))
+		ActorKind: protocol.SenderApp, ActorID: a.info.ID, MsgID: id, MsgSenderID: a.info.ID, MsgSenderKind: protocol.SenderApp}))
 	sys.SenderKind = protocol.SenderSystem
 	s.appendMsg(cv, sys, nil, nil)
 	x.ok(http.StatusOK, protocol.OpenRecallResponse{MessageID: id, RecalledAt: x.now})

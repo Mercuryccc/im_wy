@@ -320,7 +320,7 @@ func TestAdminCreateAndUpdateUser(t *testing.T) {
 
 	// 李娜调离信息技术部：部门管理员角色随之撤销，部门群 1024 也退出。
 	u = adminWant[protocol.AdminUser](t, adminDo(t, srv, sys, http.MethodPatch, users+"/21", protocol.AdminUserUpdateRequest{
-		Depts: []protocol.OrgMembership{{DeptID: 4, Title: "部门副主任", Primary: true}}}), http.StatusOK)
+		Depts: &[]protocol.OrgMembership{{DeptID: 4, Title: "部门副主任", Primary: true}}}), http.StatusOK)
 	if len(u.Roles) != 0 || len(u.Depts) != 1 {
 		t.Fatalf("moved 21 = %+v", u)
 	}

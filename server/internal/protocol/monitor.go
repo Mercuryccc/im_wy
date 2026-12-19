@@ -409,8 +409,10 @@ type MonitorAlertRule struct {
 	Label string `json:"label"`
 	// Condition 是触发条件的中文说明，例如“任一挂载点使用超过 80%”。
 	Condition string `json:"condition"`
-	// Tone 是严重程度：warn 或 bad。
+	// Tone 是触发时的严重程度：warn 或 bad。
 	Tone string `json:"tone"`
+	// BadCondition 只在分两级的规则里出现：从 warn 升为 bad 的条件，例如“超过 90%”。
+	BadCondition string `json:"bad_condition,omitempty"`
 }
 
 // MonitorAlertRuleListResponse 是 GET /api/v1/admin/alert-rules 的响应。
@@ -746,7 +748,8 @@ type MonitorCluster struct {
 	Redundant bool `json:"redundant"`
 	// Issues 是失去冗余的原因，中文，例如“备机 server-b 等待解锁”。
 	Issues []string `json:"issues"`
-	// SwitchoverReady 为 true 表示可以做计划内的主备切换（有冗余即可）；切换本身在服务器上执行。
+	// SwitchoverReady 为 true 表示可以做计划内的主备切换：备机已解锁（running）且同步完成（DRBD 两边 UpToDate），
+	// 条件与 Redundant 相同（原型“只有备机已解锁且同步完成时才能切换”）；切换本身在服务器上执行。
 	SwitchoverReady bool `json:"switchover_ready"`
 	// CollectedAt 是最近一次上报的采集时间。
 	CollectedAt *time.Time `json:"collected_at"`

@@ -604,7 +604,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | 不是群聊；消息是 `system` 消息或已撤回 | — |
+| `invalid_request` | 400 | 不是群聊；消息是 `system` 消息或已撤回 | `fields`：不是群聊时 `conv_id` 为 `not_group`；`msg_id` 为 `system` 或 `recalled` |
 | `forbidden` | 403 | 这条消息不是你发的 | — |
 | `remind_expired` | 403 | 消息发出超过 3 天 | `limit_seconds`：时限，秒 |
 | `not_member` | 403 | 你已退出、被移出，或群已解散 | `status` |

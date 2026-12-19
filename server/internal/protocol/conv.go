@@ -327,8 +327,8 @@ type ReadMember struct {
 
 // ConvWatchRequest 是 conv.watch 的 d。成功时响应的 d 为 {}。
 type ConvWatchRequest struct {
-	// ConvID 是当前打开的会话；0 表示不再看任何会话。
-	ConvID int64 `json:"conv_id"`
+	// ConvID 是当前打开的会话；0 表示不再看任何会话。必填，用指针区分没传和 0。
+	ConvID *int64 `json:"conv_id" tstype:",required"`
 }
 
 // ConvSettingsEvent 是 event.push 里 kind 为 conv_settings 的 d：本人改了置顶、免打扰，或把会话从列表移除。

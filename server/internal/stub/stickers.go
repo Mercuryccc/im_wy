@@ -170,7 +170,7 @@ func (s *Server) stickerAdd(u *user, fileID int64) (*stickerItem, bool, *apiErro
 	}
 	if len(list) >= protocol.StickerMaxCount {
 		return nil, false, fail(http.StatusConflict, protocol.CodeStickerFull, "收藏的表情已达上限，请先删除一些",
-			map[string]any{"max_count": protocol.StickerMaxCount})
+			details(protocol.StickerFullDetails{MaxCount: protocol.StickerMaxCount}))
 	}
 	now := s.now().UTC().Truncate(time.Millisecond)
 	own := f.info.Purpose == protocol.FilePurposeSticker && f.info.UploaderKind == protocol.SenderUser && f.info.UploaderID == u.id

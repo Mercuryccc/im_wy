@@ -84,7 +84,7 @@
 | `quote` | object | 否 | 引用回复 |
 
 - 缩略图（最长边 400 像素）和原图都按文件 ID 获取，见 [http/files.md](http/files.md)。
-- 支持的图片格式：JPG、PNG、GIF、WebP、BMP；其他格式按 `file` 发送。
+- 支持的图片格式：JPG、PNG、GIF、WebP、BMP；其他格式按 `file` 发送。不是支持的图片时 `msg.send` 返回 `invalid_request`，`fields` 为 `{"content.file.id": "not_image"}`。
 
 ### file
 
@@ -107,7 +107,7 @@
 ```
 
 - 不能带引用回复。
-- 服务端校验发送者能访问这个文件、是 GIF、PNG、JPG 或 WebP 图片、大小不超过收藏表情的上限（[http/stickers.md](http/stickers.md)），然后为本会话新建一条聊天文件记录（`purpose` 为 `chat`；收藏表情本身的图片是 `sticker`，见 [http/files.md](http/files.md)；同一份内容不重复存储），入库后的 `file.id` 以 `msg.send` 的响应为准。
+- 服务端校验发送者能访问这个文件、是 GIF、PNG、JPG 或 WebP 图片、大小不超过收藏表情的上限（[http/stickers.md](http/stickers.md)），然后为本会话新建一条聊天文件记录（`purpose` 为 `chat`；收藏表情本身的图片是 `sticker`，见 [http/files.md](http/files.md)；同一份内容不重复存储），入库后的 `file.id` 以 `msg.send` 的响应为准。不合格时返回 `invalid_request`：不是这几种图片，`fields` 为 `{"content.file.id": "not_image"}`；超过上限为 `{"content.file.id": "too_large"}`。
 - 客户端按原图显示（动图照常播放），不显示文件名；点表情可以“添加到表情”，调 [http/stickers.md](http/stickers.md) 的添加接口。
 - 用户的 Unicode 表情仍然写在 `text` 里，不是 `sticker`。
 
@@ -214,13 +214,14 @@
 | `actor_id` | number | 操作人 ID：用户 ID，`actor_kind` 为 `app` 时为应用 ID；为 0 表示系统自动操作（原群主停用后的自动转让、部门群随组织变化的自动调整） |
 | `user_ids` | number[] | 被操作的成员；`group_created` 时为初始成员，不含建群人 |
 | `msg_id`、`msg_sender_id` | string、number | 被撤回的消息及其发送者 |
+| `msg_sender_kind` | string | 被撤回消息的发送者类型：`user`、`app`、`robot`，同消息的 `sender_kind`，缺省为 `user`；群主、群管理员撤回应用、群机器人或 AI 助手的消息时据此区分 `msg_sender_id` 是哪种 ID |
 | `name` | string | 新群名 |
 | `text` | string | 新群公告 |
 | `mute_all` | boolean | 全员禁言的新状态：开启时为 true，关闭时不出现 |
 
 | event | 触发 | 用到的字段 | 显示示例 |
 | --- | --- | --- | --- |
-| `recall` | 撤回消息 | `actor_kind`、`actor_id`、`msg_id`、`msg_sender_id` | 李娜撤回了一条消息；李娜（群管理员）撤回了刘洋的一条消息；你撤回了一条消息；运维监控撤回了一条消息 |
+| `recall` | 撤回消息 | `actor_kind`、`actor_id`、`msg_id`、`msg_sender_id`、`msg_sender_kind` | 李娜撤回了一条消息；李娜（群管理员）撤回了刘洋的一条消息；你撤回了一条消息；运维监控撤回了一条消息 |
 | `group_created` | 建群；部门群建立时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强创建了群聊；部门群已建立 |
 | `members_added` | 加人；部门群有人调入或启用时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强邀请张伟、陈晨加入了群聊；张伟加入了部门群 |
 | `member_removed` | 移出成员；部门群有人调出或停用时 `actor_id` 为 0 | `actor_id`、`user_ids` | 王强将刘洋移出了群聊；刘洋已不在本部门，已离开部门群 |

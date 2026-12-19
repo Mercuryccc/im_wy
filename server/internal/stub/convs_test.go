@@ -664,7 +664,7 @@ func TestConvRecall(t *testing.T) {
 	for _, c := range []*client{wq, zw} { // 撤回人自己的终端也收到，排在响应之后
 		f := c.read()
 		m := decode[protocol.Message](t, f.D)
-		if sc := convSys(t, m); sc.Event != protocol.SysEventRecall || sc.MsgID != msgID(1) || sc.MsgSenderID != 9 || sc.ActorID != 9 {
+		if sc := convSys(t, m); sc.Event != protocol.SysEventRecall || sc.MsgID != msgID(1) || sc.MsgSenderID != 9 || sc.ActorID != 9 || sc.MsgSenderKind != "" {
 			t.Fatalf("recall event = %+v", sc)
 		}
 	}
@@ -722,20 +722,20 @@ func TestConvWatchReadPush(t *testing.T) {
 	wq := connect(t, srv, "IT0021", protocol.PlatformWindows)
 	zw := connect(t, srv, "IT0012", protocol.PlatformAndroid)
 
-	ok[struct{}](t, wq.request(protocol.FrameConvWatch, protocol.ConvWatchRequest{ConvID: 1024}))
+	ok[struct{}](t, wq.request(protocol.FrameConvWatch, protocol.ConvWatchRequest{ConvID: ptrOf[int64](1024)}))
 	ok[protocol.ReadMarkResponse](t, zw.request(protocol.FrameReadMark, protocol.ReadMarkRequest{ConvID: 1024, ReadSeq: 350}))
 	f := wq.read()
 	if p := decode[protocol.ReadPush](t, f.D); f.T != protocol.FrameReadPush || p.ConvID != 1024 || len(p.Members) != 1 ||
 		p.Members[0].UserID != 17 || p.Members[0].ReadSeq != 350 || p.Self != nil {
 		t.Fatalf("read.push = %+v", f)
 	}
-	ok[struct{}](t, wq.request(protocol.FrameConvWatch, protocol.ConvWatchRequest{ConvID: 0}))
+	ok[struct{}](t, wq.request(protocol.FrameConvWatch, protocol.ConvWatchRequest{ConvID: ptrOf[int64](0)}))
 	ok[protocol.ReadMarkResponse](t, zw.request(protocol.FrameReadMark, protocol.ReadMarkRequest{ConvID: 1024, ReadSeq: 352}))
 	wq.write(`{"t":"ping"}`)
 	if f := wq.read(); f.T != protocol.FramePong {
 		t.Fatalf("pushed after unwatch: %+v", f)
 	}
-	if f := wq.request(protocol.FrameConvWatch, protocol.ConvWatchRequest{ConvID: 2050}); errCode(f) != protocol.CodeNotFound {
+	if f := wq.request(protocol.FrameConvWatch, protocol.ConvWatchRequest{ConvID: ptrOf[int64](2050)}); errCode(f) != protocol.CodeNotFound {
 		t.Fatalf("watch non-member: %+v", f)
 	}
 	if f := wq.request(protocol.FrameConvWatch, map[string]any{}); errCode(f) != protocol.CodeInvalidRequest {

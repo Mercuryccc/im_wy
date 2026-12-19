@@ -135,7 +135,7 @@
 | `space_readonly` | 403 | `space`：本人在目标目录只有只读权限（只读成员、群解散后的原群主、共享权限为 `view`） | — |
 | `forbidden` | 403 | `space`：没有该空间的上传权限；`notice`：没有发布公告的权限 | — |
 | `not_found` | 404 | 会话、空间或目录不存在，或无权知道它是否存在 | — |
-| `space_quota_exceeded` | 409 | 空间剩余容量不足 | `quota_bytes`、`used_bytes` |
+| `space_quota_exceeded` | 409 | 空间剩余容量不足 | `quota_bytes` 容量、`used_bytes` 已用、`need_bytes` 本次需要，字节（同 [spaces.md](spaces.md)） |
 | `invalid_request` | 400 | 字段缺失或格式不对；`purpose` 为 `open` 或 `avatar` | `fields` |
 | `rate_limited` | 429 | 创建过于频繁，或本人未完成的上传太多 | `reason`：`too_frequent` 或 `too_many_uploads` |
 
@@ -282,7 +282,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 | `not_member` | 403 | `chat`：已不是会话成员 | — |
 | `space_readonly` | 403 | `space`：上传期间被设为只读，或共享权限改成了 `view` | — |
 | `forbidden` | 403 | `space`、`notice`：已没有权限 | — |
-| `space_quota_exceeded` | 409 | 空间剩余容量已不足；会话保留，腾出空间后可再完成 | `quota_bytes`、`used_bytes` |
+| `space_quota_exceeded` | 409 | 空间剩余容量已不足；会话保留，腾出空间后可再完成 | `quota_bytes`、`used_bytes`、`need_bytes` |
 | `upload_expired` | 410 | 会话已过期 | — |
 | `not_found` | 404 | 会话不存在或不是本人的 | — |
 

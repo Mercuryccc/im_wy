@@ -21,8 +21,8 @@ import (
 
 const aiModule = "ai"
 
-// aiAppID 是本系统自带应用“AI 助手”的应用 ID，与 docs/api/http/ai.md 的示例一致。
-const aiAppID int64 = 1
+// aiAppID 是本系统自带应用“AI 助手”的应用 ID。
+const aiAppID = protocol.AppIDAIAssistant
 
 // 长度、频率和保留时间，见 docs/api/http/ai.md「频率限制与长度」「可调的默认值」。
 const (

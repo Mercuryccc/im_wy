@@ -34,11 +34,6 @@ func (s *Server) adminCheckWiped(deviceID string) *apiError {
 		details(protocol.AdminDeviceWipedDetails{DeviceID: deviceID}))
 }
 
-// adminWipeResponse 是远程擦除的响应 {"wipe": "pending"}；protocol 里没有对应的结构。
-type adminWipeResponse struct {
-	Wipe string `json:"wipe"`
-}
-
 var adminPlatformLabels = map[string]string{
 	protocol.PlatformWindows: "Windows", protocol.PlatformWeb: "浏览器",
 	protocol.PlatformAndroid: "安卓", protocol.PlatformHarmony: "鸿蒙",
@@ -167,7 +162,7 @@ func (s *Server) adminWipeDevice(r *adminReq) (int, any, *apiError) {
 	}
 	st := s.adminDB()
 	if w := st.wiped[id]; w != nil {
-		return http.StatusAccepted, adminWipeResponse{Wipe: w.status}, nil // 已下达过：返回当前进度
+		return http.StatusAccepted, protocol.AdminDeviceWipeResponse{Wipe: w.status}, nil // 已下达过：返回当前进度
 	}
 	sess := s.sessions[id]
 	if sess == nil {
@@ -194,5 +189,5 @@ func (s *Server) adminWipeDevice(r *adminReq) (int, any, *apiError) {
 	}
 	s.adminLog(r, "admin.device.wipe", "device:"+id, label, "远程擦除 "+s.adminDeviceSummary(sess.userID, sess.platform),
 		map[string]any{"user_id": sess.userID, "platform": sess.platform, "online": online})
-	return http.StatusAccepted, adminWipeResponse{Wipe: w.status}, nil
+	return http.StatusAccepted, protocol.AdminDeviceWipeResponse{Wipe: w.status}, nil
 }

@@ -91,6 +91,12 @@ const (
 	CodeSSOAppUnavailable  = "sso_app_unavailable"   // 403 接入系统已停用或没有开通单点登录
 )
 
+// SSOAccessDeniedDetails 是 sso_access_denied 的 details。
+type SSOAccessDeniedDetails struct {
+	// AppName 是接入系统的名称，用于统一登录页的提示。
+	AppName string `json:"app_name"`
+}
+
 // ---- OIDC ----
 
 // SSODiscovery 是 GET /.well-known/openid-configuration 的响应。

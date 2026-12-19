@@ -282,7 +282,7 @@ func (s *Server) fileChatAccess(f *fileRec, u *user, own bool) *apiError {
 		return fileNotFound()
 	}
 	if recalled {
-		return fail(http.StatusGone, protocol.CodeFileGone, "文件所在的消息已撤回", map[string]any{"reason": protocol.FileGoneRecalled})
+		return fail(http.StatusGone, protocol.CodeFileGone, "文件所在的消息已撤回", details(protocol.FileReasonDetails{Reason: protocol.FileGoneRecalled}))
 	}
 	return nil
 }
@@ -357,21 +357,21 @@ func (s *Server) fileCheckFile(purpose, name string, size int64) *apiError {
 	if purpose == protocol.FilePurposeSticker {
 		if !stickerExts[ext] {
 			return fail(http.StatusBadRequest, protocol.CodeFileTypeNotAllowed, "表情只能是 GIF、PNG、JPG 或 WebP 图片",
-				map[string]any{"ext": ext, "type_rule": protocol.FileTypeRuleWhitelist})
+				details(protocol.FileTypeNotAllowedDetails{Ext: ext, TypeRule: protocol.FileTypeRuleWhitelist}))
 		}
 		if size > protocol.StickerMaxBytes {
 			return fail(http.StatusRequestEntityTooLarge, protocol.CodeFileTooLarge, "表情图片不能超过 1 MB",
-				map[string]any{"max_size": protocol.StickerMaxBytes})
+				details(protocol.FileTooLargeDetails{MaxSize: protocol.StickerMaxBytes}))
 		}
 	}
 	if size > st.maxSize {
 		return fail(http.StatusRequestEntityTooLarge, protocol.CodeFileTooLarge, "文件超过了单文件大小上限",
-			map[string]any{"max_size": st.maxSize})
+			details(protocol.FileTooLargeDetails{MaxSize: st.maxSize}))
 	}
 	listed := ext != "" && slices.Contains(st.extensions, ext)
 	if (st.typeRule == protocol.FileTypeRuleWhitelist && !listed) || (st.typeRule == protocol.FileTypeRuleBlacklist && listed) {
 		return fail(http.StatusBadRequest, protocol.CodeFileTypeNotAllowed, "管理员不允许上传这种类型的文件",
-			map[string]any{"ext": ext, "type_rule": st.typeRule})
+			details(protocol.FileTypeNotAllowedDetails{Ext: ext, TypeRule: st.typeRule}))
 	}
 	return nil
 }
@@ -686,7 +686,7 @@ func (s *Server) fileComplete(u *user, up *fileUpload) *apiError {
 	}
 	if missing := up.chunkCount() - len(up.chunks); missing > 0 {
 		return fail(http.StatusConflict, protocol.CodeFileUploadIncomplete, fmt.Sprintf("还有 %d 块没有收到", missing),
-			map[string]any{"missing_count": missing})
+			details(protocol.FileUploadIncompleteDetails{MissingCount: missing}))
 	}
 	if e := s.fileRecheck(u, up); e != nil {
 		return e // 容量不足时会话保留，腾出空间后可再完成
@@ -775,7 +775,7 @@ func (s *Server) fileHandleTicket(c *gin.Context) {
 }
 
 func fileUnavailable(msg, reason string) *apiError {
-	return fail(http.StatusConflict, protocol.CodeFilePreviewUnavailable, msg, map[string]any{"reason": reason})
+	return fail(http.StatusConflict, protocol.CodeFilePreviewUnavailable, msg, details(protocol.FileReasonDetails{Reason: reason}))
 }
 
 func (s *Server) fileHandleThumbnail(c *gin.Context) {
@@ -892,7 +892,7 @@ func fileServe(c *gin.Context, data []byte, ctype, name, etag string) {
 		if bad {
 			c.Header("Content-Range", fmt.Sprintf("bytes */%d", size))
 			reply(c, 0, nil, fail(http.StatusRequestedRangeNotSatisfiable, protocol.CodeFileRangeNotSatisfiable,
-				"请求的范围超出了文件大小", map[string]any{"size": size}))
+				"请求的范围超出了文件大小", details(protocol.FileRangeDetails{Size: size})))
 			return
 		}
 		if use {

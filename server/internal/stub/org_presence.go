@@ -32,7 +32,7 @@ func (s *Server) orgPresenceOf(viewer, u *user) protocol.OrgPresence {
 	m, manual := st.manual[u.id]
 	p := protocol.OrgPresence{UserID: u.id, Status: protocol.OrgPresenceOffline}
 	if viewer.id == u.id {
-		p.Manual = manual
+		p.Manual = ptrOf(manual)
 	}
 	conns := s.connsOf(u.id)
 	switch {
@@ -109,9 +109,7 @@ func (s *Server) orgSetPresence(c *gin.Context) {
 }
 
 func (s *Server) orgSetIdle(c *gin.Context) {
-	var req struct {
-		Idle *bool `json:"idle"`
-	}
+	var req protocol.OrgIdleRequest
 	if !bindJSON(c, &req) {
 		return
 	}

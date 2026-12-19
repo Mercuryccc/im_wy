@@ -239,8 +239,11 @@ func TestMonitorAlertsAndRules(t *testing.T) {
 	if len(rules.Items) != 14 || fmt.Sprint(rules.Recipients) != "[{9 王强}]" {
 		t.Fatalf("rules = %+v", rules)
 	}
+	twoLevel := map[string]string{protocol.MonitorAlertDiskUsage: "超过 90%", protocol.MonitorAlertCertExpiring: "7 天内到期",
+		protocol.MonitorAlertSearchNotGreen: "red 或连不上"}
 	for _, r := range rules.Items {
-		if r.Label == "" || r.Condition == "" || (r.Tone != protocol.ToneWarn && r.Tone != protocol.ToneBad) {
+		if r.Label == "" || r.Condition == "" || (r.Tone != protocol.ToneWarn && r.Tone != protocol.ToneBad) ||
+			r.BadCondition != twoLevel[r.Kind] || (r.BadCondition != "" && r.Tone != protocol.ToneWarn) {
 			t.Fatalf("rule = %+v", r)
 		}
 	}

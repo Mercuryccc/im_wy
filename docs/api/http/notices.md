@@ -146,7 +146,7 @@
 
 响应 200：`{"recipient_count": 37}`
 
-错误：同发布接口的 `notice_scope_not_allowed`、`invalid_request`、`forbidden`。
+错误：同发布接口的 `notice_scope_not_allowed`、`invalid_request`、`forbidden`，以及 `not_found`（范围里的部门或人员不存在）。
 
 ## POST /api/v1/notices
 
@@ -354,7 +354,7 @@
      "published_at": "2026-12-14T08:20:00.000Z", "attachment_count": 1, "read_at": null, "acked_at": null},
     {"id": 87, "title": "新聊天工作台试点说明", "summary": "12 月 21 日起信息技术部试点新聊天工作台……",
      "important": false, "scope_kind": "depts", "publish_dept": {"id": 3, "name": "信息技术部"}, "publisher": {"id": 21, "display_name": "李娜"},
-     "published_at": "2026-12-15T01:10:00.000Z", "attachment_count": 0, "read_at": "2026-12-15T01:30:12.000Z", "acked_at": null}
+     "published_at": "2026-12-13T01:10:00.000Z", "attachment_count": 0, "read_at": "2026-12-13T01:30:12.000Z", "acked_at": null}
   ],
   "unread_count": 1,
   "unacked_count": 1
@@ -489,7 +489,7 @@
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `status` | string | 是 | `read`（已读，按阅读时间先后）、`unread`（未读，按部门、姓名）、`unacked`（重要公告中没点“已阅”的，按部门、姓名） |
-| `dept_id` | number | 否 | 只看某个主部门的人，用于展开“按部门汇总”的一行 |
+| `dept_id` | number | 否 | 只看主部门是它的人，用于展开“按部门汇总”的一行；传 `0` 只看没有主部门的人（汇总里的“未分配部门”）；不传表示全部 |
 | `limit`、`cursor` | — | 否 | 分页 |
 
 响应 200：`{"items": [...], "next_cursor": "..."}`，每项：

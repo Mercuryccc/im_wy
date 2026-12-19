@@ -89,6 +89,44 @@ const (
 	CodeFilePreviewUnavailable    = "preview_unavailable"     // 409 不支持预览或生成失败，只能下载
 )
 
+// FileTooLargeDetails 是 file_too_large 的 details。
+type FileTooLargeDetails struct {
+	// MaxSize 是上限，字节：聊天和文件库是单文件上限，收藏表情（purpose 为 sticker）是表情图片的上限。
+	MaxSize int64 `json:"max_size"`
+}
+
+// FileTypeNotAllowedDetails 是 file_type_not_allowed 的 details。
+type FileTypeNotAllowedDetails struct {
+	// Ext 是被拒绝的扩展名，小写、不带点；没有扩展名时为空字符串。
+	Ext string `json:"ext"`
+	// TypeRule 是生效的限制方式：blacklist 或 whitelist；收藏表情只收图片，按 whitelist 返回。
+	TypeRule string `json:"type_rule"`
+}
+
+// FileUploadIncompleteDetails 是 upload_incomplete 的 details。
+type FileUploadIncompleteDetails struct {
+	// MissingCount 是还没收到的分块数。
+	MissingCount int `json:"missing_count"`
+}
+
+// FileReasonDetails 是 file_gone、preview_unavailable 的 details。
+type FileReasonDetails struct {
+	// Reason 是原因：file_gone 时见 FileGone 开头的常量，preview_unavailable 时见 FilePreviewReason 开头的常量。
+	Reason string `json:"reason"`
+}
+
+// FilePreviewNotReadyDetails 是 preview_not_ready 的 details。
+type FilePreviewNotReadyDetails struct {
+	// Status 是当前状态：缩略图为 pending；Office 预览为 queued 或 converting。
+	Status string `json:"status"`
+}
+
+// FileRangeDetails 是 range_not_satisfiable 的 details。
+type FileRangeDetails struct {
+	// Size 是文件总大小，字节。
+	Size int64 `json:"size"`
+}
+
 // FilePolicyResponse 是 GET /api/v1/files/policy 的响应：客户端上传前预检用的文件策略。
 type FilePolicyResponse struct {
 	// MaxFileSize 是单文件大小上限，字节；聊天和文件库共用，默认 4 GB。
