@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 
 	"im/server/internal/protocol"
 )
@@ -37,4 +38,21 @@ func toDetails(v any) map[string]any {
 		panic(fmt.Sprintf("details 不是对象：%v", err))
 	}
 	return m
+}
+
+func invalidRequest(fields map[string]string) *Error {
+	return newError(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+}
+
+func errUnauthorized() *Error {
+	return newError(http.StatusUnauthorized, protocol.CodeUnauthorized, "登录已失效，请重新登录", nil)
+}
+
+func errPasswordChangeRequired() *Error {
+	return newError(http.StatusForbidden, protocol.CodePasswordChangeRequired, "请先修改密码", nil)
+}
+
+func errDeviceWiped(deviceID string) *Error {
+	return newError(http.StatusForbidden, protocol.CodeAdminDeviceWiped, "本设备的数据已被管理员清除，请重新登录",
+		protocol.AdminDeviceWipedDetails{DeviceID: deviceID})
 }

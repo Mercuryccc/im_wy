@@ -22,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/config"
 	"im/server/internal/httpapi"
 	"im/server/internal/mysql"
@@ -82,7 +83,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := mysql.CheckMigrated(ctx, db); err != nil {
 			return err
 		}
-		// 真实模块随各交付项接上；现在只检查数据库已迁移到最新版本。
+		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db)})
+		modules = append(modules, auth.NewHandler(authSvc).Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

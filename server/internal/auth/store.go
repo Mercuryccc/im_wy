@@ -51,6 +51,12 @@ var (
 	ErrDuplicate = errors.New("记录已存在")
 )
 
+// 账号状态（users.status）。
+const (
+	userActive   = "active"
+	userDisabled = "disabled"
+)
+
 // User 是账号里登录要用的字段。
 type User struct {
 	ID                 int64
