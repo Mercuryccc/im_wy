@@ -20,6 +20,7 @@ const fake = vi.hoisted(() => ({
   bookSearch: vi.fn(),
   loadMessageContext: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
   locateMessage: vi.fn(async () => {}),
+  ensureConversation: vi.fn(async () => {}),
   openDirect: vi.fn(async () => {}),
   openConversation: vi.fn(async () => {}),
 }))
@@ -57,7 +58,7 @@ vi.mock('../../im/session', async () => {
     }),
     conversationOf: (id: number) => fake.convs.find((c) => c.id === id),
     conversationPeople: vi.fn(async () => []),
-    ensureConversation: vi.fn(async () => {}),
+    ensureConversation: fake.ensureConversation,
     loadMessageContext: fake.loadMessageContext,
     locateMessage: fake.locateMessage,
     meId: computed(() => 9),
@@ -379,6 +380,25 @@ describe('搜索页', () => {
     await dates[0]!.setValue('')
     await dates[1]!.setValue('')
     expect(fake.searcher.search).toHaveBeenLastCalledWith({ keyword: KW, convId: undefined, senderId: undefined })
+  })
+
+  it('结果里有不在会话列表里的会话：去取它的资料；取到之前这一行只写“会话”', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    expect(fake.ensureConversation).not.toHaveBeenCalled()
+    emit(snap({ messages: bucket([hit({ conv_id: 9900, seq: 5, sender_id: 21 }), hit({ conv_id: 1024, seq: 356, sender_id: 21 })]) }))
+    await flushPromises()
+    expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(9900)
+    expect(wrapper.findAll('[role="option"] .cn').map((n) => n.text())).toEqual(['会话', '信息技术部'])
+  })
+
+  it('打开搜索页时结果已经在（回到搜索页）：不在会话列表里的会话也去取资料', async () => {
+    searchKeyword.value = KW
+    fake.searcher.current = snap({ messages: bucket([hit({ conv_id: 9900, seq: 5, sender_id: 21 })]) })
+    const wrapper = mountPane()
+    await flushPromises()
+    expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(9900)
+    expect(wrapper.find('[role="option"] .cn').text()).toBe('会话')
   })
 
   it('还有下一页时可以加载更多', async () => {

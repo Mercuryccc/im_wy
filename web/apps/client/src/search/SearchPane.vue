@@ -291,9 +291,14 @@ const missingConvs = computed(() => {
   }
   return [...ids].filter((id) => !conversationOf(id))
 })
-watch(missingConvs, (ids) => {
-  for (const id of ids) void ensureConversation(id)
-})
+// 一挂上就查：回到搜索页时结果已经在了（上次没取到资料的会话要再试一次）
+watch(
+  missingConvs,
+  (ids) => {
+    for (const id of ids) void ensureConversation(id)
+  },
+  { immediate: true },
+)
 
 // 选中的那条：默认选第一条；搜索中保留着，右侧上下文不闪
 const selectedKey = ref<string | undefined>(undefined)
