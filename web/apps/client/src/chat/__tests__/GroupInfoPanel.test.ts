@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { conversationCaps, type StoredConversation } from '@im/core'
+import type { ConvMember } from '@im/protocol'
+import GroupInfoPanel from '../GroupInfoPanel.vue'
+import { conv, member, track } from '../../test/support'
+
+const ME = 9
+
+function mountPanel(partial: Partial<StoredConversation>, members: ConvMember[] = [member(ME, '王强', 'owner'), member(21, '李娜')]) {
+  const c = conv({ id: 3001, name: '项目周会', owner_id: ME, ...partial })
+  return track(
+    mount(GroupInfoPanel, {
+      props: { conv: c, caps: conversationCaps(c, ME), members, nameOf: () => undefined, avatarOf: () => undefined },
+    }),
+  )
+}
+
+/** 四张卡片：群公告、成员、群机器人、设置。 */
+function sections(wrapper: ReturnType<typeof mountPanel>) {
+  const all = wrapper.findAll('.card.sec')
+  return { members: all[1]!, robots: all[2]! }
+}
+
+describe('群信息栏', () => {
+  it('在群里：显示成员人数和管理入口，群主有“添加机器人”', () => {
+    const { members, robots } = sections(mountPanel({}))
+    expect(members.text()).toContain('成员2')
+    expect(members.text()).toContain('管理')
+    expect(members.findAll('.mm .ell').map((m) => m.text())).toEqual(['王强', '李娜'])
+    expect(robots.text()).toContain('添加机器人')
+  })
+
+  it('已解散的群：不显示人数、成员和管理入口，群主也没有“添加机器人”', () => {
+    // 传进来的还是解散前取到的名单：界面不能再把它显示出来
+    const { members, robots } = sections(mountPanel({ status: 'dissolved', member_count: 0 }))
+    expect(members.text()).toContain('不在群里时不显示成员')
+    expect(members.text()).not.toContain('成员0')
+    expect(members.findAll('.mm')).toHaveLength(0)
+    expect(members.find('button').exists()).toBe(false)
+    expect(robots.text()).not.toContain('添加机器人')
+  })
+
+  it('被移出的群：没有“查看全部”，只有群公告、本人的免打扰和置顶', () => {
+    const wrapper = mountPanel({ owner_id: 12, role: 'member', status: 'removed' })
+    const { members, robots } = sections(wrapper)
+    expect(members.find('button').exists()).toBe(false)
+    expect(robots.find('button').exists()).toBe(false)
+    expect(wrapper.find('[aria-labelledby="lb-mute"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-labelledby="lb-pin"]').exists()).toBe(true)
+  })
+})

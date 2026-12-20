@@ -24,7 +24,8 @@ useFakeLayout(800)
 
 const ME = 9
 
-async function open(conv: Partial<Conv>, roles: Array<[number, string]>): Promise<ReturnType<typeof mountDrawer>> {
+/** membersFail：模拟服务端对非成员的响应（取成员列表返回 403）。 */
+async function open(conv: Partial<Conv>, roles: Array<[number, string]>, membersFail = false): Promise<ReturnType<typeof mountDrawer>> {
   const members: ConvMember[] = roles.map(([id, role]) => member(id, { [ME]: '王强', 12: '赵磊', 21: '李娜', 31: '刘洋' }[id]!, role))
   vi.mocked(im.convs.get).mockResolvedValue({
     id: 3001,
@@ -42,7 +43,8 @@ async function open(conv: Partial<Conv>, roles: Array<[number, string]>): Promis
     created_at: '2026-12-01T00:00:00.000Z',
     ...conv,
   })
-  vi.mocked(im.convs.members).mockResolvedValue({ items: members })
+  if (membersFail) vi.mocked(im.convs.members).mockRejectedValue(new Error('403 forbidden'))
+  else vi.mocked(im.convs.members).mockResolvedValue({ items: members })
   const wrapper = mountDrawer()
   await flushPromises()
   await nextFrame()
@@ -147,9 +149,13 @@ describe('群设置按角色显示入口', () => {
   })
 
   it('已解散的群只读：不显示全员禁言、退群和解散，标题说明群已解散', async () => {
-    const wrapper = await open({ owner_id: ME, status: 'dissolved' }, [[ME, 'owner'], [21, 'member']])
+    const wrapper = await open({ owner_id: ME, status: 'dissolved' }, [[ME, 'owner'], [21, 'member']], true)
     expect(wrapper.get('.drh .num').text()).toContain('该群聊已解散')
     expect(texts(wrapper, '.gsr .btn')).toEqual([])
+    // 不再是成员：不请求成员列表（服务端对非成员返回 403），也不显示旧名单
+    expect(im.convs.members).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.vl-item .mr')).toHaveLength(0)
+    expect(wrapper.get('.gcs').text()).toBe('不在群里时不显示成员')
     await settingsTab(wrapper)
     expect(wrapper.find('#gs-mute-all').exists()).toBe(false)
     expect(wrapper.find('.dz').exists()).toBe(false)
@@ -165,5 +171,13 @@ describe('群设置按角色显示入口', () => {
     expect(texts(wrapper, '.gsr .btn')).toEqual([])
     await settingsTab(wrapper)
     expect(wrapper.find('.dz').exists()).toBe(false)
+  })
+
+  it('被移出的群：不请求成员列表，抽屉照常打开并说明现状', async () => {
+    const wrapper = await open({ owner_id: 12, role: 'member', status: 'removed' }, [], true)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    expect(wrapper.get('.drh .num').text()).toContain('你已被移出该群聊')
+    expect(im.convs.members).not.toHaveBeenCalled()
+    expect(wrapper.emitted('close')).toBeUndefined()
   })
 })

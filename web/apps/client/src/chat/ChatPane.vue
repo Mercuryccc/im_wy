@@ -138,11 +138,15 @@ function scrollBottom(): void {
 const peerId = computed(() => (conv.value?.type === 'direct' ? conv.value.peer_user?.id : undefined))
 usePresence(() => (peerId.value !== undefined ? [peerId.value] : []))
 
+const readonlyLabel = computed(() => readonlyText(caps.value?.readonlyReason))
+
 const subtitle = computed(() => {
   const c = conv.value
   if (!c) return ''
   switch (c.type) {
     case 'group':
+      // 已退出、被移出、已解散：人数没有意义（解散后是 0），只说明现状
+      if (caps.value && !caps.value.active) return readonlyLabel.value ?? '群聊'
       return `${c.member_count ?? activeMembers.value.length} 人 · ${caps.value?.isDeptGroup ? '部门群' : '群聊'}`
     case 'direct': {
       const user = c.peer_user ? book.user(c.peer_user.id) : undefined
@@ -166,7 +170,6 @@ function faceShape(c: StoredConversation | undefined): 'person' | 'square' | 'ai
 }
 
 const notice = computed(() => (conv.value?.notice ? (conv.value.notice as ConvNotice) : undefined))
-const readonlyLabel = computed(() => readonlyText(caps.value?.readonlyReason))
 
 function pending(label: string): void {
   toast(`「${label}」还没有开放`)

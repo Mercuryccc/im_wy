@@ -95,9 +95,12 @@ const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
 
       <section class="card sec is">
         <div class="sech">
-          <span class="lb">成员<span class="num">{{ members.length }}</span></span>
+          <span class="lb">成员<span
+            v-if="caps.active"
+            class="num"
+          >{{ members.length }}</span></span>
           <button
-            v-if="caps.isGroup"
+            v-if="caps.active"
             type="button"
             class="lk"
             @click="emit('manage')"
@@ -105,7 +108,17 @@ const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
             {{ caps.canAddMembers || caps.canRemoveMembers ? '管理' : '查看全部' }}
           </button>
         </div>
-        <div class="mem">
+        <!-- 已退出、被移出、已解散：不再是成员，取不到成员列表 -->
+        <p
+          v-if="!caps.active"
+          class="ip c-ink3"
+        >
+          不在群里时不显示成员
+        </p>
+        <div
+          v-else
+          class="mem"
+        >
           <span
             v-for="m in shown"
             :key="m.user.id"
@@ -135,7 +148,7 @@ const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
         <div class="sech">
           <span class="lb">群机器人</span>
           <button
-            v-if="caps.isAdmin"
+            v-if="caps.isAdmin && caps.active"
             type="button"
             class="lk"
             @click="emit('pending', '群机器人')"

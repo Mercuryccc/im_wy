@@ -103,6 +103,26 @@ const NON_RETRYABLE_SEND_CODES = new Set([
 
 const REMIND_DEDUP_MS = 30 * 60 * 1000
 
+/** 会话列表的排序：置顶优先，其后按最后一条消息的 (hlc, id) 倒序，新的在前。 */
+function compareConversations(a: StoredConversation, b: StoredConversation): number {
+  if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1
+  const lastA = lastMessageOf(a)
+  const lastB = lastMessageOf(b)
+  // 还没有消息的会话（刚建的单聊、文件传输助手）排在有消息的后面
+  if (!lastA || !lastB) return lastA ? -1 : lastB ? 1 : b.id - a.id
+  return compareMessageOrder(lastB, lastA)
+}
+
+/**
+ * 会话对象上的最后一条消息。seq 是会话内的序号，只在同步里用，不能拿来给会话排序
+ * （同步规则 §1：seq 不用于显示排序）——消息多的老会话会一直压住刚来消息的新会话。
+ */
+function lastMessageOf(conv: StoredConversation): { hlc: string; id: string } | undefined {
+  const last = conv.last_msg as Partial<StoredMessage> | undefined
+  if (!last || typeof last.hlc !== 'string' || typeof last.id !== 'string') return undefined
+  return { hlc: last.hlc, id: last.id }
+}
+
 export class SyncEngine {
   private readonly client: ImClient
   readonly store: SyncStore
@@ -201,15 +221,12 @@ export class SyncEngine {
 
   // ---- 会话列表 ----
 
-  /** 会话列表（已按置顶 + 活跃排序；hidden 的会话不出现）。 */
+  /** 会话列表（已按置顶 + 最后一条消息倒序；hidden 的会话不出现）。 */
   async listConversations(): Promise<StoredConversation[]> {
     const all = await this.store.listConversations()
     return all
       .filter((c) => !(c.hidden_seq !== undefined && c.max_seq <= c.hidden_seq))
-      .sort((a, b) => {
-        if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1
-        return b.max_seq - a.max_seq
-      })
+      .sort(compareConversations)
   }
 
   async getConversation(id: number): Promise<StoredConversation | undefined> {

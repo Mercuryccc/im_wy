@@ -413,6 +413,16 @@ watch(
 )
 
 async function loadConversationMeta(convId: number, token: number): Promise<void> {
+  // 已退出、被移出、已解散：本人不再是成员，成员和已读接口会拒绝（403）。不再请求，
+  // 并清掉之前取到的名单，免得群信息栏还显示在里面的人（含本人）。
+  const current = await engine.store.getConversation(convId)
+  if (token !== openToken) return
+  if (current && !isConvActive(current)) {
+    meta.members = []
+    meta.reads = []
+    state.metaTick++
+    return
+  }
   try {
     const [members, reads] = await Promise.all([im.convs.members(convId), im.convs.reads(convId)])
     if (token !== openToken) return
@@ -421,7 +431,7 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
     for (const m of members.items) extraNames.set(m.user.id, m.user.display_name)
     state.metaTick++
   } catch {
-    /* 已退出的会话取不到成员已读；接口未就绪时只显示消息 */
+    /* 接口未就绪时只显示消息 */
   }
 }
 
@@ -486,8 +496,11 @@ async function onEngineMessages(convId: number): Promise<void> {
   const newest = newestSystemSeq(list)
   if (newest > (seenSystemSeq.get(convId) ?? 0)) {
     seenSystemSeq.set(convId, newest)
-    void refreshConversation(convId)
-    if (meta.members.length) void loadConversationMeta(convId, token)
+    // 先取到最新的会话状态再取成员：退群、被移出、解散也是 system 消息，这之后就不能再取成员了
+    void (async () => {
+      await refreshConversation(convId)
+      if (token === openToken && meta.members.length) void loadConversationMeta(convId, token)
+    })()
   }
 }
 

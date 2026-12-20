@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { compareMessageOrder, HlcClock, parseHlc, compareHlc } from './hlc'
+import { compareMessageOrder, encodeHlc, HlcClock, parseHlc, compareHlc } from './hlc'
 import { uuid7, isUuid7 } from './uuid7'
 import { SyncEngine } from './sync'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage } from './store-adapter'
@@ -155,10 +155,37 @@ function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; i
   }
 }
 
+// 最后一条消息的时间：信息技术部（21:46）比张伟（16:46）新；项目周会置顶
 const CONVS = [
-  conv({ id: 1101, type: 'group', name: '项目周会', max_seq: 12, read_seq: 12, unread: 0, pinned: true }),
-  conv({ id: 1024, type: 'group', name: '信息技术部', max_seq: 356, read_seq: 353, unread: 3, mention_seq: 340 }),
-  conv({ id: 2048, type: 'direct', peer_user: { id: 17, display_name: '张伟' }, max_seq: 88, read_seq: 88, unread: 0 }),
+  conv({
+    id: 1101,
+    type: 'group',
+    name: '项目周会',
+    max_seq: 12,
+    read_seq: 12,
+    unread: 0,
+    pinned: true,
+    last_msg: msg({ conv_id: 1101, seq: 12, id: '0193f2c4-044d-7000-8000-00000000000c', hlc: encodeHlc({ millis: 1799426760000, counter: 0 }) }),
+  }),
+  conv({
+    id: 1024,
+    type: 'group',
+    name: '信息技术部',
+    max_seq: 356,
+    read_seq: 353,
+    unread: 3,
+    mention_seq: 340,
+    last_msg: msg({ conv_id: 1024, seq: 356, id: '0193f2c4-0400-7000-8000-000000000164', hlc: encodeHlc({ millis: 1799428560000, counter: 1 }) }),
+  }),
+  conv({
+    id: 2048,
+    type: 'direct',
+    peer_user: { id: 17, display_name: '张伟' },
+    max_seq: 88,
+    read_seq: 88,
+    unread: 0,
+    last_msg: msg({ conv_id: 2048, seq: 88, id: '0193f2c4-0800-7000-8000-000000000058', hlc: encodeHlc({ millis: 1799426760000, counter: 5 }) }),
+  }),
 ]
 
 /** 信息技术部会话（1024）可填充到 356 的路由。 */
@@ -191,14 +218,27 @@ beforeEach(() => {
 })
 
 describe('sync.convs 对账', () => {
-  it('替换会话列表，置顶优先排序', async () => {
+  it('替换会话列表，置顶优先，其后按最后一条消息的时间倒序', async () => {
     const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: CONVS } : {}))
     fake.setOnline()
     engine.start()
     await vi.waitFor(async () => expect((await engine.listConversations()).length).toBe(3))
     const list = await engine.listConversations()
-    expect(list.map((c) => c.id)).toEqual([1101, 1024, 2048]) // 置顶的 1101 在前
+    expect(list.map((c) => c.id)).toEqual([1101, 1024, 2048]) // 置顶的 1101 在前；1024 的最后一条比 2048 的新
     expect(await engine.getReadSeq(1024)).toBe(353)
+  })
+
+  it('会话列表按最后一条消息倒序，不按会话内序号；没有消息的排在最后', async () => {
+    const { engine } = makeEngine(() => ({}))
+    const older = msg({ conv_id: 1024, seq: 356, id: '0193f2c4-0400-7000-8000-000000000164', hlc: encodeHlc({ millis: 1799428560000, counter: 0 }) })
+    const newer = msg({ conv_id: 2048, seq: 2, id: '0193f2c4-0800-7000-8000-000000000002', hlc: encodeHlc({ millis: 1799430012000, counter: 0 }) })
+    await engine.store.putConversation(conv({ id: 1024, type: 'group', max_seq: 356, last_msg: older }))
+    await engine.store.putConversation(conv({ id: 2048, type: 'direct', max_seq: 2, last_msg: newer }))
+    await engine.store.putConversation(conv({ id: 3000, type: 'self', max_seq: 0 }))
+    expect((await engine.listConversations()).map((c) => c.id)).toEqual([2048, 1024, 3000])
+    // 1024 消息多（序号大）但最后一条是旧的；它来了新消息才回到最前面
+    await engine.store.putConversation(conv({ id: 1024, type: 'group', max_seq: 357, last_msg: msg({ conv_id: 1024, seq: 357, id: '0193f2c4-0400-7000-8000-000000000165', hlc: encodeHlc({ millis: 1799430060000, counter: 0 }) }) }))
+    expect((await engine.listConversations()).map((c) => c.id)).toEqual([1024, 2048, 3000])
   })
 })
 

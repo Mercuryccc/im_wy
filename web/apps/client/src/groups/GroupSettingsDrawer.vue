@@ -10,7 +10,15 @@
  * 抽屉自己取会话资料和成员列表，所以从会话列表打开不在当前页的群也可以。
  */
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
-import { conversationCaps, conversationTitle, primaryMembership, readonlyText, type ConvCaps, type StoredConversation } from '@im/core'
+import {
+  conversationCaps,
+  conversationTitle,
+  isConvActive,
+  primaryMembership,
+  readonlyText,
+  type ConvCaps,
+  type StoredConversation,
+} from '@im/core'
 import type { ConvMember } from '@im/protocol'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
@@ -58,13 +66,16 @@ const roleLabel = computed(() => {
   if (caps.value.isAdmin) return '你是群管理员'
   return '你是群成员'
 })
+/** 标题下的一行：在群里时是“人数 · 身份”；已退出、被移出、已解散时人数没有意义，只说明现状。 */
+const headLine = computed(() => (caps.value?.active ? `${members.value.length} 人 · ${roleLabel.value}` : roleLabel.value))
 
 async function load(): Promise<void> {
   try {
-    const [c, res] = await Promise.all([im.convs.get(props.convId), im.convs.members(props.convId)])
+    const c = await im.convs.get(props.convId)
     conv.value = c
-    members.value = res.items
     await engine.store.putConversation(c)
+    // 已退出、被移出、已解散：不再是成员，取不到成员列表（403），抽屉只说明现状
+    if (isConvActive(c)) members.value = (await im.convs.members(props.convId)).items
   } catch (e) {
     toastError(e, '打不开群设置')
     emit('close')
@@ -239,7 +250,7 @@ async function confirmDissolve(): Promise<void> {
           群设置 · {{ conversationTitle(conv) }}
         </h2>
         <p class="num">
-          {{ members.length }} 人 · {{ roleLabel }}
+          {{ headLine }}
         </p>
       </div>
       <button
@@ -263,7 +274,7 @@ async function confirmDissolve(): Promise<void> {
     >
       <button
         v-for="t in [
-          { key: 'members', label: '成员', count: members.length },
+          { key: 'members', label: '成员', count: caps.active ? members.length : undefined },
           { key: 'robots', label: '群机器人', count: undefined },
           { key: 'settings', label: '设置', count: undefined },
         ]"
@@ -323,7 +334,10 @@ async function confirmDissolve(): Promise<void> {
     >
       <div class="gsp">
         <div class="gsr">
-          <label class="srch">
+          <label
+            v-if="caps.active"
+            class="srch"
+          >
             <ImIcon
               name="search"
               :size="16"
@@ -408,7 +422,7 @@ async function confirmDissolve(): Promise<void> {
           v-if="!filtered.length"
           class="gcs"
         >
-          {{ loading ? '正在读取成员…' : '没有匹配的成员' }}
+          {{ loading ? '正在读取成员…' : caps.active ? '没有匹配的成员' : '不在群里时不显示成员' }}
         </div>
         <div class="note">
           <ImIcon
@@ -416,7 +430,7 @@ async function confirmDissolve(): Promise<void> {
             :size="16"
           />
           <span class="fill">
-            {{ caps.isDeptGroup ? '部门群的成员随组织架构自动调整。' : caps.isAdmin ? '群主可设置群管理员、转让群主；群主和管理员可以移出成员、撤回任何人的消息。' : '群里的成员都可以添加成员；群主和管理员可以移出成员、撤回任何人的消息。' }}
+            {{ !caps.active ? '不在群里时不显示成员，也不能再改动群资料。' : caps.isDeptGroup ? '部门群的成员随组织架构自动调整。' : caps.isAdmin ? '群主可设置群管理员、转让群主；群主和管理员可以移出成员、撤回任何人的消息。' : '群里的成员都可以添加成员；群主和管理员可以移出成员、撤回任何人的消息。' }}
           </span>
           <button
             v-if="caps.canTransferOwner"
