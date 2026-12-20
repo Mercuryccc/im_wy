@@ -43,6 +43,10 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/devices", h.RequireLogin(false), h.devices)
 	g.POST("/devices/:device_id/logout", h.RequireLogin(false), h.logoutDevice)
 	g.POST("/logout-others", h.RequireLogin(false), h.logoutOthers)
+	g.GET("/register/departments", h.registerDepts)
+	g.POST("/register", h.register)
+	g.POST("/register/status", h.registerStatus)
+	g.PUT("/register", h.registerUpdate)
 }
 
 // RequireLogin 校验 Authorization 头里的访问令牌，把身份放进请求上下文（用 CurrentPrincipal 取）。
@@ -222,4 +226,36 @@ func (h *Handler) logoutDevice(c *gin.Context) {
 func (h *Handler) logoutOthers(c *gin.Context) {
 	err := h.svc.LogoutOthers(c.Request.Context(), CurrentPrincipal(c), c.ClientIP())
 	h.reply(c, http.StatusNoContent, nil, err)
+}
+
+func (h *Handler) registerDepts(c *gin.Context) {
+	resp, err := h.svc.RegisterDepts(c.Request.Context())
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) register(c *gin.Context) {
+	var req protocol.AuthRegisterRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.Register(c.Request.Context(), req, c.ClientIP())
+	h.reply(c, http.StatusCreated, resp, err)
+}
+
+func (h *Handler) registerStatus(c *gin.Context) {
+	var req protocol.AuthRegisterStatusRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.RegisterStatus(c.Request.Context(), req, c.ClientIP())
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) registerUpdate(c *gin.Context) {
+	var req protocol.AuthRegisterUpdateRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.RegisterUpdate(c.Request.Context(), req, c.ClientIP())
+	h.reply(c, http.StatusOK, resp, err)
 }
