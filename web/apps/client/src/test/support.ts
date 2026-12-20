@@ -83,3 +83,6 @@ export function track<T extends { unmount: () => void }>(wrapper: T): T {
 afterEach(() => {
   for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
+
+// jsdom 没有 scrollIntoView（搜索列表把选中项滚到视野里时用到）
+Object.defineProperty(Element.prototype, 'scrollIntoView', { value: () => {}, configurable: true, writable: true })

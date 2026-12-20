@@ -62,6 +62,37 @@ function clip(text: string): string {
   return text.length > 50 ? `${text.slice(0, 50)}…` : text
 }
 
+/** 文件大小（原型 Search：180 KB、1.2 MB、3 GB）；没有大小时返回空串。 */
+export function formatFileSize(bytes: number | undefined): string {
+  if (!bytes || bytes < 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${Math.ceil(kb)} KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${Number(mb.toFixed(1))} MB`
+  return `${Number((mb / 1024).toFixed(1))} GB`
+}
+
+/** 文件图标：类名是设计规范里的 .doc / .xls / .pdf（其余为空，界面用中性色），标签是图标上的字。 */
+export interface FileBadge {
+  cls: string
+  label: string
+}
+
+const FILE_BADGES: Array<[RegExp, RegExp | undefined, string, string]> = [
+  [/\.(docx?|rtf)$/i, /msword|wordprocessingml|rtf/, 'doc', 'DOC'],
+  [/\.(xlsx?|csv)$/i, /excel|spreadsheetml|csv/, 'xls', 'XLS'],
+  [/\.pdf$/i, /pdf/, 'pdf', 'PDF'],
+]
+
+/** 按扩展名（其次按 MIME）判断文件图标；认不出的类型标签用扩展名（最多 4 个字母），没有扩展名是 FILE。 */
+export function fileBadge(name: string | undefined, mime?: string): FileBadge {
+  const known = FILE_BADGES.find(([ext, type]) => (name && ext.test(name)) || (!!mime && !!type && type.test(mime)))
+  if (known) return { cls: known[2]!, label: known[3]! }
+  const ext = /\.([a-z0-9]{1,4})$/i.exec(name ?? '')?.[1]
+  return { cls: '', label: ext ? ext.toUpperCase() : 'FILE' }
+}
+
 /** 发送者的显示名：用户取通讯录姓名（取不到“某同事”）；应用、机器人的名称由 apps.md 的接口提供，接入前显示类别。 */
 export function senderLabel(msg: Pick<StoredMessage, 'sender_kind' | 'sender_id'>, nameOf: (id: number) => string | undefined): string {
   if (msg.sender_kind === 'app') return '应用'

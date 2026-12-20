@@ -108,23 +108,27 @@ describe('会话列表', () => {
     expect(wrapper.emitted('hide')?.[0]).toEqual([2048])
   })
 
-  it('搜索按标题过滤会话，命中通讯录的人给出“发消息”', async () => {
+  it('搜索按标题过滤会话，命中通讯录的人给出“发消息”；最后一条是到搜索页搜聊天记录的入口', async () => {
     const hits = [contact({ id: 21, display_name: '李娜' }), contact({ id: 22, display_name: '李四' })]
     const wrapper = mountList([group, zhang], (q) => hits.filter((c) => c.display_name.includes(q)))
     await wrapper.get('input[type="search"]').setValue('李')
     const rows = wrapper.findAll('[role="listitem"]')
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(3)
     expect(rows.every((r) => r.classes('hit'))).toBe(true)
     expect(rows[0]!.text()).toContain('发消息')
     expect(rows[0]!.text()).toContain('通讯录')
     await rows[1]!.find('.ci-main').trigger('click')
     expect(wrapper.emitted('openDirect')?.[0]).toEqual([22])
+    expect(rows[2]!.text()).toContain('在聊天记录和文件里搜索')
+    expect(rows[2]!.text()).toContain('找到“李”出现过的消息和文件')
+    await rows[2]!.find('.ci-main').trigger('click')
+    expect(wrapper.emitted('searchMessages')?.[0]).toEqual(['李'])
   })
 
   it('还没有文件传输助手的会话时，搜索给出“打开”入口', async () => {
     const wrapper = mountList([group])
     await wrapper.get('input[type="search"]').setValue('文件')
-    const row = wrapper.get('.ci.hit')
+    const row = wrapper.findAll('.ci.hit')[0]!
     expect(row.text()).toContain('文件传输助手')
     await row.find('.ci-main').trigger('click')
     expect(wrapper.emitted('openSelf')).toHaveLength(1)

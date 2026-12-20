@@ -16,6 +16,8 @@ import {
   buildMessageRows,
   mentionNames,
   senderLabel,
+  formatFileSize,
+  fileBadge,
 } from './present'
 import type { StoredConversation, StoredMessage } from './store-adapter'
 
@@ -229,5 +231,28 @@ describe('已读与消息流行', () => {
     expect(rows[0]).toMatchObject({ kind: 'date', label: '昨天' })
     expect(rows[4]).toMatchObject({ kind: 'system', text: '你撤回了一条消息', canReedit: true, originalText: '被撤回的原文' })
     expect(rows[5]).toMatchObject({ kind: 'system', text: '李娜将群名改为“新名字”' })
+  })
+})
+
+describe('文件大小与图标', () => {
+  it('大小：B / KB / MB / GB，没有大小时为空', () => {
+    expect(formatFileSize(undefined)).toBe('')
+    expect(formatFileSize(0)).toBe('')
+    expect(formatFileSize(512)).toBe('512 B')
+    expect(formatFileSize(180 * 1024)).toBe('180 KB')
+    expect(formatFileSize(180 * 1024 + 1)).toBe('181 KB')
+    expect(formatFileSize(1.2 * 1024 * 1024)).toBe('1.2 MB')
+    expect(formatFileSize(1024 * 1024)).toBe('1 MB')
+    expect(formatFileSize(3 * 1024 * 1024 * 1024)).toBe('3 GB')
+  })
+
+  it('图标：Word、Excel、PDF 按扩展名或 MIME 认，其余用扩展名做标签', () => {
+    expect(fileBadge('评审意见.docx')).toEqual({ cls: 'doc', label: 'DOC' })
+    expect(fileBadge('预算.XLS')).toEqual({ cls: 'xls', label: 'XLS' })
+    expect(fileBadge('会议纪要.pdf', 'application/octet-stream')).toEqual({ cls: 'pdf', label: 'PDF' })
+    expect(fileBadge('无扩展名', 'application/pdf')).toEqual({ cls: 'pdf', label: 'PDF' })
+    expect(fileBadge('方案.pptx')).toEqual({ cls: '', label: 'PPTX' })
+    expect(fileBadge('归档.tar.gz')).toEqual({ cls: '', label: 'GZ' })
+    expect(fileBadge(undefined)).toEqual({ cls: '', label: 'FILE' })
   })
 })

@@ -14,6 +14,7 @@ import { AuthApi, type FetchLike } from './api'
 import { ConvApi } from './conv-api'
 import { OrgApi } from './org-api'
 import { ApiError, RestClient } from './rest'
+import { SearchApi } from './search-api'
 import { createRuntime, type Runtime } from './runtime'
 import { WsTransport, type KickedInfo, type WsStatus } from './ws'
 
@@ -82,6 +83,8 @@ export interface ImClient {
   readonly convs: ConvApi
   /** 通讯录、个人资料与在线状态（org.md）。 */
   readonly org: OrgApi
+  /** 搜索消息、文件、公告（search.md）。 */
+  readonly search: SearchApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
   logout(): Promise<void>
@@ -266,6 +269,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     rest,
     convs: new ConvApi(rest),
     org: new OrgApi(rest),
+    search: new SearchApi(rest),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]

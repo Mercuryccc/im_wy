@@ -13,6 +13,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import type { ConvMember, ConvMemberRead, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
 import {
   OrgBook,
+  SearchRunner,
   SyncEngine,
   conversationCaps,
   conversationPreview,
@@ -34,7 +35,7 @@ import { beep, pushNotice, toast, toastError } from './notify'
 import { inDndNow, prefs } from './prefs'
 import { presence } from './presence'
 
-export type View = 'messages' | 'contacts' | 'settings'
+export type View = 'messages' | 'contacts' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, fetchConversation: (id) => im.convs.get(id) })
 export const book = new OrgBook()
@@ -261,6 +262,10 @@ export function stop(): void {
   activeConvId.value = 0
   locateTarget.value = undefined
   isAdmin.value = false
+  searcher.reset()
+  searchConvId.value = 0
+  searchKeyword.value = ''
+  knownConvs.clear()
   state.bookTick++
   state.metaTick++
 }
@@ -764,21 +769,100 @@ export async function remindUnread(msgId: string, userIds?: number[]): Promise<v
   }
 }
 
-/** 跳到某条消息（提醒未读、引用回复）：不在本地时先把它附近的历史取回来。 */
+/** 跳到某条消息（搜索结果、提醒未读、引用回复）：不在本地时把从它到已有消息之间的历史取回来，中间不留缺口。 */
 export async function locateMessage(convId: number, seq?: number, msgId?: string): Promise<void> {
   await openConversation(convId)
+  if (seq !== undefined && !activeMessages.value.some((m) => m.id === msgId)) await loadUntil(convId, seq)
   const key = msgId ?? activeMessages.value.find((m) => m.seq === seq)?.id
   if (!key) return
-  if (!activeMessages.value.some((m) => m.id === key) && seq !== undefined) {
+  locateTarget.value = { key, seq: seq ?? 0 }
+}
+
+/**
+ * 打开的会话只有最近一页时，把比本地最早一条更早、直到 seq 的历史取回来（每次一页 200 条，最多 10 页）。
+ * 用户已经切到别的会话、没有更早的、或者取失败了就停下。
+ */
+async function loadUntil(convId: number, seq: number): Promise<void> {
+  for (let page = 0; page < 10; page++) {
+    const first = activeMessages.value.find((m) => m.seq !== undefined)
+    const firstSeq = first?.seq
+    if (firstSeq === undefined || firstSeq <= seq) return
     try {
-      const res = await im.convs.history(convId, { before_seq: seq + 1, limit: 30 })
+      const res = await im.convs.history(convId, { before_seq: firstSeq, limit: 200 })
+      if (activeConvId.value !== convId || !res.items.length) return
       for (const m of res.items) await engine.store.putMessage(m)
       activeMessages.value = await engine.listMessages(convId)
+      meta.hasMore = res.has_more
+      if (res.items[0]?.seq === firstSeq) return
     } catch {
-      /* 取不到就只打开会话 */
+      return
     }
   }
-  locateTarget.value = { key, seq: seq ?? 0 }
+}
+
+// ---- 搜索（搜索界面交付项）----
+
+/** 搜索调度：界面给出条件、从这里收快照；停顿、限频、丢弃过期结果都在里面。 */
+export const searcher = new SearchRunner(im.search)
+/** 搜索页的关键词输入框；地址栏 #/search?q=… 可以直接带着关键词打开。 */
+export const searchKeyword = ref('')
+/** 会话内搜索限定的会话；0 表示全部会话。 */
+export const searchConvId = ref(0)
+let searchReturn: View = 'messages'
+
+/** 打开搜索：不带条件是全局搜索（Ctrl K、标题栏的搜索框）；带 convId 是在这个会话里搜（聊天区的“搜索聊天记录”）。 */
+export function openSearch(opts: { keyword?: string; convId?: number } = {}): void {
+  if (view.value !== 'search') searchReturn = view.value
+  searchConvId.value = opts.convId ?? 0
+  searchKeyword.value = opts.keyword ?? ''
+  view.value = 'search'
+}
+
+/** 取消搜索：回到打开搜索之前的那一页。 */
+export function closeSearch(): void {
+  searcher.cancel()
+  view.value = searchReturn
+}
+
+/** 会话内搜索时“发送人”能选的人：这个会话里的成员（单聊是对方）。已退出、被移出的群没有可选的人。 */
+export async function conversationPeople(convId: number): Promise<Array<{ id: number; name: string }>> {
+  const conv = (await engine.store.getConversation(convId)) ?? (await im.convs.get(convId))
+  if (conv.type === 'direct' && conv.peer_user) return [{ id: conv.peer_user.id, name: conv.peer_user.display_name }]
+  if (conv.type !== 'group' || !isConvActive(conv)) return []
+  const res = await im.convs.members(convId)
+  return res.items.filter((m) => !m.disabled).map((m) => ({ id: m.user.id, name: m.user.display_name }))
+}
+
+/** 搜索结果里出现、但不在会话列表里的会话（已从列表移除的等）：资料取一次记在这里。 */
+const knownConvs = reactive(new Map<number, StoredConversation>())
+
+/** 会话资料：搜索结果、聊天文件结果只带会话 ID，标题、类型、对方从这里取。 */
+export function conversationOf(convId: number): StoredConversation | undefined {
+  return convEntries.value.find((e) => e.conv.id === convId)?.conv ?? knownConvs.get(convId)
+}
+
+/** 手边没有资料的会话取一次记下；取不到就算了（结果行按“会话”显示）。 */
+export async function ensureConversation(convId: number): Promise<void> {
+  if (!convId || conversationOf(convId)) return
+  const local = await engine.store.getConversation(convId)
+  if (local) {
+    knownConvs.set(convId, local)
+    return
+  }
+  try {
+    knownConvs.set(convId, await im.convs.get(convId))
+  } catch {
+    /* 取不到资料时结果行只有消息本身 */
+  }
+}
+
+/**
+ * 搜索结果右侧“命中消息前后的聊天”用的一页消息：从服务端取 seq 前后各 radius 条，不经过本地消息库
+ * （浏览器端不保存消息）。按 seq 升序；本人看不到的不在其中，所以可能不足。
+ */
+export async function loadMessageContext(convId: number, seq: number, radius = 2): Promise<StoredMessage[]> {
+  const res = await im.convs.history(convId, { before_seq: seq + radius + 1, limit: radius * 2 + 1 })
+  return res.items
 }
 
 // ---- 空闲上报 ----
@@ -821,26 +905,34 @@ function onVisibility(): void {
   }
 }
 
-// ---- 地址栏（#/messages/1024、#/contacts、#/settings/appear）：刷新后回到原处，也能直接点链接 ----
+// ---- 地址栏（#/messages/1024、#/contacts、#/settings/appear、#/search/1024?q=评审）：刷新后回到原处，也能直接点链接 ----
 
 /** 上一次自己写下或从地址栏读到的 hash：地址栏被别人改了（还没等到 hashchange）时不去覆盖它。 */
 let knownHash = location.hash
 
 function readHash(): void {
   knownHash = location.hash
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
+  const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?')
+  const parts = path.split('/').filter(Boolean)
   const id = Number(parts[1])
   if (parts[0] === 'messages') {
     // 带会话 ID 时由 openConversation 负责切回消息页，免得先把上一个会话声明一遍
     if (id) void openConversation(id)
     else view.value = 'messages'
   } else if (parts[0] === 'contacts' || parts[0] === 'settings') view.value = parts[0]
+  else if (parts[0] === 'search') {
+    searchConvId.value = id || 0
+    searchKeyword.value = new URLSearchParams(query).get('q') ?? ''
+    view.value = 'search'
+  }
   if (view.value === 'settings' && parts[1]) settingsSection.value = parts[1]
 }
 
 function writeHash(): void {
-  const sub = view.value === 'messages' ? activeConvId.value || '' : view.value === 'settings' ? settingsSection.value : ''
-  const hash = `#/${view.value}${sub ? `/${sub}` : ''}`
+  let sub = view.value === 'messages' ? String(activeConvId.value || '') : view.value === 'settings' ? settingsSection.value : ''
+  if (view.value === 'search') sub = searchConvId.value ? String(searchConvId.value) : ''
+  const q = view.value === 'search' && searchKeyword.value ? `?q=${encodeURIComponent(searchKeyword.value)}` : ''
+  const hash = `#/${view.value}${sub ? `/${sub}` : ''}${q}`
   if (location.hash === hash) {
     knownHash = hash
     return
@@ -850,7 +942,7 @@ function writeHash(): void {
   knownHash = hash
 }
 
-watch([view, activeConvId, settingsSection], writeHash)
+watch([view, activeConvId, settingsSection, searchConvId, searchKeyword], writeHash)
 window.addEventListener('hashchange', readHash)
 view.value = 'messages'
 readHash()
