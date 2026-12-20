@@ -63,7 +63,7 @@ func TestAuditLogs(t *testing.T) {
 		first.ActionLabel != "通过注册申请" || first.Target != "registration:7000" || first.Detail["user_id"] != float64(19) {
 		t.Fatalf("first = %+v", first)
 	}
-	if sys := all.Items[8]; sys.ActorRole != protocol.AuditActorSystem || sys.ActorName != "系统" || sys.IP != "" || sys.ActionLabel != "清理登录会话" {
+	if sys := all.Items[8]; sys.ActorRole != protocol.AuditActorSystem || sys.ActorName != "系统" || sys.IP != "" || sys.ActionLabel != "清理过期的单点登录会话" {
 		t.Fatalf("system entry = %+v", sys)
 	}
 	q := adminLogs(s, "audit.log.query")
@@ -158,7 +158,7 @@ func TestAuditHashChain(t *testing.T) {
 
 	st := adminWant[protocol.AuditChainStatus](t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/audit/chain", nil), http.StatusOK)
 	if st.State != protocol.AuditChainOK || st.LatestID != 11 || len(st.LatestHash) != 64 || st.LatestAnchor == nil || st.LatestAnchor.LogID != 7 ||
-		st.Running != nil || len(st.History) != 1 || st.History[0].Trigger != "schedule" || st.History[0].Operator != nil {
+		st.Running != nil || len(st.History) != 1 || st.History[0].Trigger != protocol.MonitorTriggerSchedule || st.History[0].Operator != nil {
 		t.Fatalf("chain = %+v", st)
 	}
 	if v := adminLogs(s, "audit.chain.verify"); len(v) != 1 || v[0].ActorRole != protocol.AuditActorSystem || v[0].Detail["anchor"] == nil {
@@ -166,7 +166,7 @@ func TestAuditHashChain(t *testing.T) {
 	}
 
 	run := adminWant[protocol.AuditChainVerify](t, adminDo(t, srv, sys, http.MethodPost, "/api/v1/audit/chain/verify", nil), http.StatusAccepted)
-	if run.Status != protocol.AuditChainRunning || run.Trigger != "manual" || run.Operator == nil || run.Operator.ID != 9 ||
+	if run.Status != protocol.AuditChainRunning || run.Trigger != protocol.MonitorTriggerManual || run.Operator == nil || run.Operator.ID != 9 ||
 		run.FromID != 1 || run.ToID != 11 || run.FinishedAt != nil || run.BrokenAtID != nil {
 		t.Fatalf("verify = %+v", run)
 	}

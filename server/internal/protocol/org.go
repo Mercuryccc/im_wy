@@ -177,8 +177,8 @@ type OrgPresence struct {
 	Status string `json:"status"`
 	// Note 是本人设置状态时填的说明，例如“会议中”；只在 away、busy 时可能出现。
 	Note string `json:"note,omitempty"`
-	// Manual 为 true 表示状态是本人手动设置的；只在查询本人时返回。
-	Manual bool `json:"manual,omitempty"`
+	// Manual 为 true 表示状态是本人手动设置的；只在查询本人时返回（false 也返回），查询别人时缺省。
+	Manual *bool `json:"manual,omitempty"`
 }
 
 // OrgPresenceListResponse 是 GET /api/v1/org/presence 的响应。
@@ -197,6 +197,6 @@ type OrgSetPresenceRequest struct {
 
 // OrgIdleRequest 是 PUT /api/v1/org/presence/idle 的请求体：本终端是否空闲。
 type OrgIdleRequest struct {
-	// Idle 为 true 表示本终端已空闲（例如 10 分钟没有键盘鼠标操作），false 表示恢复使用。
-	Idle bool `json:"idle"`
+	// Idle 为 true 表示本终端已空闲（例如 10 分钟没有键盘鼠标操作），false 表示恢复使用；必填，用指针区分没传和 false。
+	Idle *bool `json:"idle" tstype:",required"`
 }

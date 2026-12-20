@@ -202,7 +202,7 @@
 | `phone` | string | 是 | 手机号 |
 | `email` | string | 否 | 邮箱；填了不能与已有人员重复 |
 | `joined_on` | string | 否 | 入职日期 |
-| `depts` | object[] | 是 | 所属部门 `{dept_id, title, primary, sort}`：至少一个，有且只有一个 `primary`；主部门的 `title` 必填（原型“职务 *”）；`sort` 不填时排在该部门最后 |
+| `depts` | object[] | 是 | 所属部门 `{dept_id, title, primary, sort}`：至少一个，有且只有一个 `primary`；主部门的 `title` 必填（原型“职务 *”）；`sort` 从 1 开始，不填或填 0 时排在该部门最后 |
 
 响应 201：
 

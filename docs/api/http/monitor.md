@@ -111,8 +111,17 @@
                   "created_at": "2027-01-10T18:00:02.000Z", "started_at": "2027-01-10T18:00:02.000Z", "finished_at": "2027-01-10T18:21:40.000Z",
                   "progress": 100, "snapshot_id": "4f1c2a9e", "added_bytes": 3650722201, "total_bytes": 2309084401664, "verified": true},
   "certs": [{"name": "https", "label": "服务器 HTTPS 证书", "subject": "CN=im.corp.local", "not_after": "2027-12-20T00:00:00.000Z", "days_left": 343}],
-  "cluster": {"reported": true, "vip": "10.10.1.100", "nodes": [], "drbd": null, "quorum": null, "redundant": true, "issues": [], "switchover_ready": true,
-              "collected_at": "2027-01-11T02:41:30.000Z", "stale": false, "commands": []},
+  "cluster": {"reported": true, "vip": "10.10.1.100",
+              "nodes": [{"name": "server-a", "addr": "10.10.1.11", "role": "primary", "status": "running", "containers_up": 7, "containers_total": 7,
+                         "fencing_ready": true, "booted_at": "2027-01-02T03:00:00.000Z", "version": "1.0.3"},
+                        {"name": "server-b", "addr": "10.10.1.12", "role": "standby", "status": "running", "containers_up": 0, "containers_total": 7,
+                         "fencing_ready": true, "booted_at": "2027-01-10T22:12:00.000Z", "version": "1.0.3"}],
+              "drbd": {"connection": "Connected", "local_disk": "UpToDate", "peer_disk": "UpToDate", "out_of_sync_bytes": 0},
+              "quorum": {"name": "qdevice", "addr": "10.10.1.13", "reachable": true},
+              "redundant": true, "issues": [], "switchover_ready": true, "collected_at": "2027-01-11T02:41:30.000Z", "stale": false,
+              "commands": [{"label": "查看集群状态", "command": "imctl status"},
+                           {"label": "计划内主备切换", "command": "imctl switchover", "note": "服务中断约 1–2 分钟，客户端自动重连"},
+                           {"label": "解锁重启后的服务器", "command": "imctl unlock"}]},
   "alerts": [],
   "todos": {"pending_registrations": 3, "locked_users": 2, "outdated_devices": 14, "dead_tasks": 0}
 }
@@ -205,7 +214,7 @@
 
 ### GET /api/v1/admin/alert-rules
 
-响应 200：`{items: [{kind, label, condition, tone}], recipients: [{id, display_name}]}`。`condition` 是上表“条件”列的中文；`recipients` 是当前的全部系统管理员（原型“告警规则”链接）。
+响应 200：`{items: [{kind, label, condition, tone, bad_condition}], recipients: [{id, display_name}]}`。`condition` 是上表“条件”列的中文；`tone` 是触发时的严重程度；分两级的规则（`disk_usage`、`cert_expiring`、`search_not_green`）另带 `bad_condition`，是升为 `bad` 的条件，如“超过 90%”，其他规则缺省；`recipients` 是当前的全部系统管理员（原型“告警规则”链接）。
 
 ## 死信
 
@@ -356,7 +365,7 @@
 | `quorum` | object \| null | 仲裁机：`name`、`addr`、`reachable` |
 | `redundant` | boolean | 是否有冗余：两节点都是 `running`、DRBD 已连接且两边 `UpToDate`、仲裁可达 |
 | `issues` | string[] | 失去冗余的原因，如“备机 server-b 等待解锁” |
-| `switchover_ready` | boolean | 是否可以做计划内切换（原型“只有备机已解锁且同步完成时才能切换”）；切换本身在服务器上执行 |
+| `switchover_ready` | boolean | 是否可以做计划内切换（原型“只有备机已解锁且同步完成时才能切换”）：备机已解锁（`running`）且同步完成（DRBD 两边 `UpToDate`），条件与 `redundant` 相同；切换本身在服务器上执行 |
 | `collected_at` | string \| null | 最近一次上报的采集时间 |
 | `stale` | boolean | 超过 3 分钟没收到上报，显示的是旧数据 |
 | `commands` | object[] | 运维命令提示 `{label, command, note}`，只读展示 |
@@ -388,7 +397,7 @@
 | `kind` | string | `scheduled`（自动）、`manual`（在服务器上手动执行 `imctl backup`）、`pre_upgrade`（升级前）、`pre_restore`（恢复前） |
 | `status` | string | `running`、`succeeded`、`failed` |
 | `host` | string | 执行备份的主机 |
-| `created_at`、`started_at`、`finished_at` | string | 登记、开始、结束时间 |
+| `created_at`、`started_at`、`finished_at` | string、string、string \| null | 登记、开始、结束时间；还在进行时 `finished_at` 为 null |
 | `progress` | number | 0–100（原型“进行中 32%”） |
 | `phase` | string | 当前阶段，如“导出数据库”“写入文件”“校验” |
 | `snapshot_id` | string | restic 快照 ID，成功后出现；恢复时用 |

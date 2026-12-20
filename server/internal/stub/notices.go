@@ -27,19 +27,19 @@ import (
 
 const (
 	noticeModule        = "notice"
-	noticeAppID         = 2              // 内置应用“公告助手”的应用 ID；文档没有规定，见 docs/api/stub.md 的待确认
-	noticeTitleMax      = 60             // 标题最多 60 字
-	noticeBodyMax       = 100000         // 净化后的正文最多 100000 字符
-	noticeAttachMax     = 10             // 附件最多 10 个
-	noticeDeptMax       = 100            // 按部门发布最多 100 个部门
-	noticeUserMax       = 500            // 指定人员最多 500 人
-	noticeDraftMax      = 20             // 每人最多 20 份草稿
-	noticeBodyLimit     = 1 << 20        // 请求体最大 1 MB
-	noticeSummaryLen    = 100            // 摘要取正文纯文本的前 100 字
-	noticePublishPerMin = 5              // 每人每分钟最多发布 5 条
-	noticeRemindGap     = time.Hour      // 同一公告 1 小时内只能提醒一次
-	noticeRequestTTL    = 24 * time.Hour // request_id 去重的时间
-	noticeStatsUsers    = 6              // 按部门汇总里每个部门列出的人数
+	noticeAppID         = protocol.AppIDNoticeAssistant // 内置应用“公告助手”的应用 ID
+	noticeTitleMax      = 60                            // 标题最多 60 字
+	noticeBodyMax       = 100000                        // 净化后的正文最多 100000 字符
+	noticeAttachMax     = 10                            // 附件最多 10 个
+	noticeDeptMax       = 100                           // 按部门发布最多 100 个部门
+	noticeUserMax       = 500                           // 指定人员最多 500 人
+	noticeDraftMax      = 20                            // 每人最多 20 份草稿
+	noticeBodyLimit     = 1 << 20                       // 请求体最大 1 MB
+	noticeSummaryLen    = 100                           // 摘要取正文纯文本的前 100 字
+	noticePublishPerMin = 5                             // 每人每分钟最多发布 5 条
+	noticeRemindGap     = time.Hour                     // 同一公告 1 小时内只能提醒一次
+	noticeRequestTTL    = 24 * time.Hour                // request_id 去重的时间
+	noticeStatsUsers    = 6                             // 按部门汇总里每个部门列出的人数
 )
 
 var noticeUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -345,13 +345,7 @@ func (s *Server) noticeScopeAllowed(p *noticePublisher, sc *protocol.NoticeScope
 	}
 	var d map[string]any
 	if len(badDepts) > 0 || len(badUsers) > 0 {
-		d = map[string]any{}
-		if len(badDepts) > 0 {
-			d["dept_ids"] = badDepts
-		}
-		if len(badUsers) > 0 {
-			d["user_ids"] = badUsers
-		}
+		d = details(protocol.NoticeScopeNotAllowedDetails{DeptIDs: badDepts, UserIDs: badUsers})
 	}
 	msg := "只能发给你管理的部门和其中的人员，发布部门也只能选你管理的部门"
 	if toAll {
@@ -725,7 +719,7 @@ func (s *Server) noticeRecallCards(n *noticeRec, at time.Time) {
 		m.Recalled = &protocol.MsgRecalled{ByKind: protocol.SenderApp, By: noticeAppID, At: at}
 		m.Content = nil
 		ev := mustJSON(protocol.SystemContent{Event: protocol.SysEventRecall, ActorKind: protocol.SenderApp, ActorID: noticeAppID,
-			MsgID: m.ID, MsgSenderID: noticeAppID})
+			MsgID: m.ID, MsgSenderID: noticeAppID, MsgSenderKind: protocol.SenderApp})
 		sys := s.newMsg(c, 0, protocol.MsgKindSystem, ev)
 		sys.SenderKind = protocol.SenderSystem
 		s.appendMsg(c, sys, nil, nil)
@@ -849,7 +843,7 @@ func (s *Server) noticeHandleDraftCreate(c *gin.Context) {
 	}
 	if n >= noticeDraftMax {
 		reply(c, 0, nil, fail(http.StatusConflict, protocol.CodeConflict,
-			fmt.Sprintf("最多保存 %d 份草稿，请先删除不用的草稿", noticeDraftMax), map[string]any{"limit": noticeDraftMax}))
+			fmt.Sprintf("最多保存 %d 份草稿，请先删除不用的草稿", noticeDraftMax), details(protocol.NoticeDraftLimitDetails{Limit: noticeDraftMax})))
 		return
 	}
 	now := s.noticeNow()
@@ -1178,13 +1172,13 @@ func (s *Server) noticeHandleRecipients(c *gin.Context) {
 	default:
 		fields["status"] = "invalid"
 	}
-	var deptID int64
+	var deptID *int64 // 不传表示全部；0 表示没有主部门的人
 	if v := c.Query("dept_id"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || id < 0 {
 			fields["dept_id"] = "invalid"
 		}
-		deptID = id
+		deptID = &id
 	}
 	if len(fields) > 0 {
 		reply(c, 0, nil, invalidRequest(fields))
@@ -1202,7 +1196,7 @@ func (s *Server) noticeHandleRecipients(c *gin.Context) {
 		case protocol.NoticeRecipientUnacked:
 			keep = n.important && r.ackedAt == nil
 		}
-		if keep && (deptID == 0 || primaryDept(s.users[id]) == deptID) {
+		if keep && (deptID == nil || primaryDept(s.users[id]) == *deptID) {
 			ids = append(ids, id)
 		}
 	}
@@ -1249,7 +1243,7 @@ func (s *Server) noticeHandleRemind(c *gin.Context) {
 		wait := int((n.remindedAt.Add(noticeRemindGap).Sub(now) + time.Second - 1) / time.Second)
 		c.Header("Retry-After", strconv.Itoa(wait))
 		reply(c, 0, nil, fail(http.StatusTooManyRequests, protocol.CodeRateLimited, "1 小时内已经提醒过，请稍后再试",
-			map[string]any{"last_reminded_at": *n.remindedAt}))
+			details(protocol.NoticeRemindLimitedDetails{LastRemindedAt: *n.remindedAt})))
 		return
 	}
 	var unread []int64

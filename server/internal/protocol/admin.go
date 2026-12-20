@@ -22,6 +22,13 @@ const (
 	CodeAdminSelfIPExcluded       = "self_ip_excluded"      // 409 保存后你当前的 IP 将不能登录；details.ip
 )
 
+// AdminForbiddenDetails 是后台接口 forbidden 的 details：部门管理员越权时列出越权的字段，例如 ["depts"]。
+// 注意与 invalid_request 不同：这里的 fields 是字段名数组，不是“字段 → 原因”的对象；没有具体字段时不带 details。
+type AdminForbiddenDetails struct {
+	// Fields 是越权的请求字段。
+	Fields []string `json:"fields"`
+}
+
 // event.push 的 kind：远程擦除本终端的本地数据。
 const EventDeviceWipe = "device_wipe"
 
@@ -151,8 +158,8 @@ type AdminUserUpdateRequest struct {
 	// JoinedOn 是入职日期；传空字符串表示清空。
 	JoinedOn *string `json:"joined_on,omitempty"`
 	// Depts 出现时整体替换所属部门。部门管理员也传完整列表：管理范围外的条目必须原样保留，
-	// 范围内的条目可以增删改，改后主部门仍须在管理范围内。
-	Depts []OrgMembership `json:"depts,omitempty"`
+	// 范围内的条目可以增删改，改后主部门仍须在管理范围内。用指针区分没传和空列表（空列表返回 invalid_request）。
+	Depts *[]OrgMembership `json:"depts,omitempty"`
 }
 
 // AdminUserDisableRequest 是 POST /api/v1/admin/users/{user_id}/disable 的请求。
@@ -371,8 +378,8 @@ type AdminDeptUpdateRequest struct {
 	Name *string `json:"name,omitempty"`
 	// Code 是新编号；传空字符串表示清空。
 	Code *string `json:"code,omitempty"`
-	// LeaderIDs 出现时整体替换部门领导；空列表表示清空。
-	LeaderIDs []int64 `json:"leader_ids,omitempty"`
+	// LeaderIDs 出现时整体替换部门领导；空列表表示清空，用指针区分没传和空列表。
+	LeaderIDs *[]int64 `json:"leader_ids,omitempty"`
 }
 
 // AdminDeptSortRequest 是 POST /api/v1/admin/depts/sort 的请求：给同一上级下的全部部门排序。
@@ -639,13 +646,13 @@ type AdminVisibilityRuleUpdateRequest struct {
 	// Enabled 是启用或停用。
 	Enabled *bool `json:"enabled,omitempty"`
 	// DeptIDs 出现时整体替换，只用于 dept_isolation。
-	DeptIDs []int64 `json:"dept_ids,omitempty"`
+	DeptIDs *[]int64 `json:"dept_ids,omitempty"`
 	// HiddenUserIDs 出现时整体替换，只用于 user_hidden。
-	HiddenUserIDs []int64 `json:"hidden_user_ids,omitempty"`
+	HiddenUserIDs *[]int64 `json:"hidden_user_ids,omitempty"`
 	// VisibleDeptIDs 出现时整体替换，只用于 user_hidden。
-	VisibleDeptIDs []int64 `json:"visible_dept_ids,omitempty"`
+	VisibleDeptIDs *[]int64 `json:"visible_dept_ids,omitempty"`
 	// VisibleUserIDs 出现时整体替换，只用于 user_hidden。
-	VisibleUserIDs []int64 `json:"visible_user_ids,omitempty"`
+	VisibleUserIDs *[]int64 `json:"visible_user_ids,omitempty"`
 }
 
 // AdminVisibilityPreviewRequest 是 GET /api/v1/admin/visibility/preview 的查询参数。
@@ -766,6 +773,12 @@ type AdminDeviceListResponse struct {
 	OnlineDevices int `json:"online_devices"`
 	// OnlineUsers 是全部在线人数（不受筛选影响）。
 	OnlineUsers int `json:"online_users"`
+}
+
+// AdminDeviceWipeResponse 是 POST /api/v1/admin/devices/{device_id}/wipe 的响应（202）。
+type AdminDeviceWipeResponse struct {
+	// Wipe 是擦除进度：pending 或 delivered，见 AdminWipe 开头的常量。
+	Wipe string `json:"wipe"`
 }
 
 // AdminDeviceWipeEvent 是 event.push 里 kind 为 device_wipe 的 d：清除本机的本地数据后回到登录页。

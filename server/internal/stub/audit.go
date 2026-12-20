@@ -200,7 +200,7 @@ var auditActions = func() map[string]auditActionInfo {
 		{"notice.", []string{"publish", "发布公告", "remind", "提醒", "recall", "撤回公告", "draft_save", "保存公告草稿", "draft_delete", "删除公告草稿"}},
 		{"workbench.", []string{"login_code", "工作台免密登录码"}},
 		{"sso.", []string{"login", "单点登录", "logout", "单点退出", "code_exchange", "换取登录码", "logout_notify", "退出通知",
-			"session.cleanup", "清理登录会话", "settings.update", "修改统一认证设置", "key.rotate", "轮换签名密钥", "login_record.query", "查看单点登录最近登录"}},
+			"session.cleanup", "清理过期的单点登录会话", "settings.update", "修改统一认证设置", "key.rotate", "轮换签名密钥", "login_record.query", "查看单点登录最近登录"}},
 		{"open.", []string{"call.query", "查看应用调用记录",
 			"app.create", "新建应用", "app.update", "修改应用", "app.enable", "启用应用", "app.disable", "停用应用",
 			"app.icon_update", "更换应用图标", "app.secret_rotate", "轮换应用密钥", "app.call_retry", "重试调用",
@@ -272,7 +272,7 @@ func auditSeed(s *Server) {
 			anchor := protocol.AuditChainAnchor{At: at, LogID: last.entry.ID, Hash: last.hash}
 			st.anchors = append(st.anchors, anchor)
 			done := at.Add(2 * time.Second)
-			st.history = []protocol.AuditChainVerify{{ID: 9001, Trigger: "schedule", Status: protocol.AuditChainOK, StartedAt: at,
+			st.history = []protocol.AuditChainVerify{{ID: 9001, Trigger: protocol.MonitorTriggerSchedule, Status: protocol.AuditChainOK, StartedAt: at,
 				FinishedAt: &done, FromID: 1, ToID: last.entry.ID, Checked: last.entry.ID, Msg: auditVerifyMsg("", 0, last.entry.ID)}}
 			e.detail = map[string]any{"verify_id": 9001, "status": protocol.AuditChainOK, "from_id": 1, "to_id": last.entry.ID,
 				"checked": last.entry.ID, "anchor": anchor}
@@ -415,7 +415,7 @@ func (s *Server) auditVerify(c *gin.Context, u *user) (int, any, *apiError) {
 			map[string]any{"verify_id": st.running.ID})
 	}
 	ref := s.userRef(u.id)
-	v := &protocol.AuditChainVerify{ID: s.newID(), Trigger: "manual", Operator: &ref, Status: protocol.AuditChainRunning,
+	v := &protocol.AuditChainVerify{ID: s.newID(), Trigger: protocol.MonitorTriggerManual, Operator: &ref, Status: protocol.AuditChainRunning,
 		StartedAt: s.now().UTC().Truncate(time.Millisecond)}
 	if n := len(st.logs); n > 0 {
 		v.FromID, v.ToID = st.logs[0].entry.ID, st.logs[n-1].entry.ID

@@ -238,7 +238,7 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
 ```
 
 - `download_url` 是最新安装包本身的地址（安卓可直接下载安装）；要显示下载页时，客户端用服务器地址自己拼。[ws.md](../ws.md) 的 `auth` 错误按本节的 details。
-- 服务端回完这个响应后以 4001 断开（与其他 `auth` 失败相同，见 [ws.md](../ws.md)）；客户端按错误码判断，收到 `client_upgrade_required` 后不自动重连，进入下面的升级处理。
+- 服务端回完这个响应后以 4010 断开（专用关闭码，见 [ws.md](../ws.md) 的关闭码表）；客户端按错误码判断，收到 `client_upgrade_required` 后不自动重连，进入下面的升级处理。
 - 客户端收到后：
 
 | 终端 | 处理 |

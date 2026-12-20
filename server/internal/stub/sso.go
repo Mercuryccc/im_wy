@@ -892,7 +892,7 @@ func (s *Server) ssoLogin(c *gin.Context) {
 		s.ssoLoginRecord(u, "", a, protocol.SSOMethodPassword, protocol.SSOResultOutOfScope, ip, now)
 		reply(c, 0, nil, fail(http.StatusForbidden, protocol.CodeSSOAccessDenied,
 			fmt.Sprintf("你（%s）不在%s的可登录范围内，请联系信息技术部门开通。", u.name, a.info.Name),
-			map[string]any{"app_name": a.info.Name}))
+			details(protocol.SSOAccessDeniedDetails{AppName: a.info.Name})))
 	default:
 		sess := s.ssoEstablish(c, u, protocol.SSOMethodPassword, "", now)
 		to := s.ssoComplete(r, sess, true, now)

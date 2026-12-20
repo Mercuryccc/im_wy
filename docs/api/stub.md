@@ -244,7 +244,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/admin/monitor/online-history` | `hours` 取 1～168，默认 24。在线人数和终端数是约 200 人单位的示例曲线（按本地钟点和是否周末取值），当前小时不低于实际在线数；消息数是示例曲线加实际消息 |
 | `GET /api/v1/admin/monitor/events` | `days` 取 1～30（默认 7），`limit` 取 1～200（默认 50），新的在前。来源包括告警开始和恢复、备份结束、集群事件、定时任务结束、运维操作；处理死信使告警恢复时新增一条 |
 | `GET /api/v1/admin/alerts` | 按 `status`、`kind` 筛选，取值不对返回 `invalid_request`；正在告警的在前，然后按开始时间从新到旧，游标分页。正在告警的 `last_seen_at` 取最近一个 30 秒整点 |
-| `GET /api/v1/admin/alert-rules` | 固定的 14 条规则，`condition` 照抄文档；`recipients` 是账号正常的系统管理员（实算） |
+| `GET /api/v1/admin/alert-rules` | 固定的 14 条规则，`condition` 照抄文档；`disk_usage`、`cert_expiring`、`search_not_green` 的 `tone` 为 `warn`，带 `bad_condition`；`recipients` 是账号正常的系统管理员（实算） |
 | `GET /api/v1/admin/dead-tasks` | `status` 默认 `pending`，可按 `queue` 筛选，游标分页；`pending_by_queue` 按队列名排序 |
 | `POST /api/v1/admin/dead-tasks/requeue`、`discard` | `ids`（最多 500 个）和 `queue` 二选一，否则返回 `invalid_request`。把待处理的死信改为 `requeued` 或 `discarded`，记下处理人和时间；不是待处理的、不存在的 ID 计入 `skipped`。某个队列的死信全部处理完时，它的 `dead_letters` 告警立即恢复，并记一条最近事件 |
 | `GET /api/v1/admin/jobs` | 按 `kind`（不校验取值）和 `status` 筛选，新的在前，游标分页 |
@@ -271,12 +271,11 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ### 待确认
 
-1. 告警规则的 `tone`：`disk_usage`、`cert_expiring`、`search_not_green` 分 warn、bad 两级，但规则对象只有一个 `tone`。接口桩取先触发的那一级，即 `warn`。
-2. 重新投递、放弃时 `ids` 里不存在的 ID：接口桩计入 `skipped`，不报错。`queue` 是不存在的队列时，返回 `{"done": 0, "skipped": 0}`。
-3. `ids`、`queue` 校验失败时的 `details.fields`：文档没写。接口桩：两项都给时，两个字段都标 `exclusive`；都没给时，两个字段都标 `required`；`ids` 超过 500 个为 `too_many`，有非正数为 `invalid`。
-4. `search_reindex` 不定时运行，在 `jobs/schedules` 里 `enabled` 该填什么：接口桩填 true，`next_run_at` 为 null。
-5. `hours` 的最小值：文档没写。接口桩取 1～168，0 和负数返回 `invalid_request`。
-6. 队列名和索引名：文档只写了 `im.search.index` 和 `im-msg-YYYY.MM`。接口桩另外自拟了 `im.file.preview`、`im.ai.kb_index` 两个队列；文件和公告的索引不列出。
+1. 重新投递、放弃时 `ids` 里不存在的 ID：接口桩计入 `skipped`，不报错。`queue` 是不存在的队列时，返回 `{"done": 0, "skipped": 0}`。
+2. `ids`、`queue` 校验失败时的 `details.fields`：文档没写。接口桩：两项都给时，两个字段都标 `exclusive`；都没给时，两个字段都标 `required`；`ids` 超过 500 个为 `too_many`，有非正数为 `invalid`。
+3. `search_reindex` 不定时运行，在 `jobs/schedules` 里 `enabled` 该填什么：接口桩填 true，`next_run_at` 为 null。
+4. `hours` 的最小值：文档没写。接口桩取 1～168，0 和负数返回 `invalid_request`。
+5. 队列名和索引名：文档只写了 `im.search.index` 和 `im-msg-YYYY.MM`。接口桩另外自拟了 `im.file.preview`、`im.ai.kb_index` 两个队列；文件和公告的索引不列出。
 
 ## 公告与搜索
 
@@ -315,7 +314,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/notices/{notice_id}` | 发布人看到 `scope` 和 `recalled_at`。接收人：公告已撤回时返回 `notice_recalled`（410）。其他人返回 `not_found` |
 | `POST /api/v1/notices/{notice_id}/read`、`/ack` | 重复调用保留第一次的时间；ack 时还没读的同时记为已读。状态有变化时推 `notice_state` 给本人的其他终端。对普通公告调 ack 返回 `invalid_request`（`notice_id: not_important`） |
 | `GET /api/v1/notices/{notice_id}/stats` | 只有发布人能调。`unread_by_dept` 按主部门汇总，人数多的在前，人数相同按部门 ID；每个部门最多列 6 人，按姓名拼音排。撤回后 `updated_at` 停在撤回时刻 |
-| `GET /api/v1/notices/{notice_id}/recipients` | 只有发布人能调；`status` 必填。`read` 按阅读时间排，`unread`、`unacked` 按主部门、姓名拼音排；`dept_id` 按主部门筛选 |
+| `GET /api/v1/notices/{notice_id}/recipients` | 只有发布人能调；`status` 必填。`read` 按阅读时间排，`unread`、`unacked` 按主部门、姓名拼音排；`dept_id` 按主部门筛选，`dept_id=0` 是没有主部门的人（示例人员都有主部门，所以是空列表） |
 | `POST /api/v1/notices/{notice_id}/remind` | 只发给此刻未读的人：公告助手给每人发一张“提醒/warn”卡片。1 小时内再提醒返回 `rate_limited`，带 `details.last_reminded_at` 和 `Retry-After`。已撤回返回 `notice_recalled` |
 | `POST /api/v1/notices/{notice_id}/recall` | 卡片和提醒卡片一并撤回：标记 `recalled.by_kind=app`，并在应用会话里追加 `system` 撤回事件（`actor_kind=app`）；然后推 `notice_recalled` 给接收人。重复撤回返回 `notice_recalled` |
 | `GET /api/v1/search/messages` | 在本人所在会话里、序号大于 `joined_seq` 的消息中匹配，不区分大小写，空格分开的词都要出现。不返回已撤回的消息和 `system` 消息。<br>检索文本：文字正文；文件、图片的文件名；Markdown 的标题和正文；链接的标题和描述；卡片标题；聊天记录的标题和其中的文字。片段最长 100 字，围绕第一个命中。<br>`conv_id` 不是本人所在的会话返回 `not_member`。<br>示例：王强搜“评审”命中 1024 第 356 条；搜“示例消息”共 461 条，可测翻页 |
@@ -341,14 +340,12 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ### 待确认
 
-1. “公告助手”的应用 ID：文档没有规定（apps.md 只说它是自带应用；示例里 AI 助手是 1）。接口桩用 2。
-2. 发布范围展开后没有接收人（例如只选了已停用的人）：文档没写。接口桩返回 `invalid_request`（`fields.scope: no_recipients`），不发布。
-3. 部门管理员选的发布部门超出范围时，`notice_scope_not_allowed` 的 details 怎么写：文档没写。接口桩把这个部门放进 `dept_ids`。
-4. `scope-count` 的范围里有不存在的部门或人员：错误表只列了 `notice_scope_not_allowed`、`invalid_request`、`forbidden`。接口桩按发布接口返回 `not_found`。
-5. 没有未读的人时调提醒，算不算一次提醒（影响 1 小时的限制）：接口桩不算，不更新 `last_reminded_at`。
-6. `recipients?status=unacked` 用在普通公告上：文档没写。接口桩返回空列表。
-7. 提醒卡片的标题和字段：文档只规定了状态标签“提醒”。接口桩与通知卡片相同，只换状态标签。
-8. 同一个附件能不能用在多条公告里：文档没写。接口桩允许，只要是本人上传的 `purpose=notice` 文件。
+1. 发布范围展开后没有接收人（例如只选了已停用的人）：文档没写。接口桩返回 `invalid_request`（`fields.scope: no_recipients`），不发布。
+2. 部门管理员选的发布部门超出范围时，`notice_scope_not_allowed` 的 details 怎么写：文档没写。接口桩把这个部门放进 `dept_ids`。
+3. 没有未读的人时调提醒，算不算一次提醒（影响 1 小时的限制）：接口桩不算，不更新 `last_reminded_at`。
+4. `recipients?status=unacked` 用在普通公告上：文档没写。接口桩返回空列表。
+5. 提醒卡片的标题和字段：文档只规定了状态标签“提醒”。接口桩与通知卡片相同，只换状态标签。
+6. 同一个附件能不能用在多条公告里：文档没写。接口桩允许，只要是本人上传的 `purpose=notice` 文件。
 
 ## AI 助手
 
@@ -441,7 +438,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET …/reads`、`GET …/files`、`GET /api/v1/convs/common-groups` | reads 返回在会话中成员的已读位置；files 返回 file 消息，按时间倒序，用通用的 cursor 分页；common-groups 只算双方都在群里的群聊 |
 | `msg.send`（补充） | 先统一检查能不能发：已退出、被移出、群已解散的返回 `not_member`，普通应用的会话返回 `forbidden`。<br>文字消息的 @ 和引用只认在会话中的成员；`mention_apps` 只能在群里 @AI 助手（应用 ID 1），否则 `invalid_request`。<br>`image`、`file`、`sticker` 要求文件存在、本人有权引用，图片按扩展名判断是不是 JPG、PNG、GIF、WebP、BMP，表情不超过 1 MB；入库时补全文件名、大小和类型。本会话里还没被消息引用的聊天文件直接用，其他情况为本会话新建文件记录（表情总是新建）。<br>AI 对话只能发文字（`fields.kind` 为 `ai_text_only`），写入后开始回答，见「AI 助手」 |
 | `msg.recall` | 本人在 2 分钟内可以撤回自己的消息，超时返回 `recall_expired`，`details.limit_seconds` 为 120；群主、群管理员随时能撤回本群任何人的消息。已撤回的再撤回，返回原来的撤回信息。撤回后生成 `recall` 事件，推给在会话中的成员，撤回人自己的终端在响应之后收到；消息里的文件不能再引用 |
-| `conv.watch` | 每个连接只记一个会话，0 表示不再看。打开了这个会话的连接，在别人 `read.mark` 时立即收到 `read.push` 的 `members` |
+| `conv.watch` | `conv_id` 必填，缺少时返回 `invalid_request`。每个连接只记一个会话，0 表示不再看。打开了这个会话的连接，在别人 `read.mark` 时立即收到 `read.push` 的 `members` |
 | 推送顺序 | 处理一个请求期间推给本连接的帧，在这个请求的 `res` 之后发出 |
 
 ### 不模拟的部分
@@ -456,15 +453,11 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ### 待确认
 
-1. 公告助手、系统通知的应用 ID：文档没写。接口桩分别用 2、3（AI 助手是 1，依据 ai.md 的示例）。
-2. 收藏表情、公告附件、文件库的文件能不能被别人引用：接口桩只允许上传人引用；头像和开放平台的文件不能引用。
-3. 普通成员移出一个已经不在群里的人：接口桩先查权限，返回 403，而不是 204。
-4. 转发的频率怎么计次：同一个 `id` 的重试、字段错误、来源会话不存在的请求不计，其余都计。
-5. 群名默认值超过 30 字：接口桩截断到 30 字。
-6. 提醒未读时“不是群聊”：接口桩返回 400，`details` 带 `fields.conv_id` 为 `not_group`（文档写的是没有 details）。
-7. 重新入群的人：`read_seq` 取原值和新 `joined_seq` 中较大的一个，置顶、免打扰保留。
-8. `conv.watch` 缺少 `conv_id`：接口桩返回 `invalid_request`（协议结构里 0 和缺字段区分不了，接口桩按指针解析来区分）。
-9. 图片不支持的格式、表情过大：接口桩返回 `invalid_request`，`fields` 分别为 `content.file.id` 为 `not_image`、`too_large`（文档没定原因名）。
+1. 收藏表情、公告附件、文件库的文件能不能被别人引用：接口桩只允许上传人引用；头像和开放平台的文件不能引用。
+2. 普通成员移出一个已经不在群里的人：接口桩先查权限，返回 403，而不是 204。
+3. 转发的频率怎么计次：同一个 `id` 的重试、字段错误、来源会话不存在的请求不计，其余都计。
+4. 群名默认值超过 30 字：接口桩截断到 30 字。
+5. 重新入群的人：`read_seq` 取原值和新 `joined_seq` 中较大的一个，置顶、免打扰保留。
 
 ## 降级模式
 
@@ -593,14 +586,13 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 1. 没有 `sso:login` 却传了非空的 `sso_protocol`：接口桩返回 `invalid_request`（`fields.sso_protocol` 为 `not_allowed`）。
 2. 修改机器人在全局关闭或部门不允许时是否也拒绝：文档写“错误同添加”，接口桩返回 `feature_disabled` 或 `robot_dept_not_allowed`；停用、启用、重置、删除不检查。
 3. 开放接口上传的同一个文件被发到多个会话：接口桩第一次引用时绑定到那个会话；被另一个会话引用时复制出一条新文件记录。
-4. 应用撤回消息时，系统事件的 `msg_sender_id` 填什么：接口桩填应用 ID，`actor_kind` 为 app。
-5. 机器人 Webhook 每分钟 20 条怎么计数：接口桩只对通过签名检查的请求计数，之后请求体不合法的也计入。
-6. `/sso/workbench` 的登录码无效、过期或 IP 不符时是否写“最近登录”：接口桩不写（结果取值里没有对应项）；用户已停用、不在范围时分别记 `account_disabled`、`out_of_scope`。
-7. 换取登录码的检查顺序：接口桩是开关 → 频率（失败的请求也计数）→ 应用与范围。
-8. `/oauth2/token` 第一次用授权码时，即使随后 PKCE 校验失败或 `redirect_uri` 不符，授权码也已作废。
-9. CAS 的 `service` 正好是某个 OIDC 应用的回跳地址时：接口桩跳 `app_unavailable` 页，而不是 `invalid_redirect_uri`。
-10. 系统管理员不是某群成员时调这个群的机器人接口：接口桩返回 `not_member`，后台用 `/api/v1/admin/robots`。
-11. 调用记录和最近登录只传了 `to` 时，“最近 24 小时”按 `to` 往前算。
+4. 机器人 Webhook 每分钟 20 条怎么计数：接口桩只对通过签名检查的请求计数，之后请求体不合法的也计入。
+5. `/sso/workbench` 的登录码无效、过期或 IP 不符时是否写“最近登录”：接口桩不写（结果取值里没有对应项）；用户已停用、不在范围时分别记 `account_disabled`、`out_of_scope`。
+6. 换取登录码的检查顺序：接口桩是开关 → 频率（失败的请求也计数）→ 应用与范围。
+7. `/oauth2/token` 第一次用授权码时，即使随后 PKCE 校验失败或 `redirect_uri` 不符，授权码也已作废。
+8. CAS 的 `service` 正好是某个 OIDC 应用的回跳地址时：接口桩跳 `app_unavailable` 页，而不是 `invalid_redirect_uri`。
+9. 系统管理员不是某群成员时调这个群的机器人接口：接口桩返回 `not_member`，后台用 `/api/v1/admin/robots`。
+10. 调用记录和最近登录只传了 `to` 时，“最近 24 小时”按 `to` 往前算。
 
 ## 文件、收藏表情、文件库
 
@@ -728,9 +720,8 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 7. 被共享的人对共享文件夹本身改名、移动、删除时返回 403 forbidden。
 8. 嵌套共享取较大的权限；“共享给我”里每个被直接共享的文件夹各占一条。
 9. 删除共享过的文件夹时共享一并删除，从回收站恢复后不恢复。
-10. 恢复旧版本、存入文件库都检查容量；创建上传时的容量错误不带 need_bytes，`POST …/files` 和恢复旧版本时带。
-11. 下载票据在下载时按签发人当时的权限判断。
-12. 其他模块 seed 里的空间文件登记到根目录，同名时改名，会改那条文件记录的名称。
+10. 下载票据在下载时按签发人当时的权限判断。
+11. 其他模块 seed 里的空间文件登记到根目录，同名时改名，会改那条文件记录的名称。
 
 ## 管理后台与操作日志
 
@@ -826,9 +817,9 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 8. 批量调整部门时，本来就不在 `from_dept` 的人返回 `ok: true`，不改动，也不写日志。
 9. 初始密码长度取 12 和密码策略的最短长度中较大的那个，含大小写字母、数字和符号。
 10. 导入问题里“工号已存在”的括号写此人的主部门，如“运维组 · 张伟”；文档例子写的是“信息技术部”。
-11. 人员的所属部门里，排序不大于 0 的视为没给，排到该部门最后。
+11. 人员所属部门的 `sort` 为负数时：接口桩当作没给，排到该部门最后（文档只规定了不填或填 0）。
 12. 新建部门时给了 `leader_ids`，返回 400 `not_direct_member`。移动部门后，排到新上级下的最后。
 13. 操作日志按 `actor_id` 查而不给 `actor_role` 时，只匹配系统管理员、部门管理员和用户三种身份。
 14. 被拒绝请求的日志里，`actor_role`：部门管理员记 `dept_admin`，普通用户记 `user`。
-15. `sso.session.cleanup` 的中文名：文档例子是“清理登录会话”，登记表是“清理过期的单点登录会话”；桩用了例子里的。“文件库操作”“应用管理”这类笼统写法的动作，中文名是接口桩按各模块文档拟的。
+15. “文件库操作”“应用管理”这类笼统写法的动作，中文名是接口桩按各模块文档拟的。
 16. `org_changed` 推给所有在线用户。

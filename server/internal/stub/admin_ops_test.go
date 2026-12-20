@@ -169,7 +169,7 @@ func TestAdminDevices(t *testing.T) {
 	ca := authed(t, srv, and)
 	wipe := func(id string) string {
 		t.Helper()
-		return adminWant[adminWipeResponse](t, adminDo(t, srv, sys, http.MethodPost, devices+"/"+id+"/wipe", nil), http.StatusAccepted).Wipe
+		return adminWant[protocol.AdminDeviceWipeResponse](t, adminDo(t, srv, sys, http.MethodPost, devices+"/"+id+"/wipe", nil), http.StatusAccepted).Wipe
 	}
 	if w := wipe(and.DeviceID); w != protocol.AdminWipeDelivered {
 		t.Fatalf("wipe online = %s", w)

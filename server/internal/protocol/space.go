@@ -68,6 +68,22 @@ const (
 // 文件库模块的错误码。跨模块的 space_readonly、space_quota_exceeded 在 codes.go，上传到空间时 files 模块也返回它们。
 const CodeSpaceNameExists = "space_name_exists" // 409 目标目录已有同名项（登记同名文件不报错，成为新版本）
 
+// SpaceQuotaExceededDetails 是 space_quota_exceeded 的 details；文件库操作和上传到空间（files 模块）都用它。
+type SpaceQuotaExceededDetails struct {
+	// QuotaBytes 是空间容量，字节。
+	QuotaBytes int64 `json:"quota_bytes"`
+	// UsedBytes 是已用量，字节。
+	UsedBytes int64 `json:"used_bytes"`
+	// NeedBytes 是这次操作需要的空间，字节。
+	NeedBytes int64 `json:"need_bytes"`
+}
+
+// SpaceNameExistsDetails 是 space_name_exists 的 details。
+type SpaceNameExistsDetails struct {
+	// SuggestedName 是服务端建议的新名称，例如“技术方案 (1)”。
+	SuggestedName string `json:"suggested_name"`
+}
+
 // Space 是一个文件库空间。
 type Space struct {
 	// ID 是空间 ID。
@@ -133,8 +149,8 @@ type SpaceEntry struct {
 	// UpdatedAt 是最后修改时间。
 	UpdatedAt time.Time `json:"updated_at"`
 	// Path 只在详情里返回：从根目录下第一级到上级目录的各级目录，在根目录下时为空数组；
-	// 被共享的人看到的路径从共享的文件夹开始。
-	Path []SpacePathItem `json:"path,omitempty"`
+	// 被共享的人看到的路径从共享的文件夹开始。列表里的目录项不带（缺省），所以用指针区分缺省和空数组。
+	Path *[]SpacePathItem `json:"path,omitempty"`
 	// MyPerm 只在详情里返回：我对这个目录项的权限，admin、readwrite、readonly，或共享权限 view、edit。
 	MyPerm string `json:"my_perm,omitempty"`
 	// Link 只在详情里返回：复制链接用的完整地址 https://<服务器>/spaces/{space_id}/entries/{entry_id}。

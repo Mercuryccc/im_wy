@@ -16,6 +16,12 @@ const (
 	CodeStickerFull = "sticker_full" // 409 收藏的表情已达上限；details.max_count 为上限
 )
 
+// StickerFullDetails 是 sticker_full 的 details。
+type StickerFullDetails struct {
+	// MaxCount 是收藏上限，即 StickerMaxCount。
+	MaxCount int `json:"max_count"`
+}
+
 // event.push 的 kind：本人的收藏表情有变化，客户端重新取列表。
 const (
 	EventStickersChanged = "stickers_changed"

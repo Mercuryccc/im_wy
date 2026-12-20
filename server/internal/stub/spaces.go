@@ -648,20 +648,17 @@ func (s *Server) spaceFreeName(spaceID, parentID int64, name string, isDir bool)
 // spaceNameTaken 是 space_name_exists，带服务端建议的新名称。
 func (s *Server) spaceNameTaken(spaceID, parentID int64, name string, isDir bool) *apiError {
 	return fail(http.StatusConflict, protocol.CodeSpaceNameExists, "这个目录里已有同名的文件或目录",
-		map[string]any{"suggested_name": s.spaceFreeName(spaceID, parentID, name, isDir)})
+		details(protocol.SpaceNameExistsDetails{SuggestedName: s.spaceFreeName(spaceID, parentID, name, isDir)}))
 }
 
 // spaceQuotaErr 检查剩余容量够不够放 need 字节。
-func (s *Server) spaceQuotaErr(sp *spaceRec, need int64, withNeed bool) *apiError {
+func (s *Server) spaceQuotaErr(sp *spaceRec, need int64) *apiError {
 	used := s.spaceUsed(sp)
 	if used+need <= sp.quota {
 		return nil
 	}
-	d := map[string]any{"quota_bytes": sp.quota, "used_bytes": used}
-	if withNeed {
-		d["need_bytes"] = need
-	}
-	return fail(http.StatusConflict, protocol.CodeSpaceQuotaExceeded, "空间剩余容量不足", d)
+	return fail(http.StatusConflict, protocol.CodeSpaceQuotaExceeded, "空间剩余容量不足",
+		details(protocol.SpaceQuotaExceededDetails{QuotaBytes: sp.quota, UsedBytes: used, NeedBytes: need}))
 }
 
 // spaceTouch 记下目录的修改（直接下级的增减和改名）；根目录不记。
@@ -844,7 +841,7 @@ func (s *Server) spaceUploadCheck(u *user, spaceID, parentID, size int64) *apiEr
 	if !spaceWritable(perm) {
 		return spaceReadonly()
 	}
-	return s.spaceQuotaErr(sp, size, false)
+	return s.spaceQuotaErr(sp, size)
 }
 
 // spaceFileCheck 判断 u 能否访问文件库文件（含历史版本）：还没登记到目录的只有上传人；
@@ -1158,10 +1155,11 @@ func (s *Server) spaceEntryDetail(c *gin.Context, u *user) (int, any, *apiError)
 		return 0, nil, e
 	}
 	v := s.spaceEntryView(sp, x, u)
-	v.Path = []protocol.SpacePathItem{}
+	items := []protocol.SpacePathItem{}
 	if parent := s.spaceSt().entries[x.parentID]; parent != nil && (root == nil || root.id != x.id) {
-		v.Path = s.spacePath(parent, root)
+		items = append(items, s.spacePath(parent, root)...)
 	}
+	v.Path = &items
 	scheme := "https"
 	if c.Request.TLS == nil {
 		scheme = "http" // 接口桩一般不开 TLS，按实际访问的地址生成
@@ -1247,7 +1245,7 @@ func (s *Server) spaceAddFile(c *gin.Context, u *user) (int, any, *apiError) {
 		}
 		name = n
 	}
-	if e := s.spaceQuotaErr(sp, f.info.Size, true); e != nil {
+	if e := s.spaceQuotaErr(sp, f.info.Size); e != nil {
 		return 0, nil, e
 	}
 	same := s.spaceSameName(sp.id, req.ParentID, name, 0)
@@ -1435,7 +1433,7 @@ func (s *Server) spaceRestoreVersion(c *gin.Context, u *user) (int, any, *apiErr
 	case ver == x.versions[len(x.versions)-1].version:
 		return 0, nil, conflictMsg("这已经是当前版本")
 	}
-	if e := s.spaceQuotaErr(sp, src.info.Size, true); e != nil {
+	if e := s.spaceQuotaErr(sp, src.info.Size); e != nil {
 		return 0, nil, e
 	}
 	// 恢复也是新建一个版本：同一份内容的新文件记录，名称用目录项当前的名称。

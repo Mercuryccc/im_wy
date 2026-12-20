@@ -216,7 +216,7 @@ func (s *Server) adminUpdateDept(r *adminReq) (int, any, *apiError) {
 	var leaders []int64
 	if req.LeaderIDs != nil {
 		leaders = []int64{}
-		for _, id := range req.LeaderIDs {
+		for _, id := range *req.LeaderIDs {
 			u := s.users[id]
 			switch {
 			case slices.Contains(leaders, id):

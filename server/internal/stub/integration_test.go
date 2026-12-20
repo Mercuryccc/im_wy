@@ -152,7 +152,7 @@ func TestIntegrationAdminWipeOffline(t *testing.T) {
 	s, srv := newTestServer(t)
 	sys := adminToken(t, srv, "IT0021")
 	l := login(t, srv, "IT0019", protocol.PlatformWindows)
-	r := adminWant[adminWipeResponse](t, adminDo(t, srv, sys, http.MethodPost, "/api/v1/admin/devices/"+l.DeviceID+"/wipe", nil), http.StatusAccepted)
+	r := adminWant[protocol.AdminDeviceWipeResponse](t, adminDo(t, srv, sys, http.MethodPost, "/api/v1/admin/devices/"+l.DeviceID+"/wipe", nil), http.StatusAccepted)
 	if r.Wipe != protocol.AdminWipePending {
 		t.Fatalf("wipe = %+v", r)
 	}

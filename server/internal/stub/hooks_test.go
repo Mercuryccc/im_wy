@@ -141,6 +141,11 @@ func TestHookManage(t *testing.T) {
 	if list.CanManage || len(list.Items) != 1 || list.Items[0].IPAllowlist != nil || list.MaxRobots != hookMaxRobots || list.BlockedReason != "" {
 		t.Fatalf("list = %+v", list)
 	}
+	// 群主、群管理员看得到 IP 白名单，没设时是空数组（不是缺省）。
+	if l := appWant[protocol.RobotListResponse](t, appDo(t, srv, appReq{method: http.MethodGet, path: robots, token: wq}), http.StatusOK); !l.CanManage ||
+		len(l.Items) != 1 || l.Items[0].IPAllowlist == nil || len(*l.Items[0].IPAllowlist) != 0 {
+		t.Fatalf("manager list = %+v", l)
+	}
 	create := protocol.RobotCreateRequest{Name: "部署通知", Format: protocol.RobotFormatNative}
 	appErr(t, appDo(t, srv, appReq{method: http.MethodPost, path: robots, token: zw, body: create}), http.StatusForbidden, protocol.CodeForbidden)
 	appErr(t, appDo(t, srv, appReq{method: http.MethodGet, path: robots, token: zm}), http.StatusForbidden, protocol.CodeNotMember)

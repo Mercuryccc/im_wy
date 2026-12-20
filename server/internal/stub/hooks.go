@@ -62,7 +62,7 @@ func hookSeed(s *Server, st *appState, now time.Time) {
 			info: protocol.Robot{ID: 13, ConvID: 1024, Name: "构建通知", Desc: "CI 构建结果", Format: protocol.RobotFormatNative,
 				CreatedBy: s.userRef(21)}},
 	} {
-		r.info.Status, r.info.CreatedAt, r.info.IPAllowlist = protocol.RobotStatusActive, created, []string{}
+		r.info.Status, r.info.CreatedAt, r.info.IPAllowlist = protocol.RobotStatusActive, created, ptrOf([]string{})
 		rb := &hookRobot{info: r.info, keyHash: appHash(r.key), signSecret: r.secret}
 		if rb.info.LastPushedAt != nil {
 			rb.pushes = []time.Time{*rb.info.LastPushedAt}
@@ -101,7 +101,7 @@ func hookView(r *hookRobot, withIP bool) protocol.Robot {
 	v := r.info
 	v.IPAllowlist = nil
 	if withIP {
-		v.IPAllowlist = append([]string{}, r.info.IPAllowlist...)
+		v.IPAllowlist = ptrOf(append([]string{}, *r.info.IPAllowlist...))
 	}
 	return v
 }
@@ -294,7 +294,7 @@ func (s *Server) hookCreate(c *gin.Context) {
 	st := appSt(s)
 	key := hookNewKey()
 	r := &hookRobot{keyHash: appHash(key), info: protocol.Robot{ID: s.newID(), ConvID: cv.id, Name: strings.TrimSpace(req.Name),
-		Desc: req.Desc, Format: req.Format, SignEnabled: req.SignEnabled, IPAllowlist: append([]string{}, req.IPAllowlist...),
+		Desc: req.Desc, Format: req.Format, SignEnabled: req.SignEnabled, IPAllowlist: ptrOf(append([]string{}, req.IPAllowlist...)),
 		Status: protocol.RobotStatusActive, CreatedBy: s.userRef(s.curUser(c).id), CreatedAt: s.appNow()}}
 	creds := protocol.RobotCredentials{WebhookURL: hookURL(c, key)}
 	if r.info.SignEnabled {
@@ -335,7 +335,7 @@ func (s *Server) hookUpdate(c *gin.Context) {
 		r.info.Format = *req.Format
 	}
 	if req.IPAllowlist != nil {
-		r.info.IPAllowlist = append([]string{}, *req.IPAllowlist...)
+		r.info.IPAllowlist = ptrOf(append([]string{}, *req.IPAllowlist...))
 	}
 	resp := protocol.RobotUpdateResponse{}
 	if req.SignEnabled != nil && *req.SignEnabled != r.info.SignEnabled {
@@ -564,7 +564,7 @@ func (s *Server) hookPush(c *gin.Context) {
 		hookErr(c, hookBlockedErr(reason))
 		return
 	}
-	if !appIPAllowed(r.info.IPAllowlist, appRemoteIP(c)) {
+	if !appIPAllowed(*r.info.IPAllowlist, appRemoteIP(c)) {
 		hookErr(c, fail(http.StatusForbidden, protocol.CodeRobotIPNotAllowed, "来源 IP 不在机器人的 IP 白名单里", nil))
 		return
 	}

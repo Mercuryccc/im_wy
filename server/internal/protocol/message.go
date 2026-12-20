@@ -264,6 +264,9 @@ type SystemContent struct {
 	// MsgID、MsgSenderID 是被撤回的消息及其发送者（recall）。
 	MsgID       string `json:"msg_id,omitempty"`
 	MsgSenderID int64  `json:"msg_sender_id,omitempty"`
+	// MsgSenderKind 是被撤回消息的发送者类型（recall）：user、app、robot，同 Message.SenderKind；缺省为 user。
+	// 群主、群管理员撤回应用、群机器人或 AI 助手的消息时为 app 或 robot。
+	MsgSenderKind string `json:"msg_sender_kind,omitempty"`
 	// Name 是新群名（group_renamed）。
 	Name string `json:"name,omitempty"`
 	// Text 是新群公告（group_notice）。

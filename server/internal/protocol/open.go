@@ -9,6 +9,14 @@ import (
 // 开放接口的含义、规则和示例见 docs/api/open.md；后台与应用信息见 docs/api/http/apps.md。
 // 开放接口只增不改：v1 内只能新增字段，不能删除或改变含义。
 
+// 本系统自带应用的应用 ID，固定不变，也是这些应用会话的 peer_app_id 和消息的 sender_id（sender_kind 为 app）。
+// 后台登记的应用从别的号开始，不会与它们重复；客户端据此显示内置图标。
+const (
+	AppIDAIAssistant     int64 = 1 // AI 助手
+	AppIDNoticeAssistant int64 = 2 // 公告助手：发布公告时给接收人发卡片
+	AppIDSystemNotice    int64 = 3 // 系统通知：给系统管理员发告警等卡片
+)
+
 // 应用的权限范围（OpenApp.Scopes）。
 const (
 	OpenScopeMsgSend     = "msg:send"     // 发消息、撤回、更新卡片
@@ -301,10 +309,10 @@ type OpenVisibleScope struct {
 	DeptIDs []int64 `json:"dept_ids"`
 	// UserIDs 是单独加入的人员。
 	UserIDs []int64 `json:"user_ids"`
-	// Depts 只在响应里出现：DeptIDs 对应的部门。
-	Depts []DeptRef `json:"depts,omitempty"`
-	// Users 只在响应里出现：UserIDs 对应的人员。
-	Users []UserRef `json:"users,omitempty"`
+	// Depts 只在响应里出现（可以是空数组）：DeptIDs 对应的部门；请求里不传。
+	Depts *[]DeptRef `json:"depts,omitempty"`
+	// Users 只在响应里出现（可以是空数组）：UserIDs 对应的人员；请求里不传。
+	Users *[]UserRef `json:"users,omitempty"`
 }
 
 // OpenApp 是后台看到的应用，列表和详情相同。本系统自带的应用不在后台出现。

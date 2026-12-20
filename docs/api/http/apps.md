@@ -73,6 +73,14 @@
 
 列表和详情返回同一个对象。本系统自带的应用（如 AI 助手、公告助手）不出现在后台列表里，也不能通过这些接口修改（`not_found`）。
 
+本系统自带的应用有固定的应用 ID，也是这些应用会话的 `peer_app_id` 和消息的 `sender_id`（`sender_kind` 为 `app`），客户端据此显示内置图标；后台登记的应用从别的号开始，不会重复（Go 常量见 `protocol.AppIDAIAssistant` 等）：
+
+| 应用 ID | 应用 | 用途 |
+| --- | --- | --- |
+| 1 | AI 助手 | AI 对话和群里 @AI 助手的回答，见 [ai.md](ai.md) |
+| 2 | 公告助手 | 发布公告时给接收人发卡片，见 [notices.md](notices.md) |
+| 3 | 系统通知 | 给系统管理员发告警等卡片，见 [monitor.md](monitor.md) |
+
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | number | 应用的数字 ID；消息里应用的 `sender_id`、工作台、调用记录都用它 |
@@ -108,8 +116,8 @@
 | `all` | boolean | 全部人员 |
 | `dept_ids` | number[] | 部门 ID，含它的全部下级部门 |
 | `user_ids` | number[] | 单独加入的人员 |
-| `depts` | object[] | 响应里给出部门的 `DeptRef` |
-| `users` | object[] | 响应里给出人员的 `UserRef` |
+| `depts` | object[] | 只在响应里出现：`dept_ids` 对应的 `DeptRef`，没有时为空数组；请求里不传 |
+| `users` | object[] | 只在响应里出现：`user_ids` 对应的 `UserRef`，没有时为空数组；请求里不传 |
 
 - `all` 为 true 时忽略 `dept_ids`、`user_ids`。
 - 有 `msg:send`、`contact:read` 或 `sso:login` 时，可见范围不能为空（`all` 为 false 且两个列表都为空时返回 `invalid_request`）。
@@ -511,7 +519,7 @@
 | `desc` | string | 说明，最多 32 字，例如“巡检脚本”；卡片底部显示“来自 说明” |
 | `format` | string | 兼容格式：`native`（本系统格式）、`wecom`（企业微信）、`dingtalk`（钉钉） |
 | `sign_enabled` | boolean | 是否启用签名校验 |
-| `ip_allowlist` | string[] | 来源 IP 白名单（IP 或 CIDR，最多 20 条），为空表示不限制；**只返回给群主、群管理员和系统管理员** |
+| `ip_allowlist` | string[] | 来源 IP 白名单（IP 或 CIDR，最多 20 条），空数组表示不限制；**只返回给群主、群管理员和系统管理员**，其他人缺省 |
 | `status` | string | `active`（已启用）或 `disabled`（已停用） |
 | `disabled_by_admin` | boolean | 由系统管理员停用 |
 | `created_by` | object | 添加人 `UserRef` |

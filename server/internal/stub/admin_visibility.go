@@ -220,12 +220,12 @@ func (s *Server) adminUpdateRule(r *adminReq) (int, any, *apiError) {
 		next.enabled = *req.Enabled
 	}
 	for _, f := range []struct {
-		v   []int64
+		v   *[]int64
 		dst *[]int64
 	}{{req.DeptIDs, &next.deptIDs}, {req.HiddenUserIDs, &next.hiddenUserIDs}, {req.VisibleDeptIDs, &next.visibleDeptIDs},
 		{req.VisibleUserIDs, &next.visibleUserIDs}} {
 		if f.v != nil {
-			*f.dst = adminUniq(f.v)
+			*f.dst = adminUniq(*f.v)
 		}
 	}
 	if fields := s.adminCheckRule(&next); len(fields) > 0 {

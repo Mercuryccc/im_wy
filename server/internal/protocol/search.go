@@ -59,9 +59,9 @@ type SearchMessagesResponse struct {
 	// Total 是命中总数（近似值），最多 10000。
 	Total int64 `json:"total"`
 	// TotalCapped 为 true 表示命中数达到上限 10000，客户端显示“10000+”。
-	TotalCapped bool `json:"total_capped,omitempty"`
+	TotalCapped bool `json:"total_capped"`
 	// Degraded 为 true 表示搜索服务不可用，本页是会话内搜索退回 MySQL 的结果。
-	Degraded bool `json:"degraded,omitempty"`
+	Degraded bool `json:"degraded"`
 	// Scanned 是 Degraded 时扫描的消息条数，最多 10000。
 	Scanned int `json:"scanned,omitempty"`
 }
@@ -107,7 +107,7 @@ type SearchFilesResponse struct {
 	// Total 是命中总数（近似值），最多 10000。
 	Total int64 `json:"total"`
 	// TotalCapped 为 true 表示命中数达到上限 10000。
-	TotalCapped bool `json:"total_capped,omitempty"`
+	TotalCapped bool `json:"total_capped"`
 }
 
 // SearchFileHit 是一个命中的文件。聊天文件带会话和消息字段，文件库文件带空间和目录字段。
@@ -166,7 +166,7 @@ type SearchNoticesResponse struct {
 	// Total 是命中总数（近似值），最多 10000。
 	Total int64 `json:"total"`
 	// TotalCapped 为 true 表示命中数达到上限 10000。
-	TotalCapped bool `json:"total_capped,omitempty"`
+	TotalCapped bool `json:"total_capped"`
 }
 
 // SearchNoticeHit 是一条命中的公告。详情用 docs/api/http/notices.md 的接口取。
@@ -184,5 +184,5 @@ type SearchNoticeHit struct {
 	// PublishedAt 是发布时间。
 	PublishedAt time.Time `json:"published_at"`
 	// Important 为 true 表示重要公告。
-	Important bool `json:"important,omitempty"`
+	Important bool `json:"important"`
 }

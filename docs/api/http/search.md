@@ -114,7 +114,7 @@
 | `total` | number | 命中总数 |
 | `total_capped` | boolean | `total` 达到上限 10000 |
 | `degraded` | boolean | true 表示 Elasticsearch 不可用，本页是退回 MySQL 的结果 |
-| `scanned` | number | `degraded` 时扫描的消息条数（最多 10000） |
+| `scanned` | number | `degraded` 时扫描的消息条数（最多 10000）；不是 `degraded` 时缺省 |
 
 `items` 的每一项：
 

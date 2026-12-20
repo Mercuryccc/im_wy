@@ -454,12 +454,14 @@ func (s *Server) appScopeView(vs protocol.OpenVisibleScope) protocol.OpenVisible
 	if v.UserIDs == nil {
 		v.UserIDs = []int64{}
 	}
+	depts, users := []protocol.DeptRef{}, []protocol.UserRef{}
 	for _, id := range v.DeptIDs {
-		v.Depts = append(v.Depts, s.deptRef(id))
+		depts = append(depts, s.deptRef(id))
 	}
 	for _, id := range v.UserIDs {
-		v.Users = append(v.Users, s.userRef(id))
+		users = append(users, s.userRef(id))
 	}
+	v.Depts, v.Users = &depts, &users
 	return v
 }
 

@@ -79,10 +79,10 @@ func TestAdminDepts(t *testing.T) {
 	if adminFields(t, e)["parent_id"] != "cycle" {
 		t.Fatalf("cycle = %v", e.Details)
 	}
-	apiErr(t, adminDo(t, srv, sys, http.MethodPatch, path, protocol.AdminDeptUpdateRequest{LeaderIDs: []int64{17}}),
+	apiErr(t, adminDo(t, srv, sys, http.MethodPatch, path, protocol.AdminDeptUpdateRequest{LeaderIDs: &[]int64{17}}),
 		http.StatusBadRequest, protocol.CodeInvalidRequest)
 	if d := adminWant[protocol.AdminDept](t, adminDo(t, srv, sys, http.MethodPatch, depts+"/32",
-		protocol.AdminDeptUpdateRequest{LeaderIDs: []int64{17}}), http.StatusOK); len(d.Leaders) != 1 || d.Leaders[0].ID != 17 {
+		protocol.AdminDeptUpdateRequest{LeaderIDs: &[]int64{17}}), http.StatusOK); len(d.Leaders) != 1 || d.Leaders[0].ID != 17 {
 		t.Fatalf("leaders = %+v", d)
 	}
 

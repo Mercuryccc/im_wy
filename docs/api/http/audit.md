@@ -104,7 +104,7 @@
      "detail": {"user_id": 31, "platform": "web"},
      "ip": "10.10.20.21"},
     {"id": 120301, "at": "2026-12-14T18:05:00.000Z", "actor_role": "system", "actor_id": 0, "actor_name": "系统",
-     "action": "sso.session.cleanup", "action_label": "清理登录会话", "summary": "结束已过期的单点登录会话 37 个",
+     "action": "sso.session.cleanup", "action_label": "清理过期的单点登录会话", "summary": "结束已过期的单点登录会话 37 个",
      "detail": {"count": 37}}
   ],
   "next_cursor": "eyJpZCI6MTIwMzAxfQ"

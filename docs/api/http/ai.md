@@ -143,7 +143,7 @@
 | `action` | string | 写作辅助的动作，只在 `writing` 时出现 |
 | `conv_id` | number | 任务所属的会话：对话和知识库问答是回答写入的会话；总结是被总结的会话；回复建议是所在会话；其余不出现 |
 | `reply_to` | object | 对应的提问消息：`msg_id`、`seq`、`sender_id`；只在排队帧和开始帧里出现 |
-| `msg_id` | string | 回答结束后写入会话的正式消息 ID；只有写入会话的任务才有，开始帧就给出，之后每帧都带 |
+| `msg_id` | string | 回答结束后写入会话的正式消息 ID；只有写入会话的任务才有，开始帧就给出，之后每帧都带；排队帧还没有 |
 | `state` | string | `queued`、`streaming`、`done`、`stopped`、`error` |
 | `queue_pos` | number | 排队位置，1 表示下一个；只在 `queued` 时出现 |
 | `chunk_no` | number | 片段序号：开始帧为 0，之后每个文本片段加 1；结束帧给出最后一个片段的序号 |
@@ -182,10 +182,10 @@
 AI 对话里的知识库问答（王强，用户 ID 9）：
 
 ```json
-{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 2048, "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 88, "sender_id": 9}, "state": "queued", "queue_pos": 2, "chunk_no": 0}}
-{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 2048, "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 88, "sender_id": 9}, "msg_id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d", "state": "streaming", "chunk_no": 0, "model": {"name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false}}}
-{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 2048, "msg_id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d", "state": "streaming", "chunk_no": 1, "text": "根据文件库中的制度：\n\n- 住宿费按职级和出差城市分档报销，"}}
-{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 2048, "msg_id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d", "state": "done", "chunk_no": 42, "quota_used_pct": 12}}
+{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 3120, "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 1, "sender_id": 9}, "state": "queued", "queue_pos": 2, "chunk_no": 0}}
+{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 3120, "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 1, "sender_id": 9}, "msg_id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d", "state": "streaming", "chunk_no": 0, "model": {"name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false}}}
+{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 3120, "msg_id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d", "state": "streaming", "chunk_no": 1, "text": "根据文件库中的制度：\n\n- 住宿费按职级和出差城市分档报销，"}}
+{"t": "ai.delta", "d": {"task_id": "ait_8f3k2Qw", "feature": "kb", "conv_id": 3120, "msg_id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d", "state": "done", "chunk_no": 42, "quota_used_pct": 12}}
 ```
 
 总结未读的结束帧（不写入会话，带 `result`）：
@@ -200,7 +200,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 群里 @AI 助手 时 AI 不可用（只推给提问人）：
 
 ```json
-{"t": "ai.delta", "d": {"task_id": "ait_5Hn0vRe", "feature": "chat", "conv_id": 1024, "reply_to": {"msg_id": "0193f2e1-0b9c-7d3e-8f21-4c5d6e7f8a90", "seq": 412, "sender_id": 17}, "state": "error", "chunk_no": 0,
+{"t": "ai.delta", "d": {"task_id": "ait_5Hn0vRe", "feature": "chat", "conv_id": 1024, "reply_to": {"msg_id": "0193f2e1-0b9c-7d3e-8f21-4c5d6e7f8a90", "seq": 357, "sender_id": 17}, "state": "error", "chunk_no": 0,
  "err": {"code": "ai_unavailable", "msg": "AI 服务暂时不可用，请稍后再试；聊天不受影响。", "details": {"reason": "provider_down"}}}}
 ```
 
@@ -222,9 +222,9 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 ```json
 {"items": [
-  {"id": 2051, "type": "app", "peer_app_id": 1, "title": "出差住宿超标怎么报销", "member_count": 1, "created_at": "2027-01-11T02:29:40.000Z",
-   "max_seq": 4, "role": "member", "status": "active", "joined_seq": 0, "read_seq": 4, "unread": 0, "pinned": false, "muted": false},
-  {"id": 2048, "type": "app", "peer_app_id": 1, "title": "把会议纪要改得正式一些", "member_count": 1, "created_at": "2027-01-11T01:10:05.000Z",
+  {"id": 3120, "type": "app", "peer_app_id": 1, "title": "差旅住宿费按什么标准报销", "member_count": 1, "created_at": "2027-01-11T02:10:00.000Z",
+   "max_seq": 2, "role": "member", "status": "active", "joined_seq": 0, "read_seq": 2, "unread": 0, "pinned": false, "muted": false},
+  {"id": 3121, "type": "app", "peer_app_id": 1, "title": "把会议纪要改得正式一些", "member_count": 1, "created_at": "2027-01-11T01:10:05.000Z",
    "max_seq": 6, "role": "member", "status": "active", "joined_seq": 0, "read_seq": 6, "unread": 0, "pinned": false, "muted": false}
 ], "next_cursor": ""}
 ```
@@ -284,7 +284,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `title` | string | 新标题 |
 
 ```json
-{"t": "event.push", "d": {"kind": "ai_chat_updated", "conv_id": 2051, "title": "出差住宿超标怎么报销"}}
+{"t": "event.push", "d": {"kind": "ai_chat_updated", "conv_id": 3120, "title": "差旅住宿费按什么标准报销"}}
 ```
 
 - 本地没有这个会话时忽略；之后取会话对象时会拿到新标题。
@@ -369,7 +369,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | 不能回答时 | AI 不可用、额度用完、命中敏感词且没有内网模型、排队已满：不写回答，只给提问人的在线终端推一帧 `state=error` 的 `ai.delta`，客户端在该提问下显示 `err.msg`；这条提示不保存 |
 | AI 助手的身份 | 不是群成员，不出现在成员列表，不计入群人数 |
 
-示例：刘洋（用户 ID 17）在信息技术部群里提问，提问消息的 `content`：
+示例：张伟（用户 ID 17）在信息技术部群里提问，提问消息的 `content`：
 
 ```json
 {"text": "@AI 助手 上周定的发布窗口是哪天？", "mention_apps": [1]}
@@ -379,7 +379,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 ```json
 {
-  "conv_id": 1024, "seq": 413, "id": "0193f2e1-3d4e-7f50-a1b2-c3d4e5f6a7b8",
+  "conv_id": 1024, "seq": 358, "id": "0193f2e1-3d4e-7f50-a1b2-c3d4e5f6a7b8",
   "sender_kind": "app", "sender_id": 1, "kind": "markdown",
   "content": {"text": "根据本群最近的讨论：12 月 10 日（周四）李娜确定，试点版本在 12 月 19 日（周六）20:00–22:00 发布，张伟负责回滚预案，发布当晚相关同事需保持在线。"},
   "hlc": "117942505439299001", "created_at": "2027-01-11T03:06:12.345Z", "origin": "online",
@@ -387,7 +387,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
     "task_id": "ait_5Hn0vRf", "feature": "chat",
     "model": {"name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false},
     "finish": "done",
-    "reply_to": {"msg_id": "0193f2e1-0b9c-7d3e-8f21-4c5d6e7f8a90", "seq": 412, "sender_id": 17},
+    "reply_to": {"msg_id": "0193f2e1-0b9c-7d3e-8f21-4c5d6e7f8a90", "seq": 357, "sender_id": 17},
     "context_msg_count": 20
   }
 }
@@ -601,7 +601,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 ```json
 {
-  "conv_id": 2048, "seq": 89, "id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d",
+  "conv_id": 3120, "seq": 2, "id": "0193f2d0-4a7b-7c21-9d40-6e1f2a3b4c5d",
   "sender_kind": "app", "sender_id": 1, "kind": "markdown",
   "content": {"text": "根据文件库中的制度：\n\n- 住宿费按职级和出差城市分档报销，超出标准的部分由个人承担，不能用其他费用抵充。[1]\n- 因会议统一安排住在指定酒店的，凭会议通知可按实际金额报销。[1]\n- 报销需提交出差审批单、住宿发票及明细、行程单。[2]"},
   "hlc": "117942505439245001", "created_at": "2027-01-11T02:30:18.120Z", "origin": "online",
@@ -609,7 +609,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
     "task_id": "ait_8f3k2Qw", "feature": "kb",
     "model": {"name": "qwen2.5-72b-instruct", "provider": "单位大模型平台", "is_public": false},
     "finish": "done",
-    "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 88, "sender_id": 9},
+    "reply_to": {"msg_id": "0193f2d0-1c2e-7a10-8c3e-5b0f6a7d9e01", "seq": 1, "sender_id": 9},
     "kb": {"space_count": 4},
     "sources": [
       {"no": 1, "file_id": 5301, "file_name": "差旅费管理办法.pdf", "space_id": 12, "space_name": "综合办公室空间", "page": 3, "snippet": "……住宿费按职级和出差城市分档报销，超出标准的部分由个人承担……"},
@@ -1034,7 +1034,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `chunks` | number | 索引里的片段总数 |
 | `oldest_pending_at` | string \| null | 积压里最早一个文件的入队时间 |
 | `rebuilding` | boolean | 是否正在全量重建 |
-| `rebuild_started_at` | string | 正在进行或最近一次全量重建的开始时间 |
+| `rebuild_started_at` | string \| null | 正在进行或最近一次全量重建的开始时间；从没重建过为 null |
 
 #### GET /api/v1/admin/ai/kb/jobs
 

@@ -174,7 +174,7 @@ type AuthDevice struct {
 	// ClientVersion 是最近一次建连时上报的客户端版本。
 	ClientVersion string `json:"client_version,omitempty"`
 	// IP 是最近一次登录或建连的来源 IP。
-	IP string `json:"ip,omitempty"`
+	IP string `json:"ip"`
 	// LoggedInAt 是本次登录的时间。
 	LoggedInAt time.Time `json:"logged_in_at"`
 	// LastSeenAt 是最近一次在线的时间，从未建连时为 null。
