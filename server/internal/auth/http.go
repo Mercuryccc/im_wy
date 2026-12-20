@@ -37,7 +37,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/login", h.login)
 	g.POST("/refresh", h.refresh)
 	g.POST("/logout", h.logout)
+	g.GET("/password-policy", h.passwordPolicy)
 	g.GET("/me", h.RequireLogin(true), h.me)
+	g.POST("/password", h.RequireLogin(true), h.changePassword)
+	g.GET("/devices", h.RequireLogin(false), h.devices)
+	g.POST("/devices/:device_id/logout", h.RequireLogin(false), h.logoutDevice)
+	g.POST("/logout-others", h.RequireLogin(false), h.logoutOthers)
 }
 
 // RequireLogin 校验 Authorization 头里的访问令牌，把身份放进请求上下文（用 CurrentPrincipal 取）。
@@ -188,4 +193,33 @@ func (h *Handler) logout(c *gin.Context) {
 func (h *Handler) me(c *gin.Context) {
 	resp, err := h.svc.Me(c.Request.Context(), CurrentPrincipal(c))
 	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) changePassword(c *gin.Context) {
+	var req protocol.AuthChangePasswordRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	err := h.svc.ChangePassword(c.Request.Context(), CurrentPrincipal(c), req, c.ClientIP())
+	h.reply(c, http.StatusNoContent, nil, err)
+}
+
+func (h *Handler) passwordPolicy(c *gin.Context) {
+	resp, err := h.svc.PasswordPolicy(c.Request.Context())
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) devices(c *gin.Context) {
+	resp, err := h.svc.Devices(c.Request.Context(), CurrentPrincipal(c))
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) logoutDevice(c *gin.Context) {
+	err := h.svc.LogoutDevice(c.Request.Context(), CurrentPrincipal(c), c.Param("device_id"), c.ClientIP())
+	h.reply(c, http.StatusNoContent, nil, err)
+}
+
+func (h *Handler) logoutOthers(c *gin.Context) {
+	err := h.svc.LogoutOthers(c.Request.Context(), CurrentPrincipal(c), c.ClientIP())
+	h.reply(c, http.StatusNoContent, nil, err)
 }

@@ -139,6 +139,7 @@ type wrongKind struct {
 
 var (
 	wrongLogin = wrongKind{http.StatusUnauthorized, protocol.CodeAuthWrongPassword, "工号或密码错误"}
+	wrongOld   = wrongKind{http.StatusBadRequest, protocol.CodeAuthWrongOldPassword, "当前密码不对"}
 )
 
 func (s *Service) wrongPassword(k wrongKind, p protocol.AdminPasswordPolicy, count int) *Error {

@@ -389,13 +389,15 @@ func TestNoSecretsInLogs(t *testing.T) {
 		rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
 		r1 := decode[protocol.AuthRefreshResponse](t, rec)
 		e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID}) // 盗用
+		e.do("POST", "/api/v1/auth/password", protocol.AuthChangePasswordRequest{OldPassword: testPassword, NewPassword: "Newpass99"},
+			withToken(r1.AccessToken))
 		e.do("POST", "/api/v1/auth/logout", nil, withToken(r1.AccessToken))
 
 		logs := e.logs.String()
 		if !strings.Contains(logs, "auth.login") || !strings.Contains(logs, "auth.login_failed") {
 			t.Fatalf("操作日志没写进服务日志：%s", logs)
 		}
-		secrets := []string{res.AccessToken, res.RefreshToken, r1.AccessToken, r1.RefreshToken, testPassword, "Wrong-Pass-1"}
+		secrets := []string{res.AccessToken, res.RefreshToken, r1.AccessToken, r1.RefreshToken, testPassword, "Wrong-Pass-1", "Newpass99"}
 		for _, s := range secrets {
 			if strings.Contains(logs, s) {
 				t.Errorf("日志里出现了令牌或密码 %q", s)
