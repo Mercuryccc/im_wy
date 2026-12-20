@@ -189,3 +189,4 @@
 | 账号、组织与登录 · 账号、登录与终端（登录、刷新、退出、当前用户） | http/auth.md、stub.md、README.md | `POST /api/v1/auth/login`、`/refresh`、`/logout` 和 `GET /api/v1/auth/me` 有了真实实现（`server/internal/auth`，MySQL 表 users、user\_roles、devices、sessions、registrations，`imserver migrate` 建表）；http/auth.md 状态改为「部分已实现」，新增「实现说明」（频率限制、`kicked` 推送、操作日志、后台的登录设置、单点登录会话等要等其他交付项接上）和待确认 2–7；stub.md 写明登录相关的桩文件保留到全部真实实现合并。接口、字段和协议结构都没有改 |
 | 账号、组织与登录 · 账号、登录与终端（本人终端与改密） | http/auth.md、README.md | 改密、密码规则、本人终端列表、让本人的其他终端下线有了真实实现；「实现说明」补上终端在线状态，新增待确认 8。接口、字段和协议结构都没有改 |
 | 账号、组织与登录 · 账号、登录与终端（自助注册） | http/auth.md、stub.md、README.md | 自助注册的 4 个接口有了真实实现，http/auth.md 状态改为「已实现」；工号最多 64 字；「实现说明」补上注册页的部门（等「组织、通讯录与可见性」接上），新增待确认 9。接口、字段和协议结构都没有改 |
+| 账号、组织与登录 · 账号、登录与终端（客户端版本与下载） | http/client.md、README.md | `/api/v1/client` 有了真实实现（`server/internal/client`，读 `IM_CLIENT_DIR` 下的 release.json，启动时校验文件），状态改为「已实现」；新增「实现说明」（最低版本检查、根证书信息、频率限制要等其他交付项接上）、文件名规则和待确认 4。接口、字段和协议结构都没有改 |

@@ -77,3 +77,14 @@ func TestFromEnvMySQLDSN(t *testing.T) {
 		t.Errorf("MySQLDSN = %q", c.MySQLDSN)
 	}
 }
+
+func TestFromEnvClientDir(t *testing.T) {
+	t.Setenv("IM_CLIENT_DIR", "/data/clients")
+	c, err := FromEnv()
+	if err != nil {
+		t.Fatalf("FromEnv() error = %v", err)
+	}
+	if c.ClientDir != "/data/clients" {
+		t.Errorf("ClientDir = %q", c.ClientDir)
+	}
+}

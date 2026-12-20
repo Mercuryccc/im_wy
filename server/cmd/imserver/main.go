@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/client"
 	"im/server/internal/config"
 	"im/server/internal/httpapi"
 	"im/server/internal/mysql"
@@ -84,7 +85,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db)})
-		modules = append(modules, auth.NewHandler(authSvc).Register)
+		rel, err := client.Load(cfg.ClientDir, slog.Default())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rel.Close() }()
+		modules = append(modules, auth.NewHandler(authSvc).Register, client.NewHandler(rel, nil).Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
