@@ -301,7 +301,7 @@ type SSOLogoutTokenClaims struct {
 	// Sid 是单点登录会话编号，与 id_token 的 sid 相同。
 	Sid string `json:"sid"`
 	// Events 固定为 {"http://schemas.openid.net/event/backchannel-logout": {}}。
-	Events map[string]map[string]any `json:"events" tstype:"Record<string, Record<string, unknown>>"`
+	Events map[string]map[string]any `json:"events" tstype:"{ [key: string]: { [key: string]: unknown } }"`
 }
 
 // ---- CAS ----

@@ -72,7 +72,7 @@ type AuditLogEntry struct {
 	// Summary 是一句话摘要，例如“禁用账号 张伟（IT0012），原因：离职，转让群主 3 个群”。
 	Summary string `json:"summary"`
 	// Detail 是详细信息，键随动作不同，见各模块文档的「操作日志」；不含消息正文和文件内容。
-	Detail map[string]any `json:"detail,omitempty" tstype:"Record<string, unknown>"`
+	Detail map[string]any `json:"detail,omitempty" tstype:"{ [key: string]: unknown }"`
 	// IP 是来源 IP；system、ops 为空。
 	IP string `json:"ip,omitempty"`
 }
