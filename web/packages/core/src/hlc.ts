@@ -19,7 +19,7 @@ export function parseHlc(s: string): HlcValue {
   return { millis, counter, node: '' }
 }
 
-export function encodeHlc(v: HlcValue): string {
+export function encodeHlc(v: { millis: number; counter: number }): string {
   return ((BigInt(v.millis) << 16n) | BigInt(v.counter & 0xffff)).toString()
 }
 
@@ -66,7 +66,7 @@ export class HlcClock {
     } else {
       this.counter += 1
     }
-    return encodeHlc(this)
+    return encodeHlc({ millis: this.millis, counter: this.counter })
   }
 
   /** 收到远端 HLC（消息或服务端响应）：时钟不得倒退；远端毫秒获胜时计数取远端计数 + 1（标准 HLC 接收规则）。 */

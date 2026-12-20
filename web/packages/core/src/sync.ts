@@ -29,6 +29,8 @@ import { createMemorySyncStore } from './store-adapter'
 
 export interface SyncEngineOptions {
   client: ImClient
+  /** 打开会话时拉取的消息页大小（默认 200）。 */
+  pageSize?: number
   store?: SyncStore
   hlc?: HlcClock
   /** 未消息会话详情时取会话对象（GET /api/v1/convs/{id}），由应用层提供。 */
@@ -122,7 +124,6 @@ export class SyncEngine {
   private readonly wallNow = (): number => Date.now()
   private readonly pendingMarks = new Map<number, number>()
   private readonly markTimers = new Map<number, ReturnType<typeof setTimeout>>()
-  private readonly remindedAt = new Map<string, number>()
   private readonly remindedWall = new Map<string, number>()
 
   constructor(options: SyncEngineOptions) {
@@ -283,9 +284,9 @@ export class SyncEngine {
       for (const msg of res.items) {
         await this.applyMessage(msg)
       }
-      if (res.items.length > 0) {
-        const last = res.items[res.items.length - 1]
-        after = last.seq ?? after
+      const last = res.items.at(-1)
+      if (last?.seq !== undefined) {
+        after = last.seq
         await this.store.setLocalMaxSeq(convId, after)
       }
       if (!res.has_more) break
@@ -407,7 +408,7 @@ export class SyncEngine {
     }
   }
 
-  private handleEvent(d: Record<string, unknown> & { kind: string }): void {
+  private handleEvent(d: Record<string, unknown>): void {
     switch (d.kind) {
       case 'conv_settings': {
         void (async () => {
@@ -513,7 +514,7 @@ export class SyncEngine {
         if (msg) {
           await this.store.putMessage({
             ...msg,
-            local: status === 'sent' ? undefined : { status: 'failed', errorMsg, failedAt: this.wallNow() },
+            local: status === 'sent' ? undefined : { status: 'failed', error: errorMsg, failedAt: this.wallNow() },
           })
           this.events.emit('messages', item.convId)
         }
@@ -584,7 +585,7 @@ export class SyncEngine {
             return
           }
           if (NON_RETRYABLE_SEND_CODES.has(e.code)) {
-            finish('failed', e.msg)
+            finish('failed', e.message)
             return
           }
           retryLater(5000, false)

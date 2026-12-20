@@ -32,7 +32,6 @@ export {
 export {
   SyncEngine,
   type SyncEngineOptions,
-  type SyncStore as SyncStorePort,
   type MessageSendStatus,
   type SendStateChange,
   type RemindEvent,

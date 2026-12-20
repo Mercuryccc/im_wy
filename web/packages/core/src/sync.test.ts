@@ -58,6 +58,13 @@ describe('UUIDv7', () => {
     expect(a < b).toBe(true)
     expect(uuid7(() => t).slice(0, 8)).toBe(a.slice(0, 8))
   })
+
+  it('前 48 位是生成时的毫秒时间戳', () => {
+    for (const t of [0, 1, 2 ** 32 - 1, 2 ** 32, 1799430012000, 2 ** 48 - 1]) {
+      const hex = uuid7(() => t).replace(/-/g, '')
+      expect(parseInt(hex.slice(0, 12), 16)).toBe(t)
+    }
+  })
 })
 
 // ---- 同步引擎 ----
