@@ -547,7 +547,7 @@ type MonitorJobRun struct {
 	// Summary 是一句话结果，例如“删除消息 12,031 条、文件 418 个”。
 	Summary string `json:"summary"`
 	// Stats 是各项数字，键随任务类型不同，见 monitor.md「定时任务」。
-	Stats map[string]any `json:"stats,omitempty" tstype:"Record<string, unknown>"`
+	Stats map[string]any `json:"stats,omitempty" tstype:"{ [key: string]: unknown }"`
 	// Error 是失败原因。
 	Error string `json:"error,omitempty"`
 }
@@ -921,5 +921,5 @@ type MonitorOpsEvent struct {
 	// Summary 是一句话说明，例如“升级 1.0.3 → 1.0.4”。
 	Summary string `json:"summary"`
 	// Detail 是补充信息，例如版本号、快照 ID、切换原因。
-	Detail map[string]any `json:"detail,omitempty" tstype:"Record<string, unknown>"`
+	Detail map[string]any `json:"detail,omitempty" tstype:"{ [key: string]: unknown }"`
 }

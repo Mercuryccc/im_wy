@@ -3418,7 +3418,7 @@ export interface AuditLogEntry {
   /**
    * Detail 是详细信息，键随动作不同，见各模块文档的「操作日志」；不含消息正文和文件内容。
    */
-  detail?: Record<string;
+  detail?: { [key: string]: unknown };
   /**
    * IP 是来源 IP；system、ops 为空。
    */
@@ -6096,7 +6096,7 @@ export interface Error {
   /**
    * Details 放可用于展示或处理的附加数据，例如剩余尝试次数、锁定截止时间。
    */
-  details?: Record<string;
+  details?: { [key: string]: unknown };
 }
 /**
  * ErrorBody 是 REST 接口失败时的响应体：{"err": {...}}。
@@ -7616,7 +7616,7 @@ export interface MonitorJobRun {
   /**
    * Stats 是各项数字，键随任务类型不同，见 monitor.md「定时任务」。
    */
-  stats?: Record<string;
+  stats?: { [key: string]: unknown };
   /**
    * Error 是失败原因。
    */
@@ -8277,7 +8277,7 @@ export interface MonitorOpsEvent {
   /**
    * Detail 是补充信息，例如版本号、快照 ID、切换原因。
    */
-  detail?: Record<string;
+  detail?: { [key: string]: unknown };
 }
 
 //////////
@@ -13039,7 +13039,7 @@ export interface SSOLogoutTokenClaims {
   /**
    * Events 固定为 {"http://schemas.openid.net/event/backchannel-logout": {}}。
    */
-  events: Record<string;
+  events: { [key: string]: { [key: string]: unknown } };
 }
 /**
  * SSOCASLoginQuery 是 GET /cas/login 的查询参数。

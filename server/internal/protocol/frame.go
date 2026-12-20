@@ -34,7 +34,7 @@ type Error struct {
 	// Msg 是可以直接展示给用户的中文短句，说明发生了什么和怎么办。
 	Msg string `json:"msg"`
 	// Details 放可用于展示或处理的附加数据，例如剩余尝试次数、锁定截止时间。
-	Details map[string]any `json:"details,omitempty" tstype:"Record<string, unknown>"`
+	Details map[string]any `json:"details,omitempty" tstype:"{ [key: string]: unknown }"`
 }
 
 // ErrorBody 是 REST 接口失败时的响应体：{"err": {...}}。
