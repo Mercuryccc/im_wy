@@ -1,0 +1,386 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/protocol"
+)
+
+// fakeAuth：令牌 u<用户 ID> 通过；old 要求升级；boom 是内部错误；其他都是 unauthorized。
+type fakeAuth struct{}
+
+func (fakeAuth) Authenticate(_ context.Context, req protocol.WSAuthRequest, _ string) (Identity, error) {
+	switch {
+	case req.Token == "old":
+		return Identity{}, &AuthError{Close: protocol.WSCloseUpgradeRequired, Err: protocol.Error{
+			Code: protocol.CodeClientUpgradeRequired, Msg: "请升级", Details: map[string]any{"min_version": "1.0.2"}}}
+	case req.Token == "boom":
+		return Identity{}, errors.New("db down")
+	case strings.HasPrefix(req.Token, "u"):
+		if uid, err := strconv.ParseInt(req.Token[1:], 10, 64); err == nil {
+			return Identity{UserID: uid, DeviceID: req.DeviceID, Platform: protocol.PlatformWeb}, nil
+		}
+	}
+	return Identity{}, &AuthError{Close: protocol.WSCloseUnauthenticated,
+		Err: protocol.Error{Code: protocol.CodeUnauthorized, Msg: "请重新登录"}}
+}
+
+// fakePresence 记下上线、下线的终端。
+type fakePresence struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (p *fakePresence) add(e string) { p.mu.Lock(); p.events = append(p.events, e); p.mu.Unlock() }
+func (p *fakePresence) Connected(_ context.Context, id Identity, _ protocol.WSAuthRequest, _ string) error {
+	p.add("on " + id.DeviceID)
+	return nil
+}
+func (p *fakePresence) Heartbeat(context.Context, Identity) error { return nil }
+func (p *fakePresence) Disconnected(_ context.Context, id Identity) error {
+	p.add("off " + id.DeviceID)
+	return nil
+}
+func (p *fakePresence) list() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.events)
+}
+
+type failure struct{ e protocol.Error }
+
+func (f failure) Error() string                 { return f.e.Code }
+func (f failure) ProtocolError() protocol.Error { return f.e }
+
+func newTestServer(t *testing.T, cfg Config) (*Server, string) {
+	t.Helper()
+	cfg.Auth = fakeAuth{}
+	cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	s := New(cfg)
+	var mu sync.Mutex
+	var order []int
+	s.Handle("test.echo", func(_ context.Context, _ *Conn, d json.RawMessage) (any, error) { return d, nil }, false)
+	s.Handle("test.fail", func(context.Context, *Conn, json.RawMessage) (any, error) {
+		return nil, failure{protocol.Error{Code: protocol.CodeForbidden, Msg: "不行"}}
+	}, false)
+	s.Handle("test.panic", func(context.Context, *Conn, json.RawMessage) (any, error) { panic("oops") }, false)
+	s.Handle("test.push", func(_ context.Context, c *Conn, d json.RawMessage) (any, error) {
+		var to []int64
+		_ = json.Unmarshal(d, &to)
+		s.Push(to, "test.pushed", map[string]int64{"from": c.Identity().UserID}, c)
+		return nil, nil
+	}, false)
+	s.Handle("test.ordered", func(_ context.Context, _ *Conn, d json.RawMessage) (any, error) {
+		n, _ := strconv.Atoi(string(d))
+		time.Sleep(time.Millisecond * time.Duration(n%3)) // 处理时间不同，并发处理时顺序会乱
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, n)
+		return slices.Clone(order), nil
+	}, true)
+	r := gin.New()
+	s.Register(r)
+	hs := httptest.NewServer(r)
+	t.Cleanup(func() {
+		_ = s.Shutdown(context.Background())
+		hs.Close()
+	})
+	return s, "ws" + strings.TrimPrefix(hs.URL, "http") + "/ws"
+}
+
+type client struct {
+	t  *testing.T
+	ws *websocket.Conn
+}
+
+func dial(t *testing.T, url string) *client {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, resp, err := websocket.Dial(ctx, url, nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	return &client{t: t, ws: ws}
+}
+
+// login 建连并认证，返回 auth 响应。
+func login(t *testing.T, url, token, device string) (*client, protocol.WSAuthResponse) {
+	t.Helper()
+	c := dial(t, url)
+	c.write(`{"t":"auth","id":1,"d":{"token":"` + token + `","device_id":"` + device + `","client_version":"1.0.0"}}`)
+	res := c.res()
+	if !res.OK {
+		t.Fatalf("auth: %+v", res.Err)
+	}
+	var d protocol.WSAuthResponse
+	_ = json.Unmarshal(res.D, &d)
+	return c, d
+}
+
+func (c *client) write(s string) {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.ws.Write(ctx, websocket.MessageText, []byte(s)); err != nil {
+		c.t.Fatalf("write: %v", err)
+	}
+}
+
+// read 读下一帧；连接关闭时返回关闭码。
+func (c *client) read(timeout time.Duration) (protocol.Frame, []byte, websocket.StatusCode) {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	_, data, err := c.ws.Read(ctx)
+	if err != nil {
+		if code := websocket.CloseStatus(err); code != -1 {
+			return protocol.Frame{}, nil, code
+		}
+		c.t.Fatalf("read: %v", err)
+	}
+	var f protocol.Frame
+	if err := json.Unmarshal(data, &f); err != nil {
+		c.t.Fatalf("decode %s: %v", data, err)
+	}
+	return f, data, 0
+}
+
+func (c *client) res() protocol.Response {
+	c.t.Helper()
+	f, data, code := c.read(5 * time.Second)
+	if code != 0 || f.T != protocol.FrameRes {
+		c.t.Fatalf("want res, got %s (close %d)", data, code)
+	}
+	var r protocol.Response
+	_ = json.Unmarshal(data, &r)
+	return r
+}
+
+func (c *client) closed(want websocket.StatusCode) {
+	c.t.Helper()
+	f, data, code := c.read(5 * time.Second)
+	if code != want {
+		c.t.Fatalf("want close %d, got %s %s (close %d)", want, f.T, data, code)
+	}
+}
+
+func TestAuthTimeoutAndFramesBeforeAuth(t *testing.T) {
+	_, url := newTestServer(t, Config{AuthTimeout: 100 * time.Millisecond})
+	start := time.Now()
+	dial(t, url).closed(protocol.WSCloseUnauthenticated)
+	if d := time.Since(start); d < 100*time.Millisecond {
+		t.Errorf("closed after %v, before the auth timeout", d)
+	}
+	c := dial(t, url)
+	c.write(`{"t":"ping"}`)
+	c.closed(protocol.WSCloseUnauthenticated)
+	c = dial(t, url)
+	c.write(`not json`)
+	c.closed(protocol.WSCloseBadFrame)
+}
+
+func TestAuthFailures(t *testing.T) {
+	_, url := newTestServer(t, Config{})
+	for _, tc := range []struct {
+		token, code string
+		close       websocket.StatusCode
+	}{
+		{"nope", protocol.CodeUnauthorized, protocol.WSCloseUnauthenticated},
+		{"old", protocol.CodeClientUpgradeRequired, protocol.WSCloseUpgradeRequired},
+		{"boom", protocol.CodeInternal, protocol.WSCloseInternalError},
+	} {
+		c := dial(t, url)
+		c.write(`{"t":"auth","id":7,"d":{"token":"` + tc.token + `","device_id":"d1"}}`)
+		res := c.res()
+		if res.OK || res.ID != 7 || res.Err.Code != tc.code {
+			t.Errorf("%s: res = %+v", tc.token, res)
+		}
+		c.closed(tc.close)
+	}
+}
+
+func TestAuthPingAndRequests(t *testing.T) {
+	p := &fakePresence{}
+	_, url := newTestServer(t, Config{Presence: p})
+	c, d := login(t, url, "u5", "d1")
+	if d.UserID != 5 || d.PingInterval != 25 || d.IdleTimeout != 60 || d.ServerTime.IsZero() {
+		t.Errorf("auth response = %+v", d)
+	}
+	c.write(`{"t":"ping"}`)
+	if f, data, _ := c.read(5 * time.Second); f.T != protocol.FramePong || strings.Contains(string(data), `"id"`) {
+		t.Errorf("ping got %s", data)
+	}
+	c.write(`{"t":"test.echo","d":{"a":1}}`) // 没有 id：忽略
+	c.write(`{"t":"test.echo","id":2,"d":{"a":1}}`)
+	if r := c.res(); !r.OK || r.ID != 2 || string(r.D) != `{"a":1}` {
+		t.Errorf("echo = %+v %s", r, r.D)
+	}
+	for _, tc := range []struct{ t, code string }{
+		{"nope", protocol.CodeInvalidRequest}, {"test.fail", protocol.CodeForbidden}, {"test.panic", protocol.CodeInternal},
+	} {
+		c.write(`{"t":"` + tc.t + `","id":3}`)
+		if r := c.res(); r.OK || r.Err.Code != tc.code {
+			t.Errorf("%s = %+v", tc.t, r.Err)
+		}
+	}
+	_ = c.ws.Close(websocket.StatusNormalClosure, "")
+	waitFor(t, func() bool { return len(p.list()) == 2 })
+	if got := p.list(); !slices.Equal(got, []string{"on d1", "off d1"}) {
+		t.Errorf("presence = %v", got)
+	}
+}
+
+func TestIdleTimeout(t *testing.T) {
+	_, url := newTestServer(t, Config{IdleTimeout: 300 * time.Millisecond})
+	c, _ := login(t, url, "u1", "d1")
+	for range 3 { // 有帧就不断开
+		time.Sleep(150 * time.Millisecond)
+		c.write(`{"t":"ping"}`)
+		if f, _, code := c.read(time.Second); f.T != protocol.FramePong {
+			t.Fatalf("ping got close %d", code)
+		}
+	}
+	c.closed(protocol.WSCloseIdleTimeout)
+}
+
+func TestSameDeviceReplacesOldConnection(t *testing.T) {
+	p := &fakePresence{}
+	s, url := newTestServer(t, Config{Presence: p})
+	old, _ := login(t, url, "u1", "d1")
+	login(t, url, "u1", "d1")
+	old.closed(protocol.WSCloseReplaced)
+	if !s.Online("d1") {
+		t.Error("d1 should still be online with the new connection")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := p.list(); !slices.Equal(got, []string{"on d1", "on d1"}) {
+		t.Errorf("presence = %v, the replaced connection must not report offline", got)
+	}
+}
+
+func TestPushToUsersExceptSender(t *testing.T) {
+	_, url := newTestServer(t, Config{})
+	a1, _ := login(t, url, "u1", "a1")
+	a2, _ := login(t, url, "u1", "a2")
+	b, _ := login(t, url, "u2", "b1")
+	other, _ := login(t, url, "u3", "c1")
+	a1.write(`{"t":"test.push","id":9,"d":[1,2]}`)
+	if r := a1.res(); !r.OK {
+		t.Fatalf("push = %+v", r.Err)
+	}
+	for _, c := range []*client{a2, b} {
+		if f, data, _ := c.read(5 * time.Second); f.T != "test.pushed" || string(f.D) != `{"from":1}` {
+			t.Errorf("got %s", data)
+		}
+	}
+	for _, c := range []*client{a1, other} { // 发送的连接和不相关的人都收不到
+		c.write(`{"t":"ping"}`)
+		if f, data, _ := c.read(5 * time.Second); f.T != protocol.FramePong {
+			t.Errorf("got %s before pong", data)
+		}
+	}
+}
+
+func TestOrderedFramesKeepOrder(t *testing.T) {
+	_, url := newTestServer(t, Config{})
+	c, _ := login(t, url, "u1", "d1")
+	const n = 30
+	for i := range n {
+		c.write(`{"t":"test.ordered","id":` + strconv.Itoa(i+1) + `,"d":` + strconv.Itoa(i) + `}`)
+	}
+	var last []int
+	for range n {
+		r := c.res()
+		var got []int
+		_ = json.Unmarshal(r.D, &got)
+		if len(got) == n {
+			last = got
+		}
+	}
+	for i, v := range last {
+		if v != i {
+			t.Fatalf("order = %v", last)
+		}
+	}
+	if len(last) != n {
+		t.Fatalf("got %d results", len(last))
+	}
+}
+
+func TestKickAndClose(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	c, _ := login(t, url, "u1", "d1")
+	s.Kick("d1", protocol.WSKickAdmin, "已被管理员强制下线")
+	f, data, _ := c.read(5 * time.Second)
+	var ev protocol.WSKickedEvent
+	_ = json.Unmarshal(f.D, &ev)
+	if f.T != protocol.FrameEventPush || ev.Kind != protocol.EventKicked || ev.Reason != protocol.WSKickAdmin {
+		t.Errorf("got %s", data)
+	}
+	c.closed(protocol.WSCloseKicked)
+	waitFor(t, func() bool { return !s.Online("d1") })
+
+	c, _ = login(t, url, "u1", "d2")
+	s.Close("d2", protocol.WSCloseUnauthenticated, "password_changed")
+	c.closed(protocol.WSCloseUnauthenticated)
+	s.Kick("nobody", protocol.WSKickAdmin, "") // 不在线：什么也不做
+}
+
+func TestOrgChangedIsCoalesced(t *testing.T) {
+	s, url := newTestServer(t, Config{OrgWindow: 100 * time.Millisecond})
+	c, _ := login(t, url, "u1", "d1")
+	for range 5 {
+		s.OrgChanged(context.Background())
+	}
+	f, data, _ := c.read(5 * time.Second)
+	if f.T != protocol.FrameEventPush || string(f.D) != `{"kind":"org_changed"}` {
+		t.Fatalf("got %s", data)
+	}
+	c.write(`{"t":"ping"}`) // 只推了一次：下一帧就是 pong
+	if f, data, _ := c.read(time.Second); f.T != protocol.FramePong {
+		t.Errorf("got %s, want pong", data)
+	}
+}
+
+func TestShutdownClosesConnections(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	c, _ := login(t, url, "u1", "d1")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Shutdown(ctx) }()
+	c.closed(websocket.StatusGoingAway)
+	if err := <-done; err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for range 100 {
+		if ok() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("condition not met in time")
+}
