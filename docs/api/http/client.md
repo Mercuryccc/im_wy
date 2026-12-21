@@ -304,11 +304,11 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
 | --- | --- | --- |
 | WebSocket `auth` 的最低版本检查（`client_upgrade_required`、关闭码 4010） | 还没有：WebSocket 网关还没有真实实现 | 「即时通讯 · 网关、会话与消息写入」，最低版本取同一份发布清单 |
 | 下载页的 `root_ca` | 只有 `cert_url`、`guide_url`；`sha256_fingerprint`、`subject` 为空字符串，`not_after` 为 `0001-01-01T00:00:00Z` | 「降级模式 · 证书、地址表与补传」（ca 模块，同时提供 80 端口的 `/ca`、`/ca/root.crt`） |
-| 频率限制 `rate_limited`（每分钟 60 次、同时 4 个下载） | 不限 | 「即时通讯 · Redis 与异步任务框架」 |
 | 管理后台终端列表的“旧版本” | 还没有 | 「管理后台与审计 · 管理后台接口」，取同一份发布清单 |
 
 - 没设置 `IM_CLIENT_DIR`、或目录里没有 `release.json` 时照常启动，各端都没有版本和安装包（见待确认 4）；目录打不开或清单格式不对（终端类型、版本号不合法，同一终端出现两次）时 im-server 不启动。
 - 安装包的大小或 SHA-256 对不上、签名文件缺失、Windows 安装包不是 `x86_64` 时，只是不提供这个安装包（`package` 为 null、Tauri 返回 204），版本号仍按清单返回，并写服务日志。
+- 频率限制已由「即时通讯 · Redis 与异步任务框架」接上（`server/internal/ratelimit`，计数放 Redis）：检查更新、`latest`、下载页数据共用同一 IP 每分钟 60 次；同一 IP 同时最多 4 个下载，超过时 `Retry-After` 为 10 秒，下载进行中进程退出没释放的名额 30 分钟后自动释放。Redis 不可用时放行（就绪检查此时已失败），记服务日志。
 - 下载地址按请求的 `Host` 拼出；im-server 自己终止 TLS，所以 HTTPS 访问时地址是 `https://`。
 
 ## 待确认

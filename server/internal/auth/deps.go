@@ -13,7 +13,7 @@ import (
 //   - Auditor：「管理后台与审计 · 操作日志」的 audit_log；
 //   - Settings：「管理后台与审计 · 管理后台接口」的系统参数（登录限制与密码策略）；
 //   - Departments：「账号、组织与登录 · 组织、通讯录与可见性」的部门树和隔离规则（已接上：org.Service.Departments）；
-//   - AttemptCounter：「即时通讯 · Redis 与异步任务框架」的 Redis。
+//   - AttemptCounter：「即时通讯 · Redis 与异步任务框架」的 Redis（已接上：kv.Attempts）。
 
 // Notifier 通知终端的在线连接。
 type Notifier interface {

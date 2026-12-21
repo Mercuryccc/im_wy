@@ -32,6 +32,7 @@ import (
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
 	"im/server/internal/org"
+	"im/server/internal/ratelimit"
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
@@ -110,15 +111,20 @@ func serve(ctx context.Context, cfg config.Config) error {
 		go func() { pub.Run(pubCtx); close(pubDone) }()
 		defer func() { stopPub(); <-pubDone }() // HTTP 服务停下后再停，关机前提交的事务也投递出去
 		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db)})
-		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Departments: orgSvc.Departments()})
+		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Departments: orgSvc.Departments(), Attempts: kvc.Attempts()})
 		rel, err := client.Load(cfg.ClientDir, slog.Default())
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rel.Close() }()
+		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
+		authH.SetLimiter(rl)
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
-		modules = append(modules, ready.Register, authH.Register, orgH.Register, client.NewHandler(rel, nil).Register)
+		orgH.SetLimiter(rl)
+		clientH := client.NewHandler(rel, nil)
+		clientH.SetLimiter(rl)
+		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

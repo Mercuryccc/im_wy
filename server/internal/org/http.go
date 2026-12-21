@@ -14,6 +14,7 @@ import (
 
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 const maxBodyBytes = 16 << 10 // PATCH /org/me 的请求体上限
@@ -25,7 +26,19 @@ type Handler struct {
 	requireLogin gin.HandlerFunc
 	userID       func(*gin.Context) int64
 	log          *slog.Logger
+	rl           *ratelimit.Limiter
 }
+
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+// 频率限制（docs/api/http/org.md「频率限制」），都按用户计数；同一行的接口共用一个计数。
+// 在线状态和头像的几行由提供那些接口的交付项接上。
+var (
+	limitSync   = ratelimit.PerMinute("org.sync", 30)
+	limitRead   = ratelimit.PerMinute("org.read", 120)
+	limitUpdate = ratelimit.PerMinute("org.update_me", 10)
+)
 
 // NewHandler 返回 Handler：requireLogin 是登录校验中间件，userID 从请求上下文取当前用户（都由 auth 提供）。
 func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Context) int64) *Handler {
@@ -34,13 +47,15 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Con
 
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
+	byUser := func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }
+	read := h.rl.By(limitRead, byUser)
 	g := r.Group("/api/v1/org", h.requireLogin)
-	g.GET("/contacts/sync", h.sync)
-	g.GET("/depts", h.depts)
-	g.GET("/depts/:dept_id/members", h.deptMembers)
-	g.GET("/users/:user_id", h.user)
-	g.GET("/me", h.me)
-	g.PATCH("/me", h.updateMe)
+	g.GET("/contacts/sync", h.rl.By(limitSync, byUser), h.sync)
+	g.GET("/depts", read, h.depts)
+	g.GET("/depts/:dept_id/members", read, h.deptMembers)
+	g.GET("/users/:user_id", read, h.user)
+	g.GET("/me", read, h.me)
+	g.PATCH("/me", h.rl.By(limitUpdate, byUser), h.updateMe)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal，不把细节给客户端。
