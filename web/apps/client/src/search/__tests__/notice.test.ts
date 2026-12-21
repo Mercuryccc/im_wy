@@ -15,6 +15,8 @@ function bucket(partial: Partial<SearchBucket<unknown>> = {}): SearchBucket<unkn
     scanned: undefined,
     suggest: [],
     error: undefined,
+    local: false,
+    fallback: undefined,
     ...partial,
   }
 }
@@ -77,6 +79,15 @@ describe('某一类结果的提示', () => {
     })
     expect(degradedNotice(bucket({ items: [{}], total: 3 }))).toBeUndefined()
     expect(degradedNotice(bucket({ status: 'loading', degraded: true }))).toBeUndefined()
+  })
+
+  it('桌面端服务端搜不了：说明列的只是本机已缓存的记录', () => {
+    expect(degradedNotice(bucket({ items: [{}], total: 1, local: true, fallback: 'unavailable' }))).toEqual({
+      kind: 'info',
+      title: '只显示了本机已缓存的记录',
+      text: '搜索服务暂不可用',
+    })
+    expect(degradedNotice(bucket({ items: [{}], total: 1, local: true }))).toBeUndefined()
   })
 })
 

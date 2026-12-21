@@ -91,6 +91,8 @@ function bucket<T>(items: T[] = [], partial: Partial<SearchBucket<T>> = {}): Sea
     scanned: undefined,
     suggest: [],
     error: undefined,
+    local: false,
+    fallback: undefined,
     ...partial,
   }
 }
