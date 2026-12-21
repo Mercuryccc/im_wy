@@ -14,6 +14,8 @@ type Querier interface {
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
+	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
+	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
@@ -106,6 +108,8 @@ type Querier interface {
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
+	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
+	UpdateMemberSettings(ctx context.Context, arg UpdateMemberSettingsParams) error
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error

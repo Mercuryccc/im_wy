@@ -112,6 +112,49 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) error {
 	return err
 }
 
+const commonGroups = `-- name: CommonGroups :many
+SELECT c.id, c.name
+FROM conversation_members a
+JOIN conversation_members b ON b.conv_id = a.conv_id AND b.user_id = ? AND b.status = 'active'
+JOIN conversations c ON c.id = a.conv_id AND c.type = 'group'
+WHERE a.user_id = ? AND a.status = 'active'
+ORDER BY c.name, c.id
+`
+
+type CommonGroupsParams struct {
+	UserB int64
+	UserA int64
+}
+
+type CommonGroupsRow struct {
+	ID   int64
+	Name string
+}
+
+// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
+func (q *Queries) CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error) {
+	rows, err := q.db.QueryContext(ctx, commonGroups, arg.UserB, arg.UserA)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CommonGroupsRow
+	for rows.Next() {
+		var i CommonGroupsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countUnread = `-- name: CountUnread :one
 SELECT COUNT(*)
 FROM messages
@@ -809,6 +852,34 @@ func (q *Queries) SharesGroup(ctx context.Context, arg SharesGroupParams) (bool,
 	var shares bool
 	err := row.Scan(&shares)
 	return shares, err
+}
+
+const updateMemberSettings = `-- name: UpdateMemberSettings :exec
+UPDATE conversation_members
+SET pinned     = COALESCE(?, pinned),
+    muted      = COALESCE(?, muted),
+    hidden_seq = COALESCE(?, hidden_seq)
+WHERE conv_id = ? AND user_id = ?
+`
+
+type UpdateMemberSettingsParams struct {
+	Pinned    sql.NullBool
+	Muted     sql.NullBool
+	HiddenSeq sql.NullInt64
+	ConvID    int64
+	UserID    int64
+}
+
+// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
+func (q *Queries) UpdateMemberSettings(ctx context.Context, arg UpdateMemberSettingsParams) error {
+	_, err := q.db.ExecContext(ctx, updateMemberSettings,
+		arg.Pinned,
+		arg.Muted,
+		arg.HiddenSeq,
+		arg.ConvID,
+		arg.UserID,
+	)
+	return err
 }
 
 const userConvs = `-- name: UserConvs :many
