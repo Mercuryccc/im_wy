@@ -11,10 +11,13 @@ import (
 )
 
 type Querier interface {
+	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
+	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
+	CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error)
 	// 会话、成员和消息（server/internal/im）。
 	CreateConv(ctx context.Context, arg CreateConvParams) (int64, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
@@ -29,6 +32,7 @@ type Querier interface {
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
+	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetMessageByID(ctx context.Context, id []byte) (Message, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
@@ -41,6 +45,8 @@ type Querier interface {
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
+	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
+	LastMessages(ctx context.Context, userID int64) ([]Message, error)
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]ListActiveSessionsRow, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)
@@ -86,6 +92,8 @@ type Querier interface {
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
+	// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
+	UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

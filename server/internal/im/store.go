@@ -173,12 +173,103 @@ func (s *Store) MessageByID(ctx context.Context, id MsgID) (Message, error) {
 	if err != nil {
 		return Message{}, notFound(err)
 	}
+	return messageFromDB(r), nil
+}
+
+func messageFromDB(r db.Message) Message {
 	m := Message{ConvID: r.ConvID, Seq: r.Seq, SenderKind: r.SenderKind, SenderID: r.SenderID,
 		SenderDeviceID: r.SenderDeviceID.String, Kind: r.Kind, Content: r.Content, ContentText: r.ContentText, HLC: r.Hlc,
 		CreatedAt: r.CreatedAt.UTC(), Origin: r.Origin, RecalledAt: timePtr(r.RecalledAt), RecalledBy: r.RecalledBy.Int64,
 		RecalledByKind: r.RecalledByKind.String}
 	copy(m.ID[:], r.ID)
-	return m, nil
+	return m
+}
+
+// ConvItem 是本人的一个会话：会话、本人的成员记录和本人能看到的最后一条消息（没有消息时为 nil）。
+type ConvItem struct {
+	Conv   Conv
+	Member Member
+	Last   *Message
+}
+
+// VisibleMax 是本人能看到的最大序号：在会话中时是会话的最大序号，离开了是 left_seq。
+func (it ConvItem) VisibleMax() int64 {
+	if it.Member.LeftSeq != 0 {
+		return it.Member.LeftSeq
+	}
+	return it.Conv.MaxSeq
+}
+
+// UserConvs 返回本人的全部会话（含已离开的）。
+func (s *Store) UserConvs(ctx context.Context, userID int64) ([]ConvItem, error) {
+	rows, err := s.q.UserConvs(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	lasts, err := s.q.LastMessages(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	last := make(map[int64]*Message, len(lasts))
+	for _, r := range lasts {
+		m := messageFromDB(r)
+		last[m.ConvID] = &m
+	}
+	out := make([]ConvItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ConvItem{
+			Conv: Conv{ID: r.ID, Type: r.Type, DirectKey: r.DirectKey.String, Name: r.Name, OwnerID: r.OwnerID.Int64,
+				PeerAppID: r.PeerAppID.Int64, DeptID: r.DeptID.Int64, MuteAll: r.MuteAll, Title: r.Title, MaxSeq: r.MaxSeq,
+				CreatedAt: r.CreatedAt.UTC()},
+			Member: Member{ConvID: r.ID, UserID: userID, Role: r.Role, Status: r.Status, JoinedSeq: r.JoinedSeq,
+				JoinedAt: r.JoinedAt.UTC(), ReadSeq: r.ReadSeq, MentionSeq: r.MentionSeq, Pinned: r.Pinned, Muted: r.Muted,
+				HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)},
+			Last: last[r.ID],
+		})
+	}
+	return out, nil
+}
+
+// ConvItem 返回本人的一个会话；会话不存在或本人从没加入过时返回 ErrNotFound。
+func (s *Store) ConvItem(ctx context.Context, convID, userID int64) (ConvItem, error) {
+	c, err := s.Conv(ctx, convID)
+	if err != nil {
+		return ConvItem{}, err
+	}
+	m, err := s.Member(ctx, convID, userID)
+	if err != nil {
+		return ConvItem{}, err
+	}
+	it := ConvItem{Conv: c, Member: m}
+	if seq := it.VisibleMax(); seq > 0 {
+		r, err := s.q.GetMessage(ctx, db.GetMessageParams{ConvID: convID, Seq: seq})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) { // 消息都过了保留期时没有
+			return ConvItem{}, err
+		}
+		if err == nil {
+			last := messageFromDB(r)
+			it.Last = &last
+		}
+	}
+	return it, nil
+}
+
+// MemberCounts 返回这些会话在会话中的成员数。
+func (s *Store) MemberCounts(ctx context.Context, convIDs []int64) (map[int64]int, error) {
+	out := make(map[int64]int, len(convIDs))
+	if len(convIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.q.ActiveMemberCounts(ctx, convIDs)
+	for _, r := range rows {
+		out[r.ConvID] = int(r.N)
+	}
+	return out, err
+}
+
+// CountUnread 返回 (after, max] 里不是 userID 发的、不是 system、没有撤回的消息条数。
+func (s *Store) CountUnread(ctx context.Context, convID, userID, after, maxSeq int64) (int64, error) {
+	return s.q.CountUnread(ctx, db.CountUnreadParams{ConvID: convID, AfterSeq: after, MaxSeq: maxSeq, UserID: userID})
 }
 
 // Append 在一个事务里给消息分配下一个序号、写入，并给 mentions 里在会话中的成员记 mention_seq；返回写入的消息。

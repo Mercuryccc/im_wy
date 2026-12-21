@@ -135,9 +135,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
+		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
-		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register)
+		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

@@ -1,6 +1,6 @@
 # WebSocket 连接与帧
 
-**状态**：部分已实现：连接、`auth`、`ping`/`pong`、心跳与空闲断开、同一设备的连接替换、`msg.send`、`msg.push`、`kicked` 和 event.push 的 `org_changed` 已实现（`server/internal/gateway`，见「实现说明」），其余帧在真实服务上还没有、回 `invalid_request`。接口桩（`IM_STUBS=on`）仍保留：auth、ping、msg.send、msg.push、msg.recall、sync.convs、sync.msgs、read.mark、read.push、conv.watch、kicked、[offline.md](offline.md) 的 sync.offline 和 p2p.peers，以及 event.push 的 conv_settings、msg_remind、ca_crl、ca_renew 已有接口桩（event.push 的其他类型以各模块文档的状态为准），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
+**状态**：部分已实现：连接、`auth`、`ping`/`pong`、心跳与空闲断开、同一设备的连接替换、`msg.send`、`msg.push`、`sync.convs`、`kicked` 和 event.push 的 `org_changed` 已实现（`server/internal/gateway`，见「实现说明」），其余帧在真实服务上还没有、回 `invalid_request`。接口桩（`IM_STUBS=on`）仍保留：auth、ping、msg.send、msg.push、msg.recall、sync.convs、sync.msgs、read.mark、read.push、conv.watch、kicked、[offline.md](offline.md) 的 sync.offline 和 p2p.peers，以及 event.push 的 conv_settings、msg_remind、ca_crl、ca_renew 已有接口桩（event.push 的其他类型以各模块文档的状态为准），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「通信协议」「消息同步」「数据模型 · 关键设计」「安全设计 · 页面安全」，需求「即时通讯」「终端特性」，原型 Main、ChatActions、GroupSettings、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`；帧类型常量在 `frame_types.go`，消息在 `message.go`。
@@ -497,6 +497,10 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
   - 被 @ 的人里不含发送者本人：@ 自己、群主和管理员 @所有人时，本人的 `mention_seq` 不变。
   - 接上前的限制：`image`、`file`、`sticker` 引用的文件一律当作不存在，回 `not_found`（「文件与截图 · 文件上传、加密存储与下载」接上）；应用会话一律回 `forbidden`，`content.mention_apps` 不为空时回 `invalid_request`（`fields` 为 `unsupported`，待确认 4），都由「AI 助手」相关交付项接上。
   - 限频按「频率限制」表，计数放 Redis；Redis 不可用时放行，记服务日志。
+- `sync.convs`：
+  - 排序先置顶，再按最后一条消息的时间倒序；没有消息的群按建群时间排，时间相同的按会话 ID 倒序。
+  - 未读数按会话对象的口径逐个会话现数（只数 `read_seq` 和 `joined_seq` 之后的），没有未读的会话不查。
+  - `readonly_reason` 的取法：已退出、被移出、群已解散时就是 `status`；在会话中时，群看全员禁言，单聊看对方是否停用（查不到对方也算停用），除 AI 助手外的应用会话是 `app_notice`。
 - `org_changed` 在第一次变化后 10 秒推给全部在线终端，这 10 秒内的变化合并成一次。
 - 服务停机时以 1001 关闭全部连接。认证成败写服务日志（用户、设备、来源 IP、错误码），不记令牌。
 

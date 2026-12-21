@@ -13,6 +13,51 @@ import (
 	"time"
 )
 
+const activeMemberCounts = `-- name: ActiveMemberCounts :many
+SELECT conv_id, COUNT(*) AS n
+FROM conversation_members
+WHERE status = 'active' AND conv_id IN (/*SLICE:conv_ids*/?)
+GROUP BY conv_id
+`
+
+type ActiveMemberCountsRow struct {
+	ConvID int64
+	N      int64
+}
+
+func (q *Queries) ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error) {
+	query := activeMemberCounts
+	var queryParams []interface{}
+	if len(convIds) > 0 {
+		for _, v := range convIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:conv_ids*/?", strings.Repeat(",?", len(convIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:conv_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ActiveMemberCountsRow
+	for rows.Next() {
+		var i ActiveMemberCountsRow
+		if err := rows.Scan(&i.ConvID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const activeMemberIDs = `-- name: ActiveMemberIDs :many
 SELECT user_id
 FROM conversation_members
@@ -65,6 +110,33 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) error {
 		arg.JoinedAt,
 	)
 	return err
+}
+
+const countUnread = `-- name: CountUnread :one
+SELECT COUNT(*)
+FROM messages
+WHERE conv_id = ? AND seq > ? AND seq <= ?
+  AND (sender_kind <> 'user' OR sender_id <> ?) AND kind <> 'system' AND recalled_at IS NULL
+`
+
+type CountUnreadParams struct {
+	ConvID   int64
+	AfterSeq int64
+	MaxSeq   int64
+	UserID   int64
+}
+
+// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
+func (q *Queries) CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnread,
+		arg.ConvID,
+		arg.AfterSeq,
+		arg.MaxSeq,
+		arg.UserID,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createConv = `-- name: CreateConv :execlastid
@@ -174,6 +246,41 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Conversat
 	return i, err
 }
 
+const getMessage = `-- name: GetMessage :one
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = ? AND seq = ?
+`
+
+type GetMessageParams struct {
+	ConvID int64
+	Seq    int64
+}
+
+func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (Message, error) {
+	row := q.db.QueryRowContext(ctx, getMessage, arg.ConvID, arg.Seq)
+	var i Message
+	err := row.Scan(
+		&i.ConvID,
+		&i.Seq,
+		&i.ID,
+		&i.SenderKind,
+		&i.SenderID,
+		&i.SenderDeviceID,
+		&i.Kind,
+		&i.Content,
+		&i.ContentText,
+		&i.Hlc,
+		&i.CreatedAt,
+		&i.Origin,
+		&i.RecalledAt,
+		&i.RecalledBy,
+		&i.RecalledByKind,
+	)
+	return i, err
+}
+
 const getMessageByID = `-- name: GetMessageByID :one
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
        recalled_at, recalled_by, recalled_by_kind
@@ -243,6 +350,55 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) er
 	return err
 }
 
+const lastMessages = `-- name: LastMessages :many
+SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind, msg.content,
+       msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+JOIN messages msg ON msg.conv_id = m.conv_id AND msg.seq = COALESCE(m.left_seq, c.max_seq)
+WHERE m.user_id = ?
+`
+
+// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
+func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, lastMessages, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextSeq = `-- name: NextSeq :execresult
 UPDATE conversations
 SET max_seq = LAST_INSERT_ID(max_seq + 1), updated_at = ?
@@ -287,4 +443,85 @@ func (q *Queries) SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) er
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
+}
+
+const userConvs = `-- name: UserConvs :many
+SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
+       c.created_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
+       m.hidden_seq, m.left_seq, m.left_at
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE m.user_id = ?
+`
+
+type UserConvsRow struct {
+	ID         int64
+	Type       string
+	DirectKey  sql.NullString
+	Name       string
+	OwnerID    sql.NullInt64
+	PeerAppID  sql.NullInt64
+	DeptID     sql.NullInt64
+	MuteAll    bool
+	Title      string
+	MaxSeq     int64
+	CreatedAt  time.Time
+	Role       string
+	Status     string
+	JoinedSeq  int64
+	JoinedAt   time.Time
+	ReadSeq    int64
+	MentionSeq int64
+	Pinned     bool
+	Muted      bool
+	HiddenSeq  int64
+	LeftSeq    sql.NullInt64
+	LeftAt     sql.NullTime
+}
+
+// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
+func (q *Queries) UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, error) {
+	rows, err := q.db.QueryContext(ctx, userConvs, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UserConvsRow
+	for rows.Next() {
+		var i UserConvsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.DirectKey,
+			&i.Name,
+			&i.OwnerID,
+			&i.PeerAppID,
+			&i.DeptID,
+			&i.MuteAll,
+			&i.Title,
+			&i.MaxSeq,
+			&i.CreatedAt,
+			&i.Role,
+			&i.Status,
+			&i.JoinedSeq,
+			&i.JoinedAt,
+			&i.ReadSeq,
+			&i.MentionSeq,
+			&i.Pinned,
+			&i.Muted,
+			&i.HiddenSeq,
+			&i.LeftSeq,
+			&i.LeftAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
