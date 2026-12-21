@@ -79,6 +79,15 @@ export const ICONS = {
   // ---- 截图（原型 Screenshot） ----
   send: { body: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>', sw: 1.75 },
   cancel: { body: '<path d="M7 7l10 10M17 7L7 17"/>', sw: 1.75 },
+  // ---- 截图标注（原型 Screenshot 的工具条：18px、描边 2） ----
+  'mark-rect': { body: '<rect x="4" y="6" width="16" height="12" rx="1"/>', sw: 2 },
+  'mark-arrow': { body: '<path d="M5 19L19 5M10 5h9v9"/>', sw: 2 },
+  'mark-text': { body: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>', sw: 2 },
+  'mark-mosaic': {
+    body: '<rect x="4" y="4" width="5" height="5"/><rect x="14" y="4" width="5" height="5" opacity=".5"/><rect x="9" y="9" width="5" height="5" opacity=".5"/><rect x="4" y="14" width="5" height="5" opacity=".5"/><rect x="14" y="14" width="5" height="5"/>',
+    fill: true,
+  },
+  'mark-undo': { body: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', sw: 2 },
   eye: { body: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>', sw: 1.75 },
   pause: { body: '<path d="M9 6.5v11M15 6.5v11"/>', sw: 1.75 },
   play: { body: '<path d="M8.5 6v12l9.5-6z"/>', sw: 1.75 },
