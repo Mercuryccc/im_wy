@@ -488,7 +488,6 @@ GET /api/v1/org/presence?user_ids=12,21,15,31
 | --- | --- | --- |
 | 头像：`PUT`、`DELETE /api/v1/org/me/avatar`，`GET /api/v1/org/users/{user_id}/avatar` | 不提供；人员对象不带 `avatar_ver`，客户端显示姓氏首字 | 「文件与截图 · 文件上传、加密存储与下载」合并后在本交付项补做 |
 | 部门群：部门对象的 `group_conv_id` | 不返回 | 「即时通讯 · 网关、会话与消息写入」（建群）合并后在本交付项补做 |
-| 同在某个会话里的人（`limited`） | 看不到的人一律返回 `not_found` | 「即时通讯 · 网关、会话与消息写入」 |
 | 头像几个接口的频率限制 | 接口还没有 | 随接口由提供方接上；其他已实现的接口已接上频率限制 |
 | 资料字段的可见范围 | 用默认值：手机号、分机、办公室都对全员可见 | 「管理后台与审计 · 管理后台接口」（[admin.md](admin.md#get-apiv1adminvisibilityfields)） |
 | 人员、部门、可见性规则的维护 | 本交付项只读这些数据，写入的接口还没有 | 「管理后台与审计 · 管理后台接口」 |
@@ -496,6 +495,7 @@ GET /api/v1/org/presence?user_ids=12,21,15,31
 - 频率限制按「频率限制」一节的表实现（`server/internal/ratelimit`，计数放 Redis），都按用户计数，同一行的几个接口共用一个计数；Redis 不可用时放行（就绪检查此时已失败），记服务日志。在线状态的存取在 `server/internal/kv` 的 `Presences`（按本文「GET /api/v1/org/presence」的规则计算）。
 - 在线状态的三个接口由「即时通讯 · 网关、会话与消息写入」接上（`server/internal/org/presence.go`）：终端连上、心跳、断开由网关写 Redis；查询按通讯录可见性过滤，同在会话里但看不到的人也不返回，结果按 `user_ids` 的顺序、去掉重复；`PUT /presence/me` 设为 `online` 时忽略 `note`；`PUT /presence/idle` 在本终端没连着 WebSocket 时什么也不做（仍回 204），免得只调这个接口就显示在线。
 - 增量同步按「增量的实现」做：全局变更序号存在 org\_state 表（技术设计之外补的一行表）。写人员、部门、所属关系的地方按 `server/internal/org/store.go` 注释里的规则取号；可见性规则变化和部门的移动、删除都按“可见性规则有变化”处理，返回全量。
+- 同在某个会话里的人（`limited`）已由「即时通讯 · 网关、会话与消息写入」接上：同在某个群里（已退出、被移出、已解散的不算），或对方在和你的单聊里发过消息。
 - `event.push` 的 `org_changed` 已由「即时通讯 · 网关、会话与消息写入」接上：第一次变化后 10 秒推给全部在线终端，这 10 秒内的变化合并成一次。
 - visibility\_rules 的 `enabled`、`created_at`、`updated_at` 是技术设计之外补的列（后台规则对象有“是否生效”和修改时间）。
 - 自助注册页的部门列表（[auth.md](auth.md#get-apiv1authregisterdepartments)）也由本模块给出，和通讯录读同一份部门数据和隔离规则。

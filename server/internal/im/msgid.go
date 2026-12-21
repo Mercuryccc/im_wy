@@ -1,8 +1,11 @@
 package im
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"regexp"
+	"time"
 )
 
 // MsgID 是消息 ID：发送端生成的 UUIDv7，库里存 BINARY(16)，协议里是小写带连字符的字符串。
@@ -22,6 +25,16 @@ func ParseMsgID(s string) (MsgID, bool) {
 	}
 	copy(id[:], b)
 	return id, true
+}
+
+// NewMsgID 生成服务端写入的消息（system 事件）的 ID：UUIDv7，前 48 位是毫秒时间，其余随机。
+func NewMsgID(now time.Time) MsgID {
+	var id MsgID
+	_, _ = rand.Read(id[6:])                                                                       // crypto/rand.Read 不会失败
+	binary.BigEndian.PutUint64(id[:8], uint64(now.UnixMilli())<<16|uint64(id[6])<<8|uint64(id[7])) //nolint:gosec // 毫秒时间不会是负数
+	id[6] = id[6]&0x0f | 0x70
+	id[8] = id[8]&0x3f | 0x80
+	return id
 }
 
 func (id MsgID) String() string {

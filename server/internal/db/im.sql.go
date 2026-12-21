@@ -174,6 +174,53 @@ func (q *Queries) CreateConv(ctx context.Context, arg CreateConvParams) (int64, 
 	return result.LastInsertId()
 }
 
+const deptGroups = `-- name: DeptGroups :many
+SELECT c.dept_id, c.id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE m.user_id = ? AND m.status = 'active' AND c.dept_id IS NOT NULL
+`
+
+type DeptGroupsRow struct {
+	DeptID sql.NullInt64
+	ID     int64
+}
+
+// userID 在其中的部门群：部门 ID 和会话 ID。
+func (q *Queries) DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error) {
+	rows, err := q.db.QueryContext(ctx, deptGroups, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeptGroupsRow
+	for rows.Next() {
+		var i DeptGroupsRow
+		if err := rows.Scan(&i.DeptID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const directConvID = `-- name: DirectConvID :one
+SELECT id FROM conversations WHERE direct_key = ?
+`
+
+func (q *Queries) DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, directConvID, directKey)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getConv = `-- name: GetConv :one
 SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at
 FROM conversations
@@ -415,6 +462,25 @@ func (q *Queries) NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, e
 	return q.db.ExecContext(ctx, nextSeq, arg.UpdatedAt, arg.ID)
 }
 
+const sentInConv = `-- name: SentInConv :one
+SELECT EXISTS (
+  SELECT 1 FROM messages WHERE conv_id = ? AND sender_kind = 'user' AND sender_id = ?
+) AS sent
+`
+
+type SentInConvParams struct {
+	ConvID   int64
+	SenderID int64
+}
+
+// sender_id 在这个单聊里发过消息。
+func (q *Queries) SentInConv(ctx context.Context, arg SentInConvParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, sentInConv, arg.ConvID, arg.SenderID)
+	var sent bool
+	err := row.Scan(&sent)
+	return sent, err
+}
+
 const setMentionSeq = `-- name: SetMentionSeq :exec
 UPDATE conversation_members
 SET mention_seq = ?
@@ -443,6 +509,30 @@ func (q *Queries) SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) er
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
+}
+
+const sharesGroup = `-- name: SharesGroup :one
+SELECT EXISTS (
+  SELECT 1
+  FROM conversation_members a
+  JOIN conversation_members b ON b.conv_id = a.conv_id
+  JOIN conversations c ON c.id = a.conv_id
+  WHERE a.user_id = ? AND b.user_id = ? AND a.status = 'active' AND b.status = 'active'
+    AND c.type = 'group'
+) AS shares
+`
+
+type SharesGroupParams struct {
+	UserA int64
+	UserB int64
+}
+
+// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
+func (q *Queries) SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, sharesGroup, arg.UserA, arg.UserB)
+	var shares bool
+	err := row.Scan(&shares)
+	return shares, err
 }
 
 const userConvs = `-- name: UserConvs :many

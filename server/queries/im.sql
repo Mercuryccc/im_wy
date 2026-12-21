@@ -84,3 +84,30 @@ SELECT COUNT(*)
 FROM messages
 WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(after_seq) AND seq <= sqlc.arg(max_seq)
   AND (sender_kind <> 'user' OR sender_id <> sqlc.arg(user_id)) AND kind <> 'system' AND recalled_at IS NULL;
+
+-- name: DirectConvID :one
+SELECT id FROM conversations WHERE direct_key = ?;
+
+-- name: SharesGroup :one
+-- 两人现在同在某个群里（已退出、被移出、已解散的不算）。
+SELECT EXISTS (
+  SELECT 1
+  FROM conversation_members a
+  JOIN conversation_members b ON b.conv_id = a.conv_id
+  JOIN conversations c ON c.id = a.conv_id
+  WHERE a.user_id = sqlc.arg(user_a) AND b.user_id = sqlc.arg(user_b) AND a.status = 'active' AND b.status = 'active'
+    AND c.type = 'group'
+) AS shares;
+
+-- name: SentInConv :one
+-- sender_id 在这个单聊里发过消息。
+SELECT EXISTS (
+  SELECT 1 FROM messages WHERE conv_id = sqlc.arg(conv_id) AND sender_kind = 'user' AND sender_id = sqlc.arg(sender_id)
+) AS sent;
+
+-- name: DeptGroups :many
+-- userID 在其中的部门群：部门 ID 和会话 ID。
+SELECT c.dept_id, c.id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE m.user_id = ? AND m.status = 'active' AND c.dept_id IS NOT NULL;

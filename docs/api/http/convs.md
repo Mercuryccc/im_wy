@@ -1,6 +1,6 @@
 # 会话与群管理接口（/api/v1/convs）
 
-**状态**：部分已实现：`GET /api/v1/convs/{conv_id}` 已实现（`server/internal/im`，见「实现说明」），其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
+**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`GET /api/v1/convs/{conv_id}` 已实现（`server/internal/im`，见「实现说明」），其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
 
 - 依据：技术设计「数据模型」（conversations、conversation\_members）「数据模型 · 关键设计」「消息同步」「通信协议 · REST 接口分组」，需求「即时通讯」「通讯录可见性规则」「组织架构」「性能与容量」，原型 GroupCreate、GroupSettings、ChatActions、Main、Contacts、AppMessages、MobileChats、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`。实时部分（发消息、推送、同步、已读、撤回、会话设置的多端同步、提醒未读的推送）在 [../ws.md](../ws.md)；消息结构和 system 事件在 [../messages.md](../messages.md)。
@@ -827,5 +827,18 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
   - 文件传输助手每人一个，借 `direct_key` 唯一（值为“本人 ID:本人 ID”）；
   - conversations 补 `created_at`、`updated_at`；群公告的列由「即时通讯 · 同步、已读、撤回与群管理」加；
   - messages 先建好撤回的三列（`recalled_at`、`recalled_by`、`recalled_by_kind`），降级补传的 `p2p_sig` 由「降级模式」加。
+- `POST /api/v1/convs/direct`：
+  - 只在新建时判断对方是否存在、停用、看得到；已有的单聊直接返回 200，对方停用时靠 `readonly_reason` 说明（和接口桩一致，见待确认 1）。
+  - 两人同时发起时只建一个，后到的拿到先建的那个（200）。
+- `POST /api/v1/convs/groups`：
+  - 群名去掉首尾空白后再判断长度，空白的群名按没填处理。
+  - 按 `invalid_request`、`group_full`、`not_found` 的顺序检查；`not_found` 的 `details.user_ids` 按请求里的顺序。
+  - 群人数上限暂时一律用默认值 500，后台的 `group_max_members` 由「管理后台与审计 · 管理后台接口」接上。
+  - 建群、加成员、写 `group_created`（seq 1）在一个事务里，提交后把这条 system 消息推给全部初始成员的在线终端（含建群人的全部终端）；`group_created` 的 `user_ids` 按请求里的顺序，去掉重复和建群人。
+- 「通讯录可见性」：看不到的人，同在某个群里（已离开的不算），或对方在和你的单聊里发过消息时，资料卡只显示姓名（[org.md](org.md) 的 `limited`）。
 - `GET /api/v1/convs/{conv_id}`：`conv_id` 不是正整数时也回 `not_found`。会话对象各字段的取法同 [ws.md](../ws.md#实现说明) 的 `sync.convs`。
 - 序号：发消息时在同一事务里 `UPDATE conversations SET max_seq = LAST_INSERT_ID(max_seq + 1)`，会话行锁让同一会话的写入串行，序号连续无空洞；消息 ID 重复（含并发重发）时整个事务回滚、分配的序号作废，返回已有的那条。
+
+## 待确认
+
+1. **已有单聊的 `POST /api/v1/convs/direct`**：「错误」表没说已有单聊时是否也判断对方停用、看不到。现在和接口桩一样直接返回已有的单聊，让用户从资料卡也能打开和已离职同事的聊天记录（只读）；也可以改为一律按表回 `not_found`，那样只能从会话列表打开。
