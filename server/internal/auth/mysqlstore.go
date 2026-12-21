@@ -148,6 +148,17 @@ func (s *MySQLStore) SetDeviceLogin(ctx context.Context, id, name, ip string, at
 	return s.q.SetDeviceLogin(ctx, db.SetDeviceLoginParams{Name: name, Ip: ip, UpdatedAt: at, ID: id})
 }
 
+// SetDeviceConnected 实现 Store。
+func (s *MySQLStore) SetDeviceConnected(ctx context.Context, id, clientVersion, ip string, at time.Time) error {
+	return s.q.SetDeviceConnected(ctx, db.SetDeviceConnectedParams{ClientVersion: clientVersion, Ip: ip,
+		LastSeenAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
+}
+
+// SetDeviceSeen 实现 Store。
+func (s *MySQLStore) SetDeviceSeen(ctx context.Context, id string, at time.Time) error {
+	return s.q.SetDeviceSeen(ctx, db.SetDeviceSeenParams{LastSeenAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
+}
+
 // CreateSession 实现 Store。
 func (s *MySQLStore) CreateSession(ctx context.Context, n NewSession) error {
 	return s.q.CreateSession(ctx, db.CreateSessionParams{ID: n.ID, DeviceID: n.DeviceID, UserID: n.UserID,

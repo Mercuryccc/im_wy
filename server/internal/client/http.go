@@ -71,9 +71,10 @@ func baseURL(c *gin.Context) string {
 	return scheme + "://" + c.Request.Host
 }
 
-func fileURL(c *gin.Context, name string) string {
-	return baseURL(c) + "/api/v1/client/files/" + name
-}
+func fileURL(c *gin.Context, name string) string { return downloadURL(baseURL(c), name) }
+
+// downloadURL 是服务器 base（scheme://host）上安装包或文档的下载地址。
+func downloadURL(base, name string) string { return base + "/api/v1/client/files/" + name }
 
 func (h *Handler) packageView(c *gin.Context, p *pkg) *protocol.ClientPackage {
 	if p == nil {

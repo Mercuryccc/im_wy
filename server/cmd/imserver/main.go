@@ -26,8 +26,10 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/client"
 	"im/server/internal/config"
+	"im/server/internal/gateway"
 	"im/server/internal/health"
 	"im/server/internal/httpapi"
+	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
@@ -78,6 +80,7 @@ func run(args []string) error {
 
 func serve(ctx context.Context, cfg config.Config) error {
 	var modules []func(*gin.Engine)
+	var gw *gateway.Server
 	if cfg.Stubs {
 		// 接口桩自带全部模块的内存数据（含登录），不连数据库，所以不和真实模块混用。
 		slog.Warn("接口桩已开启（IM_STUBS=on）：返回内存里的示例数据，只用于联调，生产环境不得开启")
@@ -110,21 +113,31 @@ func serve(ctx context.Context, cfg config.Config) error {
 		pubDone := make(chan struct{})
 		go func() { pub.Run(pubCtx); close(pubDone) }()
 		defer func() { stopPub(); <-pubDone }() // HTTP 服务停下后再停，关机前提交的事务也投递出去
-		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db)})
-		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Departments: orgSvc.Departments(), Attempts: kvc.Attempts()})
 		rel, err := client.Load(cfg.ClientDir, slog.Default())
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rel.Close() }()
+		// 网关和账号互相依赖：账号踢人、断开要经网关，网关认证要经账号，所以 login 的 Sessions 后填。
+		presences := kvc.Presences(0)
+		login := &gateway.Login{Versions: rel, Presences: presences}
+		gw = gateway.New(gateway.Config{Auth: login, Presence: login})
+		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online})
+		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
+			Attempts: kvc.Attempts()})
+		login.Sessions = authSvc
+		imSvc := im.New(im.Config{Store: im.NewStore(db), Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
+			Limiter: kvc.Limiter()})
+		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)
-		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
+			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
-		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register)
+		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -150,7 +163,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 	slog.Info("im-server shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	err := srv.Shutdown(shutdownCtx)
+	if gw != nil { // http.Server 不管已升级的 WebSocket 连接，由网关自己以 1001 关闭并等它们结束
+		err = errors.Join(err, gw.Shutdown(shutdownCtx))
+	}
+	return err
 }
 
 func openDB(ctx context.Context, cfg config.Config) (*sql.DB, error) {
