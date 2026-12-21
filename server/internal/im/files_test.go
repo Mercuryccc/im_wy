@@ -1,6 +1,7 @@
 package im
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,19 @@ func (e *sendEnv) addFile(t *testing.T, uploader int64, purpose string, conv int
 	return id
 }
 
+// withFiles 接上真实的文件模块。
+func (e *sendEnv) withFiles(t *testing.T) *file.Service {
+	t.Helper()
+	kek, _ := file.NewKEK(make([]byte, 32))
+	disk, err := file.NewDisk(t.TempDir(), kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := file.New(file.Config{DB: e.conn, Disk: disk})
+	e.svc.files = fs
+	return fs
+}
+
 func (e *sendEnv) fileOf(t *testing.T, r *protocol.MsgSendResponse) protocol.FileRef {
 	t.Helper()
 	var c struct {
@@ -42,12 +56,7 @@ func (e *sendEnv) fileOf(t *testing.T, r *protocol.MsgSendResponse) protocol.Fil
 // 已撤回的文件；表情只收小图片；重发不多建记录。
 func TestSendFiles(t *testing.T) {
 	e := newSendEnv(t)
-	kek, _ := file.NewKEK(make([]byte, 32))
-	disk, err := file.NewDisk(t.TempDir(), kek)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.svc.files = file.New(file.Config{DB: e.conn, Disk: disk})
+	e.withFiles(t)
 	conv := newGroup(t, e.svc.store, 1, 2, 3)
 	other := newGroup(t, e.svc.store, 2, 4)
 	photo := e.addFile(t, 2, "chat", conv, "机房.png", 2048)
@@ -133,4 +142,90 @@ func TestSendFiles(t *testing.T) {
 	e.exec(t, "UPDATE messages SET recalled_at = ? WHERE conv_id = ? AND seq = ?", t0, conv, r.Seq)
 	_, err = e.send(3, conv, 5, "file", f)
 	wantCode(t, err, protocol.CodeNotFound)
+}
+
+// 不连数据库：改写内容里的文件引用，转发时去掉引用回复；聊天记录改各条目的，嵌套的不动。
+func TestMapFiles(t *testing.T) {
+	add := func(_ string, ref *protocol.FileRef) error { ref.ID += 100; return nil }
+	for _, c := range []struct {
+		kind, in, want string
+		drop           bool
+	}{
+		{"image", `{"file":{"id":1,"name":"a.png"},"width":2,"height":3,"quote":{"msg_id":"x"}}`,
+			`{"file":{"id":101,"name":"a.png"},"width":2,"height":3}`, true},
+		{"file", `{"file":{"id":1},"quote":{"msg_id":"x"}}`, `{"file":{"id":101},"quote":{"msg_id":"x"}}`, false},
+		{"sticker", `{"file":{"id":7},"width":1,"height":1}`, `{"file":{"id":107},"width":1,"height":1}`, false},
+		{"text", `{"text":"x"}`, `{"text":"x"}`, false},
+		{"chat_record", `{"title":"t","items":[{"sender_kind":"user","sender_name":"a","kind":"file","content":{"file":{"id":5}},"sent_at":"2027-01-11T01:20:00Z"},` +
+			`{"sender_kind":"user","sender_name":"b","kind":"chat_record","content":{"title":"n"},"sent_at":"2027-01-11T01:20:00Z"}]}`,
+			`{"title":"t","items":[{"sender_kind":"user","sender_name":"a","kind":"file","content":{"file":{"id":105}},"sent_at":"2027-01-11T01:20:00Z"},` +
+				`{"sender_kind":"user","sender_name":"b","kind":"chat_record","content":{"title":"n"},"sent_at":"2027-01-11T01:20:00Z"}]}`, false},
+	} {
+		got, err := mapFiles(c.kind, json.RawMessage(c.in), c.drop, add)
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s:\n got %s, %v\nwant %s", c.kind, got, err, c.want)
+		}
+	}
+}
+
+// 验收（convs.md「能转发哪些消息」）：图片、文件和带文件的聊天记录能转发，文件在目标会话里是新记录、目标成员能访问；
+// 已退群的人不能再转发其中的文件。
+func TestForwardFiles(t *testing.T) {
+	e := newSendEnv(t)
+	fs := e.withFiles(t)
+	ctx := context.Background()
+	a, b := newGroup(t, e.svc.store, 1, 2), newGroup(t, e.svc.store, 1, 3)
+	photo, doc := e.addFile(t, 1, "chat", a, "图.png", 100), e.addFile(t, 2, "chat", a, "方案.docx", 100)
+	if _, err := e.send(1, a, 1, "image", `{"file":{"id":`+strconv.FormatInt(photo, 10)+`},"width":1,"height":1}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.send(2, a, 2, "file", `{"file":{"id":`+strconv.FormatInt(doc, 10)+`},"quote":{"msg_id":"`+testID(1).String()+`"}}`); err != nil {
+		t.Fatal(err)
+	}
+	fwd := func(uid, from int64, req int, mode string, target int64, msgs ...string) ([]protocol.Message, error) {
+		n := len(e.push.pushes)
+		r, err := e.svc.Forward(ctx, uid, from, protocol.ConvForwardRequest{ID: testID(200 + req).String(), MsgIDs: msgs,
+			Mode: mode, TargetConvIDs: []int64{target}})
+		if err == nil && r.Items[0].Err != nil {
+			err = &Error{Body: *r.Items[0].Err}
+		}
+		var out []protocol.Message
+		for _, p := range e.push.pushes[n:] {
+			out = append(out, p.msg)
+		}
+		return out, err
+	}
+	canSee := func(user int64, ref protocol.FileRef) bool {
+		_, err := fs.Info(ctx, user, ref.ID)
+		return err == nil
+	}
+
+	got, err := fwd(1, a, 1, "each", b, testID(1).String(), testID(2).String())
+	if err != nil || len(got) != 2 || strings.Contains(string(got[1].Content), "quote") {
+		t.Fatalf("逐条转发 = %+v, %v", got, err)
+	}
+	img := e.fileOf(t, &protocol.MsgSendResponse{Content: got[0].Content})
+	if img.ID == photo || img.Name != "图.png" || !canSee(3, img) || canSee(2, img) {
+		t.Errorf("转发后的图片 %+v：目标成员应能访问，来源会话的人不能", img)
+	}
+
+	got, err = fwd(1, a, 2, "merged", b, testID(1).String(), testID(2).String())
+	var rc protocol.ChatRecordContent
+	if err != nil || json.Unmarshal(got[0].Content, &rc) != nil || len(rc.Items) != 2 {
+		t.Fatalf("合并转发 = %+v, %v", got, err)
+	}
+	var item protocol.FileContent
+	if json.Unmarshal(rc.Items[1].Content, &item) != nil || item.File.ID == doc || item.Quote != nil || !canSee(3, item.File) {
+		t.Errorf("聊天记录里的文件 = %s", rc.Items[1].Content)
+	}
+	// 再把这条聊天记录逐条转发回 a：条目里的文件再为 a 新建记录
+	got, err = fwd(1, b, 3, "each", a, got[0].ID)
+	if err != nil || json.Unmarshal(got[0].Content, &rc) != nil || json.Unmarshal(rc.Items[1].Content, &item) != nil || !canSee(2, item.File) {
+		t.Fatalf("转发聊天记录 = %+v, %v", got, err)
+	}
+
+	c := newGroup(t, e.svc.store, 2, 4)
+	e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 2 WHERE conv_id = ? AND user_id = 2", a)
+	_, err = fwd(2, a, 4, "each", c, testID(2).String())
+	wantCode(t, err, protocol.CodeInvalidRequest)
 }

@@ -59,5 +59,12 @@ func (s *Service) Attach(ctx context.Context, q *db.Queries, userID, convID int6
 			return id, err
 		}
 	}
-	return q.CopyFile(ctx, db.CopyFileParams{UploaderID: userID, ConvID: conv, MsgID: msg, BoundAt: at, CreatedAt: now, ID: id})
+	res, err := q.CopyFile(ctx, db.CopyFileParams{UploaderID: userID, ConvID: conv, MsgID: msg, BoundAt: at, CreatedAt: now, ID: id})
+	if err != nil {
+		return 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 { // 原记录在校验之后被删了
+		return 0, errors.Join(err, errFileNotFound())
+	}
+	return res.LastInsertId()
 }
