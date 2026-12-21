@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,10 +26,15 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/client"
 	"im/server/internal/config"
+	"im/server/internal/health"
 	"im/server/internal/httpapi"
+	"im/server/internal/kv"
+	"im/server/internal/mq"
 	"im/server/internal/mysql"
 	"im/server/internal/org"
+	"im/server/internal/ratelimit"
 	"im/server/internal/stub"
+	"im/server/internal/task"
 	"im/server/internal/version"
 )
 
@@ -85,16 +91,40 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := mysql.CheckMigrated(ctx, db); err != nil {
 			return err
 		}
+		kvc, mqc, err := openQueues(cfg, "im-server")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = kvc.Close(); _ = mqc.Close() }()
+		ready := health.New(
+			health.Check{Name: "mysql", Required: true, Probe: func(ctx context.Context) error {
+				var one int
+				return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
+			}},
+			health.Check{Name: "redis", Required: true, Probe: kvc.Ping},
+			health.Check{Name: "rabbitmq", Required: true, Probe: mqc.Ping},
+		)
+		// 业务事务里写的 outbox 由本进程的投递协程发布（im-worker 也有一个，用 SKIP LOCKED 分开取）。
+		pub := task.NewPublisher(db, mqc, task.DefaultTopology(), slog.Default())
+		pubCtx, stopPub := context.WithCancel(context.WithoutCancel(ctx))
+		pubDone := make(chan struct{})
+		go func() { pub.Run(pubCtx); close(pubDone) }()
+		defer func() { stopPub(); <-pubDone }() // HTTP 服务停下后再停，关机前提交的事务也投递出去
 		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db)})
-		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Departments: orgSvc.Departments()})
+		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Departments: orgSvc.Departments(), Attempts: kvc.Attempts()})
 		rel, err := client.Load(cfg.ClientDir, slog.Default())
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rel.Close() }()
+		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
+		authH.SetLimiter(rl)
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
-		modules = append(modules, authH.Register, orgH.Register, client.NewHandler(rel, nil).Register)
+		orgH.SetLimiter(rl)
+		clientH := client.NewHandler(rel, nil)
+		clientH.SetLimiter(rl)
+		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -130,6 +160,18 @@ func openDB(ctx context.Context, cfg config.Config) (*sql.DB, error) {
 	return mysql.Open(ctx, cfg.MySQLDSN)
 }
 
+// openQueues 返回 Redis 和 RabbitMQ 的客户端。两者都不在这里连通：暂时不可用时照常启动，
+// 由就绪检查报告，恢复后自动重连。name 是在 RabbitMQ 里显示的连接名。
+func openQueues(cfg config.Config, name string) (*kv.Client, *mq.Conn, error) {
+	if cfg.RedisAddr == "" {
+		return nil, nil, errors.New("没有设置 IM_REDIS_ADDR（Redis 地址）；只联调接口桩时设置 IM_STUBS=on")
+	}
+	if cfg.RabbitMQURL == "" {
+		return nil, nil, errors.New("没有设置 IM_RABBITMQ_URL（RabbitMQ 地址）；只联调接口桩时设置 IM_STUBS=on")
+	}
+	return kv.Open(cfg.RedisAddr, cfg.RedisPassword), mq.New(cfg.RabbitMQURL, name), nil
+}
+
 // migrateDB 把数据库迁移到最新版本。
 func migrateDB(ctx context.Context, cfg config.Config) error {
 	db, err := openDB(ctx, cfg)
@@ -148,10 +190,44 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
-// worker 在「即时通讯 · Redis 与异步任务框架」接入 RabbitMQ 消费者框架；骨架阶段只等待退出信号。
-func worker(ctx context.Context, _ config.Config) error {
-	slog.Info("im-worker started, no consumers registered yet", "version", version.Version)
+// tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
+// 各业务交付项在这里登记自己的任务。
+func tasks() *task.Registry {
+	return task.NewRegistry()
+}
+
+// worker 运行 im-worker：消费各任务队列和死信队列、投递 outbox、按时投递定时任务。
+// 收到退出信号后不再取新任务，正在处理的做完再退出。
+func worker(ctx context.Context, cfg config.Config) error {
+	db, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if err := mysql.CheckMigrated(ctx, db); err != nil {
+		return err
+	}
+	kvc, mqc, err := openQueues(cfg, "im-worker")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = kvc.Close(); _ = mqc.Close() }()
+
+	reg := tasks()
+	topo := task.DefaultTopology()
+	log := slog.Default()
+	pub := task.NewPublisher(db, mqc, topo, log)
+	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
+	w := task.NewWorker(db, mqc, topo, reg, log)
+
+	slog.Info("im-worker started", "version", version.Version, "queues", len(reg.Queues()), "jobs", len(reg.Jobs()))
+	var wg sync.WaitGroup
+	wg.Go(func() { pub.Run(ctx) })
+	wg.Go(func() { sched.Run(ctx) })
+	wg.Go(func() { w.Run(ctx) })
 	<-ctx.Done()
-	slog.Info("im-worker stopping")
+	slog.Info("im-worker stopping: finishing tasks in progress")
+	wg.Wait()
+	slog.Info("im-worker stopped")
 	return nil
 }

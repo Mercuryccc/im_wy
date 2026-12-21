@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：接口桩；除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩（`/healthz` 是已有的实现），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz` 已实现（`server/internal/httpapi`、`server/internal/health`）；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -61,6 +61,7 @@
 | 任一项不可用 | 503 `{"status": "not_ready"}` |
 
 - 逐项结果用运维接口 `GET /api/v1/ops/health` 查。
+- 实现（`server/internal/health`）：MySQL、Redis、RabbitMQ 暂时不可用时 im-server 照常启动，`/readyz` 返回 503；恢复后自动重连，最多 5 秒（缓存）后返回 200。接口桩模式下 `/readyz` 仍由接口桩提供，总是 200。
 
 ## 运行概览
 
@@ -90,6 +91,7 @@
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，要用 RabbitMQ 管理接口，而仲裁队列不提供队首消息的时间，目前给 0（待确认）。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
@@ -223,6 +225,7 @@
 - 死信消费者（「即时通讯 · Redis 与异步任务框架」）把死信队列里的任务转存到 MySQL 的死信表 `dead_tasks`（见「数据存放」），后台从表里读，避免反复从 RabbitMQ 取。
 - 重新投递：把原任务（同一个任务 ID）发回原队列，重试次数清零；消费者按任务 ID 幂等，重复投递不会重复生效。
 - 放弃：只标记，不再处理。已处理的死信记录保留 30 天。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」）：死信消费者、重新投递和放弃的服务端函数在 `server/internal/task`（`dead.go`），下面三个接口仍是接口桩，由「保留期清理、后台任务与监控告警」接上。进死信时 `attempts` 为 5（1 次加 4 次重试）；任务内容不合法等不可重试的错误第一次就进死信（`attempts` 为 1）；同一条消息被取走 20 次都没处理完（消费者反复中途退出）时由 RabbitMQ 转进死信，`last_error` 说明这个原因。
 
 ### 死信对象
 
@@ -272,6 +275,7 @@
 
 - 其他模块的定时任务（文件库回收站到期删除、未引用的上传清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
 - 时间都避开 01:00 的保留期清理和 02:00 的备份（技术设计「备份与恢复」）。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」，`server/internal/task` 的 `job.go`、`scheduler.go`）：im-worker 里的调度器每 30 秒检查一次，抢到 Redis 锁的才投递；到点时写一条 `running` 的运行记录，同一事务里投递一个 `task.job` 任务（队列 `im.job`，一次只跑一个），im-worker 执行后写回结果。后台手动和 imctl 触发也是写运行记录再投递。运行记录多一列 `scheduled_for`（定时触发对应的日期），按 (kind, scheduled_for) 唯一，Redis 锁丢了也不会同一天投递两次。im-worker 停着（主备切换等）错过的定时，6 小时内恢复的补跑，超过的等下一天（待确认）。一次最长运行 6 小时；失败不重试，记为 `failed`，等下一次。
 
 ### 运行记录对象
 
@@ -536,14 +540,14 @@
 | 数据 | 存放 | 主要列 | 保留 |
 | --- | --- | --- | --- |
 | 死信 | MySQL 表 `dead_tasks` | id、queue、task\_kind、task\_id、payload（原任务，由任务保证不含正文）、summary、attempts、last\_error、first\_failed\_at、dead\_at、status、handled\_by、handled\_at | 已处理的 30 天 |
-| 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
+| 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、scheduled\_for（定时触发对应的日期，其他为空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
 | 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度） | 180 天 |
 | 备份记录 | MySQL 表 `backups` | id、kind、status、host、created\_at、started\_at、finished\_at、progress、phase、snapshot\_id、added\_bytes、total\_bytes、verified、error、log\_tail | 不清理（每天一条，量很小） |
 | 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
 | 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
 | 在线人数样本 | Redis | 每 5 分钟一个样本 | 8 天，丢失只影响曲线 |
 
-- 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。
+- 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。实现：每天 05:00（服务器本地时间）后执行一次，每批 5000 行；task 模块自己的“已完成任务”表 `task_done`（消费者按任务 ID 去重用）保留 30 天（待确认），一起清理；告警表由「保留期清理、后台任务与监控告警」用 `Scheduler.AddCleanup` 登记。
 
 ## 错误码
 

@@ -88,3 +88,17 @@ func TestFromEnvClientDir(t *testing.T) {
 		t.Errorf("ClientDir = %q", c.ClientDir)
 	}
 }
+
+func TestFromEnvRedisAndRabbitMQ(t *testing.T) {
+	t.Setenv("IM_REDIS_ADDR", "127.0.0.1:6379")
+	t.Setenv("IM_REDIS_PASSWORD", "pw")
+	url := "amqp://im:" + "pw" + "@127.0.0.1:5672/"
+	t.Setenv("IM_RABBITMQ_URL", url)
+	c, err := FromEnv()
+	if err != nil {
+		t.Fatalf("FromEnv() error = %v", err)
+	}
+	if c.RedisAddr != "127.0.0.1:6379" || c.RedisPassword != "pw" || c.RabbitMQURL != url {
+		t.Errorf("Redis = %q %q, RabbitMQ = %q", c.RedisAddr, c.RedisPassword, c.RabbitMQURL)
+	}
+}

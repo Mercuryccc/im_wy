@@ -10,6 +10,22 @@ import (
 	"time"
 )
 
+type DeadTask struct {
+	ID            int64
+	Queue         string
+	TaskKind      string
+	TaskID        []byte
+	Payload       json.RawMessage
+	Summary       string
+	Attempts      int32
+	LastError     string
+	FirstFailedAt time.Time
+	DeadAt        time.Time
+	Status        string
+	HandledBy     sql.NullInt64
+	HandledAt     sql.NullTime
+}
+
 type Department struct {
 	ID       int64
 	ParentID sql.NullInt64
@@ -47,10 +63,34 @@ type Device struct {
 	UpdatedAt   time.Time
 }
 
+type JobRun struct {
+	ID           int64
+	Kind         string
+	Trigger      string
+	OperatorID   sql.NullInt64
+	ScheduledFor sql.NullTime
+	Status       string
+	StartedAt    time.Time
+	FinishedAt   sql.NullTime
+	Progress     sql.NullInt32
+	Summary      string
+	Stats        json.RawMessage
+	Error        string
+}
+
 type OrgState struct {
 	ID      int8
 	Seq     int64
 	FullSeq int64
+}
+
+type Outbox struct {
+	ID        int64
+	TaskID    []byte
+	Queue     string
+	Kind      string
+	Payload   json.RawMessage
+	CreatedAt time.Time
 }
 
 type Registration struct {
@@ -90,6 +130,12 @@ type Session struct {
 	RefreshedAt  sql.NullTime
 	RevokedAt    sql.NullTime
 	RevokeReason sql.NullString
+}
+
+type TaskDone struct {
+	TaskID []byte
+	Kind   string
+	DoneAt time.Time
 }
 
 type User struct {

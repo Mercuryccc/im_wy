@@ -12,6 +12,7 @@ import (
 
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 // RootCA 给出下载页上的内网根证书信息，由 ca 模块（「降级模式 · 证书、地址表与补传」）提供。
@@ -24,7 +25,19 @@ type RootCA interface {
 type Handler struct {
 	rel    *Release
 	rootCA RootCA
+	rl     *ratelimit.Limiter
 }
+
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+// 频率限制（docs/api/http/client.md「频率限制」），都按来源 IP。
+var limitCheck = ratelimit.PerMinute("client.check", 60)
+
+const (
+	maxDownloads = 4                // 同一 IP 同时下载的个数
+	downloadHold = 30 * time.Minute // 一次下载最长占名额的时间，进程意外退出时名额到期释放
+)
 
 // NewHandler 返回 Handler；rootCA 为 nil 时根证书只给出地址（ca 模块接上前）。
 func NewHandler(rel *Release, rootCA RootCA) *Handler {
@@ -36,11 +49,12 @@ func NewHandler(rel *Release, rootCA RootCA) *Handler {
 
 // Register 挂上路由，传给 httpapi.NewRouter。都不需要登录。
 func (h *Handler) Register(r *gin.Engine) {
+	check := h.rl.ByIP(limitCheck)
 	g := r.Group("/api/v1/client")
-	g.GET("/tauri/:target/:arch/:current_version", h.tauri)
-	g.GET("/latest", h.latest)
-	g.GET("/downloads", h.downloads)
-	g.GET("/files/:file_name", h.file)
+	g.GET("/tauri/:target/:arch/:current_version", check, h.tauri)
+	g.GET("/latest", check, h.latest)
+	g.GET("/downloads", check, h.downloads)
+	g.GET("/files/:file_name", h.rl.ConcurrentByIP("client.download", maxDownloads, downloadHold), h.file)
 }
 
 func invalid(c *gin.Context, fields map[string]string) {

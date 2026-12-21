@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// MemoryAttempts 是放在进程内存里的 AttemptCounter，「即时通讯 · Redis 与异步任务框架」合并后换成 Redis。
-// 和 Redis 一样是可丢失的临时数据：im-server 重启或主备切换后清零。
+// MemoryAttempts 是放在进程内存里的 AttemptCounter，没有接 Redis 时（测试）用；im-server 用 kv.Attempts。
+// 和 Redis 一样是可丢失的临时数据：重启后清零。
 type MemoryAttempts struct {
 	mu      sync.Mutex
 	entries map[string]*memAttempt

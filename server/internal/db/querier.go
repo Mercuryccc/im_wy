@@ -6,21 +6,36 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"time"
 )
 
 type Querier interface {
+	CountOutbox(ctx context.Context) (int64, error)
+	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
+	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
+	DeleteOutbox(ctx context.Context, ids []int64) error
+	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
+	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
+	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
+	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
+	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
+	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]ListActiveSessionsRow, error)
+	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
@@ -29,22 +44,31 @@ type Querier interface {
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
 	// scope 可为 NULL（dept_isolation），同上读成空对象。
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
+	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
+	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
+	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
+	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里锁住账号行：同一账号的登录、改密、失败计数因此串行。
 	LockUser(ctx context.Context, id int64) (LockUserRow, error)
 	// 在事务里读出并锁住本人可改的资料。
 	LockUserProfile(ctx context.Context, id int64) (LockUserProfileRow, error)
+	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)
 	// 同 NextOrgSeq，并把 full_seq 记为这个新号：之前的版本一律要全量同步。
 	NextOrgSeqFull(ctx context.Context) (int64, error)
+	OldestOutbox(ctx context.Context) (time.Time, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
+	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
+	StartJobRun(ctx context.Context, arg StartJobRunParams) error
+	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error

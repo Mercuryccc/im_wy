@@ -10,8 +10,9 @@ on:
 jobs:
   server:
     runs-on: ubuntu-latest
-    # MySQL 集成测试用（server/internal/mysql/mysqltest）。服务容器不能带启动参数，
-    # 时区和隔离级别由连接串在会话上设置（server/internal/mysql.Open），与 deploy/compose.dev.yml 的服务端参数效果相同。
+    # 集成测试用的 MySQL、Redis、RabbitMQ（server/internal/mysql/mysqltest、kv/kvtest、mq/mqtest）。服务容器不能带启动参数，
+    # MySQL 的时区和隔离级别由连接串在会话上设置（server/internal/mysql.Open），与 deploy/compose.dev.yml 的服务端参数效果相同；
+    # Redis 不设密码、不开 AOF（测试数据用完即删）。
     services:
       mysql:
         image: mysql:8.4
@@ -24,9 +25,34 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 30
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4
+        env:
+          RABBITMQ_DEFAULT_USER: im
+          RABBITMQ_DEFAULT_PASS: ci-rabbit
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 30
     env:
       IM_TEST_MYSQL_DSN: root:ci-root@tcp(127.0.0.1:3306)/
       IM_TEST_MYSQL_REQUIRED: "1"
+      IM_TEST_REDIS_ADDR: 127.0.0.1:6379
+      IM_TEST_REDIS_REQUIRED: "1"
+      IM_TEST_RABBITMQ_URL: amqp://im:ci-rabbit@127.0.0.1:5672/
+      IM_TEST_RABBITMQ_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +74,17 @@ jobs:
           # 必须是用不低于 server/go.mod 里 Go 版本编译的发行版，否则 golangci-lint 拒绝运行（v2.1.6 是 Go 1.24 编译的）。
           version: v2.16.0
           working-directory: server
+
+      # 验收里“停掉 Redis”“重启 RabbitMQ”的测试（函数名以 TestDisruptive 开头；“消费到一半杀掉 im-worker”
+      # 只杀测试自己起的子进程，在上面的单元测试里跑）：
+      # 会停、启上面的服务容器，打断同时在跑的测试，所以放在最后单独跑，并用 -p 1 逐个包运行。
+      - name: 中断依赖服务的测试
+        working-directory: server
+        env:
+          IM_TEST_DISRUPTIVE: "1"
+          IM_TEST_REDIS_CONTAINER: ${{ job.services.redis.id }}
+          IM_TEST_RABBITMQ_CONTAINER: ${{ job.services.rabbitmq.id }}
+        run: go test -count=1 -p 1 -run '^TestDisruptive' ./...
 
   web:
     runs-on: ubuntu-latest

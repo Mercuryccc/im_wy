@@ -7,12 +7,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 const (
@@ -26,27 +28,51 @@ const (
 type Handler struct {
 	svc *Service
 	log *slog.Logger
+	rl  *ratelimit.Limiter
 }
 
 // NewHandler 返回 Handler。
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc, log: svc.log} }
 
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+// 频率限制（docs/api/http/auth.md「频率限制」）；同一行的接口共用一个计数。
+var (
+	limitLogin        = ratelimit.PerMinute("auth.login", 20)
+	limitRefresh      = ratelimit.PerMinute("auth.refresh", 10)
+	limitPassword     = ratelimit.PerMinute("auth.password", 5)
+	limitDeviceLogout = ratelimit.PerMinute("auth.device_logout", 10)
+	limitRegister     = ratelimit.PerHour("auth.register", 10)
+	limitRegisterEdit = ratelimit.PerMinute("auth.register_status", 10)
+	limitPublicRead   = ratelimit.PerMinute("auth.public_read", 60)
+)
+
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
+	byUser := func(c *gin.Context) string { return strconv.FormatInt(CurrentPrincipal(c).UserID, 10) }
 	g := r.Group("/api/v1/auth")
-	g.POST("/login", h.login)
-	g.POST("/refresh", h.refresh)
+	g.POST("/login", h.rl.ByIP(limitLogin), h.login)
+	g.POST("/refresh", h.refresh) // 按设备计数，读了请求体才知道，在 refresh 里检查
 	g.POST("/logout", h.logout)
-	g.GET("/password-policy", h.passwordPolicy)
+	g.GET("/password-policy", h.rl.ByIP(limitPublicRead), h.passwordPolicy)
 	g.GET("/me", h.RequireLogin(true), h.me)
-	g.POST("/password", h.RequireLogin(true), h.changePassword)
+	g.POST("/password", h.RequireLogin(true), h.rl.By(limitPassword, byUser), h.changePassword)
 	g.GET("/devices", h.RequireLogin(false), h.devices)
-	g.POST("/devices/:device_id/logout", h.RequireLogin(false), h.logoutDevice)
-	g.POST("/logout-others", h.RequireLogin(false), h.logoutOthers)
-	g.GET("/register/departments", h.registerDepts)
-	g.POST("/register", h.register)
-	g.POST("/register/status", h.registerStatus)
-	g.PUT("/register", h.registerUpdate)
+	g.POST("/devices/:device_id/logout", h.RequireLogin(false), h.rl.By(limitDeviceLogout, byUser), h.logoutDevice)
+	g.POST("/logout-others", h.RequireLogin(false), h.rl.By(limitDeviceLogout, byUser), h.logoutOthers)
+	g.GET("/register/departments", h.rl.ByIP(limitPublicRead), h.registerDepts)
+	g.POST("/register", h.rl.ByIP(limitRegister), h.register)
+	g.POST("/register/status", h.rl.ByIP(limitRegisterEdit), h.registerStatus)
+	g.PUT("/register", h.rl.ByIP(limitRegisterEdit), h.registerUpdate)
+}
+
+// refreshSubject 是刷新接口的计数对象：刷新令牌里的会话 ID（一个终端一个会话），令牌格式不对时用来源 IP。
+func refreshSubject(token, ip string) string {
+	if id, _, ok := parseRefreshToken(token); ok {
+		return "s:" + b64.EncodeToString(id)
+	}
+	return "ip:" + ip
 }
 
 // RequireLogin 校验 Authorization 头里的访问令牌，把身份放进请求上下文（用 CurrentPrincipal 取）。
@@ -172,6 +198,9 @@ func (h *Handler) refresh(c *gin.Context) {
 			return
 		}
 		req.Token, req.DeviceID = r.RefreshToken, r.DeviceID
+	}
+	if !h.rl.Check(c, limitRefresh, refreshSubject(req.Token, c.ClientIP())) {
+		return
 	}
 	resp, err := h.svc.Refresh(c.Request.Context(), req, c.ClientIP())
 	if req.Web {
