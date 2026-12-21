@@ -2,6 +2,7 @@ package file
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -117,3 +118,11 @@ func (d *Disk) place(src string, id BlobID) error {
 	}
 	return os.Rename(src, dst)
 }
+
+// uploadDir 是上传会话的临时目录：收到的块（已加密）和完成时拼成的 blob。
+func (d *Disk) uploadDir(id []byte) string {
+	return filepath.Join(d.dir, "tmp", "up-"+hex.EncodeToString(id))
+}
+
+// RemoveUpload 删除上传会话的临时目录；目录不在时不算错误。
+func (d *Disk) RemoveUpload(id []byte) error { return os.RemoveAll(d.uploadDir(id)) }

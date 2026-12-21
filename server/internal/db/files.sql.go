@@ -95,6 +95,22 @@ func (q *Queries) FindReusableUpload(ctx context.Context, arg FindReusableUpload
 	return i, err
 }
 
+const finishUpload = `-- name: FinishUpload :exec
+UPDATE upload_sessions
+SET status = 'completed', file_id = ?, challenge_offset = NULL, challenge_length = NULL, challenge_nonce = NULL
+WHERE id = ?
+`
+
+type FinishUploadParams struct {
+	FileID sql.NullInt64
+	ID     []byte
+}
+
+func (q *Queries) FinishUpload(ctx context.Context, arg FinishUploadParams) error {
+	_, err := q.db.ExecContext(ctx, finishUpload, arg.FileID, arg.ID)
+	return err
+}
+
 const getBlobBySHA = `-- name: GetBlobBySHA :one
 SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at FROM blobs WHERE sha256 = ? FOR SHARE
 `
@@ -114,6 +130,60 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 		&i.PreviewStatus,
 		&i.TextBlobID,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getFile = `-- name: GetFile :one
+SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
+       f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id
+FROM files f
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.id = ?
+`
+
+type GetFileRow struct {
+	ID           int64
+	BlobID       []byte
+	Name         string
+	Mime         string
+	UploaderKind string
+	UploaderID   int64
+	Purpose      string
+	ConvID       sql.NullInt64
+	SpaceID      sql.NullInt64
+	MsgID        sql.NullString
+	BoundAt      sql.NullTime
+	CreatedAt    time.Time
+	Sha256       sql.NullString
+	Size         int64
+	DekWrapped   []byte
+	ThumbStatus  string
+	ThumbBlobID  sql.NullString
+}
+
+// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥）。
+func (q *Queries) GetFile(ctx context.Context, id int64) (GetFileRow, error) {
+	row := q.db.QueryRowContext(ctx, getFile, id)
+	var i GetFileRow
+	err := row.Scan(
+		&i.ID,
+		&i.BlobID,
+		&i.Name,
+		&i.Mime,
+		&i.UploaderKind,
+		&i.UploaderID,
+		&i.Purpose,
+		&i.ConvID,
+		&i.SpaceID,
+		&i.MsgID,
+		&i.BoundAt,
+		&i.CreatedAt,
+		&i.Sha256,
+		&i.Size,
+		&i.DekWrapped,
+		&i.ThumbStatus,
+		&i.ThumbBlobID,
 	)
 	return i, err
 }
@@ -148,6 +218,41 @@ func (q *Queries) GetUpload(ctx context.Context, id []byte) (UploadSession, erro
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const insertFile = `-- name: InsertFile :execlastid
+INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, space_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertFileParams struct {
+	BlobID       []byte
+	Name         string
+	Mime         string
+	UploaderKind string
+	UploaderID   int64
+	Purpose      string
+	ConvID       sql.NullInt64
+	SpaceID      sql.NullInt64
+	CreatedAt    time.Time
+}
+
+func (q *Queries) InsertFile(ctx context.Context, arg InsertFileParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertFile,
+		arg.BlobID,
+		arg.Name,
+		arg.Mime,
+		arg.UploaderKind,
+		arg.UploaderID,
+		arg.Purpose,
+		arg.ConvID,
+		arg.SpaceID,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const insertUpload = `-- name: InsertUpload :exec

@@ -2,6 +2,7 @@ package file
 
 import (
 	"slices"
+	"strings"
 
 	"im/server/internal/protocol"
 )
@@ -57,3 +58,42 @@ func MimeOf(name string) string {
 
 // stickerExts 是收藏表情接受的图片（stickers.md）：GIF、PNG、JPG、WebP。
 var stickerExts = []string{"jpg", "jpeg", "png", "gif", "webp"}
+
+// 预览方式按扩展名定（files.md「GET /api/v1/files/{file_id}/preview」）。
+var (
+	officeExts = extSet("doc docx xls xlsx ppt pptx wps et dps")
+	textExts   = extSet("txt log md csv json xml yaml yml ini conf sql sh bat ps1 py go java js ts c h cpp cs")
+	unsafeExts = extSet("html htm xhtml xht shtml svg svgz mht mhtml")
+)
+
+func extSet(list string) map[string]bool {
+	m := map[string]bool{}
+	for _, e := range strings.Fields(list) {
+		m[e] = true
+	}
+	return m
+}
+
+// previewOf 是文件的预览状态。图片和 PDF 直接看原文件；Office 转换和文本预览由「公告与文件库 · 公告、文件库与
+// Office 预览」接入，接上前是 unsupported（客户端提示下载查看）。
+func previewOf(name string) protocol.FilePreview {
+	ext := Ext(name)
+	unsupported := func(kind, reason string) protocol.FilePreview {
+		return protocol.FilePreview{Kind: kind, Status: protocol.FilePreviewStatusUnsupported, Reason: reason}
+	}
+	switch {
+	case imageExts[ext]:
+		return protocol.FilePreview{Kind: protocol.FilePreviewKindImage, Status: protocol.FilePreviewStatusReady,
+			ContentType: MimeOf(name)}
+	case ext == "pdf":
+		return protocol.FilePreview{Kind: protocol.FilePreviewKindPDF, Status: protocol.FilePreviewStatusReady,
+			ContentType: "application/pdf"}
+	case officeExts[ext]:
+		return unsupported(protocol.FilePreviewKindOffice, protocol.FilePreviewReasonTypeUnsupported)
+	case textExts[ext]:
+		return unsupported(protocol.FilePreviewKindText, protocol.FilePreviewReasonTypeUnsupported)
+	case unsafeExts[ext]:
+		return unsupported(protocol.FilePreviewKindNone, protocol.FilePreviewReasonUnsafeType)
+	}
+	return unsupported(protocol.FilePreviewKindNone, protocol.FilePreviewReasonTypeUnsupported)
+}

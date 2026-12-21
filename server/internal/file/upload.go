@@ -3,6 +3,8 @@ package file
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -29,6 +32,12 @@ var limitCreateUpload = kv.Limit{Count: 60, Per: time.Minute}
 
 // 上传会话 ID 是 up_ 加 16 字节随机数的十六进制。
 func formatUploadID(id []byte) string { return "up_" + hex.EncodeToString(id) }
+
+func parseUploadID(s string) ([]byte, bool) {
+	h, ok := strings.CutPrefix(s, "up_")
+	b, err := hex.DecodeString(h)
+	return b, ok && err == nil && len(b) == 16
+}
 
 func nullID(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v != 0} }
 
@@ -155,8 +164,151 @@ func (s *Service) CreateUpload(ctx context.Context, userID int64, req protocol.U
 	return v, true, err
 }
 
-// uploadView 是上传会话对象。
-func (s *Service) uploadView(_ context.Context, up db.UploadSession) (*protocol.UploadSession, error) {
+// ownUpload 读本人的上传会话：不存在、不是本人的为 not_found，过期为 upload_expired。lock 为 true 时在 q 的事务里锁住它。
+func (s *Service) ownUpload(ctx context.Context, q *db.Queries, userID int64, uploadID string, lock bool) (db.UploadSession, error) {
+	id, ok := parseUploadID(uploadID)
+	if !ok {
+		return db.UploadSession{}, errUploadNotFound()
+	}
+	get := q.GetUpload
+	if lock {
+		get = q.LockUpload
+	}
+	up, err := get(ctx, id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) || err == nil && up.UserID != userID:
+		return up, errUploadNotFound()
+	case err != nil:
+		return up, err
+	case !s.now().Before(up.ExpiresAt):
+		return up, fail(http.StatusGone, protocol.CodeFileUploadExpired, "上传已过期，请重新上传", nil)
+	}
+	return up, nil
+}
+
+// GetUpload 是续传查询（files.md「GET /api/v1/files/uploads/{upload_id}」）。
+func (s *Service) GetUpload(ctx context.Context, userID int64, uploadID string) (*protocol.UploadSession, error) {
+	up, err := s.ownUpload(ctx, s.q, userID, uploadID, false)
+	if err != nil {
+		return nil, err
+	}
+	return s.uploadView(ctx, up)
+}
+
+// CancelUpload 取消上传，删除会话和已收到的块（files.md「DELETE /api/v1/files/uploads/{upload_id}」）。
+// 会话不存在、不是本人的都当作已取消；已完成的返回 conflict。
+func (s *Service) CancelUpload(ctx context.Context, userID int64, uploadID string) error {
+	id, ok := parseUploadID(uploadID)
+	if !ok {
+		return nil
+	}
+	up, err := s.q.GetUpload(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && up.UserID != userID {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if up.Status == protocol.UploadStatusCompleted {
+		return fail(http.StatusConflict, protocol.CodeConflict, "文件已经上传完成", map[string]any{"status": up.Status})
+	}
+	if err := s.q.DeleteUpload(ctx, id); err != nil {
+		return err
+	}
+	return s.disk.RemoveUpload(id)
+}
+
+// Proof 是秒传应答（files.md「POST /api/v1/files/uploads/{upload_id}/proof」）：每个会话只有一次机会，
+// 答错时会话转为 uploading；答对时在已有的 blob 上新建文件记录。
+func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req protocol.UploadProofRequest) (
+	*protocol.UploadSession, error) {
+	if !isSHA256(req.SHA256) {
+		return nil, invalid("sha256", "invalid")
+	}
+	var up db.UploadSession
+	wrong := false
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		var err error
+		if up, err = s.ownUpload(ctx, q, userID, uploadID, true); err != nil {
+			return err
+		}
+		if up.Status != protocol.UploadStatusChallenge {
+			return fail(http.StatusConflict, protocol.CodeConflict, "这个上传不在等待秒传应答", map[string]any{"status": up.Status})
+		}
+		blob, ok, err := s.answer(ctx, q, up)
+		if err != nil {
+			return err
+		}
+		if !ok || subtle.ConstantTimeCompare([]byte(req.SHA256), []byte(blob.answer)) != 1 {
+			wrong = true // 挑战作废，转为普通上传；照常提交
+			return q.SetUploadStatus(ctx, db.SetUploadStatusParams{Status: protocol.UploadStatusUploading, ID: up.ID})
+		}
+		if err := s.checkFile(ctx, up.Purpose, up.Name, up.Size); err != nil {
+			return err
+		}
+		if err := s.checkTarget(ctx, userID, up.Purpose, up.ConvID.Int64); err != nil {
+			return err
+		}
+		fileID, err := s.insertFile(ctx, q, blob.id, up)
+		if err != nil {
+			return err
+		}
+		up.Status, up.FileID = protocol.UploadStatusCompleted, sql.NullInt64{Int64: fileID, Valid: true}
+		return q.FinishUpload(ctx, db.FinishUploadParams{FileID: up.FileID, ID: up.ID})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if wrong {
+		return nil, fail(http.StatusBadRequest, protocol.CodeFileUploadProofFailed, "秒传校验没通过，请上传文件", nil)
+	}
+	return s.uploadView(ctx, up)
+}
+
+type provenBlob struct {
+	id     BlobID
+	answer string
+}
+
+// answer 算出挑战的正确应答：SHA-256(nonce ‖ 已有 blob 里 [offset, offset+length) 的明文)。blob 不在了时 ok 为 false。
+func (s *Service) answer(ctx context.Context, q *db.Queries, up db.UploadSession) (provenBlob, bool, error) {
+	b, err := q.GetBlobBySHA(ctx, sql.NullString{String: string(up.Sha256), Valid: true})
+	if errors.Is(err, sql.ErrNoRows) || err == nil && b.Size != up.Size {
+		return provenBlob{}, false, nil
+	} else if err != nil {
+		return provenBlob{}, false, err
+	}
+	id, _ := blobIDFrom(b.ID)
+	r, err := s.disk.OpenBlob(id, b.DekWrapped, b.Size)
+	if err != nil {
+		return provenBlob{}, false, err
+	}
+	defer func() { _ = r.Close() }()
+	h := sha256.New()
+	h.Write([]byte(up.ChallengeNonce.String))
+	if _, err := r.Copy(h, up.ChallengeOffset.Int64, up.ChallengeLength.Int64); err != nil {
+		return provenBlob{}, false, err
+	}
+	return provenBlob{id: id, answer: hex.EncodeToString(h.Sum(nil))}, true, nil
+}
+
+// insertFile 在 blob 上为上传会话新建文件记录，返回文件 ID。
+func (s *Service) insertFile(ctx context.Context, q *db.Queries, blob BlobID, up db.UploadSession) (int64, error) {
+	return q.InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
+		UploaderKind: protocol.SenderUser, UploaderID: up.UserID, Purpose: up.Purpose, ConvID: up.ConvID,
+		SpaceID: up.SpaceID, CreatedAt: s.now().UTC()})
+}
+
+func blobIDFrom(b []byte) (BlobID, error) {
+	var id BlobID
+	if len(b) != len(id) {
+		return id, errors.New("file: blob ID 应为 16 字节")
+	}
+	copy(id[:], b)
+	return id, nil
+}
+
+// uploadView 是上传会话对象；完成的会话带文件信息。
+func (s *Service) uploadView(ctx context.Context, up db.UploadSession) (*protocol.UploadSession, error) {
 	chunks := chunkCount(up.Size, up.ChunkSize)
 	v := &protocol.UploadSession{UploadID: formatUploadID(up.ID), Status: up.Status, Name: up.Name, Size: up.Size,
 		SHA256: hex.EncodeToString(up.Sha256), Purpose: up.Purpose, ConvID: up.ConvID.Int64, SpaceID: up.SpaceID.Int64,
@@ -170,5 +322,32 @@ func (s *Service) uploadView(_ context.Context, up db.UploadSession) (*protocol.
 		v.Challenge = &protocol.UploadChallenge{Offset: up.ChallengeOffset.Int64, Length: up.ChallengeLength.Int64,
 			Nonce: base64.StdEncoding.EncodeToString([]byte(up.ChallengeNonce.String))}
 	}
+	if up.Status == protocol.UploadStatusCompleted && up.FileID.Valid {
+		f, err := s.q.GetFile(ctx, up.FileID.Int64)
+		if err != nil {
+			return nil, err
+		}
+		info := fileInfo(f)
+		v.File = &info
+	}
 	return v, nil
+}
+
+// fileInfo 是文件对象（files.md「GET /api/v1/files/{file_id}」）。
+func fileInfo(f db.GetFileRow) protocol.FileInfo {
+	return protocol.FileInfo{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime, SHA256: hex.EncodeToString([]byte(f.Sha256.String)),
+		Purpose: f.Purpose, ConvID: f.ConvID.Int64, SpaceID: f.SpaceID.Int64, UploaderKind: f.UploaderKind,
+		UploaderID: f.UploaderID, CreatedAt: f.CreatedAt.UTC(), ThumbStatus: f.ThumbStatus, Preview: previewOf(f.Name)}
+}
+
+// inTx 在一个事务里执行 fn；fn 返回错误时回滚。
+func (s *Service) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
 }

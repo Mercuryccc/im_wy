@@ -179,3 +179,103 @@ func TestCreateUploadChallenge(t *testing.T) {
 		t.Fatalf("大小不同 = %+v, %v", other, err)
 	}
 }
+
+// answerFor 按挑战算出正确的应答。
+func answerFor(up *protocol.UploadSession, data []byte) string {
+	nonce, _ := base64.StdEncoding.DecodeString(up.Challenge.Nonce)
+	h := sha256.New()
+	h.Write(nonce)
+	h.Write(data[up.Challenge.Offset : up.Challenge.Offset+up.Challenge.Length])
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func TestProof(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	conv := e.group(t, map[int64]string{1: "active", 2: "active", 3: "active"})
+	data := randBytes(3000)
+	sum := e.putBlob(t, data)
+	create := func(user int64) *protocol.UploadSession {
+		up, _, err := e.svc.CreateUpload(ctx, user, protocol.UploadCreateRequest{Name: "周报.pdf", Size: int64(len(data)),
+			SHA256: sum, Purpose: "chat", ConvID: conv})
+		if err != nil || up.Status != protocol.UploadStatusChallenge || up.Challenge.Offset != 0 || up.Challenge.Length != 3000 {
+			t.Fatalf("创建 = %+v, %v", up, err)
+		}
+		return up
+	}
+
+	// 答对：在已有的 blob 上新建文件记录
+	up := create(2)
+	done, err := e.svc.Proof(ctx, 2, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)})
+	if err != nil || done.Status != protocol.UploadStatusCompleted || done.Challenge != nil || done.File == nil {
+		t.Fatalf("秒传 = %+v, %v", done, err)
+	}
+	f := done.File
+	if f.Name != "周报.pdf" || f.Size != 3000 || f.SHA256 != sum || f.Mime != "application/pdf" || f.Purpose != "chat" ||
+		f.ConvID != conv || f.UploaderKind != "user" || f.UploaderID != 2 || f.ThumbStatus != protocol.FileThumbNone ||
+		f.Preview.Kind != protocol.FilePreviewKindPDF || f.Preview.Status != protocol.FilePreviewStatusReady {
+		t.Errorf("文件 = %+v", f)
+	}
+	if got, err := e.svc.GetUpload(ctx, 2, up.UploadID); err != nil || got.File == nil || got.File.ID != f.ID {
+		t.Errorf("查询完成的会话 = %+v, %v", got, err)
+	}
+	_, err = e.svc.Proof(ctx, 2, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)})
+	if d := wantCode(t, err, protocol.CodeConflict); d["status"] != protocol.UploadStatusCompleted {
+		t.Errorf("再次应答 details = %v", d)
+	}
+	if d := wantCode(t, e.svc.CancelUpload(ctx, 2, up.UploadID), protocol.CodeConflict); d["status"] != "completed" {
+		t.Errorf("取消已完成的 details = %v", d)
+	}
+
+	// 答错：挑战作废、转为分块上传，不能再答
+	up = create(1)
+	_, err = e.svc.Proof(ctx, 1, up.UploadID, protocol.UploadProofRequest{SHA256: sha(7)})
+	wantCode(t, err, protocol.CodeFileUploadProofFailed)
+	if got, err := e.svc.GetUpload(ctx, 1, up.UploadID); err != nil || got.Status != protocol.UploadStatusUploading || got.Challenge != nil {
+		t.Errorf("答错后 = %+v, %v", got, err)
+	}
+	_, err = e.svc.Proof(ctx, 1, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)})
+	wantCode(t, err, protocol.CodeConflict)
+	_, err = e.svc.Proof(ctx, 1, up.UploadID, protocol.UploadProofRequest{SHA256: "不对"})
+	wantCode(t, err, protocol.CodeInvalidRequest)
+
+	// 应答期间退了群：不入库，挑战还在
+	up = create(3)
+	e.exec(t, "UPDATE conversation_members SET status = 'left' WHERE conv_id = ? AND user_id = 3", conv)
+	_, err = e.svc.Proof(ctx, 3, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)})
+	wantCode(t, err, protocol.CodeNotMember)
+	if got, err := e.svc.GetUpload(ctx, 3, up.UploadID); err != nil || got.Status != protocol.UploadStatusChallenge {
+		t.Errorf("失去权限后 = %+v, %v", got, err)
+	}
+	_, err = e.svc.Proof(ctx, 2, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)})
+	wantCode(t, err, protocol.CodeNotFound) // 别人的会话
+}
+
+func TestGetCancelUpload(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	conv := e.group(t, map[int64]string{1: "active", 2: "active"})
+	up, _, err := e.svc.CreateUpload(ctx, 2, protocol.UploadCreateRequest{Name: "a.zip", Size: 10, SHA256: sha(3),
+		Purpose: "chat", ConvID: conv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 别人的会话当作不存在；取消也什么都不做
+	_, err = e.svc.GetUpload(ctx, 1, up.UploadID)
+	wantCode(t, err, protocol.CodeNotFound)
+	if err := e.svc.CancelUpload(ctx, 1, up.UploadID); err != nil {
+		t.Fatal(err)
+	}
+	e.now = t0.Add(UploadTTL)
+	_, err = e.svc.GetUpload(ctx, 2, up.UploadID)
+	wantCode(t, err, protocol.CodeFileUploadExpired)
+	for range 2 {
+		if err := e.svc.CancelUpload(ctx, 2, up.UploadID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = e.svc.GetUpload(ctx, 2, up.UploadID)
+	wantCode(t, err, protocol.CodeNotFound)
+	_, err = e.svc.GetUpload(ctx, 2, "up_不对")
+	wantCode(t, err, protocol.CodeNotFound)
+}
