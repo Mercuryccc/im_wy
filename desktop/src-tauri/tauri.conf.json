@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "局域网聊天工作台",
         "width": 1440,
         "height": 900,
