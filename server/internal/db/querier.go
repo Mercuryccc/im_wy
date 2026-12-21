@@ -6,12 +6,15 @@ package db
 
 import (
 	"context"
+	"time"
 )
 
 type Querier interface {
+	CountOutbox(ctx context.Context) (int64, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	DeleteOutbox(ctx context.Context, ids []int64) error
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
@@ -19,6 +22,7 @@ type Querier interface {
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
+	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]ListActiveSessionsRow, error)
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
@@ -29,6 +33,8 @@ type Querier interface {
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
 	// scope 可为 NULL（dept_isolation），同上读成空对象。
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
+	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
+	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里锁住账号行：同一账号的登录、改密、失败计数因此串行。
 	LockUser(ctx context.Context, id int64) (LockUserRow, error)
@@ -39,6 +45,7 @@ type Querier interface {
 	NextOrgSeq(ctx context.Context) (int64, error)
 	// 同 NextOrgSeq，并把 full_seq 记为这个新号：之前的版本一律要全量同步。
 	NextOrgSeqFull(ctx context.Context) (int64, error)
+	OldestOutbox(ctx context.Context) (time.Time, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error

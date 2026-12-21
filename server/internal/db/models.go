@@ -53,6 +53,15 @@ type OrgState struct {
 	FullSeq int64
 }
 
+type Outbox struct {
+	ID        int64
+	TaskID    []byte
+	Queue     string
+	Kind      string
+	Payload   json.RawMessage
+	CreatedAt time.Time
+}
+
 type Registration struct {
 	ID           int64
 	Username     string
