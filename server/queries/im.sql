@@ -197,7 +197,7 @@ ORDER BY c.name, c.id;
 SELECT user_id, role
 FROM conversation_members
 WHERE conv_id = ? AND status = 'active'
-ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, joined_at, user_id;
+ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, user_id;
 
 -- name: JoinMember :exec
 -- 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
@@ -212,3 +212,19 @@ ON DUPLICATE KEY UPDATE role = 'member', status = 'active', joined_seq = sqlc.ar
 UPDATE conversation_members
 SET status = sqlc.arg(status), left_seq = sqlc.arg(left_seq), left_at = sqlc.arg(left_at)
 WHERE conv_id = sqlc.arg(conv_id) AND status = 'active' AND user_id IN (sqlc.slice(user_ids));
+
+-- name: SetMemberRole :exec
+UPDATE conversation_members
+SET role = sqlc.arg(role)
+WHERE conv_id = sqlc.arg(conv_id) AND status = 'active' AND user_id IN (sqlc.slice(user_ids));
+
+-- name: SetOwner :exec
+UPDATE conversations SET owner_id = ?, updated_at = ? WHERE id = ?;
+
+-- name: OwnedGroups :many
+-- 本人担任群主、还没解散的群。
+SELECT c.id
+FROM conversations c
+JOIN conversation_members m ON m.conv_id = c.id AND m.user_id = c.owner_id
+WHERE c.owner_id = ? AND c.type = 'group' AND m.status = 'active' AND m.role = 'owner'
+ORDER BY c.id;

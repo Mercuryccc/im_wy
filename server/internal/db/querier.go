@@ -98,6 +98,8 @@ type Querier interface {
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
+	// 本人担任群主、还没解散的群。
+	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
@@ -108,8 +110,10 @@ type Querier interface {
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
+	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
+	SetOwner(ctx context.Context, arg SetOwnerParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error

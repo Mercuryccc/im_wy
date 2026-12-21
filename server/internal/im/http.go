@@ -1,6 +1,7 @@
 package im
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -41,6 +42,11 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:conv_id/members", h.members)
 	g.POST("/:conv_id/members", h.addMembers)
 	g.DELETE("/:conv_id/members/:user_id", h.removeMember)
+	g.PUT("/:conv_id/admins/:user_id", h.setAdmin(true))
+	g.DELETE("/:conv_id/admins/:user_id", h.setAdmin(false))
+	g.POST("/:conv_id/transfer-owner", h.transferOwner)
+	g.POST("/:conv_id/leave", h.noContent((*Service).Leave))
+	g.POST("/:conv_id/dissolve", h.noContent((*Service).Dissolve))
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
 	g.PATCH("/:conv_id/settings", h.settings)
@@ -263,4 +269,42 @@ func (h *Handler) removeMember(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// done 写 204 或失败响应。
+func (h *Handler) done(c *gin.Context, err error) {
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) setAdmin(on bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := h.convID(c)
+		if !ok {
+			return
+		}
+		target, _ := strconv.ParseInt(c.Param("user_id"), 10, 64)
+		h.done(c, h.svc.SetAdmin(c.Request.Context(), h.userID(c), id, target, on))
+	}
+}
+
+func (h *Handler) transferOwner(c *gin.Context) {
+	id, ok := h.convID(c)
+	var req protocol.ConvTransferOwnerRequest
+	if !ok || !h.bindJSON(c, &req) {
+		return
+	}
+	h.done(c, h.svc.TransferOwner(c.Request.Context(), h.userID(c), id, req))
+}
+
+// noContent 包装只需要会话 ID、成功回 204 的操作（退群、解散）。
+func (h *Handler) noContent(op func(*Service, context.Context, int64, int64) error) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if id, ok := h.convID(c); ok {
+			h.done(c, op(h.svc, c.Request.Context(), h.userID(c), id))
+		}
+	}
 }
