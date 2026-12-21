@@ -108,6 +108,8 @@ export interface ImClient {
   onPush(cb: Listener<Frame>): () => void
   /** 按服务端时钟校正过的当前时间（毫秒）：auth 的 server_time 与本机的偏差；撤回剩余时间用它估算。 */
   serverNow(): number
+  /** 补发到期的心跳、执行到期的重连：页面隐藏后定时器被节流时，由桌面端 Rust 定时调用。 */
+  keepalive(): void
 }
 
 export function createClient(options: CreateClientOptions): ImClient {
@@ -408,6 +410,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     onPush: (cb) => pushEvents.on(cb),
 
     serverNow: () => Date.now() - serverOffsetMs,
+    keepalive: () => transport.keepalive(),
   }
 
   function applyLogin(res: AuthLoginResponse): void {

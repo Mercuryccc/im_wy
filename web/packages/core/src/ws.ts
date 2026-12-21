@@ -6,7 +6,9 @@
  * - 重连间隔 1、2、3、5、5… 秒，每次加随机抖动；连续 30 秒连不上进入降级
  *   （仍保持重试），补传完成后切回 online 由 im-core-sync 负责（resyncing）；
  * - 关闭码：1001/4000/4008 按间隔重连；4001 先刷新令牌再重连（连续被拒改按间隔）；
- *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换，不重连。
+ *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换，不重连；
+ * - keepalive()：页面隐藏后定时器会被浏览器节流（长时间隐藏最小 1 分钟一次），桌面端由 Rust 定时叫它，
+ *   补发到期的心跳、执行到期的重连（「托盘常驻、通知与开机自启」）。
  */
 import type { Frame } from '@im/protocol'
 
@@ -75,6 +77,10 @@ export class WsTransport {
   private heartbeatTimer?: ReturnType<typeof setInterval>
   private reconnectTimer?: ReturnType<typeof setTimeout>
   private degradedTimer?: ReturnType<typeof setTimeout>
+  /** 预定的重连时间（keepalive 用）。 */
+  private reconnectAt = 0
+  /** 最近一次往服务端发帧的时间：服务端 60 秒收不到任何帧就断开，任何帧都算心跳。 */
+  private lastSentAt = 0
   private attempt = 0
   /** 上次 online 之后连续被 4001 拒绝的次数：第一次刷新令牌后立即重连，再被拒就按间隔重连，免得空转。 */
   private authRejects = 0
@@ -133,8 +139,26 @@ export class WsTransport {
         reject(new Error('请求超时'))
       }, timeoutMs)
       this.pending.set(id, entry)
-      socket.send(JSON.stringify({ t, id, d }))
+      this.send(socket, { t, id, d })
     })
+  }
+
+  /** 补发到期的心跳（离上次发帧已满一个心跳间隔）；重连时间到了还没重连就立即重连。 */
+  keepalive(now = Date.now()): void {
+    if (this.stopped) return
+    const socket = this.socket
+    if (socket && socket.readyState === 1 && this.statusValue === 'online') {
+      if (now - this.lastSentAt >= (this.options.heartbeatSec ?? 25) * 1000) this.send(socket, { t: 'ping' }, now)
+    } else if (this.reconnectTimer && now >= this.reconnectAt) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = undefined
+      this.connect()
+    }
+  }
+
+  private send(socket: WebSocket, frame: unknown, now = Date.now()): void {
+    socket.send(JSON.stringify(frame))
+    this.lastSentAt = now
   }
 
   private setStatus(status: WsStatus): void {
@@ -187,7 +211,7 @@ export class WsTransport {
         socket.close(4001)
       }, AUTH_TIMEOUT_MS)
       this.pending.set(id, entry)
-      socket.send(JSON.stringify({ ...this.options.authFrame(), id }))
+      this.send(socket, { ...this.options.authFrame(), id })
     }
 
     socket.onmessage = (event: MessageEvent) => {
@@ -251,7 +275,12 @@ export class WsTransport {
     const sec = BACKOFF_SEC[Math.min(this.attempt, BACKOFF_SEC.length - 1)] ?? 5
     this.attempt += 1
     const jitter = Math.floor((this.options.random ?? Math.random)() * 400)
-    this.reconnectTimer = setTimeout(() => this.connect(), sec * 1000 + jitter)
+    const delay = sec * 1000 + jitter
+    this.reconnectAt = Date.now() + delay
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined
+      this.connect()
+    }, delay)
   }
 
   private onAuthOk(): void {
@@ -262,7 +291,7 @@ export class WsTransport {
     const sec = this.options.heartbeatSec ?? 25
     this.heartbeatTimer = setInterval(() => {
       const socket = this.socket
-      if (socket && socket.readyState === 1) socket.send(JSON.stringify({ t: 'ping' }))
+      if (socket && socket.readyState === 1) this.send(socket, { t: 'ping' })
     }, sec * 1000)
   }
 }

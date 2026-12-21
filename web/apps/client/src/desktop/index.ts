@@ -6,9 +6,11 @@ import { desktopHooks } from '../im/transfers'
 import { installCapture } from './capture'
 import { installDownloads } from './download'
 import { forgetAccount, installFileHooks, restoreUploads } from './files'
+import { installKeepalive } from './keepalive'
 
 export function initDesktop(): void {
   installFileHooks()
+  installKeepalive()
   desktopHooks.loggedIn = (userId) => void restoreUploads(userId)
   desktopHooks.loggedOut = forgetAccount
   void installDownloads().catch(() => undefined)
