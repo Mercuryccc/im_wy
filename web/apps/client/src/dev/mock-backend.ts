@@ -4,8 +4,9 @@
  * 用途：本机没有 Go、起不了 `make stub` 时也能把界面跑起来看效果、和原型比对。
  * 行为照 docs/api/stub.md 与 http/convs.md、http/org.md 的草案，数据在内存里：
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
- * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；假后端里没有文件，文件搜索总是空）。
- * 不模拟：限流、system 消息的完整推送范围、文件、AI、卡片更新。
+ * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
+ * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
+ * 不模拟：限流、system 消息的完整推送范围、AI、卡片更新。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
  */
@@ -13,6 +14,7 @@ import type { Conv, ConvMemberRead, Message, OrgContact, SystemContent, TextCont
 import { APPROVAL_CARD, DEPT_GROUP_MEMBERS, GROUP_NOTICE, TODO_CARD, sampleText, textContent } from './mock-data'
 import { MOCK_DEPTS, mockUsers } from './mock-data'
 import type { MockUser } from './mock-data'
+import { fillFileContent, handleFileRequest, handleStickerRequest } from './mock-files'
 
 type Frame = { t: string; id?: number; d?: unknown; ok?: boolean; err?: { code: string; msg: string; details?: Record<string, unknown> } }
 
@@ -53,6 +55,8 @@ const convs = /*#__PURE__*/ new Map<number, MockConv>()
 const messages = /*#__PURE__*/ new Map<number, Message[]>()
 const sockets = /*#__PURE__*/ new Set<MockSocket>()
 const attempts = /*#__PURE__*/ new Map<string, number>()
+/** 本次打开页面后上传的头像（示例数据里的 avatar_ver 没有图片，取头像返回 404，显示姓氏首字）。 */
+const avatars = /*#__PURE__*/ new Map<number, Blob>()
 let nextConvId = 9000
 
 function msgId(convId: number, seq: number): string {
@@ -318,7 +322,7 @@ export class MockSocket {
           const conv = mustMember(d.conv_id as number, me.id)
           mustActive(conv, me.id)
           if (conv.mute_all && roleOf(conv, me.id) === 'member') return fail({ code: 'conv_muted', msg: '全员禁言中，只有群主和群管理员可以发言' })
-          const content = d.content as TextContent
+          const content = fillFileContent(String(d.kind), d.content) as TextContent
           if (conv.type === 'app' && conv.peer_app_id !== AI_APP_ID) return fail({ code: 'forbidden', msg: '这是应用通知会话，不能直接回复' })
           const id = d.id as string
           const dup = (messages.get(conv.id) ?? []).find((m) => m.id === id)
@@ -328,7 +332,7 @@ export class MockSocket {
           const msg = addMessage(conv, { id, sender_kind: 'user', sender_id: me.id, kind: String(d.kind), content, hlc: hlc(now.getTime(), 2), created_at: now.toISOString(), origin: 'online' })
           this.reply(frame.id!, true, { seq: msg.seq, hlc: msg.hlc, created_at: msg.created_at, content: msg.content })
           this.broadcast(conv, { t: 'msg.push', d: msg }, this)
-          if (conv.type === 'direct' && [...conv.members.keys()].includes(AUTO_REPLY_PEER)) {
+          if (conv.type === 'direct' && [...conv.members.keys()].includes(AUTO_REPLY_PEER) && typeof content.text === 'string') {
             const reply = `（接口桩自动回复）收到：${content.text.slice(0, 30)}`
             setTimeout(() => {
               const auto = userMessage(conv, AUTO_REPLY_PEER, textContent(reply), new Date())
@@ -377,7 +381,8 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   const url = new URL(String(input), location.origin)
   const method = (init?.method ?? 'GET').toUpperCase()
   const path = url.pathname
-  const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {}
+  // 分块上传的请求体是字节，不是 JSON
+  const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
   const fail = (status: number, code: string, msg: string, details?: Record<string, unknown>) => json({ err: { code, msg, details } }, status)
   const bearer = /Bearer (.+)/.exec(String(init?.headers instanceof Headers ? init.headers.get('Authorization') ?? '' : (init?.headers as Record<string, string> | undefined)?.Authorization ?? ''))?.[1]
   const me = bearer ? tokenOwner.get(bearer) : undefined
@@ -408,10 +413,36 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     return json({ id: me.id, username: me.username, display_name: me.display_name, must_change_password: false, roles: me.roles.map((role) => ({ role })) })
   }
   if (!me) return fail(401, 'unauthorized', '未登录')
+  const fileRes = await handleFileRequest(path, method, init, me)
+  if (fileRes) return fileRes
+  const pushToMe = (d: Record<string, unknown>) => {
+    for (const s of sockets) if (s.userId === me.id) s.push({ t: 'event.push', d })
+  }
+  const stickerRes = await handleStickerRequest(path, method, init, me, () => pushToMe({ kind: 'stickers_changed' }))
+  if (stickerRes) return stickerRes
+  // 头像（org.md）：只存在内存里；换了以后推 org_changed
+  if (path === '/api/v1/org/me/avatar' && (method === 'PUT' || method === 'DELETE')) {
+    if (method === 'PUT') {
+      const image = init?.body instanceof Blob ? init.body : new Blob([init?.body as BlobPart])
+      if (image.size > 512 * 1024) return fail(413, 'payload_too_large', '头像超过 512 KB')
+      avatars.set(me.id, image)
+      me.avatar_ver = (me.avatar_ver ?? 0) + 1
+    } else {
+      avatars.delete(me.id)
+      me.avatar_ver = 0
+    }
+    for (const s of sockets) s.push({ t: 'event.push', d: { kind: 'org_changed' } })
+    return json({ avatar_ver: me.avatar_ver })
+  }
+  const avatarOf = /^\/api\/v1\/org\/users\/(\d+)\/avatar$/.exec(path)
+  if (avatarOf) {
+    const image = avatars.get(Number(avatarOf[1]))
+    return image ? new Response(image, { headers: { 'Content-Type': image.type || 'image/png' } }) : fail(404, 'not_found', '没有头像')
+  }
   if (path === '/api/v1/org/contacts/sync') {
     return json({ mode: 'full', version: 'mock-1', depts: MOCK_DEPTS, users: mockUsers().filter((u) => !HIDDEN_USERS.has(u.id)).map(publicUser), removed_dept_ids: [], removed_user_ids: [] })
   }
-  if (path === '/api/v1/org/me') return json(publicUser(me))
+  if (path === '/api/v1/org/me' && method === 'GET') return json(publicUser(me))
   if (path === '/api/v1/org/me' && method === 'PATCH') {
     if ('signature' in body) me.signature = String(body.signature)
     if ('extension' in body) me.extension = String(body.extension)

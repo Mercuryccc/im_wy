@@ -3,15 +3,21 @@
  * 消息流里的一行：日期分隔线、系统提示（含“你撤回了一条消息 · 重新编辑”）、消息。
  * 消息分他人的（头像 + 姓名 / 角色 / 时间 + 气泡）和本人的（蓝色气泡 + 左侧一列：操作“…”、已读人数）。
  * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人 2 分钟内的消息或群主 / 群管理员显示。
+ * 图片、文件消息用卡片显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { STICKER_BOX, fitImage } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
+import FileCard from './FileCard.vue'
+import ImageCard from './ImageCard.vue'
 import ReadList from './ReadList.vue'
+import StickerThumb from './StickerThumb.vue'
+import UploadCard from './UploadCard.vue'
 import type { MessageVM, RowVM } from './rows'
 
 const REMIND_LIMIT_MS = 3 * 86_400_000
@@ -24,6 +30,8 @@ const props = defineProps<{
   highlight: boolean
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
+  /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
+  fileState?: { instant: boolean; downloaded: boolean }
 }>()
 
 const emit = defineEmits<{
@@ -33,11 +41,38 @@ const emit = defineEmits<{
   resend: [vm: MessageVM]
   remind: [vm: MessageVM]
   locate: [seq: number | undefined, msgId: string]
-  /** 由后续交付项接入的功能（转发、多选、存入文件库）。 */
+  /** 由后续交付项接入的功能（转发、多选、存入文件库、文件预览）。 */
   pending: [label: string]
+  openImage: [vm: MessageVM]
+  download: [vm: MessageVM]
+  pauseUpload: [id: string]
+  resumeUpload: [id: string]
+  cancelUpload: [id: string]
+  /** 图片、表情消息“添加到表情”。 */
+  addSticker: [vm: MessageVM]
 }>()
 
 const msg = computed(() => (props.vm.kind === 'message' ? props.vm : undefined))
+/** 用卡片显示的消息：图片、文件。 */
+const card = computed(() => {
+  const f = msg.value?.file
+  return f && (f.kind === 'image' || f.kind === 'file') ? f : undefined
+})
+/** 表情消息：按原图比例缩进 160 × 160。 */
+const sticker = computed(() => {
+  const f = msg.value?.file
+  return f?.kind === 'sticker' ? f : undefined
+})
+const stickerSize = computed(() => {
+  const f = sticker.value
+  const size = f ? fitImage(f.width, f.height, STICKER_BOX, 24) : undefined
+  return size ? { width: `${size.width}px`, height: `${size.height}px` } : { width: '120px', height: '120px' }
+})
+/** 能“添加到表情”：已上传的图片、表情。 */
+const canAddSticker = computed(() => {
+  const f = msg.value?.file
+  return !!f && (f.kind === 'image' || f.kind === 'sticker') && f.id > 0
+})
 const menuOpen = ref(false)
 const readsOpen = ref(false)
 /** 本人消息距离撤回时限还剩多少毫秒；菜单打开期间每秒更新。 */
@@ -125,11 +160,64 @@ async function copy(): Promise<void> {
     </div>
 
     <div
+      v-else-if="vm.kind === 'upload'"
+      class="mine"
+    >
+      <UploadCard
+        :snap="vm.snap"
+        @pause="emit('pauseUpload', $event)"
+        @resume="emit('resumeUpload', $event)"
+        @cancel="emit('cancelUpload', $event)"
+      />
+    </div>
+
+    <div
       v-else-if="vm.kind === 'message' && vm.mine"
       class="mine ma"
     >
       <div class="mcol">
+        <template v-if="card">
+          <button
+            v-if="vm.quote"
+            type="button"
+            class="qt qf"
+            @click="emit('locate', vm.quote.seq, vm.quote.msgId)"
+          >
+            <b>{{ vm.quote.who }}</b>
+            <span class="ell">{{ vm.quote.text }}</span>
+          </button>
+          <ImageCard
+            v-if="card.kind === 'image'"
+            :class="{ pending: vm.state }"
+            :file="card"
+            @open="emit('openImage', vm)"
+          />
+          <FileCard
+            v-else
+            :class="{ pending: vm.state }"
+            :file="card"
+            mine
+            :instant="!!fileState?.instant"
+            :downloaded="!!fileState?.downloaded"
+            :sending="vm.state === 'sending'"
+            @download="emit('download', vm)"
+            @preview="emit('pending', '文件预览')"
+            @store="emit('pending', '存入文件库')"
+          />
+        </template>
         <div
+          v-else-if="sticker"
+          class="stk-msg"
+          :class="{ pending: vm.state }"
+          :style="stickerSize"
+        >
+          <StickerThumb
+            :file-id="sticker.id"
+            original
+          />
+        </div>
+        <div
+          v-else
           class="bub my"
           :class="{ pending: vm.state }"
         >
@@ -256,7 +344,29 @@ async function copy(): Promise<void> {
               />存入文件库
             </button>
             <button
-              v-if="vm.text"
+              v-if="card && card.id"
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('download', vm)"
+            >
+              <ImIcon
+                name="download"
+                :size="16"
+              />下载
+            </button>
+            <button
+              v-if="canAddSticker"
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('addSticker', vm)"
+            >
+              <ImIcon
+                name="emoji"
+                :size="16"
+              />添加到表情
+            </button>
+            <button
+              v-if="vm.text && !vm.file"
               type="button"
               role="menuitem"
               @click="copy"
@@ -409,7 +519,29 @@ async function copy(): Promise<void> {
                 />存入文件库
               </button>
               <button
-                v-if="vm.text"
+                v-if="card && card.id"
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('download', vm)"
+              >
+                <ImIcon
+                  name="download"
+                  :size="16"
+                />下载
+              </button>
+              <button
+                v-if="canAddSticker"
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('addSticker', vm)"
+              >
+                <ImIcon
+                  name="emoji"
+                  :size="16"
+                />添加到表情
+              </button>
+              <button
+                v-if="vm.text && !vm.file"
                 type="button"
                 role="menuitem"
                 @click="copy"
@@ -441,7 +573,45 @@ async function copy(): Promise<void> {
             </div>
           </ImPop>
         </span>
+        <template v-if="card">
+          <button
+            v-if="vm.quote"
+            type="button"
+            class="qt qf"
+            @click="emit('locate', vm.quote.seq, vm.quote.msgId)"
+          >
+            <b>{{ vm.quote.who }}</b>
+            <span class="ell">{{ vm.quote.text }}</span>
+          </button>
+          <ImageCard
+            v-if="card.kind === 'image'"
+            :file="card"
+            @open="emit('openImage', vm)"
+          />
+          <FileCard
+            v-else
+            :file="card"
+            :mine="false"
+            :instant="false"
+            :downloaded="!!fileState?.downloaded"
+            :sending="false"
+            @download="emit('download', vm)"
+            @preview="emit('pending', '文件预览')"
+            @store="emit('pending', '存入文件库')"
+          />
+        </template>
         <div
+          v-else-if="sticker"
+          class="stk-msg"
+          :style="stickerSize"
+        >
+          <StickerThumb
+            :file-id="sticker.id"
+            original
+          />
+        </div>
+        <div
+          v-else
           class="bub"
           :class="{ other: !vm.segments.length }"
         >
@@ -543,8 +713,22 @@ async function copy(): Promise<void> {
 .bub.other {
   color: var(--ink2);
 }
-.bub.pending {
+.bub.pending,
+.card.pending,
+.stk-msg.pending {
   opacity: 0.7;
+}
+/* 表情消息：不带气泡和卡片，按原图显示 */
+.stk-msg {
+  flex: none;
+  border-radius: var(--r-ctl-sm);
+  overflow: hidden;
+}
+/* 图片、文件消息的引用：放在卡片上方 */
+.qt.qf {
+  width: auto;
+  max-width: 400px;
+  margin: 0;
 }
 .mine {
   display: flex;

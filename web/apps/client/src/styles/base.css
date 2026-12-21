@@ -216,6 +216,24 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .prog{height:6px;border-radius:3px;background:var(--gs);overflow:hidden}
 .prog>i{display:block;height:100%;border-radius:inherit;background:var(--bl)}
 .prog.s-ok>i{background:var(--ok)}.prog.s-warn>i{background:var(--warn)}.prog.s-bad>i{background:var(--bad)}
+.prog.s-neu>i{background:var(--neu)}
+/* 文件卡片（原型 FileTransfer，发出 / 收到通用）：头部 = 图标 + 文件名 / 大小；进度行；底栏 = 状态 + 操作 */
+.xf{width:400px;max-width:100%;display:flex;flex-direction:column;overflow:hidden}
+.xfh{padding:12px;display:flex;align-items:center;gap:12px}
+.xfp{padding:0 12px 12px;display:flex;align-items:center;gap:12px}
+.xfp .prog{flex:1}
+.pc{flex:none;font-size:12px;line-height:18px;color:var(--ink3)}
+.xff{min-height:40px;padding:0 6px 0 12px;border-top:1px solid var(--hl);display:flex;align-items:center;gap:2px;font-size:12px;line-height:18px;color:var(--ink3)}
+.xff>span{flex:1;min-width:0;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.xff .ok{color:var(--ink2)}
+.xff .wn{color:var(--warn-tx);font-weight:500}
+.xff .bad{color:var(--bad-tx);font-weight:500}
+.xff .btn{gap:4px}
+.fm{flex:1;min-width:0;display:flex;flex-direction:column}
+.fm b{font-weight:500;font-size:14px;line-height:22px}
+.fm span{font-size:12px;line-height:18px;color:var(--ink3)}
+/* 压缩包 / 镜像 / 视频：没有专用类型色，用次级填充 */
+.fi.oth,.ft.oth{background:var(--gs);color:var(--ink2)}
 /* 空状态：<div class="emp"><span class="empi">图标 28</span><b>标题</b><p>说明</p><button class="btn">操作</button></div> */
 .emp{display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 24px;text-align:center}
 .empi{width:56px;height:56px;margin-bottom:8px;border-radius:16px;background:var(--gs);color:var(--ink3);display:flex;align-items:center;justify-content:center}

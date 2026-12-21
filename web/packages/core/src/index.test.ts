@@ -145,7 +145,10 @@ describe('登录与连接', () => {
   it('auth 一直不回 res：10 秒后以 4001 关闭并重连', async () => {
     vi.useFakeTimers()
     try {
-      vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
+      vi.stubGlobal('fetch', mockFetch({
+        '/api/v1/auth/login': loginOkBody(),
+        '/api/v1/auth/refresh': { access_token: 'at_2', access_expires_in: 7200, refresh_expires_in: 2592000 },
+      }))
       const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
       await client.login('IT0021', 'Test1234')
       const socket = MockSocket.instances.at(-1)!
@@ -159,6 +162,68 @@ describe('登录与连接', () => {
       await vi.advanceTimersByTimeAsync(10_000)
       expect(closedWith).toBe(4001)
       expect(MockSocket.instances.length).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('页面刷新后 loadSession 恢复会话：auth 帧带上登录时存下的设备 ID', async () => {
+    localStorage.setItem('im.device_id', 'dv_saved')
+    vi.stubGlobal('fetch', mockFetch({
+      '/api/v1/auth/refresh': { access_token: 'at_2', access_expires_in: 7200, refresh_expires_in: 2592000 },
+      '/api/v1/auth/me': { id: 9, username: 'IT0021', display_name: '王强', must_change_password: false, roles: [] },
+    }))
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+    await expect(client.loadSession()).resolves.toBe('ok')
+    const socket = MockSocket.instances.at(-1)!
+    socket.open()
+    expect(socket.sent[0]).toMatchObject({ t: 'auth', d: { token: 'at_2', device_id: 'dv_saved' } })
+  })
+
+  it('auth 被拒（4001）：刷新令牌后立即重连；连续被拒改按间隔重连，不空转', async () => {
+    vi.useFakeTimers()
+    try {
+      let refreshes = 0
+      vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+        const path = new URL(input, 'http://x').pathname
+        if (path === '/api/v1/auth/login') return Response.json(loginOkBody())
+        if (path === '/api/v1/auth/me') return Response.json({ id: 9, username: 'IT0021', display_name: '王强', must_change_password: false, roles: [] })
+        if (path === '/api/v1/auth/refresh') {
+          refreshes += 1
+          return Response.json({ access_token: `at_r${refreshes}`, access_expires_in: 7200, refresh_expires_in: 2592000 })
+        }
+        throw new Error('unexpected ' + path)
+      }))
+      const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory, random: () => 0 })
+      await client.login('IT0021', 'Test1234')
+      const tokens: unknown[] = []
+      const reject = async () => {
+        const socket = MockSocket.instances.at(-1)!
+        socket.open()
+        tokens.push((socket.sent[0]!.d as { token: string }).token)
+        socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: false, err: { code: 'unauthorized', msg: '登录已失效，请重新登录' } })
+        socket.close(4001)
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      await reject()
+      // 第一次被拒：刷新令牌，带新令牌立即重连
+      expect(refreshes).toBe(1)
+      expect(MockSocket.instances.length).toBe(2)
+      await reject()
+      expect(tokens).toEqual(['at_test', 'at_r1'])
+      // 紧接着又被拒：不立即重连，按间隔（1 秒起）再连
+      expect(refreshes).toBe(2)
+      expect(MockSocket.instances.length).toBe(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(MockSocket.instances.length).toBe(3)
+      // 连上后计数清零：之后再被拒又是立即重连
+      const ok = MockSocket.instances.at(-1)!
+      ok.open()
+      ok.receive({ t: 'res', id: ok.sent[0]!.id, ok: true, d: {} })
+      expect(client.state).toBe('online')
+      ok.close(4001)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(MockSocket.instances.length).toBe(4)
     } finally {
       vi.useRealTimers()
     }

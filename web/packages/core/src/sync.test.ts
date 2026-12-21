@@ -370,6 +370,15 @@ describe('event.push', () => {
     fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2030-01-01T00:00:00.000Z', files_before: null } })
     await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).length).toBe(0))
   })
+
+  it('stickers_changed：通知应用层重新取收藏表情，重复收到也只是再取一次', async () => {
+    const { engine, fake } = await startOpened()
+    let n = 0
+    engine.onStickersChanged(() => n++)
+    fake.push({ t: 'event.push', d: { kind: 'stickers_changed' } })
+    fake.push({ t: 'event.push', d: { kind: 'stickers_changed' } })
+    expect(n).toBe(2)
+  })
 })
 
 describe('发送队列', () => {

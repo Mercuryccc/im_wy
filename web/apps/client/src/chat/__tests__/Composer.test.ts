@@ -155,4 +155,38 @@ describe('输入区', () => {
     await wrapper.get('[aria-label="取消引用"]').trigger('click')
     expect(wrapper.emitted('cancelQuote')).toHaveLength(1)
   })
+
+  it('点“发送文件”选文件：发出 files，选完清空以便再选同一个文件', async () => {
+    const wrapper = mountComposer()
+    const input = wrapper.get('input[type="file"]')
+    const file = new File(['x'], '巡检记录.xlsx')
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
+    expect(wrapper.emitted('files')).toEqual([[[file]]])
+    expect((input.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('粘贴：只有文件时交给聊天区确认；剪贴板里有文字时照常粘贴文字', async () => {
+    const wrapper = mountComposer()
+    const ta = textarea(wrapper)
+    const shot = new File(['png'], 'image.png', { type: 'image/png' })
+    const paste = (text: string) => {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: { files: [shot], getData: (type: string) => (type === 'text/plain' ? text : '') } })
+      ta.dispatchEvent(event)
+      return event
+    }
+    expect(paste('').defaultPrevented).toBe(true)
+    expect(wrapper.emitted('pasteFiles')).toEqual([[[shot]]])
+    expect(paste('表格里复制的文字').defaultPrevented).toBe(false)
+    expect(wrapper.emitted('pasteFiles')).toHaveLength(1)
+  })
+
+  it('传输列表展开时“发送文件”按下，旁边提示可以拖放和单个文件上限', async () => {
+    const wrapper = mountComposer()
+    expect(wrapper.find('.dh').exists()).toBe(false)
+    await wrapper.setProps({ filesOn: true, maxFileText: '2 GB' })
+    expect(wrapper.get('button[aria-label="发送文件"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.dh').text()).toBe('可直接把文件拖到这里 · 单个文件最大 2 GB')
+  })
 })

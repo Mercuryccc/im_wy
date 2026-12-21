@@ -68,6 +68,7 @@ type Events = {
   remind: RemindEvent
   retention: { messages_before: string | null; files_before: string | null }
   orgChanged: void
+  stickersChanged: void
 }
 
 function emitter<E extends Record<string, unknown>>() {
@@ -175,6 +176,10 @@ export class SyncEngine {
   }
   onOrgChanged(cb: Listener<void>): () => void {
     return this.events.on('orgChanged', cb)
+  }
+  /** 本人的收藏表情有变化（stickers.md，含本终端发起的修改）：重新取列表。 */
+  onStickersChanged(cb: Listener<void>): () => void {
+    return this.events.on('stickersChanged', cb)
   }
 
   // ---- 生命周期 ----
@@ -506,6 +511,9 @@ export class SyncEngine {
       }
       case 'org_changed':
         this.events.emit('orgChanged', undefined)
+        return
+      case 'stickers_changed':
+        this.events.emit('stickersChanged', undefined)
         return
       default:
         return // 不认识的 kind 忽略

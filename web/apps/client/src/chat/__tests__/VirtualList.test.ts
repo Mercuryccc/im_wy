@@ -125,6 +125,29 @@ describe('虚拟列表', () => {
     expect((wrapper.get('.vl').element as HTMLElement).scrollTop).toBe(59 * 64 + 100)
   })
 
+  it('自己滚到底后、scroll 事件到来前行变高了：仍贴底，不当成用户往上翻', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    expect(el.scrollTop).toBe(60 * 64)
+    // 最后一行（比如刚发出的图片）先变高，滚动事件随后才到：按位置判断已不在底部
+    const pad = wrapper.get('.vl-pad').element as HTMLElement
+    pad.style.height = `${59 * 64 + 900}px`
+    await wrapper.get('.vl').trigger('scroll')
+    resizeObservers()[0]!([{ target: wrapper.get('[data-key="k59"]').element, borderBoxSize: [{ blockSize: 900 }] }])
+    await nextFrame()
+    await flushPromises()
+    expect(el.scrollTop).toBe(59 * 64 + 900)
+
+    // 用户自己往上翻仍然解除跟随
+    el.scrollTop = 20 * 64
+    await wrapper.get('.vl').trigger('scroll')
+    expect(lastEvent(wrapper, 'bottom')).toBe(false)
+    await wrapper.setProps({ items: items(61) })
+    await flushPromises()
+    expect(el.scrollTop).toBe(20 * 64)
+  })
+
   it('卸载时不再回头按行下标取数据，清单和行一起换掉也不报错', async () => {
     const wrapper = mountList()
     await flushPromises()

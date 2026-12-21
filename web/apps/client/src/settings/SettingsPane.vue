@@ -2,7 +2,8 @@
 /**
  * 个人设置的内容区（原型 Settings 的 .pane）：按分类显示。
  * 这个交付项里有的：个人资料（签名、分机）、修改密码、外观、消息通知、发送方式、关于、退出登录；
- * 只留位置的（由后续交付项接入）：上传头像（文件上传合并后）、登录设备、桌面端的全局快捷键与通用设置、本地数据。
+ * 更换头像：选一张图片，居中裁成正方形、缩成 256 × 256，确认后上传（org.md）。
+ * 只留位置的（由后续交付项接入）：登录设备、桌面端的全局快捷键与通用设置、本地数据。
  * 外观、通知、发送方式只影响本机的个人设置（org.md），不跨终端同步。
  */
 import { computed, onMounted, ref, watch } from 'vue'
@@ -10,13 +11,15 @@ import { setThemeMode, themeMode, type ThemeMode } from '@im/ui'
 import { primaryMembership } from '@im/core'
 import { im, APP_VERSION } from '../client'
 import AppLogo from '../components/AppLogo.vue'
+import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
+import { AvatarImageError, cropAvatar } from '../im/avatar'
 import { policyText } from '../im/password-policy'
 import { inDndNow, prefs, savePrefs } from '../im/prefs'
 import { toast } from '../im/notify'
-import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection } from '../im/session'
+import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection, uploadMyAvatar } from '../im/session'
 import type { SettingsSection } from './SettingsNav.vue'
 import ThemeMini from './ThemeMini.vue'
 
@@ -45,6 +48,39 @@ function pending(label: string): void {
 // ---- 个人资料 ----
 
 const me = meProfile
+
+/** 更换头像：选好图片后先裁好给本人看一眼，确认再上传。 */
+const avatarInput = ref<HTMLInputElement>()
+const avatarDraft = ref<{ blob: Blob; url: string } | null>(null)
+const avatarBusy = ref(false)
+
+async function onAvatarPicked(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const blob = await cropAvatar(file)
+    closeAvatarDraft()
+    avatarDraft.value = { blob, url: URL.createObjectURL(blob) }
+  } catch (err) {
+    toast(err instanceof AvatarImageError ? err.message : '读不出这张图片，换一张试试', 'bad', 4000)
+  }
+}
+
+function closeAvatarDraft(): void {
+  if (avatarDraft.value) URL.revokeObjectURL(avatarDraft.value.url)
+  avatarDraft.value = null
+}
+
+async function confirmAvatar(): Promise<void> {
+  const draft = avatarDraft.value
+  if (!draft || avatarBusy.value) return
+  avatarBusy.value = true
+  const ok = await uploadMyAvatar(draft.blob)
+  avatarBusy.value = false
+  if (ok) closeAvatarDraft()
+}
 const signature = ref('')
 const extension = ref('')
 
@@ -185,7 +221,7 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
             <button
               type="button"
               class="btn"
-              @click="pending('上传头像')"
+              @click="avatarInput?.click()"
             >
               <ImIcon
                 name="camera"
@@ -193,6 +229,13 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
               />
               更换头像
             </button>
+            <input
+              ref="avatarInput"
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp,image/bmp"
+              hidden
+              @change="onAvatarPicked"
+            >
           </section>
           <h3 class="lb sgl">
             基本信息
@@ -651,6 +694,24 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
         </template>
       </div>
     </div>
+    <ImDialog
+      v-if="avatarDraft"
+      title="更换头像"
+      confirm-text="使用这张"
+      size="sm"
+      :busy="avatarBusy"
+      :disabled="avatarBusy"
+      @confirm="confirmAvatar"
+      @cancel="closeAvatarDraft"
+    >
+      <div class="avp">
+        <img
+          :src="avatarDraft.url"
+          alt="新头像预览"
+        >
+        <p>图片已从中间裁成正方形，缩放到 256 × 256 像素。所有人看到的头像都会更新。</p>
+      </div>
+    </ImDialog>
   </main>
 </template>
 
@@ -895,5 +956,22 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
 }
 .sk .ipt {
   padding-right: 32px;
+}
+/* 更换头像的预览：圆形，和通讯录里的头像一样 */
+.avp {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.avp img {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px var(--hl);
+}
+.avp p {
+  margin: 0;
 }
 </style>

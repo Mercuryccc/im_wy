@@ -12,6 +12,7 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import type { ConvMember, ConvMemberRead, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
 import {
+  ApiError,
   OrgBook,
   SearchRunner,
   SyncEngine,
@@ -31,13 +32,18 @@ import {
   type StoredMessage,
 } from '@im/core'
 import { im } from '../client'
+import { clearImages } from './images'
 import { beep, pushNotice, toast, toastError } from './notify'
 import { inDndNow, prefs } from './prefs'
 import { presence } from './presence'
+import { markStickersStale, resetStickers, stickersChanged } from './stickers'
+import { messageSender, networkRestored, resetTransfers } from './transfers'
 
 export type View = 'messages' | 'contacts' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, fetchConversation: (id) => im.convs.get(id) })
+// 上传完成的文件、图片经发送队列发出（transfers.ts）
+messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
 export const book = new OrgBook()
 
 const state = reactive({
@@ -223,9 +229,11 @@ export function start(): void {
     engine.onMessages((convId) => void onEngineMessages(convId)),
     engine.onRemind(onRemind),
     engine.onOrgChanged(scheduleOrgSync),
+    engine.onStickersChanged(stickersChanged),
   )
   document.addEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.addEventListener(type, activityListener, { passive: true })
+  window.addEventListener('online', networkRestored)
   idleChecker = setInterval(checkIdle, 30_000)
   void im.api
     .me()
@@ -240,6 +248,10 @@ export function stop(): void {
   for (const off of offs.splice(0)) off()
   document.removeEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, activityListener)
+  window.removeEventListener('online', networkRestored)
+  resetTransfers()
+  resetStickers()
+  clearImages()
   if (idleChecker) clearInterval(idleChecker)
   if (orgTimer) clearTimeout(orgTimer)
   idleChecker = undefined
@@ -278,6 +290,10 @@ function onClientState(s: ImState): void {
 let orgLoaded = false
 function onOnline(): void {
   void engine.reconcile().then(() => void refreshConversations())
+  // 断网时停下的上传接着传
+  networkRestored()
+  // 断线期间可能错过了 stickers_changed：下次打开表情面板时重新取
+  markStickersStale()
   // 断线期间 conv.watch 失效：只在消息页才重新声明，不把正在看通讯录或设置的人带回来
   if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
   if (!orgLoaded) {
@@ -664,6 +680,24 @@ export async function saveProfile(req: OrgUpdateMeRequest): Promise<boolean> {
   }
 }
 
+/** 换头像（图片已裁好，见 im/avatar.ts）；成功后本人资料里的头像版本以返回值为准，其他终端随 org_changed 更新。 */
+export async function uploadMyAvatar(image: Blob): Promise<boolean> {
+  try {
+    const res = await im.org.uploadAvatar(image)
+    const me = book.me
+    if (me) book.setMe({ ...me, avatar_ver: res.avatar_ver })
+    state.bookTick++
+    toast('头像已更换', 'ok')
+    return true
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'payload_too_large') toast('头像图片太大，换一张试试', 'bad', 4000)
+    else if (e instanceof ApiError && e.code === 'invalid_request') toast('这张图片不能做头像，换一张试试', 'bad', 4000)
+    else if (e instanceof ApiError && e.code === 'rate_limited') toast('更换太频繁，请稍后再试', 'bad', 4000)
+    else toastError(e, '头像没有更换')
+    return false
+  }
+}
+
 export async function changePassword(oldPassword: string, newPassword: string): Promise<boolean> {
   try {
     await im.changePassword(oldPassword, newPassword)
@@ -687,6 +721,8 @@ export async function setMyPresence(req: OrgSetPresenceRequest): Promise<void> {
 
 /** 退出登录：服务端撤销令牌后连接层回到 anonymous，会话随之停止。 */
 export async function logout(): Promise<void> {
+  // 先取消未完成的上传（退出后令牌失效，就删不掉服务端的上传会话了）
+  resetTransfers()
   await im.logout()
 }
 

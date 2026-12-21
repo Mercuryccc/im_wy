@@ -1,0 +1,131 @@
+<script setup lang="ts">
+/**
+ * 图片消息（原型 ChatActions 的 figure.card.pic）：卡片里显示缩略图，按原图比例缩进 360 × 360，点开看大图。
+ * 缩略图还在生成时显示占位并稍后再取；取不到时说明原因，失败的可以重试。
+ */
+import { computed, watchEffect } from 'vue'
+import { fitImage, type MessageFile } from '@im/core'
+import ImIcon from '../components/ImIcon.vue'
+import { imageEntry, loadImage } from '../im/images'
+
+const props = defineProps<{ file: MessageFile }>()
+const emit = defineEmits<{ open: [] }>()
+
+const size = computed(() => fitImage(props.file.width, props.file.height) ?? { width: 240, height: 160 })
+const entry = computed(() => (props.file.id ? imageEntry('thumb', props.file.id) : undefined))
+
+watchEffect(() => {
+  // 缓存满了被丢掉后再显示时重新取
+  if (props.file.id && !entry.value) loadImage('thumb', props.file.id)
+})
+
+const note = computed(() => {
+  if (!props.file.id) return '图片还没有上传'
+  switch (entry.value?.status) {
+    case 'pending':
+      return '缩略图生成中…'
+    case 'failed':
+      return '图片加载失败'
+    case 'gone':
+      return '图片已撤回或已过保留期'
+    case 'missing':
+      return '图片不存在或没有权限'
+    case 'ready':
+      return ''
+    default:
+      return '图片加载中…'
+  }
+})
+
+const canOpen = computed(() => !!props.file.id && entry.value?.status !== 'gone' && entry.value?.status !== 'missing')
+</script>
+
+<template>
+  <figure class="card pic">
+    <button
+      type="button"
+      class="shot"
+      :style="{ width: `${size.width}px`, height: `${size.height}px` }"
+      :disabled="!canOpen"
+      :aria-label="`查看图片 ${file.name}`"
+      @click="emit('open')"
+    >
+      <img
+        v-if="entry?.status === 'ready' && entry.url"
+        :src="entry.url"
+        :alt="file.name || '图片'"
+        draggable="false"
+      >
+      <span
+        v-else
+        class="ph"
+      >
+        <ImIcon
+          name="image"
+          :size="24"
+        />
+        <span>{{ note }}</span>
+      </span>
+    </button>
+    <button
+      v-if="entry?.status === 'failed'"
+      type="button"
+      class="btn btn-t btn-sm retry"
+      @click="loadImage('thumb', file.id, true)"
+    >
+      <ImIcon
+        name="refresh"
+        :size="14"
+      />重试
+    </button>
+  </figure>
+</template>
+
+<style scoped>
+.pic {
+  position: relative;
+  margin: 0;
+  padding: 12px;
+  max-width: 384px;
+}
+.shot {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctl-sm);
+  background: var(--gs);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.shot:disabled {
+  cursor: default;
+}
+.shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ph {
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+  text-align: center;
+}
+.retry {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  gap: 4px;
+}
+</style>

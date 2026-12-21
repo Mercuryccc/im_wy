@@ -73,6 +73,16 @@ export const ICONS = {
   database: { body: '<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>' },
   camera: { body: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.5" r="3.25"/>', sw: 1.75 },
   collapse: { body: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15M17 9.5l-1.2 2.5 1.2 2.5"/>' },
+  // ---- 文件传输（原型 FileTransfer） ----
+  download: { body: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', sw: 1.75 },
+  eye: { body: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>', sw: 1.75 },
+  pause: { body: '<path d="M9 6.5v11M15 6.5v11"/>', sw: 1.75 },
+  play: { body: '<path d="M8.5 6v12l9.5-6z"/>', sw: 1.75 },
+  warn: { body: '<path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4M12 17h.01"/>', sw: 1.75 },
+  image: { body: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.75"/><path d="M20.5 15.5l-4.5-4.5-8.5 8.5"/>' },
+  'zoom-in': { body: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4M11 8.5v5M8.5 11h5"/>' },
+  'zoom-out': { body: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4M8.5 11h5"/>' },
+  'chevron-left': { body: '<path d="M15 6l-6 6 6 6"/>', sw: 1.75 },
 } satisfies Record<string, IconDef>
 
 export type IconName = keyof typeof ICONS

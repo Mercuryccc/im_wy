@@ -5,7 +5,7 @@
  * - 客户端每 25 秒发一次 ping（服务端 60 秒收不到帧断开）；
  * - 重连间隔 1、2、3、5、5… 秒，每次加随机抖动；连续 30 秒连不上进入降级
  *   （仍保持重试），补传完成后切回 online 由 im-core-sync 负责（resyncing）；
- * - 关闭码：1001/4000/4008 按间隔重连；4001 先刷新令牌再重连；
+ * - 关闭码：1001/4000/4008 按间隔重连；4001 先刷新令牌再重连（连续被拒改按间隔）；
  *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换，不重连。
  */
 import type { Frame } from '@im/protocol'
@@ -74,6 +74,8 @@ export class WsTransport {
   private reconnectTimer?: ReturnType<typeof setTimeout>
   private degradedTimer?: ReturnType<typeof setTimeout>
   private attempt = 0
+  /** 上次 online 之后连续被 4001 拒绝的次数：第一次刷新令牌后立即重连，再被拒就按间隔重连，免得空转。 */
+  private authRejects = 0
   private stopped = false
   private statusValue: WsStatus = 'connecting'
 
@@ -87,6 +89,7 @@ export class WsTransport {
 
   start(): void {
     this.stopped = false
+    this.authRejects = 0
     this.connect()
   }
 
@@ -219,12 +222,15 @@ export class WsTransport {
         case 4009: // 被同设备新连接替换：不重连
           return
         case 4001: {
-          // 未认证：先刷新令牌，成功则立即带新令牌重连
+          // 未认证：先刷新令牌，成功则带新令牌重连；连续被拒（比如设备号不符）改按间隔重连
+          this.authRejects += 1
+          const first = this.authRejects === 1
           void this.options.onAuthFailed().then((canRetry) => {
-            if (canRetry && !this.stopped) {
+            if (!canRetry || this.stopped) return
+            if (first) {
               this.attempt = 0
               this.connect()
-            }
+            } else this.scheduleReconnect()
           })
           return
         }
@@ -247,6 +253,7 @@ export class WsTransport {
 
   private onAuthOk(): void {
     this.attempt = 0
+    this.authRejects = 0
     this.clearTimers()
     this.setStatus('online')
     const sec = this.options.heartbeatSec ?? 25

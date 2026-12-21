@@ -1,0 +1,158 @@
+/**
+ * 图片的取回与缓存：缩略图（消息流）和原图（看大图、表情）。
+ *
+ * - `<img>` 不能带 Authorization，所以用 fetch 带令牌取回后转成 blob 地址（files.md「缩略图」）；
+ * - 缩略图还在生成（409 preview_not_ready）时先显示占位，隔一会儿再取，最多取 10 次；
+ * - 本人刚发的图片直接用本机文件显示，不等服务端生成缩略图；
+ * - 同时最多 4 个请求；缓存有上限，超出时丢掉最早的（释放 blob 地址），再显示时重新取。
+ * 浏览器端只放在内存里，不写本地存储。
+ */
+import { reactive } from 'vue'
+import { ApiError } from '@im/core'
+import { im } from '../client'
+
+export type ImageStatus = 'loading' | 'ready' | 'pending' | 'failed' | 'gone' | 'missing'
+
+export interface ImageEntry {
+  status: ImageStatus
+  url?: string
+  /** 本机文件生成的地址：缓存满了也不丢。 */
+  local?: boolean
+}
+
+type Kind = 'thumb' | 'original'
+
+const MAX_ENTRIES: Record<Kind, number> = { thumb: 300, original: 60 }
+const MAX_TRIES = 10
+const RETRY_MS = 2000
+const PARALLEL = 4
+
+const caches: Record<Kind, Map<number, ImageEntry>> = {
+  thumb: reactive(new Map()) as Map<number, ImageEntry>,
+  original: reactive(new Map()) as Map<number, ImageEntry>,
+}
+const tries = new Map<string, number>()
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+const queue: Array<() => Promise<void>> = []
+let running = 0
+let generation = 0
+
+/** 取图（测试里替换）：缩略图或原图的字节。 */
+export const imageFetchers = {
+  thumb: (fileId: number): Promise<Blob> => im.files.thumbnail(fileId),
+  original: (fileId: number): Promise<Blob> => im.files.previewContent(fileId),
+}
+
+/** 缓存里的状态（响应式）；没取过为 undefined。 */
+export function imageEntry(kind: Kind, fileId: number): ImageEntry | undefined {
+  return caches[kind].get(fileId)
+}
+
+/** 开始取图；取过的（在取、取到、取不到）不重复取，force 用于“重试”。 */
+export function loadImage(kind: Kind, fileId: number, force = false): void {
+  if (!fileId) return
+  const cache = caches[kind]
+  const cur = cache.get(fileId)
+  if (cur && !force) return
+  if (cur && (cur.status === 'loading' || cur.status === 'ready')) return
+  const key = `${kind}:${fileId}`
+  if (force) tries.delete(key)
+  clearTimeout(timers.get(key))
+  timers.delete(key)
+  cache.set(fileId, { status: cur?.status === 'pending' ? 'pending' : 'loading' })
+  enqueue(() => fetchOne(kind, fileId, key))
+}
+
+/** 本人刚发的图片：直接用本机文件，缩略图和原图都是它。 */
+export function rememberLocalImage(fileId: number, file: Blob): void {
+  if (!fileId) return
+  const url = URL.createObjectURL(file)
+  for (const kind of ['thumb', 'original'] as const) {
+    drop(kind, fileId)
+    caches[kind].set(fileId, { status: 'ready', url, local: true })
+  }
+}
+
+/** 退出登录：清空缓存，释放全部 blob 地址。 */
+export function clearImages(): void {
+  generation++
+  for (const timer of timers.values()) clearTimeout(timer)
+  timers.clear()
+  tries.clear()
+  queue.length = 0
+  const urls = new Set<string>()
+  for (const cache of Object.values(caches)) {
+    for (const e of cache.values()) if (e.url) urls.add(e.url)
+    cache.clear()
+  }
+  for (const url of urls) URL.revokeObjectURL(url)
+}
+
+function enqueue(job: () => Promise<void>): void {
+  queue.push(job)
+  pump()
+}
+
+function pump(): void {
+  while (running < PARALLEL && queue.length) {
+    const job = queue.shift()!
+    running++
+    void job().finally(() => {
+      running--
+      pump()
+    })
+  }
+}
+
+async function fetchOne(kind: Kind, fileId: number, key: string): Promise<void> {
+  const gen = generation
+  const cache = caches[kind]
+  try {
+    const blob = await imageFetchers[kind](fileId)
+    if (gen !== generation) return
+    tries.delete(key)
+    drop(kind, fileId)
+    cache.set(fileId, { status: 'ready', url: URL.createObjectURL(blob) })
+    trim(kind)
+  } catch (e) {
+    if (gen !== generation) return
+    const code = e instanceof ApiError ? e.code : ''
+    if (code === 'preview_not_ready') {
+      const n = (tries.get(key) ?? 0) + 1
+      tries.set(key, n)
+      if (n >= MAX_TRIES) {
+        cache.set(fileId, { status: 'failed' })
+        return
+      }
+      cache.set(fileId, { status: 'pending' })
+      timers.set(
+        key,
+        setTimeout(() => {
+          timers.delete(key)
+          if (gen === generation && cache.get(fileId)?.status === 'pending') enqueue(() => fetchOne(kind, fileId, key))
+        }, RETRY_MS),
+      )
+      return
+    }
+    cache.set(fileId, { status: code === 'file_gone' ? 'gone' : code === 'not_found' ? 'missing' : 'failed' })
+  }
+}
+
+/** 释放一项的 blob 地址（本机文件的地址缩略图和原图共用，两边都不用了才释放）。 */
+function drop(kind: Kind, fileId: number): void {
+  const e = caches[kind].get(fileId)
+  if (!e?.url) return
+  const other = caches[kind === 'thumb' ? 'original' : 'thumb'].get(fileId)
+  if (other?.url !== e.url) URL.revokeObjectURL(e.url)
+}
+
+function trim(kind: Kind): void {
+  const cache = caches[kind]
+  if (cache.size <= MAX_ENTRIES[kind]) return
+  for (const [id, e] of cache) {
+    if (cache.size <= MAX_ENTRIES[kind]) break
+    if (e.local || e.status === 'loading' || e.status === 'pending') continue
+    drop(kind, id)
+    cache.delete(id)
+  }
+}

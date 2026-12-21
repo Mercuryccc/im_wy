@@ -22,6 +22,52 @@ export { ConvApi } from './conv-api'
 export { OrgApi } from './org-api'
 export { SearchApi } from './search-api'
 export {
+  IMAGE_BOX,
+  IMAGE_EXTENSIONS,
+  STICKER_BOX,
+  STICKER_EXTENSIONS,
+  stickerProblem,
+  downloadListText,
+  fitImage,
+  formatEta,
+  formatSpeed,
+  isImageFile,
+  messageFile,
+  uploadView,
+} from './media'
+export type { MessageFile, UploadView } from './media'
+export { FileApi } from './file-api'
+export { Sha256, sha256Hex, toHex } from './sha256'
+export {
+  HASH_READ_SLICE,
+  blobSource,
+  defaultFileHasher,
+  hashInThread,
+  hashInWorker,
+  sha256Of,
+  type FileHasher,
+  type HashOptions,
+  type UploadSource,
+} from './file-hash'
+export {
+  CHUNK_RETRY_DELAYS,
+  UploadManager,
+  UploadTask,
+  decodeBitmap,
+  encodeBitmap,
+  fileExtension,
+  isTransient,
+  uploadErrorText,
+  uploadProblem,
+  type UploadJournal,
+  type UploadManagerOptions,
+  type UploadPhase,
+  type UploadPurpose,
+  type UploadRecord,
+  type UploadSnapshot,
+  type UploadTarget,
+} from './upload'
+export {
   SearchRunner,
   SEARCH_MAX_KEYWORD,
   SEARCH_TOTAL_CAP,

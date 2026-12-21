@@ -10,7 +10,7 @@ import type { IconName } from '../components/icons'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
-import { canOpenAdmin, connection, connectionLabel, hasAiEntry, me, openAiEntry, totalUnread, view } from '../im/session'
+import { avatarOf, canOpenAdmin, connection, connectionLabel, hasAiEntry, me, openAiEntry, totalUnread, view } from '../im/session'
 
 /** 管理后台应用的地址：开发时是另一个端口（5174），部署后由运维指到后台的路径。 */
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL ?? '/admin/'
@@ -141,6 +141,7 @@ function onItem(item: RailItem): void {
       <ImFace
         :name="me?.display_name ?? '我'"
         :size="36"
+        :user="me ? { id: me.id, avatar_ver: avatarOf(me.id) } : undefined"
       />
     </button>
   </nav>

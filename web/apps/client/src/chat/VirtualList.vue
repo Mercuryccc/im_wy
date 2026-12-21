@@ -52,6 +52,12 @@ const heights = new Map<string, number>()
 const observed = new Map<string, HTMLElement>()
 let prevKeys: string[] = []
 let stick = props.stickToBottom
+/**
+ * 列表自己设的滚动位置：随后到来的 scroll 事件不是用户滚的，不据此改贴底状态。
+ * 自己刚滚到底、scroll 事件还没到时，新行（比如刚发出的图片）先测出了实际高度，
+ * 这时按位置判断会差几十像素，误当成用户往上翻了，之后就不再跟随。
+ */
+let ownScrollTop: number | undefined
 let frame = 0
 let pendingTarget: string | undefined
 let pendingAnchor: { key: string; delta: number } | undefined
@@ -146,27 +152,33 @@ async function layout(): Promise<void> {
     if (idx >= 0) {
       pendingTarget = undefined
       stick = false
-      node.scrollTop = Math.max(0, offsets.value[idx]! - Math.min(200, viewH.value * 0.3))
+      setScrollTop(node, Math.max(0, offsets.value[idx]! - Math.min(200, viewH.value * 0.3)))
       top.value = node.scrollTop
       emit('reached', target)
       publish()
       return
     }
   }
-  if (stick) node.scrollTop = node.scrollHeight
+  if (stick) setScrollTop(node, node.scrollHeight)
   else if (anchor) {
     const idx = prevKeys.indexOf(anchor.key)
-    if (idx >= 0) node.scrollTop = Math.max(0, offsets.value[idx]! - anchor.delta)
+    if (idx >= 0) setScrollTop(node, Math.max(0, offsets.value[idx]! - anchor.delta))
   }
   top.value = node.scrollTop
   publish()
+}
+
+function setScrollTop(node: HTMLElement, value: number): void {
+  node.scrollTop = value
+  ownScrollTop = node.scrollTop
 }
 
 function onScroll(): void {
   const node = el.value
   if (!node) return
   top.value = node.scrollTop
-  stick = props.stickToBottom && isAtBottom()
+  if (node.scrollTop !== ownScrollTop) stick = props.stickToBottom && isAtBottom()
+  ownScrollTop = undefined
   publish()
   if (node.scrollTop < TOP_TRIGGER) emit('reachTop')
 }
@@ -250,7 +262,7 @@ watch(
 function scrollToBottom(): void {
   stick = true
   void nextTick(() => {
-    if (el.value) el.value.scrollTop = el.value.scrollHeight
+    if (el.value) setScrollTop(el.value, el.value.scrollHeight)
   })
 }
 
