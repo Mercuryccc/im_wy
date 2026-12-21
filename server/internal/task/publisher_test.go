@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"reflect"
 	"testing"
 	"time"
 
@@ -118,13 +119,19 @@ func TestPublisher(t *testing.T) {
 		{kindThumb.Queue, id2, kindThumb.Name, `{"blob":"b1"}`},
 	} {
 		d := get(t, ch, e.topo.Queue(want.queue), 5*time.Second)
-		if d.MessageId != want.id.String() || d.Type != want.kind || d.DeliveryMode != 2 || string(d.Body) != want.body {
+		if d.MessageId != want.id.String() || d.Type != want.kind || d.DeliveryMode != 2 || !sameJSON(d.Body, want.body) {
 			t.Errorf("消息 = id %s type %s mode %d body %s", d.MessageId, d.Type, d.DeliveryMode, d.Body)
 		}
 		if attempts(d.Headers) != 0 {
 			t.Errorf("新任务的失败次数 = %v", d.Headers[headerAttempts])
 		}
 	}
+}
+
+// sameJSON 按内容比较 JSON：MySQL 的 JSON 列取出时会重排格式（冒号后加空格、键重新排序）。
+func sameJSON(got []byte, want string) bool {
+	var a, b any
+	return json.Unmarshal(got, &a) == nil && json.Unmarshal([]byte(want), &b) == nil && reflect.DeepEqual(a, b)
 }
 
 // Run 在 Kick 后马上投递，ctx 结束后退出。
