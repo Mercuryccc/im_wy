@@ -15,7 +15,7 @@ CREATE TABLE upload_sessions (
   status           VARCHAR(10)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'challenge、uploading、completed',
   challenge_offset BIGINT         NULL,
   challenge_length BIGINT         NULL,
-  challenge_nonce  BINARY(32)     NULL,
+  challenge_nonce  VARBINARY(32)  NULL,
   chunk_size       BIGINT         NOT NULL,
   received         BLOB           NOT NULL,
   blob_id          BINARY(16)     NOT NULL,
