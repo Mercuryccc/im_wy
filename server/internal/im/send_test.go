@@ -50,6 +50,7 @@ type fakePusher struct {
 	mu      sync.Mutex
 	pushes  []pushRec
 	watched []watchRec
+	online  map[int64]bool // Push 时算作有在线终端的用户
 }
 
 // watchRec 是一次 PushWatchers：build 留着由测试按收件人调用。
@@ -65,11 +66,18 @@ func (p *fakePusher) PushWatchers(conv int64, t string, build func(int64) (any, 
 	p.watched = append(p.watched, watchRec{conv, t, build})
 }
 
-func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) {
+func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	m, _ := d.(protocol.Message)
 	p.pushes = append(p.pushes, pushRec{slices.Clone(users), t, m, d, except})
+	n := 0
+	for _, u := range users {
+		if p.online[u] {
+			n++
+		}
+	}
+	return n
 }
 
 type denyLimiter struct{}

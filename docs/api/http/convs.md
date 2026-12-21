@@ -1,6 +1,6 @@
 # 会话与群管理接口（/api/v1/convs）
 
-**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET`/`POST /api/v1/convs/{conv_id}/members`、`DELETE /api/v1/convs/{conv_id}/members/{user_id}`、`PUT`/`DELETE /api/v1/convs/{conv_id}/admins/{user_id}`、`POST /api/v1/convs/{conv_id}/transfer-owner`、`POST /api/v1/convs/{conv_id}/leave`、`POST /api/v1/convs/{conv_id}/dissolve`、`GET /api/v1/convs/{conv_id}/messages`、`GET /api/v1/convs/{conv_id}/reads`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），账号停用时的群主转让作为内部服务已实现，等停用账号的真实接口调用；其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
+**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET`/`POST /api/v1/convs/{conv_id}/members`、`DELETE /api/v1/convs/{conv_id}/members/{user_id}`、`PUT`/`DELETE /api/v1/convs/{conv_id}/admins/{user_id}`、`POST /api/v1/convs/{conv_id}/transfer-owner`、`POST /api/v1/convs/{conv_id}/leave`、`POST /api/v1/convs/{conv_id}/dissolve`、`GET /api/v1/convs/{conv_id}/messages`、`POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind`、`GET /api/v1/convs/{conv_id}/reads`、`GET /api/v1/convs/{conv_id}/files`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），账号停用时的群主转让作为内部服务已实现，等停用账号的真实接口调用；其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
 
 - 依据：技术设计「数据模型」（conversations、conversation\_members）「数据模型 · 关键设计」「消息同步」「通信协议 · REST 接口分组」，需求「即时通讯」「通讯录可见性规则」「组织架构」「性能与容量」，原型 GroupCreate、GroupSettings、ChatActions、Main、Contacts、AppMessages、MobileChats、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`。实时部分（发消息、推送、同步、已读、撤回、会话设置的多端同步、提醒未读的推送）在 [../ws.md](../ws.md)；消息结构和 system 事件在 [../messages.md](../messages.md)。
@@ -863,6 +863,16 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `POST …/leave`：并发退群、被移出后再退，返回 204，不再生成事件。
 - `POST …/dissolve`：群机器人随群停用、群空间的状态变化，分别由「开放平台与统一认证 · 群机器人」和「公告与文件库 · 公告、文件库与 Office 预览」接上。
 - 账号停用时的群主转让：内部服务 `im.Service.TransferOwnedGroups`，返回转让了的群和新群主，供停用操作写日志；每个群各用一个事务，在停用账号提交之后调用（见「待确认」2）。
+- `POST …/messages/{msg_id}/remind`：
+  - 请求体可以不带；`msg_id` 不是 UUIDv7 时回 `not_found`；
+  - 依次检查：在会话中 → 是群聊 → 消息在本会话、在本人可见范围内 → 不是 `system` → 没撤回 → 是本人发的 → 3 天内 → 算未读的人 → 30 分钟；
+  - 30 分钟的限制按消息计数放 Redis（令牌桶，每条消息 1 次、30 分钟补满），Redis 不可用时放行；`retry_after` 和 `Retry-After` 至少 1 秒；
+  - `online_count` 是本进程上有连接的人数（网关单活）。
+- `GET …/files`：
+  - `next_cursor` 是上一页最后一条的序号，客户端当作不透明字符串原样传回；`cursor` 不是正整数时 `fields.cursor` 为 `invalid`，`limit` 不在 0 到 200 之间时 `fields.limit` 为 `invalid`；
+  - 已退出、被移出、已解散的人也能列自己可见范围内的文件；
+  - 迁移 000019 给 messages 加 (conv_id, kind, seq) 索引，按类型倒序翻页时不用扫别的消息；
+  - 用户发文件消息要等「文件与截图 · 文件上传、加密存储与下载」接上 `msg.send`，在那之前列表是空的。
 - `POST /api/v1/convs/self`：两个终端同时第一次调用时只建一个，后到的返回 200。
 - `GET /api/v1/convs/common-groups`：`user_id` 缺少或不是正整数时回 `invalid_request`（`fields.user_id` 为 `required`）；对方不存在时返回空列表；群名相同的按会话 ID 排。
 - 序号：发消息时在同一事务里 `UPDATE conversations SET max_seq = LAST_INSERT_ID(max_seq + 1)`，会话行锁让同一会话的写入串行，序号连续无空洞；消息 ID 重复（含并发重发）时整个事务回滚、分配的序号作废，返回已有的那条。

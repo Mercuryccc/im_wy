@@ -49,6 +49,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/:conv_id/dissolve", h.noContent((*Service).Dissolve))
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
+	g.GET("/:conv_id/files", h.files)
+	g.POST("/:conv_id/messages/:msg_id/remind", h.remind)
 	g.PATCH("/:conv_id/settings", h.settings)
 }
 
@@ -56,6 +58,9 @@ func (h *Handler) Register(r *gin.Engine) {
 func (h *Handler) fail(c *gin.Context, err error) {
 	var e *Error
 	if errors.As(err, &e) {
+		if v, ok := e.Body.Details["retry_after"].(int); ok && e.Status == http.StatusTooManyRequests {
+			c.Header("Retry-After", strconv.Itoa(v))
+		}
 		httpapi.WriteError(c, e.Status, e.Body)
 		return
 	}
@@ -307,4 +312,31 @@ func (h *Handler) noContent(op func(*Service, context.Context, int64, int64) err
 			h.done(c, op(h.svc, c.Request.Context(), h.userID(c), id))
 		}
 	}
+}
+
+func (h *Handler) remind(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	var req protocol.MsgRemindRequest
+	if c.Request.ContentLength != 0 && !h.bindJSON(c, &req) { // 请求体可以不带
+		return
+	}
+	resp, err := h.svc.Remind(c.Request.Context(), h.userID(c), id, c.Param("msg_id"), req)
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) files(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "0"))
+	if err != nil {
+		h.fail(c, invalid("limit", "invalid"))
+		return
+	}
+	resp, err := h.svc.Files(c.Request.Context(), h.userID(c), id, protocol.ConvFilesQuery{Limit: limit, Cursor: c.Query("cursor")})
+	h.reply(c, http.StatusOK, resp, err)
 }

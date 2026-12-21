@@ -257,6 +257,11 @@ func (s *Store) MarkRead(ctx context.Context, convID, userID, seq int64) (bool, 
 	return n > 0, err
 }
 
+// FileMessages 返回序号在 (from, before) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
+func (s *Store) FileMessages(ctx context.Context, convID, from, before int64, n int) ([]db.FileMessagesRow, error) {
+	return s.q.FileMessages(ctx, db.FileMessagesParams{ConvID: convID, FromSeq: from, BeforeSeq: before, Limit: int32(n)}) //nolint:gosec // n 不超过 201
+}
+
 // MemberReads 返回在会话中的成员的已读位置，按用户 ID 排序。
 func (s *Store) MemberReads(ctx context.Context, convID int64) ([]protocol.ConvMemberRead, error) {
 	rows, err := s.q.MemberReads(ctx, convID)

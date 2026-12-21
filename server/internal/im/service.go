@@ -53,7 +53,8 @@ func (d OrgDirectory) Users(ctx context.Context, ids []int64) (map[int64]Person,
 
 // Pusher 推送给在线终端（gateway.Server 实现）。
 type Pusher interface {
-	Push(userIDs []int64, t string, d any, except *gateway.Conn)
+	// Push 推给这些用户的全部在线终端（跳过 except），返回推到了的用户数。
+	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
 	// PushWatchers 推给用 conv.watch 打开了该会话的终端，d 按终端的用户生成。
 	PushWatchers(convID int64, t string, build func(userID int64) (d any, ok bool))
 }

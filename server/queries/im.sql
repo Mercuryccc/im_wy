@@ -228,3 +228,12 @@ FROM conversations c
 JOIN conversation_members m ON m.conv_id = c.id AND m.user_id = c.owner_id
 WHERE c.owner_id = ? AND c.type = 'group' AND m.status = 'active' AND m.role = 'owner'
 ORDER BY c.id;
+
+-- name: FileMessages :many
+-- 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
+SELECT seq, id, sender_kind, sender_id, content, created_at
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND kind = 'file' AND recalled_at IS NULL
+  AND seq > sqlc.arg(from_seq) AND seq < sqlc.arg(before_seq)
+ORDER BY seq DESC
+LIMIT ?;
