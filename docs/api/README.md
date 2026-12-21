@@ -192,3 +192,4 @@
 | 账号、组织与登录 · 账号、登录与终端（客户端版本与下载） | http/client.md、README.md | `/api/v1/client` 有了真实实现（`server/internal/client`，读 `IM_CLIENT_DIR` 下的 release.json，启动时校验文件），状态改为「已实现」；新增「实现说明」（最低版本检查、根证书信息、频率限制要等其他交付项接上）、文件名规则和待确认 4。接口、字段和协议结构都没有改 |
 | 账号、组织与登录 · 组织、通讯录与可见性（通讯录与可见性） | http/org.md、README.md | `/api/v1/org` 的通讯录同步、部门、部门成员、人员资料、本人资料和改签名分机有了真实实现（`server/internal/org`，新表 departments、user\_departments、visibility\_rules、org\_state，users 加资料列）；http/org.md 状态改为「部分已实现」（头像、在线状态仍只有接口桩），新增「实现说明」和「待确认」1–4。接口、字段和协议结构都没有改 |
 | 账号、组织与登录 · 组织、通讯录与可见性（注册页的部门） | http/auth.md、http/org.md、README.md | 自助注册页的部门列表和提交时的部门校验改用组织模块的真实部门：启用中的部门隔离规则里的部门及其下级不列出；auth.md「实现说明」去掉“注册页的部门列表”一行。接口、字段和协议结构都没有改 |
+| 即时通讯 · Redis 与异步任务框架（连接与就绪检查） | http/monitor.md、README.md | `GET /readyz` 有了真实实现（`server/internal/health`）：MySQL、Redis、RabbitMQ 每项 2 秒超时、结果缓存 5 秒，不检查 Elasticsearch；monitor.md 状态改为「部分已实现」。im-server 新增环境变量 `IM_REDIS_ADDR`、`IM_REDIS_PASSWORD`、`IM_RABBITMQ_URL`。接口和协议结构都没有改 |

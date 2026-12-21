@@ -1,6 +1,6 @@
 // Package config 从环境变量读取服务配置。
 //
-// Redis、RabbitMQ、Elasticsearch 等连接配置随用到它们的交付项（「Redis 与异步任务框架」等）加入。
+// Elasticsearch 等连接配置随用到它们的交付项（「服务端搜索」等）加入。
 package config
 
 import (
@@ -28,6 +28,13 @@ type Config struct {
 	// ClientDir 是客户端目录：离线包里的发布清单 release.json 和安装包、签名、接入文档（docs/api/http/client.md）。
 	// 环境变量 IM_CLIENT_DIR；不设置时不提供客户端版本和安装包。服务器上的具体路径由「imctl、离线包、备份恢复与升级」定。
 	ClientDir string
+	// RedisAddr 是 Redis 地址（host:port），环境变量 IM_REDIS_ADDR；RedisPassword 是访问密码，环境变量 IM_REDIS_PASSWORD。
+	// 不开接口桩的 imserver serve 和 imserver worker 必须设置地址。密码不要写进日志。
+	RedisAddr     string
+	RedisPassword string
+	// RabbitMQURL 是 RabbitMQ 地址，例如 amqp://im:密码@127.0.0.1:5672/；环境变量 IM_RABBITMQ_URL。
+	// 不开接口桩的 imserver serve 和 imserver worker 必须设置。含口令，不要写进日志。
+	RabbitMQURL string
 }
 
 // FromEnv 读取环境变量，未设置的项用默认值。
@@ -51,6 +58,9 @@ func FromEnv() (Config, error) {
 	}
 	c.MySQLDSN = os.Getenv("IM_MYSQL_DSN")
 	c.ClientDir = os.Getenv("IM_CLIENT_DIR")
+	c.RedisAddr = os.Getenv("IM_REDIS_ADDR")
+	c.RedisPassword = os.Getenv("IM_REDIS_PASSWORD")
+	c.RabbitMQURL = os.Getenv("IM_RABBITMQ_URL")
 	switch v := os.Getenv("IM_STUBS"); v {
 	case "", "off", "false", "0":
 	case "on", "true", "1":

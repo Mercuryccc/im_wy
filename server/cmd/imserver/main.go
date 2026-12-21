@@ -25,7 +25,10 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/client"
 	"im/server/internal/config"
+	"im/server/internal/health"
 	"im/server/internal/httpapi"
+	"im/server/internal/kv"
+	"im/server/internal/mq"
 	"im/server/internal/mysql"
 	"im/server/internal/org"
 	"im/server/internal/stub"
@@ -85,6 +88,19 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := mysql.CheckMigrated(ctx, db); err != nil {
 			return err
 		}
+		kvc, mqc, err := openQueues(cfg, "im-server")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = kvc.Close(); _ = mqc.Close() }()
+		ready := health.New(
+			health.Check{Name: "mysql", Required: true, Probe: func(ctx context.Context) error {
+				var one int
+				return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
+			}},
+			health.Check{Name: "redis", Required: true, Probe: kvc.Ping},
+			health.Check{Name: "rabbitmq", Required: true, Probe: mqc.Ping},
+		)
 		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db)})
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Departments: orgSvc.Departments()})
 		rel, err := client.Load(cfg.ClientDir, slog.Default())
@@ -94,7 +110,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		defer func() { _ = rel.Close() }()
 		authH := auth.NewHandler(authSvc)
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
-		modules = append(modules, authH.Register, orgH.Register, client.NewHandler(rel, nil).Register)
+		modules = append(modules, ready.Register, authH.Register, orgH.Register, client.NewHandler(rel, nil).Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -128,6 +144,18 @@ func openDB(ctx context.Context, cfg config.Config) (*sql.DB, error) {
 		return nil, errors.New("没有设置 IM_MYSQL_DSN（MySQL 地址）；只联调接口桩时设置 IM_STUBS=on")
 	}
 	return mysql.Open(ctx, cfg.MySQLDSN)
+}
+
+// openQueues 返回 Redis 和 RabbitMQ 的客户端。两者都不在这里连通：暂时不可用时照常启动，
+// 由就绪检查报告，恢复后自动重连。name 是在 RabbitMQ 里显示的连接名。
+func openQueues(cfg config.Config, name string) (*kv.Client, *mq.Conn, error) {
+	if cfg.RedisAddr == "" {
+		return nil, nil, errors.New("没有设置 IM_REDIS_ADDR（Redis 地址）；只联调接口桩时设置 IM_STUBS=on")
+	}
+	if cfg.RabbitMQURL == "" {
+		return nil, nil, errors.New("没有设置 IM_RABBITMQ_URL（RabbitMQ 地址）；只联调接口桩时设置 IM_STUBS=on")
+	}
+	return kv.Open(cfg.RedisAddr, cfg.RedisPassword), mq.New(cfg.RabbitMQURL, name), nil
 }
 
 // migrateDB 把数据库迁移到最新版本。
