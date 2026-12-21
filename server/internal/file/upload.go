@@ -323,7 +323,7 @@ func (s *Service) uploadView(ctx context.Context, up db.UploadSession) (*protoco
 			Nonce: base64.StdEncoding.EncodeToString([]byte(up.ChallengeNonce.String))}
 	}
 	if up.Status == protocol.UploadStatusCompleted && up.FileID.Valid {
-		f, err := s.q.GetFile(ctx, up.FileID.Int64)
+		f, err := s.q.GetFile(ctx, db.GetFileParams{UserID: up.UserID, ID: up.FileID.Int64})
 		if err != nil {
 			return nil, err
 		}

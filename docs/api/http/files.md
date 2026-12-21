@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`）有了真实实现，见「实现说明」；其余是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`）和 `GET /api/v1/files/{file_id}` 有了真实实现，见「实现说明」；其余是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。
@@ -621,6 +621,12 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 整个过程锁住会话：同一会话同时完成的请求排队，后到的直接拿到结果。要把整个文件解密、校验再写一遍，开发机上约 650 MB/s（4 GB 约 6 秒），实际取决于服务器磁盘，客户端请求超时要留够。
   - 期间别人传完了相同内容的，用已有的 blob，自己拼好的那份删掉。
   - 这时已没有权限或不合策略的，会话保留，块不删。
+- 「访问权限」：
+  - 聊天文件按 files 记录所在的消息判断：本人当前在会话中且消息序号大于 `joined_seq`；群解散时的成员能访问 (`joined_seq`, `left_seq`] 里的；退群、被移出的不能访问。
+  - 发消息时绑定文件由「在消息里使用文件」接上，在那之前聊天文件都还没被引用，只有上传人能访问。
+  - 文件库文件、公告附件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前一律 `not_found`（现在也建不出来）；收藏的表情只有上传它的人能访问。
+  - 保留期由「保留期清理、后台任务与监控告警」接上，在那之前不会出现 `file_gone` 的 `expired`。
+  - `file_id` 不是正整数时也回 `not_found`。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：缩略图任务接上之前一律 `none`。
