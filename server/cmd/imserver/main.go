@@ -129,8 +129,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
+		disk, err := file.OpenDisk(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc})
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter()})
+			Limiter: kvc.Limiter(), Files: fileSvc})
 		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
@@ -139,11 +144,6 @@ func serve(ctx context.Context, cfg config.Config) error {
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
-		disk, err := file.OpenDisk(cfg.DataDir)
-		if err != nil {
-			return err
-		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc})
 		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
 			p := auth.CurrentPrincipal(c)
 			return p.UserID, p.DeviceID
