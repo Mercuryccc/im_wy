@@ -20,6 +20,34 @@ export { AuthApi } from './api'
 export { RestClient, ApiError, type FetchLike, type RestClientOptions, type RequestOptions, type QueryValue } from './rest'
 export { ConvApi } from './conv-api'
 export { OrgApi } from './org-api'
+export { SearchApi } from './search-api'
+export {
+  SearchRunner,
+  SEARCH_MAX_KEYWORD,
+  SEARCH_TOTAL_CAP,
+  HIGHLIGHT_START,
+  HIGHLIGHT_END,
+  normalizeKeyword,
+  keywordProblem,
+  splitHighlight,
+  markKeyword,
+  presetTimeRange,
+  customTimeRange,
+  formatResultTime,
+  formatTotal,
+  searchGroups,
+  type HighlightPart,
+  type SearchTimePreset,
+  type SearchTimeRange,
+  type SearchKind,
+  type SearchStatus,
+  type SearchBucket,
+  type SearchCriteria,
+  type SearchSnapshot,
+  type SearchRunnerOptions,
+  type SearchSource,
+  type SearchPage,
+} from './search'
 export { OrgBook, primaryMembership, membershipIn, isListedUser } from './contacts'
 export {
   UNKNOWN_MSG_TEXT,
@@ -37,6 +65,8 @@ export {
   dayLabel,
   systemMessageText,
   recallText,
+  formatFileSize,
+  fileBadge,
   conversationCaps,
   isConvActive,
   readonlyText,
@@ -47,6 +77,7 @@ export {
   type ConvCaps,
   type MentionName,
   type MessageRow,
+  type FileBadge,
   type SystemTextContext,
   type TextSegment,
 } from './present'

@@ -1,0 +1,425 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { OrgContact, SearchFileHit, SearchMessageHit } from '@im/protocol'
+import { customTimeRange, formatResultTime, presetTimeRange, type SearchBucket, type SearchSnapshot, type SearchStatus, type StoredMessage } from '@im/core'
+import { contact, track } from '../../test/support'
+
+// 搜索页从 session 拿关键词、会话范围、调度器和各种动作：整个换成本文件里的假货（本人固定是王强 9）
+const fake = vi.hoisted(() => ({
+  listeners: new Set<(snapshot: unknown) => void>(),
+  searcher: {
+    current: undefined as unknown,
+    search: vi.fn(),
+    cancel: vi.fn(),
+    loadMore: vi.fn(async () => {}),
+  },
+  /** 会话列表里的会话。 */
+  convs: [] as Array<{ id: number; type: string; name?: string; peer_user?: { id: number; display_name: string }; max_seq: number }>,
+  contacts: [] as OrgContact[],
+  bookSearch: vi.fn(),
+  loadMessageContext: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  locateMessage: vi.fn(async () => {}),
+  ensureConversation: vi.fn(async () => {}),
+  openDirect: vi.fn(async () => {}),
+  openConversation: vi.fn(async () => {}),
+}))
+
+vi.mock('../../im/session', async () => {
+  const { computed, ref } = await import('vue')
+  const names: Record<number, string> = { 9: '王强', 21: '李娜', 17: '张伟' }
+  return {
+    searchKeyword: ref(''),
+    searchConvId: ref(0),
+    searcher: {
+      get current() {
+        return fake.searcher.current
+      },
+      subscribe: (listener: (snapshot: unknown) => void) => {
+        fake.listeners.add(listener)
+        return () => {
+          fake.listeners.delete(listener)
+        }
+      },
+      search: fake.searcher.search,
+      cancel: fake.searcher.cancel,
+      loadMore: fake.searcher.loadMore,
+    },
+    aiAppId: computed(() => undefined),
+    avatarOf: () => undefined,
+    book: { search: fake.bookSearch, dept: () => undefined },
+    bookTick: computed(() => 0),
+    convEntries: computed(() => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 }))),
+    convDisplay: (entry: { conv: { name?: string; peer_user?: { display_name: string } } }) => ({
+      title: entry.conv.name ?? entry.conv.peer_user?.display_name ?? '',
+      preview: '',
+      time: 0,
+      mention: false,
+    }),
+    conversationOf: (id: number) => fake.convs.find((c) => c.id === id),
+    conversationPeople: vi.fn(async () => []),
+    ensureConversation: fake.ensureConversation,
+    loadMessageContext: fake.loadMessageContext,
+    locateMessage: fake.locateMessage,
+    meId: computed(() => 9),
+    names: computed(() => ({ nameOf: (id: number) => names[id], roleOf: () => undefined })),
+    openDirect: fake.openDirect,
+    openConversation: fake.openConversation,
+  }
+})
+
+import { searchConvId, searchKeyword } from '../../im/session'
+import SearchPane from '../SearchPane.vue'
+
+const S = '\uE000'
+const E = '\uE001'
+const KW = '评审'
+/** 一小时前：一定是“今天”；期望的时间用同一个函数算。 */
+const AT = Date.now() - 3_600_000
+const AT_TEXT = formatResultTime(AT)
+
+function bucket<T>(items: T[] = [], partial: Partial<SearchBucket<T>> = {}): SearchBucket<T> {
+  return {
+    status: 'ready',
+    items,
+    total: items.length,
+    totalCapped: false,
+    nextCursor: undefined,
+    loadingMore: false,
+    moreError: undefined,
+    degraded: false,
+    scanned: undefined,
+    suggest: [],
+    error: undefined,
+    ...partial,
+  }
+}
+
+function snap(partial: Partial<SearchSnapshot> = {}, keyword = KW): SearchSnapshot {
+  return { keyword, messages: bucket<SearchMessageHit>(), files: bucket<SearchFileHit>(), spaces: bucket<SearchFileHit>(), ...partial }
+}
+
+function emit(snapshot: SearchSnapshot): void {
+  fake.searcher.current = snapshot
+  for (const listener of fake.listeners) listener(snapshot)
+}
+
+function hit(partial: Partial<SearchMessageHit['message']> & { conv_id: number; seq: number; sender_id: number }): SearchMessageHit {
+  return {
+    message: {
+      id: `m${partial.seq}`,
+      sender_kind: 'user',
+      kind: 'text',
+      content: { text: '明天上午十点评审，地点三楼 301，记得带电脑。' },
+      hlc: String((BigInt(AT) << 16n) | BigInt(partial.seq)),
+      created_at: new Date(AT).toISOString(),
+      origin: 'online',
+      ...partial,
+    },
+    highlight: `明天的${S}${KW}${E}记得来`,
+  }
+}
+
+function fileHit(partial: Partial<SearchFileHit> & { id: number; name: string }): SearchFileHit {
+  return { file: { id: partial.id, name: partial.name, size: 180 * 1024, mime: 'application/pdf' }, name_highlight: partial.name, ...partial }
+}
+
+function stored(convId: number, seq: number, senderId: number, text: string): StoredMessage {
+  return {
+    conv_id: convId,
+    seq,
+    id: `m${seq}`,
+    sender_kind: senderId ? 'user' : 'system',
+    sender_id: senderId,
+    kind: 'text',
+    content: { text },
+    hlc: String((BigInt(AT) << 16n) | BigInt(seq)),
+    created_at: new Date(AT).toISOString(),
+  }
+}
+
+const groupConv = { id: 1024, type: 'group', name: '信息技术部', max_seq: 400 }
+const directConv = { id: 2048, type: 'direct', peer_user: { id: 17, display_name: '张伟' }, max_seq: 40 }
+
+function mountPane() {
+  return track(mount(SearchPane, { attachTo: document.body }))
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  fake.listeners.clear()
+  fake.searcher.current = snap({}, '')
+  searchKeyword.value = ''
+  searchConvId.value = 0
+  fake.convs.splice(0, fake.convs.length, groupConv, directConv, { id: 1030, type: 'group', name: '项目周会', max_seq: 20 })
+  fake.contacts.splice(0, fake.contacts.length, contact({ id: 21, display_name: '李娜' }), contact({ id: 17, display_name: '张伟' }))
+  fake.bookSearch.mockImplementation((q: string) => fake.contacts.filter((c) => c.display_name.includes(q)))
+  fake.loadMessageContext.mockResolvedValue([])
+})
+
+describe('搜索页', () => {
+  it('没有关键词时说明搜什么；会话内搜索写明在哪个会话里，也没有联系人页签', async () => {
+    const wrapper = mountPane()
+    expect(wrapper.find('.sqb').text()).toContain('搜索聊天记录和文件')
+    searchConvId.value = 1024
+    await nextTick()
+    expect(wrapper.find('.sqb').text()).toContain('在「信息技术部」里搜索')
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件'])
+    // 关键词为空也交给调度器：由它把结果清掉（它不会发请求，见 @im/core 的 search.test.ts）
+    expect(fake.searcher.search).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '', convId: 1024 }))
+  })
+
+  it('关键词、会话范围、发送人、时间变成一次搜索；默认最近 30 天', async () => {
+    mountPane()
+    searchKeyword.value = ' 评审 '
+    await nextTick()
+    expect(fake.searcher.search).toHaveBeenLastCalledWith({ keyword: ' 评审 ', convId: undefined, senderId: undefined, ...presetTimeRange('30d') })
+    searchConvId.value = 1024
+    await nextTick()
+    expect(fake.searcher.search).toHaveBeenLastCalledWith({ keyword: ' 评审 ', convId: 1024, senderId: undefined, ...presetTimeRange('30d') })
+  })
+
+  it('关键词超过 100 个字：提示删短，不列结果、不显示数量', () => {
+    searchKeyword.value = '字'.repeat(101)
+    const wrapper = mountPane()
+    expect(wrapper.find('.sqb').text()).toContain('关键词最多 100 个字')
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件', '联系人'])
+    expect(wrapper.find('.info.ctx').exists()).toBe(false)
+    expect(wrapper.find('.sqi').classes()).toContain('is-err')
+  })
+
+  it('消息结果：会话名、发送人、时间、高亮片段；默认选中第一条，右侧是命中前后的聊天', async () => {
+    fake.loadMessageContext.mockResolvedValue([
+      stored(1024, 355, 17, '前一条'),
+      stored(1024, 356, 21, '明天上午十点评审，地点三楼 301'),
+      stored(1024, 357, 9, '收到'),
+    ])
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap({ messages: bucket([hit({ conv_id: 1024, seq: 356, sender_id: 21 }), hit({ conv_id: 2048, seq: 12, sender_id: 17 })]) }))
+    await flushPromises()
+
+    const rows = wrapper.findAll('[role="option"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.find('.cb').text()).toBe(`信息技术部李娜${AT_TEXT}明天的评审记得来`)
+    expect(rows[0]!.find('mark').text()).toBe('评审')
+    expect(rows[1]!.find('.cb').text()).toBe(`张伟单聊${AT_TEXT}明天的评审记得来`)
+    expect(rows[0]!.attributes('aria-selected')).toBe('true')
+    expect(rows[1]!.attributes('aria-selected')).toBe('false')
+    expect(wrapper.find('.sqe').text()).toBe('共 2 条消息 · 按时间从近到远 · 点一条在右侧看前后的聊天')
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息2', '文件0', '联系人0'])
+
+    expect(fake.loadMessageContext).toHaveBeenCalledWith(1024, 356)
+    const ctx = wrapper.find('.info.ctx')
+    expect(ctx.find('.inh h2').text()).toBe('信息技术部')
+    expect(ctx.findAll('.bub').map((b) => b.text())).toEqual(['前一条', '明天上午十点评审，地点三楼 301', '收到'])
+    expect(ctx.find('.bub.hit mark').text()).toBe('评审')
+    expect(ctx.findAll('.mine')).toHaveLength(1)
+    // 另一个会话的结果不算“这个会话里的其他结果”
+    expect(ctx.find('.cxo .sech').text()).toBe('这个会话里的其他结果0')
+  })
+
+  it('点另一条：选中并换成它的上下文；“其他结果”能切回去；“定位到聊天”跳到聊天区的那条消息', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(
+      snap({
+        messages: bucket([
+          hit({ conv_id: 1024, seq: 356, sender_id: 21 }),
+          hit({ conv_id: 1024, seq: 300, sender_id: 17 }),
+          hit({ conv_id: 2048, seq: 12, sender_id: 17 }),
+        ]),
+      }),
+    )
+    await flushPromises()
+    const rows = wrapper.findAll('[role="option"]')
+    await rows[2]!.trigger('click')
+    await flushPromises()
+    expect(rows[2]!.attributes('aria-selected')).toBe('true')
+    expect(rows[0]!.attributes('aria-selected')).toBe('false')
+    expect(fake.loadMessageContext).toHaveBeenLastCalledWith(2048, 12)
+    expect(wrapper.find('.info.ctx .inh h2').text()).toBe('张伟')
+
+    await wrapper.find('.info.ctx .btn-p').trigger('click')
+    expect(fake.locateMessage).toHaveBeenCalledWith(2048, 12, 'm12')
+
+    // 回到群里的第一条：同一个会话的另一条结果列在“其他结果”里，点它切过去
+    await rows[0]!.trigger('click')
+    await flushPromises()
+    const other = wrapper.find('.info.ctx .sm1')
+    expect(other.find('small').text()).toBe(`张伟 · ${AT_TEXT}`)
+    await other.trigger('click')
+    expect(rows[1]!.attributes('aria-selected')).toBe('true')
+  })
+
+  it('列表里的 ↑ ↓ 移动选中项', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap({ messages: bucket([hit({ conv_id: 1024, seq: 356, sender_id: 21 }), hit({ conv_id: 2048, seq: 12, sender_id: 17 })]) }))
+    await flushPromises()
+    const rows = wrapper.findAll('[role="option"]')
+    await rows[0]!.trigger('keydown', { key: 'ArrowDown' })
+    expect(rows[1]!.attributes('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(rows[1]!.element)
+  })
+
+  it('搜到了但是没有结果：空态；会话内搜索退回 MySQL 时另加一条提示', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap())
+    await flushPromises()
+    expect(wrapper.find('.sqb').text()).toContain('没有找到消息')
+    expect(wrapper.find('.sqb').text()).toContain('没有找到包含“评审”的消息')
+    expect(wrapper.find('.info.ctx').exists()).toBe(false)
+
+    emit(snap({ messages: bucket([hit({ conv_id: 1024, seq: 356, sender_id: 21 })], { degraded: true, scanned: 10000 }) }))
+    await flushPromises()
+    expect(wrapper.find('.note.s-info').text()).toBe('搜索服务暂不可用。只搜索了这个会话最近 1 万条消息')
+  })
+
+  it.each<[SearchStatus, Partial<Omit<SearchBucket<SearchMessageHit>, 'items'>>, string]>([
+    ['too-broad', { suggest: ['conv_id'] }, '结果过多，请缩小范围。可以限定会话'],
+    ['unavailable', {}, '搜索服务暂不可用。会话内搜索仍然可用'],
+    ['rate-limited', {}, '搜索过于频繁'],
+    ['not-member', {}, '只能搜索你参与的会话'],
+    ['failed', { error: '网络开小差了' }, '网络开小差了'],
+  ])('状态 %s：显示对应的提示', async (status, patch, text) => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap({ messages: bucket<SearchMessageHit>([], { status, ...patch }) }))
+    await flushPromises()
+    expect(wrapper.find('.sqb').text()).toContain(text)
+    expect(wrapper.find('[role="option"]').exists()).toBe(false)
+  })
+
+  it('文件页签：聊天文件、文件库文件分组显示，带正文里的命中片段', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(
+      snap({
+        files: bucket([
+          fileHit({
+            id: 5200,
+            name: `V1 技术设计${S}评审${E}意见.docx`,
+            conv_id: 1024,
+            msg_id: 'm20',
+            seq: 20,
+            sender_kind: 'user',
+            sender_id: 17,
+            sent_at: new Date(AT).toISOString(),
+            content_highlights: [`第 3 页：${S}评审${E}意见如下`],
+          }),
+        ]),
+        spaces: bucket(
+          [fileHit({ id: 5601, name: '评审会议纪要.pdf', space_id: 3, entry_id: 9, path: '技术方案/评审', modified_by: 21, modified_at: new Date(AT).toISOString() })],
+          { total: 1 },
+        ),
+      }),
+    )
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息0', '文件2', '联系人0'])
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+
+    expect(wrapper.findAll('.sq-gl').map((h) => h.text())).toEqual(['聊天文件', '文件库文件'])
+    const rows = wrapper.findAll('.rf')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.find('.cb').text()).toBe(`V1 技术设计评审意见.docx信息技术部 · 张伟 · ${AT_TEXT} · 180 KB正文第 3 页：评审意见如下`)
+    expect(rows[0]!.find('.cn mark').text()).toBe('评审')
+    expect(rows[0]!.find('.fi').classes()).toContain('doc')
+    expect(rows[1]!.find('.cb').text()).toBe(`评审会议纪要.pdf技术方案/评审 · 李娜 · ${AT_TEXT} · 180 KB`)
+    expect(rows[1]!.find('.fi').classes()).toContain('pdf')
+    expect(rows[0]!.findAll('.fa button').map((b) => b.text())).toEqual(['预览', '下载'])
+    expect(wrapper.find('.info.ctx').exists()).toBe(false)
+  })
+
+  it('联系人页签：通讯录里的人和会话列表里的群，点一行就打开', async () => {
+    searchKeyword.value = '项目'
+    const wrapper = mountPane()
+    await wrapper.findAll('[role="tab"]')[2]!.trigger('click')
+    expect(wrapper.find('[aria-label="群聊"]').text()).toContain('项目周会')
+    expect(wrapper.find('[aria-label="群聊"]').text()).toContain('0 人 · 群聊')
+    await wrapper.find('[aria-label="群聊"] button').trigger('click')
+    expect(fake.openConversation).toHaveBeenCalledWith(1030)
+
+    searchKeyword.value = '李'
+    await nextTick()
+    expect(wrapper.find('[aria-label="联系人"]').text()).toContain('李娜')
+    expect(wrapper.find('[aria-label="联系人"]').text()).toContain('发消息')
+    await wrapper.find('[aria-label="联系人"] button').trigger('click')
+    expect(fake.openDirect).toHaveBeenCalledWith(21)
+  })
+
+  it('筛选里的“会话”选一个会话：搜索限定到它，并记到 session 的会话范围里', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    await wrapper.find('.flt button.ipt').trigger('click')
+    await flushPromises()
+    const option = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.includes('项目周会'))
+    option!.click()
+    await flushPromises()
+    expect(searchConvId.value).toBe(1030)
+    expect(fake.searcher.search).toHaveBeenLastCalledWith(expect.objectContaining({ convId: 1030 }))
+    expect(wrapper.find('.flt button.ipt').text()).toBe('项目周会')
+  })
+
+  it('自定义时间填错时不搜，提示改日期；两个都不填是全部时间', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    await wrapper.find('select').setValue('custom')
+    const dates = wrapper.findAll('input[type="date"]')
+    await dates[0]!.setValue('2026-12-20')
+    await dates[1]!.setValue('2026-12-01')
+    // 只填了起始日期时搜了一次；截止日期一填变成起始晚于截止，就不再搜
+    expect(fake.searcher.search).toHaveBeenLastCalledWith({ keyword: KW, convId: undefined, senderId: undefined, ...customTimeRange('2026-12-20', '') })
+    const calls = fake.searcher.search.mock.calls.length
+    expect(fake.searcher.cancel).toHaveBeenCalled()
+    expect(wrapper.find('.sqb').text()).toContain('时间范围不对')
+    expect(wrapper.find('.sq-dh').text()).toBe('日期不对，或者起始日期晚于截止日期')
+    expect(fake.searcher.search.mock.calls.length).toBe(calls)
+
+    await dates[0]!.setValue('')
+    await dates[1]!.setValue('')
+    expect(fake.searcher.search).toHaveBeenLastCalledWith({ keyword: KW, convId: undefined, senderId: undefined })
+  })
+
+  it('结果里有不在会话列表里的会话：去取它的资料；取到之前这一行只写“会话”', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    expect(fake.ensureConversation).not.toHaveBeenCalled()
+    emit(snap({ messages: bucket([hit({ conv_id: 9900, seq: 5, sender_id: 21 }), hit({ conv_id: 1024, seq: 356, sender_id: 21 })]) }))
+    await flushPromises()
+    expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(9900)
+    expect(wrapper.findAll('[role="option"] .cn').map((n) => n.text())).toEqual(['会话', '信息技术部'])
+  })
+
+  it('打开搜索页时结果已经在（回到搜索页）：不在会话列表里的会话也去取资料', async () => {
+    searchKeyword.value = KW
+    fake.searcher.current = snap({ messages: bucket([hit({ conv_id: 9900, seq: 5, sender_id: 21 })]) })
+    const wrapper = mountPane()
+    await flushPromises()
+    expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(9900)
+    expect(wrapper.find('[role="option"] .cn').text()).toBe('会话')
+  })
+
+  it('还有下一页时可以加载更多', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    emit(snap({ messages: bucket([hit({ conv_id: 1024, seq: 356, sender_id: 21 })], { total: 80, nextCursor: '50' }) }))
+    await flushPromises()
+    await wrapper.find('.sq-more').trigger('click')
+    expect(fake.searcher.loadMore).toHaveBeenCalledWith('messages')
+  })
+
+  it('Esc：有关键词时先清空，没有关键词时取消搜索（回到原来那一页）', async () => {
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    const input = wrapper.find('.sqi input')
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(searchKeyword.value).toBe('')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    await wrapper.find('.sqh .btn-g').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(2)
+  })
+})

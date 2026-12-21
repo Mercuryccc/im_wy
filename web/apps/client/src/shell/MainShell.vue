@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 主界面外壳（原型 frames.html 的桌面窗口）：标题栏 + 导航栏 + 二级栏 + 工作区（.sheet）。
- * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；个人设置。
+ * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -17,6 +17,7 @@ import { APP_VERSION } from '../client'
 import { logout } from '../im/session'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
+import SearchPane from '../search/SearchPane.vue'
 import FeedbackHost from './FeedbackHost.vue'
 import NavRail from './NavRail.vue'
 import TitleBar from './TitleBar.vue'
@@ -26,12 +27,14 @@ import {
   avatarOf,
   book,
   bookTick,
+  closeSearch,
   connectionLabel,
   convDisplay,
   convEntries,
   hideConversation,
   openConversation,
   openDirect,
+  openSearch,
   openSelfConv,
   setMuted,
   setPinned,
@@ -45,8 +48,22 @@ const wide = ref(window.innerWidth >= WIDE)
 function onResize(): void {
   wide.value = window.innerWidth >= WIDE
 }
-onMounted(() => window.addEventListener('resize', onResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  window.addEventListener('keydown', onKeydown)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('keydown', onKeydown)
+})
+
+/** Ctrl / Cmd K 打开搜索页（标题栏搜索框的快捷键）；浏览器默认把它交给地址栏，先拦下来。 */
+function onKeydown(e: KeyboardEvent): void {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    openSearch()
+  }
+}
 
 const groupCreateOpen = ref(false)
 /** 从会话列表打开的群设置（不一定是当前打开的会话）。 */
@@ -79,7 +96,7 @@ function openGroupSettings(convId: number): void {
       <NavRail />
 
       <ConversationList
-        v-if="view === 'messages'"
+        v-if="view === 'messages' || view === 'search'"
         :entries="convEntries"
         :active-id="activeConvId"
         :display="convDisplay"
@@ -93,6 +110,7 @@ function openGroupSettings(convId: number): void {
         @mute="setMuted"
         @group-settings="openGroupSettings"
         @hide="hideConversation"
+        @search-messages="openSearch({ keyword: $event })"
       />
       <ContactsTree
         v-else-if="view === 'contacts'"
@@ -124,6 +142,10 @@ function openGroupSettings(convId: number): void {
             </div>
           </main>
         </template>
+        <SearchPane
+          v-else-if="view === 'search'"
+          @close="closeSearch"
+        />
         <ContactsPane v-else-if="view === 'contacts'" />
         <SettingsPane v-else />
 

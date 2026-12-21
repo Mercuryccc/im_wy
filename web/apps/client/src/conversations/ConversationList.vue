@@ -3,7 +3,8 @@
  * 会话列表（二级栏，原型 ModeLight 的 .cl）：
  * 标题行 + 搜索 + 会话行（头像 44、标题、时间、置顶 / 免打扰图标、最后一条、未读数）。
  * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、群设置、从列表移除。
- * 搜索：按标题过滤会话；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口。
+ * 搜索：按标题过滤会话；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口；
+ * 关键词非空时给出“到搜索页搜聊天记录和文件”的入口。
  * 只负责显示和抛出事件，数据与动作在容器（MainShell）里接 session。
  */
 import { computed, ref } from 'vue'
@@ -41,6 +42,8 @@ const emit = defineEmits<{
   mute: [convId: number, muted: boolean]
   groupSettings: [convId: number]
   hide: [convId: number]
+  /** 到搜索页用这个关键词搜聊天记录和文件。 */
+  searchMessages: [keyword: string]
 }>()
 
 const query = ref('')
@@ -326,6 +329,35 @@ function closeMenu(): void {
       </div>
 
       <div
+        v-if="keyword"
+        role="listitem"
+        class="ci hit"
+      >
+        <button
+          type="button"
+          class="ci-main"
+          @click="emit('searchMessages', keyword)"
+        >
+          <span
+            class="go"
+            aria-hidden="true"
+          >
+            <ImIcon
+              name="search"
+              :size="18"
+            />
+          </span>
+          <span class="cb">
+            <span class="cr">
+              <span class="cnw"><span class="cn ell">在聊天记录和文件里搜索</span></span>
+            </span>
+            <span class="cr"><span class="cp ell">找到“{{ keyword }}”出现过的消息和文件</span></span>
+          </span>
+          <span class="lk">搜索</span>
+        </button>
+      </div>
+
+      <div
         v-if="!filtered.length && !contactHits.length && !selfHit"
         class="emp cl-empty"
       >
@@ -469,6 +501,18 @@ function closeMenu(): void {
 }
 .cv-menu {
   min-width: 200px;
+}
+/* 搜索入口的占位标识 */
+.go {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 25%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gs);
+  color: var(--ink3);
 }
 .cl-empty {
   padding-top: 32px;

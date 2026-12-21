@@ -30,6 +30,7 @@ import {
   locateTarget,
   meId,
   names,
+  openSearch,
   originalText,
   recall,
   remindUnread,
@@ -266,7 +267,7 @@ function reedit(text: string): void {
             class="ib"
             aria-label="搜索聊天记录"
             title="搜索聊天记录"
-            @click="pending('搜索聊天记录')"
+            @click="openSearch({ convId })"
           >
             <ImIcon
               name="search"

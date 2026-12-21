@@ -4,7 +4,8 @@
  * 用途：本机没有 Go、起不了 `make stub` 时也能把界面跑起来看效果、和原型比对。
  * 行为照 docs/api/stub.md 与 http/convs.md、http/org.md 的草案，数据在内存里：
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
- * 会话与群管理、通讯录同步、在线状态。不模拟：限流、system 消息的完整推送范围、文件、AI、卡片更新。
+ * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；假后端里没有文件，文件搜索总是空）。
+ * 不模拟：限流、system 消息的完整推送范围、文件、AI、卡片更新。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
  */
@@ -422,6 +423,50 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   }
   if (path === '/api/v1/org/presence/me' && method === 'PUT') return json({ user_id: me.id, status: body.status, note: body.note, manual: true })
   if (path === '/api/v1/org/presence/idle') return new Response(null, { status: 204 })
+  // 搜索（search.md）：只搜本人参与的会话里的文字消息，不区分大小写，片段里用标记标出第一处命中；
+  // 按时间从近到远，游标是偏移量。不模拟：结果过多、服务不可用、频率限制、数量上限。
+  if (path === '/api/v1/search/messages' || path === '/api/v1/search/files') {
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+    const convId = Number(url.searchParams.get('conv_id') ?? 0)
+    const senderId = Number(url.searchParams.get('sender_id') ?? 0)
+    const from = Date.parse(url.searchParams.get('from') ?? '')
+    const to = Date.parse(url.searchParams.get('to') ?? '')
+    if (!q) return fail(422, 'invalid_param', '关键词不能为空')
+    if (path.endsWith('/files')) return json({ items: [], next_cursor: '', total: 0, total_capped: false })
+    const inTime = (iso?: string): boolean => {
+      const t = Date.parse(iso ?? '')
+      return (Number.isNaN(from) || t >= from) && (Number.isNaN(to) || t < to)
+    }
+    const hits: Array<{ message: Message; highlight: string }> = []
+    for (const conv of convs.values()) {
+      const ms = conv.members.get(me.id)
+      // 已退出、被移出的只能搜到离开前的消息
+      if (!ms || (convId && conv.id !== convId)) continue
+      for (const m of messages.get(conv.id) ?? []) {
+        if (m.recalled || m.sender_kind === 'system' || m.kind !== 'text') continue
+        if (m.seq > (ms.left_seq ?? conv.seq) || (senderId && m.sender_id !== senderId) || !inTime(m.created_at)) continue
+        const text = String((m.content as TextContent).text ?? '')
+        const at = text.toLowerCase().indexOf(q)
+        if (at < 0) continue
+        const start = Math.max(0, at - 20)
+        const end = Math.min(text.length, at + q.length + 30)
+        const snippet = (start > 0 ? '…' : '') + text.slice(start, at) + '\uE000' + text.slice(at, at + q.length) + '\uE001' + text.slice(at + q.length, end) + (end < text.length ? '…' : '')
+        hits.push({ message: m, highlight: snippet })
+      }
+    }
+    const byNewest = (a: { message: Message }, b: { message: Message }): number => (BigInt(b.message.hlc) > BigInt(a.message.hlc) ? 1 : -1)
+    hits.sort(byNewest)
+    const limit = Math.min(Number(url.searchParams.get('limit') ?? 50), 50)
+    const offset = Number(url.searchParams.get('cursor') ?? 0)
+    return json({
+      items: hits.slice(offset, offset + limit),
+      next_cursor: offset + limit < hits.length ? String(offset + limit) : '',
+      total: hits.length,
+      total_capped: false,
+      degraded: false,
+      scanned: 0,
+    })
+  }
   let match = /^\/api\/v1\/org\/users\/(\d+)$/.exec(path)
   if (match) {
     const user = users.get(Number(match[1]))

@@ -50,8 +50,10 @@ const badgeText = computed(() => {
   return n > 99 ? '99+' : String(n)
 })
 
-/** 当前页对应的导航项（工作台、文件库、AI 助手都不是独立的页）。 */
-const currentKey = computed(() => (view.value === 'messages' ? 'messages' : view.value === 'contacts' ? 'contacts' : undefined))
+/** 当前页对应的导航项（工作台、文件库、AI 助手都不是独立的页；搜索页的左栏仍是会话列表，算在消息页里）。 */
+const currentKey = computed(() =>
+  view.value === 'messages' || view.value === 'search' ? 'messages' : view.value === 'contacts' ? 'contacts' : undefined,
+)
 
 function badgeClass(n?: number): string {
   return n !== undefined && n > 99 ? 'wide' : ''
@@ -69,6 +71,11 @@ function onItem(item: RailItem): void {
       return
     }
     openAiEntry()
+    return
+  }
+  // 搜索页里点“消息”回到消息页
+  if (view.value === 'search' && item.key === 'messages') {
+    view.value = 'messages'
     return
   }
   view.value = item.key as 'messages' | 'contacts'
