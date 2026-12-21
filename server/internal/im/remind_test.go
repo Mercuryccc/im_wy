@@ -37,7 +37,6 @@ func (l *onceLimiter) Allow(_ context.Context, name, subject string, _ kv.Limit,
 func TestRemind(t *testing.T) {
 	e := newSendEnv(t)
 	ctx := context.Background()
-	e.svc.limiter = &onceLimiter{used: map[string]bool{}}
 	e.push.online = map[int64]bool{3: true}
 	e.dir.disabled[5] = true
 	g := newGroup(t, e.svc.store, 1, 2, 3, 4, 5)
@@ -46,6 +45,7 @@ func TestRemind(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	e.svc.limiter = &onceLimiter{used: map[string]bool{}} // 发完再换：发消息也走限频
 	e.exec(t, "UPDATE conversation_members SET read_seq = 1 WHERE conv_id = ? AND user_id = 2", g)
 	e.exec(t, "INSERT INTO conversation_members (conv_id, user_id, role, status, joined_seq, joined_at) VALUES (?, 6, 'member', 'active', 1, ?)", g, t0)
 	remind := func(n int, ids ...int64) (*protocol.MsgRemindResponse, error) {
