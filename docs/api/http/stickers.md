@@ -1,6 +1,6 @@
 # 收藏表情接口（/api/v1/stickers）
 
-**状态**：部分已实现：`GET`、`POST /api/v1/stickers` 已实现（`server/internal/file`，见「实现说明」），删除和排序还是接口桩；桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」，使用方 C 的「文件与截图 · 文件与图片消息」、B 的「文件与截图 · 文件、图片与拍照」。
+**状态**：已实现（`server/internal/file`，见「实现说明」）；接口桩仍保留，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」，使用方 C 的「文件与截图 · 文件与图片消息」、B 的「文件与截图 · 文件、图片与拍照」。
 
 - 依据：需求「即时通讯」（头像与表情包、自定义表情包：把本地图片或收到的表情加入自己的表情，可删除、调整顺序，各端同步）。
 - 结构定义在 `server/internal/protocol/sticker.go`；表情消息 `sticker` 的内容在 [../messages.md](../messages.md#sticker)，文件上传在 [files.md](files.md)。
@@ -116,12 +116,14 @@
 
 ## 实现说明
 
-- 存放在表 `user_stickers`（迁移 000024）：每人每个 blob 一行，用来判断“内容相同的已在列表里”；顺序存在 `position` 列，新加的取当前最小值减 1。
+- 存放在表 `user_stickers`（迁移 000024）：每人每个 blob 一行，用来判断“内容相同的已在列表里”；顺序存在 `position` 列，新加的取当前最小值减 1，整体排序时改成 0、1、2……
 - `POST`：
   - 按 `file_id` 必填 → 本人能访问（无权访问、已撤回都回 `not_found`）→ 扩展名是 GIF、PNG、JPG、WebP → 不超过 1 MB → 读得出宽高 → 已在列表里 → 数量上限的顺序检查。大小先于读图片检查，所以超过 1 MB 的坏图片回 `file_too_large`。
   - JPG、PNG、GIF 用 Go 标准库读图片头；WebP 从 RIFF 文件头的 VP8X、VP8、VP8L 块读宽高，不解码图片。
-  - 加入时锁住本人的全部收藏，同一个人同时加入不会超过上限。
-  - `stickers_changed` 在事务提交后推；再加一次已有的不推。
+  - 加入、排序时锁住本人的全部收藏，同一个人同时加入不会超过上限。
+- `DELETE`：删本人的；这个 ID 是别人的收藏时回 `not_found`，不存在时（含已删除的）回 204，因为已删除的分不出原来是谁的。删掉的收藏留下的 `sticker` 文件记录，由无引用清理删除（[files.md](files.md#保留期与清理)）。
+- `PUT …/order`：`ids` 缺少时 `fields.ids` 为 `required`，不完整、重复或有别人的为 `mismatch`，都带 `details.expected`。
+- `stickers_changed` 在事务提交后推；再加一次已有的不推。
 
 ## 可调的默认值
 

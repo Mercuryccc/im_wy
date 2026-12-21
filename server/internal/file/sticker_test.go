@@ -3,10 +3,12 @@ package file
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/png"
+	"strconv"
 	"testing"
 
 	"im/server/internal/db"
@@ -128,6 +130,30 @@ func TestStickers(t *testing.T) {
 		}
 	}
 
+	// 排序：必须恰好是当前的全部
+	if err := e.svc.OrderStickers(ctx, 1, []int64{got.ID, fromMsg.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := e.svc.Stickers(ctx, 1); list.Items[0].ID != got.ID {
+		t.Errorf("排序后 = %+v", list.Items)
+	}
+	for _, ids := range [][]int64{nil, {got.ID}, {got.ID, got.ID}, {got.ID, fromMsg.ID + 99}} {
+		d := wantCode(t, e.svc.OrderStickers(ctx, 1, ids), protocol.CodeInvalidRequest)
+		if b, _ := json.Marshal(d["expected"]); string(b) != "["+strconv.FormatInt(got.ID, 10)+","+strconv.FormatInt(fromMsg.ID, 10)+"]" {
+			t.Errorf("%v 的 expected = %s", ids, b)
+		}
+	}
+	// 删除：重复删除也成功，别人的是 not_found
+	wantCode(t, e.svc.DeleteSticker(ctx, 2, got.ID), protocol.CodeNotFound)
+	for range 2 {
+		if err := e.svc.DeleteSticker(ctx, 1, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, _ := e.svc.Stickers(ctx, 1); len(list.Items) != 1 {
+		t.Errorf("删除后 = %+v", list.Items)
+	}
+
 	// 上限
 	for i := range protocol.StickerMaxCount {
 		e.exec(t, "INSERT INTO user_stickers (user_id, file_id, blob_id, width, height, position, created_at) VALUES (3, 1, ?, 1, 1, ?, ?)",
@@ -141,5 +167,8 @@ func TestStickers(t *testing.T) {
 	h := e.router()
 	if w := do(t, h, "GET", "/api/v1/stickers", nil, map[string]string{"X-User": "1"}); w.Code != 200 {
 		t.Errorf("GET = %d", w.Code)
+	}
+	if w := do(t, h, "DELETE", "/api/v1/stickers/x", nil, nil); w.Code != 404 {
+		t.Errorf("坏 ID = %d", w.Code)
 	}
 }
