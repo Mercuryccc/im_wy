@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ConvApi } from './conv-api'
+import { FileApi } from './file-api'
 import { OrgApi } from './org-api'
 import { ApiError, RestClient, type FetchLike } from './rest'
 
@@ -110,5 +111,44 @@ describe('ConvApi / OrgApi', () => {
     expect(calls).toHaveLength(3)
     expect(items).toHaveLength(3)
     expect(calls[2]?.query.match(/user_ids=([^&]*)/)![1]!.split('%2C')).toHaveLength(201)
+  })
+
+  it('代理返回 HTML 错误页时按 internal 抛 ApiError（不是 JSON 解析错误）', async () => {
+    const { fetcher } = recorder({
+      'GET /api/v1/files/policy': () => new Response('<html>502 Bad Gateway</html>', { status: 502 }),
+      'GET /api/v1/files/1/thumbnail': () => new Response('<html>504</html>', { status: 504 }),
+    })
+    const api = new FileApi(new RestClient({ fetcher }))
+    await expect(api.policy()).rejects.toMatchObject({ status: 502, code: 'internal' })
+    await expect(api.thumbnail(1)).rejects.toMatchObject({ status: 504, code: 'internal' })
+  })
+
+  it('分块上传：请求体是原始字节，带 X-Chunk-SHA256，不是 JSON', async () => {
+    const { calls, fetcher } = recorder({
+      'PUT /api/v1/files/uploads/up_1/chunks/3': { index: 3, received_count: 4, chunk_count: 9 },
+      'POST /api/v1/files/uploads/up_1/complete': { upload_id: 'up_1', status: 'completed' },
+      'DELETE /api/v1/files/uploads/up_1': () => new Response(null, { status: 204 }),
+      'POST /api/v1/stickers': { id: 501 },
+      'PUT /api/v1/stickers/order': () => new Response(null, { status: 204 }),
+    })
+    const api = new FileApi(new RestClient({ fetcher, getToken: () => 'at_x' }))
+    const body = new Uint8Array([1, 2, 3]).buffer
+    await api.putChunk('up_1', 3, body, 'ab'.repeat(32))
+    await api.complete('up_1')
+    await api.cancelUpload('up_1')
+    await api.addSticker(90211)
+    await api.orderStickers([502, 501])
+    expect(calls[0]?.body).toBe(body)
+    expect(calls[0]?.headers).toEqual({ 'Content-Type': 'application/octet-stream', 'X-Chunk-SHA256': 'ab'.repeat(32), Authorization: 'Bearer at_x' })
+    expect(calls[1]?.body).toBeUndefined()
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      'PUT /api/v1/files/uploads/up_1/chunks/3',
+      'POST /api/v1/files/uploads/up_1/complete',
+      'DELETE /api/v1/files/uploads/up_1',
+      'POST /api/v1/stickers',
+      'PUT /api/v1/stickers/order',
+    ])
+    expect(calls[3]?.body).toEqual({ file_id: 90211 })
+    expect(calls[4]?.body).toEqual({ ids: [502, 501] })
   })
 })

@@ -101,12 +101,8 @@ export class RestClient {
   private async parse<T>(res: Response): Promise<T> {
     if (res.status === 204) return undefined as T
     const text = await res.text()
-    const parsed: unknown = text ? JSON.parse(text) : undefined
-    if (!res.ok) {
-      const err = (parsed as ErrorBody | undefined)?.err
-      throw new ApiError(res.status, err?.code ?? 'internal', err?.msg ?? `请求失败（${res.status}）`, err?.details)
-    }
-    return parsed as T
+    if (!res.ok) throw errorOf(res.status, text)
+    return (text ? JSON.parse(text) : undefined) as T
   }
 
   async request<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
@@ -138,17 +134,19 @@ export class RestClient {
   async blob(path: string, query?: QueryParams): Promise<Blob> {
     const { url, init } = this.build('GET', path, { query })
     const res = await this.fetcher(url, init)
-    if (!res.ok) {
-      const text = await res.text()
-      let parsed: unknown
-      try {
-        parsed = text ? JSON.parse(text) : undefined
-      } catch {
-        parsed = undefined
-      }
-      const err = (parsed as ErrorBody | undefined)?.err
-      throw new ApiError(res.status, err?.code ?? 'internal', err?.msg ?? `请求失败（${res.status}）`, err?.details)
-    }
+    if (!res.ok) throw errorOf(res.status, await res.text())
     return res.blob()
   }
+}
+
+/** 失败响应转成 ApiError；代理返回的 HTML 错误页等不是 JSON 的内容按 internal 处理。 */
+function errorOf(status: number, text: string): ApiError {
+  let parsed: unknown
+  try {
+    parsed = text ? JSON.parse(text) : undefined
+  } catch {
+    parsed = undefined
+  }
+  const err = (parsed as ErrorBody | undefined)?.err
+  return new ApiError(status, err?.code ?? 'internal', err?.msg ?? `请求失败（${status}）`, err?.details)
 }

@@ -21,6 +21,37 @@ export { RestClient, ApiError, type FetchLike, type RestClientOptions, type Requ
 export { ConvApi } from './conv-api'
 export { OrgApi } from './org-api'
 export { SearchApi } from './search-api'
+export { FileApi } from './file-api'
+export { Sha256, sha256Hex, toHex } from './sha256'
+export {
+  HASH_READ_SLICE,
+  blobSource,
+  defaultFileHasher,
+  hashInThread,
+  hashInWorker,
+  sha256Of,
+  type FileHasher,
+  type HashOptions,
+  type UploadSource,
+} from './file-hash'
+export {
+  CHUNK_RETRY_DELAYS,
+  UploadManager,
+  UploadTask,
+  decodeBitmap,
+  encodeBitmap,
+  fileExtension,
+  isTransient,
+  uploadErrorText,
+  uploadProblem,
+  type UploadJournal,
+  type UploadManagerOptions,
+  type UploadPhase,
+  type UploadPurpose,
+  type UploadRecord,
+  type UploadSnapshot,
+  type UploadTarget,
+} from './upload'
 export {
   SearchRunner,
   SEARCH_MAX_KEYWORD,
