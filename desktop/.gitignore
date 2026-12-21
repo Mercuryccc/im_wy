@@ -1,0 +1,5 @@
+# Rust 构建产物
+/src-tauri/target/
+
+# tauri-build 生成的能力 schema
+/src-tauri/gen/

@@ -9,7 +9,7 @@ SHELL := bash
 
 COMPOSE := docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env
 
-.PHONY: help dev stub deps-up deps-down gen check-gen lint test web-dev web-admin-dev web-lint web-test web-build release
+.PHONY: help dev stub deps-up deps-down gen check-gen lint test desktop-dev desktop-lint desktop-check web-dev web-admin-dev web-lint web-test web-build release
 
 help: ## 列出可用命令
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -58,6 +58,15 @@ web-test: ## 前端单元测试（Vitest）
 
 web-build: ## 前端构建（client + admin）
 	cd web && pnpm run build
+
+desktop-dev: ## 运行桌面壳（先起 apps/client 的 dev server，见 desktop/README.md）
+	cd desktop/src-tauri && cargo run
+
+desktop-lint: ## 桌面端 clippy 检查（CI 同款）
+	cd desktop/src-tauri && cargo clippy --all-targets -- -D warnings
+
+desktop-check: ## 桌面端单元测试（默认特性；SQLCipher 加密验证在 CI 用 --all-features）
+	cd desktop/src-tauri && cargo test
 
 release: ## 产出离线包（「部署、运维与高可用 · imctl、离线包、备份恢复与升级」实现）
 	@echo "make release 在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」实现：产出镜像、imctl、Windows 安装包、校验和与签名" && exit 1

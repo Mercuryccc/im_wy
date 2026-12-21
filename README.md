@@ -56,6 +56,7 @@ go mod tidy
 | `make deps-down` | 停掉本地依赖服务 |
 | `make web-dev` | 起浏览器端 dev server（127.0.0.1:5173；管理后台 `make web-admin-dev` 5174） |
 | `make web-lint test` | 前端 ESLint 与 Vitest 单测 |
+| `make desktop-dev` | 运行桌面壳（Tauri 窗口加载 5173；需 Rust，见 desktop/README.md） |
 
 Elasticsearch 的版本要和 IK 分词插件一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后填进 `deploy/dev.env`，在此之前 `make dev` 会提示先填版本。
 

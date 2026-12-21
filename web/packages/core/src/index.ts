@@ -21,3 +21,11 @@ export interface ClientOptions {
 export function describeRuntime(options: ClientOptions): string {
   return `im-core runtime=${options.runtime}`
 }
+export {
+  detectRuntime,
+  createRuntime,
+  type Transport,
+  type Store,
+  type Notifier,
+  type Runtime,
+} from './runtime'

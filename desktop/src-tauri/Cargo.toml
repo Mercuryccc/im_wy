@@ -1,0 +1,17 @@
+[package]
+name = "im-desktop"
+version = "0.1.0"
+description = "局域网 IM 工作台桌面端"
+edition = "2021"
+rust-version = "1.82"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+
+[features]
+# 打包时内嵌前端资源；开发时走 build.devUrl，不需要它
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
