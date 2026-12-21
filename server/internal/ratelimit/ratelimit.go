@@ -97,13 +97,18 @@ const ConcurrentRetry = 10 * time.Second
 
 // ConcurrentByIP 限制同一来源 IP 同时进行的请求数（例如下载）；hold 是一次请求最长占用名额的时间，超过后名额自动释放。
 func (l *Limiter) ConcurrentByIP(name string, limit int, hold time.Duration) gin.HandlerFunc {
+	return l.ConcurrentBy(name, limit, hold, func(c *gin.Context) string { return c.ClientIP() })
+}
+
+// ConcurrentBy 限制同一 subject(c) 同时进行的请求数（例如每人同时上传的分块）；按用户计数的放在登录校验之后。
+func (l *Limiter) ConcurrentBy(name string, limit int, hold time.Duration, subject func(*gin.Context) string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if l == nil {
 			c.Next()
 			return
 		}
-		ip := c.ClientIP()
-		token, ok, err := l.kv.Acquire(c.Request.Context(), name, ip, limit, hold, l.now())
+		sub := subject(c)
+		token, ok, err := l.kv.Acquire(c.Request.Context(), name, sub, limit, hold, l.now())
 		if err != nil {
 			l.log.WarnContext(c.Request.Context(), "并发限制不可用，放行", "rule", name, "err", err)
 			c.Next()
@@ -116,7 +121,7 @@ func (l *Limiter) ConcurrentByIP(name string, limit int, hold time.Duration) gin
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
 			defer cancel()
-			if err := l.kv.Release(ctx, name, ip, token); err != nil {
+			if err := l.kv.Release(ctx, name, sub, token); err != nil {
 				l.log.WarnContext(ctx, "释放并发名额失败，到期后自动释放", "rule", name, "err", err)
 			}
 		}()

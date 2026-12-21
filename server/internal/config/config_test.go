@@ -9,6 +9,7 @@ func TestFromEnvDefaults(t *testing.T) {
 	t.Setenv("IM_HTTP_ADDR", "")
 	t.Setenv("IM_SHUTDOWN_TIMEOUT", "")
 	t.Setenv("IM_STUBS", "")
+	t.Setenv("IM_DATA_DIR", "")
 
 	c, err := FromEnv()
 	if err != nil {
@@ -23,11 +24,15 @@ func TestFromEnvDefaults(t *testing.T) {
 	if c.ShutdownTimeout != 15*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want 15s", c.ShutdownTimeout)
 	}
+	if c.DataDir != "/data" {
+		t.Errorf("DataDir = %q, want /data", c.DataDir)
+	}
 }
 
 func TestFromEnvOverrides(t *testing.T) {
 	t.Setenv("IM_HTTP_ADDR", "127.0.0.1:9000")
 	t.Setenv("IM_SHUTDOWN_TIMEOUT", "3s")
+	t.Setenv("IM_DATA_DIR", "/srv/im")
 
 	c, err := FromEnv()
 	if err != nil {
@@ -38,6 +43,9 @@ func TestFromEnvOverrides(t *testing.T) {
 	}
 	if c.ShutdownTimeout != 3*time.Second {
 		t.Errorf("ShutdownTimeout = %v, want 3s", c.ShutdownTimeout)
+	}
+	if c.DataDir != "/srv/im" {
+		t.Errorf("DataDir = %q, want /srv/im", c.DataDir)
 	}
 }
 

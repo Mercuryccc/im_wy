@@ -171,7 +171,7 @@ func (o *offsetReaderAt) ReadAt(p []byte, off int64) (int, error) { return o.f.R
 
 // CompleteUpload 完成上传（files.md「POST /api/v1/files/uploads/{upload_id}/complete」）：块齐了、再查一次策略和权限后，
 // 顺序解密算整文件 SHA-256；一致才移入正式存储、登记 blob 和文件记录，不一致删除会话和块。重复调用返回同一结果。
-// 整个过程锁住会话行（4 GB 约 10 秒），同一会话同时完成的请求排队，后来的直接拿到结果。
+// 整个过程锁住会话行（开发机上 4 GB 约 6 秒），同一会话同时完成的请求排队，后来的直接拿到结果。
 func (s *Service) CompleteUpload(ctx context.Context, userID int64, uploadID string) (*protocol.UploadSession, error) {
 	var up db.UploadSession
 	var err error
