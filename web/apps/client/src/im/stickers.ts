@@ -173,7 +173,8 @@ export async function addStickerFromFile(file: File): Promise<boolean> {
 /** 按 files.md 上传，用途 sticker；断网、失败都算这次没加成（取消服务端的上传会话），由用户再试。 */
 function uploadSticker(file: File): Promise<FileInfo> {
   return new Promise((resolve, reject) => {
-    let taskId: string | undefined
+    // 先挂上监听再加任务，任务号要等 add 返回后才知道；放进对象里，监听里读到的总是最新值
+    const task: { id?: string } = {}
     const finish = (s: UploadSnapshot, err?: Error): void => {
       off()
       uploader.remove(s.id)
@@ -181,7 +182,7 @@ function uploadSticker(file: File): Promise<FileInfo> {
       else resolve(s.file!)
     }
     const off = uploader.onChange((s) => {
-      if (s.id !== taskId) return
+      if (s.id !== task.id) return
       if (s.phase === 'done' && s.file) finish(s)
       else if (s.phase === 'failed' || s.phase === 'interrupted') {
         const err = s.errorCode ? new ApiError(0, s.errorCode, s.error ?? '') : new UploadFailed(s.error || '图片没有上传成功，请重试')
@@ -189,7 +190,7 @@ function uploadSticker(file: File): Promise<FileInfo> {
         finish(s, err)
       } else if (s.phase === 'canceled') finish(s, new UploadFailed('已取消'))
     })
-    taskId = uploader.add(blobSource(file, file.name || 'sticker.png'), { purpose: 'sticker' }).id
+    task.id = uploader.add(blobSource(file, file.name || 'sticker.png'), { purpose: 'sticker' }).id
   })
 }
 
