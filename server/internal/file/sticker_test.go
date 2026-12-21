@@ -109,6 +109,10 @@ func TestStickers(t *testing.T) {
 	if len(list.Items) != 2 || list.Items[0].ID != fromMsg.ID || list.Items[1].ID != got.ID {
 		t.Fatalf("列表 = %+v，新加的在最前", list.Items)
 	}
+	var unused int
+	if err := e.conn.QueryRow("SELECT COUNT(*) FROM files WHERE id IN (?, ?) AND bound_at IS NULL", got.File.ID, fromMsg.File.ID).Scan(&unused); err != nil || unused != 0 {
+		t.Errorf("收藏的表情文件应记下 bound_at：%d 条没记, %v", unused, err)
+	}
 	if len(push.users) != 2 || push.users[0] != 1 {
 		t.Errorf("推送 = %v，再加一次已有的不推", push.users)
 	}

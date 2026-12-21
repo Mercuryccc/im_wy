@@ -96,3 +96,16 @@ INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, con
 SELECT f.blob_id, f.name, f.mime, 'user', sqlc.arg(uploader_id), 'chat', sqlc.arg(conv_id), sqlc.arg(msg_id),
        sqlc.arg(bound_at), sqlc.arg(created_at)
 FROM files f WHERE f.id = sqlc.arg(id);
+
+-- name: MarkFileUsed :exec
+-- 记下本人的文件被用掉的时间（表情加进收藏、换上头像），免得按“上传后 7 天没用掉”删除。
+UPDATE files SET bound_at = ? WHERE id = ? AND bound_at IS NULL;
+
+-- name: GetAvatarFile :one
+SELECT f.mime, b.id AS blob_id, b.size, b.dek_wrapped
+FROM files f
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.id = ? AND f.purpose = 'avatar';
+
+-- name: DeleteAvatarFile :exec
+DELETE FROM files WHERE id = ? AND purpose = 'avatar';

@@ -3,6 +3,7 @@ package file
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -97,6 +98,9 @@ func (s *Service) AddSticker(ctx context.Context, userID, fileID int64) (_ *prot
 				UploaderKind: protocol.SenderUser, UploaderID: userID, Purpose: protocol.FilePurposeSticker, CreatedAt: now}); err != nil {
 				return err
 			}
+		}
+		if err := q.MarkFileUsed(ctx, db.MarkFileUsedParams{BoundAt: sql.NullTime{Time: now, Valid: true}, ID: file}); err != nil {
+			return err
 		}
 		pos := int64(0)
 		if len(list) > 0 { // 按 position 排好的，第一个最小

@@ -78,6 +78,15 @@ func (q *Queries) CountOpenUploads(ctx context.Context, arg CountOpenUploadsPara
 	return count, err
 }
 
+const deleteAvatarFile = `-- name: DeleteAvatarFile :exec
+DELETE FROM files WHERE id = ? AND purpose = 'avatar'
+`
+
+func (q *Queries) DeleteAvatarFile(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteAvatarFile, id)
+	return err
+}
+
 const deleteUpload = `-- name: DeleteUpload :exec
 DELETE FROM upload_sessions WHERE id = ?
 `
@@ -159,6 +168,32 @@ type FinishUploadParams struct {
 func (q *Queries) FinishUpload(ctx context.Context, arg FinishUploadParams) error {
 	_, err := q.db.ExecContext(ctx, finishUpload, arg.FileID, arg.ID)
 	return err
+}
+
+const getAvatarFile = `-- name: GetAvatarFile :one
+SELECT f.mime, b.id AS blob_id, b.size, b.dek_wrapped
+FROM files f
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.id = ? AND f.purpose = 'avatar'
+`
+
+type GetAvatarFileRow struct {
+	Mime       string
+	BlobID     []byte
+	Size       int64
+	DekWrapped []byte
+}
+
+func (q *Queries) GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error) {
+	row := q.db.QueryRowContext(ctx, getAvatarFile, id)
+	var i GetAvatarFileRow
+	err := row.Scan(
+		&i.Mime,
+		&i.BlobID,
+		&i.Size,
+		&i.DekWrapped,
+	)
+	return i, err
 }
 
 const getBlob = `-- name: GetBlob :one
@@ -486,6 +521,21 @@ type MarkChunkParams struct {
 // 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
 func (q *Queries) MarkChunk(ctx context.Context, arg MarkChunkParams) error {
 	_, err := q.db.ExecContext(ctx, markChunk, arg.Received, arg.ID)
+	return err
+}
+
+const markFileUsed = `-- name: MarkFileUsed :exec
+UPDATE files SET bound_at = ? WHERE id = ? AND bound_at IS NULL
+`
+
+type MarkFileUsedParams struct {
+	BoundAt sql.NullTime
+	ID      int64
+}
+
+// 记下本人的文件被用掉的时间（表情加进收藏、换上头像），免得按“上传后 7 天没用掉”删除。
+func (q *Queries) MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error {
+	_, err := q.db.ExecContext(ctx, markFileUsed, arg.BoundAt, arg.ID)
 	return err
 }
 
