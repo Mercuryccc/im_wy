@@ -12,6 +12,19 @@ import type { Frame } from '@im/protocol'
 
 export type WsStatus = 'connecting' | 'online' | 'reconnecting' | 'degraded'
 
+/** 请求帧被服务端拒绝：携带错误码（发送队列按码分类是否可重试）。 */
+export class WsRequestError extends Error {
+  readonly code: string
+  readonly details?: Record<string, unknown>
+
+  constructor(code: string, msg: string, details?: Record<string, unknown>) {
+    super(msg)
+    this.name = 'WsRequestError'
+    this.code = code
+    this.details = details
+  }
+}
+
 export interface KickedInfo {
   code: string
   msg: string
@@ -38,6 +51,8 @@ export interface WsTransportOptions {
   onAuthFailed: () => Promise<boolean>
   /** 状态变化回调（connecting/online/reconnecting/degraded）。 */
   onStatus: (status: WsStatus) => void
+  /** auth 成功（res d 含 user_id、server_time、ping_interval、idle_timeout）。 */
+  onReady?: (d: unknown) => void
   /** 测试注入；默认浏览器 WebSocket。 */
   socketFactory?: (url: string) => WebSocket
   /** 心跳间隔秒（ws.md：25）。 */
@@ -177,8 +192,10 @@ export class WsTransport {
         const pending = this.pending.get(frame.id)
         if (!pending) return
         this.pending.delete(frame.id)
-        if (frame.ok) pending.resolve(frame.d)
-        else pending.reject(new Error(frame.err?.msg ?? '请求失败'))
+        if (frame.ok) {
+          pending.resolve(frame.d)
+          if (pending.auth) this.options.onReady?.(frame.d)
+        } else pending.reject(new WsRequestError(frame.err?.code ?? 'internal', frame.err?.msg ?? '请求失败', frame.err?.details))
         return
       }
       const d = frame.d as { kind?: string; code?: string; msg?: string; details?: Record<string, unknown> } | undefined
