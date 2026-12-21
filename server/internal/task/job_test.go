@@ -143,6 +143,7 @@ func TestScheduledJobs(t *testing.T) {
 		t.Error("没开启的任务不应投递")
 	}
 	// 锁被别人拿着时不动。
+	je.unlock()
 	if ok, _ := je.sched.kv.SetNX(context.Background(), "task:scheduler", "someone", time.Minute); !ok {
 		t.Fatal("抢锁失败")
 	}

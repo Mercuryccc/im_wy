@@ -75,7 +75,8 @@ jobs:
           version: v2.16.0
           working-directory: server
 
-      # 验收里“停掉 Redis”“重启 RabbitMQ”“消费到一半杀掉 im-worker”的测试（函数名以 TestDisruptive 开头）：
+      # 验收里“停掉 Redis”“重启 RabbitMQ”的测试（函数名以 TestDisruptive 开头；“消费到一半杀掉 im-worker”
+      # 只杀测试自己起的子进程，在上面的单元测试里跑）：
       # 会停、启上面的服务容器，打断同时在跑的测试，所以放在最后单独跑，并用 -p 1 逐个包运行。
       - name: 中断依赖服务的测试
         working-directory: server
