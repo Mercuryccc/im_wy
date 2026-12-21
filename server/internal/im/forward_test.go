@@ -62,6 +62,8 @@ func TestForward(t *testing.T) {
 	}{
 		{protocol.ConvForwardRequest{MsgIDs: ids(1), Mode: "each", TargetConvIDs: []int64{g}}, `{"fields":{"id":"required"}}`},
 		{protocol.ConvForwardRequest{ID: testID(9).String(), MsgIDs: ids(1, 1), Mode: "each", TargetConvIDs: []int64{g}}, `{"fields":{"msg_ids":"duplicate"}}`},
+		{protocol.ConvForwardRequest{ID: testID(9).String(), MsgIDs: make([]string, 101), Mode: "each", TargetConvIDs: []int64{g}}, `{"fields":{"msg_ids":"too_many"}}`},
+		{protocol.ConvForwardRequest{ID: testID(9).String(), MsgIDs: ids(1), Mode: "each", TargetConvIDs: make([]int64, 10)}, `{"fields":{"target_conv_ids":"too_many"}}`},
 		{protocol.ConvForwardRequest{ID: testID(9).String(), MsgIDs: ids(1), Mode: "all", TargetConvIDs: []int64{g}}, `{"fields":{"mode":"invalid"}}`},
 		{protocol.ConvForwardRequest{ID: testID(9).String(), MsgIDs: ids(1), Mode: "each", TargetConvIDs: []int64{g, g}}, `{"fields":{"target_conv_ids":"duplicate"}}`},
 	} {
