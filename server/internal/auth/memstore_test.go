@@ -168,6 +168,30 @@ func (m *memStore) SetDeviceLogin(_ context.Context, id, name, ip string, _ time
 	return nil
 }
 
+func (m *memStore) SetDeviceConnected(_ context.Context, id, clientVersion, ip string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.st.devices[id]
+	if !ok {
+		return nil
+	}
+	d.ClientVersion, d.IP, d.LastSeenAt = clientVersion, ip, &at
+	m.st.devices[id] = d
+	return nil
+}
+
+func (m *memStore) SetDeviceSeen(_ context.Context, id string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.st.devices[id]
+	if !ok {
+		return nil
+	}
+	d.LastSeenAt = &at
+	m.st.devices[id] = d
+	return nil
+}
+
 func (m *memStore) CreateSession(_ context.Context, s NewSession) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
