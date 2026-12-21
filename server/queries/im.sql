@@ -5,9 +5,29 @@ INSERT INTO conversations (type, direct_key, name, owner_id, peer_app_id, dept_i
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetConv :one
-SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at
+SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at,
+       notice_text, notice_updated_by, notice_updated_at
 FROM conversations
 WHERE id = ?;
+
+-- name: LockConv :one
+-- 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
+SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at,
+       notice_text, notice_updated_by, notice_updated_at
+FROM conversations
+WHERE id = ?
+FOR UPDATE;
+
+-- name: UpdateGroupInfo :exec
+-- 只改给了值的字段。
+UPDATE conversations
+SET name              = COALESCE(sqlc.narg(name), name),
+    notice_text       = COALESCE(sqlc.narg(notice_text), notice_text),
+    notice_updated_by = COALESCE(sqlc.narg(notice_updated_by), notice_updated_by),
+    notice_updated_at = COALESCE(sqlc.narg(notice_updated_at), notice_updated_at),
+    mute_all          = COALESCE(sqlc.narg(mute_all), mute_all),
+    updated_at        = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id);
 
 -- name: NextSeq :execresult
 -- 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
@@ -76,7 +96,7 @@ ORDER BY seq;
 -- name: UserConvs :many
 -- 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
-       c.created_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
+       c.created_at, c.notice_text, c.notice_updated_by, c.notice_updated_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
        m.hidden_seq, m.left_seq, m.left_at
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
@@ -171,3 +191,10 @@ JOIN conversation_members b ON b.conv_id = a.conv_id AND b.user_id = sqlc.arg(us
 JOIN conversations c ON c.id = a.conv_id AND c.type = 'group'
 WHERE a.user_id = sqlc.arg(user_a) AND a.status = 'active'
 ORDER BY c.name, c.id;
+
+-- name: MemberList :many
+-- 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
+SELECT user_id, role
+FROM conversation_members
+WHERE conv_id = ? AND status = 'active'
+ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, joined_at, user_id;

@@ -63,6 +63,8 @@ type Querier interface {
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
 	// scope 可为 NULL（dept_isolation），同上读成空对象。
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
+	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
+	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
@@ -75,6 +77,8 @@ type Querier interface {
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
+	// 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
+	MemberList(ctx context.Context, convID int64) ([]MemberListRow, error)
 	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
 	// 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
 	MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error)
@@ -108,6 +112,8 @@ type Querier interface {
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
+	// 只改给了值的字段。
+	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
 	UpdateMemberSettings(ctx context.Context, arg UpdateMemberSettingsParams) error
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。

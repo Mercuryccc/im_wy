@@ -37,6 +37,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/self", h.self)
 	g.GET("/common-groups", h.commonGroups)
 	g.GET("/:conv_id", h.conv)
+	g.PATCH("/:conv_id", h.updateGroup)
+	g.GET("/:conv_id/members", h.members)
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
 	g.PATCH("/:conv_id/settings", h.settings)
@@ -216,5 +218,24 @@ func (h *Handler) commonGroups(c *gin.Context) {
 		other = 0
 	}
 	resp, err := h.svc.CommonGroups(c.Request.Context(), h.userID(c), other)
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) updateGroup(c *gin.Context) {
+	id, ok := h.convID(c)
+	var req protocol.ConvUpdateRequest
+	if !ok || !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.UpdateGroup(c.Request.Context(), h.userID(c), id, req)
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) members(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	resp, err := h.svc.Members(c.Request.Context(), h.userID(c), id)
 	h.reply(c, http.StatusOK, resp, err)
 }

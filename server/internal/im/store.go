@@ -37,6 +37,10 @@ type Conv struct {
 	Title     string
 	MaxSeq    int64
 	CreatedAt time.Time
+	// NoticeText 是群公告，空表示没有；NoticeBy、NoticeAt 是最后修改人和时间。
+	NoticeText string
+	NoticeBy   int64
+	NoticeAt   *time.Time
 }
 
 // Member 是一个会话成员。LeftSeq 为 0 表示还在会话中（离开总会产生一条 system 消息，序号至少为 1）。
@@ -124,9 +128,13 @@ func (s *Store) Conv(ctx context.Context, id int64) (Conv, error) {
 	if err != nil {
 		return Conv{}, notFound(err)
 	}
+	return convFromDB(r), nil
+}
+
+func convFromDB(r db.GetConvRow) Conv {
 	return Conv{ID: r.ID, Type: r.Type, DirectKey: r.DirectKey.String, Name: r.Name, OwnerID: r.OwnerID.Int64,
 		PeerAppID: r.PeerAppID.Int64, DeptID: r.DeptID.Int64, MuteAll: r.MuteAll, Title: r.Title, MaxSeq: r.MaxSeq,
-		CreatedAt: r.CreatedAt.UTC()}, nil
+		CreatedAt: r.CreatedAt.UTC(), NoticeText: r.NoticeText, NoticeBy: r.NoticeUpdatedBy.Int64, NoticeAt: timePtr(r.NoticeUpdatedAt)}
 }
 
 // CreateConv 在一个事务里建会话和成员（成员的 ConvID 由这里填），返回会话 ID。direct_key 或 dept_id 已有时返回 ErrDuplicate。
@@ -259,6 +267,11 @@ func (s *Store) MemberReads(ctx context.Context, convID int64) ([]protocol.ConvM
 	return out, err
 }
 
+// MemberList 返回在会话中的成员和角色：群主、群管理员、普通成员，同一角色内按入群先后。
+func (s *Store) MemberList(ctx context.Context, convID int64) ([]db.MemberListRow, error) {
+	return s.q.MemberList(ctx, convID)
+}
+
 // ActiveMembers 返回在会话中的成员 ID，按 ID 排序。
 func (s *Store) ActiveMembers(ctx context.Context, convID int64) ([]int64, error) {
 	return s.q.ActiveMemberIDs(ctx, convID)
@@ -289,6 +302,56 @@ func (s *Store) Recall(ctx context.Context, m Message, byKind string, by int64, 
 		return appendMsg(ctx, q, &ev, nil, stamp)
 	})
 	return ev, done, err
+}
+
+// GroupChange 是一次群资料修改，nil 的字段不改；改公告时同时记修改人 By 和时间 At。
+type GroupChange struct {
+	Name    *string
+	Notice  *string
+	MuteAll *bool
+	By      int64
+	At      time.Time
+}
+
+// UpdateGroup 锁住会话行，用 plan 按当前资料算出要改的字段和要追加的 system 消息，在同一事务里写入，
+// 返回写入的消息；plan 没给消息时什么也不写。会话不存在时返回 ErrNotFound。
+func (s *Store) UpdateGroup(ctx context.Context, convID int64, plan func(Conv) (GroupChange, []Message, error),
+	stamp func(*Message)) ([]Message, error) {
+	var out []Message
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		r, err := q.LockConv(ctx, convID)
+		if err != nil {
+			return notFound(err)
+		}
+		ch, msgs, err := plan(convFromDB(db.GetConvRow(r)))
+		if err != nil || len(msgs) == 0 {
+			return err
+		}
+		p := db.UpdateGroupInfoParams{ID: convID, UpdatedAt: ch.At}
+		if ch.Name != nil {
+			p.Name = sql.NullString{String: *ch.Name, Valid: true}
+		}
+		if ch.Notice != nil {
+			p.NoticeText = sql.NullString{String: *ch.Notice, Valid: true}
+			p.NoticeUpdatedBy = sql.NullInt64{Int64: ch.By, Valid: true}
+			p.NoticeUpdatedAt = sql.NullTime{Time: ch.At, Valid: true}
+		}
+		if ch.MuteAll != nil {
+			p.MuteAll = sql.NullBool{Bool: *ch.MuteAll, Valid: true}
+		}
+		if err := q.UpdateGroupInfo(ctx, p); err != nil {
+			return err
+		}
+		for i := range msgs {
+			msgs[i].ConvID = convID
+			if err := appendMsg(ctx, q, &msgs[i], nil, stamp); err != nil {
+				return err
+			}
+		}
+		out = msgs
+		return nil
+	})
+	return out, err
 }
 
 // MessagesAfter 返回序号在 (after, upto] 里的消息，按序号升序，最多 n 条。
@@ -368,9 +431,9 @@ func (s *Store) UserConvs(ctx context.Context, userID int64) ([]ConvItem, error)
 	out := make([]ConvItem, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, ConvItem{
-			Conv: Conv{ID: r.ID, Type: r.Type, DirectKey: r.DirectKey.String, Name: r.Name, OwnerID: r.OwnerID.Int64,
-				PeerAppID: r.PeerAppID.Int64, DeptID: r.DeptID.Int64, MuteAll: r.MuteAll, Title: r.Title, MaxSeq: r.MaxSeq,
-				CreatedAt: r.CreatedAt.UTC()},
+			Conv: convFromDB(db.GetConvRow{ID: r.ID, Type: r.Type, DirectKey: r.DirectKey, Name: r.Name, OwnerID: r.OwnerID,
+				PeerAppID: r.PeerAppID, DeptID: r.DeptID, MuteAll: r.MuteAll, Title: r.Title, MaxSeq: r.MaxSeq,
+				CreatedAt: r.CreatedAt, NoticeText: r.NoticeText, NoticeUpdatedBy: r.NoticeUpdatedBy, NoticeUpdatedAt: r.NoticeUpdatedAt}),
 			Member: Member{ConvID: r.ID, UserID: userID, Role: r.Role, Status: r.Status, JoinedSeq: r.JoinedSeq,
 				JoinedAt: r.JoinedAt.UTC(), ReadSeq: r.ReadSeq, MentionSeq: r.MentionSeq, Pinned: r.Pinned, Muted: r.Muted,
 				HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)},

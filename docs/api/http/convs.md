@@ -1,6 +1,6 @@
 # 会话与群管理接口（/api/v1/convs）
 
-**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET /api/v1/convs/{conv_id}`、`GET /api/v1/convs/{conv_id}/messages`、`GET /api/v1/convs/{conv_id}/reads`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
+**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET /api/v1/convs/{conv_id}/members`、`GET /api/v1/convs/{conv_id}/messages`、`GET /api/v1/convs/{conv_id}/reads`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
 
 - 依据：技术设计「数据模型」（conversations、conversation\_members）「数据模型 · 关键设计」「消息同步」「通信协议 · REST 接口分组」，需求「即时通讯」「通讯录可见性规则」「组织架构」「性能与容量」，原型 GroupCreate、GroupSettings、ChatActions、Main、Contacts、AppMessages、MobileChats、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`。实时部分（发消息、推送、同步、已读、撤回、会话设置的多端同步、提醒未读的推送）在 [../ws.md](../ws.md)；消息结构和 system 事件在 [../messages.md](../messages.md)。
@@ -846,6 +846,12 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
   - 已退出、被移出、已解散的会话也能改，`hidden` 为 true 时记 `left_seq`；
   - 已移除的再传 `hidden: true`，`hidden_seq` 更新为当时的最大序号；
   - 值没有变化也推 `conv_settings`，响应和推送的是修改后从库里读出的值（含别的终端并发改的）。
+- `PATCH /api/v1/convs/{conv_id}`：
+  - 群名、群公告去掉首尾空白后再判断长度；群名为空时 `fields.name` 为 `required`，超长为 `too_long`；三个字段都没给时 `fields.body` 为 `empty`；不是群聊时 `fields.conv_id` 为 `not_group`；
+  - 依次检查：参数 → 在会话中 → 是群聊 → 群主或群管理员 → 部门群不能改群名（传了 `name` 就回 `forbidden`，不管值变没变）；
+  - 锁住会话行后再比较新旧值，并发修改不会重复生成事件；
+  - 群公告存在会话行上（正文、最后修改人、修改时间）；已离开的人的会话对象不带 `notice`。
+- `GET /api/v1/convs/{conv_id}/members`：同一角色内按入群时的序号、再按用户 ID 排；通讯录里查不到的人 `display_name` 为空、`disabled` 为 true。
 - `POST /api/v1/convs/self`：两个终端同时第一次调用时只建一个，后到的返回 200。
 - `GET /api/v1/convs/common-groups`：`user_id` 缺少或不是正整数时回 `invalid_request`（`fields.user_id` 为 `required`）；对方不存在时返回空列表；群名相同的按会话 ID 排。
 - 序号：发消息时在同一事务里 `UPDATE conversations SET max_seq = LAST_INSERT_ID(max_seq + 1)`，会话行锁让同一会话的写入串行，序号连续无空洞；消息 ID 重复（含并发重发）时整个事务回滚、分配的序号作废，返回已有的那条。

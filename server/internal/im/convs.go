@@ -80,6 +80,9 @@ func (s *Service) convViews(ctx context.Context, userID int64, items []ConvItem)
 		switch it.Conv.Type {
 		case protocol.ConvTypeGroup:
 			groups = append(groups, it.Conv.ID)
+			if it.Conv.NoticeBy != 0 {
+				peers = append(peers, it.Conv.NoticeBy) // 公告的最后修改人
+			}
 		case protocol.ConvTypeDirect:
 			peers = append(peers, directPeer(it.Conv.DirectKey, userID))
 		}
@@ -113,6 +116,10 @@ func (s *Service) convView(ctx context.Context, it ConvItem, counts map[int64]in
 		v.Name, v.OwnerID, v.DeptID, v.MuteAll, v.MemberCount = c.Name, c.OwnerID, c.DeptID, c.MuteAll, counts[c.ID]
 		if m.Status == protocol.ConvStatusActive && c.MuteAll && m.Role == protocol.ConvRoleMember {
 			v.ReadonlyReason = protocol.ConvReadonlyMuted
+		}
+		if m.Status == protocol.ConvStatusActive && c.NoticeText != "" && c.NoticeAt != nil { // 离开后不再看到新公告
+			v.Notice = &protocol.ConvNotice{Text: c.NoticeText, UpdatedAt: *c.NoticeAt,
+				UpdatedBy: protocol.UserRef{ID: c.NoticeBy, DisplayName: people[c.NoticeBy].Name}}
 		}
 	case protocol.ConvTypeDirect:
 		id := directPeer(c.DirectKey, m.UserID)

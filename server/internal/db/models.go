@@ -29,6 +29,12 @@ type Conversation struct {
 	MaxSeq    int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// 群公告，最多 1000 字，空表示没有公告
+	NoticeText string
+	// 最后修改公告的人
+	NoticeUpdatedBy sql.NullInt64
+	// 最后修改公告的时间
+	NoticeUpdatedAt sql.NullTime
 }
 
 type ConversationMember struct {

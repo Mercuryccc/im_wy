@@ -64,14 +64,13 @@ func (s *Service) Recall(ctx context.Context, userID int64, req protocol.MsgReca
 			map[string]any{"limit_seconds": int64(s.recallWindow / time.Second)})
 	}
 
-	content, err := json.Marshal(protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: userID, MsgID: m.ID.String(),
+	ev, err := systemMsg(now, protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: userID, MsgID: m.ID.String(),
 		MsgSenderID: m.SenderID, MsgSenderKind: senderKindOmitUser(m.SenderKind)})
 	if err != nil {
 		return nil, err
 	}
 	at := now.UTC().Truncate(time.Millisecond)
-	ev, done, err := s.store.Recall(ctx, m, protocol.SenderUser, userID, at, Message{ID: NewMsgID(now),
-		SenderKind: protocol.SenderSystem, Kind: protocol.MsgKindSystem, Content: content, Origin: protocol.MsgOriginOnline}, s.stamp)
+	ev, done, err := s.store.Recall(ctx, m, protocol.SenderUser, userID, at, ev, s.stamp)
 	if err != nil {
 		return nil, err
 	}
@@ -81,12 +80,7 @@ func (s *Service) Recall(ctx context.Context, userID int64, req protocol.MsgReca
 		}
 		return &protocol.MsgRecallResponse{Recalled: *messageView(m).Recalled}, nil
 	}
-	members, err := s.store.ActiveMembers(ctx, conv.ID)
-	if err != nil {
-		s.log.Warn("取会话成员失败，撤回事件不推送", "conv_id", conv.ID, "err", err)
-	} else {
-		s.pusher.Push(members, protocol.FrameMsgPush, messageView(ev), nil)
-	}
+	s.pushEvents(ctx, conv.ID, []Message{ev})
 	return &protocol.MsgRecallResponse{Recalled: protocol.MsgRecalled{ByKind: protocol.SenderUser, By: userID, At: at}}, nil
 }
 
