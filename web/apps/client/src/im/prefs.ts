@@ -23,6 +23,8 @@ export interface Prefs {
   dnd: { enabled: boolean; start: string; end: string }
   /** 桌面端：文件默认保存位置（下载时“另存为”的起始文件夹）；空 = 系统“下载”文件夹下的 IM 文件。 */
   saveDir: string
+  /** 桌面端全局快捷键（“Ctrl+Alt+A”的写法，空串 = 不用）：截图、显示或隐藏主窗口。 */
+  hotkeys: { capture: string; toggle: string }
 }
 
 const STORAGE_KEY = 'im.prefs'
@@ -32,6 +34,7 @@ const DEFAULTS: Prefs = {
   notify: { popup: true, sound: false, mentionAlways: true, flash: true },
   dnd: { enabled: false, start: '22:00', end: '07:30' },
   saveDir: '',
+  hotkeys: { capture: 'Ctrl+Alt+A', toggle: 'Ctrl+Alt+W' },
 }
 
 function load(): Prefs {
@@ -44,6 +47,7 @@ function load(): Prefs {
       ...saved,
       notify: { ...DEFAULTS.notify, ...saved.notify },
       dnd: { ...DEFAULTS.dnd, ...saved.dnd },
+      hotkeys: { ...DEFAULTS.hotkeys, ...saved.hotkeys },
     }
   } catch {
     return structuredClone(DEFAULTS)

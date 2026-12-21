@@ -4,7 +4,7 @@
 //! 「验证：Tauri 桌面能力」原型：托盘（关闭到托盘）、截图、SQLCipher 本地库、签名更新；
 //! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
 //! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
-//! 截图与遮罩窗口（capture）。
+//! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
 
 pub mod plugins;
 
@@ -29,6 +29,13 @@ pub fn run() {
             tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
                 .on_download(plugins::download::on_download)
                 .build()?;
+            // 组合键由主窗口按个人设置调 hotkeys_set 注册；线程起不来时只是没有全局快捷键
+            match plugins::hotkey::start(app.handle().clone()) {
+                Ok(hotkeys) => {
+                    app.manage(hotkeys);
+                }
+                Err(e) => log::warn!("{e}"),
+            }
             plugins::tray::init(app.handle())?;
             // ws.md 规定心跳间隔 25 秒；托盘隐藏时的兜底见 tray.rs
             plugins::tray::start_keepalive(app.handle(), 25);
@@ -57,6 +64,7 @@ pub fn run() {
             plugins::capture::capture_take,
             plugins::capture::capture_save,
             plugins::capture::capture_close,
+            plugins::hotkey::hotkeys_set,
             plugins::store::local_db_set,
             plugins::store::local_db_get,
             plugins::updater::verify_update,

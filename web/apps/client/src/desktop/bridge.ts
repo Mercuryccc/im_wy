@@ -3,6 +3,7 @@
  *
  * 直接用 Tauri 2 注入页面的 window.__TAURI_INTERNALS__，不引入 @tauri-apps/api（不改 npm 依赖）：
  * - invoke：调用 desktop/src-tauri 里注册的命令；参数名按 Tauri 的约定写成驼峰（Rust 里是下划线）。
+ *   参数是 Uint8Array 时作为原始字节发送（Rust 用 tauri::ipc::Request 读），不经过 JSON。
  * - listen：订阅 Rust 发出的事件（plugin:event|listen，与 @tauri-apps/api 的 listen 相同）。
  * - Channel：命令执行中往前端推进度（Rust 的 tauri::ipc::Channel）；每条消息是 { message, index }，结束时 { end: true }。
  * 浏览器里没有 __TAURI_INTERNALS__，isDesktop() 为 false，其余函数不会被调用。
@@ -12,6 +13,7 @@ interface TauriInternals {
   invoke(cmd: string, args?: unknown, options?: unknown): Promise<unknown>
   transformCallback(cb: (data: unknown) => void, once?: boolean): number
   unregisterCallback?(id: number): void
+  metadata?: { currentWindow?: { label?: string } }
 }
 
 interface EventInternals {
@@ -34,7 +36,12 @@ export function isDesktop(): boolean {
 /** Rust 命令返回的错误是字符串；包成 Error，界面按 message 显示。 */
 export class DesktopError extends Error {}
 
-export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+/** 当前窗口的标签（主窗口是 main，截图遮罩窗口是 capture-0、capture-1…）。 */
+export function windowLabel(): string {
+  return tauri().metadata?.currentWindow?.label ?? ''
+}
+
+export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array): Promise<T> {
   try {
     return (await tauri().invoke(cmd, args ?? {})) as T
   } catch (e) {

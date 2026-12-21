@@ -59,6 +59,8 @@ const emit = defineEmits<{
   pasteFiles: [files: File[]]
   /** 桌面端点了“发送文件”。 */
   pickNative: []
+  /** 点了“截图”：桌面端由聊天区开始截图。 */
+  capture: []
   /** 由后续交付项接入的功能（截图、聊天记录、AI 写作）。 */
   pending: [label: string]
   /** 收藏表情：发出、从本机添加、删除、挪位置、切到“收藏”页时取列表。 */
@@ -466,7 +468,7 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
           class="ib"
           aria-label="截图"
           title="截图"
-          @click="emit('pending', '截图')"
+          @click="emit('capture')"
         >
           <ImIcon
             name="screenshot"
