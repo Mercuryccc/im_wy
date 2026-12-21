@@ -354,6 +354,64 @@ func (s *Store) UpdateGroup(ctx context.Context, convID int64, plan func(Conv) (
 	return out, err
 }
 
+// GroupTx 是锁住会话行之后的一次群变更：在同一事务里改成员、追加 system 消息。
+type GroupTx struct {
+	ctx   context.Context
+	q     *db.Queries
+	stamp func(*Message)
+	Conv  Conv
+	msgs  []Message
+}
+
+// InGroupTx 锁住会话行后调 fn，fn 返回错误时整个事务回滚；返回 fn 追加的 system 消息。会话不存在时返回 ErrNotFound。
+func (s *Store) InGroupTx(ctx context.Context, convID int64, stamp func(*Message), fn func(*GroupTx) error) ([]Message, error) {
+	var out []Message
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		r, err := q.LockConv(ctx, convID)
+		if err != nil {
+			return notFound(err)
+		}
+		t := &GroupTx{ctx: ctx, q: q, stamp: stamp, Conv: convFromDB(db.GetConvRow(r))}
+		if err := fn(t); err != nil {
+			return err
+		}
+		out = t.msgs
+		return nil
+	})
+	return out, err
+}
+
+// Members 返回在会话中的成员和角色（加锁后读，是最新的）：群主、群管理员、普通成员，同一角色内按入群先后。
+func (t *GroupTx) Members() ([]db.MemberListRow, error) {
+	return t.q.MemberList(t.ctx, t.Conv.ID)
+}
+
+// Append 追加一条 system 消息，返回它的序号。
+func (t *GroupTx) Append(m Message) (int64, error) {
+	m.ConvID = t.Conv.ID
+	if err := appendMsg(t.ctx, t.q, &m, nil, t.stamp); err != nil {
+		return 0, err
+	}
+	t.msgs = append(t.msgs, m)
+	return m.Seq, nil
+}
+
+// Join 让这些人以普通成员加入，可见范围从 joinedSeq 之后算起。
+func (t *GroupTx) Join(userIDs []int64, joinedSeq int64, at time.Time) error {
+	for _, id := range userIDs {
+		if err := t.q.JoinMember(t.ctx, db.JoinMemberParams{ConvID: t.Conv.ID, UserID: id, JoinedSeq: joinedSeq, JoinedAt: at}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Leave 把这些人的状态改为 status（left、removed、dissolved），可见范围到 leftSeq 为止。
+func (t *GroupTx) Leave(userIDs []int64, status string, leftSeq int64, at time.Time) error {
+	return t.q.LeaveMembers(t.ctx, db.LeaveMembersParams{Status: status, LeftSeq: sql.NullInt64{Int64: leftSeq, Valid: true},
+		LeftAt: sql.NullTime{Time: at, Valid: true}, ConvID: t.Conv.ID, UserIds: userIDs})
+}
+
 // MessagesAfter 返回序号在 (after, upto] 里的消息，按序号升序，最多 n 条。
 func (s *Store) MessagesAfter(ctx context.Context, convID, after, upto int64, n int) ([]Message, error) {
 	rows, err := s.q.MessagesAfter(ctx, db.MessagesAfterParams{ConvID: convID, AfterSeq: after, Upto: upto, Limit: int32(n)}) //nolint:gosec // n 不超过 201

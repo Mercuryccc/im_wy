@@ -447,6 +447,36 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) er
 	return err
 }
 
+const joinMember = `-- name: JoinMember :exec
+INSERT INTO conversation_members (conv_id, user_id, role, status, joined_seq, joined_at, read_seq)
+VALUES (?, ?, 'member', 'active', ?, ?, ?)
+ON DUPLICATE KEY UPDATE role = 'member', status = 'active', joined_seq = ?, joined_at = ?,
+                        read_seq = GREATEST(read_seq, ?), left_seq = NULL, left_at = NULL
+`
+
+type JoinMemberParams struct {
+	ConvID    int64
+	UserID    int64
+	JoinedSeq int64
+	JoinedAt  time.Time
+}
+
+// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
+// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
+func (q *Queries) JoinMember(ctx context.Context, arg JoinMemberParams) error {
+	_, err := q.db.ExecContext(ctx, joinMember,
+		arg.ConvID,
+		arg.UserID,
+		arg.JoinedSeq,
+		arg.JoinedAt,
+		arg.JoinedSeq,
+		arg.JoinedSeq,
+		arg.JoinedAt,
+		arg.JoinedSeq,
+	)
+	return err
+}
+
 const lastMessages = `-- name: LastMessages :many
 SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind, msg.content,
        msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind
@@ -494,6 +524,40 @@ func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const leaveMembers = `-- name: LeaveMembers :exec
+UPDATE conversation_members
+SET status = ?, left_seq = ?, left_at = ?
+WHERE conv_id = ? AND status = 'active' AND user_id IN (/*SLICE:user_ids*/?)
+`
+
+type LeaveMembersParams struct {
+	Status  string
+	LeftSeq sql.NullInt64
+	LeftAt  sql.NullTime
+	ConvID  int64
+	UserIds []int64
+}
+
+// 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
+func (q *Queries) LeaveMembers(ctx context.Context, arg LeaveMembersParams) error {
+	query := leaveMembers
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Status)
+	queryParams = append(queryParams, arg.LeftSeq)
+	queryParams = append(queryParams, arg.LeftAt)
+	queryParams = append(queryParams, arg.ConvID)
+	if len(arg.UserIds) > 0 {
+		for _, v := range arg.UserIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", strings.Repeat(",?", len(arg.UserIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
 }
 
 const lockConv = `-- name: LockConv :one
