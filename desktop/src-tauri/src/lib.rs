@@ -7,7 +7,7 @@
 
 pub mod plugins;
 
-use tauri::{Manager, WindowEvent};
+use tauri::WindowEvent;
 
 pub fn run() {
     tauri::Builder::default()
