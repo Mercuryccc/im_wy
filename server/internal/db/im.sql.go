@@ -709,6 +709,35 @@ func (q *Queries) NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, e
 	return q.db.ExecContext(ctx, nextSeq, arg.UpdatedAt, arg.ID)
 }
 
+const recallMessage = `-- name: RecallMessage :execrows
+UPDATE messages
+SET recalled_at = ?, recalled_by = ?, recalled_by_kind = ?
+WHERE conv_id = ? AND seq = ? AND recalled_at IS NULL
+`
+
+type RecallMessageParams struct {
+	RecalledAt     sql.NullTime
+	RecalledBy     sql.NullInt64
+	RecalledByKind sql.NullString
+	ConvID         int64
+	Seq            int64
+}
+
+// 标为已撤回；已经撤回过的不变（影响 0 行）。
+func (q *Queries) RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recallMessage,
+		arg.RecalledAt,
+		arg.RecalledBy,
+		arg.RecalledByKind,
+		arg.ConvID,
+		arg.Seq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const sentInConv = `-- name: SentInConv :one
 SELECT EXISTS (
   SELECT 1 FROM messages WHERE conv_id = ? AND sender_kind = 'user' AND sender_id = ?

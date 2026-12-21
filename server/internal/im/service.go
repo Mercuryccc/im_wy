@@ -1,6 +1,7 @@
 package im
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -70,27 +71,30 @@ type Config struct {
 	Limiter   Limiter
 	// GroupMaxMembers 是群人数上限（含群主）；0 时用 DefaultGroupMaxMembers。
 	GroupMaxMembers int
-	Now             func() time.Time
-	Log             *slog.Logger
+	// RecallWindow 是发送者本人撤回的时限；0 时用 DefaultRecallWindow。
+	RecallWindow time.Duration
+	Now          func() time.Time
+	Log          *slog.Logger
 }
 
 // Service 是会话和消息的业务逻辑。
 type Service struct {
-	store    *Store
-	dir      Directory
-	pusher   Pusher
-	limiter  Limiter
-	groupMax int
-	now      func() time.Time
-	log      *slog.Logger
-	clock    hlcClock
-	reads    *readBatch
+	store        *Store
+	dir          Directory
+	pusher       Pusher
+	limiter      Limiter
+	groupMax     int
+	recallWindow time.Duration
+	now          func() time.Time
+	log          *slog.Logger
+	clock        hlcClock
+	reads        *readBatch
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, groupMax: cfg.GroupMaxMembers,
-		now: cfg.Now, log: cfg.Log}
+		recallWindow: cmp.Or(cfg.RecallWindow, DefaultRecallWindow), now: cfg.Now, log: cfg.Log}
 	if s.groupMax == 0 {
 		s.groupMax = DefaultGroupMaxMembers
 	}
@@ -112,6 +116,7 @@ func (s *Service) Register(gw *gateway.Server) {
 	gw.Handle(protocol.FrameSyncMsgs, s.handleSyncMsgs, false)
 	gw.Handle(protocol.FrameReadMark, s.handleReadMark, false)
 	gw.Handle(protocol.FrameConvWatch, s.handleConvWatch, false)
+	gw.Handle(protocol.FrameMsgRecall, s.handleRecall, false)
 }
 
 // hlcClock 是服务端的混合逻辑时钟：高 48 位毫秒、低 16 位计数；墙上时钟回拨时继续在上一个值上加 1，保证递增。

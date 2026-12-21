@@ -148,3 +148,9 @@ SELECT user_id, read_seq, joined_seq
 FROM conversation_members
 WHERE conv_id = ? AND status = 'active'
 ORDER BY user_id;
+
+-- name: RecallMessage :execrows
+-- 标为已撤回；已经撤回过的不变（影响 0 行）。
+UPDATE messages
+SET recalled_at = ?, recalled_by = ?, recalled_by_kind = ?
+WHERE conv_id = ? AND seq = ? AND recalled_at IS NULL;

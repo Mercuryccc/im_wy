@@ -1,6 +1,6 @@
 # WebSocket 连接与帧
 
-**状态**：部分已实现：连接、`auth`、`ping`/`pong`、心跳与空闲断开、同一设备的连接替换、`msg.send`、`msg.push`、`sync.convs`、`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`kicked` 和 event.push 的 `org_changed` 已实现（`server/internal/gateway`，见「实现说明」），其余帧在真实服务上还没有、回 `invalid_request`。接口桩（`IM_STUBS=on`）仍保留：auth、ping、msg.send、msg.push、msg.recall、sync.convs、sync.msgs、read.mark、read.push、conv.watch、kicked、[offline.md](offline.md) 的 sync.offline 和 p2p.peers，以及 event.push 的 conv_settings、msg_remind、ca_crl、ca_renew 已有接口桩（event.push 的其他类型以各模块文档的状态为准），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
+**状态**：部分已实现：连接、`auth`、`ping`/`pong`、心跳与空闲断开、同一设备的连接替换、`msg.send`、`msg.push`、`sync.convs`、`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`kicked` 和 event.push 的 `org_changed` 已实现（`server/internal/gateway`，见「实现说明」），其余帧在真实服务上还没有、回 `invalid_request`。接口桩（`IM_STUBS=on`）仍保留：auth、ping、msg.send、msg.push、msg.recall、sync.convs、sync.msgs、read.mark、read.push、conv.watch、kicked、[offline.md](offline.md) 的 sync.offline 和 p2p.peers，以及 event.push 的 conv_settings、msg_remind、ca_crl、ca_renew 已有接口桩（event.push 的其他类型以各模块文档的状态为准），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「通信协议」「消息同步」「数据模型 · 关键设计」「安全设计 · 页面安全」，需求「即时通讯」「终端特性」，原型 Main、ChatActions、GroupSettings、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`；帧类型常量在 `frame_types.go`，消息在 `message.go`。
@@ -509,6 +509,13 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
   - 成员已读推送按会话合并：会话的第一个变化开始计时，2 秒后推一次；推送时收件人已不在会话中的不推（`conv.watch` 只在声明时检查成员身份）；
   - 合并中的变化只在进程内存里，服务重启时丢失，客户端重新打开会话时调 `GET …/reads` 重取。
 - `conv.watch`：`conv_id` 为负数时回 `invalid_request`（`fields.conv_id` 为 `invalid`）。
+- `msg.recall`：
+  - 撤回时限暂用默认的 2 分钟，「管理后台与审计 · 管理后台接口」的消息与文件设置接上后改用 `recall_window`；
+  - 依次检查：参数（`msg_id` 不是 UUIDv7 时 `fields.msg_id` 为 `invalid`，是 `system` 消息时为 `system`）→ 在会话中 → 消息在本会话、在本人可见范围内 → 是本人发的，或者在群里是群主、群管理员 → 已撤回过就返回原来的 `recalled` → 时限；所以本人超时后重试已撤回的消息仍成功，别人重试仍是 `forbidden`；
+  - 恰好等于时限还能撤回，超过才回 `recall_expired`；
+  - 原消息标为已撤回和追加 `recall` 事件在同一事务里，并发撤回同一条只追加一个事件；
+  - `recall` 事件推给在会话中的成员的全部在线终端，发出请求的那条连接可能先收到这条 `msg.push`，再收到响应；
+  - 消息里的文件不能再下载、搜索排除已撤回的消息，分别由「文件与截图 · 文件上传、加密存储与下载」和「即时通讯 · 服务端搜索」接上。
 - `org_changed` 在第一次变化后 10 秒推给全部在线终端，这 10 秒内的变化合并成一次。
 - 服务停机时以 1001 关闭全部连接。认证成败写服务日志（用户、设备、来源 IP、错误码），不记令牌。
 
@@ -518,6 +525,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 2. **手机端的 `lan_addrs`、`p2p_port`**：安卓、鸿蒙能否参与降级以「工程与技术验证 · 验证：手机端降级直连」的结论为准，届时由 [offline.md](offline.md) 定是否必填。
 3. **`client_version` 不合格**：「auth」的错误表没有这种情况；现在按请求参数不对回 `invalid_request` 并以 4001 断开。也可以改为按低于最低版本处理（`client_upgrade_required`、4010），让旧客户端走升级。
 4. **AI 接上前的 `mention_apps`**：群里 @AI 助手要等「AI 助手」相关交付项；在那之前带 `mention_apps` 的消息回 `invalid_request`，没有静默去掉这个字段再发出（免得用户以为 AI 会回答）。
+5. **撤回带 @ 的消息**：需求和本文都没说被 @ 的人的“[有人@我]”要不要随撤回消失。现在 `mention_seq` 不回退（只增不减，也不知道上一次 @ 的序号），客户端在这条消息之后读过才清掉；如果要消失，需要客户端按 `recall` 事件自己判断，或者服务端改为记录每次 @。
 
 ## 可调的默认值
 
