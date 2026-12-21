@@ -42,19 +42,34 @@ type pushRec struct {
 	users  []int64
 	t      string
 	msg    protocol.Message
+	d      any
 	except *gateway.Conn
 }
 
 type fakePusher struct {
-	mu     sync.Mutex
-	pushes []pushRec
+	mu      sync.Mutex
+	pushes  []pushRec
+	watched []watchRec
+}
+
+// watchRec 是一次 PushWatchers：build 留着由测试按收件人调用。
+type watchRec struct {
+	conv  int64
+	t     string
+	build func(int64) (any, bool)
+}
+
+func (p *fakePusher) PushWatchers(conv int64, t string, build func(int64) (any, bool)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.watched = append(p.watched, watchRec{conv, t, build})
 }
 
 func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	m, _ := d.(protocol.Message)
-	p.pushes = append(p.pushes, pushRec{slices.Clone(users), t, m, except})
+	p.pushes = append(p.pushes, pushRec{slices.Clone(users), t, m, d, except})
 }
 
 type denyLimiter struct{}

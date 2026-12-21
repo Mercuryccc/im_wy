@@ -86,6 +86,11 @@ func newTestServer(t *testing.T, cfg Config) (*Server, string) {
 		s.Push(to, "test.pushed", map[string]int64{"from": c.Identity().UserID}, c)
 		return nil, nil
 	}, false)
+	s.Handle("test.watch", func(_ context.Context, c *Conn, d json.RawMessage) (any, error) {
+		n, _ := strconv.ParseInt(string(d), 10, 64)
+		c.Watch(n)
+		return nil, nil
+	}, false)
 	s.Handle("test.ordered", func(_ context.Context, _ *Conn, d json.RawMessage) (any, error) {
 		n, _ := strconv.Atoi(string(d))
 		time.Sleep(time.Millisecond * time.Duration(n%3)) // 处理时间不同，并发处理时顺序会乱
@@ -385,4 +390,45 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("condition not met in time")
+}
+
+func TestPushWatchers(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	a1, _ := login(t, url, "u1", "a1")
+	a2, _ := login(t, url, "u1", "a2")
+	b, _ := login(t, url, "u2", "b1")
+	c, _ := login(t, url, "u3", "c1")
+	for _, w := range []struct {
+		c *wsClient
+		d string
+	}{{a1, "7"}, {a2, "7"}, {b, "8"}, {b, "7"}, {c, "7"}, {c, "0"}} { // b 换到 7，c 不再看
+		w.c.write(`{"t":"test.watch","id":1,"d":` + w.d + `}`)
+		if r := w.c.res(); !r.OK {
+			t.Fatal(r.Err)
+		}
+	}
+	var built []int64
+	s.PushWatchers(7, "test.watched", func(uid int64) (any, bool) {
+		built = append(built, uid)
+		return map[string]int64{"to": uid}, uid != 2
+	})
+	s.PushWatchers(8, "test.watched", func(int64) (any, bool) { t.Error("8 已没人看"); return nil, false })
+	slices.Sort(built)
+	if !slices.Equal(built, []int64{1, 2}) { // 同一用户只生成一次
+		t.Errorf("built = %v", built)
+	}
+	for _, x := range []*wsClient{a1, a2} {
+		if f, data, _ := x.read(5 * time.Second); f.T != "test.watched" || string(f.D) != `{"to":1}` {
+			t.Errorf("got %s", data)
+		}
+	}
+	for _, x := range []*wsClient{b, c} {
+		x.write(`{"t":"ping"}`)
+		if f, data, _ := x.read(5 * time.Second); f.T != protocol.FramePong {
+			t.Errorf("got %s before pong", data)
+		}
+	}
+	_ = a1.ws.Close(websocket.StatusNormalClosure, "")
+	_ = a2.ws.Close(websocket.StatusNormalClosure, "")
+	waitFor(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.watchers[7]) == 1 && s.watchers[8] == nil }) // 只剩 b
 }

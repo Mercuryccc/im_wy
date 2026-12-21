@@ -111,6 +111,7 @@ type Server struct {
 	mu       sync.Mutex
 	devices  map[string]*Conn         // 设备 ID → 连接；每个设备只保持一条
 	users    map[int64]map[*Conn]bool // 用户 ID → 该用户的连接
+	watchers map[int64]map[*Conn]bool // 会话 ID → 用 conv.watch 打开了它的连接
 	closed   bool                     // 已停机，不再接受新连接
 	orgTimer *time.Timer              // org_changed 合并窗口；不为 nil 表示窗口结束时要推送
 	wg       sync.WaitGroup           // 正在服务的连接和请求
@@ -120,7 +121,8 @@ type Server struct {
 func New(cfg Config) *Server {
 	s := &Server{auth: cfg.Auth, presence: cfg.Presence, log: cfg.Log, now: cfg.Now,
 		authTimeout: cfg.AuthTimeout, idleTimeout: cfg.IdleTimeout, orgWindow: cfg.OrgWindow,
-		handlers: map[string]handler{}, devices: map[string]*Conn{}, users: map[int64]map[*Conn]bool{}}
+		handlers: map[string]handler{}, devices: map[string]*Conn{}, users: map[int64]map[*Conn]bool{},
+		watchers: map[int64]map[*Conn]bool{}}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
@@ -302,8 +304,9 @@ func (s *Server) detach(c *Conn) {
 	s.log.Info("WebSocket 已断开", "user_id", c.id.UserID, "device_id", c.id.DeviceID)
 }
 
-// removeLocked 把 c 从用户的连接里移除。调用方持有 mu。
+// removeLocked 把 c 从用户的连接和打开的会话里移除。调用方持有 mu。
 func (s *Server) removeLocked(c *Conn) {
+	s.unwatchLocked(c)
 	if m := s.users[c.id.UserID]; m != nil {
 		delete(m, c)
 		if len(m) == 0 {

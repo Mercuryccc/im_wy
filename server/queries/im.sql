@@ -136,3 +136,15 @@ SELECT c.dept_id, c.id
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
 WHERE m.user_id = ? AND m.status = 'active' AND c.dept_id IS NOT NULL;
+
+-- name: MarkRead :execrows
+-- 已读序号只增不减。
+UPDATE conversation_members
+SET read_seq = sqlc.arg(read_seq)
+WHERE conv_id = sqlc.arg(conv_id) AND user_id = sqlc.arg(user_id) AND read_seq < sqlc.arg(read_seq);
+
+-- name: MemberReads :many
+SELECT user_id, read_seq, joined_seq
+FROM conversation_members
+WHERE conv_id = ? AND status = 'active'
+ORDER BY user_id;

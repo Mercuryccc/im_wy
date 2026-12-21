@@ -446,6 +446,68 @@ func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, er
 	return items, nil
 }
 
+const markRead = `-- name: MarkRead :execrows
+UPDATE conversation_members
+SET read_seq = ?
+WHERE conv_id = ? AND user_id = ? AND read_seq < ?
+`
+
+type MarkReadParams struct {
+	ReadSeq int64
+	ConvID  int64
+	UserID  int64
+}
+
+// 已读序号只增不减。
+func (q *Queries) MarkRead(ctx context.Context, arg MarkReadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markRead,
+		arg.ReadSeq,
+		arg.ConvID,
+		arg.UserID,
+		arg.ReadSeq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const memberReads = `-- name: MemberReads :many
+SELECT user_id, read_seq, joined_seq
+FROM conversation_members
+WHERE conv_id = ? AND status = 'active'
+ORDER BY user_id
+`
+
+type MemberReadsRow struct {
+	UserID    int64
+	ReadSeq   int64
+	JoinedSeq int64
+}
+
+func (q *Queries) MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, memberReads, convID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberReadsRow
+	for rows.Next() {
+		var i MemberReadsRow
+		if err := rows.Scan(&i.UserID, &i.ReadSeq, &i.JoinedSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const messagesAfter = `-- name: MessagesAfter :many
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
        recalled_at, recalled_by, recalled_by_kind

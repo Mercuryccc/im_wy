@@ -53,6 +53,8 @@ func (d OrgDirectory) Users(ctx context.Context, ids []int64) (map[int64]Person,
 // Pusher 推送给在线终端（gateway.Server 实现）。
 type Pusher interface {
 	Push(userIDs []int64, t string, d any, except *gateway.Conn)
+	// PushWatchers 推给用 conv.watch 打开了该会话的终端，d 按终端的用户生成。
+	PushWatchers(convID int64, t string, build func(userID int64) (d any, ok bool))
 }
 
 // Limiter 是 Redis 令牌桶（kv.Limiter 实现）。
@@ -82,6 +84,7 @@ type Service struct {
 	now      func() time.Time
 	log      *slog.Logger
 	clock    hlcClock
+	reads    *readBatch
 }
 
 // New 返回 Service。
@@ -97,6 +100,8 @@ func New(cfg Config) *Service {
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	s.reads = &readBatch{window: ReadPushWindow, pending: map[int64]map[int64]int64{},
+		flush: s.pushMemberReads}
 	return s
 }
 
@@ -105,6 +110,8 @@ func (s *Service) Register(gw *gateway.Server) {
 	gw.Handle(protocol.FrameMsgSend, s.handleSend, true) // 同一连接按收到的顺序分配序号
 	gw.Handle(protocol.FrameSyncConvs, s.handleSyncConvs, false)
 	gw.Handle(protocol.FrameSyncMsgs, s.handleSyncMsgs, false)
+	gw.Handle(protocol.FrameReadMark, s.handleReadMark, false)
+	gw.Handle(protocol.FrameConvWatch, s.handleConvWatch, false)
 }
 
 // hlcClock 是服务端的混合逻辑时钟：高 48 位毫秒、低 16 位计数；墙上时钟回拨时继续在上一个值上加 1，保证递增。
