@@ -31,7 +31,8 @@ import {
   type StoredConversation,
   type StoredMessage,
 } from '@im/core'
-import { desktopStore, im } from '../client'
+import { im } from '../client'
+import { desktopStore } from '../desktop/local-store'
 import { clearImages } from './images'
 import { beep, pushNotice, toast, toastError } from './notify'
 import { inDndNow, prefs } from './prefs'
