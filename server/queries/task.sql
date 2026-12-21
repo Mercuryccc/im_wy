@@ -68,3 +68,24 @@ ORDER BY id;
 
 -- name: DeleteHandledDeadTasksBefore :execrows
 DELETE FROM dead_tasks WHERE status <> 'pending' AND handled_at < ? LIMIT 5000;
+
+-- name: InsertJobRun :execlastid
+INSERT INTO job_runs (kind, `trigger`, operator_id, scheduled_for, status, started_at, stats)
+VALUES (?, ?, ?, ?, 'running', ?, JSON_OBJECT());
+
+-- name: GetJobRun :one
+SELECT * FROM job_runs WHERE id = ?;
+
+-- name: StartJobRun :exec
+UPDATE job_runs SET started_at = ? WHERE id = ? AND status = 'running';
+
+-- name: SetJobRunProgress :exec
+UPDATE job_runs SET progress = ? WHERE id = ? AND status = 'running';
+
+-- name: FinishJobRun :exec
+UPDATE job_runs
+SET status = ?, finished_at = ?, progress = NULL, summary = ?, stats = ?, error = ?
+WHERE id = ? AND status = 'running';
+
+-- name: DeleteJobRunsBefore :execrows
+DELETE FROM job_runs WHERE started_at < ? AND status <> 'running' LIMIT 5000;

@@ -17,9 +17,12 @@ type Querier interface {
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
+	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
+	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
+	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
@@ -27,6 +30,7 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
@@ -59,9 +63,11 @@ type Querier interface {
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
+	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
+	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error

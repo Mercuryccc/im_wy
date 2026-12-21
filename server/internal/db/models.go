@@ -63,6 +63,21 @@ type Device struct {
 	UpdatedAt   time.Time
 }
 
+type JobRun struct {
+	ID           int64
+	Kind         string
+	Trigger      string
+	OperatorID   sql.NullInt64
+	ScheduledFor sql.NullTime
+	Status       string
+	StartedAt    time.Time
+	FinishedAt   sql.NullTime
+	Progress     sql.NullInt32
+	Summary      string
+	Stats        json.RawMessage
+	Error        string
+}
+
 type OrgState struct {
 	ID      int8
 	Seq     int64

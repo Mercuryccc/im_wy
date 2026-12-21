@@ -194,3 +194,4 @@
 | 账号、组织与登录 · 组织、通讯录与可见性（注册页的部门） | http/auth.md、http/org.md、README.md | 自助注册页的部门列表和提交时的部门校验改用组织模块的真实部门：启用中的部门隔离规则里的部门及其下级不列出；auth.md「实现说明」去掉“注册页的部门列表”一行。接口、字段和协议结构都没有改 |
 | 即时通讯 · Redis 与异步任务框架（连接与就绪检查） | http/monitor.md、README.md | `GET /readyz` 有了真实实现（`server/internal/health`）：MySQL、Redis、RabbitMQ 每项 2 秒超时、结果缓存 5 秒，不检查 Elasticsearch；monitor.md 状态改为「部分已实现」。im-server 新增环境变量 `IM_REDIS_ADDR`、`IM_REDIS_PASSWORD`、`IM_RABBITMQ_URL`。接口和协议结构都没有改 |
 | 即时通讯 · Redis 与异步任务框架（消费者、重试与死信） | http/monitor.md | 「死信」补实现说明：死信转存、重新投递、放弃的服务端函数已有，三个管理接口仍是接口桩；进死信时 `attempts` 为 5，不可重试的错误第一次就进死信，被取走 20 次没处理完的也进死信。运行概览 `queues` 的 `unacked`、`oldest_seconds` 暂给 0（待确认）。接口和协议结构都没有改 |
+| 即时通讯 · Redis 与异步任务框架（worker 与定时任务） | http/monitor.md | 「定时任务」补实现说明：im-worker 的调度器用 Redis 锁、到点写运行记录并投递 `task.job`，错过 6 小时内补跑（待确认）；「数据存放」的 `job_runs` 多一列 `scheduled_for`；每日清理在 05:00 后执行，另清理 `task_done`（30 天，待确认）。`imserver worker` 有了真实实现。接口和协议结构都没有改 |

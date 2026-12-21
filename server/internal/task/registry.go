@@ -87,9 +87,11 @@ type registration struct {
 // Registry 登记队列和各任务类型的处理函数。im-worker 用它消费，im-server 用它统计队列（运行概览）。
 // 只在启动时登记，之后只读。
 type Registry struct {
-	queues []QueueConfig
-	index  map[string]int
-	kinds  map[string]registration
+	queues   []QueueConfig
+	index    map[string]int
+	kinds    map[string]registration
+	jobs     map[string]Job // 定时任务，见 job.go
+	jobOrder []string
 }
 
 // NewRegistry 返回空的登记表。

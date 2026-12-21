@@ -275,6 +275,7 @@
 
 - 其他模块的定时任务（文件库回收站到期删除、未引用的上传清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
 - 时间都避开 01:00 的保留期清理和 02:00 的备份（技术设计「备份与恢复」）。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」，`server/internal/task` 的 `job.go`、`scheduler.go`）：im-worker 里的调度器每 30 秒检查一次，抢到 Redis 锁的才投递；到点时写一条 `running` 的运行记录，同一事务里投递一个 `task.job` 任务（队列 `im.job`，一次只跑一个），im-worker 执行后写回结果。后台手动和 imctl 触发也是写运行记录再投递。运行记录多一列 `scheduled_for`（定时触发对应的日期），按 (kind, scheduled_for) 唯一，Redis 锁丢了也不会同一天投递两次。im-worker 停着（主备切换等）错过的定时，6 小时内恢复的补跑，超过的等下一天（待确认）。一次最长运行 6 小时；失败不重试，记为 `failed`，等下一次。
 
 ### 运行记录对象
 
@@ -539,14 +540,14 @@
 | 数据 | 存放 | 主要列 | 保留 |
 | --- | --- | --- | --- |
 | 死信 | MySQL 表 `dead_tasks` | id、queue、task\_kind、task\_id、payload（原任务，由任务保证不含正文）、summary、attempts、last\_error、first\_failed\_at、dead\_at、status、handled\_by、handled\_at | 已处理的 30 天 |
-| 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
+| 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、scheduled\_for（定时触发对应的日期，其他为空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
 | 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度） | 180 天 |
 | 备份记录 | MySQL 表 `backups` | id、kind、status、host、created\_at、started\_at、finished\_at、progress、phase、snapshot\_id、added\_bytes、total\_bytes、verified、error、log\_tail | 不清理（每天一条，量很小） |
 | 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
 | 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
 | 在线人数样本 | Redis | 每 5 分钟一个样本 | 8 天，丢失只影响曲线 |
 
-- 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。
+- 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。实现：每天 05:00（服务器本地时间）后执行一次，每批 5000 行；task 模块自己的“已完成任务”表 `task_done`（消费者按任务 ID 去重用）保留 30 天（待确认），一起清理；告警表由「保留期清理、后台任务与监控告警」用 `Scheduler.AddCleanup` 登记。
 
 ## 错误码
 

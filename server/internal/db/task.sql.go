@@ -71,6 +71,18 @@ func (q *Queries) DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sq
 	return result.RowsAffected()
 }
 
+const deleteJobRunsBefore = `-- name: DeleteJobRunsBefore :execrows
+DELETE FROM job_runs WHERE started_at < ? AND status <> 'running' LIMIT 5000
+`
+
+func (q *Queries) DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteJobRunsBefore, startedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteOutbox = `-- name: DeleteOutbox :exec
 DELETE FROM outbox
 WHERE id IN (/*SLICE:ids*/?)
@@ -103,6 +115,57 @@ func (q *Queries) DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (i
 	return result.RowsAffected()
 }
 
+const finishJobRun = `-- name: FinishJobRun :exec
+UPDATE job_runs
+SET status = ?, finished_at = ?, progress = NULL, summary = ?, stats = ?, error = ?
+WHERE id = ? AND status = 'running'
+`
+
+type FinishJobRunParams struct {
+	Status     string
+	FinishedAt sql.NullTime
+	Summary    string
+	Stats      json.RawMessage
+	Error      string
+	ID         int64
+}
+
+func (q *Queries) FinishJobRun(ctx context.Context, arg FinishJobRunParams) error {
+	_, err := q.db.ExecContext(ctx, finishJobRun,
+		arg.Status,
+		arg.FinishedAt,
+		arg.Summary,
+		arg.Stats,
+		arg.Error,
+		arg.ID,
+	)
+	return err
+}
+
+const getJobRun = `-- name: GetJobRun :one
+SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs WHERE id = ?
+`
+
+func (q *Queries) GetJobRun(ctx context.Context, id int64) (JobRun, error) {
+	row := q.db.QueryRowContext(ctx, getJobRun, id)
+	var i JobRun
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Trigger,
+		&i.OperatorID,
+		&i.ScheduledFor,
+		&i.Status,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Progress,
+		&i.Summary,
+		&i.Stats,
+		&i.Error,
+	)
+	return i, err
+}
+
 const insertDeadTask = `-- name: InsertDeadTask :exec
 INSERT IGNORE INTO dead_tasks (queue, task_kind, task_id, payload, summary, attempts, last_error, first_failed_at, dead_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -133,6 +196,33 @@ func (q *Queries) InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) 
 		arg.DeadAt,
 	)
 	return err
+}
+
+const insertJobRun = `-- name: InsertJobRun :execlastid
+INSERT INTO job_runs (kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, stats)
+VALUES (?, ?, ?, ?, 'running', ?, JSON_OBJECT())
+`
+
+type InsertJobRunParams struct {
+	Kind         string
+	Trigger      string
+	OperatorID   sql.NullInt64
+	ScheduledFor sql.NullTime
+	StartedAt    time.Time
+}
+
+func (q *Queries) InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertJobRun,
+		arg.Kind,
+		arg.Trigger,
+		arg.OperatorID,
+		arg.ScheduledFor,
+		arg.StartedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const insertOutbox = `-- name: InsertOutbox :exec
@@ -408,6 +498,34 @@ func (q *Queries) OldestOutbox(ctx context.Context) (time.Time, error) {
 	var created_at time.Time
 	err := row.Scan(&created_at)
 	return created_at, err
+}
+
+const setJobRunProgress = `-- name: SetJobRunProgress :exec
+UPDATE job_runs SET progress = ? WHERE id = ? AND status = 'running'
+`
+
+type SetJobRunProgressParams struct {
+	Progress sql.NullInt32
+	ID       int64
+}
+
+func (q *Queries) SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error {
+	_, err := q.db.ExecContext(ctx, setJobRunProgress, arg.Progress, arg.ID)
+	return err
+}
+
+const startJobRun = `-- name: StartJobRun :exec
+UPDATE job_runs SET started_at = ? WHERE id = ? AND status = 'running'
+`
+
+type StartJobRunParams struct {
+	StartedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) StartJobRun(ctx context.Context, arg StartJobRunParams) error {
+	_, err := q.db.ExecContext(ctx, startJobRun, arg.StartedAt, arg.ID)
+	return err
 }
 
 const taskDone = `-- name: TaskDone :one
