@@ -17,7 +17,7 @@ import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
-import { isDesktop } from '../desktop/bridge'
+import { invoke, isDesktop } from '../desktop/bridge'
 import {
   changeHotkey,
   formatHotkey,
@@ -68,6 +68,31 @@ async function refreshSaveDir(): Promise<void> {
   saveDirText.value = await saveDir()
 }
 
+/** 开机自动启动：读当前用户的启动项（只有指向本程序才算开着）。 */
+const autostart = ref(false)
+const autostartBusy = ref(false)
+
+async function refreshAutostart(): Promise<void> {
+  autostart.value = await invoke<boolean>('autostart_get').catch(() => false)
+}
+
+async function setAutostart(on: boolean): Promise<void> {
+  autostartBusy.value = true
+  try {
+    await invoke('autostart_set', { on })
+    autostart.value = on
+  } catch {
+    toast('没能修改开机自动启动，请重试', 'warn')
+  } finally {
+    autostartBusy.value = false
+  }
+}
+
+function setCloseToTray(on: boolean): void {
+  prefs.closeToTray = on
+  savePrefs()
+}
+
 async function changeSaveDir(): Promise<void> {
   try {
     const dir = await pickSaveDir()
@@ -83,7 +108,10 @@ async function changeSaveDir(): Promise<void> {
 watch(
   section,
   (s) => {
-    if (desktop && s === 'general') void refreshSaveDir()
+    if (desktop && s === 'general') {
+      void refreshSaveDir()
+      void refreshAutostart()
+    }
   },
   { immediate: true },
 )
@@ -745,6 +773,32 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
           >
             <div class="prow">
               <span class="pl">
+                <b>开机自动启动</b>
+              </span>
+              <span class="pv">
+                <ImSwitch
+                  :model-value="autostart"
+                  :disabled="autostartBusy"
+                  aria-label="开机自动启动"
+                  @update:model-value="setAutostart"
+                />
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
+                <b>关闭主窗口时最小化到托盘</b>
+                <small>关闭后仍能收到消息</small>
+              </span>
+              <span class="pv">
+                <ImSwitch
+                  :model-value="prefs.closeToTray"
+                  aria-label="关闭主窗口时最小化到托盘"
+                  @update:model-value="setCloseToTray"
+                />
+              </span>
+            </div>
+            <div class="prow">
+              <span class="pl">
                 <b>文件默认保存位置</b>
               </span>
               <span class="pv">
@@ -765,13 +819,15 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
               </span>
             </div>
           </section>
-          <div class="note">
+          <div
+            v-else
+            class="note"
+          >
             <ImIcon
               name="info"
               :size="16"
             />
-            <span v-if="desktop">开机自动启动、关闭主窗口时最小化到托盘由「托盘常驻、通知与开机自启」接入后在这里设置。</span>
-            <span v-else>开机自动启动、关闭后最小化到托盘、文件默认保存位置是桌面端的设置，在桌面端里设置。</span>
+            <span>开机自动启动、关闭后最小化到托盘、文件默认保存位置是桌面端的设置，在桌面端里设置。</span>
           </div>
         </template>
 

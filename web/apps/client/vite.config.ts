@@ -23,9 +23,11 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       // capture.html：桌面端的截图遮罩页（「截图、标注与桌面端文件集成」）
+      // popup.html：桌面端的托盘菜单和右下角提醒（「托盘常驻、通知与开机自启」）
       input: {
         main: path.resolve(__dirname, 'index.html'),
         capture: path.resolve(__dirname, 'capture.html'),
+        popup: path.resolve(__dirname, 'popup.html'),
       },
     },
   },
