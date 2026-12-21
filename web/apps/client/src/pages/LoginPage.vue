@@ -4,7 +4,7 @@
  * 支持统一认证跳转：父级通过 sso 传“来自某接入系统”的参数，按钮文案随之变化
  * （供「统一登录页与群机器人界面」open-web-sso 复用）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ApiError, type ImClient } from '@im/core'
 import { ImAlert } from '@im/ui'
 
@@ -12,6 +12,8 @@ const props = defineProps<{
   client: ImClient
   /** 来自接入系统的名称（统一认证跳转），无则普通登录。 */
   ssoSystem?: string
+  /** 回到登录页的原因（本设备被远程擦除），显示在提示条里。 */
+  notice?: string
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +36,16 @@ const changeError = ref('')
 const policyText = ref('8 位以上，含大小写字母和数字')
 
 const ssoMode = computed(() => props.ssoSystem !== undefined)
+
+watch(
+  () => props.notice,
+  (text) => {
+    if (!text) return
+    errorMsg.value = text
+    errorKind.value = 'warn'
+  },
+  { immediate: true },
+)
 const loginButtonText = computed(() => (ssoMode.value ? '登录并返回该系统' : '登录'))
 
 function rememberUsername(): void {
