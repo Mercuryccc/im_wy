@@ -39,6 +39,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:conv_id", h.conv)
 	g.PATCH("/:conv_id", h.updateGroup)
 	g.GET("/:conv_id/members", h.members)
+	g.POST("/:conv_id/members", h.addMembers)
+	g.DELETE("/:conv_id/members/:user_id", h.removeMember)
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
 	g.PATCH("/:conv_id/settings", h.settings)
@@ -238,4 +240,27 @@ func (h *Handler) members(c *gin.Context) {
 	}
 	resp, err := h.svc.Members(c.Request.Context(), h.userID(c), id)
 	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) addMembers(c *gin.Context) {
+	id, ok := h.convID(c)
+	var req protocol.ConvAddMembersRequest
+	if !ok || !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.AddMembers(c.Request.Context(), h.userID(c), id, req)
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) removeMember(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	target, _ := strconv.ParseInt(c.Param("user_id"), 10, 64) // 不是数字时为 0，由 Service 回 invalid_request
+	if err := h.svc.RemoveMember(c.Request.Context(), h.userID(c), id, target); err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }

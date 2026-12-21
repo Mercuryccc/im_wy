@@ -198,3 +198,17 @@ SELECT user_id, role
 FROM conversation_members
 WHERE conv_id = ? AND status = 'active'
 ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, joined_at, user_id;
+
+-- name: JoinMember :exec
+-- 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
+-- read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
+INSERT INTO conversation_members (conv_id, user_id, role, status, joined_seq, joined_at, read_seq)
+VALUES (sqlc.arg(conv_id), sqlc.arg(user_id), 'member', 'active', sqlc.arg(joined_seq), sqlc.arg(joined_at), sqlc.arg(joined_seq))
+ON DUPLICATE KEY UPDATE role = 'member', status = 'active', joined_seq = sqlc.arg(joined_seq), joined_at = sqlc.arg(joined_at),
+                        read_seq = GREATEST(read_seq, sqlc.arg(joined_seq)), left_seq = NULL, left_at = NULL;
+
+-- name: LeaveMembers :exec
+-- 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
+UPDATE conversation_members
+SET status = sqlc.arg(status), left_seq = sqlc.arg(left_seq), left_at = sqlc.arg(left_at)
+WHERE conv_id = sqlc.arg(conv_id) AND status = 'active' AND user_id IN (sqlc.slice(user_ids));
