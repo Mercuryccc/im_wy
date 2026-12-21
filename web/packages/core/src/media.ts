@@ -1,7 +1,9 @@
 /**
  * 文件、图片消息和传输列表的显示规则（纯函数，浏览器端、桌面端共用）：
- * 能不能按图片发、图片在消息流里显示多大、速度与剩余时间、上传卡片（原型 FileTransfer 的 .xf）与传输列表的状态文字。
+ * 能不能按图片发、图片在消息流里显示多大、速度与剩余时间、上传卡片（原型 FileTransfer 的 .xf）与传输列表的状态文字，
+ * 以及收藏表情能收哪些图片、表情消息显示多大。
  */
+import { StickerMaxBytes } from '@im/protocol'
 import { formatClock, formatFileSize } from './present'
 import { fileExtension, type UploadSnapshot } from './upload'
 
@@ -15,6 +17,22 @@ export function isImageFile(name: string, mime?: string): boolean {
   const ext = fileExtension(name)
   if (ext) return IMAGE_EXTENSIONS.includes(ext)
   return !!mime && IMAGE_MIME.test(mime)
+}
+
+/** 收藏表情收的格式（stickers.md：GIF、PNG、JPG、WebP，不超过 1 MB）。 */
+export const STICKER_EXTENSIONS: readonly string[] = ['gif', 'png', 'jpg', 'jpeg', 'webp']
+
+/** 表情消息按原图显示，缩进这个框（原型没画，待确认；比图片消息小，和文字气泡放在一起不突兀）。 */
+export const STICKER_BOX = { width: 160, height: 160 } as const
+
+/** 本机图片能不能加进收藏表情；能加时为 undefined，否则是给用户看的原因。 */
+export function stickerProblem(name: string, size: number, mime?: string): string | undefined {
+  const ext = fileExtension(name)
+  const ok = ext ? STICKER_EXTENSIONS.includes(ext) : !!mime && /^image\/(gif|png|jpeg|webp)$/i.test(mime)
+  if (!ok) return '只能添加 GIF、PNG、JPG 或 WebP 图片'
+  if (size > StickerMaxBytes) return `表情图片不能超过 ${formatFileSize(StickerMaxBytes)}`
+  if (size <= 0) return '图片是空的'
+  return undefined
 }
 
 /** 消息里的文件：图片、文件、表情消息的文件引用；其他类型或内容不完整时为 undefined。 */

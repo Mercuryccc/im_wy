@@ -24,6 +24,9 @@ export { SearchApi } from './search-api'
 export {
   IMAGE_BOX,
   IMAGE_EXTENSIONS,
+  STICKER_BOX,
+  STICKER_EXTENSIONS,
+  stickerProblem,
   downloadListText,
   fitImage,
   formatEta,

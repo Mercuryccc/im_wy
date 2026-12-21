@@ -5,7 +5,7 @@
  * 行为照 docs/api/stub.md 与 http/convs.md、http/org.md 的草案，数据在内存里：
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
  * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
- * 文件上传下载与图片缩略图（mock-files.ts）。
+ * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
  * 不模拟：限流、system 消息的完整推送范围、AI、卡片更新。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
@@ -14,7 +14,7 @@ import type { Conv, ConvMemberRead, Message, OrgContact, SystemContent, TextCont
 import { APPROVAL_CARD, DEPT_GROUP_MEMBERS, GROUP_NOTICE, TODO_CARD, sampleText, textContent } from './mock-data'
 import { MOCK_DEPTS, mockUsers } from './mock-data'
 import type { MockUser } from './mock-data'
-import { fillFileContent, handleFileRequest } from './mock-files'
+import { fillFileContent, handleFileRequest, handleStickerRequest } from './mock-files'
 
 type Frame = { t: string; id?: number; d?: unknown; ok?: boolean; err?: { code: string; msg: string; details?: Record<string, unknown> } }
 
@@ -55,6 +55,8 @@ const convs = /*#__PURE__*/ new Map<number, MockConv>()
 const messages = /*#__PURE__*/ new Map<number, Message[]>()
 const sockets = /*#__PURE__*/ new Set<MockSocket>()
 const attempts = /*#__PURE__*/ new Map<string, number>()
+/** 本次打开页面后上传的头像（示例数据里的 avatar_ver 没有图片，取头像返回 404，显示姓氏首字）。 */
+const avatars = /*#__PURE__*/ new Map<number, Blob>()
 let nextConvId = 9000
 
 function msgId(convId: number, seq: number): string {
@@ -413,10 +415,34 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   if (!me) return fail(401, 'unauthorized', '未登录')
   const fileRes = await handleFileRequest(path, method, init, me)
   if (fileRes) return fileRes
+  const pushToMe = (d: Record<string, unknown>) => {
+    for (const s of sockets) if (s.userId === me.id) s.push({ t: 'event.push', d })
+  }
+  const stickerRes = await handleStickerRequest(path, method, init, me, () => pushToMe({ kind: 'stickers_changed' }))
+  if (stickerRes) return stickerRes
+  // 头像（org.md）：只存在内存里；换了以后推 org_changed
+  if (path === '/api/v1/org/me/avatar' && (method === 'PUT' || method === 'DELETE')) {
+    if (method === 'PUT') {
+      const image = init?.body instanceof Blob ? init.body : new Blob([init?.body as BlobPart])
+      if (image.size > 512 * 1024) return fail(413, 'payload_too_large', '头像超过 512 KB')
+      avatars.set(me.id, image)
+      me.avatar_ver = (me.avatar_ver ?? 0) + 1
+    } else {
+      avatars.delete(me.id)
+      me.avatar_ver = 0
+    }
+    for (const s of sockets) s.push({ t: 'event.push', d: { kind: 'org_changed' } })
+    return json({ avatar_ver: me.avatar_ver })
+  }
+  const avatarOf = /^\/api\/v1\/org\/users\/(\d+)\/avatar$/.exec(path)
+  if (avatarOf) {
+    const image = avatars.get(Number(avatarOf[1]))
+    return image ? new Response(image, { headers: { 'Content-Type': image.type || 'image/png' } }) : fail(404, 'not_found', '没有头像')
+  }
   if (path === '/api/v1/org/contacts/sync') {
     return json({ mode: 'full', version: 'mock-1', depts: MOCK_DEPTS, users: mockUsers().filter((u) => !HIDDEN_USERS.has(u.id)).map(publicUser), removed_dept_ids: [], removed_user_ids: [] })
   }
-  if (path === '/api/v1/org/me') return json(publicUser(me))
+  if (path === '/api/v1/org/me' && method === 'GET') return json(publicUser(me))
   if (path === '/api/v1/org/me' && method === 'PATCH') {
     if ('signature' in body) me.signature = String(body.signature)
     if ('extension' in body) me.extension = String(body.extension)

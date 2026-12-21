@@ -1,11 +1,21 @@
 /**
  * 假后端的文件部分（只在 `VITE_IM_MOCK=1` 的开发构建里用）：照 docs/api/http/files.md 模拟
- * 上传策略、创建上传（内容已有时走秒传挑战）、分块、完成、取消，以及缩略图、原图和下载票据。
+ * 上传策略、创建上传（内容已有时走秒传挑战）、分块、完成、取消，以及缩略图、原图和下载票据；
+ * 照 docs/api/http/stickers.md 模拟收藏表情（列表、添加、删除、排序，改完推 stickers_changed）。
  *
  * 简化：不校验分块和整文件的 SHA-256、不限流、上传会话不过期；缩略图直接给原图；
  * 下载地址是本页的 blob: 地址（浏览器 `<a download>` 直接存盘，不经假后端的 fetch）。
  */
-import type { FileDownloadTicketResponse, FileInfo, FilePolicyResponse, UploadCreateRequest, UploadSession } from '@im/protocol'
+import {
+  StickerMaxBytes,
+  StickerMaxCount,
+  type FileDownloadTicketResponse,
+  type FileInfo,
+  type FilePolicyResponse,
+  type Sticker,
+  type UploadCreateRequest,
+  type UploadSession,
+} from '@im/protocol'
 import type { MockUser } from './mock-data'
 
 const CHUNK_SIZE = 8 * 1024 * 1024
@@ -125,6 +135,10 @@ export async function handleFileRequest(path: string, method: string, init: Requ
   if (path === '/api/v1/files/uploads' && method === 'POST') {
     const req = JSON.parse(String(init?.body)) as UploadCreateRequest
     if (req.size > POLICY.max_file_size) return fail(413, 'file_too_large', '文件超过大小上限', { max_size: POLICY.max_file_size })
+    if (req.purpose === 'sticker') {
+      if (!/^image\/(gif|png|jpeg|webp)$/.test(MIME[extOf(req.name)] ?? '')) return fail(400, 'file_type_not_allowed', '表情只能是图片', { ext: extOf(req.name), type_rule: 'whitelist' })
+      if (req.size > StickerMaxBytes) return fail(413, 'file_too_large', '表情图片超过上限', { max_size: StickerMaxBytes })
+    }
     if (POLICY.extensions.includes(extOf(req.name))) return fail(400, 'file_type_not_allowed', '管理员不允许发送这类文件', { ext: extOf(req.name) })
     const id = `up_mock_${++uploadSeq}`
     const u: MockUpload = { req, uploaderId: me.id, status: blobs.has(req.sha256) ? 'challenge' : 'uploading', chunks: [], createdAt: new Date().toISOString() }
@@ -183,6 +197,77 @@ export async function handleFileRequest(path: string, method: string, init: Requ
       if (!file.mime.startsWith('image/')) return fail(409, 'preview_unavailable', '这类文件没有缩略图')
       return new Response(blob, { headers: { 'Content-Type': file.mime } })
     }
+  }
+  return undefined
+}
+
+// ---- 收藏表情（stickers.md） ----
+
+const stickerLists = /*#__PURE__*/ new Map<number, Sticker[]>()
+let stickerSeq = 500
+
+async function imageSize(blob: Blob): Promise<{ width: number; height: number } | undefined> {
+  try {
+    const bmp = await createImageBitmap(blob)
+    const size = { width: bmp.width, height: bmp.height }
+    bmp.close()
+    return size
+  } catch {
+    return undefined
+  }
+}
+
+/** 收藏表情接口；不是收藏表情接口返回 undefined。changed 在列表变化后调用（推 stickers_changed）。 */
+export async function handleStickerRequest(path: string, method: string, init: RequestInit | undefined, me: MockUser, changed: () => void): Promise<Response | undefined> {
+  if (!path.startsWith('/api/v1/stickers')) return undefined
+  const list = stickerLists.get(me.id) ?? []
+  stickerLists.set(me.id, list)
+  const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+
+  if (path === '/api/v1/stickers' && method === 'GET') return json({ items: list })
+  if (path === '/api/v1/stickers' && method === 'POST') {
+    const fileId = Number(body.file_id ?? 0)
+    if (!fileId) return fail(400, 'invalid_request', '缺少 file_id', { fields: { file_id: 'required' } })
+    const file = files.get(fileId)
+    const blob = file ? blobs.get(file.sha256) : undefined
+    if (!file || !blob) return fail(404, 'not_found', '文件不存在或没有权限')
+    if (!/^image\/(gif|png|jpeg|webp)$/.test(file.mime)) return fail(400, 'invalid_request', '不是支持的图片格式', { fields: { file_id: 'not_image' } })
+    if (file.size > StickerMaxBytes) return fail(413, 'file_too_large', '表情图片超过上限', { max_size: StickerMaxBytes })
+    const same = list.find((s) => files.get(s.file.id)?.sha256 === file.sha256)
+    if (same) return json(same)
+    if (list.length >= StickerMaxCount) return fail(409, 'sticker_full', '收藏的表情已达上限', { max_count: StickerMaxCount })
+    const size = await imageSize(blob)
+    if (!size) return fail(400, 'invalid_request', '读不出图片', { fields: { file_id: 'not_image' } })
+    // 从消息添加：为本人新建一条 sticker 文件记录；本人上传的 sticker 文件直接用
+    let own = file
+    if (file.purpose !== 'sticker' || file.uploader_id !== me.id) {
+      own = { ...file, id: ++fileSeq, purpose: 'sticker', conv_id: undefined, uploader_id: me.id, created_at: new Date().toISOString() }
+      files.set(own.id, own)
+    }
+    const sticker: Sticker = { id: ++stickerSeq, file: { id: own.id, name: own.name, size: own.size, mime: own.mime }, width: size.width, height: size.height, created_at: new Date().toISOString() }
+    list.unshift(sticker)
+    changed()
+    return json(sticker, 201)
+  }
+  if (path === '/api/v1/stickers/order' && method === 'PUT') {
+    const ids = Array.isArray(body.ids) ? (body.ids as number[]) : []
+    const current = list.map((s) => s.id)
+    if (ids.length !== current.length || new Set(ids).size !== ids.length || !ids.every((id) => current.includes(id))) {
+      return fail(400, 'invalid_request', '列表与当前收藏不一致', { fields: { ids: 'mismatch' }, expected: current })
+    }
+    const byId = new Map(list.map((s) => [s.id, s]))
+    list.splice(0, list.length, ...ids.map((id) => byId.get(id)!))
+    changed()
+    return new Response(null, { status: 204 })
+  }
+  const del = /^\/api\/v1\/stickers\/(\d+)$/.exec(path)
+  if (del && method === 'DELETE') {
+    const i = list.findIndex((s) => s.id === Number(del[1]))
+    if (i >= 0) {
+      list.splice(i, 1)
+      changed()
+    }
+    return new Response(null, { status: 204 })
   }
   return undefined
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RestClient } from './rest'
-import { downloadListText, fitImage, formatEta, formatSpeed, isImageFile, messageFile, uploadView } from './media'
+import { STICKER_BOX, downloadListText, fitImage, formatEta, formatSpeed, isImageFile, messageFile, stickerProblem, uploadView } from './media'
 import type { UploadSnapshot } from './upload'
 
 const GB = 1024 ** 3
@@ -173,5 +173,23 @@ describe('RestClient.resolveUrl', () => {
     const desk = new RestClient({ base: 'https://im.example.local:8443/api/v1' })
     expect(desk.resolveUrl('/api/v1/files/1/download?ticket=dt_x')).toBe('https://im.example.local:8443/api/v1/files/1/download?ticket=dt_x')
     expect(desk.resolveUrl('https://other/x')).toBe('https://other/x')
+  })
+})
+
+describe('收藏表情', () => {
+  it('只收 GIF、PNG、JPG、WebP，不超过 1 MB；粘贴的图片没有扩展名时看 MIME', () => {
+    expect(stickerProblem('收到.gif', 48_213)).toBeUndefined()
+    expect(stickerProblem('OK.JPEG', 1024 * 1024)).toBeUndefined()
+    expect(stickerProblem('image', 2000, 'image/webp')).toBeUndefined()
+    expect(stickerProblem('截图.bmp', 2000)).toBe('只能添加 GIF、PNG、JPG 或 WebP 图片')
+    expect(stickerProblem('说明.pdf', 2000)).toBe('只能添加 GIF、PNG、JPG 或 WebP 图片')
+    expect(stickerProblem('大图.png', 1024 * 1024 + 1)).toBe('表情图片不能超过 1 MB')
+    expect(stickerProblem('空.png', 0)).toBe('图片是空的')
+  })
+
+  it('表情消息按原图比例缩进 160 × 160，小图不放大', () => {
+    expect(fitImage(240, 240, STICKER_BOX)).toEqual({ width: 160, height: 160 })
+    expect(fitImage(120, 90, STICKER_BOX)).toEqual({ width: 120, height: 90 })
+    expect(fitImage(480, 120, STICKER_BOX)).toEqual({ width: 160, height: 48 })
   })
 })

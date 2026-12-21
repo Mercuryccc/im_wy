@@ -25,6 +25,19 @@ import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
+import {
+  addStickerFromFile,
+  addStickerFromMessage,
+  deleteSticker,
+  ensureStickers,
+  loadStickers,
+  moveSticker,
+  sendSticker,
+  stickers,
+  stickersAdding,
+  stickersFailed,
+  stickersLoaded,
+} from '../im/stickers'
 import { presenceText, usePresence } from '../im/presence'
 import {
   activeCaps,
@@ -288,6 +301,27 @@ async function onFiles(files: File[]): Promise<void> {
   scrollBottom()
 }
 
+// ---- 收藏表情 ----
+
+const stickerState = computed(() => ({
+  items: stickers.value,
+  loaded: stickersLoaded.value,
+  failed: stickersFailed.value,
+  adding: stickersAdding.value,
+}))
+
+/** 切到“收藏”页：取过且没过期时不再取；第一次失败后点“重试”马上再取。 */
+function onNeedStickers(): void {
+  if (stickersFailed.value) void loadStickers()
+  else ensureStickers()
+}
+
+async function onSendSticker(s: (typeof stickers.value)[number]): Promise<void> {
+  if (!convId.value) return
+  await sendSticker(convId.value, s)
+  scrollBottom()
+}
+
 /** 粘贴的截图或文件：确认后发送（原型没画，待确认）。 */
 const pasted = shallowRef<{ files: File[]; names: string[]; preview?: string } | null>(null)
 
@@ -543,6 +577,7 @@ function openTransferConv(id: number): void {
               @pause-upload="pauseUpload"
               @resume-upload="resumeUpload"
               @cancel-upload="cancelUpload"
+              @add-sticker="(vm) => addStickerFromMessage(vm.file?.id ?? 0)"
             />
           </template>
         </VirtualList>
@@ -571,10 +606,16 @@ function openTransferConv(id: number): void {
         :send-key="prefs.sendKey"
         :files-on="transferPanelOpen"
         :max-file-text="maxFileText"
+        :stickers="stickerState"
         @send="onSend"
         @cancel-quote="quoteMsg = undefined"
         @files="onFiles"
         @paste-files="onPasteFiles"
+        @send-sticker="onSendSticker"
+        @add-sticker="addStickerFromFile"
+        @delete-sticker="deleteSticker"
+        @move-sticker="moveSticker"
+        @need-stickers="onNeedStickers"
         @pending="pending"
       />
       <div

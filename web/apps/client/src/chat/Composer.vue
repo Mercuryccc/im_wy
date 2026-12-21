@@ -2,6 +2,7 @@
 /**
  * 输入区（原型 ModeLight 的 .cmp / .cbox + ChatActions 的引用条）：
  * - 文字消息，最多 5000 字（messages.md）；表情是 Unicode 字符，由表情面板插入；
+ * - 表情面板的“收藏”页：点收藏的表情直接发出（sticker 消息），添加、删除、排序交给聊天区（chat/EmojiPanel.vue）；
  * - 群里输入 @ 弹出成员选择，选中后插入“@姓名 ”并记下被 @ 的人（以 mentions 为准，messages.md）；
  *   “所有人”只有群主和群管理员能选；
  * - 引用回复：消息菜单里点“引用回复”后显示引用条，发送时带上；
@@ -11,22 +12,15 @@
  *   拖放由聊天区处理。传输列表展开时“发送文件”按下，旁边提示可以拖放和单个文件的上限（原型 FileTransfer）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { ConvMember } from '@im/protocol'
+import type { ConvMember, Sticker } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
+import EmojiPanel from './EmojiPanel.vue'
 import type { MessageVM } from './rows'
 
 const MAX_LEN = 5000
 const MAX_HEIGHT = 176
-
-/** 表情面板里的表情：常用的一组 Unicode 字符，不引入图片资源。 */
-const EMOJIS = [
-  '😀', '😄', '🙂', '😉', '😊', '😍', '🤔', '😎', '😴', '🤗',
-  '😭', '😤', '😡', '😱', '🤯', '🥳', '👍', '👎', '👌', '✋',
-  '👏', '🙏', '💪', '🤝', '❤️', '💔', '✨', '🔥', '🎉', '🏁',
-  '✅', '❌', '⚠️', '❗', '❓', '📌', '📎', '📅', '⏰', '☕',
-]
 
 interface Candidate {
   key: string
@@ -49,6 +43,8 @@ const props = defineProps<{
   filesOn?: boolean
   /** 单个文件的上限，如“4 GB”。 */
   maxFileText?: string
+  /** 收藏表情（表情面板的“收藏”页）；不给时按还没取到显示。 */
+  stickers?: { items: Sticker[]; loaded: boolean; failed: boolean; adding: number }
 }>()
 
 const emit = defineEmits<{
@@ -60,6 +56,12 @@ const emit = defineEmits<{
   pasteFiles: [files: File[]]
   /** 由后续交付项接入的功能（截图、聊天记录、AI 写作）。 */
   pending: [label: string]
+  /** 收藏表情：发出、从本机添加、删除、挪位置、切到“收藏”页时取列表。 */
+  sendSticker: [sticker: Sticker]
+  addSticker: [file: File]
+  deleteSticker: [id: number]
+  moveSticker: [id: number, to: number]
+  needStickers: []
 }>()
 
 const ta = ref<HTMLTextAreaElement>()
@@ -68,6 +70,8 @@ const text = ref('')
 const mentions = ref<number[]>([])
 const mentionAll = ref(false)
 const emojiOpen = ref(false)
+/** 表情面板上次停在哪一页，下次打开还在那一页。 */
+const emojiTab = ref<'emoji' | 'sticker'>('emoji')
 /** 正在输入的 @：起点、已输入的部分、高亮的候选项。 */
 const picker = ref<{ start: number; query: string; index: number } | null>(null)
 const caretLeft = ref(16)
@@ -195,6 +199,12 @@ function insertEmoji(emoji: string): void {
     el.setSelectionRange(pos, pos)
     autoGrow()
   })
+}
+
+function sendSticker(s: Sticker): void {
+  emojiOpen.value = false
+  emit('sendSticker', s)
+  nextTick(() => ta.value?.focus())
 }
 
 function onKeydown(e: KeyboardEvent): void {
@@ -407,23 +417,19 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
               />
             </button>
           </template>
-          <div
-            class="emoji-panel"
-            role="dialog"
-            aria-label="表情"
-          >
-            <button
-              v-for="e in EMOJIS"
-              :key="e"
-              type="button"
-              class="emoji"
-              :aria-label="e"
-              @mousedown.prevent
-              @click="insertEmoji(e)"
-            >
-              {{ e }}
-            </button>
-          </div>
+          <EmojiPanel
+            v-model:tab="emojiTab"
+            :stickers="stickers?.items ?? []"
+            :loaded="!!stickers?.loaded"
+            :failed="!!stickers?.failed"
+            :adding="stickers?.adding ?? 0"
+            @emoji="insertEmoji"
+            @send-sticker="sendSticker"
+            @add-sticker="emit('addSticker', $event)"
+            @delete-sticker="emit('deleteSticker', $event)"
+            @move-sticker="(id, to) => emit('moveSticker', id, to)"
+            @need-stickers="emit('needStickers')"
+          />
         </ImPop>
         <button
           v-if="members.length"
@@ -616,29 +622,5 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
   font-size: 12px;
   line-height: 18px;
   color: var(--ink3);
-}
-/* 表情面板：8 列 */
-.emoji-panel {
-  width: 304px;
-  padding: 8px;
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 2px;
-}
-.emoji {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-ctl-sm);
-  background: none;
-  font-size: 20px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.emoji:hover {
-  background: var(--hv);
 }
 </style>
