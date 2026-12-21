@@ -45,6 +45,7 @@ type env struct {
 	store    *fakeStore
 	settings *fakeSettings
 	notifier *countNotifier
+	presence *fakePresences
 	svc      *Service
 	now      time.Time
 }
@@ -52,9 +53,10 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{store: &fakeStore{data: testData()}, settings: &fakeSettings{}, notifier: &countNotifier{},
-		now: time.Date(2026, 12, 21, 2, 0, 0, 0, time.UTC)}
+		presence: newFakePresences(), now: time.Date(2026, 12, 21, 2, 0, 0, 0, time.UTC)}
 	e.svc = New(Config{
 		Store: e.store, Settings: e.settings, Notifier: e.notifier,
+		Presences: e.presence, Online: func(d string) bool { return d == "d1" },
 		Convs: fakeConvs{
 			shared: map[[2]int64]bool{{21, 50}: true},
 			groups: map[int64]map[int64]int64{21: {1: 3001, 3: 3003, 32: 3032}},
@@ -333,7 +335,8 @@ func newHTTP(t *testing.T) (*env, *gin.Engine) {
 		c.Next()
 	}
 	r := gin.New()
-	NewHandler(e.svc, login, func(c *gin.Context) int64 { return c.MustGet("uid").(int64) }).Register(r)
+	NewHandler(e.svc, login, func(c *gin.Context) int64 { return c.MustGet("uid").(int64) },
+		func(c *gin.Context) string { return c.GetHeader("X-Test-Device") }).Register(r)
 	return e, r
 }
 
