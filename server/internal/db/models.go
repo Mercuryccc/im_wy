@@ -6,8 +6,28 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"time"
 )
+
+type Department struct {
+	ID       int64
+	ParentID sql.NullInt64
+	Name     string
+	Path     string
+	// 同级排序，小的在前
+	Sort int32
+	// manual、import
+	Source     string
+	ExternalID sql.NullString
+	// 部门编号，如 D-0102
+	Code      sql.NullString
+	LeaderIds json.RawMessage
+	OrgSeq    int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	DeletedAt sql.NullTime
+}
 
 type Device struct {
 	ID     string
@@ -25,6 +45,12 @@ type Device struct {
 	LastSeenAt  sql.NullTime
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type OrgState struct {
+	ID      int8
+	Seq     int64
+	FullSeq int64
 }
 
 type Registration struct {
@@ -88,6 +114,37 @@ type User struct {
 	LastLoginAt        sql.NullTime
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+	// 姓名全拼，小写、无空格，写入姓名时用 org.Pinyin 生成
+	Pinyin string
+	// 工号；系统内置管理员为空
+	EmployeeNo string
+	// 外部系统里的 ID，以后接人事系统时用
+	ExternalID sql.NullString
+	// 手机号
+	Phone string
+	// 邮箱，选填，存小写
+	Email sql.NullString
+	// 入职日期
+	JoinedOn sql.NullTime
+	// 分机
+	Extension string
+	// 办公室
+	Office string
+	// 个性签名
+	Signature string
+	// 最近一次变更时取的组织变更序号（org_state.seq）
+	OrgSeq int64
+}
+
+type UserDepartment struct {
+	UserID int64
+	DeptID int64
+	// 在该部门的职务
+	Title     string
+	IsPrimary bool
+	// 在该部门成员里的排序，小的在前
+	Sort   int32
+	OrgSeq int64
 }
 
 type UserRole struct {
@@ -96,4 +153,15 @@ type UserRole struct {
 	Role      string
 	DeptID    int64
 	CreatedAt time.Time
+}
+
+type VisibilityRule struct {
+	ID int64
+	// dept_isolation 或 user_hidden
+	Kind      string
+	Subject   json.RawMessage
+	Scope     json.RawMessage
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
