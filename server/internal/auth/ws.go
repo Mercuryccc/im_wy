@@ -1,0 +1,45 @@
+package auth
+
+import (
+	"context"
+	"errors"
+)
+
+// WebSocket 建连（docs/api/ws.md「auth」）用到的校验和终端记录，由网关调用。
+
+// AuthenticateDevice 校验 auth 帧的令牌和设备 ID：
+//   - 终端已被远程擦除，返回 device_wiped（会话已被吊销也一样，让它清掉本地数据；和刷新令牌的做法相同）；
+//   - 令牌无效、过期、已被吊销，或与 deviceID 不是同一个终端，返回 unauthorized；
+//   - 账号必须先改密，返回 password_change_required。
+func (s *Service) AuthenticateDevice(ctx context.Context, token, deviceID string) (Principal, error) {
+	if token != "" && deviceID != "" {
+		d, err := s.store.Device(ctx, deviceID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Principal{}, err
+		}
+		if err == nil && d.WipePending {
+			return Principal{}, errDeviceWiped(d.ID)
+		}
+	}
+	p, err := s.Authenticate(ctx, token)
+	if err != nil {
+		return Principal{}, err
+	}
+	if p.DeviceID != deviceID {
+		return Principal{}, errUnauthorized()
+	}
+	if p.MustChangePassword {
+		return Principal{}, errPasswordChangeRequired()
+	}
+	return p, nil
+}
+
+// DeviceConnected 记下终端建连时上报的客户端版本和来源 IP，最近在线时间为现在（终端列表显示）。
+func (s *Service) DeviceConnected(ctx context.Context, deviceID, clientVersion, ip string) error {
+	return s.store.SetDeviceConnected(ctx, deviceID, clientVersion, ip, s.now())
+}
+
+// DeviceSeen 把终端的最近在线时间记为现在；连接断开时调用。
+func (s *Service) DeviceSeen(ctx context.Context, deviceID string) error {
+	return s.store.SetDeviceSeen(ctx, deviceID, s.now())
+}
