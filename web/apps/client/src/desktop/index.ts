@@ -7,12 +7,14 @@ import { installCapture } from './capture'
 import { installDownloads } from './download'
 import { forgetAccount, installFileHooks, restoreUploads } from './files'
 import { installKeepalive } from './keepalive'
+import { installNotify } from './notify'
 import { installTray } from './tray'
 
 export function initDesktop(): void {
   installFileHooks()
   installKeepalive()
   installTray()
+  installNotify()
   desktopHooks.loggedIn = (userId) => void restoreUploads(userId)
   desktopHooks.loggedOut = forgetAccount
   void installDownloads().catch(() => undefined)
