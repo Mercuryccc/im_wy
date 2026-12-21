@@ -12,6 +12,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
+/// 记录放在应用数据目录下的这个文件夹；远程擦除时整个删掉（store.rs）。
+pub const UPLOADS_DIR: &str = "uploads";
+
 /// 同一时刻只让一个命令读写记录文件。
 #[derive(Default)]
 pub struct JournalLock(Mutex<()>);
@@ -73,7 +76,7 @@ fn dir_of(app: &AppHandle) -> Result<PathBuf, String> {
         .path()
         .app_local_data_dir()
         .map_err(|e| format!("找不到应用数据目录：{e}"))?
-        .join("uploads"))
+        .join(UPLOADS_DIR))
 }
 
 #[tauri::command]
