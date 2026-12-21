@@ -182,10 +182,11 @@ func (s *Store) MessageByID(ctx context.Context, id MsgID) (Message, error) {
 }
 
 // Append 在一个事务里给消息分配下一个序号、写入，并给 mentions 里在会话中的成员记 mention_seq；返回写入的消息。
+// stamp 在拿到会话行锁、分配序号之后调用，填 HLC 和写库时间，所以同一会话里 HLC 的顺序和序号一致；为 nil 时用 m 里的值。
 // 同一 ID 的消息已经有了（包括并发写入的）时整个事务回滚、分配的序号作废，返回已有的那条和 true，由调用方判断是不是重发。
-func (s *Store) Append(ctx context.Context, m Message, mentions []int64) (Message, bool, error) {
+func (s *Store) Append(ctx context.Context, m Message, mentions []int64, stamp func(*Message)) (Message, bool, error) {
 	err := s.inTx(ctx, func(q *db.Queries) error {
-		res, err := q.NextSeq(ctx, db.NextSeqParams{UpdatedAt: m.CreatedAt, ID: m.ConvID})
+		res, err := q.NextSeq(ctx, db.NextSeqParams{UpdatedAt: time.Now().UTC(), ID: m.ConvID})
 		if err != nil {
 			return err
 		}
@@ -197,6 +198,9 @@ func (s *Store) Append(ctx context.Context, m Message, mentions []int64) (Messag
 			return err
 		}
 		m.Seq = seq
+		if stamp != nil {
+			stamp(&m)
+		}
 		if err := q.InsertMessage(ctx, db.InsertMessageParams{ConvID: m.ConvID, Seq: seq, ID: m.ID[:],
 			SenderKind: m.SenderKind, SenderID: m.SenderID, SenderDeviceID: nullStr(m.SenderDeviceID), Kind: m.Kind,
 			Content: m.Content, ContentText: m.ContentText, Hlc: m.HLC, CreatedAt: m.CreatedAt, Origin: m.Origin}); err != nil {

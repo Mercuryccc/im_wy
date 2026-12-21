@@ -74,7 +74,7 @@ func TestAppendConcurrentSeqIsContiguous(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
-			m, dup, err := s.Append(context.Background(), textMsg(conv, int64(1+i%3), testID(i+1)), nil)
+			m, dup, err := s.Append(context.Background(), textMsg(conv, int64(1+i%3), testID(i+1)), nil, nil)
 			if err != nil || dup {
 				t.Errorf("append %d: %v %v", i, dup, err)
 				return
@@ -101,14 +101,14 @@ func TestAppendDuplicateID(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(mysqltest.New(t))
 	conv := newGroup(t, s, 1, 2)
-	first, dup, err := s.Append(ctx, textMsg(conv, 1, testID(1)), nil)
+	first, dup, err := s.Append(ctx, textMsg(conv, 1, testID(1)), nil, nil)
 	if err != nil || dup || first.Seq != 1 {
 		t.Fatalf("first = %+v, %v, %v", first, dup, err)
 	}
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
-			m, dup, err := s.Append(ctx, textMsg(conv, 1, testID(1)), nil)
+			m, dup, err := s.Append(ctx, textMsg(conv, 1, testID(1)), nil, nil)
 			if err != nil || !dup || m.Seq != 1 || m.SenderID != 1 || string(m.Content) == "" {
 				t.Errorf("resend = %+v, %v, %v", m, dup, err)
 			}
@@ -116,10 +116,10 @@ func TestAppendDuplicateID(t *testing.T) {
 	}
 	wg.Wait()
 	other := newGroup(t, s, 2, 1)
-	if m, dup, err := s.Append(ctx, textMsg(other, 2, testID(1)), nil); err != nil || !dup || m.ConvID != conv {
+	if m, dup, err := s.Append(ctx, textMsg(other, 2, testID(1)), nil, nil); err != nil || !dup || m.ConvID != conv {
 		t.Errorf("别的会话用同一 ID = %+v, %v, %v；应返回已有的那条，由调用方判冲突", m, dup, err)
 	}
-	if m, _, err := s.Append(ctx, textMsg(conv, 2, testID(2)), nil); err != nil || m.Seq != 2 {
+	if m, _, err := s.Append(ctx, textMsg(conv, 2, testID(2)), nil, nil); err != nil || m.Seq != 2 {
 		t.Errorf("next = %+v, %v；重复发送不应占用序号", m, err)
 	}
 }
@@ -128,7 +128,7 @@ func TestAppendMentionsAndErrors(t *testing.T) {
 	ctx := context.Background()
 	s := NewStore(mysqltest.New(t))
 	conv := newGroup(t, s, 1, 2, 3)
-	if _, _, err := s.Append(ctx, textMsg(conv, 1, testID(1)), []int64{2, 9}); err != nil {
+	if _, _, err := s.Append(ctx, textMsg(conv, 1, testID(1)), []int64{2, 9}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m2, _ := s.Member(ctx, conv, 2)
@@ -139,7 +139,7 @@ func TestAppendMentionsAndErrors(t *testing.T) {
 	if ids, err := s.ActiveMembers(ctx, conv); err != nil || !slices.Equal(ids, []int64{1, 2, 3}) {
 		t.Errorf("ActiveMembers = %v, %v", ids, err)
 	}
-	if _, _, err := s.Append(ctx, textMsg(404, 1, testID(2)), nil); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.Append(ctx, textMsg(404, 1, testID(2)), nil, nil); !errors.Is(err, ErrNotFound) {
 		t.Errorf("不存在的会话 = %v", err)
 	}
 	if _, err := s.Member(ctx, conv, 9); !errors.Is(err, ErrNotFound) {
