@@ -86,6 +86,8 @@ export interface UploadRecord {
   name: string
   size: number
   lastModified?: number
+  /** 本机文件路径（桌面端按路径重新打开文件）；没有路径的上传重启后不能继续。 */
+  path?: string
   sha256: string
   target: UploadTarget
   uploadId?: string
@@ -649,6 +651,7 @@ export class UploadTask {
       name: this.source.name,
       size: this.source.size,
       lastModified: this.source.lastModified,
+      path: this.source.path,
       sha256: this.sha256,
       target: this.state.target,
       uploadId: this.uploadId,
