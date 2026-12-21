@@ -111,6 +111,23 @@ func (q *Queries) FinishUpload(ctx context.Context, arg FinishUploadParams) erro
 	return err
 }
 
+const getBlob = `-- name: GetBlob :one
+SELECT id, size, dek_wrapped FROM blobs WHERE id = ?
+`
+
+type GetBlobRow struct {
+	ID         []byte
+	Size       int64
+	DekWrapped []byte
+}
+
+func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
+	row := q.db.QueryRowContext(ctx, getBlob, id)
+	var i GetBlobRow
+	err := row.Scan(&i.ID, &i.Size, &i.DekWrapped)
+	return i, err
+}
+
 const getBlobBySHA = `-- name: GetBlobBySHA :one
 SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at FROM blobs WHERE sha256 = ? FOR SHARE
 `

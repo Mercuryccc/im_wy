@@ -41,6 +41,7 @@ type Querier interface {
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
+	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)

@@ -92,23 +92,36 @@ func (h *Handler) download(c *gin.Context) {
 		return
 	}
 	_, byTicket := c.Get(ticketUserKey)
-	h.serve(c, f, "application/octet-stream", func() {
+	h.serve(c, f.Name, mainBlob(f), "application/octet-stream", func() {
 		h.svc.audit(c.Request.Context(), auditDownload, userID, deviceID, c.ClientIP(), f, byTicket)
 	})
 }
 
-// serve 边解密边输出文件 f（files.md「GET /api/v1/files/{file_id}/download」）：支持单段 Range 和 If-Range，
-// Range 只解密涉及的 1 MB 分段。开始输出前调用 started（记操作日志）。
-func (h *Handler) serve(c *gin.Context, f db.GetFileRow, contentType string, started func()) {
-	etag := `"` + hex.EncodeToString([]byte(f.Sha256.String)) + `"`
-	start, n, partial, ok := parseRange(c.GetHeader("Range"), c.GetHeader("If-Range"), etag, f.Size)
+// blobRef 是要输出的 blob：文件本身，或缩略图等派生的 blob。
+type blobRef struct {
+	id      BlobID
+	wrapped []byte
+	size    int64
+	etag    string
+}
+
+// mainBlob 是文件本身的 blob，ETag 是整个文件的 SHA-256。
+func mainBlob(f db.GetFileRow) blobRef {
+	return blobRef{id: BlobID(f.BlobID), wrapped: f.DekWrapped, size: f.Size,
+		etag: `"` + hex.EncodeToString([]byte(f.Sha256.String)) + `"`}
+}
+
+// serve 边解密边输出 blob b（files.md「GET /api/v1/files/{file_id}/download」）：支持单段 Range 和 If-Range，
+// Range 只解密涉及的 1 MB 分段。name 是文件名，开始输出前调用 started（记操作日志）。
+func (h *Handler) serve(c *gin.Context, name string, b blobRef, contentType string, started func()) {
+	start, n, partial, ok := parseRange(c.GetHeader("Range"), c.GetHeader("If-Range"), b.etag, b.size)
 	if !ok {
-		c.Header("Content-Range", fmt.Sprintf("bytes */%d", f.Size))
+		c.Header("Content-Range", fmt.Sprintf("bytes */%d", b.size))
 		h.fail(c, fail(http.StatusRequestedRangeNotSatisfiable, protocol.CodeFileRangeNotSatisfiable, "请求的区间超出了文件大小",
-			map[string]any{"size": f.Size}))
+			map[string]any{"size": b.size}))
 		return
 	}
-	r, err := h.svc.disk.OpenBlob(BlobID(f.BlobID), f.DekWrapped, f.Size)
+	r, err := h.svc.disk.OpenBlob(b.id, b.wrapped, b.size)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -117,22 +130,22 @@ func (h *Handler) serve(c *gin.Context, f db.GetFileRow, contentType string, sta
 	started()
 	hd := c.Writer.Header()
 	hd.Set("Content-Type", contentType)
-	hd.Set("Content-Disposition", disposition(f.Name))
+	hd.Set("Content-Disposition", disposition(name))
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Content-Length", strconv.FormatInt(n, 10))
 	hd.Set("Accept-Ranges", "bytes")
-	hd.Set("ETag", etag)
+	hd.Set("ETag", b.etag)
 	hd.Set("Cache-Control", "no-store")
 	status := http.StatusOK
 	if partial {
 		status = http.StatusPartialContent
-		hd.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+n-1, f.Size))
+		hd.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+n-1, b.size))
 	}
 	c.Status(status)
 	if _, err := r.Copy(c.Writer, start, n); err != nil {
 		// 已经开始输出，没法再回错误：少于 Content-Length 的响应体会让客户端发现下载不完整。
 		// 解密失败（ErrCorrupt）说明磁盘上的文件被改动或损坏，要查。
-		h.log.ErrorContext(c.Request.Context(), "输出文件中断", "file_id", f.ID, "err", err)
+		h.log.ErrorContext(c.Request.Context(), "输出文件中断", "blob", b.id.String(), "err", err)
 	}
 }
 
