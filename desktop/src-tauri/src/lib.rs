@@ -3,17 +3,30 @@
 //! 骨架（Windows 客户端工程骨架）：窗口 + 加载 devUrl（apps/client 的 Vite dev server）。
 //! 「验证：Tauri 桌面能力」原型：托盘（关闭到托盘）、截图、SQLCipher 本地库、签名更新；
 //! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
-//! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal）。
+//! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download）。
 
 pub mod plugins;
 
-use tauri::WindowEvent;
+use tauri::{Manager, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
         .manage(plugins::files::HashJobs::default())
         .manage(plugins::journal::JournalLock::default())
+        .manage(plugins::download::PendingDownloads::default())
         .setup(|app| {
+            // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
+            let main = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+                .ok_or("配置里没有主窗口")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+                .on_download(plugins::download::on_download)
+                .build()?;
             plugins::tray::init(app.handle())?;
             // ws.md 规定心跳间隔 25 秒；托盘隐藏时的兜底见 tray.rs
             plugins::tray::start_keepalive(app.handle(), 25);
@@ -37,6 +50,11 @@ pub fn run() {
             plugins::journal::upload_journal_list,
             plugins::journal::upload_journal_save,
             plugins::journal::upload_journal_remove,
+            plugins::download::default_save_dir,
+            plugins::download::download_expect,
+            plugins::download::save_dialog,
+            plugins::download::pick_folder,
+            plugins::download::reveal_path,
         ])
         .run(tauri::generate_context!())
         .expect("桌面端启动失败");
