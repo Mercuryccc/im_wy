@@ -22,10 +22,12 @@ type Querier interface {
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]ListActiveSessionsRow, error)
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
+	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
 	ListUserDepartments(ctx context.Context) ([]ListUserDepartmentsRow, error)
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
+	// scope 可为 NULL（dept_isolation），同上读成空对象。
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里锁住账号行：同一账号的登录、改密、失败计数因此串行。
