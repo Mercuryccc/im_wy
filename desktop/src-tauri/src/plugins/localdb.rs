@@ -7,12 +7,15 @@
 //!
 //! 默认编译用普通 SQLite，`PRAGMA key` 被忽略；打开 sqlcipher 特性才是加密库。
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
 const SCHEMA_VERSION: i64 = 1;
+
+/// 库读不出：密钥不对（密钥文件丢了、普通 SQLite 与 SQLCipher 构建互换）或文件损坏。store.rs 据此删库重建。
+pub const UNREADABLE: &str = "本地库读不出：密钥不对或文件损坏";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS convs (id INTEGER PRIMARY KEY, active INTEGER NOT NULL, data TEXT NOT NULL);
@@ -42,14 +45,21 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 打开本地库：设密钥并读一次校验（SQLCipher 密钥不对在这里报错）、建表，
+/// 打开本地库：设密钥并读一次校验（SQLCipher 密钥不对在这里返回 UNREADABLE）、建表，
 /// 再把上次退出前还在发送中的消息标成发送失败（发送队列在内存里，重启后不会自己接着发）。
 pub fn open(path: &Path, key: &[u8], now_ms: i64) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("打开本地库失败：{e}"))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
     conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex(key)))
         .map_err(|e| format!("设置库密钥失败：{e}"))?;
-    conn.execute_batch("SELECT count(*) FROM sqlite_master;")
-        .map_err(|e| format!("本地库校验失败：{e}"))?;
+    match conn.execute_batch("SELECT count(*) FROM sqlite_master;") {
+        Err(rusqlite::Error::SqliteFailure(f, _))
+            if matches!(f.code, ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) =>
+        {
+            return Err(UNREADABLE.into())
+        }
+        r => r.map_err(|e| format!("本地库校验失败：{e}"))?,
+    }
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(db_err)?;
