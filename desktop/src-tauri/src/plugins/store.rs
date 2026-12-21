@@ -42,7 +42,7 @@ fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
         )
         .map_err(|e| format!("DPAPI 加密失败: {e}"))?;
         let out = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        let _ = LocalFree(HLOCAL(output.pbData as *mut _));
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
         Ok(out)
     }
 }
@@ -70,7 +70,7 @@ fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
         )
         .map_err(|e| format!("DPAPI 解密失败（密钥文件损坏或换用户）: {e}"))?;
         let out = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        let _ = LocalFree(HLOCAL(output.pbData as *mut _));
+        let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
         Ok(out)
     }
 }

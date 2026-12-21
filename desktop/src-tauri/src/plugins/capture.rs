@@ -32,7 +32,8 @@ pub fn capture_all_monitors() -> Result<Vec<MonitorShot>, String> {
 
 #[cfg(windows)]
 pub fn capture_all() -> Result<Vec<MonitorShot>, String> {
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, EnumDisplayMonitors,
         GetDC, GetDIBits, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
@@ -90,7 +91,7 @@ pub fn capture_all() -> Result<Vec<MonitorShot>, String> {
     }
     let enum_ok = unsafe {
         EnumDisplayMonitors(
-            HDC(std::ptr::null_mut()),
+            None,
             None,
             Some(enum_cb),
             LPARAM(&mut monitors as *mut _ as isize),
@@ -120,13 +121,13 @@ pub fn capture_all() -> Result<Vec<MonitorShot>, String> {
         SelectObject(mem_dc, old);
         let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(bmp.0));
         let _ = DeleteDC(mem_dc);
-        let _ = ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+        let _ = ReleaseDC(None, screen_dc);
     };
-    let screen_dc = unsafe { GetDC(HWND(std::ptr::null_mut())) };
-    let mem_dc = unsafe { CreateCompatibleDC(screen_dc) };
+    let screen_dc = unsafe { GetDC(None) };
+    let mem_dc = unsafe { CreateCompatibleDC(Some(screen_dc)) };
     let bmp = unsafe { CreateCompatibleBitmap(screen_dc, vw, vh) };
     let old = unsafe { SelectObject(mem_dc, windows::Win32::Graphics::Gdi::HGDIOBJ(bmp.0)) };
-    if let Err(e) = unsafe { BitBlt(mem_dc, 0, 0, vw, vh, screen_dc, vx, vy, SRCCOPY) } {
+    if let Err(e) = unsafe { BitBlt(mem_dc, 0, 0, vw, vh, Some(screen_dc), vx, vy, SRCCOPY) } {
         cleanup(screen_dc, mem_dc, bmp, old);
         return Err(format!("抓屏失败: {e}"));
     }
