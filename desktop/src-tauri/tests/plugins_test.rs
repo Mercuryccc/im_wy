@@ -5,7 +5,7 @@
 //! - 本地库（开 sqlcipher 特性时）：加密头、无密钥打不开、密钥文件非明文
 //!   （验收「本地库文件不能用普通 SQLite 打开」）
 //! - DPAPI（Windows）：往返一致、密文被改后解密失败
-//! - 截图（Windows）：至少一块显示器、返回合法 PNG
+//! - 截图（Windows）：至少一块显示器、每块返回完整的 RGBA 像素
 //!
 //! SQLCipher 用例需要 `--all-features`（`make desktop-check`）。
 
@@ -172,25 +172,20 @@ fn sqlcipher_db_is_encrypted_and_locked() {
 
 #[cfg(windows)]
 #[test]
-fn capture_returns_png_per_monitor() {
+fn capture_returns_rgba_per_monitor() {
     let shots = im_desktop::plugins::capture::capture_all().expect("截屏应成功");
     assert!(!shots.is_empty(), "至少应有一块显示器");
     for s in &shots {
-        assert_eq!(&s.png_base64[..5], "iVBOR", "应为 PNG（base64 前缀）");
         assert!(s.width > 0 && s.height > 0);
         assert!(s.scale >= 1.0);
-        let png = base64::engine::general_purpose::STANDARD
-            .decode(&s.png_base64)
-            .unwrap();
-        let img = image::load_from_memory(&png).unwrap();
-        assert_eq!(img.width() as i32, s.width);
-        assert_eq!(img.height() as i32, s.height);
+        assert_eq!(s.rgba.len(), (s.width * s.height * 4) as usize, "每块显示器的像素是 RGBA、物理像素");
+        assert!(s.rgba.chunks_exact(4).all(|p| p[3] == 255), "不透明");
     }
     println!(
         "显示器: {:?}",
         shots
             .iter()
-            .map(|s| format!("#{} {}x{} @({},{}) dpi={}", s.index, s.width, s.height, s.x, s.y, s.dpi))
+            .map(|s| format!("{}x{} @({},{}) 缩放 {}", s.width, s.height, s.x, s.y, s.scale))
             .collect::<Vec<_>>()
     );
 }
