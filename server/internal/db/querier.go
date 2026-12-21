@@ -71,6 +71,11 @@ type Querier interface {
 	// 在事务里读出并锁住本人可改的资料。
 	LockUserProfile(ctx context.Context, id int64) (LockUserProfileRow, error)
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
+	// 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
+	MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error)
+	// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+	MessagesBefore(ctx context.Context, arg MessagesBeforeParams) ([]Message, error)
+	MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)

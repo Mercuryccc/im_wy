@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -233,6 +234,41 @@ func (s *Store) MessageByID(ctx context.Context, id MsgID) (Message, error) {
 		return Message{}, notFound(err)
 	}
 	return messageFromDB(r), nil
+}
+
+// MessagesAfter 返回序号在 (after, upto] 里的消息，按序号升序，最多 n 条。
+func (s *Store) MessagesAfter(ctx context.Context, convID, after, upto int64, n int) ([]Message, error) {
+	rows, err := s.q.MessagesAfter(ctx, db.MessagesAfterParams{ConvID: convID, AfterSeq: after, Upto: upto, Limit: int32(n)}) //nolint:gosec // n 不超过 201
+	return messagesFromDB(rows), err
+}
+
+// MessagesBefore 返回序号在 (from, before) 里最近的 n 条，按序号升序。
+func (s *Store) MessagesBefore(ctx context.Context, convID, from, before int64, n int) ([]Message, error) {
+	rows, err := s.q.MessagesBefore(ctx, db.MessagesBeforeParams{ConvID: convID, FromSeq: from, BeforeSeq: before, Limit: int32(n)}) //nolint:gosec // n 不超过 201
+	out := messagesFromDB(rows)
+	slices.Reverse(out)
+	return out, err
+}
+
+// MessagesByIDs 返回本会话里这些 ID 的消息，按序号升序；不在本会话的略过。
+func (s *Store) MessagesByIDs(ctx context.Context, convID int64, ids []MsgID) ([]Message, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	raw := make([][]byte, len(ids))
+	for i := range ids {
+		raw[i] = ids[i][:]
+	}
+	rows, err := s.q.MessagesByIDs(ctx, db.MessagesByIDsParams{ConvID: convID, Ids: raw})
+	return messagesFromDB(rows), err
+}
+
+func messagesFromDB(rows []db.Message) []Message {
+	out := make([]Message, len(rows))
+	for i, r := range rows {
+		out[i] = messageFromDB(r)
+	}
+	return out
 }
 
 func messageFromDB(r db.Message) Message {

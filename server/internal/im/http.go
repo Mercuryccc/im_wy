@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -33,6 +35,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/direct", h.direct)
 	g.POST("/groups", h.createGroup)
 	g.GET("/:conv_id", h.conv)
+	g.GET("/:conv_id/messages", h.history)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。
@@ -54,14 +57,83 @@ func (h *Handler) reply(c *gin.Context, status int, v any, err error) {
 	c.JSON(status, v)
 }
 
-func (h *Handler) conv(c *gin.Context) {
+// convID 取路径里的会话 ID；不是正整数时回 not_found（和不存在的会话一样）。
+func (h *Handler) convID(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Param("conv_id"), 10, 64)
 	if err != nil || id <= 0 {
 		h.fail(c, errConvNotFound())
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *Handler) conv(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
 		return
 	}
 	resp, err := h.svc.Conv(c.Request.Context(), h.userID(c), id)
 	h.reply(c, http.StatusOK, resp, err)
+}
+
+// history 是 GET /api/v1/convs/{conv_id}/messages：按 before_seq、limit 向上翻页，或用 msg_ids 按 ID 取。
+func (h *Handler) history(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	q := c.Request.URL.Query()
+	if raw, has := q["msg_ids"]; has {
+		if q.Has("before_seq") || q.Has("limit") {
+			h.fail(c, invalid("msg_ids", "conflict"))
+			return
+		}
+		ids, err := parseMsgIDs(strings.Join(raw, ","))
+		if err != nil {
+			h.fail(c, err)
+			return
+		}
+		resp, err := h.svc.MessagesByID(c.Request.Context(), h.userID(c), id, ids)
+		h.reply(c, http.StatusOK, resp, err)
+		return
+	}
+	before, ok1 := positiveParam(q.Get("before_seq"), math.MaxInt64)
+	limit, ok2 := positiveParam(q.Get("limit"), historyMax)
+	switch {
+	case !ok1:
+		h.fail(c, invalid("before_seq", "invalid"))
+	case !ok2:
+		h.fail(c, invalid("limit", "invalid"))
+	default:
+		resp, err := h.svc.History(c.Request.Context(), h.userID(c), id, before, int(limit))
+		h.reply(c, http.StatusOK, resp, err)
+	}
+}
+
+// positiveParam 解析可不填的正整数参数：空字符串为 0；不是 1 到 upper 的整数时 ok 为 false。
+func positiveParam(v string, upper int64) (int64, bool) {
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	return n, err == nil && n > 0 && n <= upper
+}
+
+// parseMsgIDs 解析逗号分隔的消息 ID：1 到 50 个，都是 UUID。
+func parseMsgIDs(v string) ([]MsgID, error) {
+	parts := strings.Split(v, ",")
+	if v == "" || len(parts) > historyIDsMax {
+		return nil, invalid("msg_ids", "invalid")
+	}
+	ids := make([]MsgID, 0, len(parts))
+	for _, p := range parts {
+		id, ok := ParseMsgID(strings.TrimSpace(p))
+		if !ok {
+			return nil, invalid("msg_ids", "invalid")
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // maxBodyBytes 是请求体上限：建群时 500 个成员 ID 也远小于它。

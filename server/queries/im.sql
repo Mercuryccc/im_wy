@@ -48,6 +48,31 @@ SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content
 FROM messages
 WHERE id = ?;
 
+-- name: MessagesAfter :many
+-- 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(after_seq) AND seq <= sqlc.arg(upto)
+ORDER BY seq
+LIMIT ?;
+
+-- name: MessagesBefore :many
+-- 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(from_seq) AND seq < sqlc.arg(before_seq)
+ORDER BY seq DESC
+LIMIT ?;
+
+-- name: MessagesByIDs :many
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND id IN (sqlc.slice(ids))
+ORDER BY seq;
+
 -- name: UserConvs :many
 -- 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
