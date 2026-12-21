@@ -5,6 +5,7 @@
 //! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
 //! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
+//! 「托盘常驻、通知与开机自启」：开机自启（autostart）。
 
 pub mod plugins;
 
@@ -28,6 +29,8 @@ pub fn run() {
                 .cloned()
                 .ok_or("配置里没有主窗口")?;
             tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+                // 开机自动启动时只在托盘里，不弹出主窗口
+                .visible(!plugins::autostart::launched_at_boot())
                 .on_download(plugins::download::on_download)
                 .build()?;
             // 组合键由主窗口按个人设置调 hotkeys_set 注册；线程起不来时只是没有全局快捷键
@@ -66,6 +69,8 @@ pub fn run() {
             plugins::capture::capture_save,
             plugins::capture::capture_close,
             plugins::hotkey::hotkeys_set,
+            plugins::autostart::autostart_get,
+            plugins::autostart::autostart_set,
             plugins::store::local_db_open,
             plugins::store::local_db_close,
             plugins::store::local_db_call,
