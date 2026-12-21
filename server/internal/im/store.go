@@ -14,6 +14,7 @@ import (
 
 	"im/server/internal/db"
 	"im/server/internal/mysql"
+	"im/server/internal/protocol"
 )
 
 var (
@@ -220,6 +221,22 @@ func (s *Store) Member(ctx context.Context, convID, userID int64) (Member, error
 	return Member{ConvID: r.ConvID, UserID: r.UserID, Role: r.Role, Status: r.Status, JoinedSeq: r.JoinedSeq,
 		JoinedAt: r.JoinedAt.UTC(), ReadSeq: r.ReadSeq, MentionSeq: r.MentionSeq, Pinned: r.Pinned, Muted: r.Muted,
 		HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)}, nil
+}
+
+// MarkRead 把成员的已读序号提到 seq；原来不小于 seq 时不变，返回 false。
+func (s *Store) MarkRead(ctx context.Context, convID, userID, seq int64) (bool, error) {
+	n, err := s.q.MarkRead(ctx, db.MarkReadParams{ReadSeq: seq, ConvID: convID, UserID: userID})
+	return n > 0, err
+}
+
+// MemberReads 返回在会话中的成员的已读位置，按用户 ID 排序。
+func (s *Store) MemberReads(ctx context.Context, convID int64) ([]protocol.ConvMemberRead, error) {
+	rows, err := s.q.MemberReads(ctx, convID)
+	out := make([]protocol.ConvMemberRead, len(rows))
+	for i, r := range rows {
+		out[i] = protocol.ConvMemberRead{UserID: r.UserID, ReadSeq: r.ReadSeq, JoinedSeq: r.JoinedSeq}
+	}
+	return out, err
 }
 
 // ActiveMembers 返回在会话中的成员 ID，按 ID 排序。

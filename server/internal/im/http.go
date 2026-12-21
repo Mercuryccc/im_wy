@@ -36,6 +36,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/groups", h.createGroup)
 	g.GET("/:conv_id", h.conv)
 	g.GET("/:conv_id/messages", h.history)
+	g.GET("/:conv_id/reads", h.reads)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。
@@ -176,4 +177,13 @@ func (h *Handler) createGroup(c *gin.Context) {
 	}
 	conv, err := h.svc.CreateGroup(c.Request.Context(), h.userID(c), req)
 	h.reply(c, http.StatusCreated, conv, err)
+}
+
+func (h *Handler) reads(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	resp, err := h.svc.Reads(c.Request.Context(), h.userID(c), id)
+	h.reply(c, http.StatusOK, resp, err)
 }

@@ -71,6 +71,9 @@ type Querier interface {
 	// 在事务里读出并锁住本人可改的资料。
 	LockUserProfile(ctx context.Context, id int64) (LockUserProfileRow, error)
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
+	// 已读序号只增不减。
+	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
+	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
 	// 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
 	MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error)
 	// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。

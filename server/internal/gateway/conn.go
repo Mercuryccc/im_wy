@@ -20,6 +20,7 @@ type Conn struct {
 	ordered chan protocol.Frame // 等待按顺序处理的请求帧
 	sem     chan struct{}       // 并发处理的请求帧名额
 	closing bool                // 已安排关闭，不再排新帧；由 Server.mu 保护
+	watch   int64               // 用 conv.watch 打开的会话，0 表示没有；由 Server.mu 保护
 }
 
 type outFrame struct {
@@ -261,4 +262,50 @@ func (s *Server) OrgChanged(context.Context) {
 		s.mu.Unlock()
 		s.pushAll(protocol.FrameEventPush, protocol.OrgChangedEvent{Kind: protocol.EventOrgChanged})
 	})
+}
+
+// Watch 记下这条连接当前打开的会话（conv.watch），新的替换旧的；0 表示不再看。断线后失效。
+func (c *Conn) Watch(convID int64) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unwatchLocked(c)
+	if convID == 0 || c.closing {
+		return
+	}
+	if s.watchers[convID] == nil {
+		s.watchers[convID] = map[*Conn]bool{}
+	}
+	s.watchers[convID][c] = true
+	c.watch = convID
+}
+
+func (s *Server) unwatchLocked(c *Conn) {
+	if m := s.watchers[c.watch]; m != nil {
+		delete(m, c)
+		if len(m) == 0 {
+			delete(s.watchers, c.watch)
+		}
+	}
+	c.watch = 0
+}
+
+// PushWatchers 把 t 类型的帧推给打开了该会话的连接；d 由 build 按连接的用户生成，ok 为 false 时不推给这个用户。
+// build 在持有网关的锁时调用，不能再调网关。
+func (s *Server) PushWatchers(convID int64, t string, build func(userID int64) (d any, ok bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	frames := map[int64][]byte{}
+	for c := range s.watchers[convID] {
+		data, done := frames[c.id.UserID]
+		if !done {
+			if d, ok := build(c.id.UserID); ok {
+				data = mustJSON(protocol.Frame{T: t, D: mustJSON(d)})
+			}
+			frames[c.id.UserID] = data
+		}
+		if data != nil {
+			c.pushLocked(data)
+		}
+	}
 }
