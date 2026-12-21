@@ -3,7 +3,7 @@ import { hashInThread, sha256Of, type FileHasher } from './file-hash'
 import { ApiError } from './rest'
 import { Sha256, sha256Hex } from './sha256'
 import { FakeFileServer, memorySource, testBytes } from './test-file-server'
-import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadSnapshot } from './upload'
+import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadJournal, type UploadRecord, type UploadSnapshot } from './upload'
 
 const enc = new TextEncoder()
 
@@ -17,12 +17,13 @@ async function until(mgr: UploadManager, id: string, ok: (s: UploadSnapshot) => 
   throw new Error(`等不到期望状态，当前：${JSON.stringify(mgr.get(id)!.snapshot)}`)
 }
 
-function setup(opts: { hasher?: FileHasher; maxActive?: number } = {}) {
+function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: UploadJournal } = {}) {
   const server = new FakeFileServer()
   const mgr = new UploadManager({
     api: server.api,
     hasher: opts.hasher ?? hashInThread,
     maxActive: opts.maxActive,
+    journal: opts.journal,
     sleep: (_ms, signal) => (signal?.aborted ? Promise.reject(new DOMException('已取消', 'AbortError')) : Promise.resolve()),
   })
   return { server, mgr }
@@ -322,5 +323,18 @@ describe('UploadManager', () => {
     expect(hashes).toBe(0)
     expect(s.resumedFrom).toBe(1024)
     expect(server.attemptsOf(0)).toBe(1)
+  })
+
+  it('桌面端写记录：带本机路径、校验值和上传会话，传完删掉', async () => {
+    const saved: UploadRecord[] = []
+    const removed: string[] = []
+    const { mgr } = setup({ journal: { save: (r) => void saved.push(r), remove: (id) => void removed.push(id) } })
+    const data = testBytes(3 * 1024, 31)
+    const task = mgr.add({ ...memorySource(data, '巡检.bin'), path: 'D:\\资料\\巡检.bin' }, { purpose: 'chat', conv_id: 2048 }, { kind: 'file' })
+    await until(mgr, task.id, (x) => x.phase === 'done')
+    const last = saved.at(-1)!
+    expect(last).toMatchObject({ taskId: task.id, name: '巡检.bin', path: 'D:\\资料\\巡检.bin', size: data.length, sha256: sha256Hex(data), meta: { kind: 'file' } })
+    expect(last.uploadId).toBeTruthy()
+    expect(removed).toEqual([task.id])
   })
 })

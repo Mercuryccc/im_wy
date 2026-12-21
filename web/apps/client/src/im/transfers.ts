@@ -14,11 +14,14 @@ import {
   ApiError,
   UploadManager,
   blobSource,
+  defaultFileHasher,
   isImageFile,
   uploadView,
+  type FileHasher,
   type UploadJournal,
   type UploadRecord,
   type UploadSnapshot,
+  type UploadSource,
 } from '@im/core'
 import type { FileInfo } from '@im/protocol'
 import { im } from '../client'
@@ -46,6 +49,11 @@ export interface DesktopHooks {
   saveFile?: (file: { id: number; name: string; size: number }) => Promise<boolean>
   /** 桌面端：未完成的上传写进本地库，重启后继续。 */
   journal?: UploadJournal
+  /** 桌面端：有本机路径的文件由 Rust 计算校验值（不经过 WebView 读整个文件）。 */
+  hashPath?: FileHasher
+  /** 桌面端：登录后（读回上次没传完的上传）、退出登录后。 */
+  loggedIn?: (userId: number) => void
+  loggedOut?: () => void
 }
 
 /** 桌面端在启动时填上（见文件头）。 */
@@ -56,8 +64,12 @@ const journal: UploadJournal = {
   remove: (taskId: string) => desktopHooks.journal?.remove(taskId),
 }
 
+const browserHasher = defaultFileHasher()
+const hasher: FileHasher = (source, opts) =>
+  source.path && desktopHooks.hashPath ? desktopHooks.hashPath(source, opts) : browserHasher(source, opts)
+
 /** 上传引擎：同时最多 2 个任务，其余排队。 */
-export const uploads = new UploadManager({ api: im.files, journal })
+export const uploads = new UploadManager({ api: im.files, journal, hasher })
 
 /** 发消息（session 里接上同步引擎的发送队列）；在这里留一个口子，免得和 session 互相引用。 */
 export const messageSender: { send?: (convId: number, kind: string, content: unknown) => Promise<string> } = {}
@@ -165,23 +177,33 @@ export function pastedName(file: File, now = new Date()): string {
 export async function sendFiles(convId: number, files: File[], names?: string[]): Promise<number> {
   let added = 0
   for (const [i, file] of files.entries()) {
-    const name = names?.[i] ?? file.name
-    const problem = await uploads.check({ name, size: file.size })
-    if (problem) {
-      toast(files.length > 1 ? `${name}：${problem}` : problem, 'warn', 4000)
-      continue
-    }
-    const meta: ChatUploadMeta = { convId, kind: 'file' }
-    if (isImageFile(name, file.type)) {
-      const dim = await imageSize(file)
-      if (dim) Object.assign(meta, { kind: 'image', ...dim })
-    }
-    const task = uploads.add(blobSource(file, name), { purpose: 'chat', conv_id: convId }, { ...meta })
-    if (meta.kind === 'image') localImages.set(task.id, file)
-    added++
+    const source = blobSource(file, names?.[i] ?? file.name)
+    if (await enqueueUpload(convId, source, () => Promise.resolve(file), files.length > 1)) added++
   }
   if (added) transferPanelOpen.value = true
   return added
+}
+
+/**
+ * 预检一个文件并加入上传队列（浏览器端的 File 和桌面端按路径打开的文件共用）。
+ * readImage 只在文件名像图片时调用，读出内容用来取宽高、上传完成后直接显示；返回是否加入了队列。
+ */
+export async function enqueueUpload(convId: number, source: UploadSource, readImage: () => Promise<Blob | undefined>, many = false): Promise<boolean> {
+  const problem = await uploads.check({ name: source.name, size: source.size })
+  if (problem) {
+    toast(many ? `${source.name}：${problem}` : problem, 'warn', 4000)
+    return false
+  }
+  const meta: ChatUploadMeta = { convId, kind: 'file' }
+  let image: Blob | undefined
+  if (isImageFile(source.name, source.type)) {
+    image = await readImage().catch(() => undefined)
+    const dim = image ? await imageSize(image) : undefined
+    if (dim) Object.assign(meta, { kind: 'image', ...dim })
+  }
+  const task = uploads.add(source, { purpose: 'chat', conv_id: convId }, { ...meta })
+  if (meta.kind === 'image' && image) localImages.set(task.id, image)
+  return true
 }
 
 export function pauseUpload(id: string): void {

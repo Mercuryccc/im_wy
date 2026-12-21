@@ -37,7 +37,7 @@ import { beep, pushNotice, toast, toastError } from './notify'
 import { inDndNow, prefs } from './prefs'
 import { presence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
-import { messageSender, networkRestored, resetTransfers } from './transfers'
+import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
 
 export type View = 'messages' | 'contacts' | 'settings' | 'search'
 
@@ -240,6 +240,8 @@ export function start(): void {
     .then((res) => (isAdmin.value = res.roles.some((r) => r.role === 'sysadmin' || r.role === 'dept_admin')))
     .catch(() => {})
   readHash()
+  // 桌面端：上次没传完的文件接着传
+  desktopHooks.loggedIn?.(state.meId)
   // 连接还没建立时等 onClientChange 在上线后再对账
   if (im.state === 'online' || im.state === 'resyncing') onOnline()
 }
@@ -250,6 +252,7 @@ export function stop(): void {
   for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, activityListener)
   window.removeEventListener('online', networkRestored)
   resetTransfers()
+  desktopHooks.loggedOut?.()
   resetStickers()
   clearImages()
   if (idleChecker) clearInterval(idleChecker)

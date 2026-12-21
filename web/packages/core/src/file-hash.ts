@@ -27,6 +27,8 @@ export interface UploadSource {
   slice(start: number, end: number): Promise<ArrayBuffer>
   /** 浏览器端的原始 Blob：交给 Worker 计算哈希、解码图片尺寸。 */
   blob?: Blob
+  /** 桌面端：本机文件路径。有路径的上传写进记录，客户端重启后按路径重新打开、接着传。 */
+  path?: string
 }
 
 export function blobSource(blob: Blob, name?: string): UploadSource {
