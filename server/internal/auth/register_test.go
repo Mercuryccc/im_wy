@@ -43,7 +43,7 @@ func TestRegisterDepartments(t *testing.T) {
 	})
 }
 
-// 组织模块接上之前（NoDepartments）：列表为空，提交一律拒绝。
+// 不传 Departments 时（NoDepartments）：列表为空，提交一律拒绝。
 func TestRegisterNoDepartments(t *testing.T) {
 	svc := New(Config{Store: newMemStore(), Hasher: &Hasher{Time: 1, Memory: 64, Threads: 1}})
 	list, err := svc.RegisterDepts(t.Context())

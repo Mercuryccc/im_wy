@@ -497,6 +497,7 @@ GET /api/v1/org/presence?user_ids=12,21,15,31
 
 - 增量同步按「增量的实现」做：全局变更序号存在 org\_state 表（技术设计之外补的一行表）。写人员、部门、所属关系的地方按 `server/internal/org/store.go` 注释里的规则取号；可见性规则变化和部门的移动、删除都按“可见性规则有变化”处理，返回全量。
 - visibility\_rules 的 `enabled`、`created_at`、`updated_at` 是技术设计之外补的列（后台规则对象有“是否生效”和修改时间）。
+- 自助注册页的部门列表（[auth.md](auth.md#get-apiv1authregisterdepartments)）也由本模块给出，和通讯录读同一份部门数据和隔离规则。
 - 拼音由服务端从姓名生成：汉字按 go-pinyin 的默认读音，连续的英文字母和数字转小写后算一个词（`Tom 王` 是 `tomwang`、`tw`），其他字符忽略。
 
 ## 待确认

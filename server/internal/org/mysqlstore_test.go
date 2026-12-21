@@ -164,4 +164,8 @@ func TestServiceOverMySQL(t *testing.T) {
 	if _, err := svc.User(ctx, 40, 30); err == nil {
 		t.Error("纪检组不应看到财务部的人")
 	}
+	// 注册页：隔离的财务部、纪检组不列出。
+	if ds, err := svc.Departments().ForRegistration(ctx); err != nil || len(ds) != 1 || ds[0].ID != 1 {
+		t.Errorf("注册页的部门 = %+v, %v", ds, err)
+	}
 }

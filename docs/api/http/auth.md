@@ -563,10 +563,10 @@ Content-Type: application/json
 | 终端列表的 `online`、`client_version`、建连时的 IP 和 `last_seen_at` | `online` 总是 false，`client_version` 为空，`last_seen_at` 为 null，`ip` 是登录时的 | 「即时通讯 · 网关、会话与消息写入」 |
 | 操作日志 | 写进服务日志（消息为 `audit`，带动作名和各字段） | 「管理后台与审计 · 操作日志」 |
 | 登录限制与密码策略 | 用 [admin.md](admin.md#登录限制与密码策略) 的默认值：不限网段，每类终端 1 个、挤掉最早的，密码规则同「密码规则」，5 次锁 15 分钟，首次登录强制改密 | 「管理后台与审计 · 管理后台接口」（系统参数） |
-| 注册页的部门列表和提交时的部门校验 | 部门列表为空，提交注册一律返回 `invalid_request`（`fields.dept_id` 为 `not_found`） | 「账号、组织与登录 · 组织、通讯录与可见性」 |
 | 浏览器端登录时建立单点登录会话（`im_sso`）、退出时结束 | 不建立 | 「开放平台与统一认证」 |
 | 账号、角色、远程擦除、注册审核 | 本交付项只读这些数据，写入的接口还没有 | 「管理后台与审计 · 管理后台接口」 |
 
+- 注册页的部门列表、提交时的部门校验、`GET /api/v1/auth/me` 里部门管理员的部门名称，都由组织模块（`server/internal/org`）给出，和通讯录读同一份部门数据和隔离规则（[org.md](org.md#实现说明)）；已删除的部门不列、不给名称。
 - 数据库迁移用 `imserver migrate`；`imserver serve` 发现库没迁移到最新版本时拒绝启动（[server/migrations/README.md](../../../server/migrations/README.md)）。
 - 只认连接的对端地址作为来源 IP，不信任 `X-Forwarded-For` 等头：im-server 前面的反向代理按技术设计接上后，再按代理的地址设置可信代理。
 
