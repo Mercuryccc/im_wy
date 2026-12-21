@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@im/core": "workspace:*",
+    "@im/protocol": "workspace:*",
     "@im/ui": "workspace:*",
     "element-plus": "^2.9.1",
     "pinia": "^2.3.0",

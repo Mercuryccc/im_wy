@@ -1,206 +1,99 @@
 <script setup lang="ts">
-// 空白主界面骨架（前端工程骨架交付项）：三栏结构占位 + 基础组件与主题切换演示。
-// 会话列表、聊天区、通讯录等真实界面由 acct-core-login、im-web-main 实现。
-import { computed } from 'vue'
-import {
-  ImAlert,
-  ImAvatar,
-  ImEmpty,
-  ImLoading,
-  ImMessageBubble,
-  initTheme,
-  setThemeMode,
-  themeMode,
-  type ThemeMode,
-} from '@im/ui'
+// 应用外壳（acct-core-login）：登录/注册/主界面切换。
+// 主界面骨架由前端工程骨架交付；真实会话界面由 im-web-main 实现。
+import { computed, onMounted, ref } from 'vue'
+import { im } from './client'
+import LoginPage from './pages/LoginPage.vue'
+import RegisterPage from './pages/RegisterPage.vue'
 
-const MODES: Array<{ value: ThemeMode; label: string }> = [
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-  { value: 'system', label: '跟随系统' },
-]
+const view = ref<'main' | 'login' | 'register'>('login')
+const registerPrefill = ref<{ username?: string; rejectReason?: string }>({})
+const ssoSystem = ref<string | undefined>(new URLSearchParams(location.search).get('sso') ?? undefined)
 
-const current = computed(() => themeMode.mode)
+const activeView = computed(() => {
+  if (view.value === 'register') return 'register'
+  if (im.state === 'anonymous') return 'login'
+  if (im.state === 'must-change-password') return 'login'
+  return 'main'
+})
 
-function pick(mode: ThemeMode) {
-  setThemeMode(mode)
+onMounted(() => {
+  // 页面刷新后内存无令牌：凭 Cookie 刷新恢复会话（auth.md「浏览器里的多个页面」）
+  void im.loadSession().finally(() => {
+    if (im.state !== 'anonymous' && im.state !== 'must-change-password') view.value = 'main'
+  })
+})
+
+function goRegister(prefill: { username?: string; rejectReason?: string } = {}): void {
+  registerPrefill.value = prefill
+  view.value = 'register'
 }
-
-initTheme()
 </script>
 
 <template>
-  <div class="shell">
-    <header class="titlebar">
-      <span class="titlebar-name">局域网聊天工作台</span>
-      <span class="titlebar-note">骨架 · 主界面由 im-web-main 实现</span>
-      <div
-        class="mode-switch"
-        role="radiogroup"
-        aria-label="主题"
-      >
+  <RegisterPage
+    v-if="activeView === 'register'"
+    :client="im"
+    :initial-username="registerPrefill.username"
+    :reject-reason="registerPrefill.rejectReason"
+    @back-to-login="view = 'login'"
+  />
+  <LoginPage
+    v-else-if="activeView === 'login'"
+    :client="im"
+    :sso-system="ssoSystem"
+    @logged-in="view = 'main'"
+    @go-register="goRegister"
+  />
+  <template v-else>
+    <!-- 主界面骨架；真实界面由 im-web-main 交付 -->
+    <div class="shell">
+      <header class="titlebar">
+        <span class="titlebar-name">局域网聊天工作台</span>
+        <span class="titlebar-note">已登录：{{ im.user?.display_name }} · 连接状态 {{ im.connection ?? '—' }}</span>
         <button
-          v-for="m in MODES"
-          :key="m.value"
+          class="logout"
           type="button"
-          class="mode-btn"
-          :class="{ 'is-active': current === m.value }"
-          role="radio"
-          :aria-checked="current === m.value"
-          @click="pick(m.value)"
+          @click="im.logout()"
         >
-          {{ m.label }}
+          退出登录
         </button>
+      </header>
+      <div class="columns">
+        <aside class="col-nav">
+          <div class="nav-item is-active">
+            会话
+          </div>
+          <div class="nav-item">
+            通讯录
+          </div>
+        </aside>
+        <section class="col-list">
+          <p class="placeholder">
+            会话列表（im-web-main）
+          </p>
+        </section>
+        <main class="col-chat">
+          <p class="placeholder">
+            聊天区（im-web-main）
+          </p>
+        </main>
       </div>
-    </header>
-
-    <div class="columns">
-      <aside class="col-nav">
-        <div class="nav-item is-active">
-          会话
-        </div>
-        <div class="nav-item">
-          通讯录
-        </div>
-      </aside>
-      <section class="col-list">
-        <ImEmpty text="会话列表（im-web-main）" />
-      </section>
-      <main class="col-chat">
-        <div class="chat-demo">
-          <div class="chat-row">
-            <ImAvatar
-              name="李娜"
-              :size="32"
-            />
-            <ImMessageBubble>这是对方的消息（基础组件演示）</ImMessageBubble>
-          </div>
-          <div class="chat-row">
-            <ImMessageBubble
-              own
-              time="10:42"
-            >
-              这是我的消息
-            </ImMessageBubble>
-          </div>
-          <ImAlert
-            kind="info"
-            text="骨架页仅演示令牌与基础组件；深色切换后颜色全部来自变量。"
-          />
-          <ImLoading text="连接层由 acct-core-login 实现" />
-        </div>
-      </main>
     </div>
-  </div>
+  </template>
 </template>
 
 <style scoped>
-.shell {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background: var(--frame);
-}
-
-.titlebar {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--sheet-ln);
-}
-
-.titlebar-name {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.titlebar-note {
-  color: var(--ink3);
-  font-size: 12px;
-}
-
-.mode-switch {
-  margin-left: auto;
-  display: flex;
-  gap: var(--s1);
-}
-
-.mode-btn {
-  border: 1px solid var(--sheet-ln);
-  background: var(--btn);
-  color: var(--ink2);
-  border-radius: var(--r-pill);
-  padding: 4px var(--s3);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.mode-btn:hover {
-  background: var(--btn-hv);
-}
-
-.mode-btn.is-active {
-  background: var(--bl);
-  border-color: var(--bl);
-  color: var(--on-bl);
-}
-
-.columns {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 200px 320px 1fr;
-  min-height: 0;
-}
-
-.col-nav,
-.col-list,
-.col-chat {
-  min-height: 0;
-}
-
-.col-nav {
-  background: var(--side);
-  border-right: 1px solid var(--hl);
-  padding: var(--s3) var(--s2);
-}
-
-.nav-item {
-  padding: var(--s2) var(--s3);
-  border-radius: var(--r-ctl);
-  color: var(--ink2);
-  font-size: 13px;
-}
-
-.nav-item.is-active {
-  background: var(--gs);
-  color: var(--ink);
-}
-
-.col-list {
-  background: var(--sheet);
-  border-right: 1px solid var(--sheet-ln);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.col-chat {
-  background: var(--sheet);
-}
-
-.chat-demo {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: var(--s6) var(--s4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s4);
-}
-
-.chat-row {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--s2);
-}
+.shell { display: flex; flex-direction: column; height: 100vh; background: var(--frame); }
+.titlebar { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s4); border-bottom: 1px solid var(--sheet-ln); }
+.titlebar-name { font-size: 16px; font-weight: 600; }
+.titlebar-note { color: var(--ink3); font-size: 12px; }
+.logout { margin-left: auto; border: 1px solid var(--sheet-ln); background: var(--btn); color: var(--ink2); border-radius: var(--r-ctl-sm); padding: 4px var(--s3); font-size: 12px; cursor: pointer; }
+.columns { flex: 1; display: grid; grid-template-columns: 200px 320px 1fr; min-height: 0; }
+.col-nav { background: var(--side); border-right: 1px solid var(--hl); padding: var(--s3) var(--s2); }
+.nav-item { padding: var(--s2) var(--s3); border-radius: var(--r-ctl); color: var(--ink2); font-size: 13px; }
+.nav-item.is-active { background: var(--gs); color: var(--ink); }
+.col-list { background: var(--sheet); border-right: 1px solid var(--sheet-ln); }
+.col-chat { background: var(--sheet); }
+.placeholder { color: var(--ink4); font-size: 13px; padding: var(--s4); }
 </style>

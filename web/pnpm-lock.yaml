@@ -249,6 +249,9 @@ importers:
       '@im/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@im/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@im/ui':
         specifier: workspace:*
         version: link:../../packages/ui
