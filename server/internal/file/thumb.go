@@ -14,15 +14,18 @@ import (
 	"slices"
 	"time"
 
+	_ "golang.org/x/image/bmp" // 注册解码器
+	_ "golang.org/x/image/webp"
+
 	"im/server/internal/db"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
 // 缩略图（files.md「GET /api/v1/files/{file_id}/thumbnail」，技术设计「缩略图与预览」）：
-// 建文件记录时，名称是 JPG、PNG、GIF 的，blob 的 thumb_status 从 none 改为 pending，在同一事务里写任务；
+// 建文件记录时，名称是 JPG、PNG、GIF、WebP、BMP 的，blob 的 thumb_status 从 none 改为 pending，在同一事务里写任务；
 // im-worker 解密原图（GIF 取第一帧），按 EXIF 方向转正，缩到最长边 400 像素（小图不放大），透明处填白色，存成 JPEG 派生 blob。
-// WebP、BMP 要 golang.org/x/image 解码，新增依赖同意之前仍为 none。
+// WebP、BMP 用 golang.org/x/image 解码；动图 WebP 它解不了，记为 failed。
 
 // KindThumbnail 是生成缩略图的任务。
 var KindThumbnail = task.Kind{Name: "file.thumbnail", Queue: "file.thumbnail", Summary: func(p []byte) string {
@@ -39,7 +42,7 @@ const (
 	thumbMaxPixels = 64 << 20 // 约 6700 万像素，手机的 5000 万像素照片也在内
 )
 
-var thumbExts = []string{"jpg", "jpeg", "png", "gif"}
+var thumbExts = []string{"jpg", "jpeg", "png", "gif", "webp", "bmp"}
 
 type thumbJob struct {
 	Blob string `json:"blob"` // blob ID，32 位十六进制
