@@ -4,7 +4,6 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -20,11 +19,12 @@ import (
 const maxBodyBytes = 16 << 10 // PATCH /org/me 的请求体上限
 
 // Handler 是 /api/v1/org 的 HTTP 层：只做参数绑定和响应，业务在 Service。
-// 头像（等「文件与截图 · 文件上传、加密存储与下载」）和在线状态（「即时通讯 · 网关、会话与消息写入」）还没有。
+// 头像（等「文件与截图 · 文件上传、加密存储与下载」）还没有；在线状态在 presence.go。
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
 	userID       func(*gin.Context) int64
+	deviceID     func(*gin.Context) string
 	log          *slog.Logger
 	rl           *ratelimit.Limiter
 }
@@ -33,16 +33,18 @@ type Handler struct {
 func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
 // 频率限制（docs/api/http/org.md「频率限制」），都按用户计数；同一行的接口共用一个计数。
-// 在线状态和头像的几行由提供那些接口的交付项接上。
+// 头像的一行由提供头像接口的交付项接上；在线状态的两行见 presence.go。
 var (
 	limitSync   = ratelimit.PerMinute("org.sync", 30)
 	limitRead   = ratelimit.PerMinute("org.read", 120)
 	limitUpdate = ratelimit.PerMinute("org.update_me", 10)
 )
 
-// NewHandler 返回 Handler：requireLogin 是登录校验中间件，userID 从请求上下文取当前用户（都由 auth 提供）。
-func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Context) int64) *Handler {
-	return &Handler{svc: svc, requireLogin: requireLogin, userID: userID, log: svc.log}
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，userID、deviceID 从请求上下文取当前用户和终端
+// （都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Context) int64,
+	deviceID func(*gin.Context) string) *Handler {
+	return &Handler{svc: svc, requireLogin: requireLogin, userID: userID, deviceID: deviceID, log: svc.log}
 }
 
 // Register 挂上路由，传给 httpapi.NewRouter。
@@ -56,6 +58,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/users/:user_id", read, h.user)
 	g.GET("/me", read, h.me)
 	g.PATCH("/me", h.rl.By(limitUpdate, byUser), h.updateMe)
+	if h.svc.presences != nil {
+		h.registerPresence(g, byUser)
+	}
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal，不把细节给客户端。
@@ -159,19 +164,8 @@ func (h *Handler) me(c *gin.Context) {
 }
 
 func (h *Handler) updateMe(c *gin.Context) {
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
-	var tooLarge *http.MaxBytesError
-	switch {
-	case errors.As(err, &tooLarge):
-		httpapi.WriteError(c, http.StatusRequestEntityTooLarge, protocol.Error{Code: protocol.CodePayloadTooLarge, Msg: "请求内容太大"})
-		return
-	case err != nil:
-		h.fail(c, invalidRequest(map[string]string{"body": "unreadable"}))
-		return
-	}
 	var req protocol.OrgUpdateMeRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		h.fail(c, invalidRequest(map[string]string{"body": "invalid_json"}))
+	if !h.bindJSON(c, &req) {
 		return
 	}
 	resp, err := h.svc.UpdateMe(c.Request.Context(), h.userID(c), req)
