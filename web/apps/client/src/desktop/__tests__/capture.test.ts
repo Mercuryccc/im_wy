@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toasts } from '../../im/notify'
 import { prefs } from '../../im/prefs'
 import { sendFiles } from '../../im/transfers'
-import { applyHotkeys, installCapture, startCapture } from '../capture'
+import { applyHotkeys, changeHotkey, hotkeyFromKey, installCapture, startCapture } from '../capture'
 import { fakeTauri } from './fake-tauri'
 
 // 会话状态换成可以直接改的 ref（vi.mock 的工厂会提升到文件顶部，ref 在工厂里建）
@@ -97,5 +97,57 @@ describe('截图：主窗口', () => {
     await flush()
     expect(tauri.called('capture_start')).toHaveLength(1)
     expect(lastToast()).toBe('枚举显示器失败')
+  })
+})
+
+describe('设置里录入全局快捷键', () => {
+  type Mods = { ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean; key?: string }
+  const press = (code: string, mods: Mods = {}) =>
+    hotkeyFromKey({
+      code,
+      key: mods.key ?? '',
+      ctrlKey: !!mods.ctrl,
+      altKey: !!mods.alt,
+      shiftKey: !!mods.shift,
+      metaKey: !!mods.meta,
+    })
+
+  it('按下的键换成组合键；只按修饰键时继续等；不合规则的给出原因', () => {
+    expect(press('KeyX', { ctrl: true, alt: true })).toEqual({ combo: 'Ctrl+Alt+X' })
+    expect(press('Digit5', { ctrl: true, shift: true })).toEqual({ combo: 'Ctrl+Shift+5' })
+    expect(press('F12', { alt: true })).toEqual({ combo: 'Alt+F12' })
+    expect(press('ShiftLeft', { ctrl: true, shift: true })).toBeNull()
+    const rule = { error: '请用 Ctrl 或 Alt 加字母、数字或 F1–F12' }
+    expect(press('KeyA', { shift: true })).toEqual(rule)
+    expect(press('KeyA')).toEqual(rule)
+    expect(press('Space', { ctrl: true })).toEqual(rule)
+    expect(press('KeyA', { ctrl: true, meta: true })).toEqual(rule)
+  })
+
+  it('按物理键位认，不受 Shift 影响；没有 code 时按 key 认', () => {
+    expect(press('Digit1', { ctrl: true, shift: true, key: '!' })).toEqual({ combo: 'Ctrl+Shift+1' })
+    expect(press('', { ctrl: true, shift: true, key: 'x' })).toEqual({ combo: 'Ctrl+Shift+X' })
+    expect(press('', { alt: true, key: 'F5' })).toEqual({ combo: 'Alt+F5' })
+    expect(press('', { ctrl: true, key: 'Control' })).toBeNull()
+    expect(press('', { ctrl: true, key: '!' })).toEqual({ error: '请用 Ctrl 或 Alt 加字母、数字或 F1–F12' })
+  })
+
+  it('注册上了才保存', async () => {
+    expect(await changeHotkey('capture', 'Ctrl+Shift+X')).toBeNull()
+    expect(prefs.hotkeys.capture).toBe('Ctrl+Shift+X')
+    expect(tauri.called('hotkeys_set')).toEqual([{ capture: 'Ctrl+Shift+X', toggle: 'Ctrl+Alt+W' }])
+  })
+
+  it('被别的程序占用：恢复原来的组合键并重新注册', async () => {
+    tauri.handlers.hotkeys_set = ({ capture }) => (capture === 'Ctrl+Alt+Q' ? ['capture'] : [])
+    expect(await changeHotkey('capture', 'Ctrl+Alt+Q')).toBe('Ctrl + Alt + Q 已被其他程序占用，换一个')
+    expect(prefs.hotkeys.capture).toBe('Ctrl+Alt+A')
+    expect(tauri.called('hotkeys_set').at(-1)).toEqual({ capture: 'Ctrl+Alt+A', toggle: 'Ctrl+Alt+W' })
+  })
+
+  it('和另一个快捷键相同：不改，原来的重新注册', async () => {
+    expect(await changeHotkey('toggle', 'Ctrl+Alt+A')).toBe('和“截图”的快捷键相同，换一个')
+    expect(prefs.hotkeys.toggle).toBe('Ctrl+Alt+W')
+    expect(tauri.called('hotkeys_set')).toEqual([{ capture: 'Ctrl+Alt+A', toggle: 'Ctrl+Alt+W' }])
   })
 })

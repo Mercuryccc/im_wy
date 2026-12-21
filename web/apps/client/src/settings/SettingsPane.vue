@@ -3,11 +3,12 @@
  * 个人设置的内容区（原型 Settings 的 .pane）：按分类显示。
  * 这个交付项里有的：个人资料（签名、分机）、修改密码、外观、消息通知、发送方式、关于、退出登录；
  * 更换头像：选一张图片，居中裁成正方形、缩成 256 × 256，确认后上传（org.md）。
- * 桌面端的通用设置：文件默认保存位置（下载时“另存为”的起始文件夹，「截图、标注与桌面端文件集成」）。
- * 只留位置的（由后续交付项接入）：登录设备、桌面端的全局快捷键、开机自启与托盘、本地数据。
+ * 桌面端的通用设置：文件默认保存位置（下载时“另存为”的起始文件夹）；全局快捷键（截图、显示或隐藏主窗口，
+ * 点按钮后按下新的组合键）。这两项属于「截图、标注与桌面端文件集成」。
+ * 只留位置的（由后续交付项接入）：登录设备、开机自启与托盘、本地数据。
  * 外观、通知、发送方式只影响本机的个人设置（org.md），不跨终端同步。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { setThemeMode, themeMode, type ThemeMode } from '@im/ui'
 import { primaryMembership } from '@im/core'
 import { im, APP_VERSION } from '../client'
@@ -17,6 +18,15 @@ import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
 import { isDesktop } from '../desktop/bridge'
+import {
+  changeHotkey,
+  formatHotkey,
+  HOTKEY_LABELS,
+  hotkeyFromKey,
+  resumeHotkeys,
+  suspendHotkeys,
+  type HotkeyAction,
+} from '../desktop/capture'
 import { pickSaveDir, saveDir } from '../desktop/download'
 import { AvatarImageError, cropAvatar } from '../im/avatar'
 import { policyText } from '../im/password-policy'
@@ -213,6 +223,62 @@ function setDnd<K extends 'start' | 'end'>(key: K, value: string): void {
 }
 
 // ---- 快捷键 ----
+
+const HOTKEY_ACTIONS: Array<{ action: HotkeyAction; hint?: string }> = [
+  { action: 'capture', hint: '框选后可标注，直接发到当前会话 · 桌面端提供' },
+  { action: 'toggle' },
+]
+/** 正在录入哪个全局快捷键（原型 Settings：按钮变成“请按下新的组合键…”，旁边“Esc 取消”）。 */
+const recording = ref<HotkeyAction | ''>('')
+
+function startRecord(action: HotkeyAction): void {
+  if (!desktop) {
+    toast('全局快捷键只在桌面端提供')
+    return
+  }
+  if (recording.value) return
+  recording.value = action
+  window.addEventListener('keydown', onRecordKey, true)
+  window.addEventListener('blur', stopRecord)
+  void suspendHotkeys()
+}
+
+function endRecord(): void {
+  recording.value = ''
+  window.removeEventListener('keydown', onRecordKey, true)
+  window.removeEventListener('blur', stopRecord)
+}
+
+/** 取消录入（Esc、切走、窗口失去焦点）：原来的组合键重新生效。 */
+function stopRecord(): void {
+  if (!recording.value) return
+  endRecord()
+  void resumeHotkeys()
+}
+
+async function onRecordKey(e: KeyboardEvent): Promise<void> {
+  const action = recording.value
+  if (!action) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.repeat) return
+  if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    stopRecord()
+    return
+  }
+  const got = hotkeyFromKey(e)
+  if (!got) return
+  if ('error' in got) {
+    toast(got.error, 'warn')
+    return
+  }
+  endRecord()
+  const error = await changeHotkey(action, got.combo)
+  if (error) toast(error, 'warn')
+}
+
+watch(section, stopRecord)
+onBeforeUnmount(stopRecord)
 
 function setSendKey(value: 'enter' | 'ctrl-enter'): void {
   prefs.sendKey = value
@@ -585,35 +651,46 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
             全局快捷键
           </h3>
           <section class="card sl">
-            <div class="prow">
+            <div
+              v-for="{ action, hint } in HOTKEY_ACTIONS"
+              :key="action"
+              class="prow"
+            >
               <span class="pl">
-                <b>截图</b>
-                <small>框选后可标注，直接发到当前会话 · 桌面端提供</small>
+                <b>{{ HOTKEY_LABELS[action] }}</b>
+                <small v-if="hint">{{ hint }}</small>
               </span>
               <span class="pv">
                 <button
+                  v-if="recording === action"
                   type="button"
-                  class="kb"
-                  aria-label="截图快捷键 Ctrl + Alt + A"
-                  @click="pending('截图')"
+                  class="kb rec"
+                  :aria-label="`正在录制${HOTKEY_LABELS[action]}快捷键`"
+                  @click="stopRecord"
                 >
-                  <kbd>Ctrl</kbd><span class="kx">+</span><kbd>Alt</kbd><span class="kx">+</span><kbd>A</kbd>
+                  请按下新的组合键…
                 </button>
-              </span>
-            </div>
-            <div class="prow">
-              <span class="pl">
-                <b>显示或隐藏主窗口</b>
-              </span>
-              <span class="pv">
                 <button
+                  v-else
                   type="button"
                   class="kb"
-                  aria-label="显示或隐藏主窗口快捷键 Ctrl + Alt + W"
-                  @click="pending('全局快捷键')"
+                  :aria-label="`修改${HOTKEY_LABELS[action]}快捷键，当前 ${formatHotkey(prefs.hotkeys[action])}`"
+                  @click="startRecord(action)"
                 >
-                  <kbd>Ctrl</kbd><span class="kx">+</span><kbd>Alt</kbd><span class="kx">+</span><kbd>W</kbd>
+                  <template
+                    v-for="(k, i) in prefs.hotkeys[action].split('+')"
+                    :key="k"
+                  >
+                    <span
+                      v-if="i"
+                      class="kx"
+                    >+</span><kbd>{{ k }}</kbd>
+                  </template>
                 </button>
+                <span
+                  v-if="recording === action"
+                  class="cap"
+                >Esc 取消</span>
               </span>
             </div>
           </section>
@@ -1022,6 +1099,17 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
 }
 .kx {
   font-size: 12px;
+  color: var(--ink3);
+}
+.kb.rec {
+  padding: 0 12px;
+  border-color: var(--link);
+  box-shadow: var(--focus);
+  color: var(--link);
+}
+.cap {
+  font-size: 12px;
+  line-height: 18px;
   color: var(--ink3);
 }
 .sk {
