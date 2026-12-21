@@ -8,13 +8,16 @@ import {
   buildMessageRows,
   formatMessageTime,
   mentionNames,
+  messageFile,
   messageSummary,
   messageTime,
   readStats,
   senderLabel,
   splitText,
   type ConvCaps,
+  type MessageFile,
   type StoredMessage,
+  type UploadSnapshot,
   type TextSegment,
 } from '@im/core'
 import type { ConvMemberRead, MsgQuote, TextContent } from '@im/protocol'
@@ -45,6 +48,8 @@ export interface MessageVM {
   segments: TextSegment[]
   /** 非文字消息的摘要；文字消息为空。 */
   summary: string
+  /** 图片、文件、表情消息的文件；其他类型为 undefined。 */
+  file: MessageFile | undefined
   quote: QuoteVM | undefined
   /** 本人发的消息：应读的人里已读、未读的用户 ID。 */
   read: { read: number[]; unread: number[] } | undefined
@@ -58,10 +63,18 @@ export interface MessageVM {
   createdAt: number
 }
 
+/** 消息流末尾的上传卡片：本会话里还没传完、还没变成消息的文件。 */
+export interface UploadRowVM {
+  kind: 'upload'
+  key: string
+  snap: UploadSnapshot
+}
+
 export type RowVM =
   | { kind: 'date'; key: string; label: string }
   | { kind: 'system'; key: string; text: string; canReedit: boolean; originalText: string }
   | MessageVM
+  | UploadRowVM
 
 export interface RowContext {
   meId: number
@@ -122,6 +135,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     text: isText ? content.text : messageSummary(msg),
     segments: isText ? splitText(content.text, mentionNames(content, ctx.nameOf)) : [],
     summary: isText ? '' : messageSummary(msg),
+    file: messageFile(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
     read: reads,
     state: msg.local?.status,
@@ -133,7 +147,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
   }
 }
 
-/** 把一个会话的消息排成要显示的行（日期分隔线、系统提示、消息）。 */
+/** 把一个会话的消息排成要显示的行（日期分隔线、系统提示、消息）；上传卡片由聊天区接在末尾。 */
 export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
   const byId = new Map(messages.map((m) => [m.id, m]))
   const rows = buildMessageRows(messages, {
@@ -148,4 +162,9 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
     if (row.kind === 'system') return { kind: 'system', key: row.key, text: row.text, canReedit: row.canReedit, originalText: row.originalText }
     return messageVM(row.msg, byId, ctx)
   })
+}
+
+/** 上传卡片行。 */
+export function uploadRows(snaps: UploadSnapshot[]): UploadRowVM[] {
+  return snaps.map((snap) => ({ kind: 'upload', key: `upload:${snap.id}`, snap }))
 }

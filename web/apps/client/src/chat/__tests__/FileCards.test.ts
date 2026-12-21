@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import type { MessageFile, UploadSnapshot } from '@im/core'
+import FileCard from '../FileCard.vue'
+import TransferPanel from '../TransferPanel.vue'
+import UploadCard from '../UploadCard.vue'
+import type { DownloadRecord } from '../../im/transfers'
+import { track } from '../../test/support'
+
+const MB = 1024 * 1024
+
+function snap(over: Partial<UploadSnapshot> = {}): UploadSnapshot {
+  return {
+    id: 't1',
+    name: '设备镜像-v2.iso',
+    size: 100 * MB,
+    target: { purpose: 'chat', conv_id: 2048 },
+    phase: 'uploading',
+    hashed: 100 * MB,
+    sent: 58 * MB,
+    speed: 46 * MB,
+    eta: 30,
+    instant: false,
+    resumedFrom: 0,
+    meta: { convId: 2048, kind: 'file' },
+    createdAt: Date.parse('2026-12-21T01:00:00Z'),
+    ...over,
+  }
+}
+
+function buttons(wrapper: { findAll: (s: string) => Array<{ text: () => string }> }): string[] {
+  return wrapper.findAll('button').map((b) => b.text().trim())
+}
+
+describe('上传卡片', () => {
+  it('上传中：进度条、已传 / 总大小、速度和剩余时间；暂停、取消发出事件', async () => {
+    const wrapper = track(mount(UploadCard, { props: { snap: snap() } }))
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('58')
+    expect(wrapper.get('.pc').text()).toBe('58 MB / 100 MB')
+    expect(wrapper.get('[role="status"]').text()).toBe('58% · 46 MB/s · 约剩 30 秒')
+    expect(buttons(wrapper)).toEqual(['暂停', '取消'])
+    await wrapper.findAll('button')[0]!.trigger('click')
+    await wrapper.findAll('button')[1]!.trigger('click')
+    expect(wrapper.emitted('pause')).toEqual([['t1']])
+    expect(wrapper.emitted('cancel')).toEqual([['t1']])
+  })
+
+  it('网络中断：警示色文字和“继续上传”；已暂停：“继续”', async () => {
+    const wrapper = track(mount(UploadCard, { props: { snap: snap({ phase: 'interrupted', speed: 0, eta: undefined, sent: 37 * MB }) } }))
+    expect(wrapper.get('.xff .wn').text()).toBe('网络中断，已暂停在 37%')
+    expect(wrapper.get('.prog').classes()).toContain('s-warn')
+    expect(buttons(wrapper)).toEqual(['继续上传', '取消'])
+    await wrapper.findAll('button')[0]!.trigger('click')
+    expect(wrapper.emitted('resume')).toEqual([['t1']])
+
+    await wrapper.setProps({ snap: snap({ phase: 'paused', speed: 0, eta: undefined }) })
+    expect(wrapper.get('[role="status"]').text()).toBe('已暂停 · 58%')
+    expect(buttons(wrapper)).toEqual(['继续', '取消'])
+  })
+
+  it('服务器校验中不能取消', () => {
+    const wrapper = track(mount(UploadCard, { props: { snap: snap({ phase: 'completing', sent: 100 * MB }) } }))
+    expect(wrapper.get('[role="status"]').text()).toBe('服务器正在校验文件…')
+    expect(buttons(wrapper)).toEqual([])
+  })
+})
+
+describe('文件消息卡片', () => {
+  const file: MessageFile = { kind: 'file', id: 502, name: 'V1 技术设计.docx', size: 2.4 * MB }
+  const base = { file, mine: false, instant: false, downloaded: false, sending: false }
+
+  it('收到的：未下载 · 预览 · 下载 · 存入文件库，点了发出对应事件', async () => {
+    const wrapper = track(mount(FileCard, { props: base }))
+    expect(wrapper.get('.fm b').text()).toBe('V1 技术设计.docx')
+    expect(wrapper.get('.fm .num').text()).toBe('2.4 MB')
+    expect(wrapper.get('.xff').text()).toContain('未下载')
+    expect(buttons(wrapper)).toEqual(['预览', '下载', '存入文件库'])
+    const [preview, download, store] = wrapper.findAll('button')
+    await preview!.trigger('click')
+    await download!.trigger('click')
+    await store!.trigger('click')
+    expect(wrapper.emitted('preview')).toHaveLength(1)
+    expect(wrapper.emitted('download')).toHaveLength(1)
+    expect(wrapper.emitted('store')).toHaveLength(1)
+  })
+
+  it('点过下载显示“已开始下载”；本人秒传发出的只显示秒传完成，没有操作', async () => {
+    const wrapper = track(mount(FileCard, { props: { ...base, downloaded: true } }))
+    expect(wrapper.get('.xff .ok').text()).toBe('已开始下载')
+    await wrapper.setProps({ mine: true, instant: true, downloaded: false })
+    expect(wrapper.get('.xff .ok').text()).toBe('秒传完成（服务器已有相同文件）')
+    expect(buttons(wrapper)).toEqual([])
+  })
+
+  it('还没上传的文件（ID 为 0）不能下载；发送中的按钮不可点', async () => {
+    const wrapper = track(mount(FileCard, { props: { ...base, mine: true, file: { ...file, id: 0 } } }))
+    expect(wrapper.get('.xff').text()).toContain('文件还没有上传')
+    expect(buttons(wrapper)).toEqual([])
+    await wrapper.setProps({ file, sending: true })
+    expect(wrapper.findAll('button')).toHaveLength(3)
+    expect(wrapper.findAll('button').every((b) => (b.element as HTMLButtonElement).disabled)).toBe(true)
+  })
+})
+
+describe('传输列表', () => {
+  const downloads: DownloadRecord[] = [{ key: 'd1', fileId: 502, name: 'V1 技术设计.docx', size: 2.4 * MB, at: Date.parse('2026-12-21T01:30:00Z') }]
+
+  it('进行中和已完成分组，已完成按时间从近到远；点进行中的一项打开它所在的会话', async () => {
+    const uploads = [
+      snap(),
+      snap({ id: 't2', name: '巡检记录.xlsx', size: 2 * MB, sent: 2 * MB, phase: 'done', finishedAt: Date.parse('2026-12-21T01:10:00Z') }),
+      snap({ id: 't3', name: '被取消的.zip', phase: 'canceled' }),
+    ]
+    const wrapper = track(mount(TransferPanel, { props: { uploads, downloads } }))
+    const sections = wrapper.findAll('section')
+    expect(sections[0]!.get('.lb').text()).toBe('进行中1')
+    expect(sections[0]!.get('.tq b').text()).toBe('设备镜像-v2.iso')
+    expect(sections[0]!.get('.tq small').text()).toBe('58% · 46 MB/s')
+    expect(sections[1]!.get('.lb').text()).toBe('已完成2')
+    expect(sections[1]!.findAll('.tq b').map((b) => b.text())).toEqual(['V1 技术设计.docx', '巡检记录.xlsx'])
+    expect(wrapper.text()).not.toContain('被取消的.zip')
+
+    await sections[0]!.get('button.tq').trigger('click')
+    expect(wrapper.emitted('open')).toEqual([[2048]])
+    await wrapper.get('button[aria-label="收起传输列表"]').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('网络中断的项文字用警示色；没有记录时给出说明', async () => {
+    const wrapper = track(mount(TransferPanel, { props: { uploads: [snap({ phase: 'interrupted', speed: 0, eta: undefined })], downloads: [] } }))
+    expect(wrapper.get('.tq small').classes()).toContain('tx-warn')
+    await wrapper.setProps({ uploads: [], downloads: [] })
+    expect(wrapper.get('.empty').text()).toContain('还没有传输记录')
+  })
+})

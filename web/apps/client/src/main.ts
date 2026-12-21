@@ -13,4 +13,11 @@ import { initTheme } from '@im/ui'
 
 initTheme()
 
+// 文件拖到聊天区以外的地方松开时，浏览器默认会打开这个文件、离开当前页面：拦下来（聊天区自己处理拖放）
+for (const type of ['dragover', 'drop'] as const) {
+  window.addEventListener(type, (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault()
+  })
+}
+
 createApp(App).use(createPinia()).use(ElementPlus).mount('#app')

@@ -31,13 +31,17 @@ import {
   type StoredMessage,
 } from '@im/core'
 import { im } from '../client'
+import { clearImages } from './images'
 import { beep, pushNotice, toast, toastError } from './notify'
 import { inDndNow, prefs } from './prefs'
 import { presence } from './presence'
+import { messageSender, networkRestored, resetTransfers } from './transfers'
 
 export type View = 'messages' | 'contacts' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, fetchConversation: (id) => im.convs.get(id) })
+// 上传完成的文件、图片经发送队列发出（transfers.ts）
+messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
 export const book = new OrgBook()
 
 const state = reactive({
@@ -226,6 +230,7 @@ export function start(): void {
   )
   document.addEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.addEventListener(type, activityListener, { passive: true })
+  window.addEventListener('online', networkRestored)
   idleChecker = setInterval(checkIdle, 30_000)
   void im.api
     .me()
@@ -240,6 +245,9 @@ export function stop(): void {
   for (const off of offs.splice(0)) off()
   document.removeEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, activityListener)
+  window.removeEventListener('online', networkRestored)
+  resetTransfers()
+  clearImages()
   if (idleChecker) clearInterval(idleChecker)
   if (orgTimer) clearTimeout(orgTimer)
   idleChecker = undefined
@@ -278,6 +286,8 @@ function onClientState(s: ImState): void {
 let orgLoaded = false
 function onOnline(): void {
   void engine.reconcile().then(() => void refreshConversations())
+  // 断网时停下的上传接着传
+  networkRestored()
   // 断线期间 conv.watch 失效：只在消息页才重新声明，不把正在看通讯录或设置的人带回来
   if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
   if (!orgLoaded) {
@@ -687,6 +697,8 @@ export async function setMyPresence(req: OrgSetPresenceRequest): Promise<void> {
 
 /** 退出登录：服务端撤销令牌后连接层回到 anonymous，会话随之停止。 */
 export async function logout(): Promise<void> {
+  // 先取消未完成的上传（退出后令牌失效，就删不掉服务端的上传会话了）
+  resetTransfers()
   await im.logout()
 }
 

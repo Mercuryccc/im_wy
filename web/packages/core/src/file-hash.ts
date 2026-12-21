@@ -101,13 +101,14 @@ export const hashInWorker: FileHasher = (source, opts = {}) => {
         done()
         resolve(m.sha256 ?? '')
       } else {
+        // Worker 里只有读文件会失败；浏览器给的是英文原因，按读文件失败处理，界面显示中文（uploadErrorText）
         done()
-        reject(new Error(m.message || '读取文件失败'))
+        reject(new DOMException(m.message || '读取文件失败', 'NotReadableError'))
       }
     }
-    worker.onerror = (e) => {
+    worker.onerror = () => {
       done()
-      reject(new Error(e.message || '读取文件失败'))
+      reject(new Error('计算校验值失败，请重新发送'))
     }
     worker.postMessage({ blob, slice: HASH_READ_SLICE })
   })

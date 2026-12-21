@@ -1,0 +1,264 @@
+/**
+ * 文件传输：上传引擎（@im/core 的 UploadManager）的单例、传输列表的响应式镜像、发文件和图片消息、下载。
+ *
+ * - 发送：预检（大小、类型、文件名）→ 图片读出宽高（读不出就按文件发）→ 加入上传队列；
+ *   上传完成后经发送队列发 image / file 消息（断线时排队，和文字消息一样）；
+ * - 浏览器端上传状态只在内存里：刷新页面后要重新选同一个文件，服务端按相同参数取回原会话，只传缺的块；
+ * - 断网：上传停在“网络中断，已暂停在 x%”，连接恢复（im 重新上线或浏览器 online 事件）后自动继续；
+ * - 下载：浏览器端申请一次性票据，交给浏览器原生下载（大文件不读进内存）；
+ * - 桌面端的接入点（「截图、标注与桌面端文件集成」）：desktopHooks.saveFile 选择保存位置并下载，
+ *   desktopHooks.journal 记下未完成的上传，重启后用 uploads.restore 继续；截图结果用 sendFiles 按图片发送。
+ */
+import { computed, ref, shallowRef } from 'vue'
+import {
+  ApiError,
+  UploadManager,
+  blobSource,
+  isImageFile,
+  uploadView,
+  type UploadJournal,
+  type UploadRecord,
+  type UploadSnapshot,
+} from '@im/core'
+import type { FileInfo } from '@im/protocol'
+import { im } from '../client'
+import { rememberLocalImage } from './images'
+import { toast } from './notify'
+
+/** 聊天文件上传任务带的信息：发到哪个会话、按什么消息发。 */
+export interface ChatUploadMeta {
+  convId: number
+  kind: 'image' | 'file'
+  width?: number
+  height?: number
+}
+
+export interface DownloadRecord {
+  key: string
+  fileId: number
+  name: string
+  size: number
+  at: number
+}
+
+export interface DesktopHooks {
+  /** 桌面端：选择保存位置并下载；返回 false 表示用户取消。浏览器端不设，用票据交给浏览器下载。 */
+  saveFile?: (file: { id: number; name: string; size: number }) => Promise<boolean>
+  /** 桌面端：未完成的上传写进本地库，重启后继续。 */
+  journal?: UploadJournal
+}
+
+/** 桌面端在启动时填上（见文件头）。 */
+export const desktopHooks: DesktopHooks = {}
+
+const journal: UploadJournal = {
+  save: (rec: UploadRecord) => desktopHooks.journal?.save(rec),
+  remove: (taskId: string) => desktopHooks.journal?.remove(taskId),
+}
+
+/** 上传引擎：同时最多 2 个任务，其余排队。 */
+export const uploads = new UploadManager({ api: im.files, journal })
+
+/** 发消息（session 里接上同步引擎的发送队列）；在这里留一个口子，免得和 session 互相引用。 */
+export const messageSender: { send?: (convId: number, kind: string, content: unknown) => Promise<string> } = {}
+
+const uploadList = shallowRef<UploadSnapshot[]>([])
+const downloadList = shallowRef<DownloadRecord[]>([])
+/** 传输列表（聊天区右侧）是否展开。 */
+export const transferPanelOpen = ref(false)
+/** 本次打开页面后下载过的文件 ID（卡片显示“已开始下载”）。 */
+const downloaded = ref(new Set<number>())
+/** 秒传发出的消息 ID（本人的文件卡片显示“秒传完成”）。 */
+const instantMsgs = ref(new Set<string>())
+
+/** 全部上传任务（不含已取消的），按加入顺序。 */
+export const uploadSnapshots = computed(() => uploadList.value)
+export const downloadRecords = computed(() => downloadList.value)
+/** 某个会话里还没变成消息的上传（消息流末尾的上传卡片）。 */
+export function uploadsOf(convId: number): UploadSnapshot[] {
+  return uploadList.value.filter((s) => s.phase !== 'done' && (s.meta as ChatUploadMeta | undefined)?.convId === convId)
+}
+export const hasTransfers = computed(() => uploadList.value.length > 0 || downloadList.value.length > 0)
+export const activeTransferCount = computed(() => uploadList.value.filter((s) => uploadView(s).group === 'active').length)
+
+export function isDownloaded(fileId: number): boolean {
+  return downloaded.value.has(fileId)
+}
+
+export function wasInstant(msgId: string): boolean {
+  return instantMsgs.value.has(msgId)
+}
+
+const delivered = new Set<string>()
+/** 图片任务的本机文件：上传完成后拿它直接显示，不等缩略图。 */
+const localImages = new Map<string, Blob>()
+const MAX_FINISHED = 100
+
+uploads.onChange((s) => {
+  const list = uploadList.value
+  const i = list.findIndex((x) => x.id === s.id)
+  let next: UploadSnapshot[]
+  if (s.phase === 'canceled') {
+    next = i >= 0 ? list.filter((x) => x.id !== s.id) : list
+    localImages.delete(s.id)
+  } else if (i >= 0) {
+    next = list.slice()
+    next[i] = s
+  } else {
+    next = [...list, s]
+  }
+  // 已完成的只留最近 100 个
+  const done = next.filter((x) => x.phase === 'done')
+  if (done.length > MAX_FINISHED) {
+    const drop = new Set(done.slice(0, done.length - MAX_FINISHED).map((x) => x.id))
+    next = next.filter((x) => !drop.has(x.id))
+  }
+  uploadList.value = next
+  if (s.phase === 'done' && s.file && !delivered.has(s.id)) {
+    delivered.add(s.id)
+    void deliver(s, s.file)
+  }
+})
+
+async function deliver(s: UploadSnapshot, file: FileInfo): Promise<void> {
+  const meta = s.meta as ChatUploadMeta | undefined
+  const local = localImages.get(s.id)
+  localImages.delete(s.id)
+  if (!meta?.convId || !messageSender.send) return
+  if (local && meta.kind === 'image') rememberLocalImage(file.id, local)
+  // 服务端按文件记录补全名称、大小和类型（messages.md「文件引用」），这里带上只为发出前先显示
+  const ref = { id: file.id, name: file.name, size: file.size, mime: file.mime }
+  const content = meta.kind === 'image' ? { file: ref, width: meta.width ?? 0, height: meta.height ?? 0 } : { file: ref }
+  const msgId = await messageSender.send(meta.convId, meta.kind, content)
+  if (s.instant) instantMsgs.value = new Set(instantMsgs.value).add(msgId)
+}
+
+/** 读出图片的宽高；读不出（不是图片、文件坏了）为 undefined，按文件发送。 */
+export function imageSize(file: Blob): Promise<{ width: number; height: number } | undefined> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    const done = (v: { width: number; height: number } | undefined) => {
+      clearTimeout(timer)
+      URL.revokeObjectURL(url)
+      resolve(v)
+    }
+    const timer = setTimeout(() => done(undefined), 10_000)
+    img.onload = () => done(img.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : undefined)
+    img.onerror = () => done(undefined)
+    img.src = url
+  })
+}
+
+/** 粘贴的截图没有像样的文件名时起一个：“截图 2026-12-21 09.41.05.png”。 */
+export function pastedName(file: File, now = new Date()): string {
+  if (file.name && file.name !== 'image.png') return file.name
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const ext = /^image\/(png|jpeg|gif|webp|bmp)$/.exec(file.type)?.[1]?.replace('jpeg', 'jpg') ?? 'png'
+  return `截图 ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}.${ext}`
+}
+
+/**
+ * 把文件发到会话：逐个预检，不合规的提示原因后跳过，其余加入上传队列并展开传输列表。
+ * 返回加入队列的个数。names 可以给粘贴的截图换个名字。
+ */
+export async function sendFiles(convId: number, files: File[], names?: string[]): Promise<number> {
+  let added = 0
+  for (const [i, file] of files.entries()) {
+    const name = names?.[i] ?? file.name
+    const problem = await uploads.check({ name, size: file.size })
+    if (problem) {
+      toast(files.length > 1 ? `${name}：${problem}` : problem, 'warn', 4000)
+      continue
+    }
+    const meta: ChatUploadMeta = { convId, kind: 'file' }
+    if (isImageFile(name, file.type)) {
+      const dim = await imageSize(file)
+      if (dim) Object.assign(meta, { kind: 'image', ...dim })
+    }
+    const task = uploads.add(blobSource(file, name), { purpose: 'chat', conv_id: convId }, { ...meta })
+    if (meta.kind === 'image') localImages.set(task.id, file)
+    added++
+  }
+  if (added) transferPanelOpen.value = true
+  return added
+}
+
+export function pauseUpload(id: string): void {
+  uploads.get(id)?.pause()
+}
+
+export function resumeUpload(id: string): void {
+  uploads.get(id)?.resume()
+}
+
+export function cancelUpload(id: string): void {
+  const task = uploads.get(id)
+  if (task) task.cancel()
+  else uploadList.value = uploadList.value.filter((s) => s.id !== id)
+}
+
+/** 网络恢复：中断的上传接着传。 */
+export function networkRestored(): void {
+  uploads.networkRestored()
+}
+
+/** 文件不能下载、不能看时的说明。 */
+export function fileErrorText(e: unknown, fallback = '下载失败，请重试'): string {
+  if (e instanceof ApiError) {
+    if (e.code === 'file_gone') return '文件已撤回或已过保留期'
+    if (e.code === 'not_found') return '文件不存在或没有权限'
+    if (e.code === 'rate_limited') return '操作太频繁，请稍后再试'
+    return e.message || fallback
+  }
+  return e instanceof TypeError ? '网络连接失败，请稍后重试' : fallback
+}
+
+let downloadSeq = 0
+
+/** 下载文件：桌面端选择保存位置；浏览器端申请一次性票据后交给浏览器下载。 */
+export async function downloadFile(file: { id: number; name: string; size: number }): Promise<boolean> {
+  if (!file.id) {
+    toast('文件还没有上传，不能下载', 'warn')
+    return false
+  }
+  try {
+    if (desktopHooks.saveFile) {
+      if (!(await desktopHooks.saveFile(file))) return false
+    } else {
+      const ticket = await im.files.downloadTicket(file.id)
+      saveUrl(im.rest.resolveUrl(ticket.url), file.name)
+    }
+  } catch (e) {
+    toast(fileErrorText(e), 'bad', 4000)
+    return false
+  }
+  downloaded.value = new Set(downloaded.value).add(file.id)
+  downloadList.value = [{ key: `d${++downloadSeq}`, fileId: file.id, name: file.name, size: file.size, at: Date.now() }, ...downloadList.value].slice(0, MAX_FINISHED)
+  return true
+}
+
+/** 交给浏览器下载：带票据的地址不需要令牌，响应头是 attachment，不会离开当前页面。 */
+function saveUrl(url: string, name: string): void {
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.rel = 'noopener'
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+/** 退出登录：取消全部上传（服务端删除未完成的会话），清空传输列表。 */
+export function resetTransfers(): void {
+  for (const s of uploads.list()) uploads.get(s.id)?.cancel()
+  for (const s of uploads.list()) uploads.remove(s.id)
+  uploadList.value = []
+  downloadList.value = []
+  downloaded.value = new Set()
+  instantMsgs.value = new Set()
+  delivered.clear()
+  localImages.clear()
+  transferPanelOpen.value = false
+}

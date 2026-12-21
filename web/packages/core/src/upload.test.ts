@@ -3,7 +3,7 @@ import { hashInThread, sha256Of, type FileHasher } from './file-hash'
 import { ApiError } from './rest'
 import { Sha256, sha256Hex } from './sha256'
 import { FakeFileServer, memorySource, testBytes } from './test-file-server'
-import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadProblem, type UploadSnapshot } from './upload'
+import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadSnapshot } from './upload'
 
 const enc = new TextEncoder()
 
@@ -104,6 +104,11 @@ describe('预检与位图', () => {
     expect(isTransient(new ApiError(502, 'internal', '网关错误'))).toBe(true)
     expect(isTransient(new ApiError(404, 'not_found', '不存在'))).toBe(false)
     expect(isTransient(new DOMException('读不到', 'NotReadableError'))).toBe(false)
+  })
+
+  it('读文件失败显示中文原因，不把浏览器的英文报错给用户看', () => {
+    const err = new DOMException('The requested file could not be read, typically due to permission problems.', 'NotReadableError')
+    expect(uploadErrorText(err)).toBe('读取文件失败，文件可能已被移动、删除或修改')
   })
 })
 

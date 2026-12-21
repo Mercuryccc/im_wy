@@ -21,6 +21,18 @@ export { RestClient, ApiError, type FetchLike, type RestClientOptions, type Requ
 export { ConvApi } from './conv-api'
 export { OrgApi } from './org-api'
 export { SearchApi } from './search-api'
+export {
+  IMAGE_BOX,
+  IMAGE_EXTENSIONS,
+  downloadListText,
+  fitImage,
+  formatEta,
+  formatSpeed,
+  isImageFile,
+  messageFile,
+  uploadView,
+} from './media'
+export type { MessageFile, UploadView } from './media'
 export { FileApi } from './file-api'
 export { Sha256, sha256Hex, toHex } from './sha256'
 export {

@@ -4,11 +4,23 @@
  * 群聊右侧可以展开群信息栏，“更多”打开群设置抽屉。
  * 这是接 session 的容器：打开的会话、消息、成员、已读快照都从这里拿，动作也从这里发。
  * 已读：可见区域里最大的序号上报（页面可见时才算看过）；离开会话、页面隐藏由 session 补报。
+ * 文件：选择、粘贴（先确认）、拖放到聊天区发送；没传完的文件在消息流末尾显示上传卡片，
+ * 右侧可以展开传输列表（和群信息栏二选一）；图片点开看大图。
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { conversationTitle, primaryMembership, readonlyText, type StoredConversation, type StoredMessage } from '@im/core'
+import {
+  conversationTitle,
+  formatFileSize,
+  isImageFile,
+  primaryMembership,
+  readonlyText,
+  type MessageFile,
+  type StoredConversation,
+  type StoredMessage,
+} from '@im/core'
 import type { ConvNotice } from '@im/protocol'
 import { im } from '../client'
+import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
@@ -30,6 +42,7 @@ import {
   locateTarget,
   meId,
   names,
+  openConversation,
   openSearch,
   originalText,
   recall,
@@ -39,11 +52,29 @@ import {
   setMuted,
   setPinned,
 } from '../im/session'
+import {
+  cancelUpload,
+  downloadFile,
+  downloadRecords,
+  hasTransfers,
+  isDownloaded,
+  pastedName,
+  pauseUpload,
+  resumeUpload,
+  sendFiles,
+  transferPanelOpen,
+  uploadSnapshots,
+  uploads,
+  uploadsOf,
+  wasInstant,
+} from '../im/transfers'
 import Composer from './Composer.vue'
 import GroupInfoPanel from './GroupInfoPanel.vue'
+import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
+import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
-import { buildRows, type MessageVM } from './rows'
+import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 
 const conv = activeConversation
@@ -60,8 +91,8 @@ onBeforeUnmount(() => {
   if (clock) clearInterval(clock)
 })
 
-const rows = computed(() =>
-  buildRows(activeMessages.value, {
+const rows = computed<RowVM[]>(() => [
+  ...buildRows(activeMessages.value, {
     meId: meId.value,
     nameOf: names.value.nameOf,
     roleOf: names.value.roleOf,
@@ -71,10 +102,17 @@ const rows = computed(() =>
     wallNow: wallNow.value,
     originalText,
   }),
-)
+  // 还没传完的文件接在末尾（传完后换成消息）
+  ...uploadRows(uploadsOf(convId.value)),
+])
 
 function rowKey(row: (typeof rows.value)[number]): string {
   return row.key
+}
+
+function fileStateOf(row: RowVM): { instant: boolean; downloaded: boolean } | undefined {
+  if (row.kind !== 'message' || !row.file) return undefined
+  return { instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id) }
 }
 
 // ---- 滚动、定位、已读 ----
@@ -190,6 +228,20 @@ watch(
   },
 )
 
+/** 右侧栏：传输列表展开时盖过群信息栏。 */
+const aside = computed<'transfers' | 'info' | undefined>(() =>
+  transferPanelOpen.value ? 'transfers' : showInfo.value && caps.value?.isGroup ? 'info' : undefined,
+)
+
+function toggleInfo(): void {
+  if (aside.value === 'info') {
+    showInfo.value = false
+  } else {
+    showInfo.value = true
+    transferPanelOpen.value = false
+  }
+}
+
 function openSettings(tab: 'members' | 'robots' | 'settings' = 'members'): void {
   settingsTab.value = tab
   settingsOpen.value = true
@@ -221,11 +273,127 @@ function reedit(text: string): void {
   composer.value?.setText(text)
 }
 
+// ---- 文件：选择、粘贴、拖放、下载、看大图 ----
+
+const maxFileText = ref('4 GB')
+onMounted(() => {
+  void uploads.policy().then((p) => {
+    if (p?.max_file_size) maxFileText.value = formatFileSize(p.max_file_size)
+  })
+})
+
+async function onFiles(files: File[]): Promise<void> {
+  if (!convId.value) return
+  await sendFiles(convId.value, files)
+  scrollBottom()
+}
+
+/** 粘贴的截图或文件：确认后发送（原型没画，待确认）。 */
+const pasted = shallowRef<{ files: File[]; names: string[]; preview?: string } | null>(null)
+
+function onPasteFiles(files: File[]): void {
+  const now = new Date()
+  const names = files.map((f) => pastedName(f, now))
+  const single = files.length === 1 && isImageFile(names[0]!, files[0]!.type)
+  closePasted()
+  pasted.value = { files, names, preview: single ? URL.createObjectURL(files[0]!) : undefined }
+}
+
+function closePasted(): void {
+  if (pasted.value?.preview) URL.revokeObjectURL(pasted.value.preview)
+  pasted.value = null
+}
+
+async function confirmPasted(): Promise<void> {
+  const p = pasted.value
+  closePasted()
+  if (!p || !convId.value) return
+  await sendFiles(convId.value, p.files, p.names)
+  scrollBottom()
+}
+
+/** 拖放：拖着文件进入聊天区时盖一层提示，松开就发送；文件夹不能直接发。 */
+const dragging = ref(false)
+let dragDepth = 0
+
+function hasFiles(e: DragEvent): boolean {
+  return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')
+}
+
+function onDragEnter(e: DragEvent): void {
+  if (!hasFiles(e) || !caps.value?.canSend) return
+  e.preventDefault()
+  dragDepth++
+  dragging.value = true
+}
+
+function onDragOver(e: DragEvent): void {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = caps.value?.canSend ? 'copy' : 'none'
+}
+
+function onDragLeave(e: DragEvent): void {
+  if (!dragging.value) return
+  e.preventDefault()
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (!dragDepth) dragging.value = false
+}
+
+function onDrop(e: DragEvent): void {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  dragDepth = 0
+  dragging.value = false
+  if (!caps.value?.canSend) return
+  const items = Array.from(e.dataTransfer?.items ?? [])
+  const folders = items.filter((it) => it.kind === 'file' && it.webkitGetAsEntry?.()?.isDirectory).length
+  if (folders) toast('不能直接发送文件夹，请先压缩成一个文件再发送', 'warn', 4000)
+  const files = items
+    .filter((it) => it.kind === 'file' && !it.webkitGetAsEntry?.()?.isDirectory)
+    .map((it) => it.getAsFile())
+    .filter((f): f is File => !!f)
+  if (files.length) void onFiles(files)
+}
+
+function onDownload(vm: MessageVM): void {
+  if (vm.file) void downloadFile(vm.file)
+}
+
+/** 看大图：本会话里已加载的图片按消息顺序排，从点的那张开始。 */
+const viewer = shallowRef<{ images: MessageFile[]; start: number } | null>(null)
+
+function openImage(vm: MessageVM): void {
+  const list = rows.value.filter((r): r is MessageVM => r.kind === 'message' && r.file?.kind === 'image' && !!r.file.id)
+  const start = list.findIndex((r) => r.key === vm.key)
+  if (start < 0) return
+  viewer.value = { images: list.map((r) => r.file!), start }
+}
+
+watch(convId, () => {
+  closePasted()
+  viewer.value = null
+  dragging.value = false
+  dragDepth = 0
+})
+
+onBeforeUnmount(closePasted)
+
+function openTransferConv(id: number): void {
+  if (id !== convId.value) void openConversation(id)
+}
+
 </script>
 
 <template>
   <template v-if="conv">
-    <main class="pane chat-pane">
+    <main
+      class="pane chat-pane"
+      @dragenter="onDragEnter"
+      @dragover="onDragOver"
+      @dragleave="onDragLeave"
+      @drop="onDrop"
+    >
       <header class="pnh">
         <ImFace
           :name="conversationTitle(conv)"
@@ -247,11 +415,23 @@ function reedit(text: string): void {
             {{ subtitle }}
           </p>
         </div>
-        <div
-          v-if="caps?.isGroup"
-          class="act cha"
-        >
+        <div class="act cha">
           <button
+            v-if="hasTransfers"
+            type="button"
+            class="ib"
+            :aria-label="transferPanelOpen ? '收起传输列表' : '传输列表'"
+            :title="transferPanelOpen ? '收起传输列表' : '传输列表'"
+            :aria-pressed="transferPanelOpen"
+            @click="transferPanelOpen = !transferPanelOpen"
+          >
+            <ImIcon
+              name="transfer"
+              :size="20"
+            />
+          </button>
+          <button
+            v-if="caps?.isGroup"
             type="button"
             class="btn"
             @click="pending('总结未读')"
@@ -263,6 +443,7 @@ function reedit(text: string): void {
             总结未读
           </button>
           <button
+            v-if="caps?.isGroup"
             type="button"
             class="ib"
             aria-label="搜索聊天记录"
@@ -275,12 +456,13 @@ function reedit(text: string): void {
             />
           </button>
           <button
+            v-if="caps?.isGroup"
             type="button"
             class="ib"
-            :aria-label="showInfo ? '收起群信息' : '展开群信息'"
-            :title="showInfo ? '收起群信息' : '展开群信息'"
-            :aria-pressed="showInfo"
-            @click="showInfo = !showInfo"
+            :aria-label="aside === 'info' ? '收起群信息' : '展开群信息'"
+            :title="aside === 'info' ? '收起群信息' : '展开群信息'"
+            :aria-pressed="aside === 'info'"
+            @click="toggleInfo"
           >
             <ImIcon
               name="info"
@@ -288,6 +470,7 @@ function reedit(text: string): void {
             />
           </button>
           <button
+            v-if="caps?.isGroup"
             type="button"
             class="ib"
             aria-label="更多"
@@ -347,6 +530,7 @@ function reedit(text: string): void {
               :name-of="names.nameOf"
               :highlight="item.key === highlightKey"
               :now="wallNow"
+              :file-state="fileStateOf(item)"
               @quote="startQuote"
               @recall="(vm) => recall(convId, vm.key)"
               @reedit="reedit"
@@ -354,6 +538,11 @@ function reedit(text: string): void {
               @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
               @pending="pending"
+              @open-image="openImage"
+              @download="onDownload"
+              @pause-upload="pauseUpload"
+              @resume-upload="resumeUpload"
+              @cancel-upload="cancelUpload"
             />
           </template>
         </VirtualList>
@@ -380,8 +569,12 @@ function reedit(text: string): void {
         :can-mention-all="!!caps?.canMentionAll"
         :quote="quoteVm"
         :send-key="prefs.sendKey"
+        :files-on="transferPanelOpen"
+        :max-file-text="maxFileText"
         @send="onSend"
         @cancel-quote="quoteMsg = undefined"
+        @files="onFiles"
+        @paste-files="onPasteFiles"
         @pending="pending"
       />
       <div
@@ -406,10 +599,65 @@ function reedit(text: string): void {
         :initial-tab="settingsTab"
         @close="settingsOpen = false"
       />
+
+      <div
+        v-if="dragging"
+        class="drop"
+        aria-hidden="true"
+      >
+        <div class="dropb">
+          <ImIcon
+            name="send-file"
+            :size="28"
+          />
+          <b>松开鼠标，发送给「{{ conversationTitle(conv) }}」</b>
+          <span>单个文件最大 {{ maxFileText }}</span>
+        </div>
+      </div>
+
+      <ImDialog
+        v-if="pasted"
+        :title="`发送给「${conversationTitle(conv)}」`"
+        confirm-text="发送"
+        @confirm="confirmPasted"
+        @cancel="closePasted"
+      >
+        <figure
+          v-if="pasted.preview"
+          class="pv"
+        >
+          <img
+            :src="pasted.preview"
+            :alt="pasted.names[0]"
+          >
+          <figcaption class="num">
+            {{ pasted.names[0] }} · {{ formatFileSize(pasted.files[0]!.size) }}
+          </figcaption>
+        </figure>
+        <ul
+          v-else
+          class="pl"
+        >
+          <li
+            v-for="(f, i) in pasted.files"
+            :key="i"
+          >
+            <span class="ell">{{ pasted.names[i] }}</span>
+            <span class="num">{{ formatFileSize(f.size) }}</span>
+          </li>
+        </ul>
+      </ImDialog>
     </main>
 
+    <TransferPanel
+      v-if="aside === 'transfers'"
+      :uploads="uploadSnapshots"
+      :downloads="downloadRecords"
+      @close="transferPanelOpen = false"
+      @open="openTransferConv"
+    />
     <GroupInfoPanel
-      v-if="showInfo && caps?.isGroup"
+      v-else-if="aside === 'info' && caps"
       :conv="conv"
       :caps="caps"
       :members="activeMembers"
@@ -421,6 +669,14 @@ function reedit(text: string): void {
       @update:muted="setMuted(convId, $event)"
       @update:pinned="setPinned(convId, $event)"
       @pending="pending"
+    />
+
+    <ImageViewer
+      v-if="viewer"
+      :images="viewer.images"
+      :start="viewer.start"
+      @close="viewer = null"
+      @download="downloadFile"
     />
   </template>
 </template>
@@ -495,6 +751,80 @@ function reedit(text: string): void {
   cursor: not-allowed;
 }
 .cbox.ro > :first-child {
+  color: var(--ink3);
+}
+.chat-pane {
+  position: relative;
+}
+/* 拖放提示：盖住整个聊天区 */
+.drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 30;
+  border: 2px dashed var(--bl-ln);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--sheet) 88%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.dropb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink3);
+  font-size: 13px;
+  line-height: 20px;
+}
+.dropb > :first-child {
+  color: var(--link);
+}
+.dropb b {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  color: var(--ink);
+}
+/* 粘贴确认：图片预览或文件清单 */
+.pv {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.pv img {
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: var(--r-ctl-sm);
+  background: var(--gs);
+}
+.pv figcaption {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.pl {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.pl li {
+  display: flex;
+  gap: 12px;
+}
+.pl li > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.pl .num {
   color: var(--ink3);
 }
 </style>

@@ -11,7 +11,10 @@ import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
+import FileCard from './FileCard.vue'
+import ImageCard from './ImageCard.vue'
 import ReadList from './ReadList.vue'
+import UploadCard from './UploadCard.vue'
 import type { MessageVM, RowVM } from './rows'
 
 const REMIND_LIMIT_MS = 3 * 86_400_000
@@ -24,6 +27,8 @@ const props = defineProps<{
   highlight: boolean
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
+  /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
+  fileState?: { instant: boolean; downloaded: boolean }
 }>()
 
 const emit = defineEmits<{
@@ -33,11 +38,21 @@ const emit = defineEmits<{
   resend: [vm: MessageVM]
   remind: [vm: MessageVM]
   locate: [seq: number | undefined, msgId: string]
-  /** 由后续交付项接入的功能（转发、多选、存入文件库）。 */
+  /** 由后续交付项接入的功能（转发、多选、存入文件库、文件预览）。 */
   pending: [label: string]
+  openImage: [vm: MessageVM]
+  download: [vm: MessageVM]
+  pauseUpload: [id: string]
+  resumeUpload: [id: string]
+  cancelUpload: [id: string]
 }>()
 
 const msg = computed(() => (props.vm.kind === 'message' ? props.vm : undefined))
+/** 用卡片显示的消息：图片、文件。 */
+const card = computed(() => {
+  const f = msg.value?.file
+  return f && (f.kind === 'image' || f.kind === 'file') ? f : undefined
+})
 const menuOpen = ref(false)
 const readsOpen = ref(false)
 /** 本人消息距离撤回时限还剩多少毫秒；菜单打开期间每秒更新。 */
@@ -125,11 +140,53 @@ async function copy(): Promise<void> {
     </div>
 
     <div
+      v-else-if="vm.kind === 'upload'"
+      class="mine"
+    >
+      <UploadCard
+        :snap="vm.snap"
+        @pause="emit('pauseUpload', $event)"
+        @resume="emit('resumeUpload', $event)"
+        @cancel="emit('cancelUpload', $event)"
+      />
+    </div>
+
+    <div
       v-else-if="vm.kind === 'message' && vm.mine"
       class="mine ma"
     >
       <div class="mcol">
+        <template v-if="card">
+          <button
+            v-if="vm.quote"
+            type="button"
+            class="qt qf"
+            @click="emit('locate', vm.quote.seq, vm.quote.msgId)"
+          >
+            <b>{{ vm.quote.who }}</b>
+            <span class="ell">{{ vm.quote.text }}</span>
+          </button>
+          <ImageCard
+            v-if="card.kind === 'image'"
+            :class="{ pending: vm.state }"
+            :file="card"
+            @open="emit('openImage', vm)"
+          />
+          <FileCard
+            v-else
+            :class="{ pending: vm.state }"
+            :file="card"
+            mine
+            :instant="!!fileState?.instant"
+            :downloaded="!!fileState?.downloaded"
+            :sending="vm.state === 'sending'"
+            @download="emit('download', vm)"
+            @preview="emit('pending', '文件预览')"
+            @store="emit('pending', '存入文件库')"
+          />
+        </template>
         <div
+          v-else
           class="bub my"
           :class="{ pending: vm.state }"
         >
@@ -256,7 +313,18 @@ async function copy(): Promise<void> {
               />存入文件库
             </button>
             <button
-              v-if="vm.text"
+              v-if="card && card.id"
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; emit('download', vm)"
+            >
+              <ImIcon
+                name="download"
+                :size="16"
+              />下载
+            </button>
+            <button
+              v-if="vm.text && !card"
               type="button"
               role="menuitem"
               @click="copy"
@@ -409,7 +477,18 @@ async function copy(): Promise<void> {
                 />存入文件库
               </button>
               <button
-                v-if="vm.text"
+                v-if="card && card.id"
+                type="button"
+                role="menuitem"
+                @click="menuOpen = false; emit('download', vm)"
+              >
+                <ImIcon
+                  name="download"
+                  :size="16"
+                />下载
+              </button>
+              <button
+                v-if="vm.text && !card"
                 type="button"
                 role="menuitem"
                 @click="copy"
@@ -441,7 +520,35 @@ async function copy(): Promise<void> {
             </div>
           </ImPop>
         </span>
+        <template v-if="card">
+          <button
+            v-if="vm.quote"
+            type="button"
+            class="qt qf"
+            @click="emit('locate', vm.quote.seq, vm.quote.msgId)"
+          >
+            <b>{{ vm.quote.who }}</b>
+            <span class="ell">{{ vm.quote.text }}</span>
+          </button>
+          <ImageCard
+            v-if="card.kind === 'image'"
+            :file="card"
+            @open="emit('openImage', vm)"
+          />
+          <FileCard
+            v-else
+            :file="card"
+            :mine="false"
+            :instant="false"
+            :downloaded="!!fileState?.downloaded"
+            :sending="false"
+            @download="emit('download', vm)"
+            @preview="emit('pending', '文件预览')"
+            @store="emit('pending', '存入文件库')"
+          />
+        </template>
         <div
+          v-else
           class="bub"
           :class="{ other: !vm.segments.length }"
         >
@@ -543,8 +650,15 @@ async function copy(): Promise<void> {
 .bub.other {
   color: var(--ink2);
 }
-.bub.pending {
+.bub.pending,
+.card.pending {
   opacity: 0.7;
+}
+/* 图片、文件消息的引用：放在卡片上方 */
+.qt.qf {
+  width: auto;
+  max-width: 400px;
+  margin: 0;
 }
 .mine {
   display: flex;

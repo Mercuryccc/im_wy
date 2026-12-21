@@ -61,6 +61,16 @@ export class RestClient {
     this.getToken = options.getToken ?? (() => undefined)
   }
 
+  /**
+   * 服务端返回的根相对地址（如下载票据的 url：/api/v1/files/…）换成能直接打开的地址：
+   * base 是绝对地址（桌面端、手机端连服务器）时补上它的协议和主机，否则原样返回（浏览器端同源）。
+   */
+  resolveUrl(path: string): string {
+    if (/^https?:\/\//i.test(path)) return path
+    const origin = /^https?:\/\/[^/]+/i.exec(this.base)?.[0]
+    return origin ? `${origin}${path.startsWith('/') ? '' : '/'}${path}` : path
+  }
+
   /** 拼地址；空值和空数组不出现，数组用逗号连接。 */
   url(path: string, query?: QueryParams): string {
     const parts: string[] = []

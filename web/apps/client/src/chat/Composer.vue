@@ -6,7 +6,9 @@
  *   “所有人”只有群主和群管理员能选；
  * - 引用回复：消息菜单里点“引用回复”后显示引用条，发送时带上；
  * - 发送方式在个人设置里切换：Enter 发送（Shift + Enter 换行）或 Ctrl + Enter 发送（Enter 换行）；
- *   输入法组字过程中的回车不发送。
+ *   输入法组字过程中的回车不发送；
+ * - 发送文件：点“发送文件”选文件（可多选）；粘贴截图或文件时先确认（剪贴板里有文字时照常粘贴文字）；
+ *   拖放由聊天区处理。传输列表展开时“发送文件”按下，旁边提示可以拖放和单个文件的上限（原型 FileTransfer）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ConvMember } from '@im/protocol'
@@ -43,16 +45,25 @@ const props = defineProps<{
   /** 引用回复的消息；没有引用时为 null。 */
   quote: MessageVM | null
   sendKey: 'enter' | 'ctrl-enter'
+  /** 传输列表展开：“发送文件”显示为按下，旁边显示拖放提示。 */
+  filesOn?: boolean
+  /** 单个文件的上限，如“4 GB”。 */
+  maxFileText?: string
 }>()
 
 const emit = defineEmits<{
   send: [text: string, opts: { mentions: number[]; mentionAll: boolean }]
   cancelQuote: []
-  /** 由后续交付项接入的功能（发送文件、截图、聊天记录、AI 写作）。 */
+  /** 选好的文件。 */
+  files: [files: File[]]
+  /** 粘贴的截图或文件：由聊天区确认后再发。 */
+  pasteFiles: [files: File[]]
+  /** 由后续交付项接入的功能（截图、聊天记录、AI 写作）。 */
   pending: [label: string]
 }>()
 
 const ta = ref<HTMLTextAreaElement>()
+const picker$ = ref<HTMLInputElement>()
 const text = ref('')
 const mentions = ref<number[]>([])
 const mentionAll = ref(false)
@@ -250,6 +261,27 @@ function typeAt(): void {
   })
 }
 
+function pickFiles(): void {
+  picker$.value?.click()
+}
+
+function onPicked(e: Event): void {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = '' // 同一个文件可以再选一次
+  if (files.length) emit('files', files)
+}
+
+/** 粘贴：剪贴板里有文字就照常粘贴文字（比如从表格里复制的内容同时带图片），只有文件时交给聊天区确认。 */
+function onPaste(e: ClipboardEvent): void {
+  const data = e.clipboardData
+  if (!data) return
+  const files = Array.from(data.files ?? [])
+  if (!files.length || data.getData('text/plain')) return
+  e.preventDefault()
+  emit('pasteFiles', files)
+}
+
 function onDocumentPointer(e: PointerEvent): void {
   if (picker.value && !(e.composedPath() as Node[]).some((n) => n instanceof HTMLElement && (n.classList.contains('at-panel') || n === ta.value))) {
     picker.value = null
@@ -306,7 +338,17 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
         @keydown="onKeydown"
         @click="detectAt"
         @blur="syncMentions"
+        @paste="onPaste"
       />
+      <input
+        ref="picker$"
+        type="file"
+        multiple
+        hidden
+        aria-hidden="true"
+        tabindex="-1"
+        @change="onPicked"
+      >
 
       <div
         v-if="picker"
@@ -396,9 +438,11 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
         <button
           type="button"
           class="ib"
+          :class="{ 'is-on': filesOn }"
           aria-label="发送文件"
           title="发送文件"
-          @click="emit('pending', '发送文件')"
+          :aria-pressed="filesOn ? 'true' : undefined"
+          @click="pickFiles"
         >
           <ImIcon
             name="send-file"
@@ -429,6 +473,10 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
             :size="20"
           />
         </button>
+        <span
+          v-if="filesOn"
+          class="dh"
+        >可直接把文件拖到这里 · 单个文件最大 {{ maxFileText || '4 GB' }}</span>
         <span class="sp" />
         <button
           type="button"
@@ -521,6 +569,21 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
 }
 .tools .sp {
   flex: 1;
+}
+/* 发送文件按钮按下（传输列表展开）+ 拖放说明（原型 FileTransfer） */
+.tools .ib.is-on {
+  background: var(--bl-bg);
+  color: var(--link);
+}
+.dh {
+  min-width: 0;
+  margin: 0 8px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tools .btn {
   margin-right: 4px;

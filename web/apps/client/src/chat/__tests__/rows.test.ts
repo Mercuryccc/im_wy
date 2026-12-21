@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConvMemberRead } from '@im/protocol'
-import { RECALL_WINDOW_MS, conversationCaps, encodeHlc, type StoredMessage } from '@im/core'
-import { buildRows, type MessageVM, type RowContext } from '../rows'
+import { RECALL_WINDOW_MS, conversationCaps, encodeHlc, type StoredMessage, type UploadSnapshot } from '@im/core'
+import { buildRows, uploadRows, type MessageVM, type RowContext } from '../rows'
 
 const NOW = Date.parse('2026-12-18T02:00:00.000Z')
 const MINUTE = 60_000
@@ -129,5 +129,26 @@ describe('消息行的显示数据', () => {
     expect(file.segments).toEqual([])
     expect(file.text).toBe('[文件] 方案.docx')
     expect(file.summary).toBe(file.text)
+  })
+})
+
+describe('文件与图片消息', () => {
+  it('图片、文件消息带出文件信息（卡片用），文字消息没有', () => {
+    const [img, file, text] = take(
+      messages([
+        msg('m1', 1, 3 * MINUTE, { kind: 'image', content: { file: { id: 501, name: '机房平面图.png', size: 18865, mime: 'image/png' }, width: 1200, height: 760 } }),
+        msg('m2', 2, 2 * MINUTE, { kind: 'file', content: { file: { id: 502, name: 'V1 技术设计.docx', size: 2516582 } } }),
+        msg('m3', 3, MINUTE),
+      ]),
+      3,
+    )
+    expect(img.file).toMatchObject({ kind: 'image', id: 501, name: '机房平面图.png', width: 1200, height: 760 })
+    expect(file.file).toMatchObject({ kind: 'file', id: 502, name: 'V1 技术设计.docx', size: 2516582 })
+    expect(text.file).toBeUndefined()
+  })
+
+  it('上传中的文件排在消息流末尾，行 key 带上传任务 ID', () => {
+    const snap = { id: 'up-1', name: '设备镜像-v2.iso', size: 1, phase: 'uploading' } as UploadSnapshot
+    expect(uploadRows([snap])).toEqual([{ kind: 'upload', key: 'upload:up-1', snap }])
   })
 })
