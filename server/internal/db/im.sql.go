@@ -264,6 +264,67 @@ func (q *Queries) DirectConvID(ctx context.Context, directKey sql.NullString) (i
 	return id, err
 }
 
+const fileMessages = `-- name: FileMessages :many
+SELECT seq, id, sender_kind, sender_id, content, created_at
+FROM messages
+WHERE conv_id = ? AND kind = 'file' AND recalled_at IS NULL
+  AND seq > ? AND seq < ?
+ORDER BY seq DESC
+LIMIT ?
+`
+
+type FileMessagesParams struct {
+	ConvID    int64
+	FromSeq   int64
+	BeforeSeq int64
+	Limit     int32
+}
+
+type FileMessagesRow struct {
+	Seq        int64
+	ID         []byte
+	SenderKind string
+	SenderID   int64
+	Content    json.RawMessage
+	CreatedAt  time.Time
+}
+
+// 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
+func (q *Queries) FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, fileMessages,
+		arg.ConvID,
+		arg.FromSeq,
+		arg.BeforeSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FileMessagesRow
+	for rows.Next() {
+		var i FileMessagesRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.Content,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getConv = `-- name: GetConv :one
 SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at,
        notice_text, notice_updated_by, notice_updated_at

@@ -32,6 +32,8 @@ type Querier interface {
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	// 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
+	FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)

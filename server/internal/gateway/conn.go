@@ -191,17 +191,25 @@ func (c *Conn) heartbeat(ctx context.Context) {
 
 // Push 把 t 类型、内容为 d 的帧推给这些用户的全部在线终端，except 不为 nil 时跳过这条连接
 // （msg.send 不推给发送它的连接）。没有在线终端的用户跳过，不补发：客户端建连后自己同步。
-func (s *Server) Push(userIDs []int64, t string, d any, except *Conn) {
+// 返回推到了的用户数：至少有一条连接收到这一帧的。
+func (s *Server) Push(userIDs []int64, t string, d any, except *Conn) int {
 	data := mustJSON(protocol.Frame{T: t, D: mustJSON(d)})
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	n := 0
 	for _, uid := range userIDs {
+		reached := false
 		for c := range s.users[uid] {
 			if c != except {
 				c.pushLocked(data)
+				reached = true
 			}
 		}
+		if reached {
+			n++
+		}
 	}
+	return n
 }
 
 // pushAll 把帧推给全部在线终端。

@@ -83,8 +83,7 @@ func newTestServer(t *testing.T, cfg Config) (*Server, string) {
 	s.Handle("test.push", func(_ context.Context, c *Conn, d json.RawMessage) (any, error) {
 		var to []int64
 		_ = json.Unmarshal(d, &to)
-		s.Push(to, "test.pushed", map[string]int64{"from": c.Identity().UserID}, c)
-		return nil, nil
+		return s.Push(to, "test.pushed", map[string]int64{"from": c.Identity().UserID}, c), nil
 	}, false)
 	s.Handle("test.watch", func(_ context.Context, c *Conn, d json.RawMessage) (any, error) {
 		n, _ := strconv.ParseInt(string(d), 10, 64)
@@ -290,9 +289,9 @@ func TestPushToUsersExceptSender(t *testing.T) {
 	a2, _ := login(t, url, "u1", "a2")
 	b, _ := login(t, url, "u2", "b1")
 	other, _ := login(t, url, "u3", "c1")
-	a1.write(`{"t":"test.push","id":9,"d":[1,2]}`)
-	if r := a1.res(); !r.OK {
-		t.Fatalf("push = %+v", r.Err)
+	a1.write(`{"t":"test.push","id":9,"d":[1,2,4]}`)
+	if r := a1.res(); !r.OK || string(r.D) != "2" { // 1 的另一个终端和 2 推到了，4 不在线
+		t.Fatalf("push = %+v %s", r.Err, r.D)
 	}
 	for _, c := range []*wsClient{a2, b} {
 		if f, data, _ := c.read(5 * time.Second); f.T != "test.pushed" || string(f.D) != `{"from":1}` {

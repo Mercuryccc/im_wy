@@ -103,19 +103,24 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 
 // checkRate 按每人每秒 20 条限频；Redis 不可用时放行并记日志。
 func (s *Service) checkRate(ctx context.Context, userID int64) error {
+	return s.rateLimit(ctx, "msg.send", strconv.FormatInt(userID, 10), limitSend, "发得太快了，请稍后再试")
+}
+
+// rateLimit 按令牌桶限频，超出时回 rate_limited 和 retry_after；Redis 出错时放行（计数是可丢失的数据）。
+func (s *Service) rateLimit(ctx context.Context, name, subject string, lim kv.Limit, msg string) error {
 	if s.limiter == nil {
 		return nil
 	}
-	ok, wait, err := s.limiter.Allow(ctx, "msg.send", strconv.FormatInt(userID, 10), limitSend, s.now())
+	ok, wait, err := s.limiter.Allow(ctx, name, subject, lim, s.now())
 	if err != nil {
-		s.log.WarnContext(ctx, "发消息限频出错，放行", "err", err)
+		s.log.WarnContext(ctx, "限频出错，放行", "name", name, "err", err)
 		return nil
 	}
 	if ok {
 		return nil
 	}
-	return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, "发得太快了，请稍后再试",
-		map[string]any{"retry_after": int(math.Ceil(wait.Seconds()))})
+	return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, msg,
+		map[string]any{"retry_after": max(1, int(math.Ceil(wait.Seconds())))})
 }
 
 // resent 处理已存在的消息 ID：同一发送者、同一会话是重发，返回第一次的结果；否则是借用别人的 ID。
