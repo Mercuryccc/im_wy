@@ -27,6 +27,9 @@ type Querier interface {
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
+	// userID 在其中的部门群：部门 ID 和会话 ID。
+	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
+	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
@@ -78,6 +81,8 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
+	// sender_id 在这个单聊里发过消息。
+	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
@@ -87,6 +92,8 @@ type Querier interface {
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
+	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
+	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。

@@ -87,11 +87,7 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 
 	m := Message{ConvID: conv.ID, ID: id, SenderKind: protocol.SenderUser, SenderID: from.UserID,
 		SenderDeviceID: from.DeviceID, Kind: req.Kind, Content: content, ContentText: text, Origin: protocol.MsgOriginOnline}
-	stored, dup, err := s.store.Append(ctx, m, mentions, func(m *Message) {
-		now := s.now()
-		m.HLC = s.clock.next(now)
-		m.CreatedAt = now.UTC().Truncate(time.Millisecond)
-	})
+	stored, dup, err := s.store.Append(ctx, m, mentions, s.stamp)
 	if errors.Is(err, ErrNotFound) {
 		return nil, errConvNotFound()
 	}
@@ -163,6 +159,13 @@ func (s *Service) checkConv(ctx context.Context, conv Conv, me Member) error {
 }
 
 // directPeer 从单聊的 direct_key（较小 ID:较大 ID）取出对方。
+// stamp 在拿到会话行锁、分配序号之后给消息打上服务端 HLC 和写库时间，同一会话里 HLC 的顺序和序号一致。
+func (s *Service) stamp(m *Message) {
+	now := s.now()
+	m.HLC = s.clock.next(now)
+	m.CreatedAt = now.UTC().Truncate(time.Millisecond)
+}
+
 func directPeer(key string, me int64) int64 {
 	a, b, _ := strings.Cut(key, ":")
 	x, _ := strconv.ParseInt(a, 10, 64)

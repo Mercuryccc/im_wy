@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"im/server/internal/db"
@@ -131,24 +132,82 @@ func (s *Store) CreateConv(ctx context.Context, c Conv, members []Member) (int64
 	var id int64
 	err := s.inTx(ctx, func(q *db.Queries) error {
 		var err error
-		id, err = q.CreateConv(ctx, db.CreateConvParams{Type: c.Type, DirectKey: nullStr(c.DirectKey), Name: c.Name,
-			OwnerID: nullInt(c.OwnerID), PeerAppID: nullInt(c.PeerAppID), DeptID: nullInt(c.DeptID),
-			CreatedAt: c.CreatedAt, UpdatedAt: c.CreatedAt})
-		if mysql.IsDuplicateKey(err) {
-			return ErrDuplicate
-		}
+		id, err = createConv(ctx, q, c, members)
+		return err
+	})
+	return id, err
+}
+
+// CreateConvWith 建会话并写入第一条消息（建群时的 group_created），在同一个事务里；返回写入的消息。
+func (s *Store) CreateConvWith(ctx context.Context, c Conv, members []Member, first Message, stamp func(*Message)) (Message, error) {
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		id, err := createConv(ctx, q, c, members)
 		if err != nil {
 			return err
 		}
-		for _, m := range members {
-			if err := q.AddMember(ctx, db.AddMemberParams{ConvID: id, UserID: m.UserID, Role: m.Role,
-				JoinedSeq: m.JoinedSeq, JoinedAt: m.JoinedAt}); err != nil {
-				return err
-			}
-		}
-		return nil
+		first.ConvID = id
+		return appendMsg(ctx, q, &first, nil, stamp)
 	})
-	return id, err
+	return first, err
+}
+
+func createConv(ctx context.Context, q *db.Queries, c Conv, members []Member) (int64, error) {
+	id, err := q.CreateConv(ctx, db.CreateConvParams{Type: c.Type, DirectKey: nullStr(c.DirectKey), Name: c.Name,
+		OwnerID: nullInt(c.OwnerID), PeerAppID: nullInt(c.PeerAppID), DeptID: nullInt(c.DeptID),
+		CreatedAt: c.CreatedAt, UpdatedAt: c.CreatedAt})
+	if mysql.IsDuplicateKey(err) {
+		return 0, ErrDuplicate
+	}
+	if err != nil {
+		return 0, err
+	}
+	for _, m := range members {
+		if err := q.AddMember(ctx, db.AddMemberParams{ConvID: id, UserID: m.UserID, Role: m.Role,
+			JoinedSeq: m.JoinedSeq, JoinedAt: m.JoinedAt}); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
+}
+
+// DirectConv 按 direct_key 找单聊或文件传输助手；没有时返回 ErrNotFound。
+func (s *Store) DirectConv(ctx context.Context, key string) (int64, error) {
+	id, err := s.q.DirectConvID(ctx, nullStr(key))
+	return id, notFound(err)
+}
+
+// SharesConv 报告 a 和 b 现在同在某个会话里：同在一个群（已离开的不算），或 b 在和 a 的单聊里发过消息。
+// 实现 org.Convs：看不到的人，同在会话里时资料卡只显示姓名。
+func (s *Store) SharesConv(ctx context.Context, a, b int64) (bool, error) {
+	if ok, err := s.q.SharesGroup(ctx, db.SharesGroupParams{UserA: a, UserB: b}); err != nil || ok {
+		return ok, err
+	}
+	id, err := s.DirectConv(ctx, directKey(a, b))
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.q.SentInConv(ctx, db.SentInConvParams{ConvID: id, SenderID: b})
+}
+
+// DeptGroups 返回 userID 在其中的部门群：部门 ID → 会话 ID。实现 org.Convs。
+func (s *Store) DeptGroups(ctx context.Context, userID int64) (map[int64]int64, error) {
+	rows, err := s.q.DeptGroups(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int64, len(rows))
+	for _, r := range rows {
+		out[r.DeptID.Int64] = r.ID
+	}
+	return out, nil
+}
+
+// directKey 是单聊的 direct_key：较小的用户 ID:较大的用户 ID；文件传输助手两边相同。
+func directKey(a, b int64) string {
+	return strconv.FormatInt(min(a, b), 10) + ":" + strconv.FormatInt(max(a, b), 10)
 }
 
 // Member 返回成员记录（含已离开的）；从没加入过时返回 ErrNotFound。
@@ -276,32 +335,7 @@ func (s *Store) CountUnread(ctx context.Context, convID, userID, after, maxSeq i
 // stamp 在拿到会话行锁、分配序号之后调用，填 HLC 和写库时间，所以同一会话里 HLC 的顺序和序号一致；为 nil 时用 m 里的值。
 // 同一 ID 的消息已经有了（包括并发写入的）时整个事务回滚、分配的序号作废，返回已有的那条和 true，由调用方判断是不是重发。
 func (s *Store) Append(ctx context.Context, m Message, mentions []int64, stamp func(*Message)) (Message, bool, error) {
-	err := s.inTx(ctx, func(q *db.Queries) error {
-		res, err := q.NextSeq(ctx, db.NextSeqParams{UpdatedAt: time.Now().UTC(), ID: m.ConvID})
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
-			return errors.Join(ErrNotFound, err) // 会话不存在：没有行被更新
-		}
-		seq, err := res.LastInsertId()
-		if err != nil {
-			return err
-		}
-		m.Seq = seq
-		if stamp != nil {
-			stamp(&m)
-		}
-		if err := q.InsertMessage(ctx, db.InsertMessageParams{ConvID: m.ConvID, Seq: seq, ID: m.ID[:],
-			SenderKind: m.SenderKind, SenderID: m.SenderID, SenderDeviceID: nullStr(m.SenderDeviceID), Kind: m.Kind,
-			Content: m.Content, ContentText: m.ContentText, Hlc: m.HLC, CreatedAt: m.CreatedAt, Origin: m.Origin}); err != nil {
-			return err
-		}
-		if len(mentions) == 0 {
-			return nil
-		}
-		return q.SetMentionSeq(ctx, db.SetMentionSeqParams{Seq: seq, ConvID: m.ConvID, UserIds: mentions})
-	})
+	err := s.inTx(ctx, func(q *db.Queries) error { return appendMsg(ctx, q, &m, mentions, stamp) })
 	if mysql.IsDuplicateKey(err) {
 		old, ferr := s.MessageByID(ctx, m.ID)
 		if ferr != nil {
@@ -313,4 +347,32 @@ func (s *Store) Append(ctx context.Context, m Message, mentions []int64, stamp f
 		return Message{}, false, err
 	}
 	return m, false, nil
+}
+
+// appendMsg 在事务里给消息分配序号并写入，被 @ 的人记 mention_seq。
+func appendMsg(ctx context.Context, q *db.Queries, m *Message, mentions []int64, stamp func(*Message)) error {
+	res, err := q.NextSeq(ctx, db.NextSeqParams{UpdatedAt: time.Now().UTC(), ID: m.ConvID})
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(ErrNotFound, err) // 会话不存在：没有行被更新
+	}
+	seq, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	m.Seq = seq
+	if stamp != nil {
+		stamp(m)
+	}
+	if err := q.InsertMessage(ctx, db.InsertMessageParams{ConvID: m.ConvID, Seq: seq, ID: m.ID[:],
+		SenderKind: m.SenderKind, SenderID: m.SenderID, SenderDeviceID: nullStr(m.SenderDeviceID), Kind: m.Kind,
+		Content: m.Content, ContentText: m.ContentText, Hlc: m.HLC, CreatedAt: m.CreatedAt, Origin: m.Origin}); err != nil {
+		return err
+	}
+	if len(mentions) == 0 {
+		return nil
+	}
+	return q.SetMentionSeq(ctx, db.SetMentionSeqParams{Seq: seq, ConvID: m.ConvID, UserIds: mentions})
 }

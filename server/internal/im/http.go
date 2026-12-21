@@ -1,7 +1,9 @@
 package im
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -28,6 +30,8 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Con
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/convs", h.requireLogin)
+	g.POST("/direct", h.direct)
+	g.POST("/groups", h.createGroup)
 	g.GET("/:conv_id", h.conv)
 }
 
@@ -58,4 +62,46 @@ func (h *Handler) conv(c *gin.Context) {
 	}
 	resp, err := h.svc.Conv(c.Request.Context(), h.userID(c), id)
 	h.reply(c, http.StatusOK, resp, err)
+}
+
+// maxBodyBytes 是请求体上限：建群时 500 个成员 ID 也远小于它。
+const maxBodyBytes = 64 << 10
+
+// bindJSON 读请求体，和 org 模块一样：太大回 413 payload_too_large，不是合法 JSON 回 400 invalid_request。
+func (h *Handler) bindJSON(c *gin.Context, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		h.fail(c, fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil))
+	case err != nil:
+		h.fail(c, invalid("body", "unreadable"))
+	case json.Unmarshal(body, v) != nil:
+		h.fail(c, invalid("body", "invalid_json"))
+	default:
+		return true
+	}
+	return false
+}
+
+func (h *Handler) direct(c *gin.Context) {
+	var req protocol.ConvDirectRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	conv, created, err := h.svc.Direct(c.Request.Context(), h.userID(c), req.UserID)
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	h.reply(c, status, conv, err)
+}
+
+func (h *Handler) createGroup(c *gin.Context) {
+	var req protocol.ConvCreateGroupRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	conv, err := h.svc.CreateGroup(c.Request.Context(), h.userID(c), req)
+	h.reply(c, http.StatusCreated, conv, err)
 }
