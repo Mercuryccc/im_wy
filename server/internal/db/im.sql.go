@@ -446,6 +446,191 @@ func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, er
 	return items, nil
 }
 
+const messagesAfter = `-- name: MessagesAfter :many
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = ? AND seq > ? AND seq <= ?
+ORDER BY seq
+LIMIT ?
+`
+
+type MessagesAfterParams struct {
+	ConvID   int64
+	AfterSeq int64
+	Upto     int64
+	Limit    int32
+}
+
+// 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
+func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, messagesAfter,
+		arg.ConvID,
+		arg.AfterSeq,
+		arg.Upto,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messagesBefore = `-- name: MessagesBefore :many
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = ? AND seq > ? AND seq < ?
+ORDER BY seq DESC
+LIMIT ?
+`
+
+type MessagesBeforeParams struct {
+	ConvID    int64
+	FromSeq   int64
+	BeforeSeq int64
+	Limit     int32
+}
+
+// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
+func (q *Queries) MessagesBefore(ctx context.Context, arg MessagesBeforeParams) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, messagesBefore,
+		arg.ConvID,
+		arg.FromSeq,
+		arg.BeforeSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messagesByIDs = `-- name: MessagesByIDs :many
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = ? AND id IN (/*SLICE:ids*/?)
+ORDER BY seq
+`
+
+type MessagesByIDsParams struct {
+	ConvID int64
+	Ids    [][]byte
+}
+
+func (q *Queries) MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error) {
+	query := messagesByIDs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ConvID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextSeq = `-- name: NextSeq :execresult
 UPDATE conversations
 SET max_seq = LAST_INSERT_ID(max_seq + 1), updated_at = ?
