@@ -194,9 +194,8 @@ func (s *Service) complete(ctx context.Context, userID int64, uploadID string) (
 	if err != nil {
 		return db.UploadSession{}, err
 	}
-	q := s.q.WithTx(tx)
 	placed := false
-	up, hashBad, err := s.completeTx(ctx, q, userID, uploadID, &placed)
+	up, hashBad, err := s.completeTx(ctx, tx, userID, uploadID, &placed)
 	if err != nil {
 		if placed { // 登记没成，放进去的 blob 文件没人引用
 			err = errors.Join(err, s.disk.RemoveBlob(BlobID(up.BlobID)))
@@ -213,9 +212,10 @@ func (s *Service) complete(ctx context.Context, userID int64, uploadID string) (
 	return up, nil
 }
 
-// completeTx 是完成上传在事务 q 里的部分；哈希不一致时删除会话（照常提交），hashBad 为 true。
-func (s *Service) completeTx(ctx context.Context, q *db.Queries, userID int64, uploadID string, placed *bool) (
+// completeTx 是完成上传在事务 tx 里的部分；哈希不一致时删除会话（照常提交），hashBad 为 true。
+func (s *Service) completeTx(ctx context.Context, tx *sql.Tx, userID int64, uploadID string, placed *bool) (
 	up db.UploadSession, hashBad bool, err error) {
+	q := s.q.WithTx(tx)
 	if up, err = s.ownUpload(ctx, q, userID, uploadID, true); err != nil || up.Status == protocol.UploadStatusCompleted {
 		return up, false, err
 	}
@@ -256,7 +256,7 @@ func (s *Service) completeTx(ctx context.Context, q *db.Queries, userID int64, u
 	default:
 		return up, false, err
 	}
-	fileID, err := s.insertFile(ctx, q, target, up)
+	fileID, err := s.insertFile(ctx, tx, target, up)
 	if err != nil {
 		return up, false, err
 	}

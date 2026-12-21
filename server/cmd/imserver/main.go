@@ -224,8 +224,10 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks() *task.Registry {
-	return task.NewRegistry()
+func tasks(files *file.Service) *task.Registry {
+	reg := task.NewRegistry()
+	files.RegisterTasks(reg)
+	return reg
 }
 
 // worker 运行 im-worker：消费各任务队列和死信队列、投递 outbox、按时投递定时任务。
@@ -245,7 +247,11 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	defer func() { _ = kvc.Close(); _ = mqc.Close() }()
 
-	reg := tasks()
+	disk, err := file.OpenDisk(cfg.DataDir) // 缩略图任务要解密原图、写派生 blob
+	if err != nil {
+		return err
+	}
+	reg := tasks(file.New(file.Config{DB: db, Disk: disk}))
 	topo := task.DefaultTopology()
 	log := slog.Default()
 	pub := task.NewPublisher(db, mqc, topo, log)

@@ -73,7 +73,17 @@ WHERE id = ?;
 INSERT INTO blobs (id, sha256, size, dek_wrapped, thumb_status, created_at) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: GetBlob :one
-SELECT id, size, dek_wrapped FROM blobs WHERE id = ?;
+SELECT id, size, dek_wrapped, thumb_status FROM blobs WHERE id = ?;
+
+-- name: MarkThumbPending :execrows
+-- 名称是能生成缩略图的图片、blob 还没安排过缩略图时改为 pending（同一内容只生成一次）。
+UPDATE blobs SET thumb_status = 'pending' WHERE id = ? AND thumb_status = 'none';
+
+-- name: LockThumb :one
+SELECT thumb_status FROM blobs WHERE id = ? FOR UPDATE;
+
+-- name: SetThumb :exec
+UPDATE blobs SET thumb_status = ?, thumb_blob_id = ? WHERE id = ?;
 
 -- name: BindFile :execresult
 -- 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
