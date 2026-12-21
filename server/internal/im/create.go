@@ -30,28 +30,34 @@ func (s *Service) Direct(ctx context.Context, me, peerID int64) (conv *protocol.
 	key := directKey(me, peerID)
 	id, err := s.store.DirectConv(ctx, key)
 	if errors.Is(err, ErrNotFound) {
-		bad, err := s.unusable(ctx, me, []int64{peerID})
-		if err != nil {
-			return nil, false, err
-		}
-		if len(bad) > 0 {
-			return nil, false, fail(http.StatusNotFound, protocol.CodeNotFound, "用户不存在或你看不到他", nil)
-		}
-		now := s.now().UTC().Truncate(time.Millisecond)
-		id, err = s.store.CreateConv(ctx, Conv{Type: protocol.ConvTypeDirect, DirectKey: key, CreatedAt: now}, []Member{
-			{UserID: me, Role: protocol.ConvRoleMember, JoinedAt: now},
-			{UserID: peerID, Role: protocol.ConvRoleMember, JoinedAt: now},
-		})
-		created = err == nil
-		if errors.Is(err, ErrDuplicate) { // 两边同时发起：用先建好的那个
-			id, err = s.store.DirectConv(ctx, key)
-		}
+		id, created, err = s.createDirect(ctx, me, peerID, key)
 	}
 	if err != nil {
 		return nil, false, err
 	}
 	conv, err = s.Conv(ctx, me, id)
 	return conv, created, err
+}
+
+// createDirect 判断对方存在、没停用、看得到后新建单聊；两边同时发起时返回先建好的那个（created 为 false）。
+func (s *Service) createDirect(ctx context.Context, me, peerID int64, key string) (id int64, created bool, err error) {
+	bad, err := s.unusable(ctx, me, []int64{peerID})
+	if err != nil {
+		return 0, false, err
+	}
+	if len(bad) > 0 {
+		return 0, false, fail(http.StatusNotFound, protocol.CodeNotFound, "用户不存在或你看不到他", nil)
+	}
+	now := s.now().UTC().Truncate(time.Millisecond)
+	id, err = s.store.CreateConv(ctx, Conv{Type: protocol.ConvTypeDirect, DirectKey: key, CreatedAt: now}, []Member{
+		{UserID: me, Role: protocol.ConvRoleMember, JoinedAt: now},
+		{UserID: peerID, Role: protocol.ConvRoleMember, JoinedAt: now},
+	})
+	if errors.Is(err, ErrDuplicate) {
+		id, err = s.store.DirectConv(ctx, key)
+		return id, false, err
+	}
+	return id, err == nil, err
 }
 
 // CreateGroup 建群：建群人是群主，生成 group_created 并推送给全部初始成员。
