@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -296,20 +297,71 @@ func TestFieldScopesDigest(t *testing.T) {
 	}
 }
 
-// fakeStore 是只读的内存 Store，记下 Load 的次数。
+// fakeStore 是内存里的 Store，记下 Load 的次数；UpdateProfile 像 MySQLStore 一样取新号。
 type fakeStore struct {
+	mu    sync.Mutex
 	data  *Data
 	loads atomic.Int32
 }
 
-func (f *fakeStore) State(context.Context) (State, error) { return f.data.State, nil }
+func (f *fakeStore) State(context.Context) (State, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.data.State, nil
+}
+
 func (f *fakeStore) Load(context.Context) (*Data, error) {
 	f.loads.Add(1)
-	cp := *f.data
-	return &cp, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return cloneData(f.data), nil
 }
-func (f *fakeStore) UpdateProfile(context.Context, int64, *string, *string, time.Time) error {
-	return nil
+
+func (f *fakeStore) UpdateProfile(_ context.Context, userID int64, signature, extension *string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.data.Users {
+		u := &f.data.Users[i]
+		if u.ID != userID {
+			continue
+		}
+		if signature != nil {
+			u.Signature = *signature
+		}
+		if extension != nil {
+			u.Extension = *extension
+		}
+		f.data.State.Seq++
+		u.Seq = f.data.State.Seq
+		return nil
+	}
+	return ErrNotFound
+}
+
+// change 在锁里改数据（模拟写入方），改完的数据下次 Load 时读到。
+func (f *fakeStore) change(fn func(d *Data)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f.data)
+}
+
+// cloneData 深拷贝，快照不和 fakeStore 共用切片。
+func cloneData(d *Data) *Data {
+	out := &Data{State: d.State}
+	for _, dp := range d.Depts {
+		dp.LeaderIDs = slices.Clone(dp.LeaderIDs)
+		out.Depts = append(out.Depts, dp)
+	}
+	for _, u := range d.Users {
+		u.Depts = slices.Clone(u.Depts)
+		out.Users = append(out.Users, u)
+	}
+	for _, r := range d.Rules {
+		r.DeptIDs, r.HiddenUserIDs = slices.Clone(r.DeptIDs), slices.Clone(r.HiddenUserIDs)
+		r.VisibleDeptIDs, r.VisibleUserIDs = slices.Clone(r.VisibleDeptIDs), slices.Clone(r.VisibleUserIDs)
+		out.Rules = append(out.Rules, r)
+	}
+	return out
 }
 
 func TestCache(t *testing.T) {
@@ -325,8 +377,10 @@ func TestCache(t *testing.T) {
 		t.Fatalf("序号没变应复用缓存：loads = %d", f.loads.Load())
 	}
 	// 规则变化（全量序号）：重新读。
-	f.data.State = State{Seq: 11, FullSeq: 11}
-	f.data.Rules = nil
+	f.change(func(d *Data) {
+		d.State = State{Seq: 11, FullSeq: 11}
+		d.Rules = nil
+	})
 	s3, _ := c.Snapshot(ctx)
 	if s3 == s1 || f.loads.Load() != 2 || !view(t, s3, 21).CanSee(50) {
 		t.Fatal("规则变化后应重新读并生效")

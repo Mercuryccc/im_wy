@@ -10,6 +10,7 @@ import (
 
 	"im/server/internal/db"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/protocol"
 )
 
 var t0 = time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
@@ -128,4 +129,39 @@ func TestMySQLStore(t *testing.T) {
 func deptEqual(a, b Dept) bool {
 	return a.ID == b.ID && a.ParentID == b.ParentID && a.Name == b.Name && a.Sort == b.Sort &&
 		slices.Equal(a.LeaderIDs, b.LeaderIDs) && a.Seq == b.Seq && a.Deleted == b.Deleted
+}
+
+// TestServiceOverMySQL 在真实 MySQL 上走一遍：全量同步、改签名、增量同步。
+func TestServiceOverMySQL(t *testing.T) {
+	conn := mysqltest.New(t)
+	ctx := context.Background()
+	mustExec(t, conn, `INSERT INTO departments (id, parent_id, name, path, sort, source, created_at, updated_at) VALUES
+		(1, NULL, '本单位', '/1/', 0, 'manual', ?, ?), (4, 1, '财务部', '/1/4/', 1, 'manual', ?, ?), (5, 1, '纪检组', '/1/5/', 2, 'manual', ?, ?)`,
+		t0, t0, t0, t0, t0, t0)
+	mustExec(t, conn, `INSERT INTO users (id, username, display_name, password_hash, status, source, phone, created_at, updated_at) VALUES
+		(30, 'CW0030', '钱财务', 'x', 'active', 'manual', '13700000030', ?, ?),
+		(31, 'CW0031', '孙会计', 'x', 'active', 'manual', '13700000031', ?, ?),
+		(40, 'JJ0040', '孙纪检', 'x', 'active', 'manual', '13700000040', ?, ?)`, t0, t0, t0, t0, t0, t0)
+	mustExec(t, conn, `INSERT INTO user_departments (user_id, dept_id, is_primary, sort) VALUES (30, 4, TRUE, 1), (31, 4, TRUE, 2), (40, 5, TRUE, 1)`)
+	mustExec(t, conn, `INSERT INTO visibility_rules (kind, subject, enabled, created_at, updated_at) VALUES ('dept_isolation', '[4, 5]', TRUE, ?, ?)`, t0, t0)
+
+	svc := New(Config{Store: NewMySQLStore(conn), Now: func() time.Time { return t0 }})
+	r, err := svc.Sync(ctx, 30, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Mode != "full" || len(r.Users) != 2 || r.Users[0].Pinyin != "qiancaiwu" || len(r.Depts) != 2 {
+		t.Fatalf("全量 = %+v", r)
+	}
+	sig := "月底结账"
+	if _, err := svc.UpdateMe(ctx, 31, protocol.OrgUpdateMeRequest{Signature: &sig}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := svc.Sync(ctx, 30, r.Version)
+	if err != nil || d.Mode != "delta" || len(d.Users) != 1 || d.Users[0].ID != 31 || d.Users[0].Signature != sig {
+		t.Fatalf("增量 = %+v, %v", d, err)
+	}
+	if _, err := svc.User(ctx, 40, 30); err == nil {
+		t.Error("纪检组不应看到财务部的人")
+	}
 }

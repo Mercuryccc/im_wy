@@ -27,6 +27,7 @@ import (
 	"im/server/internal/config"
 	"im/server/internal/httpapi"
 	"im/server/internal/mysql"
+	"im/server/internal/org"
 	"im/server/internal/stub"
 	"im/server/internal/version"
 )
@@ -90,7 +91,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		defer func() { _ = rel.Close() }()
-		modules = append(modules, auth.NewHandler(authSvc).Register, client.NewHandler(rel, nil).Register)
+		authH := auth.NewHandler(authSvc)
+		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db)})
+		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		modules = append(modules, authH.Register, orgH.Register, client.NewHandler(rel, nil).Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
