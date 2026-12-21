@@ -82,6 +82,9 @@ import {
   wasInstant,
 } from '../im/transfers'
 import Composer from './Composer.vue'
+import { isDesktop } from '../desktop/bridge'
+import { useDesktopDrop } from '../desktop/drop'
+import { pickFiles, sendPaths } from '../desktop/files'
 import GroupInfoPanel from './GroupInfoPanel.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
@@ -301,6 +304,27 @@ async function onFiles(files: File[]): Promise<void> {
   scrollBottom()
 }
 
+// ---- 桌面端：系统的选择文件对话框、拖进窗口的文件，都按本机路径上传（重启后能接着传） ----
+const desktop = isDesktop()
+const pane = ref<HTMLElement>()
+
+async function onPaths(target: number, paths: string[]): Promise<void> {
+  if (!paths.length || !target) return
+  if (await sendPaths(target, paths)) scrollBottom()
+}
+
+async function onPickNative(): Promise<void> {
+  const target = convId.value
+  await onPaths(target, await pickFiles().catch(() => [] as string[]))
+}
+
+useDesktopDrop({
+  target: () => pane.value,
+  canDrop: () => !!caps.value?.canSend,
+  over: (v) => (dragging.value = v),
+  drop: (paths) => void onPaths(convId.value, paths),
+})
+
 // ---- 收藏表情 ----
 
 const stickerState = computed(() => ({
@@ -422,6 +446,7 @@ function openTransferConv(id: number): void {
 <template>
   <template v-if="conv">
     <main
+      ref="pane"
       class="pane chat-pane"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
@@ -605,11 +630,13 @@ function openTransferConv(id: number): void {
         :quote="quoteVm"
         :send-key="prefs.sendKey"
         :files-on="transferPanelOpen"
+        :native-pick="desktop"
         :max-file-text="maxFileText"
         :stickers="stickerState"
         @send="onSend"
         @cancel-quote="quoteMsg = undefined"
         @files="onFiles"
+        @pick-native="onPickNative"
         @paste-files="onPasteFiles"
         @send-sticker="onSendSticker"
         @add-sticker="addStickerFromFile"

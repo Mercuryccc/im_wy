@@ -10,6 +10,7 @@
  *   输入法组字过程中的回车不发送；
  * - 发送文件：点“发送文件”选文件（可多选）；粘贴截图或文件时先确认（剪贴板里有文字时照常粘贴文字）；
  *   拖放由聊天区处理。传输列表展开时“发送文件”按下，旁边提示可以拖放和单个文件的上限（原型 FileTransfer）。
+ *   桌面端（nativePick）不用网页的选文件框，交给聊天区打开系统对话框，拿到本机路径（重启后能接着传）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ConvMember, Sticker } from '@im/protocol'
@@ -41,6 +42,8 @@ const props = defineProps<{
   sendKey: 'enter' | 'ctrl-enter'
   /** 传输列表展开：“发送文件”显示为按下，旁边显示拖放提示。 */
   filesOn?: boolean
+  /** 桌面端：“发送文件”改为发出 pickNative，由聊天区打开系统的选择文件对话框。 */
+  nativePick?: boolean
   /** 单个文件的上限，如“4 GB”。 */
   maxFileText?: string
   /** 收藏表情（表情面板的“收藏”页）；不给时按还没取到显示。 */
@@ -54,6 +57,8 @@ const emit = defineEmits<{
   files: [files: File[]]
   /** 粘贴的截图或文件：由聊天区确认后再发。 */
   pasteFiles: [files: File[]]
+  /** 桌面端点了“发送文件”。 */
+  pickNative: []
   /** 由后续交付项接入的功能（截图、聊天记录、AI 写作）。 */
   pending: [label: string]
   /** 收藏表情：发出、从本机添加、删除、挪位置、切到“收藏”页时取列表。 */
@@ -272,7 +277,8 @@ function typeAt(): void {
 }
 
 function pickFiles(): void {
-  picker$.value?.click()
+  if (props.nativePick) emit('pickNative')
+  else picker$.value?.click()
 }
 
 function onPicked(e: Event): void {

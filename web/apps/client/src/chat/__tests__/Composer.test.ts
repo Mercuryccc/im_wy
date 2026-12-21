@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { ConvMember } from '@im/protocol'
 import type { MessageVM } from '../rows'
@@ -164,6 +164,15 @@ describe('输入区', () => {
     await input.trigger('change')
     expect(wrapper.emitted('files')).toEqual([[[file]]])
     expect((input.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('桌面端点“发送文件”：发出 pickNative，由聊天区打开系统对话框，不弹网页的选文件框', async () => {
+    const wrapper = mountComposer()
+    await wrapper.setProps({ nativePick: true })
+    const click = vi.spyOn(wrapper.get('input[type="file"]').element as HTMLInputElement, 'click')
+    await wrapper.get('button[aria-label="发送文件"]').trigger('click')
+    expect(wrapper.emitted('pickNative')).toHaveLength(1)
+    expect(click).not.toHaveBeenCalled()
   })
 
   it('粘贴：只有文件时交给聊天区确认；剪贴板里有文字时照常粘贴文字', async () => {
