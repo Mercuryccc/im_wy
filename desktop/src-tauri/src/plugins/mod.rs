@@ -6,12 +6,14 @@
 //!
 //! capture（截图与遮罩窗口）、hotkey（全局快捷键）、files（按路径读文件、算校验值、选择文件）、
 //! journal（上传记录）、download（下载时选择保存位置）是「截图、标注与桌面端文件集成」的正式实现。
+//! localdb（本地库的表结构、读写、保留期清理和本地搜索）是「本地加密库、登录态与本地搜索」的正式实现。
 
 pub mod capture;
 pub mod download;
 pub mod files;
 pub mod hotkey;
 pub mod journal;
+pub mod localdb;
 pub mod p2p;
 pub mod store;
 pub mod tray;

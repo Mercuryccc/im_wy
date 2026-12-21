@@ -1,0 +1,155 @@
+//! 本地库读写的自动化验证（「本地加密库、登录态与本地搜索」）：用临时目录建库，
+//! 覆盖合并写入、排序、序号与已读、联系人、保留期清理、检索文本、重开后的发送状态和时间解析。
+//! 默认构建是普通 SQLite；`--all-features` 下同样的用例跑在 SQLCipher 上。
+
+use im_desktop::plugins::localdb as db;
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+const KEY: [u8; 32] = [7u8; 32];
+
+fn temp_db(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("im-localdb-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("local.db")
+}
+
+fn open(name: &str) -> Connection {
+    db::open(&temp_db(name), &KEY, 0).unwrap()
+}
+
+fn msg(conv: i64, id: &str, hlc: &str, created: Option<&str>, text: &str) -> Value {
+    let mut m = json!({ "conv_id": conv, "id": id, "sender_kind": "user", "sender_id": 21, "kind": "text",
+        "content": { "text": text }, "hlc": hlc, "origin": "online" });
+    if let Some(c) = created {
+        m["created_at"] = json!(c);
+    }
+    m
+}
+
+fn ids(list: &[Value]) -> Vec<&str> {
+    list.iter().map(|m| m["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn conversations_merge_and_null_removes_field() {
+    let conn = open("convs");
+    db::put_conversation(&conn, &json!({ "id": 2, "type": "group", "name": "项目组", "max_seq": 3, "pinned": true })).unwrap();
+    db::put_conversation(&conn, &json!({ "id": 2, "max_seq": 5, "pinned": null })).unwrap();
+    db::put_conversation(&conn, &json!({ "id": 1, "type": "direct", "max_seq": 0 })).unwrap();
+    let c = db::get_conversation(&conn, 2).unwrap().unwrap();
+    assert_eq!(c, json!({ "id": 2, "type": "group", "name": "项目组", "max_seq": 5 }));
+    assert_eq!(db::list_conversations(&conn).unwrap().len(), 2);
+    db::remove_conversation(&conn, 2).unwrap();
+    assert!(db::get_conversation(&conn, 2).unwrap().is_none());
+    assert!(db::put_conversation(&conn, &json!({ "name": "没有 id" })).is_err());
+}
+
+#[test]
+fn messages_sorted_by_hlc_then_id_and_recall_drops_content() {
+    let conn = open("messages");
+    db::put_message(&conn, &msg(1, "b", "300", None, "第三")).unwrap();
+    db::put_message(&conn, &msg(1, "a", "300", None, "第二")).unwrap();
+    db::put_message(&conn, &msg(1, "c", "100", None, "第一")).unwrap();
+    db::put_message(&conn, &msg(2, "z", "1", None, "别的会话")).unwrap();
+    assert_eq!(ids(&db::list_messages(&conn, 1).unwrap()), ["c", "a", "b"]);
+    // 撤回：前端把 content: undefined 转成 null 传来，正文要真的删掉
+    let recalled = json!({ "conv_id": 1, "id": "a", "content": null, "recalled": { "by": 21, "at": "2026-12-12T06:15:40Z" } });
+    db::put_message(&conn, &recalled).unwrap();
+    let a = db::get_message(&conn, 1, "a").unwrap().unwrap();
+    assert!(a.get("content").is_none());
+    assert_eq!(a["kind"], "text");
+    assert!(db::put_message(&conn, &msg(1, "x", "12a", None, "hlc 不对")).is_err());
+}
+
+#[test]
+fn seqs_and_reads_only_increase() {
+    let conn = open("seqs");
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None);
+    db::set_local_max_seq(&conn, 1, 9).unwrap();
+    db::set_local_max_seq(&conn, 1, 4).unwrap();
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), Some(9));
+    assert_eq!(db::get_read_seq(&conn, 1).unwrap(), None);
+    db::set_read_seq(&conn, 1, 6, Some(3)).unwrap();
+    db::set_read_seq(&conn, 1, 2, None).unwrap();
+    assert_eq!(db::get_read_seq(&conn, 1).unwrap(), Some(6));
+    db::put_member_reads(&conn, 1, &[json!({ "user_id": 5, "read_seq": 8 }), json!({ "user_id": 3, "read_seq": 2 })]).unwrap();
+    db::put_member_reads(&conn, 1, &[json!({ "user_id": 5, "read_seq": 4 })]).unwrap();
+    assert_eq!(
+        db::list_member_reads(&conn, 1).unwrap(),
+        [json!({ "user_id": 3, "read_seq": 2 }), json!({ "user_id": 5, "read_seq": 8 })]
+    );
+}
+
+#[test]
+fn contacts_replaced_in_order() {
+    let conn = open("contacts");
+    db::put_contacts(&conn, &[json!({ "id": 9, "display_name": "乙" }), json!({ "id": 4, "display_name": "甲" })]).unwrap();
+    db::put_contacts(&conn, &[json!({ "id": 7 }), json!({ "id": 2 })]).unwrap();
+    assert_eq!(db::list_contacts(&conn).unwrap(), [json!({ "id": 7 }), json!({ "id": 2 })]);
+}
+
+#[test]
+fn retention_prunes_only_older_server_messages() {
+    let conn = open("retention");
+    db::put_message(&conn, &msg(1, "old", "1", Some("2026-01-01T00:00:00Z"), "旧")).unwrap();
+    db::put_message(&conn, &msg(1, "new", "2", Some("2026-06-01T08:00:00+08:00"), "新")).unwrap();
+    db::put_message(&conn, &msg(1, "local", "3", None, "本机还没发出")).unwrap();
+    assert_eq!(db::prune_messages_before(&conn, "not a time").unwrap(), 0);
+    assert_eq!(db::prune_messages_before(&conn, "2026-03-01T00:00:00Z").unwrap(), 1);
+    assert_eq!(ids(&db::list_messages(&conn, 1).unwrap()), ["new", "local"]);
+}
+
+#[test]
+fn reopen_keeps_data_and_fails_unsent() {
+    let path = temp_db("reopen");
+    {
+        let conn = db::open(&path, &KEY, 0).unwrap();
+        let mut sending = msg(1, "s", "5", None, "还没发出");
+        sending["local"] = json!({ "status": "sending" });
+        db::put_message(&conn, &sending).unwrap();
+        let mut failed = msg(1, "f", "6", None, "早就失败");
+        failed["local"] = json!({ "status": "failed", "error": "发送超时，请手动重发", "failedAt": 1 });
+        db::put_message(&conn, &failed).unwrap();
+        db::set_local_max_seq(&conn, 1, 3).unwrap();
+    }
+    let conn = db::open(&path, &KEY, 1234).unwrap();
+    let s = db::get_message(&conn, 1, "s").unwrap().unwrap();
+    assert_eq!(s["local"], json!({ "status": "failed", "failedAt": 1234 }));
+    let f = db::get_message(&conn, 1, "f").unwrap().unwrap();
+    assert_eq!(f["local"]["error"], "发送超时，请手动重发");
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), Some(3));
+    // 发送成功：local 去掉后有检索文本
+    db::put_message(&conn, &json!({ "conv_id": 1, "id": "s", "local": null, "seq": 4, "created_at": "2026-12-01T00:00:00Z" })).unwrap();
+    let s = db::get_message(&conn, 1, "s").unwrap().unwrap();
+    assert_eq!(db::search_text(s.as_object().unwrap()), Some("还没发出".into()));
+    db::clear(&conn).unwrap();
+    assert!(db::list_messages(&conn, 1).unwrap().is_empty());
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None);
+}
+
+#[test]
+fn search_text_by_kind() {
+    let text = |v: Value| db::search_text(v.as_object().unwrap());
+    assert_eq!(text(json!({ "kind": "markdown", "content": { "title": "日报", "text": "**完成**" } })), Some("**完成**".into()));
+    assert_eq!(text(json!({ "kind": "link", "content": { "title": "值班表", "url": "http://x" } })), Some("值班表".into()));
+    let record = json!({ "kind": "chat_record", "content": { "title": "项目组的聊天记录", "items": [
+        { "kind": "text", "content": { "text": "明天见" } }, { "kind": "file", "content": { "file": { "name": "a.txt" } } } ] } });
+    assert_eq!(text(record), Some("项目组的聊天记录\n明天见".into()));
+    assert_eq!(text(json!({ "kind": "image", "content": { "file": { "name": "截图.png" } } })), None);
+    assert_eq!(text(json!({ "kind": "system", "content": { "event": "recall" } })), None);
+    assert_eq!(text(json!({ "kind": "text", "content": { "text": "" } })), None);
+}
+
+#[test]
+fn rfc3339_to_millis() {
+    assert_eq!(db::parse_rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(db::parse_rfc3339_ms("2026-12-12T06:15:40.123Z"), Some(1_797_056_140_123));
+    assert_eq!(db::parse_rfc3339_ms("2026-12-12T14:15:40.1+08:00"), Some(1_797_056_140_100));
+    assert_eq!(db::parse_rfc3339_ms("2000-02-29T00:00:00.123456789-01:30"), Some(951_787_800_123));
+    for bad in ["", "2026-12-12", "2026-12-12T06:15:40", "2026-13-01T00:00:00Z", "2026-12-12T06:15:40.Z", "２026-12-12T06:15:40Z"] {
+        assert_eq!(db::parse_rfc3339_ms(bad), None, "{bad}");
+    }
+}
