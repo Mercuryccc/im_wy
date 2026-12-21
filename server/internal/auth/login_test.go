@@ -1,0 +1,439 @@
+package auth
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"im/server/internal/protocol"
+)
+
+// 验收：密码错误返回剩余次数，第 5 次锁定 15 分钟；锁定期间密码正确也拒绝；到期后计数清零。
+func TestLoginLockout(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0021", "王强")
+		for i := 1; i <= 4; i++ {
+			err := wantErr(t, e.loginRec("IT0021", "bad-password", "windows"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+			if got := err.Details["remaining_attempts"]; got != float64(5-i) {
+				t.Fatalf("第 %d 次：remaining_attempts = %v, want %d", i, got, 5-i)
+			}
+		}
+		err := wantErr(t, e.loginRec("IT0021", "bad-password", "windows"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
+		if err.Details["retry_after"] != float64(900) {
+			t.Errorf("retry_after = %v, want 900", err.Details["retry_after"])
+		}
+		if err.Details["locked_until"] != "2027-01-11T01:15:00Z" {
+			t.Errorf("locked_until = %v, want 2027-01-11T01:15:00Z", err.Details["locked_until"])
+		}
+		e.clock.advance(14 * time.Minute)
+		wantErr(t, e.loginRec("IT0021", testPassword, "windows"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
+
+		e.clock.advance(time.Minute) // 锁定到期，计数从 0 开始
+		err = wantErr(t, e.loginRec("IT0021", "bad-password", "windows"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+		if err.Details["remaining_attempts"] != float64(4) {
+			t.Errorf("锁定到期后 remaining_attempts = %v, want 4", err.Details["remaining_attempts"])
+		}
+		e.login("IT0021", "windows", "") // 登录成功后计数清零
+		err = wantErr(t, e.loginRec("IT0021", "bad-password", "windows"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+		if err.Details["remaining_attempts"] != float64(4) {
+			t.Errorf("登录成功后 remaining_attempts = %v, want 4", err.Details["remaining_attempts"])
+		}
+	})
+}
+
+// 工号不存在时结果与密码错误完全相同，也计数并锁定；只差大小写的工号按不存在处理。
+func TestLoginUnknownUsername(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0021", "王强")
+		for i := 1; i <= 4; i++ {
+			err := wantErr(t, e.loginRec("NOBODY", "x", "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+			if err.Details["remaining_attempts"] != float64(5-i) {
+				t.Fatalf("第 %d 次：remaining_attempts = %v", i, err.Details["remaining_attempts"])
+			}
+		}
+		wantErr(t, e.loginRec("NOBODY", "x", "web"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
+		wantErr(t, e.loginRec("it0021", testPassword, "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+	})
+}
+
+func TestLoginValidation(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		rec := e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Device: protocol.AuthLoginDevice{Platform: "mac", Name: strings.Repeat("名", 65)}})
+		err := wantErr(t, rec, http.StatusBadRequest, protocol.CodeInvalidRequest)
+		fields := err.Details["fields"].(map[string]any)
+		for _, f := range []string{"username", "password", "device.platform", "device.name"} {
+			if fields[f] == nil {
+				t.Errorf("fields 里没有 %s：%v", f, fields)
+			}
+		}
+		wantErr(t, e.do("POST", "/api/v1/auth/login", "{not json"), http.StatusBadRequest, protocol.CodeInvalidRequest)
+		wantErr(t, e.do("POST", "/api/v1/auth/login", `{"username":"`+strings.Repeat("a", 70000)+`"}`),
+			http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge)
+	})
+}
+
+// 停用的账号先校验密码再提示停用；停用后令牌立即失效。
+func TestDisabledAccount(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		id := e.user("IT0035", "陈静")
+		res := e.login("IT0035", "windows", "")
+		e.seed.setUserStatus(t, id, userDisabled)
+		if code := e.me(res.AccessToken); code != http.StatusUnauthorized {
+			t.Errorf("停用后 /me = %d, want 401", code)
+		}
+		rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+		wantErr(t, e.loginRec("IT0035", "bad", "windows"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+		wantErr(t, e.loginRec("IT0035", testPassword, "windows"), http.StatusForbidden, protocol.CodeAuthAccountDisabled)
+	})
+}
+
+// 验收：同类型第二台终端登录后第一台收到 kicked，令牌失效；安卓和鸿蒙算同一类型；不同类型互不影响。
+func TestSamePlatformKick(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		win1 := e.login("IT0002", "windows", "")
+		web := e.login("IT0002", "web", "")
+		android := e.login("IT0002", "android", "")
+		if k := e.notes.takeKicks(); len(k) != 0 {
+			t.Fatalf("不同类型的终端不应互相挤掉：%v", k)
+		}
+
+		win2 := e.login("IT0002", "windows", "")
+		kicks := e.notes.takeKicks()
+		if len(kicks) != 1 || kicks[0].deviceID != win1.DeviceID || kicks[0].reason != protocol.WSKickSamePlatformLogin {
+			t.Fatalf("kicks = %+v, want win1 same_platform_login", kicks)
+		}
+		if !strings.Contains(kicks[0].msg, "Windows") {
+			t.Errorf("提示语 %q 应说明是 Windows 电脑", kicks[0].msg)
+		}
+		if e.me(win1.AccessToken) != http.StatusUnauthorized || e.me(win2.AccessToken) != http.StatusOK || e.me(web.AccessToken) != http.StatusOK {
+			t.Error("挤下线后旧终端的令牌应失效，新终端和其他类型的终端不受影响")
+		}
+		rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: win1.RefreshToken, DeviceID: win1.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+
+		harmony := e.login("IT0002", "harmony", "")
+		kicks = e.notes.takeKicks()
+		if len(kicks) != 1 || kicks[0].deviceID != android.DeviceID || !strings.Contains(kicks[0].msg, "手机") {
+			t.Fatalf("鸿蒙登录后 kicks = %+v, want android 被挤下线", kicks)
+		}
+		if e.me(harmony.AccessToken) != http.StatusOK || e.me(android.AccessToken) != http.StatusUnauthorized {
+			t.Error("安卓和鸿蒙共用一个名额")
+		}
+	})
+}
+
+// 同一设备重新登录沿用设备 ID，不挤自己；设备 ID 属于别人或类型不同时新建。
+func TestReloginSameDevice(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		e.user("IT0012", "张伟")
+		first := e.login("IT0002", "windows", "")
+		again := e.login("IT0002", "windows", first.DeviceID)
+		if again.DeviceID != first.DeviceID {
+			t.Errorf("同一设备重新登录 device_id = %s, want %s", again.DeviceID, first.DeviceID)
+		}
+		if k := e.notes.takeKicks(); len(k) != 0 {
+			t.Errorf("同一设备重新登录不应推 kicked：%v", k)
+		}
+		if e.me(first.AccessToken) != http.StatusUnauthorized || e.me(again.AccessToken) != http.StatusOK {
+			t.Error("重新登录后旧令牌应失效")
+		}
+		if other := e.login("IT0012", "windows", first.DeviceID); other.DeviceID == first.DeviceID {
+			t.Error("别人的设备 ID 不能沿用")
+		}
+		if web := e.login("IT0002", "web", first.DeviceID); web.DeviceID == first.DeviceID {
+			t.Error("类型不同的设备 ID 不能沿用")
+		}
+	})
+}
+
+// 管理员设为“拒绝新登录”、上限调到 2 时的处理。
+func TestDeviceLimitSettings(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		e.settings.OnExceed = protocol.AuthOnExceedReject
+		first := e.login("IT0002", "web", "")
+		err := wantErr(t, e.loginRec("IT0002", testPassword, "web"), http.StatusForbidden, protocol.CodeAuthDeviceLimitReached)
+		if err.Details["device_class"] != "web" || err.Details["max"] != float64(1) {
+			t.Errorf("details = %v", err.Details)
+		}
+		again := e.login("IT0002", "web", first.DeviceID) // 同一设备重新登录不占新名额
+		if again.DeviceID != first.DeviceID {
+			t.Error("同一设备重新登录应沿用设备 ID")
+		}
+
+		e.settings.OnExceed = protocol.AuthOnExceedKickOldest
+		e.settings.DeviceLimits = []protocol.AuthDeviceLimit{{Class: "windows", Max: 2}, {Class: "web", Max: 1}, {Class: "mobile", Max: 1}}
+		a := e.login("IT0002", "windows", "")
+		e.clock.advance(time.Second)
+		b := e.login("IT0002", "windows", "")
+		if k := e.notes.takeKicks(); len(k) != 0 {
+			t.Fatalf("上限 2 时第二台不应挤掉第一台：%v", k)
+		}
+		e.clock.advance(time.Second)
+		e.login("IT0002", "windows", "")
+		k := e.notes.takeKicks()
+		if len(k) != 1 || k[0].deviceID != a.DeviceID {
+			t.Fatalf("第三台应挤掉最早登录的 %s，kicks = %+v", a.DeviceID, k)
+		}
+		if e.me(b.AccessToken) != http.StatusOK {
+			t.Error("第二台不应受影响")
+		}
+	})
+}
+
+// 登录的允许网段：名单为空不限制；有名单时只允许名单里的 IP，不信任 X-Forwarded-For。
+func TestIPAllowlist(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		e.settings.IPAllowlist = []string{"10.10.0.0/16", "192.168.1.7", "bad-entry"}
+		body := protocol.AuthLoginRequest{Username: "IT0002", Password: testPassword, Device: protocol.AuthLoginDevice{Platform: "web"}}
+		wantStatus(t, e.do("POST", "/api/v1/auth/login", body, withIP("10.10.200.1")), http.StatusOK)
+		wantStatus(t, e.do("POST", "/api/v1/auth/login", body, withIP("192.168.1.7")), http.StatusOK)
+		forged := func(r *http.Request) { r.Header.Set("X-Forwarded-For", "10.10.1.1") }
+		wantErr(t, e.do("POST", "/api/v1/auth/login", body, withIP("172.16.0.9"), forged), http.StatusForbidden, protocol.CodeIPNotAllowed)
+	})
+}
+
+// 带着已被远程擦除的设备 ID 登录或刷新，返回 device_wiped。
+func TestWipedDevice(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		res := e.login("IT0002", "windows", "")
+		e.seed.setWipe(t, res.DeviceID)
+		rec := e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: "IT0002", Password: testPassword,
+			Device: protocol.AuthLoginDevice{Platform: "windows", ID: res.DeviceID}})
+		err := wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if err.Details["device_id"] != res.DeviceID {
+			t.Errorf("details = %v", err.Details)
+		}
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if e.me(res.AccessToken) != http.StatusUnauthorized {
+			t.Error("被擦除的终端的访问令牌应失效")
+		}
+	})
+}
+
+// 验收：刷新后新的刷新令牌从刷新时起 30 天有效；用过的旧刷新令牌再用被拒绝，并吊销整个会话。
+func TestRefresh(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		res := e.login("IT0002", "android", "")
+		if res.AccessExpiresIn != 7200 || res.RefreshExpiresIn != 2592000 || !strings.HasPrefix(res.AccessToken, "at_") ||
+			!strings.HasPrefix(res.RefreshToken, "rt_") || !strings.HasPrefix(res.DeviceID, "dv_") {
+			t.Fatalf("登录响应 = %+v", res)
+		}
+		e.clock.advance(20 * 24 * time.Hour)
+		rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		wantStatus(t, rec, http.StatusOK)
+		r1 := decode[protocol.AuthRefreshResponse](t, rec)
+		if r1.RefreshExpiresIn != 2592000 || r1.RefreshToken == res.RefreshToken || r1.AccessToken == res.AccessToken {
+			t.Fatalf("刷新响应 = %+v", r1)
+		}
+		if exp := e.seed.sessionExpiry(t, res.DeviceID); !exp.Equal(e.clock.Now().Add(30 * 24 * time.Hour)) {
+			t.Errorf("刷新后到期时间 = %v, want %v", exp, e.clock.Now().Add(30*24*time.Hour))
+		}
+		if e.me(res.AccessToken) != http.StatusUnauthorized || e.me(r1.AccessToken) != http.StatusOK {
+			t.Error("刷新后旧的访问令牌应失效、新的可用")
+		}
+
+		// 第一次登录起已过 35 天，但刷新过，所以仍然有效。
+		e.clock.advance(15 * 24 * time.Hour)
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: r1.RefreshToken, DeviceID: res.DeviceID})
+		wantStatus(t, rec, http.StatusOK)
+		r2 := decode[protocol.AuthRefreshResponse](t, rec)
+
+		// 旧令牌再次出现：拒绝，并吊销整个会话（新令牌也失效），以 4001 断开连接。
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: r1.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+		if e.me(r2.AccessToken) != http.StatusUnauthorized {
+			t.Error("发现旧刷新令牌重复使用后，整个会话应被吊销")
+		}
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: r2.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+		if len(e.notes.closes) != 1 || e.notes.closes[0] != (closeRec{res.DeviceID, protocol.WSCloseUnauthenticated}) {
+			t.Errorf("closes = %+v, want 4001 on %s", e.notes.closes, res.DeviceID)
+		}
+		if !strings.Contains(e.logs.String(), "auth.refresh_reused") {
+			t.Error("应写操作日志 auth.refresh_reused")
+		}
+	})
+}
+
+func TestRefreshRejects(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		res := e.login("IT0002", "windows", "")
+		for name, req := range map[string]protocol.AuthRefreshRequest{
+			"设备不符":  {RefreshToken: res.RefreshToken, DeviceID: "dv_other"},
+			"格式不对":  {RefreshToken: "rt_garbage", DeviceID: res.DeviceID},
+			"没有令牌":  {DeviceID: res.DeviceID},
+			"会话不存在": {RefreshToken: "rt_" + b64.EncodeToString(make([]byte, 16)) + "." + b64.EncodeToString(make([]byte, 32)), DeviceID: res.DeviceID},
+		} {
+			rec := e.do("POST", "/api/v1/auth/refresh", req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("%s：status = %d, want 401", name, rec.Code)
+			}
+		}
+		if e.me(res.AccessToken) != http.StatusOK {
+			t.Error("设备不符、格式不对都不应吊销会话")
+		}
+		e.clock.advance(30 * 24 * time.Hour)
+		rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+	})
+}
+
+// 访问令牌 2 小时后失效。
+func TestAccessTokenExpiry(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		res := e.login("IT0002", "windows", "")
+		e.clock.advance(2*time.Hour - time.Millisecond)
+		if e.me(res.AccessToken) != http.StatusOK {
+			t.Error("2 小时内应有效")
+		}
+		e.clock.advance(time.Millisecond)
+		if e.me(res.AccessToken) != http.StatusUnauthorized {
+			t.Error("2 小时后应失效")
+		}
+	})
+}
+
+// 浏览器端：刷新令牌放在 Cookie 里，不在响应体里；用 Cookie 刷新会换发新 Cookie。
+func TestWebCookie(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		rec := e.loginRec("IT0002", testPassword, "web")
+		wantStatus(t, rec, http.StatusOK)
+		if strings.Contains(rec.Body.String(), "refresh_token") {
+			t.Errorf("浏览器端的响应体不应带刷新令牌：%s", rec.Body.String())
+		}
+		ck := findCookie(t, rec, refreshCookie)
+		if !ck.HttpOnly || !ck.Secure || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/api/v1/auth/refresh" || ck.MaxAge != 2592000 {
+			t.Errorf("Cookie 属性不对：%+v", ck)
+		}
+		rec = e.do("POST", "/api/v1/auth/refresh", nil, withCookie(refreshCookie, ck.Value))
+		wantStatus(t, rec, http.StatusOK)
+		if strings.Contains(rec.Body.String(), "refresh_token") {
+			t.Error("浏览器端刷新的响应体不应带刷新令牌")
+		}
+		ck2 := findCookie(t, rec, refreshCookie)
+		if ck2.Value == ck.Value || ck2.MaxAge != 2592000 {
+			t.Errorf("应换发新的 Cookie：%+v", ck2)
+		}
+		// 旧 Cookie 再用：拒绝并清除 Cookie。
+		rec = e.do("POST", "/api/v1/auth/refresh", nil, withCookie(refreshCookie, ck.Value))
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+		if c := findCookie(t, rec, refreshCookie); c.MaxAge >= 0 {
+			t.Errorf("刷新失败应清除 Cookie：%+v", c)
+		}
+	})
+}
+
+func findCookie(t *testing.T, rec interface{ Result() *http.Response }, name string) *http.Cookie {
+	t.Helper()
+	res := rec.Result()
+	defer func() { _ = res.Body.Close() }()
+	for _, c := range res.Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("响应里没有 Cookie %s", name)
+	return nil
+}
+
+// 退出：吊销本终端，以 1000 断开连接，清除 Cookie；令牌无效时也返回 204。
+func TestLogout(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		res := e.login("IT0002", "windows", "")
+		rec := e.do("POST", "/api/v1/auth/logout", nil, withToken(res.AccessToken))
+		wantStatus(t, rec, http.StatusNoContent)
+		if c := findCookie(t, rec, refreshCookie); c.MaxAge >= 0 {
+			t.Errorf("应清除 Cookie：%+v", c)
+		}
+		if e.me(res.AccessToken) != http.StatusUnauthorized {
+			t.Error("退出后访问令牌应失效")
+		}
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+		if len(e.notes.closes) != 1 || e.notes.closes[0] != (closeRec{res.DeviceID, 1000}) {
+			t.Errorf("closes = %+v", e.notes.closes)
+		}
+		wantStatus(t, e.do("POST", "/api/v1/auth/logout", nil, withToken(res.AccessToken)), http.StatusNoContent)
+		wantStatus(t, e.do("POST", "/api/v1/auth/logout", nil), http.StatusNoContent)
+
+		// 访问令牌过期但会话还有效时，退出也要吊销刷新令牌。
+		res = e.login("IT0002", "windows", res.DeviceID)
+		e.clock.advance(3 * time.Hour)
+		wantStatus(t, e.do("POST", "/api/v1/auth/logout", nil, withToken(res.AccessToken)), http.StatusNoContent)
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+	})
+}
+
+// 验收：令牌不出现在 URL 和日志里；密码也不进日志。
+func TestNoSecretsInLogs(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		res := e.login("IT0002", "windows", "")
+		e.loginRec("IT0002", "Wrong-Pass-1", "windows")
+		rec := e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
+		r1 := decode[protocol.AuthRefreshResponse](t, rec)
+		e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID}) // 盗用
+		e.do("POST", "/api/v1/auth/password", protocol.AuthChangePasswordRequest{OldPassword: testPassword, NewPassword: "Newpass99"},
+			withToken(r1.AccessToken))
+		e.do("POST", "/api/v1/auth/logout", nil, withToken(r1.AccessToken))
+
+		logs := e.logs.String()
+		if !strings.Contains(logs, "auth.login") || !strings.Contains(logs, "auth.login_failed") {
+			t.Fatalf("操作日志没写进服务日志：%s", logs)
+		}
+		secrets := []string{res.AccessToken, res.RefreshToken, r1.AccessToken, r1.RefreshToken, testPassword, "Wrong-Pass-1", "Newpass99"}
+		for _, s := range secrets {
+			if strings.Contains(logs, s) {
+				t.Errorf("日志里出现了令牌或密码 %q", s)
+			}
+			_, rest, _ := strings.Cut(s, "_")
+			if rest != "" && strings.Contains(logs, rest) {
+				t.Errorf("日志里出现了令牌的随机部分 %q", rest)
+			}
+		}
+	})
+}
+
+// 同一账号的同类终端同时登录：按账号行加锁串行处理，最后只剩一台登录有效。
+func TestConcurrentLogin(t *testing.T) {
+	eachStore(t, func(t *testing.T, e *env) {
+		e.user("IT0002", "李娜")
+		const n = 6
+		var wg sync.WaitGroup
+		recs := make([]*httptest.ResponseRecorder, n)
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				recs[i] = e.loginRec("IT0002", testPassword, "android")
+			}()
+		}
+		wg.Wait()
+		valid := 0
+		for _, rec := range recs {
+			wantStatus(t, rec, http.StatusOK)
+			if e.me(decode[protocol.AuthLoginResponse](t, rec).AccessToken) == http.StatusOK {
+				valid++
+			}
+		}
+		if valid != 1 || len(e.notes.takeKicks()) != n-1 {
+			t.Errorf("有效的手机终端 %d 台，want 1", valid)
+		}
+	})
+}

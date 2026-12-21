@@ -24,6 +24,11 @@ type HealthResponse struct {
 func NewRouter(register ...func(*gin.Engine)) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	// 服务前面没有反向代理（技术设计「关键取舍」：不另设 Nginx），来源 IP 只取连接的对端地址，
+	// 不信任 X-Forwarded-For 等请求头，免得登录的允许网段、操作日志里的 IP 被伪造。
+	if err := r.SetTrustedProxies(nil); err != nil {
+		panic(err) // nil 不会出错
+	}
 	// 不用 gin.Logger：它会把查询串写进日志；访问日志在「安全加固」统一实现，并过滤敏感字段。
 	r.Use(gin.Recovery())
 

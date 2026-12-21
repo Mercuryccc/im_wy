@@ -1,7 +1,6 @@
 // Package config 从环境变量读取服务配置。
 //
-// 骨架阶段只有监听地址、停机等待时间和接口桩开关；MySQL、Redis、RabbitMQ、Elasticsearch
-// 等连接配置随用到它们的交付项（「账号、登录与终端」「Redis 与异步任务框架」等）加入。
+// Redis、RabbitMQ、Elasticsearch 等连接配置随用到它们的交付项（「Redis 与异步任务框架」等）加入。
 package config
 
 import (
@@ -22,6 +21,13 @@ type Config struct {
 	// 不连数据库，供客户端在真实实现合并前联调，见 docs/api/stub.md。
 	// 环境变量 IM_STUBS，取 on、true 或 1 时开启，默认关闭；生产环境不得开启。
 	Stubs bool
+	// MySQLDSN 是 MySQL 地址，go-sql-driver/mysql 的 DSN 格式，例如 im:密码@tcp(127.0.0.1:3306)/im；
+	// 环境变量 IM_MYSQL_DSN。imserver migrate 和不开接口桩的 imserver serve 必须设置；
+	// 时区、字符集和隔离级别由程序统一设置（internal/mysql），DSN 里不用写。DSN 含口令，不要写进日志。
+	MySQLDSN string
+	// ClientDir 是客户端目录：离线包里的发布清单 release.json 和安装包、签名、接入文档（docs/api/http/client.md）。
+	// 环境变量 IM_CLIENT_DIR；不设置时不提供客户端版本和安装包。服务器上的具体路径由「imctl、离线包、备份恢复与升级」定。
+	ClientDir string
 }
 
 // FromEnv 读取环境变量，未设置的项用默认值。
@@ -43,6 +49,8 @@ func FromEnv() (Config, error) {
 		}
 		c.ShutdownTimeout = d
 	}
+	c.MySQLDSN = os.Getenv("IM_MYSQL_DSN")
+	c.ClientDir = os.Getenv("IM_CLIENT_DIR")
 	switch v := os.Getenv("IM_STUBS"); v {
 	case "", "off", "false", "0":
 	case "on", "true", "1":

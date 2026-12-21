@@ -17,4 +17,12 @@
 - `migrations_test.go` 在 CI 里检查：序号 6 位且不重复、文件名格式正确、没有 `.down.sql`。
 - 分支保护里建议勾选“合并前分支必须是最新的”，这样两个都通过 CI 的分支不会在合并后才撞号。
 
-服务端骨架不建业务表，第一批表在「账号、登录与终端」（users、user_roles、devices、sessions）。
+服务端骨架不建业务表，第一批表在「账号、登录与终端」（users、user_roles、devices、sessions、registrations）。
+
+## 运行
+
+- 迁移文件编译进 im-server（`embed.go`）。`imserver migrate` 迁移到最新版本；`imserver serve` 启动时只检查版本，
+  不是最新（或上次迁移中断留下 dirty）就拒绝启动，不自动迁移。两个命令都读 `IM_MYSQL_DSN`。
+- 本机开发 `make dev` 会先迁移再启动。
+- 测试用 `internal/mysql/mysqltest` 为每个测试建一个临时库并迁移；需要 `IM_TEST_MYSQL_DSN`（有建库权限的账号），
+  没设时跳过，CI 里总会设置。

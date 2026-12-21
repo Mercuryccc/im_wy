@@ -4,11 +4,13 @@
 //
 //	imserver serve    启动 HTTP 与 WebSocket 服务（im-server 容器，默认）
 //	imserver worker   启动异步任务消费者（im-worker 容器）
+//	imserver migrate  把数据库迁移到最新版本（升级时在主机上执行一次，见技术设计「升级与回滚」）
 //	imserver version  打印版本号
 package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,8 +22,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
+	"im/server/internal/client"
 	"im/server/internal/config"
 	"im/server/internal/httpapi"
+	"im/server/internal/mysql"
 	"im/server/internal/stub"
 	"im/server/internal/version"
 )
@@ -57,16 +62,35 @@ func run(args []string) error {
 		return serve(ctx, cfg)
 	case "worker":
 		return worker(ctx, cfg)
+	case "migrate":
+		return migrateDB(ctx, cfg)
 	default:
-		return fmt.Errorf("未知子命令 %q，可用：serve、worker、version", cmd)
+		return fmt.Errorf("未知子命令 %q，可用：serve、worker、migrate、version", cmd)
 	}
 }
 
 func serve(ctx context.Context, cfg config.Config) error {
 	var modules []func(*gin.Engine)
 	if cfg.Stubs {
+		// 接口桩自带全部模块的内存数据（含登录），不连数据库，所以不和真实模块混用。
 		slog.Warn("接口桩已开启（IM_STUBS=on）：返回内存里的示例数据，只用于联调，生产环境不得开启")
 		modules = append(modules, stub.New().Register)
+	} else {
+		db, err := openDB(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+		if err := mysql.CheckMigrated(ctx, db); err != nil {
+			return err
+		}
+		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db)})
+		rel, err := client.Load(cfg.ClientDir, slog.Default())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rel.Close() }()
+		modules = append(modules, auth.NewHandler(authSvc).Register, client.NewHandler(rel, nil).Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -93,6 +117,31 @@ func serve(ctx context.Context, cfg config.Config) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+func openDB(ctx context.Context, cfg config.Config) (*sql.DB, error) {
+	if cfg.MySQLDSN == "" {
+		return nil, errors.New("没有设置 IM_MYSQL_DSN（MySQL 地址）；只联调接口桩时设置 IM_STUBS=on")
+	}
+	return mysql.Open(ctx, cfg.MySQLDSN)
+}
+
+// migrateDB 把数据库迁移到最新版本。
+func migrateDB(ctx context.Context, cfg config.Config) error {
+	db, err := openDB(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	if err := mysql.Migrate(ctx, db); err != nil {
+		return err
+	}
+	v, err := mysql.LatestVersion()
+	if err != nil {
+		return err
+	}
+	slog.Info("database migrated", "version", v)
+	return nil
 }
 
 // worker 在「即时通讯 · Redis 与异步任务框架」接入 RabbitMQ 消费者框架；骨架阶段只等待退出信号。

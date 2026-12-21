@@ -6,6 +6,7 @@
 
 - 代码按模块分文件（`auth.go`、`ws.go`、`convs.go`、`files.go`……），公共部分在 `stub.go`、`core.go`。
 - 某个交付项的真实实现合并时，删掉对应模块的文件和本文件里对应的小节。
+  - 例外：登录与令牌的真实实现在 `server/internal/auth`（「账号、登录与终端」分几个合并请求陆续合并），但桩里的其他模块都用 `auth.go` 的内存会话认证，所以 `auth.go`、`auth_devices.go`、`auth_register.go` 保留到全部真实实现合并。接口桩（`IM_STUBS=on`）和真实实现不混用：开了接口桩就全部走桩。
 - 全部真实实现合并后，删除 `server/internal/stub` 和本文件。
 - 改了接口桩的行为，要同步本文件。
 
@@ -123,7 +124,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ## 待确认
 
-接口桩先按最保守的方式做，以下由 A 在「账号、组织与登录 · 账号、登录与终端」「即时通讯 · 网关、会话与消息写入」实现时确认，定了同步写进 http/auth.md 和 ws.md：
+接口桩先按最保守的方式做，以下由 A 在「账号、组织与登录 · 账号、登录与终端」「即时通讯 · 网关、会话与消息写入」实现时确认，定了同步写进 http/auth.md 和 ws.md。1–4 在 `server/internal/auth` 里与接口桩做法相同，仍待负责人确认（[http/auth.md](http/auth.md#待确认) 待确认 7）：
 
 1. 刷新令牌后，旧的访问令牌是立即失效，还是到期前仍可用。接口桩：立即失效。
 2. 连续输错达到次数的那一次，返回 `account_locked`，还是先返回 `wrong_password`（剩余 0 次）。接口桩：直接返回 `account_locked`。
@@ -211,7 +212,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 2. 有账号但没有自助注册申请的工号（如王强）查询进度或修改申请：接口桩与工号不存在相同，返回 `wrong_password` 并计入失败次数，即使密码正确也一样。
 3. 修改审核中的申请是否更新 `submitted_at`：接口桩不更新（后台按提交时间排审核队列）；只有退回后重新提交才更新。
 4. 改了工号、又没填新密码时：接口桩仍按新工号校验沿用的旧密码，不符合规则时返回 `weak_password`。
-5. 工号的格式和长度：文档没写，接口桩只要求非空。
+5. 工号的格式和长度：文档没写，接口桩只要求非空；真实实现限制最多 64 字（[http/auth.md](http/auth.md#待确认) 待确认 9）。
 6. 注册时同时有 `username_taken` 和 `weak_password`：接口桩先返回 `username_taken`。
 7. 本人没有任何终端在线时查本人状态、或设置手动状态：接口桩保存手动状态，返回 `offline`；有手动状态时 `manual` 为 true，不带 `note`。
 8. 已停用的人算不算“部门里有人”：接口桩 `member_count` 不计（与成员列表一致）；判断部门是否可见时计（他们在同步结果里，他们的部门要能找到）。
