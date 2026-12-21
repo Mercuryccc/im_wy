@@ -118,16 +118,18 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		defer func() { _ = rel.Close() }()
 		// 网关和账号互相依赖：账号踢人、断开要经网关，网关认证要经账号，所以 login 的 Sessions 后填。
-		login := &gateway.Login{Versions: rel, Presences: kvc.Presences(0)}
+		presences := kvc.Presences(0)
+		login := &gateway.Login{Versions: rel, Presences: presences}
 		gw = gateway.New(gateway.Config{Auth: login, Presence: login})
-		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw})
+		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online})
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)
-		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
+			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
