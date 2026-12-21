@@ -87,6 +87,8 @@ type Querier interface {
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
+	// 标为已撤回；已经撤回过的不变（影响 0 行）。
+	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// sender_id 在这个单聊里发过消息。

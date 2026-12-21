@@ -253,6 +253,24 @@ func (s *Store) MessageByID(ctx context.Context, id MsgID) (Message, error) {
 	return messageFromDB(r), nil
 }
 
+// Recall 把消息 m 标为 by 在 at 撤回的，并在同一事务里追加撤回事件 ev，返回写入的 ev 和 true；
+// m 已经撤回过（含并发撤回）时什么也不写，返回 false。
+func (s *Store) Recall(ctx context.Context, m Message, byKind string, by int64, at time.Time, ev Message,
+	stamp func(*Message)) (Message, bool, error) {
+	var done bool
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		n, err := q.RecallMessage(ctx, db.RecallMessageParams{RecalledAt: sql.NullTime{Time: at, Valid: true},
+			RecalledBy: sql.NullInt64{Int64: by, Valid: true}, RecalledByKind: nullStr(byKind), ConvID: m.ConvID, Seq: m.Seq})
+		if err != nil || n == 0 {
+			return err
+		}
+		done = true
+		ev.ConvID = m.ConvID
+		return appendMsg(ctx, q, &ev, nil, stamp)
+	})
+	return ev, done, err
+}
+
 // MessagesAfter 返回序号在 (after, upto] 里的消息，按序号升序，最多 n 条。
 func (s *Store) MessagesAfter(ctx context.Context, convID, after, upto int64, n int) ([]Message, error) {
 	rows, err := s.q.MessagesAfter(ctx, db.MessagesAfterParams{ConvID: convID, AfterSeq: after, Upto: upto, Limit: int32(n)}) //nolint:gosec // n 不超过 201
