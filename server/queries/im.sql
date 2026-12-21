@@ -154,3 +154,20 @@ ORDER BY user_id;
 UPDATE messages
 SET recalled_at = ?, recalled_by = ?, recalled_by_kind = ?
 WHERE conv_id = ? AND seq = ? AND recalled_at IS NULL;
+
+-- name: UpdateMemberSettings :exec
+-- 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
+UPDATE conversation_members
+SET pinned     = COALESCE(sqlc.narg(pinned), pinned),
+    muted      = COALESCE(sqlc.narg(muted), muted),
+    hidden_seq = COALESCE(sqlc.narg(hidden_seq), hidden_seq)
+WHERE conv_id = sqlc.arg(conv_id) AND user_id = sqlc.arg(user_id);
+
+-- name: CommonGroups :many
+-- 两人都在其中（都在会话中）的群，含部门群，按群名排序。
+SELECT c.id, c.name
+FROM conversation_members a
+JOIN conversation_members b ON b.conv_id = a.conv_id AND b.user_id = sqlc.arg(user_b) AND b.status = 'active'
+JOIN conversations c ON c.id = a.conv_id AND c.type = 'group'
+WHERE a.user_id = sqlc.arg(user_a) AND a.status = 'active'
+ORDER BY c.name, c.id;

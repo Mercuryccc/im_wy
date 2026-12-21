@@ -34,9 +34,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/convs", h.requireLogin)
 	g.POST("/direct", h.direct)
 	g.POST("/groups", h.createGroup)
+	g.POST("/self", h.self)
+	g.GET("/common-groups", h.commonGroups)
 	g.GET("/:conv_id", h.conv)
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
+	g.PATCH("/:conv_id/settings", h.settings)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。
@@ -185,5 +188,33 @@ func (h *Handler) reads(c *gin.Context) {
 		return
 	}
 	resp, err := h.svc.Reads(c.Request.Context(), h.userID(c), id)
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) settings(c *gin.Context) {
+	id, ok := h.convID(c)
+	var req protocol.ConvSettingsRequest
+	if !ok || !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.SetSettings(c.Request.Context(), h.userID(c), id, req)
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) self(c *gin.Context) {
+	conv, created, err := h.svc.SelfConv(c.Request.Context(), h.userID(c))
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	h.reply(c, status, conv, err)
+}
+
+func (h *Handler) commonGroups(c *gin.Context) {
+	other, ok := positiveParam(c.Query("user_id"), math.MaxInt64)
+	if !ok {
+		other = 0
+	}
+	resp, err := h.svc.CommonGroups(c.Request.Context(), h.userID(c), other)
 	h.reply(c, http.StatusOK, resp, err)
 }

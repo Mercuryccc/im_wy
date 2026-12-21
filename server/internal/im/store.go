@@ -223,6 +223,26 @@ func (s *Store) Member(ctx context.Context, convID, userID int64) (Member, error
 		HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)}, nil
 }
 
+// SetSettings 改本人对会话的设置：只改不为 nil 的字段。
+func (s *Store) SetSettings(ctx context.Context, convID, userID int64, pinned, muted *bool, hiddenSeq *int64) error {
+	p := db.UpdateMemberSettingsParams{ConvID: convID, UserID: userID}
+	if pinned != nil {
+		p.Pinned = sql.NullBool{Bool: *pinned, Valid: true}
+	}
+	if muted != nil {
+		p.Muted = sql.NullBool{Bool: *muted, Valid: true}
+	}
+	if hiddenSeq != nil {
+		p.HiddenSeq = sql.NullInt64{Int64: *hiddenSeq, Valid: true}
+	}
+	return s.q.UpdateMemberSettings(ctx, p)
+}
+
+// CommonGroups 返回 a 和 b 都在其中的群：会话 ID 和群名，按群名排序。
+func (s *Store) CommonGroups(ctx context.Context, a, b int64) ([]db.CommonGroupsRow, error) {
+	return s.q.CommonGroups(ctx, db.CommonGroupsParams{UserA: a, UserB: b})
+}
+
 // MarkRead 把成员的已读序号提到 seq；原来不小于 seq 时不变，返回 false。
 func (s *Store) MarkRead(ctx context.Context, convID, userID, seq int64) (bool, error) {
 	n, err := s.q.MarkRead(ctx, db.MarkReadParams{ReadSeq: seq, ConvID: convID, UserID: userID})
