@@ -84,6 +84,7 @@ import {
 } from '../im/transfers'
 import Composer from './Composer.vue'
 import { isDesktop } from '../desktop/bridge'
+import { startCapture } from '../desktop/capture'
 import { useDesktopDrop } from '../desktop/drop'
 import { revealFile } from '../desktop/download'
 import { pickFiles, sendPaths } from '../desktop/files'
@@ -318,6 +319,12 @@ async function onPaths(target: number, paths: string[]): Promise<void> {
 async function onPickNative(): Promise<void> {
   const target = convId.value
   await onPaths(target, await pickFiles().catch(() => [] as string[]))
+}
+
+/** 截图只有桌面端有（Rust 截屏，遮罩窗口里框选标注）；浏览器里点了给个说明（待确认）。 */
+function onCapture(): void {
+  if (desktop) startCapture()
+  else toast('截图只在桌面端提供')
 }
 
 useDesktopDrop({
@@ -646,6 +653,7 @@ function openTransferConv(id: number): void {
         @cancel-quote="quoteMsg = undefined"
         @files="onFiles"
         @pick-native="onPickNative"
+        @capture="onCapture"
         @paste-files="onPasteFiles"
         @send-sticker="onSendSticker"
         @add-sticker="addStickerFromFile"

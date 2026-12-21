@@ -175,6 +175,13 @@ describe('输入区', () => {
     expect(click).not.toHaveBeenCalled()
   })
 
+  it('点“截图”：发出 capture，由聊天区开始截图', async () => {
+    const wrapper = mountComposer()
+    await wrapper.get('button[aria-label="截图"]').trigger('click')
+    expect(wrapper.emitted('capture')).toHaveLength(1)
+    expect(wrapper.emitted('pending')).toBeUndefined()
+  })
+
   it('粘贴：只有文件时交给聊天区确认；剪贴板里有文字时照常粘贴文字', async () => {
     const wrapper = mountComposer()
     const ta = textarea(wrapper)
