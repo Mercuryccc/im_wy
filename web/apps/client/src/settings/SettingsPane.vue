@@ -28,9 +28,11 @@ import {
   type HotkeyAction,
 } from '../desktop/capture'
 import { pickSaveDir, saveDir } from '../desktop/download'
+import { previewNotify } from '../desktop/notify'
 import { AvatarImageError, cropAvatar } from '../im/avatar'
 import { policyText } from '../im/password-policy'
 import { inDndNow, prefs, savePrefs } from '../im/prefs'
+import { browserNotifyPermission, requestBrowserNotify } from '../im/system-notify'
 import { toast } from '../im/notify'
 import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection, uploadMyAvatar } from '../im/session'
 import type { SettingsSection } from './SettingsNav.vue'
@@ -242,6 +244,25 @@ function chooseTheme(mode: ThemeMode): void {
 function setNotify<K extends keyof typeof prefs.notify>(key: K, value: boolean): void {
   prefs.notify[key] = value
   savePrefs()
+}
+
+/** 浏览器通知（浏览器端）：窗口在后台时用浏览器通知提醒；只在点「允许」后才让浏览器弹授权框。 */
+const browserPerm = ref(browserNotifyPermission())
+const browserNotify = computed(() => {
+  switch (browserPerm.value) {
+    case 'granted':
+      return { note: '窗口在后台时用浏览器通知提醒，点通知跳到那条消息', label: '已允许', tone: 's-ok' }
+    case 'denied':
+      return { note: '浏览器已阻止本站的通知，可以在浏览器的网站设置里重新允许', label: '已阻止', tone: 's-warn' }
+    case 'unsupported':
+      return { note: '当前浏览器不支持通知，窗口在后台时只在页面里提醒', label: '不支持', tone: 's-neu' }
+    default:
+      return { note: '窗口在后台时用浏览器通知提醒；点「允许」后浏览器会询问一次', label: '', tone: '' }
+  }
+})
+
+async function allowBrowserNotify(): Promise<void> {
+  browserPerm.value = await requestBrowserNotify()
 }
 
 function setDnd<K extends 'start' | 'end'>(key: K, value: string): void {
@@ -584,7 +605,12 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
             <div class="prow">
               <span class="pl">
                 <b>新消息弹窗</b>
-                <small>在页面右下角显示，点开跳到那条消息</small>
+                <small v-if="desktop">在屏幕右下角显示，可直接回复 · <button
+                  type="button"
+                  class="lk"
+                  @click="previewNotify"
+                >看看效果</button></small>
+                <small v-else>在页面右下角显示，点开跳到那条消息</small>
               </span>
               <span class="pv">
                 <ImSwitch
@@ -592,6 +618,30 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
                   aria-label="新消息弹窗"
                   @update:model-value="setNotify('popup', $event)"
                 />
+              </span>
+            </div>
+            <div
+              v-if="!desktop"
+              class="prow"
+            >
+              <span class="pl">
+                <b>浏览器通知</b>
+                <small>{{ browserNotify.note }}</small>
+              </span>
+              <span class="pv">
+                <button
+                  v-if="browserPerm === 'default'"
+                  type="button"
+                  class="btn btn-sm"
+                  @click="allowBrowserNotify"
+                >
+                  允许
+                </button>
+                <span
+                  v-else
+                  class="stx"
+                  :class="browserNotify.tone"
+                ><i />{{ browserNotify.label }}</span>
               </span>
             </div>
             <div class="prow">
@@ -609,7 +659,7 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
             <div class="prow">
               <span class="pl">
                 <b>任务栏图标闪烁</b>
-                <small>桌面端生效</small>
+                <small v-if="!desktop">桌面端生效</small>
               </span>
               <span class="pv">
                 <ImSwitch
