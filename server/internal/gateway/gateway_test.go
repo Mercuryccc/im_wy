@@ -20,10 +20,12 @@ import (
 	"im/server/internal/protocol"
 )
 
+func init() { gin.SetMode(gin.TestMode) }
+
 // fakeAuth：令牌 u<用户 ID> 通过；old 要求升级；boom 是内部错误；其他都是 unauthorized。
 type fakeAuth struct{}
 
-func (fakeAuth) Authenticate(_ context.Context, req protocol.WSAuthRequest, _ string) (Identity, error) {
+func (fakeAuth) Authenticate(_ context.Context, req protocol.WSAuthRequest, _ Peer) (Identity, error) {
 	switch {
 	case req.Token == "old":
 		return Identity{}, &AuthError{Close: protocol.WSCloseUpgradeRequired, Err: protocol.Error{
@@ -46,7 +48,7 @@ type fakePresence struct {
 }
 
 func (p *fakePresence) add(e string) { p.mu.Lock(); p.events = append(p.events, e); p.mu.Unlock() }
-func (p *fakePresence) Connected(_ context.Context, id Identity, _ protocol.WSAuthRequest, _ string) error {
+func (p *fakePresence) Connected(_ context.Context, id Identity, _ protocol.WSAuthRequest, _ Peer) error {
 	p.add("on " + id.DeviceID)
 	return nil
 }
@@ -102,12 +104,12 @@ func newTestServer(t *testing.T, cfg Config) (*Server, string) {
 	return s, "ws" + strings.TrimPrefix(hs.URL, "http") + "/ws"
 }
 
-type client struct {
+type wsClient struct {
 	t  *testing.T
 	ws *websocket.Conn
 }
 
-func dial(t *testing.T, url string) *client {
+func dial(t *testing.T, url string) *wsClient {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -119,11 +121,11 @@ func dial(t *testing.T, url string) *client {
 		t.Fatalf("dial: %v", err)
 	}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	return &client{t: t, ws: ws}
+	return &wsClient{t: t, ws: ws}
 }
 
 // login 建连并认证，返回 auth 响应。
-func login(t *testing.T, url, token, device string) (*client, protocol.WSAuthResponse) {
+func login(t *testing.T, url, token, device string) (*wsClient, protocol.WSAuthResponse) {
 	t.Helper()
 	c := dial(t, url)
 	c.write(`{"t":"auth","id":1,"d":{"token":"` + token + `","device_id":"` + device + `","client_version":"1.0.0"}}`)
@@ -136,7 +138,7 @@ func login(t *testing.T, url, token, device string) (*client, protocol.WSAuthRes
 	return c, d
 }
 
-func (c *client) write(s string) {
+func (c *wsClient) write(s string) {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -146,7 +148,7 @@ func (c *client) write(s string) {
 }
 
 // read 读下一帧；连接关闭时返回关闭码。
-func (c *client) read(timeout time.Duration) (protocol.Frame, []byte, websocket.StatusCode) {
+func (c *wsClient) read(timeout time.Duration) (protocol.Frame, []byte, websocket.StatusCode) {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -164,7 +166,7 @@ func (c *client) read(timeout time.Duration) (protocol.Frame, []byte, websocket.
 	return f, data, 0
 }
 
-func (c *client) res() protocol.Response {
+func (c *wsClient) res() protocol.Response {
 	c.t.Helper()
 	f, data, code := c.read(5 * time.Second)
 	if code != 0 || f.T != protocol.FrameRes {
@@ -175,7 +177,7 @@ func (c *client) res() protocol.Response {
 	return r
 }
 
-func (c *client) closed(want websocket.StatusCode) {
+func (c *wsClient) closed(want websocket.StatusCode) {
 	c.t.Helper()
 	f, data, code := c.read(5 * time.Second)
 	if code != want {
@@ -287,12 +289,12 @@ func TestPushToUsersExceptSender(t *testing.T) {
 	if r := a1.res(); !r.OK {
 		t.Fatalf("push = %+v", r.Err)
 	}
-	for _, c := range []*client{a2, b} {
+	for _, c := range []*wsClient{a2, b} {
 		if f, data, _ := c.read(5 * time.Second); f.T != "test.pushed" || string(f.D) != `{"from":1}` {
 			t.Errorf("got %s", data)
 		}
 	}
-	for _, c := range []*client{a1, other} { // 发送的连接和不相关的人都收不到
+	for _, c := range []*wsClient{a1, other} { // 发送的连接和不相关的人都收不到
 		c.write(`{"t":"ping"}`)
 		if f, data, _ := c.read(5 * time.Second); f.T != protocol.FramePong {
 			t.Errorf("got %s before pong", data)

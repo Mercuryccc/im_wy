@@ -267,3 +267,27 @@ func TestSafeName(t *testing.T) {
 		t.Error("compareVersions 应按数字比较")
 	}
 }
+
+func TestUpgradeRequired(t *testing.T) {
+	r := standard(t).load(t)
+	e := r.UpgradeRequired("windows", "1.0.1", "https://im.local")
+	if e == nil || e.Code != protocol.CodeClientUpgradeRequired || e.Details["min_version"] != "1.0.2" ||
+		e.Details["latest_version"] != "1.0.4" ||
+		e.Details["download_url"] != "https://im.local/api/v1/client/files/im-desktop_1.0.4_x64.msi" {
+		t.Errorf("windows 1.0.1 = %+v", e)
+	}
+	if e := r.UpgradeRequired("web", "1.0.0", "https://im.local"); e == nil || e.Details["download_url"] != nil {
+		t.Errorf("web 1.0.0 = %+v，浏览器端没有 download_url", e)
+	}
+	for _, c := range [][2]string{{"windows", "1.0.2"}, {"windows", "1.0.10"}, {"harmony", "0.0.1"}} {
+		if e := r.UpgradeRequired(c[0], c[1], ""); e != nil {
+			t.Errorf("%v = %+v，不应要求升级", c, e)
+		}
+	}
+	if e := (&Release{}).UpgradeRequired("windows", "0.0.1", ""); e != nil {
+		t.Errorf("没有发布清单时不应限制：%+v", e)
+	}
+	if !ValidVersion("1.0.4") || ValidVersion("1.0") || ValidVersion("v1.0.4") {
+		t.Error("ValidVersion")
+	}
+}

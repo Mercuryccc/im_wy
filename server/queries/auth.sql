@@ -50,6 +50,16 @@ UPDATE devices
 SET name = ?, ip = ?, updated_at = ?
 WHERE id = ?;
 
+-- name: SetDeviceConnected :exec
+UPDATE devices
+SET client_version = ?, ip = ?, last_seen_at = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: SetDeviceSeen :exec
+UPDATE devices
+SET last_seen_at = ?, updated_at = ?
+WHERE id = ?;
+
 -- name: CreateSession :exec
 INSERT INTO sessions (id, device_id, user_id, refresh_hash, expires_at, access_hash, access_expires_at, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);

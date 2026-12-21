@@ -45,6 +45,12 @@ type Identity struct {
 	Platform string
 }
 
+// Peer 是建连请求的来源。
+type Peer struct {
+	IP   string // 来源 IP（连接的对端地址）
+	Base string // 本服务器地址（scheme://host），拼下载地址用
+}
+
 // AuthError 是 auth 帧认证失败：先回带 Err 的 res，再以 Close 关闭连接。
 type AuthError struct {
 	Err   protocol.Error
@@ -55,13 +61,13 @@ func (e *AuthError) Error() string { return "gateway: auth: " + e.Err.Code }
 
 // Authenticator 校验 auth 帧。返回 *AuthError 时按它回错误并断开；返回其他错误时按内部错误（1011）断开。
 type Authenticator interface {
-	Authenticate(ctx context.Context, req protocol.WSAuthRequest, ip string) (Identity, error)
+	Authenticate(ctx context.Context, req protocol.WSAuthRequest, peer Peer) (Identity, error)
 }
 
 // Presence 收到终端上线、心跳和下线；用来维护 Redis 里的在线状态和终端的最近在线时间。
 // 出错只记日志，不影响连接。同一设备被新连接替换时，旧连接不再调 Disconnected。
 type Presence interface {
-	Connected(ctx context.Context, id Identity, req protocol.WSAuthRequest, ip string) error
+	Connected(ctx context.Context, id Identity, req protocol.WSAuthRequest, peer Peer) error
 	Heartbeat(ctx context.Context, id Identity) error
 	Disconnected(ctx context.Context, id Identity) error
 }
@@ -141,10 +147,16 @@ func (s *Server) Handle(t string, fn Handler, ordered bool) {
 
 // Register 挂上 GET /ws。
 func (s *Server) Register(r *gin.Engine) {
-	r.GET("/ws", func(c *gin.Context) { s.serve(c.Writer, c.Request, c.ClientIP()) })
+	r.GET("/ws", func(c *gin.Context) {
+		scheme := "http" // im-server 自己终止 TLS（技术设计「网络与端口」），所以看连接是否 TLS
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		s.serve(c.Writer, c.Request, Peer{IP: c.ClientIP(), Base: scheme + "://" + c.Request.Host})
+	})
 }
 
-func (s *Server) serve(w http.ResponseWriter, r *http.Request, ip string) {
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, peer Peer) {
 	s.mu.Lock()
 	closed := s.closed
 	if !closed {
@@ -165,7 +177,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, ip string) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	c := s.authenticate(ctx, ws, ip)
+	c := s.authenticate(ctx, ws, peer)
 	if c == nil {
 		return
 	}
@@ -210,7 +222,7 @@ func readFrame(ctx context.Context, ws *websocket.Conn) (protocol.Frame, bool) {
 }
 
 // authenticate 等第一帧 auth；成功时登记连接并把 auth 响应排进写队列，失败时回错误响应后断开。
-func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, ip string) *Conn {
+func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer) *Conn {
 	timer := time.AfterFunc(s.authTimeout, func() { _ = ws.Close(protocol.WSCloseUnauthenticated, "auth timeout") })
 	defer timer.Stop()
 	f, ok := readFrame(ctx, ws)
@@ -224,15 +236,15 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, ip string
 	var req protocol.WSAuthRequest
 	_ = json.Unmarshal(f.D, &req) // d 不合法时令牌为空，按 unauthorized 处理
 	actx, cancel := context.WithTimeout(ctx, authCheckLimit)
-	id, err := s.auth.Authenticate(actx, req, ip)
+	id, err := s.auth.Authenticate(actx, req, peer)
 	cancel()
 	if err != nil {
 		var ae *AuthError
 		if !errors.As(err, &ae) {
-			s.log.ErrorContext(ctx, "WebSocket 认证出错", "ip", ip, "err", err)
+			s.log.ErrorContext(ctx, "WebSocket 认证出错", "ip", peer.IP, "err", err)
 			ae = &AuthError{Err: internalError(), Close: protocol.WSCloseInternalError}
 		}
-		s.log.InfoContext(ctx, "WebSocket 认证失败", "ip", ip, "device_id", req.DeviceID, "code", ae.Err.Code)
+		s.log.InfoContext(ctx, "WebSocket 认证失败", "ip", peer.IP, "device_id", req.DeviceID, "code", ae.Err.Code)
 		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 		_ = ws.Write(wctx, websocket.MessageText, mustJSON(protocol.Response{T: protocol.FrameRes, ID: f.ID, Err: &ae.Err}))
 		cancel()
@@ -259,10 +271,10 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, ip string
 		IdleTimeout:  int(s.idleTimeout / time.Second),
 	}))
 	s.mu.Unlock()
-	s.log.InfoContext(ctx, "WebSocket 已认证", "user_id", id.UserID, "device_id", id.DeviceID, "ip", ip)
+	s.log.InfoContext(ctx, "WebSocket 已认证", "user_id", id.UserID, "device_id", id.DeviceID, "ip", peer.IP)
 	if s.presence != nil {
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authCheckLimit)
-		if err := s.presence.Connected(pctx, id, req, ip); err != nil {
+		if err := s.presence.Connected(pctx, id, req, peer); err != nil {
 			s.log.WarnContext(ctx, "记录终端上线失败", "device_id", id.DeviceID, "err", err)
 		}
 		cancel()
