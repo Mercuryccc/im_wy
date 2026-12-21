@@ -9,7 +9,8 @@ import (
 
 // Topology 是 RabbitMQ 上的队列布置。每个队列 Q（加前缀后的名字）有：
 //
-//   - Q：工作队列，仲裁队列，持久化；任务经默认交换机按队列名投递进来。
+//   - Q：工作队列，仲裁队列，持久化；任务经默认交换机按队列名投递进来。同一条消息被取走又没确认（消费者中途退出）
+//     达到 DeliveryLimit 次时，RabbitMQ 把它转进死信队列，免得一条让进程崩溃的任务反复拖垮消费者。
 //   - Q.retry.10s、Q.retry.1m、Q.retry.5m、Q.retry.30m：延迟重试队列，没有消费者；消息在里面放满
 //     对应的时间后过期，经死信机制回到 Q（at-least-once，不会在途中丢失）。
 //
@@ -51,21 +52,34 @@ func delayLabel(d time.Duration) string {
 	}
 }
 
+// DeliveryLimit 是同一条消息最多被取走几次（RabbitMQ 4 仲裁队列的默认值）。
+const DeliveryLimit = 20
+
 func quorum() amqp.Table { return amqp.Table{"x-queue-type": "quorum"} }
 
-// DeclareQueue 声明工作队列和它的各级延迟重试队列（已存在且参数相同时什么都不做）。
+// deadLetterTo 让队列里过期或超过投递次数的消息转进 target 队列。仲裁队列的死信默认最多一次，
+// 改成至少一次（要求队列满时拒绝新消息），途中不丢任务。
+func deadLetterTo(args amqp.Table, target string) amqp.Table {
+	args["x-dead-letter-exchange"] = ""
+	args["x-dead-letter-routing-key"] = target
+	args["x-dead-letter-strategy"] = "at-least-once"
+	args["x-overflow"] = "reject-publish"
+	return args
+}
+
+// DeclareQueue 声明死信队列、工作队列和它的各级延迟重试队列（已存在且参数相同时什么都不做）。
 func (t Topology) DeclareQueue(ch *amqp.Channel, queue string) error {
-	if _, err := ch.QueueDeclare(t.Queue(queue), true, false, false, false, quorum()); err != nil {
+	if err := t.DeclareDead(ch); err != nil {
+		return err
+	}
+	args := deadLetterTo(quorum(), t.DeadQueue())
+	args["x-delivery-limit"] = DeliveryLimit
+	if _, err := ch.QueueDeclare(t.Queue(queue), true, false, false, false, args); err != nil {
 		return fmt.Errorf("声明队列 %s：%w", t.Queue(queue), err)
 	}
 	for level, d := range t.Delays {
-		args := quorum()
+		args := deadLetterTo(quorum(), t.Queue(queue))
 		args["x-message-ttl"] = d.Milliseconds()
-		args["x-dead-letter-exchange"] = ""
-		args["x-dead-letter-routing-key"] = t.Queue(queue)
-		// 仲裁队列的死信默认最多一次，改成至少一次（要求队列满时拒绝新消息），重试途中不丢任务。
-		args["x-dead-letter-strategy"] = "at-least-once"
-		args["x-overflow"] = "reject-publish"
 		if _, err := ch.QueueDeclare(t.RetryQueue(queue, level), true, false, false, false, args); err != nil {
 			return fmt.Errorf("声明队列 %s：%w", t.RetryQueue(queue, level), err)
 		}

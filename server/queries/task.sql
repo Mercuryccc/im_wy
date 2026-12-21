@@ -22,3 +22,49 @@ SELECT created_at
 FROM outbox
 ORDER BY id
 LIMIT 1;
+
+-- name: TaskDone :one
+SELECT COUNT(*) FROM task_done WHERE task_id = ?;
+
+-- name: InsertTaskDone :exec
+INSERT INTO task_done (task_id, kind, done_at) VALUES (?, ?, ?);
+
+-- name: DeleteTaskDoneBefore :execrows
+DELETE FROM task_done WHERE done_at < ? LIMIT 5000;
+
+-- name: InsertDeadTask :exec
+INSERT IGNORE INTO dead_tasks (queue, task_kind, task_id, payload, summary, attempts, last_error, first_failed_at, dead_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: LockDeadTasksByID :many
+SELECT id, queue, task_kind, task_id, payload, status
+FROM dead_tasks
+WHERE id IN (sqlc.slice('ids'))
+FOR UPDATE;
+
+-- name: LockPendingDeadTasksByQueue :many
+SELECT id, queue, task_kind, task_id, payload, status
+FROM dead_tasks
+WHERE status = 'pending' AND queue = ?
+ORDER BY id
+LIMIT ?
+FOR UPDATE;
+
+-- name: MarkDeadTasks :exec
+UPDATE dead_tasks
+SET status = ?, handled_by = ?, handled_at = ?
+WHERE id IN (sqlc.slice('ids'));
+
+-- name: CountPendingDeadByQueue :many
+SELECT queue, COUNT(*) AS n
+FROM dead_tasks
+WHERE status = 'pending'
+GROUP BY queue;
+
+-- name: ListDeadTasks :many
+SELECT * FROM dead_tasks
+WHERE queue = ?
+ORDER BY id;
+
+-- name: DeleteHandledDeadTasksBefore :execrows
+DELETE FROM dead_tasks WHERE status <> 'pending' AND handled_at < ? LIMIT 5000;

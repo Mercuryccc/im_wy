@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -58,6 +59,8 @@ type Kind struct {
 	// Queue 是队列短名，如 search.index；实际的队列名加上 Topology.Prefix（生产为 im.search.index）。
 	// 同一队列可以有多种任务，消费者按 Name 分派。
 	Queue string
+	// Summary 从任务内容得出死信记录里的任务对象说明，只含 ID，如“消息 2048:5531”，不含正文和文件名；可空。
+	Summary func(payload []byte) string
 }
 
 // 消息头（AMQP headers）。
@@ -69,22 +72,39 @@ const (
 	headerDeadAt      = "x-im-dead-at"      // 进死信队列的时间（RFC 3339，毫秒）
 )
 
+const timeLayout = "2006-01-02T15:04:05.000Z07:00"
+
+func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
+
+// headerTime 读消息头里的时间；没有或格式不对时 ok 为 false。
+func headerTime(h amqp.Table, key string) (time.Time, bool) {
+	s, ok := h[key].(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(timeLayout, s)
+	return t.UTC(), err == nil
+}
+
 // attempts 读消息头里的失败次数；没有或格式不对时为 0。
-func attempts(h amqp.Table) int {
+func attempts(h amqp.Table) int32 {
+	var n int64
 	switch v := h[headerAttempts].(type) {
 	case int32:
-		return int(v)
+		n = int64(v)
 	case int64:
-		return int(v)
+		n = v
 	case int:
-		return v
+		n = int64(v)
 	case int16:
-		return int(v)
+		n = int64(v)
 	case int8:
-		return int(v)
+		n = int64(v)
 	case uint8:
-		return int(v)
-	default:
+		n = int64(v)
+	}
+	if n < 0 || n > 1<<20 {
 		return 0
 	}
+	return int32(n)
 }

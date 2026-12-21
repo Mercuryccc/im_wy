@@ -20,6 +20,13 @@ import (
 // New 返回一个迁移到最新版本的新数据库；没有设置 IM_TEST_MYSQL_DSN 时跳过当前测试。
 func New(t testing.TB) *sql.DB {
 	t.Helper()
+	db, _ := NewDSN(t)
+	return db
+}
+
+// NewDSN 同 New，另外返回这个库的连接串（给测试里启动的子进程用）。
+func NewDSN(t testing.TB) (*sql.DB, string) {
+	t.Helper()
 	dsn := os.Getenv("IM_TEST_MYSQL_DSN")
 	if dsn == "" {
 		if os.Getenv("IM_TEST_MYSQL_REQUIRED") != "" {
@@ -55,5 +62,5 @@ func New(t testing.TB) *sql.DB {
 	if err := mysql.Migrate(ctx, db); err != nil {
 		t.Fatalf("迁移测试库：%v", err)
 	}
-	return db
+	return db, cfg.FormatDSN()
 }

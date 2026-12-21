@@ -10,6 +10,22 @@ import (
 	"time"
 )
 
+type DeadTask struct {
+	ID            int64
+	Queue         string
+	TaskKind      string
+	TaskID        []byte
+	Payload       json.RawMessage
+	Summary       string
+	Attempts      int32
+	LastError     string
+	FirstFailedAt time.Time
+	DeadAt        time.Time
+	Status        string
+	HandledBy     sql.NullInt64
+	HandledAt     sql.NullTime
+}
+
 type Department struct {
 	ID       int64
 	ParentID sql.NullInt64
@@ -99,6 +115,12 @@ type Session struct {
 	RefreshedAt  sql.NullTime
 	RevokedAt    sql.NullTime
 	RevokeReason sql.NullString
+}
+
+type TaskDone struct {
+	TaskID []byte
+	Kind   string
+	DoneAt time.Time
 }
 
 type User struct {

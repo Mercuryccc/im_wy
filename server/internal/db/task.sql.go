@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"time"
@@ -21,6 +22,53 @@ func (q *Queries) CountOutbox(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countPendingDeadByQueue = `-- name: CountPendingDeadByQueue :many
+SELECT queue, COUNT(*) AS n
+FROM dead_tasks
+WHERE status = 'pending'
+GROUP BY queue
+`
+
+type CountPendingDeadByQueueRow struct {
+	Queue string
+	N     int64
+}
+
+func (q *Queries) CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error) {
+	rows, err := q.db.QueryContext(ctx, countPendingDeadByQueue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountPendingDeadByQueueRow
+	for rows.Next() {
+		var i CountPendingDeadByQueueRow
+		if err := rows.Scan(&i.Queue, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteHandledDeadTasksBefore = `-- name: DeleteHandledDeadTasksBefore :execrows
+DELETE FROM dead_tasks WHERE status <> 'pending' AND handled_at < ? LIMIT 5000
+`
+
+func (q *Queries) DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteHandledDeadTasksBefore, handledAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteOutbox = `-- name: DeleteOutbox :exec
@@ -40,6 +88,50 @@ func (q *Queries) DeleteOutbox(ctx context.Context, ids []int64) error {
 		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const deleteTaskDoneBefore = `-- name: DeleteTaskDoneBefore :execrows
+DELETE FROM task_done WHERE done_at < ? LIMIT 5000
+`
+
+func (q *Queries) DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteTaskDoneBefore, doneAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const insertDeadTask = `-- name: InsertDeadTask :exec
+INSERT IGNORE INTO dead_tasks (queue, task_kind, task_id, payload, summary, attempts, last_error, first_failed_at, dead_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertDeadTaskParams struct {
+	Queue         string
+	TaskKind      string
+	TaskID        []byte
+	Payload       json.RawMessage
+	Summary       string
+	Attempts      int32
+	LastError     string
+	FirstFailedAt time.Time
+	DeadAt        time.Time
+}
+
+func (q *Queries) InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error {
+	_, err := q.db.ExecContext(ctx, insertDeadTask,
+		arg.Queue,
+		arg.TaskKind,
+		arg.TaskID,
+		arg.Payload,
+		arg.Summary,
+		arg.Attempts,
+		arg.LastError,
+		arg.FirstFailedAt,
+		arg.DeadAt,
+	)
 	return err
 }
 
@@ -65,6 +157,120 @@ func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) erro
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const insertTaskDone = `-- name: InsertTaskDone :exec
+INSERT INTO task_done (task_id, kind, done_at) VALUES (?, ?, ?)
+`
+
+type InsertTaskDoneParams struct {
+	TaskID []byte
+	Kind   string
+	DoneAt time.Time
+}
+
+func (q *Queries) InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error {
+	_, err := q.db.ExecContext(ctx, insertTaskDone, arg.TaskID, arg.Kind, arg.DoneAt)
+	return err
+}
+
+const listDeadTasks = `-- name: ListDeadTasks :many
+SELECT id, queue, task_kind, task_id, payload, summary, attempts, last_error, first_failed_at, dead_at, status, handled_by, handled_at FROM dead_tasks
+WHERE queue = ?
+ORDER BY id
+`
+
+func (q *Queries) ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error) {
+	rows, err := q.db.QueryContext(ctx, listDeadTasks, queue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeadTask
+	for rows.Next() {
+		var i DeadTask
+		if err := rows.Scan(
+			&i.ID,
+			&i.Queue,
+			&i.TaskKind,
+			&i.TaskID,
+			&i.Payload,
+			&i.Summary,
+			&i.Attempts,
+			&i.LastError,
+			&i.FirstFailedAt,
+			&i.DeadAt,
+			&i.Status,
+			&i.HandledBy,
+			&i.HandledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockDeadTasksByID = `-- name: LockDeadTasksByID :many
+SELECT id, queue, task_kind, task_id, payload, status
+FROM dead_tasks
+WHERE id IN (/*SLICE:ids*/?)
+FOR UPDATE
+`
+
+type LockDeadTasksByIDRow struct {
+	ID       int64
+	Queue    string
+	TaskKind string
+	TaskID   []byte
+	Payload  json.RawMessage
+	Status   string
+}
+
+func (q *Queries) LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error) {
+	query := lockDeadTasksByID
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockDeadTasksByIDRow
+	for rows.Next() {
+		var i LockDeadTasksByIDRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Queue,
+			&i.TaskKind,
+			&i.TaskID,
+			&i.Payload,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockOutboxBatch = `-- name: LockOutboxBatch :many
@@ -106,6 +312,90 @@ func (q *Queries) LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, e
 	return items, nil
 }
 
+const lockPendingDeadTasksByQueue = `-- name: LockPendingDeadTasksByQueue :many
+SELECT id, queue, task_kind, task_id, payload, status
+FROM dead_tasks
+WHERE status = 'pending' AND queue = ?
+ORDER BY id
+LIMIT ?
+FOR UPDATE
+`
+
+type LockPendingDeadTasksByQueueParams struct {
+	Queue string
+	Limit int32
+}
+
+type LockPendingDeadTasksByQueueRow struct {
+	ID       int64
+	Queue    string
+	TaskKind string
+	TaskID   []byte
+	Payload  json.RawMessage
+	Status   string
+}
+
+func (q *Queries) LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error) {
+	rows, err := q.db.QueryContext(ctx, lockPendingDeadTasksByQueue, arg.Queue, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockPendingDeadTasksByQueueRow
+	for rows.Next() {
+		var i LockPendingDeadTasksByQueueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Queue,
+			&i.TaskKind,
+			&i.TaskID,
+			&i.Payload,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markDeadTasks = `-- name: MarkDeadTasks :exec
+UPDATE dead_tasks
+SET status = ?, handled_by = ?, handled_at = ?
+WHERE id IN (/*SLICE:ids*/?)
+`
+
+type MarkDeadTasksParams struct {
+	Status    string
+	HandledBy sql.NullInt64
+	HandledAt sql.NullTime
+	Ids       []int64
+}
+
+func (q *Queries) MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error {
+	query := markDeadTasks
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Status)
+	queryParams = append(queryParams, arg.HandledBy)
+	queryParams = append(queryParams, arg.HandledAt)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
 const oldestOutbox = `-- name: OldestOutbox :one
 SELECT created_at
 FROM outbox
@@ -118,4 +408,15 @@ func (q *Queries) OldestOutbox(ctx context.Context) (time.Time, error) {
 	var created_at time.Time
 	err := row.Scan(&created_at)
 	return created_at, err
+}
+
+const taskDone = `-- name: TaskDone :one
+SELECT COUNT(*) FROM task_done WHERE task_id = ?
+`
+
+func (q *Queries) TaskDone(ctx context.Context, taskID []byte) (int64, error) {
+	row := q.db.QueryRowContext(ctx, taskDone, taskID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }

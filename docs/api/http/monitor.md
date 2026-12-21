@@ -91,6 +91,7 @@
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，要用 RabbitMQ 管理接口，而仲裁队列不提供队首消息的时间，目前给 0（待确认）。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
@@ -224,6 +225,7 @@
 - 死信消费者（「即时通讯 · Redis 与异步任务框架」）把死信队列里的任务转存到 MySQL 的死信表 `dead_tasks`（见「数据存放」），后台从表里读，避免反复从 RabbitMQ 取。
 - 重新投递：把原任务（同一个任务 ID）发回原队列，重试次数清零；消费者按任务 ID 幂等，重复投递不会重复生效。
 - 放弃：只标记，不再处理。已处理的死信记录保留 30 天。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」）：死信消费者、重新投递和放弃的服务端函数在 `server/internal/task`（`dead.go`），下面三个接口仍是接口桩，由「保留期清理、后台任务与监控告警」接上。进死信时 `attempts` 为 5（1 次加 4 次重试）；任务内容不合法等不可重试的错误第一次就进死信（`attempts` 为 1）；同一条消息被取走 20 次都没处理完（消费者反复中途退出）时由 RabbitMQ 转进死信，`last_error` 说明这个原因。
 
 ### 死信对象
 
