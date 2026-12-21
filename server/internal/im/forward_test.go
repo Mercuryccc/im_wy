@@ -127,8 +127,16 @@ func TestForward(t *testing.T) {
 	if c := rec(g, 4, direct.ID, r.Items[4].MsgIDs); c.Title != "用户1和用户2的聊天记录" {
 		t.Errorf("direct title = %s", c.Title)
 	}
+	// 逐条转发聊天记录照原样复制内容。比较解析后的结构：内容存进 MySQL 的 JSON 列后键的顺序会变。
+	record := func(raw json.RawMessage) string {
+		var c protocol.ChatRecordContent
+		if err := json.Unmarshal(raw, &c); err != nil {
+			t.Fatal(err)
+		}
+		return jsonString(c)
+	}
 	if r, err := fwd(1, self.ID, 5, "each", []string{recID}, direct.ID); err != nil || len(r.Items[0].MsgIDs) != 1 ||
-		jsonString(e.push.pushes[len(e.push.pushes)-1].msg.Content) != jsonString(e.push.pushes[6].msg.Content) {
+		record(e.push.pushes[len(e.push.pushes)-1].msg.Content) != record(e.push.pushes[6].msg.Content) {
 		t.Errorf("each record = %s %v", jsonString(r), err)
 	}
 
