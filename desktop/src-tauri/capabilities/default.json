@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "主窗口的默认能力；「验证：Tauri 桌面能力」起随插件追加权限",
-  "windows": ["main"],
+  "description": "主窗口和截图遮罩窗口的默认能力；「验证：Tauri 桌面能力」起随插件追加权限",
+  "windows": ["main", "capture-*"],
   "permissions": ["core:default"]
 }

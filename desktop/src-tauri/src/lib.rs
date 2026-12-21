@@ -3,7 +3,8 @@
 //! 骨架（Windows 客户端工程骨架）：窗口 + 加载 devUrl（apps/client 的 Vite dev server）。
 //! 「验证：Tauri 桌面能力」原型：托盘（关闭到托盘）、截图、SQLCipher 本地库、签名更新；
 //! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
-//! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download）。
+//! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
+//! 截图与遮罩窗口（capture）。
 
 pub mod plugins;
 
@@ -14,6 +15,7 @@ pub fn run() {
         .manage(plugins::files::HashJobs::default())
         .manage(plugins::journal::JournalLock::default())
         .manage(plugins::download::PendingDownloads::default())
+        .manage(plugins::capture::CaptureState::default())
         .setup(|app| {
             // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
             let main = app
@@ -33,12 +35,28 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                plugins::tray::on_window_event(window, event);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label().starts_with(plugins::capture::LABEL_PREFIX) {
+                    // 遮罩窗口被 Alt + F4 关掉 = 取消截图，其他显示器上的一起关
+                    api.prevent_close();
+                    plugins::capture::close(window.app_handle());
+                } else {
+                    plugins::tray::on_window_event(window, event);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
-            plugins::capture::capture_all_monitors,
+            plugins::capture::capture_start,
+            plugins::capture::capture_target,
+            plugins::capture::capture_info,
+            plugins::capture::capture_frame,
+            plugins::capture::capture_ready,
+            plugins::capture::capture_claim,
+            plugins::capture::capture_put,
+            plugins::capture::capture_send,
+            plugins::capture::capture_take,
+            plugins::capture::capture_save,
+            plugins::capture::capture_close,
             plugins::store::local_db_set,
             plugins::store::local_db_get,
             plugins::updater::verify_update,

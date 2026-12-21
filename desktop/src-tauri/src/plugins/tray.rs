@@ -60,12 +60,10 @@ fn on_menu(app: &AppHandle, id: &str) {
             log::info!("托盘：免打扰开关已通知界面层");
         }
         ID_CAPTURE => {
-            // 原型：通知前端进入截图流程（置顶全屏遮罩由 Vue 完成，file-desktop-capture）；
-            // Rust 侧只负责截取屏幕内容。
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.emit("tray://capture-start", ());
-            }
-            log::info!("托盘：截图入口已通知界面层");
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = super::capture::start(app).await;
+            });
         }
         ID_SETTINGS => {
             let _ = show_main_window(app);
@@ -87,7 +85,7 @@ fn show_main_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn toggle_main_window(app: &AppHandle) -> tauri::Result<()> {
+pub(crate) fn toggle_main_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window("main") {
         if w.is_visible()? {
             w.hide()

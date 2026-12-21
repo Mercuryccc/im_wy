@@ -19,7 +19,7 @@
 
 | 验证项 | 自动化 | 结论 |
 | --- | --- | --- |
-| capture：多显示器截图，坐标为物理像素 | `capture_returns_png_per_monitor` 通过（本机单屏：返回整块显示器 PNG，尺寸与矩形一致） | 开发机通过；**双缩放屏待人工** |
+| capture：多显示器截图，坐标为物理像素 | `capture_returns_png_per_monitor` 通过（本机单屏：返回整块显示器 PNG，尺寸与矩形一致；「截图、标注与桌面端文件集成」起改为返回 RGBA，用例改名 `capture_returns_rgba_per_monitor`） | 开发机通过；**双缩放屏待人工** |
 | store：密钥用 DPAPI 加密保存，不落明文 | `dpapi_roundtrip_and_tamper_detection` 通过（往返一致、密文≠明文、篡改 MAC 区被拒绝） | 通过 |
 | store：本地库不能用普通 SQLite 打开 | `sqlcipher_db_is_encrypted_and_locked`（`--all-features`）：文件头非 SQLite 明文头、无密钥/错密钥读库报错 | CI 验证（本机受 Perl 限制） |
 | updater：签名不对的更新包被拒绝 | `updater_accepts_valid_signature_and_rejects_tampered`、`updater_rejects_wrong_digest_format` 通过（合法签名通过；改包、改签名、格式错、用内置占位公钥全部拒绝） | 通过 |
@@ -31,7 +31,7 @@
 ## 人工验证步骤
 
 1. **托盘常驻过夜**：`make desktop-dev`（先起 apps/client 或占位页）→ 点窗口关闭按钮 → 确认窗口隐藏、托盘图标在 → 挂机过夜 → 次日托盘左键点击能唤回窗口，界面层连接仍活（联调后看会话能收到消息）。
-2. **双缩放显示器截图**：两块缩放不同（如 100% + 150%）的显示器 → 控制台调用 `capture_all_monitors`（临时按钮或 `invoke` 调试页）→ 核对每块 `x/y/width/height` 与 Windows 显示设置的物理分辨率一致，截图内容无错位、无黑边。
+2. **双缩放显示器截图**：两块缩放不同（如 100% + 150%）的显示器 → `cargo test capture_returns_rgba_per_monitor -- --nocapture` 打印每块显示器的矩形，核对与 Windows 显示设置的物理分辨率一致 → 按截图快捷键，每块显示器上的遮罩画面与实际内容无错位、无黑边，框选后发出的图片清晰、尺寸与框选的物理像素一致（「截图、标注与桌面端文件集成」起原来的 `capture_all_monitors` 命令已去掉）。
 3. **SQLCipher 本地库**（有 Strawberry Perl 的机器或 CI）：`cargo test --all-features` → 三个用例全绿即验收「本地库文件不能用普通 SQLite 打开」。
 
 ## 备选方案（验收不通过时）
