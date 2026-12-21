@@ -1,0 +1,221 @@
+// Package im 是会话和消息（docs/api/ws.md、docs/api/http/convs.md、docs/api/messages.md）：
+// 会话与成员、消息写入和推送、会话列表。权威数据只在 MySQL。
+package im
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/mysql"
+)
+
+var (
+	// ErrNotFound 是记录不存在。
+	ErrNotFound = errors.New("im: not found")
+	// ErrDuplicate 是唯一键冲突，例如两人之间的单聊已经有了。
+	ErrDuplicate = errors.New("im: duplicate")
+)
+
+// Conv 是一个会话。可空的列取零值：没有群主、应用、部门时为 0，direct_key 为空字符串。
+type Conv struct {
+	ID        int64
+	Type      string
+	DirectKey string
+	Name      string
+	OwnerID   int64
+	PeerAppID int64
+	DeptID    int64
+	MuteAll   bool
+	Title     string
+	MaxSeq    int64
+	CreatedAt time.Time
+}
+
+// Member 是一个会话成员。LeftSeq 为 0 表示还在会话中（离开总会产生一条 system 消息，序号至少为 1）。
+type Member struct {
+	ConvID     int64
+	UserID     int64
+	Role       string
+	Status     string
+	JoinedSeq  int64
+	JoinedAt   time.Time
+	ReadSeq    int64
+	MentionSeq int64
+	Pinned     bool
+	Muted      bool
+	HiddenSeq  int64
+	LeftSeq    int64
+	LeftAt     *time.Time
+}
+
+// Message 是一条消息。Seq 由 Append 分配。
+type Message struct {
+	ConvID         int64
+	Seq            int64
+	ID             MsgID
+	SenderKind     string
+	SenderID       int64
+	SenderDeviceID string
+	Kind           string
+	Content        json.RawMessage
+	ContentText    string
+	HLC            int64
+	CreatedAt      time.Time
+	Origin         string
+	RecalledAt     *time.Time
+	RecalledBy     int64
+	RecalledByKind string
+}
+
+// Store 是 im 的 MySQL 存取。
+type Store struct {
+	conn *sql.DB
+	q    *db.Queries
+}
+
+// NewStore 返回用连接池 conn 的 Store。
+func NewStore(conn *sql.DB) *Store { return &Store{conn: conn, q: db.New(conn)} }
+
+// inTx 在一个事务里运行 fn；fn 出错时回滚。
+func (s *Store) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开始事务：%w", err)
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交事务：%w", err)
+	}
+	return nil
+}
+
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func nullInt(v int64) sql.NullInt64   { return sql.NullInt64{Int64: v, Valid: v != 0} }
+func nullStr(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
+
+func timePtr(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time.UTC()
+	return &v
+}
+
+// Conv 返回会话；不存在时返回 ErrNotFound。
+func (s *Store) Conv(ctx context.Context, id int64) (Conv, error) {
+	r, err := s.q.GetConv(ctx, id)
+	if err != nil {
+		return Conv{}, notFound(err)
+	}
+	return Conv{ID: r.ID, Type: r.Type, DirectKey: r.DirectKey.String, Name: r.Name, OwnerID: r.OwnerID.Int64,
+		PeerAppID: r.PeerAppID.Int64, DeptID: r.DeptID.Int64, MuteAll: r.MuteAll, Title: r.Title, MaxSeq: r.MaxSeq,
+		CreatedAt: r.CreatedAt.UTC()}, nil
+}
+
+// CreateConv 在一个事务里建会话和成员（成员的 ConvID 由这里填），返回会话 ID。direct_key 或 dept_id 已有时返回 ErrDuplicate。
+func (s *Store) CreateConv(ctx context.Context, c Conv, members []Member) (int64, error) {
+	var id int64
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		var err error
+		id, err = q.CreateConv(ctx, db.CreateConvParams{Type: c.Type, DirectKey: nullStr(c.DirectKey), Name: c.Name,
+			OwnerID: nullInt(c.OwnerID), PeerAppID: nullInt(c.PeerAppID), DeptID: nullInt(c.DeptID),
+			CreatedAt: c.CreatedAt, UpdatedAt: c.CreatedAt})
+		if mysql.IsDuplicateKey(err) {
+			return ErrDuplicate
+		}
+		if err != nil {
+			return err
+		}
+		for _, m := range members {
+			if err := q.AddMember(ctx, db.AddMemberParams{ConvID: id, UserID: m.UserID, Role: m.Role,
+				JoinedSeq: m.JoinedSeq, JoinedAt: m.JoinedAt}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return id, err
+}
+
+// Member 返回成员记录（含已离开的）；从没加入过时返回 ErrNotFound。
+func (s *Store) Member(ctx context.Context, convID, userID int64) (Member, error) {
+	r, err := s.q.GetMember(ctx, db.GetMemberParams{ConvID: convID, UserID: userID})
+	if err != nil {
+		return Member{}, notFound(err)
+	}
+	return Member{ConvID: r.ConvID, UserID: r.UserID, Role: r.Role, Status: r.Status, JoinedSeq: r.JoinedSeq,
+		JoinedAt: r.JoinedAt.UTC(), ReadSeq: r.ReadSeq, MentionSeq: r.MentionSeq, Pinned: r.Pinned, Muted: r.Muted,
+		HiddenSeq: r.HiddenSeq, LeftSeq: r.LeftSeq.Int64, LeftAt: timePtr(r.LeftAt)}, nil
+}
+
+// ActiveMembers 返回在会话中的成员 ID，按 ID 排序。
+func (s *Store) ActiveMembers(ctx context.Context, convID int64) ([]int64, error) {
+	return s.q.ActiveMemberIDs(ctx, convID)
+}
+
+// MessageByID 按消息 ID 取消息；不存在时返回 ErrNotFound。
+func (s *Store) MessageByID(ctx context.Context, id MsgID) (Message, error) {
+	r, err := s.q.GetMessageByID(ctx, id[:])
+	if err != nil {
+		return Message{}, notFound(err)
+	}
+	m := Message{ConvID: r.ConvID, Seq: r.Seq, SenderKind: r.SenderKind, SenderID: r.SenderID,
+		SenderDeviceID: r.SenderDeviceID.String, Kind: r.Kind, Content: r.Content, ContentText: r.ContentText, HLC: r.Hlc,
+		CreatedAt: r.CreatedAt.UTC(), Origin: r.Origin, RecalledAt: timePtr(r.RecalledAt), RecalledBy: r.RecalledBy.Int64,
+		RecalledByKind: r.RecalledByKind.String}
+	copy(m.ID[:], r.ID)
+	return m, nil
+}
+
+// Append 在一个事务里给消息分配下一个序号、写入，并给 mentions 里在会话中的成员记 mention_seq；返回写入的消息。
+// 同一 ID 的消息已经有了（包括并发写入的）时整个事务回滚、分配的序号作废，返回已有的那条和 true，由调用方判断是不是重发。
+func (s *Store) Append(ctx context.Context, m Message, mentions []int64) (Message, bool, error) {
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		res, err := q.NextSeq(ctx, db.NextSeqParams{UpdatedAt: m.CreatedAt, ID: m.ConvID})
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return errors.Join(ErrNotFound, err) // 会话不存在：没有行被更新
+		}
+		seq, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		m.Seq = seq
+		if err := q.InsertMessage(ctx, db.InsertMessageParams{ConvID: m.ConvID, Seq: seq, ID: m.ID[:],
+			SenderKind: m.SenderKind, SenderID: m.SenderID, SenderDeviceID: nullStr(m.SenderDeviceID), Kind: m.Kind,
+			Content: m.Content, ContentText: m.ContentText, Hlc: m.HLC, CreatedAt: m.CreatedAt, Origin: m.Origin}); err != nil {
+			return err
+		}
+		if len(mentions) == 0 {
+			return nil
+		}
+		return q.SetMentionSeq(ctx, db.SetMentionSeqParams{Seq: seq, ConvID: m.ConvID, UserIds: mentions})
+	})
+	if mysql.IsDuplicateKey(err) {
+		old, ferr := s.MessageByID(ctx, m.ID)
+		if ferr != nil {
+			return Message{}, false, errors.Join(err, ferr)
+		}
+		return old, true, nil
+	}
+	if err != nil {
+		return Message{}, false, err
+	}
+	return m, false, nil
+}
