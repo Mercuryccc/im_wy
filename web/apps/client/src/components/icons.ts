@@ -1,0 +1,78 @@
+/**
+ * 原型用的线性图标：24 栅格、描边 1.6（个别 1.75 / 2）、圆角端点；路径逐个取自原型标记。
+ * 不引入图标库：浏览器端与桌面端共用这一份，离线可用。
+ */
+export interface IconDef {
+  /** <svg> 内部的标记（path、circle、rect…）。 */
+  body: string
+  /** 描边宽度，默认 1.6。 */
+  sw?: number
+  /** 实心图标（不描边）。 */
+  fill?: boolean
+}
+
+export const ICONS = {
+  // ---- 导航 ----
+  chat: { body: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4z"/>' },
+  contacts: { body: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 7M21 20c0-2.6-1.6-4.8-4-5.6"/>' },
+  workbench: { body: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>' },
+  files: { body: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>' },
+  spark: { body: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>' },
+  sliders: { body: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  // ---- 操作 ----
+  search: { body: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>' },
+  plus: { body: '<path d="M12 5v14M5 12h14"/>', sw: 1.75 },
+  close: { body: '<path d="M6 6l12 12M18 6L6 18"/>', sw: 1.75 },
+  more: { body: '<circle cx="5.5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18.5" cy="12" r="1.5"/>', fill: true },
+  'chevron-right': { body: '<path d="M9 6l6 6-6 6"/>', sw: 1.75 },
+  'chevron-down': { body: '<path d="M6 9l6 6 6-6"/>', sw: 1.75 },
+  check: { body: '<path d="M5 12.5l4 4 10-11"/>', sw: 2 },
+  'check-read': { body: '<path d="M2.5 12.5l4 4 8-9M11.5 15.5l1 1 8-9"/>', sw: 2 },
+  'check-circle': { body: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5 5-5.5"/>', sw: 2 },
+  logout: { body: '<path d="M14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h9"/>', sw: 1.75 },
+  power: { body: '<path d="M12 4v7M7.5 6.5a7 7 0 1 0 9 0"/>', sw: 1.75 },
+  refresh: { body: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>' },
+  // ---- 会话与消息 ----
+  pin: { body: '<path d="M9 3h6l-.9 5.6L17.5 12v1.8h-4.6V21h-1.8v-7.2H6.5V12l3.4-3.4z"/>', fill: true },
+  mute: { body: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 9.4-3.9M17.5 11v5.5l1.5 1.5H8M10 20.5h4M4 4l16 16"/>', sw: 1.75 },
+  transfer: { body: '<path d="M4 8h14M14.5 4.5L18 8l-3.5 3.5M20 16H6M9.5 12.5L6 16l3.5 3.5"/>', sw: 1.75 },
+  'send-file': { body: '<path d="M4 11.5L20 4l-6.5 16-2.6-6.9z"/><path d="M10.9 13.1L20 4"/>' },
+  emoji: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.5c1 1.2 2.1 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01"/>' },
+  file: { body: '<path d="M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5"/>' },
+  screenshot: { body: '<path d="M7 3v14h14M3 7h14v14"/>' },
+  history: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>' },
+  'notice-horn': { body: '<path d="M4 9.5h3l7-4.5v14l-7-4.5H4zM17.5 9a4 4 0 0 1 0 6"/>' },
+  quote: { body: '<path d="M9 6.5h11M4 12h11M4 17.5h11"/>' },
+  copy: { body: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>' },
+  undo: { body: '<path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12"/>' },
+  reply: { body: '<path d="M10 8L5 12l5 4M5 12h9a5 5 0 0 1 5 5v1"/>' },
+  forward: { body: '<path d="M14 8l5 4-5 4M19 12h-9a5 5 0 0 0-5 5v1"/>' },
+  'multi-select': { body: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12l2.5 2.5 4.5-5"/>' },
+  store: { body: '<path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5"/>' },
+  recall: { body: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>' },
+  remind: { body: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10 20.5h4"/>', sw: 1.75 },
+  // ---- 群与成员 ----
+  'add-member': { body: '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c0-3.6 2.9-6.5 6.5-6.5 1.5 0 2.9.5 4 1.4M18.5 14v6M15.5 17h6"/>', sw: 1.75 },
+  crown: { body: '<path d="M4 8l4 4 4-6 4 6 4-4-1.5 10h-13z"/>', sw: 1.75 },
+  leave: { body: '<path d="M14 4.5h4A1.5 1.5 0 0 1 19.5 6v12a1.5 1.5 0 0 1-1.5 1.5h-4M10 16l-4-4 4-4M6 12h9"/>', sw: 1.75 },
+  trash: { body: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>', sw: 1.75 },
+  desktop: { body: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>' },
+  globe: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>' },
+  // ---- 状态与提示 ----
+  info: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>' },
+  shield: { body: '<path d="M12 3.5l7 2.8v5.2c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6.3z"/>', sw: 1.75 },
+  lock: { body: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>' },
+  moon: { body: '<path d="M19.5 14.6A7.5 7.5 0 0 1 9.4 4.5a7.5 7.5 0 1 0 10.1 10.1z"/>', sw: 1.75 },
+  sun: { body: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>', sw: 1.75 },
+  // ---- 个人设置 ----
+  user: { body: '<circle cx="12" cy="8.5" r="3.75"/><path d="M4.5 20c.9-3.6 3.9-5.75 7.5-5.75S18.6 16.4 19.5 20"/>' },
+  devices: { body: '<rect x="2.5" y="5" width="13" height="9.5" rx="1.5"/><path d="M8 20h8M12 16v4"/><rect x="16.5" y="8.5" width="5" height="11" rx="1.2"/>' },
+  appearance: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>' },
+  bell: { body: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>' },
+  keyboard: { body: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/>' },
+  database: { body: '<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>' },
+  camera: { body: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.5" r="3.25"/>', sw: 1.75 },
+  collapse: { body: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15M17 9.5l-1.2 2.5 1.2 2.5"/>' },
+} satisfies Record<string, IconDef>
+
+export type IconName = keyof typeof ICONS

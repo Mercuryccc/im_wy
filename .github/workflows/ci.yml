@@ -73,6 +73,10 @@ jobs:
         working-directory: web
         run: pnpm lint
 
+      - name: 类型检查
+        working-directory: web
+        run: pnpm typecheck
+
       - name: 单元测试
         working-directory: web
         run: pnpm test

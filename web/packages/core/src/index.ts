@@ -16,7 +16,40 @@ export {
   type Runtime,
   type RuntimeKind,
 } from './runtime'
-export { AuthApi, ApiError, type FetchLike } from './api'
+export { AuthApi } from './api'
+export { RestClient, ApiError, type FetchLike, type RestClientOptions, type RequestOptions, type QueryValue } from './rest'
+export { ConvApi } from './conv-api'
+export { OrgApi } from './org-api'
+export { OrgBook, primaryMembership, membershipIn, isListedUser } from './contacts'
+export {
+  UNKNOWN_MSG_TEXT,
+  SELF_CONV_TITLE,
+  UNKNOWN_USER_NAME,
+  RECALL_WINDOW_MS,
+  conversationTitle,
+  messageSummary,
+  conversationPreview,
+  senderLabel,
+  messageTime,
+  formatClock,
+  formatListTime,
+  formatMessageTime,
+  dayLabel,
+  systemMessageText,
+  recallText,
+  conversationCaps,
+  isConvActive,
+  readonlyText,
+  splitText,
+  readStats,
+  buildMessageRows,
+  mentionNames,
+  type ConvCaps,
+  type MentionName,
+  type MessageRow,
+  type SystemTextContext,
+  type TextSegment,
+} from './present'
 export { WsTransport, type WsStatus, type KickedInfo, type WsTransportOptions } from './ws'
 export { createClient, type ImClient, type ImState, type CreateClientOptions } from './client'
 export { HlcClock, parseHlc, encodeHlc, compareHlc, compareMessageOrder, type HlcValue } from './hlc'

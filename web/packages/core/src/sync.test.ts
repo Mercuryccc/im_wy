@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { compareMessageOrder, HlcClock, parseHlc, compareHlc } from './hlc'
+import { compareMessageOrder, encodeHlc, HlcClock, parseHlc, compareHlc } from './hlc'
 import { uuid7, isUuid7 } from './uuid7'
 import { SyncEngine } from './sync'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage } from './store-adapter'
@@ -116,11 +116,17 @@ function makeEngine(route: WsRoute, options?: Partial<ConstructorParameters<type
     wsRequest: fake.wsRequest,
     onPush(cb: (f: Frame) => void) {
       fake.pushListeners.push(cb)
-      return () => {}
+      return () => {
+        const i = fake.pushListeners.indexOf(cb)
+        if (i >= 0) fake.pushListeners.splice(i, 1)
+      }
     },
     onStateChange(cb: (s: string) => void) {
       fake.stateListeners.push(cb)
-      return () => {}
+      return () => {
+        const i = fake.stateListeners.indexOf(cb)
+        if (i >= 0) fake.stateListeners.splice(i, 1)
+      }
     },
   } as unknown as ConstructorParameters<typeof SyncEngine>[0]['client']
   const engine = new SyncEngine({
@@ -149,10 +155,37 @@ function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; i
   }
 }
 
+// 最后一条消息的时间：信息技术部（21:46）比张伟（16:46）新；项目周会置顶
 const CONVS = [
-  conv({ id: 1101, type: 'group', name: '项目周会', max_seq: 12, read_seq: 12, unread: 0, pinned: true }),
-  conv({ id: 1024, type: 'group', name: '信息技术部', max_seq: 356, read_seq: 353, unread: 3, mention_seq: 340 }),
-  conv({ id: 2048, type: 'direct', peer_user: { id: 17, display_name: '张伟' }, max_seq: 88, read_seq: 88, unread: 0 }),
+  conv({
+    id: 1101,
+    type: 'group',
+    name: '项目周会',
+    max_seq: 12,
+    read_seq: 12,
+    unread: 0,
+    pinned: true,
+    last_msg: msg({ conv_id: 1101, seq: 12, id: '0193f2c4-044d-7000-8000-00000000000c', hlc: encodeHlc({ millis: 1799426760000, counter: 0 }) }),
+  }),
+  conv({
+    id: 1024,
+    type: 'group',
+    name: '信息技术部',
+    max_seq: 356,
+    read_seq: 353,
+    unread: 3,
+    mention_seq: 340,
+    last_msg: msg({ conv_id: 1024, seq: 356, id: '0193f2c4-0400-7000-8000-000000000164', hlc: encodeHlc({ millis: 1799428560000, counter: 1 }) }),
+  }),
+  conv({
+    id: 2048,
+    type: 'direct',
+    peer_user: { id: 17, display_name: '张伟' },
+    max_seq: 88,
+    read_seq: 88,
+    unread: 0,
+    last_msg: msg({ conv_id: 2048, seq: 88, id: '0193f2c4-0800-7000-8000-000000000058', hlc: encodeHlc({ millis: 1799426760000, counter: 5 }) }),
+  }),
 ]
 
 /** 信息技术部会话（1024）可填充到 356 的路由。 */
@@ -185,14 +218,27 @@ beforeEach(() => {
 })
 
 describe('sync.convs 对账', () => {
-  it('替换会话列表，置顶优先排序', async () => {
+  it('替换会话列表，置顶优先，其后按最后一条消息的时间倒序', async () => {
     const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: CONVS } : {}))
     fake.setOnline()
     engine.start()
     await vi.waitFor(async () => expect((await engine.listConversations()).length).toBe(3))
     const list = await engine.listConversations()
-    expect(list.map((c) => c.id)).toEqual([1101, 1024, 2048]) // 置顶的 1101 在前
+    expect(list.map((c) => c.id)).toEqual([1101, 1024, 2048]) // 置顶的 1101 在前；1024 的最后一条比 2048 的新
     expect(await engine.getReadSeq(1024)).toBe(353)
+  })
+
+  it('会话列表按最后一条消息倒序，不按会话内序号；没有消息的排在最后', async () => {
+    const { engine } = makeEngine(() => ({}))
+    const older = msg({ conv_id: 1024, seq: 356, id: '0193f2c4-0400-7000-8000-000000000164', hlc: encodeHlc({ millis: 1799428560000, counter: 0 }) })
+    const newer = msg({ conv_id: 2048, seq: 2, id: '0193f2c4-0800-7000-8000-000000000002', hlc: encodeHlc({ millis: 1799430012000, counter: 0 }) })
+    await engine.store.putConversation(conv({ id: 1024, type: 'group', max_seq: 356, last_msg: older }))
+    await engine.store.putConversation(conv({ id: 2048, type: 'direct', max_seq: 2, last_msg: newer }))
+    await engine.store.putConversation(conv({ id: 3000, type: 'self', max_seq: 0 }))
+    expect((await engine.listConversations()).map((c) => c.id)).toEqual([2048, 1024, 3000])
+    // 1024 消息多（序号大）但最后一条是旧的；它来了新消息才回到最前面
+    await engine.store.putConversation(conv({ id: 1024, type: 'group', max_seq: 357, last_msg: msg({ conv_id: 1024, seq: 357, id: '0193f2c4-0400-7000-8000-000000000165', hlc: encodeHlc({ millis: 1799430060000, counter: 0 }) }) }))
+    expect((await engine.listConversations()).map((c) => c.id)).toEqual([1024, 2048, 3000])
   })
 })
 
@@ -237,7 +283,7 @@ describe('msg.push 与缺口补齐', () => {
 
   it('重复推送（seq 不大于 local_max）丢弃', async () => {
     const { engine, fake } = await startOpened()
-    const localMax = await engine.store.getLocalMaxSeq(1024)!
+    const localMax = (await engine.store.getLocalMaxSeq(1024))!
     fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: localMax - 1, id: 'dup' }) })
     await new Promise((r) => setTimeout(r, 20))
     const list = await engine.store.listMessages(1024)
@@ -327,19 +373,22 @@ describe('event.push', () => {
 })
 
 describe('发送队列', () => {
-  function onlineEngine(route: WsRoute) {
+  /** 上线的引擎；convs 是对账时服务端给的会话列表。 */
+  async function onlineEngine(route: WsRoute, convs: StoredConversation[] = []) {
     const e = makeEngine((t, d) => {
-      if (t === 'sync.convs') return { items: [] }
+      if (t === 'sync.convs') return { items: convs }
       return route(t, d)
     })
     e.fake.setOnline()
     e.engine.start()
+    await e.engine.reconcile()
     return e
   }
+  const seededConv: StoredConversation = { id: 1024, type: 'group', name: '测试群', max_seq: 300, joined_seq: 0, read_seq: 300 }
 
   it('发送成功：状态转已发送，记下服务端 seq/hlc/content，本地 HLC 推进', async () => {
     const sendRes = { seq: 357, hlc: '117942505439232100', created_at: '2027-01-11T02:15:12.345Z', content: { text: 'ok', mentions: [21] } }
-    const { engine, fake } = onlineEngine((t) => (t === 'msg.send' ? sendRes : {}))
+    const { engine, fake } = await onlineEngine((t) => (t === 'msg.send' ? sendRes : {}), [seededConv])
     const states: Array<{ status: string }> = []
     engine.onSendState((s) => states.push({ status: s.status }))
     const id = await engine.sendMessage(1024, 'text', { text: '你好' })
@@ -353,8 +402,21 @@ describe('发送队列', () => {
     expect(stored?.content).toEqual(sendRes.content)
     expect(stored?.local).toBeUndefined()
     // 本地 HLC 被服务端 HLC 推进
-    console.error('dbg clock =', engine.hlc.value(), '| server hlc parse =', parseHlc(sendRes.hlc), '| now() =', parseHlc(engine.hlc.now()))
     expect(compareHlc(parseHlc(engine.hlc.now()), parseHlc(sendRes.hlc))).toBeGreaterThan(0)
+    // 发出这条消息的连接收不到它的 msg.push：会话的最后一条与 max_seq 在这里更新
+    const conv = await engine.getConversation(1024)
+    expect(conv?.max_seq).toBe(357)
+    expect((conv?.last_msg as StoredMessage | undefined)?.id).toBe(id)
+  })
+
+  it('入队后会话列表立刻显示“我：…”，不等服务端确认', async () => {
+    let resolveSend: (v: unknown) => void = () => {}
+    const { engine } = await onlineEngine((t) => (t === 'msg.send' ? new Promise((r) => (resolveSend = r)) : {}), [seededConv])
+    const id = await engine.sendMessage(1024, 'text', { text: '排队中' })
+    const pending = await engine.getConversation(1024)
+    expect((pending?.last_msg as StoredMessage | undefined)?.id).toBe(id)
+    expect((pending?.last_msg as StoredMessage | undefined)?.local?.status).toBe('sending')
+    resolveSend({ seq: 357, hlc: '117942505439232100', created_at: 'x', content: { text: '排队中' } })
   })
 
   it('断网时排队，上线对账后按顺序重发且不重复', async () => {
@@ -379,7 +441,7 @@ describe('发送队列', () => {
   it('永久错误（如被移出）标失败不自动重试，手动重发用同一个 id', async () => {
     let fail = true
     const sends: string[] = []
-    const { engine } = onlineEngine(async (t, d) => {
+    const { engine } = await onlineEngine(async (t, d) => {
       if (t === 'msg.send') {
         sends.push((d as { id: string }).id)
         if (fail) throw new (await import('./ws')).WsRequestError('not_member', '你已被移出该群聊')
@@ -404,7 +466,7 @@ describe('发送队列', () => {
     vi.useFakeTimers()
     try {
       let calls = 0
-      const { engine } = onlineEngine(async (t, d) => {
+      const { engine } = await onlineEngine(async (t, d) => {
         if (t === 'msg.send') {
           calls += 1
           if (calls === 1) throw new (await import('./ws')).WsRequestError('rate_limited', '发送太快', { retry_after: 3 })
@@ -429,7 +491,7 @@ describe('发送队列', () => {
     vi.useFakeTimers()
     try {
       const sends: string[] = []
-      const { engine } = onlineEngine((t, d) => {
+      const { engine } = await onlineEngine((t, d) => {
         if (t === 'msg.send') {
           sends.push((d as { id: string }).id)
           return new Promise(() => {}) // 永不响应
@@ -475,5 +537,51 @@ describe('撤回', () => {
     const after = await engine.store.getMessage(1024, target.id)
     expect(after?.content).toBeUndefined()
     expect(after?.recalled?.by).toBe(9)
+  })
+
+  it('收到群管理员撤回别人的 recall 事件：原消息标记为撤回，撤回人是 actor_id', async () => {
+    const { engine, fake } = await startOpened()
+    const targetId = `0193f2c4-0400-7000-8000-${String(354).padStart(12, '0')}`
+    fake.push({
+      t: 'msg.push',
+      d: msg({
+        conv_id: 1024,
+        seq: 357,
+        id: uuid7(),
+        sender_kind: 'system',
+        sender_id: 0,
+        kind: 'system',
+        content: { event: 'recall', actor_kind: 'user', actor_id: 21, msg_id: targetId, msg_sender_id: 17 },
+      }),
+    })
+    await vi.waitFor(async () => {
+      const recalled = await engine.store.getMessage(1024, targetId)
+      expect(recalled?.recalled?.by).toBe(21)
+      expect(recalled?.content).toBeUndefined()
+    })
+  })
+})
+
+describe('stop', () => {
+  it('登出后退订推送、清空本地状态，之后到达的推送不再入库；换账号重新 start 按新用户对账', async () => {
+    const ctx = makeEngine(filledRoute())
+    ctx.fake.setOnline()
+    ctx.engine.start()
+    await ctx.engine.openConversation(1024)
+    expect((await ctx.engine.listConversations()).length).toBe(1)
+    ctx.engine.stop()
+    expect(await ctx.engine.listConversations()).toHaveLength(0)
+    expect(ctx.fake.pushListeners).toHaveLength(0)
+    expect(ctx.fake.stateListeners).toHaveLength(0)
+    ctx.fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: 357, id: uuid7(), sender_id: 21 }) })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(await ctx.engine.store.getConversation(1024)).toBeUndefined()
+    // 换账号重新登录：只订阅一次，对账后列表恢复
+    ctx.fake.user = { id: 21 }
+    ctx.engine.start()
+    ctx.engine.start()
+    expect(ctx.fake.pushListeners).toHaveLength(1)
+    await ctx.engine.reconcile()
+    expect((await ctx.engine.listConversations()).length).toBe(1)
   })
 })

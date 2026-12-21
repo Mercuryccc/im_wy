@@ -1,0 +1,66 @@
+/*
+ * 桌面端窗口框架（frames.html 的 css-common + css-desk），由原型逐字提取。
+ * 结构：.win（外框）> .tbar（标题栏 40）+ .wbody > .rail（导航栏 72）+ .cl（二级栏 340）+ .sheet（内嵌工作区）
+ *       > .pane（头部 .pnh 64 + 内容 .pnb）+ .info（右侧信息栏 320）。
+ * 与原型的差别：.win 高度由固定的 1080px 改为铺满窗口；去掉只在预览里用到的 1K/2K/4K 画布与 .k1/.k2 规则，
+ * 2K 宽度下的加宽规则（.t2k）由界面在视口宽度 ≥ 2200 时给 .win 加类名来启用。
+ */
+/* ===== frames.html · css-common ===== */
+.mk{flex:none;display:flex}
+/* 模式切换（标题栏 / 后台页头）：浅色时显示月亮、aria-label「切换到深色模式」；深色时显示太阳、「切换到浅色模式」 */
+.mode{flex:none;width:28px;height:28px;padding:0;border:0;border-radius:var(--r-ctl-sm);background:var(--gs);color:var(--ink2);display:flex;align-items:center;justify-content:center}
+/* 内嵌工作区：外框里唯一的「纸」。里面需要浮层（抽屉、遮罩）时直接 position:absolute */
+.sheet{position:relative;flex:1;min-width:0;min-height:0;display:flex;margin:0 8px 8px 0;border-radius:var(--r-sheet);overflow:hidden;background:var(--sheet);box-shadow:0 0 0 1px var(--sheet-ln),var(--sheet-sh)}
+
+/* ===== frames.html · css-desk ===== */
+.win{position:relative;width:100%;height:100vh;display:flex;flex-direction:column;overflow:hidden;background:var(--frame)}
+/* 标题栏 40：标识 28（与导航栏中线对齐）· 居中全局搜索（Ctrl K）· 模式切换 · 窗口按钮 */
+.tbar{flex:0 0 40px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.tbar .mk{justify-self:start;padding-left:22px}
+.gs{width:440px;height:28px;padding:0 4px 0 12px;border-radius:var(--r-ctl-sm);background:var(--gs);display:flex;align-items:center;gap:8px;color:var(--ink3);font-size:13px;line-height:20px}
+.t2k .gs{width:480px}
+.gs kbd{margin-left:auto}
+.tr{justify-self:end;display:flex;align-items:center}
+.tr .mode{margin-right:12px}
+.wcs{display:flex}
+.wc{width:46px;height:40px;display:flex;align-items:center;justify-content:center;color:var(--ink2)}
+.wbody{flex:1;min-height:0;display:flex}
+/* 导航栏 72：当前页 = 浮起胶囊（浅色白底蓝字，深色 #1C1C1F 亮蓝字） */
+.rail{flex:0 0 72px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 0 16px}
+.ri{position:relative;width:56px;height:56px;border-radius:var(--r-nav);color:var(--ink2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;line-height:16px}
+.ri[aria-current]{background:var(--pill);color:var(--on-pill);font-weight:500;box-shadow:var(--pill-sh)}
+.ri .bdg{position:absolute;top:-4px;right:-4px;box-shadow:0 0 0 2px var(--frame)}
+.rail .fill{flex:1}
+.conn{display:flex;align-items:center;gap:8px;color:var(--ink3);font-size:12px;line-height:16px;margin:4px 0 8px}
+.conn i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-ring)}
+.me{position:relative}
+.me::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--frame)}
+/* 二级栏（可选）：会话列表、通讯录树、文件夹等，340（2K 400），在外框上，不在 sheet 里 */
+.cl{flex:0 0 340px;min-width:0;min-height:0;display:flex;flex-direction:column;padding:0 8px}
+.t2k .cl{flex-basis:400px}
+.clh{flex:none;padding:12px 4px 12px 8px;display:flex;flex-direction:column;gap:12px}
+.clt{height:32px;display:flex;align-items:center;justify-content:space-between}
+.clt h1{margin:0;font-size:22px;line-height:30px;font-weight:700;letter-spacing:.02em;display:flex;align-items:baseline;gap:8px}
+.clt h1 small{font-size:12px;line-height:18px;font-weight:400;letter-spacing:0;color:var(--ink3)}
+.cv{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:2px}
+/* 二级栏通用行（会话行见 ModeLight 的 .ci）：当前项 = 浮起白卡 + 左侧 3px 蓝条 */
+.cli{position:relative;flex:none;height:56px;padding:0 12px;border:1px solid transparent;border-radius:var(--r-card);display:flex;align-items:center;gap:12px;color:var(--ink);font-size:14px;line-height:22px}
+.cli[aria-current]{background:var(--sel);border-color:var(--sel-ln);box-shadow:var(--sel-sh);font-weight:500}
+.cli[aria-current]::before{content:"";position:absolute;left:-1px;top:14px;width:3px;height:26px;border-radius:0 3px 3px 0;background:var(--link)}
+.cli>svg{flex:none;color:var(--ink3)}
+.cli .bdg{margin-left:auto}
+/* sheet 里的主区域：头部 64（标题 18/24 + 说明 12/18 + 操作）+ 内容（内边距 24，2K 32） */
+.pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.pnh{flex:0 0 64px;padding:0 16px 0 24px;border-bottom:1px solid var(--hl);display:flex;align-items:center;gap:12px}
+.pnh .tt{flex:1;min-width:0;display:flex;flex-direction:column}
+.pnh h2{margin:0;display:flex;align-items:center;gap:8px;font-size:18px;line-height:24px;font-weight:700;letter-spacing:.01em}
+.pnh p{margin:0;font-size:12px;line-height:18px;color:var(--ink3)}
+.pnh .act{flex:none;display:flex;align-items:center;gap:8px}
+.pnb{flex:1;min-height:0;overflow:auto;padding:24px;display:flex;flex-direction:column;gap:16px}
+.t2k .pnb{padding:32px}
+/* sheet 里的右侧信息栏（可选）：320（2K 360），底色 --side，左细线 */
+.info{flex:0 0 320px;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--side);border-left:1px solid var(--hl)}
+.t2k .info{flex-basis:360px}
+.inh{flex:0 0 64px;padding:0 12px 0 20px;border-bottom:1px solid var(--hl);display:flex;align-items:center;justify-content:space-between}
+.inh h2{margin:0;font-size:16px;line-height:24px;font-weight:700}
+.ibody{flex:1;min-height:0;overflow:hidden;padding:16px;display:flex;flex-direction:column;gap:12px}

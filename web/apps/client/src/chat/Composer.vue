@@ -1,0 +1,581 @@
+<script setup lang="ts">
+/**
+ * 输入区（原型 ModeLight 的 .cmp / .cbox + ChatActions 的引用条）：
+ * - 文字消息，最多 5000 字（messages.md）；表情是 Unicode 字符，由表情面板插入；
+ * - 群里输入 @ 弹出成员选择，选中后插入“@姓名 ”并记下被 @ 的人（以 mentions 为准，messages.md）；
+ *   “所有人”只有群主和群管理员能选；
+ * - 引用回复：消息菜单里点“引用回复”后显示引用条，发送时带上；
+ * - 发送方式在个人设置里切换：Enter 发送（Shift + Enter 换行）或 Ctrl + Enter 发送（Enter 换行）；
+ *   输入法组字过程中的回车不发送。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { ConvMember } from '@im/protocol'
+import ImFace from '../components/ImFace.vue'
+import ImIcon from '../components/ImIcon.vue'
+import ImPop from '../components/ImPop.vue'
+import type { MessageVM } from './rows'
+
+const MAX_LEN = 5000
+const MAX_HEIGHT = 176
+
+/** 表情面板里的表情：常用的一组 Unicode 字符，不引入图片资源。 */
+const EMOJIS = [
+  '😀', '😄', '🙂', '😉', '😊', '😍', '🤔', '😎', '😴', '🤗',
+  '😭', '😤', '😡', '😱', '🤯', '🥳', '👍', '👎', '👌', '✋',
+  '👏', '🙏', '💪', '🤝', '❤️', '💔', '✨', '🔥', '🎉', '🏁',
+  '✅', '❌', '⚠️', '❗', '❓', '📌', '📎', '📅', '⏰', '☕',
+]
+
+interface Candidate {
+  key: string
+  userId?: number
+  name: string
+  all?: boolean
+}
+
+const props = defineProps<{
+  /** 可以 @ 的成员（群聊）；单聊、应用会话为空。 */
+  members: ConvMember[]
+  nameOf: (id: number) => string | undefined
+  avatarOf: (userId: number) => number | undefined
+  /** 群主和群管理员可以 @所有人。 */
+  canMentionAll: boolean
+  /** 引用回复的消息；没有引用时为 null。 */
+  quote: MessageVM | null
+  sendKey: 'enter' | 'ctrl-enter'
+}>()
+
+const emit = defineEmits<{
+  send: [text: string, opts: { mentions: number[]; mentionAll: boolean }]
+  cancelQuote: []
+  /** 由后续交付项接入的功能（发送文件、截图、聊天记录、AI 写作）。 */
+  pending: [label: string]
+}>()
+
+const ta = ref<HTMLTextAreaElement>()
+const text = ref('')
+const mentions = ref<number[]>([])
+const mentionAll = ref(false)
+const emojiOpen = ref(false)
+/** 正在输入的 @：起点、已输入的部分、高亮的候选项。 */
+const picker = ref<{ start: number; query: string; index: number } | null>(null)
+const caretLeft = ref(16)
+
+const canSend = computed(() => !!text.value.trim())
+const placeholder = computed(() =>
+  props.sendKey === 'enter'
+    ? '输入消息，Enter 发送，Shift + Enter 换行，@ 提及成员'
+    : '输入消息，Ctrl + Enter 发送，Enter 换行，@ 提及成员',
+)
+
+const candidates = computed<Candidate[]>(() => candidatesFor(picker.value?.query ?? ''))
+
+/** 名字里含有已输入部分的成员；“所有人”排在最前（只有群主和群管理员能选）。 */
+function candidatesFor(query: string): Candidate[] {
+  const q = query.toLowerCase()
+  const list: Candidate[] = props.members
+    .filter((m) => !m.disabled && m.user.display_name.toLowerCase().includes(q))
+    .map((m) => ({ key: `u${m.user.id}`, userId: m.user.id, name: m.user.display_name }))
+  if (props.canMentionAll && '所有人'.includes(q)) list.unshift({ key: 'all', name: '所有人', all: true })
+  return list.slice(0, 50)
+}
+
+function autoGrow(): void {
+  const el = ta.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`
+}
+
+/** 量出光标在输入框里的横向位置（用同字体、同宽度的影子元素），@ 面板贴着光标弹出。 */
+function measureCaretX(upTo: number): number {
+  const el = ta.value
+  if (!el) return 16
+  const mirror = document.createElement('div')
+  mirror.setAttribute('aria-hidden', 'true')
+  const style = getComputedStyle(el)
+  mirror.style.cssText = `position:absolute;top:0;left:-9999px;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;width:${el.clientWidth}px;font:${style.font};letter-spacing:${style.letterSpacing};padding:${style.padding};border:0;`
+  mirror.textContent = text.value.slice(0, upTo)
+  const mark = document.createElement('span')
+  mark.textContent = '|'
+  mirror.appendChild(mark)
+  document.body.appendChild(mirror)
+  const x = Math.min(mark.offsetLeft, el.clientWidth - 120)
+  mirror.remove()
+  return 16 + Math.max(0, x)
+}
+
+function detectAt(): void {
+  const el = ta.value
+  if (!el || !props.members.length) {
+    picker.value = null
+    return
+  }
+  const caret = el.selectionStart
+  const before = text.value.slice(0, caret)
+  const at = before.lastIndexOf('@')
+  // “@”要在行首或空格之后，“@”和光标之间只有名字的一部分
+  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]!))) {
+    picker.value = null
+    return
+  }
+  const query = before.slice(at + 1)
+  if (/[\r\n]/.test(query) || query.length > 20) {
+    picker.value = null
+    return
+  }
+  if (!candidatesFor(query).length) {
+    picker.value = null
+    return
+  }
+  const index = Math.min(picker.value?.index ?? 0, candidatesFor(query).length - 1)
+  picker.value = { start: at, query, index }
+  caretLeft.value = measureCaretX(at)
+}
+
+/** 正文里已经没有“@姓名”的，从被 @ 的人里去掉。 */
+function syncMentions(): void {
+  const body = text.value
+  mentions.value = mentions.value.filter((id) => body.includes(`@${props.nameOf(id) ?? ''}`))
+  if (mentionAll.value && !body.includes('@所有人')) mentionAll.value = false
+}
+
+function onInput(): void {
+  syncMentions()
+  autoGrow()
+  detectAt()
+}
+
+function pick(c: Candidate): void {
+  const el = ta.value
+  const p = picker.value
+  if (!el || !p) return
+  const caret = el.selectionStart
+  const insert = c.all ? '@所有人 ' : `@${c.name} `
+  text.value = text.value.slice(0, p.start) + insert + text.value.slice(caret)
+  if (c.all) mentionAll.value = true
+  else if (c.userId !== undefined) mentions.value = [...new Set([...mentions.value, c.userId])]
+  picker.value = null
+  nextTick(() => {
+    el.focus()
+    const pos = p.start + insert.length
+    el.setSelectionRange(pos, pos)
+    autoGrow()
+  })
+}
+
+function move(delta: number): void {
+  const p = picker.value
+  if (!p) return
+  const n = candidates.value.length
+  p.index = (p.index + delta + n) % n
+}
+
+function insertEmoji(emoji: string): void {
+  const el = ta.value
+  if (!el) return
+  const start = el.selectionStart
+  const end = el.selectionEnd
+  text.value = text.value.slice(0, start) + emoji + text.value.slice(end)
+  emojiOpen.value = false
+  nextTick(() => {
+    el.focus()
+    const pos = start + emoji.length
+    el.setSelectionRange(pos, pos)
+    autoGrow()
+  })
+}
+
+function onKeydown(e: KeyboardEvent): void {
+  // 输入法正在组字：回车是确认候选词，不处理
+  if (e.isComposing || e.keyCode === 229) return
+  if (picker.value) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      move(e.key === 'ArrowDown' ? 1 : -1)
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      const hit = candidates.value[picker.value.index]
+      if (hit) pick(hit)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      picker.value = null
+      return
+    }
+  }
+  const enter = e.key === 'Enter' && !e.shiftKey
+  const shouldSend = props.sendKey === 'enter' ? enter && !e.ctrlKey && !e.metaKey && !e.altKey : enter && (e.ctrlKey || e.metaKey)
+  if (shouldSend) {
+    e.preventDefault()
+    send()
+  }
+}
+
+function send(): void {
+  const body = text.value.trim()
+  if (!body) return
+  emit('send', body, { mentions: [...mentions.value], mentionAll: mentionAll.value })
+  text.value = ''
+  mentions.value = []
+  mentionAll.value = false
+  picker.value = null
+  nextTick(autoGrow)
+}
+
+function setText(value: string): void {
+  text.value = value
+  syncMentions()
+  nextTick(() => {
+    autoGrow()
+    ta.value?.focus()
+  })
+}
+
+/** 点“@”按钮：在光标处插入“@”并弹出成员选择。 */
+function typeAt(): void {
+  const el = ta.value
+  if (!el) return
+  const start = el.selectionStart
+  const needsSpace = start > 0 && !/\s/.test(text.value[start - 1]!)
+  text.value = text.value.slice(0, start) + (needsSpace ? ' @' : '@') + text.value.slice(start)
+  nextTick(() => {
+    const pos = start + (needsSpace ? 2 : 1)
+    el.focus()
+    el.setSelectionRange(pos, pos)
+    detectAt()
+  })
+}
+
+function onDocumentPointer(e: PointerEvent): void {
+  if (picker.value && !(e.composedPath() as Node[]).some((n) => n instanceof HTMLElement && (n.classList.contains('at-panel') || n === ta.value))) {
+    picker.value = null
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointer, true)
+  autoGrow()
+})
+
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer, true))
+
+defineExpose({ setText, focus: () => ta.value?.focus() })
+</script>
+
+<template>
+  <div class="cmp">
+    <div class="cbox">
+      <div
+        v-if="quote"
+        class="qbar"
+      >
+        <ImIcon
+          name="quote"
+          :size="16"
+        />
+        <span class="ell"><b>回复 {{ quote.senderName }}：</b>{{ quote.text.length > 60 ? `${quote.text.slice(0, 60)}…` : quote.text }}</span>
+        <button
+          type="button"
+          class="ib sm"
+          aria-label="取消引用"
+          @click="emit('cancelQuote')"
+        >
+          <ImIcon
+            name="close"
+            :size="16"
+          />
+        </button>
+      </div>
+      <label
+        class="sr"
+        for="composer"
+      >输入消息</label>
+      <textarea
+        id="composer"
+        ref="ta"
+        v-model="text"
+        rows="1"
+        :placeholder="placeholder"
+        :maxlength="MAX_LEN"
+        autocomplete="off"
+        @input="onInput"
+        @keydown="onKeydown"
+        @click="detectAt"
+        @blur="syncMentions"
+      />
+
+      <div
+        v-if="picker"
+        class="menu at-panel"
+        role="listbox"
+        aria-label="选择要 @ 的人"
+        :style="{ left: `${caretLeft}px` }"
+      >
+        <button
+          v-for="(c, i) in candidates"
+          :key="c.key"
+          type="button"
+          role="option"
+          :aria-selected="i === picker.index"
+          :class="{ hv: i === picker.index }"
+          @mousedown.prevent
+          @click="pick(c)"
+        >
+          <template v-if="c.all">
+            <ImIcon
+              name="notice-horn"
+              :size="16"
+            />所有人
+            <span class="at-all">群主和群管理员可用</span>
+          </template>
+          <template v-else>
+            <ImFace
+              :name="c.name"
+              :size="20"
+              :user="{ id: c.userId ?? 0, avatar_ver: avatarOf(c.userId ?? 0) }"
+            />
+            {{ c.name }}
+          </template>
+        </button>
+      </div>
+
+      <div class="tools">
+        <ImPop
+          :open="emojiOpen"
+          placement="top-start"
+          label="表情"
+          @close="emojiOpen = false"
+        >
+          <template #trigger>
+            <button
+              type="button"
+              class="ib"
+              aria-label="表情"
+              aria-haspopup="dialog"
+              :aria-expanded="emojiOpen"
+              @click="emojiOpen = !emojiOpen"
+            >
+              <ImIcon
+                name="emoji"
+                :size="20"
+              />
+            </button>
+          </template>
+          <div
+            class="emoji-panel"
+            role="dialog"
+            aria-label="表情"
+          >
+            <button
+              v-for="e in EMOJIS"
+              :key="e"
+              type="button"
+              class="emoji"
+              :aria-label="e"
+              @mousedown.prevent
+              @click="insertEmoji(e)"
+            >
+              {{ e }}
+            </button>
+          </div>
+        </ImPop>
+        <button
+          v-if="members.length"
+          type="button"
+          class="ib"
+          aria-label="提及成员"
+          title="提及成员"
+          @click="typeAt"
+        >
+          <span class="at-sign">@</span>
+        </button>
+        <button
+          type="button"
+          class="ib"
+          aria-label="发送文件"
+          title="发送文件"
+          @click="emit('pending', '发送文件')"
+        >
+          <ImIcon
+            name="send-file"
+            :size="20"
+          />
+        </button>
+        <button
+          type="button"
+          class="ib"
+          aria-label="截图"
+          title="截图"
+          @click="emit('pending', '截图')"
+        >
+          <ImIcon
+            name="screenshot"
+            :size="20"
+          />
+        </button>
+        <button
+          type="button"
+          class="ib"
+          aria-label="聊天记录"
+          title="聊天记录"
+          @click="emit('pending', '聊天记录')"
+        >
+          <ImIcon
+            name="history"
+            :size="20"
+          />
+        </button>
+        <span class="sp" />
+        <button
+          type="button"
+          class="btn btn-soft"
+          @click="emit('pending', 'AI 写作')"
+        >
+          <ImIcon
+            name="spark"
+            :size="16"
+          />
+          AI 写作
+        </button>
+        <button
+          type="button"
+          class="btn btn-p"
+          :disabled="!canSend"
+          @click="send"
+        >
+          发送
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.cmp {
+  flex: none;
+  padding: 4px 24px 20px;
+}
+.cbox {
+  position: relative;
+  padding: 12px 12px 8px 16px;
+  border: 1px solid var(--cbox-ln);
+  border-radius: var(--r-card);
+  background: var(--cbox);
+  box-shadow: var(--cbox-sh);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cbox textarea {
+  width: 100%;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: none;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+  outline: none;
+  overflow-y: auto;
+}
+.cbox textarea::placeholder {
+  color: var(--ink3);
+}
+.qbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px -4px 0 -8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: var(--r-ctl-sm);
+  background: var(--bub);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink2);
+}
+.qbar > :first-child {
+  flex: none;
+  color: var(--ink3);
+}
+.qbar > span {
+  flex: 1;
+  min-width: 0;
+}
+.qbar b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -8px;
+}
+.tools .ib {
+  color: var(--ink3);
+}
+.tools .sp {
+  flex: 1;
+}
+.tools .btn {
+  margin-right: 4px;
+}
+.tools .btn-p {
+  width: 84px;
+  margin-right: 0;
+}
+.at-sign {
+  font-size: 17px;
+  line-height: 1;
+  font-weight: 500;
+}
+/* @ 成员选择：贴着光标，在输入框上方 */
+.at-panel {
+  position: absolute;
+  bottom: calc(100% - 8px);
+  z-index: 5;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.at-panel > button {
+  height: 36px;
+}
+.at-panel > button > :first-child {
+  margin: 0 6px 0 4px;
+}
+.at-all {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+/* 表情面板：8 列 */
+.emoji-panel {
+  width: 304px;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+}
+.emoji {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctl-sm);
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.emoji:hover {
+  background: var(--hv);
+}
+</style>

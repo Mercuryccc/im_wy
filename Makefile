@@ -9,7 +9,7 @@ SHELL := bash
 
 COMPOSE := docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env
 
-.PHONY: help dev stub deps-up deps-down gen check-gen lint test desktop-dev desktop-lint desktop-check web-dev web-admin-dev web-lint web-test web-build release
+.PHONY: help dev stub deps-up deps-down gen check-gen lint test desktop-dev desktop-lint desktop-check web-dev web-admin-dev web-lint web-typecheck web-test web-build release
 
 help: ## 列出可用命令
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -52,6 +52,9 @@ web-admin-dev: ## 起管理后台 dev server（apps/admin，127.0.0.1:5174）
 
 web-lint: ## 前端代码检查（ESLint）
 	cd web && pnpm run lint
+
+web-typecheck: ## 前端类型检查（有 typecheck 脚本的包；应用的类型检查随 pnpm run build）
+	cd web && pnpm run typecheck
 
 web-test: ## 前端单元测试（Vitest）
 	cd web && pnpm run test

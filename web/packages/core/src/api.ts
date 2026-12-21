@@ -16,103 +16,61 @@ import type {
   AuthRefreshResponse,
   AuthRegisterDeptListResponse,
   AuthRegisterRequest,
-  AuthRegisterUpdateRequest,
   AuthRegistration,
   AuthRegisterStatusRequest,
-  ErrorBody,
+  AuthRegisterUpdateRequest,
 } from '@im/protocol'
+import { RestClient, type FetchLike } from './rest'
 
-/** REST/WebSocket 失败的统一错误；客户端只按 code 判断，msg 可直接展示。 */
-export class ApiError extends Error {
-  readonly code: string
-  readonly msg: string
-  readonly details: Record<string, unknown>
-  readonly status: number
+// ApiError、FetchLike 定义在 rest.ts（全部接口组共用）；这里转出以保持原有导入路径
+export { ApiError, type FetchLike } from './rest'
 
-  constructor(status: number, code: string, msg: string, details?: Record<string, unknown>) {
-    super(msg)
-    this.name = 'ApiError'
-    this.status = status
-    this.code = code
-    this.msg = msg
-    this.details = details ?? {}
-  }
-}
-
-export interface FetchLike {
-  (input: string, init?: RequestInit): Promise<Response>
-}
-
+/** 账号接口：请求规则在 RestClient（其余接口组同样基于它）。 */
 export class AuthApi {
-  private base: string
-  private fetcher: FetchLike
-  private getToken: () => string | undefined
+  private readonly rest: RestClient
 
   constructor(options?: { base?: string; fetcher?: FetchLike; getToken?: () => string | undefined }) {
-    this.base = options?.base ?? '/api/v1/auth'
-    this.fetcher = options?.fetcher ?? ((input, init) => fetch(input, init))
-    this.getToken = options?.getToken ?? (() => undefined)
-  }
-
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const token = this.getToken()
-    const res = await this.fetcher(`${this.base}${path}`, {
-      method,
-      credentials: 'include',
-      headers: {
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-    if (res.status === 204) return undefined as T
-    const text = await res.text()
-    const parsed: unknown = text ? JSON.parse(text) : undefined
-    if (!res.ok) {
-      const err = (parsed as ErrorBody | undefined)?.err
-      throw new ApiError(res.status, err?.code ?? 'internal', err?.msg ?? `请求失败（${res.status}）`, err?.details)
-    }
-    return parsed as T
+    this.rest = new RestClient({ base: options?.base ?? '/api/v1/auth', fetcher: options?.fetcher, getToken: options?.getToken })
   }
 
   login(req: AuthLoginRequest): Promise<AuthLoginResponse> {
-    return this.request('POST', '/login', req)
+    return this.rest.post('/login', req)
   }
 
   /** 浏览器端不传参（无请求体，刷新令牌在 Cookie 里）；桌面端带 refresh_token + device_id。 */
   refresh(req?: AuthRefreshRequest): Promise<AuthRefreshResponse> {
-    return this.request('POST', '/refresh', req)
+    return this.rest.post('/refresh', req)
   }
 
   async logout(): Promise<void> {
-    await this.request('POST', '/logout')
+    await this.rest.post('/logout')
   }
 
   me(): Promise<AuthMeResponse> {
-    return this.request('GET', '/me')
+    return this.rest.get('/me')
   }
 
   changePassword(req: AuthChangePasswordRequest): Promise<void> {
-    return this.request('POST', '/password', req)
+    return this.rest.post('/password', req)
   }
 
   passwordPolicy(): Promise<AuthPasswordPolicy> {
-    return this.request('GET', '/password-policy')
+    return this.rest.get('/password-policy')
   }
 
   registerDepartments(): Promise<AuthRegisterDeptListResponse> {
-    return this.request('GET', '/register/departments')
+    return this.rest.get('/register/departments')
   }
 
   register(req: AuthRegisterRequest): Promise<AuthRegistration> {
-    return this.request('POST', '/register', req)
+    return this.rest.post('/register', req)
   }
 
   registerStatus(req: AuthRegisterStatusRequest): Promise<AuthRegistration> {
-    return this.request('POST', '/register/status', req)
+    return this.rest.post('/register/status', req)
   }
 
   registerUpdate(req: AuthRegisterUpdateRequest): Promise<AuthRegistration> {
-    return this.request('PUT', '/register', req)
+    return this.rest.put('/register', req)
   }
 }

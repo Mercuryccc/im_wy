@@ -9,8 +9,11 @@
  * - 到期前 5 分钟自动刷新；401/unauthorized 时先刷新一次再重试由调用方决定；
  * - 首次登录强制改密：must_change_password 状态下只允许改密与登出。
  */
-import type { AuthLoginResponse, AuthUser, AuthPasswordPolicy, Frame } from '@im/protocol'
-import { ApiError, AuthApi, type FetchLike } from './api'
+import type { AuthLoginResponse, AuthRole, AuthUser, AuthPasswordPolicy, Frame, WSAuthResponse } from '@im/protocol'
+import { AuthApi, type FetchLike } from './api'
+import { ConvApi } from './conv-api'
+import { OrgApi } from './org-api'
+import { ApiError, RestClient } from './rest'
 import { createRuntime, type Runtime } from './runtime'
 import { WsTransport, type KickedInfo, type WsStatus } from './ws'
 
@@ -69,8 +72,16 @@ export interface ImClient {
   /** 会话失效（刷新失败/盗用吊销）：UI 回登录页。 */
   onSessionExpired(cb: Listener<void>): () => void
   readonly user: AuthUser | undefined
+  /** 本人 /auth/me 的角色（sysadmin、dept_admin；普通用户为空）；登录后与恢复会话时自动填充。 */
+  readonly roles: AuthRole[]
   readonly connection: WsStatus | undefined
   readonly api: AuthApi
+  /** 其余接口组共用的 REST 入口（/api/v1）；新模块在这里加自己的接口组。 */
+  readonly rest: RestClient
+  /** 会话与群管理（convs.md）。 */
+  readonly convs: ConvApi
+  /** 通讯录、个人资料与在线状态（org.md）。 */
+  readonly org: OrgApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
   logout(): Promise<void>
@@ -78,6 +89,8 @@ export interface ImClient {
   passwordPolicy(): Promise<AuthPasswordPolicy>
   wsRequest(t: string, d?: unknown): Promise<unknown>
   onPush(cb: Listener<Frame>): () => void
+  /** 按服务端时钟校正过的当前时间（毫秒）：auth 的 server_time 与本机的偏差；撤回剩余时间用它估算。 */
+  serverNow(): number
 }
 
 export function createClient(options: CreateClientOptions): ImClient {
@@ -91,13 +104,13 @@ export function createClient(options: CreateClientOptions): ImClient {
   let deviceId: string | undefined
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> | undefined
+  /** 本机时间减服务端时间（毫秒）；auth 成功后更新。 */
+  let serverOffsetMs = 0
+  const roles: AuthRole[] = []
 
-  const api =
-    options.api ??
-    new AuthApi({
-      fetcher: options.fetcher,
-      getToken: () => accessToken,
-    })
+  const getToken = (): string | undefined => accessToken
+  const rest = new RestClient({ fetcher: options.fetcher, getToken })
+  const api = options.api ?? new AuthApi({ fetcher: options.fetcher, getToken })
 
   const stateEvents = emitter<ImState>()
   let stateValue: ImState = 'anonymous'
@@ -140,6 +153,8 @@ export function createClient(options: CreateClientOptions): ImClient {
     user = undefined
     mustChange = false
     accessToken = undefined
+    roles.length = 0
+    serverOffsetMs = 0
     if (refreshTimer) clearTimeout(refreshTimer)
     refreshTimer = undefined
     transport.stop()
@@ -199,6 +214,11 @@ export function createClient(options: CreateClientOptions): ImClient {
       clearSession()
       onKickedEvent.emit(info)
     },
+    onReady: (d) => {
+      const serverTime = (d as Partial<WSAuthResponse> | undefined)?.server_time
+      const parsed = serverTime ? Date.parse(serverTime) : Number.NaN
+      if (!Number.isNaN(parsed)) serverOffsetMs = Date.now() - parsed
+    },
     onAuthFailed: async () => {
       // 令牌过期：刷新一次；浏览器端 Cookie 有效就拿到新令牌，失败则回登录页
       if (!accessToken) await doRefresh()
@@ -241,7 +261,11 @@ export function createClient(options: CreateClientOptions): ImClient {
     get connection(): WsStatus | undefined {
       return wsStatus
     },
+    roles,
     api,
+    rest,
+    convs: new ConvApi(rest),
+    org: new OrgApi(rest),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
@@ -257,6 +281,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         setState('must-change-password')
         return 'must-change-password'
       }
+      void loadRoles()
       connectWs()
       return 'ok'
     },
@@ -273,6 +298,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         if (accessToken) {
           const me = await api.me()
           user = { id: me.id, username: me.username, display_name: me.display_name }
+          roles.splice(0, roles.length, ...me.roles)
           connectWs()
           return 'ok'
         }
@@ -280,6 +306,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       }
       const me = await api.me()
       user = { id: me.id, username: me.username, display_name: me.display_name }
+      roles.splice(0, roles.length, ...me.roles)
       connectWs()
       return 'ok'
     },
@@ -305,6 +332,8 @@ export function createClient(options: CreateClientOptions): ImClient {
 
     wsRequest: (t, d) => transport.request(t, d),
     onPush: (cb) => pushEvents.on(cb),
+
+    serverNow: () => Date.now() - serverOffsetMs,
   }
 
   function applyLogin(res: AuthLoginResponse): void {
@@ -312,6 +341,16 @@ export function createClient(options: CreateClientOptions): ImClient {
     mustChange = res.must_change_password
     persistDeviceId(res.device_id)
     setTokens(res)
+  }
+
+  /** 取 /auth/me 的角色（登录响应里没有）；失败不影响登录，只是不显示“管理后台”入口。 */
+  async function loadRoles(): Promise<void> {
+    try {
+      const me = await api.me()
+      roles.splice(0, roles.length, ...me.roles)
+    } catch {
+      /* 忽略 */
+    }
   }
 
   return client

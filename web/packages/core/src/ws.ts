@@ -168,7 +168,10 @@ export class WsTransport {
       const id = this.nextId++
       const entry: PendingEntry = {
         auth: true,
-        resolve: () => this.onAuthOk(),
+        resolve: () => {
+          clearTimeout(entry.timer) // 成功后撤掉超时：留着的话 10 秒后会把正常的连接关掉再重连
+          this.onAuthOk()
+        },
         reject: () => {
           /* auth 被拒：服务端随后以 4001 关闭，走 onclose 分支刷新重连 */
         },

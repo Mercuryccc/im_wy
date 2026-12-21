@@ -3,6 +3,8 @@ import { createClient, createRuntime, detectRuntime } from './index'
 import { MockSocket } from './test-socket'
 import { mockFetch, loginOkBody } from './test-fetch'
 
+const mockSocketFactory = (url: string) => new MockSocket(url) as unknown as WebSocket
+
 beforeEach(() => {
   MockSocket.instances.length = 0
   vi.restoreAllMocks()
@@ -19,35 +21,50 @@ describe('运行时检测', () => {
 describe('登录与连接', () => {
   it('登录成功后建立 WebSocket，auth 是第一帧，res 到达后转 online', async () => {
     vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
-    const client = createClient({ clientVersion: '0.1.0', socketFactory: (url) => new MockSocket(url) })
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
     const states: string[] = []
     client.onStateChange((s) => states.push(s))
     await expect(client.login('IT0021', 'Test1234')).resolves.toBe('ok')
     expect(client.user?.username).toBe('IT0021')
 
-    const socket = MockSocket.instances.at(-1)
+    const socket = MockSocket.instances.at(-1)!
     expect(socket).toBeDefined()
-    socket!.open() // 传输层等 socket 握手完成后才发 auth
+    socket.open() // 传输层等 socket 握手完成后才发 auth
     // auth 是第一帧，带令牌、设备 ID 与客户端版本
-    const authFrame = socket!.sent[0]
+    const authFrame = socket.sent[0]!
+    const auth = authFrame.d as { token: string; client_version: string; device_id?: string }
     expect(authFrame.t).toBe('auth')
-    expect(authFrame.d.token).toMatch(/^at_/)
-    expect(authFrame.d.client_version).toBe('0.1.0')
-    // 服务端回 res → online
-    socket!.receive({ t: 'res', id: authFrame.id, ok: true, d: { ping_interval: 25 } })
+    expect(auth.token).toMatch(/^at_/)
+    expect(auth.client_version).toBe('0.1.0')
+    // 服务端回 res → online，并记下服务端时间用于校正本机时钟
+    const localNow = Date.now()
+    socket.receive({ t: 'res', id: authFrame.id, ok: true, d: { ping_interval: 25, server_time: new Date(localNow - 60_000).toISOString() } })
     expect(client.state).toBe('online')
     expect(states).toContain('online')
+    expect(Math.abs(client.serverNow() - (localNow - 60_000))).toBeLessThan(2000)
   })
 
   it('密码错误抛 ApiError 并带剩余次数', async () => {
     vi.stubGlobal('fetch', mockFetch({
       '/api/v1/auth/login': { status: 401, body: { err: { code: 'wrong_password', msg: '密码错误，还可尝试 2 次', details: { remaining_attempts: 2 } } } },
-    }, { ok: false }))
+    }))
     const client = createClient({ clientVersion: '0.1.0' })
     await expect(client.login('IT0021', 'bad')).rejects.toMatchObject({
       code: 'wrong_password',
       details: { remaining_attempts: 2 },
     })
+  })
+
+  it('登录后从 /auth/me 填充后台角色（决定是否显示“管理后台”入口）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const path = new URL(input, 'http://x').pathname
+      if (path === '/api/v1/auth/login') return Response.json(loginOkBody())
+      if (path === '/api/v1/auth/me') return Response.json({ id: 9, username: 'IT0021', display_name: '王强', must_change_password: false, roles: [{ role: 'sysadmin' }] })
+      throw new Error('unexpected ' + path)
+    }))
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+    await client.login('IT0021', 'Test1234')
+    await vi.waitFor(() => expect(client.roles).toEqual([{ role: 'sysadmin' }]))
   })
 
   it('must_change_password 时不建连接，改密后才连接', async () => {
@@ -56,7 +73,7 @@ describe('登录与连接', () => {
       '/api/v1/auth/password': {},
       '/api/v1/auth/refresh': { access_token: 'at_2', access_expires_in: 7200, refresh_expires_in: 2592000 },
     }))
-    const client = createClient({ clientVersion: '0.1.0', socketFactory: (url) => new MockSocket(url) })
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
     await expect(client.login('IT0031', 'Test1234')).resolves.toBe('must-change-password')
     expect(client.state).toBe('must-change-password')
     expect(MockSocket.instances.length).toBe(0)
@@ -76,7 +93,7 @@ describe('登录与连接', () => {
         return Response.json({ id: 9, username: 'IT0021', display_name: '王强', must_change_password: false, roles: [] })
       throw new Error('unexpected ' + path)
     }))
-    const client = createClient({ clientVersion: '0.1.0', socketFactory: (url) => new MockSocket(url) })
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
     await expect(client.loadSession()).resolves.toBe('ok')
     const refresh = calls.find((c) => c.path === '/api/v1/auth/refresh')
     expect(refresh?.body).toBeUndefined()
@@ -86,11 +103,11 @@ describe('登录与连接', () => {
 
   it('kicked 推送后清空会话并停止重连', async () => {
     vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
-    const client = createClient({ clientVersion: '0.1.0', socketFactory: (url) => new MockSocket(url) })
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
     await client.login('IT0021', 'Test1234')
     const socket = MockSocket.instances.at(-1)!
     socket.open()
-    socket.receive({ t: 'res', id: socket.sent[0].id, ok: true, d: {} })
+    socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: true, d: {} })
     const kicked: string[] = []
     client.onKicked((info) => kicked.push(info.code))
     socket.receive({ t: 'event.push', d: { kind: 'kicked', code: 'same_platform_login', msg: '你的账号在另一台 Windows 电脑上登录' } })
@@ -100,5 +117,50 @@ describe('登录与连接', () => {
     socket.close(4003)
     await new Promise((r) => setTimeout(r, 2100))
     expect(MockSocket.instances.length).toBe(count) // 不重连
+  })
+
+  it('auth 成功后撤掉超时：连接不会在 10 秒后被自己关掉重连', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
+      const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+      const states: string[] = []
+      client.onStateChange((s) => states.push(s))
+      await client.login('IT0021', 'Test1234')
+      const socket = MockSocket.instances.at(-1)!
+      socket.open()
+      socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: true, d: { ping_interval: 25 } })
+      await vi.advanceTimersByTimeAsync(35_000)
+      expect(client.state).toBe('online')
+      expect(states).not.toContain('reconnecting')
+      expect(socket.readyState).toBe(1)
+      expect(MockSocket.instances.length).toBe(1)
+      // 期间只发过 auth 和一次心跳
+      expect(socket.sent.map((f) => f.t)).toEqual(['auth', 'ping'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('auth 一直不回 res：10 秒后以 4001 关闭并重连', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
+      const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+      await client.login('IT0021', 'Test1234')
+      const socket = MockSocket.instances.at(-1)!
+      let closedWith: number | undefined
+      const realClose = socket.close.bind(socket)
+      socket.close = (code) => {
+        closedWith = code
+        realClose(code)
+      }
+      socket.open()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(closedWith).toBe(4001)
+      expect(MockSocket.instances.length).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
