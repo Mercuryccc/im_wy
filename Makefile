@@ -21,11 +21,19 @@ dev: deps-up ## 起本地依赖服务，迁移数据库，并在前台运行 im-
 stub: ## 只运行接口桩（不需要 Docker），供客户端联调，见 docs/api/stub.md
 	cd server && IM_STUBS=on go run ./cmd/imserver serve
 
-deps-up: ## 起 MySQL、Redis、RabbitMQ、Elasticsearch、Gotenberg
+deps-up: deploy/dev.env ## 起 MySQL、Redis、RabbitMQ、Elasticsearch、Gotenberg
 	$(COMPOSE) up -d --build --wait
 
-deps-down: ## 停掉本地依赖服务（数据卷保留）
+deps-down: deploy/dev.env ## 停掉本地依赖服务（数据卷保留）
 	$(COMPOSE) down
+
+# deploy/dev.env 不提交（仓库是公开的）：第一次运行时由 deploy/dev.env.example 生成，留空的 *_PASSWORD 填随机串，其余照抄；已存在就不动。
+deploy/dev.env:
+	@while IFS= read -r line || [[ -n "$$line" ]]; do \
+	  if [[ "$$line" =~ ^[A-Z_]+_PASSWORD=$$ ]]; then printf '%s%s\n' "$$line" "$$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"; \
+	  else printf '%s\n' "$$line"; fi; \
+	done < deploy/dev.env.example > $@
+	@echo "已由 deploy/dev.env.example 生成 deploy/dev.env（口令随机，只在本机）；Elasticsearch 版本要自己填 ES_VERSION"
 
 gen: ## 由 Go 协议结构体生成 TypeScript 类型；有 SQL 时生成 sqlc 代码
 	mkdir -p web/packages/protocol/src

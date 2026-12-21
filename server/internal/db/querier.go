@@ -11,8 +11,12 @@ import (
 )
 
 type Querier interface {
+	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
+	AddMember(ctx context.Context, arg AddMemberParams) error
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
+	// 会话、成员和消息（server/internal/im）。
+	CreateConv(ctx context.Context, arg CreateConvParams) (int64, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
@@ -21,8 +25,11 @@ type Querier interface {
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
+	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
+	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
+	GetMessageByID(ctx context.Context, id []byte) (Message, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
@@ -31,6 +38,7 @@ type Querier interface {
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
+	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
@@ -59,11 +67,17 @@ type Querier interface {
 	NextOrgSeq(ctx context.Context) (int64, error)
 	// 同 NextOrgSeq，并把 full_seq 记为这个新号：之前的版本一律要全量同步。
 	NextOrgSeqFull(ctx context.Context) (int64, error)
+	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
+	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
+	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
+	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
+	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
+	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
