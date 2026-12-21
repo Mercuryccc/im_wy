@@ -265,23 +265,27 @@ func (q *Queries) DirectConvID(ctx context.Context, directKey sql.NullString) (i
 }
 
 const getConv = `-- name: GetConv :one
-SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at
+SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at,
+       notice_text, notice_updated_by, notice_updated_at
 FROM conversations
 WHERE id = ?
 `
 
 type GetConvRow struct {
-	ID        int64
-	Type      string
-	DirectKey sql.NullString
-	Name      string
-	OwnerID   sql.NullInt64
-	PeerAppID sql.NullInt64
-	DeptID    sql.NullInt64
-	MuteAll   bool
-	Title     string
-	MaxSeq    int64
-	CreatedAt time.Time
+	ID              int64
+	Type            string
+	DirectKey       sql.NullString
+	Name            string
+	OwnerID         sql.NullInt64
+	PeerAppID       sql.NullInt64
+	DeptID          sql.NullInt64
+	MuteAll         bool
+	Title           string
+	MaxSeq          int64
+	CreatedAt       time.Time
+	NoticeText      string
+	NoticeUpdatedBy sql.NullInt64
+	NoticeUpdatedAt sql.NullTime
 }
 
 func (q *Queries) GetConv(ctx context.Context, id int64) (GetConvRow, error) {
@@ -299,6 +303,9 @@ func (q *Queries) GetConv(ctx context.Context, id int64) (GetConvRow, error) {
 		&i.Title,
 		&i.MaxSeq,
 		&i.CreatedAt,
+		&i.NoticeText,
+		&i.NoticeUpdatedBy,
+		&i.NoticeUpdatedAt,
 	)
 	return i, err
 }
@@ -489,6 +496,54 @@ func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, er
 	return items, nil
 }
 
+const lockConv = `-- name: LockConv :one
+SELECT id, type, direct_key, name, owner_id, peer_app_id, dept_id, mute_all, title, max_seq, created_at,
+       notice_text, notice_updated_by, notice_updated_at
+FROM conversations
+WHERE id = ?
+FOR UPDATE
+`
+
+type LockConvRow struct {
+	ID              int64
+	Type            string
+	DirectKey       sql.NullString
+	Name            string
+	OwnerID         sql.NullInt64
+	PeerAppID       sql.NullInt64
+	DeptID          sql.NullInt64
+	MuteAll         bool
+	Title           string
+	MaxSeq          int64
+	CreatedAt       time.Time
+	NoticeText      string
+	NoticeUpdatedBy sql.NullInt64
+	NoticeUpdatedAt sql.NullTime
+}
+
+// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
+func (q *Queries) LockConv(ctx context.Context, id int64) (LockConvRow, error) {
+	row := q.db.QueryRowContext(ctx, lockConv, id)
+	var i LockConvRow
+	err := row.Scan(
+		&i.ID,
+		&i.Type,
+		&i.DirectKey,
+		&i.Name,
+		&i.OwnerID,
+		&i.PeerAppID,
+		&i.DeptID,
+		&i.MuteAll,
+		&i.Title,
+		&i.MaxSeq,
+		&i.CreatedAt,
+		&i.NoticeText,
+		&i.NoticeUpdatedBy,
+		&i.NoticeUpdatedAt,
+	)
+	return i, err
+}
+
 const markRead = `-- name: MarkRead :execrows
 UPDATE conversation_members
 SET read_seq = ?
@@ -513,6 +568,42 @@ func (q *Queries) MarkRead(ctx context.Context, arg MarkReadParams) (int64, erro
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const memberList = `-- name: MemberList :many
+SELECT user_id, role
+FROM conversation_members
+WHERE conv_id = ? AND status = 'active'
+ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, joined_at, user_id
+`
+
+type MemberListRow struct {
+	UserID int64
+	Role   string
+}
+
+// 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
+func (q *Queries) MemberList(ctx context.Context, convID int64) ([]MemberListRow, error) {
+	rows, err := q.db.QueryContext(ctx, memberList, convID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberListRow
+	for rows.Next() {
+		var i MemberListRow
+		if err := rows.Scan(&i.UserID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const memberReads = `-- name: MemberReads :many
@@ -854,6 +945,41 @@ func (q *Queries) SharesGroup(ctx context.Context, arg SharesGroupParams) (bool,
 	return shares, err
 }
 
+const updateGroupInfo = `-- name: UpdateGroupInfo :exec
+UPDATE conversations
+SET name              = COALESCE(?, name),
+    notice_text       = COALESCE(?, notice_text),
+    notice_updated_by = COALESCE(?, notice_updated_by),
+    notice_updated_at = COALESCE(?, notice_updated_at),
+    mute_all          = COALESCE(?, mute_all),
+    updated_at        = ?
+WHERE id = ?
+`
+
+type UpdateGroupInfoParams struct {
+	Name            sql.NullString
+	NoticeText      sql.NullString
+	NoticeUpdatedBy sql.NullInt64
+	NoticeUpdatedAt sql.NullTime
+	MuteAll         sql.NullBool
+	UpdatedAt       time.Time
+	ID              int64
+}
+
+// 只改给了值的字段。
+func (q *Queries) UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error {
+	_, err := q.db.ExecContext(ctx, updateGroupInfo,
+		arg.Name,
+		arg.NoticeText,
+		arg.NoticeUpdatedBy,
+		arg.NoticeUpdatedAt,
+		arg.MuteAll,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
 const updateMemberSettings = `-- name: UpdateMemberSettings :exec
 UPDATE conversation_members
 SET pinned     = COALESCE(?, pinned),
@@ -884,7 +1010,7 @@ func (q *Queries) UpdateMemberSettings(ctx context.Context, arg UpdateMemberSett
 
 const userConvs = `-- name: UserConvs :many
 SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
-       c.created_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
+       c.created_at, c.notice_text, c.notice_updated_by, c.notice_updated_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
        m.hidden_seq, m.left_seq, m.left_at
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
@@ -892,28 +1018,31 @@ WHERE m.user_id = ?
 `
 
 type UserConvsRow struct {
-	ID         int64
-	Type       string
-	DirectKey  sql.NullString
-	Name       string
-	OwnerID    sql.NullInt64
-	PeerAppID  sql.NullInt64
-	DeptID     sql.NullInt64
-	MuteAll    bool
-	Title      string
-	MaxSeq     int64
-	CreatedAt  time.Time
-	Role       string
-	Status     string
-	JoinedSeq  int64
-	JoinedAt   time.Time
-	ReadSeq    int64
-	MentionSeq int64
-	Pinned     bool
-	Muted      bool
-	HiddenSeq  int64
-	LeftSeq    sql.NullInt64
-	LeftAt     sql.NullTime
+	ID              int64
+	Type            string
+	DirectKey       sql.NullString
+	Name            string
+	OwnerID         sql.NullInt64
+	PeerAppID       sql.NullInt64
+	DeptID          sql.NullInt64
+	MuteAll         bool
+	Title           string
+	MaxSeq          int64
+	CreatedAt       time.Time
+	NoticeText      string
+	NoticeUpdatedBy sql.NullInt64
+	NoticeUpdatedAt sql.NullTime
+	Role            string
+	Status          string
+	JoinedSeq       int64
+	JoinedAt        time.Time
+	ReadSeq         int64
+	MentionSeq      int64
+	Pinned          bool
+	Muted           bool
+	HiddenSeq       int64
+	LeftSeq         sql.NullInt64
+	LeftAt          sql.NullTime
 }
 
 // 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
@@ -938,6 +1067,9 @@ func (q *Queries) UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, 
 			&i.Title,
 			&i.MaxSeq,
 			&i.CreatedAt,
+			&i.NoticeText,
+			&i.NoticeUpdatedBy,
+			&i.NoticeUpdatedAt,
 			&i.Role,
 			&i.Status,
 			&i.JoinedSeq,
