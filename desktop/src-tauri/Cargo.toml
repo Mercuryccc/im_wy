@@ -10,8 +10,35 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+# 仅 PNG 编解码（截图输出），不引入整组图像格式
+image = { version = "0.25", default-features = false, features = ["png"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+getrandom = "0.2"
+sha2 = "0.10"
+log = "0.4"
+rusqlite = { version = "0.32", default-features = false, features = ["bundled"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Cryptography",
+    "Win32_System_Memory",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 [features]
 # 打包时内嵌前端资源；开发时走 build.devUrl，不需要它
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+# 本地库用 SQLCipher（随带 OpenSSL 源码一起编译，构建明显变慢）。
+# 默认不开：日常开发和 gnu 工具链下用普通 SQLite，加密行为验证与 CI
+# （windows-latest，MSVC）用 --all-features 打开。区别见 docs/verification/Tauri桌面能力.md
+sqlcipher = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
