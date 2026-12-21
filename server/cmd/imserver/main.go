@@ -133,7 +133,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc})
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw})
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc})
 		imSvc.Register(gw)

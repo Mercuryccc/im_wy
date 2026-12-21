@@ -34,6 +34,7 @@ type Querier interface {
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
+	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
 	// userID 在其中的部门群：部门 ID 和会话 ID。
@@ -72,6 +73,7 @@ type Querier interface {
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
+	InsertSticker(ctx context.Context, arg InsertStickerParams) (int64, error)
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
 	// 文件、blob 和上传会话（server/internal/file）。
 	InsertUpload(ctx context.Context, arg InsertUploadParams) error
@@ -89,6 +91,8 @@ type Querier interface {
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
+	// 本人的收藏表情，按排好的顺序。
+	ListStickers(ctx context.Context, userID int64) ([]ListStickersRow, error)
 	ListUserDepartments(ctx context.Context) ([]ListUserDepartmentsRow, error)
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
 	// scope 可为 NULL（dept_isolation），同上读成空对象。
@@ -100,6 +104,8 @@ type Querier interface {
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
+	// 锁住本人的全部收藏（加入、排序时），按当前顺序。
+	LockStickers(ctx context.Context, userID int64) ([]LockStickersRow, error)
 	// 锁住会话行到事务结束：写位图、应答、完成时先拿它。
 	LockUpload(ctx context.Context, id []byte) (UploadSession, error)
 	// 在事务里锁住账号行：同一账号的登录、改密、失败计数因此串行。
@@ -144,6 +150,7 @@ type Querier interface {
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
+	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
 	// 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。
 	SetUploadStatus(ctx context.Context, arg SetUploadStatusParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
@@ -152,6 +159,7 @@ type Querier interface {
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
+	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
