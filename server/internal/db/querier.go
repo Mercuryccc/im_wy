@@ -59,6 +59,7 @@ type Querier interface {
 	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
+	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) (int64, error)
 	InsertForward(ctx context.Context, arg InsertForwardParams) error
@@ -99,6 +100,8 @@ type Querier interface {
 	LockUser(ctx context.Context, id int64) (LockUserRow, error)
 	// 在事务里读出并锁住本人可改的资料。
 	LockUserProfile(ctx context.Context, id int64) (LockUserProfileRow, error)
+	// 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
+	MarkChunk(ctx context.Context, arg MarkChunkParams) error
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)

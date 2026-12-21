@@ -58,3 +58,12 @@ SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpos
 FROM files f
 JOIN blobs b ON b.id = f.blob_id
 WHERE f.id = ?;
+
+-- name: MarkChunk :exec
+-- 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
+UPDATE upload_sessions
+SET received = ?, status = 'uploading', challenge_offset = NULL, challenge_length = NULL, challenge_nonce = NULL
+WHERE id = ?;
+
+-- name: InsertBlob :exec
+INSERT INTO blobs (id, sha256, size, dek_wrapped, thumb_status, created_at) VALUES (?, ?, ?, ?, ?, ?);
