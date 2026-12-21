@@ -277,6 +277,10 @@ func summary(m Message) string {
 		}
 		_ = json.Unmarshal(m.Content, &fc)
 		return "[文件] " + fc.File.Name
+	case protocol.MsgKindChatRecord:
+		var rc protocol.ChatRecordContent
+		_ = json.Unmarshal(m.Content, &rc)
+		return "[聊天记录] " + rc.Title
 	}
 	return truncate(m.ContentText, summaryLen)
 }

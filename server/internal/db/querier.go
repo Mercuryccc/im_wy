@@ -25,6 +25,7 @@ type Querier interface {
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
@@ -37,6 +38,7 @@ type Querier interface {
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
+	GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
@@ -48,6 +50,7 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertForward(ctx context.Context, arg InsertForwardParams) error
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error

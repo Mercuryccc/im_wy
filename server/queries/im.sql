@@ -237,3 +237,12 @@ WHERE conv_id = sqlc.arg(conv_id) AND kind = 'file' AND recalled_at IS NULL
   AND seq > sqlc.arg(from_seq) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC
 LIMIT ?;
+
+-- name: DeleteExpiredForwards :exec
+DELETE FROM forward_requests WHERE user_id = ? AND created_at < ?;
+
+-- name: GetForward :one
+SELECT digest, response FROM forward_requests WHERE user_id = ? AND id = ?;
+
+-- name: InsertForward :exec
+INSERT INTO forward_requests (user_id, id, digest, response, created_at) VALUES (?, ?, ?, ?, ?);

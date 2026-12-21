@@ -217,6 +217,20 @@ func (q *Queries) CreateConv(ctx context.Context, arg CreateConvParams) (int64, 
 	return result.LastInsertId()
 }
 
+const deleteExpiredForwards = `-- name: DeleteExpiredForwards :exec
+DELETE FROM forward_requests WHERE user_id = ? AND created_at < ?
+`
+
+type DeleteExpiredForwardsParams struct {
+	UserID    int64
+	CreatedAt time.Time
+}
+
+func (q *Queries) DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredForwards, arg.UserID, arg.CreatedAt)
+	return err
+}
+
 const deptGroups = `-- name: DeptGroups :many
 SELECT c.dept_id, c.id
 FROM conversation_members m
@@ -371,6 +385,27 @@ func (q *Queries) GetConv(ctx context.Context, id int64) (GetConvRow, error) {
 	return i, err
 }
 
+const getForward = `-- name: GetForward :one
+SELECT digest, response FROM forward_requests WHERE user_id = ? AND id = ?
+`
+
+type GetForwardParams struct {
+	UserID int64
+	ID     []byte
+}
+
+type GetForwardRow struct {
+	Digest   []byte
+	Response json.RawMessage
+}
+
+func (q *Queries) GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error) {
+	row := q.db.QueryRowContext(ctx, getForward, arg.UserID, arg.ID)
+	var i GetForwardRow
+	err := row.Scan(&i.Digest, &i.Response)
+	return i, err
+}
+
 const getMember = `-- name: GetMember :one
 SELECT conv_id, user_id, role, status, joined_seq, joined_at, read_seq, mention_seq, pinned, muted,
        hidden_seq, left_seq, left_at
@@ -467,6 +502,29 @@ func (q *Queries) GetMessageByID(ctx context.Context, id []byte) (Message, error
 		&i.RecalledByKind,
 	)
 	return i, err
+}
+
+const insertForward = `-- name: InsertForward :exec
+INSERT INTO forward_requests (user_id, id, digest, response, created_at) VALUES (?, ?, ?, ?, ?)
+`
+
+type InsertForwardParams struct {
+	UserID    int64
+	ID        []byte
+	Digest    []byte
+	Response  json.RawMessage
+	CreatedAt time.Time
+}
+
+func (q *Queries) InsertForward(ctx context.Context, arg InsertForwardParams) error {
+	_, err := q.db.ExecContext(ctx, insertForward,
+		arg.UserID,
+		arg.ID,
+		arg.Digest,
+		arg.Response,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const insertMessage = `-- name: InsertMessage :exec
