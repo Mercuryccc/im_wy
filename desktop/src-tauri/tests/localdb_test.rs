@@ -1,8 +1,8 @@
 //! 本地库读写的自动化验证（「本地加密库、登录态与本地搜索」）：用临时目录建库，
-//! 覆盖合并写入、排序、序号与已读、联系人、保留期清理、检索文本、重开后的发送状态和时间解析。
+//! 覆盖合并写入、排序、序号与已读、联系人、地址表、保留期清理、检索文本、本地搜索、重开后的发送状态和时间解析。
 //! 默认构建是普通 SQLite；`--all-features` 下同样的用例跑在 SQLCipher 上。
 
-use im_desktop::plugins::localdb as db;
+use im_desktop::plugins::localdb::{self as db, SearchQuery};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -84,11 +84,17 @@ fn seqs_and_reads_only_increase() {
 }
 
 #[test]
-fn contacts_replaced_in_order() {
+fn contacts_and_peers() {
     let conn = open("contacts");
     db::put_contacts(&conn, &[json!({ "id": 9, "display_name": "乙" }), json!({ "id": 4, "display_name": "甲" })]).unwrap();
     db::put_contacts(&conn, &[json!({ "id": 7 }), json!({ "id": 2 })]).unwrap();
     assert_eq!(db::list_contacts(&conn).unwrap(), [json!({ "id": 7 }), json!({ "id": 2 })]);
+    let peer = |d: &str, port: i64| json!({ "user_id": 17, "device_id": d, "lan_addrs": ["10.0.0.2"], "p2p_port": port });
+    db::replace_peers(&conn, &[peer("dv_a", 47100), peer("dv_b", 47100)]).unwrap();
+    db::update_peers(&conn, &[peer("dv_b", 47101), peer("dv_c", 47100)], &[json!({ "user_id": 17, "device_id": "dv_a" })]).unwrap();
+    assert_eq!(db::list_peers(&conn).unwrap(), [peer("dv_b", 47101), peer("dv_c", 47100)]);
+    db::replace_peers(&conn, &[peer("dv_d", 1)]).unwrap();
+    assert_eq!(db::list_peers(&conn).unwrap(), [peer("dv_d", 1)]);
 }
 
 #[test]
@@ -100,6 +106,56 @@ fn retention_prunes_only_older_server_messages() {
     assert_eq!(db::prune_messages_before(&conn, "not a time").unwrap(), 0);
     assert_eq!(db::prune_messages_before(&conn, "2026-03-01T00:00:00Z").unwrap(), 1);
     assert_eq!(ids(&db::list_messages(&conn, 1).unwrap()), ["new", "local"]);
+}
+
+fn search(conn: &Connection, q: &str, f: impl FnOnce(&mut SearchQuery)) -> Value {
+    let mut query = SearchQuery { q: q.into(), ..Default::default() };
+    f(&mut query);
+    db::search_messages(conn, &query).unwrap()
+}
+
+fn hit_ids(res: &Value) -> Vec<&str> {
+    res["items"].as_array().unwrap().iter().map(|h| h["message"]["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn local_search_matches_like_server_degraded_mode() {
+    let conn = open("search");
+    db::put_conversation(&conn, &json!({ "id": 1, "status": "active" })).unwrap();
+    db::put_conversation(&conn, &json!({ "id": 2 })).unwrap();
+    db::put_conversation(&conn, &json!({ "id": 3, "status": "left" })).unwrap();
+    db::put_message(&conn, &msg(1, "m1", "10", Some("2026-12-01T00:00:00Z"), "明天评审 Review 三楼")).unwrap();
+    db::put_message(&conn, &msg(1, "m2", "11", Some("2026-12-02T00:00:00Z"), "评审改到后天")).unwrap();
+    let mut file = msg(2, "m3", "12", Some("2026-12-03T00:00:00Z"), "");
+    file["kind"] = json!("file");
+    file["content"] = json!({ "file": { "id": 8, "name": "评审纪要.docx" } });
+    db::put_message(&conn, &file).unwrap();
+    db::put_message(&conn, &msg(3, "m4", "13", Some("2026-12-04T00:00:00Z"), "已退出的群里的评审")).unwrap();
+    let mut pending = msg(1, "m5", "14", None, "评审 发送中");
+    pending["local"] = json!({ "status": "sending" });
+    db::put_message(&conn, &pending).unwrap();
+    let mut recalled = msg(1, "m6", "15", Some("2026-12-05T00:00:00Z"), "评审 已撤回");
+    recalled["recalled"] = json!({ "by": 21, "at": "2026-12-05T00:01:00Z" });
+    db::put_message(&conn, &recalled).unwrap();
+
+    let all = search(&conn, " 评审 ", |_| {});
+    assert_eq!(hit_ids(&all), ["m3", "m2", "m1"]);
+    assert_eq!(all["total"], 3);
+    assert_eq!(all["items"][0]["text"], "评审纪要.docx");
+    assert_eq!(hit_ids(&search(&conn, "评审 review", |_| {})), ["m1"]);
+    assert_eq!(hit_ids(&search(&conn, "评审", |q| q.conv_id = Some(1))), ["m2", "m1"]);
+    assert_eq!(hit_ids(&search(&conn, "评审", |q| q.sender_id = Some(99))), Vec::<&str>::new());
+    let ranged = search(&conn, "评审", |q| {
+        q.from = Some("2026-12-02T00:00:00Z".into());
+        q.to = Some("2026-12-03T00:00:00Z".into());
+    });
+    assert_eq!(hit_ids(&ranged), ["m2"]);
+    let first = search(&conn, "评审", |q| q.limit = Some(2));
+    assert_eq!((hit_ids(&first), first["next_offset"].clone()), (vec!["m3", "m2"], json!(2)));
+    let second = search(&conn, "评审", |q| (q.limit, q.offset) = (Some(2), Some(2)));
+    assert_eq!((hit_ids(&second), second.get("next_offset")), (vec!["m1"], None));
+    assert_eq!(search(&conn, "  ", |_| {})["total"], 0);
+    assert!(db::search_messages(&conn, &SearchQuery { q: "评审".into(), from: Some("昨天".into()), ..Default::default() }).is_err());
 }
 
 #[test]
@@ -125,6 +181,8 @@ fn reopen_keeps_data_and_fails_unsent() {
     db::put_message(&conn, &json!({ "conv_id": 1, "id": "s", "local": null, "seq": 4, "created_at": "2026-12-01T00:00:00Z" })).unwrap();
     let s = db::get_message(&conn, 1, "s").unwrap().unwrap();
     assert_eq!(db::search_text(s.as_object().unwrap()), Some("还没发出".into()));
+    db::put_conversation(&conn, &json!({ "id": 1 })).unwrap();
+    assert_eq!(hit_ids(&search(&conn, "发出", |_| {})), ["s"]);
     db::clear(&conn).unwrap();
     assert!(db::list_messages(&conn, 1).unwrap().is_empty());
     assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None);
