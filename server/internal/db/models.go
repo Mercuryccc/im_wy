@@ -108,6 +108,14 @@ type Device struct {
 	UpdatedAt   time.Time
 }
 
+type ForwardRequest struct {
+	UserID    int64
+	ID        []byte
+	Digest    []byte
+	Response  json.RawMessage
+	CreatedAt time.Time
+}
+
 type JobRun struct {
 	ID           int64
 	Kind         string

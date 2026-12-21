@@ -50,6 +50,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:conv_id/messages", h.history)
 	g.GET("/:conv_id/reads", h.reads)
 	g.GET("/:conv_id/files", h.files)
+	g.POST("/:conv_id/forward", h.forward)
 	g.POST("/:conv_id/messages/:msg_id/remind", h.remind)
 	g.PATCH("/:conv_id/settings", h.settings)
 }
@@ -338,5 +339,18 @@ func (h *Handler) files(c *gin.Context) {
 		return
 	}
 	resp, err := h.svc.Files(c.Request.Context(), h.userID(c), id, protocol.ConvFilesQuery{Limit: limit, Cursor: c.Query("cursor")})
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) forward(c *gin.Context) {
+	id, ok := h.convID(c)
+	if !ok {
+		return
+	}
+	var req protocol.ConvForwardRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.Forward(c.Request.Context(), h.userID(c), id, req)
 	h.reply(c, http.StatusOK, resp, err)
 }

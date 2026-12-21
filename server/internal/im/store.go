@@ -581,6 +581,56 @@ func (s *Store) Append(ctx context.Context, m Message, mentions []int64, stamp f
 	return m, false, nil
 }
 
+// AppendAll 在一个事务里把 msgs 依次写进会话 convID。消息 ID 已有时（重试）一条也不写，
+// 返回本会话里已有的这些消息和 true；有的 ID 不在本会话里时返回 ErrDuplicate。
+func (s *Store) AppendAll(ctx context.Context, convID int64, msgs []Message, stamp func(*Message)) ([]Message, bool, error) {
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		for i := range msgs {
+			msgs[i].ConvID = convID
+			if err := appendMsg(ctx, q, &msgs[i], nil, stamp); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if !mysql.IsDuplicateKey(err) {
+		return msgs, false, err
+	}
+	ids := make([]MsgID, len(msgs))
+	for i, m := range msgs {
+		ids[i] = m.ID
+	}
+	old, ferr := s.MessagesByIDs(ctx, convID, ids)
+	if ferr != nil {
+		return nil, false, errors.Join(err, ferr)
+	}
+	if len(old) != len(msgs) {
+		return nil, false, ErrDuplicate
+	}
+	return old, true, nil
+}
+
+// Forwarded 删掉这个人 since 之前的转发请求，再取请求 id 的内容摘要和响应；没有时返回 ErrNotFound。
+func (s *Store) Forwarded(ctx context.Context, userID int64, id MsgID, since time.Time) (db.GetForwardRow, error) {
+	if err := s.q.DeleteExpiredForwards(ctx, db.DeleteExpiredForwardsParams{UserID: userID, CreatedAt: since}); err != nil {
+		return db.GetForwardRow{}, err
+	}
+	r, err := s.q.GetForward(ctx, db.GetForwardParams{UserID: userID, ID: id[:]})
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	return r, err
+}
+
+// SaveForward 记下转发请求的响应；同一个人的同一请求 ID 已有时返回 ErrDuplicate。
+func (s *Store) SaveForward(ctx context.Context, userID int64, id MsgID, digest []byte, resp json.RawMessage, at time.Time) error {
+	err := s.q.InsertForward(ctx, db.InsertForwardParams{UserID: userID, ID: id[:], Digest: digest, Response: resp, CreatedAt: at})
+	if mysql.IsDuplicateKey(err) {
+		return ErrDuplicate
+	}
+	return err
+}
+
 // appendMsg 在事务里给消息分配序号并写入，被 @ 的人记 mention_seq。
 func appendMsg(ctx context.Context, q *db.Queries, m *Message, mentions []int64, stamp func(*Message)) error {
 	res, err := q.NextSeq(ctx, db.NextSeqParams{UpdatedAt: time.Now().UTC(), ID: m.ConvID})

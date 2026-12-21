@@ -1,6 +1,6 @@
 # 会话与群管理接口（/api/v1/convs）
 
-**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET`/`POST /api/v1/convs/{conv_id}/members`、`DELETE /api/v1/convs/{conv_id}/members/{user_id}`、`PUT`/`DELETE /api/v1/convs/{conv_id}/admins/{user_id}`、`POST /api/v1/convs/{conv_id}/transfer-owner`、`POST /api/v1/convs/{conv_id}/leave`、`POST /api/v1/convs/{conv_id}/dissolve`、`GET /api/v1/convs/{conv_id}/messages`、`POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind`、`GET /api/v1/convs/{conv_id}/reads`、`GET /api/v1/convs/{conv_id}/files`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），账号停用时的群主转让作为内部服务已实现，等停用账号的真实接口调用；其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
+**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET`/`POST /api/v1/convs/{conv_id}/members`、`DELETE /api/v1/convs/{conv_id}/members/{user_id}`、`PUT`/`DELETE /api/v1/convs/{conv_id}/admins/{user_id}`、`POST /api/v1/convs/{conv_id}/transfer-owner`、`POST /api/v1/convs/{conv_id}/leave`、`POST /api/v1/convs/{conv_id}/dissolve`、`GET /api/v1/convs/{conv_id}/messages`、`POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind`、`GET /api/v1/convs/{conv_id}/reads`、`GET /api/v1/convs/{conv_id}/files`、`POST /api/v1/convs/{conv_id}/forward`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），账号停用时的群主转让作为内部服务已实现，等停用账号的真实接口调用；其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
 
 - 依据：技术设计「数据模型」（conversations、conversation\_members）「数据模型 · 关键设计」「消息同步」「通信协议 · REST 接口分组」，需求「即时通讯」「通讯录可见性规则」「组织架构」「性能与容量」，原型 GroupCreate、GroupSettings、ChatActions、Main、Contacts、AppMessages、MobileChats、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`。实时部分（发消息、推送、同步、已读、撤回、会话设置的多端同步、提醒未读的推送）在 [../ws.md](../ws.md)；消息结构和 system 事件在 [../messages.md](../messages.md)。
@@ -873,6 +873,14 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
   - 已退出、被移出、已解散的人也能列自己可见范围内的文件；
   - 迁移 000019 给 messages 加 (conv_id, kind, seq) 索引，按类型倒序翻页时不用扫别的消息；
   - 用户发文件消息要等「文件与截图 · 文件上传、加密存储与下载」接上 `msg.send`，在那之前列表是空的。
+- `POST …/forward`：
+  - 现在只转发用户发的 `text` 和 `chat_record`（逐条转发时条目里只能有文字和聊天记录）。`image`、`file`、`sticker` 和条目里带文件的聊天记录要为目标会话新建文件记录，等「文件与截图 · 文件上传、加密存储与下载」接上；应用、群机器人、AI 助手发的消息要取它们的名称，等各自的交付项接上。在那之前这些消息按“不能转发”处理，返回 `invalid_request` 和 `details.msg_ids`（待确认 3）。
+  - 检查顺序：字段 → 来源会话的成员资格 → 请求 ID 是否已执行过 → 每分钟 20 次 → 消息是否在可见范围内（`not_found`）→ 能不能转发（`invalid_request`）→ 逐个目标。重试返回第一次的结果，不计入频率限制。
+  - `fields` 的原因：`id` 为 `required`、`invalid`；`msg_ids` 为 `required`、`too_many`、`invalid`、`duplicate`；`mode` 为 `required`、`invalid`；`target_conv_ids` 为 `required`、`too_many`、`invalid`（不是正整数）、`duplicate`。
+  - 判断“内容不同”时，`msg_ids` 不计顺序，`target_conv_ids` 计顺序。
+  - 每个目标的消息在一个事务里写完；新消息的 ID 由转发人、请求 ID、目标会话和序号算出（时间部分取请求 ID 的）。写库出错时整个请求返回 500、不记结果，客户端用同一个 `id` 重试，已写好的目标不会再写、不再推送。
+  - 记录在表 `forward_requests`（迁移 000020），这个人下一次转发时删掉超过 24 小时的。
+  - 聊天记录的标题按来源会话取：群聊用群名，单聊用两人的姓名，文件传输助手用本人的姓名；应用会话的名称等「AI 助手」和「开放平台与统一认证」接上。`content_text` 是标题和各条目的文字，每行一条，供搜索使用。
 - `POST /api/v1/convs/self`：两个终端同时第一次调用时只建一个，后到的返回 200。
 - `GET /api/v1/convs/common-groups`：`user_id` 缺少或不是正整数时回 `invalid_request`（`fields.user_id` 为 `required`）；对方不存在时返回空列表；群名相同的按会话 ID 排。
 - 序号：发消息时在同一事务里 `UPDATE conversations SET max_seq = LAST_INSERT_ID(max_seq + 1)`，会话行锁让同一会话的写入串行，序号连续无空洞；消息 ID 重复（含并发重发）时整个事务回滚、分配的序号作废，返回已有的那条。
@@ -881,3 +889,4 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 
 1. **已有单聊的 `POST /api/v1/convs/direct`**：「错误」表没说已有单聊时是否也判断对方停用、看不到。现在和接口桩一样直接返回已有的单聊，让用户从资料卡也能打开和已离职同事的聊天记录（只读）；也可以改为一律按表回 `not_found`，那样只能从会话列表打开。
 2. **账号停用和群主转让是否同一事务**：「账号停用时的群主转让」写的是在停用账号的同一事务里触发。现在的内部服务在停用提交之后逐个群转让，每个群一个事务，和加人、移人一样锁住会话行；某个群失败时已转让的不回退，停用操作可以重试（只处理仍由该账号担任群主的群）。如果必须同一事务，需要「管理后台与审计 · 管理后台接口」把事务交给本模块。
+3. **转发暂不支持的消息**：在文件、应用、群机器人和 AI 助手的交付项接上之前，文件类消息、应用和机器人发的消息一律按“不能转发”处理（见「实现说明」）。这是暂时最保守的做法，各交付项接上时放开。
