@@ -48,3 +48,35 @@ jobs:
           # 必须是用不低于 server/go.mod 里 Go 版本编译的发行版，否则 golangci-lint 拒绝运行（v2.1.6 是 Go 1.24 编译的）。
           version: v2.16.0
           working-directory: server
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          # web/package.json 里也有 packageManager 字段；仓库根没有，这里显式给版本
+          version: 12.29.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: 安装依赖
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: 代码检查
+        working-directory: web
+        run: pnpm lint
+
+      - name: 单元测试
+        working-directory: web
+        run: pnpm test
+
+      - name: 构建
+        working-directory: web
+        run: pnpm build

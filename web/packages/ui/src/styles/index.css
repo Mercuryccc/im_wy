@@ -1,0 +1,4 @@
+/* @im/ui 样式入口：应用入口处 import '@im/ui/styles.css' 一次即可。 */
+@import './tokens.css';
+@import './element.css';
+@import './base.css';

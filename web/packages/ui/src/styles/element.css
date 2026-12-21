@@ -1,0 +1,53 @@
+/*
+ * Element Plus 主题映射（C-10）：把 el 的变量接到设计令牌上，浅色、深色
+ * 各一份；另引入 element-plus/theme-chalk/dark/css-vars.css（main.ts），
+ * 用 html.dark 切换它的暗色基线，本文件保证 el 组件用我们的令牌色。
+ * 元素圆角、阴影同样来自令牌（--r-*、--*-sh）。
+ */
+:root,
+[data-theme='light'] {
+  --el-font-family: var(--f);
+  --el-bg-color: var(--sheet);
+  --el-bg-color-page: var(--frame);
+  --el-bg-color-overlay: var(--kbd);
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: var(--ink2);
+  --el-text-color-secondary: var(--ink3);
+  --el-text-color-placeholder: var(--ink4);
+  --el-text-color-disabled: var(--ink4);
+  --el-border-color: var(--sheet-ln);
+  --el-border-color-light: var(--hl);
+  --el-border-color-lighter: var(--hl);
+  --el-border-color-extra-light: var(--hl);
+  --el-fill-color: var(--gs);
+  --el-fill-color-light: var(--side);
+  --el-fill-color-lighter: var(--gs);
+  --el-fill-color-blank: var(--sheet);
+  --el-color-primary: var(--bl);
+  --el-color-primary-dark-2: var(--bl-hv);
+  --el-color-primary-light-3: var(--bl-hv);
+  --el-color-primary-light-5: var(--bl-bg);
+  --el-color-primary-light-7: var(--bl-bg);
+  --el-color-primary-light-8: var(--bl-bg);
+  --el-color-primary-light-9: var(--bl-bg);
+  --el-color-success: var(--ok);
+  --el-color-warning: var(--warn);
+  --el-color-danger: var(--bad);
+  --el-color-error: var(--bad);
+  --el-color-info: var(--info);
+  --el-border-radius-base: var(--r-ctl-sm);
+  --el-border-radius-small: var(--r-sm);
+  --el-border-radius-round: var(--r-pill);
+  --el-box-shadow: var(--sel-sh);
+  --el-box-shadow-light: var(--card-sh);
+  --el-box-shadow-dark: var(--cbox-sh);
+  --el-disabled-bg-color: var(--gs);
+  --el-disabled-border-color: var(--sheet-ln);
+}
+
+[data-theme='dark'] {
+  /* 深色：规范不用投影，只靠细线分层 */
+  --el-box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+  --el-box-shadow-light: 0 0 0 0 rgba(0, 0, 0, 0);
+  --el-box-shadow-dark: 0 0 0 0 rgba(0, 0, 0, 0);
+}
