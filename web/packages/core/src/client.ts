@@ -12,6 +12,7 @@
 import type { AuthLoginResponse, AuthRole, AuthUser, AuthPasswordPolicy, Frame, WSAuthResponse } from '@im/protocol'
 import { AuthApi, type FetchLike } from './api'
 import { ConvApi } from './conv-api'
+import { FileApi } from './file-api'
 import { OrgApi } from './org-api'
 import { ApiError, RestClient } from './rest'
 import { SearchApi } from './search-api'
@@ -85,6 +86,8 @@ export interface ImClient {
   readonly org: OrgApi
   /** 搜索消息、文件、公告（search.md）。 */
   readonly search: SearchApi
+  /** 文件上传、下载、缩略图与预览、收藏表情（files.md、stickers.md）。 */
+  readonly files: FileApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
   logout(): Promise<void>
@@ -223,8 +226,8 @@ export function createClient(options: CreateClientOptions): ImClient {
       if (!Number.isNaN(parsed)) serverOffsetMs = Date.now() - parsed
     },
     onAuthFailed: async () => {
-      // 令牌过期：刷新一次；浏览器端 Cookie 有效就拿到新令牌，失败则回登录页
-      if (!accessToken) await doRefresh()
+      // 被拒说明令牌过期或已吊销：刷新一次（浏览器端凭 Cookie），拿到新令牌再连；刷新失败 doRefresh 回登录页
+      await doRefresh()
       return accessToken !== undefined
     },
     onStatus: () => syncWsState(),
@@ -270,6 +273,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     convs: new ConvApi(rest),
     org: new OrgApi(rest),
     search: new SearchApi(rest),
+    files: new FileApi(rest),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
@@ -293,6 +297,8 @@ export function createClient(options: CreateClientOptions): ImClient {
     /** 页面刷新后调用：浏览器端凭 Cookie 刷新拿新令牌；无效则保持 anonymous。 */
     async loadSession() {
       const desktop = runtime.kind === 'tauri'
+      // 连接 auth 帧要带登录时拿到的设备 ID（ws.md：须与令牌绑定的设备一致），页面刷新后从本机取回
+      await loadDeviceId()
       const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
       if (!desktop && accessToken) return 'ok'
       if (desktop && !stored) return 'anonymous'
