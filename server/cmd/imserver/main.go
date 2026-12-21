@@ -29,6 +29,7 @@ import (
 	"im/server/internal/gateway"
 	"im/server/internal/health"
 	"im/server/internal/httpapi"
+	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
@@ -125,6 +126,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
+		imSvc := im.New(im.Config{Store: im.NewStore(db), Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
+			Limiter: kvc.Limiter()})
+		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)

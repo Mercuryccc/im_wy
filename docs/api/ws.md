@@ -1,6 +1,6 @@
 # WebSocket 连接与帧
 
-**状态**：部分已实现：连接、`auth`、`ping`/`pong`、心跳与空闲断开、同一设备的连接替换、`kicked` 和 event.push 的 `org_changed` 已实现（`server/internal/gateway`，见「实现说明」），其余帧在真实服务上还没有、回 `invalid_request`。接口桩（`IM_STUBS=on`）仍保留：auth、ping、msg.send、msg.push、msg.recall、sync.convs、sync.msgs、read.mark、read.push、conv.watch、kicked、[offline.md](offline.md) 的 sync.offline 和 p2p.peers，以及 event.push 的 conv_settings、msg_remind、ca_crl、ca_renew 已有接口桩（event.push 的其他类型以各模块文档的状态为准），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
+**状态**：部分已实现：连接、`auth`、`ping`/`pong`、心跳与空闲断开、同一设备的连接替换、`msg.send`、`msg.push`、`kicked` 和 event.push 的 `org_changed` 已实现（`server/internal/gateway`，见「实现说明」），其余帧在真实服务上还没有、回 `invalid_request`。接口桩（`IM_STUBS=on`）仍保留：auth、ping、msg.send、msg.push、msg.recall、sync.convs、sync.msgs、read.mark、read.push、conv.watch、kicked、[offline.md](offline.md) 的 sync.offline 和 p2p.peers，以及 event.push 的 conv_settings、msg_remind、ca_crl、ca_renew 已有接口桩（event.push 的其他类型以各模块文档的状态为准），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「账号、组织与登录 · 账号、登录与终端」（auth 的令牌校验、强制下线）、「即时通讯 · 网关、会话与消息写入」（连接、心跳、`msg.send`、`msg.push`、`sync.convs`）、「即时通讯 · 同步、已读、撤回与群管理」（`sync.msgs`、`read.mark`、`read.push`、`conv.watch`、`msg.recall`、`conv_settings`、`msg_remind`）、「文件与截图 · 文件上传、加密存储与下载」（`stickers_changed`），使用方 C 的「账号、组织与登录 · 连接层、登录与注册页」「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「通信协议」「消息同步」「数据模型 · 关键设计」「安全设计 · 页面安全」，需求「即时通讯」「终端特性」，原型 Main、ChatActions、GroupSettings、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`；帧类型常量在 `frame_types.go`，消息在 `message.go`。
@@ -491,6 +491,12 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 - `auth` 先校验令牌和设备，再检查版本：最低版本按令牌所属终端的类型取（[http/client.md](http/client.md#最低版本)）。`client_version` 没传或不是三段数字时回 `invalid_request`（`fields.client_version` 为 `required` 或 `invalid`）并以 4001 断开（待确认 3）。
 - 认证成功后在 Redis 里记终端在线（`server/internal/kv` 的 `Presences`），每次 `ping` 续期，90 秒没续期算离线；终端表的 `client_version`、来源 IP、`last_seen_at` 在建连和断开时写，服务异常退出时 `last_seen_at` 停在最近一次建连的时间。
 - 每条连接同时处理最多 8 个可并发的请求帧，`msg.send` 这类按顺序处理的帧最多排队 64 个，满了暂停读这条连接；推给客户端的帧最多排队 256 个，满了说明客户端读得太慢，以 1011 断开。已开始处理的请求不随连接断开而取消（已写库的消息照常推给其他人）。
+- `msg.send`（`server/internal/im`）：
+  - 先看消息 ID 是否已有：同一发送者、同一会话的直接返回第一次的结果（之后被移出、禁言也一样），别的会话或别的发送者用过的回 `conflict`；然后才做其余校验。
+  - HLC 和 `created_at` 在拿到会话行锁、分配序号之后才取，所以同一会话里 HLC 的顺序和序号一致。
+  - 被 @ 的人里不含发送者本人：@ 自己、群主和管理员 @所有人时，本人的 `mention_seq` 不变。
+  - 接上前的限制：`image`、`file`、`sticker` 引用的文件一律当作不存在，回 `not_found`（「文件与截图 · 文件上传、加密存储与下载」接上）；应用会话一律回 `forbidden`，`content.mention_apps` 不为空时回 `invalid_request`（`fields` 为 `unsupported`，待确认 4），都由「AI 助手」相关交付项接上。
+  - 限频按「频率限制」表，计数放 Redis；Redis 不可用时放行，记服务日志。
 - `org_changed` 在第一次变化后 10 秒推给全部在线终端，这 10 秒内的变化合并成一次。
 - 服务停机时以 1001 关闭全部连接。认证成败写服务日志（用户、设备、来源 IP、错误码），不记令牌。
 
@@ -499,6 +505,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 1. **同一设备的第二条连接**：本文定为新连接替换旧连接，旧连接以 4009 关闭。浏览器端同一浏览器开多个标签页时共用设备 ID，后开的标签页会挤掉先开的；是否改为允许多个标签页同时在线，由 C 的「账号、组织与登录 · 连接层、登录与注册页」确认。
 2. **手机端的 `lan_addrs`、`p2p_port`**：安卓、鸿蒙能否参与降级以「工程与技术验证 · 验证：手机端降级直连」的结论为准，届时由 [offline.md](offline.md) 定是否必填。
 3. **`client_version` 不合格**：「auth」的错误表没有这种情况；现在按请求参数不对回 `invalid_request` 并以 4001 断开。也可以改为按低于最低版本处理（`client_upgrade_required`、4010），让旧客户端走升级。
+4. **AI 接上前的 `mention_apps`**：群里 @AI 助手要等「AI 助手」相关交付项；在那之前带 `mention_apps` 的消息回 `invalid_request`，没有静默去掉这个字段再发出（免得用户以为 AI 会回答）。
 
 ## 可调的默认值
 
