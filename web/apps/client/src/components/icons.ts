@@ -48,6 +48,7 @@ export const ICONS = {
   reply: { body: '<path d="M10 8L5 12l5 4M5 12h9a5 5 0 0 1 5 5v1"/>' },
   forward: { body: '<path d="M14 8l5 4-5 4M19 12h-9a5 5 0 0 0-5 5v1"/>' },
   'multi-select': { body: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12l2.5 2.5 4.5-5"/>' },
+  folder: { body: '<path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>' },
   store: { body: '<path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5"/>' },
   recall: { body: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>' },
   remind: { body: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10 20.5h4"/>', sw: 1.75 },

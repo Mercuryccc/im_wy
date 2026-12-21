@@ -74,6 +74,7 @@ import {
   pastedName,
   pauseUpload,
   resumeUpload,
+  savedPathOf,
   sendFiles,
   transferPanelOpen,
   uploadSnapshots,
@@ -84,6 +85,7 @@ import {
 import Composer from './Composer.vue'
 import { isDesktop } from '../desktop/bridge'
 import { useDesktopDrop } from '../desktop/drop'
+import { revealFile } from '../desktop/download'
 import { pickFiles, sendPaths } from '../desktop/files'
 import GroupInfoPanel from './GroupInfoPanel.vue'
 import ImageViewer from './ImageViewer.vue'
@@ -126,9 +128,9 @@ function rowKey(row: (typeof rows.value)[number]): string {
   return row.key
 }
 
-function fileStateOf(row: RowVM): { instant: boolean; downloaded: boolean } | undefined {
+function fileStateOf(row: RowVM): { instant: boolean; downloaded: boolean; saved: boolean } | undefined {
   if (row.kind !== 'message' || !row.file) return undefined
-  return { instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id) }
+  return { instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), saved: !!savedPathOf(row.file.id) }
 }
 
 // ---- 滚动、定位、已读 ----
@@ -418,6 +420,12 @@ function onDownload(vm: MessageVM): void {
   if (vm.file) void downloadFile(vm.file)
 }
 
+/** 桌面端：打开已下载文件所在的文件夹。 */
+function onReveal(vm: MessageVM): void {
+  const path = vm.file ? savedPathOf(vm.file.id) : undefined
+  if (path) void revealFile(path)
+}
+
 /** 看大图：本会话里已加载的图片按消息顺序排，从点的那张开始。 */
 const viewer = shallowRef<{ images: MessageFile[]; start: number } | null>(null)
 
@@ -599,6 +607,7 @@ function openTransferConv(id: number): void {
               @pending="pending"
               @open-image="openImage"
               @download="onDownload"
+              @reveal="onReveal"
               @pause-upload="pauseUpload"
               @resume-upload="resumeUpload"
               @cancel-upload="cancelUpload"

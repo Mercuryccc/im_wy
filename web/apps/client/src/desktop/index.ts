@@ -3,10 +3,12 @@
  * （im/transfers.ts 的 desktopHooks）。浏览器端不加载这里的任何功能。
  */
 import { desktopHooks } from '../im/transfers'
+import { installDownloads } from './download'
 import { forgetAccount, installFileHooks, restoreUploads } from './files'
 
 export function initDesktop(): void {
   installFileHooks()
   desktopHooks.loggedIn = (userId) => void restoreUploads(userId)
   desktopHooks.loggedOut = forgetAccount
+  void installDownloads().catch(() => undefined)
 }

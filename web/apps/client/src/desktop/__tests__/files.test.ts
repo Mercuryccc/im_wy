@@ -7,6 +7,7 @@ import { toasts } from '../../im/notify'
 import { desktopHooks, resetTransfers, transferPanelOpen, uploads } from '../../im/transfers'
 import { Channel, DesktopError, invoke, isDesktop, listen } from '../bridge'
 import { forgetAccount, hashPath, installFileHooks, pathSource, restoreUploads, sendPaths, type PathStat } from '../files'
+import { fakeTauri } from './fake-tauri'
 
 vi.mock('../../client', () => ({
   im: {
@@ -23,39 +24,8 @@ vi.mock('../../client', () => ({
 
 const api = vi.mocked(im.files)
 
-type Args = Record<string, unknown>
-let handlers: Record<string, (args: Args) => unknown>
-let calls: Array<[string, Args]>
-const callbacks = new Map<number, (data: unknown) => void>()
-let nextCallback = 1
-
-const internals = {
-  // 与 Tauri 一样把参数按 JSON 序列化（Channel 变成 __CHANNEL__:id）
-  invoke: async (cmd: string, args: Args = {}) => {
-    const sent = JSON.parse(JSON.stringify(args)) as Args
-    calls.push([cmd, sent])
-    const h = handlers[cmd]
-    if (!h) throw `没有命令 ${cmd}`
-    return h(sent)
-  },
-  transformCallback: (cb: (data: unknown) => void) => {
-    const id = nextCallback++
-    callbacks.set(id, cb)
-    return id
-  },
-  unregisterCallback: (id: number) => void callbacks.delete(id),
-}
-
-function channelOf(value: unknown): (data: unknown) => void {
-  const id = Number(String(value).replace('__CHANNEL__:', ''))
-  const cb = callbacks.get(id)
-  if (!cb) throw new Error(`没有通道 ${String(value)}`)
-  return cb
-}
-
-function called(cmd: string): Args[] {
-  return calls.filter(([c]) => c === cmd).map(([, a]) => a)
-}
+const tauri = fakeTauri()
+const { handlers, called, channelOf, callbacks } = tauri
 
 function lastToast(): string | undefined {
   return toasts.value.at(-1)?.text
@@ -64,10 +34,8 @@ function lastToast(): string | undefined {
 const flush = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
-  handlers = {}
-  calls = []
-  callbacks.clear()
-  vi.stubGlobal('window', { __TAURI_INTERNALS__: internals, devicePixelRatio: 1.5 })
+  tauri.reset()
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: tauri.internals, devicePixelRatio: 1.5 })
   vi.stubGlobal('location', { href: 'https://im.example:8443/' })
   for (const fn of Object.values(api)) fn.mockReset()
   api.policy.mockRejectedValue(new Error('离线'))

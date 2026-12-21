@@ -3,7 +3,8 @@
  * 个人设置的内容区（原型 Settings 的 .pane）：按分类显示。
  * 这个交付项里有的：个人资料（签名、分机）、修改密码、外观、消息通知、发送方式、关于、退出登录；
  * 更换头像：选一张图片，居中裁成正方形、缩成 256 × 256，确认后上传（org.md）。
- * 只留位置的（由后续交付项接入）：登录设备、桌面端的全局快捷键与通用设置、本地数据。
+ * 桌面端的通用设置：文件默认保存位置（下载时“另存为”的起始文件夹，「截图、标注与桌面端文件集成」）。
+ * 只留位置的（由后续交付项接入）：登录设备、桌面端的全局快捷键、开机自启与托盘、本地数据。
  * 外观、通知、发送方式只影响本机的个人设置（org.md），不跨终端同步。
  */
 import { computed, onMounted, ref, watch } from 'vue'
@@ -15,6 +16,8 @@ import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
+import { isDesktop } from '../desktop/bridge'
+import { pickSaveDir, saveDir } from '../desktop/download'
 import { AvatarImageError, cropAvatar } from '../im/avatar'
 import { policyText } from '../im/password-policy'
 import { inDndNow, prefs, savePrefs } from '../im/prefs'
@@ -44,6 +47,36 @@ const meta = computed(() => META[section.value])
 function pending(label: string): void {
   toast(`「${label}」还没有开放`)
 }
+
+// ---- 通用（桌面端） ----
+
+const desktop = isDesktop()
+/** 文件默认保存位置：设置里改过的，或系统“下载”文件夹下的 IM 文件。 */
+const saveDirText = ref('')
+
+async function refreshSaveDir(): Promise<void> {
+  saveDirText.value = await saveDir()
+}
+
+async function changeSaveDir(): Promise<void> {
+  try {
+    const dir = await pickSaveDir()
+    if (!dir) return
+    prefs.saveDir = dir
+    savePrefs()
+    saveDirText.value = dir
+  } catch {
+    toast('打不开选择文件夹的对话框，请重试', 'warn')
+  }
+}
+
+watch(
+  section,
+  (s) => {
+    if (desktop && s === 'general') void refreshSaveDir()
+  },
+  { immediate: true },
+)
 
 // ---- 个人资料 ----
 
@@ -629,12 +662,39 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
         </div>
 
         <template v-else-if="section === 'general'">
+          <section
+            v-if="desktop"
+            class="card sl"
+          >
+            <div class="prow">
+              <span class="pl">
+                <b>文件默认保存位置</b>
+              </span>
+              <span class="pv">
+                <span class="path">
+                  <ImIcon
+                    name="folder"
+                    :size="16"
+                  />
+                  <span class="ell">{{ saveDirText }}</span>
+                </span>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  @click="changeSaveDir"
+                >
+                  更改
+                </button>
+              </span>
+            </div>
+          </section>
           <div class="note">
             <ImIcon
               name="info"
               :size="16"
             />
-            <span>开机自动启动、关闭后最小化到托盘、文件默认保存位置是桌面端的设置，由桌面端的交付项接入。</span>
+            <span v-if="desktop">开机自动启动、关闭主窗口时最小化到托盘由「托盘常驻、通知与开机自启」接入后在这里设置。</span>
+            <span v-else>开机自动启动、关闭后最小化到托盘、文件默认保存位置是桌面端的设置，在桌面端里设置。</span>
           </div>
         </template>
 
@@ -770,6 +830,19 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
   font-size: 14px;
   line-height: 22px;
   color: var(--ink2);
+}
+/* 通用：文件默认保存位置（原型 Settings 的 .path） */
+.path {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 480px;
+  color: var(--ink);
+}
+.path > :first-child {
+  flex: none;
+  color: var(--ink3);
 }
 .lk2 {
   display: inline-flex;
