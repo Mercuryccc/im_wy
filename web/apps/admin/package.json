@@ -3,17 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "管理后台骨架：框架与公共组件由 admin-web-shell 交付，业务页面（组织管理、操作日志、概览与集群备份、AI 设置与用量）由开发 A 用它搭建",
+  "description": "管理后台：框架与公共组件（admin-web-shell，开发 C）+ 业务页面（开发 A 用框架搭建：组织管理、操作日志、概览与集群备份、开放平台、AI 设置与用量）",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@im/core": "workspace:*",
+    "@im/protocol": "workspace:*",
     "@im/ui": "workspace:*",
     "element-plus": "^2.9.1",
     "pinia": "^2.3.0",
-    "vue": "^3.5.13"
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
   },
   "devDependencies": {
     "vite": "^6.0.0",
