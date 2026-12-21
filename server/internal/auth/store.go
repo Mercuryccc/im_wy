@@ -26,6 +26,10 @@ type Store interface {
 	Device(ctx context.Context, id string) (Device, error)
 	CreateDevice(ctx context.Context, d Device, at time.Time) error
 	SetDeviceLogin(ctx context.Context, id, name, ip string, at time.Time) error
+	// SetDeviceConnected 记下终端建连时上报的客户端版本、来源 IP，最近在线时间设为 at。
+	SetDeviceConnected(ctx context.Context, id, clientVersion, ip string, at time.Time) error
+	// SetDeviceSeen 把终端的最近在线时间设为 at。
+	SetDeviceSeen(ctx context.Context, id string, at time.Time) error
 
 	CreateSession(ctx context.Context, s NewSession) error
 	// LockSession 在事务里读出并锁住会话行，同一会话的刷新因此串行。

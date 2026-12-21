@@ -1,0 +1,299 @@
+package im
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"im/server/internal/gateway"
+	"im/server/internal/kv"
+	"im/server/internal/protocol"
+)
+
+// msg.send（docs/api/ws.md「msg.send」）。
+
+const (
+	textMaxLen = 5000 // 文字最多 5000 字
+	summaryLen = 50   // 摘要取前 50 字
+)
+
+// limitSend 是每人每秒 20 条，同一账号的全部终端合计（技术设计「页面安全」）。
+var limitSend = kv.Limit{Count: 20, Per: time.Second}
+
+func (s *Service) handleSend(ctx context.Context, c *gateway.Conn, d json.RawMessage) (any, error) {
+	var req protocol.MsgSendRequest
+	if json.Unmarshal(d, &req) != nil {
+		return nil, invalid("d", "invalid")
+	}
+	return s.Send(ctx, c.Identity(), req, c)
+}
+
+// Send 发一条消息：校验、在一个事务里写库，提交后推给会话里在会话中的成员的在线终端（跳过 except 这条连接）。
+func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.MsgSendRequest, except *gateway.Conn) (*protocol.MsgSendResponse, error) {
+	if err := s.checkRate(ctx, from.UserID); err != nil {
+		return nil, err
+	}
+	id, ok := ParseMsgID(req.ID)
+	switch {
+	case req.ID == "":
+		return nil, invalid("id", "required")
+	case !ok:
+		return nil, invalid("id", "invalid")
+	case req.ConvID <= 0:
+		return nil, invalid("conv_id", "required")
+	}
+	// 重发：同一发送者在同一会话里的同一 ID 直接返回第一次的结果，不再校验、不再推送。
+	if old, err := s.store.MessageByID(ctx, id); err == nil {
+		return resent(old, from.UserID, req.ConvID)
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	conv, err := s.store.Conv(ctx, req.ConvID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, errConvNotFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	me, err := s.store.Member(ctx, conv.ID, from.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, errConvNotFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if me.Status != protocol.ConvStatusActive {
+		return nil, errNotMember(me.Status)
+	}
+	if err := s.checkConv(ctx, conv, me); err != nil {
+		return nil, err
+	}
+	members, err := s.store.ActiveMembers(ctx, conv.ID)
+	if err != nil {
+		return nil, err
+	}
+	content, text, mentions, err := s.buildContent(ctx, conv, me, members, req)
+	if err != nil {
+		return nil, err
+	}
+
+	m := Message{ConvID: conv.ID, ID: id, SenderKind: protocol.SenderUser, SenderID: from.UserID,
+		SenderDeviceID: from.DeviceID, Kind: req.Kind, Content: content, ContentText: text, Origin: protocol.MsgOriginOnline}
+	stored, dup, err := s.store.Append(ctx, m, mentions, func(m *Message) {
+		now := s.now()
+		m.HLC = s.clock.next(now)
+		m.CreatedAt = now.UTC().Truncate(time.Millisecond)
+	})
+	if errors.Is(err, ErrNotFound) {
+		return nil, errConvNotFound()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dup { // 并发的重发
+		return resent(stored, from.UserID, req.ConvID)
+	}
+	s.pusher.Push(members, protocol.FrameMsgPush, messageView(stored), except)
+	return sendResponse(stored), nil
+}
+
+// checkRate 按每人每秒 20 条限频；Redis 不可用时放行并记日志。
+func (s *Service) checkRate(ctx context.Context, userID int64) error {
+	if s.limiter == nil {
+		return nil
+	}
+	ok, wait, err := s.limiter.Allow(ctx, "msg.send", strconv.FormatInt(userID, 10), limitSend, s.now())
+	if err != nil {
+		s.log.WarnContext(ctx, "发消息限频出错，放行", "err", err)
+		return nil
+	}
+	if ok {
+		return nil
+	}
+	return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, "发得太快了，请稍后再试",
+		map[string]any{"retry_after": int(math.Ceil(wait.Seconds()))})
+}
+
+// resent 处理已存在的消息 ID：同一发送者、同一会话是重发，返回第一次的结果；否则是借用别人的 ID。
+func resent(old Message, userID, convID int64) (*protocol.MsgSendResponse, error) {
+	if old.SenderKind != protocol.SenderUser || old.SenderID != userID || old.ConvID != convID {
+		return nil, fail(http.StatusConflict, protocol.CodeConflict, "消息 ID 已被使用", nil)
+	}
+	return sendResponse(old), nil
+}
+
+// checkConv 按会话类型检查能不能发：应用会话、全员禁言、单聊对方停用或互相看不到。
+func (s *Service) checkConv(ctx context.Context, conv Conv, me Member) error {
+	switch conv.Type {
+	case protocol.ConvTypeApp: // AI 助手的会话由「AI 助手」交付项接上，接上前一律不能发
+		return fail(http.StatusForbidden, protocol.CodeForbidden, "这个会话不能回复", nil)
+	case protocol.ConvTypeGroup:
+		if conv.MuteAll && me.Role == protocol.ConvRoleMember {
+			return fail(http.StatusForbidden, protocol.CodeConvMuted, "群主已开启全员禁言", nil)
+		}
+	case protocol.ConvTypeDirect:
+		peer := directPeer(conv.DirectKey, me.UserID)
+		people, err := s.dir.Users(ctx, []int64{peer})
+		if err != nil {
+			return err
+		}
+		if p, ok := people[peer]; !ok || p.Disabled {
+			return fail(http.StatusForbidden, protocol.CodeConvPeerDisabled, "对方账号已停用", nil)
+		}
+		see, err := s.dir.CanSee(ctx, me.UserID, peer)
+		if err == nil && !see {
+			see, err = s.dir.CanSee(ctx, peer, me.UserID)
+		}
+		if err != nil {
+			return err
+		}
+		if !see {
+			return fail(http.StatusForbidden, protocol.CodeForbidden, "你们在通讯录里互相看不到，不能发消息", nil)
+		}
+	}
+	return nil
+}
+
+// directPeer 从单聊的 direct_key（较小 ID:较大 ID）取出对方。
+func directPeer(key string, me int64) int64 {
+	a, b, _ := strings.Cut(key, ":")
+	x, _ := strconv.ParseInt(a, 10, 64)
+	y, _ := strconv.ParseInt(b, 10, 64)
+	if x == me {
+		return y
+	}
+	return x
+}
+
+// buildContent 校验并补全内容，返回存库的内容、搜索用的纯文本和要记 mention_seq 的人（不含发送者本人）。
+func (s *Service) buildContent(ctx context.Context, conv Conv, me Member, members []int64,
+	req protocol.MsgSendRequest) (json.RawMessage, string, []int64, error) {
+	switch req.Kind {
+	case "":
+		return nil, "", nil, invalid("kind", "required")
+	case protocol.MsgKindImage, protocol.MsgKindFile, protocol.MsgKindSticker:
+		// 文件模块还没有：引用的文件都不存在（「文件与截图 · 文件上传、加密存储与下载」接上）。
+		return nil, "", nil, fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在或你无权使用", nil)
+	case protocol.MsgKindText:
+	default:
+		return nil, "", nil, invalid("kind", "invalid")
+	}
+	var tc protocol.TextContent
+	if len(req.Content) == 0 || json.Unmarshal(req.Content, &tc) != nil {
+		return nil, "", nil, invalid("content", "invalid")
+	}
+	switch n := utf8.RuneCountInString(tc.Text); {
+	case n == 0:
+		return nil, "", nil, invalid("content.text", "required")
+	case n > textMaxLen:
+		return nil, "", nil, invalid("content.text", "too_long")
+	}
+	if len(tc.MentionApps) > 0 { // 群里 @AI 助手由「AI 助手」交付项接上
+		return nil, "", nil, invalid("content.mention_apps", "unsupported")
+	}
+	var mentions []int64
+	if len(tc.Mentions) > 0 || tc.MentionAll {
+		if conv.Type != protocol.ConvTypeGroup {
+			return nil, "", nil, invalid("content.mentions", "not_allowed")
+		}
+		if tc.MentionAll && me.Role == protocol.ConvRoleMember {
+			return nil, "", nil, fail(http.StatusForbidden, protocol.CodeForbidden, "只有群主和群管理员能 @所有人", nil)
+		}
+		slices.Sort(tc.Mentions)
+		tc.Mentions = slices.Compact(tc.Mentions)
+		for _, u := range tc.Mentions {
+			if _, ok := slices.BinarySearch(members, u); !ok {
+				return nil, "", nil, invalid("content.mentions", "not_member")
+			}
+		}
+		mentions = tc.Mentions
+		if tc.MentionAll {
+			mentions = members
+		}
+		mentions = slices.DeleteFunc(slices.Clone(mentions), func(u int64) bool { return u == me.UserID })
+	}
+	if tc.Quote != nil {
+		q, err := s.quote(ctx, conv.ID, me, tc.Quote.MsgID)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		tc.Quote = q
+	}
+	content, err := json.Marshal(tc)
+	return content, tc.Text, mentions, err
+}
+
+// quote 按被引用消息补全引用：必须在本会话里、本人能看到（在本人加入之后、离开之前）。
+func (s *Service) quote(ctx context.Context, convID int64, me Member, raw string) (*protocol.MsgQuote, error) {
+	id, ok := ParseMsgID(raw)
+	if !ok {
+		return nil, invalid("content.quote.msg_id", "invalid")
+	}
+	q, err := s.store.MessageByID(ctx, id)
+	if errors.Is(err, ErrNotFound) || err == nil && (q.ConvID != convID || !visible(me, q.Seq)) {
+		return nil, invalid("content.quote.msg_id", "not_found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.MsgQuote{MsgID: q.ID.String(), Seq: q.Seq, SenderKind: q.SenderKind, SenderID: q.SenderID,
+		Kind: q.Kind, Summary: summary(q)}, nil
+}
+
+// visible 报告成员能否看到序号为 seq 的消息：可见范围是 (joined_seq, left_seq]。
+func visible(m Member, seq int64) bool {
+	return seq > m.JoinedSeq && (m.LeftSeq == 0 || seq <= m.LeftSeq)
+}
+
+// summary 是消息摘要（docs/api/messages.md「消息类型」表的会话列表摘要）；已撤回的为空。
+func summary(m Message) string {
+	if m.RecalledAt != nil {
+		return ""
+	}
+	switch m.Kind {
+	case protocol.MsgKindImage:
+		return "[图片]"
+	case protocol.MsgKindSticker:
+		return "[表情]"
+	case protocol.MsgKindFile:
+		var fc struct {
+			File protocol.FileRef `json:"file"`
+		}
+		_ = json.Unmarshal(m.Content, &fc)
+		return "[文件] " + fc.File.Name
+	}
+	return truncate(m.ContentText, summaryLen)
+}
+
+func truncate(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
+}
+
+// messageView 是消息对象（docs/api/messages.md「消息对象」）；已撤回的不带内容。
+func messageView(m Message) protocol.Message {
+	v := protocol.Message{ConvID: m.ConvID, Seq: m.Seq, ID: m.ID.String(), SenderKind: m.SenderKind, SenderID: m.SenderID,
+		Kind: m.Kind, Content: m.Content, HLC: strconv.FormatInt(m.HLC, 10), CreatedAt: m.CreatedAt, Origin: m.Origin}
+	if m.RecalledAt != nil {
+		v.Content = nil
+		v.Recalled = &protocol.MsgRecalled{ByKind: m.RecalledByKind, By: m.RecalledBy, At: *m.RecalledAt}
+	}
+	return v
+}
+
+func sendResponse(m Message) *protocol.MsgSendResponse {
+	return &protocol.MsgSendResponse{Seq: m.Seq, HLC: strconv.FormatInt(m.HLC, 10), CreatedAt: m.CreatedAt, Content: m.Content}
+}

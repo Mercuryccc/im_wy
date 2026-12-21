@@ -819,3 +819,12 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - **提醒未读的时限和间隔**：只能提醒 3 天内的消息，同一条消息 30 分钟内只能提醒一次（避免反复打扰）。
 - **转发的数量**：一次最多 100 条消息、9 个目标，每人每分钟 20 次（与 AI 转发的目标数一致）。
 - **转发的幂等时间**：同一 `id` 24 小时内只执行一次（覆盖客户端重试）。
+
+## 实现说明
+
+- 数据存放（`server/internal/im`，`imserver migrate` 建表）：conversations、conversation\_members、messages，按技术设计「数据模型」建，另有几处技术设计没写的：
+  - conversation\_members 补 `status` 列（`active`、`left`、`removed`、`dissolved`），退出、被移出、解散后成员行保留，可见范围是 (`joined_seq`, `left_seq`]；
+  - 文件传输助手每人一个，借 `direct_key` 唯一（值为“本人 ID:本人 ID”）；
+  - conversations 补 `created_at`、`updated_at`；群公告的列由「即时通讯 · 同步、已读、撤回与群管理」加；
+  - messages 先建好撤回的三列（`recalled_at`、`recalled_by`、`recalled_by_kind`），降级补传的 `p2p_sig` 由「降级模式」加。
+- 序号：发消息时在同一事务里 `UPDATE conversations SET max_seq = LAST_INSERT_ID(max_seq + 1)`，会话行锁让同一会话的写入串行，序号连续无空洞；消息 ID 重复（含并发重发）时整个事务回滚、分配的序号作废，返回已有的那条。
