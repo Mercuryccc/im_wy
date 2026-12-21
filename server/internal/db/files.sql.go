@@ -96,9 +96,10 @@ func (q *Queries) FindReusableUpload(ctx context.Context, arg FindReusableUpload
 }
 
 const getBlobBySHA = `-- name: GetBlobBySHA :one
-SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at FROM blobs WHERE sha256 = ?
+SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at FROM blobs WHERE sha256 = ? FOR SHARE
 `
 
+// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error) {
 	row := q.db.QueryRowContext(ctx, getBlobBySHA, sha256)
 	var i Blob
