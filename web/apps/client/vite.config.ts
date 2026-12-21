@@ -21,5 +21,12 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    rollupOptions: {
+      // capture.html：桌面端的截图遮罩页（「截图、标注与桌面端文件集成」）
+      input: {
+        main: path.resolve(__dirname, 'index.html'),
+        capture: path.resolve(__dirname, 'capture.html'),
+      },
+    },
   },
 })
