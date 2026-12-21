@@ -26,7 +26,8 @@ func do(t *testing.T, h http.Handler, path, ip string) *httptest.ResponseRecorde
 	return w
 }
 
-func router(l *ratelimit.Limiter, release <-chan struct{}) http.Handler {
+// hold 不为 nil 时，/dl 的处理函数先调用它（用来占住并发名额）。
+func router(l *ratelimit.Limiter, hold func()) http.Handler {
 	ok := func(c *gin.Context) { c.String(http.StatusOK, "ok") }
 	rule := ratelimit.PerMinute("t.ip", 2)
 	return httpapi.NewRouter(func(r *gin.Engine) {
@@ -34,8 +35,8 @@ func router(l *ratelimit.Limiter, release <-chan struct{}) http.Handler {
 		r.GET("/b", l.ByIP(rule), ok) // 同名规则共用计数
 		r.GET("/user", l.By(ratelimit.PerHour("t.user", 1), func(c *gin.Context) string { return c.Query("u") }), ok)
 		r.GET("/dl", l.ConcurrentByIP("t.dl", 1, time.Minute), func(c *gin.Context) {
-			if release != nil {
-				<-release
+			if hold != nil {
+				hold()
 			}
 			ok(c)
 		})
@@ -68,30 +69,40 @@ func TestLimiter(t *testing.T) {
 
 func TestConcurrentByIP(t *testing.T) {
 	kvc, _ := kvtest.New(t)
+	entered := make(chan struct{}, 3)
 	release := make(chan struct{})
-	h := router(ratelimit.New(kvc, nil), release)
+	h := router(ratelimit.New(kvc, nil), func() { entered <- struct{}{}; <-release })
 	var wg sync.WaitGroup
-	first := make(chan int, 1)
-	wg.Go(func() { first <- do(t, h, "/dl", "10.0.0.1").Code })
-	// 等第一个占上名额。
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		w := do(t, h, "/dl", "10.0.0.1")
-		if w.Code == http.StatusTooManyRequests {
-			if w.Header().Get("Retry-After") != "10" {
-				t.Errorf("Retry-After = %q", w.Header().Get("Retry-After"))
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("第二个下载没被挡住")
-		}
-		time.Sleep(20 * time.Millisecond)
+	defer wg.Wait()
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock() // 中途失败也放开，避免卡住
+	call := func() <-chan *httptest.ResponseRecorder {
+		ch := make(chan *httptest.ResponseRecorder, 1)
+		wg.Go(func() { ch <- do(t, h, "/dl", "10.0.0.1") })
+		return ch
 	}
-	close(release)
-	wg.Wait()
-	if code := <-first; code != http.StatusOK {
-		t.Errorf("第一个下载 = %d", code)
+
+	// 第一个下载进到处理函数里、占着名额。
+	first := call()
+	select {
+	case <-entered:
+	case w := <-first:
+		t.Fatalf("第一个下载没占住名额就返回了：%d", w.Code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("第一个下载 5 秒内没进到处理函数")
+	}
+	select {
+	case w := <-call():
+		if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "10" {
+			t.Errorf("第二个下载 = %d Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("第二个下载没被挡住")
+	}
+	unblock()
+	if w := <-first; w.Code != http.StatusOK {
+		t.Errorf("第一个下载 = %d", w.Code)
 	}
 	if w := do(t, h, "/dl", "10.0.0.1"); w.Code != http.StatusOK {
 		t.Errorf("释放后 = %d", w.Code)
