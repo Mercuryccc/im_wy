@@ -638,7 +638,7 @@ const memberList = `-- name: MemberList :many
 SELECT user_id, role
 FROM conversation_members
 WHERE conv_id = ? AND status = 'active'
-ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, joined_at, user_id
+ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_seq, user_id
 `
 
 type MemberListRow struct {
@@ -907,6 +907,38 @@ func (q *Queries) NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, e
 	return q.db.ExecContext(ctx, nextSeq, arg.UpdatedAt, arg.ID)
 }
 
+const ownedGroups = `-- name: OwnedGroups :many
+SELECT c.id
+FROM conversations c
+JOIN conversation_members m ON m.conv_id = c.id AND m.user_id = c.owner_id
+WHERE c.owner_id = ? AND c.type = 'group' AND m.status = 'active' AND m.role = 'owner'
+ORDER BY c.id
+`
+
+// 本人担任群主、还没解散的群。
+func (q *Queries) OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, ownedGroups, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recallMessage = `-- name: RecallMessage :execrows
 UPDATE messages
 SET recalled_at = ?, recalled_by = ?, recalled_by_kind = ?
@@ -955,6 +987,35 @@ func (q *Queries) SentInConv(ctx context.Context, arg SentInConvParams) (bool, e
 	return sent, err
 }
 
+const setMemberRole = `-- name: SetMemberRole :exec
+UPDATE conversation_members
+SET role = ?
+WHERE conv_id = ? AND status = 'active' AND user_id IN (/*SLICE:user_ids*/?)
+`
+
+type SetMemberRoleParams struct {
+	Role    string
+	ConvID  int64
+	UserIds []int64
+}
+
+func (q *Queries) SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error {
+	query := setMemberRole
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Role)
+	queryParams = append(queryParams, arg.ConvID)
+	if len(arg.UserIds) > 0 {
+		for _, v := range arg.UserIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", strings.Repeat(",?", len(arg.UserIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
 const setMentionSeq = `-- name: SetMentionSeq :exec
 UPDATE conversation_members
 SET mention_seq = ?
@@ -982,6 +1043,21 @@ func (q *Queries) SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) er
 		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const setOwner = `-- name: SetOwner :exec
+UPDATE conversations SET owner_id = ?, updated_at = ? WHERE id = ?
+`
+
+type SetOwnerParams struct {
+	OwnerID   sql.NullInt64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) SetOwner(ctx context.Context, arg SetOwnerParams) error {
+	_, err := q.db.ExecContext(ctx, setOwner, arg.OwnerID, arg.UpdatedAt, arg.ID)
 	return err
 }
 

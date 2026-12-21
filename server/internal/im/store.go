@@ -412,6 +412,21 @@ func (t *GroupTx) Leave(userIDs []int64, status string, leftSeq int64, at time.T
 		LeftAt: sql.NullTime{Time: at, Valid: true}, ConvID: t.Conv.ID, UserIds: userIDs})
 }
 
+// SetRole 改在会话中的成员的角色。
+func (t *GroupTx) SetRole(userIDs []int64, role string) error {
+	return t.q.SetMemberRole(t.ctx, db.SetMemberRoleParams{Role: role, ConvID: t.Conv.ID, UserIds: userIDs})
+}
+
+// SetOwner 记下会话的新群主；成员的角色由调用方用 SetRole 一起改。
+func (t *GroupTx) SetOwner(userID int64, at time.Time) error {
+	return t.q.SetOwner(t.ctx, db.SetOwnerParams{OwnerID: nullInt(userID), UpdatedAt: at, ID: t.Conv.ID})
+}
+
+// OwnedGroups 返回 userID 担任群主、还没解散的群。
+func (s *Store) OwnedGroups(ctx context.Context, userID int64) ([]int64, error) {
+	return s.q.OwnedGroups(ctx, nullInt(userID))
+}
+
 // MessagesAfter 返回序号在 (after, upto] 里的消息，按序号升序，最多 n 条。
 func (s *Store) MessagesAfter(ctx context.Context, convID, after, upto int64, n int) ([]Message, error) {
 	rows, err := s.q.MessagesAfter(ctx, db.MessagesAfterParams{ConvID: convID, AfterSeq: after, Upto: upto, Limit: int32(n)}) //nolint:gosec // n 不超过 201
