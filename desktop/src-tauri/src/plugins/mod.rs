@@ -3,8 +3,12 @@
 //! 这些模块是原型，验证通过后在 bg-desktop-tray / offline-desktop-p2p /
 //! ops-installer 按结论实现正式版本；
 //! 接口形状（命令名、参数）尽量保持不变，方便前端平移。
+//!
+//! files（按路径读文件、算校验值、选择文件）和 journal（上传记录）是「截图、标注与桌面端文件集成」的正式实现。
 
 pub mod capture;
+pub mod files;
+pub mod journal;
 pub mod p2p;
 pub mod store;
 pub mod tray;
