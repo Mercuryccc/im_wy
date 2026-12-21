@@ -16,6 +16,7 @@ type Querier interface {
 	AddMember(ctx context.Context, arg AddMemberParams) error
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
+	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
@@ -30,12 +31,16 @@ type Querier interface {
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
+	DeleteUpload(ctx context.Context, id []byte) error
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
 	// 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
 	FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error)
+	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
+	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
+	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error)
@@ -47,6 +52,7 @@ type Querier interface {
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
+	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
@@ -55,6 +61,8 @@ type Querier interface {
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
+	// 文件、blob 和上传会话（server/internal/file）。
+	InsertUpload(ctx context.Context, arg InsertUploadParams) error
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
@@ -80,6 +88,8 @@ type Querier interface {
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
+	// 锁住会话行到事务结束：写位图、应答、完成时先拿它。
+	LockUpload(ctx context.Context, id []byte) (UploadSession, error)
 	// 在事务里锁住账号行：同一账号的登录、改密、失败计数因此串行。
 	LockUser(ctx context.Context, id int64) (LockUserRow, error)
 	// 在事务里读出并锁住本人可改的资料。
@@ -107,6 +117,7 @@ type Querier interface {
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
+	RenameUpload(ctx context.Context, arg RenameUploadParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// sender_id 在这个单聊里发过消息。
@@ -119,6 +130,8 @@ type Querier interface {
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
+	// 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。
+	SetUploadStatus(ctx context.Context, arg SetUploadStatusParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
