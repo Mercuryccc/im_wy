@@ -6,6 +6,7 @@
 //	imserver worker   启动异步任务消费者（im-worker 容器）
 //	imserver migrate  把数据库迁移到最新版本（升级时在主机上执行一次，见技术设计「升级与回滚」）
 //	imserver version  打印版本号
+//	imserver extract-pdf  从标准输入读 PDF、输出前 1 MB 正文（im-worker 内部在子进程里调用，见 file.ExtractPDF）
 package main
 
 import (
@@ -42,6 +43,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "extract-pdf" { // 不记日志：错误里可能带着文件内容
+		if file.ExtractPDF(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err := run(os.Args[1:]); err != nil {
 		slog.Error("imserver exited", "err", err)

@@ -291,7 +291,7 @@ func (s *Service) answer(ctx context.Context, q *db.Queries, up db.UploadSession
 	return provenBlob{id: id, answer: hex.EncodeToString(h.Sum(nil))}, true, nil
 }
 
-// insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；是图片时安排缩略图。
+// insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；是图片时安排缩略图，是 PDF、纯文本时安排正文抽取。
 func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db.UploadSession) (int64, error) {
 	id, err := s.q.WithTx(tx).InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
 		UploaderKind: protocol.SenderUser, UploaderID: up.UserID, Purpose: up.Purpose, ConvID: up.ConvID,
@@ -299,7 +299,10 @@ func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db
 	if err != nil {
 		return 0, err
 	}
-	return id, s.queueThumb(ctx, tx, blob, up.Name)
+	if err := s.queueThumb(ctx, tx, blob, up.Name); err != nil {
+		return 0, err
+	}
+	return id, s.queueText(ctx, tx, blob, up.Name)
 }
 
 func blobIDFrom(b []byte) (BlobID, error) {

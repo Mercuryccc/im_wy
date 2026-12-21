@@ -197,7 +197,7 @@ func (q *Queries) GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow
 }
 
 const getBlob = `-- name: GetBlob :one
-SELECT id, size, dek_wrapped, thumb_status FROM blobs WHERE id = ?
+SELECT id, size, dek_wrapped, thumb_status, text_status FROM blobs WHERE id = ?
 `
 
 type GetBlobRow struct {
@@ -205,6 +205,7 @@ type GetBlobRow struct {
 	Size        int64
 	DekWrapped  []byte
 	ThumbStatus string
+	TextStatus  string
 }
 
 func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
@@ -215,12 +216,13 @@ func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
 		&i.Size,
 		&i.DekWrapped,
 		&i.ThumbStatus,
+		&i.TextStatus,
 	)
 	return i, err
 }
 
 const getBlobBySHA = `-- name: GetBlobBySHA :one
-SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at FROM blobs WHERE sha256 = ? FOR SHARE
+SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at, text_status FROM blobs WHERE sha256 = ? FOR SHARE
 `
 
 // 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
@@ -238,6 +240,7 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 		&i.PreviewStatus,
 		&i.TextBlobID,
 		&i.CreatedAt,
+		&i.TextStatus,
 	)
 	return i, err
 }
@@ -463,6 +466,17 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) erro
 	return err
 }
 
+const lockText = `-- name: LockText :one
+SELECT text_status FROM blobs WHERE id = ? FOR UPDATE
+`
+
+func (q *Queries) LockText(ctx context.Context, id []byte) (string, error) {
+	row := q.db.QueryRowContext(ctx, lockText, id)
+	var text_status string
+	err := row.Scan(&text_status)
+	return text_status, err
+}
+
 const lockThumb = `-- name: LockThumb :one
 SELECT thumb_status FROM blobs WHERE id = ? FOR UPDATE
 `
@@ -539,6 +553,19 @@ func (q *Queries) MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) erro
 	return err
 }
 
+const markTextPending = `-- name: MarkTextPending :execrows
+UPDATE blobs SET text_status = 'pending' WHERE id = ? AND text_status = 'none'
+`
+
+// 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
+func (q *Queries) MarkTextPending(ctx context.Context, id []byte) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markTextPending, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markThumbPending = `-- name: MarkThumbPending :execrows
 UPDATE blobs SET thumb_status = 'pending' WHERE id = ? AND thumb_status = 'none'
 `
@@ -563,6 +590,21 @@ type RenameUploadParams struct {
 
 func (q *Queries) RenameUpload(ctx context.Context, arg RenameUploadParams) error {
 	_, err := q.db.ExecContext(ctx, renameUpload, arg.Name, arg.ID)
+	return err
+}
+
+const setText = `-- name: SetText :exec
+UPDATE blobs SET text_status = ?, text_blob_id = ? WHERE id = ?
+`
+
+type SetTextParams struct {
+	TextStatus string
+	TextBlobID sql.NullString
+	ID         []byte
+}
+
+func (q *Queries) SetText(ctx context.Context, arg SetTextParams) error {
+	_, err := q.db.ExecContext(ctx, setText, arg.TextStatus, arg.TextBlobID, arg.ID)
 	return err
 }
 

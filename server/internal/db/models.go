@@ -21,6 +21,8 @@ type Blob struct {
 	PreviewStatus sql.NullString
 	TextBlobID    sql.NullString
 	CreatedAt     time.Time
+	// none、pending、ready、failed
+	TextStatus string
 }
 
 type Conversation struct {

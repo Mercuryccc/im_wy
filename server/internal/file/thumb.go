@@ -51,6 +51,8 @@ type thumbJob struct {
 // RegisterTasks 登记文件模块的异步任务：im-worker 消费，im-server 统计队列。
 func (s *Service) RegisterTasks(reg *task.Registry) {
 	reg.AddQueue(task.QueueConfig{Name: KindThumbnail.Queue, Label: "缩略图", Concurrency: 2, Timeout: 2 * time.Minute})
+	reg.AddQueue(task.QueueConfig{Name: KindExtractText.Queue, Label: "正文抽取", Concurrency: 1, Timeout: 2 * time.Minute})
+	reg.Handle(KindExtractText, s.handleText)
 	reg.Handle(KindThumbnail, func(ctx context.Context, t *task.Task) error {
 		var job thumbJob
 		if err := t.Decode(&job); err != nil {

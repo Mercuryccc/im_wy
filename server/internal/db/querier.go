@@ -108,6 +108,7 @@ type Querier interface {
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 锁住本人的全部收藏（加入、排序时），按当前顺序。
 	LockStickers(ctx context.Context, userID int64) ([]LockStickersRow, error)
+	LockText(ctx context.Context, id []byte) (string, error)
 	LockThumb(ctx context.Context, id []byte) (string, error)
 	// 锁住会话行到事务结束：写位图、应答、完成时先拿它。
 	LockUpload(ctx context.Context, id []byte) (UploadSession, error)
@@ -123,6 +124,8 @@ type Querier interface {
 	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
+	// 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
+	MarkTextPending(ctx context.Context, id []byte) (int64, error)
 	// 名称是能生成缩略图的图片、blob 还没安排过缩略图时改为 pending（同一内容只生成一次）。
 	MarkThumbPending(ctx context.Context, id []byte) (int64, error)
 	// 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
@@ -159,6 +162,7 @@ type Querier interface {
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
 	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
+	SetText(ctx context.Context, arg SetTextParams) error
 	SetThumb(ctx context.Context, arg SetThumbParams) error
 	// 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。
 	SetUploadStatus(ctx context.Context, arg SetUploadStatusParams) error
