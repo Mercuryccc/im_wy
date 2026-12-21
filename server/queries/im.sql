@@ -47,3 +47,40 @@ SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content
        recalled_at, recalled_by, recalled_by_kind
 FROM messages
 WHERE id = ?;
+
+-- name: UserConvs :many
+-- 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
+SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
+       c.created_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
+       m.hidden_seq, m.left_seq, m.left_at
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE m.user_id = ?;
+
+-- name: LastMessages :many
+-- 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
+SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind, msg.content,
+       msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+JOIN messages msg ON msg.conv_id = m.conv_id AND msg.seq = COALESCE(m.left_seq, c.max_seq)
+WHERE m.user_id = ?;
+
+-- name: GetMessage :one
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind
+FROM messages
+WHERE conv_id = ? AND seq = ?;
+
+-- name: ActiveMemberCounts :many
+SELECT conv_id, COUNT(*) AS n
+FROM conversation_members
+WHERE status = 'active' AND conv_id IN (sqlc.slice(conv_ids))
+GROUP BY conv_id;
+
+-- name: CountUnread :one
+-- 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
+SELECT COUNT(*)
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(after_seq) AND seq <= sqlc.arg(max_seq)
+  AND (sender_kind <> 'user' OR sender_id <> sqlc.arg(user_id)) AND kind <> 'system' AND recalled_at IS NULL;

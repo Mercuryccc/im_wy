@@ -96,6 +96,7 @@ func New(cfg Config) *Service {
 // Register 在网关上登记本模块的帧。
 func (s *Service) Register(gw *gateway.Server) {
 	gw.Handle(protocol.FrameMsgSend, s.handleSend, true) // 同一连接按收到的顺序分配序号
+	gw.Handle(protocol.FrameSyncConvs, s.handleSyncConvs, false)
 }
 
 // hlcClock 是服务端的混合逻辑时钟：高 48 位毫秒、低 16 位计数；墙上时钟回拨时继续在上一个值上加 1，保证递增。

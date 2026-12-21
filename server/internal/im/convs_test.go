@@ -1,0 +1,134 @@
+package im
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/protocol"
+)
+
+func TestSyncConvsAndDetail(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	now := t0
+	e.svc.now = func() time.Time { now = now.Add(time.Second); return now }
+	st := e.svc.store
+	n := 0
+	say := func(uid, conv int64, body string) {
+		t.Helper()
+		n++
+		if _, err := e.send(uid, conv, n, "text", body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := newGroup(t, st, 1, 2, 3)
+	say(2, a, `{"text":"一"}`)
+	say(2, a, `{"text":"二","mentions":[1]}`)
+	say(1, a, `{"text":"三"}`)
+	say(2, a, `{"text":"四"}`)
+	two := []Member{{UserID: 1, Role: protocol.ConvRoleMember, JoinedAt: t0}, {UserID: 2, Role: protocol.ConvRoleMember, JoinedAt: t0}}
+	direct, err := st.CreateConv(ctx, Conv{Type: protocol.ConvTypeDirect, DirectKey: "1:2", CreatedAt: t0}, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateConv(ctx, Conv{Type: protocol.ConvTypeSelf, DirectKey: "1:1", CreatedAt: t0}, two[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateConv(ctx, Conv{Type: protocol.ConvTypeDirect, DirectKey: "1:3", CreatedAt: t0},
+		[]Member{two[0], {UserID: 3, Role: protocol.ConvRoleMember, JoinedAt: t0}}); err != nil {
+		t.Fatal(err)
+	}
+	say(2, direct, `{"text":"在吗"}`)
+	b := newGroup(t, st, 3, 1)
+	c := newGroup(t, st, 2, 1)
+	for range 4 {
+		say(2, c, `{"text":"C 群"}`)
+	}
+	e.exec(t, "UPDATE conversation_members SET pinned = TRUE WHERE conv_id = ? AND user_id = 1", b)
+	e.exec(t, "UPDATE conversations SET mute_all = TRUE WHERE id = ?", b)
+	e.exec(t, "UPDATE conversation_members SET status = 'removed', joined_seq = 1, left_seq = 3 WHERE conv_id = ? AND user_id = 1", c)
+
+	r, err := e.svc.SyncConvs(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for _, v := range r.Items {
+		got = append(got, v.ID)
+	}
+	// 置顶的 b 在前，然后按最后一条消息时间倒序；没有消息的单聊和文件传输助手不出现。
+	if want := []int64{b, c, direct, a}; !equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+	vb, vc, vd, va := r.Items[0], r.Items[1], r.Items[2], r.Items[3]
+	if va.Unread != 3 || va.MentionSeq != 2 || va.MaxSeq != 4 || va.LastMsg == nil || va.LastMsg.Seq != 4 ||
+		va.MemberCount != 3 || va.Role != protocol.ConvRoleOwner || va.Name != "测试群" || va.ReadonlyReason != "" {
+		t.Errorf("a = %+v", va)
+	}
+	if vb.ReadonlyReason != protocol.ConvReadonlyMuted || !vb.Pinned || vb.MaxSeq != 0 || vb.LastMsg != nil {
+		t.Errorf("b = %+v", vb)
+	}
+	if vc.Status != protocol.ConvStatusRemoved || vc.ReadonlyReason != protocol.ConvReadonlyRemoved || vc.MaxSeq != 3 ||
+		vc.LeftSeq != 3 || vc.LastMsg.Seq != 3 || vc.Unread != 2 {
+		t.Errorf("c = %+v", vc)
+	}
+	if vd.PeerUser == nil || vd.PeerUser.ID != 2 || vd.PeerUser.DisplayName != "用户2" || vd.MemberCount != 2 || vd.Name != "" {
+		t.Errorf("direct = %+v", vd)
+	}
+
+	e.exec(t, "UPDATE conversation_members SET hidden_seq = 1 WHERE conv_id = ? AND user_id = 1", direct)
+	if r, _ := e.svc.SyncConvs(ctx, 1); len(r.Items) != 3 {
+		t.Errorf("从列表移除后没有新消息的单聊不出现：%d 个", len(r.Items))
+	}
+
+	// GET /api/v1/convs/{conv_id}：从列表移除、被移出的也能取；从没加入过、不存在的回 404。
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	login := func(c *gin.Context) { id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64); c.Set("uid", id) }
+	NewHandler(e.svc, login, func(c *gin.Context) int64 { return c.GetInt64("uid") }).Register(router)
+	for _, tc := range []struct {
+		user, path string
+		code       int
+	}{
+		{"1", "/api/v1/convs/" + strconv.FormatInt(direct, 10), http.StatusOK},
+		{"1", "/api/v1/convs/" + strconv.FormatInt(c, 10), http.StatusOK},
+		{"9", "/api/v1/convs/" + strconv.FormatInt(a, 10), http.StatusNotFound},
+		{"1", "/api/v1/convs/999999", http.StatusNotFound},
+		{"1", "/api/v1/convs/abc", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		req.Header.Set("X-User", tc.user)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != tc.code {
+			t.Errorf("%s %s = %d %s", tc.user, tc.path, w.Code, w.Body.String())
+			continue
+		}
+		if tc.code == http.StatusOK {
+			var v protocol.Conv
+			_ = json.Unmarshal(w.Body.Bytes(), &v)
+			if v.ID == direct && v.HiddenSeq != 1 || v.ID == c && v.Status != protocol.ConvStatusRemoved {
+				t.Errorf("%s = %s", tc.path, w.Body.String())
+			}
+		}
+	}
+}
+
+func equal(a, b []int64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
