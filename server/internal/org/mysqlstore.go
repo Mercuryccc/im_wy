@@ -103,6 +103,9 @@ func loadUsers(ctx context.Context, q *db.Queries) ([]User, error) {
 			Phone: r.Phone, Extension: r.Extension, Office: r.Office, Signature: r.Signature, Seq: r.OrgSeq,
 			Depts: byUser[r.ID],
 		}
+		if r.AvatarFileID.Valid {
+			u.AvatarVer, u.AvatarFile = r.AvatarVer, r.AvatarFileID.Int64
+		}
 		sort.SliceStable(u.Depts, func(i, j int) bool { return u.Depts[i].Primary && !u.Depts[j].Primary })
 		out = append(out, u)
 	}
@@ -181,4 +184,37 @@ func (s *MySQLStore) UpdateProfile(ctx context.Context, userID int64, signature,
 		return err
 	}
 	return tx.Commit()
+}
+
+// SetAvatar 实现 Store。
+func (s *MySQLStore) SetAvatar(ctx context.Context, userID, fileID int64, now time.Time) (ver, old int64, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("开始事务：%w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+
+	cur, err := q.LockUserAvatar(ctx, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, ErrNotFound
+	} else if err != nil {
+		return 0, 0, err
+	}
+	if fileID == 0 && !cur.AvatarFileID.Valid {
+		return 0, 0, nil
+	}
+	next := cur.AvatarVer
+	if fileID != 0 {
+		next, ver = cur.AvatarVer+1, cur.AvatarVer+1
+	}
+	seq, err := q.NextOrgSeq(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("取组织变更序号：%w", err)
+	}
+	if err := q.UpdateUserAvatar(ctx, db.UpdateUserAvatarParams{AvatarFileID: sql.NullInt64{Int64: fileID, Valid: fileID != 0},
+		AvatarVer: next, OrgSeq: seq, UpdatedAt: now, ID: userID}); err != nil {
+		return 0, 0, err
+	}
+	return ver, cur.AvatarFileID.Int64, tx.Commit()
 }

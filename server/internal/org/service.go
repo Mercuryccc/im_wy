@@ -37,8 +37,10 @@ type Config struct {
 	Presences Presences
 	// Online 报告终端现在是否连着 WebSocket（网关提供）；不填时当作都不在线。
 	Online func(deviceID string) bool
-	Now    func() time.Time
-	Log    *slog.Logger
+	// Avatars 存取头像图片（文件模块提供）；不填时没有头像的三个接口。
+	Avatars Avatars
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 // Service 是 org 的业务逻辑：通讯录（docs/api/http/org.md），以及给其他模块用的可见性判断。
@@ -50,6 +52,7 @@ type Service struct {
 	notifier  Notifier
 	presences Presences
 	online    func(deviceID string) bool
+	avatars   Avatars
 	now       func() time.Time
 	log       *slog.Logger
 }
@@ -57,7 +60,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{store: cfg.Store, cache: NewCache(cfg.Store), settings: cfg.Settings, convs: cfg.Convs,
-		notifier: cfg.Notifier, presences: cfg.Presences, online: cfg.Online, now: cfg.Now, log: cfg.Log}
+		notifier: cfg.Notifier, presences: cfg.Presences, online: cfg.Online, avatars: cfg.Avatars, now: cfg.Now, log: cfg.Log}
 	if s.settings == nil {
 		s.settings = DefaultSettings{}
 	}

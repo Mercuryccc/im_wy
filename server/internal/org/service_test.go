@@ -335,6 +335,7 @@ func newHTTP(t *testing.T) (*env, *gin.Engine) {
 		c.Next()
 	}
 	r := gin.New()
+	e.svc.avatars = &fakeAvatars{files: map[int64]fakeAvatar{}}
 	NewHandler(e.svc, login, func(c *gin.Context) int64 { return c.MustGet("uid").(int64) },
 		func(c *gin.Context) string { return c.GetHeader("X-Test-Device") }).Register(r)
 	return e, r

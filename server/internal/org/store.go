@@ -56,6 +56,8 @@ type User struct {
 	Extension   string
 	Office      string
 	Signature   string
+	AvatarVer   int64 // 头像版本；没有头像为 0
+	AvatarFile  int64 // 头像的文件记录；没有为 0
 	Seq         int64
 	Depts       []Membership // 主部门在前，其余按部门 ID
 }
@@ -96,6 +98,9 @@ type Store interface {
 	Load(ctx context.Context) (*Data, error)
 	// UpdateProfile 改本人的个性签名、分机（nil 表示不改），并给人员行记新的变更序号。
 	UpdateProfile(ctx context.Context, userID int64, signature, extension *string, now time.Time) error
+	// SetAvatar 把本人的头像换成文件 fileID（0 表示删除），并给人员行记新的变更序号；返回新的头像版本（删除时为 0）
+	// 和换下来的头像文件（原来没有为 0）。删除时本来就没有头像的什么都不改。版本只增不减，删除后再上传接着往上加。
+	SetAvatar(ctx context.Context, userID, fileID int64, now time.Time) (ver, old int64, err error)
 }
 
 // ErrNotFound 是记录不存在。

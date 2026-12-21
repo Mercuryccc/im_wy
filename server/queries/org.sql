@@ -24,7 +24,7 @@ FROM departments
 ORDER BY id;
 
 -- name: ListOrgUsers :many
-SELECT id, username, display_name, status, source, phone, extension, office, signature, org_seq
+SELECT id, username, display_name, status, source, phone, extension, office, signature, org_seq, avatar_file_id, avatar_ver
 FROM users
 ORDER BY id;
 
@@ -49,4 +49,15 @@ FOR UPDATE;
 -- name: UpdateUserProfile :exec
 UPDATE users
 SET signature = ?, extension = ?, org_seq = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: LockUserAvatar :one
+SELECT avatar_file_id, avatar_ver
+FROM users
+WHERE id = ?
+FOR UPDATE;
+
+-- name: UpdateUserAvatar :exec
+UPDATE users
+SET avatar_file_id = ?, avatar_ver = ?, org_seq = ?, updated_at = ?
 WHERE id = ?;

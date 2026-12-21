@@ -80,22 +80,24 @@ func (q *Queries) ListDepartments(ctx context.Context) ([]ListDepartmentsRow, er
 }
 
 const listOrgUsers = `-- name: ListOrgUsers :many
-SELECT id, username, display_name, status, source, phone, extension, office, signature, org_seq
+SELECT id, username, display_name, status, source, phone, extension, office, signature, org_seq, avatar_file_id, avatar_ver
 FROM users
 ORDER BY id
 `
 
 type ListOrgUsersRow struct {
-	ID          int64
-	Username    string
-	DisplayName string
-	Status      string
-	Source      string
-	Phone       string
-	Extension   string
-	Office      string
-	Signature   string
-	OrgSeq      int64
+	ID           int64
+	Username     string
+	DisplayName  string
+	Status       string
+	Source       string
+	Phone        string
+	Extension    string
+	Office       string
+	Signature    string
+	OrgSeq       int64
+	AvatarFileID sql.NullInt64
+	AvatarVer    int64
 }
 
 func (q *Queries) ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error) {
@@ -118,6 +120,8 @@ func (q *Queries) ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error) {
 			&i.Office,
 			&i.Signature,
 			&i.OrgSeq,
+			&i.AvatarFileID,
+			&i.AvatarVer,
 		); err != nil {
 			return nil, err
 		}
@@ -219,6 +223,25 @@ func (q *Queries) ListVisibilityRules(ctx context.Context) ([]ListVisibilityRule
 	return items, nil
 }
 
+const lockUserAvatar = `-- name: LockUserAvatar :one
+SELECT avatar_file_id, avatar_ver
+FROM users
+WHERE id = ?
+FOR UPDATE
+`
+
+type LockUserAvatarRow struct {
+	AvatarFileID sql.NullInt64
+	AvatarVer    int64
+}
+
+func (q *Queries) LockUserAvatar(ctx context.Context, id int64) (LockUserAvatarRow, error) {
+	row := q.db.QueryRowContext(ctx, lockUserAvatar, id)
+	var i LockUserAvatarRow
+	err := row.Scan(&i.AvatarFileID, &i.AvatarVer)
+	return i, err
+}
+
 const lockUserProfile = `-- name: LockUserProfile :one
 SELECT signature, extension
 FROM users
@@ -268,6 +291,31 @@ func (q *Queries) NextOrgSeqFull(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+const updateUserAvatar = `-- name: UpdateUserAvatar :exec
+UPDATE users
+SET avatar_file_id = ?, avatar_ver = ?, org_seq = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateUserAvatarParams struct {
+	AvatarFileID sql.NullInt64
+	AvatarVer    int64
+	OrgSeq       int64
+	UpdatedAt    time.Time
+	ID           int64
+}
+
+func (q *Queries) UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error {
+	_, err := q.db.ExecContext(ctx, updateUserAvatar,
+		arg.AvatarFileID,
+		arg.AvatarVer,
+		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }
 
 const updateUserProfile = `-- name: UpdateUserProfile :exec
