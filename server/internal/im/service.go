@@ -1,0 +1,145 @@
+package im
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"im/server/internal/gateway"
+	"im/server/internal/kv"
+	"im/server/internal/org"
+	"im/server/internal/protocol"
+)
+
+// Directory 是通讯录：账号状态和可见性。
+type Directory interface {
+	// CanSee 报告 viewer 能否在通讯录里看到 target。
+	CanSee(ctx context.Context, viewerID, targetID int64) (bool, error)
+	// Users 返回这些人的姓名和是否停用；不存在的人不在结果里。
+	Users(ctx context.Context, ids []int64) (map[int64]Person, error)
+}
+
+// Person 是通讯录里的一个人。
+type Person struct {
+	Name     string
+	Disabled bool
+}
+
+// OrgDirectory 用组织模块实现 Directory。
+type OrgDirectory struct{ Org *org.Service }
+
+// CanSee 实现 Directory。
+func (d OrgDirectory) CanSee(ctx context.Context, viewerID, targetID int64) (bool, error) {
+	return d.Org.CanSee(ctx, viewerID, targetID)
+}
+
+// Users 实现 Directory。
+func (d OrgDirectory) Users(ctx context.Context, ids []int64) (map[int64]Person, error) {
+	snap, err := d.Org.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]Person, len(ids))
+	for _, id := range ids {
+		if u, ok := snap.User(id); ok {
+			out[id] = Person{Name: u.DisplayName, Disabled: u.Disabled}
+		}
+	}
+	return out, nil
+}
+
+// Pusher 推送给在线终端（gateway.Server 实现）。
+type Pusher interface {
+	Push(userIDs []int64, t string, d any, except *gateway.Conn)
+}
+
+// Limiter 是 Redis 令牌桶（kv.Limiter 实现）。
+type Limiter interface {
+	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
+}
+
+// Config 是 Service 的依赖；Store、Directory、Pusher 必填。Limiter 不填时不限频。
+type Config struct {
+	Store     *Store
+	Directory Directory
+	Pusher    Pusher
+	Limiter   Limiter
+	Now       func() time.Time
+	Log       *slog.Logger
+}
+
+// Service 是会话和消息的业务逻辑。
+type Service struct {
+	store   *Store
+	dir     Directory
+	pusher  Pusher
+	limiter Limiter
+	now     func() time.Time
+	log     *slog.Logger
+	clock   hlcClock
+}
+
+// New 返回 Service。
+func New(cfg Config) *Service {
+	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, now: cfg.Now, log: cfg.Log}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	return s
+}
+
+// Register 在网关上登记本模块的帧。
+func (s *Service) Register(gw *gateway.Server) {
+	gw.Handle(protocol.FrameMsgSend, s.handleSend, true) // 同一连接按收到的顺序分配序号
+}
+
+// hlcClock 是服务端的混合逻辑时钟：高 48 位毫秒、低 16 位计数；墙上时钟回拨时继续在上一个值上加 1，保证递增。
+type hlcClock struct {
+	mu   sync.Mutex
+	last int64
+}
+
+func (c *hlcClock) next(now time.Time) int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v := now.UnixMilli() << 16
+	if v <= c.last {
+		v = c.last + 1
+	}
+	c.last = v
+	return v
+}
+
+// Error 是返回给客户端的业务错误：HTTP 状态（REST 用）和错误体。实现 gateway.ProtocolError。
+type Error struct {
+	Status int
+	Body   protocol.Error
+}
+
+func (e *Error) Error() string                 { return "im: " + e.Body.Code }
+func (e *Error) ProtocolError() protocol.Error { return e.Body }
+
+func fail(status int, code, msg string, details map[string]any) *Error {
+	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}
+}
+
+func invalid(field, reason string) *Error {
+	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对",
+		map[string]any{"fields": map[string]string{field: reason}})
+}
+
+func errConvNotFound() *Error {
+	return fail(http.StatusNotFound, protocol.CodeNotFound, "会话不存在", nil)
+}
+
+// errNotMember 是已退出、被移出或群已解散。
+func errNotMember(status string) *Error {
+	msg := map[string]string{protocol.ConvStatusLeft: "你已退出该群聊", protocol.ConvStatusRemoved: "你已被移出该群聊",
+		protocol.ConvStatusDissolved: "该群聊已解散"}[status]
+	return fail(http.StatusForbidden, protocol.CodeNotMember, msg, map[string]any{"status": status})
+}
