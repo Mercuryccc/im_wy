@@ -8,6 +8,13 @@ import { downloadListText, fileBadge, uploadView, type UploadSnapshot } from '@i
 import ImIcon from '../components/ImIcon.vue'
 import type { DownloadRecord } from '../im/transfers'
 
+/** 下载记录的状态字：开始后都是“已开始下载”（没有进度）；桌面端下载到本机后是“已接收”（原型 FileTransfer）。 */
+const DOWNLOAD_LABEL: Record<NonNullable<DownloadRecord['state']>, string> = {
+  saving: '已开始下载',
+  saved: '已接收',
+  failed: '下载失败',
+}
+
 const props = defineProps<{
   uploads: UploadSnapshot[]
   downloads: DownloadRecord[]
@@ -63,7 +70,7 @@ const done = computed<Item[]>(() => {
     key: d.key,
     name: d.name,
     badge: fileBadge(d.name),
-    text: downloadListText(d.size, d.at),
+    text: downloadListText(d.size, d.at, d.state ? DOWNLOAD_LABEL[d.state] : undefined),
     warn: false,
     at: d.at,
   }))

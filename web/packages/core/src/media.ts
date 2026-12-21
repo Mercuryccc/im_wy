@@ -202,7 +202,7 @@ export function uploadView(s: UploadSnapshot): UploadView {
   }
 }
 
-/** 浏览器端下载记录在传输列表里的一行小字，如“已开始下载 · 1.6 GB · 09:22”。 */
-export function downloadListText(size: number, at: number): string {
-  return ['已开始下载', formatFileSize(size), formatClock(at)].filter(Boolean).join(' · ')
+/** 下载记录在传输列表里的一行小字，如“已开始下载 · 1.6 GB · 09:22”；桌面端下载到本机后 label 是“已接收”。 */
+export function downloadListText(size: number, at: number, label = '已开始下载'): string {
+  return [label, formatFileSize(size), formatClock(at)].filter(Boolean).join(' · ')
 }

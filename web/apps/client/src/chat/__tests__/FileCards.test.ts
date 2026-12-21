@@ -92,6 +92,14 @@ describe('文件消息卡片', () => {
     expect(buttons(wrapper)).toEqual([])
   })
 
+  it('桌面端下载到本机后：已下载到本机 · 打开所在文件夹 · 存入文件库（原型 FileTransfer）', async () => {
+    const wrapper = track(mount(FileCard, { props: { ...base, downloaded: true, saved: true } }))
+    expect(wrapper.get('.xff .ok').text()).toBe('已下载到本机')
+    expect(buttons(wrapper)).toEqual(['打开所在文件夹', '存入文件库'])
+    await wrapper.findAll('button')[0]!.trigger('click')
+    expect(wrapper.emitted('reveal')).toHaveLength(1)
+  })
+
   it('还没上传的文件（ID 为 0）不能下载；发送中的按钮不可点', async () => {
     const wrapper = track(mount(FileCard, { props: { ...base, mine: true, file: { ...file, id: 0 } } }))
     expect(wrapper.get('.xff').text()).toContain('文件还没有上传')
@@ -124,6 +132,13 @@ describe('传输列表', () => {
     expect(wrapper.emitted('open')).toEqual([[2048]])
     await wrapper.get('button[aria-label="收起传输列表"]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('桌面端下载到本机的记录显示“已接收”，失败的显示“下载失败”', async () => {
+    const wrapper = track(mount(TransferPanel, { props: { uploads: [], downloads: [{ ...downloads[0]!, state: 'saved' as const }] } }))
+    expect(wrapper.get('.tq small').text()).toMatch(/^已接收 · 2\.4 MB · \d\d:\d\d$/)
+    await wrapper.setProps({ downloads: [{ ...downloads[0]!, state: 'failed' as const }] })
+    expect(wrapper.get('.tq small').text()).toMatch(/^下载失败 · /)
   })
 
   it('网络中断的项文字用警示色；没有记录时给出说明', async () => {

@@ -164,6 +164,8 @@ describe('uploadView', () => {
 
   it('下载记录', () => {
     expect(downloadListText(1.6 * GB, new Date(2026, 11, 21, 9, 22).getTime())).toBe('已开始下载 · 1.6 GB · 09:22')
+    // 桌面端下载到本机后（原型 FileTransfer 的已完成）
+    expect(downloadListText(1.6 * GB, new Date(2026, 11, 21, 9, 22).getTime(), '已接收')).toBe('已接收 · 1.6 GB · 09:22')
   })
 })
 

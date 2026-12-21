@@ -21,6 +21,8 @@ export interface Prefs {
   }
   /** 免打扰时段（HH:mm），这段时间不弹窗、不响铃。 */
   dnd: { enabled: boolean; start: string; end: string }
+  /** 桌面端：文件默认保存位置（下载时“另存为”的起始文件夹）；空 = 系统“下载”文件夹下的 IM 文件。 */
+  saveDir: string
 }
 
 const STORAGE_KEY = 'im.prefs'
@@ -29,6 +31,7 @@ const DEFAULTS: Prefs = {
   sendKey: 'enter',
   notify: { popup: true, sound: false, mentionAlways: true, flash: true },
   dnd: { enabled: false, start: '22:00', end: '07:30' },
+  saveDir: '',
 }
 
 function load(): Prefs {

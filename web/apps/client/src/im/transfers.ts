@@ -42,11 +42,16 @@ export interface DownloadRecord {
   name: string
   size: number
   at: number
+  /** 桌面端：正在下载、已下载到本机、下载失败（浏览器端不设，浏览器自己管下载）。 */
+  state?: 'saving' | 'saved' | 'failed'
 }
 
 export interface DesktopHooks {
-  /** 桌面端：选择保存位置并下载；返回 false 表示用户取消。浏览器端不设，用票据交给浏览器下载。 */
-  saveFile?: (file: { id: number; name: string; size: number }) => Promise<boolean>
+  /**
+   * 桌面端：选择保存位置并开始下载，返回这次下载的键（下载结束时 downloadSettled 用它对上）；用户取消时返回 undefined。
+   * 浏览器端不设，用票据交给浏览器下载。
+   */
+  saveFile?: (file: { id: number; name: string; size: number }) => Promise<string | undefined>
   /** 桌面端：未完成的上传写进本地库，重启后继续。 */
   journal?: UploadJournal
   /** 桌面端：有本机路径的文件由 Rust 计算校验值（不经过 WebView 读整个文件）。 */
@@ -80,6 +85,8 @@ const downloadList = shallowRef<DownloadRecord[]>([])
 export const transferPanelOpen = ref(false)
 /** 本次打开页面后下载过的文件 ID（卡片显示“已开始下载”）。 */
 const downloaded = ref(new Set<number>())
+/** 桌面端：本次运行中下载到本机的文件 ID → 保存路径（卡片显示“已下载到本机 · 打开所在文件夹”）。 */
+const savedPaths = shallowRef(new Map<number, string>())
 /** 秒传发出的消息 ID（本人的文件卡片显示“秒传完成”）。 */
 const instantMsgs = ref(new Set<string>())
 
@@ -95,6 +102,11 @@ export const activeTransferCount = computed(() => uploadList.value.filter((s) =>
 
 export function isDownloaded(fileId: number): boolean {
   return downloaded.value.has(fileId)
+}
+
+/** 桌面端下载到本机的位置；没下载过或下载失败时为 undefined。 */
+export function savedPathOf(fileId: number): string | undefined {
+  return savedPaths.value.get(fileId)
 }
 
 export function wasInstant(msgId: string): boolean {
@@ -244,24 +256,44 @@ export async function downloadFile(file: { id: number; name: string; size: numbe
     toast('文件还没有上传，不能下载', 'warn')
     return false
   }
+  let record: DownloadRecord
   try {
     if (desktopHooks.saveFile) {
-      if (!(await desktopHooks.saveFile(file))) return false
+      const key = await desktopHooks.saveFile(file)
+      if (!key) return false
+      record = { key, fileId: file.id, name: file.name, size: file.size, at: Date.now(), state: 'saving' }
     } else {
       const ticket = await im.files.downloadTicket(file.id)
       saveUrl(im.rest.resolveUrl(ticket.url), file.name)
+      record = { key: `d${++downloadSeq}`, fileId: file.id, name: file.name, size: file.size, at: Date.now() }
     }
   } catch (e) {
     toast(fileErrorText(e), 'bad', 4000)
     return false
   }
   downloaded.value = new Set(downloaded.value).add(file.id)
-  downloadList.value = [{ key: `d${++downloadSeq}`, fileId: file.id, name: file.name, size: file.size, at: Date.now() }, ...downloadList.value].slice(0, MAX_FINISHED)
+  downloadList.value = [record, ...downloadList.value].slice(0, MAX_FINISHED)
   return true
 }
 
-/** 交给浏览器下载：带票据的地址不需要令牌，响应头是 attachment，不会离开当前页面。 */
-function saveUrl(url: string, name: string): void {
+/** 桌面端：一次下载结束（key 是 saveFile 返回的键）。成功时记下保存位置；失败时卡片回到“未下载”并提示。 */
+export function downloadSettled(key: string, ok: boolean, path?: string): void {
+  const rec = downloadList.value.find((d) => d.key === key)
+  if (!rec || rec.state !== 'saving') return
+  const saved = ok && !!path
+  downloadList.value = downloadList.value.map((d) => (d === rec ? { ...d, state: saved ? 'saved' : 'failed', at: Date.now() } : d))
+  if (saved) {
+    savedPaths.value = new Map(savedPaths.value).set(rec.fileId, path)
+    return
+  }
+  const left = new Set(downloaded.value)
+  left.delete(rec.fileId)
+  downloaded.value = left
+  toast(`${rec.name} 下载失败，请重试`, 'bad', 4000)
+}
+
+/** 交给浏览器下载：带票据的地址不需要令牌，响应头是 attachment，不会离开当前页面（桌面端也用它触发 WebView 下载）。 */
+export function saveUrl(url: string, name: string): void {
   const a = document.createElement('a')
   a.href = url
   a.download = name
@@ -279,6 +311,7 @@ export function resetTransfers(): void {
   uploadList.value = []
   downloadList.value = []
   downloaded.value = new Set()
+  savedPaths.value = new Map()
   instantMsgs.value = new Set()
   delivered.clear()
   localImages.clear()

@@ -31,7 +31,7 @@ const props = defineProps<{
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
   /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
-  fileState?: { instant: boolean; downloaded: boolean }
+  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean }
 }>()
 
 const emit = defineEmits<{
@@ -45,6 +45,8 @@ const emit = defineEmits<{
   pending: [label: string]
   openImage: [vm: MessageVM]
   download: [vm: MessageVM]
+  /** 桌面端：打开已下载文件所在的文件夹。 */
+  reveal: [vm: MessageVM]
   pauseUpload: [id: string]
   resumeUpload: [id: string]
   cancelUpload: [id: string]
@@ -199,8 +201,10 @@ async function copy(): Promise<void> {
             mine
             :instant="!!fileState?.instant"
             :downloaded="!!fileState?.downloaded"
+            :saved="!!fileState?.saved"
             :sending="vm.state === 'sending'"
             @download="emit('download', vm)"
+            @reveal="emit('reveal', vm)"
             @preview="emit('pending', '文件预览')"
             @store="emit('pending', '存入文件库')"
           />
@@ -594,8 +598,10 @@ async function copy(): Promise<void> {
             :mine="false"
             :instant="false"
             :downloaded="!!fileState?.downloaded"
+            :saved="!!fileState?.saved"
             :sending="false"
             @download="emit('download', vm)"
+            @reveal="emit('reveal', vm)"
             @preview="emit('pending', '文件预览')"
             @store="emit('pending', '存入文件库')"
           />
