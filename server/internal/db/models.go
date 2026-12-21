@@ -10,6 +10,45 @@ import (
 	"time"
 )
 
+type Conversation struct {
+	ID int64
+	// direct、group、app、self
+	Type      string
+	DirectKey sql.NullString
+	// 群名，界面最多 30 字
+	Name string
+	// 群主
+	OwnerID sql.NullInt64
+	// 应用会话的应用
+	PeerAppID sql.NullInt64
+	// 部门群对应的部门
+	DeptID  sql.NullInt64
+	MuteAll bool
+	// AI 对话的标题
+	Title     string
+	MaxSeq    int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type ConversationMember struct {
+	ConvID int64
+	UserID int64
+	// owner、admin、member
+	Role string
+	// active、left、removed、dissolved
+	Status     string
+	JoinedSeq  int64
+	JoinedAt   time.Time
+	ReadSeq    int64
+	MentionSeq int64
+	Pinned     bool
+	Muted      bool
+	HiddenSeq  int64
+	LeftSeq    sql.NullInt64
+	LeftAt     sql.NullTime
+}
+
 type DeadTask struct {
 	ID            int64
 	Queue         string
@@ -76,6 +115,27 @@ type JobRun struct {
 	Summary      string
 	Stats        json.RawMessage
 	Error        string
+}
+
+type Message struct {
+	ConvID int64
+	Seq    int64
+	ID     []byte
+	// user、app、robot、system
+	SenderKind     string
+	SenderID       int64
+	SenderDeviceID sql.NullString
+	Kind           string
+	Content        json.RawMessage
+	ContentText    string
+	Hlc            int64
+	CreatedAt      time.Time
+	// online、p2p
+	Origin     string
+	RecalledAt sql.NullTime
+	RecalledBy sql.NullInt64
+	// user、app
+	RecalledByKind sql.NullString
 }
 
 type OrgState struct {

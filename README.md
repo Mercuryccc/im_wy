@@ -6,11 +6,9 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [docs/产品需求文档.md](docs/产品需求文档.md) | 做什么、业务规则、上线门槛 |
-| docs/V1技术设计.md | 怎么做：模块、表、协议、安全、部署（暂未放进仓库） |
-| [docs/V1开发计划.md](docs/V1开发计划.md) | 按功能模块分工：每个交付项谁做、依赖什么、怎样算完成 |
-| [docs/prototype/局域网 IM 工作台原型.html](docs/prototype/) | 全部界面原型，用浏览器打开 |
 | [docs/api/](docs/api/README.md) | 接口文档：通用约定、WebSocket 帧、各模块 HTTP 接口 |
+
+需求文档、技术设计、开发计划、界面原型、设计与验证文档和给 agent 的说明（CLAUDE.md）是内部资料，不放进这个公开仓库，需要时向项目负责人要；它们在 `.gitignore` 里，放在本机对应位置也不会被提交。代码注释里提到的 docs/design、docs/verification 等文件指的就是这些内部资料。
 
 ## 目录
 
@@ -25,7 +23,7 @@ desktop/     Tauri 2 Windows 客户端（C 建立）
 android/     安卓 App，Kotlin（B 建立，目前还没有）
 harmony/     鸿蒙 App，ArkTS（B 建立，目前还没有）
 deploy/      Compose 文件、自建镜像、离线打包脚本
-docs/        需求、计划、原型、接口文档
+docs/        接口文档（需求、计划、原型等内部资料不在仓库里）
 ```
 
 ## 开发
@@ -58,7 +56,7 @@ go mod tidy
 | `make web-lint test` | 前端 ESLint 与 Vitest 单测 |
 | `make desktop-dev` | 运行桌面壳（Tauri 窗口加载 5173；需 Rust，见 desktop/README.md） |
 
-Elasticsearch 的版本要和 IK 分词插件一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后填进 `deploy/dev.env`，在此之前 `make dev` 会提示先填版本。
+`deploy/dev.env` 不提交：`make dev` 或 `make deps-up` 第一次运行时由 `deploy/dev.env.example` 生成，口令是随机的，只在本机。Elasticsearch 的版本要和 IK 分词插件一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后填进 `deploy/dev.env`，在此之前 `make dev` 会提示先填版本。
 
 ## 协作
 

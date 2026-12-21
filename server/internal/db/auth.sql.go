@@ -494,6 +494,31 @@ func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) er
 	return err
 }
 
+const setDeviceConnected = `-- name: SetDeviceConnected :exec
+UPDATE devices
+SET client_version = ?, ip = ?, last_seen_at = ?, updated_at = ?
+WHERE id = ?
+`
+
+type SetDeviceConnectedParams struct {
+	ClientVersion string
+	Ip            string
+	LastSeenAt    sql.NullTime
+	UpdatedAt     time.Time
+	ID            string
+}
+
+func (q *Queries) SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error {
+	_, err := q.db.ExecContext(ctx, setDeviceConnected,
+		arg.ClientVersion,
+		arg.Ip,
+		arg.LastSeenAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
 const setDeviceLogin = `-- name: SetDeviceLogin :exec
 UPDATE devices
 SET name = ?, ip = ?, updated_at = ?
@@ -514,6 +539,23 @@ func (q *Queries) SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) 
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const setDeviceSeen = `-- name: SetDeviceSeen :exec
+UPDATE devices
+SET last_seen_at = ?, updated_at = ?
+WHERE id = ?
+`
+
+type SetDeviceSeenParams struct {
+	LastSeenAt sql.NullTime
+	UpdatedAt  time.Time
+	ID         string
+}
+
+func (q *Queries) SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error {
+	_, err := q.db.ExecContext(ctx, setDeviceSeen, arg.LastSeenAt, arg.UpdatedAt, arg.ID)
 	return err
 }
 

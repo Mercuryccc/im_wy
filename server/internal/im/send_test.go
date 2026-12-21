@@ -1,0 +1,262 @@
+package im
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"im/server/internal/gateway"
+	"im/server/internal/kv"
+	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/protocol"
+)
+
+// fakeDir：hidden[{a, b}] 表示 a 看不到 b；404 不存在。
+type fakeDir struct {
+	hidden   map[[2]int64]bool
+	disabled map[int64]bool
+}
+
+func (f fakeDir) CanSee(_ context.Context, a, b int64) (bool, error) {
+	return !f.hidden[[2]int64{a, b}], nil
+}
+func (f fakeDir) Users(_ context.Context, ids []int64) (map[int64]Person, error) {
+	out := map[int64]Person{}
+	for _, id := range ids {
+		if id != 404 {
+			out[id] = Person{Name: "用户" + strconv.FormatInt(id, 10), Disabled: f.disabled[id]}
+		}
+	}
+	return out, nil
+}
+
+type pushRec struct {
+	users  []int64
+	t      string
+	msg    protocol.Message
+	except *gateway.Conn
+}
+
+type fakePusher struct {
+	mu     sync.Mutex
+	pushes []pushRec
+}
+
+func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m, _ := d.(protocol.Message)
+	p.pushes = append(p.pushes, pushRec{slices.Clone(users), t, m, except})
+}
+
+type denyLimiter struct{}
+
+func (denyLimiter) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
+	return false, 1500 * time.Millisecond, nil
+}
+
+type sendEnv struct {
+	conn *sql.DB
+	svc  *Service
+	push *fakePusher
+	dir  fakeDir
+}
+
+func newSendEnv(t *testing.T) *sendEnv {
+	conn := mysqltest.New(t)
+	e := &sendEnv{conn: conn, push: &fakePusher{}, dir: fakeDir{hidden: map[[2]int64]bool{}, disabled: map[int64]bool{}}}
+	e.svc = New(Config{Store: NewStore(conn), Directory: e.dir, Pusher: e.push, Now: func() time.Time { return t0 }})
+	return e
+}
+
+func (e *sendEnv) exec(t *testing.T, q string, args ...any) {
+	t.Helper()
+	if _, err := e.conn.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *sendEnv) send(uid, conv int64, n int, kind, content string) (*protocol.MsgSendResponse, error) {
+	return e.svc.Send(context.Background(), gateway.Identity{UserID: uid, DeviceID: "dv_" + strconv.FormatInt(uid, 10)},
+		protocol.MsgSendRequest{ID: testID(n).String(), ConvID: conv, Kind: kind, Content: json.RawMessage(content)}, nil)
+}
+
+func wantCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) || e.Body.Code != code {
+		t.Fatalf("err = %v, want %s", err, code)
+	}
+}
+
+func TestSendGroup(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	conv := newGroup(t, e.svc.store, 1, 2, 3)
+	r, err := e.send(2, conv, 1, "text", `{"text":"你好，第一条","mentions":[3,3,2]}`)
+	if err != nil || r.Seq != 1 || string(r.Content) != `{"text":"你好，第一条","mentions":[2,3]}` {
+		t.Fatalf("send = %+v %s, %v", r, r.Content, err)
+	}
+	p := e.push.pushes[0]
+	if !slices.Equal(p.users, []int64{1, 2, 3}) || p.t != protocol.FrameMsgPush || p.msg.Seq != 1 || p.msg.SenderID != 2 {
+		t.Errorf("push = %+v", p)
+	}
+	// 验收：同一 ID 重发只入库一次、序号相同、不再推送；别人用同一 ID 是冲突。
+	for range 2 {
+		if again, err := e.send(2, conv, 1, "text", `{"text":"改了也不算"}`); err != nil || again.Seq != 1 || again.HLC != r.HLC {
+			t.Errorf("resend = %+v, %v", again, err)
+		}
+	}
+	_, err = e.send(3, conv, 1, "text", `{"text":"x"}`)
+	wantCode(t, err, protocol.CodeConflict)
+	if len(e.push.pushes) != 1 {
+		t.Errorf("重发不应再推送：%d 次", len(e.push.pushes))
+	}
+	if m, _ := e.svc.store.Member(ctx, conv, 3); m.MentionSeq != 1 {
+		t.Errorf("被 @ 的人 mention_seq = %d", m.MentionSeq)
+	}
+	if m, _ := e.svc.store.Member(ctx, conv, 2); m.MentionSeq != 0 || m.ReadSeq != 0 {
+		t.Errorf("发送者 @ 自己不记 mention_seq、发消息不推进 read_seq：%+v", m)
+	}
+
+	r, err = e.send(3, conv, 2, "text", `{"text":"收到","quote":{"msg_id":"`+testID(1).String()+`","summary":"伪造"}}`)
+	if err != nil || !strings.Contains(string(r.Content), `"quote":{"msg_id":"`+testID(1).String()+`","seq":1,"sender_kind":"user","sender_id":2,"kind":"text","summary":"你好，第一条"}`) {
+		t.Errorf("quote = %s, %v", r.Content, err)
+	}
+	other := newGroup(t, e.svc.store, 3, 4)
+	_, err = e.send(3, other, 3, "text", `{"text":"x","quote":{"msg_id":"`+testID(1).String()+`"}}`)
+	wantCode(t, err, protocol.CodeInvalidRequest)
+
+	// @所有人：普通成员不能用；群主用了全体（除本人）记 mention_seq。
+	_, err = e.send(2, conv, 4, "text", `{"text":"大家好","mention_all":true}`)
+	wantCode(t, err, protocol.CodeForbidden)
+	if r, err := e.send(1, conv, 5, "text", `{"text":"大家好","mention_all":true}`); err != nil {
+		t.Fatal(err)
+	} else if m, _ := e.svc.store.Member(ctx, conv, 2); m.MentionSeq != r.Seq {
+		t.Errorf("@所有人后 mention_seq = %d", m.MentionSeq)
+	}
+
+	for _, c := range []struct {
+		uid         int64
+		kind, body  string
+		code, field string
+	}{
+		{2, "text", `{"text":"` + strings.Repeat("长", 5001) + `"}`, protocol.CodeInvalidRequest, "too_long"},
+		{2, "text", `{"text":""}`, protocol.CodeInvalidRequest, "required"},
+		{2, "text", `{"text":"x","mentions":[9]}`, protocol.CodeInvalidRequest, "not_member"},
+		{2, "text", `{"text":"x","mention_apps":[1]}`, protocol.CodeInvalidRequest, "unsupported"},
+		{2, "markdown", `{"text":"x"}`, protocol.CodeInvalidRequest, "invalid"},
+		{2, "image", `{"file":{"id":1}}`, protocol.CodeNotFound, ""},
+		{9, "text", `{"text":"x"}`, protocol.CodeNotFound, ""},
+	} {
+		_, err := e.send(c.uid, conv, 100, c.kind, c.body)
+		var ae *Error
+		if !errors.As(err, &ae) || ae.Body.Code != c.code || !strings.Contains(jsonString(ae.Body.Details), c.field) {
+			t.Errorf("%s %s = %v %+v", c.kind, c.body, err, ae)
+		}
+	}
+
+	e.exec(t, "UPDATE conversations SET mute_all = TRUE WHERE id = ?", conv)
+	_, err = e.send(2, conv, 101, "text", `{"text":"x"}`)
+	wantCode(t, err, protocol.CodeConvMuted)
+	if _, err := e.send(1, conv, 102, "text", `{"text":"群主照常发"}`); err != nil {
+		t.Error(err)
+	}
+	e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 3 WHERE conv_id = ? AND user_id = 3", conv)
+	_, err = e.send(3, conv, 103, "text", `{"text":"x"}`)
+	wantCode(t, err, protocol.CodeNotMember)
+}
+
+func jsonString(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestSendDirect(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	conv, err := e.svc.store.CreateConv(ctx, Conv{Type: protocol.ConvTypeDirect, DirectKey: "1:2", CreatedAt: t0},
+		[]Member{{UserID: 1, Role: protocol.ConvRoleMember, JoinedAt: t0}, {UserID: 2, Role: protocol.ConvRoleMember, JoinedAt: t0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.dir.hidden[[2]int64{1, 2}] = true // 1 看不到 2，但 2 看得到 1：照常发
+	if _, err := e.send(1, conv, 1, "text", `{"text":"在吗"}`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.send(1, conv, 2, "text", `{"text":"x","mentions":[2]}`)
+	wantCode(t, err, protocol.CodeInvalidRequest)
+	e.dir.hidden[[2]int64{2, 1}] = true
+	_, err = e.send(1, conv, 3, "text", `{"text":"x"}`)
+	wantCode(t, err, protocol.CodeForbidden)
+	e.dir.disabled[2] = true
+	_, err = e.send(1, conv, 4, "text", `{"text":"x"}`)
+	wantCode(t, err, protocol.CodeConvPeerDisabled)
+}
+
+// 同一会话并发发送时，HLC 的顺序和序号一致；超过每秒 20 条时 rate_limited。
+func TestSendOrderAndRate(t *testing.T) {
+	e := newSendEnv(t)
+	e.svc.now = time.Now
+	conv := newGroup(t, e.svc.store, 1, 2)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if _, err := e.send(1, conv, i+1, "text", `{"text":"并发"}`); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	slices.SortFunc(e.push.pushes, func(a, b pushRec) int { return cmp.Compare(a.msg.Seq, b.msg.Seq) })
+	for i := 1; i < len(e.push.pushes); i++ {
+		a, _ := strconv.ParseInt(e.push.pushes[i-1].msg.HLC, 10, 64)
+		b, _ := strconv.ParseInt(e.push.pushes[i].msg.HLC, 10, 64)
+		if a >= b {
+			t.Fatalf("seq %d 的 HLC %d 不大于前一条的 %d", e.push.pushes[i].msg.Seq, b, a)
+		}
+	}
+	e.svc.limiter = denyLimiter{}
+	_, err := e.send(1, conv, 99, "text", `{"text":"x"}`)
+	wantCode(t, err, protocol.CodeRateLimited)
+	if ae := (*Error)(nil); !errors.As(err, &ae) || ae.Body.Details["retry_after"] != 2 {
+		t.Errorf("retry_after = %v", err)
+	}
+}
+
+func TestHelpers(t *testing.T) {
+	var c hlcClock
+	a := c.next(t0)
+	b := c.next(t0.Add(-time.Second)) // 时钟回拨也递增
+	if a != t0.UnixMilli()<<16 || b != a+1 {
+		t.Errorf("hlc = %d %d", a, b)
+	}
+	if directPeer("12:345", 345) != 12 || directPeer("12:345", 12) != 345 || directPeer("5:5", 5) != 5 {
+		t.Error("directPeer")
+	}
+	if truncate("一二三四", 2) != "一二" || truncate("ab", 5) != "ab" {
+		t.Error("truncate")
+	}
+	recalled := t0
+	for _, c := range []struct {
+		m    Message
+		want string
+	}{
+		{Message{Kind: "text", ContentText: strings.Repeat("字", 60)}, strings.Repeat("字", 50)},
+		{Message{Kind: "image"}, "[图片]"},
+		{Message{Kind: "file", Content: json.RawMessage(`{"file":{"id":3,"name":"方案.docx"}}`)}, "[文件] 方案.docx"},
+		{Message{Kind: "text", ContentText: "x", RecalledAt: &recalled}, ""},
+	} {
+		if got := summary(c.m); got != c.want {
+			t.Errorf("summary(%+v) = %q", c.m, got)
+		}
+	}
+	if !visible(Member{JoinedSeq: 3}, 4) || visible(Member{JoinedSeq: 3}, 3) || visible(Member{LeftSeq: 5}, 6) {
+		t.Error("visible")
+	}
+}

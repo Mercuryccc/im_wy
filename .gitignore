@@ -12,7 +12,17 @@ node_modules/
 web/**/dist/
 desktop/src-tauri/target/
 
+# 内部资料：仓库是公开的，这些只放在本机，不提交（见 README「资料」）
+/CLAUDE.md
+/docs/产品需求文档.md
+/docs/V1技术设计.md
+/docs/V1开发计划.md
+/docs/prototype/
+/docs/design/
+/docs/verification/
+
 # 本机配置
+/deploy/dev.env
 .env
 .env.local
 *.local.yml

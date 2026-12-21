@@ -33,25 +33,31 @@ type Config struct {
 	Settings Settings
 	Convs    Convs
 	Notifier Notifier
-	Now      func() time.Time
-	Log      *slog.Logger
+	// Presences 是 Redis 里的在线状态；不填时没有在线状态的三个接口。
+	Presences Presences
+	// Online 报告终端现在是否连着 WebSocket（网关提供）；不填时当作都不在线。
+	Online func(deviceID string) bool
+	Now    func() time.Time
+	Log    *slog.Logger
 }
 
 // Service 是 org 的业务逻辑：通讯录（docs/api/http/org.md），以及给其他模块用的可见性判断。
 type Service struct {
-	store    Store
-	cache    *Cache
-	settings Settings
-	convs    Convs
-	notifier Notifier
-	now      func() time.Time
-	log      *slog.Logger
+	store     Store
+	cache     *Cache
+	settings  Settings
+	convs     Convs
+	notifier  Notifier
+	presences Presences
+	online    func(deviceID string) bool
+	now       func() time.Time
+	log       *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{store: cfg.Store, cache: NewCache(cfg.Store), settings: cfg.Settings, convs: cfg.Convs,
-		notifier: cfg.Notifier, now: cfg.Now, log: cfg.Log}
+		notifier: cfg.Notifier, presences: cfg.Presences, online: cfg.Online, now: cfg.Now, log: cfg.Log}
 	if s.settings == nil {
 		s.settings = DefaultSettings{}
 	}
