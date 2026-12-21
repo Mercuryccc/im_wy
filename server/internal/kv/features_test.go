@@ -139,6 +139,12 @@ func TestLimiter(t *testing.T) {
 	if ok, wait, _ := l.Allow(ctx, "fast", "x", fast, t0); ok || wait != time.Second {
 		t.Errorf("至少等 1 秒 = %v %v", ok, wait)
 	}
+	// 每小时 1 次：正好等 1 小时，不因浮点误差多出 1 毫秒（Retry-After 向上取整后会变成 3601 秒）。
+	hourly := kv.Limit{Count: 1, Per: time.Hour}
+	_, _, _ = l.Allow(ctx, "hourly", "x", hourly, t0)
+	if ok, wait, _ := l.Allow(ctx, "hourly", "x", hourly, t0); ok || wait != time.Hour {
+		t.Errorf("每小时 1 次 = %v %v", ok, wait)
+	}
 	if d, _ := rdb.PTTL(ctx, c.Key("rl:org.sync:12")).Result(); d <= 0 || d > 61*time.Second {
 		t.Errorf("桶的过期时间 = %v", d)
 	}

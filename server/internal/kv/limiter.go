@@ -24,12 +24,13 @@ type Limiter struct{ c *Client }
 // Limiter 返回令牌桶限流。
 func (c *Client) Limiter() *Limiter { return &Limiter{c: c} }
 
-// bucketScript：KEYS[1] 桶；ARGV：现在（毫秒）、容量、每毫秒补充的令牌数、本次消耗、过期时间（毫秒）。
-// 返回 {是否放行, 还要等多少毫秒}。
+// bucketScript：KEYS[1] 桶；ARGV：现在（毫秒）、容量、补满容量所需的毫秒数、本次消耗、过期时间（毫秒）。
+// 返回 {是否放行, 还要等多少毫秒}。补充速度用“容量/毫秒数”两个整数算，不传小数：
+// 传小数的速率再取倒数会有浮点误差（例如每小时 1 次算出 3600000.0000001 毫秒，向上取整后多 1 秒）。
 var bucketScript = redis.NewScript(`
 local now = tonumber(ARGV[1])
 local burst = tonumber(ARGV[2])
-local rate = tonumber(ARGV[3])
+local per = tonumber(ARGV[3])
 local cost = tonumber(ARGV[4])
 local b = redis.call('HMGET', KEYS[1], 't', 'ts')
 local tokens = tonumber(b[1])
@@ -39,7 +40,7 @@ if tokens == nil or ts == nil then
   ts = now
 end
 if now > ts then
-  tokens = math.min(burst, tokens + (now - ts) * rate)
+  tokens = math.min(burst, tokens + (now - ts) * burst / per)
   ts = now
 end
 local ok = 0
@@ -48,7 +49,7 @@ if tokens >= cost then
   tokens = tokens - cost
   ok = 1
 else
-  wait = math.ceil((cost - tokens) / rate)
+  wait = math.ceil((cost - tokens) * per / burst)
 end
 redis.call('HSET', KEYS[1], 't', tostring(tokens), 'ts', tostring(ts))
 redis.call('PEXPIRE', KEYS[1], ARGV[5])
@@ -57,13 +58,12 @@ return {ok, wait}
 
 // Allow 从 name 的 subject（用户、设备、IP 等）的桶里取一个令牌。不放行时 retryAfter 是要等的时间（至少 1 秒）。
 func (l *Limiter) Allow(ctx context.Context, name, subject string, lim Limit, now time.Time) (ok bool, retryAfter time.Duration, err error) {
-	if lim.Count <= 0 || lim.Per <= 0 {
+	if lim.Count <= 0 || lim.Per < time.Millisecond {
 		return false, 0, fmt.Errorf("kv: 限额 %s 不合法：%+v", name, lim)
 	}
-	perMs := float64(lim.Count) / float64(lim.Per.Milliseconds())
 	ttl := lim.Per + time.Second // 桶补满后就和新桶一样，可以过期
 	res, err := bucketScript.Run(ctx, l.c.rdb, []string{l.c.Key("rl:" + name + ":" + subject)},
-		now.UnixMilli(), lim.Count, perMs, 1, ttl.Milliseconds()).Int64Slice()
+		now.UnixMilli(), lim.Count, lim.Per.Milliseconds(), 1, ttl.Milliseconds()).Int64Slice()
 	if err != nil {
 		return false, 0, err
 	}
