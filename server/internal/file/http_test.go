@@ -18,15 +18,27 @@ import (
 
 // router 挂上文件接口；请求头 X-User 当作登录用户。
 func (e *env) router() http.Handler {
-	login := func(c *gin.Context) { c.Set("uid", c.GetHeader("X-User")); c.Next() }
-	uid := func(c *gin.Context) int64 { n, _ := strconv.ParseInt(c.GetString("uid"), 10, 64); return n }
-	return httpapi.NewRouter(NewHandler(e.svc, login, uid).Register)
+	login := func(c *gin.Context) {
+		if c.GetHeader("X-User") == "" {
+			httpapi.WriteError(c, http.StatusUnauthorized, protocol.Error{Code: protocol.CodeUnauthorized})
+			return
+		}
+		c.Set("uid", c.GetHeader("X-User"))
+		c.Next()
+	}
+	who := func(c *gin.Context) (int64, string) {
+		n, _ := strconv.ParseInt(c.GetString("uid"), 10, 64)
+		return n, "dev-" + c.GetString("uid")
+	}
+	return httpapi.NewRouter(NewHandler(e.svc, login, who).Register)
 }
 
 func do(t *testing.T, h http.Handler, method, path string, body io.Reader, header map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, body)
-	req.Header.Set("X-User", "1")
+	if _, ok := header["X-User"]; !ok {
+		req.Header.Set("X-User", "1")
+	}
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -96,6 +108,12 @@ func TestRoutes(t *testing.T) {
 	h := e.router()
 	for path, code := range map[string]int{"/api/v1/files/policy": 200, "/api/v1/files/x": 404, "/api/v1/files/0": 404} {
 		if w := do(t, h, "GET", path, nil, nil); w.Code != code {
+			t.Errorf("GET %s = %d，应为 %d", path, w.Code, code)
+		}
+	}
+	noLogin := map[string]string{"X-User": ""}
+	for path, code := range map[string]int{"/api/v1/files/1/download": 401, "/api/v1/files/1/download?ticket=dt_x": 403} {
+		if w := do(t, h, "GET", path, nil, noLogin); w.Code != code {
 			t.Errorf("GET %s = %d，应为 %d", path, w.Code, code)
 		}
 	}

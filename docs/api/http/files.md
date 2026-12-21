@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`）和 `GET /api/v1/files/{file_id}` 有了真实实现，见「实现说明」；其余是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`）、`GET /api/v1/files/{file_id}`、`GET …/download`、`POST …/download-ticket` 有了真实实现，见「实现说明」；其余是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。
@@ -627,6 +627,14 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 文件库文件、公告附件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前一律 `not_found`（现在也建不出来）；收藏的表情只有上传它的人能访问。
   - 保留期由「保留期清理、后台任务与监控告警」接上，在那之前不会出现 `file_gone` 的 `expired`。
   - `file_id` 不是正整数时也回 `not_found`。
+- `GET …/download`：
+  - 输出前先查 Range，再写操作日志；开始输出后磁盘上的文件解密失败时，响应体会比 `Content-Length` 短，客户端据此发现下载不完整，服务端记错误日志。
+  - `Range` 语法不对（含没有 `-`、起点大于终点）时和多段一样忽略，返回整个文件；`bytes=-0` 回 416。
+  - `If-Range` 只认 `ETag`，日期形式一律当作对不上，返回整个文件。
+  - `Content-Disposition` 的 `filename` 把非 ASCII 字符、`"` 和 `\` 换成下划线。
+  - 同时带了 `ticket` 和 `Authorization` 时按票据处理。
+- `POST …/download-ticket`：票据记下签发人的用户和终端，存在 Redis（键是票据的 SHA-256，不存原文）；Redis 不可用时回 500。
+- 操作日志：「操作日志」模块接上之前写进服务日志（`slog`，消息为 `audit`）。10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：缩略图任务接上之前一律 `none`。

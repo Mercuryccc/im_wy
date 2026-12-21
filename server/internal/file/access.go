@@ -3,12 +3,43 @@ package file
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
+
+const (
+	ticketTTL     = 5 * time.Minute
+	ticketPrefix  = "dt_"
+	auditMergeTTL = 10 * time.Minute // 同一终端对同一文件 10 分钟内的下载、预览只记一条
+	limitTicket   = "file.ticket"
+	auditMergeKey = "file:audit:"
+	ticketKind    = "download"
+	auditDownload = "file.download"
+	auditPreview  = "file.preview"
+)
+
+var limitTicketRate = kv.Limit{Count: 60, Per: time.Minute} // 申请下载票据：每人每分钟 60 次
+
+// KV 是下载票据和操作日志合并要用的 Redis 操作，由 kv.Client 实现。
+type KV interface {
+	PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error
+	TakeOnce(ctx context.Context, kind, code string) (string, bool, error)
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+}
+
+// Auditor 写操作日志（docs/api/http/audit.md），由操作日志模块实现；不设时写进服务日志。
+type Auditor interface {
+	Record(ctx context.Context, e auth.AuditEntry)
+}
 
 func errFileNotFound() error {
 	return fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在", nil)
@@ -61,4 +92,68 @@ func (s *Service) Info(ctx context.Context, userID, fileID int64) (*protocol.Fil
 	}
 	v := fileInfo(f)
 	return &v, nil
+}
+
+type ticketValue struct {
+	FileID   int64  `json:"file_id"`
+	UserID   int64  `json:"user_id"`
+	DeviceID string `json:"device_id"`
+}
+
+// Ticket 签发一次性下载票据（files.md「POST /api/v1/files/{file_id}/download-ticket」）：存 Redis，5 分钟内用一次。
+func (s *Service) Ticket(ctx context.Context, userID int64, deviceID string, fileID int64) (*protocol.FileDownloadTicketResponse, error) {
+	if err := s.rateLimit(ctx, limitTicket, strconv.FormatInt(userID, 10), limitTicketRate, "too_frequent"); err != nil {
+		return nil, err
+	}
+	if _, err := s.access(ctx, userID, fileID); err != nil {
+		return nil, err
+	}
+	if s.kv == nil {
+		return nil, errors.New("file: 没有接 Redis，不能签发下载票据")
+	}
+	v, _ := json.Marshal(ticketValue{FileID: fileID, UserID: userID, DeviceID: deviceID})
+	ticket := ticketPrefix + kv.NewCode()
+	if err := s.kv.PutOnce(ctx, ticketKind, ticket, string(v), ticketTTL); err != nil {
+		return nil, err
+	}
+	return &protocol.FileDownloadTicketResponse{Ticket: ticket,
+		URL:       fmt.Sprintf("/api/v1/files/%d/download?ticket=%s", fileID, ticket),
+		ExpiresAt: s.now().UTC().Add(ticketTTL).Truncate(time.Millisecond)}, nil
+}
+
+// UseTicket 取用下载票据，返回签发人；票据无效、过期、已用过或不是这个文件的回 download_ticket_invalid。
+// 取用即作废，之后照常按签发人的身份校验权限。
+func (s *Service) UseTicket(ctx context.Context, ticket string, fileID int64) (userID int64, deviceID string, err error) {
+	bad := fail(http.StatusForbidden, protocol.CodeFileDownloadTicketInvalid, "下载链接已失效，请重新下载", nil)
+	if s.kv == nil || len(ticket) <= len(ticketPrefix) || ticket[:len(ticketPrefix)] != ticketPrefix {
+		return 0, "", bad
+	}
+	raw, ok, err := s.kv.TakeOnce(ctx, ticketKind, ticket)
+	if err != nil {
+		return 0, "", err
+	}
+	var v ticketValue
+	if !ok || json.Unmarshal([]byte(raw), &v) != nil || v.FileID != fileID {
+		return 0, "", bad
+	}
+	return v.UserID, v.DeviceID, nil
+}
+
+// audit 记下载、预览的操作日志：同一终端对同一文件 10 分钟内的后续请求（Range 续传、PDF.js 区间请求）只记一条。
+// Redis 不可用时照记。不记文件内容、票据和令牌。
+func (s *Service) audit(ctx context.Context, action string, userID int64, deviceID, ip string, f db.GetFileRow, byTicket bool) {
+	if s.kv != nil {
+		key := fmt.Sprintf("%s%s:%s:%d", auditMergeKey, action, deviceID, f.ID)
+		if first, err := s.kv.SetNX(ctx, key, "1", auditMergeTTL); err == nil && !first {
+			return
+		}
+	}
+	detail := map[string]any{"device_id": deviceID, "file_id": f.ID, "name": f.Name, "purpose": f.Purpose, "ticket": byTicket}
+	if f.ConvID.Valid {
+		detail["conv_id"] = f.ConvID.Int64
+	}
+	if f.SpaceID.Valid {
+		detail["space_id"] = f.SpaceID.Int64
+	}
+	s.auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: userID, Target: strconv.FormatInt(f.ID, 10), IP: ip, Detail: detail})
 }

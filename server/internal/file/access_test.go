@@ -1,12 +1,44 @@
 package file
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strconv"
 	"testing"
+	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/protocol"
 )
+
+// memKV 是测试用的 KV，不过期。
+type memKV map[string]string
+
+func (k memKV) PutOnce(_ context.Context, kind, code, v string, _ time.Duration) error {
+	k[kind+":"+code] = v
+	return nil
+}
+
+func (k memKV) TakeOnce(_ context.Context, kind, code string) (string, bool, error) {
+	v, ok := k[kind+":"+code]
+	delete(k, kind+":"+code)
+	return v, ok, nil
+}
+
+func (k memKV) SetNX(_ context.Context, key, v string, _ time.Duration) (bool, error) {
+	if _, ok := k[key]; ok {
+		return false, nil
+	}
+	k[key] = v
+	return true, nil
+}
+
+type recAuditor struct{ got []auth.AuditEntry }
+
+func (a *recAuditor) Record(_ context.Context, e auth.AuditEntry) { a.got = append(a.got, e) }
 
 // file 存一个内容为 data 的文件并登记文件记录（不经上传流程）。
 func (e *env) file(t *testing.T, uploader int64, purpose string, conv int64, data []byte) int64 {
@@ -93,5 +125,116 @@ func TestAccess(t *testing.T) {
 		if !errors.As(err, &got) || got.Body.Code != c.code || (c.reason != "" && got.Body.Details["reason"] != c.reason) {
 			t.Errorf("%s：err = %v，应为 %s %s", c.name, err, c.code, c.reason)
 		}
+	}
+}
+
+// 验收：撤回、不是成员的不能下载；Range 续传；票据只能用一次；操作日志合并。
+func TestDownload(t *testing.T) {
+	e := newEnv(t)
+	kv, audit := memKV{}, &recAuditor{}
+	e.svc.kv, e.svc.auditor = kv, audit
+	h := e.router()
+	conv := e.group(t, map[int64]string{1: "active"})
+	data := randBytes(3*SegmentSize + 5)
+	id := e.file(t, 1, "chat", conv, data)
+	e.bind(t, id, conv, 1, false)
+	url := "/api/v1/files/" + strconv.FormatInt(id, 10)
+
+	w := do(t, h, "GET", url+"/download", nil, nil)
+	hd := w.Header()
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) || hd.Get("Content-Length") != strconv.Itoa(len(data)) ||
+		hd.Get("Content-Disposition") != `attachment; filename="____.pdf"; filename*=UTF-8''%E5%AD%A3%E5%BA%A6%E6%8A%A5%E5%91%8A.pdf` ||
+		hd.Get("X-Content-Type-Options") != "nosniff" || hd.Get("Cache-Control") != "no-store" ||
+		hd.Get("Accept-Ranges") != "bytes" || hd.Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("下载 = %d %v", w.Code, hd)
+	}
+	etag := hd.Get("ETag")
+	from := SegmentSize - 3
+	w = do(t, h, "GET", url+"/download", nil, map[string]string{"Range": "bytes=" + strconv.Itoa(from) + "-" + strconv.Itoa(2*SegmentSize+1),
+		"If-Range": etag})
+	if w.Code != 206 || !bytes.Equal(w.Body.Bytes(), data[from:2*SegmentSize+2]) ||
+		w.Header().Get("Content-Range") != "bytes "+strconv.Itoa(from)+"-"+strconv.Itoa(2*SegmentSize+1)+"/"+strconv.Itoa(len(data)) {
+		t.Fatalf("Range = %d %v", w.Code, w.Header())
+	}
+	if w = do(t, h, "GET", url+"/download", nil, map[string]string{"Range": "bytes=5-", "If-Range": `"旧的"`}); w.Code != 200 {
+		t.Fatalf("If-Range 对不上应返回整个文件，得到 %d", w.Code)
+	}
+	w = do(t, h, "GET", url+"/download", nil, map[string]string{"Range": "bytes=" + strconv.Itoa(len(data)) + "-"})
+	if w.Code != 416 || w.Header().Get("Content-Range") != "bytes */"+strconv.Itoa(len(data)) {
+		t.Fatalf("超出大小 = %d %v", w.Code, w.Header())
+	}
+	if len(audit.got) != 1 || audit.got[0].Action != "file.download" || audit.got[0].Detail["ticket"] != false ||
+		audit.got[0].Detail["device_id"] != "dev-1" || audit.got[0].Detail["conv_id"] != conv {
+		t.Fatalf("操作日志 = %+v，同一终端 10 分钟内只记一条", audit.got)
+	}
+	noLogin := map[string]string{"X-User": ""}
+	if w = do(t, h, "GET", url+"/download", nil, noLogin); w.Code != 401 {
+		t.Fatalf("没登录也没票据 = %d", w.Code)
+	}
+	if w = do(t, h, "GET", url+"/download", nil, map[string]string{"X-User": "2"}); w.Code != 404 {
+		t.Fatalf("不是成员 = %d", w.Code)
+	}
+
+	// 票据：免登录、只能用一次、只能下载签发时的文件
+	var tk protocol.FileDownloadTicketResponse
+	w = do(t, h, "POST", url+"/download-ticket", nil, map[string]string{"X-User": "1"})
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &tk) != nil || tk.URL != url+"/download?ticket="+tk.Ticket ||
+		!tk.ExpiresAt.Equal(t0.Add(5*time.Minute)) {
+		t.Fatalf("票据 = %d %s", w.Code, w.Body)
+	}
+	if w = do(t, h, "GET", tk.URL, nil, noLogin); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
+		t.Fatalf("用票据下载 = %d", w.Code)
+	}
+	if w = do(t, h, "GET", tk.URL, nil, noLogin); w.Code != 403 {
+		t.Fatalf("票据用第二次 = %d", w.Code)
+	}
+	_ = json.Unmarshal(do(t, h, "POST", url+"/download-ticket", nil, nil).Body.Bytes(), &tk)
+	if w = do(t, h, "GET", "/api/v1/files/"+strconv.FormatInt(id+1, 10)+"/download?ticket="+tk.Ticket, nil, noLogin); w.Code != 403 {
+		t.Fatalf("别的文件用这个票据 = %d", w.Code)
+	}
+
+	// 撤回后谁都不能下载，原本有权访问的人得到 410
+	e.exec(t, "UPDATE messages SET recalled_at = ? WHERE conv_id = ?", t0, conv)
+	if w = do(t, h, "GET", url+"/download", nil, nil); w.Code != 410 {
+		t.Fatalf("撤回后下载 = %d", w.Code)
+	}
+	if w = do(t, h, "POST", url+"/download-ticket", nil, nil); w.Code != 410 {
+		t.Fatalf("撤回后申请票据 = %d", w.Code)
+	}
+	if w = do(t, h, "GET", "/api/v1/files/x", nil, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("坏 ID = %d", w.Code)
+	}
+}
+
+func TestParseRange(t *testing.T) {
+	const etag = `"ab"`
+	cases := []struct {
+		rng, ifRange   string
+		start, n       int64
+		partial, valid bool
+	}{
+		{"", "", 0, 100, false, true},
+		{"bytes=0-9", etag, 0, 10, true, true},
+		{"bytes=90-", "", 90, 10, true, true},
+		{"bytes=95-200", "", 95, 5, true, true},
+		{"bytes=-10", "", 90, 10, true, true},
+		{"bytes=-200", "", 0, 100, true, true},
+		{"bytes=100-", "", 0, 0, false, false},
+		{"bytes=-0", "", 0, 0, false, false},
+		{"bytes=5-3", "", 0, 100, false, true},
+		{"bytes=0-1,3-4", "", 0, 100, false, true},
+		{"items=0-1", "", 0, 100, false, true},
+		{"bytes=5", "", 0, 100, false, true},
+		{"bytes=a-b", "", 0, 100, false, true},
+		{"bytes=0-9", `"cd"`, 0, 100, false, true},
+	}
+	for _, c := range cases {
+		start, n, partial, ok := parseRange(c.rng, c.ifRange, etag, 100)
+		if start != c.start || n != c.n || partial != c.partial || ok != c.valid {
+			t.Errorf("parseRange(%q, %q) = %d %d %v %v", c.rng, c.ifRange, start, n, partial, ok)
+		}
+	}
+	if got := disposition(`a "b"\c.txt`); got != `attachment; filename="a _b__c.txt"; filename*=UTF-8''a%20%22b%22%5Cc.txt` {
+		t.Errorf("disposition = %s", got)
 	}
 }

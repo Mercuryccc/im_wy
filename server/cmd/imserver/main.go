@@ -143,8 +143,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter()})
-		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc})
+		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
+			p := auth.CurrentPrincipal(c)
+			return p.UserID, p.DeviceID
+		})
 		fileH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
