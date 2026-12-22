@@ -1,0 +1,56 @@
+# 压测（「工程与技术验证 · 验证：搜索、异步任务与并发」）：耗时长，不放进每个合并请求的 CI，
+# 只在 tools/bench 改动时跑，也可以在 Actions 页面手动运行并自己填规模。结果写在运行页面的摘要里。
+name: bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      tiers:
+        description: '搜索的规模，JSON 数组；gram 是 n 元子字段的最小长度'
+        default: '[{"messages": 10000000, "files": 25000, "heap": "4g", "gram": 2}]'
+  pull_request:
+    paths:
+      - tools/bench/**
+      - deploy/elasticsearch/Dockerfile
+      - .github/workflows/bench.yml
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+# 指定 bash 才会带 pipefail：脚本后面接着 tee，不带的话脚本失败也算通过
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # 消息和文件的比例同目标规模（4000 万条、10 万份）。免费机器是 4 核、16 GB 内存，比正式服务器小，
+        # 这里的结果只说明这几档，不能推算成 4000 万条也达标；那一档以测试服务器为准，见 tools/bench/search.sh。
+        # 空闲磁盘实测有 84 GB（官方只保证 14 GB），所以也可以手动运行，填 4000 万条先看个大概。
+        tier: ${{ fromJSON(inputs.tiers || '[{"messages":1000000,"files":2500,"heap":"4g","gram":2},{"messages":1000000,"files":2500,"heap":"4g","gram":1},{"messages":5000000,"files":12500,"heap":"4g","gram":2}]') }}
+    name: search ${{ matrix.tier.messages }} (gram ${{ matrix.tier.gram }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/bench/go.mod
+          cache: false # 没有依赖
+
+      - name: 单元测试
+        working-directory: tools/bench
+        run: go vet ./... && go test ./...
+
+      - name: 造数、建索引、查询
+        env:
+          MESSAGES: ${{ matrix.tier.messages }}
+          FILES: ${{ matrix.tier.files }}
+          HEAP: ${{ matrix.tier.heap }}
+          GRAM: ${{ matrix.tier.gram }}
+        run: bash tools/bench/search.sh "$MESSAGES" "$FILES" "$HEAP" "$GRAM" | tee -a "$GITHUB_STEP_SUMMARY"
