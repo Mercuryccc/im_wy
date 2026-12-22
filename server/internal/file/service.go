@@ -43,13 +43,16 @@ type Service struct {
 	auditor Auditor
 	pusher  Pusher
 	now     func() time.Time
-	log     *slog.Logger
+
+	pdfCmd     []string // 抽 PDF 正文的子进程，见 text.go
+	pdfTimeout time.Duration
+	log        *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
-		now: cfg.Now, log: cfg.Log}
+		now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout}
 	if s.now == nil {
 		s.now = time.Now
 	}

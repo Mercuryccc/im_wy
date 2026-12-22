@@ -1,0 +1,244 @@
+package file
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ledongthuc/pdf"
+	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+// 正文抽取（计划「文件上传、加密存储与下载」，给「服务端搜索」检索文件内容）：建文件记录时，名称是 PDF 或纯文本的，
+// blob 的 text_status 从 none 改为 pending，在同一事务里写任务；im-worker 解密原文件，取前 1 MB 文字（UTF-8），
+// 加密存成派生 blob，记在 blobs.text_blob_id。Office 文件在「公告与文件库 · 公告、文件库与 Office 预览」转换后再抽取。
+//
+// PDF 用 github.com/ledongthuc/pdf 解析。它是个人维护的库，解析放在子进程里（本程序的 extract-pdf 子命令）：
+// 只给它 64 MB 以内的文件，30 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败。
+
+// KindExtractText 是抽取正文的任务。
+var KindExtractText = task.Kind{Name: "file.extract_text", Queue: "file.text", Summary: func(p []byte) string {
+	var job textJob
+	_ = json.Unmarshal(p, &job)
+	return "blob " + job.Blob
+}}
+
+// 正文抽取的状态（blobs.text_status）。
+const (
+	textPending = "pending"
+	textReady   = "ready"
+	textFailed  = "failed"
+)
+
+const (
+	textMax     = 1 << 20 // 只取前 1 MB 文字
+	pdfMaxBytes = 64 << 20
+	pdfMemLimit = 512 << 20 // 子进程的内存软上限
+	pdfTimeout  = 30 * time.Second
+)
+
+type textJob struct {
+	Blob string `json:"blob"` // blob ID，32 位十六进制
+	PDF  bool   `json:"pdf"`  // 按 PDF 解析；否则按纯文本
+}
+
+// badText 是文件本身的问题（格式不对、太大、解析超时或崩溃），重试也不会好，记为 failed。
+type badText struct{ error }
+
+// queueText 在事务 tx 里给 blob 安排正文抽取：名称是 PDF 或纯文本、blob 还是 none 时改为 pending 并写任务。
+func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
+	isPDF := Ext(name) == "pdf"
+	if !isPDF && !textExts[Ext(name)] {
+		return nil
+	}
+	n, err := s.q.WithTx(tx).MarkTextPending(ctx, blob[:])
+	if err != nil || n == 0 {
+		return err
+	}
+	_, err = task.Enqueue(ctx, tx, KindExtractText, textJob{Blob: hex.EncodeToString(blob[:]), PDF: isPDF}, s.now())
+	return err
+}
+
+func (s *Service) handleText(ctx context.Context, t *task.Task) error {
+	var job textJob
+	if err := t.Decode(&job); err != nil {
+		return err
+	}
+	id, err := hex.DecodeString(job.Blob)
+	if err != nil || len(id) != len(BlobID{}) {
+		return task.Permanent(fmt.Errorf("file: 正文抽取任务的 blob ID 不对：%q", job.Blob))
+	}
+	return s.extractText(ctx, BlobID(id), job.PDF, func() (*sql.Tx, error) { return t.Tx(ctx) })
+}
+
+// extractText 抽取 blob 的正文。begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
+func (s *Service) extractText(ctx context.Context, id BlobID, isPDF bool, begin func() (*sql.Tx, error)) error {
+	b, err := s.q.GetBlob(ctx, id[:])
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.TextStatus != textPending) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var text []byte
+	if isPDF {
+		text, err = s.pdfText(ctx, id, b.DekWrapped, b.Size)
+	} else {
+		text, err = s.plainText(id, b.DekWrapped, b.Size)
+	}
+	var bad badText
+	if err != nil && !errors.As(err, &bad) {
+		return err
+	}
+	tx, txErr := begin()
+	if txErr != nil {
+		return txErr
+	}
+	q := s.q.WithTx(tx)
+	if status, err := q.LockText(ctx, id[:]); err != nil || status != textPending {
+		return err // 期间被别的任务处理了
+	}
+	switch {
+	case bad.error != nil:
+		s.log.WarnContext(ctx, "extract text failed", "blob", hex.EncodeToString(id[:]), "err", bad.error)
+		return q.SetText(ctx, db.SetTextParams{TextStatus: textFailed, ID: id[:]})
+	case len(bytes.TrimSpace(text)) == 0: // 没有文字（如扫描件），只有空白也算
+		return q.SetText(ctx, db.SetTextParams{TextStatus: textReady, ID: id[:]})
+	}
+	out, wrapped, err := s.disk.PutBlob(text)
+	if err != nil {
+		return err
+	}
+	err = q.InsertBlob(ctx, db.InsertBlobParams{ID: out[:], Size: int64(len(text)), DekWrapped: wrapped,
+		ThumbStatus: protocol.FileThumbNone, CreatedAt: s.now().UTC()})
+	if err == nil {
+		err = q.SetText(ctx, db.SetTextParams{TextStatus: textReady, TextBlobID: sql.NullString{String: string(out[:]), Valid: true}, ID: id[:]})
+	}
+	if err != nil {
+		return errors.Join(err, s.disk.RemoveBlob(out))
+	}
+	return nil
+}
+
+// readBlob 解密读出 blob 的前 n 字节。
+func (s *Service) readBlob(id BlobID, wrapped []byte, size, n int64) ([]byte, error) {
+	r, err := s.disk.OpenBlob(id, wrapped, size)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	_, err = r.Copy(&buf, 0, min(n, size))
+	return buf.Bytes(), errors.Join(err, r.Close())
+}
+
+// plainText 取纯文本文件的前 1 MB：是合法 UTF-8 时照用，否则按 GB18030 解码（files.md「文本预览的编码」）。
+func (s *Service) plainText(id BlobID, wrapped []byte, size int64) ([]byte, error) {
+	raw, err := s.readBlob(id, wrapped, size, textMax)
+	if err != nil {
+		return nil, err
+	}
+	t := raw
+	if size > textMax { // 截在了字符中间时去掉不完整的字符
+		t = cutUTF8(raw, textMax)
+	}
+	if utf8.Valid(t) {
+		return t, nil
+	}
+	gb, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw)
+	if err != nil {
+		return nil, badText{err}
+	}
+	return cutUTF8(gb, textMax), nil
+}
+
+// cutUTF8 把 b 截到不超过 n 字节，并去掉末尾不完整的字符。
+func cutUTF8(b []byte, n int) []byte {
+	b = b[:min(len(b), n)]
+	for i := 0; i < utf8.UTFMax && len(b) > 0; i++ {
+		if r, size := utf8.DecodeLastRune(b); r != utf8.RuneError || size > 1 {
+			break
+		}
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+// pdfText 在子进程里抽 PDF 的正文。
+func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size int64) ([]byte, error) {
+	if size > pdfMaxBytes {
+		return nil, badText{fmt.Errorf("PDF 有 %d 字节，超过 %d", size, pdfMaxBytes)}
+	}
+	data, err := s.readBlob(id, wrapped, size, size)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.pdfTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.pdfCmd[0], s.pdfCmd[1:]...) //nolint:gosec // 命令是本程序自己
+	cmd.Stdin = bytes.NewReader(data)
+	var out bytes.Buffer
+	cmd.Stdout = &out // 子进程最多写 1 MB；stderr 不收，免得文件内容进日志
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+			err = fmt.Errorf("超过 %s 没完成：%w", s.pdfTimeout, err)
+		}
+		return nil, badText{err}
+	}
+	return cutUTF8(bytes.ToValidUTF8(out.Bytes(), nil), textMax), nil
+}
+
+// ExtractPDF 是 extract-pdf 子命令（只由 im-worker 在子进程里调用）：从 in 读 PDF（最多 64 MB），
+// 把前 1 MB 正文写到 out。PDF 格式不对时返回错误；库内部崩溃转成错误。
+func ExtractPDF(in io.Reader, out io.Writer) (err error) {
+	debug.SetMemoryLimit(pdfMemLimit)
+	data, err := io.ReadAll(io.LimitReader(in, pdfMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > pdfMaxBytes {
+		return errors.New("PDF 太大")
+	}
+	defer func() {
+		if e := recover(); e != nil {
+			err = fmt.Errorf("PDF 格式不对：%v", e)
+		}
+	}()
+	r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	for i := 1; i <= r.NumPage() && b.Len() < textMax; i++ {
+		t, err := r.Page(i).GetPlainText(nil)
+		if err != nil {
+			return err
+		}
+		b.WriteString(t)
+	}
+	_, err = out.Write(cutUTF8([]byte(b.String()), textMax))
+	return err
+}
+
+// defaultPDFCmd 是抽 PDF 正文的子进程：本程序的 extract-pdf 子命令。
+func defaultPDFCmd() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = os.Args[0]
+	}
+	return []string{exe, "extract-pdf"}
+}
