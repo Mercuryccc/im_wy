@@ -110,7 +110,7 @@ describe('登录与连接', () => {
     socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: true, d: {} })
     const kicked: string[] = []
     client.onKicked((info) => kicked.push(info.code))
-    socket.receive({ t: 'event.push', d: { kind: 'kicked', code: 'same_platform_login', msg: '你的账号在另一台 Windows 电脑上登录' } })
+    socket.receive({ t: 'event.push', d: { kind: 'kicked', reason: 'same_platform_login', msg: '你的账号在另一台 Windows 电脑上登录' } })
     expect(kicked).toEqual(['same_platform_login'])
     expect(client.state).toBe('anonymous')
     const count = MockSocket.instances.length
