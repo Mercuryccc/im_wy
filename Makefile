@@ -9,14 +9,17 @@ SHELL := bash
 
 COMPOSE := docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env
 
-.PHONY: help dev stub deps-up deps-down gen check-gen lint test desktop-dev desktop-lint desktop-check web-dev web-admin-dev web-lint web-typecheck web-test web-build release
+.PHONY: help dev dev-worker stub deps-up deps-down gen check-gen lint test desktop-dev desktop-lint desktop-check web-dev web-admin-dev web-lint web-typecheck web-test web-build release
 
 help: ## 列出可用命令
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
 dev: deps-up ## 起本地依赖服务，迁移数据库，并在前台运行 im-server
-	cd server && export IM_MYSQL_DSN="$${IM_MYSQL_DSN:-im:$$(sed -n 's/^MYSQL_PASSWORD=//p' ../deploy/dev.env)@tcp(127.0.0.1:3306)/im}" \
-	  && go run ./cmd/imserver migrate && go run ./cmd/imserver serve
+	bash deploy/dev-run.sh migrate
+	bash deploy/dev-run.sh serve
+
+dev-worker: ## 在前台运行 im-worker（缩略图、正文抽取等异步任务），先在另一个终端运行 make dev
+	bash deploy/dev-run.sh worker
 
 stub: ## 只运行接口桩（不需要 Docker），供客户端联调，见 docs/api/stub.md
 	cd server && IM_STUBS=on go run ./cmd/imserver serve
