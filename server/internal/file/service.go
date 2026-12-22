@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
@@ -19,11 +20,14 @@ type Limiter interface {
 	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
 }
 
-// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频。
+// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并；
+// Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB      *sql.DB
 	Disk    *Disk
 	Limiter Limiter
+	KV      KV
+	Auditor Auditor
 	Now     func() time.Time
 	Log     *slog.Logger
 }
@@ -34,18 +38,24 @@ type Service struct {
 	q       *db.Queries
 	disk    *Disk
 	limiter Limiter
+	kv      KV
+	auditor Auditor
 	now     func() time.Time
 	log     *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, now: cfg.Now, log: cfg.Log}
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor,
+		now: cfg.Now, log: cfg.Log}
 	if s.now == nil {
 		s.now = time.Now
 	}
 	if s.log == nil {
 		s.log = slog.Default()
+	}
+	if s.auditor == nil {
+		s.auditor = auth.LogAuditor{Log: s.log}
 	}
 	return s
 }

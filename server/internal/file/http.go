@@ -28,14 +28,14 @@ const (
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
-	userID       func(*gin.Context) int64
+	who          func(*gin.Context) (userID int64, deviceID string)
 	rl           *ratelimit.Limiter
 	log          *slog.Logger
 }
 
-// NewHandler 返回 Handler：requireLogin 是登录校验中间件，userID 从请求上下文取当前用户（都由 auth 提供）。
-func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Context) int64) *Handler {
-	return &Handler{svc: svc, requireLogin: requireLogin, userID: userID, log: svc.log}
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，who 从请求上下文取当前用户和终端（都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, who func(*gin.Context) (int64, string)) *Handler {
+	return &Handler{svc: svc, requireLogin: requireLogin, who: who, log: svc.log}
 }
 
 // SetLimiter 接上按 Redis 计数的并发限制；不设时不限制。
@@ -44,6 +44,8 @@ func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	byUser := func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }
+	// 下载可以用票据代替登录（浏览器原生下载带不了请求头），不放进要求登录的组
+	r.GET("/api/v1/files/:file_id/download", h.ticketOrLogin, h.download)
 	g := r.Group("/api/v1/files", h.requireLogin)
 	g.GET("/policy", h.policy)
 	g.POST("/uploads", h.createUpload)
@@ -53,6 +55,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/uploads/:upload_id/complete", h.complete)
 	g.DELETE("/uploads/:upload_id", h.cancel)
 	g.GET("/:file_id", h.info)
+	g.POST("/:file_id/download-ticket", h.ticket)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。
@@ -150,21 +153,4 @@ func (h *Handler) cancel(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
-}
-
-// fileID 取路径里的文件 ID；不是正整数时回 not_found。
-func (h *Handler) fileID(c *gin.Context) (int64, bool) {
-	id, err := strconv.ParseInt(c.Param("file_id"), 10, 64)
-	if err != nil || id <= 0 {
-		h.fail(c, errFileNotFound())
-		return 0, false
-	}
-	return id, true
-}
-
-func (h *Handler) info(c *gin.Context) {
-	if id, ok := h.fileID(c); ok {
-		f, err := h.svc.Info(c.Request.Context(), h.userID(c), id)
-		h.reply(c, http.StatusOK, f, err)
-	}
 }
