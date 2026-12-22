@@ -6,13 +6,22 @@
  * - 重连间隔 1、2、3、5、5… 秒，每次加随机抖动；连续 30 秒连不上进入降级
  *   （仍保持重试），补传完成后切回 online 由 im-core-sync 负责（resyncing）；
  * - 关闭码：1001/4000/4008 按间隔重连；4001 先刷新令牌再重连（连续被拒改按间隔）；
- *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换，不重连；
+ *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换（replaced）、4010 版本过低
+ *   （upgrade-required），都不自动重连，由界面提示；replaced 可以再调 start() 手动连上；
  * - keepalive()：页面隐藏后定时器会被浏览器节流（长时间隐藏最小 1 分钟一次），桌面端由 Rust 定时叫它，
  *   补发到期的心跳、执行到期的重连（「托盘常驻、通知与开机自启」）。
  */
 import type { Frame, WSKickedEvent } from '@im/protocol'
 
-export type WsStatus = 'connecting' | 'online' | 'reconnecting' | 'degraded'
+export type WsStatus = 'connecting' | 'online' | 'reconnecting' | 'degraded' | 'replaced' | 'upgrade-required'
+
+/** 版本过低时服务端给的信息（client.md「最低版本」）；只收到关闭码时为空。 */
+export interface UpgradeInfo {
+  min_version?: string
+  latest_version?: string
+  /** 最新安装包地址；浏览器端没有。 */
+  download_url?: string
+}
 
 /** 请求帧被服务端拒绝：携带错误码（发送队列按码分类是否可重试）。 */
 export class WsRequestError extends Error {
@@ -51,6 +60,8 @@ export interface WsTransportOptions {
   onKicked: (info: KickedInfo) => void
   /** auth 回 device_wiped（本终端离线时被远程擦除，随后服务端以 4003 断开）。 */
   onWiped?: (msg: string) => void
+  /** 版本低于最低版本（client_upgrade_required 或 4010）：不再重连。 */
+  onUpgradeRequired?: (info: UpgradeInfo) => void
   /** 4001 时尝试刷新令牌；返回 true 表示带新令牌重连，false 停止（回登录页）。 */
   onAuthFailed: () => Promise<boolean>
   /** 状态变化回调（connecting/online/reconnecting/degraded）。 */
@@ -203,7 +214,9 @@ export class WsTransport {
         },
         reject: (e) => {
           // auth 被拒：服务端随后以 4001 关闭，走 onclose 分支刷新重连；device_wiped 随后以 4003 关闭，不重连
-          if (e instanceof WsRequestError && e.code === 'device_wiped') this.options.onWiped?.(e.message)
+          if (!(e instanceof WsRequestError)) return
+          if (e.code === 'device_wiped') this.options.onWiped?.(e.message)
+          if (e.code === 'client_upgrade_required') this.requireUpgrade(e.details ?? {})
         },
       }
       entry.timer = setTimeout(() => {
@@ -239,15 +252,19 @@ export class WsTransport {
     }
 
     socket.onclose = (event: CloseEvent) => {
+      if (this.socket !== socket) return // 已经换了新连接（改密后重连），旧连接晚到的关闭不管
       this.clearTimers()
       this.socket = undefined
       this.rejectPending(new Error('连接已关闭'))
-      if (this.stopped) return
+      if (this.stopped || this.statusValue === 'upgrade-required') return
 
       switch (event.code) {
         case 4003: // 被强制下线：kicked 推送已回调，不重连
-        case 4009: // 被同设备新连接替换：不重连
           return
+        case 4009: // 被同设备新连接替换：不重连，两个页面才不会互相抢
+          return this.setStatus('replaced')
+        case 4010: // 正常会先收到 client_upgrade_required，这里兜底
+          return this.requireUpgrade({})
         case 4001: {
           // 未认证：先刷新令牌，成功则带新令牌重连；连续被拒（比如设备号不符）改按间隔重连
           this.authRejects += 1
@@ -269,6 +286,11 @@ export class WsTransport {
     socket.onerror = () => {
       /* 错误细节随后以 close 事件到来，这里不处理 */
     }
+  }
+
+  private requireUpgrade(info: UpgradeInfo): void {
+    this.setStatus('upgrade-required')
+    this.options.onUpgradeRequired?.(info)
   }
 
   private scheduleReconnect(): void {
