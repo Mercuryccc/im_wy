@@ -500,6 +500,18 @@ func (q *Queries) OldestOutbox(ctx context.Context) (time.Time, error) {
 	return created_at, err
 }
 
+const runningJob = `-- name: RunningJob :one
+SELECT id FROM job_runs WHERE kind = ? AND status = 'running' ORDER BY id DESC LIMIT 1
+`
+
+// 这种定时任务正在运行（含排队等着运行）的最近一次。
+func (q *Queries) RunningJob(ctx context.Context, kind string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, runningJob, kind)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const setJobRunProgress = `-- name: SetJobRunProgress :exec
 UPDATE job_runs SET progress = ? WHERE id = ? AND status = 'running'
 `

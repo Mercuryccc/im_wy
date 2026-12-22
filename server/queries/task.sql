@@ -89,3 +89,7 @@ WHERE id = ? AND status = 'running';
 
 -- name: DeleteJobRunsBefore :execrows
 DELETE FROM job_runs WHERE started_at < ? AND status <> 'running' LIMIT 5000;
+
+-- name: RunningJob :one
+-- 这种定时任务正在运行（含排队等着运行）的最近一次。
+SELECT id FROM job_runs WHERE kind = ? AND status = 'running' ORDER BY id DESC LIMIT 1;
