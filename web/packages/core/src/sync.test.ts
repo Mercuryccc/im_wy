@@ -289,6 +289,28 @@ describe('msg.push 与缺口补齐', () => {
     const list = await engine.store.listMessages(1024)
     expect(list.filter((m) => m.id === 'dup').length).toBe(0)
   })
+
+  it('未读数只加对账之后的新消息：拉到的历史、补拉和提前到达重复的都不加', async () => {
+    const at = (seq: number) => msg({ conv_id: 7, seq, id: `0193f2c4-0007-7000-8000-${String(seq).padStart(12, '0')}` })
+    let max = 3
+    const { engine, fake } = makeEngine((t, d) => {
+      if (t === 'sync.convs') return { items: [conv({ id: 7, max_seq: 3, unread: 3 })] }
+      if (t !== 'sync.msgs') return {}
+      const after = d!.after_seq as number
+      return { items: Array.from({ length: max - after }, (_, i) => at(after + 1 + i)), has_more: false }
+    })
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    // 没打开过的会话来了新消息：从头补拉四条，只有第 4 条是新的
+    max = 4
+    fake.push({ t: 'msg.push', d: at(4) as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect(await engine.store.getLocalMaxSeq(7)).toBe(4))
+    expect((await engine.listMessages(7)).length).toBe(4)
+    await vi.waitFor(async () => expect((await engine.getConversation(7))?.unread).toBe(4))
+    fake.push({ t: 'msg.push', d: at(5) as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect((await engine.getConversation(7))?.unread).toBe(5))
+  })
 })
 
 describe('已读', () => {
@@ -416,6 +438,23 @@ describe('发送队列', () => {
     const conv = await engine.getConversation(1024)
     expect(conv?.max_seq).toBe(357)
     expect((conv?.last_msg as StoredMessage | undefined)?.id).toBe(id)
+  })
+
+  it('发送成功但中间有没收到的消息：先补拉，不跳过', async () => {
+    const missed = msg({ conv_id: 1024, seq: 301, id: '0193f2c4-0400-7000-8000-000000000301' })
+    const { engine, fake } = await onlineEngine((t, d) => {
+      if (t === 'msg.send') return { seq: 302, hlc: '117942505439232100', created_at: 'x', content: (d as { content: unknown }).content }
+      if (t === 'sync.msgs') return { items: d!.after_seq === 300 ? [missed] : [], has_more: false }
+      return {}
+    }, [seededConv])
+    await engine.store.setLocalMaxSeq(1024, 300)
+    const id = await engine.sendMessage(1024, 'text', { text: '你好' })
+    await vi.waitFor(async () => expect((await engine.listMessages(1024)).map((m) => m.id)).toContain(missed.id))
+    // 对方那条的推送晚到：不重复，未读只加一次，最后一条仍是自己发的
+    fake.push({ t: 'msg.push', d: missed as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect((await engine.getConversation(1024))?.unread).toBe(1))
+    expect((await engine.listMessages(1024)).length).toBe(2)
+    expect(((await engine.getConversation(1024))?.last_msg as StoredMessage).id).toBe(id)
   })
 
   it('入队后会话列表立刻显示“我：…”，不等服务端确认', async () => {
