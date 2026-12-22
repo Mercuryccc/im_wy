@@ -10,7 +10,7 @@ const unread = async (t: Terminal, convId: number): Promise<number | undefined> 
 /** 取或建单聊，和应用里“发消息”的做法相同：会话对象先进列表再打开。 */
 async function direct(t: Terminal, userId: number): Promise<number> {
   const conv = await t.client.convs.direct({ user_id: userId })
-  await t.engine.store.putConversation(conv)
+  await t.engine.putConversation(conv)
   await t.engine.openConversation(conv.id)
   return conv.id
 }
