@@ -36,7 +36,7 @@ deploy/dev.env:
 	  if [[ "$$line" =~ ^[A-Z_]+_PASSWORD=$$ ]]; then printf '%s%s\n' "$$line" "$$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"; \
 	  else printf '%s\n' "$$line"; fi; \
 	done < deploy/dev.env.example > $@
-	@echo "已由 deploy/dev.env.example 生成 deploy/dev.env（口令随机，只在本机）；Elasticsearch 版本要自己填 ES_VERSION"
+	@echo "已由 deploy/dev.env.example 生成 deploy/dev.env（口令随机，只在本机）"
 
 gen: ## 由 Go 协议结构体生成 TypeScript 类型；有 SQL 时生成 sqlc 代码
 	mkdir -p web/packages/protocol/src

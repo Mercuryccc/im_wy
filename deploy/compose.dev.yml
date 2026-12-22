@@ -58,8 +58,8 @@ services:
     build:
       context: ./elasticsearch
       args:
-        # 版本须与 IK 分词插件完全一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后写进 deploy/dev.env。
-        ES_VERSION: ${ES_VERSION:?请先在 deploy/dev.env 里填写「验证：搜索、异步任务与并发」锁定的 Elasticsearch 版本}
+        # 版本须与 IK 分词插件完全一致，锁定的版本见 deploy/dev.env.example。
+        ES_VERSION: ${ES_VERSION:?deploy/dev.env 里没有填 ES_VERSION，请照 deploy/dev.env.example 填上}
     environment:
       discovery.type: single-node
       ES_JAVA_OPTS: -Xms1g -Xmx1g
