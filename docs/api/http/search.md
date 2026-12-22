@@ -323,5 +323,6 @@ Authorization: Bearer at_…
 - 退回 MySQL 后翻页一直从 MySQL 取，接得上；首页是 Elasticsearch 给的、翻页时它停了：按时间排序的接着往前翻，按相关度排序的返回 `unavailable`，从首页重新搜即可。
 - 文件搜索的多个词可以分别出现在文件名和正文里。文件库还没有真实实现，`scope=space` 不带 `space_id` 时返回空列表，带 `space_id` 时返回 `not_found`。
 - 全量重建（`imctl search reindex`，改了映射或分词后也要执行）：im-worker 从 MySQL 和已抽取的正文建一套新索引，期间新写入同时进新旧两边、查询仍用旧索引；写完后用常用词预热，再一次切换别名、删掉旧索引。中途被打断时重新来过，不影响旧索引。
+- 人员索引（`im-user`）：姓名、全拼、首字母、工号、部门名。im-worker 每 30 秒看一次组织数据的变更序号，变了就整份重写，每天另外重写一遍。查询函数已有，`GET /api/v1/admin/user-search` 由「管理后台与审计」接上。
 - 每日对账（`search_reconcile`，04:00）见 [monitor.md](monitor.md)：先按天比较数量，数量不同的那几天才逐条比，缺的、旧的补写，多的删除。
 - 查询的关键词不写进服务日志。

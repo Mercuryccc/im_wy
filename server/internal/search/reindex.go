@@ -87,8 +87,11 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 		return b, 0, 0, err
 	}
 	next := s.allMessages(p)
-	if f == files {
+	switch f {
+	case files:
 		next = s.allFiles()
+	case people:
+		next = s.allPeople()
 	}
 	indexed, failed, err = s.fill(ctx, b, next)
 	if err != nil {

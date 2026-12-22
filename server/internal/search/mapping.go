@@ -26,7 +26,11 @@ var (
 		"scope": keyword, "file_id": long, "conv_id": long, "msg_id": keyword, "seq": long, "sender_kind": keyword,
 		"sender_id": long, "at": date, "recalled": boolean, "name": text(""), "text": text("offsets"),
 	})}
-	families = []*family{messages, files}
+	// 人员不多，没有时间字段：不用来筛选和预热。
+	people = &family{name: "im-user", fields: []string{"name", "depts"}, mappings: properties(obj{
+		"id": long, "username": keyword, "name": text(""), "pinyin": keyword, "initials": keyword, "depts": text(""), "dept_ids": long,
+	})}
+	families = []*family{messages, files, people}
 )
 
 var (

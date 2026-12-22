@@ -48,7 +48,7 @@ func reindex(ctx context.Context, conn *sql.DB, out io.Writer, every time.Durati
 		return err
 	default:
 		reg := task.NewRegistry()
-		search.NewIndexer(conn, nil, nil, nil).RegisterTasks(reg) // 只用来登记任务，不在这里执行
+		search.NewIndexer(conn, nil, nil, nil, nil).RegisterTasks(reg) // 只用来登记任务，不在这里执行
 		if id, err = task.TriggerJob(ctx, conn, reg, protocol.MonitorJobSearchReindex, protocol.MonitorTriggerImctl, 0, time.Now()); err != nil {
 			return err
 		}

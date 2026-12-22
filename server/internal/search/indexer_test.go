@@ -46,7 +46,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e := &env{conn: conn, store: im.NewStore(conn), disk: disk, x: NewIndex(c, prefix)}
 	e.store.OnChange = MessageChanged
-	e.in = NewIndexer(conn, e.x, file.New(file.Config{DB: conn, Disk: disk}), nil)
+	e.in = NewIndexer(conn, e.x, file.New(file.Config{DB: conn, Disk: disk}), nil, nil)
 	return e
 }
 

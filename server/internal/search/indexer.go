@@ -49,19 +49,20 @@ func indexable(kind, text string) bool { return kind != protocol.MsgKindSystem &
 
 // Indexer 消费建索引的任务（im-worker 里运行）。
 type Indexer struct {
-	q     *db.Queries
-	x     *Index
-	texts Texts
-	audit auth.Auditor // 操作日志；操作日志模块接入前写进服务日志
-	log   *slog.Logger
+	q      *db.Queries
+	x      *Index
+	texts  Texts
+	people Directory
+	audit  auth.Auditor // 操作日志；操作日志模块接入前写进服务日志
+	log    *slog.Logger
 }
 
-// NewIndexer 返回 Indexer。
-func NewIndexer(conn *sql.DB, x *Index, texts Texts, log *slog.Logger) *Indexer {
+// NewIndexer 返回 Indexer。dir 为 nil 时不建人员索引。
+func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Logger) *Indexer {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, texts: texts, audit: auth.LogAuditor{Log: log}, log: log}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, audit: auth.LogAuditor{Log: log}, log: log}
 }
 
 // RegisterTasks 登记搜索索引队列和定时任务。
