@@ -6,7 +6,7 @@ import { ref, watch, type Ref } from 'vue'
 import { ApiError, spaceErrorText } from '@im/core'
 import type { Space } from '@im/protocol'
 import { im } from '../client'
-import { loadSpaces, revision } from './state'
+import { refresh, revision } from './state'
 
 export interface GroupSpace {
   space: Ref<Space | undefined>
@@ -51,6 +51,7 @@ export async function openGroupSpace(convId: number): Promise<string | undefined
   } catch (e) {
     if (!(e instanceof ApiError && e.code === 'conflict')) return spaceErrorText(e, '没有开启成功，请重试')
   }
-  void loadSpaces()
+  // 群信息栏的“群文件”、文件库的空间列表都跟着更新
+  refresh()
   return undefined
 }
