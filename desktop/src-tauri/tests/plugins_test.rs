@@ -2,7 +2,7 @@
 //!
 //! 覆盖：
 //! - 更新器：合法签名通过；签名或包被篡改被拒绝（验收「签名不对的更新包被拒绝」）
-//! - 本地库（开 sqlcipher 特性时）：加密头、无密钥打不开、密钥文件非明文
+//! - 本地库（开 sqlcipher 特性时）：加密头、无密钥和错密钥打不开、正文不落明文
 //!   （验收「本地库文件不能用普通 SQLite 打开」）
 //! - DPAPI（Windows）：往返一致、密文被改后解密失败
 //! - 截图（Windows）：至少一块显示器、每块返回完整的 RGBA 像素
@@ -13,25 +13,22 @@ use base64::Engine as _;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use sha2::Digest;
 use im_desktop::plugins::{store, updater};
+#[cfg(all(windows, feature = "sqlcipher"))]
+use im_desktop::plugins::localdb;
 use rand_core::OsRng;
 
-/// 用临时目录跑一遍「建库 → 写 → 关闭 → 重开」，返回库文件字节和 kv 值。
+/// 用临时目录跑一遍「建库 → 写 → 关闭 → 重开」（正式表结构，见 localdb.rs），返回库文件字节。
 #[cfg(all(windows, feature = "sqlcipher"))]
 fn db_roundtrip(dir: &std::path::Path, key: &[u8]) -> Result<Vec<u8>, String> {
     let db = dir.join("local.db");
+    let msg = serde_json::json!({ "conv_id": 1, "id": "m1", "kind": "text", "content": { "text": "明文不能出现在库文件里" }, "hlc": "1" });
     {
-        let conn = store::open_db_at(&db, key)?;
-        conn.execute(
-            "INSERT INTO kv(k, v) VALUES('hello', ?1)",
-            rusqlite::params!["{\"a\":1}"],
-        )
-        .map_err(|e| e.to_string())?;
+        let conn = localdb::open(&db, key, 0)?;
+        localdb::put_message(&conn, &msg)?;
     }
-    let conn = store::open_db_at(&db, key)?;
-    let v: String = conn
-        .query_row("SELECT v FROM kv WHERE k='hello'", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    assert_eq!(v, "{\"a\":1}");
+    let conn = localdb::open(&db, key, 0)?;
+    assert_eq!(localdb::get_message(&conn, 1, "m1")?, Some(msg));
+    drop(conn);
     std::fs::read(&db).map_err(|e| e.to_string())
 }
 
@@ -159,15 +156,19 @@ fn sqlcipher_db_is_encrypted_and_locked() {
     // 2. 不给密钥打不开
     {
         let conn = rusqlite::Connection::open(dir.join("local.db")).unwrap();
-        let r = conn.query_row("SELECT count(*) FROM kv", [], |r| r.get::<_, i64>(0));
+        let r = conn.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0));
         assert!(r.is_err(), "无密钥应读不出数据");
     }
 
-    // 3. 给错密钥也打不开
+    // 3. 给错密钥也打不开，并且报“读不出”（store 据此删库重建）
     {
         let wrong: Vec<u8> = key.iter().map(|b| b ^ 0xff).collect();
-        assert!(store::open_db_at(&dir.join("local.db"), &wrong).is_err());
+        assert_eq!(localdb::open(&dir.join("local.db"), &wrong, 0).err().as_deref(), Some(localdb::UNREADABLE));
     }
+
+    // 4. 文件里找不到消息正文的明文
+    let needle = "明文不能出现在库文件里".as_bytes();
+    assert!(!db_bytes.windows(needle.len()).any(|w| w == needle), "库文件里有明文正文");
 }
 
 #[cfg(windows)]
