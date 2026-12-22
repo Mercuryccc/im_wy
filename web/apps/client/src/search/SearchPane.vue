@@ -42,7 +42,6 @@ import {
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { go } from '../files/state'
-import { toast } from '../im/notify'
 import { downloadFile } from '../im/transfers'
 import {
   aiAppId,
@@ -553,10 +552,6 @@ function download(file: FileRef): void {
   void downloadFile({ id: file.id, name: file.name ?? '文件', size: file.size ?? 0 })
 }
 
-function pending(label: string): void {
-  toast(`「${label}」还没有开放`)
-}
-
 function onEsc(): void {
   if (searchKeyword.value) searchKeyword.value = ''
   else emit('close')
@@ -874,13 +869,6 @@ function clearKeyword(): void {
                       @click="openHit(row.hit)"
                     >
                       {{ group.key === 'spaces' ? '打开位置' : '定位' }}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      @click="pending('文件预览')"
-                    >
-                      预览
                     </button>
                     <button
                       type="button"
