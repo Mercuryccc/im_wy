@@ -1,7 +1,10 @@
 <script setup lang="ts">
-/** 选一个文件夹：一级一级点进去。在共享的文件夹里时，最上面一级是共享的文件夹本身。 */
+/**
+ * 选一个文件夹：一级一级点进去；给了 files 时文件也列出来，点文件就是选它。
+ * 在共享的文件夹里时，最上面一级是共享的文件夹本身。
+ */
 import { computed, ref, watch } from 'vue'
-import { spaceErrorText } from '@im/core'
+import { fileBadge, spaceErrorText } from '@im/core'
 import type { SpaceEntry, SpacePathItem } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
@@ -16,7 +19,10 @@ const props = defineProps<{
   startPath?: SpacePathItem[]
   /** 不能进去的文件夹：正在移动的那一个。 */
   self?: number
+  /** 也列出文件（选附件）。 */
+  files?: boolean
 }>()
+const emit = defineEmits<{ pick: [file: SpaceEntry, path: SpacePathItem[]] }>()
 /** 选中的文件夹；正在读取或没有取到时是 undefined。 */
 const model = defineModel<number | undefined>()
 
@@ -41,9 +47,9 @@ async function open(id: number): Promise<void> {
     do {
       res = await im.spaces.entries(props.spaceId, { parent_id: id, sort: 'name', limit: 200, cursor })
       if (mine !== token) return
-      found.push(...res.items.filter((e) => e.kind === 'dir'))
+      found.push(...res.items.filter((e) => props.files || e.kind === 'dir'))
       cursor = res.next_cursor || undefined
-    } while (cursor && res.items.every((e) => e.kind === 'dir'))
+    } while (cursor && (props.files || res.items.every((e) => e.kind === 'dir')))
     path.value = res.path
     dirs.value = found
     model.value = id
@@ -68,7 +74,7 @@ watch(
 <template>
   <nav
     class="crumb mvc"
-    aria-label="目标文件夹"
+    :aria-label="files ? '所在文件夹' : '目标文件夹'"
   >
     <template
       v-for="(item, i) in levels"
@@ -100,15 +106,23 @@ watch(
       type="button"
       class="mvr"
       :disabled="d.id === self"
-      @click="open(d.id)"
+      @click="d.kind === 'dir' ? open(d.id) : emit('pick', d, path)"
     >
       <ImIcon
+        v-if="d.kind === 'dir'"
         name="folder"
         :size="18"
-      /><span class="ell">{{ d.name }}</span>
+      />
+      <span
+        v-else
+        class="ft"
+        :class="fileBadge(d.name).cls || 'oth'"
+        aria-hidden="true"
+      >{{ fileBadge(d.name).label }}</span>
+      <span class="ell">{{ d.name }}</span>
       <small v-if="d.id === self">就是它自己</small>
       <ImIcon
-        v-else
+        v-else-if="d.kind === 'dir'"
         name="chevron-right"
         :size="16"
       />
@@ -118,7 +132,7 @@ watch(
       class="none"
       :role="problem ? 'alert' : undefined"
     >
-      {{ loading ? '正在读取…' : problem || '这里没有下一级文件夹' }}
+      {{ loading ? '正在读取…' : problem || (files ? '这里是空的' : '这里没有下一级文件夹') }}
     </p>
   </div>
 </template>
