@@ -122,6 +122,86 @@ jobs:
         working-directory: web
         run: pnpm build
 
+  # 联调测试：@im/core 的连接代码对着真实的 imserver（serve + worker）跑，不用接口桩（web/packages/core/integration）。
+  # 测试自己建临时库、写虚构账号、生成主密钥；缺配置或连不上服务就失败，不跳过、不重试。
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-root --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4
+        env:
+          RABBITMQ_DEFAULT_USER: im
+          RABBITMQ_DEFAULT_PASS: ci-rabbit
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 编译 imserver
+        working-directory: server
+        run: go build -o "$RUNNER_TEMP/imserver" ./cmd/imserver
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: 安装依赖
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: 联调测试
+        working-directory: web
+        env:
+          IM_ITEST_SERVER: ${{ runner.temp }}/imserver
+          IM_ITEST_MYSQL_DSN: root:ci-root@tcp(127.0.0.1:3306)/
+          IM_ITEST_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+          IM_ITEST_REDIS_ADDR: 127.0.0.1:6379
+          IM_ITEST_RABBITMQ_URL: amqp://im:ci-rabbit@127.0.0.1:5672/
+          IM_ITEST_LOG_DIR: ${{ runner.temp }}/imserver-logs
+        run: pnpm test:integration
+
+      # 服务端日志不含令牌、口令和消息内容
+      - name: 失败时显示服务端日志
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP"/imserver-logs/*.log
+
   desktop:
     runs-on: windows-latest
     steps:
