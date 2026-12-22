@@ -33,7 +33,7 @@ func (q *Queries) BindFile(ctx context.Context, arg BindFileParams) (sql.Result,
 	)
 }
 
-const copyFile = `-- name: CopyFile :execlastid
+const copyFile = `-- name: CopyFile :execresult
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, bound_at, created_at)
 SELECT f.blob_id, f.name, f.mime, 'user', ?, 'chat', ?, ?,
        ?, ?
@@ -50,8 +50,8 @@ type CopyFileParams struct {
 }
 
 // 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
-func (q *Queries) CopyFile(ctx context.Context, arg CopyFileParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, copyFile,
+func (q *Queries) CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, copyFile,
 		arg.UploaderID,
 		arg.ConvID,
 		arg.MsgID,
@@ -59,10 +59,6 @@ func (q *Queries) CopyFile(ctx context.Context, arg CopyFileParams) (int64, erro
 		arg.CreatedAt,
 		arg.ID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
 }
 
 const countOpenUploads = `-- name: CountOpenUploads :one

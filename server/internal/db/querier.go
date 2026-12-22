@@ -19,7 +19,7 @@ type Querier interface {
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
-	CopyFile(ctx context.Context, arg CopyFileParams) (int64, error)
+	CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)

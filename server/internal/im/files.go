@@ -96,11 +96,102 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 	prepare := func(ctx context.Context, q *db.Queries, m *Message) error {
 		id, err := s.files.Attach(ctx, q, me.UserID, conv.ID, m.ID[:], ref.ID, bind, m.CreatedAt)
 		if err != nil {
-			return err
+			return fileErr(err)
 		}
 		at.ID = id
 		m.Content, err = json.Marshal(v)
 		return err
 	}
 	return content, text, prepare, err
+}
+
+// hasFile 报告 kind 消息的内容里有没有文件引用（chat_record 看各条目）。
+func hasFile(kind string) bool {
+	return kind == protocol.MsgKindImage || kind == protocol.MsgKindFile || kind == protocol.MsgKindSticker
+}
+
+// mapFiles 解开 kind 消息的内容，对其中每个文件引用调用 fn（chat_record 是各条目里的），再编回去；
+// dropQuote 时顺便去掉图片、文件的引用回复（转发）。没有文件的类型原样返回。
+func mapFiles(kind string, content json.RawMessage, dropQuote bool, fn func(kind string, ref *protocol.FileRef) error) (
+	json.RawMessage, error) {
+	var v any
+	var ref *protocol.FileRef
+	switch kind {
+	case protocol.MsgKindImage:
+		c := &protocol.ImageContent{}
+		v, ref = c, &c.File
+	case protocol.MsgKindFile:
+		c := &protocol.FileContent{}
+		v, ref = c, &c.File
+	case protocol.MsgKindSticker:
+		c := &protocol.StickerContent{}
+		v, ref = c, &c.File
+	case protocol.MsgKindChatRecord:
+		var rc protocol.ChatRecordContent
+		if err := json.Unmarshal(content, &rc); err != nil {
+			return nil, err
+		}
+		for i, it := range rc.Items {
+			if hasFile(it.Kind) {
+				c, err := mapFiles(it.Kind, it.Content, false, fn)
+				if err != nil {
+					return nil, err
+				}
+				rc.Items[i].Content = c
+			}
+		}
+		return json.Marshal(rc)
+	default:
+		return content, nil
+	}
+	if err := json.Unmarshal(content, v); err != nil {
+		return nil, err
+	}
+	if dropQuote {
+		switch c := v.(type) {
+		case *protocol.ImageContent:
+			c.Quote = nil
+		case *protocol.FileContent:
+			c.Quote = nil
+		}
+	}
+	if err := fn(kind, ref); err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
+}
+
+// forwardFilesOK 报告转发人能否使用消息里的全部文件（files.md「访问权限」）：没接文件模块、
+// 文件还没补传（id 为 0）、无权访问或已过期的，这条消息都不能转发。
+func (s *Service) forwardFilesOK(ctx context.Context, userID, convID int64, m Message) (bool, error) {
+	ok := true
+	_, err := mapFiles(m.Kind, m.Content, false, func(kind string, ref *protocol.FileRef) error {
+		if s.files == nil || ref.ID <= 0 {
+			ok = false
+			return nil
+		}
+		_, _, err := s.files.Use(ctx, userID, convID, kind, ref.ID)
+		var fe interface{ ProtocolError() protocol.Error }
+		if errors.As(err, &fe) { // 业务错误：不能用
+			ok = false
+			return nil
+		}
+		return err
+	})
+	return ok, err
+}
+
+// copyFiles 是转发写入目标会话时的 prepare：为目标会话复制内容里的每个文件（同一 blob），写回新记录的 ID。
+func (s *Service) copyFiles(userID int64) prepareFunc {
+	return func(ctx context.Context, q *db.Queries, m *Message) error {
+		c, err := mapFiles(m.Kind, m.Content, false, func(_ string, ref *protocol.FileRef) error {
+			id, err := s.files.Attach(ctx, q, userID, m.ConvID, m.ID[:], ref.ID, false, m.CreatedAt)
+			ref.ID = id
+			return fileErr(err)
+		})
+		if err == nil {
+			m.Content = c
+		}
+		return err
+	}
 }

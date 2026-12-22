@@ -636,7 +636,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - 操作日志：「操作日志」模块接上之前写进服务日志（`slog`，消息为 `audit`）。10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
 - `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；其他类型按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
-- 「在消息里使用文件」：`msg.send` 的图片、文件、表情已接上（检查顺序见 [../ws.md](../ws.md#实现说明)）；转发带文件的消息还没接上，见 [convs.md](convs.md) 的「待确认」3。
+- 「在消息里使用文件」：`msg.send` 的图片、文件、表情（检查顺序见 [../ws.md](../ws.md#实现说明)）和转发（见 [convs.md](convs.md#实现说明)）都已接上；“发到会话”“存入文件库”由「公告与文件库 · 公告、文件库与 Office 预览」接上。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：缩略图任务接上之前一律 `none`。

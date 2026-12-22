@@ -65,7 +65,13 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 	}
 	var bad []string
 	for _, m := range msgs {
-		if !forwardable(m, req.Mode) {
+		ok := forwardable(m, req.Mode)
+		if ok && (req.Mode == protocol.ConvForwardEach || m.Kind != protocol.MsgKindChatRecord) { // 合并时嵌套的只留标题
+			if ok, err = s.forwardFilesOK(ctx, userID, conv.ID, m); err != nil {
+				return nil, err
+			}
+		}
+		if !ok {
 			bad = append(bad, m.ID.String())
 		}
 	}
@@ -180,28 +186,33 @@ func forwardMsgID(userID int64, reqID MsgID, target int64, i int) MsgID {
 	return id
 }
 
-// forwardable 报告消息能否按 mode 转发。只转发用户发的文字和聊天记录：文件、图片、表情要为目标会话新建文件记录，
-// 等「文件与截图 · 文件上传、加密存储与下载」接上；应用、机器人发的消息要取它们的名称，等各自的交付项接上。
+// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）。只转发用户发的文字、图片、文件、表情和聊天记录；
+// 应用、机器人发的消息要取它们的名称，等各自的交付项接上。
 func forwardable(m Message, mode string) bool {
 	if m.RecalledAt != nil || m.SenderKind != protocol.SenderUser {
 		return false
 	}
-	switch m.Kind {
-	case protocol.MsgKindText:
+	switch {
+	case m.Kind == protocol.MsgKindText, hasFile(m.Kind):
 		return true
-	case protocol.MsgKindChatRecord: // 逐条转发照原样复制条目，条目里有文件的同样要等文件模块
+	case m.Kind == protocol.MsgKindChatRecord: // 逐条转发照原样复制条目，条目里的链接、卡片等要等各自的交付项
 		var rc protocol.ChatRecordContent
 		return mode == protocol.ConvForwardMerged || json.Unmarshal(m.Content, &rc) == nil &&
 			!slices.ContainsFunc(rc.Items, func(it protocol.ChatRecordItem) bool {
-				return it.Kind != protocol.MsgKindText && it.Kind != protocol.MsgKindChatRecord
+				return it.Kind != protocol.MsgKindText && it.Kind != protocol.MsgKindChatRecord && !hasFile(it.Kind)
 			})
 	}
 	return false
 }
 
-// forwardContents 生成要写进每个目标会话的消息（只有类型、内容和搜索文字）。文字只留正文，去掉 @ 和引用。
+// forwardContents 生成要写进每个目标会话的消息（只有类型、内容和搜索文字）。文字只留正文，去掉 @ 和引用；
+// 图片、文件去掉引用；其中的文件 ID 还是原来的，写入目标会话时由 copyFiles 换成新记录。
 func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs []Message, mode string) ([]Message, error) {
 	text := func(m Message) json.RawMessage {
+		if hasFile(m.Kind) {
+			b, _ := mapFiles(m.Kind, m.Content, true, func(string, *protocol.FileRef) error { return nil })
+			return b
+		}
 		var tc protocol.TextContent
 		_ = json.Unmarshal(m.Content, &tc)
 		b, _ := json.Marshal(protocol.TextContent{Text: tc.Text})
@@ -211,7 +222,7 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 		out := make([]Message, len(msgs))
 		for i, m := range msgs {
 			out[i] = Message{Kind: m.Kind, Content: m.Content, ContentText: m.ContentText}
-			if m.Kind == protocol.MsgKindText {
+			if m.Kind != protocol.MsgKindChatRecord {
 				out[i].Content = text(m)
 			}
 		}
@@ -282,6 +293,9 @@ func (s *Service) forwardTo(ctx context.Context, userID int64, reqID MsgID, targ
 	msgs := make([]Message, len(tmpl))
 	for i, m := range tmpl {
 		m.ID, m.SenderKind, m.SenderID, m.Origin = forwardMsgID(userID, reqID, conv.ID, i), protocol.SenderUser, userID, protocol.MsgOriginOnline
+		if s.files != nil && (hasFile(m.Kind) || m.Kind == protocol.MsgKindChatRecord) {
+			m.prepare = s.copyFiles(userID)
+		}
 		msgs[i] = m
 	}
 	stored, dup, err := s.store.AppendAll(ctx, conv.ID, msgs, s.stamp)

@@ -80,7 +80,7 @@ SELECT id, size, dek_wrapped FROM blobs WHERE id = ?;
 UPDATE files SET msg_id = ?, bound_at = ?
 WHERE id = ? AND conv_id = ? AND purpose = 'chat' AND msg_id IS NULL;
 
--- name: CopyFile :execlastid
+-- name: CopyFile :execresult
 -- 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, bound_at, created_at)
 SELECT f.blob_id, f.name, f.mime, 'user', sqlc.arg(uploader_id), 'chat', sqlc.arg(conv_id), sqlc.arg(msg_id),
