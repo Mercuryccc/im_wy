@@ -59,6 +59,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:file_id/thumbnail", h.thumbnail)
 	g.GET("/:file_id/preview", h.preview)
 	g.GET("/:file_id/preview/content", h.previewContent)
+	h.registerStickers(r)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。

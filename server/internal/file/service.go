@@ -28,6 +28,7 @@ type Config struct {
 	Limiter Limiter
 	KV      KV
 	Auditor Auditor
+	Pusher  Pusher // 推 stickers_changed；不设时不推
 	Now     func() time.Time
 	Log     *slog.Logger
 }
@@ -40,13 +41,14 @@ type Service struct {
 	limiter Limiter
 	kv      KV
 	auditor Auditor
+	pusher  Pusher
 	now     func() time.Time
 	log     *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor,
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
 		now: cfg.Now, log: cfg.Log}
 	if s.now == nil {
 		s.now = time.Now

@@ -329,6 +329,17 @@ type UserRole struct {
 	CreatedAt time.Time
 }
 
+type UserSticker struct {
+	ID        int64
+	UserID    int64
+	FileID    int64
+	BlobID    []byte
+	Width     int32
+	Height    int32
+	Position  int64
+	CreatedAt time.Time
+}
+
 type VisibilityRule struct {
 	ID int64
 	// dept_isolation 或 user_hidden
