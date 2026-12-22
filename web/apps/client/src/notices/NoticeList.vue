@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
- * 公告列表：我收到的（全部、未读）；能发布公告的人另有“我发布的”。
+ * 公告列表：我收到的（全部、未读）；能发布公告的人另有“我发布的”“草稿”和“发布公告”。
+ * 草稿见 NoticeDrafts.vue。
  * 原型没有单独画公告列表页（待确认），行的写法按工作台公告栏。
  */
 import { computed } from 'vue'
 import { noticeScopeLabel, readPercent } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { fileTime } from '../files/rows'
+import NoticeDrafts from './NoticeDrafts.vue'
 import { go, type NoticeTab } from './route'
 import { composeOptions, loadingMore, loadPublished, loadReceived, published, received, unreadCount } from './state'
 
@@ -15,7 +17,12 @@ const props = defineProps<{ tab: NoticeTab }>()
 const tabs = computed<Array<{ key: NoticeTab; label: string; count?: number }>>(() => [
   { key: 'all', label: '全部' },
   { key: 'unread', label: '未读', count: unreadCount.value },
-  ...(composeOptions.value ? [{ key: 'published' as const, label: '我发布的' }] : []),
+  ...(composeOptions.value
+    ? [
+        { key: 'published' as const, label: '我发布的' },
+        { key: 'drafts' as const, label: '草稿' },
+      ]
+    : []),
 ])
 const mine = computed(() => props.tab === 'published')
 const page = computed(() => (mine.value ? published.value : received.value))
@@ -32,10 +39,20 @@ function reload(more = false): void {
     <header class="pnh">
       <div class="tt">
         <h2>公告</h2>
-        <p>{{ mine ? '你发布的公告，点开看阅读统计' : '发给你的公告，重要公告需要点“我已阅读”' }}</p>
+        <p>{{ mine ? '你发布的公告，点开看阅读统计' : tab === 'drafts' ? '草稿存在服务器上，换一台电脑也能接着写' : '发给你的公告，重要公告需要点“我已阅读”' }}</p>
       </div>
       <div class="act">
-        <slot name="actions" />
+        <button
+          v-if="composeOptions"
+          type="button"
+          class="btn btn-p"
+          @click="go({ at: 'compose', draftId: 0 })"
+        >
+          <ImIcon
+            name="notice-horn"
+            :size="16"
+          />发布公告
+        </button>
       </div>
     </header>
     <div class="pnb">
@@ -59,10 +76,7 @@ function reload(more = false): void {
         </button>
       </div>
 
-      <slot
-        v-if="tab === 'drafts'"
-        name="drafts"
-      />
+      <NoticeDrafts v-if="tab === 'drafts'" />
       <p
         v-else-if="page.status === 'loading'"
         class="ld"
