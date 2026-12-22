@@ -16,6 +16,7 @@ pub fn run() {
         .manage(plugins::journal::JournalLock::default())
         .manage(plugins::download::PendingDownloads::default())
         .manage(plugins::capture::CaptureState::default())
+        .manage(plugins::store::LocalStore::default())
         .setup(|app| {
             // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
             let main = app
@@ -65,8 +66,12 @@ pub fn run() {
             plugins::capture::capture_save,
             plugins::capture::capture_close,
             plugins::hotkey::hotkeys_set,
-            plugins::store::local_db_set,
-            plugins::store::local_db_get,
+            plugins::store::local_db_open,
+            plugins::store::local_db_close,
+            plugins::store::local_db_call,
+            plugins::store::local_wipe,
+            plugins::store::secret_get,
+            plugins::store::secret_set,
             plugins::updater::verify_update,
             plugins::files::file_stat,
             plugins::files::file_read,
