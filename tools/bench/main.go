@@ -21,7 +21,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -54,6 +54,17 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("用法：bench seed <目录>")
 		}
 		return seed(args[1])
+	case "upload":
+		url := fs.String("url", "http://127.0.0.1:18080", "im-server 地址")
+		n := fs.Int("n", 100, "张数")
+		width := fs.Int("width", 1200, "图片宽度，高是它的四分之三")
+		every := fs.Duration("every", 0, "逐张上传时的间隔；0 为 16 路并发")
+		_ = fs.Parse(args[1:])
+		return upload(ctx, *url, fs.Arg(0), *n, *width, *every)
+	case "messages-sql":
+		n := fs.Int64("n", 1_000_000, "条数")
+		_ = fs.Parse(args[1:])
+		return messagesSQL(*n, os.Stdout)
 	case "chat-report":
 		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
 		_ = fs.Parse(args[1:])

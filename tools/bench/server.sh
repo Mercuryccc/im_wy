@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连。
+# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；1 万个任务排队时的消息延迟；
+# 杀掉 worker、重启 RabbitMQ 后任务不丢不重；从 MySQL 读消息的速度。
 # 用法：bash tools/bench/server.sh <数据目录>。需要 Linux、Docker、make、Go；会清空本机 deploy/compose.dev.yml 起的 MySQL、
 # Redis、RabbitMQ 里的数据，所以只在 CI 或专门的测试机上运行，要先设 IM_BENCH_WIPE=1 表示知道。
 set -euo pipefail
@@ -103,5 +104,91 @@ sleep 15
 restart_serve KILL
 wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
 report -restarts "$dir/restarts" "$dir/restart.log"
+
+# ---- 异步任务：缩略图 ----
+
+scalar() { mysql_run <<< "$1"; }
+pending() { scalar "SELECT COUNT(*) FROM blobs WHERE thumb_status = 'pending'"; }
+start_worker() {
+  "$dir/imserver" worker >> "$dir/worker.log" 2>&1 &
+  worker_pid=$!
+}
+stop_worker() {
+  kill -s "$1" "$worker_pid"
+  wait "$worker_pid" 2>/dev/null || true
+}
+# still_queued：还有任务在排队才有意义，否则这一步什么都没测到。
+still_queued() {
+  local n
+  n=$(pending)
+  echo "- $1：还有 $n 个任务没做完"
+  ((n > 0)) || { echo "任务已经做完，这一步没有测到，请加大任务数" >&2; exit 1; }
+}
+
+echo
+echo "### 空闲时任务多久做完"
+echo
+start_worker
+sleep 3
+"$dir/bench" upload -n 100 -width 64 -every 100ms "$dir"
+sleep 3
+scalar "SELECT CONCAT('- 从提交到做完（小图，处理本身几毫秒）：平均 ', ROUND(AVG(ms)), ' 毫秒，最长 ', ROUND(MAX(ms)), ' 毫秒，共 ', COUNT(*), ' 个')
+  FROM (SELECT TIMESTAMPDIFF(MICROSECOND, f.created_at, t.created_at) / 1000 AS ms
+        FROM files f JOIN blobs b ON b.id = f.blob_id JOIN blobs t ON t.id = b.thumb_blob_id) x"
+stop_worker TERM
+
+echo
+echo "### 1 万个转换任务排队时的消息延迟，60 秒"
+echo
+"$dir/bench" upload -n 10000 "$dir"
+still_queued "启动 worker 前"
+start_worker
+k6_run 60 "$dir/busy.log" || { tail -c 3000 "$dir/busy.log"; exit 1; }
+report "$dir/busy.log"
+still_queued "压测结束时"
+
+echo
+echo "### 处理到一半杀掉 worker 两次、重启 RabbitMQ 一次"
+echo
+stop_worker KILL
+start_worker
+sleep 5
+still_queued "第一次杀掉、重启后"
+compose stop -t 30 rabbitmq
+"$dir/bench" upload -n 50 "$dir" # RabbitMQ 停着时提交的任务留在 outbox
+compose up -d --wait rabbitmq
+sleep 5
+still_queued "RabbitMQ 重启后"
+stop_worker KILL
+start_worker
+for _ in $(seq 300); do
+  [[ $(pending) == 0 && $(scalar "SELECT COUNT(*) FROM outbox") == 0 ]] && break
+  sleep 2
+done
+
+total=10150 # 100 + 10000 + 50
+read -r ready thumbs finished dead <<< "$(scalar "SELECT
+  (SELECT COUNT(*) FROM blobs WHERE sha256 IS NOT NULL AND thumb_status = 'ready'),
+  (SELECT COUNT(*) FROM blobs WHERE sha256 IS NULL),
+  (SELECT COUNT(*) FROM task_done WHERE kind = 'file.thumbnail'),
+  (SELECT COUNT(*) FROM dead_tasks)")"
+echo "- 提交 $total 个任务：有缩略图的图片 $ready 张，缩略图 $thumbs 份，记为完成 $finished 个，死信 $dead 个"
+if [[ "$ready $thumbs $finished $dead" == "$total $total $total 0" ]]; then
+  echo "- 不丢、不重复生效：达标"
+else
+  echo "- **不达标**：有任务丢了或重复生效"
+  failed=1
+fi
+on_disk=$(find "$dir/data/blobs" -type f | wc -l)
+echo "- 磁盘上的文件 $on_disk 个，数据库里登记 $((ready + thumbs)) 个；多出来的是写完文件、提交前被杀留下的，没有记录引用"
+
+echo
+echo "### 全量重建时从 MySQL 读消息"
+echo
+scalar "TRUNCATE TABLE messages" # 压测发的消息会和下面的序号冲突
+"$dir/bench" messages-sql -n 1000000 | mysql_run
+begin=$(now)
+rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recalled_at, content_text FROM messages ORDER BY conv_id, seq" | wc -l)
+echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin) / 1000)) 秒"
 
 exit "$failed"
