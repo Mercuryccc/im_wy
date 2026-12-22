@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -28,7 +29,7 @@ type env struct {
 	disk  *file.Disk
 	x     *Index
 	in    *Indexer
-	seq   byte
+	seq   uint32
 }
 
 func newEnv(t *testing.T) *env {
@@ -78,7 +79,8 @@ func (e *env) group(t *testing.T, users ...int64) int64 {
 func (e *env) send(t *testing.T, conv, sender int64, kind, text string) im.Message {
 	t.Helper()
 	e.seq++
-	id := im.MsgID{0x01, 0x93, 6: 0x70, 8: 0x80, 15: e.seq}
+	id := im.MsgID{0x01, 0x93, 6: 0x70, 8: 0x80}
+	binary.BigEndian.PutUint32(id[12:], e.seq)
 	content, _ := json.Marshal(protocol.TextContent{Text: text})
 	m, _, err := e.store.Append(context.Background(), im.Message{ConvID: conv, ID: id, SenderKind: protocol.SenderUser, SenderID: sender,
 		Kind: kind, Content: content, ContentText: text, HLC: int64(e.seq), CreatedAt: t0.Add(time.Duration(e.seq) * time.Millisecond),
@@ -196,7 +198,8 @@ func TestIndexMessages(t *testing.T) {
 }
 
 func messageDocumentOf(m im.Message) document {
-	return document{family: messages, at: m.CreatedAt, id: m.ID.String(), version: 1, body: obj{"id": m.ID.String(), "recalled": false, "text": m.ContentText}}
+	return document{family: messages, at: m.CreatedAt, id: m.ID.String(), version: 1, body: obj{"id": m.ID.String(), "conv_id": m.ConvID, "seq": m.Seq,
+		"created_at": m.CreatedAt.UnixMilli(), "recalled": false, "text": m.ContentText}}
 }
 
 func TestIndexerErrors(t *testing.T) {

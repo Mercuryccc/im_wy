@@ -275,3 +275,19 @@ LIMIT ?;
 
 -- name: CountMessages :one
 SELECT COUNT(*) FROM messages;
+
+-- name: OldestMessageTime :one
+SELECT created_at FROM messages ORDER BY created_at LIMIT 1;
+
+-- name: MessageDays :many
+-- 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+SELECT DATE(created_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled
+FROM messages
+WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND content_text <> ''
+GROUP BY day;
+
+-- name: MessageStates :many
+-- 对账：这段时间里应当进搜索索引的消息和有没有撤回。
+SELECT id, created_at, recalled_at
+FROM messages
+WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND content_text <> '';

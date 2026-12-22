@@ -154,14 +154,18 @@ func (s *Indexer) loadMessages(ctx context.Context, b *batch, want map[string][]
 
 func msgID(b []byte) string { return im.MsgID(b).String() }
 
-// messageDocument 是一条消息的索引文档。撤回只标记，查询时排除；版本 1 是没撤回的，2 是撤回后的。
+// messageVersion 是消息文档的版本：1 是没撤回的，2 是撤回后的。
+func messageVersion(recalled bool) int64 {
+	if recalled {
+		return 2
+	}
+	return 1
+}
+
+// messageDocument 是一条消息的索引文档。撤回只标记，查询时排除。
 func messageDocument(r db.MessagesToIndexRow) document {
 	id := msgID(r.ID)
-	version := int64(1)
-	if r.RecalledAt.Valid {
-		version = 2
-	}
-	return document{family: messages, at: r.CreatedAt, id: id, version: version, body: obj{
+	return document{family: messages, at: r.CreatedAt, id: id, version: messageVersion(r.RecalledAt.Valid), body: obj{
 		"id": id, "conv_id": r.ConvID, "seq": r.Seq, "sender_kind": r.SenderKind, "sender_id": r.SenderID,
 		"created_at": r.CreatedAt.UnixMilli(), "recalled": r.RecalledAt.Valid, "text": clean(r.ContentText),
 	}}

@@ -90,24 +90,31 @@ func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][
 	return nil
 }
 
-// fileDocument 是一个聊天文件的索引文档。版本随内容只增：只有文件名是 1，有了正文加 1，撤回后加 2。
+// fileVersion 是文件文档的版本，随内容只增：只有文件名是 1，有了正文加 1，撤回后加 2。
+func fileVersion(recalled, text bool) int64 {
+	v := int64(1)
+	if recalled {
+		v += 2
+	}
+	if text {
+		v++
+	}
+	return v
+}
+
+// fileDocument 是一个聊天文件的索引文档。
 func fileDocument(r db.FilesToIndexByBlobRow, texts *textCache) document {
-	version := int64(1)
 	body := obj{"scope": protocol.SearchFileScopeChat, "file_id": r.ID, "conv_id": r.ConvID.Int64, "msg_id": msgID(r.MsgID), "seq": r.Seq,
 		"sender_kind": r.SenderKind, "sender_id": r.SenderID, "at": r.CreatedAt.UnixMilli(), "recalled": r.RecalledAt.Valid, "name": clean(r.Name)}
-	d := document{family: files, at: r.CreatedAt, id: strconv.FormatInt(r.ID, 10), body: body}
-	if r.RecalledAt.Valid {
-		version += 2
-	}
+	d := document{family: files, at: r.CreatedAt, id: strconv.FormatInt(r.ID, 10), body: body,
+		version: fileVersion(r.RecalledAt.Valid, r.TextID.Valid)}
 	if r.TextID.Valid {
-		version++
 		d.load = func() (int, error) {
 			t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
 			body["text"] = t
 			return len(t), err
 		}
 	}
-	d.version = version
 	return d
 }
 

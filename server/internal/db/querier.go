@@ -42,8 +42,12 @@ type Querier interface {
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
+	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)
 	// 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
 	FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error)
+	// 对账：这段时间里应当进搜索索引的聊天文件、所在消息，以及有没有撤回、有没有正文。
+	FileStates(ctx context.Context, arg FileStatesParams) ([]FileStatesRow, error)
 	// 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
 	FilesToIndexByBlob(ctx context.Context, arg FilesToIndexByBlobParams) ([]FilesToIndexByBlobRow, error)
 	// 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。
@@ -138,6 +142,10 @@ type Querier interface {
 	// 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
 	MemberList(ctx context.Context, convID int64) ([]MemberListRow, error)
 	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
+	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+	MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error)
+	// 对账：这段时间里应当进搜索索引的消息和有没有撤回。
+	MessageStates(ctx context.Context, arg MessageStatesParams) ([]MessageStatesRow, error)
 	// 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
 	MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error)
 	// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
@@ -154,6 +162,7 @@ type Querier interface {
 	NextOrgSeqFull(ctx context.Context) (int64, error)
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
+	OldestMessageTime(ctx context.Context) (time.Time, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)

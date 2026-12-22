@@ -23,8 +23,8 @@ const (
 	reindexPage    = 1000 // 一批消息的条数；文件是 filePage
 )
 
-// maxFailed 报告失败的是否太多（超过 1%），不能切换到这样的新索引。
-func maxFailed(failed, total int64) bool { return failed*100 > total }
+// tooMany 报告 n 是不是超过 total 的 1%：重建时失败这么多不切换，对账时差这么多不修、只提示重建。
+func tooMany(n, total int64) bool { return n*100 > total }
 
 // reindex 是定时任务 search_reindex：不定时，由 imctl search reindex 触发。中途被杀后重新投递，从头再来。
 func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, error) {
@@ -94,7 +94,7 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 	if err != nil {
 		return b, indexed, failed, err
 	}
-	if maxFailed(failed, indexed+failed) {
+	if tooMany(failed, indexed+failed) {
 		return b, indexed, failed, fmt.Errorf("%d 份文档里有 %d 份没写进去，超过 1%%，没有切换", indexed+failed, failed)
 	}
 	if err := retry(ctx, func() error { return b.open(ctx) }); err != nil {
