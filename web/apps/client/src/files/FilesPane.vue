@@ -4,11 +4,13 @@
  * 有没有写权限以目录列表返回的 my_perm 为准：没有时不显示任何修改入口。
  */
 import { computed } from 'vue'
-import { countText, formatTotal, spaceNote, spaceTitle } from '@im/core'
+import { countText, formatTotal, spaceCaps, spaceNote, spaceTitle } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import type { IconName } from '../components/icons'
 import { meId, names } from '../im/session'
+import EntryMenu from './EntryMenu.vue'
 import FileTable from './FileTable.vue'
+import { dialog } from './actions'
 import { crumbs, entryRow, hitRow, recentRow, sharedRow, type FileRow } from './rows'
 import { query, queryScope, result, searchMore, searching, setQuery } from './search'
 import {
@@ -57,6 +59,10 @@ const head = computed<{ title: string; note: string }>(() => {
   }
   return { title: '文件库', note: '' }
 })
+
+/** 当前目录里能不能修改：以目录返回的权限为准，搜索结果和汇总列表里不修改。 */
+const canWrite = computed(() => inDir.value && !searching.value && listing.value.status === 'ready' && spaceCaps(listing.value.perm).write)
+const dirId = computed(() => (route.value.at === 'dir' ? route.value.dirId : 0))
 
 const trail = computed(() => crumbs(listing.value.path))
 
@@ -132,7 +138,18 @@ function loadNext(): void {
         </p>
       </div>
       <div class="act">
-        <slot name="actions" />
+        <template v-if="canWrite">
+          <button
+            type="button"
+            class="btn"
+            @click="dialog = { kind: 'mkdir', spaceId, parentId: dirId }"
+          >
+            <ImIcon
+              name="folder"
+              :size="16"
+            />新建文件夹
+          </button>
+        </template>
       </div>
     </header>
 
@@ -278,6 +295,14 @@ function loadNext(): void {
         @pick="pick"
         @open="pick"
       >
+        <template #actions="{ row }">
+          <EntryMenu
+            v-if="row.entry && inDir && !searching"
+            :entry="row.entry"
+            :perm="listing.perm"
+            hover
+          />
+        </template>
         <template #foot>
           <span>{{ foot }}</span>
           <button
@@ -298,6 +323,9 @@ function loadNext(): void {
 <style scoped>
 .pnb > * {
   flex: none;
+}
+.act .btn:not(.btn-p) svg {
+  color: var(--ink3);
 }
 .tlb {
   display: flex;

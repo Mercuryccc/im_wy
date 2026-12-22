@@ -196,6 +196,14 @@ function onName(row: FileRow): void {
   color: var(--ink);
   text-align: left;
 }
+.nmc :deep(.mo) {
+  display: none;
+}
+.tbl tr:hover :deep(.mo),
+.tbl tr:focus-within :deep(.mo),
+.nmc :deep(.mo[aria-expanded='true']) {
+  display: inline-flex;
+}
 .nmt {
   min-width: 0;
   display: flex;

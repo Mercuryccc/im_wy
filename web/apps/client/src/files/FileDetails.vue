@@ -8,6 +8,7 @@ import { fileBadge, formatFileSize, kbView, previewKind, spaceTitle } from '@im/
 import ImIcon from '../components/ImIcon.vue'
 import { imageEntry, loadImage } from '../im/images'
 import { meId } from '../im/session'
+import EntryMenu from './EntryMenu.vue'
 import { copyLink, dialog, download } from './actions'
 import { fileTime } from './rows'
 import { clearSelection, detail, openDir, shared, spaces } from './state'
@@ -46,7 +47,11 @@ const place = computed(() => {
     <div class="inh">
       <h2>文件详情</h2>
       <span class="bgrp">
-        <slot name="menu" />
+        <EntryMenu
+          v-if="entry && detail.status === 'ready'"
+          :entry="entry"
+          :perm="entry.my_perm"
+        />
         <button
           type="button"
           class="ib"
