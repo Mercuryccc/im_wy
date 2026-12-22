@@ -67,7 +67,7 @@ func TestBlobRoundTrip(t *testing.T) {
 			t.Fatalf("size %d：磁盘上的长度不对：%v", size, err)
 		}
 		raw, _ := os.ReadFile(d.blobPath(id))
-		if bytes.Contains(raw, data[:min(size, 64)]) {
+		if size >= 64 && bytes.Contains(raw, data[:64]) { // 太短的明文会和随机密文碰巧相同
 			t.Fatalf("size %d：磁盘上出现了明文", size)
 		}
 		r, err := d.OpenBlob(id, wrapped, int64(size))
