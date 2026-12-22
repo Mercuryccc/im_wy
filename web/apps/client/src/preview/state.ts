@@ -6,7 +6,7 @@ import { shallowRef, watch } from 'vue'
 import { ApiError } from '@im/core'
 import type { FileRef } from '@im/protocol'
 import { im } from '../client'
-import { activeConvId, filesPath, meId, view } from '../im/session'
+import { activeConvId, filesPath, meId, noticesPath, view } from '../im/session'
 
 export interface PreviewTarget {
   file: FileRef
@@ -115,4 +115,4 @@ export function closePreview(): void {
 }
 
 // 换到别的页面、别的会话，或退出登录：预览一起关掉
-watch([view, activeConvId, filesPath, meId], () => target.value && closePreview(), { flush: 'sync' })
+watch([view, activeConvId, filesPath, noticesPath, meId], () => target.value && closePreview(), { flush: 'sync' })

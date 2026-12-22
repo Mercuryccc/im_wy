@@ -21,6 +21,9 @@ import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
 import FeedbackHost from './FeedbackHost.vue'
+import NoticePopup from '../notices/NoticePopup.vue'
+import NoticesView from '../notices/NoticesView.vue'
+import { popup, unacked } from '../notices/state'
 import FilePreview from '../preview/FilePreview.vue'
 import { target as previewing } from '../preview/state'
 import NavRail from './NavRail.vue'
@@ -122,7 +125,7 @@ function openGroupSettings(convId: number): void {
       />
       <FilesNav v-else-if="view === 'files'" />
       <SettingsNav
-        v-else
+        v-else-if="view === 'settings'"
         :section="settingsSection as SettingsSection"
         :version="APP_VERSION"
         :connection-label="connectionLabel"
@@ -153,6 +156,7 @@ function openGroupSettings(convId: number): void {
         />
         <ContactsPane v-else-if="view === 'contacts'" />
         <FilesView v-else-if="view === 'files'" />
+        <NoticesView v-else-if="view === 'notices'" />
         <SettingsPane v-else />
 
         <FilePreview v-if="previewing" />
@@ -177,6 +181,11 @@ function openGroupSettings(convId: number): void {
       <GroupCreateDialog
         v-if="groupCreateOpen"
         @close="groupCreateOpen = false"
+      />
+      <NoticePopup
+        v-if="popup"
+        :notice="popup"
+        :more="unacked.length - 1"
       />
     </div>
     <FeedbackHost />
