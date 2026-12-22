@@ -1,20 +1,46 @@
-//! 本地加密库原型：SQLCipher 数据库 + DPAPI 保护的密钥文件。
+//! 本地加密库与登录态（「即时通讯 · 本地加密库、登录态与本地搜索」）。
 //!
-//! 验证项（「验证：Tauri 桌面能力」）：本地库文件不能用普通 SQLite 打开；密钥不落明文。
-//! 结构：`app_data_dir()/local.key` 存 DPAPI 加密后的 32 字节库密钥；
-//! `app_data_dir()/local.db` 是 SQLCipher 库，浏览器端不落盘（计划规定
-//! 浏览器端消息只在内存），桌面端的会话、消息、联系人缓存都进这里。
+//! 本机文件都在 `app_local_data_dir()`（不随漫游配置同步；DPAPI 密文本来也只有本机本用户解得开）：
+//! - `secrets.bin`：DPAPI 加密的 JSON 对象，连接层 runtime.store 的键值（设备 ID、刷新令牌），刷新令牌不落明文；
+//! - `accounts/<user_id>/local.key`：DPAPI 加密的 256 位库密钥，该账号首次登录时随机生成；
+//! - `accounts/<user_id>/local.db`：SQLCipher 本地库，表结构和读写见 localdb.rs。每个账号一个库，换账号看不到别人的缓存；
+//! - `uploads/`：上传记录（journal.rs）。
 //!
-//! 默认编译用普通 SQLite（bundled），打开 `sqlcipher` 特性（--all-features）
-//! 才是真正的 SQLCipher；加密行为验证与 CI 都用该特性。
+//! 退出登录只关库；远程擦除删掉全部账号的本地库和密钥、secrets.bin、上传记录，再清 WebView 的浏览数据
+//! （缓存的图片、Cookie、localStorage）。命令只接受主窗口调用，截图遮罩窗口碰不到本地库和令牌。
+//!
+//! 默认编译用普通 SQLite（开发和 clippy），打开 `sqlcipher` 特性（--all-features）才加密；
+//! 正式构建（--release）不开这个特性编译不过，防止打出不加密的安装包。
+
+#[cfg(all(not(debug_assertions), not(feature = "sqlcipher")))]
+compile_error!("正式构建必须打开 sqlcipher 特性（--features sqlcipher），否则本地库不加密");
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use rusqlite::Connection;
-use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Manager, State, Webview};
+
+use super::localdb::{self, SearchQuery};
 
 const KEY_FILE: &str = "local.key";
 const DB_FILE: &str = "local.db";
+const SECRETS_FILE: &str = "secrets.bin";
+const ACCOUNTS_DIR: &str = "accounts";
 const KEY_LEN: usize = 32;
+
+struct OpenDb {
+    user_id: i64,
+    conn: Connection,
+}
+
+/// 当前打开的本地库（同一时刻只开一个账号的）和 secrets.bin 的读写锁。
+#[derive(Default)]
+pub struct LocalStore {
+    db: Mutex<Option<OpenDb>>,
+    secrets: Mutex<()>,
+}
 
 // ---------- 密钥文件（DPAPI） ----------
 
@@ -75,13 +101,43 @@ fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// 读取或首次生成库密钥。密钥文件里是 DPAPI 密文，不是明文密钥。
-#[cfg(windows)]
-pub fn ensure_key_at(dir: &std::path::Path) -> Result<Vec<u8>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
+#[cfg(not(windows))]
+fn dpapi_protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
+    Err("DPAPI 只在 Windows 上实现".into())
+}
+
+#[cfg(not(windows))]
+fn dpapi_unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
+    Err("DPAPI 只在 Windows 上实现".into())
+}
+
+/// 先写临时文件再改名，断电不留半个文件。
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("写文件失败：{e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("写文件失败：{e}"))
+}
+
+fn remove_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除 {} 失败：{e}", path.display())),
+        _ => Ok(()),
+    }
+}
+
+fn remove_dir(path: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除 {} 失败：{e}", path.display())),
+        _ => Ok(()),
+    }
+}
+
+/// 读取或首次生成库密钥。密钥文件里是 DPAPI 密文，不是明文密钥；密文被改动或换了 Windows 用户时报错。
+pub fn ensure_key_at(dir: &Path) -> Result<Vec<u8>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
     let path = dir.join(KEY_FILE);
     if path.exists() {
-        let blob = std::fs::read(&path).map_err(|e| format!("读密钥文件失败: {e}"))?;
+        let blob = std::fs::read(&path).map_err(|e| format!("读密钥文件失败：{e}"))?;
         let key = dpapi_unprotect(&blob)?;
         if key.len() != KEY_LEN {
             return Err("密钥文件解密后长度不对，数据目录可能被改动".into());
@@ -89,90 +145,222 @@ pub fn ensure_key_at(dir: &std::path::Path) -> Result<Vec<u8>, String> {
         Ok(key)
     } else {
         let mut key = vec![0u8; KEY_LEN];
-        getrandom::getrandom(&mut key).map_err(|e| format!("生成密钥失败: {e}"))?;
-        std::fs::write(&path, dpapi_protect(&key)?)
-            .map_err(|e| format!("写密钥文件失败: {e}"))?;
+        getrandom::getrandom(&mut key).map_err(|e| format!("生成密钥失败：{e}"))?;
+        write_atomic(&path, &dpapi_protect(&key)?)?;
         Ok(key)
     }
 }
 
-#[cfg(not(windows))]
-pub fn ensure_key_at(_dir: &std::path::Path) -> Result<Vec<u8>, String> {
-    Err("DPAPI 只在 Windows 上实现".into())
+fn remove_db(dir: &Path) -> Result<(), String> {
+    for name in [KEY_FILE, DB_FILE, "local.db-wal", "local.db-shm"] {
+        remove_file(&dir.join(name))?;
+    }
+    Ok(())
 }
 
-// ---------- 本地库 ----------
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// 打开某账号的本地库。密钥读不出或库读不出（密钥丢了、文件坏了）就删掉重建：
+/// 本地库只是缓存，登录后从服务端重新同步。其他错误（比如磁盘满）照常报错，不删。
+pub fn open_account_at(dir: &Path, now_ms: i64) -> Result<Connection, String> {
+    let first = ensure_key_at(dir).map_err(|e| (e, true)).and_then(|key| {
+        localdb::open(&dir.join(DB_FILE), &key, now_ms).map_err(|e| {
+            let unreadable = e == localdb::UNREADABLE;
+            (e, unreadable)
+        })
+    });
+    match first {
+        Ok(conn) => Ok(conn),
+        Err((e, true)) => {
+            log::warn!("本地库重建：{e}");
+            remove_db(dir)?;
+            let key = ensure_key_at(dir)?;
+            localdb::open(&dir.join(DB_FILE), &key, now_ms)
+        }
+        Err((e, false)) => Err(e),
+    }
 }
 
-/// 打开本地库并校验密钥（执行一条查询强制验证，密钥错在这里报错）。
-pub fn open_db_at(path: &std::path::Path, key: &[u8]) -> Result<Connection, String> {
-    let conn = Connection::open(path).map_err(|e| format!("打开本地库失败: {e}"))?;
-    // SQLCipher 十六进制密钥写法；普通 SQLite 下该 PRAGMA 被忽略
-    conn.execute_batch(&format!("PRAGMA key = \"x'{}'\";", hex(key)))
-        .map_err(|e| format!("设置库密钥失败: {e}"))?;
-    // 强制读一次，密钥不对（SQLCipher）会报 "file is not a database"
-    conn.execute_batch("SELECT count(*) FROM sqlite_master;")
-        .map_err(|e| format!("本地库校验失败: {e}"))?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS kv (
-           k TEXT PRIMARY KEY,
-           v TEXT NOT NULL,
-           updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-         );",
-    )
-    .map_err(|e| format!("建表失败: {e}"))?;
-    Ok(conn)
+
+// ---------- 秘密（DPAPI） ----------
+
+/// 读 secrets.bin。读不出（文件坏了、换了 Windows 用户）当作空的：里面只有设备 ID 和刷新令牌，丢了重新登录即可。
+fn load_secrets(path: &Path) -> Map<String, Value> {
+    let Ok(blob) = std::fs::read(path) else { return Map::new() };
+    match dpapi_unprotect(&blob).ok().and_then(|plain| serde_json::from_slice(&plain).ok()) {
+        Some(Value::Object(map)) => map,
+        _ => {
+            log::warn!("secrets.bin 读不出，当作空的");
+            Map::new()
+        }
+    }
 }
 
-fn db_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("定位数据目录失败: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-    Ok(dir.join(DB_FILE))
+pub fn secret_get_at(dir: &Path, key: &str) -> Option<Value> {
+    load_secrets(&dir.join(SECRETS_FILE)).remove(key)
 }
 
-/// 写入一个键值（原型用 kv 表；正式表结构在 im-core-sync 定）。
+/// 写一个键；value 为 null 时删掉。全删光了就删文件。
+pub fn secret_set_at(dir: &Path, key: &str, value: Value) -> Result<(), String> {
+    let path = dir.join(SECRETS_FILE);
+    let mut map = load_secrets(&path);
+    if value.is_null() {
+        map.remove(key);
+    } else {
+        map.insert(key.to_owned(), value);
+    }
+    if map.is_empty() {
+        return remove_file(&path);
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    write_atomic(&path, &dpapi_protect(Value::Object(map).to_string().as_bytes())?)
+}
+
+/// 远程擦除（admin.md「device_wipe」）：删全部账号的本地库和库密钥、令牌和设备 ID、上传记录。
+/// 调用方先关库。WebView 的浏览数据由 local_wipe 命令另外清。
+pub fn wipe_at(dir: &Path) -> Result<(), String> {
+    remove_dir(&dir.join(ACCOUNTS_DIR))?;
+    remove_dir(&dir.join(super::journal::UPLOADS_DIR))?;
+    remove_file(&dir.join(SECRETS_FILE))
+}
+
+// ---------- 读写分派 ----------
+
+/// local_db_call 的分派：op 是 @im/core SyncStore 的方法名，args 是参数对象（键名同前端）。
+pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> {
+    let arg = |k: &str| args.get(k).filter(|v| !v.is_null()).ok_or(format!("{op} 缺少参数 {k}"));
+    let int = |k: &str| arg(k)?.as_i64().ok_or(format!("{op} 的参数 {k} 不是整数"));
+    let text = |k: &str| arg(k)?.as_str().ok_or(format!("{op} 的参数 {k} 不是字符串"));
+    let list = |k: &str| arg(k)?.as_array().map(Vec::as_slice).ok_or(format!("{op} 的参数 {k} 不是数组"));
+    let done = |r: Result<(), String>| r.map(|_| Value::Null);
+    let many = |r: Result<Vec<Value>, String>| r.map(Value::Array);
+    match op {
+        "putConversation" => done(localdb::put_conversation(conn, arg("conv")?)),
+        "getConversation" => Ok(json!(localdb::get_conversation(conn, int("id")?)?)),
+        "listConversations" => many(localdb::list_conversations(conn)),
+        "removeConversation" => done(localdb::remove_conversation(conn, int("id")?)),
+        "putMessage" => done(localdb::put_message(conn, arg("msg")?)),
+        "getMessage" => Ok(json!(localdb::get_message(conn, int("convId")?, text("msgId")?)?)),
+        "listMessages" => many(localdb::list_messages(conn, int("convId")?)),
+        "pruneMessagesBefore" => Ok(json!(localdb::prune_messages_before(conn, text("cutoff")?)?)),
+        "getLocalMaxSeq" => Ok(json!(localdb::get_local_max_seq(conn, int("convId")?)?)),
+        "setLocalMaxSeq" => done(localdb::set_local_max_seq(conn, int("convId")?, int("seq")?)),
+        "getReadSeq" => Ok(json!(localdb::get_read_seq(conn, int("convId")?)?)),
+        "setReadSeq" => {
+            let unread = args.get("unread").and_then(Value::as_i64);
+            done(localdb::set_read_seq(conn, int("convId")?, int("readSeq")?, unread))
+        }
+        "putMemberReads" => done(localdb::put_member_reads(conn, int("convId")?, list("reads")?)),
+        "listMemberReads" => many(localdb::list_member_reads(conn, int("convId")?)),
+        "putContacts" => done(localdb::put_contacts(conn, list("contacts")?)),
+        "listContacts" => many(localdb::list_contacts(conn)),
+        "replacePeers" => done(localdb::replace_peers(conn, list("peers")?)),
+        "updatePeers" => done(localdb::update_peers(conn, list("peers")?, list("removed")?)),
+        "listPeers" => many(localdb::list_peers(conn)),
+        "clear" => done(localdb::clear(conn)),
+        "searchMessages" => {
+            let query: SearchQuery =
+                serde_json::from_value(args.clone()).map_err(|e| format!("搜索条件不对：{e}"))?;
+            localdb::search_messages(conn, &query)
+        }
+        _ => Err(format!("本地库不认识的操作：{op}")),
+    }
+}
+
+// ---------- 命令 ----------
+// 都是 async：在后台线程跑，本地搜索逐行匹配时不卡界面。
+
+fn main_only(webview: &Webview) -> Result<(), String> {
+    if webview.label() == "main" {
+        Ok(())
+    } else {
+        Err("只有主窗口能读写本地库".into())
+    }
+}
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_local_data_dir().map_err(|e| format!("找不到应用数据目录：{e}"))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// 登录后打开该账号的本地库（首次登录时生成密钥、建库）；已打开别的账号时先关掉。
 #[tauri::command]
-pub fn local_db_set(app: AppHandle, k: String, v: Value) -> Result<(), String> {
-    let key = ensure_key_at(
-        db_path(&app)?
-            .parent()
-            .ok_or("数据目录路径异常")?,
-    )?;
-    let conn = open_db_at(&db_path(&app)?, &key)?;
-    conn.execute(
-        "INSERT INTO kv(k, v) VALUES(?1, ?2)
-         ON CONFLICT(k) DO UPDATE SET v = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        rusqlite::params![k, v.to_string()],
-    )
-    .map_err(|e| format!("写入本地库失败: {e}"))?;
+pub async fn local_db_open(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, LocalStore>,
+    user_id: i64,
+) -> Result<(), String> {
+    main_only(&webview)?;
+    if user_id <= 0 {
+        return Err("账号 ID 不对".into());
+    }
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    if db.as_ref().is_some_and(|d| d.user_id == user_id) {
+        return Ok(());
+    }
+    *db = None;
+    let dir = data_dir(&app)?.join(ACCOUNTS_DIR).join(user_id.to_string());
+    *db = Some(OpenDb { user_id, conn: open_account_at(&dir, now_ms())? });
+    Ok(())
+}
+
+/// 退出登录：只关库，本地库和密钥都留着。
+#[tauri::command]
+pub async fn local_db_close(webview: Webview, state: State<'_, LocalStore>) -> Result<(), String> {
+    main_only(&webview)?;
+    *state.db.lock().map_err(|e| e.to_string())? = None;
     Ok(())
 }
 
 #[tauri::command]
-pub fn local_db_get(app: AppHandle, k: String) -> Result<Option<Value>, String> {
-    let key = ensure_key_at(
-        db_path(&app)?
-            .parent()
-            .ok_or("数据目录路径异常")?,
-    )?;
-    let conn = open_db_at(&db_path(&app)?, &key)?;
-    let found: Option<String> = conn
-        .query_row("SELECT v FROM kv WHERE k = ?1", rusqlite::params![k], |r| {
-            r.get(0)
-        })
-        .map(Some)
-        .or_else(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => Ok(None),
-            other => Err(other),
-        })
-        .map_err(|e| format!("读取本地库失败: {e}"))?;
-    found
-        .map(|s| serde_json::from_str(&s).map_err(|e| format!("本地库数据损坏: {e}")))
-        .transpose()
+pub async fn local_db_call(
+    webview: Webview,
+    state: State<'_, LocalStore>,
+    op: String,
+    args: Value,
+) -> Result<Value, String> {
+    main_only(&webview)?;
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    call(&db.as_ref().ok_or("本地库没有打开")?.conn, &op, &args)
+}
+
+/// 远程擦除：关库，删本地数据，再清 WebView 的浏览数据。
+#[tauri::command]
+pub async fn local_wipe(app: AppHandle, webview: Webview, state: State<'_, LocalStore>) -> Result<(), String> {
+    main_only(&webview)?;
+    *state.db.lock().map_err(|e| e.to_string())? = None;
+    {
+        let _guard = state.secrets.lock().map_err(|e| e.to_string())?;
+        wipe_at(&data_dir(&app)?)?;
+    }
+    webview.clear_all_browsing_data().map_err(|e| format!("清除浏览数据失败：{e}"))
+}
+
+#[tauri::command]
+pub async fn secret_get(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, LocalStore>,
+    key: String,
+) -> Result<Option<Value>, String> {
+    main_only(&webview)?;
+    let _guard = state.secrets.lock().map_err(|e| e.to_string())?;
+    Ok(secret_get_at(&data_dir(&app)?, &key))
+}
+
+#[tauri::command]
+pub async fn secret_set(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, LocalStore>,
+    key: String,
+    value: Value,
+) -> Result<(), String> {
+    main_only(&webview)?;
+    let _guard = state.secrets.lock().map_err(|e| e.to_string())?;
+    secret_set_at(&data_dir(&app)?, &key, value)
 }
