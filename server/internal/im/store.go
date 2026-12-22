@@ -77,6 +77,7 @@ type Message struct {
 	RecalledAt     *time.Time
 	RecalledBy     int64
 	RecalledByKind string
+	prepare        prepareFunc // 写入前在同一事务里调用，见 fileContent
 }
 
 // Store 是 im 的 MySQL 存取。
@@ -647,6 +648,11 @@ func appendMsg(ctx context.Context, q *db.Queries, m *Message, mentions []int64,
 	m.Seq = seq
 	if stamp != nil {
 		stamp(m)
+	}
+	if m.prepare != nil {
+		if err := m.prepare(ctx, q, m); err != nil {
+			return err
+		}
 	}
 	if err := q.InsertMessage(ctx, db.InsertMessageParams{ConvID: m.ConvID, Seq: seq, ID: m.ID[:],
 		SenderKind: m.SenderKind, SenderID: m.SenderID, SenderDeviceID: nullStr(m.SenderDeviceID), Kind: m.Kind,

@@ -80,13 +80,23 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 	if err != nil {
 		return nil, err
 	}
-	content, text, mentions, err := s.buildContent(ctx, conv, me, members, req)
+	var content json.RawMessage
+	var text string
+	var mentions []int64
+	var prepare prepareFunc
+	switch req.Kind {
+	case protocol.MsgKindImage, protocol.MsgKindFile, protocol.MsgKindSticker:
+		content, text, prepare, err = s.fileContent(ctx, conv, me, req)
+	default:
+		content, text, mentions, err = s.buildContent(ctx, conv, me, members, req)
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	m := Message{ConvID: conv.ID, ID: id, SenderKind: protocol.SenderUser, SenderID: from.UserID,
-		SenderDeviceID: from.DeviceID, Kind: req.Kind, Content: content, ContentText: text, Origin: protocol.MsgOriginOnline}
+		SenderDeviceID: from.DeviceID, Kind: req.Kind, Content: content, ContentText: text, Origin: protocol.MsgOriginOnline,
+		prepare: prepare}
 	stored, dup, err := s.store.Append(ctx, m, mentions, s.stamp)
 	if errors.Is(err, ErrNotFound) {
 		return nil, errConvNotFound()
@@ -187,9 +197,6 @@ func (s *Service) buildContent(ctx context.Context, conv Conv, me Member, member
 	switch req.Kind {
 	case "":
 		return nil, "", nil, invalid("kind", "required")
-	case protocol.MsgKindImage, protocol.MsgKindFile, protocol.MsgKindSticker:
-		// 文件模块还没有：引用的文件都不存在（「文件与截图 · 文件上传、加密存储与下载」接上）。
-		return nil, "", nil, fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在或你无权使用", nil)
 	case protocol.MsgKindText:
 	default:
 		return nil, "", nil, invalid("kind", "invalid")

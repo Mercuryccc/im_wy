@@ -70,6 +70,8 @@ type Config struct {
 	Directory Directory
 	Pusher    Pusher
 	Limiter   Limiter
+	// Files 是消息里的文件；不设时图片、文件、表情消息一律回 not_found。
+	Files Files
 	// GroupMaxMembers 是群人数上限（含群主）；0 时用 DefaultGroupMaxMembers。
 	GroupMaxMembers int
 	// RecallWindow 是发送者本人撤回的时限；0 时用 DefaultRecallWindow。
@@ -84,6 +86,7 @@ type Service struct {
 	dir          Directory
 	pusher       Pusher
 	limiter      Limiter
+	files        Files
 	groupMax     int
 	recallWindow time.Duration
 	now          func() time.Time
@@ -94,7 +97,7 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, groupMax: cfg.GroupMaxMembers,
+	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, groupMax: cfg.GroupMaxMembers,
 		recallWindow: cmp.Or(cfg.RecallWindow, DefaultRecallWindow), now: cfg.Now, log: cfg.Log}
 	if s.groupMax == 0 {
 		s.groupMax = DefaultGroupMaxMembers

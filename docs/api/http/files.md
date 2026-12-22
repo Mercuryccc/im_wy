@@ -623,7 +623,6 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 这时已没有权限或不合策略的，会话保留，块不删。
 - 「访问权限」：
   - 聊天文件按 files 记录所在的消息判断：本人当前在会话中且消息序号大于 `joined_seq`；群解散时的成员能访问 (`joined_seq`, `left_seq`] 里的；退群、被移出的不能访问。
-  - 发消息时绑定文件由「在消息里使用文件」接上，在那之前聊天文件都还没被引用，只有上传人能访问。
   - 文件库文件、公告附件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前一律 `not_found`（现在也建不出来）；收藏的表情只有上传它的人能访问。
   - 保留期由「保留期清理、后台任务与监控告警」接上，在那之前不会出现 `file_gone` 的 `expired`。
   - `file_id` 不是正整数时也回 `not_found`。
@@ -637,6 +636,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - 操作日志：「操作日志」模块接上之前写进服务日志（`slog`，消息为 `audit`）。10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
 - `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；其他类型按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
+- 「在消息里使用文件」：`msg.send` 的图片、文件、表情已接上（检查顺序见 [../ws.md](../ws.md#实现说明)）；转发带文件的消息还没接上，见 [convs.md](convs.md) 的「待确认」3。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：缩略图任务接上之前一律 `none`。

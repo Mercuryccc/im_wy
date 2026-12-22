@@ -177,7 +177,7 @@ func TestSendGroup(t *testing.T) {
 		{2, "text", `{"text":"x","mentions":[9]}`, protocol.CodeInvalidRequest, "not_member"},
 		{2, "text", `{"text":"x","mention_apps":[1]}`, protocol.CodeInvalidRequest, "unsupported"},
 		{2, "markdown", `{"text":"x"}`, protocol.CodeInvalidRequest, "invalid"},
-		{2, "image", `{"file":{"id":1}}`, protocol.CodeNotFound, ""},
+		{2, "image", `{"file":{"id":1},"width":1,"height":1}`, protocol.CodeNotFound, ""}, // 没接文件模块
 		{9, "text", `{"text":"x"}`, protocol.CodeNotFound, ""},
 	} {
 		_, err := e.send(c.uid, conv, 100, c.kind, c.body)

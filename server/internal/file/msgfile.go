@@ -1,0 +1,63 @@
+package file
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+)
+
+// 在消息里使用文件（files.md「在消息里使用文件」）：im 发消息、转发时调用。
+
+// HTTPStatus 和 ProtocolError 让其他模块（im）原样转出文件模块的业务错误。
+func (e *Error) HTTPStatus() int               { return e.Status }
+func (e *Error) ProtocolError() protocol.Error { return e.Body }
+
+// Use 校验 userID 能在会话 convID 的 kind 消息（image、file、sticker）里使用文件 id（messages.md「文件引用」），
+// 返回补全了文件名、大小和类型的引用。bind 报告它是这个会话里还没被消息引用的聊天文件，写消息时可以直接绑定；
+// 否则写消息时为这个会话新建一条文件记录。表情一律新建。
+func (s *Service) Use(ctx context.Context, userID, convID int64, kind string, id int64) (ref protocol.FileRef, bind bool, err error) {
+	f, err := s.access(ctx, userID, id)
+	var e *Error
+	if errors.As(err, &e) { // 已撤回的也一样不能用
+		return ref, false, fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在或你无权使用", nil)
+	} else if err != nil {
+		return ref, false, err
+	}
+	ext := Ext(f.Name)
+	switch {
+	case kind == protocol.MsgKindImage && !imageExts[ext], kind == protocol.MsgKindSticker && !stickerExt(ext):
+		return ref, false, invalid("content.file.id", "not_image")
+	case kind == protocol.MsgKindSticker && f.Size > protocol.StickerMaxBytes:
+		return ref, false, invalid("content.file.id", "too_large")
+	}
+	ref = protocol.FileRef{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime}
+	bind = kind != protocol.MsgKindSticker && f.Purpose == protocol.FilePurposeChat && f.ConvID.Int64 == convID && !f.MsgID.Valid
+	return ref, bind, nil
+}
+
+func stickerExt(ext string) bool { return slices.Contains(stickerExts, ext) }
+
+// Attach 在写消息的事务 q 里把文件 id 放进会话 convID 的消息 msgID（发送者 userID），返回消息里要写的文件 ID。
+// bind 时直接绑定；已被别的消息抢先绑定时，和 bind 为 false 一样为这个会话新建一条文件记录（同一 blob，不重复存储）。
+func (s *Service) Attach(ctx context.Context, q *db.Queries, userID, convID int64, msgID []byte, id int64, bind bool,
+	now time.Time) (int64, error) {
+	conv := sql.NullInt64{Int64: convID, Valid: true}
+	msg := sql.NullString{String: string(msgID), Valid: true}
+	at := sql.NullTime{Time: now, Valid: true}
+	if bind {
+		res, err := q.BindFile(ctx, db.BindFileParams{MsgID: msg, BoundAt: at, ID: id, ConvID: conv})
+		if err != nil {
+			return 0, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 1 {
+			return id, err
+		}
+	}
+	return q.CopyFile(ctx, db.CopyFileParams{UploaderID: userID, ConvID: conv, MsgID: msg, BoundAt: at, CreatedAt: now, ID: id})
+}

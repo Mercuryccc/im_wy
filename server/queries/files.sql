@@ -74,3 +74,15 @@ INSERT INTO blobs (id, sha256, size, dek_wrapped, thumb_status, created_at) VALU
 
 -- name: GetBlob :one
 SELECT id, size, dek_wrapped FROM blobs WHERE id = ?;
+
+-- name: BindFile :execresult
+-- 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
+UPDATE files SET msg_id = ?, bound_at = ?
+WHERE id = ? AND conv_id = ? AND purpose = 'chat' AND msg_id IS NULL;
+
+-- name: CopyFile :execlastid
+-- 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
+INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, bound_at, created_at)
+SELECT f.blob_id, f.name, f.mime, 'user', sqlc.arg(uploader_id), 'chat', sqlc.arg(conv_id), sqlc.arg(msg_id),
+       sqlc.arg(bound_at), sqlc.arg(created_at)
+FROM files f WHERE f.id = sqlc.arg(id);
