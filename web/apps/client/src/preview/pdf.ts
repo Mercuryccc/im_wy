@@ -27,7 +27,11 @@ export type { PDFDocumentProxy, PDFPageProxy }
 
 /** 100% 时每个 PDF 单位（1/72 英寸）是多少 CSS 像素。 */
 export const CSS_UNITS = PixelsPerInch.PDF_TO_CSS_UNITS
-const CHUNK = 512 * 1024
+/**
+ * 每次最少取多少。打开时 PDF.js 要数到最后一页，有的文件（扫描件多见）每页的信息夹在图片中间，
+ * 块大了就等于把整个文件取回来；连续的块会合并成一次请求，块小不会让看图变慢。
+ */
+const CHUNK = 64 * 1024
 const RETRY_MS = [1000, 3000]
 
 export interface OpenedPdf {

@@ -1,15 +1,23 @@
 <script setup lang="ts">
 /**
  * 文件在线预览（原型 FilePreview）：盖住工作区，关掉后回到原来的位置。
- * 图片可以缩放；文本按纯文本显示；PDF 和转换后的 Office 文件由 #pdf 插槽显示。
+ * 图片和 PDF 可以缩放；文本按纯文本显示；Office 文件由服务器转换成 PDF 再显示。
  * “问这份文件”由「AI 助手 · 知识库问答」放进 #ask 插槽。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fileBadge, formatFileSize } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import SendDialog from '../files/SendDialog.vue'
 import { downloadFile } from '../im/transfers'
-import { closePreview, reload, state, target } from './state'
+import { closePreview, pdfFailed, reload, state, target } from './state'
+
+/** PDF.js 比较大，打开 PDF 时才加载。 */
+const PdfView = defineAsyncComponent(() =>
+  import('./PdfView.vue').catch((e: unknown) => {
+    pdfFailed('network', e)
+    throw e
+  }),
+)
 
 const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
 
@@ -21,7 +29,7 @@ const sending = ref(false)
 const backBtn = ref<HTMLButtonElement>()
 let restoreFocus: HTMLElement | null = null
 
-// ---- 图片缩放：默认适应窗口（小图不放大） ----
+// ---- 缩放：图片默认适应窗口、PDF 默认适应宽度，都不放大到超过 100% ----
 
 const canvas = ref<HTMLElement>()
 const natural = ref({ width: 0, height: 0 })
@@ -46,8 +54,11 @@ const percent = computed(() => zoom.value ?? fit.value)
 const smaller = computed(() => LEVELS.filter((l) => l < percent.value).pop())
 const larger = computed(() => LEVELS.find((l) => l > percent.value))
 
+const pages = ref({ n: 0, total: 0 })
+
 watch(file, () => {
   zoom.value = undefined
+  pages.value = { n: 0, total: 0 }
   natural.value = { width: 0, height: 0 }
   sending.value = false
 })
@@ -118,7 +129,7 @@ function download(): void {
           </p>
         </div>
         <div class="act">
-          <template v-if="state.at === 'image'">
+          <template v-if="state.at === 'image' || (state.at === 'pdf' && pages.total)">
             <div
               class="prd"
               role="group"
@@ -139,7 +150,7 @@ function download(): void {
               <button
                 type="button"
                 class="zl num"
-                title="适应窗口"
+                :title="state.at === 'image' ? '适应窗口' : '适应宽度'"
                 @click="zoom = undefined"
               >
                 {{ percent }}%
@@ -157,6 +168,10 @@ function download(): void {
                 />
               </button>
             </div>
+            <span
+              v-if="state.at === 'pdf'"
+              class="pgl num"
+            >第 {{ pages.n }} 页 / 共 {{ pages.total }} 页</span>
             <span
               class="vl"
               aria-hidden="true"
@@ -224,11 +239,13 @@ function download(): void {
         />文件较大，只显示前 1 MB，完整内容请下载查看</span>
         <pre>{{ state.text }}</pre>
       </div>
-      <slot
-        v-else-if="state.at === 'pdf' && $slots.pdf"
-        name="pdf"
+      <PdfView
+        v-else-if="state.at === 'pdf'"
         :src="state.src"
         :converted="state.converted"
+        :zoom="zoom"
+        @fit="fit = $event"
+        @page="(n, total) => (pages = { n, total })"
       />
       <div
         v-else
@@ -309,6 +326,13 @@ function download(): void {
   font: inherit;
   color: inherit;
   text-align: center;
+}
+.pgl {
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink2);
+  white-space: nowrap;
 }
 .vl {
   width: 1px;
