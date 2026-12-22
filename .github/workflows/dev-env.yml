@@ -1,0 +1,60 @@
+# 开发环境：在干净的机器上真正运行 make dev 和 make dev-worker，并检查 Elasticsearch 镜像的中文分词。
+# 要构建镜像、起全部依赖服务，所以单独一个 workflow，只在相关文件改动时跑，不拖慢每个合并请求的 CI。
+name: dev-env
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - deploy/**
+      - Makefile
+      - .github/workflows/dev-env.yml
+
+jobs:
+  make-dev:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 机器规格
+        run: nproc; free -h; df -h / /mnt || true
+
+      - name: 构建镜像、起依赖服务（make deps-up）
+        run: make deps-up
+
+      - name: Elasticsearch 版本与中文分词
+        run: bash deploy/elasticsearch/check.sh
+
+      - name: make dev
+        run: |
+          nohup make dev > "$RUNNER_TEMP/dev.log" 2>&1 &
+          for _ in $(seq 150); do
+            curl -fsS http://127.0.0.1:8080/readyz 2>/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          curl -fsS http://127.0.0.1:8080/readyz
+
+      - name: make dev-worker
+        run: |
+          nohup make dev-worker > "$RUNNER_TEMP/worker.log" 2>&1 &
+          for _ in $(seq 60); do
+            grep -q 'im-worker started' "$RUNNER_TEMP/worker.log" && break
+            sleep 2
+          done
+          sleep 5 # 起来后连不上 RabbitMQ、Redis 会记错误日志
+          grep 'im-worker started' "$RUNNER_TEMP/worker.log"
+          ! grep '"level":"ERROR"' "$RUNNER_TEMP/worker.log"
+
+      # 口令不进日志：dev-run.sh 不打印，服务端日志里也没有
+      - name: 失败时显示日志
+        if: failure()
+        run: |
+          tail -n 100 "$RUNNER_TEMP"/dev.log "$RUNNER_TEMP"/worker.log || true
+          docker compose -f deploy/compose.dev.yml --env-file deploy/dev.env logs --tail 50

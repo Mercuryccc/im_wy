@@ -57,7 +57,7 @@ go mod tidy
 | `make web-lint test` | 前端 ESLint 与 Vitest 单测 |
 | `make desktop-dev` | 运行桌面壳（Tauri 窗口加载 5173；需 Rust，见 desktop/README.md） |
 
-`deploy/dev.env` 不提交：`make dev` 或 `make deps-up` 第一次运行时由 `deploy/dev.env.example` 生成，口令是随机的，只在本机。Elasticsearch 的版本要和 IK 分词插件一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后填进 `deploy/dev.env`，在此之前 `make dev` 会提示先填版本。
+`deploy/dev.env` 不提交：`make dev` 或 `make deps-up` 第一次运行时由 `deploy/dev.env.example` 生成，口令是随机的，只在本机。Elasticsearch 的版本必须和 IK 分词插件一致，已锁定在 `deploy/dev.env.example` 里；以前生成的 `deploy/dev.env` 里 `ES_VERSION` 是空的，照着填上，否则 `make dev` 会报错。改了 `deploy/` 或 `Makefile` 的合并请求，CI 会把 `make dev`、`make dev-worker` 真正跑一遍（`.github/workflows/dev-env.yml`）。
 
 `deploy/dev-data/` 是本机开发的数据目录（上传的文件加密后放在这里），也不提交。第一次运行 `make dev` 时在里面生成主密钥 `keys/kek`，已存在就不动。这个密钥只用于本机开发，不要用在任何服务器上，服务器上的由 `imctl install` 生成。丢了密钥，已上传的文件就打不开；要重新开始，就把 `deploy/dev-data/` 和 MySQL 的数据卷一起删掉；只删 `deploy/dev-data/`，数据库里会留下打不开的文件记录。
 
