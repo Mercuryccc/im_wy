@@ -11,6 +11,7 @@ import (
 	_ "image/png"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -167,6 +168,60 @@ func webpSize(b []byte) (int, int, bool) {
 	return 0, 0, false
 }
 
+// DeleteSticker 删除本人的一个收藏表情；已经删除的也算成功，别人的回 not_found。
+func (s *Service) DeleteSticker(ctx context.Context, userID, id int64) error {
+	res, err := s.q.DeleteSticker(ctx, db.DeleteStickerParams{ID: id, UserID: userID})
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 1 {
+		if err == nil {
+			s.stickersChanged(userID)
+		}
+		return err
+	}
+	if other, err := s.q.StickerExists(ctx, id); err != nil || other {
+		return errors.Join(err, fail(http.StatusNotFound, protocol.CodeNotFound, "收藏表情不存在", nil))
+	}
+	return nil
+}
+
+// OrderStickers 整体调整顺序：ids 必须恰好是当前的全部，否则回 invalid_request，details.expected 是当前的全部 ID。
+func (s *Service) OrderStickers(ctx context.Context, userID int64, ids []int64) error {
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		list, err := q.LockStickers(ctx, userID)
+		if err != nil {
+			return err
+		}
+		expected := make([]int64, len(list))
+		for i, r := range list {
+			expected[i] = r.ID
+		}
+		reason := ""
+		sorted := slices.Sorted(slices.Values(ids))
+		switch {
+		case ids == nil:
+			reason = "required"
+		case !slices.Equal(sorted, slices.Sorted(slices.Values(expected))): // 不完整、重复或有别人的
+			reason = "mismatch"
+		}
+		if reason != "" {
+			return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "表情列表已变化，请刷新后再调整顺序",
+				map[string]any{"fields": map[string]string{"ids": reason}, "expected": expected})
+		}
+		for i, id := range ids {
+			if err := q.SetStickerPosition(ctx, db.SetStickerPositionParams{Position: int64(i), ID: id, UserID: userID}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.stickersChanged(userID)
+	}
+	return err
+}
+
 func (h *Handler) registerStickers(r *gin.Engine) {
 	g := r.Group("/api/v1/stickers", h.requireLogin)
 	g.GET("", func(c *gin.Context) {
@@ -185,4 +240,26 @@ func (h *Handler) registerStickers(r *gin.Engine) {
 		}
 		h.reply(c, status, st, err)
 	})
+	g.DELETE("/:sticker_id", func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("sticker_id"), 10, 64)
+		if err != nil || id <= 0 {
+			h.fail(c, fail(http.StatusNotFound, protocol.CodeNotFound, "收藏表情不存在", nil))
+			return
+		}
+		h.noContent(c, h.svc.DeleteSticker(c.Request.Context(), h.userID(c), id))
+	})
+	g.PUT("/order", func(c *gin.Context) {
+		var req protocol.StickerOrderRequest
+		if h.bindJSON(c, &req) {
+			h.noContent(c, h.svc.OrderStickers(c.Request.Context(), h.userID(c), req.IDs))
+		}
+	})
+}
+
+func (h *Handler) noContent(c *gin.Context, err error) {
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
