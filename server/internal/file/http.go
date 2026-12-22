@@ -52,6 +52,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.PUT("/uploads/:upload_id/chunks/:index", h.rl.ConcurrentBy("file.chunk", chunkConcurrency, chunkHold, byUser), h.chunk)
 	g.POST("/uploads/:upload_id/complete", h.complete)
 	g.DELETE("/uploads/:upload_id", h.cancel)
+	g.GET("/:file_id", h.info)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。
@@ -149,4 +150,21 @@ func (h *Handler) cancel(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// fileID 取路径里的文件 ID；不是正整数时回 not_found。
+func (h *Handler) fileID(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("file_id"), 10, 64)
+	if err != nil || id <= 0 {
+		h.fail(c, errFileNotFound())
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *Handler) info(c *gin.Context) {
+	if id, ok := h.fileID(c); ok {
+		f, err := h.svc.Info(c.Request.Context(), h.userID(c), id)
+		h.reply(c, http.StatusOK, f, err)
+	}
 }

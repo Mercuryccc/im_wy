@@ -67,6 +67,12 @@ func TestHTTPUpload(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &up) != nil || up.File == nil || up.File.Preview.Kind != "text" {
 		t.Fatalf("完成 = %d %s", w.Code, w.Body)
 	}
+	if w = do(t, h, "GET", "/api/v1/files/"+strconv.FormatInt(up.File.ID, 10), nil, nil); w.Code != 200 {
+		t.Fatalf("文件信息 = %d %s", w.Code, w.Body)
+	}
+	if w = do(t, h, "GET", "/api/v1/files/x", nil, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("坏 ID = %d", w.Code)
+	}
 	if w = do(t, h, "DELETE", base, nil, nil); w.Code != http.StatusConflict {
 		t.Fatalf("取消已完成的 = %d", w.Code)
 	}
@@ -81,5 +87,16 @@ func TestHTTPUpload(t *testing.T) {
 	w = do(t, h, "POST", "/api/v1/files/uploads", bytes.NewReader(body), nil)
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" {
 		t.Fatalf("限频 = %d %v", w.Code, w.Header())
+	}
+}
+
+// 不连数据库：路由能挂上（/uploads/... 和 /{file_id} 不冲突），不碰数据库的请求照常应答。
+func TestRoutes(t *testing.T) {
+	e := &env{svc: New(Config{Disk: testDisk(t)})}
+	h := e.router()
+	for path, code := range map[string]int{"/api/v1/files/policy": 200, "/api/v1/files/x": 404, "/api/v1/files/0": 404} {
+		if w := do(t, h, "GET", path, nil, nil); w.Code != code {
+			t.Errorf("GET %s = %d，应为 %d", path, w.Code, code)
+		}
 	}
 }

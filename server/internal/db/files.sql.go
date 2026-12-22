@@ -136,11 +136,19 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 
 const getFile = `-- name: GetFile :one
 SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
-       f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id
+       f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id,
+       m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq
 FROM files f
 JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
+LEFT JOIN conversation_members cm ON cm.conv_id = f.conv_id AND cm.user_id = ?
 WHERE f.id = ?
 `
+
+type GetFileParams struct {
+	UserID int64
+	ID     int64
+}
 
 type GetFileRow struct {
 	ID           int64
@@ -160,11 +168,17 @@ type GetFileRow struct {
 	DekWrapped   []byte
 	ThumbStatus  string
 	ThumbBlobID  sql.NullString
+	MsgSeq       sql.NullInt64
+	RecalledAt   sql.NullTime
+	MemberStatus sql.NullString
+	JoinedSeq    sql.NullInt64
+	LeftSeq      sql.NullInt64
 }
 
-// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥）。
-func (q *Queries) GetFile(ctx context.Context, id int64) (GetFileRow, error) {
-	row := q.db.QueryRowContext(ctx, getFile, id)
+// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
+// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态。
+func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error) {
+	row := q.db.QueryRowContext(ctx, getFile, arg.UserID, arg.ID)
 	var i GetFileRow
 	err := row.Scan(
 		&i.ID,
@@ -184,6 +198,11 @@ func (q *Queries) GetFile(ctx context.Context, id int64) (GetFileRow, error) {
 		&i.DekWrapped,
 		&i.ThumbStatus,
 		&i.ThumbBlobID,
+		&i.MsgSeq,
+		&i.RecalledAt,
+		&i.MemberStatus,
+		&i.JoinedSeq,
+		&i.LeftSeq,
 	)
 	return i, err
 }

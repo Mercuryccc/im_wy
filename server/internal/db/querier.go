@@ -45,8 +45,9 @@ type Querier interface {
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
-	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥）。
-	GetFile(ctx context.Context, id int64) (GetFileRow, error)
+	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
+	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态。
+	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
 	GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
