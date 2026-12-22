@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn() }))
 vi.mock('../../client', () => ({ im: { files: { preview: h.preview, previewContent: h.content } } }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
-  return { activeConvId: ref(0), filesPath: ref('3'), meId: ref(9), view: ref('files') }
+  return { activeConvId: ref(0), filesPath: ref('3'), noticesPath: ref(''), meId: ref(9), view: ref('files') }
 })
 
 const session = (await import('../../im/session')) as unknown as { filesPath: { value: string } }
