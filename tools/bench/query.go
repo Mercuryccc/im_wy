@@ -191,8 +191,16 @@ func quantile(d []time.Duration, p float64) time.Duration {
 	return s[min(len(s)-1, int(p*float64(len(s))))]
 }
 
-// printSamples 按种类打印用时，最后一行是全部。
-func printSamples(samples []sample) {
+func verdict(ok bool) string {
+	if ok {
+		return "达标"
+	}
+	return "**不达标**"
+}
+
+// printSamples 按种类打印用时，最后一行是全部；返回每一种的 P95 是否都在 1 秒内。
+func printSamples(samples []sample) bool {
+	ok := true
 	fmt.Println("| 查询 | 次数 | 命中（中位数） | P50 | P95 | P99 | 最长 | 2 秒超时 |\n| --- | --- | --- | --- | --- | --- | --- | --- |")
 	for _, kind := range append(slices.Clone(kinds), "全部") {
 		var took []time.Duration
@@ -212,9 +220,12 @@ func printSamples(samples []sample) {
 			continue
 		}
 		sort.Ints(hits)
+		ok = ok && quantile(took, .95) < time.Second
 		ms := func(p float64) string { return fmt.Sprintf("%d 毫秒", quantile(took, p).Milliseconds()) }
 		fmt.Printf("| %s | %d | %d | %s | %s | %s | %s | %d |\n", kind, len(took), hits[len(hits)/2], ms(.5), ms(.95), ms(.99), ms(1), timeouts)
 	}
+	fmt.Printf("\n每一种查询 P95 < 1 秒：%s\n", verdict(ok))
+	return ok
 }
 
 // recall 检查“消息里确实有的字，搜得到吗”：从写进去的消息里截一段作查询词，限定只在这条消息里搜。

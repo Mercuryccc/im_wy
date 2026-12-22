@@ -93,14 +93,7 @@ func millis(v []int64) []time.Duration {
 	return out
 }
 
-func verdict(ok bool) string {
-	if ok {
-		return "达标"
-	}
-	return "**不达标**"
-}
-
-// chatReport 汇总一次 k6 运行。没有重启时，应收到的推送必须一条不少。
+// chatReport 汇总一次 k6 运行。没有重启时，应收到的推送必须一条不少。没达标时全部打印完再返回错误。
 func chatReport(k6Log, restartLog string) error {
 	devices, err := readChat(k6Log)
 	if err != nil {
@@ -132,22 +125,30 @@ func chatReport(k6Log, restartLog string) error {
 	}
 	fmt.Printf("- 连上 %d 个终端；发出 %d 条、确认 %d 条；应收到推送 %d 次，实际 %d 次；出错 %v\n",
 		online, sum.Sent, sum.Acked, sum.Expected, sum.Pushed, sum.Errors)
+	ok := true
 	for _, x := range []struct {
 		label string
 		v     []int64
 	}{{"发出到收到确认", ack}, {"发出到对方收到", push}} {
 		d := millis(x.v)
+		fast := len(d) > 0 && quantile(d, .95) < time.Second
+		ok = ok && fast
 		fmt.Printf("- %s：P50 %d 毫秒，P95 %d 毫秒，P99 %d 毫秒，最长 %d 毫秒（P95 < 1 秒：%s）\n", x.label, quantile(d, .5).Milliseconds(),
-			quantile(d, .95).Milliseconds(), quantile(d, .99).Milliseconds(), quantile(d, 1).Milliseconds(), verdict(len(d) > 0 && quantile(d, .95) < time.Second))
+			quantile(d, .95).Milliseconds(), quantile(d, .99).Milliseconds(), quantile(d, 1).Milliseconds(), verdict(fast))
 	}
 	for _, r := range restarts {
 		n, last := r.reconnected(devices)
+		back := n == len(devices) && last-r.start <= 10_000
+		ok = ok && back
 		sec := func(ms int64) float64 { return float64(ms) / 1000 }
 		fmt.Printf("- 重启（%s）：停机 %.1f 秒后就绪；%d 个终端重新连上，最后一个在启动后 %.1f 秒、停掉后 %.1f 秒（启动后 10 秒内全部重连：%s）\n",
-			r.how, sec(r.ready-r.killed), n, sec(last-r.start), sec(last-r.killed), verdict(n == len(devices) && last-r.start <= 10_000))
+			r.how, sec(r.ready-r.killed), n, sec(last-r.start), sec(last-r.killed), verdict(back))
 	}
 	if len(restarts) == 0 && (sum.Pushed != sum.Expected || sum.Acked != sum.Sent || len(sum.Errors) > 0) {
 		return fmt.Errorf("有消息没送到或出错")
+	}
+	if !ok {
+		return fmt.Errorf("实测没有达标")
 	}
 	return nil
 }

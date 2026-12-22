@@ -26,6 +26,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 实测没达标时记下来，后面的照样测完，最后再以失败退出
+failed=0
+report() { "$dir/bench" chat-report "$@" || failed=1; }
+
 prepare() {
   make -s -C "$root" deploy/dev.env
   compose down -v
@@ -86,7 +90,7 @@ wait_ready
 echo "### 1000 个终端，平均每秒 50 条消息，60 秒"
 echo
 k6_run 60 "$dir/steady.log" || { tail -c 3000 "$dir/steady.log"; exit 1; }
-"$dir/bench" chat-report "$dir/steady.log"
+report "$dir/steady.log"
 
 echo
 echo "### 运行中重启 imserver 两次：先正常停止，再直接杀掉"
@@ -99,7 +103,7 @@ restart_serve TERM
 sleep 15
 restart_serve KILL
 wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
-"$dir/bench" chat-report -restarts "$dir/restarts" "$dir/restart.log"
+report -restarts "$dir/restarts" "$dir/restart.log"
 
 # ---- 异步任务：缩略图 ----
 
@@ -140,7 +144,7 @@ echo
 still_queued "启动 worker 前"
 start_worker
 k6_run 60 "$dir/busy.log" || { tail -c 3000 "$dir/busy.log"; exit 1; }
-"$dir/bench" chat-report "$dir/busy.log"
+report "$dir/busy.log"
 still_queued "压测结束时"
 
 echo
@@ -169,8 +173,12 @@ read -r ready thumbs finished dead <<< "$(scalar "SELECT
   (SELECT COUNT(*) FROM task_done WHERE kind = 'file.thumbnail'),
   (SELECT COUNT(*) FROM dead_tasks)")"
 echo "- 提交 $total 个任务：有缩略图的图片 $ready 张，缩略图 $thumbs 份，记为完成 $finished 个，死信 $dead 个"
-[[ "$ready $thumbs $finished $dead" == "$total $total $total 0" ]] || { echo "- **不达标**：有任务丢了或重复生效"; exit 1; }
-echo "- 不丢、不重复生效：达标"
+if [[ "$ready $thumbs $finished $dead" == "$total $total $total 0" ]]; then
+  echo "- 不丢、不重复生效：达标"
+else
+  echo "- **不达标**：有任务丢了或重复生效"
+  failed=1
+fi
 on_disk=$(find "$dir/data/blobs" -type f | wc -l)
 echo "- 磁盘上的文件 $on_disk 个，数据库里登记 $((ready + thumbs)) 个；多出来的是写完文件、提交前被杀留下的，没有记录引用"
 
@@ -182,3 +190,5 @@ scalar "TRUNCATE TABLE messages" # 压测发的消息会和下面的序号冲突
 begin=$(now)
 rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recalled_at, content_text FROM messages ORDER BY conv_id, seq" | wc -l)
 echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin) / 1000)) 秒"
+
+exit "$failed"
