@@ -104,9 +104,19 @@ export function idleNotice(keyword: string, scoped: boolean, convTitle: string, 
   return length > 100 ? { kind: 'warn', title: '关键词最多 100 个字', text: `现在有 ${length} 个字，删短一些再搜` } : undefined
 }
 
-/** 会话内搜索时服务端退回了 MySQL（degraded）：只搜了这个会话最近 1 万条消息（search.md）。 */
+/** 桌面端服务端这次搜不了、显示的是本机结果时，说明原因。 */
+const FALLBACK_REASON: Partial<Record<SearchBucket<unknown>['status'], string>> = {
+  unavailable: '搜索服务暂不可用',
+  'rate-limited': '搜索过于频繁',
+  failed: '服务端这次没有搜完',
+}
+
+/**
+ * 结果上方的说明：会话内搜索时服务端退回了 MySQL（degraded），只搜了这个会话最近 1 万条消息（search.md）；
+ * 桌面端服务端搜不了（fallback）时，列的只是本机已缓存的记录。
+ */
 export function degradedNotice(bucket: SearchBucket<unknown>): Notice | undefined {
-  return bucket.status === 'ready' && bucket.degraded
-    ? { kind: 'info', title: '搜索服务暂不可用', text: '只搜索了这个会话最近 1 万条消息' }
-    : undefined
+  if (bucket.status !== 'ready') return undefined
+  if (bucket.fallback) return { kind: 'info', title: '只显示了本机已缓存的记录', text: FALLBACK_REASON[bucket.fallback] ?? '' }
+  return bucket.degraded ? { kind: 'info', title: '搜索服务暂不可用', text: '只搜索了这个会话最近 1 万条消息' } : undefined
 }

@@ -47,6 +47,8 @@ export interface WsTransportOptions {
   onPush: (frame: Frame) => void
   /** 收到 kicked 推送（随后服务端以 4003 断开）。 */
   onKicked: (info: KickedInfo) => void
+  /** auth 回 device_wiped（本终端离线时被远程擦除，随后服务端以 4003 断开）。 */
+  onWiped?: (msg: string) => void
   /** 4001 时尝试刷新令牌；返回 true 表示带新令牌重连，false 停止（回登录页）。 */
   onAuthFailed: () => Promise<boolean>
   /** 状态变化回调（connecting/online/reconnecting/degraded）。 */
@@ -175,8 +177,9 @@ export class WsTransport {
           clearTimeout(entry.timer) // 成功后撤掉超时：留着的话 10 秒后会把正常的连接关掉再重连
           this.onAuthOk()
         },
-        reject: () => {
-          /* auth 被拒：服务端随后以 4001 关闭，走 onclose 分支刷新重连 */
+        reject: (e) => {
+          // auth 被拒：服务端随后以 4001 关闭，走 onclose 分支刷新重连；device_wiped 随后以 4003 关闭，不重连
+          if (e instanceof WsRequestError && e.code === 'device_wiped') this.options.onWiped?.(e.message)
         },
       }
       entry.timer = setTimeout(() => {
