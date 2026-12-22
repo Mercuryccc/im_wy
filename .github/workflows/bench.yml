@@ -30,8 +30,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 消息和文件的比例同目标规模（4000 万条、10 万份）。免费机器是 4 核、16 GB 内存、14 GB 可用磁盘，放不下目标规模，
-        # 这里的结果只说明这几档，不能推算成 4000 万条也达标；那一档要在测试服务器上跑，见 tools/bench/search.sh。
+        # 消息和文件的比例同目标规模（4000 万条、10 万份）。免费机器是 4 核、16 GB 内存，比正式服务器小，
+        # 这里的结果只说明这几档，不能推算成 4000 万条也达标；那一档以测试服务器为准，见 tools/bench/search.sh。
+        # 空闲磁盘实测有 84 GB（官方只保证 14 GB），所以也可以手动运行，填 4000 万条先看个大概。
         tier: ${{ fromJSON(inputs.tiers || '[{"messages":1000000,"files":2500,"heap":"4g","gram":2},{"messages":1000000,"files":2500,"heap":"4g","gram":1},{"messages":5000000,"files":12500,"heap":"4g","gram":2}]') }}
     name: search ${{ matrix.tier.messages }} (gram ${{ matrix.tier.gram }})
     steps:
