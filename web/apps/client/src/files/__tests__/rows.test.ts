@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SearchFileHit, SpaceEntry } from '@im/protocol'
-import { crumbs, entryRow, fileTime, hitRow, recentRow, sharedRow } from '../rows'
+import { crumbs, daysLeft, entryRow, fileTime, hitRow, recentRow, sharedRow } from '../rows'
 
 const user = { id: 21, display_name: '李娜' }
 const file: SpaceEntry = {
@@ -48,6 +48,11 @@ describe('表格的一行', () => {
     expect(fileTime(new Date(2026, 11, 21, 18, 30).toISOString())).toBe('昨天 18:30')
     expect(fileTime(new Date(2026, 11, 12, 9, 0).toISOString())).toBe('12 月 12 日')
     expect(fileTime(undefined)).toBe('—')
+  })
+
+  it('回收站写还有几天', () => {
+    expect(daysLeft(new Date(2027, 0, 21, 12, 0).toISOString())).toBe('30 天后')
+    expect(daysLeft(new Date(2026, 11, 23, 11, 0).toISOString())).toBe('不到 1 天')
   })
 })
 
