@@ -87,7 +87,6 @@ function download(a: NoticeAttachment): void {
           >
             我已阅读
           </button>
-          <slot name="actions" />
         </template>
       </div>
     </header>
@@ -286,70 +285,6 @@ function download(a: NoticeAttachment): void {
   font-size: 13px;
   line-height: 20px;
   color: var(--ink3);
-}
-.abody {
-  padding: 24px 0 8px;
-  font-size: 15px;
-  line-height: 28px;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.abody :deep(p),
-.abody :deep(ul),
-.abody :deep(ol),
-.abody :deep(blockquote),
-.abody :deep(table) {
-  margin: 0 0 12px;
-}
-.abody :deep(ul),
-.abody :deep(ol) {
-  padding-left: 1.6em;
-}
-.abody :deep(h2),
-.abody :deep(h3),
-.abody :deep(h4) {
-  margin: 20px 0 8px;
-  font-size: 18px;
-  line-height: 28px;
-  font-weight: 700;
-}
-.abody :deep(h3) {
-  font-size: 16px;
-}
-.abody :deep(h4) {
-  font-size: 15px;
-}
-.abody :deep(blockquote) {
-  padding-left: 16px;
-  border-left: 3px solid var(--hl);
-  color: var(--ink2);
-}
-.abody :deep(hr) {
-  margin: 20px 0;
-  border: 0;
-  border-top: 1px solid var(--hl);
-}
-.abody :deep(a) {
-  color: var(--link);
-  text-decoration: underline;
-}
-.abody :deep(table) {
-  display: block;
-  overflow-x: auto;
-  border-collapse: collapse;
-}
-.abody :deep(th),
-.abody :deep(td) {
-  padding: 6px 12px;
-  border: 1px solid var(--card-ln);
-  text-align: left;
-  vertical-align: top;
-  font-size: 14px;
-  line-height: 22px;
-}
-.abody :deep(th) {
-  background: var(--row-hv);
-  font-weight: 500;
 }
 .atf {
   margin-top: 16px;

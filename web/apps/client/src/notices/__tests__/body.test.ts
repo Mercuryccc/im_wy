@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VNode } from 'vue'
-import { renderNodes, safeHref } from '../body'
+import { hasText, nodesToHtml, renderNodes, safeHref, textToHtml } from '../body'
 
 // 不依赖浏览器环境：用最小的节点结构，结构和 DOM 一样
 interface Fake {
@@ -46,5 +46,31 @@ describe('公告正文', () => {
       expect(safeHref(href)).toBeUndefined()
       expect(render(el('a', { href }, '文件'))).toEqual([['a', {}, '文件']])
     }
+  })
+})
+
+describe('编辑框和粘贴的内容', () => {
+  const html = (...nodes: Fake[]) => nodesToHtml(nodes as unknown as Node[])
+
+  it('只留白名单里的标签和属性，文字转义', () => {
+    expect(html(el('p', { class: 'MsoNormal', style: 'margin:0' }, el('span', { lang: 'EN-US' }, 'a<b & c'), el('o:p')))).toBe('<p>a&lt;b &amp; c</p>')
+    expect(html(el('p', {}, '一', el('br'), '二'), el('ol', { start: '3' }, el('li', {}, '三')))).toBe('<p>一<br>二</p><ol start="3"><li>三</li></ol>')
+    expect(html(el('style', {}, 'p{}'), el('img', { src: 'x' }))).toBe('')
+  })
+
+  it('没有对应写法的标签换成相近的，不让前后两段连在一起', () => {
+    expect(html(el('h1', {}, '标题'), el('div', {}, '一'), el('div', {}, el('div', {}, '二'), el('p', {}, '三')))).toBe('<h2>标题</h2><p>一</p><p>二</p><p>三</p>')
+    expect(html(el('p', {}, el('ol', {}, el('li', {}, '一'))))).toBe('<ol><li>一</li></ol>')
+  })
+
+  it('链接：地址转义，不是 http、https 的只留文字', () => {
+    expect(html(el('a', { href: 'https://a.b/?x=1&y=2', target: '_blank' }, '看'))).toBe('<a href="https://a.b/?x=1&amp;y=2">看</a>')
+    expect(html(el('a', { href: 'javascript:alert(1)' }, '看'))).toBe('看')
+  })
+
+  it('纯文本一行一段；空白不算正文', () => {
+    expect(textToHtml('一\r\n\r\n<二>\n')).toBe('<p>一</p><p><br></p><p>&lt;二&gt;</p>')
+    expect(hasText('<p> <br>&nbsp;</p>')).toBe(false)
+    expect(hasText('<p>一</p>')).toBe(true)
   })
 })
