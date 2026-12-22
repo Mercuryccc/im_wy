@@ -69,6 +69,12 @@ func invalidFields(fields map[string]string) *Error {
 	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
 }
 
+func invalid(field, reason string) *Error { return invalidFields(map[string]string{field: reason}) }
+
+func errUploadNotFound() *Error {
+	return fail(http.StatusNotFound, protocol.CodeNotFound, "上传不存在", nil)
+}
+
 // rateLimit 从 subject 的桶里取一个令牌；超过时返回 429，details 带 retry_after（秒）和 reason。Redis 出错时放行。
 func (s *Service) rateLimit(ctx context.Context, name, subject string, lim kv.Limit, reason string) error {
 	if s.limiter == nil {

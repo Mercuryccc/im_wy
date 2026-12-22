@@ -42,3 +42,19 @@ DELETE FROM upload_sessions WHERE id = ?;
 -- 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 SELECT * FROM blobs WHERE sha256 = ? FOR SHARE;
 
+-- name: FinishUpload :exec
+UPDATE upload_sessions
+SET status = 'completed', file_id = ?, challenge_offset = NULL, challenge_length = NULL, challenge_nonce = NULL
+WHERE id = ?;
+
+-- name: InsertFile :execlastid
+INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, space_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetFile :one
+-- 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥）。
+SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
+       f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id
+FROM files f
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.id = ?;

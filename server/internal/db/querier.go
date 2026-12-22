@@ -40,10 +40,13 @@ type Querier interface {
 	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
+	FinishUpload(ctx context.Context, arg FinishUploadParams) error
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
+	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥）。
+	GetFile(ctx context.Context, id int64) (GetFileRow, error)
 	GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
@@ -57,6 +60,7 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertFile(ctx context.Context, arg InsertFileParams) (int64, error)
 	InsertForward(ctx context.Context, arg InsertForwardParams) error
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
