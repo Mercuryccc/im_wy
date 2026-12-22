@@ -11,7 +11,7 @@ import { openPreview } from '../preview/state'
 import NoticeBody from './NoticeBody'
 import NoticePopup from './NoticePopup.vue'
 import { go } from './route'
-import { ack, detail, loadDetail } from './state'
+import { ack, composeOptions, detail, loadDetail } from './state'
 
 const notice = computed(() => detail.value?.notice)
 const busy = ref(false)
@@ -86,6 +86,17 @@ function download(a: NoticeAttachment): void {
             @click="onAck"
           >
             我已阅读
+          </button>
+          <button
+            v-if="notice.published_by_me && composeOptions"
+            type="button"
+            class="btn"
+            @click="go({ at: 'compose', draftId: 0 })"
+          >
+            <ImIcon
+              name="notice-horn"
+              :size="16"
+            />再发一条
           </button>
         </template>
       </div>
