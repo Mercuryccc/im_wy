@@ -15,6 +15,9 @@ import MainShell from './shell/MainShell.vue'
 const view = ref<'main' | 'login' | 'register'>('login')
 const registerPrefill = ref<{ username?: string; rejectReason?: string }>({})
 const ssoSystem = ref<string | undefined>(new URLSearchParams(location.search).get('sso') ?? undefined)
+/** 登录页上方的提示：本设备被管理员远程擦除后，回到登录页时说明原因。 */
+const loginNotice = ref<string>()
+im.onWiped((msg) => (loginNotice.value = msg))
 
 // 连接层的状态本身不是响应式的：镜像一份，登录、恢复会话、退出后界面才会切换
 const netState = ref(im.state)
@@ -29,8 +32,10 @@ const activeView = computed(() => {
 })
 
 watch(signedIn, (ok, was) => {
-  if (ok) start()
-  else if (was) clearAvatars()
+  if (ok) {
+    loginNotice.value = undefined
+    start()
+  } else if (was) clearAvatars()
 })
 
 function goRegister(prefill: { username?: string; rejectReason?: string } = {}): void {
@@ -66,6 +71,7 @@ onMounted(() => {
     v-else-if="activeView === 'login'"
     :client="im"
     :sso-system="ssoSystem"
+    :notice="loginNotice"
     @logged-in="view = 'main'"
     @go-register="goRegister"
   />
