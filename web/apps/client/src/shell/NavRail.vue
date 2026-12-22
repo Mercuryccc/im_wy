@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 导航栏（原型 72 宽）：消息、通讯录可用；工作台、文件库由各自的交付项接入后启用；
+ * 导航栏（原型 72 宽）：消息、通讯录、文件库可用；工作台由自己的交付项接入后启用；
  * AI 助手点开最近的一个 AI 对话（AI 助手页由「对话助手界面」交付后替换）；
  * 管理后台只对有后台角色的人显示，打开的是独立的后台应用（apps/admin）。
  * 底部：连接状态 + 本人头像（点开是个人设置）。
@@ -27,7 +27,7 @@ const items = computed<RailItem[]>(() => [
   { key: 'messages', label: '消息', icon: 'chat', badge: totalUnread.value },
   { key: 'contacts', label: '通讯录', icon: 'contacts' },
   { key: 'workbench', label: '工作台', icon: 'workbench', pending: '工作台页' },
-  { key: 'files', label: '文件库', icon: 'files', pending: '文件库页面' },
+  { key: 'files', label: '文件库', icon: 'files' },
   { key: 'ai', label: 'AI 助手', icon: 'spark' },
 ])
 
@@ -50,9 +50,9 @@ const badgeText = computed(() => {
   return n > 99 ? '99+' : String(n)
 })
 
-/** 当前页对应的导航项（工作台、文件库、AI 助手都不是独立的页；搜索页的左栏仍是会话列表，算在消息页里）。 */
+/** 当前页对应的导航项（工作台、AI 助手还不是独立的页；搜索页的左栏仍是会话列表，算在消息页里）。 */
 const currentKey = computed(() =>
-  view.value === 'messages' || view.value === 'search' ? 'messages' : view.value === 'contacts' ? 'contacts' : undefined,
+  view.value === 'search' ? 'messages' : view.value === 'settings' ? undefined : view.value,
 )
 
 function badgeClass(n?: number): string {
@@ -78,7 +78,7 @@ function onItem(item: RailItem): void {
     view.value = 'messages'
     return
   }
-  view.value = item.key as 'messages' | 'contacts'
+  view.value = item.key as 'messages' | 'contacts' | 'files'
 }
 </script>
 

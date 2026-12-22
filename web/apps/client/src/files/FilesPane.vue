@@ -1,0 +1,346 @@
+<script setup lang="ts">
+/**
+ * 文件库主区（原型 Files）：空间或文件夹的内容、最近使用、共享给我、搜索结果。
+ * 有没有写权限以目录列表返回的 my_perm 为准：没有时不显示任何修改入口。
+ */
+import { computed } from 'vue'
+import { countText, formatTotal, spaceNote, spaceTitle } from '@im/core'
+import ImIcon from '../components/ImIcon.vue'
+import type { IconName } from '../components/icons'
+import { meId, names } from '../im/session'
+import FileTable from './FileTable.vue'
+import { crumbs, entryRow, hitRow, recentRow, sharedRow, type FileRow } from './rows'
+import { query, queryScope, result, searchMore, searching, setQuery } from './search'
+import {
+  currentShare,
+  currentSpace,
+  detail,
+  go,
+  listing,
+  loadMore,
+  loadingMore,
+  openDir,
+  recent,
+  recentStatus,
+  refresh,
+  route,
+  select,
+  shared,
+  sharedStatus,
+  sort,
+  spaces,
+  type SortKey,
+} from './state'
+
+const SORTS: Array<{ value: SortKey; label: string }> = [
+  { value: 'updated_at', label: '按修改时间' },
+  { value: 'name', label: '按名称' },
+  { value: 'size', label: '按大小' },
+]
+
+const spaceId = computed(() => ('spaceId' in route.value ? route.value.spaceId : 0))
+const inDir = computed(() => route.value.at === 'dir')
+
+const rootName = computed(() => {
+  if (currentSpace.value) return spaceTitle(currentSpace.value, meId.value)
+  return inDir.value ? '共享给我' : ''
+})
+
+const head = computed<{ title: string; note: string }>(() => {
+  if (searching.value && queryScope.value === 0) return { title: '搜索全部空间', note: '搜文件名和正文，只列出你能打开的文件' }
+  if (route.value.at === 'recent') return { title: '最近使用', note: '你能打开的文件里最近修改的' }
+  if (route.value.at === 'shared') return { title: '共享给我', note: '同事把个人空间里的文件夹共享给你' }
+  if (currentSpace.value) return { title: rootName.value, note: spaceNote(currentSpace.value) }
+  const share = currentShare.value
+  if (share) {
+    return { title: share.entry.name, note: `${share.owner.display_name} 共享给你 · ${share.perm === 'edit' ? '可以上传和编辑' : '只能浏览和下载'}` }
+  }
+  return { title: '文件库', note: '' }
+})
+
+const trail = computed(() => crumbs(listing.value.path))
+
+function spaceName(id: number): string | undefined {
+  const space = spaces.value.find((s) => s.id === id)
+  return space && spaceTitle(space, meId.value)
+}
+
+const rows = computed<FileRow[]>(() => {
+  if (searching.value) return result.value.items.map((h) => hitRow(h, names.value.nameOf, spaceName))
+  if (route.value.at === 'recent') return recent.value.map(recentRow)
+  if (route.value.at === 'shared') return shared.value.map(sharedRow)
+  return listing.value.items.map(entryRow)
+})
+
+const heads = computed<[string, string, string, string]>(() => {
+  if (!searching.value && route.value.at === 'shared') return ['共享人', '共享时间', '权限', '内容']
+  return ['修改人', '修改时间', '大小', searching.value || route.value.at === 'recent' ? '位置' : 'AI 知识库']
+})
+
+const status = computed(() => {
+  if (searching.value) return result.value.status === 'idle' ? 'loading' : result.value.status
+  if (route.value.at === 'recent') return recentStatus.value
+  if (route.value.at === 'shared') return sharedStatus.value
+  return listing.value.status
+})
+
+const failure = computed(() => {
+  if (searching.value) return result.value.error
+  return listing.value.error && spaceId.value ? listing.value.error : '文件列表没有取到'
+})
+/** 没有权限、已经删除的，重试也没有用。 */
+const gone = computed(() => !searching.value && failure.value.startsWith('无权访问'))
+
+const empty = computed<{ icon: IconName; title: string; text: string }>(() => {
+  if (searching.value) return { icon: 'search', title: '没有找到文件', text: '换个关键词试试；回收站里的文件搜不到' }
+  if (route.value.at === 'recent') return { icon: 'history', title: '还没有文件', text: '你能打开的文件有修改后会列在这里' }
+  if (route.value.at === 'shared') return { icon: 'share', title: '还没有人共享文件夹给你', text: '同事共享个人空间里的文件夹后会列在这里' }
+  return { icon: 'folder', title: '这里还没有文件', text: '' }
+})
+
+const foot = computed(() => {
+  if (searching.value) return `找到 ${formatTotal(result.value.total, result.value.capped)} 个文件`
+  if (route.value.at === 'recent') return `最近修改的 ${rows.value.length} 个文件`
+  if (route.value.at === 'shared') return `${rows.value.length} 个文件夹`
+  return countText(listing.value.dirCount, listing.value.fileCount)
+})
+
+const more = computed(() => (searching.value ? result.value.cursor !== '' : inDir.value && listing.value.cursor !== ''))
+
+function pick(row: FileRow): void {
+  void select(row.spaceId, row.entryId, row.entry)
+}
+
+function loadNext(): void {
+  if (searching.value) searchMore()
+  else void loadMore()
+}
+</script>
+
+<template>
+  <main class="pane">
+    <header class="pnh">
+      <div class="tt">
+        <h2 class="ell">
+          {{ head.title }}
+        </h2>
+        <p
+          v-if="head.note"
+          class="ell"
+        >
+          {{ head.note }}
+        </p>
+      </div>
+      <div class="act">
+        <slot name="actions" />
+      </div>
+    </header>
+
+    <div class="pnb">
+      <div
+        v-if="inDir && !(searching && queryScope === 0)"
+        class="tlb"
+      >
+        <nav
+          class="crumb"
+          aria-label="位置"
+        >
+          <span
+            v-if="currentSpace && !listing.path.length"
+            aria-current="location"
+          >{{ rootName }}</span>
+          <button
+            v-else
+            type="button"
+            class="cb"
+            @click="currentSpace ? openDir(spaceId) : go({ at: 'shared' })"
+          >
+            {{ rootName }}
+          </button>
+          <template v-if="trail.hidden.length">
+            <ImIcon
+              name="chevron-right"
+              :size="14"
+            />
+            <button
+              type="button"
+              class="cb"
+              :title="trail.hidden.map((p) => p.name).join(' / ')"
+              @click="openDir(spaceId, trail.hidden[trail.hidden.length - 1]!.id)"
+            >
+              …
+            </button>
+          </template>
+          <template
+            v-for="(item, i) in trail.shown"
+            :key="item.id"
+          >
+            <ImIcon
+              name="chevron-right"
+              :size="14"
+            />
+            <span
+              v-if="i === trail.shown.length - 1"
+              class="ell"
+              aria-current="location"
+              :title="item.name"
+            >{{ item.name }}</span>
+            <button
+              v-else
+              type="button"
+              class="cb ell"
+              :title="item.name"
+              @click="openDir(spaceId, item.id)"
+            >
+              {{ item.name }}
+            </button>
+          </template>
+        </nav>
+        <span class="fill" />
+        <label class="srch fs">
+          <ImIcon
+            name="search"
+            :size="16"
+          />
+          <span class="sr">搜索这个空间</span>
+          <input
+            :value="queryScope === spaceId ? query : ''"
+            type="search"
+            placeholder="搜索文件名和正文内容"
+            @input="setQuery(($event.target as HTMLInputElement).value, spaceId)"
+          >
+        </label>
+        <span class="sel">
+          <select
+            v-model="sort"
+            class="ipt ipt-sm"
+            aria-label="排序"
+            :disabled="searching"
+          >
+            <option
+              v-for="s in SORTS"
+              :key="s.value"
+              :value="s.value"
+            >{{ s.label }}</option>
+          </select>
+          <ImIcon
+            name="chevron-down"
+            :size="16"
+          />
+        </span>
+      </div>
+
+      <p
+        v-if="status === 'loading'"
+        class="ld"
+        role="status"
+      >
+        {{ searching ? '正在搜索…' : '正在读取…' }}
+      </p>
+      <div
+        v-else-if="status === 'failed'"
+        class="emp"
+        role="status"
+      >
+        <span class="empi"><ImIcon
+          :name="gone ? 'lock' : 'info'"
+          :size="28"
+        /></span>
+        <b>{{ failure }}</b>
+        <button
+          v-if="!gone && !searching"
+          type="button"
+          class="btn"
+          @click="refresh(false)"
+        >
+          重试
+        </button>
+      </div>
+      <div
+        v-else-if="!rows.length"
+        class="emp"
+      >
+        <span class="empi"><ImIcon
+          :name="empty.icon"
+          :size="28"
+        /></span>
+        <b>{{ empty.title }}</b>
+        <p v-if="empty.text">
+          {{ empty.text }}
+        </p>
+      </div>
+      <FileTable
+        v-else
+        :rows="rows"
+        :heads="heads"
+        :selected="detail?.entryId"
+        @enter="openDir($event.spaceId, $event.entryId)"
+        @pick="pick"
+        @open="pick"
+      >
+        <template #foot>
+          <span>{{ foot }}</span>
+          <button
+            v-if="more"
+            type="button"
+            class="btn btn-t btn-sm"
+            :disabled="loadingMore"
+            @click="loadNext"
+          >
+            加载更多
+          </button>
+        </template>
+      </FileTable>
+    </div>
+  </main>
+</template>
+
+<style scoped>
+.pnb > * {
+  flex: none;
+}
+.tlb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tlb .crumb {
+  flex: 0 1 auto;
+  font-size: 14px;
+  line-height: 22px;
+}
+.cb {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink3);
+}
+.cb:hover {
+  color: var(--link);
+}
+.fill {
+  flex: 1;
+}
+.srch.fs {
+  flex: 0 1 320px;
+  min-width: 200px;
+  height: 32px;
+}
+.tlb .sel {
+  flex: none;
+  width: 136px;
+}
+.tlb .sel select {
+  width: 100%;
+}
+.ld {
+  margin: 0;
+  padding: 48px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink3);
+}
+</style>

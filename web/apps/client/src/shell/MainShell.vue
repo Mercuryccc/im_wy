@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 主界面外壳（原型 frames.html 的桌面窗口）：标题栏 + 导航栏 + 二级栏 + 工作区（.sheet）。
- * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；个人设置；搜索页（左栏仍是会话列表）。
+ * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；文件库；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -11,6 +11,8 @@ import ImIcon from '../components/ImIcon.vue'
 import ContactsPane from '../contacts/ContactsPane.vue'
 import ContactsTree from '../contacts/ContactsTree.vue'
 import ConversationList from '../conversations/ConversationList.vue'
+import FilesNav from '../files/FilesNav.vue'
+import FilesPane from '../files/FilesPane.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { APP_VERSION } from '../client'
@@ -116,6 +118,7 @@ function openGroupSettings(convId: number): void {
         v-else-if="view === 'contacts'"
         @create-group="groupCreateOpen = true"
       />
+      <FilesNav v-else-if="view === 'files'" />
       <SettingsNav
         v-else
         :section="settingsSection as SettingsSection"
@@ -147,6 +150,7 @@ function openGroupSettings(convId: number): void {
           @close="closeSearch"
         />
         <ContactsPane v-else-if="view === 'contacts'" />
+        <FilesPane v-else-if="view === 'files'" />
         <SettingsPane v-else />
 
         <GroupSettingsDrawer
