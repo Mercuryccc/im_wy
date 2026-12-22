@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+type Blob struct {
+	ID            []byte
+	Sha256        sql.NullString
+	Size          int64
+	DekWrapped    []byte
+	ThumbBlobID   sql.NullString
+	ThumbStatus   string
+	PreviewBlobID sql.NullString
+	PreviewStatus sql.NullString
+	TextBlobID    sql.NullString
+	CreatedAt     time.Time
+}
+
 type Conversation struct {
 	ID int64
 	// direct、group、app、self
@@ -106,6 +119,23 @@ type Device struct {
 	LastSeenAt  sql.NullTime
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type File struct {
+	ID     int64
+	BlobID []byte
+	Name   string
+	Mime   string
+	// user、app
+	UploaderKind string
+	UploaderID   int64
+	// chat、space、notice、sticker、avatar、open
+	Purpose   string
+	ConvID    sql.NullInt64
+	SpaceID   sql.NullInt64
+	MsgID     sql.NullString
+	BoundAt   sql.NullTime
+	CreatedAt time.Time
 }
 
 type ForwardRequest struct {
@@ -210,6 +240,30 @@ type TaskDone struct {
 	TaskID []byte
 	Kind   string
 	DoneAt time.Time
+}
+
+type UploadSession struct {
+	ID       []byte
+	UserID   int64
+	Name     string
+	Sha256   []byte
+	Size     int64
+	Purpose  string
+	ConvID   sql.NullInt64
+	SpaceID  sql.NullInt64
+	ParentID sql.NullInt64
+	// challenge、uploading、completed
+	Status          string
+	ChallengeOffset sql.NullInt64
+	ChallengeLength sql.NullInt64
+	ChallengeNonce  sql.NullString
+	ChunkSize       int64
+	Received        []byte
+	BlobID          []byte
+	DekWrapped      []byte
+	FileID          sql.NullInt64
+	CreatedAt       time.Time
+	ExpiresAt       time.Time
 }
 
 type User struct {

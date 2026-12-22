@@ -1,0 +1,42 @@
+-- 文件、blob 和上传会话（server/internal/file）。
+
+-- name: InsertUpload :exec
+INSERT INTO upload_sessions (id, user_id, name, sha256, size, purpose, conv_id, space_id, parent_id, status,
+                             challenge_offset, challenge_length, challenge_nonce, chunk_size, received, blob_id,
+                             dek_wrapped, created_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetUpload :one
+SELECT * FROM upload_sessions WHERE id = ?;
+
+-- name: LockUpload :one
+-- 锁住会话行到事务结束：写位图、应答、完成时先拿它。
+SELECT * FROM upload_sessions WHERE id = ? FOR UPDATE;
+
+-- name: FindReusableUpload :one
+-- 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
+SELECT * FROM upload_sessions
+WHERE user_id = ? AND sha256 = ? AND size = ? AND purpose = ?
+  AND conv_id <=> sqlc.narg(conv_id) AND space_id <=> sqlc.narg(space_id) AND parent_id <=> sqlc.narg(parent_id)
+  AND status IN ('challenge', 'uploading') AND expires_at > sqlc.arg(now)
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: CountOpenUploads :one
+SELECT COUNT(*) FROM upload_sessions
+WHERE user_id = ? AND status IN ('challenge', 'uploading') AND expires_at > sqlc.arg(now);
+
+-- name: RenameUpload :exec
+UPDATE upload_sessions SET name = ? WHERE id = ?;
+
+-- name: SetUploadStatus :exec
+-- 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。
+UPDATE upload_sessions
+SET status = ?, challenge_offset = NULL, challenge_length = NULL, challenge_nonce = NULL
+WHERE id = ?;
+
+-- name: DeleteUpload :exec
+DELETE FROM upload_sessions WHERE id = ?;
+
+-- name: GetBlobBySHA :one
+SELECT * FROM blobs WHERE sha256 = ?;
