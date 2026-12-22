@@ -5,7 +5,8 @@
 //! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
 //! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
-//! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），开机自启（autostart）。
+//! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），右下角提醒、任务栏闪烁和未读角标（notify），
+//! 开机自启（autostart）。
 
 pub mod plugins;
 
@@ -19,6 +20,7 @@ pub fn run() {
         .manage(plugins::capture::CaptureState::default())
         .manage(plugins::store::LocalStore::default())
         .manage(plugins::tray::TrayState::default())
+        .manage(plugins::notify::NotifyState::default())
         .setup(|app| {
             // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
             let main = app
@@ -73,6 +75,10 @@ pub fn run() {
             plugins::tray::tray_action,
             plugins::popup::popup_show,
             plugins::popup::popup_hide,
+            plugins::notify::notify_show,
+            plugins::notify::notify_take,
+            plugins::notify::notify_attention,
+            plugins::notify::taskbar_badge,
             plugins::autostart::autostart_get,
             plugins::autostart::autostart_set,
             plugins::store::local_db_open,

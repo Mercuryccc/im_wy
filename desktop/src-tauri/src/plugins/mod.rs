@@ -8,8 +8,8 @@
 //! journal（上传记录）、download（下载时选择保存位置）是「截图、标注与桌面端文件集成」的正式实现。
 //! store（按账号开关本地加密库、DPAPI 保存库密钥和刷新令牌、远程擦除）和 localdb（本地库的表结构、读写、
 //! 地址表缓存、保留期清理和本地搜索）是「本地加密库、登录态与本地搜索」的正式实现。
-//! tray（托盘常驻和托盘菜单）、popup（托盘菜单、右下角提醒的小窗口）、autostart（开机自启）是
-//! 「托盘常驻、通知与开机自启」的正式实现。
+//! tray（托盘常驻和托盘菜单）、popup（托盘菜单、右下角提醒的小窗口）、notify（右下角提醒、任务栏闪烁和
+//! 未读角标）、autostart（开机自启）是「托盘常驻、通知与开机自启」的正式实现。
 
 pub mod autostart;
 pub mod capture;
@@ -18,6 +18,7 @@ pub mod files;
 pub mod hotkey;
 pub mod journal;
 pub mod localdb;
+pub mod notify;
 pub mod p2p;
 pub mod popup;
 pub mod store;
