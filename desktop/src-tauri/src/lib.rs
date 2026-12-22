@@ -5,7 +5,7 @@
 //! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
 //! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
-//! 「托盘常驻、通知与开机自启」：开机自启（autostart）。
+//! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），开机自启（autostart）。
 
 pub mod plugins;
 
@@ -18,6 +18,7 @@ pub fn run() {
         .manage(plugins::download::PendingDownloads::default())
         .manage(plugins::capture::CaptureState::default())
         .manage(plugins::store::LocalStore::default())
+        .manage(plugins::tray::TrayState::default())
         .setup(|app| {
             // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
             let main = app
@@ -45,16 +46,13 @@ pub fn run() {
             plugins::tray::start_keepalive(app.handle(), 25);
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label().starts_with(plugins::capture::LABEL_PREFIX) {
-                    // 遮罩窗口被 Alt + F4 关掉 = 取消截图，其他显示器上的一起关
-                    api.prevent_close();
-                    plugins::capture::close(window.app_handle());
-                } else {
-                    plugins::tray::on_window_event(window, event);
-                }
+        .on_window_event(|window, event| match event {
+            // 遮罩窗口被 Alt + F4 关掉 = 取消截图，其他显示器上的一起关
+            WindowEvent::CloseRequested { api, .. } if window.label().starts_with(plugins::capture::LABEL_PREFIX) => {
+                api.prevent_close();
+                plugins::capture::close(window.app_handle());
             }
+            _ => plugins::tray::on_window_event(window, event),
         })
         .invoke_handler(tauri::generate_handler![
             plugins::capture::capture_start,
@@ -69,6 +67,12 @@ pub fn run() {
             plugins::capture::capture_save,
             plugins::capture::capture_close,
             plugins::hotkey::hotkeys_set,
+            plugins::tray::tray_update,
+            plugins::tray::tray_info,
+            plugins::tray::tray_close_to_tray,
+            plugins::tray::tray_action,
+            plugins::popup::popup_show,
+            plugins::popup::popup_hide,
             plugins::autostart::autostart_get,
             plugins::autostart::autostart_set,
             plugins::store::local_db_open,
