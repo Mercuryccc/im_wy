@@ -174,7 +174,13 @@ const place = computed(() => {
         </dd>
         <dt>版本</dt>
         <dd class="num">
-          {{ version }}<slot name="versions" />
+          {{ version }}<button
+            type="button"
+            class="lk"
+            @click="dialog = { kind: 'versions', entry }"
+          >
+            历史版本
+          </button>
         </dd>
         <dt>位置</dt>
         <dd>

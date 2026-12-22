@@ -31,6 +31,7 @@ const groups = computed<Item[][]>(() => {
   const view: Item[] = []
   if (file) {
     view.push({ icon: 'download', label: '下载', run: () => download(file) })
+    view.push({ icon: 'history', label: '历史版本', run: () => (dialog.value = { kind: 'versions', entry }) })
     view.push({ icon: 'send-file', label: '发到会话', run: () => (dialog.value = { kind: 'send', file }) })
   }
   view.push({ icon: 'link', label: '复制链接', run: () => void copyLink(entry) })

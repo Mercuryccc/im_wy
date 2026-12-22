@@ -1,10 +1,10 @@
 /**
- * 对文件库里一个文件或文件夹能做的事：下载、复制链接、发到会话、新建、重命名、移动、删除，以及打开对应的弹窗。
+ * 对文件库里一个文件或文件夹能做的事：下载、复制链接、发到会话、新建、重命名、移动、删除、恢复，以及打开对应的弹窗。
  * 弹窗同时只有一个，放在 dialog 里，由 FilesDialogs.vue 显示。
  */
 import { computed, shallowRef } from 'vue'
 import { ApiError, conversationCaps, conversationTitle, spaceErrorText, type StoredConversation } from '@im/core'
-import type { FileRef, SpaceEntry } from '@im/protocol'
+import type { FileRef, Space, SpaceEntry } from '@im/protocol'
 import { im } from '../client'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
@@ -15,7 +15,10 @@ import { clearSelection, detail, refresh } from './state'
 export type FilesDialog =
   | { kind: 'send'; file: FileRef }
   | { kind: 'mkdir'; spaceId: number; parentId: number }
-  | { kind: 'rename' | 'move' | 'delete'; entry: SpaceEntry }
+  | { kind: 'rename'; entry: SpaceEntry }
+  | { kind: 'move' | 'delete' | 'versions' | 'purge'; entry: SpaceEntry }
+  | { kind: 'restore'; entry: SpaceEntry; suggested: string }
+  | { kind: 'empty-trash'; space: Space }
 
 export const dialog = shallowRef<FilesDialog>()
 
@@ -98,4 +101,31 @@ export function remove(entry: SpaceEntry): Promise<Refusal | undefined> {
     '已移到回收站',
     '没有删除成功，请重试',
   )
+}
+
+/** 把旧版本恢复为最新版本：新建一个版本，原来的版本都还在。 */
+export async function restoreVersion(entry: SpaceEntry, version: number): Promise<void> {
+  try {
+    const next = await im.spaces.restoreVersion(entry.space_id, entry.id, version)
+    toast(`已用第 ${version} 版恢复，成为第 ${next.version ?? 1} 版`, 'ok')
+    refresh()
+  } catch (e) {
+    toast(spaceErrorText(e, '没有恢复成功，请重试'), 'bad', 4000)
+  }
+}
+
+/** 从回收站恢复到原来的位置；那里已经有同名的，先问要不要换个名称。 */
+export async function restoreEntry(entry: SpaceEntry, name?: string): Promise<Refusal | undefined> {
+  const res = await change(() => im.spaces.restore(entry.space_id, entry.id, name), '已恢复', '没有恢复成功，请重试')
+  if (res?.suggested) dialog.value = { kind: 'restore', entry, suggested: res.suggested }
+  else if (res && !name) toast(res.problem, 'bad', 4000)
+  return res
+}
+
+export function purge(entry: SpaceEntry): Promise<Refusal | undefined> {
+  return change(() => im.spaces.purge(entry.space_id, entry.id), '已彻底删除', '没有删除成功，请重试')
+}
+
+export function emptyTrash(space: Space): Promise<Refusal | undefined> {
+  return change(() => im.spaces.emptyTrash(space.id), '回收站已清空', '没有清空成功，请重试')
 }

@@ -51,6 +51,8 @@ export const recentStatus = ref<LoadStatus>('loading')
 export const listing = shallowRef<Listing>(EMPTY)
 export const loadingMore = ref(false)
 export const sort = ref<SortKey>('updated_at')
+/** 每次刷新或收到变化就加一：回收站、历史版本自己取数据，跟着它重新取。 */
+export const revision = ref(0)
 
 /** 右侧详情里的目录项；status 为 loading 时 entry 是列表里的那一行，path、link 还没有。 */
 export const detail = shallowRef<{ status: LoadStatus; error: string; spaceId: number; entryId: number; entry?: SpaceEntry }>()
@@ -226,6 +228,7 @@ function load(quiet = false): void {
 
 /** 重新取左栏和正在看的内容；取不到时页面上的“重试”也用它。 */
 export function refresh(quiet = true): void {
+  revision.value++
   void loadSpaces()
   void loadShared()
   load(quiet)
@@ -288,6 +291,7 @@ export function onFilesPush(frame: Frame): void {
   if (!active.value) return
   if (evt.kind === EventSpaceUpdated) return refresh()
   const { space_id: spaceId, dir_ids: dirIds } = evt as SpaceEntriesChangedEvent
+  revision.value++
   const r = route.value
   // 已用容量随文件变化，但只有空间设置变了才推 space_updated，所以这里也重新取空间列表
   if (spaces.value.some((s) => s.id === spaceId)) void loadSpaces()
