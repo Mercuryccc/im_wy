@@ -220,6 +220,31 @@ func (q *Queries) GetUpload(ctx context.Context, id []byte) (UploadSession, erro
 	return i, err
 }
 
+const insertBlob = `-- name: InsertBlob :exec
+INSERT INTO blobs (id, sha256, size, dek_wrapped, thumb_status, created_at) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertBlobParams struct {
+	ID          []byte
+	Sha256      sql.NullString
+	Size        int64
+	DekWrapped  []byte
+	ThumbStatus string
+	CreatedAt   time.Time
+}
+
+func (q *Queries) InsertBlob(ctx context.Context, arg InsertBlobParams) error {
+	_, err := q.db.ExecContext(ctx, insertBlob,
+		arg.ID,
+		arg.Sha256,
+		arg.Size,
+		arg.DekWrapped,
+		arg.ThumbStatus,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertFile = `-- name: InsertFile :execlastid
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, space_id, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -342,6 +367,23 @@ func (q *Queries) LockUpload(ctx context.Context, id []byte) (UploadSession, err
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const markChunk = `-- name: MarkChunk :exec
+UPDATE upload_sessions
+SET received = ?, status = 'uploading', challenge_offset = NULL, challenge_length = NULL, challenge_nonce = NULL
+WHERE id = ?
+`
+
+type MarkChunkParams struct {
+	Received []byte
+	ID       []byte
+}
+
+// 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
+func (q *Queries) MarkChunk(ctx context.Context, arg MarkChunkParams) error {
+	_, err := q.db.ExecContext(ctx, markChunk, arg.Received, arg.ID)
+	return err
 }
 
 const renameUpload = `-- name: RenameUpload :exec

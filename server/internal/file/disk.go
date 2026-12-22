@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -126,3 +127,12 @@ func (d *Disk) uploadDir(id []byte) string {
 
 // RemoveUpload 删除上传会话的临时目录；目录不在时不算错误。
 func (d *Disk) RemoveUpload(id []byte) error { return os.RemoveAll(d.uploadDir(id)) }
+
+// RemoveBlob 删除 blob 文件；文件已经不在时不算错误。
+func (d *Disk) RemoveBlob(id BlobID) error {
+	err := os.Remove(d.blobPath(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
