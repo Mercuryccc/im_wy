@@ -155,6 +155,17 @@ func (q *Queries) CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]C
 	return items, nil
 }
 
+const countMessages = `-- name: CountMessages :one
+SELECT COUNT(*) FROM messages
+`
+
+func (q *Queries) CountMessages(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMessages)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUnread = `-- name: CountUnread :one
 SELECT COUNT(*)
 FROM messages
@@ -1048,6 +1059,71 @@ func (q *Queries) MessagesToIndex(ctx context.Context, ids [][]byte) ([]Messages
 	var items []MessagesToIndexRow
 	for rows.Next() {
 		var i MessagesToIndexRow
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.Kind,
+			&i.ContentText,
+			&i.CreatedAt,
+			&i.RecalledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messagesToReindex = `-- name: MessagesToReindex :many
+SELECT conv_id, seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
+FROM messages
+WHERE conv_id > ? OR (conv_id = ? AND seq > ?)
+ORDER BY conv_id, seq
+LIMIT ?
+`
+
+type MessagesToReindexParams struct {
+	AfterConv int64
+	AfterSeq  int64
+	Limit     int32
+}
+
+type MessagesToReindexRow struct {
+	ConvID      int64
+	Seq         int64
+	ID          []byte
+	SenderKind  string
+	SenderID    int64
+	Kind        string
+	ContentText string
+	CreatedAt   time.Time
+	RecalledAt  sql.NullTime
+}
+
+// 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
+func (q *Queries) MessagesToReindex(ctx context.Context, arg MessagesToReindexParams) ([]MessagesToReindexRow, error) {
+	rows, err := q.db.QueryContext(ctx, messagesToReindex,
+		arg.AfterConv,
+		arg.AfterConv,
+		arg.AfterSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessagesToReindexRow
+	for rows.Next() {
+		var i MessagesToReindexRow
 		if err := rows.Scan(
 			&i.ConvID,
 			&i.Seq,

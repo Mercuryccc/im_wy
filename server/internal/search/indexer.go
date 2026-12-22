@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/es"
 	"im/server/internal/im"
@@ -51,6 +52,7 @@ type Indexer struct {
 	q     *db.Queries
 	x     *Index
 	texts Texts
+	audit auth.Auditor // 操作日志；操作日志模块接入前写进服务日志
 	log   *slog.Logger
 }
 
@@ -59,12 +61,13 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, log *slog.Logger) *Indexer 
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, texts: texts, log: log}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, audit: auth.LogAuditor{Log: log}, log: log}
 }
 
-// RegisterTasks 登记搜索索引队列。
+// RegisterTasks 登记搜索索引队列和定时任务。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
 	reg.HandleBatch(task.QueueConfig{Name: queueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile)
+	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
 }
 
 // batch 是一批任务和它们要写的文档；owner[i] 是 docs[i] 属于第几个任务。

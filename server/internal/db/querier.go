@@ -20,6 +20,7 @@ type Querier interface {
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
 	CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result, error)
+	CountMessages(ctx context.Context) (int64, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
@@ -47,6 +48,8 @@ type Querier interface {
 	FilesToIndexByBlob(ctx context.Context, arg FilesToIndexByBlobParams) ([]FilesToIndexByBlobRow, error)
 	// 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。
 	FilesToIndexByMsgs(ctx context.Context, msgIds [][]byte) ([]FilesToIndexByMsgsRow, error)
+	// 重建索引时按 ID 顺序读全部已发出的聊天文件，从 after_id 之后取 n 条。
+	FilesToReindex(ctx context.Context, arg FilesToReindexParams) ([]FilesToReindexRow, error)
 	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
@@ -142,6 +145,8 @@ type Querier interface {
 	MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error)
 	// 要写进搜索索引的消息。
 	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)
+	// 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
+	MessagesToReindex(ctx context.Context, arg MessagesToReindexParams) ([]MessagesToReindexRow, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)
