@@ -200,7 +200,7 @@ func TestExtractTextTask(t *testing.T) {
 	empty := upload("空.txt", []byte("\n"))
 	run(empty, false)
 	if st, text := status(empty); st != textReady || text.Valid {
-		t.Errorf("纯文本 = %s %v", st, text.Valid)
+		t.Errorf("只有空白的文本 = %s %v，应为 ready 且不存正文", st, text.Valid)
 	}
 	bad := upload("坏.pdf", []byte("%PDF-1.4 坏的"))
 	run(bad, true)

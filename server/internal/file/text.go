@@ -116,7 +116,7 @@ func (s *Service) extractText(ctx context.Context, id BlobID, isPDF bool, begin 
 	case bad.error != nil:
 		s.log.WarnContext(ctx, "extract text failed", "blob", hex.EncodeToString(id[:]), "err", bad.error)
 		return q.SetText(ctx, db.SetTextParams{TextStatus: textFailed, ID: id[:]})
-	case len(text) == 0: // 没有文字（如扫描件）
+	case len(bytes.TrimSpace(text)) == 0: // 没有文字（如扫描件），只有空白也算
 		return q.SetText(ctx, db.SetTextParams{TextStatus: textReady, ID: id[:]})
 	}
 	out, wrapped, err := s.disk.PutBlob(text)

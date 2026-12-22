@@ -641,7 +641,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 读写磁盘、数据库出错时由任务框架分级重试，仍失败进死信，这时 `thumb_status` 停在 `pending`，在后台重新投递后再生成。
 - 正文抽取任务（im-worker 的队列 `file.text`，同时处理 1 个，每个最长 2 分钟），给「服务端搜索」检索文件内容，客户端看不到：
   - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件由「公告与文件库 · 公告、文件库与 Office 预览」转换后再抽取。
-  - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件）时也是 `ready`，`text_blob_id` 为空。
+  - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件，只有空白也算）时也是 `ready`，`text_blob_id` 为空。
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
   - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、加了密码、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker。子进程的错误输出不收，免得文件内容进日志。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
