@@ -41,11 +41,12 @@ const emit = defineEmits<{
   resend: [vm: MessageVM]
   remind: [vm: MessageVM]
   locate: [seq: number | undefined, msgId: string]
+  preview: [vm: MessageVM]
   /** 存入文件库。 */
   store: [vm: MessageVM]
   /** 点了正文里的网址：本服务器的文件库地址在应用内打开。 */
   openLink: [e: MouseEvent, href: string]
-  /** 由后续交付项接入的功能（转发、多选、文件预览）。 */
+  /** 由后续交付项接入的功能（转发、多选）。 */
   pending: [label: string]
   openImage: [vm: MessageVM]
   download: [vm: MessageVM]
@@ -209,7 +210,7 @@ async function copy(): Promise<void> {
             :sending="vm.state === 'sending'"
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
-            @preview="emit('pending', '文件预览')"
+            @preview="emit('preview', vm)"
             @store="emit('store', vm)"
           />
         </template>
@@ -609,7 +610,7 @@ async function copy(): Promise<void> {
             :sending="false"
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
-            @preview="emit('pending', '文件预览')"
+            @preview="emit('preview', vm)"
             @store="emit('store', vm)"
           />
         </template>

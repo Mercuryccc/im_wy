@@ -38,11 +38,13 @@ import {
   type SearchTimeRange,
   type StoredConversation,
   type StoredMessage,
+  previewKind,
 } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { go } from '../files/state'
 import { downloadFile } from '../im/transfers'
+import { openPreview } from '../preview/state'
 import {
   aiAppId,
   avatarOf,
@@ -863,6 +865,14 @@ function clearKeyword(): void {
                     </span>
                   </span>
                   <span class="fa">
+                    <button
+                      v-if="previewKind(row.hit.file.name ?? '') !== 'none'"
+                      type="button"
+                      class="btn btn-sm"
+                      @click="openPreview({ file: row.hit.file, info: row.meta })"
+                    >
+                      预览
+                    </button>
                     <button
                       type="button"
                       class="btn btn-sm"

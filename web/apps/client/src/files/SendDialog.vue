@@ -19,6 +19,12 @@ const list = computed(() => {
   const k = keyword.value.trim().toLowerCase()
   return k ? sendTargets.value.filter((c) => conversationTitle(c).toLowerCase().includes(k)) : sendTargets.value
 })
+
+function send(): void {
+  if (!picked.value) return
+  emit('close')
+  void sendToConv(props.file, picked.value)
+}
 </script>
 
 <template>
@@ -27,7 +33,7 @@ const list = computed(() => {
     confirm-text="发送"
     :disabled="!picked"
     @cancel="emit('close')"
-    @confirm="picked && sendToConv(props.file, picked)"
+    @confirm="send"
   >
     <label class="ipt ipw">
       <ImIcon

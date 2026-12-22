@@ -1,12 +1,12 @@
 <script setup lang="ts">
 /** 一个文件或文件夹的“更多操作”菜单；没有写权限时只有查看类的操作。 */
 import { computed, ref } from 'vue'
-import { spaceCaps } from '@im/core'
+import { previewKind, spaceCaps } from '@im/core'
 import type { SpaceEntry } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import type { IconName } from '../components/icons'
-import { copyLink, dialog, download } from './actions'
+import { copyLink, dialog, download, preview } from './actions'
 import { spaces } from './state'
 
 const props = defineProps<{
@@ -31,6 +31,7 @@ const groups = computed<Item[][]>(() => {
   const { file } = entry
   const view: Item[] = []
   if (file) {
+    if (previewKind(entry.name) !== 'none') view.push({ icon: 'eye', label: '在线预览', run: () => preview(entry) })
     view.push({ icon: 'download', label: '下载', run: () => download(file) })
     view.push({ icon: 'history', label: '历史版本', run: () => (dialog.value = { kind: 'versions', entry }) })
     view.push({ icon: 'send-file', label: '发到会话', run: () => (dialog.value = { kind: 'send', file }) })

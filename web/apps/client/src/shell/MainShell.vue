@@ -21,6 +21,8 @@ import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
 import FeedbackHost from './FeedbackHost.vue'
+import FilePreview from '../preview/FilePreview.vue'
+import { target as previewing } from '../preview/state'
 import NavRail from './NavRail.vue'
 import TitleBar from './TitleBar.vue'
 import {
@@ -152,6 +154,8 @@ function openGroupSettings(convId: number): void {
         <ContactsPane v-else-if="view === 'contacts'" />
         <FilesView v-else-if="view === 'files'" />
         <SettingsPane v-else />
+
+        <FilePreview v-if="previewing" />
 
         <GroupSettingsDrawer
           v-if="settingsFor"

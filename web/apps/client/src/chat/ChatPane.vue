@@ -97,6 +97,7 @@ import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
+import { openPreview } from '../preview/state'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 
 const conv = activeConversation
@@ -446,6 +447,11 @@ function openImage(vm: MessageVM): void {
   viewer.value = { images: list.map((r) => r.file!), start }
 }
 
+/** 在线预览文件消息：标题下面写会话和发送人。 */
+function onPreview(vm: MessageVM): void {
+  if (vm.file && conv.value) openPreview({ file: vm.file, info: conversationTitle(conv.value) })
+}
+
 /** 正在选存到文件库哪里的文件。 */
 const saving = shallowRef<MessageFile>()
 
@@ -618,6 +624,7 @@ function openTransferConv(id: number): void {
               @resend="(vm) => resend(convId, vm.key)"
               @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
+              @preview="onPreview"
               @store="(vm) => (saving = vm.file)"
               @open-link="openLink"
               @pending="pending"

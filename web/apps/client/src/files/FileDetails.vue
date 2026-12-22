@@ -9,7 +9,7 @@ import ImIcon from '../components/ImIcon.vue'
 import { imageEntry, loadImage } from '../im/images'
 import { meId } from '../im/session'
 import EntryMenu from './EntryMenu.vue'
-import { copyLink, dialog, download } from './actions'
+import { copyLink, dialog, download, preview } from './actions'
 import { fileTime } from './rows'
 import { clearSelection, detail, openDir, shared, spaces } from './state'
 
@@ -125,7 +125,16 @@ const place = computed(() => {
           </div>
         </div>
         <div class="pvf">
-          <slot name="preview" />
+          <button
+            type="button"
+            class="btn btn-sm"
+            @click="preview(entry)"
+          >
+            <ImIcon
+              name="eye"
+              :size="14"
+            />在线预览
+          </button>
           <small>{{ kind === 'office' ? '在服务器上转换后浏览，不下载到本机' : '直接浏览，不下载到本机' }}</small>
         </div>
       </div>

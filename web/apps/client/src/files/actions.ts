@@ -3,14 +3,16 @@
  * 弹窗同时只有一个，放在 dialog 里，由 FilesDialogs.vue 显示。
  */
 import { computed, shallowRef } from 'vue'
-import { ApiError, conversationCaps, conversationTitle, spaceErrorText, type StoredConversation } from '@im/core'
+import { ApiError, conversationCaps, conversationTitle, spaceErrorText, spaceTitle, type StoredConversation } from '@im/core'
 import type { FileRef, Space, SpaceEntry } from '@im/protocol'
 import { im } from '../client'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
 import { convEntries, meId } from '../im/session'
 import { downloadFile, messageSender } from '../im/transfers'
-import { clearSelection, detail, refresh } from './state'
+import { openPreview } from '../preview/state'
+import { fileTime } from './rows'
+import { clearSelection, detail, refresh, spaces } from './state'
 
 export type FilesDialog =
   | { kind: 'send'; file: FileRef }
@@ -28,6 +30,18 @@ export function closeDialog(): void {
 
 export function download(file: FileRef | undefined): void {
   if (file) void downloadFile({ id: file.id, name: file.name ?? '文件', size: file.size ?? 0 })
+}
+
+/** 在线预览：标题下面写在哪个空间、谁什么时候改的。 */
+export function preview(entry: SpaceEntry): void {
+  if (!entry.file) return
+  const space = spaces.value.find((s) => s.id === entry.space_id)
+  const changed = `${entry.updated_by.display_name} ${fileTime(entry.updated_at)} 修改`
+  openPreview({
+    file: entry.file,
+    version: `第 ${entry.version ?? 1} 版`,
+    info: [space ? spaceTitle(space, meId.value) : '', changed].filter(Boolean).join(' · '),
+  })
 }
 
 /** 复制链接：地址由服务端给出，只有详情里有，列表里的行要先取一次。 */
