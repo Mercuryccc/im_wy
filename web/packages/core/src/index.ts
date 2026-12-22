@@ -38,6 +38,16 @@ export {
 export type { MessageFile, UploadView } from './media'
 export { FileApi } from './file-api'
 export { SpaceApi } from './space-api'
+export { NoticeApi } from './notice-api'
+export {
+  isNoticeGone,
+  nextRemindAt,
+  noticeErrorText,
+  noticeScopeLabel,
+  noticeScopeText,
+  readPercent,
+  unreadNames,
+} from './notices'
 export {
   SPACE_NAME_MAX,
   countText,

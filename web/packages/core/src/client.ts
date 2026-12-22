@@ -19,6 +19,7 @@ import { FileApi } from './file-api'
 import { OrgApi } from './org-api'
 import { ApiError, RestClient } from './rest'
 import { SearchApi } from './search-api'
+import { NoticeApi } from './notice-api'
 import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
 import { WsTransport, type KickedInfo, type WsStatus } from './ws'
@@ -102,6 +103,7 @@ export interface ImClient {
   readonly files: FileApi
   /** 文件库接口（空间、目录、历史版本、共享、回收站）。 */
   readonly spaces: SpaceApi
+  readonly notices: NoticeApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
   logout(): Promise<void>
@@ -341,6 +343,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     search: new SearchApi(rest),
     files: new FileApi(rest),
     spaces: new SpaceApi(rest),
+    notices: new NoticeApi(rest),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
