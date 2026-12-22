@@ -40,6 +40,19 @@ describe('RestClient', () => {
     await expect(rest.get('/missing')).rejects.toBeInstanceOf(ApiError)
   })
 
+  it('接口响应不走浏览器缓存；头像等二进制资源按服务端的缓存头', async () => {
+    const seen: Array<RequestCache | undefined> = []
+    const rest = new RestClient({
+      fetcher: async (_, init) => {
+        seen.push(init?.cache)
+        return Response.json({})
+      },
+    })
+    await rest.get('/notices/86')
+    await rest.blob('/users/9/avatar')
+    expect(seen).toEqual(['no-store', undefined])
+  })
+
   it('JSON 请求体带 Content-Type，二进制请求体（头像）用调用方给的类型；204 返回 undefined', async () => {
     const noContent = () => new Response(null, { status: 204 })
     const { calls, fetcher } = recorder({
