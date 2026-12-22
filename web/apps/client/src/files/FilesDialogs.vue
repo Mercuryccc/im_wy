@@ -3,9 +3,11 @@
 import { computed, ref, watch } from 'vue'
 import { spaceTitle } from '@im/core'
 import ImDialog from '../components/ImDialog.vue'
+import MembersDialog from './MembersDialog.vue'
 import MoveDialog from './MoveDialog.vue'
 import NameDialog from './NameDialog.vue'
 import SendDialog from './SendDialog.vue'
+import ShareDialog from './ShareDialog.vue'
 import VersionsDrawer from './VersionsDrawer.vue'
 import { meId } from '../im/session'
 import { closeDialog, dialog, emptyTrash, purge, remove, restoreEntry, type Refusal } from './actions'
@@ -89,6 +91,14 @@ async function onConfirm(): Promise<void> {
     v-else-if="dialog?.kind === 'move'"
     :entry="dialog.entry"
     @close="closeDialog"
+  />
+  <ShareDialog
+    v-else-if="dialog?.kind === 'share'"
+    :entry="dialog.entry"
+  />
+  <MembersDialog
+    v-else-if="dialog?.kind === 'members'"
+    :space="dialog.space"
   />
   <VersionsDrawer
     v-else-if="dialog?.kind === 'versions'"

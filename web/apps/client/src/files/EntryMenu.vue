@@ -7,6 +7,7 @@ import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import type { IconName } from '../components/icons'
 import { copyLink, dialog, download } from './actions'
+import { spaces } from './state'
 
 const props = defineProps<{
   entry: SpaceEntry
@@ -35,6 +36,10 @@ const groups = computed<Item[][]>(() => {
     view.push({ icon: 'send-file', label: '发到会话', run: () => (dialog.value = { kind: 'send', file }) })
   }
   view.push({ icon: 'link', label: '复制链接', run: () => void copyLink(entry) })
+  // 只有自己个人空间里的文件夹能共享给指定的人
+  if (entry.kind === 'dir' && spaces.value.some((s) => s.id === entry.space_id && s.kind === 'personal')) {
+    view.push({ icon: 'share', label: entry.share_count ? '共享设置' : '共享给同事', run: () => (dialog.value = { kind: 'share', entry }) })
+  }
   if (!spaceCaps(props.perm).write) return [view]
   return [
     view,
