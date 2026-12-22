@@ -6,7 +6,7 @@ import type { SpaceEntry } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
 import { mkdir, rename, type Refusal } from './actions'
 
-const props = defineProps<{ target: { kind: 'mkdir'; spaceId: number; parentId: number } | { kind: 'rename' | 'move' | 'delete'; entry: SpaceEntry } }>()
+const props = defineProps<{ target: { kind: 'mkdir'; spaceId: number; parentId: number } | { kind: 'rename'; entry: SpaceEntry } }>()
 const emit = defineEmits<{ close: [] }>()
 
 const old = props.target.kind === 'mkdir' ? '' : props.target.entry.name
