@@ -3,13 +3,14 @@
  * 文件库主区（原型 Files）：空间或文件夹的内容、最近使用、共享给我、搜索结果。
  * 有没有写权限以目录列表返回的 my_perm 为准：没有时不显示任何修改入口。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { countText, formatTotal, spaceCaps, spaceNote, spaceTitle } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import type { IconName } from '../components/icons'
 import { meId, names } from '../im/session'
 import EntryMenu from './EntryMenu.vue'
 import FileTable from './FileTable.vue'
+import SpaceUploadCard from './SpaceUploadCard.vue'
 import { dialog } from './actions'
 import { crumbs, entryRow, hitRow, recentRow, sharedRow, type FileRow } from './rows'
 import { query, queryScope, result, searchMore, searching, setQuery } from './search'
@@ -33,6 +34,7 @@ import {
   spaces,
   type SortKey,
 } from './state'
+import { spaceUploads, uploadTo } from './uploads'
 
 const SORTS: Array<{ value: SortKey; label: string }> = [
   { value: 'updated_at', label: '按修改时间' },
@@ -63,6 +65,13 @@ const head = computed<{ title: string; note: string }>(() => {
 /** 当前目录里能不能修改：以目录返回的权限为准，搜索结果和汇总列表里不修改。 */
 const canWrite = computed(() => inDir.value && !searching.value && listing.value.status === 'ready' && spaceCaps(listing.value.perm).write)
 const dirId = computed(() => (route.value.at === 'dir' ? route.value.dirId : 0))
+const picker = ref<HTMLInputElement>()
+
+function onPicked(): void {
+  const files = [...(picker.value?.files ?? [])]
+  if (picker.value) picker.value.value = ''
+  if (files.length) void uploadTo(spaceId.value, dirId.value, files)
+}
 
 const trail = computed(() => crumbs(listing.value.path))
 
@@ -101,7 +110,7 @@ const empty = computed<{ icon: IconName; title: string; text: string }>(() => {
   if (searching.value) return { icon: 'search', title: '没有找到文件', text: '换个关键词试试；回收站里的文件搜不到' }
   if (route.value.at === 'recent') return { icon: 'history', title: '还没有文件', text: '你能打开的文件有修改后会列在这里' }
   if (route.value.at === 'shared') return { icon: 'share', title: '还没有人共享文件夹给你', text: '同事共享个人空间里的文件夹后会列在这里' }
-  return { icon: 'folder', title: '这里还没有文件', text: '' }
+  return { icon: 'folder', title: '这里还没有文件', text: canWrite.value ? '点右上角的“上传”放第一个文件' : '' }
 })
 
 const foot = computed(() => {
@@ -149,6 +158,25 @@ function loadNext(): void {
               :size="16"
             />新建文件夹
           </button>
+          <button
+            type="button"
+            class="btn btn-p"
+            @click="picker?.click()"
+          >
+            <ImIcon
+              name="upload"
+              :size="16"
+            />上传
+          </button>
+          <input
+            ref="picker"
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabindex="-1"
+            @change="onPicked"
+          >
         </template>
       </div>
     </header>
@@ -316,6 +344,12 @@ function loadNext(): void {
           </button>
         </template>
       </FileTable>
+
+      <SpaceUploadCard
+        v-for="u in spaceUploads"
+        :key="u.snapshot.id"
+        :upload="u"
+      />
     </div>
   </main>
 </template>
