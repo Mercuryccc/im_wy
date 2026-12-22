@@ -42,6 +42,12 @@ export function fileTime(iso: string | undefined): string {
   return day === '今天' || day === '昨天' ? `${day} ${formatClock(ms)}` : day
 }
 
+/** 回收站里离彻底删除还有多久：不足一天的按“不到 1 天”。 */
+export function daysLeft(iso: string, now = Date.now()): string {
+  const days = Math.floor((Date.parse(iso) - now) / 86_400_000)
+  return days >= 1 ? `${days} 天后` : '不到 1 天'
+}
+
 function badgeOf(name: string, mime?: string): FileRow['badge'] {
   const { cls, label } = fileBadge(name, mime)
   return { cls: cls || 'oth', label }
