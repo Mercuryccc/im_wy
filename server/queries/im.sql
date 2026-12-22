@@ -252,3 +252,15 @@ INSERT INTO forward_requests (user_id, id, digest, response, created_at) VALUES 
 SELECT conv_id, seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
 FROM messages
 WHERE id IN (sqlc.slice(ids));
+
+-- name: SearchScope :many
+-- 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
+SELECT conv_id, joined_seq FROM conversation_members WHERE user_id = ? AND status = 'active';
+
+-- name: SearchableMessages :many
+-- 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
+SELECT sqlc.embed(m)
+FROM messages m
+JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = sqlc.arg(user_id)
+WHERE m.id IN (sqlc.slice(ids)) AND cm.status = 'active' AND m.seq > cm.joined_seq
+  AND m.recalled_at IS NULL AND m.kind <> 'system';
