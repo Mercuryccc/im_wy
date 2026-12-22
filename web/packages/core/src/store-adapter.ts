@@ -1,10 +1,11 @@
 /**
  * 存储适配接口（同步引擎交付项）：保存会话、消息、已读位置、联系人。
  *
- * 浏览器端用内存实现（计划禁止浏览器端把消息写进本地存储）；桌面端的
- * SQLCipher 实现由「本地加密库、登录态与本地搜索」（im-desktop-store）交付。
+ * 浏览器端用内存实现（计划禁止浏览器端把消息写进本地存储）；桌面端经 Tauri 命令读写 SQLCipher 本地库
+ * （desktop-store.ts，「本地加密库、登录态与本地搜索」）。
  * 实现必须保证：同一会话内消息按 (hlc, id) 有序可取；read_seq 只增不减由引擎负责。
  */
+import type { P2PPeer, P2PPeerRef } from '@im/protocol'
 import type { compareMessageOrder } from './hlc'
 
 /** 会话对象（docs/api/http/convs.md「会话对象」的客户端缓存子集 + 本地状态）。 */
@@ -69,6 +70,9 @@ export interface StoredContact {
   pinyin?: string
 }
 
+/** 地址表缓存的一项（offline.md「地址表」）；降级直连用，按 device_id 区分。 */
+export type StoredPeer = P2PPeer
+
 export interface SyncStore {
   // 会话
   putConversation(conv: StoredConversation): Promise<void>
@@ -92,8 +96,16 @@ export interface SyncStore {
   // 联系人
   putContacts(contacts: StoredContact[]): Promise<void>
   listContacts(): Promise<StoredContact[]>
-  /** 登出或远程擦除时清空（远程擦除由 client 层触发）。 */
+  // 地址表缓存（写入时机由降级模式的交付项决定）
+  /** 全量：整体替换（收齐全部分帧后再调）。 */
+  replacePeers(peers: StoredPeer[]): Promise<void>
+  /** 增量：新增或有变化的按 device_id 覆盖，removed 里的删掉。 */
+  updatePeers(peers: StoredPeer[], removed: P2PPeerRef[]): Promise<void>
+  listPeers(): Promise<StoredPeer[]>
+  /** 清空（浏览器端退出登录时）。 */
   clear(): Promise<void>
+  /** 持久化的实现（桌面端）退出登录时只关库、不清空；有这个方法时引擎 stop() 调它而不调 clear()。 */
+  close?(): Promise<void>
 }
 
 /** 内存实现：浏览器端使用；排序依赖 (hlc, id)（import 自 hlc.ts 的 compareMessageOrder）。 */
@@ -104,6 +116,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
   const readSeqs = new Map<number, { readSeq: number; unread?: number }>()
   const memberReads = new Map<number, MemberRead[]>()
   let contacts: StoredContact[] = []
+  const peers = new Map<string, StoredPeer>()
 
   function sorted(convId: number): StoredMessage[] {
     let list = messages.get(convId)
@@ -177,6 +190,17 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
     async listContacts() {
       return contacts
     },
+    async replacePeers(list) {
+      peers.clear()
+      for (const p of list) peers.set(p.device_id, p)
+    },
+    async updatePeers(list, removed) {
+      for (const p of list) peers.set(p.device_id, p)
+      for (const r of removed) peers.delete(r.device_id)
+    },
+    async listPeers() {
+      return [...peers.values()]
+    },
     async clear() {
       convs.clear()
       messages.clear()
@@ -184,6 +208,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
       readSeqs.clear()
       memberReads.clear()
       contacts = []
+      peers.clear()
     },
   }
 }
