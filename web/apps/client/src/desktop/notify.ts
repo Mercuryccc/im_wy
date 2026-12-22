@@ -58,6 +58,23 @@ function drawBadge(count: number): Uint8Array {
   return new Uint8Array(g.getImageData(0, 0, BADGE, BADGE).data.buffer)
 }
 
+/** 个人设置「看看效果」：弹一张示例提醒（点开只叫出主窗口）。 */
+export function previewNotify(): void {
+  const card: NotifyCard = {
+    key: `preview:${Date.now()}`,
+    convId: 0,
+    title: '示例提醒',
+    body: '新消息会这样显示在屏幕右下角，点开跳到那条消息，单聊还能直接回复',
+    initial: '示',
+    color: 'var(--bl)',
+    group: true,
+    time: hhmm(new Date()),
+    reply: false,
+    strong: false,
+  }
+  void invoke('notify_show', { card }).catch(() => undefined)
+}
+
 function showMain(): void {
   void invoke('tray_action', { id: 'open' }).catch(() => undefined)
 }
@@ -86,7 +103,7 @@ export function installNotify(): void {
   }
   void listen<NotifyOpen>('notify://open', (o) => {
     showMain()
-    void locateMessage(o.convId, o.seq, o.msgId)
+    if (o.convId) void locateMessage(o.convId, o.seq, o.msgId)
   }).catch(() => undefined)
   void listen<NotifyReply>('notify://reply', (r) => void reply(r)).catch(() => undefined)
   void listen('notify://settings', () => {
