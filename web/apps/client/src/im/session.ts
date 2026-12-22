@@ -22,6 +22,7 @@ import {
   isConvActive,
   messageSummary,
   messageTime,
+  parseAppLink,
   senderLabel,
   systemMessageText,
   type ConvCaps,
@@ -41,7 +42,7 @@ import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
 import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
 
-export type View = 'messages' | 'contacts' | 'settings' | 'search'
+export type View = 'messages' | 'contacts' | 'files' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
@@ -75,6 +76,8 @@ export const activeConvId = ref(0)
 export const activeMessages = shallowRef<StoredMessage[]>([])
 /** 个人设置里选中的分类（地址栏 #/settings/appear）。 */
 export const settingsSection = ref('profile')
+/** 文件库页的位置（地址栏 #/files/ 后面的部分，见 files/route.ts）。 */
+export const filesPath = ref('')
 /** 当前会话的成员（含角色）与已读快照；单聊、群聊在会话中时才有。 */
 const meta = reactive<{ members: ConvMember[]; reads: ConvMemberRead[]; hasMore: boolean }>({ members: [], reads: [], hasMore: true })
 /** 本人发的文字消息原文：撤回后“重新编辑”用，只在本机内存里保留。 */
@@ -982,7 +985,15 @@ function onVisibility(): void {
   }
 }
 
-// ---- 地址栏（#/messages/1024、#/contacts、#/settings/appear、#/search/1024?q=评审）：刷新后回到原处，也能直接点链接 ----
+// ---- 地址栏（#/messages/1024、#/contacts、#/files/3/880、#/settings/appear、#/search/1024?q=评审）：刷新后回到原处，也能直接点链接 ----
+
+/** 直接用浏览器打开复制的文件库链接（https://<服务器>/spaces/3/entries/901）：换成页面内的地址，登录后停在那里。 */
+function takeAppLink(): void {
+  const link = parseAppLink(location.pathname, location.origin)
+  if (link?.kind === 'space') history.replaceState(null, '', `/#/files/${link.spaceId}/entry/${link.entryId}`)
+}
+
+takeAppLink()
 
 /** 上一次自己写下或从地址栏读到的 hash：地址栏被别人改了（还没等到 hashchange）时不去覆盖它。 */
 let knownHash = location.hash
@@ -996,6 +1007,9 @@ function readHash(): void {
     // 带会话 ID 时由 openConversation 负责切回消息页，免得先把上一个会话声明一遍
     if (id) void openConversation(id)
     else view.value = 'messages'
+  } else if (parts[0] === 'files') {
+    filesPath.value = parts.slice(1).join('/')
+    view.value = 'files'
   } else if (parts[0] === 'contacts' || parts[0] === 'settings') view.value = parts[0]
   else if (parts[0] === 'search') {
     searchConvId.value = id || 0
@@ -1007,6 +1021,7 @@ function readHash(): void {
 
 function writeHash(): void {
   let sub = view.value === 'messages' ? String(activeConvId.value || '') : view.value === 'settings' ? settingsSection.value : ''
+  if (view.value === 'files') sub = filesPath.value
   if (view.value === 'search') sub = searchConvId.value ? String(searchConvId.value) : ''
   const q = view.value === 'search' && searchKeyword.value ? `?q=${encodeURIComponent(searchKeyword.value)}` : ''
   const hash = `#/${view.value}${sub ? `/${sub}` : ''}${q}`
@@ -1019,7 +1034,7 @@ function writeHash(): void {
   knownHash = hash
 }
 
-watch([view, activeConvId, settingsSection, searchConvId, searchKeyword], writeHash)
+watch([view, activeConvId, settingsSection, filesPath, searchConvId, searchKeyword], writeHash)
 window.addEventListener('hashchange', readHash)
 view.value = 'messages'
 readHash()
