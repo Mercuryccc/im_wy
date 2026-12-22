@@ -30,6 +30,7 @@ type Querier interface {
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	DeleteAvatarFile(ctx context.Context, id int64) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
@@ -46,6 +47,7 @@ type Querier interface {
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
+	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
 	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
@@ -116,6 +118,8 @@ type Querier interface {
 	// 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
 	MarkChunk(ctx context.Context, arg MarkChunkParams) error
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
+	// 记下本人的文件被用掉的时间（表情加进收藏、换上头像），免得按“上传后 7 天没用掉”删除。
+	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
 	// 名称是能生成缩略图的图片、blob 还没安排过缩略图时改为 pending（同一内容只生成一次）。

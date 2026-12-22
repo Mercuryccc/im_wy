@@ -643,6 +643,8 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
 - `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；其他类型按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
 - 「在消息里使用文件」：`msg.send` 的图片、文件、表情（检查顺序见 [../ws.md](../ws.md#实现说明)）和转发（见 [convs.md](convs.md#实现说明)）都已接上；“发到会话”“存入文件库”由「公告与文件库 · 公告、文件库与 Office 预览」接上。
+- 头像：用途为 `avatar` 的文件记录由 [org.md](org.md#put-apiv1orgmeavatar) 的上传头像接口经 `server/internal/file` 的 `SaveAvatar` 建立，同一内容不重复存储，建立时就记下 `bound_at`；换下来的记录由 org 删除。头像不生成缩略图，也不能经本文的接口访问（`not_found`）。
+- 表情加进收藏、换上头像时给本人的文件记录记下 `bound_at`，所以「无人引用的文件」只会删上传后 7 天还没用掉的。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：见「缩略图任务」；完成上传的响应里图片一般是 `pending`，客户端先显示占位，稍后再取缩略图。
