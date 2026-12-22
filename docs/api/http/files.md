@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`）有了真实实现，见「实现说明」；其余是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。
@@ -595,7 +595,36 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - **Office 转换进度**：只给 `queued`、`converting`，客户端每 3 秒查一次（Gotenberg 不提供百分比）。
 - **类型白名单下没有扩展名的文件**：拒绝。
 
+## 实现说明
+
+- 数据存放（`server/internal/file`，`imserver migrate` 建表）：blobs、files、upload\_sessions，按技术设计「数据模型」建，另有几处技术设计没写的：
+  - upload\_sessions 补 `blob_id`、`dek_wrapped`：创建上传时就定好将来的 blob ID 和数据密钥，块一到就按它在 blob 里的位置加密写盘，完成时只需拼接、不再重新加密；补 `challenge_offset`、`challenge_length`、`challenge_nonce` 存秒传挑战，`chunk_size` 存创建时的分块大小；
+  - blobs 补 `thumb_status`，缩略图任务接上之前一律是 `none`。
+- 数据目录由环境变量 `IM_DATA_DIR` 指定（默认 `/data`），im-server 和 im-worker 共用：`keys/kek` 是主密钥，`tmp/` 放上传中的块，`blobs/` 放加密后的文件。
+  - 主密钥是 base64 写的 32 字节，由 `imctl install` 生成。文件不存在时 im-server 拒绝启动，不会自己生成。
+  - 每个 blob 有自己的 32 字节数据密钥，用主密钥以 AES-256-GCM 包装后存在 blobs 里。
+  - 文件按 1 MB 分段，每段 AES-256-GCM 加密，存为 12 字节随机数、密文、16 字节校验标签。附加数据是 blob ID、段序号和是否最后一段，所以段被改动、调换、截断或挪到别的 blob，解密都会失败。
+- 文件策略：后台的文件管控由「管理后台与审计 · 管理后台接口」接上，在那之前一律用默认值（4 GB、黑名单、名单为空）。
+- `POST /api/v1/files/uploads`：
+  - 按参数、频率、大小和类型、目标权限、取回原会话、未完成会话数的顺序检查。
+  - 用途 `space` 一律回 `not_found`，`notice` 一律回 `forbidden`，等「公告与文件库 · 公告、文件库与 Office 预览」接上。
+  - 只有大小也相同时才出秒传挑战；区间在文件里随机取，长度是文件大小和 1 MB 中较小的那个。
+- `POST …/proof`：
+  - 答对后再查一次策略和目标权限；这时已没有权限的不建文件记录，挑战保留。
+  - 已经不是 `challenge` 状态（答过、开始传块或已完成）的回 `conflict`。
+- `PUT …/chunks/{index}`：
+  - 边读边算 SHA-256、边加密写进临时文件，长度和哈希都对才记进位图，所以中途断开的块不算收到。
+  - `Content-Length` 已超过分块大小时不读请求体，直接回 `payload_too_large`；长度不对回 `invalid_request`（`fields.body` 为 `wrong_length`），序号不是整数或越界时 `fields.index` 为 `out_of_range`。
+  - 在 `challenge` 状态不应答、直接传块时，挑战作废，会话转为 `uploading`。
+  - 每人同时 6 个请求的计数放在 Redis，一个请求最长占名额 5 分钟；Redis 不可用时不限制。
+- `POST …/complete`：
+  - 整个过程锁住会话：同一会话同时完成的请求排队，后到的直接拿到结果。要把整个文件解密、校验再写一遍，开发机上约 650 MB/s（4 GB 约 6 秒），实际取决于服务器磁盘，客户端请求超时要留够。
+  - 期间别人传完了相同内容的，用已有的 blob，自己拼好的那份删掉。
+  - 这时已没有权限或不合策略的，会话保留，块不删。
+- 文件对象：
+  - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
+  - `thumb_status`：缩略图任务接上之前一律 `none`。
+
 ## 待确认
 
 1. **Office 以外的文档格式**：ODF（odt、ods、odp）、RTF 等技术设计没有列出，本文按只能下载处理。是否预览由「工程与技术验证 · 验证：Office 预览」一并评估后定。
-2. **浏览器端大文件哈希**：如果「工程与技术验证 · 验证：浏览器端大文件上传」不通过、采用“超过阈值的文件不做秒传”的备选，浏览器端可能来不及先算整文件哈希，届时 `sha256` 要改为可选、由服务端在完成时计算，属于协议变更。由该验证的结论定。

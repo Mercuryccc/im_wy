@@ -26,6 +26,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/client"
 	"im/server/internal/config"
+	"im/server/internal/file"
 	"im/server/internal/gateway"
 	"im/server/internal/health"
 	"im/server/internal/httpapi"
@@ -138,9 +139,17 @@ func serve(ctx context.Context, cfg config.Config) error {
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		disk, err := file.OpenDisk(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter()})
+		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		fileH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
-		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register)
+		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
+			fileH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

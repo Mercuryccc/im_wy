@@ -35,6 +35,9 @@ type Config struct {
 	// RabbitMQURL 是 RabbitMQ 地址，例如 amqp://im:密码@127.0.0.1:5672/；环境变量 IM_RABBITMQ_URL。
 	// 不开接口桩的 imserver serve 和 imserver worker 必须设置。含口令，不要写进日志。
 	RabbitMQURL string
+	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
+	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
+	DataDir string
 }
 
 // FromEnv 读取环境变量，未设置的项用默认值。
@@ -42,6 +45,7 @@ func FromEnv() (Config, error) {
 	c := Config{
 		HTTPAddr:        ":8080",
 		ShutdownTimeout: 15 * time.Second,
+		DataDir:         "/data",
 	}
 	if v := os.Getenv("IM_HTTP_ADDR"); v != "" {
 		c.HTTPAddr = v
@@ -61,6 +65,9 @@ func FromEnv() (Config, error) {
 	c.RedisAddr = os.Getenv("IM_REDIS_ADDR")
 	c.RedisPassword = os.Getenv("IM_REDIS_PASSWORD")
 	c.RabbitMQURL = os.Getenv("IM_RABBITMQ_URL")
+	if v := os.Getenv("IM_DATA_DIR"); v != "" {
+		c.DataDir = v
+	}
 	switch v := os.Getenv("IM_STUBS"); v {
 	case "", "off", "false", "0":
 	case "on", "true", "1":
