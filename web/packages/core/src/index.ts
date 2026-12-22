@@ -138,7 +138,16 @@ export {
   type StoredMessage,
   type StoredContact,
   type MemberRead,
+  type StoredPeer,
 } from './store-adapter'
+export {
+  createDesktopSyncStore,
+  createSecretStore,
+  type DesktopSyncStore,
+  type Invoke,
+  type LocalSearchPage,
+  type LocalSearchQuery,
+} from './desktop-store'
 export {
   SyncEngine,
   type SyncEngineOptions,

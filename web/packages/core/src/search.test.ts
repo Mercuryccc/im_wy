@@ -9,6 +9,7 @@ import {
   formatResultTime,
   formatTotal,
   keywordProblem,
+  localHighlight,
   markKeyword,
   presetTimeRange,
   searchGroups,
@@ -447,5 +448,81 @@ describe('SearchRunner', () => {
     expect(r.current.keyword).toBe('第一次')
     // 每次通知都是新的快照对象，界面的浅层监听才看得到变化
     expect(new Set(snapshots).size).toBe(snapshots.length)
+  })
+
+  it('桌面端先显示本机结果，服务端结果回来后整体替换；本机没有结果时接着等服务端', async () => {
+    const fake = fakeSearch()
+    const server = deferred<SearchPage>()
+    fake.on((call) => (call.kind === 'messages' ? server.promise : Promise.resolve({ items: [], total: 0 })))
+    const local = { searchMessages: vi.fn(async () => ({ items: [{ message: hit(3, '').message, text: '明天评审' }], total: 1 })) }
+    const r = runner(fake, { local })
+    r.search(criteria({ convId: 1024 }))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(local.searchMessages).toHaveBeenCalledWith({ q: '评审', conv_id: 1024, sender_id: undefined, from: '2026-12-15T00:00:00.000Z', to: undefined, offset: 0, limit: 50 })
+    expect(r.current.messages).toMatchObject({ status: 'ready', local: true, total: 1, fallback: undefined })
+    expect(r.current.messages.items[0]!.highlight).toBe(`明天${S}评审${E}`)
+    server.resolve({ items: [hit(356, '评审'), hit(300, '评审')], total: 2 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.current.messages).toMatchObject({ status: 'ready', local: false, total: 2 })
+    // 本机没有结果：保持“搜索中”，不先显示“没有找到”
+    local.searchMessages.mockResolvedValueOnce({ items: [], total: 0 })
+    fake.on(() => new Promise(() => {}))
+    r.search(criteria({ keyword: '周报' }))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(r.current.messages.status).toBe('loading')
+  })
+
+  it('服务端搜不了（不可用、连不上）时留着本机结果并标出原因；结果过多以服务端为准', async () => {
+    const fake = fakeSearch()
+    let error: unknown = new ApiError(503, 'unavailable', '搜索服务暂不可用')
+    fake.on((call) => (call.kind === 'messages' ? Promise.reject(error) : Promise.resolve({ items: [], total: 0 })))
+    const local = { searchMessages: vi.fn(async () => ({ items: [{ message: hit(3, '').message, text: '评审' }], total: 1 })) }
+    const r = runner(fake, { local })
+    r.search(criteria())
+    await vi.advanceTimersByTimeAsync(300)
+    expect(r.current.messages).toMatchObject({ status: 'ready', local: true, fallback: 'unavailable' })
+    error = new TypeError('Failed to fetch')
+    r.search(criteria({ keyword: '评审 纪要' }))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(r.current.messages).toMatchObject({ status: 'ready', local: true, fallback: 'failed' })
+    error = new ApiError(400, 'search_too_broad', '结果过多', { suggest: ['time'] })
+    r.search(criteria({ keyword: '评' }))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(r.current.messages).toMatchObject({ status: 'too-broad', local: false, items: [] })
+    // 本机也没有结果：照常提示服务端的失败
+    local.searchMessages.mockResolvedValue({ items: [], total: 0 })
+    error = new ApiError(503, 'unavailable', '搜索服务暂不可用')
+    r.search(criteria({ keyword: '月报' }))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(r.current.messages).toMatchObject({ status: 'unavailable', local: false })
+  })
+
+  it('本机结果的下一页从本地库取，游标是本地偏移', async () => {
+    const fake = fakeSearch()
+    fake.on((call) => (call.kind === 'messages' ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve({ items: [], total: 0 })))
+    const local = {
+      searchMessages: vi.fn(async (q: { offset?: number }) =>
+        q.offset ? { items: [{ message: hit(1, '').message, text: '评审' }], total: 2 } : { items: [{ message: hit(2, '').message, text: '评审' }], total: 2, next_offset: 1 },
+      ),
+    }
+    const r = runner(fake, { local, pageSize: 1 })
+    r.search(criteria())
+    await vi.advanceTimersByTimeAsync(300)
+    expect(r.current.messages).toMatchObject({ local: true, nextCursor: '1', fallback: 'failed' })
+    await r.loadMore('messages')
+    expect(local.searchMessages).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1, limit: 1 }))
+    expect(r.current.messages.items.map((h) => h.message.seq)).toEqual([2, 1])
+    expect(r.current.messages.nextCursor).toBeUndefined()
+  })
+})
+
+describe('本机结果的高亮片段', () => {
+  it('从第一个命中前 20 字开始取 100 字，命中处加标记；不截断表情', () => {
+    expect(localHighlight('明天上午十点评审', '评审 十点')).toBe(`明天上午${S}十点${E}${S}评审${E}`)
+    const long = '前'.repeat(50) + '评审' + '后'.repeat(200)
+    const snippet = localHighlight(long, '评审')
+    expect(snippet).toBe('前'.repeat(20) + `${S}评审${E}` + '后'.repeat(78))
+    expect(localHighlight('😀'.repeat(30) + 'Review', 'review', 10)).toBe('😀'.repeat(4) + `${S}Review${E}`)
+    expect(localHighlight('没有命中', '评审')).toBe('没有命中')
   })
 })

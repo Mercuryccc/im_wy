@@ -593,4 +593,18 @@ describe('stop', () => {
     await ctx.engine.reconcile()
     expect((await ctx.engine.listConversations()).length).toBe(1)
   })
+
+  it('存储有 close（桌面端本地库）时登出只关库，不清空', async () => {
+    const base = createMemorySyncStore(compareMessageOrder)
+    const clear = vi.spyOn(base, 'clear')
+    const close = vi.fn(async () => {})
+    const ctx = makeEngine(filledRoute(), { store: { ...base, close } })
+    ctx.fake.setOnline()
+    ctx.engine.start()
+    await ctx.engine.openConversation(1024)
+    ctx.engine.stop()
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(clear).not.toHaveBeenCalled()
+    expect(await base.listConversations()).toHaveLength(1)
+  })
 })
