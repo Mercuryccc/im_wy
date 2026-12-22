@@ -136,6 +136,8 @@ type Querier interface {
 	// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
 	MessagesBefore(ctx context.Context, arg MessagesBeforeParams) ([]Message, error)
 	MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error)
+	// 要写进搜索索引的消息。
+	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)

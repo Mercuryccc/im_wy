@@ -1010,6 +1010,68 @@ func (q *Queries) MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([
 	return items, nil
 }
 
+const messagesToIndex = `-- name: MessagesToIndex :many
+SELECT conv_id, seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
+FROM messages
+WHERE id IN (/*SLICE:ids*/?)
+`
+
+type MessagesToIndexRow struct {
+	ConvID      int64
+	Seq         int64
+	ID          []byte
+	SenderKind  string
+	SenderID    int64
+	Kind        string
+	ContentText string
+	CreatedAt   time.Time
+	RecalledAt  sql.NullTime
+}
+
+// 要写进搜索索引的消息。
+func (q *Queries) MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error) {
+	query := messagesToIndex
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessagesToIndexRow
+	for rows.Next() {
+		var i MessagesToIndexRow
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.Kind,
+			&i.ContentText,
+			&i.CreatedAt,
+			&i.RecalledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextSeq = `-- name: NextSeq :execresult
 UPDATE conversations
 SET max_seq = LAST_INSERT_ID(max_seq + 1), updated_at = ?

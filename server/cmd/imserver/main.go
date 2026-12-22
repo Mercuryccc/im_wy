@@ -27,6 +27,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/client"
 	"im/server/internal/config"
+	"im/server/internal/es"
 	"im/server/internal/file"
 	"im/server/internal/gateway"
 	"im/server/internal/health"
@@ -37,6 +38,7 @@ import (
 	"im/server/internal/mysql"
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
+	"im/server/internal/search"
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
@@ -131,6 +133,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		login := &gateway.Login{Versions: rel, Presences: presences}
 		gw = gateway.New(gateway.Config{Auth: login, Presence: login})
 		imStore := im.NewStore(db)
+		if cfg.ESURL != "" {
+			imStore.OnChange = search.MessageChanged
+		} else {
+			slog.Warn("没有设置 IM_ES_URL（Elasticsearch 地址），搜索功能关闭")
+		}
 		disk, err := file.OpenDisk(cfg.DataDir)
 		if err != nil {
 			return err
@@ -231,9 +238,12 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service) *task.Registry {
+func tasks(files *file.Service, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	files.RegisterTasks(reg)
+	if indexer != nil {
+		indexer.RegisterTasks(reg)
+	}
 	return reg
 }
 
@@ -258,9 +268,13 @@ func worker(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	reg := tasks(file.New(file.Config{DB: db, Disk: disk}))
-	topo := task.DefaultTopology()
 	log := slog.Default()
+	var indexer *search.Indexer
+	if cfg.ESURL != "" {
+		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), log)
+	}
+	reg := tasks(file.New(file.Config{DB: db, Disk: disk}), indexer)
+	topo := task.DefaultTopology()
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
 	w := task.NewWorker(db, mqc, topo, reg, log)
