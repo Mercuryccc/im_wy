@@ -94,6 +94,7 @@ import MessageRow from './MessageRow.vue'
 import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
+import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
@@ -762,7 +763,17 @@ function openTransferConv(id: number): void {
       @update:muted="setMuted(convId, $event)"
       @update:pinned="setPinned(convId, $event)"
       @pending="pending"
-    />
+    >
+      <template #files>
+        <GroupFiles
+          v-if="caps.active"
+          :conv-id="convId"
+          :dept="caps.isDeptGroup"
+          :owner="caps.isOwner"
+          @settings="openSettings('settings')"
+        />
+      </template>
+    </GroupInfoPanel>
 
     <SaveDialog
       v-if="saving"

@@ -7,7 +7,7 @@
  * 时间、发送人只在这次搜索里有效。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
-import type { OrgContact, SearchFileHit, SearchMessageHit, SystemContent, TextContent } from '@im/protocol'
+import type { FileRef, OrgContact, SearchFileHit, SearchMessageHit, SystemContent, TextContent } from '@im/protocol'
 import {
   conversationTitle,
   customTimeRange,
@@ -41,7 +41,8 @@ import {
 } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
-import { toast } from '../im/notify'
+import { go } from '../files/state'
+import { downloadFile } from '../im/transfers'
 import {
   aiAppId,
   avatarOf,
@@ -96,6 +97,7 @@ interface FileRowVM {
   meta: string
   /** 正文里的命中片段（最多 2 个） */
   highlights: HighlightPart[][]
+  hit: SearchFileHit
 }
 
 interface FileGroup {
@@ -463,6 +465,7 @@ function fileRow(hit: SearchFileHit, kind: 'chat' | 'space'): FileRowVM {
       .filter((part, i, all) => part !== all[i - 1])
       .join(' · '),
     highlights: (hit.content_highlights ?? []).map(splitHighlight),
+    hit,
   }
 }
 
@@ -539,8 +542,14 @@ function groupLine(g: StoredConversation): string {
   return isConvActive(g) ? `${g.member_count ?? 0} 人 · 群聊` : readonlyText(g.readonly_reason) || '群聊'
 }
 
-function pending(label: string): void {
-  toast(`「${label}」还没有开放`)
+/** 文件库文件打开它所在的文件夹并选中；聊天文件跳到那条消息。 */
+function openHit(hit: SearchFileHit): void {
+  if (hit.space_id && hit.entry_id) go({ at: 'entry', spaceId: hit.space_id, entryId: hit.entry_id })
+  else if (hit.conv_id && hit.msg_id) void locateMessage(hit.conv_id, hit.seq, hit.msg_id)
+}
+
+function download(file: FileRef): void {
+  void downloadFile({ id: file.id, name: file.name ?? '文件', size: file.size ?? 0 })
 }
 
 function onEsc(): void {
@@ -857,14 +866,14 @@ function clearKeyword(): void {
                     <button
                       type="button"
                       class="btn btn-sm"
-                      @click="pending('文件预览')"
+                      @click="openHit(row.hit)"
                     >
-                      预览
+                      {{ group.key === 'spaces' ? '打开位置' : '定位' }}
                     </button>
                     <button
                       type="button"
                       class="btn btn-sm"
-                      @click="pending('文件下载')"
+                      @click="download(row.hit.file)"
                     >
                       下载
                     </button>
