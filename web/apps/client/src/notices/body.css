@@ -1,0 +1,65 @@
+/* 公告正文：详情、发布前预览、编辑框里都用这一套（类名 .abody）。 */
+.abody {
+  padding: 24px 0 8px;
+  font-size: 15px;
+  line-height: 28px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.abody p,
+.abody ul,
+.abody ol,
+.abody blockquote,
+.abody table {
+  margin: 0 0 12px;
+}
+.abody ul,
+.abody ol {
+  padding-left: 1.6em;
+}
+.abody h2,
+.abody h3,
+.abody h4 {
+  margin: 20px 0 8px;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 700;
+}
+.abody h3 {
+  font-size: 16px;
+}
+.abody h4 {
+  font-size: 15px;
+}
+.abody blockquote {
+  padding-left: 16px;
+  border-left: 3px solid var(--hl);
+  color: var(--ink2);
+}
+.abody hr {
+  margin: 20px 0;
+  border: 0;
+  border-top: 1px solid var(--hl);
+}
+.abody a {
+  color: var(--link);
+  text-decoration: underline;
+}
+.abody table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.abody th,
+.abody td {
+  padding: 6px 12px;
+  border: 1px solid var(--card-ln);
+  text-align: left;
+  vertical-align: top;
+  font-size: 14px;
+  line-height: 22px;
+}
+.abody th {
+  background: var(--row-hv);
+  font-weight: 500;
+}

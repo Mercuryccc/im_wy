@@ -60,3 +60,61 @@ export function renderNodes(nodes: ArrayLike<Node>, depth = 0): VNodeChild[] {
 export function renderBody(html: string): VNodeChild[] {
   return renderNodes(new DOMParser().parseFromString(html, 'text/html').body.childNodes)
 }
+
+// ---- 编辑框和粘贴的内容整理成同一份白名单里的 HTML ----
+
+/** 白名单里没有、但有对应写法的标签；直接去掉会让前后两段连在一起。 */
+const RENAMED: Record<string, string> = { h1: 'h2', h5: 'h4', h6: 'h4', div: 'p', strike: 's', del: 's' }
+const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li blockquote table thead tbody tr th td hr'.split(' '))
+
+const escapeText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escapeAttr = (s: string): string => escapeText(s).replace(/"/g, '&quot;')
+
+export function nodesToHtml(nodes: ArrayLike<Node>, depth = 0): string {
+  let out = ''
+  for (const node of Array.from(nodes)) {
+    if (node.nodeType === 3) out += escapeText(node.textContent ?? '')
+    if (node.nodeType !== 1 || depth > MAX_DEPTH) continue
+    const name = node.nodeName.toLowerCase()
+    if (DROPPED.has(name)) continue
+    // 里面还有段落、列表的 div 和 p 只是容器（编辑框里把一段变成列表时，浏览器会把列表留在 p 里）
+    const holder = (name === 'div' || name === 'p') && Array.from(node.childNodes).some((c) => BLOCKS.has(c.nodeName.toLowerCase()))
+    const tag = holder ? '' : (RENAMED[name] ?? name)
+    const inner = EMPTY.has(tag) ? '' : nodesToHtml(node.childNodes, depth + 1)
+    if (!TAGS.has(tag)) {
+      out += inner
+      continue
+    }
+    const attrs = attrsOf(tag, node as Element)
+    if (tag === 'a' && !attrs.href) {
+      out += inner
+      continue
+    }
+    const text = Object.entries(attrs)
+      .filter(([key]) => key !== 'target' && key !== 'rel') // 服务端统一加
+      .map(([key, value]) => ` ${key}="${escapeAttr(String(value))}"`)
+      .join('')
+    out += EMPTY.has(tag) ? `<${tag}>` : `<${tag}${text}>${inner}</${tag}>`
+  }
+  return out
+}
+
+/** 粘贴进来的 HTML（例如 Word）：只留白名单里的格式。 */
+export function cleanHtml(html: string): string {
+  return nodesToHtml(new DOMParser().parseFromString(html, 'text/html').body.childNodes)
+}
+
+/** 纯文本：一行一段。 */
+export function textToHtml(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n+$/, '')
+    .split('\n')
+    .map((line) => `<p>${escapeText(line) || '<br>'}</p>`)
+    .join('')
+}
+
+/** 正文里有没有文字。 */
+export function hasText(html: string): boolean {
+  return html.replace(/<[^>]*>|&nbsp;|\s/g, '') !== ''
+}
