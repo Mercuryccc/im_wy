@@ -26,6 +26,7 @@ const (
 
 var (
 	errTooBroad  = errors.New("search: 查询 2 秒内没完成")
+	errNoReply   = errors.New("search: Elasticsearch 没有响应")
 	errBadCursor = errors.New("search: 游标不对或与条件不符")
 )
 
@@ -92,13 +93,17 @@ func (r *request) body(after []json.RawMessage) obj {
 	return b
 }
 
-// search 查一页。超时返回 errTooBroad，游标不对返回 errBadCursor，搜索服务不可用返回 es.ErrUnavailable。
+// search 查一页。超时返回 errTooBroad，一直没响应返回 errNoReply，游标不对返回 errBadCursor，搜索服务不可用返回 es.ErrUnavailable。
 func (x *Index) search(ctx context.Context, r request) (page, error) {
 	digest := r.digest()
-	after, err := decodeCursor(r.cursor, digest)
+	cur, err := decodeCursor(r.cursor, digest)
+	if err == nil && cur.Seq != 0 {
+		err = errBadCursor
+	}
 	if err != nil {
 		return page{}, err
 	}
+	after := cur.After
 	var res struct {
 		TimedOut bool `json:"timed_out"`
 		Shards   struct {
@@ -118,7 +123,7 @@ func (x *Index) search(ctx context.Context, r request) (page, error) {
 	err = x.es.Do(ctx, http.MethodPost, "/"+x.alias(r.family)+"/_search?ignore_unavailable=true", r.body(after), &res)
 	switch {
 	case err != nil && ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return page{}, errTooBroad
+		return page{}, errNoReply
 	case after != nil && es.IsStatus(err, http.StatusBadRequest): // 摘要对得上但排序值被改过
 		return page{}, errBadCursor
 	case err != nil:
@@ -131,15 +136,16 @@ func (x *Index) search(ctx context.Context, r request) (page, error) {
 	p := page{hits: res.Hits.Hits, total: res.Hits.Total.Value, more: res.Hits.Total.Relation == "gte"}
 	if len(p.hits) > r.limit {
 		p.hits = p.hits[:r.limit]
-		p.next = encodeCursor(digest, p.hits[r.limit-1].Sort)
+		p.next = cursor{Digest: digest, After: p.hits[r.limit-1].Sort}.encode()
 	}
 	return p, nil
 }
 
-// cursor 是游标的内容：查询条件的摘要和上一页最后一条的排序值（search_after）。权限每次重新判断，不靠游标。
+// cursor 是游标的内容：查询条件的摘要，和上一页最后一条的排序值（search_after）或序号（退回 MySQL 时）。权限每次重新判断，不靠游标。
 type cursor struct {
 	Digest string            `json:"d"`
-	After  []json.RawMessage `json:"a"`
+	After  []json.RawMessage `json:"a,omitempty"`
+	Seq    int64             `json:"s,omitempty"`
 }
 
 // digest 是查询条件（不含 limit、cursor）的摘要；换了条件再用旧游标时对不上。
@@ -149,19 +155,20 @@ func (r *request) digest() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func encodeCursor(digest string, after []json.RawMessage) string {
-	b, _ := json.Marshal(cursor{digest, after})
+func (c cursor) encode() string {
+	b, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func decodeCursor(s, digest string) ([]json.RawMessage, error) {
-	if s == "" {
-		return nil, nil
-	}
+// decodeCursor 解开游标；s 为空时是首页，返回零值。
+func decodeCursor(s, digest string) (cursor, error) {
 	var c cursor
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || json.Unmarshal(b, &c) != nil || c.Digest != digest || len(c.After) == 0 {
-		return nil, errBadCursor
+	if s == "" {
+		return c, nil
 	}
-	return c.After, nil
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || json.Unmarshal(b, &c) != nil || c.Digest != digest || (len(c.After) == 0) == (c.Seq <= 0) {
+		return cursor{}, errBadCursor
+	}
+	return c, nil
 }

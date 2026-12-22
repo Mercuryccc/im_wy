@@ -1,6 +1,6 @@
 # 搜索接口（/api/v1/search）
 
-**状态**：部分已实现：`GET /api/v1/search/messages` 有了真实实现（会话内退回 MySQL 还没有），见「实现说明」；其余仍是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 服务端搜索」（公告和 Office 正文的索引由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「即时通讯 · 搜索界面」「公告与文件库 · 公告、文件库与预览界面」（搜索这个空间），B 的「即时通讯 · 聊天、同步与本地库」。
+**状态**：部分已实现：`GET /api/v1/search/messages` 和聊天文件的 `GET /api/v1/search/files`（`scope=chat`）有了真实实现，见「实现说明」；文件库文件（`scope=space`）和公告仍是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 服务端搜索」（公告和 Office 正文的索引由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「即时通讯 · 搜索界面」「公告与文件库 · 公告、文件库与预览界面」（搜索这个空间），B 的「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「全文搜索」（检索分工、索引与一致性、消息检索、性能与限制），需求「即时通讯」（历史与搜索）「性能与容量」，原型 Search、Files。
 - 结构定义在 `server/internal/protocol/search.go`。
@@ -318,6 +318,8 @@ Authorization: Bearer at_…
 - 建索引：写消息、撤回的事务里写一条只带 ID 的 outbox，im-worker 每满 200 条或每隔 1 秒从 MySQL 读当前内容批量写入。Elasticsearch 停了时任务留在 `im.search.index` 队列里，恢复后自动补上，不进死信。
 - 聊天文件随所在消息建索引（文件名），PDF、纯文本的正文抽取好以后补上。Word 等 Office 文件要等「公告与文件库 · 公告、文件库与 Office 预览」接上转换后才能按正文搜到，在那之前只按文件名匹配。
 - 权限：查询时带上本人当前所在的会话，结果返回前再按 MySQL 里现在的成员身份、入群序号和撤回状态复核一遍，所以索引晚了或错了也不会越权。
-- 超时：Elasticsearch 2 秒内没查完，或 3 秒内没有响应，都返回 `search_too_broad`；`details.suggest` 只列还没用上的筛选。部分分片查询失败时按 `unavailable` 处理，不把不完整的结果当完整的返回。
+- 超时：Elasticsearch 2 秒内没查完，或 3 秒内没有响应，都返回 `search_too_broad`（会话内消息搜索在没有响应时退回 MySQL）；`details.suggest` 只列还没用上的筛选。部分分片查询失败时按 `unavailable` 处理，不把不完整的结果当完整的返回。
 - 高亮：优先取 IK 分词命中的片段；只有 ngram 命中（单字、词典里没有的词）时按关键词的字面标。
+- 退回 MySQL 后翻页一直从 MySQL 取，接得上；首页是 Elasticsearch 给的、翻页时它停了：按时间排序的接着往前翻，按相关度排序的返回 `unavailable`，从首页重新搜即可。
+- 文件搜索的多个词可以分别出现在文件名和正文里。文件库还没有真实实现，`scope=space` 不带 `space_id` 时返回空列表，带 `space_id` 时返回 `not_found`。
 - 查询的关键词不写进服务日志。

@@ -142,3 +142,13 @@ LEFT JOIN blobs t ON t.id = b.text_blob_id
 WHERE f.blob_id = sqlc.arg(blob_id) AND f.purpose = 'chat' AND f.id > sqlc.arg(after_id)
 ORDER BY f.id
 LIMIT ?;
+
+-- name: SearchableFiles :many
+-- 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。
+SELECT f.id, f.name, f.mime, b.size, m.id AS msg_id, m.conv_id, m.seq, m.sender_kind, m.sender_id, m.created_at
+FROM files f
+JOIN blobs b ON b.id = f.blob_id
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
+JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = sqlc.arg(user_id)
+WHERE f.id IN (sqlc.slice(ids)) AND f.purpose = 'chat' AND m.kind IN ('image', 'file')
+  AND cm.status = 'active' AND m.seq > cm.joined_seq AND m.recalled_at IS NULL;
