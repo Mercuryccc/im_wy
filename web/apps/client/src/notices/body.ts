@@ -16,7 +16,8 @@ const MAX_DEPTH = 100
 
 function attrsOf(tag: string, el: Element): Record<string, string | number> {
   const number = (name: string, min: number, max: number) => {
-    const n = Number(el.getAttribute(name))
+    const value = el.getAttribute(name)
+    const n = value ? Number(value) : NaN
     return Number.isInteger(n) && n >= min && n <= max ? { [name]: n } : {}
   }
   if (tag === 'a') {
