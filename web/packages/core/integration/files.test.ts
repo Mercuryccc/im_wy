@@ -63,15 +63,14 @@ function jpegSize(b: Buffer): { width: number; height: number } {
 let jia: Terminal
 let yi: Terminal
 let bing: Terminal
-/** 甲、乙的单聊；丙不在里面。 */
+/** 甲、乙所在的群，每个用例新建（同一批账号的单聊只有一个，用例之间会互相影响）；丙不在里面。 */
 let conv = 0
 beforeEach(async () => {
   jia = await (await Terminal.browser()).ready('jia')
   yi = await (await Terminal.browser()).ready('yi')
   bing = await (await Terminal.browser()).ready('bing')
-  const c = await jia.client.convs.direct({ user_id: ACCOUNTS.yi.id })
-  await jia.engine.store.putConversation(c)
-  conv = c.id
+  conv = (await jia.client.convs.createGroup({ name: '文件测试群', user_ids: [ACCOUNTS.yi.id] })).id
+  await until('群出现在列表里', () => jia.engine.getConversation(conv))
 })
 afterEach(async () => {
   for (const t of [jia, yi, bing]) await t.close()
