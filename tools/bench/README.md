@@ -38,3 +38,14 @@ bash tools/bench/search.sh 40000000 100000 8g      # 目标规模，在测试服
 第二条是 4000 万条消息、10 万份文件，GitHub 的免费机器放不下，等测试服务器；中断后原样再运行一次就从断点接着造。没有 Go、连不了公网的服务器怎么准备，见脚本开头。
 
 CI 里的 `.github/workflows/bench.yml` 在 `tools/bench` 改动时跑 100 万条和 500 万条，也能在 Actions 页面手动填别的规模。
+
+## 压测真实的 imserver
+
+```bash
+IM_BENCH_WIPE=1 bash tools/bench/server.sh /tmp/im-bench    # 会清空 deploy/compose.dev.yml 起的依赖服务里的数据
+```
+
+- 起 MySQL、Redis、RabbitMQ，编译并运行真实的 `imserver serve`，写入 500 个虚构账号、各两个已登录的终端。
+- k6（固定版本的镜像）运行 `chat.js`：1000 个终端同时在线，平均每秒 50 条消息，量“发出到收到确认”“发出到对方收到”，并核对推送一条不少。
+- 运行中先正常停止、再直接杀掉 imserver，各重启一次，量最后一个终端重新连上的时间。
+- k6 和服务端在同一台机器上，互相抢 CPU，结果偏保守；没有经过真实的网络。

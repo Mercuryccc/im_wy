@@ -48,3 +48,25 @@ jobs:
           HEAP: ${{ matrix.tier.heap }}
           GRAM: ${{ matrix.tier.gram }}
         run: bash tools/bench/search.sh "$MESSAGES" "$FILES" "$HEAP" "$GRAM" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: 压测
+        env:
+          IM_BENCH_WIPE: "1"
+        run: bash tools/bench/server.sh "$RUNNER_TEMP/bench" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # 服务端日志不含令牌、口令和消息内容
+      - name: 失败时显示服务端日志
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP"/bench/*.log | cut -c1-1000

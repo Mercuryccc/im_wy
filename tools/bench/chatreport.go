@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// chatDevice 是 chat.js 里一个终端打印的原始数据；时间都是毫秒。
+type chatDevice struct {
+	Device   string         `json:"device"`
+	Sent     int            `json:"sent"`
+	Acked    int            `json:"acked"`
+	Expected int            `json:"expected"`
+	Pushed   int            `json:"pushed"`
+	Ack      []int64        `json:"ack"`  // 发出到收到响应
+	Push     []int64        `json:"push"` // 发送者发出到这个终端收到推送
+	Down     []int64        `json:"down"` // 断开的时刻
+	Up       []int64        `json:"up"`   // 每次认证成功的时刻
+	Errors   map[string]int `json:"errors"`
+}
+
+// restart 是一次重启：停掉旧进程、启动新进程、新进程就绪的时刻。
+type restart struct {
+	how                  string
+	killed, start, ready int64
+}
+
+// readChat 读 k6 的输出，挑出 chat.js 打印的行。
+func readChat(path string) ([]chatDevice, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var out []chatDevice
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		if line := sc.Text(); strings.HasPrefix(line, `{"device"`) {
+			var d chatDevice
+			if err := json.Unmarshal([]byte(line), &d); err != nil {
+				return nil, fmt.Errorf("k6 的输出读不出来：%w", err)
+			}
+			out = append(out, d)
+		}
+	}
+	return out, sc.Err()
+}
+
+// readRestarts 读 server.sh 记下的重启：每行“方式 停止 启动 就绪”。
+func readRestarts(path string) ([]restart, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []restart
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var r restart
+		if _, err := fmt.Sscan(line, &r.how, &r.killed, &r.start, &r.ready); err != nil {
+			return nil, fmt.Errorf("重启记录 %q：%w", line, err)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// reconnected 返回停掉之后重新连上的终端数，和最后一个连上的时刻。
+func (r restart) reconnected(devices []chatDevice) (n int, last int64) {
+	for _, d := range devices {
+		for _, up := range d.Up {
+			if up > r.killed {
+				n++
+				last = max(last, up)
+				break
+			}
+		}
+	}
+	return n, last
+}
+
+func millis(v []int64) []time.Duration {
+	out := make([]time.Duration, len(v))
+	for i, x := range v {
+		out[i] = time.Duration(x) * time.Millisecond
+	}
+	return out
+}
+
+func verdict(ok bool) string {
+	if ok {
+		return "达标"
+	}
+	return "**不达标**"
+}
+
+// chatReport 汇总一次 k6 运行。没有重启时，应收到的推送必须一条不少。
+func chatReport(k6Log, restartLog string) error {
+	devices, err := readChat(k6Log)
+	if err != nil {
+		return err
+	}
+	restarts, err := readRestarts(restartLog)
+	if err != nil {
+		return err
+	}
+	if len(devices) != 2*numUsers {
+		return fmt.Errorf("应有 %d 个终端的数据，只有 %d 个", 2*numUsers, len(devices))
+	}
+	var ack, push []int64
+	var sum chatDevice
+	sum.Errors = map[string]int{}
+	online := 0
+	for _, d := range devices {
+		ack, push = append(ack, d.Ack...), append(push, d.Push...)
+		sum.Sent += d.Sent
+		sum.Acked += d.Acked
+		sum.Expected += d.Expected
+		sum.Pushed += d.Pushed
+		if len(d.Up) > 0 {
+			online++
+		}
+		for k, n := range d.Errors {
+			sum.Errors[k] += n
+		}
+	}
+	fmt.Printf("- 连上 %d 个终端；发出 %d 条、确认 %d 条；应收到推送 %d 次，实际 %d 次；出错 %v\n",
+		online, sum.Sent, sum.Acked, sum.Expected, sum.Pushed, sum.Errors)
+	for _, x := range []struct {
+		label string
+		v     []int64
+	}{{"发出到收到确认", ack}, {"发出到对方收到", push}} {
+		d := millis(x.v)
+		fmt.Printf("- %s：P50 %d 毫秒，P95 %d 毫秒，P99 %d 毫秒，最长 %d 毫秒（P95 < 1 秒：%s）\n", x.label, quantile(d, .5).Milliseconds(),
+			quantile(d, .95).Milliseconds(), quantile(d, .99).Milliseconds(), quantile(d, 1).Milliseconds(), verdict(len(d) > 0 && quantile(d, .95) < time.Second))
+	}
+	for _, r := range restarts {
+		n, last := r.reconnected(devices)
+		sec := func(ms int64) float64 { return float64(ms) / 1000 }
+		fmt.Printf("- 重启（%s）：停机 %.1f 秒后就绪；%d 个终端重新连上，最后一个在启动后 %.1f 秒、停掉后 %.1f 秒（启动后 10 秒内全部重连：%s）\n",
+			r.how, sec(r.ready-r.killed), n, sec(last-r.start), sec(last-r.killed), verdict(n == len(devices) && last-r.start <= 10_000))
+	}
+	if len(restarts) == 0 && (sum.Pushed != sum.Expected || sum.Acked != sum.Sent || len(sum.Errors) > 0) {
+		return fmt.Errorf("有消息没送到或出错")
+	}
+	return nil
+}
