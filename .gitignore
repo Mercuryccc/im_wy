@@ -30,3 +30,4 @@ desktop/src-tauri/target/
 .idea/
 .vscode/
 .DS_Store
+/tools/bench/bench
