@@ -44,7 +44,7 @@ func TestSearchFailures(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reply(w, r) }))
 	defer srv.Close()
 	x := NewIndex(es.New(srv.URL, "", ""), "")
-	r := request{condition: condition{q: "a", limit: 1}, family: messages, timeField: "created_at", tieField: "id"}
+	r := request{condition: condition{q: "a", limit: 1}, family: messages}
 	say := func(status int, body string) func(http.ResponseWriter, *http.Request) {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status); _, _ = w.Write([]byte(body)) }
 	}

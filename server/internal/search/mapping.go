@@ -9,16 +9,20 @@ type family struct {
 	name     string // 别名，也是索引名和模板名的开头
 	monthly  bool
 	mappings obj
+
+	fields    []string // 查询的文字字段
+	timeField string   // 时间筛选和排序的字段
+	tieField  string   // 时间相同时的排序字段，不重复
 }
 
 // 索引名见 docs/api/http/monitor.md「全文搜索状态」。
 var (
-	messages = &family{name: "im-msg", monthly: true, mappings: properties(obj{
+	messages = &family{name: "im-msg", monthly: true, fields: []string{"text"}, timeField: "created_at", tieField: "id", mappings: properties(obj{
 		"id": keyword, "conv_id": long, "seq": long, "sender_kind": keyword, "sender_id": long,
 		"created_at": date, "recalled": boolean, "text": text(""),
 	})}
 	// 文件正文最长 1 MB，取命中片段时现场重新分词太慢，所以把位置存进索引。
-	files = &family{name: "im-file", mappings: properties(obj{
+	files = &family{name: "im-file", fields: []string{"name", "text"}, timeField: "at", tieField: "file_id", mappings: properties(obj{
 		"scope": keyword, "file_id": long, "conv_id": long, "msg_id": keyword, "seq": long, "sender_kind": keyword,
 		"sender_id": long, "at": date, "recalled": boolean, "name": text(""), "text": text("offsets"),
 	})}
