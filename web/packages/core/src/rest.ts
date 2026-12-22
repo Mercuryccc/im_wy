@@ -117,7 +117,8 @@ export class RestClient {
 
   async request<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
     const { url, init } = this.build(method, path, opts)
-    return this.parse<T>(await this.fetcher(url, init))
+    // 不走浏览器缓存：410（公告已撤回、文件已过期）按 HTTP 默认会一直缓存，换个人登录也会拿到
+    return this.parse<T>(await this.fetcher(url, { ...init, cache: 'no-store' }))
   }
 
   get<T>(path: string, query?: QueryParams, signal?: AbortSignal): Promise<T> {

@@ -21,7 +21,7 @@ import {
 import { im } from '../client'
 import { toast } from '../im/notify'
 import { connection, meId, view } from '../im/session'
-import { route } from './route'
+import { go, route } from './route'
 
 const PAGE = 30
 
@@ -81,8 +81,11 @@ export async function loadPublished(more = false): Promise<void> {
     const res = await im.notices.published({ limit: PAGE, cursor: more ? cur.cursor : undefined })
     if (mine !== listToken) return
     published.value = { status: 'ready', items: more ? [...cur.items, ...res.items] : res.items, cursor: res.next_cursor ?? '' }
-  } catch {
-    if (mine === listToken && !cur.items.length) published.value = { ...empty(), status: 'failed' }
+  } catch (e) {
+    if (mine !== listToken) return
+    // 不能发布公告的人打开了别人给的地址：回到收到的公告
+    if (e instanceof ApiError && e.code === 'forbidden') go({ at: 'list', tab: 'all' })
+    else if (!cur.items.length) published.value = { ...empty(), status: 'failed' }
   } finally {
     if (mine === listToken) loadingMore.value = false
   }
