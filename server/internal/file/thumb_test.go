@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -11,6 +12,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+
+	"golang.org/x/image/bmp"
 
 	"im/server/internal/protocol"
 )
@@ -36,9 +39,12 @@ func encodeImage(t *testing.T, img image.Image, kind string) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	var err error
-	if kind == "jpeg" {
+	switch kind {
+	case "jpeg":
 		err = jpeg.Encode(&b, img, nil)
-	} else {
+	case "bmp":
+		err = bmp.Encode(&b, img)
+	default:
 		err = png.Encode(&b, img)
 	}
 	if err != nil {
@@ -79,6 +85,9 @@ func TestScaleAndOrient(t *testing.T) {
 	}
 }
 
+// tinyWebP 是 1×1 的无损 WebP。
+var tinyWebP, _ = base64.StdEncoding.DecodeString("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+
 // 不连数据库：从加密存储读出原图生成缩略图。
 func TestMakeThumb(t *testing.T) {
 	s := New(Config{Disk: testDisk(t)})
@@ -90,6 +99,8 @@ func TestMakeThumb(t *testing.T) {
 	}{
 		{"PNG", encodeImage(t, image.NewGray(image.Rect(0, 0, 800, 600)), "png"), 400, 300, false},
 		{"转正", withExif(encodeImage(t, image.NewGray(image.Rect(0, 0, 800, 400)), "jpeg"), 6, binary.BigEndian), 200, 400, false},
+		{"BMP", encodeImage(t, image.NewGray(image.Rect(0, 0, 300, 900)), "bmp"), 133, 400, false},
+		{"WebP", tinyWebP, 1, 1, false},
 		{"坏的", []byte("not an image"), 0, 0, true},
 	} {
 		id, wrapped, err := s.disk.PutBlob(c.data)
