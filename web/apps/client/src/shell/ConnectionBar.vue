@@ -64,7 +64,10 @@ function reloadPage(): void {
 </template>
 
 <style scoped>
+/* 盖在弹窗的遮罩上面（重要公告弹窗 40）：断开后弹窗里的操作可能失败，按钮要一直点得到 */
 .conn-bar {
+  position: relative;
+  z-index: 50;
   flex: none;
   align-items: center;
   margin: 0 8px 8px;
