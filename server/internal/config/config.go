@@ -1,6 +1,4 @@
 // Package config 从环境变量读取服务配置。
-//
-// Elasticsearch 等连接配置随用到它们的交付项（「服务端搜索」等）加入。
 package config
 
 import (
@@ -35,6 +33,12 @@ type Config struct {
 	// RabbitMQURL 是 RabbitMQ 地址，例如 amqp://im:密码@127.0.0.1:5672/；环境变量 IM_RABBITMQ_URL。
 	// 不开接口桩的 imserver serve 和 imserver worker 必须设置。含口令，不要写进日志。
 	RabbitMQURL string
+	// ESURL 是 Elasticsearch 地址，例如 http://127.0.0.1:9200，环境变量 IM_ES_URL；ESUser、ESPassword 是账号和密码，
+	// 环境变量 IM_ES_USER（默认 elastic）、IM_ES_PASSWORD，密码不要写进日志。不设置地址时搜索功能关闭（搜索接口返回
+	// unavailable，也不建索引），其余功能照常；服务器上必须设置，由 imctl install 生成。
+	ESURL      string
+	ESUser     string
+	ESPassword string
 	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
 	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
 	DataDir string
@@ -46,6 +50,7 @@ func FromEnv() (Config, error) {
 		HTTPAddr:        ":8080",
 		ShutdownTimeout: 15 * time.Second,
 		DataDir:         "/data",
+		ESUser:          "elastic",
 	}
 	if v := os.Getenv("IM_HTTP_ADDR"); v != "" {
 		c.HTTPAddr = v
@@ -65,6 +70,11 @@ func FromEnv() (Config, error) {
 	c.RedisAddr = os.Getenv("IM_REDIS_ADDR")
 	c.RedisPassword = os.Getenv("IM_REDIS_PASSWORD")
 	c.RabbitMQURL = os.Getenv("IM_RABBITMQ_URL")
+	c.ESURL = os.Getenv("IM_ES_URL")
+	c.ESPassword = os.Getenv("IM_ES_PASSWORD")
+	if v := os.Getenv("IM_ES_USER"); v != "" {
+		c.ESUser = v
+	}
 	if v := os.Getenv("IM_DATA_DIR"); v != "" {
 		c.DataDir = v
 	}

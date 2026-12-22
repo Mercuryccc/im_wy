@@ -53,8 +53,18 @@ jobs:
       IM_TEST_REDIS_REQUIRED: "1"
       IM_TEST_RABBITMQ_URL: amqp://im:ci-rabbit@127.0.0.1:5672/
       IM_TEST_RABBITMQ_REQUIRED: "1"
+      IM_TEST_ES_URL: http://127.0.0.1:9200
+      IM_TEST_ES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v4
+
+      # Elasticsearch 要带 IK 分词插件，得自己构建镜像，不能写成服务容器。在后台启动，跑单元测试前再等它就绪。
+      - name: 启动 Elasticsearch
+        run: |
+          version=$(sed -n 's/^ES_VERSION=//p' deploy/dev.env.example)
+          docker build -q --build-arg "ES_VERSION=$version" -t im-elasticsearch deploy/elasticsearch
+          docker run -d --name im-test-es -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+            -e cluster.routing.allocation.disk.threshold_enabled=false -e "ES_JAVA_OPTS=-Xms1g -Xmx1g" im-elasticsearch
 
       - uses: actions/setup-go@v5
         with:
@@ -63,6 +73,11 @@ jobs:
 
       - name: 生成结果检查（协议改了必须提交生成的 TypeScript 类型）
         run: make check-gen
+
+      - name: 等 Elasticsearch 就绪
+        run: |
+          curl -fsS --retry 60 --retry-delay 2 --retry-all-errors "$IM_TEST_ES_URL/_cluster/health?wait_for_status=yellow&timeout=60s" \
+            || { docker logs --tail 50 im-test-es; exit 1; }
 
       - name: 单元测试
         working-directory: server
@@ -84,6 +99,7 @@ jobs:
           IM_TEST_DISRUPTIVE: "1"
           IM_TEST_REDIS_CONTAINER: ${{ job.services.redis.id }}
           IM_TEST_RABBITMQ_CONTAINER: ${{ job.services.rabbitmq.id }}
+          IM_TEST_ES_CONTAINER: im-test-es
         run: go test -count=1 -p 1 -run '^TestDisruptive' ./...
 
   web:
