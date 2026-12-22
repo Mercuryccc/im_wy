@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 // 查询的种类。每种都从真实写进去的内容里取词，保证有命中的可能。
 var kinds = []string{"高频词", "单字", "人名", "两个词", "长短语", "编号", "罕见词", "会话内", "文件正文"}
+
+var codePattern = regexp.MustCompile(`[A-Z]{2}-\d{4}`)
 
 var singles = []rune("我好会车水电门网图章机修假")
 
@@ -34,7 +37,12 @@ func randomQuery(r *rand.Rand, w *World, kind string) string {
 		i := r.IntN(max(1, len(t)-8))
 		return strings.TrimSpace(string(t[i:min(len(t), i+8)]))
 	case "编号":
-		return randomCode(r)
+		// 从真实消息里找一个；随机编一个多半搜不到，量出来的用时偏短
+		for {
+			if code := codePattern.FindString(w.Message(r.Int64N(w.Total)).Text); code != "" {
+				return code
+			}
+		}
 	case "罕见词":
 		return randomRare(r)
 	default:
