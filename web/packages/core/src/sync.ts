@@ -142,6 +142,10 @@ export class SyncEngine {
   private readonly filling = new Set<number>()
   /** 缺口期间提前到达的消息。 */
   private readonly early = new Map<number, StoredMessage[]>()
+  /** 未读数已由服务端算到的序号（会话 → 会话对象取到时的 max_seq）：只有更新的消息才在本地加未读。 */
+  private readonly countedTo = new Map<number, number>()
+  /** 入库排队：查重、未读数和会话资料是先读后写，补拉和推送同时到时不能交错。 */
+  private applying: Promise<void> = Promise.resolve()
   private readonly outbox: Array<{ msgId: string; convId: number; kind: string; content: unknown; hlc: string; firstAt: number; nextAt: number; attempts: number; retryTimer?: ReturnType<typeof setTimeout> }> = []
   private flushing = false
   /** 发送队列的重试计时用墙钟（与 HLC 的注入时间源无关；测试的 fake timers 会推进它）。 */
@@ -215,6 +219,7 @@ export class SyncEngine {
     for (const timer of this.markTimers.values()) clearTimeout(timer)
     this.outbox.length = 0
     this.early.clear()
+    this.countedTo.clear()
     this.pendingMarks.clear()
     this.markTimers.clear()
     this.remindedWall.clear()
@@ -263,6 +268,7 @@ export class SyncEngine {
         const remote = new Set<number>()
         for (const conv of res.items) {
           remote.add(conv.id)
+          this.countedTo.set(conv.id, conv.max_seq)
           await this.store.putConversation(conv)
           await this.store.setReadSeq(conv.id, conv.read_seq ?? 0, conv.unread)
         }
@@ -272,7 +278,8 @@ export class SyncEngine {
         }
         this.events.emit('conversations', undefined)
         this.flushOutbox()
-        if (this.openedConvId) void this.ensureFilled(this.openedConvId)
+        // 补拉中又断线：重连后再对账、再补
+        if (this.openedConvId) this.ensureFilled(this.openedConvId).catch(() => {})
       } catch {
         // 对账失败：连接状态变化后会再触发
       } finally {
@@ -311,7 +318,6 @@ export class SyncEngine {
     this.filling.add(convId)
     try {
       const conv = await this.store.getConversation(convId)
-      const joined = conv?.joined_seq ?? 0
       const localMax = await this.store.getLocalMaxSeq(convId)
       if (localMax !== undefined) {
         // 本地有消息：已是最新就不拉，否则从 local_max 补缺口
@@ -320,12 +326,29 @@ export class SyncEngine {
         return
       }
       // 本地还没有消息：浏览器端只拉最近一页（桌面端预取逻辑在 im-desktop-store）
-      let after = Math.max((conv?.max_seq ?? 0) - (this.options.pageSize ?? 200), joined)
-      if (after < joined) after = joined
-      await this.pullMessages(convId, after)
+      await this.pullMessages(convId, this.latestPageStart(conv))
     } finally {
       this.filling.delete(convId)
     }
+  }
+
+  /** 本地没有消息时从哪个序号之后拉：最近一页，不早于加入时的序号。 */
+  private latestPageStart(conv: StoredConversation | undefined): number {
+    return Math.max((conv?.max_seq ?? 0) - (this.options.pageSize ?? 200), conv?.joined_seq ?? 0)
+  }
+
+  /**
+   * 自己发的消息得到序号后推进 local_max_seq。中间有还没收到的消息时（断线期间别人发的、
+   * 推送比响应晚到的）先补拉：直接跳过去的话，它们再到时会被当成重复推送丢掉。
+   */
+  private async advanceAfterSend(conv: StoredConversation | undefined, convId: number, seq: number): Promise<void> {
+    const localMax = (await this.store.getLocalMaxSeq(convId)) ?? this.latestPageStart(conv)
+    if (conv && seq > localMax + 1) {
+      // 补拉失败时 local_max_seq 不动，下一次推送或打开会话再补
+      this.pullMessages(convId, localMax).catch(() => {})
+      return
+    }
+    await this.store.setLocalMaxSeq(convId, seq)
   }
 
   private async pullMessages(convId: number, afterSeq: number): Promise<void> {
@@ -357,7 +380,8 @@ export class SyncEngine {
     if (!d) return
     switch (frame.t) {
       case 'msg.push':
-        void this.handleMsgPush(d as unknown as StoredMessage)
+        // 取会话或补拉失败（多半是断线）：local_max_seq 没动，重连对账后再补
+        this.handleMsgPush(d as unknown as StoredMessage).catch(() => {})
         return
       case 'read.push':
         void this.handleReadPush(d as unknown as { conv_id: number; self?: { read_seq: number; unread: number }; members?: MemberRead[] })
@@ -377,6 +401,7 @@ export class SyncEngine {
       if (this.options.fetchConversation) {
         conv = await this.options.fetchConversation(msg.conv_id)
         if (conv) {
+          this.countedTo.set(conv.id, conv.max_seq)
           await this.store.putConversation(conv)
           this.events.emit('conversations', undefined)
         }
@@ -412,7 +437,14 @@ export class SyncEngine {
   }
 
   /** 消息入库 + 会话状态联动（未读、mention、last_msg、system 联动）。 */
-  private async applyMessage(msg: StoredMessage): Promise<void> {
+  private applyMessage(msg: StoredMessage): Promise<void> {
+    const gen = this.gen
+    const run = this.applying.then(() => (gen === this.gen ? this.storeMessage(msg) : undefined))
+    this.applying = run.catch(() => {})
+    return run
+  }
+
+  private async storeMessage(msg: StoredMessage): Promise<void> {
     // system 的 recall：把原消息替换为撤回提示（撤回人是事件里的 actor，system 消息的 sender_id 恒为 0）
     if (msg.kind === 'system') {
       const content = msg.content as SystemContent | undefined
@@ -428,15 +460,19 @@ export class SyncEngine {
         }
       }
     }
+    const known = await this.store.getMessage(msg.conv_id, msg.id)
     await this.store.putMessage(msg)
     if (msg.seq !== undefined) {
       const conv = await this.store.getConversation(msg.conv_id)
       if (conv) {
-        const update: StoredConversation = { id: msg.conv_id, max_seq: Math.max(conv.max_seq, msg.seq), last_msg: msg }
+        const update: StoredConversation = { id: msg.conv_id, max_seq: Math.max(conv.max_seq, msg.seq) }
+        if (msg.seq >= conv.max_seq) update.last_msg = msg // 补拉到的旧消息不盖掉更新的
         const mine = msg.sender_kind === 'user' && msg.sender_id === this.myId
         const isSystem = msg.sender_kind === 'system'
         const hidden = conv.hidden_seq !== undefined && update.max_seq! <= conv.hidden_seq
-        if (!mine && !isSystem && msg.recalled === undefined && !hidden) {
+        // 拉到的历史、已经入过库的消息都在未读数里了，不再加
+        const fresh = msg.seq > this.countedFrom(conv) && known?.seq === undefined
+        if (fresh && !mine && !isSystem && msg.recalled === undefined && !hidden) {
           update.unread = (conv.unread ?? 0) + 1
           const content = msg.content as { mentions?: number[]; mention_all?: boolean } | undefined
           if (content?.mentions?.includes(this.myId) || content?.mention_all) {
@@ -448,6 +484,12 @@ export class SyncEngine {
       }
     }
     this.events.emit('messages', msg.conv_id)
+  }
+
+  private countedFrom(conv: StoredConversation): number {
+    let seq = this.countedTo.get(conv.id)
+    if (seq === undefined) this.countedTo.set(conv.id, (seq = conv.max_seq)) // 应用层放进来的会话（新建的单聊、群）
+    return seq
   }
 
   private async handleReadPush(d: { conv_id: number; self?: { read_seq: number; unread: number }; members?: MemberRead[] }): Promise<void> {
@@ -542,6 +584,7 @@ export class SyncEngine {
     // 会话列表立刻显示“我：…”，不等服务端确认
     const existing = await this.store.getConversation(convId)
     if (existing) {
+      this.countedFrom(existing)
       await this.store.putConversation({ ...existing, last_msg: msg })
       this.events.emit('conversations', undefined)
     }
@@ -642,11 +685,11 @@ export class SyncEngine {
             local: undefined,
           }
           await this.store.putMessage(sent)
-          await this.store.setLocalMaxSeq(item.convId, res.seq)
+          const conv = await this.store.getConversation(item.convId)
+          await this.advanceAfterSend(conv, item.convId, res.seq)
           this.hlc.recv(res.hlc)
           this.events.emit('messages', item.convId)
           // 发出这条消息的连接收不到它的 msg.push：会话列表的“最后一条”在这里更新
-          const conv = await this.store.getConversation(item.convId)
           if (conv && res.seq > conv.max_seq) {
             await this.store.putConversation({ ...conv, max_seq: res.seq, last_msg: sent })
             this.events.emit('conversations', undefined)
