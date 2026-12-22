@@ -1,0 +1,375 @@
+<script setup lang="ts">
+/**
+ * 文件在线预览（原型 FilePreview）：盖住工作区，关掉后回到原来的位置。
+ * 图片可以缩放；文本按纯文本显示；PDF 和转换后的 Office 文件由 #pdf 插槽显示。
+ * “问这份文件”由「AI 助手 · 知识库问答」放进 #ask 插槽。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { fileBadge, formatFileSize } from '@im/core'
+import ImIcon from '../components/ImIcon.vue'
+import SendDialog from '../files/SendDialog.vue'
+import { downloadFile } from '../im/transfers'
+import { closePreview, reload, state, target } from './state'
+
+const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
+
+const file = computed(() => target.value?.file)
+const name = computed(() => file.value?.name ?? '文件')
+const badge = computed(() => fileBadge(file.value?.name, file.value?.mime))
+const line = computed(() => [target.value?.info, formatFileSize(file.value?.size ?? 0)].filter(Boolean).join(' · '))
+const sending = ref(false)
+const backBtn = ref<HTMLButtonElement>()
+let restoreFocus: HTMLElement | null = null
+
+// ---- 图片缩放：默认适应窗口（小图不放大） ----
+
+const canvas = ref<HTMLElement>()
+const natural = ref({ width: 0, height: 0 })
+/** 缩放比例（百分数）；undefined 是适应窗口。 */
+const zoom = ref<number>()
+const fit = ref(100)
+
+function measure(): void {
+  const el = canvas.value
+  if (!el || !natural.value.width) return
+  const room = Math.min((el.clientWidth - 48) / natural.value.width, (el.clientHeight - 48) / natural.value.height)
+  fit.value = Math.min(100, Math.max(1, Math.floor(room * 100)))
+}
+
+function onImage(e: Event): void {
+  const img = e.target as HTMLImageElement
+  natural.value = { width: img.naturalWidth, height: img.naturalHeight }
+  measure()
+}
+
+const percent = computed(() => zoom.value ?? fit.value)
+const smaller = computed(() => LEVELS.filter((l) => l < percent.value).pop())
+const larger = computed(() => LEVELS.find((l) => l > percent.value))
+
+watch(file, () => {
+  zoom.value = undefined
+  natural.value = { width: 0, height: 0 }
+  sending.value = false
+})
+
+function onKey(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || sending.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  closePreview()
+}
+
+onMounted(() => {
+  restoreFocus = document.activeElement as HTMLElement | null
+  document.addEventListener('keydown', onKey, true)
+  window.addEventListener('resize', measure)
+  void nextTick(() => backBtn.value?.focus())
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKey, true)
+  window.removeEventListener('resize', measure)
+  restoreFocus?.focus?.()
+})
+
+function download(): void {
+  if (file.value) void downloadFile({ id: file.value.id, name: name.value, size: file.value.size ?? 0 })
+}
+</script>
+
+<template>
+  <div
+    v-if="file"
+    class="fpv"
+    role="dialog"
+    aria-label="文件预览"
+  >
+    <main class="pane fp">
+      <header class="pnh">
+        <button
+          ref="backBtn"
+          type="button"
+          class="ib"
+          aria-label="返回"
+          title="返回"
+          @click="closePreview"
+        >
+          <ImIcon
+            name="arrow-left"
+            :size="20"
+          />
+        </button>
+        <span
+          class="fi"
+          :class="badge.cls || 'oth'"
+          aria-hidden="true"
+        >{{ badge.label }}</span>
+        <div class="tt">
+          <h2>
+            <span
+              class="ell"
+              :title="name"
+            >{{ name }}</span><span
+              v-if="target?.version"
+              class="tg num"
+            >{{ target.version }}</span>
+          </h2>
+          <p class="num ell">
+            {{ line }}
+          </p>
+        </div>
+        <div class="act">
+          <template v-if="state.at === 'image'">
+            <div
+              class="prd"
+              role="group"
+              aria-label="缩放"
+            >
+              <button
+                type="button"
+                class="ib"
+                aria-label="缩小"
+                :disabled="!smaller"
+                @click="zoom = smaller"
+              >
+                <ImIcon
+                  name="minus"
+                  :size="16"
+                />
+              </button>
+              <button
+                type="button"
+                class="zl num"
+                title="适应窗口"
+                @click="zoom = undefined"
+              >
+                {{ percent }}%
+              </button>
+              <button
+                type="button"
+                class="ib"
+                aria-label="放大"
+                :disabled="!larger"
+                @click="zoom = larger"
+              >
+                <ImIcon
+                  name="plus"
+                  :size="16"
+                />
+              </button>
+            </div>
+            <span
+              class="vl"
+              aria-hidden="true"
+            />
+          </template>
+          <slot name="tools" />
+          <button
+            type="button"
+            class="btn"
+            @click="download"
+          >
+            <ImIcon
+              name="download"
+              :size="16"
+            />下载
+          </button>
+          <button
+            type="button"
+            class="btn"
+            @click="sending = true"
+          >
+            <ImIcon
+              name="send-file"
+              :size="16"
+            />发到会话
+          </button>
+          <button
+            type="button"
+            class="ib"
+            aria-label="关闭预览"
+            title="关闭"
+            @click="closePreview"
+          >
+            <ImIcon
+              name="close"
+              :size="20"
+            />
+          </button>
+        </div>
+      </header>
+
+      <div
+        v-if="state.at === 'image'"
+        ref="canvas"
+        class="cvs"
+      >
+        <img
+          :src="state.url"
+          :alt="name"
+          :style="natural.width ? { width: `${(natural.width * percent) / 100}px` } : { visibility: 'hidden' }"
+          @load="onImage"
+        >
+      </div>
+      <div
+        v-else-if="state.at === 'text'"
+        class="cvs txt"
+        tabindex="0"
+      >
+        <span
+          v-if="state.truncated"
+          class="cvn"
+        ><ImIcon
+          name="info"
+          :size="14"
+        />文件较大，只显示前 1 MB，完整内容请下载查看</span>
+        <pre>{{ state.text }}</pre>
+      </div>
+      <slot
+        v-else-if="state.at === 'pdf' && $slots.pdf"
+        name="pdf"
+        :data="state.data"
+        :converted="state.converted"
+      />
+      <div
+        v-else
+        class="cvs msg"
+        role="status"
+      >
+        <div class="emp">
+          <span class="empi"><ImIcon
+            :name="state.at === 'gone' ? 'lock' : 'file'"
+            :size="28"
+          /></span>
+          <template v-if="state.at === 'loading'">
+            <b>正在打开…</b>
+          </template>
+          <template v-else-if="state.at === 'converting'">
+            <b>{{ state.queued ? '正在排队等待转换' : '正在转换，请稍候' }}</b>
+            <p>Office 文档由服务器转换为 PDF 显示，转换好后自动打开</p>
+          </template>
+          <template v-else-if="state.at === 'failed'">
+            <b>{{ state.reason }}</b>
+            <button
+              type="button"
+              class="btn"
+              @click="reload"
+            >
+              重试
+            </button>
+          </template>
+          <b v-else-if="state.at === 'gone'">{{ state.reason }}</b>
+          <template v-else>
+            <b>{{ state.at === 'none' ? state.reason : '暂不支持预览' }}</b>
+            <p>请下载查看</p>
+            <button
+              type="button"
+              class="btn btn-p"
+              @click="download"
+            >
+              下载
+            </button>
+          </template>
+        </div>
+      </div>
+    </main>
+    <slot name="ask" />
+    <SendDialog
+      v-if="sending"
+      :file="file"
+      @close="sending = false"
+    />
+  </div>
+</template>
+
+<style scoped>
+.fpv {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  background: var(--sheet);
+}
+.fp .pnh {
+  padding-left: 16px;
+}
+.pnh h2 {
+  min-width: 0;
+}
+.pnh h2 .tg {
+  font-weight: 500;
+}
+.act .btn svg {
+  color: var(--ink2);
+}
+.zl {
+  min-width: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: center;
+}
+.vl {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--hl);
+}
+.cvs {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+  background: var(--frame);
+  display: flex;
+}
+/* 放大到超出窗口时，两边都能滚动到 */
+.cvs > img {
+  flex: none;
+  margin: auto;
+  box-shadow: 0 0 0 1px var(--card-ln), var(--e3);
+}
+.cvs.msg {
+  align-items: center;
+  justify-content: center;
+}
+.cvs.txt {
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.cvn {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--sheet);
+  box-shadow: 0 0 0 1px var(--hl);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink2);
+}
+pre {
+  flex: none;
+  width: 100%;
+  max-width: 960px;
+  min-height: 100%;
+  margin: 0;
+  padding: 24px 32px;
+  border-radius: 4px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-ln), var(--e3);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+</style>

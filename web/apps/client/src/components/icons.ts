@@ -22,6 +22,8 @@ export const ICONS = {
   // ---- 操作 ----
   search: { body: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>' },
   plus: { body: '<path d="M12 5v14M5 12h14"/>', sw: 1.75 },
+  minus: { body: '<path d="M5 12h14"/>', sw: 1.75 },
+  'arrow-left': { body: '<path d="M19 12H5M11 6l-6 6 6 6"/>' },
   close: { body: '<path d="M6 6l12 12M18 6L6 18"/>', sw: 1.75 },
   more: { body: '<circle cx="5.5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18.5" cy="12" r="1.5"/>', fill: true },
   'chevron-right': { body: '<path d="M9 6l6 6-6 6"/>', sw: 1.75 },

@@ -4,14 +4,14 @@
  * 有没有写权限以目录列表返回的 my_perm 为准：没有时不显示任何修改入口。
  */
 import { computed, ref } from 'vue'
-import { countText, formatTotal, spaceCaps, spaceNote, spaceTitle } from '@im/core'
+import { countText, formatTotal, spaceCaps, spaceNote, spaceTitle, previewKind } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import type { IconName } from '../components/icons'
 import { meId, names } from '../im/session'
 import EntryMenu from './EntryMenu.vue'
 import FileTable from './FileTable.vue'
 import SpaceUploadCard from './SpaceUploadCard.vue'
-import { dialog } from './actions'
+import { dialog, preview } from './actions'
 import { crumbs, entryRow, hitRow, recentRow, sharedRow, type FileRow } from './rows'
 import { query, queryScope, result, searchMore, searching, setQuery } from './search'
 import {
@@ -126,6 +126,11 @@ const more = computed(() => (searching.value ? result.value.cursor !== '' : inDi
 
 function pick(row: FileRow): void {
   void select(row.spaceId, row.entryId, row.entry)
+}
+
+/** 双击文件：能在线看的直接预览。 */
+function openFile(row: FileRow): void {
+  if (row.entry && previewKind(row.entry.name) !== 'none') preview(row.entry)
 }
 
 function loadNext(): void {
@@ -334,7 +339,7 @@ function loadNext(): void {
         :selected="detail?.entryId"
         @enter="openDir($event.spaceId, $event.entryId)"
         @pick="pick"
-        @open="pick"
+        @open="openFile"
       >
         <template #actions="{ row }">
           <EntryMenu
