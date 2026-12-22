@@ -79,7 +79,11 @@ func (w *Worker) consume(ctx context.Context, q QueueConfig) error {
 	if err := w.topo.DeclareQueue(ch, q.Name); err != nil {
 		return err
 	}
-	if err := ch.Qos(q.Concurrency, 0, false); err != nil {
+	prefetch := q.Concurrency
+	if q.batch != nil {
+		prefetch *= q.Batch
+	}
+	if err := ch.Qos(prefetch, 0, false); err != nil {
 		return fmt.Errorf("设置预取数：%w", err)
 	}
 	// 同一通道发布重试和死信，确认模式下等 RabbitMQ 确认后再确认原消息。
@@ -97,6 +101,10 @@ func (w *Worker) consume(ctx context.Context, q QueueConfig) error {
 	var wg sync.WaitGroup
 	for range q.Concurrency {
 		wg.Go(func() {
+			if q.batch != nil {
+				w.batches(ctx, ch, q, deliveries, &stopping)
+				return
+			}
 			for d := range deliveries {
 				if stopping.Load() {
 					_ = d.Nack(false, true) // 还没开始的退回队列
@@ -156,7 +164,7 @@ func (w *Worker) run(ctx context.Context, t *Task) (err error) {
 	}
 	h := w.reg.handler(t.Kind)
 	if h == nil {
-		return fmt.Errorf("没有登记的任务类型：%s", t.Kind)
+		return errNoHandler(t.Kind)
 	}
 	defer func() {
 		if t.tx != nil {
@@ -181,6 +189,8 @@ func (w *Worker) run(ctx context.Context, t *Task) (err error) {
 	}
 	return nil
 }
+
+func errNoHandler(kind string) error { return fmt.Errorf("没有登记的任务类型：%s", kind) }
 
 // call 调用处理函数，把 panic 变成错误。
 func call(ctx context.Context, h Handler, t *Task) (err error) {

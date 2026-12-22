@@ -69,8 +69,13 @@ type QueueConfig struct {
 	Label string
 	// Concurrency 是本进程同时处理的任务数上限，默认 1。
 	Concurrency int
-	// Timeout 是单个任务最长的处理时间，超过算失败；默认 10 分钟。
+	// Timeout 是单个任务（成批处理时是一批）最长的处理时间，超过算失败；默认 10 分钟。
 	Timeout time.Duration
+	// Batch、BatchWait 只用于 HandleBatch：一批最多几个任务（默认 200），第一个任务最多等多久（默认 1 秒）。
+	Batch     int
+	BatchWait time.Duration
+
+	batch BatchHandler // 成批处理的函数；为空时逐个处理
 }
 
 // 默认值。
@@ -117,14 +122,23 @@ func (r *Registry) AddQueue(q QueueConfig) {
 
 // Handle 登记一种任务的处理函数；它的队列没登记过时按默认设置登记。
 func (r *Registry) Handle(k Kind, h Handler) {
-	if k.Name == "" || k.Queue == "" || h == nil {
+	if h == nil {
+		panic(fmt.Sprintf("task: 任务类型没有处理函数：%+v", k))
+	}
+	if i, ok := r.index[k.Queue]; !ok {
+		r.AddQueue(QueueConfig{Name: k.Queue, Label: k.Queue})
+	} else if r.queues[i].batch != nil {
+		panic("task: 成批处理的队列不能登记单个任务：" + k.Queue)
+	}
+	r.register(k, h)
+}
+
+func (r *Registry) register(k Kind, h Handler) {
+	if k.Name == "" || k.Queue == "" {
 		panic(fmt.Sprintf("task: 任务类型不完整：%+v", k))
 	}
 	if _, ok := r.kinds[k.Name]; ok {
 		panic("task: 任务类型重复登记：" + k.Name)
-	}
-	if _, ok := r.index[k.Queue]; !ok {
-		r.AddQueue(QueueConfig{Name: k.Queue, Label: k.Queue})
 	}
 	r.kinds[k.Name] = registration{kind: k, handler: h}
 }
