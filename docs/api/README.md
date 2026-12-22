@@ -230,3 +230,4 @@
 | 即时通讯 · 服务端搜索（全量重建） | http/search.md、http/monitor.md、README.md | `imctl search reindex` 和定时任务 `search_reindex` 有了真实实现。monitor.md 写明 `new_index` 的写法、索引名和写不进去时的处理；search.md「实现说明」补全量重建。接口、字段和协议结构都没有改 |
 | 即时通讯 · 服务端搜索（每日对账） | http/search.md、http/monitor.md、README.md | 定时任务 `search_reconcile` 有了真实实现。monitor.md 写明 `stats` 多一个 `items`（逐索引结果）、撤回标记和正文没跟上的也补写、只比 10 分钟以前的内容、超过 1% 时不补写。接口、字段和协议结构都没有改 |
 | 即时通讯 · 服务端搜索（人员索引） | http/search.md、README.md | search.md「实现说明」补人员索引的内容和更新方式；后台的 `GET /api/v1/admin/user-search` 还是接口桩，由「管理后台与审计」接上。接口、字段和协议结构都没有改 |
+| 即时通讯 · 服务端搜索（扩展词典） | http/search.md、README.md | im-server 新增环境变量 `IM_DICT_ADDR`，在容器内网给 IK 插件提供扩展词典；search.md「实现说明」补这一条。客户端用的接口、字段和协议结构都没有改 |
