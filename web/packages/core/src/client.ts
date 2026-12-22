@@ -2,12 +2,15 @@
  * createClient（连接层交付项）：账号接口、令牌与 WebSocket 的组装。
  *
  * - 访问令牌只在内存；浏览器端刷新令牌在 Cookie im_rt（服务端下发，前端读不到），
- *   桌面端刷新令牌经 runtime.store 保存（im-desktop-store 换 SQLCipher + DPAPI）；
+ *   桌面端刷新令牌经 runtime.store 保存（应用传入 desktop-store.ts 的 createSecretStore，DPAPI 加密后存本机）；
  * - 页面刷新后内存没有令牌，先调 loadSession() 走刷新（Cookie 有效就免输密码）；
  * - 刷新会换发新 Cookie、旧的立即作废，同一浏览器多标签页必须串行：
  *   有 Web Locks 就加锁，串行后拿到的已是新 Cookie（auth.md「浏览器里的多个页面」）；
  * - 到期前 5 分钟自动刷新；401/unauthorized 时先刷新一次再重试由调用方决定；
- * - 首次登录强制改密：must_change_password 状态下只允许改密与登出。
+ * - 首次登录强制改密：must_change_password 状态下只允许改密与登出；
+ * - 刷新被服务端拒绝才回登录页；连不上服务器时保留刷新令牌，过一会再试（断开服务端后还能看本地历史）；
+ * - 远程擦除（admin.md「device_wipe」）：收到 device_wipe 推送，或 auth、刷新、登录回 device_wiped 时，
+ *   删除本机全部本地数据（options.onWipe）和设备 ID，回登录页，不再重连。
  */
 import type { AuthLoginResponse, AuthRole, AuthUser, AuthPasswordPolicy, Frame, WSAuthResponse } from '@im/protocol'
 import { AuthApi, type FetchLike } from './api'
@@ -30,6 +33,10 @@ export type ImState =
   | 'resyncing'
 
 const REFRESH_AHEAD_SEC = 300
+/** 刷新时连不上服务器，隔多久再试。 */
+const REFRESH_RETRY_SEC = 30
+/** device_wiped、device_wipe 没带文案时的提示（auth.md 草拟）。 */
+const WIPED_TEXT = '本设备的数据已被管理员清除，请重新登录'
 const DEVICE_ID_KEY = 'im.device_id'
 const REFRESH_STORE_KEY = 'im.refresh'
 const DEVICE_PLATFORM = { browser: 'web', tauri: 'windows' } as const
@@ -44,6 +51,8 @@ export interface CreateClientOptions {
   wsHeartbeatSec?: number
   random?: () => number
   wsUrl?: () => string
+  /** 远程擦除时删除本机的本地数据（桌面端：本地库、库密钥、令牌、上传记录、WebView 缓存）；设备 ID 由连接层自己删。 */
+  onWipe?: () => Promise<void>
 }
 
 interface StoredRefresh {
@@ -73,6 +82,8 @@ export interface ImClient {
   onKicked(cb: Listener<KickedInfo>): () => void
   /** 会话失效（刷新失败/盗用吊销）：UI 回登录页。 */
   onSessionExpired(cb: Listener<void>): () => void
+  /** 本设备被管理员远程擦除：本地数据已删，已回登录页；参数是给用户看的提示。 */
+  onWiped(cb: Listener<string>): () => void
   readonly user: AuthUser | undefined
   /** 本人 /auth/me 的角色（sysadmin、dept_admin；普通用户为空）；登录后与恢复会话时自动填充。 */
   readonly roles: AuthRole[]
@@ -103,6 +114,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   const runtime = options.runtime ?? createRuntime()
   const onKickedEvent = emitter<KickedInfo>()
   const onSessionExpiredEvent = emitter<void>()
+  const onWipedEvent = emitter<string>()
 
   let user: AuthUser | undefined
   let mustChange = false
@@ -168,6 +180,40 @@ export function createClient(options: CreateClientOptions): ImClient {
     setState('anonymous')
   }
 
+  let wiping: Promise<void> | undefined
+
+  /** 删除本机的本地数据和设备 ID（设备 ID 已作废，下次登录由服务端发新的）。删除失败也继续回登录页。 */
+  async function eraseLocal(): Promise<void> {
+    transport.stop()
+    deviceId = undefined
+    try {
+      if (runtime.kind === 'tauri') await runtime.store.set(DEVICE_ID_KEY, undefined)
+      else localStorage.removeItem(DEVICE_ID_KEY)
+      await options.onWipe?.()
+    } catch (e) {
+      console.error('远程擦除时删除本地数据失败', e)
+    }
+  }
+
+  /** 远程擦除：删本地数据 → 清会话回登录页 → 通知界面提示。 */
+  function wipeDevice(msg: string | undefined): Promise<void> {
+    wiping ??= (async () => {
+      await eraseLocal()
+      clearSession()
+      onWipedEvent.emit(msg || WIPED_TEXT)
+    })().finally(() => (wiping = undefined))
+    return wiping
+  }
+
+  function isWiped(e: unknown): e is ApiError {
+    return e instanceof ApiError && e.code === 'device_wiped'
+  }
+
+  /** 服务端明确拒绝了这次刷新（4xx，超时和限流除外）；其余（连不上、5xx）算暂时失败。 */
+  function refreshRejected(e: unknown): boolean {
+    return e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429
+  }
+
   /** 刷新令牌；同一浏览器多标签页经 Web Locks 串行（auth.md）。 */
   function doRefresh(): Promise<void> {
     if (refreshing) return refreshing
@@ -184,9 +230,18 @@ export function createClient(options: CreateClientOptions): ImClient {
           const res = await api.refresh(desktop ? { refresh_token: stored?.refresh_token, device_id: stored?.device_id } : undefined)
           setTokens(res)
         })
-      } catch {
-        clearSession()
-        onSessionExpiredEvent.emit()
+      } catch (e) {
+        if (isWiped(e)) {
+          await wipeDevice(e.msg)
+        } else if (refreshRejected(e)) {
+          clearSession()
+          onSessionExpiredEvent.emit()
+        } else if (user) {
+          // 连不上服务器：保留刷新令牌，界面保持登录，过一会再试
+          if (refreshTimer) clearTimeout(refreshTimer)
+          refreshTimer = setTimeout(() => void doRefresh(), REFRESH_RETRY_SEC * 1000)
+        }
+        // 还没登录（启动时恢复会话）又连不上：保留刷新令牌，留在登录页，下次启动再试
       } finally {
         refreshing = undefined
       }
@@ -215,7 +270,12 @@ export function createClient(options: CreateClientOptions): ImClient {
     socketFactory: options.socketFactory,
     heartbeatSec: options.wsHeartbeatSec,
     random: options.random,
-    onPush: (frame) => pushEvents.emit(frame),
+    onPush: (frame) => {
+      const d = frame.d as { kind?: string; msg?: string } | undefined
+      if (frame.t === 'event.push' && d?.kind === 'device_wipe') void wipeDevice(d.msg)
+      pushEvents.emit(frame)
+    },
+    onWiped: (msg) => void wipeDevice(msg),
     onKicked: (info) => {
       clearSession()
       onKickedEvent.emit(info)
@@ -261,6 +321,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     onStateChange: (cb) => stateEvents.on(cb),
     onKicked: (cb) => onKickedEvent.on(cb),
     onSessionExpired: (cb) => onSessionExpiredEvent.on(cb),
+    onWiped: (cb) => onWipedEvent.on(cb),
     get user(): AuthUser | undefined {
       return user
     },
@@ -278,11 +339,14 @@ export function createClient(options: CreateClientOptions): ImClient {
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
       const id = await loadDeviceId()
-      const res = await api.login({
-        username,
-        password,
-        device: { platform, ...(id ? { id } : {}) },
-      })
+      let res: AuthLoginResponse
+      try {
+        res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
+      } catch (e) {
+        // 带着已被擦除的设备 ID 登录：先删本地数据和设备 ID，再把错误交给登录页显示；再点登录就拿新设备 ID
+        if (isWiped(e)) await eraseLocal()
+        throw e
+      }
       applyLogin(res)
       if (res.must_change_password) {
         mustChange = true

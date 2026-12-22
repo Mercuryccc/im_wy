@@ -5,9 +5,12 @@
  * - 全局搜索一轮并发 3 个请求：消息、聊天文件（scope=chat）、文件库文件（scope=space）；
  *   联系人和群不经服务端，由界面在通讯录和会话列表里找；
  * - 频率限制是每人每秒 5 次（三个接口合计），所以连续输入时先等停顿、两轮之间留间隔；
- * - 条件变了之后，旧一轮迟到的结果一律丢弃。
+ * - 条件变了之后，旧一轮迟到的结果一律丢弃；
+ * - 桌面端先查本地库（只有消息一类），本机结果先显示，服务端结果回来后整体替换；服务端不可用、连不上或
+ *   过于频繁时留着本机结果并标出 fallback（「本地加密库、登录态与本地搜索」）。
  */
 import type { SearchFileHit, SearchFilesQuery, SearchMessageHit, SearchMessagesQuery } from '@im/protocol'
+import type { LocalSearchPage, LocalSearchQuery } from './desktop-store'
 import { formatClock, formatListTime, formatMessageTime } from './present'
 import { ApiError } from './rest'
 import type { StoredConversation } from './store-adapter'
@@ -93,6 +96,30 @@ export function markKeyword(text: string, keyword: string): HighlightPart[] {
   }
   if (last < text.length) parts.push({ text: text.slice(last), hit: false })
   return parts
+}
+
+/**
+ * 本地结果的高亮片段：同服务端的格式（search.md「命中片段与高亮」），约 100 字，从第一个命中前 20 字（不超过五分之一）开始；
+ * 命中处用 U+E000、U+E001 标出。按字符（码点）截，不截断表情。
+ */
+export function localHighlight(text: string, keyword: string, max = 100): string {
+  const parts = markKeyword(text, keyword).map((p) => ({ chars: [...p.text], hit: p.hit }))
+  const length = parts.reduce((n, p) => n + p.chars.length, 0)
+  let first = 0
+  for (const p of parts) {
+    if (p.hit) break
+    first += p.chars.length
+  }
+  if (first >= length) first = 0
+  const start = Math.max(0, Math.min(first - Math.min(20, Math.floor(max / 5)), length - max))
+  let out = ''
+  let at = 0
+  for (const p of parts) {
+    const piece = p.chars.slice(Math.max(0, start - at), Math.max(0, start + max - at)).join('')
+    if (piece) out += p.hit ? HIGHLIGHT_START + piece + HIGHLIGHT_END : piece
+    at += p.chars.length
+  }
+  return out
 }
 
 function escapeRegExp(s: string): string {
@@ -193,6 +220,10 @@ export interface SearchBucket<T> {
   suggest: string[]
   /** 失败原因（status 为 failed 时）。 */
   error: string | undefined
+  /** 结果来自本机的本地库（桌面端；服务端结果回来前先显示，或服务端搜不了时留着）。 */
+  local: boolean
+  /** 显示的是本机结果，因为服务端这次搜不了：unavailable、rate-limited 或 failed（连不上等）。 */
+  fallback: SearchStatus | undefined
 }
 
 export interface SearchCriteria {
@@ -219,6 +250,8 @@ export interface SearchRunnerOptions {
   /** 被频率限制拒绝后隔多久重试一次。 */
   retryDelayMs?: number
   pageSize?: number
+  /** 桌面端的本地库检索（DesktopSyncStore）；浏览器端不传。 */
+  local?: { searchMessages(query: LocalSearchQuery): Promise<LocalSearchPage> }
 }
 
 /** 一页结果：消息接口多带 degraded、scanned。 */
@@ -244,6 +277,8 @@ function emptyBucket<T>(): SearchBucket<T> {
     scanned: undefined,
     suggest: [],
     error: undefined,
+    local: false,
+    fallback: undefined,
   }
 }
 
@@ -307,6 +342,9 @@ export class SearchRunner {
   private readonly minIntervalMs: number
   private readonly retryDelayMs: number
   private readonly pageSize: number
+  private readonly local: SearchRunnerOptions['local']
+  /** 这一轮的服务端消息结果已经定了（成功或失败），迟到的本机结果不再覆盖。 */
+  private messagesSettled = 0
   private readonly listeners = new Set<(snapshot: SearchSnapshot) => void>()
   private snapshotValue: SearchSnapshot = emptySnapshot('', 'idle')
   /** 每发一轮加一；回来的结果序号对不上就说明条件已经变了。 */
@@ -324,6 +362,7 @@ export class SearchRunner {
     this.minIntervalMs = options.minIntervalMs ?? 1200
     this.retryDelayMs = options.retryDelayMs ?? 800
     this.pageSize = options.pageSize ?? 50
+    this.local = options.local
   }
 
   get current(): SearchSnapshot {
@@ -369,7 +408,9 @@ export class SearchRunner {
     const token = ++this.moreTokens[kind]
     this.patch(kind, { loadingMore: true, moreError: undefined })
     try {
-      const page = await this.request(kind, criteria, bucket.nextCursor)
+      const page = bucket.local
+        ? await this.localPage(criteria, Number(bucket.nextCursor))
+        : await this.request(kind, criteria, bucket.nextCursor)
       const items = checkedItems(page)
       if (seq !== this.seq || token !== this.moreTokens[kind]) return
       this.patch(kind, {
@@ -414,8 +455,9 @@ export class SearchRunner {
     this.emit()
     const signal = controller.signal
     const scoped = { conv_id: criteria.convId, sender_id: criteria.senderId }
+    const local = this.fillLocal(seq, criteria)
     await Promise.all([
-      this.fill('messages', seq, () => this.api.messages({ ...this.query(criteria), ...scoped, limit: this.pageSize }, signal)),
+      this.fill('messages', seq, () => this.api.messages({ ...this.query(criteria), ...scoped, limit: this.pageSize }, signal), true, local),
       this.fill('files', seq, () => this.api.files({ ...this.query(criteria), ...scoped, scope: 'chat', limit: this.pageSize }, signal)),
       this.fill('spaces', seq, () => this.api.files({ ...this.query(criteria), scope: 'space', limit: this.pageSize }, signal)),
     ])
@@ -434,12 +476,62 @@ export class SearchRunner {
     return this.api.files({ ...query, ...(kind === 'files' ? scoped : {}), scope: kind === 'files' ? 'chat' : 'space', limit }, signal)
   }
 
-  private async fill(kind: SearchKind, seq: number, run: () => Promise<SearchPage>, retryOnRateLimit = true): Promise<void> {
+  /** 本地库的一页：命中片段在这里按关键词生成；游标是本地偏移。 */
+  private async localPage(criteria: SearchCriteria, offset: number): Promise<SearchPage> {
+    const q = normalizeKeyword(criteria.keyword)
+    const page = await this.local!.searchMessages({
+      q,
+      conv_id: criteria.convId,
+      sender_id: criteria.senderId,
+      from: criteria.from,
+      to: criteria.to,
+      offset,
+      limit: this.pageSize,
+    })
+    return {
+      items: page.items.map((hit) => ({ message: hit.message, highlight: localHighlight(hit.text, q) })),
+      total: page.total,
+      next_cursor: page.next_offset === undefined ? undefined : String(page.next_offset),
+    }
+  }
+
+  /** 先显示本机结果（服务端结果还没回来时）；本地库出错不影响服务端搜索。 */
+  private async fillLocal(seq: number, criteria: SearchCriteria): Promise<void> {
+    if (!this.local) return
+    try {
+      const page = await this.localPage(criteria, 0)
+      // 本机没有结果时不显示“没有找到”，接着等服务端
+      if (seq !== this.seq || this.messagesSettled === seq || !page.items.length) return
+      this.patch('messages', {
+        status: 'ready',
+        items: page.items as never[],
+        total: page.total,
+        nextCursor: page.next_cursor,
+        local: true,
+      })
+    } catch {
+      /* 只是少了本机结果 */
+    }
+  }
+
+  private async fill(
+    kind: SearchKind,
+    seq: number,
+    run: () => Promise<SearchPage>,
+    retryOnRateLimit = true,
+    local: Promise<void> = Promise.resolve(),
+  ): Promise<void> {
     try {
       const page = await run()
       const items = checkedItems(page)
       if (seq !== this.seq) return
+      if (kind === 'messages') {
+        this.messagesSettled = seq
+        this.moreTokens.messages++ // 正在取的本机下一页作废
+      }
       this.patch(kind, {
+        local: false,
+        fallback: undefined,
         status: 'ready',
         items: items as never[],
         total: page.total,
@@ -454,11 +546,22 @@ export class SearchRunner {
       // 频率限制：只重试一次，还是不行就提示搜索过于频繁
       if (result.status === 'rate-limited' && retryOnRateLimit) {
         setTimeout(() => {
-          if (seq === this.seq) void this.fill(kind, seq, run, false)
+          if (seq === this.seq) void this.fill(kind, seq, run, false, local)
         }, this.retryDelayMs)
         return
       }
-      this.patch(kind, result)
+      if (kind === 'messages') {
+        await local
+        if (seq !== this.seq) return
+        this.messagesSettled = seq
+        // 服务端搜不了，本机有结果就留着；结果过多、已不在会话里以服务端为准
+        const shown = this.snapshotValue.messages
+        if (shown.local && shown.items.length && ['unavailable', 'rate-limited', 'failed'].includes(result.status)) {
+          this.patch(kind, { fallback: result.status })
+          return
+        }
+      }
+      this.patch(kind, { ...result, local: false, items: [], total: undefined, nextCursor: undefined })
     }
   }
 

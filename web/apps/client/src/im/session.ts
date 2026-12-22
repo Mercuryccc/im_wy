@@ -32,6 +32,7 @@ import {
   type StoredMessage,
 } from '@im/core'
 import { im } from '../client'
+import { desktopStore } from '../desktop/local-store'
 import { clearImages } from './images'
 import { beep, pushNotice, toast, toastError } from './notify'
 import { inDndNow, prefs } from './prefs'
@@ -41,7 +42,7 @@ import { desktopHooks, messageSender, networkRestored, resetTransfers } from './
 
 export type View = 'messages' | 'contacts' | 'settings' | 'search'
 
-export const engine = new SyncEngine({ client: im, fetchConversation: (id) => im.convs.get(id) })
+export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
 messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
 export const book = new OrgBook()
@@ -216,6 +217,8 @@ export function start(): void {
   state.meId = im.user?.id ?? 0
   meRef.value = im.user
   book.clear()
+  // 桌面端：打开本账号的本地加密库（首次登录时建库）；不用等，引擎的存储调用排在打开之后
+  void desktopStore?.open(state.meId)
   engine.start()
   presence.clear()
   ownTexts.clear()
@@ -842,7 +845,7 @@ async function loadUntil(convId: number, seq: number): Promise<void> {
 // ---- 搜索（搜索界面交付项）----
 
 /** 搜索调度：界面给出条件、从这里收快照；停顿、限频、丢弃过期结果都在里面。 */
-export const searcher = new SearchRunner(im.search)
+export const searcher = new SearchRunner(im.search, { local: desktopStore })
 /** 搜索页的关键词输入框；地址栏 #/search?q=… 可以直接带着关键词打开。 */
 export const searchKeyword = ref('')
 /** 会话内搜索限定的会话；0 表示全部会话。 */

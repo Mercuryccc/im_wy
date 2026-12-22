@@ -203,6 +203,7 @@ export class SyncEngine {
 
   /**
    * 登出或远程擦除：停掉重试计时、退订推送、清空发送队列与本地状态。
+   * 存储有 close（桌面端本地库）时只关库，退出登录不删本地库；没有时清空（浏览器端内存）。
    * 换账号重新登录后再 start()，会按新用户重新对账。
    */
   stop(): void {
@@ -221,7 +222,7 @@ export class SyncEngine {
     this.openedConvId = 0
     this.reconciling = undefined
     this.flushing = false
-    void this.store.clear()
+    void (this.store.close ? this.store.close() : this.store.clear())
   }
 
   // ---- 会话列表 ----
