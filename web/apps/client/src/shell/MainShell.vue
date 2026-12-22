@@ -11,6 +11,8 @@ import ImIcon from '../components/ImIcon.vue'
 import ContactsPane from '../contacts/ContactsPane.vue'
 import ContactsTree from '../contacts/ContactsTree.vue'
 import ConversationList from '../conversations/ConversationList.vue'
+import FileDetails from '../files/FileDetails.vue'
+import FilesDialogs from '../files/FilesDialogs.vue'
 import FilesNav from '../files/FilesNav.vue'
 import FilesPane from '../files/FilesPane.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
@@ -150,7 +152,11 @@ function openGroupSettings(convId: number): void {
           @close="closeSearch"
         />
         <ContactsPane v-else-if="view === 'contacts'" />
-        <FilesPane v-else-if="view === 'files'" />
+        <template v-else-if="view === 'files'">
+          <FilesPane />
+          <FileDetails />
+          <FilesDialogs />
+        </template>
         <SettingsPane v-else />
 
         <GroupSettingsDrawer
