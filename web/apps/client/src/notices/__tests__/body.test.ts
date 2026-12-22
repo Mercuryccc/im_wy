@@ -29,6 +29,7 @@ describe('公告正文', () => {
   it('白名单里的标签照常显示，样式、类名和事件都去掉', () => {
     expect(render(el('p', { style: 'color:red', class: 'x', onclick: 'alert(1)' }, '假期', el('strong', {}, '三天')))).toEqual([['p', {}, '假期', ['strong', {}, '三天']]])
     expect(render(el('ol', { start: '3' }, el('li', {}, '一')))).toEqual([['ol', { start: 3 }, ['li', {}, '一']]])
+    expect(render(el('ol', {}, el('li', {}, '一')))).toEqual([['ol', {}, ['li', {}, '一']]])
     expect(render(el('td', { colspan: '2', rowspan: 'x' }, '班'))).toEqual([['td', { colspan: 2 }, '班']])
   })
 
