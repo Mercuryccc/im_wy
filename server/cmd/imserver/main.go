@@ -295,6 +295,11 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	reg := tasks(fileSvc, indexer)
 	topo := task.DefaultTopology()
+	if indexer != nil {
+		indexer.Backlog = func(ctx context.Context) (int64, error) {
+			return task.Backlog(ctx, mqc, db, topo, search.QueueIndex)
+		}
+	}
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
 	w := task.NewWorker(db, mqc, topo, reg, log)

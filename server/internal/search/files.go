@@ -19,7 +19,7 @@ import (
 // 正文抽取好以后再写一次（文件名加正文）。文件库的文件由「公告与文件库 · 公告、文件库与 Office 预览」接上（scope 为 space）。
 
 // KindFile 是正文抽取好以后更新文件索引的任务。
-var KindFile = task.Kind{Name: "search.index_file", Queue: queueIndex, Summary: func(p []byte) string {
+var KindFile = task.Kind{Name: "search.index_file", Queue: QueueIndex, Summary: func(p []byte) string {
 	var j fileJob
 	_ = json.Unmarshal(p, &j)
 	return "blob " + j.Blob

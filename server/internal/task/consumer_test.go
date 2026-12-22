@@ -231,6 +231,9 @@ func TestRetryDeadAndRequeue(t *testing.T) {
 			t.Errorf("重试队列 %d 还有 %d 条", level, n)
 		}
 	}
+	if n, err := Backlog(context.Background(), e.conn, e.db, e.topo, kindCount.Queue); err != nil || n != 0 {
+		t.Errorf("都做完后的积压 = %d %v", n, err)
+	}
 	stats, err := QueueStats(context.Background(), e.conn, e.db, e.topo, reg.Queues())
 	if err != nil || len(stats) != 1 || stats[0].Dead != 1 || stats[0].Consumers != 1 || stats[0].Name != e.topo.Queue(kindCount.Queue) {
 		t.Errorf("队列统计 = %+v %v", stats, err)

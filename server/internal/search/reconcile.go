@@ -14,20 +14,61 @@ import (
 )
 
 // 每日对账（docs/api/http/monitor.md「全文搜索状态」）：逐个索引比较 MySQL 应有的和索引里的。先按天比数量，
-// 数量不同的那几天才逐条比；缺的、旧的补写，多的删除。差得太多（超过 1%）时不动它，只提示重建。
+// 数量不同的那几天才逐条比；缺的、旧的补写，多的删除。差得太多（超过 100 条并且超过 1%）时不动它，只提示重建。
 
 const (
 	reconcileAt   = "04:00"
 	reconcileLag  = 10 * time.Minute // 只看这么久以前的：更新的可能还在队列里
 	repairedBatch = 200
+	// repairAlways 条以内的差异总是直接补：月初或刚部署时一个月只有几十条，差 1 条就超过 1%，不值得重建。
+	repairAlways = 100
+
+	drainMax = 20 * time.Minute // 等建索引队列做完，最多等这么久
 )
 
 // deleteVersion 比文档的任何版本都大，删除多余的文档用。
 const deleteVersion = 1000
 
+// needsReindex 报告差 gap 条（两边较多的一边有 total 条）是不是该重建，而不是逐条补。
+func needsReindex(gap, total int64) bool { return gap > repairAlways && tooMany(gap, total) }
+
+// drained 等建索引队列里的任务做完，做完了返回 true，等了 drainMax 还没做完返回 false。平时队列是空的；Elasticsearch
+// 停过以后可能积压很久以前的消息，它们会自己补上，不能算成缺失。every 是隔多久看一次。
+func (s *Indexer) drained(ctx context.Context, every time.Duration) (bool, error) {
+	if s.Backlog == nil {
+		return true, nil
+	}
+	for start, waited := time.Now(), false; ; waited = true {
+		n, err := s.Backlog(ctx)
+		if err != nil {
+			return false, fmt.Errorf("查看建索引队列：%w", err)
+		}
+		if n == 0 && !waited {
+			return true, nil
+		}
+		if time.Since(start) > drainMax {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(every): // 等到空了以后也多等一次，让最后取走的一批写完
+		}
+		if n == 0 {
+			return true, nil
+		}
+	}
+}
+
 // reconcile 是定时任务 search_reconcile。
 func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, error) {
-	cutoff := time.Now().Add(-reconcileLag).UTC().Truncate(time.Millisecond)
+	cutoff := time.Now().Add(-reconcileLag).UTC().Truncate(time.Millisecond) // 在等队列之前取：等的时候新来的不用管
+	if ok, err := s.drained(ctx, 10*time.Second); err != nil {
+		return task.Result{}, err
+	} else if !ok {
+		return task.Result{Partial: true, Summary: "建索引的任务积压太多，这次没有对账，做完后下次再对",
+			Stats: map[string]any{"indices_checked": 0, "missing": 0, "extra": 0, "repaired": 0, "reindex_needed": 0, "items": []protocol.MonitorReconcileItem{}}}, nil
+	}
 	if err := s.x.ensureTemplates(ctx); err != nil {
 		return task.Result{}, err
 	}
@@ -125,7 +166,7 @@ func (s *Indexer) reconcileIndex(ctx context.Context, f *family, name, period st
 	if gap == 0 {
 		return it, 0, 0, nil
 	}
-	if tooMany(gap, max(it.MySQLCount, it.ESCount)) {
+	if needsReindex(gap, max(it.MySQLCount, it.ESCount)) {
 		it.Action = protocol.MonitorReconcileReindex
 		return it, 0, 0, nil
 	}
@@ -163,9 +204,11 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	got, err := s.x.states(ctx, f, name, from, to)
-	if err != nil {
-		return 0, 0, 0, 0, err
+	got := map[string]state{}
+	if name != "" { // 还没有这个索引时，补写会把它建出来
+		if got, err = s.x.states(ctx, f, name, from, to); err != nil {
+			return 0, 0, 0, 0, err
+		}
 	}
 	b := &batch{}
 	var msgs [][]byte
