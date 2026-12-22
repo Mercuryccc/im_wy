@@ -73,7 +73,7 @@ async function load(): Promise<void> {
   try {
     const c = await im.convs.get(props.convId)
     conv.value = c
-    await engine.store.putConversation(c)
+    await engine.putConversation(c)
     // 已退出、被移出、已解散：不再是成员，取不到成员列表（403），抽屉只说明现状
     if (isConvActive(c)) members.value = (await im.convs.members(props.convId)).items
   } catch (e) {
@@ -91,7 +91,7 @@ async function refresh(): Promise<void> {
   const c = await im.convs.get(props.convId).catch(() => undefined)
   if (c) {
     conv.value = c
-    await engine.store.putConversation(c)
+    await engine.putConversation(c)
   }
   const res = await im.convs.members(props.convId).catch(() => undefined)
   if (res) members.value = res.items
