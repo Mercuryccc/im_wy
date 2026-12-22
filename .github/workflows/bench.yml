@@ -49,7 +49,7 @@ jobs:
           GRAM: ${{ matrix.tier.gram }}
         run: bash tools/bench/search.sh "$MESSAGES" "$FILES" "$HEAP" "$GRAM" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连
+  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务排队，任务不丢不重
   server:
     runs-on: ubuntu-latest
     timeout-minutes: 45
