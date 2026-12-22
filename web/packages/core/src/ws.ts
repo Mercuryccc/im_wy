@@ -10,7 +10,7 @@
  * - keepalive()：页面隐藏后定时器会被浏览器节流（长时间隐藏最小 1 分钟一次），桌面端由 Rust 定时叫它，
  *   补发到期的心跳、执行到期的重连（「托盘常驻、通知与开机自启」）。
  */
-import type { Frame } from '@im/protocol'
+import type { Frame, WSKickedEvent } from '@im/protocol'
 
 export type WsStatus = 'connecting' | 'online' | 'reconnecting' | 'degraded'
 
@@ -28,9 +28,9 @@ export class WsRequestError extends Error {
 }
 
 export interface KickedInfo {
+  /** 下线原因：kicked 推送的 reason（same_platform_login、admin 等）。 */
   code: string
   msg: string
-  details?: Record<string, unknown>
 }
 
 interface PendingEntry {
@@ -215,7 +215,7 @@ export class WsTransport {
     }
 
     socket.onmessage = (event: MessageEvent) => {
-      let frame: Frame & { ok?: boolean; err?: KickedInfo }
+      let frame: Frame & { ok?: boolean; err?: { code: string; msg: string; details?: Record<string, unknown> } }
       try {
         frame = JSON.parse(String(event.data))
       } catch {
@@ -231,9 +231,9 @@ export class WsTransport {
         } else pending.reject(new WsRequestError(frame.err?.code ?? 'internal', frame.err?.msg ?? '请求失败', frame.err?.details))
         return
       }
-      const d = frame.d as { kind?: string; code?: string; msg?: string; details?: Record<string, unknown> } | undefined
+      const d = frame.d as Partial<WSKickedEvent> | undefined
       if (d?.kind === 'kicked') {
-        this.options.onKicked({ code: d.code ?? 'admin', msg: d.msg ?? '', details: d.details })
+        this.options.onKicked({ code: d.reason ?? 'admin', msg: d.msg ?? '' })
       }
       this.options.onPush(frame)
     }
