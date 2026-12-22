@@ -226,7 +226,7 @@ func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req 
 	}
 	var up db.UploadSession
 	wrong := false
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTxWith(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		var err error
 		if up, err = s.ownUpload(ctx, q, userID, uploadID, true); err != nil {
 			return err
@@ -248,7 +248,7 @@ func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req 
 		if err := s.checkTarget(ctx, userID, up.Purpose, up.ConvID.Int64); err != nil {
 			return err
 		}
-		fileID, err := s.insertFile(ctx, q, blob.id, up)
+		fileID, err := s.insertFile(ctx, tx, blob.id, up)
 		if err != nil {
 			return err
 		}
@@ -291,11 +291,15 @@ func (s *Service) answer(ctx context.Context, q *db.Queries, up db.UploadSession
 	return provenBlob{id: id, answer: hex.EncodeToString(h.Sum(nil))}, true, nil
 }
 
-// insertFile 在 blob 上为上传会话新建文件记录，返回文件 ID。
-func (s *Service) insertFile(ctx context.Context, q *db.Queries, blob BlobID, up db.UploadSession) (int64, error) {
-	return q.InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
+// insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；是图片时安排缩略图。
+func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db.UploadSession) (int64, error) {
+	id, err := s.q.WithTx(tx).InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
 		UploaderKind: protocol.SenderUser, UploaderID: up.UserID, Purpose: up.Purpose, ConvID: up.ConvID,
 		SpaceID: up.SpaceID, CreatedAt: s.now().UTC()})
+	if err != nil {
+		return 0, err
+	}
+	return id, s.queueThumb(ctx, tx, blob, up.Name)
 }
 
 func blobIDFrom(b []byte) (BlobID, error) {
@@ -342,11 +346,16 @@ func fileInfo(f db.GetFileRow) protocol.FileInfo {
 
 // inTx 在一个事务里执行 fn；fn 返回错误时回滚。
 func (s *Service) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	return s.inTxWith(ctx, func(_ *sql.Tx, q *db.Queries) error { return fn(q) })
+}
+
+// inTxWith 同 inTx，另给出事务本身（写 outbox 用）。
+func (s *Service) inTxWith(ctx context.Context, fn func(tx *sql.Tx, q *db.Queries) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if err := fn(s.q.WithTx(tx)); err != nil {
+	if err := fn(tx, s.q.WithTx(tx)); err != nil {
 		return errors.Join(err, tx.Rollback())
 	}
 	return tx.Commit()

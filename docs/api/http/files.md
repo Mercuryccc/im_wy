@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图生成、Office 转换和文本预览还没有接上，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图由 im-worker 生成 JPG、PNG、GIF 的，WebP、BMP 还没有；Office 转换和文本预览还没有接上，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。
@@ -599,7 +599,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 
 - 数据存放（`server/internal/file`，`imserver migrate` 建表）：blobs、files、upload\_sessions，按技术设计「数据模型」建，另有几处技术设计没写的：
   - upload\_sessions 补 `blob_id`、`dek_wrapped`：创建上传时就定好将来的 blob ID 和数据密钥，块一到就按它在 blob 里的位置加密写盘，完成时只需拼接、不再重新加密；补 `challenge_offset`、`challenge_length`、`challenge_nonce` 存秒传挑战，`chunk_size` 存创建时的分块大小；
-  - blobs 补 `thumb_status`，缩略图任务接上之前一律是 `none`。
+  - blobs 补 `thumb_status`（见「缩略图任务」）。
 - 数据目录由环境变量 `IM_DATA_DIR` 指定（默认 `/data`），im-server 和 im-worker 共用：`keys/kek` 是主密钥，`tmp/` 放上传中的块，`blobs/` 放加密后的文件。
   - 主密钥是 base64 写的 32 字节，由 `imctl install` 生成。文件不存在时 im-server 拒绝启动，不会自己生成。
   - 每个 blob 有自己的 32 字节数据密钥，用主密钥以 AES-256-GCM 包装后存在 blobs 里。
@@ -634,12 +634,18 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 同时带了 `ticket` 和 `Authorization` 时按票据处理。
 - `POST …/download-ticket`：票据记下签发人的用户和终端，存在 Redis（键是票据的 SHA-256，不存原文）；Redis 不可用时回 500。
 - 操作日志：「操作日志」模块接上之前写进服务日志（`slog`，消息为 `audit`）。10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
+- 缩略图任务（im-worker 的队列 `file.thumbnail`，同时处理 2 个，每个最长 2 分钟）：
+  - 建文件记录时（完成上传、秒传答对），名称是 JPG、PNG、GIF 的，blob 的 `thumb_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只生成一次，先以别的名称传过的内容，以图片名称再传时才安排。
+  - 解密原图后先读图片头：原图超过 64 MB 或超过 64 × 2²⁰（约 6700 万）像素、读不出来的记为 `failed`，不重试。GIF 取第一帧；JPEG 按 EXIF 的方向转正。
+  - 每个缩略图像素取它覆盖的原图区域里最多 4 × 4 个点求平均，JPEG 质量 85，存成派生 blob（没有 `sha256`）。
+  - 读写磁盘、数据库出错时由任务框架分级重试，仍失败进死信，这时 `thumb_status` 停在 `pending`，在后台重新投递后再生成。
+  - WebP、BMP 要新增依赖 `golang.org/x/image` 才能解码，同意之前不安排，`thumb_status` 为 `none`，取缩略图回 `preview_unavailable`（`type_unsupported`）；原图仍可用 `/preview/content` 显示。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
 - `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；其他类型按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
 - 「在消息里使用文件」：`msg.send` 的图片、文件、表情（检查顺序见 [../ws.md](../ws.md#实现说明)）和转发（见 [convs.md](convs.md#实现说明)）都已接上；“发到会话”“存入文件库”由「公告与文件库 · 公告、文件库与 Office 预览」接上。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
-  - `thumb_status`：缩略图任务接上之前一律 `none`。
+  - `thumb_status`：见「缩略图任务」；完成上传的响应里图片一般是 `pending`，客户端先显示占位，稍后再取缩略图。
 
 ## 待确认
 

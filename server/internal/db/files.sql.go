@@ -162,19 +162,25 @@ func (q *Queries) FinishUpload(ctx context.Context, arg FinishUploadParams) erro
 }
 
 const getBlob = `-- name: GetBlob :one
-SELECT id, size, dek_wrapped FROM blobs WHERE id = ?
+SELECT id, size, dek_wrapped, thumb_status FROM blobs WHERE id = ?
 `
 
 type GetBlobRow struct {
-	ID         []byte
-	Size       int64
-	DekWrapped []byte
+	ID          []byte
+	Size        int64
+	DekWrapped  []byte
+	ThumbStatus string
 }
 
 func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
 	row := q.db.QueryRowContext(ctx, getBlob, id)
 	var i GetBlobRow
-	err := row.Scan(&i.ID, &i.Size, &i.DekWrapped)
+	err := row.Scan(
+		&i.ID,
+		&i.Size,
+		&i.DekWrapped,
+		&i.ThumbStatus,
+	)
 	return i, err
 }
 
@@ -422,6 +428,17 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) erro
 	return err
 }
 
+const lockThumb = `-- name: LockThumb :one
+SELECT thumb_status FROM blobs WHERE id = ? FOR UPDATE
+`
+
+func (q *Queries) LockThumb(ctx context.Context, id []byte) (string, error) {
+	row := q.db.QueryRowContext(ctx, lockThumb, id)
+	var thumb_status string
+	err := row.Scan(&thumb_status)
+	return thumb_status, err
+}
+
 const lockUpload = `-- name: LockUpload :one
 SELECT id, user_id, name, sha256, size, purpose, conv_id, space_id, parent_id, status, challenge_offset, challenge_length, challenge_nonce, chunk_size, received, blob_id, dek_wrapped, file_id, created_at, expires_at FROM upload_sessions WHERE id = ? FOR UPDATE
 `
@@ -472,6 +489,19 @@ func (q *Queries) MarkChunk(ctx context.Context, arg MarkChunkParams) error {
 	return err
 }
 
+const markThumbPending = `-- name: MarkThumbPending :execrows
+UPDATE blobs SET thumb_status = 'pending' WHERE id = ? AND thumb_status = 'none'
+`
+
+// 名称是能生成缩略图的图片、blob 还没安排过缩略图时改为 pending（同一内容只生成一次）。
+func (q *Queries) MarkThumbPending(ctx context.Context, id []byte) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markThumbPending, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const renameUpload = `-- name: RenameUpload :exec
 UPDATE upload_sessions SET name = ? WHERE id = ?
 `
@@ -483,6 +513,21 @@ type RenameUploadParams struct {
 
 func (q *Queries) RenameUpload(ctx context.Context, arg RenameUploadParams) error {
 	_, err := q.db.ExecContext(ctx, renameUpload, arg.Name, arg.ID)
+	return err
+}
+
+const setThumb = `-- name: SetThumb :exec
+UPDATE blobs SET thumb_status = ?, thumb_blob_id = ? WHERE id = ?
+`
+
+type SetThumbParams struct {
+	ThumbStatus string
+	ThumbBlobID sql.NullString
+	ID          []byte
+}
+
+func (q *Queries) SetThumb(ctx context.Context, arg SetThumbParams) error {
+	_, err := q.db.ExecContext(ctx, setThumb, arg.ThumbStatus, arg.ThumbBlobID, arg.ID)
 	return err
 }
 
