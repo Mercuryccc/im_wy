@@ -1,0 +1,138 @@
+package search
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"im/server/internal/es"
+	"im/server/internal/es/estest"
+)
+
+func TestIndexNames(t *testing.T) {
+	x := NewIndex(nil, "")
+	jan := time.Date(2027, 2, 1, 7, 59, 0, 0, time.FixedZone("", 8*3600)) // UTC 还是 1 月
+	for _, c := range []struct {
+		f      *family
+		rev    int
+		name   string
+		period string
+	}{{messages, 0, "im-msg-2027.01", "2027.01"}, {messages, 12, "im-msg-2027.01-r12", "2027.01"}, {files, 0, "im-file-all", "all"}, {files, 1, "im-file-all-r1", "all"}} {
+		if got := x.indexName(c.f, c.f.period(jan), c.rev); got != c.name {
+			t.Errorf("索引名 = %s，应为 %s", got, c.name)
+		}
+		if p, rev, ok := x.parseName(c.f, c.name); !ok || p != c.period || rev != c.rev {
+			t.Errorf("解析 %s = %s %d %v", c.name, p, rev, ok)
+		}
+	}
+	for _, bad := range []string{"im-msg", "im-msg-", "im-msg-2027.1", "im-msg-2027.01-x", "im-msgs-2027.01", "im-file-all"} {
+		if _, _, ok := x.parseName(messages, bad); ok {
+			t.Errorf("%s 不该算消息索引", bad)
+		}
+	}
+}
+
+func TestClean(t *testing.T) {
+	if got := clean("a\uE000b\uE001c"); got != "abc" {
+		t.Errorf("clean = %q", got)
+	}
+}
+
+// 下面对着真实的 Elasticsearch。
+
+func newIndex(t *testing.T) *Index {
+	t.Helper()
+	c, prefix := estest.New(t)
+	return NewIndex(c, prefix)
+}
+
+func (x *Index) mustWrite(t *testing.T, docs ...document) {
+	t.Helper()
+	errs, err := x.write(context.Background(), docs)
+	if err := errors.Join(append(errs, err)...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (x *Index) refresh(t *testing.T, f *family) {
+	t.Helper()
+	if err := x.es.Do(context.Background(), http.MethodPost, "/"+x.alias(f)+"-*/_refresh", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// count 是用 q 在 index 里按技术设计的示意查询搜到的条数。
+func (x *Index) count(t *testing.T, index, q string) int {
+	t.Helper()
+	var res struct{ Count int }
+	if err := x.es.Do(context.Background(), http.MethodPost, "/"+url.PathEscape(index)+"/_count", obj{"query": obj{"multi_match": obj{
+		"query": q, "operator": "and", "fields": []string{"text", "text.ngram^0.5"}}}}, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res.Count
+}
+
+func msgDoc(id string, at time.Time, text string) document {
+	return document{messages, at, id, 1, obj{"id": id, "conv_id": 1, "seq": 1, "sender_kind": "user", "sender_id": 1, "created_at": at,
+		"recalled": false, "text": text}}
+}
+
+// 按月分到各自的索引，用一个别名查；单字、人名、编号都搜得到，特殊字符按字面处理。
+func TestWriteAndMatch(t *testing.T) {
+	x := newIndex(t)
+	jan, feb := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	x.mustWrite(t, msgDoc("1", jan, "三楼会议室的投影仪坏了，请欧阳春晓维修"), msgDoc("2", feb, "工单 WX-2048 已经关闭，C++ 组件 AND 脚本"))
+	x.refresh(t, messages)
+	l, err := x.layout(context.Background(), messages)
+	if err != nil || len(l.live) != 2 || l.live["2027.01"] != x.prefix+"im-msg-2027.01" || l.buildRev != 0 {
+		t.Fatalf("索引 = %+v，%v", l, err)
+	}
+	for q, want := range map[string]int{"修": 1, "仪": 1, "春晓": 1, "欧阳春晓": 1, "投影仪": 1, "wx-2048": 1, "已经 关闭": 1, "会议室 关闭": 0,
+		"C++": 1, "已经*": 1, `"关闭" AND (脚本)`: 1, "***": 0, "没有的词": 0} {
+		if got := x.count(t, x.alias(messages), q); got != want {
+			t.Errorf("搜 %q 有 %d 条，应为 %d 条", q, got, want)
+		}
+	}
+	// 刷新间隔是明写的，不会因为没人搜而停止刷新
+	var st map[string]struct {
+		Settings struct {
+			Index struct {
+				Refresh string `json:"refresh_interval"`
+			} `json:"index"`
+		} `json:"settings"`
+	}
+	if err := x.es.Do(context.Background(), http.MethodGet, "/"+l.live["2027.01"]+"/_settings", nil, &st); err != nil ||
+		st[l.live["2027.01"]].Settings.Index.Refresh != "1s" {
+		t.Errorf("设置 = %+v，%v", st, err)
+	}
+}
+
+// 有重建中的索引时两边都写，查询只看得到旧的；跨月时两边都建新索引；索引刚被删掉时报错，不会自动建出来。
+func TestWriteWhileBuilding(t *testing.T) {
+	x := newIndex(t)
+	ctx := context.Background()
+	jan, feb := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 5, 0, 0, 0, 0, time.UTC)
+	x.mustWrite(t, msgDoc("1", jan, "第一条"))
+	if err := x.create(ctx, x.indexName(messages, "2027.01", 3), x.building(messages), nil); err != nil {
+		t.Fatal(err)
+	}
+	x.mustWrite(t, msgDoc("2", jan, "第二条"), msgDoc("3", feb, "第三条"))
+	x.refresh(t, messages)
+	for index, want := range map[string]int{x.alias(messages): 3, x.building(messages): 2} {
+		if got := x.count(t, index, "条"); got != want {
+			t.Errorf("%s 有 %d 条，应为 %d 条", index, got, want)
+		}
+	}
+	l, err := x.layout(ctx, messages)
+	if err != nil || l.buildRev != 3 || l.building["2027.02"] != x.prefix+"im-msg-2027.02-r3" {
+		t.Errorf("索引 = %+v，%v", l, err)
+	}
+	gone := x.indexName(messages, "2026.12", 0)
+	errs, err := x.es.Bulk(ctx, []es.Op{{Index: gone, ID: "1", Version: 1, Doc: obj{"id": "1"}}})
+	if err != nil || errs[0] == nil {
+		t.Errorf("写不存在的索引 = %v，%v；应报错", errs, err)
+	}
+}
