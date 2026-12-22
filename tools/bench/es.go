@@ -114,9 +114,13 @@ func settings(minGram int, refresh string) obj {
 	}
 }
 
-func mappings() obj {
+// mappings 是字段。indexOptions 非空时用于正文：文件正文很长，search 模块把位置存进索引（offsets），取命中片段时不用重新分词。
+func mappings(indexOptions string) obj {
 	text := obj{"type": "text", "analyzer": "ik_max_word", "search_analyzer": "ik_smart",
 		"fields": obj{"ngram": obj{"type": "text", "analyzer": "gram"}}}
+	if indexOptions != "" {
+		text["index_options"], text["fields"].(obj)["ngram"].(obj)["index_options"] = indexOptions, indexOptions
+	}
 	return obj{"dynamic": "strict", "properties": obj{
 		"id": obj{"type": "keyword"}, "conv_id": obj{"type": "long"}, "seq": obj{"type": "long"}, "sender_id": obj{"type": "long"},
 		"created_at": obj{"type": "date"}, "recalled": obj{"type": "boolean"}, "name": text, "text": text,
@@ -126,11 +130,11 @@ func mappings() obj {
 // createIndexes 建消息索引模板、文件索引和进度索引；已存在的文件索引不动。
 func (e *ES) createIndexes(ctx context.Context, minGram int) error {
 	tpl := obj{"index_patterns": []string{messagesAlias + "-*"}, "template": obj{
-		"settings": settings(minGram, "-1"), "mappings": mappings(), "aliases": obj{messagesAlias: obj{}}}}
+		"settings": settings(minGram, "-1"), "mappings": mappings(""), "aliases": obj{messagesAlias: obj{}}}}
 	if err := e.do(ctx, "PUT", "/_index_template/"+messagesAlias, tpl, nil); err != nil {
 		return err
 	}
-	return e.do(ctx, "PUT", "/"+filesIndex, obj{"settings": settings(minGram, "-1"), "mappings": mappings()}, nil)
+	return e.do(ctx, "PUT", "/"+filesIndex, obj{"settings": settings(minGram, "-1"), "mappings": mappings("offsets")}, nil)
 }
 
 // reset 删掉本工具建的全部索引和模板。

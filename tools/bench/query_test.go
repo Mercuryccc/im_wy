@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,8 +52,26 @@ func TestRandomQuery(t *testing.T) {
 	for i := range 900 {
 		r := rng(saltQuery, uint64(i))
 		kind := kinds[i%len(kinds)]
-		if q := randomQuery(r, w, kind); strings.TrimSpace(q) == "" || len([]rune(q)) > 100 {
+		if q := randomQuery(r, w, 1+i%numUsers, kind); strings.TrimSpace(q) == "" || len([]rune(q)) > 100 {
 			t.Errorf("%s 的查询词不对：%q", kind, q)
+		}
+	}
+}
+
+// 编号取自这个人看得到的、没撤回的消息，一定搜得到。
+func TestCodeQueryHits(t *testing.T) {
+	w := NewWorld(20_000)
+	seen := map[string][]Doc{}
+	for i := range w.Total {
+		d := w.Message(i)
+		for _, c := range codePattern.FindAllString(d.Text, -1) {
+			seen[c] = append(seen[c], d)
+		}
+	}
+	for user := 1; user <= numUsers; user += 7 {
+		code := randomQuery(rng(saltQuery, uint64(user)), w, user, "编号")
+		if !slices.ContainsFunc(seen[code], func(d Doc) bool { return !d.Recalled && w.visible(user, d.ConvID, d.Seq) }) {
+			t.Errorf("用户 %d 搜不到编号 %q", user, code)
 		}
 	}
 }

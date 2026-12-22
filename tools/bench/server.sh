@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；1 万个任务排队时的消息延迟；
-# 杀掉 worker、重启 RabbitMQ 后任务不丢不重；从 MySQL 读消息的速度。
+# 杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建 100 万条消息的搜索索引，再经搜索接口查询。
 # 用法：bash tools/bench/server.sh <数据目录>。需要 Linux、Docker、make、Go；会清空本机 deploy/compose.dev.yml 起的 MySQL、
-# Redis、RabbitMQ 里的数据，所以只在 CI 或专门的测试机上运行，要先设 IM_BENCH_WIPE=1 表示知道。
+# Redis、RabbitMQ、Elasticsearch 里的数据，所以只在 CI 或专门的测试机上运行，要先设 IM_BENCH_WIPE=1 表示知道。
 set -euo pipefail
 
 K6_IMAGE=grafana/k6:2.4.0
@@ -190,5 +190,29 @@ scalar "TRUNCATE TABLE messages" # 压测发的消息会和下面的序号冲突
 begin=$(now)
 rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recalled_at, content_text FROM messages ORDER BY conv_id, seq" | wc -l)
 echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin) / 1000)) 秒"
+
+echo
+echo "### 全量重建搜索索引，再经接口搜索，60 秒"
+echo
+kill "$serve_pid" && { wait "$serve_pid" 2>/dev/null || true; }
+stop_worker TERM
+scalar "UPDATE conversations SET max_seq = 1000000" # 接着造的消息往后编号
+compose up -d --build --wait elasticsearch >&2
+(cd "$root/server" && go build -o "$dir/imctl" ./cmd/imctl)
+IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
+export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
+start_worker
+start_serve
+wait_ready
+begin=$(now)
+"$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
+echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
+echo
+docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR="$ADDR" \
+  "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
+if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
+  tail -c 3000 "$dir/search.log" >&2
+  failed=1
+fi
 
 exit "$failed"

@@ -1,13 +1,16 @@
 # 压测（「工程与技术验证 · 验证：搜索、异步任务与并发」）：耗时长，不放进每个合并请求的 CI，
-# 只在 tools/bench 改动时跑，也可以在 Actions 页面手动运行并自己填规模。结果写在运行页面的摘要里。
+# 只在 tools/bench 改动时和每天夜里（main 的最新提交）跑，也可以在 Actions 页面手动运行并自己填规模。结果写在运行页面的摘要里。
+# 夜间任务是单独的运行，失败不影响任何合并请求。
 name: bench
 
 on:
+  schedule:
+    - cron: '0 18 * * *' # UTC，北京时间凌晨 2 点
   workflow_dispatch:
     inputs:
       tiers:
         description: '搜索的规模，JSON 数组；gram 是 n 元子字段的最小长度'
-        default: '[{"messages": 10000000, "files": 25000, "heap": "4g", "gram": 2}]'
+        default: '[{"messages": 10000000, "files": 25000, "heap": "4g", "gram": 1}]'
   pull_request:
     paths:
       - tools/bench/**
@@ -33,7 +36,7 @@ jobs:
         # 消息和文件的比例同目标规模（4000 万条、10 万份）。免费机器是 4 核、16 GB 内存，比正式服务器小，
         # 这里的结果只说明这几档，不能推算成 4000 万条也达标；那一档以测试服务器为准，见 tools/bench/search.sh。
         # 空闲磁盘实测有 84 GB（官方只保证 14 GB），所以也可以手动运行，填 4000 万条先看个大概。
-        tier: ${{ fromJSON(inputs.tiers || '[{"messages":1000000,"files":2500,"heap":"4g","gram":2},{"messages":1000000,"files":2500,"heap":"4g","gram":1},{"messages":5000000,"files":12500,"heap":"4g","gram":2}]') }}
+        tier: ${{ fromJSON(inputs.tiers || '[{"messages":1000000,"files":2500,"heap":"4g","gram":1},{"messages":5000000,"files":12500,"heap":"4g","gram":1}]') }}
     name: search ${{ matrix.tier.messages }} (gram ${{ matrix.tier.gram }})
     steps:
       - uses: actions/checkout@v4
@@ -55,10 +58,10 @@ jobs:
           GRAM: ${{ matrix.tier.gram }}
         run: bash tools/bench/search.sh "$MESSAGES" "$FILES" "$HEAP" "$GRAM" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务排队，任务不丢不重
+  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务排队，任务不丢不重，重建索引和搜索
   server:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 

@@ -30,7 +30,7 @@ func run(ctx context.Context, args []string) error {
 		var s State
 		fs.Int64Var(&s.Messages, "messages", 100_000, "消息条数")
 		fs.Int64Var(&s.Files, "files", 1000, "文件份数")
-		fs.IntVar(&s.MinGram, "min-gram", 2, "n 元子字段的最小长度：2 是技术设计的二元，1 是一元加二元")
+		fs.IntVar(&s.MinGram, "min-gram", 1, "n 元子字段的最小长度：1 是一元加二元（单字也能搜到），2 是只有二元")
 		workers := fs.Int("workers", 4, "同时写入的协程数")
 		_ = fs.Parse(args[1:])
 		if s.Messages < 1 || s.Files < 0 || *workers < 1 || s.MinGram < 1 || s.MinGram > 2 {

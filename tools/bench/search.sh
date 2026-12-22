@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 在单独的 Elasticsearch 容器里造数、建索引并压测搜索，结果打印到标准输出。
-# 用法：bash tools/bench/search.sh <消息条数> <文件份数> [堆，默认 4g] [n 元子字段的最小长度，默认 2]
+# 用法：bash tools/bench/search.sh <消息条数> <文件份数> [堆，默认 4g] [n 元子字段的最小长度，默认 1]
 # 例：  bash tools/bench/search.sh 40000000 100000 8g
 #
 # 中断后原样再运行一次，从断点接着造。需要 Linux、Docker；没有 Go 时先在别的机器上编译好放到 tools/bench/bench：
@@ -9,7 +9,7 @@
 # 容器只监听本机，数据全部虚构，所以没有开安全认证。用完删除：docker rm -f im-bench-es; docker volume rm im-bench-es
 set -euo pipefail
 
-messages=${1:?用法见文件开头} files=${2:?用法见文件开头} heap=${3:-4g} gram=${4:-2}
+messages=${1:?用法见文件开头} files=${2:?用法见文件开头} heap=${3:-4g} gram=${4:-1}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$(sed -n 's/^ES_VERSION=//p' "$root/deploy/dev.env.example")
 image=im-elasticsearch:$version

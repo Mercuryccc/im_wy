@@ -20,8 +20,8 @@ var codePattern = regexp.MustCompile(`[A-Z]{2}-\d{4}`)
 
 var singles = []rune("我好会车水电门网图章机修假")
 
-// randomQuery 给出一个查询词。
-func randomQuery(r *rand.Rand, w *World, kind string) string {
+// randomQuery 给出用户 user 的一个查询词。
+func randomQuery(r *rand.Rand, w *World, user int, kind string) string {
 	switch kind {
 	case "高频词":
 		return []string{"我们", "今天", "已经", "可以", "大家", "需要", "会议", "项目"}[r.IntN(8)]
@@ -37,12 +37,20 @@ func randomQuery(r *rand.Rand, w *World, kind string) string {
 		i := r.IntN(max(1, len(t)-8))
 		return strings.TrimSpace(string(t[i:min(len(t), i+8)]))
 	case "编号":
-		// 从真实消息里找一个；随机编一个多半搜不到，量出来的用时偏短
-		for {
-			if code := codePattern.FindString(w.Message(r.Int64N(w.Total)).Text); code != "" {
-				return code
+		// 从这个人自己看得到的消息里找一个：编号几乎不重复，随便取一个他多半没有权限看，量到的只是搜不到时的用时。
+		// 造的数据很少时可能找不到，试够次数就用任意一个。
+		code := ""
+		for range 20_000 {
+			d := w.Message(r.Int64N(w.Total))
+			c := codePattern.FindString(d.Text)
+			if c == "" {
+				continue
+			}
+			if code = c; !d.Recalled && w.visible(user, d.ConvID, d.Seq) {
+				break
 			}
 		}
+		return code
 	case "罕见词":
 		return randomRare(r)
 	default:
@@ -167,7 +175,7 @@ func oneQuery(ctx context.Context, e *ES, w *World, i int) ([]sample, error) {
 	case "文件正文":
 		index = filesIndex
 	}
-	q := randomQuery(r, w, kind)
+	q := randomQuery(r, w, user, kind)
 	filter := []obj{w.permission(user, only)}
 	var out []sample
 	var after []any
