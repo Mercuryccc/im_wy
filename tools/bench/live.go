@@ -107,7 +107,7 @@ func live(ctx context.Context, e *ES, w *World, rate int, stop <-chan struct{}) 
 	return res.delays, err
 }
 
-// search 边写新消息边查询，打印各种查询的用时和新消息可搜到的延迟。
+// search 边写新消息边查询，打印各种查询的用时和新消息可搜到的延迟。没达标时全部打印完再返回错误。
 func search(ctx context.Context, e *ES, n, workers, rate int) error {
 	s, found, err := e.loadState(ctx)
 	if err != nil {
@@ -128,6 +128,7 @@ func search(ctx context.Context, e *ES, n, workers, rate int) error {
 		d, err := live(ctx, e, w, rate, stop)
 		fresh <- liveResult{d, err}
 	}()
+	ok := true
 	for round := range 2 {
 		if round == 1 {
 			fmt.Print("\n第二轮（换一批人和词）：\n\n")
@@ -138,14 +139,21 @@ func search(ctx context.Context, e *ES, n, workers, rate int) error {
 			<-fresh
 			return err
 		}
-		printSamples(samples)
+		ok = printSamples(samples) && ok
 	}
 	close(stop)
 	f := <-fresh
 	if f.err != nil {
 		return f.err
 	}
-	fmt.Printf("\n新消息从产生到能搜到（抽查 %d 条）：P50 %.1f 秒，P95 %.1f 秒，最长 %.1f 秒\n\n", len(f.delays),
-		quantile(f.delays, .5).Seconds(), quantile(f.delays, .95).Seconds(), quantile(f.delays, 1).Seconds())
-	return recall(ctx, e, w, 300)
+	freshOK := len(f.delays) > 0 && quantile(f.delays, 1) < 5*time.Second
+	fmt.Printf("\n新消息从产生到能搜到（抽查 %d 条）：P50 %.1f 秒，P95 %.1f 秒，最长 %.1f 秒（5 秒内：%s）\n\n", len(f.delays),
+		quantile(f.delays, .5).Seconds(), quantile(f.delays, .95).Seconds(), quantile(f.delays, 1).Seconds(), verdict(freshOK))
+	if err := recall(ctx, e, w, 300); err != nil {
+		return err
+	}
+	if !ok || !freshOK {
+		return fmt.Errorf("实测没有达标")
+	}
+	return nil
 }

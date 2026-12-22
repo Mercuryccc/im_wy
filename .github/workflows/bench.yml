@@ -18,6 +18,11 @@ concurrency:
   group: bench-${{ github.ref }}
   cancel-in-progress: true
 
+# 指定 bash 才会带 pipefail：脚本后面接着 tee，不带的话脚本失败也算通过
+defaults:
+  run:
+    shell: bash
+
 jobs:
   search:
     runs-on: ubuntu-latest
