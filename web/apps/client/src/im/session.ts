@@ -35,7 +35,7 @@ import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
 import { clearImages } from './images'
 import { beep, pushNotice, toast, toastError } from './notify'
-import { inDndNow, prefs } from './prefs'
+import { prefs, quietNow } from './prefs'
 import { presence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
@@ -565,7 +565,7 @@ function considerNotice(msg: StoredMessage): void {
   if (msg.kind === 'system' && !groupNotice) return
   const conv = state.conversations.find((c) => c.id === msg.conv_id)
   const mention = msg.kind === 'text' && (content.mention_all === true || !!content.mentions?.includes(state.meId))
-  const dnd = inDndNow()
+  const dnd = quietNow()
   const strong = (mention && prefs.notify.mentionAlways) || groupNotice
   if (!strong && (conv?.muted || dnd || !prefs.notify.popup)) return
   const title = conv ? conversationTitle(conv) : '新消息'

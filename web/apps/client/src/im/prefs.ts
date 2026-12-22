@@ -25,6 +25,10 @@ export interface Prefs {
   saveDir: string
   /** 桌面端全局快捷键（“Ctrl+Alt+A”的写法，空串 = 不用）：截图、显示或隐藏主窗口。 */
   hotkeys: { capture: string; toggle: string }
+  /** 桌面端：点主窗口的关闭按钮时最小化到托盘（关掉则直接退出）。 */
+  closeToTray: boolean
+  /** 托盘菜单「免打扰 1 小时」到什么时候（毫秒时间戳，0 = 没开）。 */
+  dndUntil: number
 }
 
 const STORAGE_KEY = 'im.prefs'
@@ -35,6 +39,8 @@ const DEFAULTS: Prefs = {
   dnd: { enabled: false, start: '22:00', end: '07:30' },
   saveDir: '',
   hotkeys: { capture: 'Ctrl+Alt+A', toggle: 'Ctrl+Alt+W' },
+  closeToTray: true,
+  dndUntil: 0,
 }
 
 function load(): Prefs {
@@ -78,4 +84,9 @@ export function inDndNow(now = new Date(), dnd = prefs.dnd): boolean {
   const start = (sh ?? 0) * 60 + (sm ?? 0)
   const end = (eh ?? 0) * 60 + (em ?? 0)
   return start <= end ? minutes >= start && minutes < end : minutes >= start || minutes < end
+}
+
+/** 现在是否免打扰：在免打扰时段内，或托盘菜单开了「免打扰 1 小时」还没到点。 */
+export function quietNow(now = new Date()): boolean {
+  return inDndNow(now) || now.getTime() < prefs.dndUntil
 }

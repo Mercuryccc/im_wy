@@ -1,0 +1,3 @@
+/* 小窗口是透明的：只画卡片，四周 16px 留给投影（popup.rs 的 SHADOW_MARGIN） */
+html,body{background:transparent;overflow:hidden}
+body{padding:16px;user-select:none}
