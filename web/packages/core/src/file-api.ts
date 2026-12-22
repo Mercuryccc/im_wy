@@ -17,7 +17,7 @@ import {
   type UploadCreateRequest,
   type UploadSession,
 } from '@im/protocol'
-import type { RestClient } from './rest'
+import type { BytesPart, RestClient } from './rest'
 
 export class FileApi {
   private readonly rest: RestClient
@@ -87,6 +87,11 @@ export class FileApi {
   /** 预览内容：图片原图、PDF、转换后的 PDF、文本前 1 MB。 */
   previewContent(fileId: number): Promise<Blob> {
     return this.rest.blob(`/files/${fileId}/preview/content`)
+  }
+
+  /** 预览内容的一段 [begin, end)：PDF 边看边取。 */
+  previewRange(fileId: number, begin: number, end: number, signal?: AbortSignal): Promise<BytesPart> {
+    return this.rest.range(`/files/${fileId}/preview/content`, begin, end, signal)
   }
 
   // ---- 收藏表情（stickers.md） ----

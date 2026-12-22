@@ -148,6 +148,27 @@ export class RestClient {
     if (!res.ok) throw errorOf(res.status, await res.text())
     return res.blob()
   }
+
+  /** 取二进制内容的一段 [begin, end)，大文件边看边取。服务端没有按段返回时给出整个内容。 */
+  async range(path: string, begin: number, end: number, signal?: AbortSignal): Promise<BytesPart> {
+    const { url, init } = this.build('GET', path, { signal })
+    const headers = { ...(init.headers as Record<string, string>), Range: `bytes=${begin}-${end - 1}` }
+    const res = await this.fetcher(url, { ...init, headers, cache: 'no-store' })
+    if (!res.ok) throw errorOf(res.status, await res.text())
+    const data = await res.arrayBuffer()
+    if (res.status !== 206) return { data, total: data.byteLength, whole: true }
+    const total = /\/(\d+)$/.exec(res.headers.get('Content-Range') ?? '')?.[1]
+    return { data, total: total ? Number(total) : undefined, whole: false }
+  }
+}
+
+/** 一段二进制内容。 */
+export interface BytesPart {
+  data: ArrayBuffer
+  /** 整个内容的大小；跨源时读不到 Content-Range，为 undefined。 */
+  total?: number
+  /** data 是整个内容。 */
+  whole: boolean
 }
 
 /** 失败响应转成 ApiError；代理返回的 HTML 错误页等不是 JSON 的内容按 internal 处理。 */

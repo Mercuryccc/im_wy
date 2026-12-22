@@ -227,7 +227,7 @@ function download(): void {
       <slot
         v-else-if="state.at === 'pdf' && $slots.pdf"
         name="pdf"
-        :data="state.data"
+        :src="state.src"
         :converted="state.converted"
       />
       <div

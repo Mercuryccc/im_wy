@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
+import type { PdfSource } from '../state'
 
-const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn() }))
+const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn(), range: vi.fn() }))
 
-vi.mock('../../client', () => ({ im: { files: { preview: h.preview, previewContent: h.content } } }))
+vi.mock('../../client', () => ({ im: { files: { preview: h.preview, previewContent: h.content, previewRange: h.range } } }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
   return { activeConvId: ref(0), filesPath: ref('3'), noticesPath: ref(''), meId: ref(9), view: ref('files') }
 })
 
 const session = (await import('../../im/session')) as unknown as { filesPath: { value: string } }
-const { POLL_MS, closePreview, openPreview, reasonText, reload, state, target } = await import('../state')
+const { FIRST_BYTES, POLL_MS, closePreview, openPreview, pdfFailed, reasonText, reload, state, target } = await import('../state')
 const file = (name = 'a.docx') => ({ file: { id: 6001, name, size: 10 } })
 const settle = () => vi.advanceTimersByTimeAsync(0)
 /** jsdom 的 Blob 没有 text() 和 arrayBuffer()，浏览器都有：补上，内容一样。 */
@@ -21,6 +22,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
   h.content.mockResolvedValue(blobOf('你好'))
+  h.range.mockResolvedValue({ data: new ArrayBuffer(8), total: 900, whole: false })
 })
 afterEach(() => {
   closePreview()
@@ -37,9 +39,56 @@ describe('在线预览', () => {
     expect(h.preview).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(state.value).toEqual({ at: 'converting', queued: false })
-    expect(h.content).not.toHaveBeenCalled()
+    expect(h.range).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(POLL_MS)
-    expect(state.value).toMatchObject({ at: 'pdf', converted: true })
+    expect(state.value).toMatchObject({ at: 'pdf', converted: true, src: { total: 900 } })
+  })
+
+  it('PDF 先取开头一段，后面看到哪里取哪里；不知道总大小时整个取回', async () => {
+    h.preview.mockResolvedValue({ kind: 'pdf', status: 'ready' })
+    openPreview(file('a.pdf'))
+    await settle()
+    expect(h.range).toHaveBeenLastCalledWith(6001, 0, FIRST_BYTES)
+    expect(h.content).not.toHaveBeenCalled()
+    const src = (state.value as { src: PdfSource }).src
+    const { signal } = new AbortController()
+    await src.read(100, 200, signal)
+    expect(h.range).toHaveBeenLastCalledWith(6001, 100, 200, signal)
+    // 服务端没有按段返回：自己截出要的那段
+    h.range.mockResolvedValueOnce({ data: new ArrayBuffer(900), total: 900, whole: true })
+    expect((await src.read(100, 200, signal)).byteLength).toBe(100)
+
+    h.range.mockResolvedValueOnce({ data: new ArrayBuffer(8), whole: false })
+    reload()
+    await settle()
+    expect((state.value as { src: PdfSource }).src.total).toBe(6)
+  })
+
+  it('PDF 加了密码、损坏、中途断网分开说明', async () => {
+    h.preview.mockResolvedValue({ kind: 'pdf', status: 'ready' })
+    const open = async () => {
+      reload()
+      await settle()
+    }
+    openPreview(file('a.pdf'))
+    await settle()
+    pdfFailed('password')
+    expect(state.value).toEqual({ at: 'none', reason: '这份 PDF 加了密码，不能在线预览' })
+    // 已经说明过，晚到的结果不再改
+    pdfFailed('broken')
+    expect(state.value).toMatchObject({ reason: '这份 PDF 加了密码，不能在线预览' })
+    await open()
+    pdfFailed('broken')
+    expect(state.value).toEqual({ at: 'none', reason: '文件是空的或已损坏，打不开' })
+    await open()
+    pdfFailed('network', new TypeError('offline'))
+    expect(state.value.at).toBe('failed')
+    await open()
+    pdfFailed('network', fail(410, 'file_gone'))
+    expect(state.value.at).toBe('gone')
+    h.range.mockRejectedValueOnce(fail(416, 'range_not_satisfiable'))
+    await open()
+    expect(state.value).toMatchObject({ at: 'none', reason: '文件是空的或已损坏，打不开' })
   })
 
   it('关掉或换到别的页面后不再查询', async () => {
