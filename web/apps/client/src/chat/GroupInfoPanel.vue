@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 右侧群信息栏（原型 Main 的 .info）：群公告、成员、群机器人（开放平台接入后放进来的位置）、
+ * 右侧群信息栏（原型 Main 的 .info）：群公告、成员、群文件（由 ChatPane 放进来）、群机器人（开放平台接入后放进来的位置）、
  * 本人的会话设置（消息免打扰、置顶会话）。只在群聊里显示。
  */
 import { computed } from 'vue'
@@ -143,6 +143,8 @@ const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
           </button>
         </div>
       </section>
+
+      <slot name="files" />
 
       <section class="card sec is">
         <div class="sech">

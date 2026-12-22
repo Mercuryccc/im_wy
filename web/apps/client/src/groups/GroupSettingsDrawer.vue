@@ -44,6 +44,7 @@ import {
   transferOwner,
 } from '../im/session'
 import VirtualList from '../chat/VirtualList.vue'
+import { openGroupSpace, useGroupSpace } from '../files/group'
 import MemberPicker from './MemberPicker.vue'
 
 type Tab = 'members' | 'robots' | 'settings'
@@ -95,6 +96,21 @@ async function refresh(): Promise<void> {
   }
   const res = await im.convs.members(props.convId).catch(() => undefined)
   if (res) members.value = res.items
+}
+
+// ---- 群空间 ----
+
+const { space, status: spaceStatus, reload: reloadSpace } = useGroupSpace(() => props.convId)
+const openingSpace = ref(false)
+const spaceBusy = ref(false)
+
+async function confirmOpenSpace(): Promise<void> {
+  spaceBusy.value = true
+  const problem = await openGroupSpace(props.convId)
+  spaceBusy.value = false
+  openingSpace.value = false
+  toast(problem ?? '群空间已开启', problem ? 'bad' : 'ok')
+  void reloadSpace()
 }
 
 // ---- 成员页 ----
@@ -544,6 +560,28 @@ async function confirmDissolve(): Promise<void> {
               @update:model-value="setMuteAll(convId, $event).then((ok) => { if (ok) return refresh() })"
             />
           </div>
+          <div
+            v-if="caps.active"
+            class="str"
+          >
+            <span class="stt">
+              <span id="gs-space">开启群空间</span>
+              <small v-if="caps.isDeptGroup">部门群自动使用{{ space?.name ?? '部门空间' }}</small>
+              <small v-else>群成员在群空间里共享文件，开启后不能关闭</small>
+            </span>
+            <ImSwitch
+              v-if="caps.isDeptGroup || space || (caps.isOwner && spaceStatus === 'ready')"
+              :model-value="caps.isDeptGroup || !!space"
+              aria-labelledby="gs-space"
+              :disabled="caps.isDeptGroup || !!space"
+              :title="caps.isDeptGroup ? '部门群固定开启' : space ? '开启后不能关闭' : undefined"
+              @update:model-value="openingSpace = true"
+            />
+            <span
+              v-else
+              class="sysr"
+            >{{ spaceStatus === 'loading' ? '正在读取…' : spaceStatus === 'failed' ? '没有取到' : '由群主开启' }}</span>
+          </div>
           <div class="str">
             <span class="stt">
               <span>@所有人</span>
@@ -626,6 +664,15 @@ async function confirmDissolve(): Promise<void> {
       danger
       @confirm="confirmRemove"
       @cancel="removing = undefined"
+    />
+    <ImDialog
+      v-if="openingSpace"
+      title="开启群空间"
+      body="群成员都能在群空间里上传和修改文件，你是空间管理员。开启后不能关闭。"
+      confirm-text="开启"
+      :busy="spaceBusy"
+      @confirm="confirmOpenSpace"
+      @cancel="openingSpace = false"
     />
     <ImDialog
       v-if="leaving"

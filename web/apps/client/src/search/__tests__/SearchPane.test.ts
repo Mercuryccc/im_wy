@@ -23,6 +23,8 @@ const fake = vi.hoisted(() => ({
   ensureConversation: vi.fn(async () => {}),
   openDirect: vi.fn(async () => {}),
   openConversation: vi.fn(async () => {}),
+  goFiles: vi.fn(),
+  downloadFile: vi.fn(async () => true),
 }))
 
 vi.mock('../../im/session', async () => {
@@ -67,6 +69,9 @@ vi.mock('../../im/session', async () => {
     openConversation: fake.openConversation,
   }
 })
+
+vi.mock('../../files/state', () => ({ go: fake.goFiles }))
+vi.mock('../../im/transfers', () => ({ downloadFile: fake.downloadFile }))
 
 import { searchConvId, searchKeyword } from '../../im/session'
 import SearchPane from '../SearchPane.vue'
@@ -330,7 +335,13 @@ describe('搜索页', () => {
     expect(rows[0]!.find('.fi').classes()).toContain('doc')
     expect(rows[1]!.find('.cb').text()).toBe(`评审会议纪要.pdf技术方案/评审 · 李娜 · ${AT_TEXT} · 180 KB`)
     expect(rows[1]!.find('.fi').classes()).toContain('pdf')
-    expect(rows[0]!.findAll('.fa button').map((b) => b.text())).toEqual(['预览', '下载'])
+    expect(rows[0]!.findAll('.fa button').map((b) => b.text())).toEqual(['定位', '下载'])
+    await rows[0]!.findAll('.fa button')[0]!.trigger('click')
+    expect(fake.locateMessage).toHaveBeenLastCalledWith(1024, 20, 'm20')
+    await rows[0]!.findAll('.fa button')[1]!.trigger('click')
+    expect(fake.downloadFile).toHaveBeenLastCalledWith(expect.objectContaining({ id: 5200 }))
+    await rows[1]!.findAll('.fa button')[0]!.trigger('click')
+    expect(fake.goFiles).toHaveBeenLastCalledWith({ at: 'entry', spaceId: 3, entryId: 9 })
     expect(wrapper.find('.info.ctx').exists()).toBe(false)
   })
 
