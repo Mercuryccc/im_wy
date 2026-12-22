@@ -23,6 +23,7 @@ desktop/src-tauri/target/
 
 # 本机配置
 /deploy/dev.env
+/deploy/dev-data/
 .env
 .env.local
 *.local.yml

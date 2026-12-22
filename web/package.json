@@ -8,6 +8,7 @@
     "build": "pnpm -r build",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "pnpm -r --if-present typecheck"
   },
   "devDependencies": {
