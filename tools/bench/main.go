@@ -21,7 +21,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -49,6 +49,15 @@ func run(ctx context.Context, args []string) error {
 			return fmt.Errorf("参数不对")
 		}
 		return search(ctx, e, *n, *workers, *rate)
+	case "seed":
+		if len(args) != 2 {
+			return fmt.Errorf("用法：bench seed <目录>")
+		}
+		return seed(args[1])
+	case "chat-report":
+		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
+		_ = fs.Parse(args[1:])
+		return chatReport(fs.Arg(0), *restarts)
 	case "report":
 		return report(ctx, e)
 	case "reset":
