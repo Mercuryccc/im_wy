@@ -23,17 +23,31 @@ export type PreviewState =
   | { at: 'image'; url: string }
   | { at: 'text'; text: string; truncated: boolean }
   /** PDF 原文件，或 Office 转换后的 PDF。 */
-  | { at: 'pdf'; data: Blob; converted: boolean }
+  | { at: 'pdf'; src: PdfSource; converted: boolean }
   /** 不能预览，只能下载。 */
   | { at: 'none'; reason: string }
   /** 没有取到，可以重试。 */
   | { at: 'failed'; reason: string }
   | { at: 'gone'; reason: string }
 
+/** PDF 内容：先取到开头一段，其余看到哪里取到哪里。 */
+export interface PdfSource {
+  first: ArrayBuffer
+  /** 整个文件的大小；和 first 一样大时已经取全。 */
+  total: number
+  read(begin: number, end: number, signal: AbortSignal): Promise<ArrayBuffer>
+}
+
+export type PdfProblem = 'password' | 'broken' | 'network'
+
 export const POLL_MS = 3000
+/** 第一次取多少：小文件一次取完，大文件够认出 PDF。 */
+export const FIRST_BYTES = 1024 * 1024
 
 export const target = shallowRef<PreviewTarget>()
 export const state = shallowRef<PreviewState>({ at: 'loading' })
+
+const BROKEN = '文件是空的或已损坏，打不开'
 
 let token = 0
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -69,9 +83,31 @@ function onError(e: unknown, mine: number): void {
     // 状态和内容之间又变了：继续等
     timer = setTimeout(() => void load(mine), POLL_MS)
   } else if (code === 'preview_unavailable') show({ at: 'none', reason: reasonText(String((e as ApiError).details.reason ?? '')) })
+  else if (code === 'range_not_satisfiable') show({ at: 'none', reason: BROKEN })
   else if (code === 'file_gone') show({ at: 'gone', reason: '文件已过保留期，不能再查看' })
   else if (code === 'not_found') show({ at: 'gone', reason: '无权访问，或文件已删除' })
   else show({ at: 'failed', reason: '网络连接失败，没有取到文件' })
+}
+
+async function pdfSource(id: number): Promise<PdfSource> {
+  const read: PdfSource['read'] = async (begin, end, signal) => {
+    const part = await im.files.previewRange(id, begin, end, signal)
+    return part.whole ? part.data.slice(begin, end) : part.data
+  }
+  const part = await im.files.previewRange(id, 0, FIRST_BYTES)
+  if (part.total !== undefined) return { first: part.data, total: part.total, read }
+  // 不知道总大小就没法分段：整个取回来
+  const first = await (await im.files.previewContent(id)).arrayBuffer()
+  return { first, total: first.byteLength, read }
+}
+
+/** PDF 打不开，或看到一半取不到后面的内容。 */
+export function pdfFailed(problem: PdfProblem, error?: unknown): void {
+  const now = state.value
+  if (now.at !== 'pdf') return
+  if (problem === 'password') show({ at: 'none', reason: '这份 PDF 加了密码，不能在线预览' })
+  else if (problem === 'broken') show({ at: 'none', reason: now.converted ? reasonText('convert_failed') : BROKEN })
+  else onError(error, token)
 }
 
 async function load(mine: number): Promise<void> {
@@ -86,12 +122,16 @@ async function load(mine: number): Promise<void> {
       return
     }
     if (p.status !== 'ready') return show({ at: 'none', reason: reasonText(p.reason) })
+    if (p.kind === 'pdf' || p.kind === 'office') {
+      const src = await pdfSource(id)
+      if (mine === token) show({ at: 'pdf', src, converted: p.kind === 'office' })
+      return
+    }
     const blob = await im.files.previewContent(id)
     const text = p.kind === 'text' ? await blob.text() : ''
     if (mine !== token) return
     if (p.kind === 'text') show({ at: 'text', text, truncated: !!p.truncated })
     else if (p.kind === 'image') show({ at: 'image', url: URL.createObjectURL(blob) })
-    else if (p.kind === 'pdf' || p.kind === 'office') show({ at: 'pdf', data: blob, converted: p.kind === 'office' })
     else show({ at: 'none', reason: reasonText(undefined) })
   } catch (e) {
     if (mine === token) onError(e, mine)

@@ -53,6 +53,30 @@ describe('RestClient', () => {
     expect(seen).toEqual(['no-store', undefined])
   })
 
+  it('按段取内容：带 Range 和令牌，读出总大小；服务端给了整个内容、读不到总大小时说明', async () => {
+    const seen: RequestInit[] = []
+    const answers = [
+      new Response('cdef', { status: 206, headers: { 'Content-Range': 'bytes 2-5/900' } }),
+      new Response('abcdef'),
+      new Response('cdef', { status: 206 }),
+      Response.json({ err: { code: 'file_gone', msg: '' } }, { status: 410 }),
+    ]
+    const rest = new RestClient({
+      getToken: () => 'at_x',
+      fetcher: async (_, init) => {
+        seen.push(init!)
+        return answers.shift()!
+      },
+    })
+    const part = await rest.range('/files/1/preview/content', 2, 6)
+    expect(seen[0]?.headers).toEqual({ Authorization: 'Bearer at_x', Range: 'bytes=2-5' })
+    expect(seen[0]?.cache).toBe('no-store')
+    expect([new TextDecoder().decode(part.data), part.total, part.whole]).toEqual(['cdef', 900, false])
+    expect(await rest.range('/x', 2, 6)).toMatchObject({ total: 6, whole: true })
+    expect(await rest.range('/x', 2, 6)).toMatchObject({ total: undefined, whole: false })
+    await expect(rest.range('/x', 2, 6)).rejects.toMatchObject({ code: 'file_gone', status: 410 })
+  })
+
   it('JSON 请求体带 Content-Type，二进制请求体（头像）用调用方给的类型；204 返回 undefined', async () => {
     const noContent = () => new Response(null, { status: 204 })
     const { calls, fetcher } = recorder({
