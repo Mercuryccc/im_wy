@@ -19,7 +19,7 @@ import (
 const maxBodyBytes = 16 << 10 // PATCH /org/me 的请求体上限
 
 // Handler 是 /api/v1/org 的 HTTP 层：只做参数绑定和响应，业务在 Service。
-// 头像（等「文件与截图 · 文件上传、加密存储与下载」）还没有；在线状态在 presence.go。
+// 在线状态在 presence.go，头像在 avatar.go。
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
@@ -33,7 +33,7 @@ type Handler struct {
 func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
 // 频率限制（docs/api/http/org.md「频率限制」），都按用户计数；同一行的接口共用一个计数。
-// 头像的一行由提供头像接口的交付项接上；在线状态的两行见 presence.go。
+// 在线状态的两行见 presence.go，头像的两行见 avatar.go。
 var (
 	limitSync   = ratelimit.PerMinute("org.sync", 30)
 	limitRead   = ratelimit.PerMinute("org.read", 120)
@@ -60,6 +60,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.PATCH("/me", h.rl.By(limitUpdate, byUser), h.updateMe)
 	if h.svc.presences != nil {
 		h.registerPresence(g, byUser)
+	}
+	if h.svc.avatars != nil {
+		h.registerAvatar(g, byUser)
 	}
 }
 

@@ -113,6 +113,7 @@ type Querier interface {
 	LockUpload(ctx context.Context, id []byte) (UploadSession, error)
 	// 在事务里锁住账号行：同一账号的登录、改密、失败计数因此串行。
 	LockUser(ctx context.Context, id int64) (LockUserRow, error)
+	LockUserAvatar(ctx context.Context, id int64) (LockUserAvatarRow, error)
 	// 在事务里读出并锁住本人可改的资料。
 	LockUserProfile(ctx context.Context, id int64) (LockUserProfileRow, error)
 	// 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
@@ -175,6 +176,7 @@ type Querier interface {
 	UpdateMemberSettings(ctx context.Context, arg UpdateMemberSettingsParams) error
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
+	UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
 	// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 	UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, error)

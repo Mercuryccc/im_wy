@@ -119,6 +119,20 @@ func TestMySQLStore(t *testing.T) {
 		t.Errorf("不存在的人 = %v", err)
 	}
 
+	// 头像：版本只增不减，删除后再上传接着往上加；本来就没有头像时删除不取号。
+	for i, c := range []struct{ file, ver, old int64 }{{7, 1, 0}, {8, 2, 7}, {0, 0, 8}, {0, 0, 0}, {9, 3, 0}} {
+		if ver, old, err := s.SetAvatar(ctx, 12, c.file, t0); err != nil || ver != c.ver || old != c.old {
+			t.Errorf("第 %d 次 = %d %d, %v", i, ver, old, err)
+		}
+	}
+	d, _ = s.Load(ctx)
+	if zl := d.Users[1]; zl.AvatarVer != 3 || zl.AvatarFile != 9 || zl.Seq != 10 || d.Users[0].AvatarVer != 0 {
+		t.Errorf("换头像后 = %+v", zl)
+	}
+	if _, _, err := s.SetAvatar(ctx, 404, 1, t0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("不存在的人换头像 = %v", err)
+	}
+
 	// 格式不对的规则报错，不能当作没有规则。
 	mustExec(t, conn, `INSERT INTO visibility_rules (kind, subject, scope, enabled, created_at, updated_at) VALUES ('dept_isolation', '[3]', NULL, TRUE, ?, ?)`, t0, t0)
 	if _, err := s.Load(ctx); err == nil {

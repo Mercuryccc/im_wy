@@ -83,6 +83,7 @@ func (v *View) Contact(target *User, scopes FieldScopes) protocol.OrgContact {
 		return c
 	}
 	c.Phone, c.Extension, c.Office, c.Signature = target.Phone, target.Extension, target.Office, target.Signature
+	c.AvatarVer = target.AvatarVer
 	if target.ID == v.Viewer.ID {
 		return c
 	}

@@ -299,9 +299,10 @@ func TestFieldScopesDigest(t *testing.T) {
 
 // fakeStore 是内存里的 Store，记下 Load 的次数；UpdateProfile 像 MySQLStore 一样取新号。
 type fakeStore struct {
-	mu    sync.Mutex
-	data  *Data
-	loads atomic.Int32
+	mu        sync.Mutex
+	data      *Data
+	loads     atomic.Int32
+	avatarMax map[int64]int64 // 用过的最大头像版本
 }
 
 func (f *fakeStore) State(context.Context) (State, error) {
@@ -336,6 +337,32 @@ func (f *fakeStore) UpdateProfile(_ context.Context, userID int64, signature, ex
 		return nil
 	}
 	return ErrNotFound
+}
+
+func (f *fakeStore) SetAvatar(_ context.Context, userID, fileID int64, _ time.Time) (ver, old int64, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.avatarMax == nil {
+		f.avatarMax = map[int64]int64{}
+	}
+	for i := range f.data.Users {
+		u := &f.data.Users[i]
+		if u.ID != userID {
+			continue
+		}
+		if old = u.AvatarFile; fileID == 0 && old == 0 {
+			return 0, 0, nil
+		}
+		if fileID != 0 {
+			f.avatarMax[userID]++
+			ver = f.avatarMax[userID]
+		}
+		u.AvatarVer, u.AvatarFile = ver, fileID
+		f.data.State.Seq++
+		u.Seq = f.data.State.Seq
+		return ver, old, nil
+	}
+	return 0, 0, ErrNotFound
 }
 
 // change 在锁里改数据（模拟写入方），改完的数据下次 Load 时读到。

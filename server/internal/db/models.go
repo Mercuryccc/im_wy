@@ -308,6 +308,10 @@ type User struct {
 	Signature string
 	// 最近一次变更时取的组织变更序号（org_state.seq）
 	OrgSeq int64
+	// 头像的文件记录（files.id），NULL 表示没有头像
+	AvatarFileID sql.NullInt64
+	// 用过的最大头像版本，只增不减
+	AvatarVer int64
 }
 
 type UserDepartment struct {

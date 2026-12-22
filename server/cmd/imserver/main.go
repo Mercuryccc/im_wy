@@ -124,16 +124,16 @@ func serve(ctx context.Context, cfg config.Config) error {
 		login := &gateway.Login{Versions: rel, Presences: presences}
 		gw = gateway.New(gateway.Config{Auth: login, Presence: login})
 		imStore := im.NewStore(db)
-		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online,
-			Convs: imStore})
-		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
-			Attempts: kvc.Attempts()})
-		login.Sessions = authSvc
 		disk, err := file.OpenDisk(cfg.DataDir)
 		if err != nil {
 			return err
 		}
 		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw})
+		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online,
+			Convs: imStore, Avatars: fileSvc})
+		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
+			Attempts: kvc.Attempts()})
+		login.Sessions = authSvc
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc})
 		imSvc.Register(gw)

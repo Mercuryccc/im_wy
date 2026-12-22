@@ -1,6 +1,6 @@
 # 通讯录、个人资料与在线状态接口（/api/v1/org）
 
-**状态**：部分已实现（`server/internal/org`）：通讯录同步、部门、部门成员、人员资料、本人资料、改签名分机和在线状态的三个接口已实现；头像的三个接口暂时只有接口桩（`IM_STUBS=on`）。几处要等其他交付项接上，见「实现说明」。接口桩仍保留，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「账号、组织与登录 · 组织、通讯录与可见性」；在线状态由「即时通讯 · 网关、会话与消息写入」写入 Redis，本文的三个在线状态接口也由它提供。使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」（已读名单里的在线状态）「即时通讯 · 本地加密库、登录态与本地搜索」（联系人缓存）「即时通讯 · 搜索界面」（联系人本地检索）「降级模式 · 直连插件、降级状态机与恢复合并」（组织快照），B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
+**状态**：部分已实现（`server/internal/org`）：通讯录同步、部门、部门成员、人员资料、本人资料、改签名分机、在线状态的三个接口和头像的三个接口已实现。几处要等其他交付项接上，见「实现说明」。接口桩仍保留，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「账号、组织与登录 · 组织、通讯录与可见性」；在线状态由「即时通讯 · 网关、会话与消息写入」写入 Redis，本文的三个在线状态接口也由它提供。使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」（已读名单里的在线状态）「即时通讯 · 本地加密库、登录态与本地搜索」（联系人缓存）「即时通讯 · 搜索界面」（联系人本地检索）「降级模式 · 直连插件、降级状态机与恢复合并」（组织快照），B 的「账号、组织与登录 · 登录、会话列表、通讯录与“我的”」「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「数据模型」（users、departments、user\_departments、visibility\_rules）「服务端模块」（org、gateway）「全文搜索 · 检索分工」「降级模式 · 在线时的准备」，需求「组织架构」「通讯录可见性规则」「角色与权限」，原型 Contacts、Settings（个人资料）、MobileContacts、MobileMe、ChatActions（已读名单里的在线状态）、AdminVisibility（资料字段可见范围）、AdminUsers（人员字段、部门负责人）。
 - Go 协议结构见 `server/internal/protocol/org.go`；实现见 `server/internal/org`，表结构见 `server/migrations`（departments、user\_departments、visibility\_rules、org\_state，以及 users 的资料列）。
@@ -486,9 +486,7 @@ GET /api/v1/org/presence?user_ids=12,21,15,31
 
 | 内容 | 接上前 | 由谁接上 |
 | --- | --- | --- |
-| 头像：`PUT`、`DELETE /api/v1/org/me/avatar`，`GET /api/v1/org/users/{user_id}/avatar` | 不提供；人员对象不带 `avatar_ver`，客户端显示姓氏首字 | 「文件与截图 · 文件上传、加密存储与下载」合并后在本交付项补做 |
 | 部门群：部门对象的 `group_conv_id` | 不返回 | 「即时通讯 · 网关、会话与消息写入」（建群）合并后在本交付项补做 |
-| 头像几个接口的频率限制 | 接口还没有 | 随接口由提供方接上；其他已实现的接口已接上频率限制 |
 | 资料字段的可见范围 | 用默认值：手机号、分机、办公室都对全员可见 | 「管理后台与审计 · 管理后台接口」（[admin.md](admin.md#get-apiv1adminvisibilityfields)） |
 | 人员、部门、可见性规则的维护 | 本交付项只读这些数据，写入的接口还没有 | 「管理后台与审计 · 管理后台接口」 |
 
@@ -499,6 +497,11 @@ GET /api/v1/org/presence?user_ids=12,21,15,31
 - `event.push` 的 `org_changed` 已由「即时通讯 · 网关、会话与消息写入」接上：第一次变化后 10 秒推给全部在线终端，这 10 秒内的变化合并成一次。
 - visibility\_rules 的 `enabled`、`created_at`、`updated_at` 是技术设计之外补的列（后台规则对象有“是否生效”和修改时间）。
 - 自助注册页的部门列表（[auth.md](auth.md#get-apiv1authregisterdepartments)）也由本模块给出，和通讯录读同一份部门数据和隔离规则。
+- 头像的三个接口在「文件与截图 · 文件上传、加密存储与下载」之后补做（`server/internal/org/avatar.go`）：
+  - 图片由文件模块加密存成用途为 `avatar` 的文件记录（同一内容不重复存储），users 表补 `avatar_file_id`、`avatar_ver` 两列（迁移 000025）；换头像取新的组织变更序号并推 `org_changed`，换下来的文件记录随即删除。
+  - 版本只增不减：删除头像后对外为 0，再上传接着往上加，客户端按版本缓存的旧图不会被误用。本来就没有头像时删除不改数据、不推送。
+  - `PUT` 先看 `Content-Length`，超过 512 KB 不读请求体直接回 `payload_too_large`；再按 `Content-Type`（`fields.content_type` 为 `invalid`）、大小、能否读出图片头（`fields.body` 为 `invalid_image`）、是否正方形（`not_square`）、边长（`size_out_of_range`）的顺序检查。
+  - `GET`：账号已停用的人员对象不带 `avatar_ver`，取头像也回 `not_found`；只给姓名的人（`limited`）对象里不带 `avatar_ver`，但按本文规则仍能取到头像。
 - 拼音由服务端从姓名生成：汉字按 go-pinyin 的默认读音，连续的英文字母和数字转小写后算一个词（`Tom 王` 是 `tomwang`、`tw`），其他字符忽略。
 
 ## 待确认
