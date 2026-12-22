@@ -94,6 +94,8 @@ import MessageRow from './MessageRow.vue'
 import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
+import SaveDialog from '../files/SaveDialog.vue'
+import { openLink } from '../files/links'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 
 const conv = activeConversation
@@ -443,8 +445,12 @@ function openImage(vm: MessageVM): void {
   viewer.value = { images: list.map((r) => r.file!), start }
 }
 
+/** 正在选存到文件库哪里的文件。 */
+const saving = shallowRef<MessageFile>()
+
 watch(convId, () => {
   closePasted()
+  saving.value = undefined
   viewer.value = null
   dragging.value = false
   dragDepth = 0
@@ -611,6 +617,8 @@ function openTransferConv(id: number): void {
               @resend="(vm) => resend(convId, vm.key)"
               @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
+              @store="(vm) => (saving = vm.file)"
+              @open-link="openLink"
               @pending="pending"
               @open-image="openImage"
               @download="onDownload"
@@ -754,6 +762,13 @@ function openTransferConv(id: number): void {
       @update:muted="setMuted(convId, $event)"
       @update:pinned="setPinned(convId, $event)"
       @pending="pending"
+    />
+
+    <SaveDialog
+      v-if="saving"
+      :file="saving"
+      :conv="conv"
+      @close="saving = undefined"
     />
 
     <ImageViewer

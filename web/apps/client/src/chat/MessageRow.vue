@@ -41,7 +41,11 @@ const emit = defineEmits<{
   resend: [vm: MessageVM]
   remind: [vm: MessageVM]
   locate: [seq: number | undefined, msgId: string]
-  /** 由后续交付项接入的功能（转发、多选、存入文件库、文件预览）。 */
+  /** 存入文件库。 */
+  store: [vm: MessageVM]
+  /** 点了正文里的网址：本服务器的文件库地址在应用内打开。 */
+  openLink: [e: MouseEvent, href: string]
+  /** 由后续交付项接入的功能（转发、多选、文件预览）。 */
   pending: [label: string]
   openImage: [vm: MessageVM]
   download: [vm: MessageVM]
@@ -206,7 +210,7 @@ async function copy(): Promise<void> {
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
             @preview="emit('pending', '文件预览')"
-            @store="emit('pending', '存入文件库')"
+            @store="emit('store', vm)"
           />
         </template>
         <div
@@ -244,6 +248,7 @@ async function copy(): Promise<void> {
                 :href="seg.href"
                 target="_blank"
                 rel="noopener noreferrer"
+                @click="emit('openLink', $event, seg.href)"
               >{{ seg.text }}</a>
               <span
                 v-else-if="seg.type === 'mention'"
@@ -338,9 +343,10 @@ async function copy(): Promise<void> {
               />多选
             </button>
             <button
+              v-if="card && card.id"
               type="button"
               role="menuitem"
-              @click="menuOpen = false; emit('pending', '存入文件库')"
+              @click="menuOpen = false; emit('store', vm)"
             >
               <ImIcon
                 name="store"
@@ -513,9 +519,10 @@ async function copy(): Promise<void> {
                 />多选
               </button>
               <button
+                v-if="card && card.id"
                 type="button"
                 role="menuitem"
-                @click="menuOpen = false; emit('pending', '存入文件库')"
+                @click="menuOpen = false; emit('store', vm)"
               >
                 <ImIcon
                   name="store"
@@ -603,7 +610,7 @@ async function copy(): Promise<void> {
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
             @preview="emit('pending', '文件预览')"
-            @store="emit('pending', '存入文件库')"
+            @store="emit('store', vm)"
           />
         </template>
         <div
@@ -640,6 +647,7 @@ async function copy(): Promise<void> {
                 :href="seg.href"
                 target="_blank"
                 rel="noopener noreferrer"
+                @click="emit('openLink', $event, seg.href)"
               >{{ seg.text }}</a>
               <span
                 v-else-if="seg.type === 'mention'"
