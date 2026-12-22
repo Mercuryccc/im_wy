@@ -52,6 +52,10 @@ export const ICONS = {
   store: { body: '<path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM12 10.5v5M9.5 13h5"/>' },
   recall: { body: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>' },
   remind: { body: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10 20.5h4"/>', sw: 1.75 },
+  // ---- 文件库（原型 Files） ----
+  share: { body: '<circle cx="17" cy="6" r="2.5"/><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="18" r="2.5"/><path d="M9.2 10.8l5.6-3.4M9.2 13.2l5.6 3.4"/>' },
+  link: { body: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', sw: 1.75 },
+  archive: { body: '<rect x="3.5" y="4" width="17" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>' },
   // ---- 群与成员 ----
   'add-member': { body: '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c0-3.6 2.9-6.5 6.5-6.5 1.5 0 2.9.5 4 1.4M18.5 14v6M15.5 17h6"/>', sw: 1.75 },
   crown: { body: '<path d="M4 8l4 4 4-6 4 6 4-4-1.5 10h-13z"/>', sw: 1.75 },
