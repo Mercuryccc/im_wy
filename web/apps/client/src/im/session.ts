@@ -327,7 +327,7 @@ async function refreshConversations(): Promise<void> {
 export async function refreshConversation(convId: number): Promise<void> {
   try {
     const conv = await im.convs.get(convId)
-    await engine.store.putConversation(conv)
+    await engine.putConversation(conv)
     if (activeConvId.value === convId) activeDetail.value = conv
     state.metaTick++
     await refreshConversations()
@@ -471,7 +471,7 @@ export async function openDirect(userId: number): Promise<void> {
   try {
     const conv = await im.convs.direct({ user_id: userId })
     if (conv.peer_user) extraNames.set(conv.peer_user.id, conv.peer_user.display_name)
-    await engine.store.putConversation(conv)
+    await engine.putConversation(conv)
     await openConversation(conv.id)
   } catch (e) {
     toastError(e, '无法发起单聊')
@@ -481,7 +481,7 @@ export async function openDirect(userId: number): Promise<void> {
 export async function openSelfConv(): Promise<void> {
   try {
     const conv = await im.convs.selfConv()
-    await engine.store.putConversation(conv)
+    await engine.putConversation(conv)
     await openConversation(conv.id)
   } catch (e) {
     toastError(e, '打不开文件传输助手')
