@@ -56,6 +56,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.DELETE("/uploads/:upload_id", h.cancel)
 	g.GET("/:file_id", h.info)
 	g.POST("/:file_id/download-ticket", h.ticket)
+	g.GET("/:file_id/thumbnail", h.thumbnail)
+	g.GET("/:file_id/preview", h.preview)
+	g.GET("/:file_id/preview/content", h.previewContent)
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。

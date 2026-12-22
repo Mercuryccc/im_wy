@@ -71,3 +71,6 @@ WHERE id = ?;
 
 -- name: InsertBlob :exec
 INSERT INTO blobs (id, sha256, size, dek_wrapped, thumb_status, created_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: GetBlob :one
+SELECT id, size, dek_wrapped FROM blobs WHERE id = ?;
