@@ -37,6 +37,25 @@ export {
 } from './media'
 export type { MessageFile, UploadView } from './media'
 export { FileApi } from './file-api'
+export { SpaceApi } from './space-api'
+export {
+  SPACE_NAME_MAX,
+  countText,
+  kbView,
+  parseAppLink,
+  previewKind,
+  quotaView,
+  spaceCaps,
+  spaceErrorText,
+  spaceHint,
+  spaceNameProblem,
+  spaceNote,
+  spaceTitle,
+  stemLength,
+  type AppLink,
+  type PreviewKind,
+  type SpaceCaps,
+} from './spaces'
 export { Sha256, sha256Hex, toHex } from './sha256'
 export {
   HASH_READ_SLICE,
