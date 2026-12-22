@@ -1,0 +1,118 @@
+/**
+ * 在线预览（files.md「GET preview」）：先问预览状态，Office 还在转换时每 3 秒再问一次，能看了再取内容。
+ * 内容只放在内存里，关掉就释放；不能预览时说明原因，留下载入口。
+ */
+import { shallowRef, watch } from 'vue'
+import { ApiError } from '@im/core'
+import type { FileRef } from '@im/protocol'
+import { im } from '../client'
+import { activeConvId, filesPath, meId, view } from '../im/session'
+
+export interface PreviewTarget {
+  file: FileRef
+  /** 标题下面的一行：在哪里、谁什么时候改的。 */
+  info?: string
+  /** “第 3 版”；聊天文件没有。 */
+  version?: string
+}
+
+export type PreviewState =
+  | { at: 'loading' }
+  /** 还在服务器上转换。 */
+  | { at: 'converting'; queued: boolean }
+  | { at: 'image'; url: string }
+  | { at: 'text'; text: string; truncated: boolean }
+  /** PDF 原文件，或 Office 转换后的 PDF。 */
+  | { at: 'pdf'; data: Blob; converted: boolean }
+  /** 不能预览，只能下载。 */
+  | { at: 'none'; reason: string }
+  /** 没有取到，可以重试。 */
+  | { at: 'failed'; reason: string }
+  | { at: 'gone'; reason: string }
+
+export const POLL_MS = 3000
+
+export const target = shallowRef<PreviewTarget>()
+export const state = shallowRef<PreviewState>({ at: 'loading' })
+
+let token = 0
+let timer: ReturnType<typeof setTimeout> | undefined
+
+/** 不能预览的原因；文案以“暂不支持预览，请下载查看”为准，能说清楚的多说一句。 */
+export function reasonText(reason: string | undefined): string {
+  switch (reason) {
+    case 'too_large':
+      return '文件超过 100 MB，暂不支持预览'
+    case 'unsafe_type':
+      return '网页类文件不在这里显示'
+    case 'convert_failed':
+    case 'convert_timeout':
+      return '转换没有成功，暂不支持预览'
+    default:
+      return '暂不支持预览'
+  }
+}
+
+function release(): void {
+  clearTimeout(timer)
+  if (state.value.at === 'image') URL.revokeObjectURL(state.value.url)
+}
+
+function show(next: PreviewState): void {
+  release()
+  state.value = next
+}
+
+function onError(e: unknown, mine: number): void {
+  const code = e instanceof ApiError ? e.code : ''
+  if (code === 'preview_not_ready') {
+    // 状态和内容之间又变了：继续等
+    timer = setTimeout(() => void load(mine), POLL_MS)
+  } else if (code === 'preview_unavailable') show({ at: 'none', reason: reasonText(String((e as ApiError).details.reason ?? '')) })
+  else if (code === 'file_gone') show({ at: 'gone', reason: '文件已过保留期，不能再查看' })
+  else if (code === 'not_found') show({ at: 'gone', reason: '无权访问，或文件已删除' })
+  else show({ at: 'failed', reason: '网络连接失败，没有取到文件' })
+}
+
+async function load(mine: number): Promise<void> {
+  const id = target.value?.file.id
+  if (!id) return
+  try {
+    const p = await im.files.preview(id)
+    if (mine !== token) return
+    if (p.status === 'queued' || p.status === 'converting') {
+      show({ at: 'converting', queued: p.status === 'queued' })
+      timer = setTimeout(() => void load(mine), POLL_MS)
+      return
+    }
+    if (p.status !== 'ready') return show({ at: 'none', reason: reasonText(p.reason) })
+    const blob = await im.files.previewContent(id)
+    const text = p.kind === 'text' ? await blob.text() : ''
+    if (mine !== token) return
+    if (p.kind === 'text') show({ at: 'text', text, truncated: !!p.truncated })
+    else if (p.kind === 'image') show({ at: 'image', url: URL.createObjectURL(blob) })
+    else if (p.kind === 'pdf' || p.kind === 'office') show({ at: 'pdf', data: blob, converted: p.kind === 'office' })
+    else show({ at: 'none', reason: reasonText(undefined) })
+  } catch (e) {
+    if (mine === token) onError(e, mine)
+  }
+}
+
+export function reload(): void {
+  show({ at: 'loading' })
+  void load(++token)
+}
+
+export function openPreview(next: PreviewTarget): void {
+  target.value = next
+  reload()
+}
+
+export function closePreview(): void {
+  token++
+  target.value = undefined
+  show({ at: 'loading' })
+}
+
+// 换到别的页面、别的会话，或退出登录：预览一起关掉
+watch([view, activeConvId, filesPath, meId], () => target.value && closePreview(), { flush: 'sync' })
