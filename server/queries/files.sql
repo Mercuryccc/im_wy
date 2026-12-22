@@ -39,4 +39,6 @@ WHERE id = ?;
 DELETE FROM upload_sessions WHERE id = ?;
 
 -- name: GetBlobBySHA :one
-SELECT * FROM blobs WHERE sha256 = ?;
+-- 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
+SELECT * FROM blobs WHERE sha256 = ? FOR SHARE;
+

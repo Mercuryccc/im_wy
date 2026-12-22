@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"im/server/internal/protocol"
 )
 
 func TestNameProblem(t *testing.T) {
@@ -22,6 +24,26 @@ func TestNameProblem(t *testing.T) {
 		if got := NameProblem(name); got != want {
 			t.Errorf("NameProblem(%q) = %q，应为 %q", name, got, want)
 		}
+	}
+}
+
+func TestPolicyAllows(t *testing.T) {
+	black := Policy{TypeRule: protocol.FileTypeRuleBlacklist, Extensions: []string{"exe"}}
+	white := Policy{TypeRule: protocol.FileTypeRuleWhitelist, Extensions: []string{"pdf"}}
+	for _, c := range []struct {
+		p    Policy
+		ext  string
+		want bool
+	}{
+		{DefaultPolicy(), "exe", true}, {black, "exe", false}, {black, "pdf", true}, {black, "", true},
+		{white, "pdf", true}, {white, "exe", false}, {white, "", false},
+	} {
+		if got := c.p.Allows(c.ext); got != c.want {
+			t.Errorf("%s %v 对 %q：得到 %v", c.p.TypeRule, c.p.Extensions, c.ext, got)
+		}
+	}
+	if Ext("报告.Final.PDF") != "pdf" || Ext("README") != "" || MimeOf("a.JPG") != "image/jpeg" || MimeOf("a.xyz") != "application/octet-stream" {
+		t.Fatal("扩展名或 MIME 类型不对")
 	}
 }
 

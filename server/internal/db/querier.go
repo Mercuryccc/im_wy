@@ -40,6 +40,7 @@ type Querier interface {
 	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
+	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)

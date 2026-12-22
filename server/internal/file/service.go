@@ -1,0 +1,134 @@
+package file
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"math"
+	"net/http"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/kv"
+	"im/server/internal/protocol"
+)
+
+// Limiter 是 Redis 令牌桶（kv.Limiter 实现）。
+type Limiter interface {
+	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
+}
+
+// Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频。
+type Config struct {
+	DB      *sql.DB
+	Disk    *Disk
+	Limiter Limiter
+	Now     func() time.Time
+	Log     *slog.Logger
+}
+
+// Service 是文件模块的业务逻辑。
+type Service struct {
+	db      *sql.DB
+	q       *db.Queries
+	disk    *Disk
+	limiter Limiter
+	now     func() time.Time
+	log     *slog.Logger
+}
+
+// New 返回 Service。
+func New(cfg Config) *Service {
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, now: cfg.Now, log: cfg.Log}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	return s
+}
+
+// Policy 返回当前的文件策略。后台的“消息与文件设置”（「管理后台与审计 · 管理后台接口」）接上前是默认策略。
+func (s *Service) Policy(context.Context) (Policy, error) { return DefaultPolicy(), nil }
+
+// Error 是业务错误：HTTP 状态和错误体。
+type Error struct {
+	Status int
+	Body   protocol.Error
+}
+
+func (e *Error) Error() string { return "file: " + e.Body.Code }
+
+func fail(status int, code, msg string, details map[string]any) *Error {
+	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}
+}
+
+func invalidFields(fields map[string]string) *Error {
+	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+}
+
+// rateLimit 从 subject 的桶里取一个令牌；超过时返回 429，details 带 retry_after（秒）和 reason。Redis 出错时放行。
+func (s *Service) rateLimit(ctx context.Context, name, subject string, lim kv.Limit, reason string) error {
+	if s.limiter == nil {
+		return nil
+	}
+	ok, wait, err := s.limiter.Allow(ctx, name, subject, lim, s.now())
+	if err != nil {
+		s.log.WarnContext(ctx, "限频出错，放行", "name", name, "err", err)
+		return nil
+	}
+	if ok {
+		return nil
+	}
+	return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, "操作太频繁，请稍后再试",
+		map[string]any{"retry_after": max(1, int(math.Ceil(wait.Seconds()))), "reason": reason})
+}
+
+// checkTarget 按用途检查本人能不能往目标里上传（files.md「用途」）：
+//   - chat：本人是会话的成员；不在会话里为 not_found，退出、被移出为 not_member。
+//   - space、notice：文件库和公告还没有（「公告与文件库 · 公告、文件库与 Office 预览」接上），空间一律不存在、
+//     公告一律没有权限，按最保守的方式拒绝。
+//   - sticker 没有目标。
+func (s *Service) checkTarget(ctx context.Context, userID int64, purpose string, convID int64) error {
+	switch purpose {
+	case protocol.FilePurposeChat:
+		m, err := s.q.GetMember(ctx, db.GetMemberParams{ConvID: convID, UserID: userID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(http.StatusNotFound, protocol.CodeNotFound, "会话不存在", nil)
+		} else if err != nil {
+			return err
+		}
+		if m.Status != protocol.ConvStatusActive {
+			return fail(http.StatusForbidden, protocol.CodeNotMember, "你已不在这个会话里", nil)
+		}
+	case protocol.FilePurposeSpace:
+		return fail(http.StatusNotFound, protocol.CodeNotFound, "空间不存在", nil)
+	case protocol.FilePurposeNotice:
+		return fail(http.StatusForbidden, protocol.CodeForbidden, "你没有发布公告的权限", nil)
+	}
+	return nil
+}
+
+// checkFile 按文件策略和用途检查大小、类型。
+func (s *Service) checkFile(ctx context.Context, purpose, name string, size int64) error {
+	p, err := s.Policy(ctx)
+	if err != nil {
+		return err
+	}
+	ext := Ext(name)
+	if purpose == protocol.FilePurposeSticker {
+		p = Policy{MaxFileSize: min(p.MaxFileSize, protocol.StickerMaxBytes), TypeRule: protocol.FileTypeRuleWhitelist,
+			Extensions: stickerExts}
+	}
+	if size > p.MaxFileSize {
+		return fail(http.StatusRequestEntityTooLarge, protocol.CodeFileTooLarge, "文件太大了",
+			map[string]any{"max_size": p.MaxFileSize})
+	}
+	if !p.Allows(ext) {
+		return fail(http.StatusBadRequest, protocol.CodeFileTypeNotAllowed, "不允许上传这种类型的文件",
+			map[string]any{"ext": ext, "type_rule": p.TypeRule})
+	}
+	return nil
+}
