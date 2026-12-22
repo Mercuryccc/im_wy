@@ -14,12 +14,14 @@ const session = (await import('../../im/session')) as unknown as { filesPath: { 
 const { FIRST_BYTES, POLL_MS, closePreview, openPreview, pdfFailed, reasonText, reload, state, target } = await import('../state')
 const file = (name = 'a.docx') => ({ file: { id: 6001, name, size: 10 } })
 const settle = () => vi.advanceTimersByTimeAsync(0)
+/** jsdom 的 Blob 没有 text() 和 arrayBuffer()，浏览器都有：补上，内容一样。 */
+const blobOf = (text: string) => Object.assign(new Blob([text]), { text: async () => text, arrayBuffer: async () => new TextEncoder().encode(text).buffer })
 const fail = (status: number, code: string, details = {}) => new ApiError(status, code, '', details)
 
 beforeEach(() => {
   vi.useFakeTimers()
   vi.clearAllMocks()
-  h.content.mockResolvedValue(new Blob(['你好']))
+  h.content.mockResolvedValue(blobOf('你好'))
   h.range.mockResolvedValue({ data: new ArrayBuffer(8), total: 900, whole: false })
 })
 afterEach(() => {
