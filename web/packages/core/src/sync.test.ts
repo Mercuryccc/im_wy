@@ -311,6 +311,91 @@ describe('msg.push 与缺口补齐', () => {
     fake.push({ t: 'msg.push', d: at(5) as unknown as Record<string, unknown> })
     await vi.waitFor(async () => expect((await engine.getConversation(7))?.unread).toBe(5))
   })
+
+  // 对方的第 4 条和写会话的动作同时到：两边错开若干个微任务，每种先后都试一遍，这条未读都不能丢
+  describe('和新消息同时到时未读不少算', () => {
+    const at = (seq: number) => msg({ conv_id: 7, seq, id: `0193f2c4-0007-7000-8000-${String(seq).padStart(12, '0')}` })
+    const settle = () => new Promise((r) => setTimeout(r, 2))
+    const GAPS = Array.from({ length: 41 }, (_, i) => i - 20)
+
+    /** 会话 7 有 3 条、2 条未读，本地取到第 3 条；other 返回和推送同时发生的动作。返回每种先后的未读数。 */
+    async function unreadOf(route: WsRoute, other: (e: ReturnType<typeof makeEngine>) => Promise<() => unknown>): Promise<number[]> {
+      const got: number[] = []
+      for (const gap of GAPS) {
+        let first = true
+        const e = makeEngine((t, d) => {
+          if (t !== 'sync.convs' || !first) return route(t, d)
+          first = false
+          return { items: [conv({ id: 7, max_seq: 3, unread: 2 })] }
+        })
+        e.fake.setOnline()
+        e.engine.start()
+        await e.engine.reconcile()
+        await e.engine.store.setLocalMaxSeq(7, 3)
+        const act = await other(e)
+        await settle()
+        const push = () => e.fake.push({ t: 'msg.push', d: at(4) as unknown as Record<string, unknown> })
+        const [a, b] = gap < 0 ? [act, push] : [push, act]
+        a()
+        for (let i = 0; i < Math.abs(gap); i++) await Promise.resolve()
+        b()
+        await settle()
+        const c = (await e.engine.getConversation(7))!
+        expect(c.max_seq).toBeGreaterThanOrEqual(4)
+        got.push(c.unread!)
+      }
+      return got
+    }
+    const all = (n: number) => GAPS.map(() => n)
+
+    it('自己发送成功的响应', async () => {
+      let reply!: (v: unknown) => void
+      const route: WsRoute = (t) => (t === 'msg.send' ? new Promise((r) => (reply = r)) : { items: [], has_more: false })
+      const sent = () => reply({ seq: 5, hlc: '117942505439232100', created_at: 'x', content: { text: '甲一' } })
+      const got = await unreadOf(route, async ({ engine }) => {
+        await engine.sendMessage(7, 'text', { text: '甲一' })
+        return sent
+      })
+      expect(got).toEqual(all(3))
+    })
+
+    it('对账或刷新资料的响应：服务端读出时还没有这条', async () => {
+      let reply!: (v: unknown) => void
+      const old = { items: [conv({ id: 7, max_seq: 3, unread: 2, name: '新群名' })] }
+      const reconciled = await unreadOf((t) => (t === 'sync.convs' ? new Promise((r) => (reply = r)) : {}), async ({ engine }) => {
+        void engine.reconcile()
+        return () => reply(old)
+      })
+      expect(reconciled).toEqual(all(3))
+      expect(await unreadOf(() => ({}), async ({ engine }) => () => engine.putConversation(old.items[0]!))).toEqual(all(3))
+    })
+
+    it('对账的响应已经含这条：不多算；更旧的一份晚到也不退回去', async () => {
+      const got = await unreadOf(() => ({}), async ({ engine }) => () => {
+        void engine.putConversation(conv({ id: 7, max_seq: 4, unread: 3, last_msg: at(4) }))
+        void engine.putConversation(conv({ id: 7, max_seq: 3, unread: 2, last_msg: at(3) }))
+      })
+      expect(got).toEqual(all(3))
+    })
+
+    it('另一端读到第 3 条，服务端数未读时还没有第 4 条', async () => {
+      const self = { read_seq: 3, unread: 0 }
+      expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'read.push', d: { conv_id: 7, self } }))).toEqual(all(1))
+    })
+
+    it('另一端改了置顶、免打扰', async () => {
+      const event = { kind: 'conv_settings', conv_id: 7, pinned: true, muted: false, hidden_seq: 0 }
+      expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'event.push', d: event }))).toEqual(all(3))
+    })
+  })
+
+  it('读过之后才到的旧会话资料：不把未读退回去', async () => {
+    const { engine, fake } = await startOpened()
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    await vi.waitFor(async () => expect(await engine.getReadSeq(1024)).toBe(356))
+    await engine.putConversation(CONVS[1]!)
+    expect(await engine.getConversation(1024)).toMatchObject({ read_seq: 356, unread: 0 })
+  })
 })
 
 describe('已读', () => {
