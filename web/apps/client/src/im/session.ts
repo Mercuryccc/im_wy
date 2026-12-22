@@ -34,10 +34,11 @@ import {
 import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
 import { clearImages } from './images'
-import { beep, pushNotice, toast, toastError } from './notify'
+import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
 import { prefs, quietNow } from './prefs'
 import { presence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
+import { systemNotify, type SystemNotice } from './system-notify'
 import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
 
 export type View = 'messages' | 'contacts' | 'settings' | 'search'
@@ -555,9 +556,20 @@ function onPush(frame: Frame): void {
   considerNotice(frame.d as StoredMessage)
 }
 
-/** 当前没打开的会话来了新消息：页面内提醒。免打扰的会话 @我 / @所有人 / 群公告仍提醒。 */
+/** 用户正在看聊天界面：页面可见且窗口在前台。 */
+function looking(): boolean {
+  return document.visibilityState === 'visible' && document.hasFocus()
+}
+
+/**
+ * 当前没打开的会话来了新消息：提醒。免打扰的会话 @我 / @所有人 / 群公告仍提醒。
+ * 用户在看聊天界面时弹页面内的小卡片；没在看时（窗口在后台、最小化或藏在托盘里）走页面外的提醒
+ * （桌面端右下角提醒窗口，浏览器端浏览器通知，见 system-notify.ts），用不了再退回页面内的小卡片。
+ */
 function considerNotice(msg: StoredMessage): void {
-  if (msg.conv_id === activeConvId.value && view.value === 'messages' && document.visibilityState === 'visible') return
+  const visible = document.visibilityState === 'visible'
+  // 打开着的会话：在看就不提醒；窗口在后台时有页面外的渠道才提醒
+  if (msg.conv_id === activeConvId.value && view.value === 'messages' && visible && (looking() || !systemNotify.current.available())) return
   const mine = msg.sender_kind === 'user' && msg.sender_id === state.meId
   if (mine || msg.recalled) return
   const content = (msg.content ?? {}) as { mentions?: number[]; mention_all?: boolean; event?: string }
@@ -567,21 +579,38 @@ function considerNotice(msg: StoredMessage): void {
   const mention = msg.kind === 'text' && (content.mention_all === true || !!content.mentions?.includes(state.meId))
   const dnd = quietNow()
   const strong = (mention && prefs.notify.mentionAlways) || groupNotice
-  if (!strong && (conv?.muted || dnd || !prefs.notify.popup)) return
+  if (!strong && (conv?.muted || dnd)) return
+  if (!looking()) systemNotify.current.attention?.()
+  if (!strong && !prefs.notify.popup) return
   const title = conv ? conversationTitle(conv) : '新消息'
   const who = senderLabel(msg, nameOf)
+  const group = conv?.type !== 'direct'
   const body = groupNotice
     ? systemMessageText(content as SystemContent, { meId: state.meId, nameOf })
-    : conv?.type === 'group'
+    : group
       ? `${who}：${messageSummary(msg)}`
       : messageSummary(msg)
-  pushNotice({ convId: msg.conv_id, seq: msg.seq, msgId: msg.id, title, body, strong })
+  notify(
+    { convId: msg.conv_id, seq: msg.seq, msgId: msg.id, title, body, strong },
+    { key: msg.id, avatarName: group ? title : who, group, reply: !group && msg.kind !== 'system' },
+  )
   if (prefs.notify.sound && !dnd) beep()
+}
+
+function notify(notice: Omit<MessageNotice, 'id'>, extra: Pick<SystemNotice, 'key' | 'avatarName' | 'group' | 'reply'>): void {
+  const open = () => void locateMessage(notice.convId, notice.seq, notice.msgId)
+  if (!looking() && systemNotify.current.show({ ...notice, ...extra }, open)) return
+  pushNotice(notice)
 }
 
 function onRemind(evt: RemindEvent): void {
   const conv = state.conversations.find((c) => c.id === evt.convId)
-  pushNotice({ convId: evt.convId, seq: evt.seq, msgId: evt.msgId, title: conv ? conversationTitle(conv) : '提醒', body: `${evt.sender.display_name} 提醒你查看：${evt.summary}`, strong: true })
+  const title = conv ? conversationTitle(conv) : '提醒'
+  if (!looking()) systemNotify.current.attention?.()
+  notify(
+    { convId: evt.convId, seq: evt.seq, msgId: evt.msgId, title, body: `${evt.sender.display_name} 提醒你查看：${evt.summary}`, strong: true },
+    { key: `remind:${evt.msgId}`, avatarName: evt.sender.display_name, group: false, reply: false },
+  )
   beep()
 }
 
@@ -762,6 +791,12 @@ export async function sendText(text: string, opts: { mentions?: number[]; mentio
   if (opts.mentionAll) content.mention_all = true
   if (opts.quote?.id) content.quote = { msg_id: opts.quote.id }
   const id = await engine.sendMessage(convId, 'text', content)
+  rememberOwnText(id, text)
+}
+
+/** 给某个会话发文字（右下角提醒里的快速回复）：不用先打开这个会话。 */
+export async function sendTextTo(convId: number, text: string): Promise<void> {
+  const id = await engine.sendMessage(convId, 'text', { text })
   rememberOwnText(id, text)
 }
 

@@ -7,6 +7,7 @@ import '@im/ui/styles.css'
 import '../styles/base.css'
 import './popup.css'
 import { windowLabel } from '../desktop/bridge'
+import NotifyApp from './NotifyApp.vue'
 import TrayMenu from './TrayMenu.vue'
 
 initTheme()
@@ -14,4 +15,6 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'im.theme' && (e.newValue === 'light' || e.newValue === 'dark' || e.newValue === 'system')) setThemeMode(e.newValue)
 })
 
-if (windowLabel() === 'traymenu') createApp(TrayMenu).mount('#app')
+const label = windowLabel()
+if (label === 'traymenu') createApp(TrayMenu).mount('#app')
+else if (label === 'notify') createApp(NotifyApp).mount('#app')

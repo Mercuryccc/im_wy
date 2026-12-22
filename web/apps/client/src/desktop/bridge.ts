@@ -4,7 +4,8 @@
  * 直接用 Tauri 2 注入页面的 window.__TAURI_INTERNALS__，不引入 @tauri-apps/api（不改 npm 依赖）：
  * - invoke：调用 desktop/src-tauri 里注册的命令；参数名按 Tauri 的约定写成驼峰（Rust 里是下划线）。
  *   参数是 Uint8Array 时作为原始字节发送（Rust 用 tauri::ipc::Request 读），不经过 JSON。
- * - listen：订阅 Rust 发出的事件（plugin:event|listen，与 @tauri-apps/api 的 listen 相同）。
+ * - listen：订阅 Rust 发出的事件（plugin:event|listen，与 @tauri-apps/api 的 listen 相同）；
+ *   emitTo：发事件给别的窗口（plugin:event|emit_to），托盘菜单、右下角提醒窗口和主窗口之间用它对话。
  * - Channel：命令执行中往前端推进度（Rust 的 tauri::ipc::Channel）；每条消息是 { message, index }，结束时 { end: true }。
  * 浏览器里没有 __TAURI_INTERNALS__，isDesktop() 为 false，其余函数不会被调用。
  */
@@ -59,6 +60,11 @@ export async function listen<T>(event: string, handler: (payload: T) => void): P
     void t.invoke('plugin:event|unlisten', { event, eventId: id }).catch(() => undefined)
     t.unregisterCallback?.(cb)
   }
+}
+
+/** 发事件给某个窗口（标签如 main、notify），对方用 listen 收。 */
+export async function emitTo(label: string, event: string, payload?: unknown): Promise<void> {
+  await tauri().invoke('plugin:event|emit_to', { target: { kind: 'WebviewWindow', label }, event, payload })
 }
 
 /** 命令执行中往前端推消息的通道：作为命令参数传给 Rust（序列化成 __CHANNEL__:id）。 */
