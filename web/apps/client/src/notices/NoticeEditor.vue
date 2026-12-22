@@ -1,0 +1,343 @@
+<script setup lang="ts">
+/**
+ * 公告正文的编辑框（原型 NoticeCompose）：加粗、斜体、下划线、两种列表、链接，可以粘贴 Word 内容。
+ *
+ * 用浏览器自带的可编辑区域，没有引入编辑器依赖。进来的内容（草稿、粘贴、拖入）和交出去的内容都按
+ * 正文白名单整理（body.ts），界面上看到的就是发布后的样子。图片不在白名单里，请作为附件添加。
+ */
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import ImIcon from '../components/ImIcon.vue'
+import { toast } from '../im/notify'
+import { cleanHtml, hasText, nodesToHtml, safeHref, textToHtml } from './body'
+import './body.css'
+
+const model = defineModel<string>({ required: true })
+
+const box = ref<HTMLElement>()
+const empty = ref(!hasText(model.value))
+const on = ref<Record<string, boolean>>({})
+const linking = ref(false)
+const url = ref('')
+const urlInput = ref<HTMLInputElement>()
+let saved: Range | undefined
+
+const FORMATS = [
+  { cmd: 'bold', label: '加粗', key: 'Ctrl+B', tag: 'b', text: 'B' },
+  { cmd: 'italic', label: '斜体', key: 'Ctrl+I', tag: 'i', text: 'I' },
+  { cmd: 'underline', label: '下划线', key: 'Ctrl+U', tag: 'u', text: 'U' },
+] as const
+const LISTS = [
+  { cmd: 'insertUnorderedList', label: '项目符号列表', icon: 'list-ul' },
+  { cmd: 'insertOrderedList', label: '编号列表', icon: 'list-ol' },
+] as const
+
+function run(cmd: string, value?: string): void {
+  box.value?.focus()
+  document.execCommand(cmd, false, value)
+  changed()
+}
+
+function changed(): void {
+  if (!box.value) return
+  model.value = nodesToHtml(box.value.childNodes)
+  empty.value = !hasText(model.value) && !box.value.querySelector('li, table, hr')
+  refreshState()
+}
+
+/** 工具栏跟着光标显示当前格式。 */
+function refreshState(): void {
+  const sel = document.getSelection()
+  if (!box.value || !sel?.anchorNode || !box.value.contains(sel.anchorNode)) return
+  const state = Object.fromEntries([...FORMATS, ...LISTS].map((f) => [f.cmd, document.queryCommandState(f.cmd)]))
+  // 链接自带的下划线不算
+  const at = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement
+  if (at?.closest('a') && !at.closest('u')) state.underline = false
+  on.value = state
+}
+
+function insert(data: DataTransfer | null): void {
+  if (!data) return
+  const html = data.getData('text/html')
+  const text = data.getData('text/plain')
+  const clean = html ? cleanHtml(html) : ''
+  if (hasText(clean)) run('insertHTML', clean)
+  else if (text) run('insertHTML', textToHtml(text))
+  else if (data.files.length) toast('正文里不能放图片和文件，请用下面的“添加附件”', 'warn', 4000)
+}
+
+function onDrop(e: DragEvent): void {
+  const range = document.caretRangeFromPoint?.(e.clientX, e.clientY)
+  if (range) select(range)
+  insert(e.dataTransfer)
+}
+
+function select(range: Range): void {
+  const sel = document.getSelection()
+  sel?.removeAllRanges()
+  sel?.addRange(range)
+}
+
+/** 填链接地址时焦点离开了编辑框，先记下选中的位置。 */
+function startLink(): void {
+  const sel = document.getSelection()
+  if (!box.value) return
+  if (!sel?.rangeCount || !box.value.contains(sel.anchorNode)) box.value.focus()
+  saved = document.getSelection()?.rangeCount ? document.getSelection()!.getRangeAt(0).cloneRange() : undefined
+  const node = saved?.startContainer
+  const current = (node instanceof Element ? node : node?.parentElement)?.closest('a')
+  url.value = current?.getAttribute('href') ?? ''
+  linking.value = true
+  void nextTick(() => urlInput.value?.focus())
+}
+
+function applyLink(): void {
+  const text = url.value.trim()
+  const href = safeHref(/^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `http://${text}`)
+  if (!text || !href) {
+    toast('链接要以 http:// 或 https:// 开头', 'warn')
+    return
+  }
+  linking.value = false
+  box.value?.focus()
+  if (saved) select(saved)
+  if (saved && !saved.collapsed) run('createLink', href)
+  else {
+    const a = document.createElement('a')
+    a.href = href
+    a.textContent = text
+    run('insertHTML', nodesToHtml([a]))
+  }
+}
+
+function cancelLink(): void {
+  linking.value = false
+  box.value?.focus()
+  if (saved) select(saved)
+}
+
+onMounted(() => {
+  if (box.value) box.value.innerHTML = model.value ? cleanHtml(model.value) : '<p><br></p>'
+  document.execCommand('defaultParagraphSeparator', false, 'p')
+  document.execCommand('styleWithCSS', false, 'false')
+  document.addEventListener('selectionchange', refreshState)
+})
+onBeforeUnmount(() => document.removeEventListener('selectionchange', refreshState))
+</script>
+
+<template>
+  <div class="edw">
+    <div
+      class="tbr"
+      role="toolbar"
+      aria-label="正文格式"
+    >
+      <button
+        v-for="f in FORMATS"
+        :key="f.cmd"
+        type="button"
+        class="ib sm tb"
+        :aria-label="f.label"
+        :aria-pressed="!!on[f.cmd]"
+        :title="`${f.label}（${f.key}）`"
+        @mousedown.prevent
+        @click="run(f.cmd)"
+      >
+        <component
+          :is="f.tag"
+          class="gl"
+        >
+          {{ f.text }}
+        </component>
+      </button>
+      <span
+        class="tsep"
+        aria-hidden="true"
+      />
+      <button
+        v-for="f in LISTS"
+        :key="f.cmd"
+        type="button"
+        class="ib sm tb"
+        :aria-label="f.label"
+        :aria-pressed="!!on[f.cmd]"
+        :title="f.label"
+        @mousedown.prevent
+        @click="run(f.cmd)"
+      >
+        <ImIcon
+          :name="f.icon"
+          :size="16"
+        />
+      </button>
+      <span
+        class="tsep"
+        aria-hidden="true"
+      />
+      <button
+        type="button"
+        class="ib sm tb"
+        aria-label="插入链接"
+        title="插入链接"
+        :aria-expanded="linking"
+        @mousedown.prevent
+        @click="linking ? cancelLink() : startLink()"
+      >
+        <ImIcon
+          name="link"
+          :size="16"
+        />
+      </button>
+      <span class="fill" />
+      <span class="tbh"><ImIcon
+        name="info"
+        :size="14"
+      />支持粘贴 Word 内容</span>
+    </div>
+    <form
+      v-if="linking"
+      class="lkb"
+      @submit.prevent="applyLink"
+    >
+      <input
+        ref="urlInput"
+        v-model="url"
+        class="ipt ipt-sm"
+        type="text"
+        aria-label="链接地址"
+        placeholder="http:// 或 https:// 开头的地址"
+        @keydown.esc.stop="cancelLink"
+      >
+      <button
+        type="submit"
+        class="btn"
+      >
+        插入
+      </button>
+      <button
+        type="button"
+        class="btn btn-t"
+        @click="cancelLink"
+      >
+        取消
+      </button>
+    </form>
+    <div class="edb">
+      <p
+        v-if="empty"
+        class="ph"
+        aria-hidden="true"
+      >
+        在这里输入正文…
+      </p>
+      <!-- 内容由浏览器维护，不在模板里写子节点 -->
+      <div
+        ref="box"
+        class="ed abody"
+        contenteditable="true"
+        role="textbox"
+        aria-multiline="true"
+        aria-label="正文"
+        spellcheck="false"
+        @input="changed"
+        @paste.prevent="insert($event.clipboardData)"
+        @drop.prevent="onDrop"
+        @click.prevent
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.edw {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--fld-ln);
+  border-radius: var(--r-ctl);
+  background: var(--fld);
+  box-shadow: var(--btn-sh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.edw:focus-within {
+  border-color: var(--link);
+  box-shadow: var(--focus);
+}
+.tbr {
+  flex: 0 0 44px;
+  padding: 0 12px 0 8px;
+  border-bottom: 1px solid var(--hl);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tb {
+  width: 32px;
+  height: 32px;
+}
+.tb[aria-pressed='true'],
+.tb[aria-expanded='true'] {
+  background: var(--bl-bg);
+  color: var(--link);
+}
+.gl {
+  font-size: 15px;
+  line-height: 1;
+  color: inherit;
+}
+b.gl {
+  font-weight: 700;
+}
+i.gl,
+u.gl {
+  font-weight: 500;
+}
+.fill {
+  flex: 1;
+}
+.tsep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--hl);
+}
+.tbh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+}
+.lkb {
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hl);
+  display: flex;
+  gap: 8px;
+}
+.lkb .ipt {
+  flex: 1;
+}
+.edb {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.ed {
+  min-height: 100%;
+  padding: 20px 24px;
+  outline: none;
+}
+.ph {
+  position: absolute;
+  inset: 20px 24px auto;
+  margin: 0;
+  font-size: 15px;
+  line-height: 28px;
+  color: var(--ink3);
+  pointer-events: none;
+}
+</style>
