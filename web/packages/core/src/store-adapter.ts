@@ -38,6 +38,9 @@ export interface StoredConversation {
   mute_all?: boolean
 }
 
+/** 写会话时只带有变化的字段，其余保持原样。 */
+export type ConversationPatch = Partial<StoredConversation> & Pick<StoredConversation, 'id'>
+
 /** 消息对象（docs/api/messages.md「消息对象」+ 本地发送状态）。 */
 export interface StoredMessage {
   conv_id: number
@@ -75,7 +78,7 @@ export type StoredPeer = P2PPeer
 
 export interface SyncStore {
   // 会话
-  putConversation(conv: StoredConversation): Promise<void>
+  putConversation(conv: ConversationPatch): Promise<void>
   getConversation(id: number): Promise<StoredConversation | undefined>
   listConversations(): Promise<StoredConversation[]>
   removeConversation(id: number): Promise<void>
@@ -130,7 +133,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
   return {
     async putConversation(conv) {
       const prev = convs.get(conv.id)
-      convs.set(conv.id, { ...prev, ...conv })
+      convs.set(conv.id, { max_seq: 0, ...prev, ...conv })
     },
     async getConversation(id) {
       return convs.get(id)
