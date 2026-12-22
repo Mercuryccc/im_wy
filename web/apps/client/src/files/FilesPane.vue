@@ -64,6 +64,8 @@ const head = computed<{ title: string; note: string }>(() => {
 
 /** 当前目录里能不能修改：以目录返回的权限为准，搜索结果和汇总列表里不修改。 */
 const canWrite = computed(() => inDir.value && !searching.value && listing.value.status === 'ready' && spaceCaps(listing.value.perm).write)
+/** 部门空间、群空间的空间管理员可以设置只读成员。 */
+const canManage = computed(() => canWrite.value && currentSpace.value?.kind !== 'personal' && spaceCaps(currentSpace.value?.my_perm).manage)
 const dirId = computed(() => (route.value.at === 'dir' ? route.value.dirId : 0))
 const picker = ref<HTMLInputElement>()
 
@@ -147,6 +149,17 @@ function loadNext(): void {
         </p>
       </div>
       <div class="act">
+        <button
+          v-if="canManage && currentSpace"
+          type="button"
+          class="btn"
+          @click="dialog = { kind: 'members', space: currentSpace }"
+        >
+          <ImIcon
+            name="contacts"
+            :size="16"
+          />成员权限
+        </button>
         <template v-if="canWrite">
           <button
             type="button"

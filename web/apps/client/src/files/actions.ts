@@ -16,9 +16,9 @@ export type FilesDialog =
   | { kind: 'send'; file: FileRef }
   | { kind: 'mkdir'; spaceId: number; parentId: number }
   | { kind: 'rename'; entry: SpaceEntry }
-  | { kind: 'move' | 'delete' | 'versions' | 'purge'; entry: SpaceEntry }
+  | { kind: 'move' | 'delete' | 'versions' | 'purge' | 'share'; entry: SpaceEntry }
   | { kind: 'restore'; entry: SpaceEntry; suggested: string }
-  | { kind: 'empty-trash'; space: Space }
+  | { kind: 'empty-trash' | 'members'; space: Space }
 
 export const dialog = shallowRef<FilesDialog>()
 
