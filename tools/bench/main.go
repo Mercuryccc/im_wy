@@ -1,4 +1,4 @@
-// Command bench 造虚构的聊天数据写进 Elasticsearch，量建索引的速度和占用
+// Command bench 造虚构的聊天数据写进 Elasticsearch，量建索引的速度和占用、搜索用时和新消息可搜到的延迟
 // （「工程与技术验证 · 验证：搜索、异步任务与并发」）。用法见 README.md。
 package main
 
@@ -21,7 +21,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|report|reset，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -40,6 +40,15 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return report(ctx, e)
+	case "search":
+		n := fs.Int("n", 1800, "每轮查询次数")
+		workers := fs.Int("workers", 8, "并发数")
+		rate := fs.Int("rate", 20, "同时每秒写入的新消息条数")
+		_ = fs.Parse(args[1:])
+		if *n < 1 || *workers < 1 || *rate < 1 {
+			return fmt.Errorf("参数不对")
+		}
+		return search(ctx, e, *n, *workers, *rate)
 	case "report":
 		return report(ctx, e)
 	case "reset":
