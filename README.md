@@ -48,6 +48,7 @@ go mod tidy
 | 命令 | 作用 |
 | --- | --- |
 | `make dev` | 起本地依赖服务（MySQL、Redis、RabbitMQ、Elasticsearch、Gotenberg）并运行 im-server，访问 http://127.0.0.1:8080/healthz |
+| `make dev-worker` | 运行 im-worker，处理缩略图、正文抽取等异步任务；先运行 `make dev`，再另开一个终端运行它。不运行时上传和下载照常，只是缩略图一直是“处理中” |
 | `make stub` | 只运行接口桩（数据在内存里），不需要 Docker，供客户端联调；示例账号和行为见 [docs/api/stub.md](docs/api/stub.md) |
 | `make gen` | 由 Go 协议结构体生成 TypeScript 类型，有 SQL 时生成 sqlc 代码 |
 | `make lint test` | 代码检查和单元测试，提合并请求前必须通过 |
@@ -57,6 +58,10 @@ go mod tidy
 | `make desktop-dev` | 运行桌面壳（Tauri 窗口加载 5173；需 Rust，见 desktop/README.md） |
 
 `deploy/dev.env` 不提交：`make dev` 或 `make deps-up` 第一次运行时由 `deploy/dev.env.example` 生成，口令是随机的，只在本机。Elasticsearch 的版本要和 IK 分词插件一致，在「工程与技术验证 · 验证：搜索、异步任务与并发」锁定后填进 `deploy/dev.env`，在此之前 `make dev` 会提示先填版本。
+
+`deploy/dev-data/` 是本机开发的数据目录（上传的文件加密后放在这里），也不提交。第一次运行 `make dev` 时在里面生成主密钥 `keys/kek`，已存在就不动。这个密钥只用于本机开发，不要用在任何服务器上，服务器上的由 `imctl install` 生成。丢了密钥，已上传的文件就打不开；要重新开始，就把 `deploy/dev-data/` 和 MySQL 的数据卷一起删掉；只删 `deploy/dev-data/`，数据库里会留下打不开的文件记录。
+
+连接地址、口令和数据目录由 `deploy/dev-run.sh` 设置；想连别的服务或换数据目录，运行前自己设置对应的 `IM_*` 环境变量（含义见 `server/internal/config/config.go`）。
 
 ## 协作
 
