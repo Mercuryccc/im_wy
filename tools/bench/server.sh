@@ -25,6 +25,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 实测没达标时记下来，后面的照样测完，最后再以失败退出
+failed=0
+report() { "$dir/bench" chat-report "$@" || failed=1; }
+
 prepare() {
   make -s -C "$root" deploy/dev.env
   compose down -v
@@ -85,7 +89,7 @@ wait_ready
 echo "### 1000 个终端，平均每秒 50 条消息，60 秒"
 echo
 k6_run 60 "$dir/steady.log" || { tail -c 3000 "$dir/steady.log"; exit 1; }
-"$dir/bench" chat-report "$dir/steady.log"
+report "$dir/steady.log"
 
 echo
 echo "### 运行中重启 imserver 两次：先正常停止，再直接杀掉"
@@ -98,4 +102,6 @@ restart_serve TERM
 sleep 15
 restart_serve KILL
 wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
-"$dir/bench" chat-report -restarts "$dir/restarts" "$dir/restart.log"
+report -restarts "$dir/restarts" "$dir/restart.log"
+
+exit "$failed"
