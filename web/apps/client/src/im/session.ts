@@ -763,7 +763,7 @@ export async function setMyPresence(req: OrgSetPresenceRequest): Promise<void> {
   }
 }
 
-/** 退出登录：服务端撤销令牌后连接层回到 anonymous，会话随之停止。 */
+/** 退出登录：连接层马上回到 anonymous，会话随之停止；服务端的吊销由连接层在后台做，连不上时稍后补。 */
 export async function logout(): Promise<void> {
   // 先取消未完成的上传（退出后令牌失效，就删不掉服务端的上传会话了）
   resetTransfers()

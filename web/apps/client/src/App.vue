@@ -15,9 +15,14 @@ import MainShell from './shell/MainShell.vue'
 const view = ref<'main' | 'login' | 'register'>('login')
 const registerPrefill = ref<{ username?: string; rejectReason?: string }>({})
 const ssoSystem = ref<string | undefined>(new URLSearchParams(location.search).get('sso') ?? undefined)
-/** 登录页上方的提示：本设备被管理员远程擦除后，回到登录页时说明原因。 */
+/** 登录页上方的提示：本设备被管理员远程擦除，或退出时连不上服务器，回到登录页时说明。 */
 const loginNotice = ref<string>()
 im.onWiped((msg) => (loginNotice.value = msg))
+const LOGOUT_PENDING_TEXT = '已在本机退出登录。现在连不上服务器，恢复连接后会自动让服务器上的这次登录失效。'
+im.onLogoutPending((pending) => {
+  if (pending) loginNotice.value = LOGOUT_PENDING_TEXT
+  else if (loginNotice.value === LOGOUT_PENDING_TEXT) loginNotice.value = undefined
+})
 
 // 连接层的状态本身不是响应式的：镜像一份，登录、恢复会话、退出后界面才会切换
 const netState = ref(im.state)
