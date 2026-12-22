@@ -48,22 +48,23 @@ func indexable(kind, text string) bool { return kind != protocol.MsgKindSystem &
 
 // Indexer 消费建索引的任务（im-worker 里运行）。
 type Indexer struct {
-	q   *db.Queries
-	x   *Index
-	log *slog.Logger
+	q     *db.Queries
+	x     *Index
+	texts Texts
+	log   *slog.Logger
 }
 
 // NewIndexer 返回 Indexer。
-func NewIndexer(conn *sql.DB, x *Index, log *slog.Logger) *Indexer {
+func NewIndexer(conn *sql.DB, x *Index, texts Texts, log *slog.Logger) *Indexer {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, log: log}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, log: log}
 }
 
 // RegisterTasks 登记搜索索引队列。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
-	reg.HandleBatch(task.QueueConfig{Name: queueIndex, Label: "搜索索引"}, s.handle, KindMessage)
+	reg.HandleBatch(task.QueueConfig{Name: queueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile)
 }
 
 // batch 是一批任务和它们要写的文档；owner[i] 是 docs[i] 属于第几个任务。
@@ -81,7 +82,11 @@ func (b *batch) add(i int, d document) {
 
 func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, error) {
 	b := &batch{tasks: tasks, errs: make([]error, len(tasks))}
-	if err := s.loadMessages(ctx, b); err != nil {
+	byMsg, ids := messageTasks(b)
+	if err := s.loadMessages(ctx, b, byMsg, ids); err != nil {
+		return nil, err
+	}
+	if err := s.loadFiles(ctx, b, byMsg, ids); err != nil {
 		return nil, err
 	}
 	if len(b.docs) == 0 {
@@ -100,9 +105,9 @@ func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, erro
 	return b.errs, nil
 }
 
-func (s *Indexer) loadMessages(ctx context.Context, b *batch) error {
-	want := map[im.MsgID][]int{}
-	var ids [][]byte
+// messageTasks 解出这批里的消息任务：消息 ID（16 字节）→ 第几个任务，和不重复的 ID。
+func messageTasks(b *batch) (want map[string][]int, ids [][]byte) {
+	want = map[string][]int{}
 	for i, t := range b.tasks {
 		if t.Kind != KindMessage.Name {
 			continue
@@ -116,11 +121,16 @@ func (s *Indexer) loadMessages(ctx context.Context, b *batch) error {
 			b.errs[i] = task.Permanent(errors.New("search: 消息 ID 不对"))
 			continue
 		}
-		if want[id] == nil {
+		key := string(id[:])
+		if want[key] == nil {
 			ids = append(ids, id[:])
 		}
-		want[id] = append(want[id], i)
+		want[key] = append(want[key], i)
 	}
+	return want, ids
+}
+
+func (s *Indexer) loadMessages(ctx context.Context, b *batch, want map[string][]int, ids [][]byte) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -132,16 +142,18 @@ func (s *Indexer) loadMessages(ctx context.Context, b *batch) error {
 		if !indexable(r.Kind, r.ContentText) {
 			continue
 		}
-		for _, i := range want[im.MsgID(r.ID)] {
+		for _, i := range want[string(r.ID)] {
 			b.add(i, messageDocument(r))
 		}
 	}
 	return nil
 }
 
+func msgID(b []byte) string { return im.MsgID(b).String() }
+
 // messageDocument 是一条消息的索引文档。撤回只标记，查询时排除；版本 1 是没撤回的，2 是撤回后的。
 func messageDocument(r db.MessagesToIndexRow) document {
-	id := im.MsgID(r.ID).String()
+	id := msgID(r.ID)
 	version := int64(1)
 	if r.RecalledAt.Valid {
 		version = 2

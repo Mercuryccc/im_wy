@@ -1,0 +1,131 @@
+package search
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/file"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+// 文件索引（docs/api/http/search.md「GET /api/v1/search/files」）：聊天文件每条文件记录一份文档，随所在消息一起建（文件名），
+// 正文抽取好以后再写一次（文件名加正文）。文件库的文件由「公告与文件库 · 公告、文件库与 Office 预览」接上（scope 为 space）。
+
+// KindFile 是正文抽取好以后更新文件索引的任务。
+var KindFile = task.Kind{Name: "search.index_file", Queue: queueIndex, Summary: func(p []byte) string {
+	var j fileJob
+	_ = json.Unmarshal(p, &j)
+	return "blob " + j.Blob
+}}
+
+type fileJob struct {
+	Blob string `json:"blob"` // blob ID，32 位十六进制
+}
+
+// TextReady 在记下抽取结果的事务里安排更新文件索引，接在 file.Config.OnText 上。
+func TextReady(ctx context.Context, q *db.Queries, blob file.BlobID) error {
+	_, err := task.EnqueueTo(ctx, q, KindFile, fileJob{Blob: hex.EncodeToString(blob[:])}, time.Now())
+	return err
+}
+
+// Texts 读抽取好的正文（file.Service 实现）。
+type Texts interface {
+	ReadText(id file.BlobID, wrapped []byte, size int64) (string, error)
+}
+
+const (
+	filePage  = 200     // 同一内容被很多会话引用时，一次取几条记录
+	bulkBytes = 8 << 20 // 一次批量写入的正文大约到这么多就发出去
+)
+
+// loadFiles 加上这批任务涉及的聊天文件：消息任务里的文件随消息一起更新，正文任务更新引用这个 blob 的全部文件。
+// 正文到要写的时候才读，免得一批文件的正文同时占着内存。
+func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][]int, msgIDs [][]byte) error {
+	texts := &textCache{texts: s.texts}
+	if len(msgIDs) > 0 {
+		rows, err := s.q.FilesToIndexByMsgs(ctx, msgIDs)
+		if err != nil {
+			return fmt.Errorf("读要建索引的文件：%w", err)
+		}
+		for _, r := range rows {
+			for _, i := range msgTasks[string(r.MsgID)] {
+				b.add(i, fileDocument(db.FilesToIndexByBlobRow(r), texts))
+			}
+		}
+	}
+	for i, t := range b.tasks {
+		if t.Kind != KindFile.Name {
+			continue
+		}
+		var j fileJob
+		if b.errs[i] = t.Decode(&j); b.errs[i] != nil {
+			continue
+		}
+		blob, err := hex.DecodeString(j.Blob)
+		if err != nil || len(blob) != len(file.BlobID{}) {
+			b.errs[i] = task.Permanent(errors.New("search: blob ID 不对"))
+			continue
+		}
+		for after := int64(0); ; {
+			rows, err := s.q.FilesToIndexByBlob(ctx, db.FilesToIndexByBlobParams{BlobID: blob, AfterID: after, Limit: filePage})
+			if err != nil {
+				return fmt.Errorf("读要建索引的文件：%w", err)
+			}
+			for _, r := range rows {
+				b.add(i, fileDocument(r, texts))
+				after = r.ID
+			}
+			if len(rows) < filePage {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// fileDocument 是一个聊天文件的索引文档。版本随内容只增：只有文件名是 1，有了正文加 1，撤回后加 2。
+func fileDocument(r db.FilesToIndexByBlobRow, texts *textCache) document {
+	version := int64(1)
+	body := obj{"scope": protocol.SearchFileScopeChat, "file_id": r.ID, "conv_id": r.ConvID.Int64, "msg_id": msgID(r.MsgID), "seq": r.Seq,
+		"sender_kind": r.SenderKind, "sender_id": r.SenderID, "at": r.CreatedAt.UnixMilli(), "recalled": r.RecalledAt.Valid, "name": clean(r.Name)}
+	d := document{family: files, at: r.CreatedAt, id: strconv.FormatInt(r.ID, 10), body: body}
+	if r.RecalledAt.Valid {
+		version += 2
+	}
+	if r.TextID.Valid {
+		version++
+		d.load = func() (int, error) {
+			t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
+			body["text"] = t
+			return len(t), err
+		}
+	}
+	d.version = version
+	return d
+}
+
+// textCache 留着最近读的一份正文：同一内容的多条文件记录是挨着写的。
+type textCache struct {
+	texts Texts
+	id    file.BlobID
+	text  string
+}
+
+func (c *textCache) get(id file.BlobID, wrapped []byte, size int64) (string, error) {
+	if c.id == id {
+		return c.text, nil
+	}
+	t, err := c.texts.ReadText(id, wrapped, size)
+	if err != nil {
+		return "", fmt.Errorf("读抽取好的正文：%w", err)
+	}
+	c.id, c.text = id, clean(t)
+	return c.text, nil
+}
