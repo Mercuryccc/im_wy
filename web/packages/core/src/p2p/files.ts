@@ -66,11 +66,11 @@ export class DirectFiles {
     return this.jobs.get(msgId)
   }
 
-  /** 收到一条直连消息：图片自动取。 */
-  async received(msg: StoredMessage): Promise<void> {
-    if (msg.kind !== 'image') return
+  /** 收到一条直连消息：图片自动取。返回 false 表示不自动取，要选位置保存。 */
+  async received(msg: StoredMessage): Promise<boolean> {
+    if (msg.kind !== 'image') return false
     const path = await this.opts.imagePath?.(msg)
-    if (path) await this.fetch(msg, path)
+    return !!path && this.fetch(msg, path)
   }
 
   /** 收一条消息的文件；上次收了一半的接着存到原来的位置。返回 false 表示这条消息不能直连取文件。 */

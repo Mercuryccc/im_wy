@@ -23,7 +23,7 @@ import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
-import { blockedOffline, directOn, downAt, localImageId, receiveFile, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
+import { blockedOffline, connected, directOn, downAt, localImageId, receiveFile, receiveImage, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -133,7 +133,7 @@ const rows = computed<RowVM[]>(() => [
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
-    direct: conv.value ? { convType: conv.value.type, resyncing: resyncing.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
+    direct: conv.value ? { convType: conv.value.type, connected: connected.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
   }),
   // 还没传完的文件接在末尾（传完后换成消息）
@@ -471,6 +471,7 @@ async function onDownload(vm: MessageVM): Promise<void> {
   // 服务器上还没有的：直接向对方取
   const msg = vm.localFile?.canReceive ? activeMessages.value.find((m) => m.id === vm.key) : undefined
   if (msg && vm.file) {
+    if (msg.kind === 'image' && (await receiveImage(msg))) return
     const path = msg.p2p?.saving ?? (await pickSavePath(vm.file.name))
     if (path) await receiveFile(msg, path)
     return
@@ -733,6 +734,8 @@ function openTransferConv(id: number): void {
               :highlight="item.key === highlightKey"
               :now="wallNow"
               :file-state="fileStateOf(item)"
+              :selecting="selecting"
+              :selected="selecting && selectedKeys.has(item.key)"
               @quote="startQuote"
               @recall="(vm) => recall(convId, vm.key)"
               @reedit="reedit"
@@ -742,8 +745,6 @@ function openTransferConv(id: number): void {
               @preview="onPreview"
               @store="(vm) => blockedOffline() || (saving = vm.file)"
               @open-link="openLink"
-              :selecting="selecting"
-              :selected="selecting && selectedKeys.has(item.key)"
               @select="(vm) => selection.start(vm.key)"
               @toggle="toggleSelect"
               @open-image="openImage"
