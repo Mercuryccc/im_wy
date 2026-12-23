@@ -24,6 +24,8 @@ type Querier interface {
 	// 公告（server/internal/notice）。
 	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
 	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
+	// 上次发布中途断开留下的接收人，分批删。
+	ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error)
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
@@ -105,6 +107,7 @@ type Querier interface {
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetMessageByID(ctx context.Context, id []byte) (Message, error)
+	GetNotice(ctx context.Context, id int64) (Announcement, error)
 	GetNoticeDraft(ctx context.Context, arg GetNoticeDraftParams) (AnnouncementDraft, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
@@ -126,7 +129,9 @@ type Querier interface {
 	InsertGroupSpace(ctx context.Context, arg InsertGroupSpaceParams) (int64, error)
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
+	InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error)
 	InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error)
+	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
 	InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error
@@ -161,6 +166,7 @@ type Querier interface {
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
+	LockNotice(ctx context.Context, id int64) (Announcement, error)
 	// 新建草稿时锁住起草人，两台电脑同时存时不会超过份数上限。
 	LockNoticeAuthor(ctx context.Context, id int64) error
 	LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams) (AnnouncementDraft, error)
@@ -187,6 +193,7 @@ type Querier interface {
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
 	// 记下本人的文件被用掉的时间（表情加进收藏、换上头像），免得按“上传后 7 天没用掉”删除。
 	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
+	MarkNoticePublished(ctx context.Context, arg MarkNoticePublishedParams) error
 	// 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
 	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
@@ -223,9 +230,12 @@ type Querier interface {
 	NextOrgSeqFull(ctx context.Context) (int64, error)
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
+	// 同一发布人用这个 request_id 发布过的公告。
+	NoticeByRequest(ctx context.Context, arg NoticeByRequestParams) (int64, error)
 	NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error)
 	// 这些公告附件的名称、大小和来源。
 	NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRow, error)
+	NoticeRecipient(ctx context.Context, arg NoticeRecipientParams) (NoticeRecipientRow, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
@@ -275,6 +285,7 @@ type Querier interface {
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
+	SetNoticeAttachments(ctx context.Context, arg SetNoticeAttachmentsParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
 	SetPreview(ctx context.Context, arg SetPreviewParams) error
 	SetPreviewConverting(ctx context.Context, id []byte) error

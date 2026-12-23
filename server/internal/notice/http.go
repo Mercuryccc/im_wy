@@ -44,6 +44,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/notices", h.requireLogin)
 	g.GET("/compose-options", h.do(h.composeOptions))
 	g.POST("/scope-count", h.do(h.scopeCount))
+	g.GET("/:notice_id", h.do(h.notice))
 	g.GET("/drafts", h.do(h.drafts))
 	g.POST("/drafts", h.do(h.createDraft))
 	g.GET("/drafts/:draft_id", h.do(h.draft))
@@ -141,4 +142,9 @@ func (h *Handler) saveDraft(c *gin.Context, a Actor, id int64, status int) (int,
 
 func (h *Handler) deleteDraft(c *gin.Context, a Actor) (int, any, error) {
 	return http.StatusNoContent, nil, h.svc.DeleteDraft(c.Request.Context(), a, pathID(c, "draft_id"))
+}
+
+func (h *Handler) notice(c *gin.Context, a Actor) (int, any, error) {
+	n, err := h.svc.Notice(c.Request.Context(), a.UserID, pathID(c, "notice_id"))
+	return http.StatusOK, n, err
 }

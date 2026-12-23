@@ -1,6 +1,6 @@
 # 公告接口（/api/v1/notices）
 
-**状态**：compose-options、scope-count 和草稿的 5 个接口已实现（`server/internal/notice`），见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」。
+**状态**：compose-options、scope-count、草稿的 5 个接口和公告详情已实现（`server/internal/notice`），见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」。
 
 - 依据：技术设计「数据模型」（announcements、announcement\_recipients）「页面安全」「权限」「全文搜索」，需求「公告通知」「角色与权限」，原型 NoticeCompose、NoticeDetail、Workbench、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/notice.go`。

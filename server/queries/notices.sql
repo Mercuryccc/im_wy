@@ -52,3 +52,34 @@ SELECT * FROM announcement_drafts WHERE id = ? AND author_id = ? FOR UPDATE;
 
 -- name: DeleteNoticeDraft :exec
 DELETE FROM announcement_drafts WHERE id = ?;
+
+-- name: NoticeByRequest :one
+-- 同一发布人用这个 request_id 发布过的公告。
+SELECT id FROM announcements WHERE publisher_id = ? AND request_id = ?;
+
+-- name: InsertNotice :execlastid
+INSERT INTO announcements (title, summary, body, attachments, scope, scope_kind, important, publisher_id, publish_dept_id, request_id, status, published_at)
+VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'publishing', ?);
+
+-- name: SetNoticeAttachments :exec
+UPDATE announcements SET attachments = ? WHERE id = ?;
+
+-- name: GetNotice :one
+SELECT * FROM announcements WHERE id = ? AND status = 'published';
+
+-- name: LockNotice :one
+SELECT * FROM announcements WHERE id = ? FOR UPDATE;
+
+-- name: ClearNoticeRecipients :execrows
+-- 上次发布中途断开留下的接收人，分批删。
+DELETE FROM announcement_recipients WHERE ann_id = ? LIMIT ?;
+
+-- name: InsertNoticeRecipients :execrows
+INSERT INTO announcement_recipients (ann_id, user_id, need_ack)
+SELECT sqlc.arg(ann_id), u.id, sqlc.arg(need_ack) FROM users u WHERE u.id IN (sqlc.slice(user_ids));
+
+-- name: MarkNoticePublished :exec
+UPDATE announcements SET status = 'published', recipient_count = ? WHERE id = ?;
+
+-- name: NoticeRecipient :one
+SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_id = ?;
