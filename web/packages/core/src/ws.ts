@@ -65,6 +65,8 @@ export interface WsTransportOptions {
   onUpgradeRequired?: (info: UpgradeInfo) => void
   /** 4001 时尝试刷新令牌；返回 true 表示带新令牌重连，false 停止（回登录页）。 */
   onAuthFailed: () => Promise<boolean>
+  /** 连上后、发 auth 之前：没有令牌时返回一个先去刷新的 Promise，得到 false 就断开按间隔重连；有令牌时返回 undefined。 */
+  beforeAuth?: () => Promise<boolean> | undefined
   /** 状态变化回调（connecting/online/reconnecting/degraded）。 */
   onStatus: (status: WsStatus) => void
   /** 又开始一次重连：参数是这次断开以后的第几次。 */
@@ -334,6 +336,16 @@ export class WsTransport {
 
     socket.onopen = () => {
       if (this.socket !== socket) return
+      const token = this.options.beforeAuth?.()
+      if (!token) return authenticate()
+      void token.then((ok) => {
+        if (this.socket !== socket) return
+        if (ok) authenticate()
+        else this.abandon(socket)
+      })
+    }
+
+    const authenticate = (): void => {
       // auth 必须是第一帧；走同一个 id 关联通道等 res
       const id = this.nextId++
       const entry: PendingEntry = {

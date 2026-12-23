@@ -240,6 +240,8 @@ export function start(): void {
   extraNames.clear()
   seenSystemSeq.clear()
 
+  if (desktopStore) void restoreCached()
+
   offs.push(
     im.onStateChange(onClientState),
     im.onPush(onPush),
@@ -254,10 +256,7 @@ export function start(): void {
   for (const type of ACTIVITY_EVENTS) window.addEventListener(type, activityListener, { passive: true })
   window.addEventListener('online', networkRestored)
   idleChecker = setInterval(checkIdle, 30_000)
-  void im.api
-    .me()
-    .then((res) => (isAdmin.value = res.roles.some((r) => r.role === 'sysadmin' || r.role === 'dept_admin')))
-    .catch(() => {})
+  loadAdmin()
   readHash()
   // 桌面端：上次没传完的文件接着传
   desktopHooks.loggedIn?.(state.meId)
@@ -266,7 +265,38 @@ export function start(): void {
   if (connected) onOnline()
 }
 
+let adminLoaded = false
+function loadAdmin(): void {
+  isAdmin.value = hasAdminRole(im.roles) // 服务器不可达时启动：先按上次的角色
+  void im.api
+    .me()
+    .then((res) => {
+      adminLoaded = true
+      isAdmin.value = hasAdminRole(res.roles)
+    })
+    .catch(() => {})
+}
+
+function hasAdminRole(roles: ReadonlyArray<{ role: string }>): boolean {
+  return roles.some((r) => r.role === 'sysadmin' || r.role === 'dept_admin')
+}
+
+const ORG_BOOK_KEY = 'org.book'
+
+/** 桌面端：先显示本机缓存的会话和通讯录，不等服务器。 */
+async function restoreCached(): Promise<void> {
+  const meId = state.meId
+  void refreshConversations()
+  const saved = (await engine.store.getMeta(ORG_BOOK_KEY)) as ReturnType<OrgBook['dump']>
+  if (!saved || meId !== state.meId || book.version !== undefined) return
+  book.apply(saved.sync)
+  book.setMe(saved.me)
+  state.orgReady = true
+  state.bookTick++
+}
+
 export function stop(): void {
+  adminLoaded = false
   for (const off of offs.splice(0)) off()
   document.removeEventListener('visibilitychange', onVisibility)
   for (const type of ACTIVITY_EVENTS) window.removeEventListener(type, activityListener)
@@ -324,6 +354,7 @@ function onOnline(): void {
   markStickersStale()
   // 断线期间 conv.watch 失效：只在消息页才重新声明，不把正在看通讯录或设置的人带回来
   if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
+  if (!adminLoaded) loadAdmin()
   if (!orgLoaded) {
     orgLoaded = true
     void loadOrg()
@@ -370,13 +401,15 @@ async function loadOrg(): Promise<void> {
   if (orgLoading) return
   orgLoading = true
   try {
-    const res = await im.org.sync(book.version)
+    const before = book.version
+    const res = await im.org.sync(before)
     book.apply(res)
     try {
       book.setMe(await im.org.me())
     } catch {
       /* 本人资料取不到时用同步结果里的 */
     }
+    if (desktopStore && book.version !== before) void engine.store.putMeta(ORG_BOOK_KEY, book.dump())
     state.orgReady = true
     state.orgFailed = false
   } catch {

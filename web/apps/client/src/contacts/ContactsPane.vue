@@ -14,6 +14,7 @@ import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSeg from '../components/ImSeg.vue'
 import { presenceOf, presenceText, presenceTone, usePresence } from '../im/presence'
+import { serverDown } from '../im/direct'
 import { avatarOf, book, bookTick, meId, openDeptGroup, openDirect, orgFailed, view, sendFilesTo } from '../im/session'
 import { deptId, query, selectedUserId } from './state'
 
@@ -353,7 +354,7 @@ const orgMissing = orgFailed
             </div>
           </div>
           <div class="tfo">
-            <span class="num">共 {{ rows.length }} 人 · 在线 {{ onlineCount }} 人</span>
+            <span class="num">共 {{ rows.length }} 人{{ serverDown ? '' : ` · 在线 ${onlineCount} 人` }}</span>
             <span class="c-ink3">{{ rows.length > 18 ? '向下滚动查看其余成员' : '' }}</span>
           </div>
         </section>
