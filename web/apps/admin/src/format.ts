@@ -17,6 +17,12 @@ export function shortTime(iso: string | null | undefined, now = new Date()): str
   return d.getFullYear() === now.getFullYear() ? date : `${d.getFullYear()}-${date}`
 }
 
+/** 12-15 10:52：翻看记录时用，不写今天、昨天；不是今年的带年份。 */
+export function dayTime(iso: string, now = new Date()): string {
+  const full = fullTime(iso)
+  return full.startsWith(`${now.getFullYear()}-`) ? full.slice(5) : full
+}
+
 /** 2026-12-14 09:05：详情里要看清年份的地方用。 */
 export function fullTime(iso: string | null | undefined): string {
   if (!iso) return '—'
