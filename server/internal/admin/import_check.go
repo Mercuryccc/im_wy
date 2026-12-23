@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,8 +16,33 @@ import (
 
 const (
 	importMaxRows = 5000
-	oddNumberMsg  = "单元格用了特殊的数字格式，读不出显示的内容，请把这一列改成“文本”格式后重新填写"
+	// 校验结果的上限：一个单元格可以有 3 万多字，每条问题都照抄就会放大成几百 MB。
+	importMaxDepts  = 20    // 一个人最多写几个部门
+	importMaxIssues = 20000 // 问题总条数
+	quoteMax        = 100   // 问题里引用单元格的原文，最多几个字
+
+	// 问题清单里代替读不出的工号、部门编号，不改就再上传仍然报错。
+	refillMark = "（请重新填写）"
 )
+
+// quote 是问题里引用的单元格原文，太长时只留开头。
+func quote(v string) string {
+	if r := []rune(v); len(r) > quoteMax {
+		return string(r[:quoteMax]) + "…"
+	}
+	return v
+}
+
+// unreadable 检查按文字读的列（工号、部门编号）：单元格是数字、显示的内容又和读出的不同时返回说明，不能悄悄导入。
+func unreadable(r xlsx.Row, col int) string {
+	switch {
+	case r.Cell(col) == refillMark:
+		return "还没有重新填写"
+	case slices.Contains(r.Odd, col), slices.Contains(r.Dates, col):
+		return "单元格用了日期或特殊的数字格式，读不出显示的内容（读到的是 " + quote(r.Cell(col)) + "），请改成“文本”格式后重新填写"
+	}
+	return ""
+}
 
 // importData 是上传的两个工作表里的数据行，不含表头和示例；存在 user_imports.data，确认写入时再校验一遍。
 type importData struct {
@@ -152,6 +178,9 @@ func (d *importData) check(ctx context.Context, q *db.Queries, snap *org.Snapsho
 	depts := p.issues
 	p.issues = nil
 	p.checkUsers(d.Users, snap, all, pending, known)
+	if len(p.issues)+len(depts) > importMaxIssues {
+		return nil, badFile("too_large", "文件里的问题太多，请检查各列有没有填错位置，或分几个文件导入")
+	}
 	p.issues = append(append([]protocol.AdminImportIssue{}, p.issues...), depts...) // 人员表在前
 	return p, nil
 }
@@ -169,11 +198,14 @@ func (p *importPlan) checkDepts(rows []xlsx.Row, snap *org.Snapshot, codes map[i
 	}
 	seen := map[string]bool{}
 	for _, r := range rows {
+		if len(p.issues) > importMaxIssues { // 不再往下查，由 check 报错
+			break
+		}
 		parts, key := splitPath(r.Cell(0))
 		code := r.Cell(1)
 		n := len(p.issues)
 		add := func(column, level, why, msg string) {
-			p.issues = append(p.issues, protocol.AdminImportIssue{Sheet: protocol.AdminSheetDepts, Row: r.N, Name: r.Cell(0), Column: column, Level: level, Code: why, Msg: msg})
+			p.issues = append(p.issues, protocol.AdminImportIssue{Sheet: protocol.AdminSheetDepts, Row: r.N, Name: quote(r.Cell(0)), Column: column, Level: level, Code: why, Msg: msg})
 		}
 		name, parent := parts[len(parts)-1], ""
 		if len(parts) > 1 {
@@ -187,16 +219,16 @@ func (p *importPlan) checkDepts(rows []xlsx.Row, snap *org.Snapshot, codes map[i
 		case r.Cell(0) == "":
 			add("部门路径", protocol.AdminIssueError, protocol.AdminIssueRequired, "部门路径不能为空")
 		case seen[key]:
-			add("部门路径", protocol.AdminIssueError, protocol.AdminIssueDuplicateInFile, "部门“"+r.Cell(0)+"”在文件里重复")
+			add("部门路径", protocol.AdminIssueError, protocol.AdminIssueDuplicateInFile, "部门“"+quote(r.Cell(0))+"”在文件里重复")
 		case known[key]: // 已有的部门直接使用
 		case slices.Contains(parts, ""):
 			add("部门路径", protocol.AdminIssueError, protocol.AdminIssueInvalid, "部门路径格式不对，下级用“/”，如“信息技术部/运维组”")
 		case fields["name"] != "":
 			add("部门路径", protocol.AdminIssueError, protocol.AdminIssueTooLong, "部门名称超过 32 字")
 		case parent != "" && !known[parent]:
-			add("部门路径", protocol.AdminIssueConfirm, protocol.AdminIssueDeptNotFound, "上级部门“"+strings.Join(parts[:len(parts)-1], "/")+"”不存在，要先建上级部门或写在更前面的行")
-		case slices.Contains(r.Odd, 1):
-			add("部门编号", protocol.AdminIssueError, protocol.AdminIssueInvalid, oddNumberMsg)
+			add("部门路径", protocol.AdminIssueConfirm, protocol.AdminIssueDeptNotFound, "上级部门“"+quote(strings.Join(parts[:len(parts)-1], "/"))+"”不存在，要先建上级部门或写在更前面的行")
+		case unreadable(r, 1) != "":
+			add("部门编号", protocol.AdminIssueError, protocol.AdminIssueInvalid, unreadable(r, 1))
 		case fields["code"] != "":
 			add("部门编号", protocol.AdminIssueError, protocol.AdminIssueTooLong, "部门编号超过 32 字")
 		case code != "" && used && owner == "":
@@ -244,11 +276,14 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 	}
 	fileNo, fileEmail := map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
+		if len(p.issues) > importMaxIssues {
+			break
+		}
 		u := importUser{row: r.N, title: r.Cell(4), newUser: newUser{name: r.Cell(0), no: r.Cell(1), phone: r.Cell(2),
 			email: normEmail(r.Cell(5)), joinedOn: r.Cell(6), source: protocol.AdminSourceImport}}
 		n, bad := len(p.issues), false
 		add := func(column, level, code, msg string) {
-			p.issues = append(p.issues, protocol.AdminImportIssue{Sheet: protocol.AdminSheetUsers, Row: r.N, Name: u.name, Column: column, Level: level, Code: code, Msg: msg})
+			p.issues = append(p.issues, protocol.AdminImportIssue{Sheet: protocol.AdminSheetUsers, Row: r.N, Name: quote(u.name), Column: column, Level: level, Code: code, Msg: msg})
 			bad = bad || level == protocol.AdminIssueError
 		}
 		fields := map[string]string{}
@@ -260,6 +295,10 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 		checkDate(fields, "joined_on", u.joinedOn)
 		if r.Cell(3) == "" {
 			fields["depts"] = "required"
+		}
+		odd := unreadable(r, 1)
+		if odd != "" { // 不再报字符不对
+			delete(fields, "employee_no")
 		}
 		for _, f := range importFields {
 			switch fields[f.field] {
@@ -273,8 +312,8 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 		}
 		no := strings.ToLower(u.no)
 		switch {
-		case slices.Contains(r.Odd, 1):
-			add("工号", protocol.AdminIssueError, protocol.AdminIssueInvalid, oddNumberMsg)
+		case odd != "":
+			add("工号", protocol.AdminIssueError, protocol.AdminIssueInvalid, odd)
 		case fields["employee_no"] != "": // 格式不对的不再查重复
 		case fileNo[no]:
 			add("工号", protocol.AdminIssueError, protocol.AdminIssueDuplicateInFile, "工号 "+u.no+" 在文件里重复")
@@ -294,13 +333,18 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 		fileNo[no], fileEmail[u.email], phones[u.phone] = true, true, true
 		for path := range strings.SplitSeq(r.Cell(3), "、") {
 			_, key := splitPath(path)
-			switch {
-			case key == "": // 多写的顿号
+			if key == "" { // 多写的顿号
 				continue
+			}
+			if len(u.depts) == importMaxDepts {
+				add("部门", protocol.AdminIssueError, protocol.AdminIssueInvalid, fmt.Sprintf("一个人最多写 %d 个部门", importMaxDepts))
+				break
+			}
+			switch {
 			case slices.Contains(u.depts, key):
-				add("部门", protocol.AdminIssueError, protocol.AdminIssueInvalid, "部门“"+strings.TrimSpace(path)+"”写了两次")
+				add("部门", protocol.AdminIssueError, protocol.AdminIssueInvalid, "部门“"+quote(strings.TrimSpace(path))+"”写了两次")
 			case !known[key]:
-				add("部门", protocol.AdminIssueConfirm, protocol.AdminIssueDeptNotFound, "部门“"+strings.TrimSpace(path)+"”不存在，可先新建部门")
+				add("部门", protocol.AdminIssueConfirm, protocol.AdminIssueDeptNotFound, "部门“"+quote(strings.TrimSpace(path))+"”不存在，可先新建部门")
 			}
 			u.depts = append(u.depts, key)
 		}

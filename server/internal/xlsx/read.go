@@ -39,6 +39,7 @@ type Row struct {
 	N     int
 	Cells []string
 	Odd   []int `json:",omitempty"` // 显示的内容和读出的数值不同的列，如千分位、单位
+	Dates []int `json:",omitempty"` // 是日期的列，读成 YYYY-MM-DD，和显示的不一定相同
 }
 
 // Cell 返回第 i 列（从 0 数）的值，去掉首尾空白；没有这一格时为空。
@@ -146,8 +147,14 @@ func (b *Book) readStyles(name string) error {
 		custom[f.ID] = f.Code
 	}
 	b.styles = []style{}
+	known := map[int]style{} // 几十万个样式可以用同一个格式，只算一次
 	for _, xf := range st.Xfs {
-		b.styles = append(b.styles, styleOf(xf.Format, custom[xf.Format]))
+		v, ok := known[xf.Format]
+		if !ok {
+			v = styleOf(xf.Format, custom[xf.Format])
+			known[xf.Format] = v
+		}
+		b.styles = append(b.styles, v)
 	}
 	return nil
 }
@@ -160,14 +167,17 @@ type style struct {
 }
 
 func styleOf(id int, code string) style {
+	if len(code) > codeMax {
+		return style{odd: true}
+	}
 	if isDate(id, code) {
 		return style{date: true}
 	}
 	if code == "" {
 		return style{odd: id != 0 && id != 1 && id != 49} // 常规、0、文本
 	}
-	code, _, _ = strings.Cut(code, ";")                    // 正数的格式
-	if strings.Contains(strings.ToLower(code), "[dbnum") { // 显示成中文数字
+	code, _, _ = strings.Cut(code, ";")                                                     // 正数的格式
+	if strings.Contains(strings.ToLower(code), "[dbnum") || bracketText.MatchString(code) { // 显示成中文数字，或方括号里带文字
 		return style{odd: true}
 	}
 	code = strings.TrimSpace(blankFormat.ReplaceAllString(code, ""))
@@ -181,6 +191,7 @@ func styleOf(id int, code string) style {
 }
 
 var (
+	bracketText = regexp.MustCompile(`\[\$[^\]-]`)                    // [$GH]、[$¥-804] 会显示“$”后面的文字；[$-804] 只是区域
 	blankFormat = regexp.MustCompile(`\[[^\]]*\]|_.|\*.`)             // 颜色、区域、条件和留空，不影响显示的数字
 	notFormat   = regexp.MustCompile(`"[^"]*"|\[[^\]]*\]|\\.|_.|\*.`) // 格式代码里原样显示的文字和颜色、区域等标记
 )
@@ -257,7 +268,7 @@ func (b *Book) row(p *part) (Row, error) {
 		if err != nil {
 			return err
 		}
-		v, odd := b.value(attr(el, "t"), attr(el, "s"), v)
+		v, odd, date := b.value(attr(el, "t"), attr(el, "s"), v)
 		if b.cells += len(v); b.cells > cellsMax {
 			return ErrTooLarge
 		}
@@ -266,6 +277,9 @@ func (b *Book) row(p *part) (Row, error) {
 		}
 		if out.Cells[col] = v; odd {
 			out.Odd = append(out.Odd, col)
+		}
+		if date {
+			out.Dates = append(out.Dates, col)
 		}
 		return nil
 	})
@@ -284,32 +298,32 @@ func colIndex(ref string) int {
 	return n - 1
 }
 
-// value 是一格显示的内容；odd 为 true 表示数字格式特殊，返回的是数值，和显示的不同。
-func (b *Book) value(typ, styleID, raw string) (v string, odd bool) {
+// value 是一格显示的内容；odd 为 true 表示数字格式特殊，返回的是数值，和显示的不同；date 为 true 表示是日期。
+func (b *Book) value(typ, styleID, raw string) (v string, odd, date bool) {
 	switch typ {
 	case "s":
 		if i, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && i >= 0 && i < len(b.texts) {
-			return b.texts[i], false
+			return b.texts[i], false, false
 		}
-		return "", false
+		return "", false, false
 	case "", "n":
 	default:
-		return raw, false // 直接写的文字、公式结果（str）、布尔、错误值、ISO 日期（d）
+		return raw, false, typ == "d" // 直接写的文字、公式结果（str）、布尔、错误值、ISO 日期（d）
 	}
 	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
 	if err != nil {
-		return raw, false
+		return raw, false, false
 	}
 	var st style
 	if i, err := strconv.Atoi(styleID); err == nil && i >= 0 && i < len(b.styles) {
 		st = b.styles[i]
 	}
 	if st.date && n >= 1 && n < 2958466 { // 到 9999-12-31
-		return b.epoch.AddDate(0, 0, int(n)).Format(time.DateOnly), false
+		return b.epoch.AddDate(0, 0, int(n)).Format(time.DateOnly), false, true
 	}
 	v = strconv.FormatFloat(n, 'f', -1, 64) // 手机号存成 1.38E10 时还原成 13800000000
 	if st.pad > 0 && n >= 0 && n == math.Trunc(n) && len(v) < st.pad {
 		v = strings.Repeat("0", st.pad-len(v)) + v
 	}
-	return v, st.odd || st.pad > 0 && n != math.Trunc(n) || math.Abs(n) >= 1e15 // Excel 只保留 15 位有效数字
+	return v, st.odd || st.pad > 0 && n != math.Trunc(n) || math.Abs(n) >= 1e15, false // Excel 只保留 15 位有效数字
 }

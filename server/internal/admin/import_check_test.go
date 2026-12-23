@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	"im/server/internal/protocol"
 	"im/server/internal/xlsx"
 )
 
@@ -128,15 +130,57 @@ func TestImportCheckDepts(t *testing.T) {
 	}
 }
 
-// 工号、部门编号是数字而且用了特殊格式时，读出的和 Excel 里看到的不同，不能悄悄导入。
-func TestImportOddNumbers(t *testing.T) {
+// 一格能写 3 万多字：校验结果里引用的原文、每人的部门数和问题总数都有上限，几 KB 的文件不会放大成几百 MB。
+func TestImportIssuesBounded(t *testing.T) {
 	e := newEnv(t)
-	d, err := parseImport(importFile([]string{"甲|12|13900000001|财务部|会计||", "乙|13|13900000002|财务部|会计||"}, []string{"后勤处|12"}))
+	long := strings.Repeat("a", 32000)
+	many := strings.TrimSuffix(strings.Repeat("a、", 16000), "、")
+	p := e.plan(t, []string{long + "|" + long + "|" + long + "|" + many + "|" + long + "|" + long + "|" + long, "甲|N0001|13900000001|" + long + "|会计||",
+		"乙|N0002|13900000002|" + strings.TrimSuffix(strings.Repeat("财务部、", 20), "、") + "|会计||"}, []string{long + "/" + long[:9] + "|" + long, long + "|", long + "|"})
+	raw, err := json.Marshal(p.issues)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Users[0].Odd, d.Users[1].Odd, d.Depts[0].Odd = []int{1}, []int{2}, []int{1} // 手机号带分隔的格式不影响
-	raw, err := json.Marshal(d)                                                   // 存进数据库再校验时还在
+	if len(raw) > 20<<10 || p.issues[len(p.issues)-5].Msg != "部门“财务部”写了两次" || p.errorRows != 2 {
+		t.Errorf("%d 条问题，JSON 共 %d 字节，%d 行有错误", len(p.issues), len(raw), p.errorRows)
+	}
+	if !slices.ContainsFunc(p.issues, func(i protocol.AdminImportIssue) bool {
+		return i.Row == 2 && i.Msg == "一个人最多写 20 个部门"
+	}) {
+		t.Errorf("没有提示部门太多")
+	}
+	// 每行都有很多问题。
+	bad := make([]string, 3000)
+	for i := range bad {
+		bad[i] = "||||||x"
+	}
+	d, err := parseImport(importFile(bad, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range d.Users {
+		d.Users[i].Cells[3] = "甲、乙、丙"
+	}
+	snap, err := e.org.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fe *Error
+	if _, err := d.check(t.Context(), e.svc.q, snap); !errors.As(err, &fe) || fe.Body.Details["reason"] != "too_large" {
+		t.Errorf("问题太多 = %v", err)
+	}
+}
+
+// 工号、部门编号是数字而且用了特殊格式时，读出的和 Excel 里看到的不同，不能悄悄导入。
+func TestImportOddNumbers(t *testing.T) {
+	e := newEnv(t)
+	d, err := parseImport(importFile([]string{"甲|12|13900000001|财务部|会计||", "乙|13|13900000002|财务部|会计||",
+		"丙|2026-03-12|13900000003|财务部|会计||2026-12-01"}, []string{"后勤处|12"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Users[0].Odd, d.Users[1].Odd, d.Users[2].Dates, d.Depts[0].Odd = []int{1}, []int{2}, []int{1, 6}, []int{1} // 手机号带分隔的格式不影响
+	raw, err := json.Marshal(d)                                                                                  // 存进数据库再校验时还在
 	if err == nil {
 		err = json.Unmarshal(raw, &d)
 	}
@@ -148,8 +192,26 @@ func TestImportOddNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.users) != 1 || p.users[0].no != "13" || len(p.issues) != 2 || p.issues[0].Column != "工号" || p.issues[0].Code != "invalid" || p.issues[1].Column != "部门编号" {
+	if len(p.users) != 1 || p.users[0].no != "13" || len(p.issues) != 3 || p.issues[0].Column != "工号" || p.issues[0].Code != "invalid" ||
+		!strings.Contains(p.issues[1].Msg, "读到的是 2026-03-12") || p.issues[2].Column != "部门编号" {
 		t.Errorf("%+v %+v", p.users, p.issues)
+	}
+	// 问题清单里这几格不写读到的数值，没有改就再上传，仍然报错。
+	issues, err := json.Marshal(p.issues)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := e.exec(t, `INSERT INTO user_imports (file_name, file_size, status, dept_rows, new_depts, user_rows, ok_rows, error_rows, confirm_rows, data, issues, created_by, created_at, expires_at)
+		VALUES ('a.xlsx', 1, 'checked', 1, 0, 3, 1, 2, 0, ?, ?, ?, ?, ?)`, raw, issues, root, t0, t0)
+	w, err := e.svc.ImportIssues(t.Context(), &Actor{UserID: root}, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err = parseImport(xlsx.Write(w.sheets...)); err != nil || len(d.Users) != 2 || len(d.Depts) != 1 {
+		t.Fatalf("问题清单 = %+v %v", d, err)
+	}
+	if p, err = d.check(t.Context(), e.svc.q, snap); err != nil || len(p.users) != 0 || len(p.issues) != 3 || p.issues[0].Msg != "还没有重新填写" || p.issues[2].Msg != "还没有重新填写" {
+		t.Errorf("原样上传问题清单 = %+v %v", p, err)
 	}
 }
 
