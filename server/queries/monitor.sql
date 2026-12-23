@@ -88,3 +88,18 @@ UPDATE alerts SET notified_tone = ? WHERE id = ?;
 SELECT u.id, u.display_name FROM user_roles r JOIN users u ON u.id = r.user_id
 WHERE r.role = 'sysadmin' AND u.status = 'active'
 ORDER BY u.id;
+
+-- name: PageAlerts :many
+-- 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
+SELECT * FROM alerts
+WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind)) AND (sqlc.arg(status) = '' OR status = sqlc.arg(status))
+  AND ((sqlc.arg(past) = 0 AND status = 'resolved') OR ((sqlc.arg(past) = 0 OR status = 'resolved')
+    AND (fired_at < sqlc.arg(cursor_at) OR (fired_at = sqlc.arg(cursor_at) AND id < sqlc.arg(cursor_id)))))
+ORDER BY status = 'firing' DESC, fired_at DESC, id DESC
+LIMIT ?;
+
+-- name: AlertsFiredSince :many
+SELECT * FROM alerts WHERE fired_at >= ? ORDER BY fired_at DESC LIMIT ?;
+
+-- name: AlertsResolvedSince :many
+SELECT * FROM alerts WHERE resolved_at >= ? ORDER BY resolved_at DESC LIMIT ?;

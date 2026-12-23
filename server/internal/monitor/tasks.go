@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
@@ -35,7 +34,7 @@ func (s *Service) DeadTasks(ctx context.Context, q protocol.MonitorDeadTaskListR
 		return nil, err
 	}
 	resp := &protocol.MonitorDeadTaskListResponse{Items: []protocol.MonitorDeadTask{}, PendingByQueue: []protocol.MonitorCount{}}
-	rows, resp.NextCursor = cut(rows, limit, func(r db.PageDeadTasksRow) (time.Time, int64) { return r.DeadAt, r.ID })
+	rows, resp.NextCursor = cut(rows, limit, func(r db.PageDeadTasksRow) position { return after(r.DeadAt, r.ID) })
 	for _, r := range rows {
 		it := protocol.MonitorDeadTask{ID: r.ID, Queue: r.Queue, TaskKind: r.TaskKind, Summary: r.Summary, Attempts: int(r.Attempts), LastError: r.LastError,
 			FirstFailedAt: r.FirstFailedAt, DeadAt: r.DeadAt, Status: r.Status, HandledAt: timePtr(r.HandledAt)}
@@ -124,7 +123,7 @@ func (s *Service) Jobs(ctx context.Context, q protocol.MonitorJobListRequest) (*
 		return nil, err
 	}
 	resp := &protocol.MonitorJobListResponse{Items: []protocol.MonitorJobRun{}}
-	rows, resp.NextCursor = cut(rows, limit, func(r db.JobRun) (time.Time, int64) { return r.StartedAt, r.ID })
+	rows, resp.NextCursor = cut(rows, limit, func(r db.JobRun) position { return after(r.StartedAt, r.ID) })
 	for _, r := range rows {
 		it, err := s.run(r)
 		if err != nil {

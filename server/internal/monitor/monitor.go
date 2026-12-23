@@ -1,4 +1,4 @@
-// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：运行概览、在线曲线和最近事件、死信、定时任务的运行记录和计划、搜索索引的状态。
+// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：运行概览、在线曲线和最近事件、告警、死信、定时任务的运行记录和计划、搜索索引的状态。
 // 只给系统管理员用，返回的都是运行数据，不含消息正文和文件名。
 package monitor
 
@@ -106,9 +106,12 @@ type Actor struct {
 
 // position 是游标：上一页最后一条的时间（毫秒）和 ID。
 type position struct {
-	At int64 `json:"at"`
-	ID int64 `json:"id"`
+	At   int64 `json:"at"`
+	ID   int64 `json:"id"`
+	Past bool  `json:"past,omitempty"` // 只用于告警：正在告警的已经列完
 }
+
+func after(at time.Time, id int64) position { return position{At: at.UnixMilli(), ID: id} }
 
 func (p position) time() time.Time { return time.UnixMilli(p.At).UTC() }
 
@@ -131,12 +134,11 @@ func window(cursor string, limit int) (position, int, error) {
 }
 
 // cut 把多取了一条的 rows 截成一页，后面还有时给出下一页的游标。
-func cut[T any](rows []T, limit int, at func(T) (time.Time, int64)) ([]T, string) {
+func cut[T any](rows []T, limit int, at func(T) position) ([]T, string) {
 	if len(rows) <= limit {
 		return rows, ""
 	}
-	t, id := at(rows[limit-1])
-	raw, _ := json.Marshal(position{At: t.UnixMilli(), ID: id})
+	raw, _ := json.Marshal(at(rows[limit-1]))
 	return rows[:limit], base64.RawURLEncoding.EncodeToString(raw)
 }
 
@@ -172,6 +174,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	}))
 	g.GET("/monitor/events", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorEventListRequest) (any, error) {
 		return h.svc.Events(ctx, q)
+	}))
+	g.GET("/alerts", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorAlertListRequest) (any, error) {
+		return h.svc.Alerts(ctx, q)
+	}))
+	g.GET("/alert-rules", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
+		return h.svc.AlertRules(ctx)
 	}))
 	g.GET("/dead-tasks", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorDeadTaskListRequest) (any, error) {
 		return h.svc.DeadTasks(ctx, q)
