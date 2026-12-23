@@ -129,3 +129,16 @@ UPDATE devices SET wipe_pending = TRUE, wipe_delivered_at = NULL, updated_at = ?
 
 -- name: ListPendingUsernames :many
 SELECT username FROM registrations WHERE status = 'pending';
+
+-- name: InsertImport :execlastid
+INSERT INTO user_imports (file_name, file_size, status, dept_rows, new_depts, user_rows, ok_rows, error_rows, confirm_rows, data, issues, created_by, created_at, expires_at)
+VALUES (?, ?, 'checked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetImport :one
+SELECT id, file_name, file_size, status, dept_rows, new_depts, user_rows, ok_rows, error_rows, confirm_rows, issues,
+       CAST(COALESCE(result, 'null') AS JSON) AS result, passwords IS NOT NULL AS has_passwords, passwords_expire_at, error, created_at, expires_at
+FROM user_imports
+WHERE id = ?;
+
+-- name: GetImportData :one
+SELECT data FROM user_imports WHERE id = ?;

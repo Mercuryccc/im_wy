@@ -479,6 +479,37 @@ type UserDepartment struct {
 	OrgSeq int64
 }
 
+type UserImport struct {
+	ID       int64
+	FileName string
+	FileSize int64
+	// checked、importing、done、failed；expired 由 checked 和 expires_at 得出，不存
+	Status      string
+	DeptRows    int32
+	NewDepts    int32
+	UserRows    int32
+	OkRows      int32
+	ErrorRows   int32
+	ConfirmRows int32
+	// 两个工作表的数据行
+	Data   json.RawMessage
+	Issues json.RawMessage
+	Result json.RawMessage
+	// 初始密码清单，用主密钥加密；下载一次或过期后清空
+	Passwords         sql.NullString
+	PasswordsExpireAt sql.NullTime
+	Error             string
+	CreatedBy         int64
+	CreatedAt         time.Time
+	// 校验结果的过期时间，上传后 30 分钟
+	ExpiresAt   time.Time
+	ConfirmedBy sql.NullInt64
+	ConfirmedIp string
+	ConfirmedAt sql.NullTime
+	// 完成后已通知在线终端并写了日志
+	LoggedAt sql.NullTime
+}
+
 type UserRole struct {
 	UserID int64
 	// sysadmin 或 dept_admin

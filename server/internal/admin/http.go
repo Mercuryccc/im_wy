@@ -24,7 +24,10 @@ const (
 var limitAdmin = ratelimit.PerMinute("admin", 120)
 
 // 另外还要单独计数的接口。
-var limitRoutes = map[string]ratelimit.Rule{"POST /users/export": ratelimit.PerMinute("admin_export", 5)}
+var limitRoutes = map[string]ratelimit.Rule{
+	"POST /users/export": ratelimit.PerMinute("admin_export", 5),
+	"POST /import":       ratelimit.PerMinute("admin_import", 5),
+}
 
 // Handler 是 /api/v1/admin 的 HTTP 层：查权限、绑定参数和响应，业务在 Service。
 type Handler struct {
@@ -81,6 +84,9 @@ func (h *Handler) routes() []route {
 		{"POST", "/depts/sort", sysOnly, h.sortDepts},
 		{"PUT", "/depts/:dept_id/admins", sysOnly, h.setDeptAdmins},
 		{"GET", "/import/template", sysOnly, h.importTemplate},
+		{"POST", "/import", sysOnly, h.uploadImport},
+		{"GET", "/import/:import_id", sysOnly, h.getImport},
+		{"GET", "/import/:import_id/issues", sysOnly, h.importIssues},
 		{"GET", "/registrations", anyAdmin, h.listRegs},
 		{"POST", "/registrations/:reg_id/approve", anyAdmin, h.approveReg},
 		{"POST", "/registrations/:reg_id/reject", anyAdmin, h.rejectReg},

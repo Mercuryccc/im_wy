@@ -138,6 +138,8 @@ type Querier interface {
 	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态、是不是所在公告的接收人（公告没撤回）。
 	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
 	GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error)
+	GetImport(ctx context.Context, id int64) (GetImportRow, error)
+	GetImportData(ctx context.Context, id int64) (json.RawMessage, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
@@ -169,6 +171,7 @@ type Querier interface {
 	InsertFile(ctx context.Context, arg InsertFileParams) (int64, error)
 	InsertForward(ctx context.Context, arg InsertForwardParams) error
 	InsertGroupSpace(ctx context.Context, arg InsertGroupSpaceParams) (int64, error)
+	InsertImport(ctx context.Context, arg InsertImportParams) (int64, error)
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	// 补传降级消息（server/internal/im 的 offline.go）。
