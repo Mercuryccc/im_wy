@@ -75,6 +75,11 @@ type Querier interface {
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	// 文件库的文件写进搜索索引（server/internal/search）。每个文件一份文档，内容是当前版本的；回收站里的也在，标记出来。
+	// 这些目录项（目录和文件）和文件当前版本的正文；彻底删除了的没有。
+	EntriesToIndex(ctx context.Context, ids []int64) ([]EntriesToIndexRow, error)
+	// 目录下各级的文件，路径符合 under。按 ID 升序，从 after_id 之后取 n 条。
+	EntriesUnder(ctx context.Context, arg EntriesUnderParams) ([]EntriesUnderRow, error)
 	// 文件库里的文件和历史版本（server/internal/space）。
 	// 文件记录登记在哪个目录项下，含历史版本。
 	EntryOfFile(ctx context.Context, fileID int64) (int64, error)

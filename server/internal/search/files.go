@@ -16,7 +16,7 @@ import (
 )
 
 // 文件索引（docs/api/http/search.md「GET /api/v1/search/files」）：聊天文件每条文件记录一份文档，随所在消息一起建（文件名），
-// 正文抽取好以后再写一次（文件名加正文）。文件库的文件由「公告与文件库 · 公告、文件库与 Office 预览」接上（scope 为 space）。
+// 正文抽取好以后再写一次（文件名加正文）。文件库的文件见 entries.go。
 
 // KindFile 是正文抽取好以后更新文件索引的任务。
 var KindFile = task.Kind{Name: "search.index_file", Queue: QueueIndex, Summary: func(p []byte) string {
@@ -43,9 +43,10 @@ type Texts interface {
 const (
 	filePage  = 200     // 同一内容被很多会话引用时，一次取几条记录
 	bulkBytes = 8 << 20 // 一次批量写入的正文大约到这么多就发出去
+	bulkDocs  = 2000    // 没有正文的也最多攒这么多份
 )
 
-// loadFiles 加上这批任务涉及的聊天文件：消息任务里的文件随消息一起更新，正文任务更新引用这个 blob 的全部文件。
+// loadFiles 加上消息任务和正文任务涉及的文件：消息任务里的文件随消息一起更新，正文任务更新引用这个 blob 的全部聊天文件。
 // 正文到要写的时候才读，免得一批文件的正文同时占着内存。
 func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][]int, msgIDs [][]byte) error {
 	texts := &textCache{texts: s.texts}
@@ -109,10 +110,8 @@ func fileDocument(r db.FilesToIndexByBlobRow, texts *textCache) document {
 	d := document{family: files, at: r.CreatedAt, id: strconv.FormatInt(r.ID, 10), body: body,
 		version: fileVersion(r.RecalledAt.Valid, r.TextID.Valid)}
 	if r.TextID.Valid {
-		d.load = func() (int, error) {
-			t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
-			body["text"] = t
-			return len(t), err
+		d.text = func() (string, error) {
+			return texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
 		}
 	}
 	return d

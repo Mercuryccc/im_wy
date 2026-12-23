@@ -197,7 +197,7 @@ func (s *Service) Mkdir(ctx context.Context, a Actor, spaceID int64, req protoco
 			return err
 		}
 		at := childPath(dir)
-		if len(pathIDs(at)) >= maxDepth {
+		if len(PathIDs(at)) >= maxDepth {
 			return invalid("parent_id", "too_deep")
 		}
 		if err := c.nameFree(ctx, req.ParentID, name, true, 0); err != nil {

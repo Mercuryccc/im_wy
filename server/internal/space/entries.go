@@ -61,7 +61,7 @@ func views(ctx context.Context, q *db.Queries, snap *org.Snapshot, sp *space, us
 
 // pathItems 是 path 上的各级目录和它们的名称；from 不为 0 时从这一级开始（被共享的人从共享的文件夹开始）。
 func pathItems(ctx context.Context, q *db.Queries, path string, from int64) ([]protocol.SpacePathItem, error) {
-	ids := pathIDs(path)
+	ids := PathIDs(path)
 	if i := slices.Index(ids, from); i > 0 {
 		ids = ids[i:]
 	} else if from != 0 && i < 0 { // path 是共享的文件夹自己的上级，他看不到

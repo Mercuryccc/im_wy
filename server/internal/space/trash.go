@@ -152,7 +152,7 @@ func (c *change) restoreTo(ctx context.Context, e *db.SpaceEntry) (int64, string
 		if err != nil {
 			return 0, "", err
 		}
-		if moved := len(pathIDs(to)) - len(pathIDs(e.Path)); int(deepest)+moved > maxDepth {
+		if moved := len(PathIDs(to)) - len(PathIDs(e.Path)); int(deepest)+moved > maxDepth {
 			return 0, "/", nil
 		}
 	}
