@@ -96,6 +96,7 @@ type Querier interface {
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
+	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
 	// 文件库（server/internal/space）。
 	// 建空间；已经有了的不动（部门空间、个人空间并发建立时）。
 	InsertSpaces(ctx context.Context, arg InsertSpacesParams) error
@@ -131,6 +132,8 @@ type Querier interface {
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
+	// 锁住空间到事务结束：改空间内容、共享、成员权限和容量的操作都先拿它。
+	LockSpace(ctx context.Context, id int64) (Space, error)
 	// 锁住本人的全部收藏（加入、排序时），按当前顺序。
 	LockStickers(ctx context.Context, userID int64) ([]LockStickersRow, error)
 	LockText(ctx context.Context, id []byte) (string, error)
@@ -225,13 +228,16 @@ type Querier interface {
 	SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([]SpaceEntry, error)
 	// 各目录的直接下级数。目录本身在回收站里时，数的是和它一起删除的下级。
 	SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) ([]SpaceDirCountsRow, error)
+	SpaceEntryByName(ctx context.Context, arg SpaceEntryByNameParams) (SpaceEntry, error)
 	SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntryNamesRow, error)
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
+	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
+	TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。

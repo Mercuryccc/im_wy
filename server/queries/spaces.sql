@@ -45,3 +45,7 @@ SELECT DISTINCT user_id FROM user_roles WHERE role = 'dept_admin' AND dept_id IN
 -- name: ReadonlySpaces :many
 -- 本人被设为只读的空间。
 SELECT space_id FROM space_acl WHERE user_id = ? AND perm = 'readonly';
+
+-- name: LockSpace :one
+-- 锁住空间到事务结束：改空间内容、共享、成员权限和容量的操作都先拿它。
+SELECT id, kind, owner_ref, quota_bytes, used_bytes, created_at FROM spaces WHERE id = ? FOR UPDATE;

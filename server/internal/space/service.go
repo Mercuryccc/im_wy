@@ -7,6 +7,7 @@ package space
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -97,6 +98,18 @@ func errNotFound() error {
 
 func errForbidden(msg string) error {
 	return fail(http.StatusForbidden, protocol.CodeForbidden, msg, nil)
+}
+
+// inTx 在一个事务里执行 fn；fn 返回错误时回滚。
+func (s *Service) inTx(ctx context.Context, fn func(tx *sql.Tx, q *db.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx, s.q.WithTx(tx)); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
 }
 
 // pushUpdated 推 space_updated 给 users：空间本身或他们在空间里的权限有变化。
