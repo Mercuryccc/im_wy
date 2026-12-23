@@ -41,7 +41,7 @@ export function webHref(value: string): string | undefined {
 // ---- 行内 ----
 
 /** 没有特殊含义的一段。 */
-const PLAIN = /[^\\\n`<h!\[\]*_]+/y
+const PLAIN = /[^\\\n`<h![\]*_]+/y
 const BARE_URL = /https?:\/\/[^\s<>"'`*|\]，。；：！？、（）【】《》“”]+/y
 const ANGLE_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y
 /** ] 后面的 (地址 "说明")；地址里可以有一层括号。 */
