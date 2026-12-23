@@ -7,10 +7,9 @@
 import type { P2PPeerRef } from '@im/protocol'
 import type { LanInfo } from '../client'
 
-/** 一台要连的终端：candidates 按先后尝试（广播看到的地址在前，地址表里的在后）。 */
+/** 一台要连的终端：addrs 是“IP:端口”，按先后尝试（广播看到的地址在前，地址表里的在后）。 */
 export interface DirectTarget extends P2PPeerRef {
   addrs: string[]
-  port: number
 }
 
 /** 对方在 TLS 握手时出示的证书里的身份；已经查过证书链、有效期、吊销列表和地址表。 */
@@ -26,8 +25,8 @@ export interface DirectCert extends DirectIdentity {
 
 /** 广播里看到的一台终端：只是候选地址，不能当身份用。 */
 export interface DirectSighting extends P2PPeerRef {
+  /** “IP:端口”。 */
   addr: string
-  port: number
 }
 
 /** 对方明确拒绝（code 见 §4.3 的表）；连不上、超时是普通的 Error。 */
