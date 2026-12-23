@@ -80,6 +80,21 @@ describe('人员列表', () => {
     expect(gone.value).toBe(1)
   })
 
+  it('翻页后没有取到：只取一次，重新加载取的还是那一页', async () => {
+    await open(Page)
+    on('GET /admin/users', () => {
+      throw new ApiError(429, 'rate_limited', '操作太频繁')
+    })
+    await click('.el-pager li', '2')
+    expect(queries().map((q) => q.page)).toEqual([1, 2])
+    expect(pageText()).toContain('没有取到人员')
+    expect(pageText()).not.toContain('共 23 人')
+    on('GET /admin/users', () => ({ items: [user()], total: 23 }))
+    await click('button', '重新加载')
+    expect(queries().map((q) => q.page)).toEqual([1, 2, 2])
+    expect(document.querySelector('.el-pager .is-active')!.textContent).toBe('2')
+  })
+
   it('翻页带页码；改关键词、换部门回到第一页', async () => {
     await open(Page)
     await click('.el-pager li', '3')

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /** 部门维护（只有系统管理员）：新建、编辑、移动、排序、删除部门，更换部门管理员。都针对左边选中的部门。 */
 import { ApiError } from '@im/core'
-import type { AdminDeptNotEmptyDetails, AdminDeptUpdateRequest } from '@im/protocol'
+import type { AdminDeptNotEmptyDetails } from '@im/protocol'
 import { computed, reactive, ref } from 'vue'
 import { fieldErrors } from '../../api/http'
+import { changedByOthers, merge } from '../../api/merge'
 import { createDept, deleteDept, setDeptAdmins, sortDepts, updateDept } from '../../api/org'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminForm, confirmDanger, failResult, okResult } from '../../components/common'
@@ -11,7 +12,6 @@ import DeptPicker from './DeptPicker.vue'
 import MemberPicker from './MemberPicker.vue'
 import type { DeptNode, DeptStore } from './useDepts'
 
-const CHANGED = '这个部门的领导或管理员刚被别人改过，已换成最新的，请核对后重新修改'
 const GONE = '这个部门已被删除，已重新取部门'
 
 const props = defineProps<{ store: DeptStore; deptId: number }>()
@@ -27,7 +27,9 @@ const mode = ref<'new' | 'edit' | 'admins'>()
 const form = reactive({ name: '', code: '', parent_id: undefined as number | undefined, leader_ids: [] as number[], admin_ids: [] as number[] })
 const errors = ref<Record<string, string>>({})
 const saving = ref(false)
-const title = computed(() => ({ new: `在「${dept.value?.name}」下新建部门`, edit: '编辑部门', admins: `「${dept.value?.name}」的部门管理员` })[mode.value ?? 'new'])
+/** 弹窗针对的部门：打开时定下来，之后左边选中的部门变了也不跟着换；内容是最近一次核对时的，用来比出自己改了什么。 */
+const target = ref<DeptNode>()
+const title = computed(() => ({ new: `在「${target.value?.name}」下新建部门`, edit: '编辑部门', admins: `「${target.value?.name}」的部门管理员` })[mode.value ?? 'new'])
 
 /** 不能移到自己和自己的下级下面。 */
 const selfAndBelow = computed(() => {
@@ -37,37 +39,38 @@ const selfAndBelow = computed(() => {
     ids.push(n.id)
     n.children.forEach(walk)
   }
-  walk(dept.value)
+  walk(target.value)
   return ids
 })
 
 function show(next: 'new' | 'edit' | 'admins'): void {
   const d = dept.value
   if (!d) return
-  const old = next === 'edit' ? d : undefined
-  Object.assign(form, { name: old?.name ?? '', code: old?.code ?? '', parent_id: old?.parent_id ?? undefined, leader_ids: d.leaders.map((u) => u.id), admin_ids: d.admins.map((u) => u.id) })
+  Object.assign(form, contentOf(d), next === 'new' ? { name: '', code: '' } : {})
+  target.value = d
   errors.value = {}
   mode.value = next
 }
 
-function patchOf(d: DeptNode): AdminDeptUpdateRequest {
-  const patch: AdminDeptUpdateRequest = {}
-  if (form.name.trim() !== d.name) patch.name = form.name.trim()
-  if (form.code.trim() !== (d.code ?? '')) patch.code = form.code.trim()
-  if (d.parent_id && form.parent_id && form.parent_id !== d.parent_id) patch.parent_id = form.parent_id
-  if (form.leader_ids.join() !== d.leaders.map((u) => u.id).join()) patch.leader_ids = [...form.leader_ids]
-  return patch
-}
+const LABELS = { name: '名称', code: '编号', parent_id: '上级部门', leader_ids: '领导', admin_ids: '管理员' }
+type Content = typeof form
+const contentOf = (d: DeptNode): Content => ({ name: d.name, code: d.code ?? '', parent_id: d.parent_id ?? undefined, leader_ids: d.leaders.map((u) => u.id), admin_ids: d.admins.map((u) => u.id) })
 
-const idsOf = (d: DeptNode | undefined, key: 'leaders' | 'admins'): string => (d?.[key] ?? []).map((u) => u.id).join()
-/** 领导和管理员是整体替换的：保存前重新取一次，别人刚改过就换成最新的，返回 false。 */
-async function fresh(old: DeptNode, key: 'leaders' | 'admins'): Promise<boolean> {
+/**
+ * 保存前重新取一次部门树，和最新的合并（见 api/merge.ts）：没改过的换成最新的，比较的基准也跟着换。
+ * 返回要提交的内容；部门没有了、两边改了同一项时不提交，返回 undefined。
+ */
+async function pending(d: DeptNode): Promise<Partial<Content> | undefined> {
   await props.store.load()
   if (props.store.error.value) throw props.store.error.value
-  if (!dept.value || idsOf(old, key) === idsOf(dept.value, key)) return true // 部门没有了的，由接口返回 404
-  Object.assign(form, key === 'leaders' ? { leader_ids: dept.value.leaders.map((u) => u.id) } : { admin_ids: dept.value.admins.map((u) => u.id) })
-  failResult(CHANGED)
-  return false
+  const now = props.store.byId.value.get(d.id)
+  if (!now) throw new ApiError(404, 'not_found', '')
+  const { next, patch, clash } = merge(contentOf(d), { ...form, name: form.name.trim(), code: form.code.trim(), parent_id: form.parent_id ?? d.parent_id ?? undefined }, contentOf(now))
+  target.value = now
+  Object.assign(form, next)
+  if (!clash.length) return patch ?? {}
+  failResult(changedByOthers(`部门的${clash.map((k) => LABELS[k]).join('、')}`))
+  return undefined
 }
 
 /** 部门没有了、同级部门变了：说明原因并重新取部门；不是这类错误返回 false。 */
@@ -82,7 +85,7 @@ function stale(e: unknown, parentGone = false): boolean {
 }
 
 async function save(): Promise<void> {
-  const d = dept.value
+  const d = target.value
   if (!d || !mode.value) return
   saving.value = true
   errors.value = {}
@@ -92,22 +95,21 @@ async function save(): Promise<void> {
       const created = await createDept({ parent_id: d.id, name: form.name.trim(), code: form.code.trim() || undefined })
       selectId = created.id
       okResult(`已新建部门${created.name}`)
-    } else if (mode.value === 'edit') {
-      const patch = patchOf(d)
-      if (patch.leader_ids && !(await fresh(d, 'leaders'))) return
-      if (Object.keys(patch).length) {
+    } else {
+      const patch = await pending(d)
+      if (!patch) return
+      if (patch.admin_ids) {
+        await setDeptAdmins(d.id, patch.admin_ids)
+        okResult(patch.admin_ids.length ? '已更换部门管理员' : '已取消部门管理员')
+      } else if (Object.keys(patch).length) {
         await updateDept(d.id, patch)
         okResult('已保存部门的修改')
       }
-    } else {
-      if (!(await fresh(d, 'admins'))) return
-      await setDeptAdmins(d.id, [...form.admin_ids])
-      okResult(form.admin_ids.length ? '已更换部门管理员' : '已取消部门管理员')
     }
     mode.value = undefined
     emit('changed', selectId)
   } catch (e) {
-    if (stale(e, mode.value === 'edit')) return
+    if (stale(e, mode.value === 'edit' && props.store.byId.value.has(d.id))) return
     const repeated = e instanceof ApiError && e.code === 'conflict' ? { name: '同一上级下已有这个名称的部门', code: '这个编号已被其他部门使用' }[String(e.details.field)] : undefined
     errors.value = repeated ? { [String((e as ApiError).details.field)]: repeated } : fieldErrors(e, { 'user_ids.not_direct_member': '只能选本部门的直属人员' })
     if (!Object.keys(errors.value).length || errors.value.user_ids) failResult(errors.value.user_ids ?? e)
@@ -257,8 +259,8 @@ defineExpose({ showAdmins: () => show('admins') })
         <template v-if="mode === 'admins'">
           <MemberPicker
             v-model="form.admin_ids"
-            :dept-id="deptId"
-            :picked="dept?.admins ?? []"
+            :dept-id="target?.id ?? 0"
+            :picked="target?.admins ?? []"
           />
           <p class="help">
             只能选本部门的直属人员，不选表示不设。部门管理员能维护本部门及下级部门的人员、审核注册申请，也是本部门群的群管理员。
@@ -287,7 +289,7 @@ defineExpose({ showAdmins: () => show('admins') })
           </el-form-item>
           <template v-if="mode === 'edit'">
             <el-form-item
-              v-if="dept?.parent_id"
+              v-if="target?.parent_id"
               label="上级部门"
               prop="parent_id"
             >
@@ -304,8 +306,8 @@ defineExpose({ showAdmins: () => show('admins') })
             >
               <MemberPicker
                 v-model="form.leader_ids"
-                :dept-id="deptId"
-                :picked="dept?.leaders ?? []"
+                :dept-id="target?.id ?? 0"
+                :picked="target?.leaders ?? []"
               />
               <p class="help">
                 第一个是部门负责人；只能选本部门的直属人员。

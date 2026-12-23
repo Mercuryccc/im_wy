@@ -9,6 +9,7 @@ import { computed, h, reactive, ref, watch } from 'vue'
 import { useAuthStore } from '../../auth'
 import { reasonOf } from '../../api/http'
 import { batchUsers, disableUser, enableUser, getUser, resetPassword, setRoles, unlockUser } from '../../api/org'
+import { ApiError } from '@im/core'
 import { NoteBar, confirmDanger, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
 import { adminDepts, labelOf, namesOf, type Blocked, type UserAction } from './limits'
@@ -24,6 +25,8 @@ const mode = ref<'disable' | 'move' | 'roles'>()
 const users = ref<AdminUser[]>([])
 const skipped = ref<string[]>([])
 const saving = ref(false)
+/** 正在重置密码：新密码只在响应里出现一次，页面离开前要问（见 leave.ts）。 */
+const resetting = ref(false)
 const form = reactive({ reason: '', from: undefined as number | undefined, to: undefined as number | undefined, sysadmin: false, admins: [] as number[] })
 const names = computed(() => namesOf(users.value))
 const title = computed(() => ({ disable: '禁用账号', move: '调整部门', roles: `设置${names.value}的角色` })[mode.value ?? 'disable'])
@@ -37,6 +40,12 @@ const fromOptions = computed(() => {
 watch(() => form.from, (from) => {
   if (form.to === from) form.to = undefined
 })
+/** 部门树或人员换成最新的以后：选的部门已经没有了，就去掉或换一个。 */
+function dropGone(): void {
+  if (form.to && !props.store.byId.value.has(form.to)) form.to = undefined
+  if (!fromOptions.value.some((o) => o.id === form.from)) form.from = fromOptions.value[0]?.id
+}
+watch(() => props.store.byId.value, dropGone)
 /** 部门管理员把自己从所管部门调走，会当场失去管理权限，后面的人也调不成：不包含自己。 */
 const stay = computed(() => (mode.value === 'move' && !auth.isSysadmin ? users.value.filter((u) => u.id === auth.identity?.id && adminDepts(u).includes(form.from ?? 0)) : []))
 const moving = computed(() => users.value.filter((u) => u.depts.some((d) => d.dept_id === form.from) && !stay.value.includes(u)))
@@ -51,15 +60,18 @@ const REASONS = {
   'roles.not_direct_member': '此人已不在这个部门，请刷新后重试',
   'roles.dept_not_found': '有部门已被删除，请刷新后重试',
 }
-/** 一次只做一件。没有弹窗的操作传 busy：整页盖住并写明在做什么，免得重复点。 */
-async function run(work: () => Promise<void>, busy = ''): Promise<void> {
+/**
+ * 一次只做一件。没有弹窗的操作传 busy：整页盖住并写明在做什么，免得重复点。
+ * work 返回 false：没有提交，弹窗留着让人核对。失败多半是列表旧了，或不知道做没做成：列表和部门树都重新取；被限流时不再多发请求。
+ */
+async function run(work: () => Promise<unknown>, busy = ''): Promise<void> {
   saving.value = true
   const mask = busy ? ElLoading.service({ text: busy }) : undefined
   try {
-    await work()
-    mode.value = undefined
+    if ((await work()) !== false) mode.value = undefined
   } catch (e) {
     failResult(reasonOf(e, REASONS))
+    if (!(e instanceof ApiError && e.status === 429)) emit('changed')
   } finally {
     saving.value = false
     mask?.close()
@@ -129,6 +141,7 @@ async function enable(u: AdminUser): Promise<void> {
 async function reset(list: AdminUser[]): Promise<void> {
   const detail = ['此人的全部终端立即下线，要用新密码重新登录。', skipped.value.length ? `跳过：${skipped.value.join('、')}。` : ''].join('')
   if (!(await confirmDanger(`重置${namesOf(list)}的密码？`, { title: '重置密码', detail: list.length > 1 ? detail.replace('此人', '这些人') : detail, confirmText: '重置密码' }))) return
+  resetting.value = true
   await run(async () => {
     const row = (u: AdminUser): Omit<PasswordRow, 'password'> => ({ id: u.id, name: u.display_name, username: u.username })
     if (list.length === 1) {
@@ -143,17 +156,37 @@ async function reset(list: AdminUser[]): Promise<void> {
     }
     emit('changed')
   }, '正在重置密码…')
+  resetting.value = false
 }
 
+/** 弹窗里写的：调整谁、谁会失去角色、跳过谁。 */
+const shown = (): string => [moving.value, losing.value, stay.value].map((l) => idsOf(l).join()).join('|')
+/** 取最新资料；已经被别人调出管理范围的（部门管理员看不到了）返回 undefined。 */
+const fresh = (u: AdminUser): Promise<AdminUser | undefined> =>
+  getUser(u.id).catch((e: unknown) => {
+    if (e instanceof ApiError && [403, 404].includes(e.status)) return undefined
+    throw e
+  })
+/** 列表可能是很久以前取的：提交前取这些人的最新资料，和弹窗里写的不一样就先让人核对。 */
 const move = (): Promise<void> => run(async () => {
+  const before = shown()
+  const latest = new Map(await Promise.all(moving.value.map(async (u) => [u.id, await fresh(u)] as const)))
+  users.value = users.value.flatMap((u) => (latest.has(u.id) ? (latest.get(u.id) ?? []) : u))
+  dropGone()
+  if (shown() !== before) {
+    emit('changed')
+    failResult('有人的部门或角色刚被别人改过，已换成最新的，请核对后再提交')
+    return false
+  }
   const [list, from, to] = [moving.value, form.from, form.to]
-  if (!from || !to) return
+  if (!from || !to) return false
   const { items } = await batchUsers({ action: 'move_dept', user_ids: idsOf(list), from_dept_id: from, to_dept_id: to })
   emit('changed')
   report(`已调到${props.store.byId.value.get(to)?.name ?? '新部门'}`, list, items)
 })
 
-const roleKey = (u: AdminUser): string => u.roles.map((r) => `${r.role} ${r.dept?.id ?? ''}`).sort().join()
+/** 角色和能选的部门。 */
+const roleKey = (u: AdminUser): string => [...u.roles.map((r) => `${r.role} ${r.dept?.id ?? ''}`), ...u.depts.map((d) => d.dept_id)].sort().join()
 function fillRoles(u: AdminUser): void {
   users.value = [u]
   Object.assign(form, { sysadmin: u.roles.some((r) => r.role === 'sysadmin'), admins: adminDepts(u) })
@@ -165,10 +198,11 @@ async function saveRoles(): Promise<void> {
   const u = await getUser(old.id).catch(failResult)
   saving.value = false
   if (!u) return
-  // 角色是整体替换的：别人刚改过就换成最新的，核对后再保存
+  // 角色是整体替换的：别人刚改过角色或部门，就换成最新的，核对后再保存
   if (roleKey(u) !== roleKey(old)) {
     fillRoles(u)
-    return failResult('此人的角色刚被别人改过，已换成最新的，请核对后再保存')
+    emit('changed')
+    return failResult('此人的部门或角色刚被别人改过，已换成最新的，请核对后再保存')
   }
   const was = u.roles.some((r) => r.role === 'sysadmin')
   const question = was ? `撤销${labelOf(u)}的系统管理员？` : `把${labelOf(u)}设为系统管理员？`
@@ -207,7 +241,7 @@ function start(action: UserAction, all: AdminUser[]): void {
 }
 
 const submit = (): Promise<void> => ({ disable, move, roles: saveRoles })[mode.value ?? 'disable']()
-defineExpose({ start })
+defineExpose({ start, resetting })
 </script>
 
 <template>

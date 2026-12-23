@@ -1,7 +1,10 @@
 <script setup lang="ts">
-/** 分页：v-model:page + total；配合 AdminTable 使用。左边的说明放默认插槽，unit 是量词（人、台、条）。 */
+/**
+ * 分页：v-model:page + total；配合 AdminTable 使用。左边的说明放默认插槽，unit 是量词（人、台、条）。
+ * 列表没有取到时传 failed，只留说明：不要把 total 清零，否则分页会自己跳回第 1 页再取一次。
+ */
 const page = defineModel<number>('page', { required: true })
-withDefaults(defineProps<{ pageSize: number; total: number; unit?: string }>(), { unit: '条' })
+withDefaults(defineProps<{ pageSize: number; total: number; unit?: string; failed?: boolean }>(), { unit: '条', failed: false })
 const emit = defineEmits<{ change: [] }>()
 </script>
 
@@ -10,8 +13,12 @@ const emit = defineEmits<{ change: [] }>()
     <p class="page-note">
       <slot />
     </p>
-    <span class="page-total">共 {{ total }} {{ unit }} · 每页 {{ pageSize }} {{ unit }}</span>
+    <span
+      v-if="!failed"
+      class="page-total"
+    >共 {{ total }} {{ unit }} · 每页 {{ pageSize }} {{ unit }}</span>
     <el-pagination
+      v-if="!failed"
       v-model:current-page="page"
       :page-size="pageSize"
       :total="total"

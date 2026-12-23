@@ -39,7 +39,7 @@ function closed(): void {
   rows.value = []
 }
 
-defineExpose({ show })
+defineExpose({ show, visible })
 </script>
 
 <template>

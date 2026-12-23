@@ -2,7 +2,7 @@ import { ApiError } from '@im/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UsersPage from '../org/UsersPage.vue'
 import { DEPTS, byText, click, fill, menuItem, open, pageText, reset, settle, shows, user } from './fake'
-import { on, sent } from './fake-client'
+import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -79,7 +79,8 @@ describe('部门维护', () => {
     on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => ![3, 32, 33].includes(d.id)) }))
     await fill('例如 运维组', '技术部')
     await click('button', '保存')
-    await shows('这个部门或选的上级部门已被删除')
+    await shows('这个部门已被删除，已重新取部门')
+    expect(sent('PATCH /admin/depts/3')).toEqual([])
     expect(current()).toBe('本单位8')
     expect((sent('GET /admin/users').at(-1) as { dept_id?: number }).dept_id).toBeUndefined()
   })
@@ -122,11 +123,66 @@ describe('部门维护', () => {
     on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: [{ id: 21, display_name: '李娜' }, { id: 17, display_name: '张伟' }] } : d)) }))
     document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
     await click('button', '保存')
-    await shows('这个部门的领导或管理员刚被别人改过')
+    await shows('部门的管理员刚被别人改过')
     expect(sent('PUT /admin/depts/3/admins')).toEqual([])
     document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
     await click('button', '保存')
     expect(sent('PUT /admin/depts/3/admins')).toEqual([{ user_ids: [17] }])
+  })
+
+  it('弹窗开着时部门被别人删掉：提示并关掉，不会改到最上级部门', async () => {
+    on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 4 ? { ...d, leaders: [{ id: 12, display_name: '赵磊' }], admins: [{ id: 21, display_name: '李娜' }] } : d)) }))
+    await open(UsersPage)
+    const gone = async (start: () => Promise<void>): Promise<void> => {
+      const before = DEPTS.map((d) => (d.id === 4 ? { ...d, leaders: [{ id: 12, display_name: '赵磊' }], admins: [{ id: 21, display_name: '李娜' }] } : d))
+      on('GET /admin/depts', () => ({ items: before }))
+      await open(UsersPage)
+      await click('.dept', '综合办公室2')
+      await start()
+      document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
+      on('GET /admin/depts', () => ({ items: before.filter((d) => d.id !== 4) }))
+      await click('.el-dialog button', '保存')
+      await shows('这个部门已被删除，已重新取部门')
+      expect(current()).toBe('本单位8')
+      await vi.waitFor(() => expect(() => byText('.el-dialog button', '保存')).toThrow())
+    }
+    await gone(() => pick('编辑部门'))
+    await gone(() => click('button', '更换'))
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([])
+  })
+
+  it('编辑时别人改了别的项：不会改回去；领导两边都改了先核对；先被拒绝再保存也一样', async () => {
+    const leaders = [{ id: 12, display_name: '赵磊' }, { id: 17, display_name: '张伟' }]
+    const tree = (over: object): void => on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 4 ? { ...d, code: 'D-02', leaders, ...over } : d)) }))
+    const closeTag = (): void => document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
+    on('PATCH /admin/depts/4', () => DEPTS[2])
+    tree({})
+    await open(UsersPage)
+    await click('.dept', '综合办公室2')
+    await pick('编辑部门')
+    closeTag()
+    tree({ name: '党政办公室', code: 'D-99', parent_id: 3, leaders: [...leaders, { id: 21, display_name: '李娜' }] })
+    await click('.el-dialog button', '保存')
+    await shows('部门的领导刚被别人改过')
+    expect((byText('.el-dialog input[placeholder="例如 运维组"]', '') as HTMLInputElement).value).toBe('党政办公室')
+    closeTag()
+    await click('.el-dialog button', '保存')
+    expect(sent('PATCH /admin/depts/4')).toEqual([{ leader_ids: [17, 21] }])
+    // 第一次因编号重复被拒绝，这时别人已经改了名称
+    tree({})
+    await open(UsersPage)
+    await click('.dept', '综合办公室2')
+    await pick('编辑部门')
+    await fill('可不填，例如 D-0102', 'D-01')
+    tree({ name: '党政办公室' })
+    on('PATCH /admin/depts/4', () => {
+      throw new ApiError(409, 'conflict', '', { field: 'code' })
+    })
+    await click('.el-dialog button', '保存')
+    await shows('这个编号已被其他部门使用')
+    await fill('可不填，例如 D-0102', 'D-03')
+    await click('.el-dialog button', '保存')
+    expect(sent('PATCH /admin/depts/4').slice(1)).toEqual([{ code: 'D-01' }, { code: 'D-03' }])
   })
 
   it('选人时先发的检索后返回：不覆盖新结果', async () => {

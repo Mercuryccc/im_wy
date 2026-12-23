@@ -102,6 +102,24 @@ describe('注册审核', () => {
     expect(pageText()).not.toContain('近 30 天没有处理过申请')
   })
 
+  it('没有取到：不说没有申请，可以重新加载；翻页没取到时不留上一页的', async () => {
+    const down = (): never => {
+      throw new ApiError(429, 'rate_limited', '操作太频繁，请稍后再试')
+    }
+    on('GET /admin/registrations', down)
+    await open(UsersPage)
+    await show()
+    expect(pageText()).toContain('没有取到注册申请')
+    for (const wrong of ['没有待审核的申请', '近 30 天没有处理过申请', '0 条']) expect(pageText()).not.toContain(wrong)
+    on('GET /admin/registrations', () => ({ items: [reg()], total: 160, pending_count: 120 }))
+    await click('button', '重新加载')
+    expect(pageText()).toContain('120 条待审核')
+    on('GET /admin/registrations', down)
+    await click('.panel .el-pager li', '2')
+    expect(pageText()).not.toContain('郑浩')
+    expect(sent('GET /admin/registrations')).toHaveLength(3)
+  })
+
   it('部门管理员看不到操作日志的入口', async () => {
     await open(UsersPage, {}, 'dept_admin', [3])
     await show()

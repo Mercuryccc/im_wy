@@ -15,6 +15,7 @@ import DeptTree from './DeptTree.vue'
 import ImportDialog from './ImportDialog.vue'
 import PasswordDialog from './PasswordDialog.vue'
 import RegPanel from './RegPanel.vue'
+import { guardPasswords } from './leave'
 import { useLimits } from './limits'
 import UserActions from './UserActions.vue'
 import UserDrawer from './UserDrawer.vue'
@@ -40,6 +41,8 @@ const tabs = computed(() => [
   { key: 'users' as const, label: '人员', count: depts.tops.value.length === 1 ? depts.tops.value[0]!.total_count : undefined },
   { key: 'regs' as const, label: '注册审核', count: regs.value?.pendingCount, todo: true },
 ])
+
+guardPasswords(() => !!(actions.value?.resetting || drawer.value?.creating || passwords.value?.visible || importer.value?.unsaved))
 
 /** 第一次取到部门树、或选中的部门没有了：选管理范围最上面的部门。 */
 watch(depts.tops, (tops) => {

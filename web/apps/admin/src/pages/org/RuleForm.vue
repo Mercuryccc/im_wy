@@ -83,18 +83,17 @@ function sync(from: AdminVisibilityRule, mine: RuleLists, latest: AdminVisibilit
   visibleUsers.value = refs(next.visible_user_ids)
 }
 
-/** 只提交改过的名单。规则刚被别人改过时不提交，换成最新的，留在编辑里让人核对，返回 false。 */
-async function update(rule: AdminVisibilityRule, from: AdminVisibilityRule, mine: RuleLists): Promise<boolean> {
+/** 只提交改过的名单。规则刚被别人改过时不提交，换成最新的，留在编辑里让人核对，返回 undefined；保存好的返回最新的规则。 */
+async function update(rule: AdminVisibilityRule, from: AdminVisibilityRule, mine: RuleLists): Promise<AdminVisibilityRule | undefined> {
   const latest = (await listRules()).find((r) => r.id === rule.id)
   if (!latest) throw new ApiError(404, 'not_found', '')
   if (latest.updated_at !== from.updated_at) {
     if (props.rule === rule) sync(from, mine, latest)
     failResult(changedByOthers('这条规则'))
-    return false
+    return undefined
   }
   const { patch } = merge(listsOf(latest), mine, listsOf(latest))
-  if (patch) await updateRule(rule.id, patch)
-  return true
+  return patch ? updateRule(rule.id, patch) : latest
 }
 
 /** 有部门刚被别人删了：重新取部门树，去掉它并说明是哪一个，其他内容留着。 */
@@ -116,9 +115,9 @@ async function save(): Promise<void> {
   const rule = props.rule
   saving.value = true
   try {
-    if (!rule) await createRule({ kind: kind.value, ...req })
-    else if (!(await update(rule, base ?? rule, req))) return emit('stale')
-    okResult(rule && !rule.enabled ? '规则已保存，启用后生效' : '规则已保存，1 分钟内在各终端生效')
+    const saved = rule ? await update(rule, base ?? rule, req) : await createRule({ kind: kind.value, ...req })
+    if (!saved) return emit('stale')
+    okResult(!saved.enabled ? '规则已保存，启用后生效' : '规则已保存，1 分钟内在各终端生效')
     if (props.rule === rule) reset()
     emit('saved', rule)
   } catch (e) {

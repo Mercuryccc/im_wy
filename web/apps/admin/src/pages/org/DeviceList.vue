@@ -66,7 +66,6 @@ async function load(): Promise<void> {
     if (seq !== latest) return
     failed.value = true
     rows.value = []
-    counts.total = 0
     failResult(e)
   } finally {
     if (seq === latest) loading.value = false
@@ -266,6 +265,7 @@ async function wipe(d: AdminDevice): Promise<void> {
         v-model:page="page"
         :page-size="pageSize"
         :total="counts.total"
+        :failed="failed"
         unit="个"
         @change="load"
       >

@@ -140,7 +140,8 @@ function refresh(list: AdminUser[]): void {
   if (visible.value && latest) sync(latest)
 }
 
-defineExpose({ show, refresh })
+/** creating：新建的请求还没返回，初始密码在响应里。 */
+defineExpose({ show, refresh, creating: computed(() => saving.value && !user.value) })
 </script>
 
 <template>

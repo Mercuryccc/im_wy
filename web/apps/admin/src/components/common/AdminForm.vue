@@ -29,6 +29,8 @@ const formRef = ref<FormInstance>()
 async function onSubmit(): Promise<void> {
   const form = formRef.value
   if (!form) return
+  // 先去掉接口给的错误：没有校验规则的字段带着错误再校验，Element Plus 会把它改回打开时的值，刚填的就丢了
+  form.clearValidate()
   const valid = await form.validate().then(() => true).catch(() => false)
   if (!valid) return
   emit('submit')
