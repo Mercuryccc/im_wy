@@ -288,3 +288,4 @@
 | 管理后台与审计 · 管理后台接口（管理角色） | http/admin.md、http/spaces.md | `roles`、`users/{user_id}/roles` 有了真实实现；部门管理员任免后给本人推所管部门（含下级）空间的 `space_updated`。接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（部门树和新建部门） | http/admin.md | `depts` 的查看和新建有了真实实现。写明部门名称、编号不区分大小写比较，编号超过 32 字返回 `code` 为 `too_long`；接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（修改和移动部门） | http/admin.md、http/spaces.md | `PATCH depts/{dept_id}` 有了真实实现；部门改名、移动后给成员推相关部门空间的 `space_updated`。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（部门排序、部门管理员和删除部门） | http/admin.md | `depts/sort`、`DELETE depts/{dept_id}`、`depts/{dept_id}/admins` 有了真实实现；删除部门时一并删除空的部门空间。接口、字段和协议结构都没有改 |

@@ -216,10 +216,10 @@ func (f userFilter) check(snap *org.Snapshot) error {
 	return nil
 }
 
-// detail 是写进操作日志的筛选条件。
-func (f userFilter) detail() map[string]any {
+// asMap 按 JSON 的字段把 v 换成 map，给错误的 details 和操作日志用。
+func asMap(v any) map[string]any {
 	out := map[string]any{}
-	raw, _ := json.Marshal(f)
+	raw, _ := json.Marshal(v)
 	_ = json.Unmarshal(raw, &out)
 	return out
 }
@@ -313,7 +313,7 @@ func (s *Service) Users(ctx context.Context, a *Actor, q protocol.AdminUserListR
 		resp.Items = append(resp.Items, p.view(s.now()))
 	}
 	if q.Page <= 1 { // 翻页不重复写
-		detail := f.detail()
+		detail := asMap(f) // 筛选条件
 		detail["total"] = len(ps)
 		s.record(ctx, a, entry{action: "admin.user.query", summary: fmt.Sprintf("查询人员，共 %d 人", len(ps)), detail: detail})
 	}

@@ -45,6 +45,48 @@ func (q *Queries) CountMessagesBefore(ctx context.Context, createdAt time.Time) 
 	return count, err
 }
 
+const countPendingRegistrations = `-- name: CountPendingRegistrations :one
+SELECT COUNT(*) FROM registrations WHERE status = 'pending' AND dept_id = ?
+`
+
+func (q *Queries) CountPendingRegistrations(ctx context.Context, deptID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingRegistrations, deptID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteDepartment = `-- name: DeleteDepartment :exec
+UPDATE departments SET deleted_at = ?, org_seq = ?, updated_at = ? WHERE id = ?
+`
+
+type DeleteDepartmentParams struct {
+	DeletedAt sql.NullTime
+	OrgSeq    int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+// 留着行，供通讯录增量同步。
+func (q *Queries) DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error {
+	_, err := q.db.ExecContext(ctx, deleteDepartment,
+		arg.DeletedAt,
+		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const deleteDeptRoles = `-- name: DeleteDeptRoles :exec
+DELETE FROM user_roles WHERE role = 'dept_admin' AND dept_id = ?
+`
+
+func (q *Queries) DeleteDeptRoles(ctx context.Context, deptID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteDeptRoles, deptID)
+	return err
+}
+
 const deleteRejectedRegistration = `-- name: DeleteRejectedRegistration :exec
 DELETE FROM registrations WHERE username = ? AND status = 'rejected'
 `
@@ -365,6 +407,27 @@ type SetDepartmentPathParams struct {
 
 func (q *Queries) SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error {
 	_, err := q.db.ExecContext(ctx, setDepartmentPath, arg.Path, arg.ID)
+	return err
+}
+
+const setDepartmentSort = `-- name: SetDepartmentSort :exec
+UPDATE departments SET sort = ?, org_seq = ?, updated_at = ? WHERE id = ?
+`
+
+type SetDepartmentSortParams struct {
+	Sort      int32
+	OrgSeq    int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error {
+	_, err := q.db.ExecContext(ctx, setDepartmentSort,
+		arg.Sort,
+		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	return err
 }
 

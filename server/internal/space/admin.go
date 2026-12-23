@@ -148,3 +148,20 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 		return c.notifyAll(ctx) // 群解散后的原群主
 	})
 }
+
+// RemoveDept 在删除部门的事务 q 里删掉空的部门空间；空间里还有目录项（含回收站）时什么都不做，返回个数。没有建过空间时为 0。
+func (s *Service) RemoveDept(ctx context.Context, q *db.Queries, deptID int64) (int, error) {
+	rows, err := q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: protocol.SpaceKindDept, Refs: []int64{deptID}})
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	id := rows[0].ID
+	if _, err := q.LockSpace(ctx, id); err != nil {
+		return 0, err
+	}
+	n, err := q.SpaceEntryCount(ctx, id)
+	if err != nil || n > 0 {
+		return int(n), err
+	}
+	return 0, errors.Join(q.DeleteACLOfSpace(ctx, id), q.DeleteSpace(ctx, id))
+}

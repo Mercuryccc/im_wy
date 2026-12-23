@@ -31,6 +31,9 @@ func (s *Snapshot) Subtree(id int64) []int64 {
 	return s.subtree(id)
 }
 
+// Rules 返回全部可见性规则，含没有启用的，按 ID。
+func (s *Snapshot) Rules() []Rule { return s.allRules }
+
 // DeptsOf 返回这个人所在的部门和它们的各级上级，不重复；人不存在时为空。
 func (s *Snapshot) DeptsOf(userID int64) []int64 {
 	u, ok := s.users[userID]
