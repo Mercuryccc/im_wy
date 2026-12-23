@@ -1086,6 +1086,68 @@ func (q *Queries) ReleaseNoticeFiles(ctx context.Context, ids []int64) error {
 	return err
 }
 
+const searchableNotices = `-- name: SearchableNotices :many
+SELECT a.id, a.title, a.important, a.publisher_id, a.published_at
+FROM announcements a
+WHERE a.id IN (/*SLICE:ids*/?) AND a.status = 'published' AND a.recalled_at IS NULL AND (a.publisher_id = ?
+  OR EXISTS (SELECT 1 FROM announcement_recipients r WHERE r.ann_id = a.id AND r.user_id = ?))
+`
+
+type SearchableNoticesParams struct {
+	Ids    []int64
+	UserID int64
+}
+
+type SearchableNoticesRow struct {
+	ID          int64
+	Title       string
+	Important   bool
+	PublisherID int64
+	PublishedAt time.Time
+}
+
+// 复核公告搜索的结果：这些 ID 里本人收到的或本人发布的、没撤回的公告。
+func (q *Queries) SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error) {
+	query := searchableNotices
+	var queryParams []interface{}
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.UserID)
+	queryParams = append(queryParams, arg.UserID)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchableNoticesRow
+	for rows.Next() {
+		var i SearchableNoticesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Important,
+			&i.PublisherID,
+			&i.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setNoticeAttachments = `-- name: SetNoticeAttachments :exec
 UPDATE announcements SET attachments = ? WHERE id = ?
 `

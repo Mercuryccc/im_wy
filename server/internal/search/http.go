@@ -48,6 +48,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/search", h.requireLogin, h.rl.By(rate, byUser))
 	g.GET("/messages", h.messages)
 	g.GET("/files", h.files)
+	g.GET("/notices", h.notices)
 }
 
 func (h *Handler) messages(c *gin.Context) {
@@ -99,6 +100,21 @@ func (h *Handler) files(c *gin.Context) {
 	default:
 		resp = &protocol.SearchFilesResponse{Items: []protocol.SearchFileHit{}}
 	}
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) notices(c *gin.Context) {
+	p := params{c: c, bad: map[string]string{}}
+	cond := p.condition()
+	if len(p.bad) > 0 {
+		h.fail(c, invalidFields(p.bad))
+		return
+	}
+	resp, err := h.svc.Notices(c.Request.Context(), h.userID(c), cond)
 	if err != nil {
 		h.fail(c, err)
 		return

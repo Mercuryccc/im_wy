@@ -1,6 +1,6 @@
 # 搜索接口（/api/v1/search）
 
-**状态**：部分已实现：`GET /api/v1/search/messages` 和聊天文件的 `GET /api/v1/search/files`（`scope=chat`）有了真实实现，见「实现说明」；文件库文件（`scope=space`）和公告仍是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 服务端搜索」（公告和 Office 正文的索引由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「即时通讯 · 搜索界面」「公告与文件库 · 公告、文件库与预览界面」（搜索这个空间），B 的「即时通讯 · 聊天、同步与本地库」。
+**状态**：部分已实现：`GET /api/v1/search/messages`、聊天文件的 `GET /api/v1/search/files`（`scope=chat`）和 `GET /api/v1/search/notices` 有了真实实现，见「实现说明」；文件库文件（`scope=space`）仍是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 服务端搜索」（公告和 Office 正文的索引由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「即时通讯 · 搜索界面」「公告与文件库 · 公告、文件库与预览界面」（搜索这个空间），B 的「即时通讯 · 聊天、同步与本地库」。
 
 - 依据：技术设计「全文搜索」（检索分工、索引与一致性、消息检索、性能与限制），需求「即时通讯」（历史与搜索）「性能与容量」，原型 Search、Files。
 - 结构定义在 `server/internal/protocol/search.go`。
@@ -328,5 +328,6 @@ Authorization: Bearer at_…
   - 打开：im-server 设 `IM_DICT_ADDR=:8081`（端口不映射到宿主机），构建 Elasticsearch 镜像时带 `--build-arg IK_DICT_URL=http://im-server:8081/ik/words.txt`（主机名用 im-server 的容器名），重建并重启 Elasticsearch 容器一次；以后词典变了不用重启。想让以前的文档也按新词切分，再执行一次 `imctl search reindex`。
   - 不打开：只用 IK 自带的词典。人名、部门名照样搜得到（靠 ngram 子字段），但会被切成单字和两个字的组合去匹配：不相邻的同样几个字也会命中，结果偏多；按相关度排序时，整个名字的命中不一定排在前面。
 - 每日对账（`search_reconcile`，04:00）见 [monitor.md](monitor.md)：先按天比较数量，数量不同的那几天才逐条比，开始前等建索引队列做完，缺的、旧的补写，多的删除。
-- 公告和文件库文件由「公告与文件库 · 公告、文件库与 Office 预览」接入：在 `mapping.go` 加一类索引（公告），或往 `im-file` 写 `scope` 为 `space` 的文档；写入、重建、对账、查询和高亮都按“一类索引”通用，权限条件和回 MySQL 复核要各自写。
+- 公告索引（`im-notice`）：发布、撤回的事务里各写一条 outbox。文档里存接收人和发布人的 ID（发布后不变），查询时按本人过滤，结果返回前再按 MySQL 复核接收人、发布人和撤回状态。草稿和没发布完的不进索引；附件的名称和内容不参与搜索。多个词可以分别出现在标题和正文里。
+- 文件库文件由「公告与文件库 · 公告、文件库与 Office 预览」接入：往 `im-file` 写 `scope` 为 `space` 的文档；写入、重建、对账、查询和高亮都按“一类索引”通用，权限条件和回 MySQL 复核要各自写。
 - 查询的关键词不写进服务日志。

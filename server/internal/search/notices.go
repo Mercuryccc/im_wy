@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
 	"im/server/internal/notice"
+	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
@@ -107,4 +109,42 @@ func (s *Indexer) allNotices() func(context.Context) ([]document, bool, error) {
 		}
 		return docs, true, nil
 	}
+}
+
+// Notices 搜本人收到的和本人发布的公告：标题或正文里有关键词；多个词可以分别出现在标题和正文里。没有 MySQL 退路。
+func (s *Service) Notices(ctx context.Context, userID int64, c condition) (*protocol.SearchNoticesResponse, error) {
+	r := request{condition: c, family: notices, highlight: highlight("title", "text"),
+		filter: []obj{{"term": obj{"recalled": false}}, {"term": obj{"readers": userID}}}}
+	for _, w := range strings.Fields(c.q) {
+		r.must = append(r.must, matchText(w, notices.fields...))
+	}
+	p, err := s.query(ctx, r, "time")
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.SearchNoticesResponse{Items: []protocol.SearchNoticeHit{}, NextCursor: p.next, Total: p.total, TotalCapped: p.more}
+	if len(p.hits) == 0 {
+		return resp, nil
+	}
+	rows, err := s.q.SearchableNotices(ctx, db.SearchableNoticesParams{Ids: hitIDs(p.hits), UserID: userID})
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]db.SearchableNoticesRow, len(rows))
+	for _, n := range rows {
+		found[strconv.FormatInt(n.ID, 10)] = n
+	}
+	for _, h := range p.hits {
+		n, ok := found[h.ID]
+		if !ok { // 索引还没跟上：刚撤回
+			continue
+		}
+		item := protocol.SearchNoticeHit{NoticeID: n.ID, Title: n.Title, TitleHighlight: clean(n.Title), BodyHighlights: h.fragments("text", c.q),
+			PublisherID: n.PublisherID, PublishedAt: n.PublishedAt.UTC(), Important: n.Important}
+		if fs := h.fragments("title", c.q); len(fs) > 0 {
+			item.TitleHighlight = fs[0]
+		}
+		resp.Items = append(resp.Items, item)
+	}
+	return resp, nil
 }
