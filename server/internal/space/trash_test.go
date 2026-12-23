@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 	"im/server/internal/task"
 )
 
@@ -209,17 +210,49 @@ func TestPurgeExpired(t *testing.T) {
 		return res.Stats
 	}
 	e.now = t0.Add(trashKeep - time.Millisecond)
-	if st := run(); st["items_purged"] != 0 {
-		t.Errorf("没到期就清理了 %v", st)
+	e.audits = nil
+	if st := run(); st["items_purged"] != 0 || len(e.audits) != 0 {
+		t.Errorf("没到期就清理了 %v，日志 %+v", st, e.audits)
 	}
 	e.now = t0.Add(trashKeep)
 	if st := run(); st["items_purged"] != purgeBatch+6 || st["bytes_freed"] != int64(purgeBatch+7) || st["spaces"] != 2 {
 		t.Errorf("清理 = %v", st)
+	}
+	if a := e.audits; len(a) != 1 || a[0].Action != "space.trash_purge" || a[0].Role != protocol.AuditActorSystem || a[0].ActorID != 0 || a[0].Detail["items_purged"] != purgeBatch+6 {
+		t.Errorf("清理的日志 = %+v", a)
 	}
 	if e.used(t, sp) != 0 || e.used(t, mine) != 3 {
 		t.Errorf("已用 = %d、%d", e.used(t, sp), e.used(t, mine))
 	}
 	if got := e.trash(t, wang, mine, 50); !slices.Equal(got, []string{"b.txt@"}) {
 		t.Errorf("没到期的 = %v", got)
+	}
+}
+
+// 后台改了默认容量，只影响之后新建的空间；回收站天数在下一次清理时按新值算。
+func TestSettings(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	old := e.spaceID(t, wang, personal)
+	st := settings.DefaultMessages()
+	st.PersonalSpaceQuota, st.DeptSpaceQuota, st.GroupSpaceQuota, st.TrashKeepDays = 1000, 3000, 2000, 7
+	if _, err := settings.New(e.conn).SetMessages(ctx, admin, st); err != nil {
+		t.Fatal(err)
+	}
+	if sp := e.get(t, wang, old); sp.QuotaBytes != personalQuota {
+		t.Errorf("已有空间的容量变成 %d", sp.QuotaBytes)
+	}
+	if sp := e.get(t, qian, e.spaceID(t, qian, personal)); sp.QuotaBytes != 1000 {
+		t.Errorf("新个人空间 = %d", sp.QuotaBytes)
+	}
+	if sp := e.get(t, qian, e.spaceID(t, qian, protocol.SpaceListQuery{DeptID: 4})); sp.QuotaBytes != 3000 {
+		t.Errorf("新部门空间 = %d", sp.QuotaBytes)
+	}
+	conv := e.group(t, "群", wang, wu)
+	if sp, err := e.svc.Open(ctx, Actor{UserID: wang}, conv); err != nil || sp.QuotaBytes != 2000 {
+		t.Errorf("新群空间 = %+v，%v", sp, err)
+	}
+	if keep, err := e.svc.trashKeep(ctx); err != nil || keep != 7*24*time.Hour {
+		t.Errorf("回收站保留 %v，%v", keep, err)
 	}
 }

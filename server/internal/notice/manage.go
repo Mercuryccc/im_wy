@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"time"
@@ -30,11 +31,13 @@ func lockOwn(ctx context.Context, q *db.Queries, userID, id int64) (db.Announcem
 // 没有未读的人时不算提醒过；“公告助手”没接上时返回 unavailable，什么都不记。
 func (s *Service) Remind(ctx context.Context, a Actor, id int64) (*protocol.NoticeRemindResponse, error) {
 	resp := &protocol.NoticeRemindResponse{RemindedAt: s.now()}
+	var title string
 	err := s.inTx(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		n, err := lockOwn(ctx, q, a.UserID, id)
 		if err != nil {
 			return err
 		}
+		title = n.Title
 		if wait := n.RemindedAt.Time.Add(remindEvery).Sub(resp.RemindedAt); n.RemindedAt.Valid && wait > 0 {
 			return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, "1 小时内已经提醒过",
 				map[string]any{"last_reminded_at": n.RemindedAt.Time.UTC(), "retry_after": int(math.Ceil(wait.Seconds()))})
@@ -56,7 +59,7 @@ func (s *Service) Remind(ctx context.Context, a Actor, id int64) (*protocol.Noti
 		return nil, err
 	}
 	if resp.RemindedCount > 0 {
-		s.record(ctx, a, "notice.remind", id, map[string]any{"notice_id": id, "count": resp.RemindedCount})
+		s.record(ctx, a, "notice.remind", "notice", id, title, fmt.Sprintf("提醒 %d 个未读的人看公告", resp.RemindedCount), map[string]any{"notice_id": id, "count": resp.RemindedCount})
 	}
 	return resp, nil
 }
@@ -87,7 +90,7 @@ func (s *Service) Recall(ctx context.Context, a Actor, id int64) (*protocol.Noti
 	if err != nil {
 		return nil, err
 	}
-	s.record(ctx, a, "notice.recall", id, map[string]any{"notice_id": id, "title": title, "read_count": read})
+	s.record(ctx, a, "notice.recall", "notice", id, title, "撤回公告", map[string]any{"notice_id": id, "title": title, "read_count": read})
 	if users, err := s.q.NoticeRecipientIDs(ctx, id); err != nil { // 已经撤回了，没推到的在客户端下次取列表时去掉
 		s.log.WarnContext(ctx, "取接收人失败，没有推送 notice_recalled", "notice_id", id, "err", err)
 	} else {

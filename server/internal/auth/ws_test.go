@@ -49,6 +49,9 @@ func TestAuthenticateDevice(t *testing.T) {
 		e.seed.setWipe(t, a.DeviceID)
 		_, err = e.svc.AuthenticateDevice(ctx, a.AccessToken, a.DeviceID)
 		wantCode(t, err, protocol.CodeAdminDeviceWiped)
+		if _, ok := e.seed.wipeDelivered(t, a.DeviceID); !ok {
+			t.Error("建连时收到 device_wiped 应算送达")
+		}
 
 		hash, err := e.svc.hasher.Hash(testPassword)
 		if err != nil {

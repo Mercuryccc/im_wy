@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
 
@@ -200,7 +202,7 @@ func TestDevices(t *testing.T) {
 // 管理后台用的强制下线。
 func TestForceLogout(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {
-		id := e.user("IT0002", "李娜")
+		e.user("IT0002", "李娜")
 		web := e.login("IT0002", "web", "")
 		win := e.login("IT0002", "windows", "")
 		ctx := context.Background()
@@ -215,8 +217,8 @@ func TestForceLogout(t *testing.T) {
 		if ok, _ := e.svc.ForceLogoutDevice(ctx, "dv_nope", protocol.WSKickAdmin); ok {
 			t.Error("不存在的终端应返回 false")
 		}
-		if err := e.svc.ForceLogoutUser(ctx, id, protocol.WSKickAdmin); err != nil {
-			t.Fatal(err)
+		if ok, err := e.svc.ForceLogoutDevice(ctx, win.DeviceID, protocol.WSKickAdmin); err != nil || !ok {
+			t.Fatalf("ForceLogoutDevice = %v, %v", ok, err)
 		}
 		kicks := e.notes.takeKicks()
 		if len(kicks) != 2 || kicks[0] != (kickRec{web.DeviceID, protocol.WSKickDeviceRemoved, kickMsg(protocol.WSKickDeviceRemoved, "web")}) ||
@@ -228,4 +230,70 @@ func TestForceLogout(t *testing.T) {
 		}
 		e.login("IT0002", "windows", win.DeviceID) // 强制下线后可以重新登录
 	})
+}
+
+// 后台在自己的事务里让账号下线：事务回滚时什么都没发生，提交后令牌失效、终端收到 kicked。
+func TestForceLogoutInTx(t *testing.T) {
+	e := newMySQLEnv(t)
+	id := e.user("IT0002", "李娜")
+	web, win := e.login("IT0002", "web", ""), e.login("IT0002", "windows", "")
+	e.notes.takeKicks()
+	conn := e.svc.store.(*MySQLStore).db
+	logout := func(deviceID string, commit bool) *ForcedLogout {
+		t.Helper()
+		tx, err := conn.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		f, err := e.svc.ForceLogout(context.Background(), db.New(tx), id, deviceID, protocol.WSKickAccountDisabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			f.Done(true)
+		}
+		return f
+	}
+	if f := logout("", false); len(f.Devices) != 2 || e.me(web.AccessToken) != http.StatusOK {
+		t.Errorf("回滚后令牌应还能用：%v", f.Devices)
+	}
+	if f := logout(web.DeviceID, true); !slices.Equal(f.Devices, []string{web.DeviceID}) || e.me(web.AccessToken) != http.StatusUnauthorized ||
+		e.me(win.AccessToken) != http.StatusOK {
+		t.Errorf("只下线一个终端：%v", f.Devices)
+	}
+	logout("", true)
+	if kicks := e.notes.takeKicks(); len(kicks) != 2 || kicks[1].deviceID != win.DeviceID || kicks[1].reason != protocol.WSKickAccountDisabled ||
+		e.me(win.AccessToken) != http.StatusUnauthorized {
+		t.Errorf("kicks = %+v", kicks)
+	}
+}
+
+// 锁定账号列表要显示的时间和来源 IP；登录成功后清掉锁定时间。
+func TestLockedAt(t *testing.T) {
+	e := newMySQLEnv(t)
+	e.user("IT0002", "李娜")
+	row := func() (at sql.NullTime, ip string, n int) {
+		t.Helper()
+		if err := e.svc.store.(*MySQLStore).db.QueryRow("SELECT locked_at, failed_ip, failed_count FROM users WHERE username = 'IT0002'").
+			Scan(&at, &ip, &n); err != nil {
+			t.Fatal(err)
+		}
+		return at, ip, n
+	}
+	for i := 1; i <= 5; i++ {
+		_, _ = e.svc.Login(context.Background(), protocol.AuthLoginRequest{Username: "IT0002", Password: "wrong",
+			Device: protocol.AuthLoginDevice{Platform: "web"}}, "192.0.2.77")
+		if at, ip, n := row(); n != i || ip != "192.0.2.77" || at.Valid != (i == 5) || i == 5 && !at.Time.Equal(e.svc.now()) {
+			t.Fatalf("输错 %d 次：%v %s %d", i, at, ip, n)
+		}
+	}
+	e.clock.advance(16 * time.Minute)
+	e.login("IT0002", "web", "")
+	if at, _, n := row(); at.Valid || n != 0 {
+		t.Errorf("登录成功后 = %v %d", at, n)
+	}
 }

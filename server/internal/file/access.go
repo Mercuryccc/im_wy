@@ -163,5 +163,10 @@ func (s *Service) audit(ctx context.Context, action string, userID int64, device
 	if f.SpaceID.Valid {
 		detail["space_id"] = f.SpaceID.Int64
 	}
-	s.auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: userID, Target: strconv.FormatInt(f.ID, 10), IP: ip, Detail: detail})
+	what := "下载"
+	if action == "file.preview" {
+		what = "预览"
+	}
+	s.auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: userID, Target: "file:" + strconv.FormatInt(f.ID, 10), TargetLabel: f.Name,
+		Summary: what + "“" + f.Name + "”", IP: ip, Detail: detail})
 }

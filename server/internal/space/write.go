@@ -39,6 +39,7 @@ type change struct {
 	now     time.Time
 	dirs    []int64 // 内容有变化的目录，推 space_entries_changed
 	updated []int64 // 推 space_updated 的人
+	role    string  // 写进日志的身份；系统管理员在后台操作时填，空表示普通用户
 	audits  []auth.AuditEntry
 }
 
@@ -78,11 +79,16 @@ func (s *Service) write(ctx context.Context, a Actor, spaceID int64, fn func(c *
 	return nil
 }
 
-// record 记一条操作日志，target 是目录项或空间的 ID。
-func (c *change) record(action string, target int64, detail map[string]any) {
+// record 记一条操作日志，对象是目录项 entry，为 0 时是空间本身；what 说明做了什么。
+func (c *change) record(action string, entry int64, what string, detail map[string]any) {
 	detail["space_id"] = c.sp.ID
-	c.audits = append(c.audits, auth.AuditEntry{Action: action, ActorID: c.actor.UserID, Target: strconv.FormatInt(target, 10),
-		IP: c.actor.IP, Detail: detail})
+	target := "space:" + strconv.FormatInt(c.sp.ID, 10)
+	if entry != 0 {
+		target = "space_entry:" + strconv.FormatInt(entry, 10)
+	}
+	name := c.sp.name(c.v.snap)
+	c.audits = append(c.audits, auth.AuditEntry{Action: action, ActorID: c.actor.UserID, Role: c.role, Target: target, TargetLabel: name,
+		Summary: name + "：" + what, IP: c.actor.IP, Detail: detail})
 }
 
 // writableDir 取要写入的目录（0 为根目录，返回 nil）：能访问但只有只读权限时回 space_readonly。
@@ -208,7 +214,7 @@ func (s *Service) Mkdir(ctx context.Context, a Actor, spaceID int64, req protoco
 		if err != nil {
 			return err
 		}
-		c.record("space.mkdir", id, map[string]any{"entry_id": id, "name": name, "parent_id": req.ParentID})
+		c.record("space.mkdir", id, "新建文件夹“"+name+"”", map[string]any{"entry_id": id, "name": name, "parent_id": req.ParentID})
 		if err := c.touch(ctx, req.ParentID); err != nil {
 			return err
 		}

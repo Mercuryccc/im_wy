@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -180,17 +181,18 @@ func (q *Queries) ListUserDepartments(ctx context.Context) ([]ListUserDepartment
 }
 
 const listVisibilityRules = `-- name: ListVisibilityRules :many
-SELECT id, kind, subject, COALESCE(scope, JSON_OBJECT()) AS scope, enabled
+SELECT id, kind, subject, COALESCE(scope, JSON_OBJECT()) AS scope, enabled, updated_at
 FROM visibility_rules
 ORDER BY id
 `
 
 type ListVisibilityRulesRow struct {
-	ID      int64
-	Kind    string
-	Subject json.RawMessage
-	Scope   json.RawMessage
-	Enabled bool
+	ID        int64
+	Kind      string
+	Subject   json.RawMessage
+	Scope     json.RawMessage
+	Enabled   bool
+	UpdatedAt time.Time
 }
 
 // scope 可为 NULL（dept_isolation），同上读成空对象。
@@ -209,6 +211,7 @@ func (q *Queries) ListVisibilityRules(ctx context.Context) ([]ListVisibilityRule
 			&i.Subject,
 			&i.Scope,
 			&i.Enabled,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -221,6 +224,19 @@ func (q *Queries) ListVisibilityRules(ctx context.Context) ([]ListVisibilityRule
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockOrgState = `-- name: LockOrgState :exec
+INSERT INTO org_state (id, seq, full_seq)
+VALUES (1, 0, 0)
+ON DUPLICATE KEY UPDATE id = id
+`
+
+// 锁住变更序号行但不取号：写组织数据的事务一开始就锁它，依次进行，校验（工号、手机号重复，管理范围）就没有竞态。
+// 要在锁人员行之前调用，全部写组织数据的事务顺序一致才不会死锁。
+func (q *Queries) LockOrgState(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, lockOrgState)
+	return err
 }
 
 const lockUserAvatar = `-- name: LockUserAvatar :one
@@ -291,6 +307,33 @@ func (q *Queries) NextOrgSeqFull(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+const touchDepartments = `-- name: TouchDepartments :exec
+UPDATE departments
+SET org_seq = ?
+WHERE id IN (/*SLICE:ids*/?)
+`
+
+type TouchDepartmentsParams struct {
+	OrgSeq int64
+	Ids    []int64
+}
+
+func (q *Queries) TouchDepartments(ctx context.Context, arg TouchDepartmentsParams) error {
+	query := touchDepartments
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.OrgSeq)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
 }
 
 const updateUserAvatar = `-- name: UpdateUserAvatar :exec

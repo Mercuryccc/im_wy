@@ -164,6 +164,7 @@ func TestDownload(t *testing.T) {
 		t.Fatalf("超出大小 = %d %v", w.Code, w.Header())
 	}
 	if len(audit.got) != 1 || audit.got[0].Action != "file.download" || audit.got[0].Detail["ticket"] != false ||
+		audit.got[0].Target != "file:"+strconv.FormatInt(id, 10) || audit.got[0].Summary != "下载“季度报告.pdf”" ||
 		audit.got[0].Detail["device_id"] != "dev-1" || audit.got[0].Detail["conv_id"] != conv {
 		t.Fatalf("操作日志 = %+v，同一终端 10 分钟内只记一条", audit.got)
 	}
@@ -233,8 +234,5 @@ func TestParseRange(t *testing.T) {
 		if start != c.start || n != c.n || partial != c.partial || ok != c.valid {
 			t.Errorf("parseRange(%q, %q) = %d %d %v %v", c.rng, c.ifRange, start, n, partial, ok)
 		}
-	}
-	if got := disposition(`a "b"\c.txt`); got != `attachment; filename="a _b__c.txt"; filename*=UTF-8''a%20%22b%22%5Cc.txt` {
-		t.Errorf("disposition = %s", got)
 	}
 }

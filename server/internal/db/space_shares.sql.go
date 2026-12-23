@@ -11,22 +11,28 @@ import (
 	"time"
 )
 
-const deleteSharesInSpace = `-- name: DeleteSharesInSpace :exec
+const deleteSharesInSpace = `-- name: DeleteSharesInSpace :execrows
 DELETE FROM space_shares WHERE space_id = ?
 `
 
-func (q *Queries) DeleteSharesInSpace(ctx context.Context, spaceID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteSharesInSpace, spaceID)
-	return err
+func (q *Queries) DeleteSharesInSpace(ctx context.Context, spaceID int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSharesInSpace, spaceID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
-const deleteSharesToUser = `-- name: DeleteSharesToUser :exec
+const deleteSharesToUser = `-- name: DeleteSharesToUser :execrows
 DELETE FROM space_shares WHERE user_id = ?
 `
 
-func (q *Queries) DeleteSharesToUser(ctx context.Context, userID int64) error {
-	_, err := q.db.ExecContext(ctx, deleteSharesToUser, userID)
-	return err
+func (q *Queries) DeleteSharesToUser(ctx context.Context, userID int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSharesToUser, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSpaceShares = `-- name: DeleteSpaceShares :exec
