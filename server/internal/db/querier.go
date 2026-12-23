@@ -178,6 +178,8 @@ type Querier interface {
 	ListUserRoles(ctx context.Context, userID int64) ([]ListUserRolesRow, error)
 	// scope 可为 NULL（dept_isolation），同上读成空对象。
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
+	// 这些目录项里的文件，不含回收站里的。
+	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)

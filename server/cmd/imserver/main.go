@@ -192,7 +192,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 			}()
 			defer func() { _ = dict.Close() }()
 		}
-		searchH := search.NewHandler(search.NewService(db, index, imStore, slog.Default()), authH.RequireLogin(false),
+		searchSvc := search.NewService(db, index, imStore, slog.Default())
+		searchSvc.SetSpaces(spaceSvc)
+		searchH := search.NewHandler(searchSvc, authH.RequireLogin(false),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
 		spaceH := space.NewHandler(spaceSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })

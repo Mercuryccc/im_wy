@@ -3,16 +3,22 @@ package search
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/es"
 	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
+	"im/server/internal/space"
 	"im/server/internal/task"
 )
 
@@ -168,6 +174,103 @@ func TestEntryDocuments(t *testing.T) {
 	}
 }
 
+// fakeSpaces 是每个人能搜的范围；复核时只去掉已经不在的，好看出 Elasticsearch 里的过滤对不对。权限判断在 internal/space 里测。
+type fakeSpaces map[int64]*space.Scope
+
+func (f fakeSpaces) SearchScope(_ context.Context, userID, spaceID int64) (*space.Scope, error) {
+	scope := f[userID]
+	switch {
+	case spaceID == 0 && scope == nil:
+		return &space.Scope{}, nil
+	case spaceID != 0 && (scope == nil || !slices.Contains(scope.Spaces, spaceID)):
+		return nil, &file.Error{Status: http.StatusNotFound, Body: protocol.Error{Code: protocol.CodeNotFound}}
+	case spaceID != 0:
+		return &space.Scope{Spaces: []int64{spaceID}}, nil
+	}
+	return scope, nil
+}
+
+type fakeFound struct {
+	fakeSpaces
+	q *db.Queries
+}
+
+func (f fakeFound) SearchResults(ctx context.Context, _, _ int64, ids []int64) (map[int64]space.Found, error) {
+	rows, err := f.q.LiveFileEntries(ctx, ids)
+	out := map[int64]space.Found{}
+	for _, r := range rows {
+		out[r.ID] = space.Found{SpaceEntry: r, Path: "甲/乙"}
+	}
+	return out, err
+}
+
+func (f fakeSpaces) SearchResults(context.Context, int64, int64, []int64) (map[int64]space.Found, error) {
+	return nil, nil
+}
+
+func (e *env) foundEntries(t *testing.T, user int64, params string) []int64 {
+	t.Helper()
+	res, fail := e.searchFiles(t, user, "scope=space&"+params)
+	if fail != "" {
+		t.Fatalf("搜 %s：%s", params, fail)
+	}
+	out := []int64{}
+	for _, it := range res.Items {
+		out = append(out, it.EntryID)
+	}
+	return out
+}
+
+// 用假的 Elasticsearch：查询带上权限过滤，结果按 MySQL 复核、补上位置。
+func TestSpaceFilesRecheck(t *testing.T) {
+	e := &env{conn: mysqltest.New(t)}
+	blob := file.BlobID{1}
+	e.exec(t, "INSERT INTO blobs (id, size, dek_wrapped, thumb_status, created_at) VALUES (?, 1, 'x', 'none', ?)", blob[:], noticeT0)
+	a := e.entry(t, 7, "/3/", "巡检.pdf", &blob)
+	gone := e.entry(t, 7, "/3/", "巡检.pdf", &blob)
+	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", gone)
+	e.spaces = fakeFound{fakeSpaces{1: {Spaces: []int64{7}, Folders: []int64{3}}, 2: {}}, db.New(e.conn)}
+	var asked []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked, _ = io.ReadAll(r.Body)
+		var hits []obj
+		for _, id := range []int64{a, gone} {
+			hits = append(hits, obj{"_id": entryKey(id), "sort": []int64{1, id},
+				"highlight": obj{"name": []string{"\uE000巡检\uE001.pdf"}, "text": []string{"每周\uE000巡检\uE001"}}})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(obj{"hits": obj{"total": obj{"value": 2, "relation": "eq"}, "hits": hits}})
+	}))
+	defer srv.Close()
+	e.x = NewIndex(es.New(srv.URL, "", ""), "")
+
+	res, fail := e.searchFiles(t, 1, "scope=space&q=巡检")
+	if fail != "" || len(res.Items) != 1 {
+		t.Fatalf("搜到 %+v，%s", res, fail)
+	}
+	if it := res.Items[0]; it.EntryID != a || it.SpaceID != 7 || it.Path != "甲/乙" || it.File.ID == 0 || it.File.Name != "巡检.pdf" ||
+		it.File.Mime != "application/pdf" || it.ModifiedBy != 1 || it.ModifiedAt == nil || show(it.NameHighlight) != "[巡检].pdf" ||
+		len(it.ContentHighlights) != 1 || it.ConvID != 0 {
+		t.Errorf("命中 = %+v", it)
+	}
+	for _, part := range []string{`{"term":{"scope":"space"}}`, `{"term":{"recalled":false}}`, `{"terms":{"space_id":[7]}}`, `{"terms":{"dirs":[3]}}`} {
+		if !bytes.Contains(asked, []byte(part)) {
+			t.Errorf("查询 %s 里没有 %s", asked, part)
+		}
+	}
+	asked = nil
+	if got := e.foundEntries(t, 2, "q=巡检"); len(got) != 0 || asked != nil {
+		t.Errorf("什么都看不到的人搜到 %v，查询 %s", got, asked)
+	}
+	if _, fail := e.searchFiles(t, 1, "scope=space&space_id=8&q=巡检"); fail != "404 not_found" {
+		t.Errorf("无权访问的空间 = %s", fail)
+	}
+	e.x = nil // 没有设置 Elasticsearch
+	if _, fail := e.searchFiles(t, 1, "scope=space&q=巡检"); fail != "503 unavailable" {
+		t.Errorf("搜索关闭时 = %s", fail)
+	}
+}
+
 // ---- 下面对着真实的 MySQL 和 Elasticsearch ----
 
 func TestIndexEntries(t *testing.T) {
@@ -207,5 +310,38 @@ func TestIndexEntries(t *testing.T) {
 	}
 	if d := e.source(t, files, entryKey(a)); d["text"] != "锅炉房巡检" {
 		t.Errorf("重建以后 = %v", d)
+	}
+}
+
+func TestSearchSpaceFiles(t *testing.T) {
+	e := newEnv(t)
+	dir, a, b, c := e.tree(t)
+	e.entriesChanged(t, dir, c)
+	e.index(t)
+	e.spaces = fakeFound{fakeSpaces{1: {Spaces: []int64{7}}, 2: {Folders: []int64{dir}}, 3: {Spaces: []int64{8}}}, db.New(e.conn)}
+	want := func(name string, got []int64, want ...int64) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v，应为 %v", name, got, want)
+		}
+	}
+	want("能访问空间的人，正文", e.foundEntries(t, 1, "q=锅炉房"), c, a)
+	want("只共享了文件夹", e.foundEntries(t, 2, "q=锅炉房"), a)
+	want("文件名", e.foundEntries(t, 2, "q=b.pdf"), b)
+	want("别的空间的人", e.foundEntries(t, 3, "q=锅炉房"))
+	want("只搜一个空间", e.foundEntries(t, 1, "space_id=7&q=锅炉房"), c, a)
+	res, _ := e.searchFiles(t, 1, "scope=space&q=锅炉房&limit=1")
+	want("第二页", e.foundEntries(t, 1, "q=锅炉房&limit=1&cursor="+res.NextCursor), a)
+	if len(res.Items[0].ContentHighlights) != 1 || show(res.Items[0].ContentHighlights[0]) != "[锅炉房]巡检" {
+		t.Errorf("片段 = %+v", res.Items[0])
+	}
+	if res, _ := e.searchFiles(t, 1, "scope=chat&q=锅炉房"); len(res.Items) != 0 {
+		t.Errorf("聊天文件里混进了文件库的 = %+v", res.Items)
+	}
+	e.exec(t, "UPDATE space_entries SET trash_id = ?, rev = rev + 1 WHERE id = ?", a, a)
+	e.entriesChanged(t, a)
+	e.index(t)
+	if res, _ := e.searchFiles(t, 1, "scope=space&q=锅炉房"); res.Total != 1 {
+		t.Errorf("回收站里的还算在总数里：%d", res.Total)
 	}
 }

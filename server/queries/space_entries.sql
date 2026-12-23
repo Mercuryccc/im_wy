@@ -14,6 +14,10 @@ FROM space_entries
 WHERE space_id = ? AND parent_id IN (sqlc.slice(dirs)) AND (trash_id IS NULL OR trash_id = parent_id)
 GROUP BY parent_id, is_dir;
 
+-- name: LiveFileEntries :many
+-- 这些目录项里的文件，不含回收站里的。
+SELECT * FROM space_entries WHERE id IN (sqlc.slice(ids)) AND is_dir = FALSE AND trash_id IS NULL;
+
 -- name: SpaceEntryNames :many
 SELECT id, name FROM space_entries WHERE id IN (sqlc.slice(ids));
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,4 +187,82 @@ func splitKeys(keys [][]byte) (msgs [][]byte, entries []int64) {
 		msgs = append(msgs, k)
 	}
 	return msgs, entries
+}
+
+// Spaces 判断本人能搜文件库的哪些地方，由 space.Service 实现。
+type Spaces interface {
+	SearchScope(ctx context.Context, userID, spaceID int64) (*space.Scope, error)
+	SearchResults(ctx context.Context, userID, spaceID int64, ids []int64) (map[int64]space.Found, error)
+}
+
+// SetSpaces 接上文件库；不设时搜不了文件库的文件。
+func (s *Service) SetSpaces(sp Spaces) { s.spaces = sp }
+
+// SpaceFiles 搜本人能看到的文件库文件：能访问的空间，和别人共享给本人的文件夹；spaceID 不为 0 时只搜这个空间。
+func (s *Service) SpaceFiles(ctx context.Context, userID, spaceID int64, c condition) (*protocol.SearchFilesResponse, error) {
+	resp := &protocol.SearchFilesResponse{Items: []protocol.SearchFileHit{}}
+	if s.spaces == nil {
+		return nil, fail(http.StatusServiceUnavailable, protocol.CodeUnavailable, "搜索服务暂不可用", nil)
+	}
+	scope, err := s.spaces.SearchScope(ctx, userID, spaceID)
+	if err != nil || len(scope.Spaces)+len(scope.Folders) == 0 {
+		return resp, err
+	}
+	r := request{condition: c, family: files, scope: []any{protocol.SearchFileScopeSpace, spaceID}, highlight: highlight("name", "text"),
+		filter: []obj{{"term": obj{"scope": protocol.SearchFileScopeSpace}}, {"term": obj{"recalled": false}}, spaceFilter(scope)}}
+	for _, w := range strings.Fields(c.q) {
+		r.must = append(r.must, matchText(w, files.fields...))
+	}
+	suggest := []string{"time"}
+	if spaceID == 0 {
+		suggest = []string{"space_id", "time"}
+	}
+	p, err := s.query(ctx, r, suggest...)
+	if err != nil {
+		return nil, err
+	}
+	resp.NextCursor, resp.Total, resp.TotalCapped = p.next, p.total, p.more
+	if len(p.hits) == 0 {
+		return resp, nil
+	}
+	keys := make([][]byte, len(p.hits))
+	for i, h := range p.hits {
+		keys[i] = []byte(h.ID)
+	}
+	_, ids := splitKeys(keys)
+	found, err := s.spaces.SearchResults(ctx, userID, spaceID, ids)
+	if err != nil {
+		return nil, err
+	}
+	byKey := make(map[string]space.Found, len(found))
+	for id, f := range found {
+		byKey[entryKey(id)] = f
+	}
+	for _, h := range p.hits {
+		f, ok := byKey[h.ID]
+		if !ok { // 索引还没跟上：刚删除、移走或取消了共享
+			continue
+		}
+		at := f.UpdatedAt.UTC()
+		item := protocol.SearchFileHit{File: protocol.FileRef{ID: f.FileID.Int64, Name: f.Name, Size: f.Size, Mime: file.MimeOf(f.Name)},
+			NameHighlight: clean(f.Name), ContentHighlights: h.fragments("text", c.q), SpaceID: f.SpaceID, EntryID: f.ID, Path: f.Path,
+			ModifiedBy: f.UpdatedBy, ModifiedAt: &at}
+		if fs := h.fragments("name", c.q); len(fs) > 0 {
+			item.NameHighlight = fs[0]
+		}
+		resp.Items = append(resp.Items, item)
+	}
+	return resp, nil
+}
+
+// spaceFilter 是文件库的权限过滤：在能访问的空间里，或在共享给本人的文件夹（含下级目录）里。
+func spaceFilter(scope *space.Scope) obj {
+	var should []obj
+	if len(scope.Spaces) > 0 {
+		should = append(should, obj{"terms": obj{"space_id": scope.Spaces}})
+	}
+	if len(scope.Folders) > 0 {
+		should = append(should, obj{"terms": obj{"dirs": scope.Folders}})
+	}
+	return obj{"bool": obj{"should": should, "minimum_should_match": 1}}
 }
