@@ -173,6 +173,8 @@ type Device struct {
 	P2pPort       uint16
 	CertSerial    sql.NullString
 	CertExpiresAt sql.NullTime
+	// 擦除指令送达的时间（UTC）；没下达或还没送达时为 NULL
+	WipeDeliveredAt sql.NullTime
 }
 
 type DeviceCert struct {

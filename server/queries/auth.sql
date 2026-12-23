@@ -60,6 +60,11 @@ UPDATE devices
 SET last_seen_at = ?, updated_at = ?
 WHERE id = ?;
 
+-- name: SetWipeDelivered :exec
+UPDATE devices
+SET wipe_delivered_at = ?, updated_at = ?
+WHERE id = ? AND wipe_pending AND wipe_delivered_at IS NULL;
+
 -- name: CreateSession :exec
 INSERT INTO sessions (id, device_id, user_id, refresh_hash, expires_at, access_hash, access_expires_at, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?);

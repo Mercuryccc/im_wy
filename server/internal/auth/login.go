@@ -137,7 +137,8 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 		case err != nil:
 			return nil, nil, nil, err
 		case d.WipePending:
-			return nil, nil, errDeviceWiped(d.ID), nil
+			fail, err := s.wipedDevice(ctx, tx, d.ID)
+			return nil, nil, fail, err
 		case d.UserID == u.ID && d.Platform == dev.Platform:
 			deviceID = d.ID
 		}
@@ -279,7 +280,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 			return nil, err
 		}
 		if err == nil && d.WipePending {
-			return nil, errDeviceWiped(d.ID)
+			return nil, errOr(s.wipedDevice(ctx, s.store, d.ID))
 		}
 	}
 	sid, hash, ok := parseRefreshToken(req.Token)

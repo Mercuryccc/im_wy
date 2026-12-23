@@ -638,6 +638,23 @@ func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams
 	return err
 }
 
+const setWipeDelivered = `-- name: SetWipeDelivered :exec
+UPDATE devices
+SET wipe_delivered_at = ?, updated_at = ?
+WHERE id = ? AND wipe_pending AND wipe_delivered_at IS NULL
+`
+
+type SetWipeDeliveredParams struct {
+	WipeDeliveredAt sql.NullTime
+	UpdatedAt       time.Time
+	ID              string
+}
+
+func (q *Queries) SetWipeDelivered(ctx context.Context, arg SetWipeDeliveredParams) error {
+	_, err := q.db.ExecContext(ctx, setWipeDelivered, arg.WipeDeliveredAt, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updateRegistration = `-- name: UpdateRegistration :exec
 UPDATE registrations
 SET username = ?, display_name = ?, phone = ?, dept_id = ?, title = ?, note = ?, password_hash = ?, status = ?,

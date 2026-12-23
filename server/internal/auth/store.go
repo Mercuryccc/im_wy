@@ -31,6 +31,8 @@ type Store interface {
 	SetDeviceConnected(ctx context.Context, id, clientVersion, ip string, at time.Time) error
 	// SetDeviceSeen 把终端的最近在线时间设为 at。
 	SetDeviceSeen(ctx context.Context, id string, at time.Time) error
+	// SetWipeDelivered 记下远程擦除的指令已送达；没有下达过或已经送达的不变。
+	SetWipeDelivered(ctx context.Context, id string, at time.Time) error
 
 	CreateSession(ctx context.Context, s NewSession) error
 	// LockSession 在事务里读出并锁住会话行，同一会话的刷新因此串行。
