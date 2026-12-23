@@ -1,9 +1,9 @@
 # 操作日志（/api/v1/audit）
 
-**状态**：接口桩；全部 4 个接口都有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 操作日志」，使用方 A 的「管理后台与审计 · 操作日志页面」；本文的「哪些操作写日志」「action 命名」各模块写操作日志时都要遵守。
+**状态**：已实现；4 个接口另有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 操作日志」，使用方 A 的「管理后台与审计 · 操作日志页面」；本文的「哪些操作写日志」「action 命名」各模块写操作日志时都要遵守。
 
 - 依据：技术设计「安全设计 · 权限」「安全设计 · 操作日志防篡改」「数据模型」（audit\_log），需求「角色与权限」「管理后台规则」，原型 AdminAudit 的“操作日志”标签页。
-- Go 协议结构见 `server/internal/protocol/audit.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
+- Go 协议结构见 `server/internal/protocol/audit.go`，实现在 `server/internal/audit`。
 - 文中标「待确认」的规则是本草案的提议，确认前按最保守的方式实现。
 - 相关接口：
   - 应用调用记录和单点登录最近登录的摘要见 [apps.md](apps.md#get-apiv1adminappscalls)；
@@ -48,8 +48,8 @@
 | `id` | number | 日志 ID，连续递增 |
 | `at` | string | 发生时间 |
 | `actor_role` | string | 操作人身份，见下表 |
-| `actor_id` | number | 用户或应用的 ID；`system`、`ops` 为 0 |
-| `actor_name` | string | 姓名或应用名；`system` 为“系统”，`ops` 为“运维（imctl）” |
+| `actor_id` | number | 用户或应用的 ID；`system`、`ops` 为 0，还没有账号或没登录的人（工号不存在的登录、自助注册）也是 0 |
+| `actor_name` | string | 姓名或应用名，取现在的；`system` 为“系统”，`ops` 为“运维（imctl）”，`actor_id` 为 0 的人为“未登录” |
 | `action` | string | 动作名 |
 | `action_label` | string | 动作的中文名，如“强制下线” |
 | `target` | string | 操作对象 `<类型>:<ID>`，如 `user:12`；没有时缺省 |
@@ -77,12 +77,12 @@
 
 | 参数 | 说明 |
 | --- | --- |
-| `actor_id` | 操作人 ID；同时给 `actor_role` 才能区分用户和应用，不给时按用户查 |
+| `actor_id` | 操作人 ID；同时给 `actor_role` 才能区分用户和应用，不给时按用户查（含 `sysadmin`、`dept_admin`、`user` 三种身份） |
 | `actor_role` | 操作人身份 |
 | `action` | 完整的动作名 |
 | `action_prefix` | 动作名前缀，如 `admin.`、`open.app.` |
 | `target` | 操作对象，如 `user:12` |
-| `q` | 在摘要和对象说明里查找的片段 |
+| `q` | 在摘要和对象说明里查找的片段，不分大小写，最多 100 字 |
 | `ip` | 来源 IP |
 | `from`、`to` | 时间范围，含起点不含终点 |
 | `cursor`、`limit` | 默认 50，最大 200 |
@@ -92,6 +92,7 @@
 - 从 MySQL 查询，audit\_log 按 `at`、`actor_id`、`action`、`target` 建索引；`q` 是在已筛选的范围里逐行匹配，没有其他条件时只查最近 30 天。日志多到影响查询时再建 Elasticsearch 索引。
 - 第一页写一条 `audit.log.query`，`detail` 带全部条件；用 `cursor` 翻页不再写。
 - 已按保留期清理的日志查不到。
+- 同一毫秒的日志按 `id` 从大到小排，翻页不重不漏。
 
 错误：`invalid_request`（400，参数不合法）、`forbidden`（403）、`rate_limited`（429）。
 

@@ -304,3 +304,4 @@
 | 管理后台与审计 · 操作日志（哈希链校验和每日锚定） | http/audit.md、http/monitor.md | 每日任务 `audit_verify` 有了实现；写明 `anchors.log` 的格式、断裂时照写锚点、链尾被截掉算 `anchor_mismatch`；`audit_verify` 的运行记录断裂时仍是 `succeeded`。接口桩的哈希也按新的“本条内容”算。字段和协议结构没有改 |
 | 管理后台与审计 · 操作日志（imctl audit verify 和 imctl audit prune） | http/audit.md | 两个命令有了实现：写明校验当场运行、断裂时退出码为 1，清理要用单独的数据库账号、链断了不清理、清理后直接写一条 `ops.audit_prune`。字段和协议结构没有改 |
 | 管理后台与审计 · 操作日志（哈希链状态和手动校验的接口） | http/audit.md | `actions`、`chain`、`chain/verify` 三个接口有了真实实现。补写进行中的校验怎么填范围和条数；手动校验拆成发起、结果两条日志（任务在 im-worker 里跑，拿不到发起人的 IP）。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（查询操作日志） | http/audit.md | `logs` 有了真实实现，4 个接口都已实现，状态改为“已实现”。补写没登录的人的 `actor_id` 和名字、`q` 的长度和大小写、同一毫秒的排序。字段和协议结构没有改 |

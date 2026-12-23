@@ -206,6 +206,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		auditLog := audit.New(db, slog.Default())
 		auditH := audit.NewHandler(audit.NewService(db, auditLog, audit.NewChain(db, auditLog, cfg.DataDir, slog.Default()), pub.Kick, kvc, slog.Default()),
 			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		auditH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
 			p := auth.CurrentPrincipal(c)

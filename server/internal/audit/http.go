@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 	"im/server/internal/task"
 )
 
@@ -23,6 +25,9 @@ const (
 	historyMax = 30 // 返回最近多少次已结束的校验
 	deniedTTL  = time.Minute
 )
+
+// limitLogs 是查询操作日志的频率限制（docs/api/http/audit.md「频率限制」），按用户计数。
+var limitLogs = ratelimit.PerMinute("audit_logs", 60)
 
 // Error 是业务错误：HTTP 状态和错误体。
 type Error struct {
@@ -213,6 +218,7 @@ type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
 	user         func(*gin.Context) int64
+	rl           *ratelimit.Limiter
 }
 
 // NewHandler 返回 Handler：requireLogin 是登录校验中间件，user 从请求上下文取当前用户 ID（都由 auth 提供）。
@@ -220,9 +226,20 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, user func(*gin.Conte
 	return &Handler{svc: svc, requireLogin: requireLogin, user: user}
 }
 
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
+	byUser := func(c *gin.Context) string { return strconv.FormatInt(h.user(c), 10) }
 	g := r.Group("/api/v1/audit", h.requireLogin)
+	g.GET("/logs", h.rl.By(limitLogs, byUser), h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		var q protocol.AuditLogQuery
+		if c.ShouldBindQuery(&q) != nil {
+			return nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": map[string]string{"query": "invalid"}})
+		}
+		return h.svc.Logs(c.Request.Context(), a, q, c.Query("actor_id") != "")
+	}))
 	g.GET("/actions", h.handle(http.StatusOK, func(*gin.Context, Actor) (any, error) {
 		return protocol.AuditActionListResponse{Items: Actions()}, nil
 	}))
