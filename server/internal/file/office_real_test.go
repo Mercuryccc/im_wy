@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/xml"
+	"errors"
 	"io"
 	"os"
 	"path"
@@ -66,26 +67,27 @@ func ooxml(t *testing.T, parts ...part) []byte {
 	return buf.Bytes()
 }
 
-// rels 是部件 name 的关系文件；targets 依次是关系类型和目标，编号从 rId1 起。
+// rels 是部件 name 的关系文件；targets 每项是“关系类型 目标”，编号从 rId1 起。
 func rels(name string, targets ...string) part {
 	b := `<Relationships xmlns="` + pkgRelNS + `">`
-	for i := 0; i < len(targets); i += 2 {
-		b += `<Relationship Id="rId` + string(rune('1'+i/2)) + `" Type="` + relNS + "/" + targets[i] + `" Target="` + targets[i+1] + `"/>`
+	for i, s := range targets {
+		kind, target, _ := strings.Cut(s, " ")
+		b += `<Relationship Id="rId` + strconv.Itoa(i+1) + `" Type="` + relNS + "/" + kind + `" Target="` + target + `"/>`
 	}
 	return part{name: name, body: b + `</Relationships>`}
 }
 
 func sampleDocx(t *testing.T) []byte {
 	const w = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
-	return ooxml(t, rels("_rels/.rels", "officeDocument", "word/document.xml"),
+	return ooxml(t, rels("_rels/.rels", "officeDocument word/document.xml"),
 		part{"word/document.xml", "wordprocessingml.document.main",
 			`<w:document ` + w + `><w:body><w:p><w:r><w:t>` + sampleText + `</w:t></w:r></w:p></w:body></w:document>`})
 }
 
 func sampleXlsx(t *testing.T) []byte {
 	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="` + relNS + `"`
-	return ooxml(t, rels("_rels/.rels", "officeDocument", "xl/workbook.xml"),
-		rels("xl/_rels/workbook.xml.rels", "worksheet", "worksheets/sheet1.xml"),
+	return ooxml(t, rels("_rels/.rels", "officeDocument xl/workbook.xml"),
+		rels("xl/_rels/workbook.xml.rels", "worksheet worksheets/sheet1.xml"),
 		part{"xl/workbook.xml", "spreadsheetml.sheet.main",
 			`<workbook ` + ns + `><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`},
 		part{"xl/worksheets/sheet1.xml", "spreadsheetml.worksheet",
@@ -118,11 +120,11 @@ func samplePptx(t *testing.T) []byte {
 		`<a:fmtScheme name="s"><a:fillStyleLst>` + fill + `</a:fillStyleLst><a:lnStyleLst>` + line + `</a:lnStyleLst><a:effectStyleLst>` +
 		strings.Repeat(`<a:effectStyle><a:effectLst/></a:effectStyle>`, 3) + `</a:effectStyleLst><a:bgFillStyleLst>` + fill +
 		`</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`
-	return ooxml(t, rels("_rels/.rels", "officeDocument", "ppt/presentation.xml"),
-		rels("ppt/_rels/presentation.xml.rels", "slideMaster", "slideMasters/slideMaster1.xml", "slide", "slides/slide1.xml", "theme", "theme/theme1.xml"),
-		rels("ppt/slideMasters/_rels/slideMaster1.xml.rels", "slideLayout", "../slideLayouts/slideLayout1.xml", "theme", "../theme/theme1.xml"),
-		rels("ppt/slideLayouts/_rels/slideLayout1.xml.rels", "slideMaster", "../slideMasters/slideMaster1.xml"),
-		rels("ppt/slides/_rels/slide1.xml.rels", "slideLayout", "../slideLayouts/slideLayout1.xml"),
+	return ooxml(t, rels("_rels/.rels", "officeDocument ppt/presentation.xml"),
+		rels("ppt/_rels/presentation.xml.rels", "slideMaster slideMasters/slideMaster1.xml", "slide slides/slide1.xml", "theme theme/theme1.xml"),
+		rels("ppt/slideMasters/_rels/slideMaster1.xml.rels", "slideLayout ../slideLayouts/slideLayout1.xml", "theme ../theme/theme1.xml"),
+		rels("ppt/slideLayouts/_rels/slideLayout1.xml.rels", "slideMaster ../slideMasters/slideMaster1.xml"),
+		rels("ppt/slides/_rels/slide1.xml.rels", "slideLayout ../slideLayouts/slideLayout1.xml"),
 		part{"ppt/presentation.xml", "presentationml.presentation.main", `<p:presentation ` + ns + `><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` +
 			`<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`},
 		part{"ppt/theme/theme1.xml", "theme", theme},
@@ -222,7 +224,7 @@ func checkPackage(t *testing.T, name string, data []byte) {
 		d := xml.NewDecoder(r)
 		for {
 			tok, err := d.Token()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			} else if err != nil {
 				t.Fatalf("%s 的 %s：%v", name, f.Name, err)
