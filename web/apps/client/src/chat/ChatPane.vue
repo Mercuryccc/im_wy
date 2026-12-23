@@ -18,7 +18,7 @@ import {
   type StoredConversation,
   type StoredMessage,
 } from '@im/core'
-import type { ConvNotice } from '@im/protocol'
+import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
@@ -93,9 +93,11 @@ import GroupInfoPanel from './GroupInfoPanel.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
 import RecordDialog from './RecordDialog.vue'
+import SelectBar from './SelectBar.vue'
 import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
+import { useSelection } from './select'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
@@ -466,7 +468,7 @@ function openRecord(vm: MessageVM): void {
   if (msg && vm.record) record.value = { title: vm.record.title, content: msg.content }
 }
 
-// ---- 转发 ----
+// ---- 转发、多选 ----
 
 const forwarding = shallowRef<{ msgIds: string[]; mode: 'each' | 'merged'; title: string; brief: string }>()
 
@@ -478,6 +480,36 @@ function forwardOne(vm: MessageVM): void {
   forwarding.value = { msgIds: [vm.key], mode: merged ? 'merged' : 'each', title: '转发', brief: merged ? `${brief}（以聊天记录的形式转发）` : brief }
 }
 
+const selection = useSelection(() => rows.value)
+const { active: selecting, keys: selectedKeys, picked, mergedOnly } = selection
+
+function toggleSelect(vm: MessageVM): void {
+  if (!selection.toggle(vm.key)) toast(`一次最多选 ${ConvForwardMaxMsgs} 条`, 'warn')
+}
+
+function forwardPicked(mode: 'each' | 'merged'): void {
+  const n = picked.value.length
+  if (!n) return
+  forwarding.value = {
+    msgIds: picked.value.map((m) => m.key),
+    mode,
+    title: mode === 'each' ? '逐条转发' : '合并转发',
+    brief: mode === 'each' ? `${n} 条消息，按原来的顺序逐条发出，发送者是你` : `${n} 条消息，合并成一条聊天记录`,
+  }
+}
+
+/** Esc 退出多选；上面开着弹窗时归弹窗。 */
+function onSelectKey(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || forwarding.value || document.querySelector('[aria-modal="true"]')) return
+  e.preventDefault()
+  selection.stop()
+}
+watch(selecting, (on) => {
+  if (on) document.addEventListener('keydown', onSelectKey)
+  else document.removeEventListener('keydown', onSelectKey)
+})
+onBeforeUnmount(() => document.removeEventListener('keydown', onSelectKey))
+
 /** 正在选存到文件库哪里的文件。 */
 const saving = shallowRef<MessageFile>()
 
@@ -487,6 +519,7 @@ watch(convId, () => {
   viewer.value = null
   record.value = undefined
   forwarding.value = undefined
+  selection.stop()
   dragging.value = false
   dragDepth = 0
 })
@@ -656,7 +689,10 @@ function openTransferConv(id: number): void {
               @preview="onPreview"
               @store="(vm) => (saving = vm.file)"
               @open-link="openLink"
-              @pending="pending"
+              :selecting="selecting"
+              :selected="selecting && selectedKeys.has(item.key)"
+              @select="(vm) => selection.start(vm.key)"
+              @toggle="toggleSelect"
               @open-image="openImage"
               @open-record="openRecord"
               @forward="forwardOne"
@@ -683,8 +719,18 @@ function openTransferConv(id: number): void {
         </button>
       </div>
 
+      <SelectBar
+        v-if="selecting"
+        :count="picked.length"
+        :merged-only="mergedOnly"
+        @each="forwardPicked('each')"
+        @merged="forwardPicked('merged')"
+        @cancel="selection.stop()"
+      />
+      <!-- 多选时只是藏起来，没发的草稿还在 -->
       <Composer
         v-if="caps?.canSend"
+        v-show="!selecting"
         ref="composer"
         :members="caps.isGroup ? activeMembers : []"
         :name-of="names.nameOf"
@@ -711,6 +757,7 @@ function openTransferConv(id: number): void {
       />
       <div
         v-else
+        v-show="!selecting"
         class="cmp"
       >
         <div
@@ -827,6 +874,7 @@ function openTransferConv(id: number): void {
       v-if="forwarding"
       :conv-id="convId"
       v-bind="forwarding"
+      @sent="selection.stop()"
       @close="forwarding = undefined"
     />
 
