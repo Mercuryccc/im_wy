@@ -146,7 +146,7 @@
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，当场运行、不经任务队列，服务停着也能用；断裂时退出码为 1。结果也记一条运行记录（`trigger` 为 `imctl`）和一条操作日志（`actor_role` 为 `ops`，`detail` 带 `os_user`、`host`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。
-- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删；出错或按 Ctrl+C 中断时，已经删掉的也写一条 `ops.audit_prune`（`ok` 为 false），所以各条的 `deleted` 加起来就是总共删了多少。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
+- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删；出错、按 Ctrl+C 或 SSH 断开时，已经删掉的也写一条 `ops.audit_prune`（`ok` 为 false）；每一批在一个事务里删，中断的那一批回滚，所以各条的 `deleted` 加起来就是总共删了多少（一条都没删时不写）。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
 
 ### GET /api/v1/audit/chain
 

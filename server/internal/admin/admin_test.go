@@ -116,6 +116,11 @@ func (k kicker) Kick(deviceID, reason, _ string) {
 func (kicker) Close(string, int, string) {}
 func (kicker) Online(string) bool        { return false }
 
+func (e *env) Set(_ context.Context, key, _ string, _ time.Duration) error {
+	e.kv[key] = true
+	return nil
+}
+
 func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
 	first := !e.kv[key]
 	e.kv[key] = true

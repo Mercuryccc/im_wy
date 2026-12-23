@@ -50,7 +50,8 @@ func main() {
 			os.Exit(1)
 		}
 	case "audit":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		// SSH 断开时收到 SIGHUP：清理到一半也要写完操作日志再退出
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		err := auditCmd(ctx, os.Args[2:], os.Stdout)
 		stop()
 		if err != nil {
