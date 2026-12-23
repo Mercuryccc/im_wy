@@ -5,9 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/iotest"
 )
 
 func testDisk(t *testing.T) *Disk {
@@ -194,5 +197,43 @@ func TestSegmentWriterChunks(t *testing.T) {
 	w = newSegmentWriter(new(bytes.Buffer), s, last, last)
 	if _, err := w.Write(data[:SegmentSize+1]); !errors.Is(errors.Join(err, w.Close()), errSegmentLength) {
 		t.Fatalf("超出最后一段应报错，得到 %v", err)
+	}
+}
+
+// PutBlobFrom 不知道长度也能存对；读到一半出错时不留下 blob。
+func TestPutBlobFrom(t *testing.T) {
+	d := testDisk(t)
+	for _, n := range []int{1, SegmentSize - 1, SegmentSize, SegmentSize + 1, 3 * SegmentSize} {
+		data := randBytes(n)
+		id, wrapped, size, err := d.PutBlobFrom(iotest.HalfReader(bytes.NewReader(data)))
+		if err != nil || size != int64(n) {
+			t.Fatalf("%d 字节 = %d, %v", n, size, err)
+		}
+		r, err := d.OpenBlob(id, wrapped, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if _, err := r.Copy(&out, 0, size); err != nil || !bytes.Equal(out.Bytes(), data) {
+			t.Errorf("%d 字节读回来不对：%v", n, err)
+		}
+		_ = r.Close()
+	}
+	files := func() (n int) {
+		_ = filepath.WalkDir(d.dir, func(_ string, e fs.DirEntry, _ error) error {
+			if !e.IsDir() {
+				n++
+			}
+			return nil
+		})
+		return n
+	}
+	before := files()
+	for name, r := range map[string]io.Reader{"空的": bytes.NewReader(nil),
+		"传到一半断开":  io.MultiReader(bytes.NewReader(randBytes(SegmentSize+9)), iotest.ErrReader(io.ErrUnexpectedEOF)),
+		"正好在段尾断开": io.MultiReader(bytes.NewReader(randBytes(SegmentSize)), iotest.ErrReader(io.ErrUnexpectedEOF))} {
+		if _, _, _, err := d.PutBlobFrom(r); err == nil || files() != before {
+			t.Errorf("%s = %v，文件 %d 个，应为 %d 个", name, err, files(), before)
+		}
 	}
 }

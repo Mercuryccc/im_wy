@@ -42,6 +42,10 @@ type Config struct {
 	// DictAddr 是给 Elasticsearch 的 IK 分词插件拉取扩展词典（部门名和人员姓名）的监听地址，环境变量 IM_DICT_ADDR，如 ":8081"；
 	// 不设置时不提供。没有登录校验，只能监听在容器内网，不能映射到宿主机；镜像里的 IK_DICT_URL 指到这里。
 	DictAddr string
+	// GotenbergURL 是 Gotenberg 的地址，例如 http://127.0.0.1:3000，环境变量 IM_GOTENBERG_URL。im-server 和 im-worker 要设成一样；
+	// 不设置时不转换 Office 文件，它们的预览状态是 unsupported，其余功能照常；服务器上必须设置，由 imctl install 生成。
+	// Gotenberg 没有登录校验、收到的是文件明文，只能放在容器内网，不能映射到宿主机。
+	GotenbergURL string
 	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
 	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
 	DataDir string
@@ -76,6 +80,7 @@ func FromEnv() (Config, error) {
 	c.ESURL = os.Getenv("IM_ES_URL")
 	c.ESPassword = os.Getenv("IM_ES_PASSWORD")
 	c.DictAddr = os.Getenv("IM_DICT_ADDR")
+	c.GotenbergURL = os.Getenv("IM_GOTENBERG_URL")
 	if v := os.Getenv("IM_ES_USER"); v != "" {
 		c.ESUser = v
 	}
