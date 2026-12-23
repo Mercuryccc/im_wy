@@ -8,6 +8,8 @@ import LoginPage from '../LoginPage.vue'
 
 const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), api: { me: vi.fn() }, rest: { get: vi.fn() } }))
 vi.mock('../../client', () => ({ adminClient: client }))
+// 这里只测路由和布局，业务页面有自己的测试
+vi.mock('../org/UsersPage.vue', () => ({ default: { render: () => null } }))
 
 const ME = { id: 9, username: 'IT0021', display_name: '王强', roles: [{ role: 'sysadmin' }] }
 
@@ -60,7 +62,7 @@ describe('后台路由和登录', () => {
   })
 
   it('部门管理员：首页是人员与部门，进不了别的页面，不查主备状态', async () => {
-    client.api.me.mockResolvedValue({ ...ME, roles: [{ role: 'dept_admin', dept_id: 3 }] })
+    client.api.me.mockResolvedValue({ ...ME, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
     client.loadSession.mockResolvedValue(undefined)
     const pinia = createPinia()
     setActivePinia(pinia)
