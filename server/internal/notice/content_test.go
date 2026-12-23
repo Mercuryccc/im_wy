@@ -101,8 +101,9 @@ func TestAttach(t *testing.T) {
 	}
 	mine, lib := e.file(t, li, "notice", "a.txt"), e.spaceFile(t, li, "值班安排", "b.txt")
 	for _, id := range []int64{e.file(t, admin, "notice", "c.txt"), e.file(t, li, "chat", "d.txt"), e.spaceFile(t, wang, "私人", "e.txt")} {
-		if _, err := e.svc.check(ctx, p, protocol.NoticeDraftSaveRequest{AttachmentFileIDs: []int64{id}}, false); err == nil ||
-			!strings.Contains(fmt.Sprint(err.(*file.Error).Body.Details), "not_allowed") {
+		var fe *file.Error
+		if _, err := e.svc.check(ctx, p, protocol.NoticeDraftSaveRequest{AttachmentFileIDs: []int64{id}}, false); !errors.As(err, &fe) ||
+			!strings.Contains(fmt.Sprint(fe.Body.Details), "not_allowed") {
 			t.Errorf("文件 %d 不能用作附件：%v", id, err)
 		}
 	}

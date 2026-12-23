@@ -58,7 +58,7 @@ func TestConvert(t *testing.T) {
 	if _, err := convert(ctx, c, "docx", doc); !errors.Is(err, ErrDocument) || !strings.Contains(err.Error(), "password-protected") {
 		t.Errorf("400 = %v", err)
 	}
-	handler = func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "busy", 429) } // 不读完请求体就回应
+	handler = func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "busy", http.StatusTooManyRequests) } // 不读完请求体就回应
 	var se *StatusError
 	if _, err := convert(ctx, c, "docx", doc); err == nil || errors.Is(err, ErrDocument) || errors.Is(err, ErrTimeout) {
 		t.Errorf("429 = %v", err)
@@ -98,7 +98,7 @@ func TestConvertTimeout(t *testing.T) {
 	slow := func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		time.Sleep(60 * time.Millisecond)
-		http.Error(w, "time limit", 503)
+		http.Error(w, "time limit", http.StatusServiceUnavailable)
 	}
 	hang := func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
