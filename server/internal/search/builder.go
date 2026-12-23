@@ -74,11 +74,6 @@ func (b *builder) start(ctx context.Context) error {
 	return nil
 }
 
-func (b *builder) target(ctx context.Context, d document) ([]string, error) {
-	name, err := b.index(ctx, b.f.period(d.at))
-	return []string{name}, err
-}
-
 // index 返回月份 period 的新索引，没有就建；写的时候不刷新，写完再改回来，快一些。
 func (b *builder) index(ctx context.Context, period string) (string, error) {
 	b.mu.Lock()
