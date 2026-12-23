@@ -42,6 +42,7 @@ import (
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/settings"
 	"im/server/internal/space"
 	"im/server/internal/stub"
 	"im/server/internal/task"
@@ -157,6 +158,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		} else {
 			slog.Warn("没有设置 IM_ES_URL（Elasticsearch 地址），搜索功能关闭")
 		}
+		params := settings.New(db) // 后台的系统参数
 		disk, err := file.OpenDisk(cfg.DataDir)
 		if err != nil {
 			return err
@@ -169,13 +171,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 		var orgSvc *org.Service
 		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw,
 			Org: func(ctx context.Context) (*org.Snapshot, error) { return orgSvc.Snapshot(ctx) }})
-		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
+		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Settings: params, Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
 		go caSvc.Run(ctx)
 		login.OnConnected = caSvc.Connected
 		authStore := auth.NewMySQLStore(db)
 		authStore.SetCerts(caSvc)
-		authSvc := auth.New(auth.Config{Store: authStore, Notifier: gw, Departments: orgSvc.Departments(),
+		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
 		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw}

@@ -7,6 +7,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -133,6 +134,7 @@ type Querier interface {
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
 	GetSessionDevice(ctx context.Context, id []byte) (GetSessionDeviceRow, error)
+	GetSetting(ctx context.Context, name string) (json.RawMessage, error)
 	GetSpace(ctx context.Context, id int64) (Space, error)
 	// 文件库的目录项（server/internal/space）。
 	GetSpaceEntry(ctx context.Context, arg GetSpaceEntryParams) (SpaceEntry, error)
@@ -209,6 +211,8 @@ type Querier interface {
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockPreview(ctx context.Context, id []byte) (sql.NullString, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
+	// 在事务里读出并锁住一组设置，同时保存的两次修改因此依次进行，日志里的旧值才准。
+	LockSetting(ctx context.Context, name string) (json.RawMessage, error)
 	// 锁住空间到事务结束：改空间内容、共享、成员权限和容量的操作都先拿它。
 	LockSpace(ctx context.Context, id int64) (Space, error)
 	// 锁住本人的全部收藏（加入、排序时），按当前顺序。
@@ -302,6 +306,7 @@ type Querier interface {
 	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt64) error
+	PutSetting(ctx context.Context, arg PutSettingParams) error
 	// 新增共享，或改已有共享的权限；改权限不改共享时间。
 	PutSpaceShare(ctx context.Context, arg PutSpaceShareParams) error
 	// 本人被设为只读的空间。
