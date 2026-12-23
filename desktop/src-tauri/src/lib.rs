@@ -7,6 +7,7 @@
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
 //! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），右下角提醒、任务栏闪烁和未读角标（notify），
 //! 开机自启（autostart）。
+//! 「桌面端适配与兼容性」：窗口大小跟着屏幕和系统缩放走（fit）。
 //! 「工作台 · 工作台页」：用系统默认浏览器打开接入系统（external）。
 
 pub mod plugins;
@@ -23,6 +24,7 @@ pub fn run() {
         .manage(plugins::p2p::commands::P2p::default())
         .manage(plugins::tray::TrayState::default())
         .manage(plugins::notify::NotifyState::default())
+        .manage(plugins::fit::FitState::default())
         .setup(|app| {
             // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
             let main = app
@@ -33,11 +35,18 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .cloned()
                 .ok_or("配置里没有主窗口")?;
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
-                // 开机自动启动时只在托盘里，不弹出主窗口
-                .visible(!plugins::autostart::launched_at_boot())
+            let main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+                // 先按屏幕调好大小再显示，免得闪一下
+                .visible(false)
                 .on_download(plugins::download::on_download)
                 .build()?;
+            if let Err(e) = plugins::fit::apply(&main, true, false) {
+                log::warn!("按屏幕调整窗口大小失败：{e}");
+            }
+            // 开机自动启动时只在托盘里，不弹出主窗口
+            if !plugins::autostart::launched_at_boot() {
+                main.show()?;
+            }
             // 组合键由主窗口按个人设置调 hotkeys_set 注册；线程起不来时只是没有全局快捷键
             match plugins::hotkey::start(app.handle().clone()) {
                 Ok(hotkeys) => {
