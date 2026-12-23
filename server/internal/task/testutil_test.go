@@ -151,13 +151,16 @@ func startWorker(t *testing.T, w *Worker) (stop func()) {
 	return stop
 }
 
-// publishAll 把 outbox 里的任务都投递出去。
+// publishAll 把 outbox 里的任务都投递出去；一次最多投 publishBatch 个，和 Publisher.Run 一样接着投。
 func (e *env) publishAll(t *testing.T) {
 	t.Helper()
 	p := NewPublisher(e.db, e.conn, e.topo, nil)
 	defer p.closeChannel()
-	if _, err := p.publishPending(context.Background()); err != nil {
-		t.Fatal(err)
+	for n := publishBatch; n == publishBatch; {
+		var err error
+		if n, err = p.publishPending(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if n := e.outboxCount(t); n != 0 {
 		t.Fatalf("outbox 还有 %d 条", n)
