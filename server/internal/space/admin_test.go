@@ -144,6 +144,19 @@ func TestDeleteSpace(t *testing.T) {
 	}
 }
 
+// 部门的成员或管理员变化后，只通知建过空间的部门。
+func TestDeptsChanged(t *testing.T) {
+	e := newEnv(t)
+	id := e.spaceID(t, zhang, protocol.SpaceListQuery{DeptID: 3})
+	e.pushes = nil
+	e.svc.DeptsChanged(context.Background(), []int64{3, 99}, []int64{zhang})
+	e.svc.DeptsChanged(context.Background(), nil, []int64{zhang})
+	if len(e.pushes) != 1 || !slices.Equal(e.pushes[0].users, []int64{zhang}) ||
+		e.pushes[0].d != (protocol.SpaceUpdatedEvent{Kind: protocol.EventSpaceUpdated, SpaceID: id}) {
+		t.Errorf("推送 = %+v", e.pushes)
+	}
+}
+
 func TestGroupChanged(t *testing.T) {
 	e := newEnv(t)
 	conv, other := e.group(t, "项目周会", wang, qian), e.group(t, "没开群空间", wang, qian)

@@ -2,6 +2,8 @@ package im
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -203,13 +205,14 @@ type OwnerTransfer struct {
 
 // TransferOwnedGroups 是账号停用时的群主转让（docs/api/http/convs.md「账号停用时的群主转让」），内部服务，由停用账号的
 // 操作在账号停用后调用：userID 担任群主的每个群，转给入群最早、没有停用的群管理员，没有时转给入群最早、没有停用的
-// 普通成员，都没有时不转。每个群一个事务，生成一条 actor_id 为 0 的 owner_transferred。返回转让了的群，供停用操作写日志。
-func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) ([]OwnerTransfer, error) {
+// 普通成员，都没有时不转。每个群一个事务，生成一条 actor_id 为 0 的 owner_transferred。返回转让了的群 done 和没有转让的群 left，
+// 供停用操作写日志；有的群出错时继续转其他群，出错的算在 left 里，错误最后一起返回。
+func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done []OwnerTransfer, left []int64, err error) {
 	ids, err := s.store.OwnedGroups(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []OwnerTransfer
+	var errs []error
 	for _, convID := range ids {
 		now, to := s.now(), int64(0)
 		msgs, err := s.store.InGroupTx(ctx, convID, s.stamp, func(t *GroupTx) error {
@@ -237,12 +240,16 @@ func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) ([]Owne
 			return transfer(t, now, 0, userID, to)
 		})
 		if err != nil {
-			return out, err
+			errs = append(errs, fmt.Errorf("群 %d：%w", convID, err))
+			left = append(left, convID)
+			continue
 		}
 		s.pushEvents(ctx, convID, msgs)
 		if to != 0 {
-			out = append(out, OwnerTransfer{ConvID: convID, NewOwner: to})
+			done = append(done, OwnerTransfer{ConvID: convID, NewOwner: to})
+		} else {
+			left = append(left, convID)
 		}
 	}
-	return out, nil
+	return done, left, errors.Join(errs...)
 }

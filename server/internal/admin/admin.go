@@ -15,6 +15,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/im"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
@@ -33,6 +34,22 @@ type Notifier interface {
 // Accounts 是账号模块提供的操作，由 auth.Service 实现。
 type Accounts interface {
 	HashPassword(password string) (string, error)
+	// ForceLogout 在事务 q 里让账号的全部终端（deviceID 不为空时只有这一个）下线，提交后调用返回值的 Done。
+	ForceLogout(ctx context.Context, q *db.Queries, userID int64, deviceID, reason string) (*auth.ForcedLogout, error)
+}
+
+// Groups 是会话模块提供的操作，由 im.Service 实现。
+type Groups interface {
+	// TransferOwnedGroups 在账号停用后转让他担任群主的群，返回转让了的群和没有其他可用成员、没有转让的群。
+	TransferOwnedGroups(ctx context.Context, userID int64) (done []im.OwnerTransfer, left []int64, err error)
+}
+
+// Spaces 是文件库提供的操作，由 space.Service 实现。
+type Spaces interface {
+	// UserDisabled 在账号停用后删除他发出的共享和别人共享给他的共享。
+	UserDisabled(ctx context.Context, userID int64) error
+	// DeptsChanged 在部门的成员或管理员变化后，把这些部门空间的 space_updated 推给 users。
+	DeptsChanged(ctx context.Context, deptIDs, users []int64)
 }
 
 // KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
@@ -40,12 +57,14 @@ type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
-// Config 是 Service 的依赖；DB、Org、Notifier、Accounts、Settings 必填。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
+// Config 是 Service 的依赖；从 DB 到 Settings 必填。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB       *sql.DB
 	Org      Org
 	Notifier Notifier
 	Accounts Accounts
+	Groups   Groups
+	Spaces   Spaces
 	Settings *settings.Service
 	KV       KV
 	Auditor  auth.Auditor
@@ -60,6 +79,8 @@ type Service struct {
 	org      Org
 	notifier Notifier
 	accounts Accounts
+	groups   Groups
+	spaces   Spaces
 	settings *settings.Service
 	kv       KV
 	auditor  auth.Auditor
@@ -70,7 +91,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, accounts: cfg.Accounts,
-		settings: cfg.Settings, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}

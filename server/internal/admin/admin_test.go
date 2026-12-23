@@ -17,6 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/gateway"
+	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -45,6 +47,9 @@ type env struct {
 	r      http.Handler
 	now    time.Time
 	auth   *auth.Service
+	im     *im.Service
+	spaces []string // 收到的文件库通知
+	kicks  []string // 踢下线：“终端 原因”
 	audits []auth.AuditEntry
 	orgN   int // 收到几次 org_changed
 	kv     map[string]bool
@@ -53,6 +58,26 @@ type env struct {
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
 
 func (e *env) OrgChanged(context.Context) { e.orgN++ }
+
+func (e *env) UserDisabled(_ context.Context, userID int64) error {
+	e.spaces = append(e.spaces, fmt.Sprint("disabled ", userID))
+	return nil
+}
+
+func (e *env) DeptsChanged(_ context.Context, depts, users []int64) {
+	depts = slices.Clone(depts)
+	slices.Sort(depts)
+	e.spaces = append(e.spaces, fmt.Sprint(slices.Compact(depts), users))
+}
+
+func (e *env) Push([]int64, string, any, *gateway.Conn) int        { return 0 }
+func (e *env) PushWatchers(int64, string, func(int64) (any, bool)) {}
+
+type kicker struct{ e *env }
+
+func (k kicker) Kick(deviceID, reason, _ string) { k.e.kicks = append(k.e.kicks, deviceID+" "+reason) }
+func (kicker) Close(string, int, string)         {}
+func (kicker) Online(string) bool                { return false }
 
 func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
 	first := !e.kv[key]
@@ -92,8 +117,10 @@ func newEnv(t *testing.T) *env {
 	params := settings.New(e.conn)
 	e.org = org.New(org.Config{Store: org.NewMySQLStore(e.conn), Settings: params})
 	now := func() time.Time { return e.now }
-	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
-	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Accounts: e.auth, Settings: params, KV: e, Auditor: e, Now: now})
+	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Notifier: kicker{e},
+		Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
+	e.im = im.New(im.Config{Store: im.NewStore(e.conn), Directory: im.OrgDirectory{Org: e.org}, Pusher: e, Now: now})
+	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, KV: e, Auditor: e, Now: now})
 	gin.SetMode(gin.TestMode)
 	e.h = NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)

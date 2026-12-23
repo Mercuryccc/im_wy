@@ -81,6 +81,7 @@ type Querier interface {
 	DeleteUpload(ctx context.Context, id []byte) error
 	DeleteUserDepartments(ctx context.Context, userID int64) error
 	DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) error
+	DeleteUserRoles(ctx context.Context, userID int64) error
 	DeleteVersionsOfSpace(ctx context.Context, spaceID int64) error
 	// 这些部门的部门管理员。
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
@@ -391,6 +392,7 @@ type Querier interface {
 	SetThumb(ctx context.Context, arg SetThumbParams) error
 	// 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。
 	SetUploadStatus(ctx context.Context, arg SetUploadStatusParams) error
+	SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) error
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error

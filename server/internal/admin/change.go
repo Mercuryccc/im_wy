@@ -22,6 +22,8 @@ type change struct {
 	now  time.Time
 	seq  int64 // 这个事务取到的组织变更序号；还没取时为 0
 	logs []entry
+
+	moved map[int64][]int64 // 所属部门有变化的人 → 涉及的部门和各级上级
 }
 
 // change 执行 fn 并提交；fn 返回错误时全部不生效。提交后写 fn 记下的操作日志，组织数据有变化时通知在线终端。
@@ -54,6 +56,9 @@ func (s *Service) change(ctx context.Context, actor *Actor, n need, fn func(x *c
 	}
 	if x.seq != 0 {
 		s.notifier.OrgChanged(ctx)
+	}
+	for user, depts := range x.moved {
+		s.spaces.DeptsChanged(ctx, depts, []int64{user})
 	}
 	return nil
 }
@@ -166,8 +171,16 @@ func (x *change) setDepts(ctx context.Context, userID int64, before, after []pro
 		}
 		touched = append(touched, m.DeptID)
 	}
+	for _, d := range touched {
+		if x.moved == nil {
+			x.moved = map[int64][]int64{}
+		}
+		x.moved[userID] = append(x.moved[userID], x.a.snap.Ancestors(d)...) // 部门空间的成员含下级部门的人
+	}
 	return x.a.snap.TouchDepts(ctx, x.q, seq, touched)
 }
+
+func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: !t.IsZero()} }
 
 func nullString(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
 

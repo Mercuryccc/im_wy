@@ -138,10 +138,10 @@ func TestTransferOwnedGroups(t *testing.T) {
 	e.dir.disabled[5] = true
 	e.dir.disabled[7] = true
 	e.push.pushes = nil
-	out, err := e.svc.TransferOwnedGroups(ctx, 5)
+	out, left, err := e.svc.TransferOwnedGroups(ctx, 5)
 	// a：群管理员 7 已停用，转给 8；b：没有群管理员，转给入群最早的普通成员 9；solo：没有可用的人，不转。
-	if err != nil || !slices.Equal(out, []OwnerTransfer{{ConvID: a, NewOwner: 8}, {ConvID: b, NewOwner: 9}}) {
-		t.Fatalf("out = %+v %v", out, err)
+	if err != nil || !slices.Equal(out, []OwnerTransfer{{ConvID: a, NewOwner: 8}, {ConvID: b, NewOwner: 9}}) || !slices.Equal(left, []int64{solo}) {
+		t.Fatalf("out = %+v %v %v", out, left, err)
 	}
 	evs, _ := events(t, e.push.pushes)
 	if len(evs) != 2 || evs[0].Event != protocol.SysEventOwnerTransferred || evs[0].ActorID != 0 || !slices.Equal(evs[0].UserIDs, []int64{8}) {
@@ -154,7 +154,7 @@ func TestTransferOwnedGroups(t *testing.T) {
 	if c, _ := e.svc.Conv(ctx, 5, solo); c.Role != protocol.ConvRoleOwner {
 		t.Errorf("solo = %+v", c)
 	}
-	if out, err := e.svc.TransferOwnedGroups(ctx, 5); err != nil || len(out) != 0 { // 只剩 solo，仍然没人可转
+	if out, left, err := e.svc.TransferOwnedGroups(ctx, 5); err != nil || len(out) != 0 || len(left) != 1 { // 只剩 solo，仍然没人可转
 		t.Errorf("again = %+v %v", out, err)
 	}
 }
