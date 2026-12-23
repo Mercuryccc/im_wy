@@ -133,6 +133,8 @@ const FILE_RETRY_MS = [5_000, 15_000, 60_000, 300_000, 900_000]
 const FILES_KEY = 'files.missing'
 /** 后台拉齐没成功的会话隔多久再试；都不成就等下次上线或打开会话。 */
 const LATE_RETRY_MS = [5_000, 30_000]
+/** 对账没成功、连接还在时隔多久再对账，一直试到成功：对账不成，整个客户端都是旧的，排队的消息也不发。 */
+const RECONCILE_RETRY_MS = [5_000, 10_000, 20_000, 40_000, 60_000]
 /** 最多记这么多条，多了丢掉最早的。 */
 const MAX_MISSING = 200
 
@@ -202,6 +204,8 @@ export class SyncEngine {
   private reconciling: Promise<void> | undefined
   /** 对账的轮次：断线时上一次可能还在写库，重连后新的一次开始，旧的就停下。 */
   private reconcileRound = 0
+  private reconcileTries = 0
+  private reconcileTimer?: ReturnType<typeof setTimeout>
   /** 拉取中的会话（防止重复补拉）：后来的等同一次的结果，那次失败它也失败。断线后不再算数。 */
   private readonly filling = new Map<number, Promise<void>>()
   /** 缺口期间提前到达的消息。 */
@@ -290,6 +294,7 @@ export class SyncEngine {
           // 响应已经收到、还在写库的对账和拉取不会因断线而失败：重连后不能当成新的一次，断线期间的它们没有
           this.reconciling = undefined
           this.filling.clear()
+          this.stopReconcileRetry()
         }
         if (up && !wasUp) void this.reconcile()
       }),
@@ -336,6 +341,7 @@ export class SyncEngine {
     if (this.fileTimer) clearTimeout(this.fileTimer)
     this.fileTimer = undefined
     this.stopLate()
+    this.stopReconcileRetry()
     this.filling.clear()
     this.openedConvId = 0
     this.reconciling = undefined
@@ -374,6 +380,8 @@ export class SyncEngine {
   /** 认证成功后对账：sync.convs 替换会话资料 → 冲洗发送队列 → 补齐打开的会话。 */
   async reconcile(): Promise<void> {
     if (this.reconciling) return this.reconciling
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer)
+    this.reconcileTimer = undefined
     const round = ++this.reconcileRound
     const live = () => round === this.reconcileRound // 退出登录、重连后又开始一次：这一次停下
     this.reconciling = (async () => {
@@ -397,6 +405,7 @@ export class SyncEngine {
           out.list()
         })
         if (!live() || !this.outboxOnline()) return // 写的时候断线了：余下的由重连后那一次做
+        this.reconcileTries = 0
         this.flushOutbox()
         this.refetchSoon()
         // 补拉中又断线：重连后再对账、再补
@@ -406,12 +415,26 @@ export class SyncEngine {
         this.stopLate()
         void this.fillLate(late, this.lateRound)
       } catch {
-        // 对账失败：连接状态变化后会再触发
+        // 断线的由重连后那一次做；连接还在的（服务端刚恢复时忙，出错或超时）没有别人会再触发，隔一会自己再来
+        if (live() && this.outboxOnline()) this.reconcileLater()
       } finally {
         if (live()) this.reconciling = undefined
       }
     })()
     return this.reconciling
+  }
+
+  /** 间隔逐次加长，再随机加上最多一半：服务端恢复时免得所有终端同时再来。 */
+  private reconcileLater(): void {
+    const base = RECONCILE_RETRY_MS[Math.min(this.reconcileTries, RECONCILE_RETRY_MS.length - 1)]!
+    this.reconcileTries += 1
+    this.reconcileTimer = setTimeout(() => void this.reconcile(), base * (1 + (this.options.random ?? Math.random)() / 2))
+  }
+
+  private stopReconcileRetry(): void {
+    this.reconcileTries = 0
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer)
+    this.reconcileTimer = undefined
   }
 
   /** 服务端给的最后一条是补传的：它的时间可能比前面的都早，拉齐以后才知道哪条最晚。 */
@@ -494,8 +517,22 @@ export class SyncEngine {
     const localMax = await this.store.getLocalMaxSeq(convId)
     // 本地有消息：已是最新就不拉，否则从 local_max 补缺口
     if (conv && localMax !== undefined && localMax >= conv.max_seq) return
-    // 本地还没有消息：浏览器端只拉最近一页（桌面端预取逻辑在 im-desktop-store）
-    await this.pullMessages(convId, localMax ?? this.latestPageStart(conv))
+    await this.pullMessages(convId, localMax ?? (await this.startSeq(convId, conv)))
+  }
+
+  /**
+   * 本地还没有消息的会话从最近一页开始拉。推送、打开、后台拉取用同一个起点，并在拉之前就记进 local_max_seq：
+   * 各从各的位置开始，或第一页写到一半退出、下次换了起点，中间那段就再也没有人去拉。更早的由上翻历史去取。
+   */
+  private async startSeq(convId: number, conv: StoredConversation | undefined): Promise<number> {
+    let start = this.latestPageStart(conv)
+    if (!conv) return start
+    await this.exclusive(async () => {
+      const known = await this.store.getLocalMaxSeq(convId)
+      if (known === undefined) await this.store.setLocalMaxSeq(convId, start)
+      else start = known
+    })
+    return start
   }
 
   /** 本地没有消息时从哪个序号之后拉：最近一页，不早于加入时的序号。 */
@@ -508,8 +545,9 @@ export class SyncEngine {
    * 推送比响应晚到的）先补拉：直接跳过去的话，它们再到时会被当成重复推送丢掉。
    */
   private async advanceAfterSend(conv: StoredConversation | undefined, convId: number, seq: number): Promise<void> {
-    const localMax = (await this.store.getLocalMaxSeq(convId)) ?? this.latestPageStart(conv)
-    if (conv && seq > localMax + 1) {
+    const known = await this.store.getLocalMaxSeq(convId)
+    const localMax = known ?? (conv ? await this.startSeq(convId, conv) : seq - 1)
+    if (seq > localMax + 1) {
       // 补拉失败时 local_max_seq 不动，下一次推送或打开会话再补
       this.pullMessages(convId, localMax).catch(() => {})
       return
@@ -661,7 +699,7 @@ export class SyncEngine {
       if (!conv) return
     }
 
-    const localMax = (await this.store.getLocalMaxSeq(msg.conv_id)) ?? conv.joined_seq ?? 0
+    const localMax = (await this.store.getLocalMaxSeq(msg.conv_id)) ?? (await this.startSeq(msg.conv_id, conv))
     if (msg.seq !== undefined && msg.seq > localMax + 1) {
       // 缺口：先缓存这条，从 local_max 补拉
       const list = this.early.get(msg.conv_id) ?? []
@@ -771,6 +809,7 @@ export class SyncEngine {
   }
 
   private async storeMessage(msg: StoredMessage, out = this.notify): Promise<void> {
+    const gen = this.gen // 读的途中退出登录了：清空以后不能再写进去
     // system 的 recall：把原消息替换为撤回提示（撤回人是事件里的 actor，system 消息的 sender_id 恒为 0）
     if (msg.kind === 'system') {
       const content = msg.content as SystemContent | undefined
@@ -780,13 +819,14 @@ export class SyncEngine {
       }
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
+    if (gen !== this.gen) return
     await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: archivedP2P(known.p2p, msg) } : msg)
     if (msg.seq !== undefined && (known?.p2p?.saving || known?.p2p?.stale)) this.direct?.archived?.(known)
     this.hlc.observe(msg.hlc)
     await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
     if (msg.seq !== undefined) {
       const conv = await this.store.getConversation(msg.conv_id)
-      if (conv) {
+      if (conv && gen === this.gen) {
         const update: ConversationPatch = { id: msg.conv_id, max_seq: Math.max(conv.max_seq, msg.seq) }
         // 补拉到的旧消息不盖掉更新的；补传的降级消息序号大、时间早，本机没补传的直连消息没有序号，这两种按时间比
         const last = lastMessageOf(conv)
@@ -997,7 +1037,7 @@ export class SyncEngine {
 
   /** 从本地最大序号补拉一个会话（补传后取回服务端的内容和别人补传的消息）。 */
   async catchUp(convId: number): Promise<void> {
-    const after = (await this.store.getLocalMaxSeq(convId)) ?? this.latestPageStart(await this.store.getConversation(convId))
+    const after = (await this.store.getLocalMaxSeq(convId)) ?? (await this.startSeq(convId, await this.store.getConversation(convId)))
     await this.pullMessages(convId, after)
   }
 
