@@ -250,6 +250,7 @@ async function copy(): Promise<void> {
                 target="_blank"
                 rel="noopener noreferrer"
                 @click="emit('openLink', $event, seg.href)"
+                @auxclick="emit('openLink', $event, seg.href)"
               >{{ seg.text }}</a>
               <span
                 v-else-if="seg.type === 'mention'"
@@ -649,6 +650,7 @@ async function copy(): Promise<void> {
                 target="_blank"
                 rel="noopener noreferrer"
                 @click="emit('openLink', $event, seg.href)"
+                @auxclick="emit('openLink', $event, seg.href)"
               >{{ seg.text }}</a>
               <span
                 v-else-if="seg.type === 'mention'"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** PDF 的一页：出现时才画，离开就停下并释放画布。缩略图也用它，不带文字和链接。 */
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { onExternalClick } from '../desktop/external'
 import { pixelRatio, type Size } from './layout'
 import { AnnotationMode, TextLayer, pageLinks, type PDFDocumentProxy, type PDFPageProxy, type PdfLink } from './pdf'
 
@@ -111,6 +112,8 @@ onBeforeUnmount(() => {
           :aria-label="l.href"
           target="_blank"
           rel="noopener noreferrer"
+          @click="onExternalClick($event, l.href)"
+          @auxclick="onExternalClick($event, l.href)"
         />
         <button
           v-else

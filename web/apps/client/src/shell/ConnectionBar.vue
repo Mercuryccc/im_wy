@@ -9,6 +9,7 @@ import { computed } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
 import { im } from '../client'
 import { isDesktop } from '../desktop/bridge'
+import { onExternalClick } from '../desktop/external'
 import { connection } from '../im/session'
 import { upgradeInfo } from '../im/upgrade'
 
@@ -48,6 +49,8 @@ function reloadPage(): void {
         :href="upgradeInfo.download_url"
         target="_blank"
         rel="noopener noreferrer"
+        @click="onExternalClick($event, upgradeInfo.download_url)"
+        @auxclick="onExternalClick($event, upgradeInfo.download_url)"
       >{{ upgradeInfo.download_url }}</a></span>
     </template>
     <template v-else>

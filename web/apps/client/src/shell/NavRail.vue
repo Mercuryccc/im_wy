@@ -10,6 +10,7 @@ import { WorkbenchBuiltinAI } from '@im/protocol'
 import type { IconName } from '../components/icons'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { onExternalClick } from '../desktop/external'
 import { toast } from '../im/notify'
 import { unreadCount } from '../notices/state'
 import { openBuiltin } from '../workbench/open'
@@ -116,6 +117,8 @@ function onItem(item: RailItem): void {
       target="_blank"
       rel="noopener"
       title="在新窗口打开管理后台"
+      @click="onExternalClick($event, ADMIN_URL)"
+      @auxclick="onExternalClick($event, ADMIN_URL)"
     >
       <ImIcon
         name="sliders"

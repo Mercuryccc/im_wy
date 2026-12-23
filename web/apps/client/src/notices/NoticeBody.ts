@@ -14,6 +14,6 @@ export default defineComponent({
       const href = a?.getAttribute('href')
       if (href) openLink(e, href)
     }
-    return () => h('div', { class: 'abody', onClick }, nodes.value())
+    return () => h('div', { class: 'abody', onClick, onAuxclick: onClick }, nodes.value())
   },
 })
