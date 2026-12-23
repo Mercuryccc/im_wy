@@ -14,3 +14,11 @@ body {
 * {
   box-sizing: border-box;
 }
+
+/* 浏览器自己画的控件（滚动条、下拉列表、日期选择、勾选框）跟着主题走 */
+[data-theme='light'] {
+  color-scheme: light;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+}

@@ -1,0 +1,52 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createAdminRouter } from '../../router'
+import { useAuthStore } from '../../auth'
+import LoginPage from '../LoginPage.vue'
+
+const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), api: { me: vi.fn() } }))
+vi.mock('../../client', () => ({ adminClient: client }))
+
+const ME = { id: 9, username: 'IT0021', display_name: '王强', roles: [{ role: 'sysadmin' }] }
+
+describe('后台路由和登录', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    location.hash = ''
+    client.loadSession.mockReset().mockRejectedValue(new Error('没有会话'))
+    client.login.mockReset().mockResolvedValue('ok')
+    client.api.me.mockReset().mockResolvedValue(ME)
+  })
+
+  it('没有登录：打开任何页面都到登录页，地址在 # 后面', async () => {
+    const router = createAdminRouter()
+    await router.push('/overview')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(location.hash).toBe('#/login')
+  })
+
+  it('登录成功：进入首页，不再重新加载会话', async () => {
+    const router = createAdminRouter()
+    await router.push('/login')
+    const page = mount(LoginPage, { global: { plugins: [router] } })
+    await page.get('input[type=text]').setValue('IT0021')
+    await page.get('input[type=password]').setValue('x')
+    await page.get('button').trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/overview'))
+    expect(client.loadSession).not.toHaveBeenCalled()
+  })
+
+  it('没有后台角色：留在登录页并说明原因', async () => {
+    client.api.me.mockResolvedValue({ ...ME, roles: [] })
+    const router = createAdminRouter()
+    await router.push('/login')
+    const page = mount(LoginPage, { global: { plugins: [router] } })
+    await page.get('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(page.text()).toContain('没有后台管理权限')
+    expect(useAuthStore().hasAdminRole()).toBe(false)
+  })
+})

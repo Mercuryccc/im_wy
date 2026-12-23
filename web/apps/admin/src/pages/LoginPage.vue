@@ -5,12 +5,12 @@
  * （普通用户）提示无权访问。
  */
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ApiError } from '@im/core'
 import { ImAlert } from '@im/ui'
 import { useAuthStore } from '../auth'
 
-const emit = defineEmits<{ 'logged-in': [] }>()
-
+const router = useRouter()
 const auth = useAuthStore()
 const username = ref(localStorage.getItem('im.admin_username') ?? '')
 const password = ref('')
@@ -34,7 +34,7 @@ async function submit(): Promise<void> {
       return
     }
     localStorage.setItem('im.admin_username', username.value.trim())
-    emit('logged-in')
+    await router.replace('/')
   } catch (e) {
     if (!(e instanceof ApiError)) {
       errorMsg.value = '无法连接服务器，请确认内网连接后重试'
@@ -120,5 +120,5 @@ async function submit(): Promise<void> {
 .primary { height: var(--h-lg); border: none; border-radius: var(--r-ctl); background: var(--bl); color: var(--on-bl); font-size: 14px; cursor: pointer; }
 .primary:hover { background: var(--bl-hv); }
 .primary:disabled { opacity: 0.6; cursor: default; }
-.audit { margin: var(--s2) 0 0; color: var(--ink4); font-size: 12px; text-align: center; }
+.audit { margin: var(--s2) 0 0; color: var(--ink3); font-size: 12px; text-align: center; }
 </style>

@@ -26,9 +26,12 @@ defineProps<{ title: string; desc?: string }>()
 </template>
 
 <style scoped>
-.admin-page { padding: var(--s6); display: flex; flex-direction: column; gap: var(--s4); }
+.admin-page { padding: 32px; display: flex; flex-direction: column; gap: var(--s4); }
 .admin-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s4); }
 .admin-page-title { margin: 0; font-size: 18px; }
 .admin-page-desc { margin: 4px 0 0; color: var(--ink3); font-size: 13px; }
 .admin-page-actions { display: flex; gap: var(--s2); align-items: center; }
+@media (min-width: 2400px) {
+  .admin-page { padding: 40px; }
+}
 </style>
