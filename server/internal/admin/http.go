@@ -68,6 +68,8 @@ func (h *Handler) routes() []route {
 		{"POST", "/users/batch", anyAdmin, h.batchUsers},
 		{"GET", "/locked-users", sysOnly, h.lockedUsers},
 		{"GET", "/user-search", anyAdmin, h.searchUsers},
+		{"GET", "/roles", sysOnly, h.listRoles},
+		{"PUT", "/users/:user_id/roles", sysOnly, h.setRoles},
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
 		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
 		{"GET", "/settings/messages", sysOnly, h.messageSettings},

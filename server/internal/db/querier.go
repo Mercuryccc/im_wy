@@ -180,6 +180,7 @@ type Querier interface {
 	// 文件、blob 和上传会话（server/internal/file）。
 	InsertUpload(ctx context.Context, arg InsertUploadParams) error
 	InsertUserDepartment(ctx context.Context, arg InsertUserDepartmentParams) error
+	InsertUserRole(ctx context.Context, arg InsertUserRoleParams) error
 	IsSysadmin(ctx context.Context, userID int64) (bool, error)
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
