@@ -158,7 +158,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		login.Sessions = authSvc
 		spaceSvc := space.New(space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw})
 		fileSvc.SetSpaces(spaceSvc)
-		noticeSvc := notice.New(notice.Config{DB: db, Org: orgSvc})
+		noticeSvc := notice.New(notice.Config{DB: db, Org: orgSvc, Files: fileSvc, Spaces: spaceSvc, KV: kvc})
 		fileSvc.SetNotices(noticeSvc)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc})

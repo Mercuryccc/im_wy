@@ -1,6 +1,7 @@
 package notice
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,9 +15,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
+	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/space"
 )
 
 var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
@@ -35,11 +39,17 @@ const (
 )
 
 type env struct {
-	conn *sql.DB
-	svc  *Service
-	h    http.Handler
-	now  time.Time
+	conn   *sql.DB
+	svc    *Service
+	h      http.Handler
+	now    time.Time
+	disk   *file.Disk
+	files  *file.Service
+	spaces *space.Service
+	audits []auth.AuditEntry
 }
+
+func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
 
 type orgCache struct{ *org.Cache }
 
@@ -69,7 +79,20 @@ func newEnv(t *testing.T) *env {
 		(?, 'sysadmin', 0, ?), (?, 'dept_admin', 3, ?), (?, 'sysadmin', 0, ?)`, li, t0, zhou, t0, admin, t0, admin, t0, root, t0)
 	e.exec(t, "UPDATE departments SET deleted_at = ? WHERE id = 5", t0)
 	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", chen)
-	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Now: func() time.Time { return e.now }})
+	kek, err := file.NewKEK(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.disk, err = file.NewDisk(t.TempDir(), kek); err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return e.now }
+	cache := orgCache{org.NewCache(org.NewMySQLStore(e.conn))}
+	e.files = file.New(file.Config{DB: e.conn, Disk: e.disk, Now: now})
+	e.spaces = space.New(space.Config{DB: e.conn, Files: e.files, Org: cache, Now: now})
+	e.files.SetSpaces(e.spaces)
+	e.svc = New(Config{DB: e.conn, Org: cache, Files: e.files, Spaces: e.spaces, Auditor: e, Now: now})
+	e.files.SetNotices(e.svc)
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
@@ -80,11 +103,14 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-func (e *env) exec(t *testing.T, q string, args ...any) {
+func (e *env) exec(t *testing.T, q string, args ...any) int64 {
 	t.Helper()
-	if _, err := e.conn.ExecContext(context.Background(), q, args...); err != nil {
+	res, err := e.conn.ExecContext(context.Background(), q, args...)
+	if err != nil {
 		t.Fatalf("%s：%v", q, err)
 	}
+	id, _ := res.LastInsertId()
+	return id
 }
 
 // org 改组织数据，并让快照重新载入。

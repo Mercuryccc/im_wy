@@ -24,3 +24,28 @@ FROM files f WHERE f.id = sqlc.arg(id);
 SELECT f.id, f.name, b.size, f.mime, f.source
 FROM files f JOIN blobs b ON b.id = f.blob_id
 WHERE f.id IN (sqlc.slice(ids)) AND f.purpose = 'notice';
+
+-- name: LockNoticeAuthor :exec
+-- 新建草稿时锁住起草人，两台电脑同时存时不会超过份数上限。
+SELECT id FROM users WHERE id = ? FOR UPDATE;
+
+-- name: CountNoticeDrafts :one
+SELECT COUNT(*) FROM announcement_drafts WHERE author_id = ?;
+
+-- name: InsertNoticeDraft :execlastid
+INSERT INTO announcement_drafts (author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: UpdateNoticeDraft :exec
+UPDATE announcement_drafts
+SET title = ?, body = ?, attachments = ?, scope = ?, important = ?, publish_dept_id = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: GetNoticeDraft :one
+SELECT * FROM announcement_drafts WHERE id = ? AND author_id = ?;
+
+-- name: LockNoticeDraft :one
+SELECT * FROM announcement_drafts WHERE id = ? AND author_id = ? FOR UPDATE;
+
+-- name: DeleteNoticeDraft :exec
+DELETE FROM announcement_drafts WHERE id = ?;

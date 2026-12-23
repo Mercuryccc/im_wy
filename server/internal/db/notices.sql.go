@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -59,6 +60,125 @@ func (q *Queries) CopyNoticeFile(ctx context.Context, arg CopyNoticeFileParams) 
 		arg.CreatedAt,
 		arg.ID,
 	)
+}
+
+const countNoticeDrafts = `-- name: CountNoticeDrafts :one
+SELECT COUNT(*) FROM announcement_drafts WHERE author_id = ?
+`
+
+func (q *Queries) CountNoticeDrafts(ctx context.Context, authorID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countNoticeDrafts, authorID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteNoticeDraft = `-- name: DeleteNoticeDraft :exec
+DELETE FROM announcement_drafts WHERE id = ?
+`
+
+func (q *Queries) DeleteNoticeDraft(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteNoticeDraft, id)
+	return err
+}
+
+const getNoticeDraft = `-- name: GetNoticeDraft :one
+SELECT id, author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at FROM announcement_drafts WHERE id = ? AND author_id = ?
+`
+
+type GetNoticeDraftParams struct {
+	ID       int64
+	AuthorID int64
+}
+
+func (q *Queries) GetNoticeDraft(ctx context.Context, arg GetNoticeDraftParams) (AnnouncementDraft, error) {
+	row := q.db.QueryRowContext(ctx, getNoticeDraft, arg.ID, arg.AuthorID)
+	var i AnnouncementDraft
+	err := row.Scan(
+		&i.ID,
+		&i.AuthorID,
+		&i.Title,
+		&i.Body,
+		&i.Attachments,
+		&i.Scope,
+		&i.Important,
+		&i.PublishDeptID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertNoticeDraft = `-- name: InsertNoticeDraft :execlastid
+INSERT INTO announcement_drafts (author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertNoticeDraftParams struct {
+	AuthorID      int64
+	Title         string
+	Body          string
+	Attachments   json.RawMessage
+	Scope         json.RawMessage
+	Important     bool
+	PublishDeptID int64
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+func (q *Queries) InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertNoticeDraft,
+		arg.AuthorID,
+		arg.Title,
+		arg.Body,
+		arg.Attachments,
+		arg.Scope,
+		arg.Important,
+		arg.PublishDeptID,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+const lockNoticeAuthor = `-- name: LockNoticeAuthor :exec
+SELECT id FROM users WHERE id = ? FOR UPDATE
+`
+
+// 新建草稿时锁住起草人，两台电脑同时存时不会超过份数上限。
+func (q *Queries) LockNoticeAuthor(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, lockNoticeAuthor, id)
+	return err
+}
+
+const lockNoticeDraft = `-- name: LockNoticeDraft :one
+SELECT id, author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at FROM announcement_drafts WHERE id = ? AND author_id = ? FOR UPDATE
+`
+
+type LockNoticeDraftParams struct {
+	ID       int64
+	AuthorID int64
+}
+
+func (q *Queries) LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams) (AnnouncementDraft, error) {
+	row := q.db.QueryRowContext(ctx, lockNoticeDraft, arg.ID, arg.AuthorID)
+	var i AnnouncementDraft
+	err := row.Scan(
+		&i.ID,
+		&i.AuthorID,
+		&i.Title,
+		&i.Body,
+		&i.Attachments,
+		&i.Scope,
+		&i.Important,
+		&i.PublishDeptID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const noticeFiles = `-- name: NoticeFiles :many
@@ -132,6 +252,37 @@ func (q *Queries) ReleaseNoticeFiles(ctx context.Context, ids []int64) error {
 		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const updateNoticeDraft = `-- name: UpdateNoticeDraft :exec
+UPDATE announcement_drafts
+SET title = ?, body = ?, attachments = ?, scope = ?, important = ?, publish_dept_id = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateNoticeDraftParams struct {
+	Title         string
+	Body          string
+	Attachments   json.RawMessage
+	Scope         json.RawMessage
+	Important     bool
+	PublishDeptID int64
+	UpdatedAt     time.Time
+	ID            int64
+}
+
+func (q *Queries) UpdateNoticeDraft(ctx context.Context, arg UpdateNoticeDraftParams) error {
+	_, err := q.db.ExecContext(ctx, updateNoticeDraft,
+		arg.Title,
+		arg.Body,
+		arg.Attachments,
+		arg.Scope,
+		arg.Important,
+		arg.PublishDeptID,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	return err
 }
 

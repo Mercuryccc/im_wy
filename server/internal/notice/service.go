@@ -3,10 +3,13 @@ package notice
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/file"
 	"im/server/internal/org"
@@ -18,32 +21,78 @@ type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
 }
 
-// Config 是 Service 的依赖；DB、Org 必填。
+// Files 判断文件能不能用作公告附件，由 file.Service 实现。
+type Files interface {
+	NoticeSource(ctx context.Context, userID, id int64) (fromSpace bool, err error)
+}
+
+// Spaces 返回文件在文件库里的位置，由 space.Service 实现。
+type Spaces interface {
+	Location(ctx context.Context, userID, fileID int64) (string, error)
+}
+
+// KV 是 Redis 里的合并标记，由 kv.Client 实现。
+type KV interface {
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+}
+
+// Config 是 Service 的依赖；DB、Org、Files、Spaces 必填。KV 不填时操作日志不合并，Auditor 不填时操作日志写进服务日志。
 type Config struct {
-	DB  *sql.DB
-	Org Org
-	Now func() time.Time
-	Log *slog.Logger
+	DB      *sql.DB
+	Org     Org
+	Files   Files
+	Spaces  Spaces
+	KV      KV
+	Auditor auth.Auditor
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 // Service 是公告的业务逻辑。
 type Service struct {
-	q     *db.Queries
-	org   Org
-	clock func() time.Time
-	log   *slog.Logger
+	db      *sql.DB
+	q       *db.Queries
+	org     Org
+	files   Files
+	spaces  Spaces
+	kv      KV
+	auditor auth.Auditor
+	clock   func() time.Time
+	log     *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{q: db.New(cfg.DB), org: cfg.Org, clock: cfg.Now, log: cfg.Log}
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, spaces: cfg.Spaces, kv: cfg.KV, auditor: cfg.Auditor,
+		clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	if s.auditor == nil {
+		s.auditor = auth.LogAuditor{Log: s.log}
+	}
 	return s
+}
+
+// inTx 在一个事务里执行 fn；fn 返回错误时回滚。
+func (s *Service) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
+}
+
+// marshal 编码存进 JSON 列的值，都是数字和字符串，不会出错。
+func marshal(v any) json.RawMessage {
+	raw, _ := json.Marshal(v)
+	return raw
 }
 
 // fail 返回业务错误，和文件模块用同一个类型：上传公告附件时由文件模块原样转给客户端。

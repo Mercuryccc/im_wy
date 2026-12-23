@@ -34,6 +34,7 @@ type Querier interface {
 	// 为公告新建一条附件记录，引用同一个 blob：从文件库选的，和已经用在别的公告、草稿里的。
 	CopyNoticeFile(ctx context.Context, arg CopyNoticeFileParams) (sql.Result, error)
 	CountMessages(ctx context.Context) (int64, error)
+	CountNoticeDrafts(ctx context.Context, authorID int64) (int64, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
@@ -51,6 +52,7 @@ type Querier interface {
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
+	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	DeleteSharesInSpace(ctx context.Context, spaceID int64) error
@@ -103,6 +105,7 @@ type Querier interface {
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetMessageByID(ctx context.Context, id []byte) (Message, error)
+	GetNoticeDraft(ctx context.Context, arg GetNoticeDraftParams) (AnnouncementDraft, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
@@ -123,6 +126,7 @@ type Querier interface {
 	InsertGroupSpace(ctx context.Context, arg InsertGroupSpaceParams) (int64, error)
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
+	InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error)
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
 	InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error
@@ -157,6 +161,9 @@ type Querier interface {
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
+	// 新建草稿时锁住起草人，两台电脑同时存时不会超过份数上限。
+	LockNoticeAuthor(ctx context.Context, id int64) error
+	LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams) (AnnouncementDraft, error)
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
@@ -335,6 +342,7 @@ type Querier interface {
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
 	UpdateMemberSettings(ctx context.Context, arg UpdateMemberSettingsParams) error
+	UpdateNoticeDraft(ctx context.Context, arg UpdateNoticeDraftParams) error
 	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error
