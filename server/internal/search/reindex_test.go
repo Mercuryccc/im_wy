@@ -13,11 +13,12 @@ import (
 	"im/server/internal/task"
 )
 
-// runReindex 像 im-worker 那样跑一次重建。
+// runReindex 像 im-worker 那样跑一次重建，运行记录的 ID 是 1。
 func (e *env) runReindex(t *testing.T) (task.Result, error) {
 	t.Helper()
 	e.x.grace = 0
-	return e.in.reindex(context.Background(), &task.JobRun{})
+	e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'search_reindex', 'imctl', 'running', NOW(3), '{}')")
+	return e.in.reindex(context.Background(), task.NewJobRun(e.conn, 1))
 }
 
 // 验收：从 MySQL 能完整重建，旧索引删掉。
@@ -39,6 +40,10 @@ func TestReindex(t *testing.T) {
 	res, err := e.runReindex(t)
 	if err != nil || res.Partial || res.Stats["docs_indexed"] != int64(6) { // 4 条文字、1 条文件消息、1 个文件
 		t.Fatalf("重建 = %+v，%v", res, err)
+	}
+	var pct int
+	if err := e.conn.QueryRow("SELECT progress FROM job_runs WHERE id = 1").Scan(&pct); err != nil || pct != 99 { // 做完时才算 100
+		t.Errorf("进度 = %d，%v", pct, err)
 	}
 	for _, f := range families {
 		l := e.layout(t, f)
