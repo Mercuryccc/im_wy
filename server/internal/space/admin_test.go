@@ -22,6 +22,9 @@ func (e *env) quotas(t *testing.T, query string, limit int) []string {
 			if x.MyPerm != "" {
 				t.Errorf("%s 带了 my_perm", x.Name)
 			}
+			if (x.OwnerUsername != "") != (x.Kind == protocol.SpaceKindPersonal) {
+				t.Errorf("%s 的主人工号 = %q", x.Name, x.OwnerUsername)
+			}
 			out = append(out, fmt.Sprintf("%s %s %d/%d", x.Name, x.State, x.UsedBytes, x.QuotaBytes))
 		}
 		if cursor = resp.NextCursor; cursor == "" {
@@ -33,6 +36,10 @@ func (e *env) quotas(t *testing.T, query string, limit int) []string {
 func TestQuotas(t *testing.T) {
 	e := newEnv(t)
 	dept, mine, his := e.spaceID(t, wang, dept3), e.spaceID(t, wang, personal), e.spaceID(t, qian, personal)
+	var own protocol.Space
+	if e.call(t, wang, "GET", fmt.Sprintf("/%d", mine), "", 200, &own); own.OwnerUsername != "" {
+		t.Errorf("本人看自己的空间也带了工号：%+v", own)
+	}
 	e.putFile(t, wang, dept, 0, "a.txt", "aaaaa")
 	e.putFile(t, wang, mine, 0, "b.txt", "bb")
 	e.putFile(t, qian, his, 0, "c.txt", "cc")

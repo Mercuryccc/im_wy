@@ -32,7 +32,7 @@ func (sp *space) name(snap *org.Snapshot) string {
 	return userRef(snap, sp.OwnerRef).DisplayName + "的个人空间"
 }
 
-// view 是空间对象（spaces.md「空间对象」）；perm 为空时不带 my_perm（系统管理员的容量列表）。
+// view 是空间对象（spaces.md「空间对象」）；perm 为空时是系统管理员的容量列表：不带 my_perm，个人空间带主人的工号。
 func (sp *space) view(snap *org.Snapshot, perm string) protocol.Space {
 	out := protocol.Space{ID: sp.ID, Kind: sp.Kind, Name: sp.name(snap), State: sp.state(snap), MyPerm: perm, QuotaBytes: sp.QuotaBytes,
 		UsedBytes: sp.UsedBytes, CreatedAt: sp.CreatedAt.UTC()}
@@ -48,6 +48,9 @@ func (sp *space) view(snap *org.Snapshot, perm string) protocol.Space {
 	case protocol.SpaceKindPersonal:
 		ref := userRef(snap, sp.OwnerRef)
 		out.Owner, out.MemberCount = &ref, 1
+		if u, ok := snap.User(sp.OwnerRef); ok && perm == "" {
+			out.OwnerUsername = u.Username
+		}
 	}
 	return out
 }

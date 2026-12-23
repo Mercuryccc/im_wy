@@ -33,6 +33,8 @@ describe('消息与文件设置', () => {
   beforeEach(() => {
     reset()
     stored = defaults
+    on('GET /spaces/quotas', () => ({ items: [] }))
+    on('GET /admin/depts', () => ({ items: [] }))
     on('GET /admin/settings/messages', () => ({ settings: stored, defaults }))
     on<AdminMessageSettings>(PUT, (s) => ({ settings: (stored = s), defaults }))
     on('GET /admin/retention/preview', () => ({

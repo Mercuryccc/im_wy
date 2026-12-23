@@ -706,7 +706,7 @@ func TestSpaceQuotasAndDelete(t *testing.T) {
 			t.Fatalf("not sorted by ratio at %d", i)
 		}
 	}
-	if got := quotas("?state=owner_disabled"); len(got) != 1 || got[0].ID != 66 || got[0].Owner.ID != 35 {
+	if got := quotas("?state=owner_disabled"); len(got) != 1 || got[0].ID != 66 || got[0].Owner.ID != 35 || got[0].OwnerUsername == "" {
 		t.Fatalf("owner_disabled = %+v", got)
 	}
 	if got := quotas("?keyword=信息"); len(got) != 1 || got[0].ID != 3 {

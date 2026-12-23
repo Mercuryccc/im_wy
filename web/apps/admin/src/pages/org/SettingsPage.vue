@@ -13,6 +13,7 @@ import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminPage, SegButtons, UnitInput, confirmDanger, failResult, okResult } from '../../components/common'
 import { EXTENSIONS_MAX, LOG_MONTHS_MIN, QUOTA_MAX, SETTING_NAMES, applyPatch, losses, shortened, splitTypes, toForm, typesProblem, type SettingsForm } from './messageSettings'
 import SettingRow from './SettingRow.vue'
+import SpaceList from './SpaceList.vue'
 
 const KEEP = [{ key: false, label: '不清理' }, { key: true, label: '按期限清理' }]
 const TYPE_RULES = [{ key: 'blacklist', label: '禁止列出的' }, { key: 'whitelist', label: '只允许列出的' }]
@@ -222,7 +223,7 @@ function restore(): void {
             />
           </SettingRow>
           <SettingRow
-            v-for="q in [{ key: 'dept', name: '部门空间', desc: '新部门自动建空间时使用' }, { key: 'groupSpace', name: '群空间', desc: '群主开启群空间时使用' }, { key: 'personal', name: '个人空间', desc: '每人第一次使用个人空间时使用' }] as const"
+            v-for="q in [{ key: 'dept', name: '部门空间', desc: '新部门自动建空间时使用，已有的在下面“全部空间”里调整' }, { key: 'groupSpace', name: '群空间', desc: '群主开启群空间时使用' }, { key: 'personal', name: '个人空间', desc: '每人第一次使用个人空间时使用' }] as const"
             :key="q.key"
             :title="`${q.name}默认容量`"
             :desc="q.desc"
@@ -342,6 +343,7 @@ function restore(): void {
         </AdminCard>
       </div>
     </div>
+    <SpaceList />
   </AdminPage>
 </template>
 

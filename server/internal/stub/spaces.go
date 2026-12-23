@@ -910,6 +910,9 @@ func (s *Server) spaceView(sp *spaceRec, u *user) protocol.Space {
 	case protocol.SpaceKindPersonal:
 		o := s.userRef(sp.ownerID)
 		v.Owner, v.MemberCount = &o, 1
+		if m := s.users[sp.ownerID]; m != nil && u == nil { // 系统管理员的容量列表
+			v.OwnerUsername = m.username
+		}
 	}
 	if u != nil {
 		v.MyPerm = s.spacePerm(sp, u)
