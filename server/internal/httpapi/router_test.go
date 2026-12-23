@@ -58,3 +58,18 @@ func TestClientIPIgnoresForwardedFor(t *testing.T) {
 		t.Errorf("ClientIP = %q, want 172.16.0.9", got)
 	}
 }
+
+// 接口的响应默认不缓存（包括错误响应），处理函数可以改；网页等其他路径不加。
+func TestAPIResponsesAreNotCached(t *testing.T) {
+	h := NewRouter(func(r *gin.Engine) {
+		r.GET("/api/v1/x", func(c *gin.Context) { c.Status(http.StatusOK) })
+		r.GET("/api/v1/icon", func(c *gin.Context) { c.Header("Cache-Control", "max-age=60") })
+	})
+	for path, want := range map[string]string{"/api/v1/x": "no-store", "/api/v1/nope": "no-store", "/api/v1/icon": "max-age=60", "/healthz": ""} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s = %q，应为 %q", path, got, want)
+		}
+	}
+}

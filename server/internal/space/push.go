@@ -102,3 +102,14 @@ func (s *Service) audience(ctx context.Context, spaceID int64, dirs []int64) (*s
 	}
 	return sp, users, shared, err
 }
+
+// GroupChanged 实现 im.Spaces：群改名、解散或成员的身份变化后，群开过群空间时推 space_updated 给 users。
+func (s *Service) GroupChanged(ctx context.Context, convID int64, users []int64) {
+	rows, err := s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: protocol.SpaceKindGroup, Refs: []int64{convID}})
+	if err != nil { // 没推到的在客户端下次打开文件库时更新
+		s.log.WarnContext(ctx, "取群空间失败，没有推送 space_updated", "conv_id", convID, "err", err)
+	}
+	for _, sp := range rows {
+		s.pushUpdated(sp.ID, users)
+	}
+}

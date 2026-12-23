@@ -90,6 +90,7 @@
   - `msg`：可以直接展示给用户的中文短句，客户端不解析它；
   - `details`：可选，放展示或处理需要的数据。
 - 开放接口 `/open/v1` 的失败格式不同，为 `{code, msg, request_id}`，见 [open.md](open.md)。
+- 缓存：`/api/` 下的响应默认带 `Cache-Control: no-store`（含错误响应）；能缓存的（头像、应用图标、安装包等）在各自的文档里写明。
 - 未知字段：服务端忽略请求里的未知字段；客户端忽略响应里的未知字段，以便服务端新增字段时不破坏旧客户端。
 
 ### 认证
@@ -247,3 +248,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（共享给我与最近修改） | http/spaces.md、README.md | `GET /api/v1/spaces/recent` 和 `GET /api/v1/spaces/shared-with-me` 有了真实实现；停用账号时删除共享的服务已备好，等后台的停用操作调用。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（空间成员） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/members` 和 `PATCH .../members/{user_id}` 有了真实实现。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（空间容量和删除空间） | http/spaces.md、README.md | `GET /api/v1/spaces/quotas`、`PUT /api/v1/spaces/{space_id}/quota`、`DELETE /api/v1/spaces/{space_id}` 有了真实实现，文件库的接口都已实现。spaces.md 写明删除空间时没登记到目录的上传按无人引用的文件清理。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（群变化的推送和缓存头） | http/spaces.md、http/convs.md、README.md | 群改名、解散和成员变化时，开过群空间的推 `space_updated`；README.md「通用约定」写明 `/api/` 下的响应默认带 `Cache-Control: no-store`，原来只有文件下载和文件库带。字段和协议结构都没有改 |

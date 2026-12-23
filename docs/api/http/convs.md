@@ -861,7 +861,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `PUT`/`DELETE …/admins/{user_id}`：`user_id` 不是正整数时 `fields.user_id` 为 `invalid`；设群管理员时对方已停用为 `disabled`、不在群里为 `not_member`、是群主为 `owner`；取消时对方不是群管理员（含不在群里、是群主）一律返回 204，不生成事件。
 - `POST …/transfer-owner`：`fields.user_id` 依次为 `required`（缺少或不是正整数）、`self`、`disabled`（不存在或已停用）、`not_member`。
 - `POST …/leave`：并发退群、被移出后再退，返回 204，不再生成事件。
-- `POST …/dissolve`：群机器人随群停用、群空间的状态变化，分别由「开放平台与统一认证 · 群机器人」和「公告与文件库 · 公告、文件库与 Office 预览」接上。
+- `POST …/dissolve`：群机器人随群停用由「开放平台与统一认证 · 群机器人」接上。群空间的状态按群的当前状态算，解散后立即生效（[spaces.md](spaces.md#实现说明)）。
 - 账号停用时的群主转让：内部服务 `im.Service.TransferOwnedGroups`，返回转让了的群和新群主，供停用操作写日志；每个群各用一个事务，在停用账号提交之后调用（见「待确认」2）。
 - `POST …/messages/{msg_id}/remind`：
   - 请求体可以不带；`msg_id` 不是 UUIDv7 时回 `not_found`；
