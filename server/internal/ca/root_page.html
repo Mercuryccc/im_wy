@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>下载根证书 - 局域网聊天工作台</title>
+<style>
+/* 页面要能在 80 端口上单独打开：样式都写在这里，不引用别的文件。颜色取自 web/packages/ui 的 tokens.css */
+:root{--frame:#F6F4EF;--card:#FFFEFB;--ln:#E8E4DC;--ink:#1C1B19;--ink2:#5E5A52;--bl:#1F56D8;--bl-hv:#1A49BC;--link:#1F56D8;--code:#F4F1EB;--warn-tx:#B8440F;--warn-bg:#FCEEE4;--warn-ln:#F4D2BD;--focus:rgba(31,86,216,.4)}
+@media (prefers-color-scheme:dark){:root{--frame:#000;--card:#141416;--ln:rgba(255,255,255,.08);--ink:#F2F1EE;--ink2:#A8A6A1;--bl:#2B5FD9;--bl-hv:#3A6BE0;--link:#6A9BFF;--code:#1A1A1D;--warn-tx:#FF8F4F;--warn-bg:rgba(255,143,79,.14);--warn-ln:rgba(255,143,79,.32);--focus:rgba(106,155,255,.6)}}
+*{box-sizing:border-box}
+body{margin:0;padding:48px 24px;background:var(--frame);color:var(--ink);font:14px/1.7 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+main{max-width:760px;margin:0 auto}
+h1{margin:0 0 4px;font-size:24px;line-height:1.4}
+h2{margin:0 0 8px;font-size:16px}
+p{margin:0 0 12px}
+.sub{color:var(--ink2);margin-bottom:24px}
+section{margin-bottom:16px;padding:20px 24px;background:var(--card);border:1px solid var(--ln);border-radius:12px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0 0 12px}
+dt{color:var(--ink2)}
+dd{margin:0;overflow-wrap:anywhere}
+code{padding:2px 6px;border-radius:6px;background:var(--code);font:13px/1.7 Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+.block{display:block;margin:0 0 12px;padding:10px 12px}
+.warn{margin:0;padding:10px 12px;border:1px solid var(--warn-ln);border-radius:8px;background:var(--warn-bg);color:var(--warn-tx)}
+.btn{display:inline-block;margin-right:16px;padding:8px 20px;border-radius:8px;background:var(--bl);color:#FFF;text-decoration:none}
+.btn:hover{background:var(--bl-hv)}
+a{color:var(--link)}
+a:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+ol{margin:0;padding-left:20px}
+li{margin-bottom:6px}
+.last{margin:0;color:var(--ink2)}
+</style>
+</head>
+<body>
+<main>
+<h1>下载根证书</h1>
+<p class="sub">只用浏览器的电脑要先导入一次，之后打开聊天工作台不再提示不安全。用安装包装客户端的电脑不用做，安装时会一起装好。</p>
+
+<section>
+<h2>1. 下载</h2>
+<dl>
+<dt>证书</dt><dd>{{.Subject}}</dd>
+<dt>有效期到</dt><dd>{{.NotAfter}}</dd>
+</dl>
+<p><a class="btn" href="/ca/root.crt" download="root.crt">下载 root.crt</a><a href="/ca/root.pem" download="root.pem">PEM 格式</a></p>
+<p class="last">浏览器提示不能安全下载时，选“保留”。</p>
+</section>
+
+<section>
+<h2>2. 核对指纹</h2>
+<p>SHA-256 指纹：</p>
+<code class="block">{{.Fingerprint}}</code>
+<p>算下载好的文件的指纹：打开 PowerShell，粘贴下面这一行。文件不在“下载”文件夹时，改成实际的位置。</p>
+<code class="block">(Get-FileHash "$HOME\Downloads\root.crt").Hash -replace '..(?!$)', '$0:'</code>
+<p class="warn">算出来的要和信息技术部门公布的指纹一致，不要只和本页比：没有导入证书之前，本页的内容可能被人改过。不一致时不要导入，请联系信息技术部门。</p>
+</section>
+
+<section>
+<h2>3. 导入（Windows）</h2>
+<ol>
+<li>双击下载好的 root.crt，点“安装证书”。</li>
+<li>选“本地计算机”，点“下一步”，系统询问时点“是”。需要管理员权限，没有的请找信息技术部门。</li>
+<li>选“将所有的证书都放入下列存储”，点“浏览”，选“受信任的根证书颁发机构”。</li>
+<li>点“下一步”“完成”，关掉浏览器重新打开。</li>
+</ol>
+</section>
+
+<p class="last">导入后：<a href="/">打开聊天工作台</a></p>
+</main>
+</body>
+</html>
