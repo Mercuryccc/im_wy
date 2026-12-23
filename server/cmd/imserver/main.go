@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/ca"
 	"im/server/internal/client"
 	"im/server/internal/config"
 	"im/server/internal/es"
@@ -94,11 +95,24 @@ func run(args []string) error {
 func serve(ctx context.Context, cfg config.Config) error {
 	var modules []func(*gin.Engine)
 	var gw *gateway.Server
+	var authority *ca.Authority
 	if cfg.Stubs {
+		if cfg.HTTPSAddr != "" {
+			return errors.New("接口桩（IM_STUBS=on）只用 HTTP，不要设置 IM_HTTPS_ADDR")
+		}
 		// 接口桩自带全部模块的内存数据（含登录），不连数据库，所以不和真实模块混用。
 		slog.Warn("接口桩已开启（IM_STUBS=on）：返回内存里的示例数据，只用于联调，生产环境不得开启")
 		modules = append(modules, stub.New().Register)
 	} else {
+		var err error
+		if authority, err = ca.Open(cfg.DataDir, nil, slog.Default()); err != nil {
+			if cfg.HTTPSAddr != "" || !errors.Is(err, ca.ErrNotInitialized) {
+				return err
+			}
+			slog.Warn("还没有内网证书（imctl ca init），证书接口和降级模式不可用")
+		} else {
+			go authority.Run(ctx)
+		}
 		db, err := openDB(ctx, cfg)
 		if err != nil {
 			return err
@@ -203,10 +217,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			})
-		clientH := client.NewHandler(rel, nil)
+		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
 		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register)
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, ca.NewHandler(authority).Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -214,11 +228,22 @@ func serve(ctx context.Context, cfg config.Config) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	errc := make(chan error, 1)
-	go func() {
-		slog.Info("im-server listening", "addr", cfg.HTTPAddr, "version", version.Version)
-		errc <- srv.ListenAndServe()
-	}()
+	errc := make(chan error, 2)
+	if cfg.HTTPSAddr == "" {
+		go func() {
+			slog.Info("im-server listening", "addr", cfg.HTTPAddr, "version", version.Version)
+			errc <- srv.ListenAndServe()
+		}()
+	} else {
+		srv.Addr, srv.TLSConfig = cfg.HTTPSAddr, authority.TLSConfig()
+		plain := &http.Server{Addr: cfg.HTTPAddr, Handler: authority.PlainHandler(cfg.HTTPSAddr), ReadHeaderTimeout: 10 * time.Second}
+		defer func() { _ = plain.Close() }()
+		go func() {
+			slog.Info("im-server listening", "addr", cfg.HTTPSAddr, "http_addr", cfg.HTTPAddr, "version", version.Version)
+			errc <- srv.ListenAndServeTLS("", "")
+		}()
+		go func() { errc <- plain.ListenAndServe() }()
+	}
 
 	select {
 	case err := <-errc:
