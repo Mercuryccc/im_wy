@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -86,29 +87,31 @@ func (d *Disk) OpenBlob(id BlobID, wrapped []byte, size int64) (*BlobReader, err
 // PutBlob 把 data 加密存成一个新 blob（缩略图、抽取的正文这类派生内容），返回 blob ID 和包装后的数据密钥。
 // 先写进 tmp、落盘后再改名到 blobs，中途失败不会留下不完整的 blob。
 func (d *Disk) PutBlob(data []byte) (BlobID, []byte, error) {
-	if len(data) == 0 {
-		return BlobID{}, nil, errors.New("file: 不能存空的 blob")
-	}
+	id, wrapped, _, err := d.PutBlobFrom(bytes.NewReader(data))
+	return id, wrapped, err
+}
+
+// PutBlobFrom 同 PutBlob，内容从 r 边读边加密，不用先知道长度；另外返回明文字节数。r 出错时不留下 blob。
+func (d *Disk) PutBlobFrom(r io.Reader) (BlobID, []byte, int64, error) {
 	id, dek := NewBlobID(), NewDEK()
 	s, err := newSealer(id, dek)
 	if err != nil {
-		return id, nil, err
+		return id, nil, 0, err
 	}
 	tmp, err := os.CreateTemp(filepath.Join(d.dir, "tmp"), "blob-*")
 	if err != nil {
-		return id, nil, err
+		return id, nil, 0, err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }() // 改名成功后删不到，忽略
-	w := newSegmentWriter(tmp, s, 0, SegmentCount(int64(len(data)))-1)
-	_, err = bytes.NewReader(data).WriteTo(w)
-	err = errors.Join(err, w.Close(), tmp.Sync(), tmp.Close())
+	size, err := sealAll(tmp, s, r)
+	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
 		err = d.place(tmp.Name(), id)
 	}
 	if err != nil {
-		return id, nil, err
+		return id, nil, 0, err
 	}
-	return id, d.kek.Wrap(id, dek), nil
+	return id, d.kek.Wrap(id, dek), size, nil
 }
 
 // place 把写好的 blob 文件改名到它在 blobs 下的位置。

@@ -37,6 +37,7 @@ export IM_RABBITMQ_URL="${IM_RABBITMQ_URL:-amqp://im:$rabbitmq_password@127.0.0.
 if [[ -z ${IM_ES_URL:-} ]]; then
   export IM_ES_URL=http://127.0.0.1:9200 IM_ES_PASSWORD="$elastic_password"
 fi
+export IM_GOTENBERG_URL="${IM_GOTENBERG_URL:-http://127.0.0.1:3000}"
 
 if [[ -z ${IM_DATA_DIR:-} ]]; then
   export IM_DATA_DIR=$data

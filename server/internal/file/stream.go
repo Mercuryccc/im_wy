@@ -1,6 +1,7 @@
 package file
 
 import (
+	"bufio"
 	"errors"
 	"io"
 )
@@ -57,6 +58,42 @@ func (sw *segmentWriter) Close() error {
 		sw.flush()
 	}
 	return sw.err
+}
+
+// sealAll 把 r 的全部内容分段加密写进 w，返回明文字节数；没有内容时报错。
+// 末段标记要在写这一段时就定下来，所以每段都先往后多看一个字节。
+func sealAll(w io.Writer, s *sealer, r io.Reader) (int64, error) {
+	br := bufio.NewReader(r)
+	plain := make([]byte, SegmentSize)
+	var out []byte
+	var size int64
+	for index := int64(0); ; index++ {
+		var n int
+		var err error
+		for n < len(plain) && err == nil { // 不用 io.ReadFull：它分不清正常结束和 r 自己报的 ErrUnexpectedEOF（传到一半断开）
+			var k int
+			k, err = br.Read(plain[n:])
+			n += k
+		}
+		if err == nil {
+			_, err = br.Peek(1)
+		}
+		last := err == io.EOF //nolint:errorlint // 按 io.Reader 的约定，正常结束就是 io.EOF 本身
+		if err != nil && !last {
+			return 0, err
+		}
+		if n == 0 { // 只会出现在第一段：后面的段都先看过还有内容
+			return 0, errors.New("file: 不能存空的 blob")
+		}
+		out = s.seal(out[:0], plain[:n], index, last)
+		if _, err := w.Write(out); err != nil {
+			return 0, err
+		}
+		size += int64(n)
+		if last {
+			return size, nil
+		}
+	}
 }
 
 // Reader 解密一个 blob，可以按区间读；可并发使用。
