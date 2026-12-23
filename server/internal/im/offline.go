@@ -88,7 +88,7 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		return err
 	}
 	if old, err := s.store.MessageByID(ctx, id); err == nil {
-		return s.offlineExists(old, r)
+		return s.offlineExists(ctx, old, submitter, it.FileID, r)
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -115,13 +115,21 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	if conv.MuteAll && sender.Role == protocol.ConvRoleMember {
 		return rejected(protocol.OfflineRejectInvalidContent)
 	}
-	if m.Kind != protocol.MsgKindText {
-		return rejected(protocol.OfflineRejectInvalidContent)
+	var attach prepareFunc
+	if m.Kind == protocol.MsgKindText {
+		msg.Content, msg.ContentText, mentions, err = s.offlineText(ctx, conv, sender, members, m)
+	} else {
+		msg.Content, msg.ContentText, attach, err = s.offlineFile(ctx, conv, sender, submitter, m, it.FileID)
 	}
-	if msg.Content, msg.ContentText, mentions, err = s.offlineText(ctx, conv, sender, members, m); err != nil {
+	if err != nil {
 		return err
 	}
 	msg.prepare = func(ctx context.Context, q *db.Queries, x *Message) error {
+		if attach != nil {
+			if err := attach(ctx, q, x); err != nil {
+				return err
+			}
+		}
 		return q.InsertMessageP2P(ctx, db.InsertMessageP2PParams{MsgID: x.ID[:], Raw: raw, Sig: sig, CertSerial: m.CertSerial, CreatedAt: x.CreatedAt})
 	}
 	stored, dup, err := s.store.Append(ctx, msg, mentions, func(x *Message) {
@@ -136,17 +144,19 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		return err
 	}
 	if dup { // 另一方同时补传了同一条
-		return s.offlineExists(stored, r)
+		return s.offlineExists(ctx, stored, submitter, it.FileID, r)
 	}
 	s.pusher.Push(members, protocol.FrameMsgPush, messageView(stored), nil)
 	r.Result, r.Seq, r.HLC = protocol.OfflineResultCreated, stored.Seq, strconv.FormatInt(stored.HLC, 10)
+	r.FileAttached = attach != nil
 	return nil
 }
 
-// offlineExists 是消息 ID 已经有了的结果，不比较内容。
-func (s *Service) offlineExists(old Message, r *protocol.OfflineSyncResult) error {
+// offlineExists 是消息 ID 已经有了的结果，不比较内容；已有的消息还缺文件时顺便补上。
+func (s *Service) offlineExists(ctx context.Context, old Message, submitter, fileID int64, r *protocol.OfflineSyncResult) (err error) {
 	r.Result, r.ConvID, r.Seq, r.HLC = protocol.OfflineResultExists, old.ConvID, old.Seq, strconv.FormatInt(old.HLC, 10)
-	return nil
+	r.FileAttached, err = s.offlineAttach(ctx, old, submitter, fileID)
+	return err
 }
 
 // parseOffline 解出原始字节串和签名对象，检查必填字段；出错时 m 里是已经解析出来的字段。
