@@ -151,7 +151,7 @@ func TestExtractTextTask(t *testing.T) {
 	run := func(blob []byte, isPDF bool) {
 		t.Helper()
 		var tx *sql.Tx
-		err := e.svc.extractText(ctx, BlobID(blob), isPDF, func() (*sql.Tx, error) {
+		err := e.svc.extractText(ctx, BlobID(blob), textJob{PDF: isPDF}, func() (*sql.Tx, error) {
 			var err error
 			tx, err = e.conn.BeginTx(ctx, nil)
 			return tx, err

@@ -23,7 +23,7 @@ func (s *Service) Preview(ctx context.Context, userID, fileID int64) (*protocol.
 		return nil, err
 	}
 	p := s.previewOf(f)
-	return &p, nil
+	return &p, s.ensureOffice(ctx, f, p)
 }
 
 // thumbBlob 是文件的缩略图（files.md「GET /api/v1/files/{file_id}/thumbnail」），随 blob 共享。
@@ -52,6 +52,9 @@ func derivedBlob(b db.GetBlobRow) blobRef {
 // previewBlob 是文件的预览内容和类型；还在转换的回 preview_not_ready，不能预览的回 preview_unavailable。
 func (s *Service) previewBlob(ctx context.Context, f db.GetFileRow) (blobRef, string, error) {
 	p := s.previewOf(f)
+	if err := s.ensureOffice(ctx, f, p); err != nil {
+		return blobRef{}, "", err
+	}
 	switch {
 	case waiting(p.Status):
 		return blobRef{}, "", fail(http.StatusConflict, protocol.CodeFilePreviewNotReady, "预览还在生成",

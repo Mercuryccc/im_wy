@@ -26,7 +26,7 @@ import (
 
 // 正文抽取（计划「文件上传、加密存储与下载」，给「服务端搜索」检索文件内容）：建文件记录时，名称是 PDF 或纯文本的，
 // blob 的 text_status 从 none 改为 pending，在同一事务里写任务；im-worker 解密原文件，取前 1 MB 文字（UTF-8），
-// 加密存成派生 blob，记在 blobs.text_blob_id。Office 文件在「公告与文件库 · 公告、文件库与 Office 预览」转换后再抽取。
+// 加密存成派生 blob，记在 blobs.text_blob_id。Office 文件在转成 PDF 后（见 office.go）从那份 PDF 里抽取。
 //
 // PDF 用 github.com/ledongthuc/pdf 解析。它是个人维护的库，解析放在子进程里（本程序的 extract-pdf 子命令）：
 // 只给它 64 MB 以内的文件，30 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败。
@@ -55,6 +55,8 @@ const (
 type textJob struct {
 	Blob string `json:"blob"` // blob ID，32 位十六进制
 	PDF  bool   `json:"pdf"`  // 按 PDF 解析；否则按纯文本
+	// Preview 表示从 Office 文件转换出来的 PDF（blobs.preview_blob_id）里抽取，不是从 blob 本身。
+	Preview bool `json:"preview,omitempty"`
 }
 
 // badText 是文件本身的问题（格式不对、太大、解析超时或崩溃），重试也不会好，记为 failed。
@@ -66,11 +68,17 @@ func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name s
 	if !isPDF && !textExts[Ext(name)] {
 		return nil
 	}
+	return s.enqueueText(ctx, tx, blob, textJob{PDF: isPDF})
+}
+
+// enqueueText 给还没安排过正文抽取的 blob 写任务。
+func (s *Service) enqueueText(ctx context.Context, tx *sql.Tx, blob BlobID, job textJob) error {
 	n, err := s.q.WithTx(tx).MarkTextPending(ctx, blob[:])
 	if err != nil || n == 0 {
 		return err
 	}
-	_, err = task.Enqueue(ctx, tx, KindExtractText, textJob{Blob: hex.EncodeToString(blob[:]), PDF: isPDF}, s.now())
+	job.Blob = hex.EncodeToString(blob[:])
+	_, err = task.Enqueue(ctx, tx, KindExtractText, job, s.now())
 	return err
 }
 
@@ -83,22 +91,28 @@ func (s *Service) handleText(ctx context.Context, t *task.Task) error {
 	if err != nil || len(id) != len(BlobID{}) {
 		return task.Permanent(fmt.Errorf("file: 正文抽取任务的 blob ID 不对：%q", job.Blob))
 	}
-	return s.extractText(ctx, BlobID(id), job.PDF, func() (*sql.Tx, error) { return t.Tx(ctx) })
+	return s.extractText(ctx, BlobID(id), job, func() (*sql.Tx, error) { return t.Tx(ctx) })
 }
 
 // extractText 抽取 blob 的正文。begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
-func (s *Service) extractText(ctx context.Context, id BlobID, isPDF bool, begin func() (*sql.Tx, error)) error {
+func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin func() (*sql.Tx, error)) error {
 	b, err := s.q.GetBlob(ctx, id[:])
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.TextStatus != textPending) {
 		return nil
 	} else if err != nil {
 		return err
 	}
+	src := b
+	if job.Preview {
+		if src, err = s.q.GetBlob(ctx, []byte(b.PreviewBlobID.String)); err != nil {
+			return err
+		}
+	}
 	var text []byte
-	if isPDF {
-		text, err = s.pdfText(ctx, id, b.DekWrapped, b.Size)
+	if job.PDF {
+		text, err = s.pdfText(ctx, BlobID(src.ID), src.DekWrapped, src.Size)
 	} else {
-		text, err = s.plainText(id, b.DekWrapped, b.Size)
+		text, err = s.plainText(BlobID(src.ID), src.DekWrapped, src.Size)
 	}
 	var bad badText
 	if err != nil && !errors.As(err, &bad) {

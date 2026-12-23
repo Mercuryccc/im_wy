@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"im/server/internal/db"
 	"im/server/internal/gotenberg"
 	"im/server/internal/protocol"
 )
@@ -104,9 +105,10 @@ func respond(code int, body []byte) http.HandlerFunc {
 	}
 }
 
-// 验收：Office 文件上传后自动排队，转成 PDF 后可以预览；同一内容只转换一次。
+// 验收：Office 文件上传后自动排队，转成 PDF 后可以预览，正文从 PDF 里抽取；同一内容只转换一次。
 func TestOfficePreview(t *testing.T) {
 	e := newOfficeEnv(t)
+	ctx := context.Background()
 	h := e.router()
 	pdf := makePDF("Converted report")
 	url := func(id int64) string { return "/api/v1/files/" + strconv.FormatInt(id, 10) }
@@ -122,8 +124,8 @@ func TestOfficePreview(t *testing.T) {
 
 	id, blob := e.upload(t, "方案.docx", []byte("PK\x03\x04 方案"))
 	copyID, _ := e.upload(t, "方案副本.docx", []byte("PK\x03\x04 方案"))
-	if e.tasks("file.preview") != 1 {
-		t.Fatalf("任务 = %d 个", e.tasks("file.preview"))
+	if e.tasks("file.preview") != 1 || e.tasks("file.extract_text") != 0 {
+		t.Fatalf("任务 = %d, %d", e.tasks("file.preview"), e.tasks("file.extract_text"))
 	}
 	state(id, `{"kind":"office","status":"queued"}`)
 	if w := do(t, h, "GET", url(id)+"/preview/content", nil, nil); w.Code != 409 || !strings.Contains(w.Body.String(), `"status":"queued"`) {
@@ -155,6 +157,32 @@ func TestOfficePreview(t *testing.T) {
 		if w := do(t, h, "GET", url(id)+p, nil, map[string]string{"X-User": "2"}); w.Code != 404 {
 			t.Errorf("不是成员 %s = %d", p, w.Code)
 		}
+	}
+
+	// 转换后安排的正文抽取读的是 PDF
+	if e.tasks("file.extract_text") != 1 {
+		t.Fatalf("正文任务 = %d 个", e.tasks("file.extract_text"))
+	}
+	var text string
+	e.svc.onText = func(ctx context.Context, q *db.Queries, got BlobID) error {
+		if got != blob {
+			t.Errorf("正文抽好的 blob = %s", got)
+		}
+		return nil
+	}
+	if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+		return e.svc.extractText(ctx, blob, textJob{PDF: true, Preview: true}, begin)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var tid, wrapped []byte
+	var size int64
+	if err := e.conn.QueryRow("SELECT t.id, t.dek_wrapped, t.size FROM blobs b JOIN blobs t ON t.id = b.text_blob_id WHERE b.id = ?", blob[:]).
+		Scan(&tid, &wrapped, &size); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ = e.svc.ReadText(BlobID(tid), wrapped, size); !strings.Contains(text, "Converted report") {
+		t.Errorf("正文 = %q", text)
 	}
 }
 
@@ -200,6 +228,9 @@ func TestOfficeFailures(t *testing.T) {
 	if err := e.convertOnce(blob, "doc", 0); err != nil || reason(id) != "failed convert_timeout" {
 		t.Errorf("超时 = %v, %s", err, reason(id))
 	}
+	if n := e.tasks("file.extract_text"); n != 0 {
+		t.Errorf("失败的不抽取正文，任务 %d 个", n)
+	}
 
 	_, blob = e.upload(t, "连不上.doc", []byte("连不上"))
 	e.svc.office = gotenberg.New("http://127.0.0.1:1")
@@ -220,4 +251,53 @@ type failConverter struct{ err error }
 
 func (f failConverter) Convert(context.Context, string, int64, func(io.Writer) error, func(io.Reader) error) error {
 	return f.err
+}
+
+// 没排过的首次请求预览时补排一次；超过 100 MB 的不转换；没接 Gotenberg 时不能预览。
+func TestOfficeQueue(t *testing.T) {
+	e := newOfficeEnv(t)
+	ctx := context.Background()
+	preview := func(id int64) protocol.FilePreview {
+		t.Helper()
+		p, err := e.svc.Preview(ctx, 1, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *p
+	}
+	conv := e.svc.office
+	e.svc.office = nil
+	old, blob := e.upload(t, "以前上传的.WPS", []byte("\xd0\xcf\x11\xe0 老格式"))
+	if p := preview(old); p.Status != "unsupported" || p.Reason != "type_unsupported" || e.tasks("file.preview") != 0 {
+		t.Errorf("没接 Gotenberg = %+v", p)
+	}
+	e.svc.office = conv
+	if info, err := e.svc.Info(ctx, 1, old); err != nil || info.Preview.Status != "queued" || e.tasks("file.preview") != 0 {
+		t.Errorf("取文件信息不补排 = %+v, %v", info, err)
+	}
+	for range 2 {
+		if p := preview(old); p.Status != "queued" || e.tasks("file.preview") != 1 {
+			t.Errorf("补排 = %+v，任务 %d 个", p, e.tasks("file.preview"))
+		}
+	}
+	e.handle = respond(200, makePDF("wps"))
+	if err := e.convertOnce(blob, "wps", 0); err != nil || e.names[0] != "document.doc" {
+		t.Errorf("WPS 老格式 = %v, %q", err, e.names)
+	}
+	_, blob = e.upload(t, "新表格.et", []byte("PK\x03\x04 新格式"))
+	if err := e.convertOnce(blob, "et", 0); err != nil || e.names[1] != "document.xlsx" {
+		t.Errorf("WPS 新格式 = %v, %q", err, e.names)
+	}
+
+	big := e.file(t, 1, "chat", e.conv, []byte("很大"))
+	e.exec(t, "UPDATE files SET name = '很大.xlsx' WHERE id = ?", big)
+	b := e.blobOf(t, big)
+	e.exec(t, "UPDATE blobs SET size = ? WHERE id = ?", officeMaxBytes+1, b[:])
+	if p := preview(big); p.Status != "unsupported" || p.Reason != "too_large" || e.tasks("file.preview") != 2 {
+		t.Errorf("超过 100 MB = %+v", p)
+	}
+	e.exec(t, "UPDATE blobs SET size = ? WHERE id = ?", officeMaxBytes, b[:])
+	if p := preview(big); p.Status != "queued" || e.tasks("file.preview") != 3 {
+		t.Errorf("正好 100 MB = %+v", p)
+	}
 }

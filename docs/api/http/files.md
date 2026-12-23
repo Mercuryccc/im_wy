@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图和 Office 转换由 im-worker 做，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览是「公告与文件库 · 公告、文件库与 Office 预览」加上的），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图、Office 转换和正文抽取由 im-worker 做，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览是「公告与文件库 · 公告、文件库与 Office 预览」加上的），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。
@@ -641,14 +641,15 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 每个缩略图像素取它覆盖的原图区域里最多 4 × 4 个点求平均，JPEG 质量 85，存成派生 blob（没有 `sha256`）。
   - 读写磁盘、数据库出错时由任务框架分级重试，仍失败进死信，这时 `thumb_status` 停在 `pending`，在后台重新投递后再生成。
 - 正文抽取任务（im-worker 的队列 `file.text`，同时处理 1 个，每个最长 2 分钟），给「服务端搜索」检索文件内容，客户端看不到：
-  - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件还没有接上。
+  - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件在转成 PDF 时安排，从转换出来的 PDF 里抽取；没转成的不抽取，`text_status` 仍是 `none`。
   - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件，只有空白也算）时也是 `ready`，`text_blob_id` 为空。
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
   - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、加了密码、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker。子进程的错误输出不收，免得文件内容进日志。
 - Office 转换任务（im-worker 的队列 `file.preview`，一次处理 1 个），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
   - Gotenberg 的地址由环境变量 `IM_GOTENBERG_URL` 指定，im-server 和 im-worker 要设成一样；不设时 Office 文件的预览状态是 `unsupported`（`type_unsupported`），也不排任务。
-  - 建文件记录时，名称是 Office 文档、不超过 100 MB（104,857,600 字节）的，blob 的 `preview_status` 从空改为 `queued`，在同一事务里写任务。
+  - 建文件记录时，名称是 Office 文档、不超过 100 MB（104,857,600 字节）的，blob 的 `preview_status` 从空改为 `queued`，在同一事务里写任务；没排过的显示 `queued`，请求 `/preview` 或 `/preview/content` 时补排，只取文件信息时不补排。
   - 边解密边发给 Gotenberg，得到的 PDF 边收边加密存成派生 blob，记在 `preview_blob_id`，明文不落盘；发过去的文件名统一是 `document.<扩展名>`，不带原文件名。
+  - Gotenberg 不认 WPS 的 `et`、`dps`，会把 `wps` 当成微软 Works 的文档；这三种按文件头换成对应的扩展名：OLE 格式换成 `doc`、`xls`、`ppt`，ZIP 格式换成 `docx`、`xlsx`、`pptx`。
   - Gotenberg 8 里的 LibreOffice 一次只转一个，第 2 个的等待时间会算进它自己的 120 秒，所以同时只转 1 个（在技术设计“同时最多 2 个”之内）。120 秒含发送文件的时间，由 Gotenberg 的启动参数 `--api-timeout=120s` 控制，它的默认值只有 30 秒，部署时必须改。
   - 文档已损坏、加了密码时记为 `failed`（`convert_failed`），超时记为 `failed`（`convert_timeout`，库里是 `timeout`），都不重试。Gotenberg 返回 5xx 时最多转 3 次，仍不行记为 `convert_failed`，因为文档让 LibreOffice 崩溃时它也返回 500。
   - 连不上 Gotenberg、读写磁盘或数据库出错时退回 `queued`，由任务框架分级重试；仍失败进死信，这时停在 `queued`，在后台重新投递后再转换。

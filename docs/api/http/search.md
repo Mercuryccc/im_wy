@@ -316,7 +316,7 @@ Authorization: Bearer at_…
 
 - 代码在 `server/internal/search`（索引、查询、接口）和 `server/internal/es`（Elasticsearch 客户端）。im-server、im-worker 用环境变量 `IM_ES_URL`、`IM_ES_USER`、`IM_ES_PASSWORD` 连接；不设 `IM_ES_URL` 时不建索引，搜索按“搜索服务不可用”处理，其他功能照常。
 - 建索引：写消息、撤回的事务里写一条只带 ID 的 outbox，im-worker 每满 200 条或每隔 1 秒从 MySQL 读当前内容批量写入。Elasticsearch 停了时任务留在 `im.search.index` 队列里，恢复后自动补上，不进死信。
-- 聊天文件随所在消息建索引（文件名），PDF、纯文本的正文抽取好以后补上。Word 等 Office 文件要等「公告与文件库 · 公告、文件库与 Office 预览」接上转换后才能按正文搜到，在那之前只按文件名匹配。
+- 聊天文件随所在消息建索引（文件名），PDF、纯文本的正文抽取好以后补上，在那之前只按文件名匹配；Word 等 Office 文件转成 PDF 后再抽取正文，转不成的只能按文件名搜到。
 - 权限：查询时带上本人当前所在的会话，结果返回前再按 MySQL 里现在的成员身份、入群序号和撤回状态复核一遍，所以索引晚了或错了也不会越权。
 - 超时：Elasticsearch 2 秒内没查完，或 3 秒内没有响应，都返回 `search_too_broad`（会话内消息搜索在没有响应时退回 MySQL）；`details.suggest` 只列还没用上的筛选。部分分片查询失败时按 `unavailable` 处理，不把不完整的结果当完整的返回。
 - 高亮：优先取 IK 分词命中的片段；只有 ngram 命中（单字、词典里没有的词）时按关键词的字面标。

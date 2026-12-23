@@ -18,7 +18,7 @@ import (
 
 // Office 转换（files.md「GET /api/v1/files/{file_id}/preview」，技术设计「Office 转换」）：建文件记录时，名称是 Office 文档、
 // 不超过 100 MB 的，blob 的 preview_status 改为 queued，在同一事务里写任务；im-worker 解密原文件交给 Gotenberg，
-// 得到的 PDF 加密存成派生 blob，记在 blobs.preview_blob_id。
+// 得到的 PDF 加密存成派生 blob，记在 blobs.preview_blob_id，再安排从 PDF 里抽取正文。没排过的，第一次请求预览时补排。
 
 // KindPreview 是把 Office 文档转成 PDF 的任务。
 var KindPreview = task.Kind{Name: "file.preview", Queue: "file.preview", Summary: func(p []byte) string {
@@ -119,7 +119,7 @@ func waiting(status string) bool {
 	return status == protocol.FilePreviewStatusQueued || status == protocol.FilePreviewStatusConverting
 }
 
-// finishOffice 在任务的事务里记下结果。期间已被别的任务处理了时返回 false。
+// finishOffice 在任务的事务里记下结果；转好的再安排抽取正文。期间已被别的任务处理了时返回 false。
 func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, out BlobID, wrapped []byte, size int64, begin func() (*sql.Tx, error)) (bool, error) {
 	tx, err := begin()
 	if err != nil {
@@ -140,7 +140,10 @@ func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, ou
 		return false, err
 	}
 	set.PreviewBlobID = sql.NullString{String: string(out[:]), Valid: true}
-	return true, q.SetPreview(ctx, set)
+	if err := q.SetPreview(ctx, set); err != nil {
+		return false, err
+	}
+	return true, s.enqueueText(ctx, tx, id, textJob{PDF: true, Preview: true})
 }
 
 // officePDF 解密原文件、转换，把得到的 PDF 加密存成新的 blob；明文不落盘。
@@ -150,6 +153,9 @@ func (s *Service) officePDF(ctx context.Context, id BlobID, wrapped []byte, size
 		return out, nil, 0, err
 	}
 	defer func() { _ = r.Close() }()
+	if ext, err = officeExt(ext, r.Reader, size); err != nil {
+		return out, nil, 0, err
+	}
 	err = s.office.Convert(ctx, ext, size, func(w io.Writer) error {
 		_, err := r.Copy(w, 0, size)
 		return err
@@ -160,7 +166,31 @@ func (s *Service) officePDF(ctx context.Context, id BlobID, wrapped []byte, size
 	return out, outWrapped, outSize, err
 }
 
-// officePreview 是 Office 文件的预览状态；还没排过的显示排队中。
+// officeExt 是发给 Gotenberg 的扩展名。它不认 WPS 的 et、dps，wps 又会当成微软 Works 的文档；WPS 存的其实是
+// Office 97–2003（OLE）或 OOXML（ZIP）格式，按文件头换成对应的 Office 扩展名。
+func officeExt(ext string, r *Reader, size int64) (string, error) {
+	old, ok := map[string]string{"wps": "doc", "et": "xls", "dps": "ppt"}[ext]
+	if !ok {
+		return ext, nil
+	}
+	var head headWriter
+	if _, err := r.Copy(&head, 0, min(size, 4)); err != nil {
+		return "", err
+	}
+	if string(head) == "PK\x03\x04" {
+		return old + "x", nil
+	}
+	return old, nil
+}
+
+type headWriter []byte
+
+func (h *headWriter) Write(p []byte) (int, error) {
+	*h = append(*h, p...)
+	return len(p), nil
+}
+
+// officePreview 是 Office 文件的预览状态；还没排过的显示排队中，由 ensureOffice 补排。
 func (s *Service) officePreview(f db.GetFileRow) protocol.FilePreview {
 	p := protocol.FilePreview{Kind: protocol.FilePreviewKindOffice, Status: f.PreviewStatus.String}
 	switch {
@@ -178,4 +208,12 @@ func (s *Service) officePreview(f db.GetFileRow) protocol.FilePreview {
 		p.Status = protocol.FilePreviewStatusQueued
 	}
 	return p
+}
+
+// ensureOffice 给还没排过转换的 Office 文件补排（例如接上转换之前上传的）；已经排过的什么都不做。
+func (s *Service) ensureOffice(ctx context.Context, f db.GetFileRow, p protocol.FilePreview) error {
+	if f.PreviewStatus.Valid || p.Kind != protocol.FilePreviewKindOffice || p.Status != protocol.FilePreviewStatusQueued {
+		return nil
+	}
+	return s.inTxWith(ctx, func(tx *sql.Tx, _ *db.Queries) error { return s.queueOffice(ctx, tx, BlobID(f.BlobID), f.Name) })
 }
