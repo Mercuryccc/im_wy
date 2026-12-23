@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/mysql"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -145,6 +146,18 @@ func (x *change) checkUnique(all []*person, phone, email string, except int64) e
 	return nil
 }
 
+// duplicate 把保存人员时的唯一键冲突换成 409。checkUsername、checkUnique 已经查过，走到这里的是数据库认为相同、
+// 程序认为不同的旧数据，如只差全半角。
+func duplicate(err error) error {
+	switch mysql.DuplicateKey(err) {
+	case "uk_users_email":
+		return fail(http.StatusConflict, protocol.CodeConflict, "邮箱已被其他人员使用", map[string]any{"field": "email"})
+	case "uk_users_username":
+		return fail(http.StatusConflict, protocol.CodeAuthUsernameTaken, "工号已有账号", nil)
+	}
+	return err
+}
+
 // newUser 是要新建的账号，字段都已检查过。
 type newUser struct {
 	name, no, phone, email, joinedOn string
@@ -165,7 +178,7 @@ func (x *change) insertUser(ctx context.Context, n newUser) (int64, error) {
 		PasswordHash: n.passwordHash, Phone: n.phone, Email: nullString(n.email), JoinedOn: nullDate(n.joinedOn), Source: n.source,
 		MustChangePassword: n.mustChange, OrgSeq: seq, CreatedAt: x.now, UpdatedAt: x.now})
 	if err != nil {
-		return 0, err
+		return 0, duplicate(err)
 	}
 	if err := x.q.DeleteRejectedRegistration(ctx, n.no); err != nil {
 		return 0, err
@@ -190,7 +203,7 @@ func (x *change) setDepts(ctx context.Context, userID int64, before, after []pro
 	}
 	for _, m := range after {
 		if err := x.q.InsertUserDepartment(ctx, db.InsertUserDepartmentParams{UserID: userID, DeptID: m.DeptID, Title: m.Title,
-			IsPrimary: m.Primary, Sort: int32(m.Sort), OrgSeq: seq}); err != nil { //nolint:gosec // 排序号不超过 sortMax
+			IsPrimary: m.Primary, Sort: int32(m.Sort), OrgSeq: seq}); err != nil { //nolint:gosec // 排序号不超过 org.SortMax
 			return err
 		}
 		touched = append(touched, m.DeptID)

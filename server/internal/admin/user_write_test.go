@@ -112,3 +112,38 @@ func TestCreateUser(t *testing.T) {
 		t.Errorf("剩下的申请 = %s", got)
 	}
 }
+
+// 邮箱只收英文字母、数字和符号；以前存的邮箱只差全半角、重音时，数据库认为重复，返回 409 而不是 500。
+func TestEmailDuplicates(t *testing.T) {
+	e := newEnv(t)
+	req := protocol.AdminUserCreateRequest{DisplayName: "新人", EmployeeNo: "N0001", Phone: "13900000001", Email: "jose@example.invalid",
+		Depts: []protocol.OrgMembership{mem(4, "会计", true, 0)}}
+	for _, email := range []string{"josé@example.invalid", "ｊose@example.invalid", "jo\x01se@example.invalid", "@example.invalid", "a@b@example.invalid"} {
+		bad := req
+		bad.Email = email
+		want(t, email, e.call(t, root, "POST", "/users", bad, nil), `400 invalid_request {"fields":{"email":"invalid"}}`)
+	}
+	e.exec(t, "UPDATE users SET email = 'ｊosé@example.invalid' WHERE id = ?", liu)
+	want(t, "新建", e.call(t, root, "POST", "/users", req, nil), `409 conflict {"field":"email"}`)
+	want(t, "修改", e.call(t, root, "PATCH", fmt.Sprint("/users/", wang), protocol.AdminUserUpdateRequest{Email: ptr("JOSE@example.invalid")}, nil),
+		`409 conflict {"field":"email"}`)
+	e.exec(t, "UPDATE users SET username = 'Ｎ０００１' WHERE id = ?", liu)
+	req.Email = ""
+	want(t, "工号只差全半角", e.call(t, root, "POST", "/users", req, nil), "409 username_taken")
+}
+
+// 有人的排序填到了上限：排在后面的人也用上限，带着这个值保存部门不会被拒绝。
+func TestSortAtLimit(t *testing.T) {
+	e := newEnv(t)
+	e.exec(t, "UPDATE user_departments SET sort = 1000000 WHERE user_id = ? AND dept_id = 4", liu)
+	e.exec(t, "UPDATE org_state SET seq = seq + 1")
+	var resp protocol.AdminUserCreateResponse
+	want(t, "新建", e.call(t, root, "POST", "/users", protocol.AdminUserCreateRequest{DisplayName: "新人", EmployeeNo: "N0001", Phone: "13900000001",
+		Depts: []protocol.OrgMembership{mem(4, "会计", true, 0)}}, &resp), "201")
+	u := resp.User
+	if u.Depts[0].Sort != 1000000 {
+		t.Errorf("排序 = %d", u.Depts[0].Sort)
+	}
+	u.Depts[0].Title = "出纳"
+	want(t, "原样带回排序", e.call(t, root, "PATCH", fmt.Sprint("/users/", u.ID), protocol.AdminUserUpdateRequest{Depts: &u.Depts}, nil), "200")
+}

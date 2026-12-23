@@ -18,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
@@ -518,7 +519,7 @@ func (s *Server) adminLastSort(deptID, except int64) int {
 			}
 		}
 	}
-	return n + 1
+	return min(n+1, org.SortMax)
 }
 
 // adminCheckDepts 校验所属部门列表（新建、修改共用）：至少一个、部门存在、不重复、正好一个主部门、主部门的职务必填。

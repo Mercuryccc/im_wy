@@ -28,7 +28,7 @@ const (
 var (
 	adminEmployeeNoRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 	adminPhoneRe      = regexp.MustCompile(`^[0-9]{11}$`)
-	adminEmailRe      = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+	adminEmailRe      = regexp.MustCompile(`^[!-?A-~]+@[!-?A-~]+\.[!-?A-~]+$`)
 )
 
 // ---- 字段校验 ----

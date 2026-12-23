@@ -14,12 +14,11 @@ import (
 const (
 	nameMax  = 32 // 姓名、职务、部门名称、禁用原因的最大字数
 	emailMax = 128
-	sortMax  = 1_000_000 // 排序号上限，防止超出列的范围
 )
 
 var (
 	phoneRe = regexp.MustCompile(`^[0-9]{11}$`)
-	emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+	emailRe = regexp.MustCompile(`^[!-?A-~]+@[!-?A-~]+\.[!-?A-~]+$`) // 只能是英文字母、数字和符号：数据库比较时不区分重音和全半角
 )
 
 // 请求字段的格式检查：不合格时把原因写进 fields，取值见 docs/api/README.md「错误」。
@@ -90,7 +89,7 @@ func checkDepts(snap *org.Snapshot, list []protocol.OrgMembership, self int64) (
 			return nil, "title_required"
 		case utf8.RuneCountInString(m.Title) > nameMax:
 			return nil, "title_too_long"
-		case m.Sort > sortMax:
+		case m.Sort > org.SortMax:
 			return nil, "sort_out_of_range"
 		case m.Sort <= 0:
 			m.Sort = snap.LastSort(m.DeptID, self)
