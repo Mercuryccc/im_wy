@@ -3,6 +3,7 @@
 import { AdminPage } from '../../components/common'
 import DeviceList from './DeviceList.vue'
 import LockedUsers from './LockedUsers.vue'
+import LoginPolicy from './LoginPolicy.vue'
 </script>
 
 <template>
@@ -11,6 +12,7 @@ import LockedUsers from './LockedUsers.vue'
     desc="查看在线终端、强制下线或清除终端本地数据，设置登录 IP 段、设备数和密码策略。"
   >
     <DeviceList />
+    <LoginPolicy />
     <LockedUsers />
   </AdminPage>
 </template>

@@ -44,7 +44,7 @@
 .el-form--label-top .el-form-item { margin-bottom: 22px; }
 .el-form--label-top .el-form-item__label { margin-bottom: 6px; line-height: 20px; }
 .el-form-item__error { font-size: 12px; line-height: 18px; padding-top: 2px; }
-.el-checkbox { --el-checkbox-input-width: 16px; --el-checkbox-input-height: 16px; --el-checkbox-input-border: 1.5px solid var(--ctl-ln); --el-checkbox-border-radius: 4px; }
+.el-checkbox { --el-checkbox-text-color: var(--ink); --el-checkbox-checked-text-color: var(--ink); --el-checkbox-input-width: 16px; --el-checkbox-input-height: 16px; --el-checkbox-input-border: 1.5px solid var(--ctl-ln); --el-checkbox-border-radius: 4px; }
 .el-radio { --el-radio-input-width: 16px; --el-radio-input-height: 16px; --el-radio-input-border: 1.5px solid var(--ctl-ln); }
 
 /* 弹窗：标题 18/26，正文 14/22，按钮靠右；宽度由页面给（400、480、640） */
