@@ -487,7 +487,6 @@ GET /api/v1/org/presence?user_ids=12,21,15,31
 | 内容 | 接上前 | 由谁接上 |
 | --- | --- | --- |
 | 部门群：部门对象的 `group_conv_id` | 不返回 | 「即时通讯 · 网关、会话与消息写入」（建群）合并后在本交付项补做 |
-| 人员、部门、可见性规则的维护 | 本交付项只读这些数据，写入的接口还没有 | 「管理后台与审计 · 管理后台接口」 |
 
 - 资料字段的可见范围取后台保存的系统参数（[admin.md](admin.md#get-apiv1adminvisibilityfields)），没保存过的对全员可见。
 - 频率限制按「频率限制」一节的表实现（`server/internal/ratelimit`，计数放 Redis），都按用户计数，同一行的几个接口共用一个计数；Redis 不可用时放行（就绪检查此时已失败），记服务日志。在线状态的存取在 `server/internal/kv` 的 `Presences`（按本文「GET /api/v1/org/presence」的规则计算）。

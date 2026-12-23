@@ -301,9 +301,7 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
 
 ## 实现说明
 
-| 内容 | 现在的做法 | 由谁接上 |
-| --- | --- | --- |
-| 管理后台终端列表的“旧版本” | 还没有 | 「管理后台与审计 · 管理后台接口」，取同一份发布清单 |
+- 管理后台终端列表的“旧版本”（[admin.md](admin.md)）取同一份发布清单。
 
 - 下载页的 `root_ca` 取自 ca 模块（[offline.md](../offline.md)）；服务器还没有生成证书（`imctl ca init`）时只有 `cert_url`、`guide_url`，`sha256_fingerprint`、`subject` 为空字符串，`not_after` 为 `0001-01-01T00:00:00Z`。
 - WebSocket `auth` 的最低版本检查已由「即时通讯 · 网关、会话与消息写入」接上（`client_upgrade_required`、关闭码 4010）：用同一份发布清单，终端类型按令牌所属的终端取；清单里没有这一端时不检查。
