@@ -50,6 +50,7 @@ describe('人员的账号操作', () => {
     await open(UsersPage)
     await pick('张伟', '禁用账号')
     await shows('文件夹共享删除；恢复账号时，群主、角色和共享都不会恢复')
+    await shows('要收回设备的，请先到那里清除本地数据，再禁用。')
     on('GET /admin/users/17', () => user({ state: 'disabled' }))
     expect(sent('POST /admin/users/17/disable')).toEqual([])
     await fill('例如 离职', ' 离职 ')
@@ -113,7 +114,8 @@ describe('人员的账号操作', () => {
     on('POST /admin/users/35/enable', () => user({ id: 35, state: 'active' }))
     await open(UsersPage)
     await pick('张伟', '重置密码')
-    await shows('全部终端立即下线')
+    await shows('此人的全部终端立即下线')
+    await shows('要收回设备的，请先到那里清除本地数据，再重置。')
     await inDialog('取消')
     expect(sent('POST /admin/users/17/reset-password')).toEqual([])
     await pick('张伟', '重置密码')
@@ -360,6 +362,12 @@ describe('人员的账号操作', () => {
     expect(await reasons('赵磊', '禁用账号')).toEqual(['系统管理员'])
     expect(await reasons('刘芳', '禁用账号')).toEqual(['主部门不在你的管理范围内'])
     expect(await reasons('孙强', '重置密码', '禁用账号')).toEqual(['还管理你管理范围外的部门，要由系统管理员重置', ''])
+    // 清除本地数据只有系统管理员能做
+    await pick('孙强', '禁用账号')
+    await shows('要收回设备的，请先联系系统管理员清除本地数据，再禁用。')
+    await inDialog('取消')
+    await pick('张伟', '重置密码')
+    await shows('要收回设备的，请先联系系统管理员清除本地数据，再重置。')
   })
 
   it('抽屉里的账号状态：关掉开关也走同一个确认，内置账号没有开关', async () => {

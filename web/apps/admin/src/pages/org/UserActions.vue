@@ -12,7 +12,7 @@ import { batchUsers, disableUser, enableUser, getUser, resetPassword, setRoles, 
 import { ApiError } from '@im/core'
 import { NoteBar, confirmDanger, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
-import { adminDepts, labelOf, namesOf, type Blocked, type UserAction } from './limits'
+import { adminDepts, labelOf, namesOf, wipeFirst, type Blocked, type UserAction } from './limits'
 import type { PasswordRow } from './PasswordDialog.vue'
 import type { DeptStore } from './useDepts'
 
@@ -139,8 +139,9 @@ async function enable(u: AdminUser): Promise<void> {
 }
 
 async function reset(list: AdminUser[]): Promise<void> {
-  const detail = ['此人的全部终端立即下线，要用新密码重新登录。', skipped.value.length ? `跳过：${skipped.value.join('、')}。` : ''].join('')
-  if (!(await confirmDanger(`重置${namesOf(list)}的密码？`, { title: '重置密码', detail: list.length > 1 ? detail.replace('此人', '这些人') : detail, confirmText: '重置密码' }))) return
+  const detail = [`${list.length > 1 ? '这些人' : '此人'}的全部终端立即下线，要用新密码重新登录。`, wipeFirst(auth.isSysadmin, '重置')]
+  if (skipped.value.length) detail.push(`跳过：${skipped.value.join('、')}。`)
+  if (!(await confirmDanger(`重置${namesOf(list)}的密码？`, { title: '重置密码', detail, confirmText: '重置密码' }))) return
   resetting.value = true
   await run(async () => {
     const row = (u: AdminUser): Omit<PasswordRow, 'password'> => ({ id: u.id, name: u.display_name, username: u.username })
@@ -263,16 +264,24 @@ defineExpose({ start, resetting })
       <NoteBar kind="warn">
         禁用后不能登录，已登录的终端立即下线。历史消息保留，其建立的群自动转交给群内其他管理员，管理角色撤销，此人发出的和收到的文件夹共享删除；恢复账号时，群主、角色和共享都不会恢复。
       </NoteBar>
+      <NoteBar
+        kind="warn"
+        class="more"
+      >
+        {{ wipeFirst(auth.isSysadmin, '禁用') }}
+      </NoteBar>
       <label class="field">原因（选填）<el-input
         v-model="form.reason"
         placeholder="例如 离职"
         maxlength="32"
+        :disabled="saving"
       /></label>
     </template>
     <template v-else-if="mode === 'move'">
       <label class="field">从<el-select
         v-model="form.from"
         aria-label="原部门"
+        :disabled="saving"
       ><el-option
         v-for="o in fromOptions"
         :key="o.id"
@@ -285,6 +294,7 @@ defineExpose({ start, resetting })
           :store="store"
           :exclude="form.from ? [form.from] : []"
           placeholder="选择新部门"
+          :disabled="saving"
         />
       </div>
       <p class="help">
@@ -293,7 +303,7 @@ defineExpose({ start, resetting })
       <NoteBar
         v-if="losing.length"
         kind="warn"
-        class="losing"
+        class="more"
       >
         调走后，{{ namesOf(losing) }}不再是「{{ store.path(form.from!) }}」的部门管理员，需要时在新部门重新任命。
       </NoteBar>
@@ -301,14 +311,17 @@ defineExpose({ start, resetting })
     <template v-else-if="mode === 'roles'">
       <el-checkbox
         v-model="form.sysadmin"
-        :disabled="users[0]?.id === auth.identity?.id"
+        :disabled="saving || users[0]?.id === auth.identity?.id"
       >
         系统管理员
       </el-checkbox>
       <p class="help indent">
         能管理全部人员、部门和系统设置，查看操作日志；看不到聊天内容。
       </p>
-      <el-checkbox-group v-model="form.admins">
+      <el-checkbox-group
+        v-model="form.admins"
+        :disabled="saving"
+      >
         <el-checkbox
           v-for="d in users[0]?.depts"
           :key="d.dept_id"
@@ -347,7 +360,7 @@ defineExpose({ start, resetting })
 </template>
 
 <style scoped>
-.losing { margin-top: 12px; }
+.more { margin-top: 12px; }
 .lead { margin: 0 0 12px; color: var(--ink); }
 .field { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; color: var(--ink2); }
 .help { margin: 12px 0 0; font-size: 12px; line-height: 18px; color: var(--ink3); }
