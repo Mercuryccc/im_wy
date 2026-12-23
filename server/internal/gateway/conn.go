@@ -212,6 +212,18 @@ func (s *Server) Push(userIDs []int64, t string, d any, except *Conn) int {
 	return n
 }
 
+// PushOthers 把帧推给这个用户的其他在线终端，跳过 deviceID：在 HTTP 接口里改了本人状态时用。
+func (s *Server) PushOthers(userID int64, deviceID, t string, d any) {
+	data := mustJSON(protocol.Frame{T: t, D: mustJSON(d)})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.users[userID] {
+		if c.id.DeviceID != deviceID {
+			c.pushLocked(data)
+		}
+	}
+}
+
 // pushAll 把帧推给全部在线终端。
 func (s *Server) pushAll(t string, d any) {
 	data := mustJSON(protocol.Frame{T: t, D: mustJSON(d)})

@@ -119,3 +119,24 @@ WHERE r.user_id = ? AND r.read_at IS NULL AND a.status = 'published' AND a.recal
 -- name: CountUnackedNotices :one
 SELECT STRAIGHT_JOIN COUNT(*) FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
 WHERE r.user_id = ? AND r.need_ack = TRUE AND a.status = 'published' AND a.recalled_at IS NULL;
+
+-- name: PublishedNotices :many
+SELECT id, title, important, scope_kind, publish_dept_id, published_at, recalled_at, recipient_count
+FROM announcements
+WHERE publisher_id = ? AND id < sqlc.arg(before_id) AND status = 'published'
+ORDER BY id DESC LIMIT ?;
+
+-- name: NoticeReadCounts :many
+-- 这些公告的已读、“已阅”人数。
+SELECT ann_id, COUNT(read_at) AS read_count, COUNT(acked_at) AS acked_count
+FROM announcement_recipients WHERE ann_id IN (sqlc.slice(ids)) GROUP BY ann_id;
+
+-- name: ShareNotice :one
+-- 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
+SELECT important, recalled_at FROM announcements WHERE id = ? AND status = 'published' FOR SHARE;
+
+-- name: LockNoticeRecipient :one
+SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_id = ? FOR UPDATE;
+
+-- name: MarkNoticeRead :exec
+UPDATE announcement_recipients SET read_at = ?, acked_at = ?, need_ack = ? WHERE ann_id = ? AND user_id = ?;

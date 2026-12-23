@@ -51,6 +51,7 @@ type env struct {
 	mu     sync.Mutex
 	audits []auth.AuditEntry
 	pushes []pushed
+	others []string // 推给本人其他终端的 notice_state
 }
 
 type pushed struct {
@@ -63,6 +64,11 @@ func (e *env) Push(users []int64, _ string, d any, _ *gateway.Conn) int {
 	defer e.mu.Unlock()
 	e.pushes = append(e.pushes, pushed{users, d})
 	return len(users)
+}
+
+func (e *env) PushOthers(user int64, device, _ string, d any) {
+	ev := d.(protocol.NoticeStateEvent)
+	e.others = append(e.others, fmt.Sprintf("%d 不含 %s：公告 %d 已阅 %v", user, device, ev.NoticeID, ev.AckedAt != nil))
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) {
