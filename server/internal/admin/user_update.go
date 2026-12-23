@@ -175,7 +175,7 @@ func (x *change) saveUser(ctx context.Context, p, next *person, summary string) 
 		if err := x.q.UpdateAdminUser(ctx, db.UpdateAdminUserParams{Username: next.Username, EmployeeNo: next.EmployeeNo,
 			DisplayName: next.DisplayName, Pinyin: pinyin, Phone: next.Phone, Email: next.Email, JoinedOn: next.JoinedOn,
 			OrgSeq: seq, UpdatedAt: x.now, ID: p.ID}); err != nil {
-			return err
+			return duplicate(err)
 		}
 	}
 	if moved {

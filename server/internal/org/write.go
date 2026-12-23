@@ -38,7 +38,10 @@ func (s *Snapshot) TouchDepts(ctx context.Context, q *db.Queries, seq int64, dep
 	return q.TouchDepartments(ctx, db.TouchDepartmentsParams{OrgSeq: seq, Ids: ids})
 }
 
-// LastSort 是排在部门最后要用的排序号；except 这个人自己不算。
+// SortMax 是人员在部门里的排序号上限，防止超出列的范围；同号的按工号排。
+const SortMax = 1_000_000
+
+// LastSort 是排在部门最后要用的排序号，不超过 SortMax；except 这个人自己不算。
 func (s *Snapshot) LastSort(deptID, except int64) int {
 	last := 0
 	for _, u := range s.byID {
@@ -48,5 +51,5 @@ func (s *Snapshot) LastSort(deptID, except int64) int {
 			}
 		}
 	}
-	return last + 1
+	return min(last+1, SortMax)
 }

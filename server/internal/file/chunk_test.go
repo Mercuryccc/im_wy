@@ -11,6 +11,7 @@ import (
 
 	"im/server/internal/db"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 func chunkOf(data []byte, i int) []byte { return data[i*ChunkSize : min((i+1)*ChunkSize, len(data))] }
@@ -133,6 +134,38 @@ func TestChunksAndComplete(t *testing.T) {
 	}
 	if _, err := os.Stat(e.disk.blobPath(BlobID(mustUploadBlob(t, e, up2.UploadID)))); !os.IsNotExist(err) {
 		t.Errorf("第二份自己拼的 blob 不应留在磁盘上：%v", err)
+	}
+}
+
+// 上传期间后台改了文件策略：完成时按新的检查，不合的被拒绝；会话和块都留着，策略改回来可以直接完成。
+func TestCompleteChecksPolicyAgain(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	data := randBytes(100)
+	up, _, err := e.svc.CreateUpload(ctx, 1, protocol.UploadCreateRequest{Name: "备份.zip", Size: int64(len(data)), SHA256: hexSum(data), Purpose: "chat",
+		ConvID: e.group(t, map[int64]string{1: "active"})})
+	if err == nil {
+		_, err = e.put(1, up, data, 0)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(change func(*protocol.AdminMessageSettings)) {
+		t.Helper()
+		st := settings.DefaultMessages()
+		change(&st)
+		if _, err := settings.New(e.conn).SetMessages(ctx, 1, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(func(st *protocol.AdminMessageSettings) { st.Extensions = []string{"zip"} })
+	wantCode(t, completeErr(e.svc.CompleteUpload(ctx, 1, up.UploadID)), protocol.CodeFileTypeNotAllowed)
+	if got, err := e.svc.GetUpload(ctx, 1, up.UploadID); err != nil || got.ReceivedCount != 1 {
+		t.Errorf("被拒绝后的会话 = %+v，%v", got, err)
+	}
+	set(func(*protocol.AdminMessageSettings) {})
+	if done, err := e.svc.CompleteUpload(ctx, 1, up.UploadID); err != nil || done.File == nil {
+		t.Errorf("改回来后 = %+v，%v", done, err)
 	}
 }
 

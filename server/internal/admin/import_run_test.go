@@ -145,7 +145,12 @@ func TestImportFails(t *testing.T) {
 	e.exec(t, "ALTER TABLE users ADD CONSTRAINT ck_test CHECK (display_name <> '乙')") // 写到第二个人时出错
 	check(run().ID, "写入时出错，已全部撤销，请重新上传")
 	e.exec(t, "ALTER TABLE users DROP CHECK ck_test")
-	id := run().ID
+	// 以前存的邮箱是全角的，数据库认为和文件里的相同：说清是哪一行。
+	id := e.checked(t, []string{"甲|N0001|13900000001|财务部|会计||", "乙|N0002|13900000002|财务部|会计|jose@example.invalid|"}, nil)
+	e.exec(t, "UPDATE users SET email = 'ｊosé@example.invalid' WHERE id = ?", liu)
+	want(t, "确认", e.call(t, root, "POST", fmt.Sprint("/import/", id, "/confirm"), nil, nil), "202")
+	check(id, "「人员」表第 3 行：邮箱已被其他人员使用。已全部撤销，请改好后重新上传")
+	id = run().ID
 	e.exec(t, "DELETE FROM user_roles WHERE user_id = ?", root)
 	e.work(t, id)
 	if s := e.row(t, fmt.Sprint("SELECT CONCAT(status, error) FROM user_imports WHERE id = ", id)); s != "failed确认导入的人已经不是系统管理员，没有写入" {

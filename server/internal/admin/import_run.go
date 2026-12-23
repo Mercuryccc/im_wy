@@ -236,10 +236,14 @@ func (s *Service) writeImport(ctx context.Context, q *db.Queries, id int64, d *i
 				sorts[m.DeptID] = x.a.snap.LastSort(m.DeptID, 0)
 			}
 			m.Sort = sorts[m.DeptID]
-			sorts[m.DeptID]++
+			sorts[m.DeptID] = min(sorts[m.DeptID]+1, org.SortMax)
 			n.depts = append(n.depts, m)
 		}
 		if _, err := x.insertUser(ctx, n); err != nil {
+			var known *Error
+			if errors.As(err, &known) {
+				return fail(known.Status, known.Body.Code, fmt.Sprintf("「人员」表第 %d 行：%s。已全部撤销，请改好后重新上传", u.row, known.Body.Msg), nil)
+			}
 			return err
 		}
 		dept, _ := x.a.snap.Dept(n.depts[0].DeptID)
