@@ -281,7 +281,8 @@ func worker(ctx context.Context, cfg config.Config) error {
 	fileSvc := file.New(fileCfg)
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
-		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, log)
+		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc,
+			org.NewCache(org.NewMySQLStore(db)), log)
 	}
 	reg := tasks(fileSvc, indexer)
 	topo := task.DefaultTopology()
@@ -294,6 +295,9 @@ func worker(ctx context.Context, cfg config.Config) error {
 	wg.Go(func() { pub.Run(ctx) })
 	wg.Go(func() { sched.Run(ctx) })
 	wg.Go(func() { w.Run(ctx) })
+	if indexer != nil {
+		wg.Go(func() { indexer.RunPeople(ctx) })
+	}
 	<-ctx.Done()
 	slog.Info("im-worker stopping: finishing tasks in progress")
 	wg.Wait()

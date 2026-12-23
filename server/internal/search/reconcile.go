@@ -34,7 +34,7 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	var items []protocol.MonitorReconcileItem
 	var missing, extra, repaired, failed int64
 	reindex := 0
-	for _, f := range families {
+	for _, f := range []*family{messages, files} { // 人员索引每天整份重写，不用对
 		l, err := s.x.layout(ctx, f)
 		if err != nil {
 			return task.Result{}, err

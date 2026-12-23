@@ -123,7 +123,7 @@ func TestReindexHelpers(t *testing.T) {
 
 // 读 MySQL 出错时停下，不会卡住也不会漏报。
 func TestFillStops(t *testing.T) {
-	s := NewIndexer(nil, NewIndex(nil, ""), nil, nil)
+	s := NewIndexer(nil, NewIndex(nil, ""), nil, nil, nil)
 	boom := errors.New("读不了")
 	n := 0
 	_, _, err := s.fill(context.Background(), &builder{x: s.x, f: messages}, func(context.Context) ([]document, bool, error) {
