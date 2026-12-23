@@ -60,3 +60,14 @@ UPDATE users SET failed_count = 0, locked_until = NULL, locked_at = NULL, update
 
 -- name: InsertUserRole :exec
 INSERT INTO user_roles (user_id, role, dept_id, created_at) VALUES (?, ?, ?, ?);
+
+-- name: ListDeptCodes :many
+SELECT id, COALESCE(code, '') AS code FROM departments WHERE deleted_at IS NULL AND code IS NOT NULL;
+
+-- name: InsertDepartment :execlastid
+-- path 含自己的 ID，插入后再写。
+INSERT INTO departments (parent_id, name, path, sort, source, code, org_seq, created_at, updated_at)
+VALUES (?, ?, '', ?, ?, ?, ?, ?, ?);
+
+-- name: SetDepartmentPath :exec
+UPDATE departments SET path = ? WHERE id = ?;

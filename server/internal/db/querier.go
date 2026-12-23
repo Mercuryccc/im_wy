@@ -158,6 +158,8 @@ type Querier interface {
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	// path 含自己的 ID，插入后再写。
+	InsertDepartment(ctx context.Context, arg InsertDepartmentParams) (int64, error)
 	InsertDeviceCert(ctx context.Context, arg InsertDeviceCertParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) (int64, error)
 	InsertForward(ctx context.Context, arg InsertForwardParams) error
@@ -198,6 +200,7 @@ type Querier interface {
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
+	ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
 	// 全部群的在会话中的成员。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
@@ -366,6 +369,7 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error

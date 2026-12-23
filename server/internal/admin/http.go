@@ -70,6 +70,8 @@ func (h *Handler) routes() []route {
 		{"GET", "/user-search", anyAdmin, h.searchUsers},
 		{"GET", "/roles", sysOnly, h.listRoles},
 		{"PUT", "/users/:user_id/roles", sysOnly, h.setRoles},
+		{"GET", "/depts", anyAdmin, h.listDepts},
+		{"POST", "/depts", sysOnly, h.createDept},
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
 		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
 		{"GET", "/settings/messages", sysOnly, h.messageSettings},

@@ -191,6 +191,8 @@ func (x *change) setDepts(ctx context.Context, userID int64, before, after []pro
 
 func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: !t.IsZero()} }
 
+func nullID(id int64) sql.NullInt64 { return sql.NullInt64{Int64: id, Valid: id != 0} }
+
 func nullString(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
 
 // nullDate 换算 YYYY-MM-DD；格式已检查过，空表示没有。
