@@ -33,7 +33,7 @@ type Config struct {
 	// 环境变量 IM_MYSQL_DSN。imserver migrate 和不开接口桩的 imserver serve 必须设置；
 	// 时区、字符集和隔离级别由程序统一设置（internal/mysql），DSN 里不用写。DSN 含口令，不要写进日志。
 	MySQLDSN string
-	// MySQLAdminDSN 是能建表和授权的账号，只有 imserver migrate 用，环境变量 IM_MYSQL_ADMIN_DSN。设置后用它迁移，
+	// MySQLAdminDSN 是能建表、能授权、能读 mysql 库的账号，只有 imserver migrate 用，环境变量 IM_MYSQL_ADMIN_DSN。设置后用它迁移，
 	// 迁移完把 MySQLDSN 的账号限制成只能读写数据，对操作日志 audit_log 只能查和写（internal/mysql 的 AppGrants）；
 	// 不设时用 MySQLDSN 迁移，也不改权限（本机测试、CI）。服务器上必须设置。
 	MySQLAdminDSN string
