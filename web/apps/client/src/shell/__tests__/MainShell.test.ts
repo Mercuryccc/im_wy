@@ -6,16 +6,12 @@ import { dissolveGroup } from '../../im/session'
 import MainShell from '../MainShell.vue'
 import { member, track, useFakeLayout } from '../../test/support'
 
+// 外壳带进来的模块多，加载时各自登记回调：on 开头的都给空的
 vi.mock('../../client', () => ({
   APP_VERSION: '0.1.0',
-  im: {
-    state: 'anonymous',
-    onStateChange: () => () => {},
-    onRetry: () => () => {},
-    onPush: () => () => {},
-    rest: { get: () => Promise.reject(new Error('没有桩')) },
-    convs: { get: vi.fn(), members: vi.fn() },
-  },
+  im: new Proxy({ state: 'anonymous', convs: { get: vi.fn(), members: vi.fn() } } as Record<string, unknown>, {
+    get: (o, key) => o[key as string] ?? (/^on[A-Z]/.test(String(key)) ? () => () => {} : undefined),
+  }),
 }))
 vi.mock('../../im/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../im/session')>()
