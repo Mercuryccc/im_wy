@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 右侧群信息栏（原型 Main 的 .info）：群公告、成员、群文件（由 ChatPane 放进来）、群机器人（开放平台接入后放进来的位置）、
+ * 右侧群信息栏（原型 Main 的 .info）：群公告、成员、群文件和群机器人（由 ChatPane 放进来）、
  * 本人的会话设置（消息免打扰、置顶会话）。只在群聊里显示。
  */
 import { computed } from 'vue'
@@ -25,7 +25,6 @@ const emit = defineEmits<{
   manage: []
   'update:muted': [muted: boolean]
   'update:pinned': [pinned: boolean]
-  pending: [label: string]
 }>()
 
 const notice = computed(() => (props.conv.notice ? (props.conv.notice as ConvNotice) : undefined))
@@ -150,22 +149,7 @@ const rest = computed(() => Math.max(0, props.members.length - gridLimit.value))
 
       <slot name="files" />
 
-      <section class="card sec is">
-        <div class="sech">
-          <span class="lb">群机器人</span>
-          <button
-            v-if="caps.isAdmin && caps.active"
-            type="button"
-            class="lk"
-            @click="emit('pending', '群机器人')"
-          >
-            添加机器人
-          </button>
-        </div>
-        <p class="ip c-ink3">
-          应用接入后，它放进群里的机器人会显示在这里
-        </p>
-      </section>
+      <slot name="robots" />
 
       <section class="card sec is">
         <div class="sech">

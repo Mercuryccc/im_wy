@@ -95,6 +95,7 @@ import { pickFiles, sendPaths } from '../desktop/files'
 import DirectPanel from './DirectPanel.vue'
 import AppInfoPanel from './AppInfoPanel.vue'
 import GroupInfoPanel from './GroupInfoPanel.vue'
+import GroupRobots from './GroupRobots.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
 import RecordDialog from './RecordDialog.vue'
@@ -937,7 +938,6 @@ function openTransferConv(id: number): void {
       @manage="openSettings('members')"
       @update:muted="setMuted(convId, $event)"
       @update:pinned="setPinned(convId, $event)"
-      @pending="pending"
     >
       <template #files>
         <GroupFiles
@@ -946,6 +946,14 @@ function openTransferConv(id: number): void {
           :dept="caps.isDeptGroup"
           :owner="caps.isOwner"
           @settings="openSettings('settings')"
+        />
+      </template>
+      <template #robots>
+        <GroupRobots
+          v-if="caps.active"
+          :conv-id="convId"
+          :online="connected"
+          @manage="openSettings('robots')"
         />
       </template>
     </GroupInfoPanel>

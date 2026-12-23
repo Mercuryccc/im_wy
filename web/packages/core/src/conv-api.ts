@@ -21,6 +21,7 @@ import type {
   ConvUpdateRequest,
   MsgRemindRequest,
   MsgRemindResponse,
+  RobotListResponse,
 } from '@im/protocol'
 import type { RestClient } from './rest'
 
@@ -67,6 +68,11 @@ export class ConvApi {
   /** 移出一名成员：响应 204。 */
   removeMember(convId: number, userId: number): Promise<void> {
     return this.rest.delete(`/convs/${convId}/members/${userId}`)
+  }
+
+  /** 本群的机器人：群成员都能看。 */
+  robots(convId: number): Promise<RobotListResponse> {
+    return this.rest.get(`/convs/${convId}/robots`)
   }
 
   setAdmin(convId: number, userId: number): Promise<void> {

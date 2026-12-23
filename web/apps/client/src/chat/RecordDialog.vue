@@ -244,6 +244,10 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 4px;
 }
+/* 很长的代码行在自己的框里横向滚动，不撑宽弹窗 */
+.rb > * {
+  max-width: 100%;
+}
 .who {
   display: flex;
   align-items: center;
