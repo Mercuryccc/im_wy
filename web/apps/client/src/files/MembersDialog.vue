@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 成员权限：空间管理员把部门空间、群空间的成员设为只读，或恢复读写；改一个保存一个。 */
 import { onMounted, ref, watch } from 'vue'
-import { spaceErrorText } from '@im/core'
+import { spaceErrorText, staleCursor } from '@im/core'
 import type { Space, SpaceMember } from '@im/protocol'
 import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
@@ -34,7 +34,9 @@ async function load(more = false): Promise<void> {
     cursor.value = res.next_cursor ?? ''
     problem.value = ''
   } catch (e) {
-    if (mine === token) problem.value = spaceErrorText(e, '成员没有取到')
+    if (mine !== token) return
+    if (more && staleCursor(e)) return load() // 从第一页重新取
+    problem.value = spaceErrorText(e, '成员没有取到')
   } finally {
     if (mine === token) loading.value = false
   }

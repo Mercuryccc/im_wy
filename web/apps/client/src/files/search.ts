@@ -3,7 +3,7 @@
  * 停下输入 300 毫秒后再查；换了位置就结束搜索。
  */
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ApiError, keywordProblem, normalizeKeyword } from '@im/core'
+import { ApiError, keywordProblem, normalizeKeyword, staleCursor } from '@im/core'
 import type { SearchFileHit } from '@im/protocol'
 import { im } from '../client'
 import { filesPath } from '../im/session'
@@ -67,6 +67,7 @@ async function run(cursor = ''): Promise<void> {
     }
   } catch (e) {
     if (ctl !== abort || ctl.signal.aborted) return
+    if (cursor && staleCursor(e)) return run() // 从第一页重新取
     // 加载更多失败时保留已有的结果，可以再点
     if (!cursor) result.value = { ...IDLE, status: 'failed', error: errorText(e) }
   }

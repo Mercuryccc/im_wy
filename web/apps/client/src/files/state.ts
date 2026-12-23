@@ -4,7 +4,7 @@
  * 收到 space_entries_changed、space_updated 或重新连上时，正在看的内容静默刷新。
  */
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ApiError, primaryMembership, spaceErrorText } from '@im/core'
+import { ApiError, primaryMembership, spaceErrorText, staleCursor } from '@im/core'
 import {
   EventSpaceEntriesChanged,
   EventSpaceUpdated,
@@ -118,11 +118,11 @@ async function loadRecent(): Promise<void> {
   }
 }
 
-/** 取当前目录；quiet 为静默刷新：保留已经显示的内容，已经翻过页的按翻到的条数重新取。 */
-async function loadDir(spaceId: number, dirId: number, quiet = false): Promise<void> {
+/** 取当前目录；quiet 为静默刷新：保留已经显示的内容，已经翻过页的按翻到的条数重新取，extra 是再多取几条。 */
+async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0): Promise<void> {
   const mine = token
   if (!quiet) listing.value = EMPTY
-  const limit = Math.min(MAX_PAGE, Math.max(PAGE, quiet ? listing.value.items.length : 0))
+  const limit = Math.min(MAX_PAGE, Math.max(PAGE, quiet ? listing.value.items.length + extra : 0))
   try {
     const res = await im.spaces.entries(spaceId, { parent_id: dirId, sort: sort.value, limit })
     if (mine !== token) return
@@ -155,8 +155,9 @@ export async function loadMore(): Promise<void> {
     if (mine !== token || listing.value !== cur) return
     const seen = new Set(cur.items.map((e) => e.id))
     listing.value = { ...cur, items: [...cur.items, ...res.items.filter((e) => !seen.has(e.id))], cursor: res.next_cursor ?? '' }
-  } catch {
-    /* 保留“加载更多”，可以再点 */
+  } catch (e) {
+    // cursor 不能用了：再点多少次都一样，从第一页重新取，连同要看的下一页；其他错误保留“加载更多”，可以再点
+    if (staleCursor(e) && mine === token && listing.value === cur) await loadDir(r.spaceId, r.dirId, true, PAGE)
   } finally {
     loadingMore.value = false
   }

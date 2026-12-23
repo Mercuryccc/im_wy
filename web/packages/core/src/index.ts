@@ -74,6 +74,7 @@ export {
   type AppLink,
   type PreviewKind,
   type SpaceCaps,
+  staleCursor,
 } from './spaces'
 export { Sha256, sha256Hex, toHex } from './sha256'
 export {
