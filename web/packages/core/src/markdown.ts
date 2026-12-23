@@ -62,15 +62,22 @@ function match(re: RegExp, src: string, at: number): RegExpExecArray | null {
   return re.exec(src)
 }
 
-/** 去掉网址末尾的标点（tail）；右括号只在比左括号多时才去掉，如“（见 https://a.cn/x_(1)）”里的地址。 */
-export function trimUrl(url: string, tail: string): string {
+/**
+ * 去掉网址末尾的标点（tail）；右括号只在比左括号多时才去掉，如“（见 https://a.cn/x_(1)）”里的地址。
+ * escapes：反斜杠是转义（只有 markdown 是），末尾单出来的一个属于后面的标点，也去掉，再接着看它前面的。
+ */
+export function trimUrl(url: string, tail: string, escapes = false): string {
   let extra = 0
   for (const c of url) extra += c === ')' ? 1 : c === '(' ? -1 : 0
   let end = url.length
   for (; end > 0; end -= 1) {
     const c = url[end - 1]!
     if (c === ')' && extra > 0) extra -= 1
-    else if (!tail.includes(c)) break
+    else if (escapes && c === '\\') {
+      let n = 1
+      while (url[end - 1 - n] === '\\') n += 1
+      if (n % 2 === 0) break
+    } else if (!tail.includes(c)) break
   }
   return url.slice(0, end)
 }
@@ -144,12 +151,10 @@ export function parseInline(src: string): MdInline[] {
       const m = match(c === 'h' ? BARE_URL : ANGLE_URL, src, i)
       let url = m ? (m[1] ?? m[0]) : ''
       // 句末标点、用来配对的 _ 不算网址的一部分
-      if (c === 'h') url = trimUrl(url, marks.some((k) => k.ch === '_') ? '.,;:!?_' : '.,;:!?')
-      const lone = LONE_ESCAPE.test(url)
-      if (c === 'h' && lone) url = url.slice(0, -1)
+      if (c === 'h') url = trimUrl(url, marks.some((k) => k.ch === '_') ? '.,;:!?_' : '.,;:!?', true)
       const plain = url.replace(ESCAPES, '$1')
       // <网址\> 里的 > 是普通文字，不是结尾
-      const href = plain && !(c === '<' && lone) ? webHref(plain) : undefined
+      const href = plain && !(c === '<' && LONE_ESCAPE.test(url)) ? webHref(plain) : undefined
       if (href) {
         push({ t: 'a', href, c: [{ t: 'text', text: plain }] })
         i += c === 'h' ? url.length : m![0].length

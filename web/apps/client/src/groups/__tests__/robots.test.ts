@@ -15,7 +15,7 @@ const robot = (id: number, more: Partial<Robot> = {}): Robot =>
 
 async function open(items: Robot[] = [robot(12)]) {
   api.robots.mockResolvedValue({ items, can_manage: true, max_robots: 10 })
-  const bots = useRobots(() => 1101)
+  const bots = useRobots(() => 1101, () => 9)
   await bots.load()
   return bots
 }
@@ -102,9 +102,40 @@ describe('管理机器人', () => {
     api.robots.mockResolvedValue({ items: [same, robot(14, { name: '甲', sign_enabled: true })], can_manage: true, max_robots: 10 })
     await bots.add({ ...draftOf(), name: '甲 ', sign: true })
     expect(toast.mock.lastCall![0]).toContain('把地址和签名密钥各重置一次')
-    await vi.waitFor(() => expect(bots.keyless.value).toBe(14))
+    await vi.waitFor(() => expect(bots.keyless.value).toEqual([14]))
     await bots.add({ ...draftOf(), name: '乙' })
     expect(toast.mock.lastCall![0]).toContain('把地址重置一次')
+  })
+
+  it('没有拿到密钥的提醒：不认到别人加的同名机器人上；拿到别的机器人的密钥后还在', async () => {
+    const others = robot(20, { name: '甲', sign_enabled: true, created_by: { id: 12, display_name: '赵磊' } })
+    const mine = robot(101, { name: '甲', sign_enabled: true })
+    const lose = async (...items: Robot[]) => {
+      const bots = await open([])
+      api.addRobot.mockRejectedValueOnce(new ApiError(504, 'internal', '请求失败（504）'))
+      api.robots.mockResolvedValue({ items, can_manage: true, max_robots: 10 })
+      await bots.add({ ...draftOf(), name: '甲', sign: true })
+      await vi.waitFor(() => expect(bots.unsureAdd.value).toBeUndefined())
+      return bots
+    }
+    expect((await lose(others)).keyless.value).toEqual([]) // 本人的没有建成
+    const bots = await lose(others, mine)
+    expect(bots.keyless.value).toEqual([101])
+    api.addRobot.mockResolvedValue({ robot: robot(102, { name: '乙', sign_enabled: true }), credentials: { webhook_url: 'https://im.local/hooks/robot/k', sign_secret: 'SEC' } })
+    await bots.add({ ...draftOf(), name: '乙', sign: true })
+    expect([bots.secret.value?.key, bots.keyless.value]).toEqual(['SEC', [101]])
+  })
+
+  it('保存前取最新的：接着要拿密钥的，从取的时候起就算没存好', async () => {
+    const bots = await open()
+    for (const forKey of [true, false]) {
+      let answer!: (v: unknown) => void
+      api.robots.mockReturnValueOnce(new Promise((r) => (answer = r)))
+      const done = bots.recheck(forKey)
+      expect([bots.busy.value, bots.unsaved.value]).toEqual([true, forKey])
+      answer({ items: [robot(12)], can_manage: true, max_robots: 10 })
+      expect([await done, bots.busy.value, bots.unsaved.value]).toEqual([true, false, false])
+    }
   })
 
   it('添加没收到结果、列表也没取到：取到以前不能再添加；别的操作成功后自己重新取', async () => {
@@ -161,16 +192,16 @@ describe('管理机器人', () => {
     const bots = await open([r])
     api.updateRobot.mockResolvedValue({ robot: { ...r, sign_enabled: true } })
     await bots.update(r, draftOf(r), { ...draftOf(r), sign: true })
-    expect([toast.mock.lastCall![0], bots.keyless.value]).toEqual([expect.stringContaining('请重置一次签名密钥'), 12])
+    expect([toast.mock.lastCall![0], bots.keyless.value]).toEqual([expect.stringContaining('请重置一次签名密钥'), [12]])
     api.resetRobotSecret.mockResolvedValue({ sign_secret: 'SEC3' })
     await bots.resetKey(r)
-    expect([bots.secret.value?.key, bots.keyless.value]).toEqual(['SEC3', undefined])
+    expect([bots.secret.value?.key, bots.keyless.value]).toEqual(['SEC3', []])
   })
 
   it('等结果时界面已经关掉：说明地址没有显示出来', async () => {
     api.robots.mockResolvedValue({ items: [robot(12)], can_manage: true, max_robots: 10 })
     const scope = effectScope()
-    const bots = scope.run(() => useRobots(() => 1101))!
+    const bots = scope.run(() => useRobots(() => 1101, () => 9))!
     let answer!: (v: unknown) => void
     api.resetRobotKey.mockReturnValue(new Promise((r) => (answer = r)))
     const done = bots.resetUrl(robot(12))
@@ -184,7 +215,7 @@ describe('管理机器人', () => {
   it('已经不在群里：去掉管理入口，只通知一次；断网时不去掉', async () => {
     const lost = vi.fn()
     api.robots.mockResolvedValue({ items: [robot(12)], can_manage: true, max_robots: 10 })
-    const bots = useRobots(() => 1101, lost)
+    const bots = useRobots(() => 1101, () => 9, lost)
     await bots.load()
     api.robots.mockRejectedValue(new TypeError('Failed to fetch'))
     await bots.load()

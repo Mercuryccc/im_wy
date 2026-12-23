@@ -4,7 +4,7 @@
  * 普通成员只看列表；群主和群管理员才有添加、停用、删除、设置。
  * 原型在添加前就显示 Webhook 地址，接口在添加以后才返回，所以添加、重置后单独显示一次。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { formatListTime } from '@im/core'
 import type { Robot } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
@@ -16,9 +16,9 @@ import RobotSecretCard from './RobotSecretCard.vue'
 import { changedKeys, draftOf, rebase, ROBOT_FORMATS, useRobots, type RobotDraft } from './robots'
 
 /** manager：抽屉里看到的身份，转让群主后马上就变，不等列表重新取。 */
-const props = defineProps<{ convId: number; manager: boolean }>()
+const props = defineProps<{ convId: number; manager: boolean; me: number }>()
 const emit = defineEmits<{ lost: [] }>()
-const bots = useRobots(() => props.convId, () => emit('lost'))
+const bots = useRobots(() => props.convId, () => props.me, () => emit('lost'))
 const { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, unsureAdd } = bots
 void bots.load()
 
@@ -51,17 +51,40 @@ async function add(draft: RobotDraft): Promise<void> {
   if (await bots.add(draft)) formKey.value += 1
 }
 
-/** 保存前再取一次：别人改了同一项就先不提交，表单里会写明改成了什么，核对后再点一次才换成本人填的。 */
+let gone = false
+onBeforeUnmount(() => (gone = true))
+
+/**
+ * 保存前再取一次：别人改了同一项就先不提交，表单里会写明改成了什么，核对后再点一次才换成本人填的。
+ * 取的时候可能已经返回列表、打开了别的机器人，或关了抽屉：只认点保存时的那一个，照常保存完，要说的用提示说。
+ */
 async function save(draft: RobotDraft, base: RobotDraft): Promise<void> {
+  const from = editing.value
+  if (!from || busy.value) return
   if (!changedKeys(base, draft).length) return edit(undefined)
-  if (busy.value) return
-  const got = await bots.recheck()
-  if (!got) return toast('没有取到最新的设置，这次没有保存，请稍后重试', 'bad', 6000)
-  const now = editing.value
-  if (!now) return toast('这个机器人已经被别人删除，没有保存', 'bad', 6000)
-  if (!canManage.value || blocked.value) return toast('现在不能修改这个机器人，没有保存', 'bad', 6000)
-  if (rebase(base, draft, draftOf(now)).length) return
-  if (await bots.update(now, base, draft)) edit(undefined)
+  const here = () => !gone && editId.value === from.id
+  const wantSign = draft.sign && !base.sign
+  const got = await bots.recheck(wantSign)
+  if (!got) return toast(`没有取到最新的设置，“${from.name}”这次没有保存，请稍后重试`, 'bad', 6000)
+  const now = robots.value.find((r) => r.id === from.id)
+  if (!now) return toast(`“${from.name}”已经被别人删除，没有保存`, 'bad', 6000)
+  if (!canManage.value || blocked.value) return toast(`现在不能修改“${from.name}”，没有保存`, 'bad', 6000)
+  if (rebase(base, draft, draftOf(now)).length) {
+    if (!here()) toast(`“${from.name}”的设置刚被别人改过，这次没有保存，请打开设置核对`, 'warn', 6000)
+    return
+  }
+  const rest = changedKeys(base, draft).length > 0
+  if (rest && !(await bots.update(now, base, draft))) {
+    const why = Object.values(errors.value).join('；')
+    if (here() || !why) return
+    // 已经不在这个机器人的表单里：不标到别的表单上
+    errors.value = {}
+    return toast(`“${from.name}”没有保存：${why}`, 'bad', 6000)
+  }
+  // 本来要启用的，别人刚启用了：表单里写着“保存后显示签名密钥”，要说清楚
+  if (wantSign && now.sign_enabled) toast(`已保存。“${from.name}”的签名校验已经启用，没有新的密钥。可能是别人刚启用的，可以先向对方要；重置一次会让现在的密钥失效`, 'warn', 8000)
+  else if (!rest) toast('已保存', 'ok')
+  if (here()) edit(undefined)
 }
 
 async function confirmAsk(): Promise<void> {
@@ -189,7 +212,7 @@ defineExpose({
           >
             <span class="stt">
               <span>签名密钥</span>
-              <small>{{ keyless === editing.id ? '签名校验已经启用，但没有拿到密钥，请重置一次' : '只在启用签名和重置时显示一次；重置后旧密钥立即失效' }}</small>
+              <small>{{ keyless.includes(editing.id) ? '签名校验已经启用，但没有拿到密钥，请重置一次' : '只在启用签名和重置时显示一次；重置后旧密钥立即失效' }}</small>
             </span>
             <button
               type="button"

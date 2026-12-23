@@ -145,6 +145,15 @@ it('能点的网址里写了转义：显示和链接都不带反斜杠', () => {
   expect(il('_见 https://a.cn/user\\_guide_')).toBe(`<i>见 ${guide}</i>`)
   // 直接写的遇到 * 就结束，反斜杠不留在地址里
   expect(il('https://a.cn/x\\*y')).toBe('<a https://a.cn/x>https://a.cn/x</a>*y')
+  // 转义前面的标点、多出来的 ) 也不算网址的一部分
+  const x = '<a https://a.cn/x>https://a.cn/x</a>'
+  expect(il('(见 https://a.cn/x)\\*')).toBe(`(见 ${x})*`)
+  expect(il('https://a.cn/x.\\*注')).toBe(`${x}.*注`)
+  expect(il('https://a.cn/x,\\[1\\]')).toBe(`${x},[1]`)
+  expect(il('https://a.cn/x)\\"')).toBe(`${x})"`)
+  expect(il('https://a.cn/x\\.\\*')).toBe(`${x}.*`)
+  expect(il('https://a.cn/x\\)\\*')).toBe(`${x})*`)
+  expect(il('https://a.cn/x_(1)\\*')).toBe('<a https://a.cn/x_(1)>https://a.cn/x_(1)</a>*')
   expect(il('<https://a.cn/x\\*y>')).toBe('<a https://a.cn/x*y>https://a.cn/x*y</a>')
   expect(il('<https://a.cn/x\\>')).toBe('<<a https://a.cn/x>https://a.cn/x</a>>')
   expect(il('[a](https://a.cn/x\\)y) 完')).toBe('<a https://a.cn/x)y>a</a> 完')
@@ -168,7 +177,7 @@ it('故意写得很怪的长内容：很快处理完，嵌套有上限', () => {
     Math.max(0, ...list.map((n) => 1 + ('items' in n ? Math.max(...n.items.map(depth)) : 'c' in n ? depth(n.c) : 0)))
   const N = 20_000
   expect(depth(parseInline(`${'*a '.repeat(3000)}${'b* '.repeat(3000)}`))).toBeLessThan(80)
-  for (const text of ['` ' + 'a '.repeat(N) + 'b`', '~'.repeat(N * 2) + '`', `# ${' '.repeat(N * 2)}\u2028x`, '```' + 'a=b '.repeat(N) + '{', '```' + '{'.repeat(N), `- a${'\n'.repeat(N * 10)}  b`, `https://a.cn/${')'.repeat(N * 2)}`]) {
+  for (const text of ['` ' + 'a '.repeat(N) + 'b`', '~'.repeat(N * 2) + '`', `# ${' '.repeat(N * 2)}\u2028x`, '```' + 'a=b '.repeat(N) + '{', '```' + '{'.repeat(N), `- a${'\n'.repeat(N * 10)}  b`, `https://a.cn/${')'.repeat(N * 2)}`, `https://a.cn/x${'.\\'.repeat(N * 5)}`, `https://a.cn/x${'\\'.repeat(N * 5)}`]) {
     const t0 = performance.now()
     parseMarkdown(text)
     expect(performance.now() - t0, text.slice(0, 8)).toBeLessThan(200)

@@ -19,7 +19,7 @@ const robot = (id: number, name: string, more: Partial<Robot> = {}) =>
 
 async function open(res: object) {
   api.robots.mockResolvedValue({ items: [], can_manage: true, max_robots: 10, ...res })
-  const w = track(mount(RobotPanel, { props: { convId: 1101, manager: true }, attachTo: document.body }))
+  const w = track(mount(RobotPanel, { props: { convId: 1101, manager: true, me: 9 }, attachTo: document.body }))
   await flushPromises()
   return w
 }
@@ -168,6 +168,66 @@ it('保存前没取到最新的、机器人已经被删：不提交，说明没�
   expect(api.updateRobot).not.toHaveBeenCalled()
 })
 
+/** 打开第一个的设置、改好、点保存，按住取列表的回应。 */
+async function hold(change: (w: W) => Promise<void>) {
+  const w = await open({ items: [robot(12, '告警机器人'), robot(13, '构建通知')] })
+  await w.findAll('.rb')[0]!.findAll('button').find((b) => b.text() === '设置')!.trigger('click')
+  await flushPromises()
+  await change(w)
+  let answer!: (v: unknown) => void
+  api.robots.mockReturnValueOnce(new Promise((r) => (answer = r)))
+  await w.get('form').trigger('submit')
+  return { w, answer }
+}
+const setIp = async (w: W) => void (await w.get('textarea').setValue('10.10.9.9'))
+
+it('保存途中返回列表、打开另一个机器人：仍然存到原来那个上，新打开的不收起来', async () => {
+  const { w, answer } = await hold(setIp)
+  await press(w, '返回列表')
+  await w.findAll('.rb')[1]!.findAll('button').find((b) => b.text() === '设置')!.trigger('click')
+  await flushPromises()
+  api.updateRobot.mockResolvedValue({ robot: robot(12, '告警机器人', { ip_allowlist: ['10.10.9.9'] }) })
+  answer(list(robot(12, '告警机器人'), robot(13, '构建通知')))
+  await flushPromises()
+  expect(api.updateRobot.mock.calls).toEqual([[1101, 12, { ip_allowlist: ['10.10.9.9'] }]])
+  expect([(w.get('input[type=text]').element as HTMLInputElement).value, ips(w)]).toEqual(['构建通知', ''])
+})
+
+it('保存途中只返回列表：照常保存，不说成被删除', async () => {
+  const { w, answer } = await hold(setIp)
+  await press(w, '返回列表')
+  api.updateRobot.mockResolvedValue({ robot: robot(12, '告警机器人', { ip_allowlist: ['10.10.9.9'] }) })
+  answer(list(robot(12, '告警机器人'), robot(13, '构建通知')))
+  await flushPromises()
+  expect(api.updateRobot).toHaveBeenCalledTimes(1)
+  expect(toast.mock.calls.map((c) => c[0])).toEqual(['已保存'])
+})
+
+it('保存途中关了抽屉，别人又改了同一项：说明没有保存', async () => {
+  const { w, answer } = await hold(setIp)
+  w.unmount()
+  answer(list(robot(12, '告警机器人', { ip_allowlist: ['10.1.1.1'] })))
+  await flushPromises()
+  expect(api.updateRobot).not.toHaveBeenCalled()
+  expect(toast.mock.lastCall![0]).toContain('没有保存')
+})
+
+it('保存前别人已经启用签名：说明没有新的密钥；别的栏目照常保存', async () => {
+  const sign = async (w: W) => void (await w.get('input[type=checkbox]').setValue(true))
+  const first = await hold(sign)
+  answerSigned(first.answer)
+  await flushPromises()
+  expect(api.updateRobot).not.toHaveBeenCalled()
+  expect([toast.mock.lastCall![0], labels(first.w).includes('返回列表')]).toEqual([expect.stringContaining('没有新的密钥'), false])
+  const second = await hold(async (w) => (await sign(w), await setIp(w)))
+  api.updateRobot.mockResolvedValue({ robot: robot(12, '告警机器人', { sign_enabled: true, ip_allowlist: ['10.10.9.9'] }) })
+  answerSigned(second.answer)
+  await flushPromises()
+  expect(api.updateRobot.mock.calls).toEqual([[1101, 12, { ip_allowlist: ['10.10.9.9'] }]])
+  expect(toast.mock.lastCall![0]).toContain('没有新的密钥')
+})
+const answerSigned = (answer: (v: unknown) => void) => answer(list(robot(12, '告警机器人', { sign_enabled: true }), robot(13, '构建通知')))
+
 it('添加没收到结果、列表也没取到：说明列表不是最新的，重试以前不能再添加', async () => {
   const w = await open({})
   await w.get('input[type=text]').setValue('机房环境监测')
@@ -202,7 +262,7 @@ it('只选中地址的一段按 Ctrl+C：复制到的是完整地址', async () 
 
 it('没取到时能重试', async () => {
   api.robots.mockRejectedValue(new Error('断网'))
-  const w = track(mount(RobotPanel, { props: { convId: 1101, manager: true } }))
+  const w = track(mount(RobotPanel, { props: { convId: 1101, manager: true, me: 9 } }))
   await flushPromises()
   api.robots.mockResolvedValue({ items: [robot(12, '告警机器人')], can_manage: false, max_robots: 10 })
   await press(w as W, '重试')

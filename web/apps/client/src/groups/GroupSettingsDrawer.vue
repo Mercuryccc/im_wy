@@ -697,6 +697,7 @@ async function confirmDissolve(): Promise<void> {
         ref="robots"
         :conv-id="convId"
         :manager="caps.isOwner || caps.isAdmin"
+        :me="meId"
         @lost="refresh"
       />
       <div
