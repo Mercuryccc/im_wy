@@ -38,9 +38,11 @@ const connTone = computed(() => {
     case 'online':
       return 'is-online'
     case 'degraded':
+    case 'upgrade-required':
       return 'is-bad'
     case 'connecting':
     case 'reconnecting':
+    case 'replaced':
       return 'is-warn'
     default:
       return 'is-off'

@@ -22,7 +22,7 @@ import { SearchApi } from './search-api'
 import { NoticeApi } from './notice-api'
 import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
-import { WsTransport, type KickedInfo, type WsStatus } from './ws'
+import { WsTransport, type KickedInfo, type UpgradeInfo, type WsStatus } from './ws'
 
 /** 客户端顶层状态（im.state）；resyncing 由 im-core-sync 接入后使用。 */
 export type ImState =
@@ -33,6 +33,10 @@ export type ImState =
   | 'reconnecting'
   | 'degraded'
   | 'resyncing'
+  /** 同一设备在别的窗口或标签页建立了新连接，本页已断开，等用户手动重连（reconnect）。 */
+  | 'replaced'
+  /** 客户端版本低于最低版本，升级前连不上。 */
+  | 'upgrade-required'
 
 const REFRESH_AHEAD_SEC = 300
 /** 刷新时连不上服务器，隔多久再试。 */
@@ -86,6 +90,10 @@ export interface ImClient {
   onSessionExpired(cb: Listener<void>): () => void
   /** 本设备被管理员远程擦除：本地数据已删，已回登录页；参数是给用户看的提示。 */
   onWiped(cb: Listener<string>): () => void
+  /** 版本低于最低版本：不再重连，界面按终端类型提示升级（client.md「最低版本」）。 */
+  onUpgradeRequired(cb: Listener<UpgradeInfo>): () => void
+  /** 被别的窗口或标签页替换后，用户点了“在本页使用”：重新建立连接（另一个页面随之断开）。 */
+  reconnect(): void
   readonly user: AuthUser | undefined
   /** 本人 /auth/me 的角色（sysadmin、dept_admin；普通用户为空）；登录后与恢复会话时自动填充。 */
   readonly roles: AuthRole[]
@@ -122,6 +130,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   const onKickedEvent = emitter<KickedInfo>()
   const onSessionExpiredEvent = emitter<void>()
   const onWipedEvent = emitter<string>()
+  const onUpgradeEvent = emitter<UpgradeInfo>()
 
   let user: AuthUser | undefined
   let mustChange = false
@@ -283,6 +292,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       pushEvents.emit(frame)
     },
     onWiped: (msg) => void wipeDevice(msg),
+    onUpgradeRequired: (info) => onUpgradeEvent.emit(info),
     onKicked: (info) => {
       clearSession()
       onKickedEvent.emit(info)
@@ -308,9 +318,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     if (!user) return setState('anonymous')
     if (mustChange) return setState('must-change-password')
     if (!wsStatus || wsStatus === 'connecting') return setState('connecting')
-    if (wsStatus === 'online') return setState('online')
-    if (wsStatus === 'degraded') return setState('degraded')
-    return setState('reconnecting')
+    setState(wsStatus)
   }
 
   function connectWs(): void {
@@ -329,6 +337,10 @@ export function createClient(options: CreateClientOptions): ImClient {
     onKicked: (cb) => onKickedEvent.on(cb),
     onSessionExpired: (cb) => onSessionExpiredEvent.on(cb),
     onWiped: (cb) => onWipedEvent.on(cb),
+    onUpgradeRequired: (cb) => onUpgradeEvent.on(cb),
+    reconnect() {
+      if (stateValue === 'replaced') connectWs()
+    },
     get user(): AuthUser | undefined {
       return user
     },

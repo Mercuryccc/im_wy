@@ -101,6 +101,10 @@ export const connectionLabel = computed(() => {
       return '正在重新连接…'
     case 'degraded':
       return '服务器连接中断'
+    case 'replaced':
+      return '已断开'
+    case 'upgrade-required':
+      return '版本过低'
     default:
       return '未连接'
   }

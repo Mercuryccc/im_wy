@@ -20,6 +20,7 @@ import { logout } from '../im/session'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
+import ConnectionBar from './ConnectionBar.vue'
 import FeedbackHost from './FeedbackHost.vue'
 import NoticePopup from '../notices/NoticePopup.vue'
 import NoticesView from '../notices/NoticesView.vue'
@@ -99,6 +100,7 @@ function openGroupSettings(convId: number): void {
     :class="{ t2k: wide }"
   >
     <TitleBar />
+    <ConnectionBar />
     <div class="wbody">
       <NavRail />
 
