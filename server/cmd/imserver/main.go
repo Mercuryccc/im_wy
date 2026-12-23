@@ -191,7 +191,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged})
+			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc})
 		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
