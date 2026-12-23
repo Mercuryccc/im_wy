@@ -206,16 +206,17 @@ func parseClock(s string) (h, m int, err error) {
 	return 0, 0, fmt.Errorf("时间应为 HH:MM：%q", s)
 }
 
-// NextRun 返回定时任务下一次运行的时间（运行概览「定时任务」的 next_run_at）；不定时的 ok 为 false。
-func (s *Scheduler) NextRun(j Job, now time.Time) (time.Time, bool) {
+// NextRun 返回定时任务在 now 之后的下一次运行时间（服务器本地时间）；不定时的 ok 为 false。
+func NextRun(j Job, now time.Time) (time.Time, bool) { return nextRun(j, now.In(time.Local)) }
+
+func nextRun(j Job, now time.Time) (time.Time, bool) {
 	h, m, err := parseClock(j.At)
-	if j.At == "" || err != nil {
+	if err != nil {
 		return time.Time{}, false
 	}
-	local := now.In(s.loc)
-	next := time.Date(local.Year(), local.Month(), local.Day(), h, m, 0, 0, s.loc)
-	if !next.After(local) {
-		next = time.Date(local.Year(), local.Month(), local.Day()+1, h, m, 0, 0, s.loc)
+	next := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
+	if !next.After(now) {
+		next = time.Date(now.Year(), now.Month(), now.Day()+1, h, m, 0, 0, now.Location())
 	}
 	return next, true
 }

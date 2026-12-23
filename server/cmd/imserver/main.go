@@ -220,7 +220,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
-		auditH := audit.NewHandler(audit.NewService(db, auditLog, audit.NewChain(db, auditLog, cfg.DataDir, slog.Default()), pub.Kick, kvc, slog.Default()),
+		chain := audit.NewChain(db, auditLog, cfg.DataDir, slog.Default())
+		auditH := audit.NewHandler(audit.NewService(db, auditLog, chain, pub.Kick, kvc, slog.Default()),
 			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		auditH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
@@ -271,7 +272,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 				return p.UserID, p.DeviceID
 			})
 		adminH.SetLimiter(rl)
-		monitorH := monitor.NewHandler(monitor.New(monitor.Config{DB: db, Topology: task.DefaultTopology(), Kick: pub.Kick, Auditor: auditLog}),
+		// 任务都在 im-worker 里执行；这里登记同样的一份，只用来列出队列和定时任务。
+		var indexer *search.Indexer
+		if index != nil {
+			indexer = search.NewIndexer(db, index, fileSvc, orgSvc, slog.Default())
+		}
+		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), indexer)
+		monitorH := monitor.NewHandler(monitor.New(monitor.Config{DB: db, Registry: reg, Topology: task.DefaultTopology(), Kick: pub.Kick, Auditor: auditLog}),
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)
@@ -419,7 +426,7 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
-// tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
+// tasks 返回异步任务和定时任务的登记表。im-server（列出队列和定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
 func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()

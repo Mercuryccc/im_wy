@@ -36,7 +36,12 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{conn: mysqltest.New(t), audit: &auditor{}}
-	svc := New(Config{DB: e.conn, Topology: task.DefaultTopology(), Kick: func() { e.kicks++ }, Auditor: e.audit, Now: func() time.Time { return t0 }})
+	reg := task.NewRegistry()
+	run := func(context.Context, *task.JobRun) (task.Result, error) { return task.Result{}, nil }
+	reg.AddJob(task.Job{Kind: "retention", Label: "保留期清理", At: "01:00", Run: run, Enabled: func(context.Context, time.Time) (bool, error) { return false, nil }})
+	reg.AddJob(task.Job{Kind: "blob_gc", Label: "回收没有引用的文件", At: "03:30", Run: run})
+	reg.AddJob(task.Job{Kind: "search_reindex", Label: "搜索索引重建", Run: run})
+	svc := New(Config{DB: e.conn, Registry: reg, Topology: task.DefaultTopology(), Kick: func() { e.kicks++ }, Auditor: e.audit, Now: func() time.Time { return t0 }})
 	e.h = httpapi.NewRouter(NewHandler(svc, nil, func(*gin.Context) int64 { return 9 }).Register)
 	e.exec(t, "INSERT INTO users (id, username, display_name, source, password_hash, status, created_at, updated_at) VALUES (9, 'it0009', '王强', 'manual', '', 'active', ?, ?)", t0, t0)
 	return e
@@ -127,7 +132,7 @@ func TestDeadTasksWholeQueue(t *testing.T) {
 func TestBadRequests(t *testing.T) {
 	e := newEnv(t)
 	for _, c := range [][3]string{
-		{"GET", "/dead-tasks?status=x", ""}, {"GET", "/dead-tasks?limit=201", ""}, {"GET", "/dead-tasks?cursor=x", ""}, {"GET", "/dead-tasks?limit=x", ""},
+		{"GET", "/dead-tasks?status=x", ""}, {"GET", "/dead-tasks?limit=201", ""}, {"GET", "/dead-tasks?cursor=x", ""}, {"GET", "/jobs?status=x", ""}, {"GET", "/jobs?limit=x", ""},
 		{"POST", "/dead-tasks/requeue", ""}, {"POST", "/dead-tasks/requeue", "{}"}, {"POST", "/dead-tasks/discard", `{"ids":[1],"queue":"im.file"}`},
 	} {
 		var b protocol.ErrorBody
@@ -137,5 +142,52 @@ func TestBadRequests(t *testing.T) {
 	}
 	if len(e.audit.got) != 0 {
 		t.Errorf("出错的也写了日志：%+v", e.audit.got)
+	}
+}
+
+// 运行记录翻页和筛选；计划带下一次和最近一次；没开启的没有下一次。
+func TestJobs(t *testing.T) {
+	e := newEnv(t)
+	insert := func(kind, status string, at time.Time, stats string) {
+		e.exec(t, "INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, progress, summary, stats) VALUES (?, 'manual', ?, ?, ?, ?, '一句话', ?)", kind, status, at,
+			sql.NullTime{Time: at, Valid: status != "running"}, sql.NullInt32{Int32: 40, Valid: status == "running"}, stats)
+	}
+	insert("blob_gc", "failed", t0, `{}`)
+	insert("blob_gc", "succeeded", t0.Add(time.Hour), `{"blobs_deleted": 3}`)
+	insert("search_reindex", "running", t0.Add(2*time.Hour), `{}`)
+	insert("old_kind", "succeeded", t0.Add(-time.Hour), `{}`)
+
+	var all, page, failed protocol.MonitorJobListResponse
+	if code := e.call(t, "GET", "/jobs", "", &all); code != 200 || len(all.Items) != 4 || all.NextCursor != "" {
+		t.Fatalf("全部 = %d %+v", code, all)
+	}
+	if r := all.Items[0]; r.Label != "搜索索引重建" || r.FinishedAt != nil || r.Progress == nil || *r.Progress != 40 {
+		t.Errorf("运行中 = %+v", r)
+	}
+	if r := all.Items[1]; r.Stats["blobs_deleted"] != 3.0 || r.Progress != nil || r.FinishedAt == nil || r.Trigger != "manual" {
+		t.Errorf("成功的 = %+v", r)
+	}
+	if all.Items[3].Label != "old_kind" {
+		t.Errorf("没有登记的 = %+v", all.Items[3])
+	}
+	if e.call(t, "GET", "/jobs?limit=3", "", &page); len(page.Items) != 3 || page.NextCursor == "" {
+		t.Errorf("一页 = %+v", page)
+	}
+	if e.call(t, "GET", "/jobs?kind=blob_gc&status=failed", "", &failed); len(failed.Items) != 1 {
+		t.Errorf("筛选 = %+v", failed)
+	}
+
+	var plan protocol.MonitorJobScheduleListResponse
+	if code := e.call(t, "GET", "/jobs/schedules", "", &plan); code != 200 || len(plan.Items) != 3 {
+		t.Fatalf("计划 = %d %+v", code, plan)
+	}
+	if p := plan.Items[0]; p.Enabled || p.NextRunAt != nil || p.LastRun != nil || p.Schedule != "每天 01:00" {
+		t.Errorf("没开启的 = %+v", p)
+	}
+	if p := plan.Items[1]; !p.Enabled || p.NextRunAt == nil || !p.NextRunAt.After(t0) || p.NextRunAt.Sub(t0) > 24*time.Hour || p.LastRun == nil || p.LastRun.Status != "succeeded" {
+		t.Errorf("每天的 = %+v", p)
+	}
+	if p := plan.Items[2]; !p.Enabled || p.NextRunAt != nil || p.LastRun == nil || p.LastRun.Status != "running" {
+		t.Errorf("不定时的 = %+v", p)
 	}
 }

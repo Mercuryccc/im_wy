@@ -1,4 +1,4 @@
-// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：死信。
+// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：死信、定时任务的运行记录和计划。
 // 只给系统管理员用，返回的都是运行数据，不含消息正文和文件名。
 package monitor
 
@@ -44,6 +44,7 @@ func invalid(field, reason string) *Error {
 // Config 是 Service 的依赖。
 type Config struct {
 	DB       *sql.DB
+	Registry *task.Registry // 和 im-worker 用同一份登记
 	Topology task.Topology
 	Kick     func() // 投递任务后调用（Publisher.Kick），可空
 	Auditor  auth.Auditor
@@ -140,6 +141,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	}))
 	g.POST("/dead-tasks/requeue", handle(h, bindJSON, h.svc.Requeue))
 	g.POST("/dead-tasks/discard", handle(h, bindJSON, h.svc.Discard))
+	g.GET("/jobs", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorJobListRequest) (any, error) {
+		return h.svc.Jobs(ctx, q)
+	}))
+	g.GET("/jobs/schedules", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
+		return h.svc.Schedules(ctx)
+	}))
 }
 
 func bindQuery(c *gin.Context, v any) error {

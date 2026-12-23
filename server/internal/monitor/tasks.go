@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -105,6 +106,91 @@ func (s *Service) handleDead(ctx context.Context, a Actor, req protocol.MonitorD
 	}
 	if failed != nil {
 		return nil, failed
+	}
+	return resp, nil
+}
+
+// Jobs 列出定时任务的运行记录，从新到旧。
+func (s *Service) Jobs(ctx context.Context, q protocol.MonitorJobListRequest) (*protocol.MonitorJobListResponse, error) {
+	if !slices.Contains([]string{"", protocol.MonitorRunRunning, protocol.MonitorRunSucceeded, protocol.MonitorRunPartial, protocol.MonitorRunFailed}, q.Status) {
+		return nil, invalid("status", "invalid")
+	}
+	from, limit, err := window(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.PageJobRuns(ctx, db.PageJobRunsParams{Kind: q.Kind, Status: q.Status, CursorAt: from.time(), CursorID: from.ID, Limit: int32(limit) + 1}) //nolint:gosec // 不超过 pageMax
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.MonitorJobListResponse{Items: []protocol.MonitorJobRun{}}
+	rows, resp.NextCursor = cut(rows, limit, func(r db.JobRun) (time.Time, int64) { return r.StartedAt, r.ID })
+	for _, r := range rows {
+		it, err := s.run(r)
+		if err != nil {
+			return nil, err
+		}
+		resp.Items = append(resp.Items, *it)
+	}
+	return resp, nil
+}
+
+// run 把一条运行记录换成接口里的样子。
+func (s *Service) run(r db.JobRun) (*protocol.MonitorJobRun, error) {
+	v := &protocol.MonitorJobRun{ID: r.ID, Kind: r.Kind, Label: r.Kind, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
+		FinishedAt: timePtr(r.FinishedAt), Summary: r.Summary, Error: r.Error}
+	for _, j := range s.Registry.Jobs() {
+		if j.Kind == r.Kind {
+			v.Label = j.Label
+		}
+	}
+	if r.Progress.Valid {
+		n := int(r.Progress.Int32)
+		v.Progress = &n
+	}
+	if err := json.Unmarshal(r.Stats, &v.Stats); err != nil {
+		return nil, fmt.Errorf("运行记录 %d 的 stats：%w", r.ID, err)
+	}
+	return v, nil
+}
+
+// lastRuns 是每种定时任务最近的一次运行。
+func (s *Service) lastRuns(ctx context.Context) (map[string]*protocol.MonitorJobRun, error) {
+	rows, err := s.q.LastJobRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*protocol.MonitorJobRun{}
+	for _, r := range rows {
+		if out[r.Kind], err = s.run(r); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Schedules 列出全部定时任务的计划和最近一次运行。
+func (s *Service) Schedules(ctx context.Context) (*protocol.MonitorJobScheduleListResponse, error) {
+	last, err := s.lastRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.MonitorJobScheduleListResponse{Items: []protocol.MonitorJobSchedule{}}
+	for _, j := range s.Registry.Jobs() {
+		it := protocol.MonitorJobSchedule{Kind: j.Kind, Label: j.Label, Schedule: "每天 " + j.At, Enabled: true, LastRun: last[j.Kind]}
+		next, daily := task.NextRun(j, s.Now())
+		if !daily {
+			it.Schedule = "不定时，在服务器上用 imctl 触发"
+		} else if j.Enabled != nil {
+			if it.Enabled, err = j.Enabled(ctx, next); err != nil {
+				return nil, fmt.Errorf("定时任务 %s：%w", j.Kind, err)
+			}
+		}
+		if daily && it.Enabled {
+			at := next.UTC()
+			it.NextRunAt = &at
+		}
+		resp.Items = append(resp.Items, it)
 	}
 	return resp, nil
 }
