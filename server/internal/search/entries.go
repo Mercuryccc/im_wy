@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -101,6 +102,14 @@ func (s *Indexer) addEntries(ctx context.Context, b *batch, i int, ids []int64, 
 	return nil
 }
 
+// entriesOfBlob 把当前版本是 blob 的文件加给第 i 个任务。
+func (s *Indexer) entriesOfBlob(ctx context.Context, b *batch, i int, blob []byte, texts *textCache) error {
+	return pages(func(after int64) ([]db.EntriesToIndexRow, error) {
+		got, err := s.q.EntriesByBlob(ctx, db.EntriesByBlobParams{BlobID: blob, AfterID: after, Limit: filePage})
+		return entryRows(got), err
+	}, func(f db.EntriesToIndexRow) { b.add(i, entryDocument(f, texts)) })
+}
+
 // pages 按 ID 一页一页取完，逐条交给 each。
 func pages(next func(after int64) ([]db.EntriesToIndexRow, error), each func(db.EntriesToIndexRow)) error {
 	for after := int64(0); ; {
@@ -118,8 +127,8 @@ func pages(next func(after int64) ([]db.EntriesToIndexRow, error), each func(db.
 	}
 }
 
-// entryRows 统一查询的结果类型，它们的列相同。
-func entryRows[T db.EntriesUnderRow](rows []T) []db.EntriesToIndexRow {
+// entryRows 统一几条查询的结果类型，它们的列相同。
+func entryRows[T db.EntriesUnderRow | db.EntriesByBlobRow | db.EntriesToReindexRow](rows []T) []db.EntriesToIndexRow {
 	out := make([]db.EntriesToIndexRow, len(rows))
 	for i, r := range rows {
 		out[i] = db.EntriesToIndexRow(r)
@@ -147,4 +156,34 @@ func entryDocument(r db.EntriesToIndexRow, texts *textCache) document {
 		}
 	}
 	return d
+}
+
+func (s *Indexer) allEntries() func(context.Context) ([]document, bool, error) {
+	var after int64
+	return func(ctx context.Context) ([]document, bool, error) {
+		rows, err := s.q.EntriesToReindex(ctx, db.EntriesToReindexParams{AfterID: after, Limit: filePage})
+		if err != nil || len(rows) == 0 {
+			return nil, false, err
+		}
+		after = rows[len(rows)-1].ID
+		texts := &textCache{texts: s.texts}
+		docs := make([]document, len(rows))
+		for i, r := range rows {
+			docs[i] = entryDocument(db.EntriesToIndexRow(r), texts)
+		}
+		return docs, true, nil
+	}
+}
+
+// splitKeys 分开对账要补写的键：聊天文件是所在消息的 ID，文件库文件是文档 ID。
+func splitKeys(keys [][]byte) (msgs [][]byte, entries []int64) {
+	for _, k := range keys {
+		if id, ok := strings.CutPrefix(string(k), entryPrefix); ok {
+			n, _ := strconv.ParseInt(id, 10, 64) // 不是数字的查不到，按彻底删除处理
+			entries = append(entries, n)
+			continue
+		}
+		msgs = append(msgs, k)
+	}
+	return msgs, entries
 }

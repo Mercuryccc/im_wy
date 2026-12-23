@@ -89,7 +89,7 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 	next := s.allMessages(p)
 	switch f {
 	case files:
-		next = s.allFiles()
+		next = chain(s.allFiles(), s.allEntries())
 	case notices:
 		next = s.allNotices()
 	case people:
@@ -202,6 +202,20 @@ func (s *Indexer) allMessages(p *progress) func(context.Context) ([]document, bo
 			}
 		}
 		return docs, true, nil
+	}
+}
+
+// chain 先读完 a，再读 b。
+func chain(a, b func(context.Context) ([]document, bool, error)) func(context.Context) ([]document, bool, error) {
+	return func(ctx context.Context) ([]document, bool, error) {
+		if a != nil {
+			docs, more, err := a(ctx)
+			if more || err != nil {
+				return docs, more, err
+			}
+			a = nil
+		}
+		return b(ctx)
 	}
 }
 

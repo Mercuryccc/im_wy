@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
@@ -59,7 +61,7 @@ func (e *env) tree(t *testing.T) (dir, a, b, c int64) {
 	return dir, e.entry(t, 7, under, "a.txt", &txt), e.entry(t, 7, under, "b.pdf", &pdf), e.entry(t, 7, "/", "c.txt", &txt)
 }
 
-// 只要 MySQL：各种任务读出来的文档。
+// 只要 MySQL：各种任务读出来的文档，和对账时应有的数量、版本。
 func TestEntryDocuments(t *testing.T) {
 	ctx := context.Background()
 	e := &env{conn: mysqltest.New(t)}
@@ -72,7 +74,7 @@ func TestEntryDocuments(t *testing.T) {
 	}
 	e.in = NewIndexer(e.conn, nil, file.New(file.Config{DB: e.conn, Disk: e.disk}), nil, nil)
 	dir, a, b, c := e.tree(t)
-	e.tasks(t)
+	bySetText := e.tasks(t)
 	// docs 是这些任务读出来的文档：“文档 ID 版本”，正文真的能读出来。
 	docs := func(tasks []*task.Task) (out []string, first document) {
 		t.Helper()
@@ -110,6 +112,7 @@ func TestEntryDocuments(t *testing.T) {
 		return first
 	}
 	withText := func(id, version int64) string { return fmt.Sprintf("space-%d %d 锅炉房巡检<nil>", id, version) }
+	want("正文抽取好了", bySetText, withText(a, 2), withText(c, 2))
 
 	e.entriesChanged(t, a)
 	tasks := e.tasks(t)
@@ -128,10 +131,35 @@ func TestEntryDocuments(t *testing.T) {
 		t.Errorf("回收站里的文档 = %v", d.body)
 	}
 
+	to := noticeT0
+	days, err := e.in.wantDays(ctx, files, time.Time{}, to)
+	if err != nil || !reflect.DeepEqual(days, map[string]tally{"2026-01-10": {total: 3, recalled: 2, text: 2}}) {
+		t.Errorf("每天应有 %v，%v", days, err)
+	}
+	states, err := e.in.wantStates(ctx, files, time.Time{}, to)
+	if err != nil || len(states) != 3 || states[entryKey(a)].version != 8 || states[entryKey(b)].version != 7 || states[entryKey(c)].version != 2 {
+		t.Errorf("应有的版本 %v，%v", states, err)
+	}
+	var n int
+	for next := chain(e.in.allFiles(), e.in.allEntries()); ; {
+		docs, more, err := next(ctx)
+		if n += len(docs); err != nil || !more {
+			break
+		}
+	}
+	if n != 3 {
+		t.Errorf("重建读到 %d 份，应为 3 份", n)
+	}
+
 	// 彻底删除以后
 	e.exec(t, "DELETE FROM space_entries WHERE id = ?", a)
 	e.entriesChanged(t, a, c)
 	want("彻底删除的", e.tasks(t), fmt.Sprintf("space-%d 删除", a), withText(c, 2))
+	fixed := &batch{}
+	if err := e.in.loadBroken(ctx, files, fixed, map[string][]int{}, [][]byte{[]byte(entryKey(a)), []byte(entryKey(c))}); err != nil || len(fixed.docs) != 2 ||
+		fixed.docs[0].id != entryKey(c) || fixed.docs[1].body != nil {
+		t.Errorf("补写 = %v，%v", fixed.docs, err)
+	}
 
 	e.entriesChanged(t) // 没有要更新的
 	e.entriesChanged(t, make([]int64, entryBatch+1)...)
@@ -153,10 +181,31 @@ func TestIndexEntries(t *testing.T) {
 	if e.source(t, files, entryKey(b)) == nil || e.source(t, files, entryKey(dir)) != nil {
 		t.Error("应当只有文件进索引")
 	}
+	index := e.x.indexName(files, allPeriod, 0)
+	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileOK || it.ESCount != 3 {
+		t.Errorf("对账 = %+v", it)
+	}
+
+	// 任务丢了：改名的文件修改时间换了一天，不能被当成多余的删掉；彻底删除的去掉
+	e.exec(t, "UPDATE space_entries SET name = '新的.txt', rev = rev + 1, updated_at = updated_at + INTERVAL 3 DAY WHERE id = ?", c)
 	e.exec(t, "DELETE FROM space_entries WHERE id = ?", b)
-	e.entriesChanged(t, b)
-	e.index(t)
+	res := e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileRepaired || res.Partial {
+		t.Errorf("对账 = %+v，%+v", it, res)
+	}
+	if d := e.source(t, files, entryKey(c)); d["name"] != "新的.txt" || d["text"] != "锅炉房巡检" {
+		t.Errorf("改名的 = %v", d)
+	}
 	if e.source(t, files, entryKey(b)) != nil {
 		t.Error("彻底删除的还在索引里")
+	}
+	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileOK || it.ESCount != 2 {
+		t.Errorf("修好以后 = %+v", it)
+	}
+	if res, err := e.runReindex(t); err != nil || res.Stats["docs_indexed"] != int64(2) {
+		t.Errorf("重建 = %+v，%v", res, err)
+	}
+	if d := e.source(t, files, entryKey(a)); d["text"] != "锅炉房巡检" {
+		t.Errorf("重建以后 = %v", d)
 	}
 }

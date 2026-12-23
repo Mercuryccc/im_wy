@@ -75,14 +75,22 @@ type Querier interface {
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	// 当前版本是这个 blob 的文件：正文抽取好以后更新索引。
+	EntriesByBlob(ctx context.Context, arg EntriesByBlobParams) ([]EntriesByBlobRow, error)
 	// 文件库的文件写进搜索索引（server/internal/search）。每个文件一份文档，内容是当前版本的；回收站里的也在，标记出来。
 	// 这些目录项（目录和文件）和文件当前版本的正文；彻底删除了的没有。
 	EntriesToIndex(ctx context.Context, ids []int64) ([]EntriesToIndexRow, error)
+	// 重建索引时按 ID 顺序读全部文件，从 after_id 之后取 n 条。
+	EntriesToReindex(ctx context.Context, arg EntriesToReindexParams) ([]EntriesToReindexRow, error)
 	// 目录下各级的文件，路径符合 under。按 ID 升序，从 after_id 之后取 n 条。
 	EntriesUnder(ctx context.Context, arg EntriesUnderParams) ([]EntriesUnderRow, error)
+	// 对账：每天（UTC，按最后修改时间）应当进搜索索引的文件数，其中在回收站里的、有正文的各几个。
+	EntryDays(ctx context.Context, toTime time.Time) ([]EntryDaysRow, error)
 	// 文件库里的文件和历史版本（server/internal/space）。
 	// 文件记录登记在哪个目录项下，含历史版本。
 	EntryOfFile(ctx context.Context, fileID int64) (int64, error)
+	// 对账：最后修改时间在这段时间里的文件、修订号和有没有正文。
+	EntryStates(ctx context.Context, arg EntryStatesParams) ([]EntryStatesRow, error)
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
 	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)

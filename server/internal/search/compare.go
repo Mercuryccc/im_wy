@@ -16,7 +16,7 @@ import (
 
 const statePage = 5000 // 一次从索引里取几份文档的版本
 
-// tally 是一天里的数量：总数、撤回的、有正文的（只有文件用）。
+// tally 是一天里的数量：总数、撤回的（或在回收站里的）、有正文的（只有文件用）。
 type tally struct{ total, recalled, text int64 }
 
 // diff 是两边差几条。
@@ -30,7 +30,7 @@ func abs(n int64) int64 { return max(n, -n) }
 type state struct {
 	version int64
 	at      time.Time
-	key     []byte // 补写时按它读：消息和文件是所在消息的 ID，公告是十进制的公告 ID
+	key     []byte // 补写时按它读：消息和聊天文件是所在消息的 ID，公告、文件库的文件是文档 ID
 }
 
 func monthStart(t time.Time) time.Time {
@@ -59,6 +59,15 @@ func (s *Indexer) wantDays(ctx context.Context, f *family, from, to time.Time) (
 		for _, r := range rows {
 			out[r.Day.Format(time.DateOnly)] = tally{r.Total, r.Recalled, r.WithText}
 		}
+		if err != nil {
+			return out, err
+		}
+		entries, err := s.q.EntryDays(ctx, to)
+		for _, r := range entries {
+			day := r.Day.Format(time.DateOnly)
+			c := out[day]
+			out[day] = tally{c.total + r.Total, c.recalled + r.Trashed, c.text + r.WithText}
+		}
 		return out, err
 	}
 	if f == notices {
@@ -82,6 +91,13 @@ func (s *Indexer) wantStates(ctx context.Context, f *family, from, to time.Time)
 		rows, err := s.q.FileStates(ctx, db.FileStatesParams{FromTime: from, ToTime: to})
 		for _, r := range rows {
 			out[strconv.FormatInt(r.ID, 10)] = state{fileVersion(r.RecalledAt.Valid, r.TextBlobID.Valid), r.CreatedAt, []byte(r.MsgID.String)}
+		}
+		if err != nil {
+			return out, err
+		}
+		entries, err := s.q.EntryStates(ctx, db.EntryStatesParams{FromTime: from, ToTime: to})
+		for _, r := range entries {
+			out[entryKey(r.ID)] = state{entryVersion(r.Rev, r.TextBlobID.Valid), r.UpdatedAt, []byte(entryKey(r.ID))}
 		}
 		return out, err
 	}
