@@ -28,11 +28,15 @@ password() {
 mysql_password=$(password MYSQL_PASSWORD)
 redis_password=$(password REDIS_PASSWORD)
 rabbitmq_password=$(password RABBITMQ_PASSWORD)
+elastic_password=$(password ELASTIC_PASSWORD)
 export IM_MYSQL_DSN="${IM_MYSQL_DSN:-im:$mysql_password@tcp(127.0.0.1:3306)/im}"
 if [[ -z ${IM_REDIS_ADDR:-} ]]; then
   export IM_REDIS_ADDR=127.0.0.1:6379 IM_REDIS_PASSWORD="$redis_password"
 fi
 export IM_RABBITMQ_URL="${IM_RABBITMQ_URL:-amqp://im:$rabbitmq_password@127.0.0.1:5672/}"
+if [[ -z ${IM_ES_URL:-} ]]; then
+  export IM_ES_URL=http://127.0.0.1:9200 IM_ES_PASSWORD="$elastic_password"
+fi
 
 if [[ -z ${IM_DATA_DIR:-} ]]; then
   export IM_DATA_DIR=$data

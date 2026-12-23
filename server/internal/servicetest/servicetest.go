@@ -1,7 +1,7 @@
 // Package servicetest 给“停掉、重启依赖服务”的验收测试用：用 docker 命令停、启 CI 里的服务容器。
 //
 // 这类测试会打断同时在跑的其他测试，所以只在 CI 单独的一步里跑（ci.yml「中断依赖服务的测试」）：
-// 那一步设 IM_TEST_DISRUPTIVE=1 和容器 ID（IM_TEST_REDIS_CONTAINER、IM_TEST_RABBITMQ_CONTAINER），
+// 那一步设 IM_TEST_DISRUPTIVE=1 和容器 ID（IM_TEST_REDIS_CONTAINER、IM_TEST_RABBITMQ_CONTAINER、IM_TEST_ES_CONTAINER），
 // 并用 -p 1 逐个包运行；测试函数名都以 TestDisruptive 开头。没有设置时跳过。
 package servicetest
 
