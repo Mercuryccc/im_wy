@@ -14,6 +14,18 @@ export function people(list: UserRef[] = [], most = 3): string {
   return list.length > most ? `${names}等 ${list.length} 人` : names
 }
 
+/** 保存、启用规则失败时的字段原因。 */
+export const DEPT_GONE = '有部门已经不存在了，请重新选'
+export const RULE_ERRORS = {
+  'dept_ids.need_two': '请选两个不同的部门',
+  'dept_ids.nested': '两个部门是上下级，不能互相隔离',
+  'dept_ids.not_found': DEPT_GONE,
+  'dept_ids.root': '不能选最上级部门',
+  'visible_dept_ids.not_found': DEPT_GONE,
+  'visible_dept_ids.required': '至少选一个部门或一个人',
+  'hidden_user_ids.required': '请选择要隐藏的人员',
+}
+
 export const ruleObject = (r: AdminVisibilityRule): string => (r.kind === 'dept_isolation' ? (r.depts ?? []).map((d) => d.name).join(' ↔ ') : people(r.hidden_users))
 
 export function ruleEffect(r: AdminVisibilityRule): string {

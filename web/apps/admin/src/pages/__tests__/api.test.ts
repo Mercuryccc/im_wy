@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 import { fileName } from '../../api/fetch'
 import { download, fieldErrors, upload } from '../../api/http'
+import { merge } from '../../api/merge'
 import { fileSize, shortTime } from '../../format'
 
 afterEach(() => {
@@ -48,6 +49,21 @@ describe('下载和上传', () => {
     expect(text.startsWith(`--${boundary}\r\n`)).toBe(true)
     expect(text).toContain('name="file"; filename="名单_1_.xlsx"')
     expect(text.endsWith(`\r\n\r\nabc\r\n--${boundary}--\r\n`)).toBe(true)
+  })
+})
+
+describe('和最新的内容合并', () => {
+  const base = { name: '甲', depts: [1, 2], note: '' }
+  it('只提交自己改过的，别人改的留着', () => {
+    expect(merge(base, { ...base, name: '乙' }, { ...base, depts: [1] })).toEqual({ next: { name: '乙', depts: [1], note: '' }, patch: { name: '乙' }, clash: [] })
+    expect(merge(base, { ...base, depts: [2] }, { ...base, depts: [2] })).toEqual({ next: { ...base, depts: [2] }, patch: undefined, clash: [] })
+  })
+  it('两边改了同一项：用最新的并指出来', () => {
+    expect(merge(base, { ...base, depts: [2], note: '改' }, { ...base, depts: [1] })).toEqual({ next: { name: '甲', depts: [1], note: '改' }, patch: { note: '改' }, clash: ['depts'] })
+  })
+  it('按人合并的名单：加的、去掉的都算', () => {
+    const [mine, latest]: Array<Record<string, string>> = [{ 1: 'a', 3: 'c' }, { 1: 'a', 2: 'b', 4: 'd' }]
+    expect(merge<Record<string, string>>({ 1: 'a', 2: 'b' }, mine!, latest!)).toMatchObject({ next: { 1: 'a', 3: 'c', 4: 'd' }, clash: [] })
   })
 })
 
