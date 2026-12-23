@@ -1,13 +1,19 @@
 <script setup lang="ts">
 /**
  * Excel 批量导入（原型 AdminUsers 的弹窗；接口 docs/api/http/admin.md「Excel 导入」）：
- * 选文件 → 逐行检查 → 确认写入 → 下载初始密码。写入在服务端进行，关掉弹窗不影响；
- * 初始密码只能在 30 分钟内下载一次，所以记住这次导入的编号，刷新页面后重新打开还能接着看、接着下载。
+ * 选文件 → 逐行检查 → 确认写入 → 下载初始密码。写入在服务端进行，关掉弹窗不影响。
+ * 初始密码只能在 30 分钟内取一次，丢了只能给这批人重置，所以：
+ * - 发确认之前就记下导入编号（按登录的人分开），刷新页面、换菜单后重新打开还能接着看；
+ *   只有服务端说没有这条记录、没有权限时才丢掉编号，其余出错都留着再查；
+ * - 清单取到后留在页面里，管理员点“已保存”才清掉。
  */
 import { ApiError } from '@im/core'
 import type { AdminImport } from '@im/protocol'
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { confirmImport, downloadIssues, downloadPasswords, downloadTemplate, getImport, uploadImport } from '../../api/import'
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import type { FileResult } from '../../api/fetch'
+import { saveFile } from '../../api/http'
+import { confirmImport, downloadIssues, downloadTemplate, fetchPasswords, getImport, uploadImport } from '../../api/import'
+import { useAuthStore } from '../../auth'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminTable, NoteBar, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import { clockOf, fileSize } from '../../format'
@@ -15,107 +21,177 @@ import { clockOf, fileSize } from '../../format'
 const props = withDefaults(defineProps<{ pollMs?: number }>(), { pollMs: 2000 })
 const emit = defineEmits<{ imported: [] }>()
 
-const KEY = 'im-admin-import'
 const MAX_BYTES = 10 * 1024 * 1024
 /** 问题可能有上万条，页面只列前面的，完整的下载清单看。 */
 const SHOWN = 100
+const RESET_HINT = '请给这批人重置密码：在人员列表按来源“Excel 导入”、状态“待激活”筛选后批量重置。'
 
 const visible = ref(false)
 const current = ref<AdminImport>()
+/** 还没查到状态的导入编号：查清之前不能选文件，也不能再点确认。 */
+const unknown = ref(0)
+/** 取到的初始密码清单。 */
+const passwordFile = shallowRef<FileResult>()
 const error = ref('')
-const busy = ref(false)
+/** 正在做哪一步。 */
+const busy = ref<'' | 'check' | 'confirm' | 'passwords' | 'query'>('')
 const input = ref<HTMLInputElement>()
 let timer: ReturnType<typeof setTimeout> | undefined
+let alive = true
 
 const status = computed(() => current.value?.status)
 const issues = computed(() => (current.value?.issues ?? []).slice(0, SHOWN).map((i, n) => ({ ...i, key: n })))
 const canDownload = computed(() => status.value === 'done' && !!current.value?.result?.passwords_available)
 const until = computed(() => (current.value?.result?.passwords_expire_at ? `${clockOf(new Date(current.value.result.passwords_expire_at))} 前` : '30 分钟内'))
+/** 这两步做到一半不能关弹窗。 */
+const locked = computed(() => busy.value === 'confirm' || busy.value === 'passwords')
+
+const KEY = `im-admin-import:${useAuthStore().identity?.id ?? 0}`
+const savedId = (): number => Number(sessionStorage.getItem(KEY))
+const keep = (id: number): void => sessionStorage.setItem(KEY, String(id))
+const forget = (): void => sessionStorage.removeItem(KEY)
 
 function take(v: AdminImport | undefined): void {
   current.value = v
+  unknown.value = 0
   clearTimeout(timer)
-  if (v && (v.status === 'importing' || (v.status === 'done' && v.result?.passwords_available))) sessionStorage.setItem(KEY, String(v.id))
-  else sessionStorage.removeItem(KEY)
-  if (v?.status === 'importing') timer = setTimeout(() => void poll(v.id), props.pollMs)
+  if (!v || v.status === 'expired' || (v.status === 'done' && !v.result?.passwords_available)) forget()
+  else if (v.status !== 'checked') keep(v.id) // 失败的也留着，管理员看过才清
+  if (v?.status === 'importing') wait(v.id)
 }
-onBeforeUnmount(() => clearTimeout(timer))
+const wait = (id: number, times = 1): void => void (timer = setTimeout(() => void poll(id), props.pollMs * times))
+onBeforeUnmount(() => {
+  alive = false
+  clearTimeout(timer)
+})
+
+/** 记录没有了、没有权限：不用再查了。 */
+const gone = (e: unknown): boolean => e instanceof ApiError && (e.status === 403 || e.status === 404)
 
 async function poll(id: number): Promise<void> {
+  let v: AdminImport | undefined
   try {
-    take(await getImport(id))
-    if (status.value !== 'done') return
-    emit('imported')
-    if (!visible.value) okResult(`已导入 ${current.value?.result?.created_users} 人，请重新打开“Excel 批量导入”下载初始密码`)
+    v = await getImport(id)
   } catch (e) {
-    // 连不上时继续等；导入没有了、没有权限时不再查
-    if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
-      take(undefined)
-      failResult(e)
-    } else timer = setTimeout(() => void poll(id), props.pollMs)
+    if (!alive) return
+    if (!gone(e)) return wait(id, 3) // 断网、限流、服务出错：隔久一点接着查
+    failResult(e)
   }
+  if (!alive) return
+  take(v)
+  if (status.value === 'done') emit('imported')
+  if (visible.value) return
+  if (status.value === 'done') okResult(`已导入 ${v?.result?.created_users} 人，请重新打开“Excel 批量导入”下载初始密码`)
+  if (status.value === 'failed') failResult(`没有导入任何人员：${v?.error || '写入时出错'}。重新打开“Excel 批量导入”可以再试`)
 }
 
-async function show(): Promise<void> {
-  visible.value = true
-  error.value = ''
-  const id = Number(sessionStorage.getItem(KEY))
-  if (current.value || !id) return
-  take(await getImport(id).catch(() => undefined))
+/** 查一次导入现在的状态；没查到就停在“没有取到”，由管理员重试。 */
+async function query(id: number): Promise<void> {
+  unknown.value = id
+  try {
+    take(await getImport(id))
+  } catch (e) {
+    if (!gone(e)) return
+    take(undefined)
+    throw e
+  }
+  if (status.value === 'done') emit('imported')
 }
 
 /** 执行一步；失败的原因显示在弹窗里。 */
-async function run(work: () => Promise<void>): Promise<void> {
-  busy.value = true
+async function run(step: typeof busy.value, work: () => Promise<void>): Promise<void> {
+  busy.value = step
   error.value = ''
   try {
     await work()
   } catch (e) {
     error.value = e instanceof ApiError ? e.msg : '操作失败，请重试'
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
+const retry = (): Promise<void> => run('query', () => query(unknown.value))
 
-const pick = (file: File | null | undefined): Promise<void> => run(async () => {
+async function show(): Promise<void> {
+  visible.value = true
+  if (busy.value || status.value === 'importing') return
+  const id = savedId()
+  if (id) return run('query', () => query(id))
+  take(undefined)
+  error.value = ''
+}
+
+const pick = (files: FileList | null | undefined): Promise<void> => run('check', async () => {
+  const file = files?.[0]
+  const many = (files?.length ?? 0) > 1
   if (input.value) input.value.value = '' // 改好后还能选同一个文件
   if (!file) return
+  if (many) throw new ApiError(0, 'import_bad_file', '一次只能导入一个文件')
   if (!/\.xlsx$/i.test(file.name)) throw new ApiError(0, 'import_bad_file', '请选择 .xlsx 文件，可以先下载导入模板')
   if (file.size > MAX_BYTES) throw new ApiError(0, 'import_bad_file', '文件超过 10 MB，请分成几个文件导入')
   take(undefined)
   take(await uploadImport(file))
 })
 
-const confirm = (): Promise<void> => run(async () => {
+/** 重新选择文件会丢掉上一次的结果，没下载密码的先提醒。 */
+async function again(): Promise<void> {
+  const ok = !canDownload.value || (await confirmDanger('上一次导入的初始密码还没有下载。', {
+    title: '还没有下载初始密码', detail: '选了新文件后，这里不能再下载，只能给那批人重置密码。', confirmText: '重新选择',
+  }))
+  if (ok) input.value?.click()
+}
+
+const confirm = (): Promise<void> => run('confirm', async () => {
+  const { id } = current.value!
+  keep(id) // 响应可能收不到，先记下
   try {
-    take(await confirmImport(current.value!.id))
+    take(await confirmImport(id))
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'import_expired') take(undefined)
-    throw e
+    // 没通过、没有权限、别人正在导入：肯定没有开始写入；其余的可能已经在写了，以查到的状态为准
+    if (e instanceof ApiError && [400, 403, 409].includes(e.status)) throw e
+    await query(id)
+    if (!unknown.value && status.value === 'checked') throw e
   }
 })
 
-const passwords = (): Promise<void> => run(async () => {
+const passwords = (): Promise<void> => run('passwords', async () => {
   const v = current.value!
+  let file: FileResult
   try {
-    await downloadPasswords(v.id)
-    okResult('已下载初始密码，请妥善保存')
-  } finally {
-    // 下载过或过期了：以服务端说的为准
-    take(await getImport(v.id).catch(() => v))
+    file = await fetchPasswords(v.id)
+  } catch (e) {
+    await query(v.id)
+    if (unknown.value) return
+    if (canDownload.value) throw e
+    const why = e instanceof ApiError && e.status === 410 ? '初始密码清单已经下载过，或者超过了 30 分钟' : '初始密码清单没有收到，服务端已经删除'
+    throw new ApiError(0, 'passwords_unavailable', `${why}。${RESET_HINT}`)
   }
+  passwordFile.value = file
+  take({ ...v, result: { ...v.result!, passwords_available: false } })
+  saveFile(file)
 })
 
 async function save(work: () => Promise<string>): Promise<void> {
   await work().catch(failResult)
 }
 
+/** 还有没拿到手的初始密码时先问；点“取消”弹窗留着。 */
+async function mayClose(): Promise<boolean> {
+  if (passwordFile.value) {
+    return confirmDanger('还没有确认初始密码清单已经保存，仍要关闭？', { title: '确认已经保存', detail: '关闭后页面不再保留这份清单，服务端也已经删除，丢了只能给这批人重置密码。', confirmText: '仍要关闭' })
+  }
+  if (!canDownload.value) return true
+  return confirmDanger('初始密码还没有下载，先关闭？', { title: '还没有下载初始密码', detail: `${until.value}还可以重新打开“Excel 批量导入”下载，过后只能给这批人重置密码。`, confirmText: '先关闭' })
+}
+
+/** 右上角、Esc 和底部按钮都走这里。 */
 async function close(): Promise<void> {
-  if (canDownload.value) {
-    const detail = `${until.value}还可以重新打开“Excel 批量导入”下载，过后只能逐个重置密码。`
-    if (!(await confirmDanger('初始密码还没有下载，先关闭？', { title: '还没有下载初始密码', detail, confirmText: '先关闭' }))) return
-  } else if (status.value !== 'importing') take(undefined)
+  if (!locked.value && (await mayClose())) leave()
+}
+function leave(): void {
   visible.value = false
+  passwordFile.value = undefined
+  if (status.value === 'failed') forget()
 }
 
 defineExpose({ show })
@@ -123,13 +199,13 @@ defineExpose({ show })
 
 <template>
   <el-dialog
-    :model-value="visible"
+    v-model="visible"
     title="Excel 批量导入"
     width="640px"
     align-center
     append-to-body
     :close-on-click-modal="false"
-    @update:model-value="close"
+    :before-close="close"
   >
     <div class="body">
       <p>
@@ -148,7 +224,7 @@ defineExpose({ show })
         accept=".xlsx"
         hidden
         aria-label="导入文件"
-        @change="pick(input?.files?.[0])"
+        @change="pick(input?.files)"
       >
       <NoteBar
         v-if="error"
@@ -157,14 +233,32 @@ defineExpose({ show })
         {{ error }}
       </NoteBar>
 
+      <NoteBar
+        v-if="unknown"
+        :kind="busy ? 'info' : 'warn'"
+      >
+        {{ busy ? '正在取上次导入的结果…' : '没有取到上次导入的结果，可能是网络或服务暂时不通。' }}
+        <template
+          v-if="!busy"
+          #extra
+        >
+          <el-button
+            size="small"
+            @click="retry"
+          >
+            重试
+          </el-button>
+        </template>
+      </NoteBar>
+
       <button
-        v-if="!current"
+        v-else-if="!current"
         type="button"
         class="drop"
-        :disabled="busy"
+        :disabled="!!busy"
         @click="input?.click()"
         @dragover.prevent
-        @drop.prevent="pick($event.dataTransfer?.files[0])"
+        @drop.prevent="busy || pick($event.dataTransfer?.files)"
       >
         <MenuIcon
           name="upload"
@@ -177,9 +271,9 @@ defineExpose({ show })
           <span class="type">XLS</span>
           <span class="name"><b>{{ current.file_name }}</b><small>{{ fileSize(current.file_size) }} · 共 {{ current.user_rows }} 行 · {{ { checked: '检查完成', importing: '正在写入', done: '已导入', failed: '导入失败', expired: '检查结果已过期' }[current.status] ?? current.status }}</small></span>
           <el-button
-            v-if="status !== 'importing' && !canDownload"
-            :loading="busy"
-            @click="input?.click()"
+            v-if="status !== 'importing' && !passwordFile"
+            :disabled="!!busy"
+            @click="again"
           >
             重新选择
           </el-button>
@@ -204,7 +298,13 @@ defineExpose({ show })
             v-if="canDownload"
             kind="warn"
           >
-            初始密码清单只能下载一次，请在 {{ until }}下载，再当面或经内部渠道交给本人。首次登录要先改密码。
+            初始密码清单只能下载一次，请在 {{ until }}下载，再当面或经内部渠道交给本人。
+          </NoteBar>
+          <NoteBar
+            v-else-if="passwordFile"
+            kind="warn"
+          >
+            已下载“{{ passwordFile.name }}”，请看一下文件在不在。没有存下来可以再保存一次；关闭后页面不再保留，服务端也已经删除。
           </NoteBar>
         </template>
         <template v-else>
@@ -240,7 +340,7 @@ defineExpose({ show })
 
     <template #footer>
       <el-button
-        v-if="current?.issues.length && status !== 'expired'"
+        v-if="!unknown && current?.issues.length && status !== 'expired'"
         text
         @click="save(() => downloadIssues(current!.id))"
       >
@@ -250,21 +350,38 @@ defineExpose({ show })
         />下载问题清单
       </el-button>
       <span style="flex: 1" />
-      <el-button @click="close">
-        {{ status === 'importing' || status === 'done' ? '关闭' : '取消' }}
+      <el-button
+        v-if="passwordFile"
+        @click="saveFile(passwordFile)"
+      >
+        再保存一次
       </el-button>
       <el-button
-        v-if="canDownload"
+        v-else
+        :disabled="locked"
+        @click="close"
+      >
+        {{ unknown || status === 'importing' || status === 'done' ? '关闭' : '取消' }}
+      </el-button>
+      <el-button
+        v-if="passwordFile"
         type="primary"
-        :loading="busy"
+        @click="leave"
+      >
+        已保存，关闭
+      </el-button>
+      <el-button
+        v-else-if="canDownload && !unknown"
+        type="primary"
+        :loading="!!busy"
         @click="passwords"
       >
         下载初始密码
       </el-button>
       <el-button
-        v-else-if="status === 'checked' || status === 'importing'"
+        v-else-if="!unknown && (status === 'checked' || status === 'importing')"
         type="primary"
-        :loading="busy || status === 'importing'"
+        :loading="!!busy || status === 'importing'"
         :disabled="!current?.ok_rows"
         @click="confirm"
       >
