@@ -131,6 +131,7 @@
 
 ### 每日锚定与校验
 
+- 应用的数据库账号由 `imserver migrate` 限制权限：运行时设环境变量 `IM_MYSQL_ADMIN_DSN`（能建表、能授权、能读 `mysql` 库的账号，平时不给应用），迁移完就让 `IM_MYSQL_DSN` 的账号对 `audit_log` 只能查和写。im-server、im-worker 启动时发现账号还能改删操作日志，会写一条 `WARN` 服务日志（`event` 为 `audit_log_writable`）。
 - 每天 04:30 校验一次全链（运行记录 `audit_verify`，见 [monitor.md](monitor.md#定时任务)），并把当时最新一条的 `id` 和 `hash` 写入服务日志（JSON，`event` 为 `audit_anchor`）和 `/data/audit/anchors.log`（随每日备份带走；是否还要另存到别处见待确认 1）。
 - 校验从保留期清理后的第一条开始，逐条检查：
   - 内容与 `hash` 相符，否则 `hash_mismatch`（内容被改）；
@@ -142,7 +143,7 @@
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，当场运行、不经任务队列，服务停着也能用；断裂时退出码为 1。结果也记一条运行记录（`trigger` 为 `imctl`）和一条操作日志（`actor_role` 为 `ops`，`detail` 带 `os_user`、`host`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。
-- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
+- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
 
 ### GET /api/v1/audit/chain
 

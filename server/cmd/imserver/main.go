@@ -124,6 +124,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := mysql.CheckMigrated(ctx, db); err != nil {
 			return err
 		}
+		warnIfAuditWritable(ctx, db)
 		kvc, mqc, err := openQueues(cfg, "im-server")
 		if err != nil {
 			return err
@@ -326,8 +327,24 @@ func openQueues(cfg config.Config, name string) (*kv.Client, *mq.Conn, error) {
 	return kv.Open(cfg.RedisAddr, cfg.RedisPassword), mq.New(cfg.RabbitMQURL, name), nil
 }
 
-// migrateDB 把数据库迁移到最新版本。
+// warnIfAuditWritable 在应用账号能改或删操作日志时写一条警告（技术设计「操作日志防篡改」），不拦启动：本机和 CI 用 root 账号。
+func warnIfAuditWritable(ctx context.Context, db *sql.DB) {
+	if can, err := mysql.CanChange(ctx, db, "audit_log"); err != nil {
+		slog.Warn("检查操作日志的数据库权限失败", "err", err)
+	} else if can {
+		slog.Warn("数据库账号能修改或删除操作日志，请设置 IM_MYSQL_ADMIN_DSN 后重新运行 imserver migrate", "event", "audit_log_writable")
+	}
+}
+
+// migrateDB 把数据库迁移到最新版本；设了 IM_MYSQL_ADMIN_DSN 时用它迁移，再限制应用账号的权限。
 func migrateDB(ctx context.Context, cfg config.Config) error {
+	app := cfg.MySQLDSN
+	if cfg.MySQLAdminDSN != "" {
+		if app == "" {
+			return errors.New("设置了 IM_MYSQL_ADMIN_DSN，但没有设置 IM_MYSQL_DSN（应用用的账号）")
+		}
+		cfg.MySQLDSN = cfg.MySQLAdminDSN
+	}
 	db, err := openDB(ctx, cfg)
 	if err != nil {
 		return err
@@ -341,6 +358,28 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	slog.Info("database migrated", "version", v)
+	if cfg.MySQLAdminDSN == "" {
+		return nil
+	}
+	if err := mysql.Grant(ctx, db, app, mysql.AppGrants); err != nil {
+		return err
+	}
+	if cfg.MySQLAuditDSN != "" {
+		if err := mysql.Grant(ctx, db, cfg.MySQLAuditDSN, mysql.AuditGrants); err != nil {
+			return err
+		}
+	}
+	conn, err := mysql.Open(ctx, app)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if can, err := mysql.CanChange(ctx, conn, "audit_log"); err != nil {
+		return err
+	} else if can {
+		return errors.New("应用账号仍能修改操作日志：它在整个 MySQL 上有权限，请换一个只给本库用的账号")
+	}
+	slog.Info("database privileges restricted")
 	return nil
 }
 
@@ -377,6 +416,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	if err := mysql.CheckMigrated(ctx, db); err != nil {
 		return err
 	}
+	warnIfAuditWritable(ctx, db)
 	kvc, mqc, err := openQueues(cfg, "im-worker")
 	if err != nil {
 		return err
