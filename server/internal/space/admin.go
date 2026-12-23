@@ -141,8 +141,9 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 			return err
 		}
 		// 文件记录和版本要靠目录项找，先删；目录项最后删
+		_, shareErr := c.q.DeleteSharesInSpace(ctx, spaceID)
 		if err := errors.Join(c.q.DeleteFilesOfSpace(ctx, spaceID), c.q.DeleteVersionsOfSpace(ctx, spaceID), c.q.DeleteEntriesOfSpace(ctx, spaceID),
-			c.q.DeleteSharesInSpace(ctx, spaceID), c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID), s.onChange(ctx, c.q, entries)); err != nil {
+			shareErr, c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID), s.onChange(ctx, c.q, entries)); err != nil {
 			return err
 		}
 		c.record("space.delete_space", 0, "删除整个空间", map[string]any{"kind": c.sp.Kind, "name": c.sp.name(c.v.snap), "state": state, "files": files,

@@ -26,7 +26,7 @@ func (s *Service) ResetPassword(ctx context.Context, a *Actor, userID int64) (*p
 		if err != nil {
 			return nil, err
 		}
-		if err := a.mayWrite(p, "不能重置系统管理员或主部门不在你管理范围内的人员的密码"); err != nil {
+		if err := a.mayReset(p); err != nil {
 			return nil, err
 		}
 		switch {

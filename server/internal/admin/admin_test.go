@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -54,21 +55,25 @@ type env struct {
 	im      *im.Service
 	spaces  []string // 收到的文件库通知
 	entries int      // 部门空间里的目录项数
-	kicks   []string // 踢下线：“终端 原因”
-	audits  []auth.AuditEntry
-	orgN    int // 收到几次 org_changed
-	kv      map[string]bool
-	online  []gateway.Identity // 在线的终端
-	frames  []string           // 直接推给终端的帧和断开：“终端 内容”
+	shares  int64    // 停用账号时删掉几个文件夹共享
+
+	shareErr error
+	onKick   func()   // 踢下线时调用
+	kicks    []string // 踢下线：“终端 原因”
+	audits   []auth.AuditEntry
+	orgN     int // 收到几次 org_changed
+	kv       map[string]bool
+	online   []gateway.Identity // 在线的终端
+	frames   []string           // 直接推给终端的帧和断开：“终端 内容”
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
 
 func (e *env) OrgChanged(context.Context) { e.orgN++ }
 
-func (e *env) UserDisabled(_ context.Context, userID int64) error {
+func (e *env) UserDisabled(ctx context.Context, userID int64) (int64, error) {
 	e.spaces = append(e.spaces, fmt.Sprint("disabled ", userID))
-	return nil
+	return e.shares, cmp.Or(ctx.Err(), e.shareErr)
 }
 
 func (e *env) DeptsChanged(_ context.Context, depts, users []int64) {
@@ -102,9 +107,14 @@ func (e *env) Outdated(platform, version string) bool {
 
 type kicker struct{ e *env }
 
-func (k kicker) Kick(deviceID, reason, _ string) { k.e.kicks = append(k.e.kicks, deviceID+" "+reason) }
-func (kicker) Close(string, int, string)         {}
-func (kicker) Online(string) bool                { return false }
+func (k kicker) Kick(deviceID, reason, _ string) {
+	k.e.kicks = append(k.e.kicks, deviceID+" "+reason)
+	if k.e.onKick != nil {
+		k.e.onKick()
+	}
+}
+func (kicker) Close(string, int, string) {}
+func (kicker) Online(string) bool        { return false }
 
 func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
 	first := !e.kv[key]

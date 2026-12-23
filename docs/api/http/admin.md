@@ -86,7 +86,8 @@
 | 改职务、排序 | 只改此人在管理范围内部门的那几条所属关系 |
 | 调整所属部门 | 此人的主部门在管理范围内；只能增删改管理范围内部门的条目，范围外的条目原样保留；改后主部门仍须在管理范围内（不能把人调出管理范围） |
 | 新建人员 | 新人员的全部所属部门都在管理范围内 |
-| 禁用、恢复账号，重置密码 | 此人的主部门在管理范围内 |
+| 禁用、恢复账号 | 此人的主部门在管理范围内 |
+| 重置密码 | 此人的主部门在管理范围内，并且没有担任管理范围外部门的部门管理员（重置的人能看到初始密码，否则可以借他的账号管理那些部门）；不满足时由系统管理员重置 |
 | 审核注册申请 | 申请的部门在管理范围内 |
 
 - 部门管理员不能：授予或撤销管理角色（含设置部门管理员）；改工号；对系统管理员做任何写操作；解锁账号；Excel 导入；维护部门和可见性规则；终端管控；系统设置。对系统管理员做写操作返回 403 `forbidden`。
@@ -273,6 +274,7 @@
 | `user` | object | 禁用后的人员对象 |
 | `transferred_groups` | number | 群主已转给别人的群数 |
 | `untransferred_groups` | number | 群里没有其他可用成员、没有转让的群数 |
+| `incomplete` | boolean | 为 true 时账号已经禁用，但转让群主或删除文件夹共享时出错、没有做完；再调用一次会接着做。做完时缺省 |
 
 错误：
 
@@ -282,11 +284,12 @@
 | `forbidden` | 403 | 部门管理员禁用系统管理员，或此人的主部门不在管理范围内 |
 | `self_operation` | 409 | 不能禁用自己 |
 | `last_sysadmin` | 409 | 此人是最后一名账号正常的系统管理员 |
-| `conflict` | 409 | 账号已经是禁用状态 |
+| `conflict` | 409 | 账号已经是禁用状态，也没有要补做的 |
 | `not_found` | 404 | 人员不存在，或不在部门管理员的管理范围内 |
 
 - 不提供删除人员的接口：账号只禁用不删除，历史消息和日志里的姓名保持可查。
-- 操作日志 `detail`：`reason`、`revoked_devices`（数量）、`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`revoked_roles`。
+- 账号已经禁用时再调用：他还担任群主的群能转让的接着转让，没删掉的共享删掉，返回 200；禁用原因和时间不变。没有可补做的返回 `conflict`。
+- 操作日志 `detail`：`reason`、`revoked_devices`（数量）、`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`revoked_roles`；没有做完时另有 `incomplete`；补做时只有 `transferred` 和 `untransferred`。
 
 ### POST /api/v1/admin/users/{user_id}/enable
 
@@ -309,7 +312,7 @@
 
 响应 200：`{"initial_password": "…", "must_change_password": true}`。
 
-错误：`builtin_account`（403，内置管理员）、`forbidden`（403，部门管理员重置系统管理员或范围外的人）、`conflict`（409，账号已禁用）、`not_found`（404）。
+错误：`builtin_account`（403，内置管理员）、`forbidden`（403，部门管理员重置系统管理员、范围外的人，或还管理范围外部门的人）、`conflict`（409，账号已禁用）、`not_found`（404）。
 
 ### POST /api/v1/admin/users/{user_id}/unlock
 
@@ -948,7 +951,7 @@
 | `admin.user.view` | `user:<id>` | — |
 | `admin.user.create` | `user:<id>` | `employee_no`、`display_name`、`depts` |
 | `admin.user.update` | `user:<id>` | `changes`：`{字段: [旧值, 新值]}`；`revoked_roles` |
-| `admin.user.disable` | `user:<id>` | `reason`、`revoked_devices`、`transferred`、`untransferred`、`revoked_roles` |
+| `admin.user.disable` | `user:<id>` | `reason`、`revoked_devices`、`transferred`、`untransferred`、`revoked_roles`、`incomplete` |
 | `admin.user.enable`、`admin.user.reset_password`、`admin.user.unlock` | `user:<id>` | `revoked_devices`（重置密码时） |
 | `admin.user.export` | — | 筛选条件或 `user_ids`、`count` |
 | `admin.locked_user.query` | — | `total` |
@@ -989,7 +992,7 @@
 - 写人员、部门、角色和可见性规则的操作各在一个事务里：先锁住组织变更序号（[org.md](org.md#实现说明)），再重新读组织数据和操作人的角色，所以权限、工号、手机号和邮箱的重复校验到提交时仍然成立，并发的后台操作依次进行。
 - `depts` 不合格的原因：`required`、`dept_not_found`、`duplicate`（同一部门两次）、`title_required`（主部门没有职务）、`title_too_long`、`sort_out_of_range`（大于 1000000）、`primary_count`（主部门不是正好一个）。
 - 修改人员：请求里的值和原来都相同时不取变更序号、不推送 `org_changed`，仍写一条日志（`changes` 为空）。部门群还没有实现（见 [org.md](org.md#实现说明)），部门变化暂不影响任何群。
-- 禁用账号：第 1、2、3、6 步在一个事务里；群主转让（第 5 步）和删除文件夹共享（第 7 步）在提交后逐个进行，每个群一个事务，免得一次锁住很多群。某个群转让出错时继续转其他的，出错的算在 `untransferred_groups` 里并记服务日志。单点登录会话（第 4 步）等「开放平台与统一认证」接上。
+- 禁用账号：第 1、2、3、6 步在一个事务里；群主转让（第 5 步）和删除文件夹共享（第 7 步）在提交后逐个进行，每个群一个事务，免得一次锁住很多群。某个群转让出错时继续转其他的，出错的算在 `untransferred_groups` 里、`incomplete` 为 true，并记服务日志。这些步骤不随请求中断而停下，最长 1 分钟。单点登录会话（第 4 步）等「开放平台与统一认证」接上。
 - 终端：是否在线以服务端现在的连接为准，在线的 `last_seen_at` 是查询时间；下达过擦除的一律算不在线。重复下达擦除只返回现在的进度，不再写日志。已退出登录的终端也可以擦除（设备 ID 还在，下次连上时执行）。
 - 资料字段的可见范围：错误原因 `items` 为 `invalid`（字段或范围不认识、同一字段重复）、`incomplete`（没列全 3 个字段），`overrides` 为 `too_many`、`user_not_found`、`invalid`、`duplicate`（同一人同一字段重复）。保存后不取组织变更序号，只推 `org_changed`：同步版本里带着设置的摘要（[org.md](org.md)）。
 - 可见性规则：重复检查把没有启用的也算上；预览不算系统内置管理员（他不进通讯录）；看不到的人也不能新建单聊，所以 `no_chat_users` 和 `hidden_users` 相同。

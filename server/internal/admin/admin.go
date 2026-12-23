@@ -62,8 +62,8 @@ type Groups interface {
 
 // Spaces 是文件库提供的操作，由 space.Service 实现。
 type Spaces interface {
-	// UserDisabled 在账号停用后删除他发出的共享和别人共享给他的共享。
-	UserDisabled(ctx context.Context, userID int64) error
+	// UserDisabled 在账号停用后删除他发出的共享和别人共享给他的共享，返回删除的个数。
+	UserDisabled(ctx context.Context, userID int64) (int64, error)
 	// DeptsChanged 在部门的成员或管理员变化后，把这些部门空间的 space_updated 推给 users。
 	DeptsChanged(ctx context.Context, deptIDs, users []int64)
 	// RemoveDept 在删除部门的事务 q 里删掉空的部门空间；空间里还有目录项（含回收站）时什么都不做，返回个数。

@@ -753,7 +753,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | PATCH /admin/users/{user_id} | 只改给出的字段；部门管理员越权时返回 403，`fields` 列出越权的字段；内置管理员改工号或部门返回 `builtin_account`；调出某部门时撤销该部门的管理员角色，部门群成员同步调整 |
 | POST /admin/users/{user_id}/disable | 依次检查：权限 → 内置 → 已禁用（409）→ 最后一名系统管理员 → 本人。通过后吊销全部终端（在线的推 `kicked`，原因 `account_disabled`，再断开），之后登录返回 `account_disabled`；按会话模块的规则转让群主（生成 `owner_transferred`）；撤销角色；移出部门群（生成 `member_removed`） |
 | POST /admin/users/{user_id}/enable | 恢复并重新加入部门群；不是禁用状态返回 409 |
-| POST /admin/users/{user_id}/reset-password | 生成新密码，清除输错计数，下线全部终端（`kicked` 原因 `admin`）；已禁用返回 409；内置管理员返回 `builtin_account` |
+| POST /admin/users/{user_id}/reset-password | 生成新密码，清除输错计数，下线全部终端（`kicked` 原因 `admin`）；已禁用返回 409；内置管理员返回 `builtin_account`；部门管理员重置还管理范围外部门的人返回 `forbidden` |
 | POST /admin/users/{user_id}/unlock | 解除锁定，204；本来没锁定时不写日志 |
 | POST /admin/users/batch | 逐人执行，结果放在 `items[].ok`/`err`；`move_dept` 时部门不在范围内，整个请求返回 403 |
 | POST /admin/users/export | 真的 xlsx（文件名“人员-YYYYMMDD.xlsx”）；超过 5000 人返回 400 |

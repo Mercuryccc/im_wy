@@ -308,3 +308,4 @@
 | 管理后台与审计 · 操作日志（各模块接上操作日志） | http/audit.md、http/auth.md、http/files.md、http/spaces.md、http/notices.md、http/admin.md | 登录、文件、文件库、公告、管理后台和索引任务的日志改写进 audit\_log，不再只写服务日志；写明各动作的 `target`（新增类型 `space_entry`、`notice_draft`）和 `detail` 字段，去掉“接上前”的说法。接口和协议结构没有改 |
 | 管理后台与审计 · 操作日志（数据库账号的权限） | http/audit.md | `imserver migrate` 设了 `IM_MYSQL_ADMIN_DSN` 时，迁移后限制应用账号：`audit_log` 只能查和写；启动时账号权限过大写 `WARN`。`make dev` 也按这个做。接口没有改 |
 | 管理后台与审计 · 审查后的修正（注册审核） | http/admin.md、http/auth.md、stub.md | 注册申请对象加 `version`；通过、退回的请求必须带上看到的 `version`，申请人后来改过时返回 409 `registration_reviewed`（通过原来没有请求体）。新增迁移 000047。注册的工号按后台的格式检查（1–32 个字符，只含字母、数字、`-` 和 `_`），以前提交的不合格申请不能通过、只能退回 |
+| 管理后台与审计 · 审查后的修正（重置密码和禁用账号） | http/admin.md、http/convs.md、stub.md | 部门管理员不能重置还担任管理范围外部门的部门管理员的人的密码，返回 403 `forbidden`。禁用账号的响应加 `incomplete`；对已禁用的账号再调用时补做没做完的转让群主和删除共享，没有可补做的才返回 409。转让群主时对方正在被停用的会被拒绝 |
