@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"html/template"
 	"net"
 	"net/http"
@@ -15,16 +17,36 @@ import (
 
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 // Handler 是证书的 HTTP 接口（docs/api/offline.md「证书」）。
-type Handler struct{ a *Authority }
+type Handler struct {
+	a      *Authority
+	svc    *Service
+	login  gin.HandlerFunc
+	device func(*gin.Context) Device
+	rl     *ratelimit.Limiter
+}
 
-// NewHandler 返回 Handler；a 为 nil（还没有生成证书）时接口都返回 unavailable。
-func NewHandler(a *Authority) *Handler { return &Handler{a: a} }
+// NewHandler 返回 Handler；svc 没有 Authority（还没有生成证书）时接口都返回 unavailable。
+// login 是登录校验的中间件，device 取它放进请求上下文的终端。
+func NewHandler(svc *Service, login gin.HandlerFunc, device func(*gin.Context) Device) *Handler {
+	return &Handler{a: svc.a, svc: svc, login: login, device: device}
+}
+
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+// limitIssue 是每个终端每小时最多申请 10 次设备证书。
+var limitIssue = ratelimit.PerHour("ca.device_cert", 10)
+
+const maxBodyBytes = 16 << 10
 
 // Register 挂上路由。/ca 三个地址在 HTTPS 上也能访问。
 func (h *Handler) Register(r *gin.Engine) {
+	r.POST("/api/v1/ca/device-cert", h.login, h.allow,
+		h.rl.By(limitIssue, func(c *gin.Context) string { return h.device(c).DeviceID }), h.deviceCert)
 	r.GET("/api/v1/ca/certs", h.ready, h.certs)
 	for _, p := range []string{"/ca", "/ca/root.crt", "/ca/root.pem"} {
 		r.GET(p, h.ready, func(c *gin.Context) { h.a.serveRoot(c.Writer, p) })
@@ -35,6 +57,46 @@ func (h *Handler) ready(c *gin.Context) {
 	if h.a == nil {
 		httpapi.WriteError(c, http.StatusServiceUnavailable, protocol.Error{Code: protocol.CodeUnavailable, Msg: "服务器还没有生成内网证书"})
 	}
+}
+
+// allow 只放行参与降级的终端。
+func (h *Handler) allow(c *gin.Context) {
+	if err := h.svc.Allow(h.device(c).Platform); err != nil {
+		h.fail(c, err)
+	}
+}
+
+func (h *Handler) fail(c *gin.Context, err error) {
+	var e *Error
+	if errors.As(err, &e) {
+		httpapi.WriteError(c, e.Status, e.Body)
+		return
+	}
+	h.svc.log.ErrorContext(c.Request.Context(), "ca request failed", "path", c.FullPath(), "err", err)
+	httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+}
+
+// deviceCert 是 POST /api/v1/ca/device-cert。
+func (h *Handler) deviceCert(c *gin.Context) {
+	var req protocol.CADeviceCertRequest
+	field := func(name, reason string) {
+		h.fail(c, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对",
+			map[string]any{"fields": map[string]string{name: reason}}))
+	}
+	if json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)).Decode(&req) != nil {
+		field("body", "invalid_json")
+		return
+	}
+	if req.CSR == "" {
+		field("csr", "required")
+		return
+	}
+	resp, err := h.svc.Issue(c.Request.Context(), h.device(c), req.CSR)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // certs 是 GET /api/v1/ca/certs。

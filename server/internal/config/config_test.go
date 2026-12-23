@@ -110,3 +110,12 @@ func TestFromEnvRedisAndRabbitMQ(t *testing.T) {
 		t.Errorf("Redis = %q %q, RabbitMQ = %q", c.RedisAddr, c.RedisPassword, c.RabbitMQURL)
 	}
 }
+
+func TestP2PPlatforms(t *testing.T) {
+	for v, want := range map[string]int{"": 1, "windows,android": 2, "windows,web": 0, "windows,": 0} {
+		t.Setenv("IM_P2P_PLATFORMS", v)
+		if c, err := FromEnv(); (err == nil) != (want > 0) || len(c.P2PPlatforms) != want {
+			t.Errorf("%q = %v %v", v, c.P2PPlatforms, err)
+		}
+	}
+}

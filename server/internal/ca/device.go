@@ -1,0 +1,168 @@
+package ca
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"database/sql"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+)
+
+const (
+	deviceTTL  = 7 * 24 * time.Hour // 设备证书有效期
+	renewAfter = 24 * time.Hour     // 建议的续期间隔
+	// Grace 是设备证书过期后还能用于直连和补传的时间（docs/api/offline.md）。
+	Grace = 3 * 24 * time.Hour
+)
+
+// Device 是发出请求的终端，取自访问令牌。
+type Device struct {
+	UserID    int64
+	DeviceID  string
+	Platform  string
+	SessionID []byte
+}
+
+// Config 是 Service 的依赖。Authority 为 nil 表示还没有生成证书，接口都返回 unavailable。
+type Config struct {
+	Authority *Authority
+	DB        *sql.DB
+	// Platforms 是参与降级的终端类型，其他终端调用时返回 p2p_not_allowed。
+	Platforms []string
+	Now       func() time.Time
+	Log       *slog.Logger
+}
+
+// Service 签发设备证书。
+type Service struct {
+	a         *Authority
+	conn      *sql.DB
+	q         *db.Queries
+	platforms map[string]bool
+	now       func() time.Time
+	log       *slog.Logger
+}
+
+// New 返回 Service。
+func New(cfg Config) *Service {
+	s := &Service{a: cfg.Authority, conn: cfg.DB, q: db.New(cfg.DB), platforms: map[string]bool{}, now: cfg.Now, log: cfg.Log}
+	for _, p := range cfg.Platforms {
+		s.platforms[p] = true
+	}
+	if s.now == nil {
+		s.now = time.Now
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	return s
+}
+
+// Error 是返回给客户端的业务错误。实现 gateway.ProtocolError。
+type Error struct {
+	Status int
+	Body   protocol.Error
+}
+
+func (e *Error) Error() string                 { return "ca: " + e.Body.Code }
+func (e *Error) ProtocolError() protocol.Error { return e.Body }
+
+func fail(status int, code, msg string, details map[string]any) *Error {
+	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}
+}
+
+// Allow 检查这类终端是否参与降级，不参与时返回 p2p_not_allowed；还没有生成证书时返回 unavailable。
+func (s *Service) Allow(platform string) error {
+	if !s.platforms[platform] {
+		return fail(http.StatusForbidden, protocol.CodeCAP2PNotAllowed, "本终端不参与降级模式", map[string]any{"platform": platform})
+	}
+	if s.a == nil {
+		return fail(http.StatusServiceUnavailable, protocol.CodeUnavailable, "服务器还没有生成内网证书", nil)
+	}
+	return nil
+}
+
+// Issue 按证书请求 csr（PEM）给终端 d 签发设备证书并记下来。证书里的用户和设备取自 d，请求里的 Subject 和扩展一律忽略。
+func (s *Service) Issue(ctx context.Context, d Device, csr string) (*protocol.CADeviceCertResponse, error) {
+	if err := s.Allow(d.Platform); err != nil {
+		return nil, err
+	}
+	pub := parseCSR(csr)
+	if pub == nil {
+		return nil, fail(http.StatusBadRequest, protocol.CodeCAInvalidCSR, "证书请求无法解析、公钥不是 ECDSA P-256，或自签名无效", nil)
+	}
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now().UTC().Truncate(time.Second) // 证书里的时间只到秒，库里和它一致
+	cert, err := create(&x509.Certificate{
+		Subject:     pkix.Name{CommonName: fmt.Sprintf("%d/%s", d.UserID, d.DeviceID)},
+		NotBefore:   now.Add(-backdate),
+		NotAfter:    now.Add(deviceTTL),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		URIs: []*url.URL{{Scheme: "urn", Opaque: fmt.Sprintf("im:user:%d", d.UserID)},
+			{Scheme: "urn", Opaque: "im:device:" + d.DeviceID}},
+	}, pub, s.a.device, nil)
+	if err != nil {
+		return nil, err
+	}
+	serial := fmt.Sprintf("%032x", cert.SerialNumber)
+	issuer := sha256.Sum256(s.a.device.cert.Raw)
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	// 令牌校验之后终端可能刚被下线：会话已吊销就不签，否则下线后还留着一张没吊销的证书。
+	if _, err := q.ShareSession(ctx, db.ShareSessionParams{ID: d.SessionID, ExpiresAt: now}); errors.Is(err, sql.ErrNoRows) {
+		return nil, fail(http.StatusUnauthorized, protocol.CodeUnauthorized, "登录已失效，请重新登录", nil)
+	} else if err != nil {
+		return nil, err
+	}
+	if err := q.InsertDeviceCert(ctx, db.InsertDeviceCertParams{Serial: serial, UserID: d.UserID, DeviceID: d.DeviceID, PublicKey: der,
+		Issuer: issuer[:], NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, CreatedAt: now}); err != nil {
+		return nil, err
+	}
+	if err := q.SetDeviceCert(ctx, db.SetDeviceCertParams{CertSerial: sql.NullString{String: serial, Valid: true},
+		CertExpiresAt: sql.NullTime{Time: cert.NotAfter, Valid: true}, UpdatedAt: now, ID: d.DeviceID}); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.log.InfoContext(ctx, "已签发设备证书", "user_id", d.UserID, "device_id", d.DeviceID, "serial", serial)
+	return &protocol.CADeviceCertResponse{Cert: string(encodeCert(cert)), Chain: []string{string(encodeCert(s.a.device.cert))},
+		Serial: serial, NotBefore: cert.NotBefore.UTC(), NotAfter: cert.NotAfter.UTC(), RenewAfter: now.Add(renewAfter)}, nil
+}
+
+// parseCSR 解析 PEM 格式的 PKCS#10 证书请求，校验自签名和公钥类型；不合格时返回 nil。
+func parseCSR(s string) *ecdsa.PublicKey {
+	block, _ := pem.Decode([]byte(s))
+	if block == nil || block.Type != "CERTIFICATE REQUEST" && block.Type != "NEW CERTIFICATE REQUEST" {
+		return nil
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil || csr.CheckSignature() != nil {
+		return nil
+	}
+	pub, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return nil
+	}
+	return pub
+}

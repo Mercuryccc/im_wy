@@ -25,7 +25,8 @@ func TestHTTP(t *testing.T) {
 	now := time.Now()
 	a, _ := newAuthority(t, &now)
 	r := gin.New()
-	NewHandler(a).Register(r)
+	noLogin := func(*gin.Context) {}
+	NewHandler(New(Config{Authority: a}), noLogin, nil).Register(r)
 	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://im.example.internal:8080"+path, nil))
@@ -65,7 +66,7 @@ func TestHTTP(t *testing.T) {
 	}
 
 	none := gin.New()
-	NewHandler(nil).Register(none)
+	NewHandler(New(Config{}), noLogin, nil).Register(none)
 	if w := get(none, "/ca/root.crt"); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("没有证书时 = %d", w.Code)
 	}
