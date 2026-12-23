@@ -825,7 +825,8 @@ async function copy(): Promise<void> {
   color: var(--ink2);
 }
 .bub {
-  max-width: 560px;
+  /* 代码块的长行不换行：不能把气泡撑出聊天区 */
+  max-width: min(560px, 100%);
   padding: 10px 16px;
   border: 1px solid var(--bub-ln);
   border-radius: 6px var(--r-bub) var(--r-bub) var(--r-bub);
@@ -839,7 +840,7 @@ async function copy(): Promise<void> {
 }
 /* 2K：气泡最多宽到 720，整行（头像、已读一列）跟着放宽 */
 .t2k .bub {
-  max-width: 720px;
+  max-width: min(720px, 100%);
 }
 .t2k .msg,
 .t2k .mine {

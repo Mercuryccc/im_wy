@@ -37,3 +37,32 @@ it('打开会话、滚动到、重新连上后各取一次；断线时不取；�
   await vi.advanceTimersByTimeAsync(300)
   expect(refresh).not.toHaveBeenCalled()
 })
+
+it('要取的没变时不重新计时（上传进度让消息行一直重算）；没取到的过一会儿自己再取', async () => {
+  const state = ref({ convId: 1, online: true, ids: ['a'] })
+  const refresh = vi.fn((_conv: number, _ids: string[]) => Promise.resolve())
+  const scope = effectScope()
+  scope.run(() => useFreshCards(() => ({ ...state.value, ids: [...state.value.ids] }), refresh))
+  const busy = async (times: number) => {
+    for (let i = 0; i < times; i += 1) {
+      state.value = { ...state.value }
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    return refresh.mock.calls.length
+  }
+  refresh.mockRejectedValueOnce(new Error('500'))
+  expect(await busy(2)).toBe(1)
+  expect(await busy(70)).toBe(1)
+  expect(await busy(10)).toBe(2)
+  expect(await busy(100)).toBe(2)
+  // 关掉聊天区以后才失败的不再取
+  let fail!: (e: Error) => void
+  refresh.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+  state.value = { ...state.value, ids: ['b'] }
+  expect(await busy(2)).toBe(3)
+  scope.stop()
+  fail(new Error('断网'))
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(refresh).toHaveBeenCalledTimes(3)
+})

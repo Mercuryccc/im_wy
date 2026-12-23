@@ -16,7 +16,6 @@ import {
   readonlyText,
   type MessageFile,
   type StoredConversation,
-  type StoredMessage,
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
 import { im } from '../client'
@@ -105,10 +104,11 @@ import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import { useSelection } from './select'
 import { useFreshCards } from './fresh-cards'
+import { useQuote } from './quote'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
-import { appInfo, appSender } from '../im/apps'
+import { appInfo, appSender, refreshApp } from '../im/apps'
 import { openPreview } from '../preview/state'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
@@ -298,6 +298,8 @@ const aside = computed<'transfers' | 'direct' | 'info' | 'app' | undefined>(() =
   if (desktop && (serverDown.value || resyncing.value)) return 'direct'
   return caps.value?.isGroup ? 'info' : isApp.value ? 'app' : undefined
 })
+// 应用改名、停用没有推送：打开应用信息、开着时换到另一个应用，都重新查一次
+watch(() => (aside.value === 'app' ? conv.value?.peer_app_id : undefined), refreshApp, { immediate: true })
 const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : isApp.value ? '应用信息' : '群信息'))
 const infoOpen = computed(() => aside.value !== undefined && aside.value !== 'transfers')
 
@@ -318,7 +320,7 @@ function openSettings(tab: 'members' | 'robots' | 'settings' = 'members'): void 
 // ---- 发送 ----
 
 const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void }>()
-const quoteMsg = shallowRef<StoredMessage>()
+const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
   if (!msg) return null
@@ -327,8 +329,7 @@ const quoteVm = computed<MessageVM | null>(() => {
 })
 
 async function onSend(text: string, opts: { mentions: number[]; mentionAll: boolean }): Promise<void> {
-  await sendText(text, { ...opts, quote: quoteMsg.value })
-  quoteMsg.value = undefined
+  await sendText(text, { ...opts, quote: takeQuote() })
   scrollBottom()
 }
 

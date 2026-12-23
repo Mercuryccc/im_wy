@@ -20,7 +20,8 @@ function inline(n: MdInline): VNode | string {
     case 'i':
       return h('em', n.c.map(inline))
     case 'a':
-      return h('a', { href: n.href, target: '_blank', rel: 'noopener noreferrer' }, n.c.map(inline))
+      // 显示的文字可以写成别的网址，桌面端又不显示链接地址：停在上面能看到实际地址
+      return h('a', { href: n.href, title: n.href, target: '_blank', rel: 'noopener noreferrer' }, n.c.map(inline))
   }
 }
 

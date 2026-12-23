@@ -511,6 +511,22 @@ describe('event.push', () => {
     expect(await title('c1')).toBeUndefined()
   })
 
+  it('card_updated：没打开过的会话，列表里的摘要也换；不凭空多出消息，撤回了的不换', async () => {
+    const { engine, fake } = await startOpened()
+    const last = async () => (await engine.getConversation(1024))?.last_msg as StoredMessage
+    const card = msg({ conv_id: 1024, seq: 99, id: 'c9', sender_kind: 'app', sender_id: 7, kind: 'card', content: { title: '待审批' } })
+    const update = (title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: 'c9', seq: 99, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    await engine.store.putConversation({ id: 1024, last_msg: card })
+    const unread = (await engine.getConversation(1024))?.unread
+    update('已通过')
+    await vi.waitFor(async () => expect((await last()).content).toEqual({ title: '已通过' }))
+    expect(await engine.store.getMessage(1024, 'c9')).toBeUndefined()
+    expect((await engine.getConversation(1024))?.unread).toBe(unread)
+    await engine.store.putConversation({ id: 1024, last_msg: { ...card, content: undefined, recalled: { by: 7, at: '' } } })
+    await engine.refreshCards(1024, () => Promise.resolve([{ ...card, content: { title: '又变了' } }]))
+    expect((await last()).content).toBeUndefined()
+  })
+
   it('stickers_changed：通知应用层重新取收藏表情，重复收到也只是再取一次', async () => {
     const { engine, fake } = await startOpened()
     let n = 0

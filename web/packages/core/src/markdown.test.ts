@@ -34,6 +34,16 @@ describe('行内', () => {
     expect(il('** a**')).toBe('** a**')
   })
 
+  it('_ 挨着汉字、字母、数字不认：带下划线的文件名不变', () => {
+    for (const raw of ['报表_2026_终稿.xlsx', '备份_数据库_每日.sh', '这是__重点__内容，_注意_一下']) expect(il(raw)).toBe(raw)
+    expect(il('状态：__严重__，请处理')).toBe('状态：<b>严重</b>，请处理')
+  })
+
+  it('文件名、路径里的 * 不当成斜体；正常的强调照样认', () => {
+    for (const raw of ['a*.log 和 b*.log', '*.log、*.txt', '/var/*/log、/opt/*/log', 'count(*) 和 sum(*)', 'src/**/*.ts 和 lib/**/*.ts', 'app*-1.log app*-2.log', '*.log 和 app*']) expect(il(raw)).toBe(raw)
+    expect(il('*斜*. **.NET 8** **-5%** *a*.log')).toBe('<i>斜</i>. <b>.NET 8</b> <b>-5%</b> <i>a</i>.log')
+  })
+
   it('链接只有 http、https；其他地址照原样写出来', () => {
     expect(il('[查看**日志**](https://ci.example.local/job/483 "说明")')).toBe('<a https://ci.example.local/job/483>查看<b>日志</b></a>')
     expect(il('[a](https://x.cn/w_(b)) [](https://x.cn)')).toBe('<a https://x.cn/w_(b)>a</a> <a https://x.cn/>https://x.cn/</a>')
@@ -46,6 +56,12 @@ describe('行内', () => {
     )
     expect(il('[https://a.cn](https://b.cn/)')).toBe('<a https://b.cn/>https://a.cn</a>')
     expect(il('[外 [里](https://a.cn/) 外](https://b.cn/)')).toBe('[外 <a https://a.cn/>里</a> 外](https://b.cn/)')
+    // 括号成对的留着；表格的 |、用来配对的 _ 不算
+    expect(il('（见 https://a.cn/x_(1)）(https://a.cn/y_(2)). https://a.cn/z)))')).toBe(
+      '（见 <a https://a.cn/x_(1)>https://a.cn/x_(1)</a>）(<a https://a.cn/y_(2)>https://a.cn/y_(2)</a>). <a https://a.cn/z>https://a.cn/z</a>)))',
+    )
+    expect(il('|https://a.cn/x|100|')).toBe('|<a https://a.cn/x>https://a.cn/x</a>|100|')
+    expect(il('__https://a.cn/x__ _https://a.cn/x_。https://a.cn/x_')).toBe('<b><a https://a.cn/x>https://a.cn/x</a></b> <i><a https://a.cn/x>https://a.cn/x</a></i>。<a https://a.cn/x_>https://a.cn/x_</a>')
     expect(il('https:// http:x hello')).toBe('https:// http:x hello')
     // 粗体和链接交叉着写：先配上的算，剩下的是文字
     expect(il('**a [b** c](https://a.cn/)')).toBe('<b>a [b</b> c](<a https://a.cn/>https://a.cn/</a>)')
@@ -83,6 +99,13 @@ describe('分块', () => {
     expect(md('```\n还没写完')).toBe('code(还没写完)')
   })
 
+  it('``` 后面不像语言名的是代码的第一行，不丢；这样写的结尾不换行也认', () => {
+    expect(md('备份失败：\n```ERROR 1045: 第一行\n  第二行```\n请处理')).toBe('备份失败：\ncode(ERROR 1045: 第一行\n  第二行)\n请处理')
+    expect(md('```mysqldump: Got error 2002\n第二行\n```\n后面')).toBe('code(mysqldump: Got error 2002\n第二行)\n后面')
+    expect(md('~~~删~~~\n后面')).toBe('code(删)\n后面')
+    for (const lang of ['c++', 'objective-c', 'js {1,3} title="a b"', '{.sh}', 'python title=a.py']) expect(md(`\`\`\` ${lang}\nx\`\`\`\n\`\`\``), lang).toBe('code(x```)')
+  })
+
   it('表格按原文字，一行一行显示', () => {
     expect(md('| a | b |\n| --- | --- |\n| 1 | 2 |')).toBe('| a | b |⏎| --- | --- |⏎| 1 | 2 |')
   })
@@ -100,6 +123,11 @@ it('故意写得很怪的长内容：很快处理完，嵌套有上限', () => {
     Math.max(0, ...list.map((n) => 1 + ('items' in n ? Math.max(...n.items.map(depth)) : 'c' in n ? depth(n.c) : 0)))
   const N = 20_000
   expect(depth(parseInline(`${'*a '.repeat(3000)}${'b* '.repeat(3000)}`))).toBeLessThan(80)
+  for (const text of ['` ' + 'a '.repeat(N) + 'b`', '~'.repeat(N * 2) + '`', `# ${' '.repeat(N * 2)}\u2028x`, '```' + 'a=b '.repeat(N) + '{', '```' + '{'.repeat(N), `- a${'\n'.repeat(N * 10)}  b`, `https://a.cn/${')'.repeat(N * 2)}`]) {
+    const t0 = performance.now()
+    parseMarkdown(text)
+    expect(performance.now() - t0, text.slice(0, 8)).toBeLessThan(200)
+  }
   for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
     const long = unit.repeat(Math.ceil(N / unit.length))
     for (const text of [long, `[x](${long}`, `**${long}**`]) {

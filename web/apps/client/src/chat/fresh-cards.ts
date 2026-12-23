@@ -6,34 +6,52 @@ import { onScopeDispose, watch } from 'vue'
 
 /** 滚动停下来再取。 */
 const WAIT_MS = 300
+/** 没取到，屏幕上的卡片也没有变：隔这么久再取。 */
+const RETRY_MS = 15_000
 /** 接口一次最多按 50 个 ID 取。 */
 const PAGE = 50
 
-export function useFreshCards(
-  source: () => { convId: number; online: boolean; ids: string[] },
-  refresh: (convId: number, ids: string[]) => Promise<void>,
-): void {
+interface Shown {
+  convId: number
+  online: boolean
+  ids: string[]
+}
+
+export function useFreshCards(source: () => Shown, refresh: (convId: number, ids: string[]) => Promise<void>): void {
   /** 这次打开会话后已经取过的。 */
   let done = new Set<string>()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let shown: Shown | undefined
+
+  function plan(now: Shown, wait: number): void {
+    clearTimeout(timer)
+    if (!now.online || !now.ids.some((id) => !done.has(id))) return
+    const mine = done
+    timer = setTimeout(() => {
+      const ids = now.ids.filter((id) => !mine.has(id)).slice(0, PAGE)
+      for (const id of ids) mine.add(id)
+      refresh(now.convId, ids).catch(() => {
+        // 取不到就先显示本机的，再滚动到时或过一会儿重试
+        for (const id of ids) mine.delete(id)
+        if (shown === now) plan(now, RETRY_MS)
+      })
+    }, wait)
+  }
 
   watch(
     source,
-    (now, was) => {
+    (now) => {
+      const was = shown
+      // 上传进度等也会让消息行重算：要取的没变就不重新计时，不然一直取不到
+      if (was && now.convId === was.convId && now.online === was.online && now.ids.join() === was.ids.join()) return
+      shown = now
       if (now.convId !== was?.convId || (now.online && !was.online)) done = new Set()
-      clearTimeout(timer)
-      if (!now.online || !now.ids.some((id) => !done.has(id))) return
-      const mine = done
-      timer = setTimeout(() => {
-        const ids = now.ids.filter((id) => !mine.has(id)).slice(0, PAGE)
-        for (const id of ids) mine.add(id)
-        refresh(now.convId, ids).catch(() => {
-          // 取不到就先显示本机的，再滚动到时重试
-          for (const id of ids) mine.delete(id)
-        })
-      }, WAIT_MS)
+      plan(now, WAIT_MS)
     },
     { immediate: true },
   )
-  onScopeDispose(() => clearTimeout(timer))
+  onScopeDispose(() => {
+    shown = undefined
+    clearTimeout(timer)
+  })
 }
