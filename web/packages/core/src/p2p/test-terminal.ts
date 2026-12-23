@@ -13,6 +13,7 @@ interface Req {
   id: string
   conv_id: number
   after_seq: number
+  limit: number
   read_seq: number
   items: OfflineSyncItem[]
 }
@@ -72,7 +73,7 @@ export class FakeServer {
       case 'sync.convs':
         return { items: this.convs.filter((c) => c.members.some((m) => m.id === userId)).map((c) => this.conv(c, userId)) }
       case 'sync.msgs':
-        return { items: this.list(d.conv_id).filter((m) => m.seq! > d.after_seq), has_more: false }
+        return { items: this.list(d.conv_id).filter((m) => m.seq! > d.after_seq).slice(0, d.limit), has_more: this.list(d.conv_id).length > d.after_seq + d.limit }
       case 'msg.send': {
         const known = this.list(d.conv_id).find((m) => m.id === d.id)
         return known ?? this.add({ ...d, sender_kind: 'user', sender_id: userId, origin: 'online' } as unknown as StoredMessage)
@@ -93,7 +94,8 @@ export class FakeServer {
       const m = decodeRaw(item.raw)!
       const known = this.list(m.conv_id).find((x) => x.id === m.id)
       const content = structuredClone(m.content) as { file?: Record<string, unknown> }
-      if (content.file) content.file = { ...content.file, id: item.file_id ?? 0 }
+      // 同服务端的 FileRef：没有 sha256
+      if (content.file) content.file = { id: item.file_id ?? 0, name: content.file.name, size: content.file.size, mime: content.file.mime }
       const special = this.judge?.(item, m.id)
       if (special) return { id: m.id, result: 'rejected', conv_id: m.conv_id, ...special }
       if (known && item.file_id && (known.content as { file?: { id: number } }).file?.id === 0) {

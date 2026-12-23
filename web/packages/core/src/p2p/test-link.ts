@@ -71,7 +71,7 @@ export class FakeLink implements DirectLink {
   onFile = (h: Parameters<DirectLink['onFile']>[0]) => void (this.fileHandler = h)
 
   /** 按 docs/design/降级状态机.md §7 续传和校验；sha256 用内容本身代替。 */
-  async fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (n: number) => void): Promise<void> {
+  async fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (n: number) => void): Promise<string> {
     const part = `${file.path}.part`
     for (let round = 0; round < 2; round++) {
       let got = this.disk.get(part) ?? ''
@@ -90,7 +90,10 @@ export class FakeLink implements DirectLink {
       }
       this.corrupt -= 1
       this.disk.delete(part)
-      if (got === data) return void this.disk.set(file.path, got)
+      if (got === data) {
+        this.disk.set(file.path, got)
+        return file.path
+      }
     }
     throw new DirectError('hash_mismatch')
   }

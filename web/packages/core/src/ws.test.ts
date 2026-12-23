@@ -185,6 +185,18 @@ describe('连不上服务端满 30 秒进入降级（docs/design/降级状态机
     t.stop()
   })
 
+  it('等的时候系统对时把时钟往回拨：重新定时，照样进入降级', async () => {
+    const t = start()
+    await wait(0)
+    server = 'refuse'
+    last().close(1006)
+    await wait(10_000)
+    vi.setSystemTime(Date.now() - 20)
+    await wait(21_000)
+    expect(t.status).toBe('degraded')
+    t.stop()
+  })
+
   it('连上了但认证被拒：服务端是通的，不进入降级', async () => {
     const t = start()
     await wait(0)

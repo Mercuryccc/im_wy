@@ -45,6 +45,9 @@ export interface HlcClockOptions {
   now?: () => number
 }
 
+/** 对方的时间比本机晚这么多以上，就不拿来推进本机的时钟。 */
+export const CLOCK_AHEAD_MS = 5 * 60_000
+
 export class HlcClock {
   private millis: number
   private counter = 0
@@ -79,6 +82,12 @@ export class HlcClock {
     else if (m === r.millis) this.counter = r.counter + 1
     else this.counter = 0
     this.millis = m
+  }
+
+  /** 看到一条消息的时间：比本机的时钟晚就推进，之后发的排在它后面；晚得离谱的不理会。 */
+  observe(remote: string): void {
+    const r = parseHlc(remote)
+    if (r.millis <= this.nowFn() + CLOCK_AHEAD_MS && compareHlc(r, { ...this.value(), node: '' }) > 0) this.recv(remote)
   }
 
   /** 与服务端时间校正（auth 响应的 server_time）：偏差为正表示本机快。 */

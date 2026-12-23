@@ -7,12 +7,11 @@
 import type { Frame, P2PPeer } from '@im/protocol'
 import { isConnected, type ImClient, type ImState } from '../client'
 import { uuid7 } from '../uuid7'
-import { parseHlc } from '../hlc'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
 import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
 import { DirectFiles } from './files'
 import { DirectError, type DirectLink, type DirectRequest } from './link'
-import { CLOCK_AHEAD_MS, decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
+import { decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
 import { Reach } from './reach'
 import { Resync } from './resync'
 import { Trust } from './trust'
@@ -236,7 +235,11 @@ export class DirectEngine implements DirectSender {
   private async resume(): Promise<void> {
     if (!this.active()) return
     await this.flushSettled()
-    for (const msg of await this.sync.store.listPending()) if (msg.sender_id === this.meId) await this.enqueue(await this.resign(msg), true)
+    for (const msg of await this.sync.store.listPending()) {
+      if (!msg.p2p?.received_at) await this.enqueue(await this.resign(msg), true)
+      // 上次没收完的图片接着收
+      else if (!msg.p2p?.path) void this.files.received(msg)
+    }
     this.drainAll()
     await this.sync.divertOutbox()
   }
@@ -327,7 +330,7 @@ export class DirectEngine implements DirectSender {
     const quoteId = (content.quote as { msg_id: string } | undefined)?.msg_id
     const quoted = quoteId ? await this.sync.store.getMessage(out.convId, quoteId) : undefined
     const msg = toStored({ v: 1, ...signed }, { raw, sig }, { now: this.now(), quoted })
-    if (path) msg.p2p!.path = path
+    if (path) Object.assign(msg.p2p!, { path, sha256: (content.file as { sha256: string }).sha256 })
     await this.sync.insertDirect(msg)
     this.resync.pending = true
     // 查库、签名的时候恢复了：已经存成直连消息，由补传交给服务端
@@ -451,7 +454,8 @@ export class DirectEngine implements DirectSender {
     if (!this.degraded) return out
     for (const m of await this.sync.store.listPending()) {
       const other = (d: { user_id: number }): boolean => d.user_id !== this.meId
-      if (m.sender_id !== this.meId || m.p2p?.acks?.some(other)) continue
+      // 本人在别的终端发的，由那台终端负责投递
+      if (m.p2p?.received_at || m.p2p?.acks?.some(other)) continue
       // 对方拒收了、也没有别的终端可发：不会再送达
       const todo = [...(this.outbox.find((o) => o.id === m.id)?.todo ?? [])].flatMap((id) => this.trust.peers.get(id) ?? [])
       if (m.p2p?.refused?.some(other) && !todo.some(other)) continue
@@ -481,7 +485,7 @@ export class DirectEngine implements DirectSender {
     const problem = sendProblem(msg.sender_id, msg.kind, msg.content, await this.context(conv))
     if (problem) throw new DirectError(problem)
     const now = this.now()
-    if (parseHlc(msg.hlc).millis <= now + CLOCK_AHEAD_MS) this.sync.hlc.recv(msg.hlc)
+    this.sync.hlc.observe(msg.hlc)
     const quoteId = (msg.content as { quote?: { msg_id: string } }).quote?.msg_id
     const quoted = quoteId ? await this.sync.store.getMessage(msg.conv_id, quoteId) : undefined
     const added = await this.sync.insertDirect(toStored(msg, { raw: raw!, sig }, { now, received: true, quoted }))
