@@ -1,0 +1,81 @@
+/*
+ * 后台里 Element Plus 组件的尺寸和外观，照原型的后台页面（设计规范第 7–10 节）。
+ * 颜色映射在 @im/ui 的 element.css，这里只管高度、字号、间距和按钮、浮层的样子。
+ */
+.el-button { height: var(--h-md); padding: 0 12px; border-radius: var(--r-ctl); font-size: 13px; font-weight: 400; box-shadow: var(--btn-sh); }
+.el-button > span { gap: 8px; }
+.el-button + .el-button { margin-left: 0; }
+.el-button:not(.el-button--primary, .el-button--danger, .is-link, .is-text) {
+  --el-button-bg-color: var(--btn); --el-button-border-color: var(--btn-ln); --el-button-text-color: var(--ink);
+  --el-button-hover-bg-color: var(--btn-hv); --el-button-hover-border-color: var(--btn-ln); --el-button-hover-text-color: var(--ink);
+  --el-button-active-bg-color: var(--btn-hv); --el-button-active-border-color: var(--btn-ln); --el-button-active-text-color: var(--ink);
+}
+.el-button--primary, .el-button--danger { font-weight: 500; }
+.el-button--primary:not(.is-link, .is-text, .is-disabled) { box-shadow: var(--bl-sh); }
+.el-button--danger.is-plain {
+  --el-button-bg-color: var(--btn); --el-button-border-color: var(--bad-ln); --el-button-text-color: var(--bad-tx);
+  --el-button-hover-bg-color: var(--bad-bg); --el-button-hover-border-color: var(--bad-ln); --el-button-hover-text-color: var(--bad-tx);
+  --el-button-active-bg-color: var(--bad-bg); --el-button-active-border-color: var(--bad-ln); --el-button-active-text-color: var(--bad-tx);
+  font-weight: 400;
+}
+.el-button.is-disabled, .el-button.is-disabled:hover { border-color: var(--fld-dis); background: var(--fld-dis); color: var(--ink4); box-shadow: none; }
+.el-button--small { height: var(--h-sm); padding: 0 10px; border-radius: var(--r-ctl-sm); font-size: 12px; }
+.el-button--small > span { gap: 6px; }
+.el-button.is-link, .el-button.is-text { height: var(--h-sm); padding: 0 8px; border-radius: var(--r-ctl-sm); font-size: 12px; font-weight: 500; box-shadow: none; }
+.el-button.is-link:hover, .el-button.is-text:hover { background: var(--hv); }
+.el-button.is-link.is-disabled, .el-button.is-link.is-disabled:hover { background: none; border-color: transparent; }
+
+/* 输入框、下拉：工具条 32 高，表单和弹窗里 36 高 */
+.el-input, .el-select, .el-textarea, .el-date-editor { --el-input-border-radius: var(--r-ctl); --el-border-radius-base: var(--r-ctl); font-size: 13px; }
+.el-form .el-input, .el-form .el-select, .el-form .el-textarea { font-size: 14px; }
+.el-form .el-input:not(.el-input--small), .el-form .el-date-editor.el-input { --el-input-height: var(--h-ipt); height: var(--h-ipt); }
+.el-form .el-select:not(.el-select--small) .el-select__wrapper { min-height: var(--h-ipt); font-size: 14px; }
+.el-input__wrapper, .el-select__wrapper, .el-textarea__inner { box-shadow: 0 0 0 1px var(--fld-ln) inset; }
+.el-input__wrapper:hover, .el-select__wrapper:hover, .el-textarea__inner:hover { box-shadow: 0 0 0 1px var(--fld-hv) inset; }
+.el-input__wrapper.is-focus, .el-select__wrapper.is-focused, .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--link) inset, var(--focus); }
+.el-input.is-disabled .el-input__wrapper, .el-select__wrapper.is-disabled { background: var(--fld-dis); box-shadow: 0 0 0 1px var(--fld-dis-ln) inset; }
+.el-form-item__content { column-gap: 8px; }
+.el-form-item__label { color: var(--ink2); font-size: 13px; font-weight: 500; }
+.el-form-item.is-required:not(.is-no-asterisk) > .el-form-item__label::before { color: var(--bad-tx); }
+.el-form-item__error { font-size: 12px; line-height: 18px; padding-top: 2px; }
+.el-checkbox { --el-checkbox-input-width: 16px; --el-checkbox-input-height: 16px; --el-checkbox-input-border: 1.5px solid var(--ctl-ln); --el-checkbox-border-radius: 4px; }
+.el-radio { --el-radio-input-width: 16px; --el-radio-input-height: 16px; --el-radio-input-border: 1.5px solid var(--ctl-ln); }
+
+/* 弹窗：标题 18/26，正文 14/22，按钮靠右；宽度由页面给（400、480、640） */
+.el-dialog { padding: 0; border-radius: 16px; max-width: calc(100% - 48px); }
+.el-dialog__header { padding: 20px 56px 8px 24px; }
+.el-dialog__title { font-size: 18px; line-height: 26px; font-weight: 700; color: var(--ink); }
+.el-dialog__headerbtn { top: 12px; right: 12px; width: 32px; height: 32px; }
+.el-dialog__body { padding: 8px 24px 16px; font-size: 14px; line-height: 22px; color: var(--ink2); }
+.el-dialog__footer { padding: 16px 24px 20px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.el-message-box { --el-messagebox-width: 400px; --el-messagebox-border-radius: 16px; padding: 20px 24px; border: 0; }
+.el-message-box__header { padding-bottom: 8px; }
+.el-message-box__title { font-size: 18px; line-height: 26px; font-weight: 700; }
+.el-message-box__headerbtn { top: 12px; right: 12px; width: 32px; height: 32px; }
+.el-message-box__container { align-items: flex-start; }
+.el-message-box__content { font-size: 14px; line-height: 22px; color: var(--ink); }
+.el-message-box__btns { padding-top: 20px; gap: 8px; }
+.confirm-box p { margin: 0; }
+.confirm-box p + p { margin-top: 8px; font-size: 13px; line-height: 20px; color: var(--ink2); }
+
+/* 抽屉：标题栏 64、底栏 64，宽 480（2K 560） */
+.el-drawer { --el-drawer-padding-primary: 24px; background: var(--ovl); box-shadow: -1px 0 0 var(--ovl-ln), var(--ovl-sh); }
+.el-drawer.rtl { width: 480px !important; }
+.el-drawer__header { flex: 0 0 64px; margin: 0; padding: 0 16px 0 24px; border-bottom: 1px solid var(--hl); }
+.el-drawer__title { font-size: 18px; line-height: 24px; font-weight: 700; color: var(--ink); }
+.el-drawer__body { padding: 24px; }
+.el-drawer__footer { flex: 0 0 64px; padding: 0 24px; border-top: 1px solid var(--hl); display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.el-dialog__headerbtn .el-dialog__close, .el-message-box__headerbtn .el-message-box__close, .el-drawer__close-btn { color: var(--ink2); }
+.el-overlay { background-color: var(--scrim); }
+
+/* 下拉菜单和轻提示 */
+.el-dropdown__popper.el-popper, .el-select__popper.el-popper { border-radius: var(--r-menu); border-color: var(--ovl-ln); box-shadow: var(--pop-sh); }
+.el-dropdown-menu { padding: 4px; border-radius: var(--r-menu); }
+.el-dropdown-menu__item { min-width: 160px; height: 36px; padding: 0 12px; border-radius: var(--r-ctl-sm); gap: 8px; font-size: 13px; color: var(--ink); }
+.el-dropdown-menu__item:not(.is-disabled):hover, .el-dropdown-menu__item:not(.is-disabled):focus { background: var(--hv); color: var(--ink); }
+.el-dropdown-menu__item.is-danger, .el-dropdown-menu__item.is-danger:not(.is-disabled):hover { color: var(--bad-tx); }
+.el-message { --el-message-bg-color: var(--ovl); --el-message-text-color: var(--ink); min-height: 40px; padding: 0 16px 0 12px; border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--ovl-ln), var(--pop-sh); }
+.el-message .el-message__content { font-size: 13px; line-height: 20px; color: var(--ink); }
+@media (min-width: 2400px) {
+  .el-drawer.rtl { width: 560px !important; }
+}
