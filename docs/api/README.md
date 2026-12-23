@@ -293,3 +293,4 @@
 | 管理后台与审计 · 管理后台接口（可见性规则和预览） | http/admin.md | `visibility/rules`、`visibility/preview` 有了真实实现。移动部门补写一条限制：会让启用中的部门隔离规则的双方成为上下级时返回 `invalid_request`（`parent_id` 为 `isolated`）。字段和协议结构没有改 |
 | 管理后台与审计 · 管理后台接口（资料字段的可见范围） | http/admin.md | `visibility/fields` 的读取和保存有了真实实现；补写错误原因。字段和协议结构没有改 |
 | 管理后台与审计 · 管理后台接口（终端管控） | http/admin.md | `devices` 列表、强制下线和远程擦除有了真实实现；说明 `status=all` 也列出下达过远程擦除的终端、重复下达的行为。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（人员导出和导入模板） | http/admin.md | `users/export`、`import/template` 有了真实实现；补写 `user_ids` 与筛选条件的关系。字段和协议结构没有改 |

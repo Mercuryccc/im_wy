@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -24,6 +25,7 @@ import (
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
+	"im/server/internal/xlsx"
 )
 
 var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
@@ -176,28 +178,60 @@ func (e *env) call(t *testing.T, user int64, method, path string, body, out any)
 			t.Fatal(err)
 		}
 	}
-	req := httptest.NewRequest(method, prefix+path, &buf)
+	s, w := e.send(t, user, httptest.NewRequest(method, prefix+path, &buf))
+	if out != nil && w.Code < 400 {
+		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+			t.Fatalf("%s %s：%v %s", method, path, err, w.Body)
+		}
+	}
+	return s
+}
+
+// send 以 user 的身份发请求，返回值的写法同 call。
+func (e *env) send(t *testing.T, user int64, req *http.Request) (string, *httptest.ResponseRecorder) {
+	t.Helper()
 	req.Header.Set("X-User", strconv.FormatInt(user, 10))
 	w := httptest.NewRecorder()
 	e.r.ServeHTTP(w, req)
 	if w.Code >= 400 {
 		var b protocol.ErrorBody
 		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
-			t.Fatalf("%s %s：%d %s", method, path, w.Code, w.Body)
+			t.Fatalf("%s %s：%d %s", req.Method, req.URL, w.Code, w.Body)
 		}
 		s := fmt.Sprintf("%d %s", w.Code, b.Err.Code)
 		if len(b.Err.Details) > 0 {
 			d, _ := json.Marshal(b.Err.Details)
 			s += " " + string(d)
 		}
-		return s
+		return s, w
 	}
-	if out != nil {
-		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
-			t.Fatalf("%s %s：%v %s", method, path, err, w.Body)
-		}
+	return strconv.Itoa(w.Code), w
+}
+
+// download 下载 Excel 文件，返回文件名和各行（单元格用“|”连起来）；失败时返回错误码。
+func (e *env) download(t *testing.T, user int64, method, path string, body any, sheet string) (name string, rows []string) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	s, w := e.send(t, user, httptest.NewRequest(method, prefix+path, bytes.NewReader(raw)))
+	if w.Code >= 400 {
+		return s, nil
 	}
-	return strconv.Itoa(w.Code)
+	_, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+	if err != nil || w.Header().Get("Content-Type") != xlsx.MIME {
+		t.Fatalf("%s：%v %v", path, w.Header(), err)
+	}
+	b, err := xlsx.Open(w.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := b.Rows(sheet, 10000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range list {
+		rows = append(rows, strings.Join(r.Cells, "|"))
+	}
+	return params["filename"], rows
 }
 
 func want(t *testing.T, name, got, want string) {
