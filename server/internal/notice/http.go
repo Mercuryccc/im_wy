@@ -44,6 +44,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/notices", h.requireLogin)
 	g.GET("/compose-options", h.do(h.composeOptions))
 	g.POST("/scope-count", h.do(h.scopeCount))
+	g.GET("", h.do(h.list))
 	g.POST("", h.do(h.publish))
 	g.GET("/:notice_id", h.do(h.notice))
 	g.GET("/drafts", h.do(h.drafts))
@@ -104,6 +105,13 @@ func (h *Handler) scopeCount(c *gin.Context, a Actor) (int, any, error) {
 	return http.StatusOK, resp, err
 }
 
+func bindQuery(c *gin.Context, v any) error {
+	if c.ShouldBindQuery(v) != nil {
+		return invalid(map[string]string{"query": "invalid"})
+	}
+	return nil
+}
+
 // pathID 取路径里的 ID；不是正整数时为 0，和不存在的一样处理。
 func pathID(c *gin.Context, name string) int64 {
 	id, err := strconv.ParseInt(c.Param(name), 10, 64)
@@ -160,4 +168,13 @@ func (h *Handler) publish(c *gin.Context, a Actor) (int, any, error) {
 func (h *Handler) notice(c *gin.Context, a Actor) (int, any, error) {
 	n, err := h.svc.Notice(c.Request.Context(), a.UserID, pathID(c, "notice_id"))
 	return http.StatusOK, n, err
+}
+
+func (h *Handler) list(c *gin.Context, a Actor) (int, any, error) {
+	var q protocol.NoticeListQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.List(c.Request.Context(), a.UserID, q)
+	return http.StatusOK, resp, err
 }

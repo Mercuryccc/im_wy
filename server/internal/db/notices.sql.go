@@ -91,6 +91,30 @@ func (q *Queries) CountNoticeDrafts(ctx context.Context, authorID int64) (int64,
 	return count, err
 }
 
+const countUnackedNotices = `-- name: CountUnackedNotices :one
+SELECT STRAIGHT_JOIN COUNT(*) FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.need_ack = TRUE AND a.status = 'published' AND a.recalled_at IS NULL
+`
+
+func (q *Queries) CountUnackedNotices(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnackedNotices, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUnreadNotices = `-- name: CountUnreadNotices :one
+SELECT STRAIGHT_JOIN COUNT(*) FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.read_at IS NULL AND a.status = 'published' AND a.recalled_at IS NULL
+`
+
+func (q *Queries) CountUnreadNotices(ctx context.Context, userID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUnreadNotices, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteNoticeDraft = `-- name: DeleteNoticeDraft :exec
 DELETE FROM announcement_drafts WHERE id = ?
 `
@@ -337,6 +361,116 @@ func (q *Queries) MarkNoticePublished(ctx context.Context, arg MarkNoticePublish
 	return err
 }
 
+const myNotices = `-- name: MyNotices :many
+SELECT STRAIGHT_JOIN r.ann_id
+FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.ann_id < ? AND a.status = 'published' AND a.recalled_at IS NULL
+ORDER BY r.ann_id DESC LIMIT ?
+`
+
+type MyNoticesParams struct {
+	UserID   int64
+	BeforeID int64
+	Limit    int32
+}
+
+// 本人收到的、没撤回的公告，按公告 ID（即发布的先后）倒序，从 before 之前取 n 条。
+// STRAIGHT_JOIN 固定先按人取接收记录，不会从公告表翻起；下面几条相同。
+func (q *Queries) MyNotices(ctx context.Context, arg MyNoticesParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, myNotices, arg.UserID, arg.BeforeID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var ann_id int64
+		if err := rows.Scan(&ann_id); err != nil {
+			return nil, err
+		}
+		items = append(items, ann_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const myUnackedNotices = `-- name: MyUnackedNotices :many
+SELECT STRAIGHT_JOIN r.ann_id
+FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.need_ack = TRUE AND r.ann_id < ? AND a.status = 'published' AND a.recalled_at IS NULL
+ORDER BY r.ann_id DESC LIMIT ?
+`
+
+type MyUnackedNoticesParams struct {
+	UserID   int64
+	BeforeID int64
+	Limit    int32
+}
+
+func (q *Queries) MyUnackedNotices(ctx context.Context, arg MyUnackedNoticesParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, myUnackedNotices, arg.UserID, arg.BeforeID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var ann_id int64
+		if err := rows.Scan(&ann_id); err != nil {
+			return nil, err
+		}
+		items = append(items, ann_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const myUnreadNotices = `-- name: MyUnreadNotices :many
+SELECT STRAIGHT_JOIN r.ann_id
+FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.read_at IS NULL AND r.ann_id < ? AND a.status = 'published' AND a.recalled_at IS NULL
+ORDER BY r.ann_id DESC LIMIT ?
+`
+
+type MyUnreadNoticesParams struct {
+	UserID   int64
+	BeforeID int64
+	Limit    int32
+}
+
+func (q *Queries) MyUnreadNotices(ctx context.Context, arg MyUnreadNoticesParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, myUnreadNotices, arg.UserID, arg.BeforeID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var ann_id int64
+		if err := rows.Scan(&ann_id); err != nil {
+			return nil, err
+		}
+		items = append(items, ann_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeByRequest = `-- name: NoticeByRequest :one
 SELECT id FROM announcements WHERE publisher_id = ? AND request_id = ?
 `
@@ -465,6 +599,80 @@ func (q *Queries) NoticeRecipient(ctx context.Context, arg NoticeRecipientParams
 	var i NoticeRecipientRow
 	err := row.Scan(&i.ReadAt, &i.AckedAt)
 	return i, err
+}
+
+const noticeSummaries = `-- name: NoticeSummaries :many
+SELECT a.id, a.title, a.summary, a.important, a.scope_kind, a.publish_dept_id, a.publisher_id, a.published_at,
+       JSON_LENGTH(a.attachments) AS attachments, r.read_at, r.acked_at
+FROM announcements a JOIN announcement_recipients r ON r.ann_id = a.id AND r.user_id = ?
+WHERE a.id IN (/*SLICE:ids*/?)
+ORDER BY a.id DESC
+`
+
+type NoticeSummariesParams struct {
+	UserID int64
+	Ids    []int64
+}
+
+type NoticeSummariesRow struct {
+	ID            int64
+	Title         string
+	Summary       string
+	Important     bool
+	ScopeKind     string
+	PublishDeptID int64
+	PublisherID   int64
+	PublishedAt   time.Time
+	Attachments   int32
+	ReadAt        sql.NullTime
+	AckedAt       sql.NullTime
+}
+
+// 这些公告的摘要和本人的阅读状态。
+func (q *Queries) NoticeSummaries(ctx context.Context, arg NoticeSummariesParams) ([]NoticeSummariesRow, error) {
+	query := noticeSummaries
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.UserID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticeSummariesRow
+	for rows.Next() {
+		var i NoticeSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Summary,
+			&i.Important,
+			&i.ScopeKind,
+			&i.PublishDeptID,
+			&i.PublisherID,
+			&i.PublishedAt,
+			&i.Attachments,
+			&i.ReadAt,
+			&i.AckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const releaseNoticeFiles = `-- name: ReleaseNoticeFiles :exec
