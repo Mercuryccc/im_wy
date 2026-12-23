@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAdminRouter } from '../../router'
 import { useAuthStore } from '../../auth'
+import App from '../../App.vue'
 import LoginPage from '../LoginPage.vue'
 
 const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), api: { me: vi.fn() } }))
@@ -36,6 +37,24 @@ describe('后台路由和登录', () => {
     await flushPromises()
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/overview'))
     expect(client.loadSession).not.toHaveBeenCalled()
+  })
+
+  it('整个后台挂上真实路由：打开是登录页，登录后换成首页', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const app = mount(App, { global: { plugins: [pinia, createAdminRouter()] } })
+    await vi.waitFor(() => expect(app.find('input[type=password]').exists()).toBe(true))
+    expect(app.find('.sidebar').exists()).toBe(false)
+
+    await app.get('input[type=text]').setValue('IT0021')
+    await app.get('input[type=password]').setValue('x')
+    await app.get('button').trigger('click')
+    await vi.waitFor(() => expect(app.find('.sidebar').exists()).toBe(true))
+    expect(app.find('input[type=password]').exists()).toBe(false)
+    expect(app.get('.topbar-title').text()).toBe('概览与运行监控')
+    expect(app.get('.user-name').text()).toBe('王强')
+    expect(location.hash).toBe('#/overview')
+    app.unmount()
   })
 
   it('没有后台角色：留在登录页并说明原因', async () => {
