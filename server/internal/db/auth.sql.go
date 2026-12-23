@@ -385,6 +385,18 @@ func (q *Queries) ListUserRoles(ctx context.Context, userID int64) ([]ListUserRo
 	return items, nil
 }
 
+const lockRegistration = `-- name: LockRegistration :one
+SELECT status FROM registrations WHERE id = ? FOR UPDATE
+`
+
+// 锁住申请到事务结束，修改和审核不会同时进行。
+func (q *Queries) LockRegistration(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, lockRegistration, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const lockSession = `-- name: LockSession :one
 SELECT id, device_id, user_id, refresh_hash, expires_at, revoked_at
 FROM sessions

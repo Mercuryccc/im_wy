@@ -219,8 +219,9 @@ func (s *Service) RegisterUpdate(ctx context.Context, req protocol.AuthRegisterU
 	if e != nil || err != nil {
 		return nil, errOr(e, err)
 	}
+	approved := newError(http.StatusConflict, protocol.CodeAuthAlreadyApproved, "申请已通过，请直接登录", nil)
 	if reg.Status == regStatusApproved {
-		return nil, newError(http.StatusConflict, protocol.CodeAuthAlreadyApproved, "申请已通过，请直接登录", nil)
+		return nil, approved
 	}
 	app := req.Application
 	if e, err := s.checkApplication(ctx, app, false); e != nil || err != nil {
@@ -258,7 +259,17 @@ func (s *Service) RegisterUpdate(ctx context.Context, req protocol.AuthRegisterU
 		reg.ReviewerID, reg.ReviewerRole, reg.ReviewedAt, reg.RejectReason = 0, "", nil, ""
 	}
 	reg.Status = protocol.AuthRegStatusPending
-	if err := s.store.UpdateRegistration(ctx, reg); errors.Is(err, ErrDuplicate) {
+	err = s.store.InTx(ctx, func(tx Store) error {
+		status, err := tx.LockRegistration(ctx, reg.ID)
+		switch {
+		case err != nil:
+			return err
+		case status == regStatusApproved: // 管理员刚通过
+			return approved
+		}
+		return tx.UpdateRegistration(ctx, reg)
+	})
+	if errors.Is(err, ErrDuplicate) {
 		return nil, errUsernameTaken()
 	} else if err != nil {
 		return nil, err

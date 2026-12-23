@@ -89,3 +89,15 @@ DELETE FROM user_roles WHERE role = 'dept_admin' AND dept_id = ?;
 
 -- name: CountPendingRegistrations :one
 SELECT COUNT(*) FROM registrations WHERE status = 'pending' AND dept_id = ?;
+
+-- name: ListRegistrations :many
+-- 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
+SELECT id, username, display_name, phone, dept_id, title, note, password_hash, status, platform, ip,
+       submitted_at, reviewer_id, reviewed_at, reject_reason, user_id
+FROM registrations
+WHERE id = sqlc.arg(id) OR sqlc.arg(id) = 0 AND (status = 'pending' OR reviewed_at >= sqlc.arg(since));
+
+-- name: ReviewRegistration :exec
+UPDATE registrations
+SET status = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?, user_id = ?
+WHERE id = ?;

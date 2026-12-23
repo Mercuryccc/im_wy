@@ -396,6 +396,107 @@ func (q *Queries) ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
 	return items, nil
 }
 
+const listRegistrations = `-- name: ListRegistrations :many
+SELECT id, username, display_name, phone, dept_id, title, note, password_hash, status, platform, ip,
+       submitted_at, reviewer_id, reviewed_at, reject_reason, user_id
+FROM registrations
+WHERE id = ? OR ? = 0 AND (status = 'pending' OR reviewed_at >= ?)
+`
+
+type ListRegistrationsParams struct {
+	ID    int64
+	Since sql.NullTime
+}
+
+type ListRegistrationsRow struct {
+	ID           int64
+	Username     string
+	DisplayName  string
+	Phone        string
+	DeptID       int64
+	Title        string
+	Note         string
+	PasswordHash string
+	Status       string
+	Platform     string
+	Ip           string
+	SubmittedAt  time.Time
+	ReviewerID   sql.NullInt64
+	ReviewedAt   sql.NullTime
+	RejectReason sql.NullString
+	UserID       sql.NullInt64
+}
+
+// 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
+func (q *Queries) ListRegistrations(ctx context.Context, arg ListRegistrationsParams) ([]ListRegistrationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRegistrations, arg.ID, arg.ID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegistrationsRow
+	for rows.Next() {
+		var i ListRegistrationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.Phone,
+			&i.DeptID,
+			&i.Title,
+			&i.Note,
+			&i.PasswordHash,
+			&i.Status,
+			&i.Platform,
+			&i.Ip,
+			&i.SubmittedAt,
+			&i.ReviewerID,
+			&i.ReviewedAt,
+			&i.RejectReason,
+			&i.UserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reviewRegistration = `-- name: ReviewRegistration :exec
+UPDATE registrations
+SET status = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?, user_id = ?
+WHERE id = ?
+`
+
+type ReviewRegistrationParams struct {
+	Status       string
+	ReviewerID   sql.NullInt64
+	ReviewerRole sql.NullString
+	ReviewedAt   sql.NullTime
+	RejectReason sql.NullString
+	UserID       sql.NullInt64
+	ID           int64
+}
+
+func (q *Queries) ReviewRegistration(ctx context.Context, arg ReviewRegistrationParams) error {
+	_, err := q.db.ExecContext(ctx, reviewRegistration,
+		arg.Status,
+		arg.ReviewerID,
+		arg.ReviewerRole,
+		arg.ReviewedAt,
+		arg.RejectReason,
+		arg.UserID,
+		arg.ID,
+	)
+	return err
+}
+
 const setDepartmentPath = `-- name: SetDepartmentPath :exec
 UPDATE departments SET path = ? WHERE id = ?
 `

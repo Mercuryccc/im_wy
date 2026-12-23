@@ -304,6 +304,16 @@ func (m *memStore) CreateRegistration(_ context.Context, r Registration) error {
 	return nil
 }
 
+func (m *memStore) LockRegistration(_ context.Context, id int64) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.st.regs[id]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return r.Status, nil
+}
+
 func (m *memStore) UpdateRegistration(_ context.Context, r Registration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
