@@ -36,7 +36,9 @@ export function presenceTone(userId: number): string {
 
 async function refresh(): Promise<void> {
   const ids = [...new Set([...watchers].flatMap((get) => get()))]
-  if (!ids.length || im.state === 'anonymous') return
+  // 服务器不可达时查不到，也不能显示断线前的旧状态
+  if (im.state === 'degraded') presence.clear()
+  if (!ids.length || im.state === 'anonymous' || im.state === 'degraded') return
   if (inFlight) {
     queued = true
     return
@@ -68,7 +70,7 @@ function sync(): void {
   if (watchers.size && !stateHooked) {
     stateHooked = true
     im.onStateChange((state) => {
-      if (state === 'online') void refresh()
+      if (state === 'online' || state === 'resyncing' || state === 'degraded') void refresh()
     })
   }
   void refresh()

@@ -48,6 +48,8 @@ const props = defineProps<{
   maxFileText?: string
   /** 收藏表情（表情面板的“收藏”页）；不给时按还没取到显示。 */
   stickers?: { items: Sticker[]; loaded: boolean; failed: boolean; adding: number }
+  /** 服务器不可达：direct 时发出的走直连，否则等恢复后发出。 */
+  offline?: 'direct' | 'queue'
 }>()
 
 const emit = defineEmits<{
@@ -87,7 +89,9 @@ const caretLeft = ref(16)
 
 const canSend = computed(() => !!text.value.trim())
 const placeholder = computed(() =>
-  props.sendKey === 'enter'
+  props.offline
+    ? props.offline === 'direct' ? '直连发送中，对方在线即时送达' : '服务器连接中断，发出的消息会在恢复后送达'
+    : props.sendKey === 'enter'
     ? '输入消息，Enter 发送，Shift + Enter 换行，@ 提及成员'
     : '输入消息，Ctrl + Enter 发送，Enter 换行，@ 提及成员',
 )
@@ -498,13 +502,14 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         <button
           type="button"
           class="btn btn-soft"
+          :disabled="!!offline"
           @click="emit('pending', 'AI 写作')"
         >
           <ImIcon
             name="spark"
             :size="16"
           />
-          AI 写作
+          {{ offline ? 'AI 写作 · 恢复连接后可用' : 'AI 写作' }}
         </button>
         <button
           type="button"

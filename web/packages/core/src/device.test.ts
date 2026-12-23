@@ -155,3 +155,98 @@ describe('刷新令牌', () => {
     expect(store.data.get('im.refresh')).toEqual({ refresh_token: 'rt_1', device_id: 'dv_1' })
   })
 })
+
+describe('服务器不可达时启动', () => {
+  const ME = { id: 9, username: 'IT0021', display_name: '王强', roles: [{ role: 'sysadmin' }] }
+  const REFRESHED = { access_token: 'at_new', access_expires_in: 7200, refresh_token: 'rt_new', refresh_expires_in: 2592000 }
+  const offline = async () => {
+    throw new TypeError('Failed to fetch')
+  }
+
+  /** 上次登录过、没有退出。 */
+  async function returning() {
+    vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody(), '/api/v1/auth/me': ME }))
+    const first = desktopClient()
+    await online(first.client)
+    await vi.waitFor(() => expect(first.store.data.has('im.user')).toBe(true))
+    MockSocket.instances.length = 0
+    const next = desktopClient()
+    for (const [k, v] of first.store.data) next.store.data.set(k, v)
+    return next
+  }
+
+  it('连不上：用缓存的用户进入，30 秒后降级；恢复后先刷新令牌再认证', async () => {
+    const { client, store } = await returning()
+    vi.stubGlobal('fetch', offline)
+    vi.useFakeTimers()
+    try {
+      await expect(client.loadSession()).resolves.toBe('ok')
+      expect(client.state).toBe('connecting')
+      expect(client.user?.display_name).toBe('王强')
+      expect(client.roles).toEqual(ME.roles)
+      MockSocket.instances[0]!.close(1006)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(client.state).toBe('degraded')
+      expect(store.data.has('im.refresh')).toBe(true)
+
+      vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/refresh': REFRESHED, '/api/v1/auth/me': ME }))
+      const socket = MockSocket.instances.at(-1)!
+      socket.open()
+      expect(socket.sent).toEqual([]) // 没有令牌就不发 auth
+      await vi.advanceTimersByTimeAsync(0)
+      expect(socket.sent[0]).toMatchObject({ t: 'auth', d: { token: 'at_new', device_id: 'dv_test' } })
+      socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: true, d: {} })
+      expect(client.state).toBe('online')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('服务器一直没有回应：3 秒后先进入；刷新 30 秒没结果就放弃，不一直占着', async () => {
+    const { client } = await returning()
+    let aborted = false
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => new Promise((_ok, fail) => init.signal!.addEventListener('abort', () => {
+      aborted = true
+      fail(new DOMException('超时', 'AbortError'))
+    })))
+    vi.useFakeTimers()
+    try {
+      const done = client.loadSession()
+      await vi.advanceTimersByTimeAsync(2_900)
+      expect(client.state).toBe('anonymous')
+      await vi.advanceTimersByTimeAsync(200)
+      await expect(done).resolves.toBe('ok')
+      expect(client.user?.id).toBe(9)
+      await vi.advanceTimersByTimeAsync(27_000)
+      expect(aborted).toBe(true)
+      expect(client.user?.id).toBe(9) // 不算被拒绝
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('刷新被拒绝：回登录页，缓存的用户删掉', async () => {
+    const { client, store } = await returning()
+    vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/refresh': { status: 401, body: { code: 'unauthorized', msg: '请重新登录' } } }))
+    await expect(client.loadSession()).resolves.toBe('anonymous')
+    await vi.waitFor(() => expect(store.data.has('im.user')).toBe(false))
+    expect(MockSocket.instances).toHaveLength(0)
+  })
+
+  it('进入后没连上就退出：下次能连上时仍让服务端的会话失效', async () => {
+    const { client, store } = await returning()
+    vi.stubGlobal('fetch', offline)
+    await client.loadSession()
+    await client.logout()
+    expect(client.state).toBe('anonymous')
+    expect(store.data.has('im.refresh')).toBe(false)
+    const calls: Array<[string, unknown]> = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push([new URL(String(url), 'http://x').pathname, init?.body && JSON.parse(String(init.body))])
+      return String(url).includes('refresh') ? Response.json(REFRESHED) : new Response(null, { status: 204 })
+    })
+    globalThis.dispatchEvent?.(new Event('online'))
+    await vi.waitFor(() => expect(calls.map(([p]) => p)).toEqual(['/api/v1/auth/refresh', '/api/v1/auth/logout']))
+    expect(calls[0]![1]).toMatchObject({ refresh_token: 'rt_test', device_id: 'dv_test' })
+  })
+})

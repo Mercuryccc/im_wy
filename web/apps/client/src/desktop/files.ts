@@ -126,9 +126,10 @@ export function forgetAccount(): void {
   account = ''
 }
 
-/** 按本机路径把文件发到会话（选文件对话框、拖进窗口）。返回加入队列的个数。 */
+/** 按本机路径把文件发到会话（选文件对话框、拖进窗口）。返回发出和加入队列的个数。 */
 export async function sendPaths(convId: number, paths: string[]): Promise<number> {
   let added = 0
+  let queued = false
   let folders = 0
   for (const path of paths) {
     const stat = await statPath(path).catch(() => undefined)
@@ -143,10 +144,12 @@ export async function sendPaths(convId: number, paths: string[]): Promise<number
     const source = pathSource(path, stat)
     const readImage = async () =>
       stat.size <= MAX_IMAGE_READ ? new Blob([await source.slice(0, stat.size)]) : undefined
-    if (await enqueueUpload(convId, source, readImage, paths.length > 1)) added++
+    const r = await enqueueUpload(convId, source, readImage, paths.length > 1)
+    if (r) added++
+    if (r === 'queued') queued = true
   }
   if (folders) toast('不能直接发送文件夹，请先压缩成一个文件再发送', 'warn', 4000)
-  if (added) transferPanelOpen.value = true
+  if (queued) transferPanelOpen.value = true
   return added
 }
 

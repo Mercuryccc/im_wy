@@ -16,36 +16,33 @@ function mountPanel(partial: Partial<StoredConversation>, members: ConvMember[] 
   )
 }
 
-/** 四张卡片：群公告、成员、群机器人、设置。 */
+/** 三张卡片：群公告、成员、设置；群文件和群机器人由聊天页放进来。 */
 function sections(wrapper: ReturnType<typeof mountPanel>) {
   const all = wrapper.findAll('.card.sec')
-  return { members: all[1]!, robots: all[2]! }
+  return { members: all[1]! }
 }
 
 describe('群信息栏', () => {
-  it('在群里：显示成员人数和管理入口，群主有“添加机器人”', () => {
-    const { members, robots } = sections(mountPanel({}))
+  it('在群里：显示成员人数和管理入口', () => {
+    const { members } = sections(mountPanel({}))
     expect(members.text()).toContain('成员2')
     expect(members.text()).toContain('管理')
     expect(members.findAll('.mm .ell').map((m) => m.text())).toEqual(['王强', '李娜'])
-    expect(robots.text()).toContain('添加机器人')
   })
 
-  it('已解散的群：不显示人数、成员和管理入口，群主也没有“添加机器人”', () => {
+  it('已解散的群：不显示人数、成员和管理入口', () => {
     // 传进来的还是解散前取到的名单：界面不能再把它显示出来
-    const { members, robots } = sections(mountPanel({ status: 'dissolved', member_count: 0 }))
+    const { members } = sections(mountPanel({ status: 'dissolved', member_count: 0 }))
     expect(members.text()).toContain('不在群里时不显示成员')
     expect(members.text()).not.toContain('成员0')
     expect(members.findAll('.mm')).toHaveLength(0)
     expect(members.find('button').exists()).toBe(false)
-    expect(robots.text()).not.toContain('添加机器人')
   })
 
   it('被移出的群：没有“查看全部”，只有群公告、本人的免打扰和置顶', () => {
     const wrapper = mountPanel({ owner_id: 12, role: 'member', status: 'removed' })
-    const { members, robots } = sections(wrapper)
+    const { members } = sections(wrapper)
     expect(members.find('button').exists()).toBe(false)
-    expect(robots.find('button').exists()).toBe(false)
     expect(wrapper.find('[aria-labelledby="lb-mute"]').exists()).toBe(true)
     expect(wrapper.find('[aria-labelledby="lb-pin"]').exists()).toBe(true)
   })

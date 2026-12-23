@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  appNames,
   conversationTitle,
   messageSummary,
   conversationPreview,
@@ -139,6 +140,20 @@ describe('system 提示行', () => {
     expect(recallText({ sender_id: 9, sender_kind: 'user', recalled: { by: 12, at: '' } }, group)).toBe('赵磊撤回了你的一条消息')
     expect(recallText({ sender_id: 31, sender_kind: 'user', recalled: { by_kind: 'app', by: 5, at: '' } }, group)).toBe('应用撤回了一条消息')
   })
+
+  it('撤回应用、机器人的消息：写登记的名称，不当成同号的人', () => {
+    const by21 = { by: 21, at: '' }
+    expect(recallText({ sender_id: 9, sender_kind: 'robot', recalled: by21 }, group)).toBe('李娜（群管理员）撤回了机器人的一条消息')
+    appNames.app = (id) => (id === 31 ? '运维监控' : undefined)
+    appNames.robot = (id) => (id === 9 ? '告警机器人' : undefined)
+    try {
+      expect(recallText({ sender_id: 9, sender_kind: 'robot', recalled: by21 }, group)).toBe('李娜（群管理员）撤回了告警机器人的一条消息')
+      expect(recallText({ sender_id: 31, sender_kind: 'app', recalled: { by: 9, at: '' } }, group)).toMatch(/^你.*撤回了运维监控的一条消息$/)
+      expect(recallText({ sender_id: 31, sender_kind: 'app', recalled: { by_kind: 'app', by: 31, at: '' } }, group)).toBe('运维监控撤回了一条消息')
+    } finally {
+      appNames.app = appNames.robot = undefined
+    }
+  })
 })
 
 describe('权限', () => {
@@ -172,6 +187,7 @@ describe('权限', () => {
 
 describe('正文切分', () => {
   it('@ 姓名和所有人高亮，网址可点击，其余按纯文本', () => {
+    expect(splitText('见 https://im.local/备份_(手册)。(https://im.local/a)').filter((s) => s.type === 'link').map((s) => s.text)).toEqual(['https://im.local/备份_(手册)', 'https://im.local/a'])
     const segments = splitText('@王强 看一下 @所有人 这个 https://im.local/notices/1。', [
       { name: '王强', userId: 9 },
       { name: '所有人', all: true },

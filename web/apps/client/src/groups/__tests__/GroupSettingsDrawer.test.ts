@@ -10,6 +10,7 @@ vi.mock('../../client', () => ({
   im: {
     state: 'anonymous',
     onStateChange: () => () => {},
+    onRetry: () => () => {},
     onPush: () => () => {},
     convs: { get: vi.fn(), members: vi.fn() },
   },

@@ -16,12 +16,14 @@ import FilesView from '../files/FilesView.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { APP_VERSION } from '../client'
+import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
 import WorkbenchView from '../workbench/WorkbenchView.vue'
 import ConnectionBar from './ConnectionBar.vue'
+import DirectBar from './DirectBar.vue'
 import FeedbackHost from './FeedbackHost.vue'
 import NoticePopup from '../notices/NoticePopup.vue'
 import NoticesView from '../notices/NoticesView.vue'
@@ -64,6 +66,9 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 const groupCreateOpen = ref(false)
+function createGroup(): void {
+  if (!blockedOffline(needsServer('建群'))) groupCreateOpen.value = true
+}
 /** 从会话列表打开的群设置（不一定是当前打开的会话）。 */
 const settingsFor = ref<number>()
 const confirmingLogout = ref(false)
@@ -91,6 +96,7 @@ function openGroupSettings(convId: number): void {
   >
     <TitleBar />
     <ConnectionBar />
+    <DirectBar />
     <div class="wbody">
       <NavRail />
 
@@ -101,10 +107,11 @@ function openGroupSettings(convId: number): void {
         :display="convDisplay"
         :avatar-of="avatarOf"
         :search-contacts="searchContacts"
+        :offline="serverDown ? { online: reachCount.total, groupOnline, waiting } : undefined"
         @select="openConversation($event.conv.id)"
         @open-direct="openDirect"
         @open-self="openSelfConv"
-        @create-group="groupCreateOpen = true"
+        @create-group="createGroup"
         @pin="setPinned"
         @mute="setMuted"
         @group-settings="openGroupSettings"
@@ -113,7 +120,7 @@ function openGroupSettings(convId: number): void {
       />
       <ContactsTree
         v-else-if="view === 'contacts'"
-        @create-group="groupCreateOpen = true"
+        @create-group="createGroup"
       />
       <FilesNav v-else-if="view === 'files'" />
       <SettingsNav

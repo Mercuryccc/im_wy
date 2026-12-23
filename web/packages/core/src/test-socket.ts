@@ -7,6 +7,8 @@ export class MockSocket {
   onclose?: (event: { code: number }) => void
   onerror?: () => void
   readyState = 0
+  /** 像真服务端一样回 pong；设为 false 模拟对方断电、网络断开。 */
+  pong = true
 
   constructor(public readonly url: string) {
     MockSocket.instances.push(this)
@@ -23,7 +25,9 @@ export class MockSocket {
   }
 
   send(data: string): void {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>)
+    const frame = JSON.parse(data) as Record<string, unknown>
+    this.sent.push(frame)
+    if (frame.t === 'ping' && this.pong) this.receive({ t: 'pong' })
   }
 
   close(code = 1000): void {

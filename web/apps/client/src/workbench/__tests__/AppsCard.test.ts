@@ -6,9 +6,14 @@ vi.mock('../../client', () => ({ im: { workbench: { iconUrl: (app: { icon_url?: 
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../im/session', async () => ({ connection: (await import('vue')).ref('online') }))
 vi.mock('../open', async () => ({ openSystem: h.openSystem, openBuiltin: h.openBuiltin, opening: (await import('vue')).reactive(new Set<number>()) }))
+vi.mock('../../notices/state', async () => {
+  const { ref } = await import('vue')
+  return { unreadCount: ref(0), unreadKnown: ref(false) }
+})
 vi.mock('../state', async () => ({ apps: (await import('vue')).shallowRef(), loadApps: h.loadApps }))
 
 const { connection } = (await import('../../im/session')) as unknown as { connection: { value: string } }
+const { unreadCount, unreadKnown } = (await import('../../notices/state')) as unknown as { unreadCount: { value: number }; unreadKnown: { value: boolean } }
 const { opening } = await import('../open')
 const { apps } = (await import('../state')) as unknown as { apps: { value: unknown } }
 const { default: AppsCard } = await import('../AppsCard.vue')
@@ -23,6 +28,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   opening.clear()
   connection.value = 'online'
+  unreadCount.value = 0
+  unreadKnown.value = false
   show([notices, ai, system])
 })
 
@@ -35,6 +42,22 @@ describe('我的应用', () => {
     expect(h.openBuiltin).toHaveBeenCalledWith('notices')
     await tile(w, '测试系统').trigger('click')
     expect(h.openSystem).toHaveBeenCalledWith(system)
+  })
+
+  it('公告的角标跟着未读数变，都读完就消失；还没取到时用服务端给的', async () => {
+    show([{ ...notices, badge: 2 }, ai])
+    const w = mount(AppsCard)
+    const badge = () => tile(w, '公告').find('.bdg')
+    expect(badge().text()).toBe('2')
+    unreadCount.value = 3
+    unreadKnown.value = true
+    await w.vm.$nextTick()
+    expect(badge().text()).toBe('3')
+    expect(badge().attributes('aria-label')).toBe('3 条未读')
+    expect(tile(w, 'AI 助手').find('.bdg').exists()).toBe(false)
+    unreadCount.value = 0
+    await w.vm.$nextTick()
+    expect(badge().exists()).toBe(false)
   })
 
   it('不能用的应用不是按钮，说明换成原因', async () => {

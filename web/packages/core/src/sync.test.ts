@@ -478,6 +478,55 @@ describe('event.push', () => {
     await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).length).toBe(0))
   })
 
+  it('card_updated：换掉卡片内容和会话列表的摘要，不动未读；本地没有、已撤回的不理', async () => {
+    const { engine, fake } = await startOpened()
+    const card = (id: string, seq: number, title: string) => msg({ conv_id: 1024, seq, id, sender_kind: 'app', sender_id: 7, kind: 'card', content: { title } })
+    const update = (id: string, title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: id, seq: 1, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    const title = async (id: string) => ((await engine.store.getMessage(1024, id))?.content as { title?: string } | undefined)?.title
+    const max = (await engine.store.getLocalMaxSeq(1024))!
+    fake.push({ t: 'msg.push', d: card('c1', max + 1, '告警') as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect(await title('c1')).toBe('告警'))
+    const unread = (await engine.getConversation(1024))?.unread
+    update('c1', '已恢复')
+    update('nope', 'x')
+    await vi.waitFor(async () => expect(await title('c1')).toBe('已恢复'))
+    const conv = await engine.getConversation(1024)
+    expect([conv?.unread, ((conv?.last_msg as StoredMessage).content as { title: string }).title]).toEqual([unread, '已恢复'])
+    expect(await engine.store.getMessage(1024, 'nope')).toBeUndefined()
+
+    // 重新取：内容旧了的换掉；没变的不再通知界面；取的同时推来更新的，以推送为准
+    let notified = 0
+    engine.onMessages(() => notified++)
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '已恢复')]))
+    expect(notified).toBe(0)
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '已关闭')]))
+    expect([await title('c1'), notified]).toEqual(['已关闭', 1])
+    await engine.refreshCards(1024, async () => {
+      update('c1', '最新')
+      return [card('c1', max + 1, '旧的')]
+    })
+    await vi.waitFor(async () => expect(await title('c1')).toBe('最新'))
+    await engine.store.putMessage({ ...card('c1', max + 1, ''), content: undefined, recalled: { by: 7, at: '' } })
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '撤回了')]))
+    expect(await title('c1')).toBeUndefined()
+  })
+
+  it('card_updated：没打开过的会话，列表里的摘要也换；不凭空多出消息，撤回了的不换', async () => {
+    const { engine, fake } = await startOpened()
+    const last = async () => (await engine.getConversation(1024))?.last_msg as StoredMessage
+    const card = msg({ conv_id: 1024, seq: 99, id: 'c9', sender_kind: 'app', sender_id: 7, kind: 'card', content: { title: '待审批' } })
+    const update = (title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: 'c9', seq: 99, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    await engine.store.putConversation({ id: 1024, last_msg: card })
+    const unread = (await engine.getConversation(1024))?.unread
+    update('已通过')
+    await vi.waitFor(async () => expect((await last()).content).toEqual({ title: '已通过' }))
+    expect(await engine.store.getMessage(1024, 'c9')).toBeUndefined()
+    expect((await engine.getConversation(1024))?.unread).toBe(unread)
+    await engine.store.putConversation({ id: 1024, last_msg: { ...card, content: undefined, recalled: { by: 7, at: '' } } })
+    await engine.refreshCards(1024, () => Promise.resolve([{ ...card, content: { title: '又变了' } }]))
+    expect((await last()).content).toBeUndefined()
+  })
+
   it('stickers_changed：通知应用层重新取收藏表情，重复收到也只是再取一次', async () => {
     const { engine, fake } = await startOpened()
     let n = 0
@@ -692,6 +741,18 @@ describe('撤回', () => {
       expect(recalled?.recalled?.by).toBe(21)
       expect(recalled?.content).toBeUndefined()
     })
+  })
+})
+
+describe('内存存储', () => {
+  it('乱序写入、同一条重写改了时间，取出来仍按 (hlc, id) 排序且不重复', async () => {
+    const store = createMemorySyncStore(compareMessageOrder)
+    const put = (id: string, ms: number) => store.putMessage({ conv_id: 1, id, kind: 'text', hlc: (BigInt(ms) << 16n).toString() })
+    for (const [id, ms] of [['c', 3], ['a', 1], ['e', 5], ['b2', 2], ['b1', 2], ['d', 4]] as const) await put(id, ms)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['a', 'b1', 'b2', 'c', 'd', 'e'])
+    await put('a', 9)
+    await put('c', 3)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['b1', 'b2', 'c', 'd', 'e', 'a'])
   })
 })
 

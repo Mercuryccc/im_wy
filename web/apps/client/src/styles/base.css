@@ -220,7 +220,7 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .prog{height:6px;border-radius:3px;background:var(--gs);overflow:hidden}
 .prog>i{display:block;height:100%;border-radius:inherit;background:var(--bl)}
 .prog.s-ok>i{background:var(--ok)}.prog.s-warn>i{background:var(--warn)}.prog.s-bad>i{background:var(--bad)}
-.prog.s-neu>i{background:var(--neu)}
+.prog.s-neu>i{background:var(--neu)}.prog.s-info>i{background:var(--info)}
 /* 文件卡片（原型 FileTransfer，发出 / 收到通用）：头部 = 图标 + 文件名 / 大小；进度行；底栏 = 状态 + 操作 */
 .xf{width:400px;max-width:100%;display:flex;flex-direction:column;overflow:hidden}
 .xfh{padding:12px;display:flex;align-items:center;gap:12px}

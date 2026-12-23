@@ -4,6 +4,7 @@
  * 规则出自 docs/api/messages.md、http/convs.md、ws.md；不依赖 Vue。
  */
 import type { ConvMemberRead, SystemContent, TextContent } from '@im/protocol'
+import { trimUrl } from './markdown'
 import type { StoredConversation, StoredMessage } from './store-adapter'
 
 export const UNKNOWN_MSG_TEXT = '[暂不支持的消息，请升级客户端]'
@@ -15,8 +16,11 @@ export const RECALL_WINDOW_MS = 120_000
 
 // ---- 会话与消息的标题、摘要 ----
 
-/** 会话的显示名称：群用群名，单聊用对方姓名，应用会话用标题，文件传输助手固定文字。 */
-export function conversationTitle(conv: Pick<StoredConversation, 'type' | 'name' | 'title' | 'peer_user'>): string {
+/** 应用、机器人的名称从哪里取（界面接上，见 client 的 im/apps.ts）；没接上、没查到时显示类别。 */
+export const appNames: { app?: (id: number) => string | undefined; robot?: (id: number) => string | undefined } = {}
+
+/** 会话的显示名称：群用群名，单聊用对方姓名，AI 对话用标题，应用会话用应用名称，文件传输助手固定文字。 */
+export function conversationTitle(conv: Pick<StoredConversation, 'type' | 'name' | 'title' | 'peer_user' | 'peer_app_id'>): string {
   switch (conv.type) {
     case 'group':
       return conv.name || '群聊'
@@ -25,7 +29,7 @@ export function conversationTitle(conv: Pick<StoredConversation, 'type' | 'name'
     case 'self':
       return SELF_CONV_TITLE
     default:
-      return conv.title || '应用通知'
+      return conv.title || appNames.app?.(conv.peer_app_id ?? 0) || '应用通知'
   }
 }
 
@@ -93,10 +97,10 @@ export function fileBadge(name: string | undefined, mime?: string): FileBadge {
   return { cls: '', label: ext ? ext.toUpperCase() : 'FILE' }
 }
 
-/** 发送者的显示名：用户取通讯录姓名（取不到“某同事”）；应用、机器人的名称由 apps.md 的接口提供，接入前显示类别。 */
+/** 发送者的显示名：用户取通讯录姓名（取不到“某同事”）；应用、机器人用登记的名称。 */
 export function senderLabel(msg: Pick<StoredMessage, 'sender_kind' | 'sender_id'>, nameOf: (id: number) => string | undefined): string {
-  if (msg.sender_kind === 'app') return '应用'
-  if (msg.sender_kind === 'robot') return '机器人'
+  if (msg.sender_kind === 'app') return appNames.app?.(msg.sender_id ?? 0) || '应用'
+  if (msg.sender_kind === 'robot') return appNames.robot?.(msg.sender_id ?? 0) || '机器人'
   if (msg.sender_kind === 'system') return ''
   return nameOf(msg.sender_id ?? 0) || UNKNOWN_USER_NAME
 }
@@ -119,9 +123,12 @@ export function conversationPreview(
   return `${sender}：${summary}`
 }
 
-/** 消息时间：优先服务端写库时间，没有时取 HLC 的高 48 位（本地发送中的消息）。 */
-export function messageTime(msg: Pick<StoredMessage, 'created_at' | 'hlc'>): number {
-  if (msg.created_at) {
+/**
+ * 消息时间：优先服务端写库时间，没有时取 HLC 的高 48 位（本地发送中的消息）。
+ * 降级消息的写库时间是补传入库的时间，不是发出的时间，所以也取 HLC。
+ */
+export function messageTime(msg: Pick<StoredMessage, 'created_at' | 'hlc' | 'origin'>): number {
+  if (msg.created_at && msg.origin !== 'p2p') {
     const t = Date.parse(msg.created_at)
     if (!Number.isNaN(t)) return t
   }
@@ -253,12 +260,13 @@ export function recallText(
 ): string {
   const recalled = msg.recalled
   if (!recalled) return ''
-  if (recalled.by_kind === 'app') return '应用撤回了一条消息'
+  if (recalled.by_kind === 'app') return `${senderLabel({ sender_kind: 'app', sender_id: recalled.by }, ctx.nameOf)}撤回了一条消息`
   const actor = actorName(recalled.by, ctx)
   const samePerson = msg.sender_kind === 'user' && msg.sender_id === recalled.by
   if (samePerson) return `${actor}撤回了一条消息`
   const isAdmin = ctx.roleOf?.(recalled.by) === 'owner' || ctx.roleOf?.(recalled.by) === 'admin'
-  const target = actorName(msg.sender_id, ctx)
+  // 应用、机器人的 ID 会和用户的重复，不能当成用户去查
+  const target = msg.sender_kind === 'app' || msg.sender_kind === 'robot' ? senderLabel(msg, ctx.nameOf) : actorName(msg.sender_id, ctx)
   return isAdmin ? `${actor}（群管理员）撤回了${target}的一条消息` : `${actor}撤回了${target}的一条消息`
 }
 
@@ -363,7 +371,7 @@ export interface MentionName {
   all?: boolean
 }
 
-const URL_TAIL = /[。，、；：！？）】》”’,.;:!?)\]]+$/
+const URL_TAIL = '。，、；：！？）】》”’,.;:!?]'
 
 /**
  * 把文字消息的正文切成片段：被 @ 的人姓名（以 mentions 为准，正文里的“@姓名”只是显示文字）
@@ -399,7 +407,7 @@ export function splitText(text: string, mentions: MentionName[] = []): TextSegme
       out.push({ type: 'mention', text: matched, userId: m.userId, all: m.all })
     } else {
       // 句末标点不算网址的一部分
-      const url = matched.replace(URL_TAIL, '')
+      const url = trimUrl(matched, URL_TAIL)
       const tail = matched.slice(url.length)
       out.push({ type: 'link', text: url, href: url })
       if (tail) out.push({ type: 'text', text: tail })

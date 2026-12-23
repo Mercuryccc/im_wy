@@ -36,6 +36,14 @@ export const received = shallowRef<Paged<NoticeSummary>>(empty())
 export const published = shallowRef<Paged<NoticePublishedItem>>(empty())
 export const loadingMore = ref(false)
 export const unreadCount = ref(0)
+/** unreadCount 取到过了；在这之前的 0 不作数。 */
+export const unreadKnown = ref(false)
+
+function setUnread(n: number): void {
+  unreadCount.value = n
+  unreadKnown.value = true
+}
+
 /** 没点“已阅”的重要公告，新的在前。 */
 export const unacked = shallowRef<NoticeSummary[]>([])
 /** 发布页的选项；普通用户没有，据此隐藏发布入口。 */
@@ -65,7 +73,7 @@ export async function loadReceived(more = false): Promise<void> {
     const res = await im.notices.list({ filter: r.tab, limit: PAGE, cursor: more ? cur.cursor : undefined })
     if (mine !== listToken) return
     received.value = { status: 'ready', items: more ? [...cur.items, ...res.items] : res.items, cursor: res.next_cursor ?? '' }
-    unreadCount.value = res.unread_count
+    setUnread(res.unread_count)
   } catch {
     if (mine === listToken && !cur.items.length) received.value = { ...empty(), status: 'failed' }
   } finally {
@@ -177,7 +185,7 @@ async function loadCounts(): Promise<void> {
   try {
     const res = await im.notices.list({ filter: 'unacked', limit: PAGE })
     if (mine !== countToken) return
-    unreadCount.value = res.unread_count
+    setUnread(res.unread_count)
     unacked.value = res.items
   } catch {
     /* 重连后会再取 */
@@ -231,6 +239,7 @@ watch(meId, (id) => {
   detail.value = undefined
   unacked.value = []
   unreadCount.value = 0
+  unreadKnown.value = false
   composeOptions.value = undefined
 })
 
