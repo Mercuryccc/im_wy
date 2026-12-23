@@ -72,7 +72,8 @@ describe('签名对象', () => {
     const from = { user_id: 17, device_id: 'dv_a', serial: '1b2c' }
     const msg = { v: 1, ...base }
     expect(identityMatches(msg, from)).toBe(true)
-    for (const other of [{ user_id: 9 }, { device_id: 'dv_b' }, { serial: 'ff' }]) expect(identityMatches(msg, { ...from, ...other })).toBe(false)
+    expect(identityMatches(msg, { ...from, serial: 'ff' })).toBe(true) // 续期后的证书
+    for (const other of [{ user_id: 9 }, { device_id: 'dv_b' }]) expect(identityMatches(msg, { ...from, ...other })).toBe(false)
   })
 })
 

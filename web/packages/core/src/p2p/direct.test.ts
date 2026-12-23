@@ -52,8 +52,8 @@ describe('降级时的发送', () => {
     // 收到的一方保存的原文和签名一模一样，才能替发送方补传
     const theirs = await zhang.last(DIRECT)
     expect([theirs.p2p?.raw, theirs.p2p?.sig]).toEqual([mine.p2p?.raw, mine.p2p?.sig])
-    expect((await zhang.sync.getConversation(DIRECT))?.unread).toBe(1)
-    expect((await wang2.sync.getConversation(DIRECT))?.unread).toBe(0)
+    expect((await zhang.badge(DIRECT))[0]).toBe(1)
+    expect((await wang2.badge(DIRECT))[0]).toBe(0)
     expect(wang.direct.reach.count(9)).toMatchObject({ total: 2 })
   })
 
@@ -158,11 +158,11 @@ describe('降级时的接收', () => {
     const { send, stored, wang } = await forge()
     expect([await send(), await send()]).toEqual(['ok', 'ok'])
     expect(await stored()).toHaveLength(1)
-    expect((await wang.sync.getConversation(DIRECT))?.unread).toBe(1)
+    expect((await wang.badge(DIRECT))[0]).toBe(1)
   })
 
-  it('签名不对、冒充别人、换用别的证书序列号：拒收，不入库', async () => {
-    for (const f of [await forge({}, true), await forge({ sender_id: 21 }), await forge({ device_id: 'dv_x' }), await forge({ cert_serial: 'other' })]) {
+  it('签名不对、冒充别人：拒收，不入库', async () => {
+    for (const f of [await forge({}, true), await forge({ sender_id: 21 }), await forge({ device_id: 'dv_x' })]) {
       expect(await f.send()).toBe('bad_signature')
       expect(await f.stored()).toEqual([])
     }
@@ -189,6 +189,12 @@ describe('降级时的接收', () => {
     f.wang.link.revoked = []
     expect(await f.send()).toBe('revoked')
     expect(await f.stored()).toEqual([])
+    // 原文里写一个没被吊销的旧序列号也不行
+    const old = await forge({ cert_serial: 'old' })
+    old.wang.push(revoke)
+    await run()
+    old.wang.link.revoked = []
+    expect(await old.send()).toBe('revoked')
   })
 
   it('时间错乱的终端：消息照收，但不把本机的时钟带到将来', async () => {

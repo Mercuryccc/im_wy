@@ -28,6 +28,8 @@ const LIMITED_MS = 1_000
 const RETRY_MS = 5_000
 /** 同一批连着失败这么多次就先结束，下次上线再补。 */
 const MAX_RETRIES = 5
+/** 连着上传文件这么久就先交一批，已经传好的不用等后面的。 */
+const UPLOAD_MS = 2_000
 /** 在线时收到直连消息：等一小会，几条一起补传。 */
 const SOON_MS = 1_000
 /** 还连着、但有的没补成（文件传到一半断了、服务端出错）：隔这么久再补一次，每次加倍，最多 10 分钟。 */
@@ -125,6 +127,8 @@ export class Resync {
     // 先拉一次：别人已经补传过的，本机不用再交
     const convs = new Set((await sync.store.listPending()).map((m) => m.conv_id))
     for (const id of convs) await this.pull(round, id)
+    // 降级时看过、别人已经补传的：马上报，免得未读和 @ 标记一直亮到全部传完
+    await this.reportRead()
     /** 交过、有结果的：补传期间又收到的消息会接着交，已有结果的不重复交。 */
     const finished = new Set<string>()
     const noFile = new Set<string>()
@@ -140,28 +144,26 @@ export class Resync {
       const batch: OfflineSyncItem[] = []
       let bytes = 0
       const involved = new Map<string, StoredMessage>()
+      // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息）：等没有别的可交了再传文件
+      const held = new Set<string>()
       for (const m of todo) {
+        const quoted = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+        if ((m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
+          held.add(m.id)
+          continue
+        }
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
         if (batch.length === BATCH_ITEMS || (batch.length && bytes + size > BATCH_BYTES)) break
-        if (m.p2p?.path && !files.has(m.id)) {
-          const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
-          this.check(round)
-          files.set(m.id, fileId ?? undefined)
-          this.step()
-          // 这一条留着，其余的接着补
-          if (fileId === null) {
-            finished.add(m.id)
-            this.step()
-            continue
-          }
-        }
         const fileId = noFile.has(m.id) ? undefined : files.get(m.id)
         batch.push({ raw: m.p2p!.raw!, sig: m.p2p!.sig!, ...(fileId ? { file_id: fileId } : {}) })
         bytes += size
         involved.set(m.id, m)
       }
 
-      if (!batch.length) continue
+      if (!batch.length) {
+        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, finished)
+        continue
+      }
       const ids = [...involved.keys()]
       // 解析不了的条目 id 是空的，按位置对应
       const results = (await this.submit(round, batch)).results.map((r, i) => (r.id ? r : { ...r, id: ids[i] ?? '' }))
@@ -183,6 +185,23 @@ export class Resync {
         if (settled.some((r) => r.result !== OfflineResultRejected && involved.get(r.id)?.conv_id === id)) await this.pull(round, id)
       }
       for (const r of settled) await this.settle(involved.get(r.id)!, r, files.get(r.id))
+      await this.reportRead()
+    }
+  }
+
+  /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次。 */
+  private async uploadSome(round: number, todo: StoredMessage[], files: Map<string, number | undefined>, finished: Set<string>): Promise<void> {
+    const until = Date.now() + UPLOAD_MS
+    for (const m of todo) {
+      const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
+      this.check(round)
+      files.set(m.id, fileId ?? undefined)
+      this.step()
+      if (fileId === null) {
+        finished.add(m.id)
+        this.step()
+      }
+      if (Date.now() >= until) return
     }
   }
 
@@ -221,7 +240,7 @@ export class Resync {
     if (r.result !== OfflineResultRejected) {
       // 补拉时一般已经换成服务端的内容；没拉到的（序号在本地最近一页之前）在这里标上
       await sync.patchMessage(msg.conv_id, msg.id, (m) =>
-        m.p2p?.state === 'pending' ? { ...m, content: attach(m.content), seq: r.seq, hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined } } : undefined,
+        m.p2p?.state === 'pending' ? { ...m, content: attach(m.content), seq: r.seq, hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined } } : undefined,
       )
     } else if (r.reason === OfflineRejectRetentionExpired) await sync.dropMessage(msg.conv_id, msg.id)
     else await sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason } } : undefined))
@@ -229,7 +248,7 @@ export class Resync {
 
   /**
    * 上报降级期间看过的消息：从原来的已读位置往后数，遇到第一条没看过的就停，
-   * 不会把别人刚补传、本人没看过的消息标成已读。
+   * 不会把别人刚补传、本人没看过的消息标成已读。报成了才忘掉，断线时没报成的下次上线再报。
    */
   async reportRead(): Promise<void> {
     const { sync, viewed } = this.opts
@@ -239,7 +258,7 @@ export class Resync {
       const bySeq = new Map((await sync.listMessages(convId)).flatMap((m) => (m.seq === undefined ? [] : [[m.seq, m] as const])))
       let upTo = read
       for (let m = bySeq.get(read + 1); m && (seen.has(m.id) || m.sender_kind === 'system' || m.sender_id === sync.myId); m = bySeq.get(upTo + 1)) upTo += 1
-      if (upTo > read) sync.markRead(convId, upTo)
+      if (upTo > read && !(await sync.markReadNow(convId, upTo))) continue
       // 还有没补成的：等它们有了序号再往后报
       if (!left.has(convId)) viewed.delete(convId)
     }

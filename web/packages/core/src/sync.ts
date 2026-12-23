@@ -154,14 +154,20 @@ function lastMessageOf(conv: StoredConversation): { hlc: string; id: string } | 
  */
 function archivedP2P(p2p: P2PState, msg: StoredMessage): P2PState {
   const file = (msg.content as { file?: { id?: number } } | undefined)?.file
-  if (file?.id === 0 && p2p.path && p2p.state === 'pending') return p2p
-  return { ...p2p, state: 'archived', raw: undefined, sig: undefined }
+  if (file?.id === 0 && p2p.path && p2p.state === 'pending') return { ...p2p, unread: undefined }
+  return { ...p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined }
 }
 
 /** 降级消息补传时没有带文件：等发送者补上。 */
 function lacksFile(msg: StoredMessage): boolean {
   const c = msg.content as { file?: { id?: number } } | undefined
   return msg.origin === 'p2p' && msg.seq !== undefined && !msg.recalled && c?.file?.id === 0
+}
+
+/** 直连未读少了 n 条以后会话上要改的；减到 0 时 @ 标记一起清掉。 */
+function lessLocalUnread(conv: StoredConversation, n: number): Pick<StoredConversation, 'unread_local' | 'mention_local'> {
+  const left = Math.max(0, (conv.unread_local ?? 0) - n)
+  return left ? { unread_local: left } : { unread_local: 0, mention_local: undefined }
 }
 
 function mentionsMe(msg: StoredMessage, me: number): boolean {
@@ -580,7 +586,7 @@ export class SyncEngine {
   private putSnapshot(conv: StoredConversation): Promise<void> {
     return this.exclusive(async () => {
       const local = await this.store.getConversation(conv.id)
-      const next: StoredConversation = { ...conv, mention_local: undefined }
+      const next: StoredConversation = { ...conv }
       if (local && local.max_seq > conv.max_seq) {
         next.max_seq = local.max_seq
         next.last_msg = local.last_msg
@@ -655,8 +661,11 @@ export class SyncEngine {
         const mine = msg.sender_kind === 'user' && msg.sender_id === this.myId
         const isSystem = msg.sender_kind === 'system'
         const hidden = conv.hidden_seq !== undefined && update.max_seq! <= conv.hidden_seq
-        // 拉到的历史、已经入过库的消息都在未读数里了，不再加
-        const fresh = msg.seq > this.countedFrom(conv) && known?.seq === undefined
+        const direct = known?.seq === undefined ? known?.p2p : undefined
+        if (direct?.unread) Object.assign(update, lessLocalUnread(conv, 1))
+        // 拉到的历史、已经入过库的消息都在未读数里了，不再加；直连收到时看过的也不加，由补传后上报已读
+        const seen = !!direct?.received_at && !direct.unread
+        const fresh = msg.seq > this.countedFrom(conv) && known?.seq === undefined && !seen
         if (fresh && !mine && !isSystem && msg.recalled === undefined && !hidden) {
           update.unread = (conv.unread ?? 0) + 1
           this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
@@ -799,8 +808,17 @@ export class SyncEngine {
       const next = msg && fn(msg)
       if (!next) return
       await this.store.putMessage(next)
+      if (msg.p2p?.unread && !next.p2p?.unread) await this.takeLocalUnread(convId, 1)
       this.events.emit('messages', convId)
     })
+  }
+
+  /** 从会话的直连未读里减掉几条；在 exclusive 里调用。 */
+  private async takeLocalUnread(convId: number, n: number): Promise<void> {
+    const conv = await this.store.getConversation(convId)
+    if (!conv?.unread_local) return
+    await this.store.putConversation({ id: convId, ...lessLocalUnread(conv, n) })
+    this.events.emit('conversations', undefined)
   }
 
   /** 直连消息入库（自己发的和收到的）：更新会话的最后一条，收到的加未读；已经有的不动，返回 false。 */
@@ -812,14 +830,14 @@ export class SyncEngine {
       if (known && !known.local) return
       added = true
       // 原来排在发送队列里的：去掉“发送中”
-      await this.store.putMessage({ ...msg, local: undefined })
+      await this.store.putMessage({ ...msg, local: undefined, ...(mine || !msg.p2p ? {} : { p2p: { ...msg.p2p, unread: true } }) })
       const conv = await this.store.getConversation(msg.conv_id)
       if (conv) {
         const last = lastMessageOf(conv)
         const update: ConversationPatch = { id: conv.id }
         if (!last || last.id === msg.id || compareMessageOrder(last, msg) < 0) update.last_msg = { ...msg, p2p: { state: 'pending' } } // 会话上不重复存原文
         if (!mine) {
-          update.unread = (conv.unread ?? 0) + 1
+          update.unread_local = (conv.unread_local ?? 0) + 1
           if (mentionsMe(msg, this.myId)) update.mention_local = true
         }
         // 从列表移除过的会话来了新消息：重新出现（同服务端的规则）
@@ -842,6 +860,7 @@ export class SyncEngine {
   /** 从本地删掉一条消息；正好是会话的最后一条时换成前一条。 */
   dropMessage(convId: number, msgId: string): Promise<void> {
     return this.exclusive(async () => {
+      if ((await this.store.getMessage(convId, msgId))?.p2p?.unread) await this.takeLocalUnread(convId, 1)
       await this.store.removeMessage(convId, msgId)
       const conv = await this.store.getConversation(convId)
       if (conv && lastMessageOf(conv)?.id === msgId) {
@@ -852,12 +871,17 @@ export class SyncEngine {
     })
   }
 
-  /** 降级时看了一个会话：本地未读先清零，已读位置等补传完再上报。 */
-  clearUnread(convId: number): Promise<void> {
+  /** 看过了几条直连收到的消息；降级时（all）服务端给的未读数也先清零，已读位置等恢复后再上报。 */
+  viewDirect(convId: number, ids: string[], all: boolean): Promise<void> {
     return this.exclusive(async () => {
+      for (const id of ids) {
+        const msg = await this.store.getMessage(convId, id)
+        if (!msg?.p2p?.unread) continue
+        await this.store.putMessage({ ...msg, p2p: { ...msg.p2p, unread: undefined } })
+      }
       const conv = await this.store.getConversation(convId)
-      if (!conv?.unread && !conv?.mention_local) return
-      await this.store.putConversation({ id: convId, unread: 0, mention_local: undefined })
+      if (!conv || !(conv.unread_local || (all && conv.unread))) return
+      await this.store.putConversation({ id: convId, ...(all ? { unread: 0 } : {}), unread_local: 0, mention_local: undefined })
       this.events.emit('conversations', undefined)
     })
   }
@@ -1018,14 +1042,21 @@ export class SyncEngine {
     const seq = this.pendingMarks.get(convId)
     if (!seq) return
     this.pendingMarks.delete(convId)
+    // 失败不重试（下一个可见事件会再上报更大的序号）
+    await this.markReadNow(convId, seq)
+  }
+
+  /** 马上上报已读，返回有没有报成；没报成的由调用方决定要不要再报。 */
+  async markReadNow(convId: number, seq: number): Promise<boolean> {
     try {
       const res = (await this.client.wsRequest('read.mark', { conv_id: convId, read_seq: seq })) as {
         read_seq: number
         unread: number
       }
       await this.putRead(convId, res.read_seq, res.unread)
+      return true
     } catch {
-      // 失败不重试（下一个可见事件会再上报更大的序号）
+      return false
     }
   }
 

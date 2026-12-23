@@ -152,9 +152,12 @@ export function sendProblem(senderId: number, kind: string, content: unknown, ct
   return c.mentions?.every(inConv) === false ? 'not_allowed' : undefined
 }
 
-/** 签名里的身份要和这条连接的证书一致（§6 第 2 项）。 */
+/**
+ * 签名里的身份要和这条连接的证书一致（§6 第 2 项）。不比证书序列号：续期沿用同一把密钥，续期前签的消息，
+ * 原文里是旧序列号，用现在这张证书的公钥一样验得过；重签的话，消息时间早于新证书的生效时间，服务端不给存档。
+ */
 export function identityMatches(msg: OfflineSignedMessage, from: DirectIdentity): boolean {
-  return msg.sender_id === from.user_id && msg.device_id === from.device_id && msg.cert_serial === from.serial
+  return msg.sender_id === from.user_id && msg.device_id === from.device_id
 }
 
 /** 显示用的 HLC：对方写的时间比本机现在晚时按本机现在算，不让一条消息一直压在最下面。 */

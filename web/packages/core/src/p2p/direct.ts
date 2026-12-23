@@ -9,6 +9,7 @@ import { isConnected, type ImClient, type ImState } from '../client'
 import { uuid7 } from '../uuid7'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
 import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
+import { parseHlc } from '../hlc'
 import { DirectFiles } from './files'
 import { DirectError, type DirectLink, type DirectRequest } from './link'
 import { decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
@@ -188,7 +189,7 @@ export class DirectEngine implements DirectSender {
     if (up && changed) {
       this.announced = this.listening
       void this.sync.reconcile().then(async () => {
-        // 有要补传的，补传完再报
+        // 有要补传的，补传时再报
         if (!this.resync.pending) await this.resync.reportRead()
         await this.trust.refreshMembers(await this.sync.listConversations())
       })
@@ -236,24 +237,12 @@ export class DirectEngine implements DirectSender {
     if (!this.active()) return
     await this.flushSettled()
     for (const msg of await this.sync.store.listPending()) {
-      if (!msg.p2p?.received_at) await this.enqueue(await this.resign(msg), true)
+      if (!msg.p2p?.received_at) await this.enqueue(msg, true)
       // 上次没收完的图片接着收
       else if (!msg.p2p?.path) void this.files.received(msg)
     }
     this.drainAll()
     await this.sync.divertOutbox()
-  }
-
-  /** 上次降级留下的、签名后又换过证书的：用现在的证书重签，消息 ID 和时间不变，否则对方按证书不符拒收。 */
-  private async resign(msg: StoredMessage): Promise<StoredMessage> {
-    const { cert } = this.trust
-    const old = decodeRaw(msg.p2p?.raw)
-    if (!cert || !old || old.cert_serial === cert.serial) return msg
-    const raw = encodeRaw({ ...old, device_id: cert.device_id, cert_serial: cert.serial })
-    const sig = raw && (await this.link.sign(raw).catch(() => undefined))
-    if (!raw || !sig) return msg
-    await this.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p?.state === 'pending' ? { ...m, p2p: { ...m.p2p, raw, sig } } : undefined))
-    return { ...msg, p2p: { ...msg.p2p!, raw, sig } }
   }
 
   private leave(): void {
@@ -280,8 +269,9 @@ export class DirectEngine implements DirectSender {
     const found = new Set(await this.link.probe(quiet.map((p) => this.reach.target(p))).catch(() => []))
     if (!this.degraded) return
     for (const p of quiet) {
-      if (!found.has(p.device_id)) this.reach.failed(p)
-      else if (this.reach.ok(p)) this.found(p)
+      if (found.has(p.device_id)) {
+        if (this.reach.ok(p)) this.found(p)
+      } else if (!this.reach.device(p.device_id)) this.reach.failed(p) // 开始时都连不上，现在连得上的是试连途中又有了动静
     }
     this.changed()
     this.scheduleProbe(PROBE_MS)
@@ -315,6 +305,8 @@ export class DirectEngine implements DirectSender {
     const { cert } = this.trust
     const content = signedContent(out.kind, out.content)
     if (!content || !cert || !this.active()) return false
+    // 以前没发出去的、之后又换过证书的（“重发”）：服务端只收证书有效期内的消息，直连发了以后存不了档，留在发送队列里
+    if (parseHlc(out.hlc).millis < Date.parse(cert.not_before)) return false
     if (await this.problem(out.convId, out.kind, content)) return false
     const signed = { id: out.msgId, conv_id: out.convId, sender_id: this.meId, device_id: cert.device_id, cert_serial: cert.serial, kind: out.kind, content, hlc: out.hlc }
     const raw = encodeRaw(signed)
@@ -346,6 +338,8 @@ export class DirectEngine implements DirectSender {
   private async enqueue(msg: StoredMessage, resumed = false): Promise<Outgoing | undefined> {
     const { raw, sig, acks = [], refused = [] } = msg.p2p ?? {}
     const conv = await this.sync.getConversation(msg.conv_id)
+    // 重新登录换过设备编号的：对方按身份不符拒收，等补传
+    if (resumed && decodeRaw(raw)?.device_id !== this.trust.cert?.device_id) return undefined
     if (!raw || !sig || !conv || this.outbox.some((o) => o.id === msg.id)) return undefined
     const group = conv.type === 'group'
     // 群聊只在发出时投递一次：重启后、再次进入降级时不重发
@@ -479,8 +473,9 @@ export class DirectEngine implements DirectSender {
     const msg = decodeRaw(raw)
     if (!msg || typeof sig !== 'string') throw new DirectError('bad_format')
     if (!verified || !identityMatches(msg, from)) throw new DirectError('bad_signature')
-    // 消息里的时间是发送端自己写的，不能拿来判断吊销：收到时已经在吊销列表里就不收
-    if (this.trust.isRevoked(msg.cert_serial)) throw new DirectError('revoked')
+    // 消息里的时间是发送端自己写的，不能拿来判断吊销：收到时已经在吊销列表里就不收。
+    // 原文里的序列号可以是续期前的，连接的证书也要查：不能靠写一个旧的序列号躲过去
+    if (this.trust.isRevoked(msg.cert_serial) || this.trust.isRevoked(from.serial)) throw new DirectError('revoked')
     const conv = await this.sync.getConversation(msg.conv_id)
     const problem = sendProblem(msg.sender_id, msg.kind, msg.content, await this.context(conv))
     if (problem) throw new DirectError(problem)
@@ -495,12 +490,15 @@ export class DirectEngine implements DirectSender {
     return { id: msg.id }
   }
 
-  /** 降级时会话开着、看得到：记下看过哪些消息，本地未读清零。 */
+  /** 会话开着、看得到：记下看过哪些消息，本地未读清零。没在降级时只管直连收到、还没有序号的，其余的照常按序号上报。 */
   async view(convId: number): Promise<void> {
-    if (!this.degraded) return
+    const all = this.degraded
+    if (!this.running || (!all && !(await this.sync.getConversation(convId))?.unread_local)) return
+    const list = await this.sync.listMessages(convId)
+    const unread = list.filter((m) => m.p2p?.unread)
     const seen = this.viewed.get(convId) ?? new Set()
     this.viewed.set(convId, seen)
-    for (const m of await this.sync.listMessages(convId)) seen.add(m.id)
-    await this.sync.clearUnread(convId)
+    for (const m of all ? list : unread) seen.add(m.id)
+    await this.sync.viewDirect(convId, unread.map((m) => m.id), all)
   }
 }

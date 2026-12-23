@@ -31,6 +31,7 @@ pub struct DirectCert {
     pub user_id: i64,
     pub device_id: String,
     pub serial: String,
+    pub not_before: String,
     pub not_after: String,
     pub renew_after: String,
 }
@@ -50,6 +51,7 @@ impl Installed {
             user_id: self.info.peer.user_id,
             device_id: self.info.peer.device_id.clone(),
             serial: self.info.serial.clone(),
+            not_before: der::rfc3339(self.info.not_before),
             not_after: der::rfc3339(self.info.not_after),
             renew_after: self.renew_after.clone(),
         }

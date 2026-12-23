@@ -53,7 +53,7 @@ describe('恢复后的补传', () => {
       expect((await t.sync.listMessages(GROUP)).every((m) => m.seq !== undefined && !m.p2p?.raw)).toBe(true)
     }
     // 没连上直连的人恢复后也收到了，未读数对
-    expect((await chen.sync.getConversation(GROUP))?.unread).toBe(4)
+    expect((await chen.badge(GROUP))[0]).toBe(4)
     expect(((await chen.sync.getConversation(GROUP))?.last_msg as { content: unknown }).content).toEqual(text('三'))
   })
 
@@ -211,7 +211,7 @@ describe('补传前后的边界', () => {
     await wang.sync.sendMessage(GROUP, 'text', text('看过的'))
     await run(300)
     await zhang.direct.view(GROUP)
-    expect((await zhang.sync.getConversation(GROUP))?.unread).toBe(0)
+    expect((await zhang.badge(GROUP))[0]).toBe(0)
     zhang.link.up = false
     await chen.sync.sendMessage(GROUP, 'text', text('张伟没收到的'))
     await run(300)
@@ -222,7 +222,7 @@ describe('补传前后的边界', () => {
     await run(3_000)
     expect(await zhang.texts(GROUP)).toEqual(['看过的', '张伟没收到的'])
     expect(server.reads.filter((r) => r.user === 17).map((r) => r.read_seq)).toEqual([1])
-    expect((await zhang.sync.getConversation(GROUP))?.unread).toBe(1)
+    expect((await zhang.badge(GROUP))[0]).toBe(1)
   })
 
   it('重新登录时已经在线、本地还有上次没补传的：在后台补传，不显示补传中', async () => {

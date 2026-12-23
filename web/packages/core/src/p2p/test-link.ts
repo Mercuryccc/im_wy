@@ -44,7 +44,7 @@ export class FakeLink implements DirectLink {
     issued = true,
   ) {
     net.links.set(self.device_id, this)
-    if (issued) this.cert = { ...self, serial: `s-${self.device_id}`, not_after: '2099-01-01T00:00:00Z', renew_after: '2098-12-25T00:00:00Z' }
+    if (issued) this.cert = { ...self, serial: `s-${self.device_id}`, not_before: '2020-01-01T00:00:00Z', not_after: '2099-01-01T00:00:00Z', renew_after: '2098-12-25T00:00:00Z' }
   }
 
   bind = async (): Promise<LanInfo> => ({ lan_addrs: [`10.0.0.${this.self.user_id}`], p2p_port: 47100 })
@@ -57,7 +57,7 @@ export class FakeLink implements DirectLink {
     this.csrs += 1
     return `csr-${this.csrs}`
   }
-  install = async (c: { cert: string; renew_after: string }) => (this.cert = { ...this.self, serial: c.cert, not_after: '2099-01-01T00:00:00Z', renew_after: c.renew_after })
+  install = async (c: { cert: string; renew_after: string }) => (this.cert = { ...this.self, serial: c.cert, not_before: new Date(Date.now() - 300_000).toISOString(), not_after: '2099-01-01T00:00:00Z', renew_after: c.renew_after })
   trust = async (peers: P2PPeerRef[], revoked: string[]) => {
     this.peers = peers
     this.revoked = revoked
