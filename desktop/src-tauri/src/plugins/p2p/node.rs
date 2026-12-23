@@ -272,6 +272,9 @@ fn peer_info(certs: Option<&[CertificateDer<'_>]>) -> Option<CertInfo> {
 
 impl Handler for Node {
     async fn handle(&self, from: Arc<CertInfo>, t: String, d: Value) -> Reply {
+        if t == "p2p.file" {
+            return self.send_chunk(&from, d).await;
+        }
         let verified = verify(&from.public_key, &d);
         self.ask(&from, t, d, Some(verified)).await
     }

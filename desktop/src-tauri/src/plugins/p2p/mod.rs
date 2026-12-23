@@ -5,10 +5,14 @@
 //! - keys：设备密钥；
 //! - identity：密钥和证书用 DPAPI 加密，按账号保存；
 //! - tls：握手时查对方证书；
-//! - conn、node：连接、帧、收发请求。
+//! - conn、node：连接、帧、收发请求；
+//! - files：按块取文件、断点续传；
+//! - discover：广播、试连、本机地址。
 
 pub mod conn;
 pub mod der;
+pub mod discover;
+pub mod files;
 pub mod identity;
 pub mod keys;
 pub mod node;

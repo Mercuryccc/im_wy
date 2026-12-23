@@ -1,6 +1,8 @@
 //! 直连测试共用：自己拼的测试 CA（根 CA → 设备 CA → 设备证书，格式同 offline.md「设备证书的内容」）和装好证书的身份。
 #![allow(dead_code)] // 每个测试文件只用到其中一部分
 
+pub mod peer;
+
 use im_desktop::plugins::p2p::der::{self, bit_string, sequence, spki, tlv, ECDSA_SHA256};
 use im_desktop::plugins::p2p::identity::{Identity, InstallCert, Installed};
 use im_desktop::plugins::p2p::keys::Keys;
