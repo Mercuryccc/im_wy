@@ -2,7 +2,7 @@ import { ApiError } from '@im/core'
 import type { AdminFieldVisibilityList, AdminVisibilityRule } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import VisibilityPage from '../org/VisibilityPage.vue'
-import { DEPTS, byText, choose, click, fill, open, pageText, reset, settle, shows } from './fake'
+import { DEPTS, byText, choose, click, fill, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -72,7 +72,7 @@ describe('通讯录可见性规则', () => {
     await dept('部门 A', '网络与安全组')
     byText('input', '部门 B').closest<HTMLElement>('.el-select__wrapper')!.click()
     await settle()
-    const off = [...document.querySelectorAll('.el-popper:not([style*="display: none"]) .el-tree .el-select-dropdown__item.is-disabled')].map((e) => e.textContent!.trim())
+    const off = [...document.querySelectorAll('.el-popper .el-tree .el-select-dropdown__item.is-disabled')].filter(visible).map((e) => e.textContent!.trim())
     expect(off).toEqual(['本单位', '信息技术部', '网络与安全组'])
     await click('.el-tree-node__content', '综合办公室')
     await click('button', '保存规则')
