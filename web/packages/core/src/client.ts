@@ -22,6 +22,7 @@ import { OrgApi } from './org-api'
 import { ApiError, RestClient } from './rest'
 import { SearchApi } from './search-api'
 import { NoticeApi } from './notice-api'
+import { WorkbenchApi } from './workbench-api'
 import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
 import { WsTransport, type KickedInfo, type UpgradeInfo, type WsStatus } from './ws'
@@ -120,6 +121,7 @@ export interface ImClient {
   /** 文件库接口（空间、目录、历史版本、共享、回收站）。 */
   readonly spaces: SpaceApi
   readonly notices: NoticeApi
+  readonly workbench: WorkbenchApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
   /** 退出登录：本机立即生效，不会失败；返回时服务端已吊销，或已经转为稍后补上（onLogoutPending）。 */
@@ -481,6 +483,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     files: new FileApi(rest),
     spaces: new SpaceApi(rest),
     notices: new NoticeApi(rest),
+    workbench: new WorkbenchApi(rest),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]

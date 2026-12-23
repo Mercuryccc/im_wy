@@ -42,7 +42,7 @@ import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
 import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
 
-export type View = 'messages' | 'contacts' | 'files' | 'notices' | 'settings' | 'search'
+export type View = 'messages' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
@@ -1020,7 +1020,7 @@ function readHash(): void {
   } else if (parts[0] === 'notices') {
     noticesPath.value = parts.slice(1).join('/')
     view.value = 'notices'
-  } else if (parts[0] === 'contacts' || parts[0] === 'settings') view.value = parts[0]
+  } else if (parts[0] === 'contacts' || parts[0] === 'workbench' || parts[0] === 'settings') view.value = parts[0]
   else if (parts[0] === 'search') {
     searchConvId.value = id || 0
     searchKeyword.value = new URLSearchParams(query).get('q') ?? ''
