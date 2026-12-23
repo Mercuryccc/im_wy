@@ -1,0 +1,74 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { im } from '../../client'
+import ConversationList from '../../conversations/ConversationList.vue'
+import { dissolveGroup } from '../../im/session'
+import MainShell from '../MainShell.vue'
+import { member, track, useFakeLayout } from '../../test/support'
+
+// 外壳带进来的模块多，加载时各自登记回调：on 开头的都给空的
+vi.mock('../../client', () => ({
+  APP_VERSION: '0.1.0',
+  im: new Proxy({ state: 'anonymous', convs: { get: vi.fn(), members: vi.fn() } } as Record<string, unknown>, {
+    get: (o, key) => o[key as string] ?? (/^on[A-Z]/.test(String(key)) ? () => () => {} : undefined),
+  }),
+}))
+vi.mock('../../im/session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../im/session')>()
+  const { ref } = await import('vue')
+  return { ...actual, meId: ref(9), dissolveGroup: vi.fn() }
+})
+
+useFakeLayout(800)
+
+const NAMES: Record<number, string> = { 1: '甲群', 2: '乙群' }
+
+/** 只留外壳、群设置抽屉和确认弹窗，其余的子组件换成空壳。 */
+function open() {
+  return track(mount(MainShell, { shallow: true, global: { stubs: { GroupSettingsDrawer: false, ImDialog: false } }, attachTo: document.body }))
+}
+
+type Wrapper = ReturnType<typeof open>
+
+async function groupSettings(w: Wrapper, convId: number): Promise<void> {
+  w.findComponent(ConversationList).vm.$emit('groupSettings', convId)
+  await flushPromises()
+}
+
+const button = (w: Wrapper, selector: string, text: string) => w.findAll(selector).find((b) => b.text().includes(text))!
+
+describe('从会话列表打开群设置', () => {
+  beforeEach(() => {
+    vi.mocked(im.convs.get).mockReset()
+    vi.mocked(im.convs.get).mockImplementation(async (id) => ({
+      id, type: 'group', name: NAMES[id], owner_id: 9, role: 'owner', status: 'active', member_count: id + 1, max_seq: 1, joined_seq: 0, read_seq: 1,
+      unread: 0, pinned: false, muted: false, created_at: '2026-12-01T00:00:00.000Z',
+    }))
+    vi.mocked(im.convs.members).mockReset()
+    vi.mocked(im.convs.members).mockImplementation(async (id) => ({
+      items: [member(9, '王强', 'owner'), member(12, '赵磊'), member(21, '李娜')].slice(0, id + 1),
+    }))
+    vi.mocked(dissolveGroup).mockReset()
+    vi.mocked(dissolveGroup).mockResolvedValue(true)
+  })
+
+  it('甲群的没关就点乙群：标题、人数、解散确认和解散的群都是乙群', async () => {
+    const w = open()
+    await groupSettings(w, 1)
+    expect(w.get('#gs-title').text()).toContain('甲群')
+    expect(w.get('.drh .num').text()).toContain('2 人')
+
+    await groupSettings(w, 2)
+    expect(w.get('#gs-title').text()).toContain('乙群')
+    expect(w.get('.drh .num').text()).toContain('3 人')
+    expect(vi.mocked(im.convs.members)).toHaveBeenLastCalledWith(2)
+
+    await button(w, '[role="tab"]', '设置').trigger('click')
+    await button(w, '.dz .btn', '解散群聊').trigger('click')
+    expect(w.get('.mdl').text()).toContain('解散「乙群」')
+    await button(w, '.mdf .btn', '解散').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(dissolveGroup).mock.calls).toEqual([[2]])
+    expect(w.find('#gs-title').exists()).toBe(false)
+  })
+})
