@@ -4,11 +4,14 @@
 //! - der：证书请求、证书里要用的几个字段；
 //! - keys：设备密钥；
 //! - identity：密钥和证书用 DPAPI 加密，按账号保存；
-//! - tls：握手时查对方证书。
+//! - tls：握手时查对方证书；
+//! - conn、node：连接、帧、收发请求。
 
+pub mod conn;
 pub mod der;
 pub mod identity;
 pub mod keys;
+pub mod node;
 pub mod tls;
 
 use serde::{Deserialize, Serialize};
