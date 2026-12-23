@@ -5,9 +5,10 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
-	"io"
+	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,24 +21,24 @@ var (
 	ErrRows     = errors.New("xlsx: 行数超过上限")
 )
 
-const (
-	partMax = 64 << 20 // 单个部件解压后的上限：压缩包很小、解压出几个 GB 的文件不会占满内存
-	colsMax = 64       // 只读前 64 列
-)
+const colsMax = 64 // 只读前 64 列
 
 // Book 是读入的工作簿。
 type Book struct {
 	parts  map[string]*zip.File
 	sheets map[string]string // 工作表名称 → 部件路径
 	texts  []string          // 共享字符串
-	dates  []bool            // 各单元格样式是不是日期格式
+	styles []style           // 各单元格样式的数字格式
 	epoch  time.Time         // 日期序列号的起点
+	left   int64             // 还能解压多少字节
+	cells  int               // 已经读出的单元格文字的字节数
 }
 
 // Row 是一行；N 是 Excel 左侧显示的行号。
 type Row struct {
 	N     int
 	Cells []string
+	Odd   []int `json:",omitempty"` // 显示的内容和读出的数值不同的列，如千分位、单位
 }
 
 // Cell 返回第 i 列（从 0 数）的值，去掉首尾空白；没有这一格时为空。
@@ -48,36 +49,13 @@ func (r Row) Cell(i int) string {
 	return strings.TrimSpace(r.Cells[i])
 }
 
-type xmlText struct {
-	T []string `xml:"t"`
-	R []struct {
-		T string `xml:"t"`
-	} `xml:"r"` // 一格里分几段格式的文字；注音（rPh）不要
-}
-
-func (t xmlText) String() string {
-	s := strings.Join(t.T, "")
-	for _, r := range t.R {
-		s += r.T
-	}
-	return s
-}
-
-type xmlCell struct {
-	Ref   string  `xml:"r,attr"`
-	Type  string  `xml:"t,attr"`
-	Style int     `xml:"s,attr"`
-	V     string  `xml:"v"`
-	Is    xmlText `xml:"is"`
-}
-
 // Open 读入工作簿的目录；各工作表到 Rows 时才读。
 func Open(data []byte) (*Book, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, ErrFormat
 	}
-	b := &Book{parts: map[string]*zip.File{}, sheets: map[string]string{}, epoch: time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)}
+	b := &Book{parts: map[string]*zip.File{}, sheets: map[string]string{}, left: bookMax, epoch: time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)}
 	for _, f := range zr.File {
 		b.parts[strings.TrimPrefix(f.Name, "/")] = f
 	}
@@ -114,10 +92,10 @@ func Open(data []byte) (*Book, error) {
 		if _, ok := b.parts[p]; !ok {
 			continue
 		}
-		switch path.Base(r.Type) {
-		case "sharedStrings":
+		switch kind := path.Base(r.Type); {
+		case kind == "sharedStrings" && b.texts == nil: // 只有一份，重复写的不管
 			err = b.readTexts(p)
-		case "styles":
+		case kind == "styles" && b.styles == nil:
 			err = b.readStyles(p)
 		}
 		if err != nil {
@@ -130,59 +108,24 @@ func Open(data []byte) (*Book, error) {
 	return b, nil
 }
 
-// open 打开一个部件，读超过 partMax 时返回 ErrTooLarge。
-func (b *Book) open(name string) (io.ReadCloser, error) {
-	f := b.parts[name]
-	if f == nil {
-		return nil, ErrFormat
-	}
-	r, err := f.Open()
-	if err != nil {
-		return nil, ErrFormat
-	}
-	return &limited{ReadCloser: r, left: partMax}, nil
-}
-
-type limited struct {
-	io.ReadCloser
-	left int64
-}
-
-func (l *limited) Read(p []byte) (int, error) {
-	if l.left <= 0 {
-		return 0, ErrTooLarge
-	}
-	n, err := l.ReadCloser.Read(p)
-	l.left -= int64(n)
-	return n, err
-}
-
-// badXML 把解析的错误归成 ErrFormat，读得太多的除外。
-func badXML(err error) error {
-	if err == nil || errors.Is(err, ErrTooLarge) {
-		return err
-	}
-	return ErrFormat
-}
-
-func (b *Book) decode(name string, v any) error {
-	r, err := b.open(name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = r.Close() }()
-	return badXML(xml.NewDecoder(r).Decode(v))
-}
-
 func (b *Book) readTexts(name string) error {
-	var sst struct {
-		SI []xmlText `xml:"si"`
+	p, err := b.open(name, bookMax)
+	if err != nil {
+		return err
 	}
-	err := b.decode(name, &sst)
-	for _, si := range sst.SI {
-		b.texts = append(b.texts, si.String())
+	defer p.close()
+	b.texts = []string{}
+	if err := p.root(); err != nil {
+		return err
 	}
-	return err
+	return p.each("si", func(xml.StartElement) error {
+		if len(b.texts) == textsMax {
+			return ErrTooLarge
+		}
+		s, err := p.text()
+		b.texts = append(b.texts, s)
+		return err
+	})
 }
 
 func (b *Book) readStyles(name string) error {
@@ -202,13 +145,45 @@ func (b *Book) readStyles(name string) error {
 	for _, f := range st.Formats {
 		custom[f.ID] = f.Code
 	}
+	b.styles = []style{}
 	for _, xf := range st.Xfs {
-		b.dates = append(b.dates, isDate(xf.Format, custom[xf.Format]))
+		b.styles = append(b.styles, styleOf(xf.Format, custom[xf.Format]))
 	}
 	return nil
 }
 
-var notFormat = regexp.MustCompile(`"[^"]*"|\[[^\]]*\]|\\.|_.|\*.`) // 格式代码里原样显示的文字和颜色、区域等标记
+// style 是单元格的数字格式。
+type style struct {
+	date bool
+	pad  int  // 整数补零到几位，如 0000
+	odd  bool // 显示的内容不能由数值还原
+}
+
+func styleOf(id int, code string) style {
+	if isDate(id, code) {
+		return style{date: true}
+	}
+	if code == "" {
+		return style{odd: id != 0 && id != 1 && id != 49} // 常规、0、文本
+	}
+	code, _, _ = strings.Cut(code, ";")                    // 正数的格式
+	if strings.Contains(strings.ToLower(code), "[dbnum") { // 显示成中文数字
+		return style{odd: true}
+	}
+	code = strings.TrimSpace(blankFormat.ReplaceAllString(code, ""))
+	switch {
+	case code == "" || code == "#" || code == "@" || strings.EqualFold(code, "General"):
+		return style{}
+	case strings.Trim(code, "0") == "":
+		return style{pad: len(code)}
+	}
+	return style{odd: true}
+}
+
+var (
+	blankFormat = regexp.MustCompile(`\[[^\]]*\]|_.|\*.`)             // 颜色、区域、条件和留空，不影响显示的数字
+	notFormat   = regexp.MustCompile(`"[^"]*"|\[[^\]]*\]|\\.|_.|\*.`) // 格式代码里原样显示的文字和颜色、区域等标记
+)
 
 // isDate 判断数字格式是不是日期：自带的日期格式，或自定义格式里有年或日。
 func isDate(id int, code string) bool {
@@ -223,66 +198,78 @@ func (b *Book) Has(sheet string) bool { return b.sheets[sheet] != "" }
 
 // Rows 读出工作表里有内容的行；超过 limit 行时返回 ErrRows。
 func (b *Book) Rows(sheet string, limit int) ([]Row, error) {
-	r, err := b.open(b.sheets[sheet])
+	p, err := b.open(b.sheets[sheet], bookMax)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = r.Close() }()
+	defer p.close()
+	if err := p.root(); err != nil {
+		return nil, err
+	}
 	var out []Row
 	n := 0 // 当前行号
-	dec := xml.NewDecoder(r)
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, badXML(err)
-		}
-		el, ok := tok.(xml.StartElement)
-		if !ok || el.Name.Local != "row" {
-			continue
-		}
-		n++ // 没写行号时接着上一行
-		for _, a := range el.Attr {
-			if v, err := strconv.Atoi(a.Value); err == nil && a.Name.Local == "r" {
+	err = p.each("sheetData", func(xml.StartElement) error {
+		return p.each("row", func(el xml.StartElement) error {
+			n++ // 没写行号时接着上一行
+			if v, err := strconv.Atoi(attr(el, "r")); err == nil {
 				n = v
 			}
-		}
-		var row struct {
-			C []xmlCell `xml:"c"`
-		}
-		if err := dec.DecodeElement(&row, &el); err != nil {
-			return nil, badXML(err)
-		}
-		cells := b.cells(row.C)
-		if strings.TrimSpace(strings.Join(cells, "")) == "" {
-			continue
-		}
-		if len(out) == limit {
-			return nil, ErrRows
-		}
-		out = append(out, Row{N: n, Cells: cells})
+			row, err := b.row(p)
+			if err != nil || !slices.ContainsFunc(row.Cells, func(v string) bool { return strings.TrimSpace(v) != "" }) {
+				return err
+			}
+			if len(out) == limit {
+				return ErrRows
+			}
+			row.N = n
+			out = append(out, row)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
 }
 
-func (b *Book) cells(list []xmlCell) []string {
-	var out []string
+func attr(el xml.StartElement, name string) string {
+	for _, a := range el.Attr {
+		if a.Name.Local == name {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// row 逐格读一行，读到这一行结束；第 64 列以后的跳过。
+func (b *Book) row(p *part) (Row, error) {
+	var out Row
 	col := -1
-	for _, c := range list {
+	err := p.each("c", func(el xml.StartElement) error {
 		col++ // 没写列名时接着上一格
-		if i := colIndex(c.Ref); i >= 0 {
+		if i := colIndex(attr(el, "r")); i >= 0 {
 			col = i
 		}
 		if col >= colsMax {
-			break
+			return badXML(p.Skip())
 		}
-		for len(out) <= col {
-			out = append(out, "")
+		v, err := p.text()
+		if err != nil {
+			return err
 		}
-		out[col] = b.value(c)
-	}
-	return out
+		v, odd := b.value(attr(el, "t"), attr(el, "s"), v)
+		if b.cells += len(v); b.cells > cellsMax {
+			return ErrTooLarge
+		}
+		for len(out.Cells) <= col {
+			out.Cells = append(out.Cells, "")
+		}
+		if out.Cells[col] = v; odd {
+			out.Odd = append(out.Odd, col)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // colIndex 从“AB12”得出列的序号（从 0 数）；没有列名时为 -1。
@@ -297,24 +284,32 @@ func colIndex(ref string) int {
 	return n - 1
 }
 
-func (b *Book) value(c xmlCell) string {
-	switch c.Type {
+// value 是一格显示的内容；odd 为 true 表示数字格式特殊，返回的是数值，和显示的不同。
+func (b *Book) value(typ, styleID, raw string) (v string, odd bool) {
+	switch typ {
 	case "s":
-		if i, err := strconv.Atoi(strings.TrimSpace(c.V)); err == nil && i >= 0 && i < len(b.texts) {
-			return b.texts[i]
+		if i, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && i >= 0 && i < len(b.texts) {
+			return b.texts[i], false
 		}
-		return ""
-	case "inlineStr":
-		return c.Is.String()
+		return "", false
 	case "", "n":
-		v, err := strconv.ParseFloat(strings.TrimSpace(c.V), 64)
-		if err != nil {
-			return c.V
-		}
-		if c.Style >= 0 && c.Style < len(b.dates) && b.dates[c.Style] && v >= 1 && v < 2958466 { // 到 9999-12-31
-			return b.epoch.AddDate(0, 0, int(v)).Format(time.DateOnly)
-		}
-		return strconv.FormatFloat(v, 'f', -1, 64) // 手机号存成 1.38E10 时还原成 13800000000
+	default:
+		return raw, false // 直接写的文字、公式结果（str）、布尔、错误值、ISO 日期（d）
 	}
-	return c.V // 公式结果（str）、布尔、错误值、ISO 日期（d）
+	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil {
+		return raw, false
+	}
+	var st style
+	if i, err := strconv.Atoi(styleID); err == nil && i >= 0 && i < len(b.styles) {
+		st = b.styles[i]
+	}
+	if st.date && n >= 1 && n < 2958466 { // 到 9999-12-31
+		return b.epoch.AddDate(0, 0, int(n)).Format(time.DateOnly), false
+	}
+	v = strconv.FormatFloat(n, 'f', -1, 64) // 手机号存成 1.38E10 时还原成 13800000000
+	if st.pad > 0 && n >= 0 && n == math.Trunc(n) && len(v) < st.pad {
+		v = strings.Repeat("0", st.pad-len(v)) + v
+	}
+	return v, st.odd || st.pad > 0 && n != math.Trunc(n) || math.Abs(n) >= 1e15 // Excel 只保留 15 位有效数字
 }
