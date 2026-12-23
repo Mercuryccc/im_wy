@@ -3,4 +3,4 @@
 import { createClient } from '@im/core'
 import { version } from '../package.json'
 
-export const adminClient = createClient({ clientVersion: version })
+export const adminClient = createClient({ realtime: false, clientVersion: version })

@@ -28,6 +28,8 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({
     identity: undefined as AdminIdentity | undefined,
     loaded: false,
+    /** 被动退出的原因，登录页显示一次。 */
+    notice: '',
   }),
   getters: {
     isLoggedIn: (s) => s.loaded && s.identity !== undefined,
@@ -68,8 +70,8 @@ export const useAuthStore = defineStore('auth', {
     },
     /** 本机立即退出；服务端的吊销由连接层在后台做，连不上时稍后补，不用等。 */
     async logout(): Promise<void> {
+      this.identity = undefined // 先清掉：连接层随后变成未登录，session.ts 据此区分是不是本人退出的
       void adminClient.logout()
-      this.identity = undefined
     },
     /** 无后台权限（两个角色都没有）：普通用户不能进后台。 */
     hasAdminRole(): boolean {

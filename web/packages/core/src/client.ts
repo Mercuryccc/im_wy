@@ -6,7 +6,7 @@
  * - 页面刷新后内存没有令牌，先调 loadSession() 走刷新（Cookie 有效就免输密码）；
  * - 刷新会换发新 Cookie、旧的立即作废，同一浏览器多标签页必须串行：
  *   有 Web Locks 就加锁，串行后拿到的已是新 Cookie（auth.md「浏览器里的多个页面」）；
- * - 到期前 5 分钟自动刷新；401/unauthorized 时先刷新一次再重试由调用方决定；
+ * - 到期前 5 分钟自动刷新；不建连接的（realtime: false）收到 401/unauthorized 时先刷新一次再重试，其余由调用方决定；
  * - 首次登录强制改密：must_change_password 状态下只允许改密与登出；
  * - 刷新被服务端拒绝才回登录页；连不上服务器时保留刷新令牌，过一会再试（断开服务端后还能看本地历史）；
  * - 退出登录先在本机生效，再通知服务端吊销；连不上时记下“待吊销”，联网后补上。浏览器端的 Cookie 页面删不掉，
@@ -79,6 +79,12 @@ export interface CreateClientOptions {
   wsHeartbeatSec?: number
   random?: () => number
   wsUrl?: () => string
+  /**
+   * 默认 true。为 false 时只调 REST、不建 WebSocket（管理后台：它和聊天页是同一个终端，建了会把聊天页挤下线），
+   * 登录后状态就是 online。没有连接就收不到下线通知，改为请求返回 401 unauthorized 时刷新一次令牌再重试，
+   * 刷新被拒就清会话并通知 onSessionExpired。
+   */
+  realtime?: boolean
   /** 远程擦除时删除本机的本地数据（桌面端：本地库、库密钥、令牌、上传记录、WebView 缓存）；设备 ID 由连接层自己删。 */
   onWipe?: () => Promise<void>
 }
@@ -196,7 +202,8 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   const getToken = (): string | undefined => accessToken
   const base = `${options.serverUrl?.replace(/\/+$/, '') ?? ''}/api/v1`
-  const rest = new RestClient({ base, fetcher: options.fetcher, getToken })
+  const realtime = options.realtime !== false
+  const rest = new RestClient({ base, fetcher: options.fetcher, getToken, ...(realtime ? {} : { onUnauthorized: recover }) })
   const api = options.api ?? new AuthApi({ base: `${base}/auth`, fetcher: options.fetcher, getToken })
 
   const stateEvents = emitter<ImState>()
@@ -427,8 +434,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         if (isWiped(e)) {
           await wipeDevice(e.msg)
         } else if (refreshRejected(e)) {
-          clearSession()
-          onSessionExpiredEvent.emit()
+          expire()
         } else if (user) {
           // 连不上服务器：保留刷新令牌，界面保持登录，过一会再试
           if (refreshTimer) clearTimeout(refreshTimer)
@@ -441,6 +447,35 @@ export function createClient(options: CreateClientOptions): ImClient {
       }
     })()
     return refreshing
+  }
+
+  /** 会话确实没了：清掉，回登录页。 */
+  function expire(): void {
+    clearSession()
+    onSessionExpiredEvent.emit()
+  }
+
+  let recovering: Promise<boolean> | undefined
+
+  /** 不建连接时，请求返回 401：刷新一次令牌，返回能不能重试。同时失败的几个请求只刷新一次。 */
+  async function recover(used: string | undefined): Promise<boolean> {
+    if (recovering) return recovering
+    if (!user) return false
+    if (accessToken !== used) return true // 这次请求发出后令牌已经换过
+    recovering = (async () => {
+      const id = user!.id
+      await doRefresh()
+      if (!user || accessToken === used) return false // 被拒绝已经清掉；连不上服务器时保留会话
+      try {
+        // 同一浏览器的聊天页可能换了人登录，刷新得到的是那个人的令牌：不能拿它重发这个人的操作
+        if ((await api.me()).id === id) return true
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === 'unauthorized')) return false
+      }
+      expire()
+      return false
+    })().finally(() => (recovering = undefined))
+    return recovering
   }
 
   // ---- WebSocket ----
@@ -513,13 +548,14 @@ export function createClient(options: CreateClientOptions): ImClient {
     wsStatus = transport.status
     if (!user) return setState('anonymous')
     if (mustChange) return setState('must-change-password')
+    if (!realtime) return setState('online')
     if (!wsStatus || wsStatus === 'connecting') return setState('connecting')
     setState(resyncing ? 'resyncing' : wsStatus)
   }
 
   function connectWs(): void {
     if (!accessToken && !offlineStart) return
-    transport.start()
+    if (realtime) transport.start()
     syncWsState()
   }
 

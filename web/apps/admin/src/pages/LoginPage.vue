@@ -15,10 +15,11 @@ const auth = useAuthStore()
 const username = ref(localStorage.getItem('im.admin_username') ?? '')
 const password = ref('')
 const submitting = ref(false)
-const errorMsg = ref('')
+const errorMsg = ref(auth.notice)
 /** 后台只在浏览器里用，页面的来源就是服务器。 */
 const host = location.host
-const errorKind = ref<'warn' | 'bad' | 'info'>('bad')
+const errorKind = ref<'warn' | 'bad' | 'info'>(auth.notice ? 'info' : 'bad')
+auth.notice = ''
 
 async function submit(): Promise<void> {
   errorMsg.value = ''
