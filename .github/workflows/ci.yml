@@ -200,9 +200,9 @@ jobs:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
 
-      - name: 编译 imserver
+      - name: 编译 imserver 和 imctl
         working-directory: server
-        run: go build -o "$RUNNER_TEMP/imserver" ./cmd/imserver
+        run: go build -o "$RUNNER_TEMP/" ./cmd/imserver ./cmd/imctl
 
       - uses: pnpm/action-setup@v4
         with:
@@ -222,6 +222,7 @@ jobs:
         working-directory: web
         env:
           IM_ITEST_SERVER: ${{ runner.temp }}/imserver
+          IM_ITEST_IMCTL: ${{ runner.temp }}/imctl
           IM_ITEST_MYSQL_DSN: root:ci-root@tcp(127.0.0.1:3306)/
           IM_ITEST_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
           IM_ITEST_REDIS_ADDR: 127.0.0.1:6379

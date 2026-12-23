@@ -30,6 +30,9 @@ const RETRY_MS = 5_000
 const MAX_RETRIES = 5
 /** 在线时收到直连消息：等一小会，几条一起补传。 */
 const SOON_MS = 1_000
+/** 还连着、但有的没补成（文件传到一半断了、服务端出错）：隔这么久再补一次，每次加倍，最多 10 分钟。 */
+const AGAIN_MS = 30_000
+const AGAIN_MAX_MS = 10 * 60_000
 
 export interface ResyncProgress {
   messages: number
@@ -58,6 +61,8 @@ export class Resync {
   private round = 0
   private running = false
   private soonTimer?: ReturnType<typeof setTimeout>
+  private againTimer?: ReturnType<typeof setTimeout>
+  private againMs = AGAIN_MS
 
   constructor(private readonly opts: ResyncOptions) {}
 
@@ -68,9 +73,12 @@ export class Resync {
     this.progress = undefined
     if (this.soonTimer) clearTimeout(this.soonTimer)
     this.soonTimer = undefined
+    if (this.againTimer) clearTimeout(this.againTimer)
+    this.againTimer = undefined
+    this.againMs = AGAIN_MS
   }
 
-  /** 在线时又收到直连消息（对方还没恢复）：稍等一下在后台补传。 */
+  /** 在线时又存下直连消息（对方还没恢复、发到一半恢复了）：稍等一下在后台补传。 */
   soon(): void {
     this.soonTimer ??= setTimeout(() => {
       this.soonTimer = undefined
@@ -87,10 +95,10 @@ export class Resync {
     try {
       await sync.reconcile()
       await this.submitAll(round)
-      await this.reportRead()
     } catch (e) {
-      if (!(e instanceof Stopped)) console.error('补传直连消息失败，下次上线再试', e)
+      if (!(e instanceof Stopped)) console.error('补传直连消息失败，过一会再试', e)
     }
+    if (round === this.round) await this.reportRead()
     const left = (await sync.store.listPending()).length > 0
     // 中途断开的由下一次上线接着做，这里不能改状态
     if (round !== this.round) return
@@ -99,6 +107,13 @@ export class Resync {
     this.progress = undefined
     this.opts.onChange()
     client.resyncDone()
+    if (this.againTimer) clearTimeout(this.againTimer)
+    this.againTimer = undefined
+    if (!left) this.againMs = AGAIN_MS
+    else {
+      this.againTimer = setTimeout(() => void this.run(), this.againMs)
+      this.againMs = Math.min(this.againMs * 2, AGAIN_MAX_MS)
+    }
   }
 
   private check(round: number): void {
@@ -129,9 +144,16 @@ export class Resync {
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
         if (batch.length === BATCH_ITEMS || (batch.length && bytes + size > BATCH_BYTES)) break
         if (m.p2p?.path && !files.has(m.id)) {
-          files.set(m.id, await this.opts.upload?.(m))
+          const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
           this.check(round)
+          files.set(m.id, fileId ?? undefined)
           this.step()
+          // 这一条留着，其余的接着补
+          if (fileId === null) {
+            finished.add(m.id)
+            this.step()
+            continue
+          }
         }
         const fileId = noFile.has(m.id) ? undefined : files.get(m.id)
         batch.push({ raw: m.p2p!.raw!, sig: m.p2p!.sig!, ...(fileId ? { file_id: fileId } : {}) })
@@ -139,7 +161,10 @@ export class Resync {
         involved.set(m.id, m)
       }
 
-      const { results } = await this.submit(round, batch)
+      if (!batch.length) continue
+      const ids = [...involved.keys()]
+      // 解析不了的条目 id 是空的，按位置对应
+      const results = (await this.submit(round, batch)).results.map((r, i) => (r.id ? r : { ...r, id: ids[i] ?? '' }))
       const settled: OfflineSyncResult[] = []
       for (const r of results) {
         if (!involved.has(r.id)) continue
@@ -153,7 +178,7 @@ export class Resync {
       }
       // 响应里漏了的条目不再重试，免得一直循环
       const answered = new Set(results.map((r) => r.id))
-      for (const id of involved.keys()) if (!answered.has(id)) finished.add(id)
+      for (const id of ids) if (!answered.has(id)) finished.add(id)
       for (const id of new Set([...involved.values()].map((m) => m.conv_id))) {
         if (settled.some((r) => r.result !== OfflineResultRejected && involved.get(r.id)?.conv_id === id)) await this.pull(round, id)
       }
@@ -206,15 +231,17 @@ export class Resync {
    * 上报降级期间看过的消息：从原来的已读位置往后数，遇到第一条没看过的就停，
    * 不会把别人刚补传、本人没看过的消息标成已读。
    */
-  private async reportRead(): Promise<void> {
+  async reportRead(): Promise<void> {
     const { sync, viewed } = this.opts
+    const left = new Set((await sync.store.listPending()).map((m) => m.conv_id))
     for (const [convId, seen] of viewed) {
       const read = (await sync.store.getReadSeq(convId)) ?? 0
       const bySeq = new Map((await sync.listMessages(convId)).flatMap((m) => (m.seq === undefined ? [] : [[m.seq, m] as const])))
       let upTo = read
       for (let m = bySeq.get(read + 1); m && (seen.has(m.id) || m.sender_kind === 'system' || m.sender_id === sync.myId); m = bySeq.get(upTo + 1)) upTo += 1
       if (upTo > read) sync.markRead(convId, upTo)
+      // 还有没补成的：等它们有了序号再往后报
+      if (!left.has(convId)) viewed.delete(convId)
     }
-    viewed.clear()
   }
 }

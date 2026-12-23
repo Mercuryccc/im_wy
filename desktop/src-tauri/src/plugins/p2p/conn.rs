@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -24,6 +24,8 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 /// 被换下来的连接留多久，好把收到的请求答完。
 const DRAIN: Duration = Duration::from_secs(20);
+/// 两条连接相隔不到这么久，算两边同时连对方。
+const SAME_TIME: Duration = Duration::from_secs(5);
 /// 一条连接上同时处理的请求数，超过的回 busy。
 const MAX_BUSY: usize = 16;
 
@@ -36,6 +38,8 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum Fail {
     Code(String),
     Closed,
+    /// 发出去一直没有响应：对方可能已经断电、换了网络。
+    Silent,
     Net(String),
 }
 
@@ -45,6 +49,7 @@ impl From<Fail> for String {
         match f {
             Fail::Code(code) => format!("p2p:{code}"),
             Fail::Closed => "直连连接断开了".into(),
+            Fail::Silent => "对方没有响应".into(),
             Fail::Net(e) => e,
         }
     }
@@ -63,6 +68,7 @@ pub struct Conn {
     pub info: Arc<CertInfo>,
     /// 发起这条连接的终端。
     initiator: String,
+    since: Instant,
     tx: mpsc::Sender<Vec<u8>>,
     waiting: Mutex<Waiting>,
     next: AtomicU64,
@@ -81,6 +87,7 @@ impl Conn {
         let conn = Arc::new(Conn {
             info: Arc::new(info),
             initiator,
+            since: Instant::now(),
             tx,
             waiting: Mutex::default(),
             next: AtomicU64::new(1),
@@ -153,7 +160,7 @@ impl Conn {
         lock(&self.waiting).remove(&id);
         done.unwrap_or_else(|_| {
             self.close(); // 对方没有反应：下一次重新连
-            Err(Fail::Net("对方没有响应".into()))
+            Err(Fail::Silent)
         })
     }
 
@@ -269,14 +276,20 @@ impl Pool {
     }
 
     /// 加入一条新连接。和同一台终端已有的那条只留一条：两边同时连对方时留 device_id 较小的一方发起的，
-    /// 同一方又连了一次时留新的；另一条不再用来发请求，答完已经收到的再关。
+    /// 其余时候留新的（对方会重新连，说明旧的多半已经断了，只是本机还不知道）；另一条不再用来发请求，答完已经收到的再关。
     pub fn add(&self, conn: Arc<Conn>) {
         let mut list = lock(&self.0);
         list.retain(|c| !c.closed());
         if let Some(old) = list.iter().find(|c| c.usable() && c.info.peer == conn.info.peer) {
-            if old.initiator < conn.initiator { conn.retire() } else { old.retire() }
+            let both = conn.since.duration_since(old.since) < SAME_TIME;
+            if both && old.initiator < conn.initiator { conn.retire() } else { old.retire() }
         }
         list.push(conn);
+    }
+
+    /// 换了证书：原来的连接都不再用来发请求，对方认的还是旧证书。
+    pub fn retire_all(&self) {
+        lock(&self.0).iter().for_each(|c| c.retire());
     }
 
     /// 关掉不再可信的。
