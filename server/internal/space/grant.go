@@ -28,6 +28,14 @@ func pathIDs(path string) []int64 {
 	return out
 }
 
+// childPath 是目录 e 的下级的 path；e 为 nil 表示根目录。
+func childPath(e *db.SpaceEntry) string {
+	if e == nil {
+		return "/"
+	}
+	return e.Path + strconv.FormatInt(e.ID, 10) + "/"
+}
+
 // grantOn 是 v 对 e（nil 表示根目录）的权限：先看整个空间的，没有时看个人空间里 e 和它的各级上级有没有共享给他，
 // 嵌套共享取较大的权限。没有权限时 perm 为空。
 func grantOn(ctx context.Context, q *db.Queries, v *viewer, sp *space, e *db.SpaceEntry) (grant, error) {

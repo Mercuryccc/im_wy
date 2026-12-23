@@ -1,6 +1,6 @@
 # 文件库接口（/api/v1/spaces）
 
-**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
+**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET /api/v1/spaces/{space_id}/entries/{entry_id}`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
 
 - 依据：技术设计「文件服务与 Office 预览」（文件库、回收与容量、下载与权限）「数据模型」（spaces、space\_acl、space\_entries、files）「权限」，需求「共享文件库」「AI 助手」（文件与知识库问答），原型 Files、FilePreview、GroupSettings（开启群空间、部门群的“群文件”）、Workbench、MobileWorkbench、AdminSystem（空间默认容量、回收站保留天数）。
 - 结构定义在 `server/internal/protocol/space.go`。
@@ -778,6 +778,8 @@
 - `POST /api/v1/spaces` 按不在群里、不是群聊、已有空间、不是群主的顺序检查。
 - 所有响应带 `Cache-Control: no-store`。
 - 操作日志：「操作日志」模块接上之前写进服务日志（`slog`，消息为 `audit`）。
+- 目录列表按名称排序时比较小写后的字符编码，不按拼音；时间、大小相同的再按名称、ID。翻页用上一页最后一项的排序键定位，翻页中途目录有增减时不会重复或漏掉没变的项。
+- `kb_status` 在「AI 助手 · 知识库问答服务」接上前缺省。
 
 ## 可调的默认值
 
