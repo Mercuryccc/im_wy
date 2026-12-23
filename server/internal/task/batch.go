@@ -26,7 +26,8 @@ func (e holdError) Unwrap() error { return e.err }
 // 队列里后面的任务也先等着。
 func Hold(err error) error { return holdError{err} }
 
-func isHold(err error) bool {
+// IsHold 报告 err 是不是 Hold。
+func IsHold(err error) bool {
 	var h holdError
 	return errors.As(err, &h)
 }
@@ -123,7 +124,7 @@ func (w *Worker) processBatch(ctx context.Context, ch *amqp.Channel, q QueueConf
 		return
 	}
 	errs, err := w.runBatch(ctx, q, tasks)
-	if isHold(err) { // 停止了，或一直不可用：退回队列，不计失败次数
+	if IsHold(err) { // 停止了，或一直不可用：退回队列，不计失败次数
 		requeue(from)
 		return
 	}
@@ -147,7 +148,7 @@ func (w *Worker) runBatch(ctx context.Context, q QueueConfig, tasks []*Task) ([]
 	start, wait := time.Now(), time.Second
 	for {
 		errs, err := w.callBatch(ctx, q, tasks)
-		if !isHold(err) {
+		if !IsHold(err) {
 			return errs, err
 		}
 		if wait == time.Second { // 一次中断只记一条

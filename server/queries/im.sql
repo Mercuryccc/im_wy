@@ -246,3 +246,9 @@ SELECT digest, response FROM forward_requests WHERE user_id = ? AND id = ?;
 
 -- name: InsertForward :exec
 INSERT INTO forward_requests (user_id, id, digest, response, created_at) VALUES (?, ?, ?, ?, ?);
+
+-- name: MessagesToIndex :many
+-- 要写进搜索索引的消息。
+SELECT conv_id, seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
+FROM messages
+WHERE id IN (sqlc.slice(ids));

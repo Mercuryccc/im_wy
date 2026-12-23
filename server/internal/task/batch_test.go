@@ -59,7 +59,7 @@ func TestRunBatch(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(bg)
 	cancel()
-	if _, err := run(ctx, func(context.Context, []*Task) ([]error, error) { return nil, Hold(errors.New("连不上")) }); !isHold(err) {
+	if _, err := run(ctx, func(context.Context, []*Task) ([]error, error) { return nil, Hold(errors.New("连不上")) }); !IsHold(err) {
 		t.Errorf("停止时应马上返回 Hold，err = %v", err)
 	}
 }

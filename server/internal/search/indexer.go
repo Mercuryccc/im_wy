@@ -1,0 +1,153 @@
+package search
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/es"
+	"im/server/internal/im"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+// 写入链路：业务事务里写一条 outbox（只带 ID）→ RabbitMQ 的 search.index 队列 → im-worker 每满 200 条或每隔 1 秒，
+// 从 MySQL 读这些对象现在的样子，整份写进索引。所以任务重复、乱序都无害：文档带版本，旧的盖不掉新的。
+
+const queueIndex = "search.index"
+
+// KindMessage 是建消息索引的任务：消息写入或撤回之后。
+var KindMessage = task.Kind{Name: "search.index_message", Queue: queueIndex, Summary: func(p []byte) string {
+	var j messageJob
+	_ = json.Unmarshal(p, &j)
+	return fmt.Sprintf("消息 %d:%d", j.Conv, j.Seq)
+}}
+
+type messageJob struct {
+	Conv int64  `json:"conv"`
+	Seq  int64  `json:"seq"`
+	ID   string `json:"id"`
+}
+
+// MessageChanged 在写消息或撤回的事务里安排建索引，接在 im.Store.OnChange 上。没有检索文本的消息不进索引。
+func MessageChanged(ctx context.Context, q *db.Queries, m im.Message) error {
+	if !indexable(m.Kind, m.ContentText) {
+		return nil
+	}
+	_, err := task.EnqueueTo(ctx, q, KindMessage, messageJob{Conv: m.ConvID, Seq: m.Seq, ID: m.ID.String()}, time.Now())
+	return err
+}
+
+// indexable 报告消息要不要进索引：system 消息和没有检索文本的（表情）不进。
+func indexable(kind, text string) bool { return kind != protocol.MsgKindSystem && text != "" }
+
+// Indexer 消费建索引的任务（im-worker 里运行）。
+type Indexer struct {
+	q   *db.Queries
+	x   *Index
+	log *slog.Logger
+}
+
+// NewIndexer 返回 Indexer。
+func NewIndexer(conn *sql.DB, x *Index, log *slog.Logger) *Indexer {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Indexer{q: db.New(conn), x: x, log: log}
+}
+
+// RegisterTasks 登记搜索索引队列。
+func (s *Indexer) RegisterTasks(reg *task.Registry) {
+	reg.HandleBatch(task.QueueConfig{Name: queueIndex, Label: "搜索索引"}, s.handle, KindMessage)
+}
+
+// batch 是一批任务和它们要写的文档；owner[i] 是 docs[i] 属于第几个任务。
+type batch struct {
+	tasks []*task.Task
+	errs  []error
+	docs  []document
+	owner []int
+}
+
+func (b *batch) add(i int, d document) {
+	b.docs = append(b.docs, d)
+	b.owner = append(b.owner, i)
+}
+
+func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, error) {
+	b := &batch{tasks: tasks, errs: make([]error, len(tasks))}
+	if err := s.loadMessages(ctx, b); err != nil {
+		return nil, err
+	}
+	if len(b.docs) == 0 {
+		return b.errs, nil
+	}
+	errs, err := s.x.write(ctx, b.docs)
+	if err := errors.Join(append(errs, err)...); errors.Is(err, es.ErrUnavailable) {
+		return nil, task.Hold(err) // Elasticsearch 停了或太忙：整批等它恢复，不进死信
+	}
+	if err != nil {
+		return nil, err
+	}
+	for i, err := range errs {
+		b.errs[b.owner[i]] = errors.Join(b.errs[b.owner[i]], err)
+	}
+	return b.errs, nil
+}
+
+func (s *Indexer) loadMessages(ctx context.Context, b *batch) error {
+	want := map[im.MsgID][]int{}
+	var ids [][]byte
+	for i, t := range b.tasks {
+		if t.Kind != KindMessage.Name {
+			continue
+		}
+		var j messageJob
+		if b.errs[i] = t.Decode(&j); b.errs[i] != nil {
+			continue
+		}
+		id, ok := im.ParseMsgID(j.ID)
+		if !ok {
+			b.errs[i] = task.Permanent(errors.New("search: 消息 ID 不对"))
+			continue
+		}
+		if want[id] == nil {
+			ids = append(ids, id[:])
+		}
+		want[id] = append(want[id], i)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := s.q.MessagesToIndex(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("读要建索引的消息：%w", err)
+	}
+	for _, r := range rows { // 查不到的已被清理，不用建
+		if !indexable(r.Kind, r.ContentText) {
+			continue
+		}
+		for _, i := range want[im.MsgID(r.ID)] {
+			b.add(i, messageDocument(r))
+		}
+	}
+	return nil
+}
+
+// messageDocument 是一条消息的索引文档。撤回只标记，查询时排除；版本 1 是没撤回的，2 是撤回后的。
+func messageDocument(r db.MessagesToIndexRow) document {
+	id := im.MsgID(r.ID).String()
+	version := int64(1)
+	if r.RecalledAt.Valid {
+		version = 2
+	}
+	return document{family: messages, at: r.CreatedAt, id: id, version: version, body: obj{
+		"id": id, "conv_id": r.ConvID, "seq": r.Seq, "sender_kind": r.SenderKind, "sender_id": r.SenderID,
+		"created_at": r.CreatedAt.UnixMilli(), "recalled": r.RecalledAt.Valid, "text": clean(r.ContentText),
+	}}
+}

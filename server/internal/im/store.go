@@ -84,6 +84,17 @@ type Message struct {
 type Store struct {
 	conn *sql.DB
 	q    *db.Queries
+
+	// OnChange 在写入或撤回消息的事务里调用（服务端搜索据此安排建索引），返回错误时整个事务回滚；可空。只在启动时设。
+	// system 消息不调用。
+	OnChange func(ctx context.Context, q *db.Queries, m Message) error
+}
+
+func (s *Store) changed(ctx context.Context, q *db.Queries, m Message) error {
+	if s.OnChange == nil {
+		return nil
+	}
+	return s.OnChange(ctx, q, m)
 }
 
 // NewStore 返回用连接池 conn 的 Store。
@@ -304,6 +315,9 @@ func (s *Store) Recall(ctx context.Context, m Message, byKind string, by int64, 
 			return err
 		}
 		done = true
+		if err := s.changed(ctx, q, m); err != nil {
+			return err
+		}
 		ev.ConvID = m.ConvID
 		return appendMsg(ctx, q, &ev, nil, stamp)
 	})
@@ -568,7 +582,12 @@ func (s *Store) CountUnread(ctx context.Context, convID, userID, after, maxSeq i
 // stamp 在拿到会话行锁、分配序号之后调用，填 HLC 和写库时间，所以同一会话里 HLC 的顺序和序号一致；为 nil 时用 m 里的值。
 // 同一 ID 的消息已经有了（包括并发写入的）时整个事务回滚、分配的序号作废，返回已有的那条和 true，由调用方判断是不是重发。
 func (s *Store) Append(ctx context.Context, m Message, mentions []int64, stamp func(*Message)) (Message, bool, error) {
-	err := s.inTx(ctx, func(q *db.Queries) error { return appendMsg(ctx, q, &m, mentions, stamp) })
+	err := s.inTx(ctx, func(q *db.Queries) error {
+		if err := appendMsg(ctx, q, &m, mentions, stamp); err != nil {
+			return err
+		}
+		return s.changed(ctx, q, m)
+	})
 	if mysql.IsDuplicateKey(err) {
 		old, ferr := s.MessageByID(ctx, m.ID)
 		if ferr != nil {
@@ -589,6 +608,9 @@ func (s *Store) AppendAll(ctx context.Context, convID int64, msgs []Message, sta
 		for i := range msgs {
 			msgs[i].ConvID = convID
 			if err := appendMsg(ctx, q, &msgs[i], nil, stamp); err != nil {
+				return err
+			}
+			if err := s.changed(ctx, q, msgs[i]); err != nil {
 				return err
 			}
 		}
