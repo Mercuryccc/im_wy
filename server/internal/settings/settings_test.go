@@ -23,6 +23,7 @@ func TestCheckLogin(t *testing.T) {
 		change        func(*protocol.AdminLoginSettings)
 	}{
 		{"ip_allowlist", "invalid", func(v *protocol.AdminLoginSettings) { v.IPAllowlist = []string{"10.0.0.0/33"} }},
+		{"ip_allowlist", "invalid", func(v *protocol.AdminLoginSettings) { v.IPAllowlist = []string{"127.0.0.1", "10.0.0.0/08"} }},
 		{"ip_allowlist", "too_many", func(v *protocol.AdminLoginSettings) {
 			v.IPAllowlist = strings.Fields(strings.Repeat("10.0.0.1 ", 101))
 		}},

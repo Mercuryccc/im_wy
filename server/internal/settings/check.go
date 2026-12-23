@@ -1,10 +1,10 @@
 package settings
 
 import (
-	"net"
 	"slices"
 	"strings"
 
+	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
 
@@ -29,11 +29,12 @@ func CheckLogin(v *protocol.AdminLoginSettings) map[string]string {
 		fields["ip_allowlist"] = "too_many"
 	}
 	for i, item := range v.IPAllowlist {
-		item = strings.TrimSpace(item)
-		v.IPAllowlist[i] = item
-		if _, _, err := net.ParseCIDR(item); err != nil && net.ParseIP(item) == nil {
+		p, ok := iprange.Parse(item)
+		if !ok {
 			fields["ip_allowlist"] = "invalid"
+			continue
 		}
+		v.IPAllowlist[i] = iprange.Format(p) // 统一成规范写法
 	}
 	classes := []string{protocol.AuthDeviceClassWindows, protocol.AuthDeviceClassWeb, protocol.AuthDeviceClassMobile}
 	var seen []string

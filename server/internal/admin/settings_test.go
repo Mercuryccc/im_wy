@@ -26,11 +26,13 @@ func TestLoginSettings(t *testing.T) {
 	v.Password.MinLength = 10
 	v.IPAllowlist = []string{"192.0.3.0/24"}
 	want(t, "把自己锁在外面", e.call(t, root, "PUT", "/settings/login", v, nil), `409 self_ip_excluded {"ip":"192.0.2.1"}`)
+	v.IPAllowlist = []string{"192.0.2.0/024"}
+	want(t, "登录时不认的写法", e.call(t, root, "PUT", "/settings/login", v, nil), `400 invalid_request {"fields":{"ip_allowlist":"invalid"}}`)
 	e.wantLogs(t, "失败不写日志")
 
-	v.IPAllowlist = []string{"192.0.2.0/24"} // httptest 的来源地址是 192.0.2.1
+	v.IPAllowlist = []string{"::ffff:192.0.2.7/120"} // 存成 192.0.2.0/24；httptest 的来源地址是 192.0.2.1
 	want(t, "保存", e.call(t, root, "PUT", "/settings/login", v, &resp), "200")
-	if resp.Settings.Password.MinLength != 10 {
+	if resp.Settings.Password.MinLength != 10 || resp.Settings.IPAllowlist[0] != "192.0.2.0/24" {
 		t.Errorf("保存后 = %+v", resp.Settings)
 	}
 	if len(e.audits) != 1 || e.audits[0].Role != "sysadmin" || e.audits[0].Target != "settings:login" ||
