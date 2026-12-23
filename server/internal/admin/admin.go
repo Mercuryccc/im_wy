@@ -71,10 +71,8 @@ type Spaces interface {
 	RemoveDept(ctx context.Context, q *db.Queries, deptID int64) (entries int, err error)
 }
 
-// KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
-type KV interface {
-	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
-}
+// KV 是合并重复的越权、查看日志要用的 Redis 操作，由 kv.Client 实现。
+type KV = audit.KV
 
 // Config 是 Service 的依赖；从 DB 到 Settings 必填。Versions 不设时终端都不算旧版本。People 不设时人员检索返回 unavailable。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
 type Config struct {

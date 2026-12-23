@@ -41,8 +41,8 @@ func CheckUsername(v string) string {
 	return ""
 }
 
-// checkGivenUsername 检查登录、查申请时填的工号：不查字符，写错了按工号或密码不对处理；过长的直接拒绝，不进操作日志。
-func checkGivenUsername(v string) string {
+// CheckGivenUsername 检查登录、查申请时填的工号：不查字符，写错了按工号或密码不对处理；过长的直接拒绝，不进操作日志。
+func CheckGivenUsername(v string) string {
 	switch {
 	case v == "":
 		return "required"
@@ -176,7 +176,7 @@ func (s *Service) Register(ctx context.Context, req protocol.AuthRegisterRequest
 // 账号已开通的申请按已通过处理，用账号现在的密码校验。
 func (s *Service) checkApplicant(ctx context.Context, username, password, ip string) (Registration, *Error, error) {
 	fields := map[string]string{}
-	if reason := checkGivenUsername(username); reason != "" {
+	if reason := CheckGivenUsername(username); reason != "" {
 		fields["username"] = reason
 	}
 	if password == "" {

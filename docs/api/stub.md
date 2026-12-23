@@ -166,7 +166,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 接口 | 接口桩的行为 |
 | --- | --- |
-| `POST /api/v1/auth/login`（补充） | 先校验密码。停用账号（陈静）密码正确时返回 `account_disabled`，密码错误时与普通账号相同。申请已通过的工号不再按申请拦截；还不能登录的申请用申请时设置的密码校验 |
+| `POST /api/v1/auth/login`（补充） | 工号超过 32 字时返回 `invalid_request`（`too_long`），不计入失败次数；查询、修改注册申请也一样。先校验密码。停用账号（陈静）密码正确时返回 `account_disabled`，密码错误时与普通账号相同。申请已通过的工号不再按申请拦截；还不能登录的申请用申请时设置的密码校验 |
 | `GET /api/v1/auth/devices` | 列出本人未吊销、刷新令牌未过期的终端，本终端在最前，其余按登录时间从新到旧。<br>`name`、`ip` 取登录时的值；`online` 看有没有 WebSocket 连接；在线时 `last_seen_at` 为现在，不在线时为 null；没有 `client_version`。<br>`limits` 固定每类 1 个，`on_exceed` 固定 `kick_oldest` |
 | `POST /api/v1/auth/devices/{device_id}/logout` | 吊销该终端的令牌；它在线时推 `kicked`（`self_logout`）后以 4003 断开。<br>传本终端返回 `invalid_request`（`fields.device_id` 为 `current`）；不存在、别人的、已下线的返回 `not_found` |
 | `POST /api/v1/auth/logout-others` | 对本人其他全部终端做同样处理；没有其他终端时也返回 204 |
@@ -803,6 +803,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - 新建部门时建的部门群没有 `group_created`，部门改名时部门群跟着改名，但不生成 `group_renamed`。
 - 新建、导入、通过审核的人员没有拼音和首字母。
 - 操作日志：列表直接从后面的页查起时不补写查看日志；批量操作里有人越权时不写 `admin.denied`；其他模块运行时的操作不写日志，只有示例日志里有登录、单点登录和文件下载的记录。不按保留期清理（`pruned_before_id` 恒为 0）；不跑每天 04:30 的校验和锚定；不触发 `audit_chain_broken` 告警；校验不会出现 `failed`。
+- 禁用账号不删文件夹共享：`admin.user.disable_cleanup` 的 `removed_shares` 恒为 0；名下没有群时不写这一条。
 - 频率限制（操作日志每人每分钟 60 次）。
 - 保留期清理只做预估，不真的删除数据。
 

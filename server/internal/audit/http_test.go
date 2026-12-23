@@ -27,20 +27,46 @@ const (
 	zhang int64 = 17
 )
 
-// memKV 是进程内的 SetNX。
+// memKV 是进程内的 Redis，keys 是各个键的到期时间；now 不改时键不会到期。
 type memKV struct {
 	mu   sync.Mutex
-	keys map[string]bool
+	keys map[string]time.Time
+	now  time.Time
 }
 
-func (k *memKV) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
+func (k *memKV) Set(_ context.Context, key, _ string, ttl time.Duration) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.keys[key] {
+	k.keys[key] = k.now.Add(ttl)
+	return nil
+}
+
+func (k *memKV) SetNX(ctx context.Context, key, v string, ttl time.Duration) (bool, error) {
+	k.mu.Lock()
+	held := k.keys[key].After(k.now)
+	k.mu.Unlock()
+	if held {
 		return false, nil
 	}
-	k.keys[key] = true
-	return true, nil
+	return true, k.Set(ctx, key, v, ttl)
+}
+
+// 10 分钟从最近一次写日志算起：又打开第一页时重新计时，接着翻页不会多记一条。
+func TestNewView(t *testing.T) {
+	kv := &memKV{keys: map[string]time.Time{}, now: time.Unix(0, 0)}
+	for i, c := range []struct {
+		at    time.Duration
+		first bool
+		want  bool
+	}{
+		{0, true, true}, {9 * time.Minute, true, true}, {10*time.Minute + 30*time.Second, false, false},
+		{19*time.Minute + time.Second, false, true}, {20 * time.Minute, false, false},
+	} {
+		kv.now = time.Unix(0, 0).Add(c.at)
+		if got := NewView(context.Background(), kv, c.first, wang, "admin.user.query", []any{"张"}); got != c.want {
+			t.Errorf("第 %d 次（%v）= %v", i+1, c.at, got)
+		}
+	}
 }
 
 // apiEnv 是挂上接口的 chainEnv。
@@ -57,7 +83,7 @@ func newAPI(t *testing.T) *apiEnv {
 	e.exec(`INSERT INTO users (id, username, display_name, password_hash, source, created_at, updated_at) VALUES
 		(9, 'IT0021', '王强', 'x', 'manual', NOW(), NOW()), (17, 'IT0012', '张伟', 'x', 'manual', NOW(), NOW()), (21, 'IT0015', '李娜', 'x', 'manual', NOW(), NOW())`)
 	e.exec("INSERT INTO user_roles (user_id, role, dept_id, created_at) VALUES (9, 'sysadmin', 0, NOW()), (21, 'dept_admin', 3, NOW())")
-	svc := NewService(e.db, e.l, e.c, func() { e.kicks++ }, &memKV{keys: map[string]bool{}}, nil)
+	svc := NewService(e.db, e.l, e.c, func() { e.kicks++ }, &memKV{keys: map[string]time.Time{}}, nil)
 	svc.clock = func() time.Time { return e.now }
 	user := func(c *gin.Context) int64 { id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64); return id }
 	e.h = httpapi.NewRouter(NewHandler(svc, func(*gin.Context) {}, user).Register)
@@ -204,5 +230,17 @@ func TestChainAPIWithBadAnchors(t *testing.T) {
 	e.call(wang, http.MethodPost, "/chain/verify", http.StatusAccepted, &v)
 	if v.Status != protocol.AuditChainRunning || e.kicks != 1 {
 		t.Errorf("发起校验 %+v", v)
+	}
+
+	// 前面的行都对，后面有一段读不完的内容：读出来的一半也不能用
+	good := `{"at":"2026-12-14T19:00:00Z","log_id":%d,"hash":"` + zeroHash + `"%s}` + "\n"
+	raw := fmt.Sprintf(good, 1, `,"pruned":true`) + fmt.Sprintf(good, 2, "") + strings.Repeat("\x00", 70000)
+	if err := os.WriteFile(string(e.c.anchors), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st = protocol.AuditChainStatus{}
+	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+	if st.LatestAnchor != nil || st.PrunedBeforeID != 0 {
+		t.Errorf("锚点文件读到一半出错时 %+v", st)
 	}
 }

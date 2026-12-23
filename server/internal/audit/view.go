@@ -21,6 +21,11 @@ func NewView(ctx context.Context, kv KV, first bool, userID int64, action string
 		return true
 	}
 	sum := sha256.Sum256(raw)
-	fresh, err := kv.SetNX(ctx, fmt.Sprintf("audit:view:%d:%s:%x", userID, action, sum[:16]), "1", viewTTL)
-	return first || fresh || err != nil
+	key := fmt.Sprintf("audit:view:%d:%s:%x", userID, action, sum[:16])
+	if first {
+		_ = kv.Set(ctx, key, "1", viewTTL) // 从最近一次写日志算起；没设上只会多记一条
+		return true
+	}
+	fresh, err := kv.SetNX(ctx, key, "1", viewTTL)
+	return fresh || err != nil
 }

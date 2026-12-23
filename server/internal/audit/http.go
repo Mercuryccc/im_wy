@@ -47,8 +47,9 @@ type Actor struct {
 	IP     string
 }
 
-// KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
+// KV 是合并重复的越权、查看日志要用的 Redis 操作，由 kv.Client 实现。
 type KV interface {
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 

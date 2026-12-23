@@ -336,3 +336,4 @@
 | 账号、组织与登录 · 内置管理员（断开在线终端） | http/auth.md | 用 `imctl admin reset-password` 重置后，内置管理员还连着的终端几秒内收到 `kicked`（原因 `admin`）并断开；接口没有变化 |
 | 部署、运维与高可用 · 网页托管和桌面端跨源访问 | README.md、http/auth.md、http/client.md、stub.md | im-server 用 `IM_WEB_DIR` 提供聊天页和管理后台，新增「网页」；只对桌面端页面 `http://tauri.localhost` 返回跨源响应头，新增「跨源访问」；auth.md 改正“前面有反向代理”的说法。原有接口没有变化 |
 | 降级模式 · 接口桩（没有上报局域网地址的终端） | stub.md | 接口桩改为和 offline.md 一致：Windows 终端没有上报能用的 `lan_addrs` 时照常收 `ca_crl` 和地址表，只是不出现在别人的地址表里。接口和字段没有改 |
+| 管理后台与审计 · 操作日志与管理后台接口第二次复核的修正 | http/audit.md、http/admin.md、stub.md | 清理操作日志中断时，正在删的一批回滚，`deleted` 与实际一致，SSH 断开也写日志；锚点文件读到一半出错时按没有锚点返回；翻页不重复写的 10 分钟从最近一次写日志算起；接口桩的登录、查申请也检查工号长度，`admin.user.disable_cleanup` 带 `removed_shares`；写明导入的两个上限。接口和字段没有改 |
