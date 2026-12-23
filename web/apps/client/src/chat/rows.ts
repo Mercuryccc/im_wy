@@ -5,6 +5,8 @@
 import {
   RECALL_WINDOW_MS,
   UNKNOWN_USER_NAME,
+  appCopyText,
+  appView,
   buildMessageRows,
   forwardWay,
   formatMessageTime,
@@ -16,6 +18,7 @@ import {
   recordView,
   senderLabel,
   splitText,
+  type AppView,
   type ConvCaps,
   type ForwardWay,
   type MessageFile,
@@ -51,14 +54,22 @@ export interface MessageVM {
   /** 应用、机器人、AI 回答的标签；普通人的消息为空。 */
   tag: '' | '应用' | '机器人' | 'AI'
   time: string
-  /** 原文（复制、引用用）；非文字消息是摘要。 */
+  /** 原文；非文字消息是摘要。 */
   text: string
+  /** “复制”得到的文字；不能复制的为空。 */
+  copy: string
   /** 文字消息按 @、链接切好的片段；非文字消息为空。 */
   segments: TextSegment[]
   /** 非文字消息的摘要；文字消息为空。 */
   summary: string
   /** 图片、文件、表情消息的文件；其他类型为 undefined。 */
   file: MessageFile | undefined
+  /** 应用的图标。 */
+  icon?: string
+  /** 卡片底部“来自 …”：应用名称，或者机器人的说明。 */
+  from: string
+  /** 应用、机器人发的 Markdown、链接、卡片，和转发的 AI 回答。 */
+  app: AppView | undefined
   /** 聊天记录消息：标题和前几条。 */
   record: RecordView | undefined
   quote: QuoteVM | undefined
@@ -104,6 +115,8 @@ export interface RowContext {
   wallNow: number
   /** 本人撤回的文字消息原文（“重新编辑”用）。 */
   originalText: (msgId: string) => string | undefined
+  /** 应用、机器人的图标和说明。 */
+  appSender?: (kind: string | undefined, id: number | undefined) => { icon?: string; from?: string }
   /** 降级时、恢复后补传时给出。 */
   direct?: {
     convType: string | undefined
@@ -182,6 +195,9 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     mine && msg.seq !== undefined && ctx.reads.length && !msg.local
       ? readStats(msg.seq, ctx.meId, ctx.reads)
       : undefined
+  const app = appView(msg.kind, msg.content)
+  const sender = ctx.appSender?.(senderKind, msg.sender_id)
+  const senderName = senderLabel(msg, ctx.nameOf)
   return {
     kind: 'message',
     key: msg.id,
@@ -189,15 +205,19 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     mine,
     senderId: msg.sender_id,
     senderKind,
-    senderName: senderLabel(msg, ctx.nameOf),
+    senderName,
+    icon: sender?.icon,
+    from: sender?.from || senderName,
     roleTag: role === 'admin' ? '群管理员' : '',
     tag: ai ? 'AI' : senderKind === 'app' ? '应用' : senderKind === 'robot' ? '机器人' : '',
     time: formatMessageTime(createdAt, ctx.wallNow),
     text: isText ? content.text : messageSummary(msg),
+    copy: isText ? content.text : app ? appCopyText(app) : '',
     segments: isText ? splitText(content.text, mentionNames(content, ctx.nameOf)) : [],
     summary: isText ? '' : messageSummary(msg),
     ...fileOf(msg, ctx),
     direct: mine ? delivery(msg, ctx) : undefined,
+    app,
     record: recordView(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
     read: reads,

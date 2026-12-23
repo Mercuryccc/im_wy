@@ -7,11 +7,13 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { STICKER_BOX, fitImage, formatMessageTime, recordEntries, type MessageFile, type StoredConversation } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import ImMarkdown from '../components/ImMarkdown'
 import { revealFile } from '../desktop/download'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
 import { downloadFile, isDownloaded, savedPathOf } from '../im/transfers'
 import { openPreview, target as previewing } from '../preview/state'
+import AppCard from './AppCard.vue'
 import FileCard from './FileCard.vue'
 import ImageCard from './ImageCard.vue'
 import ImageViewer from './ImageViewer.vue'
@@ -140,6 +142,18 @@ onBeforeUnmount(() => {
               @reveal="reveal(e.file)"
               @preview="openPreview({ file: e.file, info: title })"
               @store="saving = e.file"
+            />
+            <ImMarkdown
+              v-else-if="e.app?.kind === 'markdown'"
+              class="tx"
+              :text="e.app.text"
+              @open="openLink"
+            />
+            <AppCard
+              v-else-if="e.app"
+              :view="e.app"
+              :from="e.senderName"
+              @open="openLink"
             />
             <p
               v-else-if="e.segments.length"
