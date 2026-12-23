@@ -32,8 +32,8 @@ JOIN conversations c ON c.id = m.conv_id
 WHERE m.user_id = ? AND m.status IN ('active', 'dissolved') AND c.type = 'group' AND c.dept_id IS NULL;
 
 -- name: AdminDepts :many
--- 本人被任命为部门管理员的部门（管理范围还含它们的下级）。
-SELECT dept_id FROM user_roles WHERE user_id = ? AND role = 'dept_admin';
+-- 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
+SELECT dept_id FROM user_roles WHERE user_id = ? AND role = 'dept_admin' ORDER BY created_at, dept_id;
 
 -- name: IsSysadmin :one
 SELECT EXISTS (SELECT 1 FROM user_roles WHERE user_id = ? AND role = 'sysadmin') AS yes;

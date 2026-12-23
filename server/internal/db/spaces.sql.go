@@ -13,10 +13,10 @@ import (
 )
 
 const adminDepts = `-- name: AdminDepts :many
-SELECT dept_id FROM user_roles WHERE user_id = ? AND role = 'dept_admin'
+SELECT dept_id FROM user_roles WHERE user_id = ? AND role = 'dept_admin' ORDER BY created_at, dept_id
 `
 
-// 本人被任命为部门管理员的部门（管理范围还含它们的下级）。
+// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 func (q *Queries) AdminDepts(ctx context.Context, userID int64) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, adminDepts, userID)
 	if err != nil {

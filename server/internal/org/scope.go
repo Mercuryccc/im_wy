@@ -54,6 +54,17 @@ func (s *Snapshot) Active(userID int64) bool {
 	return ok && !u.Disabled
 }
 
+// ActiveUsers 返回账号没有停用的全部人员，按 ID。
+func (s *Snapshot) ActiveUsers() []int64 {
+	var out []int64
+	for _, u := range s.byID {
+		if !u.Disabled {
+			out = append(out, u.ID)
+		}
+	}
+	return out
+}
+
 // ActiveIn 返回部门和它的下级部门里账号没有停用的人，按 ID。
 func (s *Snapshot) ActiveIn(deptID int64) []int64 {
 	var out []int64
