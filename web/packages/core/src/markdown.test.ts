@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { parseInline, parseMarkdown, type MdBlock, type MdInline } from './markdown'
+
+/** 写成一行好比对：<b>粗</b>、<a 地址>文字</a>。 */
+const inline = (list: MdInline[]): string =>
+  list.map((n) => (n.t === 'text' ? n.text : n.t === 'br' ? '⏎' : n.t === 'code' ? `<code>${n.text}</code>` : n.t === 'a' ? `<a ${n.href}>${inline(n.c)}</a>` : `<${n.t}>${inline(n.c)}</${n.t}>`)).join('')
+const block = (b: MdBlock): string => {
+  if (b.t === 'p') return inline(b.c)
+  if (b.t === 'h') return `h${b.level}(${inline(b.c)})`
+  if (b.t === 'quote') return `quote(${b.c.map(block).join('|')})`
+  if (b.t === 'list') return `${b.start ?? 'ul'}[${b.items.map((x) => x.map(block).join('|')).join(' ; ')}]`
+  return b.t === 'code' ? `code(${b.text})` : 'hr'
+}
+const md = (s: string) => parseMarkdown(s).map(block).join('\n')
+const il = (s: string) => inline(parseInline(s))
+
+describe('行内', () => {
+  it('粗体、斜体、行内代码、转义', () => {
+    expect(il('**粗** *斜* __粗__ _斜_ ***都有*** `a*b*`')).toBe('<b>粗</b> <i>斜</i> <b>粗</b> <i>斜</i> <i><b>都有</b></i> <code>a*b*</code>')
+    expect(il('**外 *里* 外**')).toBe('<b>外 <i>里</i> 外</b>')
+    expect(il('\\*不是\\* \\[a](https://a.cn) \\d')).toBe('*不是* [a](<a https://a.cn/>https://a.cn</a>) \\d')
+    expect(il('`` a`b `` 和 `没有结束')).toBe('<code>a`b</code> 和 `没有结束')
+  })
+
+  it('挨着中文和标点也认；词中间的下划线、两边有空格的星号不认', () => {
+    expect(il('**[已恢复]**数据库**“重要”**内容')).toBe('<b>[已恢复]</b>数据库<b>“重要”</b>内容')
+    expect(il('user_id_no 2 * 3 * 4 **没有结束 a** b')).toBe('user_id_no 2 * 3 * 4 <b>没有结束 a</b> b')
+    expect(il('**没有结束')).toBe('**没有结束')
+    // 和 CommonMark 一样，配最近的一个
+    expect(il('*a **b*')).toBe('*a *<i>b</i>')
+    expect(il('****')).toBe('****')
+    expect(il('****a****')).toBe('****a****')
+    expect(il('a_b_ c')).toBe('a_b_ c')
+    expect(il('** a**')).toBe('** a**')
+  })
+
+  it('链接只有 http、https；其他地址照原样写出来', () => {
+    expect(il('[查看**日志**](https://ci.example.local/job/483 "说明")')).toBe('<a https://ci.example.local/job/483>查看<b>日志</b></a>')
+    expect(il('[a](https://x.cn/w_(b)) [](https://x.cn)')).toBe('<a https://x.cn/w_(b)>a</a> <a https://x.cn/>https://x.cn/</a>')
+    for (const bad of ['[a](javascript:alert(1))', '[a](JavaScript:alert(1))', '[a](data:text/html,x)', '[a](/notices/1)', '[a](file:///c:/x)', '[a] (b)', '[a](', '[a']) expect(il(bad)).toBe(bad)
+  })
+
+  it('直接写的网址能点，句末标点不算；链接不套链接', () => {
+    expect(il('见 https://a.cn/x_y_z?q=1。**https://b.cn/**（<https://c.cn/a*b*>）(https://d.cn).')).toBe(
+      '见 <a https://a.cn/x_y_z?q=1>https://a.cn/x_y_z?q=1</a>。<b><a https://b.cn/>https://b.cn/</a></b>（<a https://c.cn/a*b*>https://c.cn/a*b*</a>）(<a https://d.cn/>https://d.cn</a>).',
+    )
+    expect(il('[https://a.cn](https://b.cn/)')).toBe('<a https://b.cn/>https://a.cn</a>')
+    expect(il('[外 [里](https://a.cn/) 外](https://b.cn/)')).toBe('[外 <a https://a.cn/>里</a> 外](https://b.cn/)')
+    expect(il('https:// http:x hello')).toBe('https:// http:x hello')
+    // 粗体和链接交叉着写：先配上的算，剩下的是文字
+    expect(il('**a [b** c](https://a.cn/)')).toBe('<b>a [b</b> c](<a https://a.cn/>https://a.cn/</a>)')
+  })
+
+  it('图片、HTML、删除线按原文字', () => {
+    for (const raw of ['![图*a*](https://a.cn/x.png)', '<img src=x onerror=alert(1)>', '<script>alert(1)</script>', '<font color="info">绿</font>', '~~删~~', 'a&lt;b']) expect(il(raw)).toBe(raw)
+    expect(il('[![图](https://a.cn/x.png)](https://b.cn/)')).toBe('<a https://b.cn/>![图](https://a.cn/x.png)</a>')
+  })
+})
+
+describe('分块', () => {
+  it('标题、分隔线、段落；换行就是换行', () => {
+    expect(md('# 一 #\n###### 六\n#七\n####### 八\n\n第一行  \r\n  第二行\n---\n* * *')).toBe('h1(一)\nh6(六)\n#七⏎####### 八\n第一行⏎第二行\nhr\nhr')
+  })
+
+  it('引用：连着的几行是一块，可以套', () => {
+    expect(md('**[已恢复]** 磁盘\n> 主机：db-01\n>当前：71%\n> > 里层\n后面')).toBe('<b>[已恢复]</b> 磁盘\nquote(主机：db-01⏎当前：71%|quote(里层))\n后面')
+  })
+
+  it('列表：有序、无序、缩进 2 格或 4 格的下一级、隔了空行仍是一个', () => {
+    expect(md('- a\n- b\n  - c\n    - d\n- e')).toBe('ul[a ; b|ul[c|ul[d]] ; e]')
+    expect(md('1. a\n    - b\n\n2. c\n\n   第二段\n\n3) d')).toBe('1[a|ul[b] ; c|第二段]\n3[d]')
+    expect(md('步骤：\n1. a\n2. b\n说明')).toBe('步骤：\n1[a ; b]\n说明')
+    expect(md('计划\n2026. 1 月开始')).toBe('计划⏎2026. 1 月开始')
+    expect(md('- a\n\n\n b')).toBe('ul[a]\nb')
+    expect(md('- a\n    - b\n      - c')).toBe('ul[a|ul[b|ul[c]]]')
+    expect(md('- a\n   b\n   ```\n   c\n   ```')).toBe('ul[a⏎b|code(c)]')
+    expect(md('1. 看\n   ```sh\n   ls\n     -l\n   ```\n2. 完')).toBe('1[看|code(ls\n  -l) ; 完]')
+  })
+
+  it('代码块里什么都不解析；没写结束的到末尾', () => {
+    expect(md('```js\n# a\n**b** <i>\n\n- c\n```\n后面')).toBe('code(# a\n**b** <i>\n\n- c)\n后面')
+    expect(md('~~~\n```\n~~~~')).toBe('code(```)')
+    expect(md('```\n还没写完')).toBe('code(还没写完)')
+  })
+
+  it('表格按原文字，一行一行显示', () => {
+    expect(md('| a | b |\n| --- | --- |\n| 1 | 2 |')).toBe('| a | b |⏎| --- | --- |⏎| 1 | 2 |')
+  })
+
+  it('空的、只有空白的没有内容', () => expect([md(''), md(' \n\t\n')]).toEqual(['', '']))
+})
+
+it('前面没配上对的 [、* 再多，后面正常写的也照样认', () => {
+  expect(il(`${'['.repeat(40)}[a](https://a.cn/)`)).toBe(`${'['.repeat(40)}<a https://a.cn/>a</a>`)
+  expect(il(`${'*a '.repeat(40)}**b**`)).toBe(`${'*a '.repeat(40)}<b>b</b>`)
+})
+
+it('故意写得很怪的长内容：很快处理完，嵌套有上限', () => {
+  const depth = (list: Array<MdBlock | MdInline>): number =>
+    Math.max(0, ...list.map((n) => 1 + ('items' in n ? Math.max(...n.items.map(depth)) : 'c' in n ? depth(n.c) : 0)))
+  const N = 20_000
+  expect(depth(parseInline(`${'*a '.repeat(3000)}${'b* '.repeat(3000)}`))).toBeLessThan(80)
+  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
+    const long = unit.repeat(Math.ceil(N / unit.length))
+    for (const text of [long, `[x](${long}`, `**${long}**`]) {
+      const t0 = performance.now()
+      expect(depth(parseMarkdown(text))).toBeLessThan(80)
+      expect(performance.now() - t0, unit).toBeLessThan(500)
+    }
+  }
+})
