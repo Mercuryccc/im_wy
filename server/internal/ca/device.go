@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
@@ -44,17 +45,21 @@ type Config struct {
 	Platforms []string
 	// Gateway 给在线终端推送。
 	Gateway Gateway
-	Now     func() time.Time
-	Log     *slog.Logger
+	// Org 取当前的组织快照，算地址表的范围用；为 nil 时不推地址表。
+	Org func(context.Context) (*org.Snapshot, error)
+	Now func() time.Time
+	Log *slog.Logger
 }
 
-// Service 签发和吊销设备证书，给在线终端推送吊销列表。
+// Service 签发和吊销设备证书，给在线终端推送吊销列表和地址表。
 type Service struct {
 	a         *Authority
 	conn      *sql.DB
 	q         *db.Queries
 	platforms map[string]bool
 	gw        Gateway
+	issuer    []byte // 现在的设备 CA 证书的 SHA-256
+	peers     *peers // 不推地址表时为 nil
 	now       func() time.Time
 	log       *slog.Logger
 
@@ -77,7 +82,31 @@ func New(cfg Config) *Service {
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	if s.a != nil {
+		sum := sha256.Sum256(s.a.device.cert.Raw)
+		s.issuer = sum[:]
+		if cfg.Org != nil {
+			s.peers = newPeers(s, cfg.Org)
+		}
+	}
 	return s
+}
+
+// peersChanged 通知地址表重算：证书换了、吊销了，或组织有变化。
+func (s *Service) peersChanged() {
+	if s.peers != nil {
+		s.peers.changed()
+	}
+}
+
+// OrgChanged 在组织、可见性规则或账号状态变化后调用。实现 org.Notifier 的同名方法。
+func (s *Service) OrgChanged(context.Context) { s.peersChanged() }
+
+// GroupChanged 在建群、解散和群成员变化后调用。
+func (s *Service) GroupChanged(convID int64) {
+	if s.peers != nil {
+		s.peers.groupChanged(convID)
+	}
 }
 
 // Error 是返回给客户端的业务错误。实现 gateway.ProtocolError。
@@ -131,7 +160,6 @@ func (s *Service) Issue(ctx context.Context, d Device, csr string) (*protocol.CA
 		return nil, err
 	}
 	serial := fmt.Sprintf("%032x", cert.SerialNumber)
-	issuer := sha256.Sum256(s.a.device.cert.Raw)
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -145,7 +173,7 @@ func (s *Service) Issue(ctx context.Context, d Device, csr string) (*protocol.CA
 		return nil, err
 	}
 	if err := q.InsertDeviceCert(ctx, db.InsertDeviceCertParams{Serial: serial, UserID: d.UserID, DeviceID: d.DeviceID, PublicKey: der,
-		Issuer: issuer[:], NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, CreatedAt: now}); err != nil {
+		Issuer: s.issuer, NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, CreatedAt: now}); err != nil {
 		return nil, err
 	}
 	if err := q.SetDeviceCert(ctx, db.SetDeviceCertParams{CertSerial: sql.NullString{String: serial, Valid: true},
@@ -155,6 +183,7 @@ func (s *Service) Issue(ctx context.Context, d Device, csr string) (*protocol.CA
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.peersChanged()
 	s.log.InfoContext(ctx, "已签发设备证书", "user_id", d.UserID, "device_id", d.DeviceID, "serial", serial)
 	return &protocol.CADeviceCertResponse{Cert: string(encodeCert(cert)), Chain: []string{string(encodeCert(s.a.device.cert))},
 		Serial: serial, NotBefore: cert.NotBefore.UTC(), NotAfter: cert.NotAfter.UTC(), RenewAfter: now.Add(renewAfter)}, nil
