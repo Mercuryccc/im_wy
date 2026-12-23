@@ -77,7 +77,7 @@ func (x *change) apply(p *person, req protocol.AdminUserUpdateRequest) (next *pe
 	if req.Depts != nil {
 		given = append(given, "depts")
 		var why string
-		if n.depts, why = checkDepts(x.a.snap, *req.Depts, p.ID); why != "" && !(p.builtin() && len(*req.Depts) == 0) {
+		if n.depts, why = checkDepts(x.a.snap, *req.Depts, p.ID); why != "" && (!p.builtin() || len(*req.Depts) > 0) {
 			fields["depts"] = why
 		}
 	}
