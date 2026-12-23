@@ -42,6 +42,13 @@ export function initTheme(): void {
   media.addEventListener('change', () => {
     if (state.mode === 'system') apply()
   })
+  // 同一个浏览器里的其他页面（客户端、管理后台、桌面端小窗口）改了外观，这里跟着变
+  window.addEventListener('storage', (e) => {
+    const next = e.newValue
+    if (e.key !== STORAGE_KEY || (next !== 'light' && next !== 'dark' && next !== 'system')) return
+    state.mode = next
+    apply()
+  })
   apply()
 }
 

@@ -72,6 +72,9 @@ export const ICONS = {
   // ---- 状态与提示 ----
   info: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>' },
   shield: { body: '<path d="M12 3.5l7 2.8v5.2c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6.3z"/>', sw: 1.75 },
+  'shield-check': { body: '<path d="M12 3.5l7 2.8v5.2c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6.3z"/><path d="M9.5 12l1.8 1.8 3.4-3.6"/>' },
+  server: { body: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>' },
+  clock: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', sw: 1.75 },
   lock: { body: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>' },
   moon: { body: '<path d="M19.5 14.6A7.5 7.5 0 0 1 9.4 4.5a7.5 7.5 0 1 0 10.1 10.1z"/>', sw: 1.75 },
   // 托盘菜单（原型「Windows 桌面端：托盘与消息提醒」）：打开主界面、关闭免打扰、设置
@@ -103,6 +106,7 @@ export const ICONS = {
   },
   'mark-undo': { body: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', sw: 2 },
   eye: { body: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>', sw: 1.75 },
+  'eye-off': { body: '<path d="M10.2 5.7c.6-.1 1.2-.2 1.8-.2 6 0 9.5 6.5 9.5 6.5s-1 1.8-2.8 3.5M6 7.6C3.7 9.4 2.5 12 2.5 12S6 18.5 12 18.5c1.7 0 3.2-.5 4.5-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2M4 4l16 16"/>', sw: 1.75 },
   pause: { body: '<path d="M9 6.5v11M15 6.5v11"/>', sw: 1.75 },
   play: { body: '<path d="M8.5 6v12l9.5-6z"/>', sw: 1.75 },
   warn: { body: '<path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4M12 17h.01"/>', sw: 1.75 },

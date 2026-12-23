@@ -15,10 +15,11 @@ export default defineConfig({
     // 桌面端壳（eng-desktop-skeleton）的 devUrl 固定指向 5173，端口必须钉死
     port: 5173,
     strictPort: true,
-    // 接口桩联调：/api、/ws 代理到 make stub（127.0.0.1:8080），页面与接口同源
+    // 接口桩联调：/api、/readyz、/ws 代理到 make stub（127.0.0.1:8080），页面与接口同源
     // （docs/api/stub.md：Cookie im_rt 带 Secure，浏览器只在同源 https/localhost 下保存）
     proxy: {
       '/api': { target: 'http://127.0.0.1:8080', changeOrigin: true },
+      '/readyz': { target: 'http://127.0.0.1:8080', changeOrigin: true },
       '/ws': { target: 'ws://127.0.0.1:8080', ws: true },
     },
   },
