@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FileContent } from '@im/protocol'
-import { blobSource, UploadManager, type UploadSource, type UploadTask } from '../src/index'
+import { blobSource, recordEntries, recordView, UploadManager, uuid7, type UploadSource, type UploadTask } from '../src/index'
 import { ACCOUNTS, failure, Terminal, until } from './harness'
 
 const CHUNK = 8 * 1024 * 1024
@@ -160,6 +160,58 @@ describe('分块上传', () => {
     await finished(normal)
     expect(normal.snapshot.instant).toBe(false)
     expect(chunksSent(bing).sort()).toEqual([0, 1])
+  })
+})
+
+describe('转发', () => {
+  it('合并转发后对方能打开：原发送者、顺序不变，里面的文件能下载；同一个请求 ID 重试不重复发', async () => {
+    const data = randomBytes(CHUNK + 99)
+    const info = await finished(uploads(jia).add(source(data, '转发的文件.bin'), { purpose: 'chat', conv_id: conv }))
+    const ids = [await jia.sendText(conv, '第一条')]
+    await yi.received(conv, ids[0]!)
+    ids.push(await yi.sendText(conv, '第二条'))
+    await jia.received(conv, ids[1]!)
+    ids.push(await jia.engine.sendMessage(conv, 'file', { file: { id: info.id } }))
+    await jia.received(conv, ids[2]!)
+
+    // 丙不在群里：转到和丙的单聊，不管请求里的先后
+    const target = (await jia.client.convs.direct({ user_id: ACCOUNTS.bing.id })).id
+    const req = { id: uuid7(), msg_ids: [...ids].reverse(), mode: 'merged', target_conv_ids: [target] }
+    const { items } = await jia.client.convs.forward(conv, req)
+    const recordId = items[0]!.msg_ids![0]!
+    const message = await bing.received(target, recordId)
+    expect(message).toMatchObject({ kind: 'chat_record', sender_id: ACCOUNTS.jia.id })
+    expect(recordView(message.kind, message.content)).toMatchObject({ title: '文件测试群的聊天记录', total: 3 })
+    const entries = recordEntries(message.content)
+    expect(entries.map((e) => e.senderName)).toEqual([ACCOUNTS.jia.name, ACCOUNTS.yi.name, ACCOUNTS.jia.name])
+    expect(entries.slice(0, 2).map((e) => e.segments[0]?.text)).toEqual(['第一条', '第二条'])
+    expect(entries[2]!.file).toMatchObject({ name: '转发的文件.bin', size: data.length })
+    expect(sha256((await download(bing, entries[2]!.file!.id)).body)).toBe(sha256(data))
+
+    expect((await jia.client.convs.forward(conv, req)).items).toEqual(items)
+    expect((await bing.messages(target)).filter((m) => m.id === recordId)).toHaveLength(1)
+  })
+
+  it('逐条转发：顺序和原来一致，发送者是转发人；目标各自成功或失败；选了撤回的整个不发', async () => {
+    const ids: string[] = []
+    for (const text of ['甲', '乙', '丙']) ids.push(await yi.sendText(conv, text))
+    for (const id of ids) await jia.received(conv, id)
+    const target = (await jia.client.convs.createGroup({ name: '转发目标群', user_ids: [ACCOUNTS.bing.id] })).id
+    const muted = (await yi.client.convs.createGroup({ name: '禁言的群', user_ids: [ACCOUNTS.jia.id] })).id
+    await yi.client.convs.update(muted, { mute_all: true })
+
+    const { items } = await jia.client.convs.forward(conv, { id: uuid7(), msg_ids: [ids[2]!, ids[0]!, ids[1]!], mode: 'each', target_conv_ids: [muted, target] })
+    expect(items[0]).toMatchObject({ conv_id: muted, err: { code: 'conv_muted' } })
+    const sent = items[1]!.msg_ids!
+    await bing.received(target, sent[2]!)
+    const list = (await bing.messages(target)).filter((m) => sent.includes(m.id))
+    expect(list.map((m) => (m.content as { text: string }).text)).toEqual(['甲', '乙', '丙'])
+    expect(list.map((m) => m.sender_id)).toEqual(Array(3).fill(ACCOUNTS.jia.id))
+
+    await yi.engine.recallMessage(conv, ids[1]!)
+    expect(await failure(jia.client.convs.forward(conv, { id: uuid7(), msg_ids: ids, mode: 'each', target_conv_ids: [target] }))).toMatchObject({
+      status: 400, code: 'invalid_request', details: { msg_ids: [ids[1]] },
+    })
   })
 })
 
