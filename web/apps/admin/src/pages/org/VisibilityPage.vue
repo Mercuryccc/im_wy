@@ -22,10 +22,10 @@ const form = ref<HTMLElement>()
 const summary = computed(() => (rules.value.length ? `${rules.value.length} 条，${rules.value.filter((r) => r.enabled).length} 条启用` : '没有例外规则'))
 const columns: ColumnDef[] = [
   { prop: 'kind', label: '类型', width: 148, slot: true },
-  { prop: 'object', label: '对象', width: 300, slot: true },
+  { prop: 'object', label: '对象', width: 240, slot: true },
   { prop: 'effect', label: '效果', minWidth: 280, slot: true },
   { prop: 'enabled', label: '状态', width: 120, slot: true },
-  { prop: 'ops', label: '操作', width: 184, align: 'right', slot: true, tooltip: false },
+  { prop: 'ops', label: '操作', width: 184, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
 
 async function load(): Promise<void> {
@@ -74,8 +74,8 @@ async function stop(r: AdminVisibilityRule, remove: boolean): Promise<void> {
 }
 const start = (r: AdminVisibilityRule): Promise<void> => run(r, () => updateRule(r.id, { enabled: true }), '规则已启用，1 分钟内在各终端生效')
 
-function saved(): void {
-  editing.value = undefined
+function saved(rule?: AdminVisibilityRule): void {
+  if (editing.value?.id === rule?.id) editing.value = undefined
   void load()
 }
 </script>

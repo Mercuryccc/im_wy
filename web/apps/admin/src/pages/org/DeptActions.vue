@@ -11,6 +11,9 @@ import DeptPicker from './DeptPicker.vue'
 import MemberPicker from './MemberPicker.vue'
 import type { DeptNode, DeptStore } from './useDepts'
 
+const CHANGED = '这个部门的领导或管理员刚被别人改过，已换成最新的，请核对后重新修改'
+const GONE = '这个部门已被删除，已重新取部门'
+
 const props = defineProps<{ store: DeptStore; deptId: number }>()
 /** selectId：接下来该选中的部门。 */
 const emit = defineEmits<{ changed: [selectId: number] }>()
@@ -56,6 +59,28 @@ function patchOf(d: DeptNode): AdminDeptUpdateRequest {
   return patch
 }
 
+const idsOf = (d: DeptNode | undefined, key: 'leaders' | 'admins'): string => (d?.[key] ?? []).map((u) => u.id).join()
+/** 领导和管理员是整体替换的：保存前重新取一次，别人刚改过就换成最新的，返回 false。 */
+async function fresh(old: DeptNode, key: 'leaders' | 'admins'): Promise<boolean> {
+  await props.store.load()
+  if (props.store.error.value) throw props.store.error.value
+  if (!dept.value || idsOf(old, key) === idsOf(dept.value, key)) return true // 部门没有了的，由接口返回 404
+  Object.assign(form, key === 'leaders' ? { leader_ids: dept.value.leaders.map((u) => u.id) } : { admin_ids: dept.value.admins.map((u) => u.id) })
+  failResult(CHANGED)
+  return false
+}
+
+/** 部门没有了、同级部门变了：说明原因并重新取部门；不是这类错误返回 false。 */
+function stale(e: unknown, parentGone = false): boolean {
+  if (!(e instanceof ApiError)) return false
+  const moved = (e.details.fields as Record<string, string> | undefined)?.dept_ids === 'mismatch'
+  if (e.code !== 'not_found' && !moved) return false
+  failResult(moved ? '同级部门有变化，已刷新，请再试一次' : parentGone ? '这个部门或选的上级部门已被删除，已重新取部门' : GONE)
+  mode.value = undefined
+  emit('changed', props.deptId)
+  return true
+}
+
 async function save(): Promise<void> {
   const d = dept.value
   if (!d || !mode.value) return
@@ -69,17 +94,20 @@ async function save(): Promise<void> {
       okResult(`已新建部门${created.name}`)
     } else if (mode.value === 'edit') {
       const patch = patchOf(d)
+      if (patch.leader_ids && !(await fresh(d, 'leaders'))) return
       if (Object.keys(patch).length) {
         await updateDept(d.id, patch)
         okResult('已保存部门的修改')
       }
     } else {
+      if (!(await fresh(d, 'admins'))) return
       await setDeptAdmins(d.id, [...form.admin_ids])
       okResult(form.admin_ids.length ? '已更换部门管理员' : '已取消部门管理员')
     }
     mode.value = undefined
     emit('changed', selectId)
   } catch (e) {
+    if (stale(e, mode.value === 'edit')) return
     const repeated = e instanceof ApiError && e.code === 'conflict' ? { name: '同一上级下已有这个名称的部门', code: '这个编号已被其他部门使用' }[String(e.details.field)] : undefined
     errors.value = repeated ? { [String((e as ApiError).details.field)]: repeated } : fieldErrors(e, { 'user_ids.not_direct_member': '只能选本部门的直属人员' })
     if (!Object.keys(errors.value).length || errors.value.user_ids) failResult(errors.value.user_ids ?? e)
@@ -98,7 +126,7 @@ async function move(step: -1 | 1): Promise<void> {
     await sortDepts(parentId, ids)
     emit('changed', props.deptId)
   } catch (e) {
-    failResult(e)
+    if (!stale(e)) failResult(e)
   }
 }
 
@@ -124,6 +152,7 @@ async function remove(): Promise<void> {
     okResult(`已删除部门${d.name}`)
     emit('changed', d.parent_id)
   } catch (e) {
+    if (stale(e)) return
     failResult(e instanceof ApiError && e.code === 'dept_not_empty' ? blockers(e.details as AdminDeptNotEmptyDetails) : e)
   }
 }
@@ -213,6 +242,7 @@ defineExpose({ showAdmins: () => show('admins') })
       append-to-body
       destroy-on-close
       :close-on-click-modal="false"
+      :before-close="(done: () => void) => saving || done()"
       @update:model-value="mode = undefined"
     >
       <AdminForm
@@ -285,7 +315,10 @@ defineExpose({ showAdmins: () => show('admins') })
         </template>
       </AdminForm>
       <template #footer>
-        <el-button @click="mode = undefined">
+        <el-button
+          :disabled="saving"
+          @click="mode = undefined"
+        >
           取消
         </el-button>
         <el-button

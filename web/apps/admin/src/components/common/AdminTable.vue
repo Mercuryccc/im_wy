@@ -87,6 +87,10 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
 .admin-table :deep(.el-table th.el-table__cell) { height: 40px; padding: 0; font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: .04em; }
 .admin-table :deep(.el-table td.el-table__cell) { height: 44px; padding: 0; }
 .admin-table :deep(.el-table tbody tr:last-child td.el-table__cell) { border-bottom: 0; }
+/* 固定的操作列盖在横向滚动的内容上面，要有底色；悬停的颜色可能是半透明的，叠在底色上 */
+.admin-table :deep(.el-table th.el-table-fixed-column--right) { background: linear-gradient(var(--th), var(--th)), var(--card); }
+.admin-table :deep(.el-table td.el-table-fixed-column--right) { background: var(--card); }
+.admin-table :deep(.el-table tr:hover > td.el-table-fixed-column--right) { background: linear-gradient(var(--row-hv), var(--row-hv)), var(--card); }
 .admin-table :deep(.el-table .cell) { padding: 0 16px; font-variant-numeric: tabular-nums; }
 .admin-table :deep(.el-table .el-table__cell:first-child .cell) { padding-left: 20px; }
 .admin-table :deep(.el-table .el-table__cell:last-child .cell) { padding-right: 20px; }

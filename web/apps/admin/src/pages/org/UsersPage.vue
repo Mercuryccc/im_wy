@@ -78,9 +78,11 @@ async function doExport(users: AdminUser[] = []): Promise<void> {
 
 /** 部门变了：名称和路径也显示在列表里，一起重新取；新建的选中它，删掉的选中上级。 */
 async function onDeptChanged(selectId: number): Promise<void> {
-  const same = selectId === deptId.value
   await loadDepts()
-  deptId.value = selectId
+  // 要选的部门已经被别人删掉时，选管理范围最上面的
+  const next = depts.byId.value.has(selectId) ? selectId : (depts.tops.value[0]?.id ?? 0)
+  const same = next === deptId.value
+  deptId.value = next
   if (same) await list.value?.load()
 }
 

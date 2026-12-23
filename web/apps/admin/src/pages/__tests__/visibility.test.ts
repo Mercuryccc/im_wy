@@ -94,6 +94,17 @@ describe('通讯录可见性规则', () => {
     expect(document.querySelector('.pair .el-select__selected-item:not(.is-transparent) span')?.textContent ?? '').not.toContain('信息技术部')
   })
 
+  it('编辑时别人刚改过这条规则：不提交，换成最新的列表', async () => {
+    await open(VisibilityPage)
+    await inRow('人员隐藏', '编辑')
+    on('GET /admin/visibility/rules', () => ({ items: [isolation, { ...hiding, visible_users: [] }] }))
+    await click('button', '保存规则')
+    await shows('这条规则刚被别人改过，已换成最新的，请重新编辑')
+    expect(sent('PATCH /admin/visibility/rules/2')).toEqual([])
+    expect(pageText()).toContain('新增规则')
+    expect(row('人员隐藏').textContent).toContain('只对信息技术部可见')
+  })
+
   it('停用和删除先确认，启用不用；出错也重新取列表', async () => {
     on('PATCH /admin/visibility/rules/1', () => ({ ...isolation, enabled: false }))
     on('PATCH /admin/visibility/rules/2', () => ({ ...hiding, enabled: true }))
