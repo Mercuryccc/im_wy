@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"im/server/internal/db"
@@ -41,23 +42,32 @@ type Config struct {
 	DB        *sql.DB
 	// Platforms 是参与降级的终端类型，其他终端调用时返回 p2p_not_allowed。
 	Platforms []string
-	Now       func() time.Time
-	Log       *slog.Logger
+	// Gateway 给在线终端推送。
+	Gateway Gateway
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
-// Service 签发设备证书。
+// Service 签发和吊销设备证书，给在线终端推送吊销列表。
 type Service struct {
 	a         *Authority
 	conn      *sql.DB
 	q         *db.Queries
 	platforms map[string]bool
+	gw        Gateway
 	now       func() time.Time
 	log       *slog.Logger
+
+	crlDirty chan struct{}
+	crlMu    sync.Mutex
+	crl      *protocol.CACRLResponse // 最近一次取的列表和时间；内容不再改
+	crlAt    time.Time
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{a: cfg.Authority, conn: cfg.DB, q: db.New(cfg.DB), platforms: map[string]bool{}, now: cfg.Now, log: cfg.Log}
+	s := &Service{a: cfg.Authority, conn: cfg.DB, q: db.New(cfg.DB), platforms: map[string]bool{},
+		gw: cfg.Gateway, now: cfg.Now, log: cfg.Log, crlDirty: make(chan struct{}, 1)}
 	for _, p := range cfg.Platforms {
 		s.platforms[p] = true
 	}

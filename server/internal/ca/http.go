@@ -47,6 +47,7 @@ const maxBodyBytes = 16 << 10
 func (h *Handler) Register(r *gin.Engine) {
 	r.POST("/api/v1/ca/device-cert", h.login, h.allow,
 		h.rl.By(limitIssue, func(c *gin.Context) string { return h.device(c).DeviceID }), h.deviceCert)
+	r.GET("/api/v1/ca/crl", h.login, h.allow, h.crl)
 	r.GET("/api/v1/ca/certs", h.ready, h.certs)
 	for _, p := range []string{"/ca", "/ca/root.crt", "/ca/root.pem"} {
 		r.GET(p, h.ready, func(c *gin.Context) { h.a.serveRoot(c.Writer, p) })
@@ -97,6 +98,16 @@ func (h *Handler) deviceCert(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, resp)
+}
+
+// crl 是 GET /api/v1/ca/crl。
+func (h *Handler) crl(c *gin.Context) {
+	l, err := h.svc.CRL(c.Request.Context())
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, l)
 }
 
 // certs 是 GET /api/v1/ca/certs。

@@ -9,12 +9,48 @@ import (
 
 	"im/server/internal/db"
 	"im/server/internal/mysql"
+	"im/server/internal/protocol"
 )
 
 // MySQLStore 是 Store 的 MySQL 实现，查询由 sqlc 根据 server/queries/auth.sql 生成。
 type MySQLStore struct {
 	db *sql.DB // 不在事务里时非空
 	q  *db.Queries
+
+	certs Certs
+	// 本事务里吊销过设备证书，和吊销时间
+	certsRevoked   bool
+	certsRevokedAt time.Time
+}
+
+// Certs 是设备证书模块（*ca.Service）：终端下线时，在同一个事务里吊销它的设备证书（docs/api/offline.md「吊销」）。
+type Certs interface {
+	// RevokeCerts 吊销会话所属终端的证书，reason 是 protocol.CARevoke*；返回有没有吊销。
+	RevokeCerts(ctx context.Context, q *db.Queries, sessionID []byte, at time.Time, reason string) (bool, error)
+	// BumpCRL 更新吊销列表的版本号。
+	BumpCRL(ctx context.Context, q *db.Queries, at time.Time) error
+	// CertsRevoked 通知吊销已提交。
+	CertsRevoked()
+}
+
+// SetCerts 接上设备证书模块；不接时下线不吊销证书。
+func (s *MySQLStore) SetCerts(c Certs) { s.certs = c }
+
+// certRevokeReason 是会话因 reason 吊销时，设备证书的吊销原因；ok 为 false 时不吊销证书。
+func certRevokeReason(reason string) (r string, ok bool) {
+	switch reason {
+	case revokeRelogin: // 同一台机器重新登录，证书还能用
+		return "", false
+	case revokeLogout:
+		return protocol.CARevokeLoggedOut, true
+	case protocol.WSKickAccountDisabled, revokeUserDisabled:
+		return protocol.CARevokeAccountDisabled, true
+	case protocol.WSKickDeviceRemoved:
+		return protocol.CARevokeDeviceRemoved, true
+	case protocol.CARevokeDeviceWiped:
+		return protocol.CARevokeDeviceWiped, true
+	}
+	return protocol.CARevokeKicked, true
 }
 
 // NewMySQLStore 返回用连接池 conn 的 MySQLStore。
@@ -31,12 +67,20 @@ func (s *MySQLStore) InTx(ctx context.Context, fn func(Store) error) error {
 	if err != nil {
 		return fmt.Errorf("开始事务：%w", err)
 	}
-	if err := fn(&MySQLStore{q: s.q.WithTx(tx)}); err != nil {
+	st := &MySQLStore{q: s.q.WithTx(tx), certs: s.certs}
+	err = fn(st)
+	if err == nil && st.certsRevoked {
+		err = st.certs.BumpCRL(ctx, st.q, st.certsRevokedAt)
+	}
+	if err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交事务：%w", err)
+	}
+	if st.certsRevoked {
+		s.certs.CertsRevoked()
 	}
 	return nil
 }
@@ -184,8 +228,23 @@ func (s *MySQLStore) RotateSession(ctx context.Context, id, refreshHash []byte, 
 
 // RevokeSession 实现 Store。
 func (s *MySQLStore) RevokeSession(ctx context.Context, id []byte, at time.Time, reason string) error {
-	return s.q.RevokeSession(ctx, db.RevokeSessionParams{RevokedAt: nullTime(at),
-		RevokeReason: sql.NullString{String: reason, Valid: reason != ""}, ID: id})
+	if s.db != nil && s.certs != nil { // 会话和证书要一起吊销
+		return s.InTx(ctx, func(tx Store) error { return tx.RevokeSession(ctx, id, at, reason) })
+	}
+	if err := s.q.RevokeSession(ctx, db.RevokeSessionParams{RevokedAt: nullTime(at),
+		RevokeReason: sql.NullString{String: reason, Valid: reason != ""}, ID: id}); err != nil {
+		return err
+	}
+	if r, ok := certRevokeReason(reason); ok && s.certs != nil {
+		revoked, err := s.certs.RevokeCerts(ctx, s.q, id, at, r)
+		if err != nil {
+			return fmt.Errorf("吊销设备证书：%w", err)
+		}
+		if revoked {
+			s.certsRevoked, s.certsRevokedAt = true, at
+		}
+	}
+	return nil
 }
 
 // SessionByAccess 实现 Store。
