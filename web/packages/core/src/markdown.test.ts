@@ -134,6 +134,8 @@ it('不合法的网址里写了转义：反斜杠不显示，后面的标点按�
   expect(il('http://ip:port/\\*a 和 b*')).toBe('http://ip:port/*a 和 b*')
   expect(il('http://ip:port/\\\\*a*')).toBe('http://ip:port/\\<i>a</i>')
   expect(il('_x http://ip:port/a\\_ y_')).toBe('<i>x http://ip:port/a_ y</i>')
+  expect(il('[管理后台](http://ip:port/user\\_info)')).toBe('[管理后台](http://ip:port/user_info)')
+  expect(parseInline('[文档](https://a.cn/user\\_guide)')).toEqual([{ t: 'a', href: 'https://a.cn/user_guide', c: [{ t: 'text', text: '文档' }] }])
 })
 
 it('粗体里的路径含 **：整句是粗体，路径原样', () => {
