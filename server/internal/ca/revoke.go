@@ -53,8 +53,9 @@ func (s *Service) BumpCRL(ctx context.Context, q *db.Queries, at time.Time) erro
 	return q.BumpCRL(ctx, at)
 }
 
-// CertsRevoked 在吊销提交后调用，让 Run 尽快把新列表推给在线终端。
+// CertsRevoked 在吊销提交后调用，让 Run 尽快把新列表推给在线终端，并从地址表里去掉。
 func (s *Service) CertsRevoked() {
+	s.peersChanged()
 	select {
 	case s.crlDirty <- struct{}{}:
 	default: // 已经有一次在等，会带上这次的变化
@@ -110,7 +111,7 @@ func (s *Service) onlineP2P() []gateway.Identity {
 	return out
 }
 
-// Connected 在终端认证成功后调用：记下参与降级的终端上报的地址，给它推吊销列表。出错只记日志，不影响连接。
+// Connected 在终端认证成功后调用：记下参与降级的终端上报的地址，给它推吊销列表和全量地址表。出错只记日志，不影响连接。
 func (s *Service) Connected(ctx context.Context, id gateway.Identity, req protocol.WSAuthRequest) {
 	if s.Allow(id.Platform) != nil {
 		return
@@ -121,6 +122,9 @@ func (s *Service) Connected(ctx context.Context, id gateway.Identity, req protoc
 	}
 	if err := s.q.SetDeviceP2P(ctx, db.SetDeviceP2PParams{LanAddrs: addrs, P2pPort: uint16(port), UpdatedAt: s.now().UTC(), ID: id.DeviceID}); err != nil {
 		s.log.WarnContext(ctx, "记录终端的局域网地址失败", "device_id", id.DeviceID, "err", err)
+	}
+	if s.peers != nil {
+		s.peers.connected(id)
 	}
 	l, err := s.CRL(ctx)
 	if err != nil {
@@ -149,10 +153,15 @@ func lanAddrs(in []string) json.RawMessage {
 	return b
 }
 
-// Run 把吊销列表的变化推给在线的参与降级的终端，直到 ctx 结束。没有生成证书时直接返回。
+// Run 把吊销列表和地址表的变化推给在线的参与降级的终端，直到 ctx 结束。没有生成证书时直接返回。
 func (s *Service) Run(ctx context.Context) {
 	if s.a == nil {
 		return
+	}
+	if s.peers != nil {
+		done := make(chan struct{})
+		go func() { s.peers.run(ctx); close(done) }()
+		defer func() { <-done }()
 	}
 	t := time.NewTicker(crlCheck)
 	defer t.Stop()

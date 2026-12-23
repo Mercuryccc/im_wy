@@ -165,9 +165,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 			slog.Warn("没有设置 IM_GOTENBERG_URL（Gotenberg 地址），Office 文件不能预览")
 		}
 		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg)})
-		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online,
+		// 证书模块按组织算地址表的范围，组织有变化又要通知它，所以 orgSvc 后填。
+		var orgSvc *org.Service
+		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw,
+			Org: func(ctx context.Context) (*org.Snapshot, error) { return orgSvc.Snapshot(ctx) }})
+		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
-		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw})
 		go caSvc.Run(ctx)
 		login.OnConnected = caSvc.Connected
 		authStore := auth.NewMySQLStore(db)
@@ -188,7 +191,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc})
+			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged})
 		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
@@ -272,6 +275,15 @@ func serve(ctx context.Context, cfg config.Config) error {
 		err = errors.Join(err, gw.Shutdown(shutdownCtx))
 	}
 	return err
+}
+
+// orgNotifiers 把组织变化通知给几个模块。
+type orgNotifiers []org.Notifier
+
+func (l orgNotifiers) OrgChanged(ctx context.Context) {
+	for _, n := range l {
+		n.OrgChanged(ctx)
+	}
 }
 
 func openDB(ctx context.Context, cfg config.Config) (*sql.DB, error) {
