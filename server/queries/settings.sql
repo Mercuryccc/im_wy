@@ -3,6 +3,9 @@ SELECT value
 FROM settings
 WHERE name = ?;
 
+-- name: SettingUpdated :one
+SELECT updated_at FROM settings WHERE name = ?;
+
 -- name: LockSetting :one
 -- 在事务里读出并锁住一组设置，同时保存的两次修改因此依次进行，日志里的旧值才准。
 SELECT value

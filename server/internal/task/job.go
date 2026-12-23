@@ -28,8 +28,9 @@ type Job struct {
 	Label string
 	// At 是每天运行的时间（服务器本地时间，"01:00"）；为空表示不定时，只由手动或 imctl 触发。
 	At string
-	// Enabled 返回当前是否运行（例如保留期没开启时不运行）；为空表示总是运行。只影响定时触发。
-	Enabled func(ctx context.Context) (bool, error)
+	// Enabled 返回定在 due 的这一次要不要运行（例如保留期没开启时不运行）；为空表示总是运行。只影响定时触发。
+	// 错过的定时会补跑，所以 due 可能是几小时以前。
+	Enabled func(ctx context.Context, due time.Time) (bool, error)
 	// Run 执行一次。返回错误时运行记录为 failed；Result.Partial 为 true 时为 partial。
 	Run func(ctx context.Context, r *JobRun) (Result, error)
 }

@@ -108,7 +108,7 @@ func TestScheduledJobs(t *testing.T) {
 		}
 		return Result{Summary: "完成", Stats: map[string]any{"n": 3}}, nil
 	}})
-	reg.AddJob(Job{Kind: "t_off", At: "01:00", Enabled: func(context.Context) (bool, error) { return false, nil },
+	reg.AddJob(Job{Kind: "t_off", At: "01:00", Enabled: func(context.Context, time.Time) (bool, error) { return false, nil },
 		Run: func(context.Context, *JobRun) (Result, error) { return Result{}, nil }})
 	reg.AddJob(Job{Kind: "t_fail", At: "02:00", Run: func(context.Context, *JobRun) (Result, error) {
 		fail.Add(1)
