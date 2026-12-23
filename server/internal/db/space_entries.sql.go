@@ -12,6 +12,25 @@ import (
 	"time"
 )
 
+const deleteSharesOf = `-- name: DeleteSharesOf :exec
+DELETE FROM space_shares WHERE entry_id IN (/*SLICE:entry_ids*/?)
+`
+
+func (q *Queries) DeleteSharesOf(ctx context.Context, entryIds []int64) error {
+	query := deleteSharesOf
+	var queryParams []interface{}
+	if len(entryIds) > 0 {
+		for _, v := range entryIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:entry_ids*/?", strings.Repeat(",?", len(entryIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:entry_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
 const getSpaceEntry = `-- name: GetSpaceEntry :one
 
 SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries WHERE id = ? AND space_id = ?
@@ -264,6 +283,48 @@ func (q *Queries) SharesInSpace(ctx context.Context, spaceID int64) ([]SharesInS
 	var items []SharesInSpaceRow
 	for rows.Next() {
 		var i SharesInSpaceRow
+		if err := rows.Scan(&i.EntryID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sharesUnder = `-- name: SharesUnder :many
+SELECT s.entry_id, s.user_id
+FROM space_shares s
+JOIN space_entries e ON e.id = s.entry_id
+WHERE s.space_id = ? AND (s.entry_id = ? OR e.path LIKE ?)
+`
+
+type SharesUnderParams struct {
+	SpaceID int64
+	EntryID int64
+	Under   string
+}
+
+type SharesUnderRow struct {
+	EntryID int64
+	UserID  int64
+}
+
+// 目录 entry_id 和它的下级（路径符合 under）的共享。
+func (q *Queries) SharesUnder(ctx context.Context, arg SharesUnderParams) ([]SharesUnderRow, error) {
+	rows, err := q.db.QueryContext(ctx, sharesUnder, arg.SpaceID, arg.EntryID, arg.Under)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SharesUnderRow
+	for rows.Next() {
+		var i SharesUnderRow
 		if err := rows.Scan(&i.EntryID, &i.UserID); err != nil {
 			return nil, err
 		}
@@ -563,5 +624,45 @@ type TouchSpaceEntryParams struct {
 
 func (q *Queries) TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error {
 	_, err := q.db.ExecContext(ctx, touchSpaceEntry, arg.UpdatedBy, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const trashSpaceEntry = `-- name: TrashSpaceEntry :exec
+UPDATE space_entries
+SET trash_id = id, name_key = NULL, deleted_at = ?, deleted_by = ?, original_path = ?
+WHERE id = ?
+`
+
+type TrashSpaceEntryParams struct {
+	DeletedAt    sql.NullTime
+	DeletedBy    sql.NullInt64
+	OriginalPath sql.NullString
+	ID           int64
+}
+
+func (q *Queries) TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error {
+	_, err := q.db.ExecContext(ctx, trashSpaceEntry,
+		arg.DeletedAt,
+		arg.DeletedBy,
+		arg.OriginalPath,
+		arg.ID,
+	)
+	return err
+}
+
+const trashSpaceSubtree = `-- name: TrashSpaceSubtree :exec
+UPDATE space_entries SET trash_id = ?
+WHERE space_id = ? AND path LIKE ? AND trash_id IS NULL
+`
+
+type TrashSpaceSubtreeParams struct {
+	TrashID sql.NullInt64
+	SpaceID int64
+	Under   string
+}
+
+// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。
+func (q *Queries) TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error {
+	_, err := q.db.ExecContext(ctx, trashSpaceSubtree, arg.TrashID, arg.SpaceID, arg.Under)
 	return err
 }

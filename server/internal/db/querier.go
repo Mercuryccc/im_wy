@@ -38,6 +38,7 @@ type Querier interface {
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
+	DeleteSharesOf(ctx context.Context, entryIds []int64) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
@@ -231,6 +232,8 @@ type Querier interface {
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
 	SharesInSpace(ctx context.Context, spaceID int64) ([]SharesInSpaceRow, error)
+	// 目录 entry_id 和它的下级（路径符合 under）的共享。
+	SharesUnder(ctx context.Context, arg SharesUnderParams) ([]SharesUnderRow, error)
 	// 目录的直接下级，不含回收站里的。
 	SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([]SpaceEntry, error)
 	// 路径符合 under的目录里最深的层级（根目录下为 1）；没有时为 0。
@@ -249,6 +252,9 @@ type Querier interface {
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error
+	TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error
+	// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。
+	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
