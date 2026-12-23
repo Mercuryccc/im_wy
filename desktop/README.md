@@ -40,4 +40,10 @@ cd desktop/src-tauri && cargo run
 
 1. `identifier`（现为 `cn.imwy.desktop`）和 `productName`（现为 IMWorkbench）：以技术设计「桌面端要点」为准，该文档暂未入库。
 2. 窗口标题「IM 工作台」和图标为占位；文案照原型（Desktop 界面），正式图标和品牌色以设计规范第 2 版为准。
-3. `app.security.csp` 现为 null；严格 CSP 在 A-18 安全加固时统一收紧。
+
+## 连接哪台服务器
+
+- 开发时页面来自 Vite（`devUrl`），接口由 Vite 代理到本机服务端，不用配置。
+- 正式构建从注册表 `HKLM\Software\IMWorkbench` 的 `ServerUrl` 读服务器地址（由安装包写入），没有时用编译时的环境变量 `IM_SERVER_URL`。格式是 `https://主机[:端口]`，只有本机可以用 `http`。
+- 页面的安全策略（`tauri.conf.json` 的 `csp`）只允许连自己和这台服务器（`src/plugins/server.rs`）。
+- 版本号写在 `Cargo.toml`、`tauri.conf.json` 和 `web/apps/client/package.json`，三处要一起改，`tests/server_test.rs` 会检查。

@@ -4,6 +4,8 @@
  */
 import { computed, ref, watch } from 'vue'
 import { avatarColorVar, avatarInitial } from '@im/ui'
+import { im } from '../client'
+import { serverHost } from '../pages/server'
 import { invoke, listen } from './bridge'
 import { prefs, quietNow, savePrefs } from '../im/prefs'
 import { connection, connectionLabel, me, meProfile, totalUnread, view } from '../im/session'
@@ -85,7 +87,7 @@ export function installTray(): void {
       name: connection.value === 'anonymous' ? '' : (meProfile.value?.display_name ?? me.value?.display_name ?? ''),
       online: connection.value === 'online' || connection.value === 'resyncing',
       connectionText: connectionLabel.value,
-      host: location.host || '本机',
+      host: serverHost(im) || '本机',
       quiet: quietNow(new Date(now.value)),
       dndUntil: prefs.dndUntil,
       now: now.value,

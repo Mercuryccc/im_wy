@@ -70,6 +70,8 @@ const DEVICE_PLATFORM = { browser: 'web', tauri: 'windows' } as const
 export interface CreateClientOptions {
   runtime?: Runtime
   clientVersion: string
+  /** 服务器地址（桌面端由安装包配置，如 https://im.local）；不给时用页面的来源。 */
+  serverUrl?: string
   api?: AuthApi
   /** 测试注入。 */
   fetcher?: FetchLike
@@ -193,8 +195,9 @@ export function createClient(options: CreateClientOptions): ImClient {
   const roles: AuthRole[] = []
 
   const getToken = (): string | undefined => accessToken
-  const rest = new RestClient({ fetcher: options.fetcher, getToken })
-  const api = options.api ?? new AuthApi({ fetcher: options.fetcher, getToken })
+  const base = `${options.serverUrl?.replace(/\/+$/, '') ?? ''}/api/v1`
+  const rest = new RestClient({ base, fetcher: options.fetcher, getToken })
+  const api = options.api ?? new AuthApi({ base: `${base}/auth`, fetcher: options.fetcher, getToken })
 
   const stateEvents = emitter<ImState>()
   let stateValue: ImState = 'anonymous'
@@ -444,6 +447,7 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   function wsUrl(): string {
     if (options.wsUrl) return options.wsUrl()
+    if (options.serverUrl) return rest.resolveUrl('/ws').replace(/^http/i, 'ws')
     const protocol = typeof location !== 'undefined' && location.protocol === 'https:' ? 'wss' : 'ws'
     return `${protocol}://${typeof location !== 'undefined' ? location.host : '127.0.0.1:8080'}/ws`
   }

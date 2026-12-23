@@ -44,6 +44,32 @@ describe('登录与连接', () => {
     expect(Math.abs(client.serverNow() - (localNow - 60_000))).toBeLessThan(2000)
   })
 
+  it('桌面端配置了服务器地址：接口和长连接都连它，不带 Cookie', async () => {
+    const urls: string[] = []
+    const credentials: unknown[] = []
+    const ws: string[] = []
+    const client = createClient({
+      clientVersion: '0.1.0',
+      serverUrl: 'https://im.local:8443/',
+      fetcher: async (input, init) => {
+        urls.push(String(input))
+        credentials.push(init?.credentials)
+        return Response.json(String(input).endsWith('/login') ? loginOkBody() : { items: [] })
+      },
+      socketFactory: (url) => {
+        ws.push(url)
+        return mockSocketFactory(url)
+      },
+    })
+    await client.login('IT0021', 'Test1234')
+    await client.convs.members(1)
+    expect(urls[0]).toBe('https://im.local:8443/api/v1/auth/login')
+    expect(urls.at(-1)).toBe('https://im.local:8443/api/v1/convs/1/members')
+    expect(new Set(credentials)).toEqual(new Set(['omit']))
+    expect(ws).toEqual(['wss://im.local:8443/ws'])
+    expect(client.rest.resolveUrl('/readyz')).toBe('https://im.local:8443/readyz')
+  })
+
   it('密码错误抛 ApiError 并带剩余次数', async () => {
     vi.stubGlobal('fetch', mockFetch({
       '/api/v1/auth/login': { status: 401, body: { err: { code: 'wrong_password', msg: '密码错误，还可尝试 2 次', details: { remaining_attempts: 2 } } } },

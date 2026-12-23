@@ -34,6 +34,7 @@ import { policyText } from '../im/password-policy'
 import { inDndNow, prefs, savePrefs } from '../im/prefs'
 import { browserNotifyPermission, requestBrowserNotify } from '../im/system-notify'
 import { toast } from '../im/notify'
+import { serverHost } from '../pages/server'
 import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection, uploadMyAvatar } from '../im/session'
 import type { SettingsSection } from './SettingsNav.vue'
 import ThemeMini from './ThemeMini.vue'
@@ -336,7 +337,7 @@ function setSendKey(value: 'enter' | 'ctrl-enter'): void {
 
 // ---- 关于 ----
 
-const serverLine = computed(() => `${location.host || '本机'} · ${connectionLabel.value}`)
+const serverLine = computed(() => `${serverHost(im) || '本机'} · ${connectionLabel.value}`)
 const serverTone = computed(() => (connection.value === 'online' || connection.value === 'resyncing' ? 's-ok' : connection.value === 'degraded' || connection.value === 'upgrade-required' ? 's-bad' : 's-warn'))
 
 </script>
@@ -897,7 +898,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
             <AppLogo :size="48" />
             <span class="pfn">
               <b>局域网聊天工作台</b>
-              <span class="num">浏览器端 · 版本 {{ APP_VERSION }}</span>
+              <span class="num">{{ isDesktop() ? '桌面端' : '浏览器端' }} · 版本 {{ APP_VERSION }}</span>
             </span>
           </section>
           <section class="card sl">
