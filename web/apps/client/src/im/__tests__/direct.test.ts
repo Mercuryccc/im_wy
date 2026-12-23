@@ -51,9 +51,11 @@ vi.stubGlobal('history', { replaceState: () => undefined, pushState: () => undef
 
 const session = await import('../session')
 const direct = await import('../direct')
+const { dismissToast, toasts } = await import('../notify')
 const { systemNotify } = await import('../system-notify')
 const { directSender, sendFiles, transferPanelOpen, uploads } = await import('../transfers')
 
+const clearToasts = () => [...toasts.value].forEach((t) => dismissToast(t.id))
 const settle = () => new Promise((r) => setTimeout(r, 30))
 
 const message = (id: string, extra: Partial<StoredMessage> = {}): StoredMessage =>
@@ -204,7 +206,40 @@ describe('降级直连的界面接线', () => {
     fail()
     await opened
     await settle()
+    expect(toasts.value.at(-1)?.text).toBe('最新的消息没有取到，再点一次这个会话重试')
     expect([pulls, session.activeMembers.value.length, session.activeReads.value.length]).toEqual([1, 1, 1])
     expect(session.activeMessages.value.map((x) => x.id)).toEqual(['here'])
+  })
+
+  it('从通讯录发起单聊时消息没取到：有提示，成员照样加载；再点一次重新拉；跳转的目标没取到时不留着', async () => {
+    const conv = { id: 10, type: 'direct', status: 'active', max_seq: 2, joined_seq: 0, peer_user: { id: 17, display_name: '张伟' } }
+    let broken = true
+    h.own.wsRequest = async (t: string) => {
+      if (t !== 'sync.msgs') return {}
+      if (broken) throw new Error('服务器忙')
+      return { items: [message('a', { conv_id: 10, seq: 1 }), message('b', { conv_id: 10, seq: 2 })], has_more: false }
+    }
+    h.own.convs = {
+      get: async () => conv,
+      direct: async () => conv,
+      history: async () => ({ items: [], has_more: false }),
+      members: async () => ({ items: [{ user: { id: 17, display_name: '张伟' }, role: 'member' }] }),
+      reads: async () => ({ items: [] }),
+    }
+    clearToasts()
+    await session.openDirect(17)
+    await settle()
+    expect([session.activeMessages.value.length, session.activeMembers.value.length]).toEqual([0, 1])
+    expect(toasts.value.map((x) => x.text)).toEqual(['消息没有取到，再点一次这个会话重试'])
+    await session.locateMessage(10, 2, 'b')
+    expect(session.locateTarget.value).toBeUndefined()
+    broken = false
+    await session.openConversation(10)
+    expect(session.activeMessages.value.map((x) => x.id)).toEqual(['a', 'b'])
+    clearToasts()
+    await session.locateMessage(10, 2, 'b')
+    expect(session.locateTarget.value).toEqual({ key: 'b', seq: 2 })
+    await session.locateMessage(10, undefined, 'gone')
+    expect([session.locateTarget.value, toasts.value.map((x) => x.text)]).toEqual([undefined, ['没有找到这条消息']])
   })
 })

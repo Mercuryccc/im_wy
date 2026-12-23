@@ -10,12 +10,12 @@ const m = (conv: number, seq: number, at: number, origin = 'online'): StoredMess
 
 function setup() {
   const msgs = new Map<number, StoredMessage[]>()
-  const s = { state: 'online', pulls: [] as number[], syncs: 0, sent: [] as string[], convs: undefined as (() => unknown) | undefined, fail: undefined as ((conv: number) => boolean | Promise<boolean>) | undefined }
+  const s = { state: 'online', pulls: [] as number[], syncs: 0, sent: [] as string[], hold: undefined as (() => Promise<void>) | undefined, convs: undefined as (() => unknown) | undefined, fail: undefined as ((conv: number) => boolean | Promise<boolean>) | undefined }
   const push = new Set<(f: Frame) => void>()
   const states = new Set<(v: string) => void>()
   const snapshot = (id: number): StoredConversation => {
     const list = msgs.get(id)!
-    return { id, type: 'group', max_seq: list.at(-1)!.seq!, joined_seq: 0, unread: 0, read_seq: list.at(-1)!.seq!, last_msg: list.at(-1) } as StoredConversation
+    return { id, type: 'group', max_seq: list.at(-1)?.seq ?? 0, joined_seq: 0, unread: 0, read_seq: list.at(-1)?.seq ?? 0, last_msg: list.at(-1) } as StoredConversation
   }
   const wsRequest = async (t: string, d: { conv_id: number; after_seq: number; limit: number; id: string }): Promise<unknown> => {
     if (t === 'sync.convs') {
@@ -29,6 +29,7 @@ function setup() {
       const msg = { ...m(d.conv_id, seq, 9_000 + seq), id: d.id, sender_id: 9 }
       list.push(msg)
       s.sent.push(d.id)
+      await s.hold?.()
       return msg
     }
     if (t !== 'sync.msgs') return {}
@@ -57,9 +58,10 @@ function setup() {
   /** 在线时来了一条：服务端存下并推送。 */
   const arrive = (msg: StoredMessage) => {
     msgs.get(msg.conv_id)!.push(msg)
-    for (const cb of push) cb({ t: 'msg.push', d: msg } as Frame)
+    emit({ t: 'msg.push', d: msg } as Frame)
   }
-  return { s, msgs, store, engine, go, last, arrive, snapshot }
+  const emit = (f: Frame) => push.forEach((cb) => cb(f))
+  return { emit, s, msgs, store, engine, go, last, arrive, snapshot }
 }
 
 /** 桌面端的本地库：一把锁，每次读写都要排队等 ms 毫秒。 */
@@ -404,6 +406,171 @@ describe('没在本机打开过的大群', () => {
     void o.engine.openConversation(1)
     await run(60_000)
     expect(await range(o)).toEqual({ from: 101, to: 800, whole: true })
+  })
+})
+
+describe('对账收尾时移除会话', () => {
+  /** 3 号从列表移除过，本机还留着，服务端不再返回它，直到来了新消息。 */
+  const hidden = async (n: number, wait: number) => {
+    const o = setup()
+    for (let id = 1; id <= n; id += 1) o.msgs.set(id, [m(id, 1, 100)])
+    o.s.convs = async () => {
+      const items = [...o.msgs.keys()].map(o.snapshot).filter((c) => c.id !== 3 || c.max_seq > 1)
+      await new Promise((r) => setTimeout(r, wait))
+      return { items }
+    }
+    await o.store.putConversation({ ...o.snapshot(3), hidden_seq: 1 })
+    o.engine.start()
+    await run(1_000)
+    await o.store.putConversation({ ...o.snapshot(3), hidden_seq: 1 })
+    await o.store.setLocalMaxSeq(3, 1)
+    return o
+  }
+  const listed = async (o: ReturnType<typeof setup>, id: number) => {
+    const list = o.engine.listConversations()
+    await run(10)
+    return (await list).some((c) => c.id === id)
+  }
+
+  it('响应在路上时，第一次来消息的单聊：不会被移除', async () => {
+    for (let at = 0; at <= 120; at += 10) {
+      const o = await hidden(20, 100)
+      o.go('reconnecting')
+      o.go('online')
+      await run(at)
+      o.msgs.set(99, [])
+      o.arrive(m(99, 1, 300))
+      await run(10_000)
+      expect([at, await listed(o, 99)]).toEqual([at, true])
+      o.engine.stop()
+    }
+  })
+
+  it('写对账结果时，从列表移除过的会话来了新消息：照常重新出现', async () => {
+    for (let at = 0; at <= 300; at += 12) {
+      const o = await hidden(20, 20)
+      slow(o.store, 1)
+      o.go('reconnecting')
+      o.go('online')
+      await run(at)
+      o.arrive(m(3, 2, 300))
+      await run(10_000)
+      expect([at, await listed(o, 3)]).toEqual([at, true])
+      o.engine.stop()
+    }
+  })
+
+  it('断线时给新建的单聊、移除过的会话发一条：发出去以后在列表里', async () => {
+    for (const id of [3, 50]) {
+      const o = await hidden(5, 20)
+      if (id === 50) {
+        o.msgs.set(50, [])
+        await o.engine.putConversation({ id: 50, type: 'direct', max_seq: 0, joined_seq: 0, unread: 0 } as StoredConversation)
+        const known = o.s.convs!
+        o.s.convs = async () => ({ items: ((await known()) as { items: StoredConversation[] }).items.filter((c) => c.max_seq > 0) })
+      }
+      o.go('reconnecting')
+      await o.engine.sendMessage(id, 'text', { text: '在路上' })
+      o.go('online')
+      await run(10_000)
+      expect([id, o.s.sent.length, await listed(o, id)]).toEqual([id, 1, true])
+      o.engine.stop()
+    }
+  })
+})
+
+describe('几次补拉重叠', () => {
+  it('先入库序号大、时间早的补传消息，再入库序号小、时间晚的在线消息：最后一条是后者', async () => {
+    const o = setup()
+    o.msgs.set(1, [m(1, 1, 100)])
+    o.engine.start()
+    await run()
+    await o.engine.openConversation(1)
+    const first = o.engine.catchUp.bind(o.engine)
+    o.msgs.get(1)!.push(m(1, 2, 200), m(1, 3, 50, 'p2p'))
+    // 第 3 条先到、第 2 条后到：前一条正在补拉，推送绕过了它
+    const store = o.engine as unknown as { applyMessage(x: StoredMessage): Promise<void> }
+    await store.applyMessage(m(1, 3, 50, 'p2p'))
+    await store.applyMessage(m(1, 2, 200))
+    await first(1)
+    expect(await o.last(1)).toBe('c1-2')
+  })
+
+  it('补拉的响应在撤回之前生成、撤回之后才入库；历史也一样：不写回原文', async () => {
+    const o = setup()
+    const orig = { ...m(1, 2, 200), content: { text: '原文' } }
+    o.msgs.set(1, [m(1, 1, 100), orig])
+    o.engine.start()
+    await run()
+    await o.engine.openConversation(1)
+    const recall = { ...m(1, 3, 300), kind: 'system', sender_kind: 'system', content: { event: 'recall', msg_id: orig.id, actor_kind: 'user', actor_id: 17 } } as StoredMessage
+    o.arrive(recall)
+    await run()
+    const now = async () => {
+      const x = await o.store.getMessage(1, orig.id)
+      return [x?.content, x?.recalled?.by]
+    }
+    expect(await now()).toEqual([undefined, 17])
+    await (o.engine as unknown as { applyMessage(x: StoredMessage): Promise<void> }).applyMessage(orig)
+    expect(await now()).toEqual([undefined, 17])
+    await o.engine.putHistory([orig])
+    expect(await now()).toEqual([undefined, 17])
+  })
+
+  it('手机上已经读完，积压的消息才入库：不再加未读', async () => {
+    const o = setup()
+    o.msgs.set(1, [m(1, 1, 100)])
+    o.engine.start()
+    await run()
+    await o.engine.openConversation(1)
+    await o.engine.closeConversation()
+    slow(o.store, 1)
+    for (let i = 2; i <= 40; i += 1) o.arrive(m(1, i, 100 + i))
+    o.emit({ t: 'read.push', d: { conv_id: 1, self: { read_seq: 40, unread: 0 } } } as unknown as Frame)
+    await run(20_000)
+    const got = o.store.getConversation(1)
+    await run(5)
+    expect(await got).toMatchObject({ max_seq: 40, unread: 0 })
+    o.arrive(m(1, 41, 200))
+    await run(100)
+    const next = o.store.getConversation(1)
+    await run(5)
+    expect(await next).toMatchObject({ max_seq: 41, unread: 1 })
+  })
+
+  it('连着发两条，第一条先得到响应：最后一条仍是第二条', async () => {
+    const o = setup()
+    o.msgs.set(1, [m(1, 1, 100)])
+    o.engine.start()
+    await run()
+    await o.engine.openConversation(1)
+    let answer = (): void => undefined
+    o.s.hold = () => new Promise<void>((r) => (answer = r))
+    await o.engine.sendMessage(1, 'text', { text: '第一条' })
+    const id = await o.engine.sendMessage(1, 'text', { text: '第二条' })
+    await run()
+    answer()
+    await run()
+    expect([o.s.sent.length, await o.last(1)]).toEqual([2, id])
+  })
+
+  it('本机的钟快，等响应时别人又发了：换成服务端的时间以后，最后一条是别人那条', async () => {
+    const o = setup()
+    o.msgs.set(1, [m(1, 1, 100)])
+    o.engine.start()
+    await run()
+    await o.engine.openConversation(1)
+    let answer = (): void => undefined
+    o.s.hold = () => new Promise<void>((r) => (answer = r))
+    const id = await o.engine.sendMessage(1, 'text', { text: '我的' })
+    await run()
+    o.arrive(m(1, 3, 20_000))
+    await run()
+    answer()
+    await run()
+    expect((await o.store.getMessage(1, id))?.local).toBeUndefined()
+    expect(await o.last(1)).toBe('c1-3')
+    expect((await o.store.listMessages(1)).map((x) => x.seq)).toEqual([1, 2, 3])
   })
 })
 
