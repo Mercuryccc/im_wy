@@ -1,0 +1,149 @@
+<script setup lang="ts">
+/** 通讯录可见性规则（原型 AdminVisibility）：默认全员可见，这里维护例外；只有系统管理员能进。 */
+import type { AdminVisibilityRule } from '@im/protocol'
+import { computed, onMounted, ref } from 'vue'
+import { deleteRule, listRules, updateRule } from '../../api/visibility'
+import MenuIcon from '../../components/MenuIcon.vue'
+import { AdminCard, AdminPage, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
+import { kindOf, ruleEffect, ruleObject } from './rules'
+
+const rules = ref<AdminVisibilityRule[]>([])
+const loading = ref(false)
+/** 正在处理的规则。 */
+const busy = ref(0)
+
+const summary = computed(() => (rules.value.length ? `${rules.value.length} 条，${rules.value.filter((r) => r.enabled).length} 条启用` : '没有例外规则'))
+const columns: ColumnDef[] = [
+  { prop: 'kind', label: '类型', width: 148, slot: true },
+  { prop: 'object', label: '对象', width: 300, slot: true },
+  { prop: 'effect', label: '效果', minWidth: 280, slot: true },
+  { prop: 'enabled', label: '状态', width: 120, slot: true },
+  { prop: 'ops', label: '操作', width: 184, align: 'right', slot: true, tooltip: false },
+]
+
+async function load(): Promise<void> {
+  loading.value = true
+  try {
+    rules.value = await listRules()
+  } catch (e) {
+    failResult(e)
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+
+async function run(r: AdminVisibilityRule, work: () => Promise<unknown>, done: string): Promise<void> {
+  busy.value = r.id
+  try {
+    await work()
+    okResult(done)
+  } catch (e) {
+    failResult(e)
+  } finally {
+    busy.value = 0
+  }
+  await load() // 出错也重新取：可能别人刚改过、删过
+}
+
+/** 停用和删除都会让藏起来的人和部门重新出现，先确认。 */
+async function stop(r: AdminVisibilityRule, remove: boolean): Promise<void> {
+  const verb = remove ? '删除' : '停用'
+  const ok = await confirmDanger(`${verb}后立即失效：${kindOf(r).label} · ${ruleObject(r)} 不再生效，相关人员恢复全员可见。`, {
+    title: `${verb}规则`,
+    detail: remove ? '删除后不能恢复，要用时重新新增。该操作会写入操作日志。' : '以后可以再启用。该操作会写入操作日志。',
+    confirmText: `${verb}规则`,
+  })
+  if (ok) await run(r, () => (remove ? deleteRule(r.id) : updateRule(r.id, { enabled: false })), `规则已${verb}`)
+}
+const start = (r: AdminVisibilityRule): Promise<void> => run(r, () => updateRule(r.id, { enabled: true }), '规则已启用，1 分钟内在各终端生效')
+</script>
+
+<template>
+  <AdminPage
+    title="通讯录可见性规则"
+    desc="默认全员可见。下面的规则是例外，用来隔离部门或隐藏指定人员。"
+  >
+    <AdminCard padded>
+      <div class="default">
+        <span class="icon"><MenuIcon
+          name="users"
+          :size="20"
+        /></span>
+        <div class="text">
+          <b>默认：全员可见</b>
+          <span>任何人都能在通讯录里搜索到任何人，并直接发起单聊。</span>
+          <span>同在一个群里时，群消息不受这些规则影响；从群成员列表发起单聊时，仍按规则判断。</span>
+        </div>
+        <StatusTag
+          kind="ok"
+          text="生效中"
+        />
+      </div>
+    </AdminCard>
+
+    <AdminCard
+      title="例外规则"
+      :sub="summary"
+    >
+      <template #head>
+        <span class="tip"><MenuIcon
+          name="info"
+          :size="14"
+        />修改后 1 分钟内在各终端生效，并写入操作日志</span>
+      </template>
+      <AdminTable
+        :columns="columns"
+        :rows="rules"
+        :loading="loading"
+        empty-text="没有例外规则，所有人互相可见。需要隔离部门或隐藏人员时，在下方新增规则。"
+      >
+        <template #cell-kind="{ row }">
+          <span class="kind"><MenuIcon
+            :name="kindOf(row).icon"
+            :size="16"
+          />{{ kindOf(row).label }}</span>
+        </template>
+        <template #cell-object="{ row }">
+          <b class="object">{{ ruleObject(row) }}</b>
+        </template>
+        <template #cell-effect="{ row }">
+          <span class="soft">{{ ruleEffect(row) }}</span>
+        </template>
+        <template #cell-enabled="{ row }">
+          <StatusTag v-bind="row.enabled ? { kind: 'ok', text: '启用' } : { kind: 'neutral', text: '已停用' }" />
+        </template>
+        <template #cell-ops="{ row }">
+          <el-button
+            link
+            type="primary"
+            :disabled="!!busy"
+            @click="row.enabled ? stop(row, false) : start(row)"
+          >
+            {{ row.enabled ? '停用' : '启用' }}
+          </el-button>
+          <el-button
+            link
+            type="danger"
+            :disabled="!!busy"
+            @click="stop(row, true)"
+          >
+            删除
+          </el-button>
+        </template>
+      </AdminTable>
+    </AdminCard>
+  </AdminPage>
+</template>
+
+<style scoped>
+.default { display: flex; align-items: flex-start; gap: 16px; }
+.icon { flex: none; width: 40px; height: 40px; border-radius: var(--r-ctl-sm); background: var(--gs); color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; }
+.text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 20px; color: var(--ink2); }
+.text b { margin-bottom: 2px; font-size: 15px; line-height: 22px; font-weight: 500; color: var(--ink); }
+.tip { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+.kind { display: inline-flex; align-items: center; gap: 8px; }
+.kind svg { color: var(--ink3); }
+.object { font-weight: 500; }
+.soft { color: var(--ink2); }
+</style>
