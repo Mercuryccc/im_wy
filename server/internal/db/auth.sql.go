@@ -354,6 +354,44 @@ func (q *Queries) ListActiveSessions(ctx context.Context, arg ListActiveSessions
 	return items, nil
 }
 
+const listBuiltinRevokedDevices = `-- name: ListBuiltinRevokedDevices :many
+SELECT DISTINCT s.device_id
+FROM users u
+JOIN sessions s ON s.user_id = u.id
+WHERE u.username = 'admin' AND u.source = 'builtin' AND s.revoked_at >= ? AND s.revoke_reason = ?
+  AND NOT EXISTS (SELECT 1 FROM sessions n WHERE n.device_id = s.device_id AND n.revoked_at IS NULL AND n.expires_at > ?)
+`
+
+type ListBuiltinRevokedDevicesParams struct {
+	RevokedAt    sql.NullTime
+	RevokeReason sql.NullString
+	ExpiresAt    time.Time
+}
+
+// 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
+func (q *Queries) ListBuiltinRevokedDevices(ctx context.Context, arg ListBuiltinRevokedDevicesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listBuiltinRevokedDevices, arg.RevokedAt, arg.RevokeReason, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var device_id string
+		if err := rows.Scan(&device_id); err != nil {
+			return nil, err
+		}
+		items = append(items, device_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserRoles = `-- name: ListUserRoles :many
 SELECT role, dept_id
 FROM user_roles

@@ -182,3 +182,22 @@ func TestBuiltinAdminTaken(t *testing.T) {
 		t.Errorf("改了 %d 处，%v", n, err)
 	}
 }
+
+// 完整走一遍命令：读环境变量、检查迁移、输出到字符设备（空设备代替终端）。
+func TestAdminCommand(t *testing.T) {
+	conn, dsn := mysqltest.NewDSN(t)
+	t.Setenv("IM_MYSQL_DSN", dsn)
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	for _, sub := range []string{"create", "reset-password"} {
+		if err := adminCmd(context.Background(), []string{sub}, null); err != nil {
+			t.Errorf("%s：%v", sub, err)
+		}
+	}
+	if ok, err := (admin.Builtin{DB: conn}).Exists(context.Background()); !ok || err != nil {
+		t.Errorf("Exists = %v, %v", ok, err)
+	}
+}

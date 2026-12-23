@@ -102,6 +102,14 @@ JOIN devices d ON d.id = s.device_id
 WHERE s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
 ORDER BY s.created_at, s.id;
 
+-- name: ListBuiltinRevokedDevices :many
+-- 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
+SELECT DISTINCT s.device_id
+FROM users u
+JOIN sessions s ON s.user_id = u.id
+WHERE u.username = 'admin' AND u.source = 'builtin' AND s.revoked_at >= ? AND s.revoke_reason = ?
+  AND NOT EXISTS (SELECT 1 FROM sessions n WHERE n.device_id = s.device_id AND n.revoked_at IS NULL AND n.expires_at > ?);
+
 -- name: GetRegistrationByUsername :one
 SELECT id, username, display_name, phone, dept_id, title, note, password_hash, status, platform,
        submitted_at, reviewer_id, reviewer_role, reviewed_at, reject_reason
