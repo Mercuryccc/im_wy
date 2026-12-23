@@ -165,6 +165,15 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return p.UserID, p.DeviceID
 		})
 		fileH.SetLimiter(rl)
+		if cfg.DictAddr != "" {
+			dict := &http.Server{Addr: cfg.DictAddr, Handler: search.Dict{Org: orgSvc}, ReadHeaderTimeout: 10 * time.Second}
+			go func() { // 出错不影响服务：Elasticsearch 继续用上一次的词典
+				if err := dict.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+					slog.Error("扩展词典没有启动", "addr", cfg.DictAddr, "err", err)
+				}
+			}()
+			defer func() { _ = dict.Close() }()
+		}
 		searchH := search.NewHandler(search.NewService(db, index, imStore, slog.Default()), authH.RequireLogin(false),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)

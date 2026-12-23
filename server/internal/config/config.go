@@ -39,6 +39,9 @@ type Config struct {
 	ESURL      string
 	ESUser     string
 	ESPassword string
+	// DictAddr 是给 Elasticsearch 的 IK 分词插件拉取扩展词典（部门名和人员姓名）的监听地址，环境变量 IM_DICT_ADDR，如 ":8081"；
+	// 不设置时不提供。没有登录校验，只能监听在容器内网，不能映射到宿主机；镜像里的 IK_DICT_URL 指到这里。
+	DictAddr string
 	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
 	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
 	DataDir string
@@ -72,6 +75,7 @@ func FromEnv() (Config, error) {
 	c.RabbitMQURL = os.Getenv("IM_RABBITMQ_URL")
 	c.ESURL = os.Getenv("IM_ES_URL")
 	c.ESPassword = os.Getenv("IM_ES_PASSWORD")
+	c.DictAddr = os.Getenv("IM_DICT_ADDR")
 	if v := os.Getenv("IM_ES_USER"); v != "" {
 		c.ESUser = v
 	}
