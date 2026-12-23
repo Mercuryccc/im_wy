@@ -11,6 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    setupFiles: [path.resolve(__dirname, 'vitest.setup.ts')],
     include: ['packages/*/src/**/*.test.ts', 'apps/*/src/**/*.test.ts'],
   },
 })
