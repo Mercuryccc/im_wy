@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * 应用外壳：登录 / 注册 / 主界面三选一；浏览器打开 /download 时是下载页，不用登录，也不恢复会话。
+ * 从接入系统跳来（/login?sso_req=…、sso_error=…）时是统一登录页：不管聊天有没有登录都显示，也不恢复聊天的会话。
  * 登录成功或页面刷新后恢复会话 → 启动应用会话（session.start：对账、通讯录、提醒），显示主界面；
  * 退出登录、令牌失效、被踢 → 连接层回到 anonymous，session 自己停下，界面回到登录页。
  */
@@ -12,12 +13,13 @@ import { start } from './im/session'
 import DownloadPage from './pages/DownloadPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import RegisterPage from './pages/RegisterPage.vue'
+import { ssoEntryOf } from './pages/sso'
 import MainShell from './shell/MainShell.vue'
 
 const downloadPage = !isDesktop() && /^\/download\/?$/.test(location.pathname)
 const view = ref<'main' | 'login' | 'register'>('login')
 const registerPrefill = ref<{ username?: string; password?: string; rejectReason?: string }>({})
-const ssoSystem = ref<string | undefined>(new URLSearchParams(location.search).get('sso') ?? undefined)
+const sso = isDesktop() ? undefined : ssoEntryOf(location)
 /** 登录页上方的提示：本设备被管理员远程擦除，或退出时连不上服务器，回到登录页时说明。 */
 const loginNotice = ref<string>()
 im.onWiped((msg) => (loginNotice.value = msg))
@@ -57,7 +59,7 @@ function backToLogin(): void {
 }
 
 onMounted(() => {
-  if (downloadPage) return
+  if (downloadPage || sso) return
   if (signedIn.value) {
     start()
     return
@@ -89,7 +91,7 @@ onMounted(() => {
   <LoginPage
     v-else-if="activeView === 'login'"
     :client="im"
-    :sso-system="ssoSystem"
+    :sso="sso"
     :notice="loginNotice"
     @logged-in="view = 'main'"
     @go-register="goRegister"

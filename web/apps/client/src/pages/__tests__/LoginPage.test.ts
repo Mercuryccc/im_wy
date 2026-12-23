@@ -59,4 +59,40 @@ describe('登录页', () => {
     expect(w.emitted('go-register')).toEqual([[{ username: 'IT0040', password: 'x', rejectReason: '工号不一致' }]])
     w.unmount()
   })
+
+  it('从接入系统跳来：登录只交给统一认证接口，不登录聊天；密码不对留在表单里', async () => {
+    const chat = vi.fn()
+    const sso = {
+      request: async () => ({ status: 'login_required', app: { id: 5, name: '单点登录测试系统' }, protocol: 'oidc', login_hint: 'IT0002' }),
+      login: vi.fn(async () => Promise.reject(new ApiError(401, 'wrong_password', '密码错误，还可尝试 4 次'))),
+      iconUrl: () => undefined,
+    }
+    const w = mount(LoginPage, { props: { client: { ...fakeClient({ login: chat }), sso } as unknown as ImClient, sso: { reqId: 'sr_1' } } })
+    expect(w.find('form').exists()).toBe(false)
+    await flushPromises()
+    expect(w.get('.ssoc').text()).toContain('单点登录测试系统请求用你的账号登录')
+    expect(w.get('button[type=submit]').text()).toBe('登录并返回单点登录测试系统')
+    expect((w.get('#lg-acc').element as HTMLInputElement).value).toBe('IT0002')
+    await w.get('#lg-pw').setValue('x')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(sso.login).toHaveBeenCalledWith('sr_1', 'IT0002', 'x')
+    expect(chat).not.toHaveBeenCalled()
+    expect(w.text()).toContain('密码错误，还可尝试 4 次')
+    expect(w.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('无权访问：只有说明，没有表单', async () => {
+    const sso = {
+      request: async () => ({ status: 'access_denied', app: { id: 5, name: '测试系统' }, protocol: 'oidc', user: { id: 21, display_name: '李娜' } }),
+      iconUrl: () => undefined,
+    }
+    const w = mount(LoginPage, { props: { client: { ...fakeClient(), sso } as unknown as ImClient, sso: { reqId: 'sr_1' } } })
+    await flushPromises()
+    expect(w.get('h2').text()).toBe('无权访问')
+    expect(w.get('[data-test=sso-problem]').text()).toBe('你（李娜）不在测试系统的可登录范围内，请联系信息技术部门开通。')
+    expect(w.find('form').exists()).toBe(false)
+    w.unmount()
+  })
 })
