@@ -209,6 +209,11 @@ func (s *MySQLStore) SetDeviceSeen(ctx context.Context, id string, at time.Time)
 	return s.q.SetDeviceSeen(ctx, db.SetDeviceSeenParams{LastSeenAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
 }
 
+// SetWipeDelivered 实现 Store。
+func (s *MySQLStore) SetWipeDelivered(ctx context.Context, id string, at time.Time) error {
+	return s.q.SetWipeDelivered(ctx, db.SetWipeDeliveredParams{WipeDeliveredAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
+}
+
 // CreateSession 实现 Store。
 func (s *MySQLStore) CreateSession(ctx context.Context, n NewSession) error {
 	return s.q.CreateSession(ctx, db.CreateSessionParams{ID: n.ID, DeviceID: n.DeviceID, UserID: n.UserID,

@@ -42,6 +42,7 @@ type seeder interface {
 	addRole(t *testing.T, userID int64, role string, deptID int64)
 	setUserStatus(t *testing.T, id int64, status string)
 	setWipe(t *testing.T, deviceID string)
+	wipeDelivered(t *testing.T, deviceID string) (at time.Time, ok bool)
 	review(t *testing.T, username, status, reason string, reviewerID int64, role string, at time.Time)
 	sessionExpiry(t *testing.T, deviceID string) time.Time // 该设备最近一次登录的会话的刷新令牌到期时间
 }
@@ -319,6 +320,13 @@ func (s memSeeder) setWipe(_ *testing.T, deviceID string) {
 	s.m.st.devices[deviceID] = d
 }
 
+func (s memSeeder) wipeDelivered(_ *testing.T, deviceID string) (time.Time, bool) {
+	s.m.mu.Lock()
+	defer s.m.mu.Unlock()
+	at, ok := s.m.st.wiped[deviceID]
+	return at, ok
+}
+
 func (s memSeeder) review(t *testing.T, username, status, reason string, reviewerID int64, role string, at time.Time) {
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
@@ -379,6 +387,15 @@ func (s sqlSeeder) setUserStatus(t *testing.T, id int64, status string) {
 
 func (s sqlSeeder) setWipe(t *testing.T, deviceID string) {
 	s.exec(t, `UPDATE devices SET wipe_pending = TRUE WHERE id = ?`, deviceID)
+}
+
+func (s sqlSeeder) wipeDelivered(t *testing.T, deviceID string) (time.Time, bool) {
+	t.Helper()
+	var at sql.NullTime
+	if err := s.db.QueryRowContext(context.Background(), `SELECT wipe_delivered_at FROM devices WHERE id = ?`, deviceID).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at.Time, at.Valid
 }
 
 func (s sqlSeeder) review(t *testing.T, username, status, reason string, reviewerID int64, role string, at time.Time) {

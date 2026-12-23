@@ -206,14 +206,29 @@ func TestWipedDevice(t *testing.T) {
 		e.user("IT0002", "李娜")
 		res := e.login("IT0002", "windows", "")
 		e.seed.setWipe(t, res.DeviceID)
+		if at, ok := e.seed.wipeDelivered(t, res.DeviceID); ok {
+			t.Errorf("还没连上就算送达了：%s", at)
+		}
+		sent := e.clock.Now()
 		rec := e.do("POST", "/api/v1/auth/login", protocol.AuthLoginRequest{Username: "IT0002", Password: testPassword,
 			Device: protocol.AuthLoginDevice{Platform: "windows", ID: res.DeviceID}})
 		err := wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 		if err.Details["device_id"] != res.DeviceID {
 			t.Errorf("details = %v", err.Details)
 		}
+		e.clock.advance(time.Minute)
 		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: res.RefreshToken, DeviceID: res.DeviceID})
 		wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if at, ok := e.seed.wipeDelivered(t, res.DeviceID); !ok || !at.Equal(sent.Truncate(time.Millisecond)) {
+			t.Errorf("送达时间 = %s %v，应为第一次返回 device_wiped 的时间 %s", at, ok, sent)
+		}
+		other := e.login("IT0002", "windows", "")
+		e.seed.setWipe(t, other.DeviceID)
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: other.RefreshToken, DeviceID: other.DeviceID})
+		wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
+		if _, ok := e.seed.wipeDelivered(t, other.DeviceID); !ok {
+			t.Error("刷新令牌时收到 device_wiped 也算送达")
+		}
 		if e.me(res.AccessToken) != http.StatusUnauthorized {
 			t.Error("被擦除的终端的访问令牌应失效")
 		}
