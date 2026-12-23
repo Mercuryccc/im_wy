@@ -1,6 +1,6 @@
 # 文件库接口（/api/v1/spaces）
 
-**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET`/`PATCH`/`DELETE /api/v1/spaces/{space_id}/entries/{entry_id}`、`POST /api/v1/spaces/{space_id}/entries/{entry_id}/move`、`POST /api/v1/spaces/{space_id}/dirs`、`POST /api/v1/spaces/{space_id}/files`、`GET /api/v1/spaces/{space_id}/entries/{entry_id}/versions`、`POST .../versions/{version}/restore`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
+**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET`/`PATCH`/`DELETE /api/v1/spaces/{space_id}/entries/{entry_id}`、`POST /api/v1/spaces/{space_id}/entries/{entry_id}/move`、`POST /api/v1/spaces/{space_id}/dirs`、`POST /api/v1/spaces/{space_id}/files`、`GET /api/v1/spaces/{space_id}/entries/{entry_id}/versions`、`POST .../versions/{version}/restore`、`GET /api/v1/spaces/{space_id}/trash`、`POST /api/v1/spaces/{space_id}/trash/{entry_id}/restore`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
 
 - 依据：技术设计「文件服务与 Office 预览」（文件库、回收与容量、下载与权限）「数据模型」（spaces、space\_acl、space\_entries、files）「权限」，需求「共享文件库」「AI 助手」（文件与知识库问答），原型 Files、FilePreview、GroupSettings（开启群空间、部门群的“群文件”）、Workbench、MobileWorkbench、AdminSystem（空间默认容量、回收站保留天数）。
 - 结构定义在 `server/internal/protocol/space.go`。
@@ -789,6 +789,8 @@
 - 文件记录登记到目录后在 `space_file_versions` 有一行（历史版本也是）；没有这一行的就是还没登记，只有上传人能访问。登记以后按目录项的权限判断，上传人没有额外权限。
 - 登记文件时先检查目标目录的权限，再检查来源文件，然后是容量和同名。来源只能是聊天文件和文件库文件；已撤回的聊天文件也返回 `not_found`。
 - 删除最早的版本时先腾出它的容量，但登记前的容量检查仍按“已用 + 新文件大小”算。
+- 恢复目录时，如果原来的上级目录后来被移动过，恢复到它现在的位置；放回去会超过 20 级时恢复到根目录。
+- 回收站保留天数：后台的系统设置接上前是 30 天。
 
 ## 可调的默认值
 
