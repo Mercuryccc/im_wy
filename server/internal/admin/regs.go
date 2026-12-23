@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -33,7 +34,7 @@ func (r *registration) label() string  { return userLabel(r.DisplayName, r.Usern
 func (r *registration) target() string { return "registration:" + strconv.FormatInt(r.ID, 10) }
 
 func (r *registration) view(snap *org.Snapshot) protocol.AdminRegistration {
-	v := protocol.AdminRegistration{ID: r.ID, Status: r.Status, Name: r.DisplayName, Username: r.Username, Dept: protocol.DeptRef{ID: r.DeptID},
+	v := protocol.AdminRegistration{ID: r.ID, Version: int(r.Version), Status: r.Status, Name: r.DisplayName, Username: r.Username, Dept: protocol.DeptRef{ID: r.DeptID},
 		Title: r.Title, Phone: r.Phone, Note: r.Note, Platform: r.Platform, IP: r.Ip, SubmittedAt: r.SubmittedAt,
 		ReviewedAt: timePtr(r.ReviewedAt), RejectReason: r.RejectReason.String, UserID: r.UserID.Int64}
 	if d, ok := snap.Dept(r.DeptID); ok {
@@ -123,8 +124,12 @@ func (h *Handler) listRegs(c *gin.Context, a *Actor) (int, any, error) {
 	return http.StatusOK, resp, nil
 }
 
-// review 在事务里锁住待审核的申请，由 fn 处理后记下审核结果，返回处理后的申请。
-func (s *Service) review(ctx context.Context, a *Actor, id int64, fn func(x *change, r *registration) (db.ReviewRegistrationParams, error)) (*protocol.AdminRegistration, error) {
+// review 在事务里锁住待审核的申请，由 fn 处理后记下审核结果，返回处理后的申请。version 是管理员看到的版本，
+// 申请人后来又改过时不处理。
+func (s *Service) review(ctx context.Context, a *Actor, id int64, version int, fn func(x *change, r *registration) (db.ReviewRegistrationParams, error)) (*protocol.AdminRegistration, error) {
+	if version <= 0 {
+		return nil, invalid("version", "required")
+	}
 	err := s.change(ctx, a, anyAdmin, func(x *change) error {
 		if _, err := findReg(ctx, x.q, x.a, id); err != nil {
 			return err
@@ -138,6 +143,9 @@ func (s *Service) review(ctx context.Context, a *Actor, id int64, fn func(x *cha
 		}
 		if !r.pending() {
 			return fail(http.StatusConflict, protocol.CodeAdminRegistrationReviewed, "这条申请已被处理过，请刷新", nil)
+		}
+		if int(r.Version) != version {
+			return fail(http.StatusConflict, protocol.CodeAdminRegistrationReviewed, "申请人刚修改过这条申请，请刷新后再审核", nil)
 		}
 		p, err := fn(x, r)
 		if err != nil {
@@ -162,10 +170,17 @@ func (s *Service) review(ctx context.Context, a *Actor, id int64, fn func(x *cha
 }
 
 func (h *Handler) approveReg(c *gin.Context, a *Actor) (int, any, error) {
+	var req protocol.AdminRegistrationApproveRequest
+	if err := bindJSON(c, &req); err != nil {
+		return 0, nil, err
+	}
 	ctx := c.Request.Context()
-	v, err := h.svc.review(ctx, a, pathID(c, "reg_id"), func(x *change, r *registration) (p db.ReviewRegistrationParams, err error) {
+	v, err := h.svc.review(ctx, a, pathID(c, "reg_id"), req.Version, func(x *change, r *registration) (p db.ReviewRegistrationParams, err error) {
 		if !x.a.snap.Live(r.DeptID) {
 			return p, conflict("申请的部门已不存在，请退回申请")
+		}
+		if auth.CheckUsername(r.Username) != "" { // 限制工号格式以前提交的申请
+			return p, conflict("工号只能含字母、数字、- 和 _，最多 32 个字符，请退回申请")
 		}
 		all, err := people(ctx, x.q, x.a.snap, 0)
 		if err != nil {
@@ -200,7 +215,7 @@ func (h *Handler) rejectReg(c *gin.Context, a *Actor) (int, any, error) {
 	if utf8.RuneCountInString(reason) > rejectMax {
 		return 0, nil, invalid("reason", "too_long")
 	}
-	v, err := h.svc.review(c.Request.Context(), a, pathID(c, "reg_id"), func(x *change, r *registration) (db.ReviewRegistrationParams, error) {
+	v, err := h.svc.review(c.Request.Context(), a, pathID(c, "reg_id"), req.Version, func(x *change, r *registration) (db.ReviewRegistrationParams, error) {
 		x.log(entry{action: "admin.registration.reject", target: r.target(), label: r.label(), summary: "退回 " + r.label() + " 的注册申请",
 			detail: map[string]any{"username": r.Username, "name": r.DisplayName, "dept_id": r.DeptID, "reason": reason}})
 		return db.ReviewRegistrationParams{Status: protocol.AuthRegStatusRejected, RejectReason: nullString(reason)}, nil

@@ -77,13 +77,14 @@ func TestReviewRegistration(t *testing.T) {
 		t.Helper()
 		return e.call(t, by, "POST", fmt.Sprint("/registrations/", id, "/", action), body, out)
 	}
+	v1 := protocol.AdminRegistrationApproveRequest{Version: 1} // 退回的请求也用它，字段相同
 	in, out := e.reg(t, "R01", "pending", 32, t0), e.reg(t, "R02", "pending", 4, t0)
-	want(t, "不存在", do(root, 99, "approve", nil, nil), "404 not_found")
-	want(t, "部门管理员通过范围外的申请", do(li, out, "approve", nil, nil), "404 not_found")
-	want(t, "部门管理员退回范围外的申请", do(li, out, "reject", nil, nil), "404 not_found")
+	want(t, "不存在", do(root, 99, "approve", v1, nil), "404 not_found")
+	want(t, "部门管理员通过范围外的申请", do(li, out, "approve", v1, nil), "404 not_found")
+	want(t, "部门管理员退回范围外的申请", do(li, out, "reject", v1, nil), "404 not_found")
 	e.logs()
 	var r protocol.AdminRegistration
-	want(t, "部门管理员通过", do(li, in, "approve", nil, &r), "200")
+	want(t, "部门管理员通过", do(li, in, "approve", v1, &r), "200")
 	if r.Status != "approved" || r.UserID == 0 || r.Reviewer.ID != li || !r.ReviewedAt.Equal(t0) || e.orgN != 1 {
 		t.Errorf("通过后 = %+v，推送 %d 次", r, e.orgN)
 	}
@@ -95,14 +96,14 @@ func TestReviewRegistration(t *testing.T) {
 		t.Errorf("新账号 = %+v", u)
 	}
 	want(t, "用申请时的密码登录，不要求改密", e.login(t, "R01", "Regpass88"), "ok")
-	want(t, "再通过一次", do(li, in, "approve", nil, nil), "409 registration_reviewed")
-	want(t, "通过后退回", do(root, in, "reject", nil, nil), "409 registration_reviewed")
+	want(t, "再通过一次", do(li, in, "approve", v1, nil), "409 registration_reviewed")
+	want(t, "通过后退回", do(root, in, "reject", v1, nil), "409 registration_reviewed")
 
-	want(t, "原因太长", do(root, out, "reject", protocol.AdminRegistrationRejectRequest{Reason: strings.Repeat("长", 201)}, nil),
+	want(t, "原因太长", do(root, out, "reject", protocol.AdminRegistrationRejectRequest{Version: 1, Reason: strings.Repeat("长", 201)}, nil),
 		`400 invalid_request {"fields":{"reason":"too_long"}}`)
 	e.logs()
 	r = protocol.AdminRegistration{}
-	want(t, "退回", do(root, out, "reject", protocol.AdminRegistrationRejectRequest{Reason: " 请核实 "}, &r), "200")
+	want(t, "退回", do(root, out, "reject", protocol.AdminRegistrationRejectRequest{Version: 1, Reason: " 请核实 "}, &r), "200")
 	if r.Status != "rejected" || r.RejectReason != "请核实" || r.UserID != 0 {
 		t.Errorf("退回后 = %+v", r)
 	}
@@ -112,10 +113,43 @@ func TestReviewRegistration(t *testing.T) {
 	// 申请期间工号、手机号已被别人用了，或部门已经删除。
 	taken, phone, gone := e.reg(t, "t0009", "pending", 32, t0), e.reg(t, "R10", "pending", 32, t0), e.reg(t, "R11", "pending", 32, t0)
 	e.exec(t, "UPDATE registrations SET phone = '13700000041' WHERE id = ?", phone)
-	want(t, "工号已有账号", do(root, taken, "approve", nil, nil), "409 username_taken")
-	want(t, "手机号已有人用", do(root, phone, "approve", nil, nil), `409 conflict {"field":"phone","user_id":41}`)
-	want(t, "手机号已有人用，那个人在管理范围外", do(li, phone, "approve", nil, nil), `409 conflict {"field":"phone"}`)
+	want(t, "工号已有账号", do(root, taken, "approve", v1, nil), "409 username_taken")
+	want(t, "手机号已有人用", do(root, phone, "approve", v1, nil), `409 conflict {"field":"phone","user_id":41}`)
+	want(t, "手机号已有人用，那个人在管理范围外", do(li, phone, "approve", v1, nil), `409 conflict {"field":"phone"}`)
 	e.exec(t, "UPDATE registrations SET dept_id = 99 WHERE id = ?", gone)
-	want(t, "部门已删除", do(root, gone, "approve", nil, nil), "409 conflict")
-	want(t, "部门已删除时可以退回", do(root, gone, "reject", nil, nil), "200")
+	want(t, "部门已删除", do(root, gone, "approve", v1, nil), "409 conflict")
+	want(t, "部门已删除时可以退回", do(root, gone, "reject", v1, nil), "200")
+
+	// 限制工号格式以前提交的申请。
+	for i, no := range []string{"张三", " IT0012", strings.Repeat("x", 33)} {
+		id := e.reg(t, "R2"+fmt.Sprint(i), "pending", 32, t0)
+		e.exec(t, "UPDATE registrations SET username = ? WHERE id = ?", no, id)
+		want(t, "工号格式不对："+no, do(root, id, "approve", v1, nil), "409 conflict")
+	}
+}
+
+// 管理员看到申请以后，申请人又改了内容：通过、退回都不处理，刷新后按新内容审核。
+func TestReviewChangedRegistration(t *testing.T) {
+	e := newEnv(t)
+	id := e.reg(t, "R01", "pending", 32, t0)
+	seen := func() int {
+		t.Helper()
+		var resp protocol.AdminRegistrationListResponse
+		want(t, "列表", e.call(t, root, "GET", "/registrations", nil, &resp), "200")
+		return resp.Items[0].Version
+	}
+	old := seen()
+	if _, err := e.auth.RegisterUpdate(t.Context(), protocol.AuthRegisterUpdateRequest{Username: "R01", Password: "Regpass88",
+		Application: protocol.AuthRegisterRequest{Name: "换了人", DeptID: 4, Title: "主管", Username: "R99", Phone: "13800000099"}}, "192.0.2.9"); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprint("/registrations/", id)
+	want(t, "没带版本", e.call(t, root, "POST", path+"/approve", nil, nil), `400 invalid_request {"fields":{"version":"required"}}`)
+	want(t, "按旧内容通过", e.call(t, root, "POST", path+"/approve", protocol.AdminRegistrationApproveRequest{Version: old}, nil), "409 registration_reviewed")
+	want(t, "按旧内容退回", e.call(t, root, "POST", path+"/reject", protocol.AdminRegistrationRejectRequest{Version: old}, nil), "409 registration_reviewed")
+	var r protocol.AdminRegistration
+	want(t, "刷新后通过", e.call(t, root, "POST", path+"/approve", protocol.AdminRegistrationApproveRequest{Version: seen()}, &r), "200")
+	if r.Name != "换了人" || r.Dept.ID != 4 || r.Username != "R99" || r.Version != old+1 {
+		t.Errorf("通过后 = %+v", r)
+	}
 }

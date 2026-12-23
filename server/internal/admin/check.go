@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"im/server/internal/auth"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -17,9 +18,8 @@ const (
 )
 
 var (
-	employeeNoRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	phoneRe      = regexp.MustCompile(`^[0-9]{11}$`)
-	emailRe      = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+	phoneRe = regexp.MustCompile(`^[0-9]{11}$`)
+	emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 )
 
 // 请求字段的格式检查：不合格时把原因写进 fields，取值见 docs/api/README.md「错误」。
@@ -45,9 +45,8 @@ func checkText(fields map[string]string, key, v string) {
 }
 
 func checkEmployeeNo(fields map[string]string, v string) {
-	checkText(fields, "employee_no", v)
-	if fields["employee_no"] == "" && !employeeNoRe.MatchString(v) {
-		fields["employee_no"] = "invalid"
+	if reason := auth.CheckUsername(v); reason != "" {
+		fields["employee_no"] = reason
 	}
 }
 

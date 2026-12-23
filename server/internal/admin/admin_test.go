@@ -148,7 +148,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Notifier: kicker{e},
+	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Notifier: kicker{e}, Departments: e.org.Departments(),
 		Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
 	e.im = im.New(im.Config{Store: im.NewStore(e.conn), Directory: im.OrgDirectory{Org: e.org}, Pusher: e, Now: now})
 	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Gateway: e, Versions: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, Sealer: kek, KV: e, Auditor: e, Now: now})
