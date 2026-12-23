@@ -20,3 +20,13 @@ func TestPinyin(t *testing.T) {
 		}
 	}
 }
+
+func TestSortKey(t *testing.T) {
+	for name, want := range map[string]string{
+		"技术方案": "jishufangan", "第10章.DOCX": "di10zhang.docx", "吕-A": "lv-a", "（一）😀": "（yi）😀", "": "",
+	} {
+		if got := SortKey(name); got != want {
+			t.Errorf("SortKey(%q) = %q，应为 %q", name, got, want)
+		}
+	}
+}

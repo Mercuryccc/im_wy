@@ -2,6 +2,8 @@ package notice
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,6 +31,47 @@ func TestComposeOptions(t *testing.T) {
 		len(o.PublishDepts) != 2 || o.PublishDepts[0].ID != 3 || o.PublishDepts[1].Name != "运维组" {
 		t.Errorf("部门管理员：%+v", o)
 	}
+}
+
+// 系统内置管理员不是接收人，哪种范围都一样；被授予系统管理员角色的员工照常接收。
+func TestBuiltinAdmin(t *testing.T) {
+	e := newEnv(t)
+	const builtin = 1
+	e.org(t, `INSERT INTO users (id, username, display_name, password_hash, status, source, created_at, updated_at)
+		VALUES (?, 'admin', '系统管理员', 'x', 'active', 'builtin', ?, ?)`, builtin, t0, t0)
+	e.exec(t, "INSERT INTO user_departments (user_id, dept_id, is_primary) VALUES (?, 4, TRUE)", builtin)
+	e.exec(t, "INSERT INTO user_roles (user_id, role, dept_id, created_at) VALUES (?, 'sysadmin', 0, ?)", builtin, t0)
+	var o protocol.NoticeComposeOptions
+	if e.call(t, builtin, "GET", "/compose-options", nil, 200, &o); !o.CanPublishAll || o.AllUserCount != 8 {
+		t.Errorf("发布页 = %+v", o)
+	}
+	all := protocol.NoticeScope{Kind: "all"}
+	for _, c := range []struct {
+		scope protocol.NoticeScope
+		want  []int64
+	}{
+		{all, []int64{wang, zhang, li, qian, sun, zhou, admin, root}},
+		{depts(4), []int64{qian, zhou, admin}},
+		{protocol.NoticeScope{Kind: "users", UserIDs: []int64{builtin, admin}}, []int64{admin}},
+	} {
+		var r protocol.NoticeScopeCountResponse
+		var n protocol.NoticeDetail
+		var st protocol.NoticeStats
+		var list protocol.NoticeRecipientsResponse
+		e.call(t, builtin, "POST", "/scope-count", protocol.NoticeScopeCountRequest{Scope: c.scope}, 200, &r)
+		e.call(t, builtin, "POST", "", protocol.NoticeCreateRequest{Title: "a", BodyHTML: "b", Scope: c.scope}, 201, &n)
+		e.call(t, builtin, "GET", fmt.Sprintf("/%d/stats", n.ID), nil, 200, &st)
+		e.call(t, builtin, "GET", fmt.Sprintf("/%d/recipients?status=unread", n.ID), nil, 200, &list)
+		got := e.recipients(t, n.ID)
+		slices.Sort(got)
+		slices.Sort(c.want)
+		if !slices.Equal(got, c.want) || r.RecipientCount != len(got) || n.RecipientCount != len(got) || st.UnreadCount != len(got) || len(list.Items) != len(got) ||
+			n.IsRecipient || !n.PublishedByMe {
+			t.Errorf("%+v：接收人 %v，预估 %d，公告 %+v，统计 %+v，名单 %d 人", c.scope, got, r.RecipientCount, n, st, len(list.Items))
+		}
+	}
+	e.call(t, builtin, "POST", "", protocol.NoticeCreateRequest{Title: "a", BodyHTML: "b",
+		Scope: protocol.NoticeScope{Kind: "users", UserIDs: []int64{builtin}}}, 400, nil) // 没有能接收的人
 }
 
 func TestScopeCount(t *testing.T) {

@@ -8425,7 +8425,7 @@ export interface NoticeComposeOptions {
    */
   default_publish_dept?: DeptRef;
   /**
-   * AllUserCount 是全员人数（不含已停用账号），用于显示“全单位 186 人”。
+   * AllUserCount 是全员人数（不含已停用账号和系统内置管理员），用于显示“全单位 186 人”。
    */
   all_user_count: number /* int */;
 }
@@ -8480,7 +8480,7 @@ export interface NoticeCreateRequest {
    */
   draft_id?: number /* int64 */;
   /**
-   * RequestID 是客户端生成的 UUID，同一发布人 24 小时内重复提交只发布一次。
+   * RequestID 是客户端生成的 UUID，同一发布人用同一个值重复提交，始终只发布一次。
    */
   request_id?: string;
 }

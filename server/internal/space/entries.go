@@ -88,12 +88,14 @@ func (s *Service) open(ctx context.Context, userID, spaceID int64) (*viewer, *sp
 	return v, sp, err
 }
 
-// sortKey 是目录列表里一项的排序键，也是游标的内容：目录在前，再按时间或大小，再按名称，最后按 ID。
+// sortKey 是目录列表里一项的排序键，也是游标的内容：目录在前，再按时间或大小，再按名称的拼音，读音相同的按名称，最后按 ID。
+// 拼音不放进游标，由名称算出。按拼音排序以前的游标里名称的键是 s，解出来没有名称，按游标不对处理。
 type sortKey struct {
-	File bool   `json:"f,omitempty"`
-	Num  int64  `json:"n,omitempty"`
-	Name string `json:"s"`
-	ID   int64  `json:"i"`
+	File   bool   `json:"f,omitempty"`
+	Num    int64  `json:"n,omitempty"`
+	Name   string `json:"k"`
+	ID     int64  `json:"i"`
+	pinyin string
 }
 
 func (k sortKey) compare(o sortKey, desc bool) int {
@@ -103,7 +105,7 @@ func (k sortKey) compare(o sortKey, desc bool) int {
 		}
 		return 1
 	}
-	r := cmp.Or(cmp.Compare(k.Num, o.Num), strings.Compare(k.Name, o.Name), cmp.Compare(k.ID, o.ID))
+	r := cmp.Or(cmp.Compare(k.Num, o.Num), strings.Compare(k.pinyin, o.pinyin), strings.Compare(k.Name, o.Name), cmp.Compare(k.ID, o.ID))
 	if desc {
 		return -r
 	}
@@ -111,7 +113,7 @@ func (k sortKey) compare(o sortKey, desc bool) int {
 }
 
 func keyOf(e *db.SpaceEntry, sort string) sortKey {
-	k := sortKey{File: !e.IsDir, Name: e.NameKey.String, ID: e.ID}
+	k := sortKey{File: !e.IsDir, Name: e.NameKey.String, ID: e.ID, pinyin: org.SortKey(e.NameKey.String)}
 	switch {
 	case sort == protocol.SpaceSortUpdatedAt:
 		k.Num = e.UpdatedAt.UnixMilli()
@@ -167,7 +169,10 @@ func (s *Service) Entries(ctx context.Context, userID, spaceID int64, req protoc
 		after = &sortKey{}
 		if err := decodeCursor(req.Cursor, after); err != nil {
 			return nil, err
+		} else if after.Name == "" {
+			return nil, invalid("cursor", "invalid")
 		}
+		after.pinyin = org.SortKey(after.Name)
 	}
 	v, sp, err := s.open(ctx, userID, spaceID)
 	if err != nil {
@@ -182,22 +187,31 @@ func (s *Service) Entries(ctx context.Context, userID, spaceID int64, req protoc
 		return nil, err
 	}
 	resp := &protocol.SpaceEntriesResponse{MyPerm: g.perm}
+	desc := order == protocol.SpaceOrderDesc
+	type item struct {
+		key sortKey
+		row *db.SpaceEntry
+	}
+	items := make([]item, 0, len(rows))
 	for i := range rows {
 		if rows[i].IsDir {
 			resp.DirCount++
 		}
+		if k := keyOf(&rows[i], sort); after == nil || k.compare(*after, desc) > 0 {
+			items = append(items, item{k, &rows[i]})
+		}
 	}
 	resp.FileCount = len(rows) - resp.DirCount
-	desc := order == protocol.SpaceOrderDesc
-	slices.SortFunc(rows, func(a, b db.SpaceEntry) int { return keyOf(&a, sort).compare(keyOf(&b, sort), desc) })
-	if after != nil {
-		rows = slices.DeleteFunc(rows, func(e db.SpaceEntry) bool { return keyOf(&e, sort).compare(*after, desc) <= 0 })
+	slices.SortFunc(items, func(a, b item) int { return a.key.compare(b.key, desc) })
+	if len(items) > n {
+		items = items[:n]
+		resp.NextCursor = encodeCursor(items[n-1].key)
 	}
-	if len(rows) > n {
-		rows = rows[:n]
-		resp.NextCursor = encodeCursor(keyOf(&rows[n-1], sort))
+	page := make([]db.SpaceEntry, len(items))
+	for i, it := range items {
+		page[i] = *it.row
 	}
-	if resp.Items, err = views(ctx, s.q, v.snap, sp, userID, rows); err != nil {
+	if resp.Items, err = views(ctx, s.q, v.snap, sp, userID, page); err != nil {
 		return nil, err
 	}
 	resp.Path, err = pathItems(ctx, s.q, childPath(dir), g.shared)

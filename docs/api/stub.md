@@ -303,13 +303,13 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 接口 | 接口桩的行为 |
 | --- | --- |
-| `GET /api/v1/notices/compose-options` | 按角色返回。系统管理员：`can_publish_all: true`，默认发布部门是本人的主部门。部门管理员：返回被任命的部门和管理范围（含下级）。`all_user_count` 不含已停用账号（示例为 8） |
-| `POST /api/v1/notices/scope-count` | 展开规则同发布：部门含下级，一人只算一次，已停用的不算。<br>部门管理员超出范围返回 `notice_scope_not_allowed`，`details.dept_ids`、`user_ids` 列出超出的部门和人员。部门或人员不存在返回 `not_found` |
+| `GET /api/v1/notices/compose-options` | 按角色返回。系统管理员：`can_publish_all: true`，默认发布部门是本人的主部门。部门管理员：返回被任命的部门和管理范围（含下级）。`all_user_count` 不含已停用账号和系统内置管理员（示例为 8） |
+| `POST /api/v1/notices/scope-count` | 展开规则同发布：部门含下级，一人只算一次，已停用的和系统内置管理员不算。<br>部门管理员超出范围返回 `notice_scope_not_allowed`，`details.dept_ids`、`user_ids` 列出超出的部门和人员。部门或人员不存在返回 `not_found` |
 | `GET /api/v1/notices/drafts` | 本人的草稿，按最后保存时间倒序 |
 | `POST /api/v1/notices/drafts` | 字段都可选，请求体为空也行。检查：标题 ≤60 字，正文净化后 ≤100000 字，附件 ≤10 个；填了范围或发布部门时按发布的规则检查。每人最多 20 份，超过返回 `conflict`（`details.limit`） |
 | `GET`、`PUT /api/v1/notices/drafts/{draft_id}` | 只有起草人能看和改，别人返回 `not_found`。PUT 整体替换 |
 | `DELETE /api/v1/notices/drafts/{draft_id}` | 总是 204；不是本人的草稿不会被删 |
-| `POST /api/v1/notices` | 检查：标题 1–60 字，净化后要有文字，范围必填，附件 ≤10 个。<br>附件只接受本人上传的 `purpose=notice` 文件，别的文件返回 `invalid_request`（`not_allowed`）。`draft_id` 不存在返回 `not_found`；发布成功后删除这份草稿。<br>`request_id` 24 小时内重复提交，返回第一次发布的公告。每人每分钟最多 5 条，超过返回 `rate_limited` 和 `Retry-After`。<br>范围展开后没有接收人时返回 `invalid_request`（`fields.scope` 为 `no_recipients`）。<br>成功后推 `notice_new` 给接收人的全部在线终端，再由公告助手给每人发一张卡片（`msg.push`）。卡片状态：普通公告为“公告/info”，重要公告为“重要公告/warn”；“查看全文”指向 `<请求的 Host>/notices/{id}` |
+| `POST /api/v1/notices` | 检查：标题 1–60 字，净化后要有文字，范围必填，附件 ≤10 个。<br>附件只接受本人上传的 `purpose=notice` 文件，别的文件返回 `invalid_request`（`not_allowed`）。`draft_id` 不存在返回 `not_found`；发布成功后删除这份草稿。<br>同一 `request_id` 重复提交，始终返回第一次发布的公告。每人每分钟最多 5 条，超过返回 `rate_limited` 和 `Retry-After`。<br>范围展开后没有接收人时返回 `invalid_request`（`fields.scope` 为 `no_recipients`）。<br>成功后推 `notice_new` 给接收人的全部在线终端，再由公告助手给每人发一张卡片（`msg.push`）。卡片状态：普通公告为“公告/info”，重要公告为“重要公告/warn”；“查看全文”指向 `<请求的 Host>/notices/{id}` |
 | `GET /api/v1/notices` | 本人收到的、没撤回的公告，按发布时间倒序；`filter` 支持 `all`、`unread`、`unacked`；分页同通用约定 |
 | `GET /api/v1/notices/published` | 本人发布的公告，含已撤回的，带接收、已读、已阅人数 |
 | `GET /api/v1/notices/{notice_id}` | 发布人看到 `scope` 和 `recalled_at`。接收人：公告已撤回时返回 `notice_recalled`（410）。其他人返回 `not_found` |
@@ -670,7 +670,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /api/v1/stickers` | file_id 必填。看不到的文件 404；不是图片 400（fields.file_id 为 not_image）；超过 1 MB 413 file_too_large；内容相同的已在列表里时 200 返回已有的；满 300 个 409 sticker_full。本人上传的 sticker 文件直接用，其他图片为本人新建一条 sticker 文件记录。新表情排在最前，推 stickers_changed，201 |
 | `PUT /api/v1/stickers/order` | ids 必须恰好是当前全部，否则 400 invalid_request（fields.ids 为 required 或 mismatch，details.expected 是当前顺序）。成功 204 并推送 |
 | `DELETE /api/v1/stickers/{sticker_id}` | 自己的：删除并推送，204；已经删除的再删也 204。别人的或不存在 404 |
-| `GET /api/v1/spaces` | 个人空间在最前（没有就当场建），然后部门空间、群空间，各组按名称排序。支持 kind、dept_id、conv_id 筛选（部门群返回部门空间）。kind 不对 400 |
+| `GET /api/v1/spaces` | 个人空间在最前（没有就当场建），然后部门空间、群空间，各组按名称的拼音排序。支持 kind、dept_id、conv_id 筛选（部门群返回部门空间）。kind 不对 400 |
 | `POST /api/v1/spaces` | conv_id 必填。不是成员或会话不存在 403 not_member；不是群聊 400（not_group）；部门群 409 conflict（details.space_id 是部门空间）；已开过 409 conflict（space_id）；不是群主 403 forbidden。成功 201，推 space_updated 给群成员 |
 | `GET /api/v1/spaces/recent` | 能访问的文件（含共享文件夹里的，不含回收站里的）按修改时间倒序。limit 默认 10，范围 1～50，超出 400 |
 | `GET /api/v1/spaces/shared-with-me` | 按共享时间倒序。主人已停用的空间和回收站里的文件夹不列 |
@@ -678,7 +678,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/spaces/{space_id}` | 有空间权限才能看；只被共享了文件夹的人、无权限的人、不是 active 的空间（原群主除外）都是 404 |
 | `DELETE /api/v1/spaces/{space_id}` | 只有系统管理员。active 的空间 409 conflict（details.state）。删除全部目录项和文件记录，推 space_updated 给原群主，204 |
 | `PUT /api/v1/spaces/{space_id}/quota` | 只有系统管理员。quota_bytes 必填且 ≥ 0，可以小于已用。推 space_updated 给成员 |
-| `GET /api/v1/spaces/{space_id}/entries` | 目录在前，各自按 sort、order 排序（默认按修改时间倒序，按名称默认升序），分页。path 到当前目录；被共享的人从共享文件夹开始，进不了根目录（404）。附 dir_count、file_count、my_perm |
+| `GET /api/v1/spaces/{space_id}/entries` | 目录在前，各自按 sort、order 排序（默认按修改时间倒序，按名称默认升序；名称按拼音，次序和真实实现一样），分页。path 到当前目录；被共享的人从共享文件夹开始，进不了根目录（404）。附 dir_count、file_count、my_perm |
 | `GET /api/v1/spaces/{space_id}/entries/{entry_id}` | path 到上级目录，附 my_perm 和 link（按请求的 Host 生成 http 或 https 地址）。share_count 只给主人看 |
 | `PATCH /api/v1/spaces/{space_id}/entries/{entry_id}` | 名称规则：1～128 字，不能是 . 或 ..。同目录同名（不区分大小写）409 space_name_exists，带 suggested_name。只读 403 space_readonly；被共享的人改共享文件夹本身 403 forbidden。同步改当前版本文件记录的名称 |
 | `DELETE /api/v1/spaces/{space_id}/entries/{entry_id}` | 移进回收站，记下原路径。共享一并删除，失去共享的人收到 space_updated。权限规则同改名，204 |

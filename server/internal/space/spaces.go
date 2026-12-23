@@ -151,7 +151,7 @@ func (s *Service) List(ctx context.Context, userID int64, req protocol.SpaceList
 		resp.Items = append(resp.Items, sp.view(v.snap, v.perm(sp)))
 	}
 	slices.SortFunc(resp.Items, func(a, b protocol.Space) int {
-		return cmp.Or(kindRank[a.Kind]-kindRank[b.Kind], cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(kindRank[a.Kind]-kindRank[b.Kind], cmp.Compare(org.SortKey(a.Name), org.SortKey(b.Name)), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
 	})
 	return resp, nil
 }
