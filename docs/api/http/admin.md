@@ -970,7 +970,8 @@
 
 ## 实现说明
 
-- 已接上：`settings/login`、`settings/messages`、`retention/preview`。
+- 已接上：人员列表和详情，`settings/login`、`settings/messages`、`retention/preview`。
+- 人员列表：全部人员的后台字段读进内存再筛选和分页（规模几百到几千人）；“主部门的排序”取他在主部门里的 `sort`，系统内置管理员没有部门，按 0 算。
 - 每个请求都重新从 user_roles 读角色、按最新的部门树算管理范围，撤销角色后下一个请求就被拒绝。
 - 操作日志：「操作日志」接上前写进服务日志（`slog`，消息为 `audit`），带动作、操作人、身份（`actor_role`）、对象和上文的 `detail`。越权日志靠 Redis 合并同一人同一路径 1 分钟内的请求，Redis 不可用时每次都记。
 

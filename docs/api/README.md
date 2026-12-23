@@ -279,3 +279,4 @@
 | 管理后台与审计 · 管理后台接口（系统参数生效） | http/convs.md、http/files.md、http/spaces.md、http/admin.md、ws.md、offline.md | 撤回时限、群成员上限、文件大小和类型、空间默认容量、回收站天数、降级补传的消息保留期限改为读系统参数，没保存过的仍是默认值。接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（权限检查和操作日志入口） | http/admin.md | `internal/admin` 建立：角色和管理范围检查、频率限制、`admin.denied` 日志；读 `settings/login`、`settings/messages` 有了真实实现。接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（修改系统参数和保留期预估） | http/admin.md | `PUT settings/login`、`PUT settings/messages`、`retention/preview` 有了真实实现，保存后立即生效。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（人员列表和详情） | http/admin.md | `GET users`、`GET users/{user_id}` 有了真实实现，部门管理员只看到管理范围内的人。接口、字段和协议结构都没有改 |
