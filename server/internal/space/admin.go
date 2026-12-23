@@ -71,7 +71,7 @@ func (s *Service) Quotas(ctx context.Context, userID int64, req protocol.SpaceQu
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.ensure(ctx, protocol.SpaceKindDept, snap.LiveDepts(), deptQuota); err != nil {
+	if _, err := s.ensure(ctx, protocol.SpaceKindDept, snap.LiveDepts()); err != nil {
 		return nil, err
 	}
 	rows, err := s.q.AllSpaces(ctx)

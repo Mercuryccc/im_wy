@@ -168,11 +168,18 @@ func TestOfflineRejected(t *testing.T) {
 	if r := e.sync(t, 2, e.sign(t, ok))[0]; r.Reason != protocol.OfflineRejectInvalidContent {
 		t.Errorf("全员禁言：%+v", r)
 	}
-	e.svc.messagesBefore = func(context.Context) (time.Time, error) { return at.Add(time.Millisecond), nil }
+	e.set(t, func(v *protocol.AdminMessageSettings) {
+		v.MessageRetention = protocol.AdminRetention{Enabled: true, KeepYears: 1}
+	})
+	now := e.svc.now
+	e.svc.now = func() time.Time { return at.AddDate(1, 0, 1) }
 	if r := e.sync(t, 2, e.sign(t, ok))[0]; r.Reason != protocol.OfflineRejectRetentionExpired {
 		t.Errorf("早于保留期：%+v", r)
 	}
-	e.svc.messagesBefore = nil
+	e.svc.now = now
+	if r := e.sync(t, 2, e.sign(t, ok))[0]; r.Reason != protocol.OfflineRejectInvalidContent {
+		t.Errorf("没到保留期：%+v", r)
+	}
 	if n := e.count(t, conv); n != 0 || len(e.push.pushes) != 0 {
 		t.Errorf("被拒绝的入库了 %d 条，推送了 %d 次", n, len(e.push.pushes))
 	}

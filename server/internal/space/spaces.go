@@ -60,15 +60,31 @@ func userRef(snap *org.Snapshot, id int64) protocol.UserRef {
 	return ref
 }
 
+// quota 是新建 kind 空间时的默认容量（后台的消息与文件设置）；已有的空间不受影响。
+func (s *Service) quota(ctx context.Context, kind string) (int64, error) {
+	st, err := s.settings.MessageSettings(ctx)
+	switch kind {
+	case protocol.SpaceKindDept:
+		return st.DeptSpaceQuota, err
+	case protocol.SpaceKindGroup:
+		return st.GroupSpaceQuota, err
+	}
+	return st.PersonalSpaceQuota, err
+}
+
 // ensure 返回 refs 的 kind 空间，还没有的当场建立。部门空间由新建部门的操作自动建立；没赶上的（导入的部门、
 // 本模块上线前就有的）在这里补。
-func (s *Service) ensure(ctx context.Context, kind string, refs []int64, quota int64) ([]db.Space, error) {
+func (s *Service) ensure(ctx context.Context, kind string, refs []int64) ([]db.Space, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}
 	rows, err := s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: kind, Refs: refs})
 	if err != nil || len(rows) == len(refs) {
 		return rows, err
+	}
+	quota, err := s.quota(ctx, kind)
+	if err != nil {
+		return nil, err
 	}
 	for _, ref := range refs {
 		if slices.ContainsFunc(rows, func(r db.Space) bool { return r.OwnerRef == ref }) {
@@ -91,11 +107,11 @@ func (s *Service) mine(ctx context.Context, v *viewer) ([]space, error) {
 			}
 		}
 	}
-	rows, err := s.ensure(ctx, protocol.SpaceKindDept, depts, deptQuota)
+	rows, err := s.ensure(ctx, protocol.SpaceKindDept, depts)
 	if err != nil {
 		return nil, err
 	}
-	own, err := s.ensure(ctx, protocol.SpaceKindPersonal, []int64{v.id}, personalQuota)
+	own, err := s.ensure(ctx, protocol.SpaceKindPersonal, []int64{v.id})
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +221,7 @@ func (s *Service) Open(ctx context.Context, a Actor, convID int64) (*protocol.Sp
 		return fail(http.StatusConflict, protocol.CodeConflict, msg, map[string]any{"space_id": id})
 	}
 	if dept := gs[0].DeptID; dept.Valid {
-		rows, err := s.ensure(ctx, protocol.SpaceKindDept, []int64{dept.Int64}, deptQuota)
+		rows, err := s.ensure(ctx, protocol.SpaceKindDept, []int64{dept.Int64})
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +237,11 @@ func (s *Service) Open(ctx context.Context, a Actor, convID int64) (*protocol.Sp
 	case gs[0].OwnerID.Int64 != a.UserID:
 		return nil, errForbidden("只有群主可以开启群空间")
 	}
-	id, err := s.q.InsertGroupSpace(ctx, db.InsertGroupSpaceParams{OwnerRef: convID, QuotaBytes: groupQuota, CreatedAt: s.now()})
+	quota, err := s.quota(ctx, protocol.SpaceKindGroup)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.q.InsertGroupSpace(ctx, db.InsertGroupSpaceParams{OwnerRef: convID, QuotaBytes: quota, CreatedAt: s.now()})
 	if mysql.IsDuplicateKey(err) { // 群主在两个终端上同时点了开启
 		if rows, err = s.q.SpacesByOwner(ctx, ref); err != nil || len(rows) == 0 {
 			return nil, errors.Join(err, errNotFound())
