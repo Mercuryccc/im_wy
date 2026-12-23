@@ -516,7 +516,7 @@ type Querier interface {
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
 	UpdateMemberSettings(ctx context.Context, arg UpdateMemberSettingsParams) error
 	UpdateNoticeDraft(ctx context.Context, arg UpdateNoticeDraftParams) error
-	// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
+	// 修改申请：内容整体替换，版本加 1；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error

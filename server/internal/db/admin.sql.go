@@ -756,7 +756,7 @@ func (q *Queries) ListPendingUsernames(ctx context.Context) ([]string, error) {
 
 const listRegistrations = `-- name: ListRegistrations :many
 SELECT id, username, display_name, phone, dept_id, title, note, password_hash, status, platform, ip,
-       submitted_at, reviewer_id, reviewed_at, reject_reason, user_id
+       submitted_at, reviewer_id, reviewed_at, reject_reason, user_id, version
 FROM registrations
 WHERE id = ? OR ? = 0 AND (status = 'pending' OR reviewed_at >= ?)
 `
@@ -783,6 +783,7 @@ type ListRegistrationsRow struct {
 	ReviewedAt   sql.NullTime
 	RejectReason sql.NullString
 	UserID       sql.NullInt64
+	Version      int32
 }
 
 // 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
@@ -812,6 +813,7 @@ func (q *Queries) ListRegistrations(ctx context.Context, arg ListRegistrationsPa
 			&i.ReviewedAt,
 			&i.RejectReason,
 			&i.UserID,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

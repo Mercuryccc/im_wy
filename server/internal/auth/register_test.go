@@ -60,7 +60,7 @@ func TestRegisterNoDepartments(t *testing.T) {
 
 func TestRegisterValidation(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {
-		bad := protocol.AuthRegisterRequest{Name: strings.Repeat("名", 33), Title: strings.Repeat("职", 33), Username: strings.Repeat("x", 65),
+		bad := protocol.AuthRegisterRequest{Name: strings.Repeat("名", 33), Title: strings.Repeat("职", 33), Username: strings.Repeat("x", 33),
 			Phone: "1380000123", Note: strings.Repeat("说", 201), Platform: "mac"}
 		err := wantErr(t, e.register(bad), http.StatusBadRequest, protocol.CodeInvalidRequest)
 		want := map[string]any{"name": "too_long", "dept_id": "required", "title": "too_long", "username": "too_long",
@@ -74,6 +74,12 @@ func TestRegisterValidation(t *testing.T) {
 		err = wantErr(t, e.register(protocol.AuthRegisterRequest{Name: "  "}), http.StatusBadRequest, protocol.CodeInvalidRequest)
 		if f := err.Details["fields"].(map[string]any); f["name"] != "required" || f["username"] != "required" || f["phone"] != "required" {
 			t.Errorf("fields = %v", f)
+		}
+		for _, no := range []string{"张三", "ＩＴ００１２", " IT0012", "IT 0012", "IT0012。"} {
+			err = wantErr(t, e.register(application(no)), http.StatusBadRequest, protocol.CodeInvalidRequest)
+			if f := err.Details["fields"].(map[string]any); f["username"] != "invalid" {
+				t.Errorf("工号 %q：%v", no, f)
+			}
 		}
 
 		app := application("IT0090")

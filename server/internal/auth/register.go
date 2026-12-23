@@ -19,11 +19,27 @@ const (
 	regNameMaxLen     = 32
 	regTitleMaxLen    = 32
 	regNoteMaxLen     = 200
-	usernameMaxLen    = 64 // users.username、registrations.username 的列宽；文档没写工号格式，只限长度
+	usernameMaxLen    = 32
 	regStatusApproved = protocol.AuthRegStatusApproved
 )
 
-var phonePattern = regexp.MustCompile(`^[0-9]{11}$`)
+var (
+	phonePattern    = regexp.MustCompile(`^[0-9]{11}$`)
+	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+// CheckUsername 检查工号的格式（1–32 个字符，只含字母、数字、- 和 _），注册和后台共用；合格时返回空串，否则返回原因。
+func CheckUsername(v string) string {
+	switch {
+	case strings.TrimSpace(v) == "":
+		return "required"
+	case utf8.RuneCountInString(v) > usernameMaxLen:
+		return "too_long"
+	case !usernamePattern.MatchString(v):
+		return "invalid"
+	}
+	return ""
+}
 
 // RegisterDepts 是 GET /api/v1/auth/register/departments。
 func (s *Service) RegisterDepts(ctx context.Context) (*protocol.AuthRegisterDeptListResponse, error) {
@@ -64,11 +80,8 @@ func (s *Service) checkApplication(ctx context.Context, r protocol.AuthRegisterR
 	if utf8.RuneCountInString(r.Title) > regTitleMaxLen {
 		fields["title"] = "too_long"
 	}
-	switch {
-	case strings.TrimSpace(r.Username) == "":
-		fields["username"] = "required"
-	case utf8.RuneCountInString(r.Username) > usernameMaxLen:
-		fields["username"] = "too_long"
+	if reason := CheckUsername(r.Username); reason != "" {
+		fields["username"] = reason
 	}
 	switch {
 	case r.Phone == "":

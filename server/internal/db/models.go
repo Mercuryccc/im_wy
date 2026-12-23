@@ -316,6 +316,8 @@ type Registration struct {
 	RejectReason sql.NullString
 	// 通过后开通的账号
 	UserID sql.NullInt64
+	// 申请人每修改一次加 1
+	Version int32
 }
 
 type Session struct {

@@ -307,3 +307,4 @@
 | 管理后台与审计 · 操作日志（查询操作日志） | http/audit.md | `logs` 有了真实实现，4 个接口都已实现，状态改为“已实现”。补写没登录的人的 `actor_id` 和名字、`q` 的长度和大小写、同一毫秒的排序。字段和协议结构没有改 |
 | 管理后台与审计 · 操作日志（各模块接上操作日志） | http/audit.md、http/auth.md、http/files.md、http/spaces.md、http/notices.md、http/admin.md | 登录、文件、文件库、公告、管理后台和索引任务的日志改写进 audit\_log，不再只写服务日志；写明各动作的 `target`（新增类型 `space_entry`、`notice_draft`）和 `detail` 字段，去掉“接上前”的说法。接口和协议结构没有改 |
 | 管理后台与审计 · 操作日志（数据库账号的权限） | http/audit.md | `imserver migrate` 设了 `IM_MYSQL_ADMIN_DSN` 时，迁移后限制应用账号：`audit_log` 只能查和写；启动时账号权限过大写 `WARN`。`make dev` 也按这个做。接口没有改 |
+| 管理后台与审计 · 审查后的修正（注册审核） | http/admin.md、http/auth.md、stub.md | 注册申请对象加 `version`；通过、退回的请求必须带上看到的 `version`，申请人后来改过时返回 409 `registration_reviewed`（通过原来没有请求体）。新增迁移 000047。注册的工号按后台的格式检查（1–32 个字符，只含字母、数字、`-` 和 `_`），以前提交的不合格申请不能通过、只能退回 |

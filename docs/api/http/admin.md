@@ -610,6 +610,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | number | 申请 ID |
+| `version` | number | 申请内容的版本，申请人每改一次加 1；通过、退回时原样带回 |
 | `status` | string | `pending`、`approved`、`rejected`（同 [auth.md](auth.md)） |
 | `name` | string | 姓名 |
 | `username` | string | 工号，即申请的登录账号 |
@@ -637,7 +638,7 @@
 
 ### POST /api/v1/admin/registrations/{reg_id}/approve
 
-通过。请求体为空。
+通过。请求：`{"version": 1}`，必填，是管理员看到的那条申请的 `version`。申请人之后又改过内容时版本对不上，返回 `registration_reviewed`，免得通过了没看过的内容。
 
 - 开通账号：工号、姓名、手机号、部门、职务取自申请；密码用申请时设置的密码；`source` 为 `register`；不要求首次改密。通过后立即可登录（原型“通过后账号立即可登录”）。
 - 新账号加入所属部门及其各级上级部门的部门群；推送 `org_changed`。
@@ -648,14 +649,14 @@
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `registration_reviewed` | 409 | 申请已被处理过（别的管理员刚处理，或申请人刚改过、请刷新） |
+| `registration_reviewed` | 409 | 申请已被处理过（别的管理员刚处理），或 `version` 对不上（申请人刚改过）；请刷新 |
 | `username_taken` | 409 | 申请期间这个工号已经被后台新建或导入 |
-| `conflict` | 409 | 手机号已被其他人员使用（`details` 同新建人员），或申请的部门已经删除 |
+| `conflict` | 409 | 手机号已被其他人员使用（`details` 同新建人员），申请的部门已经删除，或工号格式不对（限制格式以前提交的申请）；后两种请退回 |
 | `not_found` | 404 | 申请不存在，或申请的部门不在部门管理员的管理范围内 |
 
 ### POST /api/v1/admin/registrations/{reg_id}/reject
 
-退回。请求：`{"reason": "申请部门与人事部入职名单不一致，请联系人事部核实后重新提交。"}`，`reason` 可空（原型“拒绝原因（选填）”），最多 200 字。
+退回。请求：`{"version": 1, "reason": "申请部门与人事部入职名单不一致，请联系人事部核实后重新提交。"}`，`version` 同上，必填；`reason` 可空（原型“拒绝原因（选填）”），最多 200 字。
 
 - 申请人查询进度或登录时看到原因，可以修改后重新提交（[auth.md](auth.md#put-apiv1authregister)）。
 
@@ -929,7 +930,7 @@
 | `builtin_account` | 403 | 系统内置管理员不能禁用、不能在后台重置密码，工号、部门和系统管理员角色不能改 | — |
 | `last_sysadmin` | 409 | 至少要保留一名账号正常的系统管理员 | — |
 | `dept_not_empty` | 409 | 部门里还有人、下级部门或被引用 | 见「DELETE /api/v1/admin/depts/{dept\_id}」 |
-| `registration_reviewed` | 409 | 注册申请已被处理过 | — |
+| `registration_reviewed` | 409 | 注册申请已被处理过，或申请人刚改过 | — |
 | `import_bad_file` | 400 | 导入文件不合格 | `reason` |
 | `import_expired` | 410 | 校验结果已过期或已导入 | — |
 | `passwords_unavailable` | 410 | 初始密码清单已下载过或已过期 | — |

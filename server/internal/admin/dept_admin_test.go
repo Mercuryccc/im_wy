@@ -26,6 +26,7 @@ func TestDeptAdminEveryRoute(t *testing.T) {
 	type M = protocol.OrgMembership
 	type patch = protocol.AdminUserUpdateRequest
 	type batch = protocol.AdminUserBatchRequest
+	v1 := protocol.AdminRegistrationApproveRequest{Version: 1} // 退回的请求也用它，字段相同
 	create := func(no string, depts ...M) protocol.AdminUserCreateRequest {
 		return protocol.AdminUserCreateRequest{DisplayName: "新人", EmployeeNo: no, Phone: "13900000001", Depts: depts}
 	}
@@ -61,10 +62,10 @@ func TestDeptAdminEveryRoute(t *testing.T) {
 		{"重置范围内的人的密码", "POST /users/:user_id/reset-password", wang, nil, "200"},
 		{"重置范围外的人的密码", "POST /users/:user_id/reset-password", liu, nil, missing},
 		{"重置系统管理员的密码", "POST /users/:user_id/reset-password", root, nil, denied},
-		{"通过范围内的申请", "POST /registrations/:reg_id/approve", in, nil, "200"},
-		{"通过范围外的申请", "POST /registrations/:reg_id/approve", out, nil, missing},
-		{"退回范围内的申请", "POST /registrations/:reg_id/reject", in2, nil, "200"},
-		{"退回范围外的申请", "POST /registrations/:reg_id/reject", out, nil, missing},
+		{"通过范围内的申请", "POST /registrations/:reg_id/approve", in, v1, "200"},
+		{"通过范围外的申请", "POST /registrations/:reg_id/approve", out, v1, missing},
+		{"退回范围内的申请", "POST /registrations/:reg_id/reject", in2, v1, "200"},
+		{"退回范围外的申请", "POST /registrations/:reg_id/reject", out, v1, missing},
 		{"授予系统管理员", "PUT /users/:user_id/roles", wang, map[string]any{"sysadmin": true}, denied},
 		{"设置部门管理员", "PUT /depts/:dept_id/admins", 32, map[string]any{"user_ids": []int64{wang}}, denied},
 	} {

@@ -170,7 +170,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /api/v1/auth/devices/{device_id}/logout` | 吊销该终端的令牌；它在线时推 `kicked`（`self_logout`）后以 4003 断开。<br>传本终端返回 `invalid_request`（`fields.device_id` 为 `current`）；不存在、别人的、已下线的返回 `not_found` |
 | `POST /api/v1/auth/logout-others` | 对本人其他全部终端做同样处理；没有其他终端时也返回 204 |
 | `GET /api/v1/auth/register/departments` | 返回全部部门，先上级后下级，同级按排序 |
-| `POST /api/v1/auth/register` | 先校验字段：姓名、职务最多 32 字，说明最多 200 字，手机号 11 位数字，部门必须存在，`platform` 必须合法。<br>再查工号：已有账号或申请时返回 `username_taken`。最后按默认密码规则校验。<br>成功后进入审核中，返回 201 和进度对象；之后用申请时设置的密码登录，返回 `registration_pending` |
+| `POST /api/v1/auth/register` | 先校验字段：姓名、职务最多 32 字，说明最多 200 字，工号按格式检查，手机号 11 位数字，部门必须存在，`platform` 必须合法。<br>再查工号：已有账号或申请时返回 `username_taken`。最后按默认密码规则校验。<br>成功后进入审核中，返回 201 和进度对象；之后用申请时设置的密码登录，返回 `registration_pending` |
 | `POST /api/v1/auth/register/status` | 用申请时设置的密码校验，输错计入登录的失败次数。<br>没有自助注册申请的工号，包括已有账号的人（如王强），结果与密码错误相同 |
 | `PUT /api/v1/auth/register` | 审核中可以改，提交时间不变。<br>已退回的改后回到审核中，提交时间更新，退回原因和审核记录清空。<br>可以改工号，新工号已被占用时返回 `username_taken`；`application.password` 不填时沿用原密码；已通过返回 `already_approved` |
 | `GET /api/v1/org/contacts/sync` | `version` 是本次结果的摘要，以 `o_` 开头。<br>`since` 等于当前版本时返回空增量；`since` 是接口桩记得的旧版本时返回增量（有变化的部门和人员，以及不再出现的 ID）。<br>不带 `since`、版本不认识，或者本人的所属部门、任何人的不公开字段有变化时，返回全量。<br>只有本人是部门群成员时，部门才带 `group_conv_id` |
@@ -212,7 +212,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 2. 有账号但没有自助注册申请的工号（如王强）查询进度或修改申请：接口桩与工号不存在相同，返回 `wrong_password` 并计入失败次数，即使密码正确也一样。
 3. 修改审核中的申请是否更新 `submitted_at`：接口桩不更新（后台按提交时间排审核队列）；只有退回后重新提交才更新。
 4. 改了工号、又没填新密码时：接口桩仍按新工号校验沿用的旧密码，不符合规则时返回 `weak_password`。
-5. 工号的格式和长度：文档没写，接口桩只要求非空；真实实现限制最多 64 字（[http/auth.md](http/auth.md#待确认) 待确认 9）。
+5. 工号的格式和长度：已定，接口桩和真实实现一样检查（[http/auth.md](http/auth.md#待确认) 待确认 9）。
 6. 注册时同时有 `username_taken` 和 `weak_password`：接口桩先返回 `username_taken`。
 7. 本人没有任何终端在线时查本人状态、或设置手动状态：接口桩保存手动状态，返回 `offline`；有手动状态时 `manual` 为 true，不带 `note`。
 8. 已停用的人算不算“部门里有人”：接口桩 `member_count` 不计（与成员列表一致）；判断部门是否可见时计（他们在同步结果里，他们的部门要能找到）。
@@ -774,7 +774,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | POST /admin/import/{import_id}/confirm | 返回 202 `importing`，`importDelay` 后建出 16 个账号（来源“导入”、待激活、首次登录须改密）。已确认或已过期返回 410 `import_expired`；另一次导入正在写入返回 409 `conflict` |
 | GET /admin/import/{import_id}/passwords | 完成后 30 分钟内只能下载一次，之后返回 410 `passwords_unavailable` |
 | GET /admin/registrations | 待审核的在前（按提交时间从早到晚），已处理的在后（只列最近 `days` 天，默认 30）；部门管理员只看到申请部门在范围内的 |
-| POST /admin/registrations/{reg_id}/approve | 开通账号（密码是申请时设置的，示例申请都是 `Test1234`；来源“自助注册”，不要求改密），可以立即登录，申请进度里记下审核人；重复处理返回 `registration_reviewed`；工号已被占用返回 `username_taken` |
+| POST /admin/registrations/{reg_id}/approve | 开通账号（密码是申请时设置的，示例申请都是 `Test1234`；来源“自助注册”，不要求改密），可以立即登录，申请进度里记下审核人；重复处理、`version` 对不上返回 `registration_reviewed`；工号已被占用返回 `username_taken` |
 | POST /admin/registrations/{reg_id}/reject | 原因最多 200 字；之后登录返回 `registration_rejected`，带这个原因，申请进度里记下审核人 |
 | GET/POST/PATCH/DELETE /admin/visibility/rules | 规则存在本模块里；两个部门相同的隔离规则重复时返回 409 |
 | GET /admin/visibility/preview | 按启用中的规则计算看不到的人（与“不能主动单聊”的名单相同）和命中的规则 |

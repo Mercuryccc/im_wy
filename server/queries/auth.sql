@@ -113,10 +113,11 @@ INSERT INTO registrations (username, display_name, phone, dept_id, title, note, 
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateRegistration :exec
--- 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
+-- 修改申请：内容整体替换，版本加 1；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 UPDATE registrations
 SET username = ?, display_name = ?, phone = ?, dept_id = ?, title = ?, note = ?, password_hash = ?, status = ?,
-    platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?
+    platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?,
+    version = version + 1
 WHERE id = ?;
 
 -- name: LockRegistration :one
