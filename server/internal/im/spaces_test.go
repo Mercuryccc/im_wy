@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"im/server/internal/protocol"
@@ -16,11 +17,13 @@ func (f *fakeSpaces) GroupChanged(_ context.Context, convID int64, users []int64
 	f.got = append(f.got, fmt.Sprint(convID, users))
 }
 
-// 群里的变化只在影响群空间时通知文件库，只通知有变化的人。
+// 群里的变化只在影响群空间时通知文件库，只通知有变化的人；成员有变化时通知降级模式的地址表。
 func TestGroupChangesReachSpaces(t *testing.T) {
 	e := newSendEnv(t)
 	f := &fakeSpaces{}
 	e.svc.spaces = f
+	var membersOf []int64
+	e.svc.groupMembers = func(id int64) { membersOf = append(membersOf, id) }
 	ctx := context.Background()
 	g := newGroup(t, e.svc.store, 1, 2, 3)
 	name, notice := "新群名", "公告"
@@ -48,7 +51,7 @@ func TestGroupChangesReachSpaces(t *testing.T) {
 		{"停用时转让", func() error { _, err := e.svc.TransferOwnedGroups(ctx, 3); return err }, "[2]"},
 		{"解散", func() error { return e.svc.Dissolve(ctx, 2, g) }, "[1 2 3]"},
 	} {
-		f.got = nil
+		f.got, membersOf = nil, nil
 		if err := c.do(); err != nil {
 			t.Fatalf("%s：%v", c.what, err)
 		}
@@ -59,5 +62,12 @@ func TestGroupChangesReachSpaces(t *testing.T) {
 		if !slices.Equal(f.got, want) {
 			t.Errorf("%s：%v，应为 %v", c.what, f.got, want)
 		}
+		if n := strings.Count(" 加人 移人 退群 解散 ", " "+c.what+" "); len(membersOf) != n || n > 0 && membersOf[0] != g {
+			t.Errorf("%s：通知了成员变化 %v", c.what, membersOf)
+		}
+	}
+	membersOf = nil
+	if c, err := e.svc.CreateGroup(ctx, 1, protocol.ConvCreateGroupRequest{UserIDs: []int64{2, 3}}); err != nil || !slices.Equal(membersOf, []int64{c.ID}) {
+		t.Errorf("建群：通知了成员变化 %v %v", membersOf, err)
 	}
 }

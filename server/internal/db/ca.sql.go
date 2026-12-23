@@ -8,6 +8,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -112,6 +114,158 @@ func (q *Queries) InsertDeviceCert(ctx context.Context, arg InsertDeviceCertPara
 	return err
 }
 
+const listGroupMembers = `-- name: ListGroupMembers :many
+SELECT m.conv_id, m.user_id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE c.type = 'group' AND m.status = 'active'
+ORDER BY m.conv_id, m.user_id
+`
+
+type ListGroupMembersRow struct {
+	ConvID int64
+	UserID int64
+}
+
+// 全部群的在会话中的成员。
+func (q *Queries) ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupMembers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGroupMembersRow
+	for rows.Next() {
+		var i ListGroupMembersRow
+		if err := rows.Scan(&i.ConvID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembersOfGroups = `-- name: ListMembersOfGroups :many
+SELECT m.conv_id, m.user_id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE c.type = 'group' AND m.status = 'active' AND m.conv_id IN (/*SLICE:conv_ids*/?)
+ORDER BY m.conv_id, m.user_id
+`
+
+type ListMembersOfGroupsRow struct {
+	ConvID int64
+	UserID int64
+}
+
+func (q *Queries) ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error) {
+	query := listMembersOfGroups
+	var queryParams []interface{}
+	if len(convIds) > 0 {
+		for _, v := range convIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:conv_ids*/?", strings.Repeat(",?", len(convIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:conv_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMembersOfGroupsRow
+	for rows.Next() {
+		var i ListMembersOfGroupsRow
+		if err := rows.Scan(&i.ConvID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listP2PDevices = `-- name: ListP2PDevices :many
+SELECT d.id, d.user_id, d.platform, CAST(COALESCE(d.lan_addrs, '[]') AS JSON) AS lan_addrs, d.p2p_port, d.last_seen_at, c.serial, c.not_after, c.issuer
+FROM devices d
+JOIN device_certs c ON c.serial = d.cert_serial
+WHERE d.platform IN (/*SLICE:platforms*/?) AND d.cert_expires_at > ? AND c.revoked_at IS NULL
+`
+
+type ListP2PDevicesParams struct {
+	Platforms    []string
+	ExpiresAfter sql.NullTime
+}
+
+type ListP2PDevicesRow struct {
+	ID         string
+	UserID     int64
+	Platform   string
+	LanAddrs   json.RawMessage
+	P2pPort    uint16
+	LastSeenAt sql.NullTime
+	Serial     string
+	NotAfter   time.Time
+	Issuer     []byte
+}
+
+// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
+func (q *Queries) ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) ([]ListP2PDevicesRow, error) {
+	query := listP2PDevices
+	var queryParams []interface{}
+	if len(arg.Platforms) > 0 {
+		for _, v := range arg.Platforms {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:platforms*/?", strings.Repeat(",?", len(arg.Platforms))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:platforms*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.ExpiresAfter)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListP2PDevicesRow
+	for rows.Next() {
+		var i ListP2PDevicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Platform,
+			&i.LanAddrs,
+			&i.P2pPort,
+			&i.LastSeenAt,
+			&i.Serial,
+			&i.NotAfter,
+			&i.Issuer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRevokedCerts = `-- name: ListRevokedCerts :many
 SELECT serial, user_id, device_id, revoked_at, revoke_reason
 FROM device_certs
@@ -202,6 +356,30 @@ func (q *Queries) SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) er
 	_, err := q.db.ExecContext(ctx, setDeviceCert,
 		arg.CertSerial,
 		arg.CertExpiresAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const setDeviceP2P = `-- name: SetDeviceP2P :exec
+UPDATE devices
+SET lan_addrs = ?, p2p_port = ?, updated_at = ?
+WHERE id = ?
+`
+
+type SetDeviceP2PParams struct {
+	LanAddrs  json.RawMessage
+	P2pPort   uint16
+	UpdatedAt time.Time
+	ID        string
+}
+
+// 终端建连时上报的局域网地址（没有时为 NULL）和直连端口。
+func (q *Queries) SetDeviceP2P(ctx context.Context, arg SetDeviceP2PParams) error {
+	_, err := q.db.ExecContext(ctx, setDeviceP2P,
+		arg.LanAddrs,
+		arg.P2pPort,
 		arg.UpdatedAt,
 		arg.ID,
 	)

@@ -3,7 +3,10 @@ package ca
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/netip"
+	"slices"
 	"time"
 
 	"im/server/internal/db"
@@ -15,7 +18,12 @@ const (
 	crlCheck    = time.Minute     // 没有收到通知也查一次吊销列表有没有变
 	crlInterval = 2 * time.Second // 连续吊销时两次推送的最小间隔，中间的变化合并推
 	crlCacheTTL = time.Minute     // 版本号没变时，多久重新去掉一次过期的证书
+	maxLANAddrs = 16
+
+	defaultP2PPort = 47100
 )
+
+func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
 
 // Gateway 是推送要用的网关方法（*gateway.Server）。
 type Gateway interface {
@@ -32,7 +40,7 @@ func (s *Service) RevokeCerts(ctx context.Context, q *db.Queries, sessionID []by
 	if err != nil {
 		return false, err
 	}
-	n, err := q.RevokeDeviceCerts(ctx, db.RevokeDeviceCertsParams{RevokedAt: sql.NullTime{Time: at, Valid: true},
+	n, err := q.RevokeDeviceCerts(ctx, db.RevokeDeviceCertsParams{RevokedAt: nullTime(at),
 		RevokeReason: sql.NullString{String: reason, Valid: true}, UserID: d.UserID, DeviceID: d.DeviceID, NotAfter: at.Add(-Grace)})
 	if err != nil || n == 0 {
 		return false, err
@@ -102,10 +110,17 @@ func (s *Service) onlineP2P() []gateway.Identity {
 	return out
 }
 
-// Connected 在终端认证成功后调用：给参与降级的终端推吊销列表。出错只记日志，不影响连接。
-func (s *Service) Connected(ctx context.Context, id gateway.Identity, _ protocol.WSAuthRequest) {
+// Connected 在终端认证成功后调用：记下参与降级的终端上报的地址，给它推吊销列表。出错只记日志，不影响连接。
+func (s *Service) Connected(ctx context.Context, id gateway.Identity, req protocol.WSAuthRequest) {
 	if s.Allow(id.Platform) != nil {
 		return
+	}
+	addrs, port := lanAddrs(req.LanAddrs), req.P2PPort
+	if port <= 0 || port > 65535 {
+		port = defaultP2PPort
+	}
+	if err := s.q.SetDeviceP2P(ctx, db.SetDeviceP2PParams{LanAddrs: addrs, P2pPort: uint16(port), UpdatedAt: s.now().UTC(), ID: id.DeviceID}); err != nil {
+		s.log.WarnContext(ctx, "记录终端的局域网地址失败", "device_id", id.DeviceID, "err", err)
 	}
 	l, err := s.CRL(ctx)
 	if err != nil {
@@ -113,6 +128,25 @@ func (s *Service) Connected(ctx context.Context, id gateway.Identity, _ protocol
 		return
 	}
 	s.pushCRL([]string{id.DeviceID}, l)
+}
+
+// lanAddrs 留下能直连的 IPv4 地址（去掉回环、链路本地、组播等，最多 16 个），编成 JSON；一个都没有时返回 nil。
+func lanAddrs(in []string) json.RawMessage {
+	var out []string
+	for _, s := range in {
+		a, err := netip.ParseAddr(s)
+		if err != nil || !a.Is4() || !a.IsGlobalUnicast() || slices.Contains(out, a.String()) {
+			continue
+		}
+		if out = append(out, a.String()); len(out) == maxLANAddrs {
+			break
+		}
+	}
+	if out == nil {
+		return nil
+	}
+	b, _ := json.Marshal(out)
+	return b
 }
 
 // Run 把吊销列表的变化推给在线的参与降级的终端，直到 ctx 结束。没有生成证书时直接返回。

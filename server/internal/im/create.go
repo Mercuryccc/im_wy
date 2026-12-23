@@ -118,6 +118,7 @@ func (s *Service) CreateGroup(ctx context.Context, me int64, req protocol.ConvCr
 		return nil, err
 	}
 	s.pusher.Push(append([]int64{me}, ids...), protocol.FrameMsgPush, messageView(msg), nil)
+	s.groupMembers(msg.ConvID)
 	return s.Conv(ctx, me, msg.ConvID)
 }
 

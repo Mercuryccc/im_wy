@@ -48,6 +48,13 @@ func (s *Snapshot) DeptsOf(userID int64) []int64 {
 	return out
 }
 
+// Sees 报告 viewer 能否在通讯录里看到 target，规则同 View.CanSee；只问几个人时用它，不用算出整个 View。
+func (s *Snapshot) Sees(viewerID, targetID int64) bool {
+	v, ok := s.users[viewerID]
+	t, ok2 := s.users[targetID]
+	return ok && ok2 && s.canSee(v, t)
+}
+
 // Active 报告这个人存在、账号没有停用。
 func (s *Snapshot) Active(userID int64) bool {
 	u, ok := s.users[userID]

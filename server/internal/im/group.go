@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,9 @@ func (s *Service) pushEvents(ctx context.Context, convID int64, msgs []Message, 
 	if len(msgs) == 0 {
 		return
 	}
+	if slices.ContainsFunc(msgs, membersChanged) {
+		s.groupMembers(convID)
+	}
 	members, err := s.store.ActiveMembers(ctx, convID)
 	if err != nil {
 		s.log.Warn("取会话成员失败，system 消息不推送", "conv_id", convID, "err", err)
@@ -46,6 +50,19 @@ func (s *Service) pushEvents(ctx context.Context, convID int64, msgs []Message, 
 	if len(changed) > 0 {
 		s.spaces.GroupChanged(ctx, convID, changed)
 	}
+}
+
+// membersChanged 报告这条事件有没有改变在会话中的成员。
+func membersChanged(m Message) bool {
+	var c protocol.SystemContent
+	if m.Kind != protocol.MsgKindSystem || json.Unmarshal(m.Content, &c) != nil {
+		return false
+	}
+	switch c.Event {
+	case protocol.SysEventMembersAdded, protocol.SysEventMemberRemoved, protocol.SysEventMemberLeft, protocol.SysEventGroupDissolved:
+		return true
+	}
+	return false
 }
 
 // spaceChanged 返回这条事件后群空间本身或自己在其中的权限有变化的人；members 是收到这条事件的人。

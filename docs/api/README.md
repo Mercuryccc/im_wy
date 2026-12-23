@@ -269,3 +269,4 @@
 | 降级模式 · 证书、地址表与补传（内网证书与 HTTPS） | offline.md、http/client.md | `GET /api/v1/ca/certs`、`/ca`、`/ca/root.crt`、`/ca/root.pem` 有了真实实现，下载页数据的 `root_ca` 有了指纹、主题和到期时间；新增 `imctl ca init`、`server-cert`、`show`，im-server 新增环境变量 `IM_HTTPS_ADDR`。接口、字段和协议结构都没有改 |
 | 降级模式 · 证书、地址表与补传（申请设备证书） | offline.md | `POST /api/v1/ca/device-cert` 有了真实实现，新增迁移 000038（`device_certs`）、000039（devices 的四列）；im-server 新增环境变量 `IM_P2P_PLATFORMS`。接口、字段和协议结构都没有改 |
 | 降级模式 · 证书、地址表与补传（吊销与吊销列表） | offline.md | 退出登录和各种下线会吊销设备证书；`GET /api/v1/ca/crl` 和推送 `ca_crl` 有了真实实现，新增迁移 000040（`ca_state`）。接口、字段和协议结构都没有改 |
+| 降级模式 · 证书、地址表与补传（终端上报的地址） | offline.md、ws.md | `auth` 上报的 `lan_addrs`、`p2p_port` 存进终端表。接口、字段和协议结构都没有改 |

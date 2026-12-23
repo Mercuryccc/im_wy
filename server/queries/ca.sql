@@ -47,3 +47,31 @@ SELECT serial, user_id, device_id, revoked_at, revoke_reason
 FROM device_certs
 WHERE not_after > ? AND revoked_at IS NOT NULL
 ORDER BY revoked_at, serial;
+
+-- name: SetDeviceP2P :exec
+-- 终端建连时上报的局域网地址（没有时为 NULL）和直连端口。
+UPDATE devices
+SET lan_addrs = ?, p2p_port = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: ListP2PDevices :many
+-- 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
+SELECT d.id, d.user_id, d.platform, CAST(COALESCE(d.lan_addrs, '[]') AS JSON) AS lan_addrs, d.p2p_port, d.last_seen_at, c.serial, c.not_after, c.issuer
+FROM devices d
+JOIN device_certs c ON c.serial = d.cert_serial
+WHERE d.platform IN (sqlc.slice('platforms')) AND d.cert_expires_at > sqlc.arg('expires_after') AND c.revoked_at IS NULL;
+
+-- name: ListGroupMembers :many
+-- 全部群的在会话中的成员。
+SELECT m.conv_id, m.user_id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE c.type = 'group' AND m.status = 'active'
+ORDER BY m.conv_id, m.user_id;
+
+-- name: ListMembersOfGroups :many
+SELECT m.conv_id, m.user_id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE c.type = 'group' AND m.status = 'active' AND m.conv_id IN (sqlc.slice('conv_ids'))
+ORDER BY m.conv_id, m.user_id;

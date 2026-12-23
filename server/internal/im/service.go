@@ -80,6 +80,8 @@ type Config struct {
 	Files Files
 	// Spaces 不设时群的变化不通知文件库。
 	Spaces Spaces
+	// OnGroupMembers 不为 nil 时，在建群、解散和群成员变化提交后调用（降级模式的地址表按同群成员算范围）。
+	OnGroupMembers func(convID int64)
 	// GroupMaxMembers 是群人数上限（含群主）；0 时用 DefaultGroupMaxMembers。
 	GroupMaxMembers int
 	// RecallWindow 是发送者本人撤回的时限；0 时用 DefaultRecallWindow。
@@ -96,6 +98,7 @@ type Service struct {
 	limiter      Limiter
 	files        Files
 	spaces       Spaces
+	groupMembers func(convID int64)
 	groupMax     int
 	recallWindow time.Duration
 	now          func() time.Time
@@ -110,6 +113,9 @@ func New(cfg Config) *Service {
 		groupMax: cfg.GroupMaxMembers, recallWindow: cmp.Or(cfg.RecallWindow, DefaultRecallWindow), now: cfg.Now, log: cfg.Log}
 	if s.groupMax == 0 {
 		s.groupMax = DefaultGroupMaxMembers
+	}
+	if s.groupMembers = cfg.OnGroupMembers; s.groupMembers == nil {
+		s.groupMembers = func(int64) {}
 	}
 	if s.now == nil {
 		s.now = time.Now
