@@ -267,7 +267,7 @@ func TestHookSettings(t *testing.T) {
 	appWant[protocol.RobotSettings](t, put(protocol.RobotSettings{Enabled: true, Scope: protocol.RobotScopeDepts, DeptIDs: []int64{3}}), http.StatusOK)
 	hookWant(t, hookPost(t, srv, build, `{"kind":"text","content":{"text":"x"}}`), http.StatusOK, "")
 	made := appWant[protocol.RobotCreateResponse](t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/convs/1101/robots", token: wq,
-		body: protocol.RobotCreateRequest{Name: "钉钉", Format: protocol.RobotFormatDingTalk, SignEnabled: true, IPAllowlist: []string{"127.0.0.1"}}}),
+		body: protocol.RobotCreateRequest{Name: "钉钉", Format: protocol.RobotFormatDingTalk, SignEnabled: true, IPAllowlist: []string{"::ffff:127.0.0.1/128"}}}),
 		http.StatusCreated)
 	dd := `{"msgtype":"text","text":{"content":"值班提醒"},"at":{"atMobiles":["13800000002"],"isAtAll":true}}`
 	ok := hookWant(t, hookPost(t, srv, hookSigned(made.Credentials.WebhookURL, made.Credentials.SignSecret, clk.now()), dd), http.StatusOK, "")

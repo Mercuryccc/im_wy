@@ -97,12 +97,13 @@ async function save(f: string, mine: Scopes, done: string): Promise<{ saved: boo
     const latest = await getFields()
     for (const o of latest.overrides) names.set(o.user_id, o.display_name)
     const now = scopesOf(latest, f)
-    const { next, clash } = merge(base, mine, now)
+    const merged = merge(base, mine, now)
+    const { next, clash } = merged
     // 对全员的范围变了，刚才确认的“谁能看到”也就不准了
     if (clash.length || now[ALL] !== base[ALL]) {
       data.value = latest
       result = { saved: false, next }
-      return failResult(changedByOthers(`${nameOf(f)}的可见范围`))
+      return failResult(changedByOthers(`${nameOf(f)}的可见范围`, merged, (k) => (k === ALL ? '对全员的范围' : (names.get(Number(k)) ?? `人员 ${k}`))))
     }
     const overrides = [...latest.overrides.filter((o) => o.field !== f), ...listOf(f, next, names)]
     if (overrides.length > OVERRIDES_MAX) throw new ApiError(0, 'too_many', `三个字段合计最多单独设置 ${OVERRIDES_MAX} 条，请移除几条再保存`)

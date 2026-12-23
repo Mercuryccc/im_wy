@@ -220,9 +220,10 @@ func TestAdminSettings(t *testing.T) {
 	if e.Details["ip"] != "127.0.0.1" {
 		t.Fatalf("self ip = %v", e.Details)
 	}
-	next.IPAllowlist = []string{"10.0.0.0/8", "127.0.0.1"}
+	next.IPAllowlist = []string{"10.0.0.0/8", "127.0.0.1", "10.1.2.3/8", "127.0.0.1/32"} // 后两条只是前两条的另一种写法
 	next.Password.MinLength = 16
-	if got := adminWant[protocol.AdminLoginSettingsResponse](t, adminDo(t, srv, sys, http.MethodPut, loginPath, next), http.StatusOK); got.Settings.Password.MinLength != 16 {
+	if got := adminWant[protocol.AdminLoginSettingsResponse](t, adminDo(t, srv, sys, http.MethodPut, loginPath, next), http.StatusOK); got.Settings.Password.MinLength != 16 ||
+		len(got.Settings.IPAllowlist) != 2 {
 		t.Fatalf("put login = %+v", got)
 	}
 	up := adminLogs(s, "admin.settings.update")

@@ -11,7 +11,7 @@ import { changedByOthers, merge } from '../../api/merge'
 import { getMessages, previewRetention, putMessages } from '../../api/settings'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminPage, SegButtons, UnitInput, confirmDanger, failResult, okResult } from '../../components/common'
-import { EXTENSIONS_MAX, LOG_MONTHS_MIN, QUOTA_MAX, applyPatch, losses, shortened, splitTypes, toForm, typesProblem, type SettingsForm } from './messageSettings'
+import { EXTENSIONS_MAX, LOG_MONTHS_MIN, QUOTA_MAX, SETTING_NAMES, applyPatch, losses, shortened, splitTypes, toForm, typesProblem, type SettingsForm } from './messageSettings'
 import SettingRow from './SettingRow.vue'
 
 const KEEP = [{ key: false, label: '不清理' }, { key: true, label: '按期限清理' }]
@@ -35,7 +35,8 @@ const mine = computed(() => form.value && {
   logs: form.value.logs.enabled ? form.value.logs : { ...base.value!.logs, enabled: false },
 })
 const dirty = computed(() => !!base.value && !!mine.value && !!merge(base.value, mine.value, base.value).patch)
-const fileGB = computed({ get: () => Math.ceil(form.value!.fileMB / 1024), set: (v) => (form.value!.fileMB = v * 1024) })
+/** 清空的时候先是空的（不能当成 0），离开输入框才变成最小值。 */
+const fileGB = computed({ get: () => form.value!.fileMB && Math.ceil(form.value!.fileMB / 1024), set: (v) => (form.value!.fileMB = v && v * 1024) })
 /** 换成 GB 填之前的 MB 数，和换过去以后的：没有再改就换回来时，还原成原来的。 */
 let switched: { from: number; to: number } | undefined
 function switchUnit(): void {
@@ -72,13 +73,13 @@ async function run(work: () => Promise<void>): Promise<void> {
 const load = (): Promise<void> => run(async () => show(await getMessages()))
 onMounted(load)
 
-/** 和最新的合并，表单换成合并后的，返回要提交的内容；两边改了同一项时返回 undefined。 */
-function pending(latest: AdminMessageSettings): AdminMessageSettings | undefined {
-  const { next, patch, clash } = merge(base.value!, mine.value!, toForm(latest))
+/** 和最新的合并，表单换成合并后的，返回要提交的内容；两边改了同一项，或者确认过以后又变了（confirmed），说明以后返回 undefined。 */
+function pending(latest: AdminMessageSettings, confirmed = false): AdminMessageSettings | undefined {
+  const merged = merge(base.value!, mine.value!, toForm(latest))
   base.value = toForm(latest)
-  fill(next)
-  if (!clash.length) return applyPatch(latest, patch ?? {})
-  failResult(changedByOthers('消息与文件设置'))
+  fill(merged.next)
+  if (!merged.clash.length && !confirmed) return applyPatch(latest, merged.patch ?? {})
+  failResult(changedByOthers('消息与文件设置', merged, (k) => SETTING_NAMES[k]))
   return undefined
 }
 
@@ -102,10 +103,7 @@ async function save(): Promise<void> {
     if (!next || !(await confirmLosses(latest, next))) return
     // 预估和确认要花时间，提交前再核对一次：这期间别人改过，确认的内容就不算数了
     const now = (await getMessages()).settings
-    if (JSON.stringify(now) !== JSON.stringify(latest)) {
-      if (pending(now)) failResult(changedByOthers('消息与文件设置'))
-      return
-    }
+    if (JSON.stringify(now) !== JSON.stringify(latest)) return void pending(now, true)
     show(await putMessages(next)) // 提交的就是确认过的那一份，不重新读表单
     okResult('消息与文件设置已保存')
   })

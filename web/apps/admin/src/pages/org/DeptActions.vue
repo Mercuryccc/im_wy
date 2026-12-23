@@ -55,6 +55,8 @@ function show(next: 'new' | 'edit' | 'admins'): void {
 const LABELS = { name: '名称', code: '编号', parent_id: '上级部门', leader_ids: '领导', admin_ids: '管理员' }
 type Content = typeof form
 const contentOf = (d: DeptNode): Content => ({ name: d.name, code: d.code ?? '', parent_id: d.parent_id ?? undefined, leader_ids: d.leaders.map((u) => u.id), admin_ids: d.admins.map((u) => u.id) })
+/** 管理员没有先后，排好再比：不然同样几个人会被当成改过。领导有先后，不能排。 */
+const byId = (c: Content): Content => ({ ...c, admin_ids: [...c.admin_ids].sort((a, b) => a - b) })
 
 /**
  * 保存前重新取一次部门树，和最新的合并（见 api/merge.ts）：没改过的换成最新的，比较的基准也跟着换。
@@ -65,11 +67,12 @@ async function pending(d: DeptNode): Promise<Partial<Content> | undefined> {
   if (props.store.error.value) throw props.store.error.value
   const now = props.store.byId.value.get(d.id)
   if (!now) throw new ApiError(404, 'not_found', '')
-  const { next, patch, clash } = merge(contentOf(d), { ...form, name: form.name.trim(), code: form.code.trim(), parent_id: form.parent_id ?? d.parent_id ?? undefined }, contentOf(now))
+  const mine = { ...form, name: form.name.trim(), code: form.code.trim(), parent_id: form.parent_id ?? d.parent_id ?? undefined }
+  const merged = merge(byId(contentOf(d)), byId(mine), byId(contentOf(now)))
   target.value = now
-  Object.assign(form, next)
-  if (!clash.length) return patch ?? {}
-  failResult(changedByOthers(`部门的${clash.map((k) => LABELS[k]).join('、')}`))
+  Object.assign(form, merged.next)
+  if (!merged.clash.length) return merged.patch ?? {}
+  failResult(changedByOthers('这个部门', merged, (k) => LABELS[k]))
   return undefined
 }
 

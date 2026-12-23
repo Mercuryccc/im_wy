@@ -17,7 +17,7 @@ import DeptPicker from './DeptPicker.vue'
 import { USER_SOURCES, userState } from './labels'
 import { adminDepts, labelOf } from './limits'
 import PersonCell from './PersonCell.vue'
-import { changes, createBody, mainDept, rebase, saveErrors, toForm, userRules } from './userForm'
+import { FIELD_NAMES, changes, createBody, mainDept, rebase, saveErrors, toForm, userRules } from './userForm'
 import type { DeptStore } from './useDepts'
 
 const props = defineProps<{ store: DeptStore }>()
@@ -52,11 +52,11 @@ const roleText = computed(() => {
 
 /** 换成最新资料：没改过的字段跟着变，正在改的留着；两边都改了的用最新的并说明，返回 false。 */
 function sync(latest: AdminUser): boolean {
-  const { next, clash } = rebase(user.value!, form, latest)
-  Object.assign(form, next)
+  const merged = rebase(user.value!, form, latest)
+  Object.assign(form, merged.next)
   user.value = latest
-  if (clash.length) failResult(changedByOthers('此人的资料'))
-  return !clash.length
+  if (merged.clash.length) failResult(changedByOthers('此人的资料', merged, (k) => FIELD_NAMES[k]))
+  return !merged.clash.length
 }
 
 let opened = 0

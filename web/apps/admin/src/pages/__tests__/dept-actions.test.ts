@@ -123,11 +123,25 @@ describe('部门维护', () => {
     on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: [{ id: 21, display_name: '李娜' }, { id: 17, display_name: '张伟' }] } : d)) }))
     document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
     await click('button', '保存')
-    await shows('部门的管理员刚被别人改过')
+    await shows('这个部门刚被别人改过：“管理员”已换成最新的，你在这一项的修改没有保留，请核对后重新修改')
     expect(sent('PUT /admin/depts/3/admins')).toEqual([])
     document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
     await click('button', '保存')
-    expect(sent('PUT /admin/depts/3/admins')).toEqual([{ user_ids: [17] }])
+    expect(sent('PUT /admin/depts/3/admins')).toEqual([{ user_ids: [21] }])
+  })
+
+  it('更换部门管理员：其实已经存上了、只是先后不同，不算被别人改过', async () => {
+    const admins = (...ids: number[]): void => on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: ids.map((id) => ({ id, display_name: `人员${id}` })) } : d)) }))
+    admins(12, 21, 17)
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await click('button', '更换')
+    document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
+    admins(17, 21) // 上一次保存的响应丢了，服务器上已经是这两个人
+    await click('button', '保存')
+    await vi.waitFor(() => expect(() => byText('.el-dialog button', '保存')).toThrow())
+    expect(document.body.textContent).not.toContain('刚被别人改过')
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([])
   })
 
   it('弹窗开着时部门被别人删掉：提示并关掉，不会改到最上级部门', async () => {
@@ -163,7 +177,7 @@ describe('部门维护', () => {
     closeTag()
     tree({ name: '党政办公室', code: 'D-99', parent_id: 3, leaders: [...leaders, { id: 21, display_name: '李娜' }] })
     await click('.el-dialog button', '保存')
-    await shows('部门的领导刚被别人改过')
+    await shows('这个部门刚被别人改过：“领导”已换成最新的')
     expect((byText('.el-dialog input[placeholder="例如 运维组"]', '') as HTMLInputElement).value).toBe('党政办公室')
     closeTag()
     await click('.el-dialog button', '保存')

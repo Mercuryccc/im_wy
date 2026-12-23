@@ -14,6 +14,9 @@ export interface UserForm {
   depts: OrgMembership[]
 }
 
+/** 各项在抽屉里的名称。 */
+export const FIELD_NAMES: Record<keyof UserForm, string> = { display_name: '姓名', employee_no: '工号', phone: '手机号', email: '邮箱', joined_on: '入职日期', depts: '所属部门和职务' }
+
 export function toForm(u?: AdminUser, deptId?: number): UserForm {
   return {
     display_name: u?.display_name ?? '',
