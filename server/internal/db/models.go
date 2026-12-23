@@ -238,6 +238,24 @@ type Session struct {
 	RevokeReason sql.NullString
 }
 
+type Space struct {
+	ID int64
+	// dept、group、personal
+	Kind       string
+	OwnerRef   int64
+	QuotaBytes int64
+	UsedBytes  int64
+	CreatedAt  time.Time
+}
+
+type SpaceAcl struct {
+	SpaceID int64
+	UserID  int64
+	// readonly
+	Perm      string
+	CreatedAt time.Time
+}
+
 type TaskDone struct {
 	TaskID []byte
 	Kind   string

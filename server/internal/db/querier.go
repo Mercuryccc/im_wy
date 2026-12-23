@@ -14,6 +14,8 @@ type Querier interface {
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
+	// 本人被任命为部门管理员的部门（管理范围还含它们的下级）。
+	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
@@ -39,6 +41,8 @@ type Querier interface {
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
+	// 这些部门的部门管理员。
+	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
@@ -76,20 +80,28 @@ type Querier interface {
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
+	GetSpace(ctx context.Context, id int64) (Space, error)
 	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
+	// 本人在其中的群，和本人是成员时解散了的群。
+	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) (int64, error)
 	InsertForward(ctx context.Context, arg InsertForwardParams) error
+	InsertGroupSpace(ctx context.Context, arg InsertGroupSpaceParams) (int64, error)
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
+	// 文件库（server/internal/space）。
+	// 建空间；已经有了的不动（部门空间、个人空间并发建立时）。
+	InsertSpaces(ctx context.Context, arg InsertSpacesParams) error
 	InsertSticker(ctx context.Context, arg InsertStickerParams) (int64, error)
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
 	// 文件、blob 和上传会话（server/internal/file）。
 	InsertUpload(ctx context.Context, arg InsertUploadParams) error
+	IsSysadmin(ctx context.Context, userID int64) (bool, error)
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
@@ -166,6 +178,8 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
+	// 本人被设为只读的空间。
+	ReadonlySpaces(ctx context.Context, userID int64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
@@ -202,6 +216,9 @@ type Querier interface {
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
+	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
+	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
+	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
