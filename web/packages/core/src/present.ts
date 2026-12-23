@@ -119,9 +119,12 @@ export function conversationPreview(
   return `${sender}：${summary}`
 }
 
-/** 消息时间：优先服务端写库时间，没有时取 HLC 的高 48 位（本地发送中的消息）。 */
-export function messageTime(msg: Pick<StoredMessage, 'created_at' | 'hlc'>): number {
-  if (msg.created_at) {
+/**
+ * 消息时间：优先服务端写库时间，没有时取 HLC 的高 48 位（本地发送中的消息）。
+ * 降级消息的写库时间是补传入库的时间，不是发出的时间，所以也取 HLC。
+ */
+export function messageTime(msg: Pick<StoredMessage, 'created_at' | 'hlc' | 'origin'>): number {
+  if (msg.created_at && msg.origin !== 'p2p') {
     const t = Date.parse(msg.created_at)
     if (!Number.isNaN(t)) return t
   }
