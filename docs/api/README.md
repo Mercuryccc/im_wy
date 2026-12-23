@@ -242,3 +242,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（登记文件与存入文件库） | http/spaces.md、README.md | `POST /api/v1/spaces/{space_id}/files` 有了真实实现：上传后登记、聊天文件存入文件库、从别的空间复制，同名文件成为新版本，保留最近 20 个。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（历史版本） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/entries/{entry_id}/versions` 和 `POST .../versions/{version}/restore` 有了真实实现。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（回收站列表与恢复） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/trash` 和 `POST .../trash/{entry_id}/restore` 有了真实实现，新增迁移 000032（回收站列表的索引）。spaces.md 写明放回原目录会超过 20 级时恢复到根目录。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（彻底删除与到期清理） | http/spaces.md、README.md | `DELETE /api/v1/spaces/{space_id}/trash` 和 `DELETE .../trash/{entry_id}` 有了真实实现；新增定时任务 `space_trash_purge`，每天 03:00 彻底删除进回收站满 30 天的项。接口、字段和协议结构都没有改 |

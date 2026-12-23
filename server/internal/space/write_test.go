@@ -186,7 +186,7 @@ func TestAccessors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := e.svc.accessors(ctx, snap, sp)
+		got, err := accessors(ctx, e.svc.q, snap, sp)
 		if err != nil {
 			t.Fatal(err)
 		}

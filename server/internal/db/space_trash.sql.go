@@ -8,8 +8,71 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 )
+
+const purgeTrashEntries = `-- name: PurgeTrashEntries :exec
+DELETE FROM space_entries WHERE trash_id IN (/*SLICE:trash_ids*/?)
+`
+
+func (q *Queries) PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error {
+	query := purgeTrashEntries
+	var queryParams []interface{}
+	if len(trashIds) > 0 {
+		for _, v := range trashIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", strings.Repeat(",?", len(trashIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const purgeTrashFiles = `-- name: PurgeTrashFiles :exec
+DELETE f FROM files f
+JOIN space_file_versions v ON v.file_id = f.id
+JOIN space_entries e ON e.id = v.entry_id
+WHERE e.trash_id IN (/*SLICE:trash_ids*/?)
+`
+
+func (q *Queries) PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error {
+	query := purgeTrashFiles
+	var queryParams []interface{}
+	if len(trashIds) > 0 {
+		for _, v := range trashIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", strings.Repeat(",?", len(trashIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const purgeTrashVersions = `-- name: PurgeTrashVersions :exec
+DELETE v FROM space_file_versions v
+JOIN space_entries e ON e.id = v.entry_id
+WHERE e.trash_id IN (/*SLICE:trash_ids*/?)
+`
+
+func (q *Queries) PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt64) error {
+	query := purgeTrashVersions
+	var queryParams []interface{}
+	if len(trashIds) > 0 {
+		for _, v := range trashIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", strings.Repeat(",?", len(trashIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
 
 const restoreSpaceEntry = `-- name: RestoreSpaceEntry :exec
 UPDATE space_entries
@@ -134,4 +197,96 @@ func (q *Queries) SpaceTrashDeepest(ctx context.Context, trashID sql.NullInt64) 
 	var level int64
 	err := row.Scan(&level)
 	return level, err
+}
+
+const spaceTrashIDs = `-- name: SpaceTrashIDs :many
+SELECT id FROM space_entries WHERE space_id = ? AND deleted_at <= ? ORDER BY deleted_at LIMIT ?
+`
+
+type SpaceTrashIDsParams struct {
+	SpaceID int64
+	Cutoff  sql.NullTime
+	Limit   int32
+}
+
+// 回收站里在 cutoff 或之前删除的项，最多 n 个。
+func (q *Queries) SpaceTrashIDs(ctx context.Context, arg SpaceTrashIDsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, spaceTrashIDs, arg.SpaceID, arg.Cutoff, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const spaceTrashSize = `-- name: SpaceTrashSize :one
+SELECT CAST(COALESCE(SUM(v.size), 0) AS SIGNED) AS size, COUNT(*) AS files
+FROM space_entries e
+JOIN space_file_versions v ON v.entry_id = e.id
+WHERE e.trash_id IN (/*SLICE:trash_ids*/?)
+`
+
+type SpaceTrashSizeRow struct {
+	Size  int64
+	Files int64
+}
+
+// 回收站里这些项的全部文件、全部版本的大小。
+func (q *Queries) SpaceTrashSize(ctx context.Context, trashIds []sql.NullInt64) (SpaceTrashSizeRow, error) {
+	query := spaceTrashSize
+	var queryParams []interface{}
+	if len(trashIds) > 0 {
+		for _, v := range trashIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", strings.Repeat(",?", len(trashIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var i SpaceTrashSizeRow
+	err := row.Scan(&i.Size, &i.Files)
+	return i, err
+}
+
+const spacesWithTrash = `-- name: SpacesWithTrash :many
+SELECT DISTINCT space_id FROM space_entries WHERE deleted_at <= ?
+`
+
+// 有到期没清理的项的空间。
+func (q *Queries) SpacesWithTrash(ctx context.Context, cutoff sql.NullTime) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, spacesWithTrash, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var space_id int64
+		if err := rows.Scan(&space_id); err != nil {
+			return nil, err
+		}
+		items = append(items, space_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -256,9 +256,10 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	files.RegisterTasks(reg)
+	spaces.RegisterTasks(reg)
 	if indexer != nil {
 		indexer.RegisterTasks(reg)
 	}
@@ -292,12 +293,13 @@ func worker(ctx context.Context, cfg config.Config) error {
 		fileCfg.OnText = search.TextReady
 	}
 	fileSvc := file.New(fileCfg)
+	orgCache := org.NewCache(org.NewMySQLStore(db))
+	spaceSvc := space.New(space.Config{DB: db, Org: orgCache, Files: fileSvc})
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
-		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc,
-			org.NewCache(org.NewMySQLStore(db)), log)
+		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
 	}
-	reg := tasks(fileSvc, indexer)
+	reg := tasks(fileSvc, spaceSvc, indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {

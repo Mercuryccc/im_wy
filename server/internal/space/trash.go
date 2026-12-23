@@ -4,16 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"time"
 
 	"im/server/internal/db"
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
-// trashKeep 是回收站保留多久；后台的系统设置（trash_keep_days）接上前用这里的值。
-const trashKeep = 30 * 24 * time.Hour
+const (
+	trashKeep  = 30 * 24 * time.Hour // 回收站保留多久；后台的系统设置（trash_keep_days）接上前用这里的值
+	purgeBatch = 100                 // 一个事务里最多彻底删除几项
+	purgeAt    = "03:00"             // 每天清理的时间，在回收 blob（03:30）之前
+)
+
+// KindTrashPurge 是每天彻底删除到期回收站内容的定时任务（spaces.md「回收站与容量」）。
+const KindTrashPurge = "space_trash_purge"
 
 // trashPerm 检查 perm（对整个空间的权限）能不能看回收站和从回收站恢复。
 func trashPerm(perm string) error {
@@ -146,4 +154,132 @@ func (c *change) restoreTo(ctx context.Context, e *db.SpaceEntry) (int64, string
 		}
 	}
 	return e.ParentID, to, nil
+}
+
+// purge 彻底删除回收站里的这些项：目录项、全部版本和文件记录，返回腾出的字节数。没有别的记录引用的内容由每日任务回收。
+func purge(ctx context.Context, q *db.Queries, spaceID int64, ids []int64) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	in := make([]sql.NullInt64, len(ids))
+	for i, id := range ids {
+		in[i] = sql.NullInt64{Int64: id, Valid: true}
+	}
+	sum, err := q.SpaceTrashSize(ctx, in)
+	if err != nil {
+		return 0, err
+	}
+	if err := errors.Join(q.PurgeTrashFiles(ctx, in), q.PurgeTrashVersions(ctx, in), q.PurgeTrashEntries(ctx, in)); err != nil {
+		return 0, err
+	}
+	return sum.Size, q.AddSpaceUsed(ctx, db.AddSpaceUsedParams{UsedBytes: -sum.Size, ID: spaceID})
+}
+
+// notifyAll 在提交后推 space_updated 给能访问整个空间的人。
+func (c *change) notifyAll(ctx context.Context) error {
+	users, err := accessors(ctx, c.q, c.v.snap, c.sp)
+	c.updated = users
+	return err
+}
+
+// adminOnly 检查本人是空间管理员：能访问但不是的回 forbidden。
+func (c *change) adminOnly(msg string) error {
+	switch c.v.perm(c.sp) {
+	case "":
+		return errNotFound()
+	case protocol.SpacePermAdmin:
+		return nil
+	}
+	return errForbidden(msg)
+}
+
+// Purge 彻底删除回收站里的一项（spaces.md「DELETE .../trash/{entry_id}」）。
+func (s *Service) Purge(ctx context.Context, a Actor, spaceID, id int64) error {
+	return s.write(ctx, a, spaceID, func(c *change) error {
+		if err := c.adminOnly("只有空间管理员可以彻底删除"); err != nil {
+			return err
+		}
+		e, err := c.trashed(ctx, id)
+		if err != nil {
+			return err
+		}
+		freed, err := purge(ctx, c.q, spaceID, []int64{id})
+		if err != nil {
+			return err
+		}
+		c.record("space.purge", id, map[string]any{"entry_id": id, "name": e.Name, "freed_bytes": freed})
+		return c.notifyAll(ctx)
+	})
+}
+
+// EmptyTrash 清空回收站（spaces.md「DELETE /api/v1/spaces/{space_id}/trash」）。
+func (s *Service) EmptyTrash(ctx context.Context, a Actor, spaceID int64) (*protocol.SpaceEmptyTrashResponse, error) {
+	resp := &protocol.SpaceEmptyTrashResponse{}
+	err := s.write(ctx, a, spaceID, func(c *change) error {
+		if err := c.adminOnly("只有空间管理员可以清空回收站"); err != nil {
+			return err
+		}
+		for {
+			ids, freed, err := purgeUntil(ctx, c.q, spaceID, c.now)
+			if err != nil {
+				return err
+			}
+			resp.PurgedCount += ids
+			resp.FreedBytes += freed
+			if ids < purgeBatch {
+				break
+			}
+		}
+		c.record("space.empty_trash", spaceID, map[string]any{"purged_count": resp.PurgedCount, "freed_bytes": resp.FreedBytes})
+		return c.notifyAll(ctx)
+	})
+	return resp, err
+}
+
+// purgeUntil 彻底删除 until 或之前进回收站的项，一次最多 purgeBatch 个，返回项数和腾出的字节数。
+func purgeUntil(ctx context.Context, q *db.Queries, spaceID int64, until time.Time) (int, int64, error) {
+	ids, err := q.SpaceTrashIDs(ctx, db.SpaceTrashIDsParams{SpaceID: spaceID, Cutoff: sql.NullTime{Time: until, Valid: true}, Limit: purgeBatch})
+	if err != nil {
+		return 0, 0, err
+	}
+	freed, err := purge(ctx, q, spaceID, ids)
+	return len(ids), freed, err
+}
+
+// RegisterTasks 登记文件库的定时任务，im-worker 启动时调用。
+func (s *Service) RegisterTasks(reg *task.Registry) {
+	reg.AddJob(task.Job{Kind: KindTrashPurge, Label: "文件库回收站到期清理", At: purgeAt, Run: s.purgeExpired})
+}
+
+// purgeExpired 彻底删除到期的回收站内容。一个空间失败不影响其他空间，下次继续。
+func (s *Service) purgeExpired(ctx context.Context, _ *task.JobRun) (task.Result, error) {
+	until := s.now().Add(-trashKeep)
+	spaces, err := s.q.SpacesWithTrash(ctx, sql.NullTime{Time: until, Valid: true})
+	if err != nil {
+		return task.Result{}, err
+	}
+	var items int
+	var freed int64
+	failed := 0
+	for _, id := range spaces {
+		for n := purgeBatch; n == purgeBatch; {
+			var size int64
+			err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
+				if _, err := q.LockSpace(ctx, id); err != nil {
+					return err
+				}
+				var err error
+				n, size, err = purgeUntil(ctx, q, id, until)
+				return err
+			})
+			if err != nil {
+				s.log.ErrorContext(ctx, "清理文件库回收站失败", "space_id", id, "err", err)
+				failed++
+				break
+			}
+			items, freed = items+n, freed+size
+		}
+	}
+	return task.Result{Summary: fmt.Sprintf("清理 %d 个空间，彻底删除 %d 项，腾出 %d 字节", len(spaces)-failed, items, freed), Partial: failed > 0,
+		Stats: map[string]any{"spaces": len(spaces) - failed, "items_purged": items, "bytes_freed": freed, "spaces_failed": failed}}, ctx.Err()
 }

@@ -203,6 +203,9 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
+	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
+	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
+	PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt64) error
 	// 本人被设为只读的空间。
 	ReadonlySpaces(ctx context.Context, userID int64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
@@ -270,8 +273,14 @@ type Querier interface {
 	SpaceTrash(ctx context.Context, arg SpaceTrashParams) ([]SpaceEntry, error)
 	// 随 trash_id 一起删除的目录里最深的层级；没有时为 0。
 	SpaceTrashDeepest(ctx context.Context, trashID sql.NullInt64) (int64, error)
+	// 回收站里在 cutoff 或之前删除的项，最多 n 个。
+	SpaceTrashIDs(ctx context.Context, arg SpaceTrashIDsParams) ([]int64, error)
+	// 回收站里这些项的全部文件、全部版本的大小。
+	SpaceTrashSize(ctx context.Context, trashIds []sql.NullInt64) (SpaceTrashSizeRow, error)
 	SpaceVersions(ctx context.Context, entryID int64) ([]SpaceVersionsRow, error)
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
+	// 有到期没清理的项的空间。
+	SpacesWithTrash(ctx context.Context, cutoff sql.NullTime) ([]int64, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
