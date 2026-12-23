@@ -37,7 +37,7 @@ WHERE user_id = ?
 ORDER BY role, dept_id;
 
 -- name: GetDevice :one
-SELECT id, user_id, platform, name, client_version, ip, wipe_pending, last_seen_at
+SELECT id, user_id, platform, name, client_version, ip, wipe_pending, wipe_delivered_at, last_seen_at
 FROM devices
 WHERE id = ?;
 

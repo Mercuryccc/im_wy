@@ -199,6 +199,8 @@ type Querier interface {
 	LeaveMembers(ctx context.Context, arg LeaveMembersParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]ListActiveSessionsRow, error)
+	// 登录状态有效的终端，和下达过远程擦除的终端（不管现在有没有登录）；同一终端可能有几行，按登录时间从新到旧。
+	ListAdminDevices(ctx context.Context, expiresAt time.Time) ([]ListAdminDevicesRow, error)
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
@@ -388,6 +390,7 @@ type Querier interface {
 	// 终端建连时上报的局域网地址（没有时为 NULL）和直连端口。
 	SetDeviceP2P(ctx context.Context, arg SetDeviceP2PParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
+	SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。

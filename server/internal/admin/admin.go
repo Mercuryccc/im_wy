@@ -15,6 +15,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -36,6 +37,21 @@ type Accounts interface {
 	HashPassword(password string) (string, error)
 	// ForceLogout 在事务 q 里让账号的全部终端（deviceID 不为空时只有这一个）下线，提交后调用返回值的 Done。
 	ForceLogout(ctx context.Context, q *db.Queries, userID int64, deviceID, reason string) (*auth.ForcedLogout, error)
+	// ForceLogoutDevice 让一个终端下线，在线时收到 kicked 后断开；没有有效的登录时返回 false。
+	ForceLogoutDevice(ctx context.Context, deviceID, reason string) (bool, error)
+}
+
+// Gateway 是长连接上的操作，由 gateway.Server 实现。
+type Gateway interface {
+	Online(deviceID string) bool
+	OnlineDevices() []gateway.Identity
+	PushDevices(deviceIDs []string, t string, d any)
+	Close(deviceID string, code int, reason string)
+}
+
+// Versions 判断终端版本是否低于现在发布的版本，由 client.Release 实现。
+type Versions interface {
+	Outdated(platform, version string) bool
 }
 
 // Groups 是会话模块提供的操作，由 im.Service 实现。
@@ -59,15 +75,17 @@ type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
-// Config 是 Service 的依赖；从 DB 到 Settings 必填。People 不设时人员检索返回 unavailable。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
+// Config 是 Service 的依赖；从 DB 到 Settings 必填。Versions 不设时终端都不算旧版本。People 不设时人员检索返回 unavailable。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB       *sql.DB
 	Org      Org
 	Notifier Notifier
+	Gateway  Gateway
 	Accounts Accounts
 	Groups   Groups
 	Spaces   Spaces
 	Settings *settings.Service
+	Versions Versions
 	People   People
 	KV       KV
 	Auditor  auth.Auditor
@@ -81,6 +99,8 @@ type Service struct {
 	q        *db.Queries
 	org      Org
 	notifier Notifier
+	gateway  Gateway
+	versions Versions
 	accounts Accounts
 	groups   Groups
 	spaces   Spaces
@@ -94,7 +114,7 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, accounts: cfg.Accounts,
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, gateway: cfg.Gateway, versions: cfg.Versions, accounts: cfg.Accounts,
 		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
