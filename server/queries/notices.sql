@@ -83,3 +83,39 @@ UPDATE announcements SET status = 'published', recipient_count = ? WHERE id = ?;
 
 -- name: NoticeRecipient :one
 SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_id = ?;
+
+-- name: MyNotices :many
+-- 本人收到的、没撤回的公告，按公告 ID（即发布的先后）倒序，从 before 之前取 n 条。
+-- STRAIGHT_JOIN 固定先按人取接收记录，不会从公告表翻起；下面几条相同。
+SELECT STRAIGHT_JOIN r.ann_id
+FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.ann_id < sqlc.arg(before_id) AND a.status = 'published' AND a.recalled_at IS NULL
+ORDER BY r.ann_id DESC LIMIT ?;
+
+-- name: MyUnreadNotices :many
+SELECT STRAIGHT_JOIN r.ann_id
+FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.read_at IS NULL AND r.ann_id < sqlc.arg(before_id) AND a.status = 'published' AND a.recalled_at IS NULL
+ORDER BY r.ann_id DESC LIMIT ?;
+
+-- name: MyUnackedNotices :many
+SELECT STRAIGHT_JOIN r.ann_id
+FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.need_ack = TRUE AND r.ann_id < sqlc.arg(before_id) AND a.status = 'published' AND a.recalled_at IS NULL
+ORDER BY r.ann_id DESC LIMIT ?;
+
+-- name: NoticeSummaries :many
+-- 这些公告的摘要和本人的阅读状态。
+SELECT a.id, a.title, a.summary, a.important, a.scope_kind, a.publish_dept_id, a.publisher_id, a.published_at,
+       JSON_LENGTH(a.attachments) AS attachments, r.read_at, r.acked_at
+FROM announcements a JOIN announcement_recipients r ON r.ann_id = a.id AND r.user_id = ?
+WHERE a.id IN (sqlc.slice(ids))
+ORDER BY a.id DESC;
+
+-- name: CountUnreadNotices :one
+SELECT STRAIGHT_JOIN COUNT(*) FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.read_at IS NULL AND a.status = 'published' AND a.recalled_at IS NULL;
+
+-- name: CountUnackedNotices :one
+SELECT STRAIGHT_JOIN COUNT(*) FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+WHERE r.user_id = ? AND r.need_ack = TRUE AND a.status = 'published' AND a.recalled_at IS NULL;

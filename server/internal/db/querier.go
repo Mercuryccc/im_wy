@@ -40,8 +40,10 @@ type Querier interface {
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
+	CountUnackedNotices(ctx context.Context, userID int64) (int64, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
 	CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error)
+	CountUnreadNotices(ctx context.Context, userID int64) (int64, error)
 	// 会话、成员和消息（server/internal/im）。
 	CreateConv(ctx context.Context, arg CreateConvParams) (int64, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
@@ -221,8 +223,13 @@ type Querier interface {
 	MoveSpaceEntry(ctx context.Context, arg MoveSpaceEntryParams) error
 	// 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
 	MoveSpaceSubtree(ctx context.Context, arg MoveSpaceSubtreeParams) error
+	// 本人收到的、没撤回的公告，按公告 ID（即发布的先后）倒序，从 before 之前取 n 条。
+	// STRAIGHT_JOIN 固定先按人取接收记录，不会从公告表翻起；下面几条相同。
+	MyNotices(ctx context.Context, arg MyNoticesParams) ([]int64, error)
 	// 这些目录里共享给 user_id 的。
 	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
+	MyUnackedNotices(ctx context.Context, arg MyUnackedNoticesParams) ([]int64, error)
+	MyUnreadNotices(ctx context.Context, arg MyUnreadNoticesParams) ([]int64, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)
@@ -236,6 +243,8 @@ type Querier interface {
 	// 这些公告附件的名称、大小和来源。
 	NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRow, error)
 	NoticeRecipient(ctx context.Context, arg NoticeRecipientParams) (NoticeRecipientRow, error)
+	// 这些公告的摘要和本人的阅读状态。
+	NoticeSummaries(ctx context.Context, arg NoticeSummariesParams) ([]NoticeSummariesRow, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
