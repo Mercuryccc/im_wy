@@ -119,7 +119,7 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 		return resp, err
 	}
 	suggest := []string{"time"}
-	r := request{condition: c, family: messages, timeField: "created_at", tieField: "id", must: []obj{matchText(c.q, "text")},
+	r := request{condition: c, family: messages, must: []obj{matchText(c.q, messages.fields...)},
 		filter: []obj{{"term": obj{"recalled": false}}, convFilter(scope)}, scope: []int64{convID, senderID}}
 	if senderID != 0 {
 		r.filter = append(r.filter, senderFilter(senderID)...)
@@ -187,10 +187,10 @@ func (s *Service) Files(ctx context.Context, userID, convID, senderID int64, c c
 	if err != nil || len(scope) == 0 {
 		return resp, err
 	}
-	r := request{condition: c, family: files, timeField: "at", tieField: "file_id", scope: []int64{convID, senderID},
+	r := request{condition: c, family: files, scope: []int64{convID, senderID},
 		filter: []obj{{"term": obj{"scope": protocol.SearchFileScopeChat}}, {"term": obj{"recalled": false}}, convFilter(scope)}}
 	for _, w := range strings.Fields(c.q) {
-		r.must = append(r.must, matchText(w, "name", "text"))
+		r.must = append(r.must, matchText(w, files.fields...))
 	}
 	suggest := []string{"time"}
 	if senderID != 0 {

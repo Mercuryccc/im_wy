@@ -18,14 +18,17 @@ import (
 // Index 是 Elasticsearch 里的各类索引。可并发使用。
 type Index struct {
 	es     *es.Client
-	prefix string // 索引名前缀，只给测试隔离用
+	prefix string        // 索引名前缀，只给测试隔离用
+	grace  time.Duration // 重建切换后，过这么久再删旧索引
 
 	mu    sync.Mutex
 	ready bool // 模板已经建好
 }
 
 // NewIndex 返回 Index；不在这里连接 Elasticsearch，模板在第一次写入时建。
-func NewIndex(c *es.Client, prefix string) *Index { return &Index{es: c, prefix: prefix} }
+func NewIndex(c *es.Client, prefix string) *Index {
+	return &Index{es: c, prefix: prefix, grace: swapGrace}
+}
 
 func (x *Index) alias(f *family) string { return x.prefix + f.name }
 
@@ -156,6 +159,21 @@ func (x *Index) write(ctx context.Context, docs []document) ([]error, error) {
 		return nil, err
 	}
 	layouts := map[*family]layout{}
+	return x.bulk(ctx, docs, func(ctx context.Context, d document) ([]string, error) {
+		l, ok := layouts[d.family]
+		if !ok {
+			var err error
+			if l, err = x.layout(ctx, d.family); err != nil {
+				return nil, err
+			}
+			layouts[d.family] = l
+		}
+		return x.targets(ctx, d.family, l, d.family.period(d.at))
+	})
+}
+
+// bulk 批量写入，每份文档写到 targets 给出的索引；返回和 docs 一一对应的结果。
+func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.Context, document) ([]string, error)) ([]error, error) {
 	errs := make([]error, len(docs))
 	var ops []es.Op
 	var owner []int // ops[i] 属于第几份文档
@@ -169,15 +187,7 @@ func (x *Index) write(ctx context.Context, docs []document) ([]error, error) {
 		return err
 	}
 	for i, d := range docs {
-		l, ok := layouts[d.family]
-		if !ok {
-			var err error
-			if l, err = x.layout(ctx, d.family); err != nil {
-				return nil, err
-			}
-			layouts[d.family] = l
-		}
-		names, err := x.targets(ctx, d.family, l, d.family.period(d.at))
+		names, err := targets(ctx, d)
 		if err != nil {
 			return nil, err
 		}

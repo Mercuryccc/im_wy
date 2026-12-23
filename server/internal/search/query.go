@@ -44,8 +44,6 @@ type condition struct {
 type request struct {
 	condition
 	family    *family
-	timeField string // 时间筛选和排序的字段
-	tieField  string // 时间相同时的排序字段，不重复
 	must      []obj
 	filter    []obj
 	highlight obj // 字段 → 设置
@@ -76,9 +74,9 @@ func (r *request) body(after []json.RawMessage) obj {
 		if r.to != nil {
 			rng["lt"] = r.to.UnixMilli()
 		}
-		filter = append(filter[:len(filter):len(filter)], obj{"range": obj{r.timeField: rng}})
+		filter = append(filter[:len(filter):len(filter)], obj{"range": obj{r.family.timeField: rng}})
 	}
-	sort := []obj{{r.timeField: "desc"}, {r.tieField: "desc"}}
+	sort := []obj{{r.family.timeField: "desc"}, {r.family.tieField: "desc"}}
 	if r.sort == protocol.SearchSortRelevance {
 		sort = append([]obj{{"_score": "desc"}}, sort...)
 	}
