@@ -20,6 +20,8 @@ import { Trust } from './trust'
 export const FrameP2PMsg = 'p2p.msg'
 /** 同时投递的上限（群聊逐一发送）。 */
 const MAX_PARALLEL = 32
+/** 降级期间看过的消息在本地库里的键。 */
+const VIEWED_KEY = 'p2p.viewed'
 /** 发件箱重试间隔。 */
 const RETRY_MS = 30_000
 /** 试连一轮的间隔；每一轮再随机错开 0–10 秒。 */
@@ -86,7 +88,7 @@ export class DirectEngine implements DirectSender {
   private readonly waiters: Array<() => void> = []
   private retryTimer?: ReturnType<typeof setInterval>
   private probeTimer?: ReturnType<typeof setTimeout>
-  /** 降级期间看过的消息：补传完按它上报已读。 */
+  /** 降级期间看过的消息：补传完按它上报已读。存在本地库里，重启后接着报。 */
   readonly viewed = new Map<number, Set<string>>()
 
   constructor(opts: DirectOptions) {
@@ -97,7 +99,7 @@ export class DirectEngine implements DirectSender {
     this.now = opts.now ?? (() => Date.now())
     this.reach = new Reach(this.now)
     this.trust = new Trust({ link: opts.link, store: opts.sync.store, rest: opts.client.rest, convs: opts.client.convs, now: this.now, onChange: () => this.changed() })
-    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, upload: opts.upload, onChange: () => this.changed() })
+    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, saveViewed: () => this.saveViewed(), upload: opts.upload, onChange: () => this.changed() })
     this.files = new DirectFiles({
       link: opts.link,
       sync: opts.sync,
@@ -142,6 +144,8 @@ export class DirectEngine implements DirectSender {
     ]
     this.client.setResyncGate(() => this.resync.pending)
     await this.trust.load({ user_id: this.meId, device_id: deviceId }).catch((e: unknown) => console.error('读直连的本地数据失败', e))
+    const viewed = (await this.sync.store.getMeta(VIEWED_KEY).catch(() => undefined)) as Array<[number, string[]]> | undefined
+    for (const [convId, ids] of viewed ?? []) this.viewed.set(convId, new Set([...ids, ...(this.viewed.get(convId) ?? [])]))
     // 上次运行留下的没补传的消息：这次登录时已经在线了，在后台补传
     this.resync.pending ||= (await this.sync.store.listPending()).length > 0
     this.loaded = true
@@ -496,15 +500,25 @@ export class DirectEngine implements DirectSender {
     return { id: msg.id }
   }
 
+  private async saveViewed(): Promise<void> {
+    // 正在退出、还没读回来时不存，免得盖掉存下的
+    if (!this.loaded) return
+    await this.sync.store.putMeta(VIEWED_KEY, [...this.viewed].map(([convId, ids]) => [convId, [...ids]])).catch((e: unknown) => console.error('看过的记录没有存下', e))
+  }
+
   /** 会话开着、看得到：记下看过哪些消息，本地未读清零。没在降级时只管直连收到、还没有序号的，其余的照常按序号上报。 */
   async view(convId: number): Promise<void> {
     const all = this.degraded
     if (!this.running || (!all && !(await this.sync.getConversation(convId))?.unread_local)) return
     const list = await this.sync.listMessages(convId)
     const unread = list.filter((m) => m.p2p?.unread)
+    const read = (await this.sync.store.getReadSeq(convId)) ?? 0
     const seen = this.viewed.get(convId) ?? new Set()
+    const before = this.viewed.has(convId) ? seen.size : -1
     this.viewed.set(convId, seen)
-    for (const m of all ? list : unread) seen.add(m.id)
+    // 已读位置以前的不用再报
+    for (const m of all ? list : unread) if (m.seq === undefined || m.seq > read) seen.add(m.id)
+    if (seen.size !== before) await this.saveViewed()
     await this.sync.viewDirect(convId, unread.map((m) => m.id), all)
   }
 }

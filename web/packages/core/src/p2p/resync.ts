@@ -48,6 +48,8 @@ export interface ResyncOptions {
   sync: SyncEngine
   /** 降级期间看过的消息：会话 → 消息 ID。 */
   viewed: Map<number, Set<string>>
+  /** viewed 有删减：存下来。 */
+  saveViewed: () => Promise<void>
   /** 上传这条消息的文件，返回 file_id；本机没有完整内容、或服务端不收这个文件时返回 undefined。断网时抛错。 */
   upload?: (msg: StoredMessage) => Promise<number | undefined>
   onChange: () => void
@@ -131,6 +133,8 @@ export class Resync {
     await this.reportRead()
     /** 交过、有结果的：补传期间又收到的消息会接着交，已有结果的不重复交。 */
     const finished = new Set<string>()
+    /** 文件这一次没传上去的，和引用了它们的：留到下次一起交。 */
+    const postponed = new Set<string>()
     const noFile = new Set<string>()
     const files = new Map<string, number | undefined>()
     for (;;) {
@@ -144,12 +148,17 @@ export class Resync {
       const batch: OfflineSyncItem[] = []
       let bytes = 0
       const involved = new Map<string, StoredMessage>()
-      // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息）：等没有别的可交了再传文件
+      // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息；别人已经交过、有了序号的不用等）：等没有别的可交了再传文件
       const held = new Set<string>()
       for (const m of todo) {
         const quoted = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+        if (quoted && postponed.has(quoted)) {
+          postponed.add(m.id)
+          finished.add(m.id)
+          continue
+        }
         if ((m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
-          held.add(m.id)
+          if (m.seq === undefined) held.add(m.id)
           continue
         }
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
@@ -161,7 +170,7 @@ export class Resync {
       }
 
       if (!batch.length) {
-        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, finished)
+        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, finished, postponed)
         continue
       }
       const ids = [...involved.keys()]
@@ -189,8 +198,8 @@ export class Resync {
     }
   }
 
-  /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次。 */
-  private async uploadSome(round: number, todo: StoredMessage[], files: Map<string, number | undefined>, finished: Set<string>): Promise<void> {
+  /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次，引用了它的也等（服务端已经有的不用等）。 */
+  private async uploadSome(round: number, todo: StoredMessage[], files: Map<string, number | undefined>, finished: Set<string>, postponed: Set<string>): Promise<void> {
     const until = Date.now() + UPLOAD_MS
     for (const m of todo) {
       const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
@@ -199,6 +208,7 @@ export class Resync {
       this.step()
       if (fileId === null) {
         finished.add(m.id)
+        if (m.seq === undefined) postponed.add(m.id)
         this.step()
       }
       if (Date.now() >= until) return
@@ -260,7 +270,10 @@ export class Resync {
       for (let m = bySeq.get(read + 1); m && (seen.has(m.id) || m.sender_kind === 'system' || m.sender_id === sync.myId); m = bySeq.get(upTo + 1)) upTo += 1
       if (upTo > read && !(await sync.markReadNow(convId, upTo))) continue
       // 还有没补成的：等它们有了序号再往后报
-      if (!left.has(convId)) viewed.delete(convId)
+      if (!left.has(convId)) {
+        viewed.delete(convId)
+        await this.opts.saveViewed()
+      }
     }
   }
 }

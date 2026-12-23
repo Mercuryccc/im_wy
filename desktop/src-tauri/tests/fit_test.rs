@@ -257,6 +257,52 @@ fn 拖动只管当次_之后改缩放照样平移() {
 }
 
 #[test]
+fn 拖过去又拖回来的_之后改缩放照样平移() {
+    let here = Screen { work: Rect { w: 2560, h: 1392, ..HD }, scale: 1.0 };
+    let there = Screen { work: Rect { x: 2560, ..here.work }, scale: 1.0 };
+    let mut win = Fake::new(here);
+    assert!(win.track.changed(there, false));
+    win.track.drag();
+    assert_eq!(win.track.settle(Some(there), true), None);
+    (win.now.outer.x, win.now.outer.y) = (1104, 440);
+    assert!(!win.settle(false), "回到原来的屏幕，不用算");
+    win.on.scale = 1.25;
+    assert!(win.track.changed(win.on, true));
+    win.resize(1.25);
+    assert!(win.settle(false) && win.fits());
+}
+
+#[test]
+fn 从最大化直接贴边_留在原处() {
+    // 工作区、缩放、贴边后的外框：左右和底下的隐形边框各伸出去一条
+    let snap = |w: u32, h: u32, scale: f64, half: (u32, u32)| {
+        let edge = (7.0 * scale).round() as u32;
+        let work = Rect { w, h, ..HD };
+        (Screen { work, scale }, Rect { x: -(edge as i32), y: 0, w: w / half.0 + 2 * edge, h: h / half.1 + edge })
+    };
+    let cases = [
+        snap(2560, 1392, 1.0, (2, 1)),
+        snap(2560, 1392, 1.0, (1, 2)),
+        snap(3840, 2088, 1.5, (2, 1)),
+        snap(1920, 1020, 1.25, (1, 1)),
+        snap(1920, 1008, 1.5, (1, 1)),
+    ];
+    for (on, outer) in cases {
+        for placed in [false, true] {
+            let mut win = Fake::new(on);
+            win.now.maximized = true;
+            assert!(win.track.changed(on, true) && win.settle(false));
+            win.restore((outer.w - 16, outer.h - 39), (outer.x, outer.y));
+            if placed {
+                win.track.drag();
+            }
+            assert!(win.settle(false));
+            assert!(win.now.outer == outer && !win.now.maximized, "{on:?} {placed}：{:?}", win.now);
+        }
+    }
+}
+
+#[test]
 fn 贴边的窗口不挪() {
     let work = Rect { x: -1920, y: 0, w: 1920, h: 1032 };
     let at = |x, y, w, h| shift(Rect { x, y, w, h }, work, 8);
