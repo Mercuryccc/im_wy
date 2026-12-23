@@ -5,9 +5,12 @@
  * 影响面大的操作传 `typeInput: '要操作的对象名'`，要求用户手动输入对象名才能确认。
  */
 import { ElMessageBox } from 'element-plus'
+import { h, type VNode } from 'vue'
 
 export interface ConfirmOptions {
-  /** 补充说明（第二行小字）。 */
+  /** 标题，默认“危险操作”。 */
+  title?: string
+  /** 补充说明（第二行小字）：会发生什么、能不能恢复。 */
   detail?: string
   /** 确认按钮文字，默认“确认执行”。 */
   confirmText?: string
@@ -15,29 +18,22 @@ export interface ConfirmOptions {
   typeInput?: string
 }
 
+function content(lines: Array<string | undefined>): VNode {
+  return h('div', { class: 'confirm-box' }, lines.filter(Boolean).map((line) => h('p', line)))
+}
+
 export async function confirmDanger(message: string, options: ConfirmOptions = {}): Promise<boolean> {
-  const { detail, confirmText = '确认执行', typeInput } = options
+  const { title = '危险操作', detail, confirmText = '确认执行', typeInput } = options
+  const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false }
   try {
     if (typeInput) {
-      const { value } = await ElMessageBox.prompt(
-        `${message}${detail ? `\n${detail}` : ''}\n请输入「${typeInput}」以确认`,
-        '危险操作',
-        {
-          confirmButtonText: confirmText,
-          cancelButtonText: '取消',
-          inputPattern: new RegExp(`^${typeInput}$`),
-          inputErrorMessage: '输入不一致',
-        } as Parameters<typeof ElMessageBox.prompt>[2],
-      )
-      return value === typeInput
+      await ElMessageBox.prompt(content([message, detail, `请输入「${typeInput}」以确认`]), title, {
+        ...common,
+        inputValidator: (value: string) => value === typeInput || '输入不一致',
+      })
+      return true
     }
-    await ElMessageBox.confirm(message, '危险操作', {
-      detail,
-      type: 'warning',
-      confirmButtonText: confirmText,
-      cancelButtonText: '取消',
-      confirmButtonClass: 'el-button--danger',
-    } as Parameters<typeof ElMessageBox.confirm>[2])
+    await ElMessageBox.confirm(content([message, detail]), title, common)
     return true
   } catch {
     return false // 用户取消

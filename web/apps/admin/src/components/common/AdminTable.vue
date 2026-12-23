@@ -1,8 +1,11 @@
-<script setup lang="ts" generic="Row extends Record<string, unknown>">
+<script setup lang="ts" generic="Row extends object">
 /**
- * 通用表格（后台框架交付项）：列配置 + 行数据 + 加载/空态。
+ * 通用表格（后台框架交付项）：列配置 + 行数据 + 加载/空态，样子照原型的 .tbl（表头 40、行高 44）。
  * 行操作不用插槽名约定，直接用 el-table-column 的默认插槽写法（见示例页）。
+ * selectable：前面加勾选列，勾选变化发 select；换页、重新查询后勾选清空，看得见的才会被操作到。
  */
+import { ref } from 'vue'
+import type { TableInstance } from 'element-plus'
 import type { ColumnDef } from './table-types'
 
 withDefaults(
@@ -12,9 +15,15 @@ withDefaults(
     rowKey?: string
     loading?: boolean
     emptyText?: string
+    selectable?: boolean
   }>(),
-  { rowKey: 'id', loading: false, emptyText: '暂无数据' },
+  { rowKey: 'id', loading: false, emptyText: '暂无数据', selectable: false },
 )
+const emit = defineEmits<{ select: [rows: Row[]] }>()
+defineSlots<{ actions?: () => unknown } & { [name: `cell-${string}`]: (scope: { row: Row }) => unknown }>()
+
+const table = ref<TableInstance>()
+defineExpose({ clearSelection: () => table.value?.clearSelection() })
 </script>
 
 <template>
@@ -23,10 +32,17 @@ withDefaults(
     class="admin-table"
   >
     <el-table
+      ref="table"
       :data="rows"
-      :empty-text="emptyText"
+      :empty-text="loading ? ' ' : emptyText"
       :row-key="rowKey"
+      @selection-change="(picked: Row[]) => emit('select', picked)"
     >
+      <el-table-column
+        v-if="selectable"
+        type="selection"
+        width="56"
+      />
       <el-table-column
         v-for="col in columns"
         :key="col.prop"
@@ -34,6 +50,7 @@ withDefaults(
         :label="col.label"
         :width="col.width"
         :min-width="col.minWidth"
+        :align="col.align"
         :fixed="col.fixed"
         :show-overflow-tooltip="col.tooltip ?? true"
       >
@@ -59,4 +76,17 @@ withDefaults(
 
 <style scoped>
 .admin-table { width: 100%; }
+.admin-table :deep(.el-table) {
+  --el-table-bg-color: transparent; --el-table-tr-bg-color: transparent; --el-table-border-color: var(--hl);
+  --el-table-header-bg-color: var(--th); --el-table-header-text-color: var(--ink3); --el-table-text-color: var(--ink);
+  --el-table-row-hover-bg-color: var(--row-hv); font-size: 14px; line-height: 22px;
+}
+.admin-table :deep(.el-table__inner-wrapper::before) { display: none; }
+.admin-table :deep(.el-table th.el-table__cell) { height: 40px; padding: 0; font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: .04em; }
+.admin-table :deep(.el-table td.el-table__cell) { height: 44px; padding: 0; }
+.admin-table :deep(.el-table tbody tr:last-child td.el-table__cell) { border-bottom: 0; }
+.admin-table :deep(.el-table .cell) { padding: 0 16px; font-variant-numeric: tabular-nums; }
+.admin-table :deep(.el-table .el-table__cell:first-child .cell) { padding-left: 20px; }
+.admin-table :deep(.el-table .el-table__cell:last-child .cell) { padding-right: 20px; }
+.admin-table :deep(.el-table__empty-text) { line-height: 20px; padding: 32px 0; color: var(--ink3); font-size: 13px; }
 </style>

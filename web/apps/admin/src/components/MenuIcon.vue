@@ -1,8 +1,13 @@
 <script setup lang="ts">
-/** 后台菜单和顶栏的线性图标，路径逐个取自原型后台页面（24 栅格、描边 1.6）。 */
+/** 后台的线性图标，路径逐个取自原型后台页面（24 栅格、描边 1.6）。 */
 import type { MenuIconName } from '../menus'
 
-withDefaults(defineProps<{ name: MenuIconName | 'back' | 'chevron-right' | 'chevron-down' | 'logout'; size?: number }>(), { size: 18 })
+type ActionIconName =
+  | 'back' | 'chevron-right' | 'chevron-down' | 'logout' | 'download' | 'upload' | 'plus' | 'info' | 'warn' | 'search'
+  | 'folder' | 'key' | 'more' | 'close' | 'check' | 'trash' | 'unlock' | 'lock' | 'swap' | 'eye-off' | 'chat' | 'filter'
+  | 'browser' | 'phone' | 'globe' | 'edit' | 'up' | 'down'
+
+withDefaults(defineProps<{ name: MenuIconName | ActionIconName; size?: number }>(), { size: 18 })
 
 const ICONS: Record<string, string> = {
   pulse: '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
@@ -21,6 +26,31 @@ const ICONS: Record<string, string> = {
   'chevron-right': '<path d="M9 6l6 6-6 6"/>',
   'chevron-down': '<path d="M6 9l6 6 6-6"/>',
   logout: '<path d="M14 4.5h4A1.5 1.5 0 0 1 19.5 6v12a1.5 1.5 0 0 1-1.5 1.5h-4M10 16l-4-4 4-4M6 12h9"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
+  warn: '<path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4M12 17h.01"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
+  folder: '<path d="M3.5 7a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5M14 9l2 2"/>',
+  more: '<circle cx="5.5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18.5" cy="12" r="1"/>',
+  close: '<path d="M7 7l10 10M17 7L7 17"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5 5-5.5"/>',
+  trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>',
+  unlock: '<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 7.7-1.5"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  swap: '<path d="M4 8.5h16M16.5 5l3.5 3.5-3.5 3.5M20 15.5H4M7.5 12L4 15.5 7.5 19"/>',
+  'eye-off': '<path d="M3.5 3.5l17 17M10.6 6a9.8 9.8 0 0 1 1.4-.1c6 0 9.5 6.1 9.5 6.1a17 17 0 0 1-2.6 3.3M6.6 7.4C4 9.1 2.5 12 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  chat: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4z"/>',
+  filter: '<path d="M4.5 5.5h15l-5.8 7v5.5l-3.4 1.5v-7z"/>',
+  browser: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18M6.5 6.8h.01M9 6.8h.01"/>',
+  phone: '<rect x="6.5" y="3" width="11" height="18" rx="2.5"/><path d="M10.5 18h3"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5S9.7 5.9 12 3.5z"/>',
+  // 原型没画编辑和上移、下移：用同一套线条补
+  edit: '<path d="M5 19h3.5L19 8.5 15.5 5 5 15.5zM13 7.5l3.5 3.5"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
 }
 </script>
 
