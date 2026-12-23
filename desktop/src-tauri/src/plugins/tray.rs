@@ -257,6 +257,11 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 super::fit::on_change(&w, matches!(event, WindowEvent::ScaleFactorChanged { .. }));
             }
         }
+        ("main", WindowEvent::Resized(_)) => {
+            if let Some(w) = app.get_webview_window("main") {
+                super::fit::on_resize(&w);
+            }
+        }
         ("main", WindowEvent::CloseRequested { api, .. }) => {
             if lock(&app.state::<TrayState>()).close_to_tray {
                 api.prevent_close();

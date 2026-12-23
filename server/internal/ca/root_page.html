@@ -35,7 +35,7 @@ li{margin-bottom:6px}
 <body>
 <main>
 <h1>下载根证书</h1>
-<p class="sub">只用浏览器的电脑要先导入一次，之后打开聊天工作台不再提示不安全。用安装包装客户端的电脑不用做，安装时会一起装好。</p>
+<p class="sub">只用浏览器的电脑要先导入一次，之后打开聊天工作台不再提示不安全。</p>
 
 <section>
 <h2>1. 下载</h2>
@@ -53,6 +53,8 @@ li{margin-bottom:6px}
 <code class="block">{{.Fingerprint}}</code>
 <p>算下载好的文件的指纹：打开 PowerShell，粘贴下面这一行。文件不在“下载”文件夹时，改成实际的位置。</p>
 <code class="block">(Get-FileHash "$HOME\Downloads\root.crt").Hash -replace '..(?!$)', '$0:'</code>
+<p>这一行只能算 root.crt。下载的是 PEM 格式的，用 openssl 算：</p>
+<code class="block">openssl x509 -in root.pem -noout -fingerprint -sha256</code>
 <p class="warn">算出来的要和信息技术部门公布的指纹一致，不要只和本页比：没有导入证书之前，本页的内容可能被人改过。不一致时不要导入，请联系信息技术部门。</p>
 </section>
 

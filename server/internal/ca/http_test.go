@@ -50,7 +50,9 @@ func TestHTTP(t *testing.T) {
 	plain := a.PlainHandler(":443")
 	for _, h := range []http.Handler{r, plain} {
 		w := get(h, "/ca")
-		for _, want := range []string{fp, subject, until.Format("2006-01-02"), `href="/ca/root.crt"`, `href="/ca/root.pem"`} {
+		for _, want := range []string{fp, subject, until.Format("2006-01-02"), `href="/ca/root.crt"`, `href="/ca/root.pem"`,
+			// 指纹是 DER 的：算文件哈希的命令对 PEM 不适用，要另给算法
+			`\root.crt").Hash`, `openssl x509 -in root.pem -noout -fingerprint -sha256`} {
 			if !strings.Contains(w.Body.String(), want) {
 				t.Errorf("下载页没有 %s：%d", want, w.Code)
 			}
