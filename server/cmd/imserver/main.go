@@ -201,9 +201,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
+		openSvc := open.New(db)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
+			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)
+		go imSvc.RunPushes(ctx)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)
@@ -240,7 +242,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				return p.UserID, p.DeviceID
 			})
 		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
-		openH := open.NewHandler(open.New(db), authH.RequireLogin(false))
+		openH := open.NewHandler(openSvc, authH.RequireLogin(false))
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}
