@@ -86,6 +86,52 @@ func (q *Queries) InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryPara
 	return result.LastInsertId()
 }
 
+const moveSpaceEntry = `-- name: MoveSpaceEntry :exec
+UPDATE space_entries SET parent_id = ?, path = ?, updated_by = ?, updated_at = ? WHERE id = ?
+`
+
+type MoveSpaceEntryParams struct {
+	ParentID  int64
+	Path      string
+	UpdatedBy int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) MoveSpaceEntry(ctx context.Context, arg MoveSpaceEntryParams) error {
+	_, err := q.db.ExecContext(ctx, moveSpaceEntry,
+		arg.ParentID,
+		arg.Path,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const moveSpaceSubtree = `-- name: MoveSpaceSubtree :exec
+UPDATE space_entries SET path = CONCAT(CONVERT(? USING ascii), SUBSTRING(path, ? + 1))
+WHERE space_id = ? AND path LIKE ? AND trash_id IS NULL
+`
+
+type MoveSpaceSubtreeParams struct {
+	Prefix  interface{}
+	Skip    interface{}
+	SpaceID int64
+	Under   string
+}
+
+// 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
+func (q *Queries) MoveSpaceSubtree(ctx context.Context, arg MoveSpaceSubtreeParams) error {
+	_, err := q.db.ExecContext(ctx, moveSpaceSubtree,
+		arg.Prefix,
+		arg.Skip,
+		arg.SpaceID,
+		arg.Under,
+	)
+	return err
+}
+
 const myShares = `-- name: MyShares :many
 SELECT entry_id, perm FROM space_shares WHERE user_id = ? AND entry_id IN (/*SLICE:entry_ids*/?)
 `
@@ -133,6 +179,29 @@ func (q *Queries) MyShares(ctx context.Context, arg MySharesParams) ([]MySharesR
 		return nil, err
 	}
 	return items, nil
+}
+
+const renameSpaceEntry = `-- name: RenameSpaceEntry :exec
+UPDATE space_entries SET name = ?, name_key = ?, updated_by = ?, updated_at = ? WHERE id = ?
+`
+
+type RenameSpaceEntryParams struct {
+	Name      string
+	NameKey   sql.NullString
+	UpdatedBy int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error {
+	_, err := q.db.ExecContext(ctx, renameSpaceEntry,
+		arg.Name,
+		arg.NameKey,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }
 
 const shareCounts = `-- name: ShareCounts :many
@@ -257,6 +326,25 @@ func (q *Queries) SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const spaceDeepestDir = `-- name: SpaceDeepestDir :one
+SELECT CAST(COALESCE(MAX(LENGTH(path) - LENGTH(REPLACE(path, '/', ''))), 0) AS SIGNED) AS level
+FROM space_entries
+WHERE space_id = ? AND path LIKE ? AND is_dir AND trash_id IS NULL
+`
+
+type SpaceDeepestDirParams struct {
+	SpaceID int64
+	Under   string
+}
+
+// 路径符合 under的目录里最深的层级（根目录下为 1）；没有时为 0。
+func (q *Queries) SpaceDeepestDir(ctx context.Context, arg SpaceDeepestDirParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, spaceDeepestDir, arg.SpaceID, arg.Under)
+	var level int64
+	err := row.Scan(&level)
+	return level, err
 }
 
 const spaceDirCounts = `-- name: SpaceDirCounts :many

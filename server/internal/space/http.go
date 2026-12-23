@@ -40,6 +40,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id/entries", h.do(h.entries))
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
+	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
+	g.POST("/:space_id/entries/:entry_id/move", h.do(h.move))
 }
 
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
@@ -179,4 +181,30 @@ func (h *Handler) mkdir(c *gin.Context, a Actor) (int, any, error) {
 	}
 	e, err := h.svc.Mkdir(c.Request.Context(), a, spaceID, req)
 	return http.StatusCreated, e, err
+}
+
+func (h *Handler) rename(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceRenameRequest
+	if err := bindBody(c, &req, "name"); err != nil {
+		return 0, nil, err
+	}
+	e, err := h.svc.Rename(c.Request.Context(), a, spaceID, id, req)
+	return http.StatusOK, e, err
+}
+
+func (h *Handler) move(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceMoveRequest
+	if err := bindBody(c, &req, "parent_id"); err != nil {
+		return 0, nil, err
+	}
+	e, err := h.svc.Move(c.Request.Context(), a, spaceID, id, req)
+	return http.StatusOK, e, err
 }

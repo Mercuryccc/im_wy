@@ -178,7 +178,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		searchH := search.NewHandler(search.NewService(db, index, imStore, slog.Default()), authH.RequireLogin(false),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
-		spaceSvc := space.New(space.Config{DB: db, Org: orgSvc, Pusher: gw})
+		spaceSvc := space.New(space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw})
 		spaceH := space.NewHandler(spaceSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)

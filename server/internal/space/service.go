@@ -37,10 +37,16 @@ type Pusher interface {
 	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
 }
 
-// Config 是 Service 的依赖；DB、Org 必填。Pusher 不填时不推送，Auditor 不填时操作日志写进服务日志。
+// Files 是文件库用到的文件记录操作，在 space 的事务里进行，由 file.Service 实现。
+type Files interface {
+	RenameSpaceFile(ctx context.Context, tx *sql.Tx, id int64, name string) error
+}
+
+// Config 是 Service 的依赖；DB、Org、Files 必填。Pusher 不填时不推送，Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB      *sql.DB
 	Org     Org
+	Files   Files
 	Pusher  Pusher
 	Auditor auth.Auditor
 	Now     func() time.Time
@@ -52,6 +58,7 @@ type Service struct {
 	db      *sql.DB
 	q       *db.Queries
 	org     Org
+	files   Files
 	changes *changeBatch
 	pusher  Pusher
 	auditor auth.Auditor
@@ -61,7 +68,7 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, pusher: cfg.Pusher, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, pusher: cfg.Pusher, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}

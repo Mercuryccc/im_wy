@@ -46,6 +46,7 @@ type Querier interface {
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
 	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)
 	// 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
@@ -172,6 +173,9 @@ type Querier interface {
 	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)
 	// 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
 	MessagesToReindex(ctx context.Context, arg MessagesToReindexParams) ([]MessagesToReindexRow, error)
+	MoveSpaceEntry(ctx context.Context, arg MoveSpaceEntryParams) error
+	// 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
+	MoveSpaceSubtree(ctx context.Context, arg MoveSpaceSubtreeParams) error
 	// 这些目录里共享给 user_id 的。
 	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
@@ -189,6 +193,8 @@ type Querier interface {
 	ReadonlySpaces(ctx context.Context, userID int64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
+	RenameFile(ctx context.Context, arg RenameFileParams) error
+	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
@@ -227,6 +233,8 @@ type Querier interface {
 	SharesInSpace(ctx context.Context, spaceID int64) ([]SharesInSpaceRow, error)
 	// 目录的直接下级，不含回收站里的。
 	SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([]SpaceEntry, error)
+	// 路径符合 under的目录里最深的层级（根目录下为 1）；没有时为 0。
+	SpaceDeepestDir(ctx context.Context, arg SpaceDeepestDirParams) (int64, error)
 	// 各目录的直接下级数。目录本身在回收站里时，数的是和它一起删除的下级。
 	SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) ([]SpaceDirCountsRow, error)
 	SpaceEntryByName(ctx context.Context, arg SpaceEntryByNameParams) (SpaceEntry, error)

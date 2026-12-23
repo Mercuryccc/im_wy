@@ -43,3 +43,20 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: TouchSpaceEntry :exec
 UPDATE space_entries SET updated_by = ?, updated_at = ? WHERE id = ?;
+
+-- name: RenameSpaceEntry :exec
+UPDATE space_entries SET name = ?, name_key = ?, updated_by = ?, updated_at = ? WHERE id = ?;
+
+-- name: MoveSpaceEntry :exec
+UPDATE space_entries SET parent_id = ?, path = ?, updated_by = ?, updated_at = ? WHERE id = ?;
+
+-- name: SpaceDeepestDir :one
+-- 路径符合 under的目录里最深的层级（根目录下为 1）；没有时为 0。
+SELECT CAST(COALESCE(MAX(LENGTH(path) - LENGTH(REPLACE(path, '/', ''))), 0) AS SIGNED) AS level
+FROM space_entries
+WHERE space_id = ? AND path LIKE sqlc.arg(under) AND is_dir AND trash_id IS NULL;
+
+-- name: MoveSpaceSubtree :exec
+-- 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
+UPDATE space_entries SET path = CONCAT(CONVERT(sqlc.arg(prefix) USING ascii), SUBSTRING(path, sqlc.arg(skip) + 1))
+WHERE space_id = ? AND path LIKE sqlc.arg(under) AND trash_id IS NULL;

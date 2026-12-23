@@ -1,6 +1,6 @@
 # 文件库接口（/api/v1/spaces）
 
-**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET /api/v1/spaces/{space_id}/entries/{entry_id}`、`POST /api/v1/spaces/{space_id}/dirs`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
+**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET`/`PATCH /api/v1/spaces/{space_id}/entries/{entry_id}`、`POST /api/v1/spaces/{space_id}/entries/{entry_id}/move`、`POST /api/v1/spaces/{space_id}/dirs`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
 
 - 依据：技术设计「文件服务与 Office 预览」（文件库、回收与容量、下载与权限）「数据模型」（spaces、space\_acl、space\_entries、files）「权限」，需求「共享文件库」「AI 助手」（文件与知识库问答），原型 Files、FilePreview、GroupSettings（开启群空间、部门群的“群文件”）、Workbench、MobileWorkbench、AdminSystem（空间默认容量、回收站保留天数）。
 - 结构定义在 `server/internal/protocol/space.go`。
@@ -783,6 +783,8 @@
 - 改空间内容的操作（目录、文件、版本、回收站、共享、成员权限、容量）先锁住 `spaces` 的那一行，锁住后再判断权限、同名和容量，同一空间的写操作排队进行。
 - 名称比较的是小写后的字符，不做其他归并：“报告①”和“报告1”不算同名。`suggested_name` 超过 128 字时截短主名。
 - `space_entries_changed` 的接收人在推送时才算：能访问整个空间的人收到全部有变化的目录，被共享的人只收到他看得到的目录。合并在处理请求的 im-server 内进行。
+- 移动目录时，最大层级只看没有删除的下级目录。
+- 重命名文件时按新的扩展名更新 `mime`；改成图片、PDF 或纯文本的名称时补做缩略图和正文抽取。
 
 ## 可调的默认值
 

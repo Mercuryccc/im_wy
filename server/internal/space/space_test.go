@@ -1,6 +1,7 @@
 package space
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -45,6 +46,8 @@ type env struct {
 	svc    *Service
 	h      http.Handler
 	now    time.Time
+	disk   *file.Disk
+	files  *file.Service
 	pushes []pushed
 	audits []auth.AuditEntry
 }
@@ -103,7 +106,15 @@ func newEnv(t *testing.T) *env {
 	e.exec(t, `INSERT INTO user_roles (user_id, role, dept_id, created_at)
 		VALUES (?, 'dept_admin', 3, ?), (?, 'dept_admin', 1, ?), (?, 'sysadmin', 0, ?)`, li, t0, zhao, t0, admin, t0)
 	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", chen)
-	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e,
+	kek, err := file.NewKEK(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.disk, err = file.NewDisk(t.TempDir(), kek); err != nil {
+		t.Fatal(err)
+	}
+	e.files = file.New(file.Config{DB: e.conn, Disk: e.disk, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{DB: e.conn, Files: e.files, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e,
 		Now: func() time.Time { return e.now }})
 	e.svc.changes.window = time.Hour // 测试里用 flush 推出
 	gin.SetMode(gin.TestMode)
