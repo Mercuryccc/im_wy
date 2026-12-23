@@ -1,4 +1,3 @@
-// Package audit 是操作日志（docs/api/http/audit.md）。
 package audit
 
 import (
