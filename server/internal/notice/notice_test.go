@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/file"
+	"im/server/internal/gateway"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -46,10 +48,28 @@ type env struct {
 	disk   *file.Disk
 	files  *file.Service
 	spaces *space.Service
+	mu     sync.Mutex
 	audits []auth.AuditEntry
+	pushes []pushed
 }
 
-func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
+type pushed struct {
+	users []int64
+	d     any
+}
+
+func (e *env) Push(users []int64, _ string, d any, _ *gateway.Conn) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pushes = append(e.pushes, pushed{users, d})
+	return len(users)
+}
+
+func (e *env) Record(_ context.Context, a auth.AuditEntry) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.audits = append(e.audits, a)
+}
 
 type orgCache struct{ *org.Cache }
 
@@ -91,7 +111,7 @@ func newEnv(t *testing.T) *env {
 	e.files = file.New(file.Config{DB: e.conn, Disk: e.disk, Now: now})
 	e.spaces = space.New(space.Config{DB: e.conn, Files: e.files, Org: cache, Now: now})
 	e.files.SetSpaces(e.spaces)
-	e.svc = New(Config{DB: e.conn, Org: cache, Files: e.files, Spaces: e.spaces, Auditor: e, Now: now})
+	e.svc = New(Config{DB: e.conn, Org: cache, Files: e.files, Spaces: e.spaces, Pusher: e, Auditor: e, Now: now})
 	e.files.SetNotices(e.svc)
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
