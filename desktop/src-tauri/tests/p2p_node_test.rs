@@ -5,29 +5,109 @@ mod p2p_support;
 
 use std::io::Write;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use im_desktop::plugins::p2p::conn::Fail;
+use im_desktop::plugins::p2p::conn::{encode, read_frame, Fail};
 use im_desktop::plugins::p2p::discover::{beacon_gap, hello, lans, parse_hello, usable, Lan};
 use im_desktop::plugins::p2p::files::{part_of, CHUNK};
+use im_desktop::plugins::p2p::tls::client_config;
 use im_desktop::plugins::p2p::PeerRef;
 use p2p_support::peer::{bytes, run, target, until, Peer};
-use p2p_support::{peer, temp_dir, TestCa};
+use p2p_support::{peer, serial_hex, temp_dir, TestCa};
+use rustls::pki_types::ServerName;
 use serde_json::json;
-use tokio::net::UdpSocket;
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
 async fn pair(ca: &TestCa, name: &str) -> (Peer, Peer) {
     let (a, b) = (peer(9, "dv_a"), peer(17, "dv_b"));
     let pa = Peer::start(ca.identity(&format!("{name}-a"), &a, 1)).await;
     let pb = Peer::start(ca.identity(&format!("{name}-b"), &b, 2)).await;
-    trust(&[&pa, &pb]);
+    trust(&[&pa, &pb], &[]);
     (pa, pb)
 }
 
-fn trust(nodes: &[&Peer]) {
+fn trust(nodes: &[&Peer], revoked: &[u8]) {
     let peers: Vec<PeerRef> = nodes.iter().map(|p| p.me.clone()).collect();
     for p in nodes {
-        p.node.set_trust(peers.clone(), vec![]);
+        p.node.set_trust(peers.clone(), revoked.iter().map(|s| serial_hex(*s)).collect());
     }
+}
+
+#[test]
+fn messages_go_both_ways_on_one_connection() {
+    run(async {
+        let (a, b) = pair(&TestCa::new(), "both").await;
+        assert_eq!(a.send(&b.target(), "你好").await.unwrap()["id"], "ok");
+        // 对方回话用的是同一条连接：给一个连不上的地址也发得出去
+        until("对方也有连接", || b.node.pool.get(&a.me).is_some()).await;
+        b.send(&target(&a.me, "127.0.0.1:1".parse().unwrap()), "收到").await.unwrap();
+        assert_eq!((a.node.pool.len(), b.node.pool.len()), (1, 1));
+        let got = b.got.lock().unwrap().clone();
+        assert_eq!((got.len(), &got[0].0, got[0].2), (1, &a.me, Some(true)));
+        assert_eq!(a.got.lock().unwrap()[0].0, b.me);
+
+        // 内容被改过的，签名对不上；格式不对的也一样
+        let mut fake = a.message("转账 100");
+        fake["raw"] = a.message("转账 900")["raw"].clone();
+        for d in [fake, json!({ "raw": "??", "sig": 1 }), json!(null)] {
+            assert_eq!(a.node.request(&b.target(), "p2p.msg", &d).await, Err(Fail::Code("bad_signature".into())));
+        }
+        assert_eq!(a.node.request(&b.target(), "p2p.other", &json!({})).await, Err(Fail::Code("unknown_type".into())));
+        assert_eq!(b.got.lock().unwrap().iter().filter(|g| g.2 == Some(true)).count(), 1);
+    });
+}
+
+#[test]
+fn both_dialing_at_once_leaves_one_connection() {
+    run(async {
+        let (a, b) = pair(&TestCa::new(), "race").await;
+        for i in 0..5 {
+            let text = format!("第 {i} 轮");
+            let (x, y) = (a.target(), b.target());
+            let (node, to, d) = (a.node.clone(), y.clone(), a.message(&text));
+            let other = tokio::spawn(async move { node.request(&to, "p2p.msg", &d).await });
+            let (r2, r1) = (b.send(&x, &text).await, other.await.unwrap());
+            assert!(r1.is_ok() && r2.is_ok(), "{r1:?} {r2:?}");
+            // 两边留下的是同一条：a 发起的那条
+            until("a 有可用的", || a.node.pool.get(&b.me).is_some()).await;
+            a.send(&y, "再发").await.unwrap();
+            b.send(&x, "再发").await.unwrap();
+        }
+        assert_eq!(a.got.lock().unwrap().len(), 10);
+        assert_eq!(b.got.lock().unwrap().len(), 10);
+    });
+}
+
+#[test]
+fn revoked_peer_is_cut_off_at_once() {
+    run(async {
+        let ca = TestCa::new();
+        let (a, b) = pair(&ca, "revoke").await;
+        a.send(&b.target(), "吊销之前").await.unwrap();
+        until("b 有连接", || b.node.pool.len() == 1).await;
+        // 只有 b 收到新的吊销列表：已经建好的连接马上断开，再连也连不上
+        b.node.set_trust(vec![a.me.clone(), b.me.clone()], vec![serial_hex(1)]);
+        assert_eq!(b.node.pool.len(), 0);
+        assert!(!a.send(&b.target(), "吊销之后").await.unwrap_err().starts_with("p2p:"));
+        assert!(b.send(&a.target(), "发给被吊销的").await.is_err());
+        assert_eq!(b.got.lock().unwrap().len(), 1);
+
+        // 假冒的：地址表里有它冒充的人，但证书是另一套 CA 签的
+        let forged = Peer::start(TestCa::new().identity("revoke-f", &peer(9, "dv_a"), 5)).await;
+        forged.node.set_trust(vec![b.me.clone()], vec![]);
+        assert!(forged.send(&b.target(), "冒充").await.is_err());
+        assert!(b.send(&target(&peer(9, "dv_a"), forged.addr), "发错人").await.is_err());
+        assert_eq!((b.got.lock().unwrap().len(), forged.got.lock().unwrap().len()), (1, 0));
+
+        // 退出登录：连接断开，也不再接受新的；重新登录后又能用
+        b.node.set_trust(vec![a.me.clone(), b.me.clone()], vec![]);
+        a.send(&b.target(), "恢复").await.unwrap();
+        b.node.close(false).unwrap();
+        assert!(a.send(&b.target(), "已退出").await.is_err());
+        assert_eq!(b.node.request(&a.target(), "p2p.msg", &json!({})).await, Err(Fail::Net("还没有登录".into())));
+        b.node.set_identity(Some(ca.identity("revoke-b2", &b.me, 3)));
+        a.send(&b.target(), "又登录了").await.unwrap();
+    });
 }
 
 #[test]
@@ -96,6 +176,42 @@ fn files_resume_and_are_checked() {
         let empty = b.share("m3", &src, &dst);
         assert_eq!(fetch(empty).await.0, Ok(()));
         assert_eq!(std::fs::read(&dst).unwrap().len(), 0);
+    });
+}
+
+#[test]
+fn broken_frames_and_silent_peers() {
+    run(async {
+        let ca = TestCa::new();
+        let (a, b) = pair(&ca, "frames").await;
+        // 直接用 TLS 连上去发坏帧：超过 1 MB、不是 JSON、没有 id，都断开
+        let id = ca.identity("frames-raw", &a.me, 1);
+        for bad in [vec![0x00, 0x10, 0x00, 0x01], [&[0, 0, 0, 3][..], b"abc"].concat(), encode(&json!({ "t": "p2p.msg" })).unwrap()] {
+            let tcp = TcpStream::connect(b.addr).await.unwrap();
+            let config = client_config(&id, &a.node.trust, b.me.clone()).unwrap();
+            let mut tls = tokio_rustls::TlsConnector::from(config).connect(ServerName::try_from("im.invalid").unwrap(), tcp).await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut tls, &bad).await.unwrap();
+            tokio::io::AsyncWriteExt::flush(&mut tls).await.unwrap();
+            assert!(read_frame(&mut tls).await.is_err());
+        }
+        until("坏连接都关了", || b.node.pool.is_empty()).await;
+
+        // 对方的界面一直不处理：对方自己回“暂时处理不了”，连接还在
+        let start = Instant::now();
+        let slow = json!({ "raw": "c2xvdw==", "sig": "" });
+        assert_eq!(a.node.request(&b.target(), "p2p.msg", &slow).await, Err(Fail::Code("busy".into())));
+        assert!(start.elapsed() > Duration::from_secs(11) && start.elapsed() < Duration::from_secs(14), "{:?}", start.elapsed());
+        assert_eq!(a.node.pool.len(), 1);
+        // 连得上端口、但不会 TLS 的：5 秒内放弃
+        let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let start = Instant::now();
+        assert!(a.send(&target(&peer(17, "dv_x"), dead.local_addr().unwrap()), "x").await.unwrap_err().contains("超时"));
+        assert!(start.elapsed() < Duration::from_secs(6));
+        // 第一个地址不通时用下一个
+        let mut to = b.target();
+        to.addrs.insert(0, "127.0.0.1:1".into());
+        a.node.pool.check(|_| false);
+        a.send(&to, "换个地址").await.unwrap();
     });
 }
 
