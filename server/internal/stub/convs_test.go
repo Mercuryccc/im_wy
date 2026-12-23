@@ -1,6 +1,7 @@
 package stub
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -552,6 +553,61 @@ func TestConvForwardFiles(t *testing.T) {
 	ic := decode[protocol.ImageContent](t, m.Content)
 	if m.Kind != protocol.MsgKindImage || ic.File.ID == 5202 || ic.File.Name != "机房照片.png" || ic.Width != 640 {
 		t.Fatalf("forwarded image = %+v", ic)
+	}
+}
+
+// 合并转发：聊天记录里的文件，目标会话的成员能下载、取缩略图，别人不能；聊天记录撤回后谁都不能。
+func TestConvForwardRecordFiles(t *testing.T) {
+	_, srv := newTestServer(t)
+	zw := login(t, srv, "IT0012", protocol.PlatformWindows) // 张伟
+	wq := login(t, srv, "IT0021", protocol.PlatformWindows).AccessToken
+	ln := login(t, srv, "IT0002", protocol.PlatformWindows).AccessToken
+	c := authed(t, srv, zw)
+	get := func(id int64, suffix, token string) fileResp {
+		return fileRaw(t, srv, http.MethodGet, fmt.Sprintf("/api/v1/files/%d%s", id, suffix), token, nil, nil)
+	}
+	// 张伟在信息技术部群（1024）里发图片、文件，合并转发到和王强的单聊（2048），李娜不在里面。
+	ok[protocol.MsgSendResponse](t, c.request(protocol.FrameMsgSend, protocol.MsgSendRequest{ID: msgID(1), ConvID: 1024, Kind: protocol.MsgKindImage,
+		Content: mustJSON(protocol.ImageContent{File: protocol.FileRef{ID: 5202}, Width: 640, Height: 480})}))
+	ok[protocol.MsgSendResponse](t, c.request(protocol.FrameMsgSend, protocol.MsgSendRequest{ID: msgID(2), ConvID: 1024, Kind: protocol.MsgKindFile,
+		Content: mustJSON(protocol.FileContent{File: protocol.FileRef{ID: 5202}})}))
+	forward := func(reqID int) (string, []int64) {
+		t.Helper()
+		resp := convOK[protocol.ConvForwardResponse](t, convDo(t, srv, zw.AccessToken, http.MethodPost, "/1024/forward", protocol.ConvForwardRequest{
+			ID: msgID(reqID), MsgIDs: []string{msgID(1), msgID(2)}, Mode: protocol.ConvForwardMerged, TargetConvIDs: []int64{2048}}), http.StatusOK)
+		m := convLast(t, srv, wq, 2048, 1)[0]
+		ids := convMsgFileIDs(m.Kind, m.Content)
+		if m.ID != resp.Items[0].MsgIDs[0] || m.Kind != protocol.MsgKindChatRecord || len(ids) != 2 || ids[0] == ids[1] {
+			t.Fatalf("chat_record = %+v %v", m, ids)
+		}
+		return m.ID, ids
+	}
+	recall := func(id string) { // 用新连接，前面转发的推送不会混在响应前面
+		t.Helper()
+		ok[protocol.MsgRecallResponse](t, authed(t, srv, zw).request(protocol.FrameMsgRecall, protocol.MsgRecallRequest{ConvID: 2048, MsgID: id}))
+	}
+
+	want := get(5202, "/download", wq).body
+	record, ids := forward(3)
+	for _, id := range ids {
+		if r := get(id, "/download", wq); r.status != http.StatusOK || !bytes.Equal(r.body, want) {
+			t.Fatalf("王强下载 %d = %d，%d 字节", id, r.status, len(r.body))
+		}
+		if r := get(id, "/thumbnail", wq); r.status != http.StatusOK {
+			t.Fatalf("王强取缩略图 %d = %d", id, r.status)
+		}
+		fileErr(t, get(id, "/download", ln), http.StatusNotFound, protocol.CodeNotFound)
+	}
+	recall(record)
+	// 再转一次，没有人下载过就撤回：结果一样，转发人自己也不能下载。
+	record, more := forward(4)
+	recall(record)
+	for _, id := range append(ids, more...) {
+		for _, tok := range []string{wq, zw.AccessToken} {
+			fileErr(t, get(id, "/download", tok), http.StatusGone, protocol.CodeFileGone)
+			fileErr(t, get(id, "/thumbnail", tok), http.StatusGone, protocol.CodeFileGone)
+		}
+		fileErr(t, get(id, "/download", ln), http.StatusNotFound, protocol.CodeNotFound)
 	}
 }
 
