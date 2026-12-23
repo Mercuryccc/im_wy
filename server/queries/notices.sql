@@ -41,6 +41,9 @@ UPDATE announcement_drafts
 SET title = ?, body = ?, attachments = ?, scope = ?, important = ?, publish_dept_id = ?, updated_at = ?
 WHERE id = ?;
 
+-- name: NoticeDrafts :many
+SELECT * FROM announcement_drafts WHERE author_id = ? ORDER BY updated_at DESC, id DESC;
+
 -- name: GetNoticeDraft :one
 SELECT * FROM announcement_drafts WHERE id = ? AND author_id = ?;
 

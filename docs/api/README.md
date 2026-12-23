@@ -255,3 +255,4 @@
 | 工作台打开接入系统（文档改正） | http/workbench.md、README.md | 登录码失效等情况下显示的页面，改成与 sso.md 一致：不另显示错误页，直接跳到 `home_url`；应用已停用时跳到统一登录页。去掉过时的建议，接口行为不变 |
 | 公告与文件库 · 公告、文件库与 Office 预览（发布范围） | http/notices.md | `GET /api/v1/notices/compose-options`、`POST /api/v1/notices/scope-count` 有了真实实现（`server/internal/notice`）。接口、字段和协议结构都没有改；文档没写的几处在「实现说明」里写明 |
 | 公告与文件库 · 公告、文件库与 Office 预览（公告附件） | http/files.md | 用途 `notice` 可以上传了；公告附件的信息、下载、缩略图和预览按「访问权限」判断：发布人始终可以，接收人在公告撤回后不可以（返回 `not_found`）。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（公告草稿） | http/notices.md | 草稿的 5 个接口有了真实实现，附件从文件库选择时填写 `source`。接口、字段和协议结构都没有改 |
