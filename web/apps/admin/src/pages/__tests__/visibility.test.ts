@@ -1,5 +1,5 @@
 import { ApiError } from '@im/core'
-import type { AdminVisibilityRule } from '@im/protocol'
+import type { AdminFieldVisibilityList, AdminVisibilityRule } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import VisibilityPage from '../org/VisibilityPage.vue'
 import { DEPTS, byText, choose, click, open, pageText, reset, settle, shows } from './fake'
@@ -11,6 +11,10 @@ const isolation: AdminVisibilityRule = { id: 1, kind: 'dept_isolation', enabled:
 const hiding: AdminVisibilityRule = {
   id: 2, kind: 'user_hidden', enabled: false, hidden_users: [{ id: 12, display_name: '赵磊' }], visible_depts: [{ id: 3, name: '信息技术部' }], visible_users: [{ id: 41, display_name: '周敏' }], updated_at: '2026-12-20T01:12:00Z',
 }
+const fields = (over: Partial<AdminFieldVisibilityList> = {}): AdminFieldVisibilityList => ({
+  items: [{ field: 'phone', scope: 'same_dept' }, { field: 'extension', scope: 'all' }, { field: 'office', scope: 'all' }],
+  overrides: [{ user_id: 12, display_name: '赵磊', field: 'phone', scope: 'nobody' }], ...over,
+})
 const hit = (id: number, name: string, state = 'active'): unknown => ({ user: { id, display_name: name }, username: `IT00${id}`, state, depts: [{ id: 3, name: '信息技术部' }] })
 const row = (text: string): HTMLElement => [...document.querySelectorAll<HTMLElement>('.el-table__row')].find((r) => r.textContent!.includes(text))!
 const inRow = async (text: string, button: string): Promise<void> => {
@@ -28,6 +32,7 @@ describe('通讯录可见性规则', () => {
     reset()
     on('GET /admin/depts', () => ({ items: DEPTS }))
     on('GET /admin/visibility/rules', () => ({ items: [isolation, hiding] }))
+    on('GET /admin/visibility/fields', () => fields())
     on('GET /admin/user-search', () => ({ items: [hit(17, '张伟'), hit(18, '张停用', 'disabled')] }))
   })
 
@@ -108,5 +113,39 @@ describe('通讯录可见性规则', () => {
     await vi.waitFor(() => click('.el-message-box button', '删除规则'))
     await shows('规则不存在')
     expect(sent('GET /admin/visibility/rules')).toHaveLength(4)
+  })
+
+  it('预览：看不到的人、命中的规则；规则变了重算', async () => {
+    on('GET /admin/visibility/preview', () => ({
+      user: { id: 17, display_name: '张伟' }, visible_count: 184, hidden_users: [{ id: 12, display_name: '赵磊' }], no_chat_users: [{ id: 12, display_name: '赵磊' }], matched_rule_ids: [2],
+    }))
+    on('PATCH /admin/visibility/rules/2', () => hiding)
+    await open(VisibilityPage)
+    await choose('预览的人员', '张', '张伟')
+    for (const part of ['能看到184 人', '看不到赵磊', '不能主动单聊同上；同在一个群里时可以在群里交流', '命中规则人员隐藏：赵磊']) expect(pageText()).toContain(part)
+    on('GET /admin/visibility/preview', () => ({ user: { id: 17, display_name: '张伟' }, visible_count: 185, hidden_users: [], no_chat_users: [], matched_rule_ids: [] }))
+    await inRow('人员隐藏', '启用')
+    expect(sent('GET /admin/visibility/preview')).toEqual([{ user_id: 17 }, { user_id: 17 }])
+    for (const part of ['能看到全部 185 人', '看不到无', '不能主动单聊无', '命中规则无']) expect(pageText()).toContain(part)
+  })
+
+  it('字段范围：先取最新的再整体保存；单独设置只换这个字段的', async () => {
+    on('PUT /admin/visibility/fields', (d) => d)
+    await open(VisibilityPage)
+    expect(row('手机号').textContent).toContain('赵磊：不公开')
+    const latest = fields({ overrides: [...fields().overrides, { user_id: 21, display_name: '李娜', field: 'office', scope: 'nobody' }] })
+    on('GET /admin/visibility/fields', () => latest)
+    byText('input', '分机可见范围').closest<HTMLElement>('.el-select__wrapper')!.click()
+    await settle()
+    await click('.el-select-dropdown__item', '仅本部门')
+    expect(sent('PUT /admin/visibility/fields').at(-1)).toEqual({ ...latest, items: latest.items.map((i) => (i.field === 'extension' ? { ...i, scope: 'same_dept' } : i)) })
+    await shows('分机的可见范围已改为“仅本部门”')
+    await inRow('手机号', '单独设置')
+    await click('.el-dialog button', '移除赵磊')
+    expect(pageText()).toContain('没有单独设置的人')
+    await choose('添加人员', '张', '张伟')
+    await click('.el-dialog button', '保存')
+    expect((sent('PUT /admin/visibility/fields').at(-1) as AdminFieldVisibilityList).overrides).toEqual([latest.overrides[1], { user_id: 17, display_name: '张伟', field: 'phone', scope: 'nobody' }])
+    await shows('手机号的单独设置已保存')
   })
 })

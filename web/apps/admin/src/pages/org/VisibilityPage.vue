@@ -5,7 +5,9 @@ import { computed, onMounted, ref } from 'vue'
 import { deleteRule, listRules, updateRule } from '../../api/visibility'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminPage, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
+import FieldScopes from './FieldScopes.vue'
 import RuleForm from './RuleForm.vue'
+import RulePreview from './RulePreview.vue'
 import { kindOf, ruleEffect, ruleObject } from './rules'
 import { useDepts } from './useDepts'
 
@@ -171,7 +173,10 @@ function saved(): void {
         @saved="saved"
         @cancel="editing = undefined"
       />
+      <RulePreview :rules="rules" />
     </div>
+
+    <FieldScopes />
   </AdminPage>
 </template>
 
