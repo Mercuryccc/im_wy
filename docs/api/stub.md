@@ -472,7 +472,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/ca/certs`、`/ca`、`/ca/root.crt`、`/ca/root.pem` | 不要求登录，返回真实的根证书和设备 CA 证书。`/ca` 是一个占位页，只有根证书的 SHA-256 指纹和两个下载链接 |
 | `POST /api/v1/ca/device-cert` | 只给 Windows 终端用，其他平台返回 403 `p2p_not_allowed`，`details.platform` 为终端类型。证书请求解析失败、公钥不是 P-256、或自签名无效，返回 400 `invalid_csr`。<br>用设备 CA 签发真实证书：CN=<user_id>/<device_id>，SAN 是 `urn:im:user:…`、`urn:im:device:…`，有效期 7 天，`not_before` 提前 5 分钟，`renew_after` 为 24 小时后，序列号是 32 位十六进制。每个终端每小时 10 次，超过返回 429。签发后用 `p2p.peers` 增量推给其他参与的终端 |
 | `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
-| `p2p.peers`、`ca_renew` | Windows 终端 `auth` 时带了 `lan_addrs` 才算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
+| `p2p.peers`、`ca_renew` | Windows 终端都算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；这次没有上报能用的 `lan_addrs` 时不出现在别人的地址表里（地址的取舍和真实服务相同）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
 | `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送 |
 
 ### 不模拟的部分
@@ -486,11 +486,10 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ### 待确认
 
-1. Windows 终端 `auth` 时没带 `lan_addrs`：接口桩当作不参与，不推 `ca_crl` 和 `p2p.peers`；证书接口和 `sync.offline` 照常能用。
-2. 单聊对方已停用，补传降级期间发给他的消息：offline.md 步骤 7 没列这一条，接口桩照常入库。
-3. 补传时发送者已退群、群开着全员禁言：按发送者当前的角色判断，所以会被拒（`invalid_content`）。
-4. 补传消息的 HLC 晚于服务端当前时间换算的 HLC：接口桩改用服务端分配的下一个 HLC；不晚时保留原值。
-5. 申请设备证书的频率怎么计次：`csr` 为空的请求不计，返回 `invalid_csr` 的也计。
+1. 单聊对方已停用，补传降级期间发给他的消息：offline.md 步骤 7 没列这一条，接口桩照常入库。
+2. 补传时发送者已退群、群开着全员禁言：按发送者当前的角色判断，所以会被拒（`invalid_content`）。
+3. 补传消息的 HLC 晚于服务端当前时间换算的 HLC：接口桩改用服务端分配的下一个 HLC；不晚时保留原值。
+4. 申请设备证书的频率怎么计次：`csr` 为空的请求不计，返回 `invalid_csr` 的也计。
 
 ## 开放平台、群机器人、统一认证、工作台
 
