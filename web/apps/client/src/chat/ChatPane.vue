@@ -23,6 +23,7 @@ import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { blockedOffline, directOn, downAt, localImageId, receiveFile, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -88,8 +89,9 @@ import ForwardDialog from './ForwardDialog.vue'
 import { isDesktop } from '../desktop/bridge'
 import { startCapture } from '../desktop/capture'
 import { useDesktopDrop } from '../desktop/drop'
-import { revealFile } from '../desktop/download'
+import { pickSavePath, revealFile } from '../desktop/download'
 import { pickFiles, sendPaths } from '../desktop/files'
+import DirectPanel from './DirectPanel.vue'
 import GroupInfoPanel from './GroupInfoPanel.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
@@ -107,6 +109,7 @@ import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
 
 const conv = activeConversation
+const desktop = isDesktop()
 const caps = activeCaps
 const convId = computed(() => conv.value?.id ?? 0)
 
@@ -130,6 +133,8 @@ const rows = computed<RowVM[]>(() => [
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
+    direct: conv.value ? { convType: conv.value.type, resyncing: resyncing.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
+    localImage: desktop ? localImageId : undefined,
   }),
   // 还没传完的文件接在末尾（传完后换成消息）
   ...uploadRows(uploadsOf(convId.value)),
@@ -139,9 +144,11 @@ function rowKey(row: (typeof rows.value)[number]): string {
   return row.key
 }
 
-function fileStateOf(row: RowVM): { instant: boolean; downloaded: boolean; saved: boolean } | undefined {
+function fileStateOf(row: RowVM) {
   if (row.kind !== 'message' || !row.file) return undefined
-  return { instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), saved: !!savedPathOf(row.file.id) }
+  return {
+    direct: row.localFile && { ...row.localFile, receiving: receivingOf(row.key) },
+    instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), saved: !!savedPathOf(row.file.id) }
 }
 
 // ---- 滚动、定位、已读 ----
@@ -206,7 +213,12 @@ function scrollBottom(): void {
 const peerId = computed(() => (conv.value?.type === 'direct' ? conv.value.peer_user?.id : undefined))
 usePresence(() => (peerId.value !== undefined ? [peerId.value] : []))
 
-const readonlyLabel = computed(() => readonlyText(caps.value?.readonlyReason))
+/** 应用会话、AI 对话要经过服务器，降级时不能发。 */
+const appOffline = computed(() => serverDown.value && conv.value?.type === 'app')
+const canSend = computed(() => !!caps.value?.canSend && !appOffline.value)
+const readonlyLabel = computed(() => (appOffline.value ? '服务器恢复后可用' : readonlyText(caps.value?.readonlyReason)))
+/** 降级时单聊对方连不连得上。 */
+const directPeer = computed(() => (directOn.value && conv.value?.type === 'direct' ? (userReachable(peerId.value) ? '局域网直连 · 对方在线' : '局域网直连 · 对方不在线，上线后自动送达') : ''))
 
 const subtitle = computed(() => {
   const c = conv.value
@@ -261,12 +273,17 @@ watch(
 )
 
 /** 右侧栏：传输列表展开时盖过群信息栏。 */
-const aside = computed<'transfers' | 'info' | undefined>(() =>
-  transferPanelOpen.value ? 'transfers' : showInfo.value && caps.value?.isGroup ? 'info' : undefined,
-)
+const aside = computed<'transfers' | 'direct' | 'info' | undefined>(() => {
+  if (transferPanelOpen.value) return 'transfers'
+  if (!showInfo.value) return undefined
+  // 降级时和补传时，所有会话都显示“直连状态”（浏览器端不能直连，没有）
+  if (desktop && (serverDown.value || resyncing.value)) return 'direct'
+  return caps.value?.isGroup ? 'info' : undefined
+})
+const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : '群信息'))
 
 function toggleInfo(): void {
-  if (aside.value === 'info') {
+  if (aside.value === 'info' || aside.value === 'direct') {
     showInfo.value = false
   } else {
     showInfo.value = true
@@ -325,7 +342,7 @@ watch(
   [pickFilesIn, composer],
   () => {
     if (!pickFilesIn.value) return
-    const ok = pickFilesIn.value === convId.value && !!caps.value?.canSend
+    const ok = pickFilesIn.value === convId.value && canSend.value
     if (ok && !composer.value) return
     pickFilesIn.value = 0
     if (!ok) return
@@ -336,7 +353,6 @@ watch(
 )
 
 // ---- 桌面端：系统的选择文件对话框、拖进窗口的文件，都按本机路径上传（重启后能接着传） ----
-const desktop = isDesktop()
 const pane = ref<HTMLElement>()
 
 async function onPaths(target: number, paths: string[]): Promise<void> {
@@ -357,7 +373,7 @@ function onCapture(): void {
 
 useDesktopDrop({
   target: () => pane.value,
-  canDrop: () => !!caps.value?.canSend,
+  canDrop: () => canSend.value,
   over: (v) => (dragging.value = v),
   drop: (paths) => void onPaths(convId.value, paths),
 })
@@ -416,7 +432,7 @@ function hasFiles(e: DragEvent): boolean {
 }
 
 function onDragEnter(e: DragEvent): void {
-  if (!hasFiles(e) || !caps.value?.canSend) return
+  if (!hasFiles(e) || !canSend.value) return
   e.preventDefault()
   dragDepth++
   dragging.value = true
@@ -425,7 +441,7 @@ function onDragEnter(e: DragEvent): void {
 function onDragOver(e: DragEvent): void {
   if (!hasFiles(e)) return
   e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = caps.value?.canSend ? 'copy' : 'none'
+  if (e.dataTransfer) e.dataTransfer.dropEffect = canSend.value ? 'copy' : 'none'
 }
 
 function onDragLeave(e: DragEvent): void {
@@ -440,7 +456,7 @@ function onDrop(e: DragEvent): void {
   e.preventDefault()
   dragDepth = 0
   dragging.value = false
-  if (!caps.value?.canSend) return
+  if (!canSend.value) return
   const items = Array.from(e.dataTransfer?.items ?? [])
   const folders = items.filter((it) => it.kind === 'file' && it.webkitGetAsEntry?.()?.isDirectory).length
   if (folders) toast('不能直接发送文件夹，请先压缩成一个文件再发送', 'warn', 4000)
@@ -451,13 +467,21 @@ function onDrop(e: DragEvent): void {
   if (files.length) void onFiles(files)
 }
 
-function onDownload(vm: MessageVM): void {
+async function onDownload(vm: MessageVM): Promise<void> {
+  // 服务器上还没有的：直接向对方取
+  const msg = vm.localFile?.canReceive ? activeMessages.value.find((m) => m.id === vm.key) : undefined
+  if (msg && vm.file) {
+    const path = msg.p2p?.saving ?? (await pickSavePath(vm.file.name))
+    if (path) await receiveFile(msg, path)
+    return
+  }
+  if (blockedOffline()) return
   if (vm.file) void downloadFile(vm.file)
 }
 
 /** 桌面端：打开已下载文件所在的文件夹。 */
 function onReveal(vm: MessageVM): void {
-  const path = vm.file ? savedPathOf(vm.file.id) : undefined
+  const path = vm.localFile?.path ?? (vm.file ? savedPathOf(vm.file.id) : undefined)
   if (path) void revealFile(path)
 }
 
@@ -490,7 +514,7 @@ const forwarding = shallowRef<{ msgIds: string[]; mode: 'each' | 'merged'; title
 
 /** 转发一条：应用、机器人发的只能包成聊天记录，注明来源。 */
 function forwardOne(vm: MessageVM): void {
-  if (vm.forward === 'none') return
+  if (vm.forward === 'none' || blockedOffline()) return
   const merged = vm.forward === 'merged'
   const brief = `${vm.senderName}：${vm.text}`
   forwarding.value = { msgIds: [vm.key], mode: merged ? 'merged' : 'each', title: '转发', brief: merged ? `${brief}（以聊天记录的形式转发）` : brief }
@@ -505,7 +529,7 @@ function toggleSelect(vm: MessageVM): void {
 
 function forwardPicked(mode: 'each' | 'merged'): void {
   const n = picked.value.length
-  if (!n) return
+  if (!n || blockedOffline()) return
   forwarding.value = {
     msgIds: picked.value.map((m) => m.key),
     mode,
@@ -576,7 +600,20 @@ function openTransferConv(id: number): void {
               aria-label="已免打扰"
             />
           </h2>
-          <p class="num">
+          <p
+            v-if="directPeer"
+            class="onl"
+          >
+            <ImIcon
+              name="direct"
+              :size="14"
+              :class="{ on: userReachable(peerId) }"
+            />{{ directPeer }}
+          </p>
+          <p
+            v-else
+            class="num"
+          >
             {{ subtitle }}
           </p>
         </div>
@@ -596,7 +633,7 @@ function openTransferConv(id: number): void {
             />
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup && !serverDown"
             type="button"
             class="btn"
             @click="pending('总结未读')"
@@ -621,12 +658,12 @@ function openTransferConv(id: number): void {
             />
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup || infoName === '直连状态'"
             type="button"
             class="ib"
-            :aria-label="aside === 'info' ? '收起群信息' : '展开群信息'"
-            :title="aside === 'info' ? '收起群信息' : '展开群信息'"
-            :aria-pressed="aside === 'info'"
+            :aria-label="`${aside === 'info' || aside === 'direct' ? '收起' : '展开'}${infoName}`"
+            :title="`${aside === 'info' || aside === 'direct' ? '收起' : '展开'}${infoName}`"
+            :aria-pressed="aside === 'info' || aside === 'direct'"
             @click="toggleInfo"
           >
             <ImIcon
@@ -703,7 +740,7 @@ function openTransferConv(id: number): void {
               @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
               @preview="onPreview"
-              @store="(vm) => (saving = vm.file)"
+              @store="(vm) => blockedOffline() || (saving = vm.file)"
               @open-link="openLink"
               :selecting="selecting"
               :selected="selecting && selectedKeys.has(item.key)"
@@ -745,10 +782,10 @@ function openTransferConv(id: number): void {
       />
       <!-- 多选时只是藏起来，没发的草稿还在 -->
       <Composer
-        v-if="caps?.canSend"
+        v-if="canSend"
         v-show="!selecting"
         ref="composer"
-        :members="caps.isGroup ? activeMembers : []"
+        :members="caps?.isGroup ? activeMembers : []"
         :name-of="names.nameOf"
         :avatar-of="avatarOf"
         :can-mention-all="!!caps?.canMentionAll"
@@ -756,6 +793,7 @@ function openTransferConv(id: number): void {
         :send-key="prefs.sendKey"
         :files-on="transferPanelOpen"
         :native-pick="desktop"
+        :offline="serverDown ? (directOn ? 'direct' : 'queue') : undefined"
         :max-file-text="maxFileText"
         :stickers="stickerState"
         @send="onSend"
@@ -846,6 +884,11 @@ function openTransferConv(id: number): void {
       @close="transferPanelOpen = false"
       @open="openTransferConv"
     />
+    <DirectPanel
+      v-else-if="aside === 'direct'"
+      :inert="settingsOpen"
+      @close="showInfo = false"
+    />
     <GroupInfoPanel
       v-else-if="aside === 'info' && caps"
       :inert="settingsOpen"
@@ -914,6 +957,14 @@ function openTransferConv(id: number): void {
 </template>
 
 <style scoped>
+.onl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.onl svg.on {
+  color: var(--ok-tx);
+}
 .pnh h2 > :last-child {
   color: var(--ink3);
 }

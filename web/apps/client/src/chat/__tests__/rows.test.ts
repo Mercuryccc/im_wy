@@ -152,3 +152,51 @@ describe('文件与图片消息', () => {
     expect(uploadRows([snap])).toEqual([{ kind: 'upload', key: 'upload:up-1', snap }])
   })
 })
+
+describe('直连消息', () => {
+  const ack = (userId: number) => ({ user_id: userId, device_id: String(userId * 10) })
+  const own = (p2p: Partial<NonNullable<StoredMessage['p2p']>>, partial: Partial<StoredMessage> = {}) =>
+    msg('d1', 0, MINUTE, { sender_id: 9, seq: undefined, p2p: { state: 'pending', ...p2p }, ...partial })
+  const status = (convType: string, p2p: Parameters<typeof own>[0], resyncing = false) =>
+    take(messages([own(p2p)], { direct: { convType, resyncing, since: 0 } }), 1)[0].direct?.text
+
+  it('投递文字：送达、等待、拒收、待补传、未能存档', () => {
+    expect(status('direct', { acks: [ack(21)] })).toBe('已送达 · 直连')
+    expect(status('direct', {})).toBe('等待对方上线')
+    // 只有自己的另一台电脑收到，不算对方送达
+    expect(status('direct', { acks: [ack(9)] })).toBe('等待对方上线')
+    expect(status('direct', { refused: [{ ...ack(21), code: 'not_contact' }] })).toBe('对方没有接收')
+    expect(status('group', { acks: [ack(21), { user_id: 21, device_id: '211' }, ack(31)] })).toBe('已送达 2 人 · 直连')
+    expect(status('group', {})).toBe('等服务器恢复后送达')
+    expect(status('self', {})).toBe('已保存在本机')
+    expect(status('direct', { acks: [ack(21)] }, true)).toBe('已送达 · 待补传到服务器')
+    expect(status('direct', { state: 'rejected', reason: 'cert_revoked' }, true)).toBe('未能存档：这台电脑的直连证书已被吊销')
+    expect(status('direct', { state: 'archived', acks: [ack(21)] })).toBeUndefined()
+  })
+
+  it('还没存档的消息不能撤回，也没有已读人数', () => {
+    const [row] = take(messages([own({ acks: [ack(21)] })], { direct: { convType: 'direct', resyncing: false, since: 0 } }), 1)
+    expect(row.canRecall).toBe(false)
+    expect(row.read).toBeUndefined()
+  })
+
+  it('对方直连发来的文件可以接收；收到本机的图片换成本机 ID', () => {
+    const file = msg('f1', 0, MINUTE, { seq: undefined, kind: 'file', content: { file: { id: 0, name: '方案.docx', size: 10 } }, p2p: { state: 'pending', raw: 'x' } })
+    const image = msg('i1', 0, MINUTE, { seq: undefined, kind: 'image', content: { width: 2, height: 1, file: { id: 0, name: 'a.png', size: 10 } }, p2p: { state: 'pending', raw: 'x', path: 'D:/a.png' } })
+    const [f, i] = take(messages([file, image], { localImage: () => -1 }), 2)
+    expect(f.localFile).toEqual({ path: undefined, canReceive: true })
+    expect(f.file?.id).toBe(0)
+    expect(i.localFile).toEqual({ path: 'D:/a.png', canReceive: false })
+    expect(i.file?.id).toBe(-1)
+  })
+
+  it('“已切换到局域网直连”放在切换之后的第一条消息前面', () => {
+    const list = [msg('m1', 1, 10 * MINUTE), msg('m2', 2, MINUTE)]
+    const rows = buildRows(list, ctx({ direct: { convType: 'group', resyncing: false, since: NOW - 5 * MINUTE } }))
+    const at = rows.findIndex((r) => r.kind === 'system')
+    expect(rows[at]).toMatchObject({ icon: 'direct' })
+    expect((rows[at] as { text: string }).text).toContain('服务器连接中断，已切换到局域网直连')
+    expect(rows[at - 1]).toMatchObject({ key: 'm1' })
+    expect(rows[at + 1]).toMatchObject({ key: 'm2' })
+  })
+})

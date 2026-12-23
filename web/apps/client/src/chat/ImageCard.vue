@@ -4,11 +4,15 @@
  * 缩略图还在生成时显示占位并稍后再取；取不到时说明原因，失败的可以重试。
  */
 import { computed, watchEffect } from 'vue'
-import { fitImage, type MessageFile } from '@im/core'
+import { fitImage, type DirectReceiving, type MessageFile } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { imageEntry, loadImage } from '../im/images'
 
-const props = defineProps<{ file: MessageFile }>()
+const props = defineProps<{
+  file: MessageFile
+  /** 直连收到、服务器上还没有的图片。 */
+  direct?: { receiving?: DirectReceiving }
+}>()
 const emit = defineEmits<{ open: [] }>()
 
 const size = computed(() => fitImage(props.file.width, props.file.height) ?? { width: 240, height: 160 })
@@ -20,7 +24,12 @@ watchEffect(() => {
 })
 
 const note = computed(() => {
-  if (!props.file.id) return '图片还没有上传'
+  if (!props.file.id) {
+    const r = props.direct?.receiving
+    if (r?.state === 'running') return `直连接收中 ${r.size ? Math.floor((r.received / r.size) * 100) : 0}%`
+    if (r?.state === 'waiting') return '等待对方上线后接着接收'
+    return r?.error ?? '图片还没有上传'
+  }
   switch (entry.value?.status) {
     case 'pending':
       return '缩略图生成中…'

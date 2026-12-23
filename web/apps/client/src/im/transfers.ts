@@ -267,7 +267,7 @@ let downloadSeq = 0
 
 /** 下载文件：桌面端选择保存位置；浏览器端申请一次性票据后交给浏览器下载。 */
 export async function downloadFile(file: { id: number; name: string; size: number }): Promise<boolean> {
-  if (!file.id) {
+  if (file.id <= 0) {
     toast('文件还没有上传，不能下载', 'warn')
     return false
   }

@@ -19,6 +19,7 @@ import {
 import type { ConvMembersResponse } from '@im/protocol'
 import { im } from '../client'
 import { toast } from './notify'
+import { localImageId, localImages } from './images'
 import { directSender, uploads, type DirectFileInput } from './transfers'
 
 export interface DirectHooks {
@@ -102,6 +103,11 @@ async function bindLink(): Promise<void> {
 /** 桌面端启动时、连接服务器之前调用。 */
 export async function installDirect(hooks: Required<DirectHooks>): Promise<void> {
   Object.assign(directHooks, hooks)
+  localImages.read = async (path) => {
+    const src = await hooks.source(path)
+    if (!src) throw new Error('图片已移动或删除')
+    return new Blob([await src.slice(0, src.size)])
+  }
   await bindLink()
 }
 
@@ -227,6 +233,8 @@ async function uploadDirect(msg: StoredMessage): Promise<number | undefined> {
     })
   })
 }
+
+export { localImageId }
 
 // ---- 暂不可用的说明（§9） ----
 
