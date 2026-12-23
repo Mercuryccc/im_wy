@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「死信」和「定时任务」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「死信」「定时任务」和「全文搜索状态」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -81,7 +81,7 @@
 | `host` | object | 主节点：`name`、`cpu_percent`、`cpu_cores`、`mem_used_bytes`、`mem_total_bytes`、`disks`（`[{mount, used_bytes, total_bytes, used_percent}]`，至少有 `/data`） |
 | `mysql` | object | `status`（`ok`、`degraded`、`down`）、`used_bytes`（数据和索引总大小） |
 | `redis` | object | `status`、`used_bytes`（used\_memory）、`max_bytes`（maxmemory，2 GB） |
-| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数） |
+| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数，没投递的、排队的和正在写的都算，不算写失败等着重试的） |
 | `outbox` | object | `pending`（未投递到 RabbitMQ 的事件数）、`oldest_seconds` |
 | `queues` | object[] | 各任务队列：`name`、`label`、`ready`、`unacked`、`retrying`、`consumers`、`oldest_seconds`、`dead`（本队列待处理的死信数） |
 | `last_backup` | object \| null | 最近一次已结束的备份（备份对象，见「备份」） |
@@ -91,7 +91,7 @@
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
-- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，要用 RabbitMQ 管理接口，而仲裁队列不提供队首消息的时间，目前给 0（待确认）。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的，看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
@@ -355,6 +355,7 @@
 | `reconcile_items` | object[] | 最近一次对账的逐索引结果：`index`、`mysql_count`、`es_count`、`missing`、`extra`、`action` |
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
+- 没有配置 Elasticsearch 时 `search.health` 是 `unavailable`，`indices` 为 `[]`。索引还没有统计数字时 `doc_count`、`bytes` 为 0。
 - 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。写不进新索引的超过 1% 时不切换，记为 `failed`；不超过时照常切换，记为 `partial`。
 

@@ -23,6 +23,10 @@ FROM outbox
 ORDER BY id
 LIMIT 1;
 
+-- name: OldestOutboxByQueue :many
+-- 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
+SELECT queue, CAST(MIN(created_at) AS DATETIME(3)) AS created_at FROM outbox GROUP BY queue;
+
 -- name: TaskDone :one
 SELECT COUNT(*) FROM task_done WHERE task_id = ?;
 

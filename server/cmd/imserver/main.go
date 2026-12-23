@@ -278,7 +278,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 			indexer = search.NewIndexer(db, index, fileSvc, orgSvc, slog.Default())
 		}
 		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), indexer)
-		monitorH := monitor.NewHandler(monitor.New(monitor.Config{DB: db, Registry: reg, Topology: task.DefaultTopology(), Kick: pub.Kick, Auditor: auditLog}),
+		topo := task.DefaultTopology()
+		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: mqc, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog}
+		if index != nil {
+			monitorCfg.Index = index
+		}
+		monitorH := monitor.NewHandler(monitor.New(monitorCfg),
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)
@@ -520,6 +525,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	wg.Go(func() { pub.Run(ctx) })
 	wg.Go(func() { sched.Run(ctx) })
 	wg.Go(func() { w.Run(ctx) })
+	wg.Go(func() { w.Report(ctx, kvc) })
 	if indexer != nil {
 		wg.Go(func() { indexer.RunPeople(ctx) })
 	}

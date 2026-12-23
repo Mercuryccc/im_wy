@@ -415,6 +415,8 @@ type Querier interface {
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
+	// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
+	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 运行监控接口的查询（docs/api/http/monitor.md）。

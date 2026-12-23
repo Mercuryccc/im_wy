@@ -238,6 +238,10 @@ func TestRetryDeadAndRequeue(t *testing.T) {
 	if err != nil || len(stats) != 1 || stats[0].Dead != 1 || stats[0].Consumers != 1 || stats[0].Name != e.topo.Queue(kindCount.Queue) {
 		t.Errorf("队列统计 = %+v %v", stats, err)
 	}
+	m := &Meter{DB: e.db, Conn: e.conn, KV: mapKV{}, Topo: e.topo}
+	if got, err := m.Queues(context.Background(), reg.Queues(), time.Now()); err != nil || len(got) != 1 || got[0].Dead != 1 || got[0].OldestSeconds != 0 || got[0].Unfinished != 0 {
+		t.Errorf("带等待时间的统计 = %+v %v", got, err)
+	}
 	if n, _ := DeadPending(context.Background(), e.db); n != 1 {
 		t.Errorf("待处理死信 = %d", n)
 	}

@@ -72,7 +72,9 @@ func (w *Worker) batches(ctx context.Context, ch *amqp.Channel, q QueueConfig, d
 			requeue(batch)
 			continue
 		}
+		done := w.progress.begin(w.topo.Queue(q.Name), batch...)
 		w.processBatch(ctx, ch, q, batch)
+		done()
 	}
 }
 

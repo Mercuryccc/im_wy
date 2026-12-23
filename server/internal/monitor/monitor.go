@@ -1,4 +1,4 @@
-// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：死信、定时任务的运行记录和计划。
+// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：死信、定时任务的运行记录和计划、搜索索引的状态。
 // 只给系统管理员用，返回的都是运行数据，不含消息正文和文件名。
 package monitor
 
@@ -46,6 +46,8 @@ type Config struct {
 	DB       *sql.DB
 	Registry *task.Registry // 和 im-worker 用同一份登记
 	Topology task.Topology
+	Index    Index // 没有配置 Elasticsearch 时为 nil
+	Meter    Meter
 	Kick     func() // 投递任务后调用（Publisher.Kick），可空
 	Auditor  auth.Auditor
 	Log      *slog.Logger
@@ -146,6 +148,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	}))
 	g.GET("/jobs/schedules", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
 		return h.svc.Schedules(ctx)
+	}))
+	g.GET("/search/status", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
+		return h.svc.SearchStatus(ctx)
 	}))
 }
 
