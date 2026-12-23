@@ -21,10 +21,11 @@ const bodySnippets = 2 // 文件正文最多几个片段
 // Service 是搜索接口的业务逻辑（docs/api/http/search.md）。权限以 MySQL 为准：查询时带上本人所在的会话，
 // 结果返回前再复核一遍，所以索引晚了或错了也不会越权。
 type Service struct {
-	q     *db.Queries
-	x     *Index // nil 表示没有设置 Elasticsearch
-	store *im.Store
-	log   *slog.Logger
+	q      *db.Queries
+	x      *Index // nil 表示没有设置 Elasticsearch
+	store  *im.Store
+	spaces Spaces // nil 表示没接上文件库
+	log    *slog.Logger
 }
 
 // NewService 返回 Service；x 为 nil 时搜索一律按服务不可用处理。

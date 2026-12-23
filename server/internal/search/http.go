@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/file"
 	"im/server/internal/httpapi"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
@@ -92,13 +93,10 @@ func (h *Handler) files(c *gin.Context) {
 	}
 	var resp *protocol.SearchFilesResponse
 	var err error
-	switch {
-	case scope == protocol.SearchFileScopeChat:
+	if scope == protocol.SearchFileScopeChat {
 		resp, err = h.svc.Files(c.Request.Context(), h.userID(c), conv, sender, cond)
-	case space != 0: // 文件库还没有，「公告与文件库 · 公告、文件库与 Office 预览」接上：现在没有任何空间
-		err = fail(http.StatusNotFound, protocol.CodeNotFound, "空间不存在", nil)
-	default:
-		resp = &protocol.SearchFilesResponse{Items: []protocol.SearchFileHit{}}
+	} else {
+		resp, err = h.svc.SpaceFiles(c.Request.Context(), h.userID(c), space, cond)
 	}
 	if err != nil {
 		h.fail(c, err)
@@ -126,6 +124,11 @@ func (h *Handler) fail(c *gin.Context, err error) {
 	var e *Error
 	if errors.As(err, &e) {
 		httpapi.WriteError(c, e.Status, e.Body)
+		return
+	}
+	var fe *file.Error // 文件库的错误，如空间不存在
+	if errors.As(err, &fe) {
+		httpapi.WriteError(c, fe.Status, fe.Body)
 		return
 	}
 	h.log.ErrorContext(c.Request.Context(), "search request failed", "path", c.FullPath(), "err", err)

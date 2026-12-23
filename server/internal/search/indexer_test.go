@@ -24,12 +24,13 @@ var t0 = time.Date(2027, 1, 11, 2, 42, 12, 345e6, time.UTC)
 
 // env 是一个 MySQL 测试库加一组带随机前缀的索引；任务不经 RabbitMQ，从 outbox 取出来直接处理。
 type env struct {
-	conn  *sql.DB
-	store *im.Store
-	disk  *file.Disk
-	x     *Index
-	in    *Indexer
-	seq   uint32
+	conn   *sql.DB
+	store  *im.Store
+	disk   *file.Disk
+	x      *Index
+	in     *Indexer
+	seq    uint32
+	spaces Spaces
 }
 
 func newEnv(t *testing.T) *env {

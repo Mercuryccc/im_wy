@@ -106,6 +106,62 @@ func (q *Queries) InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryPara
 	return result.LastInsertId()
 }
 
+const liveFileEntries = `-- name: LiveFileEntries :many
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries WHERE id IN (/*SLICE:ids*/?) AND is_dir = FALSE AND trash_id IS NULL
+`
+
+// 这些目录项里的文件，不含回收站里的。
+func (q *Queries) LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error) {
+	query := liveFileEntries
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpaceEntry
+	for rows.Next() {
+		var i SpaceEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.SpaceID,
+			&i.ParentID,
+			&i.Path,
+			&i.IsDir,
+			&i.Name,
+			&i.NameKey,
+			&i.FileID,
+			&i.Version,
+			&i.Size,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+			&i.TrashID,
+			&i.DeletedAt,
+			&i.DeletedBy,
+			&i.OriginalPath,
+			&i.Rev,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const moveSpaceEntry = `-- name: MoveSpaceEntry :exec
 UPDATE space_entries SET parent_id = ?, path = ?, updated_by = ?, updated_at = ?, rev = rev + 1 WHERE id = ?
 `

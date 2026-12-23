@@ -137,7 +137,11 @@ func TestSearchNoReply(t *testing.T) {
 
 func (e *env) searchFiles(t *testing.T, user int64, params string) (*protocol.SearchFilesResponse, string) {
 	t.Helper()
-	h := NewHandler(NewService(e.conn, e.x, e.store, nil), func(*gin.Context) {}, func(*gin.Context) int64 { return user })
+	svc := NewService(e.conn, e.x, e.store, nil)
+	if e.spaces != nil {
+		svc.SetSpaces(e.spaces)
+	}
+	h := NewHandler(svc, func(*gin.Context) {}, func(*gin.Context) int64 { return user })
 	r := gin.New()
 	h.Register(r)
 	code, body := get(r, "/api/v1/search/files?"+params)
@@ -154,7 +158,7 @@ func (e *env) searchFiles(t *testing.T, user int64, params string) (*protocol.Se
 }
 
 func TestFileParams(t *testing.T) {
-	e := &env{}
+	e := &env{spaces: fakeSpaces{}} // 什么空间都没有
 	for params, want := range map[string]string{
 		"q=a": "400 invalid_request", "q=a&scope=x": "400 invalid_request", "q=a&scope=chat&space_id=1": "400 invalid_request",
 		"q=a&scope=space&conv_id=1": "400 invalid_request", "q=a&scope=space&space_id=1": "404 not_found", "q=a&scope=space": "",
