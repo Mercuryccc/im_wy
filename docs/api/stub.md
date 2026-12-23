@@ -663,9 +663,9 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/files/{file_id}` | 按访问权限返回文件信息；preview 当场按扩展名和大小计算 |
 | `GET /api/v1/files/{file_id}/download` | 带 `ticket` 时按票据判断（无效、过期、不是这个文件、已用过都返回 403 download_ticket_invalid），否则要 Bearer（需改密 403 password_change_required）。支持单段 Range：206；超出范围 416，带 `Content-Range: bytes */size`；If-Range 不符时返回整个文件；多段 Range 忽略。响应头有 Content-Disposition（ASCII 回退 + filename*）、nosniff、no-store、ETag `"sha256"` |
 | `POST /api/v1/files/{file_id}/download-ticket` | 有权访问才签发，返回 `dt_` 开头的票据和相对 URL |
-| `GET /api/v1/files/{file_id}/thumbnail` | 缩放到最长边 400、白底 JPEG，小图不放大。webp、bmp 直接返回原图。不是图片 409 file_preview_unavailable（type_unsupported）；解码失败 409（convert_failed） |
+| `GET /api/v1/files/{file_id}/thumbnail` | 缩放到最长边 400、白底 JPEG，小图不放大。webp、bmp 直接返回原图。不是图片 409 preview_unavailable（type_unsupported）；解码失败 409（convert_failed） |
 | `GET /api/v1/files/{file_id}/preview` | 图片、PDF、文本、Office 一律 ready，不排队。Office 超过 100 MB 为 unsupported（too_large）。压缩包、音视频等为 unsupported（type_unsupported）。文本超过 1 MB 标 truncated |
-| `GET /api/v1/files/{file_id}/preview/content` | Office 返回固定的一页 PDF。PDF、图片返回原文件。文本返回前 1 MB（按 UTF-8 在整字处截断，`text/plain; charset=utf-8`）。不可预览 409 file_preview_unavailable |
+| `GET /api/v1/files/{file_id}/preview/content` | Office 返回固定的一页 PDF。PDF、图片返回原文件。文本返回前 1 MB（按 UTF-8 在整字处截断，`text/plain; charset=utf-8`）。不可预览 409 preview_unavailable |
 | `GET /api/v1/stickers` | 本人的列表，按本人排好的顺序 |
 | `POST /api/v1/stickers` | file_id 必填。看不到的文件 404；不是图片 400（fields.file_id 为 not_image）；超过 1 MB 413 file_too_large；内容相同的已在列表里时 200 返回已有的；满 300 个 409 sticker_full。本人上传的 sticker 文件直接用，其他图片为本人新建一条 sticker 文件记录。新表情排在最前，推 stickers_changed，201 |
 | `PUT /api/v1/stickers/order` | ids 必须恰好是当前全部，否则 400 invalid_request（fields.ids 为 required 或 mismatch，details.expected 是当前顺序）。成功 204 并推送 |

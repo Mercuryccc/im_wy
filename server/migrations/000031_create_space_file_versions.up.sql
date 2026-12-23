@@ -1,4 +1,4 @@
--- 文件库里每个文件保留的版本，含当前版本，最多 20 个（docs/api/http/spaces.md「历史版本」）。技术设计没有列这张表，按接口文档补。
+-- 文件库里每个文件保留的版本，含当前版本，最多 20 个（docs/api/http/spaces.md「历史版本」）。在技术设计「数据模型」的字段之外补 size、restored_from，上传人存为 created_by。
 -- 有这张表的一行，文件记录才算登记到了目录：没登记的只有上传人能访问。size 是这个版本的大小，算已用容量用。
 CREATE TABLE space_file_versions (
   entry_id      BIGINT      NOT NULL,
