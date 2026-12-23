@@ -19,6 +19,7 @@ type Querier interface {
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
+	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
@@ -250,6 +251,7 @@ type Querier interface {
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
 	// 目录项指向新的当前版本。
 	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
+	SetSpaceReadonly(ctx context.Context, arg SetSpaceReadonlyParams) error
 	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
 	SetText(ctx context.Context, arg SetTextParams) error
 	SetThumb(ctx context.Context, arg SetThumbParams) error
@@ -281,6 +283,7 @@ type Querier interface {
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)
+	SpaceReadonlyUsers(ctx context.Context, spaceID int64) ([]int64, error)
 	// 文件库的回收站（server/internal/space）。直接删除的项 deleted_at 不为空，trash_id 是它自己；随它删除的下级 trash_id 也是它。
 	// 从 (deleted_at, id) 之后取 n 条，按删除时间倒序。
 	SpaceTrash(ctx context.Context, arg SpaceTrashParams) ([]SpaceEntry, error)

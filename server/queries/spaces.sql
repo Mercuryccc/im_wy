@@ -49,3 +49,12 @@ SELECT space_id FROM space_acl WHERE user_id = ? AND perm = 'readonly';
 -- name: LockSpace :one
 -- 锁住空间到事务结束：改空间内容、共享、成员权限和容量的操作都先拿它。
 SELECT id, kind, owner_ref, quota_bytes, used_bytes, created_at FROM spaces WHERE id = ? FOR UPDATE;
+
+-- name: SpaceReadonlyUsers :many
+SELECT user_id FROM space_acl WHERE space_id = ? AND perm = 'readonly';
+
+-- name: SetSpaceReadonly :exec
+INSERT IGNORE INTO space_acl (space_id, user_id, perm, created_at) VALUES (?, ?, 'readonly', ?);
+
+-- name: ClearSpaceReadonly :exec
+DELETE FROM space_acl WHERE space_id = ? AND user_id = ?;

@@ -40,6 +40,20 @@ func (q *Queries) AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	return items, nil
 }
 
+const clearSpaceReadonly = `-- name: ClearSpaceReadonly :exec
+DELETE FROM space_acl WHERE space_id = ? AND user_id = ?
+`
+
+type ClearSpaceReadonlyParams struct {
+	SpaceID int64
+	UserID  int64
+}
+
+func (q *Queries) ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error {
+	_, err := q.db.ExecContext(ctx, clearSpaceReadonly, arg.SpaceID, arg.UserID)
+	return err
+}
+
 const deptAdmins = `-- name: DeptAdmins :many
 SELECT DISTINCT user_id FROM user_roles WHERE role = 'dept_admin' AND dept_id IN (/*SLICE:dept_ids*/?)
 `
@@ -227,6 +241,21 @@ func (q *Queries) ReadonlySpaces(ctx context.Context, userID int64) ([]int64, er
 	return items, nil
 }
 
+const setSpaceReadonly = `-- name: SetSpaceReadonly :exec
+INSERT IGNORE INTO space_acl (space_id, user_id, perm, created_at) VALUES (?, ?, 'readonly', ?)
+`
+
+type SetSpaceReadonlyParams struct {
+	SpaceID   int64
+	UserID    int64
+	CreatedAt time.Time
+}
+
+func (q *Queries) SetSpaceReadonly(ctx context.Context, arg SetSpaceReadonlyParams) error {
+	_, err := q.db.ExecContext(ctx, setSpaceReadonly, arg.SpaceID, arg.UserID, arg.CreatedAt)
+	return err
+}
+
 const spaceGroups = `-- name: SpaceGroups :many
 SELECT c.id, c.type, c.name, c.owner_id, c.dept_id, o.status AS owner_status, m.status AS my_status,
        (SELECT COUNT(*) FROM conversation_members n WHERE n.conv_id = c.id AND n.status IN ('active', 'dissolved')) AS members
@@ -286,6 +315,33 @@ func (q *Queries) SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]Spa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const spaceReadonlyUsers = `-- name: SpaceReadonlyUsers :many
+SELECT user_id FROM space_acl WHERE space_id = ? AND perm = 'readonly'
+`
+
+func (q *Queries) SpaceReadonlyUsers(ctx context.Context, spaceID int64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, spaceReadonlyUsers, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var user_id int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

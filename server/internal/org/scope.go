@@ -64,3 +64,9 @@ func (s *Snapshot) ActiveIn(deptID int64) []int64 {
 	}
 	return out
 }
+
+// PinyinOf 返回这个人姓名的全拼和拼音首字母，都是小写；没有这个人时为空。
+func (s *Snapshot) PinyinOf(userID int64) (full, initials string) {
+	p := s.pinyin[userID]
+	return p[0], p[1]
+}
