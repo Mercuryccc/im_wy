@@ -822,6 +822,10 @@ export interface AdminImportResult {
    */
   skipped_rows: number /* int */;
   /**
+   * LateIssues 是校验时没有问题、写入前重新校验才发现的问题，这些行没有导入；没有时不出现。
+   */
+  late_issues?: AdminImportIssue[];
+  /**
    * FinishedAt 是完成时间。
    */
   finished_at: string /* RFC 3339 时间，UTC */;

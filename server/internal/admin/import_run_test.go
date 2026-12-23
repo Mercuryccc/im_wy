@@ -68,6 +68,13 @@ func TestImportWrite(t *testing.T) {
 		!r.Result.PasswordsExpireAt.Equal(t0.Add(30*time.Minute)) {
 		t.Fatalf("写入后 = %+v %+v", r, r.Result)
 	}
+	// 说清写入时才跳过的是哪一行，原来报告里有的不重复；问题清单里都有。
+	if l := r.Result.LateIssues; r.Result.SkippedRows != 3 || len(l) != 1 || l[0].Row != 4 || l[0].Name != "丙" || !strings.HasPrefix(l[0].Msg, "工号 n0003 已存在（") {
+		t.Errorf("写入时才跳过的 = %+v", r.Result)
+	}
+	if w, err := e.svc.ImportIssues(t.Context(), &Actor{UserID: root}, id); err != nil || len(w.sheets[0].Rows) != 4 || w.sheets[0].Rows[1][0] != "丙" || w.sheets[0].Rows[1][8] != "不导入" {
+		t.Errorf("问题清单 = %+v %v", w, err)
+	}
 
 	var list protocol.AdminUserListResponse
 	want(t, "人员", e.call(t, root, "GET", "/users?source=import", nil, &list), "200")
@@ -168,10 +175,26 @@ func TestImportSkipsReportedDepts(t *testing.T) {
 	want(t, "建上级部门", e.call(t, root, "POST", "/depts", protocol.AdminDeptCreateRequest{Name: "后勤处", ParentID: 1}, nil), "201")
 	want(t, "确认", e.call(t, root, "POST", fmt.Sprint("/import/", id, "/confirm"), nil, nil), "202")
 	e.work(t, id)
-	if r := e.imported(t, id); r.Result == nil || r.Result.CreatedDepts != 1 || r.Result.CreatedUsers != 1 {
+	if r := e.imported(t, id); r.Result == nil || r.Result.CreatedDepts != 1 || r.Result.CreatedUsers != 1 || r.Result.LateIssues != nil {
 		t.Errorf("写入后 = %+v", r.Result)
 	}
 	if n := e.row(t, "SELECT COUNT(*) FROM departments WHERE name = '车队'"); n != "0" {
 		t.Errorf("建了 %s 个车队", n)
+	}
+}
+
+// 写入前部门编号被占用了：部门没有新建，写到它的人也跳过，两处都说明；一个人也没有新建时没有初始密码。
+func TestImportLateDept(t *testing.T) {
+	e := newEnv(t)
+	id := e.checked(t, []string{"甲|N0001|13900000001|后勤处|司机||"}, []string{"后勤处|D-02"})
+	want(t, "占用编号", e.call(t, root, "POST", "/depts", protocol.AdminDeptCreateRequest{Name: "采购处", Code: "D-02", ParentID: 1}, nil), "201")
+	want(t, "确认", e.call(t, root, "POST", fmt.Sprint("/import/", id, "/confirm"), nil, nil), "202")
+	e.work(t, id)
+	r := e.imported(t, id)
+	if r.Result == nil || r.Result.CreatedUsers != 0 || r.Result.CreatedDepts != 0 || r.Result.SkippedRows != 1 || r.Result.PasswordsAvailable || len(r.Result.LateIssues) != 2 {
+		t.Fatalf("写入后 = %+v", r.Result)
+	}
+	if u, d := r.Result.LateIssues[0], r.Result.LateIssues[1]; u.Sheet != "users" || u.Code != protocol.AdminIssueDeptNotFound || d.Sheet != "depts" || d.Msg != "部门编号 D-02 已被“采购处”使用" {
+		t.Errorf("写入时的问题 = %+v", r.Result.LateIssues)
 	}
 }

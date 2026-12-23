@@ -547,7 +547,7 @@
 | `error_rows` | number | 有错误、不导入的行数（原型“1 行有错误，不导入”） |
 | `confirm_rows` | number | 需确认、默认跳过的行数（原型“1 行需确认，默认跳过”） |
 | `issues` | object[] | 全部问题，按工作表、行号排列，见下表 |
-| `result` | object | 只在 `done` 时出现：`created_depts`、`created_users`、`skipped_rows`、`finished_at`、`passwords_available`、`passwords_expire_at` |
+| `result` | object | 只在 `done` 时出现：`created_depts`、`created_users`、`skipped_rows`、`late_issues`（写入时才发现的问题，格式同 `issues`，没有时不出现）、`finished_at`、`passwords_available`、`passwords_expire_at` |
 | `error` | string | 只在 `failed` 时出现 |
 | `created_at` | string | 上传时间 |
 | `expires_at` | string | 校验结果的过期时间（上传后 30 分钟） |
@@ -584,14 +584,14 @@
 
 ### GET /api/v1/admin/import/{import_id}/issues
 
-下载问题清单 `导入问题清单.xlsx`：有问题的原始行，末尾加“问题”“处理”两列。没有问题时返回只有表头的文件；「部门」表有问题时另有一个「部门」工作表。读不出显示内容的工号、部门编号写成“（请重新填写）”，没有改就再上传仍然报 `invalid`。清单里有手机号等个人信息，下载写操作日志。
+下载问题清单 `导入问题清单.xlsx`：有问题的原始行，末尾加“问题”“处理”两列；写入以后，写入时才跳过的行（`late_issues`）也在里面。没有问题时返回只有表头的文件；「部门」表有问题时另有一个「部门」工作表。读不出显示内容的工号、部门编号写成“（请重新填写）”，没有改就再上传仍然报 `invalid`。清单里有手机号等个人信息，下载写操作日志。
 
 ### POST /api/v1/admin/import/{import_id}/confirm
 
 确认写入。请求体为空。响应 202：导入对象，`status` 为 `importing`；页面每 2 秒查一次，直到 `done` 或 `failed`。
 
 - 由 im-worker 在一个事务里写入：先建部门，再建人员（`source` 为 `import`，`state` 为 `not_activated`，各生成随机初始密码）；中途出错整体回滚，`status` 为 `failed`。
-- 写入前按当时的数据重新校验；校验后被别人占用了工号或邮箱的行跳过，计入 `result.skipped_rows`。
+- 写入前按当时的数据重新校验；校验后被别人占用了工号或邮箱的行跳过，计入 `result.skipped_rows`，是哪几行、什么原因列在 `result.late_issues`（「部门」表里这时才没有新建的行也列）；校验报告里已经有的行不重复列。
 - 完成后推送一次 `org_changed`；新部门的部门群、新人员所在的部门群随之更新（[convs.md](convs.md)）。
 
 错误：
