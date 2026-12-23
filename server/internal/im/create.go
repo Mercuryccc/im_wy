@@ -15,9 +15,6 @@ import (
 
 // 单聊和建群（docs/api/http/convs.md「POST /api/v1/convs/direct」「POST /api/v1/convs/groups」）。
 
-// DefaultGroupMaxMembers 是群人数上限 group_max_members 的默认值（含群主）；后台设置接上前一律用它。
-const DefaultGroupMaxMembers = 500
-
 // Direct 返回本人和 peerID 的单聊，没有时新建（created 为 true）。新建的单聊没有消息，不推送。
 // 已有的单聊直接返回，不再判断对方是否停用、是否看得到（和接口桩一致，convs.md 待确认）；只有新建时判断。
 func (s *Service) Direct(ctx context.Context, me, peerID int64) (conv *protocol.Conv, created bool, err error) {
@@ -79,9 +76,13 @@ func (s *Service) CreateGroup(ctx context.Context, me int64, req protocol.ConvCr
 	if len(fields) > 0 {
 		return nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
 	}
-	if n := len(ids) + 1; n > s.groupMax {
+	st, err := s.settings.MessageSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if n := len(ids) + 1; n > st.GroupMaxMembers {
 		return nil, fail(http.StatusConflict, protocol.CodeConvGroupFull, "群成员超过上限",
-			map[string]any{"max_members": s.groupMax, "member_count": n})
+			map[string]any{"max_members": st.GroupMaxMembers, "member_count": n})
 	}
 	bad, err := s.unusable(ctx, me, ids)
 	if err != nil {

@@ -105,10 +105,11 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, req protocol.
 		return err
 	}
 	if fail != nil {
+		s.recordLocked(ctx, s.person(ctx, p.UserID), fail, ip)
 		return fail
 	}
 	s.notifyKicked(ctx, kicks, ip)
-	s.audit.Record(ctx, AuditEntry{Action: "auth.password_changed", ActorID: p.UserID, Target: p.DeviceID, IP: ip})
+	s.record(ctx, "auth.password_changed", s.person(ctx, p.UserID), ip, "修改密码", map[string]any{"device_id": p.DeviceID})
 	return nil
 }
 

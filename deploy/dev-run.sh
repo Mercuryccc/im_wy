@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 本机开发：连 deploy/compose.dev.yml 起的依赖服务，运行 imserver 的一个子命令（migrate、serve、worker）。
 # 由 make dev、make dev-worker 调用，不要用在任何服务器上。
+# 迁移后第一次使用，先建内置管理员：bash deploy/dev-run.sh admin create（即 imctl admin create，初始密码只显示一次）。
 #
 # - 口令取自 deploy/dev.env；放进连接串时不转义，自己改口令时只用字母和数字。
 # - 已经设置的 IM_* 环境变量优先，方便连别的数据库或换数据目录。
@@ -30,7 +31,14 @@ mysql_password=$(password MYSQL_PASSWORD)
 redis_password=$(password REDIS_PASSWORD)
 rabbitmq_password=$(password RABBITMQ_PASSWORD)
 elastic_password=$(password ELASTIC_PASSWORD)
-export IM_MYSQL_DSN="${IM_MYSQL_DSN:-im:$mysql_password@tcp(127.0.0.1:3306)/im}"
+if [[ -z ${IM_MYSQL_DSN:-} ]]; then
+  export IM_MYSQL_DSN="im:$mysql_password@tcp(127.0.0.1:3306)/im"
+  # 和服务器上一样：用管理账号迁移，迁移后 im 账号只能读写数据，操作日志只能查和写
+  if [[ ${1:-} == migrate ]]; then
+    mysql_root_password=$(password MYSQL_ROOT_PASSWORD)
+    export IM_MYSQL_ADMIN_DSN="root:$mysql_root_password@tcp(127.0.0.1:3306)/im"
+  fi
+fi
 if [[ -z ${IM_REDIS_ADDR:-} ]]; then
   export IM_REDIS_ADDR=127.0.0.1:6379 IM_REDIS_PASSWORD="$redis_password"
 fi
@@ -64,4 +72,7 @@ if [[ -z ${IM_DATA_DIR:-} ]]; then
 fi
 
 cd "$deploy/../server"
+if [[ ${1:-} == admin ]]; then
+  exec go run ./cmd/imctl "$@"
+fi
 exec go run ./cmd/imserver "$@"

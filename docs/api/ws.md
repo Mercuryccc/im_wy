@@ -516,7 +516,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
   - 合并中的变化只在进程内存里，服务重启时丢失，客户端重新打开会话时调 `GET …/reads` 重取。
 - `conv.watch`：`conv_id` 为负数时回 `invalid_request`（`fields.conv_id` 为 `invalid`）。
 - `msg.recall`：
-  - 撤回时限暂用默认的 2 分钟，「管理后台与审计 · 管理后台接口」的消息与文件设置接上后改用 `recall_window`；
+  - 撤回时限取后台消息与文件设置的 `recall_window`（默认 2 分钟），改了立即生效，已发出的消息也按新值算；
   - 依次检查：参数（`msg_id` 不是 UUIDv7 时 `fields.msg_id` 为 `invalid`，是 `system` 消息时为 `system`）→ 在会话中 → 消息在本会话、在本人可见范围内 → 是本人发的，或者在群里是群主、群管理员 → 已撤回过就返回原来的 `recalled` → 时限；所以本人超时后重试已撤回的消息仍成功，别人重试仍是 `forbidden`；
   - 恰好等于时限还能撤回，超过才回 `recall_expired`；
   - 原消息标为已撤回和追加 `recall` 事件在同一事务里，并发撤回同一条只追加一个事件；

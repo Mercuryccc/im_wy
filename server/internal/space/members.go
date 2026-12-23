@@ -152,7 +152,8 @@ func (s *Service) SetMember(ctx context.Context, a Actor, spaceID, userID int64,
 			return err
 		}
 		if perms[userID] != perm {
-			c.record("space.set_perm", spaceID, map[string]any{"user_id": userID, "perm": perm})
+			who := userRef(c.v.snap, userID).DisplayName
+			c.record("space.set_perm", 0, "修改 "+who+" 的权限", map[string]any{"user_id": userID, "perm": perm})
 			c.updated = []int64{userID}
 		}
 		out = &protocol.SpaceMember{User: userRef(c.v.snap, userID), Perm: perm}

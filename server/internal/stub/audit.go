@@ -9,15 +9,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/audit"
 	"im/server/internal/protocol"
 )
 
@@ -82,7 +83,7 @@ type auditInput struct {
 	ip          string
 }
 
-// auditContent 是参与哈希的“本条内容”：[id, at, actor_role, actor_id, action, target, detail, ip] 的紧凑 JSON，
+// auditContent 是参与哈希的“本条内容”：[id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip] 的紧凑 JSON，
 // at 为 UTC、精确到微秒，detail 的键按字典序（encoding/json 对 map 的键本来就排序），空值写 "" 或 {}。
 func auditContent(e protocol.AuditLogEntry) []byte {
 	detail := e.Detail
@@ -93,7 +94,7 @@ func auditContent(e protocol.AuditLogEntry) []byte {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode([]any{e.ID, e.At.UTC().Format("2006-01-02T15:04:05.000000Z"), e.ActorRole, e.ActorID,
-		e.Action, e.Target, detail, e.IP}); err != nil {
+		e.Action, e.Target, e.TargetLabel, e.Summary, detail, e.IP}); err != nil {
 		panic(err) // detail 来自 JSON，不会出错
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
@@ -114,7 +115,7 @@ func (s *Server) auditAppend(e protocol.AuditLogEntry) *auditRec {
 	}
 	e.ID = id
 	e.At = e.At.UTC().Truncate(time.Millisecond)
-	e.ActionLabel = auditActions[e.Action].label
+	e.ActionLabel = audit.Label(e.Action)
 	switch e.ActorRole {
 	case protocol.AuditActorSystem:
 		e.ActorID, e.ActorName, e.IP = 0, "系统", ""
@@ -157,72 +158,6 @@ func (s *Server) auditDenied(c *gin.Context, u *user, action string) {
 		summary: "拒绝访问 " + method + " " + path, detail: map[string]any{"method": method, "path": path}, ip: c.ClientIP()})
 }
 
-// ---- 动作登记表 ----
-
-type auditActionInfo struct{ label, module string }
-
-// auditModules 是动作名第一段对应的模块中文名。
-var auditModules = map[string]string{
-	"auth": "登录与账号", "admin": "管理后台", "audit": "操作日志", "search": "搜索", "ops": "运维",
-	"file": "文件", "space": "文件库", "notice": "公告", "workbench": "工作台", "sso": "统一认证",
-	"open": "开放平台", "ai": "AI 助手",
-}
-
-// auditActions 是 docs/api/http/audit.md「已登记的动作」一表；表里只写了“文件库操作”“应用管理”等的，
-// 中文名按各模块文档的接口说明取。
-var auditActions = func() map[string]auditActionInfo {
-	groups := []struct {
-		prefix string
-		pairs  []string // 动作、中文名交替
-	}{
-		{"auth.", []string{"login", "登录", "login_failed", "登录失败", "locked", "账号锁定", "logout", "退出登录",
-			"password_changed", "修改密码", "kicked", "被挤下线", "device_logout", "让其他终端下线", "refresh_reused", "刷新令牌被重复使用",
-			"register_submitted", "提交注册申请", "register_updated", "修改注册申请"}},
-		{"admin.user.", []string{"query", "查询人员", "view", "查看人员", "create", "新建人员", "update", "修改人员",
-			"disable", "禁用账号", "enable", "恢复账号", "reset_password", "重置密码", "unlock", "解除锁定", "export", "导出人员"}},
-		{"admin.", []string{"locked_user.query", "查看锁定账号", "role.update", "设置管理角色",
-			"dept.create", "新建部门", "dept.update", "修改部门", "dept.sort", "部门排序", "dept.delete", "删除部门", "dept.set_admins", "设置部门管理员",
-			"import.upload", "上传导入文件", "import.confirm", "确认导入", "import.passwords_download", "下载初始密码", "import.issues_download", "下载导入问题清单",
-			"registration.query", "查看注册申请", "registration.approve", "通过注册申请", "registration.reject", "退回注册申请",
-			"visibility_rule.create", "新建可见性规则", "visibility_rule.update", "修改可见性规则", "visibility_rule.delete", "删除可见性规则",
-			"field_visibility.update", "设置资料字段可见范围",
-			"device.query", "查看终端", "device.kick", "强制下线", "device.wipe", "远程擦除", "settings.update", "修改系统设置",
-			"dead_task.requeue", "重新投递死信", "dead_task.discard", "放弃死信", "retention.run", "保留期清理", "blob_gc.run", "回收无引用文件",
-			"denied", "后台接口拒绝访问"}},
-		{"audit.", []string{"denied", "操作日志接口拒绝访问", "log.query", "查询操作日志", "chain.verify", "校验哈希链"}},
-		{"search.", []string{"reconcile.run", "搜索索引对账修复", "reindex.run", "重建搜索索引"}},
-		{"ops.", []string{"backup", "备份", "unlock", "解锁", "join", "加入集群", "leave", "退出集群", "switchover", "主备切换",
-			"failover", "故障切换", "fencing", "隔离故障节点", "upgrade", "升级", "rollback", "回滚", "restore", "恢复", "audit_prune", "清理操作日志"}},
-		{"file.", []string{"download", "下载文件", "preview", "预览文件"}},
-		{"space.", []string{"open", "开启群空间", "mkdir", "新建目录", "add_file", "存入文件", "rename", "重命名", "move", "移动",
-			"delete", "删除", "restore", "从回收站恢复", "set_perm", "设置成员权限", "set_quota", "调整空间容量",
-			"restore_version", "恢复旧版本", "share", "设置共享", "purge", "彻底删除回收站的一项", "empty_trash", "清空回收站", "delete_space", "后台删除空间"}},
-		{"notice.", []string{"publish", "发布公告", "remind", "提醒", "recall", "撤回公告", "draft_save", "保存公告草稿", "draft_delete", "删除公告草稿"}},
-		{"workbench.", []string{"login_code", "工作台免密登录码"}},
-		{"sso.", []string{"login", "单点登录", "logout", "单点退出", "code_exchange", "换取登录码", "logout_notify", "退出通知",
-			"session.cleanup", "清理过期的单点登录会话", "settings.update", "修改统一认证设置", "key.rotate", "轮换签名密钥", "login_record.query", "查看单点登录最近登录"}},
-		{"open.", []string{"call.query", "查看应用调用记录",
-			"app.create", "新建应用", "app.update", "修改应用", "app.enable", "启用应用", "app.disable", "停用应用",
-			"app.icon_update", "更换应用图标", "app.secret_rotate", "轮换应用密钥", "app.call_retry", "重试调用",
-			"robot.create", "添加群机器人", "robot.update", "修改群机器人", "robot.delete", "删除群机器人", "robot.enable", "启用群机器人",
-			"robot.disable", "停用群机器人", "robot.key_reset", "重置机器人地址", "robot.sign_secret_reset", "重置签名密钥",
-			"robot.settings_update", "修改机器人设置", "robot.push", "机器人推送", "token.issue", "换取开放接口令牌",
-			"message.send", "发消息", "message.recall", "撤回消息", "card.update", "更新卡片", "file.upload", "上传文件",
-			"contact.read", "查部门、查人员", "contact.resolve", "换 user_id"}},
-		{"ai.", []string{"provider.create", "添加提供方", "provider.update", "修改提供方", "provider.delete", "删除提供方", "provider.test", "测试连接",
-			"route.update", "修改能力路由", "settings.update", "修改 AI 设置", "public.enable", "开启公网总开关", "public.disable", "关闭公网总开关",
-			"sensitive_words.update", "修改补充敏感词", "usage.export", "导出用量", "kb.rebuild", "全量重建知识库", "kb.retry", "重试失败文件"}},
-	}
-	out := map[string]auditActionInfo{}
-	for _, g := range groups {
-		for i := 0; i+1 < len(g.pairs); i += 2 {
-			action := g.prefix + g.pairs[i]
-			out[action] = auditActionInfo{label: g.pairs[i+1], module: auditModules[strings.SplitN(action, ".", 2)[0]]}
-		}
-	}
-	return out
-}()
-
 // ---- 示例数据 ----
 
 // auditSeed 装入示例日志（ID 1–11，按时间先后）、一次每日校验和锚点，与 docs/api/stub.md「操作日志」一致。
@@ -244,8 +179,8 @@ func auditSeed(s *Server) {
 		{30*day - time.Hour, protocol.AuditActorDeptAdmin, 21, "李娜", "admin.registration.approve", "registration:7000", "吴昊（IT0019）",
 			"通过 吴昊（IT0019） 的注册申请", map[string]any{"username": "IT0019", "name": "吴昊", "dept_id": 33, "user_id": 19}, "10.10.20.22"},
 		{10 * day, protocol.AuditActorSysadmin, 9, "王强", "admin.user.disable", "user:35", "陈静（IT0035）",
-			"禁用账号 陈静（IT0035），原因：离职", map[string]any{"reason": "离职", "revoked_devices": 1, "transferred": []any{},
-				"untransferred": []any{}, "revoked_roles": []any{}}, "10.10.20.21"},
+			"禁用账号 陈静（IT0035），原因：离职", map[string]any{"reason": "离职", "revoked_devices": 1,
+				"revoked_roles": []any{}}, "10.10.20.21"},
 		{9 * day, protocol.AuditActorSystem, 0, "", "sso.session.cleanup", "", "", "结束已过期的单点登录会话 37 个",
 			map[string]any{"count": 37}, ""},
 		{7 * day, protocol.AuditActorUser, 19, "吴昊", "auth.login_failed", "user:19", "吴昊（IT0019）", "工号 IT0019 登录失败：密码不对",
@@ -273,7 +208,7 @@ func auditSeed(s *Server) {
 			st.anchors = append(st.anchors, anchor)
 			done := at.Add(2 * time.Second)
 			st.history = []protocol.AuditChainVerify{{ID: 9001, Trigger: protocol.MonitorTriggerSchedule, Status: protocol.AuditChainOK, StartedAt: at,
-				FinishedAt: &done, FromID: 1, ToID: last.entry.ID, Checked: last.entry.ID, Msg: auditVerifyMsg("", 0, last.entry.ID)}}
+				FinishedAt: &done, FromID: 1, ToID: last.entry.ID, Checked: last.entry.ID, Msg: audit.BreakMsg("", 0, last.entry.ID)}}
 			e.detail = map[string]any{"verify_id": 9001, "status": protocol.AuditChainOK, "from_id": 1, "to_id": last.entry.ID,
 				"checked": last.entry.ID, "anchor": anchor}
 			at = done
@@ -317,10 +252,6 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 		q.ActorID, hasActor = n, true
 	}
 	q.ActorRole = c.Query("actor_role")
-	roles := append(slices.Clone(auditPeople), protocol.AuditActorApp, protocol.AuditActorSystem, protocol.AuditActorOps)
-	if q.ActorRole != "" && !slices.Contains(roles, q.ActorRole) {
-		fields["actor_role"] = "invalid"
-	}
 	q.Action, q.ActionPrefix, q.Target = c.Query("action"), c.Query("action_prefix"), c.Query("target")
 	q.Q, q.IP, q.Cursor = strings.TrimSpace(c.Query("q")), c.Query("ip"), c.Query("cursor")
 	for key, dst := range map[string]**time.Time{"from": &q.From, "to": &q.To} {
@@ -335,6 +266,12 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 		}
 	}
 	q.Limit, _ = strconv.Atoi(c.Query("limit"))
+	for key, reason := range audit.CheckQuery(q) {
+		fields[key] = reason
+	}
+	if ip := net.ParseIP(q.IP); ip != nil {
+		q.IP = ip.String()
+	}
 	if len(fields) > 0 {
 		return 0, nil, invalidRequest(fields)
 	}
@@ -344,6 +281,7 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 		t := s.now().AddDate(0, 0, -auditQDays)
 		from = &t
 	}
+	has := func(v string) bool { return strings.Contains(strings.ToLower(v), strings.ToLower(q.Q)) }
 	st := s.auditDB()
 	var matched []protocol.AuditLogEntry
 	for i := len(st.logs) - 1; i >= 0; i-- {
@@ -358,7 +296,7 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 			q.IP != "" && e.IP != q.IP,
 			from != nil && e.At.Before(*from),
 			q.To != nil && !e.At.Before(*q.To),
-			q.Q != "" && !strings.Contains(e.Summary, q.Q) && !strings.Contains(e.TargetLabel, q.Q):
+			q.Q != "" && !has(e.Summary) && !has(e.TargetLabel):
 			continue
 		}
 		matched = append(matched, e)
@@ -375,12 +313,7 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 }
 
 func (s *Server) auditListActions(_ *gin.Context, _ *user) (int, any, *apiError) {
-	items := make([]protocol.AuditAction, 0, len(auditActions))
-	for action, info := range auditActions {
-		items = append(items, protocol.AuditAction{Action: action, Label: info.label, Module: info.module})
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Action < items[j].Action })
-	return http.StatusOK, protocol.AuditActionListResponse{Items: items}, nil
+	return http.StatusOK, protocol.AuditActionListResponse{Items: audit.Actions()}, nil
 }
 
 func (s *Server) auditChain(_ *gin.Context, _ *user) (int, any, *apiError) {
@@ -421,17 +354,18 @@ func (s *Server) auditVerify(c *gin.Context, u *user) (int, any, *apiError) {
 		v.FromID, v.ToID = st.logs[0].entry.ID, st.logs[n-1].entry.ID
 	}
 	st.running = v
-	ip := c.ClientIP()
+	s.auditWrite(auditInput{role: protocol.AuditActorSysadmin, actorID: u.id, actorName: u.name, action: "audit.chain.verify",
+		summary: "发起哈希链校验", detail: map[string]any{"verify_id": v.ID, "trigger": v.Trigger}, ip: c.ClientIP()})
 	time.AfterFunc(st.verifyDelay, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.auditFinishVerify(v, u, ip)
+		s.auditFinishVerify(v)
 	})
 	return http.StatusAccepted, *v, nil
 }
 
-// auditFinishVerify 结束一次手动校验：校验 from_id 到 to_id，记入历史，写 audit.chain.verify。调用方持有 mu。
-func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify, u *user, ip string) {
+// auditFinishVerify 结束一次手动校验：校验 from_id 到 to_id，记入历史，以 system 的身份写结果。调用方持有 mu。
+func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify) {
 	st := s.auditDB()
 	checked, brokenAt, reason := s.auditCheck(v.ToID)
 	done := s.now().UTC().Truncate(time.Millisecond)
@@ -440,18 +374,14 @@ func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify, u *user, ip str
 		id := brokenAt
 		v.Status, v.BrokenAtID, v.BrokenReason = protocol.AuditChainBroken, &id, reason
 	}
-	v.Msg = auditVerifyMsg(reason, brokenAt, checked)
+	v.Msg = audit.BreakMsg(reason, brokenAt, checked)
 	st.history = append([]protocol.AuditChainVerify{*v}, st.history...)
 	st.running = nil
-	detail := map[string]any{"verify_id": v.ID, "status": v.Status, "from_id": v.FromID, "to_id": v.ToID, "checked": checked}
+	detail := map[string]any{"verify_id": v.ID, "trigger": v.Trigger, "status": v.Status, "from_id": v.FromID, "to_id": v.ToID, "checked": checked}
 	if reason != "" {
 		detail["broken_at_id"], detail["broken_reason"] = brokenAt, reason
 	}
-	if n := len(st.anchors); n > 0 {
-		detail["anchor"] = st.anchors[n-1]
-	}
-	s.auditWrite(auditInput{role: protocol.AuditActorSysadmin, actorID: u.id, actorName: u.name, action: "audit.chain.verify",
-		summary: "校验哈希链：" + v.Msg, detail: detail, ip: ip})
+	s.auditWrite(auditInput{role: protocol.AuditActorSystem, actorName: "系统", action: "audit.chain.verify", summary: "校验哈希链：" + v.Msg, detail: detail})
 }
 
 // auditCheck 从第一条校验到 ID 为 toID 的一条，返回已校验条数和第一处断裂（没有断裂时 reason 为空）。
@@ -497,19 +427,4 @@ func (s *Server) auditCheck(toID int64) (checked, brokenAt int64, reason string)
 		return checked, brokenAt, protocol.AuditBreakAnchorMismatch
 	}
 	return checked, 0, ""
-}
-
-// auditVerifyMsg 是校验结果的中文说明。
-func auditVerifyMsg(reason string, id, checked int64) string {
-	switch reason {
-	case protocol.AuditBreakHashMismatch:
-		return fmt.Sprintf("第 %d 条的内容与哈希不符，可能被修改", id)
-	case protocol.AuditBreakIDGap:
-		return fmt.Sprintf("第 %d 条之前的 ID 不连续，可能有记录被删除", id)
-	case protocol.AuditBreakPrevMismatch:
-		return fmt.Sprintf("第 %d 条与上一条的哈希接不上，中间可能有记录被删除或插入", id)
-	case protocol.AuditBreakAnchorMismatch:
-		return fmt.Sprintf("第 %d 条与每日锚定的哈希不符，可能整段被重写", id)
-	}
-	return fmt.Sprintf("哈希链完整，共校验 %d 条", checked)
 }

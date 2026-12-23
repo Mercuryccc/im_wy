@@ -52,6 +52,21 @@ type AnnouncementRecipient struct {
 	AckedAt sql.NullTime
 }
 
+type AuditLog struct {
+	ID          int64
+	At          time.Time
+	ActorRole   string
+	ActorID     int64
+	Action      string
+	Target      string
+	TargetLabel string
+	Summary     string
+	Detail      string
+	Ip          string
+	PrevHash    string
+	Hash        string
+}
+
 type Blob struct {
 	ID            []byte
 	Sha256        sql.NullString
@@ -173,6 +188,8 @@ type Device struct {
 	P2pPort       uint16
 	CertSerial    sql.NullString
 	CertExpiresAt sql.NullTime
+	// 擦除指令送达的时间（UTC）；没下达或还没送达时为 NULL
+	WipeDeliveredAt sql.NullTime
 }
 
 type DeviceCert struct {
@@ -299,6 +316,8 @@ type Registration struct {
 	RejectReason sql.NullString
 	// 通过后开通的账号
 	UserID sql.NullInt64
+	// 申请人每修改一次加 1
+	Version int32
 }
 
 type Session struct {
@@ -315,6 +334,15 @@ type Session struct {
 	RefreshedAt  sql.NullTime
 	RevokedAt    sql.NullTime
 	RevokeReason sql.NullString
+}
+
+type Setting struct {
+	// login、messages、fields
+	Name  string
+	Value json.RawMessage
+	// 最后修改的管理员
+	UpdatedBy int64
+	UpdatedAt time.Time
 }
 
 type Space struct {
@@ -451,6 +479,10 @@ type User struct {
 	AvatarFileID sql.NullInt64
 	// 用过的最大头像版本，只增不减
 	AvatarVer int64
+	// 最近一次锁定的时间（UTC）；没锁定时为 NULL
+	LockedAt sql.NullTime
+	// 最后一次输错密码的来源 IP
+	FailedIp string
 }
 
 type UserDepartment struct {
@@ -462,6 +494,37 @@ type UserDepartment struct {
 	// 在该部门成员里的排序，小的在前
 	Sort   int32
 	OrgSeq int64
+}
+
+type UserImport struct {
+	ID       int64
+	FileName string
+	FileSize int64
+	// checked、importing、done、failed；expired 由 checked 和 expires_at 得出，不存
+	Status      string
+	DeptRows    int32
+	NewDepts    int32
+	UserRows    int32
+	OkRows      int32
+	ErrorRows   int32
+	ConfirmRows int32
+	// 两个工作表的数据行
+	Data   json.RawMessage
+	Issues json.RawMessage
+	Result json.RawMessage
+	// 初始密码清单，用主密钥加密；下载一次或过期后清空
+	Passwords         sql.NullString
+	PasswordsExpireAt sql.NullTime
+	Error             string
+	CreatedBy         int64
+	CreatedAt         time.Time
+	// 校验结果的过期时间，上传后 30 分钟
+	ExpiresAt   time.Time
+	ConfirmedBy sql.NullInt64
+	ConfirmedIp string
+	ConfirmedAt sql.NullTime
+	// 完成后已通知在线终端并写了日志
+	LoggedAt sql.NullTime
 }
 
 type UserRole struct {

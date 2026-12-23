@@ -24,6 +24,7 @@ const (
 // adminReg 是一条注册申请。
 type adminReg struct {
 	id           int64
+	version      int
 	username     string
 	name         string
 	deptID       int64
@@ -59,7 +60,7 @@ func (s *Server) adminFillReg(rec *adminReg) {
 	}
 	q := a.req
 	rec.name, rec.deptID, rec.title, rec.phone, rec.note, rec.platform = q.Name, q.DeptID, q.Title, q.Phone, q.Note, q.Platform
-	rec.ip, rec.submittedAt = a.ip, a.submittedAt
+	rec.ip, rec.submittedAt, rec.version = a.ip, a.submittedAt, max(a.version, 1)
 	if rec.status != protocol.AuthRegStatusPending && a.reviewedAt != nil {
 		rec.reviewedAt = a.reviewedAt
 	}
@@ -97,7 +98,7 @@ func (s *Server) adminSyncRegs() {
 }
 
 func (s *Server) adminRegView(rec *adminReg) protocol.AdminRegistration {
-	v := protocol.AdminRegistration{ID: rec.id, Status: rec.status, Name: rec.name, Username: rec.username,
+	v := protocol.AdminRegistration{ID: rec.id, Version: max(rec.version, 1), Status: rec.status, Name: rec.name, Username: rec.username,
 		Dept: s.deptRef(rec.deptID), Title: rec.title, Phone: rec.phone, Note: rec.note, Platform: rec.platform, IP: rec.ip,
 		SubmittedAt: rec.submittedAt.UTC().Truncate(time.Millisecond)}
 	if rec.reviewerID != 0 {
@@ -207,17 +208,31 @@ func (s *Server) adminListRegs(r *adminReq) (int, any, *apiError) {
 	return http.StatusOK, protocol.AdminRegistrationListResponse{Items: items, Total: len(all), PendingCount: pendingCount}, nil
 }
 
-func adminRegReviewed() *apiError {
-	return fail(http.StatusConflict, protocol.CodeAdminRegistrationReviewed, "这条申请已被处理过，请刷新", nil)
+// adminRegReviewable 检查申请还待审核，并且内容还是管理员看到的那一版。
+func adminRegReviewable(rec *adminReg, version int) *apiError {
+	switch {
+	case rec.status != protocol.AuthRegStatusPending:
+		return fail(http.StatusConflict, protocol.CodeAdminRegistrationReviewed, "这条申请已被处理过，请刷新", nil)
+	case version != max(rec.version, 1):
+		return fail(http.StatusConflict, protocol.CodeAdminRegistrationReviewed, "申请人刚修改过这条申请，请刷新后再审核", nil)
+	}
+	return nil
 }
 
 func (s *Server) adminApproveReg(r *adminReq) (int, any, *apiError) {
+	var req protocol.AdminRegistrationApproveRequest
+	if e := adminBody(r.c, &req); e != nil {
+		return 0, nil, e
+	}
+	if req.Version <= 0 {
+		return 0, nil, badField("version", "required")
+	}
 	rec, e := s.adminFindReg(r)
 	if e != nil {
 		return 0, nil, e
 	}
-	if rec.status != protocol.AuthRegStatusPending {
-		return 0, nil, adminRegReviewed()
+	if e := adminRegReviewable(rec, req.Version); e != nil {
+		return 0, nil, e
 	}
 	for _, u := range s.users {
 		if strings.EqualFold(u.username, rec.username) {
@@ -250,20 +265,23 @@ func (s *Server) adminApproveReg(r *adminReq) (int, any, *apiError) {
 }
 
 func (s *Server) adminRejectReg(r *adminReq) (int, any, *apiError) {
-	rec, e := s.adminFindReg(r)
-	if e != nil {
-		return 0, nil, e
-	}
 	var req protocol.AdminRegistrationRejectRequest
 	if e := adminBody(r.c, &req); e != nil {
+		return 0, nil, e
+	}
+	if req.Version <= 0 {
+		return 0, nil, badField("version", "required")
+	}
+	rec, e := s.adminFindReg(r)
+	if e != nil {
 		return 0, nil, e
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if utf8.RuneCountInString(reason) > adminRejectMax {
 		return 0, nil, badField("reason", "too_long")
 	}
-	if rec.status != protocol.AuthRegStatusPending {
-		return 0, nil, adminRegReviewed()
+	if e := adminRegReviewable(rec, req.Version); e != nil {
+		return 0, nil, e
 	}
 	now := s.now().UTC().Truncate(time.Millisecond)
 	s.regs[rec.username] = registration{status: protocol.AuthRegStatusRejected, reason: reason}

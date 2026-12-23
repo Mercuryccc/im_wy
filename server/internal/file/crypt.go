@@ -112,6 +112,26 @@ func (k *KEK) Unwrap(blob BlobID, wrapped []byte) ([]byte, error) {
 	return dek, nil
 }
 
+// Seal 用主密钥加密一小段要存库的数据（例如导入后暂存的初始密码）。ad 说明用途和属于哪条记录，解密时要相同。
+func (k *KEK) Seal(ad string, plain []byte) []byte {
+	out := make([]byte, 1+nonceSize, 1+nonceSize+len(plain)+tagSize)
+	out[0] = wrapVersion
+	_, _ = rand.Read(out[1:])
+	return k.aead.Seal(out, out[1:], plain, []byte("sealed:"+ad))
+}
+
+// Open 解开 Seal 的结果。
+func (k *KEK) Open(ad string, sealed []byte) ([]byte, error) {
+	if len(sealed) < 1+nonceSize+tagSize || sealed[0] != wrapVersion {
+		return nil, ErrCorrupt
+	}
+	plain, err := k.aead.Open(nil, sealed[1:1+nonceSize], sealed[1+nonceSize:], []byte("sealed:"+ad))
+	if err != nil {
+		return nil, ErrCorrupt
+	}
+	return plain, nil
+}
+
 func newAEAD(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {

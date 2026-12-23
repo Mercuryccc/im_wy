@@ -32,7 +32,7 @@ export const CodeAdminDeptNotEmpty = "dept_not_empty"; // 409 部门里还有人
 /**
  * admin 模块的错误码，HTTP 状态和 details 见 docs/api/http/admin.md。
  */
-export const CodeAdminRegistrationReviewed = "registration_reviewed"; // 409 注册申请已被处理过（已通过或已退回）
+export const CodeAdminRegistrationReviewed = "registration_reviewed"; // 409 注册申请已被处理过（已通过或已退回），或申请人刚改过内容
 /**
  * admin 模块的错误码，HTTP 状态和 details 见 docs/api/http/admin.md。
  */
@@ -320,6 +320,10 @@ export interface AdminUserDisableResponse {
    * UntransferredGroups 是群里没有其他可用成员、没有转让的群数。
    */
   untransferred_groups: number /* int */;
+  /**
+   * Incomplete 为 true 表示账号已经禁用，但转让群主或删除文件夹共享时出错、没有做完；再禁用一次会接着做。
+   */
+  incomplete?: boolean;
 }
 /**
  * AdminPasswordResetResponse 是 POST /api/v1/admin/users/{user_id}/reset-password 的响应。
@@ -389,6 +393,10 @@ export interface AdminUserBatchResult {
    * InitialPassword 是重置后的初始密码，只在 reset_password 成功时出现一次。
    */
   initial_password?: string;
+  /**
+   * Incomplete 只用于 disable：为 true 时账号已经禁用，但转让群主或删除共享没有做完，再禁用一次会接着做。
+   */
+  incomplete?: boolean;
 }
 /**
  * AdminUserBatchResponse 是批量操作的响应，顺序同 user_ids。
@@ -900,6 +908,10 @@ export interface AdminRegistration {
    */
   id: number /* int64 */;
   /**
+   * Version 是申请内容的版本，申请人每改一次加 1；通过、退回时原样带回。
+   */
+  version: number /* int */;
+  /**
    * Status 是状态：pending、approved、rejected。
    */
   status: string;
@@ -995,9 +1007,22 @@ export interface AdminRegistrationListResponse {
   pending_count: number /* int */;
 }
 /**
+ * AdminRegistrationApproveRequest 是 POST /api/v1/admin/registrations/{reg_id}/approve 的请求。
+ */
+export interface AdminRegistrationApproveRequest {
+  /**
+   * Version 是管理员看到的申请版本；和现在的不一致时返回 registration_reviewed。
+   */
+  version: number /* int */;
+}
+/**
  * AdminRegistrationRejectRequest 是 POST /api/v1/admin/registrations/{reg_id}/reject 的请求。
  */
 export interface AdminRegistrationRejectRequest {
+  /**
+   * Version 同 AdminRegistrationApproveRequest。
+   */
+  version: number /* int */;
   /**
    * Reason 是退回原因，最多 200 字，可空；申请人查询进度和登录时能看到。
    */
