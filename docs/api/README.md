@@ -299,3 +299,4 @@
 | 管理后台与审计 · 管理后台接口（确认写入导入的人员和部门） | http/admin.md | `import/{import_id}/confirm` 有了真实实现，由 im-worker 写入；补写实现说明。字段和协议结构没有改 |
 | 管理后台与审计 · 管理后台接口（导入完成的通知和初始密码清单） | http/admin.md | `import/{import_id}/passwords` 有了真实实现；补写完成后的推送、结果日志和超时的处理，`admin.import.confirm` 的 `detail` 补 `ok_rows`、`error`。字段和协议结构没有改 |
 | 管理后台与审计 · 管理后台接口（越权和读消息的验收测试，状态收尾） | http/admin.md、http/auth.md、http/org.md、http/client.md | 管理后台接口全部有了真实实现，状态改为“已实现”，列出还要等其他交付项的部分；其他文档去掉“写入的接口还没有”。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（动作登记表和 audit_log 表） | http/audit.md | 动作名和中文名的登记表移到 `audit` 包，接口桩和真实实现用同一份。字段和协议结构没有改 |

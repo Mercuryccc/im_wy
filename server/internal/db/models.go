@@ -52,6 +52,21 @@ type AnnouncementRecipient struct {
 	AckedAt sql.NullTime
 }
 
+type AuditLog struct {
+	ID          int64
+	At          time.Time
+	ActorRole   string
+	ActorID     int64
+	Action      string
+	Target      string
+	TargetLabel string
+	Summary     string
+	Detail      string
+	Ip          string
+	PrevHash    string
+	Hash        string
+}
+
 type Blob struct {
 	ID            []byte
 	Sha256        sql.NullString
