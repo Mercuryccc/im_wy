@@ -259,7 +259,9 @@ SELECT conv_id, joined_seq FROM conversation_members WHERE user_id = ? AND statu
 
 -- name: SearchableMessages :many
 -- 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
-SELECT sqlc.embed(m)
+-- STRAIGHT_JOIN 固定先按 ID 取消息：MySQL 抽样估出的“每个会话有几条消息”常常少几十倍，会改成从本人的会话出发，
+-- 把这些会话的消息整段扫一遍，消息越多越慢。
+SELECT STRAIGHT_JOIN sqlc.embed(m)
 FROM messages m
 JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = sqlc.arg(user_id)
 WHERE m.id IN (sqlc.slice(ids)) AND cm.status = 'active' AND m.seq > cm.joined_seq

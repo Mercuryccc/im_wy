@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
+	"syscall"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "失败：", err)
@@ -21,7 +23,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -30,7 +32,7 @@ func run(ctx context.Context, args []string) error {
 		var s State
 		fs.Int64Var(&s.Messages, "messages", 100_000, "消息条数")
 		fs.Int64Var(&s.Files, "files", 1000, "文件份数")
-		fs.IntVar(&s.MinGram, "min-gram", 2, "n 元子字段的最小长度：2 是技术设计的二元，1 是一元加二元")
+		fs.IntVar(&s.MinGram, "min-gram", 1, "n 元子字段的最小长度：1 是一元加二元（单字也能搜到），2 是只有二元")
 		workers := fs.Int("workers", 4, "同时写入的协程数")
 		_ = fs.Parse(args[1:])
 		if s.Messages < 1 || s.Files < 0 || *workers < 1 || s.MinGram < 1 || s.MinGram > 2 {
@@ -65,6 +67,16 @@ func run(ctx context.Context, args []string) error {
 		n := fs.Int64("n", 1_000_000, "条数")
 		_ = fs.Parse(args[1:])
 		return messagesSQL(*n, os.Stdout)
+	case "timing":
+		api := fs.String("api", "127.0.0.1:18081=http://127.0.0.1:18080", "监听地址=imserver 地址")
+		es := fs.String("es", "127.0.0.1:19200=http://127.0.0.1:9200", "监听地址=Elasticsearch 地址")
+		_ = fs.Parse(args[1:])
+		apiListen, apiURL, ok1 := strings.Cut(*api, "=")
+		esListen, esURL, ok2 := strings.Cut(*es, "=")
+		if !ok1 || !ok2 || fs.NArg() != 1 {
+			return fmt.Errorf("用法：bench timing [-api …] [-es …] <停下时把用时写到哪个文件>")
+		}
+		return timing(ctx, apiListen, apiURL, esListen, esURL, fs.Arg(0))
 	case "chat-report":
 		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
 		_ = fs.Parse(args[1:])
