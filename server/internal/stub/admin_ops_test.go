@@ -107,6 +107,30 @@ func TestAdminImport(t *testing.T) {
 	apiErr(t, adminDo(t, srv, sys, http.MethodPost, imp+"/"+strconv.FormatInt(other.ID, 10)+"/confirm", nil), http.StatusGone, protocol.CodeAdminImportExpired)
 }
 
+// 上传以后工号被占用的行，写入时跳过，说明是哪一行。
+func TestAdminImportLateIssues(t *testing.T) {
+	s, srv := newTestServer(t)
+	sys := adminToken(t, srv, "IT0021")
+	imp := "/api/v1/admin/import"
+	file := adminXLSX([]adminSheet{{name: "人员", rows: [][]string{{"姓名"}}}})
+	up := adminWant[protocol.AdminImport](t, adminUpload(t, srv, sys, "名单.xlsx", file), http.StatusCreated)
+	adminLocked(s, func() { s.users[35].username = s.adminDB().imports[up.ID].rows[0][1] })
+	path := imp + "/" + strconv.FormatInt(up.ID, 10)
+	adminWant[protocol.AdminImport](t, adminDo(t, srv, sys, http.MethodPost, path+"/confirm", nil), http.StatusAccepted)
+	var res *protocol.AdminImportResult
+	adminWaitFor(t, "import done", func() bool {
+		res = adminWant[protocol.AdminImport](t, adminDo(t, srv, sys, http.MethodGet, path, nil), http.StatusOK).Result
+		return res != nil
+	})
+	if res.CreatedUsers != 15 || res.SkippedRows != 3 || len(res.LateIssues) != 1 || res.LateIssues[0].Row != 2 || res.LateIssues[0].Code != protocol.AdminIssueEmployeeNoExists {
+		t.Fatalf("result = %+v", res)
+	}
+	r, _ := adminRaw(t, srv, sys, http.MethodGet, path+"/issues", "", nil)
+	if x := adminSheetXML(t, r.body, 1); strings.Count(x, "<row ") != 4 {
+		t.Fatalf("issues file: %s", x)
+	}
+}
+
 func TestAdminDevices(t *testing.T) {
 	s, srv := newTestServer(t)
 	sysL := login(t, srv, "IT0021", protocol.PlatformWeb)

@@ -478,6 +478,8 @@ type AdminImportResult struct {
 	CreatedUsers int `json:"created_users"`
 	// SkippedRows 是没有导入的人员行数（有错误、需确认，或确认时数据已变化）。
 	SkippedRows int `json:"skipped_rows"`
+	// LateIssues 是校验时没有问题、写入前重新校验才发现的问题，这些行没有导入；没有时不出现。
+	LateIssues []AdminImportIssue `json:"late_issues,omitempty"`
 	// FinishedAt 是完成时间。
 	FinishedAt time.Time `json:"finished_at"`
 	// PasswordsAvailable 为 true 表示初始密码清单还能下载（只能下载一次）。

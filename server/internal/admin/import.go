@@ -157,7 +157,7 @@ func (h *Handler) importIssues(c *gin.Context, a *Actor) (int, any, error) {
 	return http.StatusOK, w, err
 }
 
-// ImportIssues 是问题清单：有问题的原始行，末尾加“问题”“处理”两列。「部门」表有问题时才有第二个工作表。
+// ImportIssues 是问题清单：有问题的原始行（写入以后，包括写入时才跳过的），末尾加“问题”“处理”两列。「部门」表有问题时才有第二个工作表。
 func (s *Service) ImportIssues(ctx context.Context, a *Actor, id int64) (*workbook, error) {
 	v, err := s.importView(ctx, s.q, id)
 	if err != nil {
@@ -172,7 +172,11 @@ func (s *Service) ImportIssues(ctx context.Context, a *Actor, id int64) (*workbo
 		row   int
 	}
 	issues := map[rowOf][]protocol.AdminImportIssue{}
-	for _, i := range v.Issues {
+	all := v.Issues
+	if v.Result != nil {
+		all = append(all, v.Result.LateIssues...)
+	}
+	for _, i := range all {
 		issues[rowOf{i.Sheet, i.Row}] = append(issues[rowOf{i.Sheet, i.Row}], i)
 	}
 	count := 0

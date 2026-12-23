@@ -51,7 +51,11 @@ let alive = true
 let misses = 0
 
 const status = computed(() => current.value?.status)
-const issues = computed(() => (current.value?.issues ?? []).slice(0, SHOWN).map((i, n) => ({ ...i, key: n })))
+/** 导入完成后只列写入时才跳过的：检查时就有问题的已经看过了。 */
+const late = computed(() => (status.value === 'done' ? (current.value?.result?.late_issues ?? []) : []))
+const lateRows = computed(() => new Set(late.value.filter((i) => i.sheet === 'users').map((i) => i.row)).size)
+const problems = computed(() => (status.value === 'checked' || status.value === 'importing' ? current.value!.issues : late.value))
+const issues = computed(() => problems.value.slice(0, SHOWN).map((i, n) => ({ ...i, key: n })))
 const canDownload = computed(() => status.value === 'done' && !!current.value?.result?.passwords_available)
 /** 已经导入，清单却不能再下载，这里也没有。 */
 const lost = computed(() => status.value === 'done' && !!current.value?.result?.created_users && !canDownload.value && !passwordFile.value)
@@ -70,8 +74,8 @@ function take(v: AdminImport | undefined): void {
   stuck.value = ''
   misses = 0
   clearTimeout(timer)
-  if (!v || v.status === 'expired' || (v.status === 'done' && !v.result?.passwords_available)) forget()
-  else if (v.status !== 'checked') keep(v.id) // 失败的也留着，管理员看过才清
+  if (!v || v.status === 'expired' || (v.status === 'done' && !v.result?.passwords_available && !v.result?.late_issues?.length)) forget()
+  else if (v.status !== 'checked') keep(v.id) // 失败的、写入时又有跳过的也留着，管理员看过才清
   if (v?.status === 'importing') wait(v.id)
 }
 const wait = (id: number, times = 1): void => void (timer = setTimeout(() => void poll(id), props.pollMs * times))
@@ -101,7 +105,9 @@ async function poll(id: number): Promise<void> {
   take(v)
   if (status.value === 'done') emit('imported')
   if (visible.value) return
-  if (status.value === 'done') okResult(`已导入 ${v?.result?.created_users} 人，请重新打开“Excel 批量导入”下载初始密码`)
+  const n = v?.result?.created_users
+  if (status.value === 'done' && n) okResult(`已导入 ${n} 人，请重新打开“Excel 批量导入”下载初始密码`)
+  if (status.value === 'done' && !n) failResult('没有新建人员：检查后数据有变化，每一行都有问题。重新打开“Excel 批量导入”可以看是哪几行')
   if (status.value === 'failed') failResult(`没有导入任何人员：${v?.error || '写入时出错'}。重新打开“Excel 批量导入”可以再试`)
 }
 
@@ -212,7 +218,7 @@ async function close(): Promise<void> {
 }
 function leave(): void {
   visible.value = false // 清单等弹窗收起来再清，不然收起时会闪出“不能再下载”
-  if (status.value === 'failed' && !unknown.value) forget() // 这次没查到的不算看过
+  if ((status.value === 'failed' || (status.value === 'done' && !canDownload.value)) && !unknown.value) forget() // 这次没查到的不算看过
 }
 
 /** unsaved：正在取初始密码清单，或者取到了还没有确认保存。 */
@@ -341,6 +347,12 @@ defineExpose({ show, unsaved: computed(() => busy.value === 'passwords' || (visi
           >
             初始密码清单不能再下载（已下载过、超过 30 分钟或没有收到）。没有拿到的，{{ resetHint }}
           </NoteBar>
+          <NoteBar
+            v-if="late.length"
+            kind="warn"
+          >
+            检查后数据有变化，{{ lateRows ? `又有 ${lateRows} 行没有导入` : '有的部门没有新建' }}。可以下载问题清单，改好后直接上传。
+          </NoteBar>
         </template>
         <template v-else>
           <div class="sum">
@@ -349,33 +361,33 @@ defineExpose({ show, unsaved: computed(() => busy.value === 'passwords' || (visi
             <span><b class="warn">{{ current.confirm_rows }}</b>行需确认，默认跳过</span>
             <span v-if="current.new_depts"><b>{{ current.new_depts }}</b>个部门将新建</span>
           </div>
-          <div
-            v-if="issues.length"
-            class="issues"
-          >
-            <AdminTable
-              row-key="key"
-              :columns="[{ prop: 'row', label: '行号', width: 104, slot: true, tooltip: false }, { prop: 'name', label: '姓名', width: 104 }, { prop: 'msg', label: '问题', minWidth: 200, tooltip: false }, { prop: 'level', label: '处理', width: 112, slot: true }]"
-              :rows="issues"
-            >
-              <template #cell-row="{ row }">
-                {{ row.sheet === 'depts' ? '部门表 ' : '' }}第 {{ row.row }} 行
-              </template>
-              <template #cell-level="{ row }">
-                <StatusTag v-bind="row.level === 'error' ? { kind: 'bad', text: '不导入' } : { kind: 'warn', text: '跳过' }" />
-              </template>
-            </AdminTable>
-          </div>
-          <p v-if="current.issues.length > SHOWN">
-            共 {{ current.issues.length }} 个问题，这里只列出前 {{ SHOWN }} 个，完整的请下载问题清单。
-          </p>
         </template>
+        <div
+          v-if="issues.length"
+          class="issues"
+        >
+          <AdminTable
+            row-key="key"
+            :columns="[{ prop: 'row', label: '行号', width: 104, slot: true, tooltip: false }, { prop: 'name', label: '姓名', width: 104 }, { prop: 'msg', label: '问题', minWidth: 200, tooltip: false }, { prop: 'level', label: '处理', width: 112, slot: true }]"
+            :rows="issues"
+          >
+            <template #cell-row="{ row }">
+              {{ row.sheet === 'depts' ? '部门表 ' : '' }}第 {{ row.row }} 行
+            </template>
+            <template #cell-level="{ row }">
+              <StatusTag v-bind="row.level === 'error' ? { kind: 'bad', text: '不导入' } : { kind: 'warn', text: '跳过' }" />
+            </template>
+          </AdminTable>
+        </div>
+        <p v-if="problems.length > SHOWN">
+          共 {{ problems.length }} 个问题，这里只列出前 {{ SHOWN }} 个，完整的请下载问题清单。
+        </p>
       </template>
     </div>
 
     <template #footer>
       <el-button
-        v-if="!unknown && current?.issues.length && status !== 'expired'"
+        v-if="!unknown && (current?.issues.length || late.length) && status !== 'expired'"
         text
         @click="save(() => downloadIssues(current!.id))"
       >

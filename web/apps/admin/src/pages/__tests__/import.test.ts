@@ -263,6 +263,36 @@ describe('Excel 批量导入', () => {
     expect(sessionStorage).toHaveLength(0)
   })
 
+  it('写入时才跳过的行：说明是哪几行、什么原因，可以下载问题清单；一个人也没有新建时关着弹窗也提醒', async () => {
+    const taken = { sheet: 'users', row: 5, name: '杨帆', column: '工号', level: 'error', code: 'employee_no_exists', msg: '工号 IT0099 已存在（运维组 · 赵敏）' }
+    const done = (created: number): AdminImport => report({
+      status: 'done', issues: [], error_rows: 0, confirm_rows: 0,
+      result: { created_depts: 0, created_users: created, skipped_rows: 1, late_issues: [taken, { ...taken, column: '邮箱', msg: '邮箱已有人使用' }], finished_at: '2026-12-24T01:05:00Z', passwords_available: created > 0 },
+    })
+    on('POST /admin/import/4/confirm', () => report({ status: 'importing' }))
+    on('GET /admin/import/4', () => done(15))
+    await show()
+    await choose()
+    await click('.el-dialog button', '导入 16 人')
+    await shows('已新建 15 人，跳过 1 行。')
+    await shows('检查后数据有变化，又有 1 行没有导入。可以下载问题清单，改好后直接上传。')
+    expect(pageText()).toContain('第 5 行 杨帆工号 IT0099 已存在（运维组 · 赵敏）不导入')
+    expect(pageText()).not.toContain('行可导入')
+    expect(button('下载问题清单').disabled).toBe(false)
+
+    reset()
+    sessionStorage.setItem(KEY, '4')
+    on('GET /admin/import/4', () => report({ status: 'importing' }))
+    await show()
+    await click('.el-dialog button', '关闭')
+    on('GET /admin/import/4', () => done(0))
+    await shows('没有新建人员：检查后数据有变化，每一行都有问题')
+    await dialog.value!.show()
+    await shows('第 5 行 杨帆')
+    await click('.el-dialog button', '关闭')
+    expect(sessionStorage.getItem(KEY)).toBeNull()
+  })
+
   it('文件不对时说明原因：格式、大小由页面先查，其余看服务端', async () => {
     await show()
     await choose('新入职.xls')
