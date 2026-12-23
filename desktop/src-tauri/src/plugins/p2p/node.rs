@@ -22,6 +22,7 @@ use super::conn::{lock, Conn, Fail, Handler, Pool, Reply, ANSWER_TIMEOUT};
 use super::der::{cert_info, CertInfo};
 use super::identity::{DirectCert, Identity, InstallCert};
 use super::tls::{client_config, server_config, Trust};
+use super::vault::Vault;
 use super::PeerRef;
 
 /// 建连（含 TLS）最多多久。
@@ -146,6 +147,12 @@ impl Node {
 
     pub fn me(&self) -> Option<PeerRef> {
         lock(&self.identity).as_ref().map(|i| i.me.clone())
+    }
+
+    /// 这个位置在当前账号的收件目录里时，读写要加解密。
+    pub(super) fn vault(&self, path: &Path) -> Result<Option<Vault>, String> {
+        let account = lock(&self.identity).as_ref().map(|i| i.dir().to_path_buf());
+        account.map_or(Ok(None), |dir| Vault::in_account(&dir, path))
     }
 
     pub fn csr(&self) -> Result<String, String> {
