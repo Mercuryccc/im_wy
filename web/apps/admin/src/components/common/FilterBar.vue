@@ -32,5 +32,5 @@ const emit = defineEmits<{ submit: []; reset: [] }>()
   padding: var(--s3) var(--s4); box-shadow: var(--card-sh);
 }
 .filter-fields { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; }
-.filter-actions { display: flex; gap: var(--s2); }
+.filter-actions { flex: none; display: flex; gap: var(--s2); }
 </style>

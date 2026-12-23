@@ -4,6 +4,7 @@ export interface ColumnDef {
   label: string
   width?: number
   minWidth?: number
+  align?: 'left' | 'center' | 'right'
   fixed?: 'left' | 'right'
   tooltip?: boolean
   slot?: boolean

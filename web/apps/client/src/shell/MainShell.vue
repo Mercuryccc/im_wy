@@ -161,8 +161,10 @@ function openGroupSettings(convId: number): void {
 
         <FilePreview v-if="previewing" />
 
+        <!-- 遮罩不盖会话列表，开着时能再点别的群：换群要整个重建，否则界面还是原来的群、操作却落到新的群 -->
         <GroupSettingsDrawer
           v-if="settingsFor"
+          :key="settingsFor"
           :conv-id="settingsFor"
           @close="settingsFor = undefined"
         />

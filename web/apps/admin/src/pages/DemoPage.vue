@@ -6,6 +6,7 @@
  */
 import { computed, reactive, ref } from 'vue'
 import {
+  AdminCard,
   AdminForm,
   AdminPage,
   AdminTable,
@@ -54,10 +55,10 @@ const rows = computed(() =>
 const page = ref(1)
 const pageSize = 10
 
-const stateText: Record<DemoUser['state'], { kind: 'ok' | 'warn' | 'bad'; text: string }> = {
+const stateText: Record<DemoUser['state'], { kind: 'ok' | 'bad' | 'neutral'; text: string }> = {
   active: { kind: 'ok', text: '正常' },
-  locked: { kind: 'warn', text: '已锁定' },
-  disabled: { kind: 'bad', text: '已禁用' },
+  locked: { kind: 'bad', text: '已锁定' },
+  disabled: { kind: 'neutral', text: '已禁用' },
 }
 
 const form = reactive<Record<string, unknown>>({ name: '', username: '', dept: '信息技术部' })
@@ -145,34 +146,38 @@ function onFilterReset(): void {
       </el-select>
     </FilterBar>
 
-    <AdminTable
-      :columns="columns"
-      :rows="rows"
-      :loading="false"
-      empty-text="没有符合条件的人员"
-    >
-      <template #cell-state="{ row }">
-        <StatusTag
-          :kind="stateText[(row as DemoUser).state].kind"
-          :text="stateText[(row as DemoUser).state].text"
+    <AdminCard>
+      <AdminTable
+        :columns="columns"
+        :rows="rows"
+        :loading="false"
+        empty-text="没有符合条件的人员"
+      >
+        <template #cell-state="{ row }">
+          <StatusTag
+            :kind="stateText[(row as DemoUser).state].kind"
+            :text="stateText[(row as DemoUser).state].text"
+          />
+        </template>
+        <template #cell-ops="{ row }">
+          <el-button
+            link
+            type="danger"
+            @click="onDisable(row as DemoUser)"
+          >
+            禁用…
+          </el-button>
+        </template>
+      </AdminTable>
+      <template #foot>
+        <TablePagination
+          v-model:page="page"
+          :page-size="pageSize"
+          :total="rows.length"
+          @change="() => {}"
         />
       </template>
-      <template #cell-ops="{ row }">
-        <el-button
-          link
-          type="danger"
-          @click="onDisable(row as DemoUser)"
-        >
-          禁用…
-        </el-button>
-      </template>
-    </AdminTable>
-    <TablePagination
-      v-model:page="page"
-      :page-size="pageSize"
-      :total="rows.length"
-      @change="() => {}"
-    />
+    </AdminCard>
 
     <AdminPage
       title="表单示例"
