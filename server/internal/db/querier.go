@@ -114,6 +114,7 @@ type Querier interface {
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
+	GetDeviceCert(ctx context.Context, serial string) (DeviceCert, error)
 	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
 	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态、是不是所在公告的接收人（公告没撤回）。
 	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
@@ -139,6 +140,7 @@ type Querier interface {
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertDeviceCert(ctx context.Context, arg InsertDeviceCertParams) error
 	InsertFile(ctx context.Context, arg InsertFileParams) (int64, error)
 	InsertForward(ctx context.Context, arg InsertForwardParams) error
 	InsertGroupSpace(ctx context.Context, arg InsertGroupSpaceParams) (int64, error)
@@ -321,6 +323,7 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
@@ -350,6 +353,9 @@ type Querier interface {
 	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
 	// 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
 	ShareNotice(ctx context.Context, id int64) (ShareNoticeRow, error)
+	// 设备证书和吊销列表（server/internal/ca）。
+	// 会话还有效时共享锁住它到事务结束：签发证书期间，让这个终端下线的事务要等签发完，再把新证书一起吊销。
+	ShareSession(ctx context.Context, arg ShareSessionParams) ([]byte, error)
 	// 共享给本人的文件夹，按共享时间倒序。
 	SharedWithMe(ctx context.Context, userID int64) ([]SharedWithMeRow, error)
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。

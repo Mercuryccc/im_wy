@@ -159,10 +159,30 @@ type Device struct {
 	// 最近一次登录或建连的来源 IP
 	Ip string
 	// 已被管理员远程擦除
-	WipePending bool
-	LastSeenAt  sql.NullTime
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	WipePending   bool
+	LastSeenAt    sql.NullTime
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	LanAddrs      json.RawMessage
+	P2pPort       uint16
+	CertSerial    sql.NullString
+	CertExpiresAt sql.NullTime
+}
+
+type DeviceCert struct {
+	// 小写十六进制
+	Serial   string
+	UserID   int64
+	DeviceID string
+	// PKIX DER
+	PublicKey []byte
+	// 签发它的设备 CA 证书的 SHA-256
+	Issuer       []byte
+	NotBefore    time.Time
+	NotAfter     time.Time
+	RevokedAt    sql.NullTime
+	RevokeReason sql.NullString
+	CreatedAt    time.Time
 }
 
 type File struct {
