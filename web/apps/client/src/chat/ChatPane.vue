@@ -480,6 +480,7 @@ function openTransferConv(id: number): void {
     <main
       ref="pane"
       class="pane chat-pane"
+      :inert="settingsOpen"
       @dragenter="onDragEnter"
       @dragover="onDragOver"
       @dragleave="onDragLeave"
@@ -698,13 +699,6 @@ function openTransferConv(id: number): void {
         </div>
       </div>
 
-      <GroupSettingsDrawer
-        v-if="settingsOpen"
-        :conv-id="conv.id"
-        :initial-tab="settingsTab"
-        @close="settingsOpen = false"
-      />
-
       <div
         v-if="dragging"
         class="drop"
@@ -756,6 +750,7 @@ function openTransferConv(id: number): void {
 
     <TransferPanel
       v-if="aside === 'transfers'"
+      :inert="settingsOpen"
       :uploads="uploadSnapshots"
       :downloads="downloadRecords"
       @close="transferPanelOpen = false"
@@ -763,6 +758,7 @@ function openTransferConv(id: number): void {
     />
     <GroupInfoPanel
       v-else-if="aside === 'info' && caps"
+      :inert="settingsOpen"
       :conv="conv"
       :caps="caps"
       :members="activeMembers"
@@ -785,6 +781,14 @@ function openTransferConv(id: number): void {
         />
       </template>
     </GroupInfoPanel>
+
+    <!-- 放在聊天区和信息栏外面：贴着工作区右边，遮罩把两块都盖住（原型 GroupSettings） -->
+    <GroupSettingsDrawer
+      v-if="settingsOpen"
+      :conv-id="conv.id"
+      :initial-tab="settingsTab"
+      @close="settingsOpen = false"
+    />
 
     <SaveDialog
       v-if="saving"
