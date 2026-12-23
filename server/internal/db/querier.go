@@ -79,6 +79,7 @@ type Querier interface {
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
 	DeleteUserDepartments(ctx context.Context, userID int64) error
+	DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) error
 	DeleteVersionsOfSpace(ctx context.Context, spaceID int64) error
 	// 这些部门的部门管理员。
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
@@ -448,6 +449,7 @@ type Querier interface {
 	// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。
 	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
+	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。

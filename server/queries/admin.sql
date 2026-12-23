@@ -28,12 +28,20 @@ INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, p
                    must_change_password, org_seq, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?);
 
+-- name: UpdateAdminUser :exec
+UPDATE users
+SET username = ?, employee_no = ?, display_name = ?, pinyin = ?, phone = ?, email = ?, joined_on = ?, org_seq = ?, updated_at = ?
+WHERE id = ?;
+
 -- name: DeleteUserDepartments :exec
 DELETE FROM user_departments WHERE user_id = ?;
 
 -- name: InsertUserDepartment :exec
 INSERT INTO user_departments (user_id, dept_id, title, is_primary, sort, org_seq)
 VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: DeleteUserRole :exec
+DELETE FROM user_roles WHERE user_id = ? AND role = ? AND dept_id = ?;
 
 -- name: DeleteRejectedRegistration :exec
 -- 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。

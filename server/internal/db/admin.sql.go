@@ -63,6 +63,21 @@ func (q *Queries) DeleteUserDepartments(ctx context.Context, userID int64) error
 	return err
 }
 
+const deleteUserRole = `-- name: DeleteUserRole :exec
+DELETE FROM user_roles WHERE user_id = ? AND role = ? AND dept_id = ?
+`
+
+type DeleteUserRoleParams struct {
+	UserID int64
+	Role   string
+	DeptID int64
+}
+
+func (q *Queries) DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) error {
+	_, err := q.db.ExecContext(ctx, deleteUserRole, arg.UserID, arg.Role, arg.DeptID)
+	return err
+}
+
 const insertAdminUser = `-- name: InsertAdminUser :execlastid
 INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
                    must_change_password, org_seq, created_at, updated_at)
@@ -236,4 +251,39 @@ func (q *Queries) ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateAdminUser = `-- name: UpdateAdminUser :exec
+UPDATE users
+SET username = ?, employee_no = ?, display_name = ?, pinyin = ?, phone = ?, email = ?, joined_on = ?, org_seq = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateAdminUserParams struct {
+	Username    string
+	EmployeeNo  string
+	DisplayName string
+	Pinyin      string
+	Phone       string
+	Email       sql.NullString
+	JoinedOn    sql.NullTime
+	OrgSeq      int64
+	UpdatedAt   time.Time
+	ID          int64
+}
+
+func (q *Queries) UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error {
+	_, err := q.db.ExecContext(ctx, updateAdminUser,
+		arg.Username,
+		arg.EmployeeNo,
+		arg.DisplayName,
+		arg.Pinyin,
+		arg.Phone,
+		arg.Email,
+		arg.JoinedOn,
+		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }

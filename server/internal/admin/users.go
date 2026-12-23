@@ -72,6 +72,7 @@ func people(ctx context.Context, q *db.Queries, snap *org.Snapshot, userID int64
 
 func (p *person) builtin() bool  { return p.Source == protocol.AdminSourceBuiltin }
 func (p *person) disabled() bool { return p.Status != "active" }
+func (p *person) sysadmin() bool { return hasRole(p.roles, protocol.AuthRoleSysadmin) }
 
 // label 是操作日志里的中文说明。
 func (p *person) label() string  { return userLabel(p.DisplayName, p.Username) }
@@ -83,6 +84,14 @@ func userLabel(name, username string) string { return name + "（" + username + 
 
 func hasRole(roles []protocol.AuthRole, role string) bool {
 	return slices.ContainsFunc(roles, func(r protocol.AuthRole) bool { return r.Role == role })
+}
+
+// primary 是主部门；没有所属部门（系统内置管理员）时为 0。
+func (p *person) primary() int64 {
+	if len(p.depts) == 0 {
+		return 0
+	}
+	return p.depts[0].DeptID
 }
 
 // state 按“已禁用 > 锁定中 > 待激活 > 正常”的优先级。
