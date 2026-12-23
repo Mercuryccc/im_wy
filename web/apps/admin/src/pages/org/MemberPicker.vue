@@ -4,6 +4,7 @@ import type { UserRef } from '@im/protocol'
 import { computed, ref, watch } from 'vue'
 import { listUsers } from '../../api/org'
 import { failResult } from '../../components/common'
+import { useHighlight } from './highlight'
 
 const props = defineProps<{ deptId: number; picked: UserRef[]; placeholder?: string }>()
 const ids = defineModel<number[]>({ required: true })
@@ -15,6 +16,7 @@ interface Choice {
 const found = ref<Choice[]>([])
 const labels = ref(new Map<number, string>())
 const loading = ref(false)
+const { select, clear } = useHighlight()
 
 const labelOf = (id: number): string => labels.value.get(id) ?? props.picked.find((p) => p.id === id)?.display_name ?? `人员 ${id}`
 const values = computed({ get: () => ids.value.map((id) => ({ id, label: labelOf(id) })), set: (v: Choice[]) => (ids.value = v.map((c) => c.id)) })
@@ -41,6 +43,7 @@ watch([() => props.deptId, () => props.picked], () => void search(''), { immedia
 
 <template>
   <el-select
+    ref="select"
     v-model="values"
     value-key="id"
     multiple
@@ -52,6 +55,8 @@ watch([() => props.deptId, () => props.picked], () => void search(''), { immedia
     :aria-label="placeholder ?? '选择本部门的直属人员'"
     no-data-text="没有可选的直属人员"
     style="width: 100%"
+    @change="clear"
+    @input="clear"
   >
     <el-option
       v-for="o in options"

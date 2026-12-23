@@ -121,7 +121,7 @@ func TestAdminDevices(t *testing.T) {
 	c := authed(t, srv, win)
 	web := login(t, srv, "IT0012", protocol.PlatformWeb)
 	online := list("")
-	if online.Total != 1 || online.Items[0].ID != win.DeviceID || !online.Items[0].Online || online.Items[0].LastSeenAt == nil ||
+	if online.Total != 1 || online.Items[0].ID != win.DeviceID || online.Items[0].Username != "IT0012" || !online.Items[0].Online || online.Items[0].LastSeenAt == nil ||
 		online.OnlineDevices != 1 || online.OnlineUsers != 1 {
 		t.Fatalf("online = %+v", online)
 	}

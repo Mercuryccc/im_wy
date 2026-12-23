@@ -771,6 +771,7 @@
 | --- | --- | --- |
 | `id` | string | 设备 ID |
 | `user` | object | `{id, display_name}` |
+| `username` | string | 此人的工号，用来区分同名的人 |
 | `platform` | string | `windows`、`web`、`android`、`harmony` |
 | `name` | string | 登录时上报的终端名称，没有时缺省 |
 | `ip` | string | 最近一次登录或建连的来源 IP |
