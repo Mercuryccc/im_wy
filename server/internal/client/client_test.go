@@ -287,6 +287,17 @@ func TestUpgradeRequired(t *testing.T) {
 	if e := (&Release{}).UpgradeRequired("windows", "0.0.1", ""); e != nil {
 		t.Errorf("没有发布清单时不应限制：%+v", e)
 	}
+	for _, c := range []struct {
+		platform, version string
+		want              bool
+	}{{"windows", "1.0.3", true}, {"windows", "1.0.4", false}, {"windows", "1.0.10", false}, {"windows", "", false}, {"harmony", "0.0.1", false}} {
+		if got := r.Outdated(c.platform, c.version); got != c.want {
+			t.Errorf("Outdated(%s, %s) = %v", c.platform, c.version, got)
+		}
+	}
+	if (*Release)(nil).Outdated("windows", "0.0.1") {
+		t.Error("没有发布清单时不算旧版本")
+	}
 	if !ValidVersion("1.0.4") || ValidVersion("1.0") || ValidVersion("v1.0.4") {
 		t.Error("ValidVersion")
 	}

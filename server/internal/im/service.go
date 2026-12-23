@@ -1,7 +1,6 @@
 package im
 
 import (
-	"cmp"
 	"context"
 	"log/slog"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"im/server/internal/kv"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // Directory 是通讯录：账号状态和可见性。
@@ -84,14 +84,10 @@ type Config struct {
 	OnGroupMembers func(convID int64)
 	// Certs 是设备证书；不设时不接受补传降级消息。
 	Certs Certs
-	// MessagesBefore 返回消息保留期的截止时间，更早的降级消息不再接受，零值表示没有开启；不设时不检查。
-	MessagesBefore func(context.Context) (time.Time, error)
-	// GroupMaxMembers 是群人数上限（含群主）；0 时用 DefaultGroupMaxMembers。
-	GroupMaxMembers int
-	// RecallWindow 是发送者本人撤回的时限；0 时用 DefaultRecallWindow。
-	RecallWindow time.Duration
-	Now          func() time.Time
-	Log          *slog.Logger
+	// Settings 是后台的消息与文件设置：群成员上限、撤回时限、消息保留期限；不设时用默认值。
+	Settings settings.Messages
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 // Service 是会话和消息的业务逻辑。
@@ -106,23 +102,20 @@ type Service struct {
 	certs        Certs
 	syncing      sync.Map // 正在处理 sync.offline 的连接
 
-	messagesBefore func(context.Context) (time.Time, error)
-	groupMax       int
-	recallWindow   time.Duration
-	now            func() time.Time
-	log            *slog.Logger
-	clock          hlcClock
-	reads          *readBatch
+	settings settings.Messages
+	now      func() time.Time
+	log      *slog.Logger
+	clock    hlcClock
+	reads    *readBatch
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, spaces: cfg.Spaces,
-		groupMax: cfg.GroupMaxMembers, recallWindow: cmp.Or(cfg.RecallWindow, DefaultRecallWindow), now: cfg.Now, log: cfg.Log}
-	if s.groupMax == 0 {
-		s.groupMax = DefaultGroupMaxMembers
+		settings: cfg.Settings, certs: cfg.Certs, now: cfg.Now, log: cfg.Log}
+	if s.settings == nil {
+		s.settings = settings.Static(settings.DefaultMessages())
 	}
-	s.certs, s.messagesBefore = cfg.Certs, cfg.MessagesBefore
 	if s.groupMembers = cfg.OnGroupMembers; s.groupMembers == nil {
 		s.groupMembers = func(int64) {}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestQuotas(t *testing.T) {
 	if slices.Sort(last.users); !slices.Equal(last.users, []int64{wang, zhang, wu, li, zhao}) || last.d != (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: dept}) {
 		t.Errorf("推送 = %+v", last)
 	}
-	if a := e.audits[len(e.audits)-1]; a.Action != "space.set_quota" || a.Detail["from_bytes"] != int64(deptQuota) || a.Detail["to_bytes"] != int64(10) {
+	if a := e.audits[len(e.audits)-1]; a.Action != "space.set_quota" || a.Role != protocol.AuditActorSysadmin || !strings.HasPrefix(a.Target, "space:") || a.Detail["from_bytes"] != int64(deptQuota) || a.Detail["to_bytes"] != int64(10) {
 		t.Errorf("操作日志 = %+v", a)
 	}
 	set(mine, 0) // 可以小于已用，之后的上传被拒绝
@@ -141,6 +142,50 @@ func TestDeleteSpace(t *testing.T) {
 	var shares int
 	if e.one(t, &shares, "SELECT COUNT(*) FROM space_shares"); shares != 0 {
 		t.Errorf("还剩 %d 条共享", shares)
+	}
+}
+
+// 删除部门时，有内容（含回收站）的部门空间不删，空的一并删掉。
+func TestRemoveDept(t *testing.T) {
+	e := newEnv(t)
+	remove := func(dept int64) int {
+		t.Helper()
+		n, err := e.svc.RemoveDept(context.Background(), e.svc.q, dept)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := remove(3); n != 0 {
+		t.Errorf("没有建过空间 = %d", n)
+	}
+	id := e.spaceID(t, zhang, protocol.SpaceListQuery{DeptID: 3})
+	dir := e.mkdir(t, zhang, id, 0, "资料")
+	e.call(t, zhang, "DELETE", fmt.Sprintf("/%d/entries/%d", id, dir), "", 204, nil)
+	if n := remove(3); n != 1 {
+		t.Errorf("回收站里有一项 = %d", n)
+	}
+	e.exec(t, "DELETE FROM space_entries WHERE space_id = ?", id)
+	e.exec(t, "INSERT INTO space_acl (space_id, user_id, perm, created_at) VALUES (?, ?, 'readonly', ?)", id, wang, t0)
+	var left int
+	if n := remove(3); n != 0 {
+		t.Errorf("空的 = %d", n)
+	}
+	if e.one(t, &left, "SELECT (SELECT COUNT(*) FROM spaces WHERE id = ?) + (SELECT COUNT(*) FROM space_acl WHERE space_id = ?)", id, id); left != 0 {
+		t.Errorf("还剩 %d 行", left)
+	}
+}
+
+// 部门的成员或管理员变化后，只通知建过空间的部门。
+func TestDeptsChanged(t *testing.T) {
+	e := newEnv(t)
+	id := e.spaceID(t, zhang, protocol.SpaceListQuery{DeptID: 3})
+	e.pushes = nil
+	e.svc.DeptsChanged(context.Background(), []int64{3, 99}, []int64{zhang})
+	e.svc.DeptsChanged(context.Background(), nil, []int64{zhang})
+	if len(e.pushes) != 1 || !slices.Equal(e.pushes[0].users, []int64{zhang}) ||
+		e.pushes[0].d != (protocol.SpaceUpdatedEvent{Kind: protocol.EventSpaceUpdated, SpaceID: id}) {
+		t.Errorf("推送 = %+v", e.pushes)
 	}
 }
 

@@ -24,6 +24,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/admin"
+	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/ca"
 	"im/server/internal/client"
@@ -42,10 +44,13 @@ import (
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/settings"
 	"im/server/internal/space"
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
+	"im/server/internal/web"
+	"im/server/internal/workbench"
 )
 
 func main() {
@@ -121,6 +126,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err := mysql.CheckMigrated(ctx, db); err != nil {
 			return err
 		}
+		warnIfAuditWritable(ctx, db)
+		warnIfNoAdmin(ctx, db)
 		kvc, mqc, err := openQueues(cfg, "im-server")
 		if err != nil {
 			return err
@@ -157,6 +164,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		} else {
 			slog.Warn("没有设置 IM_ES_URL（Elasticsearch 地址），搜索功能关闭")
 		}
+		params := settings.New(db) // 后台的系统参数
 		disk, err := file.OpenDisk(cfg.DataDir)
 		if err != nil {
 			return err
@@ -164,34 +172,36 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if cfg.GotenbergURL == "" {
 			slog.Warn("没有设置 IM_GOTENBERG_URL（Gotenberg 地址），Office 文件不能预览")
 		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg)})
+		auditLog := audit.New(db, slog.Default())
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Auditor: auditLog, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg), Settings: params})
 		// 证书模块按组织算地址表的范围，组织有变化又要通知它，所以 orgSvc 后填。
 		var orgSvc *org.Service
 		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw,
 			Org: func(ctx context.Context) (*org.Snapshot, error) { return orgSvc.Snapshot(ctx) }})
-		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
+		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Settings: params, Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
 		go caSvc.Run(ctx)
 		login.OnConnected = caSvc.Connected
 		authStore := auth.NewMySQLStore(db)
 		authStore.SetCerts(caSvc)
-		authSvc := auth.New(auth.Config{Store: authStore, Notifier: gw, Departments: orgSvc.Departments(),
-			Attempts: kvc.Attempts()})
+		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
+			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
-		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw}
+		go authSvc.WatchRevoked(ctx)
+		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params}
 		if index != nil {
 			spaceCfg.OnChange = search.EntriesChanged
 		}
 		spaceSvc := space.New(spaceCfg)
 		fileSvc.SetSpaces(spaceSvc)
-		noticeCfg := notice.Config{DB: db, Org: orgSvc, Files: fileSvc, Spaces: spaceSvc, KV: kvc, Limiter: kvc.Limiter(), Pusher: gw}
+		noticeCfg := notice.Config{DB: db, Org: orgSvc, Files: fileSvc, Spaces: spaceSvc, KV: kvc, Limiter: kvc.Limiter(), Pusher: gw, Auditor: auditLog}
 		if index != nil {
 			noticeCfg.OnChange = search.NoticeChanged
 		}
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc})
+			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
@@ -199,6 +209,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
+		auditH := audit.NewHandler(audit.NewService(db, auditLog, audit.NewChain(db, auditLog, cfg.DataDir, slog.Default()), pub.Kick, kvc, slog.Default()),
+			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		auditH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
 			p := auth.CurrentPrincipal(c)
@@ -225,6 +238,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			})
+		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}
@@ -232,8 +246,30 @@ func serve(ctx context.Context, cfg config.Config) error {
 		caH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
-		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register)
+		adminCfg := admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Gateway: gw, Versions: rel, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
+			Settings: params, Sealer: disk.KEK(), KV: kvc, Auditor: auditLog}
+		if index != nil {
+			adminCfg.People = index
+		}
+		adminSvc := admin.New(adminCfg)
+		go adminSvc.RunImports(ctx)
+		adminH := admin.NewHandler(adminSvc, authH.RequireLogin(false),
+			func(c *gin.Context) (int64, string) {
+				p := auth.CurrentPrincipal(c)
+				return p.UserID, p.DeviceID
+			})
+		adminH.SetLimiter(rl)
+		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register)
+	}
+	if cfg.WebDir == "" {
+		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")
+	} else {
+		site, err := web.Load(cfg.WebDir)
+		if err != nil {
+			return err
+		}
+		modules = append(modules, site.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -305,8 +341,33 @@ func openQueues(cfg config.Config, name string) (*kv.Client, *mq.Conn, error) {
 	return kv.Open(cfg.RedisAddr, cfg.RedisPassword), mq.New(cfg.RabbitMQURL, name), nil
 }
 
-// migrateDB 把数据库迁移到最新版本。
+// warnIfAuditWritable 在应用账号能改或删操作日志时写一条警告（技术设计「操作日志防篡改」），不拦启动：本机和 CI 用 root 账号。
+func warnIfAuditWritable(ctx context.Context, db *sql.DB) {
+	if can, err := mysql.CanChange(ctx, db, "audit_log"); err != nil {
+		slog.Warn("检查操作日志的数据库权限失败", "err", err)
+	} else if can {
+		slog.Warn("数据库账号能修改或删除操作日志，请设置 IM_MYSQL_ADMIN_DSN 后重新运行 imserver migrate", "event", "audit_log_writable")
+	}
+}
+
+// warnIfNoAdmin 在还没有系统内置管理员时写一条警告：新装的系统要先建它，才有账号能登录后台。
+func warnIfNoAdmin(ctx context.Context, conn *sql.DB) {
+	if ok, err := (admin.Builtin{DB: conn}).Exists(ctx); err != nil {
+		slog.Warn("检查有没有系统内置管理员失败", "err", err)
+	} else if !ok {
+		slog.Warn("还没有系统内置管理员，请在服务器上执行 imctl admin create", "event", "no_builtin_admin")
+	}
+}
+
+// migrateDB 把数据库迁移到最新版本；设了 IM_MYSQL_ADMIN_DSN 时用它迁移，再限制应用账号的权限。
 func migrateDB(ctx context.Context, cfg config.Config) error {
+	app := cfg.MySQLDSN
+	if cfg.MySQLAdminDSN != "" {
+		if app == "" {
+			return errors.New("设置了 IM_MYSQL_ADMIN_DSN，但没有设置 IM_MYSQL_DSN（应用用的账号）")
+		}
+		cfg.MySQLDSN = cfg.MySQLAdminDSN
+	}
 	db, err := openDB(ctx, cfg)
 	if err != nil {
 		return err
@@ -320,13 +381,36 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	slog.Info("database migrated", "version", v)
+	if cfg.MySQLAdminDSN == "" {
+		return nil
+	}
+	accounts := []mysql.Account{{Env: "IM_MYSQL_DSN", DSN: app, Grants: mysql.AppGrants}}
+	if cfg.MySQLAuditDSN != "" {
+		accounts = append(accounts, mysql.Account{Env: "IM_MYSQL_AUDIT_DSN", DSN: cfg.MySQLAuditDSN, Grants: mysql.AuditGrants})
+	}
+	if err := mysql.Restrict(ctx, db, accounts...); err != nil {
+		return err
+	}
+	conn, err := mysql.Open(ctx, app)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if can, err := mysql.CanChange(ctx, conn, "audit_log"); err != nil {
+		return err
+	} else if can {
+		return errors.New("应用账号仍能修改操作日志：它在整个 MySQL 上有权限，请换一个只给本库用的账号")
+	}
+	slog.Info("database privileges restricted")
 	return nil
 }
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
+	chain.RegisterTasks(reg)
+	admins.RegisterTasks(reg)
 	files.RegisterTasks(reg)
 	spaces.RegisterTasks(reg)
 	if indexer != nil {
@@ -354,6 +438,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	if err := mysql.CheckMigrated(ctx, db); err != nil {
 		return err
 	}
+	warnIfAuditWritable(ctx, db)
 	kvc, mqc, err := openQueues(cfg, "im-worker")
 	if err != nil {
 		return err
@@ -365,13 +450,15 @@ func worker(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	log := slog.Default()
-	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg)}
+	params := settings.New(db)
+	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg), Settings: params}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc}
+	auditLog := audit.New(db, log)
+	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
 		spaceCfg.OnChange = search.EntriesChanged
 	}
@@ -379,8 +466,12 @@ func worker(ctx context.Context, cfg config.Config) error {
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
+		indexer.Auditor = auditLog
 	}
-	reg := tasks(fileSvc, spaceSvc, indexer)
+	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
+	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
+		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
+	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log), indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {

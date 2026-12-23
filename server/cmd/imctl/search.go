@@ -9,6 +9,8 @@ import (
 	"os"
 	"time"
 
+	"im/server/internal/audit"
+	"im/server/internal/auth"
 	"im/server/internal/config"
 	"im/server/internal/db"
 	"im/server/internal/mysql"
@@ -35,10 +37,11 @@ func searchCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	return reindex(ctx, conn, os.Stdout, 2*time.Second)
+	return reindex(ctx, conn, audit.New(conn, nil), os.Stdout, 2*time.Second)
 }
 
-func reindex(ctx context.Context, conn *sql.DB, out io.Writer, every time.Duration) error {
+// reindex 发起重建时写一条操作日志，记下是谁执行的；结果由 im-worker 另写一条，两条的 run_id 相同。
+func reindex(ctx context.Context, conn *sql.DB, log auth.Auditor, out io.Writer, every time.Duration) error {
 	q := db.New(conn)
 	id, err := q.RunningJob(ctx, protocol.MonitorJobSearchReindex)
 	switch {
@@ -52,6 +55,9 @@ func reindex(ctx context.Context, conn *sql.DB, out io.Writer, every time.Durati
 		if id, err = task.TriggerJob(ctx, conn, reg, protocol.MonitorJobSearchReindex, protocol.MonitorTriggerImctl, 0, time.Now()); err != nil {
 			return err
 		}
+		osUser, host := whoami()
+		log.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Role: protocol.AuditActorOps, Summary: "发起重建搜索索引",
+			Detail: map[string]any{"run_id": id, "os_user": osUser, "host": host}})
 		_, _ = fmt.Fprintf(out, "已开始重建搜索索引（运行记录 %d）；期间搜索照常可用，按 Ctrl+C 只是不再显示进度\n", id)
 	}
 	last := int32(-1)

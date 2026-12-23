@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"im/server/internal/db"
@@ -68,7 +69,7 @@ func (s *Service) AddFile(ctx context.Context, a Actor, spaceID int64, req proto
 		if err := s.addVersion(ctx, c, same, fileID, src.Size, 0); err != nil {
 			return err
 		}
-		c.record("space.add_file", same.ID, map[string]any{"entry_id": same.ID, "name": name, "parent_id": req.ParentID,
+		c.record("space.add_file", same.ID, "存入“"+name+"”", map[string]any{"entry_id": same.ID, "name": name, "parent_id": req.ParentID,
 			"file_id": fileID, "source_file_id": src.ID, "version": same.Version + 1})
 		out, err = c.view(ctx, same.ID)
 		return err
@@ -180,7 +181,7 @@ func (s *Service) RestoreVersion(ctx context.Context, a Actor, spaceID, entryID 
 		if err := s.addVersion(ctx, c, e, fileID, old.Size, version); err != nil {
 			return err
 		}
-		c.record("space.restore_version", entryID, map[string]any{"entry_id": entryID, "name": e.Name, "from_version": version, "version": e.Version + 1})
+		c.record("space.restore_version", entryID, fmt.Sprintf("把“%s”恢复到第 %d 版", e.Name, version), map[string]any{"entry_id": entryID, "name": e.Name, "from_version": version, "version": e.Version + 1})
 		out, err = c.view(ctx, entryID)
 		return err
 	})

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"time"
@@ -10,7 +11,7 @@ import (
 
 // 本文件是 auth 依赖的其他模块。那些模块还没合并时用这里的默认实现，各自合并时换成真实实现：
 //   - Notifier：「即时通讯 · 网关、会话与消息写入」的 gateway；
-//   - Auditor：「管理后台与审计 · 操作日志」的 audit_log；
+//   - Auditor：audit_log，由 internal/audit 实现；
 //   - Settings：「管理后台与审计 · 管理后台接口」的系统参数（登录限制与密码策略）；
 //   - Departments：「账号、组织与登录 · 组织、通讯录与可见性」的部门树和隔离规则（已接上：org.Service.Departments）；
 //   - AttemptCounter：「即时通讯 · Redis 与异步任务框架」的 Redis（已接上：kv.Attempts）。
@@ -29,9 +30,13 @@ type Notifier interface {
 type AuditEntry struct {
 	Action  string         // 例如 auth.login
 	ActorID int64          // 操作人的用户 ID；工号不存在、还没有账号时为 0
-	Target  string         // 操作对象，例如工号、设备 ID
+	Role    string         // 操作人身份 actor_role：后台操作为 sysadmin 或 dept_admin；空表示普通用户
+	Target  string         // 操作对象“类型:ID”，例如 user:12（docs/api/http/audit.md「日志对象」）；没有时为空
 	IP      string         // 来源 IP
 	Detail  map[string]any // 其他记录项
+
+	TargetLabel string // 对象的中文说明，例如“孙悦（IT0031）”；可空
+	Summary     string // 一句话摘要；可空
 }
 
 // Auditor 写操作日志。写入失败不影响业务结果，由实现自己记录服务日志。
@@ -130,7 +135,7 @@ func (n OfflineNotifier) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// LogAuditor 在操作日志模块接入前使用：把操作日志写进服务日志（docs/api/http/auth.md「操作日志」）。
+// LogAuditor 把操作日志写进服务日志，没有接 audit.Log 时用（im-worker 的部分模块、测试）。
 type LogAuditor struct{ Log *slog.Logger }
 
 // Record 实现 Auditor。
@@ -139,5 +144,6 @@ func (a LogAuditor) Record(ctx context.Context, e AuditEntry) {
 	if l == nil {
 		l = slog.Default()
 	}
-	l.InfoContext(ctx, "audit", "action", e.Action, "actor_id", e.ActorID, "target", e.Target, "ip", e.IP, "detail", e.Detail)
+	l.InfoContext(ctx, "audit", "action", e.Action, "actor_id", e.ActorID, "actor_role", cmp.Or(e.Role, "user"), "target", e.Target,
+		"target_label", e.TargetLabel, "summary", e.Summary, "ip", e.IP, "detail", e.Detail)
 }

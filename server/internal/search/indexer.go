@@ -54,9 +54,10 @@ type Indexer struct {
 	x      *Index
 	texts  Texts
 	people Directory
-	audit  auth.Auditor // 操作日志；操作日志模块接入前写进服务日志
 	log    *slog.Logger
 
+	// Auditor 写操作日志；不设时写进服务日志。
+	Auditor auth.Auditor
 	// Backlog 返回建索引队列里还没做的任务数，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
 }
@@ -66,7 +67,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, audit: auth.LogAuditor{Log: log}, log: log}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log}
 }
 
 // RegisterTasks 登记搜索索引队列和定时任务。

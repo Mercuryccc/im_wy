@@ -73,3 +73,9 @@ func TestAPIResponsesAreNotCached(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachment(t *testing.T) {
+	if got := Attachment(`a "b"\c.txt`); got != `attachment; filename="a _b__c.txt"; filename*=UTF-8''a%20%22b%22%5Cc.txt` {
+		t.Errorf("Attachment = %s", got)
+	}
+}
