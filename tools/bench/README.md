@@ -51,4 +51,5 @@ IM_BENCH_WIPE=1 bash tools/bench/server.sh /tmp/im-bench    # 会清空 deploy/c
 - 异步任务用真实的缩略图任务代替还没有实现的 Office 转换：先停着 im-worker 上传 1 万张图片，再启动它，同时量消息延迟；处理到一半杀掉 im-worker 两次、重启 RabbitMQ 一次，最后核对每张图片正好有一份缩略图。
 - 写入 100 万条消息，量从 MySQL 读出来的速度；再起 Elasticsearch，用 `imctl search reindex` 全量重建，量用时。
 - k6 运行 `search.js`：经真实的搜索接口每秒查 20 次，量各种查询的用时；同时逐条发新消息，量发出到搜得到的时间（经 outbox、RabbitMQ、im-worker 的完整链路）。
+- 这一段在 k6 和 imserver、imserver 和 Elasticsearch 之间各放一个计时的转发（`timing.go`），连同各进程的 CPU 占用一起报告，用来分清慢在压测端、imserver 还是 Elasticsearch。
 - k6 和服务端在同一台机器上，互相抢 CPU，结果偏保守；没有经过真实的网络。
