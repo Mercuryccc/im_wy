@@ -16,6 +16,9 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::ipc::{Channel, Response};
+use tauri::AppHandle;
+
+use super::store::vault_of;
 
 /// 一次最多读 64 MB（上传分片和发图片前取宽高都远小于这个数）。
 const MAX_READ: u64 = 64 * 1024 * 1024;
@@ -53,12 +56,15 @@ pub fn stat(path: &Path) -> Result<PathStat, String> {
     })
 }
 
-/// 读 [start, end) 区段；读到的比要的少说明文件变短了（被改过），按错误处理。
 pub fn read_range(path: &Path, start: u64, end: u64) -> Result<Vec<u8>, String> {
+    read_at(File::open(path).map_err(|e| format!("打不开文件：{e}"))?, start, end)
+}
+
+/// 读 [start, end) 区段；读到的比要的少说明文件变短了（被改过），按错误处理。
+pub fn read_at(mut f: impl Read + Seek, start: u64, end: u64) -> Result<Vec<u8>, String> {
     if end < start || end - start > MAX_READ {
         return Err("读取范围不对".into());
     }
-    let mut f = File::open(path).map_err(|e| format!("打不开文件：{e}"))?;
     f.seek(SeekFrom::Start(start))
         .map_err(|e| format!("读文件失败：{e}"))?;
     let len = end - start;
@@ -73,8 +79,11 @@ pub fn read_range(path: &Path, start: u64, end: u64) -> Result<Vec<u8>, String> 
 }
 
 /// 流式计算整文件 SHA-256（小写十六进制，与前端 @im/core 的结果相同）。
-pub fn hash_file(path: &Path, cancel: &AtomicBool, mut progress: impl FnMut(u64)) -> Result<String, String> {
-    let mut f = File::open(path).map_err(|e| format!("打不开文件：{e}"))?;
+pub fn hash_file(path: &Path, cancel: &AtomicBool, progress: impl FnMut(u64)) -> Result<String, String> {
+    hash_from(File::open(path).map_err(|e| format!("打不开文件：{e}"))?, cancel, progress)
+}
+
+pub fn hash_from(mut f: impl Read, cancel: &AtomicBool, mut progress: impl FnMut(u64)) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut done = 0u64;
@@ -109,13 +118,25 @@ pub fn hash_file(path: &Path, cancel: &AtomicBool, mut progress: impl FnMut(u64)
 pub struct HashJobs(Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>);
 
 #[tauri::command]
-pub fn file_stat(path: String) -> Result<PathStat, String> {
-    stat(Path::new(&path))
+pub fn file_stat(app: AppHandle, path: String) -> Result<PathStat, String> {
+    let path = Path::new(&path);
+    let mut out = stat(path)?;
+    if let Some(vault) = vault_of(&app, path)? {
+        out.size = vault.read(path)?.size;
+    }
+    Ok(out)
 }
 
 #[tauri::command]
-pub async fn file_read(path: String, start: u64, end: u64) -> Result<Response, String> {
-    tauri::async_runtime::spawn_blocking(move || read_range(Path::new(&path), start, end))
+pub async fn file_read(app: AppHandle, path: String, start: u64, end: u64) -> Result<Response, String> {
+    let read = move || {
+        let path = Path::new(&path);
+        match vault_of(&app, path)? {
+            Some(vault) => read_at(vault.read(path)?, start, end),
+            None => read_range(path, start, end),
+        }
+    };
+    tauri::async_runtime::spawn_blocking(read)
         .await
         .map_err(|e| e.to_string())?
         .map(Response::new)
@@ -123,6 +144,7 @@ pub async fn file_read(path: String, start: u64, end: u64) -> Result<Response, S
 
 #[tauri::command]
 pub async fn file_hash(
+    app: AppHandle,
     jobs: tauri::State<'_, HashJobs>,
     path: String,
     job: String,
@@ -135,9 +157,14 @@ pub async fn file_hash(
         .map_err(|e| e.to_string())?
         .insert(job.clone(), cancel.clone());
     let result = tauri::async_runtime::spawn_blocking(move || {
-        hash_file(Path::new(&path), &cancel, |done| {
+        let path = Path::new(&path);
+        let report = |done| {
             let _ = on_progress.send(done);
-        })
+        };
+        match vault_of(&app, path)? {
+            Some(vault) => hash_from(vault.read(path)?, &cancel, report),
+            None => hash_file(path, &cancel, report),
+        }
     })
     .await
     .map_err(|e| e.to_string());

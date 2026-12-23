@@ -9,6 +9,7 @@ import { computed, reactive, ref, shallowRef } from 'vue'
 import {
   DirectEngine,
   isConnected,
+  uuid7,
   type DirectLink,
   type DirectReceiving,
   type ReachCount,
@@ -26,8 +27,10 @@ export interface DirectHooks {
   link?: DirectLink
   /** 收到的图片、没有本机路径的截图存在哪里（本账号的数据目录里）。 */
   inboxPath?: (name: string) => Promise<string>
-  /** 把内容写进 inboxPath 给的位置，返回路径。 */
+  /** 把内容加密写进 inboxPath 给的位置，返回路径。 */
   stash?: (name: string, data: Blob) => Promise<string>
+  /** 删掉 inboxPath 所在目录里 before（毫秒时间）之前的消息的文件。 */
+  prune?: (before: number) => Promise<unknown>
   /** 按路径打开本机文件；找不到时返回 undefined。 */
   source?: (path: string) => Promise<UploadSource | undefined>
 }
@@ -114,6 +117,7 @@ export async function installDirect(hooks: Required<DirectHooks>): Promise<void>
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
 let syncRef: SyncEngine | undefined
+let offRetention: (() => void) | undefined
 
 /** 有变化时最多每 200 毫秒刷新一次（收文件时进度很密）。 */
 function scheduleRefresh(): void {
@@ -157,13 +161,18 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
   })
   direct.onChange(scheduleRefresh)
   engine.value = direct
-  void direct.start()
+  const started = direct.start()
+  offRetention = sync.onRetention(({ files_before }) => {
+    if (files_before) void started.then(() => directHooks.prune?.(Date.parse(files_before))).catch(() => undefined)
+  })
 }
 
 export function stopDirect(): void {
   void engine.value?.stop()
   engine.value = undefined
   syncRef = undefined
+  offRetention?.()
+  offRetention = undefined
   uploadTasks.clear()
   backlog.value = { messages: 0, files: 0 }
   waiting.value = new Map()
@@ -197,7 +206,7 @@ async function sendDirectFile(convId: number, f: DirectFileInput): Promise<boole
   const direct = engine.value
   if (!direct?.active() || (await direct.problem(convId))) return false
   const { source, sha256, width, height } = f
-  const path = source.path ?? (source.blob && (await directHooks.stash?.(`${sha256.slice(0, 32)}${extname(source.name)}`, source.blob).catch(() => undefined)))
+  const path = source.path ?? (source.blob && (await directHooks.stash?.(`${uuid7()}${extname(source.name)}`, source.blob).catch(() => undefined)))
   if (!path) return false
   const file = { name: source.name, size: source.size, mime: source.type || 'application/octet-stream', sha256, path }
   return !!(await direct.sendFile(convId, width && height ? 'image' : 'file', width && height ? { file, width, height } : { file }))
