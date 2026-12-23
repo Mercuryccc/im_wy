@@ -22,8 +22,10 @@ const props = withDefaults(
     targetKey?: string
     /** 聊天流：最新在底部，打开时贴底、用户在底部时新消息来了跟着走；普通列表（成员名单）用 false，从顶部开始。 */
     stickToBottom?: boolean
+    /** 会跟着更早的内容一起往上挪的行（日期分隔条：同一天更早的消息插在它下面），保持位置时不能认它。 */
+    floating?: (item: T) => boolean
   }>(),
-  { estimate: 64, overscan: 480, targetKey: undefined, stickToBottom: true },
+  { estimate: 64, overscan: 480, targetKey: undefined, stickToBottom: true, floating: undefined },
 )
 
 const emit = defineEmits<{
@@ -51,6 +53,7 @@ const offsets = ref<number[]>([0])
 const heights = new Map<string, number>()
 const observed = new Map<string, HTMLElement>()
 let prevKeys: string[] = []
+let floats = new Set<string>()
 let stick = props.stickToBottom
 /**
  * 列表自己设的滚动位置：随后到来的 scroll 事件不是用户滚的，不据此改贴底状态。
@@ -82,6 +85,7 @@ function heightOf(key: string): number {
 
 function measure(): void {
   prevKeys = props.items.map(props.itemKey)
+  floats = new Set(props.floating ? props.items.filter(props.floating).map(props.itemKey) : [])
   const out = [0]
   let sum = 0
   for (const key of prevKeys) {
@@ -122,7 +126,8 @@ function isAtBottom(): boolean {
 /** 记下现在在视口顶部的那一行及它相对视口顶的偏移，布局变化后把它放回原处。 */
 function captureAnchor(): { key: string; delta: number } | undefined {
   if (!prevKeys.length) return undefined
-  const idx = indexAt(top.value)
+  let idx = indexAt(top.value)
+  while (idx < prevKeys.length - 1 && floats.has(prevKeys[idx]!)) idx++
   return { key: prevKeys[idx]!, delta: offsets.value[idx]! - top.value }
 }
 
@@ -138,14 +143,22 @@ function publish(): void {
   emit('bottom', isAtBottom())
 }
 
+/**
+ * 布局变化前记下位置。上一次记的还没用上（同一刻又来了一次布局，前一次作废）时不重记：
+ * 那时行的位置已经是新的、滚动位置还是旧的，重记会认错行，翻历史时就跳到新取回的那一页最上面。
+ */
+function holdPlace(): void {
+  if (!stick && pendingTarget === undefined && !pendingAnchor) pendingAnchor = captureAnchor()
+}
+
 async function layout(): Promise<void> {
   const token = ++layoutToken
-  const anchor = pendingAnchor
-  pendingAnchor = undefined
   measure()
   await nextTick()
   if (token !== layoutToken || !el.value) return
   const node = el.value
+  const anchor = pendingAnchor
+  pendingAnchor = undefined
   const target = pendingTarget
   if (target !== undefined) {
     const idx = prevKeys.indexOf(target)
@@ -231,7 +244,7 @@ function relayout(): void {
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
-    if (!stick && pendingTarget === undefined) pendingAnchor = captureAnchor()
+    holdPlace()
     void layout()
   })
 }
@@ -245,7 +258,7 @@ const viewportRo = new ResizeObserver(() => {
 watch(
   () => props.items,
   () => {
-    if (!stick && pendingTarget === undefined) pendingAnchor = captureAnchor()
+    holdPlace()
     void layout()
   },
 )

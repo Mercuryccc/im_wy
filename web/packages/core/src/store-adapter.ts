@@ -181,9 +181,17 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
     async putMessage(msg) {
       const list = sorted(msg.conv_id)
       const i = list.findIndex((m) => m.id === msg.id)
-      if (i >= 0) list[i] = { ...list[i], ...msg }
-      else list.push(msg)
-      list.sort((a, b) => order(a, b))
+      const next = i >= 0 ? { ...list[i], ...msg } : msg
+      if (i >= 0) list.splice(i, 1)
+      // 列表一直有序，折半找位置：几千条的会话翻历史时一次写 50 条，每条都整列重排会卡
+      let lo = 0
+      let hi = list.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (order(list[mid]!, next) <= 0) lo = mid + 1
+        else hi = mid
+      }
+      list.splice(lo, 0, next)
     },
     async getMessage(convId, msgId) {
       return sorted(convId).find((m) => m.id === msgId)

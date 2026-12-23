@@ -720,6 +720,7 @@ function openTransferConv(id: number): void {
           :item-key="rowKey"
           :estimate="72"
           :target-key="targetKey"
+          :floating="(row) => row.kind === 'date'"
           class="stream"
           @reach-top="onReachTop"
           @range="onRange"
