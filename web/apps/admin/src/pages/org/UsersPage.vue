@@ -6,11 +6,13 @@
 import type { AdminUser, AdminUserCreateResponse, AdminUserExportRequest } from '@im/protocol'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '../../auth'
+import { downloadTemplate } from '../../api/import'
 import { exportUsers } from '../../api/org'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminPage, NoteBar, PageTabs, failResult, okResult } from '../../components/common'
 import DeptActions from './DeptActions.vue'
 import DeptTree from './DeptTree.vue'
+import ImportDialog from './ImportDialog.vue'
 import PasswordDialog from './PasswordDialog.vue'
 import RegPanel from './RegPanel.vue'
 import { useLimits } from './limits'
@@ -30,6 +32,7 @@ const passwords = ref<InstanceType<typeof PasswordDialog>>()
 const actions = ref<InstanceType<typeof UserActions>>()
 const blocked = useLimits(depts)
 const exporting = ref(false)
+const importer = ref<InstanceType<typeof ImportDialog>>()
 const regs = ref<InstanceType<typeof RegPanel>>()
 const tab = ref<'users' | 'regs'>('users')
 const tabs = computed(() => [
@@ -105,6 +108,15 @@ function onCreated(res: AdminUserCreateResponse): void {
         />导出
       </el-button>
       <el-button
+        v-if="auth.isSysadmin"
+        @click="importer?.show()"
+      >
+        <MenuIcon
+          name="upload"
+          :size="16"
+        />Excel 批量导入
+      </el-button>
+      <el-button
         type="primary"
         :disabled="!deptId"
         @click="drawer?.show(undefined, deptId)"
@@ -117,6 +129,18 @@ function onCreated(res: AdminUserCreateResponse): void {
     </template>
     <NoteBar>
       组织由本系统维护：人员和部门在这里新建和编辑{{ auth.isSysadmin ? '，也可以用 Excel 模板批量导入' : '' }}；自助注册的账号审核通过后加入。
+      <template
+        v-if="auth.isSysadmin"
+        #extra
+      >
+        <el-button
+          link
+          type="primary"
+          @click="downloadTemplate().catch(failResult)"
+        >
+          下载导入模板
+        </el-button>
+      </template>
     </NoteBar>
     <PageTabs
       v-model="tab"
@@ -221,6 +245,10 @@ function onCreated(res: AdminUserCreateResponse): void {
       @passwords="(title, rows) => passwords?.show(title, rows)"
     />
     <PasswordDialog ref="passwords" />
+    <ImportDialog
+      ref="importer"
+      @imported="reload"
+    />
   </AdminPage>
 </template>
 
