@@ -70,6 +70,23 @@ describe('初始密码没保存时离开页面', () => {
     expect(document.body.textContent).toContain('有密码没保存的页面')
   })
 
+  it('登录已经失效：不问，直接去登录页；正问着时失效也一样', async () => {
+    const routes = [{ path: '/login', component: page('登录页') }, { path: '/users', component: Guarded }]
+    let router = await start(routes, '/users')
+    useAuthStore().identity = undefined
+    await router.replace('/login')
+    expect([router.currentRoute.value.path, boxes()]).toEqual(['/login', 0])
+    router = await start(routes, '/users')
+    void router.push('/login')
+    await vi.waitFor(() => expect(boxes()).toBe(1))
+    useAuthStore().identity = undefined
+    await router.replace('/login')
+    expect(router.currentRoute.value.path).toBe('/login')
+    await click('.el-message-box button', '取消') // 真的页面里由会话处理关掉
+    await new Promise((r) => setTimeout(r, 300))
+    expect([location.hash, router.currentRoute.value.path]).toEqual(['#/login', '/login'])
+  })
+
   it('退出登录：先问，点“取消”还在登录状态，点“离开”才退出', async () => {
     const router = await start([{ path: '/login', component: page('登录页') }, { path: '/', component: AdminLayout, children: [{ path: 'org/devices', component: Guarded }] }], '/org/devices')
     const logout = async (): Promise<void> => {

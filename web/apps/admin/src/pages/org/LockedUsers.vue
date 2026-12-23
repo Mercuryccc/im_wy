@@ -10,6 +10,7 @@ import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, okResult, 
 import { shortTime } from '../../format'
 import { USER_SOURCES } from './labels'
 import { guardPasswords } from './leave'
+import { wipeFirst } from './limits'
 import PasswordDialog from './PasswordDialog.vue'
 import PersonCell from './PersonCell.vue'
 
@@ -70,7 +71,7 @@ const unlock = (r: AdminLockedUser): Promise<unknown> => run(async () => {
 /** 内置管理员的密码不能在后台重置；重置自己的会让自己立即下线，来不及看新密码。 */
 const canReset = (r: AdminLockedUser): boolean => r.source !== 'builtin' && r.user.id !== auth.identity?.id
 async function reset(r: AdminLockedUser): Promise<void> {
-  if (!(await confirmDanger(`重置${r.user.display_name}（${r.username}）的密码？`, { title: '重置密码', detail: '同时解除锁定。此人的全部终端立即下线，要用新密码重新登录。', confirmText: '重置密码' }))) return
+  if (!(await confirmDanger(`重置${r.user.display_name}（${r.username}）的密码？`, { title: '重置密码', detail: ['同时解除锁定。此人的全部终端立即下线，要用新密码重新登录。', wipeFirst(true, '重置')], confirmText: '重置密码' }))) return
   resetting.value = true
   await run(async () => {
     const res = await resetPassword(r.user.id)

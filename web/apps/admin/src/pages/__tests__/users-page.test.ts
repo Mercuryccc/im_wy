@@ -119,10 +119,16 @@ describe('人员与部门页面', () => {
     await click('.el-message-box button', '移出并保存')
     expect(sent('PATCH /admin/users/17')).toHaveLength(1)
     expect((byText('.el-drawer button', '取消') as HTMLButtonElement).disabled).toBe(true)
+    expect(document.querySelector('.el-drawer form')!.hasAttribute('inert')).toBe(true) // 这时改的不会提交
     document.querySelector<HTMLElement>('.el-drawer__close-btn')!.click()
     await settle()
     expect(byText('.el-drawer button', '取消')).toBeTruthy()
-    done(user())
+    done(Promise.reject(new ApiError(500, 'internal', '服务器出错了，请稍后再试')))
+    await shows('服务器出错了')
+    expect(document.querySelector('.el-drawer form')!.hasAttribute('inert')).toBe(false)
+    on('PATCH /admin/users/17', () => user())
+    await click('button', '保存')
+    await vi.waitFor(() => click('.el-message-box button', '移出并保存'))
     await shows('已保存张伟的修改')
   })
 

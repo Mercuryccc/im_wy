@@ -28,6 +28,10 @@ export function useLimits(store: DeptStore): Blocked {
 /** 此人是哪些部门的部门管理员；离开部门时，这个部门的角色随之撤销。 */
 export const adminDepts = (u: AdminUser): number[] => u.roles.flatMap((r) => (r.dept ? [r.dept.id] : []))
 
+/** 禁用、重置密码会让终端全部下线，下线的终端不在“登录与终端管控”里，再也不能清除本地数据：动手前先提醒。只有系统管理员能清除。 */
+export const wipeFirst = (sysadmin: boolean, next: '禁用' | '重置'): string =>
+  `下线的终端不再出现在“登录与终端管控”里，不能再清除本地数据。电脑或手机丢失、要收回设备的，请先${sysadmin ? '到那里' : '联系系统管理员'}清除本地数据，再${next}。`
+
 export const labelOf = (u: AdminUser): string => `${u.display_name}（${u.username}）`
 /** 张伟；张伟、李娜；张伟、李娜、王强等 5 人。 */
 export function namesOf(list: AdminUser[]): string {

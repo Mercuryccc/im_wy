@@ -176,6 +176,7 @@ describe('登录与终端管控', () => {
     await inRow('周婷', '立即解锁')
     expect(row('周婷').textContent).toContain('已解锁')
     await inRow('孙悦', '重置密码')
+    await shows('要收回设备的，请先到那里清除本地数据，再重置。')
     await click('.el-message-box button', '重置密码')
     expect(pageText()).toContain('Ab3dEf7h')
     expect(sent('GET /admin/locked-users')).toHaveLength(1)

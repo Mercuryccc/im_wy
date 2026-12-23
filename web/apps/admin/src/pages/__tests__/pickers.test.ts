@@ -1,9 +1,11 @@
 import type { UserRef } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
+import DeptPicker from '../org/DeptPicker.vue'
 import MemberPicker from '../org/MemberPicker.vue'
 import PeoplePicker from '../org/PeoplePicker.vue'
-import { byText, choose, click, fill, open, point, press, reset, settle, user } from './fake'
+import { useDepts } from '../org/useDepts'
+import { DEPTS, byText, choose, click, fill, open, point, press, reset, settle, user } from './fake'
 import { on } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -54,5 +56,33 @@ describe('选人框：只选进点过的人', () => {
     await press('领导', 'Enter')
     await press('领导', 'Enter')
     expect(ids.value).toEqual([2, 1])
+  })
+
+  it('选多个部门的：打开、筛选、选中以后按回车都不会去掉已选的；方向键高亮了哪个就选哪个', async () => {
+    on('GET /admin/depts', () => ({ items: DEPTS }))
+    const ids = ref<number[]>([32, 3])
+    await open(defineComponent(() => {
+      const store = useDepts()
+      void store.load()
+      return () => h(DeptPicker<number[]>, { store, multiple: true, exclude: [1], label: '部门', modelValue: ids.value, 'onUpdate:modelValue': (v: number[]) => (ids.value = v) })
+    }))
+    await press('部门', 'Enter')
+    await press('部门', 'Enter')
+    expect(ids.value).toEqual([32, 3])
+    await fill('部门', '综合')
+    expect(lit()).toBe('')
+    await press('部门', 'Enter')
+    expect(ids.value).toEqual([32, 3])
+    await press('部门', 'ArrowDown')
+    expect(lit()).toBe('综合办公室')
+    await press('部门', 'Enter')
+    expect(ids.value).toEqual([32, 3, 4])
+    await press('部门', 'Enter')
+    expect(ids.value).toEqual([32, 3, 4])
+    // 真的浏览器里，按方向键以后焦点在部门树里
+    const node = document.querySelector<HTMLElement>('.el-tree-node[data-key="33"]')!
+    node.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter', bubbles: true }))
+    await settle()
+    expect(ids.value).toEqual([32, 3, 4, 33])
   })
 })

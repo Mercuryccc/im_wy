@@ -177,6 +177,7 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
     <AdminForm
       ref="formRef"
       v-loading="loading"
+      :inert="saving || undefined"
       :model="form"
       :rules="rules"
       :errors="errors"

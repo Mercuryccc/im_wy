@@ -41,12 +41,17 @@ describe('部门维护', () => {
   })
 
   it('编辑只提交改过的字段', async () => {
-    on('PATCH /admin/depts/3', () => DEPTS[1])
+    const locked: boolean[] = []
+    on('PATCH /admin/depts/3', () => {
+      locked.push(document.querySelector('.el-dialog form')!.hasAttribute('inert')) // 保存完之前不能再改
+      return DEPTS[1]
+    })
     await open(UsersPage)
     await click('.dept', '信息技术部6')
     await pick('编辑部门')
     await fill('可不填，例如 D-0102', '')
     await click('button', '保存')
+    expect(locked).toEqual([true])
     expect(sent('PATCH /admin/depts/3')).toEqual([{ code: '' }])
   })
 

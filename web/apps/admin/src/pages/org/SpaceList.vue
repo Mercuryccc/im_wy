@@ -1,12 +1,12 @@
 <script setup lang="ts">
 /**
  * 全部空间：调整单个空间的容量、删除无人管理的空间（接口 docs/api/http/spaces.md；原型 AdminSystem 只画了默认容量）。
- * 和终端列表一样，做完后在原来的行上写结果，不自动重新取：行的位置不会变，不容易点错下一个。
+ * 和终端列表一样，做完后在原来的行上写结果，不自动重新取整个列表：行的位置不会变，不容易点错下一个。
  */
 import { ApiError } from '@im/core'
 import type { Space } from '@im/protocol'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { deleteSpace, listSpaces, setQuota } from '../../api/spaces'
+import { deleteSpace, findSpace, listSpaces, setQuota } from '../../api/spaces'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminTable, StatusTag, UnitInput, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import { fileSize, fullTime } from '../../format'
@@ -73,11 +73,12 @@ async function load(more = false): Promise<void> {
 watch(filters, () => load(), { immediate: true })
 onMounted(depts.load) // 只用来显示上级部门，没取到就不显示
 
-/** 用来区分同名的：个人空间写工号，部门空间写各级上级。 */
+/** 用来区分同名的：个人空间写工号，部门空间写各级上级；群空间、部门已删除的写空间编号，和操作日志里的对得上。 */
 function mark(s: Space): string {
   if (s.owner_username) return s.owner_username
   const dept = s.dept && depts.byId.value.get(s.dept.id)
-  return dept?.parent_id && depts.path(dept.id) !== dept.name ? depts.path(dept.id) : ''
+  if (dept) return dept.parent_id && depts.path(dept.id) !== dept.name ? depts.path(dept.id) : ''
+  return s.kind === 'dept' && s.state === 'active' ? '' : `空间编号 ${s.id}` // 部门树没取到时不写
 }
 const nameOf = (s: Space): string => `“${s.name}”${mark(s) ? `（${mark(s)}）` : ''}`
 const full = (s: Space): boolean => s.used_bytes >= s.quota_bytes
@@ -86,12 +87,11 @@ function percent(s: Space): string {
   return n > 0 && n < 1 ? '不到 1%' : `${Math.floor(n)}%`
 }
 
-/** 返回要不要收起弹窗：没连上这类失败留着，可以再点一次。 */
-async function run(s: Space, work: () => Promise<void>): Promise<boolean> {
+/** 返回要不要收起弹窗：没连上这类失败、work 返回 false 时留着，可以再点一次。 */
+async function run(s: Space, work: () => Promise<unknown>): Promise<boolean> {
   busy.value = s.id
   try {
-    await work()
-    return true
+    return (await work()) !== false
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) gone.value.add(s.id) // 别人刚删掉
     if (e instanceof ApiError && e.status === 409) replace({ ...s, state: 'active' }) // 账号刚恢复
@@ -109,27 +109,53 @@ const visible = ref(false)
 const gb = ref(1)
 /** 清空的时候先是空的；没有改也不用保存。 */
 const changed = computed(() => !!editing.value && !!gb.value && gb.value * GB !== editing.value.quota_bytes)
-function edit(s: Space): void {
-  editing.value = s
-  gb.value = Math.max(1, Math.round(s.quota_bytes / GB))
+/** 列表可能是很久以前取的：打开弹窗、提交之前都取这个空间最新的，写到这一行和弹窗里。 */
+async function fresh(s: Space): Promise<Space | undefined> {
+  const now = await findSpace(s)
+  if (now) {
+    replace(now)
+    editing.value = now
+  } else {
+    visible.value = false
+    failResult(`没有找到${nameOf(s)}，可能刚改了名或被删除，请点“刷新”重新取列表`)
+  }
+  return now
+}
+const edit = (s: Space): Promise<unknown> => run(s, async () => {
+  const now = await fresh(s)
+  if (!now) return
+  gb.value = Math.max(1, Math.round(now.quota_bytes / GB))
   visible.value = true
+})
+/** 提交前核对：容量刚被别人改过就不提交，换成最新的让人看过再说。 */
+async function check(): Promise<Space | undefined> {
+  const was = editing.value!
+  const now = await fresh(was)
+  if (!now || now.quota_bytes === was.quota_bytes) return now
+  failResult(`容量刚被别人改过，现在是 ${fileSize(now.quota_bytes)}，请核对后再调整`)
+  return undefined
 }
 async function saveQuota(): Promise<void> {
-  const s = editing.value!
   const bytes = gb.value * GB
   const size = fileSize(bytes)
-  if (bytes <= s.used_bytes && !(await confirmDanger(`把${nameOf(s)}的容量调到 ${size}？`, {
-    title: '容量比已用的小', detail: `已经用了 ${fileSize(s.used_bytes)}。已有的文件不受影响，但不能再上传，直到已用降到 ${size} 以下。`, confirmText: '仍然调整',
-  }))) return
-  const close = await run(s, async () => {
+  const close = await run(editing.value!, async () => {
+    const s = await check()
+    if (!s) return false
+    if (bytes <= s.used_bytes) {
+      const detail = `已经用了 ${fileSize(s.used_bytes)}。已有的文件不受影响，但不能再上传，直到已用降到 ${size} 以下。`
+      if (!(await confirmDanger(`把${nameOf(s)}的容量调到 ${size}？`, { title: '容量比已用的小', detail, confirmText: '仍然调整' }))) return false
+      if (!(await check())) return false // 确认框可能开了很久
+    }
     replace(await setQuota(s.id, bytes))
     okResult(`${nameOf(s)}的容量已调整为 ${size}`)
+    return true
   })
   if (close) visible.value = false
 }
 
 async function remove(s: Space): Promise<void> {
   const detail = [
+    `建立于 ${fullTime(s.created_at)}${s.kind === 'personal' ? '' : `，成员 ${s.member_count} 人`}。`,
     `里面的全部文件、历史版本和回收站（现在共 ${fileSize(s.used_bytes)}）从服务器删除，不能恢复。`,
     `${LOST[s.state] ?? ''}系统管理员看不到里面有什么，请先问清楚还有没有人需要。该操作会写入操作日志。`,
   ]
@@ -274,6 +300,7 @@ async function remove(s: Space): Promise<void> {
     width="480px"
     align-center
     :close-on-click-modal="false"
+    :before-close="(done: () => void) => busy || done()"
   >
     <template v-if="editing">
       <p class="target">
@@ -285,10 +312,14 @@ async function remove(s: Space): Promise<void> {
         :max="QUOTA_MAX"
         unit="GB"
         label="新的容量（GB）"
+        :disabled="!!busy"
       />
     </template>
     <template #footer>
-      <el-button @click="visible = false">
+      <el-button
+        :disabled="!!busy"
+        @click="visible = false"
+      >
         取消
       </el-button>
       <el-button
