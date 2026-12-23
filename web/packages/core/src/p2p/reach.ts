@@ -13,7 +13,7 @@ interface Seen {
   /** 最近一次收到广播的时间和地址（只有本网段收得到）。 */
   lanAt: number
   addr?: string
-  /** 最近一次连不上的时间。 */
+  /** 最近一次连不上的时间；又有动静时清零。 */
   failedAt: number
 }
 
@@ -44,14 +44,14 @@ export class Reach {
   sighted(s: DirectSighting): boolean {
     const fresh = !this.device(s.device_id)
     const now = this.now()
-    Object.assign(this.entry(s.user_id, s.device_id), { at: now, lanAt: now, addr: s.addr })
+    Object.assign(this.entry(s.user_id, s.device_id), { at: now, lanAt: now, addr: s.addr, failedAt: 0 })
     return fresh
   }
 
   /** 连接、试连成功；返回是不是刚发现。 */
   ok(peer: { user_id: number; device_id: string }): boolean {
     const fresh = !this.device(peer.device_id)
-    this.entry(peer.user_id, peer.device_id).at = this.now()
+    Object.assign(this.entry(peer.user_id, peer.device_id), { at: this.now(), failedAt: 0 })
     return fresh
   }
 

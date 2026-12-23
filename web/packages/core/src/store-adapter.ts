@@ -29,6 +29,8 @@ export interface StoredConversation {
   read_seq?: number
   unread?: number
   mention_seq?: number
+  /** 直连收到了 @ 本人的消息（还没有序号，服务端也不知道）；看过、或恢复后对过账就清掉。 */
+  mention_local?: boolean
   pinned?: boolean
   muted?: boolean
   hidden_seq?: number
@@ -76,6 +78,8 @@ export interface P2PState {
   received_at?: string
   /** 文件在本机的位置：自己发的是原文件，收到的是收完后的位置。 */
   path?: string
+  /** 自己发的文件的校验值：补传后消息内容换成服务端的，里面没有它，别人还来取时要用。 */
+  sha256?: string
   /** 正在收、还没收完的文件要存到哪里：重启后点“接收”从断开的地方接着收。 */
   saving?: string
 }

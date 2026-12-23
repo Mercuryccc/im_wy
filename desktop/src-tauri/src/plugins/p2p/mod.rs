@@ -7,6 +7,7 @@
 //! - tls：握手时查对方证书；
 //! - conn、node：连接、帧、收发请求；
 //! - files：按块取文件、断点续传；
+//! - vault：收件目录里的文件加密存放；
 //! - discover：广播、试连、本机地址；
 //! - commands：给前端的命令和事件。
 
@@ -19,6 +20,7 @@ pub mod identity;
 pub mod keys;
 pub mod node;
 pub mod tls;
+pub mod vault;
 
 use serde::{Deserialize, Serialize};
 

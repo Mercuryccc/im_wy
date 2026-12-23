@@ -132,7 +132,7 @@ fn two_processes_talk() {
         drop(other);
         let cut = job.await.unwrap();
         assert!(matches!(cut, Err(Fail::Net(_) | Fail::Closed)), "{cut:?}");
-        let have = std::fs::metadata(part_of(&file.path)).unwrap().len();
+        let have = std::fs::metadata(part_of(&file)).unwrap().len();
         assert!(have >= 3 * CHUNK && have < file.size && !save.exists(), "断开时收了 {have}");
 
         let again = Other::start(&dir, "dv_b");

@@ -76,6 +76,10 @@ impl Identity {
         id
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn keys(&self) -> Option<&Keys> {
         self.keys.as_ref()
     }

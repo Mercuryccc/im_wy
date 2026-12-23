@@ -9,6 +9,7 @@ import { computed, reactive, ref, shallowRef } from 'vue'
 import {
   DirectEngine,
   isConnected,
+  uuid7,
   type DirectLink,
   type DirectReceiving,
   type ReachCount,
@@ -26,9 +27,9 @@ export interface DirectHooks {
   link?: DirectLink
   /** 收到的图片、没有本机路径的截图存在哪里（本账号的数据目录里）。 */
   inboxPath?: (name: string) => Promise<string>
-  /** 把内容写进 inboxPath 给的位置，返回路径。 */
+  /** 把内容加密写进 inboxPath 给的位置，返回路径。 */
   stash?: (name: string, data: Blob) => Promise<string>
-  /** 删掉 inboxPath 所在目录里早于 before（毫秒时间）的文件。 */
+  /** 删掉 inboxPath 所在目录里 before（毫秒时间）之前的消息的文件。 */
   prune?: (before: number) => Promise<unknown>
   /** 按路径打开本机文件；找不到时返回 undefined。 */
   source?: (path: string) => Promise<UploadSource | undefined>
@@ -41,6 +42,8 @@ const net = ref(im.state)
 export const downAt = ref(0)
 export const lastOnlineAt = ref(0)
 export const retries = ref(0)
+/** 本机在监听直连端口，也有局域网地址。 */
+const listening = ref(false)
 const tick = ref(0)
 const engine = shallowRef<DirectEngine>()
 let meId = 0
@@ -53,16 +56,27 @@ im.onStateChange((s) => {
   retries.value = im.retries
   if (s === 'reconnecting') void bindLink()
 })
+// 降级中每次重试状态都不变，次数单独更新
+im.onRetry((n) => {
+  retries.value = n
+})
 
 export const serverDown = computed(() => net.value === 'degraded')
 export const resyncing = computed(() => net.value === 'resyncing')
+export const connected = computed(() => isConnected(net.value))
 export const directOn = computed(() => {
   void tick.value
   return serverDown.value && !!engine.value?.active()
 })
+/** 降级了又不能直连的原因；浏览器端本来就不能，没有。 */
+export const directProblem = computed(() => {
+  void tick.value
+  if (!serverDown.value || directOn.value || !engine.value) return ''
+  return engine.value.reachable ? '这台电脑没有可用的直连证书' : '这台电脑没有局域网地址，或直连端口被别的程序占用'
+})
 export const reachCount = computed<ReachCount>(() => {
   void tick.value
-  return engine.value?.reach.count(meId) ?? { total: 0, lan: 0, other: 0 }
+  return (directOn.value ? engine.value?.reach.count(meId) : undefined) ?? { total: 0, lan: 0, other: 0 }
 })
 export const resync = computed(() => {
   void tick.value
@@ -77,7 +91,7 @@ const groupReach = reactive(new Map<number, { online: number; total: number }>()
 
 export function userReachable(userId: number | undefined): boolean {
   void tick.value
-  return userId !== undefined && serverDown.value && !!engine.value?.reach.user(userId)
+  return userId !== undefined && directOn.value && !!engine.value?.reach.user(userId)
 }
 
 /** 会话列表里群的“N / M 人在线”；没有人连得上时没有。 */
@@ -96,10 +110,14 @@ export function receivingOf(msgId: string): DirectReceiving | undefined {
 async function bindLink(): Promise<void> {
   if (!directHooks.link) return
   try {
-    im.setLan(await directHooks.link.bind())
+    const lan = await directHooks.link.bind()
+    im.setLan(lan)
+    listening.value = !!lan
   } catch (e) {
+    listening.value = false
     console.error('直连端口没有开始监听', e)
   }
+  engine.value?.setListening(listening.value)
 }
 
 /** 桌面端启动时、连接服务器之前调用。 */
@@ -159,6 +177,7 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
     },
   })
   direct.onChange(scheduleRefresh)
+  direct.setListening(listening.value)
   engine.value = direct
   const started = direct.start()
   offRetention = sync.onRetention(({ files_before }) => {
@@ -167,11 +186,11 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
 }
 
 export function stopDirect(): void {
-  offRetention?.()
-  offRetention = undefined
   void engine.value?.stop()
   engine.value = undefined
   syncRef = undefined
+  offRetention?.()
+  offRetention = undefined
   uploadTasks.clear()
   backlog.value = { messages: 0, files: 0 }
   waiting.value = new Map()
@@ -205,13 +224,18 @@ async function sendDirectFile(convId: number, f: DirectFileInput): Promise<boole
   const direct = engine.value
   if (!direct?.active() || (await direct.problem(convId))) return false
   const { source, sha256, width, height } = f
-  const path = source.path ?? (source.blob && (await directHooks.stash?.(`${sha256.slice(0, 32)}${extname(source.name)}`, source.blob).catch(() => undefined)))
+  const path = source.path ?? (source.blob && (await directHooks.stash?.(`${uuid7()}${extname(source.name)}`, source.blob).catch(() => undefined)))
   if (!path) return false
   const file = { name: source.name, size: source.size, mime: source.type || 'application/octet-stream', sha256, path }
   return !!(await direct.sendFile(convId, width && height ? 'image' : 'file', width && height ? { file, width, height } : { file }))
 }
 directSender.active = () => directOn.value
 directSender.send = sendDirectFile
+
+/** 直连图片点“接收”：存在本账号的数据目录里，不用选位置；太大的返回 false，要选位置保存。 */
+export async function receiveImage(msg: StoredMessage): Promise<boolean> {
+  return !!(await engine.value?.files.received(msg))
+}
 
 /** 点“接收”：path 是选好的保存位置。 */
 export async function receiveFile(msg: StoredMessage, path: string): Promise<void> {
