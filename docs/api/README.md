@@ -238,3 +238,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（目录变化的推送） | http/spaces.md、README.md | 新建目录后推 `space_entries_changed`，同一空间 2 秒内合并。spaces.md 写明被共享的人只收到他看得到的目录 ID。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（改名、移动） | http/spaces.md、README.md | `PATCH /api/v1/spaces/{space_id}/entries/{entry_id}` 和 `POST .../entries/{entry_id}/move` 有了真实实现。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（删除） | http/spaces.md、README.md | `DELETE /api/v1/spaces/{space_id}/entries/{entry_id}` 有了真实实现。spaces.md「实现说明」写明单独删除的下级仍是回收站里单独的一项。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（上传检查与文件权限） | http/files.md、http/spaces.md、README.md | 用途为 `space` 的上传在创建和完成时检查写权限、目录和剩余容量；文件库文件（含历史版本）的信息、下载、预览、缩略图、“发到会话”按所在目录项的权限判断。新增迁移 000031（space\_file\_versions）。接口、字段和协议结构都没有改 |

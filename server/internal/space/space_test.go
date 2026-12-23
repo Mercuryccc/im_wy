@@ -116,6 +116,7 @@ func newEnv(t *testing.T) *env {
 	e.files = file.New(file.Config{DB: e.conn, Disk: e.disk, Now: func() time.Time { return e.now }})
 	e.svc = New(Config{DB: e.conn, Files: e.files, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e,
 		Now: func() time.Time { return e.now }})
+	e.files.SetSpaces(e.svc)
 	e.svc.changes.window = time.Hour // 测试里用 flush 推出
 	gin.SetMode(gin.TestMode)
 	r := gin.New()

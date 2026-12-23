@@ -227,7 +227,7 @@ func (s *Service) completeTx(ctx context.Context, tx *sql.Tx, userID int64, uplo
 	if err := s.checkFile(ctx, up.Purpose, up.Name, up.Size); err != nil {
 		return up, false, err
 	}
-	if err := s.checkTarget(ctx, userID, up.Purpose, up.ConvID.Int64); err != nil {
+	if err := s.checkTarget(ctx, userID, targetOf(up)); err != nil {
 		return up, false, err
 	}
 	h := sha256.New()

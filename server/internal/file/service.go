@@ -20,6 +20,14 @@ type Limiter interface {
 	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
 }
 
+// Spaces 判断文件库的权限，由 space.Service 实现；它也要用文件模块，所以启动时用 SetSpaces 接上。
+type Spaces interface {
+	// CheckUpload 检查能不能把 size 字节的文件上传到空间的目录，不能时返回 *Error。
+	CheckUpload(ctx context.Context, userID, spaceID, parentID, size int64) error
+	// CanReadFile 报告能不能访问空间里的文件记录；own 是本人上传的。
+	CanReadFile(ctx context.Context, userID, spaceID, fileID int64, own bool) (bool, error)
+}
+
 // Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并；
 // Auditor 不填时操作日志写进服务日志。
 type Config struct {
@@ -44,6 +52,7 @@ type Service struct {
 	kv      KV
 	auditor Auditor
 	pusher  Pusher
+	spaces  Spaces
 	onText  func(ctx context.Context, q *db.Queries, blob BlobID) error
 	now     func() time.Time
 
@@ -67,6 +76,9 @@ func New(cfg Config) *Service {
 	}
 	return s
 }
+
+// SetSpaces 接上文件库，启动时调用一次。没接上时文件库的文件一律当作不存在。
+func (s *Service) SetSpaces(sp Spaces) { s.spaces = sp }
 
 // Policy 返回当前的文件策略。后台的“消息与文件设置”（「管理后台与审计 · 管理后台接口」）接上前是默认策略。
 func (s *Service) Policy(context.Context) (Policy, error) { return DefaultPolicy(), nil }
@@ -110,15 +122,25 @@ func (s *Service) rateLimit(ctx context.Context, name, subject string, lim kv.Li
 		map[string]any{"retry_after": max(1, int(math.Ceil(wait.Seconds()))), "reason": reason})
 }
 
+// target 是上传的用途和目标。
+type target struct {
+	purpose                         string
+	convID, spaceID, parentID, size int64
+}
+
+func targetOf(up db.UploadSession) target {
+	return target{up.Purpose, up.ConvID.Int64, up.SpaceID.Int64, up.ParentID.Int64, up.Size}
+}
+
 // checkTarget 按用途检查本人能不能往目标里上传（files.md「用途」）：
 //   - chat：本人是会话的成员；不在会话里为 not_found，退出、被移出为 not_member。
-//   - space、notice：文件库和公告还没有（「公告与文件库 · 公告、文件库与 Office 预览」接上），空间一律不存在、
-//     公告一律没有权限，按最保守的方式拒绝。
+//   - space：对目标目录有写权限，剩余容量够（见 space.Service.CheckUpload）。
+//   - notice：公告还没有（「公告与文件库 · 公告、文件库与 Office 预览」接上），一律没有权限。
 //   - sticker 没有目标。
-func (s *Service) checkTarget(ctx context.Context, userID int64, purpose string, convID int64) error {
-	switch purpose {
+func (s *Service) checkTarget(ctx context.Context, userID int64, t target) error {
+	switch t.purpose {
 	case protocol.FilePurposeChat:
-		m, err := s.q.GetMember(ctx, db.GetMemberParams{ConvID: convID, UserID: userID})
+		m, err := s.q.GetMember(ctx, db.GetMemberParams{ConvID: t.convID, UserID: userID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return fail(http.StatusNotFound, protocol.CodeNotFound, "会话不存在", nil)
 		} else if err != nil {
@@ -128,7 +150,10 @@ func (s *Service) checkTarget(ctx context.Context, userID int64, purpose string,
 			return fail(http.StatusForbidden, protocol.CodeNotMember, "你已不在这个会话里", nil)
 		}
 	case protocol.FilePurposeSpace:
-		return fail(http.StatusNotFound, protocol.CodeNotFound, "空间不存在", nil)
+		if s.spaces == nil {
+			return fail(http.StatusNotFound, protocol.CodeNotFound, "空间不存在", nil)
+		}
+		return s.spaces.CheckUpload(ctx, userID, t.spaceID, t.parentID, t.size)
 	case protocol.FilePurposeNotice:
 		return fail(http.StatusForbidden, protocol.CodeForbidden, "你没有发布公告的权限", nil)
 	}
