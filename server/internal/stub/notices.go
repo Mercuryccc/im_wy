@@ -38,7 +38,6 @@ const (
 	noticeSummaryLen    = 100                           // 摘要取正文纯文本的前 100 字
 	noticePublishPerMin = 5                             // 每人每分钟最多发布 5 条
 	noticeRemindGap     = time.Hour                     // 同一公告 1 小时内只能提醒一次
-	noticeRequestTTL    = 24 * time.Hour                // request_id 去重的时间
 	noticeStatsUsers    = 6                             // 按部门汇总里每个部门列出的人数
 )
 
@@ -74,19 +73,14 @@ func noticeRoutes(s *Server, _, authed *gin.RouterGroup) {
 type noticeState struct {
 	notices   map[int64]*noticeRec
 	drafts    map[int64]*noticeDraft
-	appConvs  map[int64]int64            // 用户 ID → 他与“公告助手”的应用会话
-	requests  map[noticeReqKey]noticeReq // 发布的 request_id，24 小时内去重
-	published map[int64][]time.Time      // 发布人最近一分钟内的发布时间，用于频率限制
+	appConvs  map[int64]int64        // 用户 ID → 他与“公告助手”的应用会话
+	requests  map[noticeReqKey]int64 // 发布的 request_id → 公告 ID，不过期
+	published map[int64][]time.Time  // 发布人最近一分钟内的发布时间，用于频率限制
 }
 
 type noticeReqKey struct {
 	publisher int64
 	requestID string
-}
-
-type noticeReq struct {
-	noticeID int64
-	at       time.Time
 }
 
 // noticeRec 是一条已发布的公告。
@@ -136,7 +130,7 @@ func noticeStore(s *Server) *noticeState {
 		st.notices = map[int64]*noticeRec{}
 		st.drafts = map[int64]*noticeDraft{}
 		st.appConvs = map[int64]int64{}
-		st.requests = map[noticeReqKey]noticeReq{}
+		st.requests = map[noticeReqKey]int64{}
 		st.published = map[int64][]time.Time{}
 	}
 	return st
@@ -354,7 +348,7 @@ func (s *Server) noticeScopeAllowed(p *noticePublisher, sc *protocol.NoticeScope
 	return fail(http.StatusForbidden, protocol.CodeNoticeScopeNotAllowed, msg, d)
 }
 
-// noticeExpand 把发布范围展开成接收人：部门含下级，一人只算一次，已停用的不算；按用户 ID 升序。
+// noticeExpand 把发布范围展开成接收人：部门含下级，一人只算一次，已停用的和系统内置管理员不算；按用户 ID 升序。
 func (s *Server) noticeExpand(sc protocol.NoticeScope) []int64 {
 	var depts []int64
 	for _, id := range sc.DeptIDs {
@@ -362,7 +356,7 @@ func (s *Server) noticeExpand(sc protocol.NoticeScope) []int64 {
 	}
 	ids := []int64{}
 	for _, u := range s.sortedUsers() {
-		if u.disabled {
+		if u.disabled || s.adminMeta(u).builtin {
 			continue
 		}
 		switch {
@@ -745,11 +739,7 @@ func (s *Server) noticeHandleComposeOptions(c *gin.Context) {
 		d := s.deptRef(id)
 		resp.DefaultPublishDept = &d
 	}
-	for _, u := range s.users {
-		if !u.disabled {
-			resp.AllUserCount++
-		}
-	}
+	resp.AllUserCount = len(s.noticeExpand(protocol.NoticeScope{Kind: protocol.NoticeScopeAll}))
 	reply(c, http.StatusOK, resp, nil)
 }
 
@@ -937,8 +927,8 @@ func (s *Server) noticeHandlePublish(c *gin.Context) {
 			reply(c, 0, nil, badField("request_id", "invalid"))
 			return
 		}
-		if r, ok := st.requests[key]; ok && now.Sub(r.at) < noticeRequestTTL {
-			reply(c, http.StatusCreated, s.noticeDetail(st.notices[r.noticeID], p.u.id), nil)
+		if id, ok := st.requests[key]; ok {
+			reply(c, http.StatusCreated, s.noticeDetail(st.notices[id], p.u.id), nil)
 			return
 		}
 	}
@@ -979,7 +969,7 @@ func (s *Server) noticeHandlePublish(c *gin.Context) {
 	st.notices[n.id] = n
 	delete(st.drafts, req.DraftID)
 	if req.RequestID != "" {
-		st.requests[key] = noticeReq{noticeID: n.id, at: now}
+		st.requests[key] = n.id
 	}
 	st.published[p.u.id] = append(st.published[p.u.id], now)
 

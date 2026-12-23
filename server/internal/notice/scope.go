@@ -168,9 +168,13 @@ func (p *publisher) allow(sc *protocol.NoticeScope, publishDept int64) error {
 	return nil
 }
 
-// expand 把范围展开成接收人：部门含下级，每人只算一次，已停用的账号不算，按 ID。
+// expand 把范围展开成接收人：部门含下级，每人只算一次，按 ID。已停用的账号和系统内置管理员不算：
+// 内置管理员是运维用的账号，不是单位里的人，通讯录里也没有它；被授予系统管理员角色的员工照常接收。
 func expand(snap *org.Snapshot, sc protocol.NoticeScope) []int64 {
 	return slices.DeleteFunc(snap.ActiveUsers(), func(id int64) bool {
+		if u, _ := snap.User(id); u.Builtin {
+			return true
+		}
 		switch sc.Kind {
 		case protocol.NoticeScopeAll:
 			return false
@@ -188,7 +192,7 @@ func (s *Service) ComposeOptions(ctx context.Context, userID int64) (*protocol.N
 		return nil, err
 	}
 	out := &protocol.NoticeComposeOptions{CanPublishAll: p.all, ScopeDepts: []protocol.DeptRef{}, PublishDepts: []protocol.DeptRef{},
-		AllUserCount: len(p.snap.ActiveUsers())}
+		AllUserCount: len(expand(p.snap, protocol.NoticeScope{Kind: protocol.NoticeScopeAll}))}
 	if id := p.defaultDept(); id != 0 {
 		ref := deptRef(p.snap, id)
 		out.DefaultPublishDept = &ref

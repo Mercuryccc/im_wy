@@ -210,9 +210,9 @@ func TestSpaceList(t *testing.T) {
 		want []string
 	}{
 		// 部门空间：成员含下级部门的人；部门管理员的范围含下级部门；不是成员的看不到
-		{wang, protocol.SpaceListQuery{}, []string{"王强的个人空间:admin", "信息技术部空间:readwrite", "本单位空间:readwrite", "运维组空间:readwrite"}},
-		{li, protocol.SpaceListQuery{}, []string{"李娜的个人空间:admin", "信息技术部空间:admin", "本单位空间:readwrite", "运维组空间:admin"}},
-		{zhao, protocol.SpaceListQuery{Kind: "dept"}, []string{"信息技术部空间:admin", "本单位空间:admin", "财务部空间:admin", "运维组空间:admin"}},
+		{wang, protocol.SpaceListQuery{}, []string{"王强的个人空间:admin", "本单位空间:readwrite", "信息技术部空间:readwrite", "运维组空间:readwrite"}},
+		{li, protocol.SpaceListQuery{}, []string{"李娜的个人空间:admin", "本单位空间:readwrite", "信息技术部空间:admin", "运维组空间:admin"}},
+		{zhao, protocol.SpaceListQuery{Kind: "dept"}, []string{"本单位空间:admin", "财务部空间:admin", "信息技术部空间:admin", "运维组空间:admin"}},
 		{admin, protocol.SpaceListQuery{Kind: "dept"}, []string{"本单位空间:readwrite", "财务部空间:readwrite"}}, // 系统管理员没有额外权限
 		{qian, dept3, []string{}},
 	} {

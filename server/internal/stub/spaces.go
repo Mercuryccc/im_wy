@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
@@ -955,10 +956,7 @@ func (s *Server) spaceList(c *gin.Context, u *user) (int, any, *apiError) {
 		if rank[a.Kind] != rank[b.Kind] {
 			return rank[a.Kind] < rank[b.Kind]
 		}
-		if a.Name != b.Name {
-			return a.Name < b.Name
-		}
-		return a.ID < b.ID
+		return cmp.Or(strings.Compare(org.SortKey(a.Name), org.SortKey(b.Name)), strings.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) < 0
 	})
 	return http.StatusOK, protocol.SpaceListResponse{Items: items}, nil
 }
@@ -1092,8 +1090,8 @@ func (s *Server) spaceSortEntries(list []*spaceEntry, key, order string) {
 		case key == protocol.SpaceSortSize && a.kind == protocol.SpaceEntryFile:
 			r = cmp.Compare(s.spaceEntrySize(a), s.spaceEntrySize(b))
 		}
-		if r == 0 {
-			r = strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+		if r == 0 { // 按拼音，读音相同的按名称
+			r = cmp.Or(strings.Compare(org.SortKey(a.name), org.SortKey(b.name)), strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)))
 		}
 		if r == 0 {
 			r = cmp.Compare(a.id, b.id)

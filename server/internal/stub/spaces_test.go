@@ -195,10 +195,10 @@ func TestSpaceEntriesAndDetail(t *testing.T) {
 	if f := spaceNoKB(root.Items)[2]; f.File == nil || f.File.ID != 6002 || f.Version != 1 || f.Name != "产品需求文档.docx" {
 		t.Fatalf("file = %+v", f)
 	}
-	if got := spaceIDsOf(spaceNoKB(spaceEntriesOf(t, srv, wq, 3, "?sort=name").Items)); !slices.Equal(got, []int64{880, 884, 902, 905}) {
+	if got := spaceIDsOf(spaceNoKB(spaceEntriesOf(t, srv, wq, 3, "?sort=name").Items)); !slices.Equal(got, []int64{884, 880, 902, 905}) {
 		t.Fatalf("by name = %v", got)
 	}
-	if got := spaceIDsOf(spaceNoKB(spaceEntriesOf(t, srv, wq, 3, "?sort=name&order=desc").Items)); !slices.Equal(got, []int64{884, 880, 905, 902}) {
+	if got := spaceIDsOf(spaceNoKB(spaceEntriesOf(t, srv, wq, 3, "?sort=name&order=desc").Items)); !slices.Equal(got, []int64{880, 884, 905, 902}) {
 		t.Fatalf("by name desc = %v", got)
 	}
 	// 每页 3 条翻完，拼起来与不分页的结果相同（根目录里还有 AI 知识库的示例文件，所以不止一页）。
@@ -848,5 +848,23 @@ func TestSpaceAdoptAndAccessFuncs(t *testing.T) {
 		if got := s.spaceFileAccess(c.user, c.file); got != c.want {
 			t.Errorf("spaceFileAccess(%d, %d) = %v", c.user, c.file, got)
 		}
+	}
+}
+
+// 名称的次序和真实实现（internal/space 的 TestEntriesByPinyin）一样。
+func TestSpaceSortByPinyin(t *testing.T) {
+	s, _ := newTestServer(t)
+	want := []string{"报告.docx", "报告2.docx", "Beta.txt", "采购.docx", "第10章.docx", "第2章.docx", "反感.docx", "方案.docx", "zz.txt", "（一）.txt"}
+	var list []*spaceEntry
+	for i := range want {
+		list = append(list, &spaceEntry{id: int64(i), kind: protocol.SpaceEntryFile, name: want[len(want)-1-i]})
+	}
+	s.spaceSortEntries(list, protocol.SpaceSortName, "")
+	var got []string
+	for _, e := range list {
+		got = append(got, e.name)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("次序 = %v，应为 %v", got, want)
 	}
 }

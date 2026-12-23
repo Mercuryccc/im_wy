@@ -88,7 +88,7 @@ type NoticeComposeOptions struct {
 	PublishDepts []DeptRef `json:"publish_depts"`
 	// DefaultPublishDept 是默认的发布部门；系统管理员没有主部门时为 null。
 	DefaultPublishDept *DeptRef `json:"default_publish_dept"`
-	// AllUserCount 是全员人数（不含已停用账号），用于显示“全单位 186 人”。
+	// AllUserCount 是全员人数（不含已停用账号和系统内置管理员），用于显示“全单位 186 人”。
 	AllUserCount int `json:"all_user_count"`
 }
 
@@ -120,7 +120,7 @@ type NoticeCreateRequest struct {
 	AttachmentFileIDs []int64 `json:"attachment_file_ids,omitempty"`
 	// DraftID 是从草稿发布时的草稿 ID，发布成功后草稿删除；草稿不存在时返回 not_found，不发布。
 	DraftID int64 `json:"draft_id,omitempty"`
-	// RequestID 是客户端生成的 UUID，同一发布人 24 小时内重复提交只发布一次。
+	// RequestID 是客户端生成的 UUID，同一发布人用同一个值重复提交，始终只发布一次。
 	RequestID string `json:"request_id,omitempty"`
 }
 
