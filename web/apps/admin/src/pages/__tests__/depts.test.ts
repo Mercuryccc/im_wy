@@ -59,5 +59,6 @@ describe('部门树', () => {
     expect((byText('.dept', '本单位') as HTMLButtonElement).disabled).toBe(true)
     expect(store.tops.value.map((d) => d.id)).toEqual([3])
     expect(store.byId.value.get(32)?.managed).toBe(true)
+    expect(store.path(99)).toBe('管理范围外的部门')
   })
 })

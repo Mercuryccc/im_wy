@@ -110,6 +110,12 @@ export const DEPTS: AdminDept[] = [
   dept(32, 3, '运维组', 1, 1),
 ]
 
+/** 登记人员列表，和其中每个人的最新资料（打开编辑、保存前会单独取）。 */
+export function people(...list: AdminUser[]): void {
+  on('GET /admin/users', () => ({ items: list, total: list.length }))
+  for (const u of list) on(`GET /admin/users/${u.id}`, () => u)
+}
+
 export function user(over: Partial<AdminUser> = {}): AdminUser {
   return {
     id: 17, display_name: '张伟', username: 'IT0012', employee_no: 'IT0012', phone: '13800000012', depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }],

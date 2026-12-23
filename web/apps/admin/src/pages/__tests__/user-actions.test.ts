@@ -1,13 +1,13 @@
 import type { AdminUserBatchRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UsersPage from '../org/UsersPage.vue'
-import { DEPTS, byText, click, fill, menuItem, open, pageText, reset, settle, shows, user } from './fake'
+import { DEPTS, byText, click, fill, menuItem, open, pageText, people, reset, settle, shows, user } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
 const li = user({ id: 2, display_name: '李娜', username: 'IT0002', depts: [{ dept_id: 3, title: '副主任', primary: true, sort: 1 }, { dept_id: 4, title: '', primary: false, sort: 1 }] })
-const builtin = user({ id: 1, display_name: 'admin', username: 'admin', builtin: true, source: 'builtin', depts: [{ dept_id: 3, primary: true, sort: 1 }] })
+const builtin = user({ id: 1, display_name: 'admin', username: 'admin', builtin: true, source: 'builtin', depts: [] })
 const left = user({ id: 35, display_name: '陈静', username: 'IT0035', state: 'disabled', disabled_reason: '离职' })
 const rows = [user(), li, builtin, left]
 
@@ -38,7 +38,7 @@ describe('人员的账号操作', () => {
   beforeEach(() => {
     reset()
     on('GET /admin/depts', () => ({ items: DEPTS }))
-    on('GET /admin/users', () => ({ items: rows, total: rows.length }))
+    people(...rows)
   })
 
   it('禁用：先说明后果，填原因再确认；没做完时可以接着做', async () => {
@@ -119,7 +119,7 @@ describe('人员的账号操作', () => {
   })
 
   it('锁定的账号可以解锁；自己和内置账号不能禁用', async () => {
-    on('GET /admin/users', () => ({ items: [user({ state: 'locked' }), user({ id: 9, display_name: '王强' }), builtin], total: 3 }))
+    people(user({ state: 'locked' }), user({ id: 9, display_name: '王强' }), builtin)
     on('POST /admin/users/17/unlock', () => undefined)
     await open(UsersPage)
     await pick('张伟', '解除锁定')
@@ -134,7 +134,7 @@ describe('人员的账号操作', () => {
     await open(UsersPage)
     await fill('姓名、工号、手机号', '张')
     await click('button', '导出')
-    expect(sent('POST /admin/users/export').at(-1)).toMatchObject({ dept_id: 1, q: '张' })
+    expect(sent('POST /admin/users/export').at(-1)).toEqual({ q: '张' })
     await pickAll()
     await click('button', '导出所选')
     expect(sent('POST /admin/users/export').at(-1)).toEqual({ user_ids: [17, 2, 1, 35] })
@@ -143,7 +143,7 @@ describe('人员的账号操作', () => {
   it('部门管理员：没有设置角色和解锁；不能动系统管理员和主部门在外面的人', async () => {
     const boss = user({ id: 5, display_name: '赵磊', roles: [{ role: 'sysadmin' }] })
     const guest = user({ id: 6, display_name: '刘芳', depts: [{ dept_id: 4, title: '主任', primary: true, sort: 1 }, { dept_id: 33, title: '', primary: false, sort: 1 }] })
-    on('GET /admin/users', () => ({ items: [user({ state: 'locked' }), boss, guest], total: 3 }))
+    people(user({ state: 'locked' }), boss, guest)
     await open(UsersPage, {}, 'dept_admin', [3])
     await menuItem('张伟的更多操作', '重置密码')
     for (const name of ['设置角色', '解除锁定']) expect(() => byText('.el-dropdown-menu__item', name)).toThrow()
@@ -153,7 +153,7 @@ describe('人员的账号操作', () => {
 
   it('抽屉里的账号状态：关掉开关也走同一个确认，内置账号没有开关', async () => {
     on('POST /admin/users/2/disable', () => ({ user: { ...li, state: 'disabled' }, transferred_groups: 0, untransferred_groups: 2 }))
-    on('GET /admin/users', () => ({ items: [li], total: 1 }))
+    people(li)
     await open(UsersPage)
     await click('button', '编辑')
     await shows('启用后可以登录桌面端、手机 App 和网页。')
@@ -162,7 +162,7 @@ describe('人员的账号操作', () => {
     await inDialog('禁用账号')
     await shows('2 个群里没有别人能接手，没有转交')
     await shows('禁用后不能登录，历史消息保留。')
-    on('GET /admin/users', () => ({ items: [builtin], total: 1 }))
+    people(builtin)
     await open(UsersPage)
     await click('button', '编辑')
     await shows('始终启用')

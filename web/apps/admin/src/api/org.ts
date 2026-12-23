@@ -8,6 +8,7 @@ import type {
 import { download, rest } from './http'
 
 export const listUsers = (query: AdminUserListRequest): Promise<AdminUserListResponse> => rest.get('/admin/users', query)
+export const getUser = (id: number): Promise<AdminUser> => rest.get(`/admin/users/${id}`)
 export const createUser = (req: AdminUserCreateRequest): Promise<AdminUserCreateResponse> => rest.post('/admin/users', req)
 export const updateUser = (id: number, req: AdminUserUpdateRequest): Promise<AdminUser> => rest.patch(`/admin/users/${id}`, req)
 export const disableUser = (id: number, reason: string): Promise<AdminUserDisableResponse> => rest.post(`/admin/users/${id}/disable`, { reason })

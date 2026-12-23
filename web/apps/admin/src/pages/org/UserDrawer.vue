@@ -2,19 +2,21 @@
 /**
  * 新建、编辑人员的抽屉（原型 AdminUsers）。
  * 部门管理员：不能改工号；管理范围外的部门条目原样保留；主部门不在范围内的人只能改本部门的职务；不能改系统管理员。
+ * 打开时先取最新资料；保存只提交改过的字段，改了所属部门时先看别人有没有刚改过（所属部门是整体替换的）。
  * 禁用、重置密码不和“保存”混在一起：由页面单独确认后立即执行，抽屉里的信息随后更新。
  */
 import type { AdminUser, AdminUserCreateResponse } from '@im/protocol'
 import { computed, reactive, ref } from 'vue'
 import { useAuthStore } from '../../auth'
-import { createUser, updateUser } from '../../api/org'
+import { createUser, getUser, updateUser } from '../../api/org'
 import MenuIcon from '../../components/MenuIcon.vue'
-import { AdminForm, NoteBar, StatusTag, failResult, okResult } from '../../components/common'
+import { AdminForm, NoteBar, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import { fullTime, shortTime } from '../../format'
 import DeptPicker from './DeptPicker.vue'
 import { USER_SOURCES, userState } from './labels'
+import { adminDepts, labelOf } from './limits'
 import PersonCell from './PersonCell.vue'
-import { changes, createBody, mainDept, saveErrors, toForm, userRules } from './userForm'
+import { changes, createBody, mainDept, rebase, sameDepts, saveErrors, toForm, userRules } from './userForm'
 import type { DeptStore } from './useDepts'
 
 const props = defineProps<{ store: DeptStore }>()
@@ -25,6 +27,7 @@ const visible = ref(false)
 const user = ref<AdminUser>()
 const form = reactive(toForm())
 const errors = ref<Record<string, string>>({})
+const loading = ref(false)
 const saving = ref(false)
 const picking = ref(false)
 const formRef = ref<{ submit: () => Promise<void> }>()
@@ -43,15 +46,39 @@ const others = computed(() => form.depts.filter((d) => !d.primary))
 const roleText = computed(() => {
   const list = user.value?.roles ?? []
   if (!list.length) return '普通成员'
-  return list.map((r) => (r.role === 'sysadmin' ? `系统管理员${builtin.value ? '（内置）' : ''}` : `部门管理员 · ${r.dept ? props.store.path(r.dept.id) : ''}`)).join('、')
+  return list.map((r) => (r.role === 'sysadmin' ? `系统管理员${builtin.value ? '（内置）' : ''}` : `部门管理员 · ${r.dept && props.store.byId.value.has(r.dept.id) ? props.store.path(r.dept.id) : r.dept?.name}`)).join('、')
 })
 
-function show(u: AdminUser | undefined, deptId?: number): void {
+const CHANGED = '此人的所属部门刚被别人改过，已换成最新的，请核对后重新修改'
+/** 换成最新资料：没改过的字段跟着变，正在改的留着。所属部门两边都改了时用最新的，返回 false。 */
+function sync(latest: AdminUser): boolean {
+  const old = user.value!
+  const clash = !sameDepts(old, latest) && !!changes(old, form)?.depts
+  Object.assign(form, rebase(old, form, latest), clash ? { depts: toForm(latest).depts } : {})
+  user.value = latest
+  return !clash
+}
+
+let opened = 0
+async function show(u: AdminUser | undefined, deptId?: number): Promise<void> {
+  const seq = ++opened
   user.value = u
   Object.assign(form, toForm(u, deptId))
   errors.value = {}
   picking.value = false
   visible.value = true
+  loading.value = !!u
+  if (!u) return
+  try {
+    const latest = await getUser(u.id) // 列表可能是很久以前取的
+    if (seq === opened) sync(latest)
+  } catch (e) {
+    if (seq !== opened) return
+    visible.value = false
+    failResult(e)
+  } finally {
+    if (seq === opened) loading.value = false
+  }
 }
 
 function setPrimary(deptId: number): void {
@@ -70,23 +97,40 @@ function removeDept(deptId: number): void {
   }
 }
 
-async function save(): Promise<void> {
-  const old = user.value
-  const patch = old ? changes(old, form) : undefined
-  if (old && !patch) {
-    visible.value = false
-    return
+/** 移出部门会同时撤销那个部门的部门管理员角色，先说清楚。 */
+async function confirmLeave(u: AdminUser): Promise<boolean> {
+  const lost = adminDepts(u).filter((id) => !form.depts.some((d) => d.dept_id === id))
+  if (!lost.length) return true
+  const self = u.id === auth.identity?.id && !auth.isSysadmin
+  return confirmDanger(`移出后，${labelOf(u)}不再是「${lost.map(props.store.path).join('」「')}」的部门管理员。`, {
+    title: '同时撤销管理角色',
+    detail: self ? '这是你自己的账号：保存后你立即不能再管理这个部门，要由系统管理员重新任命。' : '以后移回来也不会自动恢复，要重新任命。',
+    confirmText: '移出并保存',
+  })
+}
+
+async function update(id: number): Promise<boolean> {
+  if (changes(user.value!, form)?.depts) {
+    if (!sync(await getUser(id))) {
+      failResult(CHANGED)
+      return false
+    }
+    if (!(await confirmLeave(user.value!))) return false
   }
+  const patch = changes(user.value!, form)
+  if (!patch) return true
+  const saved = await updateUser(id, patch)
+  okResult(`已保存${saved.display_name}的修改`)
+  emit('saved', saved)
+  return true
+}
+
+async function save(): Promise<void> {
   saving.value = true
   errors.value = {}
   try {
-    if (old && patch) {
-      const saved = await updateUser(old.id, patch)
-      okResult(`已保存${saved.display_name}的修改`)
-      emit('saved', saved)
-    } else {
-      emit('created', await createUser(createBody(form)))
-    }
+    if (user.value && !(await update(user.value.id))) return
+    if (!user.value) emit('created', await createUser(createBody(form)))
     visible.value = false
   } catch (e) {
     errors.value = saveErrors(e)
@@ -99,7 +143,7 @@ async function save(): Promise<void> {
 /** 页面在抽屉外面做了禁用、重置、改角色：换成最新的账号信息，没保存的修改留着。 */
 function refresh(list: AdminUser[]): void {
   const latest = list.find((u) => u.id === user.value?.id)
-  if (visible.value && latest) user.value = latest
+  if (visible.value && latest && !sync(latest)) failResult(CHANGED)
 }
 
 defineExpose({ show, refresh })
@@ -110,6 +154,7 @@ defineExpose({ show, refresh })
     v-model="visible"
     :title="user ? '编辑人员' : '新建人员'"
     :close-on-click-modal="false"
+    :before-close="(done: () => void) => saving || done()"
     destroy-on-close
   >
     <div
@@ -136,6 +181,7 @@ defineExpose({ show, refresh })
 
     <AdminForm
       ref="formRef"
+      v-loading="loading"
       :model="form"
       :rules="rules"
       :errors="errors"
@@ -202,7 +248,7 @@ defineExpose({ show, refresh })
           />
           <el-input
             v-else
-            placeholder="先选所属部门"
+            :placeholder="builtin ? '—' : '先选所属部门'"
             disabled
           />
         </el-form-item>
@@ -252,6 +298,10 @@ defineExpose({ show, refresh })
               :size="14"
             /></button>
           </span>
+          <span
+            v-if="builtin && !form.depts.length"
+            class="help"
+          >没有所属部门</span>
           <el-button
             v-if="canDepts && !picking"
             size="small"
@@ -313,13 +363,16 @@ defineExpose({ show, refresh })
         :user="user"
       />
       <span style="flex: 1" />
-      <el-button @click="visible = false">
+      <el-button
+        :disabled="saving"
+        @click="visible = false"
+      >
         取消
       </el-button>
       <el-button
         type="primary"
         :loading="saving"
-        :disabled="locked"
+        :disabled="locked || loading"
         @click="formRef?.submit()"
       >
         {{ user ? '保存' : '创建' }}
