@@ -96,7 +96,7 @@ func (s *Service) Info(ctx context.Context, userID, fileID int64) (*protocol.Fil
 	if err != nil {
 		return nil, err
 	}
-	v := fileInfo(f)
+	v := s.fileInfo(f)
 	return &v, nil
 }
 

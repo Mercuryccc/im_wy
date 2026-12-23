@@ -56,7 +56,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 -- 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态。
 SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
        f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id,
-       m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq
+       b.preview_status, b.preview_blob_id, m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq
 FROM files f
 JOIN blobs b ON b.id = f.blob_id
 LEFT JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
@@ -73,7 +73,23 @@ WHERE id = ?;
 INSERT INTO blobs (id, sha256, size, dek_wrapped, thumb_status, created_at) VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: GetBlob :one
-SELECT id, size, dek_wrapped, thumb_status, text_status FROM blobs WHERE id = ?;
+SELECT id, size, dek_wrapped, thumb_status, text_status, preview_status, preview_blob_id FROM blobs WHERE id = ?;
+
+-- name: MarkPreviewQueued :execrows
+-- 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
+UPDATE blobs SET preview_status = 'queued' WHERE id = ? AND preview_status IS NULL AND size <= ?;
+
+-- name: SetPreviewConverting :exec
+UPDATE blobs SET preview_status = 'converting' WHERE id = ? AND preview_status = 'queued';
+
+-- name: SetPreviewRequeued :exec
+UPDATE blobs SET preview_status = 'queued' WHERE id = ? AND preview_status = 'converting';
+
+-- name: LockPreview :one
+SELECT preview_status FROM blobs WHERE id = ? FOR UPDATE;
+
+-- name: SetPreview :exec
+UPDATE blobs SET preview_status = ?, preview_blob_id = ? WHERE id = ?;
 
 -- name: MarkTextPending :execrows
 -- 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。

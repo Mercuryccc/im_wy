@@ -30,6 +30,7 @@ import (
 	"im/server/internal/es"
 	"im/server/internal/file"
 	"im/server/internal/gateway"
+	"im/server/internal/gotenberg"
 	"im/server/internal/health"
 	"im/server/internal/httpapi"
 	"im/server/internal/im"
@@ -145,7 +146,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw})
+		if cfg.GotenbergURL == "" {
+			slog.Warn("没有设置 IM_GOTENBERG_URL（Gotenberg 地址），Office 文件不能预览")
+		}
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg)})
 		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
@@ -266,6 +270,14 @@ func tasks(files *file.Service, spaces *space.Service, indexer *search.Indexer) 
 	return reg
 }
 
+// office 是 Office 转换的客户端；没有设置 Gotenberg 地址时不转换。
+func office(cfg config.Config) file.Converter {
+	if cfg.GotenbergURL == "" {
+		return nil
+	}
+	return gotenberg.New(cfg.GotenbergURL)
+}
+
 // worker 运行 im-worker：消费各任务队列和死信队列、投递 outbox、按时投递定时任务。
 // 收到退出信号后不再取新任务，正在处理的做完再退出。
 func worker(ctx context.Context, cfg config.Config) error {
@@ -288,7 +300,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	log := slog.Default()
-	fileCfg := file.Config{DB: db, Disk: disk}
+	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg)}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}

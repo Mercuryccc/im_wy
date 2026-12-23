@@ -1,0 +1,181 @@
+package file
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/gotenberg"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+// Office 转换（files.md「GET /api/v1/files/{file_id}/preview」，技术设计「Office 转换」）：建文件记录时，名称是 Office 文档、
+// 不超过 100 MB 的，blob 的 preview_status 改为 queued，在同一事务里写任务；im-worker 解密原文件交给 Gotenberg，
+// 得到的 PDF 加密存成派生 blob，记在 blobs.preview_blob_id。
+
+// KindPreview 是把 Office 文档转成 PDF 的任务。
+var KindPreview = task.Kind{Name: "file.preview", Queue: "file.preview", Summary: func(p []byte) string {
+	var job officeJob
+	_ = json.Unmarshal(p, &job)
+	return "blob " + job.Blob
+}}
+
+// Office 转换的状态（blobs.preview_status），NULL 是没排过。queued、converting、ready、failed 同 protocol 的
+// 预览状态；超时单独记，接口上是 failed + convert_timeout。
+const previewTimeout = "timeout"
+
+const (
+	officeMaxBytes = 100 << 20
+	// officeAttempts 是 Gotenberg 出错（5xx）时最多转几次。文档让 LibreOffice 崩溃时它也返回 500，和服务本身的问题分不开，
+	// 所以多试几次，仍不行就当作文档的问题。
+	officeAttempts = 3
+)
+
+// Converter 把 Office 文档转成 PDF，由 gotenberg.Client 实现。
+type Converter interface {
+	Convert(ctx context.Context, ext string, size int64, write func(io.Writer) error, read func(io.Reader) error) error
+}
+
+type officeJob struct {
+	Blob string `json:"blob"` // blob ID，32 位十六进制
+	Ext  string `json:"ext"`  // 文件名的扩展名，小写、不带点
+}
+
+// queueOffice 在事务 tx 里给 blob 安排转换：名称是 Office 文档、不超过 100 MB、还没排过时改为 queued 并写任务。
+func (s *Service) queueOffice(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
+	ext := Ext(name)
+	if s.office == nil || !officeExts[ext] {
+		return nil
+	}
+	n, err := s.q.WithTx(tx).MarkPreviewQueued(ctx, db.MarkPreviewQueuedParams{ID: blob[:], Size: officeMaxBytes})
+	if err != nil || n == 0 {
+		return err
+	}
+	_, err = task.Enqueue(ctx, tx, KindPreview, officeJob{Blob: hex.EncodeToString(blob[:]), Ext: ext}, s.now())
+	return err
+}
+
+func (s *Service) handleOffice(ctx context.Context, t *task.Task) error {
+	var job officeJob
+	if err := t.Decode(&job); err != nil {
+		return err
+	}
+	id, err := hex.DecodeString(job.Blob)
+	if err != nil || len(id) != len(BlobID{}) || !officeExts[job.Ext] {
+		return task.Permanent(fmt.Errorf("file: Office 转换任务的内容不对：%q %q", job.Blob, job.Ext))
+	}
+	return s.convertOffice(ctx, BlobID(id), job.Ext, t.Attempts, func() (*sql.Tx, error) { return t.Tx(ctx) })
+}
+
+// convertOffice 把 blob 转成 PDF。attempts 是之前失败过几次；begin 取任务的事务（由任务框架提交）。
+// blob 已删除或已处理过时什么都不做。
+func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, attempts int, begin func() (*sql.Tx, error)) error {
+	if s.office == nil {
+		return errors.New("file: 没有设置 IM_GOTENBERG_URL（Gotenberg 地址），不能转换 Office 文件")
+	}
+	b, err := s.q.GetBlob(ctx, id[:])
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !waiting(b.PreviewStatus.String)) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := s.q.SetPreviewConverting(ctx, id[:]); err != nil {
+		return err
+	}
+	out, wrapped, size, err := s.officePDF(ctx, id, b.DekWrapped, b.Size, ext)
+	status := protocol.FilePreviewStatusReady
+	var se *gotenberg.StatusError
+	switch {
+	case err == nil:
+	case errors.Is(err, gotenberg.ErrTimeout):
+		status = previewTimeout
+	case errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && attempts+1 >= officeAttempts:
+		status = protocol.FilePreviewStatusFailed
+	default: // 可以重试：退回排队中。im-worker 退出时 ctx 已取消，也要能写
+		back, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return errors.Join(err, s.q.SetPreviewRequeued(back, id[:]))
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "office convert failed", "blob", hex.EncodeToString(id[:]), "err", err)
+	}
+	if done, err := s.finishOffice(ctx, id, status, out, wrapped, size, begin); err != nil || !done {
+		if status == protocol.FilePreviewStatusReady {
+			err = errors.Join(err, s.disk.RemoveBlob(out))
+		}
+		return err
+	}
+	return nil
+}
+
+func waiting(status string) bool {
+	return status == protocol.FilePreviewStatusQueued || status == protocol.FilePreviewStatusConverting
+}
+
+// finishOffice 在任务的事务里记下结果。期间已被别的任务处理了时返回 false。
+func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, out BlobID, wrapped []byte, size int64, begin func() (*sql.Tx, error)) (bool, error) {
+	tx, err := begin()
+	if err != nil {
+		return false, err
+	}
+	q := s.q.WithTx(tx)
+	if st, err := q.LockPreview(ctx, id[:]); errors.Is(err, sql.ErrNoRows) || (err == nil && !waiting(st.String)) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	set := db.SetPreviewParams{PreviewStatus: sql.NullString{String: status, Valid: true}, ID: id[:]}
+	if status != protocol.FilePreviewStatusReady {
+		return true, q.SetPreview(ctx, set)
+	}
+	if err := q.InsertBlob(ctx, db.InsertBlobParams{ID: out[:], Size: size, DekWrapped: wrapped,
+		ThumbStatus: protocol.FileThumbNone, CreatedAt: s.now().UTC()}); err != nil {
+		return false, err
+	}
+	set.PreviewBlobID = sql.NullString{String: string(out[:]), Valid: true}
+	return true, q.SetPreview(ctx, set)
+}
+
+// officePDF 解密原文件、转换，把得到的 PDF 加密存成新的 blob；明文不落盘。
+func (s *Service) officePDF(ctx context.Context, id BlobID, wrapped []byte, size int64, ext string) (out BlobID, outWrapped []byte, outSize int64, err error) {
+	r, err := s.disk.OpenBlob(id, wrapped, size)
+	if err != nil {
+		return out, nil, 0, err
+	}
+	defer func() { _ = r.Close() }()
+	err = s.office.Convert(ctx, ext, size, func(w io.Writer) error {
+		_, err := r.Copy(w, 0, size)
+		return err
+	}, func(pdf io.Reader) error {
+		out, outWrapped, outSize, err = s.disk.PutBlobFrom(pdf)
+		return err
+	})
+	return out, outWrapped, outSize, err
+}
+
+// officePreview 是 Office 文件的预览状态；还没排过的显示排队中。
+func (s *Service) officePreview(f db.GetFileRow) protocol.FilePreview {
+	p := protocol.FilePreview{Kind: protocol.FilePreviewKindOffice, Status: f.PreviewStatus.String}
+	switch {
+	case p.Status == protocol.FilePreviewStatusReady && f.PreviewBlobID.Valid:
+		p.ContentType = "application/pdf"
+	case p.Status == previewTimeout:
+		p.Status, p.Reason = protocol.FilePreviewStatusFailed, protocol.FilePreviewReasonConvertTimeout
+	case p.Status == protocol.FilePreviewStatusFailed, p.Status == protocol.FilePreviewStatusReady:
+		p.Status, p.Reason = protocol.FilePreviewStatusFailed, protocol.FilePreviewReasonConvertFailed
+	case f.Size > officeMaxBytes:
+		p.Status, p.Reason = protocol.FilePreviewStatusUnsupported, protocol.FilePreviewReasonTooLarge
+	case s.office == nil:
+		p.Status, p.Reason = protocol.FilePreviewStatusUnsupported, protocol.FilePreviewReasonTypeUnsupported
+	case !f.PreviewStatus.Valid:
+		p.Status = protocol.FilePreviewStatusQueued
+	}
+	return p
+}

@@ -72,7 +72,7 @@ func (s *Service) RenameSpaceFile(ctx context.Context, tx *sql.Tx, id int64, nam
 	return s.queueDerived(ctx, tx, id, name)
 }
 
-// queueDerived 按名称的类型排缩略图和正文抽取，这份内容已经排过的不重复。
+// queueDerived 按名称的类型排缩略图、Office 转换和正文抽取，这份内容已经排过的不重复。
 func (s *Service) queueDerived(ctx context.Context, tx *sql.Tx, id int64, name string) error {
 	raw, err := s.q.WithTx(tx).FileBlobID(ctx, id)
 	if err != nil {
@@ -82,7 +82,15 @@ func (s *Service) queueDerived(ctx context.Context, tx *sql.Tx, id int64, name s
 	if err != nil {
 		return err
 	}
+	return s.queueBlob(ctx, tx, blob, name)
+}
+
+// queueBlob 按名称的类型给 blob 排缩略图、Office 转换和正文抽取。
+func (s *Service) queueBlob(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
 	if err := s.queueThumb(ctx, tx, blob, name); err != nil {
+		return err
+	}
+	if err := s.queueOffice(ctx, tx, blob, name); err != nil {
 		return err
 	}
 	return s.queueText(ctx, tx, blob, name)

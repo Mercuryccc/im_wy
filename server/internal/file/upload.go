@@ -291,7 +291,7 @@ func (s *Service) answer(ctx context.Context, q *db.Queries, up db.UploadSession
 	return provenBlob{id: id, answer: hex.EncodeToString(h.Sum(nil))}, true, nil
 }
 
-// insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；是图片时安排缩略图，是 PDF、纯文本时安排正文抽取。
+// insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；并按名称的类型安排缩略图、Office 转换和正文抽取。
 func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db.UploadSession) (int64, error) {
 	id, err := s.q.WithTx(tx).InsertFile(ctx, db.InsertFileParams{BlobID: blob[:], Name: up.Name, Mime: MimeOf(up.Name),
 		UploaderKind: protocol.SenderUser, UploaderID: up.UserID, Purpose: up.Purpose, ConvID: up.ConvID,
@@ -299,10 +299,7 @@ func (s *Service) insertFile(ctx context.Context, tx *sql.Tx, blob BlobID, up db
 	if err != nil {
 		return 0, err
 	}
-	if err := s.queueThumb(ctx, tx, blob, up.Name); err != nil {
-		return 0, err
-	}
-	return id, s.queueText(ctx, tx, blob, up.Name)
+	return id, s.queueBlob(ctx, tx, blob, up.Name)
 }
 
 func blobIDFrom(b []byte) (BlobID, error) {
@@ -334,17 +331,17 @@ func (s *Service) uploadView(ctx context.Context, up db.UploadSession) (*protoco
 		if err != nil {
 			return nil, err
 		}
-		info := fileInfo(f)
+		info := s.fileInfo(f)
 		v.File = &info
 	}
 	return v, nil
 }
 
 // fileInfo 是文件对象（files.md「GET /api/v1/files/{file_id}」）。
-func fileInfo(f db.GetFileRow) protocol.FileInfo {
+func (s *Service) fileInfo(f db.GetFileRow) protocol.FileInfo {
 	return protocol.FileInfo{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime, SHA256: hex.EncodeToString([]byte(f.Sha256.String)),
 		Purpose: f.Purpose, ConvID: f.ConvID.Int64, SpaceID: f.SpaceID.Int64, UploaderKind: f.UploaderKind,
-		UploaderID: f.UploaderID, CreatedAt: f.CreatedAt.UTC(), ThumbStatus: f.ThumbStatus, Preview: previewOf(f)}
+		UploaderID: f.UploaderID, CreatedAt: f.CreatedAt.UTC(), ThumbStatus: f.ThumbStatus, Preview: s.previewOf(f)}
 }
 
 // inTx 在一个事务里执行 fn；fn 返回错误时回滚。

@@ -155,6 +155,7 @@ type Querier interface {
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
+	LockPreview(ctx context.Context, id []byte) (sql.NullString, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 锁住空间到事务结束：改空间内容、共享、成员权限和容量的操作都先拿它。
 	LockSpace(ctx context.Context, id int64) (Space, error)
@@ -174,6 +175,8 @@ type Querier interface {
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error
 	// 记下本人的文件被用掉的时间（表情加进收藏、换上头像），免得按“上传后 7 天没用掉”删除。
 	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
+	// 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
+	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
 	// 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
@@ -256,6 +259,9 @@ type Querier interface {
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
+	SetPreview(ctx context.Context, arg SetPreviewParams) error
+	SetPreviewConverting(ctx context.Context, id []byte) error
+	SetPreviewRequeued(ctx context.Context, id []byte) error
 	// 目录项指向新的当前版本。
 	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
 	SetSpaceQuota(ctx context.Context, arg SetSpaceQuotaParams) error
