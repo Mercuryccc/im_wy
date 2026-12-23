@@ -481,6 +481,11 @@ function activate(convId: number): Promise<void> {
   return activation
 }
 
+/** 重新取这些卡片的最新内容（一次最多 50 个）。 */
+export function refreshCards(convId: number, msgIds: string[]): Promise<void> {
+  return engine.refreshCards(convId, async () => (await im.convs.history(convId, { msg_ids: msgIds })).items as StoredMessage[])
+}
+
 /** 打开会话；在别的页面时切回消息页。已经在消息页开着这个会话就不动（回到消息页的重新声明见下面的 watcher）。 */
 export async function openConversation(convId: number): Promise<void> {
   if (!convId || !im.user) return

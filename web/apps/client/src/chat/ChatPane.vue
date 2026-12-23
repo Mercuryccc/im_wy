@@ -61,6 +61,7 @@ import {
   pickFilesIn,
   originalText,
   recall,
+  refreshCards,
   remindUnread,
   resend,
   sendText,
@@ -101,6 +102,7 @@ import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import { useSelection } from './select'
+import { useFreshCards } from './fresh-cards'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
@@ -194,7 +196,16 @@ async function onReachTop(): Promise<void> {
 }
 
 /** 可见范围里最大的序号：页面可见时才算看过，上报已读。 */
+/** 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容。 */
+const visible = ref<[number, number]>([0, -1])
+useFreshCards(() => ({
+  convId: convId.value,
+  online: connected.value,
+  ids: rows.value.slice(visible.value[0], visible.value[1] + 1).flatMap((r) => (r.kind === 'message' && r.app?.kind === 'card' && r.seq !== undefined ? [r.key] : [])),
+}), refreshCards)
+
 function onRange(first: number, last: number): void {
+  visible.value = [first, last]
   if (document.visibilityState !== 'visible') return
   const current = conv.value
   if (!current) return
