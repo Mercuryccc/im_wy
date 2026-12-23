@@ -79,6 +79,16 @@ export const uploads = new UploadManager({ api: im.files, journal, hasher })
 /** 发消息（session 里接上同步引擎的发送队列）；在这里留一个口子，免得和 session 互相引用。 */
 export const messageSender: { send?: (convId: number, kind: string, content: unknown) => Promise<string> } = {}
 
+export interface DirectFileInput {
+  source: UploadSource
+  sha256: string
+  width?: number
+  height?: number
+}
+
+/** 降级时直连发文件（direct.ts 接上）：active 为 true 时不排队上传，直接发给对方。 */
+export const directSender: { active?: () => boolean; send?: (convId: number, f: DirectFileInput) => Promise<boolean> } = {}
+
 const uploadList = shallowRef<UploadSnapshot[]>([])
 const downloadList = shallowRef<DownloadRecord[]>([])
 /** 传输列表（聊天区右侧）是否展开。 */
@@ -212,6 +222,11 @@ export async function enqueueUpload(convId: number, source: UploadSource, readIm
     image = await readImage().catch(() => undefined)
     const dim = image ? await imageSize(image) : undefined
     if (dim) Object.assign(meta, { kind: 'image', ...dim })
+  }
+  if (directSender.active?.() && directSender.send) {
+    if (source.size > 200 * 1024 * 1024) toast('正在准备文件，稍等一下再发出')
+    const sha256 = await hasher(source, {}).catch(() => undefined)
+    if (sha256 && (await directSender.send(convId, { source, sha256, width: meta.width, height: meta.height }))) return true
   }
   const task = uploads.add(source, { purpose: 'chat', conv_id: convId }, { ...meta })
   if (meta.kind === 'image' && image) localImages.set(task.id, image)

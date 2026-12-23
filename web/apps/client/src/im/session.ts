@@ -31,10 +31,12 @@ import {
   type RemindEvent,
   type StoredConversation,
   type StoredMessage,
+  isConnected,
 } from '@im/core'
 import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
 import { clearImages } from './images'
+import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
 import { prefs, quietNow } from './prefs'
 import { presence } from './presence'
@@ -100,7 +102,9 @@ export const connectionLabel = computed(() => {
     case 'reconnecting':
       return '正在重新连接…'
     case 'degraded':
-      return '服务器连接中断'
+      return directOn.value ? '直连模式' : '服务器连接中断'
+    case 'resyncing':
+      return '补传中'
     case 'replaced':
       return '已断开'
     case 'upgrade-required':
@@ -230,6 +234,7 @@ export function start(): void {
   // 桌面端：打开本账号的本地加密库（首次登录时建库）；不用等，引擎的存储调用排在打开之后
   void desktopStore?.open(state.meId)
   engine.start()
+  startDirect(engine, (id) => !!book.user(id)) // 停用的人不在通讯录里
   presence.clear()
   ownTexts.clear()
   extraNames.clear()
@@ -241,6 +246,7 @@ export function start(): void {
     engine.onConversations(() => void refreshConversations()),
     engine.onMessages((convId) => void onEngineMessages(convId)),
     engine.onRemind(onRemind),
+    engine.onDirect(considerNotice),
     engine.onOrgChanged(scheduleOrgSync),
     engine.onStickersChanged(stickersChanged),
   )
@@ -256,7 +262,8 @@ export function start(): void {
   // 桌面端：上次没传完的文件接着传
   desktopHooks.loggedIn?.(state.meId)
   // 连接还没建立时等 onClientChange 在上线后再对账
-  if (im.state === 'online' || im.state === 'resyncing') onOnline()
+  connected = isConnected(im.state)
+  if (connected) onOnline()
 }
 
 export function stop(): void {
@@ -274,6 +281,7 @@ export function stop(): void {
   orgTimer = undefined
   orgLoaded = false
   idleReported = false
+  stopDirect()
   engine.stop()
   book.clear()
   presence.clear()
@@ -298,8 +306,12 @@ export function stop(): void {
   state.metaTick++
 }
 
+let connected = false
 function onClientState(s: ImState): void {
-  if (s === 'online') onOnline()
+  const was = connected
+  connected = isConnected(s)
+  // 恢复后先是 resyncing 再到 online，只算上线一次
+  if (connected && !was) onOnline()
   else if (s === 'anonymous') stop()
 }
 
@@ -415,6 +427,7 @@ function activate(convId: number): Promise<void> {
     const list = await engine.listMessages(convId)
     if (token !== openToken) return
     activeMessages.value = list
+    viewDirect(convId)
     rememberOwnTexts(list)
     seenSystemSeq.set(convId, newestSystemSeq(list))
     const conv = activeDetail.value
@@ -465,15 +478,21 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
     if (token !== openToken) return
     meta.members = members.items
     meta.reads = reads.items
+    rememberMembers(convId, members)
     for (const m of members.items) extraNames.set(m.user.id, m.user.display_name)
     state.metaTick++
   } catch {
-    /* 接口未就绪时只显示消息 */
+    // 取不到（多半是服务器不可达）：用本机存下的成员名单，已读没有；浏览器端没有存，只显示消息
+    const cached = await cachedMembers(convId)
+    if (!cached || token !== openToken) return
+    meta.members = cached.items
+    state.metaTick++
   }
 }
 
 /** 从通讯录发起单聊：先取或建会话，加入列表后打开。 */
 export async function openDirect(userId: number): Promise<void> {
+  if (serverDown.value) return openLocal((c) => c.peer_user?.id === userId, '还没有和对方聊过，服务器恢复后才能发起')
   try {
     const conv = await im.convs.direct({ user_id: userId })
     if (conv.peer_user) extraNames.set(conv.peer_user.id, conv.peer_user.display_name)
@@ -494,7 +513,15 @@ export async function sendFilesTo(userId: number): Promise<void> {
   if (view.value === 'messages' && conv?.peer_user?.id === userId) pickFilesIn.value = conv.id
 }
 
+/** 降级时只能打开本机已有的会话。 */
+async function openLocal(match: (c: StoredConversation) => boolean, missing: string): Promise<void> {
+  const conv = (await engine.listConversations()).find(match)
+  if (conv) await openConversation(conv.id)
+  else toast(missing, 'warn')
+}
+
 export async function openSelfConv(): Promise<void> {
+  if (serverDown.value) return openLocal((c) => c.type === 'self', '服务器恢复后才能打开文件传输助手')
   try {
     const conv = await im.convs.selfConv()
     await engine.putConversation(conv)
@@ -537,6 +564,7 @@ async function onEngineMessages(convId: number): Promise<void> {
   const [list, pushedReads] = await Promise.all([engine.listMessages(convId), engine.listMemberReads(convId)])
   if (token !== openToken) return
   activeMessages.value = list
+  if (view.value === 'messages' && document.visibilityState === 'visible') viewDirect(convId)
   if (pushedReads.length) mergeReads(pushedReads)
   rememberOwnTexts(list)
   // 新的 system 消息（成员、群资料变化）：重新取会话资料与成员列表
@@ -636,6 +664,7 @@ function onRemind(evt: RemindEvent): void {
 // ---- 会话操作 ----
 
 async function patchSettings(convId: number, req: { pinned?: boolean; muted?: boolean; hidden?: boolean }): Promise<void> {
+  if (blockedOffline()) return
   const res = await im.convs.settings(convId, req)
   engine.applyLocalConvSettings(convId, { pinned: res.pinned, muted: res.muted, hidden_seq: res.hidden_seq })
   await refreshConversations()
@@ -670,6 +699,7 @@ export async function hideConversation(convId: number): Promise<void> {
 // ---- 群管理（权限判断在界面的 conversationCaps，服务端仍逐个接口校验）----
 
 async function mutateConversation(convId: number, run: () => Promise<unknown>, fallback: string): Promise<boolean> {
+  if (blockedOffline()) return false
   try {
     await run()
     await refreshConversation(convId)
@@ -824,6 +854,7 @@ export function resend(convId: number, msgId: string): void {
 }
 
 export async function recall(convId: number, msgId: string): Promise<void> {
+  if (blockedOffline()) return
   try {
     await engine.recallMessage(convId, msgId)
   } catch (e) {
@@ -856,7 +887,7 @@ export async function loadOlder(): Promise<boolean> {
 
 export async function remindUnread(msgId: string, userIds?: number[]): Promise<void> {
   const convId = activeConvId.value
-  if (!convId) return
+  if (!convId || blockedOffline()) return
   try {
     const res = await im.convs.remind(convId, msgId, userIds?.length ? { user_ids: userIds } : {})
     toast(res.user_ids.length ? `已提醒 ${res.user_ids.length} 人，其中 ${res.online_count} 人当时在线` : '没有需要提醒的人', 'ok')

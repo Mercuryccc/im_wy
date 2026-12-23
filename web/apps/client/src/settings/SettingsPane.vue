@@ -337,7 +337,7 @@ function setSendKey(value: 'enter' | 'ctrl-enter'): void {
 // ---- 关于 ----
 
 const serverLine = computed(() => `${location.host || '本机'} · ${connectionLabel.value}`)
-const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : connection.value === 'degraded' || connection.value === 'upgrade-required' ? 's-bad' : 's-warn'))
+const serverTone = computed(() => (connection.value === 'online' || connection.value === 'resyncing' ? 's-ok' : connection.value === 'degraded' || connection.value === 'upgrade-required' ? 's-bad' : 's-warn'))
 
 </script>
 

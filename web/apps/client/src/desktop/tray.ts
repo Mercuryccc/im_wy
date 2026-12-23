@@ -83,7 +83,7 @@ export function installTray(): void {
   const info = computed(() =>
     buildTrayInfo({
       name: connection.value === 'anonymous' ? '' : (meProfile.value?.display_name ?? me.value?.display_name ?? ''),
-      online: connection.value === 'online',
+      online: connection.value === 'online' || connection.value === 'resyncing',
       connectionText: connectionLabel.value,
       host: location.host || '本机',
       quiet: quietNow(new Date(now.value)),
