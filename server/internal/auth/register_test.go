@@ -149,6 +149,33 @@ func TestRegisterFlow(t *testing.T) {
 	})
 }
 
+// 工号已有另外建的账号时，没有通过的申请不能用来清零那个账号的输错次数：猜错照常累计到锁定。
+func TestRegisterTakenByAccount(t *testing.T) {
+	for _, status := range []string{"pending", "rejected"} {
+		eachStore(t, func(t *testing.T, e *env) {
+			wantStatus(t, e.register(application("IT0090")), http.StatusCreated)
+			if status == "rejected" {
+				e.seed.review(t, "IT0090", status, "不对", e.user("IT0001", "管理员"), "sysadmin", e.clock.Now())
+			}
+			e.user("IT0090", "张伟")
+			for i := range 4 {
+				try := func() *httptest.ResponseRecorder { return e.loginRec("IT0090", "Wrong", "web") }
+				if i%2 == 1 {
+					try = func() *httptest.ResponseRecorder { return e.regStatus("IT0090", "Regpass88") } // 申请时设的密码
+				}
+				err := wantErr(t, try(), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+				if err.Details["remaining_attempts"] != float64(4-i) {
+					t.Errorf("%s 第 %d 次：remaining_attempts = %v", status, i+1, err.Details["remaining_attempts"])
+				}
+			}
+			e.regStatus("IT0090", "Regpass88")
+			if code := decode[protocol.ErrorBody](t, e.loginRec("IT0090", "Wrong", "web")).Err.Code; code != protocol.CodeAuthAccountLocked {
+				t.Errorf("%s：第 5 次以后 = %s", status, code)
+			}
+		})
+	}
+}
+
 // 修改申请：待审核的提交时间不变；被退回的改后回到待审核，提交时间更新、审核记录清空；可以改工号；已通过的不能改。
 func TestRegisterUpdate(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {

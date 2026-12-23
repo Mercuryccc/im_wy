@@ -146,7 +146,7 @@
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，当场运行、不经任务队列，服务停着也能用；断裂时退出码为 1。结果也记一条运行记录（`trigger` 为 `imctl`）和一条操作日志（`actor_role` 为 `ops`，`detail` 带 `os_user`、`host`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。
-- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删；出错、按 Ctrl+C 或 SSH 断开时，已经删掉的也写一条 `ops.audit_prune`（`ok` 为 false）；每一批在一个事务里删，中断的那一批回滚，所以各条的 `deleted` 加起来就是总共删了多少（一条都没删时不写）。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
+- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删；出错、按 Ctrl+C 或 SSH 断开时，已经删掉的也写一条 `ops.audit_prune`（`ok` 为 false）；用 `nohup` 运行的不受 SSH 断开影响，会继续跑完；每一批在一个事务里删，中断的那一批回滚，所以各条的 `deleted` 加起来就是总共删了多少（一条都没删时不写）。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
 
 ### GET /api/v1/audit/chain
 
@@ -238,7 +238,7 @@
 | `audit.chain.verify` | 校验哈希链。系统管理员发起时写一条（`sysadmin`，带 IP，`detail` 为 `verify_id`、`trigger`）；每次校验结束再写一条结果（`system`，用 imctl 校验时为 `ops`），`detail` 为 `verify_id`、`trigger`、`status`、`from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，每日任务另带当天的锚点 `anchor` | 本文 |
 | `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引（用 imctl 发起时写一条，带系统账号；结束时再写一条结果） | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
-| `ops.admin_create`、`ops.admin_reset_password` | 在服务器上创建系统内置管理员、重置它的密码（`detail` 为 `os_user`、`host`，重置时另有 `revoked_devices`） | [auth.md](auth.md#内置管理员) |
+| `ops.admin_create`、`ops.admin_reset_password` | 在服务器上创建系统内置管理员、重置它的密码（`target` 为 `user:<内置管理员的用户 ID>`；`detail` 为 `os_user`、`host`，重置时另有 `revoked_devices`，创建时一起建了最上级部门、作废了注册申请的另有 `root_dept_id`、`voided_registrations`） | [auth.md](auth.md#内置管理员) |
 | `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |
 | `space.open`、`mkdir`、`add_file`、`rename`、`move`、`delete`、`restore`、`set_perm`、`set_quota` | 文件库操作 | [spaces.md](spaces.md) |
 | `space.restore_version`、`share`、`purge`、`empty_trash`、`trash_purge`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、清理到期的回收站（自动任务）、后台删除空间 | [spaces.md](spaces.md) |

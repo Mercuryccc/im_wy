@@ -161,6 +161,9 @@ func deptPaths(snap *org.Snapshot) map[string]int64 {
 
 // check 按现在的组织数据逐行校验。
 func (d *importData) check(ctx context.Context, q *db.Queries, snap *org.Snapshot) (*importPlan, error) {
+	if len(snap.LiveDepts()) == 0 { // 部门路径都从根部门往下写，没有它会导入出好几个最上级部门
+		return nil, fail(http.StatusConflict, protocol.CodeConflict, "系统里还没有最上级部门，不能导入。请先在服务器上执行 imctl admin create", nil)
+	}
 	all, err := people(ctx, q, snap, 0)
 	if err != nil {
 		return nil, err

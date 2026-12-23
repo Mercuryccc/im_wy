@@ -208,7 +208,8 @@ func (s *Service) checkApplicant(ctx context.Context, username, password, ip str
 		e, err := s.checkOtherPassword(ctx, username, want, password, wrongLogin, st.Password, ip)
 		return reg, e, err
 	}
-	// 工号已有账号：失败计数记在账号上。没有申请（管理员建的账号）时总按密码错误处理。
+	// 工号已有账号：失败计数记在账号上。申请没有通过（账号是另外建的）或没有申请时总按密码错误处理：
+	// 密码对了会清零计数，不能让申请人用自己设的密码清掉别人账号的输错次数。
 	var e *Error
 	err = s.store.InTx(ctx, func(tx Store) error {
 		lu, err := tx.LockUser(ctx, u.ID)
@@ -216,11 +217,8 @@ func (s *Service) checkApplicant(ctx context.Context, username, password, ip str
 			return err
 		}
 		want := ""
-		switch {
-		case found && reg.Status == regStatusApproved:
+		if found && reg.Status == regStatusApproved {
 			want = lu.PasswordHash
-		case found:
-			want = reg.PasswordHash
 		}
 		e, err = s.checkUserPassword(ctx, tx, lu, want, password, wrongLogin, st.Password, ip)
 		return err

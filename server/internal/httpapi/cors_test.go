@@ -40,7 +40,7 @@ func TestCrossOrigin(t *testing.T) {
 	for path, code := range map[string]int{"/api/v1/x": http.StatusOK, "/api/v1/nope": http.StatusNotFound} { // 出错的响应也要读得到
 		w := do(http.MethodPost, path, desktopOrigin)
 		h := w.Header()
-		if w.Code != code || h.Get("Access-Control-Allow-Origin") != desktopOrigin || h.Get("Access-Control-Expose-Headers") != "Content-Range" ||
+		if w.Code != code || h.Get("Access-Control-Allow-Origin") != desktopOrigin || h.Get("Access-Control-Expose-Headers") != "Content-Range, Retry-After" ||
 			h.Get("Vary") != "Origin" || h.Get("Access-Control-Allow-Credentials") != "" {
 			t.Errorf("%s = %d %v", path, w.Code, h)
 		}
