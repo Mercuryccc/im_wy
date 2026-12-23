@@ -2,7 +2,7 @@ import { ApiError } from '@im/core'
 import type { AdminMessageSettings } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../org/SettingsPage.vue'
-import { byText, click, fill, open, pageText, reset, settle, shows } from './fake'
+import { byText, click, fill, open, pageText, reset, settle, shows, typeConfirm } from './fake'
 import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -18,16 +18,7 @@ const PUT = 'PUT /admin/settings/messages'
 const saveOff = (): boolean => (byText('button', '保存设置') as HTMLButtonElement).disabled
 const keep = (what: string): Promise<void> => click(`[aria-label="${what}保留"] button`, '按期限清理')
 const inBox = (text: string): Promise<void> => click('.el-message-box button', text)
-async function typeBox(text: string): Promise<void> {
-  const input = await vi.waitFor(() => {
-    const el = document.querySelector<HTMLInputElement>('.el-message-box input')
-    if (!el) throw new Error('确认框还没出来')
-    return el
-  })
-  input.value = text
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  await inBox('保存设置')
-}
+const typeBox = (text: string): Promise<void> => typeConfirm(text, '保存设置')
 
 describe('消息与文件设置', () => {
   beforeEach(() => {
