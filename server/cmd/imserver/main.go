@@ -361,13 +361,12 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 	if cfg.MySQLAdminDSN == "" {
 		return nil
 	}
-	if err := mysql.Grant(ctx, db, app, mysql.AppGrants); err != nil {
-		return err
-	}
+	accounts := []mysql.Account{{Env: "IM_MYSQL_DSN", DSN: app, Grants: mysql.AppGrants}}
 	if cfg.MySQLAuditDSN != "" {
-		if err := mysql.Grant(ctx, db, cfg.MySQLAuditDSN, mysql.AuditGrants); err != nil {
-			return err
-		}
+		accounts = append(accounts, mysql.Account{Env: "IM_MYSQL_AUDIT_DSN", DSN: cfg.MySQLAuditDSN, Grants: mysql.AuditGrants})
+	}
+	if err := mysql.Restrict(ctx, db, accounts...); err != nil {
+		return err
 	}
 	conn, err := mysql.Open(ctx, app)
 	if err != nil {
