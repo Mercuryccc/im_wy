@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -59,7 +60,7 @@ func TestRegisterNoDepartments(t *testing.T) {
 
 func TestRegisterValidation(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {
-		bad := protocol.AuthRegisterRequest{Name: strings.Repeat("名", 33), Title: strings.Repeat("职", 33), Username: strings.Repeat("x", 65),
+		bad := protocol.AuthRegisterRequest{Name: strings.Repeat("名", 33), Title: strings.Repeat("职", 33), Username: strings.Repeat("x", 33),
 			Phone: "1380000123", Note: strings.Repeat("说", 201), Platform: "mac"}
 		err := wantErr(t, e.register(bad), http.StatusBadRequest, protocol.CodeInvalidRequest)
 		want := map[string]any{"name": "too_long", "dept_id": "required", "title": "too_long", "username": "too_long",
@@ -73,6 +74,12 @@ func TestRegisterValidation(t *testing.T) {
 		err = wantErr(t, e.register(protocol.AuthRegisterRequest{Name: "  "}), http.StatusBadRequest, protocol.CodeInvalidRequest)
 		if f := err.Details["fields"].(map[string]any); f["name"] != "required" || f["username"] != "required" || f["phone"] != "required" {
 			t.Errorf("fields = %v", f)
+		}
+		for _, no := range []string{"张三", "ＩＴ００１２", " IT0012", "IT 0012", "IT0012。"} {
+			err = wantErr(t, e.register(application(no)), http.StatusBadRequest, protocol.CodeInvalidRequest)
+			if f := err.Details["fields"].(map[string]any); f["username"] != "invalid" {
+				t.Errorf("工号 %q：%v", no, f)
+			}
 		}
 
 		app := application("IT0090")
@@ -142,6 +149,33 @@ func TestRegisterFlow(t *testing.T) {
 	})
 }
 
+// 工号已有另外建的账号时，没有通过的申请不能用来清零那个账号的输错次数：猜错照常累计到锁定。
+func TestRegisterTakenByAccount(t *testing.T) {
+	for _, status := range []string{"pending", "rejected"} {
+		eachStore(t, func(t *testing.T, e *env) {
+			wantStatus(t, e.register(application("IT0090")), http.StatusCreated)
+			if status == "rejected" {
+				e.seed.review(t, "IT0090", status, "不对", e.user("IT0001", "管理员"), "sysadmin", e.clock.Now())
+			}
+			e.user("IT0090", "张伟")
+			for i := range 4 {
+				try := func() *httptest.ResponseRecorder { return e.loginRec("IT0090", "Wrong", "web") }
+				if i%2 == 1 {
+					try = func() *httptest.ResponseRecorder { return e.regStatus("IT0090", "Regpass88") } // 申请时设的密码
+				}
+				err := wantErr(t, try(), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+				if err.Details["remaining_attempts"] != float64(4-i) {
+					t.Errorf("%s 第 %d 次：remaining_attempts = %v", status, i+1, err.Details["remaining_attempts"])
+				}
+			}
+			e.regStatus("IT0090", "Regpass88")
+			if code := decode[protocol.ErrorBody](t, e.loginRec("IT0090", "Wrong", "web")).Err.Code; code != protocol.CodeAuthAccountLocked {
+				t.Errorf("%s：第 5 次以后 = %s", status, code)
+			}
+		})
+	}
+}
+
 // 修改申请：待审核的提交时间不变；被退回的改后回到待审核，提交时间更新、审核记录清空；可以改工号；已通过的不能改。
 func TestRegisterUpdate(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {
@@ -204,4 +238,36 @@ func TestRegisterUpdate(t *testing.T) {
 		wantErr(t, update("IT0095", "Newreg99", app), http.StatusConflict, protocol.CodeAuthAlreadyApproved)
 		wantStatus(t, e.loginRec("IT0095", "Newreg99", "web"), http.StatusOK)
 	})
+}
+
+// 申请人修改时管理员正好通过：修改要等审核的事务结束，然后告诉他已通过，不把申请改回审核中。
+func TestRegisterUpdateWhileApproving(t *testing.T) {
+	e := newMySQLEnv(t)
+	wantStatus(t, e.register(application("IT0090")), http.StatusCreated)
+	tx, err := e.svc.store.(*MySQLStore).db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("UPDATE registrations SET status = 'approved'"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.RegisterUpdate(context.Background(), protocol.AuthRegisterUpdateRequest{Username: "IT0090", Password: "Regpass88",
+			Application: application("IT0090")}, "192.0.2.7")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("没有等审核结束：%v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var ae *Error
+	if err := <-done; !errors.As(err, &ae) || ae.Body.Code != protocol.CodeAuthAlreadyApproved {
+		t.Errorf("err = %v", err)
+	}
 }

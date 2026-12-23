@@ -32,3 +32,7 @@ DELETE FROM space_acl WHERE space_id = ?;
 
 -- name: DeleteSpace :exec
 DELETE FROM spaces WHERE id = ?;
+
+-- name: SpaceEntryCount :one
+-- 空间里的目录项数，含回收站里的。
+SELECT COUNT(*) FROM space_entries WHERE space_id = ?;

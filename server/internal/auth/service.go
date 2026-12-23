@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
 
@@ -157,7 +158,8 @@ func (s *Service) accountLocked(p protocol.AdminPasswordPolicy, until, now time.
 }
 
 // checkUserPassword 在事务 tx 里校验有账号的工号的密码，失败计数记在 users 表。
-// 返回 nil 表示密码正确（计数已清零，调用方继续在同一事务里写）；返回 *Error 时调用方应提交事务（计数要留下）再把错误返回给客户端。
+// 返回 nil 表示密码正确（计数已清零，调用方继续在同一事务里写）；返回 *Error 时调用方应提交事务（计数要留下），
+// 提交后调 recordLocked，再把错误返回给客户端。
 // u 必须是 tx.LockUser 刚读出的。want 为空时总按密码错误处理（例如有账号但没有注册申请时查申请进度）。
 func (s *Service) checkUserPassword(ctx context.Context, tx Store, u User, want, password string, k wrongKind,
 	p protocol.AdminPasswordPolicy, ip string) (*Error, error) {
@@ -174,7 +176,7 @@ func (s *Service) checkUserPassword(ctx context.Context, tx Store, u User, want,
 	}
 	if ok {
 		if u.FailedCount != 0 || !u.LockedUntil.IsZero() {
-			if err := tx.SetUserFailures(ctx, u.ID, 0, time.Time{}, now); err != nil {
+			if err := tx.SetUserFailures(ctx, u.ID, 0, time.Time{}, ip, now); err != nil {
 				return nil, err
 			}
 		}
@@ -185,13 +187,13 @@ func (s *Service) checkUserPassword(ctx context.Context, tx Store, u User, want,
 	if count >= p.LockThreshold {
 		until = now.Add(time.Duration(p.LockDuration) * time.Second)
 	}
-	if err := tx.SetUserFailures(ctx, u.ID, count, until, now); err != nil {
+	if err := tx.SetUserFailures(ctx, u.ID, count, until, ip, now); err != nil {
 		return nil, err
 	}
 	if !until.IsZero() {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.locked", ActorID: u.ID, Target: u.Username, IP: ip,
-			Detail: map[string]any{"locked_until": until}})
-		return s.accountLocked(p, until, now), nil
+		e := s.accountLocked(p, until, now)
+		e.lockedUntil = until
+		return e, nil
 	}
 	return s.wrongPassword(k, p, count), nil
 }
@@ -220,8 +222,7 @@ func (s *Service) checkOtherPassword(ctx context.Context, username, want, passwo
 		return nil, err
 	}
 	if !until.IsZero() {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.locked", Target: username, IP: ip,
-			Detail: map[string]any{"locked_until": until}})
+		s.recordUnknown(ctx, "auth.locked", username, ip, "连续输错密码，已锁定", map[string]any{"username": username, "locked_until": until})
 		return s.accountLocked(p, until, now), nil
 	}
 	return s.wrongPassword(k, p, count), nil
@@ -234,6 +235,7 @@ type kicked struct {
 	userID   int64
 	deviceID string
 	reason   string
+	platform string
 	class    string // 只在 same_platform_login 时用，决定提示语里的“Windows 电脑”“浏览器”“手机”
 }
 
@@ -266,12 +268,20 @@ func kickMsg(reason, class string) string {
 func (s *Service) notifyKicked(ctx context.Context, list []kicked, ip string) {
 	for _, k := range list {
 		s.notifier.Kick(k.deviceID, k.reason, kickMsg(k.reason, k.class))
-		action := "auth.kicked"
-		if k.reason == protocol.WSKickSelfLogout {
-			action = "auth.device_logout"
+	}
+	var u User
+	for _, k := range list {
+		if u.ID != k.userID {
+			u = s.person(ctx, k.userID)
 		}
-		s.audit.Record(ctx, AuditEntry{Action: action, ActorID: k.userID, Target: k.deviceID, IP: ip,
-			Detail: map[string]any{"reason": k.reason}})
+		action, what := "auth.kicked", "的"+PlatformLabels[k.platform]+"终端被挤下线"
+		switch k.reason {
+		case protocol.WSKickSelfLogout:
+			action, what = "auth.device_logout", "让自己的"+PlatformLabels[k.platform]+"终端下线"
+		case protocol.WSKickPasswordChanged:
+			what = "修改密码后，" + PlatformLabels[k.platform] + "终端下线"
+		}
+		s.record(ctx, action, u, ip, what, map[string]any{"reason": k.reason, "platform": k.platform, "device_id": k.deviceID})
 	}
 }
 
@@ -293,31 +303,72 @@ func (s *Service) revokeActive(ctx context.Context, tx Store, userID int64, reas
 		}
 		if !seen[a.DeviceID] {
 			seen[a.DeviceID] = true
-			out = append(out, kicked{userID: userID, deviceID: a.DeviceID, reason: reason, class: deviceClass(a.Platform)})
+			out = append(out, kicked{userID: userID, deviceID: a.DeviceID, reason: reason, platform: a.Platform, class: deviceClass(a.Platform)})
 		}
 	}
 	return out, nil
 }
 
-// ForceLogoutUser 让账号的全部终端下线：令牌立即失效，在线的终端收到 kicked（reason 见 protocol.WSKick*）。
-// 供「管理后台与审计 · 管理后台接口」的强制下线、重置密码、停用账号调用；操作日志由调用方按管理员操作写。
-func (s *Service) ForceLogoutUser(ctx context.Context, userID int64, reason string) error {
-	var list []kicked
-	err := s.store.InTx(ctx, func(tx Store) error {
-		var err error
-		list, err = s.revokeActive(ctx, tx, userID, reason, func(ActiveSession) bool { return true })
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	for _, k := range list {
-		s.notifier.Kick(k.deviceID, k.reason, kickMsg(k.reason, k.class))
-	}
-	return nil
+// ForcedLogout 是 ForceLogout 做的一次下线。
+type ForcedLogout struct {
+	Devices []string // 下线了的终端
+
+	s     *Service
+	list  []kicked
+	certs Certs // 吊销过证书时不为 nil
 }
 
-// ForceLogoutDevice 让一个终端下线，用法同 ForceLogoutUser；终端不存在或已不在登录状态时什么都不做，返回 false。
+// Done 在事务提交后调用：新的吊销列表尽快推给其他终端；kick 为 true 时下线的在线终端收到 kicked 并断开
+// （远程擦除由调用方推 device_wipe，传 false）。
+func (f *ForcedLogout) Done(kick bool) {
+	if f.certs != nil {
+		f.certs.CertsRevoked()
+	}
+	for _, k := range f.list {
+		if kick {
+			f.s.notifier.Kick(k.deviceID, k.reason, kickMsg(k.reason, k.class))
+		}
+	}
+}
+
+// ForceLogout 在调用方的事务 q 里让账号的全部终端（deviceID 不为空时只有这一个）下线：吊销令牌，并吊销设备证书，
+// 含现在没有登录的终端的。reason 见 protocol.WSKick*。供管理后台停用账号、重置密码、远程擦除调用，
+// 和那些操作在同一个事务里；提交后要调用 Done。操作日志由调用方按管理员操作写。
+func (s *Service) ForceLogout(ctx context.Context, q *db.Queries, userID int64, deviceID, reason string) (*ForcedLogout, error) {
+	st, ok := s.store.(*MySQLStore)
+	if !ok {
+		return nil, errors.New("ForceLogout 只能用 MySQLStore")
+	}
+	f := &ForcedLogout{s: s, Devices: []string{}}
+	var err error
+	// 证书在下面按账号一次吊销，这里的 Store 不带证书模块。
+	f.list, err = s.revokeActive(ctx, &MySQLStore{q: q}, userID, reason, func(a ActiveSession) bool {
+		return deviceID == "" || a.DeviceID == deviceID
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range f.list {
+		f.Devices = append(f.Devices, k.deviceID)
+	}
+	if r, ok := certRevokeReason(reason); ok && st.certs != nil {
+		now := s.now()
+		revoked, err := st.certs.RevokeUserCerts(ctx, q, userID, deviceID, now, r)
+		if err != nil {
+			return nil, fmt.Errorf("吊销设备证书：%w", err)
+		}
+		if revoked {
+			f.certs = st.certs
+			if err := st.certs.BumpCRL(ctx, q, now); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return f, nil
+}
+
+// ForceLogoutDevice 让一个终端下线：令牌立即失效，在线时收到 kicked（reason 见 protocol.WSKick*）。
+// 供管理后台的强制下线调用；终端不存在或已不在登录状态时什么都不做，返回 false。
 func (s *Service) ForceLogoutDevice(ctx context.Context, deviceID, reason string) (bool, error) {
 	var list []kicked
 	err := s.store.InTx(ctx, func(tx Store) error {

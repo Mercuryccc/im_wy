@@ -71,7 +71,7 @@ func (s *Service) Quotas(ctx context.Context, userID int64, req protocol.SpaceQu
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.ensure(ctx, protocol.SpaceKindDept, snap.LiveDepts(), deptQuota); err != nil {
+	if _, err := s.ensure(ctx, protocol.SpaceKindDept, snap.LiveDepts()); err != nil {
 		return nil, err
 	}
 	rows, err := s.q.AllSpaces(ctx)
@@ -105,13 +105,14 @@ func (s *Service) SetQuota(ctx context.Context, a Actor, spaceID, quota int64) (
 		return nil, err
 	}
 	err = s.write(ctx, a, spaceID, func(c *change) error {
+		c.role = protocol.AuditActorSysadmin
 		if quota < 0 {
 			return invalid("quota_bytes", "negative")
 		}
 		if err := c.q.SetSpaceQuota(ctx, db.SetSpaceQuotaParams{QuotaBytes: quota, ID: spaceID}); err != nil {
 			return err
 		}
-		c.record("space.set_quota", spaceID, map[string]any{"from_bytes": c.sp.QuotaBytes, "to_bytes": quota})
+		c.record("space.set_quota", 0, "修改容量", map[string]any{"from_bytes": c.sp.QuotaBytes, "to_bytes": quota})
 		c.sp.QuotaBytes = quota
 		v := c.sp.view(c.v.snap, "")
 		out = &v
@@ -126,6 +127,7 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 		return err
 	}
 	return s.write(ctx, a, spaceID, func(c *change) error {
+		c.role = protocol.AuditActorSysadmin
 		state := c.sp.state(c.v.snap)
 		if state == protocol.SpaceStateActive {
 			return fail(http.StatusConflict, protocol.CodeConflict, "空间还在正常使用，不能删除", map[string]any{"state": state})
@@ -139,12 +141,30 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 			return err
 		}
 		// 文件记录和版本要靠目录项找，先删；目录项最后删
+		_, shareErr := c.q.DeleteSharesInSpace(ctx, spaceID)
 		if err := errors.Join(c.q.DeleteFilesOfSpace(ctx, spaceID), c.q.DeleteVersionsOfSpace(ctx, spaceID), c.q.DeleteEntriesOfSpace(ctx, spaceID),
-			c.q.DeleteSharesInSpace(ctx, spaceID), c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID), s.onChange(ctx, c.q, entries)); err != nil {
+			shareErr, c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID), s.onChange(ctx, c.q, entries)); err != nil {
 			return err
 		}
-		c.record("space.delete_space", spaceID, map[string]any{"kind": c.sp.Kind, "name": c.sp.name(c.v.snap), "state": state, "files": files,
+		c.record("space.delete_space", 0, "删除整个空间", map[string]any{"kind": c.sp.Kind, "name": c.sp.name(c.v.snap), "state": state, "files": files,
 			"freed_bytes": c.sp.UsedBytes})
 		return c.notifyAll(ctx) // 群解散后的原群主
 	})
+}
+
+// RemoveDept 在删除部门的事务 q 里删掉空的部门空间；空间里还有目录项（含回收站）时什么都不做，返回个数。没有建过空间时为 0。
+func (s *Service) RemoveDept(ctx context.Context, q *db.Queries, deptID int64) (int, error) {
+	rows, err := q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: protocol.SpaceKindDept, Refs: []int64{deptID}})
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	id := rows[0].ID
+	if _, err := q.LockSpace(ctx, id); err != nil {
+		return 0, err
+	}
+	n, err := q.SpaceEntryCount(ctx, id)
+	if err != nil || n > 0 {
+		return int(n), err
+	}
+	return 0, errors.Join(q.DeleteACLOfSpace(ctx, id), q.DeleteSpace(ctx, id))
 }

@@ -13,6 +13,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // Limiter 是 Redis 令牌桶（kv.Limiter 实现）。
@@ -47,8 +48,10 @@ type Config struct {
 	OnText func(ctx context.Context, q *db.Queries, blob BlobID) error
 	// Office 把 Office 文件转成 PDF；不设时不转换，Office 文件不能预览。im-server 里只用来判断要不要排任务。
 	Office Converter
-	Now    func() time.Time
-	Log    *slog.Logger
+	// Settings 是后台的消息与文件设置（文件策略）；不设时用默认值。
+	Settings settings.Messages
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 // Service 是文件模块的业务逻辑。
@@ -66,6 +69,8 @@ type Service struct {
 	office  Converter
 	now     func() time.Time
 
+	settings settings.Messages
+
 	pdfCmd     []string // 抽 PDF 正文的子进程，见 text.go
 	pdfTimeout time.Duration
 	log        *slog.Logger
@@ -75,6 +80,9 @@ type Service struct {
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
 		onText: cfg.OnText, office: cfg.Office, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout}
+	if s.settings = cfg.Settings; s.settings == nil {
+		s.settings = settings.Static(settings.DefaultMessages())
+	}
 	if s.now == nil {
 		s.now = time.Now
 	}
@@ -93,8 +101,14 @@ func (s *Service) SetSpaces(sp Spaces) { s.spaces = sp }
 // SetNotices 接上公告，启动时调用一次。没接上时不能上传公告附件。
 func (s *Service) SetNotices(n Notices) { s.notices = n }
 
-// Policy 返回当前的文件策略。后台的“消息与文件设置”（「管理后台与审计 · 管理后台接口」）接上前是默认策略。
-func (s *Service) Policy(context.Context) (Policy, error) { return DefaultPolicy(), nil }
+// Policy 返回当前的文件策略，来自后台的“消息与文件设置”。
+func (s *Service) Policy(ctx context.Context) (Policy, error) {
+	st, err := s.settings.MessageSettings(ctx)
+	if err != nil {
+		return Policy{}, err
+	}
+	return Policy{MaxFileSize: st.MaxFileSize, TypeRule: st.TypeRule, Extensions: st.Extensions}, nil
+}
 
 // Error 是业务错误：HTTP 状态和错误体。
 type Error struct {

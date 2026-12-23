@@ -15,7 +15,7 @@ const (
 	CodeAdminBuiltinAccount       = "builtin_account"       // 403 系统内置管理员不能禁用、不能在后台重置密码，工号、部门和系统管理员角色不能改
 	CodeAdminLastSysadmin         = "last_sysadmin"         // 409 至少要保留一名账号正常的系统管理员
 	CodeAdminDeptNotEmpty         = "dept_not_empty"        // 409 部门里还有人、下级部门或被引用；details 见 AdminDeptNotEmptyDetails
-	CodeAdminRegistrationReviewed = "registration_reviewed" // 409 注册申请已被处理过（已通过或已退回）
+	CodeAdminRegistrationReviewed = "registration_reviewed" // 409 注册申请已被处理过（已通过或已退回），或申请人刚改过内容
 	CodeAdminImportBadFile        = "import_bad_file"       // 400 导入文件不是本系统的模板、不是 xlsx、超过大小或行数；details.reason
 	CodeAdminImportExpired        = "import_expired"        // 410 校验结果已过期或已导入，需要重新上传
 	CodeAdminPasswordsUnavailable = "passwords_unavailable" // 410 初始密码清单已下载过或已过期
@@ -176,6 +176,8 @@ type AdminUserDisableResponse struct {
 	TransferredGroups int `json:"transferred_groups"`
 	// UntransferredGroups 是群里没有其他可用成员、没有转让的群数。
 	UntransferredGroups int `json:"untransferred_groups"`
+	// Incomplete 为 true 表示账号已经禁用，但转让群主或删除文件夹共享时出错、没有做完；再禁用一次会接着做。
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // AdminPasswordResetResponse 是 POST /api/v1/admin/users/{user_id}/reset-password 的响应。
@@ -217,6 +219,8 @@ type AdminUserBatchResult struct {
 	Err *Error `json:"err,omitempty"`
 	// InitialPassword 是重置后的初始密码，只在 reset_password 成功时出现一次。
 	InitialPassword string `json:"initial_password,omitempty"`
+	// Incomplete 只用于 disable：为 true 时账号已经禁用，但转让群主或删除共享没有做完，再禁用一次会接着做。
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // AdminUserBatchResponse 是批量操作的响应，顺序同 user_ids。
@@ -524,6 +528,8 @@ type AdminImport struct {
 type AdminRegistration struct {
 	// ID 是申请 ID。
 	ID int64 `json:"id"`
+	// Version 是申请内容的版本，申请人每改一次加 1；通过、退回时原样带回。
+	Version int `json:"version"`
 	// Status 是状态：pending、approved、rejected。
 	Status string `json:"status"`
 	// Name 是姓名。
@@ -576,8 +582,16 @@ type AdminRegistrationListResponse struct {
 	PendingCount int `json:"pending_count"`
 }
 
+// AdminRegistrationApproveRequest 是 POST /api/v1/admin/registrations/{reg_id}/approve 的请求。
+type AdminRegistrationApproveRequest struct {
+	// Version 是管理员看到的申请版本；和现在的不一致时返回 registration_reviewed。
+	Version int `json:"version"`
+}
+
 // AdminRegistrationRejectRequest 是 POST /api/v1/admin/registrations/{reg_id}/reject 的请求。
 type AdminRegistrationRejectRequest struct {
+	// Version 同 AdminRegistrationApproveRequest。
+	Version int `json:"version"`
 	// Reason 是退回原因，最多 200 字，可空；申请人查询进度和登录时能看到。
 	Reason string `json:"reason,omitempty"`
 }

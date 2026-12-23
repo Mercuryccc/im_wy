@@ -170,8 +170,12 @@ func TestAdminRegistrations(t *testing.T) {
 	}
 	apiErr(t, adminDo(t, srv, sys, http.MethodGet, regs+"?status=bogus", nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
 
-	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7003/approve", nil), http.StatusNotFound, protocol.CodeNotFound)
-	ok := adminWant[protocol.AdminRegistration](t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/approve", nil), http.StatusOK)
+	v1 := protocol.AdminRegistrationApproveRequest{Version: 1} // 退回的请求也用它，字段相同
+	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/approve", nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/reject", protocol.AdminRegistrationRejectRequest{Version: 2}), http.StatusConflict,
+		protocol.CodeAdminRegistrationReviewed) // 申请人改过，版本不一致
+	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7003/approve", v1), http.StatusNotFound, protocol.CodeNotFound)
+	ok := adminWant[protocol.AdminRegistration](t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/approve", v1), http.StatusOK)
 	if ok.Status != protocol.AuthRegStatusApproved || ok.UserID == 0 || ok.Reviewer == nil || ok.Reviewer.ID != 21 || ok.ReviewedAt == nil {
 		t.Fatalf("approved = %+v", ok)
 	}
@@ -183,13 +187,13 @@ func TestAdminRegistrations(t *testing.T) {
 	if u.Source != protocol.AdminSourceRegister || u.Depts[0].DeptID != 33 || u.Depts[0].Title != "网络工程师" || u.Phone != "13800000041" || u.DisplayName != "孙悦" {
 		t.Fatalf("approved user = %+v", u)
 	}
-	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/approve", nil), http.StatusConflict, protocol.CodeAdminRegistrationReviewed)
-	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/reject", nil), http.StatusConflict, protocol.CodeAdminRegistrationReviewed)
+	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/approve", v1), http.StatusConflict, protocol.CodeAdminRegistrationReviewed)
+	apiErr(t, adminDo(t, srv, dept, http.MethodPost, regs+"/7002/reject", v1), http.StatusConflict, protocol.CodeAdminRegistrationReviewed)
 
 	apiErr(t, adminDo(t, srv, sys, http.MethodPost, regs+"/7003/reject",
-		protocol.AdminRegistrationRejectRequest{Reason: strings.Repeat("长", 201)}), http.StatusBadRequest, protocol.CodeInvalidRequest)
+		protocol.AdminRegistrationRejectRequest{Version: 1, Reason: strings.Repeat("长", 201)}), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	rj := adminWant[protocol.AdminRegistration](t, adminDo(t, srv, sys, http.MethodPost, regs+"/7003/reject",
-		protocol.AdminRegistrationRejectRequest{Reason: "保卫处没有这个岗位"}), http.StatusOK)
+		protocol.AdminRegistrationRejectRequest{Version: 1, Reason: "保卫处没有这个岗位"}), http.StatusOK)
 	if rj.Status != protocol.AuthRegStatusRejected || rj.RejectReason != "保卫处没有这个岗位" {
 		t.Fatalf("rejected = %+v", rj)
 	}
@@ -208,7 +212,7 @@ func TestAdminRegistrations(t *testing.T) {
 		s.users[17].username = "BW0052"
 		s.byName["BW0052"] = s.users[17]
 	})
-	apiErr(t, adminDo(t, srv, sys, http.MethodPost, regs+"/7003/approve", nil), http.StatusConflict, protocol.CodeAuthUsernameTaken)
+	apiErr(t, adminDo(t, srv, sys, http.MethodPost, regs+"/7003/approve", v1), http.StatusConflict, protocol.CodeAuthUsernameTaken)
 
 	if n := len(adminLogs(s, "admin.registration.approve")); n != 2 { // 含 1 条示例日志
 		t.Fatalf("approve logs x%d", n)

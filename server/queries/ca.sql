@@ -75,3 +75,15 @@ FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
 WHERE c.type = 'group' AND m.status = 'active' AND m.conv_id IN (sqlc.slice('conv_ids'))
 ORDER BY m.conv_id, m.user_id;
+
+-- name: RevokeUserCerts :execrows
+-- 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
+UPDATE device_certs
+SET revoked_at = sqlc.arg(revoked_at), revoke_reason = sqlc.arg(revoke_reason)
+WHERE user_id = sqlc.arg(user_id) AND (sqlc.arg(device_id) = '' OR device_id = sqlc.arg(device_id))
+  AND revoked_at IS NULL AND not_after > sqlc.arg(not_after);
+
+-- name: ClearUserDeviceCerts :exec
+UPDATE devices
+SET cert_serial = NULL, cert_expires_at = NULL, updated_at = sqlc.arg(updated_at)
+WHERE user_id = sqlc.arg(user_id) AND (sqlc.arg(device_id) = '' OR id = sqlc.arg(device_id)) AND cert_serial IS NOT NULL;

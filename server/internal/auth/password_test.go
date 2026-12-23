@@ -144,3 +144,21 @@ func TestMemoryAttempts(t *testing.T) {
 		t.Errorf("Reset 后 n = %d", n)
 	}
 }
+
+// 初始密码满足任何一种可设的密码策略，长度不少于 12 位，每次都不同。
+func TestInitialPassword(t *testing.T) {
+	p := protocol.AdminPasswordPolicy{MinLength: 8, MinCharClasses: 4, Rules: []string{protocol.AuthPwRuleUpperLower,
+		protocol.AuthPwRuleDigit, protocol.AuthPwRuleCharClasses, protocol.AuthPwRuleNotUsername}}
+	seen := map[string]bool{}
+	for range 200 {
+		pw := InitialPassword(p)
+		if f := failedRules(p, "A1", pw); len(pw) != 12 || len(f) > 0 || seen[pw] {
+			t.Fatalf("%q：不满足 %v", pw, f)
+		}
+		seen[pw] = true
+	}
+	p.MinLength = 32
+	if pw := InitialPassword(p); len(pw) != 32 {
+		t.Errorf("策略要求 32 位，得到 %d 位", len(pw))
+	}
+}

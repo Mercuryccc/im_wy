@@ -105,7 +105,8 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 		res.Summary += fmt.Sprintf("；%d 个索引差得太多，请在服务器上执行 imctl search reindex", reindex)
 	}
 	if repaired > 0 || reindex > 0 {
-		s.audit.Record(ctx, auth.AuditEntry{Action: "search.reconcile.run", Detail: map[string]any{"repaired": repaired, "reindex_needed": reindex}})
+		s.Auditor.Record(ctx, auth.AuditEntry{Action: "search.reconcile.run", Role: protocol.AuditActorSystem, Summary: res.Summary,
+			Detail: map[string]any{"repaired": repaired, "reindex_needed": reindex}})
 	}
 	return res, nil
 }

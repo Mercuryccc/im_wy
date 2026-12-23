@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ type memState struct {
 	users    map[int64]User
 	roles    map[int64][]Role
 	devices  map[string]Device
+	wiped    map[string]time.Time  // 远程擦除的送达时间
 	sessions map[string]memSession // key: string(id)
 	regs     map[int64]Registration
 	nextUser int64
@@ -33,7 +35,7 @@ type memSession struct {
 }
 
 func newMemStore() *memStore {
-	return &memStore{st: memState{users: map[int64]User{}, roles: map[int64][]Role{}, devices: map[string]Device{},
+	return &memStore{st: memState{users: map[int64]User{}, roles: map[int64][]Role{}, devices: map[string]Device{}, wiped: map[string]time.Time{},
 		sessions: map[string]memSession{}, regs: map[int64]Registration{}, nextUser: 100, nextReg: 1}}
 }
 
@@ -51,6 +53,7 @@ func (s memState) clone() memState {
 	for k, v := range s.devices {
 		c.devices[k] = v
 	}
+	c.wiped = maps.Clone(s.wiped)
 	c.sessions = map[string]memSession{}
 	for k, v := range s.sessions {
 		c.sessions[k] = v
@@ -112,7 +115,7 @@ func (m *memStore) updateUser(id int64, fn func(*User)) error {
 	return nil
 }
 
-func (m *memStore) SetUserFailures(_ context.Context, id int64, count int, lockedUntil, _ time.Time) error {
+func (m *memStore) SetUserFailures(_ context.Context, id int64, count int, lockedUntil time.Time, _ string, _ time.Time) error {
 	return m.updateUser(id, func(u *User) { u.FailedCount, u.LockedUntil = count, lockedUntil })
 }
 
@@ -177,6 +180,15 @@ func (m *memStore) SetDeviceConnected(_ context.Context, id, clientVersion, ip s
 	}
 	d.ClientVersion, d.IP, d.LastSeenAt = clientVersion, ip, &at
 	m.st.devices[id] = d
+	return nil
+}
+
+func (m *memStore) SetWipeDelivered(_ context.Context, id string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.st.wiped[id]; !ok && m.st.devices[id].WipePending {
+		m.st.wiped[id] = at
+	}
 	return nil
 }
 
@@ -302,6 +314,16 @@ func (m *memStore) CreateRegistration(_ context.Context, r Registration) error {
 	m.st.nextReg++
 	m.st.regs[r.ID] = r
 	return nil
+}
+
+func (m *memStore) LockRegistration(_ context.Context, id int64) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.st.regs[id]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return r.Status, nil
 }
 
 func (m *memStore) UpdateRegistration(_ context.Context, r Registration) error {

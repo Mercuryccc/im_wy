@@ -56,6 +56,10 @@ func (s *Service) AddMembers(ctx context.Context, userID, convID int64, req prot
 	if len(bad) > 0 {
 		return nil, fail(http.StatusNotFound, protocol.CodeNotFound, "有成员不存在、已停用或你看不到", map[string]any{"user_ids": bad})
 	}
+	st, err := s.settings.MessageSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
 	msgs, err := s.store.InGroupTx(ctx, conv.ID, s.stamp, func(t *GroupTx) error {
 		members, err := t.Members()
@@ -66,9 +70,9 @@ func (s *Service) AddMembers(ctx context.Context, userID, convID int64, req prot
 		if len(add) == 0 {
 			return nil
 		}
-		if len(members)+len(add) > s.groupMax {
+		if len(members)+len(add) > st.GroupMaxMembers {
 			return fail(http.StatusConflict, protocol.CodeConvGroupFull, "群人数已达上限",
-				map[string]any{"max_members": s.groupMax, "member_count": len(members)})
+				map[string]any{"max_members": st.GroupMaxMembers, "member_count": len(members)})
 		}
 		ev, err := systemMsg(now, protocol.SystemContent{Event: protocol.SysEventMembersAdded, ActorID: userID, UserIDs: add})
 		if err != nil {

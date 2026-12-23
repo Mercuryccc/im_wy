@@ -46,9 +46,15 @@ func (s *MySQLStore) Load(ctx context.Context) (*Data, error) {
 		return nil, fmt.Errorf("开始事务：%w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
+	d, err := load(ctx, s.q.WithTx(tx))
+	if err != nil {
+		return nil, err
+	}
+	return d, tx.Commit()
+}
 
-	d := &Data{}
+func load(ctx context.Context, q *db.Queries) (d *Data, err error) {
+	d = &Data{}
 	if d.State, err = state(ctx, q); err != nil {
 		return nil, err
 	}
@@ -61,7 +67,7 @@ func (s *MySQLStore) Load(ctx context.Context) (*Data, error) {
 	if d.Rules, err = loadRules(ctx, q); err != nil {
 		return nil, err
 	}
-	return d, tx.Commit()
+	return d, nil
 }
 
 func loadDepts(ctx context.Context, q *db.Queries) ([]Dept, error) {
@@ -118,6 +124,17 @@ type ruleScope struct {
 	UserIDs []int64 `json:"user_ids"`
 }
 
+// Encode 换算出 visibility_rules 的 subject 和 scope 两列；部门隔离没有 scope。
+func (r Rule) Encode() (subject, scope json.RawMessage) {
+	if r.Kind == RuleDeptIsolation {
+		subject, _ = json.Marshal(r.DeptIDs)
+		return subject, nil
+	}
+	subject, _ = json.Marshal(r.HiddenUserIDs)
+	scope, _ = json.Marshal(ruleScope{DeptIDs: append([]int64{}, r.VisibleDeptIDs...), UserIDs: append([]int64{}, r.VisibleUserIDs...)})
+	return subject, scope
+}
+
 func loadRules(ctx context.Context, q *db.Queries) ([]Rule, error) {
 	rows, err := q.ListVisibilityRules(ctx)
 	if err != nil {
@@ -125,7 +142,7 @@ func loadRules(ctx context.Context, q *db.Queries) ([]Rule, error) {
 	}
 	out := make([]Rule, 0, len(rows))
 	for _, r := range rows {
-		rule := Rule{ID: r.ID, Kind: r.Kind, Enabled: r.Enabled}
+		rule := Rule{ID: r.ID, Kind: r.Kind, Enabled: r.Enabled, UpdatedAt: r.UpdatedAt}
 		var subject []int64
 		if err := json.Unmarshal(r.Subject, &subject); err != nil {
 			return nil, fmt.Errorf("可见性规则 %d 的 subject 格式不对：%w", r.ID, err)
@@ -162,6 +179,9 @@ func (s *MySQLStore) UpdateProfile(ctx context.Context, userID int64, signature,
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 
+	if err := q.LockOrgState(ctx); err != nil { // 先锁序号再锁人员行，与管理后台的写事务顺序一致
+		return fmt.Errorf("锁组织变更序号：%w", err)
+	}
 	cur, err := q.LockUserProfile(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -195,6 +215,9 @@ func (s *MySQLStore) SetAvatar(ctx context.Context, userID, fileID int64, now ti
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 
+	if err := q.LockOrgState(ctx); err != nil {
+		return 0, 0, fmt.Errorf("锁组织变更序号：%w", err)
+	}
 	cur, err := q.LockUserAvatar(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, ErrNotFound

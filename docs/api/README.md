@@ -54,6 +54,7 @@
 
 | 用途 | 地址 |
 | --- | --- |
+| 网页 | `https://<服务器>/`（聊天）、`/login`、`/download`、`/admin/`（管理后台），见下面「网页」 |
 | REST 接口 | `https://<服务器>/api/v1/...`，例如 `https://im.local/api/v1/auth/login` |
 | WebSocket | `wss://<服务器>/ws` |
 | 开放接口 | `https://<服务器>/open/v1/...`，见 [open.md](open.md) |
@@ -63,6 +64,20 @@
 | 开发环境 | `http://127.0.0.1:8080`（`make dev`），WebSocket 为 `ws://127.0.0.1:8080/ws` |
 | 健康检查 | `GET /healthz`：进程存活即返回 200 `{"status":"ok","version":"..."}`；`GET /readyz`：MySQL、Redis、RabbitMQ 都可用时 200，否则 503（不检查 Elasticsearch），见 [http/monitor.md](http/monitor.md) |
 | 运维接口 | `/api/v1/ops/*`：只经宿主机 Unix 套接字加令牌访问，供 imctl 回写集群状态和备份结果，443 端口上返回 404，见 [http/monitor.md](http/monitor.md#运维接口) |
+
+### 网页
+
+- 网页由 im-server 自己提供，和接口同源，前面不另设反向代理。环境变量 `IM_WEB_DIR` 指向网页目录，下面的 `client`、`admin` 各是聊天页和管理后台的前端构建产物（`dist` 的内容）；启动时读进内存，换了文件要重启。缺了哪一个都不启动；不设这个变量时不提供网页，只有接口（本机开发用前端的开发服务器）。
+- 返回聊天页的路径：`/`、`/login`（统一登录页）、`/download`（下载页）、`/notices/…`、`/spaces/…`（消息里的公告、文件链接），由页面自己按地址显示。管理后台在 `/admin/` 下，页面地址在 `#` 后面。聊天页要增加别的路径时，服务端也要加（`server/internal/web`）。
+- 其余不存在的路径仍返回 JSON 的 404 `not_found`；不存在的脚本、样式也是 404，不回退到网页。
+- 缓存：`assets/`、`pdfjs/` 下的文件名或路径带哈希、版本号，可以一直缓存；其余的（含 `index.html`）每次向服务器核对（`no-cache` 加 `ETag`）。
+- 内容安全策略等页面安全响应头由「安全加固」加。
+
+### 跨源访问
+
+- 浏览器端和接口同源，用不到。桌面端的页面从安装包里加载，来源是 `http://tauri.localhost`，访问服务器属于跨源：服务端只对这一个来源的 `/api/` 和 `/readyz` 返回跨源响应头（预检结果缓存 2 小时，可读响应头 `Content-Range`、`Retry-After`），其他来源一律没有，浏览器会拦下。
+- 跨源请求不能带 Cookie（不返回 `Access-Control-Allow-Credentials`）：桌面端请求时用 `credentials: 'omit'`，令牌放在请求头和请求体里。
+- 允许的请求头：`Authorization`、`Content-Type`、`Range`、`If-Range`、`X-Chunk-SHA256`。接口要用别的请求头时，服务端也要加（`server/internal/httpapi/cors.go`）。
 
 ### 路径与方法
 
@@ -277,3 +292,52 @@
 | 工程与技术验证 · 接口桩（合并转发的文件） | stub.md | 修正接口桩：合并转发后，目标会话的成员能下载聊天记录里的文件、取缩略图（原来返回 404）；消息撤回前没有人访问过它的文件时，撤回后也返回 410 `file_gone`（原来上传人还能下载，别人得到 404）。接口、字段和协议结构都没有改 |
 | 部署、运维与高可用 · 安装包、自动更新与下载页 | offline.md、http/client.md | 根证书下载页 `/ca` 换成正式页面：导入步骤只写 Windows，手机的步骤等验证结论；写明 root.crt 和 root.pem 分别怎样核对指纹。接口、字段和协议结构都没有改 |
 | 降级模式 · 直连插件、降级状态机与恢复合并 | offline.md | 直连收消息不再要求 `cert_serial` 等于连接证书的序列号，两个序列号都查吊销；续期写明沿用原来的密钥对；补传时要等文件上传的消息和引用了它们的可以晚几批交，中途可以先上报已读。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（系统参数的存储） | http/admin.md、http/auth.md、http/org.md | 新增迁移 000042（`settings`）；登录限制与密码策略、资料字段可见范围改为读系统参数，没保存过的仍是默认值。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（系统参数生效） | http/convs.md、http/files.md、http/spaces.md、http/admin.md、ws.md、offline.md | 撤回时限、群成员上限、文件大小和类型、空间默认容量、回收站天数、降级补传的消息保留期限改为读系统参数，没保存过的仍是默认值。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（权限检查和操作日志入口） | http/admin.md | `internal/admin` 建立：角色和管理范围检查、频率限制、`admin.denied` 日志；读 `settings/login`、`settings/messages` 有了真实实现。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（修改系统参数和保留期预估） | http/admin.md | `PUT settings/login`、`PUT settings/messages`、`retention/preview` 有了真实实现，保存后立即生效。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（人员列表和详情） | http/admin.md | `GET users`、`GET users/{user_id}` 有了真实实现，部门管理员只看到管理范围内的人。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（新建人员） | http/admin.md | `POST users` 有了真实实现；admin.md「实现说明」列出 `depts` 不合格的各种原因。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（修改人员） | http/admin.md | `PATCH users/{user_id}` 有了真实实现：部门管理员按管理范围逐个字段检查，离开所管部门时撤销部门管理员角色。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（后台强制下线的服务） | http/auth.md | 新增迁移 000043（users 的 `locked_at`、`failed_ip`）；账号模块提供在后台事务里吊销登录和设备证书的函数。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（禁用和恢复账号） | http/admin.md、http/spaces.md | `users/{user_id}/disable`、`enable` 有了真实实现：吊销令牌和设备证书，撤销管理角色，转让群主，删除文件夹共享；所属部门变化时推 `space_updated`。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（重置密码、解锁、批量操作和人员检索） | http/admin.md | `users/{user_id}/reset-password`、`unlock`、`users/batch`、`locked-users`、`user-search` 有了真实实现；人员检索用 Elasticsearch 的人员索引。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（管理角色） | http/admin.md、http/spaces.md | `roles`、`users/{user_id}/roles` 有了真实实现；部门管理员任免后给本人推所管部门（含下级）空间的 `space_updated`。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（部门树和新建部门） | http/admin.md | `depts` 的查看和新建有了真实实现。写明部门名称、编号不区分大小写比较，编号超过 32 字返回 `code` 为 `too_long`；接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（修改和移动部门） | http/admin.md、http/spaces.md | `PATCH depts/{dept_id}` 有了真实实现；部门改名、移动后给成员推相关部门空间的 `space_updated`。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（部门排序、部门管理员和删除部门） | http/admin.md | `depts/sort`、`DELETE depts/{dept_id}`、`depts/{dept_id}/admins` 有了真实实现；删除部门时一并删除空的部门空间。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（注册审核） | http/admin.md | `registrations` 的列表、通过和退回有了真实实现；通过的错误里补写 `conflict`（手机号已被使用、申请的部门已删除）。申请人修改申请和管理员审核互斥，刚通过的申请再修改返回 `already_approved`。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（可见性规则和预览） | http/admin.md | `visibility/rules`、`visibility/preview` 有了真实实现。移动部门补写一条限制：会让启用中的部门隔离规则的双方成为上下级时返回 `invalid_request`（`parent_id` 为 `isolated`）。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（资料字段的可见范围） | http/admin.md | `visibility/fields` 的读取和保存有了真实实现；补写错误原因。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（终端管控） | http/admin.md | `devices` 列表、强制下线和远程擦除有了真实实现；说明 `status=all` 也列出下达过远程擦除的终端、重复下达的行为。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（人员导出和导入模板） | http/admin.md | `users/export`、`import/template` 有了真实实现；补写 `user_ids` 与筛选条件的关系。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（导入文件的校验规则） | http/admin.md | 补写大小写、文件内重复、「部门」表的问题类型和多余列的处理。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（上传导入文件和校验报告） | http/admin.md | `import` 的上传、`import/{import_id}`、`import/{import_id}/issues` 有了真实实现；问题清单补写「部门」工作表。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（确认写入导入的人员和部门） | http/admin.md | `import/{import_id}/confirm` 有了真实实现，由 im-worker 写入；补写实现说明。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（导入完成的通知和初始密码清单） | http/admin.md | `import/{import_id}/passwords` 有了真实实现；补写完成后的推送、结果日志和超时的处理，`admin.import.confirm` 的 `detail` 补 `ok_rows`、`error`。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（越权和读消息的验收测试，状态收尾） | http/admin.md、http/auth.md、http/org.md、http/client.md | 管理后台接口全部有了真实实现，状态改为“已实现”，列出还要等其他交付项的部分；其他文档去掉“写入的接口还没有”。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（动作登记表和 audit_log 表） | http/audit.md | 动作名和中文名的登记表移到 `audit` 包，接口桩和真实实现用同一份。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（写入和哈希链） | http/audit.md | `audit` 包的写入函数和 `audit_log` 表有了实现（各模块还没接上）。哈希的“本条内容”加上 `target_label` 和 `summary`，改这两列也能查出来；补写批量写入和写不进去时的处理。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（哈希链校验和每日锚定） | http/audit.md、http/monitor.md | 每日任务 `audit_verify` 有了实现；写明 `anchors.log` 的格式、断裂时照写锚点、链尾被截掉算 `anchor_mismatch`；`audit_verify` 的运行记录断裂时仍是 `succeeded`。接口桩的哈希也按新的“本条内容”算。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（imctl audit verify 和 imctl audit prune） | http/audit.md | 两个命令有了实现：写明校验当场运行、断裂时退出码为 1，清理要用单独的数据库账号、链断了不清理、清理后直接写一条 `ops.audit_prune`。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（哈希链状态和手动校验的接口） | http/audit.md | `actions`、`chain`、`chain/verify` 三个接口有了真实实现。补写进行中的校验怎么填范围和条数；手动校验拆成发起、结果两条日志（任务在 im-worker 里跑，拿不到发起人的 IP）。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（查询操作日志） | http/audit.md | `logs` 有了真实实现，4 个接口都已实现，状态改为“已实现”。补写没登录的人的 `actor_id` 和名字、`q` 的长度和大小写、同一毫秒的排序。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（各模块接上操作日志） | http/audit.md、http/auth.md、http/files.md、http/spaces.md、http/notices.md、http/admin.md | 登录、文件、文件库、公告、管理后台和索引任务的日志改写进 audit\_log，不再只写服务日志；写明各动作的 `target`（新增类型 `space_entry`、`notice_draft`）和 `detail` 字段，去掉“接上前”的说法。接口和协议结构没有改 |
+| 管理后台与审计 · 操作日志（数据库账号的权限） | http/audit.md | `imserver migrate` 设了 `IM_MYSQL_ADMIN_DSN` 时，迁移后限制应用账号：`audit_log` 只能查和写；启动时账号权限过大写 `WARN`。`make dev` 也按这个做。接口没有改 |
+| 管理后台与审计 · 审查后的修正（注册审核） | http/admin.md、http/auth.md、stub.md | 注册申请对象加 `version`；通过、退回的请求必须带上看到的 `version`，申请人后来改过时返回 409 `registration_reviewed`（通过原来没有请求体）。新增迁移 000047。注册的工号按后台的格式检查（1–32 个字符，只含字母、数字、`-` 和 `_`），以前提交的不合格申请不能通过、只能退回 |
+| 管理后台与审计 · 审查后的修正（重置密码和禁用账号） | http/admin.md、http/convs.md、stub.md | 部门管理员不能重置还担任管理范围外部门的部门管理员的人的密码，返回 403 `forbidden`。禁用账号的响应加 `incomplete`；对已禁用的账号再调用时补做没做完的转让群主和删除共享，没有可补做的才返回 409。转让群主时对方正在被停用的会被拒绝 |
+| 管理后台与审计 · 审查后的修正（导入文件） | http/admin.md | 数字格式是补零的工号、部门编号按显示的内容读，读不出显示内容的特殊格式报 `invalid`；写明解压后的上限；名称里有“、”的部门在「部门」表里能认出来；「部门」表里上传时有问题的行不再在写入时建出来。字段和协议结构没有改 |
+| 管理后台与审计 · 审查后的修正（邮箱、排序和文件策略） | http/admin.md、http/files.md | 邮箱只收英文字母、数字和符号；和以前存的邮箱、工号只差全半角或重音时返回 409（原来是 500），导入时指出是哪一行。自动排的序号不超过 1000000。files.md 改正一处：上传期间改了文件策略的，完成时按新的检查 |
+| 管理后台与审计 · 操作日志审查后的修正（长度、校验和清理） | http/audit.md、http/auth.md | 写进日志的字符串都有长度上限，后台拒绝日志的路径最多 200 字；登录和查申请时工号超过 32 个字符返回 400 `invalid_request`（`too_long`），原来按工号或密码不对处理。校验能查出插在起点之前的记录，同一条锚定过几次的以最早为准；锚点文件读不了时 `GET /audit/chain` 照常返回，`latest_anchor` 为 null（原来是 500）；清理中断时也写 `ops.audit_prune`。新增迁移 000048。协议结构没有改 |
+| 管理后台与审计 · 操作日志审查后的修正（漏记的日志） | http/audit.md、http/admin.md、http/apps.md、http/monitor.md、http/spaces.md、stub.md | 查看个人信息的列表和操作日志：直接从后面的页查起、自己拼 `cursor` 也写日志，接着翻页仍不重复写（原来只看是不是第一页）；批量操作里有人越权时写一条 `admin.denied`；新增动作 `space.trash_purge`（回收站到期清理）；imctl 重建索引记下系统账号和主机名。接口桩查操作日志的参数检查、大小写，手动校验写两条日志，和真实接口一致。协议结构没有改 |
+| 管理后台与审计 · 管理后台接口复核后的修正（导入校验） | http/admin.md | 导入的校验结果有上限：一个人最多 20 个部门，`name`、`msg` 引用的原文最多 100 字，问题超过 20000 条返回 `import_bad_file`（`too_large`）。工号、部门编号是日期格式时报 `invalid`（原来按 YYYY-MM-DD 导入）；问题清单里读不出的工号、部门编号写成“（请重新填写）”。协议结构没有改 |
+| 管理后台与审计 · 管理后台接口复核后的修正（禁用账号） | http/admin.md、http/audit.md、http/convs.md | 批量禁用的结果加 `incomplete`（没做完时才有）；转让群主到了时限时返回 200 和 `incomplete`，原来是 500；禁用账号的日志分成两条：`admin.user.disable` 在账号禁用后立即写，转让群主和删除共享的结果写新动作 `admin.user.disable_cleanup` |
+| 降级模式 · 签名原文解析改严 | offline.md | `sync.offline`：签名原文里有不认识的键（区分大小写）、重复的键、`5e0` 或 `5.0` 这样的数字、`null` 时整条按 `bad_format` 拒收，`id` 为空字符串；原来忽略不认识的字段。以后签名对象加字段要升 `v`。和桌面端直连接收的规则一致。协议结构没有改 |
+| 管理后台与审计 · 操作日志（数据库收权复核后的修正） | http/audit.md | 写明管理、应用、清理三个数据库账号要分开，配成同一个时 `imserver migrate` 报错、不改权限；接口没有变化 |
+| 账号、组织与登录 · 内置管理员 | http/auth.md、http/admin.md、http/audit.md | 新增「内置管理员」：`admin` 只能在服务器上用 `imctl admin create` 创建、`imctl admin reset-password` 重置，初始密码只在终端显示一次，登录后必须先改密；接口没有变化。新增操作日志动作 `ops.admin_create`、`ops.admin_reset_password` |
+| 账号、组织与登录 · 内置管理员（断开在线终端） | http/auth.md | 用 `imctl admin reset-password` 重置后，内置管理员还连着的终端几秒内收到 `kicked`（原因 `admin`）并断开；接口没有变化 |
+| 部署、运维与高可用 · 网页托管和桌面端跨源访问 | README.md、http/auth.md、http/client.md、stub.md | im-server 用 `IM_WEB_DIR` 提供聊天页和管理后台，新增「网页」；只对桌面端页面 `http://tauri.localhost` 返回跨源响应头，新增「跨源访问」；auth.md 改正“前面有反向代理”的说法。原有接口没有变化 |
+| 降级模式 · 接口桩（没有上报局域网地址的终端） | stub.md | 接口桩改为和 offline.md 一致：Windows 终端没有上报能用的 `lan_addrs` 时照常收 `ca_crl` 和地址表，只是不出现在别人的地址表里。接口和字段没有改 |
+| 管理后台与审计 · 操作日志与管理后台接口第二次复核的修正 | http/audit.md、http/admin.md、stub.md | 清理操作日志中断时，正在删的一批回滚，`deleted` 与实际一致，SSH 断开也写日志；锚点文件读到一半出错时按没有锚点返回；翻页不重复写的 10 分钟从最近一次写日志算起；接口桩的登录、查申请也检查工号长度，`admin.user.disable_cleanup` 带 `removed_shares`；写明导入的两个上限。接口和字段没有改 |
+| 工作台 · 工作台应用列表与免密打开（自带功能） | http/workbench.md | `GET /api/v1/workbench/apps` 的自带功能有了真实实现，公告带未读数角标，AI 助手标为暂不可用；接入系统和登录码等开放平台、统一认证做好后接上。接口和字段没有改 |
+| 账号、组织与登录 · 内置管理员与网页托管复核的修正 | http/auth.md、http/admin.md、http/audit.md、README.md | `imctl admin create` 在没有部门的系统里一起建好最上级部门“本单位”，并作废工号 `admin` 还没通过的注册申请；没有最上级部门时导入返回 409 `conflict`；工号已有另外建的账号时，申请人的密码不再能查申请进度，也不会清零输错次数；两条命令的操作日志补上操作对象；输出到 `/dev/null` 时也不执行；跨源响应可以读 `Retry-After`；用 `nohup` 运行的 `imctl audit` 不受 SSH 断开影响。字段没有改 |

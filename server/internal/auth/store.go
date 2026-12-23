@@ -16,7 +16,8 @@ type Store interface {
 	UserByID(ctx context.Context, id int64) (User, error)
 	// LockUser 在事务里读出并锁住账号行，同一账号的登录、改密和失败计数因此串行。
 	LockUser(ctx context.Context, id int64) (User, error)
-	SetUserFailures(ctx context.Context, id int64, count int, lockedUntil, at time.Time) error
+	// SetUserFailures 记下连续输错的次数、锁定到期时间（没锁定为零值）和这次的来源 IP。
+	SetUserFailures(ctx context.Context, id int64, count int, lockedUntil time.Time, ip string, at time.Time) error
 	// SetUserLoggedIn 清零失败计数并记下登录时间。
 	SetUserLoggedIn(ctx context.Context, id int64, at time.Time) error
 	// SetUserPassword 换密码哈希、设置是否须改密，并清零失败计数。
@@ -30,6 +31,8 @@ type Store interface {
 	SetDeviceConnected(ctx context.Context, id, clientVersion, ip string, at time.Time) error
 	// SetDeviceSeen 把终端的最近在线时间设为 at。
 	SetDeviceSeen(ctx context.Context, id string, at time.Time) error
+	// SetWipeDelivered 记下远程擦除的指令已送达；没有下达过或已经送达的不变。
+	SetWipeDelivered(ctx context.Context, id string, at time.Time) error
 
 	CreateSession(ctx context.Context, s NewSession) error
 	// LockSession 在事务里读出并锁住会话行，同一会话的刷新因此串行。
@@ -44,6 +47,8 @@ type Store interface {
 	RegistrationByUsername(ctx context.Context, username string) (Registration, error)
 	// CreateRegistration 新建申请；工号已有申请时返回 ErrDuplicate。
 	CreateRegistration(ctx context.Context, r Registration) error
+	// LockRegistration 在事务里锁住申请，返回它现在的状态：审核和申请人的修改不会同时进行。
+	LockRegistration(ctx context.Context, id int64) (status string, err error)
 	// UpdateRegistration 按 r.ID 整体改写申请；改后的工号已有申请时返回 ErrDuplicate。
 	UpdateRegistration(ctx context.Context, r Registration) error
 }
