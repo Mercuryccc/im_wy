@@ -49,6 +49,7 @@ import (
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
+	"im/server/internal/web"
 )
 
 func main() {
@@ -258,6 +259,15 @@ func serve(ctx context.Context, cfg config.Config) error {
 		adminH.SetLimiter(rl)
 		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register)
+	}
+	if cfg.WebDir == "" {
+		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")
+	} else {
+		site, err := web.Load(cfg.WebDir)
+		if err != nil {
+			return err
+		}
+		modules = append(modules, site.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

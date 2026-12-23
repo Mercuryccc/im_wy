@@ -54,6 +54,7 @@
 
 | 用途 | 地址 |
 | --- | --- |
+| 网页 | `https://<服务器>/`（聊天）、`/login`、`/download`、`/admin/`（管理后台），见下面「网页」 |
 | REST 接口 | `https://<服务器>/api/v1/...`，例如 `https://im.local/api/v1/auth/login` |
 | WebSocket | `wss://<服务器>/ws` |
 | 开放接口 | `https://<服务器>/open/v1/...`，见 [open.md](open.md) |
@@ -63,6 +64,20 @@
 | 开发环境 | `http://127.0.0.1:8080`（`make dev`），WebSocket 为 `ws://127.0.0.1:8080/ws` |
 | 健康检查 | `GET /healthz`：进程存活即返回 200 `{"status":"ok","version":"..."}`；`GET /readyz`：MySQL、Redis、RabbitMQ 都可用时 200，否则 503（不检查 Elasticsearch），见 [http/monitor.md](http/monitor.md) |
 | 运维接口 | `/api/v1/ops/*`：只经宿主机 Unix 套接字加令牌访问，供 imctl 回写集群状态和备份结果，443 端口上返回 404，见 [http/monitor.md](http/monitor.md#运维接口) |
+
+### 网页
+
+- 网页由 im-server 自己提供，和接口同源，前面不另设反向代理。环境变量 `IM_WEB_DIR` 指向网页目录，下面的 `client`、`admin` 各是聊天页和管理后台的前端构建产物（`dist` 的内容）；启动时读进内存，换了文件要重启。缺了哪一个都不启动；不设这个变量时不提供网页，只有接口（本机开发用前端的开发服务器）。
+- 返回聊天页的路径：`/`、`/login`（统一登录页）、`/download`（下载页）、`/notices/…`、`/spaces/…`（消息里的公告、文件链接），由页面自己按地址显示。管理后台在 `/admin/` 下，页面地址在 `#` 后面。聊天页要增加别的路径时，服务端也要加（`server/internal/web`）。
+- 其余不存在的路径仍返回 JSON 的 404 `not_found`；不存在的脚本、样式也是 404，不回退到网页。
+- 缓存：`assets/`、`pdfjs/` 下的文件名或路径带哈希、版本号，可以一直缓存；其余的（含 `index.html`）每次向服务器核对（`no-cache` 加 `ETag`）。
+- 内容安全策略等页面安全响应头由「安全加固」加。
+
+### 跨源访问
+
+- 浏览器端和接口同源，用不到。桌面端的页面从安装包里加载，来源是 `http://tauri.localhost`，访问服务器属于跨源：服务端只对这一个来源的 `/api/` 和 `/readyz` 返回跨源响应头（预检结果缓存 2 小时，可读响应头 `Content-Range`），其他来源一律没有，浏览器会拦下。
+- 跨源请求不能带 Cookie（不返回 `Access-Control-Allow-Credentials`）：桌面端请求时用 `credentials: 'omit'`，令牌放在请求头和请求体里。
+- 允许的请求头：`Authorization`、`Content-Type`、`Range`、`If-Range`、`X-Chunk-SHA256`。接口要用别的请求头时，服务端也要加（`server/internal/httpapi/cors.go`）。
 
 ### 路径与方法
 
@@ -319,3 +334,4 @@
 | 管理后台与审计 · 操作日志（数据库收权复核后的修正） | http/audit.md | 写明管理、应用、清理三个数据库账号要分开，配成同一个时 `imserver migrate` 报错、不改权限；接口没有变化 |
 | 账号、组织与登录 · 内置管理员 | http/auth.md、http/admin.md、http/audit.md | 新增「内置管理员」：`admin` 只能在服务器上用 `imctl admin create` 创建、`imctl admin reset-password` 重置，初始密码只在终端显示一次，登录后必须先改密；接口没有变化。新增操作日志动作 `ops.admin_create`、`ops.admin_reset_password` |
 | 账号、组织与登录 · 内置管理员（断开在线终端） | http/auth.md | 用 `imctl admin reset-password` 重置后，内置管理员还连着的终端几秒内收到 `kicked`（原因 `admin`）并断开；接口没有变化 |
+| 部署、运维与高可用 · 网页托管和桌面端跨源访问 | README.md、http/auth.md、http/client.md、stub.md | im-server 用 `IM_WEB_DIR` 提供聊天页和管理后台，新增「网页」；只对桌面端页面 `http://tauri.localhost` 返回跨源响应头，新增「跨源访问」；auth.md 改正“前面有反向代理”的说法。原有接口没有变化 |
