@@ -14,7 +14,7 @@ const Page = defineComponent({
   setup() {
     store = useDepts()
     void store.load()
-    return () => h(DeptTree, { store, editable: true, modelValue: picked.value, 'onUpdate:modelValue': (id: number) => (picked.value = id) })
+    return () => h(DeptTree, { store, modelValue: picked.value, 'onUpdate:modelValue': (id: number) => (picked.value = id) })
   },
 })
 const names = (): string[] => [...document.querySelectorAll('.dept')].map((e) => e.textContent!.trim())
@@ -59,5 +59,6 @@ describe('部门树', () => {
     expect((byText('.dept', '本单位') as HTMLButtonElement).disabled).toBe(true)
     expect(store.tops.value.map((d) => d.id)).toEqual([3])
     expect(store.byId.value.get(32)?.managed).toBe(true)
+    expect(store.path(99)).toBe('管理范围外的部门')
   })
 })

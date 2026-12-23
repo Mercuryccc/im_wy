@@ -1,12 +1,12 @@
 /** 业务页面测试共用：挂页面、找元素、填表单和示例数据；接口的响应用 fake-client 登记。 */
 import { mount } from '@vue/test-utils'
 import type { AdminDept, AdminUser } from '@im/protocol'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
-import { expect, vi } from 'vitest'
+import { afterAll, expect, vi } from 'vitest'
 import type { Component } from 'vue'
 import { useAuthStore, type AdminRole } from '../../auth'
-import { resetClient } from './fake-client'
+import { on, resetClient } from './fake-client'
 
 const wait = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 let mounted: { unmount: () => void } | undefined
@@ -15,12 +15,20 @@ function close(): void {
   mounted?.unmount()
   mounted = undefined
   document.body.innerHTML = ''
+  ElMessage.closeAll()
 }
+// 提示条过 3 秒自动关：文件跑完时先关掉，免得测试环境拆了以后才动，报“没有处理的错误”
+afterAll(async () => {
+  close()
+  await wait(60)
+})
 
 /** 每个用例开始前调：清掉上一个页面、请求记录和登记的响应。 */
 export function reset(): void {
   close()
   resetClient()
+  // 人员页面打开就会取注册申请（页签上的数字）
+  on('GET /admin/registrations', () => ({ items: [], total: 0, pending_count: 0 }))
 }
 
 /** 挂一个页面：真的 Element Plus，弹窗和抽屉也在 document.body 里。 */
@@ -35,7 +43,7 @@ export async function open(page: Component, props: Record<string, unknown> = {},
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: [role], deptIds } })
-  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus] } })
+  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus], stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await settle()
 }
 
@@ -60,6 +68,14 @@ export async function click(selector: string, text: string): Promise<void> {
   await settle()
 }
 
+/** 点开下拉菜单，返回其中一项。 */
+export async function menuItem(trigger: string, item: string): Promise<HTMLElement> {
+  const button = byText('button', trigger)
+  button.click()
+  // 每个按钮有自己的菜单，刚关上的那个可能还没收起
+  return vi.waitFor(() => byText(`[aria-labelledby="${button.id}"] .el-dropdown-menu__item`, item))
+}
+
 /** 填输入框：按占位文字或 aria-label 找。 */
 export async function fill(label: string, value: string): Promise<void> {
   const input = [...document.querySelectorAll<HTMLInputElement>('input, textarea')].filter((el) => visible(el) && [el.placeholder, el.getAttribute('aria-label')].includes(label)).at(-1)
@@ -67,6 +83,18 @@ export async function fill(label: string, value: string): Promise<void> {
   input.value = value
   input.dispatchEvent(new Event('input', { bubbles: true }))
   input.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+}
+
+/** 人员选择框：输入文字，等检索结果出来，点其中一个人。 */
+export async function choose(label: string, q: string, name: string): Promise<void> {
+  await fill(label, q)
+  const item = await vi.waitFor(() => {
+    const hit = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].filter((el) => visible(el) && el.textContent!.trim().startsWith(name)).at(-1)
+    if (!hit) throw new Error(`没有列出「${name}」`)
+    return hit
+  })
+  item.click()
   await settle()
 }
 
@@ -87,6 +115,12 @@ export const DEPTS: AdminDept[] = [
   dept(33, 3, '网络与安全组', 2, 1),
   dept(32, 3, '运维组', 1, 1),
 ]
+
+/** 登记人员列表，和其中每个人的最新资料（打开编辑、保存前会单独取）。 */
+export function people(...list: AdminUser[]): void {
+  on('GET /admin/users', () => ({ items: list, total: list.length }))
+  for (const u of list) on(`GET /admin/users/${u.id}`, () => u)
+}
 
 export function user(over: Partial<AdminUser> = {}): AdminUser {
   return {

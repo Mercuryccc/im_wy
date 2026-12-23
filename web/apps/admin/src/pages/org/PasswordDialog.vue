@@ -8,6 +8,8 @@ export interface PasswordRow {
   name: string
   username: string
   password: string
+  /** 批量重置时这个人没有成功的原因。 */
+  error?: string
 }
 
 const visible = ref(false)
@@ -21,12 +23,12 @@ function show(heading: string, list: PasswordRow[]): void {
 }
 
 async function copy(): Promise<void> {
-  const text = rows.value.map((r) => (rows.value.length > 1 ? `${r.name}\t${r.username}\t${r.password}` : r.password)).join('\n')
+  const text = rows.value.filter((r) => r.password).map((r) => (rows.value.length > 1 ? `${r.name}\t${r.username}\t${r.password}` : r.password)).join('\n')
   try {
     await navigator.clipboard.writeText(text)
     okResult('已复制')
   } catch {
-    failResult(new Error('剪贴板用不了'))
+    failResult('剪贴板用不了，请选中密码手动复制')
   }
 }
 
@@ -57,7 +59,11 @@ defineExpose({ show })
         :rows="rows"
       >
         <template #cell-password="{ row }">
-          <code>{{ row.password }}</code>
+          <span
+            v-if="row.error"
+            class="failed"
+          >{{ row.error }}</span>
+          <code v-else>{{ row.password }}</code>
         </template>
       </AdminTable>
     </div>
@@ -78,4 +84,5 @@ defineExpose({ show })
 <style scoped>
 .list { max-height: 360px; margin-top: 16px; overflow: auto; border: 1px solid var(--card-ln); border-radius: var(--r-card); }
 code { font-family: Consolas, 'Courier New', monospace; font-size: 14px; letter-spacing: .04em; color: var(--ink); user-select: all; }
+.failed { color: var(--bad-tx); }
 </style>

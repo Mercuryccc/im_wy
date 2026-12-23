@@ -48,6 +48,14 @@ export function changes(u: AdminUser, f: UserForm): AdminUserUpdateRequest | und
   return keys.length ? Object.fromEntries(keys.map((k) => [k, after[k]])) : undefined
 }
 
+/** 换成最新资料时的表单：没改过的字段用最新的，改过的留着。 */
+export function rebase(old: AdminUser, f: UserForm, latest: AdminUser): UserForm {
+  return { ...toForm(latest), ...(changes(old, f) as Partial<UserForm> | undefined) }
+}
+
+/** 两份资料的所属部门是不是一样。 */
+export const sameDepts = (a: AdminUser, b: AdminUser): boolean => JSON.stringify(trim(toForm(a)).depts) === JSON.stringify(trim(toForm(b)).depts)
+
 export const mainDept = (f: UserForm): OrgMembership | undefined => f.depts.find((d) => d.primary)
 
 type Check = (rule: unknown, value: unknown, done: (e?: Error) => void) => void

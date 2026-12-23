@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import MenuIcon from '../../components/MenuIcon.vue'
 import type { DeptNode, DeptStore } from './useDepts'
 
-const props = defineProps<{ store: DeptStore; editable: boolean }>()
+const props = defineProps<{ store: DeptStore }>()
 const current = defineModel<number>({ required: true })
 
 const keyword = ref('')
@@ -20,6 +20,17 @@ watch(
     const next = new Set(open.value)
     next.add(node.id)
     for (let id = node.parent_id; id; id = props.store.byId.value.get(id)?.parent_id) next.add(id)
+    open.value = next
+  },
+  { immediate: true },
+)
+
+/** 管理范围最上面的几个部门一开始都看得见：上级是灰的，用键盘展不开。 */
+watch(
+  props.store.tops,
+  (tops) => {
+    const next = new Set(open.value)
+    for (const t of tops) for (let id = t.parent_id; id; id = props.store.byId.value.get(id)?.parent_id) next.add(id)
     open.value = next
   },
   { immediate: true },

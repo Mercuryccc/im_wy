@@ -53,23 +53,27 @@ export function useDepts(): DeptStore {
   const tree = computed(() => [...byId.value.values()].filter((n) => !parentOf(n)))
   const tops = computed(() => [...byId.value.values()].filter((n) => n.managed && !parentOf(n)?.managed))
 
+  let latest = 0
   async function load(): Promise<void> {
+    const seq = ++latest
     loading.value = true
     try {
-      items.value = await listDepts()
+      const list = await listDepts()
+      if (seq !== latest) return // 后面又取过一次，旧的结果不要
+      items.value = list
       error.value = undefined
     } catch (e) {
-      error.value = e
+      if (seq === latest) error.value = e
     } finally {
-      loading.value = false
+      if (seq === latest) loading.value = false
     }
   }
 
-  /** 信息技术部 / 网络与安全组；最上级的“本单位”不写。 */
+  /** 信息技术部 / 网络与安全组；最上级的“本单位”不写。部门管理员看不到范围外部门的名称。 */
   function path(id: number): string {
     const names: string[] = []
     for (let n = byId.value.get(id); n; n = parentOf(n)) if (parentOf(n) || names.length === 0) names.unshift(n.name)
-    return names.length ? names.join(' / ') : `部门 ${id}`
+    return names.join(' / ') || (auth.isSysadmin ? `部门 ${id}` : '管理范围外的部门')
   }
 
   return { tree, byId, loading, error, load, path, tops }
