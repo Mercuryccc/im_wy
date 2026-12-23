@@ -42,7 +42,8 @@ export function webHref(value: string): string | undefined {
 
 /** 没有特殊含义的一段。 */
 const PLAIN = /[^\\\n`<h![\]*_]+/y
-const BARE_URL = /https?:\/\/[^\s<>"'`*|\]，。；：！？、（）【】《》“”]+/y
+/** 遇到 [ 也结束，后面可能是另一个 [文字](地址)。 */
+const BARE_URL = /https?:\/\/[^\s<>"'`*|[\]，。；：！？、（）【】《》“”]+/y
 const ANGLE_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y
 /** ] 后面的 (地址 "说明")；地址里可以有一层括号。 */
 const DEST = /\([ \t]*<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){1,2048})>?(?:[ \t]+(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'))?[ \t]*\)/y
@@ -146,8 +147,10 @@ export function parseInline(src: string): MdInline[] {
         push({ t: 'a', href, c: [{ t: 'text', text: url }] })
         i += c === 'h' ? url.length : m![0].length
       } else {
-        text += c
-        i += 1
+        // 不合法的网址整段当文字，不从里面下一个 h 再认一遍：一长串这样的网址，处理时间也只和长度成正比
+        const skip = c === 'h' && url ? url : c
+        text += skip
+        i += skip.length
       }
     } else if (c === '[' || (c === '!' && next === '[')) {
       const mark = c === '[' ? '[' : '!['
@@ -194,7 +197,9 @@ export function parseInline(src: string): MdInline[] {
       const canOpen = !blank(after) && !wildcard && !(c === '_' && prev && WORD.test(prev))
       const canClose = !blank(prev) && !(c === '_' && after && WORD.test(after))
       while (n > 0 && canClose) {
-        const k = marks.map((m) => m.ch).lastIndexOf(c)
+        // 长度加起来是 3 的倍数的不配（都是 3 个的除外），接着往前找：粗体里的 a*.log 不拆开外面的 **
+        let k = marks.length - 1
+        while (k >= 0 && !(marks[k]!.ch === c && ((marks[k]!.n + n) % 3 !== 0 || (marks[k]!.n === 3 && n === 3)))) k -= 1
         if (k < 0) break
         const open = marks[k]!
         flush()
@@ -261,8 +266,8 @@ function tidy(list: MdInline[]): MdInline[] {
 
 const RULE = /^([-*_])(?:[ \t]*\1){2,}$/
 const HEADING = /^(#{1,6})[ \t]+([^]*)$/
-/** ``` 后面的语言名，如 sh、c++、js {1,3} title="a"。 */
-const LANG = /^(?:[a-z][\w+#.-]*|\{[^{}]*\})(?:[ \t]+(?:\{[^{}]*\}|[\w-]+=(?:"[^"]*"|[^\s"]\S*)))*$/i
+/** ``` 后面的语言名，如 sh、c++、js {1,3} title="a"、{.sh}；{"a":1} 这样的是内容。 */
+const LANG = /^(?:[a-z][\w+#.-]*|\{[.#\d][^{}":]*\})(?:[ \t]+(?:\{[^{}]*\}|[\w-]+=(?:"[^"]*"|[^\s"]\S*)))*$/i
 const ITEM = /^([-*+]|\d{1,9}[.)])(?:[ \t]+|$)/
 
 /** 代码块的开头：mark 是那串反引号或 ~，info 是同一行后面的文字。 */

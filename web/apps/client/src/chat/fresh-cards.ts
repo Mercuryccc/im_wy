@@ -6,7 +6,7 @@ import { onScopeDispose, watch } from 'vue'
 
 /** 滚动停下来再取。 */
 const WAIT_MS = 300
-/** 没取到，屏幕上的卡片也没有变：隔这么久再取。 */
+/** 没取到、还在屏幕上的卡片：隔这么久再取。 */
 const RETRY_MS = 15_000
 /** 接口一次最多按 50 个 ID 取。 */
 const PAGE = 50
@@ -25,15 +25,18 @@ export function useFreshCards(source: () => Shown, refresh: (convId: number, ids
 
   function plan(now: Shown, wait: number): void {
     clearTimeout(timer)
+    timer = undefined
     if (!now.online || !now.ids.some((id) => !done.has(id))) return
     const mine = done
     timer = setTimeout(() => {
+      timer = undefined
       const ids = now.ids.filter((id) => !mine.has(id)).slice(0, PAGE)
       for (const id of ids) mine.add(id)
       refresh(now.convId, ids).catch(() => {
         // 取不到就先显示本机的，再滚动到时或过一会儿重试
         for (const id of ids) mine.delete(id)
-        if (shown === now) plan(now, RETRY_MS)
+        // 等的时候滚动过也算：按现在屏幕上的来。已经有一次在等的，到时会带上没取到的
+        if (shown && done === mine && !timer) plan(shown, RETRY_MS)
       })
     }, wait)
   }
