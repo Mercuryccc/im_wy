@@ -9,19 +9,25 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
 const (
-	trashKeep  = 30 * 24 * time.Hour // 回收站保留多久；后台的系统设置（trash_keep_days）接上前用这里的值
-	purgeBatch = 100                 // 一个事务里最多彻底删除几项
-	purgeAt    = "03:00"             // 每天清理的时间，在回收 blob（03:30）之前
+	purgeBatch = 100     // 一个事务里最多彻底删除几项
+	purgeAt    = "03:00" // 每天清理的时间，在回收 blob（03:30）之前
 )
 
 // KindTrashPurge 是每天彻底删除到期回收站内容的定时任务（spaces.md「回收站与容量」）。
 const KindTrashPurge = "space_trash_purge"
+
+// trashKeep 是回收站保留多久：后台的消息与文件设置 trash_keep_days。
+func (s *Service) trashKeep(ctx context.Context) (time.Duration, error) {
+	st, err := s.settings.MessageSettings(ctx)
+	return time.Duration(st.TrashKeepDays) * 24 * time.Hour, err
+}
 
 // trashPerm 检查 perm（对整个空间的权限）能不能看回收站和从回收站恢复。
 func trashPerm(perm string) error {
@@ -68,11 +74,15 @@ func (s *Service) Trash(ctx context.Context, userID, spaceID int64, req protocol
 		rows = rows[:n]
 		resp.NextCursor = encodeCursor(trashCursor{At: rows[n-1].DeletedAt.Time, ID: rows[n-1].ID})
 	}
+	keep, err := s.trashKeep(ctx)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := views(ctx, s.q, v.snap, sp, userID, rows)
 	for i, e := range entries {
 		at := rows[i].DeletedAt.Time.UTC()
 		resp.Items = append(resp.Items, protocol.SpaceTrashItem{Entry: e, OriginalPath: rows[i].OriginalPath.String,
-			DeletedBy: userRef(v.snap, rows[i].DeletedBy.Int64), DeletedAt: at, PurgeAt: at.Add(trashKeep)})
+			DeletedBy: userRef(v.snap, rows[i].DeletedBy.Int64), DeletedAt: at, PurgeAt: at.Add(keep)})
 	}
 	return resp, err
 }
@@ -125,7 +135,7 @@ func (s *Service) Restore(ctx context.Context, a Actor, spaceID, id int64, req p
 		if err != nil {
 			return err
 		}
-		c.record("space.restore", id, map[string]any{"entry_id": id, "from_name": e.Name, "name": name, "parent_id": parent})
+		c.record("space.restore", id, "从回收站恢复“"+name+"”", map[string]any{"entry_id": id, "from_name": e.Name, "name": name, "parent_id": parent})
 		if err := c.touch(ctx, parent); err != nil {
 			return err
 		}
@@ -214,7 +224,7 @@ func (s *Service) Purge(ctx context.Context, a Actor, spaceID, id int64) error {
 		if err != nil {
 			return err
 		}
-		c.record("space.purge", id, map[string]any{"entry_id": id, "name": e.Name, "freed_bytes": freed})
+		c.record("space.purge", id, "彻底删除“"+e.Name+"”", map[string]any{"entry_id": id, "name": e.Name, "freed_bytes": freed})
 		return c.notifyAll(ctx)
 	})
 }
@@ -237,7 +247,7 @@ func (s *Service) EmptyTrash(ctx context.Context, a Actor, spaceID int64) (*prot
 				break
 			}
 		}
-		c.record("space.empty_trash", spaceID, map[string]any{"purged_count": resp.PurgedCount, "freed_bytes": resp.FreedBytes})
+		c.record("space.empty_trash", 0, "清空回收站", map[string]any{"purged_count": resp.PurgedCount, "freed_bytes": resp.FreedBytes})
 		return c.notifyAll(ctx)
 	})
 	return resp, err
@@ -260,7 +270,11 @@ func (s *Service) RegisterTasks(reg *task.Registry) {
 
 // purgeExpired 彻底删除到期的回收站内容。一个空间失败不影响其他空间，下次继续。
 func (s *Service) purgeExpired(ctx context.Context, _ *task.JobRun) (task.Result, error) {
-	until := s.now().Add(-trashKeep)
+	keep, err := s.trashKeep(ctx)
+	if err != nil {
+		return task.Result{}, err
+	}
+	until := s.now().Add(-keep)
 	spaces, err := s.q.SpacesWithTrash(ctx, sql.NullTime{Time: until, Valid: true})
 	if err != nil {
 		return task.Result{}, err
@@ -287,6 +301,10 @@ func (s *Service) purgeExpired(ctx context.Context, _ *task.JobRun) (task.Result
 			items, freed = items+n, freed+size
 		}
 	}
-	return task.Result{Summary: fmt.Sprintf("清理 %d 个空间，彻底删除 %d 项，腾出 %d 字节", len(spaces)-failed, items, freed), Partial: failed > 0,
-		Stats: map[string]any{"spaces": len(spaces) - failed, "items_purged": items, "bytes_freed": freed, "spaces_failed": failed}}, ctx.Err()
+	res := task.Result{Summary: fmt.Sprintf("清理 %d 个空间，彻底删除 %d 项，腾出 %d 字节", len(spaces)-failed, items, freed), Partial: failed > 0,
+		Stats: map[string]any{"spaces": len(spaces) - failed, "items_purged": items, "bytes_freed": freed, "spaces_failed": failed}}
+	if items > 0 {
+		s.auditor.Record(ctx, auth.AuditEntry{Action: "space.trash_purge", Role: protocol.AuditActorSystem, Summary: res.Summary, Detail: res.Stats})
+	}
+	return res, ctx.Err()
 }

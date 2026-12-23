@@ -524,6 +524,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 | 下载文件 | 每次下载（带或不带票据）；同一终端对同一文件 10 分钟内的 Range 续传请求只记一条 | 用户、终端、IP、文件 ID、文件名、所属会话或空间、是否用票据 |
 | 预览文件 | 取预览内容时；同一终端对同一文件 10 分钟内的后续请求（如 PDF.js 的区间请求）只记一条 | 同上 |
 
+- 对象 `target` 是 `file:<id>`，对象说明是文件名。
 - 不记文件内容、票据和令牌。
 - 动作名和日志结构以 [audit.md](audit.md) 为准。
 
@@ -605,7 +606,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 主密钥是 base64 写的 32 字节，由 `imctl install` 生成。文件不存在时 im-server 拒绝启动，不会自己生成。
   - 每个 blob 有自己的 32 字节数据密钥，用主密钥以 AES-256-GCM 包装后存在 blobs 里。
   - 文件按 1 MB 分段，每段 AES-256-GCM 加密，存为 12 字节随机数、密文、16 字节校验标签。附加数据是 blob ID、段序号和是否最后一段，所以段被改动、调换、截断或挪到别的 blob，解密都会失败。
-- 文件策略：后台的文件管控由「管理后台与审计 · 管理后台接口」接上，在那之前一律用默认值（4 GB、黑名单、名单为空）。
+- 文件策略取后台的消息与文件设置（`max_file_size`、`type_rule`、`extensions`，默认 4 GB、黑名单、名单为空），创建上传、应答秒传挑战和完成上传时都按当时的设置检查：上传期间改了设置的，不合的在完成时返回 `file_too_large` 或 `file_type_not_allowed`。已经上传完成的文件不受后来的修改影响。
 - `POST /api/v1/files/uploads`：
   - 按参数、频率、大小和类型、目标权限、取回原会话、未完成会话数的顺序检查。
   - 用途 `space` 按 [spaces.md](spaces.md#上传到空间) 检查写权限、目录和剩余容量；`notice` 要能发布公告（系统管理员，或管理着至少一个没删除的部门的部门管理员）。
@@ -634,7 +635,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - `Content-Disposition` 的 `filename` 把非 ASCII 字符、`"` 和 `\` 换成下划线。
   - 同时带了 `ticket` 和 `Authorization` 时按票据处理。
 - `POST …/download-ticket`：票据记下签发人的用户和终端，存在 Redis（键是票据的 SHA-256，不存原文）；Redis 不可用时回 500。
-- 操作日志：「操作日志」模块接上之前写进服务日志（`slog`，消息为 `audit`）。10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
+- 操作日志：10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
 - 缩略图任务（im-worker 的队列 `file.thumbnail`，同时处理 2 个，每个最长 2 分钟）：
   - 建文件记录时（完成上传、秒传答对），名称是 JPG、PNG、GIF、WebP、BMP 的，blob 的 `thumb_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只生成一次，先以别的名称传过的内容，以图片名称再传时才安排。
   - 解密原图后先读图片头：原图超过 64 MB 或超过 64 × 2²⁰（约 6700 万）像素、读不出来的记为 `failed`，不重试。GIF 取第一帧；JPEG 按 EXIF 的方向转正。WebP、BMP 用 `golang.org/x/image` 解码，它解不了动图 WebP，这类记为 `failed`（原图仍可用 `/preview/content` 显示）。

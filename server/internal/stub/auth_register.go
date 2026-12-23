@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/protocol"
 )
 
@@ -26,6 +27,7 @@ var authPhonePattern = regexp.MustCompile(`^[0-9]{11}$`)
 // authApp 是一份注册申请的内容。
 type authApp struct {
 	req         protocol.AuthRegisterRequest // Password 是申请时设置的密码
+	version     int                          // 每改一次加 1，示例数据是 0，按 1 算
 	ip          string                       // 最近一次提交的来源 IP
 	submittedAt time.Time
 	reviewedAt  *time.Time
@@ -152,8 +154,8 @@ func (s *Server) authCheckApp(r protocol.AuthRegisterRequest, needPassword bool)
 	if utf8.RuneCountInString(r.Title) > authTitleMaxLen {
 		fields["title"] = "too_long"
 	}
-	if strings.TrimSpace(r.Username) == "" {
-		fields["username"] = "required"
+	if reason := auth.CheckUsername(r.Username); reason != "" {
+		fields["username"] = reason
 	}
 	switch {
 	case r.Phone == "":
@@ -216,7 +218,7 @@ func (s *Server) authRegister(c *gin.Context) {
 		reply(c, 0, nil, authWeakErr(failed))
 		return
 	}
-	a := &authApp{req: req, ip: c.ClientIP(), submittedAt: s.now().UTC().Truncate(time.Millisecond)}
+	a := &authApp{req: req, version: 1, ip: c.ClientIP(), submittedAt: s.now().UTC().Truncate(time.Millisecond)}
 	authSt(s).apps[req.Username] = a
 	s.regs[req.Username] = registration{status: protocol.AuthRegStatusPending}
 	reply(c, http.StatusCreated, s.authRegView(a, protocol.AuthRegStatusPending, ""), nil)
@@ -225,8 +227,8 @@ func (s *Server) authRegister(c *gin.Context) {
 // authCheckApplicant 校验工号和申请时设置的密码；密码错误计入登录的失败次数，没有申请时与密码错误的结果相同。
 func (s *Server) authCheckApplicant(username, password string) (*authApp, string, string, *apiError) {
 	fields := map[string]any{}
-	if username == "" {
-		fields["username"] = "required"
+	if reason := auth.CheckGivenUsername(username); reason != "" {
+		fields["username"] = reason
 	}
 	if password == "" {
 		fields["password"] = "required"
@@ -292,6 +294,7 @@ func (s *Server) authRegisterUpdate(c *gin.Context) {
 	delete(s.regs, req.Username)
 	delete(st.apps, req.Username)
 	a.req, a.ip = app, c.ClientIP()
+	a.version++
 	if status == protocol.AuthRegStatusRejected { // 修改后重新提交：回到审核中，退回原因和审核记录清空
 		a.submittedAt = s.now().UTC().Truncate(time.Millisecond)
 		a.reviewedAt, a.reviewer = nil, nil

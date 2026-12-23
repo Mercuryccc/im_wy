@@ -81,6 +81,7 @@ func TestAuditLogs(t *testing.T) {
 		"?actor_id=9&actor_role=user":                           {9},
 		"?target=user:17":                                       {10},
 		"?ip=10.10.20.22":                                       {1},
+		"?q=IT0031&action_prefix=admin.":                        nil,
 		"?q=" + url.QueryEscape("吴昊"):                           {4, 1},
 		"?q=" + url.QueryEscape("吴昊") + "&action_prefix=admin.": {1},
 		"?to=" + url.QueryEscape(time.Now().Add(-8*24*time.Hour).Format(time.RFC3339)): {3, 2, 1},
@@ -108,7 +109,8 @@ func TestAuditLogs(t *testing.T) {
 		t.Fatalf("query detail = %v", d)
 	}
 
-	for _, query := range []string{"?actor_role=auditor", "?actor_id=x", "?from=yesterday", "?limit=201", "?cursor=zz"} {
+	for _, query := range []string{"?actor_role=auditor", "?actor_id=x", "?from=yesterday", "?limit=201", "?cursor=zz",
+		"?ip=10.10", "?action=A", "?q=" + strings.Repeat("a", 101)} {
 		apiErr(t, adminDo(t, srv, sys, http.MethodGet, "/api/v1/audit/logs"+query, nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	}
 
@@ -144,7 +146,7 @@ func TestAuditHashChain(t *testing.T) {
 	adminLocked(s, func() {
 		rec := s.auditDB().logs[0]
 		content := `[1,"` + rec.entry.At.UTC().Format("2006-01-02T15:04:05") + `.000000Z","dept_admin",21,"admin.registration.approve",` +
-			`"registration:7000",{"dept_id":33,"name":"吴昊","user_id":19,"username":"IT0019"},"10.10.20.22"]`
+			`"registration:7000","吴昊（IT0019）","通过 吴昊（IT0019） 的注册申请",{"dept_id":33,"name":"吴昊","user_id":19,"username":"IT0019"},"10.10.20.22"]`
 		sum := sha256.Sum256([]byte(auditZeroHash + "\n" + content))
 		if rec.prevHash != auditZeroHash || rec.hash != hex.EncodeToString(sum[:]) {
 			t.Errorf("hash of #1: got %s, content %s", rec.hash, auditContent(rec.entry))
@@ -187,7 +189,8 @@ func TestAuditHashChain(t *testing.T) {
 		t.Fatalf("after verify = %+v", st)
 	}
 	v := adminLogs(s, "audit.chain.verify")
-	if len(v) != 2 || v[1].ActorRole != protocol.AuditActorSysadmin || v[1].ActorID != 9 || v[1].Detail["status"] != protocol.AuditChainOK {
+	if len(v) != 3 || v[1].ActorRole != protocol.AuditActorSysadmin || v[1].ActorID != 9 || v[1].IP == "" || v[1].Detail["status"] != nil ||
+		v[2].ActorRole != protocol.AuditActorSystem || v[2].IP != "" || v[2].Detail["status"] != protocol.AuditChainOK || v[2].Detail["verify_id"] != v[1].Detail["verify_id"] {
 		t.Fatalf("verify log = %+v", v)
 	}
 

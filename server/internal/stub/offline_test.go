@@ -44,11 +44,11 @@ func offlineIssue(t *testing.T, srv *httptest.Server, token string) (*ecdsa.Priv
 }
 
 // offlineConnect 以参与降级的终端建连：auth 时上报局域网地址。
-func offlineConnect(t *testing.T, srv *httptest.Server, l protocol.AuthLoginResponse, addr string) *client {
+func offlineConnect(t *testing.T, srv *httptest.Server, l protocol.AuthLoginResponse, addrs ...string) *client {
 	t.Helper()
 	c := dial(t, srv)
 	ok[protocol.WSAuthResponse](t, c.request(protocol.FrameAuth, protocol.WSAuthRequest{Token: l.AccessToken, DeviceID: l.DeviceID,
-		ClientVersion: "1.0.0", LanAddrs: []string{addr}}))
+		ClientVersion: "1.0.0", LanAddrs: addrs}))
 	return c
 }
 
@@ -212,6 +212,35 @@ func TestOfflineCRLAndPeers(t *testing.T) {
 	f = a2.read()
 	if ev := decode[protocol.CARenewEvent](t, f.D); ev.Kind != protocol.EventCARenew || ev.Reason != protocol.CARenewExpiring {
 		t.Fatalf("ca_renew = %+v", f)
+	}
+}
+
+// 没有上报能用的地址的 Windows 终端照常收吊销列表和地址表，只是不出现在别人的地址表里（offline.md「实现说明」）。
+func TestOfflinePeersWithoutAddr(t *testing.T) {
+	_, srv := newTestServer(t)
+	al, bl := login(t, srv, "IT0021", protocol.PlatformWindows), login(t, srv, "IT0012", protocol.PlatformWindows)
+	offlineIssue(t, srv, al.AccessToken)
+	offlineIssue(t, srv, bl.AccessToken)
+	full := func(c *client, want int) {
+		t.Helper()
+		if ev := decode[protocol.CACRLEvent](t, c.read().D); ev.Kind != protocol.EventCACRL {
+			t.Fatalf("先推吊销列表：%+v", ev)
+		}
+		if p := decode[protocol.P2PPeersPush](t, c.read().D); !p.Full || len(p.Peers) != want {
+			t.Fatalf("全量地址表 = %+v，应有 %d 个", p, want)
+		}
+	}
+	a := offlineConnect(t, srv, al, "10.1.20.41")
+	full(a, 0)
+	full(offlineConnect(t, srv, bl), 1) // 没报地址：自己收得到别人的，别人那边没有变化
+
+	full(offlineConnect(t, srv, bl, "127.0.0.1", "fe80::1", "10.1.20.52", "10.1.20.52"), 1)
+	if p := decode[protocol.P2PPeersPush](t, a.read().D); len(p.Peers) != 1 || len(p.Peers[0].LANAddrs) != 1 || p.Peers[0].LANAddrs[0] != "10.1.20.52" {
+		t.Fatalf("增量只留能直连的地址：%+v", p)
+	}
+	full(offlineConnect(t, srv, bl, "169.254.1.2", "不是地址"), 1)
+	if p := decode[protocol.P2PPeersPush](t, a.read().D); len(p.Peers) != 0 || len(p.Removed) != 1 || p.Removed[0].DeviceID != bl.DeviceID {
+		t.Fatalf("地址都不能用时从别人的表里删掉：%+v", p)
 	}
 }
 

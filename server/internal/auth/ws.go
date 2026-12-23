@@ -18,7 +18,7 @@ func (s *Service) AuthenticateDevice(ctx context.Context, token, deviceID string
 			return Principal{}, err
 		}
 		if err == nil && d.WipePending {
-			return Principal{}, errDeviceWiped(d.ID)
+			return Principal{}, errOr(s.wipedDevice(ctx, s.store, d.ID))
 		}
 	}
 	p, err := s.Authenticate(ctx, token)
@@ -32,6 +32,14 @@ func (s *Service) AuthenticateDevice(ctx context.Context, token, deviceID string
 		return Principal{}, errPasswordChangeRequired()
 	}
 	return p, nil
+}
+
+// wipedDevice 返回给已被远程擦除的终端的错误，并记下指令已经送达（终端收到后清掉本地数据）。
+func (s *Service) wipedDevice(ctx context.Context, store Store, deviceID string) (*Error, error) {
+	if err := store.SetWipeDelivered(ctx, deviceID, s.now()); err != nil {
+		return nil, err
+	}
+	return errDeviceWiped(deviceID), nil
 }
 
 // DeviceConnected 记下终端建连时上报的客户端版本和来源 IP，最近在线时间为现在（终端列表显示）。

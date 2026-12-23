@@ -46,6 +46,16 @@ func (s *Service) RevokeCerts(ctx context.Context, q *db.Queries, sessionID []by
 	return true, q.SetDeviceCert(ctx, db.SetDeviceCertParams{UpdatedAt: at, ID: d.DeviceID})
 }
 
+// RevokeUserCerts 吊销账号全部终端还能用的证书，deviceID 不为空时只吊销这一个终端的，返回有没有吊销。实现 auth.Certs。
+func (s *Service) RevokeUserCerts(ctx context.Context, q *db.Queries, userID int64, deviceID string, at time.Time, reason string) (bool, error) {
+	n, err := q.RevokeUserCerts(ctx, db.RevokeUserCertsParams{RevokedAt: nullTime(at), RevokeReason: sql.NullString{String: reason, Valid: true},
+		UserID: userID, DeviceID: deviceID, NotAfter: at.Add(-Grace)})
+	if err != nil || n == 0 {
+		return false, err
+	}
+	return true, q.ClearUserDeviceCerts(ctx, db.ClearUserDeviceCertsParams{UpdatedAt: at, UserID: userID, DeviceID: deviceID})
+}
+
 // BumpCRL 把吊销列表的版本号加 1，在同一事务的最后调用：版本号只有一行，最后才锁，免得几个下线事务互相等待。
 func (s *Service) BumpCRL(ctx context.Context, q *db.Queries, at time.Time) error {
 	return q.BumpCRL(ctx, at)

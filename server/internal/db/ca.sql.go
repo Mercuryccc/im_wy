@@ -24,6 +24,28 @@ func (q *Queries) BumpCRL(ctx context.Context, updatedAt time.Time) error {
 	return err
 }
 
+const clearUserDeviceCerts = `-- name: ClearUserDeviceCerts :exec
+UPDATE devices
+SET cert_serial = NULL, cert_expires_at = NULL, updated_at = ?
+WHERE user_id = ? AND (? = '' OR id = ?) AND cert_serial IS NOT NULL
+`
+
+type ClearUserDeviceCertsParams struct {
+	UpdatedAt time.Time
+	UserID    int64
+	DeviceID  string
+}
+
+func (q *Queries) ClearUserDeviceCerts(ctx context.Context, arg ClearUserDeviceCertsParams) error {
+	_, err := q.db.ExecContext(ctx, clearUserDeviceCerts,
+		arg.UpdatedAt,
+		arg.UserID,
+		arg.DeviceID,
+		arg.DeviceID,
+	)
+	return err
+}
+
 const getCRLState = `-- name: GetCRLState :one
 SELECT crl_number, updated_at
 FROM ca_state
@@ -330,6 +352,37 @@ func (q *Queries) RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsPa
 		arg.RevokedAt,
 		arg.RevokeReason,
 		arg.UserID,
+		arg.DeviceID,
+		arg.NotAfter,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const revokeUserCerts = `-- name: RevokeUserCerts :execrows
+UPDATE device_certs
+SET revoked_at = ?, revoke_reason = ?
+WHERE user_id = ? AND (? = '' OR device_id = ?)
+  AND revoked_at IS NULL AND not_after > ?
+`
+
+type RevokeUserCertsParams struct {
+	RevokedAt    sql.NullTime
+	RevokeReason sql.NullString
+	UserID       int64
+	DeviceID     string
+	NotAfter     time.Time
+}
+
+// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
+func (q *Queries) RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, revokeUserCerts,
+		arg.RevokedAt,
+		arg.RevokeReason,
+		arg.UserID,
+		arg.DeviceID,
 		arg.DeviceID,
 		arg.NotAfter,
 	)

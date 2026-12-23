@@ -134,7 +134,7 @@ func TestCreateGroup(t *testing.T) {
 		_, err := e.svc.CreateGroup(ctx, 1, req)
 		wantCode(t, err, protocol.CodeInvalidRequest)
 	}
-	e.svc.groupMax = 3
+	e.set(t, func(v *protocol.AdminMessageSettings) { v.GroupMaxMembers = 3 })
 	_, err = e.svc.CreateGroup(ctx, 1, protocol.ConvCreateGroupRequest{UserIDs: []int64{2, 3, 4}})
 	wantCode(t, err, protocol.CodeConvGroupFull)
 }

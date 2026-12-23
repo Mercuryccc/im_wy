@@ -17,6 +17,8 @@ import (
 //   - 改部门名称、排序、部门领导：部门行记新号；
 //   - 改可见性规则、移动或删除部门：取 NextSeqFull（客户端随后全量同步）；
 //   - 字段可见范围存在系统设置里，它的变化由同步版本里的设置摘要发现，不用取号。
+//
+// 事务里先锁变更序号（LockOrgState 或 LockSnapshot），再锁人员、部门的行：各处顺序一致才不会死锁。
 
 // State 是组织变更序号（org_state）。
 type State struct {
@@ -80,6 +82,7 @@ type Rule struct {
 	// VisibleDeptIDs、VisibleUserIDs 是 user_hidden 能看到他们的范围：部门含下级部门。
 	VisibleDeptIDs []int64
 	VisibleUserIDs []int64
+	UpdatedAt      time.Time
 }
 
 // Data 是某个变更序号时的全部组织数据。

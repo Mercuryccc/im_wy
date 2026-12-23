@@ -18,7 +18,7 @@ import (
 func TestAddAndRemoveMembers(t *testing.T) {
 	e := newSendEnv(t)
 	ctx := context.Background()
-	e.svc.groupMax = 5
+	e.set(t, func(v *protocol.AdminMessageSettings) { v.GroupMaxMembers = 5 })
 	g := newGroup(t, e.svc.store, 1, 2, 3)
 	e.exec(t, "UPDATE conversation_members SET role = 'admin' WHERE conv_id = ? AND user_id = 2", g)
 	if _, err := e.send(1, g, 1, "text", `{"text":"入群前的消息"}`); err != nil {
