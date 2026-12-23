@@ -55,7 +55,7 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 	return res, nil
 }
 
-// progress 按读过的消息条数算进度；文件比消息少得多，不单独算。
+// progress 按读过的消息条数算进度；文件、公告比消息少得多，不单独算。
 type progress struct {
 	set         func(pct int)
 	total, done int64
@@ -90,6 +90,8 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 	switch f {
 	case files:
 		next = s.allFiles()
+	case notices:
+		next = s.allNotices()
 	case people:
 		next = s.allPeople()
 	}

@@ -262,3 +262,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（已读和“已阅”） | http/notices.md | `GET /api/v1/notices/published`、`POST …/read`、`POST …/ack` 有了真实实现，推送 `notice_state`。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（阅读统计和名单） | http/notices.md | `GET …/stats`、`GET …/recipients` 有了真实实现。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（提醒未读和撤回） | http/notices.md | `POST …/recall` 有了真实实现，推送 `notice_recalled`。`POST …/remind` 在“公告助手”接上前，有未读的人时返回 `unavailable`（503，新增的错误码说明），没有未读的人时照常返回 0。协议结构没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（公告索引） | http/monitor.md | 搜索新增一类索引 `im-notice`（公告）。接口、字段和协议结构都没有改 |

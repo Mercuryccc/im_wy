@@ -157,3 +157,23 @@ UPDATE announcements SET reminded_at = ? WHERE id = ?;
 
 -- name: SetNoticeRecalled :exec
 UPDATE announcements SET recalled_at = ? WHERE id = ?;
+
+-- name: NoticesToIndex :many
+-- 已发布的公告（含撤回的），写进搜索索引用；接收人另用 NoticeRecipientIDs 取。
+SELECT id, title, body, important, publisher_id, published_at, recalled_at
+FROM announcements WHERE id IN (sqlc.slice(ids)) AND status = 'published';
+
+-- name: NoticesToReindex :many
+-- 重建索引时按 ID 顺序读全部已发布的公告，从 after_id 之后取 n 条。
+SELECT id, title, body, important, publisher_id, published_at, recalled_at
+FROM announcements WHERE id > sqlc.arg(after_id) AND status = 'published' ORDER BY id LIMIT ?;
+
+-- name: NoticeDays :many
+-- 对账：每天（UTC，按发布时间）应当进搜索索引的公告数，其中撤回的几条。
+SELECT DATE(published_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled
+FROM announcements WHERE status = 'published' AND published_at < sqlc.arg(to_time) GROUP BY day;
+
+-- name: NoticeStates :many
+-- 对账：这段时间里发布的公告有没有撤回。
+SELECT id, published_at, recalled_at FROM announcements
+WHERE status = 'published' AND published_at >= sqlc.arg(from_time) AND published_at < sqlc.arg(to_time);

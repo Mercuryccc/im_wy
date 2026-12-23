@@ -71,7 +71,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 
 // RegisterTasks 登记搜索索引队列和定时任务。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
-	reg.HandleBatch(task.QueueConfig{Name: QueueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile)
+	reg.HandleBatch(task.QueueConfig{Name: QueueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile, KindNotice)
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
 }
@@ -96,6 +96,10 @@ func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, erro
 		return nil, err
 	}
 	if err := s.loadFiles(ctx, b, byMsg, ids); err != nil {
+		return nil, err
+	}
+	byNotice, notices := noticeTasks(b)
+	if err := s.loadNotices(ctx, b, byNotice, notices); err != nil {
 		return nil, err
 	}
 	if len(b.docs) == 0 {

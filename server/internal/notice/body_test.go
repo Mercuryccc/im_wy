@@ -63,7 +63,7 @@ func TestPlainText(t *testing.T) {
 			t.Errorf("%s：得到 %q，应为 %q", in, got, want)
 		}
 	}
-	if got := plainText("<p>one</p><p>two</p>", " "); got != "one two" {
+	if got := Text(`<p>one</p><p>t<strong>w</strong>o <a href="https://a.test/">3</a><br>4</p>`); got != "one two 3 4" {
 		t.Errorf("分隔标签：%q", got)
 	}
 	if got := summaryOf(strings.Repeat("字", 101)); got != strings.Repeat("字", 100) {

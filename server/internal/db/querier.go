@@ -242,6 +242,8 @@ type Querier interface {
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
 	// 同一发布人用这个 request_id 发布过的公告。
 	NoticeByRequest(ctx context.Context, arg NoticeByRequestParams) (int64, error)
+	// 对账：每天（UTC，按发布时间）应当进搜索索引的公告数，其中撤回的几条。
+	NoticeDays(ctx context.Context, toTime time.Time) ([]NoticeDaysRow, error)
 	NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error)
 	// 这些公告附件的名称、大小和来源。
 	NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRow, error)
@@ -251,8 +253,14 @@ type Querier interface {
 	NoticeRecipientIDs(ctx context.Context, annID int64) ([]int64, error)
 	// 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
 	NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRecipientsRow, error)
+	// 对账：这段时间里发布的公告有没有撤回。
+	NoticeStates(ctx context.Context, arg NoticeStatesParams) ([]NoticeStatesRow, error)
 	// 这些公告的摘要和本人的阅读状态。
 	NoticeSummaries(ctx context.Context, arg NoticeSummariesParams) ([]NoticeSummariesRow, error)
+	// 已发布的公告（含撤回的），写进搜索索引用；接收人另用 NoticeRecipientIDs 取。
+	NoticesToIndex(ctx context.Context, ids []int64) ([]NoticesToIndexRow, error)
+	// 重建索引时按 ID 顺序读全部已发布的公告，从 after_id 之后取 n 条。
+	NoticesToReindex(ctx context.Context, arg NoticesToReindexParams) ([]NoticesToReindexRow, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)

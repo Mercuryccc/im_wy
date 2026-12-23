@@ -30,7 +30,7 @@ func abs(n int64) int64 { return max(n, -n) }
 type state struct {
 	version int64
 	at      time.Time
-	msg     []byte // 所在消息，补写时用
+	key     []byte // 补写时按它读：消息和文件是所在消息的 ID，公告是十进制的公告 ID
 }
 
 func monthStart(t time.Time) time.Time {
@@ -61,6 +61,13 @@ func (s *Indexer) wantDays(ctx context.Context, f *family, from, to time.Time) (
 		}
 		return out, err
 	}
+	if f == notices {
+		rows, err := s.q.NoticeDays(ctx, to)
+		for _, r := range rows {
+			out[r.Day.Format(time.DateOnly)] = tally{total: r.Total, recalled: r.Recalled}
+		}
+		return out, err
+	}
 	rows, err := s.q.MessageDays(ctx, db.MessageDaysParams{FromTime: from, ToTime: to})
 	for _, r := range rows {
 		out[r.Day.Format(time.DateOnly)] = tally{total: r.Total, recalled: r.Recalled}
@@ -75,6 +82,14 @@ func (s *Indexer) wantStates(ctx context.Context, f *family, from, to time.Time)
 		rows, err := s.q.FileStates(ctx, db.FileStatesParams{FromTime: from, ToTime: to})
 		for _, r := range rows {
 			out[strconv.FormatInt(r.ID, 10)] = state{fileVersion(r.RecalledAt.Valid, r.TextBlobID.Valid), r.CreatedAt, []byte(r.MsgID.String)}
+		}
+		return out, err
+	}
+	if f == notices {
+		rows, err := s.q.NoticeStates(ctx, db.NoticeStatesParams{FromTime: from, ToTime: to})
+		for _, r := range rows {
+			id := strconv.FormatInt(r.ID, 10)
+			out[id] = state{messageVersion(r.RecalledAt.Valid), r.PublishedAt, []byte(id)}
 		}
 		return out, err
 	}

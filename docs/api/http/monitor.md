@@ -344,7 +344,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `search` | object | 同概览的 `search` |
-| `indices` | object[] | 全部索引：`name`（如 `im-msg-2027.01`；重建过的带后缀，如 `im-msg-2027.01-r1`；文件是 `im-file-all`）、`alias`、`health`、`doc_count`、`bytes` |
+| `indices` | object[] | 全部索引：`name`（如 `im-msg-2027.01`；重建过的带后缀，如 `im-msg-2027.01-r1`；文件是 `im-file-all`，公告是 `im-notice-all`）、`alias`、`health`、`doc_count`、`bytes` |
 | `last_reconcile` | object \| null | 最近一次对账的运行记录 |
 | `reconcile_items` | object[] | 最近一次对账的逐索引结果：`index`、`mysql_count`、`es_count`、`missing`、`extra`、`action` |
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |

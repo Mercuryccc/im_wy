@@ -66,8 +66,10 @@ type Config struct {
 	Limiter Limiter
 	Pusher  Pusher
 	Auditor auth.Auditor
-	Now     func() time.Time
-	Log     *slog.Logger
+	// OnChange 在发布、撤回公告的事务里调用，用来安排建搜索索引；可空。
+	OnChange func(ctx context.Context, q *db.Queries, id int64) error
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 // Service 是公告的业务逻辑。
@@ -82,6 +84,7 @@ type Service struct {
 	pusher    Pusher
 	assistant Assistant // 接上前为 nil，提醒未读返回 unavailable
 	auditor   auth.Auditor
+	onChange  func(ctx context.Context, q *db.Queries, id int64) error
 	clock     func() time.Time
 	log       *slog.Logger
 }
@@ -89,8 +92,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, spaces: cfg.Spaces, kv: cfg.KV, limiter: cfg.Limiter,
-		pusher: cfg.Pusher, auditor: cfg.Auditor,
-		clock: cfg.Now, log: cfg.Log}
+		pusher: cfg.Pusher, auditor: cfg.Auditor, onChange: cfg.OnChange, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
@@ -99,6 +101,9 @@ func New(cfg Config) *Service {
 	}
 	if s.auditor == nil {
 		s.auditor = auth.LogAuditor{Log: s.log}
+	}
+	if s.onChange == nil {
+		s.onChange = func(context.Context, *db.Queries, int64) error { return nil }
 	}
 	return s
 }

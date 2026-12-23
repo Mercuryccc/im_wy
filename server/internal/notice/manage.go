@@ -75,6 +75,9 @@ func (s *Service) Recall(ctx context.Context, a Actor, id int64) (*protocol.Noti
 		if err := q.SetNoticeRecalled(ctx, db.SetNoticeRecalledParams{RecalledAt: sql.NullTime{Time: s.now(), Valid: true}, ID: id}); err != nil {
 			return err
 		}
+		if err := s.onChange(ctx, q, id); err != nil {
+			return err
+		}
 		counts, err := q.NoticeReadCounts(ctx, []int64{id})
 		if len(counts) > 0 {
 			read = counts[0].ReadCount
