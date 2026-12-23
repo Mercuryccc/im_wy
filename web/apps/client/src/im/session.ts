@@ -484,6 +484,16 @@ export async function openDirect(userId: number): Promise<void> {
   }
 }
 
+/** 打开这个会话后马上弹出选文件（通讯录的“发文件”）：聊天区看到后处理并清零。 */
+export const pickFilesIn = ref(0)
+
+/** 通讯录的“发文件”：打开和这个人的单聊，再选文件。 */
+export async function sendFilesTo(userId: number): Promise<void> {
+  await openDirect(userId)
+  const conv = activeConversation.value
+  if (view.value === 'messages' && conv?.peer_user?.id === userId) pickFilesIn.value = conv.id
+}
+
 export async function openSelfConv(): Promise<void> {
   try {
     const conv = await im.convs.selfConv()

@@ -57,6 +57,7 @@ import {
   names,
   openConversation,
   openSearch,
+  pickFilesIn,
   originalText,
   recall,
   remindUnread,
@@ -280,7 +281,7 @@ function openSettings(tab: 'members' | 'robots' | 'settings' = 'members'): void 
 
 // ---- 发送 ----
 
-const composer = ref<{ setText: (text: string) => void; focus: () => void }>()
+const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void }>()
 const quoteMsg = shallowRef<StoredMessage>()
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
@@ -318,6 +319,21 @@ async function onFiles(files: File[]): Promise<void> {
   await sendFiles(convId.value, files)
   scrollBottom()
 }
+
+/** 从通讯录点“发文件”进来：输入框出来后直接弹出选文件。浏览器只在刚点过之后才让弹，过了就说明去哪里点。 */
+watch(
+  [pickFilesIn, composer],
+  () => {
+    if (!pickFilesIn.value) return
+    const ok = pickFilesIn.value === convId.value && !!caps.value?.canSend
+    if (ok && !composer.value) return
+    pickFilesIn.value = 0
+    if (!ok) return
+    if (!desktop && navigator.userActivation?.isActive === false) toast('点输入框下面的“发送文件”选择要发的文件')
+    else composer.value?.pickFiles()
+  },
+  { immediate: true, flush: 'post' },
+)
 
 // ---- 桌面端：系统的选择文件对话框、拖进窗口的文件，都按本机路径上传（重启后能接着传） ----
 const desktop = isDesktop()
@@ -747,6 +763,7 @@ function openTransferConv(id: number): void {
         @files="onFiles"
         @pick-native="onPickNative"
         @capture="onCapture"
+        @history="openSearch({ convId })"
         @paste-files="onPasteFiles"
         @send-sticker="onSendSticker"
         @add-sticker="addStickerFromFile"

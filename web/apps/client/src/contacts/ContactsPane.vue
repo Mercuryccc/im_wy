@@ -13,9 +13,8 @@ import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSeg from '../components/ImSeg.vue'
-import { toast } from '../im/notify'
 import { presenceOf, presenceText, presenceTone, usePresence } from '../im/presence'
-import { avatarOf, book, bookTick, meId, openDeptGroup, openDirect, orgFailed, view } from '../im/session'
+import { avatarOf, book, bookTick, meId, openDeptGroup, openDirect, orgFailed, view, sendFilesTo } from '../im/session'
 import { deptId, query, selectedUserId } from './state'
 
 const HIDDEN = '按单位规定不公开'
@@ -152,10 +151,6 @@ watch(
 
 const isMe = computed(() => selectedUserId.value === meId.value)
 const canMessage = computed(() => !!profile.value && !profile.value.limited && !profile.value.disabled && !isMe.value)
-
-function pending(label: string): void {
-  toast(`「${label}」还没有开放`)
-}
 
 function openSettings(): void {
   view.value = 'settings'
@@ -427,7 +422,7 @@ const orgMissing = orgFailed
             <button
               type="button"
               class="btn"
-              @click="pending('发文件')"
+              @click="selectedUserId && sendFilesTo(selectedUserId)"
             >
               <ImIcon
                 name="send-file"
