@@ -50,6 +50,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:notice_id", h.do(h.notice))
 	g.GET("/:notice_id/stats", h.do(h.stats))
 	g.GET("/:notice_id/recipients", h.do(h.recipients))
+	g.POST("/:notice_id/remind", h.do(h.remind))
+	g.POST("/:notice_id/recall", h.do(h.recall))
 	g.POST("/:notice_id/read", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, false) }))
 	g.POST("/:notice_id/ack", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, true) }))
 	g.GET("/drafts", h.do(h.drafts))
@@ -210,4 +212,14 @@ func (h *Handler) recipients(c *gin.Context, a Actor) (int, any, error) {
 	}
 	resp, err := h.svc.Recipients(c.Request.Context(), a.UserID, pathID(c, "notice_id"), q)
 	return http.StatusOK, resp, err
+}
+
+func (h *Handler) remind(c *gin.Context, a Actor) (int, any, error) {
+	resp, err := h.svc.Remind(c.Request.Context(), a, pathID(c, "notice_id"))
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) recall(c *gin.Context, a Actor) (int, any, error) {
+	n, err := h.svc.Recall(c.Request.Context(), a, pathID(c, "notice_id"))
+	return http.StatusOK, n, err
 }

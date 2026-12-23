@@ -14,7 +14,7 @@ import (
 func (s *Service) Read(ctx context.Context, a Actor, id int64, ack bool) (*protocol.NoticeReadResponse, error) {
 	var me db.LockNoticeRecipientRow
 	changed := false
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		n, err := q.ShareNotice(ctx, id)
 		if err == nil {
 			me, err = q.LockNoticeRecipient(ctx, db.LockNoticeRecipientParams{AnnID: id, UserID: a.UserID})

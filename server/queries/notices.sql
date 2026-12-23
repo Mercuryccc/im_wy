@@ -144,3 +144,15 @@ UPDATE announcement_recipients SET read_at = ?, acked_at = ?, need_ack = ? WHERE
 -- name: NoticeRecipients :many
 -- 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
 SELECT user_id, read_at, acked_at FROM announcement_recipients WHERE ann_id = ?;
+
+-- name: UnreadRecipients :many
+SELECT user_id FROM announcement_recipients WHERE ann_id = ? AND read_at IS NULL;
+
+-- name: NoticeRecipientIDs :many
+SELECT user_id FROM announcement_recipients WHERE ann_id = ?;
+
+-- name: SetNoticeReminded :exec
+UPDATE announcements SET reminded_at = ? WHERE id = ?;
+
+-- name: SetNoticeRecalled :exec
+UPDATE announcements SET recalled_at = ? WHERE id = ?;

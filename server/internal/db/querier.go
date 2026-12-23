@@ -247,6 +247,7 @@ type Querier interface {
 	// 这些公告的已读、“已阅”人数。
 	NoticeReadCounts(ctx context.Context, ids []int64) ([]NoticeReadCountsRow, error)
 	NoticeRecipient(ctx context.Context, arg NoticeRecipientParams) (NoticeRecipientRow, error)
+	NoticeRecipientIDs(ctx context.Context, annID int64) ([]int64, error)
 	// 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
 	NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRecipientsRow, error)
 	// 这些公告的摘要和本人的阅读状态。
@@ -302,6 +303,8 @@ type Querier interface {
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetNoticeAttachments(ctx context.Context, arg SetNoticeAttachmentsParams) error
+	SetNoticeRecalled(ctx context.Context, arg SetNoticeRecalledParams) error
+	SetNoticeReminded(ctx context.Context, arg SetNoticeRemindedParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
 	SetPreview(ctx context.Context, arg SetPreviewParams) error
 	SetPreviewConverting(ctx context.Context, id []byte) error
@@ -368,6 +371,7 @@ type Querier interface {
 	TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error
 	// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。
 	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
+	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。

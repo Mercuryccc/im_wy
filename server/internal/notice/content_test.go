@@ -2,6 +2,7 @@ package notice
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -111,7 +112,7 @@ func TestAttach(t *testing.T) {
 	}
 	put := func(ann int64, files []attachment, have ...int64) (ids []int64) {
 		t.Helper()
-		if err := e.svc.inTx(ctx, func(q *db.Queries) (err error) {
+		if err := e.svc.inTx(ctx, func(_ *sql.Tx, q *db.Queries) (err error) {
 			ids, err = attach(ctx, q, li, ann, files, have, t0)
 			return err
 		}); err != nil {
