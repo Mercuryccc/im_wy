@@ -17,6 +17,8 @@ type Querier interface {
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级）。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
+	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
+	AllSpaces(ctx context.Context) ([]Space, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
@@ -37,8 +39,11 @@ type Querier interface {
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	DeleteAvatarFile(ctx context.Context, id int64) error
+	DeleteEntriesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
+	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
@@ -46,12 +51,14 @@ type Querier interface {
 	DeleteSharesInSpace(ctx context.Context, spaceID int64) error
 	DeleteSharesOf(ctx context.Context, entryIds []int64) error
 	DeleteSharesToUser(ctx context.Context, userID int64) error
+	DeleteSpace(ctx context.Context, id int64) error
 	// 删除文件库的文件记录；没有别的记录引用的 blob 由保留期清理回收。
 	DeleteSpaceFiles(ctx context.Context, ids []int64) error
 	DeleteSpaceShares(ctx context.Context, arg DeleteSpaceSharesParams) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
+	DeleteVersionsOfSpace(ctx context.Context, spaceID int64) error
 	// 这些部门的部门管理员。
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
 	// userID 在其中的部门群：部门 ID 和会话 ID。
@@ -251,6 +258,7 @@ type Querier interface {
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
 	// 目录项指向新的当前版本。
 	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
+	SetSpaceQuota(ctx context.Context, arg SetSpaceQuotaParams) error
 	SetSpaceReadonly(ctx context.Context, arg SetSpaceReadonlyParams) error
 	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
 	SetText(ctx context.Context, arg SetTextParams) error
@@ -280,6 +288,8 @@ type Querier interface {
 	SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntryNamesRow, error)
 	// 这些目录项的位置，不含回收站里的。
 	SpaceEntryPaths(ctx context.Context, ids []int64) ([]SpaceEntryPathsRow, error)
+	// 空间里全部文件的全部版本，含回收站里的。
+	SpaceFileCount(ctx context.Context, spaceID int64) (int64, error)
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)

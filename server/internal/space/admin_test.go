@@ -1,0 +1,144 @@
+package space
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"im/server/internal/protocol"
+)
+
+// quotas 列出全部空间的“名称 状态 已用/容量”，按 limit 一页一页取完。
+func (e *env) quotas(t *testing.T, query string, limit int) []string {
+	t.Helper()
+	out := []string{}
+	for cursor := ""; ; {
+		var resp protocol.SpaceQuotaListResponse
+		e.call(t, admin, "GET", fmt.Sprintf("/quotas?limit=%d&cursor=%s&%s", limit, cursor, query), "", 200, &resp)
+		for _, x := range resp.Items {
+			if x.MyPerm != "" {
+				t.Errorf("%s 带了 my_perm", x.Name)
+			}
+			out = append(out, fmt.Sprintf("%s %s %d/%d", x.Name, x.State, x.UsedBytes, x.QuotaBytes))
+		}
+		if cursor = resp.NextCursor; cursor == "" {
+			return out
+		}
+	}
+}
+
+func TestQuotas(t *testing.T) {
+	e := newEnv(t)
+	dept, mine, his := e.spaceID(t, wang, dept3), e.spaceID(t, wang, personal), e.spaceID(t, qian, personal)
+	e.putFile(t, wang, dept, 0, "a.txt", "aaaaa")
+	e.putFile(t, wang, mine, 0, "b.txt", "bb")
+	e.putFile(t, qian, his, 0, "c.txt", "cc")
+	set := func(space int64, quota int) {
+		t.Helper()
+		var out protocol.Space
+		if e.call(t, admin, "PUT", fmt.Sprintf("/%d/quota", space), fmt.Sprintf(`{"quota_bytes": %d}`, quota), 200, &out); out.QuotaBytes != int64(quota) || out.MyPerm != "" {
+			t.Errorf("调容量 = %+v", out)
+		}
+	}
+	set(dept, 10)
+	last := e.pushes[len(e.pushes)-1]
+	if slices.Sort(last.users); !slices.Equal(last.users, []int64{wang, zhang, wu, li, zhao}) || last.d != (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: dept}) {
+		t.Errorf("推送 = %+v", last)
+	}
+	if a := e.audits[len(e.audits)-1]; a.Action != "space.set_quota" || a.Detail["from_bytes"] != int64(deptQuota) || a.Detail["to_bytes"] != int64(10) {
+		t.Errorf("操作日志 = %+v", a)
+	}
+	set(mine, 0) // 可以小于已用，之后的上传被拒绝
+	set(his, 1)
+	late := e.upload(t, wang, dept, "小.txt", "1")
+	e.putFile(t, wang, dept, 0, "大.txt", "12345")
+	set(dept, 9)
+	_, full := e.add(t, wang, dept, 0, late, "", 409)
+	wantCode(t, full, protocol.CodeSpaceQuotaExceeded)
+
+	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", qian)
+	top := []string{"王强的个人空间 active 2/0", "钱敏的个人空间 owner_disabled 2/1", "信息技术部空间 active 10/9"}
+	all := e.quotas(t, "", 200)
+	if len(all) < 4 || !slices.Equal(all[:3], top) {
+		t.Errorf("全部空间 = %v", all)
+	}
+	for _, limit := range []int{1, 2, 50} {
+		if got := e.quotas(t, "", limit); !slices.Equal(got, all) {
+			t.Errorf("limit=%d：%v，应为 %v", limit, got, all)
+		}
+	}
+	for q, want := range map[string][]string{"state=owner_disabled": top[1:2], "kind=personal": top[:2], "keyword=%E7%8E%8B": top[:1], "kind=group": {}} {
+		if got := e.quotas(t, q, 50); !slices.Equal(got, want) {
+			t.Errorf("%s = %v，应为 %v", q, got, want)
+		}
+	}
+	for _, q := range []string{"?kind=x", "?state=x", "?limit=201", "?cursor=x"} {
+		wantCode(t, e.call(t, admin, "GET", "/quotas"+q, "", 400, nil), protocol.CodeInvalidRequest)
+	}
+	quota := fmt.Sprintf("/%d/quota", dept)
+	wantCode(t, e.call(t, admin, "PUT", quota, `{"quota_bytes": -1}`, 400, nil), protocol.CodeInvalidRequest)
+	wantCode(t, e.call(t, admin, "PUT", quota, `{}`, 400, nil), protocol.CodeInvalidRequest)
+	wantCode(t, e.call(t, admin, "PUT", "/9999/quota", `{"quota_bytes": 1}`, 404, nil), protocol.CodeNotFound)
+	for _, u := range []int64{wang, li, zhao} { // 部门管理员也不行
+		wantCode(t, e.call(t, u, "GET", "/quotas", "", 403, nil), protocol.CodeForbidden)
+		wantCode(t, e.call(t, u, "PUT", quota, `{"quota_bytes": 1}`, 403, nil), protocol.CodeForbidden)
+		wantCode(t, e.call(t, u, "DELETE", "/9999", "", 403, nil), protocol.CodeForbidden)
+	}
+}
+
+func TestDeleteSpace(t *testing.T) {
+	e := newEnv(t)
+	conv := e.group(t, "项目周会", wang, qian, zhang)
+	var g protocol.Space
+	e.call(t, wang, "POST", "", fmt.Sprintf(`{"conv_id": %d}`, conv), 201, &g)
+	dir := e.mkdir(t, wang, g.ID, 0, "资料")
+	f, id := e.putFile(t, qian, g.ID, dir, "a.txt", "one")
+	e.add(t, qian, g.ID, dir, e.upload(t, qian, g.ID, "a.txt", "two!"), "", 200)
+	gone, _ := e.putFile(t, wang, g.ID, 0, "b.txt", "b")
+	e.del(t, wang, g.ID, gone)
+	e.call(t, wang, "PATCH", fmt.Sprintf("/%d/members/%d", g.ID, zhang), `{"perm": "readonly"}`, 200, nil)
+	dept := e.spaceID(t, wang, dept3)
+	_, keep := e.putFile(t, wang, dept, 0, "留着.txt", "one") // 内容和 a.txt 相同，各有各的记录
+	path := fmt.Sprintf("/%d", g.ID)
+
+	err := e.call(t, admin, "DELETE", path, "", 409, nil)
+	if wantCode(t, err, protocol.CodeConflict); err.Details["state"] != "active" {
+		t.Errorf("details = %v", err.Details)
+	}
+	e.exec(t, "UPDATE conversation_members SET status = 'dissolved' WHERE conv_id = ?", conv)
+	wantCode(t, e.call(t, wang, "DELETE", path, "", 403, nil), protocol.CodeForbidden)
+	e.flush()
+	e.pushes, e.now = nil, t0.Add(time.Hour)
+	e.call(t, admin, "DELETE", path, "", 204, nil)
+	if len(e.pushes) != 1 || !slices.Equal(e.pushes[0].users, []int64{wang}) {
+		t.Errorf("推送 = %+v", e.pushes)
+	}
+	a := e.audits[len(e.audits)-1]
+	if a.Action != "space.delete_space" || a.Detail["name"] != "项目周会群空间" || a.Detail["state"] != "group_dissolved" || a.Detail["files"] != int64(3) || a.Detail["freed_bytes"] != int64(8) {
+		t.Errorf("操作日志 = %+v", a)
+	}
+	var left string
+	e.one(t, &left, `SELECT CONCAT_WS(',', (SELECT COUNT(*) FROM space_entries), (SELECT COUNT(*) FROM space_file_versions), (SELECT COUNT(*) FROM files),
+		(SELECT COUNT(*) FROM space_acl), (SELECT COUNT(*) FROM spaces WHERE kind = 'group'))`)
+	if left != "1,1,1,0,0" || len(e.readers(t, id)) != 0 || len(e.readers(t, keep)) == 0 {
+		t.Errorf("剩下 = %s", left)
+	}
+	wantCode(t, e.call(t, wang, "GET", fmt.Sprintf("/%d/entries/%d", g.ID, f), "", 404, nil), protocol.CodeNotFound)
+	wantCode(t, e.call(t, admin, "DELETE", path, "", 404, nil), protocol.CodeNotFound)
+
+	// 停用账号的个人空间连同共享一起删除；重新启用后是新的空空间
+	mine := e.spaceID(t, qian, personal)
+	d := e.mkdir(t, qian, mine, 0, "共享")
+	e.share(t, mine, d, wang, "view")
+	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", qian)
+	e.call(t, admin, "DELETE", fmt.Sprintf("/%d", mine), "", 204, nil)
+	e.org(t, "UPDATE users SET status = 'active' WHERE id = ?", qian)
+	if again := e.spaceID(t, qian, personal); again == mine || len(e.names(t, qian, again, "")) != 0 {
+		t.Errorf("重新启用后的空间 = %d", again)
+	}
+	var shares int
+	if e.one(t, &shares, "SELECT COUNT(*) FROM space_shares"); shares != 0 {
+		t.Errorf("还剩 %d 条共享", shares)
+	}
+}
