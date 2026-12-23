@@ -157,7 +157,7 @@ async function copy(): Promise<void> {
 <template>
   <div
     class="row"
-    :class="{ hl: highlight, slt: selecting && msg, on: selected }"
+    :class="{ hl: highlight, slt: selecting && msg }"
   >
     <!-- 多选：整行都是勾选框，盖住消息里原来能点的地方 -->
     <label
@@ -737,9 +737,6 @@ async function copy(): Promise<void> {
   position: relative;
   padding-left: 56px;
 }
-.row.on {
-  background: var(--sel);
-}
 .pk {
   position: absolute;
   inset: 0 0 8px;
@@ -750,7 +747,7 @@ async function copy(): Promise<void> {
 .pk:hover {
   background: color-mix(in srgb, var(--hv) 60%, transparent);
 }
-.slt .mo {
+.row.slt .mo.mo {
   display: none;
 }
 /* 消息行（原型 ModeLight 的 .msg / .mine / .bub …） */
