@@ -188,6 +188,13 @@
 - 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）；`cpu_high` 和三项 AI 告警是产品负责人确定新增的（原型 AdminOverview、[ai.md](ai.md)）。
 - AI 三项判定所需的数值由 ai 模块提供，同 [ai.md](ai.md#get-apiv1adminaimetrics) 的 `GET /api/v1/admin/ai/metrics` 和 [ai.md](ai.md#get-apiv1adminaikbstats) 的 `GET /api/v1/admin/ai/kb/stats`；没有配置任何模型时不判断这三项，未配置的能力也不判断 `ai_providers_down`。
 - MySQL 不可用时服务端无法记录告警和发通知；恢复后补记一条，实时发现依靠 Pacemaker 的切换和 imctl。
+- 实现说明（`server/internal/monitor` 的 `rules.go`、`alerts.go`）：im-server 每 30 秒采集完概览就判断一次，所以 im-worker 停着也能发现积压。
+  - Redis 里的锁有效期 90 秒；Redis 停着时不加锁，照常检查。
+  - “连续几次”记在内存里，im-server 重启后从头数；已经在告警的从表里读出来，接着算同一次。
+  - 某一项没采集到时不判断相关的规则，已经在告警的保持原样。
+  - 服务器证书剩 30 天时自动续期（每小时检查一次），所以 `https` 再晚 2 小时还没续上才告警。
+  - 没有配置 Elasticsearch 时不判断 `search_lag`、`search_not_green`。
+  - `backup_failed`、`redundancy_lost` 和 `cluster_report` 由「后台概览与集群备份页面」接上 imctl 的上报以后才判断；AI 三项由 ai 模块接上。
 
 ### 通知
 

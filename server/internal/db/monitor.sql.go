@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -249,6 +250,18 @@ func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+const lastAuditVerify = `-- name: LastAuditVerify :one
+SELECT stats FROM job_runs WHERE kind = 'audit_verify' AND status = 'succeeded' ORDER BY id DESC LIMIT 1
+`
+
+// 最近一次做完的哈希链校验。
+func (q *Queries) LastAuditVerify(ctx context.Context) (json.RawMessage, error) {
+	row := q.db.QueryRowContext(ctx, lastAuditVerify)
+	var stats json.RawMessage
+	err := row.Scan(&stats)
+	return stats, err
 }
 
 const lastJobRuns = `-- name: LastJobRuns :many
