@@ -16,6 +16,8 @@ export interface ConfirmOptions {
   confirmText?: string
   /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）。 */
   typeInput?: string
+  /** 离开页面前的询问要传：浏览器后退时地址已经变了，默认会把刚弹出的确认框关掉。 */
+  leaving?: boolean
 }
 
 function content(lines: Array<string | undefined>): VNode {
@@ -23,8 +25,8 @@ function content(lines: Array<string | undefined>): VNode {
 }
 
 export async function confirmDanger(message: string, options: ConfirmOptions = {}): Promise<boolean> {
-  const { title = '危险操作', detail, confirmText = '确认执行', typeInput } = options
-  const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false }
+  const { title = '危险操作', detail, confirmText = '确认执行', typeInput, leaving = false } = options
+  const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false, closeOnHashChange: !leaving }
   try {
     if (typeInput) {
       await ElMessageBox.prompt(content([message, detail, `请输入「${typeInput}」以确认`]), title, {

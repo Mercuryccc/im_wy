@@ -9,6 +9,7 @@ import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import { shortTime } from '../../format'
 import { USER_SOURCES } from './labels'
+import { guardPasswords } from './leave'
 import PasswordDialog from './PasswordDialog.vue'
 import PersonCell from './PersonCell.vue'
 
@@ -27,6 +28,9 @@ const opened = ref(new Set<number>())
 const loading = ref(false)
 const failed = ref(false)
 const passwords = ref<InstanceType<typeof PasswordDialog>>()
+/** 正在重置密码。 */
+const resetting = ref(false)
+guardPasswords(() => !!(resetting.value || passwords.value?.visible))
 const left = computed(() => rows.value.filter((r) => !opened.value.has(r.user.id)).length)
 const sub = computed(() => (failed.value || !rows.value.length ? '' : left.value ? `${left.value} 个` : '全部已解锁'))
 
@@ -67,11 +71,13 @@ const unlock = (r: AdminLockedUser): Promise<unknown> => run(async () => {
 const canReset = (r: AdminLockedUser): boolean => r.source !== 'builtin' && r.user.id !== auth.identity?.id
 async function reset(r: AdminLockedUser): Promise<void> {
   if (!(await confirmDanger(`重置${r.user.display_name}（${r.username}）的密码？`, { title: '重置密码', detail: '同时解除锁定。此人的全部终端立即下线，要用新密码重新登录。', confirmText: '重置密码' }))) return
+  resetting.value = true
   await run(async () => {
     const res = await resetPassword(r.user.id)
     opened.value.add(r.user.id)
     passwords.value?.show(`已重置${r.user.display_name}的密码`, [{ id: r.user.id, name: r.user.display_name, username: r.username, password: res.initial_password }])
   })
+  resetting.value = false
 }
 </script>
 

@@ -194,7 +194,8 @@ function leave(): void {
   if (status.value === 'failed') forget()
 }
 
-defineExpose({ show })
+/** unsaved：取到了初始密码清单，还没有确认保存。 */
+defineExpose({ show, unsaved: computed(() => !!passwordFile.value) })
 </script>
 
 <template>

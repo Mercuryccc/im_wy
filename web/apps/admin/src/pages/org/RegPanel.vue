@@ -28,6 +28,8 @@ const total = ref(0)
 const pendingCount = ref<number>()
 const page = ref(1)
 const loading = ref(false)
+/** 这次没有取到。 */
+const failed = ref(false)
 /** 正在处理的申请。 */
 const busy = ref(0)
 const rejecting = ref<AdminRegistration>()
@@ -58,9 +60,10 @@ const handledColumns: ColumnDef[] = [
   { prop: 'reject_reason', label: '说明', minWidth: 160, slot: true },
 ]
 
-/** 这一页没有、别的页有的时候，不能说“没有”。 */
-const pendingEmpty = computed(() => (pendingCount.value ? '待审核的申请在前面的页，请往前翻' : '没有待审核的申请'))
-const handledEmpty = computed(() => (total.value > (pendingCount.value ?? 0) ? '处理过的在后面的页，请往后翻' : '近 30 天没有处理过申请'))
+const known = computed(() => !failed.value && pendingCount.value !== undefined)
+/** 没有取到，或这一页没有、别的页有的时候，不能说“没有”。 */
+const pendingEmpty = computed(() => (failed.value ? '没有取到注册申请' : pendingCount.value ? '待审核的申请在前面的页，请往前翻' : '没有待审核的申请'))
+const handledEmpty = computed(() => (failed.value ? '没有取到注册申请' : total.value > (pendingCount.value ?? 0) ? '处理过的在后面的页，请往后翻' : '近 30 天没有处理过申请'))
 
 let latest = 0
 async function load(): Promise<void> {
@@ -74,11 +77,16 @@ async function load(): Promise<void> {
       page.value = last
       return await load()
     }
+    failed.value = false
     items.value = res.items
     total.value = res.total
     pendingCount.value = res.pending_count
   } catch (e) {
-    if (seq === latest) failResult(e)
+    if (seq !== latest) return
+    // 不留上一页的内容，免得和页码对不上
+    failed.value = true
+    items.value = []
+    failResult(e)
   } finally {
     if (seq === latest) loading.value = false
   }
@@ -124,7 +132,7 @@ defineExpose({ pendingCount })
   <div class="panel">
     <AdminCard
       title="自助注册申请"
-      :sub="pendingCount ? `${pendingCount} 条待审核` : '没有待审核的申请'"
+      :sub="!known ? '' : pendingCount ? `${pendingCount} 条待审核` : '没有待审核的申请'"
     >
       <template #head>
         <span class="tip"><MenuIcon
@@ -138,6 +146,16 @@ defineExpose({ pendingCount })
         :loading="loading"
         :empty-text="pendingEmpty"
       >
+        <template
+          v-if="failed && !loading"
+          #actions
+        >
+          <div class="retry">
+            <el-button @click="load">
+              重新加载
+            </el-button>
+          </div>
+        </template>
         <template #cell-name="{ row }">
           <PersonCell :name="row.name" />
         </template>
@@ -188,7 +206,7 @@ defineExpose({ pendingCount })
 
     <AdminCard
       title="最近处理"
-      :sub="`近 30 天 · ${total - (pendingCount ?? 0)} 条`"
+      :sub="known ? `近 30 天 · ${total - (pendingCount ?? 0)} 条` : '近 30 天'"
     >
       <template
         v-if="auth.isSysadmin"
@@ -290,6 +308,7 @@ defineExpose({ pendingCount })
 <style scoped>
 .panel { display: flex; flex-direction: column; gap: 24px; }
 .tip { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+.retry { padding-bottom: 24px; text-align: center; }
 .soft { color: var(--ink2); }
 .link { font-size: 13px; color: var(--link); text-decoration: none; }
 .field { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; color: var(--ink2); }

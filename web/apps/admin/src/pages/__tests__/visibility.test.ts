@@ -144,6 +144,17 @@ describe('通讯录可见性规则', () => {
     expect(document.querySelector('.pair .el-select__selected-item:not(.is-transparent) span')?.textContent ?? '').not.toContain('信息技术部')
   })
 
+  it('打开编辑以后规则被别人停用或启用：提示按保存后的状态写', async () => {
+    on('PATCH /admin/visibility/rules/1', () => ({ ...isolation, enabled: false }))
+    await open(VisibilityPage)
+    await inRow('部门隔离', '编辑')
+    // 没有改名单就保存：不发请求，按最新的状态说
+    on('GET /admin/visibility/rules', () => ({ items: [{ ...isolation, enabled: false }, hiding] }))
+    await click('button', '保存规则')
+    expect(sent('PATCH /admin/visibility/rules/1')).toEqual([])
+    await shows('规则已保存，启用后生效')
+  })
+
   it('编辑时别人刚改过这条规则：不提交，换成最新的，自己改的留着；被删了就退出编辑', async () => {
     on('PATCH /admin/visibility/rules/2', () => hiding)
     await open(VisibilityPage)

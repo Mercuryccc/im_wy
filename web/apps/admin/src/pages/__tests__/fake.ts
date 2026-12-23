@@ -4,7 +4,7 @@ import type { AdminDept, AdminUser } from '@im/protocol'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, vi } from 'vitest'
-import type { Component } from 'vue'
+import type { Component, Plugin } from 'vue'
 import { useAuthStore, type AdminRole } from '../../auth'
 import { on, resetClient } from './fake-client'
 
@@ -25,8 +25,8 @@ export function reset(): void {
   on('GET /admin/registrations', () => ({ items: [], total: 0, pending_count: 0 }))
 }
 
-/** 挂一个页面：真的 Element Plus，弹窗和抽屉也在 document.body 里。 */
-export async function open(page: Component, props: Record<string, unknown> = {}, role: AdminRole = 'sysadmin', deptIds: number[] = []): Promise<void> {
+/** 挂一个页面：真的 Element Plus，弹窗和抽屉也在 document.body 里；要用真的路由时放在 plugins 里。 */
+export async function open(page: Component, props: Record<string, unknown> = {}, role: AdminRole = 'sysadmin', deptIds: number[] = [], plugins: Plugin[] = []): Promise<void> {
   // jsdom 没有 ResizeObserver，el-table 要用
   globalThis.ResizeObserver ??= class {
     observe(): void {}
@@ -37,7 +37,7 @@ export async function open(page: Component, props: Record<string, unknown> = {},
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: [role], deptIds } })
-  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus], stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
+  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus, ...plugins], stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await settle()
 }
 

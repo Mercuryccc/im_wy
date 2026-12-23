@@ -1,6 +1,8 @@
 import { ApiError } from '@im/core'
 import type { AdminUserBatchRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { h } from 'vue'
+import { RouterView, createMemoryHistory, createRouter } from 'vue-router'
 import UsersPage from '../org/UsersPage.vue'
 import { DEPTS, byText, click, fill, menuItem, open, pageText, people, reset, settle, shows, user } from './fake'
 import { on, sent } from './fake-client'
@@ -161,6 +163,91 @@ describe('人员的账号操作', () => {
     await shows('新部门已被删除，请重新选择')
   })
 
+  it('调整部门：列表旧了时先换成最新的让人核对；新部门被删掉就去掉它，重新取部门树', async () => {
+    on('POST /admin/users/batch', () => ({ items: [{ user_id: 2, ok: true }] }))
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await pickAll()
+    await click('.card-head button', '调整部门')
+    await choose('选择新部门', '运维组')
+    people(...rows.map((u) => (u.id === 2 ? { ...li, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] } : u)))
+    await inDialog('调整部门')
+    await shows('有人的部门或角色刚被别人改过')
+    await shows('调走后，李娜不再是「信息技术部」的部门管理员')
+    expect(sent('POST /admin/users/batch')).toEqual([])
+    on('POST /admin/users/batch', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { to_dept_id: 'not_found' } })
+    })
+    on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => d.id !== 32) }))
+    await inDialog('调整部门')
+    await shows('新部门已被删除，请重新选择')
+    expect((byText('.el-dialog button', '调整部门') as HTMLButtonElement).disabled).toBe(true)
+    // 已经被别人调走的，不能算“已调到”
+    await choose('选择新部门', '网络与安全组')
+    people(...rows.map((u) => (u.id === 2 ? { ...li, depts: li.depts.slice(1) } : u)))
+    await inDialog('调整部门')
+    await shows('从')
+    expect(sent('POST /admin/users/batch')).toHaveLength(1)
+  })
+
+  it('失败后重新取列表：恢复账号时别人已经恢复过；被限流时不再多发请求', async () => {
+    on('POST /admin/users/35/enable', () => {
+      throw new ApiError(409, 'conflict', '账号不是禁用状态')
+    })
+    await open(UsersPage)
+    people({ ...left, state: 'active' })
+    await pick('陈静', '恢复账号')
+    await inDialog('恢复账号')
+    await shows('账号不是禁用状态')
+    expect(pageText()).not.toContain('已禁用 · 离职')
+    on('POST /admin/users/35/reset-password', () => {
+      throw new ApiError(429, 'rate_limited', '操作太频繁，请稍后再试')
+    })
+    await pick('陈静', '重置密码')
+    await inDialog('重置密码')
+    expect(sent('GET /admin/users')).toHaveLength(2)
+  })
+
+  it('设置角色：部门变了也换成最新的，不提交', async () => {
+    await open(UsersPage)
+    await pick('李娜', '设置角色')
+    people(...rows.map((u) => (u.id === 2 ? { ...li, depts: [{ dept_id: 32, title: '组长', primary: true, sort: 1 }] } : u)))
+    await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
+    await inDialog('保存')
+    await shows('部门管理员 · 信息技术部 / 运维组')
+    expect(sent('PUT /admin/users/2/roles')).toEqual([])
+    expect(sent('GET /admin/users')).toHaveLength(2)
+  })
+
+  it('重置途中、密码还没保存时离开页面：先问，取消就留下', async () => {
+    let done: (v: unknown) => void = () => undefined
+    on('POST /admin/users/17/reset-password', () => new Promise((r) => (done = r)))
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: UsersPage }, { path: '/other', component: { template: '<p>别的页面</p>' } }] })
+    await router.push('/')
+    await open({ render: () => h(RouterView) }, {}, 'sysadmin', [], [router])
+    await pick('张伟', '重置密码')
+    await inDialog('重置密码')
+    const leaving = router.push('/other')
+    // 浏览器后退时地址先变：询问不能跟着关掉
+    await settle()
+    window.dispatchEvent(new Event('hashchange'))
+    await shows('初始密码还没有保存，离开这个页面？')
+    await click('.el-message-box button', '取消')
+    await leaving
+    done({ initial_password: 'Q7#example', must_change_password: true })
+    await settle()
+    expect(byText('code', 'Q7#example')).toBeTruthy()
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(true)
+    await inDialog('已保存，关闭')
+    await router.push('/other')
+    await shows('别的页面')
+    const after = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(after)
+    expect(after.defaultPrevented).toBe(false)
+  })
+
   it('部门管理员调整部门：不会把自己从所管部门调走', async () => {
     const self = user({ id: 9, display_name: '王强', depts: [{ dept_id: 3, title: '科长', primary: true, sort: 1 }], roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
     people(self, { ...li, depts: li.depts.slice(0, 1) })
@@ -174,6 +261,20 @@ describe('人员的账号操作', () => {
     expect(sent('POST /admin/users/batch')).toEqual([{ action: 'move_dept', user_ids: [2], from_dept_id: 3, to_dept_id: 32 }])
   })
 
+  it('部门管理员调整部门：人已被别人调出管理范围，看不到了，不提交', async () => {
+    people({ ...li, depts: li.depts.slice(0, 1) })
+    await open(UsersPage, {}, 'dept_admin', [3])
+    await pickAll()
+    await click('.card-head button', '调整部门')
+    await choose('选择新部门', '运维组')
+    on('GET /admin/users/2', () => {
+      throw new ApiError(403, 'forbidden', '没有权限')
+    })
+    await inDialog('调整部门')
+    await shows('有人的部门或角色刚被别人改过')
+    expect(sent('POST /admin/users/batch')).toEqual([])
+  })
+
   it('设置角色：别人刚改过角色时换成最新的，不会盖掉', async () => {
     on('PUT /admin/users/2/roles', () => li)
     await open(UsersPage)
@@ -181,7 +282,7 @@ describe('人员的账号操作', () => {
     on('GET /admin/users/2', () => ({ ...li, roles: [{ role: 'dept_admin', dept: { id: 4, name: '综合办公室' } }] }))
     await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
     await inDialog('保存')
-    await shows('此人的角色刚被别人改过')
+    await shows('此人的部门或角色刚被别人改过')
     expect(sent('PUT /admin/users/2/roles')).toEqual([])
     await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
     await inDialog('保存')

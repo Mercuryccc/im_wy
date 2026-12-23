@@ -83,7 +83,6 @@ async function load(): Promise<void> {
     // 标题已经是新部门：上一个部门的人不能留在下面
     failed.value = true
     rows.value = []
-    total.value = 0
     const gone = 'dept_id' in fieldErrors(e)
     failResult(gone ? '这个部门已被删除，已重新取部门' : e)
     if (gone) emit('deptGone')
@@ -275,6 +274,7 @@ defineExpose({ load, filters, rows })
         v-model:page="page"
         :page-size="pageSize"
         :total="total"
+        :failed="failed"
         unit="人"
         @change="load"
       >
