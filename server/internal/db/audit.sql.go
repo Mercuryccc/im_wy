@@ -59,13 +59,64 @@ func (q *Queries) AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([
 	return items, nil
 }
 
-const deleteAuditLogsTo = `-- name: DeleteAuditLogsTo :execrows
-DELETE FROM audit_log WHERE id <= ? ORDER BY id LIMIT 5000
+const auditLogsUpTo = `-- name: AuditLogsUpTo :many
+SELECT id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip, prev_hash, hash FROM audit_log WHERE id <= ? ORDER BY id DESC LIMIT ?
 `
 
+type AuditLogsUpToParams struct {
+	ID    int64
+	Limit int32
+}
+
+// 从新往旧读 id 及之前的，校验清理后剩下的。
+func (q *Queries) AuditLogsUpTo(ctx context.Context, arg AuditLogsUpToParams) ([]AuditLog, error) {
+	rows, err := q.db.QueryContext(ctx, auditLogsUpTo, arg.ID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditLog
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorRole,
+			&i.ActorID,
+			&i.Action,
+			&i.Target,
+			&i.TargetLabel,
+			&i.Summary,
+			&i.Detail,
+			&i.Ip,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteAuditLogsTo = `-- name: DeleteAuditLogsTo :execrows
+DELETE FROM audit_log WHERE id <= ? ORDER BY id LIMIT ?
+`
+
+type DeleteAuditLogsToParams struct {
+	ID    int64
+	Limit int32
+}
+
 // 只给 imctl audit prune 用。
-func (q *Queries) DeleteAuditLogsTo(ctx context.Context, id int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteAuditLogsTo, id)
+func (q *Queries) DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAuditLogsTo, arg.ID, arg.Limit)
 	if err != nil {
 		return 0, err
 	}

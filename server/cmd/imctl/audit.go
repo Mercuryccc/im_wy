@@ -78,6 +78,9 @@ func auditPrune(ctx context.Context, c *audit.Chain, months int, out io.Writer) 
 	osUser, host := whoami()
 	n, err := c.Prune(ctx, months, osUser, host, percent(out))
 	if err != nil {
+		if n > 0 {
+			_, _ = fmt.Fprintf(out, "中断前已经删除了 %d 条，再执行一次会接着删\n", n)
+		}
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "保留最近 %d 个月，删除了 %d 条\n", months, n)

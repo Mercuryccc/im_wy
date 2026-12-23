@@ -49,6 +49,8 @@ import (
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
+	"im/server/internal/web"
+	"im/server/internal/workbench"
 )
 
 func main() {
@@ -125,6 +127,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		warnIfAuditWritable(ctx, db)
+		warnIfNoAdmin(ctx, db)
 		kvc, mqc, err := openQueues(cfg, "im-server")
 		if err != nil {
 			return err
@@ -184,6 +187,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
+		go authSvc.WatchRevoked(ctx)
 		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params}
 		if index != nil {
 			spaceCfg.OnChange = search.EntriesChanged
@@ -234,6 +238,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			})
+		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}
@@ -255,7 +260,16 @@ func serve(ctx context.Context, cfg config.Config) error {
 			})
 		adminH.SetLimiter(rl)
 		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register)
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register)
+	}
+	if cfg.WebDir == "" {
+		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")
+	} else {
+		site, err := web.Load(cfg.WebDir)
+		if err != nil {
+			return err
+		}
+		modules = append(modules, site.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -336,6 +350,15 @@ func warnIfAuditWritable(ctx context.Context, db *sql.DB) {
 	}
 }
 
+// warnIfNoAdmin 在还没有系统内置管理员时写一条警告：新装的系统要先建它，才有账号能登录后台。
+func warnIfNoAdmin(ctx context.Context, conn *sql.DB) {
+	if ok, err := (admin.Builtin{DB: conn}).Exists(ctx); err != nil {
+		slog.Warn("检查有没有系统内置管理员失败", "err", err)
+	} else if !ok {
+		slog.Warn("还没有系统内置管理员，请在服务器上执行 imctl admin create", "event", "no_builtin_admin")
+	}
+}
+
 // migrateDB 把数据库迁移到最新版本；设了 IM_MYSQL_ADMIN_DSN 时用它迁移，再限制应用账号的权限。
 func migrateDB(ctx context.Context, cfg config.Config) error {
 	app := cfg.MySQLDSN
@@ -361,13 +384,12 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 	if cfg.MySQLAdminDSN == "" {
 		return nil
 	}
-	if err := mysql.Grant(ctx, db, app, mysql.AppGrants); err != nil {
-		return err
-	}
+	accounts := []mysql.Account{{Env: "IM_MYSQL_DSN", DSN: app, Grants: mysql.AppGrants}}
 	if cfg.MySQLAuditDSN != "" {
-		if err := mysql.Grant(ctx, db, cfg.MySQLAuditDSN, mysql.AuditGrants); err != nil {
-			return err
-		}
+		accounts = append(accounts, mysql.Account{Env: "IM_MYSQL_AUDIT_DSN", DSN: cfg.MySQLAuditDSN, Grants: mysql.AuditGrants})
+	}
+	if err := mysql.Restrict(ctx, db, accounts...); err != nil {
+		return err
 	}
 	conn, err := mysql.Open(ctx, app)
 	if err != nil {
@@ -435,12 +457,12 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params}
+	auditLog := audit.New(db, log)
+	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
 		spaceCfg.OnChange = search.EntriesChanged
 	}
 	spaceSvc := space.New(spaceCfg)
-	auditLog := audit.New(db, log)
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)

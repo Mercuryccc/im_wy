@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
@@ -300,6 +301,10 @@ func (s *Service) purgeExpired(ctx context.Context, _ *task.JobRun) (task.Result
 			items, freed = items+n, freed+size
 		}
 	}
-	return task.Result{Summary: fmt.Sprintf("清理 %d 个空间，彻底删除 %d 项，腾出 %d 字节", len(spaces)-failed, items, freed), Partial: failed > 0,
-		Stats: map[string]any{"spaces": len(spaces) - failed, "items_purged": items, "bytes_freed": freed, "spaces_failed": failed}}, ctx.Err()
+	res := task.Result{Summary: fmt.Sprintf("清理 %d 个空间，彻底删除 %d 项，腾出 %d 字节", len(spaces)-failed, items, freed), Partial: failed > 0,
+		Stats: map[string]any{"spaces": len(spaces) - failed, "items_purged": items, "bytes_freed": freed, "spaces_failed": failed}}
+	if items > 0 {
+		s.auditor.Record(ctx, auth.AuditEntry{Action: "space.trash_purge", Role: protocol.AuditActorSystem, Summary: res.Summary, Detail: res.Stats})
+	}
+	return res, ctx.Err()
 }

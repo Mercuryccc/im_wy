@@ -160,6 +160,45 @@ func TestTransferOwnedGroups(t *testing.T) {
 	}
 }
 
+// 读出他的群以后、锁住群以前，群主已经被别的请求转走：不算转让，也不算没有转让。
+func TestTransferOwnedGroupsRace(t *testing.T) {
+	e := newSendEnv(t)
+	g := newGroup(t, e.svc.store, 5, 6, 7)
+	e.dir.disabled[5] = true
+	tx, err := e.conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("UPDATE conversations SET owner_id = 6 WHERE id = ?", g); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("UPDATE conversation_members SET role = IF(user_id = 6, 'owner', 'member') WHERE conv_id = ?", g); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		done []OwnerTransfer
+		left []int64
+		err  error
+	}
+	res := make(chan result, 1)
+	go func() {
+		done, left, err := e.svc.TransferOwnedGroups(context.Background(), 5)
+		res <- result{done, left, err}
+	}()
+	select {
+	case r := <-res:
+		t.Fatalf("没有等群的锁：%+v", r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-res; r.err != nil || len(r.done) != 0 || len(r.left) != 0 {
+		t.Errorf("已经转走的群 = %+v", r)
+	}
+}
+
 // 转让群主时对方正好被停用：转让要等停用的事务结束，然后被拒绝，不会留下停用的群主。通讯录的缓存还没更新也一样。
 func TestTransferOwnerWhileDisabling(t *testing.T) {
 	e := newSendEnv(t)

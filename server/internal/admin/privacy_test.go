@@ -21,10 +21,10 @@ import (
 // 会话和文件的接口按路由表逐个调用，以后新加的读接口也会被查到。
 func TestSysadminCannotReadMessages(t *testing.T) {
 	e := newEnv(t)
-	const secret, fileName, msgID = "投标底价", "底价明细.pdf", "01890a5d-ac96-774b-bcce-b302099a8057"
+	const msgText, fileName, msgID = "投标底价", "底价明细.pdf", "01890a5d-ac96-774b-bcce-b302099a8057"
 	conv := e.group(t, wang, zhang)
 	if _, err := e.im.Send(t.Context(), gateway.Identity{UserID: wang}, protocol.MsgSendRequest{ID: msgID, ConvID: conv, Kind: "text",
-		Content: json.RawMessage(`{"text":"` + secret + `"}`)}, nil); err != nil {
+		Content: json.RawMessage(`{"text":"` + msgText + `"}`)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	kek, err := file.NewKEK(make([]byte, 32))
@@ -35,7 +35,7 @@ func TestSysadminCannotReadMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := []byte("%PDF-1.4 " + secret)
+	data := []byte("%PDF-1.4 " + msgText)
 	blob, wrapped, err := disk.PutBlob(data)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestSysadminCannotReadMessages(t *testing.T) {
 	}
 	leaks := func(name, body string) {
 		t.Helper()
-		if strings.Contains(body, secret) || strings.Contains(body, fileName) {
+		if strings.Contains(body, msgText) || strings.Contains(body, fileName) {
 			t.Errorf("%s 泄露了内容：%s", name, body)
 		}
 	}

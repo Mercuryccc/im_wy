@@ -469,13 +469,12 @@ func (s *Server) adminDisable(r *adminReq, u *user, reason string) (*protocol.Ad
 	if reason != "" {
 		summary += "，原因：" + reason
 	}
-	if len(transferred) > 0 {
-		summary += fmt.Sprintf("，转让群主 %d 个群", len(transferred))
+	target := fmt.Sprintf("user:%d", u.id)
+	s.adminLog(r, "admin.user.disable", target, adminUserLabel(u), summary, map[string]any{"reason": reason, "revoked_devices": devices, "revoked_roles": revoked})
+	if len(transferred)+len(untransferred) > 0 {
+		s.adminLog(r, "admin.user.disable_cleanup", target, adminUserLabel(u), fmt.Sprintf("禁用账号 %s 后转让群主 %d 个群，删除文件夹共享 0 个", adminUserLabel(u), len(transferred)),
+			map[string]any{"transferred": transferred, "untransferred": untransferred, "removed_shares": 0}) // 接口桩不删共享
 	}
-	s.adminLog(r, "admin.user.disable", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), summary, map[string]any{
-		"reason": reason, "revoked_devices": devices, "transferred": transferred, "untransferred": untransferred,
-		"revoked_roles": revoked,
-	})
 	return &protocol.AdminUserDisableResponse{User: s.adminUserView(u), TransferredGroups: len(transferred),
 		UntransferredGroups: len(untransferred)}, nil
 }

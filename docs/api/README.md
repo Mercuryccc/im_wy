@@ -54,6 +54,7 @@
 
 | 用途 | 地址 |
 | --- | --- |
+| 网页 | `https://<服务器>/`（聊天）、`/login`、`/download`、`/admin/`（管理后台），见下面「网页」 |
 | REST 接口 | `https://<服务器>/api/v1/...`，例如 `https://im.local/api/v1/auth/login` |
 | WebSocket | `wss://<服务器>/ws` |
 | 开放接口 | `https://<服务器>/open/v1/...`，见 [open.md](open.md) |
@@ -63,6 +64,20 @@
 | 开发环境 | `http://127.0.0.1:8080`（`make dev`），WebSocket 为 `ws://127.0.0.1:8080/ws` |
 | 健康检查 | `GET /healthz`：进程存活即返回 200 `{"status":"ok","version":"..."}`；`GET /readyz`：MySQL、Redis、RabbitMQ 都可用时 200，否则 503（不检查 Elasticsearch），见 [http/monitor.md](http/monitor.md) |
 | 运维接口 | `/api/v1/ops/*`：只经宿主机 Unix 套接字加令牌访问，供 imctl 回写集群状态和备份结果，443 端口上返回 404，见 [http/monitor.md](http/monitor.md#运维接口) |
+
+### 网页
+
+- 网页由 im-server 自己提供，和接口同源，前面不另设反向代理。环境变量 `IM_WEB_DIR` 指向网页目录，下面的 `client`、`admin` 各是聊天页和管理后台的前端构建产物（`dist` 的内容）；启动时读进内存，换了文件要重启。缺了哪一个都不启动；不设这个变量时不提供网页，只有接口（本机开发用前端的开发服务器）。
+- 返回聊天页的路径：`/`、`/login`（统一登录页）、`/download`（下载页）、`/notices/…`、`/spaces/…`（消息里的公告、文件链接），由页面自己按地址显示。管理后台在 `/admin/` 下，页面地址在 `#` 后面。聊天页要增加别的路径时，服务端也要加（`server/internal/web`）。
+- 其余不存在的路径仍返回 JSON 的 404 `not_found`；不存在的脚本、样式也是 404，不回退到网页。
+- 缓存：`assets/`、`pdfjs/` 下的文件名或路径带哈希、版本号，可以一直缓存；其余的（含 `index.html`）每次向服务器核对（`no-cache` 加 `ETag`）。
+- 内容安全策略等页面安全响应头由「安全加固」加。
+
+### 跨源访问
+
+- 浏览器端和接口同源，用不到。桌面端的页面从安装包里加载，来源是 `http://tauri.localhost`，访问服务器属于跨源：服务端只对这一个来源的 `/api/` 和 `/readyz` 返回跨源响应头（预检结果缓存 2 小时，可读响应头 `Content-Range`），其他来源一律没有，浏览器会拦下。
+- 跨源请求不能带 Cookie（不返回 `Access-Control-Allow-Credentials`）：桌面端请求时用 `credentials: 'omit'`，令牌放在请求头和请求体里。
+- 允许的请求头：`Authorization`、`Content-Type`、`Range`、`If-Range`、`X-Chunk-SHA256`。接口要用别的请求头时，服务端也要加（`server/internal/httpapi/cors.go`）。
 
 ### 路径与方法
 
@@ -311,3 +326,15 @@
 | 管理后台与审计 · 审查后的修正（重置密码和禁用账号） | http/admin.md、http/convs.md、stub.md | 部门管理员不能重置还担任管理范围外部门的部门管理员的人的密码，返回 403 `forbidden`。禁用账号的响应加 `incomplete`；对已禁用的账号再调用时补做没做完的转让群主和删除共享，没有可补做的才返回 409。转让群主时对方正在被停用的会被拒绝 |
 | 管理后台与审计 · 审查后的修正（导入文件） | http/admin.md | 数字格式是补零的工号、部门编号按显示的内容读，读不出显示内容的特殊格式报 `invalid`；写明解压后的上限；名称里有“、”的部门在「部门」表里能认出来；「部门」表里上传时有问题的行不再在写入时建出来。字段和协议结构没有改 |
 | 管理后台与审计 · 审查后的修正（邮箱、排序和文件策略） | http/admin.md、http/files.md | 邮箱只收英文字母、数字和符号；和以前存的邮箱、工号只差全半角或重音时返回 409（原来是 500），导入时指出是哪一行。自动排的序号不超过 1000000。files.md 改正一处：上传期间改了文件策略的，完成时按新的检查 |
+| 管理后台与审计 · 操作日志审查后的修正（长度、校验和清理） | http/audit.md、http/auth.md | 写进日志的字符串都有长度上限，后台拒绝日志的路径最多 200 字；登录和查申请时工号超过 32 个字符返回 400 `invalid_request`（`too_long`），原来按工号或密码不对处理。校验能查出插在起点之前的记录，同一条锚定过几次的以最早为准；锚点文件读不了时 `GET /audit/chain` 照常返回，`latest_anchor` 为 null（原来是 500）；清理中断时也写 `ops.audit_prune`。新增迁移 000048。协议结构没有改 |
+| 管理后台与审计 · 操作日志审查后的修正（漏记的日志） | http/audit.md、http/admin.md、http/apps.md、http/monitor.md、http/spaces.md、stub.md | 查看个人信息的列表和操作日志：直接从后面的页查起、自己拼 `cursor` 也写日志，接着翻页仍不重复写（原来只看是不是第一页）；批量操作里有人越权时写一条 `admin.denied`；新增动作 `space.trash_purge`（回收站到期清理）；imctl 重建索引记下系统账号和主机名。接口桩查操作日志的参数检查、大小写，手动校验写两条日志，和真实接口一致。协议结构没有改 |
+| 管理后台与审计 · 管理后台接口复核后的修正（导入校验） | http/admin.md | 导入的校验结果有上限：一个人最多 20 个部门，`name`、`msg` 引用的原文最多 100 字，问题超过 20000 条返回 `import_bad_file`（`too_large`）。工号、部门编号是日期格式时报 `invalid`（原来按 YYYY-MM-DD 导入）；问题清单里读不出的工号、部门编号写成“（请重新填写）”。协议结构没有改 |
+| 管理后台与审计 · 管理后台接口复核后的修正（禁用账号） | http/admin.md、http/audit.md、http/convs.md | 批量禁用的结果加 `incomplete`（没做完时才有）；转让群主到了时限时返回 200 和 `incomplete`，原来是 500；禁用账号的日志分成两条：`admin.user.disable` 在账号禁用后立即写，转让群主和删除共享的结果写新动作 `admin.user.disable_cleanup` |
+| 降级模式 · 签名原文解析改严 | offline.md | `sync.offline`：签名原文里有不认识的键（区分大小写）、重复的键、`5e0` 或 `5.0` 这样的数字、`null` 时整条按 `bad_format` 拒收，`id` 为空字符串；原来忽略不认识的字段。以后签名对象加字段要升 `v`。和桌面端直连接收的规则一致。协议结构没有改 |
+| 管理后台与审计 · 操作日志（数据库收权复核后的修正） | http/audit.md | 写明管理、应用、清理三个数据库账号要分开，配成同一个时 `imserver migrate` 报错、不改权限；接口没有变化 |
+| 账号、组织与登录 · 内置管理员 | http/auth.md、http/admin.md、http/audit.md | 新增「内置管理员」：`admin` 只能在服务器上用 `imctl admin create` 创建、`imctl admin reset-password` 重置，初始密码只在终端显示一次，登录后必须先改密；接口没有变化。新增操作日志动作 `ops.admin_create`、`ops.admin_reset_password` |
+| 账号、组织与登录 · 内置管理员（断开在线终端） | http/auth.md | 用 `imctl admin reset-password` 重置后，内置管理员还连着的终端几秒内收到 `kicked`（原因 `admin`）并断开；接口没有变化 |
+| 部署、运维与高可用 · 网页托管和桌面端跨源访问 | README.md、http/auth.md、http/client.md、stub.md | im-server 用 `IM_WEB_DIR` 提供聊天页和管理后台，新增「网页」；只对桌面端页面 `http://tauri.localhost` 返回跨源响应头，新增「跨源访问」；auth.md 改正“前面有反向代理”的说法。原有接口没有变化 |
+| 降级模式 · 接口桩（没有上报局域网地址的终端） | stub.md | 接口桩改为和 offline.md 一致：Windows 终端没有上报能用的 `lan_addrs` 时照常收 `ca_crl` 和地址表，只是不出现在别人的地址表里。接口和字段没有改 |
+| 管理后台与审计 · 操作日志与管理后台接口第二次复核的修正 | http/audit.md、http/admin.md、stub.md | 清理操作日志中断时，正在删的一批回滚，`deleted` 与实际一致，SSH 断开也写日志；锚点文件读到一半出错时按没有锚点返回；翻页不重复写的 10 分钟从最近一次写日志算起；接口桩的登录、查申请也检查工号长度，`admin.user.disable_cleanup` 带 `removed_shares`；写明导入的两个上限。接口和字段没有改 |
+| 工作台 · 工作台应用列表与免密打开（自带功能） | http/workbench.md | `GET /api/v1/workbench/apps` 的自带功能有了真实实现，公告带未读数角标，AI 助手标为暂不可用；接入系统和登录码等开放平台、统一认证做好后接上。接口和字段没有改 |
