@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -183,4 +184,25 @@ func (e *apiEnv) runJob(id int64) {
 		e.t.Fatal(err)
 	}
 	e.exec("UPDATE job_runs SET status = 'succeeded', finished_at = NOW(3), summary = ?, stats = ? WHERE id = ?", res.Summary, stats, id)
+}
+
+// 锚点文件被改坏：状态和历史照常返回，看得到校验失败的原因；仍能发起校验。
+func TestChainAPIWithBadAnchors(t *testing.T) {
+	e := newAPI(t)
+	e.write(3)
+	e.daily()
+	if err := os.WriteFile(string(e.c.anchors), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, error, stats) VALUES ('audit_verify', 'schedule', 'failed', NOW(3), NOW(3), '第 1 行不对', '{}')")
+	var st protocol.AuditChainStatus
+	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+	if st.LatestID != 4 || st.LatestAnchor != nil || len(st.History) != 1 || !strings.Contains(st.History[0].Msg, "没能完成校验：第 1 行不对") {
+		t.Errorf("锚点文件不对时 %+v", st)
+	}
+	var v protocol.AuditChainVerify
+	e.call(wang, http.MethodPost, "/chain/verify", http.StatusAccepted, &v)
+	if v.Status != protocol.AuditChainRunning || e.kicks != 1 {
+		t.Errorf("发起校验 %+v", v)
+	}
 }
