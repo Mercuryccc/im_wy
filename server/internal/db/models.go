@@ -256,6 +256,34 @@ type SpaceAcl struct {
 	CreatedAt time.Time
 }
 
+type SpaceEntry struct {
+	ID           int64
+	SpaceID      int64
+	ParentID     int64
+	Path         string
+	IsDir        bool
+	Name         string
+	NameKey      sql.NullString
+	FileID       sql.NullInt64
+	Version      int32
+	Size         int64
+	UpdatedBy    int64
+	UpdatedAt    time.Time
+	TrashID      sql.NullInt64
+	DeletedAt    sql.NullTime
+	DeletedBy    sql.NullInt64
+	OriginalPath sql.NullString
+}
+
+type SpaceShare struct {
+	EntryID int64
+	UserID  int64
+	SpaceID int64
+	// view、edit
+	Perm      string
+	CreatedAt time.Time
+}
+
 type TaskDone struct {
 	TaskID []byte
 	Kind   string

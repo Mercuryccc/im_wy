@@ -81,6 +81,8 @@ type Querier interface {
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
 	GetSpace(ctx context.Context, id int64) (Space, error)
+	// 文件库的目录项（server/internal/space）。
+	GetSpaceEntry(ctx context.Context, arg GetSpaceEntryParams) (SpaceEntry, error)
 	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
@@ -167,6 +169,8 @@ type Querier interface {
 	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)
 	// 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
 	MessagesToReindex(ctx context.Context, arg MessagesToReindexParams) ([]MessagesToReindexRow, error)
+	// 这些目录里共享给 user_id 的。
+	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)
@@ -214,8 +218,14 @@ type Querier interface {
 	SetUserFailures(ctx context.Context, arg SetUserFailuresParams) error
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
+	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
+	// 目录的直接下级，不含回收站里的。
+	SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([]SpaceEntry, error)
+	// 各目录的直接下级数。目录本身在回收站里时，数的是和它一起删除的下级。
+	SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) ([]SpaceDirCountsRow, error)
+	SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntryNamesRow, error)
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
