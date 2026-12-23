@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/admin"
 	"im/server/internal/auth"
 	"im/server/internal/ca"
 	"im/server/internal/client"
@@ -234,7 +235,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 		caH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
-		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
+		adminH := admin.NewHandler(admin.New(admin.Config{DB: db, Org: orgSvc, Settings: params, KV: kvc}), authH.RequireLogin(false),
+			func(c *gin.Context) (int64, string) {
+				p := auth.CurrentPrincipal(c)
+				return p.UserID, p.DeviceID
+			})
+		adminH.SetLimiter(rl)
+		modules = append(modules, ready.Register, adminH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register)
 	}
 	srv := &http.Server{

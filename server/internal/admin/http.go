@@ -1,0 +1,94 @@
+package admin
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/httpapi"
+	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
+)
+
+const prefix = "/api/v1/admin"
+
+// 频率限制（docs/api/http/admin.md「频率限制」），按用户计数。
+var limitAdmin = ratelimit.PerMinute("admin", 120)
+
+// Handler 是 /api/v1/admin 的 HTTP 层：查权限、绑定参数和响应，业务在 Service。
+type Handler struct {
+	svc          *Service
+	requireLogin gin.HandlerFunc
+	who          func(*gin.Context) (userID int64, deviceID string)
+	rl           *ratelimit.Limiter
+	log          *slog.Logger
+}
+
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，who 从请求上下文取当前用户和终端（都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, who func(*gin.Context) (int64, string)) *Handler {
+	return &Handler{svc: svc, requireLogin: requireLogin, who: who, log: svc.log}
+}
+
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
+
+// 谁能调一个接口。
+type need int
+
+const (
+	sysOnly need = iota // 只有系统管理员
+)
+
+type route struct {
+	method, path string
+	need         need
+	fn           func(c *gin.Context, a *Actor) (int, any, error)
+}
+
+// routes 是本模块的全部接口。测试按它检查每个接口的权限。
+func (h *Handler) routes() []route {
+	return []route{
+		{"GET", "/settings/login", sysOnly, h.loginSettings},
+		{"GET", "/settings/messages", sysOnly, h.messageSettings},
+	}
+}
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	byUser := func(c *gin.Context) string { id, _ := h.who(c); return strconv.FormatInt(id, 10) }
+	g := r.Group(prefix, h.requireLogin, h.rl.By(limitAdmin, byUser))
+	for _, rt := range h.routes() {
+		g.Handle(rt.method, rt.path, h.handle(rt))
+	}
+}
+
+// handle 读出角色和管理范围，权限够时才执行 rt.fn。被拒绝的（403 forbidden）写一条 admin.denied。
+func (h *Handler) handle(rt route) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		userID, deviceID := h.who(c)
+		a := &Actor{UserID: userID, DeviceID: deviceID, IP: c.ClientIP()}
+		status, body, err := 0, any(nil), h.svc.authorize(ctx, a, rt.need)
+		if err == nil {
+			status, body, err = rt.fn(c, a)
+		}
+		var e *Error
+		switch {
+		case errors.As(err, &e):
+			if e.Body.Code == protocol.CodeForbidden {
+				h.svc.recordDenied(ctx, a, c.Request.Method, c.Request.URL.Path)
+			}
+			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil:
+			h.log.ErrorContext(ctx, "admin request failed", "path", c.FullPath(), "err", err)
+			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+		case body == nil:
+			c.Status(status)
+		default:
+			c.JSON(status, body)
+		}
+	}
+}
