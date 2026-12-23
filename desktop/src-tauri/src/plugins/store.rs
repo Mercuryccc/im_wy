@@ -240,6 +240,8 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
         "putMessage" => done(localdb::put_message(conn, arg("msg")?)),
         "getMessage" => Ok(json!(localdb::get_message(conn, int("convId")?, text("msgId")?)?)),
         "listMessages" => many(localdb::list_messages(conn, int("convId")?)),
+        "removeMessage" => done(localdb::remove_message(conn, int("convId")?, text("msgId")?)),
+        "listPending" => many(localdb::list_pending(conn)),
         "pruneMessagesBefore" => Ok(json!(localdb::prune_messages_before(conn, text("cutoff")?)?)),
         "getLocalMaxSeq" => Ok(json!(localdb::get_local_max_seq(conn, int("convId")?)?)),
         "setLocalMaxSeq" => done(localdb::set_local_max_seq(conn, int("convId")?, int("seq")?)),
@@ -255,6 +257,10 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
         "replacePeers" => done(localdb::replace_peers(conn, list("peers")?)),
         "updatePeers" => done(localdb::update_peers(conn, list("peers")?, list("removed")?)),
         "listPeers" => many(localdb::list_peers(conn)),
+        "getMeta" => Ok(json!(localdb::get_meta(conn, text("key")?)?)),
+        "putMeta" => {
+            done(localdb::put_meta(conn, text("key")?, args.get("value").filter(|v| !v.is_null())))
+        }
         "clear" => done(localdb::clear(conn)),
         "searchMessages" => {
             let query: SearchQuery =

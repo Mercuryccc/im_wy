@@ -56,6 +56,26 @@ export interface StoredMessage {
   recalled?: { by_kind?: string; by: number; at: string }
   /** 本地发送状态：服务端确认后消失（已发送）；failed 时用户可手动重发。 */
   local?: { status: 'sending' | 'failed'; error?: string; failedAt?: number }
+  /** 降级直连的消息（docs/design/降级状态机.md §10）；服务端给的消息没有。 */
+  p2p?: P2PState
+}
+
+/** 降级消息在本机的状态。 */
+export interface P2PState {
+  /** pending 还没补传到服务端；archived 已存档（raw、sig 随之删掉）；rejected 服务端拒绝存档。 */
+  state: 'pending' | 'archived' | 'rejected'
+  raw?: string
+  sig?: string
+  /** rejected 的原因（offline.md「补传」的 reason）。 */
+  reason?: string
+  /** 自己发的：已确认收到的终端，和它们属于哪个用户。 */
+  acks?: Array<{ user_id: number; device_id: string }>
+  /** 自己发的：拒收的终端和原因。 */
+  refused?: Array<{ user_id: number; device_id: string; code: string }>
+  /** 收到的：本机收到的时间（消息里的时间是发送端自己写的）。 */
+  received_at?: string
+  /** 文件在本机的位置。 */
+  path?: string
 }
 
 /** 成员已读位置（read.push 的 members / REST 已读名单快照）。 */
@@ -86,6 +106,10 @@ export interface SyncStore {
   putMessage(msg: StoredMessage): Promise<void>
   getMessage(convId: number, msgId: string): Promise<StoredMessage | undefined>
   listMessages(convId: number): Promise<StoredMessage[]>
+  /** 删掉一条消息（服务端已过保留期、不再存档的降级消息）。 */
+  removeMessage(convId: number, msgId: string): Promise<void>
+  /** 全部还没补传的降级消息（p2p.state 为 pending），按 (hlc, id) 排序。 */
+  listPending(): Promise<StoredMessage[]>
   /** 删除本地缓存里 created_at 早于 cutoffIso 的消息（保留期 event.push · retention）。 */
   pruneMessagesBefore(cutoffIso: string): Promise<void>
   /** 会话内本地最大序号；无消息时返回 undefined。 */
@@ -105,6 +129,9 @@ export interface SyncStore {
   /** 增量：新增或有变化的按 device_id 覆盖，removed 里的删掉。 */
   updatePeers(peers: StoredPeer[], removed: P2PPeerRef[]): Promise<void>
   listPeers(): Promise<StoredPeer[]>
+  // 零散的缓存（吊销列表、群成员名单等降级要用的快照）：整个值覆盖，undefined 表示删掉
+  getMeta(key: string): Promise<unknown>
+  putMeta(key: string, value: unknown): Promise<void>
   /** 清空（浏览器端退出登录时）。 */
   clear(): Promise<void>
   /** 持久化的实现（桌面端）退出登录时只关库、不清空；有这个方法时引擎 stop() 调它而不调 clear()。 */
@@ -120,6 +147,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
   const memberReads = new Map<number, MemberRead[]>()
   let contacts: StoredContact[] = []
   const peers = new Map<string, StoredPeer>()
+  const meta = new Map<string, unknown>()
 
   function sorted(convId: number): StoredMessage[] {
     let list = messages.get(convId)
@@ -156,6 +184,12 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
     },
     async listMessages(convId) {
       return [...sorted(convId)]
+    },
+    async removeMessage(convId, msgId) {
+      messages.set(convId, sorted(convId).filter((m) => m.id !== msgId))
+    },
+    async listPending() {
+      return [...messages.values()].flat().filter((m) => m.p2p?.state === 'pending').sort((a, b) => order(a, b))
     },
     async pruneMessagesBefore(cutoffIso) {
       const cutoff = Date.parse(cutoffIso)
@@ -204,6 +238,13 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
     async listPeers() {
       return [...peers.values()]
     },
+    async getMeta(key) {
+      return meta.get(key)
+    },
+    async putMeta(key, value) {
+      if (value === undefined) meta.delete(key)
+      else meta.set(key, value)
+    },
     async clear() {
       convs.clear()
       messages.clear()
@@ -212,6 +253,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
       memberReads.clear()
       contacts = []
       peers.clear()
+      meta.clear()
     },
   }
 }
