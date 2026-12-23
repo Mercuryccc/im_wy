@@ -6,7 +6,7 @@
  * 图片、文件、聊天记录消息用卡片显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { STICKER_BOX, fitImage } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -33,6 +33,9 @@ const props = defineProps<{
   now: number
   /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
   fileState?: { instant: boolean; downloaded: boolean; saved?: boolean }
+  /** 正在多选。 */
+  selecting?: boolean
+  selected?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -48,8 +51,10 @@ const emit = defineEmits<{
   /** 点了正文里的网址：本服务器的文件库地址在应用内打开。 */
   openLink: [e: MouseEvent, href: string]
   forward: [vm: MessageVM]
-  /** 由后续交付项接入的功能（多选）。 */
-  pending: [label: string]
+  /** 从这一条开始多选。 */
+  select: [vm: MessageVM]
+  /** 多选时点了这一行。 */
+  toggle: [vm: MessageVM]
   openImage: [vm: MessageVM]
   /** 点开聊天记录。 */
   openRecord: [vm: MessageVM]
@@ -126,6 +131,12 @@ const leftLabel = computed(() => {
 
 const canRemind = computed(() => !!msg.value && props.now - msg.value.createdAt <= REMIND_LIMIT_MS)
 
+/** 勾没勾以容器说的为准：选满 100 条时没选上，要把勾去掉。 */
+function onToggle(e: Event): void {
+  if (msg.value) emit('toggle', msg.value)
+  void nextTick(() => ((e.target as HTMLInputElement).checked = !!props.selected))
+}
+
 function openMenu(): void {
   readsOpen.value = false
   menuOpen.value = !menuOpen.value
@@ -146,8 +157,22 @@ async function copy(): Promise<void> {
 <template>
   <div
     class="row"
-    :class="{ hl: highlight }"
+    :class="{ hl: highlight, slt: selecting && msg }"
   >
+    <!-- 多选：整行都是勾选框，盖住消息里原来能点的地方 -->
+    <label
+      v-if="selecting && msg"
+      class="ck pk"
+      :title="msg.forward === 'none' ? '还没发出去或没有上传完的消息不能转发' : undefined"
+    >
+      <input
+        type="checkbox"
+        :checked="selected"
+        :disabled="msg.forward === 'none'"
+        :aria-label="`选择 ${msg.senderName}：${msg.text}`"
+        @change="onToggle"
+      ><i />
+    </label>
     <div
       v-if="vm.kind === 'date'"
       class="dv"
@@ -346,9 +371,10 @@ async function copy(): Promise<void> {
               />转发
             </button>
             <button
+              v-if="vm.forward !== 'none'"
               type="button"
               role="menuitem"
-              @click="menuOpen = false; emit('pending', '多选')"
+              @click="menuOpen = false; emit('select', vm)"
             >
               <ImIcon
                 name="multi-select"
@@ -523,9 +549,10 @@ async function copy(): Promise<void> {
                 />转发
               </button>
               <button
+                v-if="vm.forward !== 'none'"
                 type="button"
                 role="menuitem"
-                @click="menuOpen = false; emit('pending', '多选')"
+                @click="menuOpen = false; emit('select', vm)"
               >
                 <ImIcon
                   name="multi-select"
@@ -704,6 +731,24 @@ async function copy(): Promise<void> {
   100% {
     background: transparent;
   }
+}
+/* 多选：左边留出勾选框的位置 */
+.row.slt {
+  position: relative;
+  padding-left: 56px;
+}
+.pk {
+  position: absolute;
+  inset: 0 0 8px;
+  z-index: 3;
+  padding: 10px 24px;
+  align-items: flex-start;
+}
+.pk:hover {
+  background: color-mix(in srgb, var(--hv) 60%, transparent);
+}
+.row.slt .mo.mo {
+  display: none;
 }
 /* 消息行（原型 ModeLight 的 .msg / .mine / .bub …） */
 .msg {
