@@ -2,7 +2,7 @@
 //!
 //! 骨架（Windows 客户端工程骨架）：窗口 + 加载 devUrl（apps/client 的 Vite dev server）。
 //! 「验证：Tauri 桌面能力」原型：托盘（关闭到托盘）、截图、SQLCipher 本地库、签名更新；
-//! p2p 仍是空壳，按「验证：降级直连」验证、「直连插件、降级状态机与恢复合并」实现。
+//! 「直连插件、降级状态机与恢复合并」：服务器不可达时桌面端之间直接收发（p2p）。
 //! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
 //! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），右下角提醒、任务栏闪烁和未读角标（notify），
@@ -20,6 +20,7 @@ pub fn run() {
         .manage(plugins::download::PendingDownloads::default())
         .manage(plugins::capture::CaptureState::default())
         .manage(plugins::store::LocalStore::default())
+        .manage(plugins::p2p::commands::P2p::default())
         .manage(plugins::tray::TrayState::default())
         .manage(plugins::notify::NotifyState::default())
         .setup(|app| {
@@ -103,6 +104,20 @@ pub fn run() {
             plugins::download::pick_folder,
             plugins::download::reveal_path,
             plugins::external::open_external,
+            plugins::p2p::commands::p2p_bind,
+            plugins::p2p::commands::p2p_open,
+            plugins::p2p::commands::p2p_close,
+            plugins::p2p::commands::p2p_csr,
+            plugins::p2p::commands::p2p_install,
+            plugins::p2p::commands::p2p_trust,
+            plugins::p2p::commands::p2p_sign,
+            plugins::p2p::commands::p2p_request,
+            plugins::p2p::commands::p2p_probe,
+            plugins::p2p::commands::p2p_discover,
+            plugins::p2p::commands::p2p_fetch,
+            plugins::p2p::commands::p2p_reply,
+            plugins::p2p::commands::p2p_inbox_path,
+            plugins::p2p::commands::p2p_inbox_put,
         ])
         .run(tauri::generate_context!())
         .expect("桌面端启动失败");

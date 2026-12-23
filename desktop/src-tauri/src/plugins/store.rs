@@ -23,6 +23,7 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager, State, Webview};
 
 use super::localdb::{self, SearchQuery};
+use super::p2p::commands::P2p;
 
 const KEY_FILE: &str = "local.key";
 const DB_FILE: &str = "local.db";
@@ -274,16 +275,24 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
 // ---------- 命令 ----------
 // 都是 async：在后台线程跑，本地搜索逐行匹配时不卡界面。
 
-fn main_only(webview: &Webview) -> Result<(), String> {
+pub(crate) fn main_only(webview: &Webview) -> Result<(), String> {
     if webview.label() == "main" {
         Ok(())
     } else {
-        Err("只有主窗口能读写本地库".into())
+        Err("只有主窗口能做这个操作".into())
     }
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| format!("找不到应用数据目录：{e}"))
+}
+
+/// 一个账号在本机的目录。
+pub(crate) fn account_dir(app: &AppHandle, user_id: i64) -> Result<PathBuf, String> {
+    if user_id <= 0 {
+        return Err("账号 ID 不对".into());
+    }
+    Ok(data_dir(app)?.join(ACCOUNTS_DIR).join(user_id.to_string()))
 }
 
 fn now_ms() -> i64 {
@@ -301,15 +310,12 @@ pub async fn local_db_open(
     user_id: i64,
 ) -> Result<(), String> {
     main_only(&webview)?;
-    if user_id <= 0 {
-        return Err("账号 ID 不对".into());
-    }
+    let dir = account_dir(&app, user_id)?;
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     if db.as_ref().is_some_and(|d| d.user_id == user_id) {
         return Ok(());
     }
     *db = None;
-    let dir = data_dir(&app)?.join(ACCOUNTS_DIR).join(user_id.to_string());
     *db = Some(OpenDb { user_id, conn: open_account_at(&dir, now_ms())? });
     Ok(())
 }
@@ -334,10 +340,11 @@ pub async fn local_db_call(
     call(&db.as_ref().ok_or("本地库没有打开")?.conn, &op, &args)
 }
 
-/// 远程擦除：关库，删本地数据，再清 WebView 的浏览数据。
+/// 远程擦除：断开直连，关库，删本地数据，再清 WebView 的浏览数据。
 #[tauri::command]
-pub async fn local_wipe(app: AppHandle, webview: Webview, state: State<'_, LocalStore>) -> Result<(), String> {
+pub async fn local_wipe(app: AppHandle, webview: Webview, state: State<'_, LocalStore>, p2p: State<'_, P2p>) -> Result<(), String> {
     main_only(&webview)?;
+    p2p.stop(false)?; // 证书和密钥随账号目录一起删
     *state.db.lock().map_err(|e| e.to_string())? = None;
     {
         let _guard = state.secrets.lock().map_err(|e| e.to_string())?;
