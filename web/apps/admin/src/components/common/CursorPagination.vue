@@ -33,5 +33,6 @@ const emit = defineEmits<{ prev: []; next: [] }>()
 .cursor-pagination { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .cursor-pagination > * { flex: none; }
 .cursor-pagination > .page-note { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; }
-.page-steps { display: flex; }
+.page-steps { display: flex; gap: 8px; }
+.page-steps > .el-button + .el-button { margin-left: 0; }
 </style>

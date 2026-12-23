@@ -1,0 +1,115 @@
+import { ApiError } from '@im/core'
+import type { AuditLogEntry, AuditLogQuery } from '@im/protocol'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import OplogPage from '../oplog/OplogPage.vue'
+import { blank, toQuery } from '../oplog/logs'
+import { byText, choose, click, fill, open, pageText, press, reset, settle, shows } from './fake'
+import { on, sent } from './fake-client'
+
+vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
+
+const log = (id: number, over: Partial<AuditLogEntry> = {}): AuditLogEntry => ({
+  id, at: new Date(new Date().getFullYear(), 0, 5, 9, id).toISOString(), actor_role: 'sysadmin', actor_id: 9, actor_name: '王强', action: 'admin.device.kick', action_label: '强制下线', summary: `孙悦 的浏览器终端 ${id}`, ip: '10.10.20.21', ...over,
+})
+const LOGS = [
+  log(4),
+  log(3, { actor_role: 'system', actor_id: 0, actor_name: '系统', action: 'sso.session.cleanup', action_label: '清理过期的单点登录会话', summary: '结束已过期的单点登录会话 37 个', ip: undefined }),
+  log(2, { actor_role: 'user', actor_id: 0, actor_name: '未登录', action: 'auth.login_failed', action_label: '登录失败', summary: '工号 IT0999 登录失败' }),
+]
+const asked = (): AuditLogQuery[] => (sent('GET /audit/logs') as AuditLogQuery[]).map((q) => JSON.parse(JSON.stringify(q)) as AuditLogQuery)
+const row = (text: string): string => [...document.querySelectorAll('.el-table__row')].find((r) => r.textContent!.includes(text))!.textContent!.replace(/\s+/g, ' ')
+const pick = async (label: string, option: string): Promise<void> => {
+  byText('input', label).closest<HTMLElement>('.el-select__wrapper')!.click()
+  await settle()
+  await click('.el-select-dropdown__item', option)
+}
+
+describe('操作日志', () => {
+  beforeEach(() => {
+    reset()
+    on('GET /audit/logs', (q: AuditLogQuery) => (q.cursor ? { items: [log(1)] } : { items: LOGS, next_cursor: 'c2' }))
+    on('GET /audit/actions', () => ({ items: [
+      { action: 'admin.device.kick', label: '强制下线', module: '管理后台' },
+      { action: 'admin.user.disable', label: '禁用账号', module: '管理后台' },
+      { action: 'auth.login', label: '登录', module: '登录与账号' },
+    ] }))
+  })
+
+  it('打开就列出最近的日志；只能看，没有修改、删除、导出', async () => {
+    await open(OplogPage)
+    expect(asked()).toEqual([{ limit: 20 }])
+    for (const part of ['操作日志只能追加，不能修改或删除', '你的每一次查询也会记一条']) expect(pageText()).toContain(part)
+    expect(row('终端 4')).toMatch(/^ ?01-05 09:04.*王强.*系统管理员.*强制下线.*10\.10\.20\.21/)
+    expect(row('会话 37 个')).toMatch(/系统 ?自动任务.*—/)
+    expect(row('IT0999')).toContain('未登录')
+    expect([...document.querySelectorAll('.el-table button')]).toHaveLength(0)
+    for (const word of ['删除', '导出', '修改']) expect(() => byText('button', word)).toThrow()
+  })
+
+  it('按账号、操作、关键词组合查：点了“查询”才查；翻页用查询时的条件，改了还没查的不算', async () => {
+    on('GET /admin/user-search', () => ({ items: [{ user: { id: 35, display_name: '陈静' }, username: 'IT0035', state: 'disabled', depts: [] }] }))
+    await open(OplogPage)
+    await choose('账号', '陈', '陈静')
+    await pick('操作', '禁用账号')
+    await fill('关键词', ' 离职 ')
+    expect(asked()).toHaveLength(1)
+    await click('button', '查询')
+    expect(asked()[1]).toEqual({ actor_id: 35, action: 'admin.user.disable', q: '离职', limit: 20 })
+    await fill('关键词', '别的')
+    await click('button', '下一页')
+    expect(asked()[2]).toEqual({ actor_id: 35, action: 'admin.user.disable', q: '离职', limit: 20, cursor: 'c2' })
+    expect(row('终端 1')).toContain('王强')
+    await click('button', '重置')
+    expect(asked()[3]).toEqual({ limit: 20 })
+    expect((byText('input', '关键词') as HTMLInputElement).value).toBe('')
+  })
+
+  it('整个模块一起查；自动任务不是人，选了以后账号清空、不能选', async () => {
+    on('GET /admin/user-search', () => ({ items: [{ user: { id: 9, display_name: '王强' }, username: 'IT0021', state: 'active', depts: [] }] }))
+    await open(OplogPage)
+    await choose('账号', '王', '王强')
+    await pick('角色', '自动任务')
+    await pick('操作', '管理后台：全部')
+    expect((byText('input', '账号') as HTMLInputElement).disabled).toBe(true)
+    await click('button', '查询')
+    expect(asked()[1]).toEqual({ actor_role: 'system', action_prefix: 'admin.', limit: 20 })
+  })
+
+  it('只填关键词：写明只查最近 30 天；按回车也能查，输入法选字的回车不算', async () => {
+    on('GET /audit/logs', () => ({ items: [] }))
+    await open(OplogPage)
+    expect(pageText()).toContain('还没有操作日志')
+    await fill('关键词', '离职')
+    byText('input', '关键词').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+    await settle()
+    expect(asked()).toHaveLength(1)
+    byText('input', '关键词').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await settle()
+    expect(asked()[1]).toEqual({ q: '离职', limit: 20 })
+    expect(pageText()).toContain('最近 30 天没有符合条件的操作日志，要查更早的请选上时间')
+    await fill('来源 IP', '10.10.20.21')
+    await press('来源 IP', 'Enter')
+    expect(pageText()).toContain('没有符合条件的操作日志按时间从新到旧排列')
+  })
+
+  it('没有取到：说明原因；操作列表没取到时，点开下拉框再取一次', async () => {
+    on('GET /audit/logs', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { ip: 'invalid' } })
+    })
+    let tries = 0
+    on('GET /audit/actions', () => {
+      if (!tries++) throw new ApiError(500, 'internal', '服务器出错了')
+      return { items: [{ action: 'auth.login', label: '登录', module: '登录与账号' }] }
+    })
+    await open(OplogPage)
+    await shows('来源 IP 要写完整，例如 10.10.20.21')
+    expect(pageText()).toContain('操作日志没有取到，请点“查询”重试')
+    await pick('操作', '登录')
+    expect(tries).toBe(2)
+  })
+
+  it('时间按本机的整天算，包括结束的那天', () => {
+    const q = toQuery({ ...blank(), days: [new Date(2026, 11, 1), new Date(2026, 11, 31, 15, 30)] })
+    expect([q.from, q.to]).toEqual([new Date(2026, 11, 1).toISOString(), new Date(2027, 0, 1).toISOString()])
+  })
+})
