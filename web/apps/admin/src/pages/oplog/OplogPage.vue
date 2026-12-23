@@ -9,8 +9,9 @@ import { AdminCard, AdminPage, AdminTable, CursorPagination, NoteBar, failResult
 import { dayTime } from '../../format'
 import { useWide } from '../../useWide'
 import PersonCell from '../org/PersonCell.vue'
+import LogDetail from './LogDetail.vue'
 import LogFilter from './LogFilter.vue'
-import { NOT_PEOPLE, ROLES, blank, filtered, onlyRecent, toQuery } from './logs'
+import { NOT_PEOPLE, ROLES, blank, byActor, byTarget, filtered, onlyRecent, toQuery, type LogFilter as Filter } from './logs'
 
 const columns: ColumnDef[] = [
   { prop: 'at', label: '时间', width: 160, slot: true },
@@ -19,10 +20,12 @@ const columns: ColumnDef[] = [
   { prop: 'action_label', label: '操作', width: 200 },
   { prop: 'summary', label: '对象', minWidth: 320 },
   { prop: 'ip', label: '来源 IP', width: 152, slot: true },
+  { prop: 'ops', label: '详情', width: 96, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
 const wide = useWide()
 /** 正在填的条件；used 是点“查询”那一刻的，翻页时按它查。 */
 const filter = ref(blank())
+const detail = ref<InstanceType<typeof LogDetail>>()
 const used = ref<AuditLogQuery>({})
 const { rows, page, hasNext, loading, failed, first, next, prev } = useCursorPages<AuditLogEntry>(
   (cursor) => listLogs({ ...used.value, cursor }),
@@ -33,6 +36,10 @@ function search(): void {
   void first()
 }
 onMounted(search)
+function searchBy(f: Filter): void {
+  filter.value = f
+  search()
+}
 
 const conditions = computed(() => ({ ...used.value, limit: undefined }))
 const recent = computed(() => onlyRecent(conditions.value))
@@ -84,6 +91,15 @@ const iconOf = (r: AuditLogEntry): (typeof NOT_PEOPLE)[keyof typeof NOT_PEOPLE] 
         <template #cell-ip="{ row }">
           <span class="soft">{{ row.ip || '—' }}</span>
         </template>
+        <template #cell-ops="{ row }">
+          <el-button
+            link
+            type="primary"
+            @click="detail?.show(row)"
+          >
+            查看
+          </el-button>
+        </template>
       </AdminTable>
       <template #foot>
         <CursorPagination
@@ -101,6 +117,11 @@ const iconOf = (r: AuditLogEntry): (typeof NOT_PEOPLE)[keyof typeof NOT_PEOPLE] 
         </CursorPagination>
       </template>
     </AdminCard>
+    <LogDetail
+      ref="detail"
+      @actor="(e) => searchBy(byActor(e))"
+      @target="(e) => searchBy(byTarget(e))"
+    />
   </AdminPage>
 </template>
 

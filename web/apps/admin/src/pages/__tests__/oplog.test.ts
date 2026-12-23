@@ -2,6 +2,7 @@ import { ApiError } from '@im/core'
 import type { AuditLogEntry, AuditLogQuery } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import OplogPage from '../oplog/OplogPage.vue'
+import { detailRows } from '../oplog/detail'
 import { blank, toQuery } from '../oplog/logs'
 import { byText, choose, click, fill, open, pageText, press, reset, settle, shows } from './fake'
 import { on, sent } from './fake-client'
@@ -42,7 +43,7 @@ describe('操作日志', () => {
     expect(row('终端 4')).toMatch(/^ ?01-05 09:04.*王强.*系统管理员.*强制下线.*10\.10\.20\.21/)
     expect(row('会话 37 个')).toMatch(/系统 ?自动任务.*—/)
     expect(row('IT0999')).toContain('未登录')
-    expect([...document.querySelectorAll('.el-table button')]).toHaveLength(0)
+    expect(new Set([...document.querySelectorAll('.el-table__body button')].map((b) => b.textContent!.trim()))).toEqual(new Set(['查看']))
     for (const word of ['删除', '导出', '修改']) expect(() => byText('button', word)).toThrow()
   })
 
@@ -106,6 +107,54 @@ describe('操作日志', () => {
     expect(pageText()).toContain('操作日志没有取到，请点“查询”重试')
     await pick('操作', '登录')
     expect(tries).toBe(2)
+  })
+
+  const look = async (n: number): Promise<void> => {
+    document.querySelectorAll<HTMLElement>('.el-table__body button')[n]!.click()
+    await shows('日志详情')
+  }
+
+  it('详情：时间到秒，写明编号；接着查同一个账号、同一个对象，别的条件清掉', async () => {
+    const at = new Date(2026, 11, 15, 10, 52, 7).toISOString()
+    on('GET /audit/logs', () => ({ items: [log(4, { at, target: 'user:31', target_label: '孙悦（IT0031）', detail: { user_id: 31, platform: 'web', odd_key: 'x' } })] }))
+    await open(OplogPage)
+    await fill('关键词', '孙悦')
+    await look(0)
+    const text = document.querySelector('.el-drawer')!.textContent!.replace(/\s+/g, '')
+    for (const part of ['时间2026-12-1510:52:07', '账号王强用户编号9', '操作强制下线admin.device.kick', '对象孙悦（IT0031）user:31', '日志编号4', '终端类型浏览器', 'odd_keyx']) expect(text).toContain(part)
+    await click('.el-drawer button', '只看这个对象的记录')
+    expect(asked()[1]).toEqual({ target: 'user:31', limit: 20 })
+    expect(document.querySelector('.filter-bar .el-tag')!.textContent).toContain('孙悦（IT0031）')
+    await look(0)
+    await click('.el-drawer button', '只看这个账号的操作')
+    expect(asked()[2]).toEqual({ actor_id: 9, limit: 20 })
+  })
+
+  it('接着查应用、系统、没有登录的人：带上各自的身份；换了身份，应用的编号不能当成人的', async () => {
+    on('GET /audit/logs', () => ({ items: [log(3, { actor_role: 'app', actor_id: 9, actor_name: '巡检脚本' }), log(2, { actor_role: 'system', actor_id: 0, actor_name: '系统' }), log(1, { actor_role: 'user', actor_id: 0, actor_name: '未登录' })] }))
+    await open(OplogPage)
+    for (const n of [2, 1, 0]) {
+      await look(n)
+      expect(pageText().includes('只看这个对象的记录')).toBe(false)
+      await click('.el-drawer button', '只看这个账号的操作')
+    }
+    expect(asked().slice(1)).toEqual([{ actor_id: 0, limit: 20 }, { actor_role: 'system', limit: 20 }, { actor_id: 9, actor_role: 'app', limit: 20 }])
+    await pick('角色', '用户')
+    await click('button', '查询')
+    expect(asked()[4]).toEqual({ actor_role: 'user', limit: 20 })
+  })
+
+  it('详细信息：认得的写中文，改动写成旧值和新值，容量和时间换成看得懂的', () => {
+    const at = new Date(2026, 11, 15, 10, 52, 7).toISOString()
+    expect(detailRows(undefined)).toEqual([])
+    expect(detailRows({ changes: {} })).toEqual([{ key: 'changes', label: '改动', text: '（没有）' }])
+    expect(detailRows({
+      changes: { recall_window: [300, 120], 'message_retention.enabled': [false, true], extensions: [[], ['exe', 'bat']], phone: ['', '13800000012'] },
+      freed_bytes: 3 * 1024 ** 3, locked_until: at, incomplete: true, before: [{ role: 'dept_admin' }], other: null,
+    }).map((r) => `${r.label || r.key}：${r.text}`)).toEqual([
+      '撤回时限（秒）：300 → 120', '消息保留期 · 开启：否 → 是', '文件类型名单：（无） → exe、bat', '手机号：（空） → 13800000012',
+      '腾出的空间：3 GB', '锁定到：2026-12-15 10:52:07', '没有做完：是', `修改前：${JSON.stringify([{ role: 'dept_admin' }], null, 2)}`, 'other：（空）',
+    ])
   })
 
   it('时间按本机的整天算，包括结束的那天', () => {
