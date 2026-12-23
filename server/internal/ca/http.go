@@ -123,7 +123,7 @@ func (a *Authority) PlainHandler(httpsAddr string) http.Handler {
 			host = "[" + host + "]"
 		}
 		// 用 302：浏览器不长期记住，服务器地址以后变了也不受影响。
-		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusFound)
+		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusFound) //nolint:gosec // 主机名就是浏览器正在访问的，路径接在它后面，跳不到别的主机
 	})
 }
 
