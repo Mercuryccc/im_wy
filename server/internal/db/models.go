@@ -67,6 +67,12 @@ type Blob struct {
 	TextStatus string
 }
 
+type CaState struct {
+	ID        int8
+	CrlNumber int64
+	UpdatedAt time.Time
+}
+
 type Conversation struct {
 	ID int64
 	// direct、group、app、self

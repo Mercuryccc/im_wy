@@ -234,6 +234,32 @@ func (s *Server) pushAll(t string, d any) {
 	}
 }
 
+// OnlineDevices 返回全部在线终端。
+func (s *Server) OnlineDevices() []Identity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Identity, 0, len(s.devices))
+	for _, c := range s.devices {
+		out = append(out, c.id)
+	}
+	return out
+}
+
+// PushDevices 把帧推给这些终端，不在线的跳过。
+func (s *Server) PushDevices(deviceIDs []string, t string, d any) {
+	if len(deviceIDs) == 0 {
+		return
+	}
+	data := mustJSON(protocol.Frame{T: t, D: mustJSON(d)})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range deviceIDs {
+		if c := s.devices[id]; c != nil {
+			c.pushLocked(data)
+		}
+	}
+}
+
 // Kick 推送 kicked 后以 4003 断开该终端的连接；终端不在线时什么也不做。实现 auth.Notifier。
 func (s *Server) Kick(deviceID, reason, msg string) {
 	data := mustJSON(protocol.Frame{T: protocol.FrameEventPush,

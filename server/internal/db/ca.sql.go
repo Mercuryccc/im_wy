@@ -11,6 +11,35 @@ import (
 	"time"
 )
 
+const bumpCRL = `-- name: BumpCRL :exec
+INSERT INTO ca_state (id, crl_number, updated_at)
+VALUES (1, 1, ?)
+ON DUPLICATE KEY UPDATE crl_number = crl_number + 1, updated_at = VALUES(updated_at)
+`
+
+func (q *Queries) BumpCRL(ctx context.Context, updatedAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, bumpCRL, updatedAt)
+	return err
+}
+
+const getCRLState = `-- name: GetCRLState :one
+SELECT crl_number, updated_at
+FROM ca_state
+WHERE id = 1
+`
+
+type GetCRLStateRow struct {
+	CrlNumber int64
+	UpdatedAt time.Time
+}
+
+func (q *Queries) GetCRLState(ctx context.Context) (GetCRLStateRow, error) {
+	row := q.db.QueryRowContext(ctx, getCRLState)
+	var i GetCRLStateRow
+	err := row.Scan(&i.CrlNumber, &i.UpdatedAt)
+	return i, err
+}
+
 const getDeviceCert = `-- name: GetDeviceCert :one
 SELECT serial, user_id, device_id, public_key, issuer, not_before, not_after, revoked_at, revoke_reason, created_at
 FROM device_certs
@@ -32,6 +61,24 @@ func (q *Queries) GetDeviceCert(ctx context.Context, serial string) (DeviceCert,
 		&i.RevokeReason,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const getSessionDevice = `-- name: GetSessionDevice :one
+SELECT user_id, device_id
+FROM sessions
+WHERE id = ?
+`
+
+type GetSessionDeviceRow struct {
+	UserID   int64
+	DeviceID string
+}
+
+func (q *Queries) GetSessionDevice(ctx context.Context, id []byte) (GetSessionDeviceRow, error) {
+	row := q.db.QueryRowContext(ctx, getSessionDevice, id)
+	var i GetSessionDeviceRow
+	err := row.Scan(&i.UserID, &i.DeviceID)
 	return i, err
 }
 
@@ -63,6 +110,79 @@ func (q *Queries) InsertDeviceCert(ctx context.Context, arg InsertDeviceCertPara
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listRevokedCerts = `-- name: ListRevokedCerts :many
+SELECT serial, user_id, device_id, revoked_at, revoke_reason
+FROM device_certs
+WHERE not_after > ? AND revoked_at IS NOT NULL
+ORDER BY revoked_at, serial
+`
+
+type ListRevokedCertsRow struct {
+	Serial       string
+	UserID       int64
+	DeviceID     string
+	RevokedAt    sql.NullTime
+	RevokeReason sql.NullString
+}
+
+func (q *Queries) ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRevokedCerts, notAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRevokedCertsRow
+	for rows.Next() {
+		var i ListRevokedCertsRow
+		if err := rows.Scan(
+			&i.Serial,
+			&i.UserID,
+			&i.DeviceID,
+			&i.RevokedAt,
+			&i.RevokeReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeDeviceCerts = `-- name: RevokeDeviceCerts :execrows
+UPDATE device_certs
+SET revoked_at = ?, revoke_reason = ?
+WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND not_after > ?
+`
+
+type RevokeDeviceCertsParams struct {
+	RevokedAt    sql.NullTime
+	RevokeReason sql.NullString
+	UserID       int64
+	DeviceID     string
+	NotAfter     time.Time
+}
+
+// 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
+func (q *Queries) RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, revokeDeviceCerts,
+		arg.RevokedAt,
+		arg.RevokeReason,
+		arg.UserID,
+		arg.DeviceID,
+		arg.NotAfter,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setDeviceCert = `-- name: SetDeviceCert :exec

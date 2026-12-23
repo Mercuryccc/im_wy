@@ -20,3 +20,30 @@ WHERE id = ?;
 SELECT serial, user_id, device_id, public_key, issuer, not_before, not_after, revoked_at, revoke_reason, created_at
 FROM device_certs
 WHERE serial = ?;
+
+-- name: GetSessionDevice :one
+SELECT user_id, device_id
+FROM sessions
+WHERE id = ?;
+
+-- name: RevokeDeviceCerts :execrows
+-- 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
+UPDATE device_certs
+SET revoked_at = ?, revoke_reason = ?
+WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND not_after > ?;
+
+-- name: BumpCRL :exec
+INSERT INTO ca_state (id, crl_number, updated_at)
+VALUES (1, 1, ?)
+ON DUPLICATE KEY UPDATE crl_number = crl_number + 1, updated_at = VALUES(updated_at);
+
+-- name: GetCRLState :one
+SELECT crl_number, updated_at
+FROM ca_state
+WHERE id = 1;
+
+-- name: ListRevokedCerts :many
+SELECT serial, user_id, device_id, revoked_at, revoke_reason
+FROM device_certs
+WHERE not_after > ? AND revoked_at IS NOT NULL
+ORDER BY revoked_at, serial;
