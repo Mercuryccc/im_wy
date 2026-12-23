@@ -22,3 +22,24 @@ LIMIT ?;
 -- name: LastJobRuns :many
 -- 每种定时任务最近的一次运行，含正在运行的。
 SELECT * FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind);
+
+-- name: AccountCounts :many
+-- 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
+SELECT source, status, COUNT(*) AS n,
+  CAST(COALESCE(SUM(last_login_at IS NULL AND (locked_until IS NULL OR locked_until <= sqlc.arg(now))), 0) AS SIGNED) AS never,
+  CAST(COALESCE(SUM(locked_until > sqlc.arg(now)), 0) AS SIGNED) AS locked
+FROM users
+GROUP BY source, status
+ORDER BY source, status;
+
+-- name: MessageCounts :one
+-- 今天和最近几分钟写入的消息数，不含系统消息。
+SELECT CAST(COALESCE(SUM(created_at >= sqlc.arg(today)), 0) AS SIGNED) AS today, CAST(COALESCE(SUM(created_at >= sqlc.arg(recent)), 0) AS SIGNED) AS recent
+FROM messages
+WHERE created_at >= sqlc.arg(since) AND kind <> 'system';
+
+-- name: CountPendingRegs :one
+SELECT COUNT(*) FROM registrations WHERE status = 'pending';
+
+-- name: DeviceVersions :many
+SELECT platform, client_version FROM devices WHERE id IN (sqlc.slice(ids));

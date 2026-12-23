@@ -1,4 +1,4 @@
-// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：死信、定时任务的运行记录和计划、搜索索引的状态。
+// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：运行概览、死信、定时任务的运行记录和计划、搜索索引的状态。
 // 只给系统管理员用，返回的都是运行数据，不含消息正文和文件名。
 package monitor
 
@@ -11,12 +11,15 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/health"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
@@ -48,7 +51,14 @@ type Config struct {
 	Topology task.Topology
 	Index    Index // 没有配置 Elasticsearch 时为 nil
 	Meter    Meter
-	Kick     func() // 投递任务后调用（Publisher.Kick），可空
+	Health   *health.Checker
+	Gateway  Gateway
+	Versions Versions
+	Redis    Redis
+	Certs    func(now time.Time) []protocol.MonitorCert // 没有内网证书时为 nil
+	DataDir  string                                     // 数据目录，看它所在的磁盘
+	HostName string                                     // 主机名，不知道时为空
+	Kick     func()                                     // 投递任务后调用（Publisher.Kick），可空
 	Auditor  auth.Auditor
 	Log      *slog.Logger
 	Now      func() time.Time
@@ -58,6 +68,14 @@ type Config struct {
 type Service struct {
 	Config
 	q *db.Queries
+
+	// 运行概览：下面三个只在 Run 的协程里用
+	host    hostMeter
+	failing map[string]bool // 采集失败的几项
+	once    sync.Once
+
+	latest atomic.Pointer[protocol.MonitorOverview]
+	ready  chan struct{} // 第一次采集完后关闭
 }
 
 // New 返回 Service。
@@ -71,7 +89,7 @@ func New(c Config) *Service {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Service{Config: c, q: db.New(c.DB)}
+	return &Service{Config: c, q: db.New(c.DB), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, ready: make(chan struct{})}
 }
 
 // Actor 是发起请求的系统管理员。
@@ -138,6 +156,9 @@ func NewHandler(svc *Service, gates []gin.HandlerFunc, user func(*gin.Context) i
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/admin", h.gates...)
+	g.GET("/monitor/overview", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
+		return h.svc.Overview(ctx)
+	}))
 	g.GET("/dead-tasks", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorDeadTaskListRequest) (any, error) {
 		return h.svc.DeadTasks(ctx, q)
 	}))
