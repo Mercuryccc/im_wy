@@ -187,6 +187,53 @@ describe('退出登录', () => {
     expect([server.access, server.cookie]).toEqual([undefined, undefined])
   })
 
+  describe.each([
+    ['存储已满，写不进去', ['setItem']],
+    ['存储被禁用，读写都报错', ['setItem', 'getItem', 'removeItem']],
+  ])('%s', (_, broken) => {
+    const breakStorage = () => {
+      const real = localStorage
+      const call = (name: 'getItem' | 'setItem' | 'removeItem') => (...args: [string, string]) => {
+        if (broken.includes(name)) throw new DOMException('存储不可用', 'QuotaExceededError')
+        return real[name](...args)
+      }
+      vi.stubGlobal('localStorage', { getItem: call('getItem'), setItem: call('setItem'), removeItem: call('removeItem') })
+    }
+
+    it('联网时照常退出，服务端也吊销', async () => {
+      const server = fakeServer()
+      const client = await signedIn()
+      breakStorage()
+      await client.logout()
+      expect(client.state).toBe('anonymous')
+      expect(client.user).toBeUndefined()
+      expect(MockSocket.instances.at(-1)!.readyState).toBe(3)
+      expect([server.access, server.cookie]).toEqual([undefined, undefined])
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(MockSocket.instances).toHaveLength(1) // 不再重连
+    })
+
+    it('断网时也退出，恢复后补上吊销', async () => {
+      const server = fakeServer()
+      const client = await signedIn()
+      const pending: boolean[] = []
+      client.onLogoutPending((p) => pending.push(p))
+      breakStorage()
+      server.mode = 'down'
+      await client.logout()
+      expect(client.state).toBe('anonymous')
+      await expect(client.loadSession()).resolves.toBe('anonymous')
+      expect(pending).toEqual([true])
+      server.mode = 'up'
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect([server.access, server.cookie]).toEqual([undefined, undefined])
+      expect(pending).toEqual([true, false])
+      const calls = server.calls.length
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(server.calls).toHaveLength(calls)
+    })
+  })
+
   it('同一浏览器的其他标签页也退出，不会用还没吊销的 Cookie 继续', async () => {
     const server = fakeServer()
     const a = await signedIn()

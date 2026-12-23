@@ -257,9 +257,38 @@ export function createClient(options: CreateClientOptions): ImClient {
   let revoking: Promise<void> | undefined
   let revokeTimer: ReturnType<typeof setTimeout> | undefined
   let pendingShown = false
+  /** 浏览器端：记号写不进本机存储（已满或被禁用），只记在内存里。 */
+  let pendingInMemory = false
+
+  // 本机存储随时可能读写失败，不能因此退不出去：写不进去就记在内存，本页照样补吊销，只是刷新页面后记号会丢
+
+  function markLogout(): void {
+    if (runtime.kind !== 'browser') return
+    try {
+      localStorage.setItem(LOGOUT_PENDING_KEY, String(Date.now()))
+    } catch {
+      pendingInMemory = true
+    }
+  }
+
+  function unmarkLogout(): void {
+    pendingInMemory = false
+    if (runtime.kind !== 'browser') return
+    try {
+      localStorage.removeItem(LOGOUT_PENDING_KEY)
+    } catch {
+      // 存储被禁用时记号也读不出来，不用管
+    }
+  }
 
   function logoutPending(): boolean {
-    return runtime.kind === 'browser' ? localStorage.getItem(LOGOUT_PENDING_KEY) !== null : revokeToken !== undefined
+    if (runtime.kind !== 'browser') return revokeToken !== undefined
+    if (pendingInMemory) return true
+    try {
+      return localStorage.getItem(LOGOUT_PENDING_KEY) !== null
+    } catch {
+      return false
+    }
   }
 
   function showPending(pending: boolean): void {
@@ -278,7 +307,7 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   function endLogout(): void {
     revokeToken = undefined
-    if (runtime.kind === 'browser') localStorage.removeItem(LOGOUT_PENDING_KEY)
+    unmarkLogout()
     stopRevoke()
     showPending(false)
   }
@@ -514,7 +543,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       const token = accessToken
       if (!token) return clearSession()
       revokeToken = token
-      if (runtime.kind === 'browser') localStorage.setItem(LOGOUT_PENDING_KEY, String(Date.now()))
+      markLogout()
       clearSession()
       await revokeSession()
     },
