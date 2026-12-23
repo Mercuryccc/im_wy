@@ -513,7 +513,7 @@ Content-Type: application/json
 
 - 两条命令都随机生成初始密码（符合当时的密码规则，不少于 12 位），只在终端上显示一次；密码不能用参数指定，也不写进任何日志。标准输出不是终端（重定向到文件、管道，或容器里没带 `-it`）时不执行。
 - 用这个密码登录后必须先改密（`must_change_password` 为 true），后台关掉“重置后须改密”也一样。
-- 重置后令牌马上失效。
+- 重置后令牌马上失效；还连着的终端由 im-server 在几秒内推送 `kicked`（原因 `admin`）并断开，新的吊销列表随后推给其他终端。
 - 写操作日志 `ops.admin_create`、`ops.admin_reset_password`（[audit.md](audit.md#action-命名)），记下执行命令的系统账号和主机名。
 - im-server 启动时还没有内置管理员，会写一条警告日志。
 

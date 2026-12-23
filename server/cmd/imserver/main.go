@@ -185,6 +185,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
+		go authSvc.WatchRevoked(ctx)
 		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params}
 		if index != nil {
 			spaceCfg.OnChange = search.EntriesChanged

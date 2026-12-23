@@ -74,6 +74,7 @@ func (b Builtin) Create(ctx context.Context) (password string, err error) {
 }
 
 // ResetPassword 换成新的随机初始密码并解除锁定，登录后必须改密；同时吊销它全部终端的令牌和设备证书，返回下线了几个终端。
+// 在线的终端由 im-server 断开（auth.Service 的 WatchRevoked）。
 func (b Builtin) ResetPassword(ctx context.Context) (password string, devices int, err error) {
 	var hash string
 	if password, err = b.password(ctx, &hash); err != nil {

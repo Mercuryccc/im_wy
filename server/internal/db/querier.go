@@ -230,6 +230,8 @@ type Querier interface {
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
 	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
+	// 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
+	ListBuiltinRevokedDevices(ctx context.Context, arg ListBuiltinRevokedDevicesParams) ([]string, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
