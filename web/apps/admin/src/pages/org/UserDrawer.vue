@@ -2,12 +2,13 @@
 /**
  * 新建、编辑人员的抽屉（原型 AdminUsers）。
  * 部门管理员：不能改工号；管理范围外的部门条目原样保留；主部门不在范围内的人只能改本部门的职务；不能改系统管理员。
- * 打开时先取最新资料；保存只提交改过的字段，改了所属部门时先看别人有没有刚改过（所属部门是整体替换的）。
+ * 打开时、保存前都取最新资料，只提交改过的字段；别人刚改了同一项时不提交（见 api/merge.ts）。
  * 禁用、重置密码不和“保存”混在一起：由页面单独确认后立即执行，抽屉里的信息随后更新。
  */
 import type { AdminUser, AdminUserCreateResponse } from '@im/protocol'
 import { computed, reactive, ref } from 'vue'
 import { useAuthStore } from '../../auth'
+import { changedByOthers } from '../../api/merge'
 import { createUser, getUser, updateUser } from '../../api/org'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminForm, NoteBar, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
@@ -16,7 +17,7 @@ import DeptPicker from './DeptPicker.vue'
 import { USER_SOURCES, userState } from './labels'
 import { adminDepts, labelOf } from './limits'
 import PersonCell from './PersonCell.vue'
-import { changes, createBody, mainDept, rebase, sameDepts, saveErrors, toForm, userRules } from './userForm'
+import { changes, createBody, mainDept, rebase, saveErrors, toForm, userRules } from './userForm'
 import type { DeptStore } from './useDepts'
 
 const props = defineProps<{ store: DeptStore }>()
@@ -49,14 +50,13 @@ const roleText = computed(() => {
   return list.map((r) => (r.role === 'sysadmin' ? `系统管理员${builtin.value ? '（内置）' : ''}` : `部门管理员 · ${r.dept && props.store.byId.value.has(r.dept.id) ? props.store.path(r.dept.id) : r.dept?.name}`)).join('、')
 })
 
-const CHANGED = '此人的所属部门刚被别人改过，已换成最新的，请核对后重新修改'
-/** 换成最新资料：没改过的字段跟着变，正在改的留着。所属部门两边都改了时用最新的，返回 false。 */
+/** 换成最新资料：没改过的字段跟着变，正在改的留着；两边都改了的用最新的并说明，返回 false。 */
 function sync(latest: AdminUser): boolean {
-  const old = user.value!
-  const clash = !sameDepts(old, latest) && !!changes(old, form)?.depts
-  Object.assign(form, rebase(old, form, latest), clash ? { depts: toForm(latest).depts } : {})
+  const { next, clash } = rebase(user.value!, form, latest)
+  Object.assign(form, next)
   user.value = latest
-  return !clash
+  if (clash.length) failResult(changedByOthers('此人的资料'))
+  return !clash.length
 }
 
 let opened = 0
@@ -110,13 +110,7 @@ async function confirmLeave(u: AdminUser): Promise<boolean> {
 }
 
 async function update(id: number): Promise<boolean> {
-  if (changes(user.value!, form)?.depts) {
-    if (!sync(await getUser(id))) {
-      failResult(CHANGED)
-      return false
-    }
-    if (!(await confirmLeave(user.value!))) return false
-  }
+  if (changes(user.value!, form) && !(sync(await getUser(id)) && (await confirmLeave(user.value!)))) return false
   const patch = changes(user.value!, form)
   if (!patch) return true
   const saved = await updateUser(id, patch)
@@ -143,7 +137,7 @@ async function save(): Promise<void> {
 /** 页面在抽屉外面做了禁用、重置、改角色：换成最新的账号信息，没保存的修改留着。 */
 function refresh(list: AdminUser[]): void {
   const latest = list.find((u) => u.id === user.value?.id)
-  if (visible.value && latest && !sync(latest)) failResult(CHANGED)
+  if (visible.value && latest) sync(latest)
 }
 
 defineExpose({ show, refresh })

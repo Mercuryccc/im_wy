@@ -3,6 +3,7 @@ import { ApiError } from '@im/core'
 import type { AdminUser, AdminUserUpdateRequest, OrgMembership } from '@im/protocol'
 import type { FormRules } from 'element-plus'
 import { fieldErrors } from '../../api/http'
+import { merge, type Merged } from '../../api/merge'
 
 export interface UserForm {
   display_name: string
@@ -43,18 +44,11 @@ export function createBody(f: UserForm): UserForm {
 
 /** 和原来相比改了哪些；没有改动返回 undefined。 */
 export function changes(u: AdminUser, f: UserForm): AdminUserUpdateRequest | undefined {
-  const [before, after] = [trim(toForm(u)), trim(f)]
-  const keys = (Object.keys(after) as Array<keyof UserForm>).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
-  return keys.length ? Object.fromEntries(keys.map((k) => [k, after[k]])) : undefined
+  return rebase(u, f, u).patch
 }
 
-/** 换成最新资料时的表单：没改过的字段用最新的，改过的留着。 */
-export function rebase(old: AdminUser, f: UserForm, latest: AdminUser): UserForm {
-  return { ...toForm(latest), ...(changes(old, f) as Partial<UserForm> | undefined) }
-}
-
-/** 两份资料的所属部门是不是一样。 */
-export const sameDepts = (a: AdminUser, b: AdminUser): boolean => JSON.stringify(trim(toForm(a)).depts) === JSON.stringify(trim(toForm(b)).depts)
+/** 资料在编辑期间更新了：没改过的字段用最新的，改过的留着。 */
+export const rebase = (old: AdminUser, f: UserForm, latest: AdminUser): Merged<UserForm> => merge(trim(toForm(old)), trim(f), trim(toForm(latest)))
 
 export const mainDept = (f: UserForm): OrgMembership | undefined => f.depts.find((d) => d.primary)
 

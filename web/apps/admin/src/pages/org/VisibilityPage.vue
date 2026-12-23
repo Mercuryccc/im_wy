@@ -2,24 +2,27 @@
 /** 通讯录可见性规则（原型 AdminVisibility）：默认全员可见，这里维护例外；只有系统管理员能进。 */
 import type { AdminVisibilityRule } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
+import { reasonOf } from '../../api/http'
 import { deleteRule, listRules, updateRule } from '../../api/visibility'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminPage, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import FieldScopes from './FieldScopes.vue'
 import RuleForm from './RuleForm.vue'
 import RulePreview from './RulePreview.vue'
-import { kindOf, ruleEffect, ruleObject } from './rules'
+import { RULE_ERRORS, kindOf, ruleEffect, ruleObject } from './rules'
 import { useDepts } from './useDepts'
 
 const store = useDepts()
 const rules = ref<AdminVisibilityRule[]>([])
 const loading = ref(false)
+/** 取到过一次规则；没取到之前不能说“没有例外规则”。 */
+const loaded = ref(false)
 /** 正在处理的规则。 */
 const busy = ref(0)
 const editing = ref<AdminVisibilityRule>()
 const form = ref<HTMLElement>()
 
-const summary = computed(() => (rules.value.length ? `${rules.value.length} 条，${rules.value.filter((r) => r.enabled).length} 条启用` : '没有例外规则'))
+const summary = computed(() => (!loaded.value ? '' : rules.value.length ? `${rules.value.length} 条，${rules.value.filter((r) => r.enabled).length} 条启用` : '没有例外规则'))
 const columns: ColumnDef[] = [
   { prop: 'kind', label: '类型', width: 148, slot: true },
   { prop: 'object', label: '对象', width: 240, slot: true },
@@ -32,6 +35,7 @@ async function load(): Promise<void> {
   loading.value = true
   try {
     rules.value = await listRules()
+    loaded.value = true
   } catch (e) {
     failResult(e)
   } finally {
@@ -43,8 +47,26 @@ onMounted(() => {
   void store.load().then(() => store.error.value && failResult(store.error.value))
 })
 
-function edit(r: AdminVisibilityRule): void {
-  editing.value = r
+/** 编辑、停用、删除都从最新的规则开始；列表可能是很久以前取的。 */
+async function latest(r: AdminVisibilityRule): Promise<AdminVisibilityRule | undefined> {
+  busy.value = r.id
+  try {
+    rules.value = await listRules()
+    const found = rules.value.find((x) => x.id === r.id)
+    if (!found) failResult('这条规则已被别人删除')
+    return found
+  } catch (e) {
+    failResult(e)
+    return undefined
+  } finally {
+    busy.value = 0
+  }
+}
+
+async function edit(r: AdminVisibilityRule): Promise<void> {
+  const now = await latest(r)
+  if (!now) return
+  editing.value = now
   form.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
 }
 
@@ -54,7 +76,7 @@ async function run(r: AdminVisibilityRule, work: () => Promise<unknown>, done: s
     await work()
     okResult(done)
   } catch (e) {
-    failResult(e)
+    failResult(reasonOf(e, { ...RULE_ERRORS, 'dept_ids.nested': '两个部门现在是上下级，不能互相隔离，请先编辑或删除这条规则' }))
   } finally {
     busy.value = 0
   }
@@ -63,9 +85,13 @@ async function run(r: AdminVisibilityRule, work: () => Promise<unknown>, done: s
 }
 
 /** 停用和删除都会让藏起来的人和部门重新出现，先确认。 */
-async function stop(r: AdminVisibilityRule, remove: boolean): Promise<void> {
+async function stop(old: AdminVisibilityRule, remove: boolean): Promise<void> {
+  const r = await latest(old)
+  if (!r) return
   const verb = remove ? '删除' : '停用'
-  const ok = await confirmDanger(`${verb}后立即失效：${kindOf(r).label} · ${ruleObject(r)} 不再生效，相关人员恢复全员可见。`, {
+  const name = `${kindOf(r).label} · ${ruleObject(r)}`
+  const effect = r.enabled ? `${verb}后立即失效：${name} 不再生效，相关人员恢复可见；仍被其他启用中的规则限制的除外。` : `${name} 已停用，${verb}后可见范围不变。`
+  const ok = await confirmDanger(effect, {
     title: `${verb}规则`,
     detail: remove ? '删除后不能恢复，要用时重新新增。该操作会写入操作日志。' : '以后可以再启用。该操作会写入操作日志。',
     confirmText: `${verb}规则`,
@@ -117,8 +143,18 @@ function saved(rule?: AdminVisibilityRule): void {
         :columns="columns"
         :rows="rules"
         :loading="loading"
-        empty-text="没有例外规则，所有人互相可见。需要隔离部门或隐藏人员时，在下方新增规则。"
+        :empty-text="loaded ? '没有例外规则，所有人互相可见。需要隔离部门或隐藏人员时，在下方新增规则。' : '规则没有取到'"
       >
+        <template
+          v-if="!loaded && !loading"
+          #actions
+        >
+          <div class="retry">
+            <el-button @click="load">
+              重新加载
+            </el-button>
+          </div>
+        </template>
         <template #cell-kind="{ row }">
           <span class="kind"><MenuIcon
             :name="kindOf(row).icon"
@@ -171,6 +207,7 @@ function saved(rule?: AdminVisibilityRule): void {
         :store="store"
         :rule="editing"
         @saved="saved"
+        @stale="load"
         @cancel="editing = undefined"
       />
       <RulePreview :rules="rules" />
@@ -190,6 +227,7 @@ function saved(rule?: AdminVisibilityRule): void {
 .kind svg { color: var(--ink3); }
 .object { font-weight: 500; }
 .soft { color: var(--ink2); }
+.retry { padding-bottom: 24px; text-align: center; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 @media (max-width: 1280px) {
   .two { grid-template-columns: minmax(0, 1fr); }

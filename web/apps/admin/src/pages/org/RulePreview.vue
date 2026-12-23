@@ -44,7 +44,11 @@ const rows = computed(() => {
   if (!r) return []
   const hidden = people(r.hidden_users, NAMES) || '无'
   const same = r.hidden_users.length === r.no_chat_users.length && r.no_chat_users.every((u, i) => u.id === r.hidden_users[i]?.id)
-  const matched = props.rules.filter((x) => r.matched_rule_ids.includes(x.id)).map((x) => `${kindOf(x).label}：${ruleObject(x)}`)
+  // 规则列表没取到，或者别人刚加了规则：给编号，不能写成“无”
+  const matched = r.matched_rule_ids.map((id) => {
+    const x = props.rules.find((rule) => rule.id === id)
+    return x ? `${kindOf(x).label}：${ruleObject(x)}` : `规则 #${id}`
+  })
   return [
     { icon: 'eye' as const, label: '能看到', text: r.hidden_users.length ? `${r.visible_count} 人` : `全部 ${r.visible_count} 人` },
     { icon: 'eye-off' as const, label: '看不到', text: hidden },

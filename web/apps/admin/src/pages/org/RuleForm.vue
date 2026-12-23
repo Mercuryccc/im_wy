@@ -1,32 +1,32 @@
 <script setup lang="ts">
 /** 新增规则、编辑规则（原型 AdminVisibility 左下的卡片）：部门隔离选两个部门，人员隐藏选人和能看到他们的范围；编辑时类型不能改。 */
+import { ApiError } from '@im/core'
 import type { AdminVisibilityRule, UserRef } from '@im/protocol'
 import { computed, ref, watch } from 'vue'
 import { fieldErrors } from '../../api/http'
+import { changedByOthers, merge } from '../../api/merge'
 import { createRule, listRules, updateRule } from '../../api/visibility'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
 import PeoplePicker from './PeoplePicker.vue'
-import { RULE_KINDS, type RuleKind } from './rules'
+import { DEPT_GONE, RULE_ERRORS, RULE_KINDS, type RuleKind } from './rules'
 import type { DeptStore } from './useDepts'
 
 const HIDDEN_MAX = 50
 const VISIBLE_MAX = 200
-const ERRORS = {
-  'dept_ids.need_two': '请选两个不同的部门',
-  'dept_ids.nested': '两个部门是上下级，不能互相隔离',
-  'dept_ids.not_found': '有部门已经不存在了，请重新选',
-  'dept_ids.root': '不能选最上级部门',
-  'visible_dept_ids.not_found': '有部门已经不存在了，请重新选',
-  'visible_dept_ids.required': '至少选一个部门或一个人',
-  'hidden_user_ids.required': '请选择要隐藏的人员',
-}
 
 const props = defineProps<{ store: DeptStore; rule?: AdminVisibilityRule }>()
-/** saved 带上保存的是哪一条（新增的没有）：保存途中可能又点开了另一条。 */
-const emit = defineEmits<{ saved: [rule?: AdminVisibilityRule]; cancel: [] }>()
+/** saved 带上保存的是哪一条（新增的没有）：保存途中可能又点开了另一条；stale 是列表旧了，要重新取。 */
+const emit = defineEmits<{ saved: [rule?: AdminVisibilityRule]; stale: []; cancel: [] }>()
 
+type RuleLists = Partial<Record<'dept_ids' | 'hidden_user_ids' | 'visible_dept_ids' | 'visible_user_ids', number[]>>
+const idsOf = (list?: Array<{ id: number }>): number[] => (list ?? []).map((x) => x.id)
+const listsOf = (r: AdminVisibilityRule): RuleLists =>
+  r.kind === 'dept_isolation' ? { dept_ids: idsOf(r.depts) } : { hidden_user_ids: idsOf(r.hidden_users), visible_dept_ids: idsOf(r.visible_depts), visible_user_ids: idsOf(r.visible_users) }
+
+/** 打开编辑时的规则：保存时和它比，看自己改了什么、别人改了什么。 */
+let base: AdminVisibilityRule | undefined
 const kind = ref<RuleKind>('dept_isolation')
 const pair = ref<[number | undefined, number | undefined]>([undefined, undefined])
 const hidden = ref<UserRef[]>([])
@@ -36,6 +36,7 @@ const errors = ref<Record<string, string>>({})
 const saving = ref(false)
 
 function reset(r?: AdminVisibilityRule): void {
+  base = r
   if (r) kind.value = r.kind as RuleKind
   pair.value = [r?.depts?.[0]?.id, r?.depts?.[1]?.id]
   hidden.value = [...(r?.hidden_users ?? [])]
@@ -56,22 +57,57 @@ function related(id?: number): number[] {
   return out
 }
 
-function body(): Record<string, number[]> | undefined {
+function body(): RuleLists | undefined {
   const [a, b] = pair.value
   if (kind.value === 'dept_isolation') {
     if (!a || !b) errors.value = { dept_ids: '请选择两个部门' }
     return a && b ? { dept_ids: [a, b] } : undefined
   }
   errors.value = {
-    ...(hidden.value.length ? {} : { hidden_user_ids: ERRORS['hidden_user_ids.required'] }),
-    ...(visibleDepts.value.length || visibleUsers.value.length ? {} : { visible_dept_ids: ERRORS['visible_dept_ids.required'] }),
+    ...(hidden.value.length ? {} : { hidden_user_ids: RULE_ERRORS['hidden_user_ids.required'] }),
+    ...(visibleDepts.value.length || visibleUsers.value.length ? {} : { visible_dept_ids: RULE_ERRORS['visible_dept_ids.required'] }),
   }
   if (Object.keys(errors.value).length) return undefined
-  return { hidden_user_ids: hidden.value.map((u) => u.id), visible_dept_ids: visibleDepts.value, visible_user_ids: visibleUsers.value.map((u) => u.id) }
+  return { hidden_user_ids: idsOf(hidden.value), visible_dept_ids: visibleDepts.value, visible_user_ids: idsOf(visibleUsers.value) }
 }
 
-/** 名单和部门，不含启用状态。 */
-const contentOf = (r: AdminVisibilityRule): string => JSON.stringify([r.depts, r.hidden_users, r.visible_depts, r.visible_users].map((l) => (l ?? []).map((x) => x.id)))
+/** 换成最新的规则：没改过的名单跟着变，正在改的留着，两边都改了的用最新的。 */
+function sync(from: AdminVisibilityRule, mine: RuleLists, latest: AdminVisibilityRule): void {
+  const { next } = merge(listsOf(from), mine, listsOf(latest))
+  const users = new Map([...hidden.value, ...visibleUsers.value, ...(latest.hidden_users ?? []), ...(latest.visible_users ?? [])].map((u) => [u.id, u]))
+  const refs = (ids?: number[]): UserRef[] => (ids ?? []).flatMap((id) => users.get(id) ?? [])
+  base = latest
+  pair.value = [next.dept_ids?.[0], next.dept_ids?.[1]]
+  hidden.value = refs(next.hidden_user_ids)
+  visibleDepts.value = next.visible_dept_ids ?? []
+  visibleUsers.value = refs(next.visible_user_ids)
+}
+
+/** 只提交改过的名单。规则刚被别人改过时不提交，换成最新的，留在编辑里让人核对，返回 false。 */
+async function update(rule: AdminVisibilityRule, from: AdminVisibilityRule, mine: RuleLists): Promise<boolean> {
+  const latest = (await listRules()).find((r) => r.id === rule.id)
+  if (!latest) throw new ApiError(404, 'not_found', '')
+  if (latest.updated_at !== from.updated_at) {
+    if (props.rule === rule) sync(from, mine, latest)
+    failResult(changedByOthers('这条规则'))
+    return false
+  }
+  const { patch } = merge(listsOf(latest), mine, listsOf(latest))
+  if (patch) await updateRule(rule.id, patch)
+  return true
+}
+
+/** 有部门刚被别人删了：重新取部门树，去掉它并说明是哪一个，其他内容留着。 */
+async function dropGone(field: string): Promise<void> {
+  const names = new Map([...pair.value, ...visibleDepts.value].flatMap((id) => (id ? [[id, props.store.byId.value.get(id)?.name ?? `部门 ${id}`] as const] : [])))
+  await props.store.load()
+  const gone = [...names.keys()].filter((id) => !props.store.byId.value.has(id))
+  if (props.store.error.value || !gone.length) return
+  const keep = (id?: number): number | undefined => (id && gone.includes(id) ? undefined : id)
+  pair.value = [keep(pair.value[0]), keep(pair.value[1])]
+  visibleDepts.value = visibleDepts.value.filter((id) => !gone.includes(id))
+  errors.value = { ...errors.value, [field]: `“${gone.map((id) => names.get(id)).join('”“')}”已被删除，请重新选` }
+}
 
 async function save(): Promise<void> {
   errors.value = {}
@@ -80,22 +116,20 @@ async function save(): Promise<void> {
   const rule = props.rule
   saving.value = true
   try {
-    // 名单是整体替换的：别人刚改过、删过这条规则时不提交，由页面重新取
-    if (rule) {
-      const latest = (await listRules()).find((r) => r.id === rule.id)
-      if (!latest || contentOf(latest) !== contentOf(rule)) {
-        failResult(latest ? '这条规则刚被别人改过，已换成最新的，请重新编辑' : '这条规则已被删除')
-        return emit('saved', rule)
-      }
-      await updateRule(rule.id, req)
-    }
-    else await createRule({ kind: kind.value, ...req })
+    if (!rule) await createRule({ kind: kind.value, ...req })
+    else if (!(await update(rule, base ?? rule, req))) return emit('stale')
     okResult(rule && !rule.enabled ? '规则已保存，启用后生效' : '规则已保存，1 分钟内在各终端生效')
     if (props.rule === rule) reset()
     emit('saved', rule)
   } catch (e) {
-    errors.value = fieldErrors(e, ERRORS)
+    if (rule && e instanceof ApiError && e.status === 404) {
+      failResult('这条规则已被别人删除')
+      return emit('saved', rule)
+    }
+    errors.value = fieldErrors(e, RULE_ERRORS)
     if (!Object.keys(errors.value).length) failResult(e)
+    const field = Object.keys(errors.value).find((k) => errors.value[k] === DEPT_GONE)
+    if (field) await dropGone(field)
   } finally {
     saving.value = false
   }
