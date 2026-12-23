@@ -131,6 +131,40 @@ func (q *Queries) InsertAdminUser(ctx context.Context, arg InsertAdminUserParams
 	return result.LastInsertId()
 }
 
+const insertDepartment = `-- name: InsertDepartment :execlastid
+INSERT INTO departments (parent_id, name, path, sort, source, code, org_seq, created_at, updated_at)
+VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)
+`
+
+type InsertDepartmentParams struct {
+	ParentID  sql.NullInt64
+	Name      string
+	Sort      int32
+	Source    string
+	Code      sql.NullString
+	OrgSeq    int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// path 含自己的 ID，插入后再写。
+func (q *Queries) InsertDepartment(ctx context.Context, arg InsertDepartmentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertDepartment,
+		arg.ParentID,
+		arg.Name,
+		arg.Sort,
+		arg.Source,
+		arg.Code,
+		arg.OrgSeq,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
 const insertUserDepartment = `-- name: InsertUserDepartment :exec
 INSERT INTO user_departments (user_id, dept_id, title, is_primary, sort, org_seq)
 VALUES (?, ?, ?, ?, ?, ?)
@@ -285,6 +319,52 @@ func (q *Queries) ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listDeptCodes = `-- name: ListDeptCodes :many
+SELECT id, COALESCE(code, '') AS code FROM departments WHERE deleted_at IS NULL AND code IS NOT NULL
+`
+
+type ListDeptCodesRow struct {
+	ID   int64
+	Code string
+}
+
+func (q *Queries) ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDeptCodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDeptCodesRow
+	for rows.Next() {
+		var i ListDeptCodesRow
+		if err := rows.Scan(&i.ID, &i.Code); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setDepartmentPath = `-- name: SetDepartmentPath :exec
+UPDATE departments SET path = ? WHERE id = ?
+`
+
+type SetDepartmentPathParams struct {
+	Path string
+	ID   int64
+}
+
+func (q *Queries) SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error {
+	_, err := q.db.ExecContext(ctx, setDepartmentPath, arg.Path, arg.ID)
+	return err
 }
 
 const setUserDisabled = `-- name: SetUserDisabled :exec
