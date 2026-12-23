@@ -163,6 +163,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
   height: 760px;
   max-height: calc(100% - 32px);
 }
+.t2k .mdl.gc {
+  width: 1120px;
+  height: 800px;
+}
 .gc .mdh {
   padding: 20px 20px 16px 24px;
   border-bottom: 1px solid var(--hl);

@@ -727,6 +727,14 @@ async function copy(): Promise<void> {
   overflow-wrap: anywhere;
   text-align: left;
 }
+/* 2K：气泡最多宽到 720，整行（头像、已读一列）跟着放宽 */
+.t2k .bub {
+  max-width: 720px;
+}
+.t2k .msg,
+.t2k .mine {
+  max-width: 840px;
+}
 .bub.other {
   color: var(--ink2);
 }
@@ -797,6 +805,7 @@ async function copy(): Promise<void> {
   gap: 4px;
   font-size: 12px;
   line-height: 18px;
+  white-space: nowrap;
   color: var(--ink3);
 }
 .rd > :first-child {

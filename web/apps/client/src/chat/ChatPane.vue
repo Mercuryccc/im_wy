@@ -99,6 +99,7 @@ import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
 import { openPreview } from '../preview/state'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
+import { tier } from '../shell/tier'
 
 const conv = activeConversation
 const caps = activeCaps
@@ -239,14 +240,17 @@ function pending(label: string): void {
 
 // ---- 群信息栏、群设置 ----
 
-const showInfo = ref(true)
+/** 1K 以下的窗口默认收起群信息栏，点标题栏上的按钮可以打开；换会话、窗口档位变化时回到默认。 */
+const infoByDefault = computed(() => tier.value !== 'narrow')
+const showInfo = ref(infoByDefault.value)
+watch(infoByDefault, (on) => (showInfo.value = on))
 const settingsOpen = ref(false)
 const settingsTab = ref<'members' | 'robots' | 'settings'>('members')
 
 watch(
   () => conv.value?.id,
   () => {
-    showInfo.value = true
+    showInfo.value = infoByDefault.value
     settingsOpen.value = false
   },
 )
@@ -859,8 +863,17 @@ function openTransferConv(id: number): void {
   align-items: center;
   gap: 4px;
 }
+/* 不能发消息时的说明条：外形同输入框（.cbox 的样式在 Composer 里，管不到这里） */
+.cmp {
+  flex: none;
+  padding: 4px 24px 20px;
+}
 .cbox.ro {
-  flex-direction: row;
+  padding: 12px 16px;
+  border: 1px solid var(--cbox-ln);
+  border-radius: var(--r-card);
+  background: var(--cbox);
+  display: flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;

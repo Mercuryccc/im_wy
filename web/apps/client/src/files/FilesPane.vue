@@ -216,6 +216,7 @@ function loadNext(): void {
             v-else
             type="button"
             class="cb"
+            :title="rootName"
             @click="currentSpace ? openDir(spaceId) : go({ at: 'shared' })"
           >
             {{ rootName }}
@@ -386,13 +387,18 @@ function loadNext(): void {
 }
 .tlb .crumb {
   flex: 0 1 auto;
+  min-width: 0;
   font-size: 14px;
   line-height: 22px;
 }
 .cb {
+  min-width: 28px;
   flex: 0 1 auto;
-  min-width: 0;
-  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: -3px 0;
+  padding: 3px 0;
   border: 0;
   background: none;
   color: var(--ink3);
@@ -404,8 +410,10 @@ function loadNext(): void {
   flex: 1;
 }
 .srch.fs {
-  flex: 0 1 320px;
-  min-width: 200px;
+  /* 路径先占够，剩下的给搜索框（160–320）；还放不下才截断路径 */
+  flex: 1000 1 0;
+  min-width: 160px;
+  max-width: 320px;
   height: 32px;
 }
 .tlb .sel {

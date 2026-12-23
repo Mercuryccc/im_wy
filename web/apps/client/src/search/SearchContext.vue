@@ -207,6 +207,9 @@ const lines = computed<Line[]>(() => {
 .t2k .info.ctx {
   flex-basis: 480px;
 }
+.tnr .info.ctx {
+  flex-basis: 360px;
+}
 .ctx .inh {
   gap: 12px;
 }
