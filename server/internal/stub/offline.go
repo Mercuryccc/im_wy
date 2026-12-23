@@ -31,6 +31,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/protocol"
+	"im/server/internal/signedmsg"
 )
 
 const (
@@ -38,7 +39,6 @@ const (
 	offlineRenewAfter   = 24 * time.Hour     // 建议的续期间隔
 	offlineBackdate     = 5 * time.Minute    // not_before 比签发时间早 5 分钟
 	offlineGrace        = 3 * 24 * time.Hour // 证书过期后 3 天内仍可用于直连和补传
-	offlineRawMax       = 64 << 10           // 原始字节串最长 64 KB
 	offlineSyncMax      = 100                // sync.offline 每批最多 100 条
 	offlinePeersPerPart = 500                // 全量地址表每帧最多 500 个终端
 	offlineDefaultPort  = 47100              // 直连端口的默认值
@@ -515,11 +515,8 @@ func (s *Server) offlineSyncOne(submitter int64, it protocol.OfflineSyncItem) pr
 	}
 	// 1. 解析
 	raw, err := base64.StdEncoding.DecodeString(it.Raw)
-	if err != nil || len(raw) > offlineRawMax || !utf8.Valid(raw) || bytes.HasPrefix(raw, []byte("\xef\xbb\xbf")) {
-		return reject(protocol.OfflineRejectBadFormat)
-	}
-	var sm protocol.OfflineSignedMessage
-	if json.Unmarshal(raw, &sm) != nil {
+	sm, parsed := signedmsg.Parse(raw)
+	if err != nil || !parsed {
 		return reject(protocol.OfflineRejectBadFormat)
 	}
 	res.ID, res.ConvID = sm.ID, sm.ConvID
