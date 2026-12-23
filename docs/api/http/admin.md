@@ -851,7 +851,7 @@
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `ip_allowlist` | string[] | `[]` | 允许登录的 IP 段，CIDR 或单个地址，IPv4、IPv6 均可，最多 100 条；空表示不限制（原型“每行一个，留空不限制”） |
+| `ip_allowlist` | string[] | `[]` | 允许登录的 IP 段，CIDR 或单个地址，IPv4、IPv6 均可，最多 100 条；空表示不限制。保存时统一写法：`10.10.3.5/16` 存成 `10.10.0.0/16`，`10.0.0.1/32` 存成 `10.0.0.1`，IPv4 映射的 IPv6 网段 `::ffff:10.0.0.0/104` 存成 `10.0.0.0/8`（前缀短于 96 位的不收）（原型“每行一个，留空不限制”） |
 | `device_limits` | object[] | 各 1 | 每类终端的数量上限 `{class, max}`，`class` 为 `windows`、`web`、`mobile`（安卓和鸿蒙合计，同 [auth.md](auth.md) 的终端类别），`max` 为 1–5 |
 | `on_exceed` | string | `kick_oldest` | 超出上限时：`kick_oldest`（新登录生效，挤掉同类最早的）或 `reject`（拒绝新登录） |
 | `password.min_length` | number | 8 | 最短长度，8–32 |
@@ -875,7 +875,7 @@
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | 取值超出范围、CIDR 格式不对、`char_classes` 缺类数 | `fields` |
+| `invalid_request` | 400 | 取值超出范围、IP 段格式不对（包括前缀长度带前导 0 的 `10.0.0.0/08`）、`char_classes` 缺类数 | `fields` |
 | `self_ip_excluded` | 409 | 保存后你当前的 IP 将不能再登录，防止把自己锁在外面 | `ip`：你当前的 IP |
 
 ## 消息与文件设置

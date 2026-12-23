@@ -4,13 +4,13 @@ package stub
 // 设置只存在本模块里，只影响本模块（新建、重置密码时的初始密码长度和是否强制改密）；登录、上传等别的模块不读它。
 
 import (
-	"net"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
 
@@ -71,21 +71,6 @@ func adminDiff(before, after any) map[string]any {
 	return out
 }
 
-// adminIPAllowed 判断 ip 是否在允许的网段里。
-func adminIPAllowed(ip string, list []string) bool {
-	addr := net.ParseIP(ip)
-	for _, item := range list {
-		if _, n, err := net.ParseCIDR(item); err == nil {
-			if addr != nil && n.Contains(addr) {
-				return true
-			}
-		} else if a := net.ParseIP(item); a != nil && a.Equal(addr) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Server) adminGetLoginSettings(_ *adminReq) (int, any, *apiError) {
 	return http.StatusOK, protocol.AdminLoginSettingsResponse{Settings: s.adminDB().login, Defaults: adminLoginDefaults()}, nil
 }
@@ -103,11 +88,12 @@ func (s *Server) adminPutLoginSettings(r *adminReq) (int, any, *apiError) {
 		fields["ip_allowlist"] = "too_many"
 	}
 	for i, item := range req.IPAllowlist {
-		item = strings.TrimSpace(item)
-		req.IPAllowlist[i] = item
-		if _, _, err := net.ParseCIDR(item); err != nil && net.ParseIP(item) == nil {
+		p, ok := iprange.Parse(item)
+		if !ok {
 			fields["ip_allowlist"] = "invalid"
+			continue
 		}
+		req.IPAllowlist[i] = iprange.Format(p)
 	}
 	classes := []string{protocol.AuthDeviceClassWindows, protocol.AuthDeviceClassWeb, protocol.AuthDeviceClassMobile}
 	var seen []string
@@ -155,7 +141,7 @@ func (s *Server) adminPutLoginSettings(r *adminReq) (int, any, *apiError) {
 	if len(fields) > 0 {
 		return 0, nil, invalidRequest(fields)
 	}
-	if ip := r.c.ClientIP(); len(req.IPAllowlist) > 0 && !adminIPAllowed(ip, req.IPAllowlist) {
+	if ip := r.c.ClientIP(); len(req.IPAllowlist) > 0 && !iprange.Contains(req.IPAllowlist, ip) {
 		return 0, nil, fail(http.StatusConflict, protocol.CodeAdminSelfIPExcluded, "保存后你当前的 IP 将不能再登录",
 			map[string]any{"ip": ip})
 	}

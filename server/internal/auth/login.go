@@ -6,11 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/netip"
 	"sort"
-	"strings"
 	"unicode/utf8"
 
+	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
 
@@ -238,27 +237,7 @@ func deviceLimit(limits []protocol.AuthDeviceLimit, class string) int {
 
 // IPAllowed 判断来源 IP 是否在允许登录的网段里；名单为空表示不限制。名单里写错的条目不匹配任何地址。
 func IPAllowed(allowlist []string, ip string) bool {
-	if len(allowlist) == 0 {
-		return true
-	}
-	addr, err := netip.ParseAddr(ip)
-	if err != nil {
-		return false
-	}
-	addr = addr.Unmap()
-	for _, entry := range allowlist {
-		entry = strings.TrimSpace(entry)
-		if strings.Contains(entry, "/") {
-			if p, err := netip.ParsePrefix(entry); err == nil && p.Masked().Contains(addr) {
-				return true
-			}
-			continue
-		}
-		if a, err := netip.ParseAddr(entry); err == nil && a.Unmap() == addr {
-			return true
-		}
-	}
-	return false
+	return len(allowlist) == 0 || iprange.Contains(allowlist, ip)
 }
 
 // RefreshRequest 是一次刷新：浏览器端的令牌来自 Cookie，没有设备 ID。
