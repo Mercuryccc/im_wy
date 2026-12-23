@@ -22,3 +22,19 @@ ORDER BY username;
 SELECT user_id, role, dept_id
 FROM user_roles
 ORDER BY role DESC, user_id, dept_id;
+
+-- name: InsertAdminUser :execlastid
+INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
+                   must_change_password, org_seq, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?);
+
+-- name: DeleteUserDepartments :exec
+DELETE FROM user_departments WHERE user_id = ?;
+
+-- name: InsertUserDepartment :exec
+INSERT INTO user_departments (user_id, dept_id, title, is_primary, sort, org_seq)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: DeleteRejectedRegistration :exec
+-- 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
+DELETE FROM registrations WHERE username = ? AND status = 'rejected';

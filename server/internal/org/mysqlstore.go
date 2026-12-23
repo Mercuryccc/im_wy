@@ -46,9 +46,15 @@ func (s *MySQLStore) Load(ctx context.Context) (*Data, error) {
 		return nil, fmt.Errorf("开始事务：%w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
+	d, err := load(ctx, s.q.WithTx(tx))
+	if err != nil {
+		return nil, err
+	}
+	return d, tx.Commit()
+}
 
-	d := &Data{}
+func load(ctx context.Context, q *db.Queries) (d *Data, err error) {
+	d = &Data{}
 	if d.State, err = state(ctx, q); err != nil {
 		return nil, err
 	}
@@ -61,7 +67,7 @@ func (s *MySQLStore) Load(ctx context.Context) (*Data, error) {
 	if d.Rules, err = loadRules(ctx, q); err != nil {
 		return nil, err
 	}
-	return d, tx.Commit()
+	return d, nil
 }
 
 func loadDepts(ctx context.Context, q *db.Queries) ([]Dept, error) {
@@ -162,6 +168,9 @@ func (s *MySQLStore) UpdateProfile(ctx context.Context, userID int64, signature,
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 
+	if err := q.LockOrgState(ctx); err != nil { // 先锁序号再锁人员行，与管理后台的写事务顺序一致
+		return fmt.Errorf("锁组织变更序号：%w", err)
+	}
 	cur, err := q.LockUserProfile(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
@@ -195,6 +204,9 @@ func (s *MySQLStore) SetAvatar(ctx context.Context, userID, fileID int64, now ti
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 
+	if err := q.LockOrgState(ctx); err != nil {
+		return 0, 0, fmt.Errorf("锁组织变更序号：%w", err)
+	}
 	cur, err := q.LockUserAvatar(ctx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, ErrNotFound

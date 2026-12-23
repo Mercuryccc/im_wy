@@ -66,6 +66,8 @@ type Querier interface {
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	DeleteOutbox(ctx context.Context, ids []int64) error
+	// 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
+	DeleteRejectedRegistration(ctx context.Context, username string) error
 	DeleteSharesInSpace(ctx context.Context, spaceID int64) error
 	DeleteSharesOf(ctx context.Context, entryIds []int64) error
 	DeleteSharesToUser(ctx context.Context, userID int64) error
@@ -76,6 +78,7 @@ type Querier interface {
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
+	DeleteUserDepartments(ctx context.Context, userID int64) error
 	DeleteVersionsOfSpace(ctx context.Context, spaceID int64) error
 	// 这些部门的部门管理员。
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
@@ -149,6 +152,7 @@ type Querier interface {
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
+	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
 	InsertDeviceCert(ctx context.Context, arg InsertDeviceCertParams) error
@@ -172,6 +176,7 @@ type Querier interface {
 	InsertTaskDone(ctx context.Context, arg InsertTaskDoneParams) error
 	// 文件、blob 和上传会话（server/internal/file）。
 	InsertUpload(ctx context.Context, arg InsertUploadParams) error
+	InsertUserDepartment(ctx context.Context, arg InsertUserDepartmentParams) error
 	IsSysadmin(ctx context.Context, userID int64) (bool, error)
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
@@ -214,6 +219,9 @@ type Querier interface {
 	LockNoticeAuthor(ctx context.Context, id int64) error
 	LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams) (AnnouncementDraft, error)
 	LockNoticeRecipient(ctx context.Context, arg LockNoticeRecipientParams) (LockNoticeRecipientRow, error)
+	// 锁住变更序号行但不取号：写组织数据的事务一开始就锁它，依次进行，校验（工号、手机号重复，管理范围）就没有竞态。
+	// 要在锁人员行之前调用，全部写组织数据的事务顺序一致才不会死锁。
+	LockOrgState(ctx context.Context) error
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
@@ -434,6 +442,7 @@ type Querier interface {
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
+	TouchDepartments(ctx context.Context, arg TouchDepartmentsParams) error
 	TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error
 	TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error
 	// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。

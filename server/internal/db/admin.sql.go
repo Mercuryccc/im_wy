@@ -44,6 +44,95 @@ func (q *Queries) CountMessagesBefore(ctx context.Context, createdAt time.Time) 
 	return count, err
 }
 
+const deleteRejectedRegistration = `-- name: DeleteRejectedRegistration :exec
+DELETE FROM registrations WHERE username = ? AND status = 'rejected'
+`
+
+// 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
+func (q *Queries) DeleteRejectedRegistration(ctx context.Context, username string) error {
+	_, err := q.db.ExecContext(ctx, deleteRejectedRegistration, username)
+	return err
+}
+
+const deleteUserDepartments = `-- name: DeleteUserDepartments :exec
+DELETE FROM user_departments WHERE user_id = ?
+`
+
+func (q *Queries) DeleteUserDepartments(ctx context.Context, userID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteUserDepartments, userID)
+	return err
+}
+
+const insertAdminUser = `-- name: InsertAdminUser :execlastid
+INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
+                   must_change_password, org_seq, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
+`
+
+type InsertAdminUserParams struct {
+	Username           string
+	EmployeeNo         string
+	DisplayName        string
+	Pinyin             string
+	PasswordHash       string
+	Phone              string
+	Email              sql.NullString
+	JoinedOn           sql.NullTime
+	Source             string
+	MustChangePassword bool
+	OrgSeq             int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+func (q *Queries) InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertAdminUser,
+		arg.Username,
+		arg.EmployeeNo,
+		arg.DisplayName,
+		arg.Pinyin,
+		arg.PasswordHash,
+		arg.Phone,
+		arg.Email,
+		arg.JoinedOn,
+		arg.Source,
+		arg.MustChangePassword,
+		arg.OrgSeq,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+const insertUserDepartment = `-- name: InsertUserDepartment :exec
+INSERT INTO user_departments (user_id, dept_id, title, is_primary, sort, org_seq)
+VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertUserDepartmentParams struct {
+	UserID    int64
+	DeptID    int64
+	Title     string
+	IsPrimary bool
+	Sort      int32
+	OrgSeq    int64
+}
+
+func (q *Queries) InsertUserDepartment(ctx context.Context, arg InsertUserDepartmentParams) error {
+	_, err := q.db.ExecContext(ctx, insertUserDepartment,
+		arg.UserID,
+		arg.DeptID,
+		arg.Title,
+		arg.IsPrimary,
+		arg.Sort,
+		arg.OrgSeq,
+	)
+	return err
+}
+
 const listAdminUsers = `-- name: ListAdminUsers :many
 SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
        disabled_reason, disabled_at, source, last_login_at, created_at
