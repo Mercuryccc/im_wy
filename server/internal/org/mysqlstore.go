@@ -124,6 +124,17 @@ type ruleScope struct {
 	UserIDs []int64 `json:"user_ids"`
 }
 
+// Encode 换算出 visibility_rules 的 subject 和 scope 两列；部门隔离没有 scope。
+func (r Rule) Encode() (subject, scope json.RawMessage) {
+	if r.Kind == RuleDeptIsolation {
+		subject, _ = json.Marshal(r.DeptIDs)
+		return subject, nil
+	}
+	subject, _ = json.Marshal(r.HiddenUserIDs)
+	scope, _ = json.Marshal(ruleScope{DeptIDs: append([]int64{}, r.VisibleDeptIDs...), UserIDs: append([]int64{}, r.VisibleUserIDs...)})
+	return subject, scope
+}
+
 func loadRules(ctx context.Context, q *db.Queries) ([]Rule, error) {
 	rows, err := q.ListVisibilityRules(ctx)
 	if err != nil {
@@ -131,7 +142,7 @@ func loadRules(ctx context.Context, q *db.Queries) ([]Rule, error) {
 	}
 	out := make([]Rule, 0, len(rows))
 	for _, r := range rows {
-		rule := Rule{ID: r.ID, Kind: r.Kind, Enabled: r.Enabled}
+		rule := Rule{ID: r.ID, Kind: r.Kind, Enabled: r.Enabled, UpdatedAt: r.UpdatedAt}
 		var subject []int64
 		if err := json.Unmarshal(r.Subject, &subject); err != nil {
 			return nil, fmt.Errorf("可见性规则 %d 的 subject 格式不对：%w", r.ID, err)

@@ -139,24 +139,24 @@ func (s *Snapshot) canSee(viewer, target *User) bool {
 	if target.Builtin {
 		return false // 系统内置管理员不进通讯录（docs/api/http/org.md 待确认）
 	}
-	for _, r := range s.rules {
-		switch r.Kind {
-		case RuleDeptIsolation:
-			a, b := r.DeptIDs[0], r.DeptIDs[1]
-			if s.under(viewer, a) && s.under(target, b) || s.under(viewer, b) && s.under(target, a) {
-				return false
-			}
-		case RuleUserHidden:
-			if !containsID(r.HiddenUserIDs, target.ID) {
-				continue
-			}
-			// 同一人被几条规则隐藏时，要在每条规则的范围内才看得到（最保守）。
-			if !containsID(r.VisibleUserIDs, viewer.ID) && !s.underAny(viewer, r.VisibleDeptIDs) {
-				return false
-			}
+	for i := range s.rules {
+		if s.hides(&s.rules[i], viewer, target) { // 同一人被几条规则隐藏时，要在每条规则的范围内才看得到（最保守）
+			return false
 		}
 	}
 	return true
+}
+
+// hides 报告规则 r 让 viewer 看不到 target。
+func (s *Snapshot) hides(r *Rule, viewer, target *User) bool {
+	switch r.Kind {
+	case RuleDeptIsolation:
+		a, b := r.DeptIDs[0], r.DeptIDs[1]
+		return s.under(viewer, a) && s.under(target, b) || s.under(viewer, b) && s.under(target, a)
+	case RuleUserHidden:
+		return containsID(r.HiddenUserIDs, target.ID) && !containsID(r.VisibleUserIDs, viewer.ID) && !s.underAny(viewer, r.VisibleDeptIDs)
+	}
+	return false
 }
 
 func (s *Snapshot) underAny(u *User, roots []int64) bool {

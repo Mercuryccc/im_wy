@@ -35,7 +35,7 @@ ORDER BY user_id, dept_id;
 
 -- name: ListVisibilityRules :many
 -- scope 可为 NULL（dept_isolation），同上读成空对象。
-SELECT id, kind, subject, COALESCE(scope, JSON_OBJECT()) AS scope, enabled
+SELECT id, kind, subject, COALESCE(scope, JSON_OBJECT()) AS scope, enabled, updated_at
 FROM visibility_rules
 ORDER BY id;
 

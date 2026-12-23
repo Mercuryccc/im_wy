@@ -82,6 +82,7 @@ type Rule struct {
 	// VisibleDeptIDs、VisibleUserIDs 是 user_hidden 能看到他们的范围：部门含下级部门。
 	VisibleDeptIDs []int64
 	VisibleUserIDs []int64
+	UpdatedAt      time.Time
 }
 
 // Data 是某个变更序号时的全部组织数据。
