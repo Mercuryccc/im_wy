@@ -1,17 +1,20 @@
 <script setup lang="ts">
 /**
- * 应用外壳：登录 / 注册 / 主界面三选一。
+ * 应用外壳：登录 / 注册 / 主界面三选一；浏览器打开 /download 时是下载页，不用登录，也不恢复会话。
  * 登录成功或页面刷新后恢复会话 → 启动应用会话（session.start：对账、通讯录、提醒），显示主界面；
  * 退出登录、令牌失效、被踢 → 连接层回到 anonymous，session 自己停下，界面回到登录页。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { im, MOCK_ENABLED } from './client'
 import { clearAvatars } from './im/avatar'
+import { isDesktop } from './desktop/bridge'
 import { start } from './im/session'
+import DownloadPage from './pages/DownloadPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import RegisterPage from './pages/RegisterPage.vue'
 import MainShell from './shell/MainShell.vue'
 
+const downloadPage = !isDesktop() && /^\/download\/?$/.test(location.pathname)
 const view = ref<'main' | 'login' | 'register'>('login')
 const registerPrefill = ref<{ username?: string; password?: string; rejectReason?: string }>({})
 const ssoSystem = ref<string | undefined>(new URLSearchParams(location.search).get('sso') ?? undefined)
@@ -54,6 +57,7 @@ function backToLogin(): void {
 }
 
 onMounted(() => {
+  if (downloadPage) return
   if (signedIn.value) {
     start()
     return
@@ -70,8 +74,12 @@ onMounted(() => {
 </script>
 
 <template>
+  <DownloadPage
+    v-if="downloadPage"
+    :client="im"
+  />
   <RegisterPage
-    v-if="activeView === 'register'"
+    v-else-if="activeView === 'register'"
     :client="im"
     :initial-username="registerPrefill.username"
     :initial-password="registerPrefill.password"
