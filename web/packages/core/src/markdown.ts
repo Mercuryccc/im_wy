@@ -171,7 +171,7 @@ export function parseInline(src: string): MdInline[] {
         continue
       }
       const end = i + 1 + dest[0].length
-      const href = webHref(dest[1]!)
+      const href = webHref(dest[1]!.replace(ESCAPES, '$1'))
       if (open.image) {
         // 图片不显示，照原样写出来
         text = ''
@@ -184,7 +184,7 @@ export function parseInline(src: string): MdInline[] {
         dropFrom(marks, open.at)
         for (const b of brackets) if (!b.image) b.used = true
         out.push({ t: 'a', href, c: inner.length ? unlink(inner) : [{ t: 'text', text: href }] })
-      } else text += src.slice(i, end)
+      } else text += src.slice(i, end).replace(ESCAPES, '$1')
       i = end
     } else if (c === '*' || c === '_') {
       let n = runLength(src, i)

@@ -2,7 +2,7 @@
  * 群设置里的机器人管理（docs/api/http/apps.md「群主和群管理员：群机器人」）。
  * Webhook 地址和签名密钥服务端只存哈希或密文，只在添加、重置、开启签名时返回一次：放在 secret 里，由界面提醒先复制。
  */
-import { computed, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
 import { ApiError } from '@im/core'
 import type { Robot, RobotCredentials, RobotListResponse, RobotUpdateRequest } from '@im/protocol'
 import { im } from '../client'
@@ -33,6 +33,29 @@ export type DraftErrors = Partial<Record<'name' | 'desc' | 'ips', string>>
 export function draftOf(robot?: Robot): RobotDraft {
   if (!robot) return { name: '', desc: '', format: 'native', sign: false, ips: '' }
   return { name: robot.name, desc: robot.desc, format: robot.format, sign: robot.sign_enabled, ips: (robot.ip_allowlist ?? []).join('\n') }
+}
+
+const same = (key: keyof RobotDraft, a: RobotDraft, b: RobotDraft): boolean =>
+  key === 'ips' ? parseIps(a.ips).join() === parseIps(b.ips).join() : key === 'name' || key === 'desc' ? a[key].trim() === b[key].trim() : a[key] === b[key]
+
+const KEYS = ['name', 'desc', 'format', 'sign', 'ips'] as const
+
+/** 本人改过的栏目：和打开表单时的值比，不和后来取到的比。 */
+export function changedKeys(base: RobotDraft, draft: RobotDraft): Array<keyof RobotDraft> {
+  return KEYS.filter((key) => !same(key, base, draft))
+}
+
+/**
+ * 表单开着时机器人被别人改了：本人没动过的栏目换成新值，动过的留着。base 跟着换成新值。
+ * 返回两人改得不一样的栏目，由界面提醒核对。
+ */
+export function rebase(base: RobotDraft, draft: RobotDraft, now: RobotDraft): Array<keyof RobotDraft> {
+  const mine = changedKeys(base, draft)
+  const theirs = changedKeys(base, now)
+  const take = (to: RobotDraft, keys: Array<keyof RobotDraft>) => Object.assign(to, Object.fromEntries(keys.map((key) => [key, now[key]])))
+  take(draft, theirs.filter((key) => !mine.includes(key)))
+  take(base, theirs)
+  return theirs.filter((key) => mine.includes(key) && !same(key, draft, now))
 }
 
 const MAX_IPS = 20
@@ -67,15 +90,20 @@ export interface RobotSecret {
   copied: string[]
 }
 
-export function useRobots(conv: () => number) {
+/** lost：重新取列表时发现自己已经不在群里，或群已经没有了。 */
+export function useRobots(conv: () => number, lost?: () => void) {
   const list = ref<RobotListResponse>()
   const failed = ref(false)
   const busy = ref(false)
   /** 正在等一个只返回一次的地址或密钥。 */
   const awaiting = ref(false)
   const secret = ref<RobotSecret>()
+  /** 启用了签名、但没拿到密钥的机器人：提醒去重置一次。 */
+  const keyless = ref<number>()
   const errors = ref<DraftErrors>({})
   let loads = 0
+  let closed = false
+  if (getCurrentScope()) onScopeDispose(() => (closed = true))
 
   const robots = computed(() => list.value?.items ?? [])
   const blocked = computed(() => blockedText(list.value?.blocked_reason))
@@ -90,8 +118,12 @@ export function useRobots(conv: () => number) {
       if (mine !== loads) return
       list.value = got
       failed.value = false
-    } catch {
-      if (mine === loads) failed.value = true
+    } catch (e) {
+      if (mine !== loads) return
+      failed.value = true
+      if (!list.value?.can_manage || !(e instanceof ApiError) || !['not_member', 'not_found'].includes(e.code)) return
+      list.value = { ...list.value, can_manage: false }
+      lost?.()
     }
   }
 
@@ -103,11 +135,18 @@ export function useRobots(conv: () => number) {
   }
 
   function reveal(title: string, creds: RobotCredentials | undefined): void {
-    if (creds?.webhook_url || creds?.sign_secret) secret.value = { title, url: creds.webhook_url, key: creds.sign_secret, copied: [] }
+    if (!creds?.webhook_url && !creds?.sign_secret) return
+    secret.value = { title, url: creds.webhook_url, key: creds.sign_secret, copied: [] }
+    if (creds.sign_secret) keyless.value = undefined
+    // 等结果时界面已经关掉：没有地方显示了
+    if (closed) toast(`${title}：地址或密钥没有显示出来，要用的话请到群设置里重置一次`, 'warn', 6000)
   }
 
-  /** 一次只做一件；出错时说明原因并重新取列表（可能被别人删了、停用了，或自己不再是管理员）。lost：没收到回应时的说明。 */
-  async function run(work: () => Promise<void>, lost: string): Promise<boolean> {
+  /**
+   * 一次只做一件；出错时说明原因并重新取列表（可能被别人删了、停用了，或自己不再是管理员）。
+   * unsure：结果不确定时的说明——没收到回应，或 5xx（中间的代理超时、服务端正在切换，可能已经生效）。
+   */
+  async function run(work: () => Promise<void>, unsure: string): Promise<boolean> {
     if (busy.value) return false
     busy.value = true
     errors.value = {}
@@ -118,7 +157,7 @@ export function useRobots(conv: () => number) {
     } catch (e) {
       const fields = e instanceof ApiError ? (e.details.fields as Record<string, unknown> | undefined) : undefined
       for (const [key, at, text] of FIELD_ERRORS) if (fields?.[key]) errors.value[at] = text
-      if (!Object.keys(errors.value).length) toast(e instanceof ApiError && e.msg ? e.msg : lost, 'bad', 6000)
+      if (!Object.keys(errors.value).length) toast(e instanceof ApiError && e.status < 500 && e.msg ? e.msg : unsure, 'bad', 6000)
       void load()
       return false
     } finally {
@@ -136,22 +175,24 @@ export function useRobots(conv: () => number) {
     }, '没有收到结果。如果列表里已经有这个机器人，请在它的“设置”里重置一次地址')
   }
 
-  async function update(robot: Robot, d: RobotDraft): Promise<boolean> {
-    const req: RobotUpdateRequest = {}
-    const ips = parseIps(d.ips)
-    if (d.name.trim() !== robot.name) req.name = d.name.trim()
-    if (d.desc.trim() !== robot.desc) req.desc = d.desc.trim()
-    if (d.format !== robot.format) req.format = d.format
-    if (d.sign !== robot.sign_enabled) req.sign_enabled = d.sign
-    if (ips.join() !== (robot.ip_allowlist ?? []).join()) req.ip_allowlist = ips
-    if (!Object.keys(req).length) return true
+  /** base：打开表单时的值，只提交和它不同的栏目，不把别人刚改的盖掉。 */
+  async function update(robot: Robot, base: RobotDraft, d: RobotDraft): Promise<boolean> {
+    const all: Required<RobotUpdateRequest> = { name: d.name.trim(), desc: d.desc.trim(), format: d.format, sign_enabled: d.sign, ip_allowlist: parseIps(d.ips) }
+    const field = { name: 'name', desc: 'desc', format: 'format', sign: 'sign_enabled', ips: 'ip_allowlist' } as const
+    const keys = changedKeys(base, d)
+    if (!keys.length) return true
+    const req = Object.fromEntries(keys.map((key) => [field[key], all[field[key]]])) as RobotUpdateRequest
+    if (req.sign_enabled) keyless.value = robot.id
     return run(async () => {
       awaiting.value = !!req.sign_enabled
       const res = await im.convs.updateRobot(conv(), robot.id, req)
       put(res.robot)
       reveal(`“${res.robot.name}”已启用签名校验`, res.credentials)
-      if (!secret.value) toast('已保存', 'ok')
-    }, '没有收到结果，请看看有没有保存上；如果刚启用签名校验，请重置一次签名密钥')
+      if (secret.value) return
+      // 上一次其实已经启用，只是没收到回应：这一次不会再给密钥
+      if (req.sign_enabled) toast('已保存。签名校验之前已经启用，没有新的密钥，请重置一次签名密钥', 'warn', 6000)
+      else toast('已保存', 'ok')
+    }, `没有收到结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次签名密钥' : ''}`)
   }
 
   function setEnabled(robot: Robot, enabled: boolean): Promise<boolean> {
@@ -180,5 +221,5 @@ export function useRobots(conv: () => number) {
     }, '没有收到结果，请看看列表里还有没有')
   }
 
-  return { list, robots, blocked, full, failed, busy, errors, secret, unsaved, load, add, update, setEnabled, resetUrl, resetKey, remove }
+  return { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, load, add, update, setEnabled, resetUrl, resetKey, remove }
 }

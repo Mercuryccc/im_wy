@@ -22,6 +22,14 @@ async function copy(value: string): Promise<void> {
   } else toast('没有复制成功，请选中后按 Ctrl+C', 'bad')
 }
 
+/** 自己选中按 Ctrl+C：框里显示不全，只选了一段也给完整的。 */
+function onCopy(e: ClipboardEvent, value: string): void {
+  if (!e.clipboardData) return
+  e.preventDefault()
+  e.clipboardData.setData('text/plain', value)
+  emit('copied', value)
+}
+
 function done(): void {
   if (props.unsaved) leaving.value = true
   else emit('done')
@@ -56,7 +64,7 @@ defineExpose({ done })
           :aria-label="s.label"
           :value="s.value"
           @focus="($event.target as HTMLInputElement).select()"
-          @copy="emit('copied', s.value!)"
+          @copy="onCopy($event, s.value!)"
         >
         <button
           type="button"

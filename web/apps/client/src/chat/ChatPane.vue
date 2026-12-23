@@ -110,8 +110,11 @@ import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
 import { appInfo, appSender, refreshApp } from '../im/apps'
 import { openPreview } from '../preview/state'
-import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
+
+/** settingsOpen：群设置抽屉开着，盖住聊天区和右侧栏。抽屉在 MainShell 里，和从会话列表打开的是同一个。 */
+defineProps<{ settingsOpen: boolean }>()
+const emit = defineEmits<{ groupSettings: [convId: number, tab: 'members' | 'robots' | 'settings'] }>()
 
 const conv = activeConversation
 const desktop = isDesktop()
@@ -279,14 +282,11 @@ function pending(label: string): void {
 const infoByDefault = computed(() => tier.value !== 'narrow')
 const showInfo = ref(infoByDefault.value)
 watch(infoByDefault, (on) => (showInfo.value = on))
-const settingsOpen = ref(false)
-const settingsTab = ref<'members' | 'robots' | 'settings'>('members')
 
 watch(
   () => conv.value?.id,
   () => {
     showInfo.value = infoByDefault.value
-    settingsOpen.value = false
   },
 )
 
@@ -312,9 +312,8 @@ function toggleInfo(): void {
   }
 }
 
-function openSettings(tab: 'members' | 'robots' | 'settings' = 'members'): void {
-  settingsTab.value = tab
-  settingsOpen.value = true
+function openSettings(tab: 'members' | 'robots' | 'settings'): void {
+  if (conv.value) emit('groupSettings', conv.value.id, tab)
 }
 
 // ---- 发送 ----
@@ -958,14 +957,6 @@ function openTransferConv(id: number): void {
         />
       </template>
     </GroupInfoPanel>
-
-    <!-- 放在聊天区和信息栏外面：贴着工作区右边，遮罩把两块都盖住（原型 GroupSettings） -->
-    <GroupSettingsDrawer
-      v-if="settingsOpen"
-      :conv-id="conv.id"
-      :initial-tab="settingsTab"
-      @close="settingsOpen = false"
-    />
 
     <SaveDialog
       v-if="saving"
