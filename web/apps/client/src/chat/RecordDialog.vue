@@ -193,8 +193,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 条目少时跟着内容矮下来 */
 .rd {
-  height: min(720px, calc(100% - 48px));
+  max-height: min(720px, calc(100% - 48px));
 }
 .rt {
   min-width: 0;
