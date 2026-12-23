@@ -302,6 +302,12 @@ func (s *MySQLStore) CreateRegistration(ctx context.Context, r Registration) err
 	return err
 }
 
+// LockRegistration 实现 Store。
+func (s *MySQLStore) LockRegistration(ctx context.Context, id int64) (string, error) {
+	status, err := s.q.LockRegistration(ctx, id)
+	return status, notFound(err)
+}
+
 // UpdateRegistration 实现 Store。
 func (s *MySQLStore) UpdateRegistration(ctx context.Context, r Registration) error {
 	p := db.UpdateRegistrationParams{Username: r.Username, DisplayName: r.Name, Phone: r.Phone, DeptID: r.DeptID,

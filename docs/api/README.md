@@ -289,3 +289,4 @@
 | 管理后台与审计 · 管理后台接口（部门树和新建部门） | http/admin.md | `depts` 的查看和新建有了真实实现。写明部门名称、编号不区分大小写比较，编号超过 32 字返回 `code` 为 `too_long`；接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（修改和移动部门） | http/admin.md、http/spaces.md | `PATCH depts/{dept_id}` 有了真实实现；部门改名、移动后给成员推相关部门空间的 `space_updated`。接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（部门排序、部门管理员和删除部门） | http/admin.md | `depts/sort`、`DELETE depts/{dept_id}`、`depts/{dept_id}/admins` 有了真实实现；删除部门时一并删除空的部门空间。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（注册审核） | http/admin.md | `registrations` 的列表、通过和退回有了真实实现；通过的错误里补写 `conflict`（手机号已被使用、申请的部门已删除）。申请人修改申请和管理员审核互斥，刚通过的申请再修改返回 `already_approved`。字段和协议结构没有改 |

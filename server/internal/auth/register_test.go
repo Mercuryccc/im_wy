@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -204,4 +205,36 @@ func TestRegisterUpdate(t *testing.T) {
 		wantErr(t, update("IT0095", "Newreg99", app), http.StatusConflict, protocol.CodeAuthAlreadyApproved)
 		wantStatus(t, e.loginRec("IT0095", "Newreg99", "web"), http.StatusOK)
 	})
+}
+
+// 申请人修改时管理员正好通过：修改要等审核的事务结束，然后告诉他已通过，不把申请改回审核中。
+func TestRegisterUpdateWhileApproving(t *testing.T) {
+	e := newMySQLEnv(t)
+	wantStatus(t, e.register(application("IT0090")), http.StatusCreated)
+	tx, err := e.svc.store.(*MySQLStore).db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("UPDATE registrations SET status = 'approved'"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.RegisterUpdate(context.Background(), protocol.AuthRegisterUpdateRequest{Username: "IT0090", Password: "Regpass88",
+			Application: application("IT0090")}, "192.0.2.7")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("没有等审核结束：%v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var ae *Error
+	if err := <-done; !errors.As(err, &ae) || ae.Body.Code != protocol.CodeAuthAlreadyApproved {
+		t.Errorf("err = %v", err)
+	}
 }

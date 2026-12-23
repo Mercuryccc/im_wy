@@ -113,3 +113,7 @@ UPDATE registrations
 SET username = ?, display_name = ?, phone = ?, dept_id = ?, title = ?, note = ?, password_hash = ?, status = ?,
     platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?
 WHERE id = ?;
+
+-- name: LockRegistration :one
+-- 锁住申请到事务结束，修改和审核不会同时进行。
+SELECT status FROM registrations WHERE id = ? FOR UPDATE;

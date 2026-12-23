@@ -211,6 +211,8 @@ type Querier interface {
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
 	// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
 	ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) ([]ListP2PDevicesRow, error)
+	// 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
+	ListRegistrations(ctx context.Context, arg ListRegistrationsParams) ([]ListRegistrationsRow, error)
 	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
 	// 本人的收藏表情，按排好的顺序。
 	ListStickers(ctx context.Context, userID int64) ([]ListStickersRow, error)
@@ -237,6 +239,8 @@ type Querier interface {
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockPreview(ctx context.Context, id []byte) (sql.NullString, error)
+	// 锁住申请到事务结束，修改和审核不会同时进行。
+	LockRegistration(ctx context.Context, id int64) (string, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里读出并锁住一组设置，同时保存的两次修改因此依次进行，日志里的旧值才准。
 	LockSetting(ctx context.Context, name string) (json.RawMessage, error)
@@ -352,6 +356,7 @@ type Querier interface {
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
 	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error
+	ReviewRegistration(ctx context.Context, arg ReviewRegistrationParams) error
 	// 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
 	RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsParams) (int64, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error

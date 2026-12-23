@@ -45,6 +45,8 @@ type Store interface {
 	RegistrationByUsername(ctx context.Context, username string) (Registration, error)
 	// CreateRegistration 新建申请；工号已有申请时返回 ErrDuplicate。
 	CreateRegistration(ctx context.Context, r Registration) error
+	// LockRegistration 在事务里锁住申请，返回它现在的状态：审核和申请人的修改不会同时进行。
+	LockRegistration(ctx context.Context, id int64) (status string, err error)
 	// UpdateRegistration 按 r.ID 整体改写申请；改后的工号已有申请时返回 ErrDuplicate。
 	UpdateRegistration(ctx context.Context, r Registration) error
 }
