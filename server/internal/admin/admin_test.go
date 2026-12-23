@@ -55,6 +55,8 @@ type env struct {
 	audits  []auth.AuditEntry
 	orgN    int // 收到几次 org_changed
 	kv      map[string]bool
+	online  []gateway.Identity // 在线的终端
+	frames  []string           // 直接推给终端的帧和断开：“终端 内容”
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
@@ -76,6 +78,24 @@ func (e *env) RemoveDept(context.Context, *db.Queries, int64) (int, error) { ret
 
 func (e *env) Push([]int64, string, any, *gateway.Conn) int        { return 0 }
 func (e *env) PushWatchers(int64, string, func(int64) (any, bool)) {}
+
+func (e *env) Online(id string) bool {
+	return slices.ContainsFunc(e.online, func(d gateway.Identity) bool { return d.DeviceID == id })
+}
+func (e *env) OnlineDevices() []gateway.Identity { return e.online }
+
+func (e *env) PushDevices(ids []string, t string, d any) {
+	raw, _ := json.Marshal(d)
+	e.frames = append(e.frames, fmt.Sprint(ids, t, string(raw)))
+}
+
+func (e *env) Close(id string, code int, reason string) {
+	e.frames = append(e.frames, fmt.Sprint(id, " ", code, " ", reason))
+}
+
+func (e *env) Outdated(platform, version string) bool {
+	return platform == "windows" && version == "1.0.3"
+}
 
 type kicker struct{ e *env }
 
@@ -124,7 +144,7 @@ func newEnv(t *testing.T) *env {
 	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Notifier: kicker{e},
 		Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
 	e.im = im.New(im.Config{Store: im.NewStore(e.conn), Directory: im.OrgDirectory{Org: e.org}, Pusher: e, Now: now})
-	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, KV: e, Auditor: e, Now: now})
+	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Gateway: e, Versions: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, KV: e, Auditor: e, Now: now})
 	gin.SetMode(gin.TestMode)
 	e.h = NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)

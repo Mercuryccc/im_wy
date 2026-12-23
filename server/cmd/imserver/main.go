@@ -235,7 +235,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		caH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
-		adminCfg := admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
+		adminCfg := admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Gateway: gw, Versions: rel, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
 			Settings: params, KV: kvc}
 		if index != nil {
 			adminCfg.People = index

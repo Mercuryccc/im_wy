@@ -106,20 +106,21 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const getDevice = `-- name: GetDevice :one
-SELECT id, user_id, platform, name, client_version, ip, wipe_pending, last_seen_at
+SELECT id, user_id, platform, name, client_version, ip, wipe_pending, wipe_delivered_at, last_seen_at
 FROM devices
 WHERE id = ?
 `
 
 type GetDeviceRow struct {
-	ID            string
-	UserID        int64
-	Platform      string
-	Name          string
-	ClientVersion string
-	Ip            string
-	WipePending   bool
-	LastSeenAt    sql.NullTime
+	ID              string
+	UserID          int64
+	Platform        string
+	Name            string
+	ClientVersion   string
+	Ip              string
+	WipePending     bool
+	WipeDeliveredAt sql.NullTime
+	LastSeenAt      sql.NullTime
 }
 
 func (q *Queries) GetDevice(ctx context.Context, id string) (GetDeviceRow, error) {
@@ -133,6 +134,7 @@ func (q *Queries) GetDevice(ctx context.Context, id string) (GetDeviceRow, error
 		&i.ClientVersion,
 		&i.Ip,
 		&i.WipePending,
+		&i.WipeDeliveredAt,
 		&i.LastSeenAt,
 	)
 	return i, err

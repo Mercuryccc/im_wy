@@ -292,6 +292,67 @@ func (q *Queries) InsertVisibilityRule(ctx context.Context, arg InsertVisibility
 	return result.LastInsertId()
 }
 
+const listAdminDevices = `-- name: ListAdminDevices :many
+SELECT d.id, d.user_id, d.platform, d.name, d.client_version, d.ip, d.wipe_pending, d.wipe_delivered_at, d.last_seen_at, s.created_at AS logged_in_at
+FROM sessions s
+JOIN devices d ON d.id = s.device_id
+WHERE s.revoked_at IS NULL AND s.expires_at > ? AND NOT d.wipe_pending
+UNION ALL
+SELECT d.id, d.user_id, d.platform, d.name, d.client_version, d.ip, d.wipe_pending, d.wipe_delivered_at, d.last_seen_at, s.created_at AS logged_in_at
+FROM devices d
+JOIN sessions s ON s.device_id = d.id
+WHERE d.wipe_pending
+ORDER BY logged_in_at DESC, id
+`
+
+type ListAdminDevicesRow struct {
+	ID              string
+	UserID          int64
+	Platform        string
+	Name            string
+	ClientVersion   string
+	Ip              string
+	WipePending     bool
+	WipeDeliveredAt sql.NullTime
+	LastSeenAt      sql.NullTime
+	LoggedInAt      time.Time
+}
+
+// 登录状态有效的终端，和下达过远程擦除的终端（不管现在有没有登录）；同一终端可能有几行，按登录时间从新到旧。
+func (q *Queries) ListAdminDevices(ctx context.Context, expiresAt time.Time) ([]ListAdminDevicesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAdminDevices, expiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdminDevicesRow
+	for rows.Next() {
+		var i ListAdminDevicesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Platform,
+			&i.Name,
+			&i.ClientVersion,
+			&i.Ip,
+			&i.WipePending,
+			&i.WipeDeliveredAt,
+			&i.LastSeenAt,
+			&i.LoggedInAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAdminUsers = `-- name: ListAdminUsers :many
 SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
        locked_at, failed_ip, disabled_reason, disabled_at, source, last_login_at, created_at
@@ -566,6 +627,20 @@ func (q *Queries) SetDepartmentSort(ctx context.Context, arg SetDepartmentSortPa
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const setDeviceWipe = `-- name: SetDeviceWipe :exec
+UPDATE devices SET wipe_pending = TRUE, wipe_delivered_at = NULL, updated_at = ? WHERE id = ?
+`
+
+type SetDeviceWipeParams struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error {
+	_, err := q.db.ExecContext(ctx, setDeviceWipe, arg.UpdatedAt, arg.ID)
 	return err
 }
 
