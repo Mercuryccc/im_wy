@@ -94,6 +94,7 @@ type Querier interface {
 	GetSpace(ctx context.Context, id int64) (Space, error)
 	// 文件库的目录项（server/internal/space）。
 	GetSpaceEntry(ctx context.Context, arg GetSpaceEntryParams) (SpaceEntry, error)
+	GetSpaceVersion(ctx context.Context, arg GetSpaceVersionParams) (GetSpaceVersionRow, error)
 	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
@@ -261,6 +262,7 @@ type Querier interface {
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)
+	SpaceVersions(ctx context.Context, entryID int64) ([]SpaceVersionsRow, error)
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)

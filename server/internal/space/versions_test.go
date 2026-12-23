@@ -176,3 +176,50 @@ func TestTrimVersions(t *testing.T) {
 		t.Errorf("版本 = %d，%s，已用 %d", last.Version, where, e.used(t, sp))
 	}
 }
+
+func TestVersions(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, wang, dept3)
+	first, _ := e.add(t, wang, sp, 0, e.upload(t, wang, sp, "初稿.txt", "one"), "方案.txt", 201)
+	e.now = t0.Add(time.Hour)
+	e.add(t, li, sp, 0, e.upload(t, li, sp, "方案.txt", "two two"), "", 200)
+	e.call(t, li, "PATCH", fmt.Sprintf("/%d/entries/%d", sp, first.ID), `{"name": "定稿.txt"}`, 200, nil)
+	path := fmt.Sprintf("/%d/entries/%d/versions", sp, first.ID)
+
+	var out protocol.SpaceEntry
+	e.call(t, zhang, "POST", path+"/1/restore", "", 200, &out)
+	if out.Version != 3 || out.File.Size != 3 || out.Name != "定稿.txt" || out.File.Name != "定稿.txt" || out.UpdatedBy.ID != zhang || e.used(t, sp) != 13 {
+		t.Errorf("恢复后 = %+v %+v，已用 %d", out, out.File, e.used(t, sp))
+	}
+	var list protocol.SpaceVersionsResponse
+	e.call(t, wang, "GET", path, "", 200, &list)
+	var got []string
+	for _, v := range list.Items {
+		got = append(got, fmt.Sprint(v.Version, v.File.Name, v.File.Size, v.CreatedBy.DisplayName, v.RestoredFrom, v.Current, v.CreatedAt.Hour()))
+	}
+	want := []string{"3定稿.txt3张伟1 true 2", "2定稿.txt7李娜0 false 2", "1方案.txt3王强0 false 1"}
+	if fmt.Sprint(got) != fmt.Sprint(want) || list.Items[0].File.ID != out.File.ID {
+		t.Errorf("历史版本 = %v，应为 %v", got, want)
+	}
+	if r := e.readers(t, list.Items[2].File.ID); !slices.Equal(r, []int64{wang, zhang, wu, li, zhao}) {
+		t.Errorf("能读旧版本的人 = %v", r)
+	}
+	if last := e.audits[len(e.audits)-1]; last.Action != "space.restore_version" || last.Detail["from_version"] != int32(1) || last.Detail["version"] != int32(3) {
+		t.Errorf("操作日志 = %+v", last)
+	}
+
+	wantCode(t, e.call(t, wang, "POST", path+"/3/restore", "", 409, nil), protocol.CodeConflict)
+	for _, v := range []string{"4", "0", "x"} {
+		wantCode(t, e.call(t, wang, "POST", path+"/"+v+"/restore", "", 404, nil), protocol.CodeNotFound)
+	}
+	e.exec(t, "UPDATE spaces SET quota_bytes = 14")
+	wantCode(t, e.call(t, wang, "POST", path+"/1/restore", "", 409, nil), protocol.CodeSpaceQuotaExceeded)
+	e.exec(t, "INSERT INTO space_acl (space_id, user_id, perm, created_at) VALUES (?, ?, 'readonly', ?)", sp, wu, t0)
+	e.call(t, wu, "GET", path, "", 200, nil)
+	wantCode(t, e.call(t, wu, "POST", path+"/1/restore", "", 403, nil), protocol.CodeSpaceReadOnly)
+	wantCode(t, e.call(t, qian, "GET", path, "", 404, nil), protocol.CodeNotFound)
+	wantCode(t, e.call(t, qian, "POST", path+"/1/restore", "", 404, nil), protocol.CodeNotFound)
+	dir := e.mkdir(t, wang, sp, 0, "目录")
+	wantCode(t, e.call(t, wang, "GET", fmt.Sprintf("/%d/entries/%d/versions", sp, dir), "", 400, nil), protocol.CodeInvalidRequest)
+	wantCode(t, e.call(t, wang, "POST", fmt.Sprintf("/%d/entries/%d/versions/1/restore", sp, dir), "", 404, nil), protocol.CodeNotFound)
+}

@@ -25,3 +25,13 @@ UPDATE spaces SET used_bytes = used_bytes + ? WHERE id = ?;
 -- name: DeleteSpaceFiles :exec
 -- 删除文件库的文件记录；没有别的记录引用的 blob 由保留期清理回收。
 DELETE FROM files WHERE id IN (sqlc.slice(ids)) AND purpose = 'space';
+
+-- name: SpaceVersions :many
+SELECT v.version, v.file_id, v.size, v.created_by, v.created_at, v.restored_from, f.name, f.mime
+FROM space_file_versions v
+JOIN files f ON f.id = v.file_id
+WHERE v.entry_id = ?
+ORDER BY v.version DESC;
+
+-- name: GetSpaceVersion :one
+SELECT file_id, size FROM space_file_versions WHERE entry_id = ? AND version = ?;
