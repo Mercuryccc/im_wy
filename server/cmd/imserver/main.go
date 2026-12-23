@@ -165,7 +165,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return p.UserID, p.DeviceID
 		})
 		fileH.SetLimiter(rl)
-		searchH := search.NewHandler(search.NewService(index, imStore, slog.Default()), authH.RequireLogin(false),
+		searchH := search.NewHandler(search.NewService(db, index, imStore, slog.Default()), authH.RequireLogin(false),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, nil)

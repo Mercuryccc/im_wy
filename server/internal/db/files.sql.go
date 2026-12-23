@@ -737,6 +737,80 @@ func (q *Queries) RenameUpload(ctx context.Context, arg RenameUploadParams) erro
 	return err
 }
 
+const searchableFiles = `-- name: SearchableFiles :many
+SELECT f.id, f.name, f.mime, b.size, m.id AS msg_id, m.conv_id, m.seq, m.sender_kind, m.sender_id, m.created_at
+FROM files f
+JOIN blobs b ON b.id = f.blob_id
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
+JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ?
+WHERE f.id IN (/*SLICE:ids*/?) AND f.purpose = 'chat' AND m.kind IN ('image', 'file')
+  AND cm.status = 'active' AND m.seq > cm.joined_seq AND m.recalled_at IS NULL
+`
+
+type SearchableFilesParams struct {
+	UserID int64
+	Ids    []int64
+}
+
+type SearchableFilesRow struct {
+	ID         int64
+	Name       string
+	Mime       string
+	Size       int64
+	MsgID      []byte
+	ConvID     int64
+	Seq        int64
+	SenderKind string
+	SenderID   int64
+	CreatedAt  time.Time
+}
+
+// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。
+func (q *Queries) SearchableFiles(ctx context.Context, arg SearchableFilesParams) ([]SearchableFilesRow, error) {
+	query := searchableFiles
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.UserID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchableFilesRow
+	for rows.Next() {
+		var i SearchableFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+			&i.MsgID,
+			&i.ConvID,
+			&i.Seq,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setText = `-- name: SetText :exec
 UPDATE blobs SET text_status = ?, text_blob_id = ? WHERE id = ?
 `

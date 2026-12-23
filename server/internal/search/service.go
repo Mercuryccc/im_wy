@@ -2,30 +2,37 @@ package search
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 
+	"im/server/internal/db"
 	"im/server/internal/es"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
 )
 
+const bodySnippets = 2 // 文件正文最多几个片段
+
 // Service 是搜索接口的业务逻辑（docs/api/http/search.md）。权限以 MySQL 为准：查询时带上本人所在的会话，
 // 结果返回前再复核一遍，所以索引晚了或错了也不会越权。
 type Service struct {
+	q     *db.Queries
 	x     *Index // nil 表示没有设置 Elasticsearch
 	store *im.Store
 	log   *slog.Logger
 }
 
 // NewService 返回 Service；x 为 nil 时搜索一律按服务不可用处理。
-func NewService(x *Index, store *im.Store, log *slog.Logger) *Service {
+func NewService(conn *sql.DB, x *Index, store *im.Store, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{x: x, store: store, log: log}
+	return &Service{q: db.New(conn), x: x, store: store, log: log}
 }
 
 // Error 是业务错误：HTTP 状态和错误体。
@@ -52,8 +59,9 @@ func (s *Service) query(ctx context.Context, r request, suggest ...string) (page
 		p, err = s.x.search(ctx, r)
 	}
 	switch {
-	case errors.Is(err, errTooBroad):
-		return p, fail(http.StatusUnprocessableEntity, protocol.CodeSearchTooBroad, "结果过多，请缩小范围", map[string]any{"suggest": suggest})
+	case errors.Is(err, errTooBroad), errors.Is(err, errNoReply):
+		return p, fmt.Errorf("%w：%w", fail(http.StatusUnprocessableEntity, protocol.CodeSearchTooBroad, "结果过多，请缩小范围",
+			map[string]any{"suggest": suggest}), err)
 	case errors.Is(err, errBadCursor):
 		return p, invalidFields(map[string]string{"cursor": "invalid"})
 	case errors.Is(err, es.ErrUnavailable):
@@ -114,7 +122,7 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 	r := request{condition: c, family: messages, timeField: "created_at", tieField: "id", must: []obj{matchText(c.q, "text")},
 		filter: []obj{{"term": obj{"recalled": false}}, convFilter(scope)}, scope: []int64{convID, senderID}}
 	if senderID != 0 {
-		r.filter = append(r.filter, obj{"term": obj{"sender_kind": protocol.SenderUser}}, obj{"term": obj{"sender_id": senderID}})
+		r.filter = append(r.filter, senderFilter(senderID)...)
 	} else {
 		suggest = append([]string{"sender_id"}, suggest...)
 	}
@@ -124,7 +132,23 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 	one := obj{"fragment_size": snippetLen, "number_of_fragments": 1}
 	r.highlight = obj{"text": one, "text.ngram": one}
 
+	cur, err := decodeCursor(c.cursor, r.digest())
+	if err != nil {
+		return nil, invalidFields(map[string]string{"cursor": "invalid"})
+	}
+	if convID != 0 && cur.Seq != 0 { // 上一页是 MySQL 给的，后面的页也从 MySQL 取，才接得上
+		return s.scan(ctx, convID, scope[convID], senderID, cur.Seq, c, r.digest())
+	}
 	p, err := s.query(ctx, r, suggest...)
+	if convID != 0 && (errors.Is(err, es.ErrUnavailable) || errors.Is(err, errNoReply)) {
+		before, ok, rerr := s.resume(ctx, convID, c, cur)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if ok {
+			return s.scan(ctx, convID, scope[convID], senderID, before, c, r.digest())
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -154,4 +178,69 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 		resp.Items = append(resp.Items, item)
 	}
 	return resp, nil
+}
+
+// Files 搜本人能看到的聊天文件：文件名或正文里有关键词；多个词可以分别出现在文件名和正文里。没有 MySQL 退路。
+func (s *Service) Files(ctx context.Context, userID, convID, senderID int64, c condition) (*protocol.SearchFilesResponse, error) {
+	resp := &protocol.SearchFilesResponse{Items: []protocol.SearchFileHit{}}
+	scope, err := s.scope(ctx, userID, convID)
+	if err != nil || len(scope) == 0 {
+		return resp, err
+	}
+	r := request{condition: c, family: files, timeField: "at", tieField: "file_id", scope: []int64{convID, senderID},
+		filter: []obj{{"term": obj{"scope": protocol.SearchFileScopeChat}}, {"term": obj{"recalled": false}}, convFilter(scope)}}
+	for _, w := range strings.Fields(c.q) {
+		r.must = append(r.must, matchText(w, "name", "text"))
+	}
+	suggest := []string{"time"}
+	if senderID != 0 {
+		r.filter = append(r.filter, senderFilter(senderID)...)
+	} else {
+		suggest = append([]string{"sender_id"}, suggest...)
+	}
+	if convID == 0 {
+		suggest = append([]string{"conv_id"}, suggest...)
+	}
+	whole, body := obj{"number_of_fragments": 0}, obj{"fragment_size": snippetLen, "number_of_fragments": bodySnippets}
+	r.highlight = obj{"name": whole, "name.ngram": whole, "text": body, "text.ngram": body}
+
+	p, err := s.query(ctx, r, suggest...)
+	if err != nil {
+		return nil, err
+	}
+	resp.NextCursor, resp.Total, resp.TotalCapped = p.next, p.total, p.more
+	if len(p.hits) == 0 {
+		return resp, nil
+	}
+	ids := make([]int64, len(p.hits))
+	for i, h := range p.hits {
+		ids[i], _ = strconv.ParseInt(h.ID, 10, 64) // 不是数字的查不到，下面会略过
+	}
+	rows, err := s.q.SearchableFiles(ctx, db.SearchableFilesParams{UserID: userID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[int64]db.SearchableFilesRow, len(rows))
+	for _, f := range rows {
+		found[f.ID] = f
+	}
+	for i, h := range p.hits {
+		f, ok := found[ids[i]]
+		if !ok {
+			continue
+		}
+		at := f.CreatedAt.UTC()
+		item := protocol.SearchFileHit{File: protocol.FileRef{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime}, NameHighlight: clean(f.Name),
+			ContentHighlights: h.fragments("text", c.q), ConvID: f.ConvID, MsgID: msgID(f.MsgID), Seq: f.Seq, SenderKind: f.SenderKind,
+			SenderID: f.SenderID, SentAt: &at}
+		if fs := h.fragments("name", c.q); len(fs) > 0 {
+			item.NameHighlight = fs[0]
+		}
+		resp.Items = append(resp.Items, item)
+	}
+	return resp, nil
+}
+
+func senderFilter(userID int64) []obj {
+	return []obj{{"term": obj{"sender_kind": protocol.SenderUser}}, {"term": obj{"sender_id": userID}}}
 }

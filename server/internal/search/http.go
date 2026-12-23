@@ -47,6 +47,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	byUser := func(c *gin.Context) string { return strconv.FormatInt(h.userID(c), 10) }
 	g := r.Group("/api/v1/search", h.requireLogin, h.rl.By(rate, byUser))
 	g.GET("/messages", h.messages)
+	g.GET("/files", h.files)
 }
 
 func (h *Handler) messages(c *gin.Context) {
@@ -57,6 +58,47 @@ func (h *Handler) messages(c *gin.Context) {
 		return
 	}
 	resp, err := h.svc.Messages(c.Request.Context(), h.userID(c), conv, sender, cond)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) files(c *gin.Context) {
+	p := params{c: c, bad: map[string]string{}}
+	conv, sender, space, cond := p.id("conv_id"), p.id("sender_id"), p.id("space_id"), p.condition()
+	only := func(name string) { // 只能和另一种 scope 一起用的参数
+		if c.Query(name) != "" {
+			p.bad[name] = "not_allowed"
+		}
+	}
+	scope := c.Query("scope")
+	switch scope {
+	case protocol.SearchFileScopeChat:
+		only("space_id")
+	case protocol.SearchFileScopeSpace:
+		only("conv_id")
+		only("sender_id")
+	case "":
+		p.bad["scope"] = "required"
+	default:
+		p.bad["scope"] = "invalid"
+	}
+	if len(p.bad) > 0 {
+		h.fail(c, invalidFields(p.bad))
+		return
+	}
+	var resp *protocol.SearchFilesResponse
+	var err error
+	switch {
+	case scope == protocol.SearchFileScopeChat:
+		resp, err = h.svc.Files(c.Request.Context(), h.userID(c), conv, sender, cond)
+	case space != 0: // 文件库还没有，「公告与文件库 · 公告、文件库与 Office 预览」接上：现在没有任何空间
+		err = fail(http.StatusNotFound, protocol.CodeNotFound, "空间不存在", nil)
+	default:
+		resp = &protocol.SearchFilesResponse{Items: []protocol.SearchFileHit{}}
+	}
 	if err != nil {
 		h.fail(c, err)
 		return

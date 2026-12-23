@@ -20,7 +20,7 @@ import (
 
 // 参数校验在查数据库之前。
 func TestParams(t *testing.T) {
-	h := NewHandler(NewService(nil, nil, nil), func(c *gin.Context) {}, func(*gin.Context) int64 { return 1 })
+	h := NewHandler(NewService(nil, nil, nil, nil), func(c *gin.Context) {}, func(*gin.Context) int64 { return 1 })
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	h.Register(r)
@@ -61,7 +61,7 @@ func get(h http.Handler, path string) (int, []byte) {
 
 func (e *env) search(t *testing.T, user int64, params string) (*protocol.SearchMessagesResponse, string) {
 	t.Helper()
-	h := NewHandler(NewService(e.x, e.store, nil), func(*gin.Context) {}, func(*gin.Context) int64 { return user })
+	h := NewHandler(NewService(e.conn, e.x, e.store, nil), func(*gin.Context) {}, func(*gin.Context) int64 { return user })
 	r := gin.New()
 	h.Register(r)
 	code, body := get(r, "/api/v1/search/messages?"+params)

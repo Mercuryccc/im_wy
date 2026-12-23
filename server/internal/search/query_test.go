@@ -15,11 +15,11 @@ import (
 func TestCursor(t *testing.T) {
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	base := request{condition: condition{q: "评审", sort: "time", limit: 50}, family: messages, scope: []int64{1, 0}}
-	c := encodeCursor(base.digest(), []json.RawMessage{json.RawMessage("1736563332345"), json.RawMessage(`"0193"`)})
+	c := cursor{Digest: base.digest(), After: []json.RawMessage{json.RawMessage("1736563332345"), json.RawMessage(`"0193"`)}}.encode()
 	same := base
 	same.limit, same.cursor = 10, c
-	if after, err := decodeCursor(c, same.digest()); err != nil || len(after) != 2 || string(after[0]) != "1736563332345" {
-		t.Errorf("游标 = %s，%v", after, err)
+	if cur, err := decodeCursor(c, same.digest()); err != nil || len(cur.After) != 2 || string(cur.After[0]) != "1736563332345" {
+		t.Errorf("游标 = %+v，%v", cur, err)
 	}
 	for name, change := range map[string]func(*request){
 		"关键词": func(r *request) { r.q = "复核" }, "时间": func(r *request) { r.from = &now }, "排序": func(r *request) { r.sort = "relevance" },
@@ -49,7 +49,7 @@ func TestSearchFailures(t *testing.T) {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status); _, _ = w.Write([]byte(body)) }
 	}
 	withCursor := r
-	withCursor.cursor = encodeCursor(r.digest(), []json.RawMessage{json.RawMessage(`"x"`)})
+	withCursor.cursor = cursor{Digest: r.digest(), After: []json.RawMessage{json.RawMessage(`"x"`)}}.encode()
 	for _, c := range []struct {
 		name  string
 		req   request
@@ -75,7 +75,7 @@ func TestSearchFailures(t *testing.T) {
 	if err != nil || len(p.hits) != 1 || p.next == "" || !p.more {
 		t.Errorf("一页 = %+v，%v", p, err)
 	}
-	if after, err := decodeCursor(p.next, r.digest()); err != nil || string(after[0]) != "5" {
-		t.Errorf("下一页从 %s 开始，%v；应从这一页最后一条之后", after, err)
+	if cur, err := decodeCursor(p.next, r.digest()); err != nil || len(cur.After) != 2 || string(cur.After[0]) != "5" {
+		t.Errorf("下一页从 %+v 开始，%v；应从这一页最后一条之后", cur, err)
 	}
 }
