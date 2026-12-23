@@ -72,11 +72,18 @@ func people(ctx context.Context, q *db.Queries, snap *org.Snapshot, userID int64
 
 func (p *person) builtin() bool  { return p.Source == protocol.AdminSourceBuiltin }
 func (p *person) disabled() bool { return p.Status != "active" }
+func (p *person) locked(now time.Time) bool {
+	return p.LockedUntil.Valid && now.Before(p.LockedUntil.Time)
+}
 func (p *person) sysadmin() bool { return hasRole(p.roles, protocol.AuthRoleSysadmin) }
 
 // label 是操作日志里的中文说明。
 func (p *person) label() string  { return userLabel(p.DisplayName, p.Username) }
 func (p *person) target() string { return userTarget(p.ID) }
+
+func (p *person) ref() protocol.UserRef {
+	return protocol.UserRef{ID: p.ID, DisplayName: p.DisplayName}
+}
 
 func userTarget(id int64) string { return "user:" + strconv.FormatInt(id, 10) }
 
@@ -99,7 +106,7 @@ func (p *person) state(now time.Time) string {
 	switch {
 	case p.disabled():
 		return protocol.AdminUserStateDisabled
-	case p.LockedUntil.Valid && now.Before(p.LockedUntil.Time):
+	case p.locked(now):
 		return protocol.AdminUserStateLocked
 	case !p.LastLoginAt.Valid:
 		return protocol.AdminUserStateNotActivated

@@ -284,3 +284,4 @@
 | 管理后台与审计 · 管理后台接口（修改人员） | http/admin.md | `PATCH users/{user_id}` 有了真实实现：部门管理员按管理范围逐个字段检查，离开所管部门时撤销部门管理员角色。接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（后台强制下线的服务） | http/auth.md | 新增迁移 000043（users 的 `locked_at`、`failed_ip`）；账号模块提供在后台事务里吊销登录和设备证书的函数。接口、字段和协议结构都没有改 |
 | 管理后台与审计 · 管理后台接口（禁用和恢复账号） | http/admin.md、http/spaces.md | `users/{user_id}/disable`、`enable` 有了真实实现：吊销令牌和设备证书，撤销管理角色，转让群主，删除文件夹共享；所属部门变化时推 `space_updated`。接口、字段和协议结构都没有改 |
+| 管理后台与审计 · 管理后台接口（重置密码、解锁、批量操作和人员检索） | http/admin.md | `users/{user_id}/reset-password`、`unlock`、`users/batch`、`locked-users`、`user-search` 有了真实实现；人员检索用 Elasticsearch 的人员索引。接口、字段和协议结构都没有改 |

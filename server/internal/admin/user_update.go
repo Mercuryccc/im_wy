@@ -39,7 +39,7 @@ func (s *Service) UpdateUser(ctx context.Context, a *Actor, userID int64, req pr
 		if err := x.mayUpdate(p, next, given); err != nil {
 			return err
 		}
-		return x.saveUser(ctx, p, next)
+		return x.saveUser(ctx, p, next, "修改 "+next.label()+" 的资料")
 	})
 	if err != nil {
 		return nil, err
@@ -135,8 +135,8 @@ func (a *Actor) mayMove(before, after []protocol.OrgMembership) bool {
 	return true
 }
 
-// saveUser 检查重复并写入 p → next 的变化，记一条日志。
-func (x *change) saveUser(ctx context.Context, p, next *person) error {
+// saveUser 检查重复并写入 p → next 的变化，记一条说明为 summary 的日志。
+func (x *change) saveUser(ctx context.Context, p, next *person, summary string) error {
 	all, err := people(ctx, x.q, x.a.snap, 0)
 	if err != nil {
 		return err
@@ -190,7 +190,7 @@ func (x *change) saveUser(ctx context.Context, p, next *person) error {
 			detail["revoked_roles"] = revoked
 		}
 	}
-	x.log(entry{action: "admin.user.update", target: p.target(), label: next.label(), summary: "修改 " + next.label() + " 的资料", detail: detail})
+	x.log(entry{action: "admin.user.update", target: p.target(), label: next.label(), summary: summary, detail: detail})
 	return nil
 }
 
