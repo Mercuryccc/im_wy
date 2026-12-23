@@ -11,6 +11,7 @@ import (
 
 	"im/server/internal/db"
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
 const remindEvery = time.Hour // 同一条公告 1 小时内只能提醒一次
@@ -28,11 +29,11 @@ func lockOwn(ctx context.Context, q *db.Queries, userID, id int64) (db.Announcem
 }
 
 // Remind 提醒此刻未读的人（notices.md「POST /api/v1/notices/{notice_id}/remind」），由“公告助手”发卡片。
-// 没有未读的人时不算提醒过；“公告助手”没接上时返回 unavailable，什么都不记。
+// 没有未读的人时不算提醒过。
 func (s *Service) Remind(ctx context.Context, a Actor, id int64) (*protocol.NoticeRemindResponse, error) {
 	resp := &protocol.NoticeRemindResponse{RemindedAt: s.now()}
 	var title string
-	err := s.inTx(ctx, func(tx *sql.Tx, q *db.Queries) error {
+	err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		n, err := lockOwn(ctx, q, a.UserID, id)
 		if err != nil {
 			return err
@@ -46,10 +47,7 @@ func (s *Service) Remind(ctx context.Context, a Actor, id int64) (*protocol.Noti
 		if err != nil || len(users) == 0 {
 			return err
 		}
-		if s.assistant == nil {
-			return fail(http.StatusServiceUnavailable, protocol.CodeUnavailable, "“公告助手”还没有开通，暂时不能提醒", nil)
-		}
-		if err := s.assistant.Remind(ctx, tx, id, users); err != nil {
+		if err := enqueueCards(ctx, q, a.Server, id, users, true, resp.RemindedAt); err != nil {
 			return err
 		}
 		resp.RemindedCount = len(users)
@@ -65,7 +63,7 @@ func (s *Service) Remind(ctx context.Context, a Actor, id int64) (*protocol.Noti
 }
 
 // Recall 撤回公告（notices.md「POST /api/v1/notices/{notice_id}/recall」），没有时限。提交后接收人在列表、详情里都看不到，
-// 附件也不能再下载；已读记录保留，统计停在撤回时刻。
+// 附件也不能再下载；已读记录保留，统计停在撤回时刻。“公告助手”发过的卡片由 im-worker 一并撤回。
 func (s *Service) Recall(ctx context.Context, a Actor, id int64) (*protocol.NoticeDetail, error) {
 	var title string
 	var read int64
@@ -79,6 +77,9 @@ func (s *Service) Recall(ctx context.Context, a Actor, id int64) (*protocol.Noti
 			return err
 		}
 		if err := s.onChange(ctx, q, id); err != nil {
+			return err
+		}
+		if _, err := task.EnqueueTo(ctx, q, KindRecallCards, recallJob{Notice: id}, s.now()); err != nil {
 			return err
 		}
 		counts, err := q.NoticeReadCounts(ctx, []int64{id})

@@ -13,6 +13,20 @@ import (
 	"time"
 )
 
+const addNoticeCard = `-- name: AddNoticeCard :exec
+INSERT INTO notice_cards (ann_id, message_id) VALUES (?, ?)
+`
+
+type AddNoticeCardParams struct {
+	AnnID     int64
+	MessageID []byte
+}
+
+func (q *Queries) AddNoticeCard(ctx context.Context, arg AddNoticeCardParams) error {
+	_, err := q.db.ExecContext(ctx, addNoticeCard, arg.AnnID, arg.MessageID)
+	return err
+}
+
 const bindNoticeFile = `-- name: BindNoticeFile :execrows
 
 UPDATE files SET ann_id = ?, bound_at = ? WHERE id = ? AND purpose = 'notice' AND ann_id IS NULL
@@ -113,6 +127,15 @@ func (q *Queries) CountUnreadNotices(ctx context.Context, userID int64) (int64, 
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deleteNoticeCards = `-- name: DeleteNoticeCards :exec
+DELETE FROM notice_cards WHERE ann_id = ?
+`
+
+func (q *Queries) DeleteNoticeCards(ctx context.Context, annID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteNoticeCards, annID)
+	return err
 }
 
 const deleteNoticeDraft = `-- name: DeleteNoticeDraft :exec
@@ -531,6 +554,33 @@ func (q *Queries) NoticeByRequest(ctx context.Context, arg NoticeByRequestParams
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const noticeCards = `-- name: NoticeCards :many
+SELECT message_id FROM notice_cards WHERE ann_id = ? ORDER BY message_id
+`
+
+func (q *Queries) NoticeCards(ctx context.Context, annID int64) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, noticeCards, annID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var message_id []byte
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const noticeDays = `-- name: NoticeDays :many

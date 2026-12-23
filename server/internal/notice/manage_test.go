@@ -2,8 +2,6 @@ package notice
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,16 +11,6 @@ import (
 	"im/server/internal/protocol"
 )
 
-type fakeAssistant struct {
-	got []string
-	err error
-}
-
-func (f *fakeAssistant) Remind(_ context.Context, _ *sql.Tx, id int64, users []int64) error {
-	f.got = append(f.got, fmt.Sprint(id, users))
-	return f.err
-}
-
 func TestRemind(t *testing.T) {
 	e := newEnv(t)
 	id := e.ann(t, "published", true, wang, zhang, qian)
@@ -31,18 +19,10 @@ func TestRemind(t *testing.T) {
 	for _, user := range []int64{wang, admin} {
 		wantCode(t, e.call(t, user, "POST", path, nil, 404, nil), protocol.CodeNotFound, "")
 	}
-	wantCode(t, e.call(t, li, "POST", path, nil, 503, nil), protocol.CodeUnavailable, "") // “公告助手”没接上：不假装提醒了
-	bot := &fakeAssistant{err: errors.New("x")}
-	e.svc.assistant = bot
-	e.call(t, li, "POST", path, nil, 500, nil)
-	if bot.err = nil; len(e.audits) != 0 {
-		t.Errorf("没提醒成却记了日志：%+v", e.audits)
-	}
-	bot.got = nil
 	var r protocol.NoticeRemindResponse
-	e.call(t, li, "POST", path, nil, 200, &r) // 前面没提醒成的不占 1 小时一次的名额
-	if r.RemindedCount != 2 || !r.RemindedAt.Equal(t0) || !slices.Equal(bot.got, []string{fmt.Sprint(id, []int64{zhang, qian})}) {
-		t.Errorf("提醒 = %+v %v", r, bot.got)
+	e.call(t, li, "POST", path, nil, 200, &r)
+	if jobs := e.jobs(t); r.RemindedCount != 2 || !r.RemindedAt.Equal(t0) || len(jobs) != 1 || !jobs[0].Remind || !slices.Equal(jobs[0].Users, []int64{zhang, qian}) {
+		t.Errorf("提醒 = %+v %+v", r, jobs)
 	}
 	e.now = t0.Add(59 * time.Minute)
 	wantCode(t, e.call(t, li, "POST", path, nil, 429, nil), protocol.CodeRateLimited, `{"last_reminded_at":"2027-01-11T01:20:00Z","retry_after":60}`)
@@ -53,8 +33,8 @@ func TestRemind(t *testing.T) {
 	}
 	e.now = t0.Add(3 * time.Hour)
 	e.exec(t, "UPDATE announcement_recipients SET read_at = ?", t0)
-	if e.call(t, li, "POST", path, nil, 200, &r); r.RemindedCount != 0 || len(bot.got) != 2 {
-		t.Errorf("都读了 = %+v %v", r, bot.got)
+	if e.call(t, li, "POST", path, nil, 200, &r); r.RemindedCount != 0 || len(e.jobs(t)) != 2 {
+		t.Errorf("都读了 = %+v", r)
 	}
 	e.exec(t, "UPDATE announcements SET recalled_at = ?", t0)
 	wantCode(t, e.call(t, li, "POST", path, nil, 410, nil), protocol.CodeNoticeRecalled, "")

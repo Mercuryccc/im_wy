@@ -240,7 +240,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			func(c *gin.Context) (int64, string) {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
-			})
+			}, authority.Address)
 		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false))
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
@@ -411,12 +411,13 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	chain.RegisterTasks(reg)
 	admins.RegisterTasks(reg)
 	files.RegisterTasks(reg)
 	spaces.RegisterTasks(reg)
+	cards.RegisterTasks(reg)
 	if indexer != nil {
 		indexer.RegisterTasks(reg)
 	}
@@ -472,10 +473,15 @@ func worker(ctx context.Context, cfg config.Config) error {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
 		indexer.Auditor = auditLog
 	}
+	imStore := im.NewStore(db) // 以应用身份发消息；推送由 im-server 做
+	if cfg.ESURL != "" {
+		imStore.OnChange = search.MessageChanged
+	}
 	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
-	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log), indexer)
+	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
+		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {

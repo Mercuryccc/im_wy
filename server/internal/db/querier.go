@@ -16,6 +16,7 @@ type Querier interface {
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
 	AddMessagePush(ctx context.Context, arg AddMessagePushParams) error
+	AddNoticeCard(ctx context.Context, arg AddNoticeCardParams) error
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
@@ -81,6 +82,7 @@ type Querier interface {
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteMessagePushes(ctx context.Context, ids []int64) error
+	DeleteNoticeCards(ctx context.Context, annID int64) error
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	// 创建系统内置管理员时，还没通过的同名申请作废：这时还没有人能到后台去退回。
@@ -353,6 +355,7 @@ type Querier interface {
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
 	// 同一发布人用这个 request_id 发布过的公告。
 	NoticeByRequest(ctx context.Context, arg NoticeByRequestParams) (int64, error)
+	NoticeCards(ctx context.Context, annID int64) ([][]byte, error)
 	// 对账：每天（UTC，按发布时间）应当进搜索索引的公告数，其中撤回的几条。
 	NoticeDays(ctx context.Context, toTime time.Time) ([]NoticeDaysRow, error)
 	NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error)

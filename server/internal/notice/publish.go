@@ -104,6 +104,9 @@ func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID
 		if err := s.onChange(ctx, q, id); err != nil {
 			return err
 		}
+		if err := enqueueCards(ctx, q, a.Server, id, users, false, n.PublishedAt.UTC()); err != nil {
+			return err
+		}
 		if draftID == 0 {
 			return nil
 		}
