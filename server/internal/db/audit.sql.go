@@ -57,6 +57,31 @@ func (q *Queries) AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([
 	return items, nil
 }
 
+const deleteAuditLogsTo = `-- name: DeleteAuditLogsTo :execrows
+DELETE FROM audit_log WHERE id <= ? ORDER BY id LIMIT 5000
+`
+
+// 只给 imctl audit prune 用。
+func (q *Queries) DeleteAuditLogsTo(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAuditLogsTo, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const firstAuditLogSince = `-- name: FirstAuditLogSince :one
+SELECT id FROM audit_log WHERE at >= ? ORDER BY id LIMIT 1
+`
+
+// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
+func (q *Queries) FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error) {
+	row := q.db.QueryRowContext(ctx, firstAuditLogSince, at)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertAuditLog = `-- name: InsertAuditLog :exec
 INSERT INTO audit_log (id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip, prev_hash, hash)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

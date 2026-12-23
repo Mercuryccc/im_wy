@@ -63,6 +63,8 @@ type Querier interface {
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
+	// 只给 imctl audit prune 用。
+	DeleteAuditLogsTo(ctx context.Context, id int64) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error
 	// 留着行，供通讯录增量同步。
 	DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error
@@ -133,6 +135,8 @@ type Querier interface {
 	FinishImport(ctx context.Context, arg FinishImportParams) error
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
+	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
+	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
 	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
