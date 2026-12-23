@@ -280,9 +280,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), indexer)
 		topo := task.DefaultTopology()
 		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: mqc, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog,
-			Health: ready, Gateway: gw, Versions: rel, Redis: kvc, DataDir: cfg.DataDir, HostName: cfg.HostName}
+			Health: ready, Gateway: gw, Versions: rel, Redis: kvc, Sender: im.NewAppSender(imStore, nil), DataDir: cfg.DataDir, HostName: cfg.HostName}
 		if authority != nil {
 			monitorCfg.Certs = authority.Certs
+			if cfg.HTTPSAddr != "" {
+				monitorCfg.Address = authority.PublicAddress(cfg.HTTPSAddr)
+			}
 		}
 		if index != nil {
 			monitorCfg.Index = index
