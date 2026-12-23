@@ -84,6 +84,8 @@ func (h *Handler) routes() []route {
 		{"PATCH", "/visibility/rules/:rule_id", sysOnly, h.updateRule},
 		{"DELETE", "/visibility/rules/:rule_id", sysOnly, h.deleteRule},
 		{"GET", "/visibility/preview", sysOnly, h.previewVisibility},
+		{"GET", "/visibility/fields", sysOnly, h.fields},
+		{"PUT", "/visibility/fields", sysOnly, h.setFields},
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
 		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
 		{"GET", "/settings/messages", sysOnly, h.messageSettings},
