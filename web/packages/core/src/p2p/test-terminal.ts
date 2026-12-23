@@ -129,10 +129,10 @@ export class Terminal {
     const members = async (convId: number) => ({
       items: server.convs.find((c) => c.id === convId)!.members.map((m) => ({ user: { id: m.id, display_name: `用户${m.id}` }, role: m.role ?? 'member' }) as ConvMember),
     })
-    const self = this
+    const current = (): ImState => this.state
     this.client = {
       get state() {
-        return self.state
+        return current()
       },
       user: { id: userId, username: '', display_name: '' },
       deviceId,
