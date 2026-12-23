@@ -142,7 +142,7 @@ func (s *Service) writeRecipients(ctx context.Context, p *publisher, n *db.Annou
 		if err != nil {
 			return nil, err
 		}
-		n.RecipientCount += int32(added)
+		n.RecipientCount += int32(added) //nolint:gosec // 每批不超过 batchSize
 	}
 	return users, nil
 }
