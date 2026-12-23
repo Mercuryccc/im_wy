@@ -58,8 +58,17 @@ func (h *Handler) batchUsers(c *gin.Context, a *Actor) (int, any, error) {
 	if err := checkBatch(a.snap, req); err != nil {
 		return 0, nil, err
 	}
-	if req.Action == protocol.AdminBatchMoveDept && (!a.inScope(req.FromDeptID) || !a.inScope(req.ToDeptID)) {
-		return 0, nil, forbidden("只能在你管理的部门之间调整", "from_dept_id", "to_dept_id")
+	if req.Action == protocol.AdminBatchMoveDept {
+		var outside []string
+		if !a.inScope(req.FromDeptID) {
+			outside = append(outside, "from_dept_id")
+		}
+		if !a.inScope(req.ToDeptID) {
+			outside = append(outside, "to_dept_id")
+		}
+		if outside != nil {
+			return 0, nil, forbidden("只能在你管理的部门之间调整", outside...)
+		}
 	}
 	resp, err := h.svc.batch(c.Request.Context(), a, req)
 	return http.StatusOK, resp, err

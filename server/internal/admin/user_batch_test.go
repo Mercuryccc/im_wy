@@ -108,7 +108,7 @@ func TestBatch(t *testing.T) {
 		{"没给部门", root, req{Action: "move_dept", UserIDs: []int64{wang}, ToDeptID: 99},
 			`400 invalid_request {"fields":{"from_dept_id":"required","to_dept_id":"not_found"}}`},
 		{"部门在范围外", li, req{Action: "move_dept", UserIDs: []int64{wang}, FromDeptID: 32, ToDeptID: 4},
-			`403 forbidden {"fields":["from_dept_id","to_dept_id"]}`},
+			`403 forbidden {"fields":["to_dept_id"]}`},
 	} {
 		want(t, c.name, e.call(t, c.by, "POST", "/users/batch", c.req, nil), c.want)
 	}
