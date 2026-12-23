@@ -122,8 +122,10 @@
 ### 计算方法
 
 - `hash = hex(SHA-256(prev_hash + "\n" + 本条内容))`，小写十六进制 64 位；第一条的 `prev_hash` 为 64 个 `0`。
-- 本条内容是 JSON 数组 `[id, at, actor_role, actor_id, action, target, detail, ip]` 的紧凑序列化：`at` 用 RFC 3339、UTC、精确到微秒；`detail` 的对象键按字典序排列；空值写 `""` 或 `{}`，不省略。
+- 本条内容是 JSON 数组 `[id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip]` 的紧凑序列化（UTF-8，`<`、`>`、`&` 不转义）：`at` 用 RFC 3339、UTC、写 6 位小数（库里精确到毫秒，后三位为 0）；`detail` 每一层的对象键都按字典序排列；空值写 `""` 或 `{}`，不省略。`target_label`、`summary` 是写入当时的说明，也算进哈希，改了同样查得出来。
+- `detail` 在库里存的就是参与计算的紧凑 JSON 文本，不用 MySQL 的 JSON 类型（它会改写键的顺序和数字）。
 - `id` 取上一条的 `id + 1`（不用自增），中间缺号即说明有记录被删。
+- 同时到达的日志合成一批，一次取锁、一个事务写完；等不到锁或数据库出错时重试两次，仍写不进去就把整条写进服务日志（`event` 为 `audit_write_failed`），不影响业务结果。
 - 写入要串行：应用账号没有 `UPDATE` 权限，不能用 `SELECT … FOR UPDATE`，改用 MySQL 命名锁（`GET_LOCK('audit_log', 5)`）包住“读最后一条 → 计算 → 插入”。
 
 ### 每日锚定与校验
