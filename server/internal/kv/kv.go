@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -56,6 +58,27 @@ func (c *Client) Key(k string) string { return c.prefix + k }
 // Ping 检查 Redis 可用。
 func (c *Client) Ping(ctx context.Context) error {
 	return c.rdb.Ping(ctx).Err()
+}
+
+// Memory 返回 Redis 占用的内存和上限（maxmemory，没有设置时为 0），字节。
+func (c *Client) Memory(ctx context.Context) (used, limit int64, err error) {
+	info, err := c.rdb.Info(ctx, "memory").Result()
+	if err != nil {
+		return 0, 0, err
+	}
+	for line := range strings.Lines(info) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), ":")
+		switch k {
+		case "used_memory":
+			used, err = strconv.ParseInt(v, 10, 64)
+		case "maxmemory":
+			limit, err = strconv.ParseInt(v, 10, 64)
+		}
+		if err != nil {
+			return 0, 0, fmt.Errorf("Redis 的内存信息：%w", err)
+		}
+	}
+	return used, limit, nil
 }
 
 // Close 关闭连接池。
