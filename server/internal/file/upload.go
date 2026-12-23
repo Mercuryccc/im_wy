@@ -90,15 +90,15 @@ func (s *Service) CreateUpload(ctx context.Context, userID int64, req protocol.U
 	if err := s.checkFile(ctx, req.Purpose, req.Name, req.Size); err != nil {
 		return nil, false, err
 	}
-	if err := s.checkTarget(ctx, userID, req.Purpose, req.ConvID); err != nil {
-		return nil, false, err
-	}
-	sum, _ := hex.DecodeString(req.SHA256)
-	now := s.now().UTC()
 	var parent int64
 	if req.Purpose == protocol.FilePurposeSpace && req.ParentID != nil {
 		parent = *req.ParentID
 	}
+	if err := s.checkTarget(ctx, userID, target{req.Purpose, req.ConvID, req.SpaceID, parent, req.Size}); err != nil {
+		return nil, false, err
+	}
+	sum, _ := hex.DecodeString(req.SHA256)
+	now := s.now().UTC()
 	convID, spaceID := nullID(0), nullID(0)
 	switch req.Purpose {
 	case protocol.FilePurposeChat:
@@ -245,7 +245,7 @@ func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req 
 		if err := s.checkFile(ctx, up.Purpose, up.Name, up.Size); err != nil {
 			return err
 		}
-		if err := s.checkTarget(ctx, userID, up.Purpose, up.ConvID.Int64); err != nil {
+		if err := s.checkTarget(ctx, userID, targetOf(up)); err != nil {
 			return err
 		}
 		fileID, err := s.insertFile(ctx, tx, blob.id, up)

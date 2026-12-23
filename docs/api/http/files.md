@@ -607,7 +607,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - 文件策略：后台的文件管控由「管理后台与审计 · 管理后台接口」接上，在那之前一律用默认值（4 GB、黑名单、名单为空）。
 - `POST /api/v1/files/uploads`：
   - 按参数、频率、大小和类型、目标权限、取回原会话、未完成会话数的顺序检查。
-  - 用途 `space` 一律回 `not_found`，`notice` 一律回 `forbidden`，等「公告与文件库 · 公告、文件库与 Office 预览」接上。
+  - 用途 `space` 按 [spaces.md](spaces.md#上传到空间) 检查写权限、目录和剩余容量；`notice` 一律回 `forbidden`，等「公告与文件库 · 公告、文件库与 Office 预览」接上。
   - 只有大小也相同时才出秒传挑战；区间在文件里随机取，长度是文件大小和 1 MB 中较小的那个。
 - `POST …/proof`：
   - 答对后再查一次策略和目标权限；这时已没有权限的不建文件记录，挑战保留。
@@ -623,7 +623,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 这时已没有权限或不合策略的，会话保留，块不删。
 - 「访问权限」：
   - 聊天文件按 files 记录所在的消息判断：本人当前在会话中且消息序号大于 `joined_seq`；群解散时的成员能访问 (`joined_seq`, `left_seq`] 里的；退群、被移出的不能访问。
-  - 文件库文件、公告附件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前一律 `not_found`（现在也建不出来）；收藏的表情只有上传它的人能访问。
+  - 文件库文件按所在目录项的权限判断，回收站里的和没有权限的一律 `not_found`；公告附件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前一律 `not_found`（现在也建不出来）；收藏的表情只有上传它的人能访问。
   - 保留期由「保留期清理、后台任务与监控告警」接上，在那之前不会出现 `file_gone` 的 `expired`。
   - `file_id` 不是正整数时也回 `not_found`。
 - `GET …/download`：
@@ -646,7 +646,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、加了密码、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker。子进程的错误输出不收，免得文件内容进日志。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
 - `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；其他类型按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
-- 「在消息里使用文件」：`msg.send` 的图片、文件、表情（检查顺序见 [../ws.md](../ws.md#实现说明)）和转发（见 [convs.md](convs.md#实现说明)）都已接上；“发到会话”“存入文件库”由「公告与文件库 · 公告、文件库与 Office 预览」接上。
+- 「在消息里使用文件」：`msg.send` 的图片、文件、表情（检查顺序见 [../ws.md](../ws.md#实现说明)）和转发（见 [convs.md](convs.md#实现说明)）都已接上，文件库的文件“发到会话”也走这里：按本人能不能访问所在的目录项判断，在会话里新建一条聊天文件记录。
 - 头像：用途为 `avatar` 的文件记录由 [org.md](org.md#put-apiv1orgmeavatar) 的上传头像接口经 `server/internal/file` 的 `SaveAvatar` 建立，同一内容不重复存储，建立时就记下 `bound_at`；换下来的记录由 org 删除。头像不生成缩略图，也不能经本文的接口访问（`not_found`）。
 - 表情加进收藏、换上头像时给本人的文件记录记下 `bound_at`，所以「无人引用的文件」只会删上传后 7 天还没用掉的。
 - 文件对象：

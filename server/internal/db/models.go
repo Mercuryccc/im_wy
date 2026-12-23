@@ -275,6 +275,17 @@ type SpaceEntry struct {
 	OriginalPath sql.NullString
 }
 
+type SpaceFileVersion struct {
+	EntryID   int64
+	Version   int32
+	FileID    int64
+	Size      int64
+	CreatedBy int64
+	CreatedAt time.Time
+	// 由旧版本恢复而来时原来的版本号，否则为 0
+	RestoredFrom int32
+}
+
 type SpaceShare struct {
 	EntryID int64
 	UserID  int64

@@ -47,6 +47,9 @@ type Querier interface {
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	// 文件库里的文件和历史版本（server/internal/space）。
+	// 文件记录登记在哪个目录项下，含历史版本。
+	EntryOfFile(ctx context.Context, fileID int64) (int64, error)
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
 	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)

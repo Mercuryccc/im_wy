@@ -74,7 +74,13 @@ func (s *Service) access(ctx context.Context, userID, fileID int64) (db.GetFileR
 		} // 退群、被移出后不能访问
 	case protocol.FilePurposeSticker:
 		ok = own // 收藏的表情只有收藏它的人
-	} // space、notice 由「公告与文件库」接入；头像不经本模块访问；open 只由开放接口使用
+	case protocol.FilePurposeSpace:
+		if s.spaces != nil {
+			if ok, err = s.spaces.CanReadFile(ctx, userID, f.SpaceID.Int64, f.ID, own); err != nil {
+				return f, err
+			}
+		}
+	} // notice 由「公告与文件库」接入；头像不经本模块访问；open 只由开放接口使用
 	if !ok {
 		return f, errFileNotFound()
 	}
