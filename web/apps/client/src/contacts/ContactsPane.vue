@@ -512,6 +512,9 @@ const orgMissing = orgFailed
   color: var(--ink3);
   font-weight: 400;
 }
+.tlb :deep(.seg [aria-pressed='true'] .num) {
+  color: var(--ink2);
+}
 .tlb .sel {
   width: 152px;
 }
@@ -523,6 +526,7 @@ const orgMissing = orgFailed
 }
 /* 成员表：卡片占满剩余高度，表体在卡片里滚动；底栏 48 */
 .mt {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -559,6 +563,31 @@ const orgMissing = orgFailed
 }
 .w-e {
   width: 104px;
+}
+/* 窗口窄、又打开了成员资料：依次收起办公室、小组、分机（资料里都有），姓名、职务和状态始终放得下 */
+@container (max-width: 1000px) {
+  .ct tr > :nth-child(6) {
+    display: none;
+  }
+}
+@container (max-width: 880px) {
+  .ct tr > :nth-child(3) {
+    display: none;
+  }
+}
+@container (max-width: 700px) {
+  .ct tr > :nth-child(5) {
+    display: none;
+  }
+  .w-n {
+    width: 208px;
+  }
+  .w-t {
+    width: 136px;
+  }
+  .w-s {
+    width: auto;
+  }
 }
 .ct tbody tr {
   cursor: pointer;
@@ -604,11 +633,15 @@ const orgMissing = orgFailed
   line-height: 18px;
   color: var(--ink2);
 }
-/* 成员资料（信息栏 360） */
+/* 成员资料（信息栏 360，1K 以下 320） */
 .pf {
   flex-basis: 360px;
 }
+.tnr .pf {
+  flex-basis: 320px;
+}
 .pf .ibody {
+  overflow-y: auto;
   gap: 16px;
   padding: 24px 20px 20px;
 }

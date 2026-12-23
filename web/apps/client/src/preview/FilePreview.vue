@@ -124,7 +124,10 @@ function download(): void {
               class="tg num"
             >{{ target.version }}</span>
           </h2>
-          <p class="num ell">
+          <p
+            class="num ell"
+            :title="line"
+          >
             {{ line }}
           </p>
         </div>
@@ -320,6 +323,7 @@ function download(): void {
 }
 .zl {
   min-width: 48px;
+  height: 28px;
   padding: 0;
   border: 0;
   background: none;

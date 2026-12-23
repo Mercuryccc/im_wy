@@ -26,7 +26,7 @@ withDefaults(defineProps<{ text?: string }>(), { text: '这里还没有内容' }
   justify-content: center;
   gap: var(--s2);
   padding: var(--s12) var(--s4);
-  color: var(--ink4);
+  color: var(--ink3);
 }
 
 .im-empty-icon {

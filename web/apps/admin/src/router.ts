@@ -5,7 +5,7 @@
  * meta.title / meta.deliverable 保持不变（菜单与页面标题依赖它们）。
  * 守卫：未登录（无后台角色）→ /login；已登录访问 /login → 首页。
  */
-import { createRouter, type Router } from 'vue-router'
+import { createRouter, createWebHashHistory, type Router } from 'vue-router'
 import { useAuthStore } from './auth'
 import AdminLayout from './layouts/AdminLayout.vue'
 import DemoPage from './pages/DemoPage.vue'
@@ -14,6 +14,8 @@ import PlaceholderPage from './pages/PlaceholderPage.vue'
 
 export function createAdminRouter(): Router {
   const router = createRouter({
+    // 页面地址放在 # 后面（与聊天页一致）：后台挂在 /admin/ 下，服务器不用为每个页面配回退
+    history: createWebHashHistory(),
     // vue-router 泛型对自定义 emits 组件的推导限制，这里整体断言
     routes: ([
       { path: '/login', component: LoginPage, meta: { public: true } },

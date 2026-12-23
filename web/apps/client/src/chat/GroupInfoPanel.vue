@@ -9,8 +9,7 @@ import { formatListTime, type ConvCaps, type StoredConversation } from '@im/core
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
-
-const GRID_LIMIT = 15
+import { tier } from '../shell/tier'
 
 const props = defineProps<{
   conv: StoredConversation
@@ -31,8 +30,13 @@ const emit = defineEmits<{
 
 const notice = computed(() => (props.conv.notice ? (props.conv.notice as ConvNotice) : undefined))
 const noticeDate = computed(() => (notice.value ? formatListTime(Date.parse(notice.value.updated_at)) : ''))
-const shown = computed(() => props.members.slice(0, GRID_LIMIT))
-const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
+/** 成员格显示两行（原型 .mem）：1K 每行 5 格，2K 每行 6 格；放不下时最后一格是“全部”。 */
+const gridLimit = computed(() => {
+  const cells = tier.value === 'wide' ? 12 : 10
+  return props.members.length > cells ? cells - 1 : cells
+})
+const shown = computed(() => props.members.slice(0, gridLimit.value))
+const rest = computed(() => Math.max(0, props.members.length - gridLimit.value))
 </script>
 
 <template>
@@ -207,6 +211,10 @@ const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* 说明文字不保留模板里的空白，否则第一行会缩进一格 */
+.ip.c-ink3 {
+  white-space: normal;
+}
 .by {
   display: flex;
   align-items: center;
@@ -219,6 +227,9 @@ const rest = computed(() => Math.max(0, props.members.length - GRID_LIMIT))
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   row-gap: 12px;
+}
+.t2k .mem {
+  grid-template-columns: repeat(6, 1fr);
 }
 .mm {
   min-width: 0;

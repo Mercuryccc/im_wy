@@ -2,18 +2,20 @@
  * Element Plus 主题映射（C-10）：把 el 的变量接到设计令牌上，浅色、深色
  * 各一份；另引入 element-plus/theme-chalk/dark/css-vars.css（main.ts），
  * 用 html.dark 切换它的暗色基线，本文件保证 el 组件用我们的令牌色。
+ * 它的深色变量写在 html.dark 上，这里的选择器要带 html，优先级才盖得住。
  * 元素圆角、阴影同样来自令牌（--r-*、--*-sh）。
  */
-:root,
-[data-theme='light'] {
+html,
+html[data-theme='light'],
+html[data-theme='dark'] {
   --el-font-family: var(--f);
   --el-bg-color: var(--sheet);
   --el-bg-color-page: var(--frame);
-  --el-bg-color-overlay: var(--kbd);
+  --el-bg-color-overlay: var(--ovl);
   --el-text-color-primary: var(--ink);
   --el-text-color-regular: var(--ink2);
   --el-text-color-secondary: var(--ink3);
-  --el-text-color-placeholder: var(--ink4);
+  --el-text-color-placeholder: var(--ink3);
   --el-text-color-disabled: var(--ink4);
   --el-border-color: var(--sheet-ln);
   --el-border-color-light: var(--hl);
@@ -22,7 +24,7 @@
   --el-fill-color: var(--gs);
   --el-fill-color-light: var(--side);
   --el-fill-color-lighter: var(--gs);
-  --el-fill-color-blank: var(--sheet);
+  --el-fill-color-blank: var(--fld);
   --el-color-primary: var(--bl);
   --el-color-primary-dark-2: var(--bl-hv);
   --el-color-primary-light-3: var(--bl-hv);
@@ -31,9 +33,14 @@
   --el-color-primary-light-8: var(--bl-bg);
   --el-color-primary-light-9: var(--bl-bg);
   --el-color-success: var(--ok);
+  --el-color-success-light-9: var(--ok-bg);
   --el-color-warning: var(--warn);
-  --el-color-danger: var(--bad);
-  --el-color-error: var(--bad);
+  --el-color-warning-light-9: var(--warn-bg);
+  --el-color-danger: var(--bad-fill);
+  --el-color-danger-light-3: var(--bad-fill);
+  --el-color-danger-light-9: var(--bad-bg);
+  --el-color-error: var(--bad-tx);
+  --el-color-error-light-9: var(--bad-bg);
   --el-color-info: var(--info);
   --el-border-radius-base: var(--r-ctl-sm);
   --el-border-radius-small: var(--r-sm);
@@ -45,9 +52,33 @@
   --el-disabled-border-color: var(--sheet-ln);
 }
 
-[data-theme='dark'] {
+html[data-theme='dark'] {
   /* 深色：规范不用投影，只靠细线分层 */
   --el-box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
   --el-box-shadow-light: 0 0 0 0 rgba(0, 0, 0, 0);
   --el-box-shadow-dark: 0 0 0 0 rgba(0, 0, 0, 0);
+}
+
+/* 文字按钮和链接：深色下实心红、品牌蓝当文字太暗，用文字专用的令牌 */
+.el-button.is-link.el-button--danger,
+.el-button.is-text.el-button--danger {
+  --el-button-text-color: var(--bad-tx);
+  --el-button-hover-link-text-color: var(--bad-tx);
+}
+.el-button.is-link.el-button--primary,
+.el-button.is-text.el-button--primary {
+  --el-button-text-color: var(--link);
+  --el-button-hover-link-text-color: var(--link);
+}
+/* 表格里的文字按钮：可点区域不小于 28 高 */
+.el-button.is-link {
+  min-height: 28px;
+}
+/* 弹窗用浮层的底色和细线：深色的工作区是纯黑，不加细线就和遮罩分不开 */
+.el-message-box,
+.el-dialog {
+  --el-messagebox-border-radius: var(--r-card);
+  --el-dialog-border-radius: var(--r-card);
+  background: var(--ovl);
+  box-shadow: 0 0 0 1px var(--ovl-ln), var(--ovl-sh);
 }

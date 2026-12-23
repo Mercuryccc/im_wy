@@ -813,7 +813,7 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
             name="info"
             :size="16"
           />
-          <span>登录设备的查看和下线由后续交付项接入，接入后在这里显示。</span>
+          <span>登录设备的查看和下线还没有开放，开放后显示在这里。</span>
         </div>
 
         <template v-else-if="section === 'general'">
@@ -889,7 +889,7 @@ const serverTone = computed(() => (connection.value === 'online' ? 's-ok' : conn
             name="info"
             :size="16"
           />
-          <span>浏览器端不把消息和文件存进本地存储，没有需要清理的缓存；桌面端的加密本地库由「本地加密库、登录态与本地搜索」接入后在这里管理。</span>
+          <span>浏览器端不把消息和文件存进本地存储，没有需要清理的缓存；桌面端的本地数据管理还没有开放。</span>
         </div>
 
         <template v-else-if="section === 'about'">

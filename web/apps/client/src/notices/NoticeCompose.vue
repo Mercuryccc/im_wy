@@ -275,7 +275,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
 
 <style scoped>
 .cl0 {
-  padding: 0;
+  margin: -5px -4px;
+  padding: 5px 4px;
   border: 0;
   background: none;
   font: inherit;

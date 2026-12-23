@@ -474,7 +474,7 @@ async function confirmDissolve(): Promise<void> {
             name="info"
             :size="16"
           />
-          <span>群机器人由「统一登录页与群机器人界面」接入后在这里添加和管理。</span>
+          <span>群机器人还没有开放，开放后在这里添加和管理。</span>
         </div>
       </div>
     </div>
@@ -966,7 +966,7 @@ async function confirmDissolve(): Promise<void> {
 .tf:hover {
   background: var(--row-hv);
 }
-.tf > :last-child {
+.tf > .ell + * {
   margin-left: auto;
   color: var(--link);
 }

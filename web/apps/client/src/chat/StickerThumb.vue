@@ -50,6 +50,6 @@ watchEffect(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--ink4);
+  color: var(--ink3);
 }
 </style>

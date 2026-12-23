@@ -3,7 +3,8 @@
  * 结构：.win（外框）> .tbar（标题栏 40）+ .wbody > .rail（导航栏 72）+ .cl（二级栏 340）+ .sheet（内嵌工作区）
  *       > .pane（头部 .pnh 64 + 内容 .pnb）+ .info（右侧信息栏 320）。
  * 与原型的差别：.win 高度由固定的 1080px 改为铺满窗口；去掉只在预览里用到的 1K/2K/4K 画布与 .k1/.k2 规则，
- * 2K 宽度下的加宽规则（.t2k）由界面在视口宽度 ≥ 2200 时给 .win 加类名来启用。
+ * 2K 宽度下的加宽规则（.t2k）由界面在窗口宽度 ≥ 2400 时给 .win 加类名来启用；
+ * 窄于 1440 时加 .tnr（二级栏、信息栏收窄）。分界见 shell/tier.ts。
  */
 /* ===== frames.html · css-common ===== */
 .mk{flex:none;display:flex}
@@ -31,13 +32,14 @@
 .ri[aria-current]{background:var(--pill);color:var(--on-pill);font-weight:500;box-shadow:var(--pill-sh)}
 .ri .bdg{position:absolute;top:-4px;right:-4px;box-shadow:0 0 0 2px var(--frame)}
 .rail .fill{flex:1}
-.conn{display:flex;align-items:center;gap:8px;color:var(--ink3);font-size:12px;line-height:16px;margin:4px 0 8px}
-.conn i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-ring)}
+.conn{display:flex;align-items:center;gap:8px;color:var(--ink3);font-size:12px;line-height:16px;margin:4px 0 8px;max-width:64px}
+.conn i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-ring)}
 .me{position:relative}
 .me::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--frame)}
 /* 二级栏（可选）：会话列表、通讯录树、文件夹等，340（2K 400），在外框上，不在 sheet 里 */
 .cl{flex:0 0 340px;min-width:0;min-height:0;display:flex;flex-direction:column;padding:0 8px}
 .t2k .cl{flex-basis:400px}
+.tnr .cl{flex-basis:300px}
 .clh{flex:none;padding:12px 4px 12px 8px;display:flex;flex-direction:column;gap:12px}
 .clt{height:32px;display:flex;align-items:center;justify-content:space-between}
 .clt h1{margin:0;font-size:22px;line-height:30px;font-weight:700;letter-spacing:.02em;display:flex;align-items:baseline;gap:8px}
@@ -61,6 +63,7 @@
 /* sheet 里的右侧信息栏（可选）：320（2K 360），底色 --side，左细线 */
 .info{flex:0 0 320px;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--side);border-left:1px solid var(--hl)}
 .t2k .info{flex-basis:360px}
+.tnr .info{flex-basis:320px}
 .inh{flex:0 0 64px;padding:0 12px 0 20px;border-bottom:1px solid var(--hl);display:flex;align-items:center;justify-content:space-between}
 .inh h2{margin:0;font-size:16px;line-height:24px;font-weight:700}
 .ibody{flex:1;min-height:0;overflow:hidden;padding:16px;display:flex;flex-direction:column;gap:12px}

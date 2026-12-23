@@ -22,7 +22,7 @@ const deliverable = computed(() => (route.meta.deliverable as string) ?? '')
 
 <style scoped>
 .ph {
-  padding: var(--s10); text-align: center; color: var(--ink4); font-size: 13px;
+  padding: var(--s10); text-align: center; color: var(--ink3); font-size: 13px;
   background: var(--card); border: 1px dashed var(--card-ln); border-radius: var(--r-card);
 }
 </style>

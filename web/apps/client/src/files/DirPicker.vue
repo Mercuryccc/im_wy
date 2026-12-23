@@ -143,7 +143,9 @@ watch(
   white-space: normal;
 }
 .cb {
-  padding: 0;
+  min-width: 28px;
+  margin: -3px 0;
+  padding: 3px 0;
   border: 0;
   background: none;
   color: var(--ink3);

@@ -34,6 +34,10 @@ button{cursor:pointer}
 .c-ink2{color:var(--ink2)}.c-ink3{color:var(--ink3)}
 .lb{flex:none;font-size:12px;line-height:18px;font-weight:500;letter-spacing:.08em;color:var(--ink3)}
 .lk{flex:none;padding:0;border:0;background:none;color:var(--link);font-size:12px;line-height:20px;font-weight:500}
+/* 可点区域不小于 28×28（规范「无障碍」）：样子不变，用 ::after 把能点的范围撑大 */
+.lk,.swt,.prd .ib{position:relative}
+.lk::after,.swt::after{content:"";position:absolute;inset:-4px}
+.prd .ib::after{content:"";position:absolute;inset:-1px}
 
 /* ---------- 5. 卡片 / 分区 / 分隔 ---------- */
 .card{background:var(--card);border:1px solid var(--card-ln);border-radius:var(--r-card);box-shadow:var(--card-sh)}
@@ -198,7 +202,7 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .crumb{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;line-height:20px;color:var(--ink3);white-space:nowrap}
 .crumb a{color:var(--ink3)}
 .crumb [aria-current]{color:var(--ink);font-weight:500}
-.crumb svg{flex:none;color:var(--ink4)}
+.crumb svg{flex:none;color:var(--ink3)}
 /* 提示条（页内）：<div class="note s-warn"><svg/>文字</div>（不加语气类 = 中性） */
 .note{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid var(--neu-ln);border-radius:var(--r-ctl);background:var(--neu-bg);font-size:13px;line-height:20px;color:var(--ink)}
 .note>svg{flex:none;margin-top:2px;color:var(--neu)}
@@ -238,7 +242,7 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .emp{display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 24px;text-align:center}
 .empi{width:56px;height:56px;margin-bottom:8px;border-radius:16px;background:var(--gs);color:var(--ink3);display:flex;align-items:center;justify-content:center}
 .emp b{font-size:15px;line-height:22px;font-weight:500;color:var(--ink)}
-.emp p{max-width:320px;margin:0 0 8px;font-size:13px;line-height:20px;color:var(--ink3)}
+.emp p{max-width:320px;text-wrap:balance;margin:0 0 8px;font-size:13px;line-height:20px;color:var(--ink3)}
 
 /* ---------- 10. 浮层 ---------- */
 /* 下拉菜单 / 浮层面板 */

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { conversationCaps, type StoredConversation } from '@im/core'
 import type { ConvMember } from '@im/protocol'
@@ -49,4 +49,28 @@ describe('群信息栏', () => {
     expect(wrapper.find('[aria-labelledby="lb-mute"]').exists()).toBe(true)
     expect(wrapper.find('[aria-labelledby="lb-pin"]').exists()).toBe(true)
   })
+
+  it('成员格两行：1K 每行 5 格、2K 每行 6 格，放不下时最后一格是剩下的人数', async () => {
+    const members = Array.from({ length: 23 }, (_, i) => member(100 + i, `成员${i}`))
+    const wrapper = mountPanel({}, members)
+    const widen = async (px: number) => {
+      vi.stubGlobal('innerWidth', px)
+      window.dispatchEvent(new Event('resize'))
+      await wrapper.vm.$nextTick()
+    }
+    await widen(1920)
+    expect(wrapper.findAll('.mm')).toHaveLength(10)
+    expect(wrapper.get('.more').text()).toBe('+14')
+    await widen(2560)
+    expect(wrapper.findAll('.mm')).toHaveLength(12)
+    expect(wrapper.get('.more').text()).toBe('+12')
+    await wrapper.setProps({ members: members.slice(0, 12) })
+    expect(wrapper.findAll('.mm')).toHaveLength(12)
+    expect(wrapper.find('.more').exists()).toBe(false)
+  })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  window.dispatchEvent(new Event('resize'))
 })

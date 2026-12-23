@@ -54,7 +54,7 @@ withDefaults(defineProps<{ own?: boolean; time?: string }>(), {
   margin-top: var(--s1);
   font-size: 12px;
   line-height: 16px;
-  color: var(--ink4);
+  color: var(--ink3);
 }
 
 .is-own .im-bubble-time {

@@ -262,6 +262,9 @@ const uploading = computed(() => form.value.files.some((x) => !x.fileId))
   border-radius: 50%;
   background: var(--fld);
 }
+.opt[aria-checked='true'] small {
+  color: var(--ink2);
+}
 .opt[aria-checked='true'] .rdo {
   border: 5px solid var(--bl);
   background: var(--on-bl);

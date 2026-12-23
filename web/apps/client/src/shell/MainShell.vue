@@ -30,6 +30,7 @@ import FilePreview from '../preview/FilePreview.vue'
 import { target as previewing } from '../preview/state'
 import NavRail from './NavRail.vue'
 import TitleBar from './TitleBar.vue'
+import { tier } from './tier'
 import {
   activeConvId,
   activeConversation,
@@ -51,20 +52,8 @@ import {
   view,
 } from '../im/session'
 
-/** 2K 及更宽的窗口用加宽规则（.t2k：二级栏、信息栏、弹窗更宽）。 */
-const WIDE = 2200
-const wide = ref(window.innerWidth >= WIDE)
-function onResize(): void {
-  wide.value = window.innerWidth >= WIDE
-}
-onMounted(() => {
-  window.addEventListener('resize', onResize)
-  window.addEventListener('keydown', onKeydown)
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', onResize)
-  window.removeEventListener('keydown', onKeydown)
-})
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 /** Ctrl / Cmd K 打开搜索页（标题栏搜索框的快捷键）；浏览器默认把它交给地址栏，先拦下来。 */
 function onKeydown(e: KeyboardEvent): void {
@@ -98,7 +87,7 @@ function openGroupSettings(convId: number): void {
 <template>
   <div
     class="win"
-    :class="{ t2k: wide }"
+    :class="{ t2k: tier === 'wide', tnr: tier === 'narrow' }"
   >
     <TitleBar />
     <ConnectionBar />

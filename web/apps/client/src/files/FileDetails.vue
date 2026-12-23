@@ -229,6 +229,9 @@ const place = computed(() => {
 .fdt {
   flex-basis: 360px;
 }
+.tnr .fdt {
+  flex-basis: 320px;
+}
 .fdt .ibody {
   gap: 16px;
   padding: 20px;

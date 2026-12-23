@@ -405,7 +405,7 @@ async function copy(): Promise<void> {
               >{{ leftLabel }}</span>
             </button>
             <p class="mnote">
-              发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器供审计。
+              发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
             </p>
           </div>
         </ImPop>
@@ -581,7 +581,7 @@ async function copy(): Promise<void> {
                 >{{ leftLabel }}</span>
               </button>
               <p class="mnote">
-                发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器供审计。
+                发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
               </p>
             </div>
           </ImPop>
@@ -727,6 +727,14 @@ async function copy(): Promise<void> {
   overflow-wrap: anywhere;
   text-align: left;
 }
+/* 2K：气泡最多宽到 720，整行（头像、已读一列）跟着放宽 */
+.t2k .bub {
+  max-width: 720px;
+}
+.t2k .msg,
+.t2k .mine {
+  max-width: 840px;
+}
 .bub.other {
   color: var(--ink2);
 }
@@ -797,6 +805,7 @@ async function copy(): Promise<void> {
   gap: 4px;
   font-size: 12px;
   line-height: 18px;
+  white-space: nowrap;
   color: var(--ink3);
 }
 .rd > :first-child {

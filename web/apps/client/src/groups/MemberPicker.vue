@@ -156,7 +156,10 @@ function titleOfSelected(id: number): string {
 </script>
 
 <template>
-  <div class="gcb">
+  <div
+    class="gcb"
+    :class="{ slim: mode === 'add' }"
+  >
     <div class="gcl">
       <label class="srch">
         <ImIcon
@@ -428,7 +431,13 @@ function titleOfSelected(id: number): string {
   flex: none;
   color: var(--ink3);
 }
+.org .cs::after {
+  content: '';
+  position: absolute;
+  inset: -6px -7px;
+}
 .org .cs {
+  position: relative;
   flex: none;
   width: 14px;
   height: 16px;
@@ -469,6 +478,49 @@ function titleOfSelected(id: number): string {
 }
 .org[aria-current] .oc {
   color: var(--ink2);
+}
+/* 放在抽屉里（480 宽）：左边来源、右边人员，已选的人移到底部横排 */
+.gcb.slim {
+  flex-wrap: wrap;
+  align-content: stretch;
+}
+.slim .gcl {
+  flex: 0 0 196px;
+}
+.slim .gcl,
+.slim .gcm {
+  height: calc(100% - 120px);
+}
+.slim .gch {
+  padding: 0 16px;
+}
+.slim .gcn {
+  padding: 8px 16px;
+}
+.slim .gcr {
+  flex: 0 0 100%;
+  height: 120px;
+  border-left: 0;
+  border-top: 1px solid var(--hl);
+}
+.slim .gcr .gch {
+  height: 40px;
+}
+.slim .chl {
+  flex-flow: row wrap;
+  align-content: flex-start;
+  gap: 4px 8px;
+  padding: 0 16px 8px;
+}
+.slim .chp {
+  height: 36px;
+  padding: 0 4px;
+  background: var(--gs);
+}
+.slim .chp-note {
+  height: auto;
+  padding: 0;
+  background: none;
 }
 /* 中：人员 */
 .gcm {
@@ -549,6 +601,9 @@ button.pk:hover {
   font-size: 13px;
   line-height: 20px;
   color: var(--ink3);
+}
+.pk[aria-checked='true'] .pr {
+  color: var(--ink2);
 }
 .pk.self {
   color: var(--ink2);

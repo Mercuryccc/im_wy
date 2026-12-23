@@ -490,6 +490,7 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
         <span
           v-if="filesOn"
           class="dh"
+          :title="`可直接把文件拖到这里 · 单个文件最大 ${maxFileText || '4 GB'}`"
         >可直接把文件拖到这里 · 单个文件最大 {{ maxFileText || '4 GB' }}</span>
         <span class="sp" />
         <button

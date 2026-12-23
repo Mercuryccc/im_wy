@@ -128,7 +128,7 @@ function onName(row: FileRow): void {
           >
             {{ row.size }}
           </td>
-          <td class="c-ink3 num">
+          <td class="c-ink3 num w-kb">
             <span
               v-if="row.last.tone"
               class="st"
@@ -222,14 +222,15 @@ function onName(row: FileRow): void {
 .lst {
   display: block;
 }
-/* 详情栏打开、窗口又窄的时候：先收起修改人，再收起大小，名称始终放得下 */
+/* 详情栏打开、窗口又窄的时候：先收起修改人，再收起大小和知识库，名称始终放得下 */
 @container (max-width: 760px) {
   .w-by {
     display: none;
   }
 }
-@container (max-width: 600px) {
-  .w-sz {
+@container (max-width: 640px) {
+  .w-sz,
+  .w-kb {
     display: none;
   }
 }
