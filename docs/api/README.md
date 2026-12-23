@@ -236,3 +236,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（目录列表与详情） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/entries` 和 `GET /api/v1/spaces/{space_id}/entries/{entry_id}` 有了真实实现，新增迁移 000029、000030（space\_entries、space\_shares）。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（新建目录） | http/spaces.md、README.md | `POST /api/v1/spaces/{space_id}/dirs` 有了真实实现。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（目录变化的推送） | http/spaces.md、README.md | 新建目录后推 `space_entries_changed`，同一空间 2 秒内合并。spaces.md 写明被共享的人只收到他看得到的目录 ID。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（改名、移动） | http/spaces.md、README.md | `PATCH /api/v1/spaces/{space_id}/entries/{entry_id}` 和 `POST .../entries/{entry_id}/move` 有了真实实现。接口、字段和协议结构都没有改 |

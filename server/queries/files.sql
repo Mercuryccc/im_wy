@@ -183,3 +183,9 @@ FROM files f
 JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
 JOIN blobs b ON b.id = f.blob_id
 WHERE f.purpose = 'chat' AND m.created_at >= sqlc.arg(from_time) AND m.created_at < sqlc.arg(to_time);
+
+-- name: RenameFile :exec
+UPDATE files SET name = ?, mime = ? WHERE id = ?;
+
+-- name: FileBlobID :one
+SELECT blob_id FROM files WHERE id = ?;

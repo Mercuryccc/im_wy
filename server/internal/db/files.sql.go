@@ -97,6 +97,17 @@ func (q *Queries) DeleteUpload(ctx context.Context, id []byte) error {
 	return err
 }
 
+const fileBlobID = `-- name: FileBlobID :one
+SELECT blob_id FROM files WHERE id = ?
+`
+
+func (q *Queries) FileBlobID(ctx context.Context, id int64) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, fileBlobID, id)
+	var blob_id []byte
+	err := row.Scan(&blob_id)
+	return blob_id, err
+}
+
 const fileDays = `-- name: FileDays :many
 SELECT DATE(m.created_at) AS day, COUNT(*) AS total, COUNT(m.recalled_at) AS recalled,
        COUNT(b.text_blob_id) AS with_text
@@ -887,6 +898,21 @@ func (q *Queries) MarkThumbPending(ctx context.Context, id []byte) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const renameFile = `-- name: RenameFile :exec
+UPDATE files SET name = ?, mime = ? WHERE id = ?
+`
+
+type RenameFileParams struct {
+	Name string
+	Mime string
+	ID   int64
+}
+
+func (q *Queries) RenameFile(ctx context.Context, arg RenameFileParams) error {
+	_, err := q.db.ExecContext(ctx, renameFile, arg.Name, arg.Mime, arg.ID)
+	return err
 }
 
 const renameUpload = `-- name: RenameUpload :exec
