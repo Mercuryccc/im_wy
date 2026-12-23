@@ -45,6 +45,7 @@ type Querier interface {
 	DeleteSharesOf(ctx context.Context, entryIds []int64) error
 	// 删除文件库的文件记录；没有别的记录引用的 blob 由保留期清理回收。
 	DeleteSpaceFiles(ctx context.Context, ids []int64) error
+	DeleteSpaceShares(ctx context.Context, arg DeleteSpaceSharesParams) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
@@ -206,6 +207,8 @@ type Querier interface {
 	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt64) error
+	// 新增共享，或改已有共享的权限；改权限不改共享时间。
+	PutSpaceShare(ctx context.Context, arg PutSpaceShareParams) error
 	// 本人被设为只读的空间。
 	ReadonlySpaces(ctx context.Context, userID int64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
@@ -253,6 +256,8 @@ type Querier interface {
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
 	SharesInSpace(ctx context.Context, spaceID int64) ([]SharesInSpaceRow, error)
+	// 个人空间文件夹的共享（server/internal/space）。
+	SharesOf(ctx context.Context, entryID int64) ([]SharesOfRow, error)
 	// 目录 entry_id 和它的下级（路径符合 under）的共享。
 	SharesUnder(ctx context.Context, arg SharesUnderParams) ([]SharesUnderRow, error)
 	// 目录的直接下级，不含回收站里的。
