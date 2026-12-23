@@ -26,6 +26,8 @@ type Querier interface {
 	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
 	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
 	BumpCRL(ctx context.Context, updatedAt time.Time) error
+	ClearExpiredImportPasswords(ctx context.Context, passwordsExpireAt sql.NullTime) error
+	ClearImportPasswords(ctx context.Context, id int64) error
 	// 上次发布中途断开留下的接收人，分批删。
 	ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error)
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
@@ -110,6 +112,7 @@ type Querier interface {
 	// 对账：最后修改时间在这段时间里的文件、修订号和有没有正文。
 	EntryStates(ctx context.Context, arg EntryStatesParams) ([]EntryStatesRow, error)
 	FailImport(ctx context.Context, arg FailImportParams) error
+	FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
 	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)
@@ -215,6 +218,8 @@ type Querier interface {
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
 	ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
+	// 写入完成（或失败）、还没有通知在线终端和写日志的导入。
+	ListFinishedImports(ctx context.Context) ([]ListFinishedImportsRow, error)
 	// 全部群的在会话中的成员。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
@@ -237,6 +242,7 @@ type Querier interface {
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
 	LockImport(ctx context.Context, id int64) (LockImportRow, error)
+	LockImportPasswords(ctx context.Context, id int64) (LockImportPasswordsRow, error)
 	// 锁住消息行到事务结束：给还缺文件的降级消息补文件时，几个人同时补只有一个成功。
 	LockMessage(ctx context.Context, id []byte) (Message, error)
 	LockNotice(ctx context.Context, id int64) (Announcement, error)
@@ -399,6 +405,7 @@ type Querier interface {
 	SetDeviceP2P(ctx context.Context, arg SetDeviceP2PParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
 	SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error
+	SetImportLogged(ctx context.Context, arg SetImportLoggedParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。

@@ -81,6 +81,10 @@ func (s *Service) ConfirmImport(ctx context.Context, a *Actor, id int64) (*proto
 	if err != nil {
 		return nil, err
 	}
+	select {
+	case s.importWake <- struct{}{}:
+	default:
+	}
 	return s.importView(ctx, s.q, id)
 }
 

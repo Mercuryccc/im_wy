@@ -240,7 +240,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if index != nil {
 			adminCfg.People = index
 		}
-		adminH := admin.NewHandler(admin.New(adminCfg), authH.RequireLogin(false),
+		adminSvc := admin.New(adminCfg)
+		go adminSvc.RunImports(ctx)
+		adminH := admin.NewHandler(adminSvc, authH.RequireLogin(false),
 			func(c *gin.Context) (int64, string) {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID

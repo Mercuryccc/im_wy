@@ -157,3 +157,25 @@ UPDATE user_imports SET status = 'done', result = ?, passwords = ?, passwords_ex
 
 -- name: FailImport :exec
 UPDATE user_imports SET status = 'failed', error = ? WHERE id = ? AND status = 'importing';
+
+-- name: FailStuckImports :exec
+UPDATE user_imports SET status = 'failed', error = ? WHERE status = 'importing' AND confirmed_at < ?;
+
+-- name: ListFinishedImports :many
+-- 写入完成（或失败）、还没有通知在线终端和写日志的导入。
+SELECT id, file_name, status, CAST(COALESCE(result, 'null') AS JSON) AS result, error, confirmed_by, confirmed_ip
+FROM user_imports
+WHERE status IN ('done', 'failed') AND logged_at IS NULL
+ORDER BY id;
+
+-- name: SetImportLogged :exec
+UPDATE user_imports SET logged_at = ? WHERE id = ?;
+
+-- name: LockImportPasswords :one
+SELECT file_name, passwords, passwords_expire_at FROM user_imports WHERE id = ? FOR UPDATE;
+
+-- name: ClearImportPasswords :exec
+UPDATE user_imports SET passwords = NULL WHERE id = ?;
+
+-- name: ClearExpiredImportPasswords :exec
+UPDATE user_imports SET passwords = NULL WHERE passwords IS NOT NULL AND passwords_expire_at <= ?;
