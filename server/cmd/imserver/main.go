@@ -39,6 +39,7 @@ import (
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/space"
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
@@ -177,10 +178,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		searchH := search.NewHandler(search.NewService(db, index, imStore, slog.Default()), authH.RequireLogin(false),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
+		spaceSvc := space.New(space.Config{DB: db, Org: orgSvc, Pusher: gw})
+		spaceH := space.NewHandler(spaceSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
 		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register)
+			fileH.Register, searchH.Register, spaceH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
