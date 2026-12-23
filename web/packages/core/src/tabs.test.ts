@@ -4,14 +4,18 @@ import { MockSocket } from './test-socket'
 
 /** 同一浏览器：各标签页共用一个会话（一个 Cookie，只有最近换到的访问令牌有效）、一把锁、一条广播通道。 */
 function browser(delay: () => number = () => 0) {
-  const s = { token: '', n: 0, user: 9, refreshes: 0, refresh: 'ok' as 'ok' | 'rejected', me: 'ok' as 'ok' | 'down', calls: [] as string[] }
+  const s = { token: '', n: 0, user: 9, refreshes: 0, refresh: 'ok' as 'ok' | 'rejected', me: 'ok' as 'ok' | 'down', calls: [] as string[], devices: [] as string[], made: 0, device: '' }
   const wait = () => new Promise((r) => setTimeout(r, delay()))
   const issue = () => ({ access_token: (s.token = `at_${(s.n += 1)}`), access_expires_in: 7200, refresh_expires_in: 2592000 })
   const denied = () => Response.json({ err: { code: 'unauthorized', msg: '登录已失效，请重新登录' } }, { status: 401 })
   const answer = (path: string, init?: RequestInit): Response => {
     if (path === '/auth/login') {
-      s.user = (JSON.parse(String(init?.body)) as { username: string }).username === 'IT0002' ? 21 : 9
-      return Response.json({ ...issue(), device_id: 'dv_1', must_change_password: false, user: { id: s.user, username: 'x', display_name: 'x' } })
+      const body = JSON.parse(String(init?.body)) as { username: string; device: { id?: string } }
+      s.user = body.username === 'IT0002' ? 21 : 9
+      // 不认识这个设备 ID（没有、是别人的、已被移除）就发一个新的
+      if (body.device.id && s.devices.includes(body.device.id)) s.device = body.device.id
+      else s.devices.push((s.device = `dv_${(s.made += 1)}`))
+      return Response.json({ ...issue(), device_id: s.device, must_change_password: false, user: { id: s.user, username: 'x', display_name: 'x' } })
     }
     if (path === '/auth/refresh') {
       s.refreshes += 1
@@ -72,6 +76,7 @@ function locks() {
 
 beforeEach(() => {
   localStorage.clear()
+  MockSocket.instances.length = 0
   FakeChannel.all = []
   FakeChannel.lag = 1
   vi.stubGlobal('BroadcastChannel', FakeChannel)
@@ -161,6 +166,36 @@ describe('同一浏览器的几个标签页', () => {
     await expect(admin.rest.post('/disable')).rejects.toMatchObject({ status: 401 })
     expect(s.calls.filter((c) => c === '/disable')).toHaveLength(1)
     expect([admin.state, admin.user]).toEqual(['anonymous', undefined])
+  })
+
+  it('两页都留着别人的设备 ID、先后登录同一账号：是同一个终端；设备 ID 换了以后聊天页还能重连', async () => {
+    const { s, tab } = browser()
+    localStorage.setItem('im.device_id', 'dv_别人的')
+    const [chat, admin] = [tab(true), tab(false)]
+    s.refresh = 'rejected'
+    for (const p of [chat, admin]) await expect(p.loadSession()).resolves.toBe('anonymous')
+    s.refresh = 'ok'
+    await chat.login('IT0021', 'x')
+    await admin.login('IT0021', 'x')
+    await settle()
+    expect([chat.deviceId, admin.deviceId, s.devices]).toEqual(['dv_1', 'dv_1', ['dv_1']])
+    /** 断线重连，返回 auth 帧里的令牌和设备 ID：要和服务端现在的会话一致，不然一直被拒。 */
+    const reconnect = () => {
+      MockSocket.instances.at(-1)!.close(1006)
+      chat.retryNow()
+      const socket = MockSocket.instances.at(-1)!
+      socket.open()
+      const { id, d } = socket.sent[0] as { id: number; d: { token: string; device_id: string } }
+      socket.receive({ t: 'res', id, ok: true, d: {} })
+      return [d.token === s.token, d.device_id, chat.state]
+    }
+    expect(reconnect()).toEqual([true, 'dv_1', 'online'])
+    // 这个终端被移除，在后台重新登录得到新的设备 ID
+    s.devices = []
+    await admin.logout()
+    await admin.login('IT0021', 'x')
+    await settle()
+    expect(reconnect()).toEqual([true, 'dv_2', 'online'])
   })
 
   it('换到令牌但查不出是谁的：不换上，保留会话，下次请求再试', async () => {

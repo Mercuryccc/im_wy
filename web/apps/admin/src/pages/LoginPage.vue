@@ -8,7 +8,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '@im/core'
 import { ImAlert } from '@im/ui'
-import { useAuthStore } from '../auth'
+import { MUST_CHANGE, useAuthStore } from '../auth'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -27,7 +27,7 @@ async function submit(): Promise<void> {
   try {
     const outcome = await auth.login(username.value.trim(), password.value)
     if (outcome === 'must-change-password') {
-      errorMsg.value = '首次登录需要修改密码：请先在聊天客户端登录并修改密码，再回到后台。'
+      errorMsg.value = MUST_CHANGE
       errorKind.value = 'info'
       return
     }

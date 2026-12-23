@@ -5,8 +5,12 @@
  * dept_admin（部门管理员，带所管部门）；只有这两种，没有审计员
  * （协议注释明确，V1 不设审计员、不做消息审计）。
  */
+import type { AuthMeResponse } from '@im/protocol'
 import { defineStore } from 'pinia'
 import { adminClient } from './client'
+
+/** 后台没有改密页：在聊天页改。 */
+export const MUST_CHANGE = '首次登录需要修改密码：请先在聊天客户端登录并修改密码，再回到后台。'
 
 export type AdminRole = 'sysadmin' | 'dept_admin'
 
@@ -35,16 +39,17 @@ export const useAuthStore = defineStore('auth', {
     /** 页面加载/刷新后调用：凭 Cookie 恢复会话并取角色。 */
     async loadSession(): Promise<void> {
       try {
-        await adminClient.loadSession()
-        await this.fetchMe()
+        if ((await adminClient.loadSession()) === 'must-change-password') this.notice = MUST_CHANGE
+        else await this.fetchMe()
       } catch {
         this.identity = undefined
       } finally {
         this.loaded = true
       }
     },
+    /** 经 rest 取：返回 401 时会换上新令牌再取（别的标签页可能刚换过）；刷新也被拒绝才算没登录。 */
     async fetchMe(): Promise<void> {
-      const me = await adminClient.api.me()
+      const me = await adminClient.rest.get<AuthMeResponse>('/auth/me')
       const roles = me.roles ?? []
       this.identity = {
         id: me.id,

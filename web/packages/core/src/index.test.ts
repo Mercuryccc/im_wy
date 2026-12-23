@@ -107,6 +107,20 @@ describe('登录与连接', () => {
     expect(MockSocket.instances.length).toBe(1)
   })
 
+  it('没改密就刷新页面：仍然要先改密，不建连接；改密后才连接', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      '/api/v1/auth/refresh': loginOkBody(),
+      '/api/v1/auth/me': { id: 31, username: 'IT0031', display_name: '新同事', must_change_password: true, roles: [] },
+      '/api/v1/auth/password': {},
+    }))
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+    await expect(client.loadSession()).resolves.toBe('must-change-password')
+    await expect(client.loadSession()).resolves.toBe('must-change-password')
+    expect([client.state, client.user?.username, MockSocket.instances.length]).toEqual(['must-change-password', 'IT0031', 0])
+    await client.changePassword('Test1234', 'NewPass123')
+    expect([client.state, MockSocket.instances.length]).toEqual(['connecting', 1])
+  })
+
   it('loadSession 凭 Cookie 刷新恢复会话（浏览器端不传请求体）', async () => {
     const calls: Array<{ path: string; body?: string; credentials?: string }> = []
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {

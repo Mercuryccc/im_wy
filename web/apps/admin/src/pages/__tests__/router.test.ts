@@ -6,8 +6,8 @@ import { useAuthStore } from '../../auth'
 import App from '../../App.vue'
 import LoginPage from '../LoginPage.vue'
 
-const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), api: { me: vi.fn() }, rest: { get: vi.fn() } }))
-vi.mock('../../client', () => ({ adminClient: client }))
+const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), me: vi.fn(), cluster: vi.fn() }))
+vi.mock('../../client', () => ({ adminClient: { ...client, rest: { get: (path: string) => (path === '/auth/me' ? client.me() : client.cluster()) } } }))
 // 这里只测路由和布局，业务页面有自己的测试
 vi.mock('../org/UsersPage.vue', () => ({ default: { render: () => null } }))
 
@@ -19,8 +19,8 @@ describe('后台路由和登录', () => {
     location.hash = ''
     client.loadSession.mockReset().mockRejectedValue(new Error('没有会话'))
     client.login.mockReset().mockResolvedValue('ok')
-    client.api.me.mockReset().mockResolvedValue(ME)
-    client.rest.get.mockReset().mockRejectedValue(new Error('取不到'))
+    client.me.mockReset().mockResolvedValue(ME)
+    client.cluster.mockReset().mockRejectedValue(new Error('取不到'))
   })
 
   it('没有登录：打开任何页面都到登录页，地址在 # 后面', async () => {
@@ -62,7 +62,7 @@ describe('后台路由和登录', () => {
   })
 
   it('部门管理员：首页是人员与部门，进不了别的页面，不查主备状态', async () => {
-    client.api.me.mockResolvedValue({ ...ME, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
+    client.me.mockResolvedValue({ ...ME, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
     client.loadSession.mockResolvedValue(undefined)
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -72,12 +72,22 @@ describe('后台路由和登录', () => {
     expect(router.currentRoute.value.path).toBe('/org/users')
     await router.push('/oplog')
     expect(router.currentRoute.value.path).toBe('/org/users')
-    expect(client.rest.get).not.toHaveBeenCalled()
+    expect(client.cluster).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
+  it('没改初始密码就刷新页面：回登录页，说明到聊天客户端改', async () => {
+    client.loadSession.mockResolvedValue('must-change-password')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const app = mount(App, { global: { plugins: [pinia, createAdminRouter()] } })
+    await vi.waitFor(() => expect(app.text()).toContain('请先在聊天客户端登录并修改密码'))
+    expect([useAuthStore().isLoggedIn, client.me.mock.calls.length]).toEqual([false, 0])
     app.unmount()
   })
 
   it('没有后台角色：留在登录页并说明原因', async () => {
-    client.api.me.mockResolvedValue({ ...ME, roles: [] })
+    client.me.mockResolvedValue({ ...ME, roles: [] })
     const router = createAdminRouter()
     await router.push('/login')
     const page = mount(LoginPage, { global: { plugins: [router] } })

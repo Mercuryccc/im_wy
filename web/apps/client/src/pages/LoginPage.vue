@@ -155,7 +155,11 @@ function startCountdown(msg: string, seconds: number): void {
   if (seconds > 0) timer = setInterval(show, 1000)
 }
 
+// 首次登录强制改密：刷新页面后凭 Cookie 恢复会话，本页打开以后才知道
+const offState = props.client.onStateChange((state) => state === 'must-change-password' && startChange())
+
 onBeforeUnmount(() => {
+  offState()
   clearInterval(timer)
   window.removeEventListener('pageshow', onPageShow)
 })
@@ -175,6 +179,7 @@ const policy = ref(DEFAULT_PASSWORD_POLICY)
 const rules = computed(() => passwordRules(policy.value, newPassword.value, props.client.user?.username ?? username.value.trim()))
 
 function startChange(): void {
+  if (changeMode.value) return
   changeMode.value = true
   void props.client.passwordPolicy().then((p) => (policy.value = p)).catch(() => {})
 }
@@ -213,7 +218,6 @@ const pkgText = computed(() =>
 onMounted(() => {
   void loadSso()
   window.addEventListener('pageshow', onPageShow)
-  // 首次登录强制改密也可能在刷新会话后出现
   if (props.client.state === 'must-change-password') startChange()
   if (isDesktop()) return
   void props.client.rest

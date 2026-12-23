@@ -7,7 +7,7 @@
  * - 刷新会换发新 Cookie、旧的立即作废，同一浏览器多标签页必须串行：
  *   有 Web Locks 就加锁，串行后拿到的已是新 Cookie（auth.md「浏览器里的多个页面」）；
  * - 到期前 5 分钟自动刷新；同一浏览器的标签页共用一个会话，一页刷新后其他页手里的访问令牌就作废，所以刷新、登录后
- *   把新令牌用 BroadcastChannel 发给其他页（只在内存里传，不写进存储），同一个人的直接换上；
+ *   把新令牌用 BroadcastChannel 发给其他页（只在内存里传，不写进存储），同一个人的直接换上，设备 ID 跟着换成本机存储里的；
  * - 浏览器端收到 401/unauthorized 时先刷新再重试，作为兜底；桌面端由调用方决定；
  * - 首次登录强制改密：must_change_password 状态下只允许改密与登出；
  * - 刷新被服务端拒绝才回登录页；连不上服务器时保留刷新令牌，过一会再试（断开服务端后还能看本地历史）；
@@ -184,7 +184,8 @@ export interface ImClient {
   /** 统一登录页（sso.md）；与聊天的登录无关。 */
   readonly sso: SsoApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
-  loadSession(): Promise<'ok' | 'anonymous'>
+  /** 凭刷新令牌恢复登录；还没改初始密码的账号要先改密，不建连接。 */
+  loadSession(): Promise<'ok' | 'anonymous' | 'must-change-password'>
   /** 退出登录：本机立即生效，不会失败；返回时服务端已吊销，或已经转为稍后补上（onLogoutPending）。 */
   logout(): Promise<void>
   changePassword(oldPassword: string, newPassword: string): Promise<void>
@@ -240,10 +241,15 @@ export function createClient(options: CreateClientOptions): ImClient {
     else localStorage.setItem(DEVICE_ID_KEY, id)
   }
 
+  /** 浏览器端：各标签页共用一个设备 ID，别的页登录后可能换了，每次都先看本机存储，没有再用内存里的。 */
+  function sharedDeviceId(): string | undefined {
+    if (runtime.kind === 'browser') deviceId = localStorage.getItem(DEVICE_ID_KEY) ?? deviceId
+    return deviceId
+  }
+
   async function loadDeviceId(): Promise<string | undefined> {
-    if (deviceId) return deviceId
-    if (runtime.kind === 'tauri') deviceId = (await runtime.store.get(DEVICE_ID_KEY)) as string | undefined
-    else deviceId = localStorage.getItem(DEVICE_ID_KEY) ?? undefined
+    if (runtime.kind === 'browser') return sharedDeviceId()
+    deviceId ??= (await runtime.store.get(DEVICE_ID_KEY)) as string | undefined
     return deviceId
   }
 
@@ -275,7 +281,9 @@ export function createClient(options: CreateClientOptions): ImClient {
   if (tabs) {
     tabs.onmessage = (e: MessageEvent<SharedTokens>) => {
       // 换了人登录的不接；自己后来又换过的，晚到的旧令牌也不接
-      if (user && e.data.user_id === user.id && e.data.at > tokenAt) setTokens(e.data, e.data.at)
+      if (!user || e.data.user_id !== user.id || e.data.at <= tokenAt) return
+      sharedDeviceId() // 重连时设备 ID 要和令牌是同一个会话的
+      setTokens(e.data, e.data.at)
     }
   }
 
@@ -489,6 +497,7 @@ export function createClient(options: CreateClientOptions): ImClient {
             if (current !== session) return // 刷新途中退出了：revokeSession 会凭 Cookie 再换一个来吊销
             if (user && user.id !== me.id) return expire()
             const at = Date.now()
+            sharedDeviceId()
             if (!user) applyMe(me)
             setTokens(res, at)
             return shareTokens(me.id, res, at)
@@ -610,9 +619,11 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   function connectWs(): void {
     if (!accessToken && !offlineStart) return
-    if (realtime) transport.start()
+    if (realtime && !mustChange) transport.start()
     syncWsState()
   }
+
+  const outcome = (): 'ok' | 'must-change-password' => (mustChange ? 'must-change-password' : 'ok')
 
   // ---- 对外接口 ----
 
@@ -674,12 +685,13 @@ export function createClient(options: CreateClientOptions): ImClient {
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
-      const id = await loadDeviceId()
       if (logoutPending()) await revokeSession() // 上次退出还没吊销：先补上，免得之后把这次登录的 Cookie 清掉
       let res!: AuthLoginResponse
       try {
         await withLock(async () => {
+          const id = await loadDeviceId() // 在锁内读和存：别的标签页刚登录过就沿用它得到的设备 ID，不再多出一个终端
           res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
+          persistDeviceId(res.device_id)
           endLogout()
           shareTokens(res.user.id, res, Date.now())
         })
@@ -689,8 +701,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         throw e
       }
       applyLogin(res)
-      if (res.must_change_password) {
-        mustChange = true
+      if (mustChange) {
         setState('must-change-password')
         return 'must-change-password'
       }
@@ -709,7 +720,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       // 连接 auth 帧要带登录时拿到的设备 ID（ws.md：须与令牌绑定的设备一致），页面刷新后从本机取回
       await loadDeviceId()
       const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
-      if (!desktop && accessToken) return 'ok'
+      if (!desktop && accessToken) return outcome()
       if (desktop && !stored) return 'anonymous'
       const cached = desktop ? ((await runtime.store.get(USER_STORE_KEY)) as StoredUser | undefined) : undefined
       const current = session
@@ -731,7 +742,7 @@ export function createClient(options: CreateClientOptions): ImClient {
       }
       if (!user) return 'anonymous'
       connectWs()
-      return 'ok'
+      return outcome()
     },
 
     async logout() {
@@ -766,13 +777,14 @@ export function createClient(options: CreateClientOptions): ImClient {
   function applyLogin(res: AuthLoginResponse): void {
     user = res.user
     mustChange = res.must_change_password
-    persistDeviceId(res.device_id)
     setTokens(res)
   }
 
   function applyMe(me: AuthMeResponse): void {
     user = { id: me.id, username: me.username, display_name: me.display_name }
+    mustChange = me.must_change_password
     roles.splice(0, roles.length, ...me.roles)
+    if (mustChange) return // 改密以前不能用本机缓存直接进主界面
     if (runtime.kind === 'tauri') void runtime.store.set(USER_STORE_KEY, { user, roles: me.roles } satisfies StoredUser)
   }
 

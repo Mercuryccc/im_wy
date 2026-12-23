@@ -2,7 +2,6 @@
  * 后台的登录状态：会话失效时清掉身份、回登录页（业务页面随路由卸载，人员资料不留在屏幕上）；
  * 每 5 分钟重新取一次角色（auth.md「管理后台重新取角色」）。
  */
-import { ApiError } from '@im/core'
 import type { Router } from 'vue-router'
 import { useAuthStore } from './auth'
 import { adminClient } from './client'
@@ -26,12 +25,7 @@ export function watchSession(router: Router): () => void {
     const id = auth.identity?.id
     if (id === undefined) return
     try {
-      await auth.fetchMe().catch(async (e: unknown) => {
-        if (!(e instanceof ApiError && e.code === 'unauthorized')) throw e
-        // 令牌被吊销：rest 的请求会先刷新令牌，刷新被拒就退出登录
-        await adminClient.rest.get('/auth/me')
-        await auth.fetchMe()
-      })
+      await auth.fetchMe()
     } catch {
       return // 连不上时等下一次；登录失效的由下面的 onStateChange 处理
     }
