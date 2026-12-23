@@ -405,7 +405,7 @@ async function copy(): Promise<void> {
               >{{ leftLabel }}</span>
             </button>
             <p class="mnote">
-              发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器供审计。
+              发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
             </p>
           </div>
         </ImPop>
@@ -581,7 +581,7 @@ async function copy(): Promise<void> {
                 >{{ leftLabel }}</span>
               </button>
               <p class="mnote">
-                发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器供审计。
+                发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
               </p>
             </div>
           </ImPop>

@@ -314,9 +314,6 @@ onMounted(() => {
         </button>
       </template>
 
-      <p class="audit">
-        本系统的聊天记录和文件可能被审计
-      </p>
       <p class="server-status">
         内网连接正常 · 服务器 im.local
       </p>
@@ -390,8 +387,7 @@ onMounted(() => {
 .primary:hover { background: var(--bl-hv); }
 .primary:disabled { opacity: 0.6; cursor: default; }
 .locked { color: var(--warn-tx); font-size: 13px; }
-.audit { margin: var(--s2) 0 0; color: var(--ink3); font-size: 12px; text-align: center; }
-.server-status { margin: 0; color: var(--ok-tx); font-size: 12px; text-align: center; }
+.server-status { margin: var(--s2) 0 0; color: var(--ok-tx); font-size: 12px; text-align: center; }
 @media (max-width: 960px) {
   .login-page { grid-template-columns: 1fr; }
   .brand { display: none; }

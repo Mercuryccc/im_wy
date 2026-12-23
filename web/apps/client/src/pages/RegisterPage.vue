@@ -246,9 +246,6 @@ const submittedText = computed(() => {
           rows="3"
           placeholder="例如：新入职，申请开通聊天工作台账号。"
         /></label>
-        <p class="audit">
-          提交即表示知晓：本系统的聊天记录和文件可能被审计
-        </p>
         <div class="actions">
           <button
             type="button"
@@ -358,10 +355,6 @@ const submittedText = computed(() => {
           </button>
         </div>
       </template>
-
-      <p class="audit">
-        本系统的聊天记录和文件可能被审计
-      </p>
     </main>
   </div>
 </template>
@@ -395,8 +388,7 @@ const submittedText = computed(() => {
 .field textarea { height: auto; padding: var(--s2); }
 .field textarea::placeholder { color: var(--ink3); }
 .hint { color: var(--ink3); font-size: 12px; }
-.audit { margin: var(--s2) 0 0; color: var(--ink3); font-size: 12px; text-align: center; }
-.actions { display: flex; gap: var(--s3); justify-content: flex-end; }
+.actions { margin-top: var(--s2); display: flex; gap: var(--s3); justify-content: flex-end; }
 .primary { height: var(--h-md); border: none; border-radius: var(--r-ctl); background: var(--bl); color: var(--on-bl); font-size: 14px; cursor: pointer; padding: 0 var(--s4); }
 .primary:hover { background: var(--bl-hv); }
 .ghost { height: var(--h-md); border: 1px solid var(--sheet-ln); border-radius: var(--r-ctl); background: var(--btn); color: var(--ink2); font-size: 14px; cursor: pointer; padding: 0 var(--s4); }

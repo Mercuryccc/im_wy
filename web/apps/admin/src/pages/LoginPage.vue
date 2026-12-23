@@ -95,9 +95,6 @@ async function submit(): Promise<void> {
       >
         {{ submitting ? '正在登录…' : '登录' }}
       </button>
-      <p class="audit">
-        本系统的聊天记录和文件可能被审计
-      </p>
     </main>
   </div>
 </template>
@@ -120,5 +117,4 @@ async function submit(): Promise<void> {
 .primary { height: var(--h-lg); border: none; border-radius: var(--r-ctl); background: var(--bl); color: var(--on-bl); font-size: 14px; cursor: pointer; }
 .primary:hover { background: var(--bl-hv); }
 .primary:disabled { opacity: 0.6; cursor: default; }
-.audit { margin: var(--s2) 0 0; color: var(--ink3); font-size: 12px; text-align: center; }
 </style>
