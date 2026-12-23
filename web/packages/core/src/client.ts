@@ -185,7 +185,8 @@ export interface ImClient {
   readonly sso: SsoApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   /** 凭刷新令牌恢复登录；还没改初始密码的账号要先改密，不建连接。 */
-  loadSession(): Promise<'ok' | 'anonymous' | 'must-change-password'>
+  /** unreachable：没问到服务器（断网、5xx、限流），登录可能还有效；anonymous：确实没有登录。 */
+  loadSession(): Promise<'ok' | 'anonymous' | 'unreachable' | 'must-change-password'>
   /** 退出登录：本机立即生效，不会失败；返回时服务端已吊销，或已经转为稍后补上（onLogoutPending）。 */
   logout(): Promise<void>
   changePassword(oldPassword: string, newPassword: string): Promise<void>
@@ -212,6 +213,8 @@ export function createClient(options: CreateClientOptions): ImClient {
   let deviceId: string | undefined
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> | undefined
+  /** 最近一次刷新没问到服务器（断网、5xx、限流），不是被拒绝。 */
+  let unreachable = false
   /** 每次清会话加一：刷新的响应回来时对不上，说明已经退出，新令牌不能再用。 */
   let session = 0
   /** 本机时间减服务端时间（毫秒）；auth 成功后更新。 */
@@ -235,20 +238,24 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   // ---- 令牌与设备 ----
 
-  function persistDeviceId(id: string): void {
+  /** 浏览器端另按账号各存一份：先后用两个账号时，各自沿用自己的终端。 */
+  const deviceKeyOf = (username: string): string => `${DEVICE_ID_KEY}.${username.trim().toLowerCase()}`
+
+  function persistDeviceId(id: string, usernames: string[]): void {
     deviceId = id
     if (runtime.kind === 'tauri') void runtime.store.set(DEVICE_ID_KEY, id)
-    else localStorage.setItem(DEVICE_ID_KEY, id)
+    else for (const key of [DEVICE_ID_KEY, ...usernames.map(deviceKeyOf)]) localStorage.setItem(key, id)
   }
 
-  /** 浏览器端：各标签页共用一个设备 ID，别的页登录后可能换了，每次都先看本机存储，没有再用内存里的。 */
-  function sharedDeviceId(): string | undefined {
-    if (runtime.kind === 'browser') deviceId = localStorage.getItem(DEVICE_ID_KEY) ?? deviceId
-    return deviceId
+  /** 浏览器端：各标签页共用设备 ID，别的页登录后可能换了，每次都先看本机存储：先找这个账号的，再找最近登录的，都没有才用内存里的。 */
+  function sharedDeviceId(username: string | undefined): string | undefined {
+    if (runtime.kind !== 'browser') return deviceId
+    const own = username ? localStorage.getItem(deviceKeyOf(username)) : null
+    return (deviceId = own ?? localStorage.getItem(DEVICE_ID_KEY) ?? deviceId)
   }
 
-  async function loadDeviceId(): Promise<string | undefined> {
-    if (runtime.kind === 'browser') return sharedDeviceId()
+  async function loadDeviceId(username?: string): Promise<string | undefined> {
+    if (runtime.kind === 'browser') return sharedDeviceId(username)
     deviceId ??= (await runtime.store.get(DEVICE_ID_KEY)) as string | undefined
     return deviceId
   }
@@ -282,7 +289,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     tabs.onmessage = (e: MessageEvent<SharedTokens>) => {
       // 换了人登录的不接；自己后来又换过的，晚到的旧令牌也不接
       if (!user || e.data.user_id !== user.id || e.data.at <= tokenAt) return
-      sharedDeviceId() // 重连时设备 ID 要和令牌是同一个会话的
+      sharedDeviceId(user.username) // 重连时设备 ID 要和令牌是同一个会话的
       setTokens(e.data, e.data.at)
     }
   }
@@ -308,10 +315,15 @@ export function createClient(options: CreateClientOptions): ImClient {
   /** 删除本机的本地数据和设备 ID（设备 ID 已作废，下次登录由服务端发新的）。删除失败也继续回登录页。 */
   async function eraseLocal(): Promise<void> {
     transport.stop()
+    const wiped = deviceId
     deviceId = undefined
     try {
       if (runtime.kind === 'tauri') await runtime.store.set(DEVICE_ID_KEY, undefined)
-      else localStorage.removeItem(DEVICE_ID_KEY)
+      else {
+        // 共用的和账号自己的都要删，留下一份就会一直带着作废的登录；别的账号的终端没有被擦除，不动
+        const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!)
+        for (const k of keys) if ((k === DEVICE_ID_KEY || k.startsWith(`${DEVICE_ID_KEY}.`)) && localStorage.getItem(k) === wiped) localStorage.removeItem(k)
+      }
       await options.onWipe?.()
     } catch (e) {
       console.error('远程擦除时删除本地数据失败', e)
@@ -423,7 +435,8 @@ export function createClient(options: CreateClientOptions): ImClient {
         await withLock(async () => {
           if (!logoutPending()) return // 别的标签页已经补上，或又登录了
           timer = setTimeout(() => abort.abort(), REVOKE_TIMEOUT_MS)
-          let token = revokeToken
+          const own = revokeToken
+          let token = own
           if (runtime.kind === 'browser') {
             // 内存里的令牌可能没有（刷新过页面）或已被别的标签页换掉：凭 Cookie 换一个再退出
             try {
@@ -438,11 +451,12 @@ export function createClient(options: CreateClientOptions): ImClient {
             revokeRefresh = undefined // 换过一次就作废了
           }
           if (token) await api.logout(token, abort.signal)
+          // Cookie 可能已经是另一个账号的（在后台换了人登录）：本人的会话也要吊销。退出接口会清 Cookie，所以放在后面
+          if (own && own !== token) await api.logout(own, abort.signal)
         })
         endLogout()
       } catch (e) {
         if (refreshRejected(e)) return endLogout() // 会话早就没了
-        if (runtime.kind === 'browser') revokeToken = undefined // 之后凭 Cookie 就能补，不用再留着
         revokeTimer = setTimeout(retryRevoke, REFRESH_RETRY_SEC * 1000)
         globalThis.addEventListener?.('online', retryRevoke)
         showPending(true)
@@ -481,6 +495,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     const current = session
     const before = accessToken
     const abort = new AbortController()
+    unreachable = false
     refreshing = (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
@@ -497,7 +512,7 @@ export function createClient(options: CreateClientOptions): ImClient {
             if (current !== session) return // 刷新途中退出了：revokeSession 会凭 Cookie 再换一个来吊销
             if (user && user.id !== me.id) return expire()
             const at = Date.now()
-            sharedDeviceId()
+            sharedDeviceId(me.username)
             if (!user) applyMe(me)
             setTokens(res, at)
             return shareTokens(me.id, res, at)
@@ -512,12 +527,13 @@ export function createClient(options: CreateClientOptions): ImClient {
           await wipeDevice(e.msg)
         } else if (refreshRejected(e)) {
           expire()
-        } else if (user) {
+        } else if (!user) {
+          unreachable = true // 启动时恢复会话又连不上：保留刷新令牌，留在登录页，下次启动再试
+        } else {
           // 连不上服务器：保留刷新令牌，界面保持登录，过一会再试
           if (refreshTimer) clearTimeout(refreshTimer)
           refreshTimer = setTimeout(() => void doRefresh(), REFRESH_RETRY_SEC * 1000)
         }
-        // 还没登录（启动时恢复会话）又连不上：保留刷新令牌，留在登录页，下次启动再试
       } finally {
         if (timer) clearTimeout(timer)
         refreshing = undefined
@@ -689,9 +705,9 @@ export function createClient(options: CreateClientOptions): ImClient {
       let res!: AuthLoginResponse
       try {
         await withLock(async () => {
-          const id = await loadDeviceId() // 在锁内读和存：别的标签页刚登录过就沿用它得到的设备 ID，不再多出一个终端
+          const id = await loadDeviceId(username) // 在锁内读和存：别的标签页刚登录过就沿用它得到的设备 ID，不再多出一个终端
           res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
-          persistDeviceId(res.device_id)
+          persistDeviceId(res.device_id, [username, res.user.username])
           endLogout()
           shareTokens(res.user.id, res, Date.now())
         })
@@ -740,7 +756,7 @@ export function createClient(options: CreateClientOptions): ImClient {
           roles.splice(0, roles.length, ...cached.roles)
         }
       }
-      if (!user) return 'anonymous'
+      if (!user) return unreachable ? 'unreachable' : 'anonymous'
       connectWs()
       return outcome()
     },

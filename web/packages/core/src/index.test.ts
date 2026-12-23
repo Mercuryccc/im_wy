@@ -208,6 +208,7 @@ describe('登录与连接', () => {
   })
 
   it('页面刷新后 loadSession 恢复会话：auth 帧带上登录时存下的设备 ID', async () => {
+    localStorage.clear()
     localStorage.setItem('im.device_id', 'dv_saved')
     vi.stubGlobal('fetch', mockFetch({
       '/api/v1/auth/refresh': { access_token: 'at_2', access_expires_in: 7200, refresh_expires_in: 2592000 },

@@ -5,12 +5,16 @@
  * dept_admin（部门管理员，带所管部门）；只有这两种，没有审计员
  * （协议注释明确，V1 不设审计员、不做消息审计）。
  */
+import { ApiError } from '@im/core'
 import type { AuthMeResponse } from '@im/protocol'
 import { defineStore } from 'pinia'
 import { adminClient } from './client'
 
 /** 后台没有改密页：在聊天页改。 */
 export const MUST_CHANGE = '首次登录需要修改密码：请先在聊天客户端登录并修改密码，再回到后台。'
+
+export const NO_ROLE = '你的账号没有后台管理权限，如有疑问请联系系统管理员。'
+const UNREACHABLE = '暂时连不上服务器，请稍后刷新页面重试。'
 
 export type AdminRole = 'sysadmin' | 'dept_admin'
 
@@ -36,16 +40,24 @@ export const useAuthStore = defineStore('auth', {
     isDeptAdmin: (s) => s.identity?.roles.includes('dept_admin') ?? false,
   },
   actions: {
-    /** 页面加载/刷新后调用：凭 Cookie 恢复会话并取角色。 */
+    /** 页面加载/刷新后调用：凭 Cookie 恢复会话并取角色。没问到服务器的不算没登录：说明原因，下次换页再取。 */
     async loadSession(): Promise<void> {
+      this.identity = undefined
+      let reached = true
       try {
-        if ((await adminClient.loadSession()) === 'must-change-password') this.notice = MUST_CHANGE
-        else await this.fetchMe()
-      } catch {
-        this.identity = undefined
-      } finally {
-        this.loaded = true
+        const outcome = await adminClient.loadSession()
+        if (outcome === 'must-change-password') this.notice = MUST_CHANGE
+        else if (outcome === 'unreachable') reached = false
+        else if (outcome === 'ok') {
+          await this.fetchMe()
+          if (!this.hasAdminRole()) this.notice = NO_ROLE
+        }
+      } catch (e) {
+        // 返回 401 而连接层还留着会话的，是换令牌时连不上
+        reached = e instanceof ApiError && e.code === 'unauthorized' && adminClient.state === 'anonymous'
       }
+      if (!reached) this.notice = UNREACHABLE
+      this.loaded = reached
     },
     /** 经 rest 取：返回 401 时会换上新令牌再取（别的标签页可能刚换过）；刷新也被拒绝才算没登录。 */
     async fetchMe(): Promise<void> {
