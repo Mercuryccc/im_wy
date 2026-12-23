@@ -41,14 +41,14 @@ func TestDo(t *testing.T) {
 
 // 错误里不能带出字段内容和关键词。
 func TestErrorsHideContent(t *testing.T) {
-	const secret = "张三的工资"
-	c, _, _ := fake(t, 400, `{"error":{"type":"search_phase_execution_exception","reason":"`+secret+`","root_cause":[{"type":"parsing_exception","reason":"`+secret+`"}]},"status":400}`)
+	const content = "张三的工资"
+	c, _, _ := fake(t, 400, `{"error":{"type":"search_phase_execution_exception","reason":"`+content+`","root_cause":[{"type":"parsing_exception","reason":"`+content+`"}]},"status":400}`)
 	err := c.Do(context.Background(), "GET", "/", nil, nil)
-	if !IsStatus(err, 400) || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), "parsing_exception") {
+	if !IsStatus(err, 400) || strings.Contains(err.Error(), content) || !strings.Contains(err.Error(), "parsing_exception") {
 		t.Errorf("err = %v", err)
 	}
-	c, _, _ = fake(t, 200, secret)
-	if err := c.Do(context.Background(), "GET", "/", nil, &struct{}{}); err == nil || strings.Contains(err.Error(), secret) {
+	c, _, _ = fake(t, 200, content)
+	if err := c.Do(context.Background(), "GET", "/", nil, &struct{}{}); err == nil || strings.Contains(err.Error(), content) {
 		t.Errorf("响应不是 JSON：err = %v", err)
 	}
 }
