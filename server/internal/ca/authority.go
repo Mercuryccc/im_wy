@@ -1,0 +1,94 @@
+package ca
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+	"time"
+)
+
+// serverCheck 是检查服务器证书的间隔：换上 imctl 新签的，快到期时续期。
+const serverCheck = time.Hour
+
+// Authority 是 im-server 用的证书：根证书、签设备证书用的设备 CA，和自动续期的服务器证书。
+type Authority struct {
+	dir     string
+	root    *x509.Certificate
+	service *pair
+	device  *pair
+	server  atomic.Pointer[tls.Certificate]
+	now     func() time.Time
+	log     *slog.Logger
+}
+
+// Open 读出数据目录里的证书，服务器证书快到期时先续期；还没有生成过时返回 ErrNotInitialized。不读根 CA 的私钥。
+func Open(dataDir string, now func() time.Time, log *slog.Logger) (*Authority, error) {
+	a := &Authority{dir: caDir(dataDir), now: now, log: log}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	if a.log == nil {
+		a.log = slog.Default()
+	}
+	var err error
+	if a.root, err = loadCert(a.dir, rootName); err != nil {
+		return nil, err
+	}
+	if a.service, err = loadPair(a.dir, serviceName); err != nil {
+		return nil, err
+	}
+	if a.device, err = loadPair(a.dir, deviceName); err != nil {
+		return nil, err
+	}
+	for name, p := range map[string]*pair{serviceName: a.service, deviceName: a.device} {
+		if err := p.cert.CheckSignatureFrom(a.root); err != nil {
+			return nil, fmt.Errorf("%s 不是现在的根 CA 签发的：%w", name, err)
+		}
+	}
+	if err := a.refreshServer(); err != nil {
+		if a.server.Load() == nil {
+			return nil, err
+		}
+		a.log.Error("服务器证书没有续上，先用现在的", "err", err) // 不影响启动
+	}
+	return a, nil
+}
+
+// refreshServer 从磁盘重新读服务器证书，剩余有效期不到 30 天时按原来的主机名和 IP 续期。
+func (a *Authority) refreshServer() error {
+	c, err := readServer(a.dir)
+	if err != nil {
+		return err
+	}
+	if now := a.now(); c.Leaf.NotAfter.Sub(now) < serverRenew {
+		if err := writeServer(a.dir, a.service, hostsOf(c.Leaf), now); err != nil {
+			a.server.Store(c) // 续不了先用旧的
+			return fmt.Errorf("服务器证书续期：%w", err)
+		}
+		if c, err = readServer(a.dir); err != nil {
+			return err
+		}
+		a.log.Info("服务器证书已续期", "not_after", c.Leaf.NotAfter)
+	}
+	a.server.Store(c)
+	return nil
+}
+
+// Run 每小时检查一次服务器证书，直到 ctx 结束。
+func (a *Authority) Run(ctx context.Context) {
+	t := time.NewTicker(serverCheck)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := a.refreshServer(); err != nil {
+				a.log.Error("检查服务器证书失败，继续用现在的", "err", err)
+			}
+		}
+	}
+}
