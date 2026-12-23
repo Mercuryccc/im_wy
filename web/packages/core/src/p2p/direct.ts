@@ -12,6 +12,7 @@ import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
 import { DirectError, type DirectLink, type DirectRequest } from './link'
 import { CLOCK_AHEAD_MS, decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
 import { Reach } from './reach'
+import { Resync } from './resync'
 import { Trust } from './trust'
 
 export const FrameP2PMsg = 'p2p.msg'
@@ -43,6 +44,8 @@ export interface DirectOptions {
   link: DirectLink
   /** 本地可见的联系人，没有停用（通讯录）。 */
   isContact: (userId: number) => boolean
+  /** 补传前上传这条消息的文件，见 ResyncOptions.upload。 */
+  upload?: (msg: StoredMessage) => Promise<number | undefined>
   random?: () => number
   now?: () => number
 }
@@ -51,8 +54,7 @@ export class DirectEngine implements DirectSender {
   readonly trust: Trust
   readonly reach: Reach
   readonly link: DirectLink
-  /** 收到直连消息时本机正连着服务端：马上在后台补传（resync.ts 接上）。 */
-  onReceivedOnline: (() => void) | undefined
+  readonly resync: Resync
   /** 其他模块处理的请求（取文件）。 */
   readonly handlers = new Map<string, (req: DirectRequest) => Promise<unknown>>()
 
@@ -87,6 +89,7 @@ export class DirectEngine implements DirectSender {
     this.now = opts.now ?? (() => Date.now())
     this.reach = new Reach(this.now)
     this.trust = new Trust({ link: opts.link, store: opts.sync.store, rest: opts.client.rest, convs: opts.client.convs, now: this.now, onChange: () => this.changed() })
+    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, upload: opts.upload, onChange: () => this.changed() })
     this.link.onRequest((req) => this.onRequest(req))
     this.link.onSighting((s) => {
       const peer = this.trust.peers.get(s.device_id)
@@ -117,7 +120,10 @@ export class DirectEngine implements DirectSender {
       this.client.onStateChange((s) => this.onState(s)),
       this.client.onPush((f) => this.onPush(f)),
     ]
+    this.client.setResyncGate(() => this.resync.pending)
     await this.trust.load({ user_id: this.meId, device_id: deviceId })
+    // 上次运行留下的没补传的消息：这次登录时已经在线了，在后台补传
+    this.resync.pending = (await this.sync.store.listPending()).length > 0
     if (this.running) this.onState(this.client.state)
   }
 
@@ -129,6 +135,9 @@ export class DirectEngine implements DirectSender {
     this.leave()
     for (const off of this.offs) off()
     this.sync.setDirect(undefined)
+    this.client.setResyncGate(undefined)
+    this.resync.stop()
+    this.resync.pending = false
     this.trust.stop()
     this.reach.clear()
     this.viewed.clear()
@@ -155,6 +164,8 @@ export class DirectEngine implements DirectSender {
     this.up = up
     if (changed) this.trust.setOnline(up)
     if (up && changed) void this.sync.reconcile().then(async () => this.trust.refreshMembers(await this.sync.listConversations()))
+    if (changed && !up) this.resync.stop()
+    if (up && changed && this.resync.pending) void this.flushSettled().then(() => this.resync.run())
     if (state === 'degraded') void this.enter()
     // 断开后还在重连：直连继续（比如降级后点了重试）；其余状态都停
     else if (state !== 'reconnecting' && state !== 'connecting') this.leave()
@@ -241,6 +252,7 @@ export class DirectEngine implements DirectSender {
     const msg = toStored({ v: 1, ...signed }, { raw, sig }, { now: this.now(), quoted })
     if (path) msg.p2p!.path = path
     await this.sync.insertDirect(msg)
+    this.resync.pending = true
     if (this.degraded) {
       const item = await this.enqueue(msg)
       for (const id of item?.todo ?? []) this.drain(this.trust.peers.get(id)!)
@@ -391,7 +403,8 @@ export class DirectEngine implements DirectSender {
     const quoted = quoteId ? await this.sync.store.getMessage(msg.conv_id, quoteId) : undefined
     const added = await this.sync.insertDirect(toStored(msg, { raw: raw!, sig }, { now, received: true, quoted }))
     if (!added && !(await this.sync.store.getMessage(msg.conv_id, msg.id))) throw new DirectError('busy') // 正在退出登录
-    if (added && isConnected(this.client.state)) this.onReceivedOnline?.()
+    if (added) this.resync.pending = true
+    if (added && isConnected(this.client.state)) this.resync.soon()
     return { id: msg.id }
   }
 
