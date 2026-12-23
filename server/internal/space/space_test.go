@@ -20,6 +20,15 @@ import (
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
+)
+
+// 默认的空间容量和回收站天数（消息与文件设置）。
+const (
+	deptQuota     = 200 << 30
+	groupQuota    = 20 << 30
+	personalQuota = 5 << 30
+	trashKeep     = 30 * 24 * time.Hour
 )
 
 var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
@@ -114,7 +123,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.files = file.New(file.Config{DB: e.conn, Disk: e.disk, Now: func() time.Time { return e.now }})
-	e.svc = New(Config{DB: e.conn, Files: e.files, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e,
+	e.svc = New(Config{DB: e.conn, Files: e.files, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e, Settings: settings.New(e.conn),
 		Now: func() time.Time { return e.now }})
 	e.files.SetSpaces(e.svc)
 	e.svc.changes.window = time.Hour // 测试里用 flush 推出

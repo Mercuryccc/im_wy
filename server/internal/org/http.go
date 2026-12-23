@@ -107,7 +107,7 @@ func writeJSONGzip(c *gin.Context, v any) {
 		c.Status(http.StatusInternalServerError)
 		return
 	}
-	c.Header("Vary", "Accept-Encoding")
+	c.Writer.Header().Add("Vary", "Accept-Encoding")
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	if !acceptsGzip(c.GetHeader("Accept-Encoding")) {
 		c.Status(http.StatusOK)

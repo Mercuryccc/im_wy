@@ -25,6 +25,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - 浏览器端：
   - 用前端开发服务器把 `/api` 和 `/ws` 代理到接口桩，让页面和接口同源。
   - Cookie `im_rt` 带 `Secure` 属性，浏览器只在 `https` 或 `http://localhost` 下保存它，所以开发时用 localhost 打开页面。
+- 桌面端打包后的页面（来源 `http://tauri.localhost`）可以跨源调用接口，规则和真实服务相同（[README.md](README.md#跨源访问)）。设了 `IM_WEB_DIR` 时接口桩也提供网页，可以直接用构建产物联调。
 - WebSocket 只接受同源、`localhost`、`127.0.0.1` 和 `tauri.localhost` 页面发起的连接；安卓、鸿蒙 App 不带 `Origin` 头，不受限制。
 
 ## 示例账号
@@ -165,12 +166,12 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 接口 | 接口桩的行为 |
 | --- | --- |
-| `POST /api/v1/auth/login`（补充） | 先校验密码。停用账号（陈静）密码正确时返回 `account_disabled`，密码错误时与普通账号相同。申请已通过的工号不再按申请拦截；还不能登录的申请用申请时设置的密码校验 |
+| `POST /api/v1/auth/login`（补充） | 工号超过 32 字时返回 `invalid_request`（`too_long`），不计入失败次数；查询、修改注册申请也一样。先校验密码。停用账号（陈静）密码正确时返回 `account_disabled`，密码错误时与普通账号相同。申请已通过的工号不再按申请拦截；还不能登录的申请用申请时设置的密码校验 |
 | `GET /api/v1/auth/devices` | 列出本人未吊销、刷新令牌未过期的终端，本终端在最前，其余按登录时间从新到旧。<br>`name`、`ip` 取登录时的值；`online` 看有没有 WebSocket 连接；在线时 `last_seen_at` 为现在，不在线时为 null；没有 `client_version`。<br>`limits` 固定每类 1 个，`on_exceed` 固定 `kick_oldest` |
 | `POST /api/v1/auth/devices/{device_id}/logout` | 吊销该终端的令牌；它在线时推 `kicked`（`self_logout`）后以 4003 断开。<br>传本终端返回 `invalid_request`（`fields.device_id` 为 `current`）；不存在、别人的、已下线的返回 `not_found` |
 | `POST /api/v1/auth/logout-others` | 对本人其他全部终端做同样处理；没有其他终端时也返回 204 |
 | `GET /api/v1/auth/register/departments` | 返回全部部门，先上级后下级，同级按排序 |
-| `POST /api/v1/auth/register` | 先校验字段：姓名、职务最多 32 字，说明最多 200 字，手机号 11 位数字，部门必须存在，`platform` 必须合法。<br>再查工号：已有账号或申请时返回 `username_taken`。最后按默认密码规则校验。<br>成功后进入审核中，返回 201 和进度对象；之后用申请时设置的密码登录，返回 `registration_pending` |
+| `POST /api/v1/auth/register` | 先校验字段：姓名、职务最多 32 字，说明最多 200 字，工号按格式检查，手机号 11 位数字，部门必须存在，`platform` 必须合法。<br>再查工号：已有账号或申请时返回 `username_taken`。最后按默认密码规则校验。<br>成功后进入审核中，返回 201 和进度对象；之后用申请时设置的密码登录，返回 `registration_pending` |
 | `POST /api/v1/auth/register/status` | 用申请时设置的密码校验，输错计入登录的失败次数。<br>没有自助注册申请的工号，包括已有账号的人（如王强），结果与密码错误相同 |
 | `PUT /api/v1/auth/register` | 审核中可以改，提交时间不变。<br>已退回的改后回到审核中，提交时间更新，退回原因和审核记录清空。<br>可以改工号，新工号已被占用时返回 `username_taken`；`application.password` 不填时沿用原密码；已通过返回 `already_approved` |
 | `GET /api/v1/org/contacts/sync` | `version` 是本次结果的摘要，以 `o_` 开头。<br>`since` 等于当前版本时返回空增量；`since` 是接口桩记得的旧版本时返回增量（有变化的部门和人员，以及不再出现的 ID）。<br>不带 `since`、版本不认识，或者本人的所属部门、任何人的不公开字段有变化时，返回全量。<br>只有本人是部门群成员时，部门才带 `group_conv_id` |
@@ -212,7 +213,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 2. 有账号但没有自助注册申请的工号（如王强）查询进度或修改申请：接口桩与工号不存在相同，返回 `wrong_password` 并计入失败次数，即使密码正确也一样。
 3. 修改审核中的申请是否更新 `submitted_at`：接口桩不更新（后台按提交时间排审核队列）；只有退回后重新提交才更新。
 4. 改了工号、又没填新密码时：接口桩仍按新工号校验沿用的旧密码，不符合规则时返回 `weak_password`。
-5. 工号的格式和长度：文档没写，接口桩只要求非空；真实实现限制最多 64 字（[http/auth.md](http/auth.md#待确认) 待确认 9）。
+5. 工号的格式和长度：已定，接口桩和真实实现一样检查（[http/auth.md](http/auth.md#待确认) 待确认 9）。
 6. 注册时同时有 `username_taken` 和 `weak_password`：接口桩先返回 `username_taken`。
 7. 本人没有任何终端在线时查本人状态、或设置手动状态：接口桩保存手动状态，返回 `offline`；有手动状态时 `manual` 为 true，不带 `note`。
 8. 已停用的人算不算“部门里有人”：接口桩 `member_count` 不计（与成员列表一致）；判断部门是否可见时计（他们在同步结果里，他们的部门要能找到）。
@@ -471,7 +472,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/ca/certs`、`/ca`、`/ca/root.crt`、`/ca/root.pem` | 不要求登录，返回真实的根证书和设备 CA 证书。`/ca` 是一个占位页，只有根证书的 SHA-256 指纹和两个下载链接 |
 | `POST /api/v1/ca/device-cert` | 只给 Windows 终端用，其他平台返回 403 `p2p_not_allowed`，`details.platform` 为终端类型。证书请求解析失败、公钥不是 P-256、或自签名无效，返回 400 `invalid_csr`。<br>用设备 CA 签发真实证书：CN=<user_id>/<device_id>，SAN 是 `urn:im:user:…`、`urn:im:device:…`，有效期 7 天，`not_before` 提前 5 分钟，`renew_after` 为 24 小时后，序列号是 32 位十六进制。每个终端每小时 10 次，超过返回 429。签发后用 `p2p.peers` 增量推给其他参与的终端 |
 | `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
-| `p2p.peers`、`ca_renew` | Windows 终端 `auth` 时带了 `lan_addrs` 才算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
+| `p2p.peers`、`ca_renew` | Windows 终端都算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；这次没有上报能用的 `lan_addrs` 时不出现在别人的地址表里（地址的取舍和真实服务相同）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
 | `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送 |
 
 ### 不模拟的部分
@@ -485,11 +486,10 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ### 待确认
 
-1. Windows 终端 `auth` 时没带 `lan_addrs`：接口桩当作不参与，不推 `ca_crl` 和 `p2p.peers`；证书接口和 `sync.offline` 照常能用。
-2. 单聊对方已停用，补传降级期间发给他的消息：offline.md 步骤 7 没列这一条，接口桩照常入库。
-3. 补传时发送者已退群、群开着全员禁言：按发送者当前的角色判断，所以会被拒（`invalid_content`）。
-4. 补传消息的 HLC 晚于服务端当前时间换算的 HLC：接口桩改用服务端分配的下一个 HLC；不晚时保留原值。
-5. 申请设备证书的频率怎么计次：`csr` 为空的请求不计，返回 `invalid_csr` 的也计。
+1. 单聊对方已停用，补传降级期间发给他的消息：offline.md 步骤 7 没列这一条，接口桩照常入库。
+2. 补传时发送者已退群、群开着全员禁言：按发送者当前的角色判断，所以会被拒（`invalid_content`）。
+3. 补传消息的 HLC 晚于服务端当前时间换算的 HLC：接口桩改用服务端分配的下一个 HLC；不晚时保留原值。
+4. 申请设备证书的频率怎么计次：`csr` 为空的请求不计，返回 `invalid_csr` 的也计。
 
 ## 开放平台、群机器人、统一认证、工作台
 
@@ -753,7 +753,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | PATCH /admin/users/{user_id} | 只改给出的字段；部门管理员越权时返回 403，`fields` 列出越权的字段；内置管理员改工号或部门返回 `builtin_account`；调出某部门时撤销该部门的管理员角色，部门群成员同步调整 |
 | POST /admin/users/{user_id}/disable | 依次检查：权限 → 内置 → 已禁用（409）→ 最后一名系统管理员 → 本人。通过后吊销全部终端（在线的推 `kicked`，原因 `account_disabled`，再断开），之后登录返回 `account_disabled`；按会话模块的规则转让群主（生成 `owner_transferred`）；撤销角色；移出部门群（生成 `member_removed`） |
 | POST /admin/users/{user_id}/enable | 恢复并重新加入部门群；不是禁用状态返回 409 |
-| POST /admin/users/{user_id}/reset-password | 生成新密码，清除输错计数，下线全部终端（`kicked` 原因 `admin`）；已禁用返回 409；内置管理员返回 `builtin_account` |
+| POST /admin/users/{user_id}/reset-password | 生成新密码，清除输错计数，下线全部终端（`kicked` 原因 `admin`）；已禁用返回 409；内置管理员返回 `builtin_account`；部门管理员重置还管理范围外部门的人返回 `forbidden` |
 | POST /admin/users/{user_id}/unlock | 解除锁定，204；本来没锁定时不写日志 |
 | POST /admin/users/batch | 逐人执行，结果放在 `items[].ok`/`err`；`move_dept` 时部门不在范围内，整个请求返回 403 |
 | POST /admin/users/export | 真的 xlsx（文件名“人员-YYYYMMDD.xlsx”）；超过 5000 人返回 400 |
@@ -774,7 +774,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | POST /admin/import/{import_id}/confirm | 返回 202 `importing`，`importDelay` 后建出 16 个账号（来源“导入”、待激活、首次登录须改密）。已确认或已过期返回 410 `import_expired`；另一次导入正在写入返回 409 `conflict` |
 | GET /admin/import/{import_id}/passwords | 完成后 30 分钟内只能下载一次，之后返回 410 `passwords_unavailable` |
 | GET /admin/registrations | 待审核的在前（按提交时间从早到晚），已处理的在后（只列最近 `days` 天，默认 30）；部门管理员只看到申请部门在范围内的 |
-| POST /admin/registrations/{reg_id}/approve | 开通账号（密码是申请时设置的，示例申请都是 `Test1234`；来源“自助注册”，不要求改密），可以立即登录，申请进度里记下审核人；重复处理返回 `registration_reviewed`；工号已被占用返回 `username_taken` |
+| POST /admin/registrations/{reg_id}/approve | 开通账号（密码是申请时设置的，示例申请都是 `Test1234`；来源“自助注册”，不要求改密），可以立即登录，申请进度里记下审核人；重复处理、`version` 对不上返回 `registration_reviewed`；工号已被占用返回 `username_taken` |
 | POST /admin/registrations/{reg_id}/reject | 原因最多 200 字；之后登录返回 `registration_rejected`，带这个原因，申请进度里记下审核人 |
 | GET/POST/PATCH/DELETE /admin/visibility/rules | 规则存在本模块里；两个部门相同的隔离规则重复时返回 409 |
 | GET /admin/visibility/preview | 按启用中的规则计算看不到的人（与“不能主动单聊”的名单相同）和命中的规则 |
@@ -785,10 +785,10 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | GET/PUT /admin/settings/login | 整体替换；保存后当前 IP 不在允许范围内时返回 `self_ip_excluded` |
 | GET/PUT /admin/settings/messages | 整体替换；按文档的范围校验 |
 | GET /admin/retention/preview | 下次清理时间是 01:00（服务器时区）；条数按内存里的消息和用途为 chat、open 的文件计算 |
-| GET /audit/logs | 游标分页，从新到旧；支持文档列出的全部筛选条件；只给 `q` 时只查最近 30 天；第一页写 `audit.log.query`（在查询之后写，所以本条不出现在这次结果里） |
+| GET /audit/logs | 游标分页，从新到旧；支持文档列出的全部筛选条件；只给 `q` 时只查最近 30 天；参数不合法的处理和 `q` 不分大小写同真实接口；第一页写 `audit.log.query`（在查询之后写，所以本条不出现在这次结果里） |
 | GET /audit/actions | 返回 audit.md 已登记的全部动作，按动作名排列 |
 | GET /audit/chain | 状态、最新一条日志、最近的锚点、正在进行的校验、最近 30 次校验 |
-| POST /audit/chain/verify | 返回 202 `running`；`verifyDelay` 后用真的 SHA-256 逐条校验（依次查 hash_mismatch → id_gap → prev_mismatch → anchor_mismatch），完成后写 `audit.chain.verify`；已有校验在进行时返回 `verify_running` |
+| POST /audit/chain/verify | 返回 202 `running`；`verifyDelay` 后用真的 SHA-256 逐条校验（依次查 hash_mismatch → id_gap → prev_mismatch → anchor_mismatch），发起时写一条 `audit.chain.verify`（`sysadmin`），完成后再写一条结果（`system`）；已有校验在进行时返回 `verify_running` |
 | event.push `device_wipe` | 远程擦除在线终端时推送，随后以 4003 断开 |
 
 ### 不模拟的部分
@@ -802,7 +802,8 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - 删除部门时不检查部门空间里的文件（`space_entries` 恒为 0；部门空间由文件库模块按部门当场算出，新部门第一次访问时补建、跟着部门改名）；部门群不标记为已解散（此时群里已没有成员）。
 - 新建部门时建的部门群没有 `group_created`，部门改名时部门群跟着改名，但不生成 `group_renamed`。
 - 新建、导入、通过审核的人员没有拼音和首字母。
-- 操作日志：其他模块运行时的操作不写日志，只有示例日志里有登录、单点登录和文件下载的记录。不按保留期清理（`pruned_before_id` 恒为 0）；不跑每天 04:30 的校验和锚定；不触发 `audit_chain_broken` 告警；校验不会出现 `failed`。
+- 操作日志：列表直接从后面的页查起时不补写查看日志；批量操作里有人越权时不写 `admin.denied`；其他模块运行时的操作不写日志，只有示例日志里有登录、单点登录和文件下载的记录。不按保留期清理（`pruned_before_id` 恒为 0）；不跑每天 04:30 的校验和锚定；不触发 `audit_chain_broken` 告警；校验不会出现 `failed`。
+- 禁用账号不删文件夹共享：`admin.user.disable_cleanup` 的 `removed_shares` 恒为 0；名下没有群时不写这一条。
 - 频率限制（操作日志每人每分钟 60 次）。
 - 保留期清理只做预估，不真的删除数据。
 

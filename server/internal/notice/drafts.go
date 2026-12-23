@@ -133,7 +133,7 @@ func (s *Service) SaveDraft(ctx context.Context, a Actor, id int64, req protocol
 			return out, nil
 		}
 	}
-	s.record(ctx, a, "notice.draft_save", id, map[string]any{"draft_id": id, "title": c.title, "created": created})
+	s.record(ctx, a, "notice.draft_save", "notice_draft", id, c.title, "保存公告草稿", map[string]any{"draft_id": id, "title": c.title, "created": created})
 	return out, nil
 }
 
@@ -153,7 +153,7 @@ func (s *Service) DeleteDraft(ctx context.Context, a Actor, id int64) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err == nil {
-		s.record(ctx, a, "notice.draft_delete", id, map[string]any{"draft_id": id, "title": d.Title})
+		s.record(ctx, a, "notice.draft_delete", "notice_draft", id, d.Title, "删除公告草稿", map[string]any{"draft_id": id, "title": d.Title})
 	}
 	return err
 }
@@ -213,7 +213,8 @@ func draftView(ctx context.Context, q *db.Queries, p *publisher, d db.Announceme
 	return out, err
 }
 
-// record 写操作日志；不带正文。
-func (s *Service) record(ctx context.Context, a Actor, action string, id int64, detail map[string]any) {
-	s.auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: a.UserID, Target: strconv.FormatInt(id, 10), IP: a.IP, Detail: detail})
+// record 写一条公告（kind 为 notice）或草稿（notice_draft）的操作日志，摘要是“what“标题””；不带正文。
+func (s *Service) record(ctx context.Context, a Actor, action, kind string, id int64, title, what string, detail map[string]any) {
+	s.auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: a.UserID, Target: kind + ":" + strconv.FormatInt(id, 10), TargetLabel: title,
+		Summary: what + "“" + title + "”", IP: a.IP, Detail: detail})
 }

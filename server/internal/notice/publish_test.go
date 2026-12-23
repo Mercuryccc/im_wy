@@ -81,7 +81,7 @@ func TestPublish(t *testing.T) {
 	if e.bound(t, unused) || !e.bound(t, mine) {
 		t.Error("附件的状态不对")
 	}
-	if len(e.audits) != 1 || e.audits[0].Action != "notice.publish" || strings.Contains(fmt.Sprint(e.audits[0].Detail), "安排如下") || e.audits[0].Detail["draft_id"] != d.ID {
+	if len(e.audits) != 1 || e.audits[0].Action != "notice.publish" || !strings.HasPrefix(e.audits[0].Target, "notice:") || !strings.HasPrefix(e.audits[0].Summary, "发布公告“") || strings.Contains(fmt.Sprint(e.audits[0].Detail), "安排如下") || e.audits[0].Detail["draft_id"] != d.ID {
 		t.Errorf("操作日志 = %+v", e.audits)
 	}
 	// 附件：接收人能访问，范围外的人不能

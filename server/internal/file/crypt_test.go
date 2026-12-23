@@ -57,6 +57,27 @@ func TestLoadKEK(t *testing.T) {
 	}
 }
 
+func TestSeal(t *testing.T) {
+	k, err := NewKEK(make([]byte, keySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := k.Seal("a/1", []byte("明文"))
+	if got, err := k.Open("a/1", sealed); err != nil || string(got) != "明文" || bytes.Contains(sealed, []byte("明文")) {
+		t.Errorf("Open = %q %v", got, err)
+	}
+	flipped := bytes.Clone(sealed)
+	flipped[len(flipped)-1] ^= 1
+	for name, c := range map[string]struct {
+		ad   string
+		data []byte
+	}{"用途不同": {"a/2", sealed}, "改过": {"a/1", flipped}, "太短": {"a/1", sealed[:20]}, "空": {"a/1", nil}} {
+		if _, err := k.Open(c.ad, c.data); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+}
+
 func TestBlobRoundTrip(t *testing.T) {
 	d := testDisk(t)
 	for _, size := range []int{1, SegmentSize - 1, SegmentSize, SegmentSize + 1, 3*SegmentSize + 5} {
