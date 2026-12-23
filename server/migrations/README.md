@@ -23,8 +23,8 @@
 
 - 迁移文件编译进 im-server（`embed.go`）。`imserver migrate` 迁移到最新版本；`imserver serve` 启动时只检查版本，
   不是最新（或上次迁移中断留下 dirty）就拒绝启动，不自动迁移。两个命令都读 `IM_MYSQL_DSN`。
-- 服务器上另设 `IM_MYSQL_ADMIN_DSN`（能建表、能授权的账号，只给 `imserver migrate` 用）：用它迁移，迁移后把
-  `IM_MYSQL_DSN` 的账号限制成只能读写数据，对操作日志 `audit_log` 只能查和写（`internal/mysql/grants.go`）。
+- 服务器上另设 `IM_MYSQL_ADMIN_DSN`（能建表、能授权、能读 `mysql` 库的账号，只给 `imserver migrate` 用）：用它迁移，迁移后把
+  `IM_MYSQL_DSN` 的账号限制成只能读写数据，对操作日志 `audit_log` 只能查和写，单独给过表、列的多余权限也会收回（`internal/mysql/grants.go`）。
   新表的权限也是这时给的，所以每次升级都要用它运行一次。账号由运维先建好，不用授权。
 - 本机开发 `make dev` 会先迁移再启动。
 - 测试用 `internal/mysql/mysqltest` 为每个测试建一个临时库并迁移；需要 `IM_TEST_MYSQL_DSN`（有建库权限的账号），
