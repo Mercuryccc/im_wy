@@ -166,7 +166,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if cfg.GotenbergURL == "" {
 			slog.Warn("没有设置 IM_GOTENBERG_URL（Gotenberg 地址），Office 文件不能预览")
 		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg)})
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg), Settings: params})
 		// 证书模块按组织算地址表的范围，组织有变化又要通知它，所以 orgSvc 后填。
 		var orgSvc *org.Service
 		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw,
@@ -180,7 +180,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
-		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw}
+		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Settings: params}
 		if index != nil {
 			spaceCfg.OnChange = search.EntriesChanged
 		}
@@ -193,7 +193,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc})
+			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)
 		rl := ratelimit.New(kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
@@ -367,13 +367,14 @@ func worker(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	log := slog.Default()
-	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg)}
+	params := settings.New(db)
+	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg), Settings: params}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc}
+	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params}
 	if cfg.ESURL != "" {
 		spaceCfg.OnChange = search.EntriesChanged
 	}

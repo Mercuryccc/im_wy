@@ -8,19 +8,11 @@ import (
 	"im/server/internal/protocol"
 )
 
-// DefaultMaxFileSize 是单文件上限的默认值 4 GB。
-const DefaultMaxFileSize = 4 << 30
-
-// Policy 是文件策略（files.md「GET /api/v1/files/policy」）。后台的“消息与文件设置”接上前一直用 DefaultPolicy。
+// Policy 是文件策略（files.md「GET /api/v1/files/policy」），由后台的“消息与文件设置”决定。
 type Policy struct {
 	MaxFileSize int64
 	TypeRule    string   // protocol.FileTypeRuleBlacklist 或 FileTypeRuleWhitelist
 	Extensions  []string // 小写、不带点
-}
-
-// DefaultPolicy 是默认策略：4 GB、空黑名单（不拦截）。
-func DefaultPolicy() Policy {
-	return Policy{MaxFileSize: DefaultMaxFileSize, TypeRule: protocol.FileTypeRuleBlacklist, Extensions: []string{}}
 }
 
 // Allows 报告策略是否允许这个扩展名：黑名单下没列出的、白名单下列出的才允许；没有扩展名时黑名单允许、白名单拒绝。

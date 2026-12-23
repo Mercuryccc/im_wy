@@ -19,6 +19,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/gateway"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // 补传降级消息 sync.offline（docs/api/offline.md「补传 sync.offline」）。
@@ -96,14 +97,12 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	if err != nil {
 		return err
 	}
-	if s.messagesBefore != nil {
-		before, err := s.messagesBefore(ctx)
-		if err != nil {
-			return err
-		}
-		if at.Before(before) {
-			return rejected(protocol.OfflineRejectRetentionExpired)
-		}
+	st, err := s.settings.MessageSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if r := st.MessageRetention; r.Enabled && at.Before(settings.RetentionCutoff(s.now(), r.KeepYears)) {
+		return rejected(protocol.OfflineRejectRetentionExpired)
 	}
 	conv, sender, members, err := s.offlineConv(ctx, m, submitter, at)
 	if err != nil {
