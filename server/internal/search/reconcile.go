@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"im/server/internal/auth"
@@ -75,7 +76,7 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	var items []protocol.MonitorReconcileItem
 	var missing, extra, repaired, failed int64
 	reindex := 0
-	for _, f := range []*family{messages, files} { // 人员索引每天整份重写，不用对
+	for _, f := range []*family{messages, files, notices} { // 人员索引每天整份重写，不用对
 		l, err := s.x.layout(ctx, f)
 		if err != nil {
 			return task.Result{}, err
@@ -211,10 +212,10 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 		}
 	}
 	b := &batch{}
-	var msgs [][]byte
-	byMsg := map[string][]int{}
+	var keys [][]byte
+	byKey := map[string][]int{}
 	flush := func() error {
-		if err := s.loadBroken(ctx, f, b, byMsg, msgs); err != nil {
+		if err := s.loadBroken(ctx, f, b, byKey, keys); err != nil {
 			return err
 		}
 		errs, err := s.x.write(ctx, b.docs)
@@ -229,7 +230,7 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 			}
 			ok++
 		}
-		b, msgs, byMsg = &batch{}, nil, map[string][]int{}
+		b, keys, byKey = &batch{}, nil, map[string][]int{}
 		return nil
 	}
 	for id, g := range got {
@@ -246,11 +247,11 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 		if !in {
 			missing++
 		}
-		if key := string(w.msg); byMsg[key] == nil { // 一条消息的几个文件一起补
-			byMsg[key] = []int{0}
-			msgs = append(msgs, w.msg)
+		if key := string(w.key); byKey[key] == nil { // 一条消息的几个文件一起补
+			byKey[key] = []int{0}
+			keys = append(keys, w.key)
 		}
-		if len(msgs) == repairedBatch {
+		if len(keys) == repairedBatch {
 			if err := flush(); err != nil {
 				return missing, extra, ok, failed, err
 			}
@@ -259,9 +260,16 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 	return missing, extra, ok, failed, flush()
 }
 
-func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byMsg map[string][]int, msgs [][]byte) error {
-	if f == files {
-		return s.loadFiles(ctx, b, byMsg, msgs)
+func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map[string][]int, keys [][]byte) error {
+	switch f {
+	case files:
+		return s.loadFiles(ctx, b, byKey, keys)
+	case notices:
+		ids := make([]int64, len(keys))
+		for i, k := range keys {
+			ids[i], _ = strconv.ParseInt(string(k), 10, 64) // wantStates 里写的就是数字
+		}
+		return s.loadNotices(ctx, b, byKey, ids)
 	}
-	return s.loadMessages(ctx, b, byMsg, msgs)
+	return s.loadMessages(ctx, b, byKey, keys)
 }

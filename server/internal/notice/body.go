@@ -48,6 +48,11 @@ func plainText(body, sep string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(tags.ReplaceAllString(body, sep))), " ")
 }
 
+var inlineTags = regexp.MustCompile(`</?(?:a|b|em|i|s|strong|u)(?:\s[^>]*)?>`)
+
+// Text 是净化过的正文的纯文本，建搜索索引用：段落、单元格之间隔一个空格，加粗、链接等不隔开。
+func Text(body string) string { return plainText(inlineTags.ReplaceAllString(body, ""), " ") }
+
 // summaryOf 是纯文本的前 100 字。
 func summaryOf(plain string) string {
 	if r := []rune(plain); len(r) > summaryLen {

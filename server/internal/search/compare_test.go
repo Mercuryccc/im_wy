@@ -72,7 +72,7 @@ func TestWantMatchesIndex(t *testing.T) {
 			t.Fatalf("%s 的文档 = %v，%v；%v，%v", c.f.name, ws, err1, gs, err2)
 		}
 		for id, w := range ws {
-			if g := gs[id]; g.version != w.version || !g.at.Equal(w.at) || len(w.msg) != 16 {
+			if g := gs[id]; g.version != w.version || !g.at.Equal(w.at) || len(w.key) != 16 {
 				t.Errorf("%s %s = MySQL %v，索引 %v", c.f.name, id, w, g)
 			}
 		}

@@ -533,6 +533,41 @@ func (q *Queries) NoticeByRequest(ctx context.Context, arg NoticeByRequestParams
 	return id, err
 }
 
+const noticeDays = `-- name: NoticeDays :many
+SELECT DATE(published_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled
+FROM announcements WHERE status = 'published' AND published_at < ? GROUP BY day
+`
+
+type NoticeDaysRow struct {
+	Day      time.Time
+	Total    int64
+	Recalled int64
+}
+
+// 对账：每天（UTC，按发布时间）应当进搜索索引的公告数，其中撤回的几条。
+func (q *Queries) NoticeDays(ctx context.Context, toTime time.Time) ([]NoticeDaysRow, error) {
+	rows, err := q.db.QueryContext(ctx, noticeDays, toTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticeDaysRow
+	for rows.Next() {
+		var i NoticeDaysRow
+		if err := rows.Scan(&i.Day, &i.Total, &i.Recalled); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeDrafts = `-- name: NoticeDrafts :many
 SELECT id, author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at FROM announcement_drafts WHERE author_id = ? ORDER BY updated_at DESC, id DESC
 `
@@ -752,6 +787,46 @@ func (q *Queries) NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRe
 	return items, nil
 }
 
+const noticeStates = `-- name: NoticeStates :many
+SELECT id, published_at, recalled_at FROM announcements
+WHERE status = 'published' AND published_at >= ? AND published_at < ?
+`
+
+type NoticeStatesParams struct {
+	FromTime time.Time
+	ToTime   time.Time
+}
+
+type NoticeStatesRow struct {
+	ID          int64
+	PublishedAt time.Time
+	RecalledAt  sql.NullTime
+}
+
+// 对账：这段时间里发布的公告有没有撤回。
+func (q *Queries) NoticeStates(ctx context.Context, arg NoticeStatesParams) ([]NoticeStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, noticeStates, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticeStatesRow
+	for rows.Next() {
+		var i NoticeStatesRow
+		if err := rows.Scan(&i.ID, &i.PublishedAt, &i.RecalledAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeSummaries = `-- name: NoticeSummaries :many
 SELECT a.id, a.title, a.summary, a.important, a.scope_kind, a.publish_dept_id, a.publisher_id, a.published_at,
        JSON_LENGTH(a.attachments) AS attachments, r.read_at, r.acked_at
@@ -812,6 +887,115 @@ func (q *Queries) NoticeSummaries(ctx context.Context, arg NoticeSummariesParams
 			&i.Attachments,
 			&i.ReadAt,
 			&i.AckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const noticesToIndex = `-- name: NoticesToIndex :many
+SELECT id, title, body, important, publisher_id, published_at, recalled_at
+FROM announcements WHERE id IN (/*SLICE:ids*/?) AND status = 'published'
+`
+
+type NoticesToIndexRow struct {
+	ID          int64
+	Title       string
+	Body        string
+	Important   bool
+	PublisherID int64
+	PublishedAt time.Time
+	RecalledAt  sql.NullTime
+}
+
+// 已发布的公告（含撤回的），写进搜索索引用；接收人另用 NoticeRecipientIDs 取。
+func (q *Queries) NoticesToIndex(ctx context.Context, ids []int64) ([]NoticesToIndexRow, error) {
+	query := noticesToIndex
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticesToIndexRow
+	for rows.Next() {
+		var i NoticesToIndexRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Body,
+			&i.Important,
+			&i.PublisherID,
+			&i.PublishedAt,
+			&i.RecalledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const noticesToReindex = `-- name: NoticesToReindex :many
+SELECT id, title, body, important, publisher_id, published_at, recalled_at
+FROM announcements WHERE id > ? AND status = 'published' ORDER BY id LIMIT ?
+`
+
+type NoticesToReindexParams struct {
+	AfterID int64
+	Limit   int32
+}
+
+type NoticesToReindexRow struct {
+	ID          int64
+	Title       string
+	Body        string
+	Important   bool
+	PublisherID int64
+	PublishedAt time.Time
+	RecalledAt  sql.NullTime
+}
+
+// 重建索引时按 ID 顺序读全部已发布的公告，从 after_id 之后取 n 条。
+func (q *Queries) NoticesToReindex(ctx context.Context, arg NoticesToReindexParams) ([]NoticesToReindexRow, error) {
+	rows, err := q.db.QueryContext(ctx, noticesToReindex, arg.AfterID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticesToReindexRow
+	for rows.Next() {
+		var i NoticesToReindexRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Body,
+			&i.Important,
+			&i.PublisherID,
+			&i.PublishedAt,
+			&i.RecalledAt,
 		); err != nil {
 			return nil, err
 		}

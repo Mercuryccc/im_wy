@@ -101,6 +101,9 @@ func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID
 		if err := q.MarkNoticePublished(ctx, db.MarkNoticePublishedParams{RecipientCount: n.RecipientCount, ID: id}); err != nil {
 			return err
 		}
+		if err := s.onChange(ctx, q, id); err != nil {
+			return err
+		}
 		if draftID == 0 {
 			return nil
 		}
