@@ -29,15 +29,17 @@ func errReadOnly() error {
 	return fail(http.StatusForbidden, protocol.CodeSpaceReadOnly, "你在这里只有只读权限", nil)
 }
 
-// change 是对一个空间的一次写操作，在锁住空间的事务里进行；操作日志在提交后写。
+// change 是对一个空间的一次写操作，在锁住空间的事务里进行；推送和操作日志在提交后发出。
 type change struct {
-	tx     *sql.Tx
-	q      *db.Queries
-	actor  Actor
-	v      *viewer
-	sp     *space
-	now    time.Time
-	audits []auth.AuditEntry
+	tx      *sql.Tx
+	q       *db.Queries
+	actor   Actor
+	v       *viewer
+	sp      *space
+	now     time.Time
+	dirs    []int64 // 内容有变化的目录，推 space_entries_changed
+	updated []int64 // 推 space_updated 的人
+	audits  []auth.AuditEntry
 }
 
 // write 锁住空间 spaceID 后执行 fn，成功才提交；锁住后重新取权限数据，同一空间的写操作排队。
@@ -71,6 +73,8 @@ func (s *Service) write(ctx context.Context, a Actor, spaceID int64, fn func(c *
 	for _, e := range c.audits {
 		s.auditor.Record(ctx, e)
 	}
+	s.changes.add(spaceID, c.dirs)
+	s.pushUpdated(spaceID, c.updated)
 	return nil
 }
 
@@ -90,8 +94,11 @@ func (c *change) writableDir(ctx context.Context, id int64) (*db.SpaceEntry, err
 	return d, err
 }
 
-// touch 记下目录的修改（直接下级有增减或改名）；根目录没有修改时间。
+// touch 记下目录的修改（直接下级有增减或改名），并推给正在看它的人；根目录没有修改时间。
 func (c *change) touch(ctx context.Context, dirID int64) error {
+	if !slices.Contains(c.dirs, dirID) {
+		c.dirs = append(c.dirs, dirID)
+	}
 	if dirID == 0 {
 		return nil
 	}

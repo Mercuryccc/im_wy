@@ -52,6 +52,7 @@ type Service struct {
 	db      *sql.DB
 	q       *db.Queries
 	org     Org
+	changes *changeBatch
 	pusher  Pusher
 	auditor auth.Auditor
 	clock   func() time.Time
@@ -70,6 +71,7 @@ func New(cfg Config) *Service {
 	if s.auditor == nil {
 		s.auditor = auth.LogAuditor{Log: s.log}
 	}
+	s.changes = &changeBatch{window: pushWindow, pending: map[int64][]int64{}, flush: s.pushEntries}
 	return s
 }
 

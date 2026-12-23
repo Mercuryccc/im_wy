@@ -41,6 +41,9 @@ func TestMkdir(t *testing.T) {
 	if len(e.audits) != 2 || e.audits[1].Action != "space.mkdir" || e.audits[1].Detail["name"] != "Report" || e.audits[1].Detail["entry_id"] != b {
 		t.Errorf("操作日志 = %+v", e.audits)
 	}
+	if got, want := e.flush(), []string{fmt.Sprintf("[9 17 19 21 50] [0 %d]", a)}; !slices.Equal(got, want) {
+		t.Errorf("推送 = %v，应为 %v", got, want)
+	}
 
 	// 同名（不区分大小写）时建议新名称
 	e.mkdir(t, wang, sp, a, "report (1)")
@@ -88,7 +91,7 @@ func TestMkdir(t *testing.T) {
 	}
 }
 
-// 被共享的人按共享权限写。
+// 被共享的人按共享权限写，推送只含他看得到的目录。
 func TestSharedMkdir(t *testing.T) {
 	e := newEnv(t)
 	sp := e.spaceID(t, li, personal)
@@ -97,11 +100,21 @@ func TestSharedMkdir(t *testing.T) {
 	e.share(t, sp, a, qian, "edit")
 	e.share(t, sp, a, wang, "view")
 	path := fmt.Sprintf("/%d/dirs", sp)
-	e.mkdir(t, qian, sp, a, "钱敏建的")
+	b := e.mkdir(t, qian, sp, a, "钱敏建的")
 	e.mkdir(t, li, sp, other, "x")
 	wantCode(t, e.call(t, wang, "POST", path, fmt.Sprintf(`{"parent_id": %d, "name": "x"}`, a), 403, nil), protocol.CodeSpaceReadOnly)
 	for _, dir := range []int64{0, other} {
 		wantCode(t, e.call(t, qian, "POST", path, fmt.Sprintf(`{"parent_id": %d, "name": "x"}`, dir), 404, nil), protocol.CodeNotFound)
+	}
+	want := []string{fmt.Sprintf("[%d] [%d]", wang, a), fmt.Sprintf("[%d] [0 %d %d]", li, a, other), fmt.Sprintf("[%d] [%d]", qian, a)}
+	slices.Sort(want)
+	if got := e.flush(); !slices.Equal(got, want) {
+		t.Errorf("推送 = %v，应为 %v", got, want)
+	}
+	e.mkdir(t, qian, sp, b, "下级")
+	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", li) // 主人停用后不再推给任何人
+	if got := e.flush(); len(got) != 0 {
+		t.Errorf("主人停用后的推送 = %v", got)
 	}
 }
 
@@ -138,6 +151,54 @@ func TestFreeName(t *testing.T) {
 	} {
 		if got := freeName(c.name, c.dir, taken); got != c.want {
 			t.Errorf("%s → %s，应为 %s", c.name, got, c.want)
+		}
+	}
+}
+
+// 窗口内的变化合并成一次推出，之后的重新计时。
+func TestChangeBatch(t *testing.T) {
+	got := make(chan string, 4)
+	b := &changeBatch{window: 20 * time.Millisecond, pending: map[int64][]int64{}, flush: func(id int64, dirs []int64) { got <- fmt.Sprint(id, dirs) }}
+	b.add(1, []int64{0, 5})
+	b.add(1, []int64{5, 7})
+	b.add(1, nil)
+	if s := <-got; s != "1 [0 5 7]" {
+		t.Errorf("合并后 = %s", s)
+	}
+	b.add(1, []int64{9})
+	if s := <-got; s != "1 [9]" {
+		t.Errorf("第二次 = %s", s)
+	}
+}
+
+// accessors 与逐人判断权限的结果一致。
+func TestAccessors(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	conv := e.group(t, "项目周会", wang, li, qian)
+	id := e.exec(t, "INSERT INTO spaces (kind, owner_ref, quota_bytes, created_at) VALUES ('group', ?, 100, ?)", conv, t0)
+	snap, err := e.svc.org.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{id, e.spaceID(t, wang, dept3), e.spaceID(t, qian, protocol.SpaceListQuery{DeptID: 4}), e.spaceID(t, wang, personal)} {
+		sp, err := load(ctx, e.svc.q, id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.svc.accessors(ctx, snap, sp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		var want []int64
+		for _, u := range []int64{wang, zhang, wu, li, qian, chen, zhao, admin} {
+			if e.get(t, u, id) != nil {
+				want = append(want, u)
+			}
+		}
+		if len(want) == 0 || !slices.Equal(got, want) {
+			t.Errorf("空间 %d 能访问的人 = %v，应为 %v", id, got, want)
 		}
 	}
 }

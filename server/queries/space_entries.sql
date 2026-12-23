@@ -24,6 +24,13 @@ SELECT entry_id, perm FROM space_shares WHERE user_id = ? AND entry_id IN (sqlc.
 -- name: ShareCounts :many
 SELECT entry_id, COUNT(*) AS n FROM space_shares WHERE entry_id IN (sqlc.slice(entry_ids)) GROUP BY entry_id;
 
+-- name: SharesInSpace :many
+SELECT entry_id, user_id FROM space_shares WHERE space_id = ?;
+
+-- name: SpaceEntryPaths :many
+-- 这些目录项的位置，不含回收站里的。
+SELECT id, path FROM space_entries WHERE id IN (sqlc.slice(ids)) AND trash_id IS NULL;
+
 -- name: SpaceEntryByName :one
 SELECT * FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key = ?;
 
