@@ -40,7 +40,7 @@ export function webHref(value: string): string | undefined {
 // ---- 行内 ----
 
 /** 没有特殊含义的一段。 */
-const PLAIN = /[^\\\n`<h!\[\]*_]+/y
+const PLAIN = /[^\\\n`<h![\]*_]+/y
 const BARE_URL = /https?:\/\/[^\s<>"'`*\]，。；：！？、（）【】《》“”]+/y
 const URL_TAIL = /[.,;:!?)]$/
 const ANGLE_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y
