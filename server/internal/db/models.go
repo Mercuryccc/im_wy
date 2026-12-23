@@ -254,6 +254,15 @@ type Message struct {
 	RecalledByKind sql.NullString
 }
 
+type MessageP2p struct {
+	MsgID []byte
+	// 原始字节串，最多 64 KB
+	Raw        []byte
+	Sig        []byte
+	CertSerial string
+	CreatedAt  time.Time
+}
+
 type OrgState struct {
 	ID      int8
 	Seq     int64

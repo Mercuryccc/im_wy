@@ -125,6 +125,7 @@ type Querier interface {
 	GetMember(ctx context.Context, arg GetMemberParams) (ConversationMember, error)
 	GetMessage(ctx context.Context, arg GetMessageParams) (Message, error)
 	GetMessageByID(ctx context.Context, id []byte) (Message, error)
+	GetMessageP2P(ctx context.Context, msgID []byte) (MessageP2p, error)
 	GetNotice(ctx context.Context, id int64) (Announcement, error)
 	GetNoticeDraft(ctx context.Context, arg GetNoticeDraftParams) (AnnouncementDraft, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
@@ -149,6 +150,8 @@ type Querier interface {
 	InsertGroupSpace(ctx context.Context, arg InsertGroupSpaceParams) (int64, error)
 	InsertJobRun(ctx context.Context, arg InsertJobRunParams) (int64, error)
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
+	// 补传降级消息（server/internal/im 的 offline.go）。
+	InsertMessageP2P(ctx context.Context, arg InsertMessageP2PParams) error
 	InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error)
 	InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error)
 	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
@@ -194,6 +197,8 @@ type Querier interface {
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
+	// 锁住消息行到事务结束：给还缺文件的降级消息补文件时，几个人同时补只有一个成功。
+	LockMessage(ctx context.Context, id []byte) (Message, error)
 	LockNotice(ctx context.Context, id int64) (Announcement, error)
 	// 新建草稿时锁住起草人，两台电脑同时存时不会超过份数上限。
 	LockNoticeAuthor(ctx context.Context, id int64) error
@@ -344,6 +349,7 @@ type Querier interface {
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
+	SetMessageContent(ctx context.Context, arg SetMessageContentParams) error
 	SetNoticeAttachments(ctx context.Context, arg SetNoticeAttachmentsParams) error
 	SetNoticeRecalled(ctx context.Context, arg SetNoticeRecalledParams) error
 	SetNoticeReminded(ctx context.Context, arg SetNoticeRemindedParams) error
