@@ -48,6 +48,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("", h.do(h.publish))
 	g.GET("/published", h.do(h.published))
 	g.GET("/:notice_id", h.do(h.notice))
+	g.GET("/:notice_id/stats", h.do(h.stats))
+	g.GET("/:notice_id/recipients", h.do(h.recipients))
 	g.POST("/:notice_id/read", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, false) }))
 	g.POST("/:notice_id/ack", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, true) }))
 	g.GET("/drafts", h.do(h.drafts))
@@ -193,5 +195,19 @@ func (h *Handler) published(c *gin.Context, a Actor) (int, any, error) {
 
 func (h *Handler) read(c *gin.Context, a Actor, ack bool) (int, any, error) {
 	resp, err := h.svc.Read(c.Request.Context(), a, pathID(c, "notice_id"), ack)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) stats(c *gin.Context, a Actor) (int, any, error) {
+	resp, err := h.svc.Stats(c.Request.Context(), a.UserID, pathID(c, "notice_id"))
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) recipients(c *gin.Context, a Actor) (int, any, error) {
+	var q protocol.NoticeRecipientsQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Recipients(c.Request.Context(), a.UserID, pathID(c, "notice_id"), q)
 	return http.StatusOK, resp, err
 }
