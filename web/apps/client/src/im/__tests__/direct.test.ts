@@ -1,3 +1,5 @@
+// @vitest-environment node
+// jsdom 的 Blob 读不出内容，算不了要直连发送的文件的校验值
 /** 降级直连在界面上的接线：提醒、重连次数、不能直连的原因、成员名单、发文件后的传输列表。 */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'vue' // 在下面垫 document 之前加载
@@ -33,14 +35,11 @@ const h = vi.hoisted(() => {
 vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false }))
 vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
 
-const node = typeof document === 'undefined'
-if (node) {
-  const target = { addEventListener: () => undefined, removeEventListener: () => undefined }
-  vi.stubGlobal('document', { ...target, visibilityState: 'hidden', hasFocus: () => false })
-  vi.stubGlobal('window', { ...target })
-  vi.stubGlobal('location', { hash: '', href: 'http://localhost/' })
-  vi.stubGlobal('history', { replaceState: () => undefined, pushState: () => undefined })
-}
+const target = { addEventListener: () => undefined, removeEventListener: () => undefined }
+vi.stubGlobal('document', { ...target, visibilityState: 'hidden', hasFocus: () => false })
+vi.stubGlobal('window', { ...target })
+vi.stubGlobal('location', { hash: '', href: 'http://localhost/' })
+vi.stubGlobal('history', { replaceState: () => undefined, pushState: () => undefined })
 
 const session = await import('../session')
 const direct = await import('../direct')
@@ -66,7 +65,7 @@ beforeEach(() => {
 afterAll(async () => {
   session.stop()
   await settle() // 清地址栏的那一步是异步的
-  if (node) vi.unstubAllGlobals()
+  vi.unstubAllGlobals()
 })
 
 describe('降级直连的界面接线', () => {
