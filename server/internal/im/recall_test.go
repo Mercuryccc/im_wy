@@ -114,7 +114,10 @@ func TestRecall(t *testing.T) {
 	}
 	_, err = e.svc.Recall(ctx, 1, protocol.MsgRecallRequest{ConvID: d.ID, MsgID: testID(10).String()})
 	wantCode(t, err, protocol.CodeForbidden)
-	at(3*time.Minute + time.Second)
+	at(5 * time.Minute)
+	_, err = e.svc.Recall(ctx, 2, protocol.MsgRecallRequest{ConvID: d.ID, MsgID: testID(10).String()})
+	wantCode(t, err, protocol.CodeRecallExpired)
+	e.set(t, func(v *protocol.AdminMessageSettings) { v.RecallWindow = 300 }) // 后台把时限改成 5 分钟，立即生效
 	if _, err := e.svc.Recall(ctx, 2, protocol.MsgRecallRequest{ConvID: d.ID, MsgID: testID(10).String()}); err != nil {
 		t.Errorf("direct recall = %v", err)
 	}

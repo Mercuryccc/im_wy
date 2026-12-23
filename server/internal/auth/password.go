@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"strings"
 	"sync"
@@ -106,6 +107,38 @@ func (h *Hasher) Verify(encoded, password string) (bool, error) {
 	}
 	got := h.key(password, salt, t, m, p, uint32(len(want))) //nolint:gosec // 上面已限制长度不超过 64
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
+}
+
+// HashPassword 返回密码的哈希，供管理后台新建账号和重置密码；与登录共用同时计算的数量上限。
+func (s *Service) HashPassword(password string) (string, error) { return s.hasher.Hash(password) }
+
+// 初始密码用的字符：去掉容易看错的 0、O、1、l、I。
+var initialSets = [...]string{"ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnpqrstuvwxyz", "23456789", "#%+=@"}
+
+const initialLen = 12
+
+// InitialPassword 随机生成 12 位初始密码（策略要求更长时按策略）：四类字符都有，满足任何一种可设的密码规则。
+func InitialPassword(p protocol.AdminPasswordPolicy) string {
+	pick := func(set string) byte {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(set))))
+		if err != nil {
+			panic(err) // 系统随机数不可用
+		}
+		return set[n.Int64()]
+	}
+	var b []byte
+	for _, set := range initialSets {
+		b = append(b, pick(set))
+	}
+	for all := strings.Join(initialSets[:], ""); len(b) < max(initialLen, p.MinLength); {
+		b = append(b, pick(all))
+	}
+	for i := range b { // 打乱，不让前四位总是固定的类别
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(b)-i)))
+		j := i + int(n.Int64())
+		b[i], b[j] = b[j], b[i]
+	}
+	return string(b)
 }
 
 // failedRules 按密码策略校验新密码，返回没满足的规则（docs/api/http/auth.md「密码规则」）；全部满足时为空。

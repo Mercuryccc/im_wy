@@ -18,13 +18,7 @@ import (
 	"im/server/internal/gateway"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
-)
-
-// 新空间的默认容量（docs/api/http/spaces.md「可调的默认值」）。后台的系统设置接上前用这里的值。
-const (
-	deptQuota     = 200 << 30
-	groupQuota    = 20 << 30
-	personalQuota = 5 << 30
+	"im/server/internal/settings"
 )
 
 // Org 提供组织快照，由 org.Service 实现。
@@ -55,6 +49,8 @@ type Config struct {
 	// OnChange 在名称、位置、当前版本、进出回收站或彻底删除影响到搜索结果的事务里调用，用来安排建搜索索引；可空。
 	// entries 是有变化的目录项，是目录时含它的全部下级。
 	OnChange func(ctx context.Context, q *db.Queries, entries []int64) error
+	// Settings 是后台的消息与文件设置：新空间的默认容量、回收站天数；不设时用默认值。
+	Settings settings.Messages
 	Now      func() time.Time
 	Log      *slog.Logger
 }
@@ -69,6 +65,7 @@ type Service struct {
 	pusher   Pusher
 	auditor  auth.Auditor
 	onChange func(ctx context.Context, q *db.Queries, entries []int64) error
+	settings settings.Messages
 	clock    func() time.Time
 	log      *slog.Logger
 }
@@ -76,7 +73,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, pusher: cfg.Pusher, auditor: cfg.Auditor,
-		onChange: cfg.OnChange, clock: cfg.Now, log: cfg.Log}
+		onChange: cfg.OnChange, settings: cfg.Settings, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
@@ -88,6 +85,9 @@ func New(cfg Config) *Service {
 	}
 	if s.onChange == nil {
 		s.onChange = func(context.Context, *db.Queries, []int64) error { return nil }
+	}
+	if s.settings == nil {
+		s.settings = settings.Static(settings.DefaultMessages())
 	}
 	s.changes = &changeBatch{window: pushWindow, pending: map[int64][]int64{}, flush: s.pushEntries}
 	return s

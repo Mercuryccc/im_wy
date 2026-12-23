@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { blobSource, hashInWorker } from './file-hash'
 import { sha256Hex } from './sha256'

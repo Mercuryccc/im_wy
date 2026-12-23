@@ -144,6 +144,15 @@ func TestWebLoginUsesCookie(t *testing.T) {
 
 func TestWrongPasswordLocks(t *testing.T) {
 	_, srv := newTestServer(t)
+	long := strings.Repeat("a", 33) // 过长的工号直接拒绝，不算一次失败的登录
+	for range 6 {
+		if f := authFields(t, postLogin(t, srv, long, "Wrong123", protocol.PlatformWindows)); f["username"] != "too_long" {
+			t.Fatalf("登录 fields = %v", f)
+		}
+		if f := authFields(t, authRegStatus(t, srv, long, "Wrong123")); f["username"] != "too_long" {
+			t.Fatalf("查申请 fields = %v", f)
+		}
+	}
 	for _, name := range []string{"IT0021", "IT9999"} { // 工号不存在时结果完全相同
 		for want := 4; want >= 1; want-- {
 			e := apiErr(t, postLogin(t, srv, name, "Wrong123", protocol.PlatformWindows), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)

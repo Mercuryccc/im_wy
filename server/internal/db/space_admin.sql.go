@@ -109,6 +109,18 @@ func (q *Queries) SetSpaceQuota(ctx context.Context, arg SetSpaceQuotaParams) er
 	return err
 }
 
+const spaceEntryCount = `-- name: SpaceEntryCount :one
+SELECT COUNT(*) FROM space_entries WHERE space_id = ?
+`
+
+// 空间里的目录项数，含回收站里的。
+func (q *Queries) SpaceEntryCount(ctx context.Context, spaceID int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, spaceEntryCount, spaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const spaceFileCount = `-- name: SpaceFileCount :one
 SELECT COUNT(*) FROM space_entries e JOIN space_file_versions v ON v.entry_id = e.id WHERE e.space_id = ?
 `

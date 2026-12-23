@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"im/server/internal/file"
@@ -59,7 +60,8 @@ func TestRename(t *testing.T) {
 	}
 	wantCode(t, e.call(t, wang, "PATCH", at(dir), `{"name": "a?"}`, 400, nil), protocol.CodeInvalidRequest)
 	wantCode(t, e.call(t, qian, "PATCH", at(dir), `{"name": "x"}`, 404, nil), protocol.CodeNotFound)
-	if last := e.audits[len(e.audits)-1]; last.Action != "space.rename" || last.Detail["from_name"] != "报告.txt" || last.Detail["name"] != "报告.TXT" {
+	if last := e.audits[len(e.audits)-1]; last.Action != "space.rename" || last.Role != "" || !strings.HasPrefix(last.Target, "space_entry:") ||
+		!strings.HasSuffix(last.Summary, "空间：把“报告.txt”改名为“报告.TXT”") || last.Detail["from_name"] != "报告.txt" || last.Detail["name"] != "报告.TXT" {
 		t.Errorf("操作日志 = %+v", last)
 	}
 }

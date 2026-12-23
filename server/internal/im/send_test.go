@@ -17,6 +17,7 @@ import (
 	"im/server/internal/kv"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // fakeDir：hidden[{a, b}] 表示 a 看不到 b；404 不存在。
@@ -96,8 +97,23 @@ type sendEnv struct {
 func newSendEnv(t *testing.T) *sendEnv {
 	conn := mysqltest.New(t)
 	e := &sendEnv{conn: conn, push: &fakePusher{}, dir: fakeDir{hidden: map[[2]int64]bool{}, disabled: map[int64]bool{}}}
-	e.svc = New(Config{Store: NewStore(conn), Directory: e.dir, Pusher: e.push, Now: func() time.Time { return t0 }})
+	e.svc = New(Config{Store: NewStore(conn), Directory: e.dir, Pusher: e.push, Settings: settings.New(conn),
+		Now: func() time.Time { return t0 }})
 	return e
+}
+
+// set 改后台的消息与文件设置，写进 settings 表，下一次操作就该按新值。
+func (e *sendEnv) set(t *testing.T, change func(*protocol.AdminMessageSettings)) {
+	t.Helper()
+	st := settings.New(e.conn)
+	v, err := st.MessageSettings(context.Background())
+	if err == nil {
+		change(&v)
+		_, err = st.SetMessages(context.Background(), 1, v)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (e *sendEnv) exec(t *testing.T, q string, args ...any) {

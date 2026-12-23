@@ -293,3 +293,7 @@ GROUP BY day;
 SELECT id, created_at, recalled_at
 FROM messages
 WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND kind <> 'system' AND content_text <> '';
+
+-- name: ShareUserStatus :one
+-- 读账号状态并加共享锁：正在停用此人的事务结束后才返回，停用也要等本事务结束。
+SELECT status FROM users WHERE id = ? FOR SHARE;

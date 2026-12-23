@@ -148,7 +148,7 @@ export class Resync {
       const batch: OfflineSyncItem[] = []
       let bytes = 0
       const involved = new Map<string, StoredMessage>()
-      // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息）：等没有别的可交了再传文件
+      // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息；别人已经交过、有了序号的不用等）：等没有别的可交了再传文件
       const held = new Set<string>()
       for (const m of todo) {
         const quoted = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
@@ -158,7 +158,7 @@ export class Resync {
           continue
         }
         if ((m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
-          held.add(m.id)
+          if (m.seq === undefined) held.add(m.id)
           continue
         }
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
@@ -170,8 +170,7 @@ export class Resync {
       }
 
       if (!batch.length) {
-        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, postponed)
-        for (const id of postponed) finished.add(id)
+        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, finished, postponed)
         continue
       }
       const ids = [...involved.keys()]
@@ -199,8 +198,8 @@ export class Resync {
     }
   }
 
-  /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次。 */
-  private async uploadSome(round: number, todo: StoredMessage[], files: Map<string, number | undefined>, postponed: Set<string>): Promise<void> {
+  /** 逐个上传文件，至少传一个；没传上去的这一次不交，留到下次，引用了它的也等（服务端已经有的不用等）。 */
+  private async uploadSome(round: number, todo: StoredMessage[], files: Map<string, number | undefined>, finished: Set<string>, postponed: Set<string>): Promise<void> {
     const until = Date.now() + UPLOAD_MS
     for (const m of todo) {
       const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
@@ -208,7 +207,8 @@ export class Resync {
       files.set(m.id, fileId ?? undefined)
       this.step()
       if (fileId === null) {
-        postponed.add(m.id)
+        finished.add(m.id)
+        if (m.seq === undefined) postponed.add(m.id)
         this.step()
       }
       if (Date.now() >= until) return
