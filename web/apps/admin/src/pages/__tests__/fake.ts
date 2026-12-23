@@ -52,7 +52,8 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 4; i++) await wait(5)
 }
 
-const visible = (el: Element): boolean => !el.closest('[style*="display: none"]')
+/** 正在收起的（例如刚点了“取消”的确认框）还在页面上，也算看不见：机器慢时要好一会儿才拿掉。 */
+export const visible = (el: Element): boolean => !el.closest('[style*="display: none"], [class*="-leave-active"]')
 
 /** 找看得见的元素：文字相同，或 aria-label 相同；有多个时取最后一个（弹窗在后面）。 */
 export function byText(selector: string, text: string): HTMLElement {
@@ -66,6 +67,18 @@ export function byText(selector: string, text: string): HTMLElement {
 export async function click(selector: string, text: string): Promise<void> {
   byText(selector, text).click()
   await settle()
+}
+
+/** 等确认框出来，在里面输入文字，再点按钮。 */
+export async function typeConfirm(text: string, button: string): Promise<void> {
+  const input = await vi.waitFor(() => {
+    const hit = [...document.querySelectorAll<HTMLInputElement>('.el-message-box input')].filter(visible).at(-1)
+    if (!hit) throw new Error('确认框还没有出来')
+    return hit
+  })
+  input.value = text
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await click('.el-message-box button', button)
 }
 
 /** 点开下拉菜单，返回其中一项。 */
