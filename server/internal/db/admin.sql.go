@@ -12,6 +12,24 @@ import (
 	"time"
 )
 
+const clearExpiredImportPasswords = `-- name: ClearExpiredImportPasswords :exec
+UPDATE user_imports SET passwords = NULL WHERE passwords IS NOT NULL AND passwords_expire_at <= ?
+`
+
+func (q *Queries) ClearExpiredImportPasswords(ctx context.Context, passwordsExpireAt sql.NullTime) error {
+	_, err := q.db.ExecContext(ctx, clearExpiredImportPasswords, passwordsExpireAt)
+	return err
+}
+
+const clearImportPasswords = `-- name: ClearImportPasswords :exec
+UPDATE user_imports SET passwords = NULL WHERE id = ?
+`
+
+func (q *Queries) ClearImportPasswords(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, clearImportPasswords, id)
+	return err
+}
+
 const countChatFilesBefore = `-- name: CountChatFilesBefore :one
 SELECT COUNT(*) AS files, CAST(COALESCE(SUM(b.size), 0) AS SIGNED) AS bytes
 FROM files f JOIN blobs b ON b.id = f.blob_id
@@ -150,6 +168,20 @@ type FailImportParams struct {
 
 func (q *Queries) FailImport(ctx context.Context, arg FailImportParams) error {
 	_, err := q.db.ExecContext(ctx, failImport, arg.Error, arg.ID)
+	return err
+}
+
+const failStuckImports = `-- name: FailStuckImports :exec
+UPDATE user_imports SET status = 'failed', error = ? WHERE status = 'importing' AND confirmed_at < ?
+`
+
+type FailStuckImportsParams struct {
+	Error       string
+	ConfirmedAt sql.NullTime
+}
+
+func (q *Queries) FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error {
+	_, err := q.db.ExecContext(ctx, failStuckImports, arg.Error, arg.ConfirmedAt)
 	return err
 }
 
@@ -646,6 +678,55 @@ func (q *Queries) ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
 	return items, nil
 }
 
+const listFinishedImports = `-- name: ListFinishedImports :many
+SELECT id, file_name, status, CAST(COALESCE(result, 'null') AS JSON) AS result, error, confirmed_by, confirmed_ip
+FROM user_imports
+WHERE status IN ('done', 'failed') AND logged_at IS NULL
+ORDER BY id
+`
+
+type ListFinishedImportsRow struct {
+	ID          int64
+	FileName    string
+	Status      string
+	Result      json.RawMessage
+	Error       string
+	ConfirmedBy sql.NullInt64
+	ConfirmedIp string
+}
+
+// 写入完成（或失败）、还没有通知在线终端和写日志的导入。
+func (q *Queries) ListFinishedImports(ctx context.Context) ([]ListFinishedImportsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFinishedImports)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFinishedImportsRow
+	for rows.Next() {
+		var i ListFinishedImportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FileName,
+			&i.Status,
+			&i.Result,
+			&i.Error,
+			&i.ConfirmedBy,
+			&i.ConfirmedIp,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingUsernames = `-- name: ListPendingUsernames :many
 SELECT username FROM registrations WHERE status = 'pending'
 `
@@ -762,6 +843,23 @@ func (q *Queries) LockImport(ctx context.Context, id int64) (LockImportRow, erro
 	return i, err
 }
 
+const lockImportPasswords = `-- name: LockImportPasswords :one
+SELECT file_name, passwords, passwords_expire_at FROM user_imports WHERE id = ? FOR UPDATE
+`
+
+type LockImportPasswordsRow struct {
+	FileName          string
+	Passwords         sql.NullString
+	PasswordsExpireAt sql.NullTime
+}
+
+func (q *Queries) LockImportPasswords(ctx context.Context, id int64) (LockImportPasswordsRow, error) {
+	row := q.db.QueryRowContext(ctx, lockImportPasswords, id)
+	var i LockImportPasswordsRow
+	err := row.Scan(&i.FileName, &i.Passwords, &i.PasswordsExpireAt)
+	return i, err
+}
+
 const reviewRegistration = `-- name: ReviewRegistration :exec
 UPDATE registrations
 SET status = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?, user_id = ?
@@ -837,6 +935,20 @@ type SetDeviceWipeParams struct {
 
 func (q *Queries) SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error {
 	_, err := q.db.ExecContext(ctx, setDeviceWipe, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setImportLogged = `-- name: SetImportLogged :exec
+UPDATE user_imports SET logged_at = ? WHERE id = ?
+`
+
+type SetImportLoggedParams struct {
+	LoggedAt sql.NullTime
+	ID       int64
+}
+
+func (q *Queries) SetImportLogged(ctx context.Context, arg SetImportLoggedParams) error {
+	_, err := q.db.ExecContext(ctx, setImportLogged, arg.LoggedAt, arg.ID)
 	return err
 }
 

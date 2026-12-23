@@ -958,7 +958,7 @@
 | `admin.dept.set_admins` | `dept:<id>` | `before`、`after` |
 | `admin.import.upload` | `import:<id>` | `file_name`、`user_rows`、`ok_rows`、`error_rows`、`confirm_rows` |
 | `admin.import.issues_download` | `import:<id>` | `count`（问题行数） |
-| `admin.import.confirm` | `import:<id>` | `created_depts`、`created_users`、`skipped_rows`（完成后补记一条结果） |
+| `admin.import.confirm` | `import:<id>` | 确认时 `ok_rows`；完成后补记一条结果：`created_depts`、`created_users`、`skipped_rows`，失败时 `error` |
 | `admin.import.passwords_download` | `import:<id>` | `count` |
 | `admin.registration.query` | — | `status`、`total` |
 | `admin.registration.approve`、`reject` | `registration:<id>` | `username`、`name`、`dept_id`、`reason`、`user_id` |
@@ -974,10 +974,11 @@
 
 ## 实现说明
 
-- 已接上：人员的列表、详情、新建、修改、禁用、恢复、重置密码、解锁、批量操作、检索和导出，锁定账号列表，管理角色，部门的全部接口，Excel 导入的模板、上传校验、校验报告、问题清单和确认写入，注册审核，通讯录可见性的全部接口，终端管控（含 `device_wipe`），`settings/login`、`settings/messages`、`retention/preview`。
+- 已接上：人员的列表、详情、新建、修改、禁用、恢复、重置密码、解锁、批量操作、检索和导出，锁定账号列表，管理角色，部门的全部接口，Excel 导入的全部接口，注册审核，通讯录可见性的全部接口，终端管控（含 `device_wipe`），`settings/login`、`settings/messages`、`retention/preview`。
 - 人员列表：全部人员的后台字段读进内存再筛选和分页（规模几百到几千人）；“主部门的排序”取他在主部门里的 `sort`，系统内置管理员没有部门，按 0 算。
 - Excel 文件用标准库读写（`server/internal/xlsx`），没有新的依赖。工号、手机号等列设成“文本”格式，填 `0012` 不会变成数字。导出的“部门”只写部门名称；“最近登录”是服务器时区的时间；`user_ids` 不为空时忽略筛选条件，部门管理员选了范围外的人时略过。
 - 导入的写入：先算好全部初始密码的哈希，再在一个事务里锁住组织变更序号、重新校验、建部门和人员，写入期间其他改组织的操作排队等。上传时有问题的行不导入，写入时才有问题的行也跳过。新人员在每个部门里都排在最后，次部门没有职务。写入出错时全部撤销、标为 `failed`，不自动重试；确认导入的人在写入前被撤销了系统管理员角色也算失败。初始密码清单用主密钥加密后暂存在 user_imports 里。
+- 导入完成后的 `org_changed` 和结果日志由 im-server 发出：有导入正在写入时它每秒查一次 user_imports，所以推送比写入完成最多晚约 1 秒，im-server 重启后也会补发。写入失败也补记一条 `admin.import.confirm`，`detail` 为 `error`。确认后 2 小时还没有写完的标为 `failed`，之后任务再执行也不写入。初始密码清单下载后或到期后清空；导入记录本身（含上传的原始行）目前不清理，保留多久待确认。
 - 每个请求都重新从 user_roles 读角色、按最新的部门树算管理范围，撤销角色后下一个请求就被拒绝。
 - 写人员、部门、角色和可见性规则的操作各在一个事务里：先锁住组织变更序号（[org.md](org.md#实现说明)），再重新读组织数据和操作人的角色，所以权限、工号、手机号和邮箱的重复校验到提交时仍然成立，并发的后台操作依次进行。
 - `depts` 不合格的原因：`required`、`dept_not_found`、`duplicate`（同一部门两次）、`title_required`（主部门没有职务）、`title_too_long`、`sort_out_of_range`（大于 1000000）、`primary_count`（主部门不是正好一个）。
