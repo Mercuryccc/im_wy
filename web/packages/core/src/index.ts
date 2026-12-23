@@ -39,6 +39,7 @@ export type { MessageFile, UploadView } from './media'
 export { FileApi } from './file-api'
 export { SpaceApi } from './space-api'
 export { NoticeApi } from './notice-api'
+export { WorkbenchApi } from './workbench-api'
 export {
   isNoticeGone,
   nextRemindAt,
