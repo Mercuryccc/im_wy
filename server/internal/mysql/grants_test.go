@@ -46,14 +46,17 @@ func TestGrant(t *testing.T) {
 			if can, err := mysql.CanChange(ctx, open(app), "audit_log"); err != nil || !can {
 				t.Errorf("限制前应能改操作日志：%v，%v", can, err)
 			}
-			try("管理账号", admin, true, "GRANT UPDATE ON audit_log TO "+account(app)) // 单独给过表的权限也要收回
+			// 单独给过表、列的权限也要收回
+			try("管理账号", admin, true, "GRANT UPDATE ON audit_log TO "+account(app), "GRANT DROP, ALTER, TRIGGER, UPDATE (ip) ON audit_log TO "+account(app),
+				"GRANT ALTER ON users TO "+account(app)+" WITH GRANT OPTION", "GRANT UPDATE (dirty) ON schema_migrations TO "+account(app))
 		}
 		grant(app, mysql.AppGrants)
 		grant(app, mysql.AppGrants) // 每次迁移都做一遍
 		db := open(app)
 		try(name, db, true, insert, "INSERT INTO settings (name, value, updated_by, updated_at) VALUES ('x', '{}', 1, NOW(3))", "UPDATE settings SET value = '[]'", "DELETE FROM settings")
 		try(name, db, false, "UPDATE audit_log SET ip = '1'", "DELETE FROM audit_log", "TRUNCATE audit_log", "DROP TABLE audit_log",
-			"CREATE TABLE x (id INT)", "ALTER TABLE users ADD x INT", "UPDATE schema_migrations SET dirty = 1")
+			"CREATE TABLE x (id INT)", "ALTER TABLE users ADD x INT", "ALTER TABLE audit_log ADD x INT", "CREATE TRIGGER x BEFORE INSERT ON audit_log FOR EACH ROW SET NEW.ip = ''",
+			"GRANT SELECT ON users TO "+account(app), "UPDATE schema_migrations SET dirty = 1")
 		if can, err := mysql.CanChange(ctx, db, "audit_log"); err != nil || can {
 			t.Errorf("%s限制后不应能改操作日志：%v，%v", name, can, err)
 		}
@@ -68,6 +71,7 @@ func TestGrant(t *testing.T) {
 	}
 
 	prune := mysqltest.Account(t, admin, dsn, false)
+	try("管理账号", admin, true, "GRANT SELECT ON users TO "+account(prune)) // 规定里没有的表也要收回
 	grant(prune, mysql.AuditGrants)
 	db := open(prune)
 	try("清理账号", db, true, insert, "DELETE FROM audit_log", "DO (SELECT COUNT(*) FROM settings)")

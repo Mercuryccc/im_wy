@@ -21,8 +21,8 @@ var (
 	AuditGrants = Grants{"audit_log": "SELECT, INSERT, DELETE", "settings": "SELECT"}
 )
 
-// Grant 把 dsn 的账号在 admin 所在库的权限设成 g：先按表授权，再收回整库的权限，已经在用的连接中间不会断。
-// admin 的账号要能授权。每次迁移后都要做，新表才有权限。
+// Grant 把 dsn 的账号在 admin 所在库的权限设成 g：先按表授权，再收回整库的权限和各表、各列上多出来的权限，
+// 已经在用的连接中间不会断。admin 的账号要能授权、能读 mysql 库。每次迁移后都要做，新表才有权限。
 func Grant(ctx context.Context, admin *sql.DB, dsn string, g Grants) error {
 	var me string
 	var schema sql.NullString
@@ -54,21 +54,11 @@ func Grant(ctx context.Context, admin *sql.DB, dsn string, g Grants) error {
 		}
 		return nil
 	}
-	var extra []string
 	for _, t := range tables {
-		priv, ok := g[t]
-		if !ok {
-			priv = g["*"]
-		}
-		if priv == "" {
-			continue
-		}
-		if err := run("GRANT "+priv+" ON "+ident(schema.String)+"."+ident(t)+" TO "+to, 0); err != nil {
-			return err
-		}
-		more := slices.DeleteFunc([]string{"SELECT", "INSERT", "UPDATE", "DELETE"}, func(p string) bool { return strings.Contains(priv, p) })
-		if len(more) > 0 {
-			extra = append(extra, "REVOKE "+strings.Join(more, ", ")+" ON "+ident(schema.String)+"."+ident(t)+" FROM "+to)
+		if priv := g.on(t); priv != "" {
+			if err := run("GRANT "+priv+" ON "+ident(schema.String)+"."+ident(t)+" TO "+to, 0); err != nil {
+				return err
+			}
 		}
 	}
 	// 库名里的 _、% 在整库授权里是通配符，授权时可能转义过，两种写法都收回。
@@ -78,12 +68,66 @@ func Grant(ctx context.Context, admin *sql.DB, dsn string, g Grants) error {
 			return err
 		}
 	}
-	for _, stmt := range extra {
-		if err := run(stmt, 1147); err != nil { // 1147：没有这张表的授权
+	// 只收回查到的、规定之外的，每项一条语句：一条语句里有一项没授过，MySQL 8.4 会整条报错，一项也不收回。
+	granted, err := tableGrants(ctx, admin, who[:i], who[i+1:])
+	if err != nil {
+		return fmt.Errorf("查账号 %s 的权限：%w", who, err)
+	}
+	for _, p := range granted {
+		if slices.Contains(strings.Split(g.on(p.table), ", "), p.priv) {
+			continue
+		}
+		what := p.priv
+		if p.column != "" {
+			what += " (" + ident(p.column) + ")"
+		}
+		if err := run("REVOKE "+what+" ON "+ident(schema.String)+"."+ident(p.table)+" FROM "+to, 0); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// on 是规定的表 table 的权限。
+func (g Grants) on(table string) string {
+	if priv, ok := g[table]; ok {
+		return priv
+	}
+	return g["*"]
+}
+
+type tableGrant struct{ table, column, priv string } // column 为空是整张表的权限
+
+// tableGrants 查账号在当前库各表、各列上单独给过的权限，列的在前。
+// 直接读授权表：没有权限时会报错；information_schema 只会少返回，容易当成没有多余的权限。
+func tableGrants(ctx context.Context, db *sql.DB, user, host string) ([]tableGrant, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT 0 AS whole, Table_name, Column_name, Column_priv FROM mysql.columns_priv WHERE Db = DATABASE() AND User = ? AND Host = ?
+		UNION ALL
+		SELECT 1, Table_name, '', Table_priv FROM mysql.tables_priv WHERE Db = DATABASE() AND User = ? AND Host = ?
+		ORDER BY whole`, user, host, user, host)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []tableGrant
+	for rows.Next() {
+		var whole bool
+		var p tableGrant
+		var privs string
+		if err := rows.Scan(&whole, &p.table, &p.column, &privs); err != nil {
+			return nil, err
+		}
+		for name := range strings.SplitSeq(privs, ",") {
+			if p.priv = strings.ToUpper(name); p.priv == "" { // 表上只有列的权限
+				continue
+			} else if p.priv == "GRANT" {
+				p.priv = "GRANT OPTION"
+			}
+			out = append(out, p)
+		}
+	}
+	return out, rows.Err()
 }
 
 // CanChange 报告 db 的账号能不能修改或删除表 table 的数据；只解释语句，不执行。
