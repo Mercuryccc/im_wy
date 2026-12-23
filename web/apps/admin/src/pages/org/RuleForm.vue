@@ -151,12 +151,14 @@ function cancel(): void {
     <template #head>
       <SegButtons
         :model-value="kind"
-        :options="RULE_KINDS.map((k) => ({ ...k, disabled: !!rule && k.key !== kind }))"
+        :options="RULE_KINDS.map((k) => ({ ...k, disabled: saving || (!!rule && k.key !== kind) }))"
         label="规则类型"
         @update:model-value="(k: RuleKind) => (kind = k, errors = {})"
       />
     </template>
+    <!-- 提交的是点“保存规则”时的内容：保存完之前不能再改 -->
     <el-form
+      :inert="saving || undefined"
       label-position="top"
       require-asterisk-position="right"
       @submit.prevent

@@ -3,7 +3,7 @@
  * Excel 批量导入（原型 AdminUsers 的弹窗；接口 docs/api/http/admin.md「Excel 导入」）：
  * 选文件 → 逐行检查 → 确认写入 → 下载初始密码。写入在服务端进行，关掉弹窗不影响。
  * 初始密码只能在 30 分钟内取一次，丢了只能给这批人重置，所以：
- * - 发确认之前就记下导入编号（按登录的人分开），刷新页面、换菜单后重新打开还能接着看；
+ * - 发确认之前就记下导入编号（按登录的人分开，只记编号），刷新页面、关掉浏览器再打开都能接着看；
  *   只有服务端说没有这条记录、没有权限时才丢掉编号，其余出错都留着再查；
  * - 清单取到后留在页面里，管理员点“已保存”才清掉。
  */
@@ -64,17 +64,19 @@ const until = computed(() => (current.value?.result?.passwords_expire_at ? `${cl
 const locked = computed(() => busy.value === 'confirm' || busy.value === 'passwords')
 
 const KEY = `im-admin-import:${useAuthStore().identity?.id ?? 0}`
-const savedId = (): number => Number(sessionStorage.getItem(KEY))
-const keep = (id: number): void => sessionStorage.setItem(KEY, String(id))
-const forget = (): void => sessionStorage.removeItem(KEY)
+const savedId = (): number => Number(localStorage.getItem(KEY))
+const keep = (id: number): void => localStorage.setItem(KEY, String(id))
+/** 只忘掉这一次的：别的标签页可能刚导入了新的文件。 */
+const forget = (id?: number): void => void (savedId() === id && localStorage.removeItem(KEY))
 
 function take(v: AdminImport | undefined): void {
+  const id = v?.id ?? (unknown.value || current.value?.id)
   current.value = v
   unknown.value = 0
   stuck.value = ''
   misses = 0
   clearTimeout(timer)
-  if (!v || v.status === 'expired' || (v.status === 'done' && !v.result?.passwords_available && !v.result?.late_issues?.length)) forget()
+  if (!v || v.status === 'expired' || (v.status === 'done' && !v.result?.passwords_available && !v.result?.late_issues?.length)) forget(id)
   else if (v.status !== 'checked') keep(v.id) // 失败的、写入时又有跳过的也留着，管理员看过才清
   if (v?.status === 'importing') wait(v.id)
 }
@@ -218,7 +220,7 @@ async function close(): Promise<void> {
 }
 function leave(): void {
   visible.value = false // 清单等弹窗收起来再清，不然收起时会闪出“不能再下载”
-  if ((status.value === 'failed' || (status.value === 'done' && !canDownload.value)) && !unknown.value) forget() // 这次没查到的不算看过
+  if ((status.value === 'failed' || (status.value === 'done' && !canDownload.value)) && !unknown.value) forget(current.value?.id) // 这次没查到的不算看过
 }
 
 /** unsaved：正在取初始密码清单，或者取到了还没有确认保存。 */

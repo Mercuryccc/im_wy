@@ -252,6 +252,7 @@ defineExpose({ showAdmins: () => show('admins') })
     >
       <AdminForm
         ref="formRef"
+        :inert="saving || undefined"
         :model="form"
         :rules="{ name: [{ required: true, whitespace: true, message: '请填写部门名称', trigger: 'blur' }] }"
         :errors="errors"

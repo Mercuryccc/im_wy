@@ -53,7 +53,7 @@ const button = (text: string): HTMLButtonElement => byText('.el-dialog button', 
 describe('Excel 批量导入', () => {
   beforeEach(() => {
     reset()
-    sessionStorage.clear()
+    localStorage.clear()
     imported.mockClear()
     saved.length = 0
     on('POST /admin/import', () => report())
@@ -75,7 +75,7 @@ describe('Excel 批量导入', () => {
     await click('.el-dialog button', '下载初始密码')
     expect(sent('GET /admin/import/4/passwords')).toHaveLength(1)
     expect(() => button('下载初始密码')).toThrow()
-    expect(sessionStorage).toHaveLength(0)
+    expect(localStorage).toHaveLength(0)
     // 浏览器不会告诉页面有没有存下来：点“已保存”之前都能再存
     await click('.el-dialog button', '再保存一次')
     expect(saved).toEqual(['初始密码-4.xlsx', '初始密码-4.xlsx'])
@@ -87,7 +87,7 @@ describe('Excel 批量导入', () => {
     expect(sent('GET /admin/import/4/passwords')).toHaveLength(1)
   })
 
-  it('没下载初始密码就关：先提醒；刷新页面后重新打开还能下载', async () => {
+  it('没下载初始密码就关：先提醒；刷新页面、关掉浏览器再打开都还能下载', async () => {
     on('POST /admin/import/4/confirm', () => finished())
     await show()
     await choose()
@@ -107,22 +107,23 @@ describe('Excel 批量导入', () => {
     await dialog.value!.show()
     await settle()
     expect(button('下载初始密码')).toBeTruthy()
-    await show() // 页面重新挂载
+    sessionStorage.clear() // 关掉标签页就没有了，不能只记在这里
+    await show()
     expect(sent('GET /admin/import/4')).toHaveLength(2)
     expect(button('下载初始密码')).toBeTruthy()
     // 重新选文件会丢掉这份清单，先提醒
     await click('.el-dialog button', '重新选择')
     await shows('选了新文件后，这里不能再下载')
     await vi.waitFor(() => click('.el-message-box button', '取消'))
-    expect(sessionStorage.getItem(KEY)).toBe('4')
+    expect(localStorage.getItem(KEY)).toBe('4')
   })
 
   it('重新打开时没查到结果：编号留着，重试后接着下载；别人的导入不接过来', async () => {
-    sessionStorage.setItem('im-admin-import:8', '3')
+    localStorage.setItem('im-admin-import:8', '3')
     await show()
     expect(byText('.el-dialog button b', '选择或拖入 Excel 文件')).toBeTruthy()
     expect(sent('GET /admin/import/3')).toEqual([])
-    sessionStorage.setItem(KEY, '4')
+    localStorage.setItem(KEY, '4')
     on('GET /admin/import/4', offline)
     await show()
     await shows('没有取到上次导入的结果')
@@ -135,7 +136,7 @@ describe('Excel 批量导入', () => {
     })
     await show()
     await shows('导入记录不存在')
-    expect(sessionStorage.getItem(KEY)).toBeNull()
+    expect(localStorage.getItem(KEY)).toBeNull()
   })
 
   it('确认的响应丢了：以查到的状态为准，接上后还能下载', async () => {
@@ -184,14 +185,14 @@ describe('Excel 批量导入', () => {
     await click('.el-dialog button', '重试')
     await shows(LOST)
     // 下载途中刷新了页面：编号还在，清单已经没了
-    sessionStorage.setItem(KEY, '4')
+    localStorage.setItem(KEY, '4')
     await show()
     await shows(LOST)
   })
 
   it('宽屏能按来源筛选、批量重置，补救的说法跟着变', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }))
-    sessionStorage.setItem(KEY, '4')
+    localStorage.setItem(KEY, '4')
     on('GET /admin/import/4', () => finished(false))
     await show()
     vi.unstubAllGlobals()
@@ -210,7 +211,7 @@ describe('Excel 批量导入', () => {
     await shows('暂时查不到进度：登录已失效，请重新登录。写入在服务器上进行，不受影响；这里会接着查。')
     await show() // 换了菜单再回来
     await shows('没有取到上次导入的结果：登录已失效，请重新登录。')
-    expect(sessionStorage.getItem(KEY)).toBe('4')
+    expect(localStorage.getItem(KEY)).toBe('4')
     on('GET /admin/import/4', () => report({ status: 'importing' }))
     await click('.el-dialog button', '重试')
     on('GET /admin/import/4', offline)
@@ -255,12 +256,25 @@ describe('Excel 批量导入', () => {
     await dialog.value!.show()
     await shows('没有取到上次导入的结果')
     await click('.el-dialog button', '关闭')
-    expect(sessionStorage.getItem(KEY)).toBe('4')
+    expect(localStorage.getItem(KEY)).toBe('4')
     on('GET /admin/import/4', answer)
     await dialog.value!.show()
     await shows('没有导入任何人员：第 3 行写入出错')
     await click('.el-dialog button', '取消')
-    expect(sessionStorage).toHaveLength(0)
+    expect(localStorage).toHaveLength(0)
+  })
+
+  it('两个标签页都在导入：看完旧的，不会把另一页刚导入的忘掉', async () => {
+    localStorage.setItem(KEY, '4')
+    on('GET /admin/import/4', () => report({ status: 'failed', error: '第 3 行写入出错' }))
+    await show()
+    await shows('没有导入任何人员：第 3 行写入出错')
+    localStorage.setItem(KEY, '5') // 另一个标签页
+    await click('.el-dialog button', '取消')
+    expect(localStorage.getItem(KEY)).toBe('5')
+    on('GET /admin/import/5', () => finished())
+    await dialog.value!.show()
+    await vi.waitFor(() => expect(button('下载初始密码')).toBeTruthy())
   })
 
   it('写入时才跳过的行：说明是哪几行、什么原因，可以下载问题清单；一个人也没有新建时关着弹窗也提醒', async () => {
@@ -281,7 +295,7 @@ describe('Excel 批量导入', () => {
     expect(button('下载问题清单').disabled).toBe(false)
 
     reset()
-    sessionStorage.setItem(KEY, '4')
+    localStorage.setItem(KEY, '4')
     on('GET /admin/import/4', () => report({ status: 'importing' }))
     await show()
     await click('.el-dialog button', '关闭')
@@ -290,7 +304,7 @@ describe('Excel 批量导入', () => {
     await dialog.value!.show()
     await shows('第 5 行 杨帆')
     await click('.el-dialog button', '关闭')
-    expect(sessionStorage.getItem(KEY)).toBeNull()
+    expect(localStorage.getItem(KEY)).toBeNull()
   })
 
   it('文件不对时说明原因：格式、大小由页面先查，其余看服务端', async () => {

@@ -217,6 +217,7 @@ async function saveOverrides(): Promise<void> {
         :model-value="[]"
         label="添加人员"
         placeholder="输入姓名或工号，添加人员"
+        :disabled="loading"
         @update:model-value="add"
       />
       <p
@@ -225,7 +226,10 @@ async function saveOverrides(): Promise<void> {
       >
         三个字段合计最多单独设置 {{ OVERRIDES_MAX }} 条，已经满了。
       </p>
-      <ul class="list">
+      <ul
+        class="list"
+        :inert="loading || undefined"
+      >
         <li
           v-for="o in draft"
           :key="o.user_id"

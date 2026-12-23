@@ -213,6 +213,30 @@ describe('通讯录可见性规则', () => {
     expect(sent('PATCH /admin/visibility/rules/2')).toEqual([])
   })
 
+  it('保存完之前不能再改：取最新规则、提交途中都锁住，出错以后能接着改', async () => {
+    const locked = (): boolean => byText('input', '可见的部门').closest('form')!.hasAttribute('inert')
+    await open(VisibilityPage)
+    await inRow('人员隐藏', '编辑')
+    await dept('可见的部门', '综合办公室')
+    const wait = (route: string): ((v: unknown) => void) => {
+      let answer!: (v: unknown) => void
+      const got = new Promise((r) => (answer = r))
+      on(route, () => got)
+      return (v) => answer(v)
+    }
+    const [rules, patch] = [wait('GET /admin/visibility/rules'), wait('PATCH /admin/visibility/rules/2')]
+    expect(locked()).toBe(false)
+    await click('button', '保存规则')
+    expect([locked(), (byText('.seg button', '人员隐藏') as HTMLButtonElement).disabled]).toEqual([true, true])
+    rules({ items: [isolation, hiding] })
+    await settle()
+    expect([locked(), sent('PATCH /admin/visibility/rules/2').length]).toEqual([true, 1])
+    patch(Promise.reject(new ApiError(500, 'internal', '服务器出错了，请稍后再试')))
+    await shows('服务器出错了')
+    expect(locked()).toBe(false)
+    expect(pageText()).toContain('编辑规则')
+  })
+
   it('停用和删除先确认，启用不用；出错也重新取列表', async () => {
     on('PATCH /admin/visibility/rules/1', () => ({ ...isolation, enabled: false }))
     on('PATCH /admin/visibility/rules/2', () => ({ ...hiding, enabled: true }))
@@ -305,10 +329,17 @@ describe('通讯录可见性规则', () => {
     await open(VisibilityPage)
     await inRow('手机号', '单独设置')
     await choose('添加人员', '张', '张伟')
+    const list = document.querySelector('.el-dialog .list')!
     const added = { user_id: 21, display_name: '李娜', field: 'phone', scope: 'nobody' }
-    on('GET /admin/visibility/fields', () => fields({ overrides: [...fields().overrides, added, { user_id: 17, display_name: '张伟', field: 'phone', scope: 'same_dept' }] }))
+    let locked: boolean[] = []
+    on('GET /admin/visibility/fields', async () => {
+      await settle()
+      locked = [list.hasAttribute('inert'), (byText('input', '添加人员') as HTMLInputElement).disabled] // 保存完之前不能再改
+      return fields({ overrides: [...fields().overrides, added, { user_id: 17, display_name: '张伟', field: 'phone', scope: 'same_dept' }] })
+    })
     await click('.el-dialog button', '保存')
     await shows('手机号的可见范围刚被别人改过：“张伟”已换成最新的，你在这一项的修改没有保留，请核对后重新修改')
+    expect([...locked, list.hasAttribute('inert')]).toEqual([true, true, false])
     expect(sent('PUT /admin/visibility/fields')).toEqual([])
     await click('.el-dialog button', '取消')
     on('GET /admin/visibility/fields', () => fields())
