@@ -19,6 +19,8 @@ const kinds = {
 }
 const names = Object.keys(kinds)
 const took = names.map((_, i) => new Trend(`took_${i}`, true)) // 指标名只能用英文
+const httpAll = new Trend('http_all', true) // 全部查询的 HTTP 用时
+const whole = new Trend('whole', true) // 一次查询从开始到结束，含脚本自己的用时；明显长于上一项就是压测端慢
 const fresh = new Trend('fresh', true)
 const tooBroad = new Counter('too_broad')
 const failed = new Counter('search_failed')
@@ -44,13 +46,18 @@ const get = (token, q, conv) =>
   http.get(`${API}?q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` } })
 
 export function search() {
+  const began = Date.now()
   const i = Math.floor(Math.random() * names.length)
-  const me = pick(devices.slice(2)) // 第一个人留给 probe，每人每秒最多 5 次
+  // 第一个人的两个终端留给 probe，每人每秒最多 5 次。只按下标取一个：SharedArray 每取一个元素都要重新解析，
+  // 先 slice 就是每次查询解析全部 1000 个终端，CPU 会被压测脚本自己占满。
+  const me = devices[2 + Math.floor(Math.random() * (devices.length - 2))]
   const inConv = names[i] === '会话内' && me.convs.length > 0
   const res = get(me.token, pick(kinds[names[i]]()), inConv ? pick(me.convs).id : 0)
   if (res.status === 422) tooBroad.add(1) // “结果过多，请缩小范围”，用时照样算
   else if (res.status !== 200 || (inConv && res.json('degraded'))) return failed.add(1)
   took[i].add(res.timings.duration)
+  httpAll.add(res.timings.duration)
+  whole.add(Date.now() - began)
 }
 
 const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('')
@@ -102,6 +109,8 @@ export function handleSummary(data) {
     stdout: [
       '| 查询 | 次数 | P50 | P95 | P99 | 最长 |\n| --- | --- | --- | --- | --- | --- |',
       ...names.map((n, i) => row(n, value(`took_${i}`))),
+      row('全部查询', value('http_all')),
+      row('全部查询，加上压测脚本自己的用时', value('whole')),
       row('新消息发出到搜得到', value('fresh')),
       '',
       `“结果过多” ${value('too_broad').count} 次，失败 ${value('search_failed').count} 次，没搜到的新消息 ${value('fresh_lost').count} 条，没发出去的查询 ${value('dropped_iterations').count} 次`,

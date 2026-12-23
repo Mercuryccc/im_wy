@@ -21,7 +21,7 @@ now() { date +%s%3N; }
 mysql_run() { compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --default-character-set=utf8mb4 -N im'; }
 
 cleanup() {
-  kill "${serve_pid:-}" "${worker_pid:-}" 2>/dev/null || true
+  kill "${serve_pid:-}" "${worker_pid:-}" "${timing_pid:-}" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -202,17 +202,29 @@ compose up -d --build --wait elasticsearch >&2
 IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
 export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
 start_worker
-start_serve
+# k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，见 timing.go。im-worker 和重建不经过它。
+"$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
+timing_pid=$!
+IM_ES_URL=http://127.0.0.1:19200 start_serve
 wait_ready
 begin=$(now)
 "$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
 echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
 echo
-docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR="$ADDR" \
+# 压测进行到一半时各进程的 CPU，取 20 秒平均；100% 是一个核
+(sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
+top_pid=$!
+docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
   "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
 if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
   tail -c 3000 "$dir/search.log" >&2
   failed=1
 fi
+kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+echo
+cat "$dir/timing.md"
+echo
+wait "$top_pid" || true
+echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
 
 exit "$failed"
