@@ -269,11 +269,16 @@ func worker(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	log := slog.Default()
+	fileCfg := file.Config{DB: db, Disk: disk}
+	if cfg.ESURL != "" {
+		fileCfg.OnText = search.TextReady
+	}
+	fileSvc := file.New(fileCfg)
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
-		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), log)
+		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, log)
 	}
-	reg := tasks(file.New(file.Config{DB: db, Disk: disk}), indexer)
+	reg := tasks(fileSvc, indexer)
 	topo := task.DefaultTopology()
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)

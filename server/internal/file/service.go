@@ -29,8 +29,10 @@ type Config struct {
 	KV      KV
 	Auditor Auditor
 	Pusher  Pusher // 推 stickers_changed；不设时不推
-	Now     func() time.Time
-	Log     *slog.Logger
+	// OnText 在 blob 的正文抽取好（有文字）时，在记下结果的事务里调用（服务端搜索据此更新索引）；可空。
+	OnText func(ctx context.Context, q *db.Queries, blob BlobID) error
+	Now    func() time.Time
+	Log    *slog.Logger
 }
 
 // Service 是文件模块的业务逻辑。
@@ -42,6 +44,7 @@ type Service struct {
 	kv      KV
 	auditor Auditor
 	pusher  Pusher
+	onText  func(ctx context.Context, q *db.Queries, blob BlobID) error
 	now     func() time.Time
 
 	pdfCmd     []string // 抽 PDF 正文的子进程，见 text.go
@@ -52,7 +55,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
-		now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout}
+		onText: cfg.OnText, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout}
 	if s.now == nil {
 		s.now = time.Now
 	}

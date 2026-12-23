@@ -119,3 +119,26 @@ WHERE f.id = ? AND f.purpose = 'avatar';
 
 -- name: DeleteAvatarFile :exec
 DELETE FROM files WHERE id = ? AND purpose = 'avatar';
+
+-- name: FilesToIndexByMsgs :many
+-- 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM messages m
+JOIN files f ON f.msg_id = m.id AND f.conv_id = m.conv_id AND f.purpose = 'chat'
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE m.id IN (sqlc.slice(msg_ids)) AND m.kind IN ('image', 'file')
+ORDER BY f.id;
+
+-- name: FilesToIndexByBlob :many
+-- 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE f.blob_id = sqlc.arg(blob_id) AND f.purpose = 'chat' AND f.id > sqlc.arg(after_id)
+ORDER BY f.id
+LIMIT ?;

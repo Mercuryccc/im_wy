@@ -43,6 +43,10 @@ type Querier interface {
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
 	// 序号在 (from_seq, before_seq) 里、没有撤回的文件消息，按序号倒序，最多 n 条。
 	FileMessages(ctx context.Context, arg FileMessagesParams) ([]FileMessagesRow, error)
+	// 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
+	FilesToIndexByBlob(ctx context.Context, arg FilesToIndexByBlobParams) ([]FilesToIndexByBlobRow, error)
+	// 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。
+	FilesToIndexByMsgs(ctx context.Context, msgIds [][]byte) ([]FilesToIndexByMsgsRow, error)
 	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error

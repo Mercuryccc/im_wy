@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -94,6 +95,149 @@ DELETE FROM upload_sessions WHERE id = ?
 func (q *Queries) DeleteUpload(ctx context.Context, id []byte) error {
 	_, err := q.db.ExecContext(ctx, deleteUpload, id)
 	return err
+}
+
+const filesToIndexByBlob = `-- name: FilesToIndexByBlob :many
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE f.blob_id = ? AND f.purpose = 'chat' AND f.id > ?
+ORDER BY f.id
+LIMIT ?
+`
+
+type FilesToIndexByBlobParams struct {
+	BlobID  []byte
+	AfterID int64
+	Limit   int32
+}
+
+type FilesToIndexByBlobRow struct {
+	ID         int64
+	Name       string
+	ConvID     sql.NullInt64
+	MsgID      []byte
+	Seq        int64
+	SenderKind string
+	SenderID   int64
+	CreatedAt  time.Time
+	RecalledAt sql.NullTime
+	TextID     sql.NullString
+	TextDek    sql.NullString
+	TextSize   sql.NullInt64
+}
+
+// 引用这个 blob、已经发出的聊天文件：正文抽取好以后更新索引。按 ID 升序，从 after 之后取 n 条。
+func (q *Queries) FilesToIndexByBlob(ctx context.Context, arg FilesToIndexByBlobParams) ([]FilesToIndexByBlobRow, error) {
+	rows, err := q.db.QueryContext(ctx, filesToIndexByBlob, arg.BlobID, arg.AfterID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FilesToIndexByBlobRow
+	for rows.Next() {
+		var i FilesToIndexByBlobRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ConvID,
+			&i.MsgID,
+			&i.Seq,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.CreatedAt,
+			&i.RecalledAt,
+			&i.TextID,
+			&i.TextDek,
+			&i.TextSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const filesToIndexByMsgs = `-- name: FilesToIndexByMsgs :many
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM messages m
+JOIN files f ON f.msg_id = m.id AND f.conv_id = m.conv_id AND f.purpose = 'chat'
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE m.id IN (/*SLICE:msg_ids*/?) AND m.kind IN ('image', 'file')
+ORDER BY f.id
+`
+
+type FilesToIndexByMsgsRow struct {
+	ID         int64
+	Name       string
+	ConvID     sql.NullInt64
+	MsgID      []byte
+	Seq        int64
+	SenderKind string
+	SenderID   int64
+	CreatedAt  time.Time
+	RecalledAt sql.NullTime
+	TextID     sql.NullString
+	TextDek    sql.NullString
+	TextSize   sql.NullInt64
+}
+
+// 这些消息里的聊天文件，写进搜索索引用；聊天记录条目里的文件和表情不进文件搜索。
+func (q *Queries) FilesToIndexByMsgs(ctx context.Context, msgIds [][]byte) ([]FilesToIndexByMsgsRow, error) {
+	query := filesToIndexByMsgs
+	var queryParams []interface{}
+	if len(msgIds) > 0 {
+		for _, v := range msgIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:msg_ids*/?", strings.Repeat(",?", len(msgIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:msg_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FilesToIndexByMsgsRow
+	for rows.Next() {
+		var i FilesToIndexByMsgsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ConvID,
+			&i.MsgID,
+			&i.Seq,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.CreatedAt,
+			&i.RecalledAt,
+			&i.TextID,
+			&i.TextDek,
+			&i.TextSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const findReusableUpload = `-- name: FindReusableUpload :one

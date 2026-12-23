@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 
 	"im/server/internal/es"
 	"im/server/internal/es/estest"
+	"im/server/internal/file"
 	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
@@ -23,6 +25,7 @@ var t0 = time.Date(2027, 1, 11, 2, 42, 12, 345e6, time.UTC)
 type env struct {
 	conn  *sql.DB
 	store *im.Store
+	disk  *file.Disk
 	x     *Index
 	in    *Indexer
 	seq   byte
@@ -32,9 +35,17 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	conn := mysqltest.New(t)
 	c, prefix := estest.New(t)
-	e := &env{conn: conn, store: im.NewStore(conn), x: NewIndex(c, prefix)}
+	kek, err := file.NewKEK(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := file.NewDisk(t.TempDir(), kek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{conn: conn, store: im.NewStore(conn), disk: disk, x: NewIndex(c, prefix)}
 	e.store.OnChange = MessageChanged
-	e.in = NewIndexer(conn, e.x, nil)
+	e.in = NewIndexer(conn, e.x, file.New(file.Config{DB: conn, Disk: disk}), nil)
 	return e
 }
 
@@ -185,7 +196,7 @@ func TestIndexMessages(t *testing.T) {
 }
 
 func messageDocumentOf(m im.Message) document {
-	return document{messages, m.CreatedAt, m.ID.String(), 1, obj{"id": m.ID.String(), "recalled": false, "text": m.ContentText}}
+	return document{family: messages, at: m.CreatedAt, id: m.ID.String(), version: 1, body: obj{"id": m.ID.String(), "recalled": false, "text": m.ContentText}}
 }
 
 func TestIndexerErrors(t *testing.T) {

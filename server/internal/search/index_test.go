@@ -76,7 +76,7 @@ func (x *Index) count(t *testing.T, index, q string) int {
 }
 
 func msgDoc(id string, at time.Time, text string) document {
-	return document{messages, at, id, 1, obj{"id": id, "conv_id": 1, "seq": 1, "sender_kind": "user", "sender_id": 1, "created_at": at,
+	return document{family: messages, at: at, id: id, version: 1, body: obj{"id": id, "conv_id": 1, "seq": 1, "sender_kind": "user", "sender_id": 1, "created_at": at,
 		"recalled": false, "text": text}}
 }
 

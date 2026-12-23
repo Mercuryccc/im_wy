@@ -128,10 +128,19 @@ func (s *Service) extractText(ctx context.Context, id BlobID, isPDF bool, begin 
 	if err == nil {
 		err = q.SetText(ctx, db.SetTextParams{TextStatus: textReady, TextBlobID: sql.NullString{String: string(out[:]), Valid: true}, ID: id[:]})
 	}
+	if err == nil && s.onText != nil {
+		err = s.onText(ctx, q, id)
+	}
 	if err != nil {
 		return errors.Join(err, s.disk.RemoveBlob(out))
 	}
 	return nil
+}
+
+// ReadText 读抽取好的正文：id、wrapped、size 是 text_blob_id 指向的 blob 的。
+func (s *Service) ReadText(id BlobID, wrapped []byte, size int64) (string, error) {
+	b, err := s.readBlob(id, wrapped, size, size)
+	return string(b), err
 }
 
 // readBlob 解密读出 blob 的前 n 字节。

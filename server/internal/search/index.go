@@ -143,6 +143,8 @@ type document struct {
 	id      string
 	version int64
 	body    any // nil 表示删除
+	// load 在写之前才调用，补上 body 里大的部分（文件正文），返回它的字节数；可空。
+	load func() (int, error)
 }
 
 // write 批量写入，返回和 docs 一一对应的结果。重建期间同时写进新索引；还没有的月份在这里建索引。
@@ -154,8 +156,18 @@ func (x *Index) write(ctx context.Context, docs []document) ([]error, error) {
 		return nil, err
 	}
 	layouts := map[*family]layout{}
+	errs := make([]error, len(docs))
 	var ops []es.Op
 	var owner []int // ops[i] 属于第几份文档
+	var size int    // ops 里正文的字节数
+	flush := func() error {
+		res, err := x.es.Bulk(ctx, ops)
+		for i, err := range res {
+			errs[owner[i]] = errors.Join(errs[owner[i]], err)
+		}
+		ops, owner, size = nil, nil, 0
+		return err
+	}
 	for i, d := range docs {
 		l, ok := layouts[d.family]
 		if !ok {
@@ -169,20 +181,25 @@ func (x *Index) write(ctx context.Context, docs []document) ([]error, error) {
 		if err != nil {
 			return nil, err
 		}
+		if d.load != nil {
+			n, err := d.load()
+			if err != nil {
+				errs[i] = err
+				continue
+			}
+			size += n * len(names)
+		}
 		for _, name := range names {
 			ops = append(ops, es.Op{Index: name, ID: d.id, Version: d.version, Doc: d.body})
 			owner = append(owner, i)
 		}
+		if size >= bulkBytes {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		}
 	}
-	res, err := x.es.Bulk(ctx, ops)
-	if err != nil {
-		return nil, err
-	}
-	errs := make([]error, len(docs))
-	for i, err := range res {
-		errs[owner[i]] = errors.Join(errs[owner[i]], err)
-	}
-	return errs, nil
+	return errs, flush()
 }
 
 // targets 返回这个月份要写的索引，没有的现在建。
