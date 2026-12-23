@@ -27,7 +27,7 @@ func crossOrigin(c *gin.Context) {
 		return
 	}
 	h.Set("Access-Control-Allow-Origin", desktopOrigin)
-	h.Set("Access-Control-Expose-Headers", "Content-Range") // 分段下载时读文件的总大小
+	h.Set("Access-Control-Expose-Headers", "Content-Range, Retry-After") // 分段下载时读文件的总大小；限频时读要等多久
 	if c.Request.Method == http.MethodOptions && c.GetHeader("Access-Control-Request-Method") != "" {
 		h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, PATCH, DELETE")
 		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range, If-Range, "+protocol.UploadChunkSHA256Header)

@@ -50,8 +50,13 @@ func main() {
 			os.Exit(1)
 		}
 	case "audit":
-		// SSH 断开时收到 SIGHUP：清理到一半也要写完操作日志再退出
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+		// SSH 断开时收到 SIGHUP：清理到一半也要写完操作日志再退出。用 nohup 运行时它已被忽略，
+		// 不接管，让任务跑完；要在 Notify 之前判断，接管以后就不再是忽略了。
+		if !signal.Ignored(syscall.SIGHUP) {
+			sigs = append(sigs, syscall.SIGHUP)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), sigs...)
 		err := auditCmd(ctx, os.Args[2:], os.Stdout)
 		stop()
 		if err != nil {

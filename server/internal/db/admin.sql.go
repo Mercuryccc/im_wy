@@ -105,6 +105,19 @@ func (q *Queries) DeleteDeptRoles(ctx context.Context, deptID int64) error {
 	return err
 }
 
+const deleteOpenRegistration = `-- name: DeleteOpenRegistration :execrows
+DELETE FROM registrations WHERE username = ? AND status <> 'approved'
+`
+
+// 创建系统内置管理员时，还没通过的同名申请作废：这时还没有人能到后台去退回。
+func (q *Queries) DeleteOpenRegistration(ctx context.Context, username string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteOpenRegistration, username)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteRejectedRegistration = `-- name: DeleteRejectedRegistration :exec
 DELETE FROM registrations WHERE username = ? AND status = 'rejected'
 `
