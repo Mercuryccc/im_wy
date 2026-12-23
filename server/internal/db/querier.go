@@ -224,12 +224,15 @@ type Querier interface {
 	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。
 	SharesGroup(ctx context.Context, arg SharesGroupParams) (bool, error)
+	SharesInSpace(ctx context.Context, spaceID int64) ([]SharesInSpaceRow, error)
 	// 目录的直接下级，不含回收站里的。
 	SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([]SpaceEntry, error)
 	// 各目录的直接下级数。目录本身在回收站里时，数的是和它一起删除的下级。
 	SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) ([]SpaceDirCountsRow, error)
 	SpaceEntryByName(ctx context.Context, arg SpaceEntryByNameParams) (SpaceEntry, error)
 	SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntryNamesRow, error)
+	// 这些目录项的位置，不含回收站里的。
+	SpaceEntryPaths(ctx context.Context, ids []int64) ([]SpaceEntryPathsRow, error)
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)

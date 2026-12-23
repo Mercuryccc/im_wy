@@ -177,6 +177,38 @@ func (q *Queries) ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCou
 	return items, nil
 }
 
+const sharesInSpace = `-- name: SharesInSpace :many
+SELECT entry_id, user_id FROM space_shares WHERE space_id = ?
+`
+
+type SharesInSpaceRow struct {
+	EntryID int64
+	UserID  int64
+}
+
+func (q *Queries) SharesInSpace(ctx context.Context, spaceID int64) ([]SharesInSpaceRow, error) {
+	rows, err := q.db.QueryContext(ctx, sharesInSpace, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SharesInSpaceRow
+	for rows.Next() {
+		var i SharesInSpaceRow
+		if err := rows.Scan(&i.EntryID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const spaceChildren = `-- name: SpaceChildren :many
 SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries WHERE space_id = ? AND parent_id = ? AND trash_id IS NULL
 `
@@ -343,6 +375,49 @@ func (q *Queries) SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntr
 	for rows.Next() {
 		var i SpaceEntryNamesRow
 		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const spaceEntryPaths = `-- name: SpaceEntryPaths :many
+SELECT id, path FROM space_entries WHERE id IN (/*SLICE:ids*/?) AND trash_id IS NULL
+`
+
+type SpaceEntryPathsRow struct {
+	ID   int64
+	Path string
+}
+
+// 这些目录项的位置，不含回收站里的。
+func (q *Queries) SpaceEntryPaths(ctx context.Context, ids []int64) ([]SpaceEntryPathsRow, error) {
+	query := spaceEntryPaths
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpaceEntryPathsRow
+	for rows.Next() {
+		var i SpaceEntryPathsRow
+		if err := rows.Scan(&i.ID, &i.Path); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

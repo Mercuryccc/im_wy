@@ -54,6 +54,29 @@ func (e *env) Push(users []int64, _ string, d any, _ *gateway.Conn) int {
 	return len(users)
 }
 
+// flush 立即推出还在合并窗口里的目录变化，返回这次的推送：“接收人 目录”。
+func (e *env) flush() []string {
+	b := e.svc.changes
+	b.mu.Lock()
+	pending := b.pending
+	b.pending = map[int64][]int64{}
+	b.mu.Unlock()
+	e.pushes = nil
+	for id, dirs := range pending {
+		b.flush(id, dirs)
+	}
+	var out []string
+	for _, p := range e.pushes {
+		if ev, ok := p.d.(protocol.SpaceEntriesChangedEvent); ok {
+			slices.Sort(p.users)
+			slices.Sort(ev.DirIDs)
+			out = append(out, fmt.Sprint(p.users, " ", ev.DirIDs))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
 
 type orgCache struct{ *org.Cache }
@@ -82,6 +105,7 @@ func newEnv(t *testing.T) *env {
 	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", chen)
 	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e,
 		Now: func() time.Time { return e.now }})
+	e.svc.changes.window = time.Hour // 测试里用 flush 推出
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) int64 {
