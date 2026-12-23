@@ -1,12 +1,14 @@
 package space
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
 // trash 列出回收站：“名称@原来的目录”，按 limit 一页一页取完。
@@ -129,5 +131,95 @@ func TestRestoreTooDeep(t *testing.T) {
 	e.call(t, wang, "GET", fmt.Sprintf("/%d/entries/%d", sp, y), "", 200, &out)
 	if len(*out.Path) != 1 {
 		t.Errorf("下级的路径 = %v", *out.Path)
+	}
+}
+
+// 彻底删除只有空间管理员能做：目录项、全部版本和文件记录都删掉，腾出容量；之前单独删除的下级不连带删。
+func TestPurge(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, wang, dept3)
+	a := e.mkdir(t, wang, sp, 0, "a")
+	e.putFile(t, wang, sp, a, "1.txt", "one")
+	f2, _ := e.putFile(t, wang, sp, a, "2.txt", "second")
+	f3, id3 := e.putFile(t, wang, sp, 0, "3.txt", "3")
+	e.add(t, wang, sp, 0, e.upload(t, wang, sp, "3.txt", "33"), "", 200)
+	keep, _ := e.putFile(t, wang, sp, 0, "留着.txt", "keep")
+	for _, id := range []int64{f2, a, f3} {
+		e.now = e.now.Add(time.Minute)
+		e.del(t, wang, sp, id)
+	}
+	e.flush()
+	path := fmt.Sprintf("/%d/trash", sp)
+	item := func(id int64) string { return fmt.Sprintf("%s/%d", path, id) }
+	wantCode(t, e.call(t, wang, "DELETE", item(a), "", 403, nil), protocol.CodeForbidden)
+	wantCode(t, e.call(t, wang, "DELETE", path, "", 403, nil), protocol.CodeForbidden)
+	wantCode(t, e.call(t, qian, "DELETE", item(a), "", 404, nil), protocol.CodeNotFound)
+	wantCode(t, e.call(t, li, "DELETE", item(keep), "", 404, nil), protocol.CodeNotFound) // 不在回收站里
+	e.call(t, li, "DELETE", item(a), "", 204, nil)
+	if n := e.used(t, sp); n != 13 {
+		t.Errorf("已用 = %d，应为 13", n)
+	}
+	if got := e.trash(t, li, sp, 50); !slices.Equal(got, []string{"3.txt@", "2.txt@a"}) {
+		t.Errorf("回收站 = %v", got)
+	}
+	last := e.pushes[len(e.pushes)-1]
+	if slices.Sort(last.users); !slices.Equal(last.users, []int64{wang, zhang, wu, li, zhao}) || last.d != (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: sp}) {
+		t.Errorf("推送 = %+v", last)
+	}
+	var resp protocol.SpaceEmptyTrashResponse
+	e.call(t, li, "DELETE", path, "", 200, &resp)
+	if resp.PurgedCount != 2 || resp.FreedBytes != 9 || e.used(t, sp) != 4 {
+		t.Errorf("清空 = %+v，已用 %d", resp, e.used(t, sp))
+	}
+	var left string
+	e.one(t, &left, "SELECT CONCAT_WS(',', (SELECT COUNT(*) FROM space_entries), (SELECT COUNT(*) FROM space_file_versions), (SELECT COUNT(*) FROM files))")
+	if left != "1,1,1" || len(e.readers(t, id3)) != 0 {
+		t.Errorf("剩下 = %s", left)
+	}
+	var names []string
+	for _, a := range e.audits[len(e.audits)-2:] {
+		names = append(names, fmt.Sprint(a.Action, a.Detail["freed_bytes"]))
+	}
+	if !slices.Equal(names, []string{"space.purge3", "space.empty_trash9"}) {
+		t.Errorf("操作日志 = %v", names)
+	}
+}
+
+// 每日任务只清理满 30 天的。
+func TestPurgeExpired(t *testing.T) {
+	e := newEnv(t)
+	sp, mine := e.spaceID(t, wang, dept3), e.spaceID(t, wang, personal)
+	for i := range purgeBatch + 5 {
+		id, _ := e.putFile(t, wang, sp, 0, fmt.Sprintf("%d.txt", i), "x")
+		e.exec(t, "UPDATE space_entries SET trash_id = id, name_key = NULL, deleted_at = ?, deleted_by = ? WHERE id = ?", t0, wang, id)
+	}
+	dir := e.mkdir(t, wang, mine, 0, "目录")
+	e.putFile(t, wang, mine, dir, "a.txt", "aa")
+	e.del(t, wang, mine, dir)
+	fresh, _ := e.putFile(t, wang, mine, 0, "b.txt", "bbb")
+	e.now = t0.Add(time.Hour)
+	e.del(t, wang, mine, fresh)
+
+	run := func() map[string]any {
+		t.Helper()
+		res, err := e.svc.purgeExpired(context.Background(), task.NewJobRun(e.conn, 1))
+		if err != nil || res.Partial {
+			t.Fatalf("%+v，%v", res, err)
+		}
+		return res.Stats
+	}
+	e.now = t0.Add(trashKeep - time.Millisecond)
+	if st := run(); st["items_purged"] != 0 {
+		t.Errorf("没到期就清理了 %v", st)
+	}
+	e.now = t0.Add(trashKeep)
+	if st := run(); st["items_purged"] != purgeBatch+6 || st["bytes_freed"] != int64(purgeBatch+7) || st["spaces"] != 2 {
+		t.Errorf("清理 = %v", st)
+	}
+	if e.used(t, sp) != 0 || e.used(t, mine) != 3 {
+		t.Errorf("已用 = %d、%d", e.used(t, sp), e.used(t, mine))
+	}
+	if got := e.trash(t, wang, mine, 50); !slices.Equal(got, []string{"b.txt@"}) {
+		t.Errorf("没到期的 = %v", got)
 	}
 }

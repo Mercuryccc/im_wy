@@ -82,7 +82,7 @@ func (s *Service) audience(ctx context.Context, spaceID int64, dirs []int64) (*s
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	users, err := s.accessors(ctx, snap, sp)
+	users, err := accessors(ctx, s.q, snap, sp)
 	if err != nil || sp.Kind != protocol.SpaceKindPersonal || sp.state(snap) != protocol.SpaceStateActive {
 		return sp, users, nil, err
 	}

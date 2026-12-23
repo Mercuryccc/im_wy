@@ -43,7 +43,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
 	g.POST("/:space_id/files", h.do(h.addFile))
 	g.GET("/:space_id/trash", h.do(h.trash))
+	g.DELETE("/:space_id/trash", h.do(h.emptyTrash))
 	g.POST("/:space_id/trash/:entry_id/restore", h.do(h.restore))
+	g.DELETE("/:space_id/trash/:entry_id", h.do(h.purge))
 	g.GET("/:space_id/entries/:entry_id/versions", h.do(h.versions))
 	g.POST("/:space_id/entries/:entry_id/versions/:version/restore", h.do(h.restoreVersion))
 	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
@@ -286,4 +288,21 @@ func (h *Handler) restore(c *gin.Context, a Actor) (int, any, error) {
 	}
 	e, err := h.svc.Restore(c.Request.Context(), a, spaceID, id, req)
 	return http.StatusOK, e, err
+}
+
+func (h *Handler) purge(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusNoContent, nil, h.svc.Purge(c.Request.Context(), a, spaceID, id)
+}
+
+func (h *Handler) emptyTrash(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.EmptyTrash(c.Request.Context(), a, spaceID)
+	return http.StatusOK, resp, err
 }

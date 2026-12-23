@@ -133,7 +133,7 @@ func withGroups(ctx context.Context, q *db.Queries, rows []db.Space, userID int6
 }
 
 // accessors 返回能访问整个空间的人：成员、空间管理员、个人空间的主人、群解散后的原群主。推送用。
-func (s *Service) accessors(ctx context.Context, snap *org.Snapshot, sp *space) ([]int64, error) {
+func accessors(ctx context.Context, q *db.Queries, snap *org.Snapshot, sp *space) ([]int64, error) {
 	switch sp.state(snap) {
 	case protocol.SpaceStateActive:
 	case protocol.SpaceStateGroupDissolved:
@@ -147,7 +147,7 @@ func (s *Service) accessors(ctx context.Context, snap *org.Snapshot, sp *space) 
 	switch sp.Kind {
 	case protocol.SpaceKindDept:
 		users := snap.ActiveIn(sp.OwnerRef)
-		admins, err := s.q.DeptAdmins(ctx, snap.Ancestors(sp.OwnerRef))
+		admins, err := q.DeptAdmins(ctx, snap.Ancestors(sp.OwnerRef))
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +158,7 @@ func (s *Service) accessors(ctx context.Context, snap *org.Snapshot, sp *space) 
 		}
 		return users, nil
 	case protocol.SpaceKindGroup:
-		return s.q.ActiveMemberIDs(ctx, sp.OwnerRef)
+		return q.ActiveMemberIDs(ctx, sp.OwnerRef)
 	}
 	return []int64{sp.OwnerRef}, nil
 }
