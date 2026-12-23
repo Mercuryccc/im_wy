@@ -8,6 +8,7 @@ import { onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '../../auth'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminPage, NoteBar, failResult } from '../../components/common'
+import DeptActions from './DeptActions.vue'
 import DeptTree from './DeptTree.vue'
 import PasswordDialog from './PasswordDialog.vue'
 import UserDrawer from './UserDrawer.vue'
@@ -18,6 +19,7 @@ const auth = useAuthStore()
 const depts = useDepts()
 /** 选中的部门；0 表示部门树还没取到。 */
 const deptId = ref(0)
+const deptActions = ref<InstanceType<typeof DeptActions>>()
 const list = ref<InstanceType<typeof UserList>>()
 const drawer = ref<InstanceType<typeof UserDrawer>>()
 const passwords = ref<InstanceType<typeof PasswordDialog>>()
@@ -36,6 +38,14 @@ onMounted(loadDepts)
 /** 人员变了：列表和部门人数都重新取。 */
 async function reload(): Promise<void> {
   await Promise.all([list.value?.load(), loadDepts()])
+}
+
+/** 部门变了：名称和路径也显示在列表里，一起重新取；新建的选中它，删掉的选中上级。 */
+async function onDeptChanged(selectId: number): Promise<void> {
+  const same = selectId === deptId.value
+  await loadDepts()
+  deptId.value = selectId
+  if (same) await list.value?.load()
 }
 
 function onCreated(res: AdminUserCreateResponse): void {
@@ -69,8 +79,31 @@ function onCreated(res: AdminUserCreateResponse): void {
       <DeptTree
         v-model="deptId"
         :store="depts"
-        :editable="auth.isSysadmin"
-      />
+      >
+        <template
+          v-if="auth.isSysadmin && deptId"
+          #actions
+        >
+          <DeptActions
+            ref="deptActions"
+            :store="depts"
+            :dept-id="deptId"
+            @changed="onDeptChanged"
+          />
+        </template>
+        <template
+          v-if="auth.isSysadmin"
+          #admins
+        >
+          <el-button
+            link
+            type="primary"
+            @click="deptActions?.showAdmins()"
+          >
+            更换
+          </el-button>
+        </template>
+      </DeptTree>
       <UserList
         v-if="deptId"
         ref="list"
