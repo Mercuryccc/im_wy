@@ -151,6 +151,13 @@ func TestIssue(t *testing.T) {
 	if pub, err := x509.ParsePKIXPublicKey(row.PublicKey); err != nil || !key.PublicKey.Equal(pub) || !row.NotAfter.Equal(resp.NotAfter) {
 		t.Errorf("记下的公钥或到期时间不对：%v %v", err, row.NotAfter)
 	}
+	c, err := e.svc.Cert(context.Background(), resp.Serial)
+	if err != nil || c.UserID != 9 || c.DeviceID != "dv_a" || !key.PublicKey.Equal(c.PublicKey) || c.RevokedAt != nil || !c.NotBefore.Equal(resp.NotBefore) {
+		t.Errorf("取签发记录 = %+v %v", c, err)
+	}
+	if c, err := e.svc.Cert(context.Background(), "ff"); c != nil || err != nil {
+		t.Errorf("没有签发过的 = %+v %v", c, err)
+	}
 }
 
 func TestIssueRejected(t *testing.T) {

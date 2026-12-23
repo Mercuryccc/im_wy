@@ -205,3 +205,37 @@ func parseCSR(s string) *ecdsa.PublicKey {
 	}
 	return pub
 }
+
+// Cert 是一张签发过的设备证书。
+type Cert struct {
+	UserID    int64
+	DeviceID  string
+	PublicKey *ecdsa.PublicKey
+	NotBefore time.Time
+	NotAfter  time.Time
+	RevokedAt *time.Time // 没吊销时为 nil
+}
+
+// Cert 按序列号取签发记录，没有时返回 nil；过期的也有。实现 im.Certs。
+func (s *Service) Cert(ctx context.Context, serial string) (*Cert, error) {
+	r, err := s.q.GetDeviceCert(ctx, serial)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pub, err := x509.ParsePKIXPublicKey(r.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("证书 %s 的公钥读不出来：%w", serial, err)
+	}
+	key, ok := pub.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("证书 %s 的公钥不是 ECDSA", serial)
+	}
+	c := &Cert{UserID: r.UserID, DeviceID: r.DeviceID, PublicKey: key, NotBefore: r.NotBefore, NotAfter: r.NotAfter}
+	if r.RevokedAt.Valid {
+		c.RevokedAt = &r.RevokedAt.Time
+	}
+	return c, nil
+}
