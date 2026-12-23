@@ -7,7 +7,7 @@
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { STICKER_BOX, fitImage } from '@im/core'
+import { STICKER_BOX, fitImage, type DirectReceiving } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
@@ -32,7 +32,7 @@ const props = defineProps<{
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
   /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
-  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean }
+  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean; direct?: { path?: string; canReceive: boolean; receiving?: DirectReceiving } }
   /** 正在多选。 */
   selecting?: boolean
   selected?: boolean
@@ -182,9 +182,14 @@ async function copy(): Promise<void> {
 
     <div
       v-else-if="vm.kind === 'system'"
-      class="sys rcl"
+      :class="['sys', vm.icon ? 'dgs' : 'rcl']"
     >
-      <span>{{ vm.text }}</span>
+      <ImIcon
+        v-if="vm.icon"
+        :name="vm.icon"
+        :size="14"
+      />
+      <span :class="{ num: vm.icon }">{{ vm.text }}</span>
       <button
         v-if="vm.canReedit"
         type="button"
@@ -226,6 +231,7 @@ async function copy(): Promise<void> {
             v-if="card.kind === 'image'"
             :class="{ pending: vm.state }"
             :file="card"
+            :direct="fileState?.direct"
             @open="emit('openImage', vm)"
           />
           <FileCard
@@ -236,6 +242,7 @@ async function copy(): Promise<void> {
             :instant="!!fileState?.instant"
             :downloaded="!!fileState?.downloaded"
             :saved="!!fileState?.saved"
+            :direct="fileState?.direct"
             :sending="vm.state === 'sending'"
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
@@ -382,7 +389,7 @@ async function copy(): Promise<void> {
               />多选
             </button>
             <button
-              v-if="card && card.id"
+              v-if="card && card.id > 0"
               type="button"
               role="menuitem"
               @click="menuOpen = false; emit('store', vm)"
@@ -393,7 +400,7 @@ async function copy(): Promise<void> {
               />存入文件库
             </button>
             <button
-              v-if="card && card.id"
+              v-if="card && card.id > 0"
               type="button"
               role="menuitem"
               @click="menuOpen = false; emit('download', vm)"
@@ -446,6 +453,14 @@ async function copy(): Promise<void> {
             </p>
           </div>
         </ImPop>
+        <span
+          v-if="vm.direct && !vm.state"
+          class="rd dlv num"
+          :class="vm.direct.tone"
+        ><ImIcon
+          :name="vm.direct.tone === 'ok' ? 'check-circle' : vm.direct.tone === 'bad' ? 'warn' : 'clock'"
+          :size="14"
+        />{{ vm.direct.text }}</span>
         <ImPop
           v-if="vm.read"
           :open="readsOpen"
@@ -560,7 +575,7 @@ async function copy(): Promise<void> {
                 />多选
               </button>
               <button
-                v-if="card && card.id"
+                v-if="card && card.id > 0"
                 type="button"
                 role="menuitem"
                 @click="menuOpen = false; emit('store', vm)"
@@ -571,7 +586,7 @@ async function copy(): Promise<void> {
                 />存入文件库
               </button>
               <button
-                v-if="card && card.id"
+                v-if="card && card.id > 0"
                 type="button"
                 role="menuitem"
                 @click="menuOpen = false; emit('download', vm)"
@@ -638,6 +653,7 @@ async function copy(): Promise<void> {
           <ImageCard
             v-if="card.kind === 'image'"
             :file="card"
+            :direct="fileState?.direct"
             @open="emit('openImage', vm)"
           />
           <FileCard
@@ -647,6 +663,7 @@ async function copy(): Promise<void> {
             :instant="false"
             :downloaded="!!fileState?.downloaded"
             :saved="!!fileState?.saved"
+            :direct="fileState?.direct"
             :sending="false"
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
@@ -878,6 +895,36 @@ async function copy(): Promise<void> {
 }
 .rd[aria-expanded='true'] {
   color: var(--link);
+}
+/* 直连消息的投递情况（原型 Offline 的 .dlv）：和已读人数同一个位置 */
+.rd.dlv {
+  cursor: default;
+}
+.rd.dlv:hover {
+  background: none;
+}
+.dlv.q svg,
+.dlv.bad svg {
+  color: inherit;
+}
+.dlv.ok svg {
+  color: var(--ok-tx);
+}
+.dlv.q {
+  color: var(--info-tx);
+}
+.dlv.bad {
+  color: var(--bad-tx);
+}
+/* “已切换到局域网直连”（原型的 .sys.dgs）：居中的小字 */
+.sys.dgs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink2);
 }
 .at {
   color: var(--link);
