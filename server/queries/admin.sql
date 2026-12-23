@@ -71,3 +71,8 @@ VALUES (?, ?, '', ?, ?, ?, ?, ?, ?);
 
 -- name: SetDepartmentPath :exec
 UPDATE departments SET path = ? WHERE id = ?;
+
+-- name: UpdateDepartment :exec
+UPDATE departments
+SET parent_id = ?, name = ?, sort = ?, code = ?, leader_ids = ?, org_seq = ?, updated_at = ?
+WHERE id = ?;

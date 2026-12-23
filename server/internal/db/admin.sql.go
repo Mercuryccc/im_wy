@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -436,6 +437,37 @@ func (q *Queries) UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams
 		arg.Phone,
 		arg.Email,
 		arg.JoinedOn,
+		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const updateDepartment = `-- name: UpdateDepartment :exec
+UPDATE departments
+SET parent_id = ?, name = ?, sort = ?, code = ?, leader_ids = ?, org_seq = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateDepartmentParams struct {
+	ParentID  sql.NullInt64
+	Name      string
+	Sort      int32
+	Code      sql.NullString
+	LeaderIds json.RawMessage
+	OrgSeq    int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) UpdateDepartment(ctx context.Context, arg UpdateDepartmentParams) error {
+	_, err := q.db.ExecContext(ctx, updateDepartment,
+		arg.ParentID,
+		arg.Name,
+		arg.Sort,
+		arg.Code,
+		arg.LeaderIds,
 		arg.OrgSeq,
 		arg.UpdatedAt,
 		arg.ID,

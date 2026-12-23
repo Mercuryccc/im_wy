@@ -86,6 +86,19 @@ func (x *change) next(ctx context.Context) (int64, error) {
 	return seq, nil
 }
 
+// nextFull 同 next，并要求客户端全量同步通讯录：移动、删除部门和改可见性规则时用。要在这个事务的 next 之前调用。
+func (x *change) nextFull(ctx context.Context) (int64, error) {
+	if x.seq != 0 {
+		return 0, errors.New("nextFull 要在 next 之前调用")
+	}
+	seq, err := x.q.NextOrgSeqFull(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("取组织变更序号：%w", err)
+	}
+	x.seq = seq
+	return seq, nil
+}
+
 // log 记下提交后要写的操作日志。
 func (x *change) log(e entry) { x.logs = append(x.logs, e) }
 

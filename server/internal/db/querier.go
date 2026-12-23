@@ -461,6 +461,7 @@ type Querier interface {
 	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
+	UpdateDepartment(ctx context.Context, arg UpdateDepartmentParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
 	// 只改给了值的字段：两个终端同时改不同的开关不会互相覆盖。
