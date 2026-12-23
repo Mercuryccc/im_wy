@@ -19,8 +19,10 @@ import (
 
 // 禁用和恢复账号（docs/api/http/admin.md「POST /api/v1/admin/users/{user_id}/disable」）。
 
-// disableCleanup 是禁用提交后转让群主、删除共享的最长用时；请求中断后也做完。
-const disableCleanup = time.Minute
+const (
+	disableCleanup = time.Minute      // 禁用提交后转让群主、删除共享的最长用时；请求中断后也做完
+	rereadTimeout  = 10 * time.Second // 做完后重新读人员的时限
+)
 
 func conflict(msg string) *Error { return fail(http.StatusConflict, protocol.CodeConflict, msg, nil) }
 
@@ -110,8 +112,16 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 		if err := x.q.DeleteUserRoles(ctx, p.ID); err != nil {
 			return err
 		}
-		out, err = s.accounts.ForceLogout(ctx, x.q, p.ID, "", protocol.WSKickAccountDisabled)
-		return err
+		if out, err = s.accounts.ForceLogout(ctx, x.q, p.ID, "", protocol.WSKickAccountDisabled); err != nil {
+			return err
+		}
+		summary := "禁用账号 " + p.label()
+		if reason != "" {
+			summary += "，原因：" + reason
+		}
+		x.log(entry{action: "admin.user.disable", target: p.target(), label: p.label(), summary: summary,
+			detail: map[string]any{"reason": reason, "revoked_devices": len(out.Devices), "revoked_roles": p.roles}})
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -121,10 +131,11 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 	}
 
 	// 账号已经停用，下面的步骤失败时不让请求失败，标明没有做完；再禁用一次会接着做。没删掉的共享在停用期间也不起作用。
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), disableCleanup)
-	defer cancel()
-	transferred, left, groupErr := s.groups.TransferOwnedGroups(ctx, p.ID)
-	shares, shareErr := s.spaces.UserDisabled(ctx, p.ID)
+	ctx = context.WithoutCancel(ctx)
+	cctx, cancel := context.WithTimeout(ctx, s.cleanup)
+	transferred, left, groupErr := s.groups.TransferOwnedGroups(cctx, p.ID)
+	shares, shareErr := s.spaces.UserDisabled(cctx, p.ID)
+	cancel()
 	incomplete := groupErr != nil || shareErr != nil
 	if incomplete {
 		s.log.ErrorContext(ctx, "停用账号后的处理没有做完", "user_id", p.ID, "groups_err", groupErr, "shares_err", shareErr)
@@ -132,23 +143,17 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 	if again && len(transferred) == 0 && shares == 0 && !incomplete {
 		return nil, conflict("账号已经是禁用状态")
 	}
-	summary, detail := "禁用账号 "+p.label(), map[string]any{"transferred": transfers(transferred), "untransferred": append([]int64{}, left...)}
-	if again {
-		summary = "补做禁用 " + p.label() + " 后的处理"
-	} else {
-		detail["reason"], detail["revoked_devices"], detail["revoked_roles"] = reason, len(out.Devices), p.roles
-		if reason != "" {
-			summary += "，原因：" + reason
+	if incomplete || len(transferred) > 0 || len(left) > 0 || shares > 0 {
+		summary := fmt.Sprintf("禁用账号 %s 后转让群主 %d 个群，删除文件夹共享 %d 个", p.label(), len(transferred), shares)
+		detail := map[string]any{"transferred": transfers(transferred), "untransferred": append([]int64{}, left...), "removed_shares": shares}
+		if incomplete {
+			summary += "，没有做完"
+			detail["incomplete"] = true
 		}
+		s.record(ctx, a, entry{action: "admin.user.disable_cleanup", target: p.target(), label: p.label(), summary: summary, detail: detail})
 	}
-	if len(transferred) > 0 {
-		summary += fmt.Sprintf("，转让群主 %d 个群", len(transferred))
-	}
-	if incomplete {
-		summary += "，转让群主或删除共享没有做完"
-		detail["incomplete"] = true
-	}
-	s.record(ctx, a, entry{action: "admin.user.disable", target: p.target(), label: p.label(), summary: summary, detail: detail})
+	ctx, cancel = context.WithTimeout(ctx, rereadTimeout)
+	defer cancel()
 	u, err := s.reread(ctx, p.ID)
 	if err != nil {
 		return nil, err

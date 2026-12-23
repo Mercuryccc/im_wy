@@ -95,7 +95,10 @@ func (s *Service) batch(ctx context.Context, a *Actor, req protocol.AdminUserBat
 		var err error
 		switch req.Action {
 		case protocol.AdminBatchDisable:
-			_, err = s.DisableUser(ctx, a, id, req.Reason)
+			var d *protocol.AdminUserDisableResponse
+			if d, err = s.DisableUser(ctx, a, id, req.Reason); err == nil {
+				res.Incomplete = d.Incomplete
+			}
 		case protocol.AdminBatchResetPassword:
 			var p *protocol.AdminPasswordResetResponse
 			if p, err = s.ResetPassword(ctx, a, id); err == nil {
