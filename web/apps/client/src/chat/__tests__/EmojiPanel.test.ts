@@ -135,6 +135,7 @@ function stickerVm(over: Partial<MessageVM> = {}): MessageVM {
     state: undefined,
     error: undefined,
     canQuote: true,
+    forward: 'any',
     canRecall: false,
     recallDeadline: undefined,
     createdAt: Date.parse('2027-01-11T02:20:00.000Z'),

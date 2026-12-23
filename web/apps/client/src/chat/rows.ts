@@ -6,6 +6,7 @@ import {
   RECALL_WINDOW_MS,
   UNKNOWN_USER_NAME,
   buildMessageRows,
+  forwardWay,
   formatMessageTime,
   mentionNames,
   messageFile,
@@ -16,6 +17,7 @@ import {
   senderLabel,
   splitText,
   type ConvCaps,
+  type ForwardWay,
   type MessageFile,
   type RecordView,
   type StoredMessage,
@@ -60,6 +62,8 @@ export interface MessageVM {
   state: 'sending' | 'failed' | undefined
   error: string | undefined
   canQuote: boolean
+  /** 能不能转发：any 逐条、合并都行，merged 只能合并成聊天记录，none 不能。 */
+  forward: ForwardWay
   canRecall: boolean
   /** 本人消息的撤回时限（本机墙钟）；群主、群管理员撤回他人的消息没有时限。 */
   recallDeadline: number | undefined
@@ -146,6 +150,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     state: msg.local?.status,
     error: msg.local?.error,
     canQuote: senderKind !== 'system',
+    forward: forwardWay(msg),
     canRecall: (mine || senderKind === 'user') && canRecall,
     recallDeadline,
     createdAt,
