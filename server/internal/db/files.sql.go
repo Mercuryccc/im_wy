@@ -240,6 +240,75 @@ func (q *Queries) FilesToIndexByMsgs(ctx context.Context, msgIds [][]byte) ([]Fi
 	return items, nil
 }
 
+const filesToReindex = `-- name: FilesToReindex :many
+SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
+       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+LEFT JOIN blobs t ON t.id = b.text_blob_id
+WHERE f.id > ? AND f.purpose = 'chat'
+ORDER BY f.id
+LIMIT ?
+`
+
+type FilesToReindexParams struct {
+	AfterID int64
+	Limit   int32
+}
+
+type FilesToReindexRow struct {
+	ID         int64
+	Name       string
+	ConvID     sql.NullInt64
+	MsgID      []byte
+	Seq        int64
+	SenderKind string
+	SenderID   int64
+	CreatedAt  time.Time
+	RecalledAt sql.NullTime
+	TextID     sql.NullString
+	TextDek    sql.NullString
+	TextSize   sql.NullInt64
+}
+
+// 重建索引时按 ID 顺序读全部已发出的聊天文件，从 after_id 之后取 n 条。
+func (q *Queries) FilesToReindex(ctx context.Context, arg FilesToReindexParams) ([]FilesToReindexRow, error) {
+	rows, err := q.db.QueryContext(ctx, filesToReindex, arg.AfterID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FilesToReindexRow
+	for rows.Next() {
+		var i FilesToReindexRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ConvID,
+			&i.MsgID,
+			&i.Seq,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.CreatedAt,
+			&i.RecalledAt,
+			&i.TextID,
+			&i.TextDek,
+			&i.TextSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findReusableUpload = `-- name: FindReusableUpload :one
 SELECT id, user_id, name, sha256, size, purpose, conv_id, space_id, parent_id, status, challenge_offset, challenge_length, challenge_nonce, chunk_size, received, blob_id, dek_wrapped, file_id, created_at, expires_at FROM upload_sessions
 WHERE user_id = ? AND sha256 = ? AND size = ? AND purpose = ?

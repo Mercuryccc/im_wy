@@ -264,3 +264,14 @@ FROM messages m
 JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = sqlc.arg(user_id)
 WHERE m.id IN (sqlc.slice(ids)) AND cm.status = 'active' AND m.seq > cm.joined_seq
   AND m.recalled_at IS NULL AND m.kind <> 'system';
+
+-- name: MessagesToReindex :many
+-- 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
+SELECT conv_id, seq, id, sender_kind, sender_id, kind, content_text, created_at, recalled_at
+FROM messages
+WHERE conv_id > sqlc.arg(after_conv) OR (conv_id = sqlc.arg(after_conv) AND seq > sqlc.arg(after_seq))
+ORDER BY conv_id, seq
+LIMIT ?;
+
+-- name: CountMessages :one
+SELECT COUNT(*) FROM messages;
