@@ -16,9 +16,11 @@ const visible = ref(false)
 const title = ref('')
 const rows = ref<PasswordRow[]>([])
 
+/** 上一次的还没关掉：接在一起显示，没保存的不能盖掉；同一个人只留最新的密码。 */
 function show(heading: string, list: PasswordRow[]): void {
-  title.value = heading
-  rows.value = list
+  const old = visible.value ? rows.value.filter((r) => !list.some((n) => n.id === r.id)) : []
+  rows.value = [...list, ...old]
+  title.value = old.length ? `初始密码（共 ${rows.value.filter((r) => r.password).length} 人）` : heading
   visible.value = true
 }
 

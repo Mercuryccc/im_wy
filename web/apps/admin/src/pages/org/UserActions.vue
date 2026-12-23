@@ -4,13 +4,14 @@
  * 先确认再执行；批量时做不了的人先挑出来说明，其余的逐个执行，没成功的列出原因。
  */
 import type { AdminUser, AdminUserBatchResult } from '@im/protocol'
-import { ElMessageBox } from 'element-plus'
-import { computed, h, reactive, ref } from 'vue'
+import { ElLoading, ElMessageBox } from 'element-plus'
+import { computed, h, reactive, ref, watch } from 'vue'
 import { useAuthStore } from '../../auth'
-import { batchUsers, disableUser, enableUser, resetPassword, setRoles, unlockUser } from '../../api/org'
+import { reasonOf } from '../../api/http'
+import { batchUsers, disableUser, enableUser, getUser, resetPassword, setRoles, unlockUser } from '../../api/org'
 import { NoteBar, confirmDanger, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
-import { labelOf, namesOf, type Blocked, type UserAction } from './limits'
+import { adminDepts, labelOf, namesOf, type Blocked, type UserAction } from './limits'
 import type { PasswordRow } from './PasswordDialog.vue'
 import type { DeptStore } from './useDepts'
 
@@ -33,19 +34,35 @@ const fromOptions = computed(() => {
   for (const d of users.value.flatMap((u) => u.depts)) if (props.store.byId.value.get(d.dept_id)?.managed) count.set(d.dept_id, (count.get(d.dept_id) ?? 0) + 1)
   return [...count].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, label: `${props.store.path(id)}（${n} 人）` }))
 })
-const moving = computed(() => users.value.filter((u) => u.depts.some((d) => d.dept_id === form.from)))
+watch(() => form.from, (from) => {
+  if (form.to === from) form.to = undefined
+})
+/** 部门管理员把自己从所管部门调走，会当场失去管理权限，后面的人也调不成：不包含自己。 */
+const stay = computed(() => (mode.value === 'move' && !auth.isSysadmin ? users.value.filter((u) => u.id === auth.identity?.id && adminDepts(u).includes(form.from ?? 0)) : []))
+const moving = computed(() => users.value.filter((u) => u.depts.some((d) => d.dept_id === form.from) && !stay.value.includes(u)))
+const losing = computed(() => moving.value.filter((u) => adminDepts(u).includes(form.from ?? 0)))
+const passed = computed(() => [...skipped.value, ...stay.value.map((u) => `${u.display_name}（自己，调走后会失去管理权限）`)])
 
 const idsOf = (list: AdminUser[]): number[] => list.map((u) => u.id)
 
-async function run(work: () => Promise<void>): Promise<void> {
+const REASONS = {
+  'from_dept_id.not_found': '原部门已被删除，请刷新后重试',
+  'to_dept_id.not_found': '新部门已被删除，请重新选择',
+  'roles.not_direct_member': '此人已不在这个部门，请刷新后重试',
+  'roles.dept_not_found': '有部门已被删除，请刷新后重试',
+}
+/** 一次只做一件。没有弹窗的操作传 busy：整页盖住并写明在做什么，免得重复点。 */
+async function run(work: () => Promise<void>, busy = ''): Promise<void> {
   saving.value = true
+  const mask = busy ? ElLoading.service({ text: busy }) : undefined
   try {
     await work()
     mode.value = undefined
   } catch (e) {
-    failResult(e)
+    failResult(reasonOf(e, REASONS))
   } finally {
     saving.value = false
+    mask?.close()
   }
 }
 
@@ -59,13 +76,13 @@ function report(done: string, list: AdminUser[], items: AdminUserBatchResult[]):
 
 const disable = (): Promise<void> => run(async () => {
   const list = users.value
-  const reason = form.reason.trim()
+  const [reason, who] = [form.reason.trim(), names.value]
   if (list.length === 1) {
     const res = await disableUser(list[0]!.id, reason)
     emit('changed', res.user)
     if (res.incomplete) return unfinished(list)
     const groups = [res.transferred_groups && `转交了 ${res.transferred_groups} 个群`, res.untransferred_groups && `${res.untransferred_groups} 个群里没有别人能接手，没有转交`].filter(Boolean)
-    return okResult([`已禁用${names.value}的账号`, ...groups].join('，'))
+    return okResult([`已禁用${who}的账号`, ...groups].join('，'))
   }
   const { items } = await batchUsers({ action: 'disable', user_ids: idsOf(list), reason })
   emit('changed')
@@ -79,26 +96,34 @@ function unfinished(list: AdminUser[]): void {
   void confirmDanger(`${namesOf(list)}的账号已经禁用，但转交群、收回文件夹共享没有做完。`, { title: '还没有做完', detail, confirmText: '接着做' }).then((ok) => (ok ? finish(list) : undefined))
 }
 
-async function finish(list: AdminUser[]): Promise<void> {
-  try {
-    const { items } = await batchUsers({ action: 'disable', user_ids: idsOf(list) })
-    emit('changed')
-    const left = list.filter((u) => items.some((i) => i.user_id === u.id && i.incomplete))
-    if (left.length) return unfinished(left)
-    if (items.every((i) => i.err?.code === 'conflict')) return okResult('群和共享都已处理完，没有要补做的')
-    report('已处理完', list, items)
-  } catch (e) {
-    failResult(e)
-  }
+async function askFinish(list: AdminUser[]): Promise<void> {
+  const detail = '此人还担任群主的群转交给群内其他管理员，没删完的文件夹共享删除；以后恢复账号时都不会恢复。账号已经恢复的不处理。'
+  if (await confirmDanger(`继续处理${namesOf(list)}的群和共享？`, { title: '继续处理群和共享', detail, confirmText: '继续处理' })) await finish(list)
 }
 
+/** 补做用的是禁用接口，对正常的账号会整个禁用一次：先看最新状态，已经恢复的不做。 */
+const finish = (all: AdminUser[]): Promise<void> => run(async () => {
+  const latest = await Promise.all(all.map((u) => getUser(u.id)))
+  const list = latest.filter((u) => u.state === 'disabled')
+  if (!list.length) {
+    emit('changed')
+    return failResult('账号已经恢复，没有处理')
+  }
+  const { items } = await batchUsers({ action: 'disable', user_ids: idsOf(list) })
+  emit('changed')
+  const left = list.filter((u) => items.some((i) => i.user_id === u.id && i.incomplete))
+  if (left.length) return unfinished(left)
+  if (items.every((i) => i.err?.code === 'conflict')) return okResult('群和共享都已处理完，没有要补做的')
+  report('已处理完', list, items)
+}, '正在处理群和共享…')
+
 async function enable(u: AdminUser): Promise<void> {
-  const detail = '可以用原来的密码登录，重新加入所属部门的部门群。禁用时撤销的管理角色、转走的群主不恢复。'
+  const detail = '可以用原来的密码登录，重新加入所属部门的部门群。禁用时撤销的管理角色、转走的群主、删除的文件夹共享都不恢复。'
   if (!(await confirmDanger(`恢复${labelOf(u)}的账号？`, { title: '恢复账号', detail, confirmText: '恢复账号' }))) return
   await run(async () => {
     emit('changed', await enableUser(u.id))
     okResult(`已恢复${u.display_name}的账号`)
-  })
+  }, '正在恢复账号…')
 }
 
 async function reset(list: AdminUser[]): Promise<void> {
@@ -117,7 +142,7 @@ async function reset(list: AdminUser[]): Promise<void> {
       }))
     }
     emit('changed')
-  })
+  }, '正在重置密码…')
 }
 
 const move = (): Promise<void> => run(async () => {
@@ -128,8 +153,23 @@ const move = (): Promise<void> => run(async () => {
   report(`已调到${props.store.byId.value.get(to)?.name ?? '新部门'}`, list, items)
 })
 
+const roleKey = (u: AdminUser): string => u.roles.map((r) => `${r.role} ${r.dept?.id ?? ''}`).sort().join()
+function fillRoles(u: AdminUser): void {
+  users.value = [u]
+  Object.assign(form, { sysadmin: u.roles.some((r) => r.role === 'sysadmin'), admins: adminDepts(u) })
+}
+
 async function saveRoles(): Promise<void> {
-  const u = users.value[0]!
+  const old = users.value[0]!
+  saving.value = true
+  const u = await getUser(old.id).catch(failResult)
+  saving.value = false
+  if (!u) return
+  // 角色是整体替换的：别人刚改过就换成最新的，核对后再保存
+  if (roleKey(u) !== roleKey(old)) {
+    fillRoles(u)
+    return failResult('此人的角色刚被别人改过，已换成最新的，请核对后再保存')
+  }
   const was = u.roles.some((r) => r.role === 'sysadmin')
   const question = was ? `撤销${labelOf(u)}的系统管理员？` : `把${labelOf(u)}设为系统管理员？`
   const detail = was ? '保存后立即不能再管理系统设置和全部人员。' : '系统管理员能管理全部人员、部门和系统设置，包括禁用其他系统管理员。'
@@ -146,20 +186,22 @@ async function unlock(u: AdminUser): Promise<void> {
     await unlockUser(u.id)
     okResult(`已解除${u.display_name}的锁定`)
     emit('changed')
-  })
+  }, '正在解除锁定…')
 }
 
 function start(action: UserAction, all: AdminUser[]): void {
+  if (saving.value) return failResult('上一次操作还没有做完，请稍等')
   const list = all.filter((u) => !props.blocked(action, u))
   skipped.value = all.flatMap((u) => { const why = props.blocked(action, u); return why ? [`${u.display_name}（${why}）`] : [] })
   if (!list.length) return failResult(`不能对选中的人这样做：${skipped.value.join('、')}`)
   const first = list[0]!
   if (action === 'enable') return void enable(first)
-  if (action === 'finish') return void finish(list)
+  if (action === 'finish') return void askFinish(list)
   if (action === 'reset') return void reset(list)
   if (action === 'unlock') return void unlock(first)
   users.value = list
-  Object.assign(form, { reason: '', to: undefined, sysadmin: first.roles.some((r) => r.role === 'sysadmin'), admins: first.roles.flatMap((r) => (r.dept ? [r.dept.id] : [])) })
+  Object.assign(form, { reason: '', to: undefined })
+  if (action === 'roles') fillRoles(first)
   form.from = fromOptions.value.find((o) => o.id === props.deptId)?.id ?? fromOptions.value[0]?.id
   mode.value = action
 }
@@ -177,6 +219,7 @@ defineExpose({ start })
     append-to-body
     destroy-on-close
     :close-on-click-modal="false"
+    :before-close="(done: () => void) => saving || done()"
     @update:model-value="mode = undefined"
   >
     <template v-if="mode === 'disable'">
@@ -184,7 +227,7 @@ defineExpose({ start })
         禁用{{ users.length === 1 ? labelOf(users[0]!) : names }}的账号？
       </p>
       <NoteBar kind="warn">
-        禁用后不能登录，已登录的终端立即下线。历史消息保留，其建立的群自动转交给群内其他管理员；管理角色同时撤销，恢复账号时不会恢复。
+        禁用后不能登录，已登录的终端立即下线。历史消息保留，其建立的群自动转交给群内其他管理员，管理角色撤销，此人发出的和收到的文件夹共享删除；恢复账号时，群主、角色和共享都不会恢复。
       </NoteBar>
       <label class="field">原因（选填）<el-input
         v-model="form.reason"
@@ -213,6 +256,13 @@ defineExpose({ start })
       <p class="help">
         将调整 {{ moving.length }} 人：{{ namesOf(moving) }}。职务和是否主部门不变，在其他部门的任职不受影响。
       </p>
+      <NoteBar
+        v-if="losing.length"
+        kind="warn"
+        class="losing"
+      >
+        调走后，{{ namesOf(losing) }}不再是「{{ store.path(form.from!) }}」的部门管理员，需要时在新部门重新任命。
+      </NoteBar>
     </template>
     <template v-else-if="mode === 'roles'">
       <el-checkbox
@@ -238,19 +288,22 @@ defineExpose({ start })
       </p>
     </template>
     <p
-      v-if="skipped.length && mode !== 'roles'"
+      v-if="passed.length && mode !== 'roles'"
       class="help"
     >
-      跳过 {{ skipped.length }} 人：{{ skipped.join('、') }}。
+      跳过 {{ passed.length }} 人：{{ passed.join('、') }}。
     </p>
     <template #footer>
-      <el-button @click="mode = undefined">
+      <el-button
+        :disabled="saving"
+        @click="mode = undefined"
+      >
         取消
       </el-button>
       <el-button
         :type="mode === 'disable' ? 'danger' : 'primary'"
         :loading="saving"
-        :disabled="mode === 'move' && (!form.from || !form.to)"
+        :disabled="mode === 'move' && (!form.from || !form.to || !moving.length)"
         @click="submit"
       >
         {{ mode === 'disable' ? '禁用账号' : mode === 'move' ? '调整部门' : '保存' }}
@@ -260,6 +313,7 @@ defineExpose({ start })
 </template>
 
 <style scoped>
+.losing { margin-top: 12px; }
 .lead { margin: 0 0 12px; color: var(--ink); }
 .field { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; color: var(--ink2); }
 .help { margin: 12px 0 0; font-size: 12px; line-height: 18px; color: var(--ink3); }

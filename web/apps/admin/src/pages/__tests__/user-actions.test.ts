@@ -1,3 +1,4 @@
+import { ApiError } from '@im/core'
 import type { AdminUserBatchRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UsersPage from '../org/UsersPage.vue'
@@ -46,7 +47,8 @@ describe('人员的账号操作', () => {
     on('POST /admin/users/batch', () => ({ items: [{ user_id: 17, ok: true }] }))
     await open(UsersPage)
     await pick('张伟', '禁用账号')
-    await shows('自动转交给群内其他管理员')
+    await shows('文件夹共享删除；恢复账号时，群主、角色和共享都不会恢复')
+    on('GET /admin/users/17', () => user({ state: 'disabled' }))
     expect(sent('POST /admin/users/17/disable')).toEqual([])
     await fill('例如 离职', ' 离职 ')
     await inDialog('禁用账号')
@@ -56,6 +58,38 @@ describe('人员的账号操作', () => {
     expect(sent('POST /admin/users/batch')).toEqual([{ action: 'disable', user_ids: [17] }])
     await shows('已处理完 1 人')
     expect(sent('GET /admin/users')).toHaveLength(3)
+  })
+
+  it('继续处理群和共享：先确认；账号已被别人恢复时不做', async () => {
+    on('POST /admin/users/batch', () => ({ items: [{ user_id: 35, ok: false, err: { code: 'conflict', msg: '账号已禁用' } }] }))
+    await open(UsersPage)
+    await pick('陈静', '继续处理群和共享')
+    await shows('账号已经恢复的不处理')
+    expect(sent('POST /admin/users/batch')).toEqual([])
+    on('GET /admin/users/35', () => ({ ...left, state: 'active' }))
+    await inDialog('继续处理')
+    await shows('账号已经恢复，没有处理')
+    expect(sent('POST /admin/users/batch')).toEqual([])
+    on('GET /admin/users/35', () => left)
+    await pick('陈静', '继续处理群和共享')
+    await inDialog('继续处理')
+    expect(sent('POST /admin/users/batch')).toEqual([{ action: 'disable', user_ids: [35] }])
+    await shows('没有要补做的')
+  })
+
+  it('请求途中：弹窗关不掉，也不能开始别的操作；提示写的是当时那个人', async () => {
+    let done: (v: unknown) => void = () => undefined
+    on('POST /admin/users/17/disable', () => new Promise((r) => (done = r)))
+    await open(UsersPage)
+    await pick('张伟', '禁用账号')
+    await inDialog('禁用账号')
+    expect((byText('.el-dialog button', '取消') as HTMLButtonElement).disabled).toBe(true)
+    document.querySelector<HTMLElement>('.el-dialog__headerbtn')!.click()
+    await pick('李娜', '重置密码')
+    await shows('上一次操作还没有做完')
+    expect(byText('.el-dialog button', '取消')).toBeTruthy()
+    done({ user: user({ state: 'disabled' }), transferred_groups: 0, untransferred_groups: 0 })
+    await shows('已禁用张伟的账号')
   })
 
   it('批量禁用：跳过不能禁用的人，列出没有成功的原因', async () => {
@@ -73,6 +107,7 @@ describe('人员的账号操作', () => {
 
   it('重置密码：确认后显示一次新密码；恢复账号也要确认', async () => {
     on('POST /admin/users/17/reset-password', () => ({ initial_password: 'Q7#example', must_change_password: true }))
+    on('POST /admin/users/2/reset-password', () => ({ initial_password: 'W8#example', must_change_password: true }))
     on('POST /admin/users/35/enable', () => user({ id: 35, state: 'active' }))
     await open(UsersPage)
     await pick('张伟', '重置密码')
@@ -82,6 +117,10 @@ describe('人员的账号操作', () => {
     await pick('张伟', '重置密码')
     await inDialog('重置密码')
     expect(byText('code', 'Q7#example')).toBeTruthy()
+    // 窗口还没关又重置了一个人：两个密码都在
+    await pick('李娜', '重置密码')
+    await inDialog('重置密码')
+    expect([byText('code', 'Q7#example'), byText('code', 'W8#example'), byText('.el-dialog__title', '初始密码（共 2 人）')]).toHaveLength(3)
     await inDialog('已保存，关闭')
     await pick('陈静', '恢复账号')
     await inDialog('恢复账号')
@@ -99,6 +138,54 @@ describe('人员的账号操作', () => {
     await choose('选择新部门', '综合办公室')
     await inDialog('调整部门')
     expect(sent('POST /admin/users/batch')).toEqual([{ action: 'move_dept', user_ids: [2], from_dept_id: 3, to_dept_id: 4 }])
+  })
+
+  it('调整部门：说明会失去部门管理员角色的人；原部门和新部门不能相同；400 说明原因', async () => {
+    people({ ...li, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
+    on('POST /admin/users/batch', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { to_dept_id: 'not_found' } })
+    })
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await pickAll()
+    await click('.card-head button', '调整部门')
+    await shows('调走后，李娜不再是「信息技术部」的部门管理员')
+    await choose('选择新部门', '综合办公室')
+    document.querySelector<HTMLElement>('.el-dialog [aria-label="原部门"]')!.click()
+    await settle()
+    await click('.el-select-dropdown__item', '综合办公室（1 人）')
+    expect(pageText()).not.toContain('不再是「信息技术部」')
+    expect((byText('.el-dialog button', '调整部门') as HTMLButtonElement).disabled).toBe(true)
+    await choose('选择新部门', '信息技术部')
+    await inDialog('调整部门')
+    await shows('新部门已被删除，请重新选择')
+  })
+
+  it('部门管理员调整部门：不会把自己从所管部门调走', async () => {
+    const self = user({ id: 9, display_name: '王强', depts: [{ dept_id: 3, title: '科长', primary: true, sort: 1 }], roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
+    people(self, { ...li, depts: li.depts.slice(0, 1) })
+    on('POST /admin/users/batch', () => ({ items: [{ user_id: 2, ok: true }] }))
+    await open(UsersPage, {}, 'dept_admin', [3])
+    await pickAll()
+    await click('.card-head button', '调整部门')
+    await shows('跳过 1 人：王强（自己，调走后会失去管理权限）')
+    await choose('选择新部门', '运维组')
+    await inDialog('调整部门')
+    expect(sent('POST /admin/users/batch')).toEqual([{ action: 'move_dept', user_ids: [2], from_dept_id: 3, to_dept_id: 32 }])
+  })
+
+  it('设置角色：别人刚改过角色时换成最新的，不会盖掉', async () => {
+    on('PUT /admin/users/2/roles', () => li)
+    await open(UsersPage)
+    await pick('李娜', '设置角色')
+    on('GET /admin/users/2', () => ({ ...li, roles: [{ role: 'dept_admin', dept: { id: 4, name: '综合办公室' } }] }))
+    await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
+    await inDialog('保存')
+    await shows('此人的角色刚被别人改过')
+    expect(sent('PUT /admin/users/2/roles')).toEqual([])
+    await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
+    await inDialog('保存')
+    expect(sent('PUT /admin/users/2/roles')).toEqual([{ roles: [{ role: 'dept_admin', dept_id: 4 }, { role: 'dept_admin', dept_id: 3 }] }])
   })
 
   it('设置角色：部门管理员只能选本人所在的部门，设系统管理员要再确认', async () => {
@@ -143,12 +230,14 @@ describe('人员的账号操作', () => {
   it('部门管理员：没有设置角色和解锁；不能动系统管理员和主部门在外面的人', async () => {
     const boss = user({ id: 5, display_name: '赵磊', roles: [{ role: 'sysadmin' }] })
     const guest = user({ id: 6, display_name: '刘芳', depts: [{ dept_id: 4, title: '主任', primary: true, sort: 1 }, { dept_id: 33, title: '', primary: false, sort: 1 }] })
-    people(user({ state: 'locked' }), boss, guest)
+    const wider = user({ id: 7, display_name: '孙强', roles: [{ role: 'dept_admin', dept: { id: 4, name: '综合办公室' } }] })
+    people(user({ state: 'locked' }), boss, guest, wider)
     await open(UsersPage, {}, 'dept_admin', [3])
     await menuItem('张伟的更多操作', '重置密码')
     for (const name of ['设置角色', '解除锁定']) expect(() => byText('.el-dropdown-menu__item', name)).toThrow()
     expect(await reasons('赵磊', '禁用账号')).toEqual(['系统管理员'])
     expect(await reasons('刘芳', '禁用账号')).toEqual(['主部门不在你的管理范围内'])
+    expect(await reasons('孙强', '重置密码', '禁用账号')).toEqual(['还管理你管理范围外的部门，要由系统管理员重置', ''])
   })
 
   it('抽屉里的账号状态：关掉开关也走同一个确认，内置账号没有开关', async () => {
