@@ -2,10 +2,14 @@
 //! 连接、帧和校验顺序见 docs/design/降级状态机.md §3、§4；这里不懂会话和群，谁能发、收不收由 @im/core 的 p2p/ 决定。
 //!
 //! - der：证书请求、证书里要用的几个字段；
-//! - keys：设备密钥。
+//! - keys：设备密钥；
+//! - identity：密钥和证书用 DPAPI 加密，按账号保存；
+//! - tls：握手时查对方证书。
 
 pub mod der;
+pub mod identity;
 pub mod keys;
+pub mod tls;
 
 use serde::{Deserialize, Serialize};
 
