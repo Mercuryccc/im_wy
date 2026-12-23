@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -146,8 +147,8 @@ type document struct {
 	id      string
 	version int64
 	body    any // nil 表示删除
-	// load 在写之前才调用，补上 body 里大的部分（文件正文），返回它的字节数；可空。
-	load func() (int, error)
+	// text 在写之前才调用，返回要补进 body（此时是 obj）的文件正文，写完就不再占着内存；可空。
+	text func() (string, error)
 }
 
 // write 批量写入，返回和 docs 一一对应的结果。重建期间同时写进新索引；还没有的月份在这里建索引。
@@ -191,19 +192,22 @@ func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.
 		if err != nil {
 			return nil, err
 		}
-		if d.load != nil {
-			n, err := d.load()
+		body := d.body
+		if d.text != nil {
+			t, err := d.text()
 			if err != nil {
 				errs[i] = err
 				continue
 			}
-			size += n * len(names)
+			full := maps.Clone(d.body.(obj))
+			full["text"] = t
+			body, size = full, size+len(t)*len(names)
 		}
 		for _, name := range names {
-			ops = append(ops, es.Op{Index: name, ID: d.id, Version: d.version, Doc: d.body})
+			ops = append(ops, es.Op{Index: name, ID: d.id, Version: d.version, Doc: body})
 			owner = append(owner, i)
 		}
-		if size >= bulkBytes {
+		if size >= bulkBytes || len(ops) >= bulkDocs {
 			if err := flush(); err != nil {
 				return nil, err
 			}

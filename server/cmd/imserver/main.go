@@ -156,7 +156,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
-		spaceSvc := space.New(space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw})
+		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw}
+		if index != nil {
+			spaceCfg.OnChange = search.EntriesChanged
+		}
+		spaceSvc := space.New(spaceCfg)
 		fileSvc.SetSpaces(spaceSvc)
 		noticeCfg := notice.Config{DB: db, Org: orgSvc, Files: fileSvc, Spaces: spaceSvc, KV: kvc, Limiter: kvc.Limiter(), Pusher: gw}
 		if index != nil {
@@ -318,7 +322,11 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	spaceSvc := space.New(space.Config{DB: db, Org: orgCache, Files: fileSvc})
+	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc}
+	if cfg.ESURL != "" {
+		spaceCfg.OnChange = search.EntriesChanged
+	}
+	spaceSvc := space.New(spaceCfg)
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)

@@ -76,7 +76,7 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 			return err
 		}
 		to, from := childPath(dir), childPath(e)
-		if e.IsDir && slices.Contains(pathIDs(to), e.ID) {
+		if e.IsDir && slices.Contains(PathIDs(to), e.ID) {
 			return invalid("parent_id", "inside_self")
 		}
 		if req.ParentID == e.ParentID {
@@ -88,8 +88,8 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 			if err != nil {
 				return err
 			}
-			level := len(pathIDs(from)) // e 自己的层级
-			if len(pathIDs(to))+max(int(deepest), level)-level+1 > maxDepth {
+			level := len(PathIDs(from)) // e 自己的层级
+			if len(PathIDs(to))+max(int(deepest), level)-level+1 > maxDepth {
 				return invalid("parent_id", "too_deep")
 			}
 		}

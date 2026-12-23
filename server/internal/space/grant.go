@@ -21,8 +21,8 @@ func (g grant) writable() bool {
 	return g.perm == protocol.SpacePermAdmin || g.perm == protocol.SpacePermReadWrite || g.perm == protocol.SpaceSharePermEdit
 }
 
-// pathIDs 是 path 里的各级目录，从根目录下第一级开始。
-func pathIDs(path string) []int64 {
+// PathIDs 是 path 里的各级目录，从根目录下第一级开始。
+func PathIDs(path string) []int64 {
 	var out []int64
 	for p := range strings.SplitSeq(strings.Trim(path, "/"), "/") {
 		if id, err := strconv.ParseInt(p, 10, 64); err == nil {
@@ -37,8 +37,11 @@ func childPath(e *db.SpaceEntry) string {
 	if e == nil {
 		return "/"
 	}
-	return e.Path + strconv.FormatInt(e.ID, 10) + "/"
+	return ChildPath(e.Path, e.ID)
 }
+
+// ChildPath 是 path 里的目录 id 的下级的 path。
+func ChildPath(path string, id int64) string { return path + strconv.FormatInt(id, 10) + "/" }
 
 // grantOn 是 v 对 e（nil 表示根目录）的权限：先看整个空间的，没有时看个人空间里 e 和它的各级上级有没有共享给他，
 // 嵌套共享取较大的权限。没有权限时 perm 为空。
@@ -49,7 +52,7 @@ func grantOn(ctx context.Context, q *db.Queries, v *viewer, sp *space, e *db.Spa
 	if e == nil || sp.Kind != protocol.SpaceKindPersonal || sp.state(v.snap) != protocol.SpaceStateActive || !v.snap.Active(v.id) {
 		return grant{}, nil
 	}
-	line := append(pathIDs(e.Path), e.ID)
+	line := append(PathIDs(e.Path), e.ID)
 	rows, err := q.MyShares(ctx, db.MySharesParams{UserID: v.id, EntryIds: line})
 	if err != nil {
 		return grant{}, err

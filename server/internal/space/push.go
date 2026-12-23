@@ -93,7 +93,7 @@ func (s *Service) audience(ctx context.Context, spaceID int64, dirs []int64) (*s
 	paths, err := s.q.SpaceEntryPaths(ctx, dirs)
 	shared := map[int64][]int64{}
 	for _, p := range paths {
-		line := pathIDs(childPath(&db.SpaceEntry{ID: p.ID, Path: p.Path}))
+		line := PathIDs(childPath(&db.SpaceEntry{ID: p.ID, Path: p.Path}))
 		for _, sh := range shares {
 			if slices.Contains(line, sh.EntryID) && snap.Active(sh.UserID) && !slices.Contains(shared[sh.UserID], p.ID) {
 				shared[sh.UserID] = append(shared[sh.UserID], p.ID)

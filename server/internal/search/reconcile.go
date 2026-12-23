@@ -27,8 +27,8 @@ const (
 	drainMax = 20 * time.Minute // 等建索引队列做完，最多等这么久
 )
 
-// deleteVersion 比文档的任何版本都大，删除多余的文档用。
-const deleteVersion = 1000
+// deleteVersion 比文档的任何版本都大，删除多余的文档用；删掉的 ID 不会再用。
+const deleteVersion = 1 << 62
 
 // needsReindex 报告差 gap 条（两边较多的一边有 total 条）是不是该重建，而不是逐条补。
 func needsReindex(gap, total int64) bool { return gap > repairAlways && tooMany(gap, total) }

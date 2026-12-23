@@ -21,10 +21,11 @@ var (
 		"id": keyword, "conv_id": long, "seq": long, "sender_kind": keyword, "sender_id": long,
 		"created_at": date, "recalled": boolean, "text": text(""),
 	})}
+	// 聊天文件和文件库的文件用 scope 区分；at 是消息时间或最后修改时间，recalled 是撤回了或在回收站里，dirs 是所在的各级目录。
 	// 文件正文最长 1 MB，取命中片段时现场重新分词太慢，所以把位置存进索引。
 	files = &family{name: "im-file", fields: []string{"name", "text"}, timeField: "at", tieField: "file_id", mappings: properties(obj{
 		"scope": keyword, "file_id": long, "conv_id": long, "msg_id": keyword, "seq": long, "sender_kind": keyword,
-		"sender_id": long, "at": date, "recalled": boolean, "name": text(""), "text": text("offsets"),
+		"sender_id": long, "space_id": long, "dirs": long, "at": date, "recalled": boolean, "name": text(""), "text": text("offsets"),
 	})}
 	// readers 是接收人和发布人的用户 ID。
 	notices = &family{name: "im-notice", fields: []string{"title", "text"}, timeField: "at", tieField: "notice_id", mappings: properties(obj{
