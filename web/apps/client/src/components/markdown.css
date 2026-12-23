@@ -1,0 +1,88 @@
+/* Markdown 内容（ImMarkdown.ts）：字号跟着外层，底色从文字颜色推出来，放在蓝色气泡里也看得清。 */
+.md {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md :where(p, h3, h4, h5, h6, blockquote, ul, ol, pre) {
+  margin: 0;
+}
+.md > * + *,
+.md li > * + *,
+.md blockquote > * + * {
+  margin-top: 8px;
+}
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 700;
+}
+.md .mh1 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.md .mh2 {
+  font-size: 15px;
+}
+.md ul,
+.md ol {
+  padding-left: 1.6em;
+}
+.md li + li {
+  margin-top: 4px;
+}
+.md blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--qt-ln);
+  color: var(--ink2);
+}
+.md hr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+}
+.md a {
+  color: var(--link);
+  text-decoration: underline;
+}
+.md strong {
+  font-weight: 700;
+}
+.md code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  font-size: 0.93em;
+}
+.md pre {
+  max-height: 480px;
+  padding: 10px 12px;
+  border-radius: var(--r-ctl-sm);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  overflow: auto;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+/* 本人的蓝色气泡 */
+.bub.my .md a,
+.bub.my .md blockquote {
+  color: inherit;
+}
+.bub.my .md blockquote {
+  border-left-color: currentColor;
+}
+.bub.my .md code,
+.bub.my .md pre {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.bub.my .md pre code {
+  background: none;
+}

@@ -1,0 +1,55 @@
+import { isVNode, type VNode } from 'vue'
+import { describe, expect, it } from 'vitest'
+import { renderMarkdown } from '../ImMarkdown'
+
+/** 展开成“标签、属性、文字”，看实际会建出哪些元素。 */
+function walk(children: unknown, out: VNode[] = [], text: string[] = []): { nodes: VNode[]; text: string } {
+  for (const c of Array.isArray(children) ? children : [children]) {
+    if (isVNode(c)) {
+      out.push(c)
+      walk(c.children, out, text)
+    } else if (typeof c === 'string') text.push(c)
+  }
+  return { nodes: out, text: text.join('') }
+}
+
+const TAGS = ['p', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'blockquote', 'ul', 'ol', 'li', 'code', 'pre', 'a', 'hr', 'br']
+
+describe('Markdown 显示', () => {
+  it('各种写法对应的元素', () => {
+    const { nodes } = walk(renderMarkdown('# a\n###### f\n**b** *c*\n> d\n\n- e\n\n3. f\n\n`g` [h](https://a.cn/)\n---\n```\ni\n```\nj\nk'))
+    expect([...new Set(nodes.map((n) => n.type))].sort()).toEqual([...TAGS].filter((t) => t !== 'h4' && t !== 'h5').sort())
+    expect(nodes.find((n) => n.type === 'a')!.props).toEqual({ href: 'https://a.cn/', target: '_blank', rel: 'noopener noreferrer' })
+    expect(nodes.find((n) => n.type === 'ol')!.props).toEqual({ start: 3 })
+  })
+
+  it('脚本、事件属性、危险地址都只是文字：没有别的元素和属性，原文字还在', () => {
+    const evil = [
+      '<script>alert(1)</script>',
+      '<img src=x onerror="alert(1)">',
+      '<a href="javascript:alert(1)" onclick="alert(1)">点我</a>',
+      '[点我](javascript:alert(1))',
+      '[点我](  jaVascript:alert(1))',
+      '[点我](data:text/html;base64,PHNjcmlwdD4=)',
+      '[点我](vbscript:x)',
+      '![x](https://a.cn/x.png)',
+      '<iframe srcdoc="x"></iframe><svg onload=alert(1)>',
+      '<style>body{display:none}</style>',
+      '<b onmouseover=alert(1)>粗</b>',
+    ]
+    for (const raw of [...evil, ...evil.map((s) => `> - **${s}**`)]) {
+      const { nodes, text } = walk(renderMarkdown(raw))
+      expect(nodes.map((n) => n.type)).not.toContain('a')
+      for (const n of nodes) {
+        expect(TAGS).toContain(n.type)
+        expect(n.props).toBeNull()
+      }
+      expect(text).toBe(raw.replace(/^> - \*\*|\*\*$/g, ''))
+    }
+  })
+
+  it('网址里带引号、尖括号：仍是一个属性值，不会多出属性', () => {
+    const { nodes } = walk(renderMarkdown('[a](https://a.cn/"onclick="alert(1)) https://b.cn/"onclick="x'))
+    for (const n of nodes.filter((x) => x.type === 'a')) expect(Object.keys(n.props!)).toEqual(['href', 'target', 'rel'])
+  })
+})
