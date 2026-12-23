@@ -59,7 +59,9 @@ function apply(reg: AuthRegistration): void {
 }
 
 const REQUIRED: [Field, string][] = [['name', '请填写姓名'], ['dept_id', '请选择部门'], ['username', '请填写工号'], ['phone', '请填写手机号'], ['password', '请设置密码']]
-const SERVER_FIELD: Partial<Record<Field, string>> = { name: '姓名最多 32 个字', dept_id: '这个部门不能选，请重新选择', title: '职务最多 32 个字', username: '工号格式不对', phone: '手机号应为 11 位数字', note: '申请说明最多 200 个字' }
+const SERVER_FIELD: Partial<Record<Field, string>> = { name: '姓名最多 32 个字', dept_id: '这个部门不能选，请重新选择', title: '职务最多 32 个字', username: '工号只能用字母、数字、- 和 _', phone: '手机号应为 11 位数字', note: '申请说明最多 200 个字' }
+/** 同一个输入框有几种错法的，按服务端给的原因（“字段:原因”）写。 */
+const SERVER_REASON: Record<string, string> = { 'username:too_long': '工号最多 32 个字符' }
 
 function showError(e: unknown, fallback: string): void {
   if (!(e instanceof ApiError)) {
@@ -69,8 +71,8 @@ function showError(e: unknown, fallback: string): void {
   if (e.code === 'username_taken') errors.value = { username: e.msg }
   else if (e.code === 'weak_password') errors.value = { password: e.msg }
   else {
-    const bad = e.code === 'invalid_request' && e.details.fields && typeof e.details.fields === 'object' ? Object.keys(e.details.fields) : []
-    for (const f of bad) if (f in SERVER_FIELD) errors.value[f as Field] = SERVER_FIELD[f as Field]
+    const bad = e.code === 'invalid_request' && e.details.fields && typeof e.details.fields === 'object' ? Object.entries(e.details.fields) : []
+    for (const [f, reason] of bad) if (f in SERVER_FIELD) errors.value[f as Field] = SERVER_REASON[`${f}:${reason}`] ?? SERVER_FIELD[f as Field]
     if (Object.keys(errors.value).length === 0) errorMsg.value = e.msg
   }
 }

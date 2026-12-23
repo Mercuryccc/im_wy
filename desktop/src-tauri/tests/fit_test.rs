@@ -1,6 +1,6 @@
 //! 「桌面端适配与兼容性」：主窗口的大小跟着屏幕和系统缩放走。
 
-use im_desktop::plugins::fit::{center, plan, reachable, Plan};
+use im_desktop::plugins::fit::{adjust, center, plan, reachable, Now, Plan, Screen, Track};
 use im_desktop::plugins::popup::Rect;
 
 const WANT: (f64, f64) = (1440.0, 900.0);
@@ -75,4 +75,120 @@ fn centers_inside_the_work_area_of_its_own_monitor() {
     let left = Rect { x: -1920, y: 0, w: 1920, h: 1032 };
     assert_eq!(center((1456, 939), left), (-1920 + 232, 46));
     assert_eq!(center((4000, 2000), left), (-1920, 0));
+}
+
+/// 照着 tao 的顺序走一遍的假窗口：缩放变了先发事件，事件处理完才改大小。
+struct Fake {
+    now: Now,
+    on: Screen,
+    track: Track,
+}
+
+const HD: Rect = Rect { x: 0, y: 0, w: 1920, h: 1032 };
+
+impl Fake {
+    /// 在这块屏幕上刚建好，按配置的大小居中。
+    fn new(on: Screen) -> Self {
+        let inner = ((WANT.0 * on.scale) as u32, (WANT.1 * on.scale) as u32);
+        let now = Now { outer: Rect { x: 0, y: 0, w: inner.0 + 16, h: inner.1 + 39 }, inner, maximized: false };
+        let mut fake = Self { now, on, track: Track::default() };
+        assert!(!fake.track.changed(on, true), "窗口正在建时由 setup 来算");
+        fake.apply();
+        fake
+    }
+
+    fn apply(&mut self) {
+        let old_min = self.track.start();
+        let (min, change) = adjust(self.now, self.on, WANT, MIN, old_min);
+        if let Some(c) = change {
+            let outer = Rect { x: c.at.0, y: c.at.1, w: c.size.0 + 16, h: c.size.1 + 39 };
+            self.now = Now { outer, inner: c.size, maximized: c.maximize };
+        }
+        self.track.finish(self.on, min);
+    }
+
+    fn resize(&mut self, ratio: f64) {
+        let px = |v: u32| (f64::from(v) * ratio) as u32;
+        self.now.inner = (px(self.now.inner.0), px(self.now.inner.1));
+        (self.now.outer.w, self.now.outer.h) = (self.now.inner.0 + 16, self.now.inner.1 + 39);
+    }
+
+    /// 返回 true 表示算过了；busy 时还要再等。
+    fn settle(&mut self, busy: bool) -> bool {
+        let go = self.track.settle(Some(self.on), busy) == Some(true);
+        if go {
+            self.apply();
+        }
+        go
+    }
+
+    fn fits(&self) -> bool {
+        let (o, w) = (self.now.outer, self.on.work);
+        self.now.maximized || (o.x >= w.x && o.y >= w.y && o.x + o.w as i32 <= w.x + w.w as i32 && o.y + o.h as i32 <= w.y + w.h as i32)
+    }
+}
+
+#[test]
+fn 改系统缩放时_等窗口改完大小再算() {
+    let mut win = Fake::new(Screen { work: HD, scale: 1.0 });
+    assert_eq!(win.now.inner, (1440, 900));
+    win.on.scale = 1.5;
+    // 这时大小还是旧的，按它算会以为放得下
+    assert!(win.track.changed(win.on, true));
+    win.resize(1.5);
+    assert!(!win.track.changed(win.on, false), "已经在等了，不重复等");
+    assert!(!win.fits());
+    assert!(win.settle(false));
+    assert!(win.fits() && win.now.maximized);
+    assert!(!win.track.changed(win.on, false), "算过了，再移动不用算");
+}
+
+#[test]
+fn 屏幕已经算过_显示时才改大小的也要再算() {
+    // 藏在托盘里时改了缩放：显示之前按新屏幕算过，显示时 Windows 才放大窗口
+    let mut win = Fake::new(Screen { work: Rect { w: 2560, h: 1392, ..HD }, scale: 1.0 });
+    win.on.scale = 1.25;
+    win.apply();
+    assert!(win.track.changed(win.on, true));
+    win.resize(1.6);
+    assert!(win.settle(false) && win.fits());
+}
+
+#[test]
+fn 拖到放不下的屏幕_松手后再算() {
+    let mut win = Fake::new(Screen { work: Rect { w: 3840, h: 2088, ..HD }, scale: 1.5 });
+    let small = Screen { work: Rect { x: 3840, y: 0, w: 1920, h: 1008 }, scale: 1.5 };
+    win.on = small;
+    win.now.outer.x = 3900;
+    assert!(win.track.changed(small, false));
+    let before = win.now.inner;
+    assert!(!win.settle(true) && win.now.inner == before, "还拖着，不抢着改");
+    assert!(!win.track.changed(small, false), "拖动中一直移动，只等一个");
+    assert!(win.settle(false));
+    assert!(win.fits());
+}
+
+#[test]
+fn 放得下时不动用户调过的大小() {
+    let mut win = Fake::new(Screen { work: Rect { w: 3840, h: 2088, ..HD }, scale: 1.0 });
+    win.now.inner = (1600, 940);
+    (win.now.outer.w, win.now.outer.h) = (1616, 979);
+    let before = win.now.outer;
+    win.on.work.h = 2040;
+    assert!(win.track.changed(win.on, false) && win.settle(false));
+    assert_eq!(win.now.outer, before);
+}
+
+#[test]
+fn 调整时又变了缩放_再算一次() {
+    let (big, small) = (Screen { work: HD, scale: 1.0 }, Screen { work: HD, scale: 1.5 });
+    let mut track = Track::default();
+    track.start();
+    track.finish(big, MIN);
+    assert!(track.changed(small, true));
+    assert_eq!(track.settle(Some(small), false), Some(true));
+    let min = track.start().unwrap();
+    assert!(track.changed(small, true), "挪窗口时跨到了缩放不同的屏幕");
+    track.finish(small, min);
+    assert_eq!(track.settle(Some(small), false), Some(true));
 }

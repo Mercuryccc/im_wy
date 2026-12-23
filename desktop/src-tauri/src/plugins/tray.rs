@@ -227,8 +227,7 @@ pub fn tray_action(app: AppHandle, id: String) {
 
 pub(crate) fn show_main_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window("main") {
-        // 藏着的时候可能拔了显示器、改了缩放
-        super::fit::on_change(&w);
+        super::fit::refresh(&w);
         w.show()?;
         w.unminimize()?;
         w.set_focus()?;
@@ -255,7 +254,7 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     match (window.label(), event) {
         ("main", WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. }) => {
             if let Some(w) = app.get_webview_window("main") {
-                super::fit::on_change(&w);
+                super::fit::on_change(&w, matches!(event, WindowEvent::ScaleFactorChanged { .. }));
             }
         }
         ("main", WindowEvent::CloseRequested { api, .. }) => {
