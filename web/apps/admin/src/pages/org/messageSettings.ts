@@ -20,7 +20,8 @@ export interface SettingsForm {
   trash: number
   messages: { enabled: boolean; keep_years: number }
   files: { enabled: boolean; keep_years: number }
-  logs: number
+  /** 接口里 0 个月是不清理。开关单独记：输入框清空的瞬间不能当成关掉，关掉再打开还是原来的月数。 */
+  logs: { enabled: boolean; months: number }
 }
 
 const whole = (bytes: number, unit: number): number => Math.max(1, Math.round(bytes / unit))
@@ -28,7 +29,7 @@ const whole = (bytes: number, unit: number): number => Math.max(1, Math.round(by
 export const toForm = (s: AdminMessageSettings): SettingsForm => ({
   recall: s.recall_window / 60, group: s.group_max_members, fileMB: whole(s.max_file_size, MB), types: { rule: s.type_rule, text: s.extensions.join(', ') },
   dept: whole(s.dept_space_quota, GB), groupSpace: whole(s.group_space_quota, GB), personal: whole(s.personal_space_quota, GB), trash: s.trash_keep_days,
-  messages: { ...s.message_retention }, files: { ...s.file_retention }, logs: s.audit_log_keep_months,
+  messages: { ...s.message_retention }, files: { ...s.file_retention }, logs: { enabled: s.audit_log_keep_months > 0, months: s.audit_log_keep_months || 12 },
 })
 
 /** 只把改过的项写回去：没改的原样交回，不会因为换算单位变了（例如接口里存的不是整 GB）。 */
@@ -45,7 +46,7 @@ export function applyPatch(s: AdminMessageSettings, p: Partial<SettingsForm>): A
     ...(p.trash !== undefined && { trash_keep_days: p.trash }),
     ...(p.messages && { message_retention: p.messages }),
     ...(p.files && { file_retention: p.files }),
-    ...(p.logs !== undefined && { audit_log_keep_months: p.logs }),
+    ...(p.logs && { audit_log_keep_months: p.logs.enabled ? p.logs.months : 0 }),
   }
 }
 
@@ -73,14 +74,15 @@ export function shortened(old: AdminMessageSettings, next: AdminMessageSettings)
   return Object.keys(req).length ? req : undefined
 }
 
-/** 保存后会删掉什么，一条一行；不会删东西时为空。preview 是 shortened 那几项的预估。 */
+/** 保存后会删掉什么、什么时候删，一条一行；不会删东西时为空。preview 是 shortened 那几项的预估。 */
 export function losses(old: AdminMessageSettings, next: AdminMessageSettings, preview?: AdminRetentionPreview): string[] {
   const num = (n: number): string => n.toLocaleString('zh-CN')
   const day = (iso?: string): string => fullTime(iso).slice(0, 10)
+  const when = preview ? `下一次清理是 ${fullTime(preview.run_at)}，之后每天 01:00。` : ''
   const out: string[] = []
-  if (preview?.messages_before) out.push(`聊天消息只保留 ${next.message_retention.keep_years} 年：删除 ${day(preview.messages_before)} 以前的消息，${preview.message_count ? `现在有 ${num(preview.message_count)} 条` : '现在还没有这么早的'}。`)
-  if (preview?.files_before) out.push(`聊天文件只保留 ${next.file_retention.keep_years} 年：删除 ${day(preview.files_before)} 以前上传的，${preview.file_count ? `现在有 ${num(preview.file_count)} 个，共 ${fileSize(preview.file_bytes)}` : '现在还没有这么早的'}。文件库和公告附件不清理。`)
-  if (next.trash_keep_days < old.trash_keep_days) out.push(`回收站只保留 ${next.trash_keep_days} 天（原来 ${old.trash_keep_days} 天）：超过的文件在下一次每日清理时彻底删除。`)
+  if (preview?.messages_before) out.push(`聊天消息只保留 ${next.message_retention.keep_years} 年：删除 ${day(preview.messages_before)} 以前的消息，${preview.message_count ? `现在有 ${num(preview.message_count)} 条` : '现在还没有这么早的'}。消息里的图片和文件一起删除，聊天文件设为不清理或期限更长也一样；公网 AI 的留存记录和调用记录也按这个期限删除。${when}`)
+  if (preview?.files_before) out.push(`聊天文件只保留 ${next.file_retention.keep_years} 年：删除 ${day(preview.files_before)} 以前上传的，${preview.file_count ? `现在有 ${num(preview.file_count)} 个，共 ${fileSize(preview.file_bytes)}` : '现在还没有这么早的'}。文件库和公告附件不清理。${when}`)
+  if (next.trash_keep_days < old.trash_keep_days) out.push(`回收站只保留 ${next.trash_keep_days} 天（原来 ${old.trash_keep_days} 天）：文件库里超过天数的文件，在下一次清理（每天 03:00）时彻底删除。`)
   const [was, now] = [old.audit_log_keep_months, next.audit_log_keep_months]
   if (now && (!was || now < was)) out.push(`操作日志只保留 ${now} 个月：运维在服务器上执行清理命令时，更早的会被删除。`)
   return out

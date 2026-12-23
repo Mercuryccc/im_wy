@@ -11,7 +11,6 @@ import { changedByOthers, merge } from '../../api/merge'
 import { getMessages, previewRetention, putMessages } from '../../api/settings'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminPage, SegButtons, UnitInput, confirmDanger, failResult, okResult } from '../../components/common'
-import { fullTime } from '../../format'
 import { EXTENSIONS_MAX, LOG_MONTHS_MIN, QUOTA_MAX, applyPatch, losses, shortened, splitTypes, toForm, typesProblem, type SettingsForm } from './messageSettings'
 import SettingRow from './SettingRow.vue'
 
@@ -30,13 +29,27 @@ const loading = ref(false)
 const checked = ref(false)
 
 const problem = computed(() => (form.value ? typesProblem(form.value.types) : ''))
-/** 要提交的内容：名单整理过再比。 */
-const mine = computed(() => form.value && { ...form.value, types: { rule: form.value.types.rule, text: splitTypes(form.value.types.text).join(', ') } })
+/** 要提交的内容：名单整理过再比；操作日志关着的时候，月数不算修改。 */
+const mine = computed(() => form.value && {
+  ...form.value, types: { rule: form.value.types.rule, text: splitTypes(form.value.types.text).join(', ') },
+  logs: form.value.logs.enabled ? form.value.logs : { ...base.value!.logs, enabled: false },
+})
 const dirty = computed(() => !!base.value && !!mine.value && !!merge(base.value, mine.value, base.value).patch)
 const fileGB = computed({ get: () => Math.ceil(form.value!.fileMB / 1024), set: (v) => (form.value!.fileMB = v * 1024) })
+/** 换成 GB 填之前的 MB 数，和换过去以后的：没有再改就换回来时，还原成原来的。 */
+let switched: { from: number; to: number } | undefined
+function switchUnit(): void {
+  const f = form.value!
+  if (!inGB.value) {
+    switched = { from: f.fileMB, to: fileGB.value * 1024 }
+    f.fileMB = switched.to
+  } else if (switched?.to === f.fileMB) f.fileMB = switched.from
+  inGB.value = !inGB.value
+}
 
 function fill(from: SettingsForm): void {
-  form.value = { ...from, types: { ...from.types }, messages: { ...from.messages }, files: { ...from.files } }
+  form.value = { ...from, types: { ...from.types }, messages: { ...from.messages }, files: { ...from.files }, logs: { ...from.logs } }
+  switched = undefined
   inGB.value = from.fileMB % 1024 === 0
 }
 function show(res: AdminMessageSettingsResponse): void {
@@ -59,13 +72,12 @@ async function run(work: () => Promise<void>): Promise<void> {
 const load = (): Promise<void> => run(async () => show(await getMessages()))
 onMounted(load)
 
-/** 取最新的，和表单合并；两边改了同一项时换成最新的，返回 undefined。 */
-async function pending(): Promise<{ latest: AdminMessageSettings; next: AdminMessageSettings } | undefined> {
-  const latest = (await getMessages()).settings
+/** 和最新的合并，表单换成合并后的，返回要提交的内容；两边改了同一项时返回 undefined。 */
+function pending(latest: AdminMessageSettings): AdminMessageSettings | undefined {
   const { next, patch, clash } = merge(base.value!, mine.value!, toForm(latest))
   base.value = toForm(latest)
   fill(next)
-  if (!clash.length) return { latest, next: applyPatch(latest, patch ?? {}) }
+  if (!clash.length) return applyPatch(latest, patch ?? {})
   failResult(changedByOthers('消息与文件设置'))
   return undefined
 }
@@ -76,22 +88,25 @@ async function confirmLosses(latest: AdminMessageSettings, next: AdminMessageSet
   const preview = req && (await previewRetention(req))
   const lines = losses(latest, next, preview)
   if (!lines.length) return true
-  const when = preview ? `${fullTime(preview.run_at)} 第一次清理，之后每天 01:00 清理。` : ''
-  return confirmDanger('保存后会删除下面的数据，不能恢复：', { title: '确认清理期限', detail: [...lines, when].filter(Boolean), confirmText: '保存设置', typeInput: preview ? TYPED : undefined })
+  // 操作日志要运维另外执行命令才会删；其余的到时间自动删，输入文字才能确认
+  const auto = !!preview || next.trash_keep_days < latest.trash_keep_days
+  return confirmDanger('保存后会删除下面的数据，不能恢复：', { title: '确认清理期限', detail: lines, confirmText: '保存设置', typeInput: auto ? TYPED : undefined })
 }
 
 async function save(): Promise<void> {
   checked.value = true
   if (problem.value) return failResult(problem.value)
   await run(async () => {
-    const first = await pending()
-    if (!first) return
-    if (!(await confirmLosses(first.latest, first.next))) return
-    // 确认要花时间，提交前再核对一次：这期间别人改过，确认的内容就不算数了
-    const last = await pending()
-    if (!last) return
-    if (JSON.stringify(last.latest) !== JSON.stringify(first.latest)) return failResult(changedByOthers('消息与文件设置'))
-    show(await putMessages(last.next))
+    const latest = (await getMessages()).settings
+    const next = pending(latest)
+    if (!next || !(await confirmLosses(latest, next))) return
+    // 预估和确认要花时间，提交前再核对一次：这期间别人改过，确认的内容就不算数了
+    const now = (await getMessages()).settings
+    if (JSON.stringify(now) !== JSON.stringify(latest)) {
+      if (pending(now)) failResult(changedByOthers('消息与文件设置'))
+      return
+    }
+    show(await putMessages(next)) // 提交的就是确认过的那一份，不重新读表单
     okResult('消息与文件设置已保存')
   })
 }
@@ -140,6 +155,7 @@ function restore(): void {
     <div
       v-else
       class="cols"
+      :inert="loading || undefined"
     >
       <div class="col">
         <AdminCard title="消息">
@@ -186,7 +202,7 @@ function restore(): void {
             <el-button
               link
               type="primary"
-              @click="inGB = !inGB, inGB && (fileGB = fileGB)"
+              @click="switchUnit"
             >
               按 {{ inGB ? 'MB' : 'GB' }} 填
             </el-button>
@@ -208,7 +224,7 @@ function restore(): void {
             />
           </SettingRow>
           <SettingRow
-            v-for="q in [{ key: 'dept', name: '部门空间', desc: '新部门自动建空间时使用，可在单个空间上调整' }, { key: 'groupSpace', name: '群空间', desc: '群主开启群空间时使用' }, { key: 'personal', name: '个人空间', desc: '每人第一次使用个人空间时使用' }] as const"
+            v-for="q in [{ key: 'dept', name: '部门空间', desc: '新部门自动建空间时使用' }, { key: 'groupSpace', name: '群空间', desc: '群主开启群空间时使用' }, { key: 'personal', name: '个人空间', desc: '每人第一次使用个人空间时使用' }] as const"
             :key="q.key"
             :title="`${q.name}默认容量`"
             :desc="q.desc"
@@ -246,7 +262,7 @@ function restore(): void {
           <SettingRow
             title="聊天消息"
             desc="按消息发送时间计算"
-            :warn="form.messages.enabled ? '到期消息从服务器删除，各终端的本地缓存同步清除，不能恢复' : ''"
+            :warn="form.messages.enabled ? '到期消息和其中的图片、文件从服务器删除，各终端的本地缓存同步清除，不能恢复' : ''"
           >
             <UnitInput
               v-if="form.messages.enabled"
@@ -265,7 +281,7 @@ function restore(): void {
           </SettingRow>
           <SettingRow
             title="聊天文件"
-            desc="按上传时间计算；文件库和公告附件不清理"
+            desc="按上传时间计算；所在消息先到期时随消息删除。文件库和公告附件不清理"
             :warn="form.files.enabled ? '到期文件从服务器删除，各终端的本地缓存同步清除，不能恢复' : ''"
           >
             <UnitInput
@@ -288,8 +304,8 @@ function restore(): void {
             :desc="`最少保留 ${LOG_MONTHS_MIN} 个月；到期的由运维在服务器上用命令清理`"
           >
             <UnitInput
-              v-if="form.logs"
-              v-model="form.logs"
+              v-if="form.logs.enabled"
+              v-model="form.logs.months"
               :min="LOG_MONTHS_MIN"
               :max="600"
               prefix="保留"
@@ -297,10 +313,9 @@ function restore(): void {
               label="操作日志保留月数"
             />
             <SegButtons
-              :model-value="form.logs > 0"
+              v-model="form.logs.enabled"
               :options="KEEP"
               label="操作日志保留"
-              @update:model-value="(on: boolean) => (form!.logs = on ? form!.logs || 12 : 0)"
             />
           </SettingRow>
         </AdminCard>

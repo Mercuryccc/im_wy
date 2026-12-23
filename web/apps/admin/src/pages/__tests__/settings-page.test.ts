@@ -2,7 +2,7 @@ import { ApiError } from '@im/core'
 import type { AdminMessageSettings } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsPage from '../org/SettingsPage.vue'
-import { byText, click, fill, open, pageText, reset, shows } from './fake'
+import { byText, click, fill, open, pageText, reset, settle, shows } from './fake'
 import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -71,10 +71,11 @@ describe('消息与文件设置', () => {
   it('开启清理：先显示会删多少，输入文字才能保存；取消什么都不改', async () => {
     await open(SettingsPage)
     await keep('聊天消息')
-    await shows('到期消息从服务器删除')
+    await shows('到期消息和其中的图片、文件从服务器删除')
     await click('button', '保存设置')
     await shows('删除 2023-12-25 以前的消息，现在有 12,345 条')
-    await shows('2026-12-25 01:00 第一次清理')
+    await shows('消息里的图片和文件一起删除')
+    await shows('下一次清理是 2026-12-25 01:00')
     expect(sent('GET /admin/retention/preview')).toEqual([{ message_keep_years: 3 }])
     await inBox('取消')
     expect(sent(PUT)).toEqual([])
@@ -103,7 +104,7 @@ describe('消息与文件设置', () => {
     await click('button', '保存设置')
     await shows('回收站只保留 7 天（原来 30 天）')
     await shows('操作日志只保留 12 个月')
-    await inBox('保存设置')
+    await typeBox('按期限清理')
     expect(sent(PUT)).toEqual([{ ...defaults, trash_keep_days: 7, audit_log_keep_months: 12 }])
   })
 
@@ -126,6 +127,58 @@ describe('消息与文件设置', () => {
     await typeBox('按期限清理')
     await vi.waitFor(() => expect((byText('input', '回收站保留（天）') as HTMLInputElement).value).toBe('90'))
     expect(sent(PUT)).toHaveLength(1)
+  })
+
+  it('预估、核对途中改了表单：表单锁着，提交的只会是确认过的那一份', async () => {
+    let answer!: () => void
+    const preview = { run_at: new Date(2026, 11, 25, 1).toISOString(), messages_before: new Date(2016, 11, 25).toISOString(), message_count: 12, file_count: 0, file_bytes: 0 }
+    on('GET /admin/retention/preview', () => new Promise((r) => (answer = () => r(preview))))
+    await open(SettingsPage)
+    await keep('聊天消息')
+    await fill('聊天消息保留年数', '10')
+    await click('button', '保存设置')
+    expect(document.querySelector('.cols')!.hasAttribute('inert')).toBe(true)
+    // jsdom 不拦 inert：假装还是改到了
+    await fill('聊天消息保留年数', '1')
+    await keep('聊天文件')
+    answer()
+    await shows('聊天消息只保留 10 年')
+    await typeBox('按期限清理')
+    await shows('消息与文件设置已保存')
+    expect(sent(PUT)).toEqual([{ ...defaults, message_retention: { enabled: true, keep_years: 10 } }])
+    await vi.waitFor(() => expect(document.querySelector('.cols')!.hasAttribute('inert')).toBe(false))
+  })
+
+  it('操作日志月数：清空时输入框还在，关掉再打开还是原来的；只缩短它不用输入文字', async () => {
+    stored = { ...defaults, audit_log_keep_months: 24 }
+    await open(SettingsPage)
+    const months = (): HTMLInputElement => byText('input', '操作日志保留月数') as HTMLInputElement
+    months().value = ''
+    months().dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    await fill('操作日志保留月数', '36')
+    await click('[aria-label="操作日志保留"] button', '不清理')
+    await keep('操作日志')
+    expect(months().value).toBe('36')
+    await fill('操作日志保留月数', '24')
+    expect(saveOff()).toBe(true)
+    await fill('操作日志保留月数', '12')
+    await click('button', '保存设置')
+    await inBox('保存设置')
+    expect(sent(PUT)).toEqual([{ ...defaults, audit_log_keep_months: 12 }])
+  })
+
+  it('单文件上限：只换单位不填数，换回来还是原来的', async () => {
+    stored = { ...defaults, max_file_size: 500 * 1024 ** 2 }
+    await open(SettingsPage)
+    await click('button', '按 GB 填')
+    await click('button', '按 MB 填')
+    expect((byText('input', '单文件上限（MB）') as HTMLInputElement).value).toBe('500')
+    expect(saveOff()).toBe(true)
+    await click('button', '按 GB 填')
+    await fill('单文件上限（GB）', '2')
+    await click('button', '按 MB 填')
+    expect((byText('input', '单文件上限（MB）') as HTMLInputElement).value).toBe('2048')
   })
 
   it('恢复默认：只填进表单，保存才生效', async () => {

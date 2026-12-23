@@ -13,7 +13,7 @@ const on = (keep_years: number): { enabled: boolean; keep_years: number } => ({ 
 describe('消息与文件设置的转换', () => {
   it('换算成分钟、MB、GB；全部写回去和原来一样', () => {
     const s = settings({ extensions: ['exe', 'bat'], message_retention: on(2), audit_log_keep_months: 12 })
-    expect(toForm(s)).toMatchObject({ recall: 2, fileMB: 4096, dept: 200, types: { rule: 'blacklist', text: 'exe, bat' }, logs: 12 })
+    expect(toForm(s)).toMatchObject({ recall: 2, fileMB: 4096, dept: 200, types: { rule: 'blacklist', text: 'exe, bat' }, logs: { enabled: true, months: 12 } })
     expect(applyPatch(settings(), toForm(s))).toEqual(s)
   })
 
@@ -51,9 +51,9 @@ describe('保存后会删掉什么', () => {
     }
     const next = settings({ message_retention: on(3), file_retention: on(5), trash_keep_days: 7, audit_log_keep_months: 6 })
     expect(losses(settings(), next, preview)).toEqual([
-      '聊天消息只保留 3 年：删除 2023-12-25 以前的消息，现在有 12,345 条。',
-      '聊天文件只保留 5 年：删除 2021-12-25 以前上传的，现在还没有这么早的。文件库和公告附件不清理。',
-      '回收站只保留 7 天（原来 30 天）：超过的文件在下一次每日清理时彻底删除。',
+      '聊天消息只保留 3 年：删除 2023-12-25 以前的消息，现在有 12,345 条。消息里的图片和文件一起删除，聊天文件设为不清理或期限更长也一样；公网 AI 的留存记录和调用记录也按这个期限删除。下一次清理是 2026-12-25 01:00，之后每天 01:00。',
+      '聊天文件只保留 5 年：删除 2021-12-25 以前上传的，现在还没有这么早的。文件库和公告附件不清理。下一次清理是 2026-12-25 01:00，之后每天 01:00。',
+      '回收站只保留 7 天（原来 30 天）：文件库里超过天数的文件，在下一次清理（每天 03:00）时彻底删除。',
       '操作日志只保留 6 个月：运维在服务器上执行清理命令时，更早的会被删除。',
     ])
     expect(losses(settings({ audit_log_keep_months: 6 }), settings({ trash_keep_days: 60, audit_log_keep_months: 12 }))).toEqual([])
