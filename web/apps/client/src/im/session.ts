@@ -449,23 +449,32 @@ function switchTo(convId: number): void {
   meta.hasMore = true
 }
 
-/** 打开或重新声明会话：conv.watch → 取消息 → 取成员与已读位置。不改当前页面；只在消息页上调用。 */
+/**
+ * 打开或重新声明会话：先显示本机消息 → conv.watch、补拉 → 取成员与已读位置。不改当前页面；只在消息页上调用。
+ * 补拉可能要等后台正在拉的那一次，也可能失败：都不耽误显示本机消息，失败了照样取成员和已读。
+ */
 function activate(convId: number): Promise<void> {
   const token = ++openToken
+  const show = async () => {
+    const list = await engine.listMessages(convId)
+    if (token !== openToken) return
+    activeMessages.value = list
+    if (view.value === 'messages') viewDirect(convId)
+    rememberOwnTexts(list)
+    seenSystemSeq.set(convId, newestSystemSeq(list))
+  }
   activation = (async () => {
     switchTo(convId)
     activeDetail.value = await engine.store.getConversation(convId)
     if (!activeDetail.value) await refreshConversation(convId)
     if (token !== openToken) return
-    // 连接还没建立时不碰 socket：上线后 onOnline 会重新声明
-    if (im.state === 'online' || im.state === 'resyncing') await engine.openConversation(convId)
+    await show()
+    // 连接还没建立时不碰 socket：上线后 onOnline 会重新声明。已经离开消息页的不再声明
+    if (token === openToken && view.value === 'messages' && isConnected(im.state)) {
+      await engine.openConversation(convId).catch(() => {})
+      await show()
+    }
     if (token !== openToken) return
-    const list = await engine.listMessages(convId)
-    if (token !== openToken) return
-    activeMessages.value = list
-    viewDirect(convId)
-    rememberOwnTexts(list)
-    seenSystemSeq.set(convId, newestSystemSeq(list))
     const conv = activeDetail.value
     if (conv && isConvActive(conv)) void loadConversationMeta(convId, token)
     void refreshConversation(convId)
