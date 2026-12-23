@@ -12,10 +12,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-// 撤回（docs/api/ws.md「msg.recall」，docs/api/messages.md「system」「撤回后的消息」）。
-
-// DefaultRecallWindow 是发送者本人撤回自己消息的时限，系统管理员能改（消息与文件设置的 recall_window）。
-const DefaultRecallWindow = 2 * time.Minute
+// 撤回（docs/api/ws.md「msg.recall」；发送者本人的时限是消息与文件设置的 recall_window，docs/api/messages.md「system」「撤回后的消息」）。
 
 func (s *Service) handleRecall(ctx context.Context, c *gateway.Conn, d json.RawMessage) (any, error) {
 	var req protocol.MsgRecallRequest
@@ -59,9 +56,16 @@ func (s *Service) Recall(ctx context.Context, userID int64, req protocol.MsgReca
 		return &protocol.MsgRecallResponse{Recalled: *messageView(m).Recalled}, nil
 	}
 	now := s.now()
-	if sent := time.UnixMilli(m.HLC >> 16); !manager && now.Sub(sent) > s.recallWindow {
-		return nil, fail(http.StatusForbidden, protocol.CodeRecallExpired, "已超过"+durationText(s.recallWindow)+"，不能撤回",
-			map[string]any{"limit_seconds": int64(s.recallWindow / time.Second)})
+	if !manager {
+		st, err := s.settings.MessageSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		window := time.Duration(st.RecallWindow) * time.Second
+		if now.Sub(time.UnixMilli(m.HLC>>16)) > window {
+			return nil, fail(http.StatusForbidden, protocol.CodeRecallExpired, "已超过"+durationText(window)+"，不能撤回",
+				map[string]any{"limit_seconds": int64(st.RecallWindow)})
+		}
 	}
 
 	ev, err := systemMsg(now, protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: userID, MsgID: m.ID.String(),

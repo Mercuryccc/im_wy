@@ -54,7 +54,7 @@ export class FakeServer {
     return {
       id: c.id, type: c.type, max_seq: list.length, status: 'active', mute_all: c.mute_all, joined_seq: 0, read_seq: read,
       unread: list.filter((m) => m.seq! > read && m.sender_id !== userId).length,
-      mention_seq: list.filter((m) => (m.content as { mentions?: number[] }).mentions?.includes(userId)).at(-1)?.seq,
+      mention_seq: list.filter((m) => (m.content as { mentions?: number[] } | undefined)?.mentions?.includes(userId)).at(-1)?.seq,
       ...(peer ? { peer_user: { id: peer.id, display_name: `用户${peer.id}` } } : {}),
       ...(c.type === 'group' ? { name: `群${c.id}`, member_count: c.members.length } : {}),
       ...(list.length ? { last_msg: list.at(-1) } : {}),

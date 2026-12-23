@@ -15,6 +15,7 @@ import (
 	"im/server/internal/kv"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
@@ -28,7 +29,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	e := &env{conn: mysqltest.New(t), disk: testDisk(t), now: t0}
-	e.svc = New(Config{DB: e.conn, Disk: e.disk, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{DB: e.conn, Disk: e.disk, Settings: settings.New(e.conn), Now: func() time.Time { return e.now }})
 	return e
 }
 
@@ -108,7 +109,7 @@ func TestCreateUploadChecks(t *testing.T) {
 		{1, req("a.txt", 1, "notice"), protocol.CodeForbidden},
 		{1, req("a.txt", 1, "sticker"), protocol.CodeFileTypeNotAllowed},
 		{1, req("a.gif", protocol.StickerMaxBytes+1, "sticker"), protocol.CodeFileTooLarge},
-		{1, req("a.zip", DefaultMaxFileSize+1, "chat"), protocol.CodeFileTooLarge},
+		{1, req("a.zip", 4<<30+1, "chat"), protocol.CodeFileTooLarge},
 	}
 	for _, c := range cases {
 		if _, _, err := e.svc.CreateUpload(ctx, c.user, c.req); err == nil {
@@ -116,6 +117,21 @@ func TestCreateUploadChecks(t *testing.T) {
 		} else {
 			wantCode(t, err, c.code)
 		}
+	}
+	// 后台改了文件策略，下一次上传、GET /files/policy 都按新的；已经上传的不受影响。
+	st := settings.DefaultMessages()
+	st.MaxFileSize, st.TypeRule, st.Extensions = 1<<20, protocol.AdminTypeRuleWhitelist, []string{"pdf"}
+	if _, err := settings.New(e.conn).SetMessages(ctx, 1, st); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = e.svc.CreateUpload(ctx, 1, req("a.pdf", 1<<20+1, "chat"))
+	if d := wantCode(t, err, protocol.CodeFileTooLarge); d["max_size"] != int64(1<<20) {
+		t.Errorf("details = %v", d)
+	}
+	_, _, err = e.svc.CreateUpload(ctx, 1, req("a.zip", 1, "chat"))
+	wantCode(t, err, protocol.CodeFileTypeNotAllowed)
+	if p, err := e.svc.Policy(ctx); err != nil || p.MaxFileSize != 1<<20 || !p.Allows("pdf") || p.Allows("exe") {
+		t.Errorf("策略 = %+v，%v", p, err)
 	}
 	e.svc.limiter = denyLimiter{}
 	_, _, err = e.svc.CreateUpload(ctx, 1, req("a.txt", 1, "chat"))

@@ -20,8 +20,8 @@ JOIN spaces sp ON sp.id = s.space_id
 WHERE s.user_id = ?
 ORDER BY s.created_at DESC, s.entry_id;
 
--- name: DeleteSharesInSpace :exec
+-- name: DeleteSharesInSpace :execrows
 DELETE FROM space_shares WHERE space_id = ?;
 
--- name: DeleteSharesToUser :exec
+-- name: DeleteSharesToUser :execrows
 DELETE FROM space_shares WHERE user_id = ?;

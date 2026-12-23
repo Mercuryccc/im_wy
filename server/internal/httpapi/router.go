@@ -31,7 +31,7 @@ func NewRouter(register ...func(*gin.Engine)) *gin.Engine {
 		panic(err) // nil 不会出错
 	}
 	// 不用 gin.Logger：它会把查询串写进日志；访问日志在「安全加固」统一实现，并过滤敏感字段。
-	r.Use(gin.Recovery(), noStore)
+	r.Use(gin.Recovery(), noStore, crossOrigin)
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, HealthResponse{Status: "ok", Version: version.Version})

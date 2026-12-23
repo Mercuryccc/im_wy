@@ -54,7 +54,7 @@ func (s *Service) Rename(ctx context.Context, a Actor, spaceID, id int64, req pr
 				return err
 			}
 		}
-		c.record("space.rename", id, map[string]any{"entry_id": id, "from_name": e.Name, "name": name, "parent_id": e.ParentID})
+		c.record("space.rename", id, "把“"+e.Name+"”改名为“"+name+"”", map[string]any{"entry_id": id, "from_name": e.Name, "name": name, "parent_id": e.ParentID})
 		if err := c.touch(ctx, e.ParentID); err != nil {
 			return err
 		}
@@ -109,7 +109,7 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 		if err := s.onChange(ctx, c.q, []int64{id}); err != nil {
 			return err
 		}
-		c.record("space.move", id, map[string]any{"entry_id": id, "name": e.Name, "from_parent_id": e.ParentID, "parent_id": req.ParentID})
+		c.record("space.move", id, "移动“"+e.Name+"”", map[string]any{"entry_id": id, "name": e.Name, "from_parent_id": e.ParentID, "parent_id": req.ParentID})
 		for _, d := range []int64{e.ParentID, req.ParentID} {
 			if err := c.touch(ctx, d); err != nil {
 				return err
@@ -154,7 +154,7 @@ func (s *Service) Delete(ctx context.Context, a Actor, spaceID, id int64) error 
 		if err := s.onChange(ctx, c.q, []int64{id}); err != nil {
 			return err
 		}
-		c.record("space.delete", id, map[string]any{"entry_id": id, "name": e.Name, "parent_id": e.ParentID})
+		c.record("space.delete", id, "把“"+e.Name+"”移到回收站", map[string]any{"entry_id": id, "name": e.Name, "parent_id": e.ParentID})
 		return c.touch(ctx, e.ParentID)
 	})
 }
