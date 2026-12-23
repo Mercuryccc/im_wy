@@ -1,0 +1,287 @@
+<script setup lang="ts">
+/**
+ * 在线终端（原型 AdminDevices 最上面的卡片）：强制下线、清除本地数据，都要先确认。
+ * 做完后在原来的行上写结果，不自动重新取：行的位置不会变，不容易点错下一个；每次取第一页也都会写操作日志。
+ */
+import { ApiError } from '@im/core'
+import type { AdminDevice } from '@im/protocol'
+import { computed, reactive, ref, watch } from 'vue'
+import { kickDevice, listDevices, wipeDevice } from '../../api/devices'
+import MenuIcon from '../../components/MenuIcon.vue'
+import { AdminCard, AdminTable, StatusTag, TablePagination, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
+import { shortTime } from '../../format'
+import { useWide } from '../../useWide'
+import { PLATFORMS, platformName } from './labels'
+import PersonCell from './PersonCell.vue'
+
+const iconOf = (platform: string): 'screen' | 'browser' | 'phone' => (platform === 'windows' ? 'screen' : platform === 'web' ? 'browser' : 'phone')
+const wide = useWide()
+const query = reactive({ q: '', platform: '', status: 'online' })
+const rows = ref<AdminDevice[]>([])
+const counts = reactive({ total: 0, devices: 0, users: 0 })
+const page = ref(1)
+const pageSize = computed(() => (wide.value ? 20 : 10))
+const loading = ref(false)
+const failed = ref(false)
+/** 正在操作的终端；一次只做一个。 */
+const busy = ref('')
+/** 这次取到列表以后被强制下线的终端。 */
+const kicked = ref(new Set<string>())
+
+const all = computed(() => query.status === 'all')
+const columns = computed<ColumnDef[]>(() => [
+  { prop: 'user', label: '用户', width: 168, slot: true },
+  { prop: 'platform', label: '终端', minWidth: 264, slot: true },
+  { prop: 'ip', label: 'IP', width: wide.value ? 280 : 144, slot: true },
+  { prop: 'client_version', label: '版本', width: 144, slot: true },
+  { prop: 'logged_in_at', label: '登录时间', width: 136, slot: true },
+  ...(all.value ? [{ prop: 'online', label: '状态', width: 208, slot: true }] : []),
+  { prop: 'ops', label: '操作', width: 208, align: 'right' as const, fixed: 'right' as const, slot: true, tooltip: false },
+])
+const sub = computed(() => (failed.value ? '' : `${all.value ? '在线 ' : ''}${counts.devices} 个 · ${counts.users} 人`))
+
+/** 浏览器 · Edge；Windows 客户端 · 电脑名。 */
+const termOf = (d: AdminDevice): string => [platformName(d.platform), d.name].filter(Boolean).join(' · ')
+const whose = (d: AdminDevice): string => `${d.user.display_name}的${/^\w/.test(termOf(d)) ? ' ' : ''}${termOf(d)}`
+
+const filters = computed(() => ({ q: query.q.trim() || undefined, platform: query.platform || undefined, status: query.status }))
+let latest = 0
+async function load(): Promise<void> {
+  const seq = ++latest
+  loading.value = true
+  try {
+    const res = await listDevices({ ...filters.value, page: page.value, page_size: pageSize.value })
+    if (seq !== latest) return // 已经换了条件，旧的结果不要
+    failed.value = false
+    rows.value = res.items
+    kicked.value = new Set()
+    Object.assign(counts, { total: res.total, devices: res.online_devices, users: res.online_users })
+    // 最后一页的终端都下线了：退回还有内容的那一页
+    const last = Math.max(1, Math.ceil(res.total / pageSize.value))
+    if (page.value > last) {
+      page.value = last
+      await load()
+    }
+  } catch (e) {
+    if (seq !== latest) return
+    failed.value = true
+    rows.value = []
+    counts.total = 0
+    failResult(e)
+  } finally {
+    if (seq === latest) loading.value = false
+  }
+}
+watch([filters, pageSize], () => {
+  page.value = 1
+  void load()
+}, { immediate: true })
+
+async function run(d: AdminDevice, work: () => Promise<void>): Promise<void> {
+  busy.value = d.id
+  try {
+    await work()
+  } catch (e) {
+    // 已经不在了（刚退出登录、被别人下线）：不用再操作
+    if (e instanceof ApiError && e.status === 404) kicked.value.add(d.id)
+    failResult(e)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function kick(d: AdminDevice): Promise<void> {
+  const what = d.online ? `让${whose(d)}（${d.ip || 'IP 未知'}）立即下线？` : `移除${whose(d)}的登录？`
+  const detail = `${d.online ? '' : '这个终端现在不在线。'}要重新输入密码才能再用；${d.platform === 'web' ? '' : '终端上的聊天记录不会删除。'}此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。`
+  if (!(await confirmDanger(what, { title: '强制下线', detail, confirmText: '强制下线' }))) return
+  await run(d, async () => {
+    await kickDevice(d.id)
+    kicked.value.add(d.id)
+    okResult(`已强制下线：${whose(d)}`)
+  })
+}
+
+async function wipe(d: AdminDevice): Promise<void> {
+  const detail = `没有发出去的消息和草稿也会删掉，不能撤销；服务器上的数据不受影响。${d.online ? '' : '终端现在离线，下次连接时执行。'}该操作会写入操作日志。`
+  if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上缓存的聊天记录和文件，并让它下线？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.user.display_name }))) return
+  await run(d, async () => {
+    d.wipe = await wipeDevice(d.id)
+    okResult(d.wipe === 'delivered' ? `清除指令已送达：${whose(d)}` : `清除指令已下达，终端下次连接时执行：${whose(d)}`)
+  })
+}
+</script>
+
+<template>
+  <AdminCard
+    :title="all ? '已登录的终端' : '在线终端'"
+    :sub="sub"
+  >
+    <template #head>
+      <el-input
+        v-model.lazy="query.q"
+        style="width: 216px"
+        placeholder="姓名、工号、IP"
+        aria-label="搜索终端"
+        clearable
+        @clear="query.q = ''"
+      >
+        <template #prefix>
+          <MenuIcon
+            name="search"
+            :size="16"
+          />
+        </template>
+      </el-input>
+      <el-select
+        v-model="query.platform"
+        style="width: 152px"
+        aria-label="终端类型"
+        :empty-values="[null, undefined]"
+      >
+        <el-option
+          label="全部终端"
+          value=""
+        />
+        <el-option
+          v-for="(label, key) in PLATFORMS"
+          :key="key"
+          :label="label"
+          :value="key"
+        />
+      </el-select>
+      <el-select
+        v-model="query.status"
+        style="width: 152px"
+        aria-label="在线状态"
+      >
+        <el-option
+          label="只看在线"
+          value="online"
+        />
+        <el-option
+          label="包括离线的"
+          value="all"
+        />
+      </el-select>
+      <el-button
+        :disabled="loading"
+        @click="load"
+      >
+        刷新
+      </el-button>
+    </template>
+    <AdminTable
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      :empty-text="failed ? '终端没有取到，请点“刷新”重试' : filters.q || filters.platform ? '没有符合条件的终端' : all ? '没有已登录的终端' : '现在没有在线的终端'"
+    >
+      <template #cell-user="{ row }">
+        <PersonCell :name="row.user.display_name" />
+      </template>
+      <template #cell-platform="{ row }">
+        <span
+          class="term"
+          :title="termOf(row)"
+        ><MenuIcon
+          :name="iconOf(row.platform)"
+          :size="16"
+        /><span>{{ termOf(row) }}</span><StatusTag
+          v-if="row.current"
+          text="本机"
+          :dot="false"
+        /></span>
+      </template>
+      <template #cell-ip="{ row }">
+        <span class="soft">{{ row.ip || '—' }}</span>
+      </template>
+      <template #cell-client_version="{ row }">
+        <span
+          v-if="row.platform !== 'web' && row.client_version"
+          class="term"
+        >{{ row.client_version }}<StatusTag
+          v-if="row.outdated"
+          kind="warn"
+          text="旧版本"
+        /></span>
+        <template v-else>
+          —
+        </template>
+      </template>
+      <template #cell-logged_in_at="{ row }">
+        <span class="soft">{{ shortTime(row.logged_in_at) }}</span>
+      </template>
+      <template #cell-online="{ row }">
+        <span
+          v-if="row.current"
+          class="soft"
+        >正在使用</span>
+        <StatusTag
+          v-else-if="row.online && !kicked.has(row.id) && !row.wipe"
+          kind="ok"
+          text="在线"
+        />
+        <span
+          v-else
+          class="soft"
+        >离线{{ row.last_seen_at ? ` · 最近 ${shortTime(row.last_seen_at)}` : '' }}</span>
+      </template>
+      <template #cell-ops="{ row }">
+        <span
+          v-if="row.current"
+          class="mine"
+        >当前登录的终端</span>
+        <StatusTag
+          v-else-if="row.wipe"
+          :kind="row.wipe === 'delivered' ? 'neutral' : 'info'"
+          :text="row.wipe === 'delivered' ? '清除指令已送达' : '等待终端连接后清除'"
+        />
+        <StatusTag
+          v-else-if="kicked.has(row.id)"
+          text="已下线"
+        />
+        <template v-else>
+          <el-button
+            link
+            type="primary"
+            :disabled="!!busy || loading"
+            @click="kick(row)"
+          >
+            强制下线
+          </el-button>
+          <el-button
+            v-if="row.platform !== 'web'"
+            link
+            type="danger"
+            :disabled="!!busy || loading"
+            @click="wipe(row)"
+          >
+            清除本地数据
+          </el-button>
+        </template>
+      </template>
+    </AdminTable>
+    <template #foot>
+      <TablePagination
+        v-model:page="page"
+        :page-size="pageSize"
+        :total="counts.total"
+        unit="个"
+        @change="load"
+      >
+        <MenuIcon
+          name="info"
+          :size="14"
+        />浏览器端不在本地缓存聊天记录，只能强制下线。终端离线时，清除指令会在它下次连接时执行；进度选“包括离线的”查看。
+      </TablePagination>
+    </template>
+  </AdminCard>
+</template>
+
+<style scoped>
+.term { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.term > svg { flex: none; color: var(--ink3); }
+.term > span:not(.status-tag) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.soft { color: var(--ink2); }
+.mine { font-size: 13px; line-height: 20px; color: var(--ink3); }
+</style>
