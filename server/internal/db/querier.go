@@ -15,7 +15,7 @@ type Querier interface {
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
-	// 本人被任命为部门管理员的部门（管理范围还含它们的下级）。
+	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
 	AllSpaces(ctx context.Context) ([]Space, error)

@@ -29,3 +29,10 @@ func TestScope(t *testing.T) {
 		t.Error("Dept、Live、Active 不对")
 	}
 }
+
+func TestActiveUsers(t *testing.T) {
+	s := newSnapshot(&Data{Users: []User{{ID: 3}, {ID: 1}, {ID: 2, Disabled: true}}})
+	if got := s.ActiveUsers(); !slices.Equal(got, []int64{1, 3}) {
+		t.Errorf("ActiveUsers = %v", got)
+	}
+}
