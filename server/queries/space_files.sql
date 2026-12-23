@@ -14,7 +14,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetSpaceEntryFile :exec
 -- 目录项指向新的当前版本。
-UPDATE space_entries SET file_id = ?, version = ?, size = ?, updated_by = ?, updated_at = ? WHERE id = ?;
+UPDATE space_entries SET file_id = ?, version = ?, size = ?, updated_by = ?, updated_at = ?, rev = rev + 1 WHERE id = ?;
 
 -- name: OldSpaceVersions :many
 -- 版本号不大于 version 的版本：超过保留个数、要删除的。

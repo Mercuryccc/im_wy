@@ -134,9 +134,13 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 		if err != nil {
 			return err
 		}
+		entries, err := c.q.SpaceFileEntries(ctx, spaceID)
+		if err != nil {
+			return err
+		}
 		// 文件记录和版本要靠目录项找，先删；目录项最后删
 		if err := errors.Join(c.q.DeleteFilesOfSpace(ctx, spaceID), c.q.DeleteVersionsOfSpace(ctx, spaceID), c.q.DeleteEntriesOfSpace(ctx, spaceID),
-			c.q.DeleteSharesInSpace(ctx, spaceID), c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID)); err != nil {
+			c.q.DeleteSharesInSpace(ctx, spaceID), c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID), s.onChange(ctx, c.q, entries)); err != nil {
 			return err
 		}
 		c.record("space.delete_space", spaceID, map[string]any{"kind": c.sp.Kind, "name": c.sp.name(c.v.snap), "state": state, "files": files,

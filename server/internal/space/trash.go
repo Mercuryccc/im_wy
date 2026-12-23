@@ -119,6 +119,9 @@ func (s *Service) Restore(ctx context.Context, a Actor, spaceID, id int64, req p
 		} else if name != e.Name {
 			err = s.files.RenameSpaceFile(ctx, c.tx, e.FileID.Int64, name)
 		}
+		if err == nil {
+			err = s.onChange(ctx, c.q, []int64{id})
+		}
 		if err != nil {
 			return err
 		}
@@ -157,7 +160,7 @@ func (c *change) restoreTo(ctx context.Context, e *db.SpaceEntry) (int64, string
 }
 
 // purge 彻底删除回收站里的这些项：目录项、全部版本和文件记录，返回腾出的字节数。没有别的记录引用的内容由每日任务回收。
-func purge(ctx context.Context, q *db.Queries, spaceID int64, ids []int64) (int64, error) {
+func (s *Service) purge(ctx context.Context, q *db.Queries, spaceID int64, ids []int64) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -169,7 +172,11 @@ func purge(ctx context.Context, q *db.Queries, spaceID int64, ids []int64) (int6
 	if err != nil {
 		return 0, err
 	}
-	if err := errors.Join(q.PurgeTrashFiles(ctx, in), q.PurgeTrashVersions(ctx, in), q.PurgeTrashEntries(ctx, in)); err != nil {
+	files, err := q.SpaceTrashFileEntries(ctx, in)
+	if err != nil {
+		return 0, err
+	}
+	if err := errors.Join(q.PurgeTrashFiles(ctx, in), q.PurgeTrashVersions(ctx, in), q.PurgeTrashEntries(ctx, in), s.onChange(ctx, q, files)); err != nil {
 		return 0, err
 	}
 	return sum.Size, q.AddSpaceUsed(ctx, db.AddSpaceUsedParams{UsedBytes: -sum.Size, ID: spaceID})
@@ -203,7 +210,7 @@ func (s *Service) Purge(ctx context.Context, a Actor, spaceID, id int64) error {
 		if err != nil {
 			return err
 		}
-		freed, err := purge(ctx, c.q, spaceID, []int64{id})
+		freed, err := s.purge(ctx, c.q, spaceID, []int64{id})
 		if err != nil {
 			return err
 		}
@@ -220,7 +227,7 @@ func (s *Service) EmptyTrash(ctx context.Context, a Actor, spaceID int64) (*prot
 			return err
 		}
 		for {
-			ids, freed, err := purgeUntil(ctx, c.q, spaceID, c.now)
+			ids, freed, err := s.purgeUntil(ctx, c.q, spaceID, c.now)
 			if err != nil {
 				return err
 			}
@@ -237,12 +244,12 @@ func (s *Service) EmptyTrash(ctx context.Context, a Actor, spaceID int64) (*prot
 }
 
 // purgeUntil 彻底删除 until 或之前进回收站的项，一次最多 purgeBatch 个，返回项数和腾出的字节数。
-func purgeUntil(ctx context.Context, q *db.Queries, spaceID int64, until time.Time) (int, int64, error) {
+func (s *Service) purgeUntil(ctx context.Context, q *db.Queries, spaceID int64, until time.Time) (int, int64, error) {
 	ids, err := q.SpaceTrashIDs(ctx, db.SpaceTrashIDsParams{SpaceID: spaceID, Cutoff: sql.NullTime{Time: until, Valid: true}, Limit: purgeBatch})
 	if err != nil {
 		return 0, 0, err
 	}
-	freed, err := purge(ctx, q, spaceID, ids)
+	freed, err := s.purge(ctx, q, spaceID, ids)
 	return len(ids), freed, err
 }
 
@@ -269,7 +276,7 @@ func (s *Service) purgeExpired(ctx context.Context, _ *task.JobRun) (task.Result
 					return err
 				}
 				var err error
-				n, size, err = purgeUntil(ctx, q, id, until)
+				n, size, err = s.purgeUntil(ctx, q, id, until)
 				return err
 			})
 			if err != nil {

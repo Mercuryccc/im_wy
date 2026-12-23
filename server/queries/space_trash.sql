@@ -24,13 +24,13 @@ WHERE trash_id = ? AND is_dir;
 -- name: RestoreSpaceEntry :exec
 UPDATE space_entries
 SET parent_id = ?, path = ?, name = ?, name_key = ?, updated_by = ?, updated_at = ?,
-    trash_id = NULL, deleted_at = NULL, deleted_by = NULL, original_path = NULL
+    trash_id = NULL, deleted_at = NULL, deleted_by = NULL, original_path = NULL, rev = rev + 1
 WHERE id = ?;
 
 -- name: RestoreSpaceSubtree :exec
 -- 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 UPDATE space_entries
-SET path = CONCAT(CONVERT(sqlc.arg(prefix) USING ascii), SUBSTRING(path, sqlc.arg(skip) + 1)), trash_id = NULL
+SET path = CONCAT(CONVERT(sqlc.arg(prefix) USING ascii), SUBSTRING(path, sqlc.arg(skip) + 1)), trash_id = NULL, rev = rev + 1
 WHERE trash_id = ?;
 
 -- name: SpaceTrashSize :one
@@ -39,6 +39,10 @@ SELECT CAST(COALESCE(SUM(v.size), 0) AS SIGNED) AS size, COUNT(*) AS files
 FROM space_entries e
 JOIN space_file_versions v ON v.entry_id = e.id
 WHERE e.trash_id IN (sqlc.slice(trash_ids));
+
+-- name: SpaceTrashFileEntries :many
+-- 回收站里这些项的全部文件的目录项，彻底删除后从搜索索引里去掉。
+SELECT id FROM space_entries WHERE trash_id IN (sqlc.slice(trash_ids)) AND is_dir = FALSE;
 
 -- name: PurgeTrashFiles :exec
 DELETE f FROM files f

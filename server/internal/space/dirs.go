@@ -46,8 +46,11 @@ func (s *Service) Rename(ctx context.Context, a Actor, spaceID, id int64, req pr
 			UpdatedAt: c.now, ID: id}); err != nil {
 			return err
 		}
-		if !e.IsDir {
+		if !e.IsDir { // 目录的名称不在搜索索引里
 			if err := s.files.RenameSpaceFile(ctx, c.tx, e.FileID.Int64, name); err != nil {
+				return err
+			}
+			if err := s.onChange(ctx, c.q, []int64{id}); err != nil {
 				return err
 			}
 		}
@@ -103,6 +106,9 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 				return err
 			}
 		}
+		if err := s.onChange(ctx, c.q, []int64{id}); err != nil {
+			return err
+		}
 		c.record("space.move", id, map[string]any{"entry_id": id, "name": e.Name, "from_parent_id": e.ParentID, "parent_id": req.ParentID})
 		for _, d := range []int64{e.ParentID, req.ParentID} {
 			if err := c.touch(ctx, d); err != nil {
@@ -143,6 +149,9 @@ func (s *Service) Delete(ctx context.Context, a Actor, spaceID, id int64) error 
 		if err := c.q.TrashSpaceEntry(ctx, db.TrashSpaceEntryParams{DeletedAt: sql.NullTime{Time: c.now, Valid: true},
 			DeletedBy:    sql.NullInt64{Int64: a.UserID, Valid: true},
 			OriginalPath: sql.NullString{String: strings.Join(names, " / "), Valid: true}, ID: id}); err != nil {
+			return err
+		}
+		if err := s.onChange(ctx, c.q, []int64{id}); err != nil {
 			return err
 		}
 		c.record("space.delete", id, map[string]any{"entry_id": id, "name": e.Name, "parent_id": e.ParentID})

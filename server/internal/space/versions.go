@@ -100,6 +100,9 @@ func (s *Service) addVersion(ctx context.Context, c *change, e *db.SpaceEntry, f
 		Size: size, UpdatedBy: c.actor.UserID, UpdatedAt: c.now, ID: e.ID}); err != nil {
 		return err
 	}
+	if err := s.onChange(ctx, c.q, []int64{e.ID}); err != nil {
+		return err
+	}
 	if next > maxVersions {
 		old, err := c.q.OldSpaceVersions(ctx, db.OldSpaceVersionsParams{EntryID: e.ID, Version: next - maxVersions})
 		if err != nil {

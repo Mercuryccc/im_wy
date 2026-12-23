@@ -80,7 +80,7 @@ func (q *Queries) PutSpaceShare(ctx context.Context, arg PutSpaceShareParams) er
 }
 
 const sharedWithMe = `-- name: SharedWithMe :many
-SELECT e.id, e.space_id, e.parent_id, e.path, e.is_dir, e.name, e.name_key, e.file_id, e.version, e.size, e.updated_by, e.updated_at, e.trash_id, e.deleted_at, e.deleted_by, e.original_path, sp.id, sp.kind, sp.owner_ref, sp.quota_bytes, sp.used_bytes, sp.created_at, s.perm, s.created_at AS shared_at
+SELECT e.id, e.space_id, e.parent_id, e.path, e.is_dir, e.name, e.name_key, e.file_id, e.version, e.size, e.updated_by, e.updated_at, e.trash_id, e.deleted_at, e.deleted_by, e.original_path, e.rev, sp.id, sp.kind, sp.owner_ref, sp.quota_bytes, sp.used_bytes, sp.created_at, s.perm, s.created_at AS shared_at
 FROM space_shares s
 JOIN space_entries e ON e.id = s.entry_id AND e.trash_id IS NULL
 JOIN spaces sp ON sp.id = s.space_id
@@ -122,6 +122,7 @@ func (q *Queries) SharedWithMe(ctx context.Context, userID int64) ([]SharedWithM
 			&i.SpaceEntry.DeletedAt,
 			&i.SpaceEntry.DeletedBy,
 			&i.SpaceEntry.OriginalPath,
+			&i.SpaceEntry.Rev,
 			&i.Space.ID,
 			&i.Space.Kind,
 			&i.Space.OwnerRef,

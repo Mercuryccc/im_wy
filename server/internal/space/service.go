@@ -52,26 +52,31 @@ type Config struct {
 	Files   Files
 	Pusher  Pusher
 	Auditor auth.Auditor
-	Now     func() time.Time
-	Log     *slog.Logger
+	// OnChange 在名称、位置、当前版本、进出回收站或彻底删除影响到搜索结果的事务里调用，用来安排建搜索索引；可空。
+	// entries 是有变化的目录项，是目录时含它的全部下级。
+	OnChange func(ctx context.Context, q *db.Queries, entries []int64) error
+	Now      func() time.Time
+	Log      *slog.Logger
 }
 
 // Service 是文件库的业务逻辑。
 type Service struct {
-	db      *sql.DB
-	q       *db.Queries
-	org     Org
-	files   Files
-	changes *changeBatch
-	pusher  Pusher
-	auditor auth.Auditor
-	clock   func() time.Time
-	log     *slog.Logger
+	db       *sql.DB
+	q        *db.Queries
+	org      Org
+	files    Files
+	changes  *changeBatch
+	pusher   Pusher
+	auditor  auth.Auditor
+	onChange func(ctx context.Context, q *db.Queries, entries []int64) error
+	clock    func() time.Time
+	log      *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, pusher: cfg.Pusher, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, pusher: cfg.Pusher, auditor: cfg.Auditor,
+		onChange: cfg.OnChange, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
@@ -80,6 +85,9 @@ func New(cfg Config) *Service {
 	}
 	if s.auditor == nil {
 		s.auditor = auth.LogAuditor{Log: s.log}
+	}
+	if s.onChange == nil {
+		s.onChange = func(context.Context, *db.Queries, []int64) error { return nil }
 	}
 	s.changes = &changeBatch{window: pushWindow, pending: map[int64][]int64{}, flush: s.pushEntries}
 	return s
