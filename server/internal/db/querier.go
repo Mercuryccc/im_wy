@@ -24,6 +24,7 @@ type Querier interface {
 	// 公告（server/internal/notice）。
 	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
 	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
+	BumpCRL(ctx context.Context, updatedAt time.Time) error
 	// 上次发布中途断开留下的接收人，分批删。
 	ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error)
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
@@ -112,6 +113,7 @@ type Querier interface {
 	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
+	GetCRLState(ctx context.Context) (GetCRLStateRow, error)
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetDeviceCert(ctx context.Context, serial string) (DeviceCert, error)
@@ -129,6 +131,7 @@ type Querier interface {
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
+	GetSessionDevice(ctx context.Context, id []byte) (GetSessionDeviceRow, error)
 	GetSpace(ctx context.Context, id int64) (Space, error)
 	// 文件库的目录项（server/internal/space）。
 	GetSpaceEntry(ctx context.Context, arg GetSpaceEntryParams) (SpaceEntry, error)
@@ -174,6 +177,7 @@ type Querier interface {
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
+	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
 	// 本人的收藏表情，按排好的顺序。
 	ListStickers(ctx context.Context, userID int64) ([]ListStickersRow, error)
 	ListUserDepartments(ctx context.Context) ([]ListUserDepartmentsRow, error)
@@ -306,6 +310,8 @@ type Querier interface {
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
 	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error
+	// 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
+	RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsParams) (int64, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。

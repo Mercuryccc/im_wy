@@ -448,3 +448,25 @@ func TestPushWatchers(t *testing.T) {
 	_ = a2.ws.Close(websocket.StatusNormalClosure, "")
 	waitFor(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.watchers[7]) == 1 && s.watchers[8] == nil }) // 只剩 b
 }
+
+func TestPushDevices(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	c1, _ := login(t, url, "u1", "d1")
+	c2, _ := login(t, url, "u1", "d2")
+	var online []string
+	for _, id := range s.OnlineDevices() {
+		online = append(online, id.DeviceID)
+	}
+	slices.Sort(online)
+	if !slices.Equal(online, []string{"d1", "d2"}) {
+		t.Errorf("在线终端 = %v", online)
+	}
+	s.PushDevices([]string{"d2", "nobody"}, "x", 1)
+	if f, data, _ := c2.read(5 * time.Second); f.T != "x" {
+		t.Errorf("d2 got %s", data)
+	}
+	c1.write(`{"t":"ping"}`) // d1 没有收到：下一帧就是 pong
+	if f, data, _ := c1.read(5 * time.Second); f.T != protocol.FramePong {
+		t.Errorf("d1 got %s, want pong", data)
+	}
+}

@@ -16,7 +16,9 @@ type Login struct {
 	Sessions  Sessions  // *auth.Service
 	Versions  Versions  // *client.Release
 	Presences Presences // *kv.Presences
-	Now       func() time.Time
+	// OnConnected 不为 nil 时，在终端认证成功、记好在线状态后调用（降级模式的证书和地址表）。
+	OnConnected func(ctx context.Context, id Identity, req protocol.WSAuthRequest)
+	Now         func() time.Time
 }
 
 // Sessions 是账号模块提供的令牌校验和终端记录。
@@ -77,8 +79,12 @@ func (l *Login) Authenticate(ctx context.Context, req protocol.WSAuthRequest, pe
 
 // Connected 实现 Presence。
 func (l *Login) Connected(ctx context.Context, id Identity, req protocol.WSAuthRequest, peer Peer) error {
-	return errors.Join(l.Presences.Connect(ctx, id.UserID, id.DeviceID, l.now()),
+	err := errors.Join(l.Presences.Connect(ctx, id.UserID, id.DeviceID, l.now()),
 		l.Sessions.DeviceConnected(ctx, id.DeviceID, req.ClientVersion, peer.IP))
+	if l.OnConnected != nil {
+		l.OnConnected(ctx, id, req)
+	}
+	return err
 }
 
 // Heartbeat 实现 Presence：给 Redis 里的在线记录续期（丢了就重建）。
