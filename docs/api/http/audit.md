@@ -132,7 +132,7 @@
 
 ### 每日锚定与校验
 
-- 应用的数据库账号由 `imserver migrate` 限制权限：运行时设环境变量 `IM_MYSQL_ADMIN_DSN`（能建表、能授权、能读 `mysql` 库的账号，平时不给应用），迁移完就让 `IM_MYSQL_DSN` 的账号对 `audit_log` 只能查和写。im-server、im-worker 启动时发现账号还能改删操作日志，会写一条 `WARN` 服务日志（`event` 为 `audit_log_writable`）。
+- 应用的数据库账号由 `imserver migrate` 限制权限：运行时设环境变量 `IM_MYSQL_ADMIN_DSN`（能建表、能授权、能读 `mysql` 库的账号，平时不给应用），迁移完就让 `IM_MYSQL_DSN` 的账号对 `audit_log` 只能查和写；管理账号、应用账号、清理用的账号（`IM_MYSQL_AUDIT_DSN`）要分开，有相同的就报错，不改权限。im-server、im-worker 启动时发现账号还能改删操作日志，会写一条 `WARN` 服务日志（`event` 为 `audit_log_writable`）。
 - 每天 04:30 校验一次全链（运行记录 `audit_verify`，见 [monitor.md](monitor.md#定时任务)），并把当时最新一条的 `id` 和 `hash` 写入服务日志（JSON，`event` 为 `audit_anchor`）和 `/data/audit/anchors.log`（随每日备份带走；是否还要另存到别处见待确认 1）。
 - 校验从保留期清理后的第一条开始，逐条检查：
   - 内容与 `hash` 相符，否则 `hash_mismatch`（内容被改）；
