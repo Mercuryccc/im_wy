@@ -192,6 +192,8 @@ function onCreated(res: AdminUserCreateResponse): void {
     </UserDrawer>
     <UserActions
       ref="actions"
+      :store="depts"
+      :dept-id="deptId"
       :blocked="blocked"
       @changed="onActed"
       @passwords="(title, rows) => passwords?.show(title, rows)"

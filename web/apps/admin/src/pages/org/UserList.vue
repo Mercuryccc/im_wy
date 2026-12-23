@@ -98,6 +98,12 @@ defineExpose({ load, filters, rows })
   >
     <template #toolbar>
       <span class="picked">已选 <b>{{ picked.length }}</b> 人</span>
+      <el-button @click="emit('action', 'move', picked)">
+        <MenuIcon
+          name="swap"
+          :size="16"
+        />调整部门
+      </el-button>
       <el-button @click="emit('export', picked)">
         <MenuIcon
           name="download"
