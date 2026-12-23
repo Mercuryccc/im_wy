@@ -20,10 +20,11 @@ import (
 // 写入链路：业务事务里写一条 outbox（只带 ID）→ RabbitMQ 的 search.index 队列 → im-worker 每满 200 条或每隔 1 秒，
 // 从 MySQL 读这些对象现在的样子，整份写进索引。所以任务重复、乱序都无害：文档带版本，旧的盖不掉新的。
 
-const queueIndex = "search.index"
+// QueueIndex 是建索引队列的短名。
+const QueueIndex = "search.index"
 
 // KindMessage 是建消息索引的任务：消息写入或撤回之后。
-var KindMessage = task.Kind{Name: "search.index_message", Queue: queueIndex, Summary: func(p []byte) string {
+var KindMessage = task.Kind{Name: "search.index_message", Queue: QueueIndex, Summary: func(p []byte) string {
 	var j messageJob
 	_ = json.Unmarshal(p, &j)
 	return fmt.Sprintf("消息 %d:%d", j.Conv, j.Seq)
@@ -55,6 +56,9 @@ type Indexer struct {
 	people Directory
 	audit  auth.Auditor // 操作日志；操作日志模块接入前写进服务日志
 	log    *slog.Logger
+
+	// Backlog 返回建索引队列里还没做的任务数，对账前等它做完；nil 表示不等。
+	Backlog func(ctx context.Context) (int64, error)
 }
 
 // NewIndexer 返回 Indexer。dir 为 nil 时不建人员索引。
@@ -67,7 +71,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 
 // RegisterTasks 登记搜索索引队列和定时任务。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
-	reg.HandleBatch(task.QueueConfig{Name: queueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile)
+	reg.HandleBatch(task.QueueConfig{Name: QueueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile)
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
 }

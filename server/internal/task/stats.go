@@ -13,6 +13,20 @@ import (
 	"im/server/internal/protocol"
 )
 
+// Backlog 返回某个队列还有多少任务没做：没投递的（outbox 不分队列，全算上）、等待的和等着重试的，不含正在处理的。
+func Backlog(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, queue string) (int64, error) {
+	// 先数 outbox 再看队列：中间投递过去的最多多算，不会漏
+	n, err := db.New(sqlDB).CountOutbox(ctx)
+	if err != nil {
+		return 0, err
+	}
+	stats, err := QueueStats(ctx, conn, sqlDB, topo, []QueueConfig{{Name: queue}})
+	if err != nil {
+		return 0, err
+	}
+	return n + stats[0].Ready + stats[0].Retrying, nil
+}
+
 // QueueStats 返回登记的各队列的积压和死信数（docs/api/http/monitor.md 运行概览的 queues），按登记顺序。
 //
 //   - ready、consumers：工作队列里等待的任务数和消费者数；

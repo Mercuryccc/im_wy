@@ -231,3 +231,4 @@
 | 即时通讯 · 服务端搜索（每日对账） | http/search.md、http/monitor.md、README.md | 定时任务 `search_reconcile` 有了真实实现。monitor.md 写明 `stats` 多一个 `items`（逐索引结果）、撤回标记和正文没跟上的也补写、只比 10 分钟以前的内容、超过 1% 时不补写。接口、字段和协议结构都没有改 |
 | 即时通讯 · 服务端搜索（人员索引） | http/search.md、README.md | search.md「实现说明」补人员索引的内容和更新方式；后台的 `GET /api/v1/admin/user-search` 还是接口桩，由「管理后台与审计」接上。接口、字段和协议结构都没有改 |
 | 即时通讯 · 服务端搜索（扩展词典） | http/search.md、README.md | im-server 新增环境变量 `IM_DICT_ADDR`，在容器内网给 IK 插件提供扩展词典；search.md「实现说明」补这一条。客户端用的接口、字段和协议结构都没有改 |
+| 即时通讯 · 服务端搜索（对账的下限） | http/monitor.md、http/search.md、README.md | 对账时差异不超过 100 条的总是照常补，超过 100 条并且超过 1% 才标 `reindex`；开始前先等建索引队列做完，等 20 分钟还没做完时这次不对账、记为 `partial`。search.md 写明扩展词典怎么打开、不打开时的差别。接口、字段和协议结构都没有改 |

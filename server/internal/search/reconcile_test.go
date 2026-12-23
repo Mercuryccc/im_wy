@@ -34,7 +34,7 @@ func item(t *testing.T, res task.Result, index string) protocol.MonitorReconcile
 	return items[i]
 }
 
-// 验收：每日按月对账，缺的补写、多的删除、撤回标记没跟上的改过来；差超过 1% 时只提示重建。
+// 验收：每日按月对账，缺的补写、多的删除、撤回标记没跟上的改过来；差超过 100 条并且超过 1% 时只提示重建。
 func TestReconcile(t *testing.T) {
 	e := newEnv(t)
 	conv := e.group(t, 1)
@@ -78,6 +78,54 @@ func TestReconcile(t *testing.T) {
 	res = e.runReconcile(t)
 	if it := item(t, res, index); it.Action != protocol.MonitorReconcileOK || it.ESCount != n || res.Stats["repaired"] != int64(0) {
 		t.Errorf("修好以后 = %+v，%+v", it, res)
+	}
+}
+
+// 只有几条消息的月份全缺了也直接补，不用重建；这时连索引都还没有。
+func TestReconcileSmallMonth(t *testing.T) {
+	e := newEnv(t)
+	conv := e.group(t, 1)
+	for i := 1; i <= 3; i++ {
+		m := e.send(t, conv, 1, protocol.MsgKindText, "评审"+strconv.Itoa(i))
+		e.exec(t, "UPDATE messages SET created_at = '2026-10-05 03:00:00' WHERE id = ?", m.ID[:])
+	}
+	e.tasks(t)
+	index := e.x.indexName(messages, "2026.10", 0)
+	res := e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileRepaired || it.Missing != 3 || res.Stats["repaired"] != int64(3) {
+		t.Errorf("对账 = %+v，%+v", it, res)
+	}
+	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileOK || it.ESCount != 3 {
+		t.Errorf("补好以后 = %+v", it)
+	}
+}
+
+func TestNeedsReindex(t *testing.T) {
+	for _, c := range []struct {
+		gap, total int64
+		want       bool
+	}{{1, 30, false}, {100, 100, false}, {101, 101, true}, {101, 10_100, false}, {102, 10_100, true}, {5000, 1_000_000, false}} {
+		if got := needsReindex(c.gap, c.total); got != c.want {
+			t.Errorf("needsReindex(%d, %d) = %v", c.gap, c.total, got)
+		}
+	}
+}
+
+func TestDrained(t *testing.T) {
+	ctx := context.Background()
+	if ok, err := (&Indexer{}).drained(ctx, 0); !ok || err != nil {
+		t.Errorf("没有队列时 = %v，%v", ok, err)
+	}
+	left, calls := int64(3), 0
+	s := &Indexer{Backlog: func(context.Context) (int64, error) { calls++; left--; return left, nil }}
+	if ok, err := s.drained(ctx, time.Millisecond); !ok || err != nil || calls != 3 {
+		t.Errorf("等到做完 = %v，%v，看了 %d 次", ok, err, calls)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	s.Backlog = func(context.Context) (int64, error) { return 1, nil }
+	if ok, err := s.drained(stopped, time.Hour); ok || err == nil {
+		t.Errorf("停止时 = %v，%v", ok, err)
 	}
 }
 

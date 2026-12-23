@@ -103,7 +103,7 @@ func (e *env) recall(t *testing.T, m im.Message) {
 // tasks 取走 outbox 里的建索引任务。
 func (e *env) tasks(t *testing.T) []*task.Task {
 	t.Helper()
-	rows, err := e.conn.Query("SELECT kind, payload FROM outbox WHERE queue = ? ORDER BY id", queueIndex)
+	rows, err := e.conn.Query("SELECT kind, payload FROM outbox WHERE queue = ? ORDER BY id", QueueIndex)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -325,6 +325,8 @@ Authorization: Bearer at_…
 - 全量重建（`imctl search reindex`，改了映射或分词后也要执行）：im-worker 从 MySQL 和已抽取的正文建一套新索引，期间新写入同时进新旧两边、查询仍用旧索引；写完后用常用词预热，再一次切换别名、删掉旧索引。中途被打断时重新来过，不影响旧索引。
 - 人员索引（`im-user`）：姓名、全拼、首字母、工号、部门名。im-worker 每 30 秒看一次组织数据的变更序号，变了就整份重写，每天另外重写一遍。查询函数已有，`GET /api/v1/admin/user-search` 由「管理后台与审计」接上。
 - 扩展词典：im-server 设了 `IM_DICT_ADDR` 时在这个地址提供 `/ik/words.txt`（部门名称和人员姓名，一行一个），IK 插件每分钟看一次，组织数据改了以后一两分钟内生效。里面有全部人员的姓名，只能监听在容器内网。新词只影响之后写入的文档和之后的查询，以前的文档靠 ngram 子字段仍搜得到。
-- 每日对账（`search_reconcile`，04:00）见 [monitor.md](monitor.md)：先按天比较数量，数量不同的那几天才逐条比，缺的、旧的补写，多的删除。
+  - 打开：im-server 设 `IM_DICT_ADDR=:8081`（端口不映射到宿主机），构建 Elasticsearch 镜像时带 `--build-arg IK_DICT_URL=http://im-server:8081/ik/words.txt`（主机名用 im-server 的容器名），重建并重启 Elasticsearch 容器一次；以后词典变了不用重启。想让以前的文档也按新词切分，再执行一次 `imctl search reindex`。
+  - 不打开：只用 IK 自带的词典。人名、部门名照样搜得到（靠 ngram 子字段），但会被切成单字和两个字的组合去匹配：不相邻的同样几个字也会命中，结果偏多；按相关度排序时，整个名字的命中不一定排在前面。
+- 每日对账（`search_reconcile`，04:00）见 [monitor.md](monitor.md)：先按天比较数量，数量不同的那几天才逐条比，开始前等建索引队列做完，缺的、旧的补写，多的删除。
 - 公告和文件库文件由「公告与文件库 · 公告、文件库与 Office 预览」接入：在 `mapping.go` 加一类索引（公告），或往 `im-file` 写 `scope` 为 `space` 的文档；写入、重建、对账、查询和高亮都按“一类索引”通用，权限条件和回 MySQL 复核要各自写。
 - 查询的关键词不写进服务日志。
