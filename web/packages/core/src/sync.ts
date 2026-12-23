@@ -196,6 +196,9 @@ export class SyncEngine {
   private readonly filling = new Set<number>()
   /** 缺口期间提前到达的消息。 */
   private readonly early = new Map<number, StoredMessage[]>()
+  /** 收到过 card_updated 的卡片（消息 ID → 第几次推送）：晚到的查询结果不能盖掉它。 */
+  private readonly cardPushes = new Map<string, number>()
+  private cardTick = 0
   /** 未读数已由服务端算到的序号（会话 → 会话对象取到时的 max_seq）：只有更新的消息才在本地加未读。 */
   private readonly countedTo = new Map<number, number>()
   /** 在 countedTo 之后由本地加进未读的序号：晚到的会话对象不含它们时要补回去。 */
@@ -300,6 +303,7 @@ export class SyncEngine {
     for (const timer of this.markTimers.values()) clearTimeout(timer)
     this.outbox.length = 0
     this.early.clear()
+    this.cardPushes.clear()
     this.countedTo.clear()
     this.countedHere.clear()
     this.pendingMarks.clear()
@@ -742,6 +746,15 @@ export class SyncEngine {
         this.events.emit('retention', { messages_before: messagesBefore, files_before: d.files_before as string | null })
         return
       }
+      case 'card_updated': {
+        const [convId, msgId] = [d.conv_id as number, d.msg_id as string]
+        this.cardPushes.set(msgId, ++this.cardTick)
+        // 还在等补拉的那条也换成新的
+        const early = this.early.get(convId)
+        early?.forEach((m, i) => m.id === msgId && (early[i] = { ...m, content: d.content }))
+        void this.putCard(convId, msgId, d.content)
+        return
+      }
       case 'org_changed':
         this.events.emit('orgChanged', undefined)
         return
@@ -1082,6 +1095,30 @@ export class SyncEngine {
       await this.store.putMessage({ ...orig, content: undefined, recalled: res.recalled })
       this.events.emit('messages', convId)
     }
+  }
+
+  // ---- 卡片更新（open.md「event.push · card_updated」）----
+
+  /** 整体换掉卡片内容：位置、未读都不变，不提醒；本地没有、已撤回的不理。 */
+  private putCard(convId: number, msgId: string, content: unknown): Promise<void> {
+    return this.exclusive(async () => {
+      const msg = await this.store.getMessage(convId, msgId)
+      if (msg?.kind !== 'card' || msg.recalled || !content || JSON.stringify(msg.content) === JSON.stringify(content)) return
+      await this.store.putMessage({ ...msg, content })
+      this.events.emit('messages', convId)
+      const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
+      if (last?.id !== msgId) return
+      await this.store.putConversation({ id: convId, last_msg: { ...last, content } })
+      this.events.emit('conversations', undefined)
+    })
+  }
+
+  /** 推送可能丢：屏幕上的卡片重新取一次，换成最新内容。取的同时又推来更新的，以推送为准。 */
+  async refreshCards(convId: number, fetch: () => Promise<StoredMessage[]>): Promise<void> {
+    const [gen, since] = [this.gen, this.cardTick]
+    const list = await fetch()
+    if (gen !== this.gen) return
+    for (const m of list) if ((this.cardPushes.get(m.id) ?? 0) <= since) await this.putCard(convId, m.id, m.content)
   }
 
   // ---- 置顶/免打扰（设置本身经 REST PATCH，由 im-web-main 调；这里提供本地应用） ----
