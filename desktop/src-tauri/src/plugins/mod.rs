@@ -10,10 +10,12 @@
 //! 地址表缓存、保留期清理和本地搜索）是「本地加密库、登录态与本地搜索」的正式实现。
 //! tray（托盘常驻和托盘菜单）、popup（托盘菜单、右下角提醒的小窗口）、notify（右下角提醒、任务栏闪烁和
 //! 未读角标）、autostart（开机自启）是「托盘常驻、通知与开机自启」的正式实现。
+//! external（用系统默认浏览器打开网址）是「工作台 · 工作台页」的正式实现。
 
 pub mod autostart;
 pub mod capture;
 pub mod download;
+pub mod external;
 pub mod files;
 pub mod hotkey;
 pub mod journal;

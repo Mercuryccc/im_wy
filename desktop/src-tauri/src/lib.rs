@@ -7,6 +7,7 @@
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
 //! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），右下角提醒、任务栏闪烁和未读角标（notify），
 //! 开机自启（autostart）。
+//! 「工作台 · 工作台页」：用系统默认浏览器打开接入系统（external）。
 
 pub mod plugins;
 
@@ -101,6 +102,7 @@ pub fn run() {
             plugins::download::save_dialog,
             plugins::download::pick_folder,
             plugins::download::reveal_path,
+            plugins::external::open_external,
         ])
         .run(tauri::generate_context!())
         .expect("桌面端启动失败");
