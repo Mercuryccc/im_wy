@@ -23,6 +23,9 @@ const (
 // 频率限制（docs/api/http/admin.md「频率限制」），按用户计数。
 var limitAdmin = ratelimit.PerMinute("admin", 120)
 
+// 另外还要单独计数的接口。
+var limitRoutes = map[string]ratelimit.Rule{"POST /users/export": ratelimit.PerMinute("admin_export", 5)}
+
 // Handler 是 /api/v1/admin 的 HTTP 层：查权限、绑定参数和响应，业务在 Service。
 type Handler struct {
 	svc          *Service
@@ -66,6 +69,7 @@ func (h *Handler) routes() []route {
 		{"POST", "/users/:user_id/reset-password", anyAdmin, h.resetPassword},
 		{"POST", "/users/:user_id/unlock", sysOnly, h.unlockUser},
 		{"POST", "/users/batch", anyAdmin, h.batchUsers},
+		{"POST", "/users/export", anyAdmin, h.exportUsers},
 		{"GET", "/locked-users", sysOnly, h.lockedUsers},
 		{"GET", "/user-search", anyAdmin, h.searchUsers},
 		{"GET", "/roles", sysOnly, h.listRoles},
@@ -76,6 +80,7 @@ func (h *Handler) routes() []route {
 		{"DELETE", "/depts/:dept_id", sysOnly, h.deleteDept},
 		{"POST", "/depts/sort", sysOnly, h.sortDepts},
 		{"PUT", "/depts/:dept_id/admins", sysOnly, h.setDeptAdmins},
+		{"GET", "/import/template", sysOnly, h.importTemplate},
 		{"GET", "/registrations", anyAdmin, h.listRegs},
 		{"POST", "/registrations/:reg_id/approve", anyAdmin, h.approveReg},
 		{"POST", "/registrations/:reg_id/reject", anyAdmin, h.rejectReg},
@@ -102,6 +107,10 @@ func (h *Handler) Register(r *gin.Engine) {
 	byUser := func(c *gin.Context) string { id, _ := h.who(c); return strconv.FormatInt(id, 10) }
 	g := r.Group(prefix, h.requireLogin, h.rl.By(limitAdmin, byUser))
 	for _, rt := range h.routes() {
+		if rule, ok := limitRoutes[rt.method+" "+rt.path]; ok {
+			g.Handle(rt.method, rt.path, h.rl.By(rule, byUser), h.handle(rt))
+			continue
+		}
 		g.Handle(rt.method, rt.path, h.handle(rt))
 	}
 }
@@ -129,6 +138,10 @@ func (h *Handler) handle(rt route) gin.HandlerFunc {
 		case body == nil:
 			c.Status(status)
 		default:
+			if w, ok := body.(*workbook); ok {
+				w.write(c, status)
+				return
+			}
 			c.JSON(status, body)
 		}
 	}
