@@ -75,7 +75,9 @@ func (p *person) disabled() bool { return p.Status != "active" }
 
 // label 是操作日志里的中文说明。
 func (p *person) label() string  { return userLabel(p.DisplayName, p.Username) }
-func (p *person) target() string { return "user:" + strconv.FormatInt(p.ID, 10) }
+func (p *person) target() string { return userTarget(p.ID) }
+
+func userTarget(id int64) string { return "user:" + strconv.FormatInt(id, 10) }
 
 func userLabel(name, username string) string { return name + "（" + username + "）" }
 
@@ -124,6 +126,8 @@ func timePtr(t sql.NullTime) *time.Time {
 }
 
 // ---- 部门管理员的条件（docs/api/http/admin.md「角色与管理范围」）----
+
+func (a *Actor) inScope(deptID int64) bool { return a.sysadmin || a.managed[deptID] }
 
 // sees 是能不能查看此人：至少有一个所属部门在管理范围内，含已禁用的账号。
 func (a *Actor) sees(p *person) bool {

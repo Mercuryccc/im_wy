@@ -44,11 +44,15 @@ type env struct {
 	h      *Handler
 	r      http.Handler
 	now    time.Time
+	auth   *auth.Service
 	audits []auth.AuditEntry
+	orgN   int // 收到几次 org_changed
 	kv     map[string]bool
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
+
+func (e *env) OrgChanged(context.Context) { e.orgN++ }
 
 func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
 	first := !e.kv[key]
@@ -58,6 +62,7 @@ func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, er
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	t.Parallel()
 	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]bool{}}
 	for i, d := range []struct {
 		id, parent int64
@@ -78,7 +83,7 @@ func newEnv(t *testing.T) *env {
 		e.exec(t, `INSERT INTO users (id, username, employee_no, display_name, password_hash, phone, status, source, last_login_at, created_at, updated_at)
 			VALUES (?, ?, ?, ?, 'x', ?, ?, 'manual', ?, ?, ?)`, u.id, no, no, u.name, fmt.Sprintf("137000000%02d", u.id), u.status, t0, t0, t0)
 		for i, d := range u.depts {
-			e.exec(t, "INSERT INTO user_departments (user_id, dept_id, is_primary) VALUES (?, ?, ?)", u.id, d, i == 0)
+			e.exec(t, "INSERT INTO user_departments (user_id, dept_id, title, is_primary, sort) VALUES (?, ?, '职员', ?, 1)", u.id, d, i == 0)
 		}
 	}
 	e.exec(t, `INSERT INTO user_roles (user_id, role, dept_id, created_at)
@@ -86,7 +91,9 @@ func newEnv(t *testing.T) *env {
 	e.exec(t, "INSERT INTO org_state (id, seq, full_seq) VALUES (1, 1, 1)")
 	params := settings.New(e.conn)
 	e.org = org.New(org.Config{Store: org.NewMySQLStore(e.conn), Settings: params})
-	e.svc = New(Config{DB: e.conn, Org: e.org, Settings: params, KV: e, Auditor: e, Now: func() time.Time { return e.now }})
+	now := func() time.Time { return e.now }
+	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
+	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Accounts: e.auth, Settings: params, KV: e, Auditor: e, Now: now})
 	gin.SetMode(gin.TestMode)
 	e.h = NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)

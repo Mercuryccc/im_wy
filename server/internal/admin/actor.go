@@ -66,6 +66,11 @@ func (s *Service) authorize(ctx context.Context, a *Actor, n need) error {
 	if err := a.load(ctx, s.q, snap); err != nil {
 		return err
 	}
+	return a.allowed(n)
+}
+
+// allowed 检查 a 的角色能不能调用要求为 n 的接口。
+func (a *Actor) allowed(n need) error {
 	switch {
 	case !a.admin():
 		return forbidden("只有系统管理员和部门管理员能使用管理后台")

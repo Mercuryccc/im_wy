@@ -235,7 +235,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		caH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
-		adminH := admin.NewHandler(admin.New(admin.Config{DB: db, Org: orgSvc, Settings: params, KV: kvc}), authH.RequireLogin(false),
+		adminH := admin.NewHandler(admin.New(admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Accounts: authSvc, Settings: params, KV: kvc}), authH.RequireLogin(false),
 			func(c *gin.Context) (int64, string) {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID

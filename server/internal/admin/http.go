@@ -58,6 +58,7 @@ type route struct {
 func (h *Handler) routes() []route {
 	return []route{
 		{"GET", "/users", anyAdmin, h.listUsers},
+		{"POST", "/users", anyAdmin, h.createUser},
 		{"GET", "/users/:user_id", anyAdmin, h.getUser},
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
 		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
