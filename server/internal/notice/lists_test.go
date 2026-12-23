@@ -73,3 +73,32 @@ func TestNoticeList(t *testing.T) {
 		wantCode(t, e.call(t, wang, "GET", "?"+q, nil, 400, nil), protocol.CodeInvalidRequest, field)
 	}
 }
+
+func TestPublishedList(t *testing.T) {
+	e := newEnv(t)
+	first := e.ann(t, "published", true, wang, qian, zhang)
+	e.now = t0.Add(time.Minute)
+	second := e.ann(t, "published", false, wang)
+	e.now = t0.Add(2 * time.Minute)
+	e.ann(t, "publishing", false, wang)
+	e.exec(t, "UPDATE announcement_recipients SET read_at = ? WHERE ann_id = ? AND user_id <> ?", t0, first, zhang)
+	e.exec(t, "UPDATE announcement_recipients SET acked_at = ? WHERE ann_id = ? AND user_id = ?", t0, first, wang)
+	e.exec(t, "UPDATE announcements SET recalled_at = ? WHERE id = ?", t0, first)
+	var all, one, two, none protocol.NoticePublishedResponse
+	e.call(t, li, "GET", "/published", nil, 200, &all)
+	if len(all.Items) != 2 || all.Items[0].ID != second || all.Items[0].ReadCount != 0 || all.Items[0].RecalledAt != nil || all.NextCursor != "" {
+		t.Fatalf("我发布的 = %+v", all)
+	}
+	if it := all.Items[1]; it.ID != first || it.RecipientCount != 3 || it.ReadCount != 2 || it.AckedCount != 1 || it.RecalledAt == nil || it.PublishDept.ID != 3 {
+		t.Errorf("已撤回的 = %+v", it)
+	}
+	e.call(t, li, "GET", "/published?limit=1", nil, 200, &one)
+	e.call(t, li, "GET", "/published?limit=1&cursor="+one.NextCursor, nil, 200, &two)
+	if len(one.Items) != 1 || len(two.Items) != 1 || two.Items[0].ID != first || two.NextCursor != "" {
+		t.Errorf("翻页 = %+v %+v", one, two)
+	}
+	if e.call(t, admin, "GET", "/published", nil, 200, &none); len(none.Items) != 0 || none.Items == nil { // 别人发布的看不到
+		t.Errorf("管理员 = %+v", none)
+	}
+	wantCode(t, e.call(t, wang, "GET", "/published", nil, 403, nil), protocol.CodeForbidden, "")
+}

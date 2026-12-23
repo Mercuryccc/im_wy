@@ -43,9 +43,10 @@ type Limiter interface {
 	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
 }
 
-// Pusher 推给用户的全部在线终端，由网关实现。
+// Pusher 推给用户的全部在线终端、本人的其他终端，由网关实现。
 type Pusher interface {
 	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
+	PushOthers(userID int64, deviceID, t string, d any)
 }
 
 // Config 是 Service 的依赖；DB、Org、Files、Spaces 必填。KV 不填时操作日志不合并，Limiter 不填时不限频，Pusher 不填时不推送，

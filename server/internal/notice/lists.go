@@ -99,3 +99,45 @@ func (s *Service) List(ctx context.Context, userID int64, req protocol.NoticeLis
 	}
 	return resp, nil
 }
+
+// Published 是本人发布的公告（notices.md「GET /api/v1/notices/published」），含已撤回的。
+func (s *Service) Published(ctx context.Context, userID int64, req protocol.NoticePublishedQuery) (*protocol.NoticePublishedResponse, error) {
+	p, err := s.publisher(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	n, before, err := page(req.Limit, req.Cursor)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.PublishedNotices(ctx, db.PublishedNoticesParams{PublisherID: userID, BeforeID: before, Limit: int32(n + 1)})
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.NoticePublishedResponse{Items: []protocol.NoticePublishedItem{}}
+	if len(rows) > n {
+		rows = rows[:n]
+		resp.NextCursor = encodeCursor(rows[n-1].ID)
+	}
+	if len(rows) == 0 {
+		return resp, nil
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	counts, err := s.q.NoticeReadCounts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]db.NoticeReadCountsRow, len(counts))
+	for _, c := range counts {
+		byID[c.AnnID] = c
+	}
+	for _, r := range rows {
+		resp.Items = append(resp.Items, protocol.NoticePublishedItem{ID: r.ID, Title: r.Title, Important: r.Important, ScopeKind: r.ScopeKind,
+			PublishDept: deptRef(p.snap, r.PublishDeptID), PublishedAt: r.PublishedAt.UTC(), RecalledAt: timePtr(r.RecalledAt),
+			RecipientCount: int(r.RecipientCount), ReadCount: int(byID[r.ID].ReadCount), AckedCount: int(byID[r.ID].AckedCount)})
+	}
+	return resp, nil
+}

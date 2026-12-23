@@ -347,6 +347,27 @@ func (q *Queries) LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams
 	return i, err
 }
 
+const lockNoticeRecipient = `-- name: LockNoticeRecipient :one
+SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_id = ? FOR UPDATE
+`
+
+type LockNoticeRecipientParams struct {
+	AnnID  int64
+	UserID int64
+}
+
+type LockNoticeRecipientRow struct {
+	ReadAt  sql.NullTime
+	AckedAt sql.NullTime
+}
+
+func (q *Queries) LockNoticeRecipient(ctx context.Context, arg LockNoticeRecipientParams) (LockNoticeRecipientRow, error) {
+	row := q.db.QueryRowContext(ctx, lockNoticeRecipient, arg.AnnID, arg.UserID)
+	var i LockNoticeRecipientRow
+	err := row.Scan(&i.ReadAt, &i.AckedAt)
+	return i, err
+}
+
 const markNoticePublished = `-- name: MarkNoticePublished :exec
 UPDATE announcements SET status = 'published', recipient_count = ? WHERE id = ?
 `
@@ -358,6 +379,29 @@ type MarkNoticePublishedParams struct {
 
 func (q *Queries) MarkNoticePublished(ctx context.Context, arg MarkNoticePublishedParams) error {
 	_, err := q.db.ExecContext(ctx, markNoticePublished, arg.RecipientCount, arg.ID)
+	return err
+}
+
+const markNoticeRead = `-- name: MarkNoticeRead :exec
+UPDATE announcement_recipients SET read_at = ?, acked_at = ?, need_ack = ? WHERE ann_id = ? AND user_id = ?
+`
+
+type MarkNoticeReadParams struct {
+	ReadAt  sql.NullTime
+	AckedAt sql.NullTime
+	NeedAck bool
+	AnnID   int64
+	UserID  int64
+}
+
+func (q *Queries) MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) error {
+	_, err := q.db.ExecContext(ctx, markNoticeRead,
+		arg.ReadAt,
+		arg.AckedAt,
+		arg.NeedAck,
+		arg.AnnID,
+		arg.UserID,
+	)
 	return err
 }
 
@@ -580,6 +624,51 @@ func (q *Queries) NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRo
 	return items, nil
 }
 
+const noticeReadCounts = `-- name: NoticeReadCounts :many
+SELECT ann_id, COUNT(read_at) AS read_count, COUNT(acked_at) AS acked_count
+FROM announcement_recipients WHERE ann_id IN (/*SLICE:ids*/?) GROUP BY ann_id
+`
+
+type NoticeReadCountsRow struct {
+	AnnID      int64
+	ReadCount  int64
+	AckedCount int64
+}
+
+// 这些公告的已读、“已阅”人数。
+func (q *Queries) NoticeReadCounts(ctx context.Context, ids []int64) ([]NoticeReadCountsRow, error) {
+	query := noticeReadCounts
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticeReadCountsRow
+	for rows.Next() {
+		var i NoticeReadCountsRow
+		if err := rows.Scan(&i.AnnID, &i.ReadCount, &i.AckedCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeRecipient = `-- name: NoticeRecipient :one
 SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_id = ?
 `
@@ -675,6 +764,62 @@ func (q *Queries) NoticeSummaries(ctx context.Context, arg NoticeSummariesParams
 	return items, nil
 }
 
+const publishedNotices = `-- name: PublishedNotices :many
+SELECT id, title, important, scope_kind, publish_dept_id, published_at, recalled_at, recipient_count
+FROM announcements
+WHERE publisher_id = ? AND id < ? AND status = 'published'
+ORDER BY id DESC LIMIT ?
+`
+
+type PublishedNoticesParams struct {
+	PublisherID int64
+	BeforeID    int64
+	Limit       int32
+}
+
+type PublishedNoticesRow struct {
+	ID             int64
+	Title          string
+	Important      bool
+	ScopeKind      string
+	PublishDeptID  int64
+	PublishedAt    time.Time
+	RecalledAt     sql.NullTime
+	RecipientCount int32
+}
+
+func (q *Queries) PublishedNotices(ctx context.Context, arg PublishedNoticesParams) ([]PublishedNoticesRow, error) {
+	rows, err := q.db.QueryContext(ctx, publishedNotices, arg.PublisherID, arg.BeforeID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PublishedNoticesRow
+	for rows.Next() {
+		var i PublishedNoticesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Important,
+			&i.ScopeKind,
+			&i.PublishDeptID,
+			&i.PublishedAt,
+			&i.RecalledAt,
+			&i.RecipientCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseNoticeFiles = `-- name: ReleaseNoticeFiles :exec
 UPDATE files SET bound_at = NULL WHERE id IN (/*SLICE:ids*/?) AND purpose = 'notice' AND ann_id IS NULL
 `
@@ -707,6 +852,23 @@ type SetNoticeAttachmentsParams struct {
 func (q *Queries) SetNoticeAttachments(ctx context.Context, arg SetNoticeAttachmentsParams) error {
 	_, err := q.db.ExecContext(ctx, setNoticeAttachments, arg.Attachments, arg.ID)
 	return err
+}
+
+const shareNotice = `-- name: ShareNotice :one
+SELECT important, recalled_at FROM announcements WHERE id = ? AND status = 'published' FOR SHARE
+`
+
+type ShareNoticeRow struct {
+	Important  bool
+	RecalledAt sql.NullTime
+}
+
+// 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
+func (q *Queries) ShareNotice(ctx context.Context, id int64) (ShareNoticeRow, error) {
+	row := q.db.QueryRowContext(ctx, shareNotice, id)
+	var i ShareNoticeRow
+	err := row.Scan(&i.Important, &i.RecalledAt)
+	return i, err
 }
 
 const updateNoticeDraft = `-- name: UpdateNoticeDraft :exec

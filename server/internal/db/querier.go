@@ -172,6 +172,7 @@ type Querier interface {
 	// 新建草稿时锁住起草人，两台电脑同时存时不会超过份数上限。
 	LockNoticeAuthor(ctx context.Context, id int64) error
 	LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams) (AnnouncementDraft, error)
+	LockNoticeRecipient(ctx context.Context, arg LockNoticeRecipientParams) (LockNoticeRecipientRow, error)
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
@@ -196,6 +197,7 @@ type Querier interface {
 	// 记下本人的文件被用掉的时间（表情加进收藏、换上头像），免得按“上传后 7 天没用掉”删除。
 	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
 	MarkNoticePublished(ctx context.Context, arg MarkNoticePublishedParams) error
+	MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) error
 	// 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
 	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
@@ -242,6 +244,8 @@ type Querier interface {
 	NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error)
 	// 这些公告附件的名称、大小和来源。
 	NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRow, error)
+	// 这些公告的已读、“已阅”人数。
+	NoticeReadCounts(ctx context.Context, ids []int64) ([]NoticeReadCountsRow, error)
 	NoticeRecipient(ctx context.Context, arg NoticeRecipientParams) (NoticeRecipientRow, error)
 	// 这些公告的摘要和本人的阅读状态。
 	NoticeSummaries(ctx context.Context, arg NoticeSummariesParams) ([]NoticeSummariesRow, error)
@@ -251,6 +255,7 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
+	PublishedNotices(ctx context.Context, arg PublishedNoticesParams) ([]PublishedNoticesRow, error)
 	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt64) error
@@ -312,6 +317,8 @@ type Querier interface {
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
+	// 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
+	ShareNotice(ctx context.Context, id int64) (ShareNoticeRow, error)
 	// 共享给本人的文件夹，按共享时间倒序。
 	SharedWithMe(ctx context.Context, userID int64) ([]SharedWithMeRow, error)
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。

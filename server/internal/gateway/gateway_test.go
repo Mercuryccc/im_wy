@@ -306,6 +306,23 @@ func TestPushToUsersExceptSender(t *testing.T) {
 	}
 }
 
+func TestPushOthers(t *testing.T) {
+	s, url := newTestServer(t, Config{})
+	a1, _ := login(t, url, "u1", "a1")
+	a2, _ := login(t, url, "u1", "a2")
+	b, _ := login(t, url, "u2", "b1")
+	s.PushOthers(1, "a1", "test.pushed", 7)
+	if f, data, _ := a2.read(5 * time.Second); f.T != "test.pushed" || string(f.D) != "7" {
+		t.Errorf("got %s", data)
+	}
+	for _, c := range []*wsClient{a1, b} {
+		c.write(`{"t":"ping"}`)
+		if f, data, _ := c.read(5 * time.Second); f.T != protocol.FramePong {
+			t.Errorf("got %s before pong", data)
+		}
+	}
+}
+
 func TestOrderedFramesKeepOrder(t *testing.T) {
 	_, url := newTestServer(t, Config{})
 	c, _ := login(t, url, "u1", "d1")

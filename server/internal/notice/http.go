@@ -46,7 +46,10 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/scope-count", h.do(h.scopeCount))
 	g.GET("", h.do(h.list))
 	g.POST("", h.do(h.publish))
+	g.GET("/published", h.do(h.published))
 	g.GET("/:notice_id", h.do(h.notice))
+	g.POST("/:notice_id/read", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, false) }))
+	g.POST("/:notice_id/ack", h.do(func(c *gin.Context, a Actor) (int, any, error) { return h.read(c, a, true) }))
 	g.GET("/drafts", h.do(h.drafts))
 	g.POST("/drafts", h.do(h.createDraft))
 	g.GET("/drafts/:draft_id", h.do(h.draft))
@@ -176,5 +179,19 @@ func (h *Handler) list(c *gin.Context, a Actor) (int, any, error) {
 		return 0, nil, err
 	}
 	resp, err := h.svc.List(c.Request.Context(), a.UserID, q)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) published(c *gin.Context, a Actor) (int, any, error) {
+	var q protocol.NoticePublishedQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Published(c.Request.Context(), a.UserID, q)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) read(c *gin.Context, a Actor, ack bool) (int, any, error) {
+	resp, err := h.svc.Read(c.Request.Context(), a, pathID(c, "notice_id"), ack)
 	return http.StatusOK, resp, err
 }
