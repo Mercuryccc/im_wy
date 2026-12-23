@@ -7,6 +7,9 @@ const h = vi.hoisted(() => ({
   desktop: false,
   toast: vi.fn(),
   loadApps: vi.fn(),
+  openAi: vi.fn(),
+  goNotices: vi.fn(),
+  goFiles: vi.fn(),
 }))
 
 vi.mock('../../client', () => ({ im: { workbench: { loginCode: h.loginCode } } }))
@@ -14,17 +17,19 @@ vi.mock('../../desktop/bridge', () => ({ isDesktop: () => h.desktop, invoke: h.i
 vi.mock('../../im/notify', () => ({ toast: h.toast }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
-  return { meId: ref(9) }
+  return { meId: ref(9), hasAiEntry: ref(false), openAiEntry: h.openAi }
 })
+vi.mock('../../notices/route', () => ({ go: h.goNotices }))
+vi.mock('../../files/state', () => ({ go: h.goFiles }))
 vi.mock('../state', async () => {
   const { shallowRef } = await import('vue')
   return { apps: shallowRef(), loadApps: h.loadApps }
 })
 
 type Ref<T> = { value: T }
-const session = (await import('../../im/session')) as unknown as { meId: Ref<number> }
+const session = (await import('../../im/session')) as unknown as { meId: Ref<number>; hasAiEntry: Ref<boolean> }
 const state = (await import('../state')) as unknown as { apps: Ref<unknown> }
-const { openSystem, opening } = await import('../open')
+const { openBuiltin, openSystem, opening } = await import('../open')
 
 const HOME = 'https://sso-test.example/'
 const OPEN = 'https://im.example/sso/workbench?code=wl_secret&app_id=5'
@@ -188,4 +193,16 @@ it('登录码不进日志、提示和界面状态', async () => {
   await openSystem(app)
   for (const log of logs) expect(log).not.toHaveBeenCalled()
   expect(JSON.stringify([toasts(), state.apps.value, [...opening]])).not.toContain('wl_secret')
+})
+
+it('自带功能打开对应的页面；没有 AI 对话时给出说明', () => {
+  openBuiltin('notices')
+  expect(h.goNotices).toHaveBeenCalledWith({ at: 'list', tab: 'all' })
+  openBuiltin('spaces')
+  expect(h.goFiles).toHaveBeenCalledWith({ at: 'home' })
+  openBuiltin('ai')
+  expect(toasts()).toEqual(['还没有 AI 对话'])
+  session.hasAiEntry.value = true
+  openBuiltin('ai')
+  expect(h.openAi).toHaveBeenCalledTimes(1)
 })
