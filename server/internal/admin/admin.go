@@ -69,9 +69,6 @@ func New(cfg Config) *Service {
 	return s
 }
 
-// now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
-func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Millisecond) }
-
 // Error 是业务错误：HTTP 状态和错误体。
 type Error struct {
 	Status int
