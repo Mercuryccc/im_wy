@@ -1,0 +1,94 @@
+package notice
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/file"
+	"im/server/internal/httpapi"
+	"im/server/internal/protocol"
+)
+
+const maxBodyBytes = 1 << 20 // 请求体上限
+
+// Handler 是 /api/v1/notices 的 HTTP 层（docs/api/http/notices.md）：只做参数绑定和响应，业务在 Service。
+type Handler struct {
+	svc          *Service
+	requireLogin gin.HandlerFunc
+	actor        func(*gin.Context) Actor
+}
+
+// Actor 是发起操作的人、他用的终端和来源 IP。
+type Actor struct {
+	UserID   int64
+	DeviceID string
+	IP       string
+}
+
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，principal 从请求上下文取当前用户和终端（都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, principal func(*gin.Context) (int64, string)) *Handler {
+	return &Handler{svc: svc, requireLogin: requireLogin, actor: func(c *gin.Context) Actor {
+		id, device := principal(c)
+		return Actor{UserID: id, DeviceID: device, IP: c.ClientIP()}
+	}}
+}
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	g := r.Group("/api/v1/notices", h.requireLogin)
+	g.GET("/compose-options", h.do(h.composeOptions))
+	g.POST("/scope-count", h.do(h.scopeCount))
+}
+
+// do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
+func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		status, body, err := fn(c, h.actor(c))
+		var e *file.Error
+		switch {
+		case errors.As(err, &e):
+			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil:
+			h.svc.log.ErrorContext(c.Request.Context(), "notices request failed", "path", c.FullPath(), "err", err)
+			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+		case body == nil:
+			c.Status(status)
+		default:
+			c.JSON(status, body)
+		}
+	}
+}
+
+// bindBody 读 JSON 请求体；没有请求体时 v 不变。
+func bindBody(c *gin.Context, v any) error {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "内容太多，请求不能超过 1 MB", nil)
+	case err != nil:
+		return invalid(map[string]string{"body": "unreadable"})
+	case len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, v) != nil:
+		return invalid(map[string]string{"body": "invalid_json"})
+	}
+	return nil
+}
+
+func (h *Handler) composeOptions(c *gin.Context, a Actor) (int, any, error) {
+	resp, err := h.svc.ComposeOptions(c.Request.Context(), a.UserID)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) scopeCount(c *gin.Context, a Actor) (int, any, error) {
+	var req protocol.NoticeScopeCountRequest
+	if err := bindBody(c, &req); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.ScopeCount(c.Request.Context(), a.UserID, req.Scope)
+	return http.StatusOK, resp, err
+}
