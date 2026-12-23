@@ -10,8 +10,8 @@ import { h, type VNode } from 'vue'
 export interface ConfirmOptions {
   /** 标题，默认“危险操作”。 */
   title?: string
-  /** 补充说明（第二行小字）：会发生什么、能不能恢复。 */
-  detail?: string
+  /** 补充说明（第二行起的小字）：会发生什么、能不能恢复；有好几条时传数组，一条一行。 */
+  detail?: string | string[]
   /** 确认按钮文字，默认“确认执行”。 */
   confirmText?: string
   /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）。 */
@@ -27,15 +27,16 @@ function content(lines: Array<string | undefined>): VNode {
 export async function confirmDanger(message: string, options: ConfirmOptions = {}): Promise<boolean> {
   const { title = '危险操作', detail, confirmText = '确认执行', typeInput, leaving = false } = options
   const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false, closeOnHashChange: !leaving }
+  const lines = [detail ?? ''].flat()
   try {
     if (typeInput) {
-      await ElMessageBox.prompt(content([message, detail, `请输入「${typeInput}」以确认`]), title, {
+      await ElMessageBox.prompt(content([message, ...lines, `请输入「${typeInput}」以确认`]), title, {
         ...common,
         inputValidator: (value: string) => value === typeInput || '输入不一致',
       })
       return true
     }
-    await ElMessageBox.confirm(content([message, detail]), title, common)
+    await ElMessageBox.confirm(content([message, ...lines]), title, common)
     return true
   } catch {
     return false // 用户取消

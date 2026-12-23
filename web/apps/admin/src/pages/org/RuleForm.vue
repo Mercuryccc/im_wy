@@ -7,7 +7,7 @@ import { fieldErrors } from '../../api/http'
 import { changedByOthers, merge } from '../../api/merge'
 import { createRule, listRules, updateRule } from '../../api/visibility'
 import MenuIcon from '../../components/MenuIcon.vue'
-import { AdminCard, failResult, okResult } from '../../components/common'
+import { AdminCard, SegButtons, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
 import PeoplePicker from './PeoplePicker.vue'
 import { DEPT_GONE, RULE_ERRORS, RULE_KINDS, type RuleKind } from './rules'
@@ -146,25 +146,12 @@ function cancel(): void {
     padded
   >
     <template #head>
-      <div
-        class="seg"
-        role="group"
-        aria-label="规则类型"
-      >
-        <button
-          v-for="k in RULE_KINDS"
-          :key="k.key"
-          type="button"
-          :aria-pressed="k.key === kind"
-          :disabled="!!rule && k.key !== kind"
-          @click="kind = k.key, errors = {}"
-        >
-          <MenuIcon
-            :name="k.icon"
-            :size="14"
-          />{{ k.label }}
-        </button>
-      </div>
+      <SegButtons
+        :model-value="kind"
+        :options="RULE_KINDS.map((k) => ({ ...k, disabled: !!rule && k.key !== kind }))"
+        label="规则类型"
+        @update:model-value="(k: RuleKind) => (kind = k, errors = {})"
+      />
     </template>
     <el-form
       label-position="top"
@@ -271,10 +258,6 @@ function cancel(): void {
 </template>
 
 <style scoped>
-.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-ctl); background: var(--seg); }
-.seg button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-ctl-sm); background: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; line-height: 20px; color: var(--ink2); white-space: nowrap; cursor: pointer; }
-.seg [aria-pressed='true'] { background: var(--seg-on); color: var(--ink); font-weight: 500; box-shadow: var(--seg-sh); }
-.seg button:disabled { color: var(--ink4); cursor: not-allowed; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 20px; }
 .swap { margin-top: 36px; color: var(--ink3); }
 .scope { width: 100%; display: grid; gap: 8px; }
