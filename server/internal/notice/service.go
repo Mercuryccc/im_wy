@@ -12,6 +12,8 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/file"
+	"im/server/internal/gateway"
+	"im/server/internal/kv"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -36,13 +38,26 @@ type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
-// Config 是 Service 的依赖；DB、Org、Files、Spaces 必填。KV 不填时操作日志不合并，Auditor 不填时操作日志写进服务日志。
+// Limiter 是令牌桶限频，由 kv.Client.Limiter 提供。
+type Limiter interface {
+	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
+}
+
+// Pusher 推给用户的全部在线终端，由网关实现。
+type Pusher interface {
+	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
+}
+
+// Config 是 Service 的依赖；DB、Org、Files、Spaces 必填。KV 不填时操作日志不合并，Limiter 不填时不限频，Pusher 不填时不推送，
+// Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB      *sql.DB
 	Org     Org
 	Files   Files
 	Spaces  Spaces
 	KV      KV
+	Limiter Limiter
+	Pusher  Pusher
 	Auditor auth.Auditor
 	Now     func() time.Time
 	Log     *slog.Logger
@@ -56,6 +71,8 @@ type Service struct {
 	files   Files
 	spaces  Spaces
 	kv      KV
+	limiter Limiter
+	pusher  Pusher
 	auditor auth.Auditor
 	clock   func() time.Time
 	log     *slog.Logger
@@ -63,7 +80,8 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, spaces: cfg.Spaces, kv: cfg.KV, auditor: cfg.Auditor,
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, spaces: cfg.Spaces, kv: cfg.KV, limiter: cfg.Limiter,
+		pusher: cfg.Pusher, auditor: cfg.Auditor,
 		clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now

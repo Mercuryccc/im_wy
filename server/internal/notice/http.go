@@ -44,6 +44,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/notices", h.requireLogin)
 	g.GET("/compose-options", h.do(h.composeOptions))
 	g.POST("/scope-count", h.do(h.scopeCount))
+	g.POST("", h.do(h.publish))
 	g.GET("/:notice_id", h.do(h.notice))
 	g.GET("/drafts", h.do(h.drafts))
 	g.POST("/drafts", h.do(h.createDraft))
@@ -59,6 +60,9 @@ func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.Han
 		var e *file.Error
 		switch {
 		case errors.As(err, &e):
+			if v, ok := e.Body.Details["retry_after"].(int); ok {
+				c.Header("Retry-After", strconv.Itoa(v))
+			}
 			httpapi.WriteError(c, e.Status, e.Body)
 		case err != nil:
 			h.svc.log.ErrorContext(c.Request.Context(), "notices request failed", "path", c.FullPath(), "err", err)
@@ -142,6 +146,15 @@ func (h *Handler) saveDraft(c *gin.Context, a Actor, id int64, status int) (int,
 
 func (h *Handler) deleteDraft(c *gin.Context, a Actor) (int, any, error) {
 	return http.StatusNoContent, nil, h.svc.DeleteDraft(c.Request.Context(), a, pathID(c, "draft_id"))
+}
+
+func (h *Handler) publish(c *gin.Context, a Actor) (int, any, error) {
+	var req protocol.NoticeCreateRequest
+	if err := bindBody(c, &req); err != nil {
+		return 0, nil, err
+	}
+	n, err := h.svc.Publish(c.Request.Context(), a, req)
+	return http.StatusCreated, n, err
 }
 
 func (h *Handler) notice(c *gin.Context, a Actor) (int, any, error) {

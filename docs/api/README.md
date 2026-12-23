@@ -257,3 +257,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（公告附件） | http/files.md | 用途 `notice` 可以上传了；公告附件的信息、下载、缩略图和预览按「访问权限」判断：发布人始终可以，接收人在公告撤回后不可以（返回 `not_found`）。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（公告草稿） | http/notices.md | 草稿的 5 个接口有了真实实现，附件从文件库选择时填写 `source`。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（公告详情） | http/notices.md | `GET /api/v1/notices/{notice_id}` 有了真实实现。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（发布公告） | http/notices.md | `POST /api/v1/notices` 有了真实实现，推送 `notice_new`；“公告助手”的卡片还没有接上。补充说明：范围里没有能接收的人时返回 `invalid_request`（`fields.scope` 为 `no_recipients`），接口桩原来就这样返回。协议结构没有改 |
