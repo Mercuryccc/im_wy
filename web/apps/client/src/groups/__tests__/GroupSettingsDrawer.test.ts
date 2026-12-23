@@ -178,6 +178,7 @@ describe('群设置按角色显示入口', () => {
     expect(document.activeElement).toBe(wrapper.get('.gsd').element)
     await settingsTab(wrapper)
     await wrapper.findAll('.dz .btn').at(-1)!.trigger('click')
+    expect(wrapper.find('[role=alertdialog]').exists()).toBe(true)
     const esc = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     esc()
     await flushPromises()
