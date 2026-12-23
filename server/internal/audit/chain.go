@@ -25,6 +25,8 @@ type Chain struct {
 	anchors anchorFile
 	log     *slog.Logger
 	clock   func() time.Time
+	// 校验每批读、清理每批删多少条
+	batch, pruneBatch int32
 }
 
 // NewChain 返回 Chain；dataDir 是数据目录，锚点文件在它的 audit/ 下，im-server、im-worker 和 imctl 用同一个。
@@ -32,7 +34,7 @@ func NewChain(sqlDB *sql.DB, auditor auth.Auditor, dataDir string, log *slog.Log
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Chain{db: sqlDB, q: db.New(sqlDB), audit: auditor, anchors: anchorsIn(dataDir), log: log, clock: time.Now}
+	return &Chain{db: sqlDB, q: db.New(sqlDB), audit: auditor, anchors: anchorsIn(dataDir), log: log, clock: time.Now, batch: verifyBatch, pruneBatch: pruneBatch}
 }
 
 // now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
@@ -77,16 +79,35 @@ func BreakMsg(reason string, id, checked int64) string {
 
 // Verify 从保留期清理后的第一条校验到当前最新一条，遇到第一处断裂就停。progress 收到进度百分比，可空。
 func (c *Chain) Verify(ctx context.Context, progress func(pct int)) (*Result, error) {
-	all, err := c.anchors.load() // 先读锚点再取最新一条：锚定的日志此时一定已经在库里
-	if err != nil {
-		return nil, err
+	for {
+		all, err := c.anchors.load() // 先读锚点再取最新一条：锚定的日志此时一定已经在库里
+		if err != nil {
+			return nil, err
+		}
+		pruned, anchors := split(all)
+		r, err := c.verify(ctx, pruned, anchors, progress)
+		if err != nil || r.Reason == "" {
+			return r, err
+		}
+		if all, err = c.anchors.load(); err != nil {
+			return nil, err
+		}
+		if now, _ := split(all); now.LogID == pruned.LogID {
+			return r, nil
+		}
+		// 校验途中正好在清理，读到一半的日志被删了，不是断裂：从新的起点重来
 	}
-	pruned, anchors := split(all)
+}
+
+func (c *Chain) verify(ctx context.Context, pruned anchor, anchors []anchor, progress func(pct int)) (r *Result, err error) {
 	want := map[int64]string{}
 	for _, a := range anchors {
-		want[a.LogID] = a.Hash
+		// 同一条锚定过两次时以最早的为准：后来的可能是整段重写以后锚定的
+		if _, ok := want[a.LogID]; !ok {
+			want[a.LogID] = a.Hash
+		}
 	}
-	r := &Result{}
+	r = &Result{}
 	if r.latest, err = c.q.LastAuditLog(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -101,8 +122,13 @@ func (c *Chain) Verify(ctx context.Context, progress func(pct int)) (*Result, er
 		r.BrokenAt, r.Reason = id, reason
 		return r, nil
 	}
+	if id, reason, err := c.leftover(ctx, pruned); err != nil {
+		return nil, err
+	} else if reason != "" {
+		return broken(id, reason)
+	}
 	for prev < r.ToID {
-		rows, err := c.q.AuditLogBatch(ctx, db.AuditLogBatchParams{AfterID: prev, ToID: r.ToID, Limit: verifyBatch})
+		rows, err := c.q.AuditLogBatch(ctx, db.AuditLogBatchParams{AfterID: prev, ToID: r.ToID, Limit: c.batch})
 		if err != nil {
 			return nil, err
 		}
@@ -135,6 +161,28 @@ func (c *Chain) Verify(ctx context.Context, progress func(pct int)) (*Result, er
 		}
 	}
 	return r, nil
+}
+
+// leftover 检查清理位置和它之前还在的日志，返回第一条不对的和原因。清理从最旧的删起，没删完时剩下的应当一条接一条、
+// 以 pruned 收尾；没清理过时 pruned 是零值，第 1 条之前不该有记录。其余的都是绕开校验插进来的：校验从清理位置之后开始，
+// 查询却会把它们当成正常日志列出来。从新往旧读，正好有清理在进行时也不会误报。
+func (c *Chain) leftover(ctx context.Context, pruned anchor) (id int64, reason string, err error) {
+	next, hash := pruned.LogID, pruned.Hash
+	for {
+		rows, err := c.q.AuditLogsUpTo(ctx, db.AuditLogsUpToParams{ID: next, Limit: c.batch})
+		if err != nil || len(rows) == 0 {
+			return 0, "", err
+		}
+		for _, row := range rows {
+			if row.ID < 1 || row.ID != next || row.Hash != hash {
+				return row.ID, protocol.AuditBreakPrevMismatch, nil
+			}
+			if h, err := chainHash(db.InsertAuditLogParams(row)); err != nil || h != row.Hash {
+				return row.ID, protocol.AuditBreakHashMismatch, nil
+			}
+			next, hash = row.ID-1, row.PrevHash
+		}
+	}
 }
 
 // RegisterTasks 登记每天 04:30 的校验和锚定；后台手动校验也走这个任务。

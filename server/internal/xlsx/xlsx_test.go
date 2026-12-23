@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWriteThenRead(t *testing.T) {
@@ -84,7 +85,7 @@ func TestReadExcelFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%q", rows)
-	want := `[{'\x01' ["张伟" "" "信息技术部"] []} {'\x05' ["13800000100" "2026-12-01" "2026-12-01" "3.5" "2026-12-01"] ['\x03']} {'\x06' ["张伟x" "1" "" "0.5"] []}]`
+	want := `[{'\x01' ["张伟" "" "信息技术部"] [] []} {'\x05' ["13800000100" "2026-12-01" "2026-12-01" "3.5" "2026-12-01"] ['\x03'] ['\x01' '\x02' '\x04']} {'\x06' ["张伟x" "1" "" "0.5"] [] []}]`
 	if got != want {
 		t.Errorf("Rows =\n%s，应为\n%s", got, want)
 	}
@@ -130,7 +131,8 @@ func TestBadFiles(t *testing.T) {
 // 工号从人事表带格式粘贴过来时是数字：补零的格式照显示的内容还原，别的特殊格式标出来。
 func TestNumberFormats(t *testing.T) {
 	defer func() { extraFormats, extraStyles = "", "" }()
-	codes := []string{"0000", "0000_ ;[Red]-0000", "[&gt;9]000;000", "General", "0_);(0)", "@", "&quot;IT&quot;0000", "000-0000", "#,##0", "0.00", "[DBNum1]General"}
+	codes := []string{"0000", "0000_ ;[Red]-0000", "[&gt;9]000;000", "General", "0_);(0)", "@", "&quot;IT&quot;0000", "000-0000", "#,##0", "0.00", "[DBNum1]General",
+		"[$GH]0000", "[$¥-804]0000", "[$-804]0000", "m&quot;月&quot;d&quot;日&quot;", "0000" + strings.Repeat("_a", codeMax/2)}
 	for i, c := range codes {
 		extraFormats += fmt.Sprintf(`<numFmt numFmtId="%d" formatCode="%s"/>`, 200+i, c)
 		extraStyles += fmt.Sprintf(`<xf numFmtId="%d"/>`, 200+i)
@@ -150,8 +152,19 @@ func TestNumberFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"0012", "0012", "012", "12", "12", "12", "12", "12", "12", "12", "12", "12", "12", "12", "12345", "1.5", "1234567890123456800", "12"}
-	if !slices.Equal(rows[0].Cells, want) || !slices.Equal(rows[0].Odd, []int{6, 7, 8, 9, 10, 11, 15, 16}) {
-		t.Errorf("Rows = %q %v", rows[0].Cells, rows[0].Odd)
+	want = slices.Insert(want, len(codes)-5, "12", "12", "0012", "1900-01-11", "12")
+	if !slices.Equal(rows[0].Cells, want) || !slices.Equal(rows[0].Odd, []int{6, 7, 8, 9, 10, 11, 12, 15, 16, 20, 21}) || !slices.Equal(rows[0].Dates, []int{14}) {
+		t.Errorf("Rows = %q %v %v", rows[0].Cells, rows[0].Odd, rows[0].Dates)
+	}
+	// 很多样式用同一个很长的格式：每个格式只算一次。
+	extraFormats = `<numFmt numFmtId="200" formatCode="` + strings.Repeat(`_a`, 500) + `"/>`
+	extraStyles = strings.Repeat(`<xf numFmtId="200"/>`, 200_000)
+	start := time.Now()
+	if b, err = Open(book(t, "", "")); err != nil || len(b.styles) != 200_005 {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 5*time.Second { // 逐个算要几十秒
+		t.Errorf("20 万个样式用了 %v", d)
 	}
 }
 

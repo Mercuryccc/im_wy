@@ -13,20 +13,19 @@ import (
 	"slices"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	"im/server/internal/ca"
 	"im/server/internal/db"
 	"im/server/internal/gateway"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
+	"im/server/internal/signedmsg"
 )
 
 // 补传降级消息 sync.offline（docs/api/offline.md「补传 sync.offline」）。
 
 const (
 	offlineMaxItems = 100
-	offlineMaxRaw   = 64 << 10
 )
 
 // Certs 是设备证书模块（*ca.Service）。
@@ -162,14 +161,14 @@ func (s *Service) offlineExists(ctx context.Context, old Message, submitter, fil
 func parseOffline(b64 string) (raw []byte, m protocol.OfflineSignedMessage, id MsgID, hlc uint64, err error) {
 	bad := rejected(protocol.OfflineRejectBadFormat)
 	raw, derr := base64.StdEncoding.DecodeString(b64)
-	if derr != nil || len(raw) > offlineMaxRaw || !utf8.Valid(raw) {
+	if derr != nil {
 		return nil, m, id, 0, bad
 	}
-	if json.Unmarshal(raw, &m) != nil {
-		return nil, protocol.OfflineSignedMessage{}, id, 0, bad
-	}
-	id, ok := ParseMsgID(m.ID)
+	m, ok := signedmsg.Parse(raw)
 	if !ok {
+		return nil, m, id, 0, bad
+	}
+	if id, ok = ParseMsgID(m.ID); !ok {
 		m.ID = "" // 不把不合格的内容带进响应和日志
 		return nil, m, id, 0, bad
 	}

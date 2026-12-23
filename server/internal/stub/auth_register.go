@@ -227,8 +227,8 @@ func (s *Server) authRegister(c *gin.Context) {
 // authCheckApplicant 校验工号和申请时设置的密码；密码错误计入登录的失败次数，没有申请时与密码错误的结果相同。
 func (s *Server) authCheckApplicant(username, password string) (*authApp, string, string, *apiError) {
 	fields := map[string]any{}
-	if username == "" {
-		fields["username"] = "required"
+	if reason := auth.CheckGivenUsername(username); reason != "" {
+		fields["username"] = reason
 	}
 	if password == "" {
 		fields["password"] = "required"

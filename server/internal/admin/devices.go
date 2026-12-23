@@ -99,10 +99,8 @@ func (s *Service) Devices(ctx context.Context, a *Actor, q protocol.AdminDeviceL
 		return nil, err
 	}
 	resp.Items, resp.Total = append(resp.Items, items[start:end]...), len(items)
-	if q.Page <= 1 { // 翻页不重复写
-		s.record(ctx, a, entry{action: "admin.device.query", summary: fmt.Sprintf("查看终端，共 %d 个", len(items)), detail: map[string]any{
-			"platform": q.Platform, "status": q.Status, "user_id": q.UserID, "q": q.Q, "total": len(items)}})
-	}
+	s.recordList(ctx, a, q.Page, "admin.device.query", fmt.Sprintf("查看终端，共 %d 个", len(items)),
+		map[string]any{"platform": q.Platform, "status": q.Status, "user_id": q.UserID, "q": q.Q}, len(items))
 	return resp, nil
 }
 

@@ -36,6 +36,7 @@ const (
 	targetMax  = 100 // 与 audit_log 的列宽一致，超长的截断
 	labelMax   = 300
 	summaryMax = 1000
+	detailMax  = 1000 // detail 里每个字符串最多多少字；工号、路径等是外面传来的，日志删不掉，不能任由它变长
 )
 
 // zeroHash 是第一条日志的 prev_hash。
@@ -154,7 +155,7 @@ func clip(s string, n int) string {
 	return string([]rune(s)[:n-1]) + "…"
 }
 
-// canonical 是 v 的紧凑 JSON：每一层对象的键都按字典序，不转义 <、>、&。
+// canonical 是 v 的紧凑 JSON：每一层对象的键都按字典序，过长的字符串截短，不转义 <、>、&。
 func canonical(v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -166,7 +167,24 @@ func canonical(v any) ([]byte, error) {
 	if err := dec.Decode(&plain); err != nil {
 		return nil, err
 	}
-	return compact(plain)
+	return compact(clipAll(plain))
+}
+
+// clipAll 把解开的 JSON 里每个字符串都截到 detailMax 个字。
+func clipAll(v any) any {
+	switch v := v.(type) {
+	case string:
+		return clip(v, detailMax)
+	case []any:
+		for i := range v {
+			v[i] = clipAll(v[i])
+		}
+	case map[string]any:
+		for k := range v {
+			v[k] = clipAll(v[k])
+		}
+	}
+	return v
 }
 
 func compact(v any) ([]byte, error) {

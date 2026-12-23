@@ -116,6 +116,11 @@ func (k kicker) Kick(deviceID, reason, _ string) {
 func (kicker) Close(string, int, string) {}
 func (kicker) Online(string) bool        { return false }
 
+func (e *env) Set(_ context.Context, key, _ string, _ time.Duration) error {
+	e.kv[key] = true
+	return nil
+}
+
 func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
 	first := !e.kv[key]
 	e.kv[key] = true
@@ -272,6 +277,17 @@ func (e *env) wantLogs(t *testing.T, name string, want ...string) {
 	t.Helper()
 	if got := e.logs(); !slices.Equal(got, want) {
 		t.Errorf("%s 的操作日志：%q，应为 %q", name, got, want)
+	}
+}
+
+// 路径里塞进一大段内容：日志里只留开头，只差后面的算同一路径，不重复写。
+func TestDeniedLongPath(t *testing.T) {
+	e := newEnv(t)
+	for i := range 3 {
+		want(t, "超长路径", e.call(t, wang, "GET", "/users/"+strings.Repeat("长", 5000)+fmt.Sprint(i), nil, nil), "403 forbidden")
+	}
+	if len(e.audits) != 1 || len([]rune(e.audits[0].Detail["path"].(string))) != pathMax+1 || len([]rune(e.audits[0].Summary)) > pathMax+20 {
+		t.Errorf("日志 = %d 条", len(e.audits))
 	}
 }
 

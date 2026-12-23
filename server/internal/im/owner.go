@@ -210,7 +210,8 @@ type OwnerTransfer struct {
 // TransferOwnedGroups 是账号停用时的群主转让（docs/api/http/convs.md「账号停用时的群主转让」），内部服务，由停用账号的
 // 操作在账号停用后调用：userID 担任群主的每个群，转给入群最早、没有停用的群管理员，没有时转给入群最早、没有停用的
 // 普通成员，都没有时不转。每个群一个事务，生成一条 actor_id 为 0 的 owner_transferred。返回转让了的群 done 和没有转让的群 left，
-// 供停用操作写日志；有的群出错时继续转其他群，出错的算在 left 里，错误最后一起返回。
+// 供停用操作写日志；锁住群后发现他已经不是群主的（同时有别的请求在转让）两边都不算。有的群出错时继续转其他群，
+// 出错的算在 left 里，错误最后一起返回。
 func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done []OwnerTransfer, left []int64, err error) {
 	ids, err := s.store.OwnedGroups(ctx, userID)
 	if err != nil {
@@ -218,10 +219,10 @@ func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done [
 	}
 	var errs []error
 	for _, convID := range ids {
-		now, to := s.now(), int64(0)
+		now, to, owner := s.now(), int64(0), false
 		msgs, err := s.store.InGroupTx(ctx, convID, s.stamp, func(t *GroupTx) error {
 			members, err := t.Members()
-			if err != nil || roleOf(members, userID) != protocol.ConvRoleOwner {
+			if owner = roleOf(members, userID) == protocol.ConvRoleOwner; err != nil || !owner {
 				return err
 			}
 			ids := make([]int64, len(members))
@@ -256,9 +257,10 @@ func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done [
 			continue
 		}
 		s.pushEvents(ctx, convID, msgs)
-		if to != 0 {
+		switch {
+		case to != 0:
 			done = append(done, OwnerTransfer{ConvID: convID, NewOwner: to})
-		} else {
+		case owner:
 			left = append(left, convID)
 		}
 	}
