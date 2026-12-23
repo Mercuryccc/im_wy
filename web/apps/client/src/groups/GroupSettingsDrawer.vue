@@ -7,7 +7,7 @@
  * - 群管理员：移出普通成员、改名、改公告、全员禁言、退出群聊；
  * - 群主：另可设 / 取消管理员、转让群主、解散群聊；退出群聊要先转让。
  * - 部门群：成员由组织架构决定，不显示拉人、移人、设管理员、退群、解散。
- * 群机器人区块由「统一登录页与群机器人界面」放进来，这里先留位置。
+ * 群机器人页在 RobotPanel.vue；它有还没复制的地址时，关抽屉前先问一句。
  * 抽屉自己取会话资料和成员列表，所以从会话列表打开不在当前页的群也可以。
  */
 import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
@@ -47,6 +47,7 @@ import {
 import VirtualList from '../chat/VirtualList.vue'
 import { openGroupSpace, useGroupSpace } from '../files/group'
 import MemberPicker from './MemberPicker.vue'
+import RobotPanel from './RobotPanel.vue'
 
 type Tab = 'members' | 'robots' | 'settings'
 
@@ -101,6 +102,14 @@ watch(box, (el) => el?.focus({ preventScroll: true }), { flush: 'post' })
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'Escape' || e.isComposing) return
   if (adding.value) adding.value = false
+  else if (tab.value !== 'robots' || !robots.value?.back()) close()
+}
+
+const robots = ref<InstanceType<typeof RobotPanel>>()
+const closing = ref(false)
+
+function close(): void {
+  if (robots.value?.unsaved) closing.value = true
   else emit('close')
 }
 
@@ -268,7 +277,7 @@ async function confirmDissolve(): Promise<void> {
   <div
     class="scrim"
     aria-hidden="true"
-    @click="emit('close')"
+    @click="close"
   />
   <aside
     v-if="conv && caps"
@@ -297,7 +306,7 @@ async function confirmDissolve(): Promise<void> {
         type="button"
         class="ib"
         aria-label="关闭"
-        @click="emit('close')"
+        @click="close"
       >
         <ImIcon
           name="close"
@@ -315,7 +324,7 @@ async function confirmDissolve(): Promise<void> {
       <button
         v-for="t in [
           { key: 'members', label: '成员', count: caps.active ? members.length : undefined },
-          { key: 'robots', label: '群机器人', count: undefined },
+          { key: 'robots', label: '群机器人', count: robots?.count },
           { key: 'settings', label: '设置', count: undefined },
         ]"
         :key="t.key"
@@ -489,22 +498,7 @@ async function confirmDissolve(): Promise<void> {
     </div>
 
     <div
-      v-else-if="tab === 'robots'"
-      class="drb"
-    >
-      <div class="gsp">
-        <div class="note">
-          <ImIcon
-            name="info"
-            :size="16"
-          />
-          <span>群机器人还没有开放，开放后在这里添加和管理。</span>
-        </div>
-      </div>
-    </div>
-
-    <div
-      v-else
+      v-else-if="tab === 'settings'"
       class="drb"
     >
       <div class="gsp">
@@ -680,6 +674,38 @@ async function confirmDissolve(): Promise<void> {
       </div>
     </div>
 
+    <!-- 换页时不拆掉：地址只显示一次，切走再回来还要在 -->
+    <div
+      v-show="!adding && tab === 'robots'"
+      class="drb"
+    >
+      <RobotPanel
+        v-if="caps.active"
+        ref="robots"
+        :conv-id="convId"
+      />
+      <div
+        v-else
+        class="note"
+      >
+        <ImIcon
+          name="info"
+          :size="16"
+        />
+        <span>不在群里时不显示群机器人。</span>
+      </div>
+    </div>
+
+    <ImDialog
+      v-if="closing"
+      title="还没有复制"
+      body="机器人的地址或密钥只显示这一次，关掉以后不能再查看，只能重置。"
+      confirm-text="仍然关闭"
+      cancel-text="回去复制"
+      danger
+      @confirm="emit('close')"
+      @cancel="closing = false; tab = 'robots'"
+    />
     <ImDialog
       v-if="removing"
       title="移出成员"
@@ -815,7 +841,7 @@ async function confirmDissolve(): Promise<void> {
   padding: 20px 0 16px;
 }
 /* 成员页里列表通到抽屉两边，其余内容留出左右边距 */
-.gsp > :not(.ml) {
+.is-flex > .gsp > :not(.ml) {
   margin-left: 24px;
   margin-right: 24px;
 }
