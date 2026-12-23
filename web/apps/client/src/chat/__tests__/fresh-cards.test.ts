@@ -66,3 +66,33 @@ it('要取的没变时不重新计时（上传进度让消息行一直重算）�
   await vi.advanceTimersByTimeAsync(60_000)
   expect(refresh).toHaveBeenCalledTimes(3)
 })
+
+it('请求途中滚动了、这次又没取到：还在屏幕上的 15 秒后再取', async () => {
+  for (const [ids, next, again] of [
+    [['a', 'b', 'c'], [['c']], ['a', 'b']],
+    [['b'], [], ['b']],
+  ] as const) {
+    const state = ref({ convId: 1, online: true, ids: ['a', 'b'] as readonly string[] })
+    const calls: string[][] = []
+    let fail!: (e: Error) => void
+    const refresh = (_conv: number, got: string[]) => {
+      calls.push(got)
+      return calls.length === 1 ? new Promise<void>((_, reject) => (fail = reject)) : Promise.resolve()
+    }
+    const scope = effectScope()
+    scope.run(() => useFreshCards(() => ({ ...state.value, ids: [...state.value.ids] }), refresh))
+    await vi.advanceTimersByTimeAsync(300)
+    state.value = { ...state.value, ids }
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(calls.splice(1)).toEqual(next)
+    fail(new Error('500'))
+    await vi.advanceTimersByTimeAsync(14_900)
+    expect(calls.splice(1)).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(calls.splice(1)).toEqual([again])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(1)
+    scope.stop()
+  }
+})

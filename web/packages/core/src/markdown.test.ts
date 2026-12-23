@@ -26,8 +26,9 @@ describe('行内', () => {
     expect(il('**[已恢复]**数据库**“重要”**内容')).toBe('<b>[已恢复]</b>数据库<b>“重要”</b>内容')
     expect(il('user_id_no 2 * 3 * 4 **没有结束 a** b')).toBe('user_id_no 2 * 3 * 4 <b>没有结束 a</b> b')
     expect(il('**没有结束')).toBe('**没有结束')
-    // 和 CommonMark 一样，配最近的一个
-    expect(il('*a **b*')).toBe('*a *<i>b</i>')
+    // 和 CommonMark 一样，配最近的一个；长度加起来是 3 的倍数的不配
+    expect(il('*a **b*')).toBe('<i>a **b</i>')
+    expect(il('***a* b** ***a** b* **a *b*** *a **b***')).toBe('<b><i>a</i> b</b> <i><b>a</b> b</i> <b>a <i>b</i></b> <i>a <b>b</b></i>')
     expect(il('****')).toBe('****')
     expect(il('****a****')).toBe('****a****')
     expect(il('a_b_ c')).toBe('a_b_ c')
@@ -42,6 +43,12 @@ describe('行内', () => {
   it('文件名、路径里的 * 不当成斜体；正常的强调照样认', () => {
     for (const raw of ['a*.log 和 b*.log', '*.log、*.txt', '/var/*/log、/opt/*/log', 'count(*) 和 sum(*)', 'src/**/*.ts 和 lib/**/*.ts', 'app*-1.log app*-2.log', '*.log 和 app*']) expect(il(raw)).toBe(raw)
     expect(il('*斜*. **.NET 8** **-5%** *a*.log')).toBe('<i>斜</i>. <b>.NET 8</b> <b>-5%</b> <i>a</i>.log')
+  })
+
+  it('粗体里的文件名、路径：* 原样留着，粗体照样有', () => {
+    for (const s of ['请勿删除 /data/*.log 文件', '清理 a*.log', 'count(*) 超过 100', '变化 *-5* 元', '清理 *-old* 目录', '2*3=6']) expect(il(`**${s}**`)).toBe(`<b>${s}</b>`)
+    expect(il('**/var/*/log** 已满')).toBe('<b>/var/*/log</b> 已满')
+    expect(il('**注意：*重要*。** 后')).toBe('<b>注意：<i>重要</i>。</b> 后')
   })
 
   it('链接只有 http、https；其他地址照原样写出来', () => {
@@ -63,6 +70,10 @@ describe('行内', () => {
     expect(il('|https://a.cn/x|100|')).toBe('|<a https://a.cn/x>https://a.cn/x</a>|100|')
     expect(il('__https://a.cn/x__ _https://a.cn/x_。https://a.cn/x_')).toBe('<b><a https://a.cn/x>https://a.cn/x</a></b> <i><a https://a.cn/x>https://a.cn/x</a></i>。<a https://a.cn/x_>https://a.cn/x_</a>')
     expect(il('https:// http:x hello')).toBe('https:// http:x hello')
+    // 不合法的整段当文字，后面的写法照样认
+    expect(il('https://%https://% https://a.cn/x[说明](https://b.cn/) https://[说明](https://b.cn/)')).toBe(
+      'https://%https://% <a https://a.cn/x>https://a.cn/x</a><a https://b.cn/>说明</a> https://<a https://b.cn/>说明</a>',
+    )
     // 粗体和链接交叉着写：先配上的算，剩下的是文字
     expect(il('**a [b** c](https://a.cn/)')).toBe('<b>a [b</b> c](<a https://a.cn/>https://a.cn/</a>)')
   })
@@ -103,7 +114,10 @@ describe('分块', () => {
     expect(md('备份失败：\n```ERROR 1045: 第一行\n  第二行```\n请处理')).toBe('备份失败：\ncode(ERROR 1045: 第一行\n  第二行)\n请处理')
     expect(md('```mysqldump: Got error 2002\n第二行\n```\n后面')).toBe('code(mysqldump: Got error 2002\n第二行)\n后面')
     expect(md('~~~删~~~\n后面')).toBe('code(删)\n后面')
-    for (const lang of ['c++', 'objective-c', 'js {1,3} title="a b"', '{.sh}', 'python title=a.py']) expect(md(`\`\`\` ${lang}\nx\`\`\`\n\`\`\``), lang).toBe('code(x```)')
+    // 一行 JSON 是内容，不是 {.sh} 这样的属性
+    expect(md('告警：\n```{"level":"error","msg":"disk full"}\n```\n请处理')).toBe('告警：\ncode({"level":"error","msg":"disk full"})\n请处理')
+    expect(md('```{"level":"error"}\n{"level":"warn"}```\n请处理')).toBe('code({"level":"error"}\n{"level":"warn"})\n请处理')
+    for (const lang of ['{1,3}', 'c++', 'objective-c', 'js {1,3} title="a b"', '{.sh}', 'python title=a.py']) expect(md(`\`\`\` ${lang}\nx\`\`\`\n\`\`\``), lang).toBe('code(x```)')
   })
 
   it('表格按原文字，一行一行显示', () => {
@@ -128,7 +142,7 @@ it('故意写得很怪的长内容：很快处理完，嵌套有上限', () => {
     parseMarkdown(text)
     expect(performance.now() - t0, text.slice(0, 8)).toBeLessThan(200)
   }
-  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
+  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', 'https://%', 'http://[', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
     const long = unit.repeat(Math.ceil(N / unit.length))
     for (const text of [long, `[x](${long}`, `**${long}**`]) {
       const t0 = performance.now()
