@@ -19,8 +19,6 @@ const (
 	crlInterval = 2 * time.Second // 连续吊销时两次推送的最小间隔，中间的变化合并推
 	crlCacheTTL = time.Minute     // 版本号没变时，多久重新去掉一次过期的证书
 	maxLANAddrs = 16
-
-	defaultP2PPort = 47100
 )
 
 func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
