@@ -106,12 +106,16 @@ function onKey(e: KeyboardEvent): void {
 }
 
 const robots = ref<InstanceType<typeof RobotPanel>>()
-const closing = ref(false)
+/** 正在问要不要关；确定以后做什么。 */
+const closing = shallowRef<() => void>()
 
-function close(): void {
-  if (robots.value?.unsaved) closing.value = true
-  else emit('close')
+/** 关抽屉，或换成别的群（then）；有还没复制的地址时先问一句。会话失效时外壳整个换掉，不经过这里。 */
+function close(then: () => void = () => emit('close')): void {
+  if (robots.value?.unsaved) closing.value = then
+  else then()
 }
+
+defineExpose({ close })
 
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 onUnmounted(() => {
@@ -127,6 +131,7 @@ async function refresh(): Promise<void> {
   }
   const res = await im.convs.members(props.convId).catch(() => undefined)
   if (res) members.value = res.items
+  void robots.value?.load() // 身份可能变了
 }
 
 // ---- 群空间 ----
@@ -277,7 +282,7 @@ async function confirmDissolve(): Promise<void> {
   <div
     class="scrim"
     aria-hidden="true"
-    @click="close"
+    @click="close()"
   />
   <aside
     v-if="conv && caps"
@@ -306,7 +311,7 @@ async function confirmDissolve(): Promise<void> {
         type="button"
         class="ib"
         aria-label="关闭"
-        @click="close"
+        @click="close()"
       >
         <ImIcon
           name="close"
@@ -683,6 +688,8 @@ async function confirmDissolve(): Promise<void> {
         v-if="caps.active"
         ref="robots"
         :conv-id="convId"
+        :manager="caps.isOwner || caps.isAdmin"
+        @lost="refresh"
       />
       <div
         v-else
@@ -703,8 +710,8 @@ async function confirmDissolve(): Promise<void> {
       confirm-text="仍然关闭"
       cancel-text="回去复制"
       danger
-      @confirm="emit('close')"
-      @cancel="closing = false; tab = 'robots'"
+      @confirm="closing()"
+      @cancel="closing = undefined; tab = 'robots'"
     />
     <ImDialog
       v-if="removing"

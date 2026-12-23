@@ -4,7 +4,7 @@
  * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChatPane from '../chat/ChatPane.vue'
 import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -69,8 +69,9 @@ const groupCreateOpen = ref(false)
 function createGroup(): void {
   if (!blockedOffline(needsServer('建群'))) groupCreateOpen.value = true
 }
-/** 从会话列表打开的群设置（不一定是当前打开的会话）。 */
-const settingsFor = ref<number>()
+/** 打开着的群设置：从聊天标题栏、群信息栏或会话列表打开，不一定是当前的会话。 */
+const settingsFor = ref<{ convId: number; tab?: 'members' | 'robots' | 'settings' }>()
+const drawer = ref<InstanceType<typeof GroupSettingsDrawer>>()
 const confirmingLogout = ref(false)
 
 /** 会话列表的搜索框里列出通讯录命中的人（给出“发消息”入口）。 */
@@ -84,9 +85,13 @@ async function confirmLogout(): Promise<void> {
   await logout()
 }
 
-function openGroupSettings(convId: number): void {
-  settingsFor.value = convId
+function openGroupSettings(convId: number, tab?: 'members' | 'robots' | 'settings'): void {
+  const open = () => (settingsFor.value = { convId, tab })
+  if (!drawer.value) open()
+  else if (settingsFor.value?.convId !== convId) drawer.value.close(open)
 }
+// 遮罩不盖会话列表和导航栏：换会话、换页面时一起关
+watch([view, activeConvId], () => drawer.value?.close())
 </script>
 
 <template>
@@ -134,7 +139,11 @@ function openGroupSettings(convId: number): void {
 
       <div class="sheet">
         <template v-if="view === 'messages'">
-          <ChatPane v-if="activeConversation" />
+          <ChatPane
+            v-if="activeConversation"
+            :settings-open="!!settingsFor"
+            @group-settings="openGroupSettings"
+          />
           <main
             v-else
             class="pane"
@@ -164,8 +173,10 @@ function openGroupSettings(convId: number): void {
         <!-- 遮罩不盖会话列表，开着时能再点别的群：换群要整个重建，否则界面还是原来的群、操作却落到新的群 -->
         <GroupSettingsDrawer
           v-if="settingsFor"
-          :key="settingsFor"
-          :conv-id="settingsFor"
+          :key="settingsFor.convId"
+          ref="drawer"
+          :conv-id="settingsFor.convId"
+          :initial-tab="settingsFor.tab"
           @close="settingsFor = undefined"
         />
 

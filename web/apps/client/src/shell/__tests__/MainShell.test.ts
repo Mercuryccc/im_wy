@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick, ref } from 'vue'
+import ChatPane from '../../chat/ChatPane.vue'
 import { im } from '../../client'
 import ConversationList from '../../conversations/ConversationList.vue'
-import { dissolveGroup } from '../../im/session'
+import { activeConvId, dissolveGroup, view } from '../../im/session'
 import MainShell from '../MainShell.vue'
 import { member, track, useFakeLayout } from '../../test/support'
 
@@ -16,16 +18,28 @@ vi.mock('../../client', () => ({
 vi.mock('../../im/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../im/session')>()
   const { ref } = await import('vue')
-  return { ...actual, meId: ref(9), dissolveGroup: vi.fn() }
+  // 换会话、换页面只看外壳的反应，不真的去取消息
+  const view = ref('messages')
+  return { ...actual, meId: ref(9), view, activeConvId: ref(1), activeConversation: ref({ id: 1 }), openSearch: () => (view.value = 'search'), dissolveGroup: vi.fn() }
 })
 
 useFakeLayout(800)
 
 const NAMES: Record<number, string> = { 1: '甲群', 2: '乙群' }
 
+/** 机器人页里有没有还没复制的地址。 */
+const unsaved = ref(false)
+const RobotPanel = {
+  props: ['convId', 'manager'],
+  setup(_: unknown, { expose }: { expose: (x: object) => void }) {
+    expose({ unsaved, count: 1, load: () => {}, back: () => false })
+    return () => null
+  },
+}
+
 /** 只留外壳、群设置抽屉和确认弹窗，其余的子组件换成空壳。 */
 function open() {
-  return track(mount(MainShell, { shallow: true, global: { stubs: { GroupSettingsDrawer: false, ImDialog: false } }, attachTo: document.body }))
+  return track(mount(MainShell, { shallow: true, global: { stubs: { GroupSettingsDrawer: false, ImDialog: false, RobotPanel } }, attachTo: document.body }))
 }
 
 type Wrapper = ReturnType<typeof open>
@@ -37,8 +51,11 @@ async function groupSettings(w: Wrapper, convId: number): Promise<void> {
 
 const button = (w: Wrapper, selector: string, text: string) => w.findAll(selector).find((b) => b.text().includes(text))!
 
-describe('从会话列表打开群设置', () => {
+describe('群设置抽屉', () => {
   beforeEach(() => {
+    unsaved.value = false
+    view.value = 'messages'
+    activeConvId.value = 1
     vi.mocked(im.convs.get).mockReset()
     vi.mocked(im.convs.get).mockImplementation(async (id) => ({
       id, type: 'group', name: NAMES[id], owner_id: 9, role: 'owner', status: 'active', member_count: id + 1, max_seq: 1, joined_seq: 0, read_seq: 1,
@@ -70,5 +87,44 @@ describe('从会话列表打开群设置', () => {
     await flushPromises()
     expect(vi.mocked(dissolveGroup).mock.calls).toEqual([[2]])
     expect(w.find('#gs-title').exists()).toBe(false)
+  })
+
+  it('有还没复制的地址就换群：先问，回去复制时还是甲群，仍然关闭才换成乙群', async () => {
+    const w = open()
+    await groupSettings(w, 1)
+    unsaved.value = true
+    await groupSettings(w, 2)
+    expect([w.get('#gs-title').text(), w.get('.mdl').text()]).toEqual([expect.stringContaining('甲群'), expect.stringContaining('还没有复制')])
+    await button(w, '.mdf .btn', '回去复制').trigger('click')
+    expect([w.get('#gs-title').text(), w.find('.mdl').exists()]).toEqual([expect.stringContaining('甲群'), false])
+    await groupSettings(w, 2)
+    await button(w, '.mdf .btn', '仍然关闭').trigger('click')
+    await flushPromises()
+    expect(w.get('#gs-title').text()).toContain('乙群')
+  })
+
+  it.each([
+    ['换会话', () => (activeConvId.value = 2)],
+    ['换页面', () => (view.value = 'contacts')],
+    ['打开搜索', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))],
+  ])('从聊天标题栏打开，%s：没有未复制的直接关，有就先问', async (_, leave) => {
+    const w = open()
+    const fromChat = async () => {
+      view.value = 'messages'
+      activeConvId.value = 1
+      await nextTick()
+      w.findComponent(ChatPane).vm.$emit('groupSettings', 1, 'settings')
+      await flushPromises()
+    }
+    await fromChat()
+    expect(w.get('[role="tab"][aria-selected="true"]').text()).toBe('设置')
+    leave()
+    await flushPromises()
+    expect(w.find('#gs-title').exists()).toBe(false)
+    await fromChat()
+    unsaved.value = true
+    leave()
+    await flushPromises()
+    expect([w.find('#gs-title').exists(), w.get('.mdl').text()]).toEqual([true, expect.stringContaining('还没有复制')])
   })
 })

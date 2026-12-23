@@ -14,16 +14,18 @@ import RobotForm from './RobotForm.vue'
 import RobotSecretCard from './RobotSecretCard.vue'
 import { ROBOT_FORMATS, useRobots, type RobotDraft } from './robots'
 
-const props = defineProps<{ convId: number }>()
-const bots = useRobots(() => props.convId)
-const { list, robots, blocked, full, failed, busy, errors, secret, unsaved } = bots
+/** manager：抽屉里看到的身份，转让群主后马上就变，不等列表重新取。 */
+const props = defineProps<{ convId: number; manager: boolean }>()
+const emit = defineEmits<{ lost: [] }>()
+const bots = useRobots(() => props.convId, () => emit('lost'))
+const { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless } = bots
 void bots.load()
 
 const editId = ref<number>()
 const editing = computed(() => robots.value.find((r) => r.id === editId.value))
 /** 添加成功后换一张空表单。 */
 const formKey = ref(0)
-const canManage = computed(() => !!list.value?.can_manage)
+const canManage = computed(() => props.manager && !!list.value?.can_manage)
 
 type Ask = 'url' | 'key' | 'remove'
 const asking = ref<{ what: Ask; robot: Robot }>()
@@ -46,8 +48,8 @@ async function add(draft: RobotDraft): Promise<void> {
   if (await bots.add(draft)) formKey.value += 1
 }
 
-async function save(draft: RobotDraft): Promise<void> {
-  if (editing.value && (await bots.update(editing.value, draft))) edit(undefined)
+async function save(draft: RobotDraft, base: RobotDraft): Promise<void> {
+  if (editing.value && (await bots.update(editing.value, base, draft))) edit(undefined)
 }
 
 async function confirmAsk(): Promise<void> {
@@ -62,6 +64,7 @@ const card = ref<InstanceType<typeof RobotSecretCard>>()
 defineExpose({
   count: computed(() => (list.value ? robots.value.length : undefined)),
   unsaved,
+  load: bots.load,
   /** 按 Esc 时先退回列表；已经在列表时返回 false。 */
   back(): boolean {
     if (secret.value) card.value?.done()
@@ -83,227 +86,233 @@ defineExpose({
       @done="secret = undefined"
     />
 
-    <!-- 单个机器人的设置 -->
-    <template v-else-if="editing && canManage">
-      <button
-        type="button"
-        class="btn btn-sm btn-g bk"
-        @click="edit(undefined)"
-      >
-        <ImIcon
-          name="arrow-left"
-          :size="16"
-        />
-        返回列表
-      </button>
-      <div
-        v-if="blocked"
-        class="note s-warn"
-      >
-        <ImIcon
-          name="warn"
-          :size="16"
-        />
-        <span>{{ blocked }}，现在不能修改设置。</span>
-      </div>
-      <section
-        v-else
-        class="card sec addb"
-      >
-        <div class="sech">
-          <span class="lb">机器人设置</span>
-        </div>
-        <RobotForm
-          :key="editing.id"
-          :robot="editing"
-          :busy="busy"
-          :errors="errors"
-          @submit="save"
-        >
-          <button
-            type="submit"
-            class="btn btn-p sv"
-            :disabled="busy"
-          >
-            保存
-          </button>
-        </RobotForm>
-      </section>
-      <section class="card sts">
-        <div class="str">
-          <span class="stt">
-            <span>Webhook 地址</span>
-            <small>只在添加和重置时显示一次；重置后旧地址立即失效</small>
-          </span>
-          <button
-            type="button"
-            class="btn btn-sm"
-            @click="asking = { what: 'url', robot: editing }"
-          >
-            重置地址
-          </button>
-        </div>
-        <div
-          v-if="editing.sign_enabled"
-          class="str"
-        >
-          <span class="stt">
-            <span>签名密钥</span>
-            <small>只在启用签名和重置时显示一次；重置后旧密钥立即失效</small>
-          </span>
-          <button
-            type="button"
-            class="btn btn-sm"
-            @click="asking = { what: 'key', robot: editing }"
-          >
-            重置密钥
-          </button>
-        </div>
-      </section>
-    </template>
-
-    <!-- 还没取到 -->
+    <!-- 显示密钥时只藏起来：填了还没保存的要留着 -->
     <div
-      v-else-if="!list"
-      class="note"
+      v-show="!secret"
+      class="rbp"
     >
-      <ImIcon
-        name="info"
-        :size="16"
-      />
-      <span class="fill">{{ failed ? '群机器人没有取到' : '正在读取…' }}</span>
-      <button
-        v-if="failed"
-        type="button"
-        class="btn btn-sm"
-        @click="bots.load()"
-      >
-        重试
-      </button>
-    </div>
-
-    <template v-else>
-      <div
-        v-if="blocked"
-        class="note s-warn"
-      >
-        <ImIcon
-          name="warn"
-          :size="16"
-        />
-        <span>{{ blocked }}，不能添加{{ robots.length ? '，已有的机器人也暂停推送，配置都保留' : '' }}。</span>
-      </div>
-      <div
-        v-if="robots.length"
-        class="rbl"
-      >
-        <div
-          v-for="r in robots"
-          :key="r.id"
-          class="card rb"
+      <!-- 单个机器人的设置 -->
+      <template v-if="editing && canManage">
+        <button
+          type="button"
+          class="btn btn-sm btn-g bk"
+          @click="edit(undefined)"
         >
-          <ImFace
-            :name="r.name"
-            shape="square"
-            :size="40"
-            aria-hidden="true"
+          <ImIcon
+            name="arrow-left"
+            :size="16"
           />
-          <span class="rbt">
-            <span class="mnt">
-              <b
-                class="ell"
-                :title="r.name"
-              >{{ r.name }}</b>
-              <span
-                class="st"
-                :class="r.status === 'active' ? 's-ok' : 's-neu'"
-              ><i />{{ r.status === 'active' ? '已启用' : r.disabled_by_admin ? '系统管理员已停用' : '已停用' }}</span>
-            </span>
-            <small
-              class="ell"
-              :title="about(r)"
-            >{{ about(r) }}</small>
-            <small class="num">{{ r.last_pushed_at ? `最近推送 ${formatListTime(Date.parse(r.last_pushed_at))}` : '还没有推送过' }}</small>
-          </span>
-          <span
-            v-if="canManage"
-            class="ma"
-          >
-            <button
-              type="button"
-              class="btn btn-sm"
-              :aria-label="`设置 ${r.name}`"
-              @click="edit(r.id)"
-            >
-              设置
-            </button>
-            <button
-              v-if="r.status === 'active' || !r.disabled_by_admin"
-              type="button"
-              class="btn btn-sm"
-              :aria-label="`${r.status === 'active' ? '停用' : '启用'} ${r.name}`"
-              :disabled="busy"
-              @click="bots.setEnabled(r, r.status !== 'active')"
-            >
-              {{ r.status === 'active' ? '停用' : '启用' }}
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm btn-d"
-              :aria-label="`删除 ${r.name}`"
-              @click="asking = { what: 'remove', robot: r }"
-            >
-              删除
-            </button>
-          </span>
-        </div>
-      </div>
-      <p
-        v-else-if="!canManage || blocked"
-        class="help"
-      >
-        还没有机器人
-      </p>
-
-      <section
-        v-if="canManage && !blocked && !full"
-        class="card sec addb"
-      >
-        <div class="sech">
-          <span class="lb">添加机器人</span>
-        </div>
-        <RobotForm
-          :key="formKey"
-          :busy="busy"
-          :errors="errors"
-          @submit="add"
+          返回列表
+        </button>
+        <div
+          v-if="blocked"
+          class="note s-warn"
         >
-          <div class="adf">
-            <span class="help"><ImIcon
-              name="lock"
-              :size="14"
-            />添加后显示 Webhook 地址，只显示一次。地址只在内网可用；系统管理员可在后台全局关闭群机器人。</span>
+          <ImIcon
+            name="warn"
+            :size="16"
+          />
+          <span>{{ blocked }}，现在不能修改设置。</span>
+        </div>
+        <section
+          v-else
+          class="card sec addb"
+        >
+          <div class="sech">
+            <span class="lb">机器人设置</span>
+          </div>
+          <RobotForm
+            :key="editing.id"
+            :robot="editing"
+            :busy="busy"
+            :errors="errors"
+            @submit="save"
+          >
             <button
               type="submit"
-              class="btn btn-p"
+              class="btn btn-p sv"
               :disabled="busy"
             >
-              {{ busy ? '正在处理…' : '添加' }}
+              保存
+            </button>
+          </RobotForm>
+        </section>
+        <section class="card sts">
+          <div class="str">
+            <span class="stt">
+              <span>Webhook 地址</span>
+              <small>只在添加和重置时显示一次；重置后旧地址立即失效</small>
+            </span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              @click="asking = { what: 'url', robot: editing }"
+            >
+              重置地址
             </button>
           </div>
-        </RobotForm>
-      </section>
+          <div
+            v-if="editing.sign_enabled"
+            class="str"
+          >
+            <span class="stt">
+              <span>签名密钥</span>
+              <small>{{ keyless === editing.id ? '签名校验已经启用，但没有拿到密钥，请重置一次' : '只在启用签名和重置时显示一次；重置后旧密钥立即失效' }}</small>
+            </span>
+            <button
+              type="button"
+              class="btn btn-sm"
+              @click="asking = { what: 'key', robot: editing }"
+            >
+              重置密钥
+            </button>
+          </div>
+        </section>
+      </template>
+
+      <!-- 还没取到 -->
       <div
-        v-else-if="!blocked"
+        v-else-if="!list"
         class="note"
       >
         <ImIcon
           name="info"
           :size="16"
         />
-        <span>{{ canManage ? `本群机器人已达上限（${list.max_robots} 个），删除不用的才能再添加。` : '群主和群管理员可以添加或移除机器人；机器人只能往群里发消息，读不到群聊内容。' }}</span>
+        <span class="fill">{{ failed ? '群机器人没有取到' : '正在读取…' }}</span>
+        <button
+          v-if="failed"
+          type="button"
+          class="btn btn-sm"
+          @click="bots.load()"
+        >
+          重试
+        </button>
       </div>
-    </template>
+
+      <template v-else>
+        <div
+          v-if="blocked"
+          class="note s-warn"
+        >
+          <ImIcon
+            name="warn"
+            :size="16"
+          />
+          <span>{{ blocked }}，不能添加{{ robots.length ? '，已有的机器人也暂停推送，配置都保留' : '' }}。</span>
+        </div>
+        <div
+          v-if="robots.length"
+          class="rbl"
+        >
+          <div
+            v-for="r in robots"
+            :key="r.id"
+            class="card rb"
+          >
+            <ImFace
+              :name="r.name"
+              shape="square"
+              :size="40"
+              aria-hidden="true"
+            />
+            <span class="rbt">
+              <span class="mnt">
+                <b
+                  class="ell"
+                  :title="r.name"
+                >{{ r.name }}</b>
+                <span
+                  class="st"
+                  :class="r.status === 'active' ? 's-ok' : 's-neu'"
+                ><i />{{ r.status === 'active' ? '已启用' : r.disabled_by_admin ? '系统管理员已停用' : '已停用' }}</span>
+              </span>
+              <small
+                class="ell"
+                :title="about(r)"
+              >{{ about(r) }}</small>
+              <small class="num">{{ r.last_pushed_at ? `最近推送 ${formatListTime(Date.parse(r.last_pushed_at))}` : '还没有推送过' }}</small>
+            </span>
+            <span
+              v-if="canManage"
+              class="ma"
+            >
+              <button
+                type="button"
+                class="btn btn-sm"
+                :aria-label="`设置 ${r.name}`"
+                @click="edit(r.id)"
+              >
+                设置
+              </button>
+              <button
+                v-if="r.status === 'active' || !r.disabled_by_admin"
+                type="button"
+                class="btn btn-sm"
+                :aria-label="`${r.status === 'active' ? '停用' : '启用'} ${r.name}`"
+                :disabled="busy"
+                @click="bots.setEnabled(r, r.status !== 'active')"
+              >
+                {{ r.status === 'active' ? '停用' : '启用' }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-d"
+                :aria-label="`删除 ${r.name}`"
+                @click="asking = { what: 'remove', robot: r }"
+              >
+                删除
+              </button>
+            </span>
+          </div>
+        </div>
+        <p
+          v-else-if="!canManage || blocked"
+          class="help"
+        >
+          还没有机器人
+        </p>
+
+        <section
+          v-if="canManage && !blocked && !full"
+          class="card sec addb"
+        >
+          <div class="sech">
+            <span class="lb">添加机器人</span>
+          </div>
+          <RobotForm
+            :key="formKey"
+            :busy="busy"
+            :errors="errors"
+            @submit="add"
+          >
+            <div class="adf">
+              <span class="help"><ImIcon
+                name="lock"
+                :size="14"
+              />添加后显示 Webhook 地址，只显示一次。地址只在内网可用；系统管理员可在后台全局关闭群机器人。</span>
+              <button
+                type="submit"
+                class="btn btn-p"
+                :disabled="busy"
+              >
+                {{ busy ? '正在处理…' : '添加' }}
+              </button>
+            </div>
+          </RobotForm>
+        </section>
+        <div
+          v-else-if="!blocked"
+          class="note"
+        >
+          <ImIcon
+            name="info"
+            :size="16"
+          />
+          <span>{{ canManage ? `本群机器人已达上限（${list.max_robots} 个），删除不用的才能再添加。` : '群主和群管理员可以添加或移除机器人；机器人只能往群里发消息，读不到群聊内容。' }}</span>
+        </div>
+      </template>
+    </div>
 
     <ImDialog
       v-if="asking"
