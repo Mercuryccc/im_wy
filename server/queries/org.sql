@@ -61,3 +61,15 @@ FOR UPDATE;
 UPDATE users
 SET avatar_file_id = ?, avatar_ver = ?, org_seq = ?, updated_at = ?
 WHERE id = ?;
+
+-- name: LockOrgState :exec
+-- 锁住变更序号行但不取号：写组织数据的事务一开始就锁它，依次进行，校验（工号、手机号重复，管理范围）就没有竞态。
+-- 要在锁人员行之前调用，全部写组织数据的事务顺序一致才不会死锁。
+INSERT INTO org_state (id, seq, full_seq)
+VALUES (1, 0, 0)
+ON DUPLICATE KEY UPDATE id = id;
+
+-- name: TouchDepartments :exec
+UPDATE departments
+SET org_seq = sqlc.arg(org_seq)
+WHERE id IN (sqlc.slice(ids));
