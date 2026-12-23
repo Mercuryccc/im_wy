@@ -48,6 +48,7 @@ type Querier interface {
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
+	CountPendingRegistrations(ctx context.Context, deptID int64) (int64, error)
 	CountUnackedNotices(ctx context.Context, userID int64) (int64, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
 	CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error)
@@ -59,6 +60,9 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	DeleteAvatarFile(ctx context.Context, id int64) error
+	// 留着行，供通讯录增量同步。
+	DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error
+	DeleteDeptRoles(ctx context.Context, deptID int64) error
 	DeleteEntriesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
@@ -370,6 +374,7 @@ type Querier interface {
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
+	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
@@ -423,6 +428,8 @@ type Querier interface {
 	// 各目录的直接下级数。目录本身在回收站里时，数的是和它一起删除的下级。
 	SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) ([]SpaceDirCountsRow, error)
 	SpaceEntryByName(ctx context.Context, arg SpaceEntryByNameParams) (SpaceEntry, error)
+	// 空间里的目录项数，含回收站里的。
+	SpaceEntryCount(ctx context.Context, spaceID int64) (int64, error)
 	SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntryNamesRow, error)
 	// 文件记录登记在哪个空间的哪个目录项下，含历史版本。
 	SpaceEntryOfFile(ctx context.Context, fileID int64) (SpaceEntryOfFileRow, error)

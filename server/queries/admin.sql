@@ -76,3 +76,16 @@ UPDATE departments SET path = ? WHERE id = ?;
 UPDATE departments
 SET parent_id = ?, name = ?, sort = ?, code = ?, leader_ids = ?, org_seq = ?, updated_at = ?
 WHERE id = ?;
+
+-- name: SetDepartmentSort :exec
+UPDATE departments SET sort = ?, org_seq = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteDepartment :exec
+-- 留着行，供通讯录增量同步。
+UPDATE departments SET deleted_at = ?, org_seq = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteDeptRoles :exec
+DELETE FROM user_roles WHERE role = 'dept_admin' AND dept_id = ?;
+
+-- name: CountPendingRegistrations :one
+SELECT COUNT(*) FROM registrations WHERE status = 'pending' AND dept_id = ?;

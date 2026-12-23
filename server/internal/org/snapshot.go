@@ -18,6 +18,7 @@ type Snapshot struct {
 	byID     []*User // 全部人员，按 ID
 	pinyin   map[int64][2]string
 	rules    []Rule // 启用中的规则
+	allRules []Rule // 全部规则，含没有启用的
 
 	mu    sync.Mutex
 	views map[int64]*View
@@ -32,6 +33,7 @@ func newSnapshot(d *Data) *Snapshot {
 		users:    make(map[int64]*User, len(d.Users)),
 		pinyin:   make(map[int64][2]string, len(d.Users)),
 		views:    map[int64]*View{},
+		allRules: d.Rules,
 	}
 	for i := range d.Depts {
 		dp := &d.Depts[i]

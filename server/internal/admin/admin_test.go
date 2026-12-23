@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/db"
 	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
@@ -40,19 +41,20 @@ const (
 )
 
 type env struct {
-	conn   *sql.DB
-	org    *org.Service
-	svc    *Service
-	h      *Handler
-	r      http.Handler
-	now    time.Time
-	auth   *auth.Service
-	im     *im.Service
-	spaces []string // 收到的文件库通知
-	kicks  []string // 踢下线：“终端 原因”
-	audits []auth.AuditEntry
-	orgN   int // 收到几次 org_changed
-	kv     map[string]bool
+	conn    *sql.DB
+	org     *org.Service
+	svc     *Service
+	h       *Handler
+	r       http.Handler
+	now     time.Time
+	auth    *auth.Service
+	im      *im.Service
+	spaces  []string // 收到的文件库通知
+	entries int      // 部门空间里的目录项数
+	kicks   []string // 踢下线：“终端 原因”
+	audits  []auth.AuditEntry
+	orgN    int // 收到几次 org_changed
+	kv      map[string]bool
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
@@ -69,6 +71,8 @@ func (e *env) DeptsChanged(_ context.Context, depts, users []int64) {
 	slices.Sort(depts)
 	e.spaces = append(e.spaces, fmt.Sprint(slices.Compact(depts), users))
 }
+
+func (e *env) RemoveDept(context.Context, *db.Queries, int64) (int, error) { return e.entries, nil }
 
 func (e *env) Push([]int64, string, any, *gateway.Conn) int        { return 0 }
 func (e *env) PushWatchers(int64, string, func(int64) (any, bool)) {}

@@ -50,6 +50,8 @@ type Spaces interface {
 	UserDisabled(ctx context.Context, userID int64) error
 	// DeptsChanged 在部门的成员或管理员变化后，把这些部门空间的 space_updated 推给 users。
 	DeptsChanged(ctx context.Context, deptIDs, users []int64)
+	// RemoveDept 在删除部门的事务 q 里删掉空的部门空间；空间里还有目录项（含回收站）时什么都不做，返回个数。
+	RemoveDept(ctx context.Context, q *db.Queries, deptID int64) (entries int, err error)
 }
 
 // KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
