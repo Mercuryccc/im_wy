@@ -162,6 +162,8 @@ type Querier interface {
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
+	// 这种定时任务正在运行（含排队等着运行）的最近一次。
+	RunningJob(ctx context.Context, kind string) (int64, error)
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
 	// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。

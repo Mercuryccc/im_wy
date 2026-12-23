@@ -227,3 +227,4 @@
 | 即时通讯 · 服务端搜索（索引与分词） | http/search.md、README.md | 「关键词」一节的 ngram 子字段从二元改为一元加二元，单字才搜得到；查询不变。im-server、im-worker 新增环境变量 `IM_ES_URL`、`IM_ES_USER`、`IM_ES_PASSWORD`，不设时搜索关闭。接口、字段和协议结构都没有改 |
 | 即时通讯 · 服务端搜索（消息搜索） | http/search.md、README.md | `GET /api/v1/search/messages` 有了真实实现，接上频率限制；会话内退回 MySQL 在下一次提交。search.md 状态更新，新增「实现说明」。接口、字段和协议结构都没有改 |
 | 即时通讯 · 服务端搜索（退回 MySQL、聊天文件搜索） | http/search.md、README.md | Elasticsearch 不可用时会话内消息搜索退回 MySQL 最近 1 万条；`GET /api/v1/search/files` 的 `scope=chat` 有了真实实现。search.md 状态和「实现说明」更新：跨两种来源翻页、文件库接上前 `scope=space` 的返回。接口、字段和协议结构都没有改 |
+| 即时通讯 · 服务端搜索（全量重建） | http/search.md、http/monitor.md、README.md | `imctl search reindex` 和定时任务 `search_reindex` 有了真实实现。monitor.md 写明 `new_index` 的写法、索引名和写不进去时的处理；search.md「实现说明」补全量重建。接口、字段和协议结构都没有改 |
