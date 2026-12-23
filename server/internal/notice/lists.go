@@ -49,6 +49,12 @@ func page(limit int, cursor string) (n int, before int64, err error) {
 	return n, before, err
 }
 
+// Unread 是本人的未读公告数，工作台的公告角标用。
+func (s *Service) Unread(ctx context.Context, userID int64) (int, error) {
+	n, err := s.q.CountUnreadNotices(ctx, userID)
+	return int(n), err
+}
+
 // List 是本人收到的公告（notices.md「GET /api/v1/notices」），不含已撤回的。
 func (s *Service) List(ctx context.Context, userID int64, req protocol.NoticeListQuery) (*protocol.NoticeListResponse, error) {
 	n, before, err := page(req.Limit, req.Cursor)
