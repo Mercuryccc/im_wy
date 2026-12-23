@@ -74,6 +74,7 @@ func (b *builder) start(ctx context.Context) error {
 	return nil
 }
 
+// target 是重建时 d 要写进的索引，给 Index.bulk 用。
 func (b *builder) target(ctx context.Context, d document) ([]string, error) {
 	name, err := b.index(ctx, b.f.period(d.at))
 	return []string{name}, err
