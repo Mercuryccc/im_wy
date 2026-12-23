@@ -1,12 +1,19 @@
 <script setup lang="ts">
 /**
- * 登录页（连接层、登录与注册页交付项）。文案照原型「登录（浏览器端）」。
- * 支持统一认证跳转：父级通过 sso 传“来自某接入系统”的参数，按钮文案随之变化
- * （供「统一登录页与群机器人界面」open-web-sso 复用）。
+ * 登录页（连接层、登录与注册页交付项），布局和文案照原型「登录（浏览器端）」。
+ * 从接入系统跳转过来时，父级通过 ssoSystem 传系统名称，页面说明是谁请求登录，按钮文字随之变化。
  */
-import { computed, onMounted, ref, watch } from 'vue'
-import { ApiError, type ImClient } from '@im/core'
-import { ImAlert } from '@im/ui'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ApiError, DEFAULT_PASSWORD_POLICY, formatFileSize, passwordRules, type ImClient } from '@im/core'
+import type { ClientLatestResponse, ClientPackage } from '@im/protocol'
+import ImIcon from '../components/ImIcon.vue'
+import type { IconName } from '../components/icons'
+import { isDesktop } from '../desktop/bridge'
+import AuthFrame from './AuthFrame.vue'
+import FieldError from './FieldError.vue'
+import PasswordInput from './PasswordInput.vue'
+import PasswordRules from './PasswordRules.vue'
+import { serverHost, serverUrlOf } from './server'
 
 const props = defineProps<{
   client: ImClient
@@ -18,57 +25,48 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'logged-in': []
-  'go-register': [{ username?: string; rejectReason?: string }]
+  /** 从“被退回”过去时带上工号和刚输入的密码（只在内存里），注册页用它取回上次的申请。 */
+  'go-register': [{ username?: string; password?: string; rejectReason?: string }]
 }>()
+
+const FEATURES: { icon: IconName; title: string; text: string }[] = [
+  { icon: 'shield-check', title: '数据不出内网', text: '传输和存储全程加密，不依赖任何公网服务' },
+  { icon: 'server', title: '双机主备', text: '两台服务器主备，一台故障另一台自动接管' },
+  { icon: 'share', title: '断网也能聊', text: '服务器都连不上时，桌面端自动切到局域网直连' },
+]
 
 const username = ref(localStorage.getItem('im.username') ?? '')
 const password = ref('')
 const remember = ref(username.value !== '')
 const submitting = ref(false)
-const errorMsg = ref('')
-const errorKind = ref<'warn' | 'bad' | 'info'>('bad')
-const lockedRetryAfter = ref(0)
-const pendingUsername = ref('')
-const changeMode = ref(false)
-const oldPassword = ref('')
-const newPassword = ref('')
-const changeError = ref('')
-const policyText = ref('8 位以上，含大小写字母和数字')
+/** 表单上方的提示条。 */
+const note = ref<{ kind: 'warn' | 'bad' | 'info'; text: string; rejected?: string }>()
+/** 密码框下面的错误：密码不对、账号锁定。 */
+const passwordError = ref('')
 
-const ssoMode = computed(() => props.ssoSystem !== undefined)
+const host = computed(() => serverHost(props.client))
+const loginText = computed(() => (props.ssoSystem ? `登录并返回${props.ssoSystem}` : '登录'))
 
 watch(
   () => props.notice,
   (text, old) => {
-    if (!text) {
-      if (errorMsg.value === old) errorMsg.value = ''
-      return
-    }
-    errorMsg.value = text
-    errorKind.value = 'warn'
+    if (text) note.value = { kind: 'warn', text }
+    else if (note.value?.text === old) note.value = undefined
   },
   { immediate: true },
 )
-const loginButtonText = computed(() => (ssoMode.value ? '登录并返回该系统' : '登录'))
-
-function rememberUsername(): void {
-  if (remember.value) localStorage.setItem('im.username', username.value)
-  else localStorage.removeItem('im.username')
-}
 
 async function submit(): Promise<void> {
-  if (changeMode.value) return submitChangePassword()
-  errorMsg.value = ''
+  if (submitting.value) return
+  note.value = undefined
+  stopCountdown()
   submitting.value = true
   try {
     const outcome = await props.client.login(username.value.trim(), password.value)
-    rememberUsername()
-    if (outcome === 'must-change-password') {
-      changeMode.value = true
-      void props.client.passwordPolicy().then(loadPolicy).catch(() => {})
-      return
-    }
-    emit('logged-in')
+    if (remember.value) localStorage.setItem('im.username', username.value)
+    else localStorage.removeItem('im.username')
+    if (outcome === 'must-change-password') startChange()
+    else emit('logged-in')
   } catch (e) {
     showLoginError(e)
   } finally {
@@ -78,318 +76,331 @@ async function submit(): Promise<void> {
 
 function showLoginError(e: unknown): void {
   if (!(e instanceof ApiError)) {
-    errorMsg.value = '无法连接服务器，请确认内网连接后重试'
-    errorKind.value = 'bad'
+    note.value = { kind: 'bad', text: '无法连接服务器，请确认内网连接后重试' }
     return
   }
+  const account = username.value.trim()
   switch (e.code) {
     case 'wrong_password':
-      errorMsg.value = e.msg // 照原型：密码错误，还可尝试 2 次；连续输错 5 次锁定 15 分钟
-      errorKind.value = 'warn'
+      passwordError.value = e.msg // 服务端给全文：密码错误，还可尝试 2 次；连续输错 5 次锁定 15 分钟
       break
     case 'account_locked':
-      errorMsg.value = e.msg || '账号已锁定，请稍后再试'
-      errorKind.value = 'warn'
-      lockedRetryAfter.value = Number(e.details.retry_after ?? 0)
-      tickLocked()
+      startCountdown(e.msg || '账号已锁定，请稍后再试', Number(e.details.retry_after ?? 0))
       break
     case 'registration_pending':
-      pendingUsername.value = username.value.trim()
-      errorMsg.value = `工号 ${pendingUsername.value} 的注册申请还在审核中，审核通过后才能登录。`
-      errorKind.value = 'info'
+      note.value = { kind: 'info', text: `工号 ${account} 的注册申请还在审核中，审核通过后才能登录。` }
       break
     case 'registration_rejected': {
-      pendingUsername.value = username.value.trim()
       const reason = String(e.details.reason ?? '未说明原因')
-      errorMsg.value = `工号 ${pendingUsername.value} 的注册申请被退回：${reason}`
-      errorKind.value = 'warn'
+      note.value = { kind: 'bad', text: `工号 ${account} 的注册申请被退回：${reason}`, rejected: reason }
       break
     }
     default:
-      errorMsg.value = e.msg
-      errorKind.value = 'bad'
+      note.value = { kind: 'bad', text: e.msg }
   }
 }
 
-const lockedCountdown = ref(0)
-function tickLocked(): void {
-  lockedCountdown.value = lockedRetryAfter.value
-  const timer = setInterval(() => {
-    lockedCountdown.value -= 1
-    if (lockedCountdown.value <= 0) clearInterval(timer)
-  }, 1000)
+// ---- 账号锁定：还剩几分钟 ----
+
+let timer: ReturnType<typeof setInterval> | undefined
+
+function stopCountdown(): void {
+  clearInterval(timer)
+  passwordError.value = ''
 }
 
-function goRegisterWithReason(): void {
-  const reason = errorMsg.value.match(/被退回：(.+)$/)?.[1]
-  emit('go-register', { username: pendingUsername.value || username.value, rejectReason: reason })
+function startCountdown(msg: string, seconds: number): void {
+  const until = Date.now() + seconds * 1000
+  const show = (): void => {
+    const left = Math.ceil((until - Date.now()) / 60_000)
+    if (seconds > 0 && left <= 0) return stopCountdown()
+    passwordError.value = left > 0 ? `${msg}（约 ${left} 分钟后可重试）` : msg
+  }
+  show()
+  if (seconds > 0) timer = setInterval(show, 1000)
 }
 
-async function loadPolicy(policy: { min_length: number; rules: string[] }): Promise<void> {
-  const parts: string[] = [`${policy.min_length} 位以上`]
-  if (policy.rules.includes('upper_lower')) parts.push('含大小写字母')
-  if (policy.rules.includes('digit')) parts.push('含数字')
-  if (policy.rules.includes('char_classes'))
-    parts.push(`至少包含 N 类字符`) // 占位：admin 配置时由 details 给出
-  if (policy.rules.includes('not_username')) parts.push('不能与工号相同')
-  policyText.value = parts.join('，')
+onBeforeUnmount(() => clearInterval(timer))
+
+function reapply(): void {
+  emit('go-register', { username: username.value.trim(), password: password.value, rejectReason: note.value?.rejected })
 }
 
-async function submitChangePassword(): Promise<void> {
+// ---- 首次登录强制改密 ----
+
+const changeMode = ref(false)
+const oldPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const changeError = ref('')
+const policy = ref(DEFAULT_PASSWORD_POLICY)
+const rules = computed(() => passwordRules(policy.value, newPassword.value, props.client.user?.username ?? username.value.trim()))
+
+function startChange(): void {
+  changeMode.value = true
+  void props.client.passwordPolicy().then((p) => (policy.value = p)).catch(() => {})
+}
+
+async function submitChange(): Promise<void> {
+  if (submitting.value) return
   changeError.value = ''
-  if (newPassword.value !== (document.getElementById('confirm') as HTMLInputElement | null)?.value) {
+  if (newPassword.value !== confirmPassword.value) {
     changeError.value = '两次输入的新密码不一致'
     return
   }
+  submitting.value = true
   try {
     await props.client.changePassword(oldPassword.value, newPassword.value)
     emit('logged-in')
   } catch (e) {
     changeError.value = e instanceof ApiError ? e.msg : '修改失败，请重试'
+  } finally {
+    submitting.value = false
   }
 }
 
+async function leaveChange(): Promise<void> {
+  changeMode.value = false
+  password.value = oldPassword.value = newPassword.value = confirmPassword.value = changeError.value = ''
+  await props.client.logout()
+}
+
+// ---- 桌面客户端下载：没有安装包、取不到时整块不显示 ----
+
+const pkg = ref<ClientPackage>()
+const pkgText = computed(() =>
+  pkg.value ? ['从本单位服务器下载', pkg.value.min_os && `支持 ${pkg.value.min_os}`, pkg.value.size > 0 && `约 ${formatFileSize(pkg.value.size)}`].filter(Boolean).join(' · ') : '',
+)
+
 onMounted(() => {
   // 首次登录强制改密也可能在刷新会话后出现
-  if (props.client.state === 'must-change-password') {
-    changeMode.value = true
-    void props.client.passwordPolicy().then(loadPolicy).catch(() => {})
-  }
+  if (props.client.state === 'must-change-password') startChange()
+  if (isDesktop()) return
+  void props.client.rest
+    .get<ClientLatestResponse>('/client/latest', { platform: 'windows' })
+    .then((r) => (pkg.value = r.package ?? undefined))
+    .catch(() => {})
 })
 </script>
 
 <template>
-  <div class="login-page">
-    <aside class="brand">
-      <h1 class="brand-name">
-        局域网聊天工作台
-      </h1>
-      <p class="brand-tag">
-        单位内网专用 · 不连公网
-      </p>
-      <p class="brand-slogan">
-        沟通和协同，全部留在内网
-      </p>
-      <p class="brand-desc">
-        单聊、群聊、文件、公告和工作台应用在一个地方完成。聊天记录和文件只存在单位自己的服务器上。
-      </p>
-      <div class="brand-points">
-        <div class="point">
-          <b>数据不出内网</b><span>传输和存储全程加密，不依赖任何公网服务</span>
-        </div>
-        <div class="point">
-          <b>双机主备</b><span>两台服务器主备，一台故障另一台自动接管</span>
-        </div>
-        <div class="point">
-          <b>断网也能聊</b><span>服务器都连不上时，桌面端自动切到局域网直连</span>
-        </div>
-      </div>
-      <div class="brand-download">
-        <span>还没装桌面客户端？</span>
-        <a
-          href="/download"
-          @click.prevent
-        >下载 Windows 客户端</a>
-        <span class="dl-note">从本单位服务器下载 · 支持 Windows 10 / 11 · 约 10 MB</span>
-      </div>
-    </aside>
-
-    <main class="panel">
-      <h2 class="panel-title">
-        登录
-      </h2>
-      <p class="panel-sub">
-        统一认证 · 服务器 im.local
-      </p>
-
-      <div
-        v-if="ssoMode"
-        class="sso-banner"
-      >
-        <b>{{ ssoSystem }}（单点登录测试系统）</b>
-        <span>请求用你的账号登录。登录后自动返回该系统；在本浏览器登录过一次，其他内网系统也不用再输入密码。</span>
-      </div>
-
-      <ImAlert
-        v-if="errorMsg"
-        :kind="errorKind"
-        :text="errorMsg"
-      />
-
-      <template v-if="!changeMode">
-        <label class="field">
-          <span class="field-label">账号</span>
-          <input
-            v-model="username"
-            type="text"
-            autocomplete="username"
-            @keyup.enter="submit"
-          >
-          <span class="field-hint">用工号和本系统密码登录，单位内网系统都用这个账号</span>
-        </label>
-        <label class="field">
-          <span class="field-label">密码</span>
-          <input
-            v-model="password"
-            type="password"
-            autocomplete="current-password"
-            @keyup.enter="submit"
-          >
-        </label>
-        <div
-          v-if="lockedCountdown > 0"
-          class="locked"
+  <AuthFrame
+    :client="client"
+    title="沟通和协同，全部留在内网"
+    desc="单聊、群聊、文件、公告和工作台应用在一个地方完成。聊天记录和文件只存在单位自己的服务器上。"
+  >
+    <template #hero>
+      <ul class="feat">
+        <li
+          v-for="f in FEATURES"
+          :key="f.icon"
         >
-          锁定中，约 {{ Math.ceil(lockedCountdown / 60) }} 分钟后可重试
+          <span class="fti"><ImIcon :name="f.icon" /></span>
+          <span><b>{{ f.title }}</b><span>{{ f.text }}</span></span>
+        </li>
+      </ul>
+    </template>
+    <template
+      v-if="pkg"
+      #foot
+    >
+      <span class="lb">还没装桌面客户端？</span>
+      <a
+        class="btn"
+        :href="serverUrlOf(client, pkg.url)"
+        :download="pkg.file_name"
+      ><ImIcon
+        name="download"
+        :size="16"
+      />下载 Windows 客户端</a>
+      <span class="t-cap c-ink3 num">{{ pkgText }}</span>
+    </template>
+
+    <section
+      class="lf"
+      aria-labelledby="lf-t"
+    >
+      <div class="lfh">
+        <h2 id="lf-t">
+          {{ changeMode ? '修改密码' : '登录' }}
+        </h2>
+        <p>{{ changeMode ? '首次登录需要修改密码；修改前只能改密或退出。' : `统一认证${host ? ` · 服务器 ${host}` : ''}` }}</p>
+      </div>
+
+      <form
+        v-if="changeMode"
+        class="lfp"
+        @submit.prevent="submitChange"
+      >
+        <div class="fld">
+          <label
+            class="flb"
+            for="lg-old"
+          >当前密码</label>
+          <PasswordInput
+            id="lg-old"
+            v-model="oldPassword"
+            large
+            autocomplete="current-password"
+          />
         </div>
-        <div class="row">
-          <label class="remember"><input
-            v-model="remember"
-            type="checkbox"
-          >记住账号</label>
-          <span class="forgot">忘记密码请联系管理员重置</span>
+        <div class="fld">
+          <label
+            class="flb"
+            for="lg-new"
+          >新密码</label>
+          <PasswordInput
+            id="lg-new"
+            v-model="newPassword"
+            large
+            autocomplete="new-password"
+            aria-describedby="lg-rules"
+          />
+          <PasswordRules
+            id="lg-rules"
+            :rules="rules"
+          />
+        </div>
+        <div class="fld">
+          <label
+            class="flb"
+            for="lg-confirm"
+          >确认新密码</label>
+          <PasswordInput
+            id="lg-confirm"
+            v-model="confirmPassword"
+            large
+            :error="!!changeError"
+            autocomplete="new-password"
+          />
+          <FieldError :text="changeError" />
         </div>
         <button
-          class="primary"
-          type="button"
+          type="submit"
+          class="btn btn-p btn-lg go"
           :disabled="submitting"
-          @click="submit"
         >
-          {{ submitting ? '正在登录…' : loginButtonText }}
+          {{ submitting ? '正在提交…' : '修改密码并进入' }}
         </button>
-        <div class="row">
+        <div class="lfoot">
+          <span>现在不改？</span>
+          <a
+            href="#"
+            @click.prevent="leaveChange"
+          >退出登录</a>
+        </div>
+      </form>
+
+      <template v-else>
+        <div
+          v-if="ssoSystem"
+          class="card ssoc"
+          role="status"
+        >
+          <span class="fti"><ImIcon
+            name="shield-check"
+            :size="18"
+          /></span>
+          <p><b>{{ ssoSystem }}</b>请求用你的账号登录。登录后自动返回该系统；在本浏览器登录过一次，其他内网系统也不用再输入密码。</p>
+        </div>
+
+        <form
+          class="lfp"
+          @submit.prevent="submit"
+        >
+          <div
+            v-if="note"
+            class="note"
+            :class="`s-${note.kind}`"
+            :role="note.kind === 'bad' ? 'alert' : 'status'"
+            data-test="login-note"
+          >
+            <ImIcon
+              :name="note.kind === 'info' ? 'clock' : 'warn'"
+              :size="16"
+            />
+            <span>{{ note.text }}<a
+              v-if="note.rejected"
+              href="#"
+              class="lnk"
+              @click.prevent="reapply"
+            >修改后重新申请</a></span>
+          </div>
+          <div class="fld">
+            <label
+              class="flb"
+              for="lg-acc"
+            >账号</label>
+            <input
+              id="lg-acc"
+              v-model="username"
+              class="ipt ipt-lg"
+              type="text"
+              placeholder="工号"
+              autocomplete="username"
+            >
+            <span class="help">用工号和本系统密码登录，单位内网系统都用这个账号</span>
+          </div>
+          <div class="fld">
+            <label
+              class="flb"
+              for="lg-pw"
+            >密码</label>
+            <PasswordInput
+              id="lg-pw"
+              v-model="password"
+              large
+              :error="!!passwordError"
+              autocomplete="current-password"
+            />
+            <FieldError :text="passwordError" />
+          </div>
+          <div class="lrow">
+            <label class="ck"><input
+              v-model="remember"
+              type="checkbox"
+            ><i />记住账号</label>
+            <span class="t-cap c-ink3">忘记密码请联系管理员重置</span>
+          </div>
+          <button
+            type="submit"
+            class="btn btn-p btn-lg go"
+            :disabled="submitting"
+          >
+            <span class="ell">{{ submitting ? '正在登录…' : loginText }}</span>
+          </button>
+        </form>
+        <div class="lfoot">
           <span>还没有账号？</span>
           <a
+            href="#"
             data-test="go-register"
             @click.prevent="emit('go-register', {})"
           >自助注册</a>
-          <a
-            v-if="errorKind === 'warn' && errorMsg.includes('被退回')"
-            @click.prevent="goRegisterWithReason"
-          >修改后重新申请</a>
         </div>
       </template>
-
-      <template v-else>
-        <ImAlert
-          kind="warn"
-          text="首次登录需要修改密码；修改前只能改密或退出。"
-        />
-        <label class="field">
-          <span class="field-label">当前密码</span>
-          <input
-            v-model="oldPassword"
-            type="password"
-            autocomplete="current-password"
-          >
-        </label>
-        <label class="field">
-          <span class="field-label">新密码</span>
-          <input
-            v-model="newPassword"
-            type="password"
-            autocomplete="new-password"
-          >
-          <span class="field-hint">密码要求：{{ policyText }}</span>
-        </label>
-        <label class="field">
-          <span class="field-label">确认新密码</span>
-          <input
-            id="confirm"
-            type="password"
-            autocomplete="new-password"
-          >
-        </label>
-        <ImAlert
-          v-if="changeError"
-          kind="bad"
-          :text="changeError"
-        />
-        <button
-          class="primary"
-          type="button"
-          @click="submitChangePassword"
-        >
-          修改密码并进入
-        </button>
-      </template>
-
-      <p class="server-status">
-        内网连接正常 · 服务器 im.local
-      </p>
-    </main>
-  </div>
+    </section>
+  </AuthFrame>
 </template>
 
 <style scoped>
-.login-page {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(360px, 480px);
-  background: var(--frame);
-}
-.brand {
-  padding: var(--s12) var(--s10);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-}
-.brand-name { margin: 0; font-size: 24px; }
-.brand-tag { margin: 0; color: var(--link); font-size: 13px; }
-.brand-slogan { margin: 0; font-size: 20px; font-weight: 600; }
-.brand-desc { margin: 0; color: var(--ink2); line-height: 22px; max-width: 480px; }
-.brand-points { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s4); }
-.point { display: flex; flex-direction: column; gap: 2px; }
-.point b { font-size: 14px; }
-.point span { color: var(--ink3); font-size: 13px; }
-.brand-download { margin-top: auto; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink2); }
-.brand-download a { align-self: flex-start; line-height: 28px; color: var(--link); cursor: pointer; }
-.dl-note { color: var(--ink3); font-size: 12px; }
-.panel {
-  align-self: center;
-  justify-self: center;
-  width: min(400px, 92vw);
-  background: var(--sheet);
-  border: 1px solid var(--sheet-ln);
-  border-radius: var(--r-sheet);
-  box-shadow: var(--sheet-sh);
-  padding: var(--s6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-}
-.panel-title { margin: 0; font-size: 20px; }
-.panel-sub { margin: 0; color: var(--ink3); font-size: 13px; }
-.sso-banner { background: var(--bl-bg); border: 1px solid var(--bl-ln); border-radius: var(--r-ctl-sm); padding: var(--s2) var(--s3); display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.field { display: flex; flex-direction: column; gap: 4px; }
-.field-label { font-size: 13px; color: var(--ink2); }
-.field input {
-  height: var(--h-ipt);
-  border: 1px solid var(--inp-ln);
-  border-radius: var(--r-ctl-sm);
-  background: var(--inp);
-  color: var(--ink);
-  padding: 0 var(--s2);
-}
-.field-hint { color: var(--ink3); font-size: 12px; }
-.row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--ink3); }
-.row a { color: var(--link); cursor: pointer; }
-.remember { min-height: 28px; display: flex; align-items: center; gap: 6px; }
-.primary {
-  height: var(--h-lg);
-  border: none;
-  border-radius: var(--r-ctl);
-  background: var(--bl);
-  color: var(--on-bl);
-  font-size: 14px;
-  cursor: pointer;
-}
-.primary:hover { background: var(--bl-hv); }
-.primary:disabled { opacity: 0.6; cursor: default; }
-.locked { color: var(--warn-tx); font-size: 13px; }
-.server-status { margin: var(--s2) 0 0; color: var(--ok-tx); font-size: 12px; text-align: center; }
-@media (max-width: 960px) {
-  .login-page { grid-template-columns: 1fr; }
-  .brand { display: none; }
-}
+.feat { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 20px; }
+.feat li { display: flex; align-items: center; gap: 16px; }
+.feat li > span:last-child { display: flex; flex-direction: column; }
+.feat b { font-size: 15px; line-height: 22px; font-weight: 500; }
+.feat li > span > span { font-size: 13px; line-height: 20px; color: var(--ink3); }
+.fti { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--card-ln), var(--card-sh); color: var(--ink2); display: flex; align-items: center; justify-content: center; }
+.lf { width: 400px; max-width: 100%; display: flex; flex-direction: column; gap: 24px; }
+.lfh h2 { margin: 0; font-size: 22px; line-height: 30px; font-weight: 700; letter-spacing: .02em; }
+.lfh p { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.lfp { display: flex; flex-direction: column; gap: 20px; }
+.lnk { font-weight: 500; }
+.lrow { margin-top: -4px; min-height: 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.go { width: 100%; height: 44px; font-size: 15px; }
+.ssoc { padding: 16px; display: flex; align-items: flex-start; gap: 16px; }
+.ssoc .fti { background: var(--gs); box-shadow: none; }
+.ssoc p { min-width: 0; margin: 0; font-size: 14px; line-height: 22px; color: var(--ink2); overflow-wrap: anywhere; }
+.ssoc b { font-weight: 500; color: var(--ink); }
+.lfoot { padding-top: 14px; border-top: 1px solid var(--hl); display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.lfoot a { padding: 4px; line-height: 20px; font-weight: 500; }
 </style>
