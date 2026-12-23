@@ -30,15 +30,17 @@ type env struct {
 	db  *sql.DB
 	now time.Time
 	svc *Service
+	gw  *fakeGateway
 	dev Device // HTTP 请求以这个终端的身份发出
 	r   *gin.Engine
 }
 
 func newEnv(t *testing.T) *env {
 	gin.SetMode(gin.TestMode)
-	e := &env{t: t, db: mysqltest.New(t), now: t0}
+	e := &env{t: t, db: mysqltest.New(t), now: t0, gw: &fakeGateway{pushed: make(chan push, 100)}}
 	a, _ := newAuthority(t, &e.now)
-	e.svc = New(Config{Authority: a, DB: e.db, Platforms: []string{protocol.PlatformWindows}, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{Authority: a, DB: e.db, Platforms: []string{protocol.PlatformWindows}, Gateway: e.gw,
+		Now: func() time.Time { return e.now }})
 	e.r = gin.New()
 	NewHandler(e.svc, func(*gin.Context) {}, func(*gin.Context) Device { return e.dev }).Register(e.r)
 	return e

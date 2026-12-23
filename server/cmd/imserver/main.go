@@ -167,7 +167,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg)})
 		orgSvc := org.New(org.Config{Store: org.NewMySQLStore(db), Notifier: gw, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
-		authSvc := auth.New(auth.Config{Store: auth.NewMySQLStore(db), Notifier: gw, Departments: orgSvc.Departments(),
+		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw})
+		go caSvc.Run(ctx)
+		login.OnConnected = caSvc.Connected
+		authStore := auth.NewMySQLStore(db)
+		authStore.SetCerts(caSvc)
+		authSvc := auth.New(auth.Config{Store: authStore, Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts()})
 		login.Sessions = authSvc
 		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw}
@@ -217,7 +222,6 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			})
-		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms})
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}

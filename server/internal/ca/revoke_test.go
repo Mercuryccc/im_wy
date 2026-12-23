@@ -1,0 +1,222 @@
+package ca
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"im/server/internal/auth"
+	"im/server/internal/gateway"
+	"im/server/internal/protocol"
+)
+
+type push struct {
+	to []string
+	t  string
+	d  any
+}
+
+// fakeGateway 记下推送；online 是在线终端。
+type fakeGateway struct {
+	mu     sync.Mutex
+	online []gateway.Identity
+	pushed chan push
+}
+
+func (g *fakeGateway) OnlineDevices() []gateway.Identity {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.online)
+}
+
+func (g *fakeGateway) PushDevices(to []string, t string, d any) { g.pushed <- push{to, t, d} }
+
+func (g *fakeGateway) setOnline(ds ...Device) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.online = nil
+	for _, d := range ds {
+		g.online = append(g.online, gateway.Identity{UserID: d.UserID, DeviceID: d.DeviceID, Platform: d.Platform})
+	}
+}
+
+// next 等下一次吊销列表推送。
+func (g *fakeGateway) next(t *testing.T) (push, protocol.CACRLEvent) {
+	t.Helper()
+	select {
+	case p := <-g.pushed:
+		ev, ok := p.d.(protocol.CACRLEvent)
+		if !ok || p.t != protocol.FrameEventPush || ev.Kind != protocol.EventCACRL {
+			t.Fatalf("推送的不是吊销列表：%+v", p)
+		}
+		return p, ev
+	case <-time.After(10 * time.Second):
+		t.Fatal("没有收到吊销列表")
+		return push{}, protocol.CACRLEvent{}
+	}
+}
+
+type noKick struct{}
+
+func (noKick) Kick(string, string, string) {}
+func (noKick) Close(string, int, string)   {}
+func (noKick) Online(string) bool          { return false }
+
+// accounts 是接上了设备证书模块的真实账号服务。
+func (e *env) accounts() *auth.Service {
+	st := auth.NewMySQLStore(e.db)
+	st.SetCerts(e.svc)
+	return auth.New(auth.Config{Store: st, Notifier: noKick{}, Now: func() time.Time { return e.now }})
+}
+
+func (e *env) run() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.svc.Run(ctx); close(done) }()
+	e.t.Cleanup(func() { cancel(); <-done })
+}
+
+// 禁用账号后，在线的桌面端很快收到新的吊销列表，里面是这个账号全部终端还没过期的证书。
+func TestDisableAccountPushesCRL(t *testing.T) {
+	e := newEnv(t)
+	a1, a2, b := e.login(9, "dv_a1", protocol.PlatformWindows), e.login(9, "dv_a2", protocol.PlatformWindows), e.login(17, "dv_b", protocol.PlatformWindows)
+	web := e.login(17, "dv_w", protocol.PlatformWeb)
+	var want []string
+	want = append(want, e.issue(a1).Serial, e.issue(a1).Serial, e.issue(a2).Serial) // a1 续期过，两张都吊销
+	keep := e.issue(b).Serial
+	e.gw.setOnline(b, web)
+	e.run()
+
+	start := time.Now()
+	if err := e.accounts().ForceLogoutUser(context.Background(), 9, protocol.WSKickAccountDisabled); err != nil {
+		t.Fatal(err)
+	}
+	p, ev := e.gw.next(t)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("过了 %v 才推", d)
+	}
+	if !slices.Equal(p.to, []string{"dv_b"}) || ev.CRLNumber != 1 {
+		t.Errorf("推给 %v，版本号 %d", p.to, ev.CRLNumber)
+	}
+	var got []string
+	for _, r := range ev.Revoked {
+		if r.UserID != 9 || r.Reason != protocol.CARevokeAccountDisabled || !r.RevokedAt.Equal(e.now) {
+			t.Errorf("吊销记录 = %+v", r)
+		}
+		got = append(got, r.Serial)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) || slices.Contains(got, keep) {
+		t.Errorf("吊销了 %v，应该是 %v", got, want)
+	}
+	var n int
+	if err := e.db.QueryRow("SELECT COUNT(*) FROM devices WHERE user_id = 9 AND cert_serial IS NOT NULL").Scan(&n); err != nil || n != 0 {
+		t.Errorf("终端上还留着 %d 张当前证书 %v", n, err)
+	}
+	// 被下线的终端拿不到新证书。
+	if _, err := e.svc.Issue(context.Background(), a1, csrPEM(t, newKey(t), &x509.CertificateRequest{})); err == nil {
+		t.Error("下线后还能申请")
+	}
+}
+
+func TestRevokeReasons(t *testing.T) {
+	e := newEnv(t)
+	acc := e.accounts()
+	for i, tc := range []struct{ kick, want string }{
+		{protocol.WSKickAdmin, protocol.CARevokeKicked},
+		{protocol.WSKickPasswordChanged, protocol.CARevokeKicked},
+		{protocol.WSKickDeviceRemoved, protocol.CARevokeDeviceRemoved},
+		{protocol.CARevokeDeviceWiped, protocol.CARevokeDeviceWiped},
+	} {
+		d := e.login(9, "dv_"+string(rune('a'+i)), protocol.PlatformWindows)
+		serial := e.issue(d).Serial
+		if _, err := acc.ForceLogoutDevice(context.Background(), d.DeviceID, tc.kick); err != nil {
+			t.Fatal(err)
+		}
+		l, err := e.svc.CRL(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := slices.IndexFunc(l.Revoked, func(r protocol.CARevokedCert) bool { return r.Serial == serial })
+		if l.CRLNumber != int64(i+1) || k < 0 || l.Revoked[k].Reason != tc.want {
+			t.Errorf("%s：版本号 %d，%+v", tc.kick, l.CRLNumber, l.Revoked)
+		}
+	}
+	// 没有证书的终端下线，列表不变。
+	e.login(9, "dv_z", protocol.PlatformWindows)
+	if _, err := acc.ForceLogoutDevice(context.Background(), "dv_z", protocol.WSKickAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := e.svc.CRL(context.Background()); err != nil || l.CRLNumber != 4 {
+		t.Errorf("版本号 = %+v %v", l, err)
+	}
+}
+
+// 吊销列表接口只给参与降级的终端；过了宽限期的证书移出列表；认证成功后推一次。
+func TestCRL(t *testing.T) {
+	e := newEnv(t)
+	e.dev = e.login(9, "dv_a", protocol.PlatformWindows)
+	get := func() (int, protocol.CACRLResponse) {
+		w := httptest.NewRecorder()
+		e.r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/ca/crl", nil))
+		var l protocol.CACRLResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &l)
+		return w.Code, l
+	}
+	if code, l := get(); code != 200 || l.CRLNumber != 0 || l.Revoked == nil || l.UpdatedAt.IsZero() {
+		t.Errorf("还没有吊销过：%d %+v", code, l)
+	}
+	e.issue(e.dev)
+	if _, err := e.accounts().ForceLogoutDevice(context.Background(), "dv_a", protocol.WSKickAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if _, l := get(); l.CRLNumber != 1 || len(l.Revoked) != 1 {
+		t.Errorf("吊销后 = %+v", l)
+	}
+	e.svc.Connected(context.Background(), gateway.Identity{UserID: 9, DeviceID: "dv_w", Platform: protocol.PlatformWeb}, protocol.WSAuthRequest{})
+	e.svc.Connected(context.Background(), gateway.Identity{UserID: 17, DeviceID: "dv_b", Platform: protocol.PlatformWindows}, protocol.WSAuthRequest{})
+	if p, ev := e.gw.next(t); !slices.Equal(p.to, []string{"dv_b"}) || len(ev.Revoked) != 1 {
+		t.Errorf("认证后推给 %v：%+v", p.to, ev)
+	}
+	e.now = t0.Add(deviceTTL + Grace)
+	if _, l := get(); l.CRLNumber != 1 || len(l.Revoked) != 0 {
+		t.Errorf("过了宽限期 = %+v", l)
+	}
+	e.dev.Platform = protocol.PlatformWeb
+	if code, _ := get(); code != http.StatusForbidden {
+		t.Errorf("浏览器端 = %d", code)
+	}
+}
+
+// 同一台机器重新登录不吊销；退出登录、刷新时发现账号已停用要吊销。会话已吊销过的不重复计。
+func TestRevokeSessionReasons(t *testing.T) {
+	e := newEnv(t)
+	st := auth.NewMySQLStore(e.db)
+	st.SetCerts(e.svc)
+	for _, tc := range []struct{ device, reason, want string }{
+		{"dv_a", "relogin", ""}, {"dv_b", "logout", protocol.CARevokeLoggedOut},
+		{"dv_c", "user_disabled", protocol.CARevokeAccountDisabled}, {"dv_d", "refresh_reused", protocol.CARevokeKicked},
+	} {
+		d := e.login(9, tc.device, protocol.PlatformWindows)
+		serial := e.issue(d).Serial
+		for range 2 {
+			if err := st.RevokeSession(context.Background(), d.SessionID, e.now, tc.reason); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c, err := e.svc.q.GetDeviceCert(context.Background(), serial)
+		if err != nil || c.RevokeReason.String != tc.want || c.RevokedAt.Valid != (tc.want != "") {
+			t.Errorf("%s：%+v %v", tc.reason, c.RevokeReason, err)
+		}
+	}
+	if l, err := e.svc.CRL(context.Background()); err != nil || l.CRLNumber != 3 {
+		t.Errorf("版本号 = %+v %v", l, err)
+	}
+}
