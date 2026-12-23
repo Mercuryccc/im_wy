@@ -38,6 +38,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("", h.do(h.list))
 	g.POST("", h.do(h.open))
 	g.GET("/:space_id", h.do(h.get))
+	g.GET("/:space_id/entries/:entry_id/shares", h.do(h.shares))
+	g.PUT("/:space_id/entries/:entry_id/shares", h.do(h.setShares))
 	g.GET("/:space_id/entries", h.do(h.entries))
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
@@ -304,5 +306,27 @@ func (h *Handler) emptyTrash(c *gin.Context, a Actor) (int, any, error) {
 		return 0, nil, err
 	}
 	resp, err := h.svc.EmptyTrash(c.Request.Context(), a, spaceID)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) shares(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Shares(c.Request.Context(), a.UserID, spaceID, id)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) setShares(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceSetSharesRequest
+	if err := bindBody(c, &req, "items"); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.SetShares(c.Request.Context(), a, spaceID, id, req.Items)
 	return http.StatusOK, resp, err
 }
