@@ -12,7 +12,7 @@ fn rejected(why: &str, urls: &[&str]) {
 fn opens_http_and_https_as_reparsed() {
     let same = [
         "https://im.example/sso/workbench?code=wl_3q2Zk8-_x&app_id=5",
-        "http://10.0.0.8:8080/a/b?q=1#top",
+        "http://sso.example:8080/a/b?q=1#top",
         "https://[fd00::1]/",
     ];
     for url in same {
