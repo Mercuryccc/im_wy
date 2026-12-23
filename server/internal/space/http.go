@@ -3,6 +3,7 @@ package space
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("", h.do(h.list))
 	g.POST("", h.do(h.open))
 	g.GET("/:space_id", h.do(h.get))
+	g.GET("/:space_id/entries", h.do(h.entries))
+	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 }
 
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
@@ -124,4 +127,42 @@ func (h *Handler) get(c *gin.Context, a Actor) (int, any, error) {
 	}
 	sp, err := h.svc.Get(c.Request.Context(), a.UserID, id)
 	return http.StatusOK, sp, err
+}
+
+func (h *Handler) entries(c *gin.Context, a Actor) (int, any, error) {
+	id, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var q protocol.SpaceEntriesQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Entries(c.Request.Context(), a.UserID, id, q)
+	return http.StatusOK, resp, err
+}
+
+// entryPath 取路径里的空间和目录项。
+func entryPath(c *gin.Context) (spaceID, entryID int64, err error) {
+	if spaceID, err = pathID(c, "space_id"); err == nil {
+		entryID, err = pathID(c, "entry_id")
+	}
+	return spaceID, entryID, err
+}
+
+func (h *Handler) entry(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	e, err := h.svc.Entry(c.Request.Context(), a.UserID, spaceID, id)
+	if err != nil {
+		return 0, nil, err
+	}
+	scheme := "http" // im-server 自己终止 TLS，看连接是否 TLS
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	e.Link = fmt.Sprintf("%s://%s/spaces/%d/entries/%d", scheme, c.Request.Host, spaceID, id)
+	return http.StatusOK, e, nil
 }
