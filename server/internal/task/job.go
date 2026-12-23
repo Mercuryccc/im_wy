@@ -52,6 +52,9 @@ type JobRun struct {
 	db *sql.DB
 }
 
+// NewJobRun 返回运行记录 id 对应的一次运行。平时由 task.job 的处理函数建，别的模块只在测试自己的 Job.Run 时用。
+func NewJobRun(sqlDB *sql.DB, id int64) *JobRun { return &JobRun{ID: id, db: sqlDB} }
+
 // SetProgress 记下进度百分比（0–100），后台的运行记录里显示。
 func (r *JobRun) SetProgress(ctx context.Context, pct int) error {
 	pct = min(max(pct, 0), 100)
