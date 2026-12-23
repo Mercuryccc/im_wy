@@ -69,7 +69,7 @@ func TestOfflineWithRealCerts(t *testing.T) {
 		return e.signRaw(t, cert.Serial, raw)
 	}
 	e.now = t0.Add(30 * time.Minute)
-	if err := accounts.ForceLogoutUser(context.Background(), 2, protocol.WSKickAccountDisabled); err != nil {
+	if _, err := accounts.ForceLogoutDevice(context.Background(), "dv_2", protocol.WSKickAccountDisabled); err != nil {
 		t.Fatal(err)
 	}
 	e.now = t0.Add(time.Hour)

@@ -16,7 +16,8 @@ type Store interface {
 	UserByID(ctx context.Context, id int64) (User, error)
 	// LockUser 在事务里读出并锁住账号行，同一账号的登录、改密和失败计数因此串行。
 	LockUser(ctx context.Context, id int64) (User, error)
-	SetUserFailures(ctx context.Context, id int64, count int, lockedUntil, at time.Time) error
+	// SetUserFailures 记下连续输错的次数、锁定到期时间（没锁定为零值）和这次的来源 IP。
+	SetUserFailures(ctx context.Context, id int64, count int, lockedUntil time.Time, ip string, at time.Time) error
 	// SetUserLoggedIn 清零失败计数并记下登录时间。
 	SetUserLoggedIn(ctx context.Context, id int64, at time.Time) error
 	// SetUserPassword 换密码哈希、设置是否须改密，并清零失败计数。

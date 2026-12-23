@@ -561,13 +561,15 @@ func (q *Queries) SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) er
 
 const setUserFailures = `-- name: SetUserFailures :exec
 UPDATE users
-SET failed_count = ?, locked_until = ?, updated_at = ?
+SET failed_count = ?, locked_until = ?, locked_at = ?, failed_ip = ?, updated_at = ?
 WHERE id = ?
 `
 
 type SetUserFailuresParams struct {
 	FailedCount int32
 	LockedUntil sql.NullTime
+	LockedAt    sql.NullTime
+	FailedIp    string
 	UpdatedAt   time.Time
 	ID          int64
 }
@@ -576,6 +578,8 @@ func (q *Queries) SetUserFailures(ctx context.Context, arg SetUserFailuresParams
 	_, err := q.db.ExecContext(ctx, setUserFailures,
 		arg.FailedCount,
 		arg.LockedUntil,
+		arg.LockedAt,
+		arg.FailedIp,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -584,7 +588,7 @@ func (q *Queries) SetUserFailures(ctx context.Context, arg SetUserFailuresParams
 
 const setUserLoggedIn = `-- name: SetUserLoggedIn :exec
 UPDATE users
-SET failed_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
+SET failed_count = 0, locked_until = NULL, locked_at = NULL, last_login_at = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -601,7 +605,7 @@ func (q *Queries) SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams
 
 const setUserPassword = `-- name: SetUserPassword :exec
 UPDATE users
-SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, updated_at = ?
+SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ?
 WHERE id = ?
 `
 

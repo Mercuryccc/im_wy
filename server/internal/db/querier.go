@@ -29,6 +29,7 @@ type Querier interface {
 	// 上次发布中途断开留下的接收人，分批删。
 	ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error)
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
+	ClearUserDeviceCerts(ctx context.Context, arg ClearUserDeviceCertsParams) error
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
@@ -345,6 +346,8 @@ type Querier interface {
 	// 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
 	RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsParams) (int64, error)
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
+	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
+	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
