@@ -1,7 +1,7 @@
 //! 本机的直连端点：监听、按需建连接、收发请求。不依赖 Tauri，测试里可以在一个或两个进程里起多个。
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, Semaphore};
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
@@ -22,12 +22,16 @@ use super::conn::{lock, Conn, Fail, Handler, Pool, Reply, ANSWER_TIMEOUT};
 use super::der::{cert_info, CertInfo};
 use super::identity::{DirectCert, Identity, InstallCert};
 use super::tls::{client_config, server_config, Trust};
+use super::vault::Vault;
 use super::PeerRef;
 
 /// 建连（含 TLS）最多多久。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// 同时在握手的连接数：没通过认证的不能把资源占满。
+/// 连上以后多久没有发来第一个字节就断开。
+const FIRST_BYTE: Duration = Duration::from_secs(2);
+/// 同时在握手的连接数，总数和每个来源地址的：没通过认证的不能把名额占满。超过的直接断开，不排队。
 const MAX_HANDSHAKES: usize = 64;
+const MAX_PER_IP: usize = 4;
 
 /// 一台要连的终端，字段同 link.ts 的 DirectTarget。
 #[derive(Debug, Clone, Deserialize)]
@@ -67,6 +71,35 @@ pub enum Event {
 }
 
 pub type Emit = Box<dyn Fn(Event) + Send + Sync>;
+
+/// 正在握手的连接，按来源地址计数。
+type Handshakes = Arc<Mutex<HashMap<IpAddr, usize>>>;
+
+/// 占着一个握手名额，丢掉时让出来。
+struct Slot(Handshakes, IpAddr);
+
+impl Slot {
+    fn take(all: &Handshakes, ip: IpAddr) -> Option<Slot> {
+        let mut map = lock(all);
+        if map.values().sum::<usize>() >= MAX_HANDSHAKES || map.get(&ip).is_some_and(|n| *n >= MAX_PER_IP) {
+            return None;
+        }
+        *map.entry(ip).or_default() += 1;
+        Some(Slot(all.clone(), ip))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut map = lock(&self.0);
+        if let Some(n) = map.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&self.1);
+            }
+        }
+    }
+}
 
 pub struct Node {
     pub trust: Arc<Trust>,
@@ -116,6 +149,12 @@ impl Node {
         lock(&self.identity).as_ref().map(|i| i.me.clone())
     }
 
+    /// 这个位置在当前账号的收件目录里时，读写要加解密。
+    pub(super) fn vault(&self, path: &Path) -> Result<Option<Vault>, String> {
+        let account = lock(&self.identity).as_ref().map(|i| i.dir().to_path_buf());
+        account.map_or(Ok(None), |dir| Vault::in_account(&dir, path))
+    }
+
     pub fn csr(&self) -> Result<String, String> {
         lock(&self.identity).as_mut().ok_or("还没有登录")?.csr()
     }
@@ -123,8 +162,12 @@ impl Node {
     pub fn install(&self, cert: &InstallCert) -> Result<DirectCert, String> {
         let mut id = lock(&self.identity);
         let id = id.as_mut().ok_or("还没有登录")?;
+        let old = id.cert.as_ref().map(|c| c.info.serial.clone());
         let done = id.install(cert)?;
         *lock(&self.server) = Some(server_config(id, &self.trust)?);
+        if old.is_some_and(|s| s != done.serial) {
+            self.pool.retire_all();
+        }
         Ok(done)
     }
 
@@ -157,11 +200,10 @@ impl Node {
     // ---------- 连接 ----------
 
     pub async fn serve(self: Arc<Self>, listener: TcpListener) {
-        let slots = Arc::new(Semaphore::new(MAX_HANDSHAKES));
+        let slots = Handshakes::default();
         loop {
-            let Ok(slot) = slots.clone().acquire_owned().await else { return };
-            let stream = match listener.accept().await {
-                Ok((stream, _)) => stream,
+            let (stream, from) = match listener.accept().await {
+                Ok(s) => s,
                 Err(e) => {
                     log::debug!("接受直连连接出错：{e}");
                     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -169,9 +211,13 @@ impl Node {
                 }
             };
             let Some(config) = lock(&self.server).clone() else { continue }; // 没登录或没有证书
+            let Some(slot) = Slot::take(&slots, from.ip()) else { continue };
             let node = self.clone();
             tokio::spawn(async move {
                 // 探测只连一下就关，也走到这里；不算错
+                if !matches!(timeout(FIRST_BYTE, stream.peek(&mut [0])).await, Ok(Ok(1))) {
+                    return;
+                }
                 if let Ok(Ok(tls)) = timeout(CONNECT_TIMEOUT, TlsAcceptor::from(config).accept(stream)).await {
                     if let Some(info) = peer_info(tls.get_ref().1.peer_certificates()) {
                         let initiator = info.peer.device_id.clone();
@@ -233,11 +279,11 @@ impl Node {
         Err(Fail::Net(last))
     }
 
-    /// 发一个请求并等结果。原来的连接断了就重新连一次再发：请求重复到达没有影响。
+    /// 发一个请求并等结果。原来的连接断了、没有响应就重新连一次再发：请求重复到达没有影响。
     pub async fn request(self: &Arc<Self>, to: &Target, t: &str, d: &Value) -> Result<Value, Fail> {
         let (conn, reused) = self.connect(to).await?;
         match conn.request(t, d).await {
-            Err(Fail::Closed) if reused => self.connect(to).await?.0.request(t, d).await,
+            Err(Fail::Closed | Fail::Silent) if reused => self.connect(to).await?.0.request(t, d).await,
             r => r,
         }
     }

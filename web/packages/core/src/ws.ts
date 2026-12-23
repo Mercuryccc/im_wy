@@ -278,8 +278,13 @@ export class WsTransport {
   }
 
   private checkDegrade(now = Date.now()): void {
-    if (this.stopped || this.degradeAt === undefined || now < this.degradeAt) return
+    if (this.stopped || this.degradeAt === undefined) return
     if (this.statusValue !== 'connecting' && this.statusValue !== 'reconnecting') return
+    // 等的时候系统对时把时钟往回拨了：按剩下的时间重新定时（往回拨得再多也不超过 30 秒）
+    if (now < this.degradeAt) {
+      this.degradeAt = Math.min(this.degradeAt, now + DEGRADED_AFTER_MS)
+      return this.armDegrade(now)
+    }
     if (now - this.degradeAt > SLEPT_MS) {
       this.degradeAt = now + DEGRADED_AFTER_MS
       return this.armDegrade(now)

@@ -2,11 +2,12 @@
 /**
  * 服务器连接中断、恢复后补传时标题栏下面的一条（原型 Offline 的 .dgb，40 高）。
  * 浏览器端、直连用不了的桌面端也会降级，只是不能直连收发，文字不同。
+ * 读屏软件只播报固定的说明：重连次数、补传进度一直在变，放在播报区域外面。
  */
 import { computed } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
 import { im } from '../client'
-import { backlogText, directOn, resync, resyncing, retries, serverDown } from '../im/direct'
+import { backlogText, directOn, directProblem, resync, resyncing, retries, serverDown } from '../im/direct'
 
 const progress = computed(() => {
   const p = resync.value
@@ -19,21 +20,28 @@ const progress = computed(() => {
   <div
     v-if="serverDown"
     class="dgb"
-    role="status"
   >
     <ImIcon
       name="warn"
       class="bi"
       :size="18"
     />
-    <template v-if="directOn">
+    <span
+      v-if="directOn"
+      class="say"
+      role="status"
+    >
       <b>服务器连接中断，已切换到局域网直连。</b>
       <span class="ell bt">单聊、群聊可继续收发，文件可直接传输；建群、公告、文件库和 AI 暂不可用。服务器恢复后自动补传。</span>
-    </template>
-    <template v-else>
-      <b>服务器连接中断。</b>
-      <span class="ell bt">现在发的消息会在恢复后自动发出；建群、公告、文件库和 AI 暂不可用。</span>
-    </template>
+    </span>
+    <span
+      v-else
+      class="say"
+      role="status"
+    >
+      <b>服务器连接中断{{ directProblem && '，暂不能直连' }}。</b>
+      <span class="ell bt">{{ directProblem && `${directProblem}。` }}现在发的消息会在恢复后自动发出；建群、公告、文件库和 AI 暂不可用。</span>
+    </span>
     <span
       v-if="retries"
       class="br num"
@@ -52,21 +60,29 @@ const progress = computed(() => {
   <div
     v-else-if="resyncing"
     class="dgb s-info"
-    role="status"
   >
     <ImIcon
       name="refresh"
       class="bi"
       :size="18"
     />
-    <b>已重新连上服务器，正在补传直连期间的{{ progress ? ` ${progress.what}` : '消息' }}。</b>
-    <span class="ell bt">补传完自动退出直连，期间可以照常聊天。</span>
+    <span
+      class="say"
+      role="status"
+    >
+      <b>已重新连上服务器，正在补传直连期间的{{ progress ? ` ${progress.what}` : '消息' }}。</b>
+      <span class="ell bt">补传完自动退出直连，期间可以照常聊天。</span>
+    </span>
     <span
       v-if="progress"
       class="br num"
     ><span
       class="prog s-info"
-      aria-hidden="true"
+      role="progressbar"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      :aria-valuenow="progress.percent"
+      :aria-label="`补传进度 ${progress.percent}%`"
     ><i :style="{ width: `${progress.percent}%` }" /></span>{{ progress.text }}</span>
   </div>
 </template>
@@ -89,6 +105,13 @@ const progress = computed(() => {
 .dgb .bi {
   flex: none;
   color: var(--warn-tx);
+}
+.dgb .say {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .dgb b {
   flex: none;

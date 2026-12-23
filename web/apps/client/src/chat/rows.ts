@@ -107,8 +107,8 @@ export interface RowContext {
   /** 降级时、恢复后补传时给出。 */
   direct?: {
     convType: string | undefined
-    /** 已经重新连上，还在补传。 */
-    resyncing: boolean
+    /** 连着服务器：还没补传的等着补传，不是等对方上线。 */
+    connected: boolean
     /** 切换到直连的时间；没切到直连为 0。 */
     since: number
   }
@@ -133,8 +133,8 @@ function delivery(msg: StoredMessage, ctx: RowContext): DeliveryVM | undefined {
   if (p2p.state === 'rejected') return { text: `未能存档：${REJECT_TEXT[p2p.reason ?? ''] ?? '服务器没有接收'}`, tone: 'bad' }
   const people = new Set((p2p.acks ?? []).filter((a) => a.user_id !== ctx.meId).map((a) => a.user_id)).size
   const type = ctx.direct?.convType
+  if (ctx.direct?.connected) return { text: people ? '已送达 · 待补传到服务器' : '待补传到服务器', tone: 'q' }
   if (type === 'self') return p2p.acks?.length ? { text: '已送达 · 直连', tone: 'ok' } : { text: '已保存在本机', tone: 'q' }
-  if (ctx.direct?.resyncing) return { text: people ? '已送达 · 待补传到服务器' : '待补传到服务器', tone: 'q' }
   if (people) return { text: type === 'group' ? `已送达 ${people} 人 · 直连` : '已送达 · 直连', tone: 'ok' }
   if (type === 'group') return { text: '等服务器恢复后送达', tone: 'q' }
   return p2p.refused?.some((r) => r.user_id !== ctx.meId) ? { text: '对方没有接收', tone: 'bad' } : { text: '等待对方上线', tone: 'q' }

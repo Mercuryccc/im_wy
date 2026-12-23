@@ -1,5 +1,5 @@
 /**
- * 联调测试的环境（vitest globalSetup）：建临时数据库 → imserver migrate → 写测试账号 → 起 serve 和 worker。
+ * 联调测试的环境（vitest globalSetup）：建临时数据库 → imctl ca init → imserver migrate → 写测试账号 → 起 serve 和 worker。
  * 少一项配置、连不上服务或服务起不来都直接报错，不跳过。跑法见 vitest.integration.config.ts。
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -90,6 +90,11 @@ export default async function setup(project: TestProject): Promise<() => Promise
 
   mysql(`CREATE DATABASE ${db};`)
   try {
+    // 内网证书每次新生成，只在临时目录里，跑完删掉
+    const ca = spawnSync(env('IM_ITEST_IMCTL'), ['ca', 'init', '--host', '127.0.0.1', '--data-dir', dataDir], { encoding: 'utf8' })
+    if (ca.error) throw ca.error
+    if (ca.status !== 0) throw new Error(`imctl ca init 失败：${ca.stdout}${ca.stderr}`)
+
     const migrate = spawnSync(bin, ['migrate'], { env: serverEnv, encoding: 'utf8' })
     if (migrate.error) throw migrate.error
     if (migrate.status !== 0) throw new Error(`imserver migrate 失败：${migrate.stdout}${migrate.stderr}`)

@@ -192,7 +192,7 @@ export function convDisplay(entry: ConvEntry): { title: string; preview: string;
     title: entry.kind === 'ai' ? 'AI 助手' : conversationTitle(conv),
     preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : '',
     time: lastTime(conv),
-    mention: entry.kind === 'conv' && conv.mention_seq !== undefined && conv.mention_seq > (conv.read_seq ?? 0),
+    mention: entry.kind === 'conv' && (!!conv.mention_local || (conv.mention_seq ?? 0) > (conv.read_seq ?? 0)),
   }
 }
 
@@ -507,6 +507,7 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
     return
   }
   try {
+    if (serverDown.value) throw new Error('服务器连接中断') // 不等请求超时，直接用存下的
     const [members, reads] = await Promise.all([im.convs.members(convId), im.convs.reads(convId)])
     if (token !== openToken) return
     meta.members = members.items
@@ -633,7 +634,15 @@ function rememberOwnTexts(list: StoredMessage[]): void {
 
 function onPush(frame: Frame): void {
   if (frame.t !== 'msg.push') return
-  considerNotice(frame.d as StoredMessage)
+  const msg = frame.d as StoredMessage
+  if (msg.origin === 'p2p') void noticeResynced(msg)
+  else considerNotice(msg)
+}
+
+/** 补传后服务端推给全体成员，也包括直连时已经收到的人：那时提醒过了，不再提醒。 */
+async function noticeResynced(msg: StoredMessage): Promise<void> {
+  const local = await engine.store.getMessage(msg.conv_id, msg.id)
+  if (!local?.p2p) considerNotice(msg)
 }
 
 /** 用户正在看聊天界面：页面可见且窗口在前台。 */

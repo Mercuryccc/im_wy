@@ -136,3 +136,12 @@ impl TestCa {
         id
     }
 }
+
+/// 证书请求里的公钥：找 BIT STRING（66 字节、没有多余的位）里 04 开头的那个点。
+pub fn public_key(csr_pem: &str) -> Vec<u8> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let body: String = csr_pem.lines().filter(|l| !l.starts_with("--")).collect();
+    let der = STANDARD.decode(body).unwrap();
+    let at = der.windows(4).position(|w| w == [0x03, 0x42, 0x00, 0x04]).unwrap() + 3;
+    der[at..at + 65].to_vec()
+}

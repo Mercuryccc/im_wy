@@ -11,9 +11,9 @@ import { imageEntry, loadImage } from '../im/images'
 const props = defineProps<{
   file: MessageFile
   /** 直连收到、服务器上还没有的图片。 */
-  direct?: { receiving?: DirectReceiving }
+  direct?: { canReceive: boolean; receiving?: DirectReceiving }
 }>()
-const emit = defineEmits<{ open: [] }>()
+const emit = defineEmits<{ open: []; receive: [] }>()
 
 const size = computed(() => fitImage(props.file.width, props.file.height) ?? { width: 240, height: 160 })
 const entry = computed(() => (props.file.id ? imageEntry('thumb', props.file.id) : undefined))
@@ -28,7 +28,7 @@ const note = computed(() => {
     const r = props.direct?.receiving
     if (r?.state === 'running') return `直连接收中 ${r.size ? Math.floor((r.received / r.size) * 100) : 0}%`
     if (r?.state === 'waiting') return '等待对方上线后接着接收'
-    return r?.error ?? '图片还没有上传'
+    return r?.error ?? (props.direct?.canReceive ? '图片还没有接收' : '图片还没有上传')
   }
   switch (entry.value?.status) {
     case 'pending':
@@ -45,6 +45,9 @@ const note = computed(() => {
       return '图片加载中…'
   }
 })
+
+/** 没在收、或没收成的可以再收。 */
+const canReceive = computed(() => !props.file.id && !!props.direct?.canReceive && (props.direct.receiving?.state ?? 'failed') === 'failed')
 
 const canOpen = computed(() => !!props.file.id && entry.value?.status !== 'gone' && entry.value?.status !== 'missing')
 </script>
@@ -86,6 +89,17 @@ const canOpen = computed(() => !!props.file.id && entry.value?.status !== 'gone'
         name="refresh"
         :size="14"
       />重试
+    </button>
+    <button
+      v-if="canReceive"
+      type="button"
+      class="btn btn-t btn-sm retry"
+      @click="emit('receive')"
+    >
+      <ImIcon
+        name="download"
+        :size="14"
+      />{{ direct?.receiving ? '重新接收' : '接收' }}
     </button>
   </figure>
 </template>
