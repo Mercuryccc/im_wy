@@ -77,9 +77,10 @@ function closeMenu(): void {
   userBox.value?.querySelector<HTMLElement>('.user')?.focus()
 }
 
+/** 先离开页面再退出：有初始密码没保存时会先问，点“取消”留下来，登录要还在。 */
 async function onLogout(): Promise<void> {
+  if (await router.replace('/login')) return
   await auth.logout()
-  void router.replace('/login')
 }
 </script>
 

@@ -16,6 +16,7 @@ vi.mock('../../api/http', async (original) => {
 
 const saved: string[] = vi.hoisted(() => [])
 const KEY = 'im-admin-import:9'
+const LOST = '初始密码清单不能再下载（已下载过、超过 30 分钟或没有收到）。没有拿到的，请给他们重置密码'
 const offline = (): never => {
   throw new TypeError('Failed to fetch')
 }
@@ -164,8 +165,76 @@ describe('Excel 批量导入', () => {
     await click('.el-dialog button', '导入 16 人')
     on('GET /admin/import/4', () => finished(false))
     await click('.el-dialog button', '下载初始密码')
-    await shows('初始密码清单没有收到，服务端已经删除。请给这批人重置密码：在人员列表按来源“Excel 导入”、状态“待激活”筛选后批量重置。')
+    await shows('初始密码清单没有收到，服务端已经删除')
+    await shows(LOST)
+    expect(pageText()).toContain('在人员列表按状态“待激活”筛选，“账号来源”是“Excel 导入”的就是导入的人（以前导入、还没登录过的也在里面，只选这次的），在每个人的“…”菜单里重置。')
     expect(saved).toEqual([])
+  })
+
+  it('清单没收到、状态也没查到：重试以后、重新打开以后都说明要重置密码', async () => {
+    on('POST /admin/import/4/confirm', () => finished())
+    on('GET /admin/import/4/passwords', offline)
+    await show()
+    await choose()
+    await click('.el-dialog button', '导入 16 人')
+    on('GET /admin/import/4', offline)
+    await click('.el-dialog button', '下载初始密码')
+    await shows('没有取到上次导入的结果，可能是网络或服务暂时不通')
+    on('GET /admin/import/4', () => finished(false))
+    await click('.el-dialog button', '重试')
+    await shows(LOST)
+    // 下载途中刷新了页面：编号还在，清单已经没了
+    sessionStorage.setItem(KEY, '4')
+    await show()
+    await shows(LOST)
+  })
+
+  it('宽屏能按来源筛选、批量重置，补救的说法跟着变', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }))
+    sessionStorage.setItem(KEY, '4')
+    on('GET /admin/import/4', () => finished(false))
+    await show()
+    vi.unstubAllGlobals()
+    await shows('只选这次的），选中后批量重置。')
+  })
+
+  it('写入途中登录失效：说明原因、接着查，查到以后去掉；重新打开也说明', async () => {
+    const lapsed = (): never => {
+      throw new ApiError(401, 'unauthorized', '登录已失效，请重新登录')
+    }
+    on('POST /admin/import/4/confirm', () => report({ status: 'importing' }))
+    on('GET /admin/import/4', lapsed)
+    await show()
+    await choose()
+    await click('.el-dialog button', '导入 16 人')
+    await shows('暂时查不到进度：登录已失效，请重新登录。写入在服务器上进行，不受影响；这里会接着查。')
+    await show() // 换了菜单再回来
+    await shows('没有取到上次导入的结果：登录已失效，请重新登录。')
+    expect(sessionStorage.getItem(KEY)).toBe('4')
+    on('GET /admin/import/4', () => report({ status: 'importing' }))
+    await click('.el-dialog button', '重试')
+    on('GET /admin/import/4', offline)
+    await shows('暂时查不到进度：连不上服务器。')
+    on('GET /admin/import/4', () => finished())
+    await shows('已新建 16 人')
+    expect(pageText()).not.toContain('暂时查不到进度')
+  })
+
+  it('正在下载清单时算没保存完；点了“已保存”就不算', async () => {
+    on('POST /admin/import/4/confirm', () => finished())
+    let answer!: () => void
+    on('GET /admin/import/4/passwords', () => new Promise<void>((r) => (answer = r)))
+    await show()
+    await choose()
+    await click('.el-dialog button', '导入 16 人')
+    expect(dialog.value!.unsaved).toBe(false)
+    await click('.el-dialog button', '下载初始密码')
+    expect(dialog.value!.unsaved).toBe(true)
+    answer()
+    await vi.waitFor(() => byText('.el-dialog button', '已保存，关闭'))
+    expect(dialog.value!.unsaved).toBe(true)
+    await click('.el-dialog button', '已保存，关闭')
+    expect(dialog.value!.unsaved).toBe(false)
   })
 
   it('关掉弹窗后写入失败：弹出原因，刷新页面后还能看到，看过才清掉', async () => {
@@ -179,6 +248,16 @@ describe('Excel 批量导入', () => {
     failed = true
     await vi.waitFor(() => expect(document.querySelector('.el-message')?.textContent).toContain('没有导入任何人员：第 3 行写入出错'))
     await show()
+    await shows('没有导入任何人员：第 3 行写入出错')
+    // 重新打开时没查到就关掉：没看到原因，编号还要留着
+    const answer = (): AdminImport => report({ status: 'failed', error: '第 3 行写入出错' })
+    on('GET /admin/import/4', offline)
+    await dialog.value!.show()
+    await shows('没有取到上次导入的结果')
+    await click('.el-dialog button', '关闭')
+    expect(sessionStorage.getItem(KEY)).toBe('4')
+    on('GET /admin/import/4', answer)
+    await dialog.value!.show()
     await shows('没有导入任何人员：第 3 行写入出错')
     await click('.el-dialog button', '取消')
     expect(sessionStorage).toHaveLength(0)
