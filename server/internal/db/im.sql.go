@@ -1353,7 +1353,7 @@ func (q *Queries) SearchScope(ctx context.Context, userID int64) ([]SearchScopeR
 }
 
 const searchableMessages = `-- name: SearchableMessages :many
-SELECT m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind, m.content, m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind
+SELECT STRAIGHT_JOIN m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind, m.content, m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind
 FROM messages m
 JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ?
 WHERE m.id IN (/*SLICE:ids*/?) AND cm.status = 'active' AND m.seq > cm.joined_seq
@@ -1370,6 +1370,8 @@ type SearchableMessagesRow struct {
 }
 
 // 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
+// STRAIGHT_JOIN 固定先按 ID 取消息：MySQL 抽样估出的“每个会话有几条消息”常常少几十倍，会改成从本人的会话出发，
+// 把这些会话的消息整段扫一遍，消息越多越慢。
 func (q *Queries) SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error) {
 	query := searchableMessages
 	var queryParams []interface{}
