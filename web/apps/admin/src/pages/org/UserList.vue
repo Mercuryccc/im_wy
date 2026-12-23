@@ -9,10 +9,12 @@ import { shortTime } from '../../format'
 import { useWide } from '../../useWide'
 import { USER_SOURCES, USER_STATES, userState } from './labels'
 import PersonCell from './PersonCell.vue'
+import type { Blocked, UserAction } from './limits'
+import UserMenu from './UserMenu.vue'
 import type { DeptStore } from './useDepts'
 
-const props = defineProps<{ store: DeptStore; deptId: number }>()
-const emit = defineEmits<{ edit: [user: AdminUser] }>()
+const props = defineProps<{ store: DeptStore; deptId: number; blocked: Blocked }>()
+const emit = defineEmits<{ edit: [user: AdminUser]; action: [action: UserAction, users: AdminUser[]]; export: [users: AdminUser[]] }>()
 
 const wide = useWide()
 const query = reactive({ q: '', state: '', source: '', joined: null as [string, string] | null })
@@ -21,6 +23,8 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = computed(() => (wide.value ? 20 : 10))
 const loading = ref(false)
+const picked = ref<AdminUser[]>([])
+const table = ref<{ clearSelection: () => void }>()
 
 const columns = computed<ColumnDef[]>(() => {
   const extra = (cols: ColumnDef[]): ColumnDef[] => (wide.value ? cols : [])
@@ -82,7 +86,7 @@ const deptNames = (u: AdminUser): string => u.depts.map((d) => props.store.path(
 /** 主部门的职务；内置管理员没有职务。 */
 const titleOf = (u: AdminUser): string => u.depts.find((d) => d.primary)?.title || (u.builtin ? '内置管理员' : '—')
 
-defineExpose({ load, filters })
+defineExpose({ load, filters, rows })
 </script>
 
 <template>
@@ -90,7 +94,40 @@ defineExpose({ load, filters })
     :title="store.byId.value.get(deptId)?.name ?? '人员'"
     :sub="`${total} 人 · 含下级部门`"
     aria-label="人员列表"
+    :selecting="picked.length > 0"
   >
+    <template #toolbar>
+      <span class="picked">已选 <b>{{ picked.length }}</b> 人</span>
+      <el-button @click="emit('export', picked)">
+        <MenuIcon
+          name="download"
+          :size="16"
+        />导出所选
+      </el-button>
+      <el-button
+        v-if="wide"
+        @click="emit('action', 'reset', picked)"
+      >
+        <MenuIcon
+          name="key"
+          :size="16"
+        />重置密码
+      </el-button>
+      <el-button
+        type="danger"
+        plain
+        @click="emit('action', 'disable', picked)"
+      >
+        禁用账号
+      </el-button>
+      <span style="flex: 1" />
+      <el-button
+        text
+        @click="table?.clearSelection()"
+      >
+        取消选择
+      </el-button>
+    </template>
     <template #head>
       <el-input
         v-model.lazy="query.q"
@@ -154,10 +191,13 @@ defineExpose({ load, filters })
     </template>
 
     <AdminTable
+      ref="table"
+      selectable
       :columns="columns"
       :rows="rows"
       :loading="loading"
       empty-text="没有符合条件的人员"
+      @select="(users) => (picked = users)"
     >
       <template #cell-display_name="{ row }">
         <PersonCell
@@ -191,6 +231,11 @@ defineExpose({ load, filters })
         >
           编辑
         </el-button>
+        <UserMenu
+          :user="row"
+          :blocked="blocked"
+          @action="(action) => emit('action', action, [row])"
+        />
       </template>
     </AdminTable>
 
@@ -213,4 +258,6 @@ defineExpose({ load, filters })
 
 <style scoped>
 .soft { color: var(--ink2); }
+.picked { margin-right: 8px; font-size: 13px; line-height: 20px; color: var(--ink2); }
+.picked b { color: var(--link); }
 </style>

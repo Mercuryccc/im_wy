@@ -17,7 +17,7 @@ const Page = defineComponent({
   setup() {
     const store = useDepts()
     void store.load()
-    return () => h(UserList, { store, deptId: deptId.value, onEdit: (u: { display_name: string }) => edited.push(u.display_name) })
+    return () => h(UserList, { store, deptId: deptId.value, blocked: () => undefined, onEdit: (u: { display_name: string }) => edited.push(u.display_name) })
   },
 })
 const queries = (): AdminUserListRequest[] => sent('GET /admin/users') as AdminUserListRequest[]

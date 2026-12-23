@@ -68,8 +68,10 @@ export async function click(selector: string, text: string): Promise<void> {
 
 /** 点开下拉菜单，返回其中一项。 */
 export async function menuItem(trigger: string, item: string): Promise<HTMLElement> {
-  byText('button', trigger).click()
-  return vi.waitFor(() => byText('.el-dropdown-menu__item', item))
+  const button = byText('button', trigger)
+  button.click()
+  // 每个按钮有自己的菜单，刚关上的那个可能还没收起
+  return vi.waitFor(() => byText(`[aria-labelledby="${button.id}"] .el-dropdown-menu__item`, item))
 }
 
 /** 填输入框：按占位文字或 aria-label 找。 */

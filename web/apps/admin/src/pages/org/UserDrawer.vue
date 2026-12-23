@@ -97,8 +97,9 @@ async function save(): Promise<void> {
 }
 
 /** 页面在抽屉外面做了禁用、重置、改角色：换成最新的账号信息，没保存的修改留着。 */
-function refresh(u: AdminUser): void {
-  if (visible.value && user.value?.id === u.id) user.value = u
+function refresh(list: AdminUser[]): void {
+  const latest = list.find((u) => u.id === user.value?.id)
+  if (visible.value && latest) user.value = latest
 }
 
 defineExpose({ show, refresh })
