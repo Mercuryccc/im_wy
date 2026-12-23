@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"image"
 	"image/draw"
@@ -287,7 +286,7 @@ func (s *Server) fileChatAccess(f *fileRec, u *user, own bool) *apiError {
 	return nil
 }
 
-// fileChatRef 找引用这个聊天文件的消息（image、file、sticker），返回序号和是否已撤回。
+// fileChatRef 找引用这个聊天文件的消息（含聊天记录条目里的），返回序号和是否已撤回。
 // 示例聊天文件（ID 不超过 fileSeedMaxID）没有对应的消息，视为在会话开头（序号 1）就已发出。调用方持有 mu。
 func (s *Server) fileChatRef(f *fileRec) (int64, bool, bool) {
 	st := s.fileSt()
@@ -301,19 +300,9 @@ func (s *Server) fileChatRef(f *fileRec) (int64, bool, bool) {
 			return m.Seq, m.Recalled != nil, true
 		}
 	}
-	for _, m := range c.msgs {
-		switch m.Kind {
-		case protocol.MsgKindImage, protocol.MsgKindFile, protocol.MsgKindSticker:
-		default:
-			continue
-		}
-		var fc struct {
-			File protocol.FileRef `json:"file"`
-		}
-		if m.Recalled == nil && json.Unmarshal(m.Content, &fc) == nil && fc.File.ID == f.info.ID {
-			st.refs[f.info.ID] = m.ID
-			return m.Seq, false, true
-		}
+	if m := s.convFileMsg(f); m != nil {
+		st.refs[f.info.ID] = m.ID
+		return m.Seq, m.Recalled != nil, true
 	}
 	if f.info.ID <= fileSeedMaxID {
 		return 1, false, true
