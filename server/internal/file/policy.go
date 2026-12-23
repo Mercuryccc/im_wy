@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
 
@@ -74,24 +75,25 @@ func extSet(list string) map[string]bool {
 	return m
 }
 
-// previewOf 是文件的预览状态。图片和 PDF 直接看原文件；Office 转换和文本预览由「公告与文件库 · 公告、文件库与
-// Office 预览」接入，接上前是 unsupported（客户端提示下载查看）。
-func previewOf(name string) protocol.FilePreview {
-	ext := Ext(name)
+// previewOf 是文件的预览状态。图片和 PDF 直接看原文件，文本看前 1 MB；Office 转换还没接上，
+// 是 unsupported（客户端提示下载查看）。
+func previewOf(f db.GetFileRow) protocol.FilePreview {
+	ext := Ext(f.Name)
 	unsupported := func(kind, reason string) protocol.FilePreview {
 		return protocol.FilePreview{Kind: kind, Status: protocol.FilePreviewStatusUnsupported, Reason: reason}
 	}
 	switch {
 	case imageExts[ext]:
 		return protocol.FilePreview{Kind: protocol.FilePreviewKindImage, Status: protocol.FilePreviewStatusReady,
-			ContentType: MimeOf(name)}
+			ContentType: MimeOf(f.Name)}
 	case ext == "pdf":
 		return protocol.FilePreview{Kind: protocol.FilePreviewKindPDF, Status: protocol.FilePreviewStatusReady,
 			ContentType: "application/pdf"}
 	case officeExts[ext]:
 		return unsupported(protocol.FilePreviewKindOffice, protocol.FilePreviewReasonTypeUnsupported)
 	case textExts[ext]:
-		return unsupported(protocol.FilePreviewKindText, protocol.FilePreviewReasonTypeUnsupported)
+		return protocol.FilePreview{Kind: protocol.FilePreviewKindText, Status: protocol.FilePreviewStatusReady,
+			ContentType: "text/plain; charset=utf-8", Truncated: f.Size > textMax}
 	case unsafeExts[ext]:
 		return unsupported(protocol.FilePreviewKindNone, protocol.FilePreviewReasonUnsafeType)
 	}

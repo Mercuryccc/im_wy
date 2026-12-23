@@ -344,7 +344,7 @@ func (s *Service) uploadView(ctx context.Context, up db.UploadSession) (*protoco
 func fileInfo(f db.GetFileRow) protocol.FileInfo {
 	return protocol.FileInfo{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime, SHA256: hex.EncodeToString([]byte(f.Sha256.String)),
 		Purpose: f.Purpose, ConvID: f.ConvID.Int64, SpaceID: f.SpaceID.Int64, UploaderKind: f.UploaderKind,
-		UploaderID: f.UploaderID, CreatedAt: f.CreatedAt.UTC(), ThumbStatus: f.ThumbStatus, Preview: previewOf(f.Name)}
+		UploaderID: f.UploaderID, CreatedAt: f.CreatedAt.UTC(), ThumbStatus: f.ThumbStatus, Preview: previewOf(f)}
 }
 
 // inTx 在一个事务里执行 fn；fn 返回错误时回滚。
