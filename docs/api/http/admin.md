@@ -17,7 +17,7 @@
 
 | 方法与路径 | 用途 | 谁能调 | 操作日志 |
 | --- | --- | --- | --- |
-| `GET /api/v1/admin/users` | 人员列表（筛选、分页） | 系统管理员；部门管理员（管理范围内） | 写（第一页），`admin.user.query` |
+| `GET /api/v1/admin/users` | 人员列表（筛选、分页） | 系统管理员；部门管理员（管理范围内） | 写（[翻页不重复写](audit.md#哪些操作写日志)），`admin.user.query` |
 | `GET /api/v1/admin/users/{user_id}` | 人员详情 | 同上 | 写，`admin.user.view` |
 | `POST /api/v1/admin/users` | 新建人员 | 系统管理员；部门管理员（建在管理范围内） | 写，`admin.user.create` |
 | `PATCH /api/v1/admin/users/{user_id}` | 修改资料和所属部门 | 系统管理员；部门管理员（管理范围内，限定字段） | 写，`admin.user.update` |
@@ -43,7 +43,7 @@
 | `GET /api/v1/admin/import/{import_id}/issues` | 下载问题清单 | 系统管理员 | 写，`admin.import.issues_download` |
 | `POST /api/v1/admin/import/{import_id}/confirm` | 确认写入 | 系统管理员 | 写，`admin.import.confirm` |
 | `GET /api/v1/admin/import/{import_id}/passwords` | 下载新账号的初始密码（一次） | 系统管理员 | 写，`admin.import.passwords_download` |
-| `GET /api/v1/admin/registrations` | 注册申请列表 | 系统管理员；部门管理员（申请的部门在管理范围内） | 写（第一页），`admin.registration.query` |
+| `GET /api/v1/admin/registrations` | 注册申请列表 | 系统管理员；部门管理员（申请的部门在管理范围内） | 写（[翻页不重复写](audit.md#哪些操作写日志)），`admin.registration.query` |
 | `POST /api/v1/admin/registrations/{reg_id}/approve` | 通过 | 同上 | 写，`admin.registration.approve` |
 | `POST /api/v1/admin/registrations/{reg_id}/reject` | 退回，可写原因 | 同上 | 写，`admin.registration.reject` |
 | `GET /api/v1/admin/visibility/rules` | 可见性规则列表 | 系统管理员 | 不写 |
@@ -53,7 +53,7 @@
 | `GET /api/v1/admin/visibility/preview` | 预览某人能看到谁 | 系统管理员 | 不写 |
 | `GET /api/v1/admin/visibility/fields` | 资料字段的可见范围 | 系统管理员 | 不写 |
 | `PUT /api/v1/admin/visibility/fields` | 设置资料字段的可见范围 | 系统管理员 | 写，`admin.field_visibility.update` |
-| `GET /api/v1/admin/devices` | 在线终端和已登录终端 | 系统管理员 | 写（第一页），`admin.device.query` |
+| `GET /api/v1/admin/devices` | 在线终端和已登录终端 | 系统管理员 | 写（[翻页不重复写](audit.md#哪些操作写日志)），`admin.device.query` |
 | `POST /api/v1/admin/devices/{device_id}/kick` | 强制下线（移除该终端的登录） | 系统管理员 | 写，`admin.device.kick` |
 | `POST /api/v1/admin/devices/{device_id}/wipe` | 远程擦除本地数据 | 系统管理员 | 写，`admin.device.wipe` |
 | `GET /api/v1/admin/settings/login` | 登录限制与密码策略 | 系统管理员 | 不写 |
@@ -115,7 +115,7 @@
 ### 操作日志
 
 - 每个写接口成功后写一条操作日志；失败的不写（权限不足的写，见 [audit.md](audit.md#哪些操作写日志)）。动作名见「接口一览」的最后一列，命名规则和 `detail` 字段见 [audit.md](audit.md#action-命名)。
-- 返回人员个人信息的列表、详情和下载也写一条“查看”日志：列表只在第一页（`page` 为 1 或不传）时写，翻页不重复写。
+- 返回人员个人信息的列表、详情和下载也写一条“查看”日志：列表接着翻页时不重复写，直接从后面的页查起时照写（规则见 [audit.md](audit.md#哪些操作写日志)），`detail` 另带 `page`。
 - 日志不记密码、初始密码和令牌；资料修改记改了哪些字段和新旧值（手机号、邮箱也记新旧值，系统管理员查日志时能看到）。
 
 ### 时间和格式
@@ -333,7 +333,7 @@
 
 响应 200：`{items: [{user_id, ok, err?, initial_password?}]}`，顺序同 `user_ids`。
 
-- 逐人执行，每人一个事务，互不影响；失败的人 `ok` 为 false，`err` 是错误对象 `{code, msg}`，错误码同单个操作（部门管理员对每个人按单个操作的条件判断）。
+- 逐人执行，每人一个事务，互不影响；失败的人 `ok` 为 false，`err` 是错误对象 `{code, msg}`，错误码同单个操作（部门管理员对每个人按单个操作的条件判断）。其中有人因 `forbidden` 失败时，整个请求合成一条 `admin.denied`，`detail` 为 `method`、`path`、`action`、`user_ids`。
 - `reset_password` 成功的人带 `initial_password`。页面应提示管理员立即保存，关闭后无法再看到。
 
 错误（整个请求）：`invalid_request`（400，`action` 不对、超过 200 人、缺 `move_dept` 的部门）、`forbidden`（403，部门管理员给的部门不在管理范围内）。
@@ -964,7 +964,7 @@
 | `admin.import.issues_download` | `import:<id>` | `count`（问题行数） |
 | `admin.import.confirm` | `import:<id>` | 确认时 `ok_rows`；完成后补记一条结果：`created_depts`、`created_users`、`skipped_rows`，失败时 `error` |
 | `admin.import.passwords_download` | `import:<id>` | `count` |
-| `admin.registration.query` | — | `status`、`total` |
+| `admin.registration.query` | — | `status`、`days`、`total` |
 | `admin.registration.approve`、`reject` | `registration:<id>` | `username`、`name`、`dept_id`、`reason`、`user_id` |
 | `admin.visibility_rule.create`、`update`、`delete` | `visibility_rule:<id>` | 规则内容的前后值 |
 | `admin.field_visibility.update` | — | `before`、`after` |

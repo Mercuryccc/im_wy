@@ -71,7 +71,20 @@ func (h *Handler) batchUsers(c *gin.Context, a *Actor) (int, any, error) {
 		}
 	}
 	resp, err := h.svc.batch(c.Request.Context(), a, req)
-	return http.StatusOK, resp, err
+	if err != nil {
+		return 0, nil, err
+	}
+	var denied []int64
+	for _, r := range resp.Items {
+		if r.Err != nil && r.Err.Code == protocol.CodeForbidden {
+			denied = append(denied, r.UserID)
+		}
+	}
+	if denied != nil { // 整个请求是 200，越权的人合成一条，不逐人写
+		h.svc.record(c.Request.Context(), a, entry{action: "admin.denied", summary: fmt.Sprintf("没有权限：批量操作里的 %d 人", len(denied)),
+			detail: map[string]any{"method": c.Request.Method, "path": c.Request.URL.Path, "action": req.Action, "user_ids": denied}})
+	}
+	return http.StatusOK, resp, nil
 }
 
 // batch 逐人执行，每人一个事务，互不影响。

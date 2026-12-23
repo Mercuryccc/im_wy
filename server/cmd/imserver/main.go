@@ -435,12 +435,12 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params}
+	auditLog := audit.New(db, log)
+	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
 		spaceCfg.OnChange = search.EntriesChanged
 	}
 	spaceSvc := space.New(spaceCfg)
-	auditLog := audit.New(db, log)
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
