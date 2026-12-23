@@ -62,6 +62,9 @@ func TestNoticeList(t *testing.T) {
 			if !slices.Equal(got, c.want) || last.UnreadCount != c.unread || last.UnackedCount != c.unacked || last.Items == nil {
 				t.Errorf("用户 %d %q 每页 %d：%v 未读 %d 未阅 %d，应为 %+v", c.user, c.filter, limit, got, last.UnreadCount, last.UnackedCount, c)
 			}
+			if n, err := e.svc.Unread(t.Context(), c.user); err != nil || n != c.unread {
+				t.Errorf("用户 %d 的公告角标 = %d，%v", c.user, n, err)
+			}
 		}
 	}
 	_, last := e.list(t, wang, "unread", 50)

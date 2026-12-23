@@ -69,6 +69,15 @@ func TestListUsers(t *testing.T) {
 	e.audits = nil
 	e.list(t, li, "?page=2")
 	e.wantLogs(t, "翻页不写日志")
+	e.list(t, li, "?page=2&page_size=1&q=T")
+	if a := e.audits; len(a) != 1 || a[0].Detail["page"] != 2 || a[0].Detail["q"] != "T" {
+		t.Errorf("直接从第 2 页查起的日志 = %+v", a)
+	}
+	e.logs()
+	e.list(t, li, "?page=3&page_size=1&q=T")
+	e.wantLogs(t, "接着翻页")
+	e.list(t, root, "?page=3&page_size=1&q=T")
+	e.wantLogs(t, "换一个人", "admin.user.query")
 	want(t, "参数不对", e.call(t, root, "GET", "/users?dept_id=99&state=x&source=x&role=x&joined_from=2020-13-01&joined_to=x", nil, nil),
 		`400 invalid_request {"fields":{"dept_id":"not_found","joined_from":"invalid","joined_to":"invalid","role":"invalid","source":"invalid","state":"invalid"}}`)
 	want(t, "页大小", e.call(t, root, "GET", "/users?page=-1&page_size=101", nil, nil),

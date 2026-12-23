@@ -219,6 +219,8 @@ type AdminUserBatchResult struct {
 	Err *Error `json:"err,omitempty"`
 	// InitialPassword 是重置后的初始密码，只在 reset_password 成功时出现一次。
 	InitialPassword string `json:"initial_password,omitempty"`
+	// Incomplete 只用于 disable：为 true 时账号已经禁用，但转让群主或删除共享没有做完，再禁用一次会接着做。
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // AdminUserBatchResponse 是批量操作的响应，顺序同 user_ids。

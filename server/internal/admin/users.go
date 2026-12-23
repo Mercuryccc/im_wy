@@ -312,11 +312,7 @@ func (s *Service) Users(ctx context.Context, a *Actor, q protocol.AdminUserListR
 	for _, p := range ps[start:end] {
 		resp.Items = append(resp.Items, p.view(s.now()))
 	}
-	if q.Page <= 1 { // 翻页不重复写
-		detail := asMap(f) // 筛选条件
-		detail["total"] = len(ps)
-		s.record(ctx, a, entry{action: "admin.user.query", summary: fmt.Sprintf("查询人员，共 %d 人", len(ps)), detail: detail})
-	}
+	s.recordList(ctx, a, q.Page, "admin.user.query", fmt.Sprintf("查询人员，共 %d 人", len(ps)), asMap(f), len(ps))
 	return resp, nil
 }
 

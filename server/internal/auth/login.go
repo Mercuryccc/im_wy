@@ -28,8 +28,8 @@ type LoginResult struct {
 // 先校验密码再提示停用、终端擦除和上限，不向不知道密码的人透露账号状态。
 func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip string) (*LoginResult, error) {
 	fields := map[string]string{}
-	if req.Username == "" {
-		fields["username"] = "required"
+	if reason := CheckGivenUsername(req.Username); reason != "" {
+		fields["username"] = reason
 	}
 	if req.Password == "" {
 		fields["password"] = "required"

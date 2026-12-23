@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"im/server/internal/protocol"
 )
@@ -53,10 +54,14 @@ func TestDisableUser(t *testing.T) {
 		resp.TransferredGroups != 1 || resp.UntransferredGroups != 1 {
 		t.Errorf("响应 = %+v", resp)
 	}
-	raw, _ := json.Marshal(e.audits[0].Detail)
-	if s := fmt.Sprintf(`{"reason":"离职","revoked_devices":1,"revoked_roles":[{"role":"dept_admin","dept":{"id":3,"name":"信息技术部"}}],`+
-		`"transferred":[{"conv_id":%d,"new_owner_id":%d}],"untransferred":[%d]}`, a, zhang, solo); len(e.audits) != 1 || string(raw) != s {
-		t.Errorf("日志 = %s，应为 %s", raw, s)
+	var details []string
+	for _, a := range e.audits {
+		raw, _ := json.Marshal(a.Detail)
+		details = append(details, a.Action+" "+string(raw))
+	}
+	if s := []string{`admin.user.disable {"reason":"离职","revoked_devices":1,"revoked_roles":[{"role":"dept_admin","dept":{"id":3,"name":"信息技术部"}}]}`,
+		fmt.Sprintf(`admin.user.disable_cleanup {"removed_shares":0,"transferred":[{"conv_id":%d,"new_owner_id":%d}],"untransferred":[%d]}`, a, zhang, solo)}; !slices.Equal(details, s) {
+		t.Errorf("日志 = %q，应为 %q", details, s)
 	}
 	if !slices.Equal(e.kicks, []string{device + " account_disabled"}) || !slices.Equal(e.spaces, []string{fmt.Sprint("disabled ", li)}) || e.orgN != 1 {
 		t.Errorf("踢下线 %v，文件库 %v，推送 %d 次", e.kicks, e.spaces, e.orgN)
@@ -126,8 +131,11 @@ func TestDisableUserInterrupted(t *testing.T) {
 	want(t, "先登录", e.login(t, "T0021", "Passw0rd"), "ok") // 有终端可踢
 	g := e.group(t, li, wang)
 	ctx, cancel := context.WithCancel(t.Context())
-	e.onKick = cancel
 	e.logs()
+	e.onKick = func() { // 这时还没有转让群主，禁用的日志已经写了
+		cancel()
+		e.wantLogs(t, "踢下线时", fmt.Sprint("admin.user.disable user:", li))
+	}
 	resp, err := e.svc.DisableUser(ctx, &Actor{UserID: root}, li, "")
 	if err != nil || ctx.Err() == nil || resp.TransferredGroups != 1 || resp.Incomplete {
 		t.Fatalf("响应 = %+v，%v", resp, err)
@@ -135,7 +143,34 @@ func TestDisableUserInterrupted(t *testing.T) {
 	if got := e.row(t, "SELECT owner_id FROM conversations WHERE id = ?", g); got != fmt.Sprint(wang) {
 		t.Errorf("群主 = %s", got)
 	}
-	e.wantLogs(t, "停用", fmt.Sprint("admin.user.disable user:", li))
+	e.wantLogs(t, "停用", fmt.Sprint("admin.user.disable_cleanup user:", li))
+}
+
+// 群被别的事务一直占着，转让群主到了时限：账号已经禁用，照样返回结果并标明没有做完；批量时也一样。
+func TestDisableUserTimeout(t *testing.T) {
+	e := newEnv(t)
+	e.svc.cleanup = 300 * time.Millisecond
+	groups := []int64{e.group(t, wang, zhang), e.group(t, zhang, wang)}
+	tx, err := e.conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("UPDATE conversations SET name = '占用' WHERE id IN (?, ?)", groups[0], groups[1]); err != nil {
+		t.Fatal(err)
+	}
+	e.logs()
+	var resp protocol.AdminUserDisableResponse
+	want(t, "禁用", e.call(t, root, "POST", fmt.Sprint("/users/", wang, "/disable"), nil, &resp), "200")
+	if !resp.Incomplete || resp.User.State != "disabled" || resp.TransferredGroups != 0 {
+		t.Errorf("响应 = %+v", resp)
+	}
+	e.wantLogs(t, "禁用", fmt.Sprint("admin.user.disable user:", wang), fmt.Sprint("admin.user.disable_cleanup user:", wang))
+	var batch protocol.AdminUserBatchResponse
+	want(t, "批量禁用", e.call(t, root, "POST", "/users/batch", protocol.AdminUserBatchRequest{Action: "disable", UserIDs: []int64{zhang, qian}}, &batch), "200")
+	if r := batch.Items; !r[0].OK || !r[0].Incomplete || !r[1].OK || r[1].Incomplete {
+		t.Errorf("批量 = %+v", r)
+	}
 }
 
 // 停用后的处理没有做完时标明，再禁用一次接着做；都做完了才返回 409。
@@ -156,7 +191,7 @@ func TestDisableUserAgain(t *testing.T) {
 	if resp.Incomplete || resp.TransferredGroups != 1 || resp.User.DisabledReason != "离职" {
 		t.Errorf("响应 = %+v", resp)
 	}
-	if a := e.audits[0]; len(e.audits) != 1 || a.Detail["revoked_devices"] != nil || a.Summary != "补做禁用 王强（T0009） 后的处理，转让群主 1 个群" {
+	if a := e.audits[0]; len(e.audits) != 1 || a.Action != "admin.user.disable_cleanup" || a.Summary != "禁用账号 王强（T0009） 后转让群主 1 个群，删除文件夹共享 2 个" || a.Detail["incomplete"] != nil {
 		t.Errorf("日志 = %+v", e.audits)
 	}
 	if got := e.row(t, "SELECT owner_id FROM conversations WHERE id = ?", g); got != fmt.Sprint(zhang) {

@@ -157,7 +157,11 @@ func TestBatch(t *testing.T) {
 	e.logs()
 	got, _ := run(li, req{Action: "move_dept", UserIDs: []int64{wang, root, qian, liu, 99, li}, FromDeptID: 3, ToDeptID: 32})
 	check("部门管理员调部门", got, "ok", "forbidden", "forbidden", "not_found", "not_found", "ok")
-	if a := e.audits; len(a) != 1 || a[0].Target != fmt.Sprint("user:", li) || a[0].Summary != "把 李娜（T0021） 从信息技术部调到运维组" ||
+	if n := len(e.audits); n != 2 || e.audits[1].Action != "admin.denied" || fmt.Sprint(e.audits[1].Detail["user_ids"]) != fmt.Sprint([]int64{root, qian}) ||
+		e.audits[1].Detail["action"] != "move_dept" || e.audits[1].Detail["path"] != prefix+"/users/batch" {
+		t.Errorf("越权的日志 = %+v", e.audits)
+	}
+	if a := e.audits; a[0].Target != fmt.Sprint("user:", li) || a[0].Summary != "把 李娜（T0021） 从信息技术部调到运维组" ||
 		a[0].Detail["revoked_roles"] == nil {
 		t.Errorf("日志 = %+v", a)
 	}
