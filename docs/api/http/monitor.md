@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、`GET /api/v1/admin/monitor/overview`、「死信」「定时任务」和「全文搜索状态」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「运行概览」的三个接口、「死信」「定时任务」和「全文搜索状态」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -141,7 +141,7 @@
 
 参数 `hours`：默认 24，最大 168。响应 200：`{items: [{at, peak_users, peak_devices, messages}]}`，按时间从早到晚，每小时一项，没有数据的小时数值为 0。
 
-- 服务端每 5 分钟采样一次在线人数，按小时取峰值；样本放 Redis，保留 8 天（临时数据，丢了只影响曲线）。
+- 服务端每 5 分钟采样一次在线人数，按小时取峰值；放 Redis，保留 8 天（临时数据，丢了只影响曲线）。实现：Redis 里按天存每小时的峰值；`messages` 直接数消息表，不含 system 消息；最后一项是现在这一小时；小时按整点（UTC）分。
 
 ### GET /api/v1/admin/monitor/events
 
@@ -159,6 +159,8 @@
 | `source` | `alert`、`backup`、`cluster`、`job`、`ops` |
 | `tone` | `ok`（原型“正常”）、`info`（“提示”）、`warn`、`bad`（“注意”） |
 | `title`、`detail` | 中文，如“每日自动备份完成，3.4 GB，已复制到备份主机” |
+
+- 实现：定时任务的事件直接取自运行记录（`job_runs`），成功是 `ok`，部分成功 `warn`，失败 `bad`。
 
 ## 告警
 
@@ -559,7 +561,7 @@
 | 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
 | 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
 | 过期的聊天文件 | MySQL 表 `expired_files` | id（原来的文件编号）、conv\_id、msg\_id、created\_at | 随所在消息删除 |
-| 在线人数样本 | Redis | 每 5 分钟一个样本 | 8 天，丢失只影响曲线 |
+| 在线人数样本 | Redis | 每 5 分钟采样，存每小时的峰值 | 8 天，丢失只影响曲线 |
 
 - 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。实现：每天 05:00（服务器本地时间）后执行一次，每批 5000 行；task 模块自己的“已完成任务”表 `task_done`（消费者按任务 ID 去重用）保留 30 天（待确认），一起清理；告警表由「保留期清理、后台任务与监控告警」用 `Scheduler.AddCleanup` 登记。
 

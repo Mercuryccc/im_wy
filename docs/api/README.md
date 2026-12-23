@@ -358,3 +358,4 @@
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（搜索状态、队列等待时间） | http/monitor.md | `GET /api/v1/admin/search/status` 接上真实数据；队列的 `unacked`、`oldest_seconds` 不再是 0，由 im-worker 的进度推算。字段没有变化 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（主机用量） | 无 | im-server 新增环境变量 `IM_HOST_NAME`（这台服务器的主机名，后台概览里显示），由 imctl install 写入；不设置时为空，其余照常 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（运行概览） | http/monitor.md | `GET /api/v1/admin/monitor/overview` 接上真实数据，字段没有变化；备份、集群、告警和今天的在线峰值还没有接上，补充实现说明 |
+| 管理后台与审计 · 保留期清理、后台任务与监控告警（在线曲线、最近事件） | http/monitor.md | `GET /api/v1/admin/monitor/online-history`、`GET /api/v1/admin/monitor/events` 接上真实数据，概览有了今天的在线峰值；字段没有变化。最近事件暂时只有定时任务 |

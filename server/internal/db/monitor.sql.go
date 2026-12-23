@@ -116,6 +116,55 @@ func (q *Queries) DeviceVersions(ctx context.Context, ids []string) ([]DeviceVer
 	return items, nil
 }
 
+const finishedJobRuns = `-- name: FinishedJobRuns :many
+SELECT kind, status, finished_at, summary, error FROM job_runs
+WHERE finished_at >= ?
+ORDER BY finished_at DESC, id DESC
+LIMIT ?
+`
+
+type FinishedJobRunsParams struct {
+	FinishedAt sql.NullTime
+	Limit      int32
+}
+
+type FinishedJobRunsRow struct {
+	Kind       string
+	Status     string
+	FinishedAt sql.NullTime
+	Summary    string
+	Error      string
+}
+
+func (q *Queries) FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams) ([]FinishedJobRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, finishedJobRuns, arg.FinishedAt, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FinishedJobRunsRow
+	for rows.Next() {
+		var i FinishedJobRunsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.Status,
+			&i.FinishedAt,
+			&i.Summary,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lastJobRuns = `-- name: LastJobRuns :many
 SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind)
 `
@@ -180,6 +229,46 @@ func (q *Queries) MessageCounts(ctx context.Context, arg MessageCountsParams) (M
 	var i MessageCountsRow
 	err := row.Scan(&i.Today, &i.Recent)
 	return i, err
+}
+
+const messagesByHour = `-- name: MessagesByHour :many
+SELECT CAST(TIMESTAMPDIFF(HOUR, ?, created_at) AS SIGNED) AS hour, COUNT(*) AS n
+FROM messages
+WHERE created_at >= ? AND kind <> 'system'
+GROUP BY hour
+`
+
+type MessagesByHourParams struct {
+	Since time.Time
+}
+
+type MessagesByHourRow struct {
+	Hour int64
+	N    int64
+}
+
+// 从 since（整点）起每小时写入的消息数，不含系统消息；hour 是第几个小时，从 0 起。
+func (q *Queries) MessagesByHour(ctx context.Context, arg MessagesByHourParams) ([]MessagesByHourRow, error) {
+	rows, err := q.db.QueryContext(ctx, messagesByHour, arg.Since, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessagesByHourRow
+	for rows.Next() {
+		var i MessagesByHourRow
+		if err := rows.Scan(&i.Hour, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pageDeadTasks = `-- name: PageDeadTasks :many

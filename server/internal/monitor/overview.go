@@ -30,6 +30,8 @@ type Versions interface {
 // Redis 是概览用到的 Redis 操作，由 kv.Client 实现。
 type Redis interface {
 	Memory(ctx context.Context) (used, limit int64, err error)
+	Get(ctx context.Context, key string) (value string, ok bool, err error)
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
 }
 
 // clusterCommands 是集群页上的命令提示，只读展示。
@@ -101,6 +103,7 @@ func (s *Service) collect(ctx context.Context) *protocol.MonitorOverview {
 	}
 	s.note(ctx, "账号", s.accounts(ctx, v, now))
 	s.note(ctx, "在线", s.online(ctx, v))
+	s.note(ctx, "在线曲线", s.sample(ctx, v, now))
 	s.note(ctx, "消息", s.messages(ctx, v, now))
 	var err error
 	v.Host, err = s.host.read(now)
@@ -122,7 +125,7 @@ func (s *Service) collect(ctx context.Context) *protocol.MonitorOverview {
 
 func (s *Service) accounts(ctx context.Context, v *protocol.MonitorOverview, now time.Time) error {
 	v.Accounts.BySource = []protocol.MonitorCount{}
-	rows, err := s.q.AccountCounts(ctx, db.AccountCountsParams{Now: sql.NullTime{Time: now.UTC(), Valid: true}})
+	rows, err := s.q.AccountCounts(ctx, db.AccountCountsParams{Now: nullTime(now.UTC())})
 	if err != nil {
 		return err
 	}

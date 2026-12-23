@@ -43,3 +43,16 @@ SELECT COUNT(*) FROM registrations WHERE status = 'pending';
 
 -- name: DeviceVersions :many
 SELECT platform, client_version FROM devices WHERE id IN (sqlc.slice(ids));
+
+-- name: MessagesByHour :many
+-- 从 since（整点）起每小时写入的消息数，不含系统消息；hour 是第几个小时，从 0 起。
+SELECT CAST(TIMESTAMPDIFF(HOUR, sqlc.arg(since), created_at) AS SIGNED) AS hour, COUNT(*) AS n
+FROM messages
+WHERE created_at >= sqlc.arg(since) AND kind <> 'system'
+GROUP BY hour;
+
+-- name: FinishedJobRuns :many
+SELECT kind, status, finished_at, summary, error FROM job_runs
+WHERE finished_at >= ?
+ORDER BY finished_at DESC, id DESC
+LIMIT ?;
