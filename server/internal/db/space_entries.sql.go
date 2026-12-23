@@ -200,6 +200,113 @@ func (q *Queries) MyShares(ctx context.Context, arg MySharesParams) ([]MySharesR
 	return items, nil
 }
 
+const recentInSpace = `-- name: RecentInSpace :many
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries
+WHERE space_id = ? AND is_dir = FALSE AND trash_id IS NULL
+ORDER BY updated_at DESC, id DESC
+LIMIT ?
+`
+
+type RecentInSpaceParams struct {
+	SpaceID int64
+	Limit   int32
+}
+
+// 空间里最近修改的 n 个文件，不含回收站里的。
+func (q *Queries) RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([]SpaceEntry, error) {
+	rows, err := q.db.QueryContext(ctx, recentInSpace, arg.SpaceID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpaceEntry
+	for rows.Next() {
+		var i SpaceEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.SpaceID,
+			&i.ParentID,
+			&i.Path,
+			&i.IsDir,
+			&i.Name,
+			&i.NameKey,
+			&i.FileID,
+			&i.Version,
+			&i.Size,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+			&i.TrashID,
+			&i.DeletedAt,
+			&i.DeletedBy,
+			&i.OriginalPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recentUnder = `-- name: RecentUnder :many
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries
+WHERE space_id = ? AND path LIKE ? AND is_dir = FALSE AND trash_id IS NULL
+ORDER BY updated_at DESC, id DESC
+LIMIT ?
+`
+
+type RecentUnderParams struct {
+	SpaceID int64
+	Under   string
+	Limit   int32
+}
+
+// 目录（路径以 under 开头）里最近修改的 n 个文件。
+func (q *Queries) RecentUnder(ctx context.Context, arg RecentUnderParams) ([]SpaceEntry, error) {
+	rows, err := q.db.QueryContext(ctx, recentUnder, arg.SpaceID, arg.Under, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpaceEntry
+	for rows.Next() {
+		var i SpaceEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.SpaceID,
+			&i.ParentID,
+			&i.Path,
+			&i.IsDir,
+			&i.Name,
+			&i.NameKey,
+			&i.FileID,
+			&i.Version,
+			&i.Size,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+			&i.TrashID,
+			&i.DeletedAt,
+			&i.DeletedBy,
+			&i.OriginalPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const renameSpaceEntry = `-- name: RenameSpaceEntry :exec
 UPDATE space_entries SET name = ?, name_key = ?, updated_by = ?, updated_at = ? WHERE id = ?
 `

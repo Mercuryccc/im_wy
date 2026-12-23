@@ -10,3 +10,18 @@ ON DUPLICATE KEY UPDATE perm = VALUES(perm);
 
 -- name: DeleteSpaceShares :exec
 DELETE FROM space_shares WHERE entry_id = ? AND user_id IN (sqlc.slice(user_ids));
+
+-- name: SharedWithMe :many
+-- 共享给本人的文件夹，按共享时间倒序。
+SELECT sqlc.embed(e), sqlc.embed(sp), s.perm, s.created_at AS shared_at
+FROM space_shares s
+JOIN space_entries e ON e.id = s.entry_id AND e.trash_id IS NULL
+JOIN spaces sp ON sp.id = s.space_id
+WHERE s.user_id = ?
+ORDER BY s.created_at DESC, s.entry_id;
+
+-- name: DeleteSharesInSpace :exec
+DELETE FROM space_shares WHERE space_id = ?;
+
+-- name: DeleteSharesToUser :exec
+DELETE FROM space_shares WHERE user_id = ?;

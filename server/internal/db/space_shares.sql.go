@@ -11,6 +11,24 @@ import (
 	"time"
 )
 
+const deleteSharesInSpace = `-- name: DeleteSharesInSpace :exec
+DELETE FROM space_shares WHERE space_id = ?
+`
+
+func (q *Queries) DeleteSharesInSpace(ctx context.Context, spaceID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteSharesInSpace, spaceID)
+	return err
+}
+
+const deleteSharesToUser = `-- name: DeleteSharesToUser :exec
+DELETE FROM space_shares WHERE user_id = ?
+`
+
+func (q *Queries) DeleteSharesToUser(ctx context.Context, userID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteSharesToUser, userID)
+	return err
+}
+
 const deleteSpaceShares = `-- name: DeleteSpaceShares :exec
 DELETE FROM space_shares WHERE entry_id = ? AND user_id IN (/*SLICE:user_ids*/?)
 `
@@ -59,6 +77,71 @@ func (q *Queries) PutSpaceShare(ctx context.Context, arg PutSpaceShareParams) er
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const sharedWithMe = `-- name: SharedWithMe :many
+SELECT e.id, e.space_id, e.parent_id, e.path, e.is_dir, e.name, e.name_key, e.file_id, e.version, e.size, e.updated_by, e.updated_at, e.trash_id, e.deleted_at, e.deleted_by, e.original_path, sp.id, sp.kind, sp.owner_ref, sp.quota_bytes, sp.used_bytes, sp.created_at, s.perm, s.created_at AS shared_at
+FROM space_shares s
+JOIN space_entries e ON e.id = s.entry_id AND e.trash_id IS NULL
+JOIN spaces sp ON sp.id = s.space_id
+WHERE s.user_id = ?
+ORDER BY s.created_at DESC, s.entry_id
+`
+
+type SharedWithMeRow struct {
+	SpaceEntry SpaceEntry
+	Space      Space
+	Perm       string
+	SharedAt   time.Time
+}
+
+// 共享给本人的文件夹，按共享时间倒序。
+func (q *Queries) SharedWithMe(ctx context.Context, userID int64) ([]SharedWithMeRow, error) {
+	rows, err := q.db.QueryContext(ctx, sharedWithMe, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SharedWithMeRow
+	for rows.Next() {
+		var i SharedWithMeRow
+		if err := rows.Scan(
+			&i.SpaceEntry.ID,
+			&i.SpaceEntry.SpaceID,
+			&i.SpaceEntry.ParentID,
+			&i.SpaceEntry.Path,
+			&i.SpaceEntry.IsDir,
+			&i.SpaceEntry.Name,
+			&i.SpaceEntry.NameKey,
+			&i.SpaceEntry.FileID,
+			&i.SpaceEntry.Version,
+			&i.SpaceEntry.Size,
+			&i.SpaceEntry.UpdatedBy,
+			&i.SpaceEntry.UpdatedAt,
+			&i.SpaceEntry.TrashID,
+			&i.SpaceEntry.DeletedAt,
+			&i.SpaceEntry.DeletedBy,
+			&i.SpaceEntry.OriginalPath,
+			&i.Space.ID,
+			&i.Space.Kind,
+			&i.Space.OwnerRef,
+			&i.Space.QuotaBytes,
+			&i.Space.UsedBytes,
+			&i.Space.CreatedAt,
+			&i.Perm,
+			&i.SharedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sharesOf = `-- name: SharesOf :many
