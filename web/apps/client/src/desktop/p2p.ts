@@ -65,7 +65,7 @@ export class DesktopLink implements DirectLink {
   fetchFile: DirectLink['fetchFile'] = async (from, file, onProgress) => {
     const progress = new Channel<number>(onProgress)
     try {
-      await call('p2p_fetch', { from, file, onProgress: progress })
+      return await call<string>('p2p_fetch', { from, file, onProgress: progress })
     } finally {
       progress.close()
     }

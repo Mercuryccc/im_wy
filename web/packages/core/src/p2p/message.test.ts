@@ -39,6 +39,27 @@ describe('签名对象', () => {
     expect(decodeRaw(enc({ ...ok, kind: 'file', content: { file } }))).toBeDefined()
   })
 
+  it('服务端可能读出不一样内容的不收：多余的键、重复的键（不分大小写）、不是普通整数的数字、BOM', () => {
+    const json = JSON.stringify({ v: 1, ...base })
+    const enc = (t: string) => decodeRaw(toBase64(new TextEncoder().encode(t)))
+    expect(enc(json)).toBeDefined()
+    // 正文里像键、像数字的内容不算
+    expect(decodeRaw(encodeRaw({ ...base, content: { text: '{"content": 1.5e3, "id": "\\"}', quote: { msg_id: base.id } } })!)).toBeDefined()
+    for (const bad of [
+      json.replace('"content":', '"Content":{"text":"不要付款"},"content":'),
+      json.replace('"content":', '"content":{"text":"不要付款"},"content":'),
+      json.replace('"content":', '"\\u0063ontent":{"text":"不要付款"},"content":'),
+      json.replace('{"text":', '{"Text":"x","text":'),
+      json.replace('"conv_id":2048', '"conv_id":2048e0'),
+      json.replace('"conv_id":2048', '"conv_id":2048.0'),
+      `\ufeff${json}`,
+    ]) expect(enc(bad)).toBeUndefined()
+    const fileJson = JSON.stringify({ v: 1, ...base, kind: 'file', content: { file } })
+    expect(enc(fileJson)).toBeDefined()
+    expect(enc(fileJson.replace('"name":', '"Name":"x","name":'))).toBeUndefined()
+    expect(enc(fileJson.replace('"file":', '"text":"x","file":'))).toBeUndefined()
+  })
+
   it('要签名的内容：引用只留 msg_id，文件只留描述；没有校验值的（已上传到服务器的文件）不能直连发', () => {
     const quote = { msg_id: base.id, seq: 3, summary: '好的' }
     expect(signedContent('text', { text: 'a', mentions: [], mention_all: false, quote })).toEqual({ text: 'a', quote: { msg_id: base.id } })

@@ -80,7 +80,7 @@ export class Trust {
     // 读的时候可能已经收到新的推送：不能用旧的盖掉
     if (!this.peers.size) this.peers = new Map(peers.map((p) => [p.device_id, p]))
     this.crl ??= crl as Crl | undefined
-    this.cert = cert
+    this.cert ??= cert
     await this.publish()
   }
 
