@@ -408,8 +408,12 @@ func TestAdminDisableAndEnable(t *testing.T) {
 		}
 	})
 	logs := adminLogs(s, "admin.user.disable")
-	if d := logs[len(logs)-1].Detail; d["revoked_devices"] != float64(1) || len(d["transferred"].([]any)) != 1 {
+	if d := logs[len(logs)-1].Detail; d["revoked_devices"] != float64(1) || d["transferred"] != nil {
 		t.Fatalf("disable log = %+v", d)
+	}
+	logs = adminLogs(s, "admin.user.disable_cleanup")
+	if d := logs[len(logs)-1].Detail; len(d["transferred"].([]any)) != 1 {
+		t.Fatalf("disable_cleanup log = %+v", d)
 	}
 }
 

@@ -23,7 +23,7 @@ var groups = []struct {
 		"password_changed", "修改密码", "kicked", "被挤下线", "device_logout", "让其他终端下线", "refresh_reused", "刷新令牌被重复使用",
 		"register_submitted", "提交注册申请", "register_updated", "修改注册申请"}},
 	{"admin.user.", []string{"query", "查询人员", "view", "查看人员", "create", "新建人员", "update", "修改人员",
-		"disable", "禁用账号", "enable", "恢复账号", "reset_password", "重置密码", "unlock", "解除锁定", "export", "导出人员"}},
+		"disable", "禁用账号", "disable_cleanup", "禁用账号后的处理", "enable", "恢复账号", "reset_password", "重置密码", "unlock", "解除锁定", "export", "导出人员"}},
 	{"admin.", []string{"locked_user.query", "查看锁定账号", "role.update", "设置管理角色",
 		"dept.create", "新建部门", "dept.update", "修改部门", "dept.sort", "部门排序", "dept.delete", "删除部门", "dept.set_admins", "设置部门管理员",
 		"import.upload", "上传导入文件", "import.confirm", "确认导入", "import.passwords_download", "下载初始密码", "import.issues_download", "下载导入问题清单",

@@ -221,7 +221,7 @@
 | `auth.login`、`auth.login_failed`、`auth.locked`、`auth.logout` | 登录、登录失败、账号锁定、退出登录 | [auth.md](auth.md) |
 | `auth.password_changed`、`auth.kicked`、`auth.device_logout`、`auth.refresh_reused` | 修改密码、被挤下线、让其他终端下线、刷新令牌被重复使用 | [auth.md](auth.md) |
 | `auth.register_submitted`、`auth.register_updated` | 提交注册申请、修改注册申请 | [auth.md](auth.md) |
-| `admin.user.query`、`view`、`create`、`update`、`disable`、`enable`、`reset_password`、`unlock`、`export` | 查询人员、查看人员、新建人员、修改人员、禁用账号、恢复账号、重置密码、解除锁定、导出人员 | [admin.md](admin.md) |
+| `admin.user.query`、`view`、`create`、`update`、`disable`、`disable_cleanup`、`enable`、`reset_password`、`unlock`、`export` | 查询人员、查看人员、新建人员、修改人员、禁用账号、禁用账号后的处理（转让群主、删除共享）、恢复账号、重置密码、解除锁定、导出人员 | [admin.md](admin.md) |
 | `admin.locked_user.query` | 查看锁定账号 | [admin.md](admin.md) |
 | `admin.role.update` | 设置管理角色 | [admin.md](admin.md) |
 | `admin.dept.create`、`update`、`sort`、`delete`、`set_admins` | 新建部门、修改部门、部门排序、删除部门、设置部门管理员 | [admin.md](admin.md) |

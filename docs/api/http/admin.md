@@ -21,7 +21,7 @@
 | `GET /api/v1/admin/users/{user_id}` | 人员详情 | 同上 | 写，`admin.user.view` |
 | `POST /api/v1/admin/users` | 新建人员 | 系统管理员；部门管理员（建在管理范围内） | 写，`admin.user.create` |
 | `PATCH /api/v1/admin/users/{user_id}` | 修改资料和所属部门 | 系统管理员；部门管理员（管理范围内，限定字段） | 写，`admin.user.update` |
-| `POST /api/v1/admin/users/{user_id}/disable` | 禁用账号（离职） | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.disable` |
+| `POST /api/v1/admin/users/{user_id}/disable` | 禁用账号（离职） | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.disable`、`admin.user.disable_cleanup` |
 | `POST /api/v1/admin/users/{user_id}/enable` | 恢复账号 | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.enable` |
 | `POST /api/v1/admin/users/{user_id}/reset-password` | 重置密码 | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.reset_password` |
 | `POST /api/v1/admin/users/{user_id}/unlock` | 解除锁定 | 系统管理员 | 写，`admin.user.unlock` |
@@ -289,7 +289,8 @@
 
 - 不提供删除人员的接口：账号只禁用不删除，历史消息和日志里的姓名保持可查。
 - 账号已经禁用时再调用：他还担任群主的群能转让的接着转让，没删掉的共享删掉，返回 200；禁用原因和时间不变。没有可补做的返回 `conflict`。
-- 操作日志 `detail`：`reason`、`revoked_devices`（数量）、`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`revoked_roles`；没有做完时另有 `incomplete`；补做时只有 `transferred` 和 `untransferred`。
+- 转让群主和删除共享最长用 1 分钟，到时没做完的也返回 200 和 `incomplete`。
+- 操作日志分两条写。账号禁用后立即写 `admin.user.disable`：`reason`、`revoked_devices`（数量）、`revoked_roles`。转让群主、删除共享结束后，有内容或没做完时写 `admin.user.disable_cleanup`：`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`removed_shares`（数量），没有做完时另有 `incomplete`；补做时只有这一条。
 
 ### POST /api/v1/admin/users/{user_id}/enable
 
@@ -331,9 +332,10 @@
 | `reason` | string | 否 | 禁用原因，只用于 `disable` |
 | `from_dept_id`、`to_dept_id` | number | `move_dept` 时必填 | 把各人在 `from_dept_id` 的所属关系换成 `to_dept_id`，职务、主部门标记和排序沿用原条目；本来不在 `from_dept_id` 的人跳过。部门管理员调用时两个部门都须在管理范围内 |
 
-响应 200：`{items: [{user_id, ok, err?, initial_password?}]}`，顺序同 `user_ids`。
+响应 200：`{items: [{user_id, ok, err?, initial_password?, incomplete?}]}`，顺序同 `user_ids`。
 
 - 逐人执行，每人一个事务，互不影响；失败的人 `ok` 为 false，`err` 是错误对象 `{code, msg}`，错误码同单个操作（部门管理员对每个人按单个操作的条件判断）。其中有人因 `forbidden` 失败时，整个请求合成一条 `admin.denied`，`detail` 为 `method`、`path`、`action`、`user_ids`。
+- `disable` 时 `incomplete` 为 true 的人（`ok` 仍为 true）账号已经禁用，但转让群主或删除共享没有做完，再禁用一次会接着做，页面应提示管理员。
 - `reset_password` 成功的人带 `initial_password`。页面应提示管理员立即保存，关闭后无法再看到。
 
 错误（整个请求）：`invalid_request`（400，`action` 不对、超过 200 人、缺 `move_dept` 的部门）、`forbidden`（403，部门管理员给的部门不在管理范围内）。
@@ -953,7 +955,8 @@
 | `admin.user.view` | `user:<id>` | — |
 | `admin.user.create` | `user:<id>` | `employee_no`、`display_name`、`depts` |
 | `admin.user.update` | `user:<id>` | `changes`：`{字段: [旧值, 新值]}`；`revoked_roles` |
-| `admin.user.disable` | `user:<id>` | `reason`、`revoked_devices`、`transferred`、`untransferred`、`revoked_roles`、`incomplete` |
+| `admin.user.disable` | `user:<id>` | `reason`、`revoked_devices`、`revoked_roles` |
+| `admin.user.disable_cleanup` | `user:<id>` | `transferred`、`untransferred`、`removed_shares`、`incomplete` |
 | `admin.user.enable`、`admin.user.reset_password`、`admin.user.unlock` | `user:<id>` | `revoked_devices`（重置密码时） |
 | `admin.user.export` | — | 筛选条件或 `user_ids`、`count` |
 | `admin.locked_user.query` | — | `total` |

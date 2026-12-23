@@ -113,6 +113,7 @@ type Service struct {
 	auditor  auth.Auditor
 	clock    func() time.Time
 	log      *slog.Logger
+	cleanup  time.Duration // 见 disableCleanup，测试里改短
 
 	importWake chan struct{} // 确认导入后叫醒 RunImports
 }
@@ -120,7 +121,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, gateway: cfg.Gateway, versions: cfg.Versions, accounts: cfg.Accounts,
-		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, sealer: cfg.Sealer, importWake: make(chan struct{}, 1), kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, sealer: cfg.Sealer, importWake: make(chan struct{}, 1), kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log, cleanup: disableCleanup}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
