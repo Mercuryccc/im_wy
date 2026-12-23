@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 群设置抽屉（原型 GroupSettings，sheet 里右侧 480）：成员 / 群机器人 / 设置 三页。
+ * 群设置抽屉（原型 GroupSettings）：贴着工作区右边，480（2K 560），遮罩盖住聊天区和群信息栏。
+ * 成员 / 群机器人 / 设置 三页。
  * 入口按本人在群里的身份显示（convs.md「角色与权限」，部门群另见「部门群」）：
  * - 普通成员：添加成员；没有改名、移人、设管理员、全员禁言、退群以外的管理入口；
  * - 群管理员：移出普通成员、改名、改公告、全员禁言、退出群聊；
@@ -9,7 +10,7 @@
  * 群机器人区块由「统一登录页与群机器人界面」放进来，这里先留位置。
  * 抽屉自己取会话资料和成员列表，所以从会话列表打开不在当前页的群也可以。
  */
-import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   conversationCaps,
   conversationTitle,
@@ -85,7 +86,28 @@ async function load(): Promise<void> {
   }
 }
 
-onMounted(() => void load())
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  void load()
+})
+
+// ---- 键盘：打开后焦点进抽屉，Esc 关闭，关闭后焦点回到打开它的按钮 ----
+
+const box = ref<HTMLElement>()
+const opener = document.activeElement
+watch(box, (el) => el?.focus({ preventScroll: true }), { flush: 'post' })
+
+/** 抽屉上面的确认弹窗自己处理 Esc，不会传到这里。 */
+function onKey(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || e.isComposing) return
+  if (adding.value) adding.value = false
+  else emit('close')
+}
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onUnmounted(() => {
+  if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+})
 
 /** 改动了群资料或成员：抽屉和本地缓存都换成最新的。 */
 async function refresh(): Promise<void> {
@@ -250,7 +272,9 @@ async function confirmDissolve(): Promise<void> {
   />
   <aside
     v-if="conv && caps"
+    ref="box"
     class="drw gsd"
+    tabindex="-1"
     role="dialog"
     aria-modal="true"
     aria-labelledby="gs-title"
@@ -752,6 +776,10 @@ async function confirmDissolve(): Promise<void> {
 </template>
 
 <style scoped>
+.gsd {
+  max-width: 100%;
+  outline: none;
+}
 .gsd .drh {
   gap: 12px;
 }

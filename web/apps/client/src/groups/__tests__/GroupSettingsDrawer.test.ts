@@ -173,6 +173,21 @@ describe('群设置按角色显示入口', () => {
     expect(wrapper.find('.dz').exists()).toBe(false)
   })
 
+  it('打开后焦点在抽屉里，Esc 关闭；有确认弹窗时 Esc 只关弹窗', async () => {
+    const wrapper = await open({ owner_id: ME, role: 'owner' }, [[ME, 'owner'], [21, 'member']])
+    expect(document.activeElement).toBe(wrapper.get('.gsd').element)
+    await settingsTab(wrapper)
+    await wrapper.findAll('.dz .btn').at(-1)!.trigger('click')
+    expect(wrapper.find('[role=alertdialog]').exists()).toBe(true)
+    const esc = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    esc()
+    await flushPromises()
+    expect(wrapper.find('[role=alertdialog]').exists()).toBe(false)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    esc()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('被移出的群：不请求成员列表，抽屉照常打开并说明现状', async () => {
     const wrapper = await open({ owner_id: 12, role: 'member', status: 'removed' }, [], true)
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
