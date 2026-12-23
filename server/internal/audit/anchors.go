@@ -46,7 +46,10 @@ func (f anchorFile) load() ([]anchor, error) {
 		}
 		out = append(out, a)
 	}
-	return out, sc.Err()
+	if err := sc.Err(); err != nil { // 不返回读到一半的
+		return nil, fmt.Errorf("读锚点文件：%w", err)
+	}
+	return out, nil
 }
 
 // add 在文件末尾加一行，落盘后才返回。

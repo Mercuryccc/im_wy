@@ -14,7 +14,7 @@
 
 | 方法与路径 | 用途 | 操作日志 |
 | --- | --- | --- |
-| `GET /api/v1/audit/logs` | 查询操作日志 | 写（第一页），`audit.log.query` |
+| `GET /api/v1/audit/logs` | 查询操作日志 | 写（翻页不重复写），`audit.log.query` |
 | `GET /api/v1/audit/actions` | 全部动作名和中文名（筛选下拉框用） | 不写 |
 | `GET /api/v1/audit/chain` | 哈希链状态和最近的校验结果 | 不写 |
 | `POST /api/v1/audit/chain/verify` | 立即校验一次哈希链 | 写，`audit.chain.verify` |
@@ -90,7 +90,7 @@
 响应 200：`{items: 日志对象[], next_cursor}`，按时间从新到旧。
 
 - 从 MySQL 查询，audit\_log 按 `at`、`actor_id`、`action`、`target` 建索引；`q` 是在已筛选的范围里逐行匹配，没有其他条件时只查最近 30 天。日志多到影响查询时再建 Elasticsearch 索引。
-- 第一页写一条 `audit.log.query`，`detail` 带全部条件；用 `cursor` 翻页不再写。
+- 写一条 `audit.log.query`，`detail` 带全部条件；用 `cursor` 接着翻页不重复写（规则见「哪些操作写日志」）。
 - 已按保留期清理的日志查不到。
 - 同一毫秒的日志按 `id` 从大到小排，翻页不重不漏。
 
@@ -124,6 +124,7 @@
 
 - `hash = hex(SHA-256(prev_hash + "\n" + 本条内容))`，小写十六进制 64 位；第一条的 `prev_hash` 为 64 个 `0`。
 - 本条内容是 JSON 数组 `[id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip]` 的紧凑序列化（UTF-8，`<`、`>`、`&` 不转义）：`at` 用 RFC 3339、UTC、写 6 位小数（库里精确到毫秒，后三位为 0）；`detail` 每一层的对象键都按字典序排列；空值写 `""` 或 `{}`，不省略。`target_label`、`summary` 是写入当时的说明，也算进哈希，改了同样查得出来。
+- `target` 最多 100 字、`target_label` 300 字、`summary` 1000 字，`detail` 里每个字符串最多 1000 字，超出的截掉，末尾换成“…”：路径、工号等内容来自请求，日志又删不掉，不能让人塞进大段内容。
 - `detail` 在库里存的就是参与计算的紧凑 JSON 文本，不用 MySQL 的 JSON 类型（它会改写键的顺序和数字）。
 - `id` 取上一条的 `id + 1`（不用自增），中间缺号即说明有记录被删。
 - 同时到达的日志合成一批，一次取锁、一个事务写完；等不到锁或数据库出错时重试两次，仍写不进去就把整条写进服务日志（`event` 为 `audit_write_failed`），不影响业务结果。
@@ -131,19 +132,21 @@
 
 ### 每日锚定与校验
 
-- 应用的数据库账号由 `imserver migrate` 限制权限：运行时设环境变量 `IM_MYSQL_ADMIN_DSN`（能建表、能授权的账号，平时不给应用），迁移完就让 `IM_MYSQL_DSN` 的账号对 `audit_log` 只能查和写。im-server、im-worker 启动时发现账号还能改删操作日志，会写一条 `WARN` 服务日志（`event` 为 `audit_log_writable`）。
+- 应用的数据库账号由 `imserver migrate` 限制权限：运行时设环境变量 `IM_MYSQL_ADMIN_DSN`（能建表、能授权、能读 `mysql` 库的账号，平时不给应用），迁移完就让 `IM_MYSQL_DSN` 的账号对 `audit_log` 只能查和写；管理账号、应用账号、清理用的账号（`IM_MYSQL_AUDIT_DSN`）要分开，有相同的就报错，不改权限。im-server、im-worker 启动时发现账号还能改删操作日志，会写一条 `WARN` 服务日志（`event` 为 `audit_log_writable`）。
 - 每天 04:30 校验一次全链（运行记录 `audit_verify`，见 [monitor.md](monitor.md#定时任务)），并把当时最新一条的 `id` 和 `hash` 写入服务日志（JSON，`event` 为 `audit_anchor`）和 `/data/audit/anchors.log`（随每日备份带走；是否还要另存到别处见待确认 1）。
 - 校验从保留期清理后的第一条开始，逐条检查：
   - 内容与 `hash` 相符，否则 `hash_mismatch`（内容被改）；
   - `prev_hash` 等于上一条的 `hash`，否则 `prev_mismatch`（中间被删或被插入）；
   - `id` 连续，否则 `id_gap`；
-  - 与 `anchors.log` 里每个锚点的 `id`、`hash` 一致，否则 `anchor_mismatch`（整段被重算、重写；锚定过的日志已不存在时也算，说明链尾被截掉）。
+  - 与 `anchors.log` 里每个锚点的 `id`、`hash` 一致，否则 `anchor_mismatch`（整段被重算、重写；锚定过的日志已不存在时也算，说明链尾被截掉）。同一条锚定过几次的以最早一次为准：后来的可能是重写以后锚定的；
+  - 起点之前不该有记录，否则 `prev_mismatch`（插进来的不接在链上，查询却会列出来）；清理中途断开时没删完的旧日志除外，它们同样要一条接一条、以清理记录收尾。`id` 必须大于 0，由数据库约束保证。
+- 校验途中正好在清理时，从新的起点重新校验，不当成断裂。
 - `anchors.log` 每行一个 JSON 对象 `{at, log_id, hash}`，只在末尾加行；清理记录另带 `pruned: true`，表示 ID 不大于 `log_id` 的日志已按保留期删除，校验从下一条接上。有一行读不懂时校验失败，不当成没有锚点。
 - 每日任务的顺序是：校验、锚定开始校验时的最新一条、写一条 `audit.chain.verify`；发现断裂时锚点照写。
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，当场运行、不经任务队列，服务停着也能用；断裂时退出码为 1。结果也记一条运行记录（`trigger` 为 `imctl`）和一条操作日志（`actor_role` 为 `ops`，`detail` 带 `os_user`、`host`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。
-- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
+- 清理过期日志：只能由 `imctl audit prune` 用单独的数据库账号（环境变量 `IM_MYSQL_AUDIT_DSN`，`imserver migrate` 时也设了就给它授权）执行，由运维定期运行。先校验整条链，断了就不清理；删除前把被删的最后一条的 `id` 和 `hash` 记进 `anchors.log`，之后的校验从这里接上；中途断开时再执行一次会接着删；出错、按 Ctrl+C 或 SSH 断开时，已经删掉的也写一条 `ops.audit_prune`（`ok` 为 false）；每一批在一个事务里删，中断的那一批回滚，所以各条的 `deleted` 加起来就是总共删了多少（一条都没删时不写）。从最旧的一条删到第一条还没到期的为止，最新一条总是留着。清理后 imctl 直接写一条 `ops.audit_prune`（`detail` 同 [monitor.md](monitor.md#post-apiv1opsevents) 的运维事件，里面的 `detail` 为 `to_id`、`deleted`、`before`）。保留期不少于 6 个月（[admin.md](admin.md#消息与文件设置) 的 `audit_log_keep_months`）。
 
 ### GET /api/v1/audit/chain
 
@@ -154,7 +157,7 @@
 | `state` | string | 最近一次完成的校验结果：`ok`、`broken`、`unknown`（还没校验过） |
 | `latest_id`、`latest_hash` | number、string | 当前最新一条 |
 | `pruned_before_id` | number | ID 小于它的日志已按保留期清理；没清理过为 0 |
-| `latest_anchor` | object \| null | 最近一次锚定 `{at, log_id, hash}` |
+| `latest_anchor` | object \| null | 最近一次锚定 `{at, log_id, hash}`；锚点文件读不了或被改坏时为 null，`pruned_before_id` 为 0，其他字段照常返回，原因见 `history` 里状态为 `failed` 的一条 |
 | `running` | object \| null | 正在进行的校验 |
 | `history` | object[] | 最近 30 次已结束的校验，从新到旧 |
 
@@ -186,15 +189,16 @@
 | 类别 | 写不写 | 说明 |
 | --- | --- | --- |
 | 系统管理员、部门管理员的写操作 | 写 | 全部写操作，成功后写一条；参数错误、冲突等失败不写。部门管理员在管辖范围内新建、禁用、启用人员，重置密码，审核注册申请，调整所属部门等，动作名与系统管理员相同，`actor_role` 为 `dept_admin` |
-| 系统管理员、部门管理员查看个人信息 | 写 | 返回人员资料、登录记录、终端、注册申请、应用调用记录、单点登录最近登录等个人信息的列表（只在第一页）、详情和导出 |
-| 系统管理员查询操作日志、校验哈希链 | 写 | `audit.log.query`（第一页）、`audit.chain.verify` |
+| 系统管理员、部门管理员查看个人信息 | 写 | 返回人员资料、登录记录、终端、注册申请、应用调用记录、单点登录最近登录等个人信息的列表（接着翻页不重复写）、详情和导出 |
+| 系统管理员查询操作日志、校验哈希链 | 写 | `audit.log.query`（接着翻页不重复写）、`audit.chain.verify` |
 | 系统管理员查看运行数据和配置 | 不写 | 概览、告警、任务、集群、备份、各类设置的读取；这些页面会自动刷新，全写只会淹没有用的记录 |
-| 后台和操作日志接口上被拒绝的请求 | 写 | 403 `forbidden` 写一条 `admin.denied` 或 `audit.denied`，`detail` 带方法和路径；同一人同一路径 1 分钟内只写一条，便于发现越权尝试 |
+| 后台和操作日志接口上被拒绝的请求 | 写 | 403 `forbidden` 写一条 `admin.denied` 或 `audit.denied`，`detail` 带方法和路径（最多 200 字）；同一人同一路径 1 分钟内只写一条，便于发现越权尝试。批量操作整个请求是 200、其中有人因越权失败的，也写一条，带上这些人的 ID |
 | 用户在客户端的操作 | 按各模块文档 | 登录与账号（[auth.md](auth.md)）、文件下载与预览（[files.md](files.md)）、文件库（[spaces.md](spaces.md)）、公告（[notices.md](notices.md)）、工作台（[workbench.md](workbench.md)）；聊天操作不写（[convs.md](convs.md)） |
 | 单点登录、开放接口调用、机器人推送 | 写 | [../sso.md](../sso.md)、[../open.md](../open.md)、[../hooks.md](../hooks.md) |
 | 自动任务 | 删除数据或影响账号的写 | 保留期清理、blob 回收、单点登录会话清理、索引修复等；`actor_role` 为 `system` |
 | imctl 的运维操作 | 写 | 经 [monitor.md](monitor.md#运维接口) 回写，`actor_role` 为 `ops` |
 
+- 列表翻页不重复写：第一页总是写；后面的页，同一人用同样的条件 10 分钟内已有记录时不写，没有时（直接从第 2 页查起、自己拼 `cursor`、隔了很久再翻）照写。Redis 不可用时每一页都写。
 - 不记：密码、令牌、票据、密钥、Webhook 地址；消息正文和文件内容。
 - 「管理后台与审计 · 操作日志」提供写入方法（`audit` 包的 `Log`），各模块在业务提交之后调用。登录、文件、文件库、公告、管理后台和搜索索引任务都已接上；工作台、开放平台、统一认证、AI 助手和运维接口由各自的交付项接上。
 
@@ -217,7 +221,7 @@
 | `auth.login`、`auth.login_failed`、`auth.locked`、`auth.logout` | 登录、登录失败、账号锁定、退出登录 | [auth.md](auth.md) |
 | `auth.password_changed`、`auth.kicked`、`auth.device_logout`、`auth.refresh_reused` | 修改密码、被挤下线、让其他终端下线、刷新令牌被重复使用 | [auth.md](auth.md) |
 | `auth.register_submitted`、`auth.register_updated` | 提交注册申请、修改注册申请 | [auth.md](auth.md) |
-| `admin.user.query`、`view`、`create`、`update`、`disable`、`enable`、`reset_password`、`unlock`、`export` | 查询人员、查看人员、新建人员、修改人员、禁用账号、恢复账号、重置密码、解除锁定、导出人员 | [admin.md](admin.md) |
+| `admin.user.query`、`view`、`create`、`update`、`disable`、`disable_cleanup`、`enable`、`reset_password`、`unlock`、`export` | 查询人员、查看人员、新建人员、修改人员、禁用账号、禁用账号后的处理（转让群主、删除共享）、恢复账号、重置密码、解除锁定、导出人员 | [admin.md](admin.md) |
 | `admin.locked_user.query` | 查看锁定账号 | [admin.md](admin.md) |
 | `admin.role.update` | 设置管理角色 | [admin.md](admin.md) |
 | `admin.dept.create`、`update`、`sort`、`delete`、`set_admins` | 新建部门、修改部门、部门排序、删除部门、设置部门管理员 | [admin.md](admin.md) |
@@ -232,11 +236,12 @@
 | `admin.denied`、`audit.denied` | 后台接口、操作日志接口拒绝访问 | 本文 |
 | `audit.log.query` | 查询操作日志 | 本文 |
 | `audit.chain.verify` | 校验哈希链。系统管理员发起时写一条（`sysadmin`，带 IP，`detail` 为 `verify_id`、`trigger`）；每次校验结束再写一条结果（`system`，用 imctl 校验时为 `ops`），`detail` 为 `verify_id`、`trigger`、`status`、`from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，每日任务另带当天的锚点 `anchor` | 本文 |
-| `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引 | [monitor.md](monitor.md) |
+| `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引（用 imctl 发起时写一条，带系统账号；结束时再写一条结果） | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
+| `ops.admin_create`、`ops.admin_reset_password` | 在服务器上创建系统内置管理员、重置它的密码（`detail` 为 `os_user`、`host`，重置时另有 `revoked_devices`） | [auth.md](auth.md#内置管理员) |
 | `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |
 | `space.open`、`mkdir`、`add_file`、`rename`、`move`、`delete`、`restore`、`set_perm`、`set_quota` | 文件库操作 | [spaces.md](spaces.md) |
-| `space.restore_version`、`share`、`purge`、`empty_trash`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、后台删除空间 | [spaces.md](spaces.md) |
+| `space.restore_version`、`share`、`purge`、`empty_trash`、`trash_purge`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、清理到期的回收站（自动任务）、后台删除空间 | [spaces.md](spaces.md) |
 | `notice.publish`、`notice.remind`、`notice.recall` | 发布、提醒、撤回公告 | [notices.md](notices.md) |
 | `notice.draft_save`、`notice.draft_delete` | 保存、删除公告草稿 | [notices.md](notices.md) |
 | `workbench.login_code` | 工作台免密登录码 | [workbench.md](workbench.md) |
@@ -272,9 +277,11 @@
 下面的数值是默认值，实现时可按实测调整，改了要同步本文。
 
 - **被拒绝请求的日志去重**：同一人同一路径 1 分钟内只写一条 `admin.denied` 或 `audit.denied`（既能发现越权尝试，又不被重试刷屏）。
+- **翻页不重复写的时间**：10 分钟（正常翻页够用；隔得更久再翻，多记一条）。
 - **操作日志的默认查询范围**：没有其他条件时只查最近 30 天（`q` 在 MySQL 里逐行匹配，范围太大会慢；日志多到影响查询时再建 Elasticsearch 索引）。
 - **查询操作日志的频率限制**：每人每分钟 60 次（正常翻页用不到这么多）。
 
 ## 待确认
 
 1. **锚点存放**：本文写服务日志和 `/data/audit/anchors.log`（随备份）。如要求离开本机保存（防止有人同时改库和文件），可让 imctl 在每日备份时把锚点另抄一份到备份目标。由运维在「部署、运维与高可用 · imctl、离线包、备份恢复与升级」定。
+2. **回滚或恢复备份后锚点如何接续**：数据库退回到较早的状态后，最新的 `id` 会小于已有的锚点，校验会报 `anchor_mismatch`。怎么确认和接续（例如由 imctl 在恢复时记一条说明、从恢复点重新锚定），留给「部署、运维与高可用 · imctl、离线包、备份恢复与升级」定。

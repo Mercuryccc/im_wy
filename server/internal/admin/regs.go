@@ -117,10 +117,8 @@ func (h *Handler) listRegs(c *gin.Context, a *Actor) (int, any, error) {
 	for _, r := range list[start:end] {
 		resp.Items = append(resp.Items, r.view(a.snap))
 	}
-	if q.Page <= 1 { // 翻页不重复写
-		s.record(ctx, a, entry{action: "admin.registration.query", summary: fmt.Sprintf("查看注册申请，共 %d 条", len(list)),
-			detail: map[string]any{"status": q.Status, "total": len(list)}})
-	}
+	s.recordList(ctx, a, q.Page, "admin.registration.query", fmt.Sprintf("查看注册申请，共 %d 条", len(list)),
+		map[string]any{"status": q.Status, "days": q.Days}, len(list))
 	return http.StatusOK, resp, nil
 }
 
