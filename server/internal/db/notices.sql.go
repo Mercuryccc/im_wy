@@ -690,6 +690,40 @@ func (q *Queries) NoticeRecipient(ctx context.Context, arg NoticeRecipientParams
 	return i, err
 }
 
+const noticeRecipients = `-- name: NoticeRecipients :many
+SELECT user_id, read_at, acked_at FROM announcement_recipients WHERE ann_id = ?
+`
+
+type NoticeRecipientsRow struct {
+	UserID  int64
+	ReadAt  sql.NullTime
+	AckedAt sql.NullTime
+}
+
+// 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
+func (q *Queries) NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRecipientsRow, error) {
+	rows, err := q.db.QueryContext(ctx, noticeRecipients, annID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NoticeRecipientsRow
+	for rows.Next() {
+		var i NoticeRecipientsRow
+		if err := rows.Scan(&i.UserID, &i.ReadAt, &i.AckedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeSummaries = `-- name: NoticeSummaries :many
 SELECT a.id, a.title, a.summary, a.important, a.scope_kind, a.publish_dept_id, a.publisher_id, a.published_at,
        JSON_LENGTH(a.attachments) AS attachments, r.read_at, r.acked_at

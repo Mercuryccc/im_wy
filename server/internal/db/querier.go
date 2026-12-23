@@ -247,6 +247,8 @@ type Querier interface {
 	// 这些公告的已读、“已阅”人数。
 	NoticeReadCounts(ctx context.Context, ids []int64) ([]NoticeReadCountsRow, error)
 	NoticeRecipient(ctx context.Context, arg NoticeRecipientParams) (NoticeRecipientRow, error)
+	// 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
+	NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRecipientsRow, error)
 	// 这些公告的摘要和本人的阅读状态。
 	NoticeSummaries(ctx context.Context, arg NoticeSummariesParams) ([]NoticeSummariesRow, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
