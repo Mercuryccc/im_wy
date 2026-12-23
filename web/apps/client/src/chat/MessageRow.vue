@@ -928,10 +928,20 @@ async function copy(): Promise<void> {
   line-height: 18px;
   color: var(--ink3);
 }
+/* 系统消息（原型的 .sys）：居中的灰色小字，“你创建了群聊”“你撤回了一条消息”都是这一种 */
 .sys.rcl {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+  text-align: center;
+}
+.sys.rcl > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* 操作“…”：消息行悬停、键盘聚焦或菜单打开时出现 */
 .mo {
