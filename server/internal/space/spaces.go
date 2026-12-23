@@ -1,0 +1,172 @@
+package space
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+
+	"im/server/internal/db"
+	"im/server/internal/org"
+	"im/server/internal/protocol"
+)
+
+var kindRank = map[string]int{protocol.SpaceKindPersonal: 1, protocol.SpaceKindDept: 2, protocol.SpaceKindGroup: 3}
+
+// view 是空间对象（spaces.md「空间对象」）；perm 为空时不带 my_perm（系统管理员的容量列表）。
+func (sp *space) view(snap *org.Snapshot, perm string) protocol.Space {
+	out := protocol.Space{ID: sp.ID, Kind: sp.Kind, State: sp.state(snap), MyPerm: perm, QuotaBytes: sp.QuotaBytes,
+		UsedBytes: sp.UsedBytes, CreatedAt: sp.CreatedAt.UTC()}
+	switch sp.Kind {
+	case protocol.SpaceKindDept:
+		ref := protocol.DeptRef{ID: sp.OwnerRef}
+		if d, ok := snap.Dept(sp.OwnerRef); ok {
+			ref.Name = d.Name
+		}
+		out.Name, out.Dept, out.MemberCount = ref.Name+"空间", &ref, len(snap.ActiveIn(sp.OwnerRef))
+	case protocol.SpaceKindGroup:
+		out.Name, out.ConvID, out.MemberCount = sp.group.Name+"群空间", sp.OwnerRef, int(sp.group.Members)
+	case protocol.SpaceKindPersonal:
+		ref := userRef(snap, sp.OwnerRef)
+		out.Name, out.Owner, out.MemberCount = ref.DisplayName+"的个人空间", &ref, 1
+	}
+	return out
+}
+
+func userRef(snap *org.Snapshot, id int64) protocol.UserRef {
+	ref := protocol.UserRef{ID: id}
+	if u, ok := snap.User(id); ok {
+		ref.DisplayName = u.DisplayName
+	}
+	return ref
+}
+
+// ensure 返回 refs 的 kind 空间，还没有的当场建立。部门空间由新建部门的操作自动建立；没赶上的（导入的部门、
+// 本模块上线前就有的）在这里补。
+func (s *Service) ensure(ctx context.Context, kind string, refs []int64, quota int64) ([]db.Space, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: kind, Refs: refs})
+	if err != nil || len(rows) == len(refs) {
+		return rows, err
+	}
+	for _, ref := range refs {
+		if slices.ContainsFunc(rows, func(r db.Space) bool { return r.OwnerRef == ref }) {
+			continue
+		}
+		if err := s.q.InsertSpaces(ctx, db.InsertSpacesParams{Kind: kind, OwnerRef: ref, QuotaBytes: quota, CreatedAt: s.now()}); err != nil {
+			return nil, err
+		}
+	}
+	return s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: kind, Refs: refs})
+}
+
+// mine 返回 v 能访问的全部空间，不含共享给他的文件夹。
+func (s *Service) mine(ctx context.Context, v *viewer) ([]space, error) {
+	depts := v.snap.DeptsOf(v.id)
+	for _, a := range v.admin {
+		for _, d := range v.snap.Subtree(a) {
+			if !slices.Contains(depts, d) {
+				depts = append(depts, d)
+			}
+		}
+	}
+	rows, err := s.ensure(ctx, protocol.SpaceKindDept, depts, deptQuota)
+	if err != nil {
+		return nil, err
+	}
+	own, err := s.ensure(ctx, protocol.SpaceKindPersonal, []int64{v.id}, personalQuota)
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, own...)
+	convs, err := s.q.GroupsOfUser(ctx, v.id)
+	if err != nil {
+		return nil, err
+	}
+	if len(convs) > 0 {
+		groups, err := s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: protocol.SpaceKindGroup, Refs: convs})
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, groups...)
+	}
+	all, err := withGroups(ctx, s.q, rows, v.id)
+	return slices.DeleteFunc(all, func(sp space) bool { return v.perm(&sp) == "" }), err
+}
+
+// List 是我能访问的空间（spaces.md「GET /api/v1/spaces」）：本人的个人空间在最前，然后部门空间、群空间，各组按名称。
+func (s *Service) List(ctx context.Context, userID int64, req protocol.SpaceListQuery) (*protocol.SpaceListResponse, error) {
+	if req.Kind != "" && kindRank[req.Kind] == 0 {
+		return nil, invalid("kind", "invalid")
+	}
+	v, err := s.viewer(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.mine(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	convDept := int64(0) // 部门群的“群文件”就是部门空间
+	if req.ConvID != 0 {
+		gs, err := s.q.SpaceGroups(ctx, db.SpaceGroupsParams{UserID: userID, Ids: []int64{req.ConvID}})
+		if err != nil {
+			return nil, err
+		}
+		if len(gs) == 1 {
+			convDept = gs[0].DeptID.Int64
+		}
+	}
+	resp := &protocol.SpaceListResponse{Items: []protocol.Space{}}
+	for i := range all {
+		sp := &all[i]
+		dept, group := sp.Kind == protocol.SpaceKindDept, sp.Kind == protocol.SpaceKindGroup
+		switch {
+		case req.Kind != "" && sp.Kind != req.Kind,
+			req.DeptID != 0 && (!dept || sp.OwnerRef != req.DeptID),
+			req.ConvID != 0 && (!group || sp.OwnerRef != req.ConvID) && (!dept || sp.OwnerRef != convDept):
+			continue
+		}
+		resp.Items = append(resp.Items, sp.view(v.snap, v.perm(sp)))
+	}
+	slices.SortFunc(resp.Items, func(a, b protocol.Space) int {
+		return cmp.Or(kindRank[a.Kind]-kindRank[b.Kind], cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	return resp, nil
+}
+
+// load 取一个空间和 userID 要用的群数据；不存在时回 not_found。
+func load(ctx context.Context, q *db.Queries, spaceID, userID int64) (*space, error) {
+	row, err := q.GetSpace(ctx, spaceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errNotFound()
+	} else if err != nil {
+		return nil, err
+	}
+	all, err := withGroups(ctx, q, []db.Space{row}, userID)
+	if err != nil {
+		return nil, err
+	}
+	return &all[0], nil
+}
+
+// Get 是空间信息（spaces.md「GET /api/v1/spaces/{space_id}」）；只通过共享访问的人也回 not_found。
+func (s *Service) Get(ctx context.Context, userID, spaceID int64) (*protocol.Space, error) {
+	v, err := s.viewer(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	sp, err := load(ctx, s.q, spaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	perm := v.perm(sp)
+	if perm == "" {
+		return nil, errNotFound()
+	}
+	out := sp.view(v.snap, perm)
+	return &out, nil
+}
