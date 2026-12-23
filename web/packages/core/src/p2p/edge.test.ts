@@ -1,6 +1,7 @@
 /** 降级直连里靠时间先后才碰得到的情况：启动途中连上服务器、发到一半恢复、换过证书、补传只成了一部分等。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encodeHlc, HlcClock } from '../hlc'
+import type { StoredMessage } from '../store-adapter'
 import { toStored } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
@@ -466,7 +467,128 @@ describe('恢复前后的未读和 @ 标记', () => {
   })
 })
 
+describe('看过之后关掉客户端', () => {
+  const at17 = { text: '@用户17 看下这个', mentions: [17] }
+
+  it('重新打开后照样上报已读：本机先恢复、别人先恢复，再重连一次都不亮', async () => {
+    for (const first of ['zhang', 'wang']) {
+      const { server, all, wang, zhang } = await office()
+      await wang.sync.sendMessage(GROUP, 'text', text('断线前的'))
+      await run(100)
+      for (const t of all) t.down()
+      await wang.sync.sendMessage(GROUP, 'text', at17)
+      await run(300)
+      await zhang.direct.view(GROUP)
+      expect(await zhang.badge(GROUP)).toEqual([0, false])
+      const again = zhang.restart()
+      if (first === 'wang') wang.back()
+      await run(3_000)
+      await again.login()
+      await run(3_000)
+      const reads = () => server.reads.filter((r) => r.user === 17)
+      const reported = reads().length
+      expect(reads().at(-1)).toEqual({ user: 17, conv_id: GROUP, read_seq: 2 })
+      again.down()
+      again.back()
+      await run(3_000)
+      expect(await again.badge(GROUP)).toEqual([0, false])
+      expect(await again.store.getMeta('p2p.viewed')).toEqual([])
+      expect(reads()).toHaveLength(reported)
+    }
+  })
+
+  it('正在上报时退出登录：存下的记录不清空；已读位置以前的不记', async () => {
+    const { server, all, wang, zhang } = await office()
+    await wang.sync.sendMessage(GROUP, 'text', text('早就读过'))
+    await run(100)
+    await zhang.sync.markReadNow(GROUP, 1)
+    for (const t of all) t.down()
+    const id = await wang.sync.sendMessage(GROUP, 'text', at17)
+    await run(300)
+    await zhang.direct.view(GROUP)
+    const saved = [[GROUP, [id]]]
+    expect(await zhang.store.getMeta('p2p.viewed')).toEqual(saved)
+    const handle = server.handle.bind(server)
+    server.handle = async (u, t, d) => (t === 'read.mark' && (await wait(2_000)), handle(u, t, d))
+    zhang.back()
+    await run(1_000)
+    await zhang.direct.stop()
+    await run(5_000)
+    expect(await zhang.store.getMeta('p2p.viewed')).toEqual(saved)
+  })
+})
+
+describe('晚补传的消息序号大、时间早', () => {
+  const last = async (t: Terminal) => ((await t.sync.getConversation(GROUP))!.last_msg as StoredMessage | undefined)?.id
+
+  it('发送者的文件比后面的文字晚交：再对账，列表的最后一条仍是文字', async () => {
+    const { server, all, wang, zhang } = await office()
+    slowUpload(wang, 5_000)
+    for (const t of all) t.down()
+    await wang.direct.sendFile(GROUP, 'file', { file })
+    await run(10)
+    const id = await wang.sync.sendMessage(GROUP, 'text', text('附件是最新版，请看'))
+    await run(300)
+    wang.back()
+    await run(8_000)
+    expect(server.list(GROUP).map((m) => m.kind)).toEqual(['text', 'file'])
+    zhang.back()
+    await run(3_000)
+    for (const t of [wang, zhang]) {
+      expect(await last(t)).toBe(id)
+      t.down()
+      t.back()
+      await run(3_000)
+      expect(await last(t)).toBe(id)
+    }
+  })
+
+  it('发送者最后才恢复：别人后来发的仍是最后一条；之后有新消息照常换', async () => {
+    const { all, wang, zhang, chen } = await office()
+    zhang.link.up = chen.link.up = false
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(GROUP, 'text', text('早发的'))
+    await run(1_000)
+    zhang.back()
+    const id = await zhang.sync.sendMessage(GROUP, 'text', text('后来的'))
+    await run(1_000)
+    wang.back()
+    await run(3_000)
+    zhang.down()
+    zhang.back()
+    await run(3_000)
+    expect(await last(zhang)).toBe(id)
+    const next = await wang.sync.sendMessage(GROUP, 'text', text('新的'))
+    await run(300)
+    expect(await last(zhang)).toBe(next)
+  })
+})
+
 describe('文件由发送者事后补传', () => {
+  it('文件这次没传上去：引用它的（和引用它们的）也留到下次，别的照常交', async () => {
+    const { server, all, wang } = await office()
+    let tries = 0
+    ;(wang.direct.resync as unknown as { opts: { upload: unknown } }).opts.upload = async () => {
+      if ((tries += 1) === 1) throw new Error('网络中断')
+      return 88
+    }
+    for (const t of all) t.down()
+    const id = await wang.direct.sendFile(DIRECT, 'file', { file })
+    await run(10)
+    const reply = await wang.sync.sendMessage(DIRECT, 'text', { text: '看这个', quote: { msg_id: id } })
+    await run(10)
+    await wang.sync.sendMessage(DIRECT, 'text', { text: '看完了吗', quote: { msg_id: reply } })
+    await wang.sync.sendMessage(DIRECT, 'text', text('别的'))
+    await run(300)
+    wang.back()
+    await run(5_000)
+    const kinds = () => server.list(DIRECT).map((m) => (m.content as { text?: string }).text ?? m.kind)
+    expect([kinds(), wang.state]).toEqual([['别的'], 'online'])
+    await run(31_000)
+    expect(kinds()).toEqual(['别的', 'file', '看这个', '看完了吗'])
+    expect(await wang.store.listPending()).toEqual([])
+  })
+
   it('引用了文件消息的，等文件交了再交：先交的话服务端找不到被引用的消息', async () => {
     const { server, all, wang } = await office()
     slowUpload(wang, 5_000)

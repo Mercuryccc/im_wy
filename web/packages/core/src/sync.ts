@@ -594,11 +594,14 @@ export class SyncEngine {
         next.last_msg = local.last_msg
         if ((local.mention_seq ?? 0) > conv.max_seq) next.mention_seq = local.mention_seq
       }
-      // 本机还有没补传的直连消息：服务端不知道，最后一条仍按本机的显示
+      // 最后一条按时间算，两种情况仍用本机的：没补传的直连消息服务端不知道；
+      // 晚补传的消息序号最大、时间却早，服务端给的是它（撤回会产生新的 system 消息，不会误留已撤回的）
       const last = local && lastMessageOf(local)
-      if (last && (local.last_msg as StoredMessage).p2p?.state === 'pending') {
+      if (last) {
+        const [mine, theirs] = [local.last_msg as StoredMessage, next.last_msg as StoredMessage | undefined]
+        const late = theirs?.origin === 'p2p' && mine.seq !== undefined && mine.seq <= next.max_seq
         const remote = lastMessageOf(next)
-        if (!remote || compareMessageOrder(remote, last) < 0) next.last_msg = local.last_msg
+        if ((mine.p2p?.state === 'pending' || late) && (!remote || compareMessageOrder(remote, last) < 0)) next.last_msg = mine
       }
       const readSeq = (await this.store.getReadSeq(conv.id)) ?? 0
       if (local && (readSeq > (conv.read_seq ?? 0) || conv.max_seq < (this.countedTo.get(conv.id) ?? 0))) {

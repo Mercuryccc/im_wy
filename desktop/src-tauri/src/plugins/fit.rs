@@ -104,7 +104,9 @@ pub fn adjust(now: Now, on: Screen, want: Size, min: Size, old_min: Option<Size>
     let needed = if now.maximized {
         old_min != Some(p.min)
     } else {
-        let too_big = p.size.0 < size.0 - 1.0 || p.size.1 < size.1 - 1.0;
+        // 贴边的窗口：左右、底下各有一条隐形边框在工作区外（贴上半边时左右都伸出去），不算太大
+        let slack = (SLACK * scale) as u32;
+        let too_big = now.outer.w > work.w + 2 * slack || now.outer.h > work.h + slack;
         old_min.is_none() || too_big || !reachable(now.outer, work, (GRAB * scale) as i32)
     };
     if !needed && !now.maximized && !placed {
@@ -160,7 +162,10 @@ impl Track {
     pub fn settle(&mut self, on: Option<Screen>, busy: bool) -> Option<bool> {
         self.dragged |= busy;
         self.waiting = busy;
-        (!busy).then(|| on.is_some_and(|on| self.due(on)))
+        let due = on.is_some_and(|on| self.due(on));
+        // 拖过去又拖回来、按 Esc 取消的：不用算，记号也作废
+        self.dragged &= busy || due;
+        (!busy).then_some(due)
     }
 
     /// 开始算，返回现在设着的最小值、位置是不是用户刚拖过去的。

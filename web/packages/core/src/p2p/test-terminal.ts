@@ -2,7 +2,7 @@
 import type { ConvMember, Frame, OfflineSyncItem, OfflineSyncResult } from '@im/protocol'
 import type { ImClient, ImState } from '../client'
 import { compareMessageOrder, HlcClock, parseHlc } from '../hlc'
-import { createMemorySyncStore, type StoredConversation, type StoredMessage } from '../store-adapter'
+import { createMemorySyncStore, type StoredConversation, type StoredMessage, type SyncStore } from '../store-adapter'
 import { SyncEngine } from '../sync'
 import { DirectEngine } from './direct'
 import { decodeRaw } from './message'
@@ -114,7 +114,6 @@ export class FakeServer {
 }
 
 export class Terminal {
-  readonly store = createMemorySyncStore(compareMessageOrder)
   readonly link: FakeLink
   readonly client: ImClient
   readonly sync: SyncEngine
@@ -130,6 +129,8 @@ export class Terminal {
     readonly server: FakeServer,
     readonly userId: number,
     readonly deviceId = `dv_${userId}`,
+    /** 同桌面端：退出时只关库、不清空。 */
+    readonly store: SyncStore = { ...createMemorySyncStore(compareMessageOrder), close: async () => undefined },
   ) {
     this.link = new FakeLink(server.net, { user_id: userId, device_id: deviceId })
     this.contacts = new Set(server.convs.flatMap((c) => c.members.map((m) => m.id)))
@@ -193,6 +194,15 @@ export class Terminal {
   peersPush(): void {
     const peers = this.server.terminals.filter((t) => t !== this).map((t) => this.server.net.peer(t.userId, t.deviceId))
     this.push({ t: 'p2p.peers', d: { full: true, part: 1, parts: 1, peers, generated_at: String(Math.random()) } })
+  }
+
+  /** 关掉客户端再打开：只剩本地库里的，还没有连上。 */
+  restart(): Terminal {
+    this.set('connecting')
+    this.server.terminals.splice(this.server.terminals.indexOf(this), 1)
+    void this.direct.stop()
+    this.sync.stop()
+    return new Terminal(this.server, this.userId, this.deviceId, this.store)
   }
 
   /** 服务端不可达满 30 秒 / 恢复。 */

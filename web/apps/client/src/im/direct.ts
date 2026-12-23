@@ -207,9 +207,9 @@ function extname(name: string): string {
   return /\.[0-9A-Za-z]{1,10}$/.exec(name)?.[0].toLowerCase() ?? ''
 }
 
-/** 把看过的直连消息记下来，有了序号再上报已读。 */
+/** 会话开着：把看过的直连消息记下来，有了序号再上报已读。窗口藏着、最小化时不算看过，回到前台再算。 */
 export function viewDirect(convId: number): void {
-  void engine.value?.view(convId)
+  if (document.visibilityState === 'visible') void engine.value?.view(convId)
 }
 
 /** 群成员：取到最新的就存一份，降级时用存下的。 */
