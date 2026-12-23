@@ -317,6 +317,15 @@ type Session struct {
 	RevokeReason sql.NullString
 }
 
+type Setting struct {
+	// login、messages、fields
+	Name  string
+	Value json.RawMessage
+	// 最后修改的管理员
+	UpdatedBy int64
+	UpdatedAt time.Time
+}
+
 type Space struct {
 	ID int64
 	// dept、group、personal
