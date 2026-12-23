@@ -39,7 +39,10 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("", h.do(h.open))
 	g.GET("/recent", h.do(h.recent))
 	g.GET("/shared-with-me", h.do(h.sharedWithMe))
+	g.GET("/quotas", h.do(h.quotas))
 	g.GET("/:space_id", h.do(h.get))
+	g.DELETE("/:space_id", h.do(h.deleteSpace))
+	g.PUT("/:space_id/quota", h.do(h.setQuota))
 	g.GET("/:space_id/entries/:entry_id/shares", h.do(h.shares))
 	g.PUT("/:space_id/entries/:entry_id/shares", h.do(h.setShares))
 	g.GET("/:space_id/entries", h.do(h.entries))
@@ -381,4 +384,34 @@ func (h *Handler) setMember(c *gin.Context, a Actor) (int, any, error) {
 	}
 	m, err := h.svc.SetMember(c.Request.Context(), a, spaceID, userID, req.Perm)
 	return http.StatusOK, m, err
+}
+
+func (h *Handler) quotas(c *gin.Context, a Actor) (int, any, error) {
+	var q protocol.SpaceQuotaListQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Quotas(c.Request.Context(), a.UserID, q)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) setQuota(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceSetQuotaRequest
+	if err := bindBody(c, &req, "quota_bytes"); err != nil {
+		return 0, nil, err
+	}
+	sp, err := h.svc.SetQuota(c.Request.Context(), a, spaceID, req.QuotaBytes)
+	return http.StatusOK, sp, err
+}
+
+func (h *Handler) deleteSpace(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusNoContent, nil, h.svc.DeleteSpace(c.Request.Context(), a, spaceID)
 }
