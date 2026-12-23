@@ -1,6 +1,8 @@
 export { default as AdminPage } from './AdminPage.vue'
+export { default as AdminCard } from './AdminCard.vue'
 export { default as AdminTable } from './AdminTable.vue'
 export { default as FilterBar } from './FilterBar.vue'
+export { default as NoteBar } from './NoteBar.vue'
 export { default as StatusTag } from './StatusTag.vue'
 export { default as TablePagination } from './TablePagination.vue'
 export { default as AdminForm } from './AdminForm.vue'

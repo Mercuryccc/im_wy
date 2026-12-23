@@ -1,0 +1,216 @@
+<script setup lang="ts">
+/** 人员列表卡片（原型 AdminUsers 右栏）：按左边选中的部门（含下级）列出，可按关键词、状态筛选。 */
+import type { AdminUser } from '@im/protocol'
+import { computed, reactive, ref, watch } from 'vue'
+import { listUsers } from '../../api/org'
+import MenuIcon from '../../components/MenuIcon.vue'
+import { AdminCard, AdminTable, StatusTag, TablePagination, failResult, type ColumnDef } from '../../components/common'
+import { shortTime } from '../../format'
+import { useWide } from '../../useWide'
+import { USER_SOURCES, USER_STATES, userState } from './labels'
+import PersonCell from './PersonCell.vue'
+import type { DeptStore } from './useDepts'
+
+const props = defineProps<{ store: DeptStore; deptId: number }>()
+const emit = defineEmits<{ edit: [user: AdminUser] }>()
+
+const wide = useWide()
+const query = reactive({ q: '', state: '', source: '', joined: null as [string, string] | null })
+const rows = ref<AdminUser[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = computed(() => (wide.value ? 20 : 10))
+const loading = ref(false)
+
+const columns = computed<ColumnDef[]>(() => {
+  const extra = (cols: ColumnDef[]): ColumnDef[] => (wide.value ? cols : [])
+  return [
+    { prop: 'display_name', label: '姓名', width: 168, slot: true },
+    { prop: 'employee_no', label: '工号', width: 104, slot: true },
+    { prop: 'depts', label: '部门', minWidth: 160, slot: true },
+    { prop: 'title', label: '职务', width: 132, slot: true },
+    ...extra([
+      { prop: 'phone', label: '手机号', width: 148 },
+      { prop: 'email', label: '邮箱', width: 224 },
+      { prop: 'joined_on', label: '入职日期', width: 116 },
+    ]),
+    { prop: 'source', label: '账号来源', width: 116, slot: true },
+    { prop: 'state', label: '状态', width: 150, slot: true },
+    ...extra([{ prop: 'last_login_at', label: '最近登录', width: 148, align: 'right', slot: true }]),
+    { prop: 'ops', label: '操作', width: 120, align: 'right', slot: true, tooltip: false },
+  ]
+})
+
+/** 当前筛选条件；导出用同一份，导出的就是看到的这些人。 */
+const filters = computed(() => ({
+  dept_id: props.deptId,
+  q: query.q.trim() || undefined,
+  state: query.state || undefined,
+  source: query.source || undefined,
+  joined_from: query.joined?.[0],
+  joined_to: query.joined?.[1],
+}))
+
+let latest = 0
+async function load(): Promise<void> {
+  const seq = ++latest
+  loading.value = true
+  try {
+    const res = await listUsers({ ...filters.value, page: page.value, page_size: pageSize.value })
+    if (seq !== latest) return // 已经换了条件，旧的结果不要
+    rows.value = res.items
+    total.value = res.total
+    // 最后一页的人都不在了（调走、改了状态）：退回还有人的那一页
+    const last = Math.max(1, Math.ceil(res.total / pageSize.value))
+    if (page.value > last) {
+      page.value = last
+      await load()
+    }
+  } catch (e) {
+    if (seq === latest) failResult(e)
+  } finally {
+    if (seq === latest) loading.value = false
+  }
+}
+
+watch([filters, pageSize], () => {
+  page.value = 1
+  void load()
+}, { immediate: true })
+
+const deptNames = (u: AdminUser): string => u.depts.map((d) => props.store.path(d.dept_id)).join('、')
+/** 主部门的职务；内置管理员没有职务。 */
+const titleOf = (u: AdminUser): string => u.depts.find((d) => d.primary)?.title || (u.builtin ? '内置管理员' : '—')
+
+defineExpose({ load, filters })
+</script>
+
+<template>
+  <AdminCard
+    :title="store.byId.value.get(deptId)?.name ?? '人员'"
+    :sub="`${total} 人 · 含下级部门`"
+    aria-label="人员列表"
+  >
+    <template #head>
+      <el-input
+        v-model.lazy="query.q"
+        style="width: 240px"
+        placeholder="姓名、工号、手机号"
+        aria-label="搜索人员"
+        clearable
+        @clear="query.q = ''"
+      >
+        <template #prefix>
+          <MenuIcon
+            name="search"
+            :size="16"
+          />
+        </template>
+      </el-input>
+      <el-select
+        v-model="query.state"
+        style="width: 128px"
+        placeholder="全部状态"
+        aria-label="状态"
+      >
+        <el-option
+          label="全部状态"
+          value=""
+        />
+        <el-option
+          v-for="(s, key) in USER_STATES"
+          :key="key"
+          :label="s.text"
+          :value="key"
+        />
+      </el-select>
+      <template v-if="wide">
+        <el-select
+          v-model="query.source"
+          style="width: 144px"
+          placeholder="全部账号来源"
+          aria-label="账号来源"
+        >
+          <el-option
+            label="全部账号来源"
+            value=""
+          />
+          <el-option
+            v-for="(text, key) in USER_SOURCES"
+            :key="key"
+            :label="text"
+            :value="key"
+          />
+        </el-select>
+        <el-date-picker
+          v-model="query.joined"
+          style="width: 260px"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="入职日期从"
+          end-placeholder="到"
+        />
+      </template>
+    </template>
+
+    <AdminTable
+      :columns="columns"
+      :rows="rows"
+      :loading="loading"
+      empty-text="没有符合条件的人员"
+    >
+      <template #cell-display_name="{ row }">
+        <PersonCell
+          :name="row.display_name"
+          :builtin="row.builtin"
+        />
+      </template>
+      <template #cell-employee_no="{ row }">
+        <span class="soft">{{ row.employee_no || '—' }}</span>
+      </template>
+      <template #cell-depts="{ row }">
+        {{ deptNames(row) }}
+      </template>
+      <template #cell-title="{ row }">
+        {{ titleOf(row) }}
+      </template>
+      <template #cell-source="{ row }">
+        <span class="soft">{{ USER_SOURCES[row.source] ?? row.source }}</span>
+      </template>
+      <template #cell-state="{ row }">
+        <StatusTag v-bind="userState(row)" />
+      </template>
+      <template #cell-last_login_at="{ row }">
+        <span class="soft">{{ row.last_login_at ? shortTime(row.last_login_at) : '还没有登录过' }}</span>
+      </template>
+      <template #cell-ops="{ row }">
+        <el-button
+          link
+          type="primary"
+          @click="emit('edit', row)"
+        >
+          编辑
+        </el-button>
+      </template>
+    </AdminTable>
+
+    <template #foot>
+      <TablePagination
+        v-model:page="page"
+        :page-size="pageSize"
+        :total="total"
+        unit="人"
+        @change="load"
+      >
+        <MenuIcon
+          name="info"
+          :size="14"
+        />人员离职时禁用账号：历史消息保留，其建立的群自动转交给群内其他管理员。
+      </TablePagination>
+    </template>
+  </AdminCard>
+</template>
+
+<style scoped>
+.soft { color: var(--ink2); }
+</style>
