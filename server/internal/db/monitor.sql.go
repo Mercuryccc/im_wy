@@ -74,6 +74,18 @@ func (q *Queries) CountPendingRegs(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const deleteAlertsBefore = `-- name: DeleteAlertsBefore :execrows
+DELETE FROM alerts WHERE resolved_at < ? LIMIT 5000
+`
+
+func (q *Queries) DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAlertsBefore, resolvedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deviceVersions = `-- name: DeviceVersions :many
 SELECT platform, client_version FROM devices WHERE id IN (/*SLICE:ids*/?)
 `
@@ -163,6 +175,80 @@ func (q *Queries) FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const firingAlerts = `-- name: FiringAlerts :many
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts WHERE status = 'firing' ORDER BY fired_at DESC, id DESC
+`
+
+func (q *Queries) FiringAlerts(ctx context.Context) ([]Alert, error) {
+	rows, err := q.db.QueryContext(ctx, firingAlerts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Alert
+	for rows.Next() {
+		var i Alert
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.Tone,
+			&i.Title,
+			&i.Detail,
+			&i.Status,
+			&i.FiredAt,
+			&i.LastSeenAt,
+			&i.ResolvedAt,
+			&i.NotifiedTone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertAlert = `-- name: InsertAlert :execlastid
+INSERT INTO alerts (kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertAlertParams struct {
+	Kind       string
+	Subject    string
+	Tone       string
+	Title      string
+	Detail     string
+	Status     string
+	FiredAt    time.Time
+	LastSeenAt time.Time
+	ResolvedAt sql.NullTime
+}
+
+func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertAlert,
+		arg.Kind,
+		arg.Subject,
+		arg.Tone,
+		arg.Title,
+		arg.Detail,
+		arg.Status,
+		arg.FiredAt,
+		arg.LastSeenAt,
+		arg.ResolvedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const lastJobRuns = `-- name: LastJobRuns :many
@@ -412,4 +498,31 @@ func (q *Queries) PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]Job
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateAlert = `-- name: UpdateAlert :exec
+UPDATE alerts SET tone = ?, title = ?, detail = ?, status = ?, last_seen_at = ?, resolved_at = ? WHERE id = ?
+`
+
+type UpdateAlertParams struct {
+	Tone       string
+	Title      string
+	Detail     string
+	Status     string
+	LastSeenAt time.Time
+	ResolvedAt sql.NullTime
+	ID         int64
+}
+
+func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) error {
+	_, err := q.db.ExecContext(ctx, updateAlert,
+		arg.Tone,
+		arg.Title,
+		arg.Detail,
+		arg.Status,
+		arg.LastSeenAt,
+		arg.ResolvedAt,
+		arg.ID,
+	)
+	return err
 }
