@@ -91,6 +91,7 @@ import { pickFiles, sendPaths } from '../desktop/files'
 import GroupInfoPanel from './GroupInfoPanel.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
+import RecordDialog from './RecordDialog.vue'
 import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
@@ -456,6 +457,14 @@ function onPreview(vm: MessageVM): void {
   if (vm.file && conv.value) openPreview({ file: vm.file, info: conversationTitle(conv.value) })
 }
 
+/** 打开的聊天记录。 */
+const record = shallowRef<{ title: string; content: unknown }>()
+
+function openRecord(vm: MessageVM): void {
+  const msg = activeMessages.value.find((m) => m.id === vm.key)
+  if (msg && vm.record) record.value = { title: vm.record.title, content: msg.content }
+}
+
 /** 正在选存到文件库哪里的文件。 */
 const saving = shallowRef<MessageFile>()
 
@@ -463,6 +472,7 @@ watch(convId, () => {
   closePasted()
   saving.value = undefined
   viewer.value = null
+  record.value = undefined
   dragging.value = false
   dragDepth = 0
 })
@@ -634,6 +644,7 @@ function openTransferConv(id: number): void {
               @open-link="openLink"
               @pending="pending"
               @open-image="openImage"
+              @open-record="openRecord"
               @download="onDownload"
               @reveal="onReveal"
               @pause-upload="pauseUpload"
@@ -795,6 +806,14 @@ function openTransferConv(id: number): void {
       :file="saving"
       :conv="conv"
       @close="saving = undefined"
+    />
+
+    <RecordDialog
+      v-if="record"
+      :title="record.title"
+      :content="record.content"
+      :conv="conv"
+      @close="record = undefined"
     />
 
     <ImageViewer
