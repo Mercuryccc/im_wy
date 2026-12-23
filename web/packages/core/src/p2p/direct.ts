@@ -68,6 +68,11 @@ export class DirectEngine implements DirectSender {
   private readonly listeners = new Set<() => void>()
   private meId = 0
   private running = false
+  /** 本地数据读完了没有：读完之前连上、断开都先不处理。 */
+  private loaded = false
+  /** 本机的直连端口有没有在监听，最近一次上线时有没有报给服务器（没报的话别人的地址表里没有本机，会拒绝连接）。 */
+  private listening = true
+  private announced = true
   private degraded = false
   private up = false
   private offs: Array<() => void> = []
@@ -136,16 +141,18 @@ export class DirectEngine implements DirectSender {
       this.sync.onDirect((m) => void this.files.received(m)),
     ]
     this.client.setResyncGate(() => this.resync.pending)
-    await this.trust.load({ user_id: this.meId, device_id: deviceId })
+    await this.trust.load({ user_id: this.meId, device_id: deviceId }).catch((e: unknown) => console.error('读直连的本地数据失败', e))
     // 上次运行留下的没补传的消息：这次登录时已经在线了，在后台补传
-    this.resync.pending = (await this.sync.store.listPending()).length > 0
-    if (this.running) this.onState(this.client.state)
+    this.resync.pending ||= (await this.sync.store.listPending()).length > 0
+    this.loaded = true
+    this.onState(this.client.state)
   }
 
   /** 退出登录、被下线：断开直连，删掉证书（服务端已经吊销，重新登录再申请）。 */
   async stop(): Promise<void> {
     if (!this.running) return
     this.running = false
+    this.loaded = false
     this.up = false
     this.leave()
     for (const off of this.offs) off()
@@ -173,12 +180,20 @@ export class DirectEngine implements DirectSender {
   }
 
   private onState(state: ImState): void {
+    if (!this.running || !this.loaded) return
     const up = isConnected(state)
     // 补传完由 resyncing 转为 online 不算重新上线：不重复对账，也不丢掉收到一半的地址表
     const changed = up !== this.up
     this.up = up
     if (changed) this.trust.setOnline(up)
-    if (up && changed) void this.sync.reconcile().then(async () => this.trust.refreshMembers(await this.sync.listConversations()))
+    if (up && changed) {
+      this.announced = this.listening
+      void this.sync.reconcile().then(async () => {
+        // 有要补传的，补传完再报
+        if (!this.resync.pending) await this.resync.reportRead()
+        await this.trust.refreshMembers(await this.sync.listConversations())
+      })
+    }
     if (changed && !up) this.resync.stop()
     if (up && changed && this.resync.pending) void this.flushSettled().then(() => this.resync.run())
     if (state === 'degraded') void this.enter()
@@ -187,7 +202,20 @@ export class DirectEngine implements DirectSender {
   }
 
   active(): boolean {
-    return this.degraded && this.trust.ready
+    return this.degraded && this.trust.ready && this.reachable
+  }
+
+  /** 别人连得到本机吗：端口被占用、没有局域网地址时不参与直连。 */
+  get reachable(): boolean {
+    return this.listening && this.announced
+  }
+
+  /** 端口监听的结果有变化；降级中才接上网线的，把排队的消息改走直连。 */
+  setListening(on: boolean): void {
+    if (this.listening === on) return
+    this.listening = on
+    if (this.active()) void this.resume()
+    this.changed()
   }
 
   private async enter(): Promise<void> {
@@ -200,11 +228,29 @@ export class DirectEngine implements DirectSender {
       this.drainAll()
       this.files.retry()
     }, RETRY_MS)
+    await this.resume()
+    this.changed()
+  }
+
+  /** 从本地库重建发件箱，再把发送队列里的改走直连。 */
+  private async resume(): Promise<void> {
+    if (!this.active()) return
     await this.flushSettled()
-    for (const msg of await this.sync.store.listPending()) if (msg.sender_id === this.meId) await this.enqueue(msg, true)
+    for (const msg of await this.sync.store.listPending()) if (msg.sender_id === this.meId) await this.enqueue(await this.resign(msg), true)
     this.drainAll()
     await this.sync.divertOutbox()
-    this.changed()
+  }
+
+  /** 上次降级留下的、签名后又换过证书的：用现在的证书重签，消息 ID 和时间不变，否则对方按证书不符拒收。 */
+  private async resign(msg: StoredMessage): Promise<StoredMessage> {
+    const { cert } = this.trust
+    const old = decodeRaw(msg.p2p?.raw)
+    if (!cert || !old || old.cert_serial === cert.serial) return msg
+    const raw = encodeRaw({ ...old, device_id: cert.device_id, cert_serial: cert.serial })
+    const sig = raw && (await this.link.sign(raw).catch(() => undefined))
+    if (!raw || !sig) return msg
+    await this.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p?.state === 'pending' ? { ...m, p2p: { ...m.p2p, raw, sig } } : undefined))
+    return { ...msg, p2p: { ...msg.p2p!, raw, sig } }
   }
 
   private leave(): void {
@@ -284,6 +330,8 @@ export class DirectEngine implements DirectSender {
     if (path) msg.p2p!.path = path
     await this.sync.insertDirect(msg)
     this.resync.pending = true
+    // 查库、签名的时候恢复了：已经存成直连消息，由补传交给服务端
+    if (isConnected(this.client.state)) this.resync.soon()
     if (this.degraded) {
       const item = await this.enqueue(msg)
       for (const id of item?.todo ?? []) this.drain(this.trust.peers.get(id)!)
@@ -402,7 +450,11 @@ export class DirectEngine implements DirectSender {
     const out = new Map<number, number>()
     if (!this.degraded) return out
     for (const m of await this.sync.store.listPending()) {
-      if (m.sender_id !== this.meId || m.p2p?.acks?.some((a) => a.user_id !== this.meId)) continue
+      const other = (d: { user_id: number }): boolean => d.user_id !== this.meId
+      if (m.sender_id !== this.meId || m.p2p?.acks?.some(other)) continue
+      // 对方拒收了、也没有别的终端可发：不会再送达
+      const todo = [...(this.outbox.find((o) => o.id === m.id)?.todo ?? [])].flatMap((id) => this.trust.peers.get(id) ?? [])
+      if (m.p2p?.refused?.some(other) && !todo.some(other)) continue
       if ((await this.sync.getConversation(m.conv_id))?.type === 'direct') out.set(m.conv_id, (out.get(m.conv_id) ?? 0) + 1)
     }
     return out
