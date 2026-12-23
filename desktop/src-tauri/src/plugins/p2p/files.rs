@@ -1,0 +1,143 @@
+//! 直连传文件（docs/design/降级状态机.md §7）：接收方按 512 KB 一块块来取，写到 `<保存位置>.part`，断了从它的长度接着取；
+//! 取完算 SHA-256，和消息里的一致才改名。内容不经过界面，界面只决定给不给、存到哪里。
+
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::conn::{Fail, Reply};
+use super::der::CertInfo;
+use super::node::{Node, Target};
+use crate::plugins::files::{hash_file, read_range};
+
+pub const CHUNK: u64 = 512 * 1024;
+
+/// 要取的文件，字段同 link.ts 的 DirectFetch。
+#[derive(Debug, Clone, Deserialize)]
+pub struct Fetch {
+    pub conv_id: i64,
+    pub msg_id: String,
+    pub size: u64,
+    pub sha256: String,
+    pub path: String,
+}
+
+/// 对方来取一块。
+#[derive(Deserialize)]
+struct Ask {
+    conv_id: i64,
+    msg_id: String,
+    sha256: String,
+    offset: u64,
+    length: u64,
+}
+
+/// 前端答应给的文件；路径只在本机用，不发给对方。
+#[derive(Deserialize)]
+struct Local {
+    path: String,
+    size: u64,
+    sha256: String,
+}
+
+/// 放在线程池里做读写，不占住收发消息的线程。
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+pub fn part_of(path: &str) -> PathBuf {
+    PathBuf::from(format!("{path}.part"))
+}
+
+impl Node {
+    /// 对方来取一块：给不给由前端定，这里只按它给的位置读。
+    pub(super) async fn send_chunk(&self, from: &CertInfo, d: Value) -> Reply {
+        let ask: Ask = serde_json::from_value(d).map_err(|_| "bad_format")?;
+        if ask.length == 0 || ask.length > CHUNK {
+            return Err("bad_format".into());
+        }
+        let about = json!({ "conv_id": ask.conv_id, "msg_id": ask.msg_id });
+        let local: Local = serde_json::from_value(self.ask(from, "p2p.file".into(), about, None).await?).map_err(|_| "not_found")?;
+        if !local.sha256.eq_ignore_ascii_case(&ask.sha256) {
+            return Err("not_found".into());
+        }
+        if ask.offset >= local.size {
+            return Err("bad_format".into());
+        }
+        let end = local.size.min(ask.offset + ask.length);
+        let data = blocking(move || {
+            let path = Path::new(&local.path);
+            // 大小变了就是被改过；大小没变但内容变了的，对方取完核对校验值时会发现
+            if std::fs::metadata(path).map_or(true, |m| m.len() != local.size) {
+                return Err("file_gone".into());
+            }
+            read_range(path, ask.offset, end).map_err(|e| {
+                log::info!("直连取文件：{e}");
+                "file_gone".into()
+            })
+        })
+        .await?;
+        Ok(json!({ "offset": ask.offset, "data": B64.encode(data) }))
+    }
+
+    /// 取文件。断开时返回普通错误，再调一次就接着取；校验两次都不一致返回 hash_mismatch。
+    pub async fn fetch(self: &Arc<Self>, from: &Target, file: &Fetch, progress: impl Fn(u64)) -> Result<(), Fail> {
+        for _ in 0..2 {
+            self.fetch_rest(from, file, &progress).await?;
+            let (part, path, want) = (part_of(&file.path), file.path.clone(), file.sha256.clone());
+            let ok = blocking(move || {
+                if !hash_file(&part, &AtomicBool::new(false), |_| ())?.eq_ignore_ascii_case(&want) {
+                    std::fs::remove_file(&part).map_err(|e| format!("删除没收对的文件失败：{e}"))?;
+                    return Ok(false);
+                }
+                std::fs::rename(&part, &path).map_err(|e| format!("保存文件失败：{e}"))?;
+                Ok(true)
+            });
+            if ok.await.map_err(Fail::Net)? {
+                return Ok(());
+            }
+        }
+        Err(Fail::Code("hash_mismatch".into()))
+    }
+
+    /// 从 `.part` 的长度接着取，取到头为止。
+    async fn fetch_rest(self: &Arc<Self>, from: &Target, file: &Fetch, progress: &impl Fn(u64)) -> Result<(), Fail> {
+        let (part, size) = (part_of(&file.path), file.size);
+        let (mut out, mut offset) = blocking(move || open_part(&part, size)).await.map_err(Fail::Net)?;
+        progress(offset);
+        while offset < size {
+            let length = CHUNK.min(size - offset);
+            let ask = json!({ "conv_id": file.conv_id, "msg_id": file.msg_id, "sha256": file.sha256, "offset": offset, "length": length });
+            let d = self.request(from, "p2p.file", &ask).await?;
+            let data = d["data"].as_str().and_then(|s| B64.decode(s).ok()).filter(|b| b.len() as u64 == length);
+            let (Some(data), Some(true)) = (data, d["offset"].as_u64().map(|o| o == offset)) else {
+                return Err(Fail::Net("对方给的内容不对".into()));
+            };
+            out = blocking(move || out.write_all(&data).map(|()| out).map_err(|e| format!("写文件失败：{e}"))).await.map_err(Fail::Net)?;
+            offset += length;
+            progress(offset);
+        }
+        Ok(())
+    }
+}
+
+/// 打开没收完的部分；比整个文件还长的不是它的，从头来。
+fn open_part(part: &Path, size: u64) -> Result<(File, u64), String> {
+    if let Some(dir) = part.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败：{e}"))?;
+    }
+    // 不用追加方式打开：Windows 上那样打开的文件不能截断
+    let mut out = OpenOptions::new().create(true).write(true).truncate(false).open(part).map_err(|e| format!("写不了这个位置：{e}"))?;
+    let have = out.seek(SeekFrom::End(0)).map_err(|e| format!("读文件失败：{e}"))?;
+    if have > size {
+        out.set_len(0).and_then(|()| out.rewind()).map_err(|e| format!("写文件失败：{e}"))?;
+        return Ok((out, 0));
+    }
+    Ok((out, have))
+}
