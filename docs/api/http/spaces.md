@@ -766,6 +766,7 @@
 | `space.restore_version` | 空间 ID、目录项 ID、恢复的版本号、新版本号 |
 | `space.share` | 空间 ID、文件夹 ID、新增、取消和改了权限的人及权限 |
 | `space.purge`、`space.empty_trash` | 空间 ID、彻底删除的目录项 ID 或项数、腾出的字节数 |
+| `space.trash_purge` | 到期清理（`system`，有删除时才写）：`spaces`、`items_purged`、`bytes_freed`、`spaces_failed` |
 | `space.set_perm` | 空间 ID、被修改的用户、新权限 |
 | `space.set_quota` | 空间 ID、原容量、新容量 |
 | `space.delete_space` | 空间 ID、类型、名称、状态、删除的文件数和字节数 |

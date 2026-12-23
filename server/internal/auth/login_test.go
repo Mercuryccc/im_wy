@@ -69,6 +69,17 @@ func TestLoginValidation(t *testing.T) {
 				t.Errorf("fields 里没有 %s：%v", f, fields)
 			}
 		}
+		// 工号过长：不当成一次失败的登录，也不进操作日志
+		long := strings.Repeat("a", usernameMaxLen+1)
+		for path, body := range map[string]any{
+			"login":           protocol.AuthLoginRequest{Username: long, Password: "x", Device: protocol.AuthLoginDevice{Platform: "web"}},
+			"register/status": protocol.AuthRegisterStatusRequest{Username: long, Password: "x"},
+		} {
+			err := wantErr(t, e.do("POST", "/api/v1/auth/"+path, body), http.StatusBadRequest, protocol.CodeInvalidRequest)
+			if f, _ := err.Details["fields"].(map[string]any); len(f) != 1 || f["username"] != "too_long" {
+				t.Errorf("%s 的工号过长：%v", path, err.Details)
+			}
+		}
 		wantErr(t, e.do("POST", "/api/v1/auth/login", "{not json"), http.StatusBadRequest, protocol.CodeInvalidRequest)
 		wantErr(t, e.do("POST", "/api/v1/auth/login", `{"username":"`+strings.Repeat("a", 70000)+`"}`),
 			http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge)

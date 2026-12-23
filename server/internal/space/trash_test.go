@@ -210,12 +210,16 @@ func TestPurgeExpired(t *testing.T) {
 		return res.Stats
 	}
 	e.now = t0.Add(trashKeep - time.Millisecond)
-	if st := run(); st["items_purged"] != 0 {
-		t.Errorf("没到期就清理了 %v", st)
+	e.audits = nil
+	if st := run(); st["items_purged"] != 0 || len(e.audits) != 0 {
+		t.Errorf("没到期就清理了 %v，日志 %+v", st, e.audits)
 	}
 	e.now = t0.Add(trashKeep)
 	if st := run(); st["items_purged"] != purgeBatch+6 || st["bytes_freed"] != int64(purgeBatch+7) || st["spaces"] != 2 {
 		t.Errorf("清理 = %v", st)
+	}
+	if a := e.audits; len(a) != 1 || a[0].Action != "space.trash_purge" || a[0].Role != protocol.AuditActorSystem || a[0].ActorID != 0 || a[0].Detail["items_purged"] != purgeBatch+6 {
+		t.Errorf("清理的日志 = %+v", a)
 	}
 	if e.used(t, sp) != 0 || e.used(t, mine) != 3 {
 		t.Errorf("已用 = %d、%d", e.used(t, sp), e.used(t, mine))

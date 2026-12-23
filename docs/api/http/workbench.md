@@ -1,6 +1,6 @@
 # 工作台接口（/api/v1/workbench）
 
-**状态**：接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「工作台 · 工作台应用列表与免密打开」，使用方 C 的「工作台 · 工作台页」、B 的「工作台 · 工作台页」；登录码的消费由 A 的「开放平台与统一认证 · OIDC 身份提供」「CAS、单点退出与签名密钥」实现（[../sso.md](../sso.md)）。
+**状态**：部分已实现：`GET /api/v1/workbench/apps` 的自带功能有了真实实现（`server/internal/workbench`，见「实现说明」）；接入系统和一次性登录码仍是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「工作台 · 工作台应用列表与免密打开」，使用方 C 的「工作台 · 工作台页」、B 的「工作台 · 工作台页」；登录码的消费由 A 的「开放平台与统一认证 · OIDC 身份提供」「CAS、单点退出与签名密钥」实现（[../sso.md](../sso.md)）。
 
 - 依据：技术设计「工作台应用入口」「统一认证」「应用与凭证」「数据模型」（apps、sso\_sessions；一次性码存 Redis），需求「开放平台与第三方对接 · 工作台应用」「统一认证」，原型 Workbench、MobileWorkbench、AdminDirSync（“从工作台免密打开”开关）、AdminApps（停用应用后工作台入口隐藏）。
 - 结构定义在 `server/internal/protocol/workbench.go`。
@@ -166,6 +166,12 @@
 - **接入系统的顺序**：按登记先后（apps 表没有排序字段；需要排序时由 [apps.md](apps.md) 加字段）。
 - **自带功能的描述文字**：“单位和部门公告”“部门和群的文件空间”取自原型 Workbench；AI 助手的“问答、写作和文件库问答”原型没有，为草拟。
 - **换取登录码的频率**：每人每分钟 10 次。
+
+## 实现说明
+
+- 接入系统和免密打开要用应用表和统一认证，等「开放平台与统一认证」做好后接上。在这之前真实服务的 `items` 只有自带功能，`passwordless_enabled` 为 false；换取登录码的接口还没有，返回 404 `not_found`。
+- AI 助手还没有实现，`available` 为 false、`unavailable_msg` 为“AI 助手暂不可用”；做好后由 ai 模块给出。
+- 公告的角标与 `GET /api/v1/notices` 的 `unread_count` 相同。
 
 ## 待确认
 

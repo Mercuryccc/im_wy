@@ -42,30 +42,36 @@ type position struct {
 	ID int64 `json:"id"`
 }
 
-// params 检查查询条件，换成 SQL 的参数。hasActor 表示请求里有 actor_id（0 也是条件：还没有账号的人）。
-func params(q *protocol.AuditLogQuery, hasActor bool, now time.Time) (db.ListAuditLogsParams, error) {
+// CheckQuery 检查各个筛选条件，返回不合法的参数和原因；接口桩也用它。
+func CheckQuery(q protocol.AuditLogQuery) map[string]string {
 	fields := map[string]string{}
-	bad := func(name string, is bool) {
-		if is {
+	for name, bad := range map[string]bool{
+		"actor_id":      q.ActorID < 0,
+		"actor_role":    q.ActorRole != "" && !slices.Contains(actorRoles, q.ActorRole),
+		"action":        !actionChars.MatchString(q.Action),
+		"action_prefix": !actionChars.MatchString(q.ActionPrefix),
+		"ip":            q.IP != "" && net.ParseIP(q.IP) == nil,
+	} {
+		if bad {
 			fields[name] = "invalid"
 		}
 	}
+	if utf8.RuneCountInString(strings.TrimSpace(q.Q)) > qMax {
+		fields["q"] = "too_long"
+	}
+	return fields
+}
+
+// params 检查查询条件，换成 SQL 的参数。hasActor 表示请求里有 actor_id（0 也是条件：还没有账号的人）。
+func params(q *protocol.AuditLogQuery, hasActor bool, now time.Time) (db.ListAuditLogsParams, error) {
+	fields := CheckQuery(*q)
 	p := db.ListAuditLogsParams{AllActors: !hasActor, ActorID: q.ActorID, ActorRole: q.ActorRole, Action: q.Action, Target: q.Target, Ip: q.IP, Q: strings.TrimSpace(q.Q),
 		FromAt: minTime, ToAt: maxTime, CursorAt: maxTime, CursorID: math.MaxInt64}
-	bad("actor_id", q.ActorID < 0)
-	bad("actor_role", q.ActorRole != "" && !slices.Contains(actorRoles, q.ActorRole))
-	bad("action", !actionChars.MatchString(q.Action))
-	bad("action_prefix", !actionChars.MatchString(q.ActionPrefix))
 	if q.ActionPrefix != "" {
 		p.ActionLike = strings.ReplaceAll(q.ActionPrefix, "_", `\_`) + "%"
 	}
-	if q.IP != "" {
-		ip := net.ParseIP(q.IP)
-		bad("ip", ip == nil)
+	if ip := net.ParseIP(q.IP); ip != nil {
 		p.Ip = ip.String()
-	}
-	if utf8.RuneCountInString(p.Q) > qMax {
-		fields["q"] = "too_long"
 	}
 	if q.From != nil {
 		p.FromAt = q.From.UTC()
@@ -96,7 +102,7 @@ func params(q *protocol.AuditLogQuery, hasActor bool, now time.Time) (db.ListAud
 	return p, nil
 }
 
-// Logs 查询操作日志，从新到旧。第一页写一条 audit.log.query，在查询之后写，所以不出现在这次结果里。
+// Logs 查询操作日志，从新到旧。写一条 audit.log.query（翻页见 NewView），在查询之后写，所以不出现在这次结果里。
 func (s *Service) Logs(ctx context.Context, a Actor, q protocol.AuditLogQuery, hasActor bool) (*protocol.AuditLogListResponse, error) {
 	p, err := params(&q, hasActor, s.clock())
 	if err != nil {
@@ -122,7 +128,9 @@ func (s *Service) Logs(ctx context.Context, a Actor, q protocol.AuditLogQuery, h
 			Action: r.Action, ActionLabel: Label(r.Action), Target: r.Target, TargetLabel: r.TargetLabel, Summary: r.Summary,
 			Detail: parseDetail(r.Detail), IP: r.Ip}
 	}
-	if q.Cursor == "" {
+	filter := q
+	filter.Cursor, filter.Limit = "", 0
+	if NewView(ctx, s.kv, q.Cursor == "", a.UserID, "audit.log.query", []any{hasActor, filter}) {
 		detail := details(q)
 		if hasActor {
 			detail["actor_id"] = q.ActorID
