@@ -35,6 +35,14 @@ export interface DirectFilesOptions {
   onChange: () => void
 }
 
+/** 和别的文件撞名时换一个：“周报.docx”→“周报 (2).docx”。 */
+function freePath(path: string, taken: Set<string>): string {
+  const [, stem = path, ext = ''] = /^(.*?[^\\/])(\.[^.\\/]*)?$/s.exec(path) ?? []
+  let out = path
+  for (let n = 2; taken.has(out.toLowerCase()); n++) out = `${stem} (${n})${ext}`
+  return out
+}
+
 interface FileContent {
   file?: { name: string; size: number; sha256?: string }
 }
@@ -58,11 +66,11 @@ export class DirectFiles {
     return this.jobs.get(msgId)
   }
 
-  /** 收到一条直连消息：图片自动取。 */
-  async received(msg: StoredMessage): Promise<void> {
-    if (msg.kind !== 'image') return
+  /** 收到一条直连消息：图片自动取。返回 false 表示不自动取，要选位置保存。 */
+  async received(msg: StoredMessage): Promise<boolean> {
+    if (msg.kind !== 'image') return false
     const path = await this.opts.imagePath?.(msg)
-    if (path) await this.fetch(msg, path)
+    return !!path && this.fetch(msg, path)
   }
 
   /** 收一条消息的文件；上次收了一半的接着存到原来的位置。返回 false 表示这条消息不能直连取文件。 */
@@ -72,7 +80,12 @@ export class DirectFiles {
     if (!device || !file?.sha256) return false
     const old = this.jobs.get(msg.id)
     if (old && old.state !== 'failed') return true
-    const to = msg.p2p?.saving ?? path
+    // 别的文件正往这个位置存、或存了一半：换个名字，不能写进同一个文件
+    const pending = await this.opts.sync.store.listPending()
+    const taken = new Set([...this.jobs.values()].filter((j) => j.msg.id !== msg.id).map((j) => j.path.toLowerCase()))
+    for (const m of pending) if (m.id !== msg.id && m.p2p?.saving) taken.add(m.p2p.saving.toLowerCase())
+    if (this.jobs.get(msg.id) !== old) return true // 等的时候又点了一次
+    const to = msg.p2p?.saving ?? freePath(path, taken)
     this.jobs.set(msg.id, { msg, device, path: to, sha256: file.sha256, size: file.size, received: 0, state: 'waiting', paused: false })
     await this.opts.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: to } } : undefined))
     this.pump()
@@ -108,14 +121,15 @@ export class DirectFiles {
     try {
       const to = target(job.device)
       if (!to) throw new Error('不在地址表里')
-      await link.fetchFile(to, { conv_id, msg_id: id, size: job.size, sha256: job.sha256, path: job.path }, (n) => {
+      const path = await link.fetchFile(to, { conv_id, msg_id: id, size: job.size, sha256: job.sha256, path: job.path }, (n) => {
         job.received = n
         onChange()
       })
       this.jobs.delete(id)
-      await sync.patchMessage(conv_id, id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, path: job.path, saving: undefined } } : undefined))
+      await sync.patchMessage(conv_id, id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, path, saving: undefined } } : undefined))
     } catch (e) {
-      if (e instanceof DirectError) {
+      // busy、internal 是对方一时处理不了，和连不上一样过一会再取
+      if (e instanceof DirectError && e.code !== 'busy' && e.code !== 'internal') {
         job.state = 'failed'
         job.error = errorText(e.code)
         // 换个位置再收
@@ -136,12 +150,13 @@ export class DirectFiles {
     const msg = await sync.store.getMessage(convId, msgId)
     const file = (msg?.content as FileContent | undefined)?.file
     const { path } = msg?.p2p ?? {}
-    if (!msg || msg.sender_id !== sync.myId || !path || !file?.sha256) throw new DirectError('not_found')
+    const sha256 = msg?.p2p?.sha256 ?? file?.sha256
+    if (!msg || msg.sender_id !== sync.myId || !path || !file || !sha256) throw new DirectError('not_found')
     if (from.user_id !== sync.myId) {
       const conv = await sync.getConversation(convId)
       const allowed = conv?.type === 'group' ? (await members(convId))?.some((m) => m.id === from.user_id) : conv?.type === 'direct' && conv.peer_user?.id === from.user_id
       if (!allowed) throw new DirectError('not_found')
     }
-    return { path, size: file.size, sha256: file.sha256 }
+    return { path, size: file.size, sha256 }
   }
 }

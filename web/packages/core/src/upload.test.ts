@@ -296,6 +296,21 @@ describe('UploadManager', () => {
     expect(hashes).toBe(3)
   })
 
+  it('服务器连不上时用存下的文件策略，过了 5 分钟也不去请求', async () => {
+    let [now, down, asked] = [0, false, 0]
+    const policy = { max_file_size: 100, type_rule: 'blacklist', extensions: ['exe'], chunk_size: 10, upload_parallel: 1 }
+    const api = { policy: async () => ((asked += 1), policy) } as unknown as FakeFileServer['api']
+    const mgr = new UploadManager({ api, hasher: hashInThread, now: () => now, offline: () => down })
+    down = true
+    expect(await mgr.check({ name: 'a.exe', size: 1 })).toBeUndefined()
+    down = false
+    expect(await mgr.check({ name: 'a.exe', size: 1 })).toContain('.exe')
+    now = 3600_000
+    down = true
+    expect(await mgr.check({ name: 'a.exe', size: 1 })).toContain('.exe')
+    expect(asked).toBe(1)
+  })
+
   it('预检用文件策略（缓存），不合规直接给出原因', async () => {
     const { server, mgr } = setup()
     server.policyValue = { ...server.policyValue, extensions: ['exe'] }

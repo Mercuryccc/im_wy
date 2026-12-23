@@ -15,11 +15,10 @@ use super::discover::{broadcast_targets, lans, LanInfo, TCP_PORT, UDP_PORT};
 use super::files::Fetch;
 use super::identity::{DirectCert, InstallCert};
 use super::node::{Event, Node, Target};
+use super::vault::{Vault, INBOX_DIR};
 use super::PeerRef;
-use crate::plugins::store::{account_dir, main_only, write_atomic};
+use crate::plugins::store::{account_dir, main_only};
 
-/// 收到的图片、没有本机路径的截图放在账号目录的这个子目录里，远程擦除时一起删掉。
-const INBOX_DIR: &str = "direct";
 /// 服务端最多收 16 个地址（offline.md）。
 const MAX_ADDRS: usize = 16;
 
@@ -168,7 +167,7 @@ pub async fn p2p_fetch(
     from: Target,
     file: Fetch,
     on_progress: Channel<u64>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     main_only(&webview)?;
     let report = move |n| {
         let _ = on_progress.send(n);
@@ -206,14 +205,51 @@ pub async fn p2p_inbox_path(app: AppHandle, webview: Webview, state: State<'_, P
     Ok(inbox(&app, &state, &name)?.to_string_lossy().into_owned())
 }
 
-/// 把一段内容存进收件目录，返回路径。参数是原始字节：1 字节名字长度、名字、内容。
+/// 聊天文件的保留期到了（ws.md 的 retention）：删掉收件目录里 before（毫秒时间）之前的文件。用户另存到别处的不动。
+#[tauri::command]
+pub async fn p2p_inbox_prune(app: AppHandle, webview: Webview, state: State<'_, P2p>, before: u64) -> Result<usize, String> {
+    main_only(&webview)?;
+    let me = state.node(&app).me().ok_or("还没有登录")?;
+    prune_inbox(&account_dir(&app, me.user_id)?, before)
+}
+
+/// 文件名开头是消息 ID（UUIDv7），里面有消息的时间：收到得晚的旧消息也按消息的时间算。
+/// 对方把时间写得比收到的时间还晚的，按收到的时间算，免得一直删不掉。
+pub fn prune_inbox(account: &Path, before: u64) -> Result<usize, String> {
+    let entries = match std::fs::read_dir(account.join(INBOX_DIR)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        r => r.map_err(|e| format!("读收件目录失败：{e}"))?,
+    };
+    let mut gone = 0;
+    for entry in entries.flatten() {
+        let Some(saved) = entry.metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()) else { continue };
+        let saved = saved.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let at = message_time(&entry.file_name().to_string_lossy()).map_or(saved, |t| t.min(saved));
+        // 正被别的程序打开着就删不掉，下次登录服务端会再通知一次
+        if at < before && std::fs::remove_file(entry.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    Ok(gone)
+}
+
+/// 名字开头的 UUIDv7 里的毫秒时间。
+fn message_time(name: &str) -> Option<u64> {
+    let (id, dashes) = (name.get(..36)?, [8, 13, 18, 23]);
+    let ok = id.char_indices().all(|(i, c)| if dashes.contains(&i) { c == '-' } else { c.is_ascii_hexdigit() });
+    let time = format!("{}{}", &id[..8], &id[9..13]);
+    (ok && id.as_bytes()[14] == b'7').then(|| u64::from_str_radix(&time, 16).ok()).flatten()
+}
+
+/// 把一段内容加密存进收件目录，返回路径。参数是原始字节：1 字节名字长度、名字、内容。
 #[tauri::command]
 pub async fn p2p_inbox_put(app: AppHandle, webview: Webview, state: State<'_, P2p>, request: Request<'_>) -> Result<String, String> {
     main_only(&webview)?;
     let InvokeBody::Raw(body) = request.body() else { return Err("要的是原始字节".into()) };
     let (name, data) = split_named(body).ok_or("内容不对")?;
     let path = inbox(&app, &state, name)?;
-    write_atomic(&path, data)?;
+    let me = state.node(&app).me().ok_or("还没有登录")?;
+    Vault::open(&account_dir(&app, me.user_id)?)?.put(&path, data)?;
     Ok(path.to_string_lossy().into_owned())
 }
 

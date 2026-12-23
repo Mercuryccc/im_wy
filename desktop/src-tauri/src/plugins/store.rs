@@ -24,6 +24,7 @@ use tauri::{AppHandle, Manager, State, Webview};
 
 use super::localdb::{self, SearchQuery};
 use super::p2p::commands::P2p;
+use super::p2p::vault::{Vault, INBOX_DIR};
 
 const KEY_FILE: &str = "local.key";
 const DB_FILE: &str = "local.db";
@@ -156,7 +157,8 @@ fn remove_db(dir: &Path) -> Result<(), String> {
     for name in [KEY_FILE, DB_FILE, "local.db-wal", "local.db-shm"] {
         remove_file(&dir.join(name))?;
     }
-    Ok(())
+    // 用同一个密钥加密的，换了密钥就读不出了
+    remove_dir(&dir.join(INBOX_DIR))
 }
 
 /// 打开某账号的本地库。密钥读不出或库读不出（密钥丢了、文件坏了）就删掉重建：
@@ -293,6 +295,11 @@ pub(crate) fn account_dir(app: &AppHandle, user_id: i64) -> Result<PathBuf, Stri
         return Err("账号 ID 不对".into());
     }
     Ok(data_dir(app)?.join(ACCOUNTS_DIR).join(user_id.to_string()))
+}
+
+/// 本机路径在某个账号的直连收件目录里时，读的时候要解密。
+pub(crate) fn vault_of(app: &AppHandle, path: &Path) -> Result<Option<Vault>, String> {
+    Vault::in_accounts(&data_dir(app)?.join(ACCOUNTS_DIR), path)
 }
 
 fn now_ms() -> i64 {

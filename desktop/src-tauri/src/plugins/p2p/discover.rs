@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
 use super::node::{Event, Node, Target};
@@ -63,6 +64,26 @@ pub fn parse_hello(data: &[u8]) -> Option<(PeerRef, u16)> {
     Some((peer, port))
 }
 
+/// 要试连的地址。不含本机自己的：几台电脑都有同样地址的虚拟网卡时，连上的是自己。
+pub fn worth_trying(addrs: &[String], own: &[Lan]) -> Vec<SocketAddr> {
+    let parsed = addrs.iter().filter_map(|a| a.parse::<SocketAddr>().ok());
+    parsed.filter(|a| own.iter().all(|l| a.ip() != l.ip)).collect()
+}
+
+/// 同时试一台终端的全部地址，有一个连得上就行：排在前面的虚拟网卡地址可能要等很久才报错。
+async fn any_open(addrs: Vec<SocketAddr>) -> bool {
+    let mut tries = JoinSet::new();
+    for addr in addrs {
+        tries.spawn(async move { matches!(timeout(PROBE_TIMEOUT, TcpStream::connect(addr)).await, Ok(Ok(_))) });
+    }
+    while let Some(r) = tries.join_next().await {
+        if r.unwrap_or(false) {
+            return true;
+        }
+    }
+    false
+}
+
 impl Node {
     /// 一直收广播；没登录、是自己发的、不在地址表里的都丢掉。
     pub async fn hear(self: Arc<Self>, socket: Arc<UdpSocket>) {
@@ -103,7 +124,7 @@ impl Node {
 
     /// 逐个试连，返回连得上的 device_id。只看端口通不通，马上关掉，不做 TLS。
     pub async fn probe(&self, targets: Vec<Target>) -> Vec<String> {
-        let slots = Arc::new(Semaphore::new(MAX_PROBES));
+        let (slots, own) = (Arc::new(Semaphore::new(MAX_PROBES)), lans());
         let mut jobs = Vec::new();
         let mut up = Vec::new();
         for t in targets {
@@ -111,18 +132,10 @@ impl Node {
                 up.push(t.peer.device_id);
                 continue;
             }
-            let slots = slots.clone();
+            let (slots, addrs) = (slots.clone(), worth_trying(&t.addrs, &own));
             jobs.push(tokio::spawn(async move {
                 let _slot = slots.acquire_owned().await.ok()?;
-                let any = async {
-                    for addr in t.addrs.iter().filter_map(|a| a.parse::<SocketAddr>().ok()) {
-                        if TcpStream::connect(addr).await.is_ok() {
-                            return true;
-                        }
-                    }
-                    false
-                };
-                timeout(PROBE_TIMEOUT, any).await.unwrap_or(false).then_some(t.peer.device_id)
+                any_open(addrs).await.then_some(t.peer.device_id)
             }));
         }
         for job in jobs {

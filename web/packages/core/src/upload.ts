@@ -107,6 +107,8 @@ export interface UploadManagerOptions {
   /** 同时进行的任务数，默认 2。 */
   maxActive?: number
   journal?: UploadJournal
+  /** 服务器连不上：文件策略用存下的，不去请求（断电时要等很久才报错）。 */
+  offline?: () => boolean
   /** 以下供单测注入。 */
   now?: () => number
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -683,6 +685,7 @@ export class UploadManager {
   readonly now: () => number
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly maxActive: number
+  private readonly offline: () => boolean
   private readonly tasks: UploadTask[] = []
   private readonly listeners = new Set<Listener>()
   /** 同一个 File 对象再发一次时不用重新算哈希。 */
@@ -694,6 +697,7 @@ export class UploadManager {
     this.hasher = options.hasher ?? defaultFileHasher()
     this.journal = options.journal
     this.maxActive = Math.max(1, options.maxActive ?? 2)
+    this.offline = options.offline ?? (() => false)
     this.now = options.now ?? (() => Date.now())
     this.sleep = options.sleep ?? defaultSleep
   }
@@ -706,7 +710,7 @@ export class UploadManager {
   /** 文件策略（缓存 5 分钟）；取不到时返回 undefined，只做文件名和空文件的检查。 */
   async policy(): Promise<FilePolicyResponse | undefined> {
     const c = this.policyCache
-    if (c && this.now() - c.at < POLICY_TTL_MS) return c.value
+    if ((c && this.now() - c.at < POLICY_TTL_MS) || this.offline()) return c?.value
     try {
       const value = await this.api.policy()
       this.policyCache = { at: this.now(), value }

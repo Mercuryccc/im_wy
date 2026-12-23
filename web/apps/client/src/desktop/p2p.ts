@@ -65,7 +65,7 @@ export class DesktopLink implements DirectLink {
   fetchFile: DirectLink['fetchFile'] = async (from, file, onProgress) => {
     const progress = new Channel<number>(onProgress)
     try {
-      await call('p2p_fetch', { from, file, onProgress: progress })
+      return await call<string>('p2p_fetch', { from, file, onProgress: progress })
     } finally {
       progress.close()
     }
@@ -99,6 +99,7 @@ export async function installP2P(): Promise<void> {
     link,
     inboxPath: (name) => invoke<string>('p2p_inbox_path', { name }),
     stash: async (name, data) => invoke<string>('p2p_inbox_put', named(name, await data.arrayBuffer())),
+    prune: (before) => invoke('p2p_inbox_prune', { before }),
     source: async (path) => {
       const stat = await statPath(path).catch(() => undefined)
       return stat && !stat.dir ? pathSource(path, stat) : undefined
