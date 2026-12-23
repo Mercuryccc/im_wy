@@ -70,6 +70,8 @@ export class FakeLink implements DirectLink {
 
   onFile = (h: Parameters<DirectLink['onFile']>[0]) => void (this.fileHandler = h)
 
+  discardPart = async (path: string) => void this.disk.delete(`${path}.part`)
+
   /** 按 docs/design/降级状态机.md §7 续传和校验；sha256 用内容本身代替。 */
   async fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (n: number) => void): Promise<string> {
     const part = `${file.path}.part`

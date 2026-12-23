@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 
 use super::conn::lock;
 use super::discover::{broadcast_targets, lans, LanInfo, TCP_PORT, UDP_PORT};
-use super::files::Fetch;
+use super::files::{discard_part, Fetch};
 use super::identity::{DirectCert, InstallCert};
 use super::node::{Event, Node, Target};
 use super::vault::{Vault, INBOX_DIR};
@@ -173,6 +173,13 @@ pub async fn p2p_fetch(
         let _ = on_progress.send(n);
     };
     Ok(state.node(&app).fetch(&from, &file, report).await?)
+}
+
+/// 删掉以后用不上的没收完的部分。
+#[tauri::command]
+pub async fn p2p_discard(webview: Webview, path: String, msg_id: String) -> Result<(), String> {
+    main_only(&webview)?;
+    discard_part(&path, &msg_id)
 }
 
 /// 交回对方请求的结果：code 是要回给对方的错误码，没有就是成功。

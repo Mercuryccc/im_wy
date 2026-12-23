@@ -24,6 +24,8 @@ interface Job extends DirectReceiving {
   sha256: string
   /** 等着重试：发现对方上线、或每 30 秒清掉一次。 */
   paused: boolean
+  /** 收的时候消息已经存档：没收成就不再接着收，改从服务器下载。 */
+  archived?: boolean
 }
 
 export interface DirectFilesOptions {
@@ -86,8 +88,10 @@ export class DirectFiles {
     for (const m of pending) if (m.id !== msg.id && m.p2p?.saving) taken.add(m.p2p.saving.toLowerCase())
     if (this.jobs.get(msg.id) !== old) return true // 等的时候又点了一次
     const to = msg.p2p?.saving ?? freePath(path, taken)
+    const stale = msg.p2p?.stale
+    if (stale && stale.toLowerCase() !== to.toLowerCase()) this.discard(stale, msg.id)
     this.jobs.set(msg.id, { msg, device, path: to, sha256: file.sha256, size: file.size, received: 0, state: 'waiting', paused: false })
-    await this.opts.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: to } } : undefined))
+    await this.opts.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: to, stale: undefined } } : undefined))
     this.pump()
     return true
   }
@@ -101,6 +105,21 @@ export class DirectFiles {
   /** 退出降级：还在等的不再等，恢复后从服务器下载；正在收的收完为止。 */
   leave(): void {
     for (const [id, job] of this.jobs) if (job.state !== 'running') this.jobs.delete(id)
+  }
+
+  /** 消息已经存档，文件从服务器下载：没收完的部分用不上了。正在收的收完为止。 */
+  archived(msg: StoredMessage): void {
+    const job = this.jobs.get(msg.id)
+    if (job?.state === 'running') {
+      job.archived = true
+      return
+    }
+    this.jobs.delete(msg.id)
+    for (const path of [msg.p2p?.saving, msg.p2p?.stale]) if (path) this.discard(path, msg.id)
+  }
+
+  private discard(path: string, msgId: string): void {
+    void this.opts.link.discardPart(path, msgId).catch((e: unknown) => console.error('删除没收完的文件失败', e))
   }
 
   private pump(): void {
@@ -128,14 +147,19 @@ export class DirectFiles {
       this.jobs.delete(id)
       await sync.patchMessage(conv_id, id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, path, saving: undefined } } : undefined))
     } catch (e) {
+      if (job.archived) {
+        this.jobs.delete(id)
+        this.discard(job.path, id)
+        return
+      }
       // busy、internal 是对方一时处理不了，和连不上一样过一会再取
       if (e instanceof DirectError && e.code !== 'busy' && e.code !== 'internal') {
         job.state = 'failed'
         job.error = errorText(e.code)
         // 换个位置再收
         if (e.code === 'write_failed') {
-          job.msg = { ...job.msg, p2p: { ...job.msg.p2p!, saving: undefined } }
-          await sync.patchMessage(conv_id, id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: undefined } } : undefined))
+          job.msg = { ...job.msg, p2p: { ...job.msg.p2p!, saving: undefined, stale: job.path } }
+          await sync.patchMessage(conv_id, id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, saving: undefined, stale: job.path } } : undefined))
         }
       } else {
         job.state = 'waiting'

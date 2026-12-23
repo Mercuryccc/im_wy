@@ -147,8 +147,8 @@ export class Trust {
   /** 连上或断开服务端时调用；连上后检查证书要不要续期。 */
   setOnline(online: boolean): void {
     this.online = online
-    // 断线前没收齐的全量作废，保留旧表
-    this.parts = undefined
+    // 断线前没收齐的全量作废，保留旧表；上线时不清：本地数据读得慢，这时可能已经收到前几帧
+    if (!online) this.parts = undefined
     if (this.certTimer) clearTimeout(this.certTimer)
     this.certTimer = undefined
     if (online) this.checkCert()

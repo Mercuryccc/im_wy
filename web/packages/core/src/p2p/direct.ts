@@ -202,12 +202,17 @@ export class DirectEngine implements DirectSender {
   }
 
   active(): boolean {
-    return this.degraded && this.trust.ready && this.reachable
+    return this.degraded && this.trust.ready && !this.unreachable
   }
 
-  /** 别人连得到本机吗：端口被占用、没有局域网地址时不参与直连。 */
-  get reachable(): boolean {
-    return this.listening && this.announced
+  /** 别人连得到本机吗：没在监听（端口被占用、没有局域网地址）、或最近一次上线时没报给服务器，都不参与直连。 */
+  get unreachable(): 'not_listening' | 'not_announced' | undefined {
+    if (!this.listening) return 'not_listening'
+    return this.announced ? undefined : 'not_announced'
+  }
+
+  archived(msg: StoredMessage): void {
+    this.files.archived(msg)
   }
 
   /** 端口监听的结果有变化；降级中才接上网线的，把排队的消息改走直连。 */
@@ -318,11 +323,11 @@ export class DirectEngine implements DirectSender {
       console.error('直连消息签名失败', e)
       return false
     }
-    const path = (out.content as { file?: { path?: string } }).file?.path
+    const { path, sealed } = (out.content as { file?: { path?: string; sealed?: true } }).file ?? {}
     const quoteId = (content.quote as { msg_id: string } | undefined)?.msg_id
     const quoted = quoteId ? await this.sync.store.getMessage(out.convId, quoteId) : undefined
     const msg = toStored({ v: 1, ...signed }, { raw, sig }, { now: this.now(), quoted })
-    if (path) Object.assign(msg.p2p!, { path, sha256: (content.file as { sha256: string }).sha256 })
+    if (path) Object.assign(msg.p2p!, { path, sealed, sha256: (content.file as { sha256: string }).sha256 })
     await this.sync.insertDirect(msg)
     this.resync.pending = true
     // 查库、签名的时候恢复了：已经存成直连消息，由补传交给服务端
@@ -445,7 +450,8 @@ export class DirectEngine implements DirectSender {
   /** 单聊里还没有任何一台对方终端确认的消息数（“N 条消息等待对方上线”）。 */
   async waiting(): Promise<Map<number, number>> {
     const out = new Map<number, number>()
-    if (!this.degraded) return out
+    // 本机自己不能直连时，不是在等对方上线
+    if (!this.active()) return out
     for (const m of await this.sync.store.listPending()) {
       const other = (d: { user_id: number }): boolean => d.user_id !== this.meId
       // 本人在别的终端发的，由那台终端负责投递

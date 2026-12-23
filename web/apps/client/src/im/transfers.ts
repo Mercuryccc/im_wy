@@ -19,6 +19,7 @@ import {
   uploadView,
   type FileHasher,
   type UploadJournal,
+  type UploadManagerOptions,
   type UploadRecord,
   type UploadSnapshot,
   type UploadSource,
@@ -73,8 +74,17 @@ const browserHasher = defaultFileHasher()
 const hasher: FileHasher = (source, opts) =>
   source.path && desktopHooks.hashPath ? desktopHooks.hashPath(source, opts) : browserHasher(source, opts)
 
+/** 文件策略存在本账号的本地库里（session 接上）；浏览器端只在内存里。 */
+export const policyStore: Partial<NonNullable<UploadManagerOptions['policyStore']>> = {}
+
 /** 上传引擎：同时最多 2 个任务，其余排队。 */
-export const uploads = new UploadManager({ api: im.files, journal, hasher, offline: () => im.state === 'degraded' })
+export const uploads = new UploadManager({
+  api: im.files,
+  journal,
+  hasher,
+  offline: () => im.state === 'degraded',
+  policyStore: { load: async () => policyStore.load?.(), save: async (p) => policyStore.save?.(p) },
+})
 
 /** 发消息（session 里接上同步引擎的发送队列）；在这里留一个口子，免得和 session 互相引用。 */
 export const messageSender: { send?: (convId: number, kind: string, content: unknown) => Promise<string> } = {}

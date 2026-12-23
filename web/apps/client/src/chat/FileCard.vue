@@ -24,7 +24,7 @@ const props = defineProps<{
   /** 消息还在发送中（还没有服务端确认）。 */
   sending: boolean
   /** 直连收发的文件。 */
-  direct?: { path?: string; canReceive: boolean; receiving?: DirectReceiving }
+  direct?: { path?: string; sealed?: true; canReceive: boolean; receiving?: DirectReceiving }
 }>()
 
 const emit = defineEmits<{
@@ -103,7 +103,7 @@ const ok = computed(() => !missing.value && ((props.mine && props.instant) || pr
         <span class="ell">{{ status }}</span>
       </span>
       <button
-        v-if="missing && direct?.path"
+        v-if="missing && direct?.path && !direct.sealed"
         type="button"
         class="btn btn-t btn-sm"
         @click="emit('reveal')"

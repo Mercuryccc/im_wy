@@ -72,7 +72,9 @@ export const directOn = computed(() => {
 export const directProblem = computed(() => {
   void tick.value
   if (!serverDown.value || directOn.value || !engine.value) return ''
-  return engine.value.reachable ? '这台电脑没有可用的直连证书' : '这台电脑没有局域网地址，或直连端口被别的程序占用'
+  const why = engine.value.unreachable
+  if (why === 'not_listening') return '这台电脑没有局域网地址，或直连端口被别的程序占用'
+  return why ? '上次连接服务器时没有报上这台电脑的局域网地址，恢复后才能直连' : '这台电脑没有可用的直连证书'
 })
 export const reachCount = computed<ReachCount>(() => {
   void tick.value
@@ -180,6 +182,7 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
   direct.setListening(listening.value)
   engine.value = direct
   const started = direct.start()
+  void uploads.policy() // 存一份在本机，降级时发文件照它检查
   offRetention = sync.onRetention(({ files_before }) => {
     if (files_before) void started.then(() => directHooks.prune?.(Date.parse(files_before))).catch(() => undefined)
   })
@@ -226,7 +229,7 @@ async function sendDirectFile(convId: number, f: DirectFileInput): Promise<boole
   const { source, sha256, width, height } = f
   const path = source.path ?? (source.blob && (await directHooks.stash?.(`${uuid7()}${extname(source.name)}`, source.blob).catch(() => undefined)))
   if (!path) return false
-  const file = { name: source.name, size: source.size, mime: source.type || 'application/octet-stream', sha256, path }
+  const file = { name: source.name, size: source.size, mime: source.type || 'application/octet-stream', sha256, path, sealed: source.path ? undefined : true }
   return !!(await direct.sendFile(convId, width && height ? 'image' : 'file', width && height ? { file, width, height } : { file }))
 }
 directSender.active = () => directOn.value
