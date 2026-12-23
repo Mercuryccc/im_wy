@@ -10,29 +10,20 @@ use tauri::utils::config::Csp;
 pub const KEY: &str = r"Software\IMWorkbench";
 pub const VALUE: &str = "ServerUrl";
 
-/// 整理成 `https://主机[:端口]`；不是这种地址时返回 None。
+/// 整理成 `https://主机[:端口]`，主机是主机名或 IPv4 地址；不是这种地址时返回 None。
 /// 只有本机可以用 http：令牌和密码不能明文过网线。
 pub fn normalize(raw: &str) -> Option<String> {
     let url = raw.trim().trim_end_matches('/').to_ascii_lowercase();
     let (scheme, host) = url.split_once("://")?;
-    let (name, port) = match host.strip_prefix('[') {
-        Some(rest) => {
-            let (addr, tail) = rest.split_once(']')?;
-            addr.parse::<std::net::Ipv6Addr>().ok()?;
-            (addr, if tail.is_empty() { None } else { Some(tail.strip_prefix(':')?) })
-        }
-        None => {
-            let (name, port) = host.split_once(':').map_or((host, None), |(n, p)| (n, Some(p)));
-            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')) {
-                return None;
-            }
-            (name, port)
-        }
-    };
+    let (name, port) = host.split_once(':').map_or((host, None), |(n, p)| (n, Some(p)));
+    // 不收 IPv6：页面的安全策略写不了带方括号的地址，写了也会被浏览器忽略，什么都连不上
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')) {
+        return None;
+    }
     if port.is_some_and(|p| !p.chars().all(|c| c.is_ascii_digit()) || p.parse::<u16>().map_or(true, |n| n == 0)) {
         return None;
     }
-    let local = matches!(name, "localhost" | "127.0.0.1" | "::1");
+    let local = matches!(name, "localhost" | "127.0.0.1");
     (scheme == "https" || scheme == "http" && local).then_some(url.clone())
 }
 

@@ -7,8 +7,10 @@
 //! - 连最小值也放不下：最大化，最小值跟着降到工作区大小，页面里放不下的部分可以滚动。
 //!
 //! 换显示器、改系统缩放、从托盘叫回来时再算一次；用户自己调过的大小只要放得下就不动。
+//! 收到“缩放变了”时 tao 还没有改窗口大小，拖动时用户还没松手，所以先记下，等一会再按最终的大小算。
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -51,18 +53,103 @@ pub fn center(size: (u32, u32), work: Rect) -> (i32, i32) {
     (mid(work.x, work.w, size.0), mid(work.y, work.h, size.1))
 }
 
-/// 上次按哪块屏幕算的、最小值设成了多少：拖动窗口时位置一直在变，屏幕没换就不用再算。
-#[derive(Default)]
-pub struct FitState(Mutex<Option<Seen>>);
-
-#[derive(Clone, Copy, PartialEq)]
-struct Seen {
-    work: Rect,
-    scale: f64,
-    min: Size,
+/// 一块屏幕：工作区（物理像素）和缩放比例。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub work: Rect,
+    pub scale: f64,
 }
 
-fn seen(win: &WebviewWindow) -> std::sync::MutexGuard<'_, Option<Seen>> {
+/// 窗口现在的样子（物理像素）。
+#[derive(Clone, Copy, Debug)]
+pub struct Now {
+    pub outer: Rect,
+    pub inner: (u32, u32),
+    pub maximized: bool,
+}
+
+/// 要怎么改：内容区大小、外框位置（物理像素），改完要不要最大化。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Change {
+    pub size: (u32, u32),
+    pub at: (i32, i32),
+    pub maximize: bool,
+}
+
+/// 标题栏抓得住的最小宽度和高度（逻辑像素）。
+const GRAB: f64 = 32.0;
+
+/// 算这块屏幕上的最小值和要不要改窗口。want、min 是配置的大小和最小值；old_min 是现在设着的最小值，
+/// 刚建好时是 None：一定居中。
+pub fn adjust(now: Now, on: Screen, want: Size, min: Size, old_min: Option<Size>) -> (Size, Option<Change>) {
+    let Screen { work, scale } = on;
+    let frame = (now.outer.w.saturating_sub(now.inner.0), now.outer.h.saturating_sub(now.inner.1));
+    let size = (f64::from(now.inner.0) / scale, f64::from(now.inner.1) / scale);
+    // 最大化时现在的大小就是整块屏幕，还原后的大小按配置算
+    let base = if old_min.is_none() || now.maximized { want } else { size };
+    let p = plan((work.w, work.h), frame, scale, base, min);
+    let needed = if now.maximized {
+        old_min != Some(p.min)
+    } else {
+        let too_big = p.size.0 < size.0 - 1.0 || p.size.1 < size.1 - 1.0;
+        old_min.is_none() || too_big || !reachable(now.outer, work, (GRAB * scale) as i32)
+    };
+    let px = |v: f64| (v * scale).round() as u32;
+    let size = (px(p.size.0), px(p.size.1));
+    let change = Change { size, at: center((size.0 + frame.0, size.1 + frame.1), work), maximize: p.maximize || now.maximized };
+    (p.min, needed.then_some(change))
+}
+
+/// 上次按哪块屏幕算的、最小值设成了多少：拖动窗口时位置一直在变，屏幕没换就不用再算。
+#[derive(Default)]
+pub struct Track {
+    done: Option<(Screen, Size)>,
+    /// 缩放变过，还没有按最终的大小算。
+    stale: bool,
+    /// 已经在等着算了。
+    waiting: bool,
+}
+
+impl Track {
+    /// 窗口移动或缩放变了（rescaled）；返回 true 时过一会调用 settle。
+    pub fn changed(&mut self, on: Screen, rescaled: bool) -> bool {
+        self.stale |= rescaled;
+        // 还没有算过（窗口正在建）时由 setup 来算
+        let start = !self.waiting && self.due(on);
+        self.waiting |= start;
+        start
+    }
+
+    fn due(&self, on: Screen) -> bool {
+        self.done.is_some_and(|(last, _)| self.stale || last != on)
+    }
+
+    /// 等的时间到了：现在要不要算。busy（用户还拖着窗口）时返回 None，再等一会。
+    pub fn settle(&mut self, on: Option<Screen>, busy: bool) -> Option<bool> {
+        self.waiting = busy;
+        (!busy).then(|| on.is_some_and(|on| self.due(on)))
+    }
+
+    /// 开始算，返回现在设着的最小值。改窗口时又引起的缩放变化要另算一次，所以在这里清掉标记，不在算完后清。
+    pub fn start(&mut self) -> Option<Size> {
+        self.stale = false;
+        self.min()
+    }
+
+    /// 按这块屏幕算完、改完了。
+    pub fn finish(&mut self, on: Screen, min: Size) {
+        self.done = Some((on, min));
+    }
+
+    fn min(&self) -> Option<Size> {
+        self.done.map(|(_, min)| min)
+    }
+}
+
+#[derive(Default)]
+pub struct FitState(Mutex<Track>);
+
+fn track(win: &WebviewWindow) -> MutexGuard<'_, Track> {
     win.state::<FitState>().inner().0.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -75,68 +162,86 @@ fn configured(win: &WebviewWindow) -> (Size, Size) {
     })
 }
 
-fn screen(win: &WebviewWindow) -> tauri::Result<Option<(Rect, f64)>> {
+fn screen(win: &WebviewWindow) -> tauri::Result<Option<Screen>> {
     let monitor = win.current_monitor()?.or(win.primary_monitor()?);
-    Ok(monitor.map(|m| (super::popup::monitor_rect(&m), m.scale_factor())))
+    Ok(monitor.map(|m| Screen { work: super::popup::monitor_rect(&m), scale: m.scale_factor() }))
 }
 
-/// 标题栏抓得住的最小宽度和高度（逻辑像素）。
-const GRAB: f64 = 32.0;
-
-/// 按窗口所在的显示器重新算。first：刚建好，一定居中；moving：用户正拖着窗口，只改最小值，不抢着改大小。
-pub fn apply(win: &WebviewWindow, first: bool, moving: bool) -> tauri::Result<()> {
-    let Some((work, scale)) = screen(win)? else {
+/// 按窗口所在的显示器算一次并调整；窗口建好时调用一次，之后由 on_change、refresh 调用。
+pub fn apply(win: &WebviewWindow) -> tauri::Result<()> {
+    let Some(on) = screen(win)? else {
         return Ok(());
     };
-    let (outer, inner) = (win.outer_size()?, win.inner_size()?);
-    let frame = (outer.width.saturating_sub(inner.width), outer.height.saturating_sub(inner.height));
-    let maximized = win.is_maximized()?;
+    let (outer, inner, at) = (win.outer_size()?, win.inner_size()?, win.outer_position()?);
+    let now = Now {
+        outer: Rect { x: at.x, y: at.y, w: outer.width, h: outer.height },
+        inner: (inner.width, inner.height),
+        maximized: win.is_maximized()?,
+    };
     let (want, min) = configured(win);
-    let now = inner.to_logical::<f64>(scale);
-    // 最大化时现在的大小就是整块屏幕，还原后的大小按配置算
-    let base = if first || maximized { want } else { (now.width, now.height) };
-    let p = plan((work.w, work.h), frame, scale, base, min);
-
-    let old = seen(win).replace(Seen { work, scale, min: p.min });
-    let min_changed = old.map(|s| s.min) != Some(p.min);
-    if min_changed {
+    let old_min = track(win).start();
+    let (min, change) = adjust(now, on, want, min, old_min);
+    if old_min != Some(min) {
         // 注意：改最小值会顺带取消最大化（tao 的做法），后面要重新最大化
-        win.set_min_size(Some(LogicalSize::new(p.min.0, p.min.1)))?;
+        win.set_min_size(Some(LogicalSize::new(min.0, min.1)))?;
     }
-    if moving || (maximized && !min_changed) {
-        return Ok(());
+    if let Some(c) = change {
+        win.set_size(PhysicalSize::new(c.size.0, c.size.1))?;
+        win.set_position(PhysicalPosition::new(c.at.0, c.at.1))?;
+        // 还原后的大小已经放得下，再最大化
+        if c.maximize {
+            win.maximize()?;
+        }
     }
-    let at = win.outer_position()?;
-    let too_big = p.size.0 < now.width - 1.0 || p.size.1 < now.height - 1.0;
-    let lost = !reachable(Rect { x: at.x, y: at.y, w: outer.width, h: outer.height }, work, (GRAB * scale) as i32);
-    if !(first || maximized || too_big || lost) {
-        return Ok(());
-    }
-    let size = LogicalSize::new(p.size.0, p.size.1).to_physical::<u32>(scale);
-    win.set_size(PhysicalSize::new(size.width, size.height))?;
-    let (x, y) = center((size.width + frame.0, size.height + frame.1), work);
-    win.set_position(PhysicalPosition::new(x, y))?;
-    // 还原后的大小已经放得下，再最大化
-    if p.maximize || maximized {
-        win.maximize()?;
-    }
+    // 改完才记下：中途出错的，下次移动时再算
+    track(win).finish(on, min);
     Ok(())
 }
 
-/// 主窗口移动、换了缩放比例时调用：换了屏幕才重新算。
-pub fn on_change(win: &WebviewWindow) {
-    // 还没有算过（窗口正在建）时由 setup 来算
-    let Some(last) = *seen(win) else {
-        return;
-    };
+/// 主窗口移动、换了缩放比例（rescaled）时调用：屏幕变了，过一会再算。
+pub fn on_change(win: &WebviewWindow, rescaled: bool) {
+    if matches!(screen(win), Ok(Some(on)) if track(win).changed(on, rescaled)) {
+        settle_later(win.clone());
+    }
+}
+
+/// 从托盘叫回来时调用：藏着的时候可能拔了显示器、改了缩放，显示之前先算好，免得闪一下。
+/// 显示时 Windows 才改大小的，由 on_change 再算。
+pub fn refresh(win: &WebviewWindow) {
+    if matches!(screen(win), Ok(Some(on)) if track(win).due(on)) {
+        apply_or_log(win);
+    }
+}
+
+/// 等多久再算。在另一个线程上等：主线程要先把手上的事件处理完，窗口大小才是最终的。
+const SETTLE: Duration = Duration::from_millis(150);
+
+fn settle_later(win: WebviewWindow) {
+    std::thread::spawn(move || {
+        std::thread::sleep(SETTLE);
+        let app = win.app_handle().clone();
+        let _ = app.run_on_main_thread(move || settle(win));
+    });
+}
+
+fn settle(win: WebviewWindow) {
+    let on = screen(&win).ok().flatten();
+    let step = track(&win).settle(on, dragging());
+    match step {
+        None => settle_later(win),
+        Some(true) => apply_or_log(&win),
+        Some(false) => {}
+    }
+}
+
+fn apply_or_log(win: &WebviewWindow) {
     // 最小化时的位置和大小不是真的，恢复时会再来一次
     if win.is_minimized().unwrap_or(false) {
         return;
     }
-    if matches!(screen(win), Ok(Some(now)) if now != (last.work, last.scale)) {
-        if let Err(e) = apply(win, false, dragging()) {
-            log::warn!("调整窗口大小失败：{e}");
-        }
+    if let Err(e) = apply(win) {
+        log::warn!("调整窗口大小失败：{e}");
+        track(win).stale = true;
     }
 }
 

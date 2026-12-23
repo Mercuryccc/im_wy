@@ -58,7 +58,7 @@ pub fn run() {
                 .initialization_script(plugins::server::init_script(server.as_deref()))
                 .on_download(plugins::download::on_download)
                 .build()?;
-            if let Err(e) = plugins::fit::apply(&main, true, false) {
+            if let Err(e) = plugins::fit::apply(&main) {
                 log::warn!("按屏幕调整窗口大小失败：{e}");
             }
             // 开机自动启动时只在托盘里，不弹出主窗口
