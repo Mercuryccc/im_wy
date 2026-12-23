@@ -57,7 +57,7 @@ type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
-// Config 是 Service 的依赖；从 DB 到 Settings 必填。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
+// Config 是 Service 的依赖；从 DB 到 Settings 必填。People 不设时人员检索返回 unavailable。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB       *sql.DB
 	Org      Org
@@ -66,6 +66,7 @@ type Config struct {
 	Groups   Groups
 	Spaces   Spaces
 	Settings *settings.Service
+	People   People
 	KV       KV
 	Auditor  auth.Auditor
 	Now      func() time.Time
@@ -82,6 +83,7 @@ type Service struct {
 	groups   Groups
 	spaces   Spaces
 	settings *settings.Service
+	people   People
 	kv       KV
 	auditor  auth.Auditor
 	clock    func() time.Time
@@ -91,7 +93,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, accounts: cfg.Accounts,
-		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}

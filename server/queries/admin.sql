@@ -13,7 +13,7 @@ WHERE f.purpose IN ('chat', 'open') AND f.created_at < ?;
 -- name: ListAdminUsers :many
 -- 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
-       disabled_reason, disabled_at, source, last_login_at, created_at
+       locked_at, failed_ip, disabled_reason, disabled_at, source, last_login_at, created_at
 FROM users
 WHERE sqlc.arg(user_id) = 0 OR id = sqlc.arg(user_id)
 ORDER BY username;
@@ -54,3 +54,6 @@ WHERE id = ?;
 
 -- name: DeleteUserRoles :exec
 DELETE FROM user_roles WHERE user_id = ?;
+
+-- name: UnlockUser :exec
+UPDATE users SET failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ? WHERE id = ?;

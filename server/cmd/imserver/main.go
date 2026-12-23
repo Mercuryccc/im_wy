@@ -235,8 +235,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		caH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
-		adminH := admin.NewHandler(admin.New(admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
-			Settings: params, KV: kvc}), authH.RequireLogin(false),
+		adminCfg := admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
+			Settings: params, KV: kvc}
+		if index != nil {
+			adminCfg.People = index
+		}
+		adminH := admin.NewHandler(admin.New(adminCfg), authH.RequireLogin(false),
 			func(c *gin.Context) (int64, string) {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID

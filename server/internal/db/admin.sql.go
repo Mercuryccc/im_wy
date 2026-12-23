@@ -159,7 +159,7 @@ func (q *Queries) InsertUserDepartment(ctx context.Context, arg InsertUserDepart
 
 const listAdminUsers = `-- name: ListAdminUsers :many
 SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
-       disabled_reason, disabled_at, source, last_login_at, created_at
+       locked_at, failed_ip, disabled_reason, disabled_at, source, last_login_at, created_at
 FROM users
 WHERE ? = 0 OR id = ?
 ORDER BY username
@@ -180,6 +180,8 @@ type ListAdminUsersRow struct {
 	Status         string
 	FailedCount    int32
 	LockedUntil    sql.NullTime
+	LockedAt       sql.NullTime
+	FailedIp       string
 	DisabledReason sql.NullString
 	DisabledAt     sql.NullTime
 	Source         string
@@ -208,6 +210,8 @@ func (q *Queries) ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) 
 			&i.Status,
 			&i.FailedCount,
 			&i.LockedUntil,
+			&i.LockedAt,
+			&i.FailedIp,
 			&i.DisabledReason,
 			&i.DisabledAt,
 			&i.Source,
@@ -286,6 +290,20 @@ func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const unlockUser = `-- name: UnlockUser :exec
+UPDATE users SET failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ? WHERE id = ?
+`
+
+type UnlockUserParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) error {
+	_, err := q.db.ExecContext(ctx, unlockUser, arg.UpdatedAt, arg.ID)
 	return err
 }
 

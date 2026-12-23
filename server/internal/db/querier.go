@@ -453,6 +453,7 @@ type Querier interface {
 	TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error
 	// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。
 	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
+	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	// 只改给了值的字段。
