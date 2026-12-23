@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 
-const h = vi.hoisted(() => ({ addFile: vi.fn(), toast: vi.fn(), refresh: vi.fn(), go: vi.fn() }))
+const h = vi.hoisted(() => ({ addFile: vi.fn(), toast: vi.fn(), refresh: vi.fn(), go: vi.fn(), desktop: false, invoke: vi.fn() }))
 
-vi.mock('../../client', () => ({ im: { spaces: { addFile: h.addFile } } }))
+vi.mock('../../client', () => ({ im: { spaces: { addFile: h.addFile }, rest: { resolveUrl: (p: string) => (/^https?:/.test(p) ? p : `https://im.example${p}`) } } }))
+vi.mock('../../desktop/bridge', () => ({ isDesktop: () => h.desktop, invoke: h.invoke }))
 vi.mock('../../im/notify', () => ({ toast: h.toast }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
@@ -72,13 +73,30 @@ describe('消息里的网址', () => {
     openLink(e as unknown as MouseEvent, href)
     return e.preventDefault
   }
-  beforeEach(() => vi.stubGlobal('location', { origin: 'https://im.example' }))
+  beforeEach(() => {
+    h.desktop = false
+    h.invoke.mockResolvedValue(undefined)
+    vi.stubGlobal('location', { href: 'https://im.example/' })
+  })
 
   it('本服务器的文件库地址在应用内打开，其他照常', () => {
     expect(click('https://im.example/spaces/3/entries/901')).toHaveBeenCalled()
     expect(h.go).toHaveBeenCalledWith({ at: 'entry', spaceId: 3, entryId: 901 })
     expect(click('https://other.example/spaces/3/entries/901')).not.toHaveBeenCalled()
     expect(click('https://im.example/spaces/3/entries/901', { ctrlKey: true })).not.toHaveBeenCalled()
+    expect(click('https://im.example/spaces/3/entries/901', { button: 1 })).not.toHaveBeenCalled()
     expect(h.go).toHaveBeenCalledTimes(1)
+    expect(h.invoke).not.toHaveBeenCalled()
+  })
+
+  it('桌面端：本服务器的地址怎么点都在应用内打开，其他地址用系统默认浏览器', () => {
+    h.desktop = true
+    // 桌面端页面的来源不是服务器
+    vi.stubGlobal('location', { href: 'http://tauri.localhost/' })
+    for (const more of [{}, { ctrlKey: true }, { button: 1 }]) expect(click('https://im.example/spaces/3/entries/901', more)).toHaveBeenCalled()
+    expect(h.go).toHaveBeenCalledTimes(3)
+    expect(h.invoke).not.toHaveBeenCalled()
+    for (const more of [{}, { ctrlKey: true }, { button: 1 }]) expect(click('https://other.example/a', more)).toHaveBeenCalled()
+    expect(h.invoke.mock.calls).toEqual(Array(3).fill(['open_external', { url: 'https://other.example/a' }]))
   })
 })
