@@ -148,7 +148,8 @@ export class SyncEngine {
   private readonly options: SyncEngineOptions
   private readonly events = emitter<Events>()
 
-  private myId = 0
+  /** 当前登录用户。 */
+  myId = 0
   private openedConvId = 0
   private started = false
   /** start/stop 的代数：登出后仍在飞行中的对账、补拉、发送结果一律丢弃。 */
@@ -540,7 +541,8 @@ export class SyncEngine {
       }
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
-    await this.store.putMessage(msg)
+    // 本机有的直连消息已经由自己或别人补传：换成服务端的内容，原文和签名用不着了
+    await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: { ...known.p2p, state: 'archived', raw: undefined, sig: undefined } } : msg)
     if (msg.seq !== undefined) {
       const conv = await this.store.getConversation(msg.conv_id)
       if (conv) {
@@ -548,7 +550,7 @@ export class SyncEngine {
         // 补拉到的旧消息不盖掉更新的；补传的降级消息序号大、时间早，按时间比
         const last = lastMessageOf(conv)
         const older = msg.origin === 'p2p' && last && last.id !== msg.id && compareMessageOrder(last, msg) > 0
-        if (msg.seq >= conv.max_seq && !older) update.last_msg = msg
+        if ((msg.seq >= conv.max_seq && !older) || last?.id === msg.id) update.last_msg = msg
         const mine = msg.sender_kind === 'user' && msg.sender_id === this.myId
         const isSystem = msg.sender_kind === 'system'
         const hidden = conv.hidden_seq !== undefined && update.max_seq! <= conv.hidden_seq
@@ -723,6 +725,25 @@ export class SyncEngine {
     })
     if (added && !mine) this.events.emit('direct', msg)
     return added
+  }
+
+  /** 从本地最大序号补拉一个会话（补传后取回服务端的内容和别人补传的消息）。 */
+  async catchUp(convId: number): Promise<void> {
+    const after = (await this.store.getLocalMaxSeq(convId)) ?? this.latestPageStart(await this.store.getConversation(convId))
+    await this.pullMessages(convId, after)
+  }
+
+  /** 从本地删掉一条消息；正好是会话的最后一条时换成前一条。 */
+  dropMessage(convId: number, msgId: string): Promise<void> {
+    return this.exclusive(async () => {
+      await this.store.removeMessage(convId, msgId)
+      const conv = await this.store.getConversation(convId)
+      if (conv && lastMessageOf(conv)?.id === msgId) {
+        await this.store.putConversation({ id: convId, last_msg: (await this.store.listMessages(convId)).at(-1) })
+        this.events.emit('conversations', undefined)
+      }
+      this.events.emit('messages', convId)
+    })
   }
 
   /** 降级时看了一个会话：本地未读先清零，已读位置等补传完再上报。 */

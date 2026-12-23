@@ -144,7 +144,10 @@ export class Terminal {
       wsRequest: (t: string, d: Req) => {
         if (!this.up) return Promise.reject(new Error('连接未就绪'))
         if (!server.answers) return new Promise((_, reject) => this.dropped.push(reject))
-        return Promise.resolve(JSON.parse(JSON.stringify(server.handle(userId, t, d))))
+        return new Promise((resolve, reject) => {
+          this.dropped.push(reject)
+          Promise.resolve(server.handle(userId, t, d)).then((res) => resolve(JSON.parse(JSON.stringify(res))), reject)
+        })
       },
     } as unknown as ImClient
     this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId }) })
