@@ -770,7 +770,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - 每个群生成一条 `owner_transferred`：没有 `actor_id`（为 0），`user_ids` 为新群主。客户端显示“原群主账号已停用，群主已转给李娜”（[../messages.md](../messages.md#system)）。
 - 被停用的人留在普通群里，成为普通成员，成员列表里 `disabled` 为 true，不自动移出；他发过的消息照常保留。
 - 与被停用的人的单聊：对方那一侧的 `readonly_reason` 为 `peer_disabled`，发消息返回 `peer_disabled`；历史照常可看。
-- 操作日志由停用账号操作写一条，转让了哪些群写在该日志的详情里（[admin.md](admin.md)）；不为每个群另写日志。
+- 操作日志由停用账号操作写一条 `admin.user.disable_cleanup`，转让了哪些群写在详情里（[admin.md](admin.md)）；不为每个群另写日志。
 
 ## 规则
 

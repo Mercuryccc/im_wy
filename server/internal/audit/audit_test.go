@@ -103,7 +103,7 @@ func TestDefaultsAndLimits(t *testing.T) {
 	ctx := context.Background()
 	l.Record(ctx, auth.AuditEntry{Action: "auth.logout", ActorID: 9})
 	l.Record(ctx, auth.AuditEntry{Action: "notice.publish", Target: strings.Repeat("长", 200), TargetLabel: strings.Repeat("长", 400),
-		Summary: strings.Repeat("长", 2000) + "\xff", IP: "不是地址", Detail: map[string]any{"title": "a\xffb"}})
+		Summary: strings.Repeat("长", 2000) + "\xff", IP: "不是地址", Detail: map[string]any{"title": "a\xffb", "names": []any{map[string]any{"name": strings.Repeat("长", 5000)}}}})
 	rows := readAll(t, conn)
 	if len(rows) != 2 {
 		t.Fatalf("写了 %d 条", len(rows))
@@ -118,7 +118,7 @@ func TestDefaultsAndLimits(t *testing.T) {
 	if n := len([]rune(r.summary)); n != summaryMax || !strings.HasSuffix(r.summary, "…") {
 		t.Errorf("summary 有 %d 个字", n)
 	}
-	if r.ip != "" || r.detail != "{\"title\":\"a\uFFFDb\"}" {
+	if r.ip != "" || r.detail != `{"names":[{"name":"`+strings.Repeat("长", detailMax-1)+"…\"}],\"title\":\"a\uFFFDb\"}" {
 		t.Errorf("ip %q，detail %q", r.ip, r.detail)
 	}
 }

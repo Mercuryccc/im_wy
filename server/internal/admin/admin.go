@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/gateway"
@@ -70,10 +71,8 @@ type Spaces interface {
 	RemoveDept(ctx context.Context, q *db.Queries, deptID int64) (entries int, err error)
 }
 
-// KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
-type KV interface {
-	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
-}
+// KV 是合并重复的越权、查看日志要用的 Redis 操作，由 kv.Client 实现。
+type KV = audit.KV
 
 // Config 是 Service 的依赖；从 DB 到 Settings 必填。Versions 不设时终端都不算旧版本。People 不设时人员检索返回 unavailable。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
 type Config struct {
@@ -112,6 +111,7 @@ type Service struct {
 	auditor  auth.Auditor
 	clock    func() time.Time
 	log      *slog.Logger
+	cleanup  time.Duration // 见 disableCleanup，测试里改短
 
 	importWake chan struct{} // 确认导入后叫醒 RunImports
 }
@@ -119,7 +119,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, gateway: cfg.Gateway, versions: cfg.Versions, accounts: cfg.Accounts,
-		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, sealer: cfg.Sealer, importWake: make(chan struct{}, 1), kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, sealer: cfg.Sealer, importWake: make(chan struct{}, 1), kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log, cleanup: disableCleanup}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
@@ -177,13 +177,29 @@ func (s *Service) record(ctx context.Context, a *Actor, e entry) {
 		TargetLabel: e.label, Summary: e.summary, IP: a.IP, Detail: e.detail})
 }
 
+// recordList 记一条查看个人信息列表的日志，filter 是筛选条件：第一页总是写，翻页时近期没有同样条件的记录也写。
+func (s *Service) recordList(ctx context.Context, a *Actor, page int, action, summary string, filter map[string]any, total int) {
+	if !audit.NewView(ctx, s.kv, page <= 1, a.UserID, action, filter) {
+		return
+	}
+	filter["total"] = total
+	if page > 1 {
+		filter["page"] = page
+	}
+	s.record(ctx, a, entry{action: action, summary: summary, detail: filter})
+}
+
 const (
 	deniedKey = "admin:denied:"
 	deniedTTL = time.Minute
+	pathMax   = 200 // 被拒绝的路径最多记多少字：路径参数里可以塞进任意长的内容
 )
 
 // recordDenied 记下被拒绝的请求；同一人同一路径 1 分钟内只写一条。Redis 不可用时照写。
 func (s *Service) recordDenied(ctx context.Context, a *Actor, method, path string) {
+	if r := []rune(path); len(r) > pathMax {
+		path = string(r[:pathMax]) + "…"
+	}
 	if s.kv != nil {
 		first, err := s.kv.SetNX(ctx, fmt.Sprintf("%s%d:%s %s", deniedKey, a.UserID, method, path), "1", deniedTTL)
 		if err == nil && !first {

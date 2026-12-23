@@ -192,6 +192,9 @@ func (s *Service) ImportIssues(ctx context.Context, a *Actor, id int64) (*workbo
 			}
 			line := make([]string, len(header), len(header)+2)
 			copy(line, r.Cells)
+			if unreadable(r, 1) != "" { // 第 2 列是工号或部门编号，写成读到的数值再上传就通过了
+				line[1] = refillMark
+			}
 			out = append(out, append(line, strings.Join(msgs, "；"), action))
 			count++
 		}

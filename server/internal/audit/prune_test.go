@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -73,11 +74,60 @@ func TestPruneBrokenAndResume(t *testing.T) {
 	if err := e.c.anchors.add(anchor{At: time.Now(), LogID: 5, Hash: e.row(5).Hash, Pruned: true}); err != nil {
 		t.Fatal(err)
 	}
-	e.exec("DELETE FROM audit_log WHERE id <= 2")
+	e.c.pruneBatch = 2
+	e.exec("CREATE TRIGGER stop BEFORE DELETE ON audit_log FOR EACH ROW BEGIN IF OLD.id = 4 THEN SIGNAL SQLSTATE '45000'; END IF; END")
+	if n, err := e.c.Prune(ctx, 6, "root", "h1", nil); err == nil || n != 2 {
+		t.Errorf("中途出错时删了 %d 条，%v", n, err)
+	}
+	if r := e.row(7); r.Action != "ops.audit_prune" || !strings.Contains(r.Detail, `"deleted":2`) || !strings.Contains(r.Detail, `"ok":false`) ||
+		!strings.Contains(r.Summary, "没删完") {
+		t.Errorf("中途出错的操作日志 %+v", r)
+	}
 	if r := e.verify(); r.Reason != "" || r.FromID != 6 {
 		t.Errorf("没删完时 %+v", r)
 	}
+	e.exec("DROP TRIGGER stop")
 	if n, err := e.c.Prune(ctx, 6, "root", "h1", nil); err != nil || n != 3 {
+		t.Errorf("接着删了 %d 条，%v", n, err)
+	}
+	if r := e.row(8); !strings.Contains(r.Detail, `"deleted":3`) || !strings.Contains(r.Detail, `"ok":true`) {
+		t.Errorf("接着删的操作日志 %+v", r)
+	}
+}
+
+// 删到一半按 Ctrl+C：MySQL 会把这条 DELETE 做完，没有提交的要回滚，返回的条数、日志和库里剩下的才对得上。
+func TestPruneInterrupted(t *testing.T) {
+	e := newChain(t, 0)
+	e.at(time.Now().AddDate(-1, 0, 0), 5)
+	e.at(time.Now(), 1)
+	e.c.pruneBatch = 2
+	e.exec("CREATE TRIGGER slow BEFORE DELETE ON audit_log FOR EACH ROW BEGIN IF OLD.id = 4 THEN DO SLEEP(1); END IF; END")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	count := func(where string) (n int) {
+		if err := e.db.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM audit_log WHERE "+where).Scan(&n); err != nil {
+			t.Error(err)
+		}
+		return n
+	}
+	go func() {
+		for i := 0; i < 500 && count("id = 1") > 0; i++ { // 等第一批提交，第二批停在第 4 条
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(300 * time.Millisecond)
+		cancel()
+	}()
+	if n, err := e.c.Prune(ctx, 6, "root", "h1", nil); !errors.Is(err, context.Canceled) || n != 2 {
+		t.Errorf("中断时删了 %d 条，%v", n, err)
+	}
+	if r := e.row(7); r.Action != "ops.audit_prune" || !strings.Contains(r.Detail, `"deleted":2`) || !strings.Contains(r.Detail, `"ok":false`) {
+		t.Errorf("中断的操作日志 %+v", r)
+	}
+	if left := count("id <= 5 FOR UPDATE"); left != 3 { // FOR UPDATE 等被中断的那条 DELETE 结束
+		t.Errorf("中断后还剩 %d 条过期的，应为 3 条", left)
+	}
+	e.exec("DROP TRIGGER slow")
+	if n, err := e.c.Prune(context.Background(), 6, "root", "h1", nil); err != nil || n != 3 {
 		t.Errorf("接着删了 %d 条，%v", n, err)
 	}
 }
