@@ -236,7 +236,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
 		adminCfg := admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Gateway: gw, Versions: rel, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
-			Settings: params, KV: kvc}
+			Settings: params, Sealer: disk.KEK(), KV: kvc}
 		if index != nil {
 			adminCfg.People = index
 		}
@@ -339,8 +339,9 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
+	admins.RegisterTasks(reg)
 	files.RegisterTasks(reg)
 	spaces.RegisterTasks(reg)
 	if indexer != nil {
@@ -395,7 +396,10 @@ func worker(ctx context.Context, cfg config.Config) error {
 	if cfg.ESURL != "" {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
 	}
-	reg := tasks(fileSvc, spaceSvc, indexer)
+	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
+	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
+		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
+	reg := tasks(fileSvc, spaceSvc, adminSvc, indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {

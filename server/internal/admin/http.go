@@ -87,6 +87,7 @@ func (h *Handler) routes() []route {
 		{"POST", "/import", sysOnly, h.uploadImport},
 		{"GET", "/import/:import_id", sysOnly, h.getImport},
 		{"GET", "/import/:import_id/issues", sysOnly, h.importIssues},
+		{"POST", "/import/:import_id/confirm", sysOnly, h.confirmImport},
 		{"GET", "/registrations", anyAdmin, h.listRegs},
 		{"POST", "/registrations/:reg_id/approve", anyAdmin, h.approveReg},
 		{"POST", "/registrations/:reg_id/reject", anyAdmin, h.rejectReg},

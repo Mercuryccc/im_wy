@@ -109,6 +109,7 @@ type Querier interface {
 	EntryOfFile(ctx context.Context, fileID int64) (int64, error)
 	// 对账：最后修改时间在这段时间里的文件、修订号和有没有正文。
 	EntryStates(ctx context.Context, arg EntryStatesParams) ([]EntryStatesRow, error)
+	FailImport(ctx context.Context, arg FailImportParams) error
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
 	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)
@@ -124,6 +125,7 @@ type Querier interface {
 	FilesToReindex(ctx context.Context, arg FilesToReindexParams) ([]FilesToReindexRow, error)
 	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
+	FinishImport(ctx context.Context, arg FinishImportParams) error
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
@@ -149,6 +151,7 @@ type Querier interface {
 	GetNoticeDraft(ctx context.Context, arg GetNoticeDraftParams) (AnnouncementDraft, error)
 	GetOrgState(ctx context.Context) (GetOrgStateRow, error)
 	GetRegistrationByUsername(ctx context.Context, username string) (GetRegistrationByUsernameRow, error)
+	GetRunningImport(ctx context.Context) (int64, error)
 	// 按访问令牌的哈希找会话，带上账号和终端的状态，供每个需要登录的请求校验。
 	GetSessionByAccess(ctx context.Context, accessHash []byte) (GetSessionByAccessRow, error)
 	GetSessionDevice(ctx context.Context, id []byte) (GetSessionDeviceRow, error)
@@ -233,6 +236,7 @@ type Querier interface {
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
+	LockImport(ctx context.Context, id int64) (LockImportRow, error)
 	// 锁住消息行到事务结束：给还缺文件的降级消息补文件时，几个人同时补只有一个成功。
 	LockMessage(ctx context.Context, id []byte) (Message, error)
 	LockNotice(ctx context.Context, id int64) (Announcement, error)
@@ -472,6 +476,7 @@ type Querier interface {
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	// 有到期没清理的项的空间。
 	SpacesWithTrash(ctx context.Context, cutoff sql.NullTime) ([]int64, error)
+	StartImport(ctx context.Context, arg StartImportParams) error
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)

@@ -142,3 +142,18 @@ WHERE id = ?;
 
 -- name: GetImportData :one
 SELECT data FROM user_imports WHERE id = ?;
+
+-- name: GetRunningImport :one
+SELECT id FROM user_imports WHERE status = 'importing' LIMIT 1;
+
+-- name: StartImport :exec
+UPDATE user_imports SET status = 'importing', confirmed_by = ?, confirmed_ip = ?, confirmed_at = ? WHERE id = ?;
+
+-- name: LockImport :one
+SELECT status, confirmed_by, confirmed_ip FROM user_imports WHERE id = ? FOR UPDATE;
+
+-- name: FinishImport :exec
+UPDATE user_imports SET status = 'done', result = ?, passwords = ?, passwords_expire_at = ? WHERE id = ?;
+
+-- name: FailImport :exec
+UPDATE user_imports SET status = 'failed', error = ? WHERE id = ? AND status = 'importing';
