@@ -315,3 +315,4 @@
 | 管理后台与审计 · 操作日志审查后的修正（漏记的日志） | http/audit.md、http/admin.md、http/apps.md、http/monitor.md、http/spaces.md、stub.md | 查看个人信息的列表和操作日志：直接从后面的页查起、自己拼 `cursor` 也写日志，接着翻页仍不重复写（原来只看是不是第一页）；批量操作里有人越权时写一条 `admin.denied`；新增动作 `space.trash_purge`（回收站到期清理）；imctl 重建索引记下系统账号和主机名。接口桩查操作日志的参数检查、大小写，手动校验写两条日志，和真实接口一致。协议结构没有改 |
 | 管理后台与审计 · 管理后台接口复核后的修正（导入校验） | http/admin.md | 导入的校验结果有上限：一个人最多 20 个部门，`name`、`msg` 引用的原文最多 100 字，问题超过 20000 条返回 `import_bad_file`（`too_large`）。工号、部门编号是日期格式时报 `invalid`（原来按 YYYY-MM-DD 导入）；问题清单里读不出的工号、部门编号写成“（请重新填写）”。协议结构没有改 |
 | 管理后台与审计 · 管理后台接口复核后的修正（禁用账号） | http/admin.md、http/audit.md、http/convs.md | 批量禁用的结果加 `incomplete`（没做完时才有）；转让群主到了时限时返回 200 和 `incomplete`，原来是 500；禁用账号的日志分成两条：`admin.user.disable` 在账号禁用后立即写，转让群主和删除共享的结果写新动作 `admin.user.disable_cleanup` |
+| 降级模式 · 签名原文解析改严 | offline.md | `sync.offline`：签名原文里有不认识的键（区分大小写）、重复的键、`5e0` 或 `5.0` 这样的数字、`null` 时整条按 `bad_format` 拒收，`id` 为空字符串；原来忽略不认识的字段。以后签名对象加字段要升 `v`。和桌面端直连接收的规则一致。协议结构没有改 |

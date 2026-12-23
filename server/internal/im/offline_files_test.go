@@ -115,16 +115,16 @@ func TestOfflineFiles(t *testing.T) {
 		t.Errorf("别的成员用不了补上的文件：%v", err)
 	}
 
-	bad := func(f func(*offlineFileBody)) protocol.OfflineSyncItem {
+	bad := func(f func(*protocol.OfflineImageContent)) protocol.OfflineSyncItem {
 		m := fileMsg(2, conv, 4, "a.png", "x", 640)
-		var b offlineFileBody
+		var b protocol.OfflineImageContent
 		_ = json.Unmarshal(m.Content, &b)
 		f(&b)
 		m.Content, _ = json.Marshal(b)
 		return e.sign(t, m)
 	}
-	for i, r := range e.sync(t, 2, bad(func(b *offlineFileBody) { b.File.Name = "a/b.png" }), bad(func(b *offlineFileBody) { b.File.Size = 0 }),
-		bad(func(b *offlineFileBody) { b.File.SHA256 = strings.ToUpper(b.File.SHA256) }), bad(func(b *offlineFileBody) { b.Width = 0 })) {
+	for i, r := range e.sync(t, 2, bad(func(b *protocol.OfflineImageContent) { b.File.Name = "a/b.png" }), bad(func(b *protocol.OfflineImageContent) { b.File.Size = 0 }),
+		bad(func(b *protocol.OfflineImageContent) { b.File.SHA256 = strings.ToUpper(b.File.SHA256) }), bad(func(b *protocol.OfflineImageContent) { b.Width = 0 })) {
 		if r.Reason != protocol.OfflineRejectInvalidContent {
 			t.Errorf("第 %d 个不合格的描述 = %+v", i+1, r)
 		}

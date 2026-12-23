@@ -1,6 +1,7 @@
 package im
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -18,6 +19,7 @@ import (
 	"im/server/internal/ca"
 	"im/server/internal/gateway"
 	"im/server/internal/protocol"
+	"im/server/internal/signedmsg"
 )
 
 // fakeCerts 是内存里的设备证书，只有 windows 参与降级。
@@ -123,7 +125,7 @@ func TestOfflineRejected(t *testing.T) {
 	tampered.Raw = base64.StdEncoding.EncodeToString(raw)
 	raw, _ = json.Marshal(ok)
 	otherKey := e.signRaw(t, "c1", raw) // 用户 1 的私钥，冒充用户 2
-	big, _ := json.Marshal(text(2, conv, 1, at, strings.Repeat("a", offlineMaxRaw)))
+	big, _ := json.Marshal(text(2, conv, 1, at, strings.Repeat("a", signedmsg.MaxRaw)))
 	type M = protocol.OfflineSignedMessage
 	for _, tc := range []struct {
 		name string
@@ -143,6 +145,7 @@ func TestOfflineRejected(t *testing.T) {
 		{"不是 Base64", protocol.OfflineSyncItem{Raw: "!"}, protocol.OfflineRejectBadFormat},
 		{"不是 JSON", e.signRaw(t, "c2", []byte("abc")), protocol.OfflineRejectBadFormat},
 		{"带 BOM", e.signRaw(t, "c2", append([]byte("\xef\xbb\xbf"), raw...)), protocol.OfflineRejectBadFormat},
+		{"写法有歧义", e.signRaw(t, "c2", bytes.Replace(raw, []byte(`"content":`), []byte(`"Content":{"text":"改过"},"content":`), 1)), protocol.OfflineRejectBadFormat},
 		{"太大", e.signRaw(t, "c2", big), protocol.OfflineRejectBadFormat},
 		{"版本不对", with(ok, func(m *M) { m.V = 2 }), protocol.OfflineRejectBadFormat},
 		{"类型不允许", with(ok, func(m *M) { m.Kind = protocol.MsgKindSticker }), protocol.OfflineRejectBadFormat},
@@ -202,7 +205,7 @@ func TestOfflineDedupe(t *testing.T) {
 	e := newOfflineEnv(t)
 	conv := newGroup(t, e.svc.store, 1, 2, 3)
 	at := t0.Add(30 * time.Minute)
-	raw := []byte(fmt.Sprintf(` {"hlc":%q, "kind":"text","content":{"text":"降级消息","mentions":[3],"quote":{"msg_id":%q}},"v":1,"x":"不认识的字段",
+	raw := []byte(fmt.Sprintf(` {"hlc":%q, "kind":"text","content":{"text":"降级消息","mentions":[3],"quote":{"msg_id":%q}},"v":1,
 		"id":%q,"conv_id":%d,"sender_id":2,"device_id":"dv_2","cert_serial":"c2"}`, hlcAt(at), testID(99), testID(1), conv))
 	it := e.signRaw(t, "c2", raw)
 	first, second := e.sync(t, 2, it)[0], e.sync(t, 3, it)[0]
