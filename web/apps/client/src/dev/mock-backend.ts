@@ -668,19 +668,30 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
       return json({ user_ids: targets, online_count: targets.length })
     }
     if (rest === 'forward' && method === 'POST') {
+      const wanted = new Set(body.msg_ids as string[])
+      const picked = (messages.get(conv.id) ?? []).filter((m) => wanted.has(m.id))
+      const merged = body.mode === 'merged'
+      const bad = picked.filter((m) => m.recalled || m.sender_kind === 'system' || (!merged && ['markdown', 'link', 'card'].includes(m.kind)))
+      if (bad.length) return fail(400, 'invalid_request', '有消息不能转发', { msg_ids: bad.map((m) => m.id) })
+      const bare = (m: Message): object => ({ ...(m.content as object), mentions: undefined, mention_all: undefined, quote: undefined })
+      const record = {
+        title: `${conv.name ?? '聊天'}的聊天记录`,
+        items: picked.map((m) => ({
+          sender_kind: m.sender_kind,
+          sender_name: m.sender_kind === 'user' ? (users.get(m.sender_id)?.display_name ?? '') : '应用',
+          kind: m.kind,
+          content: m.kind === 'chat_record' ? { title: (m.content as { title: string }).title } : bare(m),
+          sent_at: m.created_at,
+        })),
+      }
       const items = (body.target_conv_ids as number[]).map((targetId) => {
         const target = convs.get(targetId)
-        if (!target || !target.members.has(me.id) || target.members.get(me.id)!.status !== 'active' || target.type === 'app') return { conv_id: targetId, err: { code: 'not_member', msg: '不能转发到这个会话', details: {} } }
-        const ids: string[] = []
-        if (body.mode === 'merged') {
-          ids.push(addMessage(target, { sender_kind: 'user', sender_id: me.id, kind: 'chat_record', content: { title: `${conv.name ?? '聊天'}的聊天记录`, items: (body.msg_ids as string[]).map((id) => { const m = (messages.get(conv.id) ?? []).find((x) => x.id === id)!; return { sender_kind: m.sender_kind, sender_name: users.get(m.sender_id)?.display_name ?? '', kind: m.kind, content: (m.content as TextContent).text ? { text: (m.content as TextContent).text } : {}, sent_at: m.created_at } }) }, hlc: hlc(Date.now(), 3), created_at: new Date().toISOString(), origin: 'online' }).id)
-        } else {
-          for (const id of body.msg_ids as string[]) {
-            const m = (messages.get(conv.id) ?? []).find((x) => x.id === id)!
-            ids.push(userMessage(target, me.id, { text: (m.content as TextContent).text ?? '' }, new Date()).id)
-          }
-        }
-        return { conv_id: targetId, msg_ids: ids }
+        if (target?.members.get(me.id)?.status !== 'active') return { conv_id: targetId, err: { code: 'not_member', msg: '你已不在这个会话里' } }
+        if (target.type === 'app') return { conv_id: targetId, err: { code: 'forbidden', msg: '不能转发到应用会话' } }
+        if (target.mute_all && roleOf(target, me.id) === 'member') return { conv_id: targetId, err: { code: 'conv_muted', msg: '全员禁言中，只有群主和群管理员可以发言' } }
+        const add = (kind: string, content: unknown, i: number): string =>
+          addMessage(target, { sender_kind: 'user', sender_id: me.id, kind, content, hlc: hlc(Date.now(), i), created_at: new Date().toISOString(), origin: 'online' }).id
+        return { conv_id: targetId, msg_ids: merged ? [add('chat_record', record, 0)] : picked.map((m, i) => add(m.kind, bare(m), i)) }
       })
       return json({ items })
     }

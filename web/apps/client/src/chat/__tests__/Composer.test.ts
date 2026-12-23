@@ -182,6 +182,13 @@ describe('输入区', () => {
     expect(wrapper.emitted('pending')).toBeUndefined()
   })
 
+  it('点“聊天记录”：发出 history，由聊天区打开会话内搜索', async () => {
+    const wrapper = mountComposer()
+    await wrapper.get('button[aria-label="聊天记录"]').trigger('click')
+    expect(wrapper.emitted('history')).toHaveLength(1)
+    expect(wrapper.emitted('pending')).toBeUndefined()
+  })
+
   it('粘贴：只有文件时交给聊天区确认；剪贴板里有文字时照常粘贴文字', async () => {
     const wrapper = mountComposer()
     const ta = textarea(wrapper)

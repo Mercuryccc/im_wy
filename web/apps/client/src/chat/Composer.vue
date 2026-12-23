@@ -61,7 +61,9 @@ const emit = defineEmits<{
   pickNative: []
   /** 点了“截图”：桌面端由聊天区开始截图。 */
   capture: []
-  /** 由后续交付项接入的功能（截图、聊天记录、AI 写作）。 */
+  /** 点了“聊天记录”。 */
+  history: []
+  /** 由后续交付项接入的功能（AI 写作）。 */
   pending: [label: string]
   /** 收藏表情：发出、从本机添加、删除、挪位置、切到“收藏”页时取列表。 */
   sendSticker: [sticker: Sticker]
@@ -313,7 +315,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer, true))
 
-defineExpose({ setText, focus: () => ta.value?.focus() })
+defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
 </script>
 
 <template>
@@ -480,7 +482,7 @@ defineExpose({ setText, focus: () => ta.value?.focus() })
           class="ib"
           aria-label="聊天记录"
           title="聊天记录"
-          @click="emit('pending', '聊天记录')"
+          @click="emit('history')"
         >
           <ImIcon
             name="history"

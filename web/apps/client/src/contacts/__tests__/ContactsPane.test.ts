@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { OrgContact, OrgSyncResponse } from '@im/protocol'
 import { im } from '../../client'
-import { book, openDirect, view } from '../../im/session'
+import { book, openDirect, sendFilesTo, view } from '../../im/session'
 import ContactsPane from '../ContactsPane.vue'
 import { deptId, query, selectedUserId } from '../state'
 import { contact, track } from '../../test/support'
@@ -20,7 +20,7 @@ vi.mock('../../client', () => ({
 vi.mock('../../im/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../im/session')>()
   const { ref } = await import('vue')
-  return { ...actual, meId: ref(9), openDirect: vi.fn() }
+  return { ...actual, meId: ref(9), openDirect: vi.fn(), sendFilesTo: vi.fn() }
 })
 
 // tygo 把可空的 parent_id 生成为可选 number，服务端对顶级部门实际输出 null
@@ -142,6 +142,8 @@ describe('通讯录', () => {
 
     await wrapper.findAll('.hact .btn')[0]!.trigger('click')
     expect(openDirect).toHaveBeenCalledWith(21)
+    await wrapper.findAll('.hact .btn')[1]!.trigger('click')
+    expect(sendFilesTo).toHaveBeenCalledWith(21)
   })
 
   it('取不到最新资料时沿用通讯录里的', async () => {
