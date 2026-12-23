@@ -227,6 +227,7 @@ type Querier interface {
 	MoveSpaceSubtree(ctx context.Context, arg MoveSpaceSubtreeParams) error
 	// 本人收到的、没撤回的公告，按公告 ID（即发布的先后）倒序，从 before 之前取 n 条。
 	// STRAIGHT_JOIN 固定先按人取接收记录，不会从公告表翻起；下面几条相同。
+	// 固定索引：不指定时优化器会选以 user_id 开头的别的索引，把本人的全部记录读出来再排序。
 	MyNotices(ctx context.Context, arg MyNoticesParams) ([]int64, error)
 	// 这些目录里共享给 user_id 的。
 	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
