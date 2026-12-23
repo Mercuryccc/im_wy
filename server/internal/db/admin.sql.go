@@ -157,6 +157,27 @@ func (q *Queries) InsertUserDepartment(ctx context.Context, arg InsertUserDepart
 	return err
 }
 
+const insertUserRole = `-- name: InsertUserRole :exec
+INSERT INTO user_roles (user_id, role, dept_id, created_at) VALUES (?, ?, ?, ?)
+`
+
+type InsertUserRoleParams struct {
+	UserID    int64
+	Role      string
+	DeptID    int64
+	CreatedAt time.Time
+}
+
+func (q *Queries) InsertUserRole(ctx context.Context, arg InsertUserRoleParams) error {
+	_, err := q.db.ExecContext(ctx, insertUserRole,
+		arg.UserID,
+		arg.Role,
+		arg.DeptID,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listAdminUsers = `-- name: ListAdminUsers :many
 SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
        locked_at, failed_ip, disabled_reason, disabled_at, source, last_login_at, created_at

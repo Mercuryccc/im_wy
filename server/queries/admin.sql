@@ -57,3 +57,6 @@ DELETE FROM user_roles WHERE user_id = ?;
 
 -- name: UnlockUser :exec
 UPDATE users SET failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ? WHERE id = ?;
+
+-- name: InsertUserRole :exec
+INSERT INTO user_roles (user_id, role, dept_id, created_at) VALUES (?, ?, ?, ?);

@@ -23,7 +23,17 @@ type change struct {
 	seq  int64 // 这个事务取到的组织变更序号；还没取时为 0
 	logs []entry
 
-	moved map[int64][]int64 // 所属部门有变化的人 → 涉及的部门和各级上级
+	spaces []spaceChange
+}
+
+// spaceChange 是提交后要通知文件库的一次变化：users 在 depts 的部门空间里的身份，或这些空间的名称变了。
+type spaceChange struct{ depts, users []int64 }
+
+// spacesChanged 记下提交后要通知文件库的变化。
+func (x *change) spacesChanged(depts []int64, users ...int64) {
+	if len(depts) > 0 && len(users) > 0 {
+		x.spaces = append(x.spaces, spaceChange{depts, users})
+	}
 }
 
 // change 执行 fn 并提交；fn 返回错误时全部不生效。提交后写 fn 记下的操作日志，组织数据有变化时通知在线终端。
@@ -57,8 +67,8 @@ func (s *Service) change(ctx context.Context, actor *Actor, n need, fn func(x *c
 	if x.seq != 0 {
 		s.notifier.OrgChanged(ctx)
 	}
-	for user, depts := range x.moved {
-		s.spaces.DeptsChanged(ctx, depts, []int64{user})
+	for _, c := range x.spaces {
+		s.spaces.DeptsChanged(ctx, c.depts, c.users)
 	}
 	return nil
 }
@@ -171,12 +181,11 @@ func (x *change) setDepts(ctx context.Context, userID int64, before, after []pro
 		}
 		touched = append(touched, m.DeptID)
 	}
+	var spaces []int64
 	for _, d := range touched {
-		if x.moved == nil {
-			x.moved = map[int64][]int64{}
-		}
-		x.moved[userID] = append(x.moved[userID], x.a.snap.Ancestors(d)...) // 部门空间的成员含下级部门的人
+		spaces = append(spaces, x.a.snap.Ancestors(d)...) // 部门空间的成员含下级部门的人
 	}
+	x.spacesChanged(spaces, userID)
 	return x.a.snap.TouchDepts(ctx, x.q, seq, touched)
 }
 

@@ -201,7 +201,7 @@ func (x *change) dropDeptRoles(ctx context.Context, p *person, depts []protocol.
 		if r.Dept == nil || slices.ContainsFunc(depts, func(m protocol.OrgMembership) bool { return m.DeptID == r.Dept.ID }) {
 			continue
 		}
-		if err := x.q.DeleteUserRole(ctx, db.DeleteUserRoleParams{UserID: p.ID, Role: r.Role, DeptID: r.Dept.ID}); err != nil {
+		if err := x.dropRole(ctx, p.ID, r); err != nil {
 			return nil, err
 		}
 		revoked = append(revoked, r)
