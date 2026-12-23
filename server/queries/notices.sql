@@ -168,6 +168,13 @@ FROM announcements WHERE id IN (sqlc.slice(ids)) AND status = 'published';
 SELECT id, title, body, important, publisher_id, published_at, recalled_at
 FROM announcements WHERE id > sqlc.arg(after_id) AND status = 'published' ORDER BY id LIMIT ?;
 
+-- name: SearchableNotices :many
+-- 复核公告搜索的结果：这些 ID 里本人收到的或本人发布的、没撤回的公告。
+SELECT a.id, a.title, a.important, a.publisher_id, a.published_at
+FROM announcements a
+WHERE a.id IN (sqlc.slice(ids)) AND a.status = 'published' AND a.recalled_at IS NULL AND (a.publisher_id = sqlc.arg(user_id)
+  OR EXISTS (SELECT 1 FROM announcement_recipients r WHERE r.ann_id = a.id AND r.user_id = sqlc.arg(user_id)));
+
 -- name: NoticeDays :many
 -- 对账：每天（UTC，按发布时间）应当进搜索索引的公告数，其中撤回的几条。
 SELECT DATE(published_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled

@@ -302,6 +302,8 @@ type Querier interface {
 	// STRAIGHT_JOIN 固定先按 ID 取消息：MySQL 抽样估出的“每个会话有几条消息”常常少几十倍，会改成从本人的会话出发，
 	// 把这些会话的消息整段扫一遍，消息越多越慢。
 	SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error)
+	// 复核公告搜索的结果：这些 ID 里本人收到的或本人发布的、没撤回的公告。
+	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error

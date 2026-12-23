@@ -201,8 +201,7 @@ func (s *Service) Files(ctx context.Context, userID, convID, senderID int64, c c
 	if convID == 0 {
 		suggest = append([]string{"conv_id"}, suggest...)
 	}
-	whole, body := obj{"number_of_fragments": 0}, obj{"fragment_size": snippetLen, "number_of_fragments": bodySnippets}
-	r.highlight = obj{"name": whole, "name.ngram": whole, "text": body, "text.ngram": body}
+	r.highlight = highlight("name", "text")
 
 	p, err := s.query(ctx, r, suggest...)
 	if err != nil {
@@ -212,10 +211,7 @@ func (s *Service) Files(ctx context.Context, userID, convID, senderID int64, c c
 	if len(p.hits) == 0 {
 		return resp, nil
 	}
-	ids := make([]int64, len(p.hits))
-	for i, h := range p.hits {
-		ids[i], _ = strconv.ParseInt(h.ID, 10, 64) // 不是数字的查不到，下面会略过
-	}
+	ids := hitIDs(p.hits)
 	rows, err := s.q.SearchableFiles(ctx, db.SearchableFilesParams{UserID: userID, Ids: ids})
 	if err != nil {
 		return nil, err
@@ -239,6 +235,21 @@ func (s *Service) Files(ctx context.Context, userID, convID, senderID int64, c c
 		resp.Items = append(resp.Items, item)
 	}
 	return resp, nil
+}
+
+// highlight 是名称和正文的高亮设置：名称整个返回，正文取几个片段。
+func highlight(name, body string) obj {
+	whole, part := obj{"number_of_fragments": 0}, obj{"fragment_size": snippetLen, "number_of_fragments": bodySnippets}
+	return obj{name: whole, name + ".ngram": whole, body: part, body + ".ngram": part}
+}
+
+// hitIDs 是命中的数字 ID，和 hits 一一对应；不是数字的为 0，查不到，会被略过。
+func hitIDs(hits []hit) []int64 {
+	ids := make([]int64, len(hits))
+	for i, h := range hits {
+		ids[i], _ = strconv.ParseInt(h.ID, 10, 64)
+	}
+	return ids
 }
 
 func senderFilter(userID int64) []obj {
