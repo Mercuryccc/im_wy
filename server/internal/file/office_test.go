@@ -1,0 +1,223 @@
+package file
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"im/server/internal/gotenberg"
+	"im/server/internal/protocol"
+)
+
+// officeEnv 是接了假 Gotenberg 的环境：handle 决定它怎么回应，names 记下收到的文件名。
+type officeEnv struct {
+	*env
+	conv   int64
+	handle http.HandlerFunc
+	names  []string
+}
+
+func newOfficeEnv(t *testing.T) *officeEnv {
+	e := &officeEnv{env: newEnv(t)}
+	e.conv = e.group(t, map[int64]string{1: "active"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, h, err := r.FormFile("files")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		e.names = append(e.names, h.Filename)
+		e.handle(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	e.svc.office = gotenberg.New(srv.URL)
+	return e
+}
+
+// upload 以 1 号用户上传一个聊天文件，返回文件 ID 和 blob ID。
+func (e *officeEnv) upload(t *testing.T, name string, data []byte) (int64, BlobID) {
+	t.Helper()
+	ctx := context.Background()
+	up, _, err := e.svc.CreateUpload(ctx, 1, protocol.UploadCreateRequest{Name: name, Size: int64(len(data)),
+		SHA256: hexSum(data), Purpose: "chat", ConvID: e.conv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.put(1, up, data, 0); err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.svc.CompleteUpload(ctx, 1, up.UploadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return done.File.ID, e.blobOf(t, done.File.ID)
+}
+
+func (e *env) blobOf(t *testing.T, file int64) (id BlobID) {
+	t.Helper()
+	var b []byte
+	if err := e.conn.QueryRow("SELECT blob_id FROM files WHERE id = ?", file).Scan(&b); err != nil {
+		t.Fatal(err)
+	}
+	copy(id[:], b)
+	return id
+}
+
+// inTask 像任务框架那样执行 fn：返回错误时回滚事务，否则提交。
+func (e *env) inTask(fn func(begin func() (*sql.Tx, error)) error) error {
+	var tx *sql.Tx
+	err := fn(func() (*sql.Tx, error) {
+		var err error
+		tx, err = e.conn.Begin()
+		return tx, err
+	})
+	if tx != nil && err != nil {
+		return errors.Join(err, tx.Rollback())
+	} else if tx != nil {
+		return tx.Commit()
+	}
+	return err
+}
+
+func (e *env) convertOnce(id BlobID, ext string, attempts int) error {
+	return e.inTask(func(begin func() (*sql.Tx, error)) error {
+		return e.svc.convertOffice(context.Background(), id, ext, attempts, begin)
+	})
+}
+
+func (e *env) tasks(kind string) (n int) {
+	_ = e.conn.QueryRow("SELECT COUNT(*) FROM outbox WHERE kind = ?", kind).Scan(&n)
+	return n
+}
+
+func respond(code int, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(code)
+		_, _ = w.Write(body)
+	}
+}
+
+// 验收：Office 文件上传后自动排队，转成 PDF 后可以预览；同一内容只转换一次。
+func TestOfficePreview(t *testing.T) {
+	e := newOfficeEnv(t)
+	h := e.router()
+	pdf := makePDF("Converted report")
+	url := func(id int64) string { return "/api/v1/files/" + strconv.FormatInt(id, 10) }
+	state := func(id int64, want string) {
+		t.Helper()
+		if w := do(t, h, "GET", url(id)+"/preview", nil, nil); w.Code != 200 || w.Body.String() != want {
+			t.Errorf("预览状态 = %d %s，应为 %s", w.Code, w.Body, want)
+		}
+		if w := do(t, h, "GET", url(id), nil, nil); !strings.Contains(w.Body.String(), `"preview":`+want) {
+			t.Errorf("文件对象 = %s，应含 %s", w.Body, want)
+		}
+	}
+
+	id, blob := e.upload(t, "方案.docx", []byte("PK\x03\x04 方案"))
+	copyID, _ := e.upload(t, "方案副本.docx", []byte("PK\x03\x04 方案"))
+	if e.tasks("file.preview") != 1 {
+		t.Fatalf("任务 = %d 个", e.tasks("file.preview"))
+	}
+	state(id, `{"kind":"office","status":"queued"}`)
+	if w := do(t, h, "GET", url(id)+"/preview/content", nil, nil); w.Code != 409 || !strings.Contains(w.Body.String(), `"status":"queued"`) {
+		t.Errorf("还在排队 = %d %s", w.Code, w.Body)
+	}
+	e.handle = func(w http.ResponseWriter, _ *http.Request) {
+		state(id, `{"kind":"office","status":"converting"}`)
+		_, _ = w.Write(pdf)
+	}
+	for range 2 { // 重复投递无害
+		if err := e.convertOnce(blob, "docx", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready := `{"kind":"office","status":"ready","content_type":"application/pdf"}`
+	state(id, ready)
+	state(copyID, ready)
+	if len(e.names) != 1 || e.names[0] != "document.docx" {
+		t.Errorf("发给 Gotenberg 的 = %q", e.names)
+	}
+	w := do(t, h, "GET", url(copyID)+"/preview/content", nil, nil)
+	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), pdf) || w.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("预览内容 = %d %v", w.Code, w.Header())
+	}
+	if w := do(t, h, "GET", url(id)+"/preview/content", nil, map[string]string{"Range": "bytes=0-4"}); w.Code != 206 || w.Body.String() != "%PDF-" {
+		t.Errorf("区间 = %d %q", w.Code, w.Body)
+	}
+	for _, p := range []string{"/preview", "/preview/content"} {
+		if w := do(t, h, "GET", url(id)+p, nil, map[string]string{"X-User": "2"}); w.Code != 404 {
+			t.Errorf("不是成员 %s = %d", p, w.Code)
+		}
+	}
+}
+
+// 文档本身的问题、超时记为失败；连不上时退回排队，由任务框架重试。
+func TestOfficeFailures(t *testing.T) {
+	e := newOfficeEnv(t)
+	status := func(id BlobID) (st string) {
+		_ = e.conn.QueryRow("SELECT preview_status FROM blobs WHERE id = ?", id[:]).Scan(&st)
+		return st
+	}
+	reason := func(file int64) string {
+		p, err := e.svc.Preview(context.Background(), 1, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Status + " " + p.Reason
+	}
+
+	id, blob := e.upload(t, "加密.xlsx", []byte("加了密码"))
+	e.handle = respond(400, []byte("password-protected"))
+	if err := e.convertOnce(blob, "xlsx", 0); err != nil || reason(id) != "failed convert_failed" {
+		t.Errorf("加密的 = %v, %s", err, reason(id))
+	}
+	if w := do(t, e.router(), "GET", "/api/v1/files/"+strconv.FormatInt(id, 10)+"/preview/content", nil, nil); w.Code != 409 ||
+		!strings.Contains(w.Body.String(), `"reason":"convert_failed"`) {
+		t.Errorf("失败后取内容 = %d %s", w.Code, w.Body)
+	}
+
+	id, blob = e.upload(t, "让它崩溃.pptx", []byte("崩溃"))
+	e.handle = respond(500, nil)
+	for n := range officeAttempts - 1 {
+		if err := e.convertOnce(blob, "pptx", n); err == nil || status(blob) != "queued" {
+			t.Errorf("第 %d 次 500 = %v, %s", n+1, err, status(blob))
+		}
+	}
+	if err := e.convertOnce(blob, "pptx", officeAttempts-1); err != nil || reason(id) != "failed convert_failed" {
+		t.Errorf("一直 500 = %v, %s", err, reason(id))
+	}
+
+	id, blob = e.upload(t, "很慢.doc", []byte("很慢"))
+	real := e.svc.office
+	e.svc.office = failConverter{gotenberg.ErrTimeout}
+	if err := e.convertOnce(blob, "doc", 0); err != nil || reason(id) != "failed convert_timeout" {
+		t.Errorf("超时 = %v, %s", err, reason(id))
+	}
+
+	_, blob = e.upload(t, "连不上.doc", []byte("连不上"))
+	e.svc.office = gotenberg.New("http://127.0.0.1:1")
+	if err := e.convertOnce(blob, "doc", 9); err == nil || status(blob) != "queued" {
+		t.Errorf("连不上 = %v, %s", err, status(blob))
+	}
+	e.svc.office = real
+	e.handle = respond(200, makePDF("ok"))
+	if err := e.convertOnce(blob, "doc", 1); err != nil || status(blob) != "ready" {
+		t.Errorf("恢复后 = %v, %s", err, status(blob))
+	}
+	if err := e.convertOnce(NewBlobID(), "doc", 0); err != nil {
+		t.Errorf("blob 已删除 = %v", err)
+	}
+}
+
+type failConverter struct{ err error }
+
+func (f failConverter) Convert(context.Context, string, int64, func(io.Writer) error, func(io.Reader) error) error {
+	return f.err
+}

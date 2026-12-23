@@ -250,3 +250,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（空间容量和删除空间） | http/spaces.md、README.md | `GET /api/v1/spaces/quotas`、`PUT /api/v1/spaces/{space_id}/quota`、`DELETE /api/v1/spaces/{space_id}` 有了真实实现，文件库的接口都已实现。spaces.md 写明删除空间时没登记到目录的上传按无人引用的文件清理。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（群变化的推送和缓存头） | http/spaces.md、http/convs.md、README.md | 群改名、解散和成员变化时，开过群空间的推 `space_updated`；README.md「通用约定」写明 `/api/` 下的响应默认带 `Cache-Control: no-store`，原来只有文件下载和文件库带。字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（文本预览） | http/files.md、README.md | `GET /api/v1/files/{file_id}/preview`、`…/preview/content` 接上文本与代码的预览：状态为 `ready`，内容是前 1 MB 转成 UTF-8；补写截断、解码、`Range` 和 `ETag` 的实现说明。接口字段没有改动 |
+| 公告与文件库 · 公告、文件库与 Office 预览（Office 转换） | http/files.md、README.md | Office 文件的预览接上 Gotenberg 转换：上传后自动排队，`GET /api/v1/files/{file_id}/preview`、`…/preview/content` 按转换进度返回。im-server、im-worker 新增环境变量 `IM_GOTENBERG_URL`，不设时 Office 文件不能预览；Gotenberg 要加的启动参数见「实现说明」。接口字段和错误码没有改动 |

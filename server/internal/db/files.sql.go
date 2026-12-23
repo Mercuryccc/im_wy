@@ -548,15 +548,17 @@ func (q *Queries) GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow
 }
 
 const getBlob = `-- name: GetBlob :one
-SELECT id, size, dek_wrapped, thumb_status, text_status FROM blobs WHERE id = ?
+SELECT id, size, dek_wrapped, thumb_status, text_status, preview_status, preview_blob_id FROM blobs WHERE id = ?
 `
 
 type GetBlobRow struct {
-	ID          []byte
-	Size        int64
-	DekWrapped  []byte
-	ThumbStatus string
-	TextStatus  string
+	ID            []byte
+	Size          int64
+	DekWrapped    []byte
+	ThumbStatus   string
+	TextStatus    string
+	PreviewStatus sql.NullString
+	PreviewBlobID sql.NullString
 }
 
 func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
@@ -568,6 +570,8 @@ func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
 		&i.DekWrapped,
 		&i.ThumbStatus,
 		&i.TextStatus,
+		&i.PreviewStatus,
+		&i.PreviewBlobID,
 	)
 	return i, err
 }
@@ -599,7 +603,7 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 const getFile = `-- name: GetFile :one
 SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
        f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id,
-       m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq
+       b.preview_status, b.preview_blob_id, m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq
 FROM files f
 JOIN blobs b ON b.id = f.blob_id
 LEFT JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
@@ -613,28 +617,30 @@ type GetFileParams struct {
 }
 
 type GetFileRow struct {
-	ID           int64
-	BlobID       []byte
-	Name         string
-	Mime         string
-	UploaderKind string
-	UploaderID   int64
-	Purpose      string
-	ConvID       sql.NullInt64
-	SpaceID      sql.NullInt64
-	MsgID        sql.NullString
-	BoundAt      sql.NullTime
-	CreatedAt    time.Time
-	Sha256       sql.NullString
-	Size         int64
-	DekWrapped   []byte
-	ThumbStatus  string
-	ThumbBlobID  sql.NullString
-	MsgSeq       sql.NullInt64
-	RecalledAt   sql.NullTime
-	MemberStatus sql.NullString
-	JoinedSeq    sql.NullInt64
-	LeftSeq      sql.NullInt64
+	ID            int64
+	BlobID        []byte
+	Name          string
+	Mime          string
+	UploaderKind  string
+	UploaderID    int64
+	Purpose       string
+	ConvID        sql.NullInt64
+	SpaceID       sql.NullInt64
+	MsgID         sql.NullString
+	BoundAt       sql.NullTime
+	CreatedAt     time.Time
+	Sha256        sql.NullString
+	Size          int64
+	DekWrapped    []byte
+	ThumbStatus   string
+	ThumbBlobID   sql.NullString
+	PreviewStatus sql.NullString
+	PreviewBlobID sql.NullString
+	MsgSeq        sql.NullInt64
+	RecalledAt    sql.NullTime
+	MemberStatus  sql.NullString
+	JoinedSeq     sql.NullInt64
+	LeftSeq       sql.NullInt64
 }
 
 // 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
@@ -660,6 +666,8 @@ func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, e
 		&i.DekWrapped,
 		&i.ThumbStatus,
 		&i.ThumbBlobID,
+		&i.PreviewStatus,
+		&i.PreviewBlobID,
 		&i.MsgSeq,
 		&i.RecalledAt,
 		&i.MemberStatus,
@@ -817,6 +825,17 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) erro
 	return err
 }
 
+const lockPreview = `-- name: LockPreview :one
+SELECT preview_status FROM blobs WHERE id = ? FOR UPDATE
+`
+
+func (q *Queries) LockPreview(ctx context.Context, id []byte) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, lockPreview, id)
+	var preview_status sql.NullString
+	err := row.Scan(&preview_status)
+	return preview_status, err
+}
+
 const lockText = `-- name: LockText :one
 SELECT text_status FROM blobs WHERE id = ? FOR UPDATE
 `
@@ -902,6 +921,24 @@ type MarkFileUsedParams struct {
 func (q *Queries) MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error {
 	_, err := q.db.ExecContext(ctx, markFileUsed, arg.BoundAt, arg.ID)
 	return err
+}
+
+const markPreviewQueued = `-- name: MarkPreviewQueued :execrows
+UPDATE blobs SET preview_status = 'queued' WHERE id = ? AND preview_status IS NULL AND size <= ?
+`
+
+type MarkPreviewQueuedParams struct {
+	ID   []byte
+	Size int64
+}
+
+// 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
+func (q *Queries) MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markPreviewQueued, arg.ID, arg.Size)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const markTextPending = `-- name: MarkTextPending :execrows
@@ -1032,6 +1069,39 @@ func (q *Queries) SearchableFiles(ctx context.Context, arg SearchableFilesParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const setPreview = `-- name: SetPreview :exec
+UPDATE blobs SET preview_status = ?, preview_blob_id = ? WHERE id = ?
+`
+
+type SetPreviewParams struct {
+	PreviewStatus sql.NullString
+	PreviewBlobID sql.NullString
+	ID            []byte
+}
+
+func (q *Queries) SetPreview(ctx context.Context, arg SetPreviewParams) error {
+	_, err := q.db.ExecContext(ctx, setPreview, arg.PreviewStatus, arg.PreviewBlobID, arg.ID)
+	return err
+}
+
+const setPreviewConverting = `-- name: SetPreviewConverting :exec
+UPDATE blobs SET preview_status = 'converting' WHERE id = ? AND preview_status = 'queued'
+`
+
+func (q *Queries) SetPreviewConverting(ctx context.Context, id []byte) error {
+	_, err := q.db.ExecContext(ctx, setPreviewConverting, id)
+	return err
+}
+
+const setPreviewRequeued = `-- name: SetPreviewRequeued :exec
+UPDATE blobs SET preview_status = 'queued' WHERE id = ? AND preview_status = 'converting'
+`
+
+func (q *Queries) SetPreviewRequeued(ctx context.Context, id []byte) error {
+	_, err := q.db.ExecContext(ctx, setPreviewRequeued, id)
+	return err
 }
 
 const setText = `-- name: SetText :exec

@@ -22,7 +22,7 @@ func (s *Service) Preview(ctx context.Context, userID, fileID int64) (*protocol.
 	if err != nil {
 		return nil, err
 	}
-	p := previewOf(f)
+	p := s.previewOf(f)
 	return &p, nil
 }
 
@@ -41,7 +41,34 @@ func (s *Service) thumbBlob(ctx context.Context, f db.GetFileRow) (blobRef, erro
 	if err != nil {
 		return blobRef{}, err
 	}
-	return blobRef{id: BlobID(b.ID), wrapped: b.DekWrapped, size: b.Size, etag: `"` + hex.EncodeToString(b.ID) + `"`}, nil
+	return derivedBlob(b), nil
+}
+
+// derivedBlob 是缩略图、转换出来的 PDF 这类派生 blob，ETag 是它的 ID。
+func derivedBlob(b db.GetBlobRow) blobRef {
+	return blobRef{id: BlobID(b.ID), wrapped: b.DekWrapped, size: b.Size, etag: `"` + hex.EncodeToString(b.ID) + `"`}
+}
+
+// previewBlob 是文件的预览内容和类型；还在转换的回 preview_not_ready，不能预览的回 preview_unavailable。
+func (s *Service) previewBlob(ctx context.Context, f db.GetFileRow) (blobRef, string, error) {
+	p := s.previewOf(f)
+	switch {
+	case waiting(p.Status):
+		return blobRef{}, "", fail(http.StatusConflict, protocol.CodeFilePreviewNotReady, "预览还在生成",
+			map[string]any{"status": p.Status})
+	case p.Status != protocol.FilePreviewStatusReady:
+		return blobRef{}, "", errUnavailable(p.Reason)
+	case p.Kind == protocol.FilePreviewKindText:
+		b, err := s.textBlob(f)
+		return b, p.ContentType, err
+	case p.Kind == protocol.FilePreviewKindOffice:
+		b, err := s.q.GetBlob(ctx, []byte(f.PreviewBlobID.String))
+		if err != nil {
+			return blobRef{}, "", err
+		}
+		return derivedBlob(b), p.ContentType, nil
+	}
+	return mainBlob(f), p.ContentType, nil
 }
 
 func (h *Handler) preview(c *gin.Context) {
@@ -81,7 +108,7 @@ func (s *Service) textBlob(f db.GetFileRow) (blobRef, error) {
 }
 
 // previewContent 是预览内容（files.md「GET /api/v1/files/{file_id}/preview/content」）：图片、PDF 返回原文件，
-// 文本返回转成 UTF-8 的前 1 MB；写操作日志 file.preview。
+// Office 返回转换出来的 PDF，文本返回转成 UTF-8 的前 1 MB；写操作日志 file.preview。
 func (h *Handler) previewContent(c *gin.Context) {
 	id, ok := h.fileID(c)
 	if !ok {
@@ -89,23 +116,16 @@ func (h *Handler) previewContent(c *gin.Context) {
 	}
 	userID, deviceID := h.caller(c)
 	f, err := h.svc.access(c.Request.Context(), userID, id)
+	var b blobRef
+	var contentType string
+	if err == nil {
+		b, contentType, err = h.svc.previewBlob(c.Request.Context(), f)
+	}
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	p := previewOf(f)
-	if p.Status != protocol.FilePreviewStatusReady {
-		h.fail(c, errUnavailable(p.Reason))
-		return
-	}
-	b := mainBlob(f)
-	if p.Kind == protocol.FilePreviewKindText {
-		if b, err = h.svc.textBlob(f); err != nil {
-			h.fail(c, err)
-			return
-		}
-	}
-	h.serve(c, f.Name, b, p.ContentType, func() {
+	h.serve(c, f.Name, b, contentType, func() {
 		h.svc.audit(c.Request.Context(), auditPreview, userID, deviceID, c.ClientIP(), f, false)
 	})
 }

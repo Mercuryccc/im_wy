@@ -75,9 +75,8 @@ func extSet(list string) map[string]bool {
 	return m
 }
 
-// previewOf 是文件的预览状态。图片和 PDF 直接看原文件，文本看前 1 MB；Office 转换还没接上，
-// 是 unsupported（客户端提示下载查看）。
-func previewOf(f db.GetFileRow) protocol.FilePreview {
+// previewOf 是文件的预览状态。图片和 PDF 直接看原文件，文本看前 1 MB，Office 文件看转换的进度（见 office.go）。
+func (s *Service) previewOf(f db.GetFileRow) protocol.FilePreview {
 	ext := Ext(f.Name)
 	unsupported := func(kind, reason string) protocol.FilePreview {
 		return protocol.FilePreview{Kind: kind, Status: protocol.FilePreviewStatusUnsupported, Reason: reason}
@@ -90,7 +89,7 @@ func previewOf(f db.GetFileRow) protocol.FilePreview {
 		return protocol.FilePreview{Kind: protocol.FilePreviewKindPDF, Status: protocol.FilePreviewStatusReady,
 			ContentType: "application/pdf"}
 	case officeExts[ext]:
-		return unsupported(protocol.FilePreviewKindOffice, protocol.FilePreviewReasonTypeUnsupported)
+		return s.officePreview(f)
 	case textExts[ext]:
 		return protocol.FilePreview{Kind: protocol.FilePreviewKindText, Status: protocol.FilePreviewStatusReady,
 			ContentType: "text/plain; charset=utf-8", Truncated: f.Size > textMax}
