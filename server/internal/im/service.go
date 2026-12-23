@@ -82,6 +82,10 @@ type Config struct {
 	Spaces Spaces
 	// OnGroupMembers 不为 nil 时，在建群、解散和群成员变化提交后调用（降级模式的地址表按同群成员算范围）。
 	OnGroupMembers func(convID int64)
+	// Certs 是设备证书；不设时不接受补传降级消息。
+	Certs Certs
+	// MessagesBefore 返回消息保留期的截止时间，更早的降级消息不再接受，零值表示没有开启；不设时不检查。
+	MessagesBefore func(context.Context) (time.Time, error)
 	// GroupMaxMembers 是群人数上限（含群主）；0 时用 DefaultGroupMaxMembers。
 	GroupMaxMembers int
 	// RecallWindow 是发送者本人撤回的时限；0 时用 DefaultRecallWindow。
@@ -99,12 +103,16 @@ type Service struct {
 	files        Files
 	spaces       Spaces
 	groupMembers func(convID int64)
-	groupMax     int
-	recallWindow time.Duration
-	now          func() time.Time
-	log          *slog.Logger
-	clock        hlcClock
-	reads        *readBatch
+	certs        Certs
+	syncing      sync.Map // 正在处理 sync.offline 的连接
+
+	messagesBefore func(context.Context) (time.Time, error)
+	groupMax       int
+	recallWindow   time.Duration
+	now            func() time.Time
+	log            *slog.Logger
+	clock          hlcClock
+	reads          *readBatch
 }
 
 // New 返回 Service。
@@ -114,6 +122,7 @@ func New(cfg Config) *Service {
 	if s.groupMax == 0 {
 		s.groupMax = DefaultGroupMaxMembers
 	}
+	s.certs, s.messagesBefore = cfg.Certs, cfg.MessagesBefore
 	if s.groupMembers = cfg.OnGroupMembers; s.groupMembers == nil {
 		s.groupMembers = func(int64) {}
 	}
@@ -136,6 +145,9 @@ func (s *Service) Register(gw *gateway.Server) {
 	gw.Handle(protocol.FrameReadMark, s.handleReadMark, false)
 	gw.Handle(protocol.FrameConvWatch, s.handleConvWatch, false)
 	gw.Handle(protocol.FrameMsgRecall, s.handleRecall, false)
+	if s.certs != nil {
+		gw.Handle(protocol.FrameSyncOffline, s.handleSyncOffline, false)
+	}
 }
 
 // hlcClock 是服务端的混合逻辑时钟：高 48 位毫秒、低 16 位计数；墙上时钟回拨时继续在上一个值上加 1，保证递增。
