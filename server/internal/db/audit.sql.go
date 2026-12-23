@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -137,4 +139,66 @@ func (q *Queries) LastAuditLog(ctx context.Context) (LastAuditLogRow, error) {
 	var i LastAuditLogRow
 	err := row.Scan(&i.ID, &i.Hash)
 	return i, err
+}
+
+const listAuditVerifies = `-- name: ListAuditVerifies :many
+SELECT j.id, j.kind, j.` + "`" + `trigger` + "`" + `, j.operator_id, j.scheduled_for, j.status, j.started_at, j.finished_at, j.progress, j.summary, j.stats, j.error, COALESCE(u.display_name, '') AS operator_name
+FROM job_runs j LEFT JOIN users u ON u.id = j.operator_id
+WHERE j.kind = 'audit_verify'
+ORDER BY j.status = 'running' DESC, j.id DESC
+LIMIT ?
+`
+
+type ListAuditVerifiesRow struct {
+	ID           int64
+	Kind         string
+	Trigger      string
+	OperatorID   sql.NullInt64
+	ScheduledFor sql.NullTime
+	Status       string
+	StartedAt    time.Time
+	FinishedAt   sql.NullTime
+	Progress     sql.NullInt32
+	Summary      string
+	Stats        json.RawMessage
+	Error        string
+	OperatorName string
+}
+
+// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
+func (q *Queries) ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAuditVerifies, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAuditVerifiesRow
+	for rows.Next() {
+		var i ListAuditVerifiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Trigger,
+			&i.OperatorID,
+			&i.ScheduledFor,
+			&i.Status,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Progress,
+			&i.Summary,
+			&i.Stats,
+			&i.Error,
+			&i.OperatorName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
