@@ -1,18 +1,19 @@
 <script setup lang="ts">
 /**
- * 导航栏（原型 72 宽）：消息、通讯录、文件库可用；工作台页交付之前，“工作台”先打开公告；
+ * 导航栏（原型 72 宽）：消息、通讯录、工作台、文件库；
  * AI 助手点开最近的一个 AI 对话（AI 助手页由「对话助手界面」交付后替换）；
  * 管理后台只对有后台角色的人显示，打开的是独立的后台应用（apps/admin）。
  * 底部：连接状态 + 本人头像（点开是个人设置）。
  */
 import { computed } from 'vue'
+import { WorkbenchBuiltinAI } from '@im/protocol'
 import type { IconName } from '../components/icons'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
-import { go as goNotices } from '../notices/route'
 import { unreadCount } from '../notices/state'
-import { avatarOf, canOpenAdmin, connection, connectionLabel, hasAiEntry, me, openAiEntry, totalUnread, view } from '../im/session'
+import { openBuiltin } from '../workbench/open'
+import { avatarOf, canOpenAdmin, connection, connectionLabel, me, totalUnread, view } from '../im/session'
 
 /** 管理后台应用的地址：开发时是另一个端口（5174），部署后由运维指到后台的路径。 */
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL ?? '/admin/'
@@ -67,17 +68,9 @@ function onItem(item: RailItem): void {
     toast(`「${item.label}」还没有开放`)
     return
   }
-  if (item.key === 'workbench') {
-    goNotices({ at: 'list', tab: 'all' })
-    return
-  }
   if (item.key === 'ai') {
     // AI 助手页由「对话助手界面」交付后接入；现在点开最近的一个 AI 对话
-    if (!hasAiEntry.value) {
-      toast('还没有 AI 对话')
-      return
-    }
-    openAiEntry()
+    openBuiltin(WorkbenchBuiltinAI)
     return
   }
   // 搜索页里点“消息”回到消息页
@@ -85,7 +78,7 @@ function onItem(item: RailItem): void {
     view.value = 'messages'
     return
   }
-  view.value = item.key as 'messages' | 'contacts' | 'files'
+  view.value = item.key
 }
 </script>
 
