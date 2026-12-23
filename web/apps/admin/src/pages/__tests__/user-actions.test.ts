@@ -27,6 +27,13 @@ async function pickAll(): Promise<void> {
   await settle()
 }
 const inDialog = (text: string): Promise<void> => click('.el-dialog button, .el-message-box button', text)
+/** 在下拉框里选一项。 */
+async function choose(label: string, option: string): Promise<void> {
+  document.querySelector<HTMLElement>(`.el-dialog [aria-label="${label}"]`)!.click()
+  await settle()
+  await click('.el-tree-node__content', option)
+}
+
 describe('人员的账号操作', () => {
   beforeEach(() => {
     reset()
@@ -81,14 +88,44 @@ describe('人员的账号操作', () => {
     expect(sent('POST /admin/users/35/enable')).toHaveLength(1)
   })
 
+  it('调整部门：默认从当前部门调走，只包含在原部门的人', async () => {
+    on('POST /admin/users/batch', () => ({ items: [{ user_id: 2, ok: true }] }))
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await pickAll()
+    await click('.card-head button', '调整部门')
+    await shows('将调整 1 人：李娜')
+    expect((byText('.el-dialog button', '调整部门') as HTMLButtonElement).disabled).toBe(true)
+    await choose('选择新部门', '综合办公室')
+    await inDialog('调整部门')
+    expect(sent('POST /admin/users/batch')).toEqual([{ action: 'move_dept', user_ids: [2], from_dept_id: 3, to_dept_id: 4 }])
+  })
+
+  it('设置角色：部门管理员只能选本人所在的部门，设系统管理员要再确认', async () => {
+    on('PUT /admin/users/2/roles', () => li)
+    await open(UsersPage)
+    await pick('李娜', '设置角色')
+    await shows('部门管理员 · 综合办公室')
+    await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
+    await inDialog('保存')
+    expect(sent('PUT /admin/users/2/roles')).toEqual([{ roles: [{ role: 'dept_admin', dept_id: 3 }] }])
+    await pick('李娜', '设置角色')
+    await click('.el-dialog .el-checkbox', '系统管理员')
+    await inDialog('保存')
+    await shows('把李娜（IT0002）设为系统管理员？')
+    expect(sent('PUT /admin/users/2/roles')).toHaveLength(1)
+    await inDialog('设为系统管理员')
+    expect(sent('PUT /admin/users/2/roles').at(-1)).toEqual({ roles: [{ role: 'sysadmin' }] })
+  })
+
   it('锁定的账号可以解锁；自己和内置账号不能禁用', async () => {
     on('GET /admin/users', () => ({ items: [user({ state: 'locked' }), user({ id: 9, display_name: '王强' }), builtin], total: 3 }))
     on('POST /admin/users/17/unlock', () => undefined)
     await open(UsersPage)
     await pick('张伟', '解除锁定')
     expect(sent('POST /admin/users/17/unlock')).toHaveLength(1)
-    expect(await reasons('王强', '重置密码', '禁用账号')).toEqual(['自己', '自己'])
-    expect(await reasons('admin', '重置密码', '禁用账号')).toEqual(['系统内置账号', '系统内置账号'])
+    expect(await reasons('王强', '重置密码', '设置角色', '禁用账号')).toEqual(['自己', '', '自己'])
+    expect(await reasons('admin', '重置密码', '设置角色', '禁用账号')).toEqual(['系统内置账号', '系统内置账号', '系统内置账号'])
   })
 
   it('导出：按当前筛选条件，或只导出选中的人', async () => {
@@ -103,13 +140,13 @@ describe('人员的账号操作', () => {
     expect(sent('POST /admin/users/export').at(-1)).toEqual({ user_ids: [17, 2, 1, 35] })
   })
 
-  it('部门管理员：没有解锁；不能动系统管理员和主部门在外面的人', async () => {
+  it('部门管理员：没有设置角色和解锁；不能动系统管理员和主部门在外面的人', async () => {
     const boss = user({ id: 5, display_name: '赵磊', roles: [{ role: 'sysadmin' }] })
     const guest = user({ id: 6, display_name: '刘芳', depts: [{ dept_id: 4, title: '主任', primary: true, sort: 1 }, { dept_id: 33, title: '', primary: false, sort: 1 }] })
     on('GET /admin/users', () => ({ items: [user({ state: 'locked' }), boss, guest], total: 3 }))
     await open(UsersPage, {}, 'dept_admin', [3])
     await menuItem('张伟的更多操作', '重置密码')
-    expect(() => byText('.el-dropdown-menu__item', '解除锁定')).toThrow()
+    for (const name of ['设置角色', '解除锁定']) expect(() => byText('.el-dropdown-menu__item', name)).toThrow()
     expect(await reasons('赵磊', '禁用账号')).toEqual(['系统管理员'])
     expect(await reasons('刘芳', '禁用账号')).toEqual(['主部门不在你的管理范围内'])
   })
