@@ -9,6 +9,8 @@
  * - 到期前 5 分钟自动刷新；401/unauthorized 时先刷新一次再重试由调用方决定；
  * - 首次登录强制改密：must_change_password 状态下只允许改密与登出；
  * - 刷新被服务端拒绝才回登录页；连不上服务器时保留刷新令牌，过一会再试（断开服务端后还能看本地历史）；
+ * - 退出登录先在本机生效，再通知服务端吊销；连不上时记下“待吊销”，联网后补上。浏览器端的 Cookie 页面删不掉，
+ *   所以有这个记号时不凭它恢复登录，同一浏览器的其他标签页也一起退出；
  * - 远程擦除（admin.md「device_wipe」）：收到 device_wipe 推送，或 auth、刷新、登录回 device_wiped 时，
  *   删除本机全部本地数据（options.onWipe）和设备 ID，回登录页，不再重连。
  */
@@ -43,7 +45,11 @@ const REFRESH_AHEAD_SEC = 300
 const REFRESH_RETRY_SEC = 30
 /** device_wiped、device_wipe 没带文案时的提示（auth.md 草拟）。 */
 const WIPED_TEXT = '本设备的数据已被管理员清除，请重新登录'
+/** 退出时等服务端吊销的最长时间。 */
+const REVOKE_TIMEOUT_MS = 5_000
 const DEVICE_ID_KEY = 'im.device_id'
+/** 浏览器端：本机已退出、服务端还没吊销（值是退出的时间）。 */
+const LOGOUT_PENDING_KEY = 'im.logout_pending'
 const REFRESH_STORE_KEY = 'im.refresh'
 const DEVICE_PLATFORM = { browser: 'web', tauri: 'windows' } as const
 
@@ -90,6 +96,8 @@ export interface ImClient {
   onSessionExpired(cb: Listener<void>): () => void
   /** 本设备被管理员远程擦除：本地数据已删，已回登录页；参数是给用户看的提示。 */
   onWiped(cb: Listener<string>): () => void
+  /** 本机已退出，但连不上服务端、会话还没吊销（true）；之后补上了、或重新登录了（false）。 */
+  onLogoutPending(cb: Listener<boolean>): () => void
   /** 版本低于最低版本：不再重连，界面按终端类型提示升级（client.md「最低版本」）。 */
   onUpgradeRequired(cb: Listener<UpgradeInfo>): () => void
   /** 被别的窗口或标签页替换后，用户点了“在本页使用”：重新建立连接（另一个页面随之断开）。 */
@@ -114,6 +122,7 @@ export interface ImClient {
   readonly notices: NoticeApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
+  /** 退出登录：本机立即生效，不会失败；返回时服务端已吊销，或已经转为稍后补上（onLogoutPending）。 */
   logout(): Promise<void>
   changePassword(oldPassword: string, newPassword: string): Promise<void>
   passwordPolicy(): Promise<AuthPasswordPolicy>
@@ -131,6 +140,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   const onSessionExpiredEvent = emitter<void>()
   const onWipedEvent = emitter<string>()
   const onUpgradeEvent = emitter<UpgradeInfo>()
+  const onLogoutPendingEvent = emitter<boolean>()
 
   let user: AuthUser | undefined
   let mustChange = false
@@ -138,6 +148,8 @@ export function createClient(options: CreateClientOptions): ImClient {
   let deviceId: string | undefined
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   let refreshing: Promise<void> | undefined
+  /** 每次清会话加一：刷新的响应回来时对不上，说明已经退出，新令牌不能再用。 */
+  let session = 0
   /** 本机时间减服务端时间（毫秒）；auth 成功后更新。 */
   let serverOffsetMs = 0
   const roles: AuthRole[] = []
@@ -184,6 +196,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   }
 
   function clearSession(): void {
+    session += 1
     user = undefined
     mustChange = false
     accessToken = undefined
@@ -230,23 +243,134 @@ export function createClient(options: CreateClientOptions): ImClient {
     return e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429
   }
 
-  /** 刷新令牌；同一浏览器多标签页经 Web Locks 串行（auth.md）。 */
+  /** 会换 Cookie 的请求（刷新、登录、退出）在同一浏览器的多个标签页之间串行（auth.md）。 */
+  async function withLock(fn: () => Promise<void>): Promise<void> {
+    const locks = (navigator as Navigator & { locks?: { request<R>(name: string, fn: () => Promise<R>): Promise<R> } }).locks
+    if (locks) await locks.request('im-refresh', fn)
+    else await fn()
+  }
+
+  // ---- 退出登录后吊销服务端的会话 ----
+
+  /** 待吊销的访问令牌：只在内存，吊销后或重新登录后丢掉。 */
+  let revokeToken: string | undefined
+  let revoking: Promise<void> | undefined
+  let revokeTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingShown = false
+  /** 浏览器端：记号写不进本机存储（已满或被禁用），只记在内存里。 */
+  let pendingInMemory = false
+
+  // 本机存储随时可能读写失败，不能因此退不出去：写不进去就记在内存，本页照样补吊销，只是刷新页面后记号会丢
+
+  function markLogout(): void {
+    if (runtime.kind !== 'browser') return
+    try {
+      localStorage.setItem(LOGOUT_PENDING_KEY, String(Date.now()))
+    } catch {
+      pendingInMemory = true
+    }
+  }
+
+  function unmarkLogout(): void {
+    pendingInMemory = false
+    if (runtime.kind !== 'browser') return
+    try {
+      localStorage.removeItem(LOGOUT_PENDING_KEY)
+    } catch {
+      // 存储被禁用时记号也读不出来，不用管
+    }
+  }
+
+  function logoutPending(): boolean {
+    if (runtime.kind !== 'browser') return revokeToken !== undefined
+    if (pendingInMemory) return true
+    try {
+      return localStorage.getItem(LOGOUT_PENDING_KEY) !== null
+    } catch {
+      return false
+    }
+  }
+
+  function showPending(pending: boolean): void {
+    if (pendingShown === pending) return
+    pendingShown = pending
+    onLogoutPendingEvent.emit(pending)
+  }
+
+  const retryRevoke = (): void => void revokeSession()
+
+  function stopRevoke(): void {
+    if (revokeTimer) clearTimeout(revokeTimer)
+    revokeTimer = undefined
+    globalThis.removeEventListener?.('online', retryRevoke)
+  }
+
+  function endLogout(): void {
+    revokeToken = undefined
+    unmarkLogout()
+    stopRevoke()
+    showPending(false)
+  }
+
+  /** 吊销已在本机退出的会话；连不上就每 30 秒、以及网络恢复时再试。不抛错。 */
+  function revokeSession(): Promise<void> {
+    revoking ??= (async () => {
+      stopRevoke()
+      const abort = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await withLock(async () => {
+          if (!logoutPending()) return // 别的标签页已经补上，或又登录了
+          timer = setTimeout(() => abort.abort(), REVOKE_TIMEOUT_MS)
+          let token = revokeToken
+          if (runtime.kind === 'browser') {
+            // 内存里的令牌可能没有（刷新过页面）或已被别的标签页换掉：凭 Cookie 换一个再退出
+            try {
+              token = (await api.refresh(undefined, abort.signal)).access_token
+            } catch (e) {
+              if (isWiped(e)) return wipeDevice(e.msg)
+              if (!(e instanceof ApiError) || (!token && !refreshRejected(e))) throw e
+            }
+          }
+          if (token) await api.logout(token, abort.signal)
+        })
+        endLogout()
+      } catch (e) {
+        if (refreshRejected(e)) return endLogout() // 会话早就没了
+        if (runtime.kind === 'browser') revokeToken = undefined // 之后凭 Cookie 就能补，不用再留着
+        revokeTimer = setTimeout(retryRevoke, REFRESH_RETRY_SEC * 1000)
+        globalThis.addEventListener?.('online', retryRevoke)
+        showPending(true)
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    })().finally(() => (revoking = undefined))
+    return revoking
+  }
+
+  if (runtime.kind === 'browser') {
+    // 别的标签页退出了登录：共用一个 Cookie，这里也退出
+    globalThis.addEventListener?.('storage', (e: StorageEvent) => {
+      if (e.key === LOGOUT_PENDING_KEY && e.newValue !== null && accessToken) clearSession()
+    })
+  }
+
+  /** 刷新令牌。 */
   function doRefresh(): Promise<void> {
     if (refreshing) return refreshing
+    const current = session
     refreshing = (async () => {
       try {
-        const withLock = async (fn: () => Promise<void>): Promise<void> => {
-          const locks = (navigator as Navigator & { locks?: { request<R>(name: string, fn: () => Promise<R>): Promise<R> } }).locks
-          if (locks) await locks.request('im-refresh', fn)
-          else await fn()
-        }
         await withLock(async () => {
+          if (logoutPending()) throw new ApiError(401, 'unauthorized', '已退出登录')
           const desktop = runtime.kind === 'tauri'
           const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
           const res = await api.refresh(desktop ? { refresh_token: stored?.refresh_token, device_id: stored?.device_id } : undefined)
-          setTokens(res)
+          if (current === session) setTokens(res)
+          else if (revokeToken) revokeToken = res.access_token // 刷新途中退出了：要吊销的是新令牌
         })
       } catch (e) {
+        if (current !== session && !isWiped(e)) return
         if (isWiped(e)) {
           await wipeDevice(e.msg)
         } else if (refreshRejected(e)) {
@@ -338,6 +462,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     onSessionExpired: (cb) => onSessionExpiredEvent.on(cb),
     onWiped: (cb) => onWipedEvent.on(cb),
     onUpgradeRequired: (cb) => onUpgradeEvent.on(cb),
+    onLogoutPending: (cb) => onLogoutPendingEvent.on(cb),
     reconnect() {
       if (stateValue === 'replaced') connectWs()
     },
@@ -360,9 +485,13 @@ export function createClient(options: CreateClientOptions): ImClient {
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
       const id = await loadDeviceId()
-      let res: AuthLoginResponse
+      if (logoutPending()) await revokeSession() // 上次退出还没吊销：先补上，免得之后把这次登录的 Cookie 清掉
+      let res!: AuthLoginResponse
       try {
-        res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
+        await withLock(async () => {
+          res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
+          endLogout()
+        })
       } catch (e) {
         // 带着已被擦除的设备 ID 登录：先删本地数据和设备 ID，再把错误交给登录页显示；再点登录就拿新设备 ID
         if (isWiped(e)) await eraseLocal()
@@ -382,6 +511,10 @@ export function createClient(options: CreateClientOptions): ImClient {
     /** 页面刷新后调用：浏览器端凭 Cookie 刷新拿新令牌；无效则保持 anonymous。 */
     async loadSession() {
       const desktop = runtime.kind === 'tauri'
+      if (logoutPending()) {
+        await revokeSession()
+        return 'anonymous'
+      }
       // 连接 auth 帧要带登录时拿到的设备 ID（ws.md：须与令牌绑定的设备一致），页面刷新后从本机取回
       await loadDeviceId()
       const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
@@ -407,13 +540,12 @@ export function createClient(options: CreateClientOptions): ImClient {
     },
 
     async logout() {
-      try {
-        await api.logout()
-      } catch (e) {
-        // 令牌已失效也继续本地登出（服务端 204 或 401 都视为已登出）
-        if (!(e instanceof ApiError)) throw e
-      }
+      const token = accessToken
+      if (!token) return clearSession()
+      revokeToken = token
+      markLogout()
       clearSession()
+      await revokeSession()
     },
 
     async changePassword(oldPassword, newPassword) {

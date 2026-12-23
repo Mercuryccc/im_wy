@@ -45,10 +45,14 @@ export class Profile {
 
 // 连接层直接用全局 localStorage：按异步上下文分给各个浏览器
 const current = new AsyncLocalStorage<Profile>()
+// 连接层会容忍存储出错，所以用错地方时除了抛错还要记下来，最后按失败处理
+const misused: Error[] = []
 const storageOf = (): Map<string, string> => {
   const p = current.getStore()
-  if (!p) throw new Error('localStorage 只能在 Terminal 的方法里用')
-  return p.storage
+  if (p) return p.storage
+  const e = new Error('localStorage 只能在 Terminal 的方法里用')
+  misused.push(e)
+  throw e
 }
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
@@ -62,6 +66,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 const opened = new Set<Terminal>()
 afterAll(async () => {
   for (const t of [...opened]) await t.close()
+  if (misused[0]) throw misused[0]
 })
 
 /** 一个打开着的浏览器页面，或桌面端程序。 */
@@ -117,6 +122,10 @@ export class Terminal {
     return current.run(this.profile, () => this.client.loadSession())
   }
 
+  logout(): Promise<void> {
+    return current.run(this.profile, () => this.client.logout())
+  }
+
   online(): Promise<unknown> {
     return until('连接在线', () => this.client.state === 'online')
   }
@@ -147,7 +156,7 @@ export class Terminal {
   async close(): Promise<void> {
     opened.delete(this)
     this.engine.stop()
-    if (this.client.user) await this.client.logout().catch(() => undefined)
+    if (this.client.user) await this.logout()
     await this.link.close()
   }
 }

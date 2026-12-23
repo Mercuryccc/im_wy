@@ -63,8 +63,9 @@ export const useAuthStore = defineStore('auth', {
       if (outcome === 'ok') await this.fetchMe()
       return outcome
     },
+    /** 本机立即退出；服务端的吊销由连接层在后台做，连不上时稍后补，不用等。 */
     async logout(): Promise<void> {
-      await adminClient.logout()
+      void adminClient.logout()
       this.identity = undefined
     },
     /** 无后台权限（两个角色都没有）：普通用户不能进后台。 */

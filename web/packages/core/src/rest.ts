@@ -101,6 +101,7 @@ export class RestClient {
         headers: {
           ...(body === undefined ? {} : raw ? opts?.headers : { 'Content-Type': 'application/json' }),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(body === undefined ? opts?.headers : {}),
         },
         body: body === undefined ? undefined : raw ? (body as Blob) : JSON.stringify(body),
         signal: opts?.signal,

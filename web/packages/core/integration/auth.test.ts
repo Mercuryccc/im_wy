@@ -89,7 +89,7 @@ describe('浏览器端：刷新令牌在 Cookie 里', () => {
     await t.login('yi')
     await t.online()
     const old = t.profile.copy()
-    await t.client.logout()
+    await t.logout()
     expect(t.client.state).toBe('anonymous')
     expect(t.profile.cookies.has('im_rt')).toBe(false)
     expect(await (await Terminal.browser(t.profile)).loadSession()).toBe('anonymous')
@@ -128,7 +128,7 @@ describe('桌面端：刷新令牌在响应体里', () => {
     expect(web.kicked).toEqual([])
 
     const saved = await app.runtime.store.get('im.refresh')
-    await again.client.logout()
+    await again.logout()
     expect(await app.runtime.store.get('im.refresh')).toBeUndefined()
     await app.runtime.store.set('im.refresh', saved)
     expect(await (await Terminal.desktop(app.runtime.store)).loadSession()).toBe('anonymous')

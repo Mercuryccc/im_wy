@@ -38,12 +38,13 @@ export class AuthApi {
   }
 
   /** 浏览器端不传参（无请求体，刷新令牌在 Cookie 里）；桌面端带 refresh_token + device_id。 */
-  refresh(req?: AuthRefreshRequest): Promise<AuthRefreshResponse> {
-    return this.rest.post('/refresh', req)
+  refresh(req?: AuthRefreshRequest, signal?: AbortSignal): Promise<AuthRefreshResponse> {
+    return this.rest.post('/refresh', req, { signal })
   }
 
-  async logout(): Promise<void> {
-    await this.rest.post('/logout')
+  /** token 是要吊销的那次登录的访问令牌（本机退出后 getToken 已经取不到）。 */
+  async logout(token: string, signal?: AbortSignal): Promise<void> {
+    await this.rest.post('/logout', undefined, { headers: { Authorization: `Bearer ${token}` }, signal })
   }
 
   me(): Promise<AuthMeResponse> {

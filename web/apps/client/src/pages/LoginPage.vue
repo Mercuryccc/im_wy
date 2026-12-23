@@ -12,7 +12,7 @@ const props = defineProps<{
   client: ImClient
   /** 来自接入系统的名称（统一认证跳转），无则普通登录。 */
   ssoSystem?: string
-  /** 回到登录页的原因（本设备被远程擦除），显示在提示条里。 */
+  /** 回到登录页的原因（本设备被远程擦除、退出时连不上服务器），显示在提示条里；清空时提示也撤掉。 */
   notice?: string
 }>()
 
@@ -39,8 +39,11 @@ const ssoMode = computed(() => props.ssoSystem !== undefined)
 
 watch(
   () => props.notice,
-  (text) => {
-    if (!text) return
+  (text, old) => {
+    if (!text) {
+      if (errorMsg.value === old) errorMsg.value = ''
+      return
+    }
     errorMsg.value = text
     errorKind.value = 'warn'
   },
