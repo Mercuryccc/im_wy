@@ -71,6 +71,31 @@ describe('恢复后的补传', () => {
     expect(await chen.texts(GROUP)).toEqual(['我先走了'])
   })
 
+  it('会话里只有一条、已经过了保留期：删掉以后列表和本地库里都没有原文，重连、重启也没有', async () => {
+    const { server, all, wang, zhang } = await office()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('早就过期的原文'))
+    await run(300)
+    server.judge = () => ({ reason: 'retention_expired' })
+    const clean = async (t: Terminal) => {
+      expect(await t.texts(DIRECT)).toEqual([])
+      expect(JSON.stringify((await t.sync.getConversation(DIRECT)) ?? {})).not.toContain('原文')
+    }
+    for (const t of [wang, zhang]) {
+      t.back()
+      await run(3_000)
+      await clean(t)
+      t.down()
+      t.back()
+      await run(3_000)
+      await clean(t)
+    }
+    const again = wang.restart()
+    await again.login()
+    await run(3_000)
+    await clean(again)
+  })
+
   it('恢复时补拉到更早的消息：会话的最后一条不退回去', async () => {
     const { wang, zhang, chen } = await office()
     wang.down()
