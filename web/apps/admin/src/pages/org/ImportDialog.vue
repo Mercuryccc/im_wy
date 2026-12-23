@@ -17,6 +17,7 @@ import { useAuthStore } from '../../auth'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminTable, NoteBar, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import { clockOf, fileSize } from '../../format'
+import { useWide } from '../../useWide'
 
 const props = withDefaults(defineProps<{ pollMs?: number }>(), { pollMs: 2000 })
 const emit = defineEmits<{ imported: [] }>()
@@ -24,12 +25,21 @@ const emit = defineEmits<{ imported: [] }>()
 const MAX_BYTES = 10 * 1024 * 1024
 /** 问题可能有上万条，页面只列前面的，完整的下载清单看。 */
 const SHOWN = 100
-const RESET_HINT = '请给这批人重置密码：在人员列表按来源“Excel 导入”、状态“待激活”筛选后批量重置。'
+/** 查进度连续几次没查到，就在弹窗里说明。 */
+const MISSES = 3
+
+/** 清单拿不到时怎么补救；写的是当前屏幕宽度下能做到的办法（窄屏没有来源筛选和批量重置）。 */
+const wide = useWide()
+const resetHint = computed(() => `请给他们重置密码：在人员列表按状态“待激活”筛选，“账号来源”是“Excel 导入”的就是导入的人（以前导入、还没登录过的也在里面，只选这次的），${wide.value ? '选中后批量重置' : '在每个人的“…”菜单里重置'}。`)
 
 const visible = ref(false)
 const current = ref<AdminImport>()
 /** 还没查到状态的导入编号：查清之前不能选文件，也不能再点确认。 */
 const unknown = ref(0)
+/** 没查到的原因：登录失效时重试没有用，要说出来。 */
+const why = ref('')
+/** 正在写入、暂时查不到进度时的原因。 */
+const stuck = ref('')
 /** 取到的初始密码清单。 */
 const passwordFile = shallowRef<FileResult>()
 const error = ref('')
@@ -38,10 +48,13 @@ const busy = ref<'' | 'check' | 'confirm' | 'passwords' | 'query'>('')
 const input = ref<HTMLInputElement>()
 let timer: ReturnType<typeof setTimeout> | undefined
 let alive = true
+let misses = 0
 
 const status = computed(() => current.value?.status)
 const issues = computed(() => (current.value?.issues ?? []).slice(0, SHOWN).map((i, n) => ({ ...i, key: n })))
 const canDownload = computed(() => status.value === 'done' && !!current.value?.result?.passwords_available)
+/** 已经导入，清单却不能再下载，这里也没有。 */
+const lost = computed(() => status.value === 'done' && !!current.value?.result?.created_users && !canDownload.value && !passwordFile.value)
 const until = computed(() => (current.value?.result?.passwords_expire_at ? `${clockOf(new Date(current.value.result.passwords_expire_at))} 前` : '30 分钟内'))
 /** 这两步做到一半不能关弹窗。 */
 const locked = computed(() => busy.value === 'confirm' || busy.value === 'passwords')
@@ -54,6 +67,8 @@ const forget = (): void => sessionStorage.removeItem(KEY)
 function take(v: AdminImport | undefined): void {
   current.value = v
   unknown.value = 0
+  stuck.value = ''
+  misses = 0
   clearTimeout(timer)
   if (!v || v.status === 'expired' || (v.status === 'done' && !v.result?.passwords_available)) forget()
   else if (v.status !== 'checked') keep(v.id) // 失败的也留着，管理员看过才清
@@ -68,13 +83,18 @@ onBeforeUnmount(() => {
 /** 记录没有了、没有权限：不用再查了。 */
 const gone = (e: unknown): boolean => e instanceof ApiError && (e.status === 403 || e.status === 404)
 
+const expired = (e: unknown): e is ApiError => e instanceof ApiError && e.status === 401
+
 async function poll(id: number): Promise<void> {
   let v: AdminImport | undefined
   try {
     v = await getImport(id)
   } catch (e) {
     if (!alive) return
-    if (!gone(e)) return wait(id, 3) // 断网、限流、服务出错：隔久一点接着查
+    if (!gone(e)) {
+      if (++misses >= MISSES || expired(e)) stuck.value = e instanceof ApiError ? e.msg : '连不上服务器'
+      return wait(id, 3) // 断网、限流、服务出错：隔久一点接着查
+    }
     failResult(e)
   }
   if (!alive) return
@@ -91,6 +111,7 @@ async function query(id: number): Promise<void> {
   try {
     take(await getImport(id))
   } catch (e) {
+    why.value = expired(e) ? e.msg : ''
     if (!gone(e)) return
     take(undefined)
     throw e
@@ -113,6 +134,7 @@ async function run(step: typeof busy.value, work: () => Promise<void>): Promise<
 const retry = (): Promise<void> => run('query', () => query(unknown.value))
 
 async function show(): Promise<void> {
+  if (!visible.value) passwordFile.value = undefined // 收起的动画还没放完又打开
   visible.value = true
   if (busy.value || status.value === 'importing') return
   const id = savedId()
@@ -163,8 +185,8 @@ const passwords = (): Promise<void> => run('passwords', async () => {
     await query(v.id)
     if (unknown.value) return
     if (canDownload.value) throw e
-    const why = e instanceof ApiError && e.status === 410 ? '初始密码清单已经下载过，或者超过了 30 分钟' : '初始密码清单没有收到，服务端已经删除'
-    throw new ApiError(0, 'passwords_unavailable', `${why}。${RESET_HINT}`)
+    // 怎么补救写在下面固定的那一条里
+    throw new ApiError(0, 'passwords_unavailable', e instanceof ApiError && e.status === 410 ? '初始密码清单已经下载过，或者超过了 30 分钟' : '初始密码清单没有收到，服务端已经删除')
   }
   passwordFile.value = file
   take({ ...v, result: { ...v.result!, passwords_available: false } })
@@ -189,13 +211,12 @@ async function close(): Promise<void> {
   if (!locked.value && (await mayClose())) leave()
 }
 function leave(): void {
-  visible.value = false
-  passwordFile.value = undefined
-  if (status.value === 'failed') forget()
+  visible.value = false // 清单等弹窗收起来再清，不然收起时会闪出“不能再下载”
+  if (status.value === 'failed' && !unknown.value) forget() // 这次没查到的不算看过
 }
 
-/** unsaved：取到了初始密码清单，还没有确认保存。 */
-defineExpose({ show, unsaved: computed(() => !!passwordFile.value) })
+/** unsaved：正在取初始密码清单，或者取到了还没有确认保存。 */
+defineExpose({ show, unsaved: computed(() => busy.value === 'passwords' || (visible.value && !!passwordFile.value)) })
 </script>
 
 <template>
@@ -207,6 +228,7 @@ defineExpose({ show, unsaved: computed(() => !!passwordFile.value) })
     append-to-body
     :close-on-click-modal="false"
     :before-close="close"
+    @closed="passwordFile = undefined"
   >
     <div class="body">
       <p>
@@ -238,7 +260,7 @@ defineExpose({ show, unsaved: computed(() => !!passwordFile.value) })
         v-if="unknown"
         :kind="busy ? 'info' : 'warn'"
       >
-        {{ busy ? '正在取上次导入的结果…' : '没有取到上次导入的结果，可能是网络或服务暂时不通。' }}
+        {{ busy ? '正在取上次导入的结果…' : `没有取到上次导入的结果${why ? `：${why}` : '，可能是网络或服务暂时不通'}。` }}
         <template
           v-if="!busy"
           #extra
@@ -280,6 +302,12 @@ defineExpose({ show, unsaved: computed(() => !!passwordFile.value) })
           </el-button>
         </div>
         <NoteBar
+          v-if="stuck"
+          kind="warn"
+        >
+          暂时查不到进度：{{ stuck }}。写入在服务器上进行，不受影响；这里会接着查。
+        </NoteBar>
+        <NoteBar
           v-if="status === 'failed'"
           kind="bad"
         >
@@ -306,6 +334,12 @@ defineExpose({ show, unsaved: computed(() => !!passwordFile.value) })
             kind="warn"
           >
             已下载“{{ passwordFile.name }}”，请看一下文件在不在。没有存下来可以再保存一次；关闭后页面不再保留，服务端也已经删除。
+          </NoteBar>
+          <NoteBar
+            v-else-if="lost"
+            kind="warn"
+          >
+            初始密码清单不能再下载（已下载过、超过 30 分钟或没有收到）。没有拿到的，{{ resetHint }}
           </NoteBar>
         </template>
         <template v-else>

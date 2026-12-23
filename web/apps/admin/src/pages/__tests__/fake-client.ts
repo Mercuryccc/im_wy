@@ -25,6 +25,7 @@ async function send(method: string, path: string, data?: unknown): Promise<unkno
 }
 
 export const fakeClient = {
+  logout: (): void => void calls.push({ method: 'LOGOUT', path: '' }),
   rest: {
     get: (path: string, query?: unknown) => send('GET', path, query),
     post: (path: string, body?: unknown) => send('POST', path, body),
