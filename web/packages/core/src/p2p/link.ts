@@ -19,6 +19,7 @@ export interface DirectIdentity extends P2PPeerRef {
 
 /** 本机保存的设备证书。 */
 export interface DirectCert extends DirectIdentity {
+  not_before: string
   not_after: string
   renew_after: string
 }

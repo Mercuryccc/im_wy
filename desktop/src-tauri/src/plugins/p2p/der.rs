@@ -94,7 +94,8 @@ fn expect<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
 pub struct CertInfo {
     /// 小写十六进制，至少 32 位，写法同服务端。
     pub serial: String,
-    /// 到期时间，Unix 秒。
+    /// 生效、到期时间，Unix 秒。
+    pub not_before: i64,
     pub not_after: i64,
     /// 65 字节的 P-256 公钥。
     pub public_key: Vec<u8>,
@@ -113,7 +114,7 @@ pub fn cert_info(der: &[u8]) -> Option<CertInfo> {
     expect(&mut tbs, SEQUENCE)?; // 签名算法
     expect(&mut tbs, SEQUENCE)?; // 签发者
     let mut validity = expect(&mut tbs, SEQUENCE)?;
-    next(&mut validity)?;
+    let not_before = time(next(&mut validity)?)?;
     let not_after = time(next(&mut validity)?)?;
     expect(&mut tbs, SEQUENCE)?; // 主体
     let mut key = expect(&mut tbs, SEQUENCE)?;
@@ -154,7 +155,7 @@ pub fn cert_info(der: &[u8]) -> Option<CertInfo> {
         return None;
     }
     let peer = PeerRef { user_id: users[0], device_id: devices.remove(0) };
-    Some(CertInfo { serial, not_after, public_key: point.to_vec(), peer })
+    Some(CertInfo { serial, not_before, not_after, public_key: point.to_vec(), peer })
 }
 
 /// UTCTime（两位年）或 GeneralizedTime（四位年），都要以 Z 结尾。

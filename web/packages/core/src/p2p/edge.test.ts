@@ -26,9 +26,11 @@ async function office() {
   return { server, wang, zhang, chen, all }
 }
 
-/** 换一张证书，两边的地址表和名单不变。 */
+/** 续期：换一张现在签发的证书，密钥、地址表和名单不变。 */
 function renewed(t: Terminal, serial: string): void {
-  t.link.cert = { ...t.link.cert!, serial }
+  const from = Date.now() - 300_000
+  t.server.validFrom.set(serial, from)
+  t.link.cert = { ...t.link.cert!, serial, not_before: new Date(from).toISOString() }
   t.direct.trust.cert = t.link.cert
 }
 
@@ -87,13 +89,15 @@ describe('直连投递', () => {
     expect(await zhang.texts(GROUP)).toEqual(['刚开机的也要收到'])
   })
 
-  it('上次降级没送达的，换过证书后用新证书重签再发', async () => {
+  it('上次降级没送达的，续期后仍用原来的签名再发；恢复后单聊、群聊都存得了档', async () => {
     const { server, all, wang, zhang } = await office()
     zhang.link.up = false
     for (const t of all) t.down()
     await wang.sync.sendMessage(DIRECT, 'text', text('还没送到'))
+    await wang.sync.sendMessage(GROUP, 'text', text('群里的'))
     await run(300)
-    const before = await wang.last(DIRECT)
+    const before = [await wang.last(DIRECT), await wang.last(GROUP)]
+    await run(3600_000)
     server.answers = false // 恢复了一下，没来得及补传又断了
     wang.back()
     await run(100)
@@ -101,10 +105,36 @@ describe('直连投递', () => {
     wang.down()
     zhang.link.up = true
     await run(31_000)
-    const after = await wang.last(DIRECT)
-    expect(await zhang.last(DIRECT)).toMatchObject({ id: before.id, hlc: before.hlc, content: text('还没送到') })
-    expect(after.p2p?.refused).toBeUndefined()
-    expect(after.p2p?.raw).not.toBe(before.p2p?.raw)
+    expect(await zhang.last(DIRECT)).toMatchObject({ id: before[0]!.id, hlc: before[0]!.hlc, content: text('还没送到') })
+    expect(await zhang.texts(GROUP)).toEqual([])
+    const after = [await wang.last(DIRECT), await wang.last(GROUP)]
+    expect(after[0]!.p2p?.refused).toBeUndefined()
+    expect(after.map((m) => [m.p2p?.raw, m.p2p?.sig])).toEqual(before.map((m) => [m.p2p?.raw, m.p2p?.sig]))
+    server.answers = true
+    // 收到的人先补传，用的也是原来的签名
+    for (const t of [zhang, wang]) {
+      t.back()
+      await run(3_000)
+    }
+    expect([server.list(DIRECT).length, server.list(GROUP).length]).toEqual([1, 1])
+    for (const id of [DIRECT, GROUP]) expect((await wang.last(id)).p2p?.state).toBe('archived')
+  })
+
+  it('重新登录换过设备编号：以前签名的不再直连发，等补传', async () => {
+    const { server, all, wang, zhang } = await office()
+    zhang.link.up = false
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('换编号前的'))
+    await run(300)
+    server.answers = false
+    wang.back()
+    await run(100)
+    wang.direct.trust.cert = { ...wang.link.cert!, device_id: 'dv_9b' }
+    wang.down()
+    zhang.link.up = true
+    await run(31_000)
+    expect(await zhang.texts(DIRECT)).toEqual([])
+    expect((await wang.last(DIRECT)).p2p?.refused).toBeUndefined()
   })
 
   it('对方拒收了：不再算“等待对方上线”', async () => {
@@ -239,6 +269,27 @@ describe('发送队列和直连', () => {
     await run(300)
     expect(await zhang.last(DIRECT)).toMatchObject({ id, content: text('上次没发出去') })
     expect((await wang.last(DIRECT)).local).toBeUndefined()
+  })
+
+  it('“重发”的消息早于现在的证书：不走直连，留在发送队列，恢复后经服务器发出', async () => {
+    const { server, all, wang, zhang } = await office()
+    wang.set('reconnecting')
+    const id = await wang.sync.sendMessage(DIRECT, 'text', text('昨天没发出去'))
+    ;(wang.sync as unknown as { outbox: unknown[] }).outbox.length = 0
+    await wang.sync.patchMessage(DIRECT, id, (m) => ({ ...m, local: { status: 'failed' } }))
+    wang.set('online')
+    await run(86_400_000)
+    renewed(wang, 's2')
+    for (const t of all) t.down()
+    await run(100)
+    wang.sync.resend(DIRECT, id)
+    await run(300)
+    expect(await zhang.texts(DIRECT)).toEqual([])
+    expect((await wang.last(DIRECT)).local?.status).toBe('sending')
+    for (const t of all) t.back()
+    await run(3_000)
+    expect(server.list(DIRECT).map((m) => [m.id, m.origin])).toEqual([[id, 'online']])
+    expect(await zhang.texts(DIRECT)).toEqual(['昨天没发出去'])
   })
 
   it('时钟慢的电脑：降级时的回复排在在线时收到的问题后面', async () => {

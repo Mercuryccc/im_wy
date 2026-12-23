@@ -1,7 +1,7 @@
 /** 测试用的一套终端和服务端：FakeServer 按 docs/api 处理用到的几种请求，terminal() 组装出一台桌面端。 */
 import type { ConvMember, Frame, OfflineSyncItem, OfflineSyncResult } from '@im/protocol'
 import type { ImClient, ImState } from '../client'
-import { compareMessageOrder, HlcClock } from '../hlc'
+import { compareMessageOrder, HlcClock, parseHlc } from '../hlc'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage } from '../store-adapter'
 import { SyncEngine } from '../sync'
 import { DirectEngine } from './direct'
@@ -34,6 +34,8 @@ export class FakeServer {
   readonly batches: number[] = []
   /** 有没有回应；为 false 时请求一直挂着（断开时才失败）。 */
   answers = true
+  /** 续期签发的证书从什么时候起有效：序列号 → 毫秒；没有记的不查。 */
+  readonly validFrom = new Map<string, number>()
   /** 补传时对某条消息的特别处理。 */
   judge: ((item: OfflineSyncItem, id: string) => Partial<OfflineSyncResult> | undefined) | undefined
 
@@ -102,6 +104,8 @@ export class FakeServer {
         known.content = content
         return { id: m.id, result: 'exists', conv_id: m.conv_id, seq: known.seq, hlc: known.hlc, file_attached: true }
       }
+      // 同真实服务端：先去重，再查消息时间在不在证书有效期内
+      if (!known && parseHlc(m.hlc).millis < (this.validFrom.get(m.cert_serial) ?? 0)) return { id: m.id, result: 'rejected', conv_id: m.conv_id, reason: 'cert_expired' }
       const saved = known ?? this.add({ conv_id: m.conv_id, id: m.id, sender_kind: 'user', sender_id: m.sender_id, kind: m.kind, content, hlc: m.hlc, origin: 'p2p' })
       return { id: m.id, result: known ? 'exists' : 'created', conv_id: m.conv_id, seq: saved.seq, hlc: saved.hlc }
     })
