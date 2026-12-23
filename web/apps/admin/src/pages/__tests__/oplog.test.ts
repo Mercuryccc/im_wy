@@ -29,6 +29,7 @@ describe('操作日志', () => {
   beforeEach(() => {
     reset()
     on('GET /audit/logs', (q: AuditLogQuery) => (q.cursor ? { items: [log(1)] } : { items: LOGS, next_cursor: 'c2' }))
+    on('GET /audit/chain', () => ({ state: 'unknown', latest_id: 0, latest_hash: '', pruned_before_id: 0, latest_anchor: null, running: null, history: [] }))
     on('GET /audit/actions', () => ({ items: [
       { action: 'admin.device.kick', label: '强制下线', module: '管理后台' },
       { action: 'admin.user.disable', label: '禁用账号', module: '管理后台' },
