@@ -1,6 +1,7 @@
 package space
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -113,4 +114,79 @@ func TestShares(t *testing.T) {
 		t.Errorf("取消全部共享 = %v", got)
 	}
 	wantCode(t, e.call(t, wang, "GET", fmt.Sprintf("/%d/entries/%d", sp, entry), "", 404, nil), protocol.CodeNotFound)
+}
+
+func TestSharedWithMeAndRecent(t *testing.T) {
+	e := newEnv(t)
+	his, dept, mine := e.spaceID(t, li, personal), e.spaceID(t, li, dept3), e.spaceID(t, wang, personal)
+	a := e.mkdir(t, li, his, 0, "资料")
+	b := e.mkdir(t, li, his, a, "内层")
+	at := func(entry int64, min int) {
+		e.exec(t, "UPDATE space_entries SET updated_at = ? WHERE id = ?", t0.Add(time.Duration(min)*time.Minute), entry)
+	}
+	for i, f := range []struct {
+		space, parent int64
+		name          string
+	}{{his, b, "共享的.txt"}, {dept, 0, "部门的.txt"}, {mine, 0, "自己的.txt"}, {his, 0, "没共享的.txt"}, {his, a, "外层的.txt"}} {
+		id, _ := e.putFile(t, li, f.space, f.parent, f.name, "x")
+		at(id, i)
+	}
+	gone, _ := e.putFile(t, li, dept, 0, "删掉的.txt", "x")
+	at(gone, 9)
+	e.del(t, li, dept, gone)
+	e.setShares(t, li, his, a, 200, "9:view")
+	e.now = t0.Add(time.Hour)
+	e.setShares(t, li, his, b, 200, "9:edit")
+
+	shared := func(user int64) (out []string) {
+		t.Helper()
+		var resp protocol.SpaceSharedWithMeResponse
+		e.call(t, user, "GET", "/shared-with-me", "", 200, &resp)
+		for _, x := range resp.Items {
+			out = append(out, fmt.Sprint(x.Entry.Name, x.Perm, x.Owner.DisplayName, x.SharedAt.Hour(), x.Entry.DirCount, x.Entry.FileCount, x.Entry.ShareCount))
+		}
+		return out
+	}
+	recent := func(user int64, q string) (out []string) {
+		t.Helper()
+		var resp protocol.SpaceRecentResponse
+		e.call(t, user, "GET", "/recent"+q, "", 200, &resp)
+		for _, x := range resp.Items {
+			out = append(out, x.SpaceName+"/"+x.Entry.Name)
+		}
+		return out
+	}
+	if got, want := shared(wang), []string{"内层edit李娜2 0 1 0", "资料view李娜1 1 1 0"}; !slices.Equal(got, want) {
+		t.Errorf("共享给我 = %v，应为 %v", got, want)
+	}
+	all := []string{"李娜的个人空间/外层的.txt", "王强的个人空间/自己的.txt", "信息技术部空间/部门的.txt", "李娜的个人空间/共享的.txt"}
+	if got := recent(wang, ""); !slices.Equal(got, all) {
+		t.Errorf("最近修改 = %v", got)
+	}
+	if got := recent(wang, "?limit=2"); !slices.Equal(got, all[:2]) {
+		t.Errorf("limit=2 = %v", got)
+	}
+	if got := append(recent(qian, ""), shared(qian)...); len(got) != 0 {
+		t.Errorf("没有权限的人看到了 %v", got)
+	}
+	for _, q := range []string{"?limit=51", "?limit=-1", "?limit=x"} {
+		wantCode(t, e.call(t, wang, "GET", "/recent"+q, "", 400, nil), protocol.CodeInvalidRequest)
+	}
+
+	// 停用账号：期间看不到；共享双向删除，重新启用后不恢复
+	e.setShares(t, wang, mine, e.mkdir(t, wang, mine, 0, "王强共享的"), 200, "21:view")
+	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", li)
+	if got := recent(wang, ""); len(shared(wang)) != 0 || !slices.Equal(got, all[1:3]) {
+		t.Errorf("主人停用后 = %v %v", shared(wang), got)
+	}
+	if err := e.svc.UserDisabled(context.Background(), li); err != nil {
+		t.Fatal(err)
+	}
+	e.org(t, "UPDATE users SET status = 'active' WHERE id = ?", li)
+	if len(shared(wang)) != 0 || len(shared(li)) != 0 {
+		t.Errorf("重新启用后 = %v %v", shared(wang), shared(li))
+	}
+	if last := e.pushes[len(e.pushes)-1]; !slices.Equal(last.users, []int64{wang}) || last.d != (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: his}) {
+		t.Errorf("推送 = %+v", last)
+	}
 }

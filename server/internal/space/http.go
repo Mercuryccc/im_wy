@@ -37,6 +37,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/spaces", h.requireLogin)
 	g.GET("", h.do(h.list))
 	g.POST("", h.do(h.open))
+	g.GET("/recent", h.do(h.recent))
+	g.GET("/shared-with-me", h.do(h.sharedWithMe))
 	g.GET("/:space_id", h.do(h.get))
 	g.GET("/:space_id/entries/:entry_id/shares", h.do(h.shares))
 	g.PUT("/:space_id/entries/:entry_id/shares", h.do(h.setShares))
@@ -328,5 +330,23 @@ func (h *Handler) setShares(c *gin.Context, a Actor) (int, any, error) {
 		return 0, nil, err
 	}
 	resp, err := h.svc.SetShares(c.Request.Context(), a, spaceID, id, req.Items)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) sharedWithMe(c *gin.Context, a Actor) (int, any, error) {
+	resp, err := h.svc.SharedWithMe(c.Request.Context(), a.UserID)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) recent(c *gin.Context, a Actor) (int, any, error) {
+	var q protocol.SpaceRecentQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	limit, err := pageSize(q.Limit, recentDefault, recentMax)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Recent(c.Request.Context(), a.UserID, limit)
 	return http.StatusOK, resp, err
 }

@@ -2,6 +2,7 @@ package space
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"slices"
@@ -128,4 +129,78 @@ func (s *Service) SetShares(ctx context.Context, a Actor, spaceID, entryID int64
 		return err
 	})
 	return out, err
+}
+
+// SharedWithMe 是别人共享给我的文件夹（spaces.md「GET /api/v1/spaces/shared-with-me」），按共享时间倒序。
+func (s *Service) SharedWithMe(ctx context.Context, userID int64) (*protocol.SpaceSharedWithMeResponse, error) {
+	v, err := s.viewer(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.SharedWithMe(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.SpaceSharedWithMeResponse{Items: []protocol.SpaceSharedItem{}}
+	bySpace := map[int64][]int{} // 空间 → 它在 Items 里的位置
+	entries := map[int64][]db.SpaceEntry{}
+	spaces := map[int64]*space{}
+	for _, r := range rows {
+		sp := &space{Space: r.Space}
+		if sp.state(v.snap) != protocol.SpaceStateActive || !v.snap.Active(userID) {
+			continue
+		}
+		spaces[sp.ID] = sp
+		bySpace[sp.ID] = append(bySpace[sp.ID], len(resp.Items))
+		entries[sp.ID] = append(entries[sp.ID], r.SpaceEntry)
+		resp.Items = append(resp.Items, protocol.SpaceSharedItem{SpaceID: sp.ID, Owner: userRef(v.snap, sp.OwnerRef), Perm: r.Perm,
+			SharedAt: r.SharedAt.UTC()})
+	}
+	for id, at := range bySpace {
+		got, err := views(ctx, s.q, v.snap, spaces[id], userID, entries[id])
+		if err != nil {
+			return nil, err
+		}
+		for i, e := range got {
+			resp.Items[at[i]].Entry = e
+		}
+	}
+	return resp, nil
+}
+
+// UserDisabled 在账号停用后调用（「管理后台与审计 · 管理后台接口」的停用操作）：他发出的共享和别人共享给他的共享全部删除，
+// 重新启用后不恢复。停用期间不调用它也不会多给权限（权限按账号状态实时判断），只是重新启用后共享会还在。
+func (s *Service) UserDisabled(ctx context.Context, userID int64) error {
+	own, err := s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: protocol.SpaceKindPersonal, Refs: []int64{userID}})
+	if err != nil {
+		return err
+	}
+	lost := map[int64][]int64{}
+	err = s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
+		for _, sp := range own {
+			if _, err := q.LockSpace(ctx, sp.ID); err != nil {
+				return err
+			}
+			rows, err := q.SharesInSpace(ctx, sp.ID)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if !slices.Contains(lost[sp.ID], r.UserID) {
+					lost[sp.ID] = append(lost[sp.ID], r.UserID)
+				}
+			}
+			if err := q.DeleteSharesInSpace(ctx, sp.ID); err != nil {
+				return err
+			}
+		}
+		return q.DeleteSharesToUser(ctx, userID)
+	})
+	if err != nil {
+		return err
+	}
+	for id, users := range lost {
+		s.pushUpdated(id, users)
+	}
+	return nil
 }

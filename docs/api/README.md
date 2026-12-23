@@ -244,3 +244,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（回收站列表与恢复） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/trash` 和 `POST .../trash/{entry_id}/restore` 有了真实实现，新增迁移 000032（回收站列表的索引）。spaces.md 写明放回原目录会超过 20 级时恢复到根目录。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（彻底删除与到期清理） | http/spaces.md、README.md | `DELETE /api/v1/spaces/{space_id}/trash` 和 `DELETE .../trash/{entry_id}` 有了真实实现；新增定时任务 `space_trash_purge`，每天 03:00 彻底删除进回收站满 30 天的项。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（共享文件夹） | http/spaces.md、README.md | `GET`、`PUT /api/v1/spaces/{space_id}/entries/{entry_id}/shares` 有了真实实现，共享的人按通讯录可见性规则检查。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（共享给我与最近修改） | http/spaces.md、README.md | `GET /api/v1/spaces/recent` 和 `GET /api/v1/spaces/shared-with-me` 有了真实实现；停用账号时删除共享的服务已备好，等后台的停用操作调用。接口、字段和协议结构都没有改 |

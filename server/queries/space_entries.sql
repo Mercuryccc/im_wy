@@ -80,3 +80,17 @@ WHERE s.space_id = ? AND (s.entry_id = ? OR e.path LIKE sqlc.arg(under));
 
 -- name: DeleteSharesOf :exec
 DELETE FROM space_shares WHERE entry_id IN (sqlc.slice(entry_ids));
+
+-- name: RecentInSpace :many
+-- 空间里最近修改的 n 个文件，不含回收站里的。
+SELECT * FROM space_entries
+WHERE space_id = ? AND is_dir = FALSE AND trash_id IS NULL
+ORDER BY updated_at DESC, id DESC
+LIMIT ?;
+
+-- name: RecentUnder :many
+-- 目录（路径以 under 开头）里最近修改的 n 个文件。
+SELECT * FROM space_entries
+WHERE space_id = ? AND path LIKE sqlc.arg(under) AND is_dir = FALSE AND trash_id IS NULL
+ORDER BY updated_at DESC, id DESC
+LIMIT ?;

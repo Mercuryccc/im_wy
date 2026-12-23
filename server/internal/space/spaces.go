@@ -18,9 +18,23 @@ import (
 
 var kindRank = map[string]int{protocol.SpaceKindPersonal: 1, protocol.SpaceKindDept: 2, protocol.SpaceKindGroup: 3}
 
+// name 是空间名称，随部门名、群名、姓名变化。
+func (sp *space) name(snap *org.Snapshot) string {
+	switch sp.Kind {
+	case protocol.SpaceKindDept:
+		if d, ok := snap.Dept(sp.OwnerRef); ok {
+			return d.Name + "空间"
+		}
+		return "空间"
+	case protocol.SpaceKindGroup:
+		return sp.group.Name + "群空间"
+	}
+	return userRef(snap, sp.OwnerRef).DisplayName + "的个人空间"
+}
+
 // view 是空间对象（spaces.md「空间对象」）；perm 为空时不带 my_perm（系统管理员的容量列表）。
 func (sp *space) view(snap *org.Snapshot, perm string) protocol.Space {
-	out := protocol.Space{ID: sp.ID, Kind: sp.Kind, State: sp.state(snap), MyPerm: perm, QuotaBytes: sp.QuotaBytes,
+	out := protocol.Space{ID: sp.ID, Kind: sp.Kind, Name: sp.name(snap), State: sp.state(snap), MyPerm: perm, QuotaBytes: sp.QuotaBytes,
 		UsedBytes: sp.UsedBytes, CreatedAt: sp.CreatedAt.UTC()}
 	switch sp.Kind {
 	case protocol.SpaceKindDept:
@@ -28,12 +42,12 @@ func (sp *space) view(snap *org.Snapshot, perm string) protocol.Space {
 		if d, ok := snap.Dept(sp.OwnerRef); ok {
 			ref.Name = d.Name
 		}
-		out.Name, out.Dept, out.MemberCount = ref.Name+"空间", &ref, len(snap.ActiveIn(sp.OwnerRef))
+		out.Dept, out.MemberCount = &ref, len(snap.ActiveIn(sp.OwnerRef))
 	case protocol.SpaceKindGroup:
-		out.Name, out.ConvID, out.MemberCount = sp.group.Name+"群空间", sp.OwnerRef, int(sp.group.Members)
+		out.ConvID, out.MemberCount = sp.OwnerRef, int(sp.group.Members)
 	case protocol.SpaceKindPersonal:
 		ref := userRef(snap, sp.OwnerRef)
-		out.Name, out.Owner, out.MemberCount = ref.DisplayName+"的个人空间", &ref, 1
+		out.Owner, out.MemberCount = &ref, 1
 	}
 	return out
 }
