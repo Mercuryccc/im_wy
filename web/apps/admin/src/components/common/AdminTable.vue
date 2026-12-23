@@ -58,7 +58,9 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
           v-if="col.slot"
           #default="scope"
         >
+          <!-- el-table 建列时会用空行（$index 为 -1）先渲染一次，那次不能进页面的插槽 -->
           <slot
+            v-if="scope.$index >= 0"
             :name="`cell-${col.prop}`"
             :row="scope.row"
           />

@@ -15,8 +15,8 @@ export interface AdminIdentity {
   username: string
   display_name: string
   roles: AdminRole[]
-  /** 部门管理员所管的部门（me 返回时才有）。 */
-  deptId?: number
+  /** 部门管理员所管的部门；一人可以管多个，管理范围还含它们的下级部门。 */
+  deptIds: number[]
 }
 
 interface AuthMeRole {
@@ -55,7 +55,7 @@ export const useAuthStore = defineStore('auth', {
         username: me.username,
         display_name: me.display_name,
         roles: norm.map((r) => r.role).filter((r): r is AdminRole => r === 'sysadmin' || r === 'dept_admin'),
-        deptId: norm.find((r) => r.role === 'dept_admin')?.dept_id,
+        deptIds: norm.flatMap((r) => (r.role === 'dept_admin' && r.dept_id ? [r.dept_id] : [])),
       }
     },
     async login(username: string, password: string): Promise<'ok' | 'must-change-password'> {
