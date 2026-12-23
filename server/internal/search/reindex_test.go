@@ -107,8 +107,8 @@ func TestReindexHelpers(t *testing.T) {
 		failed, total int64
 		want          bool
 	}{{0, 0, false}, {1, 100, false}, {2, 100, true}, {1, 1, true}} {
-		if got := maxFailed(c.failed, c.total); got != c.want {
-			t.Errorf("maxFailed(%d, %d) = %v", c.failed, c.total, got)
+		if got := tooMany(c.failed, c.total); got != c.want {
+			t.Errorf("tooMany(%d, %d) = %v", c.failed, c.total, got)
 		}
 	}
 	var pcts []int

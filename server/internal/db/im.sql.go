@@ -836,6 +836,89 @@ func (q *Queries) MemberReads(ctx context.Context, convID int64) ([]MemberReadsR
 	return items, nil
 }
 
+const messageDays = `-- name: MessageDays :many
+SELECT DATE(created_at) AS day, COUNT(*) AS total, COUNT(recalled_at) AS recalled
+FROM messages
+WHERE created_at >= ? AND created_at < ? AND kind <> 'system' AND content_text <> ''
+GROUP BY day
+`
+
+type MessageDaysParams struct {
+	FromTime time.Time
+	ToTime   time.Time
+}
+
+type MessageDaysRow struct {
+	Day      time.Time
+	Total    int64
+	Recalled int64
+}
+
+// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
+func (q *Queries) MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error) {
+	rows, err := q.db.QueryContext(ctx, messageDays, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessageDaysRow
+	for rows.Next() {
+		var i MessageDaysRow
+		if err := rows.Scan(&i.Day, &i.Total, &i.Recalled); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messageStates = `-- name: MessageStates :many
+SELECT id, created_at, recalled_at
+FROM messages
+WHERE created_at >= ? AND created_at < ? AND kind <> 'system' AND content_text <> ''
+`
+
+type MessageStatesParams struct {
+	FromTime time.Time
+	ToTime   time.Time
+}
+
+type MessageStatesRow struct {
+	ID         []byte
+	CreatedAt  time.Time
+	RecalledAt sql.NullTime
+}
+
+// 对账：这段时间里应当进搜索索引的消息和有没有撤回。
+func (q *Queries) MessageStates(ctx context.Context, arg MessageStatesParams) ([]MessageStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, messageStates, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessageStatesRow
+	for rows.Next() {
+		var i MessageStatesRow
+		if err := rows.Scan(&i.ID, &i.CreatedAt, &i.RecalledAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const messagesAfter = `-- name: MessagesAfter :many
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
        recalled_at, recalled_by, recalled_by_kind
@@ -1162,6 +1245,17 @@ type NextSeqParams struct {
 // 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 func (q *Queries) NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, nextSeq, arg.UpdatedAt, arg.ID)
+}
+
+const oldestMessageTime = `-- name: OldestMessageTime :one
+SELECT created_at FROM messages ORDER BY created_at LIMIT 1
+`
+
+func (q *Queries) OldestMessageTime(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, oldestMessageTime)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
 }
 
 const ownedGroups = `-- name: OwnedGroups :many

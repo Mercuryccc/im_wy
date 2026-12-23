@@ -164,3 +164,21 @@ LEFT JOIN blobs t ON t.id = b.text_blob_id
 WHERE f.id > sqlc.arg(after_id) AND f.purpose = 'chat'
 ORDER BY f.id
 LIMIT ?;
+
+-- name: FileDays :many
+-- 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
+SELECT DATE(m.created_at) AS day, COUNT(*) AS total, COUNT(m.recalled_at) AS recalled,
+       COUNT(b.text_blob_id) AS with_text
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.purpose = 'chat' AND m.created_at < sqlc.arg(to_time)
+GROUP BY day;
+
+-- name: FileStates :many
+-- 对账：这段时间里应当进搜索索引的聊天文件、所在消息，以及有没有撤回、有没有正文。
+SELECT f.id, f.msg_id, m.created_at, m.recalled_at, b.text_blob_id
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.purpose = 'chat' AND m.created_at >= sqlc.arg(from_time) AND m.created_at < sqlc.arg(to_time);

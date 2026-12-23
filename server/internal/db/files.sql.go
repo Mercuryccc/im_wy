@@ -97,6 +97,103 @@ func (q *Queries) DeleteUpload(ctx context.Context, id []byte) error {
 	return err
 }
 
+const fileDays = `-- name: FileDays :many
+SELECT DATE(m.created_at) AS day, COUNT(*) AS total, COUNT(m.recalled_at) AS recalled,
+       COUNT(b.text_blob_id) AS with_text
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.purpose = 'chat' AND m.created_at < ?
+GROUP BY day
+`
+
+type FileDaysRow struct {
+	Day      time.Time
+	Total    int64
+	Recalled int64
+	WithText int64
+}
+
+// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
+func (q *Queries) FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error) {
+	rows, err := q.db.QueryContext(ctx, fileDays, toTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FileDaysRow
+	for rows.Next() {
+		var i FileDaysRow
+		if err := rows.Scan(
+			&i.Day,
+			&i.Total,
+			&i.Recalled,
+			&i.WithText,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const fileStates = `-- name: FileStates :many
+SELECT f.id, f.msg_id, m.created_at, m.recalled_at, b.text_blob_id
+FROM files f
+JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id AND m.kind IN ('image', 'file')
+JOIN blobs b ON b.id = f.blob_id
+WHERE f.purpose = 'chat' AND m.created_at >= ? AND m.created_at < ?
+`
+
+type FileStatesParams struct {
+	FromTime time.Time
+	ToTime   time.Time
+}
+
+type FileStatesRow struct {
+	ID         int64
+	MsgID      sql.NullString
+	CreatedAt  time.Time
+	RecalledAt sql.NullTime
+	TextBlobID sql.NullString
+}
+
+// 对账：这段时间里应当进搜索索引的聊天文件、所在消息，以及有没有撤回、有没有正文。
+func (q *Queries) FileStates(ctx context.Context, arg FileStatesParams) ([]FileStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, fileStates, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FileStatesRow
+	for rows.Next() {
+		var i FileStatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MsgID,
+			&i.CreatedAt,
+			&i.RecalledAt,
+			&i.TextBlobID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const filesToIndexByBlob = `-- name: FilesToIndexByBlob :many
 SELECT f.id, f.name, f.conv_id, m.id AS msg_id, m.seq, m.sender_kind, m.sender_id, m.created_at, m.recalled_at,
        t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
