@@ -904,7 +904,7 @@ func (q *Queries) RenameUpload(ctx context.Context, arg RenameUploadParams) erro
 }
 
 const searchableFiles = `-- name: SearchableFiles :many
-SELECT f.id, f.name, f.mime, b.size, m.id AS msg_id, m.conv_id, m.seq, m.sender_kind, m.sender_id, m.created_at
+SELECT STRAIGHT_JOIN f.id, f.name, f.mime, b.size, m.id AS msg_id, m.conv_id, m.seq, m.sender_kind, m.sender_id, m.created_at
 FROM files f
 JOIN blobs b ON b.id = f.blob_id
 JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
@@ -932,6 +932,7 @@ type SearchableFilesRow struct {
 }
 
 // 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。
+// STRAIGHT_JOIN 固定先按 ID 取文件，原因同 SearchableMessages。
 func (q *Queries) SearchableFiles(ctx context.Context, arg SearchableFilesParams) ([]SearchableFilesRow, error) {
 	query := searchableFiles
 	var queryParams []interface{}
