@@ -45,7 +45,7 @@ pub struct LocalStore {
 // ---------- 密钥文件（DPAPI） ----------
 
 #[cfg(windows)]
-fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{
@@ -74,7 +74,7 @@ fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(windows)]
-fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{
         CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -102,23 +102,23 @@ fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(windows))]
-fn dpapi_protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
     Err("DPAPI 只在 Windows 上实现".into())
 }
 
 #[cfg(not(windows))]
-fn dpapi_unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
     Err("DPAPI 只在 Windows 上实现".into())
 }
 
 /// 先写临时文件再改名，断电不留半个文件。
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes).map_err(|e| format!("写文件失败：{e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("写文件失败：{e}"))
 }
 
-fn remove_file(path: &Path) -> Result<(), String> {
+pub(crate) fn remove_file(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除 {} 失败：{e}", path.display())),
         _ => Ok(()),
