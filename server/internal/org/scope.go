@@ -31,6 +31,9 @@ func (s *Snapshot) Subtree(id int64) []int64 {
 	return s.subtree(id)
 }
 
+// Rules 返回全部可见性规则，含没有启用的，按 ID。
+func (s *Snapshot) Rules() []Rule { return s.allRules }
+
 // DeptsOf 返回这个人所在的部门和它们的各级上级，不重复；人不存在时为空。
 func (s *Snapshot) DeptsOf(userID int64) []int64 {
 	u, ok := s.users[userID]
@@ -53,6 +56,19 @@ func (s *Snapshot) Sees(viewerID, targetID int64) bool {
 	v, ok := s.users[viewerID]
 	t, ok2 := s.users[targetID]
 	return ok && ok2 && s.canSee(v, t)
+}
+
+// HiddenBy 返回让 viewer 看不到 target 的启用中的规则。
+func (s *Snapshot) HiddenBy(viewerID, targetID int64) []int64 {
+	v, ok := s.users[viewerID]
+	t, ok2 := s.users[targetID]
+	var out []int64
+	for i := range s.rules {
+		if ok && ok2 && v != t && s.hides(&s.rules[i], v, t) {
+			out = append(out, s.rules[i].ID)
+		}
+	}
+	return out
 }
 
 // Active 报告这个人存在、账号没有停用。

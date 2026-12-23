@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"time"
 
 	drv "github.com/go-sql-driver/mysql"
@@ -146,4 +147,14 @@ func newMigrate(ctx context.Context, db *sql.DB) (*migrate.Migrate, func(), erro
 func IsDuplicateKey(err error) bool {
 	var me *drv.MySQLError
 	return errors.As(err, &me) && me.Number == 1062
+}
+
+// DuplicateKey 返回冲突的唯一键名，不是唯一键冲突时为空。错误信息的末尾是 for key '表名.键名'。
+func DuplicateKey(err error) string {
+	var me *drv.MySQLError
+	if !errors.As(err, &me) || me.Number != 1062 {
+		return ""
+	}
+	msg := strings.TrimSuffix(me.Message, "'")
+	return msg[strings.LastIndexAny(msg, "'.")+1:]
 }

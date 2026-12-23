@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 )
@@ -150,8 +151,8 @@ func (s *Server) handlePasswordPolicy(c *gin.Context) {
 
 func (s *Server) login(req protocol.AuthLoginRequest, ip string) (*protocol.AuthLoginResponse, *apiError) {
 	fields := map[string]any{}
-	if req.Username == "" {
-		fields["username"] = "required"
+	if reason := auth.CheckGivenUsername(req.Username); reason != "" {
+		fields["username"] = reason
 	}
 	if req.Password == "" {
 		fields["password"] = "required"

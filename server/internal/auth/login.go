@@ -28,8 +28,8 @@ type LoginResult struct {
 // 先校验密码再提示停用、终端擦除和上限，不向不知道密码的人透露账号状态。
 func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip string) (*LoginResult, error) {
 	fields := map[string]string{}
-	if req.Username == "" {
-		fields["username"] = "required"
+	if reason := CheckGivenUsername(req.Username); reason != "" {
+		fields["username"] = reason
 	}
 	if req.Password == "" {
 		fields["password"] = "required"
@@ -48,10 +48,10 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 	if err != nil {
 		return nil, err
 	}
-	if !ipAllowed(st.IPAllowlist, ip) {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", Target: req.Username, IP: ip,
-			Detail: map[string]any{"code": protocol.CodeIPNotAllowed}})
-		return nil, newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil)
+	if !IPAllowed(st.IPAllowlist, ip) {
+		e := newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil)
+		s.recordFailed(ctx, req.Username, User{}, e, ip)
+		return nil, e
 	}
 
 	u, err := s.store.UserByUsername(ctx, req.Username)
@@ -62,8 +62,7 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 		if err != nil {
 			return nil, err
 		}
-		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", Target: req.Username, IP: ip,
-			Detail: map[string]any{"code": e.Body.Code}})
+		s.recordFailed(ctx, req.Username, User{}, e, ip)
 		return nil, e
 	case err != nil:
 		return nil, err
@@ -91,13 +90,12 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 		return nil, err
 	}
 	if fail != nil {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", ActorID: u.ID, Target: req.Username, IP: ip,
-			Detail: map[string]any{"code": fail.Body.Code}})
+		s.recordFailed(ctx, req.Username, u, fail, ip)
+		s.recordLocked(ctx, u, fail, ip)
 		return nil, fail
 	}
 	s.notifyKicked(ctx, kicks, ip)
-	s.audit.Record(ctx, AuditEntry{Action: "auth.login", ActorID: u.ID, Target: res.DeviceID, IP: ip,
-		Detail: map[string]any{"platform": req.Device.Platform}})
+	s.record(ctx, "auth.login", u, ip, "在"+PlatformLabels[req.Device.Platform]+"终端登录", map[string]any{"platform": req.Device.Platform, "device_id": res.DeviceID})
 	return res, nil
 }
 
@@ -137,7 +135,8 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 		case err != nil:
 			return nil, nil, nil, err
 		case d.WipePending:
-			return nil, nil, errDeviceWiped(d.ID), nil
+			fail, err := s.wipedDevice(ctx, tx, d.ID)
+			return nil, nil, fail, err
 		case d.UserID == u.ID && d.Platform == dev.Platform:
 			deviceID = d.ID
 		}
@@ -237,8 +236,8 @@ func deviceLimit(limits []protocol.AuthDeviceLimit, class string) int {
 	return 1
 }
 
-// ipAllowed 判断来源 IP 是否在允许登录的网段里；名单为空表示不限制。名单里写错的条目不匹配任何地址。
-func ipAllowed(allowlist []string, ip string) bool {
+// IPAllowed 判断来源 IP 是否在允许登录的网段里；名单为空表示不限制。名单里写错的条目不匹配任何地址。
+func IPAllowed(allowlist []string, ip string) bool {
 	if len(allowlist) == 0 {
 		return true
 	}
@@ -279,7 +278,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 			return nil, err
 		}
 		if err == nil && d.WipePending {
-			return nil, errDeviceWiped(d.ID)
+			return nil, errOr(s.wipedDevice(ctx, s.store, d.ID))
 		}
 	}
 	sid, hash, ok := parseRefreshToken(req.Token)
@@ -332,7 +331,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	}
 	if reused != nil {
 		s.notifier.Close(reused.DeviceID, protocol.WSCloseUnauthenticated, "refresh token reused")
-		s.audit.Record(ctx, AuditEntry{Action: "auth.refresh_reused", ActorID: reused.UserID, Target: reused.DeviceID, IP: ip})
+		s.record(ctx, "auth.refresh_reused", s.person(ctx, reused.UserID), ip, "的刷新令牌被重复使用，已让该终端下线", map[string]any{"device_id": reused.DeviceID})
 	}
 	if fail != nil {
 		return nil, fail
@@ -361,6 +360,6 @@ func (s *Service) Logout(ctx context.Context, token, ip string) error {
 		return err
 	}
 	s.notifier.Close(as.DeviceID, wsCloseNormal, "logout")
-	s.audit.Record(ctx, AuditEntry{Action: "auth.logout", ActorID: as.UserID, Target: as.DeviceID, IP: ip})
+	s.record(ctx, "auth.logout", s.person(ctx, as.UserID), ip, "退出"+PlatformLabels[as.Platform]+"终端的登录", map[string]any{"platform": as.Platform, "device_id": as.DeviceID})
 	return nil
 }

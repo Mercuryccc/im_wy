@@ -157,7 +157,7 @@ func (s *Service) published(ctx context.Context, a Actor, p *publisher, n db.Ann
 	if draftID != 0 {
 		detail["draft_id"] = draftID
 	}
-	s.record(ctx, a, "notice.publish", n.ID, detail)
+	s.record(ctx, a, "notice.publish", "notice", n.ID, n.Title, "发布公告", detail)
 	files, err := fileIDs(n.Attachments)
 	if err != nil {
 		s.log.WarnContext(ctx, "公告的附件列表不对", "notice_id", n.ID, "err", err)

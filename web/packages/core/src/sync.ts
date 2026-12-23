@@ -355,8 +355,10 @@ export class SyncEngine {
         const res = (await this.client.wsRequest('sync.convs', {})) as { items: StoredConversation[] }
         if (gen !== this.gen) return
         const remote = new Set<number>()
+        const late: number[] = []
         for (const conv of res.items) {
           remote.add(conv.id)
+          if ((conv.last_msg as StoredMessage | undefined)?.origin === 'p2p') late.push(conv.id)
           await this.putSnapshot(conv)
         }
         // 本地有、响应里没有的会话从列表移除（桌面端本地消息保留）
@@ -368,6 +370,7 @@ export class SyncEngine {
         this.refetchSoon()
         // 补拉中又断线：重连后再对账、再补
         if (this.openedConvId) this.ensureFilled(this.openedConvId).catch(() => {})
+        void this.fillLate(late, gen)
       } catch {
         // 对账失败：连接状态变化后会再触发
       } finally {
@@ -375,6 +378,15 @@ export class SyncEngine {
       }
     })()
     return this.reconciling
+  }
+
+  /** 服务端给的最后一条是补传的：它的时间可能比前面的都早，拉齐以后才知道哪条最晚。 */
+  private async fillLate(convIds: number[], gen: number): Promise<void> {
+    try {
+      for (const id of convIds) if (gen === this.gen) await this.ensureFilled(id)
+    } catch {
+      // 又断线了：重连后再对账、再补
+    }
   }
 
   // ---- 打开会话与消息补齐 ----
@@ -458,7 +470,33 @@ export class SyncEngine {
       }
       if (!res.has_more) break
     }
+    await this.exclusive(async () => {
+      const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
+      // 会话上现在是补传的：它可能比前面的都早
+      if (last?.origin === 'p2p') await this.pickLast(convId)
+    })
     this.events.emit('messages', convId)
+  }
+
+  /** 会话的最后一条按本机消息的 (hlc, id) 重取；在 exclusive 里调用。 */
+  private async pickLast(convId: number): Promise<void> {
+    const last = (await this.store.listMessages(convId)).at(-1)
+    // 会话上不重复存原文
+    await this.store.putConversation({ id: convId, last_msg: last?.p2p ? { ...last, p2p: { state: last.p2p.state } } : last })
+    this.events.emit('conversations', undefined)
+  }
+
+  /** 原消息换成撤回提示；它正好是会话的最后一条时一起换，列表和本地库里都不留原文。在 exclusive 里调用。 */
+  private async markRecalled(convId: number, msgId: string, recalled: StoredMessage['recalled']): Promise<StoredMessage | undefined> {
+    const orig = await this.store.getMessage(convId, msgId)
+    if (orig) await this.store.putMessage({ ...orig, content: undefined, recalled })
+    const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
+    if (last?.id === msgId) {
+      await this.store.putConversation({ id: convId, last_msg: { ...last, content: undefined, recalled } })
+      this.events.emit('conversations', undefined)
+    }
+    if (orig) this.events.emit('messages', convId)
+    return orig
   }
 
   /** 重新开始数：过一小会取一次，还没有就越隔越久。 */
@@ -598,12 +636,12 @@ export class SyncEngine {
         next.last_msg = local.last_msg
         if ((local.mention_seq ?? 0) > conv.max_seq) next.mention_seq = local.mention_seq
       }
-      // 最后一条按时间算，两种情况仍用本机的：没补传的直连消息服务端不知道；
-      // 晚补传的消息序号最大、时间却早，服务端给的是它（撤回会产生新的 system 消息，不会误留已撤回的）
+      // 最后一条按时间算，两种情况仍用本机的：没补传的直连消息服务端不知道；晚补传的消息序号最大、时间却早，
+      // 服务端给的是它。后一种要本机已经拉齐：没拉齐的可能中间有更晚的，也可能本机这条已经被撤回
       const last = local && lastMessageOf(local)
       if (last) {
         const [mine, theirs] = [local.last_msg as StoredMessage, next.last_msg as StoredMessage | undefined]
-        const late = theirs?.origin === 'p2p' && mine.seq !== undefined && mine.seq <= next.max_seq
+        const late = theirs?.origin === 'p2p' && mine.seq !== undefined && ((await this.store.getLocalMaxSeq(conv.id)) ?? 0) >= next.max_seq
         const remote = lastMessageOf(next)
         if ((mine.p2p?.state === 'pending' || late) && (!remote || compareMessageOrder(remote, last) < 0)) next.last_msg = mine
       }
@@ -642,16 +680,8 @@ export class SyncEngine {
     if (msg.kind === 'system') {
       const content = msg.content as SystemContent | undefined
       if (content?.event === 'recall' && content.msg_id) {
-        const orig = await this.store.getMessage(msg.conv_id, content.msg_id)
-        if (orig) {
-          await this.store.putMessage({
-            ...orig,
-            content: undefined,
-            recalled: { by_kind: content.actor_kind, by: content.actor_id ?? 0, at: msg.created_at ?? '' },
-          })
-          this.countedHere.set(msg.conv_id, (this.countedHere.get(msg.conv_id) ?? []).filter((n) => n !== orig.seq))
-          this.events.emit('messages', msg.conv_id)
-        }
+        const orig = await this.markRecalled(msg.conv_id, content.msg_id, { by_kind: content.actor_kind, by: content.actor_id ?? 0, at: msg.created_at ?? '' })
+        if (orig) this.countedHere.set(msg.conv_id, (this.countedHere.get(msg.conv_id) ?? []).filter((n) => n !== orig.seq))
       }
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
@@ -882,10 +912,7 @@ export class SyncEngine {
       if ((await this.store.getMessage(convId, msgId))?.p2p?.unread) await this.takeLocalUnread(convId, 1)
       await this.store.removeMessage(convId, msgId)
       const conv = await this.store.getConversation(convId)
-      if (conv && lastMessageOf(conv)?.id === msgId) {
-        await this.store.putConversation({ id: convId, last_msg: (await this.store.listMessages(convId)).at(-1) })
-        this.events.emit('conversations', undefined)
-      }
+      if (conv && lastMessageOf(conv)?.id === msgId) await this.pickLast(convId)
       this.events.emit('messages', convId)
     })
   }
@@ -1090,11 +1117,7 @@ export class SyncEngine {
     const res = (await this.client.wsRequest('msg.recall', { conv_id: convId, msg_id: msgId })) as {
       recalled: { by_kind?: string; by: number; at: string }
     }
-    const orig = await this.store.getMessage(convId, msgId)
-    if (orig) {
-      await this.store.putMessage({ ...orig, content: undefined, recalled: res.recalled })
-      this.events.emit('messages', convId)
-    }
+    await this.exclusive(async () => void (await this.markRecalled(convId, msgId, res.recalled)))
   }
 
   // ---- 卡片更新（open.md「event.push · card_updated」）----

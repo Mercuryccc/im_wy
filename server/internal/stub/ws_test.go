@@ -28,6 +28,8 @@ type client struct {
 	t    *testing.T
 	ws   *websocket.Conn
 	next int64
+	// skipP2P 为 true 时读帧跳过降级模式的推送（每个 Windows 终端连上后都会收到），只有降级模式的测试才看它们。
+	skipP2P bool
 }
 
 func dial(t *testing.T, srv *httptest.Server) *client {
@@ -50,6 +52,7 @@ func dial(t *testing.T, srv *httptest.Server) *client {
 func authed(t *testing.T, srv *httptest.Server, l protocol.AuthLoginResponse) *client {
 	t.Helper()
 	c := dial(t, srv)
+	c.skipP2P = true
 	a := ok[protocol.WSAuthResponse](t, c.request(protocol.FrameAuth,
 		protocol.WSAuthRequest{Token: l.AccessToken, DeviceID: l.DeviceID, ClientVersion: "1.0.0"}))
 	if a.UserID != l.User.ID || a.PingInterval != 25 || a.IdleTimeout <= 0 || a.ServerTime.IsZero() {
@@ -80,7 +83,11 @@ func (c *client) read() frame {
 	if err != nil {
 		c.t.Fatalf("read: %v", err)
 	}
-	return decode[frame](c.t, data)
+	f := decode[frame](c.t, data)
+	if c.skipP2P && (f.T == protocol.FrameP2PPeers || f.T == protocol.FrameEventPush && strings.Contains(string(f.D), `"kind":"`+protocol.EventCACRL+`"`)) {
+		return c.read()
+	}
+	return f
 }
 
 // request 发一个请求帧，并要求下一帧就是它的响应。

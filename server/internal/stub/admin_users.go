@@ -28,7 +28,7 @@ const (
 var (
 	adminEmployeeNoRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 	adminPhoneRe      = regexp.MustCompile(`^[0-9]{11}$`)
-	adminEmailRe      = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
+	adminEmailRe      = regexp.MustCompile(`^[!-?A-~]+@[!-?A-~]+\.[!-?A-~]+$`)
 )
 
 // ---- 字段校验 ----
@@ -469,13 +469,12 @@ func (s *Server) adminDisable(r *adminReq, u *user, reason string) (*protocol.Ad
 	if reason != "" {
 		summary += "，原因：" + reason
 	}
-	if len(transferred) > 0 {
-		summary += fmt.Sprintf("，转让群主 %d 个群", len(transferred))
+	target := fmt.Sprintf("user:%d", u.id)
+	s.adminLog(r, "admin.user.disable", target, adminUserLabel(u), summary, map[string]any{"reason": reason, "revoked_devices": devices, "revoked_roles": revoked})
+	if len(transferred)+len(untransferred) > 0 {
+		s.adminLog(r, "admin.user.disable_cleanup", target, adminUserLabel(u), fmt.Sprintf("禁用账号 %s 后转让群主 %d 个群，删除文件夹共享 0 个", adminUserLabel(u), len(transferred)),
+			map[string]any{"transferred": transferred, "untransferred": untransferred, "removed_shares": 0}) // 接口桩不删共享
 	}
-	s.adminLog(r, "admin.user.disable", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), summary, map[string]any{
-		"reason": reason, "revoked_devices": devices, "transferred": transferred, "untransferred": untransferred,
-		"revoked_roles": revoked,
-	})
 	return &protocol.AdminUserDisableResponse{User: s.adminUserView(u), TransferredGroups: len(transferred),
 		UntransferredGroups: len(untransferred)}, nil
 }
@@ -522,6 +521,9 @@ func (s *Server) adminEnableUser(r *adminReq) (int, any, *apiError) {
 func (s *Server) adminResetPw(r *adminReq, u *user) (*protocol.AdminPasswordResetResponse, *apiError) {
 	if e := adminWriteCheck(r, u, "不能重置系统管理员或主部门不在你管理范围内的人员的密码"); e != nil {
 		return nil, e
+	}
+	if !r.sys && slices.ContainsFunc(u.roles, func(g protocol.AuthRole) bool { return g.Dept != nil && !r.inScope(g.Dept.ID) }) {
+		return nil, forbidden("此人还管理你管理范围外的部门，请联系系统管理员重置密码")
 	}
 	switch {
 	case s.adminMeta(u).builtin:

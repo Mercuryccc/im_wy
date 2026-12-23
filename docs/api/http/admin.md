@@ -1,9 +1,9 @@
 # 管理后台接口（/api/v1/admin）
 
-**状态**：接口桩；全部 44 个接口和 `device_wipe` 推送都有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 管理后台接口」，使用方 A 的「管理后台与审计 · 组织管理页面」、C 的「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）。
+**状态**：已实现（`server/internal/admin`），几处要等其他交付项接上，见「实现说明」。全部 44 个接口和 `device_wipe` 推送都有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 管理后台接口」，使用方 A 的「管理后台与审计 · 组织管理页面」、C 的「管理后台与审计 · 后台框架与公共组件」（后台登录与角色）。
 
 - 依据：技术设计「安全设计 · 权限」「数据模型」（users、departments、user\_departments、user\_roles、visibility\_rules、devices、settings）「服务端模块」（admin、org、auth）「消息同步 · 保留期清理」「回收与容量」，需求「账号来源」「组织架构」「通讯录可见性规则」「角色与权限」「管理后台规则」「数据保留」，原型 AdminUsers、AdminVisibility、AdminDevices、AdminSystem、Register。
-- Go 协议结构见 `server/internal/protocol/admin.go`；「管理后台与审计 · 管理后台接口」开工时按本文做接口桩，再把状态改为「接口桩」。
+- Go 协议结构见 `server/internal/protocol/admin.go`。
 - 本文的规则已经确认；可调的默认值见文末。
 - 相关接口：
   - 后台登录和当前用户的管理角色用 `GET /api/v1/auth/me`（[auth.md](auth.md#get-apiv1authme)），本文不另设；
@@ -17,15 +17,15 @@
 
 | 方法与路径 | 用途 | 谁能调 | 操作日志 |
 | --- | --- | --- | --- |
-| `GET /api/v1/admin/users` | 人员列表（筛选、分页） | 系统管理员；部门管理员（管理范围内） | 写（第一页），`admin.user.query` |
+| `GET /api/v1/admin/users` | 人员列表（筛选、分页） | 系统管理员；部门管理员（管理范围内） | 写（[翻页不重复写](audit.md#哪些操作写日志)），`admin.user.query` |
 | `GET /api/v1/admin/users/{user_id}` | 人员详情 | 同上 | 写，`admin.user.view` |
 | `POST /api/v1/admin/users` | 新建人员 | 系统管理员；部门管理员（建在管理范围内） | 写，`admin.user.create` |
 | `PATCH /api/v1/admin/users/{user_id}` | 修改资料和所属部门 | 系统管理员；部门管理员（管理范围内，限定字段） | 写，`admin.user.update` |
-| `POST /api/v1/admin/users/{user_id}/disable` | 禁用账号（离职） | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.disable` |
+| `POST /api/v1/admin/users/{user_id}/disable` | 禁用账号（离职） | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.disable`、`admin.user.disable_cleanup` |
 | `POST /api/v1/admin/users/{user_id}/enable` | 恢复账号 | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.enable` |
 | `POST /api/v1/admin/users/{user_id}/reset-password` | 重置密码 | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.reset_password` |
 | `POST /api/v1/admin/users/{user_id}/unlock` | 解除锁定 | 系统管理员 | 写，`admin.user.unlock` |
-| `POST /api/v1/admin/users/batch` | 批量禁用、重置密码、调整部门 | 系统管理员；部门管理员（管理范围内） | 每人写一条，同单个操作 |
+| `POST /api/v1/admin/users/batch` | 批量禁用、重置密码、调整部门 | 系统管理员；部门管理员（管理范围内） | 每人各写，动作同单个操作（禁用时可能另有 `admin.user.disable_cleanup`） |
 | `POST /api/v1/admin/users/export` | 导出人员 Excel | 系统管理员；部门管理员（管理范围内） | 写，`admin.user.export` |
 | `GET /api/v1/admin/locked-users` | 当前锁定的账号 | 系统管理员 | 写，`admin.locked_user.query` |
 | `GET /api/v1/admin/user-search` | 按姓名、拼音、工号、部门检索人员（后台各页和操作日志页面的人员选择框） | 系统管理员；部门管理员（管理范围内） | 不写 |
@@ -43,7 +43,7 @@
 | `GET /api/v1/admin/import/{import_id}/issues` | 下载问题清单 | 系统管理员 | 写，`admin.import.issues_download` |
 | `POST /api/v1/admin/import/{import_id}/confirm` | 确认写入 | 系统管理员 | 写，`admin.import.confirm` |
 | `GET /api/v1/admin/import/{import_id}/passwords` | 下载新账号的初始密码（一次） | 系统管理员 | 写，`admin.import.passwords_download` |
-| `GET /api/v1/admin/registrations` | 注册申请列表 | 系统管理员；部门管理员（申请的部门在管理范围内） | 写（第一页），`admin.registration.query` |
+| `GET /api/v1/admin/registrations` | 注册申请列表 | 系统管理员；部门管理员（申请的部门在管理范围内） | 写（[翻页不重复写](audit.md#哪些操作写日志)），`admin.registration.query` |
 | `POST /api/v1/admin/registrations/{reg_id}/approve` | 通过 | 同上 | 写，`admin.registration.approve` |
 | `POST /api/v1/admin/registrations/{reg_id}/reject` | 退回，可写原因 | 同上 | 写，`admin.registration.reject` |
 | `GET /api/v1/admin/visibility/rules` | 可见性规则列表 | 系统管理员 | 不写 |
@@ -53,7 +53,7 @@
 | `GET /api/v1/admin/visibility/preview` | 预览某人能看到谁 | 系统管理员 | 不写 |
 | `GET /api/v1/admin/visibility/fields` | 资料字段的可见范围 | 系统管理员 | 不写 |
 | `PUT /api/v1/admin/visibility/fields` | 设置资料字段的可见范围 | 系统管理员 | 写，`admin.field_visibility.update` |
-| `GET /api/v1/admin/devices` | 在线终端和已登录终端 | 系统管理员 | 写（第一页），`admin.device.query` |
+| `GET /api/v1/admin/devices` | 在线终端和已登录终端 | 系统管理员 | 写（[翻页不重复写](audit.md#哪些操作写日志)），`admin.device.query` |
 | `POST /api/v1/admin/devices/{device_id}/kick` | 强制下线（移除该终端的登录） | 系统管理员 | 写，`admin.device.kick` |
 | `POST /api/v1/admin/devices/{device_id}/wipe` | 远程擦除本地数据 | 系统管理员 | 写，`admin.device.wipe` |
 | `GET /api/v1/admin/settings/login` | 登录限制与密码策略 | 系统管理员 | 不写 |
@@ -86,7 +86,8 @@
 | 改职务、排序 | 只改此人在管理范围内部门的那几条所属关系 |
 | 调整所属部门 | 此人的主部门在管理范围内；只能增删改管理范围内部门的条目，范围外的条目原样保留；改后主部门仍须在管理范围内（不能把人调出管理范围） |
 | 新建人员 | 新人员的全部所属部门都在管理范围内 |
-| 禁用、恢复账号，重置密码 | 此人的主部门在管理范围内 |
+| 禁用、恢复账号 | 此人的主部门在管理范围内 |
+| 重置密码 | 此人的主部门在管理范围内，并且没有担任管理范围外部门的部门管理员（重置的人能看到初始密码，否则可以借他的账号管理那些部门）；不满足时由系统管理员重置 |
 | 审核注册申请 | 申请的部门在管理范围内 |
 
 - 部门管理员不能：授予或撤销管理角色（含设置部门管理员）；改工号；对系统管理员做任何写操作；解锁账号；Excel 导入；维护部门和可见性规则；终端管控；系统设置。对系统管理员做写操作返回 403 `forbidden`。
@@ -104,7 +105,7 @@
 - 本文和 [monitor.md](monitor.md) 的接口都不返回消息正文、文件内容和文件名。
 - 读消息和文件的普通接口（[convs.md](convs.md)、[search.md](search.md)、[files.md](files.md)）只按会话成员和空间权限校验，管理角色不带来任何额外权限。
 - 操作日志由系统管理员查看（[audit.md](audit.md)）；日志里不记消息正文和文件内容。
-- 「管理后台与审计 · 管理后台接口」的验收用例：用系统管理员的令牌调用上述接口读自己不在的会话，全部被拒绝。
+- 「管理后台与审计 · 管理后台接口」的验收用例：用系统管理员的令牌调用上述接口读自己不在的会话，全部被拒绝（`server/internal/admin/privacy_test.go`，会话和文件的接口按路由表逐个查，新加的读接口也会被查到）。
 
 ### 分页
 
@@ -114,15 +115,14 @@
 ### 操作日志
 
 - 每个写接口成功后写一条操作日志；失败的不写（权限不足的写，见 [audit.md](audit.md#哪些操作写日志)）。动作名见「接口一览」的最后一列，命名规则和 `detail` 字段见 [audit.md](audit.md#action-命名)。
-- 返回人员个人信息的列表、详情和下载也写一条“查看”日志：列表只在第一页（`page` 为 1 或不传）时写，翻页不重复写。
+- 返回人员个人信息的列表、详情和下载也写一条“查看”日志：列表接着翻页时不重复写，直接从后面的页查起时照写（规则见 [audit.md](audit.md#哪些操作写日志)），`detail` 另带 `page`。
 - 日志不记密码、初始密码和令牌；资料修改记改了哪些字段和新旧值（手机号、邮箱也记新旧值，系统管理员查日志时能看到）。
-- 「管理后台与审计 · 操作日志」合并前，先写服务日志。
 
 ### 时间和格式
 
 - 日期（入职日期）用 `YYYY-MM-DD` 字符串，其余时间用 RFC 3339 UTC。
 - 手机号 11 位数字；工号 1–32 个字符，只含字母、数字、`-` 和 `_`，不区分大小写比较。
-- 邮箱选填，最多 128 个字符；填了就必须全单位唯一，不区分大小写（服务端保存为小写）。
+- 邮箱选填，最多 128 个字符，只含英文字母、数字和符号；填了就必须全单位唯一，不区分大小写（服务端保存为小写）。
 
 ## 人员
 
@@ -274,6 +274,7 @@
 | `user` | object | 禁用后的人员对象 |
 | `transferred_groups` | number | 群主已转给别人的群数 |
 | `untransferred_groups` | number | 群里没有其他可用成员、没有转让的群数 |
+| `incomplete` | boolean | 为 true 时账号已经禁用，但转让群主或删除文件夹共享时出错、没有做完；再调用一次会接着做。做完时缺省 |
 
 错误：
 
@@ -283,11 +284,13 @@
 | `forbidden` | 403 | 部门管理员禁用系统管理员，或此人的主部门不在管理范围内 |
 | `self_operation` | 409 | 不能禁用自己 |
 | `last_sysadmin` | 409 | 此人是最后一名账号正常的系统管理员 |
-| `conflict` | 409 | 账号已经是禁用状态 |
+| `conflict` | 409 | 账号已经是禁用状态，也没有要补做的 |
 | `not_found` | 404 | 人员不存在，或不在部门管理员的管理范围内 |
 
 - 不提供删除人员的接口：账号只禁用不删除，历史消息和日志里的姓名保持可查。
-- 操作日志 `detail`：`reason`、`revoked_devices`（数量）、`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`revoked_roles`。
+- 账号已经禁用时再调用：他还担任群主的群能转让的接着转让，没删掉的共享删掉，返回 200；禁用原因和时间不变。没有可补做的返回 `conflict`。
+- 转让群主和删除共享最长用 1 分钟，到时没做完的也返回 200 和 `incomplete`。
+- 操作日志分两条写。账号禁用后立即写 `admin.user.disable`：`reason`、`revoked_devices`（数量）、`revoked_roles`。转让群主、删除共享结束后，有内容或没做完时写 `admin.user.disable_cleanup`：`transferred`（`[{conv_id, new_owner_id}]`）、`untransferred`（`[conv_id]`）、`removed_shares`（数量），没有做完时另有 `incomplete`；补做时只有这一条。
 
 ### POST /api/v1/admin/users/{user_id}/enable
 
@@ -306,11 +309,11 @@
 - 服务端生成新的随机初始密码，只在响应里出现一次；同时清零失败计数、解除锁定。
 - 吊销此人全部终端的令牌和设备证书，在线终端收到 `kicked`（`reason` 为 `admin`），随后以 4003 断开；结束此人的全部单点登录会话（[../sso.md](../sso.md#单点退出)）。
 - 密码策略的 `force_change_after_reset` 为 true 时，下次登录必须先改密码。
-- 系统内置管理员 `admin` 的密码不能在后台重置，防止系统管理员之间互相夺权：只能由本人修改，或在服务器上用 `imctl admin reset-password` 重置（由运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」提供）。
+- 系统内置管理员 `admin` 的密码不能在后台重置，防止系统管理员之间互相夺权：只能由本人修改，或在服务器上用 `imctl admin reset-password` 重置（[auth.md](auth.md#内置管理员)）。
 
 响应 200：`{"initial_password": "…", "must_change_password": true}`。
 
-错误：`builtin_account`（403，内置管理员）、`forbidden`（403，部门管理员重置系统管理员或范围外的人）、`conflict`（409，账号已禁用）、`not_found`（404）。
+错误：`builtin_account`（403，内置管理员）、`forbidden`（403，部门管理员重置系统管理员、范围外的人，或还管理范围外部门的人）、`conflict`（409，账号已禁用）、`not_found`（404）。
 
 ### POST /api/v1/admin/users/{user_id}/unlock
 
@@ -329,9 +332,10 @@
 | `reason` | string | 否 | 禁用原因，只用于 `disable` |
 | `from_dept_id`、`to_dept_id` | number | `move_dept` 时必填 | 把各人在 `from_dept_id` 的所属关系换成 `to_dept_id`，职务、主部门标记和排序沿用原条目；本来不在 `from_dept_id` 的人跳过。部门管理员调用时两个部门都须在管理范围内 |
 
-响应 200：`{items: [{user_id, ok, err?, initial_password?}]}`，顺序同 `user_ids`。
+响应 200：`{items: [{user_id, ok, err?, initial_password?, incomplete?}]}`，顺序同 `user_ids`。
 
-- 逐人执行，每人一个事务，互不影响；失败的人 `ok` 为 false，`err` 是错误对象 `{code, msg}`，错误码同单个操作（部门管理员对每个人按单个操作的条件判断）。
+- 逐人执行，每人一个事务，互不影响；失败的人 `ok` 为 false，`err` 是错误对象 `{code, msg}`，错误码同单个操作（部门管理员对每个人按单个操作的条件判断）。其中有人因 `forbidden` 失败时，整个请求合成一条 `admin.denied`，`detail` 为 `method`、`path`、`action`、`user_ids`。
+- `disable` 时 `incomplete` 为 true 的人（`ok` 仍为 true）账号已经禁用，但转让群主或删除共享没有做完，再禁用一次会接着做，页面应提示管理员。
 - `reset_password` 成功的人带 `initial_password`。页面应提示管理员立即保存，关闭后无法再看到。
 
 错误（整个请求）：`invalid_request`（400，`action` 不对、超过 200 人、缺 `move_dept` 的部门）、`forbidden`（403，部门管理员给的部门不在管理范围内）。
@@ -411,7 +415,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | number | 部门 ID |
-| `parent_id` | number \| null | 上级部门；根部门（“本单位”）为 null |
+| `parent_id` | number \| null | 上级部门；根部门为 null。根部门只有一个，新装系统时由 `imctl admin create` 建好，名称“本单位”（[auth.md](auth.md#内置管理员)） |
 | `name` | string | 名称 |
 | `code` | string | 部门编号，如 `D-0102`，没有时缺省 |
 | `sort` | number | 同级排序，小的在前 |
@@ -440,7 +444,7 @@
 
 只改出现的字段：`parent_id`（移动部门）、`name`、`code`（空字符串表示清空）、`leader_ids`（整体替换，空列表表示清空）。
 
-- 根部门不能移动；不能移到自己或自己的下级下面（`invalid_request`）。
+- 根部门不能移动；不能移到自己或自己的下级下面（`invalid_request`）；移动后会让一条启用中的部门隔离规则的双方成为上下级的也不能移（`parent_id` 为 `isolated`），要先改规则。
 - 移动部门不改变本部门的成员；可见性规则、部门管理员的管理范围和各级上级部门的部门群成员按新位置重新计算。
 - 改名后，部门群的群名和部门空间的名称随之改变（[convs.md](convs.md)、[spaces.md](spaces.md)）。
 - 推送 `org_changed`。
@@ -524,8 +528,9 @@
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `import_bad_file` | 400 | 不是 xlsx、缺少「人员」表或表头不对、超过 10 MB 或 5000 行 | `reason`：`not_xlsx`、`bad_header`、`too_large`、`too_many_rows` |
+| `import_bad_file` | 400 | 不是 xlsx、缺少「人员」表或表头不对、超过 10 MB 或 5000 行，或解压后的内容太大（整个工作簿 64 MB、单元格文字合计 16 MB、一格 32767 字），或校验出的问题超过 20000 条（`too_large`） | `reason`：`not_xlsx`、`bad_header`、`too_large`、`too_many_rows` |
 | `payload_too_large` | 413 | 请求体超过上限 | — |
+| `conflict` | 409 | 系统里还没有最上级部门（部门路径都从它往下写），要先在服务器上执行 `imctl admin create` | — |
 
 ### 导入对象
 
@@ -570,11 +575,16 @@
 | `dept_not_found` | confirm | 部门不在组织里，也不在「部门」表里（原型“部门‘后勤处’不存在，可先新建部门”） |
 | `phone_exists` | confirm | 手机号与已有人员或文件里的其他行相同 |
 
+- 部门路径、部门名称、工号和邮箱都不区分大小写比较。同一工号、邮箱在文件里出现几次时，第一次出现的行可以导入，后面的行报 `duplicate_in_file`；手机号同样只有后面的行需确认。
+- 「部门」表：上级部门不存在也用 `dept_not_found`（需确认）；部门编号超过 32 字用 `too_long`，文件里重复用 `duplicate_in_file`，已被其他部门使用用 `invalid`。组织里已有的部门直接使用，填的编号不看。
+- 工号、部门编号是数字时按 Excel 里显示的读：补零的格式（如 `0000`）照样补零；日期、千分位、单位等读不出显示内容的格式报 `invalid`，要改成“文本”格式；入职日期列照常按日期读。部门名称里有“、”的，「部门」表里照常写，「人员」表里写不了。
+- 「人员」表一个人最多写 20 个部门，超过时报一条 `invalid`，不再查这一行后面的部门。`name` 和 `msg` 里引用的单元格原文最多 100 字，超出的换成“…”。
+- 表头要和模板相同，后面多出来的列不管，所以下载的问题清单改好后可以直接上传。
 - “需确认”的行一律跳过，不提供逐行改为导入的选项；修正后可以再导一次。
 
 ### GET /api/v1/admin/import/{import_id}/issues
 
-下载问题清单 `导入问题清单.xlsx`：有问题的原始行，末尾加“问题”“处理”两列。没有问题时返回只有表头的文件。清单里有手机号等个人信息，下载写操作日志。
+下载问题清单 `导入问题清单.xlsx`：有问题的原始行，末尾加“问题”“处理”两列。没有问题时返回只有表头的文件；「部门」表有问题时另有一个「部门」工作表。读不出显示内容的工号、部门编号写成“（请重新填写）”，没有改就再上传仍然报 `invalid`。清单里有手机号等个人信息，下载写操作日志。
 
 ### POST /api/v1/admin/import/{import_id}/confirm
 
@@ -608,6 +618,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | number | 申请 ID |
+| `version` | number | 申请内容的版本，申请人每改一次加 1；通过、退回时原样带回 |
 | `status` | string | `pending`、`approved`、`rejected`（同 [auth.md](auth.md)） |
 | `name` | string | 姓名 |
 | `username` | string | 工号，即申请的登录账号 |
@@ -635,7 +646,7 @@
 
 ### POST /api/v1/admin/registrations/{reg_id}/approve
 
-通过。请求体为空。
+通过。请求：`{"version": 1}`，必填，是管理员看到的那条申请的 `version`。申请人之后又改过内容时版本对不上，返回 `registration_reviewed`，免得通过了没看过的内容。
 
 - 开通账号：工号、姓名、手机号、部门、职务取自申请；密码用申请时设置的密码；`source` 为 `register`；不要求首次改密。通过后立即可登录（原型“通过后账号立即可登录”）。
 - 新账号加入所属部门及其各级上级部门的部门群；推送 `org_changed`。
@@ -646,13 +657,14 @@
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `registration_reviewed` | 409 | 申请已被处理过（别的管理员刚处理，或申请人刚改过、请刷新） |
+| `registration_reviewed` | 409 | 申请已被处理过（别的管理员刚处理），或 `version` 对不上（申请人刚改过）；请刷新 |
 | `username_taken` | 409 | 申请期间这个工号已经被后台新建或导入 |
+| `conflict` | 409 | 手机号已被其他人员使用（`details` 同新建人员），申请的部门已经删除，或工号格式不对（限制格式以前提交的申请）；后两种请退回 |
 | `not_found` | 404 | 申请不存在，或申请的部门不在部门管理员的管理范围内 |
 
 ### POST /api/v1/admin/registrations/{reg_id}/reject
 
-退回。请求：`{"reason": "申请部门与人事部入职名单不一致，请联系人事部核实后重新提交。"}`，`reason` 可空（原型“拒绝原因（选填）”），最多 200 字。
+退回。请求：`{"version": 1, "reason": "申请部门与人事部入职名单不一致，请联系人事部核实后重新提交。"}`，`version` 同上，必填；`reason` 可空（原型“拒绝原因（选填）”），最多 200 字。
 
 - 申请人查询进度或登录时看到原因，可以修改后重新提交（[auth.md](auth.md#put-apiv1authregister)）。
 
@@ -775,7 +787,7 @@
 | 参数 | 说明 |
 | --- | --- |
 | `platform` | `windows`、`web`、`android`、`harmony`（原型页签“全部 / Windows / 浏览器 / 安卓”） |
-| `status` | `online`（默认，只列有连接的）或 `all`（登录状态有效的全部终端，含离线） |
+| `status` | `online`（默认，只列有连接的）或 `all`（登录状态有效的全部终端，含离线；还有下达过远程擦除的终端，用来看进度） |
 | `user_id` | 只看某人的终端 |
 | `q` | 在姓名、工号、终端名称、IP 里查找 |
 | `page`、`page_size` | 见「分页」 |
@@ -926,7 +938,7 @@
 | `builtin_account` | 403 | 系统内置管理员不能禁用、不能在后台重置密码，工号、部门和系统管理员角色不能改 | — |
 | `last_sysadmin` | 409 | 至少要保留一名账号正常的系统管理员 | — |
 | `dept_not_empty` | 409 | 部门里还有人、下级部门或被引用 | 见「DELETE /api/v1/admin/depts/{dept\_id}」 |
-| `registration_reviewed` | 409 | 注册申请已被处理过 | — |
+| `registration_reviewed` | 409 | 注册申请已被处理过，或申请人刚改过 | — |
 | `import_bad_file` | 400 | 导入文件不合格 | `reason` |
 | `import_expired` | 410 | 校验结果已过期或已导入 | — |
 | `passwords_unavailable` | 410 | 初始密码清单已下载过或已过期 | — |
@@ -944,7 +956,8 @@
 | `admin.user.view` | `user:<id>` | — |
 | `admin.user.create` | `user:<id>` | `employee_no`、`display_name`、`depts` |
 | `admin.user.update` | `user:<id>` | `changes`：`{字段: [旧值, 新值]}`；`revoked_roles` |
-| `admin.user.disable` | `user:<id>` | `reason`、`revoked_devices`、`transferred`、`untransferred`、`revoked_roles` |
+| `admin.user.disable` | `user:<id>` | `reason`、`revoked_devices`、`revoked_roles` |
+| `admin.user.disable_cleanup` | `user:<id>` | `transferred`、`untransferred`、`removed_shares`、`incomplete` |
 | `admin.user.enable`、`admin.user.reset_password`、`admin.user.unlock` | `user:<id>` | `revoked_devices`（重置密码时） |
 | `admin.user.export` | — | 筛选条件或 `user_ids`、`count` |
 | `admin.locked_user.query` | — | `total` |
@@ -954,9 +967,9 @@
 | `admin.dept.set_admins` | `dept:<id>` | `before`、`after` |
 | `admin.import.upload` | `import:<id>` | `file_name`、`user_rows`、`ok_rows`、`error_rows`、`confirm_rows` |
 | `admin.import.issues_download` | `import:<id>` | `count`（问题行数） |
-| `admin.import.confirm` | `import:<id>` | `created_depts`、`created_users`、`skipped_rows`（完成后补记一条结果） |
+| `admin.import.confirm` | `import:<id>` | 确认时 `ok_rows`；完成后补记一条结果：`created_depts`、`created_users`、`skipped_rows`，失败时 `error` |
 | `admin.import.passwords_download` | `import:<id>` | `count` |
-| `admin.registration.query` | — | `status`、`total` |
+| `admin.registration.query` | — | `status`、`days`、`total` |
 | `admin.registration.approve`、`reject` | `registration:<id>` | `username`、`name`、`dept_id`、`reason`、`user_id` |
 | `admin.visibility_rule.create`、`update`、`delete` | `visibility_rule:<id>` | 规则内容的前后值 |
 | `admin.field_visibility.update` | — | `before`、`after` |
@@ -968,6 +981,37 @@
 
 本文接口按用户计数，每人每分钟 120 次；导入上传每人每分钟 5 次；导出每人每分钟 5 次。超过返回 429 `rate_limited`。
 
+## 实现说明
+
+全部接口都已接上，下面几处要等其他交付项；接上时改本节。
+
+| 内容 | 接上前 | 由谁接上 |
+| --- | --- | --- |
+| 禁用账号时结束单点登录会话 | 不处理 | 「开放平台与统一认证」 |
+| 部门群随人员、部门变化 | 没有部门群 | 「账号、组织与登录 · 组织、通讯录与可见性」补做（[org.md](org.md#实现说明)） |
+
+- 人员列表：全部人员的后台字段读进内存再筛选和分页（规模几百到几千人）；“主部门的排序”取他在主部门里的 `sort`，系统内置管理员没有部门，按 0 算。
+- Excel 文件用标准库读写（`server/internal/xlsx`），没有新的依赖。工号、手机号等列设成“文本”格式，填 `0012` 不会变成数字。导出的“部门”只写部门名称；“最近登录”是服务器时区的时间；`user_ids` 不为空时忽略筛选条件，部门管理员选了范围外的人时略过。
+- 导入的写入：先算好全部初始密码的哈希，再在一个事务里锁住组织变更序号、重新校验、建部门和人员，写入期间其他改组织的操作排队等。上传时有问题的行（两个工作表都是）不导入，后来没有问题了也一样；写入时才有问题的行也跳过。新人员在每个部门里都排在最后，次部门没有职务。写入出错时全部撤销、标为 `failed`，不自动重试，能确定是哪一行的，`error` 里写明「人员」表的行号；确认导入的人在写入前被撤销了系统管理员角色也算失败。初始密码清单用主密钥加密后暂存在 user_imports 里。
+- 导入完成后的 `org_changed` 和结果日志由 im-server 发出：有导入正在写入时它每秒查一次 user_imports，所以推送比写入完成最多晚约 1 秒，im-server 重启后也会补发。写入失败也补记一条 `admin.import.confirm`，`detail` 为 `error`。确认后 2 小时还没有写完的标为 `failed`，之后任务再执行也不写入。初始密码清单下载后或到期后清空；导入记录本身（含上传的原始行）目前不清理，保留多久待确认。
+- 每个请求都重新从 user_roles 读角色、按最新的部门树算管理范围，撤销角色后下一个请求就被拒绝。
+- 写人员、部门、角色和可见性规则的操作各在一个事务里：先锁住组织变更序号（[org.md](org.md#实现说明)），再重新读组织数据和操作人的角色，所以权限、工号、手机号和邮箱的重复校验到提交时仍然成立，并发的后台操作依次进行。
+- `depts` 不合格的原因：`required`、`dept_not_found`、`duplicate`（同一部门两次）、`title_required`（主部门没有职务）、`title_too_long`、`sort_out_of_range`（大于 1000000）、`primary_count`（主部门不是正好一个）。没填排序时排在该部门最后，最大到 1000000；同号的按工号排。
+- 修改人员：请求里的值和原来都相同时不取变更序号、不推送 `org_changed`，仍写一条日志（`changes` 为空）。部门群还没有实现（见 [org.md](org.md#实现说明)），部门变化暂不影响任何群。
+- 禁用账号：第 1、2、3、6 步在一个事务里；群主转让（第 5 步）和删除文件夹共享（第 7 步）在提交后逐个进行，每个群一个事务，免得一次锁住很多群。某个群转让出错时继续转其他的，出错的算在 `untransferred_groups` 里、`incomplete` 为 true，并记服务日志。这些步骤不随请求中断而停下，最长 1 分钟。单点登录会话（第 4 步）等「开放平台与统一认证」接上。
+- 终端：是否在线以服务端现在的连接为准，在线的 `last_seen_at` 是查询时间；下达过擦除的一律算不在线。重复下达擦除只返回现在的进度，不再写日志。已退出登录的终端也可以擦除（设备 ID 还在，下次连上时执行）。
+- 资料字段的可见范围：错误原因 `items` 为 `invalid`（字段或范围不认识、同一字段重复）、`incomplete`（没列全 3 个字段），`overrides` 为 `too_many`、`user_not_found`、`invalid`、`duplicate`（同一人同一字段重复）。保存后不取组织变更序号，只推 `org_changed`：同步版本里带着设置的摘要（[org.md](org.md)）。
+- 可见性规则：重复检查把没有启用的也算上；预览不算系统内置管理员（他不进通讯录）；看不到的人也不能新建单聊，所以 `no_chat_users` 和 `hidden_users` 相同。
+- 部门：同级重名和编号重复都不区分大小写比较；编号最多 32 字。departments 表的 `path` 是从根部门到自己的 ID 路径。删除部门时，没有启用的可见性规则也算引用；空的部门空间在同一个事务里删掉。部门群还没有做，新建、改名、删除部门都不涉及。
+- 初始密码 12 位（密码策略的最短长度更大时按策略），大小写字母、数字、符号都有，去掉了容易看错的字符。
+- 新建账号的工号有已退回的注册申请时，那条申请作废（删除），否则登录时会一直提示申请被退回。
+- 操作日志：没有改动的请求（没锁定时解锁、重复下达擦除）不写。越权日志靠 Redis 合并同一人同一路径 1 分钟内的请求，Redis 不可用时每次都记。
+
+- 保留期预估的截止时间与清理任务一致：下一次 01:00 减去保留年数，取那一天的 0 点（[monitor.md](monitor.md#保留期清理)）。
+- 系统参数存在 settings 表（`server/internal/settings`），登录限制（`login`）、消息与文件设置（`messages`）、资料字段的可见范围（`fields`）各一行 JSON；技术设计里的列名 `key` 是 MySQL 的保留字，用 `name`。没有保存过的用默认值。
+- im-server 和 im-worker 每次使用都按主键读库，不缓存，所以保存后的下一次操作就按新值：登录、设密码、撤回、建群和拉人、上传、新建空间、回收站清理，以及补传降级消息时的消息保留期限。
+- 空间默认容量最多 1 PB（防止加减时溢出）。
+
 ## 可调的默认值
 
 下面的数值是默认值，实现时可按实测调整，改了要同步本文。
@@ -977,6 +1021,7 @@
 - **重置密码同时下线**：吊销此人全部终端的登录和设备证书（旧密码可能已泄露，不让旧终端继续用）。
 - **手机号重复**：后台新建、修改时拒绝，导入时列为“需确认”默认跳过（一人一号，便于按手机号找人）。
 - **导入只新建不更新**：工号已存在的行是错误；“需确认”的行一律跳过，不提供逐行改为导入（修正后再导一次即可）。
+- **导入上限**：一人最多 20 个部门（后台新建、修改不限），一次校验的问题最多 20000 条，超过时整个文件按 `too_large` 退回（避免一份异常的文件占满内存）。
 - **导入模板**：多个部门用“、”分隔、第一个为主部门、只填主部门的职务，部门路径用“/”（按原型说明；需求只说“Excel 模板”）。
 - **部门领导、部门管理员必须是直属成员**：新建部门时只能先建部门、调人进来，再设领导和部门管理员（避免任命与部门无关的人）。
 - **工号格式**：1–32 个字符，只含字母、数字、`-`、`_`，不区分大小写比较（避免 IT0012 和 it0012 被当成两个人）。

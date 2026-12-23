@@ -406,6 +406,15 @@ func (t *GroupTx) Members() ([]db.MemberListRow, error) {
 	return t.q.MemberList(t.ctx, t.Conv.ID)
 }
 
+// Disabled 报告此人的账号是不是已停用。到事务结束前他不会被停用，所以交给他的群主，停用时一定看得到、会再转让。
+func (t *GroupTx) Disabled(userID int64) (bool, error) {
+	status, err := t.q.ShareUserStatus(t.ctx, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return status == "disabled", err
+}
+
 // Append 追加一条 system 消息，返回它的序号。
 func (t *GroupTx) Append(m Message) (int64, error) {
 	m.ConvID = t.Conv.ID
