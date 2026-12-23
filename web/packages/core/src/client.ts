@@ -27,19 +27,26 @@ import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
 import { WsTransport, type KickedInfo, type UpgradeInfo, type WsStatus } from './ws'
 
-/** 客户端顶层状态（im.state）；resyncing 由 im-core-sync 接入后使用。 */
+/** 客户端顶层状态（im.state）；转移规则见 docs/design/降级状态机.md。 */
 export type ImState =
   | 'anonymous'
   | 'must-change-password'
   | 'connecting'
   | 'online'
   | 'reconnecting'
+  /** 连续 30 秒连不上服务端：桌面端走局域网直连，浏览器端只提示不可达。 */
   | 'degraded'
+  /** 桌面端：重新连上了，降级期间的消息还没补传完（新消息已经走服务端）。 */
   | 'resyncing'
   /** 同一设备在别的窗口或标签页建立了新连接，本页已断开，等用户手动重连（reconnect）。 */
   | 'replaced'
   /** 客户端版本低于最低版本，升级前连不上。 */
   | 'upgrade-required'
+
+/** 已连上服务端、可以发请求：补传中也算。 */
+export function isConnected(state: ImState): boolean {
+  return state === 'online' || state === 'resyncing'
+}
 
 const REFRESH_AHEAD_SEC = 300
 /** 刷新时连不上服务器，隔多久再试。 */
@@ -66,6 +73,12 @@ export interface CreateClientOptions {
   wsUrl?: () => string
   /** 远程擦除时删除本机的本地数据（桌面端：本地库、库密钥、令牌、上传记录、WebView 缓存）；设备 ID 由连接层自己删。 */
   onWipe?: () => Promise<void>
+}
+
+/** auth 帧里上报的直连地址（ws.md「auth」）；参与降级的终端才有。 */
+export interface LanInfo {
+  lan_addrs: string[]
+  p2p_port: number
 }
 
 interface StoredRefresh {
@@ -103,6 +116,18 @@ export interface ImClient {
   onUpgradeRequired(cb: Listener<UpgradeInfo>): () => void
   /** 被别的窗口或标签页替换后，用户点了“在本页使用”：重新建立连接（另一个页面随之断开）。 */
   reconnect(): void
+  /** 立即重试连接服务端（降级横幅的“立即重试”）；正在连或已经连上时什么也不做。 */
+  retryNow(): void
+  /** 这次断开以后开始过几次重连（“第 N 次”）。 */
+  readonly retries: number
+  onRetry(cb: Listener<number>): () => void
+  /** 直连端口开始或停止监听时更新；下一次 auth 起生效。 */
+  setLan(info: LanInfo | undefined): void
+  /** 每次认证成功时问一次：返回 true 就进入 resyncing，直到 resyncDone()。 */
+  setResyncGate(gate: (() => boolean) | undefined): void
+  resyncDone(): void
+  /** 本机设备 ID（直连的签名和证书要用）；登录前可能没有。 */
+  readonly deviceId: string | undefined
   readonly user: AuthUser | undefined
   /** 本人 /auth/me 的角色（sysadmin、dept_admin；普通用户为空）；登录后与恢复会话时自动填充。 */
   readonly roles: AuthRole[]
@@ -399,6 +424,11 @@ export function createClient(options: CreateClientOptions): ImClient {
     return `${protocol}://${typeof location !== 'undefined' ? location.host : '127.0.0.1:8080'}/ws`
   }
 
+  let lan: LanInfo | undefined
+  let resyncGate: (() => boolean) | undefined
+  let resyncing = false
+  const retryEvents = emitter<number>()
+
   const transport = new WsTransport({
     url: wsUrl,
     authFrame: (): Frame => {
@@ -406,6 +436,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         token: accessToken,
         device_id: deviceId,
         client_version: options.clientVersion,
+        ...lan,
       }
       return { t: 'auth', d }
     },
@@ -433,7 +464,11 @@ export function createClient(options: CreateClientOptions): ImClient {
       await doRefresh()
       return accessToken !== undefined
     },
-    onStatus: () => syncWsState(),
+    onStatus: (status) => {
+      resyncing = status === 'online' && !!resyncGate?.()
+      syncWsState()
+    },
+    onRetry: (count) => retryEvents.emit(count),
   })
 
   const pushEvents = emitter<Frame>()
@@ -444,7 +479,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     if (!user) return setState('anonymous')
     if (mustChange) return setState('must-change-password')
     if (!wsStatus || wsStatus === 'connecting') return setState('connecting')
-    setState(wsStatus)
+    setState(resyncing ? 'resyncing' : wsStatus)
   }
 
   function connectWs(): void {
@@ -467,6 +502,25 @@ export function createClient(options: CreateClientOptions): ImClient {
     onLogoutPending: (cb) => onLogoutPendingEvent.on(cb),
     reconnect() {
       if (stateValue === 'replaced') connectWs()
+    },
+    retryNow: () => transport.retryNow(),
+    get retries(): number {
+      return transport.retries
+    },
+    onRetry: (cb) => retryEvents.on(cb),
+    setLan(info) {
+      lan = info
+    },
+    setResyncGate(gate) {
+      resyncGate = gate
+    },
+    resyncDone() {
+      if (!resyncing) return
+      resyncing = false
+      syncWsState()
+    },
+    get deviceId(): string | undefined {
+      return deviceId
     },
     get user(): AuthUser | undefined {
       return user

@@ -3,8 +3,9 @@
  *
  * - auth 必须是连接后的第一帧；10 秒内未认证服务端以 4001 断开；
  * - 客户端每 25 秒发一次 ping（服务端 60 秒收不到帧断开）；
- * - 重连间隔 1、2、3、5、5… 秒，每次加随机抖动；连续 30 秒连不上进入降级
- *   （仍保持重试），补传完成后切回 online 由 im-core-sync 负责（resyncing）；
+ * - 重连间隔 1、2、3、5、5… 秒，每次加随机抖动；连续 30 秒连不上进入降级（仍保持重试）；
+ *   30 秒从第一次断开算起，收到服务端可达的证据才清零（docs/design/降级状态机.md §1.2）；
+ * - 心跳 5 秒没有回音就当连接已断（断电、拔网线时收不到关闭通知），一次建连最多等 10 秒；
  * - 关闭码：1001/4000/4008 按间隔重连；4001 先刷新令牌再重连（连续被拒改按间隔）；
  *   4003 被强制下线（先收到 kicked 推送），不重连；4009 被新连接替换（replaced）、4010 版本过低
  *   （upgrade-required），都不自动重连，由界面提示；replaced 可以再调 start() 手动连上；
@@ -66,6 +67,8 @@ export interface WsTransportOptions {
   onAuthFailed: () => Promise<boolean>
   /** 状态变化回调（connecting/online/reconnecting/degraded）。 */
   onStatus: (status: WsStatus) => void
+  /** 又开始一次重连：参数是这次断开以后的第几次。 */
+  onRetry?: (count: number) => void
   /** auth 成功（res d 含 user_id、server_time、ping_interval、idle_timeout）。 */
   onReady?: (d: unknown) => void
   /** 测试注入；默认浏览器 WebSocket。 */
@@ -78,7 +81,15 @@ export interface WsTransportOptions {
 
 const BACKOFF_SEC = [1, 2, 3, 5, 5]
 const AUTH_TIMEOUT_MS = 10_000
+const CONNECT_TIMEOUT_MS = 10_000
+const PONG_TIMEOUT_MS = 5_000
 const DEGRADED_AFTER_MS = 30_000
+/** 发现连接早就断了时，进入降级前至少再给这么久重连。 */
+const DEGRADED_GRACE_MS = 5_000
+/** 比预定时间晚这么多，说明电脑睡眠过：重新计时，免得一唤醒就进降级。 */
+const SLEPT_MS = 60_000
+/** 服务端主动给的关闭码：说明它是通的，不计入 30 秒（1001 是停机，不算）。 */
+const REACHABLE_CODES = new Set([1009, 1011, 4000, 4001, 4003, 4008, 4009, 4010])
 
 export class WsTransport {
   private readonly options: WsTransportOptions
@@ -87,12 +98,22 @@ export class WsTransport {
   private readonly pending = new Map<number, PendingEntry>()
   private heartbeatTimer?: ReturnType<typeof setInterval>
   private reconnectTimer?: ReturnType<typeof setTimeout>
+  private connectTimer?: ReturnType<typeof setTimeout>
+  private pongTimer?: ReturnType<typeof setTimeout>
   private degradedTimer?: ReturnType<typeof setTimeout>
+  /** 连不上服务端时进入降级的时间；没有断开、或刚收到过服务端的响应时为 undefined。 */
+  private degradeAt?: number
   /** 预定的重连时间（keepalive 用）。 */
   private reconnectAt = 0
   /** 最近一次往服务端发帧的时间：服务端 60 秒收不到任何帧就断开，任何帧都算心跳。 */
   private lastSentAt = 0
+  /** 最近一次收到帧的时间。 */
+  private lastRecvAt = 0
+  /** 还没有回音的心跳是什么时候发的。 */
+  private pingAt?: number
   private attempt = 0
+  /** 这次断开以后开始过几次重连。 */
+  private retryCount = 0
   /** 上次 online 之后连续被 4001 拒绝的次数：第一次刷新令牌后立即重连，再被拒就按间隔重连，免得空转。 */
   private authRejects = 0
   private stopped = false
@@ -106,15 +127,35 @@ export class WsTransport {
     return this.statusValue
   }
 
+  /** 这次断开以后开始过几次重连（界面的“第 N 次”）；连上后是 0。 */
+  get retries(): number {
+    return this.retryCount
+  }
+
   start(): void {
     this.stopped = false
     this.authRejects = 0
+    this.attempt = 0
+    this.retryCount = 0
+    if (this.statusValue === 'degraded') this.statusValue = 'connecting'
+    this.clearReconnect()
+    this.markReachable()
+    this.markDown()
     this.connect()
+  }
+
+  /** 立即重试：不等间隔，马上重连一次；正在连、已经连上或不该重连时什么也不做。 */
+  retryNow(): void {
+    if (this.stopped || !this.reconnectTimer) return
+    this.clearReconnect()
+    this.connect(true)
   }
 
   stop(): void {
     this.stopped = true
-    this.clearTimers()
+    this.clearSocketTimers()
+    this.clearReconnect()
+    this.markReachable()
     const socket = this.socket
     this.socket = undefined
     this.rejectPending(new Error('连接已关闭'))
@@ -154,17 +195,94 @@ export class WsTransport {
     })
   }
 
-  /** 补发到期的心跳（离上次发帧已满一个心跳间隔）；重连时间到了还没重连就立即重连。 */
+  /** 补发到期的心跳（离上次发帧已满一个心跳间隔）；重连、降级的时间到了还没执行就立即执行。 */
   keepalive(now = Date.now()): void {
     if (this.stopped) return
     const socket = this.socket
     if (socket && socket.readyState === 1 && this.statusValue === 'online') {
-      if (now - this.lastSentAt >= (this.options.heartbeatSec ?? 25) * 1000) this.send(socket, { t: 'ping' }, now)
-    } else if (this.reconnectTimer && now >= this.reconnectAt) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = undefined
-      this.connect()
+      if (this.pingAt !== undefined && now - this.pingAt >= PONG_TIMEOUT_MS) this.lostSilently(socket, now)
+      else if (now - this.lastSentAt >= (this.options.heartbeatSec ?? 25) * 1000) this.ping(socket, now)
+    } else {
+      this.checkDegrade(now)
+      if (this.reconnectTimer && now >= this.reconnectAt) {
+        this.clearReconnect()
+        this.connect(true)
+      }
     }
+  }
+
+  private ping(socket: WebSocket, now = Date.now()): void {
+    if (this.pingAt === undefined) {
+      this.pingAt = now
+      this.pongTimer = setTimeout(() => this.lostSilently(socket), PONG_TIMEOUT_MS)
+    }
+    this.send(socket, { t: 'ping' }, now)
+  }
+
+  /** 心跳没有回音：对方断电或网络断开，收不到关闭通知。从最后一次收到帧开始算断开。 */
+  private lostSilently(socket: WebSocket, now = Date.now()): void {
+    if (this.socket !== socket) return
+    const slept = now - this.lastRecvAt > SLEPT_MS
+    this.abandon(socket, slept ? now : this.lastRecvAt)
+  }
+
+  /** 不等关闭通知，直接丢掉这条连接，再用 next 重连（默认按间隔）。 */
+  private abandon(socket: WebSocket, since = Date.now(), code?: number, next = () => this.scheduleReconnect()): void {
+    if (this.socket !== socket) return
+    this.socket = undefined
+    this.clearSocketTimers()
+    this.rejectPending(new Error('连接已关闭'))
+    try {
+      socket.close(code)
+    } catch {
+      /* 已关闭时 close 可能抛错，忽略 */
+    }
+    if (this.stopped) return
+    this.markDown(since)
+    next()
+  }
+
+  /** 未认证：先刷新令牌，成功则带新令牌重连；连续被拒（比如设备号不符）改按间隔重连。 */
+  private authRejected(refreshed: Promise<boolean>): void {
+    this.authRejects += 1
+    const first = this.authRejects === 1
+    void refreshed.then((canRetry) => {
+      if (!canRetry || this.stopped) return
+      if (first) {
+        this.attempt = 0
+        this.connect()
+      } else this.scheduleReconnect()
+    })
+  }
+
+  /** 和服务端断开了：开始数 30 秒（已经在数就不动，重连失败多少次都不重来）。 */
+  private markDown(since = Date.now()): void {
+    if (this.degradeAt !== undefined) return
+    const now = Date.now()
+    this.degradeAt = Math.max(since + DEGRADED_AFTER_MS, now + DEGRADED_GRACE_MS)
+    this.armDegrade(now)
+  }
+
+  /** 收到服务端的响应：它是通的，30 秒重新数。 */
+  private markReachable(): void {
+    this.degradeAt = undefined
+    if (this.degradedTimer) clearTimeout(this.degradedTimer)
+    this.degradedTimer = undefined
+  }
+
+  private armDegrade(now: number): void {
+    if (this.degradedTimer) clearTimeout(this.degradedTimer)
+    this.degradedTimer = setTimeout(() => this.checkDegrade(), Math.max(this.degradeAt! - now, 0))
+  }
+
+  private checkDegrade(now = Date.now()): void {
+    if (this.stopped || this.degradeAt === undefined || now < this.degradeAt) return
+    if (this.statusValue !== 'connecting' && this.statusValue !== 'reconnecting') return
+    if (now - this.degradeAt > SLEPT_MS) {
+      this.degradeAt = now + DEGRADED_AFTER_MS
+      return this.armDegrade(now)
+    }
+    this.setStatus('degraded')
   }
 
   private send(socket: WebSocket, frame: unknown, now = Date.now()): void {
@@ -184,26 +302,38 @@ export class WsTransport {
     this.pending.clear()
   }
 
-  private clearTimers(): void {
+  /** 只属于当前这条连接的定时器；降级的计时不在内，断开、重连都不能碰它。 */
+  private clearSocketTimers(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
-    if (this.degradedTimer) clearTimeout(this.degradedTimer)
+    if (this.connectTimer) clearTimeout(this.connectTimer)
+    if (this.pongTimer) clearTimeout(this.pongTimer)
     this.heartbeatTimer = undefined
-    this.reconnectTimer = undefined
-    this.degradedTimer = undefined
+    this.connectTimer = undefined
+    this.pongTimer = undefined
+    this.pingAt = undefined
   }
 
-  private connect(): void {
+  private clearReconnect(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = undefined
+  }
+
+  private connect(retry = false): void {
     if (this.stopped) return
-    this.setStatus(this.attempt === 0 && this.statusValue !== 'degraded' ? 'connecting' : 'reconnecting')
-    // 30 秒还到不了 online 就进入降级（重试不停止）
-    this.degradedTimer = setTimeout(() => {
-      if (this.statusValue !== 'online') this.setStatus('degraded')
-    }, DEGRADED_AFTER_MS)
+    // 降级后一直是 degraded，直到连上：重试不改状态
+    if (this.statusValue !== 'degraded') this.setStatus(this.attempt === 0 ? 'connecting' : 'reconnecting')
+    if (retry) {
+      this.retryCount += 1
+      this.options.onRetry?.(this.retryCount)
+    }
     const socket = (this.options.socketFactory ?? ((url) => new WebSocket(url)))(this.options.url())
     this.socket = socket
+    this.connectTimer = setTimeout(() => {
+      if (socket.readyState === 0) this.abandon(socket)
+    }, CONNECT_TIMEOUT_MS)
 
     socket.onopen = () => {
+      if (this.socket !== socket) return
       // auth 必须是第一帧；走同一个 id 关联通道等 res
       const id = this.nextId++
       const entry: PendingEntry = {
@@ -221,13 +351,19 @@ export class WsTransport {
       }
       entry.timer = setTimeout(() => {
         this.pending.delete(id)
-        socket.close(4001)
+        // 服务端没有响应，刷新令牌也可能等不到结果：最多再等 10 秒就重连
+        const giveUp = new Promise<boolean>((resolve) => setTimeout(() => resolve(true), AUTH_TIMEOUT_MS))
+        this.abandon(socket, Date.now() - AUTH_TIMEOUT_MS, 4001, () => this.authRejected(Promise.race([this.options.onAuthFailed(), giveUp])))
       }, AUTH_TIMEOUT_MS)
       this.pending.set(id, entry)
       this.send(socket, { ...this.options.authFrame(), id })
     }
 
     socket.onmessage = (event: MessageEvent) => {
+      if (this.socket !== socket) return
+      this.lastRecvAt = Date.now()
+      this.pingAt = undefined
+      if (this.pongTimer) clearTimeout(this.pongTimer)
       let frame: Frame & { ok?: boolean; err?: { code: string; msg: string; details?: Record<string, unknown> } }
       try {
         frame = JSON.parse(String(event.data))
@@ -238,6 +374,7 @@ export class WsTransport {
         const pending = this.pending.get(frame.id)
         if (!pending) return
         this.pending.delete(frame.id)
+        if (pending.auth) this.markReachable()
         if (frame.ok) {
           pending.resolve(frame.d)
           if (pending.auth) this.options.onReady?.(frame.d)
@@ -253,9 +390,10 @@ export class WsTransport {
 
     socket.onclose = (event: CloseEvent) => {
       if (this.socket !== socket) return // 已经换了新连接（改密后重连），旧连接晚到的关闭不管
-      this.clearTimers()
+      this.clearSocketTimers()
       this.socket = undefined
       this.rejectPending(new Error('连接已关闭'))
+      if (REACHABLE_CODES.has(event.code)) this.markReachable()
       if (this.stopped || this.statusValue === 'upgrade-required') return
 
       switch (event.code) {
@@ -265,20 +403,10 @@ export class WsTransport {
           return this.setStatus('replaced')
         case 4010: // 正常会先收到 client_upgrade_required，这里兜底
           return this.requireUpgrade({})
-        case 4001: {
-          // 未认证：先刷新令牌，成功则带新令牌重连；连续被拒（比如设备号不符）改按间隔重连
-          this.authRejects += 1
-          const first = this.authRejects === 1
-          void this.options.onAuthFailed().then((canRetry) => {
-            if (!canRetry || this.stopped) return
-            if (first) {
-              this.attempt = 0
-              this.connect()
-            } else this.scheduleReconnect()
-          })
-          return
-        }
+        case 4001:
+          return this.authRejected(this.options.onAuthFailed())
         default: // 1001/4000/4008 及异常断开：按间隔重连
+          if (!REACHABLE_CODES.has(event.code)) this.markDown()
           this.scheduleReconnect()
       }
     }
@@ -294,26 +422,29 @@ export class WsTransport {
   }
 
   private scheduleReconnect(): void {
+    if (this.statusValue === 'online') this.setStatus('reconnecting')
     const sec = BACKOFF_SEC[Math.min(this.attempt, BACKOFF_SEC.length - 1)] ?? 5
     this.attempt += 1
     const jitter = Math.floor((this.options.random ?? Math.random)() * 400)
     const delay = sec * 1000 + jitter
     this.reconnectAt = Date.now() + delay
+    this.clearReconnect()
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
-      this.connect()
+      this.connect(true)
     }, delay)
   }
 
   private onAuthOk(): void {
     this.attempt = 0
+    this.retryCount = 0
     this.authRejects = 0
-    this.clearTimers()
+    this.clearSocketTimers()
     this.setStatus('online')
     const sec = this.options.heartbeatSec ?? 25
     this.heartbeatTimer = setInterval(() => {
       const socket = this.socket
-      if (socket && socket.readyState === 1) this.send(socket, { t: 'ping' })
+      if (socket && socket.readyState === 1) this.ping(socket)
     }, sec * 1000)
   }
 }

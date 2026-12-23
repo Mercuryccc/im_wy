@@ -17,7 +17,7 @@
 import type { Frame, SystemContent } from '@im/protocol'
 import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
-import type { ImClient } from './client'
+import { isConnected, type ImClient } from './client'
 import { WsRequestError } from './ws'
 import type {
   ConversationPatch,
@@ -196,16 +196,16 @@ export class SyncEngine {
     this.started = true
     this.myId = this.client.user?.id ?? 0
     this.offs.push(this.client.onPush((frame) => this.handlePush(frame)))
+    let up = isConnected(this.client.state)
     this.offs.push(
       this.client.onStateChange((state) => {
-        if (state === 'online') {
-          void this.reconcile()
-        } else if (state === 'reconnecting' || state === 'degraded') {
-          // 断线：队列暂停（flush 在 reconcile 后触发）
-        }
+        // 断线时队列暂停（flush 在 reconcile 后触发）；补传中就已经连上了，补传完转为 online 时不用再对账一遍
+        const wasUp = up
+        up = isConnected(state)
+        if (up && !wasUp) void this.reconcile()
       }),
     )
-    if (this.client.state === 'online') void this.reconcile()
+    if (up) void this.reconcile()
   }
 
   /**
@@ -653,7 +653,7 @@ export class SyncEngine {
   }
 
   private outboxOnline(): boolean {
-    return this.client.state === 'online'
+    return isConnected(this.client.state)
   }
 
   private flushOutbox(): void {
