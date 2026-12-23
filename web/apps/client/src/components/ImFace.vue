@@ -20,8 +20,8 @@ const props = withDefaults(
   { size: 36, shape: 'person', user: undefined },
 )
 
-/** 原型里各边长对应的字号；表里没有的按边长的 0.4 取整。 */
-const FONT_SIZES: Record<number, number> = { 20: 10, 24: 11, 28: 12, 32: 13, 36: 14, 40: 16, 44: 17 }
+/** 原型里各边长对应的字号（最小 11，20 的头像原型是 10，按字号表调到 11）；表里没有的按边长的 0.4 取整。 */
+const FONT_SIZES: Record<number, number> = { 20: 11, 24: 11, 28: 12, 32: 13, 36: 14, 40: 16, 44: 17 }
 
 const url = computed(() => avatarUrl(props.user?.id ?? 0, props.user?.avatar_ver))
 const iconSize = computed(() => Math.round(props.size * 0.55))

@@ -5,7 +5,7 @@
  * 被退回时从登录页跳入：带上工号，输入申请密码后即可查看原因并修改重提。
  */
 import { computed, onMounted, ref } from 'vue'
-import { ApiError, type ImClient } from '@im/core'
+import { ApiError, formatClock, formatMessageTime, type ImClient } from '@im/core'
 import type { AuthRegisterDept, AuthRegistration } from '@im/protocol'
 import { ImAlert } from '@im/ui'
 
@@ -135,6 +135,14 @@ const statusText = computed(() =>
         : '已退回'
     : '',
 )
+
+/** 提交时间照原型写“今天 09:26”；不是今天的带日期。 */
+const submittedText = computed(() => {
+  const ms = Date.parse(registration.value?.submitted_at ?? '')
+  if (Number.isNaN(ms)) return '—'
+  const text = formatMessageTime(ms)
+  return text === formatClock(ms) ? `今天 ${text}` : text
+})
 </script>
 
 <template>
@@ -296,7 +304,7 @@ const statusText = computed(() =>
         <dl class="meta">
           <div><dt>申请人</dt><dd>{{ registration.name }}{{ registration.dept_name ? ` · ${registration.dept_name}` : '' }}{{ registration.title ? ` · ${registration.title}` : '' }}</dd></div>
           <div><dt>工号</dt><dd>{{ registration.username }}</dd></div>
-          <div><dt>提交时间</dt><dd>{{ registration.submitted_at ?? '—' }}</dd></div>
+          <div><dt>提交时间</dt><dd>{{ submittedText }}</dd></div>
           <div><dt>审核人</dt><dd>{{ registration.reviewer?.name ?? '系统管理员' }}</dd></div>
           <div><dt>状态</dt><dd>{{ statusText }}</dd></div>
         </dl>
@@ -362,7 +370,7 @@ const statusText = computed(() =>
 .register-page { min-height: 100vh; background: var(--frame); padding: var(--s8) var(--s4); }
 .head { display: flex; align-items: baseline; gap: var(--s3); margin-bottom: var(--s5); }
 .head h1 { margin: 0; font-size: 20px; }
-.tag { color: var(--bl); font-size: 13px; }
+.tag { color: var(--link); font-size: 13px; }
 .card {
   max-width: 640px; margin: 0 auto; background: var(--sheet); border: 1px solid var(--sheet-ln);
   border-radius: var(--r-sheet); box-shadow: var(--sheet-sh); padding: var(--s6); display: flex; flex-direction: column; gap: var(--s3);
@@ -377,7 +385,7 @@ const statusText = computed(() =>
 .note { margin: 0; color: var(--ink3); font-size: 12px; }
 .back { color: var(--link); font-size: 13px; cursor: pointer; }
 .form-title { margin: var(--s2) 0 0; font-size: 16px; display: flex; align-items: baseline; gap: var(--s3); }
-.req { color: var(--ink4); font-size: 12px; font-weight: 400; }
+.req { color: var(--ink3); font-size: 12px; font-weight: 400; }
 .req-l { font-size: 13px; color: var(--ink2); }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field input, .field select, .field textarea {
@@ -385,8 +393,9 @@ const statusText = computed(() =>
   background: var(--inp); color: var(--ink); padding: 0 var(--s2); font-family: var(--f);
 }
 .field textarea { height: auto; padding: var(--s2); }
-.hint { color: var(--ink4); font-size: 12px; }
-.audit { margin: var(--s2) 0 0; color: var(--ink4); font-size: 12px; text-align: center; }
+.field textarea::placeholder { color: var(--ink3); }
+.hint { color: var(--ink3); font-size: 12px; }
+.audit { margin: var(--s2) 0 0; color: var(--ink3); font-size: 12px; text-align: center; }
 .actions { display: flex; gap: var(--s3); justify-content: flex-end; }
 .primary { height: var(--h-md); border: none; border-radius: var(--r-ctl); background: var(--bl); color: var(--on-bl); font-size: 14px; cursor: pointer; padding: 0 var(--s4); }
 .primary:hover { background: var(--bl-hv); }

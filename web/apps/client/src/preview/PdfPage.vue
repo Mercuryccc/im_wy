@@ -157,6 +157,10 @@ onBeforeUnmount(() => {
   background: none;
   cursor: pointer;
 }
+/* 盖在 PDF 链接上的按钮要和原文一样大，不撑大 */
+.lk::after {
+  content: none;
+}
 .bad {
   position: absolute;
   inset: 40% 0 auto;

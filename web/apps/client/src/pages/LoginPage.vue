@@ -190,7 +190,7 @@ onMounted(() => {
           href="/download"
           @click.prevent
         >下载 Windows 客户端</a>
-        <span class="dl-note">从本单位服务器下载 · 支持 Windows 10 / 11 · 约 10 MB（下载页由 ops-installer 提供）</span>
+        <span class="dl-note">从本单位服务器下载 · 支持 Windows 10 / 11 · 约 10 MB</span>
       </div>
     </aside>
 
@@ -338,7 +338,7 @@ onMounted(() => {
   gap: var(--s3);
 }
 .brand-name { margin: 0; font-size: 24px; }
-.brand-tag { margin: 0; color: var(--bl); font-size: 13px; }
+.brand-tag { margin: 0; color: var(--link); font-size: 13px; }
 .brand-slogan { margin: 0; font-size: 20px; font-weight: 600; }
 .brand-desc { margin: 0; color: var(--ink2); line-height: 22px; max-width: 480px; }
 .brand-points { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s4); }
@@ -346,8 +346,8 @@ onMounted(() => {
 .point b { font-size: 14px; }
 .point span { color: var(--ink3); font-size: 13px; }
 .brand-download { margin-top: auto; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink2); }
-.brand-download a { color: var(--link); cursor: pointer; }
-.dl-note { color: var(--ink4); font-size: 12px; }
+.brand-download a { align-self: flex-start; line-height: 28px; color: var(--link); cursor: pointer; }
+.dl-note { color: var(--ink3); font-size: 12px; }
 .panel {
   align-self: center;
   justify-self: center;
@@ -374,10 +374,10 @@ onMounted(() => {
   color: var(--ink);
   padding: 0 var(--s2);
 }
-.field-hint { color: var(--ink4); font-size: 12px; }
+.field-hint { color: var(--ink3); font-size: 12px; }
 .row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--ink3); }
 .row a { color: var(--link); cursor: pointer; }
-.remember { display: flex; align-items: center; gap: 6px; }
+.remember { min-height: 28px; display: flex; align-items: center; gap: 6px; }
 .primary {
   height: var(--h-lg);
   border: none;
@@ -390,7 +390,7 @@ onMounted(() => {
 .primary:hover { background: var(--bl-hv); }
 .primary:disabled { opacity: 0.6; cursor: default; }
 .locked { color: var(--warn-tx); font-size: 13px; }
-.audit { margin: var(--s2) 0 0; color: var(--ink4); font-size: 12px; text-align: center; }
+.audit { margin: var(--s2) 0 0; color: var(--ink3); font-size: 12px; text-align: center; }
 .server-status { margin: 0; color: var(--ok-tx); font-size: 12px; text-align: center; }
 @media (max-width: 960px) {
   .login-page { grid-template-columns: 1fr; }

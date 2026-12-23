@@ -28,4 +28,9 @@ mark {
   color: var(--link);
   font-weight: 500;
 }
+/* 自己的深蓝气泡里反过来：白底蓝字 */
+.bub.my mark {
+  background: var(--on-me);
+  color: var(--me);
+}
 </style>

@@ -271,7 +271,13 @@ async function retry(): Promise<void> {
 .tn:hover {
   background: var(--hv);
 }
+.tn .chv::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
 .tn .chv {
+  position: relative;
   flex: none;
   width: 16px;
   height: 16px;

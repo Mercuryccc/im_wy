@@ -1040,8 +1040,9 @@ function clearKeyword(): void {
   flex: none;
   padding: 16px 24px 4px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
 }
 .flt,
 .flt > span:first-child {
@@ -1076,12 +1077,12 @@ function clearKeyword(): void {
 .sq-dh.errt {
   display: block;
 }
-/* 空间不够时（选了自定义时间）先挤掉中间的空白，再把这句说明截成省略号 */
+/* 空间不够时（选了自定义时间、窗口窄）这句说明换到下一行 */
 .fill {
-  flex: 1;
-  min-width: 16px;
+  flex: 1 0 0;
 }
 .sqn {
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -1249,7 +1250,7 @@ function clearKeyword(): void {
   margin-right: 4px;
   font-size: 12px;
   line-height: 18px;
-  color: var(--ink4);
+  color: var(--ink3);
 }
 .sq-gl {
   padding: 4px 12px 0;
