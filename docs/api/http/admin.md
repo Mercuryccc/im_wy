@@ -415,7 +415,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | number | 部门 ID |
-| `parent_id` | number \| null | 上级部门；根部门（“本单位”）为 null |
+| `parent_id` | number \| null | 上级部门；根部门为 null。根部门只有一个，新装系统时由 `imctl admin create` 建好，名称“本单位”（[auth.md](auth.md#内置管理员)） |
 | `name` | string | 名称 |
 | `code` | string | 部门编号，如 `D-0102`，没有时缺省 |
 | `sort` | number | 同级排序，小的在前 |
@@ -530,6 +530,7 @@
 | --- | --- | --- | --- |
 | `import_bad_file` | 400 | 不是 xlsx、缺少「人员」表或表头不对、超过 10 MB 或 5000 行，或解压后的内容太大（整个工作簿 64 MB、单元格文字合计 16 MB、一格 32767 字），或校验出的问题超过 20000 条（`too_large`） | `reason`：`not_xlsx`、`bad_header`、`too_large`、`too_many_rows` |
 | `payload_too_large` | 413 | 请求体超过上限 | — |
+| `conflict` | 409 | 系统里还没有最上级部门（部门路径都从它往下写），要先在服务器上执行 `imctl admin create` | — |
 
 ### 导入对象
 
