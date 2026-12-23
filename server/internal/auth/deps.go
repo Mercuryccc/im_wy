@@ -144,5 +144,6 @@ func (a LogAuditor) Record(ctx context.Context, e AuditEntry) {
 	if l == nil {
 		l = slog.Default()
 	}
-	l.InfoContext(ctx, "audit", "action", e.Action, "actor_id", e.ActorID, "actor_role", cmp.Or(e.Role, "user"), "target", e.Target, "ip", e.IP, "detail", e.Detail)
+	l.InfoContext(ctx, "audit", "action", e.Action, "actor_id", e.ActorID, "actor_role", cmp.Or(e.Role, "user"), "target", e.Target,
+		"target_label", e.TargetLabel, "summary", e.Summary, "ip", e.IP, "detail", e.Detail)
 }
