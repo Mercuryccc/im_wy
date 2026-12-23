@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/gateway"
@@ -175,6 +176,18 @@ type entry struct {
 func (s *Service) record(ctx context.Context, a *Actor, e entry) {
 	s.auditor.Record(ctx, auth.AuditEntry{Action: e.action, ActorID: a.UserID, Role: a.role(), Target: e.target,
 		TargetLabel: e.label, Summary: e.summary, IP: a.IP, Detail: e.detail})
+}
+
+// recordList 记一条查看个人信息列表的日志，filter 是筛选条件：第一页总是写，翻页时近期没有同样条件的记录也写。
+func (s *Service) recordList(ctx context.Context, a *Actor, page int, action, summary string, filter map[string]any, total int) {
+	if !audit.NewView(ctx, s.kv, page <= 1, a.UserID, action, filter) {
+		return
+	}
+	filter["total"] = total
+	if page > 1 {
+		filter["page"] = page
+	}
+	s.record(ctx, a, entry{action: action, summary: summary, detail: filter})
 }
 
 const (

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -251,10 +252,6 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 		q.ActorID, hasActor = n, true
 	}
 	q.ActorRole = c.Query("actor_role")
-	roles := append(slices.Clone(auditPeople), protocol.AuditActorApp, protocol.AuditActorSystem, protocol.AuditActorOps)
-	if q.ActorRole != "" && !slices.Contains(roles, q.ActorRole) {
-		fields["actor_role"] = "invalid"
-	}
 	q.Action, q.ActionPrefix, q.Target = c.Query("action"), c.Query("action_prefix"), c.Query("target")
 	q.Q, q.IP, q.Cursor = strings.TrimSpace(c.Query("q")), c.Query("ip"), c.Query("cursor")
 	for key, dst := range map[string]**time.Time{"from": &q.From, "to": &q.To} {
@@ -269,6 +266,12 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 		}
 	}
 	q.Limit, _ = strconv.Atoi(c.Query("limit"))
+	for key, reason := range audit.CheckQuery(q) {
+		fields[key] = reason
+	}
+	if ip := net.ParseIP(q.IP); ip != nil {
+		q.IP = ip.String()
+	}
 	if len(fields) > 0 {
 		return 0, nil, invalidRequest(fields)
 	}
@@ -278,6 +281,7 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 		t := s.now().AddDate(0, 0, -auditQDays)
 		from = &t
 	}
+	has := func(v string) bool { return strings.Contains(strings.ToLower(v), strings.ToLower(q.Q)) }
 	st := s.auditDB()
 	var matched []protocol.AuditLogEntry
 	for i := len(st.logs) - 1; i >= 0; i-- {
@@ -292,7 +296,7 @@ func (s *Server) auditListLogs(c *gin.Context, u *user) (int, any, *apiError) {
 			q.IP != "" && e.IP != q.IP,
 			from != nil && e.At.Before(*from),
 			q.To != nil && !e.At.Before(*q.To),
-			q.Q != "" && !strings.Contains(e.Summary, q.Q) && !strings.Contains(e.TargetLabel, q.Q):
+			q.Q != "" && !has(e.Summary) && !has(e.TargetLabel):
 			continue
 		}
 		matched = append(matched, e)
@@ -350,17 +354,18 @@ func (s *Server) auditVerify(c *gin.Context, u *user) (int, any, *apiError) {
 		v.FromID, v.ToID = st.logs[0].entry.ID, st.logs[n-1].entry.ID
 	}
 	st.running = v
-	ip := c.ClientIP()
+	s.auditWrite(auditInput{role: protocol.AuditActorSysadmin, actorID: u.id, actorName: u.name, action: "audit.chain.verify",
+		summary: "发起哈希链校验", detail: map[string]any{"verify_id": v.ID, "trigger": v.Trigger}, ip: c.ClientIP()})
 	time.AfterFunc(st.verifyDelay, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.auditFinishVerify(v, u, ip)
+		s.auditFinishVerify(v)
 	})
 	return http.StatusAccepted, *v, nil
 }
 
-// auditFinishVerify 结束一次手动校验：校验 from_id 到 to_id，记入历史，写 audit.chain.verify。调用方持有 mu。
-func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify, u *user, ip string) {
+// auditFinishVerify 结束一次手动校验：校验 from_id 到 to_id，记入历史，以 system 的身份写结果。调用方持有 mu。
+func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify) {
 	st := s.auditDB()
 	checked, brokenAt, reason := s.auditCheck(v.ToID)
 	done := s.now().UTC().Truncate(time.Millisecond)
@@ -372,15 +377,11 @@ func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify, u *user, ip str
 	v.Msg = audit.BreakMsg(reason, brokenAt, checked)
 	st.history = append([]protocol.AuditChainVerify{*v}, st.history...)
 	st.running = nil
-	detail := map[string]any{"verify_id": v.ID, "status": v.Status, "from_id": v.FromID, "to_id": v.ToID, "checked": checked}
+	detail := map[string]any{"verify_id": v.ID, "trigger": v.Trigger, "status": v.Status, "from_id": v.FromID, "to_id": v.ToID, "checked": checked}
 	if reason != "" {
 		detail["broken_at_id"], detail["broken_reason"] = brokenAt, reason
 	}
-	if n := len(st.anchors); n > 0 {
-		detail["anchor"] = st.anchors[n-1]
-	}
-	s.auditWrite(auditInput{role: protocol.AuditActorSysadmin, actorID: u.id, actorName: u.name, action: "audit.chain.verify",
-		summary: "校验哈希链：" + v.Msg, detail: detail, ip: ip})
+	s.auditWrite(auditInput{role: protocol.AuditActorSystem, actorName: "系统", action: "audit.chain.verify", summary: "校验哈希链：" + v.Msg, detail: detail})
 }
 
 // auditCheck 从第一条校验到 ID 为 toID 的一条，返回已校验条数和第一处断裂（没有断裂时 reason 为空）。

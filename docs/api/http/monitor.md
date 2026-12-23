@@ -561,7 +561,7 @@
 | `admin.retention.run` | `system` | — | 同运行记录的 `stats` |
 | `admin.blob_gc.run` | `system` | — | `blobs_deleted`、`bytes_freed` |
 | `search.reconcile.run` | `system` | — | 有修复时才写：`repaired`、`reindex_needed` |
-| `search.reindex.run` | `ops` | — | `new_index`、`docs_indexed`、结果 |
+| `search.reindex.run` | `ops` | — | 发起时一条：`run_id`、`os_user`、`host`；结束时一条：`run_id`、`new_index`、`docs_indexed`、`failed`、`result` |
 | `ops.backup` | `ops` | `backup:<id>` | `kind`、`status`、`snapshot_id`、`added_bytes`、`error` |
 | `ops.<kind>` | `ops` | — | 见 `POST /api/v1/ops/events` |
 

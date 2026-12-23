@@ -40,7 +40,7 @@ var groups = []struct {
 	{"file.", []string{"download", "下载文件", "preview", "预览文件"}},
 	{"space.", []string{"open", "开启群空间", "mkdir", "新建目录", "add_file", "存入文件", "rename", "重命名", "move", "移动",
 		"delete", "删除", "restore", "从回收站恢复", "set_perm", "设置成员权限", "set_quota", "调整空间容量",
-		"restore_version", "恢复旧版本", "share", "设置共享", "purge", "彻底删除回收站的一项", "empty_trash", "清空回收站", "delete_space", "后台删除空间"}},
+		"restore_version", "恢复旧版本", "share", "设置共享", "purge", "彻底删除回收站的一项", "empty_trash", "清空回收站", "trash_purge", "清理到期的回收站", "delete_space", "后台删除空间"}},
 	{"notice.", []string{"publish", "发布公告", "remind", "提醒", "recall", "撤回公告", "draft_save", "保存公告草稿", "draft_delete", "删除公告草稿"}},
 	{"workbench.", []string{"login_code", "工作台免密登录码"}},
 	{"sso.", []string{"login", "单点登录", "logout", "单点退出", "code_exchange", "换取登录码", "logout_notify", "退出通知",

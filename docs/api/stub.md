@@ -785,10 +785,10 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | GET/PUT /admin/settings/login | 整体替换；保存后当前 IP 不在允许范围内时返回 `self_ip_excluded` |
 | GET/PUT /admin/settings/messages | 整体替换；按文档的范围校验 |
 | GET /admin/retention/preview | 下次清理时间是 01:00（服务器时区）；条数按内存里的消息和用途为 chat、open 的文件计算 |
-| GET /audit/logs | 游标分页，从新到旧；支持文档列出的全部筛选条件；只给 `q` 时只查最近 30 天；第一页写 `audit.log.query`（在查询之后写，所以本条不出现在这次结果里） |
+| GET /audit/logs | 游标分页，从新到旧；支持文档列出的全部筛选条件；只给 `q` 时只查最近 30 天；参数不合法的处理和 `q` 不分大小写同真实接口；第一页写 `audit.log.query`（在查询之后写，所以本条不出现在这次结果里） |
 | GET /audit/actions | 返回 audit.md 已登记的全部动作，按动作名排列 |
 | GET /audit/chain | 状态、最新一条日志、最近的锚点、正在进行的校验、最近 30 次校验 |
-| POST /audit/chain/verify | 返回 202 `running`；`verifyDelay` 后用真的 SHA-256 逐条校验（依次查 hash_mismatch → id_gap → prev_mismatch → anchor_mismatch），完成后写 `audit.chain.verify`；已有校验在进行时返回 `verify_running` |
+| POST /audit/chain/verify | 返回 202 `running`；`verifyDelay` 后用真的 SHA-256 逐条校验（依次查 hash_mismatch → id_gap → prev_mismatch → anchor_mismatch），发起时写一条 `audit.chain.verify`（`sysadmin`），完成后再写一条结果（`system`）；已有校验在进行时返回 `verify_running` |
 | event.push `device_wipe` | 远程擦除在线终端时推送，随后以 4003 断开 |
 
 ### 不模拟的部分
@@ -802,7 +802,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - 删除部门时不检查部门空间里的文件（`space_entries` 恒为 0；部门空间由文件库模块按部门当场算出，新部门第一次访问时补建、跟着部门改名）；部门群不标记为已解散（此时群里已没有成员）。
 - 新建部门时建的部门群没有 `group_created`，部门改名时部门群跟着改名，但不生成 `group_renamed`。
 - 新建、导入、通过审核的人员没有拼音和首字母。
-- 操作日志：其他模块运行时的操作不写日志，只有示例日志里有登录、单点登录和文件下载的记录。不按保留期清理（`pruned_before_id` 恒为 0）；不跑每天 04:30 的校验和锚定；不触发 `audit_chain_broken` 告警；校验不会出现 `failed`。
+- 操作日志：列表直接从后面的页查起时不补写查看日志；批量操作里有人越权时不写 `admin.denied`；其他模块运行时的操作不写日志，只有示例日志里有登录、单点登录和文件下载的记录。不按保留期清理（`pruned_before_id` 恒为 0）；不跑每天 04:30 的校验和锚定；不触发 `audit_chain_broken` 告警；校验不会出现 `failed`。
 - 频率限制（操作日志每人每分钟 60 次）。
 - 保留期清理只做预估，不真的删除数据。
 

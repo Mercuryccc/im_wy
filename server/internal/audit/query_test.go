@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"slices"
@@ -96,7 +97,7 @@ func TestLogFilters(t *testing.T) {
 	}
 }
 
-// 翻页不重不漏，同一毫秒的也一样；只有第一页写日志，记下全部条件。
+// 翻页不重不漏，同一毫秒的也一样；接着翻页不再写日志，自己拼游标、换了条件时照写，记下全部条件。
 func TestLogPaging(t *testing.T) {
 	e := newAPI(t)
 	e.l.clock = func() time.Time { return e.now }
@@ -123,5 +124,12 @@ func TestLogPaging(t *testing.T) {
 	rows := readAll(t, e.db)
 	if len(rows) != 26 || rows[25].action != "audit.log.query" || rows[25].role != "sysadmin" || rows[25].detail != `{"action":"file.download","limit":10}` {
 		t.Errorf("查询的日志 %+v", rows[25:])
+	}
+	cursor := base64.RawURLEncoding.EncodeToString([]byte(`{"at":253402300799000,"id":999}`))
+	for range 2 {
+		e.call(wang, http.MethodGet, "/logs?limit=1&cursor="+cursor, http.StatusOK, nil)
+	}
+	if rows = readAll(t, e.db); len(rows) != 27 || !strings.Contains(rows[26].detail, `"cursor":"`+cursor) {
+		t.Errorf("自己拼游标查询的日志 %+v", rows[26:])
 	}
 }

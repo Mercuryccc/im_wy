@@ -14,7 +14,7 @@
 
 | 方法与路径 | 用途 | 操作日志 |
 | --- | --- | --- |
-| `GET /api/v1/audit/logs` | 查询操作日志 | 写（第一页），`audit.log.query` |
+| `GET /api/v1/audit/logs` | 查询操作日志 | 写（翻页不重复写），`audit.log.query` |
 | `GET /api/v1/audit/actions` | 全部动作名和中文名（筛选下拉框用） | 不写 |
 | `GET /api/v1/audit/chain` | 哈希链状态和最近的校验结果 | 不写 |
 | `POST /api/v1/audit/chain/verify` | 立即校验一次哈希链 | 写，`audit.chain.verify` |
@@ -90,7 +90,7 @@
 响应 200：`{items: 日志对象[], next_cursor}`，按时间从新到旧。
 
 - 从 MySQL 查询，audit\_log 按 `at`、`actor_id`、`action`、`target` 建索引；`q` 是在已筛选的范围里逐行匹配，没有其他条件时只查最近 30 天。日志多到影响查询时再建 Elasticsearch 索引。
-- 第一页写一条 `audit.log.query`，`detail` 带全部条件；用 `cursor` 翻页不再写。
+- 写一条 `audit.log.query`，`detail` 带全部条件；用 `cursor` 接着翻页不重复写（规则见「哪些操作写日志」）。
 - 已按保留期清理的日志查不到。
 - 同一毫秒的日志按 `id` 从大到小排，翻页不重不漏。
 
@@ -189,15 +189,16 @@
 | 类别 | 写不写 | 说明 |
 | --- | --- | --- |
 | 系统管理员、部门管理员的写操作 | 写 | 全部写操作，成功后写一条；参数错误、冲突等失败不写。部门管理员在管辖范围内新建、禁用、启用人员，重置密码，审核注册申请，调整所属部门等，动作名与系统管理员相同，`actor_role` 为 `dept_admin` |
-| 系统管理员、部门管理员查看个人信息 | 写 | 返回人员资料、登录记录、终端、注册申请、应用调用记录、单点登录最近登录等个人信息的列表（只在第一页）、详情和导出 |
-| 系统管理员查询操作日志、校验哈希链 | 写 | `audit.log.query`（第一页）、`audit.chain.verify` |
+| 系统管理员、部门管理员查看个人信息 | 写 | 返回人员资料、登录记录、终端、注册申请、应用调用记录、单点登录最近登录等个人信息的列表（接着翻页不重复写）、详情和导出 |
+| 系统管理员查询操作日志、校验哈希链 | 写 | `audit.log.query`（接着翻页不重复写）、`audit.chain.verify` |
 | 系统管理员查看运行数据和配置 | 不写 | 概览、告警、任务、集群、备份、各类设置的读取；这些页面会自动刷新，全写只会淹没有用的记录 |
-| 后台和操作日志接口上被拒绝的请求 | 写 | 403 `forbidden` 写一条 `admin.denied` 或 `audit.denied`，`detail` 带方法和路径（最多 200 字）；同一人同一路径 1 分钟内只写一条，便于发现越权尝试 |
+| 后台和操作日志接口上被拒绝的请求 | 写 | 403 `forbidden` 写一条 `admin.denied` 或 `audit.denied`，`detail` 带方法和路径（最多 200 字）；同一人同一路径 1 分钟内只写一条，便于发现越权尝试。批量操作整个请求是 200、其中有人因越权失败的，也写一条，带上这些人的 ID |
 | 用户在客户端的操作 | 按各模块文档 | 登录与账号（[auth.md](auth.md)）、文件下载与预览（[files.md](files.md)）、文件库（[spaces.md](spaces.md)）、公告（[notices.md](notices.md)）、工作台（[workbench.md](workbench.md)）；聊天操作不写（[convs.md](convs.md)） |
 | 单点登录、开放接口调用、机器人推送 | 写 | [../sso.md](../sso.md)、[../open.md](../open.md)、[../hooks.md](../hooks.md) |
 | 自动任务 | 删除数据或影响账号的写 | 保留期清理、blob 回收、单点登录会话清理、索引修复等；`actor_role` 为 `system` |
 | imctl 的运维操作 | 写 | 经 [monitor.md](monitor.md#运维接口) 回写，`actor_role` 为 `ops` |
 
+- 列表翻页不重复写：第一页总是写；后面的页，同一人用同样的条件 10 分钟内已有记录时不写，没有时（直接从第 2 页查起、自己拼 `cursor`、隔了很久再翻）照写。Redis 不可用时每一页都写。
 - 不记：密码、令牌、票据、密钥、Webhook 地址；消息正文和文件内容。
 - 「管理后台与审计 · 操作日志」提供写入方法（`audit` 包的 `Log`），各模块在业务提交之后调用。登录、文件、文件库、公告、管理后台和搜索索引任务都已接上；工作台、开放平台、统一认证、AI 助手和运维接口由各自的交付项接上。
 
@@ -235,11 +236,11 @@
 | `admin.denied`、`audit.denied` | 后台接口、操作日志接口拒绝访问 | 本文 |
 | `audit.log.query` | 查询操作日志 | 本文 |
 | `audit.chain.verify` | 校验哈希链。系统管理员发起时写一条（`sysadmin`，带 IP，`detail` 为 `verify_id`、`trigger`）；每次校验结束再写一条结果（`system`，用 imctl 校验时为 `ops`），`detail` 为 `verify_id`、`trigger`、`status`、`from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，每日任务另带当天的锚点 `anchor` | 本文 |
-| `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引 | [monitor.md](monitor.md) |
+| `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引（用 imctl 发起时写一条，带系统账号；结束时再写一条结果） | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
 | `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |
 | `space.open`、`mkdir`、`add_file`、`rename`、`move`、`delete`、`restore`、`set_perm`、`set_quota` | 文件库操作 | [spaces.md](spaces.md) |
-| `space.restore_version`、`share`、`purge`、`empty_trash`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、后台删除空间 | [spaces.md](spaces.md) |
+| `space.restore_version`、`share`、`purge`、`empty_trash`、`trash_purge`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、清理到期的回收站（自动任务）、后台删除空间 | [spaces.md](spaces.md) |
 | `notice.publish`、`notice.remind`、`notice.recall` | 发布、提醒、撤回公告 | [notices.md](notices.md) |
 | `notice.draft_save`、`notice.draft_delete` | 保存、删除公告草稿 | [notices.md](notices.md) |
 | `workbench.login_code` | 工作台免密登录码 | [workbench.md](workbench.md) |
@@ -275,6 +276,7 @@
 下面的数值是默认值，实现时可按实测调整，改了要同步本文。
 
 - **被拒绝请求的日志去重**：同一人同一路径 1 分钟内只写一条 `admin.denied` 或 `audit.denied`（既能发现越权尝试，又不被重试刷屏）。
+- **翻页不重复写的时间**：10 分钟（正常翻页够用；隔得更久再翻，多记一条）。
 - **操作日志的默认查询范围**：没有其他条件时只查最近 30 天（`q` 在 MySQL 里逐行匹配，范围太大会慢；日志多到影响查询时再建 Elasticsearch 索引）。
 - **查询操作日志的频率限制**：每人每分钟 60 次（正常翻页用不到这么多）。
 
