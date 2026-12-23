@@ -7,8 +7,10 @@
 //! - tls：握手时查对方证书；
 //! - conn、node：连接、帧、收发请求；
 //! - files：按块取文件、断点续传；
-//! - discover：广播、试连、本机地址。
+//! - discover：广播、试连、本机地址；
+//! - commands：给前端的命令和事件。
 
+pub mod commands;
 pub mod conn;
 pub mod der;
 pub mod discover;

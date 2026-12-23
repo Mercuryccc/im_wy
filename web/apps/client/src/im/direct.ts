@@ -108,6 +108,7 @@ export async function installDirect(hooks: Required<DirectHooks>): Promise<void>
     if (!src) throw new Error('图片已移动或删除')
     return new Blob([await src.slice(0, src.size)])
   }
+  im.onRetry(() => void bindLink()) // 开机时网卡可能晚一会才连上，换网络后地址也会变
   await bindLink()
 }
 
