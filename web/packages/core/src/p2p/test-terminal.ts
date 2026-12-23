@@ -96,6 +96,10 @@ export class FakeServer {
       if (content.file) content.file = { ...content.file, id: item.file_id ?? 0 }
       const special = this.judge?.(item, m.id)
       if (special) return { id: m.id, result: 'rejected', conv_id: m.conv_id, ...special }
+      if (known && item.file_id && (known.content as { file?: { id: number } }).file?.id === 0) {
+        known.content = content
+        return { id: m.id, result: 'exists', conv_id: m.conv_id, seq: known.seq, hlc: known.hlc, file_attached: true }
+      }
       const saved = known ?? this.add({ conv_id: m.conv_id, id: m.id, sender_kind: 'user', sender_id: m.sender_id, kind: m.kind, content, hlc: m.hlc, origin: 'p2p' })
       return { id: m.id, result: known ? 'exists' : 'created', conv_id: m.conv_id, seq: saved.seq, hlc: saved.hlc }
     })

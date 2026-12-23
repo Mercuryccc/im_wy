@@ -74,8 +74,10 @@ export interface P2PState {
   refused?: Array<{ user_id: number; device_id: string; code: string }>
   /** 收到的：本机收到的时间（消息里的时间是发送端自己写的）。 */
   received_at?: string
-  /** 文件在本机的位置。 */
+  /** 文件在本机的位置：自己发的是原文件，收到的是收完后的位置。 */
   path?: string
+  /** 正在收、还没收完的文件要存到哪里：重启后点“接收”从断开的地方接着收。 */
+  saving?: string
 }
 
 /** 成员已读位置（read.push 的 members / REST 已读名单快照）。 */

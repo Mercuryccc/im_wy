@@ -1,7 +1,7 @@
 /** 测试用的直连通道：同一个 FakeNet 里的终端在内存里互相连接，可以断网、换证书、伪造签名。 */
 import type { P2PPeer, P2PPeerRef } from '@im/protocol'
 import type { LanInfo } from '../client'
-import { DirectError, type DirectCert, type DirectLink, type DirectRequest, type DirectSighting, type DirectTarget } from './link'
+import { DirectError, type DirectCert, type DirectFetch, type DirectLink, type DirectRequest, type DirectSighting, type DirectTarget } from './link'
 
 export class FakeNet {
   readonly links = new Map<string, FakeLink>()
@@ -27,6 +27,15 @@ export class FakeLink implements DirectLink {
   peers: P2PPeerRef[] = []
   revoked: string[] = []
   private handler?: (req: DirectRequest) => Promise<unknown>
+  /** 假的磁盘：路径 → 内容。 */
+  readonly disk = new Map<string, string>()
+  /** 每次取到这么多字节就断开（测试续传）。 */
+  cutAfter = Infinity
+  /** 取的时候把内容改坏几次。 */
+  corrupt = 0
+  /** 每次从哪个位置开始取。 */
+  offsets: number[] = []
+  private fileHandler?: Parameters<DirectLink['onFile']>[0]
   private readonly sightings: Array<(s: DirectSighting) => void> = []
 
   constructor(
@@ -58,6 +67,33 @@ export class FakeLink implements DirectLink {
   onRequest = (h: (req: DirectRequest) => Promise<unknown>) => void (this.handler = h)
   onSighting = (cb: (s: DirectSighting) => void) => void this.sightings.push(cb)
   probe = async (targets: DirectTarget[]) => targets.filter((t) => this.up && this.net.links.get(t.device_id)?.up).map((t) => t.device_id)
+
+  onFile = (h: Parameters<DirectLink['onFile']>[0]) => void (this.fileHandler = h)
+
+  /** 按 docs/design/降级状态机.md §7 续传和校验；sha256 用内容本身代替。 */
+  async fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (n: number) => void): Promise<void> {
+    const part = `${file.path}.part`
+    for (let round = 0; round < 2; round++) {
+      let got = this.disk.get(part) ?? ''
+      this.offsets.push(got.length)
+      const peer = this.net.links.get(from.device_id)
+      if (!this.up || !peer?.up || !peer.fileHandler || !this.cert) throw new Error('连不上')
+      const src = await peer.fileHandler({ ...this.self, serial: this.cert.serial }, file.conv_id, file.msg_id)
+      const data = peer.disk.get(src.path)
+      if (data === undefined) throw new DirectError('file_gone')
+      for (let n = 0; got.length < file.size; n++) {
+        if (n === this.cutAfter) throw new Error('断开')
+        got += this.corrupt > 0 ? '?' : data[got.length]
+        this.disk.set(part, got)
+        onProgress(got.length)
+        await Promise.resolve()
+      }
+      this.corrupt -= 1
+      this.disk.delete(part)
+      if (got === data) return void this.disk.set(file.path, got)
+    }
+    throw new DirectError('hash_mismatch')
+  }
 
   /** 对方收到这台终端的广播。 */
   hello(to: FakeLink): void {

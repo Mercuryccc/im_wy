@@ -56,6 +56,16 @@ export interface InstallCert {
   device_ca_pem: string
 }
 
+/** 从对方取一个文件；内容不经过 WebView，由通道直接写盘。 */
+export interface DirectFetch {
+  conv_id: number
+  msg_id: string
+  size: number
+  sha256: string
+  /** 存到哪里；收的时候写 `<path>.part`，已有这个文件就从它的长度接着取，校验通过才改名。 */
+  path: string
+}
+
 export interface DirectLink {
   /** 开始监听并返回本机地址和端口；监听不了返回 undefined。可以重复调用，返回最新的地址。 */
   bind(): Promise<LanInfo | undefined>
@@ -72,6 +82,10 @@ export interface DirectLink {
   sign(raw: string): Promise<string>
   /** 发一个请求并等响应的 d；需要时先建连接。 */
   request(to: DirectTarget, t: string, d: unknown): Promise<unknown>
+  /** 取文件；断开时抛普通的 Error（再调一次就续传），校验两次都不一致抛 DirectError('hash_mismatch')。 */
+  fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (received: number) => void): Promise<void>
+  /** 对方来取文件：返回本机路径，不能给就抛 DirectError；路径不会告诉对方。 */
+  onFile(handler: (from: DirectIdentity, convId: number, msgId: string) => Promise<{ path: string; size: number; sha256: string }>): void
   /** 逐个试连（同时最多 32 个），返回连得上的 device_id。 */
   probe(targets: DirectTarget[]): Promise<string[]>
   /** 开始或停止广播（第 1 分钟每 10 秒，之后每 60 秒）。 */

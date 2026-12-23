@@ -22,6 +22,7 @@ import { WsRequestError } from './ws'
 import type {
   ConversationPatch,
   MemberRead,
+  P2PState,
   StoredConversation,
   StoredMessage,
   SyncStore,
@@ -139,6 +140,16 @@ function lastMessageOf(conv: StoredConversation): { hlc: string; id: string } | 
   const last = conv.last_msg as Partial<StoredMessage> | undefined
   if (!last || typeof last.hlc !== 'string' || typeof last.id !== 'string') return undefined
   return { hlc: last.hlc, id: last.id }
+}
+
+/**
+ * 本机有的直连消息已经由自己或别人补传：换成服务端的内容，原文和签名用不着了。
+ * 例外：服务端还缺文件（file.id 为 0）而本机有，仍算没补传，由本机带着文件再交一次。
+ */
+function archivedP2P(p2p: P2PState, msg: StoredMessage): P2PState {
+  const file = (msg.content as { file?: { id?: number } } | undefined)?.file
+  if (file?.id === 0 && p2p.path && p2p.state === 'pending') return p2p
+  return { ...p2p, state: 'archived', raw: undefined, sig: undefined }
 }
 
 export class SyncEngine {
@@ -541,8 +552,7 @@ export class SyncEngine {
       }
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
-    // 本机有的直连消息已经由自己或别人补传：换成服务端的内容，原文和签名用不着了
-    await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: { ...known.p2p, state: 'archived', raw: undefined, sig: undefined } } : msg)
+    await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: archivedP2P(known.p2p, msg) } : msg)
     if (msg.seq !== undefined) {
       const conv = await this.store.getConversation(msg.conv_id)
       if (conv) {
