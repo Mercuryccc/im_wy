@@ -3,6 +3,7 @@ package file
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -39,6 +40,26 @@ func (s *Service) Use(ctx context.Context, userID, convID int64, kind string, id
 	ref = protocol.FileRef{ID: f.ID, Name: f.Name, Size: f.Size, Mime: f.Mime}
 	bind = kind != protocol.MsgKindSticker && f.Purpose == protocol.FilePurposeChat && f.ConvID.Int64 == convID && !f.MsgID.Valid
 	return ref, bind, nil
+}
+
+// UseUploaded 校验补传降级消息时带的文件：必须是 userID 为会话 convID 上传的聊天文件，SHA-256 和大小与消息签名里的一致，
+// 并且能用在 kind 消息里。返回的 bind 同 Use。
+func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind string, id int64, sha256 string, size int64) (bool, error) {
+	_, bind, err := s.Use(ctx, userID, convID, kind, id)
+	if err != nil {
+		return false, err
+	}
+	f, err := s.q.GetFile(ctx, db.GetFileParams{UserID: userID, ID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, errFileNotFound()
+	} else if err != nil {
+		return false, err
+	}
+	if f.UploaderKind != protocol.SenderUser || f.UploaderID != userID || f.Purpose != protocol.FilePurposeChat || f.ConvID.Int64 != convID ||
+		f.Size != size || hex.EncodeToString([]byte(f.Sha256.String)) != sha256 {
+		return false, errFileNotFound()
+	}
+	return bind, nil
 }
 
 func stickerExt(ext string) bool { return slices.Contains(stickerExts, ext) }
