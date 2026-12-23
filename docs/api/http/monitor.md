@@ -269,7 +269,7 @@
 | --- | --- | --- | --- |
 | `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`、`messages_deleted`、`files_deleted`、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted` |
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
-| `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed` |
+| `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |
 | `audit_verify` | 操作日志哈希链校验与每日锚定 | 每天 04:30 | `from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，见 [audit.md](audit.md#哈希链校验) |
 
@@ -349,7 +349,7 @@
 | `reconcile_items` | object[] | 最近一次对账的逐索引结果：`index`、`mysql_count`、`es_count`、`missing`、`extra`、`action` |
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
-- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；差异超过 1% 时不自动重建，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
+- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，更新的可能还在队列里。差异超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。写不进新索引的超过 1% 时不切换，记为 `failed`；不超过时照常切换，记为 `partial`。
 
 ## 集群

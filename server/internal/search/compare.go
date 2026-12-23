@@ -33,6 +33,11 @@ type state struct {
 	msg     []byte // 所在消息，补写时用
 }
 
+func monthStart(t time.Time) time.Time {
+	t = t.UTC()
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
 // span 是月份 period 的起止时间，不超过 cutoff。
 func span(period string, cutoff time.Time) (from, to time.Time) {
 	if period == allPeriod {

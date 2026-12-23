@@ -67,6 +67,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, log *slog.Logger) *Indexer 
 // RegisterTasks 登记搜索索引队列和定时任务。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
 	reg.HandleBatch(task.QueueConfig{Name: queueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile)
+	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
 }
 

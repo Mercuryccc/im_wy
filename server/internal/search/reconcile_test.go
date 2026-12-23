@@ -1,0 +1,116 @@
+package search
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+func (e *env) runReconcile(t *testing.T) task.Result {
+	t.Helper()
+	res, err := e.in.reconcile(context.Background(), &task.JobRun{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		e.x.refresh(t, f)
+	}
+	return res
+}
+
+// item 是一次对账里某个索引的结果。
+func item(t *testing.T, res task.Result, index string) protocol.MonitorReconcileItem {
+	t.Helper()
+	items := res.Stats["items"].([]protocol.MonitorReconcileItem)
+	i := slices.IndexFunc(items, func(it protocol.MonitorReconcileItem) bool { return it.Index == index })
+	if i < 0 {
+		t.Fatalf("没有 %s 的结果：%+v", index, items)
+	}
+	return items[i]
+}
+
+// 验收：每日按月对账，缺的补写、多的删除、撤回标记没跟上的改过来；差超过 1% 时只提示重建。
+func TestReconcile(t *testing.T) {
+	e := newEnv(t)
+	conv := e.group(t, 1)
+	at := time.Date(2026, 11, 5, 3, 0, 0, 0, time.UTC) // 早就过了的月份，不受测试运行的时间影响
+	const n = 400
+	var docs []document
+	for i := 1; i <= n; i++ {
+		m := e.send(t, conv, 1, protocol.MsgKindText, "评审"+strconv.Itoa(i))
+		m.CreatedAt = at.Add(time.Duration(i) * time.Minute)
+		e.exec(t, "UPDATE messages SET created_at = ? WHERE id = ?", m.CreatedAt, m.ID[:])
+		docs = append(docs, messageDocumentOf(m))
+	}
+	e.tasks(t)
+	index := e.x.indexName(messages, "2026.11", 0)
+
+	// 一条都没建：只提示重建，不动它
+	res := e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileReindex || it.MySQLCount != n || it.ESCount != 0 || it.Missing != n ||
+		res.Stats["reindex_needed"] != 1 || res.Stats["repaired"] != int64(0) {
+		t.Errorf("全缺时 = %+v，%+v", it, res)
+	}
+
+	fake := docs[0]
+	fake.id = "0193ffff-0000-7000-8000-000000000001"
+	e.x.mustWrite(t, append(docs[:n-1:n-1], fake)...) // 缺最后一条，多一条 MySQL 里没有的
+	e.exec(t, "UPDATE messages SET recalled_at = ? WHERE seq = 7", t0)
+	e.x.refresh(t, messages)
+	res = e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileRepaired || it.Missing != 1 || it.Extra != 1 || res.Stats["repaired"] != int64(3) || res.Partial {
+		t.Errorf("差几条时 = %+v，%+v", it, res)
+	}
+	if d := e.source(t, messages, docs[n-1].id); d["text"] != "评审400" {
+		t.Errorf("缺的没补上：%v", d)
+	}
+	if e.source(t, messages, fake.id) != nil {
+		t.Error("多的没删掉")
+	}
+	if d := e.source(t, messages, docs[6].id); d["recalled"] != true {
+		t.Errorf("撤回标记没改过来：%v", d)
+	}
+	res = e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileOK || it.ESCount != n || res.Stats["repaired"] != int64(0) {
+		t.Errorf("修好以后 = %+v，%+v", it, res)
+	}
+}
+
+// 正文抽取好了但没进索引的文件也能对出来。
+func TestReconcileFiles(t *testing.T) {
+	e := newEnv(t)
+	conv := e.group(t, 1)
+	old := func(id [16]byte) {
+		e.exec(t, "UPDATE messages SET created_at = '2026-11-05 03:00:00' WHERE id = ?", id[:])
+	}
+	const n = 120
+	var last int64
+	pdf := e.blob(t, "PDF 原文")
+	for i := range n {
+		blob := pdf
+		if i > 0 {
+			blob = e.blob(t, "原文"+strconv.Itoa(i))
+		}
+		m, id := e.sendFile(t, conv, 1, protocol.MsgKindFile, "文件"+strconv.Itoa(i)+".pdf", blob)
+		old(m.ID)
+		if i == 0 {
+			last = id
+		}
+	}
+	e.index(t)
+	e.setText(t, pdf, "锅炉房巡检")
+	e.tasks(t) // 任务丢了
+	index := e.x.indexName(files, allPeriod, 0)
+	res := e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileRepaired || it.MySQLCount != n || it.Missing != 0 || res.Stats["repaired"] != int64(1) {
+		t.Errorf("对账 = %+v，%+v", it, res)
+	}
+	if d := e.source(t, files, strconv.FormatInt(last, 10)); d["text"] != "锅炉房巡检" {
+		t.Errorf("补写后的文档 = %v", d)
+	}
+}
