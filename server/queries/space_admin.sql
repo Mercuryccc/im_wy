@@ -10,6 +10,9 @@ UPDATE spaces SET quota_bytes = ? WHERE id = ?;
 -- 空间里全部文件的全部版本，含回收站里的。
 SELECT COUNT(*) FROM space_entries e JOIN space_file_versions v ON v.entry_id = e.id WHERE e.space_id = ?;
 
+-- name: SpaceFileEntries :many
+SELECT id FROM space_entries WHERE space_id = ? AND is_dir = FALSE;
+
 -- name: DeleteFilesOfSpace :exec
 DELETE f FROM files f
 JOIN space_file_versions v ON v.file_id = f.id

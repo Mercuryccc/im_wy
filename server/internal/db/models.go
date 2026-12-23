@@ -317,6 +317,7 @@ type SpaceEntry struct {
 	DeletedAt    sql.NullTime
 	DeletedBy    sql.NullInt64
 	OriginalPath sql.NullString
+	Rev          int64
 }
 
 type SpaceFileVersion struct {

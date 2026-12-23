@@ -77,7 +77,7 @@ func (q *Queries) PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt
 const restoreSpaceEntry = `-- name: RestoreSpaceEntry :exec
 UPDATE space_entries
 SET parent_id = ?, path = ?, name = ?, name_key = ?, updated_by = ?, updated_at = ?,
-    trash_id = NULL, deleted_at = NULL, deleted_by = NULL, original_path = NULL
+    trash_id = NULL, deleted_at = NULL, deleted_by = NULL, original_path = NULL, rev = rev + 1
 WHERE id = ?
 `
 
@@ -106,7 +106,7 @@ func (q *Queries) RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryPa
 
 const restoreSpaceSubtree = `-- name: RestoreSpaceSubtree :exec
 UPDATE space_entries
-SET path = CONCAT(CONVERT(? USING ascii), SUBSTRING(path, ? + 1)), trash_id = NULL
+SET path = CONCAT(CONVERT(? USING ascii), SUBSTRING(path, ? + 1)), trash_id = NULL, rev = rev + 1
 WHERE trash_id = ?
 `
 
@@ -124,7 +124,7 @@ func (q *Queries) RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtr
 
 const spaceTrash = `-- name: SpaceTrash :many
 
-SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries
 WHERE space_id = ? AND deleted_at <= ? AND (deleted_at < ? OR id < ?)
 ORDER BY deleted_at DESC, id DESC
 LIMIT ?
@@ -171,6 +171,7 @@ func (q *Queries) SpaceTrash(ctx context.Context, arg SpaceTrashParams) ([]Space
 			&i.DeletedAt,
 			&i.DeletedBy,
 			&i.OriginalPath,
+			&i.Rev,
 		); err != nil {
 			return nil, err
 		}
@@ -197,6 +198,44 @@ func (q *Queries) SpaceTrashDeepest(ctx context.Context, trashID sql.NullInt64) 
 	var level int64
 	err := row.Scan(&level)
 	return level, err
+}
+
+const spaceTrashFileEntries = `-- name: SpaceTrashFileEntries :many
+SELECT id FROM space_entries WHERE trash_id IN (/*SLICE:trash_ids*/?) AND is_dir = FALSE
+`
+
+// 回收站里这些项的全部文件的目录项，彻底删除后从搜索索引里去掉。
+func (q *Queries) SpaceTrashFileEntries(ctx context.Context, trashIds []sql.NullInt64) ([]int64, error) {
+	query := spaceTrashFileEntries
+	var queryParams []interface{}
+	if len(trashIds) > 0 {
+		for _, v := range trashIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", strings.Repeat(",?", len(trashIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:trash_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const spaceTrashIDs = `-- name: SpaceTrashIDs :many

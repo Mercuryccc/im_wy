@@ -358,6 +358,7 @@ type Querier interface {
 	SpaceEntryPaths(ctx context.Context, ids []int64) ([]SpaceEntryPathsRow, error)
 	// 空间里全部文件的全部版本，含回收站里的。
 	SpaceFileCount(ctx context.Context, spaceID int64) (int64, error)
+	SpaceFileEntries(ctx context.Context, spaceID int64) ([]int64, error)
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)
@@ -367,6 +368,8 @@ type Querier interface {
 	SpaceTrash(ctx context.Context, arg SpaceTrashParams) ([]SpaceEntry, error)
 	// 随 trash_id 一起删除的目录里最深的层级；没有时为 0。
 	SpaceTrashDeepest(ctx context.Context, trashID sql.NullInt64) (int64, error)
+	// 回收站里这些项的全部文件的目录项，彻底删除后从搜索索引里去掉。
+	SpaceTrashFileEntries(ctx context.Context, trashIds []sql.NullInt64) ([]int64, error)
 	// 回收站里在 cutoff 或之前删除的项，最多 n 个。
 	SpaceTrashIDs(ctx context.Context, arg SpaceTrashIDsParams) ([]int64, error)
 	// 回收站里这些项的全部文件、全部版本的大小。

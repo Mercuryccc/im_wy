@@ -163,7 +163,7 @@ func (q *Queries) OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsPara
 }
 
 const setSpaceEntryFile = `-- name: SetSpaceEntryFile :exec
-UPDATE space_entries SET file_id = ?, version = ?, size = ?, updated_by = ?, updated_at = ? WHERE id = ?
+UPDATE space_entries SET file_id = ?, version = ?, size = ?, updated_by = ?, updated_at = ?, rev = rev + 1 WHERE id = ?
 `
 
 type SetSpaceEntryFileParams struct {

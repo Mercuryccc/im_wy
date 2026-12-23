@@ -33,7 +33,7 @@ func (q *Queries) DeleteSharesOf(ctx context.Context, entryIds []int64) error {
 
 const getSpaceEntry = `-- name: GetSpaceEntry :one
 
-SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries WHERE id = ? AND space_id = ?
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries WHERE id = ? AND space_id = ?
 `
 
 type GetSpaceEntryParams struct {
@@ -62,6 +62,7 @@ func (q *Queries) GetSpaceEntry(ctx context.Context, arg GetSpaceEntryParams) (S
 		&i.DeletedAt,
 		&i.DeletedBy,
 		&i.OriginalPath,
+		&i.Rev,
 	)
 	return i, err
 }
@@ -106,7 +107,7 @@ func (q *Queries) InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryPara
 }
 
 const moveSpaceEntry = `-- name: MoveSpaceEntry :exec
-UPDATE space_entries SET parent_id = ?, path = ?, updated_by = ?, updated_at = ? WHERE id = ?
+UPDATE space_entries SET parent_id = ?, path = ?, updated_by = ?, updated_at = ?, rev = rev + 1 WHERE id = ?
 `
 
 type MoveSpaceEntryParams struct {
@@ -129,7 +130,7 @@ func (q *Queries) MoveSpaceEntry(ctx context.Context, arg MoveSpaceEntryParams) 
 }
 
 const moveSpaceSubtree = `-- name: MoveSpaceSubtree :exec
-UPDATE space_entries SET path = CONCAT(CONVERT(? USING ascii), SUBSTRING(path, ? + 1))
+UPDATE space_entries SET path = CONCAT(CONVERT(? USING ascii), SUBSTRING(path, ? + 1)), rev = rev + 1
 WHERE space_id = ? AND path LIKE ? AND trash_id IS NULL
 `
 
@@ -201,7 +202,7 @@ func (q *Queries) MyShares(ctx context.Context, arg MySharesParams) ([]MySharesR
 }
 
 const recentInSpace = `-- name: RecentInSpace :many
-SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries
 WHERE space_id = ? AND is_dir = FALSE AND trash_id IS NULL
 ORDER BY updated_at DESC, id DESC
 LIMIT ?
@@ -239,6 +240,7 @@ func (q *Queries) RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([
 			&i.DeletedAt,
 			&i.DeletedBy,
 			&i.OriginalPath,
+			&i.Rev,
 		); err != nil {
 			return nil, err
 		}
@@ -254,7 +256,7 @@ func (q *Queries) RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([
 }
 
 const recentUnder = `-- name: RecentUnder :many
-SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries
 WHERE space_id = ? AND path LIKE ? AND is_dir = FALSE AND trash_id IS NULL
 ORDER BY updated_at DESC, id DESC
 LIMIT ?
@@ -293,6 +295,7 @@ func (q *Queries) RecentUnder(ctx context.Context, arg RecentUnderParams) ([]Spa
 			&i.DeletedAt,
 			&i.DeletedBy,
 			&i.OriginalPath,
+			&i.Rev,
 		); err != nil {
 			return nil, err
 		}
@@ -308,7 +311,7 @@ func (q *Queries) RecentUnder(ctx context.Context, arg RecentUnderParams) ([]Spa
 }
 
 const renameSpaceEntry = `-- name: RenameSpaceEntry :exec
-UPDATE space_entries SET name = ?, name_key = ?, updated_by = ?, updated_at = ? WHERE id = ?
+UPDATE space_entries SET name = ?, name_key = ?, updated_by = ?, updated_at = ?, rev = rev + 1 WHERE id = ?
 `
 
 type RenameSpaceEntryParams struct {
@@ -447,7 +450,7 @@ func (q *Queries) SharesUnder(ctx context.Context, arg SharesUnderParams) ([]Sha
 }
 
 const spaceChildren = `-- name: SpaceChildren :many
-SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries WHERE space_id = ? AND parent_id = ? AND trash_id IS NULL
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries WHERE space_id = ? AND parent_id = ? AND trash_id IS NULL
 `
 
 type SpaceChildrenParams struct {
@@ -482,6 +485,7 @@ func (q *Queries) SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([
 			&i.DeletedAt,
 			&i.DeletedBy,
 			&i.OriginalPath,
+			&i.Rev,
 		); err != nil {
 			return nil, err
 		}
@@ -569,7 +573,7 @@ func (q *Queries) SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) 
 }
 
 const spaceEntryByName = `-- name: SpaceEntryByName :one
-SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key = ?
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path, rev FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key = ?
 `
 
 type SpaceEntryByNameParams struct {
@@ -598,6 +602,7 @@ func (q *Queries) SpaceEntryByName(ctx context.Context, arg SpaceEntryByNamePara
 		&i.DeletedAt,
 		&i.DeletedBy,
 		&i.OriginalPath,
+		&i.Rev,
 	)
 	return i, err
 }
@@ -736,7 +741,7 @@ func (q *Queries) TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams
 
 const trashSpaceEntry = `-- name: TrashSpaceEntry :exec
 UPDATE space_entries
-SET trash_id = id, name_key = NULL, deleted_at = ?, deleted_by = ?, original_path = ?
+SET trash_id = id, name_key = NULL, deleted_at = ?, deleted_by = ?, original_path = ?, rev = rev + 1
 WHERE id = ?
 `
 
@@ -758,7 +763,7 @@ func (q *Queries) TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams
 }
 
 const trashSpaceSubtree = `-- name: TrashSpaceSubtree :exec
-UPDATE space_entries SET trash_id = ?
+UPDATE space_entries SET trash_id = ?, rev = rev + 1
 WHERE space_id = ? AND path LIKE ? AND trash_id IS NULL
 `
 
