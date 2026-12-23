@@ -494,6 +494,33 @@ func (q *Queries) ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
 	return items, nil
 }
 
+const listPendingUsernames = `-- name: ListPendingUsernames :many
+SELECT username FROM registrations WHERE status = 'pending'
+`
+
+func (q *Queries) ListPendingUsernames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingUsernames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var username string
+		if err := rows.Scan(&username); err != nil {
+			return nil, err
+		}
+		items = append(items, username)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRegistrations = `-- name: ListRegistrations :many
 SELECT id, username, display_name, phone, dept_id, title, note, password_hash, status, platform, ip,
        submitted_at, reviewer_id, reviewed_at, reject_reason, user_id
