@@ -58,14 +58,42 @@ function isId(v: unknown): v is number {
   return typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 }
 
+/** 签名对象每一层认得的键。 */
+const TOP_KEYS = ['v', 'id', 'conv_id', 'sender_id', 'device_id', 'cert_serial', 'kind', 'content', 'hlc']
+const CONTENT_KEYS: Record<string, string[]> = {
+  text: ['text', 'mentions', 'mention_all', 'quote'],
+  image: ['file', 'width', 'height', 'quote'],
+  file: ['file', 'quote'],
+}
+const FILE_KEYS = ['name', 'size', 'mime', 'sha256']
+
+/**
+ * 同一份原文，服务端（Go）和这里（JS）必须读出一样的内容：Go 不分大小写、重复的键后一个算数，
+ * 所以有多余的键、重复的键都不收；数字只收普通的整数写法（5e0 在 Go 里不是整数）。json 已经能被 JSON.parse 解析。
+ */
+function unambiguous(json: string, v: Record<string, unknown>): boolean {
+  const only = (o: unknown, keys: string[]): boolean => !isObject(o) || Object.keys(o).every((k) => keys.includes(k))
+  const c = v.content as Record<string, unknown>
+  if (!only(v, TOP_KEYS) || !only(c, CONTENT_KEYS[v.kind as string] ?? []) || !only(c.file, FILE_KEYS) || !only(c.quote, ['msg_id'])) return false
+  // 重复的键解析后看不出来：逐个数原文里的键
+  let keys = 0
+  for (const [token, colon] of json.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|-?\d[\d.eE+-]*/g)) {
+    if (colon) keys += 1
+    else if (token[0] !== '"' && !/^-?\d+$/.test(token)) return false
+  }
+  return keys === [v, c, c.file, c.quote].reduce<number>((n, o) => n + (isObject(o) ? Object.keys(o).length : 0), 0)
+}
+
 /** 解析原始字节串；不是合法的签名对象返回 undefined（bad_format）。 */
 export function decodeRaw(raw: unknown): OfflineSignedMessage | undefined {
   if (typeof raw !== 'string' || raw.length > (RAW_MAX_BYTES / 3) * 4 + 4) return undefined
   let v: unknown
+  let json: string
   try {
     const bytes = fromBase64(raw)
     if (bytes.length > RAW_MAX_BYTES) return undefined
-    v = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    json = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    v = JSON.parse(json)
   } catch {
     return undefined
   }
@@ -73,7 +101,7 @@ export function decodeRaw(raw: unknown): OfflineSignedMessage | undefined {
   if (!isId(v.conv_id) || !isId(v.sender_id) || typeof v.device_id !== 'string' || typeof v.cert_serial !== 'string') return undefined
   // hlc 是 63 位以内的十进制：本地库和服务端都按有符号 64 位存
   if (typeof v.hlc !== 'string' || !/^[1-9]\d{0,18}$/.test(v.hlc) || BigInt(v.hlc) > 0x7fff_ffff_ffff_ffffn) return undefined
-  if (!isObject(v.content) || !contentShapeOk(v.kind, v.content)) return undefined
+  if (!isObject(v.content) || !contentShapeOk(v.kind, v.content) || !unambiguous(json, v)) return undefined
   return v as unknown as OfflineSignedMessage
 }
 
