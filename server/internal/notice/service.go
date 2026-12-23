@@ -77,6 +77,9 @@ func New(cfg Config) *Service {
 	return s
 }
 
+// now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
+func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Millisecond) }
+
 // inTx 在一个事务里执行 fn；fn 返回错误时回滚。
 func (s *Service) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)

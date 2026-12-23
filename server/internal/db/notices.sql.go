@@ -181,6 +181,44 @@ func (q *Queries) LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams
 	return i, err
 }
 
+const noticeDrafts = `-- name: NoticeDrafts :many
+SELECT id, author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at FROM announcement_drafts WHERE author_id = ? ORDER BY updated_at DESC, id DESC
+`
+
+func (q *Queries) NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error) {
+	rows, err := q.db.QueryContext(ctx, noticeDrafts, authorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AnnouncementDraft
+	for rows.Next() {
+		var i AnnouncementDraft
+		if err := rows.Scan(
+			&i.ID,
+			&i.AuthorID,
+			&i.Title,
+			&i.Body,
+			&i.Attachments,
+			&i.Scope,
+			&i.Important,
+			&i.PublishDeptID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeFiles = `-- name: NoticeFiles :many
 SELECT f.id, f.name, b.size, f.mime, f.source
 FROM files f JOIN blobs b ON b.id = f.blob_id

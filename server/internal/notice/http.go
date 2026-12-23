@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -43,6 +44,11 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/notices", h.requireLogin)
 	g.GET("/compose-options", h.do(h.composeOptions))
 	g.POST("/scope-count", h.do(h.scopeCount))
+	g.GET("/drafts", h.do(h.drafts))
+	g.POST("/drafts", h.do(h.createDraft))
+	g.GET("/drafts/:draft_id", h.do(h.draft))
+	g.PUT("/drafts/:draft_id", h.do(h.updateDraft))
+	g.DELETE("/drafts/:draft_id", h.do(h.deleteDraft))
 }
 
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
@@ -91,4 +97,48 @@ func (h *Handler) scopeCount(c *gin.Context, a Actor) (int, any, error) {
 	}
 	resp, err := h.svc.ScopeCount(c.Request.Context(), a.UserID, req.Scope)
 	return http.StatusOK, resp, err
+}
+
+// pathID 取路径里的 ID；不是正整数时为 0，和不存在的一样处理。
+func pathID(c *gin.Context, name string) int64 {
+	id, err := strconv.ParseInt(c.Param(name), 10, 64)
+	if err != nil || id < 0 {
+		return 0
+	}
+	return id
+}
+
+func (h *Handler) drafts(c *gin.Context, a Actor) (int, any, error) {
+	resp, err := h.svc.Drafts(c.Request.Context(), a.UserID)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) draft(c *gin.Context, a Actor) (int, any, error) {
+	d, err := h.svc.Draft(c.Request.Context(), a.UserID, pathID(c, "draft_id"))
+	return http.StatusOK, d, err
+}
+
+func (h *Handler) createDraft(c *gin.Context, a Actor) (int, any, error) {
+	return h.saveDraft(c, a, 0, http.StatusCreated)
+}
+
+func (h *Handler) updateDraft(c *gin.Context, a Actor) (int, any, error) {
+	id := pathID(c, "draft_id")
+	if id == 0 {
+		return 0, nil, errNoDraft()
+	}
+	return h.saveDraft(c, a, id, http.StatusOK)
+}
+
+func (h *Handler) saveDraft(c *gin.Context, a Actor, id int64, status int) (int, any, error) {
+	var req protocol.NoticeDraftSaveRequest
+	if err := bindBody(c, &req); err != nil {
+		return 0, nil, err
+	}
+	d, err := h.svc.SaveDraft(c.Request.Context(), a, id, req)
+	return status, d, err
+}
+
+func (h *Handler) deleteDraft(c *gin.Context, a Actor) (int, any, error) {
+	return http.StatusNoContent, nil, h.svc.DeleteDraft(c.Request.Context(), a, pathID(c, "draft_id"))
 }

@@ -223,6 +223,7 @@ type Querier interface {
 	NextOrgSeqFull(ctx context.Context) (int64, error)
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
+	NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error)
 	// 这些公告附件的名称、大小和来源。
 	NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRow, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。

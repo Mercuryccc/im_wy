@@ -223,6 +223,26 @@ func (s *Service) ScopeCount(ctx context.Context, userID int64, sc protocol.Noti
 	return &protocol.NoticeScopeCountResponse{RecipientCount: len(expand(p.snap, sc))}, nil
 }
 
+// scopeDetail 是带名称的发布范围，给发布人和起草人看。
+func scopeDetail(snap *org.Snapshot, sc protocol.NoticeScope) *protocol.NoticeScopeDetail {
+	out := &protocol.NoticeScopeDetail{Kind: sc.Kind}
+	for _, id := range sc.DeptIDs {
+		out.Depts = append(out.Depts, deptRef(snap, id))
+	}
+	for _, id := range sc.UserIDs {
+		out.Users = append(out.Users, userRef(snap, id))
+	}
+	return out
+}
+
+func userRef(snap *org.Snapshot, id int64) protocol.UserRef {
+	ref := protocol.UserRef{ID: id}
+	if u, ok := snap.User(id); ok {
+		ref.DisplayName = u.DisplayName
+	}
+	return ref
+}
+
 // deptRef 是部门的 ID 和名称，已删除的部门也有名称。
 func deptRef(snap *org.Snapshot, id int64) protocol.DeptRef {
 	ref := protocol.DeptRef{ID: id}
