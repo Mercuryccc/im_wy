@@ -1,5 +1,5 @@
 -- name: GetUserByUsername :one
-SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password
+SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password, source
 FROM users
 WHERE username = ?;
 

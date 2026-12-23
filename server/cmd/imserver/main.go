@@ -125,6 +125,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return err
 		}
 		warnIfAuditWritable(ctx, db)
+		warnIfNoAdmin(ctx, db)
 		kvc, mqc, err := openQueues(cfg, "im-server")
 		if err != nil {
 			return err
@@ -333,6 +334,15 @@ func warnIfAuditWritable(ctx context.Context, db *sql.DB) {
 		slog.Warn("检查操作日志的数据库权限失败", "err", err)
 	} else if can {
 		slog.Warn("数据库账号能修改或删除操作日志，请设置 IM_MYSQL_ADMIN_DSN 后重新运行 imserver migrate", "event", "audit_log_writable")
+	}
+}
+
+// warnIfNoAdmin 在还没有系统内置管理员时写一条警告：新装的系统要先建它，才有账号能登录后台。
+func warnIfNoAdmin(ctx context.Context, conn *sql.DB) {
+	if ok, err := (admin.Builtin{DB: conn}).Exists(ctx); err != nil {
+		slog.Warn("检查有没有系统内置管理员失败", "err", err)
+	} else if !ok {
+		slog.Warn("还没有系统内置管理员，请在服务器上执行 imctl admin create", "event", "no_builtin_admin")
 	}
 }
 

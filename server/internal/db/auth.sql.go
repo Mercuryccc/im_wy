@@ -263,7 +263,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, er
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password
+SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password, source
 FROM users
 WHERE username = ?
 `
@@ -277,6 +277,7 @@ type GetUserByUsernameRow struct {
 	FailedCount        int32
 	LockedUntil        sql.NullTime
 	MustChangePassword bool
+	Source             string
 }
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error) {
@@ -291,6 +292,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUs
 		&i.FailedCount,
 		&i.LockedUntil,
 		&i.MustChangePassword,
+		&i.Source,
 	)
 	return i, err
 }
