@@ -4,19 +4,20 @@
 mod p2p_support;
 
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use im_desktop::plugins::p2p::conn::{encode, read_frame, Fail};
-use im_desktop::plugins::p2p::discover::{beacon_gap, hello, lans, parse_hello, usable, Lan};
+use im_desktop::plugins::p2p::discover::{beacon_gap, hello, lans, parse_hello, usable, worth_trying, Lan};
 use im_desktop::plugins::p2p::files::{part_of, CHUNK};
 use im_desktop::plugins::p2p::tls::client_config;
 use im_desktop::plugins::p2p::PeerRef;
-use p2p_support::peer::{bytes, run, target, until, Peer};
-use p2p_support::{peer, serial_hex, temp_dir, TestCa};
+use p2p_support::peer::{bytes, run, target, until, Gate, Peer};
+use p2p_support::{peer, public_key, serial_hex, temp_dir, Leaf, TestCa};
 use rustls::pki_types::ServerName;
 use serde_json::json;
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UdpSocket};
 
 async fn pair(ca: &TestCa, name: &str) -> (Peer, Peer) {
     let (a, b) = (peer(9, "dv_a"), peer(17, "dv_b"));
@@ -119,7 +120,7 @@ fn files_resume_and_are_checked() {
         let data = bytes(3 * CHUNK as usize + 1234);
         std::fs::write(&src, &data).unwrap();
         let file = b.share("m1", &src, &dst);
-        let part = part_of(&file.path);
+        let part = part_of(&file);
         let fetch = |f| {
             let (node, to, steps) = (a.node.clone(), b.target(), Arc::new(std::sync::Mutex::new(Vec::new())));
             async move {
@@ -135,18 +136,20 @@ fn files_resume_and_are_checked() {
         std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
         std::fs::write(&part, &data[..have as usize]).unwrap();
         let (r, steps) = fetch(file.clone()).await;
-        assert_eq!((r, steps), (Ok(()), vec![have, have + CHUNK, have + 2 * CHUNK, data.len() as u64]));
+        assert_eq!((r, steps), (Ok(file.path.clone()), vec![have, have + CHUNK, have + 2 * CHUNK, data.len() as u64]));
         assert!(std::fs::read(&dst).unwrap() == data && !part.exists());
 
         // 没收完的部分内容不对：校验不过，删掉重取一遍
+        std::fs::remove_file(&dst).unwrap();
         std::fs::write(&part, vec![7; CHUNK as usize]).unwrap();
         let (r, steps) = fetch(file.clone()).await;
-        assert_eq!((r, steps.iter().filter(|n| **n == 0).count()), (Ok(()), 1));
+        assert_eq!((r, steps.iter().filter(|n| **n == 0).count()), (Ok(file.path.clone()), 1));
         assert!(std::fs::read(&dst).unwrap() == data);
         // 比整个文件还长：不是它的，从头来
+        std::fs::remove_file(&dst).unwrap();
         std::fs::write(&part, vec![7; data.len() + 1]).unwrap();
         let (r, steps) = fetch(file.clone()).await;
-        assert_eq!((r, steps[0]), (Ok(()), 0));
+        assert_eq!((r, steps[0]), (Ok(file.path.clone()), 0));
         assert!(std::fs::read(&dst).unwrap() == data);
 
         // 源文件内容变了、大小没变：两次都对不上，不留下错的文件
@@ -174,7 +177,7 @@ fn files_resume_and_are_checked() {
         // 空文件
         std::fs::write(&src, b"").unwrap();
         let empty = b.share("m3", &src, &dst);
-        assert_eq!(fetch(empty).await.0, Ok(()));
+        assert!(fetch(empty).await.0.is_ok());
         assert_eq!(std::fs::read(&dst).unwrap().len(), 0);
     });
 }
@@ -238,6 +241,10 @@ fn discovers_known_devices_only() {
         let mut none = gone.clone();
         (none.peer.device_id, none.addrs) = ("dv_none".into(), vec!["乱写".into()]);
         assert_eq!(b.node.probe(vec![gone.clone(), none, a.target()]).await, ["dv_a"]);
+        // 第一个地址的数据包被丢掉、一直没有回音（TEST-NET 地址），后面的照样试到
+        let mut late = a.target();
+        late.addrs.insert(0, "192.0.2.1:47100".into());
+        assert_eq!(b.node.probe(vec![late]).await, ["dv_a"]);
         b.send(&a.target(), "连上").await.unwrap();
         assert_eq!(b.node.probe(vec![target(&a.me, "127.0.0.1:1".parse().unwrap()), gone]).await, ["dv_a"]);
     });
@@ -252,5 +259,108 @@ fn lan_addresses_and_beacon_schedule() {
         assert_eq!(Lan { ip: ip.parse().unwrap(), prefix }.broadcast().to_string(), out);
     }
     assert!(!usable("127.0.0.1".parse().unwrap()) && !usable("169.254.3.4".parse().unwrap()) && usable("10.1.2.3".parse().unwrap()));
+    // 两台电脑都有的虚拟网卡地址：连上的是本机自己，不试
+    let own = Lan { ip: "192.168.56.1".parse().unwrap(), prefix: 24 };
+    let addrs = ["192.168.56.1:47100", "乱写", "10.1.30.12:47100"].map(String::from);
+    assert_eq!(worth_trying(&addrs, &[own]), ["10.1.30.12:47100".parse().unwrap()]);
     assert!(lans().iter().all(|l| usable(l.ip) && l.prefix > 0 && l.prefix <= 32), "{:?}", lans());
+}
+
+#[test]
+fn local_write_errors_are_not_network_errors() {
+    run(async {
+        let (a, b) = pair(&TestCa::new(), "write").await;
+        let dir = temp_dir("write-data");
+        let src = dir.join("源.bin");
+        std::fs::write(&src, bytes(2000)).unwrap();
+        // 保存位置的上一级是个文件：建不了目录
+        std::fs::write(dir.join("挡着"), b"x").unwrap();
+        let bad = b.share("m1", &src, &dir.join("挡着/收.bin"));
+        let failed = Err(Fail::Code("write_failed".into()));
+        assert_eq!(a.node.fetch(&b.target(), &bad, |_| ()).await, failed);
+        // 目标正被别的程序独占打开：改不了名
+        let dst = dir.join("收.bin");
+        let open = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::File::options().create(true).truncate(true).write(true), 0).open(&dst).unwrap();
+        let file = b.share("m1", &src, &dst);
+        assert_eq!(a.node.fetch(&b.target(), &file, |_| ()).await, failed);
+        drop(open);
+        // 消息 ID 里带路径的不收
+        let mut out = file.clone();
+        out.msg_id = "../m1".into();
+        assert_eq!(a.node.fetch(&b.target(), &out, |_| ()).await, Err(Fail::Code("bad_format".into())));
+
+        // 收的时候那里多出一个别的文件：不覆盖，换个名字
+        std::fs::remove_file(&dst).unwrap();
+        let (node, to, f, d) = (a.node.clone(), b.target(), file.clone(), dst.clone());
+        let saved = node.fetch(&to, &f, move |n| if n > 0 { std::fs::write(&d, "别的文件").unwrap() }).await.unwrap();
+        assert_eq!(Path::new(&saved), dir.join("收 (2).bin"));
+        assert_eq!((std::fs::read(&saved).unwrap().len(), std::fs::read_to_string(&dst).unwrap()), (2000, "别的文件".into()));
+    });
+}
+
+#[test]
+fn renewed_certificate_is_used_at_once() {
+    run(async {
+        let ca = TestCa::new();
+        let (a, b) = pair(&ca, "renew").await;
+        a.send(&b.target(), "续期前").await.unwrap();
+        let old = a.node.pool.get(&b.me).unwrap();
+        let cert = ca.issue(&public_key(&a.node.csr().unwrap()), &Leaf::of(&a.me, 7));
+        a.node.install(&ca.install_cert(&cert)).unwrap();
+        a.send(&b.target(), "续期后").await.unwrap();
+        assert_eq!(*b.serials.lock().unwrap(), [serial_hex(1), serial_hex(7)]);
+        assert!(!old.closed(), "旧连接先答完收到的请求再关");
+    });
+}
+
+#[test]
+fn dead_connections_are_replaced() {
+    run(async {
+        let ca = TestCa::new();
+        let (a, b) = pair(&ca, "dead").await;
+        // 对方断电：连接还在，但一直没有回音
+        let gate = Gate::start(b.addr).await;
+        a.send(&target(&b.me, gate.addr), "断电前").await.unwrap();
+        gate.freeze();
+        let start = Instant::now();
+        a.send(&b.target(), "换了地址").await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(18), "{:?}", start.elapsed());
+
+        // 对方换了网络后重新连过来，a 这边还不知道旧的断了：用新的这条，不因为旧的是 a 发起的就留旧的
+        a.node.pool.check(|_| false);
+        let gate = Gate::start(b.addr).await;
+        a.send(&target(&b.me, gate.addr), "换网络前").await.unwrap();
+        let old = a.node.pool.get(&b.me).unwrap();
+        gate.freeze();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        b.node.pool.check(|_| false);
+        b.send(&a.target(), "我回来了").await.unwrap();
+        until("换成新的", || a.node.pool.get(&b.me).is_some_and(|c| !Arc::ptr_eq(&c, &old))).await;
+    });
+}
+
+#[test]
+fn silent_strangers_cannot_use_up_the_slots() {
+    run(async {
+        let (a, b) = pair(&TestCa::new(), "flood").await;
+        let start = Instant::now();
+        let mut held = Vec::new();
+        let mut hold = async |from: &str, n| {
+            for _ in 0..n {
+                let s = TcpSocket::new_v4().unwrap();
+                s.bind(format!("{from}:0").parse().unwrap()).unwrap();
+                held.push(s.connect(b.addr).await.unwrap());
+            }
+        };
+        // 别的电脑连了 80 条不说话：每个来源只有 4 个名额，不影响 a
+        hold("127.0.0.2", 80).await;
+        a.send(&b.target(), "照样连得上").await.unwrap();
+        // 同一个地址的名额占满了，2 秒内不说话就让出来
+        a.node.pool.check(|_| false);
+        hold("127.0.0.1", 4).await;
+        assert!(a.send(&b.target(), "没有名额").await.is_err());
+        tokio::time::sleep(Duration::from_millis(2200)).await;
+        a.send(&b.target(), "让出来了").await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+    });
 }

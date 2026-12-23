@@ -168,7 +168,7 @@ pub async fn p2p_fetch(
     from: Target,
     file: Fetch,
     on_progress: Channel<u64>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     main_only(&webview)?;
     let report = move |n| {
         let _ = on_progress.send(n);
