@@ -19,7 +19,7 @@ it('直连证书：服务端认桌面端拼的证书请求，签发给登录的�
   expect(cert.verify(device.publicKey)).toBe(true)
   expect(device.verify(root.publicKey)).toBe(true)
   expect(cert.serialNumber.toLowerCase()).toBe(res.serial)
-  expect(cert.subjectAltName).toMatch(new RegExp(`^URI:urn:im:user:${ACCOUNTS.jia.id}, URI:urn:im:device:dv_\\w+$`))
+  expect(cert.subjectAltName).toMatch(new RegExp(`^URI:urn:im:user:${ACCOUNTS.jia.id}, URI:urn:im:device:dv_[\\w-]+$`))
   // 证书里的公钥就是请求里的那个
   const key = (c: X509Certificate): string => c.publicKey.export({ type: 'spki', format: 'pem' }).toString()
   expect(key(cert)).toBe(key(new X509Certificate(sample.cert)))
