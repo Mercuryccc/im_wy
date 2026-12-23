@@ -120,7 +120,8 @@ func (s *Service) Connected(ctx context.Context, id gateway.Identity, req protoc
 	if port <= 0 || port > 65535 {
 		port = defaultP2PPort
 	}
-	if err := s.q.SetDeviceP2P(ctx, db.SetDeviceP2PParams{LanAddrs: addrs, P2pPort: uint16(port), UpdatedAt: s.now().UTC(), ID: id.DeviceID}); err != nil {
+	if err := s.q.SetDeviceP2P(ctx, db.SetDeviceP2PParams{LanAddrs: addrs, P2pPort: uint16(port), //nolint:gosec // 上面限定了范围
+		UpdatedAt: s.now().UTC(), ID: id.DeviceID}); err != nil {
 		s.log.WarnContext(ctx, "记录终端的局域网地址失败", "device_id", id.DeviceID, "err", err)
 	}
 	if s.peers != nil {
