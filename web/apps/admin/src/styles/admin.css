@@ -27,6 +27,8 @@
 
 /* 输入框、下拉：工具条 32 高，表单和弹窗里 36 高 */
 .el-input, .el-select, .el-textarea, .el-date-editor { --el-input-border-radius: var(--r-ctl); --el-border-radius-base: var(--r-ctl); font-size: 13px; }
+.el-input__inner, .el-textarea__inner, .el-button { font-family: inherit; }
+.el-input, .el-textarea { --el-input-text-color: var(--ink); }
 .el-form .el-input, .el-form .el-select, .el-form .el-textarea { font-size: 14px; }
 .el-form .el-input:not(.el-input--small), .el-form .el-date-editor.el-input { --el-input-height: var(--h-ipt); height: var(--h-ipt); }
 .el-form .el-select:not(.el-select--small) .el-select__wrapper { min-height: var(--h-ipt); font-size: 14px; }
@@ -37,6 +39,8 @@
 .el-form-item__content { column-gap: 8px; }
 .el-form-item__label { color: var(--ink2); font-size: 13px; font-weight: 500; }
 .el-form-item.is-required:not(.is-no-asterisk) > .el-form-item__label::before { color: var(--bad-tx); }
+.el-form--label-top .el-form-item { margin-bottom: 22px; }
+.el-form--label-top .el-form-item__label { margin-bottom: 6px; line-height: 20px; }
 .el-form-item__error { font-size: 12px; line-height: 18px; padding-top: 2px; }
 .el-checkbox { --el-checkbox-input-width: 16px; --el-checkbox-input-height: 16px; --el-checkbox-input-border: 1.5px solid var(--ctl-ln); --el-checkbox-border-radius: 4px; }
 .el-radio { --el-radio-input-width: 16px; --el-radio-input-height: 16px; --el-radio-input-border: 1.5px solid var(--ctl-ln); }

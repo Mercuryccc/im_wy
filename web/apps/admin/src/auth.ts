@@ -19,11 +19,6 @@ export interface AdminIdentity {
   deptIds: number[]
 }
 
-interface AuthMeRole {
-  role: string
-  dept_id?: number
-}
-
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     identity: undefined as AdminIdentity | undefined,
@@ -48,14 +43,13 @@ export const useAuthStore = defineStore('auth', {
     },
     async fetchMe(): Promise<void> {
       const me = await adminClient.api.me()
-      const roles = (me.roles ?? []) as unknown as Array<AuthMeRole | string>
-      const norm = roles.map((r) => (typeof r === 'string' ? { role: r } : r))
+      const roles = me.roles ?? []
       this.identity = {
         id: me.id,
         username: me.username,
         display_name: me.display_name,
-        roles: norm.map((r) => r.role).filter((r): r is AdminRole => r === 'sysadmin' || r === 'dept_admin'),
-        deptIds: norm.flatMap((r) => (r.role === 'dept_admin' && r.dept_id ? [r.dept_id] : [])),
+        roles: roles.map((r) => r.role).filter((r): r is AdminRole => r === 'sysadmin' || r === 'dept_admin'),
+        deptIds: roles.flatMap((r) => (r.role === 'dept_admin' && r.dept ? [r.dept.id] : [])),
       }
     },
     async login(username: string, password: string): Promise<'ok' | 'must-change-password'> {

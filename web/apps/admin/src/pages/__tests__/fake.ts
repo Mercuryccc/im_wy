@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import type { AdminDept, AdminUser } from '@im/protocol'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
+import { expect, vi } from 'vitest'
 import type { Component } from 'vue'
 import { useAuthStore, type AdminRole } from '../../auth'
 import { resetClient } from './fake-client'
@@ -10,11 +11,15 @@ import { resetClient } from './fake-client'
 const wait = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 let mounted: { unmount: () => void } | undefined
 
-/** 每个用例开始前调：清掉上一个页面、请求记录和登记的响应。 */
-export function reset(): void {
+function close(): void {
   mounted?.unmount()
   mounted = undefined
   document.body.innerHTML = ''
+}
+
+/** 每个用例开始前调：清掉上一个页面、请求记录和登记的响应。 */
+export function reset(): void {
+  close()
   resetClient()
 }
 
@@ -26,6 +31,7 @@ export async function open(page: Component, props: Record<string, unknown> = {},
     unobserve(): void {}
     disconnect(): void {}
   }
+  close()
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: [role], deptIds } })
@@ -65,6 +71,9 @@ export async function fill(label: string, value: string): Promise<void> {
 }
 
 export const pageText = (): string => (document.body.textContent ?? '').replace(/\s+/g, ' ')
+
+/** 等页面上出现这段文字：表单的错误说明晚 100 毫秒才显示。 */
+export const shows = (text: string): Promise<void> => vi.waitFor(() => expect(pageText()).toContain(text))
 
 const dept = (id: number, parent: number | undefined, name: string, sort: number, total: number): AdminDept => ({
   id, parent_id: parent, name, sort, leaders: [], admins: [], member_count: total, total_count: total,

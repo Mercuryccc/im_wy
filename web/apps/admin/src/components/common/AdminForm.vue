@@ -57,6 +57,7 @@ defineExpose({ submit: onSubmit })
     :rules="props.rules"
     :label-width="props.labelWidth"
     :label-position="props.labelPosition"
+    :require-asterisk-position="props.labelPosition === 'top' ? 'right' : 'left'"
     @submit.prevent="onSubmit"
   >
     <slot />
