@@ -215,7 +215,7 @@ func writeServer(dir string, service *pair, hosts []string, now time.Time) error
 }
 
 func readServer(dir string) (*tls.Certificate, error) {
-	b, err := os.ReadFile(filepath.Join(dir, serverFile))
+	b, err := os.ReadFile(filepath.Join(dir, serverFile)) //nolint:gosec // 目录来自配置，文件名是写死的
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func hostsOf(c *x509.Certificate) []string {
 }
 
 func loadCert(dir, name string) (*x509.Certificate, error) {
-	b, err := os.ReadFile(filepath.Join(dir, name+".crt"))
+	b, err := os.ReadFile(filepath.Join(dir, name+".crt")) //nolint:gosec // 目录来自配置，文件名是写死的
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotInitialized
 	}
@@ -254,7 +254,7 @@ func loadPair(dir, name string) (*pair, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(filepath.Join(dir, name+".key"))
+	b, err := os.ReadFile(filepath.Join(dir, name+".key")) //nolint:gosec // 目录来自配置，文件名是写死的
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +287,7 @@ func encodeKey(k *ecdsa.PrivateKey) ([]byte, error) {
 
 // writeFile 写只有本账号能读的文件并落盘。
 func writeFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 同上
 	if err != nil {
 		return err
 	}
