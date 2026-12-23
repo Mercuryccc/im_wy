@@ -2,7 +2,7 @@
  * 群设置里的机器人管理（docs/api/http/apps.md「群主和群管理员：群机器人」）。
  * Webhook 地址和签名密钥服务端只存哈希或密文，只在添加、重置、开启签名时返回一次：放在 secret 里，由界面提醒先复制。
  */
-import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef } from 'vue'
 import { ApiError } from '@im/core'
 import type { Robot, RobotCredentials, RobotListResponse, RobotUpdateRequest } from '@im/protocol'
 import { im } from '../client'
@@ -90,8 +90,8 @@ export interface RobotSecret {
   copied: string[]
 }
 
-/** lost：重新取列表时发现自己已经不在群里，或群已经没有了。 */
-export function useRobots(conv: () => number, lost?: () => void) {
+/** me：本人的 ID。lost：重新取列表时发现自己已经不在群里，或群已经没有了。 */
+export function useRobots(conv: () => number, me: () => number, lost?: () => void) {
   const list = ref<RobotListResponse>()
   const failed = ref(false)
   const busy = ref(false)
@@ -99,8 +99,10 @@ export function useRobots(conv: () => number, lost?: () => void) {
   const awaiting = ref(false)
   const secret = ref<RobotSecret>()
   /** 启用了签名、但没拿到密钥的机器人：提醒去重置一次。 */
-  const keyless = ref<number>()
+  const keyless = ref<number[]>([])
   const errors = ref<DraftErrors>({})
+  /** 添加了但没有收到结果：取到新的列表以前不能再添加，免得建出两个。 */
+  const unsureAdd = shallowRef<{ had: number[]; name: string; sign: boolean }>()
   let loads = 0
   let closed = false
   if (getCurrentScope()) onScopeDispose(() => (closed = true))
@@ -111,19 +113,48 @@ export function useRobots(conv: () => number, lost?: () => void) {
   /** 现在关掉会丢掉还没复制的地址或密钥。 */
   const unsaved = computed(() => awaiting.value || [secret.value?.url, secret.value?.key].some((x) => x && !secret.value?.copied.includes(x)))
 
-  async function load(): Promise<void> {
+  /** 返回有没有取到；中途又取了一次、这一次作废时为 undefined。 */
+  async function load(): Promise<boolean | undefined> {
     const mine = ++loads
     try {
       const got = await im.convs.robots(conv())
-      if (mine !== loads) return
+      if (mine !== loads) return undefined
       list.value = got
       failed.value = false
+      const last = unsureAdd.value
+      unsureAdd.value = undefined
+      // 其实加上了，还启用了签名：密钥没有人拿到
+      // 手上的列表可能是旧的，别人也可能加了同名的：只认本人加的、最新的那个
+      const made = last?.sign ? got.items.filter((r) => r.created_by.id === me() && r.name === last.name && r.sign_enabled && !last.had.includes(r.id)) : []
+      if (made.length) noKey(Math.max(...made.map((r) => r.id)))
+      return true
     } catch (e) {
-      if (mine !== loads) return
+      if (mine !== loads) return undefined
       failed.value = true
-      if (!list.value?.can_manage || !(e instanceof ApiError) || !['not_member', 'not_found'].includes(e.code)) return
-      list.value = { ...list.value, can_manage: false }
-      lost?.()
+      if (list.value?.can_manage && e instanceof ApiError && ['not_member', 'not_found'].includes(e.code)) {
+        list.value = { ...list.value, can_manage: false }
+        lost?.()
+      }
+      return false
+    }
+  }
+
+  function noKey(id: number): void {
+    if (!keyless.value.includes(id)) keyless.value = [...keyless.value, id]
+  }
+
+  /** 保存前取一次最新的，返回有没有取到；取的时候算正在处理，不能重复点。forKey：接着要提交的会返回密钥，从现在起就算在等。 */
+  async function recheck(forKey = false): Promise<boolean> {
+    if (busy.value) return false
+    busy.value = true
+    awaiting.value = forKey
+    try {
+      for (;;) {
+        const got = await load()
+        if (got !== undefined) return got
+      }
+    } finally {
+      busy.value = awaiting.value = false
     }
   }
 
@@ -134,10 +165,10 @@ export function useRobots(conv: () => number, lost?: () => void) {
     refreshRobot(robot.id)
   }
 
-  function reveal(title: string, creds: RobotCredentials | undefined): void {
+  function reveal(id: number, title: string, creds: RobotCredentials | undefined): void {
     if (!creds?.webhook_url && !creds?.sign_secret) return
     secret.value = { title, url: creds.webhook_url, key: creds.sign_secret, copied: [] }
-    if (creds.sign_secret) keyless.value = undefined
+    if (creds.sign_secret) keyless.value = keyless.value.filter((x) => x !== id)
     // 等结果时界面已经关掉：没有地方显示了
     if (closed) toast(`${title}：地址或密钥没有显示出来，要用的话请到群设置里重置一次`, 'warn', 6000)
   }
@@ -146,18 +177,21 @@ export function useRobots(conv: () => number, lost?: () => void) {
    * 一次只做一件；出错时说明原因并重新取列表（可能被别人删了、停用了，或自己不再是管理员）。
    * unsure：结果不确定时的说明——没收到回应，或 5xx（中间的代理超时、服务端正在切换，可能已经生效）。
    */
-  async function run(work: () => Promise<void>, unsure: string): Promise<boolean> {
+  async function run(work: () => Promise<void>, unsure: string, onUnsure?: () => void): Promise<boolean> {
     if (busy.value) return false
     busy.value = true
     errors.value = {}
     try {
       await work()
       loads += 1 // 之前发出的列表请求已经是旧的
+      if (failed.value || unsureAdd.value) void load() // 手上的列表本来就不是最新的
       return true
     } catch (e) {
+      const known = e instanceof ApiError && e.status < 500
+      if (!known) onUnsure?.()
       const fields = e instanceof ApiError ? (e.details.fields as Record<string, unknown> | undefined) : undefined
       for (const [key, at, text] of FIELD_ERRORS) if (fields?.[key]) errors.value[at] = text
-      if (!Object.keys(errors.value).length) toast(e instanceof ApiError && e.status < 500 && e.msg ? e.msg : unsure, 'bad', 6000)
+      if (!Object.keys(errors.value).length) toast(known && e.msg ? e.msg : unsure, 'bad', 6000)
       void load()
       return false
     } finally {
@@ -166,13 +200,15 @@ export function useRobots(conv: () => number, lost?: () => void) {
     }
   }
 
-  function add(d: RobotDraft): Promise<boolean> {
+  async function add(d: RobotDraft): Promise<boolean> {
+    if (unsureAdd.value) return false
+    const last = { had: robots.value.map((r) => r.id), name: d.name.trim(), sign: d.sign }
     return run(async () => {
       awaiting.value = true
       const { robot, credentials } = await im.convs.addRobot(conv(), { name: d.name.trim(), desc: d.desc.trim(), format: d.format, sign_enabled: d.sign, ip_allowlist: parseIps(d.ips) })
       put(robot)
-      reveal(`已添加“${robot.name}”`, credentials)
-    }, '没有收到结果。如果列表里已经有这个机器人，请在它的“设置”里重置一次地址')
+      reveal(robot.id, `已添加“${robot.name}”`, credentials)
+    }, `没有收到结果。请看看列表里有没有这个机器人，有的话在它的“设置”里把${d.sign ? '地址和签名密钥各' : '地址'}重置一次`, () => (unsureAdd.value = last))
   }
 
   /** base：打开表单时的值，只提交和它不同的栏目，不把别人刚改的盖掉。 */
@@ -182,34 +218,34 @@ export function useRobots(conv: () => number, lost?: () => void) {
     const keys = changedKeys(base, d)
     if (!keys.length) return true
     const req = Object.fromEntries(keys.map((key) => [field[key], all[field[key]]])) as RobotUpdateRequest
-    if (req.sign_enabled) keyless.value = robot.id
     return run(async () => {
       awaiting.value = !!req.sign_enabled
       const res = await im.convs.updateRobot(conv(), robot.id, req)
       put(res.robot)
-      reveal(`“${res.robot.name}”已启用签名校验`, res.credentials)
+      reveal(robot.id, `“${res.robot.name}”已启用签名校验`, res.credentials)
       if (secret.value) return
       // 上一次其实已经启用，只是没收到回应：这一次不会再给密钥
-      if (req.sign_enabled) toast('已保存。签名校验之前已经启用，没有新的密钥，请重置一次签名密钥', 'warn', 6000)
-      else toast('已保存', 'ok')
-    }, `没有收到结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次签名密钥' : ''}`)
+      if (!req.sign_enabled) return toast('已保存', 'ok')
+      noKey(robot.id)
+      toast('已保存。签名校验之前已经启用，没有新的密钥，请重置一次签名密钥', 'warn', 6000)
+    }, `没有收到结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次签名密钥' : ''}`, () => req.sign_enabled && noKey(robot.id))
   }
 
   function setEnabled(robot: Robot, enabled: boolean): Promise<boolean> {
-    return run(async () => put(await im.convs.enableRobot(conv(), robot.id, enabled)), '没有连上服务器，请稍后重试')
+    return run(async () => put(await im.convs.enableRobot(conv(), robot.id, enabled)), `没有收到结果，请看看列表里是不是已经${enabled ? '启用' : '停用'}`)
   }
 
   function resetUrl(robot: Robot): Promise<boolean> {
     return run(async () => {
       awaiting.value = true
-      reveal(`“${robot.name}”的新地址`, await im.convs.resetRobotKey(conv(), robot.id))
+      reveal(robot.id, `“${robot.name}”的新地址`, await im.convs.resetRobotKey(conv(), robot.id))
     }, '没有收到结果，旧地址可能已经失效，请再重置一次')
   }
 
   function resetKey(robot: Robot): Promise<boolean> {
     return run(async () => {
       awaiting.value = true
-      reveal(`“${robot.name}”的新签名密钥`, await im.convs.resetRobotSecret(conv(), robot.id))
+      reveal(robot.id, `“${robot.name}”的新签名密钥`, await im.convs.resetRobotSecret(conv(), robot.id))
     }, '没有收到结果，旧密钥可能已经失效，请再重置一次')
   }
 
@@ -221,5 +257,5 @@ export function useRobots(conv: () => number, lost?: () => void) {
     }, '没有收到结果，请看看列表里还有没有')
   }
 
-  return { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, load, add, update, setEnabled, resetUrl, resetKey, remove }
+  return { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, unsureAdd, load, recheck, add, update, setEnabled, resetUrl, resetKey, remove }
 }

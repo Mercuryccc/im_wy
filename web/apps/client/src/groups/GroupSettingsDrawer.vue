@@ -111,8 +111,16 @@ const closing = shallowRef<() => void>()
 
 /** 关抽屉，或换成别的群（then）；有还没复制的地址时先问一句。会话失效时外壳整个换掉，不经过这里。 */
 function close(then: () => void = () => emit('close')): void {
-  if (robots.value?.unsaved) closing.value = then
-  else then()
+  if (!robots.value?.unsaved) return then()
+  robots.value.stay()
+  closing.value = then
+}
+
+/** 回到显示地址的地方；在选人页时也退出来，已经选的人留着。 */
+function backToCopy(): void {
+  closing.value = undefined
+  adding.value = false
+  tab.value = 'robots'
 }
 
 defineExpose({ close })
@@ -689,6 +697,7 @@ async function confirmDissolve(): Promise<void> {
         ref="robots"
         :conv-id="convId"
         :manager="caps.isOwner || caps.isAdmin"
+        :me="meId"
         @lost="refresh"
       />
       <div
@@ -711,7 +720,7 @@ async function confirmDissolve(): Promise<void> {
       cancel-text="回去复制"
       danger
       @confirm="closing()"
-      @cancel="closing = undefined; tab = 'robots'"
+      @cancel="backToCopy"
     />
     <ImDialog
       v-if="removing"
@@ -734,7 +743,7 @@ async function confirmDissolve(): Promise<void> {
     <ImDialog
       v-if="leaving"
       title="退出群聊"
-      body="退出后不再收到这个群的消息，聊天记录仍按保留期限存档。"
+      :body="`${robots?.unsaved ? '机器人的新地址或密钥还没有复制，退出后不能再查看，也不能自己重置。' : ''}退出后不再收到这个群的消息，聊天记录仍按保留期限存档。`"
       confirm-text="退出"
       danger
       @confirm="confirmLeave"
