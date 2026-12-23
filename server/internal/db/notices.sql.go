@@ -34,6 +34,24 @@ func (q *Queries) BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) 
 	return result.RowsAffected()
 }
 
+const clearNoticeRecipients = `-- name: ClearNoticeRecipients :execrows
+DELETE FROM announcement_recipients WHERE ann_id = ? LIMIT ?
+`
+
+type ClearNoticeRecipientsParams struct {
+	AnnID int64
+	Limit int32
+}
+
+// 上次发布中途断开留下的接收人，分批删。
+func (q *Queries) ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearNoticeRecipients, arg.AnnID, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const copyNoticeFile = `-- name: CopyNoticeFile :execresult
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, ann_id, source, bound_at, created_at)
 SELECT f.blob_id, f.name, f.mime, 'user', ?, 'notice', ?,
@@ -82,6 +100,34 @@ func (q *Queries) DeleteNoticeDraft(ctx context.Context, id int64) error {
 	return err
 }
 
+const getNotice = `-- name: GetNotice :one
+SELECT id, title, summary, body, attachments, scope, scope_kind, important, publisher_id, publish_dept_id, request_id, status, recipient_count, published_at, recalled_at, reminded_at FROM announcements WHERE id = ? AND status = 'published'
+`
+
+func (q *Queries) GetNotice(ctx context.Context, id int64) (Announcement, error) {
+	row := q.db.QueryRowContext(ctx, getNotice, id)
+	var i Announcement
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Summary,
+		&i.Body,
+		&i.Attachments,
+		&i.Scope,
+		&i.ScopeKind,
+		&i.Important,
+		&i.PublisherID,
+		&i.PublishDeptID,
+		&i.RequestID,
+		&i.Status,
+		&i.RecipientCount,
+		&i.PublishedAt,
+		&i.RecalledAt,
+		&i.RemindedAt,
+	)
+	return i, err
+}
+
 const getNoticeDraft = `-- name: GetNoticeDraft :one
 SELECT id, author_id, title, body, attachments, scope, important, publish_dept_id, created_at, updated_at FROM announcement_drafts WHERE id = ? AND author_id = ?
 `
@@ -107,6 +153,43 @@ func (q *Queries) GetNoticeDraft(ctx context.Context, arg GetNoticeDraftParams) 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertNotice = `-- name: InsertNotice :execlastid
+INSERT INTO announcements (title, summary, body, attachments, scope, scope_kind, important, publisher_id, publish_dept_id, request_id, status, published_at)
+VALUES (?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, 'publishing', ?)
+`
+
+type InsertNoticeParams struct {
+	Title         string
+	Summary       string
+	Body          string
+	Scope         json.RawMessage
+	ScopeKind     string
+	Important     bool
+	PublisherID   int64
+	PublishDeptID int64
+	RequestID     sql.NullString
+	PublishedAt   time.Time
+}
+
+func (q *Queries) InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertNotice,
+		arg.Title,
+		arg.Summary,
+		arg.Body,
+		arg.Scope,
+		arg.ScopeKind,
+		arg.Important,
+		arg.PublisherID,
+		arg.PublishDeptID,
+		arg.RequestID,
+		arg.PublishedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const insertNoticeDraft = `-- name: InsertNoticeDraft :execlastid
@@ -144,6 +227,65 @@ func (q *Queries) InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftPa
 	return result.LastInsertId()
 }
 
+const insertNoticeRecipients = `-- name: InsertNoticeRecipients :execrows
+INSERT INTO announcement_recipients (ann_id, user_id, need_ack)
+SELECT ?, u.id, ? FROM users u WHERE u.id IN (/*SLICE:user_ids*/?)
+`
+
+type InsertNoticeRecipientsParams struct {
+	AnnID   int64
+	NeedAck bool
+	UserIds []int64
+}
+
+func (q *Queries) InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error) {
+	query := insertNoticeRecipients
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.AnnID)
+	queryParams = append(queryParams, arg.NeedAck)
+	if len(arg.UserIds) > 0 {
+		for _, v := range arg.UserIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", strings.Repeat(",?", len(arg.UserIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:user_ids*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const lockNotice = `-- name: LockNotice :one
+SELECT id, title, summary, body, attachments, scope, scope_kind, important, publisher_id, publish_dept_id, request_id, status, recipient_count, published_at, recalled_at, reminded_at FROM announcements WHERE id = ? FOR UPDATE
+`
+
+func (q *Queries) LockNotice(ctx context.Context, id int64) (Announcement, error) {
+	row := q.db.QueryRowContext(ctx, lockNotice, id)
+	var i Announcement
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Summary,
+		&i.Body,
+		&i.Attachments,
+		&i.Scope,
+		&i.ScopeKind,
+		&i.Important,
+		&i.PublisherID,
+		&i.PublishDeptID,
+		&i.RequestID,
+		&i.Status,
+		&i.RecipientCount,
+		&i.PublishedAt,
+		&i.RecalledAt,
+		&i.RemindedAt,
+	)
+	return i, err
+}
+
 const lockNoticeAuthor = `-- name: LockNoticeAuthor :exec
 SELECT id FROM users WHERE id = ? FOR UPDATE
 `
@@ -179,6 +321,37 @@ func (q *Queries) LockNoticeDraft(ctx context.Context, arg LockNoticeDraftParams
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const markNoticePublished = `-- name: MarkNoticePublished :exec
+UPDATE announcements SET status = 'published', recipient_count = ? WHERE id = ?
+`
+
+type MarkNoticePublishedParams struct {
+	RecipientCount int32
+	ID             int64
+}
+
+func (q *Queries) MarkNoticePublished(ctx context.Context, arg MarkNoticePublishedParams) error {
+	_, err := q.db.ExecContext(ctx, markNoticePublished, arg.RecipientCount, arg.ID)
+	return err
+}
+
+const noticeByRequest = `-- name: NoticeByRequest :one
+SELECT id FROM announcements WHERE publisher_id = ? AND request_id = ?
+`
+
+type NoticeByRequestParams struct {
+	PublisherID int64
+	RequestID   sql.NullString
+}
+
+// 同一发布人用这个 request_id 发布过的公告。
+func (q *Queries) NoticeByRequest(ctx context.Context, arg NoticeByRequestParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, noticeByRequest, arg.PublisherID, arg.RequestID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const noticeDrafts = `-- name: NoticeDrafts :many
@@ -273,6 +446,27 @@ func (q *Queries) NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRo
 	return items, nil
 }
 
+const noticeRecipient = `-- name: NoticeRecipient :one
+SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_id = ?
+`
+
+type NoticeRecipientParams struct {
+	AnnID  int64
+	UserID int64
+}
+
+type NoticeRecipientRow struct {
+	ReadAt  sql.NullTime
+	AckedAt sql.NullTime
+}
+
+func (q *Queries) NoticeRecipient(ctx context.Context, arg NoticeRecipientParams) (NoticeRecipientRow, error) {
+	row := q.db.QueryRowContext(ctx, noticeRecipient, arg.AnnID, arg.UserID)
+	var i NoticeRecipientRow
+	err := row.Scan(&i.ReadAt, &i.AckedAt)
+	return i, err
+}
+
 const releaseNoticeFiles = `-- name: ReleaseNoticeFiles :exec
 UPDATE files SET bound_at = NULL WHERE id IN (/*SLICE:ids*/?) AND purpose = 'notice' AND ann_id IS NULL
 `
@@ -290,6 +484,20 @@ func (q *Queries) ReleaseNoticeFiles(ctx context.Context, ids []int64) error {
 		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const setNoticeAttachments = `-- name: SetNoticeAttachments :exec
+UPDATE announcements SET attachments = ? WHERE id = ?
+`
+
+type SetNoticeAttachmentsParams struct {
+	Attachments json.RawMessage
+	ID          int64
+}
+
+func (q *Queries) SetNoticeAttachments(ctx context.Context, arg SetNoticeAttachmentsParams) error {
+	_, err := q.db.ExecContext(ctx, setNoticeAttachments, arg.Attachments, arg.ID)
 	return err
 }
 
