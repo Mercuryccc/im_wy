@@ -14,7 +14,7 @@
  * - 远程擦除（admin.md「device_wipe」）：收到 device_wipe 推送，或 auth、刷新、登录回 device_wiped 时，
  *   删除本机全部本地数据（options.onWipe）和设备 ID，回登录页，不再重连。
  */
-import type { AuthLoginResponse, AuthRole, AuthUser, AuthPasswordPolicy, Frame, WSAuthResponse } from '@im/protocol'
+import type { AuthLoginResponse, AuthMeResponse, AuthRole, AuthUser, AuthPasswordPolicy, Frame, WSAuthResponse } from '@im/protocol'
 import { AuthApi, type FetchLike } from './api'
 import { ConvApi } from './conv-api'
 import { FileApi } from './file-api'
@@ -59,6 +59,12 @@ const DEVICE_ID_KEY = 'im.device_id'
 /** 浏览器端：本机已退出、服务端还没吊销（值是退出的时间）。 */
 const LOGOUT_PENDING_KEY = 'im.logout_pending'
 const REFRESH_STORE_KEY = 'im.refresh'
+/** 桌面端：上次登录的用户，服务器不可达时启动用。 */
+const USER_STORE_KEY = 'im.user'
+/** 刷新令牌等这么久没有回应就算连不上：刷新时占着跨标签页的锁，不能一直等。 */
+const REFRESH_TIMEOUT_MS = 30_000
+/** 启动时等服务器回应这么久，再不行就先用本机缓存进入主界面。 */
+const OFFLINE_START_MS = 3000
 const DEVICE_PLATFORM = { browser: 'web', tauri: 'windows' } as const
 
 export interface CreateClientOptions {
@@ -79,6 +85,11 @@ export interface CreateClientOptions {
 export interface LanInfo {
   lan_addrs: string[]
   p2p_port: number
+}
+
+interface StoredUser {
+  user: AuthUser
+  roles: AuthMeResponse['roles']
 }
 
 interface StoredRefresh {
@@ -226,6 +237,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     session += 1
     user = undefined
     mustChange = false
+    offlineStart = false
     accessToken = undefined
     roles.length = 0
     serverOffsetMs = 0
@@ -233,6 +245,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     refreshTimer = undefined
     transport.stop()
     void persistRefreshToken(undefined)
+    if (runtime.kind === 'tauri') void runtime.store.set(USER_STORE_KEY, undefined)
     setState('anonymous')
   }
 
@@ -281,6 +294,8 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   /** 待吊销的访问令牌：只在内存，吊销后或重新登录后丢掉。 */
   let revokeToken: string | undefined
+  /** 桌面端用缓存进入后没连上服务器就退出：没有访问令牌，留着刷新令牌，连上后换一个再退出。 */
+  let revokeRefresh: StoredRefresh | undefined
   let revoking: Promise<void> | undefined
   let revokeTimer: ReturnType<typeof setTimeout> | undefined
   let pendingShown = false
@@ -309,7 +324,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   }
 
   function logoutPending(): boolean {
-    if (runtime.kind !== 'browser') return revokeToken !== undefined
+    if (runtime.kind !== 'browser') return revokeToken !== undefined || revokeRefresh !== undefined
     if (pendingInMemory) return true
     try {
       return localStorage.getItem(LOGOUT_PENDING_KEY) !== null
@@ -334,6 +349,7 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   function endLogout(): void {
     revokeToken = undefined
+    revokeRefresh = undefined
     unmarkLogout()
     stopRevoke()
     showPending(false)
@@ -358,6 +374,10 @@ export function createClient(options: CreateClientOptions): ImClient {
               if (isWiped(e)) return wipeDevice(e.msg)
               if (!(e instanceof ApiError) || (!token && !refreshRejected(e))) throw e
             }
+          }
+          if (!token && revokeRefresh) {
+            token = revokeToken = (await api.refresh(revokeRefresh, abort.signal)).access_token
+            revokeRefresh = undefined // 换过一次就作废了
           }
           if (token) await api.logout(token, abort.signal)
         })
@@ -386,13 +406,16 @@ export function createClient(options: CreateClientOptions): ImClient {
   function doRefresh(): Promise<void> {
     if (refreshing) return refreshing
     const current = session
+    const abort = new AbortController()
     refreshing = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
         await withLock(async () => {
           if (logoutPending()) throw new ApiError(401, 'unauthorized', '已退出登录')
           const desktop = runtime.kind === 'tauri'
           const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
-          const res = await api.refresh(desktop ? { refresh_token: stored?.refresh_token, device_id: stored?.device_id } : undefined)
+          timer = setTimeout(() => abort.abort(), REFRESH_TIMEOUT_MS)
+          const res = await api.refresh(desktop ? { refresh_token: stored?.refresh_token, device_id: stored?.device_id } : undefined, abort.signal)
           if (current === session) setTokens(res)
           else if (revokeToken) revokeToken = res.access_token // 刷新途中退出了：要吊销的是新令牌
         })
@@ -410,6 +433,7 @@ export function createClient(options: CreateClientOptions): ImClient {
         }
         // 还没登录（启动时恢复会话）又连不上：保留刷新令牌，留在登录页，下次启动再试
       } finally {
+        if (timer) clearTimeout(timer)
         refreshing = undefined
       }
     })()
@@ -424,6 +448,8 @@ export function createClient(options: CreateClientOptions): ImClient {
     return `${protocol}://${typeof location !== 'undefined' ? location.host : '127.0.0.1:8080'}/ws`
   }
 
+  /** 用本机缓存进入的：上线后再取一次本人的资料和角色。 */
+  let offlineStart = false
   let lan: LanInfo | undefined
   let resyncGate: (() => boolean) | undefined
   let resyncing = false
@@ -462,9 +488,14 @@ export function createClient(options: CreateClientOptions): ImClient {
     onAuthFailed: async () => {
       // 被拒说明令牌过期或已吊销：刷新一次（浏览器端凭 Cookie），拿到新令牌再连；刷新失败 doRefresh 回登录页
       await doRefresh()
-      return accessToken !== undefined
+      return accessToken !== undefined || (offlineStart && !!user)
     },
+    beforeAuth: () => (accessToken ? undefined : doRefresh().then(() => accessToken !== undefined)),
     onStatus: (status) => {
+      if (status === 'online' && offlineStart) {
+        offlineStart = false
+        void loadRoles()
+      }
       resyncing = status === 'online' && !!resyncGate?.()
       syncWsState()
     },
@@ -483,7 +514,7 @@ export function createClient(options: CreateClientOptions): ImClient {
   }
 
   function connectWs(): void {
-    if (!accessToken) return
+    if (!accessToken && !offlineStart) return
     transport.start()
     syncWsState()
   }
@@ -577,28 +608,33 @@ export function createClient(options: CreateClientOptions): ImClient {
       const stored = desktop ? ((await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined) : undefined
       if (!desktop && accessToken) return 'ok'
       if (desktop && !stored) return 'anonymous'
-      await doRefresh()
-      if (!accessToken || !user) {
-        // 刷新成功但还没有用户信息（页面刷新后 user 为空）→ 拉 me
-        if (accessToken) {
-          const me = await api.me()
-          user = { id: me.id, username: me.username, display_name: me.display_name }
-          roles.splice(0, roles.length, ...me.roles)
-          connectWs()
-          return 'ok'
+      const cached = desktop ? ((await runtime.store.get(USER_STORE_KEY)) as StoredUser | undefined) : undefined
+      const current = session
+      const restored = (async () => {
+        await doRefresh()
+        if (!accessToken || user) return // 没换到令牌，或者已经用缓存进入了
+        const me = await api.me()
+        if (current === session && !user) applyMe(me)
+      })()
+      if (!cached) await restored
+      else {
+        // 连不上（不是被拒绝）或迟迟没有回应：先用本机缓存进入，之后照常重连，恢复后先刷新令牌再认证
+        await Promise.race([restored.catch(() => undefined), new Promise((r) => setTimeout(r, OFFLINE_START_MS))])
+        if (current === session && !user) {
+          offlineStart = true
+          user = cached.user
+          roles.splice(0, roles.length, ...cached.roles)
         }
-        return 'anonymous'
       }
-      const me = await api.me()
-      user = { id: me.id, username: me.username, display_name: me.display_name }
-      roles.splice(0, roles.length, ...me.roles)
+      if (!user) return 'anonymous'
       connectWs()
       return 'ok'
     },
 
     async logout() {
       const token = accessToken
-      if (!token) return clearSession()
+      if (!token && offlineStart) revokeRefresh = (await runtime.store.get(REFRESH_STORE_KEY)) as StoredRefresh | undefined
+      if (!token && !revokeRefresh) return clearSession()
       revokeToken = token
       markLogout()
       clearSession()
@@ -608,7 +644,10 @@ export function createClient(options: CreateClientOptions): ImClient {
     async changePassword(oldPassword, newPassword) {
       await api.changePassword({ old_password: oldPassword, new_password: newPassword })
       mustChange = false
-      if (user) connectWs()
+      if (user) {
+        void loadRoles()
+        connectWs()
+      }
       syncWsState()
     },
 
@@ -628,11 +667,18 @@ export function createClient(options: CreateClientOptions): ImClient {
     setTokens(res)
   }
 
+  function applyMe(me: AuthMeResponse): void {
+    user = { id: me.id, username: me.username, display_name: me.display_name }
+    roles.splice(0, roles.length, ...me.roles)
+    if (runtime.kind === 'tauri') void runtime.store.set(USER_STORE_KEY, { user, roles: me.roles } satisfies StoredUser)
+  }
+
   /** 取 /auth/me 的角色（登录响应里没有）；失败不影响登录，只是不显示“管理后台”入口。 */
   async function loadRoles(): Promise<void> {
+    const current = session
     try {
       const me = await api.me()
-      roles.splice(0, roles.length, ...me.roles)
+      if (current === session) applyMe(me)
     } catch {
       /* 忽略 */
     }
