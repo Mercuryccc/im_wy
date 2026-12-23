@@ -667,6 +667,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
 - 表情加进收藏、换上头像时给本人的文件记录记下 `bound_at`，所以「无人引用的文件」只会删上传后 7 天还没用掉的。
 - 每天的清理（im-worker 的定时任务，时间是服务器本地时间）：
   - `upload_cleanup`（03:20）：删除到期（创建后 7 天）的上传会话和它们的临时块；上传后 7 天没用掉的文件记录；加进收藏满 7 天、又已经移出收藏的表情图片；`tmp/` 里 8 天以前留下的临时文件。`stats` 为 `uploads_deleted`、`files_deleted`；删了文件记录时写操作日志 `file.upload_cleanup`。
+  - `blob_gc`（03:30，[monitor.md](monitor.md#定时任务)）：先记下没有文件记录引用的 blob（`blobs.orphaned_at`，迁移 000053），满 24 小时仍没有引用的删除，连同缩略图、转换的 PDF 和抽取的正文；期间又被引用（秒传到同样的内容）的重新算起。先删数据库里的，再删磁盘上的；磁盘上没删成的记服务日志，要人工删除。删了才写操作日志。
 - 文件对象：
   - `preview`：图片和 PDF 为 `ready`；文本文件为 `ready`；Office 文件见「Office 转换任务」；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：见「缩略图任务」；完成上传的响应里图片一般是 `pending`，客户端先显示占位，稍后再取缩略图。

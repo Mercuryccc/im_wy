@@ -2,8 +2,12 @@ package file
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,5 +84,65 @@ func TestCleanUploads(t *testing.T) {
 		if err := e.conn.QueryRow("SELECT COUNT(*) FROM files WHERE id = ?", id).Scan(&n); err != nil || (n == 1) != want {
 			t.Errorf("文件 %d 还在 = %d, %v", id, n, err)
 		}
+	}
+}
+
+// 没有引用的 blob 过 24 小时才删，连同缩略图；期间又被引用的不删，重新算起；还有别的记录引用的不删。
+func TestCollect(t *testing.T) {
+	e := newEnv(t)
+	audit := &recAuditor{}
+	e.svc.auditor = audit
+	onDisk := func(id BlobID) bool {
+		_, err := os.Stat(e.disk.blobPath(id))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	blob := func(name string) (int64, BlobID) {
+		id := e.file(t, 1, "chat", 0, []byte(name))
+		b := e.blobOf(t, id)
+		e.exec(t, "UPDATE blobs SET sha256 = ? WHERE id = ?", []byte(strings.Repeat(name, 32)), b[:])
+		return id, b
+	}
+	a, blobA := blob("a")
+	b, blobB := blob("b")
+	c, blobC := blob("c")
+	th := e.blobOf(t, e.file(t, 1, "chat", 0, []byte("thumb")))
+	e.exec(t, "DELETE FROM files WHERE blob_id = ?", th[:])
+	e.exec(t, "UPDATE blobs SET thumb_blob_id = ? WHERE id = ?", th[:], blobA[:])
+	e.exec(t, "INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, created_at) SELECT blob_id, name, mime, 'user', 2, 'space', ? FROM files WHERE id = ?", t0, c)
+	e.exec(t, "DELETE FROM files WHERE id IN (?, ?, ?)", a, b, c)
+
+	day := func(want int64, gone ...BlobID) {
+		t.Helper()
+		if res := runJob(t, e.svc.collect); res.Stats["blobs_deleted"] != want {
+			t.Errorf("%s：%+v", e.now.Format(time.DateTime), res)
+		}
+		for _, id := range []BlobID{blobA, blobB, blobC, th} {
+			if onDisk(id) == slices.Contains(gone, id) {
+				t.Errorf("%s：blob %s 在磁盘上 = %v", e.now.Format(time.DateTime), id, onDisk(id))
+			}
+		}
+	}
+	day(0)
+	e.now = e.now.Add(23 * time.Hour)
+	day(0)
+	e.exec(t, "INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, created_at) VALUES (?, 'b', 'text/plain', 'user', 2, 'chat', ?)", blobB[:], e.now)
+	e.now = e.now.Add(time.Hour - 2*time.Second) // 比前一天早两秒运行
+	day(1, blobA, th)
+	if len(audit.got) != 1 || audit.got[0].Detail["bytes_freed"] != int64(len("a")+len("thumb")) {
+		t.Errorf("日志 = %+v", audit.got)
+	}
+	e.exec(t, "DELETE FROM files WHERE blob_id = ?", blobB[:])
+	e.now = e.now.Add(24 * time.Hour)
+	day(0, blobA, th) // 重新算起
+	e.now = e.now.Add(24 * time.Hour)
+	day(1, blobA, th, blobB)
+
+	// 删之前那一刻又有人引用
+	e.exec(t, "UPDATE blobs SET orphaned_at = ? WHERE id = ?", t0, blobC[:])
+	if n, err := e.svc.removeOrphan(context.Background(), blobC[:]); n != 0 || err != nil || !onDisk(blobC) {
+		t.Errorf("还有人引用的删掉了：%d, %v", n, err)
 	}
 }
