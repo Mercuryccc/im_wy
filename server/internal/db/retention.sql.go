@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -228,4 +229,21 @@ func (q *Queries) KeepExpiredFiles(ctx context.Context, arg KeepExpiredFilesPara
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
+}
+
+const lastRetention = `-- name: LastRetention :one
+SELECT id, stats FROM job_runs WHERE kind = 'retention' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1
+`
+
+type LastRetentionRow struct {
+	ID    int64
+	Stats json.RawMessage
+}
+
+// 最近一次做完的保留期清理。
+func (q *Queries) LastRetention(ctx context.Context) (LastRetentionRow, error) {
+	row := q.db.QueryRowContext(ctx, lastRetention)
+	var i LastRetentionRow
+	err := row.Scan(&i.ID, &i.Stats)
+	return i, err
 }

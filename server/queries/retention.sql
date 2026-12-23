@@ -36,3 +36,7 @@ DELETE FROM files WHERE id IN (sqlc.slice(ids));
 -- name: DeleteForwardsBefore :execrows
 -- 转发请求的结果只用来认出 24 小时内的重试。
 DELETE FROM forward_requests WHERE created_at < ? LIMIT 5000;
+
+-- name: LastRetention :one
+-- 最近一次做完的保留期清理。
+SELECT id, stats FROM job_runs WHERE kind = 'retention' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1;

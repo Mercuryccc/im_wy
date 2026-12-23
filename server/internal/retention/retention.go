@@ -28,6 +28,11 @@ const (
 	statMessagesBefore = "messages_before"
 	statFilesBefore    = "files_before"
 	statUnfinished     = "unfinished"
+
+	// unfinished 里的值
+	unfinishedMessages = "messages"
+	unfinishedFiles    = "files"
+	unfinishedSearch   = "search"
 )
 
 // Settings 提供保留期限，由 settings.Service 实现。
@@ -141,13 +146,13 @@ func (c *Cleaner) run(ctx context.Context, r *task.JobRun) (task.Result, error) 
 	if !p.messages.IsZero() {
 		stats[statMessagesBefore] = p.messages.Format(timeStyle)
 		if err := c.messages(ctx, p, &sum, step); err != nil {
-			unfinished, errs = append(unfinished, "messages"), append(errs, fmt.Errorf("删除到期的消息：%w", err))
+			unfinished, errs = append(unfinished, unfinishedMessages), append(errs, fmt.Errorf("删除到期的消息：%w", err))
 		}
 	}
 	if !p.files.IsZero() {
 		stats[statFilesBefore] = p.files.Format(timeStyle)
 		if err := c.files(ctx, p, &sum, step); err != nil {
-			unfinished, errs = append(unfinished, "files"), append(errs, fmt.Errorf("删除到期的聊天文件：%w", err))
+			unfinished, errs = append(unfinished, unfinishedFiles), append(errs, fmt.Errorf("删除到期的聊天文件：%w", err))
 		}
 	}
 	res := task.Result{Stats: stats}
@@ -156,7 +161,7 @@ func (c *Cleaner) run(ctx context.Context, r *task.JobRun) (task.Result, error) 
 		sum.docs, sum.indices = sum.docs+docs, indices
 		if err != nil { // 数据库里已经删掉，搜不到了；索引里剩下的下一次一起删
 			c.Log.WarnContext(ctx, "清理搜索索引失败，下次继续", "err", err)
-			res.Partial, unfinished = true, append(unfinished, "search")
+			res.Partial, unfinished = true, append(unfinished, unfinishedSearch)
 		}
 	}
 	stats["messages_deleted"], stats["files_deleted"] = sum.messages, sum.files
