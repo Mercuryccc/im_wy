@@ -1,0 +1,152 @@
+package admin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"im/server/internal/xlsx"
+)
+
+// importFile 拼一个导入文件；每行的单元格用“|”隔开。
+func importFile(users, depts []string) []byte {
+	cells := func(header []string, lines []string) [][]string {
+		rows := [][]string{header}
+		for _, l := range lines {
+			rows = append(rows, strings.Split(l, "|"))
+		}
+		return rows
+	}
+	return xlsx.Write(xlsx.Sheet{Name: "人员", Rows: cells(userColumns, users)}, xlsx.Sheet{Name: "部门", Rows: cells(deptColumns, depts)})
+}
+
+func (e *env) plan(t *testing.T, users, depts []string) *importPlan {
+	t.Helper()
+	d, err := parseImport(importFile(users, depts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.org.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := d.check(context.Background(), e.svc.q, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestImportCheckUsers(t *testing.T) {
+	e := newEnv(t)
+	e.reg(t, "R0001", "pending", 3, t0)
+	e.exec(t, "UPDATE users SET email = 'li@example.invalid' WHERE id = ?", li)
+	long := strings.Repeat("长", 33)
+	p := e.plan(t, []string{
+		"示例：张三|IT0100|13800000100|信息技术部|工程师||",
+		"甲|N0001|13900000001|信息技术部/运维组、 财务部 |工程师|A@Example.invalid|2026-12-01", // 第 3 行：可以导入
+		"||||||", // 空行不算
+		"|||||bad|2026/13/1",
+		long + "|N 1|139|财务部|" + long + "||",
+		"乙|n0001|13900000002|财务部|会计|a@example.invalid|",
+		"丙|t0009|13900000003|财务部|会计|LI@example.invalid|",
+		"丁|R0001|13900000004|财务部、财务部|会计||",
+		"戊|N0002|13700000009|财务部|会计||",
+		"己|N0003|13900000001|后勤处、|后勤||",
+		"庚|N0004|13900000005|本单位/财务部|会计||",
+		"辛|N0005|13900000006|、|会计||",
+		"壬|N0006|13900000007|信息技术部 / 运维组、|工程师||2026-12-01|多出来的列不管", // 可以导入
+	}, nil)
+	var got []string
+	for _, i := range p.issues {
+		got = append(got, fmt.Sprintf("%s %d %s %s %s %s：%s", i.Sheet, i.Row, i.Name, i.Column, i.Level, i.Code, i.Msg))
+	}
+	want := []string{
+		"users 5  姓名 error required：姓名不能为空", "users 5  工号 error required：工号不能为空", "users 5  手机号 error required：手机号不能为空",
+		"users 5  部门 error required：部门不能为空", "users 5  职务 error required：职务不能为空", "users 5  邮箱 error invalid：邮箱格式不对",
+		"users 5  入职日期 error invalid：入职日期格式不对，应为 Excel 日期或 YYYY-MM-DD",
+		"users 6 " + long + " 姓名 error too_long：姓名超过 32 字", "users 6 " + long + " 工号 error invalid：工号只能含字母、数字、- 和 _",
+		"users 6 " + long + " 手机号 error invalid：手机号应为 11 位数字", "users 6 " + long + " 职务 error too_long：职务超过 32 字",
+		"users 7 乙 工号 error duplicate_in_file：工号 n0001 在文件里重复", "users 7 乙 邮箱 error duplicate_in_file：邮箱 a@example.invalid 在文件里重复",
+		"users 8 丙 工号 error employee_no_exists：工号 T0009 已存在（运维组 · 王强）", "users 8 丙 邮箱 error email_exists：邮箱 li@example.invalid 已有人使用",
+		"users 9 丁 工号 error employee_no_exists：工号 R0001 已有待审核的注册申请", "users 9 丁 部门 error invalid：部门“财务部”写了两次",
+		"users 10 戊 手机号 confirm phone_exists：手机号 13700000009 与已有人员或文件里的其他行相同",
+		"users 11 己 手机号 confirm phone_exists：手机号 13900000001 与已有人员或文件里的其他行相同", "users 11 己 部门 confirm dept_not_found：部门“后勤处”不存在，可先新建部门",
+		"users 12 庚 部门 confirm dept_not_found：部门“本单位/财务部”不存在，可先新建部门",
+		"users 13 辛 部门 error invalid：部门格式不对，多个部门用“、”分隔",
+	}
+	if g, w := strings.Join(got, "\n"), strings.Join(want, "\n"); g != w {
+		t.Errorf("问题 =\n%s\n应为\n%s", g, w)
+	}
+	if len(p.users) != 2 || p.errorRows != 6 || p.users[0].row != 3 || fmt.Sprint(p.users[0].depts) != "[信息技术部/运维组 财务部]" ||
+		p.users[0].email != "a@example.invalid" || p.users[0].joinedOn != "2026-12-01" || p.users[1].no != "N0006" {
+		t.Errorf("可以导入 %+v，错误 %d 行", p.users, p.errorRows)
+	}
+}
+
+func TestImportCheckDepts(t *testing.T) {
+	e := newEnv(t)
+	e.exec(t, "UPDATE departments SET code = 'D-01' WHERE id = 4")
+	e.exec(t, "UPDATE departments SET name = '采购/仓库' WHERE id = 32")
+	e.exec(t, "UPDATE org_state SET seq = seq + 1")
+	p := e.plan(t, []string{"甲|N0001|13900000001|后勤处/车队|司机||", "乙|N0002|13900000002|后勤处/食堂/后厨|厨师||"}, []string{
+		"示例：信息技术部/运维组|D-1",
+		"财务部|D-99", // 已有的直接使用，编号不看
+		"后勤处|D-02",
+		"后勤处/ 车队|",
+		"后勤处|",
+		"|D-03",
+		"后勤处//食堂|",
+		"后勤处/食堂/后厨|",
+		"信息技术部/" + strings.Repeat("长", 33) + "|",
+		"信息技术部/开发组|d-02",
+		"信息技术部/测试组|d-01",
+		"信息技术部/安全组|" + strings.Repeat("长", 33),
+		"后勤处/食堂|",
+		"采购/仓库|",
+	})
+	var got []string
+	for _, i := range p.issues {
+		got = append(got, fmt.Sprintf("%s %d %s %s %s", i.Sheet, i.Row, i.Column, i.Level, i.Code))
+	}
+	if g, w := strings.Join(got, "\n"), strings.Join([]string{"users 3 部门 confirm dept_not_found", "depts 6 部门路径 error duplicate_in_file", "depts 7 部门路径 error required",
+		"depts 8 部门路径 error invalid", "depts 9 部门路径 confirm dept_not_found", "depts 10 部门路径 error too_long", "depts 11 部门编号 error duplicate_in_file",
+		"depts 12 部门编号 error invalid", "depts 13 部门编号 error too_long", "depts 15 部门路径 confirm dept_not_found"}, "\n"); g != w {
+		t.Errorf("问题 =\n%s\n应为\n%s", g, w)
+	}
+	if s := fmt.Sprintf("%+v", p.depts); s != "[{path:后勤处 parent: name:后勤处 code:D-02} {path:后勤处/车队 parent:后勤处 name:车队 code:} {path:后勤处/食堂 parent:后勤处 name:食堂 code:}]" {
+		t.Errorf("要新建的部门 = %s", s)
+	}
+}
+
+func TestParseImport(t *testing.T) {
+	many := make([]string, 5001)
+	for i := range many {
+		many[i] = "甲"
+	}
+	for name, c := range map[string]struct {
+		raw  []byte
+		want string
+	}{
+		"不是 xlsx":  {[]byte("姓名,工号"), "not_xlsx"},
+		"没有人员表":    {xlsx.Write(xlsx.Sheet{Name: "部门", Rows: [][]string{deptColumns}}), "bad_header"},
+		"人员表是空的":   {xlsx.Write(xlsx.Sheet{Name: "人员"}), "bad_header"},
+		"人员表头不对":   {xlsx.Write(xlsx.Sheet{Name: "人员", Rows: [][]string{{"工号", "姓名"}}}), "bad_header"},
+		"部门表头不对":   {xlsx.Write(xlsx.Sheet{Name: "人员", Rows: [][]string{userColumns}}, xlsx.Sheet{Name: "部门", Rows: [][]string{{"部门"}}}), "bad_header"},
+		"5001 行":   {importFile(many, nil), "too_many_rows"},
+		"6000 行":   {importFile(append(many, many[:999]...), nil), "too_many_rows"},
+		"5000 行":   {importFile(append([]string{"示例"}, many[:5000]...), nil), ""},
+		"没有部门表也可以": {xlsx.Write(xlsx.Sheet{Name: "人员", Rows: [][]string{userColumns}}), ""},
+	} {
+		got := ""
+		var e *Error
+		if _, err := parseImport(c.raw); errors.As(err, &e) {
+			got = fmt.Sprint(e.Body.Details["reason"])
+		}
+		if got != c.want {
+			t.Errorf("%s = %s，应为 %s", name, got, c.want)
+		}
+	}
+}

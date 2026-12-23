@@ -126,3 +126,6 @@ ORDER BY logged_in_at DESC, id;
 
 -- name: SetDeviceWipe :exec
 UPDATE devices SET wipe_pending = TRUE, wipe_delivered_at = NULL, updated_at = ? WHERE id = ?;
+
+-- name: ListPendingUsernames :many
+SELECT username FROM registrations WHERE status = 'pending';

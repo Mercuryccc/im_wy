@@ -215,6 +215,7 @@ type Querier interface {
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
 	// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
 	ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) ([]ListP2PDevicesRow, error)
+	ListPendingUsernames(ctx context.Context) ([]string, error)
 	// 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
 	ListRegistrations(ctx context.Context, arg ListRegistrationsParams) ([]ListRegistrationsRow, error)
 	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
