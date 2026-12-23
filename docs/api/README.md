@@ -317,3 +317,4 @@
 | 管理后台与审计 · 管理后台接口复核后的修正（禁用账号） | http/admin.md、http/audit.md、http/convs.md | 批量禁用的结果加 `incomplete`（没做完时才有）；转让群主到了时限时返回 200 和 `incomplete`，原来是 500；禁用账号的日志分成两条：`admin.user.disable` 在账号禁用后立即写，转让群主和删除共享的结果写新动作 `admin.user.disable_cleanup` |
 | 降级模式 · 签名原文解析改严 | offline.md | `sync.offline`：签名原文里有不认识的键（区分大小写）、重复的键、`5e0` 或 `5.0` 这样的数字、`null` 时整条按 `bad_format` 拒收，`id` 为空字符串；原来忽略不认识的字段。以后签名对象加字段要升 `v`。和桌面端直连接收的规则一致。协议结构没有改 |
 | 管理后台与审计 · 操作日志（数据库收权复核后的修正） | http/audit.md | 写明管理、应用、清理三个数据库账号要分开，配成同一个时 `imserver migrate` 报错、不改权限；接口没有变化 |
+| 账号、组织与登录 · 内置管理员 | http/auth.md、http/admin.md、http/audit.md | 新增「内置管理员」：`admin` 只能在服务器上用 `imctl admin create` 创建、`imctl admin reset-password` 重置，初始密码只在终端显示一次，登录后必须先改密；接口没有变化。新增操作日志动作 `ops.admin_create`、`ops.admin_reset_password` |

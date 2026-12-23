@@ -238,6 +238,7 @@
 | `audit.chain.verify` | 校验哈希链。系统管理员发起时写一条（`sysadmin`，带 IP，`detail` 为 `verify_id`、`trigger`）；每次校验结束再写一条结果（`system`，用 imctl 校验时为 `ops`），`detail` 为 `verify_id`、`trigger`、`status`、`from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，每日任务另带当天的锚点 `anchor` | 本文 |
 | `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引（用 imctl 发起时写一条，带系统账号；结束时再写一条结果） | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
+| `ops.admin_create`、`ops.admin_reset_password` | 在服务器上创建系统内置管理员、重置它的密码（`detail` 为 `os_user`、`host`，重置时另有 `revoked_devices`） | [auth.md](auth.md#内置管理员) |
 | `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |
 | `space.open`、`mkdir`、`add_file`、`rename`、`move`、`delete`、`restore`、`set_perm`、`set_quota` | 文件库操作 | [spaces.md](spaces.md) |
 | `space.restore_version`、`share`、`purge`、`empty_trash`、`trash_purge`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、清理到期的回收站（自动任务）、后台删除空间 | [spaces.md](spaces.md) |

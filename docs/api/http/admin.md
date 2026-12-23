@@ -309,7 +309,7 @@
 - 服务端生成新的随机初始密码，只在响应里出现一次；同时清零失败计数、解除锁定。
 - 吊销此人全部终端的令牌和设备证书，在线终端收到 `kicked`（`reason` 为 `admin`），随后以 4003 断开；结束此人的全部单点登录会话（[../sso.md](../sso.md#单点退出)）。
 - 密码策略的 `force_change_after_reset` 为 true 时，下次登录必须先改密码。
-- 系统内置管理员 `admin` 的密码不能在后台重置，防止系统管理员之间互相夺权：只能由本人修改，或在服务器上用 `imctl admin reset-password` 重置（由运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」提供）。
+- 系统内置管理员 `admin` 的密码不能在后台重置，防止系统管理员之间互相夺权：只能由本人修改，或在服务器上用 `imctl admin reset-password` 重置（[auth.md](auth.md#内置管理员)）。
 
 响应 200：`{"initial_password": "…", "must_change_password": true}`。
 
