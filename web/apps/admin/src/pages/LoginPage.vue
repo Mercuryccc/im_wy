@@ -16,6 +16,8 @@ const username = ref(localStorage.getItem('im.admin_username') ?? '')
 const password = ref('')
 const submitting = ref(false)
 const errorMsg = ref('')
+/** 后台只在浏览器里用，页面的来源就是服务器。 */
+const host = location.host
 const errorKind = ref<'warn' | 'bad' | 'info'>('bad')
 
 async function submit(): Promise<void> {
@@ -62,7 +64,7 @@ async function submit(): Promise<void> {
         管理后台
       </h1>
       <p class="sub">
-        局域网聊天工作台 · 统一认证 · 服务器 im.local
+        局域网聊天工作台 · 统一认证 · 服务器 {{ host }}
       </p>
       <ImAlert
         v-if="errorMsg"

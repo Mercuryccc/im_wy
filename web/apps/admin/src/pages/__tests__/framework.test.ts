@@ -33,8 +33,10 @@ describe('菜单按角色过滤', () => {
     expect(items).toContain('人员与部门')
     expect(items).toContain('操作日志')
     expect(items).toContain('应用与机器人')
-    expect(items).toContain('AI 模型与路由')
-    expect(items).toContain('概览与运行监控')
+    expect(items).toContain('模型与路由')
+    expect(items).toContain('概览与监控')
+    // 原型里标 V2 的不显示
+    for (const v2 of ['审批模板', '敏感词与文件管控', '考勤同步']) expect(items).not.toContain(v2)
   })
 
   it('部门管理员只看到「人员与部门」', () => {
