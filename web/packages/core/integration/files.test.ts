@@ -174,8 +174,8 @@ describe('转发', () => {
     ids.push(await jia.engine.sendMessage(conv, 'file', { file: { id: info.id } }))
     await jia.received(conv, ids[2]!)
 
-    // 丙不在群里：转到和丙的单聊，不管请求里的先后
-    const target = (await jia.client.convs.direct({ user_id: ACCOUNTS.bing.id })).id
+    // 丙不在原来的群里，转到另一个有丙的群（不用单聊：messages.test.ts 要数甲丙单聊的未读）；请求里的先后不影响顺序
+    const target = (await jia.client.convs.createGroup({ name: '合并转发目标群', user_ids: [ACCOUNTS.bing.id] })).id
     const req = { id: uuid7(), msg_ids: [...ids].reverse(), mode: 'merged', target_conv_ids: [target] }
     const { items } = await jia.client.convs.forward(conv, req)
     const recordId = items[0]!.msg_ids![0]!
