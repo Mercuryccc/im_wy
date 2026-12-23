@@ -460,6 +460,10 @@ type User struct {
 	AvatarFileID sql.NullInt64
 	// 用过的最大头像版本，只增不减
 	AvatarVer int64
+	// 最近一次锁定的时间（UTC）；没锁定时为 NULL
+	LockedAt sql.NullTime
+	// 最后一次输错密码的来源 IP
+	FailedIp string
 }
 
 type UserDepartment struct {

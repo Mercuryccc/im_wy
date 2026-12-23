@@ -58,6 +58,12 @@ func eachStore(t *testing.T, fn func(t *testing.T, e *env)) {
 	})
 }
 
+func newMySQLEnv(t *testing.T) *env {
+	t.Helper()
+	conn := mysqltest.New(t)
+	return newEnv(t, NewMySQLStore(conn), sqlSeeder{conn})
+}
+
 func newEnv(t *testing.T, store Store, seed seeder) *env {
 	t.Helper()
 	settings := DefaultLoginSettings()

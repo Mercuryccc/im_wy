@@ -17,17 +17,17 @@ FOR UPDATE;
 
 -- name: SetUserFailures :exec
 UPDATE users
-SET failed_count = ?, locked_until = ?, updated_at = ?
+SET failed_count = ?, locked_until = ?, locked_at = ?, failed_ip = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetUserLoggedIn :exec
 UPDATE users
-SET failed_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
+SET failed_count = 0, locked_until = NULL, locked_at = NULL, last_login_at = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetUserPassword :exec
 UPDATE users
-SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, updated_at = ?
+SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ?
 WHERE id = ?;
 
 -- name: ListUserRoles :many

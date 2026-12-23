@@ -112,7 +112,7 @@ func (m *memStore) updateUser(id int64, fn func(*User)) error {
 	return nil
 }
 
-func (m *memStore) SetUserFailures(_ context.Context, id int64, count int, lockedUntil, _ time.Time) error {
+func (m *memStore) SetUserFailures(_ context.Context, id int64, count int, lockedUntil time.Time, _ string, _ time.Time) error {
 	return m.updateUser(id, func(u *User) { u.FailedCount, u.LockedUntil = count, lockedUntil })
 }
 
