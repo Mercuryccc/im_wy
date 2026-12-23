@@ -78,6 +78,8 @@ type Querier interface {
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
+	// 创建系统内置管理员时，还没通过的同名申请作废：这时还没有人能到后台去退回。
+	DeleteOpenRegistration(ctx context.Context, username string) (int64, error)
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	// 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
 	DeleteRejectedRegistration(ctx context.Context, username string) error

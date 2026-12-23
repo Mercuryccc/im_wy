@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,8 +32,22 @@ func TestAdminUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if err := adminCmd(context.Background(), []string{"create"}, f); err == nil || !strings.Contains(err.Error(), "终端") {
-		t.Errorf("输出到文件：%v", err)
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = r.Close(), w.Close() }()
+	for _, out := range []*os.File{f, null, w} { // 空设备也是字符设备，但没有人看得到密码
+		for _, sub := range []string{"create", "reset-password"} {
+			if err := adminCmd(context.Background(), []string{sub}, out); err == nil || !strings.Contains(err.Error(), "终端") {
+				t.Errorf("%s 输出到 %s：%v", sub, out.Name(), err)
+			}
+		}
 	}
 }
 
@@ -100,6 +115,9 @@ func TestBuiltinAdmin(t *testing.T) {
 	if code != "" || !res.MustChangePassword {
 		t.Fatalf("用初始密码登录 = %+v %s", res, code)
 	}
+	if ids := snap.LiveDepts(); len(ids) != 1 {
+		t.Errorf("新装的系统应建好最上级部门：%v", ids)
+	}
 	if u, ok := snap.User(res.User.ID); !ok || !u.Builtin || u.DisplayName != "系统管理员" {
 		t.Errorf("组织数据里的内置管理员 = %+v %v", u, ok)
 	}
@@ -143,7 +161,7 @@ func TestBuiltinAdmin(t *testing.T) {
 		t.Errorf("重置后用新密码登录 = %+v %s", res, code)
 	}
 
-	rows, err := conn.Query("SELECT CONCAT_WS(' ', actor_role, action, summary, detail) FROM audit_log ORDER BY id")
+	rows, err := conn.Query("SELECT CONCAT_WS(' ', actor_role, action, target, target_label, summary, detail) FROM audit_log ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +177,9 @@ func TestBuiltinAdmin(t *testing.T) {
 		}
 		logs = append(logs, s)
 	}
-	if err := rows.Err(); err != nil || len(logs) != 2 || !strings.HasPrefix(logs[0], "ops ops.admin_create ") || !strings.Contains(logs[0], "os_user") ||
-		!strings.HasPrefix(logs[1], "ops ops.admin_reset_password ") || !strings.Contains(logs[1], `"revoked_devices":1`) {
+	object := fmt.Sprintf(" user:%d 系统管理员（admin） ", res.User.ID)
+	if err := rows.Err(); err != nil || len(logs) != 2 || !strings.HasPrefix(logs[0], "ops ops.admin_create"+object) || !strings.Contains(logs[0], "os_user") ||
+		!strings.Contains(logs[0], "root_dept_id") || !strings.HasPrefix(logs[1], "ops ops.admin_reset_password"+object) || !strings.Contains(logs[1], `"revoked_devices":1`) {
 		t.Errorf("操作日志 = %q，%v", logs, err)
 	}
 }
@@ -183,17 +202,19 @@ func TestBuiltinAdminTaken(t *testing.T) {
 	}
 }
 
-// 完整走一遍命令：读环境变量、检查迁移、输出到字符设备（空设备代替终端）。
+// 完整走一遍命令：读环境变量、检查迁移、显示密码。测试里没有终端，用文件代替。
 func TestAdminCommand(t *testing.T) {
 	conn, dsn := mysqltest.NewDSN(t)
 	t.Setenv("IM_MYSQL_DSN", dsn)
-	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	out, err := os.Create(filepath.Join(t.TempDir(), "tty"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = null.Close() }()
+	defer func() { _ = out.Close() }()
+	terminal = func(f *os.File) bool { return f == out }
+	defer func() { terminal = isTerminal }()
 	for _, sub := range []string{"create", "reset-password"} {
-		if err := adminCmd(context.Background(), []string{sub}, null); err != nil {
+		if err := adminCmd(context.Background(), []string{sub}, out); err != nil {
 			t.Errorf("%s：%v", sub, err)
 		}
 	}
