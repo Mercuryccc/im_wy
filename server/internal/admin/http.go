@@ -44,7 +44,8 @@ func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 type need int
 
 const (
-	sysOnly need = iota // 只有系统管理员
+	sysOnly  need = iota // 只有系统管理员
+	anyAdmin             // 系统管理员和部门管理员；部门管理员还要在 Service 里按管理范围判断
 )
 
 type route struct {
@@ -56,6 +57,8 @@ type route struct {
 // routes 是本模块的全部接口。测试按它检查每个接口的权限。
 func (h *Handler) routes() []route {
 	return []route{
+		{"GET", "/users", anyAdmin, h.listUsers},
+		{"GET", "/users/:user_id", anyAdmin, h.getUser},
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
 		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
 		{"GET", "/settings/messages", sysOnly, h.messageSettings},

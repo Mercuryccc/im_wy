@@ -182,6 +182,9 @@ type Querier interface {
 	LeaveMembers(ctx context.Context, arg LeaveMembersParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
 	ListActiveSessions(ctx context.Context, arg ListActiveSessionsParams) ([]ListActiveSessionsRow, error)
+	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
+	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
+	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。

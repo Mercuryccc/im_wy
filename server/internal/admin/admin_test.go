@@ -74,8 +74,9 @@ func newEnv(t *testing.T) *env {
 	}{{wang, "王强", "active", []int64{32}}, {zhang, "张伟", "active", []int64{3, 4}}, {li, "李娜", "active", []int64{3}},
 		{qian, "钱敏", "active", []int64{4, 32}}, {chen, "陈静", "disabled", []int64{4}}, {liu, "刘洋", "active", []int64{4}},
 		{root, "周管理", "active", []int64{3}}, {boss, "吴总", "active", []int64{1}}} {
-		e.exec(t, `INSERT INTO users (id, username, display_name, password_hash, status, source, created_at, updated_at)
-			VALUES (?, ?, ?, 'x', ?, 'manual', ?, ?)`, u.id, fmt.Sprintf("T%04d", u.id), u.name, u.status, t0, t0)
+		no := fmt.Sprintf("T%04d", u.id)
+		e.exec(t, `INSERT INTO users (id, username, employee_no, display_name, password_hash, phone, status, source, last_login_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, 'x', ?, ?, 'manual', ?, ?, ?)`, u.id, no, no, u.name, fmt.Sprintf("137000000%02d", u.id), u.status, t0, t0, t0)
 		for i, d := range u.depts {
 			e.exec(t, "INSERT INTO user_departments (user_id, dept_id, is_primary) VALUES (?, ?, ?)", u.id, d, i == 0)
 		}

@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"time"
 )
 
@@ -41,4 +42,109 @@ func (q *Queries) CountMessagesBefore(ctx context.Context, createdAt time.Time) 
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const listAdminUsers = `-- name: ListAdminUsers :many
+SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
+       disabled_reason, disabled_at, source, last_login_at, created_at
+FROM users
+WHERE ? = 0 OR id = ?
+ORDER BY username
+`
+
+type ListAdminUsersParams struct {
+	UserID int64
+}
+
+type ListAdminUsersRow struct {
+	ID             int64
+	Username       string
+	DisplayName    string
+	EmployeeNo     string
+	Phone          string
+	Email          sql.NullString
+	JoinedOn       sql.NullTime
+	Status         string
+	FailedCount    int32
+	LockedUntil    sql.NullTime
+	DisabledReason sql.NullString
+	DisabledAt     sql.NullTime
+	Source         string
+	LastLoginAt    sql.NullTime
+	CreatedAt      time.Time
+}
+
+// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
+func (q *Queries) ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAdminUsers, arg.UserID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAdminUsersRow
+	for rows.Next() {
+		var i ListAdminUsersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.EmployeeNo,
+			&i.Phone,
+			&i.Email,
+			&i.JoinedOn,
+			&i.Status,
+			&i.FailedCount,
+			&i.LockedUntil,
+			&i.DisabledReason,
+			&i.DisabledAt,
+			&i.Source,
+			&i.LastLoginAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRoles = `-- name: ListAllRoles :many
+SELECT user_id, role, dept_id
+FROM user_roles
+ORDER BY role DESC, user_id, dept_id
+`
+
+type ListAllRolesRow struct {
+	UserID int64
+	Role   string
+	DeptID int64
+}
+
+func (q *Queries) ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllRoles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllRolesRow
+	for rows.Next() {
+		var i ListAllRolesRow
+		if err := rows.Scan(&i.UserID, &i.Role, &i.DeptID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
