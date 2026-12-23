@@ -127,6 +127,16 @@ func TestPublishRefused(t *testing.T) {
 	} {
 		wantCode(t, e.call(t, c.user, "POST", "", c.req, c.status, nil), c.code, c.details)
 	}
+	// 不能拿别人的草稿和草稿里的附件来发布，系统管理员也不行；草稿原样留着
+	file := e.file(t, li, "notice", "a.txt")
+	var d, kept protocol.NoticeDraft
+	e.call(t, li, "POST", "/drafts", protocol.NoticeDraftSaveRequest{Title: "草稿", AttachmentFileIDs: []int64{file}}, 201, &d)
+	wantCode(t, e.call(t, admin, "POST", "", with(func(r *protocol.NoticeCreateRequest) { r.DraftID = d.ID }), 404, nil), protocol.CodeNotFound, "")
+	wantCode(t, e.call(t, admin, "POST", "", with(func(r *protocol.NoticeCreateRequest) { r.AttachmentFileIDs = []int64{file} }), 400, nil), protocol.CodeInvalidRequest, "attachment_file_ids")
+	if e.call(t, li, "GET", fmt.Sprintf("/drafts/%d", d.ID), nil, 200, &kept); len(kept.Attachments) != 1 {
+		t.Errorf("别人试过之后的草稿 = %+v", kept)
+	}
+	e.audits = nil
 	e.svc.limiter = denyLimiter{}
 	wantCode(t, e.call(t, li, "POST", "", ok, 429, nil), protocol.CodeRateLimited, `"retry_after":2`)
 	if n := e.count(t, "announcements") + e.count(t, "announcement_recipients"); n != 0 || len(e.pushes)+len(e.audits) != 0 {

@@ -85,7 +85,7 @@ func (s *Service) SaveDraft(ctx context.Context, a Actor, id int64, req protocol
 	}
 	created, now := id == 0, s.now()
 	var out *protocol.NoticeDraft
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		var have []int64
 		if created {
 			if err := q.LockNoticeAuthor(ctx, a.UserID); err != nil {
@@ -143,7 +143,7 @@ func (s *Service) DeleteDraft(ctx context.Context, a Actor, id int64) error {
 		return err
 	}
 	var d db.AnnouncementDraft
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		var err error
 		if d, err = q.LockNoticeDraft(ctx, db.LockNoticeDraftParams{ID: id, AuthorID: a.UserID}); err != nil {
 			return err

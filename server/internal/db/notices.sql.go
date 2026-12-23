@@ -407,7 +407,7 @@ func (q *Queries) MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) 
 
 const myNotices = `-- name: MyNotices :many
 SELECT STRAIGHT_JOIN r.ann_id
-FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+FROM announcement_recipients r FORCE INDEX (idx_announcement_recipients_user) JOIN announcements a ON a.id = r.ann_id
 WHERE r.user_id = ? AND r.ann_id < ? AND a.status = 'published' AND a.recalled_at IS NULL
 ORDER BY r.ann_id DESC LIMIT ?
 `
@@ -420,6 +420,7 @@ type MyNoticesParams struct {
 
 // 本人收到的、没撤回的公告，按公告 ID（即发布的先后）倒序，从 before 之前取 n 条。
 // STRAIGHT_JOIN 固定先按人取接收记录，不会从公告表翻起；下面几条相同。
+// 固定索引：不指定时优化器会选以 user_id 开头的别的索引，把本人的全部记录读出来再排序。
 func (q *Queries) MyNotices(ctx context.Context, arg MyNoticesParams) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, myNotices, arg.UserID, arg.BeforeID, arg.Limit)
 	if err != nil {
@@ -690,6 +691,33 @@ func (q *Queries) NoticeRecipient(ctx context.Context, arg NoticeRecipientParams
 	return i, err
 }
 
+const noticeRecipientIDs = `-- name: NoticeRecipientIDs :many
+SELECT user_id FROM announcement_recipients WHERE ann_id = ?
+`
+
+func (q *Queries) NoticeRecipientIDs(ctx context.Context, annID int64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, noticeRecipientIDs, annID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var user_id int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const noticeRecipients = `-- name: NoticeRecipients :many
 SELECT user_id, read_at, acked_at FROM announcement_recipients WHERE ann_id = ?
 `
@@ -888,6 +916,34 @@ func (q *Queries) SetNoticeAttachments(ctx context.Context, arg SetNoticeAttachm
 	return err
 }
 
+const setNoticeRecalled = `-- name: SetNoticeRecalled :exec
+UPDATE announcements SET recalled_at = ? WHERE id = ?
+`
+
+type SetNoticeRecalledParams struct {
+	RecalledAt sql.NullTime
+	ID         int64
+}
+
+func (q *Queries) SetNoticeRecalled(ctx context.Context, arg SetNoticeRecalledParams) error {
+	_, err := q.db.ExecContext(ctx, setNoticeRecalled, arg.RecalledAt, arg.ID)
+	return err
+}
+
+const setNoticeReminded = `-- name: SetNoticeReminded :exec
+UPDATE announcements SET reminded_at = ? WHERE id = ?
+`
+
+type SetNoticeRemindedParams struct {
+	RemindedAt sql.NullTime
+	ID         int64
+}
+
+func (q *Queries) SetNoticeReminded(ctx context.Context, arg SetNoticeRemindedParams) error {
+	_, err := q.db.ExecContext(ctx, setNoticeReminded, arg.RemindedAt, arg.ID)
+	return err
+}
+
 const shareNotice = `-- name: ShareNotice :one
 SELECT important, recalled_at FROM announcements WHERE id = ? AND status = 'published' FOR SHARE
 `
@@ -903,6 +959,33 @@ func (q *Queries) ShareNotice(ctx context.Context, id int64) (ShareNoticeRow, er
 	var i ShareNoticeRow
 	err := row.Scan(&i.Important, &i.RecalledAt)
 	return i, err
+}
+
+const unreadRecipients = `-- name: UnreadRecipients :many
+SELECT user_id FROM announcement_recipients WHERE ann_id = ? AND read_at IS NULL
+`
+
+func (q *Queries) UnreadRecipients(ctx context.Context, annID int64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, unreadRecipients, annID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var user_id int64
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateNoticeDraft = `-- name: UpdateNoticeDraft :exec

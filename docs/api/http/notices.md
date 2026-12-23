@@ -1,6 +1,6 @@
 # 公告接口（/api/v1/notices）
 
-**状态**：compose-options、scope-count、草稿的 5 个接口、发布、我收到的公告、我发布的公告、公告详情、read、ack、stats 和 recipients，以及 `notice_new`、`notice_state` 推送已实现（`server/internal/notice`），见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」。
+**状态**：全部接口和 `notice_new`、`notice_recalled`、`notice_state` 推送已实现（`server/internal/notice`），见「实现说明」；“公告助手”的卡片还没有接上，提醒未读因此暂时返回 `unavailable`。桩里的行为见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」。
 
 - 依据：技术设计「数据模型」（announcements、announcement\_recipients）「页面安全」「权限」「全文搜索」，需求「公告通知」「角色与权限」，原型 NoticeCompose、NoticeDetail、Workbench、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/notice.go`。
@@ -531,6 +531,7 @@
 | `not_found` | 404 | 公告不存在或不是我发布的 | — |
 | `notice_recalled` | 410 | 公告已撤回 | — |
 | `rate_limited` | 429 | 1 小时内已经提醒过 | `last_reminded_at` |
+| `unavailable` | 503 | “公告助手”还没有接上，这次没有提醒 | — |
 
 ## POST /api/v1/notices/{notice_id}/recall
 
@@ -645,6 +646,8 @@
 - 公告会话通知（“公告助手”的卡片）要等「开放平台与统一认证 · 应用、凭证与开放接口」，现在发布只有工作台公告栏和 `notice_new` 推送。
 - 阅读统计和名单里的主部门按现在的组织数据，不是发布时的；主部门已删除的归到“未分配部门”。名单的“按部门、姓名”是部门树的顺序和姓名拼音，没有主部门的在最后；统计里人数相同的部门也按部门树的顺序。
 - 普通公告的 `status=unacked` 名单是空的。
+- 提醒未读：没有未读的人时返回 `reminded_count: 0`，不算提醒过；返回 `unavailable` 或出错的也不算，不占 1 小时一次的名额。
+- 撤回后，接收人访问附件返回 `not_found`；已经转发到会话里的、已经下载的附件不受影响。
 
 ## 可调的默认值
 

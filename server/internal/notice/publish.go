@@ -58,7 +58,7 @@ func (s *Service) Publish(ctx context.Context, a Actor, req protocol.NoticeCreat
 	}
 	var id int64
 	now := s.now()
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	err = s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		if req.DraftID != 0 {
 			if _, err := lockDraft(ctx, q, a.UserID, req.DraftID); err != nil {
 				return err
@@ -90,7 +90,7 @@ func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID
 	defer cancel()
 	var n db.Announcement
 	var users []int64
-	err := s.inTx(ctx, func(q *db.Queries) error {
+	err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		var err error
 		if n, err = q.LockNotice(ctx, id); err != nil || n.Status == statusDone {
 			return err

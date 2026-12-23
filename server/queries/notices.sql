@@ -87,8 +87,9 @@ SELECT read_at, acked_at FROM announcement_recipients WHERE ann_id = ? AND user_
 -- name: MyNotices :many
 -- 本人收到的、没撤回的公告，按公告 ID（即发布的先后）倒序，从 before 之前取 n 条。
 -- STRAIGHT_JOIN 固定先按人取接收记录，不会从公告表翻起；下面几条相同。
+-- 固定索引：不指定时优化器会选以 user_id 开头的别的索引，把本人的全部记录读出来再排序。
 SELECT STRAIGHT_JOIN r.ann_id
-FROM announcement_recipients r JOIN announcements a ON a.id = r.ann_id
+FROM announcement_recipients r FORCE INDEX (idx_announcement_recipients_user) JOIN announcements a ON a.id = r.ann_id
 WHERE r.user_id = ? AND r.ann_id < sqlc.arg(before_id) AND a.status = 'published' AND a.recalled_at IS NULL
 ORDER BY r.ann_id DESC LIMIT ?;
 
@@ -144,3 +145,15 @@ UPDATE announcement_recipients SET read_at = ?, acked_at = ?, need_ack = ? WHERE
 -- name: NoticeRecipients :many
 -- 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
 SELECT user_id, read_at, acked_at FROM announcement_recipients WHERE ann_id = ?;
+
+-- name: UnreadRecipients :many
+SELECT user_id FROM announcement_recipients WHERE ann_id = ? AND read_at IS NULL;
+
+-- name: NoticeRecipientIDs :many
+SELECT user_id FROM announcement_recipients WHERE ann_id = ?;
+
+-- name: SetNoticeReminded :exec
+UPDATE announcements SET reminded_at = ? WHERE id = ?;
+
+-- name: SetNoticeRecalled :exec
+UPDATE announcements SET recalled_at = ? WHERE id = ?;
