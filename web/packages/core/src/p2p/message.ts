@@ -12,8 +12,6 @@ import type { DirectIdentity } from './link'
 /** 原始字节串最长 64 KB。 */
 export const RAW_MAX_BYTES = 64 * 1024
 const TEXT_MAX = 5000
-/** 对方的时间比本机晚这么多以上，就不拿来推进本机的时钟。 */
-export const CLOCK_AHEAD_MS = 5 * 60_000
 
 export function toBase64(bytes: Uint8Array): string {
   let bin = ''

@@ -120,6 +120,12 @@ const NON_RETRYABLE_SEND_CODES = new Set([
   'conflict',
 ])
 
+/** 还缺文件的降级消息隔多久重取一次；都没有就等下次上线或打开会话。 */
+const FILE_RETRY_MS = [5_000, 15_000, 60_000, 300_000, 900_000]
+const FILES_KEY = 'files.missing'
+/** 最多记这么多条，多了丢掉最早的。 */
+const MAX_MISSING = 200
+
 const REMIND_DEDUP_MS = 30 * 60 * 1000
 
 /** 会话列表的排序：置顶优先，其后按最后一条消息的 (hlc, id) 倒序，新的在前。 */
@@ -150,6 +156,17 @@ function archivedP2P(p2p: P2PState, msg: StoredMessage): P2PState {
   const file = (msg.content as { file?: { id?: number } } | undefined)?.file
   if (file?.id === 0 && p2p.path && p2p.state === 'pending') return p2p
   return { ...p2p, state: 'archived', raw: undefined, sig: undefined }
+}
+
+/** 降级消息补传时没有带文件：等发送者补上。 */
+function lacksFile(msg: StoredMessage): boolean {
+  const c = msg.content as { file?: { id?: number } } | undefined
+  return msg.origin === 'p2p' && msg.seq !== undefined && !msg.recalled && c?.file?.id === 0
+}
+
+function mentionsMe(msg: StoredMessage, me: number): boolean {
+  const c = msg.content as { mentions?: number[]; mention_all?: boolean } | undefined
+  return !!(c?.mentions?.includes(me) || c?.mention_all)
 }
 
 export class SyncEngine {
@@ -185,6 +202,10 @@ export class SyncEngine {
   private readonly pendingMarks = new Map<number, number>()
   private readonly markTimers = new Map<number, ReturnType<typeof setTimeout>>()
   private readonly remindedWall = new Map<string, number>()
+  /** 还缺文件的降级消息：消息 ID → 会话和序号。服务端补上文件后不再推送，隔一会按序号重取。 */
+  private missing = new Map<string, { convId: number; seq: number }>()
+  private fileTries = 0
+  private fileTimer?: ReturnType<typeof setTimeout>
 
   constructor(options: SyncEngineOptions) {
     this.options = options
@@ -240,6 +261,21 @@ export class SyncEngine {
       }),
     )
     if (up) void this.reconcile()
+    void this.exclusive(() => this.restore())
+  }
+
+  /** 读回上次运行留下的：缺文件的消息；时钟不早于本地最新的消息。 */
+  private async restore(): Promise<void> {
+    const gen = this.gen
+    const saved = (await this.store.getMeta(FILES_KEY)) as Array<[string, { convId: number; seq: number }]> | undefined
+    const convs = await this.store.listConversations()
+    if (gen !== this.gen) return
+    this.missing = new Map([...(saved ?? []), ...this.missing])
+    this.refetchSoon()
+    for (const c of convs) {
+      const last = lastMessageOf(c)
+      if (last) this.hlc.observe(last.hlc)
+    }
   }
 
   /**
@@ -261,6 +297,9 @@ export class SyncEngine {
     this.pendingMarks.clear()
     this.markTimers.clear()
     this.remindedWall.clear()
+    this.missing.clear()
+    if (this.fileTimer) clearTimeout(this.fileTimer)
+    this.fileTimer = undefined
     this.filling.clear()
     this.openedConvId = 0
     this.reconciling = undefined
@@ -314,6 +353,7 @@ export class SyncEngine {
         }
         this.events.emit('conversations', undefined)
         this.flushOutbox()
+        this.refetchSoon()
         // 补拉中又断线：重连后再对账、再补
         if (this.openedConvId) this.ensureFilled(this.openedConvId).catch(() => {})
       } catch {
@@ -336,6 +376,7 @@ export class SyncEngine {
       /* 接口桩对 watch 返回 {}；失败不阻塞拉消息 */
     }
     await this.ensureFilled(convId)
+    if ([...this.missing.values()].some((m) => m.convId === convId)) await this.refetchFiles(convId)
   }
 
   /** 关闭会话/窗口隐藏：conv.watch 0 + 补报未上报的已读。 */
@@ -406,6 +447,53 @@ export class SyncEngine {
       if (!res.has_more) break
     }
     this.events.emit('messages', convId)
+  }
+
+  /** 重新开始数：过一小会取一次，还没有就越隔越久。 */
+  private refetchSoon(): void {
+    this.fileTries = 0
+    this.armRefetch()
+  }
+
+  private armRefetch(): void {
+    if (this.fileTimer) clearTimeout(this.fileTimer)
+    this.fileTimer = undefined
+    const delay = FILE_RETRY_MS[this.fileTries]
+    if (!this.missing.size || delay === undefined || !this.outboxOnline()) return
+    this.fileTimer = setTimeout(() => {
+      this.fileTries += 1
+      void this.refetchFiles().then(() => this.armRefetch())
+    }, delay)
+  }
+
+  /** 按序号重取缺文件的消息；补上了的换掉内容，被删掉的不再找。 */
+  private async refetchFiles(convId?: number): Promise<void> {
+    const gen = this.gen
+    for (const [id, m] of [...this.missing]) {
+      if (convId !== undefined && m.convId !== convId) continue
+      try {
+        const res = (await this.client.wsRequest('sync.msgs', { conv_id: m.convId, after_seq: m.seq - 1, limit: 1 })) as { items: StoredMessage[] }
+        if (gen !== this.gen) return
+        const msg = res.items.find((x) => x.id === id)
+        if (!msg) await this.setMissing(id, undefined)
+        else if (!lacksFile(msg)) await this.applyMessage(msg)
+      } catch {
+        return // 断线了：重连对账后再取
+      }
+    }
+  }
+
+  private async setMissing(id: string, at: { convId: number; seq: number } | undefined): Promise<void> {
+    if (at ? this.missing.has(id) : !this.missing.delete(id)) return
+    if (at) {
+      this.missing.set(id, at)
+      for (const old of this.missing.keys()) {
+        if (this.missing.size <= MAX_MISSING) break
+        this.missing.delete(old)
+      }
+      this.refetchSoon()
+    }
+    await this.store.putMeta(FILES_KEY, this.missing.size ? [...this.missing] : undefined)
   }
 
   // ---- 推送处理 ----
@@ -492,7 +580,7 @@ export class SyncEngine {
   private putSnapshot(conv: StoredConversation): Promise<void> {
     return this.exclusive(async () => {
       const local = await this.store.getConversation(conv.id)
-      const next = { ...conv }
+      const next: StoredConversation = { ...conv, mention_local: undefined }
       if (local && local.max_seq > conv.max_seq) {
         next.max_seq = local.max_seq
         next.last_msg = local.last_msg
@@ -553,6 +641,8 @@ export class SyncEngine {
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
     await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: archivedP2P(known.p2p, msg) } : msg)
+    this.hlc.observe(msg.hlc)
+    await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
     if (msg.seq !== undefined) {
       const conv = await this.store.getConversation(msg.conv_id)
       if (conv) {
@@ -570,10 +660,7 @@ export class SyncEngine {
         if (fresh && !mine && !isSystem && msg.recalled === undefined && !hidden) {
           update.unread = (conv.unread ?? 0) + 1
           this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
-          const content = msg.content as { mentions?: number[]; mention_all?: boolean } | undefined
-          if (content?.mentions?.includes(this.myId) || content?.mention_all) {
-            update.mention_seq = msg.seq
-          }
+          if (mentionsMe(msg, this.myId)) update.mention_seq = msg.seq
         }
         await this.store.putConversation(update)
         this.events.emit('conversations', undefined)
@@ -695,9 +782,14 @@ export class SyncEngine {
     for (const item of [...this.outbox]) {
       if (!this.direct?.active()) return
       if (!(await this.direct.send(item))) continue
-      const i = this.outbox.indexOf(item)
-      if (i >= 0) this.outbox.splice(i, 1)
+      this.dequeue(item)
     }
+  }
+
+  /** 改走直连和经服务器发送可能碰到一起，只能按这一条本身删，不能按位置删。 */
+  private dequeue(item: OutgoingMessage): void {
+    const i = this.outbox.findIndex((o) => o.msgId === item.msgId)
+    if (i >= 0) this.outbox.splice(i, 1)
   }
 
   /** 改一条本地消息：和推送、对账排队执行，不会互相盖掉。fn 返回 undefined 表示不改。 */
@@ -726,7 +818,10 @@ export class SyncEngine {
         const last = lastMessageOf(conv)
         const update: ConversationPatch = { id: conv.id }
         if (!last || last.id === msg.id || compareMessageOrder(last, msg) < 0) update.last_msg = { ...msg, p2p: { state: 'pending' } } // 会话上不重复存原文
-        if (!mine) update.unread = (conv.unread ?? 0) + 1
+        if (!mine) {
+          update.unread = (conv.unread ?? 0) + 1
+          if (mentionsMe(msg, this.myId)) update.mention_local = true
+        }
         // 从列表移除过的会话来了新消息：重新出现（同服务端的规则）
         if (conv.hidden_seq !== undefined && conv.max_seq <= conv.hidden_seq) update.hidden_seq = undefined
         await this.store.putConversation(update)
@@ -760,20 +855,23 @@ export class SyncEngine {
   /** 降级时看了一个会话：本地未读先清零，已读位置等补传完再上报。 */
   clearUnread(convId: number): Promise<void> {
     return this.exclusive(async () => {
-      if (!(await this.store.getConversation(convId))?.unread) return
-      await this.store.putConversation({ id: convId, unread: 0 })
+      const conv = await this.store.getConversation(convId)
+      if (!conv?.unread && !conv?.mention_local) return
+      await this.store.putConversation({ id: convId, unread: 0, mention_local: undefined })
       this.events.emit('conversations', undefined)
     })
   }
 
-  /** 手动重发失败的消息：仍用同一个 id，回到队首保持顺序。 */
+  /** 手动重发失败的消息：仍用同一个 id，回到队首保持顺序；降级时先试直连。 */
   resend(convId: number, msgId: string): void {
     const i = this.outbox.findIndex((o) => o.msgId === msgId && o.convId === convId)
     if (i >= 0) return // 已在队列中等待重试
     void (async () => {
       const msg = await this.store.getMessage(convId, msgId)
       if (!msg) return
-      this.outbox.unshift({ msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
+      const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc }
+      if (this.direct?.active() && (await this.direct.send(item))) return
+      this.outbox.unshift({ ...item, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
       await this.store.putMessage({ ...msg, local: { status: 'sending' } })
       this.events.emit('messages', convId)
       this.flushOutbox()
@@ -792,10 +890,13 @@ export class SyncEngine {
     const gen = this.gen
 
     const finish = (status: 'sent' | 'failed', errorMsg?: string) => {
-      this.outbox.shift()
+      // 发的时候已经改走直连了：不标失败，由补传交给服务端
+      const diverted = !this.outbox.some((o) => o.msgId === item.msgId)
+      this.dequeue(item)
       this.flushing = false
       void (async () => {
         if (gen !== this.gen) return
+        if (diverted) return this.flushOutbox()
         const msg = await this.store.getMessage(item.convId, item.msgId)
         if (msg) {
           await this.store.putMessage({
@@ -870,7 +971,7 @@ export class SyncEngine {
           })
           if (gen !== this.gen) return
         }
-        this.outbox.shift()
+        this.dequeue(item)
         this.flushing = false
         this.events.emit('sendState', { convId: item.convId, msgId: item.msgId, status: 'sent' })
         this.flushOutbox()

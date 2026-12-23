@@ -1,6 +1,6 @@
 /** 降级直连里靠时间先后才碰得到的情况：启动途中连上服务器、发到一半恢复、换过证书、补传只成了一部分等。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { encodeHlc } from '../hlc'
+import { encodeHlc, HlcClock } from '../hlc'
 import { toStored } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
@@ -205,5 +205,96 @@ describe('恢复时只成了一部分', () => {
     wang.back()
     await run(60_000)
     expect(server.batches).toEqual([1])
+  })
+})
+
+describe('发送队列和直连', () => {
+  it('改走直连的途中恢复了：每一条都到服务器，不多删', async () => {
+    for (const ms of [5, 30]) {
+      const { server, wang } = await office()
+      wang.set('reconnecting')
+      for (const t of ['一', '二', '三', '四']) await wang.sync.sendMessage(DIRECT, 'text', text(t))
+      const sign = wang.link.sign
+      wang.link.sign = async (raw) => (await wait(ms), sign(raw))
+      const request = wang.client.wsRequest.bind(wang.client)
+      wang.client.wsRequest = async (t, d) => (await wait(t === 'msg.send' ? 60 : 0), request(t, d))
+      wang.set('degraded')
+      await run(ms / 2)
+      wang.back()
+      await run(10_000)
+      expect(server.list(DIRECT).map((m) => (m.content as { text: string }).text).sort()).toEqual(['一', '二', '三', '四'].sort())
+      expect((await wang.sync.listMessages(DIRECT)).filter((m) => m.local || m.p2p?.state === 'pending')).toEqual([])
+    }
+  })
+
+  it('降级时点“重发”：直接走直连', async () => {
+    const { all, wang, zhang } = await office()
+    wang.set('reconnecting')
+    const id = await wang.sync.sendMessage(DIRECT, 'text', text('上次没发出去'))
+    ;(wang.sync as unknown as { outbox: unknown[] }).outbox.length = 0 // 重启后只剩标成失败的消息
+    await wang.sync.patchMessage(DIRECT, id, (m) => ({ ...m, local: { status: 'failed' } }))
+    for (const t of all) t.down()
+    await run(100)
+    wang.sync.resend(DIRECT, id)
+    await run(300)
+    expect(await zhang.last(DIRECT)).toMatchObject({ id, content: text('上次没发出去') })
+    expect((await wang.last(DIRECT)).local).toBeUndefined()
+  })
+
+  it('时钟慢的电脑：降级时的回复排在在线时收到的问题后面', async () => {
+    const { all, wang, zhang } = await office()
+    ;(wang.sync as unknown as { hlc: HlcClock }).hlc = new HlcClock({ now: () => Date.now() - 180_000 })
+    await zhang.sync.sendMessage(DIRECT, 'text', text('几点开会？'))
+    await run(300)
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('三点'))
+    await run(300)
+    for (const t of [wang, zhang]) expect(await t.texts(DIRECT)).toEqual(['几点开会？', '三点'])
+  })
+
+  it('直连收到 @ 本人的消息：会话上有标记，看过就没了', async () => {
+    const { all, wang, zhang, chen } = await office()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(GROUP, 'text', { text: '@用户17 十分钟后到机房', mentions: [17] })
+    await run(300)
+    expect((await zhang.sync.getConversation(GROUP))?.mention_local).toBe(true)
+    expect((await chen.sync.getConversation(GROUP))?.mention_local).toBeUndefined()
+    await zhang.direct.view(GROUP)
+    expect((await zhang.sync.getConversation(GROUP))?.mention_local).toBeUndefined()
+  })
+})
+
+describe('文件由发送者事后补传', () => {
+  const file = { id: 0, name: 'a.zip', size: 3, mime: '', sha256: 'c0'.repeat(32), path: 'C:\\a.zip' }
+
+  it('接收方先补传、没点过接收：发送者补上文件后，本机过一会自动换成能下载的', async () => {
+    const { server, all, wang, zhang } = await office()
+    ;(wang.direct.resync as unknown as { opts: { upload: unknown } }).opts.upload = async () => (await wait(8_000), 88)
+    for (const t of all) t.down()
+    await wang.direct.sendFile(DIRECT, 'file', { file })
+    await run(300)
+    zhang.back()
+    await run(1_000)
+    const id = async () => ((await zhang.last(DIRECT)).content as { file: { id: number } }).file.id
+    expect([server.list(DIRECT).length, await id()]).toEqual([1, 0])
+    wang.back()
+    await run(9_000)
+    expect(await id()).toBe(0)
+    await run(15_000)
+    expect(await id()).toBe(88)
+    expect(await zhang.store.getMeta('files.missing')).toBeUndefined()
+  })
+
+  it('发送者很久以后才恢复：本机重启后仍记得，打开会话时取回', async () => {
+    const { all, server, wang, zhang } = await office()
+    for (const t of all) t.down()
+    await wang.direct.sendFile(DIRECT, 'file', { file })
+    await run(300)
+    zhang.back()
+    await run(3600_000)
+    ;(server.list(DIRECT)[0]!.content as { file: { id: number } }).file.id = 88
+    zhang.server.answers = true
+    await zhang.sync.openConversation(DIRECT)
+    expect(((await zhang.last(DIRECT)).content as { file: { id: number } }).file.id).toBe(88)
   })
 })

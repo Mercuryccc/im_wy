@@ -62,7 +62,7 @@ export interface DirectFetch {
   msg_id: string
   size: number
   sha256: string
-  /** 存到哪里；收的时候写 `<path>.part`，已有这个文件就从它的长度接着取，校验通过才改名。 */
+  /** 存到哪里；收的时候写 `<path>.<消息 ID>.part`，已有这个文件就从它的长度接着取，校验通过才改名。 */
   path: string
 }
 
@@ -82,8 +82,8 @@ export interface DirectLink {
   sign(raw: string): Promise<string>
   /** 发一个请求并等响应的 d；需要时先建连接。 */
   request(to: DirectTarget, t: string, d: unknown): Promise<unknown>
-  /** 取文件；断开时抛普通的 Error（再调一次就续传），校验两次都不一致抛 DirectError('hash_mismatch')。 */
-  fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (received: number) => void): Promise<void>
+  /** 取文件，返回实际存到的位置（收的时候那里多出别的文件就换名）；断开时抛普通的 Error（再调一次就续传），校验两次都不一致抛 DirectError('hash_mismatch')。 */
+  fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (received: number) => void): Promise<string>
   /** 对方来取文件：返回本机路径，不能给就抛 DirectError；路径不会告诉对方。 */
   onFile(handler: (from: DirectIdentity, convId: number, msgId: string) => Promise<{ path: string; size: number; sha256: string }>): void
   /** 逐个试连（同时最多 32 个），返回连得上的 device_id。 */
