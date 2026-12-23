@@ -1,0 +1,209 @@
+// Package search 是服务端搜索（docs/api/http/search.md，技术设计「全文搜索」）：Elasticsearch 里的消息、文件等索引，
+// 写入、查询、重建和对账。权威数据在 MySQL，索引随时可以重建。
+package search
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"sync"
+	"time"
+
+	"im/server/internal/es"
+)
+
+// Index 是 Elasticsearch 里的各类索引。可并发使用。
+type Index struct {
+	es     *es.Client
+	prefix string // 索引名前缀，只给测试隔离用
+
+	mu    sync.Mutex
+	ready bool // 模板已经建好
+}
+
+// NewIndex 返回 Index；不在这里连接 Elasticsearch，模板在第一次写入时建。
+func NewIndex(c *es.Client, prefix string) *Index { return &Index{es: c, prefix: prefix} }
+
+func (x *Index) alias(f *family) string { return x.prefix + f.name }
+
+// building 是重建中的新索引的别名：只用来让写入同时写进新索引，不用来查询。
+func (x *Index) building(f *family) string { return x.alias(f) + "-building" }
+
+// allPeriod 是不按月分的索引名里代替月份的部分。
+const allPeriod = "all"
+
+// period 是时间 t 的文档所在的那个索引：消息按 UTC 月份，如 2027.01。
+func (f *family) period(t time.Time) string {
+	if !f.monthly {
+		return allPeriod
+	}
+	return t.UTC().Format("2006.01")
+}
+
+// indexName 是索引名：im-msg-2027.01；重建过 rev 次的带后缀，如 im-msg-2027.01-r1。
+func (x *Index) indexName(f *family, period string, rev int) string {
+	name := x.alias(f) + "-" + period
+	if rev > 0 {
+		name += "-r" + strconv.Itoa(rev)
+	}
+	return name
+}
+
+var indexSuffix = regexp.MustCompile(`^-(\d{4}\.\d{2}|all)(?:-r(\d+))?$`)
+
+// parseName 从索引名取出月份和重建次数；不是这一类的索引名时 ok 为 false。
+func (x *Index) parseName(f *family, name string) (period string, rev int, ok bool) {
+	base := x.alias(f)
+	if len(name) <= len(base) || name[:len(base)] != base {
+		return "", 0, false
+	}
+	m := indexSuffix.FindStringSubmatch(name[len(base):])
+	if m == nil {
+		return "", 0, false
+	}
+	rev, _ = strconv.Atoi(m[2])
+	return m[1], rev, true
+}
+
+// layout 是一类索引现在的样子：月份 → 索引名。
+type layout struct {
+	live     map[string]string // 在查询用的别名里
+	building map[string]string // 重建中，还不能查
+	buildRev int               // 重建中的索引的 rev，没有在重建时为 0
+	maxRev   int
+	orphans  []string // 哪个别名都不在的，是中断的重建留下的
+}
+
+func (x *Index) layout(ctx context.Context, f *family) (layout, error) {
+	l := layout{live: map[string]string{}, building: map[string]string{}}
+	var res map[string]struct {
+		Aliases map[string]struct{} `json:"aliases"`
+	}
+	if err := x.es.Do(ctx, http.MethodGet, "/"+x.alias(f)+"-*/_alias", nil, &res); err != nil {
+		return l, err
+	}
+	for name, v := range res {
+		period, rev, ok := x.parseName(f, name)
+		if !ok {
+			continue
+		}
+		l.maxRev = max(l.maxRev, rev)
+		if _, ok := v.Aliases[x.alias(f)]; ok {
+			l.live[period] = name
+		} else if _, ok := v.Aliases[x.building(f)]; ok {
+			l.building[period] = name
+			l.buildRev = max(l.buildRev, rev)
+		} else {
+			l.orphans = append(l.orphans, name)
+		}
+	}
+	return l, nil
+}
+
+// ensureTemplates 建好或更新索引模板，每个进程成功一次就不再做。
+func (x *Index) ensureTemplates(ctx context.Context) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.ready {
+		return nil
+	}
+	for _, f := range families {
+		if err := x.es.Do(ctx, http.MethodPut, "/_index_template/"+x.alias(f), f.template(x.prefix), nil); err != nil {
+			return fmt.Errorf("建索引模板 %s：%w", f.name, err)
+		}
+	}
+	x.ready = true
+	return nil
+}
+
+// create 建一个带别名的索引；别的进程同时建好了也算成功。body 是模板之外的设置。
+func (x *Index) create(ctx context.Context, name, alias string, body obj) error {
+	req := obj{"aliases": obj{alias: obj{}}}
+	for k, v := range body {
+		req[k] = v
+	}
+	err := x.es.Do(ctx, http.MethodPut, "/"+name, req, nil)
+	var se *es.StatusError
+	if errors.As(err, &se) && se.Type == "resource_already_exists_exception" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("建索引 %s：%w", name, err)
+	}
+	return nil
+}
+
+// document 是要写进索引的一份文档。
+type document struct {
+	family  *family
+	at      time.Time // 决定写进哪个月的索引
+	id      string
+	version int64
+	body    any // nil 表示删除
+}
+
+// write 批量写入，返回和 docs 一一对应的结果。重建期间同时写进新索引；还没有的月份在这里建索引。
+//
+// 先看清要写哪些索引再写，和重建配合时不会漏：任务对应的数据早已提交，看的时候还没有新索引，说明重建还没开始读 MySQL，
+// 重建自己会读到。
+func (x *Index) write(ctx context.Context, docs []document) ([]error, error) {
+	if err := x.ensureTemplates(ctx); err != nil {
+		return nil, err
+	}
+	layouts := map[*family]layout{}
+	var ops []es.Op
+	var owner []int // ops[i] 属于第几份文档
+	for i, d := range docs {
+		l, ok := layouts[d.family]
+		if !ok {
+			var err error
+			if l, err = x.layout(ctx, d.family); err != nil {
+				return nil, err
+			}
+			layouts[d.family] = l
+		}
+		names, err := x.targets(ctx, d.family, l, d.family.period(d.at))
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			ops = append(ops, es.Op{Index: name, ID: d.id, Version: d.version, Doc: d.body})
+			owner = append(owner, i)
+		}
+	}
+	res, err := x.es.Bulk(ctx, ops)
+	if err != nil {
+		return nil, err
+	}
+	errs := make([]error, len(docs))
+	for i, err := range res {
+		errs[owner[i]] = errors.Join(errs[owner[i]], err)
+	}
+	return errs, nil
+}
+
+// targets 返回这个月份要写的索引，没有的现在建。
+func (x *Index) targets(ctx context.Context, f *family, l layout, period string) ([]string, error) {
+	if l.live[period] == "" {
+		name := x.indexName(f, period, 0)
+		if err := x.create(ctx, name, x.alias(f), nil); err != nil {
+			return nil, err
+		}
+		l.live[period] = name
+	}
+	names := []string{l.live[period]}
+	if l.buildRev > 0 {
+		if l.building[period] == "" { // 重建期间跨了月
+			name := x.indexName(f, period, l.buildRev)
+			if err := x.create(ctx, name, x.building(f), nil); err != nil {
+				return nil, err
+			}
+			l.building[period] = name
+		}
+		names = append(names, l.building[period])
+	}
+	return names, nil
+}

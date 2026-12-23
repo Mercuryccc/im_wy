@@ -224,3 +224,4 @@
 | 账号、组织与登录 · 组织、通讯录与可见性（头像，在文件交付项之后补做） | http/org.md、README.md | `PUT`、`DELETE /api/v1/org/me/avatar` 和 `GET /api/v1/org/users/{user_id}/avatar` 有了真实实现，接上频率限制；人员对象开始带 `avatar_ver`；新增迁移 000025（users 的 `avatar_file_id`、`avatar_ver`）。org.md 状态和「实现说明」更新：版本只增不减、检查顺序、已停用的人取头像回 `not_found`。接口、字段和协议结构都没有改 |
 | 文件与截图 · 文件上传、加密存储与下载（WebP、BMP 缩略图） | http/files.md、README.md | 新增依赖 `golang.org/x/image` v0.36.0，WebP、BMP 也由 im-worker 生成缩略图（动图 WebP 记为 `failed`）。files.md 状态和「缩略图任务」更新。接口、字段和协议结构都没有改 |
 | 文件与截图 · 文件上传、加密存储与下载（正文抽取） | http/files.md、README.md | im-worker 抽取 PDF、纯文本的前 1 MB 正文，存成派生 blob（给「服务端搜索」用，客户端看不到）；新增迁移 000026（blobs 的 `text_status`）；新增依赖 `github.com/ledongthuc/pdf`（PDF 解析放在子进程里，限时 30 秒、限 64 MB），`golang.org/x/text` 改为直接依赖（GB18030）。files.md「实现说明」补「正文抽取任务」。接口、字段和协议结构都没有改 |
+| 即时通讯 · 服务端搜索（索引与分词） | http/search.md、README.md | 「关键词」一节的 ngram 子字段从二元改为一元加二元，单字才搜得到；查询不变。im-server、im-worker 新增环境变量 `IM_ES_URL`、`IM_ES_USER`、`IM_ES_PASSWORD`，不设时搜索关闭。接口、字段和协议结构都没有改 |
