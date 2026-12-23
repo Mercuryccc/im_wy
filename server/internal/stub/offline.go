@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -401,23 +402,24 @@ func (s *Server) offlineRefresh() {
 
 // ---- 地址表 ----
 
-// offlineAttach 在 auth 成功后调用：参与降级的终端（Windows，上报了 lan_addrs）记下地址，推一次 ca_crl 和全量地址表，
-// 地址有变化时把它推给其他终端；证书 24 小时内到期时推 ca_renew。调用方持有 mu。
+// offlineAttach 在 auth 成功后调用：参与降级的终端（Windows）记下这次上报的地址，推一次 ca_crl 和全量地址表，
+// 地址有变化时把它推给其他终端；没有上报能用的地址时照常收地址表，只是不出现在别人的表里；证书 24 小时内到期时推 ca_renew。调用方持有 mu。
 func (s *Server) offlineAttach(conn *wsConn, req protocol.WSAuthRequest) {
 	sess := s.sessions[conn.deviceID]
-	if sess == nil || sess.platform != protocol.PlatformWindows || len(req.LanAddrs) == 0 {
+	if sess == nil || sess.platform != protocol.PlatformWindows {
 		return
 	}
 	s.offlineRefresh() // 在本连接登记前做，本连接只收下面这一次 ca_crl
 	st := offlineMod(s)
 	now := s.now().UTC().Truncate(time.Millisecond)
-	port := req.P2PPort
-	if port <= 0 {
+	addrs, port := offlineLANAddrs(req.LanAddrs), req.P2PPort
+	if port <= 0 || port > 65535 {
 		port = offlineDefaultPort
 	}
 	old := st.peers[conn.deviceID]
-	changed := old == nil || !slices.Equal(old.lanAddrs, req.LanAddrs) || old.port != port
-	st.peers[conn.deviceID] = &offlinePeer{userID: conn.userID, platform: sess.platform, lanAddrs: slices.Clone(req.LanAddrs),
+	listed := s.offlinePeerEntry(conn.deviceID) != nil
+	changed := old == nil || !slices.Equal(old.lanAddrs, addrs) || old.port != port
+	st.peers[conn.deviceID] = &offlinePeer{userID: conn.userID, platform: sess.platform, lanAddrs: addrs,
 		port: port, lastSeen: now}
 	conn.offlineP2P = true
 	conn.push(protocol.Frame{T: protocol.FrameEventPush, D: mustJSON(s.offlineCRLEvent())})
@@ -428,8 +430,11 @@ func (s *Server) offlineAttach(conn *wsConn, req protocol.WSAuthRequest) {
 		conn.push(protocol.Frame{T: protocol.FrameP2PPeers, D: mustJSON(protocol.P2PPeersPush{
 			Full: true, Part: i + 1, Parts: parts, Peers: chunk, GeneratedAt: now})})
 	}
-	if changed {
+	if changed && len(addrs) > 0 {
 		s.offlinePeerChanged(conn.deviceID)
+	} else if changed && listed {
+		s.offlinePeerPush(conn.deviceID, protocol.P2PPeersPush{Peers: []protocol.P2PPeer{},
+			Removed: []protocol.P2PPeerRef{{UserID: conn.userID, DeviceID: conn.deviceID}}})
 	}
 	if ct := st.certs[st.current[conn.deviceID]]; ct != nil && ct.revokedAt.IsZero() && ct.notAfter.Sub(now) < offlineRenewAfter {
 		conn.push(protocol.Frame{T: protocol.FrameEventPush, D: mustJSON(protocol.CARenewEvent{
@@ -437,11 +442,23 @@ func (s *Server) offlineAttach(conn *wsConn, req protocol.WSAuthRequest) {
 	}
 }
 
-// offlinePeerEntry 是地址表里的一个终端：上报过地址、当前证书没有吊销也没有过期、账号没有停用；不满足时返回 nil。调用方持有 mu。
+// offlineLANAddrs 留下能直连的 IPv4 地址，规则和真实服务相同（offline.md「实现说明」）。
+func offlineLANAddrs(in []string) []string {
+	var out []string
+	for _, v := range in {
+		a, err := netip.ParseAddr(v)
+		if err == nil && a.Is4() && a.IsGlobalUnicast() && !slices.Contains(out, a.String()) && len(out) < 16 {
+			out = append(out, a.String())
+		}
+	}
+	return out
+}
+
+// offlinePeerEntry 是地址表里的一个终端：最近一次上报了能用的地址、当前证书没有吊销也没有过期、账号没有停用；不满足时返回 nil。调用方持有 mu。
 func (s *Server) offlinePeerEntry(deviceID string) *protocol.P2PPeer {
 	st := offlineMod(s)
 	p, ct := st.peers[deviceID], st.certs[st.current[deviceID]]
-	if p == nil || ct == nil || !ct.revokedAt.IsZero() || s.now().After(ct.notAfter) || s.users[p.userID] == nil || s.users[p.userID].disabled {
+	if p == nil || len(p.lanAddrs) == 0 || ct == nil || !ct.revokedAt.IsZero() || s.now().After(ct.notAfter) || s.users[p.userID] == nil || s.users[p.userID].disabled {
 		return nil
 	}
 	return &protocol.P2PPeer{UserID: p.userID, DeviceID: deviceID, Platform: p.platform, LANAddrs: slices.Clone(p.lanAddrs),
@@ -471,8 +488,13 @@ func (s *Server) offlinePeerChanged(deviceID string) {
 	if p == nil {
 		return
 	}
-	f := protocol.Frame{T: protocol.FrameP2PPeers, D: mustJSON(protocol.P2PPeersPush{
-		Peers: []protocol.P2PPeer{*p}, GeneratedAt: s.now().UTC().Truncate(time.Millisecond)})}
+	s.offlinePeerPush(deviceID, protocol.P2PPeersPush{Peers: []protocol.P2PPeer{*p}})
+}
+
+// offlinePeerPush 把一个终端的变化推给其他在线的参与降级的终端。调用方持有 mu。
+func (s *Server) offlinePeerPush(deviceID string, push protocol.P2PPeersPush) {
+	push.GeneratedAt = s.now().UTC().Truncate(time.Millisecond)
+	f := protocol.Frame{T: protocol.FrameP2PPeers, D: mustJSON(push)}
 	for _, conn := range s.conns {
 		if conn.offlineP2P && conn.deviceID != deviceID {
 			conn.push(f)

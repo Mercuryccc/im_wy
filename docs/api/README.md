@@ -335,3 +335,4 @@
 | 账号、组织与登录 · 内置管理员 | http/auth.md、http/admin.md、http/audit.md | 新增「内置管理员」：`admin` 只能在服务器上用 `imctl admin create` 创建、`imctl admin reset-password` 重置，初始密码只在终端显示一次，登录后必须先改密；接口没有变化。新增操作日志动作 `ops.admin_create`、`ops.admin_reset_password` |
 | 账号、组织与登录 · 内置管理员（断开在线终端） | http/auth.md | 用 `imctl admin reset-password` 重置后，内置管理员还连着的终端几秒内收到 `kicked`（原因 `admin`）并断开；接口没有变化 |
 | 部署、运维与高可用 · 网页托管和桌面端跨源访问 | README.md、http/auth.md、http/client.md、stub.md | im-server 用 `IM_WEB_DIR` 提供聊天页和管理后台，新增「网页」；只对桌面端页面 `http://tauri.localhost` 返回跨源响应头，新增「跨源访问」；auth.md 改正“前面有反向代理”的说法。原有接口没有变化 |
+| 降级模式 · 接口桩（没有上报局域网地址的终端） | stub.md | 接口桩改为和 offline.md 一致：Windows 终端没有上报能用的 `lan_addrs` 时照常收 `ca_crl` 和地址表，只是不出现在别人的地址表里。接口和字段没有改 |
