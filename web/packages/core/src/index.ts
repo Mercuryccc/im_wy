@@ -189,3 +189,19 @@ export {
   type SendStateChange,
   type RemindEvent,
 } from './sync'
+export { DirectEngine, type DirectOptions } from './p2p/direct'
+export type { DirectReceiving } from './p2p/files'
+export type { ReachCount } from './p2p/reach'
+export type { ResyncProgress } from './p2p/resync'
+export {
+  DirectError,
+  type DirectCert,
+  type DirectFetch,
+  type DirectIdentity,
+  type DirectLink,
+  type DirectRequest,
+  type DirectSighting,
+  type DirectTarget,
+  type InstallCert,
+} from './p2p/link'
+export type { P2PState } from './store-adapter'

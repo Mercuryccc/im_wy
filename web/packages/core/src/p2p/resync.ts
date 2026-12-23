@@ -157,7 +157,7 @@ export class Resync {
       for (const id of new Set([...involved.values()].map((m) => m.conv_id))) {
         if (settled.some((r) => r.result !== OfflineResultRejected && involved.get(r.id)?.conv_id === id)) await this.pull(round, id)
       }
-      for (const r of settled) await this.settle(involved.get(r.id)!, r)
+      for (const r of settled) await this.settle(involved.get(r.id)!, r, files.get(r.id))
     }
   }
 
@@ -186,12 +186,17 @@ export class Resync {
     this.check(round)
   }
 
-  private async settle(msg: StoredMessage, r: OfflineSyncResult): Promise<void> {
+  private async settle(msg: StoredMessage, r: OfflineSyncResult, fileId: number | undefined): Promise<void> {
     const { sync } = this.opts
+    // 给别人先补传的消息补上了文件：服务端不会再推送，在这里换成真正的文件 ID
+    const attach = (content: unknown) => {
+      const c = content as { file?: { id: number } }
+      return r.file_attached && fileId && c?.file ? { ...c, file: { ...c.file, id: fileId } } : content
+    }
     if (r.result !== OfflineResultRejected) {
       // 补拉时一般已经换成服务端的内容；没拉到的（序号在本地最近一页之前）在这里标上
       await sync.patchMessage(msg.conv_id, msg.id, (m) =>
-        m.p2p?.state === 'pending' ? { ...m, seq: r.seq, hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined } } : undefined,
+        m.p2p?.state === 'pending' ? { ...m, content: attach(m.content), seq: r.seq, hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined } } : undefined,
       )
     } else if (r.reason === OfflineRejectRetentionExpired) await sync.dropMessage(msg.conv_id, msg.id)
     else await sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason } } : undefined))

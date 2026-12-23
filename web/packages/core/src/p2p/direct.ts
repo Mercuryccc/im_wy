@@ -6,9 +6,11 @@
  */
 import type { Frame, P2PPeer } from '@im/protocol'
 import { isConnected, type ImClient, type ImState } from '../client'
+import { uuid7 } from '../uuid7'
 import { parseHlc } from '../hlc'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
 import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
+import { DirectFiles } from './files'
 import { DirectError, type DirectLink, type DirectRequest } from './link'
 import { CLOCK_AHEAD_MS, decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
 import { Reach } from './reach'
@@ -46,6 +48,8 @@ export interface DirectOptions {
   isContact: (userId: number) => boolean
   /** 补传前上传这条消息的文件，见 ResyncOptions.upload。 */
   upload?: (msg: StoredMessage) => Promise<number | undefined>
+  /** 收到的图片存到哪里（自动取）；返回 undefined 就等用户点。 */
+  imagePath?: (msg: StoredMessage) => Promise<string | undefined>
   random?: () => number
   now?: () => number
 }
@@ -55,8 +59,7 @@ export class DirectEngine implements DirectSender {
   readonly reach: Reach
   readonly link: DirectLink
   readonly resync: Resync
-  /** 其他模块处理的请求（取文件）。 */
-  readonly handlers = new Map<string, (req: DirectRequest) => Promise<unknown>>()
+  readonly files: DirectFiles
 
   private readonly client: ImClient
   private readonly sync: SyncEngine
@@ -90,11 +93,22 @@ export class DirectEngine implements DirectSender {
     this.reach = new Reach(this.now)
     this.trust = new Trust({ link: opts.link, store: opts.sync.store, rest: opts.client.rest, convs: opts.client.convs, now: this.now, onChange: () => this.changed() })
     this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, upload: opts.upload, onChange: () => this.changed() })
+    this.files = new DirectFiles({
+      link: opts.link,
+      sync: opts.sync,
+      target: (deviceId) => {
+        const peer = this.trust.peers.get(deviceId)
+        return peer && this.reach.target(peer)
+      },
+      members: async (convId) => (await this.trust.membersOf(convId))?.items,
+      imagePath: opts.imagePath,
+      onChange: () => this.changed(),
+    })
     this.link.onRequest((req) => this.onRequest(req))
     this.link.onSighting((s) => {
       const peer = this.trust.peers.get(s.device_id)
       if (!this.running || peer?.user_id !== s.user_id) return
-      if (this.reach.sighted(s) && this.degraded) this.drain(peer)
+      if (this.reach.sighted(s) && this.degraded) this.found(peer)
       this.changed()
     })
   }
@@ -119,6 +133,7 @@ export class DirectEngine implements DirectSender {
     this.offs = [
       this.client.onStateChange((s) => this.onState(s)),
       this.client.onPush((f) => this.onPush(f)),
+      this.sync.onDirect((m) => void this.files.received(m)),
     ]
     this.client.setResyncGate(() => this.resync.pending)
     await this.trust.load({ user_id: this.meId, device_id: deviceId })
@@ -181,7 +196,10 @@ export class DirectEngine implements DirectSender {
     this.reach.clear()
     void this.link.discover(true)
     this.scheduleProbe(0)
-    this.retryTimer = setInterval(() => this.drainAll(), RETRY_MS)
+    this.retryTimer = setInterval(() => {
+      this.drainAll()
+      this.files.retry()
+    }, RETRY_MS)
     await this.flushSettled()
     for (const msg of await this.sync.store.listPending()) if (msg.sender_id === this.meId) await this.enqueue(msg, true)
     this.drainAll()
@@ -196,6 +214,7 @@ export class DirectEngine implements DirectSender {
     if (this.retryTimer) clearInterval(this.retryTimer)
     if (this.probeTimer) clearTimeout(this.probeTimer)
     this.outbox = []
+    this.files.leave()
     void this.flushSettled()
     this.changed()
   }
@@ -213,10 +232,16 @@ export class DirectEngine implements DirectSender {
     if (!this.degraded) return
     for (const p of quiet) {
       if (!found.has(p.device_id)) this.reach.failed(p)
-      else if (this.reach.ok(p)) this.drain(p)
+      else if (this.reach.ok(p)) this.found(p)
     }
     this.changed()
     this.scheduleProbe(PROBE_MS)
+  }
+
+  /** 发现一台终端：把等着它的消息发过去，接着收它那里的文件。 */
+  private found(peer: P2PPeer): void {
+    this.drain(peer)
+    this.files.retry(peer.device_id)
   }
 
   // ---- 发送 ----
@@ -229,6 +254,12 @@ export class DirectEngine implements DirectSender {
   /** 现在能不能在这个会话里直连发消息；不能时返回原因的 code。 */
   async problem(convId: number, kind = 'text', content: unknown = { text: '' }): Promise<string | undefined> {
     return sendProblem(this.meId, kind, content, await this.context(await this.sync.getConversation(convId)))
+  }
+
+  /** 发本机文件（内容里带 sha256 和 path）：只走直连，不进发送队列；发不了时返回 undefined。 */
+  async sendFile(convId: number, kind: 'image' | 'file', content: unknown): Promise<string | undefined> {
+    const msgId = uuid7()
+    return (await this.send({ msgId, convId, kind, content, hlc: this.sync.hlc.now() })) ? msgId : undefined
   }
 
   async send(out: OutgoingMessage): Promise<boolean> {
@@ -383,7 +414,7 @@ export class DirectEngine implements DirectSender {
     if (!this.running) throw new DirectError('busy')
     this.reach.ok(req.from)
     if (req.t === FrameP2PMsg) return this.receive(req)
-    return this.handlers.get(req.t)?.(req)
+    throw new DirectError('unknown_type')
   }
 
   /** 收到一条消息：按 §6 的顺序查，全过才入库、确认。 */
