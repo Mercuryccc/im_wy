@@ -578,6 +578,7 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
         .map(({ id, role }) => ({ user: { id, display_name: users.get(id)!.display_name }, role, ...(users.get(id)!.disabled ? { disabled: true } : {}) }))
       return json({ items })
     }
+    if (rest === 'robots' && method === 'GET') return json({ items: [], can_manage: false, max_robots: 10 })
     if (rest === 'members' && method === 'POST') {
       mustActive(conv, me.id)
       if (conv.dept_id !== undefined) return fail(403, 'forbidden', '这是部门群')
