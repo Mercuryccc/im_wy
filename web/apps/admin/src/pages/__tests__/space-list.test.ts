@@ -2,7 +2,7 @@ import { ApiError } from '@im/core'
 import type { Space, SpaceQuotaListQuery } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SpaceList from '../org/SpaceList.vue'
-import { byText, click, fill, open, pageText, reset, settle, shows } from './fake'
+import { byText, click, fill, open, pageText, reset, settle, shows, typeConfirm } from './fake'
 import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -21,12 +21,7 @@ const press = async (text: string, name: string): Promise<void> => {
   await settle()
 }
 const inBox = (text: string): Promise<void> => click('.el-message-box button', text)
-const typeName = async (text: string): Promise<void> => {
-  const input = document.querySelector<HTMLInputElement>('.el-message-box input')!
-  input.value = text
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  await inBox('彻底删除')
-}
+const typeName = (text: string): Promise<void> => typeConfirm(text, '彻底删除')
 
 describe('全部空间', () => {
   beforeEach(() => {
