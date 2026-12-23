@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 
 	"im/server/internal/file"
 	"im/server/internal/protocol"
@@ -56,4 +57,29 @@ func (s *Service) CanReadFile(ctx context.Context, userID, spaceID, fileID int64
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Location 是空间里的文件记录 fileID 所在的位置，从 userID 看得到的一级开始，例如“综合办公室空间 / 值班安排”：
+// 文件用作公告附件时显示。userID 不能访问时为 not_found。
+func (s *Service) Location(ctx context.Context, userID, fileID int64) (string, error) {
+	at, err := s.q.SpaceEntryOfFile(ctx, fileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNotFound()
+	} else if err != nil {
+		return "", err
+	}
+	v, sp, err := s.open(ctx, userID, at.SpaceID)
+	if err != nil {
+		return "", err
+	}
+	e, g, err := entryAt(ctx, s.q, v, sp, at.ID)
+	if err != nil {
+		return "", err
+	}
+	items, err := pathItems(ctx, s.q, e.Path, g.shared)
+	names := []string{sp.name(v.snap)}
+	for _, i := range items {
+		names = append(names, i.Name)
+	}
+	return strings.Join(names, " / "), err
 }

@@ -21,6 +21,9 @@ type Querier interface {
 	AllSpaces(ctx context.Context) ([]Space, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
+	// 公告（server/internal/notice）。
+	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
+	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
@@ -28,6 +31,8 @@ type Querier interface {
 	CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result, error)
 	// 存入文件库：为空间新建一条文件记录，引用同一个 blob。
 	CopyFileToSpace(ctx context.Context, arg CopyFileToSpaceParams) (sql.Result, error)
+	// 为公告新建一条附件记录，引用同一个 blob：从文件库选的，和已经用在别的公告、草稿里的。
+	CopyNoticeFile(ctx context.Context, arg CopyNoticeFileParams) (sql.Result, error)
 	CountMessages(ctx context.Context) (int64, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
@@ -91,7 +96,7 @@ type Querier interface {
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
-	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态。
+	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态、是不是所在公告的接收人（公告没撤回）。
 	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
 	GetForward(ctx context.Context, arg GetForwardParams) (GetForwardRow, error)
 	GetJobRun(ctx context.Context, id int64) (JobRun, error)
@@ -211,6 +216,8 @@ type Querier interface {
 	NextOrgSeqFull(ctx context.Context) (int64, error)
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
+	// 这些公告附件的名称、大小和来源。
+	NoticeFiles(ctx context.Context, ids []int64) ([]NoticeFilesRow, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
@@ -230,6 +237,8 @@ type Querier interface {
 	RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([]SpaceEntry, error)
 	// 目录（路径以 under 开头）里最近修改的 n 个文件。
 	RecentUnder(ctx context.Context, arg RecentUnderParams) ([]SpaceEntry, error)
+	// 从草稿里去掉的附件，没发布的改回没用掉，之后按无人引用清理。
+	ReleaseNoticeFiles(ctx context.Context, ids []int64) error
 	RenameFile(ctx context.Context, arg RenameFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
@@ -292,6 +301,8 @@ type Querier interface {
 	SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) ([]SpaceDirCountsRow, error)
 	SpaceEntryByName(ctx context.Context, arg SpaceEntryByNameParams) (SpaceEntry, error)
 	SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntryNamesRow, error)
+	// 文件记录登记在哪个空间的哪个目录项下，含历史版本。
+	SpaceEntryOfFile(ctx context.Context, fileID int64) (SpaceEntryOfFileRow, error)
 	// 这些目录项的位置，不含回收站里的。
 	SpaceEntryPaths(ctx context.Context, ids []int64) ([]SpaceEntryPathsRow, error)
 	// 空间里全部文件的全部版本，含回收站里的。
@@ -328,6 +339,8 @@ type Querier interface {
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
+	// 把刚上传、还没用掉的公告附件放进草稿；已经在别的草稿或公告里时不改（影响 0 行）。
+	UseNoticeFile(ctx context.Context, arg UseNoticeFileParams) (int64, error)
 	// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 	UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, error)
 }

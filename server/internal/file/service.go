@@ -28,6 +28,12 @@ type Spaces interface {
 	CanReadFile(ctx context.Context, userID, spaceID, fileID int64, own bool) (bool, error)
 }
 
+// Notices 判断公告的权限，由 notice.Service 实现；它也要用文件模块，所以启动时用 SetNotices 接上。
+type Notices interface {
+	// CheckUpload 检查能不能上传公告附件：要能发布公告，不能时返回 *Error。
+	CheckUpload(ctx context.Context, userID int64) error
+}
+
 // Config 是 Service 的依赖；DB、Disk 必填。Limiter 不填时不限频；KV 不填时不能签发下载票据、操作日志不合并；
 // Auditor 不填时操作日志写进服务日志。
 type Config struct {
@@ -55,6 +61,7 @@ type Service struct {
 	auditor Auditor
 	pusher  Pusher
 	spaces  Spaces
+	notices Notices
 	onText  func(ctx context.Context, q *db.Queries, blob BlobID) error
 	office  Converter
 	now     func() time.Time
@@ -82,6 +89,9 @@ func New(cfg Config) *Service {
 
 // SetSpaces 接上文件库，启动时调用一次。没接上时文件库的文件一律当作不存在。
 func (s *Service) SetSpaces(sp Spaces) { s.spaces = sp }
+
+// SetNotices 接上公告，启动时调用一次。没接上时不能上传公告附件。
+func (s *Service) SetNotices(n Notices) { s.notices = n }
 
 // Policy 返回当前的文件策略。后台的“消息与文件设置”（「管理后台与审计 · 管理后台接口」）接上前是默认策略。
 func (s *Service) Policy(context.Context) (Policy, error) { return DefaultPolicy(), nil }
@@ -138,7 +148,7 @@ func targetOf(up db.UploadSession) target {
 // checkTarget 按用途检查本人能不能往目标里上传（files.md「用途」）：
 //   - chat：本人是会话的成员；不在会话里为 not_found，退出、被移出为 not_member。
 //   - space：对目标目录有写权限，剩余容量够（见 space.Service.CheckUpload）。
-//   - notice：公告还没有（「公告与文件库 · 公告、文件库与 Office 预览」接上），一律没有权限。
+//   - notice：本人能发布公告。
 //   - sticker 没有目标。
 func (s *Service) checkTarget(ctx context.Context, userID int64, t target) error {
 	switch t.purpose {
@@ -158,7 +168,10 @@ func (s *Service) checkTarget(ctx context.Context, userID int64, t target) error
 		}
 		return s.spaces.CheckUpload(ctx, userID, t.spaceID, t.parentID, t.size)
 	case protocol.FilePurposeNotice:
-		return fail(http.StatusForbidden, protocol.CodeForbidden, "你没有发布公告的权限", nil)
+		if s.notices == nil {
+			return fail(http.StatusForbidden, protocol.CodeForbidden, "你没有发布公告的权限", nil)
+		}
+		return s.notices.CheckUpload(ctx, userID)
 	}
 	return nil
 }

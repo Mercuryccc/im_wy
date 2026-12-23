@@ -603,11 +603,14 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 const getFile = `-- name: GetFile :one
 SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
        f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id,
-       b.preview_status, b.preview_blob_id, m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq
+       b.preview_status, b.preview_blob_id, m.seq AS msg_seq, m.recalled_at, cm.status AS member_status, cm.joined_seq, cm.left_seq,
+       f.ann_id, (a.status = 'published' AND a.recalled_at IS NULL AND r.user_id IS NOT NULL) AS ann_readable
 FROM files f
 JOIN blobs b ON b.id = f.blob_id
 LEFT JOIN messages m ON m.id = f.msg_id AND m.conv_id = f.conv_id
 LEFT JOIN conversation_members cm ON cm.conv_id = f.conv_id AND cm.user_id = ?
+LEFT JOIN announcements a ON a.id = f.ann_id
+LEFT JOIN announcement_recipients r ON r.ann_id = f.ann_id AND r.user_id = ?
 WHERE f.id = ?
 `
 
@@ -641,12 +644,14 @@ type GetFileRow struct {
 	MemberStatus  sql.NullString
 	JoinedSeq     sql.NullInt64
 	LeftSeq       sql.NullInt64
+	AnnID         sql.NullInt64
+	AnnReadable   sql.NullBool
 }
 
 // 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
-// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态。
+// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态、是不是所在公告的接收人（公告没撤回）。
 func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error) {
-	row := q.db.QueryRowContext(ctx, getFile, arg.UserID, arg.ID)
+	row := q.db.QueryRowContext(ctx, getFile, arg.UserID, arg.UserID, arg.ID)
 	var i GetFileRow
 	err := row.Scan(
 		&i.ID,
@@ -673,6 +678,8 @@ func (q *Queries) GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, e
 		&i.MemberStatus,
 		&i.JoinedSeq,
 		&i.LeftSeq,
+		&i.AnnID,
+		&i.AnnReadable,
 	)
 	return i, err
 }

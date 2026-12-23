@@ -188,6 +188,23 @@ func (q *Queries) SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFilePa
 	return err
 }
 
+const spaceEntryOfFile = `-- name: SpaceEntryOfFile :one
+SELECT e.id, e.space_id FROM space_file_versions v JOIN space_entries e ON e.id = v.entry_id WHERE v.file_id = ?
+`
+
+type SpaceEntryOfFileRow struct {
+	ID      int64
+	SpaceID int64
+}
+
+// 文件记录登记在哪个空间的哪个目录项下，含历史版本。
+func (q *Queries) SpaceEntryOfFile(ctx context.Context, fileID int64) (SpaceEntryOfFileRow, error) {
+	row := q.db.QueryRowContext(ctx, spaceEntryOfFile, fileID)
+	var i SpaceEntryOfFileRow
+	err := row.Scan(&i.ID, &i.SpaceID)
+	return i, err
+}
+
 const spaceVersions = `-- name: SpaceVersions :many
 SELECT v.version, v.file_id, v.size, v.created_by, v.created_at, v.restored_from, f.name, f.mime
 FROM space_file_versions v

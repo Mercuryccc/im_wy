@@ -231,3 +231,9 @@ func deptRef(snap *org.Snapshot, id int64) protocol.DeptRef {
 	}
 	return ref
 }
+
+// CheckUpload 实现 file.Notices：能发布公告的人才能上传公告附件。
+func (s *Service) CheckUpload(ctx context.Context, userID int64) error {
+	_, err := s.publisher(ctx, userID)
+	return err
+}

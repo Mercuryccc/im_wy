@@ -10,6 +10,48 @@ import (
 	"time"
 )
 
+type Announcement struct {
+	ID          int64
+	Title       string
+	Summary     string
+	Body        string
+	Attachments json.RawMessage
+	Scope       json.RawMessage
+	// all、depts、users
+	ScopeKind     string
+	Important     bool
+	PublisherID   int64
+	PublishDeptID int64
+	RequestID     sql.NullString
+	// publishing、published
+	Status         string
+	RecipientCount int32
+	PublishedAt    time.Time
+	RecalledAt     sql.NullTime
+	RemindedAt     sql.NullTime
+}
+
+type AnnouncementDraft struct {
+	ID            int64
+	AuthorID      int64
+	Title         string
+	Body          string
+	Attachments   json.RawMessage
+	Scope         json.RawMessage
+	Important     bool
+	PublishDeptID int64
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type AnnouncementRecipient struct {
+	AnnID   int64
+	UserID  int64
+	NeedAck bool
+	ReadAt  sql.NullTime
+	AckedAt sql.NullTime
+}
+
 type Blob struct {
 	ID            []byte
 	Sha256        sql.NullString
@@ -138,6 +180,8 @@ type File struct {
 	MsgID     sql.NullString
 	BoundAt   sql.NullTime
 	CreatedAt time.Time
+	AnnID     sql.NullInt64
+	Source    sql.NullString
 }
 
 type ForwardRequest struct {
