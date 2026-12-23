@@ -24,6 +24,12 @@ export interface SettingsForm {
   logs: { enabled: boolean; months: number }
 }
 
+/** 各项在页面上的名称。 */
+export const SETTING_NAMES: Record<keyof SettingsForm, string> = {
+  recall: '撤回时限', group: '群成员上限', fileMB: '单文件上限', types: '文件类型限制', dept: '部门空间默认容量', groupSpace: '群空间默认容量', personal: '个人空间默认容量',
+  trash: '回收站保留', messages: '聊天消息保留', files: '聊天文件保留', logs: '操作日志保留',
+}
+
 const whole = (bytes: number, unit: number): number => Math.max(1, Math.round(bytes / unit))
 
 export const toForm = (s: AdminMessageSettings): SettingsForm => ({

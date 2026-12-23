@@ -19,7 +19,11 @@ const saveOff = (): boolean => (byText('button', '保存设置') as HTMLButtonEl
 const keep = (what: string): Promise<void> => click(`[aria-label="${what}保留"] button`, '按期限清理')
 const inBox = (text: string): Promise<void> => click('.el-message-box button', text)
 async function typeBox(text: string): Promise<void> {
-  const input = document.querySelector<HTMLInputElement>('.el-message-box input')!
+  const input = await vi.waitFor(() => {
+    const el = document.querySelector<HTMLInputElement>('.el-message-box input')
+    if (!el) throw new Error('确认框还没出来')
+    return el
+  })
   input.value = text
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await inBox('保存设置')
@@ -118,7 +122,7 @@ describe('消息与文件设置', () => {
     stored = { ...stored, type_rule: 'whitelist', extensions: ['pdf'] }
     await fill('文件扩展名', 'exe')
     await click('button', '保存设置')
-    await shows('消息与文件设置刚被别人改过')
+    await shows('消息与文件设置刚被别人改过：“')
     expect((byText('textarea', '文件扩展名') as HTMLTextAreaElement).value).toBe('pdf')
     await keep('聊天消息')
     await click('button', '保存设置')
@@ -192,6 +196,12 @@ describe('消息与文件设置', () => {
     expect((byText('input', '单文件上限（MB）') as HTMLInputElement).value).toBe('500')
     expect(saveOff()).toBe(true)
     await click('button', '按 GB 填')
+    // 清空的时候先空着，不会马上变成最小值
+    const gb = byText('input', '单文件上限（GB）') as HTMLInputElement
+    gb.value = ''
+    gb.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(gb.value).toBe('')
     await fill('单文件上限（GB）', '2')
     await click('button', '按 MB 填')
     expect((byText('input', '单文件上限（MB）') as HTMLInputElement).value).toBe('2048')

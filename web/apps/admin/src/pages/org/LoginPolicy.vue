@@ -6,12 +6,12 @@
 import { ApiError } from '@im/core'
 import type { AdminLoginSettingsResponse } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
-import { reasonOf } from '../../api/http'
+import { fieldErrors, reasonOf } from '../../api/http'
 import { changedByOthers, merge } from '../../api/merge'
 import { getLogin, putLogin } from '../../api/settings'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminForm, UnitInput, confirmDanger, failResult, okResult } from '../../components/common'
-import { ipsProblem, splitIps, toForm, toSettings, type PolicyForm } from './loginPolicy'
+import { IPS_MAX, POLICY_NAMES, ipsProblem, splitIps, toForm, toSettings, type PolicyForm } from './loginPolicy'
 
 const DEVICES = [
   { key: 'windows', label: 'Windows 客户端' },
@@ -37,6 +37,8 @@ const editor = ref<{ submit: () => Promise<void> }>()
 
 /** 要提交的内容：IP 段去掉空行和重复的再比。 */
 const mine = computed(() => form.value && { ...form.value, ips: splitIps(form.value.ips).join('\n') })
+/** 锁定时长按分钟显示，填了才换算成秒；正在清空时先是空的，离开输入框才变成最小值。 */
+const minutes = computed({ get: () => form.value!.lock && Math.round(form.value!.lock / 60), set: (v) => (form.value!.lock = v && v * 60) })
 const dirty = computed(() => !!base.value && !!mine.value && !!merge(base.value, mine.value, base.value).patch)
 
 function show(res: AdminLoginSettingsResponse): void {
@@ -45,13 +47,17 @@ function show(res: AdminLoginSettingsResponse): void {
   defaults.value = toForm(res.defaults)
 }
 
+/** 自己的 IP 不在允许的 IP 段里，服务端没有收：说明要加上哪个地址；不是这个错误返回空。 */
+const excluded = (e: unknown): string => (e instanceof ApiError && e.code === 'self_ip_excluded' ? `你现在的 IP ${String(e.details.ip ?? '')} 不在里面，保存后你自己也登录不了，请加上它所在的 IP 段` : '')
+
 async function run(work: () => Promise<void>): Promise<void> {
   loading.value = true
   errors.value = {}
   try {
     await work()
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'self_ip_excluded') errors.value = { ips: `你现在的 IP ${String(e.details.ip ?? '')} 不在里面，保存后你自己也登录不了，请加上它所在的 IP 段` }
+    const ips = excluded(e) || fieldErrors(e, { 'ip_allowlist.invalid': '有的不是 IP 地址或 IP 段，没有保存', 'ip_allowlist.too_many': `最多 ${IPS_MAX} 条，没有保存` }).ip_allowlist
+    if (ips) errors.value = { ips }
     else failResult(reasonOf(e, { invalid: '有的设置不符合要求，没有保存', out_of_range: '有的数字超出允许的范围，没有保存' }))
   } finally {
     loading.value = false
@@ -74,13 +80,21 @@ async function save(): Promise<void> {
   if (edited.ips !== old.ips && !(await confirmIps(splitIps(edited.ips)))) return
   await run(async () => {
     const latest = toForm((await getLogin()).settings)
-    const { next, clash } = merge(old, edited, latest)
-    if (clash.length) {
-      base.value = latest
-      form.value = next
-      return failResult(changedByOthers('登录与密码策略'))
+    const merged = merge(old, edited, latest)
+    const refill = (): void => void ([base.value, form.value] = [latest, merged.next])
+    if (merged.clash.length) {
+      refill()
+      return failResult(changedByOthers('登录与密码策略', merged, (k) => POLICY_NAMES[k]))
     }
-    show(await putLogin(toSettings(next)))
+    try {
+      show(await putLogin(toSettings(merged.next)))
+    } catch (e) {
+      // 没改 IP 段也会碰到：别人刚改了它，自己的 IP 不在新的里面。换成最新的，才看得到要改哪里
+      if (latest.ips === old.ips || !excluded(e)) throw e
+      refill()
+      errors.value = { ips: `允许登录的 IP 段刚被别人改过，已换成最新的；${excluded(e)}` }
+      return
+    }
     okResult('登录与密码策略已保存')
   })
 }
@@ -120,7 +134,10 @@ function restore(): void {
       label-position="top"
       @submit="save"
     >
-      <div class="cols">
+      <div
+        class="cols"
+        :inert="loading || undefined"
+      >
         <div>
           <h3>
             <MenuIcon
@@ -222,7 +239,7 @@ function restore(): void {
             </el-form-item>
             <el-form-item label="锁定时长（5–1440）">
               <UnitInput
-                v-model="form.minutes"
+                v-model="minutes"
                 :min="5"
                 :max="1440"
                 unit="分钟"

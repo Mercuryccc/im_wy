@@ -81,20 +81,14 @@ func (s *Server) adminPutLoginSettings(r *adminReq) (int, any, *apiError) {
 		return 0, nil, e
 	}
 	fields := map[string]any{}
-	if req.IPAllowlist == nil {
-		req.IPAllowlist = []string{}
-	}
 	if len(req.IPAllowlist) > adminIPAllowMax {
 		fields["ip_allowlist"] = "too_many"
 	}
-	for i, item := range req.IPAllowlist {
-		p, ok := iprange.Parse(item)
-		if !ok {
-			fields["ip_allowlist"] = "invalid"
-			continue
-		}
-		req.IPAllowlist[i] = iprange.Format(p)
+	ips, ok := iprange.Clean(req.IPAllowlist)
+	if !ok {
+		fields["ip_allowlist"] = "invalid"
 	}
+	req.IPAllowlist = ips
 	classes := []string{protocol.AuthDeviceClassWindows, protocol.AuthDeviceClassWeb, protocol.AuthDeviceClassMobile}
 	var seen []string
 	for _, l := range req.DeviceLimits {

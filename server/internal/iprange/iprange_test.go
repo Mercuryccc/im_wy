@@ -1,6 +1,9 @@
 package iprange
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestParse(t *testing.T) {
 	for in, want := range map[string]string{
@@ -41,6 +44,19 @@ func TestParse(t *testing.T) {
 		if got != want {
 			t.Errorf("Parse(%q) = %q，应为 %q", in, got, want)
 		}
+	}
+}
+
+func TestClean(t *testing.T) {
+	got, ok := Clean([]string{"10.10.0.0/16", "10.10.3.5/16", "10.0.0.1", "10.0.0.1/32", "::ffff:10.0.0.1", "::ffff:10.10.0.0/112"})
+	if want := []string{"10.10.0.0/16", "10.0.0.1"}; !ok || !slices.Equal(got, want) {
+		t.Errorf("Clean = %v %v，应为 %v", got, ok, want)
+	}
+	if got, ok := Clean(nil); !ok || got == nil || len(got) != 0 {
+		t.Errorf("空名单 = %#v %v，应为空数组", got, ok)
+	}
+	if _, ok := Clean([]string{"10.0.0.1", "10.0.0.0/08"}); ok {
+		t.Error("有不认的写法时应该返回 false")
 	}
 }
 

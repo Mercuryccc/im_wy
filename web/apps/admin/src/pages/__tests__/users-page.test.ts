@@ -81,7 +81,7 @@ describe('人员与部门页面', () => {
     await fill('例如 运维工程师', '高级工程师')
     on('GET /admin/users/17', () => user({ depts: [own] }))
     await click('button', '保存')
-    await shows('此人的资料刚被别人改过，已换成最新的，请核对后重新修改')
+    await shows('此人的资料刚被别人改过：“所属部门和职务”已换成最新的，你在这一项的修改没有保留；其他修改还在，请核对后再保存')
     expect(sent('PATCH /admin/users/17')).toEqual([])
     expect([input('例如 运维工程师').value, input('请输入姓名').value]).toEqual(['网络工程师', '张伟伟'])
     await fill('例如 运维工程师', '高级工程师')

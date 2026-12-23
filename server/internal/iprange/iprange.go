@@ -41,6 +41,24 @@ func Format(p netip.Prefix) string {
 	return p.String()
 }
 
+// Clean 把名单换成保存用的写法，换完一样的只留第一条；有不认的写法时 ok 为 false。out 不会是 nil。
+func Clean(entries []string) (out []string, ok bool) {
+	out, ok = []string{}, true
+	seen := map[netip.Prefix]bool{}
+	for _, e := range entries {
+		p, valid := Parse(e)
+		if !valid {
+			ok = false
+			continue
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, Format(p))
+		}
+	}
+	return out, ok
+}
+
 // Contains 判断来源地址 ip 是否在名单里；不认的条目不匹配任何地址。
 func Contains(entries []string, ip string) bool {
 	addr, err := netip.ParseAddr(ip)

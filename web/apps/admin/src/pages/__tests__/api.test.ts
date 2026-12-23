@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 import { fileName } from '../../api/fetch'
 import { download, fieldErrors, upload } from '../../api/http'
-import { merge } from '../../api/merge'
+import { changedByOthers, merge } from '../../api/merge'
 import { fileSize, shortTime } from '../../format'
 
 afterEach(() => {
@@ -60,6 +60,13 @@ describe('和最新的内容合并', () => {
   })
   it('两边改了同一项：用最新的并指出来', () => {
     expect(merge(base, { ...base, depts: [2], note: '改' }, { ...base, depts: [1] })).toEqual({ next: { name: '甲', depts: [1], note: '改' }, patch: { note: '改' }, clash: ['depts'] })
+  })
+  it('没有提交时的说明：写明哪几项换成了最新的，自己的其他修改还在不在', () => {
+    const say = (mine: object, latest: object): string => changedByOthers('资料', merge(base, { ...base, ...mine }, { ...base, ...latest }), (k) => ({ name: '姓名', depts: '部门', note: '备注' })[k])
+    expect(say({ depts: [2] }, { depts: [1] })).toBe('资料刚被别人改过：“部门”已换成最新的，你在这一项的修改没有保留，请核对后重新修改')
+    expect(say({ depts: [2], name: '乙', note: '改' }, { depts: [1], name: '丙' })).toBe('资料刚被别人改过：“姓名”“部门”已换成最新的，你在这几项的修改没有保留；其他修改还在，请核对后再保存')
+    expect(say({ name: '乙' }, { depts: [1] })).toBe('资料刚被别人改过，已换成最新的，你的修改都还在，请核对后再保存')
+    expect(say({}, { depts: [1] })).toBe('资料刚被别人改过，已换成最新的，请核对')
   })
   it('按人合并的名单：加的、去掉的都算', () => {
     const [mine, latest]: Array<Record<string, string>> = [{ 1: 'a', 3: 'c' }, { 1: 'a', 2: 'b', 4: 'd' }]

@@ -162,7 +162,7 @@ describe('通讯录可见性规则', () => {
     await dept('可见的部门', '综合办公室')
     on('GET /admin/visibility/rules', () => ({ items: [isolation, { ...hiding, visible_users: [], updated_at: '2026-12-24T02:00:00Z' }] }))
     await click('button', '保存规则')
-    await shows('这条规则刚被别人改过，已换成最新的，请核对后重新修改')
+    await shows('这条规则刚被别人改过，已换成最新的，你的修改都还在，请核对后再保存')
     expect(sent('PATCH /admin/visibility/rules/2')).toEqual([])
     expect(row('人员隐藏').textContent).toContain('只对信息技术部可见')
     expect(pageText()).toContain('编辑规则')
@@ -174,6 +174,43 @@ describe('通讯录可见性规则', () => {
     await shows('这条规则已被别人删除')
     expect(pageText()).toContain('新增规则')
     expect(pageText()).toContain('1 条，1 条启用')
+  })
+
+  it('规则里有刚建的部门：点编辑、保存冲突以后都显示名称；部门没取到时用规则里的名称', async () => {
+    const picked = (): string => byText('input', '可见的部门').closest('.el-select__wrapper')!.textContent!
+    const more = (id: number, name: string): void => {
+      on('GET /admin/depts', () => ({ items: [...DEPTS, { ...DEPTS[2]!, id, name }] }))
+      on('GET /admin/visibility/rules', () => ({ items: [{ ...hiding, visible_depts: [{ id, name }], updated_at: `2026-12-24T02:00:${id}Z` }] }))
+    }
+    await open(VisibilityPage)
+    more(51, '新项目部')
+    await inRow('人员隐藏', '编辑')
+    expect(picked()).toBe('新项目部')
+    more(52, '档案室')
+    await click('button', '保存规则')
+    await shows('这条规则刚被别人改过，已换成最新的，请核对')
+    await vi.waitFor(() => expect(picked()).toBe('档案室'))
+    on('GET /admin/depts', () => {
+      throw new ApiError(429, 'rate_limited', '操作太频繁，请稍后再试')
+    })
+    await open(VisibilityPage)
+    await inRow('人员隐藏', '编辑')
+    expect(picked()).toBe('档案室')
+  })
+
+  it('保存途中点开了另一条，原来那条又刚被别人改过：说明没有保存，不动正在编辑的', async () => {
+    await open(VisibilityPage)
+    await inRow('人员隐藏', '编辑')
+    await dept('可见的部门', '综合办公室')
+    let answer!: () => void
+    on('GET /admin/visibility/rules', () => new Promise((r) => (answer = () => r({ items: [isolation, { ...hiding, updated_at: '2026-12-24T02:00:00Z' }] }))))
+    await click('button', '保存规则')
+    on('GET /admin/visibility/rules', () => ({ items: [isolation, hiding] }))
+    await inRow('部门隔离', '编辑')
+    answer()
+    await shows('刚才那条规则没有保存：它刚被别人改过，请重新打开编辑')
+    expect(byText('input', '部门 A').closest('.el-select__wrapper')!.textContent).toBe('信息技术部')
+    expect(sent('PATCH /admin/visibility/rules/2')).toEqual([])
   })
 
   it('停用和删除先确认，启用不用；出错也重新取列表', async () => {
@@ -271,7 +308,7 @@ describe('通讯录可见性规则', () => {
     const added = { user_id: 21, display_name: '李娜', field: 'phone', scope: 'nobody' }
     on('GET /admin/visibility/fields', () => fields({ overrides: [...fields().overrides, added, { user_id: 17, display_name: '张伟', field: 'phone', scope: 'same_dept' }] }))
     await click('.el-dialog button', '保存')
-    await shows('手机号的可见范围刚被别人改过，已换成最新的，请核对后重新修改')
+    await shows('手机号的可见范围刚被别人改过：“张伟”已换成最新的，你在这一项的修改没有保留，请核对后重新修改')
     expect(sent('PUT /admin/visibility/fields')).toEqual([])
     await click('.el-dialog button', '取消')
     on('GET /admin/visibility/fields', () => fields())

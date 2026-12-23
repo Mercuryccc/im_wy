@@ -14,6 +14,10 @@ export function people(list: UserRef[] = [], most = 3): string {
   return list.length > most ? `${names}等 ${list.length} 人` : names
 }
 
+/** 规则里的几份名单在页面上的名称。 */
+export const LIST_NAMES = { dept_ids: '部门', hidden_user_ids: '要隐藏的人员', visible_dept_ids: '可见的部门', visible_user_ids: '可见的人员' }
+export type RuleLists = Partial<Record<keyof typeof LIST_NAMES, number[]>>
+
 /** 保存、启用规则失败时的字段原因。 */
 export const DEPT_GONE = '有部门已经不存在了，请重新选'
 export const RULE_ERRORS = {

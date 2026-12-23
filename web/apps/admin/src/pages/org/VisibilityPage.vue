@@ -47,11 +47,11 @@ onMounted(() => {
   void store.load().then(() => store.error.value && failResult(store.error.value))
 })
 
-/** 编辑、停用、删除都从最新的规则开始；列表可能是很久以前取的。 */
+/** 编辑、停用、删除都从最新的规则开始；列表可能是很久以前取的。部门也一起取：规则里可能有刚建的部门。 */
 async function latest(r: AdminVisibilityRule): Promise<AdminVisibilityRule | undefined> {
   busy.value = r.id
   try {
-    rules.value = await listRules()
+    ;[rules.value] = await Promise.all([listRules(), store.load()])
     const found = rules.value.find((x) => x.id === r.id)
     if (!found) failResult('这条规则已被别人删除')
     return found
@@ -207,7 +207,7 @@ function saved(rule?: AdminVisibilityRule): void {
         :store="store"
         :rule="editing"
         @saved="saved"
-        @stale="load"
+        @stale="load(), store.load()"
         @cancel="editing = undefined"
       />
       <RulePreview :rules="rules" />
