@@ -14,6 +14,7 @@ type Querier interface {
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
+	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级）。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
@@ -22,6 +23,8 @@ type Querier interface {
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
 	CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result, error)
+	// 存入文件库：为空间新建一条文件记录，引用同一个 blob。
+	CopyFileToSpace(ctx context.Context, arg CopyFileToSpaceParams) (sql.Result, error)
 	CountMessages(ctx context.Context) (int64, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
@@ -37,8 +40,11 @@ type Querier interface {
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
+	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	DeleteSharesOf(ctx context.Context, entryIds []int64) error
+	// 删除文件库的文件记录；没有别的记录引用的 blob 由保留期清理回收。
+	DeleteSpaceFiles(ctx context.Context, ids []int64) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
@@ -102,6 +108,7 @@ type Querier interface {
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
+	InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error
 	// 文件库（server/internal/space）。
 	// 建空间；已经有了的不动（部门空间、个人空间并发建立时）。
 	InsertSpaces(ctx context.Context, arg InsertSpacesParams) error
@@ -189,6 +196,8 @@ type Querier interface {
 	NextOrgSeqFull(ctx context.Context) (int64, error)
 	// 给会话分配下一个序号：LAST_INSERT_ID(expr) 让结果里的 last insert id 就是新序号；行锁到事务结束，序号连续。
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
+	// 版本号不大于 version 的版本：超过保留个数、要删除的。
+	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 本人担任群主、还没解散的群。
@@ -223,6 +232,8 @@ type Querier interface {
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
 	SetOwner(ctx context.Context, arg SetOwnerParams) error
+	// 目录项指向新的当前版本。
+	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
 	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
 	SetText(ctx context.Context, arg SetTextParams) error
 	SetThumb(ctx context.Context, arg SetThumbParams) error

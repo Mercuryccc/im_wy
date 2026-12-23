@@ -189,3 +189,10 @@ UPDATE files SET name = ?, mime = ? WHERE id = ?;
 
 -- name: FileBlobID :one
 SELECT blob_id FROM files WHERE id = ?;
+
+-- name: CopyFileToSpace :execresult
+-- 存入文件库：为空间新建一条文件记录，引用同一个 blob。
+INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, space_id, bound_at, created_at)
+SELECT f.blob_id, sqlc.arg(name), sqlc.arg(mime), 'user', sqlc.arg(uploader_id), 'space', sqlc.arg(space_id),
+       sqlc.arg(bound_at), sqlc.arg(created_at)
+FROM files f WHERE f.id = sqlc.arg(id);

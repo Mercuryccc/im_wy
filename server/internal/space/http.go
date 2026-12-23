@@ -40,6 +40,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id/entries", h.do(h.entries))
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
+	g.POST("/:space_id/files", h.do(h.addFile))
 	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
 	g.DELETE("/:space_id/entries/:entry_id", h.do(h.remove))
 	g.POST("/:space_id/entries/:entry_id/move", h.do(h.move))
@@ -216,4 +217,20 @@ func (h *Handler) remove(c *gin.Context, a Actor) (int, any, error) {
 		return 0, nil, err
 	}
 	return http.StatusNoContent, nil, h.svc.Delete(c.Request.Context(), a, spaceID, id)
+}
+
+func (h *Handler) addFile(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceAddFileRequest
+	if err := bindBody(c, &req, "parent_id", "file_id"); err != nil {
+		return 0, nil, err
+	}
+	e, created, err := h.svc.AddFile(c.Request.Context(), a, spaceID, req)
+	if created {
+		return http.StatusCreated, e, err
+	}
+	return http.StatusOK, e, err
 }

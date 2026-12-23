@@ -62,6 +62,36 @@ func (q *Queries) CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result,
 	)
 }
 
+const copyFileToSpace = `-- name: CopyFileToSpace :execresult
+INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, space_id, bound_at, created_at)
+SELECT f.blob_id, ?, ?, 'user', ?, 'space', ?,
+       ?, ?
+FROM files f WHERE f.id = ?
+`
+
+type CopyFileToSpaceParams struct {
+	Name       string
+	Mime       string
+	UploaderID int64
+	SpaceID    sql.NullInt64
+	BoundAt    sql.NullTime
+	CreatedAt  time.Time
+	ID         int64
+}
+
+// 存入文件库：为空间新建一条文件记录，引用同一个 blob。
+func (q *Queries) CopyFileToSpace(ctx context.Context, arg CopyFileToSpaceParams) (sql.Result, error) {
+	return q.db.ExecContext(ctx, copyFileToSpace,
+		arg.Name,
+		arg.Mime,
+		arg.UploaderID,
+		arg.SpaceID,
+		arg.BoundAt,
+		arg.CreatedAt,
+		arg.ID,
+	)
+}
+
 const countOpenUploads = `-- name: CountOpenUploads :one
 SELECT COUNT(*) FROM upload_sessions
 WHERE user_id = ? AND status IN ('challenge', 'uploading') AND expires_at > ?
