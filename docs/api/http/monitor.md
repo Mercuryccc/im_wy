@@ -271,7 +271,7 @@
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |
-| `audit_verify` | 操作日志哈希链校验与每日锚定 | 每天 04:30 | `from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，见 [audit.md](audit.md#哈希链校验) |
+| `audit_verify` | 操作日志哈希链校验与每日锚定 | 每天 04:30 | `from_id`、`to_id`、`checked`，断裂时另有 `broken_at_id`、`broken_reason`（运行状态仍是 `succeeded`，断没断看这两项），见 [audit.md](audit.md#哈希链校验) |
 
 - 其他模块的定时任务（文件库回收站到期删除、未引用的上传清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
 - 时间都避开 01:00 的保留期清理和 02:00 的备份（技术设计「备份与恢复」）。

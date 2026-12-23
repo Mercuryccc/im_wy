@@ -82,7 +82,7 @@ type auditInput struct {
 	ip          string
 }
 
-// auditContent 是参与哈希的“本条内容”：[id, at, actor_role, actor_id, action, target, detail, ip] 的紧凑 JSON，
+// auditContent 是参与哈希的“本条内容”：[id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip] 的紧凑 JSON，
 // at 为 UTC、精确到微秒，detail 的键按字典序（encoding/json 对 map 的键本来就排序），空值写 "" 或 {}。
 func auditContent(e protocol.AuditLogEntry) []byte {
 	detail := e.Detail
@@ -93,7 +93,7 @@ func auditContent(e protocol.AuditLogEntry) []byte {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode([]any{e.ID, e.At.UTC().Format("2006-01-02T15:04:05.000000Z"), e.ActorRole, e.ActorID,
-		e.Action, e.Target, detail, e.IP}); err != nil {
+		e.Action, e.Target, e.TargetLabel, e.Summary, detail, e.IP}); err != nil {
 		panic(err) // detail 来自 JSON，不会出错
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
@@ -207,7 +207,7 @@ func auditSeed(s *Server) {
 			st.anchors = append(st.anchors, anchor)
 			done := at.Add(2 * time.Second)
 			st.history = []protocol.AuditChainVerify{{ID: 9001, Trigger: protocol.MonitorTriggerSchedule, Status: protocol.AuditChainOK, StartedAt: at,
-				FinishedAt: &done, FromID: 1, ToID: last.entry.ID, Checked: last.entry.ID, Msg: auditVerifyMsg("", 0, last.entry.ID)}}
+				FinishedAt: &done, FromID: 1, ToID: last.entry.ID, Checked: last.entry.ID, Msg: audit.BreakMsg("", 0, last.entry.ID)}}
 			e.detail = map[string]any{"verify_id": 9001, "status": protocol.AuditChainOK, "from_id": 1, "to_id": last.entry.ID,
 				"checked": last.entry.ID, "anchor": anchor}
 			at = done
@@ -369,7 +369,7 @@ func (s *Server) auditFinishVerify(v *protocol.AuditChainVerify, u *user, ip str
 		id := brokenAt
 		v.Status, v.BrokenAtID, v.BrokenReason = protocol.AuditChainBroken, &id, reason
 	}
-	v.Msg = auditVerifyMsg(reason, brokenAt, checked)
+	v.Msg = audit.BreakMsg(reason, brokenAt, checked)
 	st.history = append([]protocol.AuditChainVerify{*v}, st.history...)
 	st.running = nil
 	detail := map[string]any{"verify_id": v.ID, "status": v.Status, "from_id": v.FromID, "to_id": v.ToID, "checked": checked}
@@ -426,19 +426,4 @@ func (s *Server) auditCheck(toID int64) (checked, brokenAt int64, reason string)
 		return checked, brokenAt, protocol.AuditBreakAnchorMismatch
 	}
 	return checked, 0, ""
-}
-
-// auditVerifyMsg 是校验结果的中文说明。
-func auditVerifyMsg(reason string, id, checked int64) string {
-	switch reason {
-	case protocol.AuditBreakHashMismatch:
-		return fmt.Sprintf("第 %d 条的内容与哈希不符，可能被修改", id)
-	case protocol.AuditBreakIDGap:
-		return fmt.Sprintf("第 %d 条之前的 ID 不连续，可能有记录被删除", id)
-	case protocol.AuditBreakPrevMismatch:
-		return fmt.Sprintf("第 %d 条与上一条的哈希接不上，中间可能有记录被删除或插入", id)
-	case protocol.AuditBreakAnchorMismatch:
-		return fmt.Sprintf("第 %d 条与每日锚定的哈希不符，可能整段被重写", id)
-	}
-	return fmt.Sprintf("哈希链完整，共校验 %d 条", checked)
 }

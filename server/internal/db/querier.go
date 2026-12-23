@@ -20,6 +20,8 @@ type Querier interface {
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
 	AllSpaces(ctx context.Context) ([]Space, error)
+	// 校验哈希链时按 id 顺序分批读。
+	AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	// 公告（server/internal/notice）。
