@@ -593,7 +593,7 @@ Content-Type: application/json
 
 - 注册页的部门列表、提交时的部门校验、`GET /api/v1/auth/me` 里部门管理员的部门名称，都由组织模块（`server/internal/org`）给出，和通讯录读同一份部门数据和隔离规则（[org.md](org.md#实现说明)）；已删除的部门不列、不给名称。
 - 数据库迁移用 `imserver migrate`；`imserver serve` 发现库没迁移到最新版本时拒绝启动（[server/migrations/README.md](../../../server/migrations/README.md)）。
-- 只认连接的对端地址作为来源 IP，不信任 `X-Forwarded-For` 等头：im-server 前面的反向代理按技术设计接上后，再按代理的地址设置可信代理。
+- 只认连接的对端地址作为来源 IP，不信任 `X-Forwarded-For` 等头：im-server 自己终止 TLS、自己提供网页，前面没有反向代理（技术设计「关键取舍」）。
 
 ## 待确认
 

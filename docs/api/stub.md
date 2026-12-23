@@ -25,6 +25,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - 浏览器端：
   - 用前端开发服务器把 `/api` 和 `/ws` 代理到接口桩，让页面和接口同源。
   - Cookie `im_rt` 带 `Secure` 属性，浏览器只在 `https` 或 `http://localhost` 下保存它，所以开发时用 localhost 打开页面。
+- 桌面端打包后的页面（来源 `http://tauri.localhost`）可以跨源调用接口，规则和真实服务相同（[README.md](README.md#跨源访问)）。设了 `IM_WEB_DIR` 时接口桩也提供网页，可以直接用构建产物联调。
 - WebSocket 只接受同源、`localhost`、`127.0.0.1` 和 `tauri.localhost` 页面发起的连接；安卓、鸿蒙 App 不带 `Origin` 头，不受限制。
 
 ## 示例账号
