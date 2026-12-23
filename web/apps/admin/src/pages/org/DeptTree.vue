@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import MenuIcon from '../../components/MenuIcon.vue'
 import type { DeptNode, DeptStore } from './useDepts'
 
-const props = defineProps<{ store: DeptStore; editable: boolean }>()
+const props = defineProps<{ store: DeptStore }>()
 const current = defineModel<number>({ required: true })
 
 const keyword = ref('')

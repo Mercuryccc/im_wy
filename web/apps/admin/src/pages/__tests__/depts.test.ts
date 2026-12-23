@@ -14,7 +14,7 @@ const Page = defineComponent({
   setup() {
     store = useDepts()
     void store.load()
-    return () => h(DeptTree, { store, editable: true, modelValue: picked.value, 'onUpdate:modelValue': (id: number) => (picked.value = id) })
+    return () => h(DeptTree, { store, modelValue: picked.value, 'onUpdate:modelValue': (id: number) => (picked.value = id) })
   },
 })
 const names = (): string[] => [...document.querySelectorAll('.dept')].map((e) => e.textContent!.trim())

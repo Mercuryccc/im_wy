@@ -60,6 +60,12 @@ export async function click(selector: string, text: string): Promise<void> {
   await settle()
 }
 
+/** 点开下拉菜单，返回其中一项。 */
+export async function menuItem(trigger: string, item: string): Promise<HTMLElement> {
+  byText('button', trigger).click()
+  return vi.waitFor(() => byText('.el-dropdown-menu__item', item))
+}
+
 /** 填输入框：按占位文字或 aria-label 找。 */
 export async function fill(label: string, value: string): Promise<void> {
   const input = [...document.querySelectorAll<HTMLInputElement>('input, textarea')].filter((el) => visible(el) && [el.placeholder, el.getAttribute('aria-label')].includes(label)).at(-1)

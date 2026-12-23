@@ -35,6 +35,8 @@
 .el-input__wrapper, .el-select__wrapper, .el-textarea__inner { box-shadow: 0 0 0 1px var(--fld-ln) inset; }
 .el-input__wrapper:hover, .el-select__wrapper:hover, .el-textarea__inner:hover { box-shadow: 0 0 0 1px var(--fld-hv) inset; }
 .el-input__wrapper.is-focus, .el-select__wrapper.is-focused, .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--link) inset, var(--focus); }
+.el-select__selected-item:not(.is-transparent) { color: var(--ink); }
+.el-select .el-tag { --el-tag-bg-color: var(--gs); --el-tag-text-color: var(--ink); --el-tag-border-color: transparent; font-size: 13px; }
 .el-input.is-disabled .el-input__wrapper, .el-select__wrapper.is-disabled { background: var(--fld-dis); box-shadow: 0 0 0 1px var(--fld-dis-ln) inset; }
 .el-form-item__content { column-gap: 8px; }
 .el-form-item__label { color: var(--ink2); font-size: 13px; font-weight: 500; }
@@ -78,7 +80,7 @@
 .el-dropdown-menu__item { min-width: 160px; height: 36px; padding: 0 12px; border-radius: var(--r-ctl-sm); gap: 8px; font-size: 13px; color: var(--ink); }
 .el-dropdown-menu__item:not(.is-disabled):hover, .el-dropdown-menu__item:not(.is-disabled):focus { background: var(--hv); color: var(--ink); }
 .el-dropdown-menu__item.is-danger, .el-dropdown-menu__item.is-danger:not(.is-disabled):hover { color: var(--bad-tx); }
-.el-message { --el-message-bg-color: var(--ovl); --el-message-text-color: var(--ink); min-height: 40px; padding: 0 16px 0 12px; border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--ovl-ln), var(--pop-sh); }
+.el-message { --el-message-bg-color: var(--ovl); min-height: 40px; padding: 0 16px 0 12px; border: 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--ovl-ln), var(--pop-sh); }
 .el-message .el-message__content { font-size: 13px; line-height: 20px; color: var(--ink); }
 @media (min-width: 2400px) {
   .el-drawer.rtl { width: 560px !important; }

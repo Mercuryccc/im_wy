@@ -26,7 +26,7 @@ async function copy(): Promise<void> {
     await navigator.clipboard.writeText(text)
     okResult('已复制')
   } catch {
-    failResult(new Error('剪贴板用不了'))
+    failResult('剪贴板用不了，请选中密码手动复制')
   }
 }
 
