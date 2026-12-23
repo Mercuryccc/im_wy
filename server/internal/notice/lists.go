@@ -110,7 +110,7 @@ func (s *Service) Published(ctx context.Context, userID int64, req protocol.Noti
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.PublishedNotices(ctx, db.PublishedNoticesParams{PublisherID: userID, BeforeID: before, Limit: int32(n + 1)})
+	rows, err := s.q.PublishedNotices(ctx, db.PublishedNoticesParams{PublisherID: userID, BeforeID: before, Limit: int32(n + 1)}) //nolint:gosec // 不超过 pageMax 加 1
 	if err != nil {
 		return nil, err
 	}
