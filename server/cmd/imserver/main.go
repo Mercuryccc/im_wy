@@ -37,6 +37,7 @@ import (
 	"im/server/internal/kv"
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
+	"im/server/internal/notice"
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
@@ -157,6 +158,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		login.Sessions = authSvc
 		spaceSvc := space.New(space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw})
 		fileSvc.SetSpaces(spaceSvc)
+		noticeSvc := notice.New(notice.Config{DB: db, Org: orgSvc})
+		fileSvc.SetNotices(noticeSvc)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc})
 		imSvc.Register(gw)
@@ -185,10 +188,15 @@ func serve(ctx context.Context, cfg config.Config) error {
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
 		spaceH := space.NewHandler(spaceSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		noticeH := notice.NewHandler(noticeSvc, authH.RequireLogin(false),
+			func(c *gin.Context) (int64, string) {
+				p := auth.CurrentPrincipal(c)
+				return p.UserID, p.DeviceID
+			})
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
 		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register)
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

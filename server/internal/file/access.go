@@ -80,7 +80,9 @@ func (s *Service) access(ctx context.Context, userID, fileID int64) (db.GetFileR
 				return f, err
 			}
 		}
-	} // notice 由「公告与文件库」接入；头像不经本模块访问；open 只由开放接口使用
+	case protocol.FilePurposeNotice: // 发布人就是上传人，撤回后仍能访问
+		ok = own || f.AnnReadable.Bool
+	} // 头像不经本模块访问；open 只由开放接口使用
 	if !ok {
 		return f, errFileNotFound()
 	}

@@ -1,6 +1,7 @@
 package notice
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -76,4 +77,13 @@ func TestScopeCount(t *testing.T) {
 	got := e.call(t, admin, "POST", "/scope-count", protocol.NoticeScopeCountRequest{Scope: protocol.NoticeScope{Kind: "users", UserIDs: many}}, 400, nil)
 	wantCode(t, got, protocol.CodeInvalidRequest, `"scope.user_ids":"too_many"`)
 	wantCode(t, e.call(t, admin, "POST", "/scope-count", `{"scope":"`+strings.Repeat("a", maxBodyBytes)+`"}`, 413, nil), protocol.CodePayloadTooLarge, "")
+}
+
+func TestCheckUpload(t *testing.T) {
+	e := newEnv(t)
+	for user, want := range map[int64]bool{admin: true, li: true, wang: false, zhou: false} {
+		if err := e.svc.CheckUpload(context.Background(), user); (err == nil) != want {
+			t.Errorf("用户 %d：%v", user, err)
+		}
+	}
 }

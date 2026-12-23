@@ -4,6 +4,10 @@
 -- 文件记录登记在哪个目录项下，含历史版本。
 SELECT entry_id FROM space_file_versions WHERE file_id = ?;
 
+-- name: SpaceEntryOfFile :one
+-- 文件记录登记在哪个空间的哪个目录项下，含历史版本。
+SELECT e.id, e.space_id FROM space_file_versions v JOIN space_entries e ON e.id = v.entry_id WHERE v.file_id = ?;
+
 -- name: InsertSpaceVersion :exec
 INSERT INTO space_file_versions (entry_id, version, file_id, size, created_by, created_at, restored_from)
 VALUES (?, ?, ?, ?, ?, ?, ?);

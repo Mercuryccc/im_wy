@@ -1,6 +1,6 @@
 # 公告接口（/api/v1/notices）
 
-**状态**：接口桩；全部接口和 `notice_new`、`notice_recalled`、`notice_state` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」。
+**状态**：compose-options、scope-count 已实现（`server/internal/notice`），见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」。
 
 - 依据：技术设计「数据模型」（announcements、announcement\_recipients）「页面安全」「权限」「全文搜索」，需求「公告通知」「角色与权限」，原型 NoticeCompose、NoticeDetail、Workbench、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/notice.go`。
@@ -631,6 +631,12 @@
 
 - 公告的标题和正文进 Elasticsearch 公告索引，发布和撤回经 outbox 异步更新索引，查询按接收人过滤，接口见 [search.md](search.md)。
 - 已撤回的公告接收人搜不到；草稿不进索引。
+
+## 实现说明
+
+- 接收人按发布时的组织数据展开：“含下级”按部门树算；一个人的主部门在范围外、另一个所属部门在范围内时也算在内。全员含所有没停用的账号，包括没有部门的人和系统内置管理员。
+- 部门管理员选了管理范围外的发布部门时，返回 `notice_scope_not_allowed`，这个部门列在 `details.dept_ids` 里。
+- 被任命的部门都已删除的部门管理员没有可管理的部门，按不能发布处理，返回 `forbidden`。
 
 ## 可调的默认值
 

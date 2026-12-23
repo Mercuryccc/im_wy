@@ -169,3 +169,30 @@ func TestUploadCheck(t *testing.T) {
 		t.Fatalf("完成 = %+v，%v", done, err)
 	}
 }
+
+func TestLocation(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, li, personal)
+	a := e.mkdir(t, li, sp, 0, "值班")
+	b := e.mkdir(t, li, sp, a, "一月")
+	entry, id := e.putFile(t, li, sp, b, "a.txt", "a")
+	_, top := e.putFile(t, li, sp, 0, "b.txt", "b")
+	e.share(t, sp, b, wang, "view")
+	for _, c := range []struct {
+		user, file int64
+		want       string
+	}{{li, id, "李娜的个人空间 / 值班 / 一月"}, {li, top, "李娜的个人空间"}, {wang, id, "李娜的个人空间 / 一月"}} {
+		if got, err := e.svc.Location(context.Background(), c.user, c.file); err != nil || got != c.want {
+			t.Errorf("用户 %d 看文件 %d：%q %v，应为 %q", c.user, c.file, got, err, c.want)
+		}
+	}
+	for _, c := range [][2]int64{{wang, top}, {qian, id}, {li, 999}} {
+		if got, err := e.svc.Location(context.Background(), c[0], c[1]); err == nil {
+			t.Errorf("用户 %d 不能访问文件 %d，返回了 %q", c[0], c[1], got)
+		}
+	}
+	e.del(t, li, sp, entry)
+	if _, err := e.svc.Location(context.Background(), li, id); err == nil {
+		t.Error("回收站里的文件不应返回位置")
+	}
+}

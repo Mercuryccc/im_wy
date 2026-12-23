@@ -1,0 +1,26 @@
+-- 公告（server/internal/notice）。
+
+-- name: BindNoticeFile :execrows
+-- 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
+UPDATE files SET ann_id = ?, bound_at = ? WHERE id = ? AND purpose = 'notice' AND ann_id IS NULL;
+
+-- name: UseNoticeFile :execrows
+-- 把刚上传、还没用掉的公告附件放进草稿；已经在别的草稿或公告里时不改（影响 0 行）。
+UPDATE files SET bound_at = ? WHERE id = ? AND purpose = 'notice' AND bound_at IS NULL;
+
+-- name: ReleaseNoticeFiles :exec
+-- 从草稿里去掉的附件，没发布的改回没用掉，之后按无人引用清理。
+UPDATE files SET bound_at = NULL WHERE id IN (sqlc.slice(ids)) AND purpose = 'notice' AND ann_id IS NULL;
+
+-- name: CopyNoticeFile :execresult
+-- 为公告新建一条附件记录，引用同一个 blob：从文件库选的，和已经用在别的公告、草稿里的。
+INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, ann_id, source, bound_at, created_at)
+SELECT f.blob_id, f.name, f.mime, 'user', sqlc.arg(uploader_id), 'notice', sqlc.narg(ann_id),
+       COALESCE(sqlc.narg(source), f.source) AS source, sqlc.arg(bound_at), sqlc.arg(created_at)
+FROM files f WHERE f.id = sqlc.arg(id);
+
+-- name: NoticeFiles :many
+-- 这些公告附件的名称、大小和来源。
+SELECT f.id, f.name, b.size, f.mime, f.source
+FROM files f JOIN blobs b ON b.id = f.blob_id
+WHERE f.id IN (sqlc.slice(ids)) AND f.purpose = 'notice';
