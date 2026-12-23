@@ -41,6 +41,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
 	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
+	g.DELETE("/:space_id/entries/:entry_id", h.do(h.remove))
 	g.POST("/:space_id/entries/:entry_id/move", h.do(h.move))
 }
 
@@ -207,4 +208,12 @@ func (h *Handler) move(c *gin.Context, a Actor) (int, any, error) {
 	}
 	e, err := h.svc.Move(c.Request.Context(), a, spaceID, id, req)
 	return http.StatusOK, e, err
+}
+
+func (h *Handler) remove(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusNoContent, nil, h.svc.Delete(c.Request.Context(), a, spaceID, id)
 }

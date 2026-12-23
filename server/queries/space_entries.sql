@@ -60,3 +60,23 @@ WHERE space_id = ? AND path LIKE sqlc.arg(under) AND is_dir AND trash_id IS NULL
 -- 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
 UPDATE space_entries SET path = CONCAT(CONVERT(sqlc.arg(prefix) USING ascii), SUBSTRING(path, sqlc.arg(skip) + 1))
 WHERE space_id = ? AND path LIKE sqlc.arg(under) AND trash_id IS NULL;
+
+-- name: TrashSpaceEntry :exec
+UPDATE space_entries
+SET trash_id = id, name_key = NULL, deleted_at = ?, deleted_by = ?, original_path = ?
+WHERE id = ?;
+
+-- name: TrashSpaceSubtree :exec
+-- 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。
+UPDATE space_entries SET trash_id = ?
+WHERE space_id = ? AND path LIKE sqlc.arg(under) AND trash_id IS NULL;
+
+-- name: SharesUnder :many
+-- 目录 entry_id 和它的下级（路径符合 under）的共享。
+SELECT s.entry_id, s.user_id
+FROM space_shares s
+JOIN space_entries e ON e.id = s.entry_id
+WHERE s.space_id = ? AND (s.entry_id = ? OR e.path LIKE sqlc.arg(under));
+
+-- name: DeleteSharesOf :exec
+DELETE FROM space_shares WHERE entry_id IN (sqlc.slice(entry_ids));

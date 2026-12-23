@@ -122,3 +122,58 @@ func TestMove(t *testing.T) {
 	move(wang, b, deep[17], 200, nil)
 	move(wang, f, deep[19], 200, nil)
 }
+
+// 目录连同内容作为一项进回收站，名称让出来，其中的共享一并删除；之前单独删除的仍是单独的一项。
+func TestDelete(t *testing.T) {
+	e := newEnv(t)
+	sp := e.spaceID(t, li, personal)
+	top := e.mkdir(t, li, sp, 0, "上级")
+	a := e.mkdir(t, li, sp, top, "资料")
+	b := e.mkdir(t, li, sp, a, "内层")
+	f1, f2 := e.put(t, sp, b, "1.txt", 1, 0), e.put(t, sp, b, "2.txt", 2, 0)
+	e.share(t, sp, a, qian, "edit")
+	e.share(t, sp, b, wang, "view")
+	path := func(id int64) string { return fmt.Sprintf("/%d/entries/%d", sp, id) }
+
+	wantCode(t, e.call(t, wang, "DELETE", path(f1), "", 403, nil), protocol.CodeSpaceReadOnly)
+	for _, m := range [][2]string{{"DELETE", ""}, {"PATCH", `{"name": "x"}`}} { // 不能动共享给自己的文件夹本身
+		wantCode(t, e.call(t, qian, m[0], path(a), m[1], 403, nil), protocol.CodeForbidden)
+	}
+	wantCode(t, e.call(t, qian, "POST", path(a)+"/move", fmt.Sprintf(`{"parent_id": %d}`, b), 403, nil), protocol.CodeForbidden)
+	wantCode(t, e.call(t, qian, "POST", path(b)+"/move", fmt.Sprintf(`{"parent_id": %d}`, top), 404, nil), protocol.CodeNotFound)
+	e.call(t, qian, "DELETE", path(f1), "", 204, nil)
+	e.flush()
+	e.call(t, li, "DELETE", path(a), "", 204, nil)
+
+	var lost []int64
+	for _, p := range e.pushes {
+		if p.d == (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: sp}) {
+			lost = append(lost, p.users...)
+		}
+	}
+	slices.Sort(lost)
+	if !slices.Equal(lost, []int64{wang, qian}) {
+		t.Errorf("失去共享的人 = %v", lost)
+	}
+	for _, id := range []int64{a, b, f1, f2} {
+		for _, u := range []int64{li, qian, wang} {
+			wantCode(t, e.call(t, u, "GET", path(id), "", 404, nil), protocol.CodeNotFound)
+		}
+	}
+	var n int
+	if e.one(t, &n, "SELECT COUNT(*) FROM space_shares"); n != 0 {
+		t.Errorf("还有 %d 条共享", n)
+	}
+	var where string
+	e.one(t, &where, `SELECT CONCAT_WS(',', (SELECT original_path FROM space_entries WHERE id = ?),
+		(SELECT original_path FROM space_entries WHERE id = ?),
+		(SELECT GROUP_CONCAT(trash_id ORDER BY id) FROM space_entries WHERE space_id = ?))`, a, f1, sp)
+	if want := fmt.Sprintf("上级,上级 / 资料 / 内层,%d,%d,%d,%d", a, a, f1, a); where != want {
+		t.Errorf("回收站 = %s，应为 %s", where, want)
+	}
+	e.mkdir(t, li, sp, top, "资料") // 名称已经让出来
+	wantCode(t, e.call(t, li, "DELETE", path(a), "", 404, nil), protocol.CodeNotFound)
+	if last := e.audits[len(e.audits)-2]; last.Action != "space.delete" || last.Detail["name"] != "资料" {
+		t.Errorf("操作日志 = %+v", last)
+	}
+}

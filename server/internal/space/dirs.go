@@ -2,7 +2,9 @@ package space
 
 import (
 	"context"
+	"database/sql"
 	"slices"
+	"strings"
 
 	"im/server/internal/db"
 	"im/server/internal/protocol"
@@ -111,4 +113,60 @@ func (s *Service) Move(ctx context.Context, a Actor, spaceID, id int64, req prot
 		return err
 	})
 	return out, err
+}
+
+// Delete 删除，进回收站（spaces.md「DELETE .../entries/{entry_id}」）：目录连同其中的内容是回收站里的一项，
+// 其中各级文件夹的共享一并删除。
+func (s *Service) Delete(ctx context.Context, a Actor, spaceID, id int64) error {
+	return s.write(ctx, a, spaceID, func(c *change) error {
+		e, err := c.writableEntry(ctx, id, "不能删除共享给你的文件夹本身")
+		if err != nil {
+			return err
+		}
+		items, err := pathItems(ctx, c.q, e.Path, 0)
+		if err != nil {
+			return err
+		}
+		names := make([]string, len(items))
+		for i, p := range items {
+			names[i] = p.Name
+		}
+		if e.IsDir {
+			if err := c.dropShares(ctx, e); err != nil {
+				return err
+			}
+			if err := c.q.TrashSpaceSubtree(ctx, db.TrashSpaceSubtreeParams{TrashID: sql.NullInt64{Int64: id, Valid: true}, SpaceID: spaceID,
+				Under: childPath(e) + "%"}); err != nil {
+				return err
+			}
+		}
+		if err := c.q.TrashSpaceEntry(ctx, db.TrashSpaceEntryParams{DeletedAt: sql.NullTime{Time: c.now, Valid: true},
+			DeletedBy:    sql.NullInt64{Int64: a.UserID, Valid: true},
+			OriginalPath: sql.NullString{String: strings.Join(names, " / "), Valid: true}, ID: id}); err != nil {
+			return err
+		}
+		c.record("space.delete", id, map[string]any{"entry_id": id, "name": e.Name, "parent_id": e.ParentID})
+		return c.touch(ctx, e.ParentID)
+	})
+}
+
+// dropShares 删除目录 e 和它各级下级目录的共享，失去共享的人收到 space_updated。
+func (c *change) dropShares(ctx context.Context, e *db.SpaceEntry) error {
+	if c.sp.Kind != protocol.SpaceKindPersonal {
+		return nil
+	}
+	rows, err := c.q.SharesUnder(ctx, db.SharesUnderParams{SpaceID: c.sp.ID, EntryID: e.ID, Under: childPath(e) + "%"})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	var ids []int64
+	for _, r := range rows {
+		if !slices.Contains(ids, r.EntryID) {
+			ids = append(ids, r.EntryID)
+		}
+		if !slices.Contains(c.updated, r.UserID) {
+			c.updated = append(c.updated, r.UserID)
+		}
+	}
+	return c.q.DeleteSharesOf(ctx, ids)
 }
