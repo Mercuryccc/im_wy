@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
+	"im/server/internal/xlsx"
 )
 
 // 导入的写入：im-server 确认后投递任务，im-worker 在一个事务里写入（RegisterTasks）。
@@ -119,12 +121,15 @@ func (s *Service) runImport(ctx context.Context, id int64, begin func() (*sql.Tx
 	if err != nil {
 		return err
 	}
-	skip := map[int]bool{} // 上传时有问题的行
+	skip, skipDepts := map[int]bool{}, map[int]bool{} // 上传时有问题的行：和校验报告一致，后来没有问题了也不导入
 	for _, i := range v.Issues {
 		if i.Sheet == protocol.AdminSheetUsers {
 			skip[i.Row] = true
+		} else {
+			skipDepts[i.Row] = true
 		}
 	}
+	d.Depts = slices.DeleteFunc(d.Depts, func(r xlsx.Row) bool { return skipDepts[r.N] })
 	secrets, err := s.importSecrets(ctx, d, skip) // 几千个哈希要算一分钟左右，放在事务之前
 	if err != nil {
 		return err

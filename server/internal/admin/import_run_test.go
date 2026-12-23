@@ -152,3 +152,21 @@ func TestImportFails(t *testing.T) {
 		t.Errorf("确认的人被撤销角色后 = %s", s)
 	}
 }
+
+// 「部门」表里上传时有问题的行，写入前问题消失了（别人建好了上级部门）也不新建，和确认时看到的报告一致。
+func TestImportSkipsReportedDepts(t *testing.T) {
+	e := newEnv(t)
+	id := e.checked(t, []string{"甲|N0001|13900000001|财务部|会计||"}, []string{"后勤处/车队|", "采购处|"})
+	if v := e.imported(t, id); v.NewDepts != 1 || len(v.Issues) != 1 {
+		t.Fatalf("报告 = %+v", v)
+	}
+	want(t, "建上级部门", e.call(t, root, "POST", "/depts", protocol.AdminDeptCreateRequest{Name: "后勤处", ParentID: 1}, nil), "201")
+	want(t, "确认", e.call(t, root, "POST", fmt.Sprint("/import/", id, "/confirm"), nil, nil), "202")
+	e.work(t, id)
+	if r := e.imported(t, id); r.Result == nil || r.Result.CreatedDepts != 1 || r.Result.CreatedUsers != 1 {
+		t.Errorf("写入后 = %+v", r.Result)
+	}
+	if n := e.row(t, "SELECT COUNT(*) FROM departments WHERE name = '车队'"); n != "0" {
+		t.Errorf("建了 %s 个车队", n)
+	}
+}

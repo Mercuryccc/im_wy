@@ -13,7 +13,10 @@ import (
 	"im/server/internal/xlsx"
 )
 
-const importMaxRows = 5000
+const (
+	importMaxRows = 5000
+	oddNumberMsg  = "单元格用了特殊的数字格式，读不出显示的内容，请把这一列改成“文本”格式后重新填写"
+)
 
 // importData 是上传的两个工作表里的数据行，不含表头和示例；存在 user_imports.data，确认写入时再校验一遍。
 type importData struct {
@@ -111,13 +114,13 @@ func splitPath(v string) (parts []string, key string) {
 }
 
 // deptPaths 是现有部门的小写路径（不含根部门的名称）到部门 ID；根部门是空路径。
-// 名称里有“/”或“、”的部门和它的下级不能用路径表示，不在里面。
+// 名称里有“/”的部门和它的下级不能用路径表示，不在里面。
 func deptPaths(snap *org.Snapshot) map[string]int64 {
 	out, path := map[string]int64{}, map[int64]string{}
 	for _, id := range snap.LiveDepts() { // 先上级后下级
 		d, _ := snap.Dept(id)
 		above, ok := path[d.ParentID]
-		if d.ParentID != 0 && (!ok || strings.ContainsAny(d.Name, "/、")) {
+		if d.ParentID != 0 && (!ok || strings.Contains(d.Name, "/")) {
 			continue
 		}
 		if d.ParentID != 0 {
@@ -192,6 +195,8 @@ func (p *importPlan) checkDepts(rows []xlsx.Row, snap *org.Snapshot, codes map[i
 			add("部门路径", protocol.AdminIssueError, protocol.AdminIssueTooLong, "部门名称超过 32 字")
 		case parent != "" && !known[parent]:
 			add("部门路径", protocol.AdminIssueConfirm, protocol.AdminIssueDeptNotFound, "上级部门“"+strings.Join(parts[:len(parts)-1], "/")+"”不存在，要先建上级部门或写在更前面的行")
+		case slices.Contains(r.Odd, 1):
+			add("部门编号", protocol.AdminIssueError, protocol.AdminIssueInvalid, oddNumberMsg)
 		case fields["code"] != "":
 			add("部门编号", protocol.AdminIssueError, protocol.AdminIssueTooLong, "部门编号超过 32 字")
 		case code != "" && used && owner == "":
@@ -268,6 +273,8 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 		}
 		no := strings.ToLower(u.no)
 		switch {
+		case slices.Contains(r.Odd, 1):
+			add("工号", protocol.AdminIssueError, protocol.AdminIssueInvalid, oddNumberMsg)
 		case fields["employee_no"] != "": // 格式不对的不再查重复
 		case fileNo[no]:
 			add("工号", protocol.AdminIssueError, protocol.AdminIssueDuplicateInFile, "工号 "+u.no+" 在文件里重复")

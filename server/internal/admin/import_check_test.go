@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -116,8 +117,39 @@ func TestImportCheckDepts(t *testing.T) {
 		"depts 12 部门编号 error invalid", "depts 13 部门编号 error too_long", "depts 15 部门路径 confirm dept_not_found"}, "\n"); g != w {
 		t.Errorf("问题 =\n%s\n应为\n%s", g, w)
 	}
+	// 名称里有“、”的部门在「部门」表里照样认得出，不会再建一个同名的。
+	e.exec(t, "INSERT INTO departments (parent_id, name, path, sort, source, created_at, updated_at) VALUES (1, '安全、环保部', '/', 9, 'manual', ?, ?)", t0, t0)
+	e.exec(t, "UPDATE org_state SET seq = seq + 1")
+	if q := e.plan(t, nil, []string{"安全、环保部|", "安全、环保部/环保组|"}); len(q.issues) != 0 || len(q.depts) != 1 || q.depts[0].path != "安全、环保部/环保组" {
+		t.Errorf("名称里有顿号 = %+v %v", q.depts, q.issues)
+	}
 	if s := fmt.Sprintf("%+v", p.depts); s != "[{path:后勤处 parent: name:后勤处 code:D-02} {path:后勤处/车队 parent:后勤处 name:车队 code:} {path:后勤处/食堂 parent:后勤处 name:食堂 code:}]" {
 		t.Errorf("要新建的部门 = %s", s)
+	}
+}
+
+// 工号、部门编号是数字而且用了特殊格式时，读出的和 Excel 里看到的不同，不能悄悄导入。
+func TestImportOddNumbers(t *testing.T) {
+	e := newEnv(t)
+	d, err := parseImport(importFile([]string{"甲|12|13900000001|财务部|会计||", "乙|13|13900000002|财务部|会计||"}, []string{"后勤处|12"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Users[0].Odd, d.Users[1].Odd, d.Depts[0].Odd = []int{1}, []int{2}, []int{1} // 手机号带分隔的格式不影响
+	raw, err := json.Marshal(d)                                                   // 存进数据库再校验时还在
+	if err == nil {
+		err = json.Unmarshal(raw, &d)
+	}
+	snap, e2 := e.org.Snapshot(t.Context())
+	if err = errors.Join(err, e2); err != nil {
+		t.Fatal(err)
+	}
+	p, err := d.check(t.Context(), e.svc.q, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.users) != 1 || p.users[0].no != "13" || len(p.issues) != 2 || p.issues[0].Column != "工号" || p.issues[0].Code != "invalid" || p.issues[1].Column != "部门编号" {
+		t.Errorf("%+v %+v", p.users, p.issues)
 	}
 }
 
