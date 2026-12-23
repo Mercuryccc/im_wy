@@ -5,9 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"slices"
+	"strconv"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/mysql"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -169,4 +173,55 @@ func (s *Service) Get(ctx context.Context, userID, spaceID int64) (*protocol.Spa
 	}
 	out := sp.view(v.snap, perm)
 	return &out, nil
+}
+
+// Open 由群主为本群开启群空间（spaces.md「POST /api/v1/spaces」）；开启后不能关闭。
+func (s *Service) Open(ctx context.Context, a Actor, convID int64) (*protocol.Space, error) {
+	gs, err := s.q.SpaceGroups(ctx, db.SpaceGroupsParams{UserID: a.UserID, Ids: []int64{convID}})
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case len(gs) == 0 || gs[0].MyStatus.String != protocol.ConvStatusActive:
+		return nil, fail(http.StatusForbidden, protocol.CodeNotMember, "你不在这个群里", nil)
+	case gs[0].Type != protocol.ConvTypeGroup:
+		return nil, invalid("conv_id", "not_group")
+	}
+	taken := func(id int64, msg string) error {
+		return fail(http.StatusConflict, protocol.CodeConflict, msg, map[string]any{"space_id": id})
+	}
+	if dept := gs[0].DeptID; dept.Valid {
+		rows, err := s.ensure(ctx, protocol.SpaceKindDept, []int64{dept.Int64}, deptQuota)
+		if err != nil {
+			return nil, err
+		}
+		return nil, taken(rows[0].ID, "部门群的群文件就是部门空间，不能另开群空间")
+	}
+	ref := db.SpacesByOwnerParams{Kind: protocol.SpaceKindGroup, Refs: []int64{convID}}
+	rows, err := s.q.SpacesByOwner(ctx, ref)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(rows) > 0:
+		return nil, taken(rows[0].ID, "这个群已经开启了群空间")
+	case gs[0].OwnerID.Int64 != a.UserID:
+		return nil, errForbidden("只有群主可以开启群空间")
+	}
+	id, err := s.q.InsertGroupSpace(ctx, db.InsertGroupSpaceParams{OwnerRef: convID, QuotaBytes: groupQuota, CreatedAt: s.now()})
+	if mysql.IsDuplicateKey(err) { // 群主在两个终端上同时点了开启
+		if rows, err = s.q.SpacesByOwner(ctx, ref); err != nil || len(rows) == 0 {
+			return nil, errors.Join(err, errNotFound())
+		}
+		return nil, taken(rows[0].ID, "这个群已经开启了群空间")
+	} else if err != nil {
+		return nil, err
+	}
+	s.auditor.Record(ctx, auth.AuditEntry{Action: "space.open", ActorID: a.UserID, Target: strconv.FormatInt(id, 10), IP: a.IP,
+		Detail: map[string]any{"space_id": id, "conv_id": convID}})
+	users, err := s.q.ActiveMemberIDs(ctx, convID)
+	if err != nil {
+		s.log.WarnContext(ctx, "取群成员失败，没有推送 space_updated", "space_id", id, "err", err)
+	}
+	s.pushUpdated(id, users)
+	return s.Get(ctx, a.UserID, id)
 }

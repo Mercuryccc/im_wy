@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/file"
+	"im/server/internal/gateway"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -20,6 +22,7 @@ import (
 // 新空间的默认容量（docs/api/http/spaces.md「可调的默认值」）。后台的系统设置接上前用这里的值。
 const (
 	deptQuota     = 200 << 30
+	groupQuota    = 20 << 30
 	personalQuota = 5 << 30
 )
 
@@ -28,37 +31,55 @@ type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
 }
 
-// Config 是 Service 的依赖；DB、Org 必填。
+// Pusher 推给用户的全部在线终端，由网关实现。
+type Pusher interface {
+	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
+}
+
+// Config 是 Service 的依赖；DB、Org 必填。Pusher 不填时不推送，Auditor 不填时操作日志写进服务日志。
 type Config struct {
-	DB  *sql.DB
-	Org Org
-	Now func() time.Time
-	Log *slog.Logger
+	DB      *sql.DB
+	Org     Org
+	Pusher  Pusher
+	Auditor auth.Auditor
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 // Service 是文件库的业务逻辑。
 type Service struct {
-	db    *sql.DB
-	q     *db.Queries
-	org   Org
-	clock func() time.Time
-	log   *slog.Logger
+	db      *sql.DB
+	q       *db.Queries
+	org     Org
+	pusher  Pusher
+	auditor auth.Auditor
+	clock   func() time.Time
+	log     *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, clock: cfg.Now, log: cfg.Log}
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, pusher: cfg.Pusher, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	if s.auditor == nil {
+		s.auditor = auth.LogAuditor{Log: s.log}
+	}
 	return s
 }
 
 // now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
 func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Millisecond) }
+
+// Actor 是发起操作的人和来源 IP（写操作日志用）。
+type Actor struct {
+	UserID int64
+	IP     string
+}
 
 // fail 返回业务错误，和文件模块用同一个类型：上传到空间时由文件模块原样转给客户端。
 func fail(status int, code, msg string, details map[string]any) error {
@@ -72,4 +93,15 @@ func invalid(field, reason string) error {
 
 func errNotFound() error {
 	return fail(http.StatusNotFound, protocol.CodeNotFound, "空间或目录不存在，或你无权访问", nil)
+}
+
+func errForbidden(msg string) error {
+	return fail(http.StatusForbidden, protocol.CodeForbidden, msg, nil)
+}
+
+// pushUpdated 推 space_updated 给 users：空间本身或他们在空间里的权限有变化。
+func (s *Service) pushUpdated(spaceID int64, users []int64) {
+	if s.pusher != nil && len(users) > 0 {
+		s.pusher.Push(users, protocol.FrameEventPush, protocol.SpaceUpdatedEvent{Kind: protocol.EventSpaceUpdated, SpaceID: spaceID}, nil)
+	}
 }

@@ -1,0 +1,127 @@
+package space
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/file"
+	"im/server/internal/httpapi"
+	"im/server/internal/protocol"
+)
+
+const maxBodyBytes = 64 << 10 // JSON 请求体上限
+
+// Handler 是 /api/v1/spaces 的 HTTP 层（docs/api/http/spaces.md）：只做参数绑定和响应，业务在 Service。
+type Handler struct {
+	svc          *Service
+	requireLogin gin.HandlerFunc
+	userID       func(*gin.Context) int64
+	log          *slog.Logger
+}
+
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，userID 从请求上下文取当前用户（都由 auth 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, userID func(*gin.Context) int64) *Handler {
+	return &Handler{svc: svc, requireLogin: requireLogin, userID: userID, log: svc.log}
+}
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	g := r.Group("/api/v1/spaces", h.requireLogin)
+	g.GET("", h.do(h.list))
+	g.POST("", h.do(h.open))
+	g.GET("/:space_id", h.do(h.get))
+}
+
+// do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
+func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		status, body, err := fn(c, Actor{UserID: h.userID(c), IP: c.ClientIP()})
+		var e *file.Error
+		switch {
+		case errors.As(err, &e):
+			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil:
+			h.log.ErrorContext(c.Request.Context(), "spaces request failed", "path", c.FullPath(), "err", err)
+			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+		case body == nil:
+			c.Status(status)
+		default:
+			c.JSON(status, body)
+		}
+	}
+}
+
+// pathID 取路径里的 ID；不是正整数时回 not_found，和不存在的一样。
+func pathID(c *gin.Context, name string) (int64, error) {
+	id, err := strconv.ParseInt(c.Param(name), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, errNotFound()
+	}
+	return id, nil
+}
+
+func bindQuery(c *gin.Context, v any) error {
+	if c.ShouldBindQuery(v) != nil {
+		return invalid("query", "invalid")
+	}
+	return nil
+}
+
+// bindBody 读 JSON 请求体，required 里的字段都要出现且不为 null。
+func bindBody(c *gin.Context, v any, required ...string) error {
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil)
+	} else if err != nil {
+		return invalid("body", "unreadable")
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, v) != nil || json.Unmarshal(raw, &m) != nil {
+		return invalid("body", "invalid_json")
+	}
+	fields := map[string]string{}
+	for _, k := range required {
+		if r, ok := m[k]; !ok || string(r) == "null" {
+			fields[k] = "required"
+		}
+	}
+	if len(fields) > 0 {
+		return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+	}
+	return nil
+}
+
+func (h *Handler) list(c *gin.Context, a Actor) (int, any, error) {
+	var q protocol.SpaceListQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.List(c.Request.Context(), a.UserID, q)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) open(c *gin.Context, a Actor) (int, any, error) {
+	var req protocol.SpaceOpenRequest
+	if err := bindBody(c, &req, "conv_id"); err != nil {
+		return 0, nil, err
+	}
+	sp, err := h.svc.Open(c.Request.Context(), a, req.ConvID)
+	return http.StatusCreated, sp, err
+}
+
+func (h *Handler) get(c *gin.Context, a Actor) (int, any, error) {
+	id, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	sp, err := h.svc.Get(c.Request.Context(), a.UserID, id)
+	return http.StatusOK, sp, err
+}

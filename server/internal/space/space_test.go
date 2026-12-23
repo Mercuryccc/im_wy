@@ -5,11 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/auth"
 	"im/server/internal/file"
+	"im/server/internal/gateway"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -29,11 +35,26 @@ const (
 	admin = 60 // 财务部，系统管理员
 )
 
-type env struct {
-	conn *sql.DB
-	svc  *Service
-	now  time.Time
+type pushed struct {
+	users []int64
+	d     any
 }
+
+type env struct {
+	conn   *sql.DB
+	svc    *Service
+	h      http.Handler
+	now    time.Time
+	pushes []pushed
+	audits []auth.AuditEntry
+}
+
+func (e *env) Push(users []int64, _ string, d any, _ *gateway.Conn) int {
+	e.pushes = append(e.pushes, pushed{users, d})
+	return len(users)
+}
+
+func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
 
 type orgCache struct{ *org.Cache }
 
@@ -59,8 +80,15 @@ func newEnv(t *testing.T) *env {
 	e.exec(t, `INSERT INTO user_roles (user_id, role, dept_id, created_at)
 		VALUES (?, 'dept_admin', 3, ?), (?, 'dept_admin', 1, ?), (?, 'sysadmin', 0, ?)`, li, t0, zhao, t0, admin, t0)
 	e.org(t, "UPDATE users SET status = 'disabled' WHERE id = ?", chen)
-	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))},
+	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Pusher: e, Auditor: e,
 		Now: func() time.Time { return e.now }})
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) int64 {
+		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)
+		return id
+	}).Register(r)
+	e.h = r
 	return e
 }
 
