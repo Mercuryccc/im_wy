@@ -11904,6 +11904,10 @@ export interface Space {
    */
   owner?: UserRef;
   /**
+   * OwnerUsername 是个人空间主人的工号，只有系统管理员的容量列表里有：同名的人只看姓名分不出来。
+   */
+  owner_username?: string;
+  /**
    * State 是空间状态：active、group_dissolved、owner_disabled、dept_deleted。
    */
   state: string;
