@@ -13,11 +13,12 @@ vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client
 
 const deptId = ref(3)
 const edited: string[] = []
+const gone = ref(0)
 const Page = defineComponent({
   setup() {
     const store = useDepts()
     void store.load()
-    return () => h(UserList, { store, deptId: deptId.value, blocked: () => undefined, onEdit: (u: { display_name: string }) => edited.push(u.display_name) })
+    return () => h(UserList, { store, deptId: deptId.value, blocked: () => undefined, onEdit: (u: { display_name: string }) => edited.push(u.display_name), onDeptGone: () => gone.value++ })
   },
 })
 const queries = (): AdminUserListRequest[] => sent('GET /admin/users') as AdminUserListRequest[]
@@ -30,7 +31,7 @@ describe('人员列表', () => {
     on('GET /admin/users', () => ({
       items: [
         user({ depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '', primary: false, sort: 1 }] }),
-        user({ id: 1, display_name: 'admin', username: 'admin', employee_no: '', builtin: true, source: 'builtin', depts: [{ dept_id: 3, primary: true, sort: 1 }] }),
+        user({ id: 1, display_name: 'admin', username: 'admin', employee_no: '', builtin: true, source: 'builtin', depts: [] }),
         user({ id: 35, display_name: '陈静', state: 'disabled', disabled_reason: '离职' }),
       ],
       total: 23,
@@ -44,6 +45,39 @@ describe('人员列表', () => {
     for (const part of ['信息技术部23 人 · 含下级部门', '信息技术部 / 网络与安全组、综合办公室', '内置管理员', 'Excel 导入', '已禁用 · 离职', '共 23 人 · 每页 10 人']) expect(text).toContain(part)
     await click('button', '编辑')
     expect(edited).toEqual(['陈静'])
+  })
+
+  it('系统管理员选最上级部门：不按部门筛选，内置管理员才在里面；部门管理员照常带部门', async () => {
+    deptId.value = 1
+    await open(Page)
+    expect(queries().at(-1)!.dept_id).toBeUndefined()
+    expect(pageText()).toContain('23 人 · 含下级部门和内置管理员')
+    on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => d.id === 3).map((d) => ({ ...d, parent_id: undefined })) }))
+    deptId.value = 3
+    await open(Page, {}, 'dept_admin', [3])
+    expect(queries().at(-1)!.dept_id).toBe(3)
+  })
+
+  it('没有取到：清掉上一个部门的人，可以重新加载；部门被删掉时说明并通知页面', async () => {
+    await open(Page)
+    on('GET /admin/users', () => {
+      throw new ApiError(429, 'rate_limited', '操作太频繁')
+    })
+    deptId.value = 4
+    await settle()
+    expect(pageText()).toContain('没有取到人员')
+    expect(pageText()).not.toContain('陈静')
+    on('GET /admin/users', () => ({ items: [user()], total: 1 }))
+    await click('button', '重新加载')
+    expect(pageText()).toContain('张伟')
+    expect(gone.value).toBe(0)
+    on('GET /admin/users', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { dept_id: 'not_found' } })
+    })
+    deptId.value = 33
+    await settle()
+    expect(pageText()).toContain('这个部门已被删除')
+    expect(gone.value).toBe(1)
   })
 
   it('翻页带页码；改关键词、换部门回到第一页', async () => {

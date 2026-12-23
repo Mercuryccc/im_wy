@@ -9,12 +9,14 @@ export type Blocked = (action: UserAction, u: AdminUser) => string | undefined
 
 export function useLimits(store: DeptStore): Blocked {
   const auth = useAuthStore()
+  const managed = (deptId: number): boolean => store.byId.value.get(deptId)?.managed ?? false
   return (action, u) => {
     if (u.builtin) return '系统内置账号'
     if (!auth.isSysadmin) {
       if (action === 'unlock' || action === 'roles') return '只有系统管理员能做'
       if (u.roles.some((r) => r.role === 'sysadmin')) return '系统管理员'
-      if (!store.byId.value.get(u.depts.find((d) => d.primary)?.dept_id ?? 0)?.managed) return '主部门不在你的管理范围内'
+      if (!managed(u.depts.find((d) => d.primary)?.dept_id ?? 0)) return '主部门不在你的管理范围内'
+      if (action === 'reset' && !adminDepts(u).every(managed)) return '还管理你管理范围外的部门，要由系统管理员重置'
     }
     // 重置自己的密码会让自己立即下线，来不及看新密码
     if (u.id === auth.identity?.id && (action === 'disable' || action === 'reset')) return '自己'
@@ -22,6 +24,9 @@ export function useLimits(store: DeptStore): Blocked {
     return undefined
   }
 }
+
+/** 此人是哪些部门的部门管理员；离开部门时，这个部门的角色随之撤销。 */
+export const adminDepts = (u: AdminUser): number[] => u.roles.flatMap((r) => (r.dept ? [r.dept.id] : []))
 
 export const labelOf = (u: AdminUser): string => `${u.display_name}（${u.username}）`
 /** 张伟；张伟、李娜；张伟、李娜、王强等 5 人。 */

@@ -1,7 +1,7 @@
 import { ApiError } from '@im/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UsersPage from '../org/UsersPage.vue'
-import { DEPTS, byText, click, fill, open, pageText, reset, shows, user } from './fake'
+import { DEPTS, byText, click, fill, open, pageText, people, reset, settle, shows, user } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -12,13 +12,13 @@ describe('人员与部门页面', () => {
   beforeEach(() => {
     reset()
     on('GET /admin/depts', () => ({ items: DEPTS }))
-    on('GET /admin/users', () => ({ items: [user()], total: 1 }))
+    people(user())
   })
 
   it('系统管理员从“本单位”看起；编辑只提交改过的字段，保存后重新取列表', async () => {
     on('PATCH /admin/users/17', (body) => user(body as object))
     await open(UsersPage)
-    expect(sent('GET /admin/users')).toMatchObject([{ dept_id: 1 }])
+    expect((sent('GET /admin/users')[0] as { dept_id?: number }).dept_id).toBeUndefined()
     await click('button', '编辑')
     await shows('登录账号 IT0012 · Excel 导入')
     await fill('11 位手机号', '139')
@@ -57,7 +57,7 @@ describe('人员与部门页面', () => {
   })
 
   it('多个部门：换主部门、移除部门后整体提交', async () => {
-    on('GET /admin/users', () => ({ items: [user({ depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }] })], total: 1 }))
+    people(user({ depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }] }))
     on('PATCH /admin/users/17', (body) => user(body as object))
     await open(UsersPage)
     await click('button', '编辑')
@@ -69,8 +69,65 @@ describe('人员与部门页面', () => {
     expect(sent('PATCH /admin/users/17')).toEqual([{ depts: [{ dept_id: 4, title: '联络员', primary: true, sort: 2 }] }])
   })
 
+  it('打开时先取最新资料；保存前发现所属部门又被改过就不提交，换成最新的', async () => {
+    const [own, extra] = [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }]
+    people(user())
+    on('GET /admin/users/17', () => user({ depts: [own, extra], phone: '13900000099' }))
+    on('PATCH /admin/users/17', (body) => user(body as object))
+    await open(UsersPage)
+    await click('button', '编辑')
+    expect(input('11 位手机号').value).toBe('13900000099')
+    await fill('请输入姓名', '张伟伟')
+    await fill('例如 运维工程师', '高级工程师')
+    on('GET /admin/users/17', () => user({ depts: [own] }))
+    await click('button', '保存')
+    await shows('此人的所属部门刚被别人改过')
+    expect(sent('PATCH /admin/users/17')).toEqual([])
+    expect([input('例如 运维工程师').value, input('请输入姓名').value]).toEqual(['网络工程师', '张伟伟'])
+    await fill('例如 运维工程师', '高级工程师')
+    await click('button', '保存')
+    expect(sent('PATCH /admin/users/17')).toEqual([{ display_name: '张伟伟', depts: [{ ...own, title: '高级工程师' }] }])
+  })
+
+  it('抽屉开着时资料变了：没改过的字段跟着变，不会按旧值写回', async () => {
+    people(user({ state: 'disabled' }))
+    on('POST /admin/users/17/enable', () => user({ phone: '13900000099' }))
+    on('PATCH /admin/users/17', (body) => user(body as object))
+    await open(UsersPage)
+    await click('button', '编辑')
+    await fill('可不填', 'zw@example.com')
+    document.querySelector<HTMLElement>('.el-drawer .el-switch')!.click()
+    await settle()
+    await click('.el-message-box button', '恢复账号')
+    expect([input('11 位手机号').value, input('可不填').value]).toEqual(['13900000099', 'zw@example.com'])
+    await click('button', '保存')
+    expect(sent('PATCH /admin/users/17')).toEqual([{ email: 'zw@example.com' }])
+  })
+
+  it('移出担任部门管理员的部门要先确认；正在保存时关不掉抽屉', async () => {
+    people(user({ depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '', primary: false, sort: 2 }], roles: [{ role: 'dept_admin', dept: { id: 4, name: '综合办公室' } }] }))
+    let done: (v: unknown) => void = () => undefined
+    on('PATCH /admin/users/17', () => new Promise((r) => (done = r)))
+    await open(UsersPage)
+    await click('button', '编辑')
+    await click('button', '移除 综合办公室')
+    await click('button', '保存')
+    await shows('张伟（IT0012）不再是「综合办公室」的部门管理员')
+    await click('.el-message-box button', '取消')
+    expect(sent('PATCH /admin/users/17')).toEqual([])
+    await click('button', '保存')
+    await click('.el-message-box button', '移出并保存')
+    expect(sent('PATCH /admin/users/17')).toHaveLength(1)
+    expect((byText('.el-drawer button', '取消') as HTMLButtonElement).disabled).toBe(true)
+    document.querySelector<HTMLElement>('.el-drawer__close-btn')!.click()
+    await settle()
+    expect(byText('.el-drawer button', '取消')).toBeTruthy()
+    done(user())
+    await shows('已保存张伟的修改')
+  })
+
   it('部门管理员：不能改工号，范围外的部门不能动，系统管理员的账号只能看', async () => {
-    on('GET /admin/users', () => ({ items: [user({ depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }] })], total: 1 }))
+    people(user({ depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }] }))
     await open(UsersPage, {}, 'dept_admin', [3])
     expect(sent('GET /admin/users')).toMatchObject([{ dept_id: 3 }])
     expect(pageText()).not.toContain('Excel 模板批量导入')
@@ -80,7 +137,7 @@ describe('人员与部门页面', () => {
     expect(document.querySelectorAll('.chip .remove')).toHaveLength(1)
     expect(() => byText('button', '设为主部门')).toThrow()
 
-    on('GET /admin/users', () => ({ items: [user({ id: 9, roles: [{ role: 'sysadmin' }] })], total: 1 }))
+    people(user({ id: 9, roles: [{ role: 'sysadmin' }] }))
     await open(UsersPage, {}, 'dept_admin', [3])
     await click('button', '编辑')
     await shows('系统管理员的账号只能由系统管理员修改')
@@ -89,7 +146,7 @@ describe('人员与部门页面', () => {
   })
 
   it('部门管理员：主部门不在范围内的人只能改本部门的职务', async () => {
-    on('GET /admin/users', () => ({ items: [user({ depts: [{ dept_id: 4, title: '主任', primary: true, sort: 1 }, { dept_id: 33, title: '顾问', primary: false, sort: 2 }] })], total: 1 }))
+    people(user({ depts: [{ dept_id: 4, title: '主任', primary: true, sort: 1 }, { dept_id: 33, title: '顾问', primary: false, sort: 2 }] }))
     await open(UsersPage, {}, 'dept_admin', [3])
     await click('button', '编辑')
     await shows('只能修改在你所管部门的职务')

@@ -189,6 +189,7 @@ function onCreated(res: AdminUserCreateResponse): void {
         @edit="(u) => drawer?.show(u)"
         @action="(action, users) => actions?.start(action, users)"
         @export="doExport"
+        @dept-gone="loadDepts"
       />
     </div>
     <RegPanel
