@@ -5,21 +5,17 @@ import type { Robot, RobotListResponse } from '@im/protocol'
 import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { ROBOT_FORMATS, blockedText, robotChanges } from '../groups/robots'
 
 const props = defineProps<{ convId: number; online: boolean }>()
 const emit = defineEmits<{ manage: [] }>()
-
-const FORMATS: Record<string, string> = { native: '本系统格式', wecom: '企业微信格式', dingtalk: '钉钉格式' }
 
 const res = ref<RobotListResponse>()
 const failed = ref(false)
 let token = 0
 
 const robots = computed(() => res.value?.items ?? [])
-const blocked = computed(() => {
-  if (!res.value?.blocked_reason) return ''
-  return res.value.blocked_reason === 'robot_dept_not_allowed' ? '本群所在部门不能使用群机器人' : '系统管理员已关闭群机器人'
-})
+const blocked = computed(() => blockedText(res.value?.blocked_reason))
 const hint = computed(() => {
   if (blocked.value) return blocked.value
   if (res.value) return '还没有机器人'
@@ -27,11 +23,11 @@ const hint = computed(() => {
 })
 
 function about(r: Robot): string {
-  return [r.desc, FORMATS[r.format], `${r.created_by.display_name}添加`].filter(Boolean).join(' · ')
+  return [r.desc, ROBOT_FORMATS[r.format], `${r.created_by.display_name}添加`].filter(Boolean).join(' · ')
 }
 
 watch(
-  () => [props.convId, props.online] as const,
+  () => [props.convId, props.online, robotChanges.value] as const,
   async ([id, online], was) => {
     if (id !== was?.[0]) {
       res.value = undefined

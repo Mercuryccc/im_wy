@@ -127,6 +127,20 @@ describe('分块', () => {
   it('空的、只有空白的没有内容', () => expect([md(''), md(' \n\t\n')]).toEqual(['', '']))
 })
 
+it('不合法的网址里写了转义：反斜杠不显示，后面的标点按普通文字', () => {
+  expect(il('打开 https://\\<your-domain\\>/admin')).toBe('打开 https://<your-domain>/admin')
+  expect(il('把 https://\\*.example.com 加进白名单')).toBe('把 https://*.example.com 加进白名单')
+  expect(il('访问 http://ip:port/api/v1/user\\_info 查看')).toBe('访问 http://ip:port/api/v1/user_info 查看')
+  expect(il('http://ip:port/\\*a 和 b*')).toBe('http://ip:port/*a 和 b*')
+  expect(il('http://ip:port/\\\\*a*')).toBe('http://ip:port/\\<i>a</i>')
+  expect(il('_x http://ip:port/a\\_ y_')).toBe('<i>x http://ip:port/a_ y</i>')
+})
+
+it('粗体里的路径含 **：整句是粗体，路径原样', () => {
+  for (const s of ['请勿删除 src/**/*.ts 文件', 'src/**/*.ts', '备份 /data/**/*.log，勿动', '/api/**/admin']) expect(il(`**${s}** 已改`)).toBe(`<b>${s}</b> 已改`)
+  expect(il('**清理 logs/** 目录')).toBe('<b>清理 logs/</b> 目录')
+})
+
 it('前面没配上对的 [、* 再多，后面正常写的也照样认', () => {
   expect(il(`${'['.repeat(40)}[a](https://a.cn/)`)).toBe(`${'['.repeat(40)}<a https://a.cn/>a</a>`)
   expect(il(`${'*a '.repeat(40)}**b**`)).toBe(`${'*a '.repeat(40)}<b>b</b>`)
@@ -142,7 +156,7 @@ it('故意写得很怪的长内容：很快处理完，嵌套有上限', () => {
     parseMarkdown(text)
     expect(performance.now() - t0, text.slice(0, 8)).toBeLessThan(200)
   }
-  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', 'https://%', 'http://[', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
+  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', 'https://%', 'https://\\', 'http://ip:port/\\*', '**a/**/', 'http://[', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
     const long = unit.repeat(Math.ceil(N / unit.length))
     for (const text of [long, `[x](${long}`, `**${long}**`]) {
       const t0 = performance.now()

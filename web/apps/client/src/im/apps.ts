@@ -92,6 +92,13 @@ export function refreshApp(id: number | undefined): void {
   queue()
 }
 
+/** 群设置里改了机器人的名称或说明：已经显示着的跟着换。 */
+export function refreshRobot(id: number): void {
+  if (!robots.has(id)) return
+  wantRobots.add(id)
+  queue()
+}
+
 /** 桌面端：先用上次存的，以后每次查到新的都存下来。 */
 export async function keepApps(load: () => Promise<unknown>, write: (data: OpenLookupResponse) => void): Promise<void> {
   const mine = generation

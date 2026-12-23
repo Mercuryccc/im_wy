@@ -48,6 +48,7 @@ const ANGLE_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y
 /** ] 后面的 (地址 "说明")；地址里可以有一层括号。 */
 const DEST = /\([ \t]*<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){1,2048})>?(?:[ \t]+(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'))?[ \t]*\)/y
 const ESCAPABLE = /[!-/:-@[-`{-~]/
+const ESCAPES = /\\([!-/:-@[-`{-~])/g
 const WORD = /[\p{L}\p{N}_]/u
 /** * 后面是这些时多半是文件名、路径或 count(*)，不是强调的开头。 */
 const AFTER_WILDCARD = /[./),;:=?&|\\-]/
@@ -148,8 +149,10 @@ export function parseInline(src: string): MdInline[] {
         i += c === 'h' ? url.length : m![0].length
       } else {
         // 不合法的网址整段当文字，不从里面下一个 h 再认一遍：一长串这样的网址，处理时间也只和长度成正比
-        const skip = c === 'h' && url ? url : c
-        text += skip
+        let skip = c === 'h' && url ? url : c
+        // 当文字以后，里面的转义照常去掉；末尾单出来的 \ 留给下一轮，和后面的标点一起处理
+        if (/[^\\](?:\\\\)*\\$/.test(skip)) skip = skip.slice(0, -1)
+        text += skip.replace(ESCAPES, '$1')
         i += skip.length
       }
     } else if (c === '[' || (c === '!' && next === '[')) {
@@ -195,7 +198,9 @@ export function parseInline(src: string): MdInline[] {
       // **.NET** 这样的照样算；** 只有紧跟在字母、数字或 / 后面（src/**/*.ts）才当成路径
       const wildcard = c === '*' && AFTER_WILDCARD.test(after ?? '') && (n === 1 || /[\w/]/.test(prev ?? ''))
       const canOpen = !blank(after) && !wildcard && !(c === '_' && prev && WORD.test(prev))
-      const canClose = !blank(prev) && !(c === '_' && after && WORD.test(after))
+      // 两边都是 / 的 ** 是路径，也不算结尾：粗体里的 src/**/*.ts
+      const inPath = c === '*' && n === 2 && prev === '/' && after === '/'
+      const canClose = !blank(prev) && !inPath && !(c === '_' && after && WORD.test(after))
       while (n > 0 && canClose) {
         // 长度加起来是 3 的倍数的不配（都是 3 个的除外），接着往前找：粗体里的 a*.log 不拆开外面的 **
         let k = marks.length - 1
