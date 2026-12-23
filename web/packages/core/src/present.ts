@@ -4,6 +4,7 @@
  * 规则出自 docs/api/messages.md、http/convs.md、ws.md；不依赖 Vue。
  */
 import type { ConvMemberRead, SystemContent, TextContent } from '@im/protocol'
+import { trimUrl } from './markdown'
 import type { StoredConversation, StoredMessage } from './store-adapter'
 
 export const UNKNOWN_MSG_TEXT = '[暂不支持的消息，请升级客户端]'
@@ -259,12 +260,13 @@ export function recallText(
 ): string {
   const recalled = msg.recalled
   if (!recalled) return ''
-  if (recalled.by_kind === 'app') return '应用撤回了一条消息'
+  if (recalled.by_kind === 'app') return `${senderLabel({ sender_kind: 'app', sender_id: recalled.by }, ctx.nameOf)}撤回了一条消息`
   const actor = actorName(recalled.by, ctx)
   const samePerson = msg.sender_kind === 'user' && msg.sender_id === recalled.by
   if (samePerson) return `${actor}撤回了一条消息`
   const isAdmin = ctx.roleOf?.(recalled.by) === 'owner' || ctx.roleOf?.(recalled.by) === 'admin'
-  const target = actorName(msg.sender_id, ctx)
+  // 应用、机器人的 ID 会和用户的重复，不能当成用户去查
+  const target = msg.sender_kind === 'app' || msg.sender_kind === 'robot' ? senderLabel(msg, ctx.nameOf) : actorName(msg.sender_id, ctx)
   return isAdmin ? `${actor}（群管理员）撤回了${target}的一条消息` : `${actor}撤回了${target}的一条消息`
 }
 
@@ -369,7 +371,7 @@ export interface MentionName {
   all?: boolean
 }
 
-const URL_TAIL = /[。，、；：！？）】》”’,.;:!?)\]]+$/
+const URL_TAIL = '。，、；：！？）】》”’,.;:!?]'
 
 /**
  * 把文字消息的正文切成片段：被 @ 的人姓名（以 mentions 为准，正文里的“@姓名”只是显示文字）
@@ -405,7 +407,7 @@ export function splitText(text: string, mentions: MentionName[] = []): TextSegme
       out.push({ type: 'mention', text: matched, userId: m.userId, all: m.all })
     } else {
       // 句末标点不算网址的一部分
-      const url = matched.replace(URL_TAIL, '')
+      const url = trimUrl(matched, URL_TAIL)
       const tail = matched.slice(url.length)
       out.push({ type: 'link', text: url, href: url })
       if (tail) out.push({ type: 'text', text: tail })

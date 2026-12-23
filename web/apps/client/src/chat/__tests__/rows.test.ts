@@ -65,8 +65,20 @@ describe('消息行的显示数据', () => {
     expect(other.read).toBeUndefined()
     expect(mine.mine).toBe(true)
     expect(mine.read).toEqual({ read: [31], unread: [21] })
-    // 不是在本地发送的消息没有“重新编辑”；系统消息不能引用，这里都是文字消息
-    expect(mine.canQuote).toBe(true)
+    // 不是在本地发送的消息没有“重新编辑”；系统消息不能引用
+    // 不能发消息的会话（应用通知、全员禁言）不给引用
+    expect([mine.canQuote, other.canQuote]).toEqual([false, false])
+    const caps = conversationCaps({ id: 7, type: 'direct', max_seq: 0, joined_seq: 0, read_seq: 0, unread: 0, pinned: false, muted: false, status: 'active' }, 9)
+    expect(messages([msg('m1', 1, MINUTE)], { caps })[0]?.canQuote).toBe(true)
+    expect(messages([msg('m1', 1, MINUTE)], { caps: { ...caps, canSend: false } })[0]?.canQuote).toBe(false)
+  })
+
+  it('应用、机器人和群管理员同号：不带“群管理员”标签；群主能随时撤回它们的消息，普通成员不能', () => {
+    const list = [msg('m1', 1, 90 * MINUTE, { sender_kind: 'robot' }), msg('m2', 2, 90 * MINUTE, { sender_kind: 'app' })]
+    const group = { id: 7, type: 'group', max_seq: 0, joined_seq: 0, read_seq: 0, unread: 0, pinned: false, muted: false, status: 'active' } as const
+    const see = (role: 'owner' | 'member') => messages(list, { caps: conversationCaps({ ...group, role, owner_id: role === 'owner' ? 9 : 12 }, 9) }).map((m) => [m.roleTag, m.canRecall, m.recallDeadline])
+    expect(see('owner')).toEqual([['', true, undefined], ['', true, undefined]])
+    expect(see('member')).toEqual([['', false, undefined], ['', false, undefined]])
   })
 
   it('引用已撤回的消息时只显示“该消息已撤回”；引用自己的消息署名“我”', () => {

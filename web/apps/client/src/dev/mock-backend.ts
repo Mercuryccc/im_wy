@@ -355,11 +355,12 @@ export class MockSocket {
           const msg = (messages.get(conv.id) ?? []).find((m) => m.id === d.msg_id)
           if (!msg || msg.recalled || msg.kind === 'system') return fail({ code: 'not_found', msg: '消息不存在' })
           const role = roleOf(conv, me.id)
-          if (msg.sender_id !== me.id && role === 'member') return fail({ code: 'forbidden', msg: '不是你发的，你也不是群主或群管理员' })
-          if (msg.sender_id === me.id && Date.now() - Date.parse(msg.created_at) > 120_000) return fail({ code: 'recall_expired', msg: '已超过 2 分钟，不能撤回', details: { limit_seconds: 120 } })
+          const own = msg.sender_kind === 'user' && msg.sender_id === me.id
+          if (!own && role === 'member') return fail({ code: 'forbidden', msg: '不是你发的，你也不是群主或群管理员' })
+          if (own && Date.now() - Date.parse(msg.created_at) > 120_000) return fail({ code: 'recall_expired', msg: '已超过 2 分钟，不能撤回', details: { limit_seconds: 120 } })
           const list = messages.get(conv.id)!
           list[list.indexOf(msg)] = { ...msg, content: undefined, recalled: { by: me.id, at: new Date().toISOString() } }
-          systemMessage(conv, { event: 'recall', actor_kind: 'user', actor_id: me.id, msg_id: msg.id, msg_sender_id: msg.sender_id })
+          systemMessage(conv, { event: 'recall', actor_kind: 'user', actor_id: me.id, msg_id: msg.id, msg_sender_kind: msg.sender_kind, msg_sender_id: msg.sender_id })
           return this.reply(frame.id!, true, { recalled: { by: me.id, at: new Date().toISOString() } })
         }
         default:

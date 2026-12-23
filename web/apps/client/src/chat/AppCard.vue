@@ -81,6 +81,7 @@ const actions = computed(() => {
           v-for="(b, i) in actions"
           :key="i"
           :href="b.href"
+          :title="b.href"
           target="_blank"
           rel="noopener noreferrer"
           @click="emit('open', $event, b.href)"

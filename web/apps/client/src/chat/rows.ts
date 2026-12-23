@@ -186,11 +186,12 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
   const content = (msg.content ?? {}) as TextContent
   const senderKind = msg.sender_kind
   const ai = (msg as { ai?: unknown }).ai !== undefined
-  const role = ctx.roleOf(msg.sender_id ?? 0)
+  // 应用、机器人的 ID 和用户的 ID 各自编号，会重复
+  const role = senderKind === 'user' ? ctx.roleOf(msg.sender_id ?? 0) : undefined
   const createdAt = messageTime(msg)
   const recallDeadline =
     mine && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
-  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind === 'user'
+  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind !== 'system'
   const reads =
     mine && msg.seq !== undefined && ctx.reads.length && !msg.local
       ? readStats(msg.seq, ctx.meId, ctx.reads)
@@ -223,9 +224,9 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     read: reads,
     state: msg.local?.status,
     error: msg.local?.error,
-    canQuote: senderKind !== 'system',
+    canQuote: senderKind !== 'system' && !!ctx.caps?.canSend,
     forward: forwardWay(msg),
-    canRecall: (mine || senderKind === 'user') && canRecall && msg.seq !== undefined,
+    canRecall: canRecall && msg.seq !== undefined,
     recallDeadline,
     createdAt,
   }

@@ -1122,15 +1122,18 @@ export class SyncEngine {
 
   // ---- 卡片更新（open.md「event.push · card_updated」）----
 
-  /** 整体换掉卡片内容：位置、未读都不变，不提醒；本地没有、已撤回的不理。 */
+  /** 整体换掉卡片内容：位置、未读都不变，不提醒；已撤回的不理。没打开过的会话消息还没拉到本地，列表里的摘要照样要换。 */
   private putCard(convId: number, msgId: string, content: unknown): Promise<void> {
     return this.exclusive(async () => {
+      const stale = (m: StoredMessage | undefined): m is StoredMessage =>
+        m?.kind === 'card' && !m.recalled && !!content && JSON.stringify(m.content) !== JSON.stringify(content)
       const msg = await this.store.getMessage(convId, msgId)
-      if (msg?.kind !== 'card' || msg.recalled || !content || JSON.stringify(msg.content) === JSON.stringify(content)) return
-      await this.store.putMessage({ ...msg, content })
-      this.events.emit('messages', convId)
+      if (stale(msg)) {
+        await this.store.putMessage({ ...msg, content })
+        this.events.emit('messages', convId)
+      }
       const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
-      if (last?.id !== msgId) return
+      if (last?.id !== msgId || !stale(last)) return
       await this.store.putConversation({ id: convId, last_msg: { ...last, content } })
       this.events.emit('conversations', undefined)
     })

@@ -19,7 +19,7 @@ describe('Markdown 显示', () => {
   it('各种写法对应的元素', () => {
     const { nodes } = walk(renderMarkdown('# a\n###### f\n**b** *c*\n> d\n\n- e\n\n3. f\n\n`g` [h](https://a.cn/)\n---\n```\ni\n```\nj\nk'))
     expect([...new Set(nodes.map((n) => n.type))].sort()).toEqual([...TAGS].filter((t) => t !== 'h4' && t !== 'h5').sort())
-    expect(nodes.find((n) => n.type === 'a')!.props).toEqual({ href: 'https://a.cn/', target: '_blank', rel: 'noopener noreferrer' })
+    expect(nodes.find((n) => n.type === 'a')!.props).toEqual({ href: 'https://a.cn/', title: 'https://a.cn/', target: '_blank', rel: 'noopener noreferrer' })
     expect(nodes.find((n) => n.type === 'ol')!.props).toEqual({ start: 3 })
   })
 
@@ -50,6 +50,6 @@ describe('Markdown 显示', () => {
 
   it('网址里带引号、尖括号：仍是一个属性值，不会多出属性', () => {
     const { nodes } = walk(renderMarkdown('[a](https://a.cn/"onclick="alert(1)) https://b.cn/"onclick="x'))
-    for (const n of nodes.filter((x) => x.type === 'a')) expect(Object.keys(n.props!)).toEqual(['href', 'target', 'rel'])
+    for (const n of nodes.filter((x) => x.type === 'a')) expect(Object.keys(n.props!)).toEqual(['href', 'title', 'target', 'rel'])
   })
 })

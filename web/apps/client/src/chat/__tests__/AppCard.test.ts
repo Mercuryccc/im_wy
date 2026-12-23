@@ -24,7 +24,7 @@ describe('应用卡片', () => {
     expect(w.find('img').exists()).toBe(false)
     expect(w.get('.acf').text()).toContain('来自 巡检脚本')
     const links = w.findAll('a')
-    expect(links.map((a) => a.attributes('href'))).toEqual(['https://monitor.example.local/1'])
+    expect(links.map((a) => [a.attributes('href'), a.attributes('title')])).toEqual([['https://monitor.example.local/1', 'https://monitor.example.local/1']])
     expect(links[0]!.attributes()).toMatchObject({ target: '_blank', rel: 'noopener noreferrer' })
     await links[0]!.trigger('click')
     expect(w.emitted('open')![0]![1]).toBe('https://monitor.example.local/1')

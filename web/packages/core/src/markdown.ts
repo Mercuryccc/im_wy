@@ -3,7 +3,8 @@
  *
  * - 支持：标题、粗体、斜体、引用、列表、行内代码、代码块、链接（含直接写的网址）、分隔线。其余写法（表格、图片、HTML、删除线……）按原文字显示。
  * - 只产出下面几种节点，不产出 HTML；界面逐个建成元素（client 的 components/ImMarkdown.ts），所以不需要过滤 HTML。
- * - 和 CommonMark 不同的地方：换行就是换行（企业微信、钉钉的消息这样写）；** 挨着中文标点也算粗体；列表缩进 2 格就算下一级。
+ * - 和 CommonMark 不同的地方：换行就是换行（企业微信、钉钉的消息这样写）；** 挨着中文标点也算粗体；列表缩进 2 格就算下一级；
+ *   文件名里的 *（a*.log）不算斜体；``` 后面不像语言名的文字当代码的第一行，不丢掉。
  * - 内容来自外部系统，处理时间要和长度成正比：不用会反复回退的正则，嵌套层数有上限。
  */
 export type MdInline =
@@ -41,19 +42,34 @@ export function webHref(value: string): string | undefined {
 
 /** 没有特殊含义的一段。 */
 const PLAIN = /[^\\\n`<h![\]*_]+/y
-const BARE_URL = /https?:\/\/[^\s<>"'`*\]，。；：！？、（）【】《》“”]+/y
-const URL_TAIL = /[.,;:!?)]$/
+/** 遇到 [ 也结束，后面可能是另一个 [文字](地址)。 */
+const BARE_URL = /https?:\/\/[^\s<>"'`*|[\]，。；：！？、（）【】《》“”]+/y
 const ANGLE_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y
 /** ] 后面的 (地址 "说明")；地址里可以有一层括号。 */
 const DEST = /\([ \t]*<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){1,2048})>?(?:[ \t]+(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'))?[ \t]*\)/y
 const ESCAPABLE = /[!-/:-@[-`{-~]/
 const WORD = /[\p{L}\p{N}_]/u
+/** * 后面是这些时多半是文件名、路径或 count(*)，不是强调的开头。 */
+const AFTER_WILDCARD = /[./),;:=?&|\\-]/
 
 const blank = (c: string | undefined): boolean => c === undefined || /\s/.test(c)
 
 function match(re: RegExp, src: string, at: number): RegExpExecArray | null {
   re.lastIndex = at
   return re.exec(src)
+}
+
+/** 去掉网址末尾的标点（tail）；右括号只在比左括号多时才去掉，如“（见 https://a.cn/x_(1)）”里的地址。 */
+export function trimUrl(url: string, tail: string): string {
+  let extra = 0
+  for (const c of url) extra += c === ')' ? 1 : c === '(' ? -1 : 0
+  let end = url.length
+  for (; end > 0; end -= 1) {
+    const c = url[end - 1]!
+    if (c === ')' && extra > 0) extra -= 1
+    else if (!tail.includes(c)) break
+  }
+  return url.slice(0, end)
 }
 
 type TextNode = Extract<MdInline, { t: 'text' }>
@@ -118,21 +134,23 @@ export function parseInline(src: string): MdInline[] {
         i += n
       } else {
         const code = src.slice(i + n, end).replace(/\n/g, ' ')
-        push({ t: 'code', text: /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code })
+        push({ t: 'code', text: code.length > 2 && code[0] === ' ' && code.endsWith(' ') && /[^ ]/.test(code) ? code.slice(1, -1) : code })
         i = end + n
       }
     } else if (c === 'h' || c === '<') {
       const m = match(c === 'h' ? BARE_URL : ANGLE_URL, src, i)
       let url = m ? (m[1] ?? m[0]) : ''
-      // 句末标点不算网址的一部分
-      if (c === 'h') while (URL_TAIL.test(url)) url = url.slice(0, -1)
+      // 句末标点、用来配对的 _ 不算网址的一部分
+      if (c === 'h') url = trimUrl(url, marks.some((k) => k.ch === '_') ? '.,;:!?_' : '.,;:!?')
       const href = url && webHref(url)
       if (href) {
         push({ t: 'a', href, c: [{ t: 'text', text: url }] })
         i += c === 'h' ? url.length : m![0].length
       } else {
-        text += c
-        i += 1
+        // 不合法的网址整段当文字，不从里面下一个 h 再认一遍：一长串这样的网址，处理时间也只和长度成正比
+        const skip = c === 'h' && url ? url : c
+        text += skip
+        i += skip.length
       }
     } else if (c === '[' || (c === '!' && next === '[')) {
       const mark = c === '[' ? '[' : '!['
@@ -174,10 +192,14 @@ export function parseInline(src: string): MdInline[] {
         continue
       }
       // _ 夹在词中间（snake_case）时不算
-      const canOpen = !blank(after) && !(c === '_' && prev && WORD.test(prev))
+      // **.NET** 这样的照样算；** 只有紧跟在字母、数字或 / 后面（src/**/*.ts）才当成路径
+      const wildcard = c === '*' && AFTER_WILDCARD.test(after ?? '') && (n === 1 || /[\w/]/.test(prev ?? ''))
+      const canOpen = !blank(after) && !wildcard && !(c === '_' && prev && WORD.test(prev))
       const canClose = !blank(prev) && !(c === '_' && after && WORD.test(after))
       while (n > 0 && canClose) {
-        const k = marks.map((m) => m.ch).lastIndexOf(c)
+        // 长度加起来是 3 的倍数的不配（都是 3 个的除外），接着往前找：粗体里的 a*.log 不拆开外面的 **
+        let k = marks.length - 1
+        while (k >= 0 && !(marks[k]!.ch === c && ((marks[k]!.n + n) % 3 !== 0 || (marks[k]!.n === 3 && n === 3)))) k -= 1
         if (k < 0) break
         const open = marks[k]!
         flush()
@@ -242,10 +264,18 @@ function tidy(list: MdInline[]): MdInline[] {
 
 // ---- 分块 ----
 
-const FENCE = /^(`{3,}|~{3,})([^`]*)$/
 const RULE = /^([-*_])(?:[ \t]*\1){2,}$/
-const HEADING = /^(#{1,6})[ \t]+(.*)$/
+const HEADING = /^(#{1,6})[ \t]+([^]*)$/
+/** ``` 后面的语言名，如 sh、c++、js {1,3} title="a"、{.sh}；{"a":1} 这样的是内容。 */
+const LANG = /^(?:[a-z][\w+#.-]*|\{[.#\d][^{}":]*\})(?:[ \t]+(?:\{[^{}]*\}|[\w-]+=(?:"[^"]*"|[^\s"]\S*)))*$/i
 const ITEM = /^([-*+]|\d{1,9}[.)])(?:[ \t]+|$)/
+
+/** 代码块的开头：mark 是那串反引号或 ~，info 是同一行后面的文字。 */
+function fenceOf(s: string): { mark: string; info: string } | undefined {
+  if (s[0] !== '`' && s[0] !== '~') return undefined
+  const n = runLength(s, 0)
+  return n < 3 || s.includes('`', s[0] === '`' ? n : 0) ? undefined : { mark: s.slice(0, n), info: s.slice(n).trim() }
+}
 
 /** 行首缩进几格；制表符补到 4 的倍数。 */
 function indentOf(line: string): number {
@@ -273,7 +303,7 @@ function itemOf(s: string): { mark: string; kind: string } | undefined {
 
 /** 这一行不接在上一段后面，另起一块。有序列表只有从 1 开始才能打断段落（“2026. 1 月”这样的不算）。 */
 function interrupts(s: string): boolean {
-  return s.startsWith('>') || FENCE.test(s) || RULE.test(s) || HEADING.test(s) || /^(?:[-*+]|1[.)])[ \t]+\S/.test(s)
+  return s.startsWith('>') || !!fenceOf(s) || RULE.test(s) || HEADING.test(s) || /^(?:[-*+]|1[.)])[ \t]+\S/.test(s)
 }
 
 export function parseMarkdown(text: string): MdBlock[] {
@@ -290,16 +320,21 @@ function blocksOf(lines: string[], depth: number): MdBlock[] {
       i += 1
       continue
     }
-    const fence = FENCE.exec(s)
+    const fence = fenceOf(s)
     if (fence) {
       // 没写结束的一直到末尾：AI 的回答边收边显示时就是这样
-      const [mark, indent, body] = [fence[1]!, indentOf(line), [] as string[]]
-      for (i += 1; i < lines.length; i += 1) {
+      const { mark, info } = fence
+      const [indent, body] = [indentOf(line), [] as string[]]
+      // 不像语言名：没换行就写内容了（```ERROR 1045: …），当代码的第一行；这样写的结尾也常常不换行
+      const glued = info !== '' && !LANG.test(info)
+      const last = (text: string) => glued && text.endsWith(mark) && body.push(text.slice(0, -mark.length)) > 0
+      let closed = last(info)
+      if (glued && !closed) body.push(info)
+      for (i += 1; i < lines.length && !closed; i += 1) {
         const t = lines[i]!.trim()
-        if (t.length >= mark.length && t[0] === mark[0] && runLength(t, 0) === t.length) break
-        body.push(dedent(lines[i]!, indent))
+        closed = (t.length >= mark.length && t[0] === mark[0] && runLength(t, 0) === t.length) || last(dedent(lines[i]!, indent).trimEnd())
+        if (!closed) body.push(dedent(lines[i]!, indent))
       }
-      i += 1
       out.push({ t: 'code', text: body.join('\n') })
       continue
     }
@@ -364,7 +399,9 @@ function readList(lines: string[], from: number, kind: string): { items: string[
     if (item?.kind === kind) {
       items.push([line.trim().slice(item.mark.length)])
     } else if (indent >= base + 2) {
-      items[items.length - 1]!.push(...lines.slice(i, j), dedent(line, base + 2))
+      const current = items[items.length - 1]!
+      for (; i < j; i += 1) current.push(lines[i]!)
+      current.push(dedent(line, base + 2))
     } else break
     i = j + 1
   }

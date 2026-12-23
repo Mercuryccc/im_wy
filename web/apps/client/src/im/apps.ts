@@ -1,9 +1,9 @@
 /**
  * 应用、群机器人的名称、说明和图标：显示到谁就查谁，凑在一起批量查，结果放在内存里。
- * 重新连上服务器后全部再查一遍（可能改了名、停用了）；桌面端另存一份在本机，服务器不可达时启动也有名称。
+ * 重新连上服务器后全部再查一遍（可能改了名、停用了），打开应用信息时再查那一个；在线时没查成，隔一会儿自己再查。桌面端另存一份在本机，服务器不可达时启动也有名称。
  */
 import { shallowReactive } from 'vue'
-import { appNames } from '@im/core'
+import { appNames, isConnected } from '@im/core'
 import type { OpenAppProfile, OpenLookupResponse, RobotProfile } from '@im/protocol'
 import { im } from '../client'
 
@@ -13,6 +13,10 @@ const robots = shallowReactive(new Map<number, RobotProfile | null>())
 const wantApps = new Set<number>()
 const wantRobots = new Set<number>()
 let queued = false
+/** 在线时没查成，隔多久再查；最后一个一直用下去。 */
+const RETRY_MS = [5_000, 15_000, 60_000]
+let failures = 0
+let retry: ReturnType<typeof setTimeout> | undefined
 /** 退出登录后递增，回来晚了的结果不要。 */
 let generation = 0
 let save: ((data: OpenLookupResponse) => void) | undefined
@@ -49,13 +53,19 @@ function queue(): void {
 async function fetchWanted(): Promise<void> {
   const [appIds, robotIds, mine] = [[...wantApps], [...wantRobots], generation]
   if (!appIds.length && !robotIds.length) return
+  clearTimeout(retry)
   let res: OpenLookupResponse
   try {
     res = await im.apps.lookup(appIds, robotIds)
   } catch {
-    return // 留在 want 里，重新连上后再查
+    // 留在 want 里：断线了等重新连上再查，还连着就隔一会儿再查
+    if (mine !== generation || !isConnected(im.state)) return
+    clearTimeout(retry)
+    retry = setTimeout(queue, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)])
+    return
   }
   if (mine !== generation) return
+  failures = 0
   store(res)
   for (const id of appIds) if (wantApps.delete(id) && !res.apps.some((a) => a.id === id)) apps.set(id, null)
   for (const id of robotIds) if (wantRobots.delete(id) && !res.robots.some((r) => r.id === id)) robots.set(id, null)
@@ -75,6 +85,13 @@ export function refreshApps(): void {
   queue()
 }
 
+/** 打开应用信息时再查一次；查到之前照常显示旧的。 */
+export function refreshApp(id: number | undefined): void {
+  if (!id) return
+  wantApps.add(id)
+  queue()
+}
+
 /** 桌面端：先用上次存的，以后每次查到新的都存下来。 */
 export async function keepApps(load: () => Promise<unknown>, write: (data: OpenLookupResponse) => void): Promise<void> {
   const mine = generation
@@ -87,6 +104,8 @@ export async function keepApps(load: () => Promise<unknown>, write: (data: OpenL
 
 export function clearApps(): void {
   generation++
+  clearTimeout(retry)
+  failures = 0
   save = undefined
   for (const c of [apps, robots, wantApps, wantRobots]) c.clear()
 }
