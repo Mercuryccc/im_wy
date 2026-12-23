@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -92,15 +93,8 @@ func (e *env) found(t *testing.T, user int64, params string) []int64 {
 
 func wantSeqs(t *testing.T, name string, got []int64, want ...int64) {
 	t.Helper()
-	if len(got) != len(want) {
+	if !slices.Equal(got, want) {
 		t.Errorf("%s = %v，应为 %v", name, got, want)
-		return
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			t.Errorf("%s = %v，应为 %v", name, got, want)
-			return
-		}
 	}
 }
 
