@@ -7,7 +7,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"strings"
+	"time"
 )
 
 const getSpaceEntry = `-- name: GetSpaceEntry :one
@@ -43,6 +45,45 @@ func (q *Queries) GetSpaceEntry(ctx context.Context, arg GetSpaceEntryParams) (S
 		&i.OriginalPath,
 	)
 	return i, err
+}
+
+const insertSpaceEntry = `-- name: InsertSpaceEntry :execlastid
+INSERT INTO space_entries (space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertSpaceEntryParams struct {
+	SpaceID   int64
+	ParentID  int64
+	Path      string
+	IsDir     bool
+	Name      string
+	NameKey   sql.NullString
+	FileID    sql.NullInt64
+	Version   int32
+	Size      int64
+	UpdatedBy int64
+	UpdatedAt time.Time
+}
+
+func (q *Queries) InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertSpaceEntry,
+		arg.SpaceID,
+		arg.ParentID,
+		arg.Path,
+		arg.IsDir,
+		arg.Name,
+		arg.NameKey,
+		arg.FileID,
+		arg.Version,
+		arg.Size,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const myShares = `-- name: MyShares :many
@@ -239,6 +280,40 @@ func (q *Queries) SpaceDirCounts(ctx context.Context, arg SpaceDirCountsParams) 
 	return items, nil
 }
 
+const spaceEntryByName = `-- name: SpaceEntryByName :one
+SELECT id, space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at, trash_id, deleted_at, deleted_by, original_path FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key = ?
+`
+
+type SpaceEntryByNameParams struct {
+	SpaceID  int64
+	ParentID int64
+	NameKey  sql.NullString
+}
+
+func (q *Queries) SpaceEntryByName(ctx context.Context, arg SpaceEntryByNameParams) (SpaceEntry, error) {
+	row := q.db.QueryRowContext(ctx, spaceEntryByName, arg.SpaceID, arg.ParentID, arg.NameKey)
+	var i SpaceEntry
+	err := row.Scan(
+		&i.ID,
+		&i.SpaceID,
+		&i.ParentID,
+		&i.Path,
+		&i.IsDir,
+		&i.Name,
+		&i.NameKey,
+		&i.FileID,
+		&i.Version,
+		&i.Size,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+		&i.TrashID,
+		&i.DeletedAt,
+		&i.DeletedBy,
+		&i.OriginalPath,
+	)
+	return i, err
+}
+
 const spaceEntryNames = `-- name: SpaceEntryNames :many
 SELECT id, name FROM space_entries WHERE id IN (/*SLICE:ids*/?)
 `
@@ -279,4 +354,51 @@ func (q *Queries) SpaceEntryNames(ctx context.Context, ids []int64) ([]SpaceEntr
 		return nil, err
 	}
 	return items, nil
+}
+
+const spaceNameKeys = `-- name: SpaceNameKeys :many
+SELECT name_key FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key IS NOT NULL
+`
+
+type SpaceNameKeysParams struct {
+	SpaceID  int64
+	ParentID int64
+}
+
+func (q *Queries) SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, spaceNameKeys, arg.SpaceID, arg.ParentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []sql.NullString
+	for rows.Next() {
+		var name_key sql.NullString
+		if err := rows.Scan(&name_key); err != nil {
+			return nil, err
+		}
+		items = append(items, name_key)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const touchSpaceEntry = `-- name: TouchSpaceEntry :exec
+UPDATE space_entries SET updated_by = ?, updated_at = ? WHERE id = ?
+`
+
+type TouchSpaceEntryParams struct {
+	UpdatedBy int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error {
+	_, err := q.db.ExecContext(ctx, touchSpaceEntry, arg.UpdatedBy, arg.UpdatedAt, arg.ID)
+	return err
 }

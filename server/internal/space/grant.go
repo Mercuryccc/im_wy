@@ -17,6 +17,10 @@ type grant struct {
 	shared int64
 }
 
+func (g grant) writable() bool {
+	return g.perm == protocol.SpacePermAdmin || g.perm == protocol.SpacePermReadWrite || g.perm == protocol.SpaceSharePermEdit
+}
+
 // pathIDs 是 path 里的各级目录，从根目录下第一级开始。
 func pathIDs(path string) []int64 {
 	var out []int64

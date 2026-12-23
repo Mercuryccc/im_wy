@@ -39,6 +39,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id", h.do(h.get))
 	g.GET("/:space_id/entries", h.do(h.entries))
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
+	g.POST("/:space_id/dirs", h.do(h.mkdir))
 }
 
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
@@ -165,4 +166,17 @@ func (h *Handler) entry(c *gin.Context, a Actor) (int, any, error) {
 	}
 	e.Link = fmt.Sprintf("%s://%s/spaces/%d/entries/%d", scheme, c.Request.Host, spaceID, id)
 	return http.StatusOK, e, nil
+}
+
+func (h *Handler) mkdir(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceMkdirRequest
+	if err := bindBody(c, &req, "parent_id", "name"); err != nil {
+		return 0, nil, err
+	}
+	e, err := h.svc.Mkdir(c.Request.Context(), a, spaceID, req)
+	return http.StatusCreated, e, err
 }

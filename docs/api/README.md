@@ -234,3 +234,4 @@
 | 即时通讯 · 服务端搜索（对账的下限） | http/monitor.md、http/search.md、README.md | 对账时差异不超过 100 条的总是照常补，超过 100 条并且超过 1% 才标 `reindex`；开始前先等建索引队列做完，等 20 分钟还没做完时这次不对账、记为 `partial`。search.md 写明扩展词典怎么打开、不打开时的差别。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（空间与权限） | http/spaces.md、README.md | `GET`/`POST /api/v1/spaces` 和 `GET /api/v1/spaces/{space_id}` 有了真实实现（`server/internal/space`），新增迁移 000027、000028（spaces、space\_acl）。spaces.md 新增「实现说明」：空间状态和空间管理员按当前数据算、不存库。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（目录列表与详情） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/entries` 和 `GET /api/v1/spaces/{space_id}/entries/{entry_id}` 有了真实实现，新增迁移 000029、000030（space\_entries、space\_shares）。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（新建目录） | http/spaces.md、README.md | `POST /api/v1/spaces/{space_id}/dirs` 有了真实实现。接口、字段和协议结构都没有改 |

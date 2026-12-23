@@ -23,3 +23,16 @@ SELECT entry_id, perm FROM space_shares WHERE user_id = ? AND entry_id IN (sqlc.
 
 -- name: ShareCounts :many
 SELECT entry_id, COUNT(*) AS n FROM space_shares WHERE entry_id IN (sqlc.slice(entry_ids)) GROUP BY entry_id;
+
+-- name: SpaceEntryByName :one
+SELECT * FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key = ?;
+
+-- name: SpaceNameKeys :many
+SELECT name_key FROM space_entries WHERE space_id = ? AND parent_id = ? AND name_key IS NOT NULL;
+
+-- name: InsertSpaceEntry :execlastid
+INSERT INTO space_entries (space_id, parent_id, path, is_dir, name, name_key, file_id, version, size, updated_by, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: TouchSpaceEntry :exec
+UPDATE space_entries SET updated_by = ?, updated_at = ? WHERE id = ?;

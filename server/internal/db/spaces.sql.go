@@ -180,6 +180,25 @@ func (q *Queries) IsSysadmin(ctx context.Context, userID int64) (bool, error) {
 	return yes, err
 }
 
+const lockSpace = `-- name: LockSpace :one
+SELECT id, kind, owner_ref, quota_bytes, used_bytes, created_at FROM spaces WHERE id = ? FOR UPDATE
+`
+
+// 锁住空间到事务结束：改空间内容、共享、成员权限和容量的操作都先拿它。
+func (q *Queries) LockSpace(ctx context.Context, id int64) (Space, error) {
+	row := q.db.QueryRowContext(ctx, lockSpace, id)
+	var i Space
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.OwnerRef,
+		&i.QuotaBytes,
+		&i.UsedBytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const readonlySpaces = `-- name: ReadonlySpaces :many
 SELECT space_id FROM space_acl WHERE user_id = ? AND perm = 'readonly'
 `
