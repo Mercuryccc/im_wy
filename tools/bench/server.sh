@@ -63,6 +63,42 @@ wait_ready() {
   return 1
 }
 
+# log_statements：之后新建的连接把每条语句记进 mysql.slow_log。语句摘要（performance_schema）里没有预处理语句，而服务端都用它。
+log_statements() {
+  scalar "SET GLOBAL log_output = 'TABLE'; SET GLOBAL long_query_time = 0; SET GLOBAL slow_query_log = ON"
+}
+
+# search_usage：MySQL 从磁盘读的页数和 Elasticsearch 到现在为止的合并、GC 毫秒数，压测前后各取一次
+search_usage() {
+  scalar "SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Innodb_buffer_pool_reads'"
+  compose exec -T elasticsearch sh -c 'curl -s -u "elastic:$ELASTIC_PASSWORD" "http://127.0.0.1:9200/_nodes/stats/indices,jvm"' |
+    jq '.nodes[] | .indices.merges.total_time_in_millis, ([.jvm.gc.collectors[].collection_time_in_millis] | add)'
+}
+
+# mysql_report：压测期间最花时间的语句（慢查询日志，见 log_statements），和复核搜索结果的语句在这份数据上的执行计划
+mysql_report() {
+  echo "| MySQL 语句（按总用时） | 次数 | 平均 | P95 | 最长 | 平均扫描行数 | 总用时 |"
+  echo "| --- | --- | --- | --- | --- | --- | --- |"
+  # 语句里有二进制的 ID，先取出 sqlc 写在开头的名字再转成文字
+  scalar "SET GLOBAL slow_query_log = OFF; WITH n AS (SELECT COALESCE(CONVERT(IF(sql_text LIKE '%-- name: %',
+        SUBSTRING_INDEX(SUBSTRING_INDEX(sql_text, '-- name: ', -1), ' ', 1), REPLACE(REPLACE(LEFT(sql_text, 60), '|', ' '), '\n', ' ')) USING utf8mb4), '其他') AS name,
+      TIME_TO_SEC(query_time) * 1000 + MICROSECOND(query_time) / 1000 AS ms, rows_examined
+      FROM mysql.slow_log WHERE db = 'im' AND sql_text NOT IN ('Close stmt', 'Ping', 'Quit')),
+    r AS (SELECT *, PERCENT_RANK() OVER (PARTITION BY name ORDER BY ms) AS p FROM n)
+    SELECT CONCAT('| ', name, ' | ', COUNT(*), ' | ', ROUND(AVG(ms), 1), ' 毫秒 | ', ROUND(MAX(IF(p <= 0.95, ms, 0)), 1), ' 毫秒 | ',
+      ROUND(MAX(ms), 1), ' 毫秒 | ', ROUND(AVG(rows_examined)), ' | ', ROUND(SUM(ms) / 1000, 1), ' 秒 |')
+    FROM r GROUP BY name ORDER BY SUM(ms) DESC LIMIT 8"
+  # 语句取自 server/queries/im.sql，换上 10 号用户能看到的最新 50 条消息
+  local ids sql
+  ids=$(scalar "SET SESSION group_concat_max_len = 100000; SELECT GROUP_CONCAT('0x', HEX(id)) FROM (SELECT m.id FROM messages m FORCE INDEX (idx_messages_created)
+    JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = 10 ORDER BY m.created_at DESC LIMIT 50) x")
+  sql=$(sed -n '/^-- name: SearchableMessages /,/;$/p' "$root/server/queries/im.sql" | grep -v '^--' |
+    sed "s/sqlc.embed(m)/m.*/; s/sqlc.arg(user_id)/10/; s/sqlc.slice(ids)/$ids/")
+  printf '\n复核 50 条搜索结果的执行计划：\n\n```\n'
+  echo "EXPLAIN ANALYZE $sql" | mysql_run | sed 's/\\n/\n/g' | sed -E 's/0x[0-9A-Fa-f]{32}/#/g; s/(#,?){3,}/#…/g'
+  printf '```\n'
+}
+
 # restart_serve <信号>：停掉 imserver 再马上启动，记下各个时刻。
 restart_serve() {
   local killed started
@@ -187,6 +223,7 @@ echo "### 全量重建时从 MySQL 读消息"
 echo
 scalar "TRUNCATE TABLE messages" # 压测发的消息会和下面的序号冲突
 "$dir/bench" messages-sql -n 1000000 | mysql_run
+scalar "ANALYZE TABLE messages" > /dev/null # 统计信息在后台更新，不知道什么时候完成；先更新好，执行计划才和长期运行时一样
 begin=$(now)
 rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recalled_at, content_text FROM messages ORDER BY conv_id, seq" | wc -l)
 echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin) / 1000)) 秒"
@@ -201,6 +238,7 @@ compose up -d --build --wait elasticsearch >&2
 (cd "$root/server" && go build -o "$dir/imctl" ./cmd/imctl)
 IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
 export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
+log_statements
 start_worker
 # k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，见 timing.go。im-worker 和重建不经过它。
 "$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
@@ -211,6 +249,8 @@ begin=$(now)
 "$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
 echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
 echo
+scalar "TRUNCATE TABLE mysql.slow_log"
+read -r -d '' reads0 merge0 gc0 < <(search_usage) || true
 # 压测进行到一半时各进程的 CPU，取 20 秒平均；100% 是一个核
 (sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
 top_pid=$!
@@ -224,6 +264,10 @@ kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=
 echo
 cat "$dir/timing.md"
 echo
+mysql_report
+echo
+read -r -d '' reads merge gc < <(search_usage) || true
+echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
 wait "$top_pid" || true
 echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
 
