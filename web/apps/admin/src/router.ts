@@ -13,6 +13,7 @@ import DemoPage from './pages/DemoPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PlaceholderPage from './pages/PlaceholderPage.vue'
 import UsersPage from './pages/org/UsersPage.vue'
+import DevicesPage from './pages/org/DevicesPage.vue'
 import VisibilityPage from './pages/org/VisibilityPage.vue'
 
 /** 首页按角色定：部门管理员看不到概览，进来就是人员与部门。 */
@@ -34,7 +35,7 @@ export function createAdminRouter(): Router {
           { path: 'overview', component: PlaceholderPage, meta: { title: '概览与运行监控', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'org/users', component: UsersPage, meta: { title: '人员与部门', deliverable: 'admin-web-org', roles: ['sysadmin', 'dept_admin'] } },
           { path: 'org/visibility', component: VisibilityPage, meta: { title: '通讯录可见性规则', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
-          { path: 'org/devices', component: PlaceholderPage, meta: { title: '登录与终端管控', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
+          { path: 'org/devices', component: DevicesPage, meta: { title: '登录与终端管控', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/settings', component: PlaceholderPage, meta: { title: '消息与文件设置', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'oplog', component: PlaceholderPage, meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
           { path: 'ops/backup', component: PlaceholderPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
