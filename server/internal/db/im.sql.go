@@ -1149,6 +1149,107 @@ func (q *Queries) RecallMessage(ctx context.Context, arg RecallMessageParams) (i
 	return result.RowsAffected()
 }
 
+const searchScope = `-- name: SearchScope :many
+SELECT conv_id, joined_seq FROM conversation_members WHERE user_id = ? AND status = 'active'
+`
+
+type SearchScopeRow struct {
+	ConvID    int64
+	JoinedSeq int64
+}
+
+// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
+func (q *Queries) SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchScope, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchScopeRow
+	for rows.Next() {
+		var i SearchScopeRow
+		if err := rows.Scan(&i.ConvID, &i.JoinedSeq); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchableMessages = `-- name: SearchableMessages :many
+SELECT m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind, m.content, m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind
+FROM messages m
+JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ?
+WHERE m.id IN (/*SLICE:ids*/?) AND cm.status = 'active' AND m.seq > cm.joined_seq
+  AND m.recalled_at IS NULL AND m.kind <> 'system'
+`
+
+type SearchableMessagesParams struct {
+	UserID int64
+	Ids    [][]byte
+}
+
+type SearchableMessagesRow struct {
+	Message Message
+}
+
+// 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
+func (q *Queries) SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error) {
+	query := searchableMessages
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.UserID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchableMessagesRow
+	for rows.Next() {
+		var i SearchableMessagesRow
+		if err := rows.Scan(
+			&i.Message.ConvID,
+			&i.Message.Seq,
+			&i.Message.ID,
+			&i.Message.SenderKind,
+			&i.Message.SenderID,
+			&i.Message.SenderDeviceID,
+			&i.Message.Kind,
+			&i.Message.Content,
+			&i.Message.ContentText,
+			&i.Message.Hlc,
+			&i.Message.CreatedAt,
+			&i.Message.Origin,
+			&i.Message.RecalledAt,
+			&i.Message.RecalledBy,
+			&i.Message.RecalledByKind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sentInConv = `-- name: SentInConv :one
 SELECT EXISTS (
   SELECT 1 FROM messages WHERE conv_id = ? AND sender_kind = 'user' AND sender_id = ?

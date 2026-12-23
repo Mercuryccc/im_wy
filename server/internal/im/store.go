@@ -474,6 +474,34 @@ func (s *Store) MessagesByIDs(ctx context.Context, convID int64, ids []MsgID) ([
 	return messagesFromDB(rows), err
 }
 
+// SearchScope 返回本人当前所在的会话：会话 ID → 入群时的序号，能搜到的是序号更大的消息。
+func (s *Store) SearchScope(ctx context.Context, userID int64) (map[int64]int64, error) {
+	rows, err := s.q.SearchScope(ctx, userID)
+	out := make(map[int64]int64, len(rows))
+	for _, r := range rows {
+		out[r.ConvID] = r.JoinedSeq
+	}
+	return out, err
+}
+
+// SearchableMessages 按库里现在的成员身份和撤回状态复核搜索结果，返回 ids 里 userID 仍能搜到的消息。
+func (s *Store) SearchableMessages(ctx context.Context, userID int64, ids []MsgID) (map[MsgID]Message, error) {
+	out := make(map[MsgID]Message, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	raw := make([][]byte, len(ids))
+	for i := range ids {
+		raw[i] = ids[i][:]
+	}
+	rows, err := s.q.SearchableMessages(ctx, db.SearchableMessagesParams{UserID: userID, Ids: raw})
+	for _, r := range rows {
+		m := messageFromDB(r.Message)
+		out[m.ID] = m
+	}
+	return out, err
+}
+
 func messagesFromDB(rows []db.Message) []Message {
 	out := make([]Message, len(rows))
 	for i, r := range rows {

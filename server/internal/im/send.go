@@ -302,6 +302,9 @@ func truncate(s string, n int) string {
 	return s
 }
 
+// View 是消息对象，给别的模块（服务端搜索）返回消息用。
+func (m Message) View() protocol.Message { return messageView(m) }
+
 // messageView 是消息对象（docs/api/messages.md「消息对象」）；已撤回的不带内容。
 func messageView(m Message) protocol.Message {
 	v := protocol.Message{ConvID: m.ConvID, Seq: m.Seq, ID: m.ID.String(), SenderKind: m.SenderKind, SenderID: m.SenderID,

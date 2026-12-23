@@ -157,6 +157,10 @@ type Querier interface {
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
+	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
+	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
+	// 复核搜索结果：这些 ID 里本人现在仍能搜到的消息（仍在会话里、入群之后的、没撤回、不是 system）。
+	SearchableMessages(ctx context.Context, arg SearchableMessagesParams) ([]SearchableMessagesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
