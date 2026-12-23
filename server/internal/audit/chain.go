@@ -176,6 +176,43 @@ func (c *Chain) report(ctx context.Context, r *Result) {
 	}
 }
 
+// VerifyNow 当场校验一次，给 imctl audit verify 用：不经任务队列，服务停着也能跑。
+// 结束后写一条运行记录（trigger 为 imctl）和一条操作日志；记不下来时连同结果返回错误。
+func (c *Chain) VerifyNow(ctx context.Context, osUser, host string, progress func(pct int)) (*Result, error) {
+	start := c.now()
+	res, err := c.Verify(ctx, progress)
+	if err != nil {
+		return nil, err
+	}
+	c.report(ctx, res)
+	stats, err := json.Marshal(details(res))
+	if err != nil {
+		return res, err
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := c.q.WithTx(tx)
+	id, err := q.InsertJobRun(ctx, db.InsertJobRunParams{Kind: protocol.MonitorJobAuditVerify, Trigger: protocol.MonitorTriggerImctl, StartedAt: start})
+	if err != nil {
+		return res, err
+	}
+	if err := q.FinishJobRun(ctx, db.FinishJobRunParams{ID: id, Status: protocol.MonitorRunSucceeded, Summary: res.Msg(), Stats: stats,
+		FinishedAt: sql.NullTime{Time: c.now(), Valid: true}}); err != nil {
+		return res, err
+	}
+	if err := tx.Commit(); err != nil {
+		return res, err
+	}
+	detail := details(res)
+	detail["verify_id"], detail["trigger"], detail["status"] = id, protocol.MonitorTriggerImctl, res.Status()
+	detail["os_user"], detail["host"] = osUser, host
+	c.audit.Record(ctx, auth.AuditEntry{Action: "audit.chain.verify", Role: protocol.AuditActorOps, Summary: "校验哈希链：" + res.Msg(), Detail: detail})
+	return res, nil
+}
+
 // details 按 JSON 的字段把 v 换成 map。
 func details(v any) map[string]any {
 	out := map[string]any{}
