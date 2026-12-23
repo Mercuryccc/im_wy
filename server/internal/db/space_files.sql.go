@@ -74,6 +74,27 @@ func (q *Queries) EntryOfFile(ctx context.Context, fileID int64) (int64, error) 
 	return entry_id, err
 }
 
+const getSpaceVersion = `-- name: GetSpaceVersion :one
+SELECT file_id, size FROM space_file_versions WHERE entry_id = ? AND version = ?
+`
+
+type GetSpaceVersionParams struct {
+	EntryID int64
+	Version int32
+}
+
+type GetSpaceVersionRow struct {
+	FileID int64
+	Size   int64
+}
+
+func (q *Queries) GetSpaceVersion(ctx context.Context, arg GetSpaceVersionParams) (GetSpaceVersionRow, error) {
+	row := q.db.QueryRowContext(ctx, getSpaceVersion, arg.EntryID, arg.Version)
+	var i GetSpaceVersionRow
+	err := row.Scan(&i.FileID, &i.Size)
+	return i, err
+}
+
 const insertSpaceVersion = `-- name: InsertSpaceVersion :exec
 INSERT INTO space_file_versions (entry_id, version, file_id, size, created_by, created_at, restored_from)
 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -165,4 +186,55 @@ func (q *Queries) SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFilePa
 		arg.ID,
 	)
 	return err
+}
+
+const spaceVersions = `-- name: SpaceVersions :many
+SELECT v.version, v.file_id, v.size, v.created_by, v.created_at, v.restored_from, f.name, f.mime
+FROM space_file_versions v
+JOIN files f ON f.id = v.file_id
+WHERE v.entry_id = ?
+ORDER BY v.version DESC
+`
+
+type SpaceVersionsRow struct {
+	Version      int32
+	FileID       int64
+	Size         int64
+	CreatedBy    int64
+	CreatedAt    time.Time
+	RestoredFrom int32
+	Name         string
+	Mime         string
+}
+
+func (q *Queries) SpaceVersions(ctx context.Context, entryID int64) ([]SpaceVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, spaceVersions, entryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpaceVersionsRow
+	for rows.Next() {
+		var i SpaceVersionsRow
+		if err := rows.Scan(
+			&i.Version,
+			&i.FileID,
+			&i.Size,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.RestoredFrom,
+			&i.Name,
+			&i.Mime,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

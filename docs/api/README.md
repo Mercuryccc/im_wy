@@ -240,3 +240,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（删除） | http/spaces.md、README.md | `DELETE /api/v1/spaces/{space_id}/entries/{entry_id}` 有了真实实现。spaces.md「实现说明」写明单独删除的下级仍是回收站里单独的一项。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（上传检查与文件权限） | http/files.md、http/spaces.md、README.md | 用途为 `space` 的上传在创建和完成时检查写权限、目录和剩余容量；文件库文件（含历史版本）的信息、下载、预览、缩略图、“发到会话”按所在目录项的权限判断。新增迁移 000031（space\_file\_versions）。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（登记文件与存入文件库） | http/spaces.md、README.md | `POST /api/v1/spaces/{space_id}/files` 有了真实实现：上传后登记、聊天文件存入文件库、从别的空间复制，同名文件成为新版本，保留最近 20 个。接口、字段和协议结构都没有改 |
+| 公告与文件库 · 公告、文件库与 Office 预览（历史版本） | http/spaces.md、README.md | `GET /api/v1/spaces/{space_id}/entries/{entry_id}/versions` 和 `POST .../versions/{version}/restore` 有了真实实现。接口、字段和协议结构都没有改 |

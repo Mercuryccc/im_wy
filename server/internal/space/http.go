@@ -41,6 +41,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
 	g.POST("/:space_id/files", h.do(h.addFile))
+	g.GET("/:space_id/entries/:entry_id/versions", h.do(h.versions))
+	g.POST("/:space_id/entries/:entry_id/versions/:version/restore", h.do(h.restoreVersion))
 	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
 	g.DELETE("/:space_id/entries/:entry_id", h.do(h.remove))
 	g.POST("/:space_id/entries/:entry_id/move", h.do(h.move))
@@ -232,5 +234,24 @@ func (h *Handler) addFile(c *gin.Context, a Actor) (int, any, error) {
 	if created {
 		return http.StatusCreated, e, err
 	}
+	return http.StatusOK, e, err
+}
+
+func (h *Handler) versions(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Versions(c.Request.Context(), a.UserID, spaceID, id)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) restoreVersion(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	version, _ := strconv.ParseInt(c.Param("version"), 10, 32) // 不是数字的当作没有这个版本
+	e, err := h.svc.RestoreVersion(c.Request.Context(), a, spaceID, id, int32(version))
 	return http.StatusOK, e, err
 }

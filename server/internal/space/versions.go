@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 
 	"im/server/internal/db"
 	"im/server/internal/file"
@@ -121,4 +122,64 @@ func (s *Service) addVersion(ctx context.Context, c *change, e *db.SpaceEntry, f
 		return err
 	}
 	return c.touch(ctx, e.ParentID)
+}
+
+// Versions 是文件的历史版本，新的在前（spaces.md「GET .../entries/{entry_id}/versions」）。
+func (s *Service) Versions(ctx context.Context, userID, spaceID, entryID int64) (*protocol.SpaceVersionsResponse, error) {
+	v, sp, err := s.open(ctx, userID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	e, _, err := entryAt(ctx, s.q, v, sp, entryID)
+	if err != nil {
+		return nil, err
+	}
+	if e.IsDir {
+		return nil, invalid("entry_id", "not_file")
+	}
+	rows, err := s.q.SpaceVersions(ctx, e.ID)
+	resp := &protocol.SpaceVersionsResponse{Items: make([]protocol.SpaceVersion, len(rows))}
+	for i, r := range rows {
+		resp.Items[i] = protocol.SpaceVersion{Version: int(r.Version), File: protocol.FileRef{ID: r.FileID, Name: r.Name, Size: r.Size, Mime: r.Mime},
+			CreatedBy: userRef(v.snap, r.CreatedBy), CreatedAt: r.CreatedAt.UTC(), RestoredFrom: int(r.RestoredFrom), Current: i == 0}
+	}
+	return resp, err
+}
+
+// RestoreVersion 把旧版本恢复为最新版本（spaces.md「POST .../versions/{version}/restore」）：同一份内容新建一个版本，名称用目录项现在的。
+func (s *Service) RestoreVersion(ctx context.Context, a Actor, spaceID, entryID int64, version int32) (out *protocol.SpaceEntry, err error) {
+	err = s.write(ctx, a, spaceID, func(c *change) error {
+		e, g, err := entryAt(ctx, c.q, c.v, c.sp, entryID)
+		switch {
+		case err != nil:
+			return err
+		case e.IsDir:
+			return fail(http.StatusNotFound, protocol.CodeNotFound, "文件不存在", nil)
+		case !g.writable():
+			return errReadOnly()
+		}
+		old, err := c.q.GetSpaceVersion(ctx, db.GetSpaceVersionParams{EntryID: entryID, Version: version})
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return fail(http.StatusNotFound, protocol.CodeNotFound, "这个版本不存在或已被自动删除", nil)
+		case err != nil:
+			return err
+		case version == e.Version:
+			return fail(http.StatusConflict, protocol.CodeConflict, "这已经是当前版本", nil)
+		}
+		if err := c.sp.quotaFor(old.Size); err != nil {
+			return err
+		}
+		fileID, err := s.files.CopySpaceFile(ctx, c.tx, old.FileID, spaceID, a.UserID, e.Name, c.now)
+		if err != nil {
+			return err
+		}
+		if err := s.addVersion(ctx, c, e, fileID, old.Size, version); err != nil {
+			return err
+		}
+		c.record("space.restore_version", entryID, map[string]any{"entry_id": entryID, "name": e.Name, "from_version": version, "version": e.Version + 1})
+		out, err = c.view(ctx, entryID)
+		return err
+	})
+	return out, err
 }
