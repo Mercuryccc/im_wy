@@ -36,6 +36,38 @@ func (s *Service) pushEvents(ctx context.Context, convID int64, msgs []Message, 
 	for _, m := range msgs {
 		s.pusher.Push(members, protocol.FrameMsgPush, messageView(m), nil)
 	}
+	if s.spaces == nil {
+		return
+	}
+	var changed []int64
+	for _, m := range msgs {
+		changed = append(changed, spaceChanged(m, members)...)
+	}
+	if len(changed) > 0 {
+		s.spaces.GroupChanged(ctx, convID, changed)
+	}
+}
+
+// spaceChanged 返回这条事件后群空间本身或自己在其中的权限有变化的人；members 是收到这条事件的人。
+func spaceChanged(m Message, members []int64) []int64 {
+	var c protocol.SystemContent
+	if m.Kind != protocol.MsgKindSystem || json.Unmarshal(m.Content, &c) != nil {
+		return nil
+	}
+	switch c.Event {
+	case protocol.SysEventGroupRenamed, protocol.SysEventGroupDissolved:
+		return members
+	case protocol.SysEventMembersAdded, protocol.SysEventMemberRemoved:
+		return c.UserIDs
+	case protocol.SysEventMemberLeft:
+		return []int64{c.ActorID}
+	case protocol.SysEventOwnerTransferred: // 系统自动转让时原群主已停用，没有在线终端
+		if c.ActorID != 0 {
+			return append(c.UserIDs, c.ActorID)
+		}
+		return c.UserIDs
+	}
+	return nil
 }
 
 func errForbidden(msg string) *Error {

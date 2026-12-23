@@ -65,7 +65,6 @@ func (h *Handler) Register(r *gin.Engine) {
 // do 把返回状态、响应体和错误的处理函数包成 gin 的处理函数。业务错误按它的状态和错误码，其他错误记服务日志后回 500。
 func (h *Handler) do(fn func(c *gin.Context, a Actor) (int, any, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
 		status, body, err := fn(c, Actor{UserID: h.userID(c), IP: c.ClientIP()})
 		var e *file.Error
 		switch {

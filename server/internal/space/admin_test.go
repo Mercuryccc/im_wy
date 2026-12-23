@@ -1,6 +1,7 @@
 package space
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -140,5 +141,18 @@ func TestDeleteSpace(t *testing.T) {
 	var shares int
 	if e.one(t, &shares, "SELECT COUNT(*) FROM space_shares"); shares != 0 {
 		t.Errorf("还剩 %d 条共享", shares)
+	}
+}
+
+func TestGroupChanged(t *testing.T) {
+	e := newEnv(t)
+	conv, other := e.group(t, "项目周会", wang, qian), e.group(t, "没开群空间", wang, qian)
+	var g protocol.Space
+	e.call(t, wang, "POST", "", fmt.Sprintf(`{"conv_id": %d}`, conv), 201, &g)
+	e.pushes = nil
+	e.svc.GroupChanged(context.Background(), other, []int64{wang})
+	e.svc.GroupChanged(context.Background(), conv, []int64{qian})
+	if len(e.pushes) != 1 || !slices.Equal(e.pushes[0].users, []int64{qian}) || e.pushes[0].d != (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: g.ID}) {
+		t.Errorf("推送 = %+v", e.pushes)
 	}
 }

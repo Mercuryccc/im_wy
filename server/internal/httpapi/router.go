@@ -6,6 +6,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -30,7 +31,7 @@ func NewRouter(register ...func(*gin.Engine)) *gin.Engine {
 		panic(err) // nil 不会出错
 	}
 	// 不用 gin.Logger：它会把查询串写进日志；访问日志在「安全加固」统一实现，并过滤敏感字段。
-	r.Use(gin.Recovery())
+	r.Use(gin.Recovery(), noStore)
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, HealthResponse{Status: "ok", Version: version.Version})
@@ -47,6 +48,13 @@ func NewRouter(register ...func(*gin.Engine)) *gin.Engine {
 		})
 	})
 	return r
+}
+
+// noStore 让接口的响应默认不被浏览器缓存；能缓存的（头像、应用图标、安装包）由各自的处理函数改掉。
+func noStore(c *gin.Context) {
+	if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		c.Header("Cache-Control", "no-store")
+	}
 }
 
 // WriteError 按 docs/api/README.md 的约定写失败响应：HTTP 状态 + {"err": {...}}。
