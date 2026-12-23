@@ -46,3 +46,11 @@ DELETE FROM user_roles WHERE user_id = ? AND role = ? AND dept_id = ?;
 -- name: DeleteRejectedRegistration :exec
 -- 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
 DELETE FROM registrations WHERE username = ? AND status = 'rejected';
+
+-- name: SetUserDisabled :exec
+UPDATE users
+SET status = ?, disabled_reason = ?, disabled_at = ?, org_seq = ?, updated_at = ?
+WHERE id = ?;
+
+-- name: DeleteUserRoles :exec
+DELETE FROM user_roles WHERE user_id = ?;

@@ -61,6 +61,8 @@ func (h *Handler) routes() []route {
 		{"POST", "/users", anyAdmin, h.createUser},
 		{"GET", "/users/:user_id", anyAdmin, h.getUser},
 		{"PATCH", "/users/:user_id", anyAdmin, h.updateUser},
+		{"POST", "/users/:user_id/disable", anyAdmin, h.disableUser},
+		{"POST", "/users/:user_id/enable", anyAdmin, h.enableUser},
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
 		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
 		{"GET", "/settings/messages", sysOnly, h.messageSettings},

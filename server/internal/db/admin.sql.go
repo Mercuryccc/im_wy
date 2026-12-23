@@ -78,6 +78,15 @@ func (q *Queries) DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) 
 	return err
 }
 
+const deleteUserRoles = `-- name: DeleteUserRoles :exec
+DELETE FROM user_roles WHERE user_id = ?
+`
+
+func (q *Queries) DeleteUserRoles(ctx context.Context, userID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteUserRoles, userID)
+	return err
+}
+
 const insertAdminUser = `-- name: InsertAdminUser :execlastid
 INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
                    must_change_password, org_seq, created_at, updated_at)
@@ -251,6 +260,33 @@ func (q *Queries) ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const setUserDisabled = `-- name: SetUserDisabled :exec
+UPDATE users
+SET status = ?, disabled_reason = ?, disabled_at = ?, org_seq = ?, updated_at = ?
+WHERE id = ?
+`
+
+type SetUserDisabledParams struct {
+	Status         string
+	DisabledReason sql.NullString
+	DisabledAt     sql.NullTime
+	OrgSeq         int64
+	UpdatedAt      time.Time
+	ID             int64
+}
+
+func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams) error {
+	_, err := q.db.ExecContext(ctx, setUserDisabled,
+		arg.Status,
+		arg.DisabledReason,
+		arg.DisabledAt,
+		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }
 
 const updateAdminUser = `-- name: UpdateAdminUser :exec
