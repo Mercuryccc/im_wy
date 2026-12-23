@@ -45,6 +45,7 @@ export { forwardWay, forwardTargetError, forwardError, type ForwardWay } from '.
 export { RECORD_PREVIEW_LINES, recordEntries, recordView, type RecordEntry, type RecordView } from './record'
 export { SpaceApi } from './space-api'
 export { NoticeApi } from './notice-api'
+export { AppApi } from './app-api'
 export { WorkbenchApi } from './workbench-api'
 export {
   isNoticeGone,
@@ -137,6 +138,7 @@ export {
   UNKNOWN_USER_NAME,
   RECALL_WINDOW_MS,
   conversationTitle,
+  appNames,
   messageSummary,
   conversationPreview,
   senderLabel,

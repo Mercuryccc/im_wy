@@ -15,8 +15,11 @@ export const RECALL_WINDOW_MS = 120_000
 
 // ---- 会话与消息的标题、摘要 ----
 
-/** 会话的显示名称：群用群名，单聊用对方姓名，应用会话用标题，文件传输助手固定文字。 */
-export function conversationTitle(conv: Pick<StoredConversation, 'type' | 'name' | 'title' | 'peer_user'>): string {
+/** 应用、机器人的名称从哪里取（界面接上，见 client 的 im/apps.ts）；没接上、没查到时显示类别。 */
+export const appNames: { app?: (id: number) => string | undefined; robot?: (id: number) => string | undefined } = {}
+
+/** 会话的显示名称：群用群名，单聊用对方姓名，AI 对话用标题，应用会话用应用名称，文件传输助手固定文字。 */
+export function conversationTitle(conv: Pick<StoredConversation, 'type' | 'name' | 'title' | 'peer_user' | 'peer_app_id'>): string {
   switch (conv.type) {
     case 'group':
       return conv.name || '群聊'
@@ -25,7 +28,7 @@ export function conversationTitle(conv: Pick<StoredConversation, 'type' | 'name'
     case 'self':
       return SELF_CONV_TITLE
     default:
-      return conv.title || '应用通知'
+      return conv.title || appNames.app?.(conv.peer_app_id ?? 0) || '应用通知'
   }
 }
 
@@ -93,10 +96,10 @@ export function fileBadge(name: string | undefined, mime?: string): FileBadge {
   return { cls: '', label: ext ? ext.toUpperCase() : 'FILE' }
 }
 
-/** 发送者的显示名：用户取通讯录姓名（取不到“某同事”）；应用、机器人的名称由 apps.md 的接口提供，接入前显示类别。 */
+/** 发送者的显示名：用户取通讯录姓名（取不到“某同事”）；应用、机器人用登记的名称。 */
 export function senderLabel(msg: Pick<StoredMessage, 'sender_kind' | 'sender_id'>, nameOf: (id: number) => string | undefined): string {
-  if (msg.sender_kind === 'app') return '应用'
-  if (msg.sender_kind === 'robot') return '机器人'
+  if (msg.sender_kind === 'app') return appNames.app?.(msg.sender_id ?? 0) || '应用'
+  if (msg.sender_kind === 'robot') return appNames.robot?.(msg.sender_id ?? 0) || '机器人'
   if (msg.sender_kind === 'system') return ''
   return nameOf(msg.sender_id ?? 0) || UNKNOWN_USER_NAME
 }
