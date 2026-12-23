@@ -1,9 +1,9 @@
 /** 业务页面测试共用：挂页面、找元素、填表单和示例数据；接口的响应用 fake-client 登记。 */
 import { mount } from '@vue/test-utils'
 import type { AdminDept, AdminUser } from '@im/protocol'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
-import { expect, vi } from 'vitest'
+import { afterAll, expect, vi } from 'vitest'
 import type { Component, Plugin } from 'vue'
 import { useAuthStore, type AdminRole } from '../../auth'
 import { on, resetClient } from './fake-client'
@@ -15,7 +15,13 @@ function close(): void {
   mounted?.unmount()
   mounted = undefined
   document.body.innerHTML = ''
+  ElMessage.closeAll()
 }
+// 提示条过 3 秒自动关：文件跑完时先关掉，免得测试环境拆了以后才动，报“没有处理的错误”
+afterAll(async () => {
+  close()
+  await wait(60)
+})
 
 /** 每个用例开始前调：清掉上一个页面、请求记录和登记的响应。 */
 export function reset(): void {
