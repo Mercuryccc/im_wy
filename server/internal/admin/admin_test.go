@@ -189,3 +189,29 @@ func TestRoutesNeedRole(t *testing.T) {
 		t.Errorf("越权日志 = %+v", a)
 	}
 }
+
+func TestActorScope(t *testing.T) {
+	e := newEnv(t)
+	snap, err := e.org.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		user    int64
+		role    string
+		managed []int64
+	}{{li, "dept_admin", []int64{3, 32}}, {root, "sysadmin", nil}, {wang, "user", nil}} {
+		a := &Actor{UserID: c.user}
+		if err := a.load(context.Background(), e.svc.q, snap); err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for d := range a.managed {
+			got = append(got, d)
+		}
+		slices.Sort(got)
+		if a.role() != c.role || !slices.Equal(got, c.managed) {
+			t.Errorf("用户 %d：%s %v，应为 %s %v", c.user, a.role(), got, c.role, c.managed)
+		}
+	}
+}

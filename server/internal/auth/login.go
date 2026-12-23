@@ -48,7 +48,7 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 	if err != nil {
 		return nil, err
 	}
-	if !ipAllowed(st.IPAllowlist, ip) {
+	if !IPAllowed(st.IPAllowlist, ip) {
 		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", Target: req.Username, IP: ip,
 			Detail: map[string]any{"code": protocol.CodeIPNotAllowed}})
 		return nil, newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil)
@@ -237,8 +237,8 @@ func deviceLimit(limits []protocol.AuthDeviceLimit, class string) int {
 	return 1
 }
 
-// ipAllowed 判断来源 IP 是否在允许登录的网段里；名单为空表示不限制。名单里写错的条目不匹配任何地址。
-func ipAllowed(allowlist []string, ip string) bool {
+// IPAllowed 判断来源 IP 是否在允许登录的网段里；名单为空表示不限制。名单里写错的条目不匹配任何地址。
+func IPAllowed(allowlist []string, ip string) bool {
 	if len(allowlist) == 0 {
 		return true
 	}
