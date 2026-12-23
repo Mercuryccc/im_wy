@@ -93,6 +93,7 @@ import { useDesktopDrop } from '../desktop/drop'
 import { pickSavePath, revealFile } from '../desktop/download'
 import { pickFiles, sendPaths } from '../desktop/files'
 import DirectPanel from './DirectPanel.vue'
+import AppInfoPanel from './AppInfoPanel.vue'
 import GroupInfoPanel from './GroupInfoPanel.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
@@ -106,7 +107,7 @@ import { useFreshCards } from './fresh-cards'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
-import { appSender } from '../im/apps'
+import { appInfo, appSender } from '../im/apps'
 import { openPreview } from '../preview/state'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
@@ -233,6 +234,9 @@ const readonlyLabel = computed(() => (appOffline.value ? '服务器恢复后可�
 /** 降级时单聊对方连不连得上。 */
 const directPeer = computed(() => (directOn.value && conv.value?.type === 'direct' ? (userReachable(peerId.value) ? '局域网直连 · 对方在线' : '局域网直连 · 对方不在线，上线后自动送达') : ''))
 
+/** 应用通知会话（AI 对话除外）。 */
+const isApp = computed(() => conv.value?.type === 'app' && (conv.value.peer_app_id === undefined || conv.value.peer_app_id !== aiAppId.value))
+
 const subtitle = computed(() => {
   const c = conv.value
   if (!c) return ''
@@ -250,7 +254,7 @@ const subtitle = computed(() => {
     case 'self':
       return '在本机和手机之间传文件'
     default:
-      return c.peer_app_id !== undefined && c.peer_app_id === aiAppId.value ? 'AI 助手' : '应用通知'
+      return isApp.value ? appInfo(c.peer_app_id)?.desc || '应用通知' : 'AI 助手'
   }
 })
 
@@ -286,17 +290,18 @@ watch(
 )
 
 /** 右侧栏：传输列表展开时盖过群信息栏。 */
-const aside = computed<'transfers' | 'direct' | 'info' | undefined>(() => {
+const aside = computed<'transfers' | 'direct' | 'info' | 'app' | undefined>(() => {
   if (transferPanelOpen.value) return 'transfers'
   if (!showInfo.value) return undefined
   // 降级时和补传时，所有会话都显示“直连状态”（浏览器端不能直连，没有）
   if (desktop && (serverDown.value || resyncing.value)) return 'direct'
-  return caps.value?.isGroup ? 'info' : undefined
+  return caps.value?.isGroup ? 'info' : isApp.value ? 'app' : undefined
 })
-const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : '群信息'))
+const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : isApp.value ? '应用信息' : '群信息'))
+const infoOpen = computed(() => aside.value !== undefined && aside.value !== 'transfers')
 
 function toggleInfo(): void {
-  if (aside.value === 'info' || aside.value === 'direct') {
+  if (infoOpen.value) {
     showInfo.value = false
   } else {
     showInfo.value = true
@@ -608,6 +613,10 @@ function openTransferConv(id: number): void {
         <div class="tt">
           <h2>
             {{ conversationTitle(conv) }}
+            <span
+              v-if="isApp"
+              class="tg"
+            >应用</span>
             <ImIcon
               v-if="conv.muted"
               name="mute"
@@ -660,7 +669,7 @@ function openTransferConv(id: number): void {
             总结未读
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup || isApp"
             type="button"
             class="ib"
             aria-label="搜索聊天记录"
@@ -673,12 +682,12 @@ function openTransferConv(id: number): void {
             />
           </button>
           <button
-            v-if="caps?.isGroup || infoName === '直连状态'"
+            v-if="caps?.isGroup || isApp || infoName === '直连状态'"
             type="button"
             class="ib"
-            :aria-label="`${aside === 'info' || aside === 'direct' ? '收起' : '展开'}${infoName}`"
-            :title="`${aside === 'info' || aside === 'direct' ? '收起' : '展开'}${infoName}`"
-            :aria-pressed="aside === 'info' || aside === 'direct'"
+            :aria-label="`${infoOpen ? '收起' : '展开'}${infoName}`"
+            :title="`${infoOpen ? '收起' : '展开'}${infoName}`"
+            :aria-pressed="infoOpen"
             @click="toggleInfo"
           >
             <ImIcon
@@ -904,6 +913,16 @@ function openTransferConv(id: number): void {
       v-else-if="aside === 'direct'"
       :inert="settingsOpen"
       @close="showInfo = false"
+    />
+    <AppInfoPanel
+      v-else-if="aside === 'app'"
+      :inert="settingsOpen"
+      :name="conversationTitle(conv)"
+      :icon="appSender('app', conv.peer_app_id).icon"
+      :app="appInfo(conv.peer_app_id)"
+      :muted="!!conv.muted"
+      @close="showInfo = false"
+      @update:muted="setMuted(convId, $event)"
     />
     <GroupInfoPanel
       v-else-if="aside === 'info' && caps"
