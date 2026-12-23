@@ -139,6 +139,69 @@ func (q *Queries) DeleteVisibilityRule(ctx context.Context, id int64) error {
 	return err
 }
 
+const getImport = `-- name: GetImport :one
+SELECT id, file_name, file_size, status, dept_rows, new_depts, user_rows, ok_rows, error_rows, confirm_rows, issues,
+       CAST(COALESCE(result, 'null') AS JSON) AS result, passwords IS NOT NULL AS has_passwords, passwords_expire_at, error, created_at, expires_at
+FROM user_imports
+WHERE id = ?
+`
+
+type GetImportRow struct {
+	ID                int64
+	FileName          string
+	FileSize          int64
+	Status            string
+	DeptRows          int32
+	NewDepts          int32
+	UserRows          int32
+	OkRows            int32
+	ErrorRows         int32
+	ConfirmRows       int32
+	Issues            json.RawMessage
+	Result            json.RawMessage
+	HasPasswords      bool
+	PasswordsExpireAt sql.NullTime
+	Error             string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+}
+
+func (q *Queries) GetImport(ctx context.Context, id int64) (GetImportRow, error) {
+	row := q.db.QueryRowContext(ctx, getImport, id)
+	var i GetImportRow
+	err := row.Scan(
+		&i.ID,
+		&i.FileName,
+		&i.FileSize,
+		&i.Status,
+		&i.DeptRows,
+		&i.NewDepts,
+		&i.UserRows,
+		&i.OkRows,
+		&i.ErrorRows,
+		&i.ConfirmRows,
+		&i.Issues,
+		&i.Result,
+		&i.HasPasswords,
+		&i.PasswordsExpireAt,
+		&i.Error,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const getImportData = `-- name: GetImportData :one
+SELECT data FROM user_imports WHERE id = ?
+`
+
+func (q *Queries) GetImportData(ctx context.Context, id int64) (json.RawMessage, error) {
+	row := q.db.QueryRowContext(ctx, getImportData, id)
+	var data json.RawMessage
+	err := row.Scan(&data)
+	return data, err
+}
+
 const insertAdminUser = `-- name: InsertAdminUser :execlastid
 INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
                    must_change_password, org_seq, created_at, updated_at)
@@ -210,6 +273,49 @@ func (q *Queries) InsertDepartment(ctx context.Context, arg InsertDepartmentPara
 		arg.OrgSeq,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+const insertImport = `-- name: InsertImport :execlastid
+INSERT INTO user_imports (file_name, file_size, status, dept_rows, new_depts, user_rows, ok_rows, error_rows, confirm_rows, data, issues, created_by, created_at, expires_at)
+VALUES (?, ?, 'checked', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertImportParams struct {
+	FileName    string
+	FileSize    int64
+	DeptRows    int32
+	NewDepts    int32
+	UserRows    int32
+	OkRows      int32
+	ErrorRows   int32
+	ConfirmRows int32
+	Data        json.RawMessage
+	Issues      json.RawMessage
+	CreatedBy   int64
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+}
+
+func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertImport,
+		arg.FileName,
+		arg.FileSize,
+		arg.DeptRows,
+		arg.NewDepts,
+		arg.UserRows,
+		arg.OkRows,
+		arg.ErrorRows,
+		arg.ConfirmRows,
+		arg.Data,
+		arg.Issues,
+		arg.CreatedBy,
+		arg.CreatedAt,
+		arg.ExpiresAt,
 	)
 	if err != nil {
 		return 0, err

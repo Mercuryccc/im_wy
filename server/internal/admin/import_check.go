@@ -268,20 +268,20 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 		}
 		no := strings.ToLower(u.no)
 		switch {
-		case no == "":
+		case fields["employee_no"] != "": // 格式不对的不再查重复
 		case fileNo[no]:
 			add("工号", protocol.AdminIssueError, protocol.AdminIssueDuplicateInFile, "工号 "+u.no+" 在文件里重复")
 		case noMsg[no] != "":
 			add("工号", protocol.AdminIssueError, protocol.AdminIssueEmployeeNoExists, noMsg[no])
 		}
 		switch {
-		case u.email == "":
+		case u.email == "", fields["email"] != "":
 		case fileEmail[u.email]:
 			add("邮箱", protocol.AdminIssueError, protocol.AdminIssueDuplicateInFile, "邮箱 "+u.email+" 在文件里重复")
 		case emails[u.email]:
 			add("邮箱", protocol.AdminIssueError, protocol.AdminIssueEmailExists, "邮箱 "+u.email+" 已有人使用")
 		}
-		if u.phone != "" && phones[u.phone] {
+		if fields["phone"] == "" && phones[u.phone] {
 			add("手机号", protocol.AdminIssueConfirm, protocol.AdminIssuePhoneExists, "手机号 "+u.phone+" 与已有人员或文件里的其他行相同")
 		}
 		fileNo[no], fileEmail[u.email], phones[u.phone] = true, true, true
