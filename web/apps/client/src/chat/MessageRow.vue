@@ -47,7 +47,8 @@ const emit = defineEmits<{
   store: [vm: MessageVM]
   /** 点了正文里的网址：本服务器的文件库地址在应用内打开。 */
   openLink: [e: MouseEvent, href: string]
-  /** 由后续交付项接入的功能（转发、多选）。 */
+  forward: [vm: MessageVM]
+  /** 由后续交付项接入的功能（多选）。 */
   pending: [label: string]
   openImage: [vm: MessageVM]
   /** 点开聊天记录。 */
@@ -334,9 +335,10 @@ async function copy(): Promise<void> {
               />引用回复
             </button>
             <button
+              v-if="vm.forward !== 'none'"
               type="button"
               role="menuitem"
-              @click="menuOpen = false; emit('pending', '转发')"
+              @click="menuOpen = false; emit('forward', vm)"
             >
               <ImIcon
                 name="forward"
@@ -510,9 +512,10 @@ async function copy(): Promise<void> {
                 />引用回复
               </button>
               <button
+                v-if="vm.forward !== 'none'"
                 type="button"
                 role="menuitem"
-                @click="menuOpen = false; emit('pending', '转发')"
+                @click="menuOpen = false; emit('forward', vm)"
               >
                 <ImIcon
                   name="forward"

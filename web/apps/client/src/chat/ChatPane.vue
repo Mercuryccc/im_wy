@@ -83,6 +83,7 @@ import {
   wasInstant,
 } from '../im/transfers'
 import Composer from './Composer.vue'
+import ForwardDialog from './ForwardDialog.vue'
 import { isDesktop } from '../desktop/bridge'
 import { startCapture } from '../desktop/capture'
 import { useDesktopDrop } from '../desktop/drop'
@@ -465,6 +466,18 @@ function openRecord(vm: MessageVM): void {
   if (msg && vm.record) record.value = { title: vm.record.title, content: msg.content }
 }
 
+// ---- 转发 ----
+
+const forwarding = shallowRef<{ msgIds: string[]; mode: 'each' | 'merged'; title: string; brief: string }>()
+
+/** 转发一条：应用、机器人发的只能包成聊天记录，注明来源。 */
+function forwardOne(vm: MessageVM): void {
+  if (vm.forward === 'none') return
+  const merged = vm.forward === 'merged'
+  const brief = `${vm.senderName}：${vm.text}`
+  forwarding.value = { msgIds: [vm.key], mode: merged ? 'merged' : 'each', title: '转发', brief: merged ? `${brief}（以聊天记录的形式转发）` : brief }
+}
+
 /** 正在选存到文件库哪里的文件。 */
 const saving = shallowRef<MessageFile>()
 
@@ -473,6 +486,7 @@ watch(convId, () => {
   saving.value = undefined
   viewer.value = null
   record.value = undefined
+  forwarding.value = undefined
   dragging.value = false
   dragDepth = 0
 })
@@ -645,6 +659,7 @@ function openTransferConv(id: number): void {
               @pending="pending"
               @open-image="openImage"
               @open-record="openRecord"
+              @forward="forwardOne"
               @download="onDownload"
               @reveal="onReveal"
               @pause-upload="pauseUpload"
@@ -806,6 +821,13 @@ function openTransferConv(id: number): void {
       :file="saving"
       :conv="conv"
       @close="saving = undefined"
+    />
+
+    <ForwardDialog
+      v-if="forwarding"
+      :conv-id="convId"
+      v-bind="forwarding"
+      @close="forwarding = undefined"
     />
 
     <RecordDialog
