@@ -71,6 +71,25 @@ describe('恢复后的补传', () => {
     expect(await chen.texts(GROUP)).toEqual(['我先走了'])
   })
 
+  it('恢复时补拉到更早的消息：会话的最后一条不退回去', async () => {
+    const { wang, zhang, chen } = await office()
+    wang.down()
+    zhang.down()
+    await chen.sync.sendMessage(GROUP, 'text', text('先发的'))
+    await run(1_000)
+    await wang.sync.sendMessage(GROUP, 'text', text('后发的'))
+    await run(300)
+    const last: unknown[] = []
+    wang.sync.onConversations(async () => {
+      last.push(((await wang.sync.getConversation(GROUP))?.last_msg as { content: unknown }).content)
+    })
+    wang.back()
+    await run(2_000)
+    expect(await wang.texts(GROUP)).toEqual(['先发的', '后发的'])
+    expect(last.length).toBeGreaterThan(0)
+    for (const content of last) expect(content).toEqual(text('后发的'))
+  })
+
   it('补传中又断开：进度作废，下次上线接着传，不重复', async () => {
     const { server, all, wang } = await office()
     for (const t of all) t.link.up = false

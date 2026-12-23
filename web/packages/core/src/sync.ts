@@ -557,9 +557,10 @@ export class SyncEngine {
       const conv = await this.store.getConversation(msg.conv_id)
       if (conv) {
         const update: ConversationPatch = { id: msg.conv_id, max_seq: Math.max(conv.max_seq, msg.seq) }
-        // 补拉到的旧消息不盖掉更新的；补传的降级消息序号大、时间早，按时间比
+        // 补拉到的旧消息不盖掉更新的；补传的降级消息序号大、时间早，本机没补传的直连消息没有序号，这两种按时间比
         const last = lastMessageOf(conv)
-        const older = msg.origin === 'p2p' && last && last.id !== msg.id && compareMessageOrder(last, msg) > 0
+        const byTime = msg.origin === 'p2p' || (conv.last_msg as StoredMessage | undefined)?.p2p?.state === 'pending'
+        const older = byTime && last && last.id !== msg.id && compareMessageOrder(last, msg) > 0
         if ((msg.seq >= conv.max_seq && !older) || last?.id === msg.id) update.last_msg = msg
         const mine = msg.sender_kind === 'user' && msg.sender_id === this.myId
         const isSystem = msg.sender_kind === 'system'
