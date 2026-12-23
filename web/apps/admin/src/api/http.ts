@@ -5,11 +5,16 @@ import { expectFile, type FileResult } from './fetch'
 
 export const rest = adminClient.rest
 
-/** 发请求并把响应存成文件；失败抛 ApiError。 */
-export async function download(method: 'GET' | 'POST', path: string, body?: unknown): Promise<string> {
+/** 发请求取一个文件，先不存；失败抛 ApiError。 */
+export async function fetchFile(method: 'GET' | 'POST', path: string, body?: unknown): Promise<FileResult> {
   let file: FileResult | undefined
   await rest.request(method, path, { body, signal: expectFile((f) => (file = f)) })
   if (!file) throw new ApiError(0, 'internal', '没有收到文件，请重试')
+  return file
+}
+
+/** 让浏览器把文件存下来，返回文件名。用户取消、浏览器拦截时页面不会知道，只给一次的文件要留着能再存。 */
+export function saveFile(file: FileResult): string {
   const url = URL.createObjectURL(file.blob)
   const link = document.createElement('a')
   link.href = url
@@ -19,6 +24,9 @@ export async function download(method: 'GET' | 'POST', path: string, body?: unkn
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
   return file.name
 }
+
+/** 发请求并把响应存成文件；失败抛 ApiError。 */
+export const download = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<string> => saveFile(await fetchFile(method, path, body))
 
 /** 上传一个文件（multipart，字段名 file）：连接层只认 Blob 请求体，这里自己拼好分段。 */
 export function upload<T>(path: string, file: File): Promise<T> {
