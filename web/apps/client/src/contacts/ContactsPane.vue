@@ -502,6 +502,7 @@ const orgMissing = orgFailed
 .tlb {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .tlb :deep(.seg .num) {
@@ -728,5 +729,12 @@ const orgMissing = orgFailed
 .pfn > :first-child {
   flex: none;
   margin-top: 2px;
+}
+@media (max-width: 1100px) {
+  .tlb :deep(.seg) {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
 }
 </style>

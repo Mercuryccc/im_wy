@@ -10,6 +10,7 @@
 //! tray（托盘常驻和托盘菜单）、popup（托盘菜单、右下角提醒的小窗口）、notify（右下角提醒、任务栏闪烁和
 //! 未读角标）、autostart（开机自启）是「托盘常驻、通知与开机自启」的正式实现。
 //! p2p（局域网直连：证书、双向 TLS、广播、收发消息和文件）是「直连插件、降级状态机与恢复合并」的正式实现。
+//! fit（主窗口的大小跟着屏幕和系统缩放走）是「桌面端适配与兼容性」的正式实现。
 //! external（用系统默认浏览器打开网址）是「工作台 · 工作台页」的正式实现。
 
 pub mod autostart;
@@ -17,6 +18,7 @@ pub mod capture;
 pub mod download;
 pub mod external;
 pub mod files;
+pub mod fit;
 pub mod hotkey;
 pub mod journal;
 pub mod localdb;
