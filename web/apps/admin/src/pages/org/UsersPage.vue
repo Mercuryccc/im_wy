@@ -1,0 +1,96 @@
+<script setup lang="ts">
+/**
+ * 人员与部门（原型 AdminUsers；接口 docs/api/http/admin.md「人员」「部门」）。
+ * 系统管理员看全部；部门管理员只看到管理范围（所管部门及下级部门），由服务端按角色过滤。
+ */
+import type { AdminUserCreateResponse } from '@im/protocol'
+import { onMounted, ref, watch } from 'vue'
+import { useAuthStore } from '../../auth'
+import MenuIcon from '../../components/MenuIcon.vue'
+import { AdminPage, NoteBar, failResult } from '../../components/common'
+import DeptTree from './DeptTree.vue'
+import PasswordDialog from './PasswordDialog.vue'
+import UserDrawer from './UserDrawer.vue'
+import UserList from './UserList.vue'
+import { useDepts } from './useDepts'
+
+const auth = useAuthStore()
+const depts = useDepts()
+/** 选中的部门；0 表示部门树还没取到。 */
+const deptId = ref(0)
+const list = ref<InstanceType<typeof UserList>>()
+const drawer = ref<InstanceType<typeof UserDrawer>>()
+const passwords = ref<InstanceType<typeof PasswordDialog>>()
+
+/** 第一次取到部门树、或选中的部门没有了：选管理范围最上面的部门。 */
+watch(depts.tops, (tops) => {
+  if (!depts.byId.value.get(deptId.value)?.managed) deptId.value = tops[0]?.id ?? 0
+})
+
+async function loadDepts(): Promise<void> {
+  await depts.load()
+  if (depts.error.value) failResult(depts.error.value)
+}
+onMounted(loadDepts)
+
+/** 人员变了：列表和部门人数都重新取。 */
+async function reload(): Promise<void> {
+  await Promise.all([list.value?.load(), loadDepts()])
+}
+
+function onCreated(res: AdminUserCreateResponse): void {
+  const { id, display_name: name, username } = res.user
+  passwords.value?.show(`已新建人员${name}`, [{ id, name, username, password: res.initial_password }])
+  void reload()
+}
+</script>
+
+<template>
+  <AdminPage
+    title="人员与部门"
+    :desc="auth.isSysadmin ? '维护部门树和账号，审核自助注册申请。一人可属于多个部门。' : '维护所管部门及其下级部门的人员，审核这些部门的注册申请。'"
+  >
+    <template #actions>
+      <el-button
+        type="primary"
+        :disabled="!deptId"
+        @click="drawer?.show(undefined, deptId)"
+      >
+        <MenuIcon
+          name="plus"
+          :size="16"
+        />新建人员
+      </el-button>
+    </template>
+    <NoteBar>
+      组织由本系统维护：人员和部门在这里新建和编辑{{ auth.isSysadmin ? '，也可以用 Excel 模板批量导入' : '' }}；自助注册的账号审核通过后加入。
+    </NoteBar>
+    <div class="cols">
+      <DeptTree
+        v-model="deptId"
+        :store="depts"
+        :editable="auth.isSysadmin"
+      />
+      <UserList
+        v-if="deptId"
+        ref="list"
+        class="list"
+        :store="depts"
+        :dept-id="deptId"
+        @edit="(u) => drawer?.show(u)"
+      />
+    </div>
+    <UserDrawer
+      ref="drawer"
+      :store="depts"
+      @saved="reload"
+      @created="onCreated"
+    />
+    <PasswordDialog ref="passwords" />
+  </AdminPage>
+</template>
+
+<style scoped>
+.cols { display: flex; gap: 24px; align-items: stretch; }
+.list { flex: 1; }
+</style>
