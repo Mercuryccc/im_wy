@@ -35,6 +35,7 @@ import {
 } from '@im/core'
 import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
+import { appSender, clearApps, keepApps, refreshApps } from './apps'
 import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
@@ -189,13 +190,14 @@ export const meProfile = computed(() => {
 })
 
 /** 一行会话的展示数据。 */
-export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean } {
+export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean; icon?: string } {
   const conv = entry.conv
   return {
     title: entry.kind === 'ai' ? 'AI 助手' : conversationTitle(conv),
     preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : '',
     time: lastTime(conv),
     mention: entry.kind === 'conv' && (!!conv.mention_local || (conv.mention_seq ?? 0) > (conv.read_seq ?? 0)),
+    icon: conv.type === 'app' && entry.kind === 'conv' ? appSender('app', conv.peer_app_id).icon : undefined,
   }
 }
 
@@ -243,7 +245,10 @@ export function start(): void {
   extraNames.clear()
   seenSystemSeq.clear()
 
-  if (desktopStore) void restoreCached()
+  if (desktopStore) {
+    void restoreCached()
+    void keepApps(() => engine.store.getMeta(APPS_KEY), (data) => void engine.store.putMeta(APPS_KEY, data))
+  }
 
   offs.push(
     im.onStateChange(onClientState),
@@ -285,6 +290,7 @@ function hasAdminRole(roles: ReadonlyArray<{ role: string }>): boolean {
 }
 
 const ORG_BOOK_KEY = 'org.book'
+const APPS_KEY = 'apps'
 
 /** 桌面端：先显示本机缓存的会话和通讯录，不等服务器。 */
 async function restoreCached(): Promise<void> {
@@ -308,6 +314,7 @@ export function stop(): void {
   desktopHooks.loggedOut?.()
   resetStickers()
   clearImages()
+  clearApps()
   if (idleChecker) clearInterval(idleChecker)
   if (orgTimer) clearTimeout(orgTimer)
   idleChecker = undefined
@@ -355,6 +362,7 @@ function onOnline(): void {
   networkRestored()
   // 断线期间可能错过了 stickers_changed：下次打开表情面板时重新取
   markStickersStale()
+  refreshApps()
   // 断线期间 conv.watch 失效：只在消息页才重新声明，不把正在看通讯录或设置的人带回来
   if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
   if (!adminLoaded) loadAdmin()
