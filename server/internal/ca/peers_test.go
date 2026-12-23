@@ -54,6 +54,8 @@ func (e *env) round() []string {
 		switch d := p.d.(type) {
 		case protocol.CACRLEvent:
 			continue
+		case protocol.CARenewEvent:
+			s = " " + d.Reason
 		case protocol.P2PPeersPush:
 			mark := " +"
 			if d.Full {
@@ -148,7 +150,91 @@ func TestPeers(t *testing.T) {
 	e.gw.setOnline(d1, d2)
 	e.want("被下线", "d1: -d1b", "d2: -d1b")
 
-	// 证书过期后从地址表里去掉。
+	// 证书 24 小时内到期时提醒在线的，每小时一次；过期后从地址表里去掉。
+	e.now = t0.Add(deviceTTL - time.Hour)
+	e.want("快到期", "d1: expiring", "d2: expiring")
+	e.now = e.now.Add(30 * time.Minute)
+	e.want("一小时内不重复")
 	e.now = t0.Add(deviceTTL)
-	e.want("到期", "d2: -d1")
+	e.want("到期", "d1: expiring", "d2: -d1", "d2: expiring")
+
+	e.svc.issuer = make([]byte, 32)
+	e.now = e.now.Add(time.Hour)
+	e.want("设备 CA 换了", "d1: ca_rotated", "d2: ca_rotated")
+}
+
+func TestPeersFields(t *testing.T) {
+	e, _ := newPeersEnv(t)
+	d1, d2 := e.login(1, "d1", protocol.PlatformWindows), e.login(2, "d2", protocol.PlatformWindows)
+	cert := e.issue(d2)
+	e.gw.setOnline(d1, d2)
+	e.svc.Connected(context.Background(), gateway.Identity{UserID: 2, DeviceID: "d2", Platform: protocol.PlatformWindows}, protocol.WSAuthRequest{
+		LanAddrs: []string{"127.0.0.1", "169.254.1.1", "fe80::1", "192.0.2.2", "x", "192.0.2.2", "0.0.0.0", "224.0.0.1", "198.51.100.2"}, P2PPort: 70000})
+	e.connect(d1)
+	for len(e.gw.pushed) > 0 { // 吊销列表
+		<-e.gw.pushed
+	}
+	if err := e.svc.peers.round(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for len(e.gw.pushed) > 0 {
+		p := <-e.gw.pushed
+		if d := p.d.(protocol.P2PPeersPush); p.to[0] == "d1" {
+			x := d.Peers[0]
+			if !slices.Equal(x.LANAddrs, []string{"192.0.2.2", "198.51.100.2"}) || x.P2PPort != 47100 || x.CertSerial != cert.Serial ||
+				!x.CertNotAfter.Equal(cert.NotAfter) || !x.LastSeenAt.Equal(e.now) || x.Platform != protocol.PlatformWindows || d.Part != 1 || d.Parts != 1 {
+				t.Errorf("地址表 = %+v", d)
+			}
+		}
+	}
+}
+
+// 全量每帧最多 500 个；大单位里算一轮的时间记在日志里。
+func TestPeersManyDevices(t *testing.T) {
+	const users = 3000
+	m := &memOrg{}
+	for i := int64(1); i <= users; i++ {
+		m.d.Users = append(m.d.Users, org.User{ID: i, DisplayName: "x"})
+	}
+	m.d.Rules = []org.Rule{{ID: 1, Kind: org.RuleUserHidden, Enabled: true, HiddenUserIDs: []int64{5}}}
+	gw := &fakeGateway{pushed: make(chan push, 10)}
+	at := t0
+	a, _ := newAuthority(t, &at)
+	s := New(Config{Authority: a, Platforms: []string{protocol.PlatformWindows}, Gateway: gw,
+		Org: org.NewCache(m).Snapshot})
+	p := s.peers
+	snap, err := p.org(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.snap = snap
+	var changed []int
+	for i := range users {
+		id := fmt.Sprintf("d%d", i+1)
+		p.refs = append(p.refs, ref{int64(i + 1), id})
+		p.rows = append(p.rows, &protocol.P2PPeer{UserID: int64(i + 1), DeviceID: id, LANAddrs: []string{"192.0.2.2"}})
+		changed = append(changed, i)
+	}
+	start := time.Now()
+	for i := range users {
+		v := &viewer{ref: p.refs[i]}
+		if add, _ := p.diff(v, nil, changed); len(add) != users-2 && i != 4 {
+			t.Fatalf("第 %d 个看得到 %d 个", i, len(add))
+		}
+	}
+	t.Logf("%d 个终端互相全部重算一次：%v", users, time.Since(start))
+	now := time.Now()
+	add, _ := p.diff(&viewer{ref: ref{5, "d5"}}, nil, nil)
+	p.pushFull("d5", p.list(add, nil, now), now)
+	total := 0
+	for i := range 6 {
+		d := (<-gw.pushed).d.(protocol.P2PPeersPush)
+		if !d.Full || d.Part != i+1 || d.Parts != 6 || len(d.Peers) > peersPerFrame {
+			t.Errorf("第 %d 帧 = %d/%d，%d 个", i+1, d.Part, d.Parts, len(d.Peers))
+		}
+		total += len(d.Peers)
+	}
+	if total != users-1 {
+		t.Errorf("一共 %d 个", total)
+	}
 }

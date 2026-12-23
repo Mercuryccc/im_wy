@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,11 +17,14 @@ import (
 )
 
 const (
-	peersPerFrame = 500
-	peersInterval = 2 * time.Second     // 两轮之间的最小间隔，间隔内的变化合在一帧
-	peersCheck    = time.Minute         // 没有通知也算一轮：证书到期、漏掉的通知
-	groupsReload  = 5 * time.Minute     // 多久重新读一次全部群成员，补上漏掉的通知
-	forgetCert    = 30 * 24 * time.Hour // 证书过期这么久的终端不再读出来
+	peersPerFrame  = 500
+	peersInterval  = 2 * time.Second     // 两轮之间的最小间隔，间隔内的变化合在一帧
+	peersCheck     = time.Minute         // 没有通知也算一轮：证书到期、续期提醒、漏掉的通知
+	groupsReload   = 5 * time.Minute     // 多久重新读一次全部群成员，补上漏掉的通知
+	renewBefore    = 24 * time.Hour      // 证书多久内到期时提醒续期
+	renewInterval  = time.Hour           // 同一终端两次提醒的最小间隔
+	forgetCert     = 30 * 24 * time.Hour // 证书过期这么久的终端不再读出来
+	defaultP2PPort = 47100
 )
 
 // ref 标识地址表里的一个终端。
@@ -50,6 +54,7 @@ type peers struct {
 	groups   map[int64][]int64 // 群 → 在会话中的成员
 	convsOf  map[int64][]int64 // 用户 → 所在的群，按 ID
 	loadedAt time.Time         // 最近一次读全部群成员的时间
+	reminded map[string]time.Time
 }
 
 type viewer struct {
@@ -72,7 +77,7 @@ func (v *viewer) set(i int, on bool) {
 
 func newPeers(s *Service, snapshot func(context.Context) (*org.Snapshot, error)) *peers {
 	return &peers{s: s, org: snapshot, wake: make(chan struct{}, 1), joined: map[string]gateway.Identity{}, convs: map[int64]bool{},
-		slots: map[ref]int{}, viewers: map[string]*viewer{}, groups: map[int64][]int64{}}
+		slots: map[ref]int{}, viewers: map[string]*viewer{}, groups: map[int64][]int64{}, reminded: map[string]time.Time{}}
 }
 
 // changed 让 run 尽快重算一轮。
@@ -157,6 +162,7 @@ func (p *peers) round(ctx context.Context) (err error) {
 	changed := p.applyRows(rows, now)
 	all := snap != p.snap
 	p.snap = snap
+	p.remind(rows, joined, online, now)
 
 	maps.DeleteFunc(p.viewers, func(id string, _ *viewer) bool { return !online[id] })
 	batches := map[string]*batch{}
@@ -367,4 +373,22 @@ func (p *peers) applyGroups(groups map[int64][]int64) map[int64]bool {
 		}
 	}
 	return users
+}
+
+// remind 给证书快到期或设备 CA 已更换的在线终端推 ca_renew，同一终端每小时最多一次，重新连接后再提醒。
+func (p *peers) remind(rows []db.ListP2PDevicesRow, joined map[string]gateway.Identity, online map[string]bool, now time.Time) {
+	maps.DeleteFunc(p.reminded, func(id string, _ time.Time) bool { _, again := joined[id]; return again || !online[id] })
+	for _, r := range rows {
+		reason := ""
+		if !bytes.Equal(r.Issuer, p.s.issuer) {
+			reason = protocol.CARenewCARotated
+		} else if r.NotAfter.Sub(now) < renewBefore {
+			reason = protocol.CARenewExpiring
+		}
+		if at, ok := p.reminded[r.ID]; reason == "" || !online[r.ID] || ok && now.Sub(at) < renewInterval {
+			continue
+		}
+		p.reminded[r.ID] = now
+		p.s.gw.PushDevices([]string{r.ID}, protocol.FrameEventPush, protocol.CARenewEvent{Kind: protocol.EventCARenew, Reason: reason})
+	}
 }
