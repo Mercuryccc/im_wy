@@ -195,7 +195,7 @@ func (c *Client) Bulk(ctx context.Context, ops []Op) ([]error, error) {
 		for _, r := range item { // 只有一个键：index 或 delete
 			switch {
 			case r.Status < 300, r.Status == http.StatusConflict:
-			case r.Status == http.StatusNotFound && ops[i].Doc == nil && len(r.Error) == 0:
+			case r.Status == http.StatusNotFound && ops[i].Doc == nil && len(r.Error) == 0: //nolint:gosec // 上面已核对过两边一样长
 			default:
 				errs[i] = &StatusError{Status: r.Status, Type: errorType(r.Error)}
 			}
