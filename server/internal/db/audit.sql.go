@@ -10,6 +10,53 @@ import (
 	"time"
 )
 
+const auditLogBatch = `-- name: AuditLogBatch :many
+SELECT id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip, prev_hash, hash FROM audit_log WHERE id > ? AND id <= ? ORDER BY id LIMIT ?
+`
+
+type AuditLogBatchParams struct {
+	AfterID int64
+	ToID    int64
+	Limit   int32
+}
+
+// 校验哈希链时按 id 顺序分批读。
+func (q *Queries) AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error) {
+	rows, err := q.db.QueryContext(ctx, auditLogBatch, arg.AfterID, arg.ToID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditLog
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorRole,
+			&i.ActorID,
+			&i.Action,
+			&i.Target,
+			&i.TargetLabel,
+			&i.Summary,
+			&i.Detail,
+			&i.Ip,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertAuditLog = `-- name: InsertAuditLog :exec
 INSERT INTO audit_log (id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip, prev_hash, hash)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

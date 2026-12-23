@@ -301,3 +301,4 @@
 | 管理后台与审计 · 管理后台接口（越权和读消息的验收测试，状态收尾） | http/admin.md、http/auth.md、http/org.md、http/client.md | 管理后台接口全部有了真实实现，状态改为“已实现”，列出还要等其他交付项的部分；其他文档去掉“写入的接口还没有”。字段和协议结构没有改 |
 | 管理后台与审计 · 操作日志（动作登记表和 audit_log 表） | http/audit.md | 动作名和中文名的登记表移到 `audit` 包，接口桩和真实实现用同一份。字段和协议结构没有改 |
 | 管理后台与审计 · 操作日志（写入和哈希链） | http/audit.md | `audit` 包的写入函数和 `audit_log` 表有了实现（各模块还没接上）。哈希的“本条内容”加上 `target_label` 和 `summary`，改这两列也能查出来；补写批量写入和写不进去时的处理。字段和协议结构没有改 |
+| 管理后台与审计 · 操作日志（哈希链校验和每日锚定） | http/audit.md、http/monitor.md | 每日任务 `audit_verify` 有了实现；写明 `anchors.log` 的格式、断裂时照写锚点、链尾被截掉算 `anchor_mismatch`；`audit_verify` 的运行记录断裂时仍是 `succeeded`。接口桩的哈希也按新的“本条内容”算。字段和协议结构没有改 |

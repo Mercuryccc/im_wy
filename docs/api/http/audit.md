@@ -135,7 +135,9 @@
   - 内容与 `hash` 相符，否则 `hash_mismatch`（内容被改）；
   - `prev_hash` 等于上一条的 `hash`，否则 `prev_mismatch`（中间被删或被插入）；
   - `id` 连续，否则 `id_gap`；
-  - 与 `anchors.log` 里每个锚点的 `id`、`hash` 一致，否则 `anchor_mismatch`（整段被重算、重写）。
+  - 与 `anchors.log` 里每个锚点的 `id`、`hash` 一致，否则 `anchor_mismatch`（整段被重算、重写；锚定过的日志已不存在时也算，说明链尾被截掉）。
+- `anchors.log` 每行一个 JSON 对象 `{at, log_id, hash}`，只在末尾加行；清理记录另带 `pruned: true`，表示 ID 不大于 `log_id` 的日志已按保留期删除，校验从下一条接上。有一行读不懂时校验失败，不当成没有锚点。
+- 每日任务的顺序是：校验、锚定开始校验时的最新一条、写一条 `audit.chain.verify`；发现断裂时锚点照写。
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，结果也记一条（`trigger` 为 `imctl`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。

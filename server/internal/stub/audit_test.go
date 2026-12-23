@@ -144,7 +144,7 @@ func TestAuditHashChain(t *testing.T) {
 	adminLocked(s, func() {
 		rec := s.auditDB().logs[0]
 		content := `[1,"` + rec.entry.At.UTC().Format("2006-01-02T15:04:05") + `.000000Z","dept_admin",21,"admin.registration.approve",` +
-			`"registration:7000",{"dept_id":33,"name":"吴昊","user_id":19,"username":"IT0019"},"10.10.20.22"]`
+			`"registration:7000","吴昊（IT0019）","通过 吴昊（IT0019） 的注册申请",{"dept_id":33,"name":"吴昊","user_id":19,"username":"IT0019"},"10.10.20.22"]`
 		sum := sha256.Sum256([]byte(auditZeroHash + "\n" + content))
 		if rec.prevHash != auditZeroHash || rec.hash != hex.EncodeToString(sum[:]) {
 			t.Errorf("hash of #1: got %s, content %s", rec.hash, auditContent(rec.entry))

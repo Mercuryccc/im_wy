@@ -1,0 +1,185 @@
+package audit
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"im/server/internal/auth"
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+const verifyBatch = 2000 // 校验时每批读多少条
+
+// Chain 校验操作日志的哈希链，每天把最新一条锚定到服务日志和 anchors.log。
+type Chain struct {
+	db      *sql.DB
+	q       *db.Queries
+	audit   auth.Auditor
+	anchors anchorFile
+	log     *slog.Logger
+	clock   func() time.Time
+}
+
+// NewChain 返回 Chain；dataDir 是数据目录，锚点文件在它的 audit/ 下，im-server、im-worker 和 imctl 用同一个。
+func NewChain(sqlDB *sql.DB, auditor auth.Auditor, dataDir string, log *slog.Logger) *Chain {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Chain{db: sqlDB, q: db.New(sqlDB), audit: auditor, anchors: anchorsIn(dataDir), log: log, clock: time.Now}
+}
+
+// now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
+func (c *Chain) now() time.Time { return c.clock().UTC().Truncate(time.Millisecond) }
+
+// Result 是一次校验的结果。
+type Result struct {
+	FromID   int64  `json:"from_id"` // 校验的范围；一条日志都没有时为 0
+	ToID     int64  `json:"to_id"`
+	Checked  int64  `json:"checked"`                 // 已校验条数，遇到断裂就停
+	BrokenAt int64  `json:"broken_at_id,omitempty"`  // 第一处断裂的日志 ID，没有断裂为 0
+	Reason   string `json:"broken_reason,omitempty"` // 断裂原因，protocol.AuditBreak 开头的常量
+
+	latest db.LastAuditLogRow // 开始校验时的最新一条
+}
+
+// Status 是 protocol.AuditChainOK 或 AuditChainBroken。
+func (r *Result) Status() string {
+	if r.Reason != "" {
+		return protocol.AuditChainBroken
+	}
+	return protocol.AuditChainOK
+}
+
+// Msg 是结果的中文说明。
+func (r *Result) Msg() string { return BreakMsg(r.Reason, r.BrokenAt, r.Checked) }
+
+// BreakMsg 是断裂原因的中文说明；reason 为空表示完整，checked 是已校验条数。
+func BreakMsg(reason string, id, checked int64) string {
+	switch reason {
+	case protocol.AuditBreakHashMismatch:
+		return fmt.Sprintf("第 %d 条的内容与哈希不符，可能被修改", id)
+	case protocol.AuditBreakIDGap:
+		return fmt.Sprintf("第 %d 条之前的 ID 不连续，可能有记录被删除", id)
+	case protocol.AuditBreakPrevMismatch:
+		return fmt.Sprintf("第 %d 条与上一条的哈希接不上，中间可能有记录被删除或插入", id)
+	case protocol.AuditBreakAnchorMismatch:
+		return fmt.Sprintf("第 %d 条与每日锚定的哈希不符，可能整段被重写", id)
+	}
+	return fmt.Sprintf("哈希链完整，共校验 %d 条", checked)
+}
+
+// Verify 从保留期清理后的第一条校验到当前最新一条，遇到第一处断裂就停。progress 收到进度百分比，可空。
+func (c *Chain) Verify(ctx context.Context, progress func(pct int)) (*Result, error) {
+	all, err := c.anchors.load() // 先读锚点再取最新一条：锚定的日志此时一定已经在库里
+	if err != nil {
+		return nil, err
+	}
+	pruned, anchors := split(all)
+	want := map[int64]string{}
+	for _, a := range anchors {
+		want[a.LogID] = a.Hash
+	}
+	r := &Result{}
+	if r.latest, err = c.q.LastAuditLog(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	prev, prevHash := pruned.LogID, zeroHash
+	if pruned.LogID != 0 {
+		prevHash = pruned.Hash
+	}
+	if r.latest.ID > prev {
+		r.FromID, r.ToID = prev+1, r.latest.ID
+	}
+	broken := func(id int64, reason string) (*Result, error) {
+		r.BrokenAt, r.Reason = id, reason
+		return r, nil
+	}
+	for prev < r.ToID {
+		rows, err := c.q.AuditLogBatch(ctx, db.AuditLogBatchParams{AfterID: prev, ToID: r.ToID, Limit: verifyBatch})
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 { // 校验途中最新一条被删了
+			return broken(r.ToID, protocol.AuditBreakIDGap)
+		}
+		for _, row := range rows {
+			r.Checked++
+			h, err := chainHash(db.InsertAuditLogParams(row))
+			switch {
+			case err != nil || h != row.Hash: // detail 被改得不是 JSON 时算不出哈希，也是内容被改
+				return broken(row.ID, protocol.AuditBreakHashMismatch)
+			case row.ID != prev+1:
+				return broken(row.ID, protocol.AuditBreakIDGap)
+			case row.PrevHash != prevHash:
+				return broken(row.ID, protocol.AuditBreakPrevMismatch)
+			}
+			if a, ok := want[row.ID]; ok && a != row.Hash {
+				return broken(row.ID, protocol.AuditBreakAnchorMismatch)
+			}
+			prev, prevHash = row.ID, row.Hash
+		}
+		if progress != nil {
+			progress(int(r.Checked * 100 / (r.ToID - r.FromID + 1)))
+		}
+	}
+	for _, a := range anchors { // 锚定过的日志不在了：链尾被截掉
+		if a.LogID > prev {
+			return broken(a.LogID, protocol.AuditBreakAnchorMismatch)
+		}
+	}
+	return r, nil
+}
+
+// RegisterTasks 登记每天 04:30 的校验和锚定；后台手动校验也走这个任务。
+func (c *Chain) RegisterTasks(reg *task.Registry) {
+	reg.AddJob(task.Job{Kind: protocol.MonitorJobAuditVerify, Label: "操作日志哈希链校验", At: "04:30", Run: c.run})
+}
+
+func (c *Chain) run(ctx context.Context, r *task.JobRun) (task.Result, error) {
+	last := -1
+	res, err := c.Verify(ctx, func(pct int) {
+		if pct != last {
+			last = pct
+			_ = r.SetProgress(ctx, pct)
+		}
+	})
+	if err != nil {
+		return task.Result{}, err
+	}
+	c.report(ctx, res)
+	detail := details(res)
+	out := task.Result{Summary: res.Msg(), Stats: details(res)}
+	if r.Trigger == protocol.MonitorTriggerSchedule && res.latest.ID != 0 {
+		a := anchor{At: c.now(), LogID: res.latest.ID, Hash: res.latest.Hash}
+		if err := c.anchors.add(a); err != nil {
+			return out, err
+		}
+		c.log.InfoContext(ctx, "操作日志每日锚定", "event", "audit_anchor", "log_id", a.LogID, "hash", a.Hash)
+		detail["anchor"] = a
+	}
+	detail["verify_id"], detail["trigger"], detail["status"] = r.ID, r.Trigger, res.Status()
+	c.audit.Record(ctx, auth.AuditEntry{Action: "audit.chain.verify", Role: protocol.AuditActorSystem, Summary: "校验哈希链：" + res.Msg(), Detail: detail})
+	return out, nil
+}
+
+// report 把断裂写进服务日志；「保留期清理、后台任务与监控告警」据校验记录触发 audit_chain_broken 告警。
+func (c *Chain) report(ctx context.Context, r *Result) {
+	if r.Reason != "" {
+		c.log.ErrorContext(ctx, "操作日志的哈希链断裂："+r.Msg(), "event", "audit_chain_broken", "log_id", r.BrokenAt, "reason", r.Reason)
+	}
+}
+
+// details 按 JSON 的字段把 v 换成 map。
+func details(v any) map[string]any {
+	out := map[string]any{}
+	raw, _ := json.Marshal(v)
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
