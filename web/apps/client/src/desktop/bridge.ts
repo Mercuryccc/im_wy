@@ -34,6 +34,11 @@ export function isDesktop(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
+/** 安装包配置的服务器地址（desktop/src-tauri/src/plugins/server.rs 注入）；浏览器端和开发时没有。 */
+export function serverUrl(): string | undefined {
+  return isDesktop() ? (window as { __IM_SERVER__?: string }).__IM_SERVER__ : undefined
+}
+
 /** Rust 命令返回的错误是字符串；包成 Error，界面按 message 显示。 */
 export class DesktopError extends Error {}
 

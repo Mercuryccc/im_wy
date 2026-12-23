@@ -8,6 +8,7 @@
 //! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），右下角提醒、任务栏闪烁和未读角标（notify），
 //! 开机自启（autostart）。
 //! 「桌面端适配与兼容性」：窗口大小跟着屏幕和系统缩放走（fit）。
+//! 「安装包、自动更新与下载页」：连接哪台服务器（server），只运行一个程序（instance）。
 //! 「工作台 · 工作台页」：用系统默认浏览器打开接入系统（external）。
 
 pub mod plugins;
@@ -15,6 +16,22 @@ pub mod plugins;
 use tauri::{Manager, WindowEvent};
 
 pub fn run() {
+    // 已经开着时叫出那个窗口就退出；开机自启碰上已经开着的，不打扰用户
+    #[cfg(windows)]
+    let instance = match plugins::instance::claim(plugins::instance::name(), !plugins::autostart::launched_at_boot()) {
+        Ok(None) => return,
+        Ok(some) => some,
+        Err(e) => {
+            log::warn!("{e}");
+            None
+        }
+    };
+    let mut context = tauri::generate_context!();
+    // 开发时页面来自 Vite，由它代理到本机服务端
+    let server = plugins::server::configured().filter(|_| !tauri::is_dev());
+    if let Some(url) = &server {
+        plugins::server::allow(&mut context.config_mut().app.security.csp, url);
+    }
     tauri::Builder::default()
         .manage(plugins::files::HashJobs::default())
         .manage(plugins::journal::JournalLock::default())
@@ -25,7 +42,7 @@ pub fn run() {
         .manage(plugins::tray::TrayState::default())
         .manage(plugins::notify::NotifyState::default())
         .manage(plugins::fit::FitState::default())
-        .setup(|app| {
+        .setup(move |app| {
             // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
             let main = app
                 .config()
@@ -38,6 +55,7 @@ pub fn run() {
             let main = tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
                 // 先按屏幕调好大小再显示，免得闪一下
                 .visible(false)
+                .initialization_script(plugins::server::init_script(server.as_deref()))
                 .on_download(plugins::download::on_download)
                 .build()?;
             if let Err(e) = plugins::fit::apply(&main, true, false) {
@@ -55,6 +73,15 @@ pub fn run() {
                 Err(e) => log::warn!("{e}"),
             }
             plugins::tray::init(app.handle())?;
+            #[cfg(windows)]
+            if let Some(instance) = instance {
+                let app = app.handle().clone();
+                instance.listen(move || {
+                    if let Err(e) = plugins::tray::show_main_window(&app) {
+                        log::warn!("显示主窗口失败：{e}");
+                    }
+                });
+            }
             // ws.md 规定心跳间隔 25 秒；托盘隐藏时的兜底见 tray.rs
             plugins::tray::start_keepalive(app.handle(), 25);
             Ok(())
@@ -129,6 +156,6 @@ pub fn run() {
             plugins::p2p::commands::p2p_inbox_put,
             plugins::p2p::commands::p2p_inbox_prune,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("桌面端启动失败");
 }

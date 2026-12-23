@@ -11,6 +11,7 @@
 //! 未读角标）、autostart（开机自启）是「托盘常驻、通知与开机自启」的正式实现。
 //! p2p（局域网直连：证书、双向 TLS、广播、收发消息和文件）是「直连插件、降级状态机与恢复合并」的正式实现。
 //! fit（主窗口的大小跟着屏幕和系统缩放走）是「桌面端适配与兼容性」的正式实现。
+//! server（连接哪台服务器）、instance（只运行一个程序）是「安装包、自动更新与下载页」的正式实现。
 //! external（用系统默认浏览器打开网址）是「工作台 · 工作台页」的正式实现。
 
 pub mod autostart;
@@ -20,11 +21,14 @@ pub mod external;
 pub mod files;
 pub mod fit;
 pub mod hotkey;
+#[cfg(windows)]
+pub mod instance;
 pub mod journal;
 pub mod localdb;
 pub mod notify;
 pub mod p2p;
 pub mod popup;
+pub mod server;
 pub mod store;
 pub mod tray;
 pub mod updater;
