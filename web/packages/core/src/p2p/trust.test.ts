@@ -100,6 +100,16 @@ describe('吊销列表和地址表', () => {
     expect([again.isRevoked('bb'), again.isRevoked('cc')]).toEqual([true, false])
   })
 
+  it('本地数据在两帧之间才读完：已经收到的帧不丢', async () => {
+    const { trust } = setup(true)
+    await trust.onPush(peersFrame({ full: true, part: 1, parts: 2, peers: [net.peer(1, 'a')] }))
+    await trust.load(self)
+    trust.setOnline(true)
+    await trust.onPush(peersFrame({ full: true, part: 2, parts: 2, peers: [net.peer(2, 'b')] }))
+    expect([...trust.peers.keys()]).toEqual(['a', 'b'])
+    trust.stop()
+  })
+
   it('全量收齐全部分帧才替换；没收齐就断线的保留旧表；增量覆盖和删除', async () => {
     const { trust, link, make } = setup(true)
     const [a, b, c] = [net.peer(1, 'a'), net.peer(2, 'b'), net.peer(3, 'c')]

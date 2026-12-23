@@ -10,7 +10,7 @@
  * - 空闲上报（org.md）：页面不可见或 10 分钟没有操作算空闲，只在变化时上报。
  */
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import type { ConvMember, ConvMemberRead, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
+import type { ConvMember, ConvMemberRead, FilePolicyResponse, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
 import {
   ApiError,
   OrgBook,
@@ -42,13 +42,16 @@ import { prefs, quietNow } from './prefs'
 import { presence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
-import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
+import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfers } from './transfers'
 
 export type View = 'messages' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
 messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
+const POLICY_KEY = 'files.policy'
+policyStore.load = async () => (await engine.store.getMeta(POLICY_KEY)) as FilePolicyResponse | undefined
+policyStore.save = (p) => engine.store.putMeta(POLICY_KEY, p)
 export const book = new OrgBook()
 
 const state = reactive({

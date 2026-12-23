@@ -75,7 +75,7 @@ export interface MessageVM {
   /** 直连消息的投递情况（代替已读人数）；已存档的没有。 */
   direct?: DeliveryVM
   /** 直连收发、服务器上还没有的文件：在本机的位置，或者可以向对方取。 */
-  localFile?: { path?: string; canReceive: boolean }
+  localFile?: { path?: string; sealed?: true; canReceive: boolean }
   /** 服务端写库时间（毫秒）；提醒未读只对 3 天内的消息有效。 */
   createdAt: number
 }
@@ -109,6 +109,8 @@ export interface RowContext {
     convType: string | undefined
     /** 连着服务器：还没补传的等着补传，不是等对方上线。 */
     connected: boolean
+    /** 本机现在能直连。 */
+    on: boolean
     /** 切换到直连的时间；没切到直连为 0。 */
     since: number
   }
@@ -137,7 +139,7 @@ function delivery(msg: StoredMessage, ctx: RowContext): DeliveryVM | undefined {
   if (type === 'self') return p2p.acks?.length ? { text: '已送达 · 直连', tone: 'ok' } : { text: '已保存在本机', tone: 'q' }
   if (people) return { text: type === 'group' ? `已送达 ${people} 人 · 直连` : '已送达 · 直连', tone: 'ok' }
   if (type === 'group') return { text: '等服务器恢复后送达', tone: 'q' }
-  return p2p.refused?.some((r) => r.user_id !== ctx.meId) ? { text: '对方没有接收', tone: 'bad' } : { text: '等待对方上线', tone: 'q' }
+  return p2p.refused?.some((r) => r.user_id !== ctx.meId) ? { text: '对方没有接收', tone: 'bad' } : { text: ctx.direct?.on ? '等待对方上线' : '等服务器恢复后送达', tone: 'q' }
 }
 
 function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | 'localFile'> {
@@ -145,7 +147,7 @@ function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | '
   const { p2p } = msg
   if (!file || file.id || !p2p) return { file, localFile: undefined }
   const id = p2p.path && file.kind === 'image' ? (ctx.localImage?.(p2p.path) ?? 0) : 0
-  return { file: { ...file, id }, localFile: { path: p2p.path, canReceive: !p2p.path && !!p2p.raw && msg.sender_id !== ctx.meId } }
+  return { file: { ...file, id }, localFile: { path: p2p.path, sealed: p2p.sealed, canReceive: !p2p.path && !!p2p.raw && msg.sender_id !== ctx.meId } }
 }
 
 function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM | undefined {

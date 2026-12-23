@@ -180,6 +180,20 @@ describe('直连投递', () => {
     expect(await zhang.texts(DIRECT)).toEqual(['先等着'])
   })
 
+  it('降级中本机网线断了：不再说有消息等对方上线，接回来再说', async () => {
+    const { wang, zhang } = await office()
+    wang.down()
+    zhang.link.up = false
+    await wang.sync.sendMessage(DIRECT, 'text', text('等着'))
+    await run(300)
+    const count = async () => (await wang.direct.waiting()).get(DIRECT)
+    expect(await count()).toBe(1)
+    wang.direct.setListening(false)
+    expect(await count()).toBeUndefined()
+    wang.direct.setListening(true)
+    expect(await count()).toBe(1)
+  })
+
   it('上线时端口没有监听：服务器的地址表里没有本机，之后也不走直连', async () => {
     const wang = new Terminal(newServer(), 9)
     wang.direct.setListening(false)

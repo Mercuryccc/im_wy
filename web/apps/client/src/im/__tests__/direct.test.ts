@@ -137,6 +137,8 @@ describe('降级直连的界面接线', () => {
     link.bind = async () => ({ lan_addrs: ['10.1.2.3'], p2p_port: 47100 })
     h.emit('onRetry', 1)
     await settle() // 重连前先取到新地址，认证时报给服务器
+    // 断线后端口才空出来：监听成功了，但服务器还不知道本机地址
+    await vi.waitFor(() => expect(direct.directProblem.value).toBe('上次连接服务器时没有报上这台电脑的局域网地址，恢复后才能直连'))
     h.setState('online')
     await settle()
     h.setState('degraded')

@@ -71,6 +71,8 @@ export class DesktopLink implements DirectLink {
     }
   }
 
+  discardPart: DirectLink['discardPart'] = (path, msgId) => call('p2p_discard', { path, msgId })
+
   onRequest: DirectLink['onRequest'] = (handler) => {
     this.handler = handler
   }

@@ -151,6 +151,7 @@ pub fn run() {
             plugins::p2p::commands::p2p_probe,
             plugins::p2p::commands::p2p_discover,
             plugins::p2p::commands::p2p_fetch,
+            plugins::p2p::commands::p2p_discard,
             plugins::p2p::commands::p2p_reply,
             plugins::p2p::commands::p2p_inbox_path,
             plugins::p2p::commands::p2p_inbox_put,

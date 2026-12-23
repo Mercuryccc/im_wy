@@ -76,6 +76,8 @@ export interface OutgoingMessage {
 export interface DirectSender {
   active(): boolean
   send(msg: OutgoingMessage): Promise<boolean>
+  /** 收了一半文件的直连消息已经存档；msg 是存档前的。 */
+  archived?(msg: StoredMessage): void
 }
 
 type Events = {
@@ -155,7 +157,7 @@ function lastMessageOf(conv: StoredConversation): { hlc: string; id: string } | 
 function archivedP2P(p2p: P2PState, msg: StoredMessage): P2PState {
   const file = (msg.content as { file?: { id?: number } } | undefined)?.file
   if (file?.id === 0 && p2p.path && p2p.state === 'pending') return { ...p2p, unread: undefined }
-  return { ...p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined }
+  return { ...p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined, saving: undefined, stale: undefined }
 }
 
 /** 降级消息补传时没有带文件：等发送者补上。 */
@@ -647,6 +649,7 @@ export class SyncEngine {
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
     await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: archivedP2P(known.p2p, msg) } : msg)
+    if (msg.seq !== undefined && (known?.p2p?.saving || known?.p2p?.stale)) this.direct?.archived?.(known)
     this.hlc.observe(msg.hlc)
     await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
     if (msg.seq !== undefined) {

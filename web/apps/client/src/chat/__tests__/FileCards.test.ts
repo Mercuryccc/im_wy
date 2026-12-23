@@ -92,6 +92,14 @@ describe('文件消息卡片', () => {
     expect(buttons(wrapper)).toEqual([])
   })
 
+  it('粘贴后直连发出的文件加密存在本机：不给“打开所在文件夹”', async () => {
+    const wrapper = track(mount(FileCard, { props: { ...base, file: { ...base.file, id: 0 }, mine: true, direct: { path: 'D:/方案.docx', canReceive: false } } }))
+    expect(buttons(wrapper)).toEqual(['打开所在文件夹'])
+    await wrapper.setProps({ direct: { path: 'C:/direct/1.docx', sealed: true, canReceive: false } })
+    expect(buttons(wrapper)).toEqual([])
+    expect(wrapper.get('.xff').text()).toBe('从本机直连发送')
+  })
+
   it('桌面端下载到本机后：已下载到本机 · 打开所在文件夹 · 存入文件库（原型 FileTransfer）', async () => {
     const wrapper = track(mount(FileCard, { props: { ...base, downloaded: true, saved: true } }))
     expect(wrapper.get('.xff .ok').text()).toBe('已下载到本机')

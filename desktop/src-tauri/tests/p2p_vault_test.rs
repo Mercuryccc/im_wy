@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use im_desktop::plugins::files::{hash_file, hash_from, read_at};
 use im_desktop::plugins::p2p::commands::{inbox_file, prune_inbox};
-use im_desktop::plugins::p2p::files::{part_of, CHUNK};
+use im_desktop::plugins::p2p::files::{discard_part, part_of, CHUNK};
 use im_desktop::plugins::p2p::vault::Vault;
 use im_desktop::plugins::p2p::PeerRef;
 use im_desktop::plugins::store::open_account_at;
@@ -57,13 +57,16 @@ fn files_in_the_inbox_are_encrypted() {
     let mut flipped = good.clone();
     flipped[100] ^= 1;
     let swapped = [&good[..24], &good[24 + sealed..24 + 2 * sealed], &good[24..24 + sealed], &good[24 + 2 * sealed..]].concat();
-    for broken in [flipped, swapped, good[..24 + sealed - 5].to_vec(), good[..10].to_vec(), b"plain text file, not sealed".to_vec()] {
+    // 后面少了的：断在块中间，正好少一块、两块，只剩文件头，末块只剩一点
+    let cut = |n: usize| good[..n].to_vec();
+    let short = [cut(24 + sealed - 5), cut(24 + 2 * sealed), cut(24 + sealed), cut(24), cut(24 + 2 * sealed + 28), cut(10)];
+    for broken in short.into_iter().chain([flipped, swapped, b"plain text file, not sealed".to_vec()]) {
         std::fs::write(&path, broken).unwrap();
         let r = Vault::open(&account).unwrap().read(&path).map(|mut r| r.read_to_end(&mut Vec::new()).is_err());
         assert_ne!(r.ok(), Some(false));
     }
     std::fs::write(&path, &good).unwrap();
-    assert!(Vault::open(&accounts.join("17")).unwrap().read(&path).unwrap().read_to_end(&mut Vec::new()).is_err());
+    assert!(Vault::open(&accounts.join("17")).unwrap().read(&path).is_err());
 
     // 用户自己选的位置、名字碰巧一样的别处目录不加密
     for other in [accounts.join("9/a.png"), accounts.join("x/9/direct/a.png"), PathBuf::from("D:\\direct\\a.png"), PathBuf::from("a.png")] {
@@ -121,6 +124,22 @@ fn received_images_and_sent_screenshots_stay_encrypted() {
         open.path = temp_dir("vault-dst").join("存到这.png").to_str().unwrap().into();
         assert!(std::fs::read(fetch(&open).await.unwrap()).unwrap() == data);
     });
+}
+
+#[test]
+fn discards_only_the_part_of_that_message() {
+    let dir = temp_dir("discard");
+    let path = dir.join("收.zip").to_str().unwrap().to_owned();
+    let part = |id: &str| PathBuf::from(format!("{path}.{id}.part"));
+    for p in [PathBuf::from(&path), part("m-1"), part("m-2")] {
+        std::fs::write(p, b"x").unwrap();
+    }
+    assert_eq!(discard_part(&path, "m-1"), Ok(()));
+    assert_eq!(discard_part(&path, "m-1"), Ok(()), "已经没有了也算删了");
+    for id in ["", "..\\m-2", "m-2.part\0"] {
+        assert!(discard_part(&path, id).is_err(), "{id:?}");
+    }
+    assert!(!part("m-1").exists() && part("m-2").exists() && Path::new(&path).exists());
 }
 
 fn id_at(ms: u64) -> String {
