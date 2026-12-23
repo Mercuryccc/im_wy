@@ -28,6 +28,8 @@ export interface DirectHooks {
   inboxPath?: (name: string) => Promise<string>
   /** 把内容写进 inboxPath 给的位置，返回路径。 */
   stash?: (name: string, data: Blob) => Promise<string>
+  /** 删掉 inboxPath 所在目录里早于 before（毫秒时间）的文件。 */
+  prune?: (before: number) => Promise<unknown>
   /** 按路径打开本机文件；找不到时返回 undefined。 */
   source?: (path: string) => Promise<UploadSource | undefined>
 }
@@ -114,6 +116,7 @@ export async function installDirect(hooks: Required<DirectHooks>): Promise<void>
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
 let syncRef: SyncEngine | undefined
+let offRetention: (() => void) | undefined
 
 /** 有变化时最多每 200 毫秒刷新一次（收文件时进度很密）。 */
 function scheduleRefresh(): void {
@@ -157,10 +160,15 @@ export function startDirect(sync: SyncEngine, isContact: (userId: number) => boo
   })
   direct.onChange(scheduleRefresh)
   engine.value = direct
-  void direct.start()
+  const started = direct.start()
+  offRetention = sync.onRetention(({ files_before }) => {
+    if (files_before) void started.then(() => directHooks.prune?.(Date.parse(files_before))).catch(() => undefined)
+  })
 }
 
 export function stopDirect(): void {
+  offRetention?.()
+  offRetention = undefined
   void engine.value?.stop()
   engine.value = undefined
   syncRef = undefined

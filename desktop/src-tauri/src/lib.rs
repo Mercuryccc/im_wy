@@ -127,6 +127,7 @@ pub fn run() {
             plugins::p2p::commands::p2p_reply,
             plugins::p2p::commands::p2p_inbox_path,
             plugins::p2p::commands::p2p_inbox_put,
+            plugins::p2p::commands::p2p_inbox_prune,
         ])
         .run(tauri::generate_context!())
         .expect("桌面端启动失败");

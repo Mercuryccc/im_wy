@@ -3,7 +3,7 @@
 
 mod p2p_support;
 
-use im_desktop::plugins::p2p::commands::{inbox_file, split_named};
+use im_desktop::plugins::p2p::commands::{inbox_file, prune_inbox, split_named};
 use im_desktop::plugins::p2p::conn::Fail;
 use im_desktop::plugins::p2p::der;
 use im_desktop::plugins::p2p::discover::LanInfo;
@@ -84,4 +84,23 @@ fn inbox_only_takes_plain_names() {
     assert_eq!(split_named(b"\x05a.pngDATA"), Some(("a.png", &b"DATA"[..])));
     assert_eq!(split_named(b"\x00"), Some(("", &b""[..])));
     assert!(split_named(b"").is_none() && split_named(b"\x09a.png").is_none() && split_named(b"\x01\xff").is_none());
+}
+
+#[test]
+fn 保留期到了只删收件目录里的旧文件() {
+    let dir = std::env::temp_dir().join(format!("im-p2p-prune-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(prune_inbox(&dir, u64::MAX / 2), Ok(0), "还没有收件目录");
+    let (old, new) = (inbox_file(&dir, "old.png").unwrap(), inbox_file(&dir, "new.png").unwrap());
+    let outside = dir.join("local.db");
+    let day = std::time::Duration::from_secs(86_400);
+    let now = std::time::SystemTime::now();
+    for (path, at) in [(&old, now - day * 30), (&new, now), (&outside, now - day * 30)] {
+        let file = std::fs::File::create(path).unwrap();
+        file.set_modified(at).unwrap();
+    }
+    let before = (now - day * 7).duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert_eq!(prune_inbox(&dir, before), Ok(1));
+    assert!(!old.exists() && new.exists() && outside.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

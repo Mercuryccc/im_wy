@@ -695,6 +695,18 @@ describe('撤回', () => {
   })
 })
 
+describe('内存存储', () => {
+  it('乱序写入、同一条重写改了时间，取出来仍按 (hlc, id) 排序且不重复', async () => {
+    const store = createMemorySyncStore(compareMessageOrder)
+    const put = (id: string, ms: number) => store.putMessage({ conv_id: 1, id, kind: 'text', hlc: (BigInt(ms) << 16n).toString() })
+    for (const [id, ms] of [['c', 3], ['a', 1], ['e', 5], ['b2', 2], ['b1', 2], ['d', 4]] as const) await put(id, ms)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['a', 'b1', 'b2', 'c', 'd', 'e'])
+    await put('a', 9)
+    await put('c', 3)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['b1', 'b2', 'c', 'd', 'e', 'a'])
+  })
+})
+
 describe('stop', () => {
   it('登出后退订推送、清空本地状态，之后到达的推送不再入库；换账号重新 start 按新用户对账', async () => {
     const ctx = makeEngine(filledRoute())

@@ -206,6 +206,31 @@ pub async fn p2p_inbox_path(app: AppHandle, webview: Webview, state: State<'_, P
     Ok(inbox(&app, &state, &name)?.to_string_lossy().into_owned())
 }
 
+/// 聊天文件的保留期到了（ws.md 的 retention）：删掉收件目录里早于 before（毫秒时间）的文件。用户另存到别处的不动。
+#[tauri::command]
+pub async fn p2p_inbox_prune(app: AppHandle, webview: Webview, state: State<'_, P2p>, before: u64) -> Result<usize, String> {
+    main_only(&webview)?;
+    let me = state.node(&app).me().ok_or("还没有登录")?;
+    prune_inbox(&account_dir(&app, me.user_id)?, before)
+}
+
+pub fn prune_inbox(account: &Path, before: u64) -> Result<usize, String> {
+    let entries = match std::fs::read_dir(account.join(INBOX_DIR)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        r => r.map_err(|e| format!("读收件目录失败：{e}"))?,
+    };
+    let cutoff = std::time::UNIX_EPOCH + std::time::Duration::from_millis(before);
+    let mut gone = 0;
+    for entry in entries.flatten() {
+        let old = entry.metadata().is_ok_and(|m| m.is_file() && m.modified().is_ok_and(|t| t < cutoff));
+        // 正被别的程序打开着就删不掉，下次登录服务端会再通知一次
+        if old && std::fs::remove_file(entry.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    Ok(gone)
+}
+
 /// 把一段内容存进收件目录，返回路径。参数是原始字节：1 字节名字长度、名字、内容。
 #[tauri::command]
 pub async fn p2p_inbox_put(app: AppHandle, webview: Webview, state: State<'_, P2p>, request: Request<'_>) -> Result<String, String> {
