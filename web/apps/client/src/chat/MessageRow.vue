@@ -3,7 +3,7 @@
  * 消息流里的一行：日期分隔线、系统提示（含“你撤回了一条消息 · 重新编辑”）、消息。
  * 消息分他人的（头像 + 姓名 / 角色 / 时间 + 气泡）和本人的（蓝色气泡 + 左侧一列：操作“…”、已读人数）。
  * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人 2 分钟内的消息或群主 / 群管理员显示。
- * 图片、文件消息用卡片显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
+ * 图片、文件、聊天记录消息用卡片显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -16,6 +16,7 @@ import { toast } from '../im/notify'
 import FileCard from './FileCard.vue'
 import ImageCard from './ImageCard.vue'
 import ReadList from './ReadList.vue'
+import RecordCard from './RecordCard.vue'
 import StickerThumb from './StickerThumb.vue'
 import UploadCard from './UploadCard.vue'
 import type { MessageVM, RowVM } from './rows'
@@ -49,6 +50,8 @@ const emit = defineEmits<{
   /** 由后续交付项接入的功能（转发、多选）。 */
   pending: [label: string]
   openImage: [vm: MessageVM]
+  /** 点开聊天记录。 */
+  openRecord: [vm: MessageVM]
   download: [vm: MessageVM]
   /** 桌面端：打开已下载文件所在的文件夹。 */
   reveal: [vm: MessageVM]
@@ -225,6 +228,12 @@ async function copy(): Promise<void> {
             original
           />
         </div>
+        <RecordCard
+          v-else-if="vm.record"
+          :class="{ pending: vm.state }"
+          :record="vm.record"
+          @open="emit('openRecord', vm)"
+        />
         <div
           v-else
           class="bub my"
@@ -378,7 +387,7 @@ async function copy(): Promise<void> {
               />添加到表情
             </button>
             <button
-              v-if="vm.text && !vm.file"
+              v-if="vm.text && !vm.file && !vm.record"
               type="button"
               role="menuitem"
               @click="copy"
@@ -554,7 +563,7 @@ async function copy(): Promise<void> {
                 />添加到表情
               </button>
               <button
-                v-if="vm.text && !vm.file"
+                v-if="vm.text && !vm.file && !vm.record"
                 type="button"
                 role="menuitem"
                 @click="copy"
@@ -625,6 +634,11 @@ async function copy(): Promise<void> {
             original
           />
         </div>
+        <RecordCard
+          v-else-if="vm.record"
+          :record="vm.record"
+          @open="emit('openRecord', vm)"
+        />
         <div
           v-else
           class="bub"

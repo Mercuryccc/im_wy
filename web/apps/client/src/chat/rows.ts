@@ -12,10 +12,12 @@ import {
   messageSummary,
   messageTime,
   readStats,
+  recordView,
   senderLabel,
   splitText,
   type ConvCaps,
   type MessageFile,
+  type RecordView,
   type StoredMessage,
   type UploadSnapshot,
   type TextSegment,
@@ -50,6 +52,8 @@ export interface MessageVM {
   summary: string
   /** 图片、文件、表情消息的文件；其他类型为 undefined。 */
   file: MessageFile | undefined
+  /** 聊天记录消息：标题和前几条。 */
+  record: RecordView | undefined
   quote: QuoteVM | undefined
   /** 本人发的消息：应读的人里已读、未读的用户 ID。 */
   read: { read: number[]; unread: number[] } | undefined
@@ -136,6 +140,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     segments: isText ? splitText(content.text, mentionNames(content, ctx.nameOf)) : [],
     summary: isText ? '' : messageSummary(msg),
     file: messageFile(msg.kind, msg.content),
+    record: recordView(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
     read: reads,
     state: msg.local?.status,

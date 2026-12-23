@@ -129,6 +129,7 @@ function stickerVm(over: Partial<MessageVM> = {}): MessageVM {
     segments: [],
     summary: '[表情]',
     file: { kind: 'sticker', id: 90211, name: '收到.gif', size: 48213, mime: 'image/gif', width: 240, height: 120 },
+    record: undefined,
     quote: undefined,
     read: undefined,
     state: undefined,
