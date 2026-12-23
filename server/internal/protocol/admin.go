@@ -739,6 +739,8 @@ type AdminDevice struct {
 	ID string `json:"id"`
 	// User 是终端所属的人。
 	User UserRef `json:"user"`
+	// Username 是此人的工号，用来区分同名的人。
+	Username string `json:"username"`
 	// Platform 是终端类型：windows、web、android、harmony。
 	Platform string `json:"platform"`
 	// Name 是登录时上报的终端名称，例如计算机名、浏览器名。

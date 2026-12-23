@@ -25,12 +25,13 @@ const loading = ref(false)
 const failed = ref(false)
 /** 正在操作的终端；一次只做一个。 */
 const busy = ref('')
-/** 这次取到列表以后被强制下线的终端。 */
-const kicked = ref(new Set<string>())
+/** 做过的操作按终端记，不写在行上：操作途中刷新会换掉整行。wipe 清除的进度；gone 终端已经不在，没有可做的了。 */
+const done = ref(new Map<string, { wipe?: string; gone?: boolean }>())
+const wipeOf = (d: AdminDevice): string | undefined => done.value.get(d.id)?.wipe ?? d.wipe
 
 const all = computed(() => query.status === 'all')
 const columns = computed<ColumnDef[]>(() => [
-  { prop: 'user', label: '用户', width: 168, slot: true },
+  { prop: 'user', label: '用户', width: 184, slot: true },
   { prop: 'platform', label: '终端', minWidth: 264, slot: true },
   { prop: 'ip', label: 'IP', width: wide.value ? 280 : 144, slot: true },
   { prop: 'client_version', label: '版本', width: 144, slot: true },
@@ -42,19 +43,21 @@ const sub = computed(() => (failed.value ? '' : `${all.value ? '在线 ' : ''}${
 
 /** 浏览器 · Edge；Windows 客户端 · 电脑名。 */
 const termOf = (d: AdminDevice): string => [platformName(d.platform), d.name].filter(Boolean).join(' · ')
-const whose = (d: AdminDevice): string => `${d.user.display_name}的${/^\w/.test(termOf(d)) ? ' ' : ''}${termOf(d)}`
+/** 带上工号：同名的人只看姓名分不出来。 */
+const whose = (d: AdminDevice): string => `${d.user.display_name}（${d.username}）的${/^\w/.test(termOf(d)) ? ' ' : ''}${termOf(d)}`
 
 const filters = computed(() => ({ q: query.q.trim() || undefined, platform: query.platform || undefined, status: query.status }))
 let latest = 0
 async function load(): Promise<void> {
   const seq = ++latest
+  const old = [...done.value.keys()] // 取列表途中才做完的，取回来的可能还是之前的样子，要留着
   loading.value = true
   try {
     const res = await listDevices({ ...filters.value, page: page.value, page_size: pageSize.value })
     if (seq !== latest) return // 已经换了条件，旧的结果不要
     failed.value = false
     rows.value = res.items
-    kicked.value = new Set()
+    for (const id of old) done.value.delete(id)
     Object.assign(counts, { total: res.total, devices: res.online_devices, users: res.online_users })
     // 最后一页的终端都下线了：退回还有内容的那一页
     const last = Math.max(1, Math.ceil(res.total / pageSize.value))
@@ -76,13 +79,13 @@ watch([filters, pageSize], () => {
   void load()
 }, { immediate: true })
 
-async function run(d: AdminDevice, work: () => Promise<void>): Promise<void> {
+async function run(d: AdminDevice, work: () => Promise<void>, gone: boolean): Promise<void> {
   busy.value = d.id
   try {
     await work()
   } catch (e) {
-    // 已经不在了（刚退出登录、被别人下线）：不用再操作
-    if (e instanceof ApiError && e.status === 404) kicked.value.add(d.id)
+    // 刚退出登录、被别人下线，或者终端已经不存在
+    if (e instanceof ApiError && e.status === 404) done.value.set(d.id, { gone })
     failResult(e)
   } finally {
     busy.value = ''
@@ -91,22 +94,31 @@ async function run(d: AdminDevice, work: () => Promise<void>): Promise<void> {
 
 async function kick(d: AdminDevice): Promise<void> {
   const what = d.online ? `让${whose(d)}（${d.ip || 'IP 未知'}）立即下线？` : `移除${whose(d)}的登录？`
-  const detail = `${d.online ? '' : '这个终端现在不在线。'}要重新输入密码才能再用；${d.platform === 'web' ? '' : '终端上的聊天记录不会删除。'}此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。`
+  const web = d.platform === 'web'
+  const detail = [
+    `${d.online ? '' : '这个终端现在不在线。'}要重新输入密码才能再用；${web ? '' : '终端上的聊天记录不会删除。'}此人用统一认证登录的其他内网系统也会退出。该操作会写入操作日志。`,
+    web ? '' : '下线后它不再出现在列表里，就不能再清除本地数据了。电脑或手机丢失时请改用“清除本地数据”，它会同时让终端下线。',
+  ]
   if (!(await confirmDanger(what, { title: '强制下线', detail, confirmText: '强制下线' }))) return
   await run(d, async () => {
     await kickDevice(d.id)
-    kicked.value.add(d.id)
+    done.value.set(d.id, {})
     okResult(`已强制下线：${whose(d)}`)
-  })
+  }, web)
 }
 
 async function wipe(d: AdminDevice): Promise<void> {
-  const detail = `没有发出去的消息和草稿也会删掉，不能撤销；服务器上的数据不受影响。${d.online ? '' : '终端现在离线，下次连接时执行。'}该操作会写入操作日志。`
-  if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上缓存的聊天记录和文件，并让它下线？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.user.display_name }))) return
+  const offline = !d.online || done.value.has(d.id)
+  const detail = [
+    '在这台设备上登录过的其他账号，聊天记录和文件也会一起删掉。没有发出去的消息和草稿也会删掉，不能撤销；服务器上的数据不受影响。',
+    `${offline ? '终端现在离线，下次连接或登录时执行。' : ''}该操作会写入操作日志。`,
+  ]
+  if (!(await confirmDanger(`删除${whose(d)}（${d.ip || 'IP 未知'}）上的全部本地数据，并让它下线？`, { title: '清除本地数据', detail, confirmText: '确认清除', typeInput: d.username }))) return
   await run(d, async () => {
-    d.wipe = await wipeDevice(d.id)
-    okResult(d.wipe === 'delivered' ? `清除指令已送达：${whose(d)}` : `清除指令已下达，终端下次连接时执行：${whose(d)}`)
-  })
+    const wipe = await wipeDevice(d.id)
+    done.value.set(d.id, { wipe })
+    okResult(wipe === 'delivered' ? `清除指令已送达：${whose(d)}` : `清除指令已下达，终端下次连接或登录时执行：${whose(d)}`)
+  }, true)
 }
 </script>
 
@@ -163,7 +175,7 @@ async function wipe(d: AdminDevice): Promise<void> {
         />
       </el-select>
       <el-button
-        :disabled="loading"
+        :disabled="loading || !!busy"
         @click="load"
       >
         刷新
@@ -176,7 +188,7 @@ async function wipe(d: AdminDevice): Promise<void> {
       :empty-text="failed ? '终端没有取到，请点“刷新”重试' : filters.q || filters.platform ? '没有符合条件的终端' : all ? '没有已登录的终端' : '现在没有在线的终端'"
     >
       <template #cell-user="{ row }">
-        <PersonCell :name="row.user.display_name" />
+        <span class="who"><PersonCell :name="row.user.display_name" /><small>{{ row.username }}</small></span>
       </template>
       <template #cell-platform="{ row }">
         <span
@@ -216,7 +228,7 @@ async function wipe(d: AdminDevice): Promise<void> {
           class="soft"
         >正在使用</span>
         <StatusTag
-          v-else-if="row.online && !kicked.has(row.id) && !row.wipe"
+          v-else-if="row.online && !done.has(row.id) && !row.wipe"
           kind="ok"
           text="在线"
         />
@@ -231,16 +243,20 @@ async function wipe(d: AdminDevice): Promise<void> {
           class="mine"
         >当前登录的终端</span>
         <StatusTag
-          v-else-if="row.wipe"
-          :kind="row.wipe === 'delivered' ? 'neutral' : 'info'"
-          :text="row.wipe === 'delivered' ? '清除指令已送达' : '等待终端连接后清除'"
+          v-else-if="wipeOf(row)"
+          :kind="wipeOf(row) === 'delivered' ? 'neutral' : 'info'"
+          :text="wipeOf(row) === 'delivered' ? '清除指令已送达' : '等待终端连接后清除'"
         />
-        <StatusTag
-          v-else-if="kicked.has(row.id)"
-          text="已下线"
-        />
-        <template v-else>
+        <span
+          v-else
+          class="ops"
+        >
+          <StatusTag
+            v-if="done.has(row.id)"
+            text="已下线"
+          />
           <el-button
+            v-else
             link
             type="primary"
             :disabled="!!busy || loading"
@@ -249,7 +265,7 @@ async function wipe(d: AdminDevice): Promise<void> {
             强制下线
           </el-button>
           <el-button
-            v-if="row.platform !== 'web'"
+            v-if="row.platform !== 'web' && !done.get(row.id)?.gone"
             link
             type="danger"
             :disabled="!!busy || loading"
@@ -257,7 +273,7 @@ async function wipe(d: AdminDevice): Promise<void> {
           >
             清除本地数据
           </el-button>
-        </template>
+        </span>
       </template>
     </AdminTable>
     <template #foot>
@@ -272,7 +288,7 @@ async function wipe(d: AdminDevice): Promise<void> {
         <MenuIcon
           name="info"
           :size="14"
-        />浏览器端不在本地缓存聊天记录，只能强制下线。终端离线时，清除指令会在它下次连接时执行；进度选“包括离线的”查看。
+        />浏览器端不在本地缓存聊天记录，只能强制下线。终端离线时，清除指令会在它下次连接或登录时执行；进度选“包括离线的”查看。
       </TablePagination>
     </template>
   </AdminCard>
@@ -282,6 +298,10 @@ async function wipe(d: AdminDevice): Promise<void> {
 .term { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .term > svg { flex: none; color: var(--ink3); }
 .term > span:not(.status-tag) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who { min-width: 0; display: flex; align-items: center; gap: 8px; }
+.who > small { flex: none; font-size: 12px; color: var(--ink3); }
+.ops { display: inline-flex; align-items: center; gap: 4px; }
+.ops > .el-button + .el-button { margin-left: 0; }
 .soft { color: var(--ink2); }
 .mine { font-size: 13px; line-height: 20px; color: var(--ink3); }
 </style>

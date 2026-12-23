@@ -8,7 +8,7 @@ import { on, sent } from './fake-client'
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
 const device = (id: string, name: string, over: Partial<AdminDevice> = {}): AdminDevice => ({
-  id, user: { id: 17, display_name: name }, platform: 'windows', ip: '10.10.3.18', client_version: '1.0.3', outdated: false, online: true, logged_in_at: '2026-12-20T00:12:00Z', current: false, ...over,
+  id, user: { id: 17, display_name: name }, username: id.replace('dv', 'IT000'), platform: 'windows', ip: '10.10.3.18', client_version: '1.0.3', outdated: false, online: true, logged_in_at: '2026-12-20T00:12:00Z', current: false, ...over,
 })
 const locked: AdminLockedUser = { user: { id: 41, display_name: '周婷' }, username: 'IT0041', source: 'import', locked_at: '2026-12-20T01:05:00Z', locked_until: '2026-12-20T01:20:00Z', ip: '10.10.4.61', failed_count: 5 }
 
@@ -59,38 +59,98 @@ describe('登录与终端管控', () => {
     })
     await open(DevicesPage)
     await inRow('李娜', '强制下线')
-    expect(box()).toContain('让李娜的 Windows 客户端 · PC-021（10.10.3.18）立即下线？')
+    expect(box()).toContain('让李娜（IT0002）的 Windows 客户端 · PC-021（10.10.3.18）立即下线？')
+    expect(box()).toContain('电脑或手机丢失时请改用“清除本地数据”')
     await click('.el-message-box button', '取消')
     expect(sent('POST /admin/devices/dv2/kick')).toHaveLength(0)
     await inRow('李娜', '强制下线')
     await click('.el-message-box button', '强制下线')
     expect(row('李娜').textContent).toContain('已下线')
     await inRow('刘洋', '强制下线')
+    expect(box()).not.toContain('清除本地数据')
     await click('.el-message-box button', '强制下线')
     await shows('终端不存在或登录已失效')
     expect(row('刘洋').textContent).toContain('已下线')
+    expect(row('刘洋').querySelectorAll('button')).toHaveLength(0)
     expect(sent('GET /admin/devices')).toHaveLength(1)
   })
 
-  it('清除本地数据：要输入姓名；离线的写明下次连接时执行', async () => {
+  const type = async (text: string): Promise<void> => {
+    const input = [...document.querySelectorAll<HTMLInputElement>('.el-message-box input')].at(-1)!
+    input.value = text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    await click('.el-message-box button', '确认清除')
+  }
+
+  it('下线以后（包括已经不在线的）仍能清除本地数据，终端不存在了才没有按钮', async () => {
+    const gone = (): never => {
+      throw new ApiError(404, 'not_found', '终端不存在或登录已失效')
+    }
+    on('POST /admin/devices/dv2/kick', () => undefined)
+    on('POST /admin/devices/dv4/kick', gone)
+    on('POST /admin/devices/dv2/wipe', () => ({ wipe: 'pending' }))
+    on('POST /admin/devices/dv4/wipe', gone)
+    await open(DevicesPage)
+    for (const name of ['李娜', '陈晨']) {
+      await inRow(name, '强制下线')
+      await click('.el-message-box button', '强制下线')
+      expect(row(name).textContent).toContain('已下线')
+      expect([...row(name).querySelectorAll('button')].map((b) => b.textContent!.trim())).toEqual(['清除本地数据'])
+    }
+    await inRow('李娜', '清除本地数据')
+    expect(box()).toContain('终端现在离线，下次连接或登录时执行')
+    await type('IT0002')
+    expect(row('李娜').textContent).toContain('等待终端连接后清除')
+    await inRow('陈晨', '清除本地数据')
+    await type('IT0004')
+    expect(row('陈晨').querySelectorAll('button')).toHaveLength(0)
+  })
+
+  it('操作途中列表换过：结果按终端记，不会变回可以操作', async () => {
+    const wait: Array<() => void> = []
+    const later = <T>(v: T): Promise<T> => new Promise((r) => wait.push(() => r(v)))
+    const refresh = (): HTMLButtonElement => [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === '刷新')! // 下面的卡片也有一个
+    const list = { items: [device('dv2', '李娜', { name: 'PC-021' })], total: 1, online_devices: 1, online_users: 1 }
+    on('GET /admin/devices', () => structuredClone(list))
+    on('POST /admin/devices/dv2/wipe', () => later({ wipe: 'delivered' }))
+    await open(DevicesPage)
+    await inRow('李娜', '清除本地数据')
+    await type('IT0002')
+    expect(refresh().disabled).toBe(true)
+    await fill('搜索终端', '李') // 换了筛选条件，整行换成新取到的
+    on('GET /admin/devices', () => later(structuredClone(list)))
+    await fill('搜索终端', '李娜') // 这次的旧结果比清除晚回来
+    wait[0]!()
+    await settle()
+    wait[1]!()
+    await settle()
+    expect(row('李娜').textContent).toContain('清除指令已送达')
+    expect(row('李娜').querySelectorAll('button')).toHaveLength(0)
+    // 之后重新取的以服务端为准
+    on('GET /admin/devices', () => structuredClone(list))
+    refresh().click()
+    await settle()
+    expect(row('李娜').querySelectorAll('button')).toHaveLength(2)
+  })
+
+  it('清除本地数据：同名的人按工号区分，要输入工号；写明会删掉哪些；离线的写明什么时候执行', async () => {
     on('POST /admin/devices/dv2/wipe', () => ({ wipe: 'delivered' }))
     on('POST /admin/devices/dv4/wipe', () => ({ wipe: 'pending' }))
     await open(DevicesPage)
     await inRow('李娜', '清除本地数据')
     await click('.el-message-box button', '确认清除')
     expect(sent('POST /admin/devices/dv2/wipe')).toHaveLength(0)
-    const type = async (name: string): Promise<void> => {
-      const input = [...document.querySelectorAll<HTMLInputElement>('.el-message-box input')].at(-1)!
-      input.value = name
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      await settle()
-      await click('.el-message-box button', '确认清除')
-    }
+    expect(row('李娜').textContent).toContain('IT0002')
+    expect(box()).toContain('删除李娜（IT0002）的 Windows 客户端 · PC-021（10.10.3.18）上的全部本地数据')
+    expect(box()).toContain('在这台设备上登录过的其他账号')
     await type('李娜')
+    expect(sent('POST /admin/devices/dv2/wipe')).toHaveLength(0)
+    await type('IT0002')
     expect(row('李娜').textContent).toContain('清除指令已送达')
     await inRow('陈晨', '清除本地数据')
-    expect(box()).toContain('终端现在离线，下次连接时执行')
-    await type('陈晨')
+    expect(box()).toContain('终端现在离线，下次连接或登录时执行')
+    await type('IT0004')
     expect(row('陈晨').textContent).toContain('等待终端连接后清除')
   })
 

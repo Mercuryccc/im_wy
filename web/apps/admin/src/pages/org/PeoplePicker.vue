@@ -3,29 +3,32 @@
  * 从全单位里找人：输入姓名、拼音、工号或部门检索，可以选多个；已禁用的账号不在通讯录里，不列出来。
  * 选项里只放检索到、还没选的人：已选的混在里面时，按回车会把他去掉，搜不到时也不提示。
  */
-import type { AdminUserSearchHit, UserRef } from '@im/protocol'
+import type { UserRef } from '@im/protocol'
 import { computed, ref } from 'vue'
 import { searchUsers } from '../../api/org'
 import { failResult } from '../../components/common'
+import { useHighlight } from './highlight'
 
 withDefaults(defineProps<{ label: string; placeholder?: string; max?: number }>(), { placeholder: '输入姓名或工号，可选多人', max: 0 })
 const picked = defineModel<UserRef[]>({ required: true })
 
-const hits = ref<AdminUserSearchHit[]>([])
 const loading = ref(false)
+const { select, clear } = useHighlight()
 let seq = 0
 
 /** 下拉框的值带上名字，已选的人不在选项里也能显示。 */
 interface Choice {
   id: number
   label: string
+  note?: string
+  user?: UserRef
 }
+/** 检索到的人。每次检索只生成一次：重新生成会打乱方向键的顺序。 */
+const hits = ref<Choice[]>([])
 const choice = (u: UserRef): Choice => ({ id: u.id, label: u.display_name })
-const known = computed(() => new Map([...picked.value, ...hits.value.map((h) => h.user)].map((u) => [u.id, u])))
+const known = computed(() => new Map([...picked.value, ...hits.value.flatMap((h) => h.user ?? [])].map((u) => [u.id, u])))
 const values = computed({ get: () => picked.value.map(choice), set: (v: Choice[]) => (picked.value = v.flatMap((c) => known.value.get(c.id) ?? [])) })
-const options = computed(() =>
-  hits.value.filter((h) => !picked.value.some((u) => u.id === h.user.id)).map((h) => ({ ...choice(h.user), note: [h.username, ...h.depts.map((d) => d.name)].join(' · ') })),
-)
+const options = computed(() => hits.value.filter((h) => !picked.value.some((u) => u.id === h.id)))
 
 async function search(q: string): Promise<void> {
   const mine = ++seq
@@ -33,7 +36,8 @@ async function search(q: string): Promise<void> {
   loading.value = !!q.trim()
   try {
     const found = q.trim() ? await searchUsers(q.trim()) : []
-    if (mine === seq) hits.value = found.filter((h) => h.state !== 'disabled')
+    if (mine !== seq) return
+    hits.value = found.filter((h) => h.state !== 'disabled').map((h) => ({ ...choice(h.user), user: h.user, note: [h.username, ...h.depts.map((d) => d.name)].join(' · ') }))
   } catch (e) {
     if (mine === seq) failResult(e)
   } finally {
@@ -44,11 +48,13 @@ async function search(q: string): Promise<void> {
 
 <template>
   <el-select
+    ref="select"
     v-model="values"
     value-key="id"
     multiple
     filterable
     remote
+    :reserve-keyword="false"
     :remote-method="search"
     :loading="loading"
     :multiple-limit="max"
@@ -56,6 +62,8 @@ async function search(q: string): Promise<void> {
     :aria-label="label"
     :no-data-text="hits.length ? '找到的人都已经选了' : '没有找到，换个姓名或工号试试'"
     style="width: 100%"
+    @change="clear"
+    @input="clear"
   >
     <el-option
       v-for="o in options"

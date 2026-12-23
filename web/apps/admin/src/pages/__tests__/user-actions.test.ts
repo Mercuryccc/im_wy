@@ -1,5 +1,5 @@
 import { ApiError } from '@im/core'
-import type { AdminUserBatchRequest } from '@im/protocol'
+import type { AdminUser, AdminUserBatchRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from 'vue'
 import { RouterView, createMemoryHistory, createRouter } from 'vue-router'
@@ -188,6 +188,27 @@ describe('人员的账号操作', () => {
     await inDialog('调整部门')
     await shows('从')
     expect(sent('POST /admin/users/batch')).toHaveLength(1)
+  })
+
+  it('调整部门：选中的人都已被别人调走，不会从新部门再调走；兼任的人被移出原部门也一样', async () => {
+    on('POST /admin/users/batch', () => ({ items: [{ user_id: 17, ok: true }] }))
+    await open(UsersPage)
+    const only = async (name: string, now: AdminUser): Promise<void> => {
+      people(...rows)
+      await click('.dept', '信息技术部6')
+      const row = [...document.querySelectorAll('.el-table__row')].find((r) => r.textContent!.includes(name))!
+      row.querySelector<HTMLElement>('.el-checkbox input')!.click()
+      await settle()
+      await click('.card-head button', '调整部门')
+      await choose('选择新部门', '综合办公室')
+      people(...rows.map((u) => (u.id === now.id ? now : u)))
+      await inDialog('调整部门')
+      await shows('有人的部门或角色刚被别人改过')
+      expect(sent('POST /admin/users/batch')).toEqual([])
+      await inDialog('取消')
+    }
+    await only('张伟', user({ depts: [{ dept_id: 32, title: '', primary: true, sort: 1 }] }))
+    await only('李娜', { ...li, depts: li.depts.slice(1) })
   })
 
   it('失败后重新取列表：恢复账号时别人已经恢复过；被限流时不再多发请求', async () => {

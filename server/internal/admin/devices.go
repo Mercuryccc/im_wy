@@ -83,7 +83,7 @@ func (s *Service) Devices(ctx context.Context, a *Actor, q protocol.AdminDeviceL
 			continue
 		}
 		seen[r.ID] = true
-		d := protocol.AdminDevice{ID: r.ID, User: userRef(a.snap, r.UserID), Platform: r.Platform, Name: r.Name, IP: r.Ip,
+		d := protocol.AdminDevice{ID: r.ID, User: userRef(a.snap, r.UserID), Username: u.Username, Platform: r.Platform, Name: r.Name, IP: r.Ip,
 			ClientVersion: r.ClientVersion, Outdated: s.versions != nil && s.versions.Outdated(r.Platform, r.ClientVersion), Online: on,
 			LoggedInAt: r.LoggedInAt, Wipe: wipeState(r.WipePending, r.WipeDeliveredAt), Current: r.ID == a.DeviceID}
 		switch {

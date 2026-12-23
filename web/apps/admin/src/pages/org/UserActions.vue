@@ -159,8 +159,8 @@ async function reset(list: AdminUser[]): Promise<void> {
   resetting.value = false
 }
 
-/** 弹窗里写的：调整谁、谁会失去角色、跳过谁。 */
-const shown = (): string => [moving.value, losing.value, stay.value].map((l) => idsOf(l).join()).join('|')
+/** 弹窗里写的：从哪个部门、调整谁、谁会失去角色、跳过谁。 */
+const shown = (): string => [form.from, ...[moving.value, losing.value, stay.value].map((l) => idsOf(l).join())].join('|')
 /** 取最新资料；已经被别人调出管理范围的（部门管理员看不到了）返回 undefined。 */
 const fresh = (u: AdminUser): Promise<AdminUser | undefined> =>
   getUser(u.id).catch((e: unknown) => {

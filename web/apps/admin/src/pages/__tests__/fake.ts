@@ -107,7 +107,17 @@ export async function choose(label: string, q: string, name: string): Promise<vo
     if (!hit) throw new Error(`没有列出「${name}」`)
     return hit
   })
+  point(item)
   item.click()
+  await settle()
+}
+
+/** 鼠标移到选项上（高亮它）；真的点击前一定会经过这一步。 */
+export const point = (item: HTMLElement): void => void item.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+
+/** 在输入框里按一个键。 */
+export async function press(label: string, code: string): Promise<void> {
+  byText('input', label).dispatchEvent(new KeyboardEvent('keydown', { code, key: code, bubbles: true }))
   await settle()
 }
 

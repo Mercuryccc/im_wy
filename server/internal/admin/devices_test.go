@@ -65,7 +65,7 @@ func TestDevices(t *testing.T) {
 	}
 	list("?status=all")
 	w2, w1, own, l1 := resp.Items[0], resp.Items[1], resp.Items[2], resp.Items[3]
-	if w1.User != (protocol.UserRef{ID: wang, DisplayName: "王强"}) || w1.Name != "PC-dv_w1" || w1.IP != "192.0.2.7" || w1.ClientVersion != "1.0.3" ||
+	if w1.User != (protocol.UserRef{ID: wang, DisplayName: "王强"}) || w1.Username != "T0009" || l1.Username == w1.Username || w1.Name != "PC-dv_w1" || w1.IP != "192.0.2.7" || w1.ClientVersion != "1.0.3" ||
 		!w1.Outdated || w2.Outdated || !w1.Online || !w1.LoggedInAt.Equal(t0.Add(-2*time.Hour)) || !w1.LastSeenAt.Equal(t0) || w1.Current || !own.Current || w1.Wipe != "" {
 		t.Errorf("终端 = %+v", w1)
 	}

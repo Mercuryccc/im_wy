@@ -1258,6 +1258,10 @@ export interface AdminDevice {
    */
   user: UserRef;
   /**
+   * Username 是此人的工号，用来区分同名的人。
+   */
+  username: string;
+  /**
    * Platform 是终端类型：windows、web、android、harmony。
    */
   platform: string;
