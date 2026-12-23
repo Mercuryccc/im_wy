@@ -1,6 +1,6 @@
 // Command imctl 是服务器上的运维命令行：安装、解锁、备份、恢复、升级、审计日志校验、重建搜索索引。
 //
-// 目前只有 version 和 search reindex；其余子命令在「部署、运维与高可用」里实现。
+// 目前只有 version、ca 和 search reindex；其余子命令在「部署、运维与高可用」里实现。
 package main
 
 import (
@@ -17,6 +17,9 @@ const usage = `用法：imctl <子命令>
 
 子命令：
   version          打印版本号
+  ca init          生成内网证书（根 CA、服务 CA、设备 CA 和服务器证书）
+  ca server-cert   改服务器证书里的主机名和 IP
+  ca show          显示根证书指纹和服务器证书
   search reindex   全量重建搜索索引并显示进度；期间搜索照常可用
 
 安装、解锁、备份、恢复、升级等子命令在「部署、运维与高可用」里实现。`
@@ -29,6 +32,11 @@ func main() {
 	switch os.Args[1] {
 	case "version":
 		fmt.Println(version.Version)
+	case "ca":
+		if err := caCmd(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "imctl:", err)
+			os.Exit(1)
+		}
 	case "search":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err := searchCmd(ctx, os.Args[2:])

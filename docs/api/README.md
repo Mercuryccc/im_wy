@@ -266,3 +266,4 @@
 | 公告与文件库 · 公告、文件库与 Office 预览（公告搜索） | http/search.md | `GET /api/v1/search/notices` 有了真实实现。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（搜索文件库的文件） | http/search.md | `GET /api/v1/search/files` 的 `scope=space` 有了真实实现；写明 `path` 从本人看得到的一级开始。接口、字段和协议结构都没有改 |
 | 公告与文件库 · 公告、文件库与 Office 预览（名称按拼音、“全员”和重复发布） | http/spaces.md、http/notices.md、stub.md | 用户 2026-12-23 定的规则：目录列表和空间列表里按名称的地方都改成按拼音，升级前发出的目录列表 `cursor` 不能再用；公告的接收人不含系统内置管理员，`all_user_count`、人数预估、统计和名单一致；同一 `request_id` 始终只发布一次（原来写的是 24 小时内）。接口、字段和协议结构都没有改，接口桩一起改了 |
+| 降级模式 · 证书、地址表与补传（内网证书与 HTTPS） | offline.md、http/client.md | `GET /api/v1/ca/certs`、`/ca`、`/ca/root.crt`、`/ca/root.pem` 有了真实实现，下载页数据的 `root_ca` 有了指纹、主题和到期时间；新增 `imctl ca init`、`server-cert`、`show`，im-server 新增环境变量 `IM_HTTPS_ADDR`。接口、字段和协议结构都没有改 |
