@@ -184,21 +184,25 @@ const actions = computed(() => {
   line-height: 18px;
   color: var(--ink3);
 }
+/* 按钮放不下一行时换行 */
 .acs {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 12px;
 }
 .acf a {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
   min-height: 28px;
   font-size: 13px;
   font-weight: 500;
   color: var(--link);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .acf a:hover {
   text-decoration: underline;
