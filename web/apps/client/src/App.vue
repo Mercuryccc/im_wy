@@ -13,7 +13,7 @@ import RegisterPage from './pages/RegisterPage.vue'
 import MainShell from './shell/MainShell.vue'
 
 const view = ref<'main' | 'login' | 'register'>('login')
-const registerPrefill = ref<{ username?: string; rejectReason?: string }>({})
+const registerPrefill = ref<{ username?: string; password?: string; rejectReason?: string }>({})
 const ssoSystem = ref<string | undefined>(new URLSearchParams(location.search).get('sso') ?? undefined)
 /** 登录页上方的提示：本设备被管理员远程擦除，或退出时连不上服务器，回到登录页时说明。 */
 const loginNotice = ref<string>()
@@ -43,9 +43,14 @@ watch(signedIn, (ok, was) => {
   } else if (was) clearAvatars()
 })
 
-function goRegister(prefill: { username?: string; rejectReason?: string } = {}): void {
+function goRegister(prefill: typeof registerPrefill.value = {}): void {
   registerPrefill.value = prefill
   view.value = 'register'
+}
+
+function backToLogin(): void {
+  registerPrefill.value = {}
+  view.value = 'login'
 }
 
 onMounted(() => {
@@ -69,8 +74,9 @@ onMounted(() => {
     v-if="activeView === 'register'"
     :client="im"
     :initial-username="registerPrefill.username"
+    :initial-password="registerPrefill.password"
     :reject-reason="registerPrefill.rejectReason"
-    @back-to-login="view = 'login'"
+    @back-to-login="backToLogin"
   />
   <LoginPage
     v-else-if="activeView === 'login'"

@@ -1,0 +1,56 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ImClient } from '@im/core'
+import type { AuthRegisterUpdateRequest, AuthRegistration } from '@im/protocol'
+import RegisterPage from '../RegisterPage.vue'
+
+const reg: AuthRegistration = {
+  status: 'rejected',
+  username: 'IT0040',
+  name: '吴涛',
+  dept_id: 3,
+  dept_name: '信息技术部',
+  phone: '13800000000',
+  submitted_at: '2026-12-21T01:26:00Z',
+  reject_reason: '工号与人事记录不一致',
+}
+
+function fakeClient() {
+  const api = {
+    registerDepartments: async () => ({ items: [{ id: 3, name: '信息技术部' }] }),
+    passwordPolicy: async () => ({ min_length: 8, rules: ['digit'] }),
+    register: vi.fn(),
+    registerStatus: vi.fn(async () => reg),
+    registerUpdate: vi.fn(async (_req: AuthRegisterUpdateRequest) => ({ ...reg, status: 'pending', reject_reason: undefined })),
+  }
+  return { api, client: { api, rest: { resolveUrl: (p: string) => p } } as unknown as ImClient }
+}
+
+beforeEach(() => vi.stubGlobal('fetch', async () => new Response('{"status":"ready"}')))
+afterEach(() => vi.unstubAllGlobals())
+
+describe('注册页', () => {
+  it('必填没填：写在对应的输入框下面，不提交', async () => {
+    const { api, client } = fakeClient()
+    const w = mount(RegisterPage, { props: { client } })
+    await flushPromises()
+    await w.get('form').trigger('submit')
+    expect(w.findAll('.errt').map((e) => e.text())).toEqual(['请填写姓名', '请选择部门', '请填写工号', '请填写手机号', '请设置密码'])
+    expect(api.register).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('被退回后重新申请：填好上次的内容，密码不填沿用原来的，走修改接口', async () => {
+    const { api, client } = fakeClient()
+    const w = mount(RegisterPage, { props: { client, initialUsername: 'IT0040', initialPassword: 'x', rejectReason: '工号不一致' } })
+    await flushPromises()
+    expect((w.get('#rf-name').element as HTMLInputElement).value).toBe('吴涛')
+    await w.get('#rf-username').setValue('IT0041')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const req = api.registerUpdate.mock.calls[0]![0]
+    expect([req.username, req.password, req.application.username, req.application.password]).toEqual(['IT0040', 'x', 'IT0041', undefined])
+    expect(w.get('#rs-t').text()).toBe('已提交，等待管理员审核')
+    w.unmount()
+  })
+})
