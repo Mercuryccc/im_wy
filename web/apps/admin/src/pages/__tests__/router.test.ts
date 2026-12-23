@@ -6,7 +6,7 @@ import { useAuthStore } from '../../auth'
 import App from '../../App.vue'
 import LoginPage from '../LoginPage.vue'
 
-const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), api: { me: vi.fn() } }))
+const client = vi.hoisted(() => ({ loadSession: vi.fn(), login: vi.fn(), api: { me: vi.fn() }, rest: { get: vi.fn() } }))
 vi.mock('../../client', () => ({ adminClient: client }))
 
 const ME = { id: 9, username: 'IT0021', display_name: '王强', roles: [{ role: 'sysadmin' }] }
@@ -18,6 +18,7 @@ describe('后台路由和登录', () => {
     client.loadSession.mockReset().mockRejectedValue(new Error('没有会话'))
     client.login.mockReset().mockResolvedValue('ok')
     client.api.me.mockReset().mockResolvedValue(ME)
+    client.rest.get.mockReset().mockRejectedValue(new Error('取不到'))
   })
 
   it('没有登录：打开任何页面都到登录页，地址在 # 后面', async () => {
@@ -51,9 +52,25 @@ describe('后台路由和登录', () => {
     await app.get('button').trigger('click')
     await vi.waitFor(() => expect(app.find('.sidebar').exists()).toBe(true))
     expect(app.find('input[type=password]').exists()).toBe(false)
-    expect(app.get('.topbar-title').text()).toBe('概览与运行监控')
+    expect(app.get('.crumb [aria-current]').text()).toBe('概览与监控')
+    await vi.waitFor(() => expect(app.get('.cluster').text()).toBe('主备状态没有取到'))
     expect(app.get('.user-name').text()).toBe('王强')
     expect(location.hash).toBe('#/overview')
+    app.unmount()
+  })
+
+  it('部门管理员：首页是人员与部门，进不了别的页面，不查主备状态', async () => {
+    client.api.me.mockResolvedValue({ ...ME, roles: [{ role: 'dept_admin', dept_id: 3 }] })
+    client.loadSession.mockResolvedValue(undefined)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createAdminRouter()
+    const app = mount(App, { global: { plugins: [pinia, router] } })
+    await vi.waitFor(() => expect(app.findAll('.menu-item').map((e) => e.text())).toEqual(['人员与部门']))
+    expect(router.currentRoute.value.path).toBe('/org/users')
+    await router.push('/oplog')
+    expect(router.currentRoute.value.path).toBe('/org/users')
+    expect(client.rest.get).not.toHaveBeenCalled()
     app.unmount()
   })
 

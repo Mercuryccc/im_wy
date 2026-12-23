@@ -2,15 +2,19 @@
  * 后台路由（后台框架交付项）：登录页 + 框架布局 + 各业务页面占位。
  *
  * A 的业务页面交付时：把对应占位路由的 component 换成业务页面组件，
- * meta.title / meta.deliverable 保持不变（菜单与页面标题依赖它们）。
+ * meta.title / meta.deliverable 保持不变（页面标题依赖它们；菜单和面包屑的名称在 menus.ts）。
  * 守卫：未登录（无后台角色）→ /login；已登录访问 /login → 首页。
  */
 import { createRouter, createWebHashHistory, type Router } from 'vue-router'
 import { useAuthStore } from './auth'
 import AdminLayout from './layouts/AdminLayout.vue'
+import { homePath } from './menus'
 import DemoPage from './pages/DemoPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PlaceholderPage from './pages/PlaceholderPage.vue'
+
+/** 首页按角色定：部门管理员看不到概览，进来就是人员与部门。 */
+const home = (): string => homePath(useAuthStore().identity?.roles ?? ['sysadmin'])
 
 export function createAdminRouter(): Router {
   const router = createRouter({
@@ -23,7 +27,7 @@ export function createAdminRouter(): Router {
         path: '/',
         component: AdminLayout,
         children: [
-          { path: '', redirect: '/overview' },
+          { path: '', redirect: home },
           // —— 业务页面占位：A 交付时替换 component（meta 不动）——
           { path: 'overview', component: PlaceholderPage, meta: { title: '概览与运行监控', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'org/users', component: PlaceholderPage, meta: { title: '人员与部门', deliverable: 'admin-web-org', roles: ['sysadmin', 'dept_admin'] } },
@@ -34,11 +38,11 @@ export function createAdminRouter(): Router {
           { path: 'ops/backup', component: PlaceholderPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'open/apps', component: PlaceholderPage, meta: { title: '应用与机器人', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'open/sso', component: PlaceholderPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
-          { path: 'ai/models', component: PlaceholderPage, meta: { title: 'AI 模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
-          { path: 'ai/usage', component: PlaceholderPage, meta: { title: 'AI 用量与知识库', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
+          { path: 'ai/models', component: PlaceholderPage, meta: { title: '模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
+          { path: 'ai/usage', component: PlaceholderPage, meta: { title: '用量与知识库', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
           // —— 示例页：C 交付，用全部公共组件 ——
           { path: 'demo', component: DemoPage, meta: { title: '示例页：公共组件用法', roles: ['sysadmin', 'dept_admin'] } },
-          { path: ':pathMatch(.*)*', redirect: '/overview' },
+          { path: ':pathMatch(.*)*', redirect: home },
         ],
       },
     ] as unknown) as Parameters<typeof createRouter>[0]['routes'],
@@ -52,7 +56,7 @@ export function createAdminRouter(): Router {
     if (!auth.loaded) await auth.loadSession()
     if (!auth.isLoggedIn || !auth.hasAdminRole()) return '/login'
     const roles = to.meta.roles as string[] | undefined
-    if (roles && !roles.some((r) => auth.identity?.roles.includes(r as never))) return '/overview'
+    if (roles && !roles.some((r) => auth.identity?.roles.includes(r as never))) return home()
     return true
   })
   return router
