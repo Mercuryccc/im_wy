@@ -130,6 +130,15 @@ func (q *Queries) DeleteUserRoles(ctx context.Context, userID int64) error {
 	return err
 }
 
+const deleteVisibilityRule = `-- name: DeleteVisibilityRule :exec
+DELETE FROM visibility_rules WHERE id = ?
+`
+
+func (q *Queries) DeleteVisibilityRule(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteVisibilityRule, id)
+	return err
+}
+
 const insertAdminUser = `-- name: InsertAdminUser :execlastid
 INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
                    must_change_password, org_seq, created_at, updated_at)
@@ -253,6 +262,34 @@ func (q *Queries) InsertUserRole(ctx context.Context, arg InsertUserRoleParams) 
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const insertVisibilityRule = `-- name: InsertVisibilityRule :execlastid
+INSERT INTO visibility_rules (kind, subject, scope, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertVisibilityRuleParams struct {
+	Kind      string
+	Subject   json.RawMessage
+	Scope     json.RawMessage
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (q *Queries) InsertVisibilityRule(ctx context.Context, arg InsertVisibilityRuleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertVisibilityRule,
+		arg.Kind,
+		arg.Subject,
+		arg.Scope,
+		arg.Enabled,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const listAdminUsers = `-- name: ListAdminUsers :many
@@ -633,6 +670,29 @@ func (q *Queries) UpdateDepartment(ctx context.Context, arg UpdateDepartmentPara
 		arg.Code,
 		arg.LeaderIds,
 		arg.OrgSeq,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const updateVisibilityRule = `-- name: UpdateVisibilityRule :exec
+UPDATE visibility_rules SET subject = ?, scope = ?, enabled = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateVisibilityRuleParams struct {
+	Subject   json.RawMessage
+	Scope     json.RawMessage
+	Enabled   bool
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) UpdateVisibilityRule(ctx context.Context, arg UpdateVisibilityRuleParams) error {
+	_, err := q.db.ExecContext(ctx, updateVisibilityRule,
+		arg.Subject,
+		arg.Scope,
+		arg.Enabled,
 		arg.UpdatedAt,
 		arg.ID,
 	)

@@ -87,6 +87,7 @@ type Querier interface {
 	DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) error
 	DeleteUserRoles(ctx context.Context, userID int64) error
 	DeleteVersionsOfSpace(ctx context.Context, spaceID int64) error
+	DeleteVisibilityRule(ctx context.Context, id int64) error
 	// 这些部门的部门管理员。
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
 	// userID 在其中的部门群：部门 ID 和会话 ID。
@@ -187,6 +188,7 @@ type Querier interface {
 	InsertUpload(ctx context.Context, arg InsertUploadParams) error
 	InsertUserDepartment(ctx context.Context, arg InsertUserDepartmentParams) error
 	InsertUserRole(ctx context.Context, arg InsertUserRoleParams) error
+	InsertVisibilityRule(ctx context.Context, arg InsertVisibilityRuleParams) (int64, error)
 	IsSysadmin(ctx context.Context, userID int64) (bool, error)
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
@@ -483,6 +485,7 @@ type Querier interface {
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
 	UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
+	UpdateVisibilityRule(ctx context.Context, arg UpdateVisibilityRuleParams) error
 	// 把刚上传、还没用掉的公告附件放进草稿；已经在别的草稿或公告里时不改（影响 0 行）。
 	UseNoticeFile(ctx context.Context, arg UseNoticeFileParams) (int64, error)
 	// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。

@@ -181,17 +181,18 @@ func (q *Queries) ListUserDepartments(ctx context.Context) ([]ListUserDepartment
 }
 
 const listVisibilityRules = `-- name: ListVisibilityRules :many
-SELECT id, kind, subject, COALESCE(scope, JSON_OBJECT()) AS scope, enabled
+SELECT id, kind, subject, COALESCE(scope, JSON_OBJECT()) AS scope, enabled, updated_at
 FROM visibility_rules
 ORDER BY id
 `
 
 type ListVisibilityRulesRow struct {
-	ID      int64
-	Kind    string
-	Subject json.RawMessage
-	Scope   json.RawMessage
-	Enabled bool
+	ID        int64
+	Kind      string
+	Subject   json.RawMessage
+	Scope     json.RawMessage
+	Enabled   bool
+	UpdatedAt time.Time
 }
 
 // scope 可为 NULL（dept_isolation），同上读成空对象。
@@ -210,6 +211,7 @@ func (q *Queries) ListVisibilityRules(ctx context.Context) ([]ListVisibilityRule
 			&i.Subject,
 			&i.Scope,
 			&i.Enabled,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

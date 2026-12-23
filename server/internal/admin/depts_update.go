@@ -72,6 +72,8 @@ func (x *change) updateDept(ctx context.Context, d *org.Dept, req protocol.Admin
 			fields["parent_id"] = "required"
 		case slices.Contains(snap.Subtree(d.ID), parent):
 			fields["parent_id"] = "cycle"
+		case isolated(snap, d.ID, parent):
+			fields["parent_id"] = "isolated"
 		}
 	}
 	if req.LeaderIDs != nil {
@@ -131,6 +133,15 @@ func (x *change) updateDept(ctx context.Context, d *org.Dept, req protocol.Admin
 	}
 	return x.q.UpdateDepartment(ctx, db.UpdateDepartmentParams{ParentID: nullID(parent), Name: name, Sort: int32(sort), //nolint:gosec // 同上
 		Code: nullString(code), LeaderIds: raw, OrgSeq: seq, UpdatedAt: x.now, ID: d.ID})
+}
+
+// isolated 报告把部门 id 移到 parent 下面后，启用中的部门隔离规则的双方会不会成为上下级：那样下级部门的人会看不到自己部门的人。
+func isolated(snap *org.Snapshot, id, parent int64) bool {
+	sub, above := snap.Subtree(id), snap.Ancestors(parent)
+	return slices.ContainsFunc(snap.Rules(), func(r org.Rule) bool {
+		in := func(i, j int) bool { return slices.Contains(sub, r.DeptIDs[i]) && slices.Contains(above, r.DeptIDs[j]) }
+		return r.Enabled && r.Kind == org.RuleDeptIsolation && (in(0, 1) || in(1, 0))
+	})
 }
 
 // moveDept 取要求全量同步的变更序号，更新 d 和全部下级的路径，并通知成员：各级上级部门的空间随之增减。

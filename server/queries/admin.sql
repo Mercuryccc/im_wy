@@ -101,3 +101,12 @@ WHERE id = sqlc.arg(id) OR sqlc.arg(id) = 0 AND (status = 'pending' OR reviewed_
 UPDATE registrations
 SET status = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?, user_id = ?
 WHERE id = ?;
+
+-- name: InsertVisibilityRule :execlastid
+INSERT INTO visibility_rules (kind, subject, scope, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: UpdateVisibilityRule :exec
+UPDATE visibility_rules SET subject = ?, scope = ?, enabled = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteVisibilityRule :exec
+DELETE FROM visibility_rules WHERE id = ?;
