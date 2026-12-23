@@ -75,7 +75,7 @@
 
 ### 跨源访问
 
-- 浏览器端和接口同源，用不到。桌面端的页面从安装包里加载，来源是 `http://tauri.localhost`，访问服务器属于跨源：服务端只对这一个来源的 `/api/` 和 `/readyz` 返回跨源响应头（预检结果缓存 2 小时，可读响应头 `Content-Range`），其他来源一律没有，浏览器会拦下。
+- 浏览器端和接口同源，用不到。桌面端的页面从安装包里加载，来源是 `http://tauri.localhost`，访问服务器属于跨源：服务端只对这一个来源的 `/api/` 和 `/readyz` 返回跨源响应头（预检结果缓存 2 小时，可读响应头 `Content-Range`、`Retry-After`），其他来源一律没有，浏览器会拦下。
 - 跨源请求不能带 Cookie（不返回 `Access-Control-Allow-Credentials`）：桌面端请求时用 `credentials: 'omit'`，令牌放在请求头和请求体里。
 - 允许的请求头：`Authorization`、`Content-Type`、`Range`、`If-Range`、`X-Chunk-SHA256`。接口要用别的请求头时，服务端也要加（`server/internal/httpapi/cors.go`）。
 
@@ -338,3 +338,4 @@
 | 降级模式 · 接口桩（没有上报局域网地址的终端） | stub.md | 接口桩改为和 offline.md 一致：Windows 终端没有上报能用的 `lan_addrs` 时照常收 `ca_crl` 和地址表，只是不出现在别人的地址表里。接口和字段没有改 |
 | 管理后台与审计 · 操作日志与管理后台接口第二次复核的修正 | http/audit.md、http/admin.md、stub.md | 清理操作日志中断时，正在删的一批回滚，`deleted` 与实际一致，SSH 断开也写日志；锚点文件读到一半出错时按没有锚点返回；翻页不重复写的 10 分钟从最近一次写日志算起；接口桩的登录、查申请也检查工号长度，`admin.user.disable_cleanup` 带 `removed_shares`；写明导入的两个上限。接口和字段没有改 |
 | 工作台 · 工作台应用列表与免密打开（自带功能） | http/workbench.md | `GET /api/v1/workbench/apps` 的自带功能有了真实实现，公告带未读数角标，AI 助手标为暂不可用；接入系统和登录码等开放平台、统一认证做好后接上。接口和字段没有改 |
+| 账号、组织与登录 · 内置管理员与网页托管复核的修正 | http/auth.md、http/admin.md、http/audit.md、README.md | `imctl admin create` 在没有部门的系统里一起建好最上级部门“本单位”，并作废工号 `admin` 还没通过的注册申请；没有最上级部门时导入返回 409 `conflict`；工号已有另外建的账号时，申请人的密码不再能查申请进度，也不会清零输错次数；两条命令的操作日志补上操作对象；输出到 `/dev/null` 时也不执行；跨源响应可以读 `Retry-After`；用 `nohup` 运行的 `imctl audit` 不受 SSH 断开影响。字段没有改 |
