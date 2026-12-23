@@ -233,6 +233,7 @@ async function copy(): Promise<void> {
             :file="card"
             :direct="fileState?.direct"
             @open="emit('openImage', vm)"
+            @receive="emit('download', vm)"
           />
           <FileCard
             v-else
@@ -655,6 +656,7 @@ async function copy(): Promise<void> {
             :file="card"
             :direct="fileState?.direct"
             @open="emit('openImage', vm)"
+            @receive="emit('download', vm)"
           />
           <FileCard
             v-else

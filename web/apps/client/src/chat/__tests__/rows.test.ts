@@ -157,8 +157,8 @@ describe('直连消息', () => {
   const ack = (userId: number) => ({ user_id: userId, device_id: String(userId * 10) })
   const own = (p2p: Partial<NonNullable<StoredMessage['p2p']>>, partial: Partial<StoredMessage> = {}) =>
     msg('d1', 0, MINUTE, { sender_id: 9, seq: undefined, p2p: { state: 'pending', ...p2p }, ...partial })
-  const status = (convType: string, p2p: Parameters<typeof own>[0], resyncing = false) =>
-    take(messages([own(p2p)], { direct: { convType, resyncing, since: 0 } }), 1)[0].direct?.text
+  const status = (convType: string, p2p: Parameters<typeof own>[0], connected = false) =>
+    take(messages([own(p2p)], { direct: { convType, connected, since: 0 } }), 1)[0].direct?.text
 
   it('投递文字：送达、等待、拒收、待补传、未能存档', () => {
     expect(status('direct', { acks: [ack(21)] })).toBe('已送达 · 直连')
@@ -170,12 +170,15 @@ describe('直连消息', () => {
     expect(status('group', {})).toBe('等服务器恢复后送达')
     expect(status('self', {})).toBe('已保存在本机')
     expect(status('direct', { acks: [ack(21)] }, true)).toBe('已送达 · 待补传到服务器')
+    // 已经连上服务器：不再说等对方上线、等服务器恢复，也不说对方没有接收
+    for (const type of ['direct', 'group', 'self']) expect(status(type, {}, true)).toBe('待补传到服务器')
+    expect(status('direct', { refused: [{ ...ack(21), code: 'not_contact' }] }, true)).toBe('待补传到服务器')
     expect(status('direct', { state: 'rejected', reason: 'cert_revoked' }, true)).toBe('未能存档：这台电脑的直连证书已被吊销')
     expect(status('direct', { state: 'archived', acks: [ack(21)] })).toBeUndefined()
   })
 
   it('还没存档的消息不能撤回，也没有已读人数', () => {
-    const [row] = take(messages([own({ acks: [ack(21)] })], { direct: { convType: 'direct', resyncing: false, since: 0 } }), 1)
+    const [row] = take(messages([own({ acks: [ack(21)] })], { direct: { convType: 'direct', connected: false, since: 0 } }), 1)
     expect(row.canRecall).toBe(false)
     expect(row.read).toBeUndefined()
   })
@@ -192,7 +195,7 @@ describe('直连消息', () => {
 
   it('“已切换到局域网直连”放在切换之后的第一条消息前面', () => {
     const list = [msg('m1', 1, 10 * MINUTE), msg('m2', 2, MINUTE)]
-    const rows = buildRows(list, ctx({ direct: { convType: 'group', resyncing: false, since: NOW - 5 * MINUTE } }))
+    const rows = buildRows(list, ctx({ direct: { convType: 'group', connected: false, since: NOW - 5 * MINUTE } }))
     const at = rows.findIndex((r) => r.kind === 'system')
     expect(rows[at]).toMatchObject({ icon: 'direct' })
     expect((rows[at] as { text: string }).text).toContain('服务器连接中断，已切换到局域网直连')

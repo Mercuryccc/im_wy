@@ -7,7 +7,7 @@ import { computed } from 'vue'
 import { formatMessageTime } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { im } from '../client'
-import { backlog, backlogText, directOn, lastOnlineAt, reachCount, resync, retries, serverDown } from '../im/direct'
+import { backlog, backlogText, directOn, directProblem, lastOnlineAt, reachCount, resync, retries, serverDown } from '../im/direct'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -97,7 +97,7 @@ const queued = computed(() => resync.value ?? backlog.value)
           </span>
           <span v-else>
             <b>不能直连收发</b>
-            <small>这台电脑没有可用的直连证书，消息等服务器恢复后发出。</small>
+            <small>{{ directProblem || '这台电脑没有可用的直连证书' }}，消息等服务器恢复后发出。</small>
           </span>
         </div>
       </section>

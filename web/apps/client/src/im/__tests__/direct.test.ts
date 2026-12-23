@@ -1,0 +1,138 @@
+// @vitest-environment node
+// jsdom 的 Blob 读不出内容，算不了要直连发送的文件的校验值
+/** 降级直连在界面上的接线：提醒、重连次数、不能直连的原因、成员名单、发文件后的传输列表。 */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import 'vue' // 在下面垫 document 之前加载
+import type { StoredMessage } from '@im/core'
+
+const h = vi.hoisted(() => {
+  const on: Record<string, Array<(v: never) => void>> = {}
+  const calls: string[] = []
+  /** 没有列出来的接口：on 开头的登记回调，其余一直不返回（像断了网）。 */
+  const deep = (name: string): unknown =>
+    new Proxy(() => undefined, {
+      get: (_, key) => (typeof key === 'string' && key !== 'then' ? deep(`${name}.${key}`) : undefined),
+      apply: (_, __, args: never[]) => {
+        if (/\.on[A-Z]/.test(name)) {
+          const list = (on[name.slice(3)] ??= [])
+          list.push(args[0] as never)
+          return () => list.splice(list.indexOf(args[0] as never), 1)
+        }
+        if (/\.(set|now|serverNow)/.test(name)) return undefined
+        calls.push(name.slice(3))
+        return new Promise(() => undefined)
+      },
+    })
+  const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [] }
+  const im = new Proxy(own, { get: (t, key) => (key in t ? t[key as string] : deep(`im.${String(key)}`)) })
+  const emit = (name: string, v: unknown) => [...(on[name] ?? [])].forEach((cb) => cb(v as never))
+  const setState = (s: string) => {
+    own.state = s
+    emit('onStateChange', s)
+  }
+  return { im, own, calls, emit, setState, shown: [] as string[] }
+})
+vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false }))
+vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
+
+const target = { addEventListener: () => undefined, removeEventListener: () => undefined }
+vi.stubGlobal('document', { ...target, visibilityState: 'hidden', hasFocus: () => false })
+vi.stubGlobal('window', { ...target })
+vi.stubGlobal('location', { hash: '', href: 'http://localhost/' })
+vi.stubGlobal('history', { replaceState: () => undefined, pushState: () => undefined })
+
+const session = await import('../session')
+const direct = await import('../direct')
+const { systemNotify } = await import('../system-notify')
+const { directSender, sendFiles, transferPanelOpen, uploads } = await import('../transfers')
+
+const settle = () => new Promise((r) => setTimeout(r, 30))
+
+const message = (id: string, extra: Partial<StoredMessage> = {}): StoredMessage =>
+  ({ id, conv_id: 7, seq: 3, hlc: '118000000000000000', sender_id: 17, sender_kind: 'user', kind: 'text', content: { text: '在吗' }, origin: 'p2p', created_at: '2026-12-24T01:00:00Z', ...extra }) as StoredMessage
+
+beforeAll(async () => {
+  systemNotify.current = { available: () => true, show: (n: { key: string }) => !!h.shown.push(n.key) } as never
+  await session.engine.store.putConversation({ id: 7, type: 'direct', max_seq: 2, peer_user: { id: 17, display_name: '张伟' } } as never)
+  await session.engine.store.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active' } as never)
+  session.start()
+  await settle()
+})
+beforeEach(() => {
+  h.shown.length = 0
+  h.calls.length = 0
+})
+afterAll(async () => {
+  session.stop()
+  await settle() // 清地址栏的那一步是异步的
+  vi.unstubAllGlobals()
+})
+
+describe('降级直连的界面接线', () => {
+  it('直连时提醒过的消息，补传后服务端再推来不重复提醒；没直连收到过的照常提醒', async () => {
+    await session.engine.store.putMessage(message('m-direct', { seq: undefined, p2p: { state: 'pending', raw: 'x', received_at: '2026-12-24T01:00:01Z' } }))
+    h.emit('onPush', { t: 'msg.push', d: message('m-direct') })
+    h.emit('onPush', { t: 'msg.push', d: message('m-other', { seq: 4 }) })
+    await settle()
+    expect(h.shown).toEqual(['m-other'])
+  })
+
+  it('重连次数跟着每次重试走，浏览器端也一样', () => {
+    h.setState('reconnecting')
+    h.setState('degraded')
+    h.emit('onRetry', 8)
+    expect(direct.retries.value).toBe(8)
+    h.emit('onRetry', 9)
+    expect(direct.retries.value).toBe(9)
+  })
+
+  it('降级时打开群聊：不请求成员和已读，不用等超时', async () => {
+    h.setState('degraded')
+    await session.openConversation(8)
+    await settle()
+    expect(h.calls.filter((c) => c === 'convs.members' || c === 'convs.reads')).toEqual([])
+    h.setState('online')
+  })
+
+  it('直连收到 @ 本人的消息：会话列表有标记，看过就没有', () => {
+    const conv = { id: 8, type: 'group', max_seq: 2, read_seq: 2 } as never as StoredMessage
+    const shown = (extra: object) => session.convDisplay({ kind: 'conv', conv: { ...conv, ...extra } } as never).mention
+    expect([shown({}), shown({ mention_local: true }), shown({ mention_seq: 3 }), shown({ mention_seq: 2 })]).toEqual([false, true, true, false])
+  })
+
+  it('已直连发出的文件不展开传输列表；排进上传队列的才展开', async () => {
+    const file = new File(['x'], '方案.docx')
+    vi.spyOn(uploads, 'check').mockResolvedValue(undefined)
+    const { active, send } = directSender
+    Object.assign(directSender, { active: () => true, send: async () => true })
+    expect(await sendFiles(7, [file])).toBe(1)
+    expect([transferPanelOpen.value, uploads.list().length]).toEqual([false, 0])
+    directSender.send = async () => false
+    expect(await sendFiles(7, [file])).toBe(1)
+    expect([transferPanelOpen.value, uploads.list().length]).toEqual([true, 1])
+    Object.assign(directSender, { active, send })
+  })
+
+  it('端口被占用、没有局域网地址的桌面端：不算能直连，写明原因', async () => {
+    direct.stopDirect()
+    const link = new Proxy({ bind: async () => undefined } as Record<string, unknown>, {
+      get: (t, k) => (k in t ? t[k as string] : async () => undefined),
+    })
+    await direct.installDirect({ link } as never)
+    direct.startDirect(session.engine, () => true)
+    await settle()
+    h.setState('reconnecting')
+    h.setState('degraded')
+    await settle()
+    expect(direct.directOn.value).toBe(false)
+    expect(direct.directProblem.value).toBe('这台电脑没有局域网地址，或直连端口被别的程序占用')
+    link.bind = async () => ({ lan_addrs: ['10.1.2.3'], p2p_port: 47100 })
+    h.emit('onRetry', 1)
+    await settle() // 重连前先取到新地址，认证时报给服务器
+    h.setState('online')
+    await settle()
+    h.setState('degraded')
+    await settle()
+    await vi.waitFor(() => expect(direct.directProblem.value).toBe('这台电脑没有可用的直连证书')) // 界面最多隔 200 毫秒刷新
+  })
+})
