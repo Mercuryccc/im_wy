@@ -10,15 +10,16 @@ import type { Robot } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { toast } from '../im/notify'
 import RobotForm from './RobotForm.vue'
 import RobotSecretCard from './RobotSecretCard.vue'
-import { ROBOT_FORMATS, useRobots, type RobotDraft } from './robots'
+import { changedKeys, draftOf, rebase, ROBOT_FORMATS, useRobots, type RobotDraft } from './robots'
 
 /** manager：抽屉里看到的身份，转让群主后马上就变，不等列表重新取。 */
 const props = defineProps<{ convId: number; manager: boolean }>()
 const emit = defineEmits<{ lost: [] }>()
 const bots = useRobots(() => props.convId, () => emit('lost'))
-const { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless } = bots
+const { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, unsureAdd } = bots
 void bots.load()
 
 const editId = ref<number>()
@@ -39,17 +40,28 @@ function about(r: Robot): string {
   return [r.desc, ROBOT_FORMATS[r.format]].filter(Boolean).join(' · ')
 }
 
+/** 打开设置时重新取一次：列表是打开抽屉时的，表单里没动过的栏目会跟着换成最新的。 */
 function edit(id: number | undefined): void {
   errors.value = {}
   editId.value = id
+  if (id !== undefined) void bots.load()
 }
 
 async function add(draft: RobotDraft): Promise<void> {
   if (await bots.add(draft)) formKey.value += 1
 }
 
+/** 保存前再取一次：别人改了同一项就先不提交，表单里会写明改成了什么，核对后再点一次才换成本人填的。 */
 async function save(draft: RobotDraft, base: RobotDraft): Promise<void> {
-  if (editing.value && (await bots.update(editing.value, base, draft))) edit(undefined)
+  if (!changedKeys(base, draft).length) return edit(undefined)
+  if (busy.value) return
+  const got = await bots.recheck()
+  if (!got) return toast('没有取到最新的设置，这次没有保存，请稍后重试', 'bad', 6000)
+  const now = editing.value
+  if (!now) return toast('这个机器人已经被别人删除，没有保存', 'bad', 6000)
+  if (!canManage.value || blocked.value) return toast('现在不能修改这个机器人，没有保存', 'bad', 6000)
+  if (rebase(base, draft, draftOf(now)).length) return
+  if (await bots.update(now, base, draft)) edit(undefined)
 }
 
 async function confirmAsk(): Promise<void> {
@@ -65,6 +77,7 @@ defineExpose({
   count: computed(() => (list.value ? robots.value.length : undefined)),
   unsaved,
   load: bots.load,
+  stay: () => card.value?.stay(),
   /** 按 Esc 时先退回列表；已经在列表时返回 false。 */
   back(): boolean {
     if (secret.value) card.value?.done()
@@ -91,6 +104,25 @@ defineExpose({
       v-show="!secret"
       class="rbp"
     >
+      <div
+        v-if="list && failed"
+        class="note s-warn"
+        role="alert"
+      >
+        <ImIcon
+          name="warn"
+          :size="16"
+        />
+        <span class="fill">{{ unsureAdd ? '刚才的添加没有收到结果，列表也没有取到。请先重试，看看列表里有没有' : '群机器人没有取到最新的，下面可能不是最新情况' }}</span>
+        <button
+          type="button"
+          class="btn btn-sm"
+          @click="bots.load()"
+        >
+          重试
+        </button>
+      </div>
+
       <!-- 单个机器人的设置 -->
       <template v-if="editing && canManage">
         <button
@@ -291,7 +323,13 @@ defineExpose({
                 name="lock"
                 :size="14"
               />添加后显示 Webhook 地址，只显示一次。地址只在内网可用；系统管理员可在后台全局关闭群机器人。</span>
+              <span
+                v-if="unsureAdd"
+                class="help"
+                role="status"
+              >{{ failed ? '取到最新的列表以后才能再添加' : '正在核对列表…' }}</span>
               <button
+                v-else
                 type="submit"
                 class="btn btn-p"
                 :disabled="busy"

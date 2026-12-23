@@ -138,6 +138,21 @@ it('不合法的网址里写了转义：反斜杠不显示，后面的标点按�
   expect(parseInline('[文档](https://a.cn/user\\_guide)')).toEqual([{ t: 'a', href: 'https://a.cn/user_guide', c: [{ t: 'text', text: '文档' }] }])
 })
 
+it('能点的网址里写了转义：显示和链接都不带反斜杠', () => {
+  const guide = '<a https://a.cn/user_guide>https://a.cn/user_guide</a>'
+  expect(il('见 https://a.cn/user\\_guide。')).toBe(`见 ${guide}。`)
+  expect(il('见 <https://a.cn/user\\_guide> 一节')).toBe(`见 ${guide} 一节`)
+  expect(il('_见 https://a.cn/user\\_guide_')).toBe(`<i>见 ${guide}</i>`)
+  // 直接写的遇到 * 就结束，反斜杠不留在地址里
+  expect(il('https://a.cn/x\\*y')).toBe('<a https://a.cn/x>https://a.cn/x</a>*y')
+  expect(il('<https://a.cn/x\\*y>')).toBe('<a https://a.cn/x*y>https://a.cn/x*y</a>')
+  expect(il('<https://a.cn/x\\>')).toBe('<<a https://a.cn/x>https://a.cn/x</a>>')
+  expect(il('[a](https://a.cn/x\\)y) 完')).toBe('<a https://a.cn/x)y>a</a> 完')
+  expect(il('[a](https://a.cn/x\\\\) 完')).toBe('<a https://a.cn/x/>a</a> 完')
+  expect(il('[a](https://a.cn/x_(1)) 完')).toBe('<a https://a.cn/x_(1)>a</a> 完')
+  expect(il('[a](javascript\\:alert(1))')).not.toContain('<a')
+})
+
 it('粗体里的路径含 **：整句是粗体，路径原样', () => {
   for (const s of ['请勿删除 src/**/*.ts 文件', 'src/**/*.ts', '备份 /data/**/*.log，勿动', '/api/**/admin']) expect(il(`**${s}** 已改`)).toBe(`<b>${s}</b> 已改`)
   expect(il('**清理 logs/** 目录')).toBe('<b>清理 logs/</b> 目录')
@@ -158,7 +173,7 @@ it('故意写得很怪的长内容：很快处理完，嵌套有上限', () => {
     parseMarkdown(text)
     expect(performance.now() - t0, text.slice(0, 8)).toBeLessThan(200)
   }
-  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '](', '`', '`a``', '<https://', 'https://', 'https://%', 'https://\\', 'http://ip:port/\\*', '**a/**/', 'http://[', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
+  for (const unit of ['*a ', '*a', '**a_', '_a* ', '[', '![', '[a](', '[a](b ', '[a](\\(', '[a](\\\\', '](', '`', '`a``', '<https://', 'https://', 'https://%', 'https://\\', 'http://ip:port/\\*', '**a/**/', 'http://[', '(((', '\\', '> ', '>', '`a`` ', '- ', '- + ', '1. ', '# ', '***a', '[*a](https://a.cn)', '"', '- a\n  ', '\n', '~~~\n', '  ']) {
     const long = unit.repeat(Math.ceil(N / unit.length))
     for (const text of [long, `[x](${long}`, `**${long}**`]) {
       const t0 = performance.now()

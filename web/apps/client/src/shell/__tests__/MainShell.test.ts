@@ -29,10 +29,11 @@ const NAMES: Record<number, string> = { 1: '甲群', 2: '乙群' }
 
 /** 机器人页里有没有还没复制的地址。 */
 const unsaved = ref(false)
+const stay = vi.fn()
 const RobotPanel = {
   props: ['convId', 'manager'],
   setup(_: unknown, { expose }: { expose: (x: object) => void }) {
-    expose({ unsaved, count: 1, load: () => {}, back: () => false })
+    expose({ unsaved, count: 1, load: () => {}, back: () => false, stay })
     return () => null
   },
 }
@@ -101,6 +102,35 @@ describe('群设置抽屉', () => {
     await button(w, '.mdf .btn', '仍然关闭').trigger('click')
     await flushPromises()
     expect(w.get('#gs-title').text()).toContain('乙群')
+  })
+
+  it('要问的时候先收起机器人页自己的框；在选人页点“回去复制”直接回到机器人页', async () => {
+    const w = open()
+    await groupSettings(w, 1)
+    unsaved.value = true
+    await button(w, 'button', '添加成员').trigger('click')
+    expect(w.find('[role="tab"]').exists()).toBe(false)
+    stay.mockClear()
+    activeConvId.value = 2
+    await flushPromises()
+    expect([stay.mock.calls.length, w.findAll('.mdl').length]).toEqual([1, 1])
+    await button(w, '.mdf .btn', '回去复制').trigger('click')
+    expect(w.get('[role="tab"][aria-selected="true"]').text()).toContain('群机器人')
+  })
+
+  it('退出群聊：有没复制的地址时，确认框里写明不能自己重置', async () => {
+    vi.mocked(im.convs.get).mockImplementation(async (id) => ({
+      id, type: 'group', name: '甲群', owner_id: 12, role: 'admin', status: 'active', member_count: 2, max_seq: 1, joined_seq: 0, read_seq: 1,
+      unread: 0, pinned: false, muted: false, created_at: '2026-12-01T00:00:00.000Z',
+    }))
+    const w = open()
+    await groupSettings(w, 1)
+    await button(w, '[role="tab"]', '设置').trigger('click')
+    await button(w, '.dz .btn', '退出群聊').trigger('click')
+    expect(w.get('.mdl').text()).not.toContain('还没有复制')
+    unsaved.value = true
+    await nextTick()
+    expect(w.get('.mdl').text()).toContain('机器人的新地址或密钥还没有复制，退出后不能再查看，也不能自己重置。')
   })
 
   it.each([

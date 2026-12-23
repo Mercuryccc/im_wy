@@ -45,9 +45,11 @@ const PLAIN = /[^\\\n`<h![\]*_]+/y
 /** 遇到 [ 也结束，后面可能是另一个 [文字](地址)。 */
 const BARE_URL = /https?:\/\/[^\s<>"'`*|[\]，。；：！？、（）【】《》“”]+/y
 const ANGLE_URL = /<(https?:\/\/[^\s<>]{1,2048})>/y
-/** ] 后面的 (地址 "说明")；地址里可以有一层括号。 */
-const DEST = /\([ \t]*<?((?:[^\s<>()]|\([^\s<>()]{0,500}\)){1,2048})>?(?:[ \t]+(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'))?[ \t]*\)/y
+/** ] 后面的 (地址 "说明")；地址里可以有一层括号，写成 \( \) 的不算括号。 */
+const DEST = /\([ \t]*<?((?:\\[\\()]|\\(?![\\()])|[^\s<>()\\]|\((?:\\[\\()]|\\(?![\\()])|[^\s<>()\\]){0,500}\)){1,2048})>?(?:[ \t]+(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'))?[ \t]*\)/y
 const ESCAPABLE = /[!-/:-@[-`{-~]/
+/** 末尾单出来的 \，后面的标点归它管。 */
+const LONE_ESCAPE = /[^\\](?:\\\\)*\\$/
 const ESCAPES = /\\([!-/:-@[-`{-~])/g
 const WORD = /[\p{L}\p{N}_]/u
 /** * 后面是这些时多半是文件名、路径或 count(*)，不是强调的开头。 */
@@ -143,17 +145,18 @@ export function parseInline(src: string): MdInline[] {
       let url = m ? (m[1] ?? m[0]) : ''
       // 句末标点、用来配对的 _ 不算网址的一部分
       if (c === 'h') url = trimUrl(url, marks.some((k) => k.ch === '_') ? '.,;:!?_' : '.,;:!?')
-      const href = url && webHref(url)
+      const lone = LONE_ESCAPE.test(url)
+      if (c === 'h' && lone) url = url.slice(0, -1)
+      const plain = url.replace(ESCAPES, '$1')
+      // <网址\> 里的 > 是普通文字，不是结尾
+      const href = plain && !(c === '<' && lone) ? webHref(plain) : undefined
       if (href) {
-        push({ t: 'a', href, c: [{ t: 'text', text: url }] })
+        push({ t: 'a', href, c: [{ t: 'text', text: plain }] })
         i += c === 'h' ? url.length : m![0].length
       } else {
         // 不合法的网址整段当文字，不从里面下一个 h 再认一遍：一长串这样的网址，处理时间也只和长度成正比
-        let skip = c === 'h' && url ? url : c
-        // 当文字以后，里面的转义照常去掉；末尾单出来的 \ 留给下一轮，和后面的标点一起处理
-        if (/[^\\](?:\\\\)*\\$/.test(skip)) skip = skip.slice(0, -1)
-        text += skip.replace(ESCAPES, '$1')
-        i += skip.length
+        text += c === 'h' && url ? plain : c
+        i += c === 'h' && url ? url.length : 1
       }
     } else if (c === '[' || (c === '!' && next === '[')) {
       const mark = c === '[' ? '[' : '!['

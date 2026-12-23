@@ -87,6 +87,48 @@ describe('管理机器人', () => {
     await vi.waitFor(() => expect(bots.robots.value[0]!.disabled_by_admin).toBe(true))
   })
 
+  it('停用没收到结果：不说没有连上服务器，让人看列表里的状态', async () => {
+    const bots = await open()
+    api.enableRobot.mockRejectedValue(new ApiError(504, 'internal', '请求失败（504）'))
+    api.robots.mockResolvedValue({ items: [robot(12, { status: 'disabled' })], can_manage: true, max_robots: 10 })
+    await bots.setEnabled(robot(12), false)
+    expect(toast.mock.lastCall![0]).toBe('没有收到结果，请看看列表里是不是已经停用')
+  })
+
+  it('添加时启用了签名、没收到结果：说明地址和密钥都要重置，多出来的那个提醒没有拿到密钥', async () => {
+    const same = robot(12, { name: '甲', sign_enabled: true })
+    const bots = await open([same])
+    api.addRobot.mockRejectedValue(new ApiError(504, 'internal', '请求失败（504）'))
+    api.robots.mockResolvedValue({ items: [same, robot(14, { name: '甲', sign_enabled: true })], can_manage: true, max_robots: 10 })
+    await bots.add({ ...draftOf(), name: '甲 ', sign: true })
+    expect(toast.mock.lastCall![0]).toContain('把地址和签名密钥各重置一次')
+    await vi.waitFor(() => expect(bots.keyless.value).toBe(14))
+    await bots.add({ ...draftOf(), name: '乙' })
+    expect(toast.mock.lastCall![0]).toContain('把地址重置一次')
+  })
+
+  it('添加没收到结果、列表也没取到：取到以前不能再添加；别的操作成功后自己重新取', async () => {
+    const bots = await open()
+    api.addRobot.mockRejectedValue(new TypeError('Failed to fetch'))
+    api.robots.mockRejectedValue(new ApiError(502, 'internal', '请求失败（502）'))
+    await bots.add({ ...draftOf(), name: '甲' })
+    await vi.waitFor(() => expect(bots.failed.value).toBe(true))
+    expect(await bots.add({ ...draftOf(), name: '甲' })).toBe(false)
+    expect(api.addRobot).toHaveBeenCalledTimes(1)
+    api.robots.mockResolvedValue({ items: [robot(12), robot(14, { name: '甲' })], can_manage: true, max_robots: 10 })
+    api.enableRobot.mockResolvedValue(robot(12))
+    await bots.setEnabled(robot(12), true)
+    await vi.waitFor(() => expect(bots.unsureAdd.value).toBeUndefined())
+    expect([bots.failed.value, bots.robots.value.map((r) => r.id)]).toEqual([false, [12, 14]])
+  })
+
+  it('添加被拒绝（4xx）：不算没收到结果，改了就能再添加', async () => {
+    const bots = await open()
+    api.addRobot.mockRejectedValue(new ApiError(409, 'conflict', '机器人数量已达上限'))
+    await bots.add({ ...draftOf(), name: '甲' })
+    expect([bots.unsureAdd.value, toast.mock.lastCall![0]]).toEqual([undefined, '机器人数量已达上限'])
+  })
+
   it('重置时没收到回应、代理超时或服务端正在切换：说明旧地址可能已经失效，不留半截状态', async () => {
     const bots = await open()
     for (const e of [new TypeError('Failed to fetch'), new ApiError(502, 'internal', '请求失败（502）'), new ApiError(504, 'internal', '请求失败（504）')]) {

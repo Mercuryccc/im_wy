@@ -9,6 +9,8 @@ const copyText = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('../../client', () => ({ im: { convs: api } }))
 vi.mock('../../im/apps', () => ({ refreshRobot: vi.fn() }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('../../im/notify', () => ({ toast }))
 vi.mock('../../im/clipboard', () => ({ copyText }))
 const { default: RobotPanel } = await import('../RobotPanel.vue')
 
@@ -30,6 +32,7 @@ const press = async (w: W, text: string) => {
 
 beforeEach(() => {
   for (const f of Object.values(api)) f.mockReset()
+  toast.mockReset()
 })
 
 it('普通成员：只看列表，没有添加、停用、删除、设置', async () => {
@@ -109,16 +112,76 @@ it('保存失败、别人改过同一项：说明改成了什么，核对后再�
   const w = await open({ items: [robot(12, '告警机器人')] })
   await press(w, '设置')
   await w.get('input[type=text]').setValue('甲起的名')
-  api.updateRobot.mockRejectedValueOnce(new ApiError(503, 'internal', '请求失败（503）'))
-  api.robots.mockResolvedValue({ items: [robot(12, '乙起的名', { ip_allowlist: ['10.10.2.15'] })], can_manage: true, max_robots: 10 })
+  // 取过最新的以后、提交的时候别人才改
+  api.updateRobot.mockImplementationOnce(async () => {
+    api.robots.mockResolvedValue(list(robot(12, '乙起的名', { ip_allowlist: ['10.10.2.15'] })))
+    throw new ApiError(503, 'internal', '请求失败（503）')
+  })
   await w.get('form').trigger('submit')
   await flushPromises()
+  expect(api.updateRobot).toHaveBeenCalledTimes(1)
   expect(w.get('.note').text()).toContain('名称改成了“乙起的名”')
   expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('10.10.2.15')
   api.updateRobot.mockResolvedValue({ robot: robot(12, '甲起的名') })
   await w.get('form').trigger('submit')
   await flushPromises()
   expect(api.updateRobot).toHaveBeenLastCalledWith(1101, 12, { name: '甲起的名' })
+})
+
+const list = (...items: Robot[]) => ({ items, can_manage: true, max_robots: 10 })
+const ips = (w: W) => (w.get('textarea').element as HTMLTextAreaElement).value
+
+it('打开抽屉以后别人改过：点“设置”时换成最新的', async () => {
+  const w = await open({ items: [robot(12, '告警机器人')] })
+  api.robots.mockResolvedValue(list(robot(12, '告警机器人', { ip_allowlist: ['10.10.2.15'] })))
+  await press(w, '设置')
+  expect(ips(w)).toBe('10.10.2.15')
+})
+
+it('保存前别人刚改了同一项：先不提交，说明改成了什么；再点一次才换成自己的', async () => {
+  const w = await open({ items: [robot(12, '告警机器人')] })
+  await press(w, '设置')
+  await w.get('textarea').setValue('10.10.9.9')
+  api.robots.mockResolvedValue(list(robot(12, '乙起的名', { ip_allowlist: ['10.10.2.15'] })))
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.updateRobot).not.toHaveBeenCalled()
+  expect(w.get('.note').text()).toContain('IP 白名单改成了“10.10.2.15”')
+  api.updateRobot.mockResolvedValue({ robot: robot(12, '乙起的名', { ip_allowlist: ['10.10.9.9'] }) })
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.updateRobot.mock.calls).toEqual([[1101, 12, { ip_allowlist: ['10.10.9.9'] }]])
+})
+
+it('保存前没取到最新的、机器人已经被删：不提交，说明没有保存', async () => {
+  const w = await open({ items: [robot(12, '告警机器人')] })
+  await press(w, '设置')
+  await w.get('textarea').setValue('10.10.9.9')
+  api.robots.mockRejectedValue(new TypeError('Failed to fetch'))
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect([toast.mock.lastCall![0], ips(w)]).toEqual([expect.stringContaining('这次没有保存'), '10.10.9.9'])
+  api.robots.mockResolvedValue(list())
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(toast.mock.lastCall![0]).toContain('已经被别人删除')
+  expect(api.updateRobot).not.toHaveBeenCalled()
+})
+
+it('添加没收到结果、列表也没取到：说明列表不是最新的，重试以前不能再添加', async () => {
+  const w = await open({})
+  await w.get('input[type=text]').setValue('机房环境监测')
+  api.addRobot.mockRejectedValue(new ApiError(504, 'internal', '请求失败（504）'))
+  api.robots.mockRejectedValue(new ApiError(502, 'internal', '请求失败（502）'))
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.get('.note').text()).toContain('列表也没有取到')
+  expect(labels(w)).not.toContain('添加')
+  await w.get('form').trigger('submit')
+  expect(api.addRobot).toHaveBeenCalledTimes(1)
+  api.robots.mockResolvedValue(list(robot(14, '机房环境监测')))
+  await press(w, '重试')
+  expect([w.findAll('.rb').length, labels(w).includes('添加'), w.text().includes('没有取到')]).toEqual([1, true, false])
 })
 
 it('只选中地址的一段按 Ctrl+C：复制到的是完整地址', async () => {
