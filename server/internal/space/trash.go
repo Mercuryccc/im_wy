@@ -134,7 +134,7 @@ func (s *Service) Restore(ctx context.Context, a Actor, spaceID, id int64, req p
 		if err != nil {
 			return err
 		}
-		c.record("space.restore", id, map[string]any{"entry_id": id, "from_name": e.Name, "name": name, "parent_id": parent})
+		c.record("space.restore", id, "从回收站恢复“"+name+"”", map[string]any{"entry_id": id, "from_name": e.Name, "name": name, "parent_id": parent})
 		if err := c.touch(ctx, parent); err != nil {
 			return err
 		}
@@ -223,7 +223,7 @@ func (s *Service) Purge(ctx context.Context, a Actor, spaceID, id int64) error {
 		if err != nil {
 			return err
 		}
-		c.record("space.purge", id, map[string]any{"entry_id": id, "name": e.Name, "freed_bytes": freed})
+		c.record("space.purge", id, "彻底删除“"+e.Name+"”", map[string]any{"entry_id": id, "name": e.Name, "freed_bytes": freed})
 		return c.notifyAll(ctx)
 	})
 }
@@ -246,7 +246,7 @@ func (s *Service) EmptyTrash(ctx context.Context, a Actor, spaceID int64) (*prot
 				break
 			}
 		}
-		c.record("space.empty_trash", spaceID, map[string]any{"purged_count": resp.PurgedCount, "freed_bytes": resp.FreedBytes})
+		c.record("space.empty_trash", 0, "清空回收站", map[string]any{"purged_count": resp.PurgedCount, "freed_bytes": resp.FreedBytes})
 		return c.notifyAll(ctx)
 	})
 	return resp, err

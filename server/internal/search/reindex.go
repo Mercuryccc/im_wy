@@ -39,7 +39,8 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 	for _, f := range families {
 		b, n, bad, err := s.rebuild(ctx, f, p)
 		if err != nil {
-			s.audit.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Detail: map[string]any{"result": protocol.MonitorRunFailed}})
+			s.Auditor.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Role: protocol.AuditActorOps, Summary: "重建失败",
+				Detail: map[string]any{"result": protocol.MonitorRunFailed}})
 			return task.Result{}, fmt.Errorf("重建 %s：%w", f.name, err)
 		}
 		names = append(names, b.pattern())
@@ -50,8 +51,8 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 	if failed > 0 {
 		res.Summary += fmt.Sprintf("，另有 %d 份没写进去，原因见 im-worker 的日志", failed)
 	}
-	s.audit.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Detail: map[string]any{"new_index": res.Stats["new_index"],
-		"docs_indexed": indexed, "failed": failed, "result": protocol.MonitorRunSucceeded}})
+	s.Auditor.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Role: protocol.AuditActorOps, Summary: res.Summary,
+		Detail: map[string]any{"new_index": res.Stats["new_index"], "docs_indexed": indexed, "failed": failed, "result": protocol.MonitorRunSucceeded}})
 	return res, nil
 }
 

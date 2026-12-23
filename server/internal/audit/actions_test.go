@@ -17,7 +17,7 @@ func TestActionsRegistered(t *testing.T) {
 			t.Errorf("登记的动作不合规：%+v", a)
 		}
 	}
-	use := regexp.MustCompile(`(?:[aA]ction\s*[:=]+\s*|[rR]ecord\((?:ctx, a, )?|audit[A-Z]\w+\s*=\s*)"([^"]+\.[^"]+)"`)
+	use := regexp.MustCompile(`(?:[aA]ction(?:, \w+)?\s*[:=]+\s*|[rR]ecord\w*\((?:ctx, (?:a, )?)?|audit[A-Z]\w+\s*=\s*)"([^"]+\.[^"]+)"`)
 	seen := 0
 	for _, dir := range []string{"../", "../../cmd"} {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -37,7 +37,7 @@ func TestActionsRegistered(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if seen < 50 {
+	if seen < 70 {
 		t.Errorf("只找到 %d 处动作名，正则可能过时了", seen)
 	}
 }

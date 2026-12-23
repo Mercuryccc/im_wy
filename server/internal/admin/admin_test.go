@@ -197,7 +197,9 @@ func (e *env) send(t *testing.T, user int64, req *http.Request) (string, *httpte
 	t.Helper()
 	req.Header.Set("X-User", strconv.FormatInt(user, 10))
 	w := httptest.NewRecorder()
+	before := len(e.audits)
 	e.r.ServeHTTP(w, req)
+	checkAudit(t, req, w.Code, e.audits[before:])
 	if w.Code >= 400 {
 		var b protocol.ErrorBody
 		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {

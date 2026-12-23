@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -142,8 +143,8 @@ func (s *Service) Register(ctx context.Context, req protocol.AuthRegisterRequest
 	} else if err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, AuditEntry{Action: "auth.register_submitted", Target: req.Username, IP: ip,
-		Detail: map[string]any{"name": req.Name, "dept_id": req.DeptID}})
+	s.recordUnknown(ctx, "auth.register_submitted", req.Username, ip, "提交注册申请："+req.Name,
+		map[string]any{"username": req.Username, "name": req.Name, "dept_id": req.DeptID})
 	return s.registrationView(ctx, r, protocol.AuthRegStatusPending)
 }
 
@@ -200,6 +201,9 @@ func (s *Service) checkApplicant(ctx context.Context, username, password, ip str
 		e, err = s.checkUserPassword(ctx, tx, lu, want, password, wrongLogin, st.Password, ip)
 		return err
 	})
+	if err == nil {
+		s.recordLocked(ctx, u, e, ip)
+	}
 	return reg, e, err
 }
 
@@ -274,8 +278,9 @@ func (s *Service) RegisterUpdate(ctx context.Context, req protocol.AuthRegisterU
 	} else if err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, AuditEntry{Action: "auth.register_updated", Target: reg.Username, IP: ip,
-		Detail: map[string]any{"name": reg.Name, "dept_id": reg.DeptID, "old_username": req.Username}})
+	s.audit.Record(ctx, AuditEntry{Action: "auth.register_updated", Target: "registration:" + strconv.FormatInt(reg.ID, 10), TargetLabel: reg.Username, IP: ip,
+		Summary: "工号 " + reg.Username + " 修改注册申请：" + reg.Name,
+		Detail:  map[string]any{"username": reg.Username, "name": reg.Name, "dept_id": reg.DeptID, "old_username": req.Username}})
 	return s.registrationView(ctx, reg, reg.Status)
 }
 

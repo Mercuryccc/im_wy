@@ -158,7 +158,8 @@ func (s *Service) accountLocked(p protocol.AdminPasswordPolicy, until, now time.
 }
 
 // checkUserPassword 在事务 tx 里校验有账号的工号的密码，失败计数记在 users 表。
-// 返回 nil 表示密码正确（计数已清零，调用方继续在同一事务里写）；返回 *Error 时调用方应提交事务（计数要留下）再把错误返回给客户端。
+// 返回 nil 表示密码正确（计数已清零，调用方继续在同一事务里写）；返回 *Error 时调用方应提交事务（计数要留下），
+// 提交后调 recordLocked，再把错误返回给客户端。
 // u 必须是 tx.LockUser 刚读出的。want 为空时总按密码错误处理（例如有账号但没有注册申请时查申请进度）。
 func (s *Service) checkUserPassword(ctx context.Context, tx Store, u User, want, password string, k wrongKind,
 	p protocol.AdminPasswordPolicy, ip string) (*Error, error) {
@@ -190,9 +191,9 @@ func (s *Service) checkUserPassword(ctx context.Context, tx Store, u User, want,
 		return nil, err
 	}
 	if !until.IsZero() {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.locked", ActorID: u.ID, Target: u.Username, IP: ip,
-			Detail: map[string]any{"locked_until": until}})
-		return s.accountLocked(p, until, now), nil
+		e := s.accountLocked(p, until, now)
+		e.lockedUntil = until
+		return e, nil
 	}
 	return s.wrongPassword(k, p, count), nil
 }
@@ -221,8 +222,7 @@ func (s *Service) checkOtherPassword(ctx context.Context, username, want, passwo
 		return nil, err
 	}
 	if !until.IsZero() {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.locked", Target: username, IP: ip,
-			Detail: map[string]any{"locked_until": until}})
+		s.recordUnknown(ctx, "auth.locked", username, ip, "连续输错密码，已锁定", map[string]any{"username": username, "locked_until": until})
 		return s.accountLocked(p, until, now), nil
 	}
 	return s.wrongPassword(k, p, count), nil
@@ -235,6 +235,7 @@ type kicked struct {
 	userID   int64
 	deviceID string
 	reason   string
+	platform string
 	class    string // 只在 same_platform_login 时用，决定提示语里的“Windows 电脑”“浏览器”“手机”
 }
 
@@ -267,12 +268,20 @@ func kickMsg(reason, class string) string {
 func (s *Service) notifyKicked(ctx context.Context, list []kicked, ip string) {
 	for _, k := range list {
 		s.notifier.Kick(k.deviceID, k.reason, kickMsg(k.reason, k.class))
-		action := "auth.kicked"
-		if k.reason == protocol.WSKickSelfLogout {
-			action = "auth.device_logout"
+	}
+	var u User
+	for _, k := range list {
+		if u.ID != k.userID {
+			u = s.person(ctx, k.userID)
 		}
-		s.audit.Record(ctx, AuditEntry{Action: action, ActorID: k.userID, Target: k.deviceID, IP: ip,
-			Detail: map[string]any{"reason": k.reason}})
+		action, what := "auth.kicked", "的"+PlatformLabels[k.platform]+"终端被挤下线"
+		switch k.reason {
+		case protocol.WSKickSelfLogout:
+			action, what = "auth.device_logout", "让自己的"+PlatformLabels[k.platform]+"终端下线"
+		case protocol.WSKickPasswordChanged:
+			what = "修改密码后，" + PlatformLabels[k.platform] + "终端下线"
+		}
+		s.record(ctx, action, u, ip, what, map[string]any{"reason": k.reason, "platform": k.platform, "device_id": k.deviceID})
 	}
 }
 
@@ -294,7 +303,7 @@ func (s *Service) revokeActive(ctx context.Context, tx Store, userID int64, reas
 		}
 		if !seen[a.DeviceID] {
 			seen[a.DeviceID] = true
-			out = append(out, kicked{userID: userID, deviceID: a.DeviceID, reason: reason, class: deviceClass(a.Platform)})
+			out = append(out, kicked{userID: userID, deviceID: a.DeviceID, reason: reason, platform: a.Platform, class: deviceClass(a.Platform)})
 		}
 	}
 	return out, nil

@@ -250,7 +250,8 @@ func (s *Service) Open(ctx context.Context, a Actor, convID int64) (*protocol.Sp
 	} else if err != nil {
 		return nil, err
 	}
-	s.auditor.Record(ctx, auth.AuditEntry{Action: "space.open", ActorID: a.UserID, Target: strconv.FormatInt(id, 10), IP: a.IP,
+	s.auditor.Record(ctx, auth.AuditEntry{Action: "space.open", ActorID: a.UserID, Target: "space:" + strconv.FormatInt(id, 10), IP: a.IP,
+		TargetLabel: gs[0].Name + "群空间", Summary: "开启“" + gs[0].Name + "”的群空间",
 		Detail: map[string]any{"space_id": id, "conv_id": convID}})
 	users, err := s.q.ActiveMemberIDs(ctx, convID)
 	if err != nil {

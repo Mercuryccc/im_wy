@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
@@ -19,12 +20,9 @@ import (
 
 const wipeMsg = "管理员已清除本机的聊天数据，请重新登录"
 
-var platformLabels = map[string]string{protocol.PlatformWindows: " Windows ", protocol.PlatformWeb: "浏览器",
-	protocol.PlatformAndroid: "安卓", protocol.PlatformHarmony: "鸿蒙"}
-
 // deviceSummary 是日志里的终端说明，例如“孙悦的浏览器终端”。
 func deviceSummary(name, platform string) string {
-	return name + "的" + platformLabels[platform] + "终端"
+	return name + "的" + auth.PlatformLabels[platform] + "终端"
 }
 
 func wipeState(pending bool, delivered sql.NullTime) string {
@@ -49,7 +47,7 @@ func (h *Handler) listDevices(c *gin.Context, a *Actor) (int, any, error) {
 // Devices 列出登录状态有效的终端和下达过远程擦除的终端；在线与否以网关里的连接为准。
 func (s *Service) Devices(ctx context.Context, a *Actor, q protocol.AdminDeviceListRequest) (*protocol.AdminDeviceListResponse, error) {
 	fields := map[string]string{}
-	if q.Platform != "" && platformLabels[q.Platform] == "" {
+	if q.Platform != "" && auth.PlatformLabels[q.Platform] == "" {
 		fields["platform"] = "invalid"
 	}
 	q.Status = cmp.Or(q.Status, protocol.AdminDeviceListOnline)

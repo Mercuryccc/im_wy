@@ -164,6 +164,7 @@ func TestDownload(t *testing.T) {
 		t.Fatalf("超出大小 = %d %v", w.Code, w.Header())
 	}
 	if len(audit.got) != 1 || audit.got[0].Action != "file.download" || audit.got[0].Detail["ticket"] != false ||
+		audit.got[0].Target != "file:"+strconv.FormatInt(id, 10) || audit.got[0].Summary != "下载“季度报告.pdf”" ||
 		audit.got[0].Detail["device_id"] != "dev-1" || audit.got[0].Detail["conv_id"] != conv {
 		t.Fatalf("操作日志 = %+v，同一终端 10 分钟内只记一条", audit.got)
 	}

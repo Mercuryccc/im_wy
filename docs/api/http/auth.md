@@ -520,19 +520,22 @@ Content-Type: application/json
 
 ## 操作日志
 
-下列事件写入操作日志（技术设计「操作日志防篡改」的 audit\_log，不另建登录记录表；写入接口由「管理后台与审计 · 操作日志」提供，该交付项合并前先写服务日志）。动作名以 [audit.md](audit.md) 为准。操作日志由系统管理员查看。
+下列事件写入操作日志（技术设计「操作日志防篡改」的 audit\_log，不另建登录记录表）。动作名以 [audit.md](audit.md) 为准。操作日志由系统管理员查看。
 
 | 事件 | 动作 | 记录 |
 | --- | --- | --- |
-| 登录成功 | `auth.login` | 用户、终端类型、设备 ID、IP |
-| 登录失败（含工号不存在） | `auth.login_failed` | 尝试的工号、失败原因（错误码）、IP；不记密码 |
-| 账号被锁定 | `auth.locked` | 用户、解锁时间、IP |
-| 退出登录 | `auth.logout` | 用户、设备 ID |
-| 修改密码 | `auth.password_changed` | 用户、IP |
-| 被挤下线 | `auth.kicked` | 用户、被挤下线的设备 ID、原因 |
-| 本人让其他终端下线 | `auth.device_logout` | 用户、被下线的设备 ID |
-| 刷新令牌被重复使用 | `auth.refresh_reused` | 用户、设备 ID、IP |
-| 提交、修改注册申请 | `auth.register_submitted`、`auth.register_updated` | 工号、姓名、部门、IP |
+| 登录成功 | `auth.login` | `platform`、`device_id` |
+| 登录失败（含工号不存在） | `auth.login_failed` | `username`（尝试的工号）、`code`（失败原因的错误码）；不记密码 |
+| 账号被锁定 | `auth.locked` | `locked_until`；还没有账号的工号另有 `username` |
+| 退出登录 | `auth.logout` | `platform`、`device_id` |
+| 修改密码 | `auth.password_changed` | `device_id` |
+| 被挤下线，或改密后其他终端下线 | `auth.kicked` | `platform`、`device_id`（被下线的终端）、`reason` |
+| 本人让其他终端下线 | `auth.device_logout` | 同上 |
+| 刷新令牌被重复使用 | `auth.refresh_reused` | `device_id` |
+| 提交、修改注册申请 | `auth.register_submitted`、`auth.register_updated` | `username`、`name`、`dept_id`，修改时另有 `old_username` |
+
+- 上表是 `detail`；操作人和来源 IP 在日志自己的字段里。操作人就是本人，对象 `target` 是 `user:<id>`，对象说明是“姓名（工号）”。
+- 工号还没有账号时（工号不存在、注册申请还没通过）、来源 IP 不在允许网段时，操作人 ID 为 0，没有 `target`，对象说明是工号；修改注册申请的 `target` 是 `registration:<id>`。
 
 - 普通用户的登录记录也写进 audit\_log（每天约 500–2000 条），与管理员操作共用一条哈希链。
 - 管理员的操作（强制下线、重置密码、解锁、注册审核）由「管理后台与审计 · 管理后台接口」写入。
@@ -563,7 +566,6 @@ Content-Type: application/json
 
 | 内容 | 接上前 | 由谁接上 |
 | --- | --- | --- |
-| 操作日志 | 写进服务日志（消息为 `audit`，带动作名和各字段） | 「管理后台与审计 · 操作日志」 |
 | 浏览器端登录时建立单点登录会话（`im_sso`）、退出时结束 | 不建立 | 「开放平台与统一认证」 |
 
 - 有账号的工号锁定时，users 表另记锁定时间 `locked_at` 和最后一次输错密码的来源 IP `failed_ip`（技术设计之外补的列），给后台的锁定账号列表用。

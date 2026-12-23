@@ -49,9 +49,9 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 		return nil, err
 	}
 	if !IPAllowed(st.IPAllowlist, ip) {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", Target: req.Username, IP: ip,
-			Detail: map[string]any{"code": protocol.CodeIPNotAllowed}})
-		return nil, newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil)
+		e := newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil)
+		s.recordFailed(ctx, req.Username, User{}, e, ip)
+		return nil, e
 	}
 
 	u, err := s.store.UserByUsername(ctx, req.Username)
@@ -62,8 +62,7 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 		if err != nil {
 			return nil, err
 		}
-		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", Target: req.Username, IP: ip,
-			Detail: map[string]any{"code": e.Body.Code}})
+		s.recordFailed(ctx, req.Username, User{}, e, ip)
 		return nil, e
 	case err != nil:
 		return nil, err
@@ -91,13 +90,12 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 		return nil, err
 	}
 	if fail != nil {
-		s.audit.Record(ctx, AuditEntry{Action: "auth.login_failed", ActorID: u.ID, Target: req.Username, IP: ip,
-			Detail: map[string]any{"code": fail.Body.Code}})
+		s.recordFailed(ctx, req.Username, u, fail, ip)
+		s.recordLocked(ctx, u, fail, ip)
 		return nil, fail
 	}
 	s.notifyKicked(ctx, kicks, ip)
-	s.audit.Record(ctx, AuditEntry{Action: "auth.login", ActorID: u.ID, Target: res.DeviceID, IP: ip,
-		Detail: map[string]any{"platform": req.Device.Platform}})
+	s.record(ctx, "auth.login", u, ip, "在"+PlatformLabels[req.Device.Platform]+"终端登录", map[string]any{"platform": req.Device.Platform, "device_id": res.DeviceID})
 	return res, nil
 }
 
@@ -333,7 +331,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	}
 	if reused != nil {
 		s.notifier.Close(reused.DeviceID, protocol.WSCloseUnauthenticated, "refresh token reused")
-		s.audit.Record(ctx, AuditEntry{Action: "auth.refresh_reused", ActorID: reused.UserID, Target: reused.DeviceID, IP: ip})
+		s.record(ctx, "auth.refresh_reused", s.person(ctx, reused.UserID), ip, "的刷新令牌被重复使用，已让该终端下线", map[string]any{"device_id": reused.DeviceID})
 	}
 	if fail != nil {
 		return nil, fail
@@ -362,6 +360,6 @@ func (s *Service) Logout(ctx context.Context, token, ip string) error {
 		return err
 	}
 	s.notifier.Close(as.DeviceID, wsCloseNormal, "logout")
-	s.audit.Record(ctx, AuditEntry{Action: "auth.logout", ActorID: as.UserID, Target: as.DeviceID, IP: ip})
+	s.record(ctx, "auth.logout", s.person(ctx, as.UserID), ip, "退出"+PlatformLabels[as.Platform]+"终端的登录", map[string]any{"platform": as.Platform, "device_id": as.DeviceID})
 	return nil
 }

@@ -105,13 +105,14 @@ func (s *Service) SetQuota(ctx context.Context, a Actor, spaceID, quota int64) (
 		return nil, err
 	}
 	err = s.write(ctx, a, spaceID, func(c *change) error {
+		c.role = protocol.AuditActorSysadmin
 		if quota < 0 {
 			return invalid("quota_bytes", "negative")
 		}
 		if err := c.q.SetSpaceQuota(ctx, db.SetSpaceQuotaParams{QuotaBytes: quota, ID: spaceID}); err != nil {
 			return err
 		}
-		c.record("space.set_quota", spaceID, map[string]any{"from_bytes": c.sp.QuotaBytes, "to_bytes": quota})
+		c.record("space.set_quota", 0, "修改容量", map[string]any{"from_bytes": c.sp.QuotaBytes, "to_bytes": quota})
 		c.sp.QuotaBytes = quota
 		v := c.sp.view(c.v.snap, "")
 		out = &v
@@ -126,6 +127,7 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 		return err
 	}
 	return s.write(ctx, a, spaceID, func(c *change) error {
+		c.role = protocol.AuditActorSysadmin
 		state := c.sp.state(c.v.snap)
 		if state == protocol.SpaceStateActive {
 			return fail(http.StatusConflict, protocol.CodeConflict, "空间还在正常使用，不能删除", map[string]any{"state": state})
@@ -143,7 +145,7 @@ func (s *Service) DeleteSpace(ctx context.Context, a Actor, spaceID int64) error
 			c.q.DeleteSharesInSpace(ctx, spaceID), c.q.DeleteACLOfSpace(ctx, spaceID), c.q.DeleteSpace(ctx, spaceID), s.onChange(ctx, c.q, entries)); err != nil {
 			return err
 		}
-		c.record("space.delete_space", spaceID, map[string]any{"kind": c.sp.Kind, "name": c.sp.name(c.v.snap), "state": state, "files": files,
+		c.record("space.delete_space", 0, "删除整个空间", map[string]any{"kind": c.sp.Kind, "name": c.sp.name(c.v.snap), "state": state, "files": files,
 			"freed_bytes": c.sp.UsedBytes})
 		return c.notifyAll(ctx) // 群解散后的原群主
 	})
