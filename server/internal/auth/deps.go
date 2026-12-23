@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"time"
@@ -29,9 +30,13 @@ type Notifier interface {
 type AuditEntry struct {
 	Action  string         // 例如 auth.login
 	ActorID int64          // 操作人的用户 ID；工号不存在、还没有账号时为 0
+	Role    string         // 操作人身份 actor_role：后台操作为 sysadmin 或 dept_admin；空表示普通用户
 	Target  string         // 操作对象，例如工号、设备 ID
 	IP      string         // 来源 IP
 	Detail  map[string]any // 其他记录项
+
+	TargetLabel string // 对象的中文说明，例如“孙悦（IT0031）”；可空
+	Summary     string // 一句话摘要；可空
 }
 
 // Auditor 写操作日志。写入失败不影响业务结果，由实现自己记录服务日志。
@@ -139,5 +144,5 @@ func (a LogAuditor) Record(ctx context.Context, e AuditEntry) {
 	if l == nil {
 		l = slog.Default()
 	}
-	l.InfoContext(ctx, "audit", "action", e.Action, "actor_id", e.ActorID, "target", e.Target, "ip", e.IP, "detail", e.Detail)
+	l.InfoContext(ctx, "audit", "action", e.Action, "actor_id", e.ActorID, "actor_role", cmp.Or(e.Role, "user"), "target", e.Target, "ip", e.IP, "detail", e.Detail)
 }

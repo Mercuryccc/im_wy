@@ -1,0 +1,191 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/auth"
+	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/org"
+	"im/server/internal/protocol"
+	"im/server/internal/settings"
+)
+
+var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
+
+// 测试用的人。部门：1 本单位 ├ 3 信息技术部 └ 32 运维组，├ 4 财务部。
+const (
+	wang  = 9  // 运维组
+	zhang = 17 // 信息技术部（主），兼财务部
+	li    = 21 // 信息技术部，信息技术部的部门管理员
+	qian  = 30 // 财务部（主），兼运维组
+	chen  = 35 // 财务部，已停用
+	liu   = 41 // 财务部
+	root  = 60 // 信息技术部，系统管理员
+	boss  = 61 // 本单位，系统管理员
+)
+
+type env struct {
+	conn   *sql.DB
+	org    *org.Service
+	svc    *Service
+	h      *Handler
+	r      http.Handler
+	now    time.Time
+	audits []auth.AuditEntry
+	kv     map[string]bool
+}
+
+func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
+
+func (e *env) SetNX(_ context.Context, key, _ string, _ time.Duration) (bool, error) {
+	first := !e.kv[key]
+	e.kv[key] = true
+	return first, nil
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]bool{}}
+	for i, d := range []struct {
+		id, parent int64
+		name       string
+	}{{1, 0, "本单位"}, {3, 1, "信息技术部"}, {4, 1, "财务部"}, {32, 3, "运维组"}} {
+		e.exec(t, `INSERT INTO departments (id, parent_id, name, path, sort, source, created_at, updated_at)
+			VALUES (?, NULLIF(?, 0), ?, '/', ?, 'manual', ?, ?)`, d.id, d.parent, d.name, i, t0, t0)
+	}
+	for _, u := range []struct {
+		id     int64
+		name   string
+		status string
+		depts  []int64
+	}{{wang, "王强", "active", []int64{32}}, {zhang, "张伟", "active", []int64{3, 4}}, {li, "李娜", "active", []int64{3}},
+		{qian, "钱敏", "active", []int64{4, 32}}, {chen, "陈静", "disabled", []int64{4}}, {liu, "刘洋", "active", []int64{4}},
+		{root, "周管理", "active", []int64{3}}, {boss, "吴总", "active", []int64{1}}} {
+		e.exec(t, `INSERT INTO users (id, username, display_name, password_hash, status, source, created_at, updated_at)
+			VALUES (?, ?, ?, 'x', ?, 'manual', ?, ?)`, u.id, fmt.Sprintf("T%04d", u.id), u.name, u.status, t0, t0)
+		for i, d := range u.depts {
+			e.exec(t, "INSERT INTO user_departments (user_id, dept_id, is_primary) VALUES (?, ?, ?)", u.id, d, i == 0)
+		}
+	}
+	e.exec(t, `INSERT INTO user_roles (user_id, role, dept_id, created_at)
+		VALUES (?, 'dept_admin', 3, ?), (?, 'sysadmin', 0, ?), (?, 'sysadmin', 0, ?)`, li, t0, root, t0, boss, t0)
+	e.exec(t, "INSERT INTO org_state (id, seq, full_seq) VALUES (1, 1, 1)")
+	params := settings.New(e.conn)
+	e.org = org.New(org.Config{Store: org.NewMySQLStore(e.conn), Settings: params})
+	e.svc = New(Config{DB: e.conn, Org: e.org, Settings: params, KV: e, Auditor: e, Now: func() time.Time { return e.now }})
+	gin.SetMode(gin.TestMode)
+	e.h = NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
+		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)
+		return id, "dv_" + c.GetHeader("X-User")
+	})
+	r := gin.New()
+	e.h.Register(r)
+	e.r = r
+	return e
+}
+
+func (e *env) exec(t *testing.T, q string, args ...any) int64 {
+	t.Helper()
+	res, err := e.conn.ExecContext(context.Background(), q, args...)
+	if err != nil {
+		t.Fatalf("%s：%v", q, err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+// call 以 user 的身份调用接口；body 不是 nil 时编成 JSON。out 不是 nil 时把成功的响应解进去。
+// 返回 HTTP 状态和错误码（成功时为空），details 不为空时附在错误码后面。
+func (e *env) call(t *testing.T, user int64, method, path string, body, out any) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, prefix+path, &buf)
+	req.Header.Set("X-User", strconv.FormatInt(user, 10))
+	w := httptest.NewRecorder()
+	e.r.ServeHTTP(w, req)
+	if w.Code >= 400 {
+		var b protocol.ErrorBody
+		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+			t.Fatalf("%s %s：%d %s", method, path, w.Code, w.Body)
+		}
+		s := fmt.Sprintf("%d %s", w.Code, b.Err.Code)
+		if len(b.Err.Details) > 0 {
+			d, _ := json.Marshal(b.Err.Details)
+			s += " " + string(d)
+		}
+		return s
+	}
+	if out != nil {
+		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+			t.Fatalf("%s %s：%v %s", method, path, err, w.Body)
+		}
+	}
+	return strconv.Itoa(w.Code)
+}
+
+func want(t *testing.T, name, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s：%s，应为 %s", name, got, want)
+	}
+}
+
+// logs 返回并清空记下的操作日志：“动作 对象”。
+func (e *env) logs() []string {
+	var out []string
+	for _, a := range e.audits {
+		out = append(out, strings.TrimSpace(a.Action+" "+a.Target))
+	}
+	e.audits = nil
+	return out
+}
+
+func (e *env) wantLogs(t *testing.T, name string, want ...string) {
+	t.Helper()
+	if got := e.logs(); !slices.Equal(got, want) {
+		t.Errorf("%s 的操作日志：%q，应为 %q", name, got, want)
+	}
+}
+
+// 每个接口：没有管理角色的人都被拒绝，只有系统管理员能用的接口部门管理员也被拒绝；被拒绝的写一条 admin.denied。
+func TestRoutesNeedRole(t *testing.T) {
+	e := newEnv(t)
+	for _, rt := range e.h.routes() {
+		path := rt.path
+		for _, p := range []string{":user_id", ":dept_id", ":import_id", ":reg_id", ":rule_id", ":device_id"} {
+			path = strings.ReplaceAll(path, p, "9")
+		}
+		want(t, "普通用户 "+rt.method+" "+rt.path, e.call(t, wang, rt.method, path, nil, nil), "403 forbidden")
+		e.wantLogs(t, rt.method+" "+rt.path, "admin.denied")
+		if rt.need == sysOnly {
+			want(t, "部门管理员 "+rt.method+" "+rt.path, e.call(t, li, rt.method, path, nil, nil), "403 forbidden")
+			e.wantLogs(t, rt.method+" "+rt.path, "admin.denied")
+		}
+	}
+	// 同一人同一路径 1 分钟内只写一条；角色被撤销后立即不能用。
+	e.call(t, li, "GET", "/settings/login", nil, nil)
+	e.wantLogs(t, "重复的越权")
+	e.exec(t, "DELETE FROM user_roles WHERE user_id = ?", root)
+	want(t, "撤销角色后", e.call(t, root, "GET", "/settings/login", nil, nil), "403 forbidden")
+	if a := e.audits; len(a) != 1 || a[0].Role != "user" || a[0].Detail["path"] != prefix+"/settings/login" {
+		t.Errorf("越权日志 = %+v", a)
+	}
+}

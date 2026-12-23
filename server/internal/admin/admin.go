@@ -1,0 +1,127 @@
+// Package admin 是管理后台接口（/api/v1/admin，docs/api/http/admin.md）：人员、角色、部门、导入、注册审核、
+// 通讯录可见性、终端管控和系统参数。
+//
+// 权限在 Service 里逐个接口判断：角色和管理范围每个请求重新读（actor.go），不依赖前端隐藏菜单。
+// 写操作都经 Service.record 记操作日志。本包没有任何读消息内容、文件内容的接口。
+package admin
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"im/server/internal/auth"
+	"im/server/internal/db"
+	"im/server/internal/org"
+	"im/server/internal/protocol"
+	"im/server/internal/settings"
+)
+
+// Org 提供组织快照，由 org.Service 实现。
+type Org interface {
+	Snapshot(ctx context.Context) (*org.Snapshot, error)
+}
+
+// KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
+type KV interface {
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+}
+
+// Config 是 Service 的依赖；DB、Org、Settings 必填。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
+type Config struct {
+	DB       *sql.DB
+	Org      Org
+	Settings *settings.Service
+	KV       KV
+	Auditor  auth.Auditor
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// Service 是管理后台的业务逻辑。
+type Service struct {
+	db       *sql.DB
+	q        *db.Queries
+	org      Org
+	settings *settings.Service
+	kv       KV
+	auditor  auth.Auditor
+	clock    func() time.Time
+	log      *slog.Logger
+}
+
+// New 返回 Service。
+func New(cfg Config) *Service {
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, settings: cfg.Settings, kv: cfg.KV, auditor: cfg.Auditor,
+		clock: cfg.Now, log: cfg.Log}
+	if s.clock == nil {
+		s.clock = time.Now
+	}
+	if s.log == nil {
+		s.log = slog.Default()
+	}
+	if s.auditor == nil {
+		s.auditor = auth.LogAuditor{Log: s.log}
+	}
+	return s
+}
+
+// now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
+func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Millisecond) }
+
+// Error 是业务错误：HTTP 状态和错误体。
+type Error struct {
+	Status int
+	Body   protocol.Error
+}
+
+func (e *Error) Error() string { return "admin: " + e.Body.Code }
+
+func fail(status int, code, msg string, details map[string]any) *Error {
+	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}
+}
+
+// forbidden 是部门管理员越权：fields 是越权的请求字段，没有具体字段时不带 details。
+func forbidden(msg string, fields ...string) *Error {
+	var details map[string]any
+	if len(fields) > 0 {
+		details = map[string]any{"fields": fields}
+	}
+	return fail(http.StatusForbidden, protocol.CodeForbidden, msg, details)
+}
+
+// entry 是一条后台操作的日志，action 和 detail 见 docs/api/http/admin.md「操作日志的 detail」。
+type entry struct {
+	action  string
+	target  string // “类型:ID”
+	label   string // 对象的中文说明
+	summary string
+	detail  map[string]any
+}
+
+// record 是后台写操作日志的唯一入口：每个写操作在事务提交后调用一次，查看个人信息的接口也用它。
+// 「管理后台与审计 · 操作日志」接上 audit_log 时，只换 Config.Auditor。
+func (s *Service) record(ctx context.Context, a *Actor, e entry) {
+	s.auditor.Record(ctx, auth.AuditEntry{Action: e.action, ActorID: a.UserID, Role: a.role(), Target: e.target,
+		TargetLabel: e.label, Summary: e.summary, IP: a.IP, Detail: e.detail})
+}
+
+const (
+	deniedKey = "admin:denied:"
+	deniedTTL = time.Minute
+)
+
+// recordDenied 记下被拒绝的请求；同一人同一路径 1 分钟内只写一条。Redis 不可用时照写。
+func (s *Service) recordDenied(ctx context.Context, a *Actor, method, path string) {
+	if s.kv != nil {
+		first, err := s.kv.SetNX(ctx, fmt.Sprintf("%s%d:%s %s", deniedKey, a.UserID, method, path), "1", deniedTTL)
+		if err == nil && !first {
+			return
+		}
+	}
+	s.record(ctx, a, entry{action: "admin.denied", summary: "没有权限：" + method + " " + path,
+		detail: map[string]any{"method": method, "path": path}})
+}
