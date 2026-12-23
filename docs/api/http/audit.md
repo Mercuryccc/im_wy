@@ -165,15 +165,15 @@
 | `operator` | object \| null | 发起校验的系统管理员 |
 | `status` | string | `running`、`ok`、`broken`、`failed`（没能完成，如数据库不可用） |
 | `started_at`、`finished_at` | string | 开始和结束时间 |
-| `from_id`、`to_id` | number | 校验的范围 |
-| `checked` | number | 已校验条数 |
+| `from_id`、`to_id` | number | 校验的范围；进行中时是现在的第一条到最新一条 |
+| `checked` | number | 已校验条数，遇到断裂就停；进行中时按进度估算 |
 | `broken_at_id` | number \| null | 第一处断裂 |
 | `broken_reason` | string | `hash_mismatch`、`prev_mismatch`、`id_gap`、`anchor_mismatch` |
 | `msg` | string | 中文说明，如“第 120388 条的内容与哈希不符，可能被修改” |
 
 ### POST /api/v1/audit/chain/verify
 
-立即校验一次全链。请求体为空。响应 202：校验记录（`running`）。速度估计约每 10 万条 1 秒，页面每 2 秒查一次 `GET /api/v1/audit/chain` 直到结束。
+立即校验一次全链，由 im-worker 执行。请求体为空。响应 202：校验记录（`running`）；日志很少时返回的可能已经是结果。速度估计约每 10 万条 1 秒，页面每 2 秒查一次 `GET /api/v1/audit/chain` 直到结束。
 
 错误：`verify_running`（409，已有一次校验在进行，`details.verify_id`）。
 
@@ -229,7 +229,7 @@
 | `admin.retention.run`、`admin.blob_gc.run` | 保留期清理、回收无引用文件 | [monitor.md](monitor.md) |
 | `admin.denied`、`audit.denied` | 后台接口、操作日志接口拒绝访问 | 本文 |
 | `audit.log.query` | 查询操作日志 | 本文 |
-| `audit.chain.verify` | 校验哈希链（系统管理员发起为 `sysadmin`，每日任务为 `system`，`detail` 带结果和当天的锚点） | 本文 |
+| `audit.chain.verify` | 校验哈希链。系统管理员发起时写一条（`sysadmin`，带 IP，`detail` 为 `verify_id`、`trigger`）；每次校验结束再写一条结果（`system`，用 imctl 校验时为 `ops`），`detail` 为 `verify_id`、`trigger`、`status`、`from_id`、`to_id`、`checked`、`broken_at_id`、`broken_reason`，每日任务另带当天的锚点 `anchor` | 本文 |
 | `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引 | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
 | `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |

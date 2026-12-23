@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/admin"
+	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/ca"
 	"im/server/internal/client"
@@ -202,6 +203,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
+		auditLog := audit.New(db, slog.Default())
+		auditH := audit.NewHandler(audit.NewService(db, auditLog, audit.NewChain(db, auditLog, cfg.DataDir, slog.Default()), pub.Kick, kvc, slog.Default()),
+			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		fileH := file.NewHandler(fileSvc, authH.RequireLogin(false), func(c *gin.Context) (int64, string) {
 			p := auth.CurrentPrincipal(c)
@@ -248,7 +252,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				return p.UserID, p.DeviceID
 			})
 		adminH.SetLimiter(rl)
-		modules = append(modules, ready.Register, adminH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
+		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register)
 	}
 	srv := &http.Server{
@@ -341,8 +345,9 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
+	chain.RegisterTasks(reg)
 	admins.RegisterTasks(reg)
 	files.RegisterTasks(reg)
 	spaces.RegisterTasks(reg)
@@ -401,7 +406,8 @@ func worker(ctx context.Context, cfg config.Config) error {
 	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
-	reg := tasks(fileSvc, spaceSvc, adminSvc, indexer)
+	auditLog := audit.New(db, log)
+	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log), indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {

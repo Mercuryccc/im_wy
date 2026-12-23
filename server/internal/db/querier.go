@@ -223,6 +223,8 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
+	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
+	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。

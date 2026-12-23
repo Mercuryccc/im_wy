@@ -19,3 +19,11 @@ SELECT id FROM audit_log WHERE at >= ? ORDER BY id LIMIT 1;
 -- name: DeleteAuditLogsTo :execrows
 -- 只给 imctl audit prune 用。
 DELETE FROM audit_log WHERE id <= ? ORDER BY id LIMIT 5000;
+
+-- name: ListAuditVerifies :many
+-- 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
+SELECT j.*, COALESCE(u.display_name, '') AS operator_name
+FROM job_runs j LEFT JOIN users u ON u.id = j.operator_id
+WHERE j.kind = 'audit_verify'
+ORDER BY j.status = 'running' DESC, j.id DESC
+LIMIT ?;
