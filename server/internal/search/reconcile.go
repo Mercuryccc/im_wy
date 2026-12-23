@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/auth"
@@ -233,11 +234,28 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 		b, keys, byKey = &batch{}, nil, map[string][]int{}
 		return nil
 	}
-	for id, g := range got {
-		if _, in := want[id]; !in {
-			extra++
-			b.add(0, document{family: f, at: g.at, id: id, version: deleteVersion})
+	fix := func(key string) error {
+		if byKey[key] == nil { // 一条消息的几个文件一起补
+			byKey[key] = []int{0}
+			keys = append(keys, []byte(key))
 		}
+		if len(keys) < repairedBatch {
+			return nil
+		}
+		return flush()
+	}
+	for id, g := range got {
+		if _, in := want[id]; in {
+			continue
+		}
+		extra++
+		if strings.HasPrefix(id, entryPrefix) { // 文件库的文件改过以后换了一天，还在的不能删，按现在的样子写
+			if err := fix(id); err != nil {
+				return missing, extra, ok, failed, err
+			}
+			continue
+		}
+		b.add(0, document{family: f, at: g.at, id: id, version: deleteVersion})
 	}
 	for id, w := range want {
 		g, in := got[id]
@@ -247,14 +265,8 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 		if !in {
 			missing++
 		}
-		if key := string(w.key); byKey[key] == nil { // 一条消息的几个文件一起补
-			byKey[key] = []int{0}
-			keys = append(keys, w.key)
-		}
-		if len(keys) == repairedBatch {
-			if err := flush(); err != nil {
-				return missing, extra, ok, failed, err
-			}
+		if err := fix(string(w.key)); err != nil {
+			return missing, extra, ok, failed, err
 		}
 	}
 	return missing, extra, ok, failed, flush()
@@ -263,7 +275,11 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map[string][]int, keys [][]byte) error {
 	switch f {
 	case files:
-		return s.loadFiles(ctx, b, byKey, keys)
+		msgs, entries := splitKeys(keys)
+		if err := s.loadFiles(ctx, b, byKey, msgs); err != nil || len(entries) == 0 {
+			return err
+		}
+		return s.addEntries(ctx, b, 0, entries, &textCache{texts: s.texts})
 	case notices:
 		ids := make([]int64, len(keys))
 		for i, k := range keys {

@@ -46,7 +46,7 @@ const (
 	bulkDocs  = 2000    // 没有正文的也最多攒这么多份
 )
 
-// loadFiles 加上消息任务和正文任务涉及的文件：消息任务里的文件随消息一起更新，正文任务更新引用这个 blob 的全部聊天文件。
+// loadFiles 加上消息任务和正文任务涉及的文件：消息任务里的文件随消息一起更新，正文任务更新引用这个 blob 的全部文件，含文件库的。
 // 正文到要写的时候才读，免得一批文件的正文同时占着内存。
 func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][]int, msgIDs [][]byte) error {
 	texts := &textCache{texts: s.texts}
@@ -86,6 +86,9 @@ func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][
 			if len(rows) < filePage {
 				break
 			}
+		}
+		if err := s.entriesOfBlob(ctx, b, i, blob, texts); err != nil {
+			return err
 		}
 	}
 	return nil
