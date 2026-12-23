@@ -179,8 +179,10 @@ func TestSharedWithMeAndRecent(t *testing.T) {
 	if got := recent(wang, ""); len(shared(wang)) != 0 || !slices.Equal(got, all[1:3]) {
 		t.Errorf("主人停用后 = %v %v", shared(wang), got)
 	}
-	if err := e.svc.UserDisabled(context.Background(), li); err != nil {
-		t.Fatal(err)
+	for i, want := range []int64{3, 0} { // 他发出的两个、共享给他的一个；再调用一次没有可删的
+		if n, err := e.svc.UserDisabled(context.Background(), li); err != nil || n != want {
+			t.Fatalf("第 %d 次删除 %d 个，%v", i+1, n, err)
+		}
 	}
 	e.org(t, "UPDATE users SET status = 'active' WHERE id = ?", li)
 	if len(shared(wang)) != 0 || len(shared(li)) != 0 {

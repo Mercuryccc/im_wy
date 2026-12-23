@@ -27,6 +27,8 @@ type MySQLStore struct {
 type Certs interface {
 	// RevokeCerts 吊销会话所属终端的证书，reason 是 protocol.CARevoke*；返回有没有吊销。
 	RevokeCerts(ctx context.Context, q *db.Queries, sessionID []byte, at time.Time, reason string) (bool, error)
+	// RevokeUserCerts 吊销账号全部终端的证书，含现在没有登录的；deviceID 不为空时只吊销这一个终端的。返回有没有吊销。
+	RevokeUserCerts(ctx context.Context, q *db.Queries, userID int64, deviceID string, at time.Time, reason string) (bool, error)
 	// BumpCRL 更新吊销列表的版本号。
 	BumpCRL(ctx context.Context, q *db.Queries, at time.Time) error
 	// CertsRevoked 通知吊销已提交。
@@ -141,10 +143,14 @@ func (s *MySQLStore) LockUser(ctx context.Context, id int64) (User, error) {
 }
 
 // SetUserFailures 实现 Store。
-func (s *MySQLStore) SetUserFailures(ctx context.Context, id int64, count int, lockedUntil, at time.Time) error {
+func (s *MySQLStore) SetUserFailures(ctx context.Context, id int64, count int, lockedUntil time.Time, ip string, at time.Time) error {
+	lockedAt := at
+	if lockedUntil.IsZero() {
+		lockedAt = time.Time{}
+	}
 	return s.q.SetUserFailures(ctx, db.SetUserFailuresParams{
 		FailedCount: int32(min(count, 1<<20)), //nolint:gosec // 已限制范围
-		LockedUntil: nullTime(lockedUntil), UpdatedAt: at, ID: id,
+		LockedUntil: nullTime(lockedUntil), LockedAt: nullTime(lockedAt), FailedIp: ip, UpdatedAt: at, ID: id,
 	})
 }
 
@@ -201,6 +207,11 @@ func (s *MySQLStore) SetDeviceConnected(ctx context.Context, id, clientVersion, 
 // SetDeviceSeen 实现 Store。
 func (s *MySQLStore) SetDeviceSeen(ctx context.Context, id string, at time.Time) error {
 	return s.q.SetDeviceSeen(ctx, db.SetDeviceSeenParams{LastSeenAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
+}
+
+// SetWipeDelivered 实现 Store。
+func (s *MySQLStore) SetWipeDelivered(ctx context.Context, id string, at time.Time) error {
+	return s.q.SetWipeDelivered(ctx, db.SetWipeDeliveredParams{WipeDeliveredAt: sql.NullTime{Time: at, Valid: true}, UpdatedAt: at, ID: id})
 }
 
 // CreateSession 实现 Store。
@@ -294,6 +305,12 @@ func (s *MySQLStore) CreateRegistration(ctx context.Context, r Registration) err
 		return ErrDuplicate
 	}
 	return err
+}
+
+// LockRegistration 实现 Store。
+func (s *MySQLStore) LockRegistration(ctx context.Context, id int64) (string, error) {
+	status, err := s.q.LockRegistration(ctx, id)
+	return status, notFound(err)
 }
 
 // UpdateRegistration 实现 Store。

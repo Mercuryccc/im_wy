@@ -1515,6 +1515,18 @@ func (q *Queries) SetOwner(ctx context.Context, arg SetOwnerParams) error {
 	return err
 }
 
+const shareUserStatus = `-- name: ShareUserStatus :one
+SELECT status FROM users WHERE id = ? FOR SHARE
+`
+
+// 读账号状态并加共享锁：正在停用此人的事务结束后才返回，停用也要等本事务结束。
+func (q *Queries) ShareUserStatus(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, shareUserStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const sharesGroup = `-- name: SharesGroup :one
 SELECT EXISTS (
   SELECT 1

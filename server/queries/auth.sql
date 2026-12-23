@@ -1,5 +1,5 @@
 -- name: GetUserByUsername :one
-SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password
+SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password, source
 FROM users
 WHERE username = ?;
 
@@ -17,17 +17,17 @@ FOR UPDATE;
 
 -- name: SetUserFailures :exec
 UPDATE users
-SET failed_count = ?, locked_until = ?, updated_at = ?
+SET failed_count = ?, locked_until = ?, locked_at = ?, failed_ip = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetUserLoggedIn :exec
 UPDATE users
-SET failed_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
+SET failed_count = 0, locked_until = NULL, locked_at = NULL, last_login_at = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: SetUserPassword :exec
 UPDATE users
-SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, updated_at = ?
+SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ?
 WHERE id = ?;
 
 -- name: ListUserRoles :many
@@ -37,7 +37,7 @@ WHERE user_id = ?
 ORDER BY role, dept_id;
 
 -- name: GetDevice :one
-SELECT id, user_id, platform, name, client_version, ip, wipe_pending, last_seen_at
+SELECT id, user_id, platform, name, client_version, ip, wipe_pending, wipe_delivered_at, last_seen_at
 FROM devices
 WHERE id = ?;
 
@@ -59,6 +59,11 @@ WHERE id = ?;
 UPDATE devices
 SET last_seen_at = ?, updated_at = ?
 WHERE id = ?;
+
+-- name: SetWipeDelivered :exec
+UPDATE devices
+SET wipe_delivered_at = ?, updated_at = ?
+WHERE id = ? AND wipe_pending AND wipe_delivered_at IS NULL;
 
 -- name: CreateSession :exec
 INSERT INTO sessions (id, device_id, user_id, refresh_hash, expires_at, access_hash, access_expires_at, created_at)
@@ -97,6 +102,14 @@ JOIN devices d ON d.id = s.device_id
 WHERE s.user_id = ? AND s.revoked_at IS NULL AND s.expires_at > ?
 ORDER BY s.created_at, s.id;
 
+-- name: ListBuiltinRevokedDevices :many
+-- 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
+SELECT DISTINCT s.device_id
+FROM users u
+JOIN sessions s ON s.user_id = u.id
+WHERE u.username = 'admin' AND u.source = 'builtin' AND s.revoked_at >= ? AND s.revoke_reason = ?
+  AND NOT EXISTS (SELECT 1 FROM sessions n WHERE n.device_id = s.device_id AND n.revoked_at IS NULL AND n.expires_at > ?);
+
 -- name: GetRegistrationByUsername :one
 SELECT id, username, display_name, phone, dept_id, title, note, password_hash, status, platform,
        submitted_at, reviewer_id, reviewer_role, reviewed_at, reject_reason
@@ -108,8 +121,13 @@ INSERT INTO registrations (username, display_name, phone, dept_id, title, note, 
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateRegistration :exec
--- 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
+-- 修改申请：内容整体替换，版本加 1；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 UPDATE registrations
 SET username = ?, display_name = ?, phone = ?, dept_id = ?, title = ?, note = ?, password_hash = ?, status = ?,
-    platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?
+    platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?,
+    version = version + 1
 WHERE id = ?;
+
+-- name: LockRegistration :one
+-- 锁住申请到事务结束，修改和审核不会同时进行。
+SELECT status FROM registrations WHERE id = ? FOR UPDATE;

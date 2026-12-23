@@ -80,7 +80,8 @@ func (v *viewer) checkShares(items []protocol.SpaceShareInput) error {
 func (s *Service) SetShares(ctx context.Context, a Actor, spaceID, entryID int64, items []protocol.SpaceShareInput) (
 	out *protocol.SpaceSharesResponse, err error) {
 	err = s.write(ctx, a, spaceID, func(c *change) error {
-		if _, err := shareTarget(ctx, c.q, c.v, c.sp, entryID, invalid("space_id", "not_personal")); err != nil {
+		e, err := shareTarget(ctx, c.q, c.v, c.sp, entryID, invalid("space_id", "not_personal"))
+		if err != nil {
 			return err
 		}
 		if err := c.v.checkShares(items); err != nil {
@@ -123,7 +124,7 @@ func (s *Service) SetShares(ctx context.Context, a Actor, spaceID, entryID int64
 			}
 		}
 		if len(c.updated) > 0 {
-			c.record("space.share", entryID, map[string]any{"entry_id": entryID, "added": added, "changed": changed, "removed": removed})
+			c.record("space.share", entryID, "修改“"+e.Name+"”的共享", map[string]any{"entry_id": entryID, "added": added, "changed": changed, "removed": removed})
 		}
 		out, err = shareList(ctx, c.q, c.v, entryID)
 		return err
@@ -169,11 +170,11 @@ func (s *Service) SharedWithMe(ctx context.Context, userID int64) (*protocol.Spa
 }
 
 // UserDisabled 在账号停用后调用（「管理后台与审计 · 管理后台接口」的停用操作）：他发出的共享和别人共享给他的共享全部删除，
-// 重新启用后不恢复。停用期间不调用它也不会多给权限（权限按账号状态实时判断），只是重新启用后共享会还在。
-func (s *Service) UserDisabled(ctx context.Context, userID int64) error {
+// 重新启用后不恢复，返回删除的个数。停用期间不调用它也不会多给权限（权限按账号状态实时判断），只是重新启用后共享会还在。
+func (s *Service) UserDisabled(ctx context.Context, userID int64) (deleted int64, err error) {
 	own, err := s.q.SpacesByOwner(ctx, db.SpacesByOwnerParams{Kind: protocol.SpaceKindPersonal, Refs: []int64{userID}})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	lost := map[int64][]int64{}
 	err = s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
@@ -190,17 +191,21 @@ func (s *Service) UserDisabled(ctx context.Context, userID int64) error {
 					lost[sp.ID] = append(lost[sp.ID], r.UserID)
 				}
 			}
-			if err := q.DeleteSharesInSpace(ctx, sp.ID); err != nil {
+			n, err := q.DeleteSharesInSpace(ctx, sp.ID)
+			if err != nil {
 				return err
 			}
+			deleted += n
 		}
-		return q.DeleteSharesToUser(ctx, userID)
+		n, err := q.DeleteSharesToUser(ctx, userID)
+		deleted += n
+		return err
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for id, users := range lost {
 		s.pushUpdated(id, users)
 	}
-	return nil
+	return deleted, nil
 }

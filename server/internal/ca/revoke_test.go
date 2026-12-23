@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"im/server/internal/auth"
+	"im/server/internal/db"
 	"im/server/internal/gateway"
 	"im/server/internal/protocol"
 )
@@ -82,7 +83,26 @@ func (e *env) run() {
 	e.t.Cleanup(func() { cancel(); <-done })
 }
 
-// 禁用账号后，在线的桌面端很快收到新的吊销列表，里面是这个账号全部终端还没过期的证书。
+// disable 按停用账号的方式让 userID 的全部终端下线。
+func (e *env) disable(userID int64) *auth.ForcedLogout {
+	e.t.Helper()
+	tx, err := e.db.Begin()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	f, err := e.accounts().ForceLogout(context.Background(), db.New(tx), userID, "", protocol.WSKickAccountDisabled)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	f.Done(true)
+	return f
+}
+
+// 禁用账号后，在线的桌面端很快收到新的吊销列表，里面是这个账号全部终端还没过期的证书，含已经没有有效登录的终端。
 func TestDisableAccountPushesCRL(t *testing.T) {
 	e := newEnv(t)
 	a1, a2, b := e.login(9, "dv_a1", protocol.PlatformWindows), e.login(9, "dv_a2", protocol.PlatformWindows), e.login(17, "dv_b", protocol.PlatformWindows)
@@ -90,12 +110,15 @@ func TestDisableAccountPushesCRL(t *testing.T) {
 	var want []string
 	want = append(want, e.issue(a1).Serial, e.issue(a1).Serial, e.issue(a2).Serial) // a1 续期过，两张都吊销
 	keep := e.issue(b).Serial
+	if _, err := e.db.Exec("UPDATE sessions SET expires_at = ? WHERE device_id = 'dv_a2'", e.now); err != nil {
+		t.Fatal(err)
+	}
 	e.gw.setOnline(b, web)
 	e.run()
 
 	start := time.Now()
-	if err := e.accounts().ForceLogoutUser(context.Background(), 9, protocol.WSKickAccountDisabled); err != nil {
-		t.Fatal(err)
+	if f := e.disable(9); !slices.Equal(f.Devices, []string{"dv_a1"}) {
+		t.Errorf("下线的终端 = %v", f.Devices)
 	}
 	p, ev := e.gw.next(t)
 	if d := time.Since(start); d > 2*time.Second {

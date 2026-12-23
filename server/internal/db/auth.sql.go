@@ -106,20 +106,21 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const getDevice = `-- name: GetDevice :one
-SELECT id, user_id, platform, name, client_version, ip, wipe_pending, last_seen_at
+SELECT id, user_id, platform, name, client_version, ip, wipe_pending, wipe_delivered_at, last_seen_at
 FROM devices
 WHERE id = ?
 `
 
 type GetDeviceRow struct {
-	ID            string
-	UserID        int64
-	Platform      string
-	Name          string
-	ClientVersion string
-	Ip            string
-	WipePending   bool
-	LastSeenAt    sql.NullTime
+	ID              string
+	UserID          int64
+	Platform        string
+	Name            string
+	ClientVersion   string
+	Ip              string
+	WipePending     bool
+	WipeDeliveredAt sql.NullTime
+	LastSeenAt      sql.NullTime
 }
 
 func (q *Queries) GetDevice(ctx context.Context, id string) (GetDeviceRow, error) {
@@ -133,6 +134,7 @@ func (q *Queries) GetDevice(ctx context.Context, id string) (GetDeviceRow, error
 		&i.ClientVersion,
 		&i.Ip,
 		&i.WipePending,
+		&i.WipeDeliveredAt,
 		&i.LastSeenAt,
 	)
 	return i, err
@@ -261,7 +263,7 @@ func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, er
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
-SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password
+SELECT id, username, display_name, password_hash, status, failed_count, locked_until, must_change_password, source
 FROM users
 WHERE username = ?
 `
@@ -275,6 +277,7 @@ type GetUserByUsernameRow struct {
 	FailedCount        int32
 	LockedUntil        sql.NullTime
 	MustChangePassword bool
+	Source             string
 }
 
 func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error) {
@@ -289,6 +292,7 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (GetUs
 		&i.FailedCount,
 		&i.LockedUntil,
 		&i.MustChangePassword,
+		&i.Source,
 	)
 	return i, err
 }
@@ -350,6 +354,44 @@ func (q *Queries) ListActiveSessions(ctx context.Context, arg ListActiveSessions
 	return items, nil
 }
 
+const listBuiltinRevokedDevices = `-- name: ListBuiltinRevokedDevices :many
+SELECT DISTINCT s.device_id
+FROM users u
+JOIN sessions s ON s.user_id = u.id
+WHERE u.username = 'admin' AND u.source = 'builtin' AND s.revoked_at >= ? AND s.revoke_reason = ?
+  AND NOT EXISTS (SELECT 1 FROM sessions n WHERE n.device_id = s.device_id AND n.revoked_at IS NULL AND n.expires_at > ?)
+`
+
+type ListBuiltinRevokedDevicesParams struct {
+	RevokedAt    sql.NullTime
+	RevokeReason sql.NullString
+	ExpiresAt    time.Time
+}
+
+// 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
+func (q *Queries) ListBuiltinRevokedDevices(ctx context.Context, arg ListBuiltinRevokedDevicesParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listBuiltinRevokedDevices, arg.RevokedAt, arg.RevokeReason, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var device_id string
+		if err := rows.Scan(&device_id); err != nil {
+			return nil, err
+		}
+		items = append(items, device_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserRoles = `-- name: ListUserRoles :many
 SELECT role, dept_id
 FROM user_roles
@@ -383,6 +425,18 @@ func (q *Queries) ListUserRoles(ctx context.Context, userID int64) ([]ListUserRo
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockRegistration = `-- name: LockRegistration :one
+SELECT status FROM registrations WHERE id = ? FOR UPDATE
+`
+
+// 锁住申请到事务结束，修改和审核不会同时进行。
+func (q *Queries) LockRegistration(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, lockRegistration, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const lockSession = `-- name: LockSession :one
@@ -561,13 +615,15 @@ func (q *Queries) SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) er
 
 const setUserFailures = `-- name: SetUserFailures :exec
 UPDATE users
-SET failed_count = ?, locked_until = ?, updated_at = ?
+SET failed_count = ?, locked_until = ?, locked_at = ?, failed_ip = ?, updated_at = ?
 WHERE id = ?
 `
 
 type SetUserFailuresParams struct {
 	FailedCount int32
 	LockedUntil sql.NullTime
+	LockedAt    sql.NullTime
+	FailedIp    string
 	UpdatedAt   time.Time
 	ID          int64
 }
@@ -576,6 +632,8 @@ func (q *Queries) SetUserFailures(ctx context.Context, arg SetUserFailuresParams
 	_, err := q.db.ExecContext(ctx, setUserFailures,
 		arg.FailedCount,
 		arg.LockedUntil,
+		arg.LockedAt,
+		arg.FailedIp,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -584,7 +642,7 @@ func (q *Queries) SetUserFailures(ctx context.Context, arg SetUserFailuresParams
 
 const setUserLoggedIn = `-- name: SetUserLoggedIn :exec
 UPDATE users
-SET failed_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ?
+SET failed_count = 0, locked_until = NULL, locked_at = NULL, last_login_at = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -601,7 +659,7 @@ func (q *Queries) SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams
 
 const setUserPassword = `-- name: SetUserPassword :exec
 UPDATE users
-SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, updated_at = ?
+SET password_hash = ?, must_change_password = ?, failed_count = 0, locked_until = NULL, locked_at = NULL, updated_at = ?
 WHERE id = ?
 `
 
@@ -622,10 +680,28 @@ func (q *Queries) SetUserPassword(ctx context.Context, arg SetUserPasswordParams
 	return err
 }
 
+const setWipeDelivered = `-- name: SetWipeDelivered :exec
+UPDATE devices
+SET wipe_delivered_at = ?, updated_at = ?
+WHERE id = ? AND wipe_pending AND wipe_delivered_at IS NULL
+`
+
+type SetWipeDeliveredParams struct {
+	WipeDeliveredAt sql.NullTime
+	UpdatedAt       time.Time
+	ID              string
+}
+
+func (q *Queries) SetWipeDelivered(ctx context.Context, arg SetWipeDeliveredParams) error {
+	_, err := q.db.ExecContext(ctx, setWipeDelivered, arg.WipeDeliveredAt, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const updateRegistration = `-- name: UpdateRegistration :exec
 UPDATE registrations
 SET username = ?, display_name = ?, phone = ?, dept_id = ?, title = ?, note = ?, password_hash = ?, status = ?,
-    platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?
+    platform = ?, ip = ?, submitted_at = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?,
+    version = version + 1
 WHERE id = ?
 `
 
@@ -648,7 +724,7 @@ type UpdateRegistrationParams struct {
 	ID           int64
 }
 
-// 修改申请：内容整体替换；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
+// 修改申请：内容整体替换，版本加 1；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 func (q *Queries) UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error {
 	_, err := q.db.ExecContext(ctx, updateRegistration,
 		arg.Username,

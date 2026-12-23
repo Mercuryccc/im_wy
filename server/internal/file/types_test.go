@@ -35,7 +35,7 @@ func TestPolicyAllows(t *testing.T) {
 		ext  string
 		want bool
 	}{
-		{DefaultPolicy(), "exe", true}, {black, "exe", false}, {black, "pdf", true}, {black, "", true},
+		{Policy{TypeRule: protocol.FileTypeRuleBlacklist}, "exe", true}, {black, "exe", false}, {black, "pdf", true}, {black, "", true},
 		{white, "pdf", true}, {white, "exe", false}, {white, "", false},
 	} {
 		if got := c.p.Allows(c.ext); got != c.want {

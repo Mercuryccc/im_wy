@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -18,11 +19,38 @@ const (
 	regNameMaxLen     = 32
 	regTitleMaxLen    = 32
 	regNoteMaxLen     = 200
-	usernameMaxLen    = 64 // users.username、registrations.username 的列宽；文档没写工号格式，只限长度
+	usernameMaxLen    = 32
 	regStatusApproved = protocol.AuthRegStatusApproved
 )
 
-var phonePattern = regexp.MustCompile(`^[0-9]{11}$`)
+var (
+	phonePattern    = regexp.MustCompile(`^[0-9]{11}$`)
+	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+// CheckUsername 检查工号的格式（1–32 个字符，只含字母、数字、- 和 _），注册和后台共用；合格时返回空串，否则返回原因。
+func CheckUsername(v string) string {
+	switch {
+	case strings.TrimSpace(v) == "":
+		return "required"
+	case utf8.RuneCountInString(v) > usernameMaxLen:
+		return "too_long"
+	case !usernamePattern.MatchString(v):
+		return "invalid"
+	}
+	return ""
+}
+
+// CheckGivenUsername 检查登录、查申请时填的工号：不查字符，写错了按工号或密码不对处理；过长的直接拒绝，不进操作日志。
+func CheckGivenUsername(v string) string {
+	switch {
+	case v == "":
+		return "required"
+	case utf8.RuneCountInString(v) > usernameMaxLen:
+		return "too_long"
+	}
+	return ""
+}
 
 // RegisterDepts 是 GET /api/v1/auth/register/departments。
 func (s *Service) RegisterDepts(ctx context.Context) (*protocol.AuthRegisterDeptListResponse, error) {
@@ -63,11 +91,8 @@ func (s *Service) checkApplication(ctx context.Context, r protocol.AuthRegisterR
 	if utf8.RuneCountInString(r.Title) > regTitleMaxLen {
 		fields["title"] = "too_long"
 	}
-	switch {
-	case strings.TrimSpace(r.Username) == "":
-		fields["username"] = "required"
-	case utf8.RuneCountInString(r.Username) > usernameMaxLen:
-		fields["username"] = "too_long"
+	if reason := CheckUsername(r.Username); reason != "" {
+		fields["username"] = reason
 	}
 	switch {
 	case r.Phone == "":
@@ -142,8 +167,8 @@ func (s *Service) Register(ctx context.Context, req protocol.AuthRegisterRequest
 	} else if err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, AuditEntry{Action: "auth.register_submitted", Target: req.Username, IP: ip,
-		Detail: map[string]any{"name": req.Name, "dept_id": req.DeptID}})
+	s.recordUnknown(ctx, "auth.register_submitted", req.Username, ip, "提交注册申请："+req.Name,
+		map[string]any{"username": req.Username, "name": req.Name, "dept_id": req.DeptID})
 	return s.registrationView(ctx, r, protocol.AuthRegStatusPending)
 }
 
@@ -151,8 +176,8 @@ func (s *Service) Register(ctx context.Context, req protocol.AuthRegisterRequest
 // 账号已开通的申请按已通过处理，用账号现在的密码校验。
 func (s *Service) checkApplicant(ctx context.Context, username, password, ip string) (Registration, *Error, error) {
 	fields := map[string]string{}
-	if username == "" {
-		fields["username"] = "required"
+	if reason := CheckGivenUsername(username); reason != "" {
+		fields["username"] = reason
 	}
 	if password == "" {
 		fields["password"] = "required"
@@ -183,7 +208,8 @@ func (s *Service) checkApplicant(ctx context.Context, username, password, ip str
 		e, err := s.checkOtherPassword(ctx, username, want, password, wrongLogin, st.Password, ip)
 		return reg, e, err
 	}
-	// 工号已有账号：失败计数记在账号上。没有申请（管理员建的账号）时总按密码错误处理。
+	// 工号已有账号：失败计数记在账号上。申请没有通过（账号是另外建的）或没有申请时总按密码错误处理：
+	// 密码对了会清零计数，不能让申请人用自己设的密码清掉别人账号的输错次数。
 	var e *Error
 	err = s.store.InTx(ctx, func(tx Store) error {
 		lu, err := tx.LockUser(ctx, u.ID)
@@ -191,15 +217,15 @@ func (s *Service) checkApplicant(ctx context.Context, username, password, ip str
 			return err
 		}
 		want := ""
-		switch {
-		case found && reg.Status == regStatusApproved:
+		if found && reg.Status == regStatusApproved {
 			want = lu.PasswordHash
-		case found:
-			want = reg.PasswordHash
 		}
 		e, err = s.checkUserPassword(ctx, tx, lu, want, password, wrongLogin, st.Password, ip)
 		return err
 	})
+	if err == nil {
+		s.recordLocked(ctx, u, e, ip)
+	}
 	return reg, e, err
 }
 
@@ -219,8 +245,9 @@ func (s *Service) RegisterUpdate(ctx context.Context, req protocol.AuthRegisterU
 	if e != nil || err != nil {
 		return nil, errOr(e, err)
 	}
+	approved := newError(http.StatusConflict, protocol.CodeAuthAlreadyApproved, "申请已通过，请直接登录", nil)
 	if reg.Status == regStatusApproved {
-		return nil, newError(http.StatusConflict, protocol.CodeAuthAlreadyApproved, "申请已通过，请直接登录", nil)
+		return nil, approved
 	}
 	app := req.Application
 	if e, err := s.checkApplication(ctx, app, false); e != nil || err != nil {
@@ -258,13 +285,24 @@ func (s *Service) RegisterUpdate(ctx context.Context, req protocol.AuthRegisterU
 		reg.ReviewerID, reg.ReviewerRole, reg.ReviewedAt, reg.RejectReason = 0, "", nil, ""
 	}
 	reg.Status = protocol.AuthRegStatusPending
-	if err := s.store.UpdateRegistration(ctx, reg); errors.Is(err, ErrDuplicate) {
+	err = s.store.InTx(ctx, func(tx Store) error {
+		status, err := tx.LockRegistration(ctx, reg.ID)
+		switch {
+		case err != nil:
+			return err
+		case status == regStatusApproved: // 管理员刚通过
+			return approved
+		}
+		return tx.UpdateRegistration(ctx, reg)
+	})
+	if errors.Is(err, ErrDuplicate) {
 		return nil, errUsernameTaken()
 	} else if err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, AuditEntry{Action: "auth.register_updated", Target: reg.Username, IP: ip,
-		Detail: map[string]any{"name": reg.Name, "dept_id": reg.DeptID, "old_username": req.Username}})
+	s.audit.Record(ctx, AuditEntry{Action: "auth.register_updated", Target: "registration:" + strconv.FormatInt(reg.ID, 10), TargetLabel: reg.Username, IP: ip,
+		Summary: "工号 " + reg.Username + " 修改注册申请：" + reg.Name,
+		Detail:  map[string]any{"username": reg.Username, "name": reg.Name, "dept_id": reg.DeptID, "old_username": req.Username}})
 	return s.registrationView(ctx, reg, reg.Status)
 }
 

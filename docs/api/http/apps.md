@@ -25,7 +25,7 @@
 | `PUT /api/v1/admin/apps/{id}/icon` | 上传或替换图标 | 写 |
 | `DELETE /api/v1/admin/apps/{id}/icon` | 删除图标 | 写 |
 | `GET /api/v1/admin/apps/group-options` | 选“可发消息的群”时按群名搜索 | 不写 |
-| `GET /api/v1/admin/apps/calls` | 调用记录 | 写（第一页） |
+| `GET /api/v1/admin/apps/calls` | 调用记录 | 写（[翻页不重复写](audit.md#哪些操作写日志)） |
 | `POST /api/v1/admin/apps/calls/{call_id}/retry` | 立即重发失败的单点退出通知 | 写 |
 
 ### 系统管理员：群机器人
@@ -45,7 +45,7 @@
 | `GET /api/v1/admin/sso` | 统一认证页全部数据：协议地址、会话设置、签名密钥、今日统计、接入的系统 | 不写 |
 | `PUT /api/v1/admin/sso/settings` | 修改会话有效期、空闲超时、单点退出开关、从工作台免密打开开关 | 写 |
 | `POST /api/v1/admin/sso/keys/rotate` | 轮换签名密钥 | 写 |
-| `GET /api/v1/admin/sso/logins` | 最近登录记录 | 写（第一页） |
+| `GET /api/v1/admin/sso/logins` | 最近登录记录 | 写（[翻页不重复写](audit.md#哪些操作写日志)） |
 
 ### 群主和群管理员：群机器人
 
@@ -719,8 +719,8 @@
 | `open.robot.key_reset`、`open.robot.sign_secret_reset` | 群主、群管理员 | 群、机器人 |
 | `sso.settings.update` | 系统管理员 | 改前和改后 |
 | `sso.key.rotate` | 系统管理员 | 新旧 `kid` |
-| `open.call.query` | 系统管理员 | 查看调用记录（只在第一页写）：筛选条件 |
-| `sso.login_record.query` | 系统管理员 | 查看统一认证的最近登录（只在第一页写）：筛选条件 |
+| `open.call.query` | 系统管理员 | 查看调用记录（[翻页不重复写](audit.md#哪些操作写日志)）：筛选条件 |
+| `sso.login_record.query` | 系统管理员 | 查看统一认证的最近登录（[翻页不重复写](audit.md#哪些操作写日志)）：筛选条件 |
 
 - 读配置的接口（应用列表和详情、候选群、群机器人设置和列表、统一认证页）不写操作日志；查看调用记录和最近登录含人员和 IP，按“查看个人信息”写（[audit.md](audit.md)）。
 - 开放接口调用、机器人推送、单点登录的日志动作见 [open.md](../open.md#操作日志)、[hooks.md](../hooks.md#操作日志)、[sso.md](../sso.md#操作日志)。

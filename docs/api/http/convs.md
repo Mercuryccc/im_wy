@@ -770,7 +770,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - 每个群生成一条 `owner_transferred`：没有 `actor_id`（为 0），`user_ids` 为新群主。客户端显示“原群主账号已停用，群主已转给李娜”（[../messages.md](../messages.md#system)）。
 - 被停用的人留在普通群里，成为普通成员，成员列表里 `disabled` 为 true，不自动移出；他发过的消息照常保留。
 - 与被停用的人的单聊：对方那一侧的 `readonly_reason` 为 `peer_disabled`，发消息返回 `peer_disabled`；历史照常可看。
-- 操作日志由停用账号操作写一条，转让了哪些群写在该日志的详情里（[admin.md](admin.md)）；不为每个群另写日志。
+- 操作日志由停用账号操作写一条 `admin.user.disable_cleanup`，转让了哪些群写在详情里（[admin.md](admin.md)）；不为每个群另写日志。
 
 ## 规则
 
@@ -833,7 +833,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `POST /api/v1/convs/groups`：
   - 群名去掉首尾空白后再判断长度，空白的群名按没填处理。
   - 按 `invalid_request`、`group_full`、`not_found` 的顺序检查；`not_found` 的 `details.user_ids` 按请求里的顺序。
-  - 群人数上限暂时一律用默认值 500，后台的 `group_max_members` 由「管理后台与审计 · 管理后台接口」接上。
+  - 群人数上限取后台消息与文件设置的 `group_max_members`（默认 500），改了从下一次建群、拉人起生效。
   - 建群、加成员、写 `group_created`（seq 1）在一个事务里，提交后把这条 system 消息推给全部初始成员的在线终端（含建群人的全部终端）；`group_created` 的 `user_ids` 按请求里的顺序，去掉重复和建群人。
 - 「通讯录可见性」：看不到的人，同在某个群里（已离开的不算），或对方在和你的单聊里发过消息时，资料卡只显示姓名（[org.md](org.md) 的 `limited`）。
 - `GET /api/v1/convs/{conv_id}`：`conv_id` 不是正整数时也回 `not_found`。会话对象各字段的取法同 [ws.md](../ws.md#实现说明) 的 `sync.convs`。
@@ -855,7 +855,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `POST /api/v1/convs/{conv_id}/members`：
   - `user_ids` 去重；已在群里的人先排除，不论操作人在通讯录里看不看得到；剩下的人有不能加的就整个请求回 `not_found`，一个也不加；
   - 不是群聊时 `fields.conv_id` 为 `not_group`；
-  - 锁住会话行后按最新的成员再排除一次、再判断人数上限，并发加人不会超员；人数上限暂用默认的 500，「管理后台与审计 · 管理后台接口」的消息与文件设置接上后改用 `group_max_members`；
+  - 锁住会话行后按最新的成员再排除一次、再判断人数上限，并发加人不会超员；人数上限取消息与文件设置的 `group_max_members`；
   - 新成员（含重新加入的）`read_seq` 记为 `joined_seq`，上一段成员期间留下的“@我”不再显示。
 - `DELETE /api/v1/convs/{conv_id}/members/{user_id}`：`user_id` 不是正整数时回 `invalid_request`（`fields.user_id` 为 `invalid`），是自己时为 `self`；权限在锁住会话行后按最新的角色再判断一次。
 - `PUT`/`DELETE …/admins/{user_id}`：`user_id` 不是正整数时 `fields.user_id` 为 `invalid`；设群管理员时对方已停用为 `disabled`、不在群里为 `not_member`、是群主为 `owner`；取消时对方不是群管理员（含不在群里、是群主）一律返回 204，不生成事件。
@@ -889,5 +889,5 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 ## 待确认
 
 1. **已有单聊的 `POST /api/v1/convs/direct`**：「错误」表没说已有单聊时是否也判断对方停用、看不到。现在和接口桩一样直接返回已有的单聊，让用户从资料卡也能打开和已离职同事的聊天记录（只读）；也可以改为一律按表回 `not_found`，那样只能从会话列表打开。
-2. **账号停用和群主转让是否同一事务**：「账号停用时的群主转让」写的是在停用账号的同一事务里触发。现在的内部服务在停用提交之后逐个群转让，每个群一个事务，和加人、移人一样锁住会话行；某个群失败时已转让的不回退，停用操作可以重试（只处理仍由该账号担任群主的群）。如果必须同一事务，需要「管理后台与审计 · 管理后台接口」把事务交给本模块。
+2. **账号停用和群主转让是否同一事务**：「账号停用时的群主转让」写的是在停用账号的同一事务里触发。现在的内部服务在停用提交之后逐个群转让，每个群一个事务，和加人、移人一样锁住会话行；某个群失败时已转让的不回退，再停用一次会接着转让仍由该账号担任群主的群（[admin.md](admin.md#post-apiv1adminusersuser_iddisable)）。手动转让时锁住对方的账号状态，对方正在被停用的，等停用结束后拒绝，不会把群主转给停用的人。如果必须同一事务，需要「管理后台与审计 · 管理后台接口」把事务交给本模块。
 3. **转发暂不支持的消息**：在应用、群机器人和 AI 助手的交付项接上之前，应用和机器人发的消息一律按“不能转发”处理（见「实现说明」）。这是暂时最保守的做法，各交付项接上时放开。

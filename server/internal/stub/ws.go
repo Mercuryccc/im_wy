@@ -51,7 +51,7 @@ type wsConn struct {
 	convWatch int64 // conv.watch 声明的会话，0 表示没有
 	convHold  bool  // 正在处理本连接的请求帧：推给本连接的帧先暂存，响应发出后再发，保证响应在前
 	convHeld  []any // 暂存的推送帧
-	// offlineP2P 表示本连接参与降级模式（Windows 终端，auth 时上报了 lan_addrs），收 ca_crl、p2p.peers。
+	// offlineP2P 表示本连接参与降级模式（Windows 终端），收 ca_crl、p2p.peers。
 	offlineP2P bool
 }
 
