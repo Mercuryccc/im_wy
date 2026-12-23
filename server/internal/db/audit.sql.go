@@ -141,6 +141,119 @@ func (q *Queries) LastAuditLog(ctx context.Context) (LastAuditLogRow, error) {
 	return i, err
 }
 
+const listAuditLogs = `-- name: ListAuditLogs :many
+SELECT l.id, l.at, l.actor_role, l.actor_id, l.action, l.target, l.target_label, l.summary, l.detail, l.ip, l.prev_hash, l.hash, COALESCE(u.display_name, '') AS actor_name
+FROM audit_log l
+LEFT JOIN users u ON u.id = l.actor_id AND l.actor_role IN ('sysadmin', 'dept_admin', 'user')
+WHERE (? = 1 OR l.actor_id = ?)
+  AND (? = 1 OR ? <> '' OR l.actor_role IN ('sysadmin', 'dept_admin', 'user'))
+  AND (? = '' OR l.actor_role = ?)
+  AND (? = '' OR l.action = ?)
+  AND (? = '' OR l.action LIKE ?)
+  AND (? = '' OR l.target = ?)
+  AND (? = '' OR l.ip = ?)
+  AND (? = '' OR INSTR(l.summary, ?) > 0 OR INSTR(l.target_label, ?) > 0)
+  AND l.at >= ? AND l.at < ?
+  AND l.at <= ? AND (l.at < ? OR l.id < ?)
+ORDER BY l.at DESC, l.id DESC
+LIMIT ?
+`
+
+type ListAuditLogsParams struct {
+	AllActors  interface{}
+	ActorID    int64
+	ActorRole  string
+	Action     string
+	ActionLike string
+	Target     string
+	Ip         string
+	Q          string
+	FromAt     time.Time
+	ToAt       time.Time
+	CursorAt   time.Time
+	CursorID   int64
+	Limit      int32
+}
+
+type ListAuditLogsRow struct {
+	ID          int64
+	At          time.Time
+	ActorRole   string
+	ActorID     int64
+	Action      string
+	Target      string
+	TargetLabel string
+	Summary     string
+	Detail      string
+	Ip          string
+	PrevHash    string
+	Hash        string
+	ActorName   string
+}
+
+// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
+// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
+func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAuditLogs,
+		arg.AllActors,
+		arg.ActorID,
+		arg.AllActors,
+		arg.ActorRole,
+		arg.ActorRole,
+		arg.ActorRole,
+		arg.Action,
+		arg.Action,
+		arg.ActionLike,
+		arg.ActionLike,
+		arg.Target,
+		arg.Target,
+		arg.Ip,
+		arg.Ip,
+		arg.Q,
+		arg.Q,
+		arg.Q,
+		arg.FromAt,
+		arg.ToAt,
+		arg.CursorAt,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAuditLogsRow
+	for rows.Next() {
+		var i ListAuditLogsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorRole,
+			&i.ActorID,
+			&i.Action,
+			&i.Target,
+			&i.TargetLabel,
+			&i.Summary,
+			&i.Detail,
+			&i.Ip,
+			&i.PrevHash,
+			&i.Hash,
+			&i.ActorName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAuditVerifies = `-- name: ListAuditVerifies :many
 SELECT j.id, j.kind, j.` + "`" + `trigger` + "`" + `, j.operator_id, j.scheduled_for, j.status, j.started_at, j.finished_at, j.progress, j.summary, j.stats, j.error, COALESCE(u.display_name, '') AS operator_name
 FROM job_runs j LEFT JOIN users u ON u.id = j.operator_id

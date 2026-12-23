@@ -223,6 +223,9 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
+	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
+	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
+	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
 	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)

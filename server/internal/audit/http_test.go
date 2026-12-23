@@ -83,14 +83,14 @@ func (e *apiEnv) call(user int64, method, path string, status int, out any) {
 // 只有系统管理员能调；其他人被拒绝并记一条 audit.denied，1 分钟内同一路径只记一条。
 func TestOnlySysadmin(t *testing.T) {
 	e := newAPI(t)
-	for _, rt := range [][2]string{{"GET", "/actions"}, {"GET", "/chain"}, {"POST", "/chain/verify"}} {
+	for _, rt := range [][2]string{{"GET", "/logs"}, {"GET", "/actions"}, {"GET", "/chain"}, {"POST", "/chain/verify"}} {
 		for _, u := range []int64{li, zhang, li} {
 			e.call(u, rt[0], rt[1], http.StatusForbidden, nil)
 		}
 	}
 	rows := readAll(t, e.db)
-	if len(rows) != 6 {
-		t.Fatalf("记了 %d 条，应为 6", len(rows))
+	if len(rows) != 8 {
+		t.Fatalf("记了 %d 条，应为 8", len(rows))
 	}
 	for i, r := range rows {
 		want := []string{protocol.AuditActorDeptAdmin, protocol.AuditActorUser}[i%2]
@@ -103,7 +103,7 @@ func TestOnlySysadmin(t *testing.T) {
 	}
 	e.call(wang, http.MethodGet, "/actions", http.StatusOK, nil)
 	e.call(wang, http.MethodGet, "/chain", http.StatusOK, nil)
-	if n := len(readAll(t, e.db)); n != 6 {
+	if n := len(readAll(t, e.db)); n != 8 {
 		t.Errorf("读动作表和校验状态也写了日志：%d 条", n)
 	}
 }
