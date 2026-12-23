@@ -275,6 +275,17 @@ func (e *env) wantLogs(t *testing.T, name string, want ...string) {
 	}
 }
 
+// 路径里塞进一大段内容：日志里只留开头，只差后面的算同一路径，不重复写。
+func TestDeniedLongPath(t *testing.T) {
+	e := newEnv(t)
+	for i := range 3 {
+		want(t, "超长路径", e.call(t, wang, "GET", "/users/"+strings.Repeat("长", 5000)+fmt.Sprint(i), nil, nil), "403 forbidden")
+	}
+	if len(e.audits) != 1 || len([]rune(e.audits[0].Detail["path"].(string))) != pathMax+1 || len([]rune(e.audits[0].Summary)) > pathMax+20 {
+		t.Errorf("日志 = %d 条", len(e.audits))
+	}
+}
+
 // 每个接口：没有管理角色的人都被拒绝，只有系统管理员能用的接口部门管理员也被拒绝；被拒绝的写一条 admin.denied。
 func TestRoutesNeedRole(t *testing.T) {
 	e := newEnv(t)

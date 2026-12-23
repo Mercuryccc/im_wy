@@ -22,6 +22,8 @@ type Querier interface {
 	AllSpaces(ctx context.Context) ([]Space, error)
 	// 校验哈希链时按 id 顺序分批读。
 	AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error)
+	// 从新往旧读 id 及之前的，校验清理后剩下的。
+	AuditLogsUpTo(ctx context.Context, arg AuditLogsUpToParams) ([]AuditLog, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	// 公告（server/internal/notice）。
@@ -64,7 +66,7 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	// 只给 imctl audit prune 用。
-	DeleteAuditLogsTo(ctx context.Context, id int64) (int64, error)
+	DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error
 	// 留着行，供通讯录增量同步。
 	DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error

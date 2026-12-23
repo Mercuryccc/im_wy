@@ -91,7 +91,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `username` | string | 是 | 工号，即登录账号 |
+| `username` | string | 是 | 工号，即登录账号；超过 32 个字符返回 `invalid_request`（`too_long`），不算一次失败的登录 |
 | `password` | string | 是 | 密码 |
 | `device.platform` | string | 是 | `windows`、`web`、`android` 或 `harmony` |
 | `device.id` | string | 否 | 本机上次登录时得到的设备 ID；属于同一账号、同一终端类型时沿用，否则服务端新建设备 |
@@ -433,7 +433,7 @@ Content-Type: application/json
 
 ## POST /api/v1/auth/register/status
 
-用工号和申请时设置的密码查询申请进度。用 POST 是为了不把密码放进 URL。
+用工号和申请时设置的密码查询申请进度。用 POST 是为了不把密码放进 URL。工号过长的处理同登录。
 
 请求：`{"username": "IT0040", "password": "••••••••"}`
 

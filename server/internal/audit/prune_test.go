@@ -73,11 +73,23 @@ func TestPruneBrokenAndResume(t *testing.T) {
 	if err := e.c.anchors.add(anchor{At: time.Now(), LogID: 5, Hash: e.row(5).Hash, Pruned: true}); err != nil {
 		t.Fatal(err)
 	}
-	e.exec("DELETE FROM audit_log WHERE id <= 2")
+	e.c.pruneBatch = 2
+	e.exec("CREATE TRIGGER stop BEFORE DELETE ON audit_log FOR EACH ROW BEGIN IF OLD.id = 4 THEN SIGNAL SQLSTATE '45000'; END IF; END")
+	if n, err := e.c.Prune(ctx, 6, "root", "h1", nil); err == nil || n != 2 {
+		t.Errorf("中途出错时删了 %d 条，%v", n, err)
+	}
+	if r := e.row(7); r.Action != "ops.audit_prune" || !strings.Contains(r.Detail, `"deleted":2`) || !strings.Contains(r.Detail, `"ok":false`) ||
+		!strings.Contains(r.Summary, "没删完") {
+		t.Errorf("中途出错的操作日志 %+v", r)
+	}
 	if r := e.verify(); r.Reason != "" || r.FromID != 6 {
 		t.Errorf("没删完时 %+v", r)
 	}
+	e.exec("DROP TRIGGER stop")
 	if n, err := e.c.Prune(ctx, 6, "root", "h1", nil); err != nil || n != 3 {
 		t.Errorf("接着删了 %d 条，%v", n, err)
+	}
+	if r := e.row(8); !strings.Contains(r.Detail, `"deleted":3`) || !strings.Contains(r.Detail, `"ok":true`) {
+		t.Errorf("接着删的操作日志 %+v", r)
 	}
 }

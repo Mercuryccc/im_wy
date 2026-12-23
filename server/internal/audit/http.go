@@ -107,10 +107,11 @@ func (s *Service) authorize(ctx context.Context, a Actor, method, path string) e
 }
 
 // ChainStatus 是哈希链的状态：最新一条、最近的锚点和校验记录。
+// 锚点文件读不了或被改坏时照常返回，不带锚点：这时校验一定失败，原因在校验记录里，不能让管理员只看到服务器出错。
 func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, error) {
 	all, err := s.chain.anchors.load()
 	if err != nil {
-		return nil, err
+		s.log.ErrorContext(ctx, "读不了操作日志的锚点", "event", "audit_anchor_unreadable", "err", err)
 	}
 	pruned, anchors := split(all)
 	latest, err := s.q.LastAuditLog(ctx)

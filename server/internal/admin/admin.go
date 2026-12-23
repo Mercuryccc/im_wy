@@ -180,10 +180,14 @@ func (s *Service) record(ctx context.Context, a *Actor, e entry) {
 const (
 	deniedKey = "admin:denied:"
 	deniedTTL = time.Minute
+	pathMax   = 200 // 被拒绝的路径最多记多少字：路径参数里可以塞进任意长的内容
 )
 
 // recordDenied 记下被拒绝的请求；同一人同一路径 1 分钟内只写一条。Redis 不可用时照写。
 func (s *Service) recordDenied(ctx context.Context, a *Actor, method, path string) {
+	if r := []rune(path); len(r) > pathMax {
+		path = string(r[:pathMax]) + "…"
+	}
 	if s.kv != nil {
 		first, err := s.kv.SetNX(ctx, fmt.Sprintf("%s%d:%s %s", deniedKey, a.UserID, method, path), "1", deniedTTL)
 		if err == nil && !first {

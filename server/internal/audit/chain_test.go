@@ -100,6 +100,10 @@ func (e *chainEnv) rehash(from int64) {
 	}
 }
 
+// forge 插一条 ID 不在链上的日志。
+const forge = `INSERT INTO audit_log (id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip, prev_hash, hash)
+	VALUES (?, NOW(3), 'sysadmin', 9, 'admin.user.disable', 'user:12', '', '禁用账号', '{}', '', REPEAT('0', 64), REPEAT('0', 64))`
+
 // 验收：直接在数据库里改日志，校验报出断裂的位置和原因。
 func TestVerifyFindsTampering(t *testing.T) {
 	for _, c := range []struct {
@@ -127,6 +131,20 @@ func TestVerifyFindsTampering(t *testing.T) {
 			e.exec("UPDATE audit_log SET actor_id = 10 WHERE id = 4")
 			e.rehash(4)
 		}, 10, protocol.AuditBreakAnchorMismatch},
+		{"整段重算后又锚定了一次", func(e *chainEnv) {
+			e.exec("UPDATE audit_log SET actor_id = 10 WHERE id = 4")
+			e.rehash(4)
+			if err := e.c.anchors.add(anchor{At: e.c.now(), LogID: 10, Hash: e.row(10).Hash}); err != nil {
+				e.t.Fatal(err)
+			}
+		}, 10, protocol.AuditBreakAnchorMismatch},
+		{"在第 1 条之前插一条", func(e *chainEnv) {
+			if _, err := e.db.Exec(forge, -1); err == nil {
+				e.t.Error("应当插不进去")
+			}
+			e.exec("ALTER TABLE audit_log DROP CHECK chk_audit_log_id")
+			e.exec(forge, -1)
+		}, -1, protocol.AuditBreakPrevMismatch},
 		{"截掉链尾", func(e *chainEnv) { e.exec("DELETE FROM audit_log WHERE id > 7") }, 10, protocol.AuditBreakAnchorMismatch},
 		{"全部删掉", func(e *chainEnv) { e.exec("DELETE FROM audit_log") }, 10, protocol.AuditBreakAnchorMismatch},
 	} {
@@ -209,9 +227,42 @@ func TestVerifyAfterPrune(t *testing.T) {
 	if r := e.verify(); r.Reason != "" || r.FromID != 9 || r.ToID != 10 || r.Checked != 2 {
 		t.Errorf("清理后 %+v", r)
 	}
+	e.exec(forge, 3) // 清理后空出来的 ID
+	if r := e.verify(); r.BrokenAt != 3 || r.Reason != protocol.AuditBreakPrevMismatch {
+		t.Errorf("在清理过的地方插一条 %+v", r)
+	}
+	e.exec("DELETE FROM audit_log WHERE id = 3")
 	e.exec("DELETE FROM audit_log WHERE id = 9")
 	if r := e.verify(); r.BrokenAt != 10 || r.Reason != protocol.AuditBreakIDGap {
 		t.Errorf("清理后又删一条 %+v", r)
+	}
+}
+
+// 没删完的旧日志也校验；校验途中正好在清理时从新的起点重来，不误报断裂。
+func TestVerifyWhilePruning(t *testing.T) {
+	e := newChain(t, 10)
+	e.c.batch = 2
+	prune := func(to int64) {
+		if err := e.c.anchors.add(anchor{At: e.c.now(), LogID: to, Hash: e.row(to).Hash, Pruned: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prune(5)
+	e.exec("UPDATE audit_log SET ip = '' WHERE id = 2")
+	if r := e.verify(); r.BrokenAt != 2 || r.Reason != protocol.AuditBreakHashMismatch {
+		t.Errorf("没删完的被改 %+v", r)
+	}
+	e.exec("DELETE FROM audit_log WHERE id <= 2")
+	pruned := false
+	r, err := e.c.Verify(context.Background(), func(int) {
+		if !pruned {
+			pruned = true
+			prune(9)
+			e.exec("DELETE FROM audit_log WHERE id <= 8")
+		}
+	})
+	if err != nil || r.Reason != "" || r.FromID != 10 || r.ToID != 10 {
+		t.Errorf("校验途中清理 %+v，%v", r, err)
 	}
 }
 
