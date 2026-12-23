@@ -15,13 +15,8 @@ export interface AdminIdentity {
   username: string
   display_name: string
   roles: AdminRole[]
-  /** 部门管理员所管的部门（me 返回时才有）。 */
-  deptId?: number
-}
-
-interface AuthMeRole {
-  role: string
-  dept_id?: number
+  /** 部门管理员所管的部门；一人可以管多个，管理范围还含它们的下级部门。 */
+  deptIds: number[]
 }
 
 export const useAuthStore = defineStore('auth', {
@@ -48,14 +43,13 @@ export const useAuthStore = defineStore('auth', {
     },
     async fetchMe(): Promise<void> {
       const me = await adminClient.api.me()
-      const roles = (me.roles ?? []) as unknown as Array<AuthMeRole | string>
-      const norm = roles.map((r) => (typeof r === 'string' ? { role: r } : r))
+      const roles = me.roles ?? []
       this.identity = {
         id: me.id,
         username: me.username,
         display_name: me.display_name,
-        roles: norm.map((r) => r.role).filter((r): r is AdminRole => r === 'sysadmin' || r === 'dept_admin'),
-        deptId: norm.find((r) => r.role === 'dept_admin')?.dept_id,
+        roles: roles.map((r) => r.role).filter((r): r is AdminRole => r === 'sysadmin' || r === 'dept_admin'),
+        deptIds: roles.flatMap((r) => (r.role === 'dept_admin' && r.dept ? [r.dept.id] : [])),
       }
     },
     async login(username: string, password: string): Promise<'ok' | 'must-change-password'> {

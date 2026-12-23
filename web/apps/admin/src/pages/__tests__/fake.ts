@@ -1,0 +1,96 @@
+/** 业务页面测试共用：挂页面、找元素、填表单和示例数据；接口的响应用 fake-client 登记。 */
+import { mount } from '@vue/test-utils'
+import type { AdminDept, AdminUser } from '@im/protocol'
+import ElementPlus from 'element-plus'
+import { createPinia, setActivePinia } from 'pinia'
+import { expect, vi } from 'vitest'
+import type { Component } from 'vue'
+import { useAuthStore, type AdminRole } from '../../auth'
+import { resetClient } from './fake-client'
+
+const wait = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
+let mounted: { unmount: () => void } | undefined
+
+function close(): void {
+  mounted?.unmount()
+  mounted = undefined
+  document.body.innerHTML = ''
+}
+
+/** 每个用例开始前调：清掉上一个页面、请求记录和登记的响应。 */
+export function reset(): void {
+  close()
+  resetClient()
+}
+
+/** 挂一个页面：真的 Element Plus，弹窗和抽屉也在 document.body 里。 */
+export async function open(page: Component, props: Record<string, unknown> = {}, role: AdminRole = 'sysadmin', deptIds: number[] = []): Promise<void> {
+  // jsdom 没有 ResizeObserver，el-table 要用
+  globalThis.ResizeObserver ??= class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  close()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: [role], deptIds } })
+  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus] } })
+  await settle()
+}
+
+/** 等请求返回、界面更新完。 */
+export async function settle(): Promise<void> {
+  for (let i = 0; i < 4; i++) await wait(5)
+}
+
+const visible = (el: Element): boolean => !el.closest('[style*="display: none"]')
+
+/** 找看得见的元素：文字相同，或 aria-label 相同；有多个时取最后一个（弹窗在后面）。 */
+export function byText(selector: string, text: string): HTMLElement {
+  const hits = [...document.querySelectorAll<HTMLElement>(selector)].filter(
+    (el) => visible(el) && (el.textContent?.trim() === text || el.getAttribute('aria-label') === text),
+  )
+  if (!hits.length) throw new Error(`找不到 ${selector}「${text}」`)
+  return hits.at(-1)!
+}
+
+export async function click(selector: string, text: string): Promise<void> {
+  byText(selector, text).click()
+  await settle()
+}
+
+/** 填输入框：按占位文字或 aria-label 找。 */
+export async function fill(label: string, value: string): Promise<void> {
+  const input = [...document.querySelectorAll<HTMLInputElement>('input, textarea')].filter((el) => visible(el) && [el.placeholder, el.getAttribute('aria-label')].includes(label)).at(-1)
+  if (!input) throw new Error(`找不到输入框「${label}」`)
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+}
+
+export const pageText = (): string => (document.body.textContent ?? '').replace(/\s+/g, ' ')
+
+/** 等页面上出现这段文字：表单的错误说明晚 100 毫秒才显示。 */
+export const shows = (text: string): Promise<void> => vi.waitFor(() => expect(pageText()).toContain(text))
+
+const dept = (id: number, parent: number | undefined, name: string, sort: number, total: number): AdminDept => ({
+  id, parent_id: parent, name, sort, leaders: [], admins: [], member_count: total, total_count: total,
+})
+
+/** 示例部门：本单位 → 综合办公室、信息技术部 →（运维组、网络与安全组）。 */
+export const DEPTS: AdminDept[] = [
+  dept(1, undefined, '本单位', 0, 8),
+  dept(3, 1, '信息技术部', 2, 6),
+  dept(4, 1, '综合办公室', 1, 2),
+  dept(33, 3, '网络与安全组', 2, 1),
+  dept(32, 3, '运维组', 1, 1),
+]
+
+export function user(over: Partial<AdminUser> = {}): AdminUser {
+  return {
+    id: 17, display_name: '张伟', username: 'IT0012', employee_no: 'IT0012', phone: '13800000012', depts: [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }],
+    roles: [], state: 'active', source: 'import', builtin: false, created_at: '2026-09-24T15:32:00Z', ...over,
+  }
+}
