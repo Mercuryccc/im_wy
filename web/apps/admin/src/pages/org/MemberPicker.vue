@@ -11,21 +11,24 @@ const ids = defineModel<number[]>({ required: true })
 const options = ref<Array<{ id: number; label: string }>>([])
 const loading = ref(false)
 
+let latest = 0
 async function search(q: string): Promise<void> {
+  const seq = ++latest
   loading.value = true
   try {
     const { items } = await listUsers({ dept_id: props.deptId, direct_only: true, q: q.trim() || undefined, page_size: 100 })
+    if (seq !== latest) return // 又输入了别的字，旧的结果不要
     const usable = items.filter((u) => u.state !== 'disabled').map((u) => ({ id: u.id, label: `${u.display_name}（${u.username}）` }))
     // 已经选中的人总要在选项里，不然只显示编号
     const kept = [...options.value, ...props.picked.map((p) => ({ id: p.id, label: p.display_name }))]
     options.value = [...usable, ...kept.filter((o, i) => ids.value.includes(o.id) && !usable.some((u) => u.id === o.id) && kept.findIndex((k) => k.id === o.id) === i)]
   } catch (e) {
-    failResult(e)
+    if (seq === latest) failResult(e)
   } finally {
-    loading.value = false
+    if (seq === latest) loading.value = false
   }
 }
-watch(() => props.deptId, () => void search(''), { immediate: true })
+watch([() => props.deptId, () => props.picked], () => void search(''), { immediate: true })
 </script>
 
 <template>

@@ -46,7 +46,7 @@ const pendingColumns = computed<ColumnDef[]>(() => [
   ...(wide.value ? [{ prop: 'platform', label: '注册终端', width: 240, slot: true }] : []),
   { prop: 'submitted_at', label: '提交时间', width: 128, slot: true },
   { prop: 'note', label: '申请说明', minWidth: 160, slot: true },
-  { prop: 'ops', label: '操作', width: 136, align: 'right', slot: true, tooltip: false },
+  { prop: 'ops', label: '操作', width: 136, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ])
 const handledColumns: ColumnDef[] = [
   { prop: 'name', label: '姓名', width: 168, slot: true },
@@ -58,17 +58,29 @@ const handledColumns: ColumnDef[] = [
   { prop: 'reject_reason', label: '说明', minWidth: 160, slot: true },
 ]
 
+/** 这一页没有、别的页有的时候，不能说“没有”。 */
+const pendingEmpty = computed(() => (pendingCount.value ? '待审核的申请在前面的页，请往前翻' : '没有待审核的申请'))
+const handledEmpty = computed(() => (total.value > (pendingCount.value ?? 0) ? '处理过的在后面的页，请往后翻' : '近 30 天没有处理过申请'))
+
+let latest = 0
 async function load(): Promise<void> {
+  const seq = ++latest
   loading.value = true
   try {
     const res = await listRegistrations({ page: page.value, page_size: PAGE_SIZE })
+    if (seq !== latest) return
+    const last = Math.max(1, Math.ceil(res.total / PAGE_SIZE))
+    if (page.value > last) {
+      page.value = last
+      return await load()
+    }
     items.value = res.items
     total.value = res.total
     pendingCount.value = res.pending_count
   } catch (e) {
-    failResult(e)
+    if (seq === latest) failResult(e)
   } finally {
-    loading.value = false
+    if (seq === latest) loading.value = false
   }
 }
 onMounted(load)
@@ -124,7 +136,7 @@ defineExpose({ pendingCount })
         :columns="pendingColumns"
         :rows="pending"
         :loading="loading"
-        empty-text="没有待审核的申请"
+        :empty-text="pendingEmpty"
       >
         <template #cell-name="{ row }">
           <PersonCell :name="row.name" />
@@ -193,7 +205,7 @@ defineExpose({ pendingCount })
         :columns="handledColumns"
         :rows="handled"
         :loading="loading"
-        empty-text="近 30 天没有处理过申请"
+        :empty-text="handledEmpty"
       >
         <template #cell-name="{ row }">
           <PersonCell :name="row.name" />
@@ -217,20 +229,16 @@ defineExpose({ pendingCount })
           <span class="soft">{{ row.reject_reason || '—' }}</span>
         </template>
       </AdminTable>
-      <template
-        v-if="total > PAGE_SIZE"
-        #foot
-      >
-        <TablePagination
-          v-model:page="page"
-          :page-size="PAGE_SIZE"
-          :total="total"
-          @change="load"
-        >
-          待审核的排在最前面，翻页时两张表一起换。
-        </TablePagination>
-      </template>
     </AdminCard>
+    <TablePagination
+      v-if="total > PAGE_SIZE"
+      v-model:page="page"
+      :page-size="PAGE_SIZE"
+      :total="total"
+      @change="load"
+    >
+      待审核的排在最前面，翻页时上面两张表一起换。
+    </TablePagination>
 
     <el-dialog
       :model-value="!!rejecting"
@@ -240,6 +248,7 @@ defineExpose({ pendingCount })
       append-to-body
       destroy-on-close
       :close-on-click-modal="false"
+      :before-close="(done: () => void) => !!busy || done()"
       @update:model-value="rejecting = undefined"
     >
       <template v-if="rejecting">
@@ -260,7 +269,10 @@ defineExpose({ pendingCount })
         </p>
       </template>
       <template #footer>
-        <el-button @click="rejecting = undefined">
+        <el-button
+          :disabled="!!busy"
+          @click="rejecting = undefined"
+        >
           取消
         </el-button>
         <el-button

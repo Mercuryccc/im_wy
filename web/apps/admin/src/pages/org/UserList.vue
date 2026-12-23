@@ -46,7 +46,7 @@ const columns = computed<ColumnDef[]>(() => {
     { prop: 'source', label: '账号来源', width: 116, slot: true },
     { prop: 'state', label: '状态', width: 150, slot: true },
     ...extra([{ prop: 'last_login_at', label: '最近登录', width: 148, align: 'right', slot: true }]),
-    { prop: 'ops', label: '操作', width: 120, align: 'right', slot: true, tooltip: false },
+    { prop: 'ops', label: '操作', width: 120, align: 'right', fixed: 'right', slot: true, tooltip: false },
   ]
 })
 
@@ -202,7 +202,7 @@ defineExpose({ load, filters, rows })
         </el-select>
         <el-date-picker
           v-model="query.joined"
-          style="width: 260px"
+          style="flex: none; width: 260px"
           type="daterange"
           value-format="YYYY-MM-DD"
           start-placeholder="入职日期从"

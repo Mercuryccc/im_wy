@@ -63,6 +63,27 @@ describe('部门维护', () => {
     expect(sent('POST /admin/depts/sort')).toEqual([{ parent_id: 1, dept_ids: [3, 4] }])
   })
 
+  it('同级部门或这个部门刚被别人改动：说明原因，重新取部门树', async () => {
+    on('POST /admin/depts/sort', () => {
+      throw new ApiError(400, 'invalid_request', '排序列表必须正好是该部门的全部直属部门', { fields: { dept_ids: 'mismatch' }, expected: [4, 3, 40] })
+    })
+    on('PATCH /admin/depts/3', () => {
+      throw new ApiError(404, 'not_found', '部门不存在')
+    })
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await pick('上移')
+    await shows('同级部门有变化，已刷新，请再试一次')
+    expect(sent('GET /admin/depts')).toHaveLength(2)
+    await pick('编辑部门')
+    on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => ![3, 32, 33].includes(d.id)) }))
+    await fill('例如 运维组', '技术部')
+    await click('button', '保存')
+    await shows('这个部门或选的上级部门已被删除')
+    expect(current()).toBe('本单位8')
+    expect((sent('GET /admin/users').at(-1) as { dept_id?: number }).dept_id).toBeUndefined()
+  })
+
   it('删除要二次确认；不是空部门时列出挡住的东西；删掉后选中上级', async () => {
     on('DELETE /admin/depts/3', () => {
       throw new ApiError(409, 'dept_not_empty', '', { members: 6, children: 2 })
@@ -91,6 +112,41 @@ describe('部门维护', () => {
     document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
     await click('button', '保存')
     expect(sent('PUT /admin/depts/3/admins')).toEqual([{ user_ids: [] }])
+  })
+
+  it('更换部门管理员：别人刚换过时换成最新的，不会盖掉', async () => {
+    on('PUT /admin/depts/3/admins', () => DEPTS[1])
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await click('button', '更换')
+    on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: [{ id: 21, display_name: '李娜' }, { id: 17, display_name: '张伟' }] } : d)) }))
+    document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
+    await click('button', '保存')
+    await shows('这个部门的领导或管理员刚被别人改过')
+    expect(sent('PUT /admin/depts/3/admins')).toEqual([])
+    document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
+    await click('button', '保存')
+    expect(sent('PUT /admin/depts/3/admins')).toEqual([{ user_ids: [17] }])
+  })
+
+  it('选人时先发的检索后返回：不覆盖新结果', async () => {
+    let slow: (v: unknown) => void = () => undefined
+    on<{ q?: string }>('GET /admin/users', (q) => (q.q === '张' ? new Promise((r) => (slow = r)) : { items: [user({ display_name: q.q ?? '全部', username: 'IT0099' })], total: 1 }))
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    await click('button', '更换')
+    const box = document.querySelector<HTMLInputElement>('.el-dialog .el-select__input')!
+    const type = async (text: string): Promise<void> => {
+      box.value = text
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.waitFor(() => expect(sent('GET /admin/users').at(-1)).toMatchObject({ q: text }))
+    }
+    await type('张')
+    await type('李')
+    slow({ items: [user({ display_name: '张三', username: 'IT0098' })], total: 1 })
+    await settle()
+    expect(pageText()).toContain('李（IT0099）')
+    expect(pageText()).not.toContain('张三')
   })
 
   it('部门管理员没有维护部门和更换管理员的入口', async () => {

@@ -131,6 +131,7 @@ async function saveOverrides(): Promise<void> {
       append-to-body
       destroy-on-close
       :close-on-click-modal="false"
+      :before-close="(done: () => void) => loading || done()"
       @update:model-value="field = ''"
     >
       <p class="lead">
@@ -185,7 +186,10 @@ async function saveOverrides(): Promise<void> {
         </li>
       </ul>
       <template #footer>
-        <el-button @click="field = ''">
+        <el-button
+          :disabled="loading"
+          @click="field = ''"
+        >
           取消
         </el-button>
         <el-button

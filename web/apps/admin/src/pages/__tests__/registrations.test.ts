@@ -85,6 +85,23 @@ describe('注册审核', () => {
     expect(sent('GET /admin/registrations')).toHaveLength(2)
   })
 
+  it('超过一页：这一页没有的写明在哪一页，不说没有；处理时关不掉弹窗', async () => {
+    on('GET /admin/registrations', (q: { page: number }) => (q.page === 1 ? { items: [reg()], total: 160, pending_count: 120 } : { items: [done], total: 160, pending_count: 120 }))
+    let finish: (v: unknown) => void = () => undefined
+    on('POST /admin/registrations/7/reject', () => new Promise((r) => (finish = r)))
+    await open(UsersPage)
+    await show()
+    await shows('处理过的在后面的页，请往后翻')
+    await click('button', '拒绝')
+    await inDialog('拒绝申请')
+    expect((byText('.el-dialog button', '取消') as HTMLButtonElement).disabled).toBe(true)
+    finish(reg({ status: 'rejected' }))
+    await shows('已拒绝郑浩的申请')
+    await click('.panel .el-pager li', '2')
+    await shows('待审核的申请在前面的页，请往前翻')
+    expect(pageText()).not.toContain('近 30 天没有处理过申请')
+  })
+
   it('部门管理员看不到操作日志的入口', async () => {
     await open(UsersPage, {}, 'dept_admin', [3])
     await show()

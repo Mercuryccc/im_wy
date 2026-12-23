@@ -3,7 +3,7 @@
 import type { AdminVisibilityRule, UserRef } from '@im/protocol'
 import { computed, ref, watch } from 'vue'
 import { fieldErrors } from '../../api/http'
-import { createRule, updateRule } from '../../api/visibility'
+import { createRule, listRules, updateRule } from '../../api/visibility'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
@@ -24,7 +24,8 @@ const ERRORS = {
 }
 
 const props = defineProps<{ store: DeptStore; rule?: AdminVisibilityRule }>()
-const emit = defineEmits<{ saved: []; cancel: [] }>()
+/** saved 带上保存的是哪一条（新增的没有）：保存途中可能又点开了另一条。 */
+const emit = defineEmits<{ saved: [rule?: AdminVisibilityRule]; cancel: [] }>()
 
 const kind = ref<RuleKind>('dept_isolation')
 const pair = ref<[number | undefined, number | undefined]>([undefined, undefined])
@@ -69,17 +70,29 @@ function body(): Record<string, number[]> | undefined {
   return { hidden_user_ids: hidden.value.map((u) => u.id), visible_dept_ids: visibleDepts.value, visible_user_ids: visibleUsers.value.map((u) => u.id) }
 }
 
+/** 名单和部门，不含启用状态。 */
+const contentOf = (r: AdminVisibilityRule): string => JSON.stringify([r.depts, r.hidden_users, r.visible_depts, r.visible_users].map((l) => (l ?? []).map((x) => x.id)))
+
 async function save(): Promise<void> {
   errors.value = {}
   const req = body()
   if (!req) return
+  const rule = props.rule
   saving.value = true
   try {
-    if (props.rule) await updateRule(props.rule.id, req)
+    // 名单是整体替换的：别人刚改过、删过这条规则时不提交，由页面重新取
+    if (rule) {
+      const latest = (await listRules()).find((r) => r.id === rule.id)
+      if (!latest || contentOf(latest) !== contentOf(rule)) {
+        failResult(latest ? '这条规则刚被别人改过，已换成最新的，请重新编辑' : '这条规则已被删除')
+        return emit('saved', rule)
+      }
+      await updateRule(rule.id, req)
+    }
     else await createRule({ kind: kind.value, ...req })
-    okResult(props.rule && !props.rule.enabled ? '规则已保存，启用后生效' : '规则已保存，1 分钟内在各终端生效')
-    reset()
-    emit('saved')
+    okResult(rule && !rule.enabled ? '规则已保存，启用后生效' : '规则已保存，1 分钟内在各终端生效')
+    if (props.rule === rule) reset()
+    emit('saved', rule)
   } catch (e) {
     errors.value = fieldErrors(e, ERRORS)
     if (!Object.keys(errors.value).length) failResult(e)
