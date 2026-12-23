@@ -38,6 +38,7 @@ import (
 	"im/server/internal/httpapi"
 	"im/server/internal/im"
 	"im/server/internal/kv"
+	"im/server/internal/monitor"
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
 	"im/server/internal/notice"
@@ -270,7 +271,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 				return p.UserID, p.DeviceID
 			})
 		adminH.SetLimiter(rl)
-		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
+		monitorH := monitor.NewHandler(monitor.New(monitor.Config{DB: db, Topology: task.DefaultTopology(), Kick: pub.Kick, Auditor: auditLog}),
+			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)
 	}
 	if cfg.WebDir == "" {

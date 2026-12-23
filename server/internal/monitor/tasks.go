@@ -1,0 +1,110 @@
+package monitor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"im/server/internal/auth"
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+// DeadTasks 列出死信，从新到旧，默认只列待处理的。
+func (s *Service) DeadTasks(ctx context.Context, q protocol.MonitorDeadTaskListRequest) (*protocol.MonitorDeadTaskListResponse, error) {
+	if q.Status == "" {
+		q.Status = protocol.MonitorDeadPending
+	}
+	if !slices.Contains([]string{protocol.MonitorDeadPending, protocol.MonitorDeadRequeued, protocol.MonitorDeadDiscarded}, q.Status) {
+		return nil, invalid("status", "invalid")
+	}
+	from, limit, err := window(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.PageDeadTasks(ctx, db.PageDeadTasksParams{Status: q.Status, Queue: q.Queue, CursorAt: from.time(), CursorID: from.ID, Limit: int32(limit) + 1}) //nolint:gosec // 不超过 pageMax
+	if err != nil {
+		return nil, err
+	}
+	pending, err := s.q.CountPendingDeadByQueue(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.MonitorDeadTaskListResponse{Items: []protocol.MonitorDeadTask{}, PendingByQueue: []protocol.MonitorCount{}}
+	rows, resp.NextCursor = cut(rows, limit, func(r db.PageDeadTasksRow) (time.Time, int64) { return r.DeadAt, r.ID })
+	for _, r := range rows {
+		it := protocol.MonitorDeadTask{ID: r.ID, Queue: r.Queue, TaskKind: r.TaskKind, Summary: r.Summary, Attempts: int(r.Attempts), LastError: r.LastError,
+			FirstFailedAt: r.FirstFailedAt, DeadAt: r.DeadAt, Status: r.Status, HandledAt: timePtr(r.HandledAt)}
+		if r.HandledBy.Valid {
+			it.HandledBy = &protocol.UserRef{ID: r.HandledBy.Int64, DisplayName: r.Handler}
+		}
+		resp.Items = append(resp.Items, it)
+	}
+	for _, p := range pending {
+		resp.PendingByQueue = append(resp.PendingByQueue, protocol.MonitorCount{Key: p.Queue, Count: p.N})
+	}
+	slices.SortFunc(resp.PendingByQueue, func(a, b protocol.MonitorCount) int {
+		if a.Key < b.Key {
+			return -1
+		}
+		return 1
+	})
+	return resp, nil
+}
+
+// Requeue 把死信按原来的任务重新投递。
+func (s *Service) Requeue(ctx context.Context, a Actor, req protocol.MonitorDeadTaskActionRequest) (any, error) {
+	return s.handleDead(ctx, a, req, "admin.dead_task.requeue", "重新投递死信", func(act task.DeadAction) (int, int, error) {
+		return task.Requeue(ctx, s.DB, s.Topology, act, a.UserID, s.Now())
+	})
+}
+
+// Discard 放弃死信，只标记，不再处理。
+func (s *Service) Discard(ctx context.Context, a Actor, req protocol.MonitorDeadTaskActionRequest) (any, error) {
+	return s.handleDead(ctx, a, req, "admin.dead_task.discard", "放弃死信", func(act task.DeadAction) (int, int, error) {
+		return task.Discard(ctx, s.DB, act, a.UserID, s.Now())
+	})
+}
+
+func (s *Service) handleDead(ctx context.Context, a Actor, req protocol.MonitorDeadTaskActionRequest, action, what string,
+	run func(task.DeadAction) (done, skipped int, err error)) (any, error) {
+	rounds := 1
+	detail := map[string]any{"ids": req.IDs}
+	if req.Queue != "" { // 一次最多 500 条；按开始时的条数算要几次，刚投递出去又失败的不会来回处理
+		detail = map[string]any{"queue": req.Queue}
+		pending, err := s.q.CountPendingDeadByQueue(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pending {
+			if p.Queue == req.Queue {
+				rounds = int(p.N+task.MaxDeadAction-1) / task.MaxDeadAction
+			}
+		}
+	}
+	var resp protocol.MonitorDeadTaskActionResponse
+	var failed error
+	for range rounds {
+		done, skipped, err := run(task.DeadAction{IDs: req.IDs, Queue: req.Queue})
+		if errors.Is(err, task.ErrInvalidDeadAction) {
+			return nil, invalid("ids", "ids_or_queue")
+		} else if err != nil {
+			failed = err
+			break
+		}
+		resp.Done, resp.Skipped = resp.Done+done, resp.Skipped+skipped
+	}
+	if resp.Done > 0 || failed == nil { // 中途出错时，前面几批已经生效，照样记日志
+		detail["done"], detail["skipped"] = resp.Done, resp.Skipped
+		s.Auditor.Record(ctx, auth.AuditEntry{Action: action, ActorID: a.UserID, Role: protocol.AuditActorSysadmin, IP: a.IP,
+			Summary: fmt.Sprintf("%s %d 条", what, resp.Done), Detail: detail})
+		s.Kick()
+	}
+	if failed != nil {
+		return nil, failed
+	}
+	return resp, nil
+}

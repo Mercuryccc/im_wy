@@ -133,16 +133,9 @@ func (h *Handler) handle(rt route) gin.HandlerFunc {
 		if err == nil {
 			status, body, err = rt.fn(c, a)
 		}
-		var e *Error
 		switch {
-		case errors.As(err, &e):
-			if e.Body.Code == protocol.CodeForbidden {
-				h.svc.recordDenied(ctx, a, c.Request.Method, c.Request.URL.Path)
-			}
-			httpapi.WriteError(c, e.Status, e.Body)
 		case err != nil:
-			h.log.ErrorContext(ctx, "admin request failed", "path", c.FullPath(), "err", err)
-			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+			h.fail(c, a, err)
 		case body == nil:
 			c.Status(status)
 		default:
@@ -153,6 +146,33 @@ func (h *Handler) handle(rt route) gin.HandlerFunc {
 			c.JSON(status, body)
 		}
 	}
+}
+
+// fail 写出错误。被拒绝的（403 forbidden）写一条 admin.denied。
+func (h *Handler) fail(c *gin.Context, a *Actor, err error) {
+	ctx := c.Request.Context()
+	var e *Error
+	if !errors.As(err, &e) {
+		h.log.ErrorContext(ctx, "admin request failed", "path", c.FullPath(), "err", err)
+		httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+		return
+	}
+	if e.Body.Code == protocol.CodeForbidden {
+		h.svc.recordDenied(ctx, a, c.Request.Method, c.Request.URL.Path)
+	}
+	httpapi.WriteError(c, e.Status, e.Body)
+}
+
+// SysadminOnly 是别的模块挂 /api/v1/admin 下只给系统管理员的接口时用的中间件，在登录校验之后：频率限制和角色检查同本模块的接口。
+func (h *Handler) SysadminOnly() []gin.HandlerFunc {
+	byUser := func(c *gin.Context) string { id, _ := h.who(c); return strconv.FormatInt(id, 10) }
+	return []gin.HandlerFunc{h.requireLogin, h.rl.By(limitAdmin, byUser), func(c *gin.Context) {
+		userID, deviceID := h.who(c)
+		a := &Actor{UserID: userID, DeviceID: deviceID, IP: c.ClientIP()}
+		if err := h.svc.authorize(c.Request.Context(), a, sysOnly); err != nil {
+			h.fail(c, a, err) // 写出错误时已经中止
+		}
+	}}
 }
 
 // bindQuery 解析查询参数。

@@ -415,6 +415,9 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
+	// 运行监控接口的查询（docs/api/http/monitor.md）。
+	// 从新到旧；queue 为空表示全部队列。
+	PageDeadTasks(ctx context.Context, arg PageDeadTasksParams) ([]PageDeadTasksRow, error)
 	PublishedNotices(ctx context.Context, arg PublishedNoticesParams) ([]PublishedNoticesRow, error)
 	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
