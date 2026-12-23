@@ -13,5 +13,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: [path.resolve(__dirname, 'vitest.setup.ts')],
     include: ['packages/*/src/**/*.test.ts', 'apps/*/src/**/*.test.ts'],
+    // element-plus 要一起转换：由 Node 直接加载时，它用的 async-validator 取不到构造函数，表单校验会当成全部通过
+    server: { deps: { inline: [/element-plus/] } },
   },
 })
