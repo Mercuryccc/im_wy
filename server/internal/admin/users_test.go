@@ -27,7 +27,7 @@ func TestListUsers(t *testing.T) {
 	e.exec(t, "UPDATE users SET joined_on = '2021-07-01', last_login_at = NULL WHERE id = ?", liu)
 	e.exec(t, "UPDATE users SET failed_count = 5, locked_until = ? WHERE id = ?", t0.Add(time.Minute), wang)
 	e.exec(t, "UPDATE users SET failed_count = 5, locked_until = ?, source = 'import' WHERE id = ?", t0, zhang) // 锁定已到期
-	e.exec(t, "UPDATE user_departments SET sort = 1 WHERE user_id IN (?, ?)", qian, boss)
+	e.exec(t, "UPDATE user_departments SET sort = 2 WHERE user_id IN (?, ?)", qian, boss)
 	e.exec(t, "UPDATE org_state SET seq = seq + 1")
 	for _, c := range []struct {
 		user int64

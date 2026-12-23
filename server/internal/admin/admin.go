@@ -25,15 +25,27 @@ type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
 }
 
+// Notifier 通知组织数据有变化：在线终端收到 org_changed，由网关实现。
+type Notifier interface {
+	OrgChanged(ctx context.Context)
+}
+
+// Accounts 是账号模块提供的操作，由 auth.Service 实现。
+type Accounts interface {
+	HashPassword(password string) (string, error)
+}
+
 // KV 是合并重复的越权日志要用的 Redis 操作，由 kv.Client 实现。
 type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
-// Config 是 Service 的依赖；DB、Org、Settings 必填。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
+// Config 是 Service 的依赖；DB、Org、Notifier、Accounts、Settings 必填。KV 不填时越权日志不合并；Auditor 不填时操作日志写进服务日志。
 type Config struct {
 	DB       *sql.DB
 	Org      Org
+	Notifier Notifier
+	Accounts Accounts
 	Settings *settings.Service
 	KV       KV
 	Auditor  auth.Auditor
@@ -46,6 +58,8 @@ type Service struct {
 	db       *sql.DB
 	q        *db.Queries
 	org      Org
+	notifier Notifier
+	accounts Accounts
 	settings *settings.Service
 	kv       KV
 	auditor  auth.Auditor
@@ -55,8 +69,8 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, settings: cfg.Settings, kv: cfg.KV, auditor: cfg.Auditor,
-		clock: cfg.Now, log: cfg.Log}
+	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, accounts: cfg.Accounts,
+		settings: cfg.Settings, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
