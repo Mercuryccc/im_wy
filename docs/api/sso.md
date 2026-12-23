@@ -486,6 +486,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 - 用户不在接入系统的可登录范围内：返回 `sso_access_denied`，**不建立会话**，写操作日志。
 - 只接受 `Content-Type: application/json`（跨站页面无法不经预检发出），防止跨站伪造登录。
 - 频率限制与 `POST /api/v1/auth/login` 相同。
+- 页面提交前，如果这个浏览器还有聊天的“待吊销”记号（[http/auth.md](http/auth.md) 的 `POST /api/v1/auth/logout`），先补一次退出再调本接口：以后才补的话，会带上新的 `im_sso`，把刚建立的会话结束掉。本接口不影响聊天的登录，成功后不去掉记号，没补上的以后照常再补。
 
 错误：
 

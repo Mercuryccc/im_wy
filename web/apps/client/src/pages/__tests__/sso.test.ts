@@ -46,6 +46,9 @@ describe('统一登录页', () => {
       expect(sso.problem.value?.title).toBe('无法登录')
       texts.push(sso.problem.value!.text)
     }
+    const odd = setup({}, { error: 'constructor' }).sso
+    await odd.load()
+    expect(odd.problem.value?.text).toBe(texts[3])
     expect(new Set(texts).size).toBe(4)
     expect(texts[2]).toContain('已停用单点登录')
   })

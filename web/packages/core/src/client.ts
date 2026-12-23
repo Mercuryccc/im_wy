@@ -579,7 +579,12 @@ export function createClient(options: CreateClientOptions): ImClient {
     notices: new NoticeApi(rest),
     workbench: new WorkbenchApi(rest),
     apps: new AppApi(rest),
-    sso: new SsoApi(rest),
+    sso: new SsoApi(rest, async (work) => {
+      // 聊天上次退出还没吊销：先补上，免得以后补的时候把这次建立的单点登录会话也结束掉。
+      // 要在进锁之前做完（它自己也要拿这把锁）；登录成功后不去掉记号：聊天的会话还在，没补上的以后还要补
+      if (logoutPending()) await revokeSession()
+      await withLock(work)
+    }),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]

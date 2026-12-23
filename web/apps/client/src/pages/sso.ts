@@ -22,11 +22,11 @@ export interface SsoProblem {
 const CANNOT = '无法登录'
 const DENIED = '无权访问'
 /** 地址里的错误码（sso_error）对应的说明。 */
-const PAGE_ERRORS: Record<string, string> = {
-  invalid_client: '该系统没有在本系统登记，无法用本系统账号登录，请联系信息技术部门。',
-  invalid_redirect_uri: '该系统的登录地址没有登记，为了安全已停止登录，请联系信息技术部门。',
-  app_unavailable: '该系统已停用单点登录，请联系信息技术部门。',
-}
+const PAGE_ERRORS = new Map([
+  ['invalid_client', '该系统没有在本系统登记，无法用本系统账号登录，请联系信息技术部门。'],
+  ['invalid_redirect_uri', '该系统的登录地址没有登记，为了安全已停止登录，请联系信息技术部门。'],
+  ['app_unavailable', '该系统已停用单点登录，请联系信息技术部门。'],
+])
 const UNKNOWN_ERROR = '该系统的登录请求有误，请联系信息技术部门。'
 const EXPIRED = '登录请求已过期，请回到原系统重新登录。'
 
@@ -47,7 +47,7 @@ export function useSso(client: Pick<ImClient, 'sso'>, entry: SsoEntry, go: (url:
 
   async function load(): Promise<void> {
     if (!entry.reqId) {
-      problem.value = { title: CANNOT, text: PAGE_ERRORS[entry.error ?? ''] ?? UNKNOWN_ERROR }
+      problem.value = { title: CANNOT, text: PAGE_ERRORS.get(entry.error ?? '') ?? UNKNOWN_ERROR }
       return
     }
     if (loading.value) return
@@ -75,7 +75,7 @@ export function useSso(client: Pick<ImClient, 'sso'>, entry: SsoEntry, go: (url:
   function block(e: unknown): boolean {
     if (!(e instanceof ApiError)) return false
     if (e.code === 'sso_request_not_found') problem.value = { title: CANNOT, text: EXPIRED }
-    else if (e.code === 'sso_app_unavailable') problem.value = { title: CANNOT, text: PAGE_ERRORS.app_unavailable! }
+    else if (e.code === 'sso_app_unavailable') problem.value = { title: CANNOT, text: PAGE_ERRORS.get('app_unavailable')! }
     else if (e.code === 'sso_access_denied') problem.value = { title: DENIED, text: e.msg }
     else return false
     return true
