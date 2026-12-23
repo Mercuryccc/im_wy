@@ -149,6 +149,22 @@ describe('消息与文件设置', () => {
     await vi.waitFor(() => expect(document.querySelector('.cols')!.hasAttribute('inert')).toBe(false))
   })
 
+  it('提交前最后一次取最新设置的时候打开清理：不会没有预估、没有确认就保存', async () => {
+    await open(SettingsPage)
+    await fill('撤回时限（分钟）', '5')
+    let answer: (() => void) | undefined
+    let times = 0
+    on('GET /admin/settings/messages', () => (++times === 2 ? new Promise((r) => (answer = () => r({ settings: stored, defaults }))) : { settings: stored, defaults }))
+    await click('button', '保存设置')
+    await vi.waitFor(() => expect(answer).toBeTruthy())
+    await keep('聊天消息')
+    await fill('聊天消息保留年数', '1')
+    answer!()
+    await shows('消息与文件设置已保存')
+    expect(sent(PUT)).toEqual([{ ...defaults, recall_window: 300 }])
+    expect(pageText()).not.toContain('到期消息和其中的图片、文件从服务器删除')
+  })
+
   it('操作日志月数：清空时输入框还在，关掉再打开还是原来的；只缩短它不用输入文字', async () => {
     stored = { ...defaults, audit_log_keep_months: 24 }
     await open(SettingsPage)
