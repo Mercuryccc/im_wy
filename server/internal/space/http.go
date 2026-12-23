@@ -1,6 +1,7 @@
 package space
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
 	g.POST("/:space_id/files", h.do(h.addFile))
+	g.GET("/:space_id/trash", h.do(h.trash))
+	g.POST("/:space_id/trash/:entry_id/restore", h.do(h.restore))
 	g.GET("/:space_id/entries/:entry_id/versions", h.do(h.versions))
 	g.POST("/:space_id/entries/:entry_id/versions/:version/restore", h.do(h.restoreVersion))
 	g.PATCH("/:space_id/entries/:entry_id", h.do(h.rename))
@@ -92,6 +95,9 @@ func bindBody(c *gin.Context, v any, required ...string) error {
 		return fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil)
 	} else if err != nil {
 		return invalid("body", "unreadable")
+	}
+	if len(bytes.TrimSpace(raw)) == 0 && len(required) == 0 { // 请求体可空
+		return nil
 	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, v) != nil || json.Unmarshal(raw, &m) != nil {
@@ -253,5 +259,31 @@ func (h *Handler) restoreVersion(c *gin.Context, a Actor) (int, any, error) {
 	}
 	version, _ := strconv.ParseInt(c.Param("version"), 10, 32) // 不是数字的当作没有这个版本
 	e, err := h.svc.RestoreVersion(c.Request.Context(), a, spaceID, id, int32(version))
+	return http.StatusOK, e, err
+}
+
+func (h *Handler) trash(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var q protocol.SpaceTrashQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Trash(c.Request.Context(), a.UserID, spaceID, q)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) restore(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, id, err := entryPath(c)
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceRestoreRequest
+	if err := bindBody(c, &req); err != nil {
+		return 0, nil, err
+	}
+	e, err := h.svc.Restore(c.Request.Context(), a, spaceID, id, req)
 	return http.StatusOK, e, err
 }

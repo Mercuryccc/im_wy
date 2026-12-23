@@ -210,6 +210,9 @@ type Querier interface {
 	RenameFile(ctx context.Context, arg RenameFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
+	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
+	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
+	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
@@ -262,6 +265,11 @@ type Querier interface {
 	// 群空间要用的群：名称、群主、人数，群主和 user_id 的成员状态（解散后都是 dissolved，解散时的群主保留只读）。
 	SpaceGroups(ctx context.Context, arg SpaceGroupsParams) ([]SpaceGroupsRow, error)
 	SpaceNameKeys(ctx context.Context, arg SpaceNameKeysParams) ([]sql.NullString, error)
+	// 文件库的回收站（server/internal/space）。直接删除的项 deleted_at 不为空，trash_id 是它自己；随它删除的下级 trash_id 也是它。
+	// 从 (deleted_at, id) 之后取 n 条，按删除时间倒序。
+	SpaceTrash(ctx context.Context, arg SpaceTrashParams) ([]SpaceEntry, error)
+	// 随 trash_id 一起删除的目录里最深的层级；没有时为 0。
+	SpaceTrashDeepest(ctx context.Context, trashID sql.NullInt64) (int64, error)
 	SpaceVersions(ctx context.Context, entryID int64) ([]SpaceVersionsRow, error)
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
