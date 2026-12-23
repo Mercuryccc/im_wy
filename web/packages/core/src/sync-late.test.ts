@@ -10,7 +10,7 @@ const m = (conv: number, seq: number, at: number, origin = 'online'): StoredMess
 
 function setup() {
   const msgs = new Map<number, StoredMessage[]>()
-  const s = { state: 'online', pulls: [] as number[], fail: undefined as ((conv: number) => boolean) | undefined }
+  const s = { state: 'online', pulls: [] as number[], fail: undefined as ((conv: number) => boolean | Promise<boolean>) | undefined }
   const push = new Set<(f: Frame) => void>()
   const states = new Set<(v: string) => void>()
   const snapshot = (id: number): StoredConversation => {
@@ -21,7 +21,7 @@ function setup() {
     if (t === 'sync.convs') return { items: [...msgs.keys()].map(snapshot) }
     if (t !== 'sync.msgs') return {}
     s.pulls.push(d.conv_id)
-    if (s.fail?.(d.conv_id)) throw new Error('请求超时')
+    if (await s.fail?.(d.conv_id)) throw new Error('请求超时')
     const rest = msgs.get(d.conv_id)!.filter((x) => x.seq! > d.after_seq)
     return { items: rest.slice(0, d.limit), has_more: rest.length > d.limit }
   }
@@ -123,6 +123,61 @@ describe('后台拉齐最后一条是补传的会话', () => {
     await run(60_000)
     expect(s.pulls).toEqual([1, 2])
   })
+
+  it('打开会话正在拉的那次失败了：后台隔一会再拉', async () => {
+    const { s, engine, last } = many(3, 3)
+    s.fail = (id) => id === 2 && new Promise((r) => setTimeout(() => r(true), 15_000))
+    engine.start()
+    const opened = engine.openConversation(2).catch(() => 'failed')
+    await run(15_000)
+    expect(await opened).toBe('failed')
+    s.fail = undefined
+    await run(5_100)
+    expect([await last(1), await last(2), await last(3)]).toEqual(['c1-2', 'c2-2', 'c3-2'])
+    expect(s.pulls.filter((id) => id === 2)).toHaveLength(2)
+  })
+
+  it('拉的时候又对账了一次，上一轮那次失败：照样再试', async () => {
+    const { s, engine, last } = many(1, 3)
+    s.fail = () => new Promise((r) => setTimeout(() => r(true), 15_000))
+    engine.start()
+    await run(1_000)
+    await engine.reconcile()
+    s.fail = undefined
+    await run(20_000)
+    expect([s.pulls, await last(1)]).toEqual([[1, 1], 'c1-2'])
+  })
+})
+
+describe('几处同时在写（桌面端的本地库是异步的）', () => {
+  it('谁写完谁通知，别的会话来的新消息不等补拉写完', async () => {
+    const { msgs, store, engine, arrive, last } = setup()
+    msgs.set(1, [...Array.from({ length: 99 }, (_, i) => m(1, i + 1, 100 + i)), m(1, 100, 50, 'p2p')])
+    msgs.set(2, [m(2, 1, 100), m(2, 2, 200)])
+    msgs.set(3, [m(3, 1, 100)])
+    const put = store.putMessage.bind(store)
+    vi.spyOn(store, 'putMessage').mockImplementation(async (msg) => {
+      await new Promise((r) => setTimeout(r, 10))
+      await put(msg)
+    })
+    const seen: string[] = []
+    engine.onConversations(() => seen.push('列表'))
+    engine.onMessages((id) => seen.push(`消息 ${id}`))
+    engine.start()
+    await run(100)
+    void engine.openConversation(2)
+    arrive(m(3, 2, 300))
+    seen.length = 0
+    await run(200) // 会话 1 还在写：100 条要一秒
+    expect(await last(3)).toBe('c3-2')
+    expect(seen).toContain('消息 3')
+    expect(seen).toContain('消息 2')
+    expect(seen).toContain('列表')
+    expect(seen).not.toContain('消息 1')
+    await run(2_000)
+    expect(seen.filter((x) => x === '消息 1')).toHaveLength(1)
+    expect(await last(1)).toBe('c1-99')
+  })
 })
 
 describe('已经拉齐的会话，最后一条始终是本机最晚的那条', () => {
@@ -174,5 +229,16 @@ describe('已经拉齐的会话，最后一条始终是本机最晚的那条', (
     vi.spyOn(store, 'listMessages').mockResolvedValue([])
     await engine.putConversation(snapshot(1))
     expect(await last(1)).toBe('c1-3')
+  })
+
+  it('在线时连着来一批更晚的补传：直接换上，不读整个会话', async () => {
+    const { s, store, arrive, last } = await filled()
+    const read = vi.spyOn(store, 'listMessages')
+    s.pulls.length = 0
+    for (let i = 3; i <= 40; i += 1) {
+      arrive(m(1, i, 300 + i, 'p2p'))
+      await run(5)
+    }
+    expect([await last(1), read.mock.calls.length, s.pulls.length]).toEqual(['c1-40', 0, 0])
   })
 })
