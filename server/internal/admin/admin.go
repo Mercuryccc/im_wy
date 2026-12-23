@@ -87,6 +87,7 @@ type Config struct {
 	Settings *settings.Service
 	Versions Versions
 	People   People
+	Sealer   Sealer // 导入用
 	KV       KV
 	Auditor  auth.Auditor
 	Now      func() time.Time
@@ -106,6 +107,7 @@ type Service struct {
 	spaces   Spaces
 	settings *settings.Service
 	people   People
+	sealer   Sealer
 	kv       KV
 	auditor  auth.Auditor
 	clock    func() time.Time
@@ -115,7 +117,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, notifier: cfg.Notifier, gateway: cfg.Gateway, versions: cfg.Versions, accounts: cfg.Accounts,
-		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
+		groups: cfg.Groups, spaces: cfg.Spaces, settings: cfg.Settings, people: cfg.People, sealer: cfg.Sealer, kv: cfg.KV, auditor: cfg.Auditor, clock: cfg.Now, log: cfg.Log}
 	if s.clock == nil {
 		s.clock = time.Now
 	}

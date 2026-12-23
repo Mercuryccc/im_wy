@@ -19,6 +19,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/file"
 	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
@@ -143,10 +144,14 @@ func newEnv(t *testing.T) *env {
 	params := settings.New(e.conn)
 	e.org = org.New(org.Config{Store: org.NewMySQLStore(e.conn), Settings: params})
 	now := func() time.Time { return e.now }
+	kek, err := file.NewKEK(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Notifier: kicker{e},
 		Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
 	e.im = im.New(im.Config{Store: im.NewStore(e.conn), Directory: im.OrgDirectory{Org: e.org}, Pusher: e, Now: now})
-	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Gateway: e, Versions: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, KV: e, Auditor: e, Now: now})
+	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Gateway: e, Versions: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, Sealer: kek, KV: e, Auditor: e, Now: now})
 	gin.SetMode(gin.TestMode)
 	e.h = NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)

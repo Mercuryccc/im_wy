@@ -296,3 +296,4 @@
 | 管理后台与审计 · 管理后台接口（人员导出和导入模板） | http/admin.md | `users/export`、`import/template` 有了真实实现；补写 `user_ids` 与筛选条件的关系。字段和协议结构没有改 |
 | 管理后台与审计 · 管理后台接口（导入文件的校验规则） | http/admin.md | 补写大小写、文件内重复、「部门」表的问题类型和多余列的处理。字段和协议结构没有改 |
 | 管理后台与审计 · 管理后台接口（上传导入文件和校验报告） | http/admin.md | `import` 的上传、`import/{import_id}`、`import/{import_id}/issues` 有了真实实现；问题清单补写「部门」工作表。字段和协议结构没有改 |
+| 管理后台与审计 · 管理后台接口（确认写入导入的人员和部门） | http/admin.md | `import/{import_id}/confirm` 有了真实实现，由 im-worker 写入；补写实现说明。字段和协议结构没有改 |

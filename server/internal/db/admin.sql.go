@@ -139,6 +139,41 @@ func (q *Queries) DeleteVisibilityRule(ctx context.Context, id int64) error {
 	return err
 }
 
+const failImport = `-- name: FailImport :exec
+UPDATE user_imports SET status = 'failed', error = ? WHERE id = ? AND status = 'importing'
+`
+
+type FailImportParams struct {
+	Error string
+	ID    int64
+}
+
+func (q *Queries) FailImport(ctx context.Context, arg FailImportParams) error {
+	_, err := q.db.ExecContext(ctx, failImport, arg.Error, arg.ID)
+	return err
+}
+
+const finishImport = `-- name: FinishImport :exec
+UPDATE user_imports SET status = 'done', result = ?, passwords = ?, passwords_expire_at = ? WHERE id = ?
+`
+
+type FinishImportParams struct {
+	Result            json.RawMessage
+	Passwords         sql.NullString
+	PasswordsExpireAt sql.NullTime
+	ID                int64
+}
+
+func (q *Queries) FinishImport(ctx context.Context, arg FinishImportParams) error {
+	_, err := q.db.ExecContext(ctx, finishImport,
+		arg.Result,
+		arg.Passwords,
+		arg.PasswordsExpireAt,
+		arg.ID,
+	)
+	return err
+}
+
 const getImport = `-- name: GetImport :one
 SELECT id, file_name, file_size, status, dept_rows, new_depts, user_rows, ok_rows, error_rows, confirm_rows, issues,
        CAST(COALESCE(result, 'null') AS JSON) AS result, passwords IS NOT NULL AS has_passwords, passwords_expire_at, error, created_at, expires_at
@@ -200,6 +235,17 @@ func (q *Queries) GetImportData(ctx context.Context, id int64) (json.RawMessage,
 	var data json.RawMessage
 	err := row.Scan(&data)
 	return data, err
+}
+
+const getRunningImport = `-- name: GetRunningImport :one
+SELECT id FROM user_imports WHERE status = 'importing' LIMIT 1
+`
+
+func (q *Queries) GetRunningImport(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getRunningImport)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertAdminUser = `-- name: InsertAdminUser :execlastid
@@ -699,6 +745,23 @@ func (q *Queries) ListRegistrations(ctx context.Context, arg ListRegistrationsPa
 	return items, nil
 }
 
+const lockImport = `-- name: LockImport :one
+SELECT status, confirmed_by, confirmed_ip FROM user_imports WHERE id = ? FOR UPDATE
+`
+
+type LockImportRow struct {
+	Status      string
+	ConfirmedBy sql.NullInt64
+	ConfirmedIp string
+}
+
+func (q *Queries) LockImport(ctx context.Context, id int64) (LockImportRow, error) {
+	row := q.db.QueryRowContext(ctx, lockImport, id)
+	var i LockImportRow
+	err := row.Scan(&i.Status, &i.ConfirmedBy, &i.ConfirmedIp)
+	return i, err
+}
+
 const reviewRegistration = `-- name: ReviewRegistration :exec
 UPDATE registrations
 SET status = ?, reviewer_id = ?, reviewer_role = ?, reviewed_at = ?, reject_reason = ?, user_id = ?
@@ -799,6 +862,27 @@ func (q *Queries) SetUserDisabled(ctx context.Context, arg SetUserDisabledParams
 		arg.DisabledAt,
 		arg.OrgSeq,
 		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const startImport = `-- name: StartImport :exec
+UPDATE user_imports SET status = 'importing', confirmed_by = ?, confirmed_ip = ?, confirmed_at = ? WHERE id = ?
+`
+
+type StartImportParams struct {
+	ConfirmedBy sql.NullInt64
+	ConfirmedIp string
+	ConfirmedAt sql.NullTime
+	ID          int64
+}
+
+func (q *Queries) StartImport(ctx context.Context, arg StartImportParams) error {
+	_, err := q.db.ExecContext(ctx, startImport,
+		arg.ConfirmedBy,
+		arg.ConfirmedIp,
+		arg.ConfirmedAt,
 		arg.ID,
 	)
 	return err
