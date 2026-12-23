@@ -8,7 +8,6 @@
   margin: 0;
 }
 .md > * + *,
-.md li > * + *,
 .md blockquote > * + * {
   margin-top: 8px;
 }
@@ -31,6 +30,7 @@
 .md ol {
   padding-left: 1.6em;
 }
+.md li > * + *,
 .md li + li {
   margin-top: 4px;
 }
@@ -46,6 +46,9 @@
 }
 .md a {
   color: var(--link);
+}
+.md a:hover,
+.bub.my .md a {
   text-decoration: underline;
 }
 .md strong {

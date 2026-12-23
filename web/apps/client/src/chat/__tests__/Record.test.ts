@@ -23,7 +23,8 @@ const content = {
     item('张伟', 'image', { file: { id: 7, name: '图.png', size: 9 }, width: 30, height: 20 }),
     item('张伟', 'file', { file: { id: 8, name: '方案.docx', size: 2048 } }),
     item('刘洋', 'chat_record', { title: '李娜和张伟的聊天记录' }),
-    item('AI 助手', 'markdown', { text: '每天 400 元' }, { sender_kind: 'app', ai: {} }),
+    item('AI 助手', 'markdown', { text: '每天 **400** 元' }, { sender_kind: 'app', ai: {} }),
+    item('审批', 'card', { title: '你的加班申请', buttons: [{ text: '查看详情', url: 'https://oa.example.local/1' }] }, { sender_kind: 'app' }),
   ],
 }
 const conv = { id: 2048, type: 'direct' } as never
@@ -43,11 +44,13 @@ describe('聊天记录', () => {
   it('打开后按顺序显示全部条目和原发送者；嵌套的只有标题、没有可点的地方', () => {
     const w = track(mount(RecordDialog, { props: { title: content.title, content, conv }, attachTo: document.body }))
     const rows = w.findAll('li')
-    expect(rows.map((r) => r.get('.who b').text())).toEqual(['李娜', '张伟', '张伟', '刘洋', 'AI 助手'])
+    expect(rows.map((r) => r.get('.who b').text())).toEqual(['李娜', '张伟', '张伟', '刘洋', 'AI 助手', '审批'])
     expect(rows[0]!.get('.tx').text()).toBe('明天十点评审')
     expect(rows[3]!.get('.tx').text()).toBe('[聊天记录] 李娜和张伟的聊天记录')
     expect(rows[3]!.find('button').exists()).toBe(false)
     expect(rows[4]!.text()).toContain('由 AI 生成，仅供参考')
+    expect(rows[4]!.get('strong').text()).toBe('400')
+    expect(rows[5]!.get('.acf').text()).toContain('来自 审批')
   })
 
   it('文件能预览、下载、存入文件库；图片能看大图，Esc 先关大图再关聊天记录', async () => {

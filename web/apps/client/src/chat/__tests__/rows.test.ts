@@ -129,6 +129,22 @@ describe('消息行的显示数据', () => {
     expect(file.segments).toEqual([])
     expect(file.text).toBe('[文件] 方案.docx')
     expect(file.summary).toBe(file.text)
+    expect([text.copy, file.copy]).toEqual([text.text, ''])
+  })
+
+  it('卡片、链接、Markdown 有各自的显示数据，能复制出文字；不认识的类型只有摘要', () => {
+    const [card, md, odd] = take(
+      messages([
+        msg('m1', 1, 3 * MINUTE, { sender_kind: 'app', sender_id: 7, kind: 'card', content: { title: '磁盘告警', fields: [{ label: '主机', value: 'db-01' }] } }),
+        msg('m2', 2, 2 * MINUTE, { sender_kind: 'robot', sender_id: 3, kind: 'markdown', content: { title: '巡检', text: '## 巡检\n> 正常' } }),
+        msg('m3', 3, MINUTE, { sender_kind: 'app', sender_id: 7, kind: 'hologram', content: { title: 'x' } }),
+      ]),
+      3,
+    )
+    expect(card.app).toMatchObject({ kind: 'card', title: '磁盘告警' })
+    expect([card.copy, card.text]).toEqual(['磁盘告警\n主机：db-01', '[卡片] 磁盘告警'])
+    expect([md.app, md.copy]).toEqual([{ kind: 'markdown', text: '## 巡检\n> 正常' }, '## 巡检\n> 正常'])
+    expect([odd.app, odd.copy]).toEqual([undefined, ''])
   })
 })
 

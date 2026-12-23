@@ -3,6 +3,7 @@
  * 条目是转发时的快照：姓名用 sender_name，不按通讯录重新取；嵌套的聊天记录只有标题，不能再点开。
  */
 import type { ChatRecordContent, ChatRecordItem } from '@im/protocol'
+import { appView, type AppView } from './app-content'
 import { messageFile, type MessageFile } from './media'
 import { UNKNOWN_USER_NAME, messageSummary, splitText, type TextSegment } from './present'
 
@@ -14,9 +15,11 @@ export interface RecordEntry {
   senderName: string
   /** 原消息的发送时间（毫秒）；取不到时为 0。 */
   sentAt: number
-  /** 文字、AI 回答的正文，按链接切好；其他类型为空。 */
+  /** 文字的正文，按链接切好；其他类型为空。 */
   segments: TextSegment[]
-  /** 不能直接显示内容的（卡片、链接、嵌套的聊天记录、不认识的类型）显示摘要。 */
+  /** Markdown（含 AI 回答）、链接、卡片。 */
+  app?: AppView
+  /** 不能直接显示内容的（嵌套的聊天记录、不认识的类型）显示摘要。 */
   summary: string
   /** 图片、文件、表情。 */
   file?: MessageFile
@@ -54,15 +57,17 @@ export function recordView(kind: string, content: unknown): RecordView | undefin
 /** 点开后的全部条目，顺序照服务端给的。 */
 export function recordEntries(content: unknown): RecordEntry[] {
   return itemsOf(content).map((it) => {
-    const text = it.kind === 'text' || it.kind === 'markdown' ? String((it.content as { text?: unknown } | undefined)?.text ?? '') : ''
+    const text = it.kind === 'text' ? String((it.content as { text?: unknown } | undefined)?.text ?? '') : ''
     const file = messageFile(it.kind, it.content)
+    const app = appView(it.kind, it.content)
     return {
       senderKind: it.sender_kind,
       senderName: nameOf(it),
       sentAt: Date.parse(it.sent_at) || 0,
       segments: text ? splitText(text) : [],
-      summary: text || file ? '' : messageSummary(it),
+      summary: text || file || app ? '' : messageSummary(it),
       ...(file ? { file } : {}),
+      ...(app ? { app } : {}),
       ai: it.ai !== undefined,
     }
   })

@@ -104,6 +104,7 @@ import { useSelection } from './select'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
+import { appSender } from '../im/apps'
 import { openPreview } from '../preview/state'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
@@ -135,6 +136,7 @@ const rows = computed<RowVM[]>(() => [
     originalText,
     direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
+    appSender,
   }),
   // 还没传完的文件接在末尾（传完后换成消息）
   ...uploadRows(uploadsOf(convId.value)),
@@ -588,6 +590,7 @@ function openTransferConv(id: number): void {
         <ImFace
           :name="conversationTitle(conv)"
           :shape="faceShape(conv)"
+          :icon="conv.type === 'app' ? appSender('app', conv.peer_app_id).icon : undefined"
           :size="40"
           :user="peerId !== undefined ? { id: peerId, avatar_ver: avatarOf(peerId) } : undefined"
         />
