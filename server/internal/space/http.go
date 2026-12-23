@@ -46,6 +46,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/:space_id/entries/:entry_id", h.do(h.entry))
 	g.POST("/:space_id/dirs", h.do(h.mkdir))
 	g.POST("/:space_id/files", h.do(h.addFile))
+	g.GET("/:space_id/members", h.do(h.members))
+	g.PATCH("/:space_id/members/:user_id", h.do(h.setMember))
 	g.GET("/:space_id/trash", h.do(h.trash))
 	g.DELETE("/:space_id/trash", h.do(h.emptyTrash))
 	g.POST("/:space_id/trash/:entry_id/restore", h.do(h.restore))
@@ -349,4 +351,34 @@ func (h *Handler) recent(c *gin.Context, a Actor) (int, any, error) {
 	}
 	resp, err := h.svc.Recent(c.Request.Context(), a.UserID, limit)
 	return http.StatusOK, resp, err
+}
+
+func (h *Handler) members(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var q protocol.SpaceMembersQuery
+	if err := bindQuery(c, &q); err != nil {
+		return 0, nil, err
+	}
+	resp, err := h.svc.Members(c.Request.Context(), a.UserID, spaceID, q)
+	return http.StatusOK, resp, err
+}
+
+func (h *Handler) setMember(c *gin.Context, a Actor) (int, any, error) {
+	spaceID, err := pathID(c, "space_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	userID, err := pathID(c, "user_id")
+	if err != nil {
+		return 0, nil, err
+	}
+	var req protocol.SpaceSetMemberRequest
+	if err := bindBody(c, &req, "perm"); err != nil {
+		return 0, nil, err
+	}
+	m, err := h.svc.SetMember(c.Request.Context(), a, spaceID, userID, req.Perm)
+	return http.StatusOK, m, err
 }

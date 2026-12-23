@@ -1,6 +1,6 @@
 # 文件库接口（/api/v1/spaces）
 
-**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET`/`PATCH`/`DELETE /api/v1/spaces/{space_id}/entries/{entry_id}`、`POST /api/v1/spaces/{space_id}/entries/{entry_id}/move`、`POST /api/v1/spaces/{space_id}/dirs`、`POST /api/v1/spaces/{space_id}/files`、`GET /api/v1/spaces/{space_id}/entries/{entry_id}/versions`、`POST .../versions/{version}/restore`、`GET /api/v1/spaces/{space_id}/trash`、`POST /api/v1/spaces/{space_id}/trash/{entry_id}/restore`、`DELETE /api/v1/spaces/{space_id}/trash`、`DELETE /api/v1/spaces/{space_id}/trash/{entry_id}`、`GET`/`PUT /api/v1/spaces/{space_id}/entries/{entry_id}/shares`、`GET /api/v1/spaces/recent`、`GET /api/v1/spaces/shared-with-me`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
+**状态**：部分已实现（`server/internal/space`）：`GET`/`POST /api/v1/spaces`、`GET /api/v1/spaces/{space_id}`、`GET /api/v1/spaces/{space_id}/entries`、`GET`/`PATCH`/`DELETE /api/v1/spaces/{space_id}/entries/{entry_id}`、`POST /api/v1/spaces/{space_id}/entries/{entry_id}/move`、`POST /api/v1/spaces/{space_id}/dirs`、`POST /api/v1/spaces/{space_id}/files`、`GET /api/v1/spaces/{space_id}/entries/{entry_id}/versions`、`POST .../versions/{version}/restore`、`GET /api/v1/spaces/{space_id}/trash`、`POST /api/v1/spaces/{space_id}/trash/{entry_id}/restore`、`DELETE /api/v1/spaces/{space_id}/trash`、`DELETE /api/v1/spaces/{space_id}/trash/{entry_id}`、`GET`/`PUT /api/v1/spaces/{space_id}/entries/{entry_id}/shares`、`GET /api/v1/spaces/recent`、`GET /api/v1/spaces/shared-with-me`、`GET /api/v1/spaces/{space_id}/members`、`PATCH /api/v1/spaces/{space_id}/members/{user_id}`，见「实现说明」；其余接口只有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「公告与文件库 · 公告、文件库与 Office 预览」，使用方 C 的「公告与文件库 · 公告、文件库与预览界面」「工作台 · 工作台页」、B 的「公告与文件库 · 公告与文件库」「工作台 · 工作台页」；调整空间容量、删除无人管理的空间由 A 的「管理后台与审计 · 组织管理页面」（消息与文件设置页）使用。
 
 - 依据：技术设计「文件服务与 Office 预览」（文件库、回收与容量、下载与权限）「数据模型」（spaces、space\_acl、space\_entries、files）「权限」，需求「共享文件库」「AI 助手」（文件与知识库问答），原型 Files、FilePreview、GroupSettings（开启群空间、部门群的“群文件”）、Workbench、MobileWorkbench、AdminSystem（空间默认容量、回收站保留天数）。
 - 结构定义在 `server/internal/protocol/space.go`。
@@ -794,6 +794,7 @@
 - 到期清理是定时任务 `space_trash_purge`（“文件库回收站到期清理”），im-worker 每天 03:00 运行，在回收 blob（`blob_gc`，03:30）之前；`stats` 的键为 `spaces`、`items_purged`、`bytes_freed`、`spaces_failed`。它不推 `space_updated`，客户端下次取空间信息时看到新的已用容量。
 - 彻底删除同时删掉文件记录，内容没有别的记录引用时由 `blob_gc` 回收（「管理后台与审计 · 保留期清理、后台任务与监控告警」）。
 - 停用账号时删除双向共享由 `space.Service.UserDisabled` 完成，等「管理后台与审计 · 管理后台接口」的停用操作调用；权限按账号状态实时判断，停用期间谁也看不到他的个人空间。
+- 成员列表按姓名排序时比较拼音全拼。成员权限没有变化的设置不推送、不记操作日志。
 
 ## 可调的默认值
 
