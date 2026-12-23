@@ -133,8 +133,10 @@ func serve(ctx context.Context, cfg config.Config) error {
 		login := &gateway.Login{Versions: rel, Presences: presences}
 		gw = gateway.New(gateway.Config{Auth: login, Presence: login})
 		imStore := im.NewStore(db)
+		var index *search.Index
 		if cfg.ESURL != "" {
 			imStore.OnChange = search.MessageChanged
+			index = search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), "")
 		} else {
 			slog.Warn("没有设置 IM_ES_URL（Elasticsearch 地址），搜索功能关闭")
 		}
@@ -163,10 +165,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 			return p.UserID, p.DeviceID
 		})
 		fileH.SetLimiter(rl)
+		searchH := search.NewHandler(search.NewService(index, imStore, slog.Default()), authH.RequireLogin(false),
+			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		searchH.SetLimiter(rl)
 		clientH := client.NewHandler(rel, nil)
 		clientH.SetLimiter(rl)
 		modules = append(modules, ready.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register)
+			fileH.Register, searchH.Register)
 	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
