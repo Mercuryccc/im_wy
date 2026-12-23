@@ -39,6 +39,9 @@ type Pusher interface {
 
 // Files 是文件库用到的文件记录操作，在 space 的事务里进行，由 file.Service 实现。
 type Files interface {
+	SpaceSource(ctx context.Context, userID, id int64) (*file.SpaceSource, error)
+	BindSpaceFile(ctx context.Context, tx *sql.Tx, id int64, name string, now time.Time) error
+	CopySpaceFile(ctx context.Context, tx *sql.Tx, from, spaceID, userID int64, name string, now time.Time) (int64, error)
 	RenameSpaceFile(ctx context.Context, tx *sql.Tx, id int64, name string) error
 }
 

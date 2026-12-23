@@ -7,7 +7,58 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"strings"
+	"time"
 )
+
+const addSpaceUsed = `-- name: AddSpaceUsed :exec
+UPDATE spaces SET used_bytes = used_bytes + ? WHERE id = ?
+`
+
+type AddSpaceUsedParams struct {
+	UsedBytes int64
+	ID        int64
+}
+
+func (q *Queries) AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error {
+	_, err := q.db.ExecContext(ctx, addSpaceUsed, arg.UsedBytes, arg.ID)
+	return err
+}
+
+const deleteOldSpaceVersions = `-- name: DeleteOldSpaceVersions :exec
+DELETE FROM space_file_versions WHERE entry_id = ? AND version <= ?
+`
+
+type DeleteOldSpaceVersionsParams struct {
+	EntryID int64
+	Version int32
+}
+
+func (q *Queries) DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOldSpaceVersions, arg.EntryID, arg.Version)
+	return err
+}
+
+const deleteSpaceFiles = `-- name: DeleteSpaceFiles :exec
+DELETE FROM files WHERE id IN (/*SLICE:ids*/?) AND purpose = 'space'
+`
+
+// 删除文件库的文件记录；没有别的记录引用的 blob 由保留期清理回收。
+func (q *Queries) DeleteSpaceFiles(ctx context.Context, ids []int64) error {
+	query := deleteSpaceFiles
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
 
 const entryOfFile = `-- name: EntryOfFile :one
 
@@ -21,4 +72,97 @@ func (q *Queries) EntryOfFile(ctx context.Context, fileID int64) (int64, error) 
 	var entry_id int64
 	err := row.Scan(&entry_id)
 	return entry_id, err
+}
+
+const insertSpaceVersion = `-- name: InsertSpaceVersion :exec
+INSERT INTO space_file_versions (entry_id, version, file_id, size, created_by, created_at, restored_from)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertSpaceVersionParams struct {
+	EntryID      int64
+	Version      int32
+	FileID       int64
+	Size         int64
+	CreatedBy    int64
+	CreatedAt    time.Time
+	RestoredFrom int32
+}
+
+func (q *Queries) InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error {
+	_, err := q.db.ExecContext(ctx, insertSpaceVersion,
+		arg.EntryID,
+		arg.Version,
+		arg.FileID,
+		arg.Size,
+		arg.CreatedBy,
+		arg.CreatedAt,
+		arg.RestoredFrom,
+	)
+	return err
+}
+
+const oldSpaceVersions = `-- name: OldSpaceVersions :many
+SELECT version, file_id, size FROM space_file_versions WHERE entry_id = ? AND version <= ?
+`
+
+type OldSpaceVersionsParams struct {
+	EntryID int64
+	Version int32
+}
+
+type OldSpaceVersionsRow struct {
+	Version int32
+	FileID  int64
+	Size    int64
+}
+
+// 版本号不大于 version 的版本：超过保留个数、要删除的。
+func (q *Queries) OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, oldSpaceVersions, arg.EntryID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OldSpaceVersionsRow
+	for rows.Next() {
+		var i OldSpaceVersionsRow
+		if err := rows.Scan(&i.Version, &i.FileID, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setSpaceEntryFile = `-- name: SetSpaceEntryFile :exec
+UPDATE space_entries SET file_id = ?, version = ?, size = ?, updated_by = ?, updated_at = ? WHERE id = ?
+`
+
+type SetSpaceEntryFileParams struct {
+	FileID    sql.NullInt64
+	Version   int32
+	Size      int64
+	UpdatedBy int64
+	UpdatedAt time.Time
+	ID        int64
+}
+
+// 目录项指向新的当前版本。
+func (q *Queries) SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error {
+	_, err := q.db.ExecContext(ctx, setSpaceEntryFile,
+		arg.FileID,
+		arg.Version,
+		arg.Size,
+		arg.UpdatedBy,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }
