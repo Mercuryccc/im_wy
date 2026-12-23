@@ -2,7 +2,7 @@ import { ApiError } from '@im/core'
 import type { AdminVisibilityRule } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import VisibilityPage from '../org/VisibilityPage.vue'
-import { click, open, pageText, reset, settle, shows } from './fake'
+import { DEPTS, byText, choose, click, open, pageText, reset, settle, shows } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -11,16 +11,24 @@ const isolation: AdminVisibilityRule = { id: 1, kind: 'dept_isolation', enabled:
 const hiding: AdminVisibilityRule = {
   id: 2, kind: 'user_hidden', enabled: false, hidden_users: [{ id: 12, display_name: '赵磊' }], visible_depts: [{ id: 3, name: '信息技术部' }], visible_users: [{ id: 41, display_name: '周敏' }], updated_at: '2026-12-20T01:12:00Z',
 }
+const hit = (id: number, name: string, state = 'active'): unknown => ({ user: { id, display_name: name }, username: `IT00${id}`, state, depts: [{ id: 3, name: '信息技术部' }] })
 const row = (text: string): HTMLElement => [...document.querySelectorAll<HTMLElement>('.el-table__row')].find((r) => r.textContent!.includes(text))!
 const inRow = async (text: string, button: string): Promise<void> => {
   ;[...row(text).querySelectorAll('button')].find((b) => b.textContent!.trim() === button)!.click()
   await settle()
 }
+const dept = async (label: string, name: string): Promise<void> => {
+  byText('input', label).closest<HTMLElement>('.el-select__wrapper')!.click()
+  await settle()
+  await click('.el-tree-node__content', name)
+}
 
 describe('通讯录可见性规则', () => {
   beforeEach(() => {
     reset()
+    on('GET /admin/depts', () => ({ items: DEPTS }))
     on('GET /admin/visibility/rules', () => ({ items: [isolation, hiding] }))
+    on('GET /admin/user-search', () => ({ items: [hit(17, '张伟'), hit(18, '张停用', 'disabled')] }))
   })
 
   it('列出规则：对象、效果和状态', async () => {
@@ -29,6 +37,56 @@ describe('通讯录可见性规则', () => {
     on('GET /admin/visibility/rules', () => ({ items: [] }))
     await open(VisibilityPage)
     expect(pageText()).toContain('没有例外规则，所有人互相可见')
+  })
+
+  it('新增部门隔离：另一边不能选同一个部门、它的上级和下级', async () => {
+    on('POST /admin/visibility/rules', () => isolation)
+    await open(VisibilityPage)
+    await click('button', '保存规则')
+    await shows('请选择两个部门')
+    await dept('部门 A', '网络与安全组')
+    byText('input', '部门 B').closest<HTMLElement>('.el-select__wrapper')!.click()
+    await settle()
+    const off = [...document.querySelectorAll('.el-popper:not([style*="display: none"]) .el-tree .el-select-dropdown__item.is-disabled')].map((e) => e.textContent!.trim())
+    expect(off).toEqual(['本单位', '信息技术部', '网络与安全组'])
+    await click('.el-tree-node__content', '综合办公室')
+    await click('button', '保存规则')
+    expect(sent('POST /admin/visibility/rules')).toEqual([{ kind: 'dept_isolation', dept_ids: [33, 4] }])
+    await shows('规则已保存，1 分钟内在各终端生效')
+    expect(sent('GET /admin/visibility/rules')).toHaveLength(2)
+  })
+
+  it('新增人员隐藏：要有被隐藏的人和可见范围；检索不列已禁用的账号', async () => {
+    on('POST /admin/visibility/rules', () => {
+      throw new ApiError(400, 'invalid_request', '参数不对', { fields: { visible_dept_ids: 'not_found' } })
+    })
+    await open(VisibilityPage)
+    await click('.seg button', '人员隐藏')
+    await click('button', '保存规则')
+    await shows('请选择要隐藏的人员')
+    await shows('至少选一个部门或一个人')
+    await choose('要隐藏的人员', '张', '张伟')
+    expect(pageText()).not.toContain('张停用')
+    await dept('可见的部门', '综合办公室')
+    await click('button', '保存规则')
+    expect(sent('POST /admin/visibility/rules')).toEqual([{ kind: 'user_hidden', hidden_user_ids: [17], visible_dept_ids: [4], visible_user_ids: [] }])
+    await shows('有部门已经不存在了，请重新选')
+  })
+
+  it('编辑：带出原来的内容，类型不能改；取消回到新增', async () => {
+    on('PATCH /admin/visibility/rules/2', () => hiding)
+    await open(VisibilityPage)
+    await inRow('人员隐藏', '编辑')
+    expect(pageText()).toContain('编辑规则')
+    expect((byText('.seg button', '部门隔离') as HTMLButtonElement).disabled).toBe(true)
+    await click('button', '保存规则')
+    expect(sent('PATCH /admin/visibility/rules/2')).toEqual([{ hidden_user_ids: [12], visible_dept_ids: [3], visible_user_ids: [41] }])
+    await shows('规则已保存，启用后生效')
+    expect(pageText()).toContain('新增规则')
+    await inRow('部门隔离', '编辑')
+    await click('button', '取消')
+    expect(pageText()).toContain('新增规则')
+    expect(document.querySelector('.pair .el-select__selected-item:not(.is-transparent) span')?.textContent ?? '').not.toContain('信息技术部')
   })
 
   it('停用和删除先确认，启用不用；出错也重新取列表', async () => {

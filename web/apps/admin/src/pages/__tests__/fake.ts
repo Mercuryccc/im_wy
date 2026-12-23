@@ -80,6 +80,18 @@ export async function fill(label: string, value: string): Promise<void> {
   await settle()
 }
 
+/** 人员选择框：输入文字，等检索结果出来，点其中一个人。 */
+export async function choose(label: string, q: string, name: string): Promise<void> {
+  await fill(label, q)
+  const item = await vi.waitFor(() => {
+    const hit = [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].filter((el) => visible(el) && el.textContent!.trim().startsWith(name)).at(-1)
+    if (!hit) throw new Error(`没有列出「${name}」`)
+    return hit
+  })
+  item.click()
+  await settle()
+}
+
 export const pageText = (): string => (document.body.textContent ?? '').replace(/\s+/g, ' ')
 
 /** 等页面上出现这段文字：表单的错误说明晚 100 毫秒才显示。 */

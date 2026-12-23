@@ -5,12 +5,17 @@ import { computed, onMounted, ref } from 'vue'
 import { deleteRule, listRules, updateRule } from '../../api/visibility'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminCard, AdminPage, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
+import RuleForm from './RuleForm.vue'
 import { kindOf, ruleEffect, ruleObject } from './rules'
+import { useDepts } from './useDepts'
 
+const store = useDepts()
 const rules = ref<AdminVisibilityRule[]>([])
 const loading = ref(false)
 /** 正在处理的规则。 */
 const busy = ref(0)
+const editing = ref<AdminVisibilityRule>()
+const form = ref<HTMLElement>()
 
 const summary = computed(() => (rules.value.length ? `${rules.value.length} 条，${rules.value.filter((r) => r.enabled).length} 条启用` : '没有例外规则'))
 const columns: ColumnDef[] = [
@@ -31,7 +36,15 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(() => {
+  void load()
+  void store.load().then(() => store.error.value && failResult(store.error.value))
+})
+
+function edit(r: AdminVisibilityRule): void {
+  editing.value = r
+  form.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+}
 
 async function run(r: AdminVisibilityRule, work: () => Promise<unknown>, done: string): Promise<void> {
   busy.value = r.id
@@ -43,6 +56,7 @@ async function run(r: AdminVisibilityRule, work: () => Promise<unknown>, done: s
   } finally {
     busy.value = 0
   }
+  if (editing.value?.id === r.id) editing.value = undefined
   await load() // 出错也重新取：可能别人刚改过、删过
 }
 
@@ -57,6 +71,11 @@ async function stop(r: AdminVisibilityRule, remove: boolean): Promise<void> {
   if (ok) await run(r, () => (remove ? deleteRule(r.id) : updateRule(r.id, { enabled: false })), `规则已${verb}`)
 }
 const start = (r: AdminVisibilityRule): Promise<void> => run(r, () => updateRule(r.id, { enabled: true }), '规则已启用，1 分钟内在各终端生效')
+
+function saved(): void {
+  editing.value = undefined
+  void load()
+}
 </script>
 
 <template>
@@ -118,6 +137,14 @@ const start = (r: AdminVisibilityRule): Promise<void> => run(r, () => updateRule
             link
             type="primary"
             :disabled="!!busy"
+            @click="edit(row)"
+          >
+            编辑
+          </el-button>
+          <el-button
+            link
+            type="primary"
+            :disabled="!!busy"
             @click="row.enabled ? stop(row, false) : start(row)"
           >
             {{ row.enabled ? '停用' : '启用' }}
@@ -133,6 +160,18 @@ const start = (r: AdminVisibilityRule): Promise<void> => run(r, () => updateRule
         </template>
       </AdminTable>
     </AdminCard>
+
+    <div
+      ref="form"
+      class="two"
+    >
+      <RuleForm
+        :store="store"
+        :rule="editing"
+        @saved="saved"
+        @cancel="editing = undefined"
+      />
+    </div>
   </AdminPage>
 </template>
 
@@ -146,4 +185,8 @@ const start = (r: AdminVisibilityRule): Promise<void> => run(r, () => updateRule
 .kind svg { color: var(--ink3); }
 .object { font-weight: 500; }
 .soft { color: var(--ink2); }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+@media (max-width: 1280px) {
+  .two { grid-template-columns: minmax(0, 1fr); }
+}
 </style>
