@@ -100,6 +100,14 @@ describe('降级直连的界面接线', () => {
     expect([shown({}), shown({ mention_local: true }), shown({ mention_seq: 3 }), shown({ mention_seq: 2 })]).toEqual([false, true, true, false])
   })
 
+  it('会话列表的未读：服务端的数加上直连收到、还没有序号的', async () => {
+    const unread = () => session.convEntries.value.find((e) => e.conv.id === 8)?.unread
+    await session.engine.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active', unread: 1, unread_local: 2 })
+    await vi.waitFor(() => expect(unread()).toBe(3))
+    await session.engine.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active', unread: 0, unread_local: 0 })
+    await vi.waitFor(() => expect(unread()).toBe(0))
+  })
+
   it('已直连发出的文件不展开传输列表；排进上传队列的才展开', async () => {
     const file = new File(['x'], '方案.docx')
     vi.spyOn(uploads, 'check').mockResolvedValue(undefined)

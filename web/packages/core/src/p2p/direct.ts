@@ -189,7 +189,7 @@ export class DirectEngine implements DirectSender {
     if (up && changed) {
       this.announced = this.listening
       void this.sync.reconcile().then(async () => {
-        // 有要补传的，补传完再报
+        // 有要补传的，补传时再报
         if (!this.resync.pending) await this.resync.reportRead()
         await this.trust.refreshMembers(await this.sync.listConversations())
       })
@@ -269,8 +269,9 @@ export class DirectEngine implements DirectSender {
     const found = new Set(await this.link.probe(quiet.map((p) => this.reach.target(p))).catch(() => []))
     if (!this.degraded) return
     for (const p of quiet) {
-      if (!found.has(p.device_id)) this.reach.failed(p)
-      else if (this.reach.ok(p)) this.found(p)
+      if (found.has(p.device_id)) {
+        if (this.reach.ok(p)) this.found(p)
+      } else if (!this.reach.device(p.device_id)) this.reach.failed(p) // 开始时都连不上，现在连得上的是试连途中又有了动静
     }
     this.changed()
     this.scheduleProbe(PROBE_MS)
@@ -489,12 +490,15 @@ export class DirectEngine implements DirectSender {
     return { id: msg.id }
   }
 
-  /** 降级时会话开着、看得到：记下看过哪些消息，本地未读清零。 */
+  /** 会话开着、看得到：记下看过哪些消息，本地未读清零。没在降级时只管直连收到、还没有序号的，其余的照常按序号上报。 */
   async view(convId: number): Promise<void> {
-    if (!this.degraded) return
+    const all = this.degraded
+    if (!this.running || (!all && !(await this.sync.getConversation(convId))?.unread_local)) return
+    const list = await this.sync.listMessages(convId)
+    const unread = list.filter((m) => m.p2p?.unread)
     const seen = this.viewed.get(convId) ?? new Set()
     this.viewed.set(convId, seen)
-    for (const m of await this.sync.listMessages(convId)) seen.add(m.id)
-    await this.sync.clearUnread(convId)
+    for (const m of all ? list : unread) seen.add(m.id)
+    await this.sync.viewDirect(convId, unread.map((m) => m.id), all)
   }
 }

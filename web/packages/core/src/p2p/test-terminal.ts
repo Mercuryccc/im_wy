@@ -54,6 +54,7 @@ export class FakeServer {
     return {
       id: c.id, type: c.type, max_seq: list.length, status: 'active', mute_all: c.mute_all, joined_seq: 0, read_seq: read,
       unread: list.filter((m) => m.seq! > read && m.sender_id !== userId).length,
+      mention_seq: list.filter((m) => (m.content as { mentions?: number[] }).mentions?.includes(userId)).at(-1)?.seq,
       ...(peer ? { peer_user: { id: peer.id, display_name: `用户${peer.id}` } } : {}),
       ...(c.type === 'group' ? { name: `群${c.id}`, member_count: c.members.length } : {}),
       ...(list.length ? { last_msg: list.at(-1) } : {}),
@@ -206,6 +207,12 @@ export class Terminal {
 
   async texts(convId: number): Promise<string[]> {
     return (await this.sync.listMessages(convId)).map((m) => (m.content as { text: string }).text)
+  }
+
+  /** 会话列表上显示的：未读数，有没有“有人@我”。 */
+  async badge(convId: number): Promise<[number, boolean]> {
+    const c = await this.sync.getConversation(convId)
+    return [(c?.unread ?? 0) + (c?.unread_local ?? 0), !!c?.mention_local || (c?.mention_seq ?? 0) > (c?.read_seq ?? 0)]
   }
 
   async last(convId: number): Promise<StoredMessage> {

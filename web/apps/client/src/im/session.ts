@@ -158,7 +158,7 @@ export const convEntries = computed<ConvEntry[]>(() => {
       if (lastTime(conv) > lastTime(aiEntry.conv)) aiEntry.conv = conv
       continue
     }
-    list.push({ kind: 'conv', conv, unread: conv.unread ?? 0 })
+    list.push({ kind: 'conv', conv, unread: (conv.unread ?? 0) + (conv.unread_local ?? 0) })
   }
   return list
 })

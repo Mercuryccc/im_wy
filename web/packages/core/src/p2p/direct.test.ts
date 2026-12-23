@@ -52,8 +52,8 @@ describe('降级时的发送', () => {
     // 收到的一方保存的原文和签名一模一样，才能替发送方补传
     const theirs = await zhang.last(DIRECT)
     expect([theirs.p2p?.raw, theirs.p2p?.sig]).toEqual([mine.p2p?.raw, mine.p2p?.sig])
-    expect((await zhang.sync.getConversation(DIRECT))?.unread).toBe(1)
-    expect((await wang2.sync.getConversation(DIRECT))?.unread).toBe(0)
+    expect((await zhang.badge(DIRECT))[0]).toBe(1)
+    expect((await wang2.badge(DIRECT))[0]).toBe(0)
     expect(wang.direct.reach.count(9)).toMatchObject({ total: 2 })
   })
 
@@ -158,7 +158,7 @@ describe('降级时的接收', () => {
     const { send, stored, wang } = await forge()
     expect([await send(), await send()]).toEqual(['ok', 'ok'])
     expect(await stored()).toHaveLength(1)
-    expect((await wang.sync.getConversation(DIRECT))?.unread).toBe(1)
+    expect((await wang.badge(DIRECT))[0]).toBe(1)
   })
 
   it('签名不对、冒充别人：拒收，不入库', async () => {
