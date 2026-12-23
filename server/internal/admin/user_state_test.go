@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -115,4 +117,51 @@ func TestDisableUserRules(t *testing.T) {
 	if !slices.Equal(e.spaces, []string{"[1 3 4 32] [9]"}) {
 		t.Errorf("文件库通知 = %v", e.spaces)
 	}
+}
+
+// 停用提交以后请求中断（管理员关了页面）：转让群主照样做完。
+func TestDisableUserInterrupted(t *testing.T) {
+	e := newEnv(t)
+	e.setPassword(t, li, "Passw0rd")
+	want(t, "先登录", e.login(t, "T0021", "Passw0rd"), "ok") // 有终端可踢
+	g := e.group(t, li, wang)
+	ctx, cancel := context.WithCancel(t.Context())
+	e.onKick = cancel
+	e.logs()
+	resp, err := e.svc.DisableUser(ctx, &Actor{UserID: root}, li, "")
+	if err != nil || ctx.Err() == nil || resp.TransferredGroups != 1 || resp.Incomplete {
+		t.Fatalf("响应 = %+v，%v", resp, err)
+	}
+	if got := e.row(t, "SELECT owner_id FROM conversations WHERE id = ?", g); got != fmt.Sprint(wang) {
+		t.Errorf("群主 = %s", got)
+	}
+	e.wantLogs(t, "停用", fmt.Sprint("admin.user.disable user:", li))
+}
+
+// 停用后的处理没有做完时标明，再禁用一次接着做；都做完了才返回 409。
+func TestDisableUserAgain(t *testing.T) {
+	e := newEnv(t)
+	path := fmt.Sprint("/users/", wang, "/disable")
+	var resp protocol.AdminUserDisableResponse
+	e.shareErr = errors.New("数据库断开")
+	want(t, "删除共享出错", e.call(t, root, "POST", path, protocol.AdminUserDisableRequest{Reason: "离职"}, &resp), "200")
+	if !resp.Incomplete || resp.User.State != "disabled" {
+		t.Errorf("响应 = %+v", resp)
+	}
+	e.shareErr, e.shares = nil, 2
+	g := e.group(t, wang, zhang) // 停用时没转让成的群
+	e.logs()
+	resp = protocol.AdminUserDisableResponse{}
+	want(t, "再禁用一次，接着做", e.call(t, root, "POST", path, protocol.AdminUserDisableRequest{Reason: "别的原因"}, &resp), "200")
+	if resp.Incomplete || resp.TransferredGroups != 1 || resp.User.DisabledReason != "离职" {
+		t.Errorf("响应 = %+v", resp)
+	}
+	if a := e.audits[0]; len(e.audits) != 1 || a.Detail["revoked_devices"] != nil || a.Summary != "补做禁用 王强（T0009） 后的处理，转让群主 1 个群" {
+		t.Errorf("日志 = %+v", e.audits)
+	}
+	if got := e.row(t, "SELECT owner_id FROM conversations WHERE id = ?", g); got != fmt.Sprint(zhang) {
+		t.Errorf("群主 = %s", got)
+	}
+	e.shares = 0
+	want(t, "都做完了", e.call(t, root, "POST", path, nil, nil), "409 conflict")
 }

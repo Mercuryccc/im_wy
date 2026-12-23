@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -156,5 +157,39 @@ func TestTransferOwnedGroups(t *testing.T) {
 	}
 	if out, left, err := e.svc.TransferOwnedGroups(ctx, 5); err != nil || len(out) != 0 || len(left) != 1 { // 只剩 solo，仍然没人可转
 		t.Errorf("again = %+v %v", out, err)
+	}
+}
+
+// 转让群主时对方正好被停用：转让要等停用的事务结束，然后被拒绝，不会留下停用的群主。通讯录的缓存还没更新也一样。
+func TestTransferOwnerWhileDisabling(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	for _, id := range []int{5, 6, 7} {
+		e.exec(t, "INSERT INTO users (id, username, display_name, password_hash, status, source, created_at, updated_at) VALUES (?, ?, ?, 'x', 'active', 'manual', ?, ?)",
+			id, id, id, t0, t0)
+	}
+	g := newGroup(t, e.svc.store, 5, 6, 7)
+	tx, err := e.conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("UPDATE users SET status = 'disabled' WHERE id = 6"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.svc.TransferOwner(ctx, 5, g, protocol.ConvTransferOwnerRequest{UserID: 6}) }()
+	select {
+	case err := <-done:
+		t.Fatalf("没有等停用结束：%v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, <-done, protocol.CodeInvalidRequest)
+	e.dir.disabled[5] = true
+	if out, _, err := e.svc.TransferOwnedGroups(ctx, 5); err != nil || !slices.Equal(out, []OwnerTransfer{{ConvID: g, NewOwner: 7}}) { // 跳过 6
+		t.Errorf("自动转让 = %+v %v", out, err)
 	}
 }

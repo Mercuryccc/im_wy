@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -18,12 +19,26 @@ import (
 
 // 禁用和恢复账号（docs/api/http/admin.md「POST /api/v1/admin/users/{user_id}/disable」）。
 
+// disableCleanup 是禁用提交后转让群主、删除共享的最长用时；请求中断后也做完。
+const disableCleanup = time.Minute
+
 func conflict(msg string) *Error { return fail(http.StatusConflict, protocol.CodeConflict, msg, nil) }
 
 // mayWrite 是部门管理员对此人做写操作的条件：不是系统管理员，主部门在管理范围内。
 func (a *Actor) mayWrite(p *person, msg string) error {
 	if !a.sysadmin && (p.sysadmin() || !a.inScope(p.primary())) {
 		return forbidden(msg)
+	}
+	return nil
+}
+
+// mayReset 另外要求此人没有管理范围外的部门管理员角色：重置密码的人能看到初始密码，否则可以借他的账号管理范围外的部门。
+func (a *Actor) mayReset(p *person) error {
+	if err := a.mayWrite(p, "不能重置系统管理员或主部门不在你管理范围内的人员的密码"); err != nil || a.sysadmin {
+		return err
+	}
+	if slices.ContainsFunc(p.roles, func(r protocol.AuthRole) bool { return r.Dept != nil && !a.inScope(r.Dept.ID) }) {
+		return forbidden("此人还管理你管理范围外的部门，请联系系统管理员重置密码")
 	}
 	return nil
 }
@@ -54,6 +69,7 @@ func (h *Handler) disableUser(c *gin.Context, a *Actor) (int, any, error) {
 }
 
 // DisableUser 禁用账号：标记、撤销管理角色、吊销令牌和设备证书在一个事务里；提交后逐群转让群主、删除文件夹共享。
+// 账号已经禁用时只补做提交后的步骤，没有可补的才返回 409。
 func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reason string) (*protocol.AdminUserDisableResponse, error) {
 	reason = strings.TrimSpace(reason)
 	if utf8.RuneCountInString(reason) > nameMax {
@@ -61,6 +77,7 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 	}
 	var p *person
 	var out *auth.ForcedLogout
+	again := false
 	err := s.change(ctx, a, anyAdmin, func(x *change) (err error) {
 		if p, err = find(ctx, x.q, x.a, userID); err != nil {
 			return err
@@ -75,7 +92,8 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 		case p.builtin():
 			return fail(http.StatusForbidden, protocol.CodeAdminBuiltinAccount, "系统内置管理员不能禁用", nil)
 		case p.disabled():
-			return conflict("账号已经是禁用状态")
+			again = true
+			return nil
 		case last:
 			return errLastSysadmin()
 		case p.ID == a.UserID:
@@ -98,31 +116,44 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 	if err != nil {
 		return nil, err
 	}
-	out.Done(true)
+	if !again {
+		out.Done(true)
+	}
 
-	// 账号已经停用，下面的步骤失败时只记服务日志，不让请求失败：没转让的群照实列出，没删掉的共享在停用期间也不起作用。
-	transferred, left, err := s.groups.TransferOwnedGroups(ctx, p.ID)
-	if err != nil {
-		s.log.ErrorContext(ctx, "停用账号后转让群主失败", "user_id", p.ID, "err", err)
+	// 账号已经停用，下面的步骤失败时不让请求失败，标明没有做完；再禁用一次会接着做。没删掉的共享在停用期间也不起作用。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), disableCleanup)
+	defer cancel()
+	transferred, left, groupErr := s.groups.TransferOwnedGroups(ctx, p.ID)
+	shares, shareErr := s.spaces.UserDisabled(ctx, p.ID)
+	incomplete := groupErr != nil || shareErr != nil
+	if incomplete {
+		s.log.ErrorContext(ctx, "停用账号后的处理没有做完", "user_id", p.ID, "groups_err", groupErr, "shares_err", shareErr)
 	}
-	if err := s.spaces.UserDisabled(ctx, p.ID); err != nil {
-		s.log.ErrorContext(ctx, "停用账号后删除文件夹共享失败", "user_id", p.ID, "err", err)
+	if again && len(transferred) == 0 && shares == 0 && !incomplete {
+		return nil, conflict("账号已经是禁用状态")
 	}
-	summary := "禁用账号 " + p.label()
-	if reason != "" {
-		summary += "，原因：" + reason
+	summary, detail := "禁用账号 "+p.label(), map[string]any{"transferred": transfers(transferred), "untransferred": append([]int64{}, left...)}
+	if again {
+		summary = "补做禁用 " + p.label() + " 后的处理"
+	} else {
+		detail["reason"], detail["revoked_devices"], detail["revoked_roles"] = reason, len(out.Devices), p.roles
+		if reason != "" {
+			summary += "，原因：" + reason
+		}
 	}
 	if len(transferred) > 0 {
 		summary += fmt.Sprintf("，转让群主 %d 个群", len(transferred))
 	}
-	s.record(ctx, a, entry{action: "admin.user.disable", target: p.target(), label: p.label(), summary: summary, detail: map[string]any{
-		"reason": reason, "revoked_devices": len(out.Devices), "transferred": transfers(transferred),
-		"untransferred": append([]int64{}, left...), "revoked_roles": p.roles}})
+	if incomplete {
+		summary += "，转让群主或删除共享没有做完"
+		detail["incomplete"] = true
+	}
+	s.record(ctx, a, entry{action: "admin.user.disable", target: p.target(), label: p.label(), summary: summary, detail: detail})
 	u, err := s.reread(ctx, p.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.AdminUserDisableResponse{User: *u, TransferredGroups: len(transferred), UntransferredGroups: len(left)}, nil
+	return &protocol.AdminUserDisableResponse{User: *u, TransferredGroups: len(transferred), UntransferredGroups: len(left), Incomplete: incomplete}, nil
 }
 
 func transfers(list []im.OwnerTransfer) []map[string]int64 {

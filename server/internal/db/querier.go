@@ -79,9 +79,9 @@ type Querier interface {
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	// 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
 	DeleteRejectedRegistration(ctx context.Context, username string) error
-	DeleteSharesInSpace(ctx context.Context, spaceID int64) error
+	DeleteSharesInSpace(ctx context.Context, spaceID int64) (int64, error)
 	DeleteSharesOf(ctx context.Context, entryIds []int64) error
-	DeleteSharesToUser(ctx context.Context, userID int64) error
+	DeleteSharesToUser(ctx context.Context, userID int64) (int64, error)
 	DeleteSpace(ctx context.Context, id int64) error
 	// 删除文件库的文件记录；没有别的记录引用的 blob 由保留期清理回收。
 	DeleteSpaceFiles(ctx context.Context, ids []int64) error
@@ -453,6 +453,8 @@ type Querier interface {
 	// 设备证书和吊销列表（server/internal/ca）。
 	// 会话还有效时共享锁住它到事务结束：签发证书期间，让这个终端下线的事务要等签发完，再把新证书一起吊销。
 	ShareSession(ctx context.Context, arg ShareSessionParams) ([]byte, error)
+	// 读账号状态并加共享锁：正在停用此人的事务结束后才返回，停用也要等本事务结束。
+	ShareUserStatus(ctx context.Context, id int64) (string, error)
 	// 共享给本人的文件夹，按共享时间倒序。
 	SharedWithMe(ctx context.Context, userID int64) ([]SharedWithMeRow, error)
 	// 两人现在同在某个群里（已退出、被移出、已解散的不算）。

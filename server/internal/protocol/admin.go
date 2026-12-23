@@ -176,6 +176,8 @@ type AdminUserDisableResponse struct {
 	TransferredGroups int `json:"transferred_groups"`
 	// UntransferredGroups 是群里没有其他可用成员、没有转让的群数。
 	UntransferredGroups int `json:"untransferred_groups"`
+	// Incomplete 为 true 表示账号已经禁用，但转让群主或删除文件夹共享时出错、没有做完；再禁用一次会接着做。
+	Incomplete bool `json:"incomplete,omitempty"`
 }
 
 // AdminPasswordResetResponse 是 POST /api/v1/admin/users/{user_id}/reset-password 的响应。

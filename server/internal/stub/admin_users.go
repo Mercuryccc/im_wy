@@ -523,6 +523,9 @@ func (s *Server) adminResetPw(r *adminReq, u *user) (*protocol.AdminPasswordRese
 	if e := adminWriteCheck(r, u, "不能重置系统管理员或主部门不在你管理范围内的人员的密码"); e != nil {
 		return nil, e
 	}
+	if !r.sys && slices.ContainsFunc(u.roles, func(g protocol.AuthRole) bool { return g.Dept != nil && !r.inScope(g.Dept.ID) }) {
+		return nil, forbidden("此人还管理你管理范围外的部门，请联系系统管理员重置密码")
+	}
 	switch {
 	case s.adminMeta(u).builtin:
 		return nil, fail(http.StatusForbidden, protocol.CodeAdminBuiltinAccount,

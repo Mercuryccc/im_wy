@@ -56,6 +56,22 @@ func TestResetPassword(t *testing.T) {
 	} {
 		want(t, c.name, e.call(t, c.by, "POST", fmt.Sprint("/users/", c.user, "/reset-password"), nil, nil), c.want)
 	}
+
+	// 主部门在范围内，但还管理别的部门：拿到初始密码就能替他管理那个部门，所以不让部门管理员重置。
+	admin := func(dept int64) {
+		e.exec(t, "INSERT INTO user_roles (user_id, role, dept_id, created_at) VALUES (?, 'dept_admin', ?, ?)", zhang, dept, t0)
+	}
+	path = fmt.Sprint("/users/", zhang, "/reset-password")
+	admin(32)
+	want(t, "对方管理的部门也在范围内", e.call(t, li, "POST", path, nil, nil), "200")
+	admin(4)
+	want(t, "对方还管理范围外的部门", e.call(t, li, "POST", path, nil, nil), "403 forbidden")
+	var batch protocol.AdminUserBatchResponse
+	want(t, "批量", e.call(t, li, "POST", "/users/batch", protocol.AdminUserBatchRequest{Action: "reset_password", UserIDs: []int64{zhang, wang}}, &batch), "200")
+	if r := batch.Items; r[0].OK || r[0].Err.Code != "forbidden" || r[0].InitialPassword != "" || !r[1].OK {
+		t.Errorf("批量 = %+v", r)
+	}
+	want(t, "系统管理员可以重置", e.call(t, root, "POST", path, nil, nil), "200")
 }
 
 func TestLockedUsers(t *testing.T) {

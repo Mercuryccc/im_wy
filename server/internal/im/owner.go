@@ -1,6 +1,7 @@
 package im
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -125,6 +126,9 @@ func (s *Service) TransferOwner(ctx context.Context, userID, convID int64, req p
 		case theirs == "":
 			return invalid("user_id", "not_member")
 		}
+		if off, err := t.Disabled(req.UserID); err != nil || off { // 检查之后刚被停用
+			return cmp.Or(err, error(invalid("user_id", "disabled")))
+		}
 		return transfer(t, now, userID, userID, req.UserID)
 	})
 }
@@ -229,7 +233,14 @@ func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done [
 				return err
 			}
 			for _, m := range members { // 已按群主、群管理员、普通成员排好，同一角色内按入群先后
-				if p, ok := people[m.UserID]; ok && !p.Disabled && m.UserID != userID {
+				if p, ok := people[m.UserID]; !ok || p.Disabled || m.UserID == userID {
+					continue
+				}
+				off, err := t.Disabled(m.UserID)
+				if err != nil {
+					return err
+				}
+				if !off {
 					to = m.UserID
 					break
 				}

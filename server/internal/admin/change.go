@@ -61,6 +61,7 @@ func (s *Service) change(ctx context.Context, actor *Actor, n need, fn func(x *c
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("提交事务：%w", err)
 	}
+	ctx = context.WithoutCancel(ctx) // 已经生效，请求中断也要写日志、通知
 	for _, e := range x.logs {
 		s.record(ctx, x.a, e)
 	}
