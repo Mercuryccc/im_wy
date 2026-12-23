@@ -8,12 +8,14 @@
  */
 import { reactive } from 'vue'
 import { ApiError } from '@im/core'
-import type { WorkbenchApp } from '@im/protocol'
+import { WorkbenchBuiltinAI, WorkbenchBuiltinNotices, WorkbenchBuiltinSpaces, type WorkbenchApp } from '@im/protocol'
 import { im } from '../client'
 import { isDesktop } from '../desktop/bridge'
 import { openExternal } from '../desktop/external'
+import { go as goFiles } from '../files/state'
 import { toast, type ToastKind } from '../im/notify'
-import { meId } from '../im/session'
+import { hasAiEntry, meId, openAiEntry } from '../im/session'
+import { go as goNotices } from '../notices/route'
 import { apps, loadApps } from './state'
 
 /** 换登录码最多等这么久，免得空白页一直停着。 */
@@ -106,5 +108,15 @@ async function passwordless(id: number, app: WorkbenchApp): Promise<Target> {
     return { error: `没能打开「${app.name}」：登录码没有换到，请检查网络后再点一次` }
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/** 打开自带功能。AI 助手页还没有，先打开最近的一个 AI 对话。 */
+export function openBuiltin(key: string | undefined): void {
+  if (key === WorkbenchBuiltinNotices) goNotices({ at: 'list', tab: 'all' })
+  else if (key === WorkbenchBuiltinSpaces) goFiles({ at: 'home' })
+  else if (key === WorkbenchBuiltinAI) {
+    if (hasAiEntry.value) openAiEntry()
+    else toast('还没有 AI 对话')
   }
 }

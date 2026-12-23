@@ -20,8 +20,11 @@ vi.mock('../../im/session', async () => {
   }
 })
 
+vi.mock('../../notices/state', async () => ({ unreadCount: (await import('vue')).ref(0) }))
+
 type Ref<T> = { value: T }
 const session = (await import('../../im/session')) as unknown as { connection: Ref<string>; meId: Ref<number>; view: Ref<string> }
+const { unreadCount } = (await import('../../notices/state')) as unknown as { unreadCount: Ref<number> }
 const state = await import('../state')
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
@@ -109,10 +112,16 @@ describe('工作台的数据', () => {
     await enter()
     for (const kind of ['notice_new', 'notice_recalled', 'notice_state', 'space_updated']) push(kind)
     expect(calls()).toEqual([1, 4, 1, 1])
+    // 弹窗里点了“我已阅读”：未读数变了，公告栏跟着刷新
+    unreadCount.value = 3
+    await settle()
+    expect(h.notices).toHaveBeenCalledTimes(5)
     session.view.value = 'messages'
     await settle()
     push('notice_new')
-    expect(h.notices).toHaveBeenCalledTimes(4)
+    unreadCount.value = 2
+    await settle()
+    expect(h.notices).toHaveBeenCalledTimes(5)
   })
 })
 

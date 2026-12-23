@@ -17,6 +17,7 @@ import {
 import { im } from '../client'
 import { homeSpace } from '../files/state'
 import { book, connection, meId, view } from '../im/session'
+import { unreadCount } from '../notices/state'
 
 export interface Card<T> {
   status: 'loading' | 'ready' | 'failed'
@@ -101,6 +102,11 @@ watch(
 watch(meId, (id) => {
   if (id) return
   for (const s of [appSource, noticeSource, fileSource]) s.reset()
+})
+
+// 在本机读了公告或点了“我已阅读”，服务端不会推给自己
+watch(unreadCount, (n) => {
+  if (active.value && n !== notices.value.data.unread) void loadNotices()
 })
 
 export function onWorkbenchPush(frame: Frame): void {
