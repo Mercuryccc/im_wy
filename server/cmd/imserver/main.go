@@ -168,7 +168,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if cfg.GotenbergURL == "" {
 			slog.Warn("没有设置 IM_GOTENBERG_URL（Gotenberg 地址），Office 文件不能预览")
 		}
-		fileSvc := file.New(file.Config{DB: db, Disk: disk, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg), Settings: params})
+		auditLog := audit.New(db, slog.Default())
+		fileSvc := file.New(file.Config{DB: db, Disk: disk, Auditor: auditLog, Limiter: kvc.Limiter(), KV: kvc, Pusher: gw, Office: office(cfg), Settings: params})
 		// 证书模块按组织算地址表的范围，组织有变化又要通知它，所以 orgSvc 后填。
 		var orgSvc *org.Service
 		caSvc := ca.New(ca.Config{Authority: authority, DB: db, Platforms: cfg.P2PPlatforms, Gateway: gw,
@@ -180,15 +181,15 @@ func serve(ctx context.Context, cfg config.Config) error {
 		authStore := auth.NewMySQLStore(db)
 		authStore.SetCerts(caSvc)
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
-			Attempts: kvc.Attempts()})
+			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
-		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Settings: params}
+		spaceCfg := space.Config{DB: db, Org: orgSvc, Files: fileSvc, Pusher: gw, Auditor: auditLog, Settings: params}
 		if index != nil {
 			spaceCfg.OnChange = search.EntriesChanged
 		}
 		spaceSvc := space.New(spaceCfg)
 		fileSvc.SetSpaces(spaceSvc)
-		noticeCfg := notice.Config{DB: db, Org: orgSvc, Files: fileSvc, Spaces: spaceSvc, KV: kvc, Limiter: kvc.Limiter(), Pusher: gw}
+		noticeCfg := notice.Config{DB: db, Org: orgSvc, Files: fileSvc, Spaces: spaceSvc, KV: kvc, Limiter: kvc.Limiter(), Pusher: gw, Auditor: auditLog}
 		if index != nil {
 			noticeCfg.OnChange = search.NoticeChanged
 		}
@@ -203,7 +204,6 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
-		auditLog := audit.New(db, slog.Default())
 		auditH := audit.NewHandler(audit.NewService(db, auditLog, audit.NewChain(db, auditLog, cfg.DataDir, slog.Default()), pub.Kick, kvc, slog.Default()),
 			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		auditH.SetLimiter(rl)
@@ -241,7 +241,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		clientH := client.NewHandler(rel, authority)
 		clientH.SetLimiter(rl)
 		adminCfg := admin.Config{DB: db, Org: orgSvc, Notifier: orgNotifiers{gw, caSvc}, Gateway: gw, Versions: rel, Accounts: authSvc, Groups: imSvc, Spaces: spaceSvc,
-			Settings: params, Sealer: disk.KEK(), KV: kvc}
+			Settings: params, Sealer: disk.KEK(), KV: kvc, Auditor: auditLog}
 		if index != nil {
 			adminCfg.People = index
 		}
@@ -400,14 +400,15 @@ func worker(ctx context.Context, cfg config.Config) error {
 		spaceCfg.OnChange = search.EntriesChanged
 	}
 	spaceSvc := space.New(spaceCfg)
+	auditLog := audit.New(db, log)
 	var indexer *search.Indexer
 	if cfg.ESURL != "" {
 		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
+		indexer.Auditor = auditLog
 	}
 	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
-	auditLog := audit.New(db, log)
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log), indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {

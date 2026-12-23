@@ -622,7 +622,7 @@
 | `notice.remind` | 公告 ID、提醒人数 |
 | `notice.recall` | 公告 ID、撤回时已读人数 |
 
-- action 命名以 [audit.md](audit.md) 为准。
+- action 命名以 [audit.md](audit.md) 为准。对象 `target` 是 `notice:<id>`，草稿是 `notice_draft:<id>`；对象说明是标题。
 - 正文不写进操作日志。
 
 ### 保留

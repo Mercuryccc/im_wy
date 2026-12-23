@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestQuotas(t *testing.T) {
 	if slices.Sort(last.users); !slices.Equal(last.users, []int64{wang, zhang, wu, li, zhao}) || last.d != (protocol.SpaceUpdatedEvent{Kind: "space_updated", SpaceID: dept}) {
 		t.Errorf("推送 = %+v", last)
 	}
-	if a := e.audits[len(e.audits)-1]; a.Action != "space.set_quota" || a.Detail["from_bytes"] != int64(deptQuota) || a.Detail["to_bytes"] != int64(10) {
+	if a := e.audits[len(e.audits)-1]; a.Action != "space.set_quota" || a.Role != protocol.AuditActorSysadmin || !strings.HasPrefix(a.Target, "space:") || a.Detail["from_bytes"] != int64(deptQuota) || a.Detail["to_bytes"] != int64(10) {
 		t.Errorf("操作日志 = %+v", a)
 	}
 	set(mine, 0) // 可以小于已用，之后的上传被拒绝

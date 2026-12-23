@@ -172,7 +172,6 @@ type entry struct {
 }
 
 // record 是后台写操作日志的唯一入口：每个写操作在事务提交后调用一次，查看个人信息的接口也用它。
-// 「管理后台与审计 · 操作日志」接上 audit_log 时，只换 Config.Auditor。
 func (s *Service) record(ctx context.Context, a *Actor, e entry) {
 	s.auditor.Record(ctx, auth.AuditEntry{Action: e.action, ActorID: a.UserID, Role: a.role(), Target: e.target,
 		TargetLabel: e.label, Summary: e.summary, IP: a.IP, Detail: e.detail})

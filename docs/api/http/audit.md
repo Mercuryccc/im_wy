@@ -69,7 +69,7 @@
 | `system` | 服务端自动任务 | 自动任务 |
 | `ops` | 服务器上的 imctl，`detail.os_user` 为系统账号 | 运维 |
 
-`target` 的类型：`user`、`dept`、`device`、`conv`、`msg`（`<conv_id>:<seq>`）、`file`、`space`、`notice`、`app`、`robot`、`registration`、`import`、`visibility_rule`、`backup`、`settings`（如 `settings:login`）、`ai_provider` 等，新类型由各模块在自己的文档里注明。
+`target` 的类型：`user`、`dept`、`device`、`conv`、`msg`（`<conv_id>:<seq>`）、`file`、`space`、`notice`、`app`、`robot`、`registration`、`import`、`visibility_rule`、`backup`、`settings`（如 `settings:login`）、`ai_provider`、`space_entry`（文件库的文件或文件夹）、`notice_draft` 等，新类型由各模块在自己的文档里注明。
 
 ### GET /api/v1/audit/logs
 
@@ -195,7 +195,7 @@
 | imctl 的运维操作 | 写 | 经 [monitor.md](monitor.md#运维接口) 回写，`actor_role` 为 `ops` |
 
 - 不记：密码、令牌、票据、密钥、Webhook 地址；消息正文和文件内容。
-- 「管理后台与审计 · 操作日志」提供写入方法（`audit` 包的写入函数），各模块调用；合并前先写服务日志。
+- 「管理后台与审计 · 操作日志」提供写入方法（`audit` 包的 `Log`），各模块在业务提交之后调用。登录、文件、文件库、公告、管理后台和搜索索引任务都已接上；工作台、开放平台、统一认证、AI 助手和运维接口由各自的交付项接上。
 
 ## action 命名
 

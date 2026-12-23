@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"im/server/internal/protocol"
 )
@@ -13,6 +14,8 @@ import (
 type Error struct {
 	Status int
 	Body   protocol.Error
+
+	lockedUntil time.Time // 这一次输错让账号锁定时不为零，提交事务后据此写操作日志
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%d %s", e.Status, e.Body.Code) }

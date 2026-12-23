@@ -80,7 +80,8 @@ func (v *viewer) checkShares(items []protocol.SpaceShareInput) error {
 func (s *Service) SetShares(ctx context.Context, a Actor, spaceID, entryID int64, items []protocol.SpaceShareInput) (
 	out *protocol.SpaceSharesResponse, err error) {
 	err = s.write(ctx, a, spaceID, func(c *change) error {
-		if _, err := shareTarget(ctx, c.q, c.v, c.sp, entryID, invalid("space_id", "not_personal")); err != nil {
+		e, err := shareTarget(ctx, c.q, c.v, c.sp, entryID, invalid("space_id", "not_personal"))
+		if err != nil {
 			return err
 		}
 		if err := c.v.checkShares(items); err != nil {
@@ -123,7 +124,7 @@ func (s *Service) SetShares(ctx context.Context, a Actor, spaceID, entryID int64
 			}
 		}
 		if len(c.updated) > 0 {
-			c.record("space.share", entryID, map[string]any{"entry_id": entryID, "added": added, "changed": changed, "removed": removed})
+			c.record("space.share", entryID, "修改“"+e.Name+"”的共享", map[string]any{"entry_id": entryID, "added": added, "changed": changed, "removed": removed})
 		}
 		out, err = shareList(ctx, c.q, c.v, entryID)
 		return err
