@@ -48,7 +48,7 @@ export interface RestClientOptions {
   base?: string
   fetcher?: FetchLike
   getToken?: () => string | undefined
-  /** 返回 401 unauthorized 时调用，参数是这次请求用的令牌；返回 true 就用现在的令牌重试一次。 */
+  /** 返回 401 unauthorized 时调用，参数是这次请求用的令牌；返回 true 就用现在的令牌重试。 */
   onUnauthorized?: (token: string | undefined) => Promise<boolean>
 }
 
@@ -73,11 +73,14 @@ export class RestClient {
       const { url, init } = this.build(method, path, opts)
       return this.fetcher(url, extra ? extra(init) : init)
     }
-    const token = this.getToken()
-    const res = await once()
-    if (res.status !== 401 || !this.onUnauthorized) return res
-    const { code } = errorOf(res.status, await res.clone().text())
-    return code === 'unauthorized' && (await this.onUnauthorized(token)) ? once() : res
+    // 最多重试两次：重试前令牌可能又被别的标签页换掉。返回 unauthorized 的请求没有执行，重发写操作不会重复
+    for (let left = 2; ; left -= 1) {
+      const token = this.getToken()
+      const res = await once()
+      if (res.status !== 401 || !this.onUnauthorized || !left) return res
+      const { code } = errorOf(res.status, await res.clone().text())
+      if (code !== 'unauthorized' || !(await this.onUnauthorized(token))) return res
+    }
   }
 
   /**

@@ -6,6 +6,7 @@ import { ApiError } from '@im/core'
 import type { Router } from 'vue-router'
 import { useAuthStore } from './auth'
 import { adminClient } from './client'
+import { closeMessageBoxes } from './components/common/useConfirm'
 
 const ROLES_EVERY_MS = 5 * 60_000
 const EXPIRED = '登录已失效，请重新登录。'
@@ -16,7 +17,8 @@ export function watchSession(router: Router): () => void {
 
   function leave(notice: string): void {
     auth.identity = undefined
-    auth.notice = notice
+    // 没有后台权限的账号就停在登录页：那里已经有说明，不留给下一个登录的人
+    if (router.currentRoute.value.path !== '/login') auth.notice = notice
     void router.replace('/login')
   }
 
@@ -45,6 +47,8 @@ export function watchSession(router: Router): () => void {
 
   const timer = setInterval(() => void refreshRoles(), ROLES_EVERY_MS)
   const offs = [
+    // 确认框挂在 body 上，不随页面卸载：带着人名盖住登录页
+    router.afterEach((to) => to.path === '/login' && closeMessageBoxes()),
     // 会话被吊销、别的标签页退出登录；本人在后台点“退出登录”时身份已经先清掉
     adminClient.onStateChange((state) => {
       if (state === 'anonymous' && auth.identity) leave(EXPIRED)

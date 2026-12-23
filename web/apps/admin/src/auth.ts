@@ -62,6 +62,7 @@ export const useAuthStore = defineStore('auth', {
     },
     async login(username: string, password: string): Promise<'ok' | 'must-change-password'> {
       const outcome = await adminClient.login(username, password)
+      this.notice = ''
       if (outcome === 'ok') {
         await this.fetchMe()
         this.loaded = true
@@ -70,6 +71,7 @@ export const useAuthStore = defineStore('auth', {
     },
     /** 本机立即退出；服务端的吊销由连接层在后台做，连不上时稍后补，不用等。 */
     async logout(): Promise<void> {
+      this.notice = ''
       this.identity = undefined // 先清掉：连接层随后变成未登录，session.ts 据此区分是不是本人退出的
       void adminClient.logout()
     },

@@ -23,10 +23,13 @@ vi.mock('../../client', () => ({
     onStateChange: (cb: (s: string) => void) => ((h.onState = cb), () => (h.onState = undefined)),
     onWiped: (cb: (msg: string) => void) => ((h.onWipe = cb), () => (h.onWipe = undefined)),
     api: { me: h.me },
+    login: async () => ((h.state = 'online'), 'ok'),
     rest: { get: h.get },
     logout: async () => signedOut(),
   },
 }))
+const closeBoxes = vi.hoisted(() => vi.fn())
+vi.mock('../../components/common/useConfirm', () => ({ closeMessageBoxes: closeBoxes }))
 const { useAuthStore } = await import('../../auth')
 const { watchSession } = await import('../../session')
 
@@ -34,10 +37,17 @@ const me = (...roles: string[]) => ({ id: 9, username: 'IT0021', display_name: '
 const FIVE_MIN = 5 * 60_000
 const replace = vi.fn()
 let stop: () => void
+let path = '/users'
+let arrived: ((to: { path: string }) => void) | undefined
 
 async function open(roles?: string[]) {
   h.me.mockResolvedValue(me('sysadmin'))
-  stop = watchSession({ replace, currentRoute: { value: { meta: { roles } } } } as unknown as Router)
+  const router = {
+    replace,
+    currentRoute: { get value() { return { path, meta: { roles } } } },
+    afterEach: (cb: typeof arrived) => ((arrived = cb), () => (arrived = undefined)),
+  }
+  stop = watchSession(router as unknown as Router)
   const auth = useAuthStore()
   await auth.fetchMe()
   return auth
@@ -47,7 +57,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   setActivePinia(createPinia())
   h.state = 'online'
-  for (const f of [h.me, h.get, replace]) f.mockReset()
+  path = '/users'
+  for (const f of [h.me, h.get, replace, closeBoxes]) f.mockReset()
 })
 afterEach(() => {
   stop()
@@ -113,4 +124,28 @@ it('取角色的途中退出了：不把身份又放回来', async () => {
   h.me.mockImplementationOnce(async () => (void auth.logout(), me('sysadmin')))
   await vi.advanceTimersByTimeAsync(FIVE_MIN)
   expect(auth.identity).toBeUndefined()
+})
+
+it('到了登录页就关掉确认框，去别的页不关', async () => {
+  await open()
+  arrived?.({ path: '/users' })
+  expect(closeBoxes).not.toHaveBeenCalled()
+  arrived?.({ path: '/login' })
+  expect(closeBoxes).toHaveBeenCalledTimes(1)
+})
+
+it('没有后台权限的账号停在登录页：之后失效了不留提示，换管理员登录再退出也看不到', async () => {
+  const auth = await open()
+  path = '/login'
+  h.me.mockResolvedValue(me())
+  await auth.fetchMe()
+  await vi.advanceTimersByTimeAsync(FIVE_MIN)
+  expect([auth.identity, auth.notice]).toEqual([undefined, ''])
+  auth.notice = '以前留下的'
+  h.me.mockResolvedValue(me('sysadmin'))
+  await auth.login('IT0021', 'x')
+  expect(auth.notice).toBe('')
+  auth.notice = '以前留下的'
+  await auth.logout()
+  expect(auth.notice).toBe('')
 })
