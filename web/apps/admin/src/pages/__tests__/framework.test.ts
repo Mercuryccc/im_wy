@@ -10,6 +10,7 @@ import { menusForRoles } from '../../menus'
 import { useAuthStore } from '../../auth'
 import { adminClient } from '../../client'
 import { confirmDanger } from '../../components/common'
+import { shows, typeConfirm } from './fake'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -151,6 +152,14 @@ describe('危险操作的二次确认', () => {
     expect(last.textContent).toContain('输入不一致')
     await type('张伟(1)')
     ok.click()
+    expect(await asked).toBe(true)
+  })
+
+  it('要输入的名称里有连续的空格：照着看到的输入一个空格也算一致，不带空格不行', async () => {
+    const asked = confirmDanger('删除空间？', { typeInput: '项目  周会群空间', confirmText: '彻底删除' })
+    await typeConfirm('项目周会群空间', '彻底删除')
+    await shows('输入不一致')
+    await typeConfirm(' 项目 周会群空间', '彻底删除')
     expect(await asked).toBe(true)
   })
 })

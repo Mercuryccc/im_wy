@@ -97,6 +97,58 @@ describe('全部空间', () => {
     expect(sent(LIST)).toHaveLength(1)
   })
 
+  it('同名的已解散群空间：列表和确认框都写空间编号、建立时间和成员数，删的是点的那一个', async () => {
+    const group = (id: number, day: number, members: number): Space =>
+      space(id, '项目  周会群空间', { kind: 'group', conv_id: id + 100, state: 'group_dissolved', member_count: members, used_bytes: 3 * GB, created_at: new Date(2026, 10, day, 9).toISOString() })
+    on(LIST, () => ({ items: [group(71, 2, 7), group(72, 9, 5), space(73, '综合组空间', { dept: { id: 50, name: '综合组' }, state: 'dept_deleted' })] }))
+    on('DELETE /spaces/72', () => undefined)
+    await open(SpaceList)
+    expect(row('空间编号 73').textContent).toContain('部门已删除')
+    await press('空间编号 72', '删除')
+    await shows('彻底删除“项目 周会群空间”（空间编号 72）？')
+    await shows('建立于 2026-11-09 09:00，成员 5 人。')
+    await typeName('项目 周会群空间') // 网页把连着的空格显示成一个
+    await shows('已删除“项目 周会群空间”（空间编号 72）')
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/spaces/72'])
+  })
+
+  it('调整容量：打开和提交时都取最新的；已用涨了要确认，别人改过容量就不提交', async () => {
+    let now = space(3, '信息技术部空间', { dept: { id: 3, name: '信息技术部' }, used_bytes: 46 * GB })
+    on<SpaceQuotaListQuery>(LIST, (q) => (q.limit === 20 ? { items: [now] } : q.cursor ? { items: [now] } : { items: [space(8, '信息技术部空间')], next_cursor: 'c1' }))
+    on<{ quota_bytes: number }>('PUT /spaces/3/quota', (b) => (now = { ...now, quota_bytes: b.quota_bytes }))
+    await open(SpaceList)
+    now = { ...now, used_bytes: 120 * GB }
+    await press('信息技术部空间', '调整容量')
+    await shows('已用 120 GB，现在的容量是 200 GB')
+    expect(sent(LIST).slice(1)).toEqual([{ kind: 'dept', keyword: '信息技术部空间', limit: 200 }, { kind: 'dept', keyword: '信息技术部空间', limit: 200, cursor: 'c1' }])
+    await fill('新的容量（GB）', '300')
+    now = { ...now, quota_bytes: 500 * GB }
+    await click('.el-dialog button', '调整')
+    await shows('容量刚被别人改过，现在是 500 GB，请核对后再调整')
+    await shows('现在的容量是 500 GB')
+    expect(sent('PUT /spaces/3/quota')).toEqual([])
+    now = { ...now, used_bytes: 310 * GB }
+    await click('.el-dialog button', '调整')
+    await shows('已经用了 310 GB')
+    expect((byText('.el-dialog button', '取消') as HTMLButtonElement).disabled).toBe(true)
+    now = { ...now, quota_bytes: 400 * GB } // 确认框开着时又被改了
+    await inBox('仍然调整')
+    await shows('现在是 400 GB，请核对后再调整')
+    expect(sent('PUT /spaces/3/quota')).toEqual([])
+    await click('.el-dialog button', '调整')
+    await vi.waitFor(() => inBox('仍然调整'))
+    await shows('容量已调整为 300 GB')
+    expect(sent('PUT /spaces/3/quota')).toEqual([{ quota_bytes: 300 * GB }])
+  })
+
+  it('调整容量：刚改了名或被删除的找不到，提示重新取列表', async () => {
+    await open(SpaceList)
+    on(LIST, () => ({ items: [] }))
+    await press('综合组空间', '调整容量')
+    await shows('没有找到“综合组空间”（信息技术部 / 综合组），可能刚改了名或被删除，请点“刷新”重新取列表')
+    expect(() => byText('.el-dialog button', '调整')).toThrow()
+  })
+
   it('删除时账号刚恢复：显示服务端的说明，这一行变回正常', async () => {
     on('DELETE /spaces/66', () => {
       throw new ApiError(409, 'conflict', '空间还在正常使用，不能删除', { state: 'active' })

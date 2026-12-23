@@ -14,11 +14,14 @@ export interface ConfirmOptions {
   detail?: string | string[]
   /** 确认按钮文字，默认“确认执行”。 */
   confirmText?: string
-  /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）。 */
+  /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）；空白多几个少几个都算一致。 */
   typeInput?: string
   /** 离开页面前的询问要传：浏览器后退时地址已经变了，默认会把刚弹出的确认框关掉。 */
   leaving?: boolean
 }
+
+/** 网页把连续的空白显示成一个空格，照着看到的输入、复制都是一个：比较前两边都这样整理。 */
+const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 function content(lines: Array<string | undefined>): VNode {
   return h('div', { class: 'confirm-box' }, lines.filter(Boolean).map((line) => h('p', line)))
@@ -32,7 +35,7 @@ export async function confirmDanger(message: string, options: ConfirmOptions = {
     if (typeInput) {
       await ElMessageBox.prompt(content([message, ...lines, `请输入「${typeInput}」以确认`]), title, {
         ...common,
-        inputValidator: (value: string) => value === typeInput || '输入不一致',
+        inputValidator: (value: string | null) => tidy(value ?? '') === tidy(typeInput) || '输入不一致',
       })
       return true
     }
