@@ -23,6 +23,7 @@ import { ApiError, RestClient } from './rest'
 import { SearchApi } from './search-api'
 import { NoticeApi } from './notice-api'
 import { AppApi } from './app-api'
+import { SsoApi } from './sso-api'
 import { WorkbenchApi } from './workbench-api'
 import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
@@ -162,6 +163,8 @@ export interface ImClient {
   readonly notices: NoticeApi
   readonly workbench: WorkbenchApi
   readonly apps: AppApi
+  /** 统一登录页（sso.md）；与聊天的登录无关。 */
+  readonly sso: SsoApi
   login(username: string, password: string): Promise<'ok' | 'must-change-password'>
   loadSession(): Promise<'ok' | 'anonymous'>
   /** 退出登录：本机立即生效，不会失败；返回时服务端已吊销，或已经转为稍后补上（onLogoutPending）。 */
@@ -576,6 +579,12 @@ export function createClient(options: CreateClientOptions): ImClient {
     notices: new NoticeApi(rest),
     workbench: new WorkbenchApi(rest),
     apps: new AppApi(rest),
+    sso: new SsoApi(rest, async (work) => {
+      // 聊天上次退出还没吊销：先补上，免得以后补的时候把这次建立的单点登录会话也结束掉。
+      // 要在进锁之前做完（它自己也要拿这把锁）；登录成功后不去掉记号：聊天的会话还在，没补上的以后还要补
+      if (logoutPending()) await revokeSession()
+      await withLock(work)
+    }),
 
     async login(username, password) {
       const platform = DEVICE_PLATFORM[runtime.kind]
