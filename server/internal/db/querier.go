@@ -37,7 +37,12 @@ type Querier interface {
 	CopyFileToSpace(ctx context.Context, arg CopyFileToSpaceParams) (sql.Result, error)
 	// 为公告新建一条附件记录，引用同一个 blob：从文件库选的，和已经用在别的公告、草稿里的。
 	CopyNoticeFile(ctx context.Context, arg CopyNoticeFileParams) (sql.Result, error)
+	// 保留期预估：早于截止时间上传的聊天文件记录数和总字节数（去重前）。
+	CountChatFilesBefore(ctx context.Context, createdAt time.Time) (CountChatFilesBeforeRow, error)
 	CountMessages(ctx context.Context) (int64, error)
+	// 管理后台（internal/admin，docs/api/http/admin.md）。
+	// 保留期预估：早于截止时间的消息条数，走 idx_messages_created。
+	CountMessagesBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	CountNoticeDrafts(ctx context.Context, authorID int64) (int64, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)

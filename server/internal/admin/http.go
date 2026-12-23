@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,7 +15,10 @@ import (
 	"im/server/internal/ratelimit"
 )
 
-const prefix = "/api/v1/admin"
+const (
+	prefix       = "/api/v1/admin"
+	maxBodyBytes = 256 << 10 // JSON 请求体上限
+)
 
 // 频率限制（docs/api/http/admin.md「频率限制」），按用户计数。
 var limitAdmin = ratelimit.PerMinute("admin", 120)
@@ -52,7 +57,10 @@ type route struct {
 func (h *Handler) routes() []route {
 	return []route{
 		{"GET", "/settings/login", sysOnly, h.loginSettings},
+		{"PUT", "/settings/login", sysOnly, h.setLoginSettings},
 		{"GET", "/settings/messages", sysOnly, h.messageSettings},
+		{"PUT", "/settings/messages", sysOnly, h.setMessageSettings},
+		{"GET", "/retention/preview", sysOnly, h.retentionPreview},
 	}
 }
 
@@ -91,4 +99,27 @@ func (h *Handler) handle(rt route) gin.HandlerFunc {
 			c.JSON(status, body)
 		}
 	}
+}
+
+// bindQuery 解析查询参数。
+func bindQuery(c *gin.Context, v any) error {
+	if c.ShouldBindQuery(v) != nil {
+		return invalid("query", "invalid")
+	}
+	return nil
+}
+
+// bindJSON 解析 JSON 请求体；忽略未知字段（docs/api/README.md「请求与响应」）。没有请求体时 v 保持零值。
+func bindJSON(c *gin.Context, v any) error {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil)
+	case err != nil:
+		return invalid("body", "unreadable")
+	case len(body) > 0 && json.Unmarshal(body, v) != nil:
+		return invalid("body", "invalid_json")
+	}
+	return nil
 }

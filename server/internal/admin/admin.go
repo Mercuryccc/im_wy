@@ -69,6 +69,9 @@ func New(cfg Config) *Service {
 	return s
 }
 
+// now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
+func (s *Service) now() time.Time { return s.clock().UTC().Truncate(time.Millisecond) }
+
 // Error 是业务错误：HTTP 状态和错误体。
 type Error struct {
 	Status int
@@ -80,6 +83,12 @@ func (e *Error) Error() string { return "admin: " + e.Body.Code }
 func fail(status int, code, msg string, details map[string]any) *Error {
 	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}
 }
+
+func invalidFields(fields map[string]string) *Error {
+	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+}
+
+func invalid(field, reason string) *Error { return invalidFields(map[string]string{field: reason}) }
 
 // forbidden 是部门管理员越权：fields 是越权的请求字段，没有具体字段时不带 details。
 func forbidden(msg string, fields ...string) *Error {

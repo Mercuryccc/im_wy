@@ -970,10 +970,11 @@
 
 ## 实现说明
 
-- 已接上：读 `settings/login`、`settings/messages`。
+- 已接上：`settings/login`、`settings/messages`、`retention/preview`。
 - 每个请求都重新从 user_roles 读角色、按最新的部门树算管理范围，撤销角色后下一个请求就被拒绝。
 - 操作日志：「操作日志」接上前写进服务日志（`slog`，消息为 `audit`），带动作、操作人、身份（`actor_role`）、对象和上文的 `detail`。越权日志靠 Redis 合并同一人同一路径 1 分钟内的请求，Redis 不可用时每次都记。
 
+- 保留期预估的截止时间与清理任务一致：下一次 01:00 减去保留年数，取那一天的 0 点（[monitor.md](monitor.md#保留期清理)）。
 - 系统参数存在 settings 表（`server/internal/settings`），登录限制（`login`）、消息与文件设置（`messages`）、资料字段的可见范围（`fields`）各一行 JSON；技术设计里的列名 `key` 是 MySQL 的保留字，用 `name`。没有保存过的用默认值。
 - im-server 和 im-worker 每次使用都按主键读库，不缓存，所以保存后的下一次操作就按新值：登录、设密码、撤回、建群和拉人、上传、新建空间、回收站清理，以及补传降级消息时的消息保留期限。
 - 空间默认容量最多 1 PB（防止加减时溢出）。
