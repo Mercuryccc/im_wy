@@ -9,6 +9,7 @@ import { isConnected, type ImClient, type ImState } from '../client'
 import { uuid7 } from '../uuid7'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
 import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
+import { parseHlc } from '../hlc'
 import { DirectFiles } from './files'
 import { DirectError, type DirectLink, type DirectRequest } from './link'
 import { decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
@@ -19,6 +20,8 @@ import { Trust } from './trust'
 export const FrameP2PMsg = 'p2p.msg'
 /** 同时投递的上限（群聊逐一发送）。 */
 const MAX_PARALLEL = 32
+/** 降级期间看过的消息在本地库里的键。 */
+const VIEWED_KEY = 'p2p.viewed'
 /** 发件箱重试间隔。 */
 const RETRY_MS = 30_000
 /** 试连一轮的间隔；每一轮再随机错开 0–10 秒。 */
@@ -85,7 +88,7 @@ export class DirectEngine implements DirectSender {
   private readonly waiters: Array<() => void> = []
   private retryTimer?: ReturnType<typeof setInterval>
   private probeTimer?: ReturnType<typeof setTimeout>
-  /** 降级期间看过的消息：补传完按它上报已读。 */
+  /** 降级期间看过的消息：补传完按它上报已读。存在本地库里，重启后接着报。 */
   readonly viewed = new Map<number, Set<string>>()
 
   constructor(opts: DirectOptions) {
@@ -96,7 +99,7 @@ export class DirectEngine implements DirectSender {
     this.now = opts.now ?? (() => Date.now())
     this.reach = new Reach(this.now)
     this.trust = new Trust({ link: opts.link, store: opts.sync.store, rest: opts.client.rest, convs: opts.client.convs, now: this.now, onChange: () => this.changed() })
-    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, upload: opts.upload, onChange: () => this.changed() })
+    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, saveViewed: () => this.saveViewed(), upload: opts.upload, onChange: () => this.changed() })
     this.files = new DirectFiles({
       link: opts.link,
       sync: opts.sync,
@@ -141,6 +144,8 @@ export class DirectEngine implements DirectSender {
     ]
     this.client.setResyncGate(() => this.resync.pending)
     await this.trust.load({ user_id: this.meId, device_id: deviceId }).catch((e: unknown) => console.error('读直连的本地数据失败', e))
+    const viewed = (await this.sync.store.getMeta(VIEWED_KEY).catch(() => undefined)) as Array<[number, string[]]> | undefined
+    for (const [convId, ids] of viewed ?? []) this.viewed.set(convId, new Set([...ids, ...(this.viewed.get(convId) ?? [])]))
     // 上次运行留下的没补传的消息：这次登录时已经在线了，在后台补传
     this.resync.pending ||= (await this.sync.store.listPending()).length > 0
     this.loaded = true
@@ -188,7 +193,7 @@ export class DirectEngine implements DirectSender {
     if (up && changed) {
       this.announced = this.listening
       void this.sync.reconcile().then(async () => {
-        // 有要补传的，补传完再报
+        // 有要补传的，补传时再报
         if (!this.resync.pending) await this.resync.reportRead()
         await this.trust.refreshMembers(await this.sync.listConversations())
       })
@@ -201,12 +206,17 @@ export class DirectEngine implements DirectSender {
   }
 
   active(): boolean {
-    return this.degraded && this.trust.ready && this.reachable
+    return this.degraded && this.trust.ready && !this.unreachable
   }
 
-  /** 别人连得到本机吗：端口被占用、没有局域网地址时不参与直连。 */
-  get reachable(): boolean {
-    return this.listening && this.announced
+  /** 别人连得到本机吗：没在监听（端口被占用、没有局域网地址）、或最近一次上线时没报给服务器，都不参与直连。 */
+  get unreachable(): 'not_listening' | 'not_announced' | undefined {
+    if (!this.listening) return 'not_listening'
+    return this.announced ? undefined : 'not_announced'
+  }
+
+  archived(msg: StoredMessage): void {
+    this.files.archived(msg)
   }
 
   /** 端口监听的结果有变化；降级中才接上网线的，把排队的消息改走直连。 */
@@ -236,24 +246,12 @@ export class DirectEngine implements DirectSender {
     if (!this.active()) return
     await this.flushSettled()
     for (const msg of await this.sync.store.listPending()) {
-      if (!msg.p2p?.received_at) await this.enqueue(await this.resign(msg), true)
+      if (!msg.p2p?.received_at) await this.enqueue(msg, true)
       // 上次没收完的图片接着收
       else if (!msg.p2p?.path) void this.files.received(msg)
     }
     this.drainAll()
     await this.sync.divertOutbox()
-  }
-
-  /** 上次降级留下的、签名后又换过证书的：用现在的证书重签，消息 ID 和时间不变，否则对方按证书不符拒收。 */
-  private async resign(msg: StoredMessage): Promise<StoredMessage> {
-    const { cert } = this.trust
-    const old = decodeRaw(msg.p2p?.raw)
-    if (!cert || !old || old.cert_serial === cert.serial) return msg
-    const raw = encodeRaw({ ...old, device_id: cert.device_id, cert_serial: cert.serial })
-    const sig = raw && (await this.link.sign(raw).catch(() => undefined))
-    if (!raw || !sig) return msg
-    await this.sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p?.state === 'pending' ? { ...m, p2p: { ...m.p2p, raw, sig } } : undefined))
-    return { ...msg, p2p: { ...msg.p2p!, raw, sig } }
   }
 
   private leave(): void {
@@ -280,8 +278,9 @@ export class DirectEngine implements DirectSender {
     const found = new Set(await this.link.probe(quiet.map((p) => this.reach.target(p))).catch(() => []))
     if (!this.degraded) return
     for (const p of quiet) {
-      if (!found.has(p.device_id)) this.reach.failed(p)
-      else if (this.reach.ok(p)) this.found(p)
+      if (found.has(p.device_id)) {
+        if (this.reach.ok(p)) this.found(p)
+      } else if (!this.reach.device(p.device_id)) this.reach.failed(p) // 开始时都连不上，现在连得上的是试连途中又有了动静
     }
     this.changed()
     this.scheduleProbe(PROBE_MS)
@@ -315,6 +314,8 @@ export class DirectEngine implements DirectSender {
     const { cert } = this.trust
     const content = signedContent(out.kind, out.content)
     if (!content || !cert || !this.active()) return false
+    // 以前没发出去的、之后又换过证书的（“重发”）：服务端只收证书有效期内的消息，直连发了以后存不了档，留在发送队列里
+    if (parseHlc(out.hlc).millis < Date.parse(cert.not_before)) return false
     if (await this.problem(out.convId, out.kind, content)) return false
     const signed = { id: out.msgId, conv_id: out.convId, sender_id: this.meId, device_id: cert.device_id, cert_serial: cert.serial, kind: out.kind, content, hlc: out.hlc }
     const raw = encodeRaw(signed)
@@ -326,11 +327,11 @@ export class DirectEngine implements DirectSender {
       console.error('直连消息签名失败', e)
       return false
     }
-    const path = (out.content as { file?: { path?: string } }).file?.path
+    const { path, sealed } = (out.content as { file?: { path?: string; sealed?: true } }).file ?? {}
     const quoteId = (content.quote as { msg_id: string } | undefined)?.msg_id
     const quoted = quoteId ? await this.sync.store.getMessage(out.convId, quoteId) : undefined
     const msg = toStored({ v: 1, ...signed }, { raw, sig }, { now: this.now(), quoted })
-    if (path) Object.assign(msg.p2p!, { path, sha256: (content.file as { sha256: string }).sha256 })
+    if (path) Object.assign(msg.p2p!, { path, sealed, sha256: (content.file as { sha256: string }).sha256 })
     await this.sync.insertDirect(msg)
     this.resync.pending = true
     // 查库、签名的时候恢复了：已经存成直连消息，由补传交给服务端
@@ -346,6 +347,8 @@ export class DirectEngine implements DirectSender {
   private async enqueue(msg: StoredMessage, resumed = false): Promise<Outgoing | undefined> {
     const { raw, sig, acks = [], refused = [] } = msg.p2p ?? {}
     const conv = await this.sync.getConversation(msg.conv_id)
+    // 重新登录换过设备编号的：对方按身份不符拒收，等补传
+    if (resumed && decodeRaw(raw)?.device_id !== this.trust.cert?.device_id) return undefined
     if (!raw || !sig || !conv || this.outbox.some((o) => o.id === msg.id)) return undefined
     const group = conv.type === 'group'
     // 群聊只在发出时投递一次：重启后、再次进入降级时不重发
@@ -451,7 +454,8 @@ export class DirectEngine implements DirectSender {
   /** 单聊里还没有任何一台对方终端确认的消息数（“N 条消息等待对方上线”）。 */
   async waiting(): Promise<Map<number, number>> {
     const out = new Map<number, number>()
-    if (!this.degraded) return out
+    // 本机自己不能直连时，不是在等对方上线
+    if (!this.active()) return out
     for (const m of await this.sync.store.listPending()) {
       const other = (d: { user_id: number }): boolean => d.user_id !== this.meId
       // 本人在别的终端发的，由那台终端负责投递
@@ -479,8 +483,9 @@ export class DirectEngine implements DirectSender {
     const msg = decodeRaw(raw)
     if (!msg || typeof sig !== 'string') throw new DirectError('bad_format')
     if (!verified || !identityMatches(msg, from)) throw new DirectError('bad_signature')
-    // 消息里的时间是发送端自己写的，不能拿来判断吊销：收到时已经在吊销列表里就不收
-    if (this.trust.isRevoked(msg.cert_serial)) throw new DirectError('revoked')
+    // 消息里的时间是发送端自己写的，不能拿来判断吊销：收到时已经在吊销列表里就不收。
+    // 原文里的序列号可以是续期前的，连接的证书也要查：不能靠写一个旧的序列号躲过去
+    if (this.trust.isRevoked(msg.cert_serial) || this.trust.isRevoked(from.serial)) throw new DirectError('revoked')
     const conv = await this.sync.getConversation(msg.conv_id)
     const problem = sendProblem(msg.sender_id, msg.kind, msg.content, await this.context(conv))
     if (problem) throw new DirectError(problem)
@@ -495,12 +500,25 @@ export class DirectEngine implements DirectSender {
     return { id: msg.id }
   }
 
-  /** 降级时会话开着、看得到：记下看过哪些消息，本地未读清零。 */
+  private async saveViewed(): Promise<void> {
+    // 正在退出、还没读回来时不存，免得盖掉存下的
+    if (!this.loaded) return
+    await this.sync.store.putMeta(VIEWED_KEY, [...this.viewed].map(([convId, ids]) => [convId, [...ids]])).catch((e: unknown) => console.error('看过的记录没有存下', e))
+  }
+
+  /** 会话开着、看得到：记下看过哪些消息，本地未读清零。没在降级时只管直连收到、还没有序号的，其余的照常按序号上报。 */
   async view(convId: number): Promise<void> {
-    if (!this.degraded) return
+    const all = this.degraded
+    if (!this.running || (!all && !(await this.sync.getConversation(convId))?.unread_local)) return
+    const list = await this.sync.listMessages(convId)
+    const unread = list.filter((m) => m.p2p?.unread)
+    const read = (await this.sync.store.getReadSeq(convId)) ?? 0
     const seen = this.viewed.get(convId) ?? new Set()
+    const before = this.viewed.has(convId) ? seen.size : -1
     this.viewed.set(convId, seen)
-    for (const m of await this.sync.listMessages(convId)) seen.add(m.id)
-    await this.sync.clearUnread(convId)
+    // 已读位置以前的不用再报
+    for (const m of all ? list : unread) if (m.seq === undefined || m.seq > read) seen.add(m.id)
+    if (seen.size !== before) await this.saveViewed()
+    await this.sync.viewDirect(convId, unread.map((m) => m.id), all)
   }
 }

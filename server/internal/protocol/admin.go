@@ -478,6 +478,8 @@ type AdminImportResult struct {
 	CreatedUsers int `json:"created_users"`
 	// SkippedRows 是没有导入的人员行数（有错误、需确认，或确认时数据已变化）。
 	SkippedRows int `json:"skipped_rows"`
+	// LateIssues 是校验时没有问题、写入前重新校验才发现的问题，这些行没有导入；没有时不出现。
+	LateIssues []AdminImportIssue `json:"late_issues,omitempty"`
 	// FinishedAt 是完成时间。
 	FinishedAt time.Time `json:"finished_at"`
 	// PasswordsAvailable 为 true 表示初始密码清单还能下载（只能下载一次）。
@@ -739,6 +741,8 @@ type AdminDevice struct {
 	ID string `json:"id"`
 	// User 是终端所属的人。
 	User UserRef `json:"user"`
+	// Username 是此人的工号，用来区分同名的人。
+	Username string `json:"username"`
 	// Platform 是终端类型：windows、web、android、harmony。
 	Platform string `json:"platform"`
 	// Name 是登录时上报的终端名称，例如计算机名、浏览器名。

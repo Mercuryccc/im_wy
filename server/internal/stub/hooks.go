@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
 
@@ -179,11 +180,11 @@ func hookCheckFields(name, desc, format *string, ips *[]string, fields map[strin
 		if len(*ips) > hookIPMax {
 			fields["ip_allowlist"] = "too_many"
 		}
-		for _, e := range *ips {
-			if !appValidIP(e) {
-				fields["ip_allowlist"] = "invalid"
-			}
+		list, ok := iprange.Clean(*ips)
+		if !ok {
+			fields["ip_allowlist"] = "invalid"
 		}
+		*ips = list
 	}
 }
 

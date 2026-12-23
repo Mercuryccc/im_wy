@@ -19,6 +19,7 @@ export interface DirectIdentity extends P2PPeerRef {
 
 /** 本机保存的设备证书。 */
 export interface DirectCert extends DirectIdentity {
+  not_before: string
   not_after: string
   renew_after: string
 }
@@ -84,6 +85,8 @@ export interface DirectLink {
   request(to: DirectTarget, t: string, d: unknown): Promise<unknown>
   /** 取文件，返回实际存到的位置（收的时候那里多出别的文件就换名）；断开时抛普通的 Error（再调一次就续传），校验两次都不一致抛 DirectError('hash_mismatch')。 */
   fetchFile(from: DirectTarget, file: DirectFetch, onProgress: (received: number) => void): Promise<string>
+  /** 删掉 `<path>.<消息 ID>.part`：换了保存位置，或消息已经存档。 */
+  discardPart(path: string, msgId: string): Promise<void>
   /** 对方来取文件：返回本机路径，不能给就抛 DirectError；路径不会告诉对方。 */
   onFile(handler: (from: DirectIdentity, convId: number, msgId: string) => Promise<{ path: string; size: number; sha256: string }>): void
   /** 逐个试连（同时最多 32 个），返回连得上的 device_id。 */

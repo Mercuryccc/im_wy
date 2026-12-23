@@ -20,6 +20,8 @@ export interface ConvDisplay {
   preview: string
   time: number
   mention: boolean
+  /** 应用的图标。 */
+  icon?: string
 }
 
 const props = defineProps<{
@@ -189,6 +191,7 @@ function closeMenu(): void {
           <ImFace
             :name="display(entry).title"
             :shape="faceShape(entry)"
+            :icon="display(entry).icon"
             :size="44"
             :user="peer(entry)"
           />

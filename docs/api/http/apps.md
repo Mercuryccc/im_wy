@@ -94,7 +94,7 @@
 | `visible_scope` | object | 可见范围（也是单点登录的可登录范围），见「可见范围」 |
 | `group_ids` | number[] | 可发消息的群（会话 ID）；只有 `msg:send` 时可设，见 [open.md](../open.md#可见范围与可发消息的群) |
 | `groups` | object[] | 响应里给出 `group_ids` 对应的群：`id`、`name` |
-| `ip_allowlist` | string[] | IP 白名单：IPv4、IPv6 地址或 CIDR，最多 50 条；有服务端权限时必填 |
+| `ip_allowlist` | string[] | IP 白名单：IPv4、IPv6 地址或 CIDR，最多 50 条；有服务端权限时必填；保存时统一写法、去掉重复的，规则同 [admin.md](admin.md#登录限制与密码策略) 的 `ip_allowlist` |
 | `redirect_uris` | string[] | 登录回跳地址（OIDC 的 redirect\_uri 或 CAS 的 service），最多 10 个，必须是 `https://`；有 `sso:login` 时必填 |
 | `logout_url` | string | 单点退出地址，必须是 `https://`；不填则不发退出通知 |
 | `home_url` | string | 工作台首页地址，必须是 `https://`；填了且有 `sso:login`，就出现在可登录范围内员工的工作台 |
@@ -519,7 +519,7 @@
 | `desc` | string | 说明，最多 32 字，例如“巡检脚本”；卡片底部显示“来自 说明” |
 | `format` | string | 兼容格式：`native`（本系统格式）、`wecom`（企业微信）、`dingtalk`（钉钉） |
 | `sign_enabled` | boolean | 是否启用签名校验 |
-| `ip_allowlist` | string[] | 来源 IP 白名单（IP 或 CIDR，最多 20 条），空数组表示不限制；**只返回给群主、群管理员和系统管理员**，其他人缺省 |
+| `ip_allowlist` | string[] | 来源 IP 白名单（IP 或 CIDR，最多 20 条），空数组表示不限制；保存时统一写法、去掉重复的，规则同 [admin.md](admin.md#登录限制与密码策略) 的 `ip_allowlist`；**只返回给群主、群管理员和系统管理员**，其他人缺省 |
 | `status` | string | `active`（已启用）或 `disabled`（已停用） |
 | `disabled_by_admin` | boolean | 由系统管理员停用 |
 | `created_by` | object | 添加人 `UserRef` |

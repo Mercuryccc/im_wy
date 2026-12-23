@@ -18,6 +18,8 @@ export {
 } from './runtime'
 export { AuthApi } from './api'
 export { DEFAULT_PASSWORD_POLICY, passwordRules, type PasswordRule } from './password'
+export { appCopyText, appView, type AppView, type CardTone } from './app-content'
+export { parseInline, parseMarkdown, webHref, type MdBlock, type MdInline } from './markdown'
 export { probeServer, serverStateText, type ServerState } from './server-status'
 export { RestClient, ApiError, type FetchLike, type RestClientOptions, type RequestOptions, type QueryValue } from './rest'
 export { ConvApi } from './conv-api'
@@ -43,6 +45,8 @@ export { forwardWay, forwardTargetError, forwardError, type ForwardWay } from '.
 export { RECORD_PREVIEW_LINES, recordEntries, recordView, type RecordEntry, type RecordView } from './record'
 export { SpaceApi } from './space-api'
 export { NoticeApi } from './notice-api'
+export { AppApi } from './app-api'
+export { SsoApi } from './sso-api'
 export { WorkbenchApi } from './workbench-api'
 export {
   isNoticeGone,
@@ -135,6 +139,7 @@ export {
   UNKNOWN_USER_NAME,
   RECALL_WINDOW_MS,
   conversationTitle,
+  appNames,
   messageSummary,
   conversationPreview,
   senderLabel,

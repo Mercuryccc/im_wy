@@ -19,7 +19,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -31,6 +30,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
 
@@ -251,34 +251,9 @@ func appRemoteIP(c *gin.Context) string {
 	return host
 }
 
-// appValidIP 判断白名单的一条：IPv4、IPv6 地址或 CIDR。
-func appValidIP(entry string) bool {
-	if _, err := netip.ParseAddr(entry); err == nil {
-		return true
-	}
-	_, err := netip.ParsePrefix(entry)
-	return err == nil
-}
-
 // appIPAllowed 判断 ip 是否在白名单里；白名单为空时不限制。
 func appIPAllowed(list []string, ip string) bool {
-	if len(list) == 0 {
-		return true
-	}
-	addr, err := netip.ParseAddr(ip)
-	if err != nil {
-		return false
-	}
-	addr = addr.Unmap()
-	for _, e := range list {
-		if p, err := netip.ParsePrefix(e); err == nil && p.Masked().Contains(addr) {
-			return true
-		}
-		if a, err := netip.ParseAddr(e); err == nil && a.Unmap() == addr {
-			return true
-		}
-	}
-	return false
+	return len(list) == 0 || iprange.Contains(list, ip)
 }
 
 // appHTTPSURL 判断地址类字段：https://，有主机，不带片段；noQuery 时也不带查询参数（CAS 的回跳地址）。
@@ -562,11 +537,11 @@ func (s *Server) appValidate(v *protocol.OpenApp, fields map[string]any) {
 	case len(v.IPAllowlist) > 50:
 		fields["ip_allowlist"] = "too_many"
 	}
-	for _, e := range v.IPAllowlist {
-		if !appValidIP(e) {
-			fields["ip_allowlist"] = "invalid"
-		}
+	ips, ok := iprange.Clean(v.IPAllowlist)
+	if !ok {
+		fields["ip_allowlist"] = "invalid"
 	}
+	v.IPAllowlist = ips
 
 	switch v.SSOProtocol {
 	case "":

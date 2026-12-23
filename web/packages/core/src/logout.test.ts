@@ -15,6 +15,8 @@ function fakeServer() {
     cookie: undefined as string | undefined,
     access: undefined as string | undefined,
     n: 0,
+    /** 只有退出接口出错。 */
+    failLogout: false,
     /** 暂停某个接口的响应，返回放行函数。 */
     gate: undefined as Promise<void> | undefined,
   }
@@ -44,6 +46,7 @@ function fakeServer() {
       return Response.json(body)
     }
     if (path === 'logout') {
+      if (s.failLogout) return err(503, 'unavailable')
       if (bearer === s.access) s.access = undefined
       s.cookie = undefined
       return new Response(null, { status: 204 })
@@ -169,6 +172,39 @@ describe('退出登录', () => {
     expect(client.state).toBe('online')
     expect(server.cookie).toBeDefined()
     await expect(browser().loadSession()).resolves.toBe('ok')
+  })
+
+  it('还没补上就从统一登录页登录：先吊销再登录，以后打开聊天不会再退出一次', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.mode = 'down'
+    await client.logout()
+    server.mode = 'up'
+    server.calls.length = 0
+    const page = browser() // 统一登录页：刷新过的页面，不恢复聊天
+    await page.sso.login('sr_1', 'IT0021', 'Test1234')
+    expect(server.calls).toEqual(['refresh', 'logout', '/api/v1/sso/login'])
+    await expect(browser().loadSession()).resolves.toBe('anonymous')
+    expect(server.calls.filter((c) => c === 'logout')).toHaveLength(1)
+  })
+
+  it('从统一登录页登录：没有要补的只发登录，聊天不受影响；没补上的保留记号', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.calls.length = 0
+    await browser().sso.login('sr_1', 'IT0021', 'Test1234')
+    expect(server.calls).toEqual(['/api/v1/sso/login'])
+    expect(server.cookie).toBeDefined()
+    server.mode = 'down'
+    await client.logout()
+    await expect(browser().sso.login('sr_1', 'IT0021', 'Test1234')).rejects.toThrow()
+    expect(localStorage.getItem(PENDING)).not.toBeNull()
+    server.failLogout = true
+    server.mode = 'up'
+    server.calls.length = 0
+    await browser().sso.login('sr_1', 'IT0021', 'Test1234')
+    expect(server.calls).toEqual(['refresh', 'logout', '/api/v1/sso/login'])
+    expect(localStorage.getItem(PENDING)).not.toBeNull()
   })
 
   it('退出时正好在刷新令牌：晚到的新令牌不会把会话救活，也会被吊销', async () => {

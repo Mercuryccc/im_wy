@@ -822,6 +822,10 @@ export interface AdminImportResult {
    */
   skipped_rows: number /* int */;
   /**
+   * LateIssues 是校验时没有问题、写入前重新校验才发现的问题，这些行没有导入；没有时不出现。
+   */
+  late_issues?: AdminImportIssue[];
+  /**
    * FinishedAt 是完成时间。
    */
   finished_at: string /* RFC 3339 时间，UTC */;
@@ -1257,6 +1261,10 @@ export interface AdminDevice {
    * User 是终端所属的人。
    */
   user: UserRef;
+  /**
+   * Username 是此人的工号，用来区分同名的人。
+   */
+  username: string;
   /**
    * Platform 是终端类型：windows、web、android、harmony。
    */
@@ -11899,6 +11907,10 @@ export interface Space {
    * Owner 是个人空间的主人；其他空间没有。
    */
   owner?: UserRef;
+  /**
+   * OwnerUsername 是个人空间主人的工号，只有系统管理员的容量列表里有：同名的人只看姓名分不出来。
+   */
+  owner_username?: string;
   /**
    * State 是空间状态：active、group_dissolved、owner_disabled、dept_deleted。
    */

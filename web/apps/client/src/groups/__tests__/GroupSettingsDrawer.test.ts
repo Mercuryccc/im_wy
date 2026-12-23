@@ -12,7 +12,8 @@ vi.mock('../../client', () => ({
     onStateChange: () => () => {},
     onRetry: () => () => {},
     onPush: () => () => {},
-    convs: { get: vi.fn(), members: vi.fn() },
+    convs: { get: vi.fn(), members: vi.fn(), robots: vi.fn() },
+    apps: { lookup: vi.fn(), iconUrl: () => undefined },
   },
 }))
 vi.mock('../../im/session', async (importOriginal) => {
@@ -83,6 +84,7 @@ function texts(wrapper: Wrapper, selector: string): string[] {
 beforeEach(() => {
   vi.mocked(im.convs.get).mockReset()
   vi.mocked(im.convs.members).mockReset()
+  vi.mocked(im.convs.robots).mockReset().mockResolvedValue({ items: [], can_manage: false, max_robots: 10 })
 })
 
 describe('群设置按角色显示入口', () => {

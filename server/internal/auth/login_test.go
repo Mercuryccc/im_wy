@@ -202,7 +202,7 @@ func TestDeviceLimitSettings(t *testing.T) {
 func TestIPAllowlist(t *testing.T) {
 	eachStore(t, func(t *testing.T, e *env) {
 		e.user("IT0002", "李娜")
-		e.settings.IPAllowlist = []string{"10.10.0.0/16", "192.168.1.7", "bad-entry"}
+		e.settings.IPAllowlist = []string{"::ffff:10.10.0.0/112", "192.168.1.7", "bad-entry"}
 		body := protocol.AuthLoginRequest{Username: "IT0002", Password: testPassword, Device: protocol.AuthLoginDevice{Platform: "web"}}
 		wantStatus(t, e.do("POST", "/api/v1/auth/login", body, withIP("10.10.200.1")), http.StatusOK)
 		wantStatus(t, e.do("POST", "/api/v1/auth/login", body, withIP("192.168.1.7")), http.StatusOK)

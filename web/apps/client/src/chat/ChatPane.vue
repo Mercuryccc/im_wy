@@ -16,7 +16,6 @@ import {
   readonlyText,
   type MessageFile,
   type StoredConversation,
-  type StoredMessage,
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
 import { im } from '../client'
@@ -61,6 +60,7 @@ import {
   pickFilesIn,
   originalText,
   recall,
+  refreshCards,
   remindUnread,
   resend,
   sendText,
@@ -92,7 +92,9 @@ import { useDesktopDrop } from '../desktop/drop'
 import { pickSavePath, revealFile } from '../desktop/download'
 import { pickFiles, sendPaths } from '../desktop/files'
 import DirectPanel from './DirectPanel.vue'
+import AppInfoPanel from './AppInfoPanel.vue'
 import GroupInfoPanel from './GroupInfoPanel.vue'
+import GroupRobots from './GroupRobots.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
 import RecordDialog from './RecordDialog.vue'
@@ -101,12 +103,18 @@ import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import { useSelection } from './select'
+import { useFreshCards } from './fresh-cards'
+import { useQuote } from './quote'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
+import { appInfo, appSender, refreshApp } from '../im/apps'
 import { openPreview } from '../preview/state'
-import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
+
+/** settingsOpen：群设置抽屉开着，盖住聊天区和右侧栏。抽屉在 MainShell 里，和从会话列表打开的是同一个。 */
+defineProps<{ settingsOpen: boolean }>()
+const emit = defineEmits<{ groupSettings: [convId: number, tab: 'members' | 'robots' | 'settings'] }>()
 
 const conv = activeConversation
 const desktop = isDesktop()
@@ -133,8 +141,9 @@ const rows = computed<RowVM[]>(() => [
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
-    direct: conv.value ? { convType: conv.value.type, connected: connected.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
+    direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
+    appSender,
   }),
   // 还没传完的文件接在末尾（传完后换成消息）
   ...uploadRows(uploadsOf(convId.value)),
@@ -192,7 +201,16 @@ async function onReachTop(): Promise<void> {
 }
 
 /** 可见范围里最大的序号：页面可见时才算看过，上报已读。 */
+/** 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容。 */
+const visible = ref<[number, number]>([0, -1])
+useFreshCards(() => ({
+  convId: convId.value,
+  online: connected.value,
+  ids: rows.value.slice(visible.value[0], visible.value[1] + 1).flatMap((r) => (r.kind === 'message' && r.app?.kind === 'card' && r.seq !== undefined ? [r.key] : [])),
+}), refreshCards)
+
 function onRange(first: number, last: number): void {
+  visible.value = [first, last]
   if (document.visibilityState !== 'visible') return
   const current = conv.value
   if (!current) return
@@ -220,6 +238,9 @@ const readonlyLabel = computed(() => (appOffline.value ? '服务器恢复后可�
 /** 降级时单聊对方连不连得上。 */
 const directPeer = computed(() => (directOn.value && conv.value?.type === 'direct' ? (userReachable(peerId.value) ? '局域网直连 · 对方在线' : '局域网直连 · 对方不在线，上线后自动送达') : ''))
 
+/** 应用通知会话（AI 对话除外）。 */
+const isApp = computed(() => conv.value?.type === 'app' && (conv.value.peer_app_id === undefined || conv.value.peer_app_id !== aiAppId.value))
+
 const subtitle = computed(() => {
   const c = conv.value
   if (!c) return ''
@@ -237,7 +258,7 @@ const subtitle = computed(() => {
     case 'self':
       return '在本机和手机之间传文件'
     default:
-      return c.peer_app_id !== undefined && c.peer_app_id === aiAppId.value ? 'AI 助手' : '应用通知'
+      return isApp.value ? appInfo(c.peer_app_id)?.desc || '应用通知' : 'AI 助手'
   }
 })
 
@@ -261,29 +282,29 @@ function pending(label: string): void {
 const infoByDefault = computed(() => tier.value !== 'narrow')
 const showInfo = ref(infoByDefault.value)
 watch(infoByDefault, (on) => (showInfo.value = on))
-const settingsOpen = ref(false)
-const settingsTab = ref<'members' | 'robots' | 'settings'>('members')
 
 watch(
   () => conv.value?.id,
   () => {
     showInfo.value = infoByDefault.value
-    settingsOpen.value = false
   },
 )
 
 /** 右侧栏：传输列表展开时盖过群信息栏。 */
-const aside = computed<'transfers' | 'direct' | 'info' | undefined>(() => {
+const aside = computed<'transfers' | 'direct' | 'info' | 'app' | undefined>(() => {
   if (transferPanelOpen.value) return 'transfers'
   if (!showInfo.value) return undefined
   // 降级时和补传时，所有会话都显示“直连状态”（浏览器端不能直连，没有）
   if (desktop && (serverDown.value || resyncing.value)) return 'direct'
-  return caps.value?.isGroup ? 'info' : undefined
+  return caps.value?.isGroup ? 'info' : isApp.value ? 'app' : undefined
 })
-const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : '群信息'))
+// 应用改名、停用没有推送：打开应用信息、开着时换到另一个应用，都重新查一次
+watch(() => (aside.value === 'app' ? conv.value?.peer_app_id : undefined), refreshApp, { immediate: true })
+const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : isApp.value ? '应用信息' : '群信息'))
+const infoOpen = computed(() => aside.value !== undefined && aside.value !== 'transfers')
 
 function toggleInfo(): void {
-  if (aside.value === 'info' || aside.value === 'direct') {
+  if (infoOpen.value) {
     showInfo.value = false
   } else {
     showInfo.value = true
@@ -291,15 +312,14 @@ function toggleInfo(): void {
   }
 }
 
-function openSettings(tab: 'members' | 'robots' | 'settings' = 'members'): void {
-  settingsTab.value = tab
-  settingsOpen.value = true
+function openSettings(tab: 'members' | 'robots' | 'settings'): void {
+  if (conv.value) emit('groupSettings', conv.value.id, tab)
 }
 
 // ---- 发送 ----
 
 const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void }>()
-const quoteMsg = shallowRef<StoredMessage>()
+const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
   if (!msg) return null
@@ -308,8 +328,7 @@ const quoteVm = computed<MessageVM | null>(() => {
 })
 
 async function onSend(text: string, opts: { mentions: number[]; mentionAll: boolean }): Promise<void> {
-  await sendText(text, { ...opts, quote: quoteMsg.value })
-  quoteMsg.value = undefined
+  await sendText(text, { ...opts, quote: takeQuote() })
   scrollBottom()
 }
 
@@ -588,12 +607,17 @@ function openTransferConv(id: number): void {
         <ImFace
           :name="conversationTitle(conv)"
           :shape="faceShape(conv)"
+          :icon="conv.type === 'app' ? appSender('app', conv.peer_app_id).icon : undefined"
           :size="40"
           :user="peerId !== undefined ? { id: peerId, avatar_ver: avatarOf(peerId) } : undefined"
         />
         <div class="tt">
           <h2>
             {{ conversationTitle(conv) }}
+            <span
+              v-if="isApp"
+              class="tg"
+            >应用</span>
             <ImIcon
               v-if="conv.muted"
               name="mute"
@@ -646,7 +670,7 @@ function openTransferConv(id: number): void {
             总结未读
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup || isApp"
             type="button"
             class="ib"
             aria-label="搜索聊天记录"
@@ -659,12 +683,12 @@ function openTransferConv(id: number): void {
             />
           </button>
           <button
-            v-if="caps?.isGroup || infoName === '直连状态'"
+            v-if="caps?.isGroup || isApp || infoName === '直连状态'"
             type="button"
             class="ib"
-            :aria-label="`${aside === 'info' || aside === 'direct' ? '收起' : '展开'}${infoName}`"
-            :title="`${aside === 'info' || aside === 'direct' ? '收起' : '展开'}${infoName}`"
-            :aria-pressed="aside === 'info' || aside === 'direct'"
+            :aria-label="`${infoOpen ? '收起' : '展开'}${infoName}`"
+            :title="`${infoOpen ? '收起' : '展开'}${infoName}`"
+            :aria-pressed="infoOpen"
             @click="toggleInfo"
           >
             <ImIcon
@@ -891,6 +915,16 @@ function openTransferConv(id: number): void {
       :inert="settingsOpen"
       @close="showInfo = false"
     />
+    <AppInfoPanel
+      v-else-if="aside === 'app'"
+      :inert="settingsOpen"
+      :name="conversationTitle(conv)"
+      :icon="appSender('app', conv.peer_app_id).icon"
+      :app="appInfo(conv.peer_app_id)"
+      :muted="!!conv.muted"
+      @close="showInfo = false"
+      @update:muted="setMuted(convId, $event)"
+    />
     <GroupInfoPanel
       v-else-if="aside === 'info' && caps"
       :inert="settingsOpen"
@@ -904,7 +938,6 @@ function openTransferConv(id: number): void {
       @manage="openSettings('members')"
       @update:muted="setMuted(convId, $event)"
       @update:pinned="setPinned(convId, $event)"
-      @pending="pending"
     >
       <template #files>
         <GroupFiles
@@ -915,15 +948,15 @@ function openTransferConv(id: number): void {
           @settings="openSettings('settings')"
         />
       </template>
+      <template #robots>
+        <GroupRobots
+          v-if="caps.active"
+          :conv-id="convId"
+          :online="connected"
+          @manage="openSettings('robots')"
+        />
+      </template>
     </GroupInfoPanel>
-
-    <!-- 放在聊天区和信息栏外面：贴着工作区右边，遮罩把两块都盖住（原型 GroupSettings） -->
-    <GroupSettingsDrawer
-      v-if="settingsOpen"
-      :conv-id="conv.id"
-      :initial-tab="settingsTab"
-      @close="settingsOpen = false"
-    />
 
     <SaveDialog
       v-if="saving"

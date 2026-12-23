@@ -3,7 +3,8 @@
 //!
 //! 密钥由这个账号的库密钥（local.key，DPAPI 加密）派生，所以只有本机本用户读得出；库密钥丢了，这些文件和本地库一起作废。
 //! 文件是 8 字节标记、16 字节随机编号，再接一块块 AES-256-GCM 密文：每块最多 512 KB 原文，前面是 12 字节随机数，
-//! 后面是 16 字节校验；编号和块号一起参与校验，块不能对调，也不能换到别的文件里。
+//! 后面是 16 字节校验；编号、块号和“是不是最后一块”一起参与校验：块不能对调，不能换到别的文件里，后面少了几块也看得出。
+//! 空文件也有一块（内容为空）。
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -34,10 +35,11 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(out)
 }
 
-fn aad(id: &FileId, index: u64) -> Aad<[u8; 24]> {
-    let mut out = [0; 24];
+fn aad(id: &FileId, index: u64, last: bool) -> Aad<[u8; 25]> {
+    let mut out = [0; 25];
     out[..16].copy_from_slice(id);
-    out[16..].copy_from_slice(&index.to_be_bytes());
+    out[16..24].copy_from_slice(&index.to_be_bytes());
+    out[24] = last.into();
     Aad::from(out)
 }
 
@@ -66,17 +68,17 @@ impl Vault {
         }
     }
 
-    fn seal(&self, id: &FileId, index: u64, plain: &[u8]) -> Result<Vec<u8>, String> {
+    fn seal(&self, id: &FileId, index: u64, last: bool, plain: &[u8]) -> Result<Vec<u8>, String> {
         let nonce = random::<NONCE>()?;
         let mut data = plain.to_vec();
-        self.0.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), aad(id, index), &mut data).map_err(|_| "加密失败")?;
+        self.0.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), aad(id, index, last), &mut data).map_err(|_| "加密失败")?;
         Ok([&nonce[..], &data].concat())
     }
 
-    fn unseal(&self, id: &FileId, index: u64, sealed: &mut [u8]) -> io::Result<Vec<u8>> {
+    fn unseal(&self, id: &FileId, index: u64, last: bool, sealed: &mut [u8]) -> io::Result<Vec<u8>> {
         let (nonce, data) = sealed.split_at_mut_checked(NONCE).ok_or_else(|| bad("加密的内容不全"))?;
         let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| bad("加密的内容不对"))?;
-        let plain = self.0.open_in_place(nonce, aad(id, index), data).map_err(|_| bad("解不开，文件被改动过或密钥换了"))?;
+        let plain = self.0.open_in_place(nonce, aad(id, index, last), data).map_err(|_| bad("解不开，文件被改动过或密钥换了"))?;
         Ok(plain.to_vec())
     }
 
@@ -84,8 +86,10 @@ impl Vault {
     pub fn put(&self, path: &Path, data: &[u8]) -> Result<(), String> {
         let id = random()?;
         let mut out = [&MAGIC[..], &id].concat();
-        for (i, block) in (0u64..).zip(data.chunks(CHUNK as usize)) {
-            out.extend(self.seal(&id, i, block)?);
+        let last = (data.len() as u64).div_ceil(CHUNK).max(1) - 1;
+        for i in 0..=last {
+            let block = &data[(i * CHUNK) as usize..data.len().min(((i + 1) * CHUNK) as usize)];
+            out.extend(self.seal(&id, i, i == last, block)?);
         }
         write_atomic(path, &out)
     }
@@ -96,10 +100,14 @@ impl Vault {
             let id = read_head(&mut file)?;
             let body = file.metadata()?.len() - HEAD;
             let (whole, rest) = (body / (CHUNK + EXTRA), body % (CHUNK + EXTRA));
-            if rest > 0 && rest <= EXTRA {
+            if body == 0 || (rest > 0 && rest < EXTRA) || (rest == EXTRA && whole > 0) {
                 return Err(bad("加密的内容不全"));
             }
-            Ok(Reader { vault: self, file, id, size: whole * CHUNK + rest.saturating_sub(EXTRA), pos: 0, block: None })
+            let last = whole - u64::from(rest == 0);
+            let mut reader = Reader { vault: self, file, id, size: whole * CHUNK + rest.saturating_sub(EXTRA), last, pos: 0, block: None };
+            // 正好在两块之间截短的，长度看不出来，要看剩下的最后一块是不是原来的最后一块
+            reader.load(last)?;
+            Ok(reader)
         };
         open().map_err(|e| format!("读不到这个文件：{e}"))
     }
@@ -119,8 +127,20 @@ pub struct Reader {
     id: FileId,
     /// 原文长度。
     pub size: u64,
+    /// 最后一块的序号。
+    last: u64,
     pos: u64,
     block: Option<(u64, Vec<u8>)>,
+}
+
+impl Reader {
+    fn load(&mut self, index: u64) -> io::Result<()> {
+        self.file.seek(SeekFrom::Start(HEAD + index * (CHUNK + EXTRA)))?;
+        let mut sealed = Vec::new();
+        (&mut self.file).take(CHUNK + EXTRA).read_to_end(&mut sealed)?;
+        self.block = Some((index, self.vault.unseal(&self.id, index, index == self.last, &mut sealed)?));
+        Ok(())
+    }
 }
 
 impl Read for Reader {
@@ -130,10 +150,7 @@ impl Read for Reader {
         }
         let (index, at) = (self.pos / CHUNK, (self.pos % CHUNK) as usize);
         if self.block.as_ref().is_none_or(|b| b.0 != index) {
-            self.file.seek(SeekFrom::Start(HEAD + index * (CHUNK + EXTRA)))?;
-            let mut sealed = Vec::new();
-            (&mut self.file).take(CHUNK + EXTRA).read_to_end(&mut sealed)?;
-            self.block = Some((index, self.vault.unseal(&self.id, index, &mut sealed)?));
+            self.load(index)?;
         }
         let rest = self.block.as_ref().and_then(|b| b.1.get(at..)).unwrap_or_default();
         let n = rest.len().min(buf.len());
@@ -160,6 +177,7 @@ pub struct Part {
     file: File,
     seal: Option<(Vault, FileId)>,
     index: u64,
+    size: u64,
 }
 
 impl Part {
@@ -192,12 +210,13 @@ impl Part {
             Ok((id, if again { 0 } else { have }))
         };
         let (id, have) = open().map_err(|e| format!("写文件失败：{e}"))?;
-        Ok((Part { file, seal: vault.zip(id), index: have / CHUNK }, have))
+        Ok((Part { file, seal: vault.zip(id), index: have / CHUNK, size }, have))
     }
 
     pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+        let last = self.index * CHUNK + data.len() as u64 >= self.size;
         let done = match &self.seal {
-            Some((vault, id)) => self.file.write_all(&vault.seal(id, self.index, data)?),
+            Some((vault, id)) => self.file.write_all(&vault.seal(id, self.index, last, data)?),
             None => self.file.write_all(data),
         };
         self.index += 1;

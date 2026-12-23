@@ -36,7 +36,15 @@ vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false
 vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
 
 const target = { addEventListener: () => undefined, removeEventListener: () => undefined }
-vi.stubGlobal('document', { ...target, visibilityState: 'hidden', hasFocus: () => false })
+const page = { visibilityState: 'hidden', change: () => undefined as void }
+vi.stubGlobal('document', {
+  ...target,
+  addEventListener: (t: string, cb: () => void) => void (t === 'visibilitychange' && (page.change = cb)),
+  get visibilityState() {
+    return page.visibilityState
+  },
+  hasFocus: () => false,
+})
 vi.stubGlobal('window', { ...target })
 vi.stubGlobal('location', { hash: '', href: 'http://localhost/' })
 vi.stubGlobal('history', { replaceState: () => undefined, pushState: () => undefined })
@@ -100,6 +108,14 @@ describe('降级直连的界面接线', () => {
     expect([shown({}), shown({ mention_local: true }), shown({ mention_seq: 3 }), shown({ mention_seq: 2 })]).toEqual([false, true, true, false])
   })
 
+  it('会话列表的未读：服务端的数加上直连收到、还没有序号的', async () => {
+    const unread = () => session.convEntries.value.find((e) => e.conv.id === 8)?.unread
+    await session.engine.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active', unread: 1, unread_local: 2 })
+    await vi.waitFor(() => expect(unread()).toBe(3))
+    await session.engine.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active', unread: 0, unread_local: 0 })
+    await vi.waitFor(() => expect(unread()).toBe(0))
+  })
+
   it('已直连发出的文件不展开传输列表；排进上传队列的才展开', async () => {
     const file = new File(['x'], '方案.docx')
     vi.spyOn(uploads, 'check').mockResolvedValue(undefined)
@@ -129,10 +145,32 @@ describe('降级直连的界面接线', () => {
     link.bind = async () => ({ lan_addrs: ['10.1.2.3'], p2p_port: 47100 })
     h.emit('onRetry', 1)
     await settle() // 重连前先取到新地址，认证时报给服务器
+    // 断线后端口才空出来：监听成功了，但服务器还不知道本机地址
+    await vi.waitFor(() => expect(direct.directProblem.value).toBe('上次连接服务器时没有报上这台电脑的局域网地址，恢复后才能直连'))
     h.setState('online')
     await settle()
     h.setState('degraded')
     await settle()
     await vi.waitFor(() => expect(direct.directProblem.value).toBe('这台电脑没有可用的直连证书')) // 界面最多隔 200 毫秒刷新
+  })
+
+  it('窗口藏着时恢复连接：打开着的会话里没看过的不算看过，回到前台才算', async () => {
+    const { store } = session.engine
+    h.setState('degraded')
+    await session.openConversation(8)
+    await store.putMessage(message('m-at', { conv_id: 8, seq: undefined, p2p: { state: 'pending', raw: 'x', sig: 'x', received_at: '2026-12-24T01:00:01Z', unread: true } }))
+    await store.putConversation({ id: 8, unread_local: 1, mention_local: true })
+    const conv = async () => {
+      const c = await store.getConversation(8)
+      return [c?.unread_local, !!c?.mention_local]
+    }
+    h.own.wsRequest = (t: string) => (h.calls.push(t), Promise.resolve({ items: [] }))
+    h.setState('resyncing')
+    await settle()
+    expect(await conv()).toEqual([1, true])
+    page.visibilityState = 'visible'
+    page.change()
+    await vi.waitFor(async () => expect(await conv()).toEqual([0, false]))
+    page.visibilityState = 'hidden'
   })
 })

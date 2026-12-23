@@ -52,7 +52,26 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 /// 没收完的部分。带上消息 ID：同名的两个文件不会写进同一个。
 pub fn part_of(file: &Fetch) -> PathBuf {
-    PathBuf::from(format!("{}.{}.part", file.path, file.msg_id))
+    part_path(&file.path, &file.msg_id)
+}
+
+fn part_path(path: &str, msg_id: &str) -> PathBuf {
+    PathBuf::from(format!("{path}.{msg_id}.part"))
+}
+
+fn id_ok(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// 以后用不上的没收完的部分：换了保存位置，或消息已经存档。只删得了 `<保存位置>.<消息 ID>.part`，本来就没有也算删了。
+pub fn discard_part(path: &str, msg_id: &str) -> Result<(), String> {
+    if path.is_empty() || !id_ok(msg_id) {
+        return Err("参数不对".into());
+    }
+    match std::fs::remove_file(part_path(path, msg_id)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除没收完的文件失败：{e}")),
+        _ => Ok(()),
+    }
 }
 
 /// 本机写不了：和对方断开不是一回事，再连多少次都没用，让用户换个位置。
@@ -114,7 +133,7 @@ impl Node {
     /// 本机写不了返回 write_failed。
     pub async fn fetch(self: &Arc<Self>, from: &Target, file: &Fetch, progress: impl Fn(u64)) -> Result<String, Fail> {
         // 消息 ID 是对方给的，要拼进文件名
-        if !file.msg_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        if !id_ok(&file.msg_id) {
             return Err(Fail::Code("bad_format".into()));
         }
         let vault = self.vault(Path::new(&file.path)).map_err(write_failed)?;

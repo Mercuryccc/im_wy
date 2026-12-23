@@ -9,8 +9,9 @@ export function okResult(msg = '操作成功'): void {
   ElMessage.success(msg)
 }
 
+/** 失败提示：传接口错误时显示服务端的说明，传文字时原样显示。 */
 export function failResult(e: unknown): void {
-  const msg = e instanceof ApiError ? e.msg : '操作失败，请重试'
+  const msg = e instanceof ApiError ? e.msg : typeof e === 'string' ? e : '操作失败，请重试'
   ElMessage.error(msg)
 }
 

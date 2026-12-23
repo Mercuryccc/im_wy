@@ -3,16 +3,18 @@
  * 消息流里的一行：日期分隔线、系统提示（含“你撤回了一条消息 · 重新编辑”）、消息。
  * 消息分他人的（头像 + 姓名 / 角色 / 时间 + 气泡）和本人的（蓝色气泡 + 左侧一列：操作“…”、已读人数）。
  * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人 2 分钟内的消息或群主 / 群管理员显示。
- * 图片、文件、聊天记录消息用卡片显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
+ * 图片、文件、聊天记录、应用发的卡片和链接用卡片显示，Markdown 在气泡里显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { STICKER_BOX, fitImage, type DirectReceiving } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import ImMarkdown from '../components/ImMarkdown'
 import ImPop from '../components/ImPop.vue'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
+import AppCard from './AppCard.vue'
 import FileCard from './FileCard.vue'
 import ImageCard from './ImageCard.vue'
 import ReadList from './ReadList.vue'
@@ -32,7 +34,7 @@ const props = defineProps<{
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
   /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
-  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean; direct?: { path?: string; canReceive: boolean; receiving?: DirectReceiving } }
+  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean; direct?: { path?: string; sealed?: true; canReceive: boolean; receiving?: DirectReceiving } }
   /** 正在多选。 */
   selecting?: boolean
   selected?: boolean
@@ -74,6 +76,9 @@ const card = computed(() => {
   const f = msg.value?.file
   return f && (f.kind === 'image' || f.kind === 'file') ? f : undefined
 })
+/** 应用发的卡片、链接。 */
+const appCard = computed(() => (msg.value?.app && msg.value.app.kind !== 'markdown' ? msg.value.app : undefined))
+const markdown = computed(() => (msg.value?.app?.kind === 'markdown' ? msg.value.app.text : undefined))
 /** 表情消息：按原图比例缩进 160 × 160。 */
 const sticker = computed(() => {
   const f = msg.value?.file
@@ -149,7 +154,7 @@ function openReads(): void {
 
 async function copy(): Promise<void> {
   menuOpen.value = false
-  const ok = await copyText(msg.value?.text ?? '')
+  const ok = await copyText(msg.value?.copy ?? '')
   toast(ok ? '已复制' : '复制失败，请手动选择文字', ok ? 'ok' : 'bad')
 }
 </script>
@@ -268,6 +273,13 @@ async function copy(): Promise<void> {
           :record="vm.record"
           @open="emit('openRecord', vm)"
         />
+        <AppCard
+          v-else-if="appCard"
+          :class="{ pending: vm.state }"
+          :view="appCard"
+          :from="vm.from"
+          @open="(e, href) => emit('openLink', e, href)"
+        />
         <div
           v-else
           class="bub my"
@@ -282,7 +294,12 @@ async function copy(): Promise<void> {
             <b>{{ vm.quote.who }}</b>
             <span class="ell">{{ vm.quote.text }}</span>
           </button>
-          <template v-if="vm.segments.length">
+          <ImMarkdown
+            v-if="markdown !== undefined"
+            :text="markdown"
+            @open="(e, href) => emit('openLink', e, href)"
+          />
+          <template v-else-if="vm.segments.length">
             <template
               v-for="(seg, i) in vm.segments"
               :key="i"
@@ -423,7 +440,7 @@ async function copy(): Promise<void> {
               />添加到表情
             </button>
             <button
-              v-if="vm.text && !vm.file && !vm.record"
+              v-if="vm.copy"
               type="button"
               role="menuitem"
               @click="copy"
@@ -502,7 +519,8 @@ async function copy(): Promise<void> {
     >
       <ImFace
         :name="vm.senderName"
-        :shape="vm.senderKind === 'user' ? 'person' : 'square'"
+        :shape="vm.senderKind === 'user' ? 'person' : vm.tag === 'AI' ? 'ai' : 'square'"
+        :icon="vm.icon"
         :size="36"
         :user="vm.senderKind === 'user' && vm.senderId !== undefined ? { id: vm.senderId, avatar_ver: avatarOf(vm.senderId) } : undefined"
       />
@@ -609,7 +627,7 @@ async function copy(): Promise<void> {
                 />添加到表情
               </button>
               <button
-                v-if="vm.text && !vm.file && !vm.record"
+                v-if="vm.copy"
                 type="button"
                 role="menuitem"
                 @click="copy"
@@ -688,10 +706,16 @@ async function copy(): Promise<void> {
           :record="vm.record"
           @open="emit('openRecord', vm)"
         />
+        <AppCard
+          v-else-if="appCard"
+          :view="appCard"
+          :from="vm.from"
+          @open="(e, href) => emit('openLink', e, href)"
+        />
         <div
           v-else
           class="bub"
-          :class="{ other: !vm.segments.length }"
+          :class="{ other: !vm.segments.length && markdown === undefined }"
         >
           <button
             v-if="vm.quote"
@@ -702,7 +726,12 @@ async function copy(): Promise<void> {
             <b>{{ vm.quote.who }}</b>
             <span class="ell">{{ vm.quote.text }}</span>
           </button>
-          <template v-if="vm.segments.length">
+          <ImMarkdown
+            v-if="markdown !== undefined"
+            :text="markdown"
+            @open="(e, href) => emit('openLink', e, href)"
+          />
+          <template v-else-if="vm.segments.length">
             <template
               v-for="(seg, i) in vm.segments"
               :key="i"
@@ -796,7 +825,8 @@ async function copy(): Promise<void> {
   color: var(--ink2);
 }
 .bub {
-  max-width: 560px;
+  /* 代码块的长行不换行：不能把气泡撑出聊天区 */
+  max-width: min(560px, 100%);
   padding: 10px 16px;
   border: 1px solid var(--bub-ln);
   border-radius: 6px var(--r-bub) var(--r-bub) var(--r-bub);
@@ -810,11 +840,14 @@ async function copy(): Promise<void> {
 }
 /* 2K：气泡最多宽到 720，整行（头像、已读一列）跟着放宽 */
 .t2k .bub {
-  max-width: 720px;
+  max-width: min(720px, 100%);
 }
 .t2k .msg,
 .t2k .mine {
   max-width: 840px;
+}
+.t2k .mcol {
+  max-width: 720px;
 }
 .bub.other {
   color: var(--ink2);
@@ -851,6 +884,8 @@ async function copy(): Promise<void> {
 }
 .mcol {
   min-width: 0;
+  /* 上限写在这一列上，不写在气泡上：气泡用带百分比的上限时，这一列会比气泡宽，已读就离远了 */
+  max-width: 560px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -865,6 +900,7 @@ async function copy(): Promise<void> {
   gap: 4px;
 }
 .bub.my {
+  max-width: 100%;
   border-color: var(--me);
   border-radius: var(--r-bub) 6px var(--r-bub) var(--r-bub);
   background: var(--me);

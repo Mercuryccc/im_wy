@@ -261,7 +261,11 @@ func (s *Server) adminImportIssues(r *adminReq) (int, any, *apiError) {
 	for i, row := range imp.rows {
 		var msgs []string
 		action := "已跳过（需确认）"
-		for _, is := range imp.info.Issues {
+		all := imp.info.Issues
+		if imp.info.Result != nil {
+			all = slices.Concat(all, imp.info.Result.LateIssues)
+		}
+		for _, is := range all {
 			if is.Row == i+2 {
 				msgs = append(msgs, is.Msg)
 				if is.Level == protocol.AdminIssueError {
@@ -315,7 +319,8 @@ func (s *Server) adminImportConfirm(r *adminReq) (int, any, *apiError) {
 func (s *Server) adminImportFinish(imp *adminImport, log auditInput) {
 	st := s.adminDB()
 	now := s.now().UTC().Truncate(time.Millisecond)
-	_, ok := s.adminImportCheck(imp.rows)
+	issues, ok := s.adminImportCheck(imp.rows)
+	late := slices.DeleteFunc(issues, func(i protocol.AdminImportIssue) bool { return !imp.ok[i.Row-2] })
 	created, skipped := 0, imp.info.ErrorRows+imp.info.ConfirmRows
 	for i, row := range imp.rows {
 		if !imp.ok[i] {
@@ -347,7 +352,7 @@ func (s *Server) adminImportFinish(imp *adminImport, log auditInput) {
 	}
 	expire := now.Add(adminImportTTL)
 	imp.info.Status = protocol.AdminImportDone
-	imp.info.Result = &protocol.AdminImportResult{CreatedUsers: created, SkippedRows: skipped, FinishedAt: now,
+	imp.info.Result = &protocol.AdminImportResult{CreatedUsers: created, SkippedRows: skipped, LateIssues: late, FinishedAt: now,
 		PasswordsAvailable: created > 0, PasswordsExpireAt: &expire}
 	if created > 0 {
 		s.orgPushChanged()

@@ -297,7 +297,7 @@
 恢复已禁用的账号。请求体为空。
 
 - 状态回到 `active`（从未登录过的回到 `not_activated`）；密码不变，需要时再重置密码。
-- 重新加入所属部门及其各级上级部门的部门群；禁用时撤销的管理角色、转走的群主都不恢复。
+- 重新加入所属部门及其各级上级部门的部门群；禁用时撤销的管理角色、转走的群主、删除的文件夹共享都不恢复。
 - 推送 `org_changed`。
 
 响应 200：人员对象。错误：`conflict`（409，账号不是禁用状态）、`forbidden`（403）、`not_found`（404）。
@@ -547,7 +547,7 @@
 | `error_rows` | number | 有错误、不导入的行数（原型“1 行有错误，不导入”） |
 | `confirm_rows` | number | 需确认、默认跳过的行数（原型“1 行需确认，默认跳过”） |
 | `issues` | object[] | 全部问题，按工作表、行号排列，见下表 |
-| `result` | object | 只在 `done` 时出现：`created_depts`、`created_users`、`skipped_rows`、`finished_at`、`passwords_available`、`passwords_expire_at` |
+| `result` | object | 只在 `done` 时出现：`created_depts`、`created_users`、`skipped_rows`、`late_issues`（写入时才发现的问题，格式同 `issues`，没有时不出现）、`finished_at`、`passwords_available`、`passwords_expire_at` |
 | `error` | string | 只在 `failed` 时出现 |
 | `created_at` | string | 上传时间 |
 | `expires_at` | string | 校验结果的过期时间（上传后 30 分钟） |
@@ -584,14 +584,14 @@
 
 ### GET /api/v1/admin/import/{import_id}/issues
 
-下载问题清单 `导入问题清单.xlsx`：有问题的原始行，末尾加“问题”“处理”两列。没有问题时返回只有表头的文件；「部门」表有问题时另有一个「部门」工作表。读不出显示内容的工号、部门编号写成“（请重新填写）”，没有改就再上传仍然报 `invalid`。清单里有手机号等个人信息，下载写操作日志。
+下载问题清单 `导入问题清单.xlsx`：有问题的原始行，末尾加“问题”“处理”两列；写入以后，写入时才跳过的行（`late_issues`）也在里面。没有问题时返回只有表头的文件；「部门」表有问题时另有一个「部门」工作表。读不出显示内容的工号、部门编号写成“（请重新填写）”，没有改就再上传仍然报 `invalid`。清单里有手机号等个人信息，下载写操作日志。
 
 ### POST /api/v1/admin/import/{import_id}/confirm
 
 确认写入。请求体为空。响应 202：导入对象，`status` 为 `importing`；页面每 2 秒查一次，直到 `done` 或 `failed`。
 
 - 由 im-worker 在一个事务里写入：先建部门，再建人员（`source` 为 `import`，`state` 为 `not_activated`，各生成随机初始密码）；中途出错整体回滚，`status` 为 `failed`。
-- 写入前按当时的数据重新校验；校验后被别人占用了工号或邮箱的行跳过，计入 `result.skipped_rows`。
+- 写入前按当时的数据重新校验；校验后被别人占用了工号或邮箱的行跳过，计入 `result.skipped_rows`，是哪几行、什么原因列在 `result.late_issues`（「部门」表里这时才没有新建的行也列）；校验报告里已经有的行不重复列。
 - 完成后推送一次 `org_changed`；新部门的部门群、新人员所在的部门群随之更新（[convs.md](convs.md)）。
 
 错误：
@@ -771,6 +771,7 @@
 | --- | --- | --- |
 | `id` | string | 设备 ID |
 | `user` | object | `{id, display_name}` |
+| `username` | string | 此人的工号，用来区分同名的人 |
 | `platform` | string | `windows`、`web`、`android`、`harmony` |
 | `name` | string | 登录时上报的终端名称，没有时缺省 |
 | `ip` | string | 最近一次登录或建连的来源 IP |
@@ -851,7 +852,7 @@
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `ip_allowlist` | string[] | `[]` | 允许登录的 IP 段，CIDR 或单个地址，IPv4、IPv6 均可，最多 100 条；空表示不限制（原型“每行一个，留空不限制”） |
+| `ip_allowlist` | string[] | `[]` | 允许登录的 IP 段，CIDR 或单个地址，IPv4、IPv6 均可，最多 100 条；空表示不限制。保存时统一写法：`10.10.3.5/16` 存成 `10.10.0.0/16`，`10.0.0.1/32` 存成 `10.0.0.1`，IPv4 映射的 IPv6 网段 `::ffff:10.0.0.0/104` 存成 `10.0.0.0/8`（前缀短于 96 位的不收）；换成统一写法以后一样的只留第一条，100 条的上限按提交的条数算（原型“每行一个，留空不限制”） |
 | `device_limits` | object[] | 各 1 | 每类终端的数量上限 `{class, max}`，`class` 为 `windows`、`web`、`mobile`（安卓和鸿蒙合计，同 [auth.md](auth.md) 的终端类别），`max` 为 1–5 |
 | `on_exceed` | string | `kick_oldest` | 超出上限时：`kick_oldest`（新登录生效，挤掉同类最早的）或 `reject`（拒绝新登录） |
 | `password.min_length` | number | 8 | 最短长度，8–32 |
@@ -875,7 +876,7 @@
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | 取值超出范围、CIDR 格式不对、`char_classes` 缺类数 | `fields` |
+| `invalid_request` | 400 | 取值超出范围、IP 段格式不对（包括前缀长度带前导 0 的 `10.0.0.0/08`）、`char_classes` 缺类数 | `fields` |
 | `self_ip_excluded` | 409 | 保存后你当前的 IP 将不能再登录，防止把自己锁在外面 | `ip`：你当前的 IP |
 
 ## 消息与文件设置

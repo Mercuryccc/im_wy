@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +19,21 @@ func TestCheckLogin(t *testing.T) {
 	if f := CheckLogin(&def); len(f) != 0 {
 		t.Fatalf("默认值不合格：%v", f)
 	}
+	twice := auth.DefaultLoginSettings()
+	twice.IPAllowlist = []string{"10.10.0.0/16", "10.10.3.5/16", "10.0.0.1/32", "10.0.0.1"}
+	if f := CheckLogin(&twice); len(f) != 0 || !slices.Equal(twice.IPAllowlist, []string{"10.10.0.0/16", "10.0.0.1"}) {
+		t.Errorf("同一段的两种写法应该只留一条：%v %v", twice.IPAllowlist, f)
+	}
+	twice.IPAllowlist = nil
+	if CheckLogin(&twice); twice.IPAllowlist == nil {
+		t.Error("空名单应该是 []，不能是 null")
+	}
 	for _, c := range []struct {
 		field, reason string
 		change        func(*protocol.AdminLoginSettings)
 	}{
 		{"ip_allowlist", "invalid", func(v *protocol.AdminLoginSettings) { v.IPAllowlist = []string{"10.0.0.0/33"} }},
+		{"ip_allowlist", "invalid", func(v *protocol.AdminLoginSettings) { v.IPAllowlist = []string{"127.0.0.1", "10.0.0.0/08"} }},
 		{"ip_allowlist", "too_many", func(v *protocol.AdminLoginSettings) {
 			v.IPAllowlist = strings.Fields(strings.Repeat("10.0.0.1 ", 101))
 		}},

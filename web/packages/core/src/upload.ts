@@ -109,6 +109,8 @@ export interface UploadManagerOptions {
   journal?: UploadJournal
   /** 服务器连不上：文件策略用存下的，不去请求（断电时要等很久才报错）。 */
   offline?: () => boolean
+  /** 文件策略存在本机：取到新的就存，重新打开客户端时服务器连不上，用上次存的。 */
+  policyStore?: { load(): Promise<FilePolicyResponse | undefined>; save(policy: FilePolicyResponse): Promise<void> }
   /** 以下供单测注入。 */
   now?: () => number
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -126,6 +128,8 @@ const SPEED_WINDOW_MS = 5000
 const EMIT_INTERVAL_MS = 200
 /** 文件策略缓存多久。 */
 const POLICY_TTL_MS = 5 * 60_000
+/** 从来没有取到过策略、又连不上服务器时用：只查默认的大小上限（files.md 的 4 GB）。 */
+const DEFAULT_POLICY: FilePolicyResponse = { max_file_size: 4 * 1024 ** 3, type_rule: 'blacklist', extensions: [], chunk_size: 8 * 1024 * 1024, upload_parallel: 3 }
 
 const FORBIDDEN_NAME_CHARS = '/\\:*?"<>|'
 
@@ -686,6 +690,7 @@ export class UploadManager {
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   private readonly maxActive: number
   private readonly offline: () => boolean
+  private readonly policyStore: UploadManagerOptions['policyStore']
   private readonly tasks: UploadTask[] = []
   private readonly listeners = new Set<Listener>()
   /** 同一个 File 对象再发一次时不用重新算哈希。 */
@@ -698,6 +703,7 @@ export class UploadManager {
     this.journal = options.journal
     this.maxActive = Math.max(1, options.maxActive ?? 2)
     this.offline = options.offline ?? (() => false)
+    this.policyStore = options.policyStore
     this.now = options.now ?? (() => Date.now())
     this.sleep = options.sleep ?? defaultSleep
   }
@@ -707,17 +713,21 @@ export class UploadManager {
     return () => this.listeners.delete(cb)
   }
 
-  /** 文件策略（缓存 5 分钟）；取不到时返回 undefined，只做文件名和空文件的检查。 */
+  /** 文件策略（缓存 5 分钟）；取不到时用本机存的，都没有时返回 undefined，只做文件名和空文件的检查。 */
   async policy(): Promise<FilePolicyResponse | undefined> {
     const c = this.policyCache
-    if ((c && this.now() - c.at < POLICY_TTL_MS) || this.offline()) return c?.value
-    try {
-      const value = await this.api.policy()
-      this.policyCache = { at: this.now(), value }
-      return value
-    } catch {
-      return c?.value
+    if (c && this.now() - c.at < POLICY_TTL_MS) return c.value
+    if (!this.offline()) {
+      try {
+        const value = await this.api.policy()
+        this.policyCache = { at: this.now(), value }
+        void this.policyStore?.save(value).catch(() => undefined)
+        return value
+      } catch {
+        // 用上次的
+      }
     }
+    return c?.value ?? (await this.policyStore?.load().catch(() => undefined)) ?? (this.offline() ? DEFAULT_POLICY : undefined)
   }
 
   /** 上传前的本地检查：返回给用户看的原因，合规时返回 undefined。 */

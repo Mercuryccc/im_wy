@@ -30,6 +30,7 @@ export const ICONS = {
   'chevron-down': { body: '<path d="M6 9l6 6 6-6"/>', sw: 1.75 },
   check: { body: '<path d="M5 12.5l4 4 10-11"/>', sw: 2 },
   'check-read': { body: '<path d="M2.5 12.5l4 4 8-9M11.5 15.5l1 1 8-9"/>', sw: 2 },
+  'x-circle': { body: '<circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>', sw: 2 },
   'check-circle': { body: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5 5-5.5"/>', sw: 2 },
   logout: { body: '<path d="M14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h9"/>', sw: 1.75 },
   power: { body: '<path d="M12 4v7M7.5 6.5a7 7 0 1 0 9 0"/>', sw: 1.75 },

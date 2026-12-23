@@ -10,7 +10,7 @@
  * - 空闲上报（org.md）：页面不可见或 10 分钟没有操作算空闲，只在变化时上报。
  */
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import type { ConvMember, ConvMemberRead, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
+import type { ConvMember, ConvMemberRead, FilePolicyResponse, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
 import {
   ApiError,
   OrgBook,
@@ -35,6 +35,7 @@ import {
 } from '@im/core'
 import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
+import { appSender, clearApps, keepApps, refreshApps } from './apps'
 import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
@@ -42,13 +43,16 @@ import { prefs, quietNow } from './prefs'
 import { presence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
-import { desktopHooks, messageSender, networkRestored, resetTransfers } from './transfers'
+import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfers } from './transfers'
 
 export type View = 'messages' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
 messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
+const POLICY_KEY = 'files.policy'
+policyStore.load = async () => (await engine.store.getMeta(POLICY_KEY)) as FilePolicyResponse | undefined
+policyStore.save = (p) => engine.store.putMeta(POLICY_KEY, p)
 export const book = new OrgBook()
 
 const state = reactive({
@@ -158,7 +162,7 @@ export const convEntries = computed<ConvEntry[]>(() => {
       if (lastTime(conv) > lastTime(aiEntry.conv)) aiEntry.conv = conv
       continue
     }
-    list.push({ kind: 'conv', conv, unread: conv.unread ?? 0 })
+    list.push({ kind: 'conv', conv, unread: (conv.unread ?? 0) + (conv.unread_local ?? 0) })
   }
   return list
 })
@@ -186,13 +190,14 @@ export const meProfile = computed(() => {
 })
 
 /** 一行会话的展示数据。 */
-export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean } {
+export function convDisplay(entry: ConvEntry): { title: string; preview: string; time: number; mention: boolean; icon?: string } {
   const conv = entry.conv
   return {
     title: entry.kind === 'ai' ? 'AI 助手' : conversationTitle(conv),
     preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : '',
     time: lastTime(conv),
     mention: entry.kind === 'conv' && (!!conv.mention_local || (conv.mention_seq ?? 0) > (conv.read_seq ?? 0)),
+    icon: conv.type === 'app' && entry.kind === 'conv' ? appSender('app', conv.peer_app_id).icon : undefined,
   }
 }
 
@@ -240,7 +245,10 @@ export function start(): void {
   extraNames.clear()
   seenSystemSeq.clear()
 
-  if (desktopStore) void restoreCached()
+  if (desktopStore) {
+    void restoreCached()
+    void keepApps(() => engine.store.getMeta(APPS_KEY), (data) => void engine.store.putMeta(APPS_KEY, data))
+  }
 
   offs.push(
     im.onStateChange(onClientState),
@@ -282,6 +290,7 @@ function hasAdminRole(roles: ReadonlyArray<{ role: string }>): boolean {
 }
 
 const ORG_BOOK_KEY = 'org.book'
+const APPS_KEY = 'apps'
 
 /** 桌面端：先显示本机缓存的会话和通讯录，不等服务器。 */
 async function restoreCached(): Promise<void> {
@@ -305,6 +314,7 @@ export function stop(): void {
   desktopHooks.loggedOut?.()
   resetStickers()
   clearImages()
+  clearApps()
   if (idleChecker) clearInterval(idleChecker)
   if (orgTimer) clearTimeout(orgTimer)
   idleChecker = undefined
@@ -352,6 +362,7 @@ function onOnline(): void {
   networkRestored()
   // 断线期间可能错过了 stickers_changed：下次打开表情面板时重新取
   markStickersStale()
+  refreshApps()
   // 断线期间 conv.watch 失效：只在消息页才重新声明，不把正在看通讯录或设置的人带回来
   if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
   if (!adminLoaded) loadAdmin()
@@ -468,6 +479,11 @@ function activate(convId: number): Promise<void> {
     void refreshConversation(convId)
   })()
   return activation
+}
+
+/** 重新取这些卡片的最新内容（一次最多 50 个）。 */
+export function refreshCards(convId: number, msgIds: string[]): Promise<void> {
+  return engine.refreshCards(convId, async () => (await im.convs.history(convId, { msg_ids: msgIds })).items as StoredMessage[])
 }
 
 /** 打开会话；在别的页面时切回消息页。已经在消息页开着这个会话就不动（回到消息页的重新声明见下面的 watcher）。 */
@@ -598,7 +614,7 @@ async function onEngineMessages(convId: number): Promise<void> {
   const [list, pushedReads] = await Promise.all([engine.listMessages(convId), engine.listMemberReads(convId)])
   if (token !== openToken) return
   activeMessages.value = list
-  if (view.value === 'messages' && document.visibilityState === 'visible') viewDirect(convId)
+  if (view.value === 'messages') viewDirect(convId)
   if (pushedReads.length) mergeReads(pushedReads)
   rememberOwnTexts(list)
   // 新的 system 消息（成员、群资料变化）：重新取会话资料与成员列表

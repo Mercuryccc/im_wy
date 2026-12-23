@@ -52,6 +52,9 @@ func (s *Server) adminDeviceView(r *adminReq, id string, userID int64, platform 
 	conn := s.conns[id]
 	d := protocol.AdminDevice{ID: id, User: s.userRef(userID), Platform: platform, Online: conn != nil && !conn.closing,
 		LoggedInAt: loggedIn, Wipe: wipe, Current: id == curSession(r.c).deviceID}
+	if u := s.users[userID]; u != nil {
+		d.Username = u.username
+	}
 	if dev := authSt(s).devices[id]; dev != nil { // 登录接口记下的终端名称和来源 IP
 		d.Name, d.IP = dev.name, dev.ip
 	}

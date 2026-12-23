@@ -187,7 +187,7 @@ export class RestClient {
 /** 一段二进制内容。 */
 export interface BytesPart {
   data: ArrayBuffer
-  /** 整个内容的大小；跨源时读不到 Content-Range，为 undefined。 */
+  /** 整个内容的大小；响应里没有 Content-Range 或读不出总数时为 undefined。 */
   total?: number
   /** data 是整个内容。 */
   whole: boolean

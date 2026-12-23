@@ -771,7 +771,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | POST /admin/import | 扩展名不是 .xlsx、文件头不是 zip、超过 10 MB 时返回 `import_bad_file`；不解析文件内容，用一份固定的 18 行模拟名单按当前数据校验：16 行可导入，第 9 行工号 IT0012 已存在（错误），第 16 行部门“后勤处”不存在（需确认） |
 | GET /admin/import/{import_id} | 导入对象；30 分钟没确认变为 `expired` |
 | GET /admin/import/{import_id}/issues | 问题行的 xlsx，末尾加“问题”“处理”两列 |
-| POST /admin/import/{import_id}/confirm | 返回 202 `importing`，`importDelay` 后建出 16 个账号（来源“导入”、待激活、首次登录须改密）。已确认或已过期返回 410 `import_expired`；另一次导入正在写入返回 409 `conflict` |
+| POST /admin/import/{import_id}/confirm | 返回 202 `importing`，`importDelay` 后建出 16 个账号（来源“导入”、待激活、首次登录须改密）；上传以后才被占用了工号的行跳过，列在 `result.late_issues`。已确认或已过期返回 410 `import_expired`；另一次导入正在写入返回 409 `conflict` |
 | GET /admin/import/{import_id}/passwords | 完成后 30 分钟内只能下载一次，之后返回 410 `passwords_unavailable` |
 | GET /admin/registrations | 待审核的在前（按提交时间从早到晚），已处理的在后（只列最近 `days` 天，默认 30）；部门管理员只看到申请部门在范围内的 |
 | POST /admin/registrations/{reg_id}/approve | 开通账号（密码是申请时设置的，示例申请都是 `Test1234`；来源“自助注册”，不要求改密），可以立即登录，申请进度里记下审核人；重复处理、`version` 对不上返回 `registration_reviewed`；工号已被占用返回 `username_taken` |

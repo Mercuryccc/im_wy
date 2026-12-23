@@ -5,14 +5,26 @@
  * 影响面大的操作传 `typeInput: '要操作的对象名'`，要求用户手动输入对象名才能确认。
  */
 import { ElMessageBox } from 'element-plus'
+import { h, type VNode } from 'vue'
 
 export interface ConfirmOptions {
-  /** 补充说明（第二行小字）。 */
-  detail?: string
+  /** 标题，默认“危险操作”。 */
+  title?: string
+  /** 补充说明（第二行起的小字）：会发生什么、能不能恢复；有好几条时传数组，一条一行。 */
+  detail?: string | string[]
   /** 确认按钮文字，默认“确认执行”。 */
   confirmText?: string
-  /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）。 */
+  /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）；空白多几个少几个都算一致。 */
   typeInput?: string
+  /** 离开页面前的询问要传：浏览器后退时地址已经变了，默认会把刚弹出的确认框关掉。 */
+  leaving?: boolean
+}
+
+/** 网页把连续的空白显示成一个空格，照着看到的输入、复制都是一个：比较前两边都这样整理。 */
+const tidy = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+function content(lines: Array<string | undefined>): VNode {
+  return h('div', { class: 'confirm-box' }, lines.filter(Boolean).map((line) => h('p', line)))
 }
 
 /** 正开着的确认框：调用后按取消返回。 */
@@ -36,28 +48,18 @@ export async function confirmDanger(message: string, options: ConfirmOptions = {
 }
 
 async function ask(message: string, options: ConfirmOptions): Promise<boolean> {
-  const { detail, confirmText = '确认执行', typeInput } = options
+  const { title = '危险操作', detail, confirmText = '确认执行', typeInput, leaving = false } = options
+  const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false, closeOnHashChange: !leaving }
+  const lines = [detail ?? ''].flat()
   try {
     if (typeInput) {
-      const { value } = await ElMessageBox.prompt(
-        `${message}${detail ? `\n${detail}` : ''}\n请输入「${typeInput}」以确认`,
-        '危险操作',
-        {
-          confirmButtonText: confirmText,
-          cancelButtonText: '取消',
-          inputPattern: new RegExp(`^${typeInput}$`),
-          inputErrorMessage: '输入不一致',
-        } as Parameters<typeof ElMessageBox.prompt>[2],
-      )
-      return value === typeInput
+      await ElMessageBox.prompt(content([message, ...lines, `请输入「${typeInput}」以确认`]), title, {
+        ...common,
+        inputValidator: (value: string | null) => tidy(value ?? '') === tidy(typeInput) || '输入不一致',
+      })
+      return true
     }
-    await ElMessageBox.confirm(message, '危险操作', {
-      detail,
-      type: 'warning',
-      confirmButtonText: confirmText,
-      cancelButtonText: '取消',
-      confirmButtonClass: 'el-button--danger',
-    } as Parameters<typeof ElMessageBox.confirm>[2])
+    await ElMessageBox.confirm(content([message, ...lines]), title, common)
     return true
   } catch {
     return false // 用户取消

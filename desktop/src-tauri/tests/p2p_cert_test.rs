@@ -22,6 +22,7 @@ fn works_with_go_issued_certificate() {
     let cert = CertificateDer::from_pem_slice(text("cert").as_bytes()).unwrap();
     let info = cert_info(&cert).unwrap();
     assert_eq!((info.serial.clone(), rfc3339(info.not_after)), (text("serial"), text("not_after")));
+    assert_eq!(rfc3339(info.not_before), "2026-12-23T13:34:11Z");
     assert_eq!(info.peer, PeerRef { user_id: f["user_id"].as_i64().unwrap(), device_id: text("device_id") });
 
     // 证书请求：同一个公钥、同一个签名拼出来的和样本一字不差，签名也对得上

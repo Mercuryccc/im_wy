@@ -5,6 +5,8 @@
 import {
   RECALL_WINDOW_MS,
   UNKNOWN_USER_NAME,
+  appCopyText,
+  appView,
   buildMessageRows,
   forwardWay,
   formatMessageTime,
@@ -16,6 +18,7 @@ import {
   recordView,
   senderLabel,
   splitText,
+  type AppView,
   type ConvCaps,
   type ForwardWay,
   type MessageFile,
@@ -51,14 +54,22 @@ export interface MessageVM {
   /** 应用、机器人、AI 回答的标签；普通人的消息为空。 */
   tag: '' | '应用' | '机器人' | 'AI'
   time: string
-  /** 原文（复制、引用用）；非文字消息是摘要。 */
+  /** 原文；非文字消息是摘要。 */
   text: string
+  /** “复制”得到的文字；不能复制的为空。 */
+  copy: string
   /** 文字消息按 @、链接切好的片段；非文字消息为空。 */
   segments: TextSegment[]
   /** 非文字消息的摘要；文字消息为空。 */
   summary: string
   /** 图片、文件、表情消息的文件；其他类型为 undefined。 */
   file: MessageFile | undefined
+  /** 应用的图标。 */
+  icon?: string
+  /** 卡片底部“来自 …”：应用名称，或者机器人的说明。 */
+  from: string
+  /** 应用、机器人发的 Markdown、链接、卡片，和转发的 AI 回答。 */
+  app: AppView | undefined
   /** 聊天记录消息：标题和前几条。 */
   record: RecordView | undefined
   quote: QuoteVM | undefined
@@ -75,7 +86,7 @@ export interface MessageVM {
   /** 直连消息的投递情况（代替已读人数）；已存档的没有。 */
   direct?: DeliveryVM
   /** 直连收发、服务器上还没有的文件：在本机的位置，或者可以向对方取。 */
-  localFile?: { path?: string; canReceive: boolean }
+  localFile?: { path?: string; sealed?: true; canReceive: boolean }
   /** 服务端写库时间（毫秒）；提醒未读只对 3 天内的消息有效。 */
   createdAt: number
 }
@@ -104,11 +115,15 @@ export interface RowContext {
   wallNow: number
   /** 本人撤回的文字消息原文（“重新编辑”用）。 */
   originalText: (msgId: string) => string | undefined
+  /** 应用、机器人的图标和说明。 */
+  appSender?: (kind: string | undefined, id: number | undefined) => { icon?: string; from?: string }
   /** 降级时、恢复后补传时给出。 */
   direct?: {
     convType: string | undefined
     /** 连着服务器：还没补传的等着补传，不是等对方上线。 */
     connected: boolean
+    /** 本机现在能直连。 */
+    on: boolean
     /** 切换到直连的时间；没切到直连为 0。 */
     since: number
   }
@@ -137,7 +152,7 @@ function delivery(msg: StoredMessage, ctx: RowContext): DeliveryVM | undefined {
   if (type === 'self') return p2p.acks?.length ? { text: '已送达 · 直连', tone: 'ok' } : { text: '已保存在本机', tone: 'q' }
   if (people) return { text: type === 'group' ? `已送达 ${people} 人 · 直连` : '已送达 · 直连', tone: 'ok' }
   if (type === 'group') return { text: '等服务器恢复后送达', tone: 'q' }
-  return p2p.refused?.some((r) => r.user_id !== ctx.meId) ? { text: '对方没有接收', tone: 'bad' } : { text: '等待对方上线', tone: 'q' }
+  return p2p.refused?.some((r) => r.user_id !== ctx.meId) ? { text: '对方没有接收', tone: 'bad' } : { text: ctx.direct?.on ? '等待对方上线' : '等服务器恢复后送达', tone: 'q' }
 }
 
 function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | 'localFile'> {
@@ -145,7 +160,7 @@ function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | '
   const { p2p } = msg
   if (!file || file.id || !p2p) return { file, localFile: undefined }
   const id = p2p.path && file.kind === 'image' ? (ctx.localImage?.(p2p.path) ?? 0) : 0
-  return { file: { ...file, id }, localFile: { path: p2p.path, canReceive: !p2p.path && !!p2p.raw && msg.sender_id !== ctx.meId } }
+  return { file: { ...file, id }, localFile: { path: p2p.path, sealed: p2p.sealed, canReceive: !p2p.path && !!p2p.raw && msg.sender_id !== ctx.meId } }
 }
 
 function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM | undefined {
@@ -171,15 +186,19 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
   const content = (msg.content ?? {}) as TextContent
   const senderKind = msg.sender_kind
   const ai = (msg as { ai?: unknown }).ai !== undefined
-  const role = ctx.roleOf(msg.sender_id ?? 0)
+  // 应用、机器人的 ID 和用户的 ID 各自编号，会重复
+  const role = senderKind === 'user' ? ctx.roleOf(msg.sender_id ?? 0) : undefined
   const createdAt = messageTime(msg)
   const recallDeadline =
     mine && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
-  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind === 'user'
+  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind !== 'system'
   const reads =
     mine && msg.seq !== undefined && ctx.reads.length && !msg.local
       ? readStats(msg.seq, ctx.meId, ctx.reads)
       : undefined
+  const app = appView(msg.kind, msg.content)
+  const sender = ctx.appSender?.(senderKind, msg.sender_id)
+  const senderName = senderLabel(msg, ctx.nameOf)
   return {
     kind: 'message',
     key: msg.id,
@@ -187,23 +206,27 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     mine,
     senderId: msg.sender_id,
     senderKind,
-    senderName: senderLabel(msg, ctx.nameOf),
+    senderName,
+    icon: sender?.icon,
+    from: sender?.from || senderName,
     roleTag: role === 'admin' ? '群管理员' : '',
     tag: ai ? 'AI' : senderKind === 'app' ? '应用' : senderKind === 'robot' ? '机器人' : '',
     time: formatMessageTime(createdAt, ctx.wallNow),
     text: isText ? content.text : messageSummary(msg),
+    copy: isText ? content.text : app ? appCopyText(app) : '',
     segments: isText ? splitText(content.text, mentionNames(content, ctx.nameOf)) : [],
     summary: isText ? '' : messageSummary(msg),
     ...fileOf(msg, ctx),
     direct: mine ? delivery(msg, ctx) : undefined,
+    app,
     record: recordView(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
     read: reads,
     state: msg.local?.status,
     error: msg.local?.error,
-    canQuote: senderKind !== 'system',
+    canQuote: senderKind !== 'system' && !!ctx.caps?.canSend,
     forward: forwardWay(msg),
-    canRecall: (mine || senderKind === 'user') && canRecall && msg.seq !== undefined,
+    canRecall: canRecall && msg.seq !== undefined,
     recallDeadline,
     createdAt,
   }

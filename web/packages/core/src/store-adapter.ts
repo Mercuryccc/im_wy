@@ -29,7 +29,9 @@ export interface StoredConversation {
   read_seq?: number
   unread?: number
   mention_seq?: number
-  /** 直连收到了 @ 本人的消息（还没有序号，服务端也不知道）；看过、或恢复后对过账就清掉。 */
+  /** 直连收到、还没有序号的未读（服务端不知道，不在 unread 里）；补传后有了序号、或看过就减掉。界面显示两者之和。 */
+  unread_local?: number
+  /** unread_local 里有 @ 本人的；unread_local 清零时一起清掉。 */
   mention_local?: boolean
   pinned?: boolean
   muted?: boolean
@@ -76,12 +78,18 @@ export interface P2PState {
   refused?: Array<{ user_id: number; device_id: string; code: string }>
   /** 收到的：本机收到的时间（消息里的时间是发送端自己写的）。 */
   received_at?: string
+  /** 收到的：还算在会话的 unread_local 里（没看过，也还没有序号）。 */
+  unread?: true
   /** 文件在本机的位置：自己发的是原文件，收到的是收完后的位置。 */
   path?: string
+  /** 自己发的：path 在收件目录里，是加密存放的（粘贴来的文件），用别的程序打不开。 */
+  sealed?: true
   /** 自己发的文件的校验值：补传后消息内容换成服务端的，里面没有它，别人还来取时要用。 */
   sha256?: string
   /** 正在收、还没收完的文件要存到哪里：重启后点“接收”从断开的地方接着收。 */
   saving?: string
+  /** 写不进去、收了一半的位置：换了位置就删掉那里没收完的部分，还存到那里就接着收。 */
+  stale?: string
 }
 
 /** 成员已读位置（read.push 的 members / REST 已读名单快照）。 */

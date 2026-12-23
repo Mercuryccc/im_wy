@@ -1,9 +1,10 @@
+import type { FilePolicyResponse } from '@im/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { hashInThread, sha256Of, type FileHasher } from './file-hash'
 import { ApiError } from './rest'
 import { Sha256, sha256Hex } from './sha256'
 import { FakeFileServer, memorySource, testBytes } from './test-file-server'
-import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadJournal, type UploadRecord, type UploadSnapshot } from './upload'
+import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadJournal, type UploadManagerOptions, type UploadRecord, type UploadSnapshot } from './upload'
 
 const enc = new TextEncoder()
 
@@ -17,13 +18,14 @@ async function until(mgr: UploadManager, id: string, ok: (s: UploadSnapshot) => 
   throw new Error(`等不到期望状态，当前：${JSON.stringify(mgr.get(id)!.snapshot)}`)
 }
 
-function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: UploadJournal } = {}) {
+function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: UploadJournal; policyStore?: UploadManagerOptions['policyStore'] } = {}) {
   const server = new FakeFileServer()
   const mgr = new UploadManager({
     api: server.api,
     hasher: opts.hasher ?? hashInThread,
     maxActive: opts.maxActive,
     journal: opts.journal,
+    policyStore: opts.policyStore,
     sleep: (_ms, signal) => (signal?.aborted ? Promise.reject(new DOMException('已取消', 'AbortError')) : Promise.resolve()),
   })
   return { server, mgr }
@@ -302,13 +304,26 @@ describe('UploadManager', () => {
     const api = { policy: async () => ((asked += 1), policy) } as unknown as FakeFileServer['api']
     const mgr = new UploadManager({ api, hasher: hashInThread, now: () => now, offline: () => down })
     down = true
+    // 从来没有取到过：只按默认的 4 GB 上限检查
     expect(await mgr.check({ name: 'a.exe', size: 1 })).toBeUndefined()
+    expect(await mgr.check({ name: 'a.iso', size: 4 * 1024 ** 3 + 1 })).toBe('文件超过 4 GB 的上限')
     down = false
     expect(await mgr.check({ name: 'a.exe', size: 1 })).toContain('.exe')
     now = 3600_000
     down = true
     expect(await mgr.check({ name: 'a.exe', size: 1 })).toContain('.exe')
     expect(asked).toBe(1)
+  })
+
+  it('重新打开客户端时服务器连不上：用上次存在本机的策略', async () => {
+    let saved: FilePolicyResponse | undefined
+    const policyStore = { load: async () => saved, save: async (p: FilePolicyResponse) => void (saved = p) }
+    const { server, mgr } = setup({ policyStore })
+    server.policyValue = { ...server.policyValue, extensions: ['exe'], max_file_size: 100 }
+    await mgr.policy()
+    const again = new UploadManager({ api: server.api, hasher: hashInThread, offline: () => true, policyStore })
+    expect(await again.check({ name: 'a.exe', size: 1 })).toBe('管理员不允许发送 .exe 文件')
+    expect(await again.check({ name: 'a.txt', size: 101 })).toContain('的上限')
   })
 
   it('预检用文件策略（缓存），不合规直接给出原因', async () => {

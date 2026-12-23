@@ -65,8 +65,20 @@ describe('消息行的显示数据', () => {
     expect(other.read).toBeUndefined()
     expect(mine.mine).toBe(true)
     expect(mine.read).toEqual({ read: [31], unread: [21] })
-    // 不是在本地发送的消息没有“重新编辑”；系统消息不能引用，这里都是文字消息
-    expect(mine.canQuote).toBe(true)
+    // 不是在本地发送的消息没有“重新编辑”；系统消息不能引用
+    // 不能发消息的会话（应用通知、全员禁言）不给引用
+    expect([mine.canQuote, other.canQuote]).toEqual([false, false])
+    const caps = conversationCaps({ id: 7, type: 'direct', max_seq: 0, joined_seq: 0, read_seq: 0, unread: 0, pinned: false, muted: false, status: 'active' }, 9)
+    expect(messages([msg('m1', 1, MINUTE)], { caps })[0]?.canQuote).toBe(true)
+    expect(messages([msg('m1', 1, MINUTE)], { caps: { ...caps, canSend: false } })[0]?.canQuote).toBe(false)
+  })
+
+  it('应用、机器人和群管理员同号：不带“群管理员”标签；群主能随时撤回它们的消息，普通成员不能', () => {
+    const list = [msg('m1', 1, 90 * MINUTE, { sender_kind: 'robot' }), msg('m2', 2, 90 * MINUTE, { sender_kind: 'app' })]
+    const group = { id: 7, type: 'group', max_seq: 0, joined_seq: 0, read_seq: 0, unread: 0, pinned: false, muted: false, status: 'active' } as const
+    const see = (role: 'owner' | 'member') => messages(list, { caps: conversationCaps({ ...group, role, owner_id: role === 'owner' ? 9 : 12 }, 9) }).map((m) => [m.roleTag, m.canRecall, m.recallDeadline])
+    expect(see('owner')).toEqual([['', true, undefined], ['', true, undefined]])
+    expect(see('member')).toEqual([['', false, undefined], ['', false, undefined]])
   })
 
   it('引用已撤回的消息时只显示“该消息已撤回”；引用自己的消息署名“我”', () => {
@@ -129,6 +141,22 @@ describe('消息行的显示数据', () => {
     expect(file.segments).toEqual([])
     expect(file.text).toBe('[文件] 方案.docx')
     expect(file.summary).toBe(file.text)
+    expect([text.copy, file.copy]).toEqual([text.text, ''])
+  })
+
+  it('卡片、链接、Markdown 有各自的显示数据，能复制出文字；不认识的类型只有摘要', () => {
+    const [card, md, odd] = take(
+      messages([
+        msg('m1', 1, 3 * MINUTE, { sender_kind: 'app', sender_id: 7, kind: 'card', content: { title: '磁盘告警', fields: [{ label: '主机', value: 'db-01' }] } }),
+        msg('m2', 2, 2 * MINUTE, { sender_kind: 'robot', sender_id: 3, kind: 'markdown', content: { title: '巡检', text: '## 巡检\n> 正常' } }),
+        msg('m3', 3, MINUTE, { sender_kind: 'app', sender_id: 7, kind: 'hologram', content: { title: 'x' } }),
+      ]),
+      3,
+    )
+    expect(card.app).toMatchObject({ kind: 'card', title: '磁盘告警' })
+    expect([card.copy, card.text]).toEqual(['磁盘告警\n主机：db-01', '[卡片] 磁盘告警'])
+    expect([md.app, md.copy]).toEqual([{ kind: 'markdown', text: '## 巡检\n> 正常' }, '## 巡检\n> 正常'])
+    expect([odd.app, odd.copy]).toEqual([undefined, ''])
   })
 })
 
@@ -157,8 +185,8 @@ describe('直连消息', () => {
   const ack = (userId: number) => ({ user_id: userId, device_id: String(userId * 10) })
   const own = (p2p: Partial<NonNullable<StoredMessage['p2p']>>, partial: Partial<StoredMessage> = {}) =>
     msg('d1', 0, MINUTE, { sender_id: 9, seq: undefined, p2p: { state: 'pending', ...p2p }, ...partial })
-  const status = (convType: string, p2p: Parameters<typeof own>[0], connected = false) =>
-    take(messages([own(p2p)], { direct: { convType, connected, since: 0 } }), 1)[0].direct?.text
+  const status = (convType: string, p2p: Parameters<typeof own>[0], connected = false, on = !connected) =>
+    take(messages([own(p2p)], { direct: { convType, connected, on, since: 0 } }), 1)[0].direct?.text
 
   it('投递文字：送达、等待、拒收、待补传、未能存档', () => {
     expect(status('direct', { acks: [ack(21)] })).toBe('已送达 · 直连')
@@ -177,8 +205,15 @@ describe('直连消息', () => {
     expect(status('direct', { state: 'archived', acks: [ack(21)] })).toBeUndefined()
   })
 
+  it('本机自己不能直连时：没送达的等服务器恢复，不说等对方上线', () => {
+    const cut = (p2p: Parameters<typeof own>[0]) => status('direct', p2p, false, false)
+    expect(cut({})).toBe('等服务器恢复后送达')
+    expect(cut({ acks: [ack(21)] })).toBe('已送达 · 直连')
+    expect(cut({ refused: [{ ...ack(21), code: 'not_contact' }] })).toBe('对方没有接收')
+  })
+
   it('还没存档的消息不能撤回，也没有已读人数', () => {
-    const [row] = take(messages([own({ acks: [ack(21)] })], { direct: { convType: 'direct', connected: false, since: 0 } }), 1)
+    const [row] = take(messages([own({ acks: [ack(21)] })], { direct: { convType: 'direct', connected: false, on: true, since: 0 } }), 1)
     expect(row.canRecall).toBe(false)
     expect(row.read).toBeUndefined()
   })
@@ -195,7 +230,7 @@ describe('直连消息', () => {
 
   it('“已切换到局域网直连”放在切换之后的第一条消息前面', () => {
     const list = [msg('m1', 1, 10 * MINUTE), msg('m2', 2, MINUTE)]
-    const rows = buildRows(list, ctx({ direct: { convType: 'group', connected: false, since: NOW - 5 * MINUTE } }))
+    const rows = buildRows(list, ctx({ direct: { convType: 'group', connected: false, on: true, since: NOW - 5 * MINUTE } }))
     const at = rows.findIndex((r) => r.kind === 'system')
     expect(rows[at]).toMatchObject({ icon: 'direct' })
     expect((rows[at] as { text: string }).text).toContain('服务器连接中断，已切换到局域网直连')

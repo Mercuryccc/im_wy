@@ -6,7 +6,8 @@
 //! - 放得下最小值：窗口不超过工作区，居中；
 //! - 连最小值也放不下：最大化，最小值跟着降到工作区大小，页面里放不下的部分可以滚动。
 //!
-//! 换显示器、改系统缩放、从托盘叫回来时再算一次；用户自己调过的大小只要放得下就不动。
+//! 换显示器、改系统缩放、从托盘叫回来时再算一次；用户自己调过的大小只要放得下就不动，伸出工作区的只平移回来，
+//! 用户自己拖过去的位置不动。最大化时算过的，还原后按还原出来的大小再算一次。
 //! 收到“缩放变了”时 tao 还没有改窗口大小，拖动时用户还没松手，所以先记下，等一会再按最终的大小算。
 
 use std::sync::{Mutex, MutexGuard};
@@ -68,6 +69,16 @@ pub struct Now {
     pub maximized: bool,
 }
 
+/// 平移到工作区里（窗口更大时贴左上角）；已经在里面的不动。贴边的窗口有隐形边框，外框本来就伸出去几个像素，
+/// 伸出不超过 slack 的不算。
+pub fn shift(win: Rect, work: Rect, slack: i32) -> (i32, i32) {
+    let fit = |at: i32, len: u32, start: i32, room: u32| {
+        let last = start + room as i32 - len as i32;
+        if at < start - slack || at > last + slack { at.min(last).max(start) } else { at }
+    };
+    (fit(win.x, win.w, work.x, work.w), fit(win.y, win.h, work.y, work.h))
+}
+
 /// 要怎么改：内容区大小、外框位置（物理像素），改完要不要最大化。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Change {
@@ -78,10 +89,12 @@ pub struct Change {
 
 /// 标题栏抓得住的最小宽度和高度（逻辑像素）。
 const GRAB: f64 = 32.0;
+/// 贴边的窗口外框会伸出去约 7 像素（逻辑像素）。
+const SLACK: f64 = 8.0;
 
 /// 算这块屏幕上的最小值和要不要改窗口。want、min 是配置的大小和最小值；old_min 是现在设着的最小值，
-/// 刚建好时是 None：一定居中。
-pub fn adjust(now: Now, on: Screen, want: Size, min: Size, old_min: Option<Size>) -> (Size, Option<Change>) {
+/// 刚建好时是 None：一定居中。placed：现在的位置是用户刚拖过去的，标题栏够得着就不挪。
+pub fn adjust(now: Now, on: Screen, want: Size, min: Size, old_min: Option<Size>, placed: bool) -> (Size, Option<Change>) {
     let Screen { work, scale } = on;
     let frame = (now.outer.w.saturating_sub(now.inner.0), now.outer.h.saturating_sub(now.inner.1));
     let size = (f64::from(now.inner.0) / scale, f64::from(now.inner.1) / scale);
@@ -91,9 +104,16 @@ pub fn adjust(now: Now, on: Screen, want: Size, min: Size, old_min: Option<Size>
     let needed = if now.maximized {
         old_min != Some(p.min)
     } else {
-        let too_big = p.size.0 < size.0 - 1.0 || p.size.1 < size.1 - 1.0;
+        // 贴边的窗口：左右、底下各有一条隐形边框在工作区外（贴上半边时左右都伸出去），不算太大
+        let slack = (SLACK * scale) as u32;
+        let too_big = now.outer.w > work.w + 2 * slack || now.outer.h > work.h + slack;
         old_min.is_none() || too_big || !reachable(now.outer, work, (GRAB * scale) as i32)
     };
+    if !needed && !now.maximized && !placed {
+        let at = shift(now.outer, work, (SLACK * scale) as i32);
+        let moved = at != (now.outer.x, now.outer.y);
+        return (p.min, moved.then_some(Change { size: now.inner, at, maximize: false }));
+    }
     let px = |v: f64| (v * scale).round() as u32;
     let size = (px(p.size.0), px(p.size.1));
     let change = Change { size, at: center((size.0 + frame.0, size.1 + frame.1), work), maximize: p.maximize || now.maximized };
@@ -108,6 +128,10 @@ pub struct Track {
     stale: bool,
     /// 已经在等着算了。
     waiting: bool,
+    /// 等的时候用户拖着窗口：位置是他自己放的。
+    dragged: bool,
+    /// 上次算的时候是最大化的：还原出来的大小、位置还没有看过。
+    maximized: bool,
 }
 
 impl Track {
@@ -120,29 +144,42 @@ impl Track {
         start
     }
 
+    /// 从最大化变成普通窗口：要按还原出来的大小再算。
+    pub fn restored(&self, maximized: bool) -> bool {
+        self.maximized && !maximized
+    }
+
+    /// 窗口正被拖着。没有在等着算的不用记：之后的变化和这次拖动没有关系。
+    pub fn drag(&mut self) {
+        self.dragged |= self.waiting;
+    }
+
     fn due(&self, on: Screen) -> bool {
         self.done.is_some_and(|(last, _)| self.stale || last != on)
     }
 
     /// 等的时间到了：现在要不要算。busy（用户还拖着窗口）时返回 None，再等一会。
     pub fn settle(&mut self, on: Option<Screen>, busy: bool) -> Option<bool> {
+        self.dragged |= busy;
         self.waiting = busy;
-        (!busy).then(|| on.is_some_and(|on| self.due(on)))
+        let due = on.is_some_and(|on| self.due(on));
+        // 拖过去又拖回来、按 Esc 取消的：不用算，记号也作废
+        self.dragged &= busy || due;
+        (!busy).then_some(due)
     }
 
-    /// 开始算，返回现在设着的最小值。改窗口时又引起的缩放变化要另算一次，所以在这里清掉标记，不在算完后清。
-    pub fn start(&mut self) -> Option<Size> {
+    /// 开始算，返回现在设着的最小值、位置是不是用户刚拖过去的。
+    /// 改窗口时又引起的缩放变化要另算一次，所以在这里清掉标记，不在算完后清。
+    pub fn start(&mut self) -> (Option<Size>, bool) {
         self.stale = false;
-        self.min()
+        self.maximized = false;
+        (self.done.map(|(_, min)| min), std::mem::take(&mut self.dragged))
     }
 
-    /// 按这块屏幕算完、改完了。
-    pub fn finish(&mut self, on: Screen, min: Size) {
+    /// 按这块屏幕算完、改完了；maximized：改完后是最大化的。
+    pub fn finish(&mut self, on: Screen, min: Size, maximized: bool) {
         self.done = Some((on, min));
-    }
-
-    fn min(&self) -> Option<Size> {
-        self.done.map(|(_, min)| min)
+        self.maximized = maximized;
     }
 }
 
@@ -179,8 +216,8 @@ pub fn apply(win: &WebviewWindow) -> tauri::Result<()> {
         maximized: win.is_maximized()?,
     };
     let (want, min) = configured(win);
-    let old_min = track(win).start();
-    let (min, change) = adjust(now, on, want, min, old_min);
+    let (old_min, placed) = track(win).start();
+    let (min, change) = adjust(now, on, want, min, old_min, placed);
     if old_min != Some(min) {
         // 注意：改最小值会顺带取消最大化（tao 的做法），后面要重新最大化
         win.set_min_size(Some(LogicalSize::new(min.0, min.1)))?;
@@ -194,14 +231,32 @@ pub fn apply(win: &WebviewWindow) -> tauri::Result<()> {
         }
     }
     // 改完才记下：中途出错的，下次移动时再算
-    track(win).finish(on, min);
+    track(win).finish(on, min, change.map_or(now.maximized, |c| c.maximize));
     Ok(())
 }
 
 /// 主窗口移动、换了缩放比例（rescaled）时调用：屏幕变了，过一会再算。
 pub fn on_change(win: &WebviewWindow, rescaled: bool) {
-    if matches!(screen(win), Ok(Some(on)) if track(win).changed(on, rescaled)) {
+    let Ok(Some(on)) = screen(win) else {
+        return;
+    };
+    let mut track = track(win);
+    let start = track.changed(on, rescaled);
+    if dragging() {
+        track.drag();
+    }
+    if start {
         settle_later(win.clone());
+    }
+}
+
+/// 主窗口大小变了时调用：从最大化还原的，过一会按还原出来的大小再算。
+/// 不能看“移动”：还原时先发移动，那时还记着是最大化的。
+pub fn on_resize(win: &WebviewWindow) {
+    let maximized = win.is_maximized().unwrap_or(true);
+    let restored = track(win).restored(maximized);
+    if restored {
+        on_change(win, true);
     }
 }
 
@@ -245,11 +300,15 @@ fn apply_or_log(win: &WebviewWindow) {
     }
 }
 
+/// 用户正拖着窗口移动或改大小。看系统的状态，不看按键：左右键可能对调，也可以用键盘移动。
+/// 窗口归主线程管，只能在主线程上调用。
 #[cfg(windows)]
 fn dragging() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    // SAFETY: 只读鼠标左键的状态
-    unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 }
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMOVESIZE};
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    // SAFETY: 只读本线程的窗口状态，cbSize 已填好
+    unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info) }.is_ok() && info.flags.0 & GUI_INMOVESIZE.0 != 0
 }
 
 #[cfg(not(windows))]

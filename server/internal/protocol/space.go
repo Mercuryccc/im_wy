@@ -98,6 +98,8 @@ type Space struct {
 	ConvID int64 `json:"conv_id,omitempty"`
 	// Owner 是个人空间的主人；其他空间没有。
 	Owner *UserRef `json:"owner,omitempty"`
+	// OwnerUsername 是个人空间主人的工号，只有系统管理员的容量列表里有：同名的人只看姓名分不出来。
+	OwnerUsername string `json:"owner_username,omitempty"`
 	// State 是空间状态：active、group_dissolved、owner_disabled、dept_deleted。
 	State string `json:"state"`
 	// MemberCount 是成员人数；个人空间为 1，不含被共享的人。

@@ -1,10 +1,10 @@
 package settings
 
 import (
-	"net"
 	"slices"
 	"strings"
 
+	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
 
@@ -22,19 +22,14 @@ const (
 // CheckLogin 整理并检查登录限制与密码策略，返回不合格的字段和原因；没有时为空。
 func CheckLogin(v *protocol.AdminLoginSettings) map[string]string {
 	fields := map[string]string{}
-	if v.IPAllowlist == nil {
-		v.IPAllowlist = []string{}
-	}
-	if len(v.IPAllowlist) > ipAllowMax {
+	if len(v.IPAllowlist) > ipAllowMax { // 按提交的条数算，不管有没有重复
 		fields["ip_allowlist"] = "too_many"
 	}
-	for i, item := range v.IPAllowlist {
-		item = strings.TrimSpace(item)
-		v.IPAllowlist[i] = item
-		if _, _, err := net.ParseCIDR(item); err != nil && net.ParseIP(item) == nil {
-			fields["ip_allowlist"] = "invalid"
-		}
+	ips, ok := iprange.Clean(v.IPAllowlist)
+	if !ok {
+		fields["ip_allowlist"] = "invalid"
 	}
+	v.IPAllowlist = ips
 	classes := []string{protocol.AuthDeviceClassWindows, protocol.AuthDeviceClassWeb, protocol.AuthDeviceClassMobile}
 	var seen []string
 	for _, l := range v.DeviceLimits {

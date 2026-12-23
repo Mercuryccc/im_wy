@@ -1,8 +1,8 @@
 /** 测试用的一套终端和服务端：FakeServer 按 docs/api 处理用到的几种请求，terminal() 组装出一台桌面端。 */
 import type { ConvMember, Frame, OfflineSyncItem, OfflineSyncResult } from '@im/protocol'
 import type { ImClient, ImState } from '../client'
-import { compareMessageOrder, HlcClock } from '../hlc'
-import { createMemorySyncStore, type StoredConversation, type StoredMessage } from '../store-adapter'
+import { compareMessageOrder, HlcClock, parseHlc } from '../hlc'
+import { createMemorySyncStore, type StoredConversation, type StoredMessage, type SyncStore } from '../store-adapter'
 import { SyncEngine } from '../sync'
 import { DirectEngine } from './direct'
 import { decodeRaw } from './message'
@@ -34,6 +34,8 @@ export class FakeServer {
   readonly batches: number[] = []
   /** 有没有回应；为 false 时请求一直挂着（断开时才失败）。 */
   answers = true
+  /** 续期签发的证书从什么时候起有效：序列号 → 毫秒；没有记的不查。 */
+  readonly validFrom = new Map<string, number>()
   /** 补传时对某条消息的特别处理。 */
   judge: ((item: OfflineSyncItem, id: string) => Partial<OfflineSyncResult> | undefined) | undefined
 
@@ -52,6 +54,7 @@ export class FakeServer {
     return {
       id: c.id, type: c.type, max_seq: list.length, status: 'active', mute_all: c.mute_all, joined_seq: 0, read_seq: read,
       unread: list.filter((m) => m.seq! > read && m.sender_id !== userId).length,
+      mention_seq: list.filter((m) => (m.content as { mentions?: number[] } | undefined)?.mentions?.includes(userId)).at(-1)?.seq,
       ...(peer ? { peer_user: { id: peer.id, display_name: `用户${peer.id}` } } : {}),
       ...(c.type === 'group' ? { name: `群${c.id}`, member_count: c.members.length } : {}),
       ...(list.length ? { last_msg: list.at(-1) } : {}),
@@ -102,6 +105,8 @@ export class FakeServer {
         known.content = content
         return { id: m.id, result: 'exists', conv_id: m.conv_id, seq: known.seq, hlc: known.hlc, file_attached: true }
       }
+      // 同真实服务端：先去重，再查消息时间在不在证书有效期内
+      if (!known && parseHlc(m.hlc).millis < (this.validFrom.get(m.cert_serial) ?? 0)) return { id: m.id, result: 'rejected', conv_id: m.conv_id, reason: 'cert_expired' }
       const saved = known ?? this.add({ conv_id: m.conv_id, id: m.id, sender_kind: 'user', sender_id: m.sender_id, kind: m.kind, content, hlc: m.hlc, origin: 'p2p' })
       return { id: m.id, result: known ? 'exists' : 'created', conv_id: m.conv_id, seq: saved.seq, hlc: saved.hlc }
     })
@@ -109,7 +114,6 @@ export class FakeServer {
 }
 
 export class Terminal {
-  readonly store = createMemorySyncStore(compareMessageOrder)
   readonly link: FakeLink
   readonly client: ImClient
   readonly sync: SyncEngine
@@ -125,6 +129,8 @@ export class Terminal {
     readonly server: FakeServer,
     readonly userId: number,
     readonly deviceId = `dv_${userId}`,
+    /** 同桌面端：退出时只关库、不清空。 */
+    readonly store: SyncStore = { ...createMemorySyncStore(compareMessageOrder), close: async () => undefined },
   ) {
     this.link = new FakeLink(server.net, { user_id: userId, device_id: deviceId })
     this.contacts = new Set(server.convs.flatMap((c) => c.members.map((m) => m.id)))
@@ -190,6 +196,15 @@ export class Terminal {
     this.push({ t: 'p2p.peers', d: { full: true, part: 1, parts: 1, peers, generated_at: String(Math.random()) } })
   }
 
+  /** 关掉客户端再打开：只剩本地库里的，还没有连上。 */
+  restart(): Terminal {
+    this.set('connecting')
+    this.server.terminals.splice(this.server.terminals.indexOf(this), 1)
+    void this.direct.stop()
+    this.sync.stop()
+    return new Terminal(this.server, this.userId, this.deviceId, this.store)
+  }
+
   /** 服务端不可达满 30 秒 / 恢复。 */
   down(): void {
     this.set('reconnecting')
@@ -202,6 +217,12 @@ export class Terminal {
 
   async texts(convId: number): Promise<string[]> {
     return (await this.sync.listMessages(convId)).map((m) => (m.content as { text: string }).text)
+  }
+
+  /** 会话列表上显示的：未读数，有没有“有人@我”。 */
+  async badge(convId: number): Promise<[number, boolean]> {
+    const c = await this.sync.getConversation(convId)
+    return [(c?.unread ?? 0) + (c?.unread_local ?? 0), !!c?.mention_local || (c?.mention_seq ?? 0) > (c?.read_seq ?? 0)]
   }
 
   async last(convId: number): Promise<StoredMessage> {

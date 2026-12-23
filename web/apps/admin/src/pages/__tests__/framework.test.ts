@@ -9,6 +9,8 @@ import TablePagination from '../../components/common/TablePagination.vue'
 import { menusForRoles } from '../../menus'
 import { useAuthStore } from '../../auth'
 import { adminClient } from '../../client'
+import { confirmDanger } from '../../components/common'
+import { shows, typeConfirm } from './fake'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -117,5 +119,47 @@ describe('后台登录与角色判定', () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div/>' } }] })
     void adminClient
     expect(router.getRoutes().length).toBeGreaterThan(0)
+  })
+})
+
+describe('危险操作的二次确认', () => {
+  const box = (): HTMLElement => document.querySelector<HTMLElement>('.el-message-box')!
+  const press = (text: string): void => [...box().querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!.click()
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
+
+  it('补充说明显示在确认框里，取消返回 false', async () => {
+    const asked = confirmDanger('禁用该账号？', { detail: '禁用后其全部终端立即下线', confirmText: '确认禁用' })
+    await settle()
+    expect(box().textContent).toContain('禁用后其全部终端立即下线')
+    press('取消')
+    expect(await asked).toBe(false)
+  })
+
+  it('要求输入的文字按原样比对，不当成正则', async () => {
+    const asked = confirmDanger('远程擦除？', { typeInput: '张伟(1)', confirmText: '擦除' })
+    await settle()
+    const input = [...document.querySelectorAll<HTMLInputElement>('.el-message-box input')].at(-1)!
+    const type = async (value: string): Promise<void> => {
+      input.value = value
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+    }
+    const last = [...document.querySelectorAll<HTMLElement>('.el-message-box')].at(-1)!
+    const ok = [...last.querySelectorAll('button')].find((b) => b.textContent?.trim() === '擦除')!
+    await type('张伟1')
+    ok.click()
+    await settle()
+    expect(last.textContent).toContain('输入不一致')
+    await type('张伟(1)')
+    ok.click()
+    expect(await asked).toBe(true)
+  })
+
+  it('要输入的名称里有连续的空格：照着看到的输入一个空格也算一致，不带空格不行', async () => {
+    const asked = confirmDanger('删除空间？', { typeInput: '项目  周会群空间', confirmText: '彻底删除' })
+    await typeConfirm('项目周会群空间', '彻底删除')
+    await shows('输入不一致')
+    await typeConfirm(' 项目 周会群空间', '彻底删除')
+    expect(await asked).toBe(true)
   })
 })

@@ -97,8 +97,14 @@ func TestOpenTokenAndAuth(t *testing.T) {
 	clk.add(2 * time.Hour)
 	openWantErr(t, send(fresh, "a4"), http.StatusUnauthorized, protocol.CodeUnauthorized)
 
-	// IP 白名单：只允许别的地址时本机来的请求被拒绝。
+	// IP 白名单：网段写成 IPv4 映射的 IPv6 也认；只允许别的地址时本机来的请求被拒绝。
 	admin := appLogin(t, srv, "IT0021")
+	mapped := []string{"::ffff:127.0.0.0/104"}
+	if app := appWant[protocol.OpenApp](t, appDo(t, srv, appReq{method: http.MethodPatch, path: "/api/v1/admin/apps/7", token: admin,
+		body: protocol.OpenAppUpdateRequest{IPAllowlist: &mapped}}), http.StatusOK); app.IPAllowlist[0] != "127.0.0.0/8" {
+		t.Fatalf("白名单 = %v", app.IPAllowlist)
+	}
+	openGetToken(t, srv, openInspectID, openInspectSecret)
 	ips := []string{"10.1.1.1"}
 	appWant[protocol.OpenApp](t, appDo(t, srv, appReq{method: http.MethodPatch, path: "/api/v1/admin/apps/7", token: admin,
 		body: protocol.OpenAppUpdateRequest{IPAllowlist: &ips}}), http.StatusOK)

@@ -107,6 +107,30 @@ func TestAdminImport(t *testing.T) {
 	apiErr(t, adminDo(t, srv, sys, http.MethodPost, imp+"/"+strconv.FormatInt(other.ID, 10)+"/confirm", nil), http.StatusGone, protocol.CodeAdminImportExpired)
 }
 
+// 上传以后工号被占用的行，写入时跳过，说明是哪一行。
+func TestAdminImportLateIssues(t *testing.T) {
+	s, srv := newTestServer(t)
+	sys := adminToken(t, srv, "IT0021")
+	imp := "/api/v1/admin/import"
+	file := adminXLSX([]adminSheet{{name: "人员", rows: [][]string{{"姓名"}}}})
+	up := adminWant[protocol.AdminImport](t, adminUpload(t, srv, sys, "名单.xlsx", file), http.StatusCreated)
+	adminLocked(s, func() { s.users[35].username = s.adminDB().imports[up.ID].rows[0][1] })
+	path := imp + "/" + strconv.FormatInt(up.ID, 10)
+	adminWant[protocol.AdminImport](t, adminDo(t, srv, sys, http.MethodPost, path+"/confirm", nil), http.StatusAccepted)
+	var res *protocol.AdminImportResult
+	adminWaitFor(t, "import done", func() bool {
+		res = adminWant[protocol.AdminImport](t, adminDo(t, srv, sys, http.MethodGet, path, nil), http.StatusOK).Result
+		return res != nil
+	})
+	if res.CreatedUsers != 15 || res.SkippedRows != 3 || len(res.LateIssues) != 1 || res.LateIssues[0].Row != 2 || res.LateIssues[0].Code != protocol.AdminIssueEmployeeNoExists {
+		t.Fatalf("result = %+v", res)
+	}
+	r, _ := adminRaw(t, srv, sys, http.MethodGet, path+"/issues", "", nil)
+	if x := adminSheetXML(t, r.body, 1); strings.Count(x, "<row ") != 4 {
+		t.Fatalf("issues file: %s", x)
+	}
+}
+
 func TestAdminDevices(t *testing.T) {
 	s, srv := newTestServer(t)
 	sysL := login(t, srv, "IT0021", protocol.PlatformWeb)
@@ -121,7 +145,7 @@ func TestAdminDevices(t *testing.T) {
 	c := authed(t, srv, win)
 	web := login(t, srv, "IT0012", protocol.PlatformWeb)
 	online := list("")
-	if online.Total != 1 || online.Items[0].ID != win.DeviceID || !online.Items[0].Online || online.Items[0].LastSeenAt == nil ||
+	if online.Total != 1 || online.Items[0].ID != win.DeviceID || online.Items[0].Username != "IT0012" || !online.Items[0].Online || online.Items[0].LastSeenAt == nil ||
 		online.OnlineDevices != 1 || online.OnlineUsers != 1 {
 		t.Fatalf("online = %+v", online)
 	}
@@ -220,9 +244,10 @@ func TestAdminSettings(t *testing.T) {
 	if e.Details["ip"] != "127.0.0.1" {
 		t.Fatalf("self ip = %v", e.Details)
 	}
-	next.IPAllowlist = []string{"10.0.0.0/8", "127.0.0.1"}
+	next.IPAllowlist = []string{"10.0.0.0/8", "127.0.0.1", "10.1.2.3/8", "127.0.0.1/32"} // 后两条只是前两条的另一种写法
 	next.Password.MinLength = 16
-	if got := adminWant[protocol.AdminLoginSettingsResponse](t, adminDo(t, srv, sys, http.MethodPut, loginPath, next), http.StatusOK); got.Settings.Password.MinLength != 16 {
+	if got := adminWant[protocol.AdminLoginSettingsResponse](t, adminDo(t, srv, sys, http.MethodPut, loginPath, next), http.StatusOK); got.Settings.Password.MinLength != 16 ||
+		len(got.Settings.IPAllowlist) != 2 {
 		t.Fatalf("put login = %+v", got)
 	}
 	up := adminLogs(s, "admin.settings.update")

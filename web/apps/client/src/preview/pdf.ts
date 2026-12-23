@@ -20,6 +20,7 @@ import {
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { safeHref } from '../notices/body'
 import { startPdfWorker } from './pdf-worker'
+import { ScriptMissing } from './script'
 import type { PdfProblem, PdfSource } from './state'
 
 export { AnnotationMode, RenderingCancelledException, TextLayer }
@@ -82,7 +83,7 @@ export function problemOf(e: unknown): PdfProblem {
 
 /** onFail：取不到内容（网络、权限），或解析的脚本没有加载到。文件本身打不开时抛错，用 problemOf 看原因。 */
 export async function openPdf(src: PdfSource, onFail: (e: unknown) => void): Promise<OpenedPdf> {
-  const { worker, stop } = startPdfWorker(() => onFail(new TypeError('PDF worker')))
+  const { worker, stop } = startPdfWorker(() => onFail(new ScriptMissing('PDF worker')), () => onFail(new TypeError('PDF worker')))
   const base = new URL(`${import.meta.env.BASE_URL}pdfjs/${version}/`, document.baseURI).href
   const whole = src.first.byteLength >= src.total
   const transport = whole ? undefined : new SourceTransport(src, onFail)

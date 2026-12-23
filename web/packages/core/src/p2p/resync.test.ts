@@ -53,7 +53,7 @@ describe('恢复后的补传', () => {
       expect((await t.sync.listMessages(GROUP)).every((m) => m.seq !== undefined && !m.p2p?.raw)).toBe(true)
     }
     // 没连上直连的人恢复后也收到了，未读数对
-    expect((await chen.sync.getConversation(GROUP))?.unread).toBe(4)
+    expect((await chen.badge(GROUP))[0]).toBe(4)
     expect(((await chen.sync.getConversation(GROUP))?.last_msg as { content: unknown }).content).toEqual(text('三'))
   })
 
@@ -69,6 +69,31 @@ describe('恢复后的补传', () => {
     await run(1_000)
     expect(server.list(GROUP)).toHaveLength(1)
     expect(await chen.texts(GROUP)).toEqual(['我先走了'])
+  })
+
+  it('会话里只有一条、已经过了保留期：删掉以后列表和本地库里都没有原文，重连、重启也没有', async () => {
+    const { server, all, wang, zhang } = await office()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('早就过期的原文'))
+    await run(300)
+    server.judge = () => ({ reason: 'retention_expired' })
+    const clean = async (t: Terminal) => {
+      expect(await t.texts(DIRECT)).toEqual([])
+      expect(JSON.stringify((await t.sync.getConversation(DIRECT)) ?? {})).not.toContain('原文')
+    }
+    for (const t of [wang, zhang]) {
+      t.back()
+      await run(3_000)
+      await clean(t)
+      t.down()
+      t.back()
+      await run(3_000)
+      await clean(t)
+    }
+    const again = wang.restart()
+    await again.login()
+    await run(3_000)
+    await clean(again)
   })
 
   it('恢复时补拉到更早的消息：会话的最后一条不退回去', async () => {
@@ -211,7 +236,7 @@ describe('补传前后的边界', () => {
     await wang.sync.sendMessage(GROUP, 'text', text('看过的'))
     await run(300)
     await zhang.direct.view(GROUP)
-    expect((await zhang.sync.getConversation(GROUP))?.unread).toBe(0)
+    expect((await zhang.badge(GROUP))[0]).toBe(0)
     zhang.link.up = false
     await chen.sync.sendMessage(GROUP, 'text', text('张伟没收到的'))
     await run(300)
@@ -222,7 +247,7 @@ describe('补传前后的边界', () => {
     await run(3_000)
     expect(await zhang.texts(GROUP)).toEqual(['看过的', '张伟没收到的'])
     expect(server.reads.filter((r) => r.user === 17).map((r) => r.read_seq)).toEqual([1])
-    expect((await zhang.sync.getConversation(GROUP))?.unread).toBe(1)
+    expect((await zhang.badge(GROUP))[0]).toBe(1)
   })
 
   it('重新登录时已经在线、本地还有上次没补传的：在后台补传，不显示补传中', async () => {

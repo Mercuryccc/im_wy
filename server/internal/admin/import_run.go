@@ -250,7 +250,12 @@ func (s *Service) writeImport(ctx context.Context, q *db.Queries, id int64, d *i
 		list = append(list, []string{n.name, n.no, dept.Name, sec.password})
 	}
 	done := s.now()
-	result, err := json.Marshal(protocol.AdminImportResult{CreatedDepts: len(p.depts), CreatedUsers: len(list), SkippedRows: len(d.Users) - len(list), FinishedAt: done})
+	late := slices.DeleteFunc(p.issues, func(i protocol.AdminImportIssue) bool { // 校验报告里已经有的行不再说一遍
+		_, ok := secrets[i.Row]
+		return i.Sheet == protocol.AdminSheetUsers && !ok
+	})
+	result, err := json.Marshal(protocol.AdminImportResult{CreatedDepts: len(p.depts), CreatedUsers: len(list), SkippedRows: len(d.Users) - len(list),
+		LateIssues: late, FinishedAt: done})
 	if err != nil {
 		return err
 	}
