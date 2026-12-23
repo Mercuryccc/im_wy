@@ -47,7 +47,8 @@ function errorText(e: unknown): string {
   return e.message || '搜索失败，请重试'
 }
 
-async function run(cursor = ''): Promise<void> {
+/** keep：失败时留着已有的结果。 */
+async function run(cursor = '', keep = cursor !== ''): Promise<void> {
   abort?.abort()
   const ctl = (abort = new AbortController())
   const prev = cursor ? result.value : IDLE
@@ -67,9 +68,9 @@ async function run(cursor = ''): Promise<void> {
     }
   } catch (e) {
     if (ctl !== abort || ctl.signal.aborted) return
-    if (cursor && staleCursor(e)) return run() // 从第一页重新取
+    if (cursor && staleCursor(e)) return run('', true) // 从第一页重新取
     // 加载更多失败时保留已有的结果，可以再点
-    if (!cursor) result.value = { ...IDLE, status: 'failed', error: errorText(e) }
+    if (!keep) result.value = { ...IDLE, status: 'failed', error: errorText(e) }
   }
 }
 

@@ -30,7 +30,9 @@ async function load(more = false): Promise<void> {
       cursor: more ? cursor.value : undefined,
     })
     if (mine !== token) return
-    items.value = more ? [...items.value, ...res.items] : res.items
+    // 列表按权限排：刚改过权限的人会排到后面，再返回一次
+    const seen = new Set(more ? items.value.map((m) => m.user.id) : [])
+    items.value = more ? [...items.value, ...res.items.filter((m) => !seen.has(m.user.id))] : res.items
     cursor.value = res.next_cursor ?? ''
     problem.value = ''
   } catch (e) {

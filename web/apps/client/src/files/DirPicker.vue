@@ -88,8 +88,9 @@ watch(
         name="chevron-right"
         :size="14"
       />
+      <!-- 没取到时当前这一级也能点，用来重新取 -->
       <span
-        v-if="i === levels.length - 1"
+        v-if="i === levels.length - 1 && !problem"
         aria-current="location"
       >{{ item.name }}</span>
       <button
@@ -138,6 +139,12 @@ watch(
       {{ loading ? '正在读取…' : problem || (files ? '这里是空的' : '这里没有下一级文件夹') }}
     </p>
   </div>
+  <!-- 进下一级没取到：列表还是上一级的，说明没有进去 -->
+  <span
+    v-if="problem && dirs.length"
+    class="help errt"
+    role="alert"
+  >{{ problem }}</span>
 </template>
 
 <style scoped>

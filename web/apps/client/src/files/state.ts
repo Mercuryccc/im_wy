@@ -33,13 +33,15 @@ export interface Listing {
   /** 我在这个目录的权限；取到之前为空字符串。 */
   perm: string
   cursor: string
+  /** cursor 是按哪种排序取的，只能配这一种用。 */
+  sort: SortKey
 }
 
 export type SortKey = 'updated_at' | 'name' | 'size'
 
 const PAGE = 50
 const MAX_PAGE = 200
-const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '' }
+const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '', sort: 'updated_at' }
 
 export const route = computed<FilesRoute>(() => parseFilesPath(filesPath.value))
 export const spaces = shallowRef<Space[]>([])
@@ -122,9 +124,10 @@ async function loadRecent(): Promise<void> {
 async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0): Promise<void> {
   const mine = token
   if (!quiet) listing.value = EMPTY
+  const by = sort.value
   const limit = Math.min(MAX_PAGE, Math.max(PAGE, quiet ? listing.value.items.length + extra : 0))
   try {
-    const res = await im.spaces.entries(spaceId, { parent_id: dirId, sort: sort.value, limit })
+    const res = await im.spaces.entries(spaceId, { parent_id: dirId, sort: by, limit })
     if (mine !== token) return
     listing.value = {
       status: 'ready',
@@ -135,6 +138,7 @@ async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0)
       fileCount: res.file_count,
       perm: res.my_perm,
       cursor: res.next_cursor ?? '',
+      sort: by,
     }
   } catch (e) {
     if (mine !== token) return
@@ -150,14 +154,17 @@ export async function loadMore(): Promise<void> {
   if (r.at !== 'dir' || !cur.cursor || loadingMore.value) return
   const mine = token
   loadingMore.value = true
+  const again = () => loadDir(r.spaceId, r.dirId, true, PAGE)
   try {
-    const res = await im.spaces.entries(r.spaceId, { parent_id: r.dirId, sort: sort.value, limit: PAGE, cursor: cur.cursor })
+    // 换了排序、新的第一页还没有取到：cursor 是旧排序的，配新排序会漏掉文件
+    if (cur.sort !== sort.value) return await again()
+    const res = await im.spaces.entries(r.spaceId, { parent_id: r.dirId, sort: cur.sort, limit: PAGE, cursor: cur.cursor })
     if (mine !== token || listing.value !== cur) return
     const seen = new Set(cur.items.map((e) => e.id))
     listing.value = { ...cur, items: [...cur.items, ...res.items.filter((e) => !seen.has(e.id))], cursor: res.next_cursor ?? '' }
   } catch (e) {
     // cursor 不能用了：再点多少次都一样，从第一页重新取，连同要看的下一页；其他错误保留“加载更多”，可以再点
-    if (staleCursor(e) && mine === token && listing.value === cur) await loadDir(r.spaceId, r.dirId, true, PAGE)
+    if (staleCursor(e) && mine === token && listing.value === cur) await again()
   } finally {
     loadingMore.value = false
   }
