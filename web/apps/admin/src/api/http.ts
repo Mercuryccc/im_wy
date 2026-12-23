@@ -44,6 +44,9 @@ const REASONS: Record<string, string> = {
   isolated: '移动后会和一条启用中的部门隔离规则冲突，请先改规则',
 }
 
+/** 弹窗里没有对应的输入框时：把字段错误写成一句话；不是字段错误的原样返回，给 failResult 用。 */
+export const reasonOf = (e: unknown, extra: Record<string, string> = {}): unknown => Object.values(fieldErrors(e, extra))[0] ?? e
+
 /** 接口返回的字段错误（details.fields：字段 → 原因）；其他错误返回空对象。 */
 export function fieldErrors(e: unknown, extra: Record<string, string> = {}): Record<string, string> {
   if (!(e instanceof ApiError) || e.code !== 'invalid_request') return {}
