@@ -3,6 +3,7 @@ package file
 import (
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -103,6 +104,29 @@ type blobRef struct {
 	wrapped []byte
 	size    int64
 	etag    string
+	data    []byte // 不为空时直接输出它，不读磁盘（文本预览转好编码的内容）
+}
+
+// content 是可以按区间输出的内容。
+type content interface {
+	Copy(w io.Writer, off, n int64) (int64, error)
+	io.Closer
+}
+
+type memContent []byte
+
+func (m memContent) Copy(w io.Writer, off, n int64) (int64, error) {
+	k, err := w.Write(m[off : off+n])
+	return int64(k), err
+}
+
+func (memContent) Close() error { return nil }
+
+func (s *Service) open(b blobRef) (content, error) {
+	if b.data != nil {
+		return memContent(b.data), nil
+	}
+	return s.disk.OpenBlob(b.id, b.wrapped, b.size)
 }
 
 // mainBlob 是文件本身的 blob，ETag 是整个文件的 SHA-256。
@@ -121,7 +145,7 @@ func (h *Handler) serve(c *gin.Context, name string, b blobRef, contentType stri
 			map[string]any{"size": b.size}))
 		return
 	}
-	r, err := h.svc.disk.OpenBlob(b.id, b.wrapped, b.size)
+	r, err := h.svc.open(b)
 	if err != nil {
 		h.fail(c, err)
 		return

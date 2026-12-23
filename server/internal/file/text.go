@@ -160,18 +160,22 @@ func (s *Service) plainText(id BlobID, wrapped []byte, size int64) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
+	return cutUTF8(decodeText(raw, size > textMax), textMax), nil
+}
+
+// decodeText 把文本转成 UTF-8：本来就是合法 UTF-8 时照用，否则按 GB18030 解码，解不出的字节换成 U+FFFD。
+// cut 表示 raw 只是文件的开头，截在字符中间时去掉末尾不完整的字符。
+func decodeText(raw []byte, cut bool) []byte {
 	t := raw
-	if size > textMax { // 截在了字符中间时去掉不完整的字符
-		t = cutUTF8(raw, textMax)
+	if cut {
+		t = cutUTF8(raw, len(raw))
 	}
 	if utf8.Valid(t) {
-		return t, nil
+		return t
 	}
-	gb, err := simplifiedchinese.GB18030.NewDecoder().Bytes(raw)
-	if err != nil {
-		return nil, badText{err}
-	}
-	return cutUTF8(gb, textMax), nil
+	out := make([]byte, 3*len(raw))                                             // 每个字节最多变成 3 字节
+	n, _, _ := simplifiedchinese.GB18030.NewDecoder().Transform(out, raw, !cut) // 只会因末尾字符不完整而报错
+	return out[:n]
 }
 
 // cutUTF8 把 b 截到不超过 n 字节，并去掉末尾不完整的字符。

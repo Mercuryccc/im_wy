@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -21,7 +22,7 @@ func (s *Service) Preview(ctx context.Context, userID, fileID int64) (*protocol.
 	if err != nil {
 		return nil, err
 	}
-	p := previewOf(f.Name)
+	p := previewOf(f)
 	return &p, nil
 }
 
@@ -67,8 +68,20 @@ func (h *Handler) thumbnail(c *gin.Context) {
 	h.serve(c, f.Name, b, "image/jpeg", func() {}) // 缩略图不记操作日志
 }
 
+// textBlob 是文本文件的预览内容：前 1 MB 转成 UTF-8。ETag 在原文件的后面加 -text，和下载原文件的区分开。
+func (s *Service) textBlob(f db.GetFileRow) (blobRef, error) {
+	b := mainBlob(f)
+	raw, err := s.readBlob(b.id, b.wrapped, b.size, textMax)
+	if err != nil {
+		return blobRef{}, err
+	}
+	b.data = decodeText(raw, f.Size > textMax)
+	b.size, b.etag = int64(len(b.data)), strings.TrimSuffix(b.etag, `"`)+`-text"`
+	return b, nil
+}
+
 // previewContent 是预览内容（files.md「GET /api/v1/files/{file_id}/preview/content」）：图片、PDF 返回原文件，
-// 写操作日志 file.preview；Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入。
+// 文本返回转成 UTF-8 的前 1 MB；写操作日志 file.preview。
 func (h *Handler) previewContent(c *gin.Context) {
 	id, ok := h.fileID(c)
 	if !ok {
@@ -80,12 +93,19 @@ func (h *Handler) previewContent(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	p := previewOf(f.Name)
+	p := previewOf(f)
 	if p.Status != protocol.FilePreviewStatusReady {
 		h.fail(c, errUnavailable(p.Reason))
 		return
 	}
-	h.serve(c, f.Name, mainBlob(f), p.ContentType, func() {
+	b := mainBlob(f)
+	if p.Kind == protocol.FilePreviewKindText {
+		if b, err = h.svc.textBlob(f); err != nil {
+			h.fail(c, err)
+			return
+		}
+	}
+	h.serve(c, f.Name, b, p.ContentType, func() {
 		h.svc.audit(c.Request.Context(), auditPreview, userID, deviceID, c.ClientIP(), f, false)
 	})
 }

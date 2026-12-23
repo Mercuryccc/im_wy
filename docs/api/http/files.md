@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图由 im-worker 生成；Office 转换和文本预览还没有接上，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图由 im-worker 生成；Office 转换还没有接上，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换由「公告与文件库 · 公告、文件库与 Office 预览」接入），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。
@@ -645,12 +645,16 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
   - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、加了密码、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker。子进程的错误输出不收，免得文件内容进日志。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
-- `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；其他类型按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
+- `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；不是 `ready` 的按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
+- 文本预览：
+  - `truncated` 按原文件是否超过 1 MB（1,048,576 字节）定。返回的是原文件前 1 MB 转码后的全部内容，GBK 文本转成 UTF-8 后会超过 1 MB，最多约 1.5 MB。
+  - 只有取到的前 1 MB 不是合法 UTF-8 时才按 GB18030 解码，解不出的字节换成 U+FFFD，不报错；UTF-8 的 BOM 原样返回。
+  - `Range`、`Content-Length` 按转码后的内容算；`ETag` 是原文件的 `ETag` 加 `-text`，和下载原文件的不同。
 - 「在消息里使用文件」：`msg.send` 的图片、文件、表情（检查顺序见 [../ws.md](../ws.md#实现说明)）和转发（见 [convs.md](convs.md#实现说明)）都已接上，文件库的文件“发到会话”也走这里：按本人能不能访问所在的目录项判断，在会话里新建一条聊天文件记录。
 - 头像：用途为 `avatar` 的文件记录由 [org.md](org.md#put-apiv1orgmeavatar) 的上传头像接口经 `server/internal/file` 的 `SaveAvatar` 建立，同一内容不重复存储，建立时就记下 `bound_at`；换下来的记录由 org 删除。头像不生成缩略图，也不能经本文的接口访问（`not_found`）。
 - 表情加进收藏、换上头像时给本人的文件记录记下 `bound_at`，所以「无人引用的文件」只会删上传后 7 天还没用掉的。
 - 文件对象：
-  - `preview`：图片和 PDF 为 `ready`；Office 和文本文件在「公告与文件库 · 公告、文件库与 Office 预览」接上之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
+  - `preview`：图片和 PDF 为 `ready`；文本文件为 `ready`；Office 文件在「公告与文件库 · 公告、文件库与 Office 预览」接上 Office 转换之前为 `unsupported`（`reason` 为 `type_unsupported`）；HTML、SVG 等为 `unsafe_type`。
   - `thumb_status`：见「缩略图任务」；完成上传的响应里图片一般是 `pending`，客户端先显示占位，稍后再取缩略图。
 
 ## 待确认

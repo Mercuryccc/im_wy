@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 func TestPreview(t *testing.T) {
@@ -78,5 +80,74 @@ func TestPreview(t *testing.T) {
 	}
 	if len(audit.got) != 2 {
 		t.Errorf("缩略图不应记操作日志：%+v", audit.got)
+	}
+}
+
+func TestTextPreview(t *testing.T) {
+	e := newEnv(t)
+	audit := &recAuditor{}
+	e.svc.kv, e.svc.auditor = memKV{}, audit
+	h := e.router()
+	conv := e.group(t, map[int64]string{1: "active"})
+	file := func(name string, data []byte) string {
+		id := e.file(t, 1, "chat", conv, data)
+		e.exec(t, "UPDATE files SET name = ? WHERE id = ?", name, id)
+		return "/api/v1/files/" + strconv.FormatInt(id, 10) + "/preview"
+	}
+	gbk := func(s string) []byte {
+		b, err := simplifiedchinese.GBK.NewEncoder().Bytes([]byte(s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	pad := strings.Repeat("a", textMax-1)
+	half := strings.Repeat("值班", textMax/4) // GBK 正好 1 MB，转成 UTF-8 是 1.5 MB，不能截掉
+	for _, c := range []struct {
+		name      string
+		data      []byte
+		want      string
+		truncated bool
+	}{
+		{"值班表.txt", []byte("周一 王强\n"), "周一 王强\n", false},
+		{"旧导出.csv", gbk("姓名,部门\n"), "姓名,部门\n", false},
+		{"GBK 正好 1 MB.log", gbk(half), half, false},
+		{"长日志.log", []byte(pad + "中文结尾"), pad, true},
+		{"长日志 GBK.log", gbk("中" + pad + "文结尾"), "中" + pad[:textMax-2], true},
+		{"长日志 GBK 截在字中间.log", gbk("中" + pad[:textMax-3] + "文结尾"), "中" + pad[:textMax-3], true},
+		{"脚本.js", []byte("<script>alert(1)</script>"), "<script>alert(1)</script>", false},
+	} {
+		url := file(c.name, c.data)
+		want := `{"kind":"text","status":"ready","content_type":"text/plain; charset=utf-8"`
+		if c.truncated {
+			want += `,"truncated":true`
+		}
+		if w := do(t, h, "GET", url, nil, nil); w.Code != 200 || w.Body.String() != want+"}" {
+			t.Errorf("%s 的预览状态 = %d %s", c.name, w.Code, w.Body)
+		}
+		w := do(t, h, "GET", url+"/content", nil, nil)
+		hd := w.Header()
+		if w.Code != 200 || w.Body.String() != c.want || hd.Get("Content-Type") != "text/plain; charset=utf-8" ||
+			hd.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(hd.Get("Content-Disposition"), "attachment;") ||
+			hd.Get("Content-Length") != strconv.Itoa(len(c.want)) {
+			t.Errorf("%s 的预览内容 = %d，%d 字节，应为 %d 字节；%v", c.name, w.Code, w.Body.Len(), len(c.want), hd)
+		}
+	}
+	// 区间按转码后的内容算；If-Range 用原文件的 ETag 对不上，返回全部
+	url := file("区间.txt", gbk("值班表"))
+	w := do(t, h, "GET", url+"/content", nil, map[string]string{"Range": "bytes=3-5"})
+	if w.Code != 206 || w.Body.String() != "班" || w.Header().Get("Content-Range") != "bytes 3-5/9" {
+		t.Errorf("区间 = %d %q %v", w.Code, w.Body, w.Header())
+	}
+	orig := strings.Replace(w.Header().Get("ETag"), "-text", "", 1)
+	w = do(t, h, "GET", url+"/content", nil, map[string]string{"Range": "bytes=3-5", "If-Range": orig})
+	if w.Code != 200 || w.Body.String() != "值班表" {
+		t.Errorf("If-Range 对不上 = %d %q", w.Code, w.Body)
+	}
+	if len(audit.got) != 8 || audit.got[7].Action != "file.preview" {
+		t.Errorf("操作日志 %d 条，应每个文件一条", len(audit.got))
+	}
+	if w := do(t, h, "GET", url+"/content", nil, map[string]string{"X-User": "2"}); w.Code != 404 {
+		t.Errorf("不是成员 = %d", w.Code)
 	}
 }
