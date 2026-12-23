@@ -30,7 +30,14 @@ mysql_password=$(password MYSQL_PASSWORD)
 redis_password=$(password REDIS_PASSWORD)
 rabbitmq_password=$(password RABBITMQ_PASSWORD)
 elastic_password=$(password ELASTIC_PASSWORD)
-export IM_MYSQL_DSN="${IM_MYSQL_DSN:-im:$mysql_password@tcp(127.0.0.1:3306)/im}"
+if [[ -z ${IM_MYSQL_DSN:-} ]]; then
+  export IM_MYSQL_DSN="im:$mysql_password@tcp(127.0.0.1:3306)/im"
+  # 和服务器上一样：用管理账号迁移，迁移后 im 账号只能读写数据，操作日志只能查和写
+  if [[ ${1:-} == migrate ]]; then
+    mysql_root_password=$(password MYSQL_ROOT_PASSWORD)
+    export IM_MYSQL_ADMIN_DSN="root:$mysql_root_password@tcp(127.0.0.1:3306)/im"
+  fi
+fi
 if [[ -z ${IM_REDIS_ADDR:-} ]]; then
   export IM_REDIS_ADDR=127.0.0.1:6379 IM_REDIS_PASSWORD="$redis_password"
 fi

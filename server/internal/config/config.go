@@ -33,6 +33,13 @@ type Config struct {
 	// 环境变量 IM_MYSQL_DSN。imserver migrate 和不开接口桩的 imserver serve 必须设置；
 	// 时区、字符集和隔离级别由程序统一设置（internal/mysql），DSN 里不用写。DSN 含口令，不要写进日志。
 	MySQLDSN string
+	// MySQLAdminDSN 是能建表和授权的账号，只有 imserver migrate 用，环境变量 IM_MYSQL_ADMIN_DSN。设置后用它迁移，
+	// 迁移完把 MySQLDSN 的账号限制成只能读写数据，对操作日志 audit_log 只能查和写（internal/mysql 的 AppGrants）；
+	// 不设时用 MySQLDSN 迁移，也不改权限（本机测试、CI）。服务器上必须设置。
+	MySQLAdminDSN string
+	// MySQLAuditDSN 是 imctl audit prune 用的账号，环境变量 IM_MYSQL_AUDIT_DSN；imserver migrate 时也设了的话，
+	// 给它 audit_log 的查询、写入、删除和 settings 的查询权限。
+	MySQLAuditDSN string
 	// ClientDir 是客户端目录：离线包里的发布清单 release.json 和安装包、签名、接入文档（docs/api/http/client.md）。
 	// 环境变量 IM_CLIENT_DIR；不设置时不提供客户端版本和安装包。服务器上的具体路径由「imctl、离线包、备份恢复与升级」定。
 	ClientDir string
@@ -90,6 +97,8 @@ func FromEnv() (Config, error) {
 		c.ShutdownTimeout = d
 	}
 	c.MySQLDSN = os.Getenv("IM_MYSQL_DSN")
+	c.MySQLAdminDSN = os.Getenv("IM_MYSQL_ADMIN_DSN")
+	c.MySQLAuditDSN = os.Getenv("IM_MYSQL_AUDIT_DSN")
 	c.ClientDir = os.Getenv("IM_CLIENT_DIR")
 	c.RedisAddr = os.Getenv("IM_REDIS_ADDR")
 	c.RedisPassword = os.Getenv("IM_REDIS_PASSWORD")

@@ -33,7 +33,7 @@ func auditCmd(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name, dsn := "IM_MYSQL_DSN", cfg.MySQLDSN
 	if args[0] == "prune" {
-		name, dsn = "IM_MYSQL_AUDIT_DSN", os.Getenv("IM_MYSQL_AUDIT_DSN")
+		name, dsn = "IM_MYSQL_AUDIT_DSN", cfg.MySQLAuditDSN
 	}
 	if dsn == "" {
 		return fmt.Errorf("没有设置 %s（MySQL 地址）", name)
