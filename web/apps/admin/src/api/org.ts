@@ -2,7 +2,7 @@
 import { ApiError } from '@im/core'
 import type {
   AdminDept, AdminDeptCreateRequest, AdminDeptListResponse, AdminDeptUpdateRequest, AdminPasswordResetResponse, AdminRoleGrant,
-  AdminUser, AdminUserBatchRequest, AdminUserBatchResponse, AdminUserCreateRequest, AdminUserCreateResponse, AdminUserDisableResponse,
+  AdminRegistration, AdminRegistrationListRequest, AdminRegistrationListResponse, AdminUser, AdminUserBatchRequest, AdminUserBatchResponse, AdminUserCreateRequest, AdminUserCreateResponse, AdminUserDisableResponse,
   AdminUserExportRequest, AdminUserListRequest, AdminUserListResponse, AdminUserSearchHit, AdminUserSearchResponse, AdminUserUpdateRequest,
 } from '@im/protocol'
 import { download, rest } from './http'
@@ -17,6 +17,11 @@ export const unlockUser = (id: number): Promise<void> => rest.post(`/admin/users
 export const batchUsers = (req: AdminUserBatchRequest): Promise<AdminUserBatchResponse> => rest.post('/admin/users/batch', req)
 export const exportUsers = (req: AdminUserExportRequest): Promise<string> => download('POST', '/admin/users/export', req)
 export const setRoles = (id: number, roles: AdminRoleGrant[]): Promise<AdminUser> => rest.put(`/admin/users/${id}/roles`, { roles })
+
+/** version 是看到的那条申请的版本，申请人之后又改过时服务端不受理。 */
+export const listRegistrations = (query: AdminRegistrationListRequest): Promise<AdminRegistrationListResponse> => rest.get('/admin/registrations', query)
+export const approveRegistration = (id: number, version: number): Promise<AdminRegistration> => rest.post(`/admin/registrations/${id}/approve`, { version })
+export const rejectRegistration = (id: number, version: number, reason: string): Promise<AdminRegistration> => rest.post(`/admin/registrations/${id}/reject`, { version, reason })
 
 export const listDepts = async (): Promise<AdminDept[]> => (await rest.get<AdminDeptListResponse>('/admin/depts')).items
 export const createDept = (req: AdminDeptCreateRequest): Promise<AdminDept> => rest.post('/admin/depts', req)

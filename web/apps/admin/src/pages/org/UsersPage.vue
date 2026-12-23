@@ -4,14 +4,15 @@
  * 系统管理员看全部；部门管理员只看到管理范围（所管部门及下级部门），由服务端按角色过滤。
  */
 import type { AdminUser, AdminUserCreateResponse, AdminUserExportRequest } from '@im/protocol'
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useAuthStore } from '../../auth'
 import { exportUsers } from '../../api/org'
 import MenuIcon from '../../components/MenuIcon.vue'
-import { AdminPage, NoteBar, failResult, okResult } from '../../components/common'
+import { AdminPage, NoteBar, PageTabs, failResult, okResult } from '../../components/common'
 import DeptActions from './DeptActions.vue'
 import DeptTree from './DeptTree.vue'
 import PasswordDialog from './PasswordDialog.vue'
+import RegPanel from './RegPanel.vue'
 import { useLimits } from './limits'
 import UserActions from './UserActions.vue'
 import UserDrawer from './UserDrawer.vue'
@@ -29,6 +30,13 @@ const passwords = ref<InstanceType<typeof PasswordDialog>>()
 const actions = ref<InstanceType<typeof UserActions>>()
 const blocked = useLimits(depts)
 const exporting = ref(false)
+const regs = ref<InstanceType<typeof RegPanel>>()
+const tab = ref<'users' | 'regs'>('users')
+const tabs = computed(() => [
+  // 管多个部门时，同一个人可能在几个部门里，加起来不准，就不显示
+  { key: 'users' as const, label: '人员', count: depts.tops.value.length === 1 ? depts.tops.value[0]!.total_count : undefined },
+  { key: 'regs' as const, label: '注册审核', count: regs.value?.pendingCount, todo: true },
+])
 
 /** 第一次取到部门树、或选中的部门没有了：选管理范围最上面的部门。 */
 watch(depts.tops, (tops) => {
@@ -110,7 +118,15 @@ function onCreated(res: AdminUserCreateResponse): void {
     <NoteBar>
       组织由本系统维护：人员和部门在这里新建和编辑{{ auth.isSysadmin ? '，也可以用 Excel 模板批量导入' : '' }}；自助注册的账号审核通过后加入。
     </NoteBar>
-    <div class="cols">
+    <PageTabs
+      v-model="tab"
+      :tabs="tabs"
+      label="人员与审核"
+    />
+    <div
+      v-show="tab === 'users'"
+      class="cols"
+    >
       <DeptTree
         v-model="deptId"
         :store="depts"
@@ -151,6 +167,12 @@ function onCreated(res: AdminUserCreateResponse): void {
         @export="doExport"
       />
     </div>
+    <RegPanel
+      v-show="tab === 'regs'"
+      ref="regs"
+      :store="depts"
+      @approved="reload"
+    />
     <UserDrawer
       ref="drawer"
       :store="depts"

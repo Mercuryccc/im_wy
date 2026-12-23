@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterAll, expect, vi } from 'vitest'
 import type { Component } from 'vue'
 import { useAuthStore, type AdminRole } from '../../auth'
-import { resetClient } from './fake-client'
+import { on, resetClient } from './fake-client'
 
 const wait = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
 let mounted: { unmount: () => void } | undefined
@@ -27,6 +27,8 @@ afterAll(async () => {
 export function reset(): void {
   close()
   resetClient()
+  // 人员页面打开就会取注册申请（页签上的数字）
+  on('GET /admin/registrations', () => ({ items: [], total: 0, pending_count: 0 }))
 }
 
 /** 挂一个页面：真的 Element Plus，弹窗和抽屉也在 document.body 里。 */
@@ -41,7 +43,7 @@ export async function open(page: Component, props: Record<string, unknown> = {},
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: [role], deptIds } })
-  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus] } })
+  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus], stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await settle()
 }
 
