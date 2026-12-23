@@ -15,4 +15,7 @@ export function userState(u: Pick<AdminUser, 'state' | 'disabled_reason'>): { ki
   return u.state === 'disabled' && u.disabled_reason ? { kind: s.kind, text: `${s.text} · ${u.disabled_reason}` } : s
 }
 
+export const PLATFORMS: Record<string, string> = { windows: 'Windows 客户端', web: '浏览器', android: '安卓 App', harmony: '鸿蒙 App' }
+export const platformName = (key?: string): string => (key ? (PLATFORMS[key] ?? key) : '未知终端')
+
 export const USER_SOURCES: Record<string, string> = { builtin: '系统内置', manual: '后台新建', import: 'Excel 导入', register: '自助注册' }
