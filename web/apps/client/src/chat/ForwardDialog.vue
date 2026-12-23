@@ -277,6 +277,10 @@ function dropBad(): void {
 .cr:hover {
   background: var(--hv);
 }
+/* 不能选的也要看得清名字和原因 */
+.cr:has(input:disabled) {
+  color: var(--ink3);
+}
 .crn {
   flex: 1;
   min-width: 0;
