@@ -239,7 +239,7 @@
 | `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引（用 imctl 发起时写一条，带系统账号；结束时再写一条结果） | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
 | `ops.admin_create`、`ops.admin_reset_password` | 在服务器上创建系统内置管理员、重置它的密码（`target` 为 `user:<内置管理员的用户 ID>`；`detail` 为 `os_user`、`host`，重置时另有 `revoked_devices`，创建时一起建了最上级部门、作废了注册申请的另有 `root_dept_id`、`voided_registrations`） | [auth.md](auth.md#内置管理员) |
-| `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |
+| `file.download`、`file.preview`、`file.upload_cleanup` | 下载文件、预览文件、清理没有用掉的文件（自动任务） | [files.md](files.md) |
 | `space.open`、`mkdir`、`add_file`、`rename`、`move`、`delete`、`restore`、`set_perm`、`set_quota` | 文件库操作 | [spaces.md](spaces.md) |
 | `space.restore_version`、`share`、`purge`、`empty_trash`、`trash_purge`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、清理到期的回收站（自动任务）、后台删除空间 | [spaces.md](spaces.md) |
 | `notice.publish`、`notice.remind`、`notice.recall` | 发布、提醒、撤回公告 | [notices.md](notices.md) |

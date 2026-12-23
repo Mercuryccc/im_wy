@@ -79,6 +79,7 @@ type Querier interface {
 	DeleteEntriesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteExpiredFilesOf(ctx context.Context, ids [][]byte) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
+	DeleteExpiredUpload(ctx context.Context, arg DeleteExpiredUploadParams) error
 	DeleteFiles(ctx context.Context, ids []int64) (int64, error)
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
 	// 转发请求的结果只用来认出 24 小时内的重试。
@@ -107,6 +108,8 @@ type Querier interface {
 	DeleteSpaceShares(ctx context.Context, arg DeleteSpaceSharesParams) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
+	// 上传后一直没被用掉的文件记录，走 idx_files_unbound。
+	DeleteUnusedFiles(ctx context.Context, createdAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
 	DeleteUserDepartments(ctx context.Context, userID int64) error
 	DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) error
@@ -139,6 +142,7 @@ type Querier interface {
 	// 保留期清理（server/internal/retention）。
 	// 最早的一批到期消息，走 idx_messages_created。
 	ExpiredMessages(ctx context.Context, arg ExpiredMessagesParams) ([][]byte, error)
+	ExpiredUploads(ctx context.Context, expiresAt time.Time) ([][]byte, error)
 	FailImport(ctx context.Context, arg FailImportParams) error
 	FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
@@ -169,6 +173,8 @@ type Querier interface {
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetDeviceCert(ctx context.Context, serial string) (DeviceCert, error)
+	// 记录已按保留期删掉、所在消息还在的聊天文件：判断 user_id 原来能不能访问要用的。
+	GetExpiredFile(ctx context.Context, arg GetExpiredFileParams) (GetExpiredFileRow, error)
 	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
 	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态、是不是所在公告的接收人（公告没撤回）。
 	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
@@ -413,6 +419,8 @@ type Querier interface {
 	RecentUnder(ctx context.Context, arg RecentUnderParams) ([]SpaceEntry, error)
 	// 从草稿里去掉的附件，没发布的改回没用掉，之后按无人引用清理。
 	ReleaseNoticeFiles(ctx context.Context, ids []int64) error
+	// 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
+	RemovedStickerFiles(ctx context.Context, boundAt sql.NullTime) ([]int64, error)
 	RenameFile(ctx context.Context, arg RenameFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error

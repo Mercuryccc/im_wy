@@ -215,3 +215,27 @@ INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, spa
 SELECT f.blob_id, sqlc.arg(name), sqlc.arg(mime), 'user', sqlc.arg(uploader_id), 'space', sqlc.arg(space_id),
        sqlc.arg(bound_at), sqlc.arg(created_at)
 FROM files f WHERE f.id = sqlc.arg(id);
+
+-- name: GetExpiredFile :one
+-- 记录已按保留期删掉、所在消息还在的聊天文件：判断 user_id 原来能不能访问要用的。
+SELECT m.seq, m.recalled_at, cm.status, cm.joined_seq, cm.left_seq
+FROM expired_files x
+JOIN messages m ON m.id = x.msg_id AND m.conv_id = x.conv_id
+JOIN conversation_members cm ON cm.conv_id = x.conv_id AND cm.user_id = sqlc.arg(user_id)
+WHERE x.id = sqlc.arg(id);
+
+-- name: ExpiredUploads :many
+SELECT id FROM upload_sessions WHERE expires_at < ? LIMIT 500;
+
+-- name: DeleteExpiredUpload :exec
+DELETE FROM upload_sessions WHERE id = ? AND expires_at < ?;
+
+-- name: DeleteUnusedFiles :execrows
+-- 上传后一直没被用掉的文件记录，走 idx_files_unbound。
+DELETE FROM files WHERE bound_at IS NULL AND created_at < ? LIMIT 5000;
+
+-- name: RemovedStickerFiles :many
+-- 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
+SELECT f.id FROM files f
+WHERE f.purpose = 'sticker' AND f.bound_at < ? AND NOT EXISTS (SELECT 1 FROM user_stickers s WHERE s.file_id = f.id)
+LIMIT 5000;

@@ -46,11 +46,11 @@ func errFileNotFound() error {
 }
 
 // access 取出 userID 有权访问的文件（files.md「访问权限」），每次请求都重新判断。无权访问的一律 not_found；
-// 有权访问、但所在消息已撤回的是 file_gone。管理员在这里没有额外权限。
+// 有权访问、但所在消息已撤回或已过保留期的是 file_gone。管理员在这里没有额外权限。
 func (s *Service) access(ctx context.Context, userID, fileID int64) (db.GetFileRow, error) {
 	f, err := s.q.GetFile(ctx, db.GetFileParams{UserID: userID, ID: fileID})
 	if errors.Is(err, sql.ErrNoRows) {
-		return f, errFileNotFound()
+		return f, s.expired(ctx, userID, fileID)
 	} else if err != nil {
 		return f, err
 	}
@@ -65,13 +65,7 @@ func (s *Service) access(ctx context.Context, userID, fileID int64) (db.GetFileR
 		if !f.MsgSeq.Valid || !f.MemberStatus.Valid {
 			break
 		}
-		seq := f.MsgSeq.Int64
-		switch f.MemberStatus.String {
-		case protocol.ConvStatusActive: // 入群前的消息看不到
-			ok = seq > f.JoinedSeq.Int64
-		case protocol.ConvStatusDissolved: // 解散时的成员仍能访问解散前的消息
-			ok = seq > f.JoinedSeq.Int64 && seq <= f.LeftSeq.Int64
-		} // 退群、被移出后不能访问
+		ok = sees(f.MemberStatus.String, f.MsgSeq.Int64, f.JoinedSeq.Int64, f.LeftSeq.Int64)
 	case protocol.FilePurposeSticker:
 		ok = own // 收藏的表情只有收藏它的人
 	case protocol.FilePurposeSpace:
@@ -87,9 +81,38 @@ func (s *Service) access(ctx context.Context, userID, fileID int64) (db.GetFileR
 		return f, errFileNotFound()
 	}
 	if f.RecalledAt.Valid {
-		return f, fail(http.StatusGone, protocol.CodeFileGone, "所在消息已撤回", map[string]any{"reason": protocol.FileGoneRecalled})
+		return f, errRecalled()
 	}
 	return f, nil
+}
+
+func errRecalled() error {
+	return fail(http.StatusGone, protocol.CodeFileGone, "所在消息已撤回", map[string]any{"reason": protocol.FileGoneRecalled})
+}
+
+// sees 报告成员能不能看到会话里序号为 seq 的消息。
+func sees(status string, seq, joined, left int64) bool {
+	switch status {
+	case protocol.ConvStatusActive: // 入群前的消息看不到
+		return seq > joined
+	case protocol.ConvStatusDissolved: // 解散时的成员仍能访问解散前的消息
+		return seq > joined && seq <= left
+	}
+	return false // 退群、被移出后不能访问
+}
+
+// expired 是文件记录已经不在时的错误：按保留期删掉、原来能访问的是 file_gone，其他的都是 not_found。
+func (s *Service) expired(ctx context.Context, userID, fileID int64) error {
+	x, err := s.q.GetExpiredFile(ctx, db.GetExpiredFileParams{UserID: userID, ID: fileID})
+	switch {
+	case errors.Is(err, sql.ErrNoRows) || err == nil && !sees(x.Status, x.Seq, x.JoinedSeq, x.LeftSeq.Int64):
+		return errFileNotFound()
+	case err != nil:
+		return err
+	case x.RecalledAt.Valid:
+		return errRecalled()
+	}
+	return fail(http.StatusGone, protocol.CodeFileGone, "文件已过保留期", map[string]any{"reason": protocol.FileGoneExpired})
 }
 
 // Info 是文件信息（files.md「GET /api/v1/files/{file_id}」）。
