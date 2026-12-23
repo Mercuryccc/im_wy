@@ -176,7 +176,12 @@ type Querier interface {
 	// 含已删除的部门（增量同步要把它们放进 removed_dept_ids）。
 	// leader_ids 可为 NULL，而生成的 json.RawMessage 读不了 NULL，所以 NULL 读成空数组（两个参数都是 JSON 类型，结果也是）。
 	ListDepartments(ctx context.Context) ([]ListDepartmentsRow, error)
+	// 全部群的在会话中的成员。
+	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
+	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
+	// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
+	ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) ([]ListP2PDevicesRow, error)
 	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
 	// 本人的收藏表情，按排好的顺序。
 	ListStickers(ctx context.Context, userID int64) ([]ListStickersRow, error)
@@ -332,6 +337,8 @@ type Querier interface {
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
 	SetDeviceConnected(ctx context.Context, arg SetDeviceConnectedParams) error
 	SetDeviceLogin(ctx context.Context, arg SetDeviceLoginParams) error
+	// 终端建连时上报的局域网地址（没有时为 NULL）和直连端口。
+	SetDeviceP2P(ctx context.Context, arg SetDeviceP2PParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error

@@ -490,6 +490,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 - 连接表在 im-server 进程内（技术设计「实时推送不经过队列」，单活）；按用户推送时只推给本进程上的连接。
 - `auth` 先校验令牌和设备，再检查版本：最低版本按令牌所属终端的类型取（[http/client.md](http/client.md#最低版本)）。`client_version` 没传或不是三段数字时回 `invalid_request`（`fields.client_version` 为 `required` 或 `invalid`）并以 4001 断开（待确认 3）。
 - 认证成功后在 Redis 里记终端在线（`server/internal/kv` 的 `Presences`），每次 `ping` 续期，90 秒没续期算离线；终端表的 `client_version`、来源 IP、`last_seen_at` 在建连和断开时写，服务异常退出时 `last_seen_at` 停在最近一次建连的时间。
+- `lan_addrs`、`p2p_port` 只对参与降级的终端类型有用，存进终端表，处理规则见 [offline.md](offline.md)「实现说明」；没传或不合格不影响认证，只是这个终端不进地址表。
 - 每条连接同时处理最多 8 个可并发的请求帧，`msg.send` 这类按顺序处理的帧最多排队 64 个，满了暂停读这条连接；推给客户端的帧最多排队 256 个，满了说明客户端读得太慢，以 1011 断开。已开始处理的请求不随连接断开而取消（已写库的消息照常推给其他人）。
 - `msg.send`（`server/internal/im`）：
   - 先看消息 ID 是否已有：同一发送者、同一会话的直接返回第一次的结果（之后被移出、禁言也一样），别的会话或别的发送者用过的回 `conflict`；然后才做其余校验。

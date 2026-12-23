@@ -220,3 +220,28 @@ func TestRevokeSessionReasons(t *testing.T) {
 		t.Errorf("版本号 = %+v %v", l, err)
 	}
 }
+
+// 每次建连用这次上报的地址整体替换原来的，不能直连的地址不要；浏览器端不记。
+func TestConnectedSavesAddrs(t *testing.T) {
+	e := newEnv(t)
+	win, web := e.login(9, "dv_a", protocol.PlatformWindows), e.login(9, "dv_w", protocol.PlatformWeb)
+	for _, tc := range []struct {
+		dev   Device
+		addrs []string
+		port  int
+		want  string
+	}{
+		{win, []string{"127.0.0.1", "169.254.1.1", "fe80::1", "192.0.2.2", "x", "192.0.2.2", "0.0.0.0", "224.0.0.1", "198.51.100.2"}, 70000,
+			`["192.0.2.2", "198.51.100.2"] 47100`},
+		{win, []string{"192.0.2.3"}, 47200, `["192.0.2.3"] 47200`},
+		{win, nil, 0, "NULL 47100"},
+		{web, []string{"192.0.2.3"}, 47200, "NULL 0"},
+	} {
+		e.svc.Connected(context.Background(), gateway.Identity{UserID: 9, DeviceID: tc.dev.DeviceID, Platform: tc.dev.Platform},
+			protocol.WSAuthRequest{LanAddrs: tc.addrs, P2PPort: tc.port})
+		var got string
+		if err := e.db.QueryRow("SELECT CONCAT(COALESCE(CAST(lan_addrs AS CHAR), 'NULL'), ' ', p2p_port) FROM devices WHERE id = ?", tc.dev.DeviceID).Scan(&got); err != nil || got != tc.want {
+			t.Errorf("%v：存成 %s %v，应该是 %s", tc.addrs, got, err, tc.want)
+		}
+	}
+}
