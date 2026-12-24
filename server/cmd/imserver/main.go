@@ -43,6 +43,7 @@ import (
 	"im/server/internal/notice"
 	"im/server/internal/open"
 	"im/server/internal/org"
+	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 	"im/server/internal/retention"
 	"im/server/internal/search"
@@ -183,7 +184,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Settings: params, Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
 		go caSvc.Run(ctx)
-		login.OnConnected = caSvc.Connected
+		expiry := retention.NewNotifier(db, params, gw, slog.Default())
+		go expiry.Run(ctx)
+		login.OnConnected = func(ctx context.Context, id gateway.Identity, req protocol.WSAuthRequest) {
+			caSvc.Connected(ctx, id, req)
+			expiry.Connected(ctx, id.DeviceID)
+		}
 		authStore := auth.NewMySQLStore(db)
 		authStore.SetCerts(caSvc)
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),

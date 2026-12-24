@@ -251,6 +251,8 @@ type Querier interface {
 	LastAuditLog(ctx context.Context) (LastAuditLogRow, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
 	LastMessages(ctx context.Context, userID int64) ([]Message, error)
+	// 最近一次做完的保留期清理。
+	LastRetention(ctx context.Context) (LastRetentionRow, error)
 	// 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
 	LeaveMembers(ctx context.Context, arg LeaveMembersParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
