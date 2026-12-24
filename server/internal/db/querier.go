@@ -715,6 +715,8 @@ type Querier interface {
 	StartImport(ctx context.Context, arg StartImportParams) error
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
+	// 摘要用到的提问（序号从 first_seq 到 upto）还能不能用：第一个还在（没过保留期），since 以后没有撤回过。
+	SummaryFresh(ctx context.Context, arg SummaryFreshParams) (sql.NullBool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	TouchApp(ctx context.Context, arg TouchAppParams) error
 	TouchDepartments(ctx context.Context, arg TouchDepartmentsParams) error

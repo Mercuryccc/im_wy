@@ -116,6 +116,8 @@ func TestStream(t *testing.T) {
 		"没有文字但给了用量": {raw(`data: {"choices":[{"delta":{},"finish_reason":"abort"}],"usage":{"prompt_tokens":30,"completion_tokens":0}}`), "", tokens{30, 0}, "模型服务中途停止（abort）", true, true},
 		"断在中间":      {raw(hi), "你好", tokens{6, 2}, "回答没有结束就断开了", true, true},
 		"没有文字":      {raw(`data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}`), "", tokens{}, "模型没有返回文字", true, false},
+		"只有空白":      {says("\n", "\n "), "", tokens{30, 12}, "模型没有返回文字", true, false},
+		"空白后有正文":    {says("\n", "\n你", "好"), "\n\n你好", tokens{30, 12}, "", false, false},
 		"流里报错":      {raw(`data: {"error":{"message":"key sk-1234 busy","type":"overloaded_error"}}`), "", tokens{}, "模型服务出错（overloaded_error）", true, true},
 		"不是流式":      {raw(`{"choices":[{"message":{"content":"你好"}}]}`), "", tokens{}, "回答没有结束就断开了", true, true},
 		"格式不对":      {raw("data: <html>"), "", tokens{}, "返回的内容不是 OpenAI 兼容的格式", true, true},

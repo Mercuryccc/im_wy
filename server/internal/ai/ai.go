@@ -37,6 +37,7 @@ type Config struct {
 	KV       KV // 今天用掉的 token、结束了的任务
 	Limiter  im.Limiter
 	Sender   *im.AppSender // 写入回答
+	Chats    *im.Store     // 读对话里的消息
 	Pusher   Pusher
 	Log      *slog.Logger     // 可空
 	Now      func() time.Time // 可空
@@ -83,6 +84,7 @@ type Service struct {
 	Config
 	q       *db.Queries
 	longest time.Duration // 一次生成最多多久
+	saving  time.Duration // 写回答最多多久
 	models  *client
 	pool    *pool
 	tasks   tasks
@@ -96,7 +98,7 @@ func New(c Config) *Service {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
-	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now), longest: generateMax,
+	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now), longest: generateMax, saving: saveMax,
 		tasks: tasks{held: map[int64]int{}, live: map[string]*task{}}}
 }
 

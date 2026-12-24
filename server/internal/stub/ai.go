@@ -870,7 +870,7 @@ func (s *Server) aiAutoTitle(cv *conv, ch *aiChat, question string) {
 	if ch.renamed || ch.title != "" {
 		return
 	}
-	ch.title = truncate(strings.TrimSpace(question), aiAutoTitleLen)
+	ch.title = truncate(strings.Join(strings.Fields(question), " "), aiAutoTitleLen)
 	cv.title = ch.title
 	s.pushEvent([]int64{ch.owner}, protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: cv.id, Title: ch.title})
 }

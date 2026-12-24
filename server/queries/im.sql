@@ -322,3 +322,9 @@ UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?;
 
 -- name: SetFirstTitle :execrows
 UPDATE conversations SET title = ? WHERE id = ? AND title = '';
+
+-- name: SummaryFresh :one
+-- 摘要用到的提问（序号从 first_seq 到 upto）还能不能用：第一个还在（没过保留期），since 以后没有撤回过。
+SELECT EXISTS (SELECT 1 FROM messages WHERE messages.conv_id = sqlc.arg(conv_id) AND messages.seq = sqlc.arg(first_seq))
+   AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.conv_id = sqlc.arg(conv_id) AND messages.seq >= sqlc.arg(first_seq)
+                   AND messages.seq <= sqlc.arg(upto) AND messages.recalled_at >= sqlc.arg(since)) AS fresh;

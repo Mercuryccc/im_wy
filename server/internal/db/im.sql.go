@@ -1675,6 +1675,34 @@ func (q *Queries) SharesGroup(ctx context.Context, arg SharesGroupParams) (bool,
 	return shares, err
 }
 
+const summaryFresh = `-- name: SummaryFresh :one
+SELECT EXISTS (SELECT 1 FROM messages WHERE messages.conv_id = ? AND messages.seq = ?)
+   AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.conv_id = ? AND messages.seq >= ?
+                   AND messages.seq <= ? AND messages.recalled_at >= ?) AS fresh
+`
+
+type SummaryFreshParams struct {
+	ConvID   int64
+	FirstSeq int64
+	Upto     int64
+	Since    sql.NullTime
+}
+
+// 摘要用到的提问（序号从 first_seq 到 upto）还能不能用：第一个还在（没过保留期），since 以后没有撤回过。
+func (q *Queries) SummaryFresh(ctx context.Context, arg SummaryFreshParams) (sql.NullBool, error) {
+	row := q.db.QueryRowContext(ctx, summaryFresh,
+		arg.ConvID,
+		arg.FirstSeq,
+		arg.ConvID,
+		arg.FirstSeq,
+		arg.Upto,
+		arg.Since,
+	)
+	var fresh sql.NullBool
+	err := row.Scan(&fresh)
+	return fresh, err
+}
+
 const updateGroupInfo = `-- name: UpdateGroupInfo :exec
 UPDATE conversations
 SET name              = COALESCE(?, name),

@@ -19,7 +19,7 @@ func TestIntegrationAIChatViaMsgSend(t *testing.T) {
 	c := authed(t, srv, l)
 	chat := aiNewChat(t, srv, l.AccessToken)
 
-	ok[protocol.MsgSendResponse](t, c.request(protocol.FrameMsgSend, textReq(chat.ID, 1, protocol.TextContent{Text: "差旅住宿怎么报销"})))
+	ok[protocol.MsgSendResponse](t, c.request(protocol.FrameMsgSend, textReq(chat.ID, 1, protocol.TextContent{Text: "差旅住宿\n\n怎么  报销"})))
 	var deltas []protocol.AIDelta
 	titled, answered := false, false
 	for !answered || len(deltas) == 0 || deltas[len(deltas)-1].State == protocol.AITaskStreaming {
@@ -32,7 +32,7 @@ func TestIntegrationAIChatViaMsgSend(t *testing.T) {
 				answered = true
 			}
 		case protocol.FrameEventPush:
-			if ev := decode[protocol.AIChatUpdatedEvent](t, f.D); ev.Kind == protocol.EventAIChatUpdated && ev.Title == "差旅住宿怎么报销" {
+			if ev := decode[protocol.AIChatUpdatedEvent](t, f.D); ev.Kind == protocol.EventAIChatUpdated && ev.Title == "差旅住宿 怎么 报销" {
 				titled = true
 			}
 		}
@@ -50,7 +50,7 @@ func TestIntegrationAIChatViaMsgSend(t *testing.T) {
 		return nil
 	}
 	v := find()
-	if v == nil || v.Type != protocol.ConvTypeApp || v.PeerAppID != aiAppID || v.Title != "差旅住宿怎么报销" || v.ReadonlyReason != "" {
+	if v == nil || v.Type != protocol.ConvTypeApp || v.PeerAppID != aiAppID || v.Title != "差旅住宿 怎么 报销" || v.ReadonlyReason != "" {
 		t.Fatalf("sync.convs ai chat = %+v", v)
 	}
 

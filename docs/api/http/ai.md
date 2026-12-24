@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`；上下文还没有接上，每次只把这一个提问发给模型），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -146,7 +146,7 @@
 | `reply_to` | object | 对应的提问消息：`msg_id`、`seq`、`sender_id`；只在排队帧和开始帧里出现 |
 | `msg_id` | string | 回答结束后写入会话的正式消息 ID；只有写入会话的任务才有，开始帧就给出，之后每帧都带；排队帧还没有 |
 | `state` | string | `queued`、`streaming`、`done`、`stopped`、`error` |
-| `queue_pos` | number | 排队位置，1 表示下一个；只在 `queued` 时出现 |
+| `queue_pos` | number | 排队位置，1 表示下一个；只在 `queued` 时出现，正在摘要对话更早的内容时没有 |
 | `chunk_no` | number | 片段序号：开始帧为 0，之后每个文本片段加 1；结束帧给出最后一个片段的序号 |
 | `text` | string | 本片段新增的文本 |
 | `model` | object | 实际使用的模型，结构同消息的 `ai.model`；只在开始帧里出现，换了模型会再推一次开始帧 |
@@ -301,14 +301,20 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 | 规则 | 说明 |
 | --- | --- |
-| 能发的类型 | 只有 `text`；发图片、文件返回 `invalid_request`。就文件提问用知识库问答 |
+| 能发的类型 | 只有 `text`，不能只有空白；发图片、文件返回 `invalid_request`。就文件提问用知识库问答 |
 | 选模型 | `msg.send` 的 `model_id`（可选，字段由 [ws.md](../ws.md) 的 `msg.send` 提供）：本人在 `chat` 能力下可选的模型；不带时从首选开始。发往其他会话时忽略这个字段 |
 | 发送前检查 | 服务端在写入消息前同步检查：AI 可用、所选模型在本人可选范围内、本人额度未用完、排队未满、频率未超；命中敏感词且没有可用的内网模型时也拒绝。不通过时 `res` 返回下表的错误码，提问**不写入**对话 |
 | 写入 | 检查通过后提问照常写入对话、分配序号、推送；随后建立任务，开始推 `ai.delta`。这是本对话的第一个提问、对话又没重命名过时，服务端取提问的前 20 个字作标题（换行和连续的空格先合并成一个空格）并推 `ai_chat_updated` |
 | 回答 | `sender_kind=app`，`sender_id` 为 AI 助手应用 ID，`kind=markdown`；`ai.feature=chat`，`ai.reply_to` 指向提问 |
-| 上下文 | 只带本对话的内容：最近 `context_rounds` 轮（默认 20，一问一答为一轮）原样带入，更早的先由服务端摘要成一段再带入；已撤回的消息不带入；不带其他 AI 对话和群里的内容 |
+| 上下文 | 只带本对话的内容：最近 `context_rounds` 轮（默认 20，一问一答为一轮）原样带入，更早的先由服务端摘要成一段再带入，见表后的说明；已撤回的消息不带入；提问引用了消息时带上被引用的内容；不带其他 AI 对话和群里的内容 |
 | 模式 | `msg.send` 一律按对话模式回答；知识库模式用 `POST /api/v1/ai/kb/ask`。两种模式可以在同一个对话里交替使用 |
 | 多端 | 生成过程推给本人全部在线终端；提问和回答按正常的多端同步 |
+
+上下文怎么带：
+
+- 一轮是一个提问和它最新的一个回答；提问撤回了，它的回答也不带。引用的消息撤回了、过了保留期的不带。
+- 更早的每攒够 5 轮摘要一次，没攒够的先原样带入。摘要用这次提问的模型，和回答一样记用量、计入本人的额度；这时先推一帧没有 `queue_pos` 的排队帧，可以停止。没有做成时照样回答，这次不带更早的内容。
+- 摘要只给模型看，任何接口都不返回；放在 Redis，最后一次更新后留 7 天。里面的提问撤回了、过了保留期，或摘要过期了，就从最近 200 条消息重做。
 
 `msg.send` 发往 AI 对话时 `res` 可能返回的错误：
 
@@ -320,7 +326,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `ai_sensitive_blocked` | 命中敏感词，不能交给公网模型，又没有可用的内网模型 | — |
 | `ai_queue_full` | 排队人数已满 | `retry_after`：建议等待的秒数 |
 | `rate_limited` | 发起太频繁或未结束的任务太多 | `retry_after`：建议等待的秒数 |
-| `invalid_request` | 不是 `text` | `fields.kind` 为 `ai_text_only` |
+| `invalid_request` | 不是 `text`；只有空白 | `fields.kind` 为 `ai_text_only`；`fields["content.text"]` 为 `required` |
 
 - 发往其他应用的会话：V1 应用只能发、不能收（技术设计「事件回调（暂不做）」），由 [convs.md](convs.md) 规定返回 `forbidden`。
 
@@ -1233,6 +1239,7 @@ AI 设置变更全部写入哈希链操作日志（技术设计「留存与用�
 | 公网留存 ai\_public\_logs | 保留期同消息；只存不查 |
 | 调用记录 ai\_usage | 按消息保留期 |
 | 任务状态和结果 | Redis，任务结束后 1 小时 |
+| AI 对话更早内容的摘要 | Redis，最后一次更新后 7 天；派生数据，丢了从消息重做 |
 | 知识库索引 | 随文件进回收站、移出空间同步删除；派生数据，不备份 |
 | AI 设置 | 在 MySQL，随主库备份 |
 

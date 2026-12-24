@@ -258,9 +258,13 @@ func TestStopTask(t *testing.T) {
 			t.Errorf("停止 = %+v %q %q，应为 %q %q", v, got, e.last(t, conv), want, last)
 		}
 	}
-	e.at(t, first, newModel(t, starts("一二三"), hang, starts("四"), starts("五")), `,"max_concurrency":1`)
+	model := newModel(t, starts("一二三"), hang, starts("四"), starts("五"))
+	e.at(t, first, model, `,"max_concurrency":1`)
 	stop(start("问一", "片段1"), "21 stopped 1 0%，21 消息 app 一二三", "2 app 一二三 stopped big false 1")
-	stop(start("问二", "开始"), "21 stopped 0 0%", "3 user 问二")
+	<-model.got
+	two := start("问二", "开始")
+	<-model.got // 开始帧在请求发出以前就推了：等模型收到再停，后面的回答才对得上
+	stop(two, "21 stopped 0 0%", "3 user 问二")
 	busy := start("问三", "片段1")
 	waiting := start("问四", "排1")
 	e.call(t, wang, "POST", waiting, "", "not_found null", nil)
@@ -366,4 +370,31 @@ func TestAskBySending(t *testing.T) {
 		t.Errorf("停用了 = %v %s", err, e.last(t, c.ID))
 	}
 	e.idle(t)
+}
+
+// 写库卡到时限时，正式消息没写成，结果还能存进 Redis、查得到。
+func TestAnswerNotSaved(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	e.svc.saving = 300 * time.Millisecond
+	more := make(chan struct{})
+	e.at(t, first, newModel(t, func(w http.ResponseWriter, r *http.Request) { <-more; says("好")(w, r) }), "")
+	if err := e.ask(t, conv, "问题"); err != nil {
+		t.Fatal(err)
+	}
+	e.frames.until(t, "开始")
+	tx, err := e.conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("UPDATE conversations SET mute_all = NOT mute_all WHERE id = ?", conv); err != nil {
+		t.Fatal(err)
+	}
+	close(more)
+	e.idle(t)
+	var v protocol.AITask
+	e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", 200, &v)
+	if v.State != "done" || v.Text != "好" || e.last(t, conv) != "1 user 问题" {
+		t.Errorf("没写成 = %+v %s", v, e.last(t, conv))
+	}
 }
