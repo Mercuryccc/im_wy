@@ -479,6 +479,32 @@ describe('event.push', () => {
     await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).length).toBe(0))
   })
 
+  it('retention：会话上的最后一条过期了也清掉，没过期的、正在发送的留着；对账时服务端不给最后一条也清掉', async () => {
+    const old = '2024-01-01T00:00:00.000Z'
+    const at = (id: number, created_at: string, more: Partial<StoredConversation> = {}) =>
+      conv({ id, type: 'group', max_seq: 5, read_seq: 5, last_msg: msg({ conv_id: id, seq: 5, id: `m${id}`, created_at, content: { text: '正文' } }), ...more })
+    let items = [at(1, old), at(2, '2026-12-01T00:00:00.000Z'), at(3, old), at(4, old)]
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items } : t === 'msg.send' ? new Promise(() => {}) : t === 'sync.msgs' ? { items: [], has_more: false } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    const sending = await engine.sendMessage(3, 'text', { text: '在路上' })
+    const last = async (id: number) => ((await engine.getConversation(id))?.last_msg as StoredMessage | undefined)?.id
+    fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2025-01-01T00:00:00.000Z', files_before: null } })
+    await vi.waitFor(async () => expect(await last(1)).toBeUndefined())
+    expect([await last(2), await last(3), await last(4)]).toEqual(['m2', sending, undefined])
+
+    // 清理时不在线，没收到 retention：对账的响应里没有最后一条
+    items = [2, 3].map((id) => conv({ id, type: 'group', max_seq: 5, read_seq: 5 }))
+    await engine.reconcile()
+    expect([await last(2), await last(3)]).toEqual([undefined, sending])
+    expect(JSON.stringify(await engine.listConversations())).not.toContain('正文')
+    // 响应比本机旧：不清
+    await engine.store.putConversation(at(2, old, { max_seq: 6 }))
+    await engine.putConversation(conv({ id: 2, max_seq: 5 }))
+    expect(await last(2)).toBe('m2')
+  })
+
   it('card_updated：换掉卡片内容和会话列表的摘要，不动未读；本地没有、已撤回的不理', async () => {
     const { engine, fake } = await startOpened()
     const card = (id: string, seq: number, title: string) => msg({ conv_id: 1024, seq, id, sender_kind: 'app', sender_id: 7, kind: 'card', content: { title } })
