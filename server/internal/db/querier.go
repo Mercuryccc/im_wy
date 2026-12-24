@@ -664,6 +664,7 @@ type Querier interface {
 	UseNoticeFile(ctx context.Context, arg UseNoticeFileParams) (int64, error)
 	// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 	UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, error)
+	UsersByEmail(ctx context.Context, emails []sql.NullString) ([]UsersByEmailRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

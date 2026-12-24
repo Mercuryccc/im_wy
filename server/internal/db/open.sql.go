@@ -536,3 +536,45 @@ func (q *Queries) UpdateApp(ctx context.Context, arg UpdateAppParams) error {
 	)
 	return err
 }
+
+const usersByEmail = `-- name: UsersByEmail :many
+SELECT id, email FROM users WHERE email IN (/*SLICE:emails*/?)
+`
+
+type UsersByEmailRow struct {
+	ID    int64
+	Email sql.NullString
+}
+
+func (q *Queries) UsersByEmail(ctx context.Context, emails []sql.NullString) ([]UsersByEmailRow, error) {
+	query := usersByEmail
+	var queryParams []interface{}
+	if len(emails) > 0 {
+		for _, v := range emails {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:emails*/?", strings.Repeat(",?", len(emails))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:emails*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsersByEmailRow
+	for rows.Next() {
+		var i UsersByEmailRow
+		if err := rows.Scan(&i.ID, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
