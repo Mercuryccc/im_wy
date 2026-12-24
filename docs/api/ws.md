@@ -463,6 +463,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 
 - 客户端直接用推送的值覆盖本地；重复收到无害。
 - 会话的 `max_seq` 不大于 `hidden_seq` 时，客户端把它从会话列表里去掉（[http/convs.md](http/convs.md#从列表移除)）；之后收到这个会话的 `msg.push` 时重新显示。
+- 取会话对象（`sync.convs`、`GET /convs/{conv_id}` 等）的请求发出之后又收到本推送的，`pinned`、`muted`、`hidden_seq` 以推送为准，晚到的会话对象不能改回去。
 - 离线的终端在下次 `sync.convs` 时拿到最新值。
 
 ```json

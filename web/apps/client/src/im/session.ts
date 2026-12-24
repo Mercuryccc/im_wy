@@ -394,11 +394,11 @@ function oldestSeq(list: StoredMessage[]): number | undefined {
 }
 
 export async function refreshConversation(convId: number): Promise<void> {
-  const epoch = engine.epoch
+  const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
     const conv = await im.convs.get(convId)
     if (epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里（下同）
-    await engine.putConversation(conv)
+    await engine.putConversation(conv, since)
     if (activeConvId.value === convId) activeDetail.value = conv
     state.metaTick++
     await refreshConversations()
@@ -593,12 +593,12 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
 /** 从通讯录发起单聊：先取或建会话，加入列表后打开。 */
 export async function openDirect(userId: number): Promise<void> {
   if (serverDown.value) return openLocal((c) => c.peer_user?.id === userId, '还没有和对方聊过，服务器恢复后才能发起')
-  const epoch = engine.epoch
+  const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
     const conv = await im.convs.direct({ user_id: userId })
     if (epoch !== engine.epoch) return
     if (conv.peer_user) extraNames.set(conv.peer_user.id, conv.peer_user.display_name)
-    await engine.putConversation(conv)
+    await engine.putConversation(conv, since)
     await openConversation(conv.id)
   } catch (e) {
     toastError(e, '无法发起单聊')
@@ -624,11 +624,11 @@ async function openLocal(match: (c: StoredConversation) => boolean, missing: str
 
 export async function openSelfConv(): Promise<void> {
   if (serverDown.value) return openLocal((c) => c.type === 'self', '服务器恢复后才能打开文件传输助手')
-  const epoch = engine.epoch
+  const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
     const conv = await im.convs.selfConv()
     if (epoch !== engine.epoch) return
-    await engine.putConversation(conv)
+    await engine.putConversation(conv, since)
     await openConversation(conv.id)
   } catch (e) {
     toastError(e, '打不开文件传输助手')
