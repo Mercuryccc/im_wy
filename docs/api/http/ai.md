@@ -1067,7 +1067,9 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | `chunks` | number | 索引里的片段总数 |
 | `oldest_pending_at` | string \| null | 积压里最早一个文件的入队时间 |
 | `rebuilding` | boolean | 是否正在全量重建 |
-| `rebuild_started_at` | string \| null | 正在进行或最近一次全量重建的开始时间；从没重建过为 null |
+| `rebuild_started_at` | string \| null | 正在进行或最近一次全量重建的开始时间，含 `imctl search reindex`；从没重建过为 null |
+
+- 回收站里的文件不算在内，列表里也没有。
 
 #### GET /api/v1/admin/ai/kb/jobs
 

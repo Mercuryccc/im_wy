@@ -352,6 +352,50 @@ func (q *Queries) SpaceReadonlyUsers(ctx context.Context, spaceID int64) ([]int6
 	return items, nil
 }
 
+const spacesByID = `-- name: SpacesByID :many
+SELECT id, kind, owner_ref, quota_bytes, used_bytes, created_at FROM spaces WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) SpacesByID(ctx context.Context, ids []int64) ([]Space, error) {
+	query := spacesByID
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Space
+	for rows.Next() {
+		var i Space
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.OwnerRef,
+			&i.QuotaBytes,
+			&i.UsedBytes,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const spacesByOwner = `-- name: SpacesByOwner :many
 SELECT id, kind, owner_ref, quota_bytes, used_bytes, created_at
 FROM spaces

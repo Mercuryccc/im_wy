@@ -483,3 +483,4 @@
 | 文件 | http/files.md | 抽取的正文每页后面有换页符；有密码的文件 `text_status` 记为 `locked`；没转成 PDF 的 Office 文件记为 `failed`（以前停在 `none`）。都是服务端内部的状态，接口没有变 |
 | AI 助手 | http/ai.md、http/monitor.md、http/search.md | 知识库索引的建法：文件放进文件库、换版本、进出回收站、彻底删除后跟着更新；新增队列 `ai.kb_index` 和索引 `im-kb`。接口没有变 |
 | 文件库 | http/spaces.md、http/search.md | 目录项和详情开始返回 `kb_status`；每日对账也检查 AI 知识库的索引。字段没有变 |
+| AI 助手 | http/ai.md | 后台的知识库统计和文件列表已实现，不含回收站里的文件；重建的开始时间含 `imctl search reindex`。字段没有变 |

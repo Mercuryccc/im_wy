@@ -32,6 +32,27 @@ func (sp *space) name(snap *org.Snapshot) string {
 	return userRef(snap, sp.OwnerRef).DisplayName + "的个人空间"
 }
 
+// Names 是这些空间的名称，给后台显示；没有的不在结果里。
+func (s *Service) Names(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	snap, err := s.org.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.q.SpacesByID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	all, err := withGroups(ctx, s.q, rows, 0)
+	for i := range all {
+		out[all[i].ID] = all[i].name(snap)
+	}
+	return out, err
+}
+
 // view 是空间对象（spaces.md「空间对象」）；perm 为空时是系统管理员的容量列表：不带 my_perm，个人空间带主人的工号。
 func (sp *space) view(snap *org.Snapshot, perm string) protocol.Space {
 	out := protocol.Space{ID: sp.ID, Kind: sp.Kind, Name: sp.name(snap), State: sp.state(snap), MyPerm: perm, QuotaBytes: sp.QuotaBytes,

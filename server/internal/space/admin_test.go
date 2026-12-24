@@ -208,3 +208,17 @@ func TestGroupChanged(t *testing.T) {
 		t.Errorf("推送 = %+v", e.pushes)
 	}
 }
+
+func TestNames(t *testing.T) {
+	e := newEnv(t)
+	var sp protocol.Space
+	e.call(t, wang, "POST", "", fmt.Sprintf(`{"conv_id": %d}`, e.group(t, "项目周会", wang, qian)), 201, &sp)
+	dept, mine := e.spaceID(t, wang, dept3), e.spaceID(t, wang, personal)
+	got, err := e.svc.Names(context.Background(), []int64{sp.ID, dept, mine, 99999})
+	if err != nil || len(got) != 3 || got[sp.ID] != "项目周会群空间" || !strings.HasSuffix(got[dept], "空间") || !strings.HasSuffix(got[mine], "的个人空间") {
+		t.Errorf("空间名称 = %q，%v", got, err)
+	}
+	if got, err := e.svc.Names(context.Background(), nil); err != nil || len(got) != 0 {
+		t.Errorf("没有空间时 = %q，%v", got, err)
+	}
+}
