@@ -98,6 +98,45 @@ func TestCluster(t *testing.T) {
 	}
 }
 
+// 上报里没有备份时间时，备份策略里是空的列表，不是 null。
+func TestClusterNoBackupTimes(t *testing.T) {
+	e := newEnv(t)
+	for _, body := range []string{`"backup":{"times":null},`, ""} {
+		raw := `{"reporter":"server-a","nodes":[{"name":"server-a","role":"primary","status":"running"}],` + body + `"collected_at":"2027-01-11T01:20:00Z"}`
+		if code := e.opsCall(t, "PUT", "/cluster", raw, nil); code != 204 {
+			t.Fatalf("上报 = %d", code)
+		}
+		var v protocol.MonitorBackupListResponse
+		if e.call(t, "GET", "/backups", "", &v); v.Policy == nil || v.Policy.Times == nil || len(v.Policy.Times) != 0 || v.NextRunAt != nil {
+			t.Errorf("备份策略 = %+v", v.Policy)
+		}
+	}
+}
+
+// 读不出集群状态时主机名不变：CPU 告警按主机名区分，名字一变，还在持续的会被当成已经恢复。
+func TestHostNameKept(t *testing.T) {
+	e := newEnv(t)
+	e.svc.HostName = "server-a.example.local"
+	name := func() string {
+		var v protocol.MonitorOverview
+		_ = e.svc.cluster(t.Context(), &v, t0)
+		return v.Host.Name
+	}
+	if got := name(); got != "server-a.example.local" {
+		t.Errorf("没有上报 = %q", got)
+	}
+	if err := e.svc.ReportCluster(t.Context(), report(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if got := name(); got != "server-a" {
+		t.Errorf("上报以后 = %q", got)
+	}
+	e.exec(t, "DROP TABLE cluster_status")
+	if got := name(); got != "server-a" {
+		t.Errorf("读不出来 = %q", got)
+	}
+}
+
 // 内容不对的上报返回 400，不覆盖上一份。
 func TestClusterInvalid(t *testing.T) {
 	e := newEnv(t)

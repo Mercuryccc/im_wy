@@ -67,6 +67,9 @@ func TestHookFormats(t *testing.T) {
 		{"dingtalk", `{"msgtype":"text","text":{"content":"构建失败"},"at":{"atMobiles":["13800000009"],"atUserIds":["IT0009","IT0002"],"isAtAll":true}}`,
 			"text", `{"text":"构建失败","mentions":[9,21]}`},
 		{"dingtalk", `{"msgtype":"markdown","markdown":{"title":"构建失败","text":"#### 失败"},"at":{"atUserIds":["IT0002"]}}`, "markdown", `{"title":"构建失败","text":"#### 失败"}`},
+		{"dingtalk", `{"msgtype":"markdown","markdown":{"title":" 构建\n失败 ","text":"a"}}`, "markdown", `{"title":"构建 失败","text":"a"}`},
+		{"dingtalk", `{"msgtype":"markdown","markdown":{"title":"` + long[:65*3] + `","text":"a"}}`, "markdown", `{"title":"` + long[:64*3] + `","text":"a"}`},
+		{"dingtalk", `{"msgtype":"markdown","markdown":{"text":"#### 失败"}}`, "markdown", `{"title":"失败","text":"#### 失败"}`},
 		{"native", `{"kind":"text","content":{"text":"满了"},"mention_employee_nos":["IT0002"]}`, "text", `{"text":"满了","mentions":[21]}`},
 		{"native", `{"kind":"link","content":{"title":"报告","url":"https://ci.example.local/1"}}`, "link", `{"title":"报告","url":"https://ci.example.local/1"}`},
 		{"native", `{"kind":"card","content":{"title":"告警","status":{"text":"严重","tone":"bad"}}}`, "card", `{"title":"告警","status":{"text":"严重","tone":"bad"}}`},
@@ -103,6 +106,43 @@ func TestHookFormats(t *testing.T) {
 	for _, l := range e.audits {
 		if raw, _ := json.Marshal(l); strings.Contains(string(raw), "备份失败") || strings.Contains(string(raw), "db-01") {
 			t.Errorf("操作日志里有消息内容：%s", raw)
+		}
+	}
+}
+
+func TestHookTitle(t *testing.T) {
+	for text, want := range map[string]string{
+		"\n### **[已恢复]** 磁盘\n> 主机": "[已恢复] 磁盘",
+		"> ## 引用里的标题":              "引用里的标题",
+		">没有空格":                    "没有空格",
+		"#1024 号工单":                "#1024 号工单",
+		"-5 度":                     "-5 度",
+		"*重要* 通知":                  "重要 通知",
+		"3*4 等于 12":                "3*4 等于 12",
+		"```\nerror: timeout\n```": "error: timeout",
+		"---\n* * *\n正文":           "正文",
+		"- [查看 [1] 日志](https://ci.example.local/a) 完成": "查看 [1] 日志 完成",
+		"<font color=\"warning\">12 个</font>~~错误~~`x`": "12 个错误x",
+		"---":                   "---",
+		"":                      "",
+		strings.Repeat("长", 70): strings.Repeat("长", 64),
+	} {
+		if got := HookTitle("", text); got != want {
+			t.Errorf("%q = %q，应为 %q", text, got, want)
+		}
+	}
+}
+
+// 字段不对时说的是推送里的字段名，不是本系统内部的。
+func TestHookFieldNames(t *testing.T) {
+	e := newEnv(t)
+	for _, x := range []struct{ format, body, field string }{
+		{"wecom", `{"msgtype":"text","text":{"content":" "}}`, "text.content"}, {"wecom", `{"msgtype":"markdown","markdown":{"content":""}}`, "markdown.content"},
+		{"dingtalk", `{"msgtype":"markdown","markdown":{"title":"a","text":""}}`, "markdown.text"}, {"native", `{"kind":"text","content":{"text":""}}`, "content.text"},
+	} {
+		_, path := e.robot(t, fmt.Sprintf(`{"name":"%s%d","format":%q}`, x.format, len(x.field), x.format))
+		if _, got := e.hook(t, path, x.body, 400, "invalid_request"); !strings.Contains(got.ErrMsg, "："+x.field+"（required）") {
+			t.Errorf("%s = %s，应有 %s", x.body, got.ErrMsg, x.field)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -30,10 +31,33 @@ var clusterCommands = []protocol.MonitorCommandHint{
 	{Label: "解锁重启后的服务器", Command: "imctl unlock"},
 }
 
-// clusterRow 是存下来的上报。
+// storedReport 是存进表里的上报。
+type storedReport struct {
+	protocol.MonitorClusterReport
+	// BackupSince 是每个备份钟点第一次出现在上报里的时间，在它以前的不算漏做；以前存下的没有这一项。
+	BackupSince map[string]time.Time `json:"backup_since,omitempty"`
+}
+
+// parseReport 解析存下来的上报；first 是第一次收到上报的时间。
+func parseReport(raw json.RawMessage, first time.Time) (r storedReport, err error) {
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return r, fmt.Errorf("集群状态：%w", err)
+	}
+	if r.Backup.Times == nil { // imctl 没有配置自动备份
+		r.Backup.Times = []string{}
+	}
+	if r.BackupSince == nil {
+		r.BackupSince = map[string]time.Time{}
+		for _, hm := range r.Backup.Times {
+			r.BackupSince[hm] = first
+		}
+	}
+	return r, nil
+}
+
+// clusterRow 是读出来的上报。
 type clusterRow struct {
-	report   protocol.MonitorClusterReport
-	first    time.Time // 第一次收到上报
+	report   storedReport
 	received time.Time // 最近一次收到上报
 }
 
@@ -45,11 +69,11 @@ func (s *Service) loadCluster(ctx context.Context) (*clusterRow, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	row := &clusterRow{first: r.FirstAt, received: r.ReceivedAt}
-	if err := json.Unmarshal(r.Report, &row.report); err != nil {
-		return nil, fmt.Errorf("集群状态：%w", err)
+	report, err := parseReport(r.Report, r.FirstAt)
+	if err != nil {
+		return nil, err
 	}
-	return row, nil
+	return &clusterRow{report: report, received: r.ReceivedAt}, nil
 }
 
 // view 是后台看到的集群状态；c 为 nil 表示从没收到过上报。
@@ -60,7 +84,7 @@ func (c *clusterRow) view(now time.Time) protocol.MonitorCluster {
 	}
 	r := c.report
 	v.Reported, v.VIP, v.Nodes, v.DRBD, v.Quorum, v.CollectedAt = true, r.VIP, r.Nodes, &r.DRBD, &r.Quorum, &r.CollectedAt
-	v.Issues = clusterIssues(r)
+	v.Issues = clusterIssues(r.MonitorClusterReport)
 	v.Redundant = len(v.Issues) == 0
 	v.SwitchoverReady = v.Redundant
 	v.Stale = now.Sub(c.received) > reportStale
@@ -103,13 +127,18 @@ var nodeRole = map[string]string{protocol.MonitorNodePrimary: "主机", protocol
 
 func nodeLabel(n protocol.MonitorClusterNode) string { return nodeRole[n.Role] + " " + n.Name }
 
-// cluster 把集群状态填进概览；主机名以上报的为准。
+// cluster 把集群状态填进概览。主机名以上报的为准，没收到过上报才用 HostName；这次没读到时沿用上一次的：
+// 告警按主机名区分，名字一变，还在持续的 CPU 告警会被当成已经恢复。
 func (s *Service) cluster(ctx context.Context, v *protocol.MonitorOverview, now time.Time) error {
 	row, err := s.loadCluster(ctx)
 	v.Cluster = row.view(now)
-	if row != nil {
-		v.Host.Name = row.report.Reporter
+	if err == nil {
+		s.reporter = s.HostName
+		if row != nil {
+			s.reporter = row.report.Reporter
+		}
 	}
+	v.Host.Name = cmp.Or(s.reporter, s.HostName)
 	return err
 }
 
@@ -128,26 +157,33 @@ func (s *Service) ReportCluster(ctx context.Context, r protocol.MonitorClusterRe
 	if err := checkReport(r); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
 	now := s.Now().UTC()
 	return s.inTx(ctx, func(q *db.Queries) error {
+		var old storedReport
 		prev, err := q.LockClusterStatus(ctx)
-		var old protocol.MonitorClusterReport
 		if err == nil {
-			err = json.Unmarshal(prev, &old)
+			old, err = parseReport(prev.Report, prev.FirstAt)
 		} else if errors.Is(err, sql.ErrNoRows) {
 			err = nil
 		}
 		if err != nil {
 			return err
 		}
+		next := storedReport{MonitorClusterReport: r, BackupSince: map[string]time.Time{}}
+		for _, hm := range r.Backup.Times {
+			next.BackupSince[hm] = now
+			if since, ok := old.BackupSince[hm]; ok {
+				next.BackupSince[hm] = since
+			}
+		}
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
 		if err := q.SaveClusterStatus(ctx, db.SaveClusterStatusParams{Report: raw, Now: now}); err != nil {
 			return err
 		}
-		for _, ev := range nodeChanges(old, r) {
+		for _, ev := range nodeChanges(old.MonitorClusterReport, r) {
 			if _, err := q.InsertMonitorEvent(ctx, db.InsertMonitorEventParams{At: now, Source: protocol.MonitorEventCluster, Tone: ev.Tone, Title: ev.Title}); err != nil {
 				return err
 			}

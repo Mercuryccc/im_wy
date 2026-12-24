@@ -366,7 +366,7 @@ type Querier interface {
 	// 改应用之前锁住这一行。
 	LockApp(ctx context.Context, id int64) (int64, error)
 	LockBackup(ctx context.Context, id int64) (Backup, error)
-	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
+	LockClusterStatus(ctx context.Context) (LockClusterStatusRow, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)

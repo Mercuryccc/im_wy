@@ -22,6 +22,7 @@ import (
 
 	"im/server/internal/httpapi"
 	"im/server/internal/iprange"
+	"im/server/internal/open"
 	"im/server/internal/protocol"
 )
 
@@ -680,7 +681,7 @@ func (s *Server) hookParse(r *hookRobot, cv *conv, body []byte) (string, any, []
 			mentions = s.hookMentions(cv, req.Text.MentionedMobileList, req.Text.MentionedList)
 		case req.MsgType == protocol.RobotMsgTypeMarkdown && req.Markdown != nil:
 			kind = protocol.MsgKindMarkdown
-			content = protocol.MarkdownContent{Title: hookTitle(req.Markdown.Content), Text: req.Markdown.Content}
+			content = protocol.MarkdownContent{Title: open.HookTitle("", req.Markdown.Content), Text: req.Markdown.Content}
 		case req.MsgType == protocol.RobotMsgTypeText || req.MsgType == protocol.RobotMsgTypeMarkdown:
 			return "", nil, nil, badField(req.MsgType, "required")
 		default:
@@ -697,7 +698,7 @@ func (s *Server) hookParse(r *hookRobot, cv *conv, body []byte) (string, any, []
 			}
 		case req.MsgType == protocol.RobotMsgTypeMarkdown && req.Markdown != nil:
 			kind = protocol.MsgKindMarkdown
-			content = protocol.MarkdownContent{Title: req.Markdown.Title, Text: req.Markdown.Text}
+			content = protocol.MarkdownContent{Title: open.HookTitle(req.Markdown.Title, req.Markdown.Text), Text: req.Markdown.Text}
 		case req.MsgType == protocol.RobotMsgTypeText || req.MsgType == protocol.RobotMsgTypeMarkdown:
 			return "", nil, nil, badField(req.MsgType, "required")
 		default:
@@ -707,7 +708,11 @@ func (s *Server) hookParse(r *hookRobot, cv *conv, body []byte) (string, any, []
 	fields := map[string]any{}
 	v := openCheckContent(kind, mustJSON(content), fields)
 	if len(fields) > 0 {
-		return "", nil, nil, invalidRequest(fields)
+		named := map[string]any{}
+		for f, why := range fields {
+			named[open.HookField(r.info.Format, kind, f)] = why
+		}
+		return "", nil, nil, invalidRequest(named)
 	}
 	return kind, v, mentions, nil
 }
@@ -773,16 +778,4 @@ func (s *Server) hookMentions(cv *conv, mobiles, employeeNos []string) []int64 {
 		}
 	}
 	return ids
-}
-
-// hookTitle 取企业微信 Markdown 正文的第一行，去掉 Markdown 标记后取前 64 字。
-func hookTitle(md string) string {
-	for _, line := range strings.Split(md, "\n") {
-		line = strings.TrimLeft(strings.TrimSpace(line), "#>-*+ ")
-		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(line)
-		if line = strings.TrimSpace(line); line != "" {
-			return truncate(line, openTitleMax)
-		}
-	}
-	return ""
 }

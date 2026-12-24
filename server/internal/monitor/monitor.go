@@ -82,6 +82,7 @@ type Service struct {
 
 	partTimeout time.Duration // 只有测试改短
 	started     time.Time     // 本进程启动的时间
+	reporter    string        // 最近一次用的主机名，见 cluster
 
 	latest atomic.Pointer[protocol.MonitorOverview]
 	ready  chan struct{} // 第一次采集完后关闭
