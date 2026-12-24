@@ -12,6 +12,22 @@ import (
 	"time"
 )
 
+const deleteRobot = `-- name: DeleteRobot :exec
+UPDATE robots SET deleted_at = ?, key_hash = NULL, sign_secret_enc = NULL, updated_at = ? WHERE id = ?
+`
+
+type DeleteRobotParams struct {
+	DeletedAt sql.NullTime
+	UpdatedAt time.Time
+	ID        int64
+}
+
+// 地址和签名密钥不留，名称留着给历史消息显示。
+func (q *Queries) DeleteRobot(ctx context.Context, arg DeleteRobotParams) error {
+	_, err := q.db.ExecContext(ctx, deleteRobot, arg.DeletedAt, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const insertRobot = `-- name: InsertRobot :execlastid
 INSERT INTO robots (conv_id, name, description, format, key_hash, ip_allowlist, created_by, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -122,6 +138,42 @@ func (q *Queries) ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListR
 	return items, nil
 }
 
+const setRobotDisabled = `-- name: SetRobotDisabled :exec
+UPDATE robots SET disabled_at = ?, disabled_by_admin = ?, updated_at = ? WHERE id = ?
+`
+
+type SetRobotDisabledParams struct {
+	DisabledAt      sql.NullTime
+	DisabledByAdmin bool
+	UpdatedAt       time.Time
+	ID              int64
+}
+
+func (q *Queries) SetRobotDisabled(ctx context.Context, arg SetRobotDisabledParams) error {
+	_, err := q.db.ExecContext(ctx, setRobotDisabled,
+		arg.DisabledAt,
+		arg.DisabledByAdmin,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const setRobotKey = `-- name: SetRobotKey :exec
+UPDATE robots SET key_hash = ?, updated_at = ? WHERE id = ?
+`
+
+type SetRobotKeyParams struct {
+	KeyHash   sql.NullString
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) SetRobotKey(ctx context.Context, arg SetRobotKeyParams) error {
+	_, err := q.db.ExecContext(ctx, setRobotKey, arg.KeyHash, arg.UpdatedAt, arg.ID)
+	return err
+}
+
 const setRobotSign = `-- name: SetRobotSign :exec
 UPDATE robots SET sign_secret_enc = ?, updated_at = ? WHERE id = ?
 `
@@ -135,5 +187,30 @@ type SetRobotSignParams struct {
 // 换签名密钥；关闭签名时为空。
 func (q *Queries) SetRobotSign(ctx context.Context, arg SetRobotSignParams) error {
 	_, err := q.db.ExecContext(ctx, setRobotSign, arg.SignSecretEnc, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const updateRobot = `-- name: UpdateRobot :exec
+UPDATE robots SET name = ?, description = ?, format = ?, ip_allowlist = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateRobotParams struct {
+	Name        string
+	Description string
+	Format      string
+	IpAllowlist json.RawMessage
+	UpdatedAt   time.Time
+	ID          int64
+}
+
+func (q *Queries) UpdateRobot(ctx context.Context, arg UpdateRobotParams) error {
+	_, err := q.db.ExecContext(ctx, updateRobot,
+		arg.Name,
+		arg.Description,
+		arg.Format,
+		arg.IpAllowlist,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	return err
 }

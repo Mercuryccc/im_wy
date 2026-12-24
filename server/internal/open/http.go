@@ -130,6 +130,33 @@ func (h *Handler) registerRobots(r *gin.Engine) {
 		}
 		return h.svc.CreateRobot(c.Request.Context(), a, paramID(c, "conv_id"), baseURL(c), req)
 	}))
+	robot := func(method, path string, fn func(c *gin.Context, a Actor, conv, id int64) (any, error)) {
+		g.Handle(method, "/:robot_id"+path, h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+			return fn(c, a, paramID(c, "conv_id"), paramID(c, "robot_id"))
+		}))
+	}
+	robot(http.MethodPatch, "", func(c *gin.Context, a Actor, conv, id int64) (any, error) {
+		var req protocol.RobotUpdateRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.UpdateRobot(c.Request.Context(), a, conv, id, req)
+	})
+	robot(http.MethodPost, "/disable", func(c *gin.Context, a Actor, conv, id int64) (any, error) {
+		return h.svc.EnableRobot(c.Request.Context(), a, conv, id, false)
+	})
+	robot(http.MethodPost, "/enable", func(c *gin.Context, a Actor, conv, id int64) (any, error) {
+		return h.svc.EnableRobot(c.Request.Context(), a, conv, id, true)
+	})
+	robot(http.MethodPost, "/reset-key", func(c *gin.Context, a Actor, conv, id int64) (any, error) {
+		return h.svc.ResetRobotKey(c.Request.Context(), a, conv, id, baseURL(c))
+	})
+	robot(http.MethodPost, "/reset-sign-secret", func(c *gin.Context, a Actor, conv, id int64) (any, error) {
+		return h.svc.ResetRobotSign(c.Request.Context(), a, conv, id)
+	})
+	g.DELETE("/:robot_id", h.handle(http.StatusNoContent, func(c *gin.Context, a Actor) (any, error) {
+		return nil, h.svc.DeleteRobot(c.Request.Context(), a, paramID(c, "conv_id"), paramID(c, "robot_id"))
+	}))
 }
 
 // baseURL 是客户端访问本服务器用的地址，Webhook 地址按它给。
