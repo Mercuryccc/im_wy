@@ -58,15 +58,35 @@ function changed(): void {
 function refreshState(): void {
   const sel = document.getSelection()
   if (!box.value || !sel?.anchorNode || !box.value.contains(sel.anchorNode)) return
-  const range = sel.getRangeAt(0).cloneRange()
-  caret = range
+  caret = sel.getRangeAt(0).cloneRange()
   const text = sel.toString().trim()
-  emit('pick', text && box.value.contains(range.commonAncestorContainer) ? { text, range, raw: range.toString(), styled: styled(range) } : undefined)
+  const range = text && box.value.contains(caret.commonAncestorContainer) ? tighten(caret) : undefined
+  emit('pick', range && { text, range, raw: range.toString(), styled: styled(range) })
   const state = Object.fromEntries([...FORMATS, ...LISTS].map((f) => [f.cmd, document.queryCommandState(f.cmd)]))
   // 链接自带的下划线不算
   const at = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement
   if (at?.closest('a') && !at.closest('u')) state.underline = false
   on.value = state
+}
+
+/** 去掉两头的空白和段落边界：三击选中整段时带着下一段的开头，直接换掉两段会连在一起。 */
+function tighten(range: Range): Range | undefined {
+  const root = range.commonAncestorContainer
+  const walker = document.createTreeWalker(root.nodeType === 3 ? root.parentNode! : root, NodeFilter.SHOW_TEXT)
+  let out: Range | undefined
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (!range.intersectsNode(node)) continue
+    const from = node === range.startContainer ? range.startOffset : 0
+    const part = node.data.slice(from, node === range.endContainer ? range.endOffset : undefined)
+    if (!part.trim()) continue
+    if (!out) {
+      out = document.createRange()
+      out.setStart(node, from + part.length - part.trimStart().length)
+    }
+    out.setEnd(node, from + part.trimEnd().length)
+  }
+  return out
 }
 
 function styled(range: Range): boolean {

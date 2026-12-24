@@ -7,7 +7,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import type { AIWritingRequest } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import type { IconName } from '../components/icons'
-import { mayUsePublic, PUBLIC_NOTE } from '../im/ai'
+import { aiProblem, mayUsePublic, PUBLIC_NOTE } from '../im/ai'
 import { translateTo, useWriting, type TextSpan } from './writing'
 
 const props = defineProps<{
@@ -42,23 +42,32 @@ const actions = computed<Action[]>(() => {
 })
 
 const { vm, run, again, stop } = useWriting()
+/** 断线等用不了时：不能再发起，已经有的结果还能放进去。 */
+const problem = computed(() => aiProblem('writing'))
 /** 现在这份结果是哪种、针对哪段文字：之后另选了别的文字也不变。 */
 const current = ref<{ key: string; label: string; target?: TextSpan }>()
 const refused = ref<string>()
 const menu = ref<HTMLElement>()
 
-function start({ key, label }: Action): void {
+function start({ key, label }: Pick<Action, 'key' | 'label'>): void {
   const reply = key === 'reply'
-  const target = reply ? (props.draft.trim() ? { start: 0, text: props.draft } : undefined) : props.selected
-  current.value = { key, label, target }
-  refused.value = undefined
-  void run({
+  const target = reply ? (props.draft.trim() ? { start: 0, text: props.draft, all: true } : undefined) : props.selected
+  const going = run({
     scene: 'chat',
     action: key,
     ...(target && { text: target.text }),
     ...(reply && { conv_id: props.convId }),
     ...(key === 'translate' && { target_lang: translateTo(target!.text) }),
   } satisfies AIWritingRequest)
+  if (!going) return // 没发起：标题、针对的文字、结果都不变
+  current.value = { key, label, target }
+  refused.value = undefined
+}
+
+function redo(): void {
+  // 回复建议按现在的草稿重新要，不然接着写过的一直换不掉
+  if (current.value?.key === 'reply') start(current.value)
+  else if (again()) refused.value = undefined
 }
 
 function use(mode: 'replace' | 'insert'): void {
@@ -91,11 +100,14 @@ onMounted(() => props.keyboard && nextTick(() => menu.value?.querySelector<HTMLE
       @keydown="onMenuKey"
     >
       <span class="lb">AI 写作</span>
-      <p v-if="!selected">
+      <p v-if="problem">
+        {{ problem }}
+      </p>
+      <p v-else-if="!selected">
         在输入框里选中文字后，可以改写、润色、缩写、扩写和翻译
       </p>
       <template
-        v-for="a in actions"
+        v-for="a in problem ? [] : actions"
         :key="a.key"
       >
         <hr v-if="a.key === 'reply'">
@@ -136,7 +148,7 @@ onMounted(() => props.keyboard && nextTick(() => menu.value?.querySelector<HTMLE
         >{{ vm.source }}</span>
       </div>
       <p
-        v-if="!vm"
+        v-if="!vm && !problem"
         class="awt idle"
       >
         {{ selected ? `已选中 ${[...selected.text].length} 个字，在左边选一种写作方式` : '回复建议会参考这个会话最近的 10 条消息和输入框里已经写好的内容' }}
@@ -185,10 +197,10 @@ onMounted(() => props.keyboard && nextTick(() => menu.value?.querySelector<HTMLE
           停止生成
         </button>
         <button
-          v-else-if="vm"
+          v-else-if="vm && !problem"
           type="button"
           class="btn btn-sm"
-          @click="again"
+          @click="redo"
         >
           <ImIcon
             name="refresh"

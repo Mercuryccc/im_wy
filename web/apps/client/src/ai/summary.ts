@@ -16,6 +16,8 @@ export type SummaryRange = 'unread' | 'today'
 
 interface Slot {
   range: SummaryRange
+  /** 发起时读到哪。 */
+  readSeq: number
   /** 最近一次的样子：任务多了会清掉旧的，开着的总结要留着。 */
   task: AiTask
   /** 换账号后不再显示。 */
@@ -48,14 +50,14 @@ export async function summarize(convId: number, range: SummaryRange, show?: () =
   // 不停掉正在进行的：已读位置往前移了，停了就补不回来；也不打开会话，免得未读变成已读
   if (going && going !== range) return toast(`正在总结${RANGES[going]}，完成后再试`)
   if (going) return starting.value.has(convId) ? undefined : void show?.()
-  const epoch = engine.epoch
+  const [epoch, readSeq] = [engine.epoch, readSeqOf(convId)]
   starting.value = new Map([...starting.value, [convId, range]])
   try {
     const started = await im.ai.summary({ conv_id: convId, range })
     if (epoch !== engine.epoch) return
     closeSummary(convId)
     aiTasks.track(started, { feature: 'summary', convId })
-    slots.value = new Map([...slots.value, [convId, { range, task: aiTasks.get(started.task_id)!, epoch }]])
+    slots.value = new Map([...slots.value, [convId, { range, readSeq, task: aiTasks.get(started.task_id)!, epoch }]])
     show?.()
   } catch (e) {
     if (epoch !== engine.epoch) return
@@ -102,6 +104,10 @@ export function hasUnread(convId: number): boolean {
   return !!convEntries.value.find((e) => e.conv.id === convId)?.unread
 }
 
+function readSeqOf(convId: number): number {
+  return convEntries.value.find((e) => e.conv.id === convId)?.conv.read_seq ?? 0
+}
+
 export function summaryOf(convId: number): SummaryVM | undefined {
   const slot = slots.value.get(convId)
   if (!slot || slot.epoch !== engine.epoch) return undefined
@@ -119,8 +125,8 @@ export function summaryOf(convId: number): SummaryVM | undefined {
     lines,
     status: task.state === 'queued' ? queueText(task.queuePos, true) : ended ? undefined : '正在总结…',
     problem,
-    // 打开会话后未读就清零了，再按未读总结一定说没有内容
-    retry: !problem ? undefined : range === 'unread' && !hasUnread(convId) ? { range: 'today', label: '总结今天', note: '这些消息已算已读，不能再按未读重新总结' } : { range, label: '重新总结' },
+    // 打开会话后已读位置往前移了，再按未读总结就漏掉原来那批，哪怕后来又有新的未读
+    retry: !problem ? undefined : range === 'unread' && readSeqOf(convId) > slot.readSeq ? { range: 'today', label: '总结今天', note: '这些消息已算已读，不能再按未读重新总结' } : { range, label: '重新总结' },
     canForward: ended && task.state !== 'error' && lines.length > 0,
   }
 }

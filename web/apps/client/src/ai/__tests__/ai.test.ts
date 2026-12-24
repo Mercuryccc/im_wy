@@ -416,6 +416,20 @@ describe('会话总结', () => {
     closeSummary(8)
   })
 
+  it('总结未读后已读前移，又来了新的未读：重来仍是总结今天，不会只总结新来的', async () => {
+    const come = (id: string, seq: number) => h.emit('onPush', { t: 'msg.push', d: { ...last(id, '2026-12-24T02:00:00Z', { sender_id: 17 }), conv_id: 8, seq } })
+    come('u4', 4)
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(true))
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's1', state: 'streaming' })
+    await summarize(8, 'unread', () => session.engine.markRead(8, 4))
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(false), 3000)
+    come('u5', 5)
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(true))
+    push({ state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } })
+    expect(summaryOf(8)!.retry).toMatchObject({ range: 'today', label: '总结今天' })
+    closeSummary(8)
+  })
+
   it('正在总结时换个范围再点：说明原因，不发请求、不打开会话、不停掉正在进行的', async () => {
     const show = vi.fn()
     let started = (_: unknown): void => undefined
@@ -495,6 +509,18 @@ describe('写作辅助', () => {
     await slow
     push('w4', { state: 'done', chunk_no: 0, result: { text: '缩写好的', ai: { model } } })
     expect([w.vm.value?.text, h.ai.stop.mock.calls]).toEqual(['缩写好的', [['w3']]])
+    scope.stop()
+  })
+
+  it('服务器不可达时不发起，返回没有，原来的结果不动', async () => {
+    const { scope, w } = open()
+    h.ai.writing.mockResolvedValueOnce(started('w6'))
+    await w.run(polish)
+    push('w6', { state: 'done', chunk_no: 0, result: { text: '润色好的', ai: { model } } })
+    h.emit('onStateChange', 'degraded')
+    expect([w.run({ ...polish, action: 'shorten' }), w.again()]).toEqual([undefined, undefined])
+    h.emit('onStateChange', 'online')
+    expect([w.vm.value, h.ai.writing.mock.calls.length]).toMatchObject([{ text: '润色好的', ready: true }, 1])
     scope.stop()
   })
 
