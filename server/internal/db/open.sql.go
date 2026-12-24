@@ -71,6 +71,60 @@ func (q *Queries) AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRo
 	return items, nil
 }
 
+const getAppIcon = `-- name: GetAppIcon :one
+SELECT icon FROM apps WHERE id = ? AND icon IS NOT NULL
+`
+
+func (q *Queries) GetAppIcon(ctx context.Context, id int64) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, getAppIcon, id)
+	var icon sql.NullString
+	err := row.Scan(&icon)
+	return icon, err
+}
+
+const groupOptions = `-- name: GroupOptions :many
+SELECT c.id, c.name, (SELECT COUNT(*) FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS members
+FROM conversations c LEFT JOIN departments d ON d.id = c.dept_id
+WHERE c.type = 'group' AND INSTR(c.name, ?) > 0 AND (c.dept_id IS NULL OR d.deleted_at IS NULL)
+  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active')
+ORDER BY c.name, c.id LIMIT ?
+`
+
+type GroupOptionsParams struct {
+	Q     string
+	Limit int32
+}
+
+type GroupOptionsRow struct {
+	ID      int64
+	Name    string
+	Members int64
+}
+
+// 按群名找没有解散的群，部门群的部门也要还在。
+func (q *Queries) GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, groupOptions, arg.Q, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupOptionsRow
+	for rows.Next() {
+		var i GroupOptionsRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Members); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertApp = `-- name: InsertApp :execlastid
 INSERT INTO apps (app_id, name, description, contact, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris, logout_url, home_url, sso_protocol,
                   oidc_public_client, status, secret_enc, secret_last4, created_by, created_at, updated_at)
@@ -293,6 +347,28 @@ func (q *Queries) RotateAppSecret(ctx context.Context, arg RotateAppSecretParams
 		arg.OldExpiresAt,
 		arg.SecretEnc,
 		arg.SecretLast4,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const setAppIcon = `-- name: SetAppIcon :exec
+UPDATE apps SET icon = ?, icon_version = icon_version + IF(?, 1, 0), updated_at = ? WHERE id = ?
+`
+
+type SetAppIconParams struct {
+	Icon      sql.NullString
+	Added     interface{}
+	UpdatedAt time.Time
+	ID        int64
+}
+
+// icon 为空是删除；每次换上新的，版本号加 1。
+func (q *Queries) SetAppIcon(ctx context.Context, arg SetAppIconParams) error {
+	_, err := q.db.ExecContext(ctx, setAppIcon,
+		arg.Icon,
+		arg.Added,
 		arg.UpdatedAt,
 		arg.ID,
 	)

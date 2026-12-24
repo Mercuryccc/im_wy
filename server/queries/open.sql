@@ -38,3 +38,18 @@ WHERE id = sqlc.arg(id);
 -- 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
 SELECT c.id, c.name, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
 FROM conversations c WHERE c.type = 'group' AND c.id IN (sqlc.slice(ids));
+
+-- name: SetAppIcon :exec
+-- icon 为空是删除；每次换上新的，版本号加 1。
+UPDATE apps SET icon = sqlc.arg(icon), icon_version = icon_version + IF(sqlc.arg(added), 1, 0), updated_at = sqlc.arg(updated_at) WHERE id = sqlc.arg(id);
+
+-- name: GetAppIcon :one
+SELECT icon FROM apps WHERE id = ? AND icon IS NOT NULL;
+
+-- name: GroupOptions :many
+-- 按群名找没有解散的群，部门群的部门也要还在。
+SELECT c.id, c.name, (SELECT COUNT(*) FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS members
+FROM conversations c LEFT JOIN departments d ON d.id = c.dept_id
+WHERE c.type = 'group' AND INSTR(c.name, sqlc.arg(q)) > 0 AND (c.dept_id IS NULL OR d.deleted_at IS NULL)
+  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active')
+ORDER BY c.name, c.id LIMIT ?;
