@@ -2,7 +2,9 @@
 /**
  * 筛选栏：筛选控件放默认插槽，点“查询”发 submit；“重置”发 reset。
  * 查询条件状态由页面自管（见示例页与后台页面写法.md）。
+ * 每次查询都会写操作日志、有频率限制的，查询途中传 loading，免得连点几次。
  */
+withDefaults(defineProps<{ loading?: boolean }>(), { loading: false })
 const emit = defineEmits<{ submit: []; reset: [] }>()
 </script>
 
@@ -14,6 +16,7 @@ const emit = defineEmits<{ submit: []; reset: [] }>()
     <div class="filter-actions">
       <el-button
         type="primary"
+        :loading="loading"
         @click="emit('submit')"
       >
         查询
