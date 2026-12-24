@@ -31,6 +31,7 @@ type Config struct {
 	Root     *x509.Certificate // 内网根证书，访问内网提供方时信任它；可空
 	Settings Settings
 	Auditor  auth.Auditor
+	Spaces   Spaces
 	KV       Counter          // 今天用掉的 token
 	Log      *slog.Logger     // 可空
 	Now      func() time.Time // 可空
@@ -39,6 +40,11 @@ type Config struct {
 // Org 提供组织数据，由 org.Service 实现。
 type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
+}
+
+// Spaces 列出一个人能打开的文件库空间，由 space.Service 实现。
+type Spaces interface {
+	List(ctx context.Context, userID int64, req protocol.SpaceListQuery) (*protocol.SpaceListResponse, error)
 }
 
 // Sealer 用主密钥加密、解开存库的数据，由 file.KEK 实现。
@@ -61,6 +67,7 @@ type Service struct {
 	Config
 	q      *db.Queries
 	models *client
+	pool   *pool
 }
 
 // New 返回 Service。
@@ -71,12 +78,12 @@ func New(c Config) *Service {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
-	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root)}
+	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now)}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
 
-// Actor 是操作的系统管理员。
+// Actor 是发起请求的人；后台接口里是系统管理员。
 type Actor struct {
 	UserID int64
 	IP     string

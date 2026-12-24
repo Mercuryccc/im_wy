@@ -282,7 +282,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if err != nil && authority != nil {
 			slog.Warn("读不到内网根证书：内网的模型平台只信任系统里的证书", "err", err)
 		}
-		aiH := ai.NewHandler(ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Root: root, Settings: params, Auditor: auditLog, KV: kvc}), adminH.SysadminOnly(),
+		aiH := ai.NewHandler(ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Root: root, Settings: params, Auditor: auditLog, Spaces: spaceSvc, KV: kvc}), authH.RequireLogin(false), adminH.SysadminOnly(),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		issuer := cfg.SSOIssuer
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {

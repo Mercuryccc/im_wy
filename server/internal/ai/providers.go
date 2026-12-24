@@ -137,24 +137,30 @@ func (s *Service) setKey(ctx context.Context, q *db.Queries, id int64, key strin
 
 func keyAD(id int64) string { return fmt.Sprintf("ai_api_key:%d", id) }
 
-// status 是提供方现在的状态，public 是公网总开关。
-func status(p *db.AiProvider, public bool) string {
+// status 是提供方现在的状态，public 是公网总开关，down 是最近连续失败。
+func status(p *db.AiProvider, public, down bool) string {
 	switch {
 	case !p.Enabled:
 		return protocol.AIProviderStatusDisabled
 	case p.Kind == protocol.AIProviderPublic && !public:
 		return protocol.AIProviderStatusPublicOff
+	case down:
+		return protocol.AIProviderStatusDown
 	}
 	return protocol.AIProviderStatusOK
 }
 
-func providerView(p *db.AiProvider, pub settings.AIPublic, snap *org.Snapshot) (*protocol.AIProvider, error) {
+func (s *Service) providerView(p *db.AiProvider, pub settings.AIPublic, snap *org.Snapshot) (*protocol.AIProvider, error) {
 	f, err := factsOf(p)
 	if err != nil {
 		return nil, err
 	}
+	h, down := s.pool.health(p.ID)
 	v := &protocol.AIProvider{ID: p.ID, Name: f.Name, Kind: f.Kind, BaseURL: f.BaseURL, APIKeySet: len(p.ApiKeyEnc) > 0, Models: f.Models, MaxConcurrency: f.MaxConcurrency,
-		TimeoutS: f.TimeoutS, UseProxy: f.UseProxy, Enabled: f.Enabled, Status: status(p, pub.Enabled), UpdatedAt: p.UpdatedAt, UpdatedBy: userRef(snap, p.UpdatedBy)}
+		TimeoutS: f.TimeoutS, UseProxy: f.UseProxy, Enabled: f.Enabled, Status: status(p, pub.Enabled, down), UpdatedAt: p.UpdatedAt, UpdatedBy: userRef(snap, p.UpdatedBy), LastError: h.lastErr}
+	if h.lastErr != "" {
+		v.LastErrorAt = &h.lastErrAt
+	}
 	if v.APIKeySet {
 		v.APIKeyMasked = "••••" + p.ApiKeyLast4
 	}
@@ -177,7 +183,7 @@ func (s *Service) Providers(ctx context.Context) (*protocol.AIProviderListRespon
 	}
 	resp := &protocol.AIProviderListResponse{Items: make([]protocol.AIProvider, len(list))}
 	for i := range list {
-		v, err := providerView(&list[i], pub, snap)
+		v, err := s.providerView(&list[i], pub, snap)
 		if err != nil {
 			return nil, err
 		}
@@ -275,6 +281,7 @@ func (s *Service) UpdateProvider(ctx context.Context, who Actor, id int64, req p
 		return nil, err
 	}
 	if len(changes) > 0 {
+		s.pool.forget(id)
 		s.recordProvider(ctx, who, "ai.provider.update", "修改", id, out.Name, map[string]any{"changes": changes})
 	}
 	return out, nil
@@ -296,6 +303,7 @@ func (s *Service) DeleteProvider(ctx context.Context, who Actor, id int64) error
 	}); err != nil {
 		return err
 	}
+	s.pool.forget(id)
 	s.recordProvider(ctx, who, "ai.provider.delete", "删除", id, name, nil)
 	return nil
 }
@@ -355,7 +363,7 @@ func (s *Service) providerIn(ctx context.Context, q *db.Queries, id int64, snap 
 	if err != nil {
 		return nil, err
 	}
-	return providerView(p, pub, snap)
+	return s.providerView(p, pub, snap)
 }
 
 // endpoint 是调提供方 p 的模型 model 时请求发往哪里，proxy 是出网代理的地址。
@@ -417,6 +425,10 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if resp.OK {
+		err = nil // 收到片段后是自己断开的
+	}
+	s.pool.report(id, err)
 	detail, row := map[string]any{"model": resp.Model, "ok": resp.OK}, usage{uid: who.UserID, feature: featureTest, model: ref{id, resp.Model}, public: to.public, tokens: used, status: usageError, latency: latency}
 	if resp.OK {
 		row.status, row.ttft = usageOK, time.Duration(resp.LatencyMS)*time.Millisecond

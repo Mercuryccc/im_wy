@@ -1,0 +1,209 @@
+package ai
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+
+	"im/server/internal/db"
+	"im/server/internal/org"
+	"im/server/internal/protocol"
+)
+
+// 选模型（docs/api/http/ai.md「路由与切换」）。
+
+// catalog 是选模型要用的全部配置，一次取好。
+type catalog struct {
+	snap      *org.Snapshot
+	settings  protocol.AISettingsUpdateRequest
+	public    bool // 公网总开关
+	providers map[int64]*provider
+	routes    map[string]route
+}
+
+type provider struct {
+	db.AiProvider
+	facts
+	down bool
+}
+
+func (p *provider) isPublic() bool { return p.facts.Kind == protocol.AIProviderPublic }
+
+// candidate 是一个能用的候选，no 是它在全部候选里的位置。
+type candidate struct {
+	ref
+	p  *provider
+	no int
+}
+
+// used 是实际用的模型，界面按它标明来源。
+func (c candidate) used() protocol.AIModelUsed {
+	return protocol.AIModelUsed{Name: c.model, Provider: c.p.facts.Name, IsPublic: c.p.isPublic(), Fallback: c.no > 0}
+}
+
+func (s *Service) catalog(ctx context.Context) (*catalog, error) {
+	c := &catalog{providers: map[int64]*provider{}}
+	var err error
+	if c.snap, err = s.Org.Snapshot(ctx); err != nil {
+		return nil, err
+	}
+	if c.settings, err = s.Settings.AISettings(ctx, s.q); err != nil {
+		return nil, err
+	}
+	pub, err := s.Settings.AIPublic(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
+	c.public = pub.Enabled
+	list, err := s.q.AIProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range list {
+		f, err := factsOf(&p)
+		if err != nil {
+			return nil, err
+		}
+		_, down := s.pool.health(p.ID)
+		c.providers[p.ID] = &provider{p, f, down}
+	}
+	c.routes, err = loadRoutes(ctx, s.q)
+	return c, err
+}
+
+// provider 返回模型的提供方；没有登记或模型不在列表里时返回 nil。
+func (c *catalog) provider(r ref) *provider {
+	if p := c.providers[r.provider]; p != nil && slices.Contains(p.facts.Models, r.model) {
+		return p
+	}
+	return nil
+}
+
+// publicOpen 判断公网模型在这项能力下是否对 uid 开放：总开关、能力、范围三项都满足。部门含下级。
+func (c *catalog) publicOpen(uid int64, r route) bool {
+	if !c.public || !r.allowPublic {
+		return false
+	}
+	return r.scope == protocol.AIPublicScopeAll || slices.ContainsFunc(c.snap.DeptsOf(uid), func(id int64) bool { return slices.Contains(r.depts, id) })
+}
+
+// offered 判断模型能不能让 uid 选：提供方启用，公网的还要对本人开放。
+func (c *catalog) offered(uid int64, r route, m ref) *provider {
+	if p := c.provider(m); p != nil && p.facts.Enabled && (!p.isPublic() || c.publicOpen(uid, r)) {
+		return p
+	}
+	return nil
+}
+
+// options 是 uid 在一项能力下可选的模型，默认的排第一；这项能力用不了时为空。
+func (c *catalog) options(uid int64, feature string) []protocol.AIModelOption {
+	r, out := c.routes[feature], []protocol.AIModelOption{}
+	add := func(m ref) {
+		id := m.id()
+		if p := c.offered(uid, r, m); p != nil && !slices.ContainsFunc(out, func(o protocol.AIModelOption) bool { return o.ModelID == id }) {
+			out = append(out, protocol.AIModelOption{ModelID: id, Name: m.model, Provider: p.facts.Name, IsPublic: p.isPublic(), Default: len(out) == 0, Available: !p.down})
+		}
+	}
+	if add(r.primary); len(out) == 0 {
+		add(r.fallback)
+	}
+	if len(out) > 0 {
+		for _, m := range r.selectable {
+			add(m)
+		}
+	}
+	return out
+}
+
+// candidates 按“所选 → 首选 → 备选”列出能用的模型；一个也没有时返回为什么。
+func (c *catalog) candidates(uid int64, feature, modelID string) ([]candidate, error) {
+	r := c.routes[feature]
+	all := []ref{r.primary, r.fallback}
+	if modelID != "" {
+		if !slices.ContainsFunc(c.options(uid, feature), func(o protocol.AIModelOption) bool { return o.ModelID == modelID }) {
+			return nil, fail(http.StatusForbidden, protocol.CodeAIModelNotAllowed, "所选模型现在不能用，请重新选择模型", map[string]any{"model_id": modelID})
+		}
+		all = append([]ref{parseRef(modelID)}, all...)
+	}
+	var out []candidate
+	reason := protocol.AIReasonNotConfigured
+	for i, m := range all {
+		p := c.provider(m)
+		switch {
+		case p == nil || slices.Contains(all[:i], m):
+		case !p.facts.Enabled || p.down:
+			reason = protocol.AIReasonProviderDown
+		case p.isPublic() && !c.publicOpen(uid, r):
+			if reason == protocol.AIReasonNotConfigured {
+				reason = protocol.AIReasonNotAllowed
+			}
+		default:
+			out = append(out, candidate{m, p, i})
+		}
+	}
+	if len(out) == 0 {
+		return nil, unavailable(reason)
+	}
+	return out, nil
+}
+
+func unavailable(reason string) *Error {
+	return fail(http.StatusServiceUnavailable, protocol.CodeAIUnavailable, reasonMsg[reason], map[string]any{"reason": reason})
+}
+
+// Status 是 uid 能不能用 AI、各能力的状态和今天的额度。
+func (s *Service) Status(ctx context.Context, uid int64) (*protocol.AIStatusResponse, error) {
+	c, err := s.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.AIStatusResponse{AppID: protocol.AppIDAIAssistant, ContextRounds: c.settings.ContextRounds}
+	if resp.Quota, err = s.quota(ctx, uid, c.settings.DailyTokenLimit); err != nil {
+		return nil, err
+	}
+	spaces, err := s.Spaces.List(ctx, uid, protocol.SpaceListQuery{})
+	if err != nil {
+		return nil, fmt.Errorf("能检索的空间：%w", err)
+	}
+	resp.KBSpaceCount = len(spaces.Items)
+	for _, f := range features {
+		v := protocol.AIFeatureStatus{Feature: f}
+		list, err := c.candidates(uid, f, "")
+		switch e, _ := err.(*Error); { //nolint:errorlint // candidates 只返回 *Error
+		case e != nil:
+			v.Reason, _ = e.Body.Details["reason"].(string)
+		case resp.Quota.Used >= resp.Quota.DailyLimit:
+			v.Reason = protocol.AIReasonQuotaExceeded
+		default:
+			m := list[0].used()
+			v.Available, v.Model = true, &m
+			v.MayUsePublic = slices.ContainsFunc(c.routes[f].refs(), func(m ref) bool { p := c.offered(uid, c.routes[f], m); return p != nil && p.isPublic() })
+		}
+		v.Msg = reasonMsg[v.Reason]
+		resp.Available = resp.Available || v.Available
+		resp.Features = append(resp.Features, v)
+	}
+	if !resp.Available {
+		resp.Reason, resp.Msg = resp.Features[0].Reason, resp.Features[0].Msg
+	}
+	return resp, nil
+}
+
+// Models 是 uid 在各能力下可选的模型；feature 不为空时只取这一项。
+func (s *Service) Models(ctx context.Context, uid int64, feature string) (*protocol.AIModelsResponse, error) {
+	if feature != "" && !slices.Contains(features, feature) {
+		return nil, invalidFields(map[string]string{"feature": "invalid"})
+	}
+	c, err := s.catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.AIModelsResponse{Items: []protocol.AIFeatureModels{}}
+	for _, f := range features {
+		if feature == "" || feature == f {
+			resp.Items = append(resp.Items, protocol.AIFeatureModels{Feature: f, Models: c.options(uid, f)})
+		}
+	}
+	return resp, nil
+}

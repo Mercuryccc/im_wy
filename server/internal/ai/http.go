@@ -19,30 +19,27 @@ const bodyMax = 256 << 10 // JSON 请求体上限
 // Handler 是 AI 助手的 HTTP 层：只做参数绑定和响应，业务在 Service。
 type Handler struct {
 	svc      *Service
+	login    gin.HandlerFunc
 	sysadmin []gin.HandlerFunc
 	user     func(*gin.Context) int64
 }
 
-// NewHandler 返回 Handler：sysadmin 只放行系统管理员（admin.Handler.SysadminOnly），user 从请求上下文取当前用户 ID（由 auth 提供）。
-func NewHandler(svc *Service, sysadmin []gin.HandlerFunc, user func(*gin.Context) int64) *Handler {
-	return &Handler{svc: svc, sysadmin: sysadmin, user: user}
+// NewHandler 返回 Handler：login 检查登录，sysadmin 只放行系统管理员（admin.Handler.SysadminOnly），user 从请求上下文取当前用户 ID（由 auth 提供）。
+func NewHandler(svc *Service, login gin.HandlerFunc, sysadmin []gin.HandlerFunc, user func(*gin.Context) int64) *Handler {
+	return &Handler{svc: svc, login: login, sysadmin: sysadmin, user: user}
 }
 
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
+	u := r.Group("/api/v1/ai", h.login)
+	u.GET("/status", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) { return h.svc.Status(c.Request.Context(), who.UserID) }))
+	u.GET("/models", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return h.svc.Models(c.Request.Context(), who.UserID, c.Query("feature"))
+	}))
+
 	g := r.Group("/api/v1/admin/ai", h.sysadmin...)
 	handle := func(method, path string, status int, fn func(c *gin.Context, who Actor) (any, error)) {
-		g.Handle(method, path, func(c *gin.Context) {
-			v, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
-			switch {
-			case err != nil:
-				writeError(c, err)
-			case status == http.StatusNoContent:
-				c.Status(status)
-			default:
-				c.JSON(status, v)
-			}
-		})
+		g.Handle(method, path, h.handle(status, fn))
 	}
 	handle(http.MethodGet, "/providers", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Providers(c.Request.Context()) })
 	handle(http.MethodPost, "/providers", http.StatusCreated, func(c *gin.Context, who Actor) (any, error) {
@@ -73,6 +70,20 @@ func (h *Handler) Register(r *gin.Engine) {
 			return h.svc.SetSettings(c.Request.Context(), who, req)
 		}, "proxy_url")
 	})
+}
+
+func (h *Handler) handle(status int, fn func(c *gin.Context, who Actor) (any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		v, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
+		switch {
+		case err != nil:
+			writeError(c, err)
+		case status == http.StatusNoContent:
+			c.Status(status)
+		default:
+			c.JSON(status, v)
+		}
+	}
 }
 
 // pathID 取路径里的 ID；不是数字时为 0，按不存在处理。
