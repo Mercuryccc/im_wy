@@ -118,6 +118,33 @@ func (q *Queries) DeleteAvatarFile(ctx context.Context, id int64) error {
 	return err
 }
 
+const deleteExpiredUpload = `-- name: DeleteExpiredUpload :exec
+DELETE FROM upload_sessions WHERE id = ? AND expires_at < ?
+`
+
+type DeleteExpiredUploadParams struct {
+	ID        []byte
+	ExpiresAt time.Time
+}
+
+func (q *Queries) DeleteExpiredUpload(ctx context.Context, arg DeleteExpiredUploadParams) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredUpload, arg.ID, arg.ExpiresAt)
+	return err
+}
+
+const deleteUnusedFiles = `-- name: DeleteUnusedFiles :execrows
+DELETE FROM files WHERE bound_at IS NULL AND created_at < ? LIMIT 5000
+`
+
+// 上传后一直没被用掉的文件记录，走 idx_files_unbound。
+func (q *Queries) DeleteUnusedFiles(ctx context.Context, createdAt time.Time) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUnusedFiles, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteUpload = `-- name: DeleteUpload :exec
 DELETE FROM upload_sessions WHERE id = ?
 `
@@ -125,6 +152,33 @@ DELETE FROM upload_sessions WHERE id = ?
 func (q *Queries) DeleteUpload(ctx context.Context, id []byte) error {
 	_, err := q.db.ExecContext(ctx, deleteUpload, id)
 	return err
+}
+
+const expiredUploads = `-- name: ExpiredUploads :many
+SELECT id FROM upload_sessions WHERE expires_at < ? LIMIT 500
+`
+
+func (q *Queries) ExpiredUploads(ctx context.Context, expiresAt time.Time) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, expiredUploads, expiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var id []byte
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const fileBlobID = `-- name: FileBlobID :one
@@ -600,6 +654,41 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 	return i, err
 }
 
+const getExpiredFile = `-- name: GetExpiredFile :one
+SELECT m.seq, m.recalled_at, cm.status, cm.joined_seq, cm.left_seq
+FROM expired_files x
+JOIN messages m ON m.id = x.msg_id AND m.conv_id = x.conv_id
+JOIN conversation_members cm ON cm.conv_id = x.conv_id AND cm.user_id = ?
+WHERE x.id = ?
+`
+
+type GetExpiredFileParams struct {
+	UserID int64
+	ID     int64
+}
+
+type GetExpiredFileRow struct {
+	Seq        int64
+	RecalledAt sql.NullTime
+	Status     string
+	JoinedSeq  int64
+	LeftSeq    sql.NullInt64
+}
+
+// 记录已按保留期删掉、所在消息还在的聊天文件：判断 user_id 原来能不能访问要用的。
+func (q *Queries) GetExpiredFile(ctx context.Context, arg GetExpiredFileParams) (GetExpiredFileRow, error) {
+	row := q.db.QueryRowContext(ctx, getExpiredFile, arg.UserID, arg.ID)
+	var i GetExpiredFileRow
+	err := row.Scan(
+		&i.Seq,
+		&i.RecalledAt,
+		&i.Status,
+		&i.JoinedSeq,
+		&i.LeftSeq,
+	)
+	return i, err
+}
+
 const getFile = `-- name: GetFile :one
 SELECT f.id, f.blob_id, f.name, f.mime, f.uploader_kind, f.uploader_id, f.purpose, f.conv_id, f.space_id, f.msg_id,
        f.bound_at, f.created_at, b.sha256, b.size, b.dek_wrapped, b.thumb_status, b.thumb_blob_id,
@@ -972,6 +1061,36 @@ func (q *Queries) MarkThumbPending(ctx context.Context, id []byte) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const removedStickerFiles = `-- name: RemovedStickerFiles :many
+SELECT f.id FROM files f
+WHERE f.purpose = 'sticker' AND f.bound_at < ? AND NOT EXISTS (SELECT 1 FROM user_stickers s WHERE s.file_id = f.id)
+LIMIT 5000
+`
+
+// 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
+func (q *Queries) RemovedStickerFiles(ctx context.Context, boundAt sql.NullTime) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, removedStickerFiles, boundAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const renameFile = `-- name: RenameFile :exec

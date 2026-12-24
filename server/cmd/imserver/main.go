@@ -458,13 +458,13 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	log := slog.Default()
 	params := settings.New(db)
-	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg), Settings: params}
+	auditLog := audit.New(db, log)
+	fileCfg := file.Config{DB: db, Disk: disk, Auditor: auditLog, Office: office(cfg), Settings: params}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	auditLog := audit.New(db, log)
 	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
 		spaceCfg.OnChange = search.EntriesChanged
