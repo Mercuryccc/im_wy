@@ -6,7 +6,7 @@
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
  * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
  * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
- * AI 助手的对话（回答是固定的示例，见 answerByAi）、会话总结和写作辅助。
+ * AI 助手的对话（回答是固定的示例，见 answerByAi）、会话总结和写作辅助；这里没有文件库，问文件库都答没有找到。
  * 不模拟：限流、system 消息的完整推送范围、AI 的知识库、卡片更新、公告（只能打开发布页）。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
@@ -326,13 +326,13 @@ function forwardAi(me: MockUser, req: AIForwardRequest): Response {
 }
 
 /** 对话的回答：最后写成一条正式消息。问题里带“详细”的给一段长的。 */
-function answerByAi(conv: MockConv, question: Message): AITask {
+function answerByAi(conv: MockConv, question: Message, feature = 'chat'): AITask {
   const asked = ((question.content as TextContent | undefined)?.text ?? '').replace('@AI 助手', '').trim()
   const lines = '1. 先确认时间、地点和负责人。\n2. 需要依据制度的，到文件库里查原文。'
-  const text = `关于“${asked.slice(0, 30)}”，这是示例回答，不是模型的输出：\n\n${asked.includes('详细') ? `${lines}\n\n`.repeat(12) : lines}`
+  const text = feature === 'kb' ? '文件库里没有找到相关内容' : `关于“${asked.slice(0, 30)}”，这是示例回答，不是模型的输出：\n\n${asked.includes('详细') ? `${lines}\n\n`.repeat(12) : lines}`
   if (conv.type === 'app' && !conv.title) conv.title = asked.slice(0, 20)
   const reply_to = { msg_id: question.id, seq: question.seq, sender_id: question.sender_id }
-  const task = newAiTask({ feature: 'chat', conv_id: conv.id, reply_to })
+  const task = newAiTask({ feature, conv_id: conv.id, reply_to })
   const push = (frame: Frame, only?: number) => {
     for (const s of sockets) if (conv.members.get(s.userId)?.status === 'active' && (only ?? s.userId) === s.userId) s.push(frame)
   }
@@ -340,7 +340,7 @@ function answerByAi(conv: MockConv, question: Message): AITask {
   return runAi(task, text, asked, { msg_id: msgId(conv.id, 900_000 + aiTaskNo) }, send, (state) => {
     if (state === 'error' || !task.text) return {}
     const now = new Date()
-    const ai = { task_id: task.task_id, feature: 'chat', model: AI_MODEL, finish: state, reply_to, ...(conv.type === 'group' && { context_msg_count: 20 }) }
+    const ai = { task_id: task.task_id, feature, model: AI_MODEL, finish: state, reply_to, ...(feature === 'kb' && { kb: { space_count: 4, no_answer: true } }), ...(conv.type === 'group' && { context_msg_count: 20 }) }
     const msg = addMessage(conv, { id: task.msg_id, sender_kind: 'app', sender_id: AI_APP_ID, kind: 'markdown', content: { text: task.text }, hlc: hlc(now.getTime(), 3), created_at: now.toISOString(), origin: 'online', ai })
     queueMicrotask(() => push({ t: 'msg.push', d: msg })) // 在结束帧之后
     return {}
@@ -353,11 +353,17 @@ function handleAiRequest(path: string, method: string, init: RequestInit | undef
   if (path === '/api/v1/ai/summary') return summarizeByAi(mustMember(Number(body().conv_id), me.id), me, body().range!)
   if (path === '/api/v1/ai/writing') return writeByAi(me, body() as unknown as AIWritingRequest)
   if (path === '/api/v1/ai/forward') return forwardAi(me, body() as unknown as AIForwardRequest)
+  if (path === '/api/v1/ai/kb/ask' && body().conv_id) {
+    const [conv, now] = [mustMember(Number(body().conv_id), me.id), new Date()]
+    const question = messages.get(conv.id)?.find((m) => m.id === body().msg_id) ?? userMessage(conv, me.id, { text: body().question! }, now, { id: body().msg_id })
+    const { task_id, state, queue_pos } = answerByAi(conv, question, 'kb')
+    return json({ task_id, state, queue_pos, question })
+  }
   if (path === '/api/v1/ai/chat/regenerate') {
     for (const conv of convs.values()) {
       const question = conv.members.has(me.id) && messages.get(conv.id)!.find((m) => m.id === body().msg_id)
       if (question) {
-        const { task_id, state, queue_pos } = answerByAi(conv, question)
+        const { task_id, state, queue_pos } = answerByAi(conv, question, body().feature)
         return json({ task_id, state, queue_pos }, 202)
       }
     }

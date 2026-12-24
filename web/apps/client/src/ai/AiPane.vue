@@ -15,7 +15,7 @@ import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { openLink } from '../files/links'
-import { aiAppId, aiModels, aiProblem, aiTaskList, chatMayUsePublic, chatModel, pickedModel, useAiStatus } from '../im/ai'
+import { aiAppId, aiMode, aiModels, aiProblem, aiStatus, aiTaskList, chatMayUsePublic, chatModel, kbSpaces, pickedModel, useAiStatus } from '../im/ai'
 import { blockedOffline } from '../im/direct'
 import { prefs } from '../im/prefs'
 import {
@@ -32,6 +32,8 @@ import {
   recall,
 } from '../im/session'
 import AiComposer from './AiComposer.vue'
+import { openSource } from '../preview/state'
+import KbRange from './KbRange.vue'
 import RenameDialog from './RenameDialog.vue'
 import { ask, busyQuestions, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
@@ -39,7 +41,18 @@ import { ask, busyQuestions, chatFeature, chatTitle, featureName, refreshAfterRe
 const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
 
 useAiStatus()
-const problem = computed(() => aiProblem('chat'))
+const problem = computed(() => aiProblem(aiMode.value))
+const last = computed(() => conv.value?.last_msg as StoredMessage | undefined)
+// 打开以前的对话：接着用它最近一次的模式和检索范围；新对话从全部空间开始，模式不变
+watch(
+  activeConvId,
+  () => {
+    const feature = chatFeature(conv.value)
+    if (feature) aiMode.value = feature
+    if (feature || !activeConvId.value) kbSpaces.value = last.value?.ai?.kb?.space_ids ?? []
+  },
+  { immediate: true },
+)
 
 const wallNow = ref(Date.now())
 const clock = setInterval(() => (wallNow.value = Date.now()), 60_000)
@@ -63,17 +76,18 @@ const rows = computed<RowVM[]>(() => {
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
-    ai: { appId: aiAppId.value, group: false, canAsk: !problem.value, busy: busyQuestions() },
+    ai: { appId: aiAppId.value, group: false, canAsk: (feature) => !aiProblem(feature), busy: busyQuestions() },
   }
   return withAiTasks(buildRows(activeMessages.value, ctx), activeMessages.value, aiTaskList.value.filter((t) => t.convId === activeConvId.value), ctx)
 })
 const { list, highlightKey, unseen, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
 
 const subtitle = computed(() => {
-  const last = conv.value?.last_msg as StoredMessage | undefined
-  if (!last) return '每个对话各自带上下文，互不影响'
-  const at = messageTime(last)
-  return `${featureName(chatFeature(conv.value))} · ${dayLabel(at, wallNow.value)} ${formatClock(at)}`
+  const n = aiStatus.value?.kb_space_count
+  if (!last.value) return aiMode.value === 'kb' ? ['知识库问答', n ? `检索你有权限的 ${n} 个空间` : ''].filter(Boolean).join(' · ') : '每个对话各自带上下文，互不影响'
+  const at = messageTime(last.value)
+  const kb = last.value.ai?.kb
+  return [featureName(chatFeature(conv.value)), `${dayLabel(at, wallNow.value)} ${formatClock(at)}`, kb && `检索${kb.space_ids?.length ? '指定' : '你有权限'}的 ${kb.space_count} 个空间`].filter(Boolean).join(' · ')
 })
 
 // ---- 提问 ----
@@ -213,6 +227,7 @@ async function confirmRemove(): Promise<void> {
             :highlight="item.key === highlightKey"
             :now="wallNow"
             ai-page
+            @source="openSource"
             @recall="(vm) => recall(activeConvId, vm.key)"
             @reedit="(t) => (text = t)"
             @resend="(vm) => resendAsk(vm.key)"
@@ -232,8 +247,14 @@ async function confirmRemove(): Promise<void> {
           name="spark"
           :size="28"
         /></span>
-        <b>有什么可以帮你？</b>
-        <p>问任何问题，或让 AI 帮你写作、翻译。回答由 AI 生成，仅供参考。</p>
+        <template v-if="aiMode === 'kb'">
+          <b>想从文件库里找什么？</b>
+          <p>只检索你有权限查看的文件，回答附上出处。文件库里找不到依据时会直接说明。</p>
+        </template>
+        <template v-else>
+          <b>有什么可以帮你？</b>
+          <p>问任何问题，或让 AI 帮你写作、翻译。回答由 AI 生成，仅供参考。</p>
+        </template>
       </div>
       <button
         v-if="unseen"
@@ -266,9 +287,20 @@ async function confirmRemove(): Promise<void> {
       :models="aiModels"
       :current="chatModel"
       :may-use-public="chatMayUsePublic"
+      :kb="aiMode === 'kb'"
       @send="send"
       @pick="pickedModel = $event"
-    />
+    >
+      <template
+        v-if="aiMode === 'kb'"
+        #range
+      >
+        <KbRange
+          v-model="kbSpaces"
+          :total="aiStatus?.kb_space_count"
+        />
+      </template>
+    </AiComposer>
   </main>
 
   <ForwardDialog

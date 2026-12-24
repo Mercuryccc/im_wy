@@ -2,7 +2,8 @@
 import { shallowRef } from 'vue'
 import { ApiError, aiEnded, formatClock, formatListTime, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
 import { im } from '../client'
-import { aiTaskList, aiTasks, askOptions, pickedModel, refreshAi, refreshModels } from '../im/ai'
+import type { AskAgain } from '../chat/rows'
+import { aiTaskList, aiTasks, askOptions, pickOf, refreshAi, refreshModels } from '../im/ai'
 import { blockedOffline } from '../im/direct'
 import { toastError } from '../im/notify'
 import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, resend, view } from '../im/session'
@@ -86,7 +87,7 @@ export async function ask(text: string): Promise<boolean> {
 
 /** 重发没发出去的提问。 */
 export function resendAsk(msgId: string): void {
-  resend(activeConvId.value, msgId, askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask))
+  resend(activeConvId.value, msgId, askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask ?? {}))
 }
 
 /** 发起时说用不了、模型不能选了：状态和可选的模型重新取。 */
@@ -104,19 +105,21 @@ export function busyQuestions(): ReadonlySet<string> {
 }
 
 /** 对一个提问重新生成；failedTask 是没生成成的那一次，由新的代替。 */
-export async function regenerate(again: { msgId: string; feature: string }, failedTask?: string): Promise<void> {
+export async function regenerate(again: AskAgain, failedTask?: string): Promise<void> {
   if (busyQuestions().has(again.msgId) || blockedOffline()) return
   regenerating.value = new Set([...regenerating.value, again.msgId])
   const [epoch, convId, question] = [engine.epoch, activeConvId.value, activeMessages.value.find((m) => m.id === again.msgId)]
+  const model = pickOf(again.feature)
   try {
     const started = await im.ai.regenerate({
       msg_id: again.msgId,
       feature: again.feature,
-      ...(pickedModel.value && again.feature === 'chat' && { model_id: pickedModel.value }),
+      ...(again.spaceIds && { space_ids: again.spaceIds }),
+      ...(model && { model_id: model }),
     })
     if (epoch !== engine.epoch) return
     if (failedTask) aiTasks.drop(failedTask)
-    aiTasks.track(started, { feature: again.feature, convId, replyTo: { msg_id: again.msgId, seq: question?.seq ?? 0, sender_id: question?.sender_id ?? 0 } })
+    aiTasks.track(started, { feature: again.feature, convId, spaceIds: again.spaceIds, replyTo: { msg_id: again.msgId, seq: question?.seq ?? 0, sender_id: question?.sender_id ?? 0 } })
   } catch (e) {
     if (epoch !== engine.epoch) return
     toastError(e, '没能重新生成，请再试一次')

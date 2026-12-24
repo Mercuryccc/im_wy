@@ -163,7 +163,7 @@ const rows = computed<RowVM[]>(() => {
     direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
     appSender,
-    ai: group ? { appId: aiAppId.value, group, canAsk: false } : undefined,
+    ai: group ? { appId: aiAppId.value, group, canAsk: () => false } : undefined,
   }
   const messages = activeMessages.value
   // 还没传完的文件接在末尾（传完后换成消息）
