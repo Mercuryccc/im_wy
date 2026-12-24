@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,6 +22,8 @@ type frames struct {
 	mu   sync.Mutex
 	list []string
 	last string // 最近的任务 ID
+	// answer 是最近一帧给出的正式消息 ID。
+	answer string
 }
 
 func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
@@ -41,6 +44,7 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 		default:
 			s = fmt.Sprintf("%s %d %d%%", v.State, v.ChunkNo, *v.QuotaUsedPct)
 		}
+		f.answer = cmp.Or(v.MsgID, f.answer)
 		if first := v.State == protocol.AITaskQueued || v.Model != nil; first != (v.ReplyTo != nil) || v.State == protocol.AITaskStreaming && v.MsgID == "" {
 			s += fmt.Sprintf(" 不对：%+v", v)
 		}
@@ -48,6 +52,9 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 		var c protocol.TextContent
 		_ = json.Unmarshal(v.Content, &c)
 		s = "消息 " + v.SenderKind + " " + c.Text
+		if v.ID != f.answer {
+			s += " ID 不对"
+		}
 	case protocol.AIChatUpdatedEvent:
 		s = "标题 " + v.Title
 	default:
