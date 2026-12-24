@@ -1,0 +1,62 @@
+package open
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"slices"
+	"time"
+
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+)
+
+// 统一认证（sso 包）要用的应用信息。应用每次都重新读，停用、改设置立即生效；名称（部门、人员、群）不补。
+
+// ClientApp 按 app_id（OIDC 的 client_id）返回应用；没有时为 nil。
+func (s *Service) ClientApp(ctx context.Context, appID string) (*protocol.OpenApp, error) {
+	r, err := s.secrets(ctx, appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return s.RegisteredApp(ctx, r.ID)
+}
+
+// RegisteredApp 按数字 ID 返回登记的应用；没有时为 nil。
+func (s *Service) RegisteredApp(ctx context.Context, id int64) (*protocol.OpenApp, error) {
+	list, err := s.apps(ctx, id)
+	if err != nil || id <= 0 || len(list) == 0 {
+		return nil, err
+	}
+	return &list[0], nil
+}
+
+// CanSignIn 报告这个人在不在应用的可登录范围（也就是可见范围）里。系统内置管理员没有部门，范围是全部人员时才在。
+func (s *Service) CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error) {
+	if a.VisibleScope.All {
+		return true, nil
+	}
+	snap, err := s.Org.Snapshot(ctx)
+	if err != nil {
+		return false, err
+	}
+	return inScope(snap, &a.VisibleScope, userID), nil
+}
+
+// Touch 更新应用的最近调用时间；失败只写日志。
+func (s *Service) Touch(ctx context.Context, a *protocol.OpenApp, at time.Time) {
+	if a.LastCalledAt != nil && at.Sub(*a.LastCalledAt) < touchMinimum {
+		return
+	}
+	if err := s.q.TouchApp(ctx, db.TouchAppParams{LastCalledAt: nullTime(at), ID: a.ID}); err != nil {
+		slog.WarnContext(ctx, "没能更新应用的最近调用时间", "app_id", a.ID, "err", err)
+	}
+}
+
+// HasSSO 报告应用能不能用这种协议单点登录：没有停用，有 sso:login，协议相同。
+func HasSSO(a *protocol.OpenApp, proto string) bool {
+	return a.Status == protocol.OpenAppStatusActive && slices.Contains(a.Scopes, protocol.OpenScopeSSOLogin) && a.SSOProtocol == proto
+}

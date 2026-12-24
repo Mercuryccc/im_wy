@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
+	"unicode"
 
 	"im/server/internal/db"
 	"im/server/internal/protocol"
@@ -47,7 +49,7 @@ func (s *Service) issueToken(x *call) (int, any, error) {
 		return 0, nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "app_id 和 app_secret 都必填", nil)
 	}
 	bad := fail(http.StatusUnauthorized, protocol.CodeOpenInvalidCredentials, "app_id 或 app_secret 不对，或旧凭证已过期", nil)
-	r, err := s.q.AppSecrets(x.ctx, req.AppID)
+	r, err := s.secrets(x.ctx, req.AppID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, bad
 	} else if err != nil {
@@ -73,6 +75,14 @@ func (s *Service) issueToken(x *call) (int, any, error) {
 		return 0, nil, err
 	}
 	return http.StatusOK, protocol.OpenTokenResponse{AccessToken: token, TokenType: "Bearer", ExpiresIn: int(tokenTTL / time.Second)}, nil
+}
+
+// secrets 按 app_id 取应用的凭证，没有时返回 sql.ErrNoRows。app_id 列是 ASCII 的，拿别的字符去比 MySQL 会报错。
+func (s *Service) secrets(ctx context.Context, appID string) (db.AppSecretsRow, error) {
+	if strings.ContainsFunc(appID, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return db.AppSecretsRow{}, sql.ErrNoRows
+	}
+	return s.q.AppSecrets(ctx, appID)
 }
 
 // secretOK 核对凭证：现在的，或轮换后还没失效的旧凭证。

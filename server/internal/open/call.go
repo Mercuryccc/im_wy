@@ -20,7 +20,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
-	"im/server/internal/db"
 	"im/server/internal/iprange"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
@@ -182,10 +181,8 @@ func (s *Service) recordCall(x *call, action string, status int, code string) {
 		return
 	}
 	ctx := context.WithoutCancel(x.ctx)
-	if code != protocol.CodeOpenInvalidCredentials && (x.app.LastCalledAt == nil || x.now.Sub(*x.app.LastCalledAt) >= touchMinimum) {
-		if err := s.q.TouchApp(ctx, db.TouchAppParams{LastCalledAt: nullTime(x.now), ID: x.app.ID}); err != nil {
-			slog.WarnContext(ctx, "没能更新应用的最近调用时间", "app_id", x.app.ID, "err", err)
-		}
+	if code != protocol.CodeOpenInvalidCredentials {
+		s.Touch(ctx, x.app, x.now)
 	}
 	if slices.Contains(mergedCodes, code) {
 		key := fmt.Sprintf("open:log:%d:%s:%s:%s:%s", x.app.ID, action, code, x.ClientIP(), x.target)
