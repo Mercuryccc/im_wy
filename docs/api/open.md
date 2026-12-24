@@ -1,6 +1,6 @@
 # 开放接口（/open/v1）
 
-**状态**：`POST /open/v1/auth/token` 已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
+**状态**：`POST /open/v1/auth/token`、`POST /open/v1/messages`（除图片、文件和带配图的链接）已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
 - 本文是 OpenAPI 3 描述（`open/openapi.yaml`）的草案：「开放平台与统一认证验收」照本文写 OpenAPI 描述、生成示例；不一致时以 Go 协议结构（`server/internal/protocol/open.go`）为准。
@@ -184,7 +184,7 @@ Content-Type: application/json
 - **会话**：发给个人的消息落在用户与该应用之间的会话（会话类型 `app`，见 [http/convs.md](http/convs.md)），每人与每个应用只有一个，第一次发送时自动创建；用户在这个会话里不能回复（原型 AppMessages：“这是应用通知会话，不能直接回复”）。用户把它从会话列表移除后，应用再发消息时它重新出现。
 - **入库**：和人发的消息一样分配序号、进入搜索；`sender_kind` 为 `app`，`sender_id` 为应用 ID（数字，即 [http/apps.md](http/apps.md) 里应用对象的 `id`），`origin` 为 `online`；会话里显示应用名称、图标和“应用”标识。
 - **幂等**：同一应用、同一 `request_id` 在 24 小时内视为同一次请求：不再发消息，返回第一次的 `message_id` 等结果和 `duplicate: true`，不比较两次的请求体。第一次请求失败（返回 4xx、5xx）的不算，可以用同一个 `request_id` 重发。`request_id` 与结果的对应存在 Redis，24 小时后自动删除；Redis 数据丢失时（例如主备切换前没来得及同步）可能重复发出一条。
-- **推送**：入库后像普通消息一样用 `msg.push` 推给接收人的在线终端（见 [ws.md](ws.md)）。
+- **推送**：入库后像普通消息一样用 `msg.push` 推给接收人的在线终端（见 [ws.md](ws.md)），通常在 1 秒内。
 
 错误：
 
@@ -507,6 +507,7 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 | 同一个人收到同一应用的消息 | 每分钟 20 条 | `receiver_rate_limited` |
 | 同一个群收到同一应用的消息 | 每分钟 20 条（把群当作一个接收方，不按成员逐人计数） | `receiver_rate_limited` |
 
+- 每分钟 20 条按任意一段 60 秒算；被拒绝的不占条数。
 - 限额是默认值，后台暂不提供修改界面。
 - 撤回、更新卡片不计入每人每分钟的条数。
 - 用同一个 `request_id` 的重复请求计入每秒请求数，不计入每人每分钟的条数。

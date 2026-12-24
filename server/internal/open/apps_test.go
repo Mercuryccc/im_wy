@@ -17,6 +17,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
+	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
@@ -42,6 +43,9 @@ type env struct {
 	kv     map[string]string
 	busy   string // 频率限制拒绝的规则名
 	down   error  // Redis 出错
+
+	counted []string // 按接收方计过的数
+	race    func()   // 下一次 Get 查完、返回之前运行
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
@@ -52,6 +56,27 @@ func (e *env) SetNX(_ context.Context, key, value string, _ time.Duration) (bool
 	}
 	e.kv[key] = value
 	return true, nil
+}
+
+func (e *env) Set(_ context.Context, key, value string, _ time.Duration) error {
+	if e.down == nil {
+		e.kv[key] = value
+	}
+	return e.down
+}
+
+func (e *env) Get(_ context.Context, key string) (string, bool, error) {
+	v, ok := e.kv[key]
+	if f := e.race; f != nil {
+		e.race = nil
+		f()
+	}
+	return v, ok && e.down == nil, e.down
+}
+
+func (e *env) Window(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	e.counted = append(e.counted, subject)
+	return name != e.busy, 30 * time.Second, e.down
 }
 
 func (e *env) Allow(_ context.Context, name, _ string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
@@ -89,7 +114,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, KV: e, Limiter: e, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, KV: e, Limiter: e,
+		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Now: func() time.Time { return e.now }})
 	gin.SetMode(gin.TestMode)
 	sysadmin := func(c *gin.Context) {
 		if c.GetHeader("X-User") != "" {

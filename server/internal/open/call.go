@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/db"
 	"im/server/internal/iprange"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
@@ -28,9 +29,10 @@ import (
 // 开放接口 /open/v1 共用的部分（docs/api/open.md「通用约定」「规则」）：验证令牌、应用状态、来源 IP、权限范围和频率，写响应和操作日志。
 
 const (
-	openBodyMax = 64 << 10    // JSON 请求体上限
-	openPerSec  = 50          // 每个应用每秒的请求数
-	logMerge    = time.Minute // 反复失败的合并成一条日志的时间
+	openBodyMax  = 64 << 10         // JSON 请求体上限
+	openPerSec   = 50               // 每个应用每秒的请求数
+	logMerge     = time.Minute      // 反复失败的合并成一条日志的时间
+	touchMinimum = 10 * time.Second // 最近调用时间隔多久才更新一次，免得每次调用都写 apps
 )
 
 // mergedCodes 是合并着写日志的错误：不知道凭证的人、停不下来的脚本可以无限地造出来，而操作日志删不掉。
@@ -168,12 +170,17 @@ func (x *call) bind(v any) error {
 	return nil
 }
 
-// recordCall 写操作日志（后台的调用记录也从这里读）；不知道是哪个应用时没有地方记，只有访问日志。
+// recordCall 写操作日志（后台的调用记录也从这里读）和最近调用时间；不知道是哪个应用时没有地方记，只有访问日志。
 func (s *Service) recordCall(x *call, action string, status int, code string) {
 	if x.app == nil {
 		return
 	}
 	ctx := context.WithoutCancel(x.ctx)
+	if code != protocol.CodeOpenInvalidCredentials && (x.app.LastCalledAt == nil || x.now.Sub(*x.app.LastCalledAt) >= touchMinimum) {
+		if err := s.q.TouchApp(ctx, db.TouchAppParams{LastCalledAt: nullTime(x.now), ID: x.app.ID}); err != nil {
+			slog.WarnContext(ctx, "没能更新应用的最近调用时间", "app_id", x.app.ID, "err", err)
+		}
+	}
 	if slices.Contains(mergedCodes, code) {
 		key := fmt.Sprintf("open:log:%d:%s:%s:%s:%s", x.app.ID, action, code, x.ClientIP(), x.target)
 		if first, err := s.KV.SetNX(ctx, key, "1", logMerge); err == nil && !first {

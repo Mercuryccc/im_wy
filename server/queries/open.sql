@@ -70,3 +70,6 @@ INSERT INTO app_tokens (token_hash, app_id, expires_at) VALUES (?, ?, ?);
 -- name: DeleteAppTokens :exec
 -- 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
 DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= sqlc.arg(before);
+
+-- name: TouchApp :exec
+UPDATE apps SET last_called_at = ? WHERE id = ?;
