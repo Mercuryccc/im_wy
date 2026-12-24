@@ -44,21 +44,22 @@ type Config struct {
 
 // Service 是 auth 的业务逻辑。
 type Service struct {
-	store    Store
-	notifier Notifier
-	audit    Auditor
-	settings Settings
-	depts    Departments
-	attempts AttemptCounter
-	hasher   *Hasher
-	log      *slog.Logger
-	clock    func() time.Time
+	store         Store
+	notifier      Notifier
+	audit         Auditor
+	settings      Settings
+	depts         Departments
+	attempts      AttemptCounter
+	localAttempts *MemoryAttempts // Redis 出错时用
+	hasher        *Hasher
+	log           *slog.Logger
+	clock         func() time.Time
 }
 
 // New 返回 Service。
 func New(c Config) *Service {
 	s := &Service{store: c.Store, notifier: c.Notifier, audit: c.Auditor, settings: c.Settings,
-		depts: c.Departments, attempts: c.Attempts, hasher: c.Hasher, log: c.Log, clock: c.Now}
+		depts: c.Departments, attempts: c.Attempts, hasher: c.Hasher, log: c.Log, clock: c.Now, localAttempts: NewMemoryAttempts()}
 	if s.log == nil {
 		s.log = slog.Default()
 	}
@@ -75,7 +76,7 @@ func New(c Config) *Service {
 		s.depts = NoDepartments{}
 	}
 	if s.attempts == nil {
-		s.attempts = NewMemoryAttempts()
+		s.attempts = s.localAttempts
 	}
 	if s.hasher == nil {
 		s.hasher = NewHasher()
@@ -202,8 +203,8 @@ func (s *Service) checkUserPassword(ctx context.Context, tx Store, u User, want,
 // want 为空时（工号不存在）照样算一遍哈希再按密码错误计数。返回 nil 表示密码正确。
 func (s *Service) checkOtherPassword(ctx context.Context, username, want, password string, k wrongKind,
 	p protocol.AdminPasswordPolicy, ip string) (*Error, error) {
-	now := s.now()
-	until, err := s.attempts.LockedUntil(ctx, username, now)
+	attempts, now := &requestAttempts{s.attempts, s.localAttempts, s.log}, s.now()
+	until, err := attempts.LockedUntil(ctx, username, now)
 	if err != nil {
 		return nil, err
 	}
@@ -215,9 +216,9 @@ func (s *Service) checkOtherPassword(ctx context.Context, username, want, passwo
 		return nil, fmt.Errorf("校验工号 %q 的申请密码：%w", username, err)
 	}
 	if ok {
-		return nil, s.attempts.Reset(ctx, username)
+		return nil, attempts.Reset(ctx, username)
 	}
-	count, until, err := s.attempts.Fail(ctx, username, now, p.LockThreshold, time.Duration(p.LockDuration)*time.Second)
+	count, until, err := attempts.Fail(ctx, username, now, p.LockThreshold, time.Duration(p.LockDuration)*time.Second)
 	if err != nil {
 		return nil, err
 	}

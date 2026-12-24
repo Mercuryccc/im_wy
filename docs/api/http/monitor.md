@@ -560,6 +560,10 @@
 
 响应 204。写操作日志 `ops.<kind>`（`actor_role` 为 `ops`，`detail` 带 `host`、`os_user`、`ok`、`detail`），记一条最近事件。
 
+## 频率限制
+
+`/api/v1/admin/*` 的接口和 [admin.md](admin.md#频率限制) 的后台接口共用每人每分钟 120 次的限额，超过返回 429 `rate_limited` 和 `Retry-After`。`/healthz`、`/readyz` 和 `/api/v1/ops/*` 不受限制。
+
 ## 数据存放
 
 本文用到的表（技术设计的数据模型里原来没有，按下面补充）：

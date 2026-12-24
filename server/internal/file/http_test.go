@@ -95,7 +95,7 @@ func TestHTTPUpload(t *testing.T) {
 		t.Fatalf("坏 JSON = %d", w.Code)
 	}
 
-	e.svc.limiter = denyLimiter{}
+	e.svc.limiter = &denyLimiter{}
 	w = do(t, h, "POST", "/api/v1/files/uploads", bytes.NewReader(body), nil)
 	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" {
 		t.Fatalf("限频 = %d %v", w.Code, w.Header())

@@ -16,7 +16,7 @@ func TestSecurityHeaders(t *testing.T) {
 		r.GET("/api/v1/panic", func(*gin.Context) { panic("数组越界") })
 	})
 	for h, handler := range map[string]http.Handler{"443": r, "80": Secure(http.NotFoundHandler())} {
-		for path, want := range map[string]string{"/healthz": policyNone, "/api/v1/nope": policyNone, "/api/v1/panic": policyNone, "/ca": policyRoot, "/nope": policyNone} {
+		for path, want := range map[string]string{"/healthz": policyNone, "/api/v1/nope": policyNone, "/api/v1/panic": policyNone, "/ca": policyRoot, "/ca/": policyNone, "/nope": policyNone} {
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 			for name, want := range map[string]string{"Content-Security-Policy": want, "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"} {

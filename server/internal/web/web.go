@@ -103,6 +103,7 @@ func (s *Site) Register(r *gin.Engine) {
 			get("/"+dir+"/*path", func(c *gin.Context) { serve(c, s.client, dir+c.Param("path")) })
 		}
 	}
+	get("/admin", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/admin/") })
 	get("/admin/*path", func(c *gin.Context) {
 		name := strings.TrimPrefix(c.Param("path"), "/")
 		if _, ok := s.admin[name]; !ok && path.Ext(name) == "" { // 后台的页面在 # 后面，直接输路径的也回到首页
