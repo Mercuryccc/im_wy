@@ -18,7 +18,7 @@ const home = "https://test.example.local/home"
 func (e *sessionEnv) visit(t *testing.T, path, cookie, ip string) (to, sso string) {
 	t.Helper()
 	r := httptest.NewRequest("GET", path, nil)
-	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie})
+	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie}) //nolint:gosec // 请求里带的 Cookie，没有这些属性
 	r.RemoteAddr = ip + ":40000"
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
