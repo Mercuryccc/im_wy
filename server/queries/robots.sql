@@ -54,3 +54,7 @@ SELECT id, name FROM robots WHERE id IN (sqlc.slice(ids));
 -- name: RobotByKey :one
 -- 按 Webhook 地址找机器人；删除后 key_hash 为空，找不到。
 SELECT id, conv_id, name, format, sign_secret_enc, ip_allowlist, disabled_at FROM robots WHERE key_hash = ?;
+
+-- name: TouchRobot :exec
+-- 推送成功：记下时间和这一天的条数（SET 按顺序执行，先用旧的日期算条数）。
+UPDATE robots SET pushed_count = IF(pushed_day <=> sqlc.arg(day), pushed_count + 1, 1), pushed_day = sqlc.arg(day), last_pushed_at = sqlc.arg(at) WHERE id = sqlc.arg(id);

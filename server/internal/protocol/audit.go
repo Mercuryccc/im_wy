@@ -59,7 +59,7 @@ type AuditLogEntry struct {
 	ActorRole string `json:"actor_role"`
 	// ActorID 是操作人 ID；system、ops 为 0。
 	ActorID int64 `json:"actor_id"`
-	// ActorName 是操作人的姓名或应用名；system 为“系统”，ops 为“运维（imctl）”。
+	// ActorName 是操作人的姓名、应用或群机器人的名称；system 为“系统”，ops 为“运维（imctl）”。
 	ActorName string `json:"actor_name"`
 	// Action 是动作名。
 	Action string `json:"action"`

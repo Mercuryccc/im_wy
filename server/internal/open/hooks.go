@@ -129,7 +129,10 @@ func (s *Service) push(x *push) (id im.MsgID, err error) {
 		}
 		x.detail["mentions"] = len(t.Mentions)
 	}
-	am := im.AppMessage{ID: im.NewMsgID(x.now), RobotID: r.ID, GroupID: r.ConvID, Kind: b.kind, Text: b.text}
+	am := im.AppMessage{ID: im.NewMsgID(x.now), RobotID: r.ID, GroupID: r.ConvID, Kind: b.kind, Text: b.text,
+		With: func(ctx context.Context, q *db.Queries, _ im.Message) error {
+			return q.TouchRobot(ctx, db.TouchRobotParams{Day: day(s.Now()), At: nullTime(x.now), ID: r.ID})
+		}}
 	if t, ok := b.content.(*protocol.TextContent); ok {
 		am.Mentions = t.Mentions
 	}

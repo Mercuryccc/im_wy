@@ -313,7 +313,8 @@ type Querier interface {
 	// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
 	ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error)
 	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
-	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名和应用名取现在的，系统、imctl 为空。
+	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名、应用和机器人的名称取现在的，系统、imctl 为空。
+	// 应用和机器人的身份都是 app，机器人只有推送这一个动作。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
 	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
@@ -664,6 +665,8 @@ type Querier interface {
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
 	TouchApp(ctx context.Context, arg TouchAppParams) error
 	TouchDepartments(ctx context.Context, arg TouchDepartmentsParams) error
+	// 推送成功：记下时间和这一天的条数（SET 按顺序执行，先用旧的日期算条数）。
+	TouchRobot(ctx context.Context, arg TouchRobotParams) error
 	TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error
 	TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error
 	// 随目录 trash_id 一起进回收站；之前单独删除的仍是回收站里单独的一项。

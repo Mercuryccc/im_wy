@@ -29,11 +29,13 @@ DELETE FROM audit_log WHERE id <= ? ORDER BY id LIMIT ?;
 
 -- name: ListAuditLogs :many
 -- 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
--- all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名和应用名取现在的，系统、imctl 为空。
-SELECT l.*, COALESCE(u.display_name, a.name, '') AS actor_name
+-- all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名、应用和机器人的名称取现在的，系统、imctl 为空。
+-- 应用和机器人的身份都是 app，机器人只有推送这一个动作。
+SELECT l.*, COALESCE(u.display_name, a.name, r.name, '') AS actor_name
 FROM audit_log l
 LEFT JOIN users u ON u.id = l.actor_id AND l.actor_role IN ('sysadmin', 'dept_admin', 'user')
-LEFT JOIN apps a ON a.id = l.actor_id AND l.actor_role = 'app'
+LEFT JOIN apps a ON a.id = l.actor_id AND l.actor_role = 'app' AND l.action <> 'open.robot.push'
+LEFT JOIN robots r ON r.id = l.actor_id AND l.action = 'open.robot.push'
 WHERE (sqlc.arg(all_actors) = 1 OR l.actor_id = sqlc.arg(actor_id))
   AND (sqlc.arg(all_actors) = 1 OR sqlc.arg(actor_role) <> '' OR l.actor_role IN ('sysadmin', 'dept_admin', 'user'))
   AND (sqlc.arg(actor_role) = '' OR l.actor_role = sqlc.arg(actor_role))

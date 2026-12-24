@@ -410,6 +410,27 @@ func (q *Queries) SetRobotSign(ctx context.Context, arg SetRobotSignParams) erro
 	return err
 }
 
+const touchRobot = `-- name: TouchRobot :exec
+UPDATE robots SET pushed_count = IF(pushed_day <=> ?, pushed_count + 1, 1), pushed_day = ?, last_pushed_at = ? WHERE id = ?
+`
+
+type TouchRobotParams struct {
+	Day sql.NullTime
+	At  sql.NullTime
+	ID  int64
+}
+
+// 推送成功：记下时间和这一天的条数（SET 按顺序执行，先用旧的日期算条数）。
+func (q *Queries) TouchRobot(ctx context.Context, arg TouchRobotParams) error {
+	_, err := q.db.ExecContext(ctx, touchRobot,
+		arg.Day,
+		arg.Day,
+		arg.At,
+		arg.ID,
+	)
+	return err
+}
+
 const updateRobot = `-- name: UpdateRobot :exec
 UPDATE robots SET name = ?, description = ?, format = ?, ip_allowlist = ?, updated_at = ? WHERE id = ?
 `
