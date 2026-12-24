@@ -205,7 +205,7 @@ func (s *Sessions) ChatLogin(ctx context.Context, q *db.Queries, l auth.SSOChatL
 		return auth.SSOCookie{}, func() {}, err
 	}
 	return auth.SSOCookie{Value: cookie, MaxAge: int(sess.expiresAt.Sub(l.At) / time.Second)},
-		func() { s.ended(ctx, ended, auth.SSOEndSwitched, false, l.IP) }, nil
+		func() { s.ended(ctx, ended, auth.SSOEnd{Reason: auth.SSOEndSwitched, IP: l.IP}) }, nil
 }
 
 // End 实现 auth.SSO。
@@ -223,7 +223,7 @@ func (s *Sessions) End(ctx context.Context, q *db.Queries, e auth.SSOEnd) (func(
 		}
 		list = append(list, more...)
 	}
-	return func() { s.ended(ctx, list, e.Reason, e.ByAdmin, e.IP) }, nil
+	return func() { s.ended(ctx, list, e) }, nil
 }
 
 // endCAS 是经 /cas/logout 退出时的原因。
@@ -237,13 +237,16 @@ var endLabels = map[string]string{
 }
 
 // ended 在事务提交后为结束了的会话写 sso.logout。
-func (s *Sessions) ended(ctx context.Context, list []*session, reason string, byAdmin bool, ip string) {
+func (s *Sessions) ended(ctx context.Context, list []*session, v auth.SSOEnd) {
 	ctx = context.WithoutCancel(ctx)
 	for _, sess := range list {
-		e := auth.AuditEntry{Action: "sso.logout", ActorID: sess.userID, IP: ip, Target: "user:" + strconv.FormatInt(sess.userID, 10),
-			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束 " + sess.name + " 的单点登录会话：" + endLabels[reason],
-			Detail: map[string]any{"reason": reason, "result": protocol.SSOResultSuccess, "username": sess.username, "apps": len(sess.apps)}}
-		if byAdmin {
+		e := auth.AuditEntry{Action: "sso.logout", ActorID: sess.userID, IP: v.IP, Target: "user:" + strconv.FormatInt(sess.userID, 10),
+			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束 " + sess.name + " 的单点登录会话：" + endLabels[v.Reason],
+			Detail: map[string]any{"reason": v.Reason, "result": protocol.SSOResultSuccess, "username": sess.username, "apps": len(sess.apps)}}
+		if v.AppID != 0 {
+			e.Detail["app_id"] = v.AppID
+		}
+		if v.ByAdmin {
 			e.ActorID, e.Role = 0, protocol.AuditActorSystem
 		}
 		s.audit.Record(ctx, e)

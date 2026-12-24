@@ -37,6 +37,7 @@ type Config struct {
 // Apps 提供接入系统的信息，由 open.Service 实现。
 type Apps interface {
 	Apps(ctx context.Context) (*protocol.OpenAppListResponse, error)
+	Names(ctx context.Context, ids []int64) (map[int64]string, error)
 	ClientApp(ctx context.Context, appID string) (*protocol.OpenApp, error)
 	RegisteredApp(ctx context.Context, id int64) (*protocol.OpenApp, error)
 	CASApp(ctx context.Context, service string) (*protocol.OpenApp, error)
