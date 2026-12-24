@@ -15,6 +15,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/file"
+	"im/server/internal/gotenberg"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
@@ -38,7 +39,7 @@ func (e *kbEnv) adminAPI(t *testing.T, log *kbAudit) func(method, path, body str
 		}
 		return out, nil
 	}
-	k := &KBAdmin{DB: e.conn, Registry: reg, Names: names, Auditor: log, User: func(*gin.Context) auth.Principal { return auth.Principal{UserID: 9} }}
+	k := &KBAdmin{DB: e.conn, retryBatch: 3, Registry: reg, Names: names, Auditor: log, User: func(*gin.Context) auth.Principal { return auth.Principal{UserID: 9} }}
 	r := httpapi.NewRouter(k.Register)
 	return func(method, path, body string, out any) string {
 		t.Helper()
@@ -122,13 +123,14 @@ func TestKBAdminRetry(t *testing.T) {
 	call := e.adminAPI(t, log)
 	broken, office, written := e.blob(t, "坏的"), e.blob(t, "没转成"), e.blob(t, "原文")
 	e.exec(t, "UPDATE blobs SET text_status = 'failed' WHERE id = ?", broken[:])
-	e.exec(t, "UPDATE blobs SET text_status = 'failed', preview_status = 'failed' WHERE id = ?", office[:])
-	a, b, c := e.entry(t, 7, "/", "坏的.pdf", &broken), e.entry(t, 7, "/", "没转成.docx", &office), e.entry(t, 7, "/", "写不进去.txt", &written)
-	e.entriesChanged(t, a, b, c)
+	e.exec(t, "UPDATE blobs SET text_status = 'failed', preview_status = 'timeout' WHERE id = ?", office[:])
+	a, b, c := e.entry(t, 7, "/", "坏的.pdf", &broken), e.entry(t, 7, "/", "转换超时.docx", &office), e.entry(t, 7, "/", "写不进去.txt", &written)
+	b2 := e.entry(t, 7, "/", "同一内容.docx", &office)
+	e.entriesChanged(t, a, b, c, b2)
 	e.setText(t, written, "写不进去")
 	e.es.reject = "写不进去"
 	_ = e.run(t)
-	for _, id := range []int64{a, b, c} {
+	for _, id := range []int64{a, b, c, b2} {
 		if got := e.job(t, id); !strings.HasPrefix(got, "failed") {
 			t.Fatalf("%d = %q，应先失败", id, got)
 		}
@@ -141,7 +143,7 @@ func TestKBAdminRetry(t *testing.T) {
 	if err := e.run(t); err != nil || e.job(t, c) != "done  1" || !strings.HasPrefix(e.job(t, a), "failed") {
 		t.Errorf("重试以后 = %v %s，%s", err, e.job(t, c), e.job(t, a))
 	}
-	if fail := call("POST", "/jobs/retry", "", &got); fail != "" || got.Queued != 2 || e.job(t, a) != "pending  0" {
+	if fail := call("POST", "/jobs/retry", "", &got); fail != "" || got.Queued != 3 || e.job(t, a) != "pending  0" {
 		t.Errorf("全部重试 = %s %+v", fail, got)
 	}
 	e.exec(t, "DELETE FROM outbox WHERE queue = 'file.text'")
@@ -152,6 +154,22 @@ func TestKBAdminRetry(t *testing.T) {
 	if err := e.conn.QueryRow("SELECT text_status, COALESCE(preview_status, 'unset') FROM blobs WHERE id = ?", office[:]).Scan(&text, &preview); err != nil || text != file.TextNone || preview != "unset" {
 		t.Errorf("没转成的 = %s %s，%v", text, preview, err)
 	}
+	e.withOffice(t)
+	e.entriesChanged(t, b, b2)
+	if err := e.run(t); err != nil || e.job(t, b) != "pending  0" || e.job(t, b2) != "pending  0" || len(e.take(t, "file.preview")) != 1 {
+		t.Errorf("转换超时的要重新转换，同一内容只转一次：%v，%s，%s", err, e.job(t, b), e.job(t, b2))
+	}
+	e.exec(t, "UPDATE blobs SET text_status = 'failed', preview_status = 'ready', preview_blob_id = id WHERE id = ?", office[:]) // 转好了，没抽出来
+	e.entriesChanged(t, b, b2)
+	if err := e.run(t); err != nil || !strings.HasPrefix(e.job(t, b), "failed") {
+		t.Errorf("没抽出文字 = %v，%s", err, e.job(t, b))
+	}
+	if fail := call("POST", "/jobs/retry", "", &got); fail != "" || got.Queued != 2 {
+		t.Errorf("再重试 = %s %+v", fail, got)
+	}
+	if err := e.run(t); err != nil || e.job(t, b) != "pending  0" || e.job(t, b2) != "pending  0" || len(e.take(t, "file.text")) != 1 || len(e.take(t, "file.preview")) != 0 {
+		t.Errorf("转好了的只重新抽取：%v，%s，%s", err, e.job(t, b), e.job(t, b2))
+	}
 	e.exec(t, "UPDATE ai_index_jobs SET status = 'done'")
 	if fail := call("POST", "/jobs/retry", "{}", &got); fail != "" || got.Queued != 0 {
 		t.Errorf("没有失败的 = %s %+v", fail, got)
@@ -159,9 +177,22 @@ func TestKBAdminRetry(t *testing.T) {
 	if fail := call("POST", "/jobs/retry", "[", &got); fail != "400 invalid_request" {
 		t.Errorf("请求体不对 = %s", fail)
 	}
-	if want := []string{"ai.kb.retry 9 重试知识库里失败的 1 个文件", "ai.kb.retry 9 重试知识库里失败的 2 个文件"}; !slices.Equal(*log, want) {
+	// 第二批出错：第一批已经重新排队，照样记日志
+	e.exec(t, "UPDATE ai_index_jobs SET status = 'failed'")
+	e.exec(t, fmt.Sprintf("ALTER TABLE ai_index_jobs ADD CONSTRAINT stop CHECK (entry_id <> %d OR status <> 'pending')", b2))
+	if fail := call("POST", "/jobs/retry", "", &got); fail != "500 internal" || e.job(t, a) != "pending  0" || e.job(t, b2) != "failed  0" {
+		t.Errorf("第二批出错 = %s，%s，%s", fail, e.job(t, a), e.job(t, b2))
+	}
+	if want := []string{"ai.kb.retry 9 重试知识库里失败的 1 个文件", "ai.kb.retry 9 重试知识库里失败的 3 个文件", "ai.kb.retry 9 重试知识库里失败的 2 个文件",
+		"ai.kb.retry 9 重试知识库里失败的 3 个文件"}; !slices.Equal(*log, want) {
 		t.Errorf("操作日志 = %q", *log)
 	}
+}
+
+// withOffice 接上转换服务，不会真的用到。
+func (e *kbEnv) withOffice(t *testing.T) {
+	t.Helper()
+	e.in = NewIndexer(e.conn, e.x, file.New(file.Config{DB: e.conn, Disk: e.disk, Office: gotenberg.New("http://127.0.0.1:1")}), nil, nil)
 }
 
 func TestKBAdminRebuild(t *testing.T) {
