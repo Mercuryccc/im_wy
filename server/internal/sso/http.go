@@ -18,6 +18,8 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/.well-known/openid-configuration", h.discovery)
 	r.GET("/oauth2/jwks", h.jwks)
+	r.GET("/oauth2/authorize", h.authorize)
+	r.POST("/oauth2/authorize", h.authorize)
 }
 
 func (h *Handler) discovery(c *gin.Context) {
@@ -50,6 +52,12 @@ func (h *Handler) jwks(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "max-age=300")
 	c.JSON(http.StatusOK, keys)
+}
+
+// pageError 是浏览器跳转途中、还不能跳回接入系统时的内部错误，原因只写日志。
+func (h *Handler) pageError(c *gin.Context, err error) {
+	h.svc.Log.ErrorContext(c.Request.Context(), "统一认证出错", "path", c.FullPath(), "err", err)
+	c.String(http.StatusInternalServerError, "服务器内部错误，请稍后再试")
 }
 
 // oauthError 按 OAuth 的格式回内部错误（docs/api/sso.md「OIDC、CAS 的错误格式」），原因只写日志。

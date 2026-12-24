@@ -1,6 +1,6 @@
 # 统一认证（OIDC、CAS、单点退出、统一登录页、工作台免密打开）
 
-**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
+**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
 
 - 依据：技术设计「统一认证」「应用与凭证」「工作台应用入口」「安全与审计」「数据模型」（apps、sso\_sessions；授权码和票据存 Redis）「网络与端口」（出站到单点退出地址），需求「开放平台与第三方对接 · 统一认证」「开放平台与第三方对接 · 工作台应用」「安全 · 第三方接入」，原型 Login（从接入系统跳转来的状态）、AdminDirSync、AdminApps、Workbench。
 - 接入系统在后台“应用与机器人”登记为勾选了“单点登录”的应用，统一认证的设置（会话时长、单点退出开关、免密打开开关、签名密钥）见 [http/apps.md](http/apps.md)。
@@ -170,12 +170,15 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | 应用已停用，或没有 `sso:login` 权限、协议不是 `oidc` | 302 到 `/login?sso_error=app_unavailable` |
 | `response_type` 不是 `code` | 302 到 `redirect_uri?error=unsupported_response_type&state=…` |
 | `scope` 不含 `openid` | 302 到 `redirect_uri?error=invalid_scope&state=…` |
-| 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、参数重复） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
+| 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、`code_challenge` 不是 43 个字符、`max_age` 不是非负整数、参数重复或超过 4096 字节） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
 | `prompt=none` 且没有有效会话 | 302 到 `redirect_uri?error=login_required&state=…` |
 | `prompt=none` 且不在可登录范围 | 302 到 `redirect_uri?error=access_denied&state=…` |
 | 有有效会话、在范围内、不要求重新登录 | 签发授权码，302 到 `redirect_uri?code=…&state=…` |
 | 有有效会话但不在范围内 | 302 到 `/login?sso_req=…`，统一登录页显示“无权访问” |
 | 没有有效会话，或要求重新登录 | 暂存登录请求，302 到 `/login?sso_req=…` |
+| 内部错误（例如 Redis 不可用） | 302 到 `redirect_uri?error=server_error&state=…`；`client_id`、`redirect_uri` 还没核对完时直接返回 500 |
+
+- 回跳地址自己带的查询参数原样保留，`code`、`state` 接在后面。
 
 授权码：
 

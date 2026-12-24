@@ -18,22 +18,43 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
+	"im/server/internal/auth"
 	"im/server/internal/file"
+	"im/server/internal/httpapi"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/open"
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
 var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
 
 type env struct {
-	conn *sql.DB
-	svc  *Service
-	h    http.Handler
-	now  time.Time
-	logs bytes.Buffer
+	conn   *sql.DB
+	svc    *Service
+	h      http.Handler
+	now    time.Time
+	logs   bytes.Buffer
+	st     *fakeSettings
+	kv     map[string]string
+	down   error // Redis 出错
+	audits []auth.AuditEntry
 }
+
+func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
+
+func (e *env) Set(_ context.Context, key, value string, ttl time.Duration) error {
+	if e.down == nil {
+		e.kv[key+" "+ttl.String()] = value
+	}
+	return e.down
+}
+
+func (e *env) PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error {
+	return e.Set(ctx, kind+":"+code, value, ttl)
+}
+
+type orgCache struct{ *org.Cache }
 
 func kek(t *testing.T, fill byte) *file.KEK {
 	t.Helper()
@@ -46,13 +67,12 @@ func kek(t *testing.T, fill byte) *file.KEK {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{conn: mysqltest.New(t), now: t0}
-	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Now: func() time.Time { return e.now },
+	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]string{}, st: &fakeSettings{protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600}}}
+	now := func() time.Time { return e.now }
+	apps := open.New(open.Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek(t, 7), Now: now})
+	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st), Apps: apps, KV: e, Auditor: e, Now: now,
 		Log: slog.New(slog.NewTextHandler(&e.logs, nil))})
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	NewHandler(e.svc).Register(r)
-	e.h = r
+	e.h = httpapi.NewRouter(NewHandler(e.svc).Register)
 	return e
 }
 
@@ -190,9 +210,7 @@ func TestKeys(t *testing.T) {
 	if !strings.Contains(e.logs.String(), "解不开签名密钥 k-20270111-02") {
 		t.Errorf("日志 = %s", e.logs.String())
 	}
-	r := gin.New()
-	NewHandler(bad).Register(r)
-	e.h = r
+	e.h = httpapi.NewRouter(NewHandler(bad).Register)
 	var fail protocol.SSOOAuthError
 	if e.get(t, "/oauth2/jwks", 500, &fail); fail.Error != "server_error" {
 		t.Errorf("错误 = %+v", fail)

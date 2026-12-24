@@ -1,0 +1,140 @@
+package sso
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/auth"
+	"im/server/internal/db"
+	"im/server/internal/protocol"
+)
+
+// 登录请求：浏览器从接入系统跳来、还没登录时先存着（Redis，10 分钟），统一登录页凭编号取它，登录后接着做完。
+
+const (
+	requestTTL = 10 * time.Minute
+	codeTTL    = 5 * time.Minute // 授权码
+	codeKind   = "oidc_code"     // 授权码在一次性码里的用途
+)
+
+// request 是一次登录请求。
+type request struct {
+	AppID       int64  `json:"app_id"`
+	Protocol    string `json:"protocol"`
+	LoginHint   string `json:"login_hint,omitempty"`
+	RedirectURI string `json:"redirect_uri"`
+	State       string `json:"state,omitempty"`
+	Nonce       string `json:"nonce,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	Challenge   string `json:"challenge,omitempty"` // PKCE 的 code_challenge
+}
+
+// grant 是授权码对应的内容。
+type grant struct {
+	AppID       int64     `json:"app_id"`
+	RedirectURI string    `json:"redirect_uri"`
+	UserID      int64     `json:"user_id"`
+	SessionID   []byte    `json:"session_id"`
+	AuthAt      time.Time `json:"auth_at"`
+	Nonce       string    `json:"nonce,omitempty"`
+	Scope       string    `json:"scope"`
+	Challenge   string    `json:"challenge,omitempty"`
+}
+
+func requestKey(id string) string { return "sso:req:" + id }
+
+// park 存下登录请求，返回编号。编号有 46 个字符，访问日志会打码。
+func (s *Service) park(ctx context.Context, r *request) (string, error) {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return "", err
+	}
+	id := "sr_" + random()
+	return id, s.KV.Set(ctx, requestKey(id), string(raw), requestTTL)
+}
+
+// complete 用会话做完登录请求：把接入系统记进会话，签发授权码；返回跳回接入系统的地址。sess 要是在 q 里锁着的。
+func (s *Service) complete(ctx context.Context, q *db.Queries, r *request, sess *session, at time.Time) (string, error) {
+	if err := s.Sessions.use(ctx, q, sess, r.AppID, "", at); err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(grant{AppID: r.AppID, RedirectURI: r.RedirectURI, UserID: sess.userID, SessionID: sess.id, AuthAt: sess.authAt,
+		Nonce: r.Nonce, Scope: r.Scope, Challenge: r.Challenge})
+	if err != nil {
+		return "", err
+	}
+	code := random()
+	return addQuery(r.RedirectURI, "code", code, "state", r.State), s.KV.PutOnce(ctx, codeKind, code, string(raw), codeTTL)
+}
+
+// addQuery 在地址后面加查询参数，原有的部分原样保留，值为空的不加。
+func addQuery(raw string, kv ...string) string {
+	base, frag, hasFrag := strings.Cut(raw, "#")
+	var b strings.Builder
+	b.WriteString(base)
+	sep := "?"
+	if strings.Contains(base, "?") {
+		sep = "&"
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i+1] != "" {
+			b.WriteString(sep + kv[i] + "=" + url.QueryEscape(kv[i+1]))
+			sep = "&"
+		}
+	}
+	if hasFrag {
+		b.WriteString("#" + frag)
+	}
+	return b.String()
+}
+
+// loginPage 跳到统一登录页，参数是 sso_req（登录请求）或 sso_error（不能跳回接入系统的错误）。
+func loginPage(c *gin.Context, key, value string) {
+	c.Redirect(http.StatusFound, addQuery("/login", key, value))
+}
+
+func cookie(c *gin.Context) string {
+	v, _ := c.Cookie(protocol.SSOCookieName)
+	return v
+}
+
+// attempt 是一次单点登录和它的结果。
+type attempt struct {
+	app      *protocol.OpenApp
+	userID   int64  // 工号不存在时为 0
+	username string // 工号，或输入的工号
+	name     string
+	method   string // protocol.SSOMethod*
+	result   string // protocol.SSOResult*，没有对应的写错误码
+	ip       string
+	at       time.Time
+}
+
+var protocolLabels = map[string]string{protocol.SSOProtocolOIDC: "OIDC", protocol.SSOProtocolCAS: "CAS"}
+
+// resultLabels 是没有成功的结果写在日志摘要里的说法。
+var resultLabels = map[string]string{
+	protocol.SSOResultWrongPassword: "密码错误", protocol.SSOResultAccountLocked: "账号已锁定", protocol.SSOResultAccountDisabled: "账号已停用",
+	protocol.SSOResultOutOfScope: "不在可登录范围", protocol.SSOResultAppUnavailable: "应用已停用", protocol.CodeIPNotAllowed: "IP 不在允许的网段",
+	protocol.CodeAuthRegistrationPending: "注册申请审核中", protocol.CodeAuthRegistrationRejected: "注册申请被退回", protocol.CodePasswordChangeRequired: "须先修改密码",
+}
+
+// recordLogin 写 sso.login（docs/api/sso.md「操作日志」），更新应用的最近调用时间。
+func (s *Service) recordLogin(ctx context.Context, a attempt) {
+	ctx = context.WithoutCancel(ctx)
+	summary := "单点登录 · " + cmp.Or(a.name, a.username) + "（" + protocolLabels[a.app.SSOProtocol] + "）"
+	if a.result != protocol.SSOResultSuccess {
+		summary += " · " + cmp.Or(resultLabels[a.result], a.result)
+	}
+	s.Apps.Touch(ctx, a.app, a.at)
+	s.Auditor.Record(ctx, auth.AuditEntry{Action: "sso.login", ActorID: a.userID, IP: a.ip, Target: "app:" + strconv.FormatInt(a.app.ID, 10), TargetLabel: a.app.Name,
+		Summary: summary, Detail: map[string]any{"result": a.result, "method": a.method, "protocol": a.app.SSOProtocol, "username": a.username, "app_name": a.app.Name}})
+}
