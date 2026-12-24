@@ -85,16 +85,17 @@ func (s *Service) SecretOK(ctx context.Context, appID, secret string) (bool, err
 	return s.secretOK(appID, secret, r)
 }
 
-// CanSignIn 报告这个人在不在应用的可登录范围（也就是可见范围）里。系统内置管理员没有部门，范围是全部人员时才在。
-func (s *Service) CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error) {
+// SignInScope 返回判断一个人在不在应用的可登录范围（也就是可见范围）里的函数。系统内置管理员没有部门，范围是全部人员时才在。
+// 读组织数据要用一条连接，所以要在开事务以前取，事务里只用来判断。
+func (s *Service) SignInScope(ctx context.Context, a *protocol.OpenApp) (func(userID int64) bool, error) {
 	if a.VisibleScope.All {
-		return true, nil
+		return func(int64) bool { return true }, nil
 	}
 	snap, err := s.Org.Snapshot(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return inScope(snap, &a.VisibleScope, userID), nil
+	return func(userID int64) bool { return inScope(snap, &a.VisibleScope, userID) }, nil
 }
 
 // OnWorkbench 返回这个人工作台上的接入系统，按登记先后：启用、能单点登录、登记了工作台首页，人在可登录范围内。appID 不为 0 时只看这一个。
@@ -108,11 +109,11 @@ func (s *Service) OnWorkbench(ctx context.Context, userID, appID int64) ([]proto
 		if a.HomeURL == "" || !HasSSO(&a, a.SSOProtocol) {
 			continue
 		}
-		in, err := s.CanSignIn(ctx, &a, userID)
+		in, err := s.SignInScope(ctx, &a)
 		if err != nil {
 			return nil, err
 		}
-		if in {
+		if in(userID) {
 			out = append(out, a)
 		}
 	}

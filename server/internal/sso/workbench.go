@@ -82,7 +82,7 @@ func (s *Service) openWorkbench(ctx context.Context, app *protocol.OpenApp, code
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return none, err
 	}
-	st, err := s.Sessions.settings.SSOSettings(ctx)
+	st, err := s.Sessions.settings.SSOSettings(ctx, s.q)
 	if err != nil || !st.WorkbenchLoginEnabled || v.AppID != app.ID || v.IP != ip {
 		return none, err
 	}
@@ -90,7 +90,7 @@ func (s *Service) openWorkbench(ctx context.Context, app *protocol.OpenApp, code
 	if err != nil {
 		return none, err
 	}
-	in, err := s.Apps.CanSignIn(ctx, app, v.UserID)
+	in, err := s.Apps.SignInScope(ctx, app)
 	if err != nil {
 		return none, err
 	}
@@ -101,7 +101,7 @@ func (s *Service) openWorkbench(ctx context.Context, app *protocol.OpenApp, code
 	switch {
 	case u.Status != "active":
 		a.result = protocol.SSOResultAccountDisabled
-	case !in:
+	case !in(v.UserID):
 		a.result = protocol.SSOResultOutOfScope
 	default:
 		err = s.inTx(ctx, func(q *db.Queries) error {

@@ -160,7 +160,10 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | `code_challenge_method` | 同上 | 只支持 `S256` |
 | `prompt` | 否 | `none`：没有会话时不显示登录页，直接回跳 `error=login_required`；`login`：即使有会话也要重新输入密码。其他值忽略 |
 | `max_age` | 否 | 秒；会话的登录时间早于它时要求重新输入密码 |
-| `login_hint` | 否 | 工号，统一登录页预先填进账号框 |
+| `login_hint` | 否 | 工号，统一登录页预先填进账号框；超过 32 个字符的忽略 |
+
+- 按来源 IP 限每分钟 60 次，和 `/cas/login` 共用一个计数；超过时直接返回 429（本系统的格式，带 `Retry-After`），不跳转。
+- `state`、`nonce` 各最多 1024 字节，其他参数最多 4096 字节；要暂存的内容合起来最多 8 KB。超过时按 `invalid_request` 跳回。
 
 处理结果：
 
@@ -170,7 +173,7 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | 应用已停用，或没有 `sso:login` 权限、协议不是 `oidc` | 302 到 `/login?sso_error=app_unavailable` |
 | `response_type` 不是 `code` | 302 到 `redirect_uri?error=unsupported_response_type&state=…` |
 | `scope` 不含 `openid` | 302 到 `redirect_uri?error=invalid_scope&state=…` |
-| 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、`code_challenge` 不是 43 个字符、`max_age` 不是非负整数、参数重复或超过 4096 字节） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
+| 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、`code_challenge` 不是 43 个字符、`max_age` 不是非负整数、参数重复或太长） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
 | `prompt=none` 且没有有效会话 | 302 到 `redirect_uri?error=login_required&state=…` |
 | `prompt=none` 且不在可登录范围 | 302 到 `redirect_uri?error=access_denied&state=…` |
 | 有有效会话、在范围内、不要求重新登录 | 签发授权码，302 到 `redirect_uri?code=…&state=…` |
@@ -296,7 +299,8 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | 有有效会话但不在范围内 | 302 到 `/login?sso_req=…`，显示“无权访问” |
 | 没有有效会话（`gateway=true` 除外），或 `renew=true` | 暂存登录请求，302 到 `/login?sso_req=…` |
 
-- `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节按不在白名单处理。
+- 按来源 IP 限每分钟 60 次，和 `/oauth2/authorize` 共用一个计数；超过时返回 429，不跳转。
+- `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节，或者暂存的内容超过 8 KB 时，按不在白名单处理。
 - 几个应用登记了同一个地址时，用其中能用 CAS 登录的那个。
 
 票据（ST）：`ST-` 加随机串，存 Redis，**5 分钟有效、只能用一次**，绑定 `service` 原文、用户和会话；签发即算一次单点登录（写操作日志）。
@@ -312,7 +316,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `renew` | 否 | `true` 时，只接受用户刚输入过密码签发的票据 |
 | `pgtUrl` | 否 | 不支持代理，忽略 |
 
-- 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败。
+- 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败；没设时不限来源。
 - 票据取出来就作废，后面的检查没通过时也要重新登录一次。
 - 响应 `Content-Type: application/xml; charset=utf-8`，HTTP 200（成功和失败都是 200，按 CAS 标准）。
 - `/cas/serviceValidate`（2.0）只返回 `cas:user`；`/cas/p3/serviceValidate`（3.0）另返回属性。`cas:user` 是工号（users.username）。
@@ -453,7 +457,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `status` | string | `login_required`：要输入工号和密码；`access_denied`：当前会话的账号不在该系统的可登录范围 |
+| `status` | string | `login_required`：要输入工号和密码；`access_denied`：当前会话的账号不在该系统的可登录范围。接入系统要求重新登录时（`prompt=login`、超过 `max_age`、CAS 的 `renew=true`）总是 `login_required`，可以换一个账号 |
 | `app.id` | number | 接入系统的应用 ID |
 | `app.name` | string | 接入系统名称，如“单点登录测试系统” |
 | `app.icon_url` | string | 图标地址，没有时不出现 |
