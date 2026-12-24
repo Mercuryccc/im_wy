@@ -52,6 +52,7 @@ type Config struct {
 	Topology task.Topology
 	Index    Index // 没有配置 Elasticsearch 时为 nil
 	Meter    Meter
+	AI       AI // 可空
 	Health   *health.Checker
 	Gateway  Gateway
 	Versions Versions

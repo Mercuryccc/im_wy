@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现，群里 @AI 助手已实现，转发 AI 内容已实现，会话总结和写作辅助已实现，知识库问答已实现，公网的总开关、敏感词、脱敏和留存已实现，用量统计和导出已实现，其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现，群里 @AI 助手已实现，转发 AI 内容已实现，会话总结和写作辅助已实现，知识库问答已实现，公网的总开关、敏感词、脱敏和留存已实现，用量统计和导出、模型服务指标已实现，全部接口都做完了；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -1136,6 +1136,8 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | `public_requests_today` | number | 今天发往公网的请求次数（技术设计：第三方公网模型的调用量单独统计，在后台首页显示） |
 | `providers[]` | object[] | 各提供方：`id`、`name`、`kind`、`status`、`in_flight`、`max_concurrency`、`queue_len`、`ttft_p95_ms`、`fail_rate`、`requests`（窗口内） |
 
+- 首字延迟和失败率按 15 分钟里已经结束的调用算，进行中的不算；首字延迟只看收到了片段的，P95 取从小到大排在 95% 的那一次。失败率是出错的次数除以全部次数，用户停止的不算出错。后台的测试连接不算。
+- 合计里含刚删掉的提供方最近的调用，`providers[]` 只列现有的。
 - AI 的三条告警用本接口和「GET /api/v1/admin/ai/kb/stats」的数据，见「规则 · 告警」。
 
 ## 规则
@@ -1223,7 +1225,7 @@ AI 的三条告警规则写在 [monitor.md](monitor.md#告警规则) 的规则�
 | 告警 | 用的数据 |
 | --- | --- |
 | AI 排队超过 20 人，持续 5 分钟 | `AIMetrics.queue_len`（全部提供方排队数之和） |
-| AI 首选和备选模型都不可用 | 各能力路由的首选、备选对应提供方的 `status`（`AIProvider.status`） |
+| AI 首选和备选模型都不可用 | 各能力路由的首选、备选对应的提供方是不是已停用，或连续失败以后还没有成功过（`status` 为 `down` 60 秒后会变回 `ok` 再试，试成功以前仍算不可用，免得反复告警；测试连接成功也算恢复）。因为公网总开关或能力没有开放才用不了的不告警 |
 | 知识库索引积压超过 10 分钟 | `AIKBStats.oldest_pending_at` |
 
 ### 频率限制与长度

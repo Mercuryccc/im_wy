@@ -517,6 +517,41 @@ func (q *Queries) PutAIRoute(ctx context.Context, arg PutAIRouteParams) error {
 	return err
 }
 
+const recentAICalls = `-- name: RecentAICalls :many
+SELECT provider_id, status, ttft_ms FROM ai_usage
+WHERE created_at >= ? AND feature <> 'test' AND status <> 'blocked' AND NOT (is_public AND status = 'error' AND latency_ms = 0)
+`
+
+type RecentAICallsRow struct {
+	ProviderID int64
+	Status     string
+	TtftMs     int32
+}
+
+// 已经结束的调用，后台测试连接不算。发往公网的在发出以前先记一行，还没有结束的 latency_ms 为 0。
+func (q *Queries) RecentAICalls(ctx context.Context, since time.Time) ([]RecentAICallsRow, error) {
+	rows, err := q.db.QueryContext(ctx, recentAICalls, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentAICallsRow
+	for rows.Next() {
+		var i RecentAICallsRow
+		if err := rows.Scan(&i.ProviderID, &i.Status, &i.TtftMs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setAIProviderKey = `-- name: SetAIProviderKey :exec
 UPDATE ai_providers SET api_key_enc = ?, api_key_last4 = ? WHERE id = ?
 `

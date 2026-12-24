@@ -116,6 +116,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	handle(http.MethodGet, "/usage/overview", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.UsageOverview(ctx, q) }))
 	handle(http.MethodGet, "/usage/daily", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.UsageDaily(ctx, q) }))
 	g.GET("/usage/export", h.exportUsage)
+	handle(http.MethodGet, "/metrics", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Metrics(c.Request.Context()) })
 	handle(http.MethodGet, "/sensitive-words", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.SensitiveWords(c.Request.Context()) })
 	handle(http.MethodPut, "/sensitive-words", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AISensitiveWordsUpdateRequest) (any, error) {

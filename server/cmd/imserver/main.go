@@ -310,7 +310,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		// RabbitMQ 的内存或磁盘不足时不再读发布过消息的连接；看队列另用一条只查看的，这时仍看得到积压
 		statsMQ := mq.New(cfg.RabbitMQURL, "im-server-monitor")
 		defer func() { _ = statsMQ.Close() }()
-		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: statsMQ, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog,
+		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: statsMQ, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog, AI: aiSvc,
 			Health: ready, Gateway: gw, Versions: rel, Redis: kvc, Sender: im.NewAppSender(imStore, nil), DataDir: cfg.DataDir, HostName: cfg.HostName}
 		if authority != nil {
 			monitorCfg.Certs = authority.Certs

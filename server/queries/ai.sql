@@ -81,3 +81,8 @@ GROUP BY user_id;
 -- name: DeleteAIUsage :execrows
 -- 保留期清理用，从最早的删起。
 DELETE FROM ai_usage WHERE created_at < ? ORDER BY created_at LIMIT ?;
+
+-- name: RecentAICalls :many
+-- 已经结束的调用，后台测试连接不算。发往公网的在发出以前先记一行，还没有结束的 latency_ms 为 0。
+SELECT provider_id, status, ttft_ms FROM ai_usage
+WHERE created_at >= sqlc.arg(since) AND feature <> 'test' AND status <> 'blocked' AND NOT (is_public AND status = 'error' AND latency_ms = 0);
