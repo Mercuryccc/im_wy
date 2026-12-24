@@ -163,8 +163,9 @@ function dateLabel(ms: number, now: number): string {
   return d.getFullYear() === nowYear ? `${d.getMonth() + 1} 月 ${d.getDate()} 日` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`
 }
 
-/** 会话列表的时间：10:42 / 昨天 / 周一 / 12 月 11 日 / 2025 年 12 月 11 日。 */
+/** 会话列表的时间：10:42 / 昨天 / 周一 / 12 月 11 日 / 2025 年 12 月 11 日；没有时间的不显示。 */
 export function formatListTime(ms: number, now = Date.now()): string {
+  if (!ms) return '' // 还没有消息，或都过了保留期
   const diff = dayDiff(ms, now)
   if (diff <= 0) return formatClock(ms)
   if (diff === 1) return '昨天'

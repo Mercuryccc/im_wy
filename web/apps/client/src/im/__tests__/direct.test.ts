@@ -242,4 +242,36 @@ describe('降级直连的界面接线', () => {
     await session.locateMessage(10, undefined, 'gone')
     expect([session.locateTarget.value, toasts.value.map((x) => x.text)]).toEqual([undefined, ['没有找到这条消息']])
   })
+
+  it('@本人的消息过了保留期，只剩系统提示：打开后按最大序号报一次已读；往前还有普通消息、或没取到时不报', async () => {
+    page.visibilityState = 'visible'
+    const joined = message('sys', { conv_id: 11, seq: 6, kind: 'system', sender_kind: 'system', content: { event: 'member_joined' } })
+    const conv = { id: 11, type: 'group', name: '老群', status: 'active', max_seq: 6, joined_seq: 0, read_seq: 1, mention_seq: 3, unread: 0, last_msg: joined }
+    const marks: unknown[] = []
+    let older: () => Promise<unknown> = () => Promise.reject(new Error('服务器忙'))
+    h.own.wsRequest = async (t: string, d: { conv_id: number; read_seq: number }) => {
+      if (t === 'read.mark') return marks.push([d.conv_id, d.read_seq]), { read_seq: d.read_seq, unread: 0 }
+      return t === 'sync.msgs' ? { items: [joined], has_more: false } : {}
+    }
+    h.own.convs = { get: async () => conv, history: () => older(), members: async () => ({ items: [] }), reads: async () => ({ items: [] }) }
+    await session.engine.putConversation(conv as never)
+    const reopen = async () => {
+      await session.openConversation(10)
+      await session.openConversation(11)
+      await settle()
+    }
+    await reopen()
+    older = async () => ({ items: [message('old', { conv_id: 11, seq: 5 })], has_more: false })
+    await reopen()
+    older = async () => ({ items: [], has_more: true })
+    await reopen()
+    expect(marks).toEqual([])
+    older = async () => ({ items: [], has_more: false })
+    await reopen()
+    expect(marks).toEqual([[11, 6]])
+    expect((await session.engine.getConversation(11))?.read_seq).toBe(6)
+    await reopen()
+    expect(marks).toHaveLength(1)
+    page.visibilityState = 'hidden'
+  })
 })

@@ -800,6 +800,10 @@ export class SyncEngine {
         next.max_seq = local.max_seq
         next.last_msg = local.last_msg
         if ((local.mention_seq ?? 0) > conv.max_seq) next.mention_seq = local.mention_seq
+      } else if (!conv.last_msg) {
+        // 消息都过了保留期：写明没有，不然按字段合并会留着本机的旧正文。本人正在发、没发出去的（没有序号）仍要显示
+        const unsent = local?.last_msg as StoredMessage | undefined
+        next.last_msg = unsent && unsent.seq === undefined ? unsent : undefined
       }
       // 最后一条按时间算：没补传的直连消息服务端不知道，比服务端给的晚就仍用它
       const last = local && lastMessageOf(local)
@@ -942,7 +946,7 @@ export class SyncEngine {
       }
       case 'retention': {
         const messagesBefore = d.messages_before as string | null
-        if (messagesBefore) void this.store.pruneMessagesBefore(messagesBefore)
+        if (messagesBefore) void this.pruneBefore(messagesBefore).catch((e: unknown) => console.error('清理过期消息失败', e))
         this.events.emit('retention', { messages_before: messagesBefore, files_before: d.files_before as string | null })
         return
       }
@@ -964,6 +968,24 @@ export class SyncEngine {
       default:
         return // 不认识的 kind 忽略
     }
+  }
+
+  /** 过了保留期的消息从本机删掉。会话上的最后一条是另存的一份，带着正文，也要清；还没发出去的没有 created_at，不动。 */
+  private pruneBefore(cutoff: string): Promise<void> {
+    return this.exclusive(async () => {
+      const gen = this.gen
+      await this.store.pruneMessagesBefore(cutoff)
+      const at = Date.parse(cutoff)
+      for (const conv of await this.store.listConversations()) {
+        const last = conv.last_msg as StoredMessage | undefined
+        if (gen !== this.gen) return // 途中退出登录：不能再往清空了的库里写
+        if (!last?.created_at || !(Date.parse(last.created_at) < at)) continue
+        await this.store.putConversation({ id: conv.id, last_msg: undefined })
+        await this.pickLast(conv.id) // 时间早、后来才补传入库的还没过期
+      }
+      this.events.emit('conversations', undefined)
+      if (this.openedConvId) this.events.emit('messages', this.openedConvId)
+    })
   }
 
   // ---- 发送队列 ----

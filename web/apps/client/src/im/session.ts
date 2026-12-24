@@ -491,11 +491,31 @@ function activate(convId: number): Promise<void> {
       }
     }
     if (token !== openToken) return
+    if (!pullFailed) void clearStaleMention(convId, token)
     const conv = activeDetail.value
     if (conv && isConvActive(conv)) void loadConversationMeta(convId, token)
     void refreshConversation(convId)
   })()
   return activation
+}
+
+/**
+ * @本人的消息过了保留期已经删掉，剩下的只有入群、撤回这类提示时，屏幕上没有能报已读的消息，列表里的“[有人@我]”一直消不掉：
+ * 确认再往前也没有普通消息了，就按最大序号报一次已读。
+ */
+async function clearStaleMention(convId: number, token: number): Promise<void> {
+  const looking = () => token === openToken && view.value === 'messages' && document.visibilityState === 'visible' && isConnected(im.state)
+  const readable = (list: StoredMessage[]) => list.some((m) => m.seq !== undefined && m.kind !== 'system' && !m.recalled)
+  const conv = await engine.getConversation(convId)
+  if (!conv || !looking() || (conv.mention_seq ?? 0) <= (conv.read_seq ?? 0) || readable(activeMessages.value)) return
+  const before = activeMessages.value.find((m) => m.seq !== undefined)?.seq ?? conv.max_seq + 1
+  try {
+    const res = await im.convs.history(convId, { before_seq: before, limit: 200 })
+    if (!looking() || res.has_more || readable(res.items as StoredMessage[]) || readable(activeMessages.value)) return
+    await engine.markReadNow(convId, conv.max_seq)
+  } catch {
+    // 没取到就不报：下次打开再看
+  }
 }
 
 /** 重新取这些卡片的最新内容（一次最多 50 个）。 */
