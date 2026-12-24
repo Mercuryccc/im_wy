@@ -41,5 +41,6 @@ export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   const gb = bytes / 1024 ** 3
+  if (gb >= 1024) return `${Number((gb / 1024).toFixed(1))} TB`
   return gb >= 1 ? `${Number(gb.toFixed(1))} GB` : `${Number((bytes / 1024 ** 2).toFixed(1))} MB`
 }
