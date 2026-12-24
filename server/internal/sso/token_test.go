@@ -59,7 +59,7 @@ func (c client) exchange(t *testing.T, code, wantErr string, kv ...string) proto
 		f.Set("client_secret", c.secret)
 	}
 	for i := 0; i < len(kv); i += 2 {
-		f[kv[i]] = strings.Split(kv[i+1], "|")
+		f[kv[i]] = strings.Split(kv[i+1], "|") //nolint:gosec // 参数成对给出
 	}
 	r := httptest.NewRequest("POST", "/oauth2/token", strings.NewReader(f.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -89,6 +89,17 @@ func (c client) userinfo(t *testing.T, token string, want int) (v protocol.SSOUs
 		t.Errorf("WWW-Authenticate = %q", h.Get("WWW-Authenticate"))
 	}
 	return v
+}
+
+// 只开单点登录的应用可以不填 IP 白名单，不填就不限来源；填了的只能从名单里的地址来。
+func TestExchangeIP(t *testing.T) {
+	e := newLoginEnv(t)
+	e.app(t, "test", false)
+	cookie := e.login(t, "IT0021", "web", "", "").sso
+	c := client{e, "test", "secret-test", false, "10.9.9.9"}
+	c.exchange(t, c.code(t, cookie, ""), "invalid_client")
+	e.exec(t, "UPDATE apps SET ip_allowlist = '[]'")
+	c.exchange(t, c.code(t, cookie, ""), "")
 }
 
 // 完整走一遍：没有会话 → 统一登录页输密码 → 换令牌、验签 → 取用户信息；打开第二个系统不用再输密码。

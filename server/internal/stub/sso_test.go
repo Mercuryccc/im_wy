@@ -290,6 +290,10 @@ func TestSSOPKCEAndLoginErrors(t *testing.T) {
 	if info.Status != protocol.SSORequestAccessDenied || info.User == nil || info.User.ID != 21 {
 		t.Fatalf("info = %+v", info)
 	}
+	again := ssoReqID(t, get(ssoAuthorizeURL("d3", "prompt", "login"), cookie)) // 要求重新登录的可以换账号
+	if info := appWant[protocol.SSORequestInfo](t, get("/api/v1/sso/requests/"+again, cookie), http.StatusOK); info.Status != protocol.SSORequestLoginRequired || info.User != nil {
+		t.Fatalf("prompt login = %+v", info)
+	}
 	back = ssoLocation(t, get(ssoAuthorizeURL("d2", "prompt", "none"), cookie))
 	if back.Query().Get("error") != protocol.SSOOAuthErrAccessDenied {
 		t.Fatalf("prompt none = %s", back)

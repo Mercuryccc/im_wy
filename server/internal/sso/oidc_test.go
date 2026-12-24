@@ -45,7 +45,7 @@ func (e *sessionEnv) browse(t *testing.T, method, path, body, cookie string) *ur
 	if body != "" {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie})
+	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie}) //nolint:gosec // 请求里带的 Cookie，没有这些属性
 	r.RemoteAddr = "10.10.3.21:40000"
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
@@ -120,6 +120,25 @@ func TestAuthorize(t *testing.T) {
 	}
 }
 
+// 不登录就能存登录请求，所以一条能占多少有上限：各参数限长，< 这样的字符不放大，不像工号的 login_hint 不存。
+func TestParkedSize(t *testing.T) {
+	e := newOIDCEnv(t)
+	e.app(t, "test", false)
+	open := func(fill string) *url.URL {
+		v := strings.Repeat(fill, stateMax)
+		return e.browse(t, "GET", "/oauth2/authorize?"+url.Values{"response_type": {"code"}, "client_id": {"test"}, "scope": {"openid"}, "redirect_uri": {callback},
+			"state": {v}, "nonce": {v}, "login_hint": {v}}.Encode(), "", "")
+	}
+	id := open("<").Query().Get("sso_req")
+	var r request
+	if e.stored(t, "sso:req:"+id, requestTTL, &r); len(r.State) != stateMax || len(r.Nonce) != stateMax || r.LoginHint != "" || len(e.kv["sso:req:"+id]) > 3000 {
+		t.Errorf("存了 %d 字节：%+v", len(e.kv["sso:req:"+id]), r)
+	}
+	if to := open("\x01"); to.Query().Get("error") != "invalid_request" || len(e.kv) != 1 { // 控制字符写成 JSON 放大 6 倍
+		t.Errorf("太大时 = %.200s，存了 %d 条", to, len(e.kv))
+	}
+}
+
 func TestAuthorizeErrors(t *testing.T) {
 	e := newOIDCEnv(t)
 	id := e.app(t, "test", false)
@@ -129,7 +148,7 @@ func TestAuthorizeErrors(t *testing.T) {
 	with := func(kv ...string) string {
 		q := url.Values{"response_type": {"code"}, "client_id": {"test"}, "scope": {"openid"}, "state": {"s1"}, "redirect_uri": {callback}}
 		for i := 0; i < len(kv); i += 2 {
-			q[kv[i]] = strings.Split(kv[i+1], "|")
+			q[kv[i]] = strings.Split(kv[i+1], "|") //nolint:gosec // 参数成对给出
 		}
 		return "/oauth2/authorize?" + q.Encode()
 	}
@@ -145,7 +164,7 @@ func TestAuthorizeErrors(t *testing.T) {
 	for _, x := range []struct{ path, cookie, want string }{
 		{with("response_type", "token"), mine, "unsupported_response_type"}, {with("scope", "profile"), mine, "invalid_scope"},
 		{with("nonce", "a|b"), mine, "invalid_request"}, {with("client_id", "test|spa"), mine, "invalid_request"}, {with("max_age", "-1"), mine, "invalid_request"},
-		{with("nonce", strings.Repeat("n", paramMax+1)), mine, "invalid_request"}, {with() + "&x=%zz", mine, "invalid_request"},
+		{with("nonce", strings.Repeat("n", stateMax+1)), mine, "invalid_request"}, {with("scope", "openid "+strings.Repeat("s", paramMax)), mine, "invalid_request"}, {with() + "&x=%zz", mine, "invalid_request"},
 		{with("client_id", "spa"), mine, "invalid_request"}, {with("code_challenge_method", "S256"), mine, "invalid_request"},
 		{with("code_challenge", challenge), mine, "invalid_request"}, {with("code_challenge", challenge, "code_challenge_method", "plain"), mine, "invalid_request"},
 		{with("code_challenge", "short", "code_challenge_method", "S256"), mine, "invalid_request"},
