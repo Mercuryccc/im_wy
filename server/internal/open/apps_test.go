@@ -16,12 +16,14 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/file"
+	"im/server/internal/gateway"
 	"im/server/internal/httpapi"
 	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // 测试用的人和群。部门：1 本单位 ├ 3 信息技术部 └ 32 运维组，├ 4 财务部，├ 5 已删除的部门。
@@ -46,6 +48,7 @@ type env struct {
 
 	counted []string // 按接收方计过的数
 	race    func()   // 下一次 Get 查完、返回之前运行
+	pushed  []any
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
@@ -77,6 +80,11 @@ func (e *env) Get(_ context.Context, key string) (string, bool, error) {
 func (e *env) Window(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
 	e.counted = append(e.counted, subject)
 	return name != e.busy, 30 * time.Second, e.down
+}
+
+func (e *env) Push(users []int64, t string, d any, _ *gateway.Conn) int {
+	e.pushed = append(e.pushed, users, t, d)
+	return len(users)
 }
 
 func (e *env) Allow(_ context.Context, name, _ string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
@@ -115,7 +123,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, KV: e, Limiter: e,
-		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Now: func() time.Time { return e.now }})
+		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Pusher: e, Settings: settings.Static(settings.DefaultMessages()), Now: func() time.Time { return e.now }})
 	gin.SetMode(gin.TestMode)
 	sysadmin := func(c *gin.Context) {
 		if c.GetHeader("X-User") != "" {

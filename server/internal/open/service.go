@@ -1,5 +1,5 @@
 // Package open 是开放平台（docs/api/http/apps.md、docs/api/open.md）。
-// 现在有应用的登记和管理、应用信息查询、换访问令牌；发消息；其余开放接口随后实现。
+// 现在有应用的登记和管理、应用信息查询、换访问令牌；发消息、撤回和更新卡片；其余开放接口随后实现。
 package open
 
 import (
@@ -13,10 +13,12 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // Config 是 Service 的依赖。
@@ -28,7 +30,10 @@ type Config struct {
 	KV      KV
 	Limiter Limiter
 	Sender  *im.AppSender
-	Now     func() time.Time // 可空
+	Pusher  Pusher
+	// Settings 是后台的消息与文件设置：撤回时限。
+	Settings settings.Messages
+	Now      func() time.Time // 可空
 }
 
 // KV 是要用的 Redis 操作，由 kv.Client 实现。
@@ -36,6 +41,11 @@ type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	Get(ctx context.Context, key string) (string, bool, error)
+}
+
+// Pusher 推给在线终端，由网关实现。
+type Pusher interface {
+	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
 }
 
 // Limiter 是频率限制的计数，由 kv.Limiter 实现。

@@ -1,6 +1,6 @@
 # 开放接口（/open/v1）
 
-**状态**：`POST /open/v1/auth/token`、`POST /open/v1/messages`（除图片、文件和带配图的链接）已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
+**状态**：`POST /open/v1/auth/token`、`POST /open/v1/messages`（除图片、文件和带配图的链接）、撤回、更新卡片（含 `card_updated` 推送）已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
 - 本文是 OpenAPI 3 描述（`open/openapi.yaml`）的草案：「开放平台与统一认证验收」照本文写 OpenAPI 描述、生成示例；不一致时以 Go 协议结构（`server/internal/protocol/open.go`）为准。
@@ -244,7 +244,7 @@ Content-Type: application/json
 - 只能撤回本应用发出的消息；撤回时限与用户相同，取系统设置里的撤回时限（默认 2 分钟）。
 - 撤回和用户撤回一样：消息标记为已撤回，会话里追加一条撤回的系统事件，客户端显示“某应用撤回了一条消息”（[messages.md](messages.md#撤回后的消息)）。
 - 撤回人是应用：消息的 `recalled.by_kind` 为 `app`、`recalled.by` 为应用 ID；撤回系统事件的 `actor_kind` 为 `app`、`actor_id` 为应用 ID（[messages.md](messages.md#system)）。
-- 已经撤回的消息再撤回，按成功返回同样的结果。
+- 已经撤回的消息再撤回，按成功返回同样的结果，过了时限也一样；群主、群管理员撤回的也算。
 
 响应 200：
 

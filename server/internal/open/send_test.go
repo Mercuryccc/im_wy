@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -153,4 +154,75 @@ func TestSendOnce(t *testing.T) {
 	if m := e.sendTo(t, token, "half", toWang, "text", hello, 201, ""); m.Seq != 3 {
 		t.Errorf("Redis 不可用时 = %+v", m)
 	}
+}
+
+func TestRecallMessage(t *testing.T) {
+	e := newEnv(t)
+	_, token := e.register(t, inspect)
+	m := e.sendTo(t, token, "a", toWang, "text", hello, 201, "")
+	late := e.sendTo(t, token, "b", toAlarm, "text", hello, 201, "")
+	e.audits, e.now = nil, t0.Add(2*time.Minute)
+	var got, again protocol.OpenRecallResponse
+	e.open(t, "POST", "/messages/"+m.MessageID+"/recall", token, "", 200, "", &got)
+	if got.MessageID != m.MessageID || !got.RecalledAt.Equal(e.now) {
+		t.Errorf("撤回 = %+v", got)
+	}
+	if l := e.audits[0]; l.Action != "open.message.recall" || l.Target != fmt.Sprintf("msg:%d:1", m.ConvID) || l.Detail["msg_id"] != m.MessageID {
+		t.Errorf("操作日志 = %+v", l)
+	}
+	e.now = t0.Add(2*time.Minute + time.Millisecond)
+	w := e.open(t, "POST", "/messages/"+late.MessageID+"/recall", token, "", 403, "recall_expired", nil)
+	if !strings.Contains(w.Body.String(), " 2 分钟") {
+		t.Errorf("超时 = %s", w.Body)
+	}
+	if e.open(t, "POST", "/messages/"+m.MessageID+"/recall", token, "", 200, "", &again); !again.RecalledAt.Equal(got.RecalledAt) { // 过了时限也返回原来的结果
+		t.Errorf("再撤回 = %+v", again)
+	}
+	var recalled, events int
+	if err := e.conn.QueryRow("SELECT COUNT(recalled_at), COUNT(IF(kind = 'system', 1, NULL)) FROM messages").Scan(&recalled, &events); err != nil || recalled != 1 || events != 1 {
+		t.Errorf("撤回了 %d 条，%d 条系统事件 %v", recalled, events, err)
+	}
+	if dup := e.sendTo(t, token, "a", toWang, "text", hello, 200, ""); dup.MessageID != m.MessageID {
+		t.Errorf("撤回后用同一个幂等键 = %+v", dup)
+	}
+
+	_, other := e.register(t, `{"name":"别的","scopes":["msg:send"],"visible_scope":{"all":true},"ip_allowlist":["10.10.2.15"]}`)
+	for _, id := range []string{m.MessageID, "0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d", "x"} {
+		e.open(t, "POST", "/messages/"+id+"/recall", other, "", 404, "not_found", nil)
+		e.open(t, "PUT", "/cards/"+id, other, `{"card":{"title":"a"}}`, 404, "not_found", nil)
+	}
+}
+
+func TestCardUpdate(t *testing.T) {
+	e := newEnv(t)
+	_, token := e.register(t, inspect)
+	m := e.sendTo(t, token, "a", toAlarm, "card", `{"title":"磁盘使用率超过 90%"}`, 201, "")
+	text := e.sendTo(t, token, "b", toAlarm, "text", hello, 201, "")
+	e.audits, e.now = nil, t0.Add(72*time.Hour) // 不限时间
+	token = e.tokenOf(t, 1001)
+	fixed := `{"card":{"title":"磁盘使用率","status":{"text":"已恢复","tone":"ok"}}}`
+	var got protocol.OpenCardUpdateResponse
+	if e.open(t, "PUT", "/cards/"+m.MessageID, token, fixed, 200, "", &got); got.MessageID != m.MessageID || !got.UpdatedAt.Equal(e.now) {
+		t.Errorf("更新 = %+v", got)
+	}
+	want := protocol.OpenCardUpdatedEvent{Kind: "card_updated", ConvID: alarm, MsgID: m.MessageID, Seq: 1, UpdatedAt: e.now,
+		Content: protocol.CardContent{Title: "磁盘使用率", Status: &protocol.CardStatus{Text: "已恢复", Tone: "ok"}}}
+	if !reflect.DeepEqual(e.pushed, []any{[]int64{wang, li}, "event.push", want}) {
+		t.Errorf("推送 = %+v", e.pushed)
+	}
+	if l := e.audits[0]; l.Action != "open.card.update" || l.Target != "msg:1031:1" {
+		t.Errorf("操作日志 = %+v", l)
+	}
+	e.open(t, "PUT", "/cards/"+m.MessageID, token, `{"card":{}}`, 400, "invalid_request", nil)
+	e.open(t, "PUT", "/cards/"+text.MessageID, token, fixed, 400, "invalid_request", nil)
+	e.exec(t, "UPDATE messages SET recalled_at = ?, recalled_by = 9, recalled_by_kind = 'user' WHERE conv_id = 1031 AND seq = 1", e.now)
+	e.open(t, "PUT", "/cards/"+m.MessageID, token, fixed, 409, "message_recalled", nil)
+}
+
+// tokenOf 直接给应用加一个现在有效的令牌。
+func (e *env) tokenOf(t *testing.T, appID int64) string {
+	t.Helper()
+	token := fmt.Sprintf("oat_%d_%d", appID, e.now.Unix())
+	e.exec(t, "INSERT INTO app_tokens (token_hash, app_id, expires_at) VALUES (?, ?, ?)", tokenHash(token), appID, e.now.Add(tokenTTL))
+	return token
 }
