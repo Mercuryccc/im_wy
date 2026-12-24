@@ -155,7 +155,7 @@ func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 	if t.asker != nil {
 		call.Messages, err = t.groupPrompt(ctx, q)
 	} else {
-		call.Messages, err = t.chatPrompt(ctx, q, call)
+		call, err = t.chatPrompt(ctx, q, call)
 	}
 	if err != nil {
 		return err

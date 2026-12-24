@@ -474,4 +474,5 @@
 | AI 助手 | http/ai.md、ws.md、messages.md、stub.md | 在 AI 对话里用 `msg.send` 提问、停止任务已实现；写明撤回时 `content` 和 `ai` 一起清，新建时还没有消息的对话删除过也再用，自动取标题时合并空白，`rate_limited` 带 `retry_after`。字段没有变 |
 | AI 助手 | http/ai.md、stub.md | AI 对话的上下文已实现：写明一轮怎么算、更早的内容怎么摘要、摘要计入额度、摘要时的排队帧没有 `queue_pos`、引用的内容带给模型；AI 对话里不能发只有空白的提问。字段没有变 |
 | AI 助手 | http/ai.md | `POST /api/v1/ai/chat/regenerate` 已实现（对话模式）；补上 `invalid_request` 的说明。字段没有变 |
+| AI 助手 | http/ai.md | AI 对话原样带入的内容合计最多 2 万字，模型不接受时少带一些再试一次；摘要每一轮都有内容、最多 1 分钟、没做成的 5 分钟内不再试，正在摘要时不带排队位置 |
 | AI 助手 | http/ai.md、ws.md、messages.md | 群里 @AI 助手已实现：`content.mention_apps` 不再返回 `unsupported`，补上它的错误；写明每条消息最多带 2000 字、途中离开和群解散时怎么办、任务太多和太频繁时怎么告诉提问人。字段没有变 |

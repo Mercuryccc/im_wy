@@ -6,9 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,10 +23,12 @@ import (
 const (
 	loadMax      = 200                // 最多往前看这么多条消息
 	foldRounds   = 5                  // 更早的攒够几轮摘要一次，没攒够的先原样带入
-	foldInput    = 20000              // 一次最多摘要这么多字，再早的不要了
+	recentMax    = 20000              // 原样带入的合计最多这么多字，不算这次的提问
+	foldInput    = 20000              // 一次最多摘要这么多字
 	summaryMax   = 4000               // 摘要最多这么多字
 	quoteMax     = 2000               // 引用的内容最多带这么多字
 	summaryKeep  = 7 * 24 * time.Hour // 对话停了这么久就重做
+	foldPause    = 5 * time.Minute    // 摘要没有做成，过这么久再试
 	recallMargin = time.Minute        // 做摘要以前这么久撤回的也重做一次，免得刚好漏掉
 )
 
@@ -43,6 +43,23 @@ type round struct {
 	question, answer string
 }
 
+// size 是这一轮的字数。
+func (r round) size() int {
+	return utf8.RuneCountInString(r.question) + utf8.RuneCountInString(r.answer)
+}
+
+// newest 取最近的几轮：最多 n 轮、合计最多 limit 字，至少一轮。
+func newest(list []round, n, limit int) []round {
+	i := len(list)
+	for i > 0 && len(list)-i < n {
+		if limit -= list[i-1].size(); limit < 0 && i < len(list) {
+			break
+		}
+		i--
+	}
+	return list[i:]
+}
+
 // summary 是序号从 First 到 Upto 的提问和它们的回答的摘要，在 At 时做的。
 type summary struct {
 	Text  string    `json:"text"`
@@ -54,36 +71,56 @@ type summary struct {
 
 func summaryKey(conv int64) string { return "ai_summary:" + strconv.FormatInt(conv, 10) }
 
-// chatPrompt 拼出回答 q 时发给模型的内容。更早的攒多了先摘要，所以可能要多等一次生成。
-func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) ([]Message, error) {
+// chatPrompt 在 call 里填好回答 q 时发给模型的内容。更早的攒多了先摘要，所以可能要多等一次生成。
+func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, error) {
 	s := t.s
 	set, err := s.Settings.AISettings(ctx, s.q)
 	if err != nil {
-		return nil, err
+		return call, err
 	}
 	at := s.now()
 	msgs, err := s.Chats.MessagesBefore(ctx, q.ConvID, 0, q.Seq, loadMax)
 	if err != nil {
-		return nil, err
+		return call, err
 	}
 	quoted, err := s.quoted(ctx, q.ConvID, append(msgs, *q))
 	if err != nil {
-		return nil, err
+		return call, err
 	}
 	sum, err := s.summary(ctx, q)
 	list := rounds(msgs, quoted, sum.Upto)
-	if n := len(list) - set.ContextRounds; n >= foldRounds {
-		if err == nil {
-			sum, err = t.fold(ctx, call, q.ConvID, sum, list[:n], at)
+	recent := newest(list, set.ContextRounds+foldRounds-1, recentMax)
+	if len(recent) < len(list) { // 放不下的并进摘要
+		recent = newest(list, set.ContextRounds, recentMax)
+		kept, total := recent, 0
+		for _, r := range recent {
+			total += r.size()
 		}
-		list = list[n:]
+		if total > recentMax*3/4 { // 快满了就多并几轮，免得以后每次提问都要摘要
+			kept = newest(list, set.ContextRounds, recentMax/2)
+		}
+		if err == nil {
+			if sum, err = t.fold(ctx, &call, q.ConvID, sum, list[:len(list)-len(kept)], at); err == nil {
+				recent = kept
+			}
+		}
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return call, ctx.Err()
 	} else if err != nil {
 		s.Log.WarnContext(ctx, "没有更早内容的摘要，这次不带", "conv_id", q.ConvID, "err", err)
 	}
 
+	question := questionText(*q, quoted)
+	call.Messages = prompt(sum.Text, recent, question)
+	if sum.Text != "" || len(recent) > 0 {
+		call.Short = prompt(sum.Text, newest(recent, 1, recentMax), question)
+	}
+	return call, nil
+}
+
+// prompt 依次放给模型的说明、更早内容的摘要、最近几轮和这次的提问。
+func prompt(sum string, recent []round, question string) []Message {
 	out := []Message{{"system", system}}
 	add := func(role, text string) {
 		if last := &out[len(out)-1]; last.Role == role { // 有的模型要求一问一答交替
@@ -92,15 +129,15 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) ([]Mess
 			out = append(out, Message{role, text})
 		}
 	}
-	if sum.Text != "" {
-		add("user", "（这是本对话更早内容的摘要，只供参考）\n"+sum.Text)
+	if sum != "" {
+		add("user", "（这是本对话更早内容的摘要，只供参考）\n"+sum)
 	}
-	for _, r := range list {
+	for _, r := range recent {
 		add("user", r.question)
-		add("assistant", r.answer)
+		add("assistant", clip(r.answer, recentMax-utf8.RuneCountInString(r.question))) // 只有一轮时它自己可能就太长
 	}
-	add("user", questionText(*q, quoted))
-	return out, nil
+	add("user", question)
+	return out
 }
 
 // rounds 把消息排成一轮一轮的，只要序号大于 after 的提问；撤回了的提问连同回答都不要。
@@ -172,27 +209,45 @@ func (s *Service) summary(ctx context.Context, q *im.Message) (summary, error) {
 	return v, nil
 }
 
-// fold 把 older 并进摘要 old，存起来。at 是读消息的时间。没有做成时返回 old。
-func (t *task) fold(ctx context.Context, call Call, conv int64, old summary, older []round, at time.Time) (summary, error) {
-	next := summary{First: old.First, Upto: older[len(older)-1].seq, At: at}
-	var parts []string
-	left := foldInput
-	for _, r := range slices.Backward(older) { // 从新到旧，放不下的不要了
-		p := fmt.Sprintf("用户：%s\nAI：%s", clip(r.question, foldInput/4), clip(r.answer, foldInput/4))
-		if left -= utf8.RuneCountInString(p); left < 0 {
-			break
-		}
-		parts = append(parts, p)
-		next.First = cmp.Or(old.First, r.seq)
+var errFoldPause = errors.New("刚才没有做成，过几分钟再试")
+
+// fold 把 older 并进摘要 old，存起来。at 是读消息的时间。没有做成时返回 old。摘要用掉的时间从 answer 的时限里扣。
+func (t *task) fold(ctx context.Context, answer *Call, conv int64, old summary, older []round, at time.Time) (summary, error) {
+	pause := summaryKey(conv) + ":pause"
+	if _, on, err := t.s.KV.Get(ctx, pause); on || err != nil {
+		return old, cmp.Or(err, errFoldPause)
 	}
+	next := summary{First: cmp.Or(old.First, older[0].seq), Upto: older[len(older)-1].seq, At: at}
+	var parts []string
 	if old.Text != "" {
 		parts = append(parts, "更早的摘要："+old.Text)
 	}
-	slices.Reverse(parts)
+	left := foldInput
+	for i, r := range older { // 每一轮都要有内容：提问尽量全留，长的回答截短；前面没用完的给后面
+		share := left / (len(older) - i)
+		q := clip(r.question, max(share*3/4, share-utf8.RuneCountInString(r.answer)))
+		p := "用户：" + q + "\nAI：" + clip(r.answer, share-utf8.RuneCountInString(q))
+		left -= utf8.RuneCountInString(p)
+		parts = append(parts, p)
+	}
+	call := *answer
 	call.Messages = []Message{{"system", foldSystem}, {"user", "<对话>\n" + strings.Join(parts, "\n\n") + "\n</对话>"}}
+	call.Limit = t.s.longest / 5
 	var out strings.Builder
-	t.queued(0) // 这段时间没有别的帧，让界面显示排队、能停止
-	if err := t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {}, Text: func(v string) { out.WriteString(v) }}); err != nil {
+	var begin time.Time
+	err := t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {
+		begin = time.Now()
+		t.queued(0) // 不再排队了。这段时间没有别的帧，让界面显示在等、能停止
+	}, Text: func(v string) { out.WriteString(v) }})
+	if !begin.IsZero() {
+		answer.Limit = t.s.longest - min(time.Since(begin), call.Limit)
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			if kerr := t.s.KV.Set(ctx, pause, "1", foldPause); kerr != nil {
+				t.s.Log.WarnContext(ctx, "没有记下摘要没做成，下次提问会马上再试", "conv_id", conv, "err", kerr)
+			}
+		}
 		return old, err
 	}
 	next.Text = clip(strings.TrimSpace(out.String()), summaryMax)

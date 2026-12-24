@@ -178,6 +178,12 @@ func TestSummary(t *testing.T) {
 	if got := sent(t, model); strings.Contains(got, "摘要") || strings.Count(got, ">") != 11 {
 		t.Errorf("没有摘要 %q", got)
 	}
+	// 几分钟内不再试，过了再试。
+	ask("辰")
+	if got := sent(t, model); strings.Contains(got, "摘要") || strings.Count(got, ">") != 11 || !strings.HasSuffix(got, ">辰") {
+		t.Errorf("刚失败过 %q", got)
+	}
+	delete(e.kv.text, summaryKey(conv)+":pause")
 	// 用到的第一条过了保留期、清理掉了：重做。
 	ask("子")
 	sent(t, model)
@@ -210,6 +216,106 @@ func TestSummary(t *testing.T) {
 	if got := sent(t, model); strings.Contains(got, "对话>") || strings.Count(got, ">") != 10 || !strings.HasSuffix(got, ">寅//卯") {
 		t.Errorf("Redis 停着 %q", got)
 	}
+}
+
+// long 是 n 轮长的：每轮的提问以“问<序号>”开头，提问和回答各补到 q、a 个字。
+func long(n, q, a int) []string {
+	out := turns(n)
+	for i := range out {
+		size := []int{q, a}[i%2]
+		out[i] += strings.Repeat("字", size-len([]rune(out[i])))
+	}
+	return out
+}
+
+func TestLongChat(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	limit := 1 << 20
+	handler := func(w http.ResponseWriter, r *http.Request) {}
+	model := newModel(t, func(w http.ResponseWriter, r *http.Request) { handler(w, r) })
+	e.at(t, first, model, "")
+	// 模型最多收 limit 字，超过的返回 413。got 是它依次收到的字数和开头。
+	var got []string
+	var folded string // 最近一次要摘要的内容
+	handler = func(w http.ResponseWriter, r *http.Request) {
+		v := <-model.got
+		n, text := 0, ""
+		for _, x := range v.Messages[1:] {
+			n += len([]rune(x.Content))
+			text += x.Content
+		}
+		if strings.HasPrefix(text, "<对话>") {
+			folded = text
+		}
+		got = append(got, fmt.Sprintf("%d %s", n, strings.ReplaceAll(clip(text, 24), "\n", "/")))
+		if n > limit {
+			status4(413, "")(w, r)
+			return
+		}
+		says("概要")(w, r)
+	}
+	ask := func(conv int64, q, want string) {
+		t.Helper()
+		got = nil
+		if err := e.ask(t, conv, q); err != nil {
+			t.Fatal(err)
+		}
+		e.idle(t)
+		if s := strings.Join(got, "，"); s != want {
+			t.Errorf("%s：发出 %q，应该是 %q", q, s, want)
+		}
+	}
+
+	// 每轮 4500 字：放得下四轮。快满了，所以并掉前六轮、留两轮，免得下一次又要摘要。
+	e.rows(t, conv, long(8, 500, 4000)...)
+	ask(conv, "甲", "20028 <对话>/用户：问1字字字字字字字字字字字字字字，9025 （这是本对话更早内容的摘要，只供参考）/概要//")
+	for _, s := range turns(6) { // 每一轮都有内容，长的截短
+		if !strings.Contains(folded, "："+s) {
+			t.Errorf("摘要的内容里没有%s", s)
+		}
+	}
+	e.rows(t, conv, strings.Repeat("字", 5000), "答19:"+strings.Repeat("字", 4000))
+	ask(conv, "乙", "18032 （这是本对话更早内容的摘要，只供参考）/概要//")
+
+	// 一轮自己就太长：回答截短。
+	conv = e.chat(t, li)
+	e.rows(t, conv, long(1, 1000, 21000)...)
+	ask(conv, "丙", "20001 问1字字字字字字字字字字字字字字字字字字字字字字")
+	// 模型收不下：只带最近一轮再试；还是收不下就请用户新开对话。
+	conv = e.chat(t, li)
+	e.rows(t, conv, long(5, 50, 1500)...)
+	limit = 3000
+	ask(conv, "丁", "7751 问1字字字字字字字字字字字字字字字字字字字字字字，1551 问9字字字字字字字字字字字字字字字字字字字字字字")
+	limit = 100
+	e.frames.until(t, "done")
+	ask(conv, "戊", "7754 问1字字字字字字字字字字字字字字字字字字字字字字，4 丁概要戊")
+}
+
+// 摘要最多用五分之一的时间，回答用剩下的；排到了、正在摘要时不再带排队的位置。
+func TestSummaryTime(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	e.tenRounds(t)
+	model := newModel(t, starts("概"), starts("答"))
+	e.at(t, first, model, `,"max_concurrency":1`)
+	e.svc.longest = 2 * time.Second
+	e.rows(t, conv, turns(15)...)
+	e.svc.pool.take(first, 1)
+	if err := e.ask(t, conv, "甲"); err != nil {
+		t.Fatal(err)
+	}
+	e.frames.until(t, "排1")
+	e.svc.pool.release(first)
+	begin := time.Now()
+	e.frames.until(t, "排0")
+	var v protocol.AITask
+	if e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", 200, &v); v.State != "queued" || v.QueuePos != 0 {
+		t.Errorf("正在摘要 = %+v", v)
+	}
+	got := e.frames.until(t, "error")
+	if d := time.Since(begin); d < 1900*time.Millisecond || d > 2300*time.Millisecond || !strings.HasPrefix(got, "21 开始 big，21 片段1 答，21 error ai_unavailable") {
+		t.Errorf("用了 %v，%q", d, got)
+	}
+	e.idle(t)
 }
 
 func TestRegenerate(t *testing.T) {
