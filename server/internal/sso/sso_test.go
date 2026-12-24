@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"im/server/internal/auth"
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
@@ -105,7 +107,13 @@ func newEnv(t *testing.T) *env {
 	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: sessions, Apps: apps, Org: cache,
 		Accounts: accounts, KV: e, Auditor: e, Now: now,
 		Log: slog.New(slog.NewTextHandler(&e.logs, nil))})
-	e.h = httpapi.NewRouter(NewHandler(e.svc).Register, auth.NewHandler(accounts).Register)
+	h := NewHandler(e.svc)
+	h.SetAdmin([]gin.HandlerFunc{func(c *gin.Context) {
+		if c.GetHeader("X-Test-User") != "9" {
+			c.AbortWithStatus(http.StatusForbidden)
+		}
+	}}, func(*gin.Context) int64 { return 9 })
+	e.h = httpapi.NewRouter(h.Register, auth.NewHandler(accounts).Register)
 	return e
 }
 
@@ -214,8 +222,7 @@ func TestKeys(t *testing.T) {
 	}
 
 	// 换了新的以后用新的签，旧的到期前还能验签。
-	e.exec(t, "UPDATE sso_keys SET expires_at = ?", t0.Add(24*time.Hour))
-	if err := e.svc.addKey(context.Background(), e.svc.q, 2); err != nil {
+	if _, err := e.svc.rotate(context.Background(), Actor{}); err != nil {
 		t.Fatal(err)
 	}
 	fresh, err := e.svc.sign(context.Background(), "logout+jwt", map[string]string{"sub": "9"})

@@ -60,3 +60,18 @@ WHERE u.id = sqlc.arg(user_id);
 -- name: CountLogoutNotices :one
 -- 一条退出通知（target 是 sso_notice:<任务 ID>）已经试过几次。
 SELECT COUNT(*) FROM audit_log WHERE target = ? AND action = 'sso.logout_notify';
+
+-- name: LockSSOKeys :many
+-- 轮换前锁住全部签名密钥，两个人同时轮换时依次进行。
+SELECT kid, expires_at FROM sso_keys ORDER BY kid FOR UPDATE;
+
+-- name: DeleteOldSSOKeys :exec
+DELETE FROM sso_keys WHERE expires_at IS NOT NULL;
+
+-- name: ExpireSSOKey :exec
+UPDATE sso_keys SET expires_at = ? WHERE expires_at IS NULL;
+
+-- name: CountSSOLogins :many
+-- 从 since 起每个应用（target 是 app:<ID>）的单点登录次数，和其中没成功的次数。
+SELECT target, COUNT(*) AS total, COUNT(CASE WHEN INSTR(detail, '"result":"success"') = 0 THEN 1 END) AS rejected
+FROM audit_log WHERE action = 'sso.login' AND at >= sqlc.arg(since) GROUP BY target;

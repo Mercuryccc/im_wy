@@ -25,6 +25,41 @@ func (q *Queries) CountLogoutNotices(ctx context.Context, target string) (int64,
 	return count, err
 }
 
+const countSSOLogins = `-- name: CountSSOLogins :many
+SELECT target, COUNT(*) AS total, COUNT(CASE WHEN INSTR(detail, '"result":"success"') = 0 THEN 1 END) AS rejected
+FROM audit_log WHERE action = 'sso.login' AND at >= ? GROUP BY target
+`
+
+type CountSSOLoginsRow struct {
+	Target   string
+	Total    int64
+	Rejected int64
+}
+
+// 从 since 起每个应用（target 是 app:<ID>）的单点登录次数，和其中没成功的次数。
+func (q *Queries) CountSSOLogins(ctx context.Context, since time.Time) ([]CountSSOLoginsRow, error) {
+	rows, err := q.db.QueryContext(ctx, countSSOLogins, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountSSOLoginsRow
+	for rows.Next() {
+		var i CountSSOLoginsRow
+		if err := rows.Scan(&i.Target, &i.Total, &i.Rejected); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteExpiredSSOSessions = `-- name: DeleteExpiredSSOSessions :execrows
 DELETE FROM sso_sessions WHERE expires_at < ? LIMIT 5000
 `
@@ -35,6 +70,24 @@ func (q *Queries) DeleteExpiredSSOSessions(ctx context.Context, expiresAt time.T
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteOldSSOKeys = `-- name: DeleteOldSSOKeys :exec
+DELETE FROM sso_keys WHERE expires_at IS NOT NULL
+`
+
+func (q *Queries) DeleteOldSSOKeys(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteOldSSOKeys)
+	return err
+}
+
+const expireSSOKey = `-- name: ExpireSSOKey :exec
+UPDATE sso_keys SET expires_at = ? WHERE expires_at IS NULL
+`
+
+func (q *Queries) ExpireSSOKey(ctx context.Context, expiresAt sql.NullTime) error {
+	_, err := q.db.ExecContext(ctx, expireSSOKey, expiresAt)
+	return err
 }
 
 const insertSSOKey = `-- name: InsertSSOKey :exec
@@ -98,6 +151,39 @@ func (q *Queries) LockDeviceSignedIn(ctx context.Context, arg LockDeviceSignedIn
 	var id []byte
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockSSOKeys = `-- name: LockSSOKeys :many
+SELECT kid, expires_at FROM sso_keys ORDER BY kid FOR UPDATE
+`
+
+type LockSSOKeysRow struct {
+	Kid       string
+	ExpiresAt sql.NullTime
+}
+
+// 轮换前锁住全部签名密钥，两个人同时轮换时依次进行。
+func (q *Queries) LockSSOKeys(ctx context.Context) ([]LockSSOKeysRow, error) {
+	rows, err := q.db.QueryContext(ctx, lockSSOKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockSSOKeysRow
+	for rows.Next() {
+		var i LockSSOKeysRow
+		if err := rows.Scan(&i.Kid, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockSSOSession = `-- name: LockSSOSession :one

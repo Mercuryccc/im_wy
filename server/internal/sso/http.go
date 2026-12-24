@@ -14,6 +14,9 @@ import (
 type Handler struct {
 	svc *Service
 	rl  *ratelimit.Limiter
+
+	sysadmin []gin.HandlerFunc // 见 SetAdmin
+	user     func(*gin.Context) int64
 }
 
 // NewHandler 返回 Handler。
@@ -42,6 +45,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/sso/workbench", h.workbench)
 	r.GET("/api/v1/sso/requests/:req_id", h.requestInfo)
 	r.POST("/api/v1/sso/login", h.rl.ByIP(auth.LimitLogin), h.login) // 和登录聊天共用一个计数
+	h.registerAdmin(r)
 }
 
 func (h *Handler) discovery(c *gin.Context) {

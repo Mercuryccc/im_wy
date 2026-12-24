@@ -22,6 +22,12 @@ type fakeSettings struct{ v protocol.SSOSettings }
 
 func (f *fakeSettings) SSOSettings(context.Context) (protocol.SSOSettings, error) { return f.v, nil }
 
+func (f *fakeSettings) SetSSO(_ context.Context, _ int64, v protocol.SSOSettings) (protocol.SSOSettings, error) {
+	old := f.v
+	f.v = v
+	return old, nil
+}
+
 type sessionEnv struct {
 	*env
 	s *Sessions

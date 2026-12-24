@@ -101,6 +101,13 @@ func TestStore(t *testing.T) {
 	if v, err := s.SSOSettings(ctx); err != nil || v.SessionTTL != 28800 || v.IdleTimeout != 7200 || !v.SLOEnabled || !v.WorkbenchLoginEnabled {
 		t.Errorf("统一认证默认 = %+v，%v", v, err)
 	}
+	set := protocol.SSOSettings{SessionTTL: 14400, IdleTimeout: 1800}
+	if old, err := s.SetSSO(ctx, 9, set); err != nil || old != defaultSSO() {
+		t.Errorf("统一认证的旧值 = %+v，%v", old, err)
+	}
+	if v, err := s.SSOSettings(ctx); err != nil || v != set {
+		t.Errorf("统一认证 = %+v，%v", v, err)
+	}
 	next := DefaultMessages()
 	next.RecallWindow, next.Extensions = 600, []string{"exe"}
 	if old, err := s.SetMessages(ctx, 9, next); err != nil || !reflect.DeepEqual(old, DefaultMessages()) {

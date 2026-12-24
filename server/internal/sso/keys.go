@@ -43,7 +43,11 @@ func (s *Service) keys(ctx context.Context) ([]*key, error) {
 		return nil, err
 	}
 	if len(rows) == 0 {
-		if err := s.addKey(ctx, s.q, 1); err != nil {
+		der, err := newKey()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.addKey(ctx, s.q, der, 1); err != nil && mysql.DuplicateKey(err) == "" { // 另一个进程先生成了就用它的
 			return nil, err
 		}
 		if rows, err = s.q.SSOKeys(ctx, nullTime(s.now())); err != nil {
@@ -85,23 +89,21 @@ func (s *Service) parse(r db.SsoKey) (*key, error) {
 
 func keyAD(kid string) string { return "sso_key:" + kid }
 
-// addKey 生成今天的第 n 把密钥。两个进程同时生成同一把时只有一个写得进去，另一个也用它的。
-func (s *Service) addKey(ctx context.Context, q *db.Queries, n int) error {
+func newKey() (der []byte, err error) {
 	priv, err := rsa.GenerateKey(rand.Reader, keyBits)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
-	if err != nil {
-		return err
-	}
-	now := s.now()
-	kid := fmt.Sprintf("k-%s-%02d", now.In(zone).Format("20060102"), n)
-	err = q.InsertSSOKey(ctx, db.InsertSSOKeyParams{Kid: kid, PrivateEnc: s.Sealer.Seal(keyAD(kid), der), CreatedAt: now})
-	if mysql.DuplicateKey(err) != "" {
-		return nil
-	}
-	return err
+	return x509.MarshalPKCS8PrivateKey(priv)
+}
+
+// keyDay 是今天生成的密钥的编号开头，后面是当天的序号。
+func (s *Service) keyDay() string { return "k-" + s.now().In(zone).Format("20060102") + "-" }
+
+// addKey 存一把新密钥，编号是今天的第 n 把。
+func (s *Service) addKey(ctx context.Context, q *db.Queries, der []byte, n int) (kid string, err error) {
+	kid = fmt.Sprintf("%s%02d", s.keyDay(), n)
+	return kid, q.InsertSSOKey(ctx, db.InsertSSOKeyParams{Kid: kid, PrivateEnc: s.Sealer.Seal(keyAD(kid), der), CreatedAt: s.now()})
 }
 
 // jwks 是验签公钥。
