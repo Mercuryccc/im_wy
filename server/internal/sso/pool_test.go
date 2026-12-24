@@ -3,6 +3,7 @@ package sso
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestOneConnection(t *testing.T) {
 	e.validate(t, "/cas/p3/serviceValidate", casService, ticket, "", "")
 	e.browse(t, "GET", "/cas/logout", "", other.sso)
 	win := e.login(t, "IT0021", "windows", "", "")
-	_, path, err := e.svc.IssueWorkbenchCode(t.Context(), WorkbenchCode{UserID: li, AppID: id, DeviceID: win.device, IP: ip})
+	_, path, err := e.svc.IssueWorkbenchCode(httptest.NewRequest("POST", "/", nil), WorkbenchCode{UserID: li, AppID: id, DeviceID: win.device, IP: ip})
 	if err != nil {
 		t.Fatal(err)
 	}
