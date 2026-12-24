@@ -20,6 +20,7 @@ func TestOneConnection(t *testing.T) {
 	e.s.settings = settings.New(e.conn)
 	id := e.app(t, "test", false) // 可登录范围按部门，要读组织数据
 	e.exec(t, "UPDATE apps SET home_url = ?", home)
+	e.casApp(t, "cas", casService)
 	e.conn.SetMaxOpenConns(1)
 	h := e.h
 	e.h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +35,10 @@ func TestOneConnection(t *testing.T) {
 	page := e.api(t, "POST", "login", loginBody(e.request(t, "", ""), "IT0021", password), "", "", nil) // 统一登录页
 	other := e.login(t, "IT0035", "web", "", web.sso)                                                   // 换了别人登录
 	e.api(t, "GET", "requests/"+e.request(t, other.sso, ""), "", other.sso, "", nil)
+	e.browse(t, "GET", casLogin(casService, ""), "", "") // CAS：没有会话、有会话、校验票据、退出
+	ticket := e.browse(t, "GET", casLogin(casService, ""), "", page.Value).Query().Get("ticket")
+	e.validate(t, "/cas/p3/serviceValidate", casService, ticket, "", "")
+	e.browse(t, "GET", "/cas/logout", "", other.sso)
 	win := e.login(t, "IT0021", "windows", "", "")
 	_, path, err := e.svc.IssueWorkbenchCode(t.Context(), WorkbenchCode{UserID: li, AppID: id, DeviceID: win.device, IP: ip})
 	if err != nil {

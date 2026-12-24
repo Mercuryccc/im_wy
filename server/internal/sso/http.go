@@ -35,6 +35,10 @@ func (h *Handler) Register(r *gin.Engine) {
 	}
 	r.GET("/oauth2/authorize", h.rl.ByIP(limitEntry), h.authorize)
 	r.POST("/oauth2/authorize", h.rl.ByIP(limitEntry), h.authorize)
+	r.GET("/cas/login", h.rl.ByIP(limitEntry), h.casLogin)
+	r.GET("/cas/serviceValidate", h.casValidate(false))
+	r.GET("/cas/p3/serviceValidate", h.casValidate(true))
+	r.GET("/cas/logout", h.casLogout)
 	r.GET("/sso/workbench", h.workbench)
 	r.GET("/api/v1/sso/requests/:req_id", h.requestInfo)
 	r.POST("/api/v1/sso/login", h.rl.ByIP(auth.LimitLogin), h.login) // 和登录聊天共用一个计数

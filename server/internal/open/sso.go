@@ -36,6 +36,44 @@ func (s *Service) RegisteredApp(ctx context.Context, id int64) (*protocol.OpenAp
 	return &list[0], nil
 }
 
+// CASApp 按 CAS 的 service 返回登记了这个地址的应用，能用 CAS 登录的优先；没有时为 nil。
+func (s *Service) CASApp(ctx context.Context, service string) (*protocol.OpenApp, error) {
+	list, err := s.apps(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	var found *protocol.OpenApp
+	for i := range list {
+		a := &list[i]
+		if !slices.Contains(a.RedirectURIs, bare(service)) {
+			continue
+		}
+		if HasSSO(a, protocol.SSOProtocolCAS) {
+			return a, nil
+		}
+		if found == nil {
+			found = a
+		}
+	}
+	return found, nil
+}
+
+// bare 去掉地址里的查询参数和片段：CAS 客户端会在 service 里带当前页面的参数。
+func bare(raw string) string {
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
+		return raw[:i]
+	}
+	return raw
+}
+
+// Registered 报告 uri 是不是应用登记的回跳地址：OIDC 要完全相同，CAS 去掉查询参数和片段再比。
+func Registered(a *protocol.OpenApp, uri string) bool {
+	if a.SSOProtocol == protocol.SSOProtocolCAS {
+		uri = bare(uri)
+	}
+	return slices.Contains(a.RedirectURIs, uri)
+}
+
 // SecretOK 核对应用的凭证，轮换后还没失效的旧凭证也算。
 func (s *Service) SecretOK(ctx context.Context, appID, secret string) (bool, error) {
 	r, err := s.secrets(ctx, appID)

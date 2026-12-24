@@ -1,6 +1,6 @@
 # 统一认证（OIDC、CAS、单点退出、统一登录页、工作台免密打开）
 
-**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize`、`/oauth2/token`、`/oauth2/userinfo` 、统一登录页的两个接口、`/sso/workbench` 和「单点退出 · 触发」里除 `/cas/logout` 以外的各种情况已实现（`server/internal/sso`；退出通知还没有，工作台的登录码由「工作台 · 工作台应用列表与免密打开」签发），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
+**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize`、`/oauth2/token`、`/oauth2/userinfo` 、统一登录页的两个接口、`/cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate`、`/cas/logout`、`/sso/workbench` 和「单点退出 · 触发」的各种情况已实现（`server/internal/sso`；退出通知还没有，工作台的登录码由「工作台 · 工作台应用列表与免密打开」签发），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
 
 - 依据：技术设计「统一认证」「应用与凭证」「工作台应用入口」「安全与审计」「数据模型」（apps、sso\_sessions；授权码和票据存 Redis）「网络与端口」（出站到单点退出地址），需求「开放平台与第三方对接 · 统一认证」「开放平台与第三方对接 · 工作台应用」「安全 · 第三方接入」，原型 Login（从接入系统跳转来的状态）、AdminDirSync、AdminApps、Workbench。
 - 接入系统在后台“应用与机器人”登记为勾选了“单点登录”的应用，统一认证的设置（会话时长、单点退出开关、免密打开开关、签名密钥）见 [http/apps.md](http/apps.md)。
@@ -299,6 +299,10 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | 有有效会话但不在范围内 | 302 到 `/login?sso_req=…`，显示“无权访问” |
 | 没有有效会话（`gateway=true` 除外），或 `renew=true` | 暂存登录请求，302 到 `/login?sso_req=…` |
 
+- 按来源 IP 限每分钟 60 次，和 `/oauth2/authorize` 共用一个计数；超过时返回 429，不跳转。
+- `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节，或者暂存的内容超过 8 KB 时，按不在白名单处理。
+- 几个应用登记了同一个地址时，用其中能用 CAS 登录的那个。
+
 票据（ST）：`ST-` 加随机串，存 Redis，**5 分钟有效、只能用一次**，绑定 `service` 原文、用户和会话；签发即算一次单点登录（写操作日志）。
 
 ### GET /cas/serviceValidate、GET /cas/p3/serviceValidate
@@ -312,7 +316,8 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `renew` | 否 | `true` 时，只接受用户刚输入过密码签发的票据 |
 | `pgtUrl` | 否 | 不支持代理，忽略 |
 
-- 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败。
+- 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败；没设时不限来源。
+- 票据取出来就作废，后面的检查没通过时也要重新登录一次。
 - 响应 `Content-Type: application/xml; charset=utf-8`，HTTP 200（成功和失败都是 200，按 CAS 标准）。
 - `/cas/serviceValidate`（2.0）只返回 `cas:user`；`/cas/p3/serviceValidate`（3.0）另返回属性。`cas:user` 是工号（users.username）。
 
@@ -347,7 +352,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | code | 含义 |
 | --- | --- |
 | `INVALID_REQUEST` | 缺少 `service` 或 `ticket` |
-| `INVALID_TICKET` | 票据不存在、过期、已使用，或 `renew=true` 而票据不是刚输入密码签发的 |
+| `INVALID_TICKET` | 票据不存在、过期、已使用，签发后账号已停用或单点登录会话已结束，或 `renew=true` 而票据不是刚输入密码签发的 |
 | `INVALID_SERVICE` | `service` 与签发时不同，应用已停用，或来源 IP 不在白名单 |
 | `INTERNAL_ERROR` | 服务端内部错误 |
 
@@ -407,7 +412,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 ### CAS 退出请求
 
-`POST <logout_url>`，`Content-Type: application/x-www-form-urlencoded`，参数 `logoutRequest` 为 SAML 格式（CAS 标准）；会话里记录的每张票据各发一次：
+`POST <logout_url>`，`Content-Type: application/x-www-form-urlencoded`，参数 `logoutRequest` 为 SAML 格式（CAS 标准）；会话里记录的每张票据各发一次（每个系统最多记最近的 100 张，免得接入系统出错来回跳转时越积越多）：
 
 ```xml
 <samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"

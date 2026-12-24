@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -116,7 +115,7 @@ func (s *Service) parked(ctx context.Context, id string) (*request, *protocol.Op
 	if err != nil {
 		return nil, nil, err
 	}
-	if app == nil || !slices.Contains(app.RedirectURIs, r.RedirectURI) {
+	if app == nil || !open.Registered(app, r.RedirectURI) {
 		return nil, nil, gone
 	}
 	return &r, app, nil
@@ -163,7 +162,7 @@ func (s *Service) login(ctx context.Context, req protocol.SSOLoginRequest, cooki
 		if err != nil {
 			return err
 		}
-		to, err := s.complete(ctx, q, r, sess, now)
+		to, err := s.complete(ctx, q, r, sess, true, now)
 		res, ended = &signedIn{to: to, cookie: ck, ttl: sess.expiresAt.Sub(now)}, old
 		return err
 	})

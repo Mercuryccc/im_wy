@@ -275,10 +275,12 @@ func (s *Service) userinfo(ctx context.Context, token string) (*protocol.SSOUser
 	return &u.info, nil
 }
 
+var exchangeLabels = map[string]string{protocol.SSOProtocolOIDC: "用授权码换取令牌", protocol.SSOProtocolCAS: "校验票据"}
+
 // recordExchange 写 sso.code_exchange。同一来源同样的失败一分钟只写一条：不知道凭证的人也能无限地造出来。
 func (s *Service) recordExchange(ctx context.Context, app *protocol.OpenApp, u *person, bad *oauthFailure, ip string) {
 	ctx = context.WithoutCancel(ctx)
-	e := auth.AuditEntry{Action: "sso.code_exchange", ActorID: app.ID, Role: protocol.AuditActorApp, IP: ip, Summary: "用授权码换取令牌",
+	e := auth.AuditEntry{Action: "sso.code_exchange", ActorID: app.ID, Role: protocol.AuditActorApp, IP: ip, Summary: exchangeLabels[app.SSOProtocol],
 		Detail: map[string]any{"result": protocol.OpenCallResultSuccess, "app_name": app.Name, "protocol": app.SSOProtocol}}
 	if u != nil {
 		e.Target, e.TargetLabel, e.Detail["username"] = "user:"+u.info.Sub, u.name+"（"+u.username+"）", u.username

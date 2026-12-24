@@ -1,5 +1,5 @@
 // Package sso 是统一认证（docs/api/sso.md）：接入系统用本系统的账号单点登录。
-// 已有 OIDC 身份提供、单点登录会话、统一登录页的接口和从工作台免密打开。
+// 已有 OIDC 身份提供、CAS、单点登录会话、统一登录页的接口和从工作台免密打开。
 package sso
 
 import (
@@ -37,6 +37,7 @@ type Config struct {
 type Apps interface {
 	ClientApp(ctx context.Context, appID string) (*protocol.OpenApp, error)
 	RegisteredApp(ctx context.Context, id int64) (*protocol.OpenApp, error)
+	CASApp(ctx context.Context, service string) (*protocol.OpenApp, error)
 	SecretOK(ctx context.Context, appID, secret string) (bool, error)
 	PublicOrigin(ctx context.Context, origin string) (bool, error)
 	SignInScope(ctx context.Context, a *protocol.OpenApp) (func(userID int64) bool, error) // 要在开事务以前取
