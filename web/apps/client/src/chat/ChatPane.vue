@@ -19,6 +19,7 @@ import {
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
 import SummaryCard from '../ai/SummaryCard.vue'
+import WritePanel from '../ai/WritePanel.vue'
 import { stopTask } from '../ai/chats'
 import { closeSummary, hasUnread, isStarting, summarize, summaryOf } from '../ai/summary'
 import { im } from '../client'
@@ -279,7 +280,7 @@ function openSettings(tab: 'members' | 'robots' | 'settings'): void {
 
 // ---- 发送 ----
 
-const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void }>()
+const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void; closeWriting: () => void }>()
 const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
@@ -541,6 +542,7 @@ watch(convId, () => {
   record.value = undefined
   forwarding.value = undefined
   selection.stop()
+  composer.value?.closeWriting()
   dragging.value = false
   dragDepth = 0
 })
@@ -798,6 +800,7 @@ function openTransferConv(id: number): void {
         :files-on="transferPanelOpen"
         :native-pick="desktop"
         :offline="serverDown ? (directOn ? 'direct' : 'queue') : undefined"
+        :writing="aiStatus || serverDown ? { problem: aiProblem('writing') } : undefined"
         :max-file-text="maxFileText"
         :stickers="stickerState"
         @send="onSend"
@@ -812,7 +815,15 @@ function openTransferConv(id: number): void {
         @delete-sticker="deleteSticker"
         @move-sticker="moveSticker"
         @need-stickers="onNeedStickers"
-      />
+      >
+        <template #writing="{ close, ...panel }">
+          <WritePanel
+            :conv-id="convId"
+            v-bind="panel"
+            @close="close"
+          />
+        </template>
+      </Composer>
       <div
         v-else
         v-show="!selecting"
