@@ -96,7 +96,7 @@
   - `host.name` 用最近一次集群状态上报里的 `reporter`；没收到过上报时取环境变量 `IM_HOST_NAME`（imctl install 写入），没有设置时为空。
   - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
-  - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 由「后台概览与集群备份页面」接上，在那之前是 null。
+  - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 不含 `log_tail`，没有备份过时是 null。
 - `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
@@ -196,7 +196,9 @@
   - 服务器证书剩 30 天时自动续期（每小时检查一次），所以 `https` 再晚 2 小时还没续上才告警。
   - 没有配置 Elasticsearch 时不判断 `search_lag`、`search_not_green`。
   - `audit_chain_broken` 看最近一次有结论的校验（通过，或查出了断裂）；没做成的不算，也不会让已有的告警恢复。
-  - `backup_failed`、`redundancy_lost` 和 `cluster_report` 由「后台概览与集群备份页面」接上 imctl 的上报以后才判断；AI 三项由 ai 模块接上。
+  - 从没收到过集群状态的（没有装 imctl 的单机环境）不判断 `cluster_report` 和 `redundancy_lost`（待确认）。`cluster_report` 从最近一次收到上报算起，im-server 停过的从启动算起；这时不知道现在有没有冗余，`redundancy_lost` 保持原样。
+  - `backup_failed` 先看最近一次已结束的备份，不分类型；没有失败的，再看最近一次过了 2 小时的计划时间（取自上报的备份策略，只算开始上报以后的），那之后有任何一次开始并成功的备份就不告警，手动执行的也算（待确认）。
+  - AI 三项由 ai 模块接上。
 
 ### 通知
 
@@ -445,10 +447,10 @@
 
 | 字段 | 说明 |
 | --- | --- |
-| `items` | 备份对象（不含 `log_tail`），按创建时间从新到旧 |
+| `items` | 备份对象（不含 `log_tail`），按开始时间从新到旧 |
 | `next_cursor` | 下一页 |
-| `policy` | 备份策略：`times`（如 `["02:00"]`）、`keep`（保留份数）、`target`（备份目标的说明）、`target_free_bytes`；imctl 还没上报过为 null |
-| `next_run_at` | 下一次自动备份时间 |
+| `policy` | 备份策略：`times`（如 `["02:00"]`）、`keep`（保留份数）、`target`（备份目标的说明）、`target_free_bytes`；取自最近一次集群状态，imctl 还没上报过为 null |
+| `next_run_at` | 下一次自动备份时间（按服务器本地时间算），imctl 还没上报过为 null |
 | `restore_guide` | 从备份恢复的步骤（Markdown），由服务端固定生成 |
 | `commands` | 运维命令提示 `{label, command, note}`，只读展示，格式同「集群」 |
 
@@ -566,10 +568,15 @@
 | `os_user` | string | 否 | 在服务器上执行命令的系统账号；自动事件（`failover`、`fencing`）不填 |
 | `at` | string | 是 | 发生时间（补发时用实际时间） |
 | `ok` | boolean | 是 | 是否成功 |
-| `summary` | string | 是 | 一句话，如“升级 1.0.3 → 1.0.4” |
-| `detail` | object | 否 | 补充信息：版本号、快照 ID、切换原因、清理到的日志 ID 等 |
+| `summary` | string | 是 | 一句话，如“升级 1.0.3 → 1.0.4”，最多 180 个字 |
+| `detail` | object | 否 | 补充信息：版本号、快照 ID、切换原因、清理到的日志 ID 等，JSON 不超过 4 KB |
 
-响应 204。写操作日志 `ops.<kind>`（`actor_role` 为 `ops`，`detail` 带 `host`、`os_user`、`ok`、`detail`），记一条最近事件。
+响应 204。写操作日志 `ops.<kind>`（`actor_role` 为 `ops`，`detail` 带 `host`、`os_user`、`ok`、`at`、`detail`），记一条最近事件。
+
+- 同一台主机、同一种操作、同一个 `at` 只记一次，补发时可以重复发。
+- `audit_prune` 只记最近事件：清理操作日志的那条日志由 imctl 用单独的账号自己写。
+- 失败的事件标为 `bad`；`failover`、`fencing` 成功了也标为 `warn`，说明刚出过故障。
+- 错误：`invalid_request`（400）。`at` 不能比现在晚 1 分钟以上。
 
 ## 频率限制
 

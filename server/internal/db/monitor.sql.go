@@ -277,6 +277,17 @@ func (q *Queries) AuditVerifyResults(ctx context.Context, arg AuditVerifyResults
 	return items, nil
 }
 
+const backupSucceededSince = `-- name: BackupSucceededSince :one
+SELECT EXISTS (SELECT 1 FROM backups WHERE status = 'succeeded' AND started_at >= ?) AS ok
+`
+
+func (q *Queries) BackupSucceededSince(ctx context.Context, startedAt time.Time) (bool, error) {
+	row := q.db.QueryRowContext(ctx, backupSucceededSince, startedAt)
+	var ok bool
+	err := row.Scan(&ok)
+	return ok, err
+}
+
 const clusterStatus = `-- name: ClusterStatus :one
 SELECT id, report, first_at, received_at FROM cluster_status WHERE id = 1
 `
@@ -581,6 +592,34 @@ func (q *Queries) InsertMonitorEvent(ctx context.Context, arg InsertMonitorEvent
 	return result.RowsAffected()
 }
 
+const lastBackup = `-- name: LastBackup :one
+SELECT id, kind, status, host, created_at, started_at, finished_at, progress, phase, snapshot_id, added_bytes, total_bytes, verified, error, log_tail FROM backups WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1
+`
+
+// 最近一次已结束的备份。
+func (q *Queries) LastBackup(ctx context.Context) (Backup, error) {
+	row := q.db.QueryRowContext(ctx, lastBackup)
+	var i Backup
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Status,
+		&i.Host,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Progress,
+		&i.Phase,
+		&i.SnapshotID,
+		&i.AddedBytes,
+		&i.TotalBytes,
+		&i.Verified,
+		&i.Error,
+		&i.LogTail,
+	)
+	return i, err
+}
+
 const lastJobRuns = `-- name: LastJobRuns :many
 SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind)
 `
@@ -861,6 +900,83 @@ func (q *Queries) PageAlerts(ctx context.Context, arg PageAlertsParams) ([]Alert
 			&i.NotifiedTone,
 			&i.Nonce,
 			&i.Firing,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pageBackups = `-- name: PageBackups :many
+SELECT id, kind, status, host, created_at, started_at, finished_at, progress, phase, snapshot_id, added_bytes, total_bytes, verified, error, LEFT(log_tail, 0) AS log_tail
+FROM backups
+WHERE started_at < ? OR (started_at = ? AND id < ?)
+ORDER BY started_at DESC, id DESC
+LIMIT ?
+`
+
+type PageBackupsParams struct {
+	CursorAt time.Time
+	CursorID int64
+	Limit    int32
+}
+
+type PageBackupsRow struct {
+	ID         int64
+	Kind       string
+	Status     string
+	Host       string
+	CreatedAt  time.Time
+	StartedAt  time.Time
+	FinishedAt sql.NullTime
+	Progress   int32
+	Phase      string
+	SnapshotID string
+	AddedBytes int64
+	TotalBytes int64
+	Verified   bool
+	Error      string
+	LogTail    string
+}
+
+// 从新到旧，不取日志。
+func (q *Queries) PageBackups(ctx context.Context, arg PageBackupsParams) ([]PageBackupsRow, error) {
+	rows, err := q.db.QueryContext(ctx, pageBackups,
+		arg.CursorAt,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PageBackupsRow
+	for rows.Next() {
+		var i PageBackupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.Host,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Progress,
+			&i.Phase,
+			&i.SnapshotID,
+			&i.AddedBytes,
+			&i.TotalBytes,
+			&i.Verified,
+			&i.Error,
+			&i.LogTail,
 		); err != nil {
 			return nil, err
 		}

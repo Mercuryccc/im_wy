@@ -110,6 +110,13 @@ func (h *OpsHandler) Register(r *gin.Engine) {
 		}
 		return h.svc.UpdateBackup(ctx, id, req)
 	}))
+	g.POST("/events", ops(h, http.StatusNoContent, func(ctx context.Context, c *gin.Context) (any, error) {
+		var req protocol.MonitorOpsEvent
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return nil, h.svc.OpsEvent(ctx, req)
+	}))
 }
 
 // auth 检查令牌。

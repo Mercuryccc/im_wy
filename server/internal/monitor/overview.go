@@ -116,6 +116,7 @@ func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorO
 	v.Host.Name = s.HostName
 	s.note(ctx, "主机", err)
 	s.part(ctx, "集群", func(ctx context.Context) error { return s.cluster(ctx, v, now) })
+	s.part(ctx, "备份", func(ctx context.Context) error { return s.lastBackup(ctx, v) })
 	s.part(ctx, "数据库大小", func(ctx context.Context) error { // 取 MySQL 的统计信息，默认每天更新一次
 		return s.DB.QueryRowContext(ctx,
 			"SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS SIGNED) FROM information_schema.tables WHERE table_schema = DATABASE()").Scan(&v.MySQL.UsedBytes)

@@ -52,24 +52,6 @@ var monitorClusterCommands = []protocol.MonitorCommandHint{
 	{Label: "解锁重启后的服务器", Command: "imctl unlock"},
 }
 
-var monitorBackupCommands = []protocol.MonitorCommandHint{
-	{Label: "立即备份", Command: "imctl backup"},
-	{Label: "从备份恢复", Command: "imctl restore <snapshot_id>", Note: "会丢失快照之后的数据，先看恢复说明"},
-	{Label: "升级", Command: "imctl upgrade <离线包>", Note: "升级前自动完整备份"},
-	{Label: "回滚到上一版本", Command: "imctl rollback"},
-}
-
-const monitorRestoreGuide = `## 从备份恢复
-
-恢复只能在主节点上用 imctl 执行，网页上不能恢复。
-
-1. 在备份记录里选定要恢复的那次成功备份，记下它的快照 ID（snapshot_id）。
-2. 登录主节点，执行 ` + "`imctl restore <snapshot_id>`" + `，按提示输入恢复密钥；没有恢复密钥无法恢复。
-3. 恢复前 imctl 会自动对当前数据做一次“恢复前”备份，恢复出了问题可以用它回到恢复前的状态。
-4. 恢复完成后执行 ` + "`imctl search reindex`" + ` 重建搜索索引；重建期间搜索可能不全。
-
-注意：恢复会丢失快照之后的全部数据（消息、文件、设置和操作日志），快照之后的备份记录也会消失，由 imctl 补登本次恢复和恢复前备份的记录。`
-
 // 示例单位逐小时的在线人数峰值和消息数，下标是本地时间的钟点。
 var (
 	monitorWorkUsers    = [24]int64{6, 5, 5, 4, 4, 5, 9, 38, 121, 146, 151, 148, 97, 118, 143, 149, 145, 131, 62, 28, 19, 15, 11, 8}

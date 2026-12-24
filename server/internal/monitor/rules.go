@@ -13,7 +13,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-// 告警规则（docs/api/http/monitor.md「告警规则」）。备份、集群的几条在有了 imctl 上报以后接上，AI 的三条在 AI 模块接上以后。
+// 告警规则（docs/api/http/monitor.md「告警规则」）。备份、集群的几条在 opsrules.go；AI 的三条在 AI 模块接上以后。
 
 // 判断的界限。
 const (
@@ -74,6 +74,7 @@ func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, fai
 			title: healthNames[p.Name] + " 不可用", detail: "连续 3 次检查失败，请在服务器上查看这个容器是否在运行"})
 	}
 	s.queueChecks(&r, v, failing)
+	s.opsChecks(ctx, &r, v, failing, now)
 	if s.Index != nil && v.Search.Health != protocol.MonitorESGreen {
 		c := check{kind: protocol.MonitorAlertSearchNotGreen, tone: protocol.ToneBad, fire: 2, title: "搜索服务不可用", detail: "搜索暂时用不了，聊天不受影响；请在服务器上查看 Elasticsearch 是否在运行"}
 		if v.Search.Health == protocol.MonitorESYellow {
