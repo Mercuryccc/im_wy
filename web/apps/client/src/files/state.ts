@@ -124,7 +124,7 @@ async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0)
   const mine = token
   if (!quiet) listing.value = EMPTY
   const by = sort.value
-  const want = quiet ? listing.value.items.length + extra : PAGE
+  const want = () => (quiet ? listing.value.items.length + extra : PAGE)
   try {
     const res = await takePages(
       want,
@@ -146,29 +146,36 @@ async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0)
     }
   } catch (e) {
     if (mine !== token) return
-    // 静默刷新遇到网络问题时保留原来的内容；目录没了、没有权限了要说清楚
-    if (quiet && !(e instanceof ApiError && e.code === 'not_found')) return
+    // 静默刷新遇到网络问题时保留原来的内容；还没有内容、目录没了、没有权限了要说清楚
+    if (quiet && listing.value.status === 'ready' && !(e instanceof ApiError && e.code === 'not_found')) return
     listing.value = { ...EMPTY, status: 'failed', error: spaceErrorText(e, '文件列表没有取到') }
   }
 }
 
 export async function loadMore(): Promise<void> {
   const r = route.value
-  const cur = listing.value
-  if (r.at !== 'dir' || !cur.cursor || loadingMore.value) return
+  if (r.at !== 'dir' || !listing.value.cursor || loadingMore.value) return
   const mine = token
   loadingMore.value = true
   const again = () => loadDir(r.spaceId, r.dirId, true, PAGE)
   try {
-    // 换了排序、新的第一页还没有取到：cursor 是旧排序的，配新排序会漏掉文件
-    if (cur.sort !== sort.value) return await again()
-    const res = await im.spaces.entries(r.spaceId, { parent_id: r.dirId, sort: cur.sort, limit: PAGE, cursor: cur.cursor })
-    if (mine !== token || listing.value !== cur) return
-    const seen = new Set(cur.items.map((e) => e.id))
-    listing.value = { ...cur, items: [...cur.items, ...res.items.filter((e) => !seen.has(e.id))], cursor: res.next_cursor ?? '' }
-  } catch (e) {
-    // cursor 不能用了：再点多少次都一样，从第一页重新取，连同要看的下一页；其他错误保留“加载更多”，可以再点
-    if (staleCursor(e) && mine === token && listing.value === cur) await again()
+    // 途中列表被刷新换掉了：取到的这一页接不上，用新列表的 cursor 再取一次，不能当作没点过
+    for (let cur = listing.value; mine === token && cur.cursor; cur = listing.value) {
+      // 换了排序、新的第一页还没有取到：cursor 是旧排序的，配新排序会漏掉文件
+      if (cur.sort !== sort.value) return await again()
+      try {
+        const res = await im.spaces.entries(r.spaceId, { parent_id: r.dirId, sort: cur.sort, limit: PAGE, cursor: cur.cursor })
+        if (mine !== token) return
+        if (listing.value !== cur) continue
+        const seen = new Set(cur.items.map((e) => e.id))
+        listing.value = { ...cur, items: [...cur.items, ...res.items.filter((e) => !seen.has(e.id))], cursor: res.next_cursor ?? '' }
+        return
+      } catch (e) {
+        // cursor 不能用了：再点多少次都一样，从第一页重新取，连同要看的下一页；其他错误保留“加载更多”，可以再点
+        if (!staleCursor(e) || mine !== token) return
+        if (listing.value === cur) return await again()
+      }
+    }
   } finally {
     loadingMore.value = false
   }

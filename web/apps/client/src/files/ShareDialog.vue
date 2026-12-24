@@ -188,12 +188,20 @@ onMounted(load)
           />
         </button>
       </div>
-      <p
+      <div
         v-if="!items.length"
         class="none"
       >
         {{ status === 'loading' ? '正在读取…' : status === 'failed' ? problem : '还没有共享给任何人' }}
-      </p>
+        <button
+          v-if="status === 'failed'"
+          type="button"
+          class="btn btn-t btn-sm"
+          @click="load()"
+        >
+          重试
+        </button>
+      </div>
     </div>
     <span
       v-if="problem && status === 'ready'"
@@ -255,6 +263,7 @@ onMounted(load)
 }
 .none {
   margin: auto;
+  text-align: center;
   font-size: 13px;
   color: var(--ink3);
 }
