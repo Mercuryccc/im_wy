@@ -77,6 +77,10 @@ describe('问这份文件', () => {
     p.ask('第三个')
     await settle()
     expect([p.answers.value.map((a) => a.problem), h.refresh.mock.calls.length]).toEqual([['文件 skipped', 'AI 服务暂时不可用', '没能发起，请检查网络后再试'], 1])
+    // 前面的再问一次，还在原来的位置
+    h.askKb.mockReturnValueOnce(new Promise(() => undefined))
+    expect(p.again(p.answers.value[1]!.key)).toBe(true)
+    expect(p.answers.value.map((a) => [a.question, a.status])).toEqual([['问题', undefined], ['第二个', '正在生成…'], ['第三个', undefined]])
     h.offline = true
     expect([p.ask('离线'), p.answers.value.length]).toEqual([false, 3])
   })

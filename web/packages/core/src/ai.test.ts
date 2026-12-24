@@ -161,6 +161,13 @@ describe('AI 任务', () => {
     expect(tasks.get('t2')).toMatchObject({ state: 'done', text: '另一份', result: { text: '另一份' } })
   })
 
+  it('开始帧比接口响应先到：指定的空间补上，没生成成时重新生成要用', () => {
+    tasks.push(frame({ feature: 'kb', reply_to: ask, msg_id: 'a1', model }))
+    tasks.track({ task_id: 't1', state: 'streaming' } as never, { feature: 'kb', convId: 3120, spaceIds: [3], replyTo: { ...ask, seq: 0 } })
+    tasks.push(frame({ state: 'error', err: { code: 'ai_unavailable', msg: '' } as AIDelta['err'] }))
+    expect(tasks.list()).toMatchObject([{ state: 'error', spaceIds: [3], replyTo: ask }])
+  })
+
   it('没见过的任务：结束了的不管，出错的要显示；换账号后不再写进来', async () => {
     tasks.push(frame({ state: 'done', chunk_no: 3 }))
     expect(tasks.list()).toEqual([])

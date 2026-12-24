@@ -20,6 +20,7 @@ beforeEach(() => {
   h.load.mockImplementation(async () => {
     files.spaces.value = list
     files.spacesStatus.value = 'ready'
+    return true
   })
 })
 
@@ -51,10 +52,25 @@ it('默认是全部有权限的空间；能只选几个，再点全部就清掉'
 it('以前指定的空间：取到名字，已经没有权限的去掉；没取到时不动', async () => {
   expect(label(await open([3, 77]))).toBe('检索范围：信息技术部空间')
   files.spaces.value = []
-  h.load.mockImplementation(async () => void (files.spacesStatus.value = 'failed'))
+  h.load.mockImplementation(async () => ((files.spacesStatus.value = 'failed'), false))
   const w = await open([3, 77])
   expect(label(w)).toBe('检索范围：指定的 2 个空间')
   await w.get('.chip').trigger('click')
   await flushPromises()
   expect(document.querySelector('.rmenu [role=status]')!.textContent!.trim()).toBe('空间没有取到，请重新打开再试')
+})
+
+it('指定的都没有权限了：不变成全部，写明让人重选；列表没重新取到时不按旧的去掉', async () => {
+  const w = await open([77])
+  expect([label(w), w.props('modelValue')]).toEqual(['检索范围：原来的已没有权限，请重选', [77]])
+  await w.get('.chip').trigger('click')
+  await flushPromises()
+  expect(document.querySelector('.rmenu [role=status]')!.textContent!.trim()).toBe('原来指定的空间已经没有权限，请选好检索范围再问一次')
+  items()[2]!.click()
+  await flushPromises()
+  expect(w.props('modelValue')).toEqual([3])
+  h.load.mockResolvedValue(false) // 刚加入 20，这次没取到
+  await w.setProps({ modelValue: [3, 20] })
+  await flushPromises()
+  expect([w.props('modelValue'), label(w)]).toEqual([[3, 20], '检索范围：指定的 2 个空间'])
 })

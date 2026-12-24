@@ -2,7 +2,8 @@
 /** AI 助手的二级栏（原型 AI 的 .cl）：新对话、模式（对话、问文件库）、按时间分组的对话列表，底部是今日额度。 */
 import { computed, onBeforeUnmount, ref } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
-import { aiMode, aiQuotaPct } from '../im/ai'
+import { aiQuotaPct } from '../im/ai'
+import { aiMode } from '../im/ai-mode'
 import { activeConvId, aiConvs, newAiChat, openConversation } from '../im/session'
 import { groupChats } from './chats'
 

@@ -11,13 +11,14 @@ vi.mock('../../chat/ForwardDialog.vue', () => ({ default: { props: ['msgIds', 'b
 vi.mock('../../preview/state', () => ({ openSource: h.source }))
 vi.mock('../../shell/tier', async () => ({ tier: (await import('vue')).ref('base') }))
 vi.mock('../KbRange.vue', () => ({ default: { props: ['modelValue', 'total'], template: '<i class="range">{{ modelValue.join() }}/{{ total }}</i>' } }))
+vi.mock('../../files/state', async () => ({ loadSpaces: vi.fn(), spaces: (await import('vue')).shallowRef([]) }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../im/direct', async () => ({ blockedOffline: () => false, connected: (await import('vue')).ref(true) }))
 vi.mock('../../im/ai', async () => {
   const { ref, shallowRef } = await import('vue')
   const problem = ref<string>()
   return {
-    problem, aiProblem: () => problem.value, aiAppId: ref(1), aiMode: ref('chat'), kbSpaces: ref([]), aiStatus: ref({ kb_space_count: 4 }), aiQuotaPct: ref(12), aiModels: ref([]), aiTaskList: shallowRef([]), pickedModel: ref(),
+    problem, aiProblem: () => problem.value, aiAppId: ref(1), aiStatus: ref({ kb_space_count: 4 }), aiQuotaPct: ref(12), aiModels: ref([]), aiTaskList: shallowRef([]), pickedModel: ref(),
     chatModel: ref({ name: 'qwen', provider: '单位大模型平台', is_public: false }), chatMayUsePublic: ref(false), askOptions: () => ({}), useAiStatus: () => undefined,
   }
 })
@@ -37,7 +38,8 @@ vi.mock('../chats', async (actual) => ({ ...(await actual<typeof import('../chat
 const { default: AiPane } = await import('../AiPane.vue')
 const { default: AiNav } = await import('../AiNav.vue')
 const session = (await import('../../im/session')) as unknown as { activeConvId: { value: number }; aiConvs: { value: StoredConversation[] }; activeMessages: { value: StoredMessage[] } }
-const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiMode: { value: string }; kbSpaces: { value: number[] }; aiTaskList: { value: unknown[] } }
+const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiTaskList: { value: unknown[] } }
+const { aiMode, kbSpaces, resetAiModes } = await import('../../im/ai-mode')
 const { tier } = (await import('../../shell/tier')) as unknown as { tier: { value: string } }
 
 useFakeLayout(800)
@@ -65,8 +67,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   ai.problem.value = undefined
   ai.aiTaskList.value = []
-  ai.aiMode.value = 'chat'
-  ai.kbSpaces.value = []
+  resetAiModes()
   tier.value = 'base'
 })
 
@@ -97,10 +98,9 @@ describe('AI 助手的聊天区', () => {
   })
 
   it('问文件库：新对话写明检索几个空间；打开以前的对话接着用它的模式和检索范围，出处点了在右侧显示、打开预览', async () => {
-    ai.aiMode.value = 'kb'
+    aiMode.value = 'kb'
     const fresh = await open(0)
     expect([fresh.get('.pnh p').text(), fresh.get('.emp b').text(), fresh.get('.range').text()]).toEqual(['知识库问答 · 检索你有权限的 4 个空间', '想从文件库里找什么？', '/4'])
-    ai.aiMode.value = 'chat'
     const sources = [1, 2].map((no) => ({ no, file_id: 5600 + no, file_name: `制度${no}.pdf`, space_id: 3, space_name: '信息技术部空间', page: no, snippet: '……' }))
     const kb = msg('a1', 2, { ...answer, ai: { ...answer.ai!, feature: 'kb', kb: { space_ids: [3], space_count: 1 }, sources } })
     session.aiConvs.value = [{ ...chat, last_msg: kb }]
@@ -108,7 +108,7 @@ describe('AI 助手的聊天区', () => {
     session.activeConvId.value = 3120
     const w = track(mount(AiPane, { attachTo: document.body }))
     await flushPromises()
-    expect([ai.aiMode.value, ai.kbSpaces.value, w.get('.pnh p').text().split(' · ').at(-1)]).toEqual(['kb', [3], '检索指定的 1 个空间'])
+    expect([aiMode.value, kbSpaces.value, w.get('.pnh p').text().split(' · ').at(-1)]).toEqual(['kb', [3], '检索指定的 1 个空间'])
     // 1K 及以上默认打开，收起后点出处再打开
     expect([w.findAll('.src').length, w.find('.src[aria-current]').exists()]).toEqual([2, false])
     await w.get('[aria-label="收起出处"]').trigger('click')
@@ -125,6 +125,29 @@ describe('AI 助手的聊天区', () => {
     session.activeMessages.value = [msg('q1', 1), kb]
     await flushPromises()
     expect(w.find('.srcs').exists()).toBe(false)
+  })
+
+  it('刷新后资料晚到、回答还没到就切走再回来：模式和检索范围、副标题都不变', async () => {
+    const kb = msg('a1', 2, { ...answer, ai: { ...answer.ai!, feature: 'kb', kb: { space_ids: [3], space_count: 1 } } })
+    session.aiConvs.value = []
+    session.activeMessages.value = []
+    session.activeConvId.value = 3120
+    const w = track(mount(AiPane, { attachTo: document.body }))
+    await flushPromises()
+    expect(aiMode.value).toBe('chat')
+    session.aiConvs.value = [{ ...chat, last_msg: kb }]
+    await flushPromises()
+    expect([aiMode.value, w.get('.range').text(), w.get('.pnh p').text()]).toEqual(['kb', '3/4', expect.stringMatching(/^知识库问答 · .*检索指定的 1 个空间$/)])
+    // 又问了一个，还没有回答
+    session.aiConvs.value = [{ ...chat, last_msg: msg('q2', 3) }, { ...chat, id: 3121, last_msg: msg('x', 1, { conv_id: 3121 }) }]
+    session.activeMessages.value = [msg('q1', 1), kb, msg('q2', 3)]
+    session.activeConvId.value = 3121
+    session.activeMessages.value = []
+    await flushPromises()
+    expect([aiMode.value, kbSpaces.value]).toEqual(['chat', []])
+    session.activeConvId.value = 3120
+    await flushPromises()
+    expect([aiMode.value, kbSpaces.value, w.get('.pnh p').text()]).toEqual(['kb', [3], expect.stringMatching(/^知识库问答 · /)])
   })
 
   it('用不了：输入区换成原因，历史照常看，不能重新生成', async () => {
@@ -157,5 +180,5 @@ it('对话列表：分组、未读、今日额度；新对话', async () => {
   await w.get('.clt button').trigger('click')
   expect(h.create).toHaveBeenCalledTimes(1)
   await w.findAll('.sgf button')[1]!.trigger('click')
-  expect([ai.aiMode.value, w.get('.sgf [aria-pressed=true]').text()]).toEqual(['kb', '知识库问答'])
+  expect([aiMode.value, w.get('.sgf [aria-pressed=true]').text()]).toEqual(['kb', '知识库问答'])
 })

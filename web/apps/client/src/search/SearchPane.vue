@@ -96,6 +96,9 @@ interface FileRowVM {
   key: string
   name: HighlightPart[]
   badge: FileBadge
+  /** 在哪里 · 谁 · 什么时候。 */
+  info: string
+  /** 再加上大小。 */
   meta: string
   /** 正文里的命中片段（最多 2 个） */
   highlights: HighlightPart[][]
@@ -452,20 +455,21 @@ function fileRow(hit: SearchFileHit, kind: 'chat' | 'space'): FileRowVM {
         : senderLabel({ sender_kind: hit.sender_kind, sender_id: hit.sender_id }, names.value.nameOf)
       : (names.value.nameOf(hit.modified_by ?? 0) ?? '')
   const conv = kind === 'chat' ? conversationOf(hit.conv_id ?? 0) : undefined
+  // 单聊的会话名就是对方，不重复写
+  const info = [
+    kind === 'chat' ? (conv ? conversationTitle(conv) : '会话') : hit.path || '文件库',
+    who,
+    Number.isNaN(time) ? '' : formatResultTime(time, wallNow.value),
+  ]
+    .filter(Boolean)
+    .filter((part, i, all) => part !== all[i - 1])
+    .join(' · ')
   return {
     key: `${kind}:${hit.file.id}:${hit.msg_id ?? hit.entry_id ?? ''}`,
     name: splitHighlight(hit.name_highlight),
     badge: fileBadge(hit.file.name, hit.file.mime),
-    // 会话 · 发送人 · 时间 · 大小；单聊的会话名就是对方，不重复写
-    meta: [
-      kind === 'chat' ? (conv ? conversationTitle(conv) : '会话') : hit.path || '文件库',
-      who,
-      Number.isNaN(time) ? '' : formatResultTime(time, wallNow.value),
-      formatFileSize(hit.file.size),
-    ]
-      .filter(Boolean)
-      .filter((part, i, all) => part !== all[i - 1])
-      .join(' · '),
+    info,
+    meta: [info, formatFileSize(hit.file.size)].filter(Boolean).join(' · '),
     highlights: (hit.content_highlights ?? []).map(splitHighlight),
     hit,
   }
@@ -869,7 +873,7 @@ function clearKeyword(): void {
                       v-if="previewKind(row.hit.file.name ?? '') !== 'none'"
                       type="button"
                       class="btn btn-sm"
-                      @click="openPreview({ file: row.hit.file, info: row.meta, library: !!row.hit.space_id })"
+                      @click="openPreview({ file: row.hit.file, info: row.info, library: !!row.hit.space_id })"
                     >
                       预览
                     </button>

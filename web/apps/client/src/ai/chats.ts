@@ -1,12 +1,14 @@
 /** AI 助手页的对话：分组、提问、重新生成、停止、重命名和删除（ai.md「AI 对话」「对话助手」）。 */
 import { shallowRef } from 'vue'
-import { ApiError, aiEnded, formatClock, formatListTime, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
+import { ApiError, aiEnded, formatClock, formatListTime, messageTime, type AiTask, type StoredConversation, type StoredMessage } from '@im/core'
 import { im } from '../client'
 import type { AskAgain } from '../chat/rows'
 import { aiTaskList, aiTasks, askOptions, pickOf, refreshAi, refreshModels } from '../im/ai'
+import { aiMode, kbSpaces, keepAsked, type AskSetting } from '../im/ai-mode'
 import { blockedOffline } from '../im/direct'
-import { toastError } from '../im/notify'
+import { toast, toastError } from '../im/notify'
 import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, resend, view } from '../im/session'
+import { allowedSpaces, NO_SPACE_LEFT, recheckSpaces } from './range'
 
 export const TITLE_MAX = 30
 export const NEW_CHAT_TITLE = '新对话'
@@ -23,6 +25,23 @@ function lastOf(conv: StoredConversation): StoredMessage | undefined {
 export function chatFeature(conv: StoredConversation | undefined): 'chat' | 'kb' | undefined {
   const feature = conv && lastOf(conv)?.ai?.feature
   return feature === 'chat' || feature === 'kb' ? feature : undefined
+}
+
+/** 一个对话最近一次用的模式和检索范围：从新到旧，看没发出去的提问、正在回答的任务和回答；看不出来时没有。 */
+export function askedIn(id: number, conv: StoredConversation | undefined, messages: readonly StoredMessage[], tasks: readonly AiTask[]): AskSetting | undefined {
+  if (!id) return undefined
+  const as = (feature?: string, spaces?: number[]): AskSetting | undefined => (feature === 'chat' || feature === 'kb' ? { mode: feature, spaces: spaces ?? [] } : undefined)
+  const own = tasks.filter((t) => t.convId === id)
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.conv_id !== id) continue // 刚换过来，还是上一个对话的
+    const asked = m.local?.ask
+    const t = own.find((t) => t.replyTo?.msg_id === m.id)
+    const hit = asked ? as(asked.kb ? 'kb' : 'chat', asked.kb?.space_ids) : (as(m.ai?.feature, m.ai?.kb?.space_ids) ?? as(t?.feature, t?.spaceIds))
+    if (hit) return hit
+  }
+  const [t, last] = [own.at(-1), conv && lastOf(conv)?.ai]
+  return as(t?.feature, t?.spaceIds) ?? as(last?.feature, last?.kb?.space_ids)
 }
 
 const FEATURE_NAMES = { chat: '对话', kb: '知识库问答' }
@@ -66,8 +85,15 @@ export function featureName(feature: 'chat' | 'kb' | undefined): string {
 export async function ask(text: string): Promise<boolean> {
   const options = askOptions()
   let convId = activeConvId.value
+  const [epoch, was, asked] = [engine.epoch, convId, { mode: aiMode.value, spaces: kbSpaces.value }]
+  const spaceIds = await usableSpaces(options.kb?.space_ids)
+  if (!spaceIds || epoch !== engine.epoch) return false
+  if (spaceIds.length) {
+    options.kb = { space_ids: spaceIds }
+    asked.spaces = spaceIds
+  }
   if (!convId) {
-    const [epoch, since] = [engine.epoch, engine.settingsMark]
+    const since = engine.settingsMark
     try {
       const conv = await im.ai.createChat()
       if (epoch !== engine.epoch) return false
@@ -80,14 +106,26 @@ export async function ask(text: string): Promise<boolean> {
     // 等的时候去看了别的对话：照样提问，不把人拉回来
     if (!activeConvId.value && view.value === 'ai') void openConversation(convId, 'ai')
   }
+  keepAsked(was, convId, asked)
   const id = await engine.sendMessage(convId, 'text', { text }, options)
   rememberOwnText(id, text)
   return true
 }
 
+/** 去掉已经没有权限的空间；指定过、一个都不剩的说明原因，返回没有，不改成在全部空间里找。 */
+async function usableSpaces(ids: number[] = []): Promise<number[] | undefined> {
+  const left = await allowedSpaces(ids)
+  if (left.length || !ids.length) return left
+  toast(NO_SPACE_LEFT, 'warn', 4000)
+  return undefined
+}
+
 /** 重发没发出去的提问。 */
-export function resendAsk(msgId: string): void {
-  resend(activeConvId.value, msgId, askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask ?? {}))
+export async function resendAsk(msgId: string): Promise<void> {
+  const [epoch, convId] = [engine.epoch, activeConvId.value]
+  const options = askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask ?? {})
+  const spaceIds = await usableSpaces(options.kb?.space_ids)
+  if (spaceIds && epoch === engine.epoch) resend(convId, msgId, spaceIds.length ? { ...options, kb: { space_ids: spaceIds } } : options)
 }
 
 /** 发起时说用不了、模型不能选了：状态和可选的模型重新取。 */
@@ -111,19 +149,22 @@ export async function regenerate(again: AskAgain, failedTask?: string): Promise<
   const [epoch, convId, question] = [engine.epoch, activeConvId.value, activeMessages.value.find((m) => m.id === again.msgId)]
   const model = pickOf(again.feature)
   try {
+    const spaceIds = again.spaceIds ? await usableSpaces(again.spaceIds) : []
+    if (!spaceIds || epoch !== engine.epoch) return
     const started = await im.ai.regenerate({
       msg_id: again.msgId,
       feature: again.feature,
-      ...(again.spaceIds && { space_ids: again.spaceIds }),
+      ...(spaceIds.length && { space_ids: spaceIds }),
       ...(model && { model_id: model }),
     })
     if (epoch !== engine.epoch) return
     if (failedTask) aiTasks.drop(failedTask)
-    aiTasks.track(started, { feature: again.feature, convId, spaceIds: again.spaceIds, replyTo: { msg_id: again.msgId, seq: question?.seq ?? 0, sender_id: question?.sender_id ?? 0 } })
+    aiTasks.track(started, { feature: again.feature, convId, ...(spaceIds.length && { spaceIds }), replyTo: { msg_id: again.msgId, seq: question?.seq ?? 0, sender_id: question?.sender_id ?? 0 } })
   } catch (e) {
     if (epoch !== engine.epoch) return
     toastError(e, '没能重新生成，请再试一次')
     if (e instanceof ApiError && e.code.startsWith('ai_')) refreshAfterRefusal()
+    if (e instanceof ApiError && e.code === 'not_found') recheckSpaces()
   } finally {
     regenerating.value = new Set([...regenerating.value].filter((id) => id !== again.msgId))
   }

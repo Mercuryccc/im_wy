@@ -16,7 +16,8 @@ import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { openLink } from '../files/links'
-import { aiAppId, aiMode, aiModels, aiProblem, aiStatus, aiTaskList, chatMayUsePublic, chatModel, kbSpaces, pickedModel, useAiStatus } from '../im/ai'
+import { aiAppId, aiModels, aiProblem, aiStatus, aiTaskList, chatMayUsePublic, chatModel, pickedModel, useAiStatus } from '../im/ai'
+import { aiMode, kbSpaces, openAiChat } from '../im/ai-mode'
 import { blockedOffline } from '../im/direct'
 import { prefs } from '../im/prefs'
 import {
@@ -37,8 +38,9 @@ import { openSource } from '../preview/state'
 import { tier } from '../shell/tier'
 import KbRange from './KbRange.vue'
 import RenameDialog from './RenameDialog.vue'
+import { recheckSpaces } from './range'
 import SourcesPanel from './SourcesPanel.vue'
-import { ask, busyQuestions, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
+import { ask, askedIn, busyQuestions, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
 /** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
 const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
@@ -46,22 +48,17 @@ const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.valu
 useAiStatus()
 const problem = computed(() => aiProblem(aiMode.value))
 const last = computed(() => conv.value?.last_msg as StoredMessage | undefined)
-// 打开以前的对话：接着用它最近一次的模式和检索范围；新对话从全部空间开始，模式不变
-watch(
-  activeConvId,
-  () => {
-    const feature = chatFeature(conv.value)
-    if (feature) aiMode.value = feature
-    if (feature || !activeConvId.value) kbSpaces.value = last.value?.ai?.kb?.space_ids ?? []
-  },
-  { immediate: true },
-)
+// 打开以前的对话：接着用它最近一次的模式和检索范围，资料、消息晚到时再看一次
+const found = computed(() => askedIn(activeConvId.value, conv.value, activeMessages.value, aiTaskList.value))
+watch([activeConvId, found], () => openAiChat(activeConvId.value, found.value), { immediate: true })
 
 const wallNow = ref(Date.now())
 const clock = setInterval(() => (wallNow.value = Date.now()), 60_000)
-// 提问没被接受：多半是额度用完、模型停了，重新取一次状态
+// 提问没被接受：多半是额度用完、模型停了，或指定的空间没有权限了，重新取一次
 const offSend = engine.onSendState((s) => {
-  if (s.status === 'failed' && s.convId === activeConvId.value) refreshAfterRefusal()
+  if (s.status !== 'failed' || s.convId !== activeConvId.value) return
+  refreshAfterRefusal()
+  recheckSpaces()
 })
 onBeforeUnmount(() => {
   clearInterval(clock)
@@ -89,8 +86,8 @@ const subtitle = computed(() => {
   const n = aiStatus.value?.kb_space_count
   if (!last.value) return aiMode.value === 'kb' ? ['知识库问答', n ? `检索你有权限的 ${n} 个空间` : ''].filter(Boolean).join(' · ') : '每个对话各自带上下文，互不影响'
   const at = messageTime(last.value)
-  const kb = last.value.ai?.kb
-  return [featureName(chatFeature(conv.value)), `${dayLabel(at, wallNow.value)} ${formatClock(at)}`, kb && `检索${kb.space_ids?.length ? '指定' : '你有权限'}的 ${kb.space_count} 个空间`].filter(Boolean).join(' · ')
+  const kb = aiMode.value === 'kb' && last.value.ai?.kb
+  return [featureName(aiMode.value), `${dayLabel(at, wallNow.value)} ${formatClock(at)}`, kb && `检索${kb.space_ids?.length ? '指定' : '你有权限'}的 ${kb.space_count} 个空间`].filter(Boolean).join(' · ')
 })
 
 // ---- 出处栏：默认是最近一个回答的，点了别的回答的就换成它；1K 以下的窗口点了才打开 ----

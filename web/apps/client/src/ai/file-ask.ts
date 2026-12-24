@@ -84,7 +84,9 @@ export function useFileAsk(fileId: number) {
     const question = text.trim()
     if (!question || question.length > QUESTION_MAX || busy.value || blockedOffline()) return false
     const key = nextKey++
-    items.value = [...items.value.filter((i) => i.key !== instead), { key, question }]
+    const item = { key, question }
+    // 再问一次的留在原来的位置
+    items.value = instead === undefined ? [...items.value, item] : items.value.map((i) => (i.key === instead ? item : i))
     void send(key, question)
     return true
   }

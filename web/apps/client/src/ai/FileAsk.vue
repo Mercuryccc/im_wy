@@ -30,9 +30,16 @@ const source = computed(() => {
   return model && aiModelSource(model)
 })
 
+/** 有出处但都没有页码（纯文本文件）：不写能跳到对应页。 */
+const jumps = computed(() => {
+  const all = answers.value.flatMap((a) => a.sources)
+  return !all.length || all.some((s) => s.page)
+})
+
 function send(): void {
   if (!ask(text.value)) return
   text.value = ''
+  ta.value?.focus() // 点的“发送”会消失，接着问不用再点输入框
 }
 
 function onKeydown(e: KeyboardEvent): void {
@@ -64,15 +71,26 @@ watch(text, () =>
   }),
 )
 
-// 新问的滚到能看见；正在看前面的时候不动
+// 新问的滚到能看见；往上翻了就不再跟着往下滚，回到底部再跟
 let bottom = true
-function onScroll(e: Event): void {
-  const el = e.currentTarget as HTMLElement // 收起以后还会来一次，那时 body 已经没有了
-  bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+let top = 0
+function readScroll(el: HTMLElement): void {
+  if (el.scrollTop === top) return // 位置没变：不能因为离底部近，就把“往上翻了”改回去
+  const [up, rest] = [el.scrollTop < top, el.scrollHeight - el.scrollTop - el.clientHeight]
+  top = el.scrollTop
+  if (up && rest > 1) bottom = false // 内容变矮时浏览器自己往上收，仍在最底部
+  else if (rest < 40) bottom = true
 }
 watch(answers, (now, was) => {
-  if (now.length > was.length) bottom = true
-  void nextTick(() => bottom && body.value && (body.value.scrollTop = body.value.scrollHeight))
+  void nextTick(() => {
+    const el = body.value
+    if (!el) return
+    readScroll(el) // 刚翻动、滚动事件还没来的也算
+    if (now.length > was.length) bottom = true
+    if (!bottom) return
+    el.scrollTop = el.scrollHeight
+    top = el.scrollTop
+  })
 })
 </script>
 
@@ -111,7 +129,7 @@ watch(answers, (now, was) => {
     <div
       ref="body"
       class="ibody"
-      @scroll="onScroll"
+      @scroll.passive="readScroll($event.currentTarget as HTMLElement)"
     >
       <p
         v-if="!answers.length"
@@ -143,7 +161,7 @@ watch(answers, (now, was) => {
           <ImMarkdown
             v-if="a.text"
             :text="a.text"
-            :cites="a.sources.map((s) => s.no)"
+            :cites="a.sources.filter((s) => s.page).map((s) => s.no)"
             @open="openLink"
             @cite="(no) => go(a.key, a.sources.find((s) => s.no === no))"
           />
@@ -163,13 +181,13 @@ watch(answers, (now, was) => {
                 :title="s.snippet"
                 @click="go(a.key, s)"
               >
-                <span class="cm num">{{ s.no }}</span><span class="num">第 {{ s.page }} 页</span>
+                <span class="cno num">{{ s.no }}</span><span class="num">第 {{ s.page }} 页</span>
               </button>
               <span
                 v-else
                 class="cap"
                 :title="s.snippet"
-              ><span class="cm num">{{ s.no }}</span> 没有页码</span>
+              ><span class="cno num">{{ s.no }}</span> 没有页码</span>
             </template>
           </div>
           <p
@@ -248,7 +266,7 @@ watch(answers, (now, was) => {
           >答完再问下一个</span>
         </div>
         <p class="cap">
-          只回答这份文件里的内容，点出处可跳到对应页。<template v-if="mayUsePublic('kb')">
+          只回答这份文件里的内容{{ jumps ? '，点出处可跳到对应页' : '' }}。<template v-if="mayUsePublic('kb')">
             {{ PUBLIC_NOTE }}。
           </template>
         </p>

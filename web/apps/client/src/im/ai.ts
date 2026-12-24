@@ -6,6 +6,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { AiTasks, type AiTask, type AskOptions, type OutgoingMessage } from '@im/core'
 import { FrameAIDelta, type AIDelta, type AIModelOption, type AIStatusResponse, type Message } from '@im/protocol'
 import { im } from '../client'
+import { aiMode, kbSpaces, resetAiModes, type AiMode } from './ai-mode'
 import { connected, serverDown } from './direct'
 
 /** 状态、可选模型缓存这么久。 */
@@ -18,11 +19,6 @@ export const aiStatus = shallowRef<AIStatusResponse>()
 export const aiQuotaPct = ref<number>()
 /** AI 助手的应用 ID；拿到之前 AI 对话按普通应用会话显示。 */
 export const aiAppId = ref<number>()
-/** AI 助手页现在用哪种模式提问：对话，或问文件库。 */
-export type AiMode = 'chat' | 'kb'
-export const aiMode = ref<AiMode>('chat')
-/** 问文件库时指定的空间；空的是全部有权限的。 */
-export const kbSpaces = ref<number[]>([])
 const modelsOf = shallowRef<Partial<Record<AiMode, AIModelOption[]>>>({})
 const picks = ref<Partial<Record<AiMode, string>>>({})
 /** 现在的模式能选的模型，默认的在最前；还没取到、只有默认的一个时不给选。 */
@@ -72,8 +68,7 @@ export function stopAi(): void {
   aiTaskList.value = []
   modelsOf.value = {}
   picks.value = {}
-  aiMode.value = 'chat'
-  kbSpaces.value = []
+  resetAiModes()
   aiStatus.value = aiQuotaPct.value = aiAppId.value = undefined
 }
 

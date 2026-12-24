@@ -50,7 +50,7 @@ watch(() => props.current, show, { flush: 'post' })
         :aria-label="`出处 ${s.no}`"
       >
         <div class="srh">
-          <span class="cm num">{{ s.no }}</span>
+          <span class="cno num">{{ s.no }}</span>
           <span
             class="ft"
             :class="fileBadge(s.file_name).cls || 'oth'"
@@ -121,7 +121,7 @@ watch(() => props.current, show, { flush: 'post' })
   align-items: center;
   gap: 10px;
 }
-.srh .cm {
+.srh .cno {
   flex: none;
 }
 .srn {
