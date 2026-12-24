@@ -78,23 +78,25 @@ func (q *Queries) ClearOrphans(ctx context.Context) error {
 
 const copyFile = `-- name: CopyFile :execresult
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, bound_at, created_at)
-SELECT f.blob_id, f.name, f.mime, 'user', ?, 'chat', ?, ?,
+SELECT f.blob_id, f.name, f.mime, ?, ?, 'chat', ?, ?,
        ?, ?
 FROM files f WHERE f.id = ?
 `
 
 type CopyFileParams struct {
-	UploaderID int64
-	ConvID     sql.NullInt64
-	MsgID      sql.NullString
-	BoundAt    sql.NullTime
-	CreatedAt  time.Time
-	ID         int64
+	UploaderKind string
+	UploaderID   int64
+	ConvID       sql.NullInt64
+	MsgID        sql.NullString
+	BoundAt      sql.NullTime
+	CreatedAt    time.Time
+	ID           int64
 }
 
-// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
+// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次、应用发文件）。
 func (q *Queries) CopyFile(ctx context.Context, arg CopyFileParams) (sql.Result, error) {
 	return q.db.ExecContext(ctx, copyFile,
+		arg.UploaderKind,
 		arg.UploaderID,
 		arg.ConvID,
 		arg.MsgID,

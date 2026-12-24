@@ -48,6 +48,8 @@ type AppMessage struct {
 	Kind    string
 	Content json.RawMessage
 	Text    string // 检索用的文字
+	// Prepare 在写入之前、在同一事务里调用，可以改 m.Content（为消息里的文件新建记录、写回 ID）；可空。
+	Prepare func(ctx context.Context, q *db.Queries, m *Message) error
 	// With 在写消息的同一事务里调用，返回错误时整个事务回滚；可空。
 	With func(ctx context.Context, q *db.Queries, m Message) error
 }
@@ -92,7 +94,15 @@ func (am AppMessage) conv(ctx context.Context, q *db.Queries) (int64, error) {
 // Send 把消息写进群，或此人与应用的会话（第一次时新建）。这个 ID 已经写过时什么也不做，返回原来那条；被别的消息占用时换一个再发。
 func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
 	m := Message{ID: am.ID, SenderKind: protocol.SenderApp, SenderID: am.AppID, Kind: am.Kind, Content: am.Content, ContentText: am.Text,
-		Origin: protocol.MsgOriginOnline, prepare: addPush}
+		Origin: protocol.MsgOriginOnline}
+	m.prepare = func(ctx context.Context, q *db.Queries, m *Message) error {
+		if am.Prepare != nil {
+			if err := am.Prepare(ctx, q, m); err != nil {
+				return err
+			}
+		}
+		return addPush(ctx, q, m)
+	}
 	write := func(q *db.Queries) error {
 		id, err := am.conv(ctx, q)
 		if errors.Is(err, sql.ErrNoRows) {

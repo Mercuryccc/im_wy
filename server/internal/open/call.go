@@ -85,7 +85,13 @@ func (h *Handler) openAPI(r *gin.Engine, method, path, scope, action, event, sum
 // failure 把错误换成平铺的 {code, msg, request_id}。这里没有 details，出错的字段写进 msg。
 func (x *call) failure(err error) (int, string, protocol.OpenError) {
 	var e *Error
-	if !errors.As(err, &e) {
+	var other interface { // 文件模块的业务错误
+		HTTPStatus() int
+		ProtocolError() protocol.Error
+	}
+	if errors.As(err, &other) {
+		e = &Error{Status: other.HTTPStatus(), Body: other.ProtocolError()}
+	} else if !errors.As(err, &e) {
 		slog.ErrorContext(x.ctx, "open api failed", "path", x.FullPath(), "request_id", x.id, "err", err)
 		e = fail(http.StatusInternalServerError, protocol.CodeInternal, "服务器出错了，请稍后再试", nil)
 	}

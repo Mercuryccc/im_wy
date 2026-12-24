@@ -127,14 +127,14 @@ func (s *Service) AddSticker(ctx context.Context, userID, fileID int64) (_ *prot
 	return nil, false, errors.New("file: 刚加入的收藏表情不见了") // 同时被另一个终端删了
 }
 
-// imageSize 读出表情图片的宽高（≤ 1 MB，整个读进内存）；读不出来时按格式不对处理。
+// imageSize 从图片开头的 1 MB 里读出宽高；读不出来时按格式不对处理。
 func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 	r, err := s.disk.OpenBlob(BlobID(f.BlobID), f.DekWrapped, f.Size)
 	if err != nil {
 		return 0, 0, err
 	}
 	var buf bytes.Buffer
-	_, err = r.Copy(&buf, 0, f.Size)
+	_, err = r.Copy(&buf, 0, min(f.Size, SegmentSize))
 	if err = errors.Join(err, r.Close()); err != nil {
 		return 0, 0, err
 	}

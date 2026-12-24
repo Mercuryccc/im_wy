@@ -61,8 +61,9 @@ func (s *Service) send(x *call) (int, any, error) {
 	if err := s.receiver(x, req.To, &am); err != nil {
 		return 0, nil, err
 	}
-	if hasFile(content) {
-		return 0, nil, fail(http.StatusNotFound, protocol.CodeNotFound, "引用的文件不存在，或不是本应用上传的", nil)
+	am.Text = text
+	if err := s.fillFile(x, content, &am); err != nil {
+		return 0, nil, err
 	}
 	if ok, wait, err := s.Limiter.Window(x.ctx, "open.receiver", strconv.FormatInt(x.app.ID, 10)+":"+x.target, limitReceiver, s.Now()); err != nil {
 		slog.WarnContext(x.ctx, "频率限制不可用，放行", "rule", "open.receiver", "err", err)
@@ -74,7 +75,6 @@ func (s *Service) send(x *call) (int, any, error) {
 	if am.Content, err = json.Marshal(content); err != nil {
 		return 0, nil, err
 	}
-	am.Text = text
 	s.claim(x, key, &am.ID)
 	written := false
 	am.With = func(context.Context, *db.Queries, im.Message) error { written = true; return nil }
@@ -232,16 +232,6 @@ func (s *Service) updateCard(x *call) (int, any, error) {
 	s.Pusher.Push(members, protocol.FrameEventPush, protocol.OpenCardUpdatedEvent{Kind: protocol.EventCardUpdated, ConvID: m.ConvID, MsgID: m.ID.String(), Seq: m.Seq,
 		Content: req.Card, UpdatedAt: now}, nil)
 	return http.StatusOK, protocol.OpenCardUpdateResponse{MessageID: m.ID.String(), UpdatedAt: now}, nil
-}
-
-func hasFile(content any) bool {
-	switch c := content.(type) {
-	case *protocol.ImageContent, *protocol.FileContent:
-		return true
-	case *protocol.LinkContent:
-		return c.Image != nil
-	}
-	return false
 }
 
 func (x *call) sent(m im.Message, duplicate bool) (int, any, error) {

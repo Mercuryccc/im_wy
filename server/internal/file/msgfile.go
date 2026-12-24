@@ -68,11 +68,9 @@ func stickerExt(ext string) bool { return slices.Contains(stickerExts, ext) }
 // bind 时直接绑定；已被别的消息抢先绑定时，和 bind 为 false 一样为这个会话新建一条文件记录（同一 blob，不重复存储）。
 func (s *Service) Attach(ctx context.Context, q *db.Queries, userID, convID int64, msgID []byte, id int64, bind bool,
 	now time.Time) (int64, error) {
-	conv := sql.NullInt64{Int64: convID, Valid: true}
-	msg := sql.NullString{String: string(msgID), Valid: true}
-	at := sql.NullTime{Time: now, Valid: true}
 	if bind {
-		res, err := q.BindFile(ctx, db.BindFileParams{MsgID: msg, BoundAt: at, ID: id, ConvID: conv})
+		res, err := q.BindFile(ctx, db.BindFileParams{MsgID: sql.NullString{String: string(msgID), Valid: true}, BoundAt: sql.NullTime{Time: now, Valid: true}, ID: id,
+			ConvID: sql.NullInt64{Int64: convID, Valid: true}})
 		if err != nil {
 			return 0, err
 		}
@@ -80,7 +78,13 @@ func (s *Service) Attach(ctx context.Context, q *db.Queries, userID, convID int6
 			return id, err
 		}
 	}
-	res, err := q.CopyFile(ctx, db.CopyFileParams{UploaderID: userID, ConvID: conv, MsgID: msg, BoundAt: at, CreatedAt: now, ID: id})
+	return s.copyFile(ctx, q, protocol.SenderUser, userID, convID, msgID, id, now)
+}
+
+// copyFile 为会话新建一条属于消息 msgID 的聊天文件记录，和文件 id 引用同一 blob；返回新记录的 ID。
+func (s *Service) copyFile(ctx context.Context, q *db.Queries, kind string, uploader, convID int64, msgID []byte, id int64, now time.Time) (int64, error) {
+	res, err := q.CopyFile(ctx, db.CopyFileParams{UploaderKind: kind, UploaderID: uploader, ConvID: sql.NullInt64{Int64: convID, Valid: true},
+		MsgID: sql.NullString{String: string(msgID), Valid: true}, BoundAt: sql.NullTime{Time: now, Valid: true}, CreatedAt: now, ID: id})
 	if err != nil {
 		return 0, err
 	}
