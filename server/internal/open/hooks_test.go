@@ -131,6 +131,11 @@ func TestHookChecks(t *testing.T) {
 		l.Detail["result"] != "success" || l.Detail["conv_name"] != "监控告警群" {
 		t.Errorf("操作日志 = %+v", l)
 	}
+	var list protocol.RobotAdminListResponse
+	e.as(t, li, "GET", adminRobots, "", 200, &list)
+	if x := list.Items[0]; x.TodayCount != 2 || x.Robot.LastPushedAt == nil || !x.Robot.LastPushedAt.Equal(e.now) {
+		t.Errorf("今日条数和最近推送 = %+v", x)
+	}
 	for range 3 { // 没通过签名检查的合并成一条
 		e.hook(t, path, pushText, 401, "robot_sign_invalid")
 	}

@@ -49,7 +49,7 @@
 | `at` | string | 发生时间 |
 | `actor_role` | string | 操作人身份，见下表 |
 | `actor_id` | number | 用户或应用的 ID；`system`、`ops` 为 0，还没有账号或没登录的人（工号不存在的登录、自助注册）也是 0 |
-| `actor_name` | string | 姓名或应用名，取现在的；`system` 为“系统”，`ops` 为“运维（imctl）”，`actor_id` 为 0 的人为“未登录” |
+| `actor_name` | string | 姓名、应用或群机器人的名称，取现在的（机器人删除后仍有名称）；`system` 为“系统”，`ops` 为“运维（imctl）”，`actor_id` 为 0 的人为“未登录” |
 | `action` | string | 动作名 |
 | `action_label` | string | 动作的中文名，如“强制下线” |
 | `target` | string | 操作对象 `<类型>:<ID>`，如 `user:12`；没有时缺省 |
@@ -65,7 +65,7 @@
 | `sysadmin` | 系统管理员在后台操作 | 系统管理员 |
 | `dept_admin` | 部门管理员在后台操作 | 部门管理员 |
 | `user` | 用户在客户端操作（有管理角色的人以普通用户身份操作也是 `user`） | 用户 |
-| `app` | 应用或群机器人经开放接口调用，`actor_id` 为应用或机器人 ID | 应用 |
+| `app` | 应用或群机器人经开放接口调用，`actor_id` 为应用或机器人 ID，两种 ID 各编各的：动作是 `open.robot.push` 的为机器人，其余为应用 | 应用 |
 | `system` | 服务端自动任务 | 自动任务 |
 | `ops` | 服务器上的 imctl，`detail.os_user` 为系统账号 | 运维 |
 

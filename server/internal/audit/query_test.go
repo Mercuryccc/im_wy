@@ -52,6 +52,9 @@ func TestLogFilters(t *testing.T) {
 		VALUES (9, 'app_x', '监控告警', '[]', '{}', '[]', '[]', '[]', 'active', '', '', 1, ?, ?)`, e.now, e.now); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.db.Exec(`INSERT INTO robots (id, conv_id, name, format, ip_allowlist, created_by, created_at, updated_at) VALUES (9, 1, '构建通知', 'native', '[]', 1, ?, ?)`, e.now, e.now); err != nil {
+		t.Fatal(err)
+	}
 	e.l.clock = func() time.Time { return e.now.Add(time.Hour) }
 	at := func(ago time.Duration) string { return url.QueryEscape(e.now.Add(-ago).Format(time.RFC3339Nano)) }
 	to := "&to=" + at(0) // 不算上测试自己的查询
@@ -94,6 +97,12 @@ func TestLogFilters(t *testing.T) {
 	}
 	if l := resp.Items[6]; l.ActionLabel != "禁用账号" || l.TargetLabel != "张伟（IT0012）" || l.IP != "10.0.0.1" || !l.At.Equal(e.now.Add(-40*24*time.Hour)) {
 		t.Errorf("日志 %+v", l)
+	}
+	// 机器人和应用的 ID 各编各的，同号时不能认错。
+	e.l.Record(ctx, auth.AuditEntry{Action: "open.robot.push", ActorID: wang, Role: "app", Summary: "推送"})
+	e.call(wang, http.MethodGet, "/logs?action=open.robot.push&to="+at(-2*time.Hour), http.StatusOK, &resp)
+	if len(resp.Items) != 1 || resp.Items[0].ActorName != "构建通知" {
+		t.Errorf("机器人的推送 = %+v", resp.Items)
 	}
 	for _, q := range []string{"actor_id=-1", "actor_id=x", "actor_role=auditor", "action=A", "action_prefix=%25", "ip=1.2", "from=x", "cursor=x", "limit=201", "limit=-1",
 		"q=" + strings.Repeat("a", 101)} {

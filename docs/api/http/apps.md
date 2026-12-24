@@ -382,7 +382,7 @@
 | --- | --- | --- |
 | `robot` | object | 机器人对象（含 `ip_allowlist`），见「机器人对象」 |
 | `conv` | object | 所在群：`id`、`name` |
-| `today_count` | number | 今日推送条数（按服务器所在时区的自然日） |
+| `today_count` | number | 今日推送成功的条数（按服务器所在时区的自然日） |
 
 ### POST /api/v1/admin/robots/{robot_id}/disable、POST /api/v1/admin/robots/{robot_id}/enable
 
@@ -529,7 +529,7 @@
 | `disabled_by_admin` | boolean | 由系统管理员停用 |
 | `created_by` | object | 添加人 `UserRef` |
 | `created_at` | string | 添加时间 |
-| `last_pushed_at` | string \| null | 最近推送时间（原型“最近推送 09:58”） |
+| `last_pushed_at` | string \| null | 最近一次推送成功的时间（原型“最近推送 09:58”） |
 
 - Webhook 地址和签名密钥不在对象里：只在添加和重置时返回一次，服务端只存地址的哈希，之后不能再查看（[hooks.md](../hooks.md#地址与密钥)）。
 

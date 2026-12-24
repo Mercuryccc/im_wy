@@ -3425,7 +3425,7 @@ export interface AuditLogEntry {
    */
   actor_id: number /* int64 */;
   /**
-   * ActorName 是操作人的姓名或应用名；system 为“系统”，ops 为“运维（imctl）”。
+   * ActorName 是操作人的姓名、应用或群机器人的名称；system 为“系统”，ops 为“运维（imctl）”。
    */
   actor_name: string;
   /**
