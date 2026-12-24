@@ -9,8 +9,90 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 )
+
+const adminRobots = `-- name: AdminRobots :many
+SELECT id, conv_id, name, description, format, sign_secret_enc IS NOT NULL AS sign_enabled, ip_allowlist, created_by, created_at, disabled_at, disabled_by_admin,
+       last_pushed_at, pushed_day, pushed_count
+FROM robots
+WHERE deleted_at IS NULL AND id < ? AND (? = 0 OR robots.conv_id = ?)
+  AND (? = '' OR (? = 'disabled') = (disabled_at IS NOT NULL))
+  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = robots.conv_id AND m.status = 'active')
+ORDER BY id DESC
+LIMIT ?
+`
+
+type AdminRobotsParams struct {
+	BeforeID int64
+	ConvID   int64
+	Status   interface{}
+	Limit    int32
+}
+
+type AdminRobotsRow struct {
+	ID              int64
+	ConvID          int64
+	Name            string
+	Description     string
+	Format          string
+	SignEnabled     bool
+	IpAllowlist     json.RawMessage
+	CreatedBy       int64
+	CreatedAt       time.Time
+	DisabledAt      sql.NullTime
+	DisabledByAdmin bool
+	LastPushedAt    sql.NullTime
+	PushedDay       sql.NullTime
+	PushedCount     int32
+}
+
+// 后台的列表：没删除、所在群没解散的，新添加的在前；列同 ListRobots。conv_id 为 0、status 为空时不限。
+func (q *Queries) AdminRobots(ctx context.Context, arg AdminRobotsParams) ([]AdminRobotsRow, error) {
+	rows, err := q.db.QueryContext(ctx, adminRobots,
+		arg.BeforeID,
+		arg.ConvID,
+		arg.ConvID,
+		arg.Status,
+		arg.Status,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminRobotsRow
+	for rows.Next() {
+		var i AdminRobotsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConvID,
+			&i.Name,
+			&i.Description,
+			&i.Format,
+			&i.SignEnabled,
+			&i.IpAllowlist,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.DisabledAt,
+			&i.DisabledByAdmin,
+			&i.LastPushedAt,
+			&i.PushedDay,
+			&i.PushedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const deleteRobot = `-- name: DeleteRobot :exec
 UPDATE robots SET deleted_at = ?, key_hash = NULL, sign_secret_enc = NULL, updated_at = ? WHERE id = ?
@@ -124,6 +206,71 @@ func (q *Queries) ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListR
 			&i.LastPushedAt,
 			&i.PushedDay,
 			&i.PushedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const robotProfiles = `-- name: RobotProfiles :many
+SELECT r.id, r.conv_id, r.name, r.description, r.format, r.disabled_at, r.deleted_at
+FROM robots r JOIN conversation_members m ON m.conv_id = r.conv_id AND m.user_id = ?
+WHERE r.id IN (/*SLICE:ids*/?)
+ORDER BY r.id
+`
+
+type RobotProfilesParams struct {
+	UserID int64
+	Ids    []int64
+}
+
+type RobotProfilesRow struct {
+	ID          int64
+	ConvID      int64
+	Name        string
+	Description string
+	Format      string
+	DisabledAt  sql.NullTime
+	DeletedAt   sql.NullTime
+}
+
+// 给普通用户看的机器人信息，含已删除的；只有 user_id 所在或曾经在的群里的。
+func (q *Queries) RobotProfiles(ctx context.Context, arg RobotProfilesParams) ([]RobotProfilesRow, error) {
+	query := robotProfiles
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.UserID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RobotProfilesRow
+	for rows.Next() {
+		var i RobotProfilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConvID,
+			&i.Name,
+			&i.Description,
+			&i.Format,
+			&i.DisabledAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}

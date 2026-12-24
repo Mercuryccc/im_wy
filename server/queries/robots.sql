@@ -28,3 +28,21 @@ UPDATE robots SET disabled_at = ?, disabled_by_admin = ?, updated_at = ? WHERE i
 -- name: DeleteRobot :exec
 -- 地址和签名密钥不留，名称留着给历史消息显示。
 UPDATE robots SET deleted_at = ?, key_hash = NULL, sign_secret_enc = NULL, updated_at = ? WHERE id = ?;
+
+-- name: AdminRobots :many
+-- 后台的列表：没删除、所在群没解散的，新添加的在前；列同 ListRobots。conv_id 为 0、status 为空时不限。
+SELECT id, conv_id, name, description, format, sign_secret_enc IS NOT NULL AS sign_enabled, ip_allowlist, created_by, created_at, disabled_at, disabled_by_admin,
+       last_pushed_at, pushed_day, pushed_count
+FROM robots
+WHERE deleted_at IS NULL AND id < sqlc.arg(before_id) AND (sqlc.arg(conv_id) = 0 OR robots.conv_id = sqlc.arg(conv_id))
+  AND (sqlc.arg(status) = '' OR (sqlc.arg(status) = 'disabled') = (disabled_at IS NOT NULL))
+  AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = robots.conv_id AND m.status = 'active')
+ORDER BY id DESC
+LIMIT ?;
+
+-- name: RobotProfiles :many
+-- 给普通用户看的机器人信息，含已删除的；只有 user_id 所在或曾经在的群里的。
+SELECT r.id, r.conv_id, r.name, r.description, r.format, r.disabled_at, r.deleted_at
+FROM robots r JOIN conversation_members m ON m.conv_id = r.conv_id AND m.user_id = sqlc.arg(user_id)
+WHERE r.id IN (sqlc.slice(ids))
+ORDER BY r.id;
