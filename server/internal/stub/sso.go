@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -115,7 +116,8 @@ type ssoTicket struct {
 	appID     int64
 	service   string
 	userID    int64
-	newLogin  bool // 刚输入过密码签发的
+	sid       string // 签发它的会话
+	newLogin  bool   // 刚输入过密码签发的
 	authTime  time.Time
 	createdAt time.Time
 	used      bool
@@ -251,17 +253,22 @@ func ssoStripQuery(raw string) string {
 	return raw
 }
 
-// ssoCASApp 找回跳地址白名单里有这个 service 的应用（去掉查询参数后比较），不看协议和状态。
+// ssoCASApp 找回跳地址白名单里有这个 service 的应用（去掉查询参数后比较）：有几个时用其中能用 CAS 登录的，都不能时返回第一个。
 func (s *Server) ssoCASApp(service string) *appRec {
 	base := ssoStripQuery(service)
+	var first *appRec
 	for _, a := range s.appSortedApps() {
-		for _, u := range a.info.RedirectURIs {
-			if ssoStripQuery(u) == base {
-				return a
-			}
+		if !slices.ContainsFunc(a.info.RedirectURIs, func(u string) bool { return ssoStripQuery(u) == base }) {
+			continue
+		}
+		if ssoUsable(a, protocol.SSOProtocolCAS) {
+			return a
+		}
+		if first == nil {
+			first = a
 		}
 	}
-	return nil
+	return first
 }
 
 func ssoSetCookie(c *gin.Context, value string, maxAge int) {
@@ -311,7 +318,7 @@ func (s *Server) ssoEstablish(c *gin.Context, u *user, method, deviceID string, 
 			ssoSetCookie(c, v, int(old.expiresAt.Sub(now)/time.Second))
 			return old
 		}
-		s.ssoEnd(old, appRemoteIP(c), now)
+		s.ssoEnd(old, nil, appRemoteIP(c), now)
 	}
 	v := appRandom(32)
 	sess := &ssoSession{sid: "sid_" + appRandom(16), hash: appHash(v), userID: u.id, deviceID: deviceID,
@@ -321,15 +328,16 @@ func (s *Server) ssoEstablish(c *gin.Context, u *user, method, deviceID string, 
 	return sess
 }
 
-// ssoEnd 结束会话：写一条 logout 记录；开着单点退出时，给登记了退出地址的已登录系统各“发”一次退出通知（接口桩按成功记录）。
-func (s *Server) ssoEnd(sess *ssoSession, ip string, now time.Time) {
+// ssoEnd 结束会话，它签发的票据一起作废：写一条 logout 记录，from 是从哪个接入系统退出的（可空）；开着单点退出时，给登记了退出地址的已登录系统各“发”一次退出通知（接口桩按成功记录）。
+func (s *Server) ssoEnd(sess *ssoSession, from *appRec, ip string, now time.Time) {
 	st := appSt(s)
 	delete(st.sso.sessions, sess.hash)
+	maps.DeleteFunc(st.sso.tickets, func(_ string, t *ssoTicket) bool { return t.sid == sess.sid })
 	u := s.users[sess.userID]
 	if u == nil {
 		return
 	}
-	s.ssoRecord(u, u.username, nil, protocol.SSOEventLogout, "", protocol.SSOResultSuccess, ip, now)
+	s.ssoRecord(u, u.username, from, protocol.SSOEventLogout, "", protocol.SSOResultSuccess, ip, now)
 	if !st.sso.settings.SLOEnabled {
 		return
 	}
@@ -421,8 +429,8 @@ func (s *Server) ssoComplete(r *ssoRequest, sess *ssoSession, newLogin bool, now
 	sess.apps[r.appID] = true
 	sess.lastUsed = now
 	if r.protocol == protocol.SSOProtocolCAS {
-		t := "ST-" + appRandom(24)
-		st.sso.tickets[t] = &ssoTicket{appID: r.appID, service: r.service, userID: sess.userID, newLogin: newLogin,
+		t := "ST-" + strings.ReplaceAll(appRandom(32), "_", "-") // 只含字母、数字和 -
+		st.sso.tickets[t] = &ssoTicket{appID: r.appID, service: r.service, userID: sess.userID, sid: sess.sid, newLogin: newLogin,
 			authTime: sess.authTime, createdAt: now}
 		sep := "?"
 		if strings.Contains(r.service, "?") {
@@ -768,7 +776,7 @@ func (s *Server) ssoCASLogin(c *gin.Context) {
 		return
 	}
 	a := s.ssoCASApp(service)
-	if a == nil {
+	if a == nil || len(service) > 4096 {
 		ssoLoginPage(c, "sso_error", protocol.SSOPageErrInvalidRedirectURI)
 		return
 	}
@@ -801,12 +809,19 @@ func ssoXMLText(v string) string {
 	return b.String()
 }
 
+// ssoCASJSON 判断校验接口要不要返回 JSON。
+func ssoCASJSON(c *gin.Context) bool { return strings.EqualFold(c.Query("format"), "JSON") }
+
 func ssoCASReply(c *gin.Context, body string) {
 	c.Data(http.StatusOK, "application/xml; charset=utf-8",
 		[]byte("<cas:serviceResponse xmlns:cas=\""+ssoCASNS+"\">\n"+body+"</cas:serviceResponse>\n"))
 }
 
 func ssoCASFail(c *gin.Context, code, msg string) {
+	if ssoCASJSON(c) {
+		reply(c, http.StatusOK, gin.H{"serviceResponse": gin.H{"authenticationFailure": gin.H{"code": code, "description": msg}}}, nil)
+		return
+	}
 	ssoCASReply(c, fmt.Sprintf("  <cas:authenticationFailure code=\"%s\">%s</cas:authenticationFailure>\n", code, ssoXMLText(msg)))
 }
 
@@ -814,6 +829,10 @@ func (s *Server) ssoCASValidate(c *gin.Context) {
 	service, ticket := c.Query("service"), c.Query("ticket")
 	if service == "" || ticket == "" {
 		ssoCASFail(c, protocol.SSOCASErrInvalidRequest, "缺少 service 或 ticket")
+		return
+	}
+	if v := c.Query("format"); v != "" && !strings.EqualFold(v, "XML") && !ssoCASJSON(c) {
+		ssoCASFail(c, protocol.SSOCASErrInvalidRequest, "format 只能是 XML 或 JSON")
 		return
 	}
 	st := appSt(s)
@@ -835,21 +854,30 @@ func (s *Server) ssoCASValidate(c *gin.Context) {
 		ssoCASFail(c, protocol.SSOCASErrInvalidTicket, "票据无效、已过期或已使用")
 	default:
 		var b strings.Builder
+		attrs, ok := gin.H{}, gin.H{"user": u.username}
 		b.WriteString("  <cas:authenticationSuccess>\n    <cas:user>" + ssoXMLText(u.username) + "</cas:user>\n")
 		if strings.HasPrefix(c.FullPath(), "/cas/p3/") {
-			attr := func(name, v string) { fmt.Fprintf(&b, "      <cas:%s>%s</cas:%s>\n", name, ssoXMLText(v), name) }
+			attr := func(name string, v any) {
+				attrs[name] = v
+				fmt.Fprintf(&b, "      <cas:%s>%s</cas:%s>\n", name, ssoXMLText(fmt.Sprint(v)), name)
+			}
+			ok["attributes"] = attrs
 			b.WriteString("    <cas:attributes>\n")
 			attr("user_id", strconv.FormatInt(u.id, 10))
 			attr("name", u.name)
 			attr("employee_no", u.username)
 			if d := primaryDept(u); d != 0 {
-				attr("dept_id", strconv.FormatInt(d, 10))
+				attr("dept_id", d)
 				attr("dept_name", s.deptRef(d).Name)
 			}
 			attr("authenticationDate", t.authTime.UTC().Format(time.RFC3339))
-			attr("isFromNewLogin", strconv.FormatBool(t.newLogin))
-			attr("longTermAuthenticationRequestTokenUsed", "false")
+			attr("isFromNewLogin", t.newLogin)
+			attr("longTermAuthenticationRequestTokenUsed", false)
 			b.WriteString("    </cas:attributes>\n")
+		}
+		if ssoCASJSON(c) {
+			reply(c, http.StatusOK, gin.H{"serviceResponse": gin.H{"authenticationSuccess": ok}}, nil)
+			return
 		}
 		b.WriteString("  </cas:authenticationSuccess>\n")
 		ssoCASReply(c, b.String())
@@ -859,17 +887,19 @@ func (s *Server) ssoCASValidate(c *gin.Context) {
 func (s *Server) ssoCASLogout(c *gin.Context) {
 	st := appSt(s)
 	now := s.appNow()
+	service := c.Query("service")
+	from := s.ssoCASApp(service)
 	if v, err := c.Cookie(protocol.SSOCookieName); err == nil && v != "" {
 		if sess := st.sso.sessions[appHash(v)]; sess != nil {
 			if s.ssoAlive(sess, now) {
-				s.ssoEnd(sess, appRemoteIP(c), now)
+				s.ssoEnd(sess, from, appRemoteIP(c), now)
 			} else {
 				delete(st.sso.sessions, sess.hash)
 			}
 		}
 	}
 	ssoSetCookie(c, "", -1)
-	if service := c.Query("service"); service != "" && s.ssoCASApp(service) != nil {
+	if from != nil {
 		c.Redirect(http.StatusFound, service)
 		return
 	}
@@ -1060,7 +1090,7 @@ func (s *Server) ssoOverview(c *gin.Context) {
 			today[r.App.ID]++
 		}
 	}
-	for _, a := range s.appSortedApps() {
+	for _, a := range slices.Backward(s.appSortedApps()) {
 		if !appHas(a, protocol.OpenScopeSSOLogin) {
 			continue
 		}
@@ -1083,11 +1113,20 @@ func (s *Server) ssoPutSettings(c *gin.Context) {
 	if !s.appAdmin(c) {
 		return
 	}
-	var req protocol.SSOSettings
-	if !bindJSON(c, &req) {
+	var got struct {
+		protocol.SSOSettings
+		SLO       *bool `json:"slo_enabled"` // 外层的同名字段优先
+		Workbench *bool `json:"workbench_login_enabled"`
+	}
+	if !bindJSON(c, &got) {
 		return
 	}
-	fields := map[string]any{}
+	req, fields := got.SSOSettings, map[string]any{}
+	for name, v := range map[string]*bool{"slo_enabled": got.SLO, "workbench_login_enabled": got.Workbench} {
+		if v == nil {
+			fields[name] = "required"
+		}
+	}
 	if !slices.Contains(ssoTTLOptions, req.SessionTTL) {
 		fields["session_ttl"] = "invalid"
 	}
@@ -1101,6 +1140,7 @@ func (s *Server) ssoPutSettings(c *gin.Context) {
 		reply(c, 0, nil, invalidRequest(fields))
 		return
 	}
+	req.SLOEnabled, req.WorkbenchLoginEnabled = *got.SLO, *got.Workbench
 	st := appSt(s)
 	st.sso.settings = req
 	if !req.WorkbenchLoginEnabled {

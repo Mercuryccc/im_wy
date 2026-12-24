@@ -165,7 +165,7 @@ func appSeed(s *Server) {
 		{ID: 7005, App: ref(7), Event: protocol.OpenCallEventFileUpload, Summary: "上传文件 · 夜间备份报告.pdf", Result: protocol.OpenCallResultSuccess,
 			IP: "10.10.2.15", HTTPStatus: http.StatusCreated, LatencyMS: 210},
 		{ID: 7006, App: ref(6), Event: protocol.OpenCallEventSLONotify, Summary: "单点退出通知 · 张伟", Result: protocol.OpenCallResultFailed,
-			Attempts: 5, CanRetry: true, ErrorCode: "http_503", HTTPStatus: http.StatusServiceUnavailable, LatencyMS: 5000},
+			Attempts: 5, CanRetry: true, ErrorCode: protocol.SSOResultNotifyFailed, HTTPStatus: http.StatusServiceUnavailable, LatencyMS: 5000},
 	} {
 		r.At = now.Add(-time.Duration(7100-r.ID) * 10 * time.Minute)
 		if r.Attempts == 0 {

@@ -42,6 +42,7 @@ func NewSessions(st Settings, log auth.Auditor) *Sessions { return &Sessions{set
 // session 是一个有效的会话。
 type session struct {
 	id        []byte
+	active    bool // 账号没有停用
 	userID    int64
 	username  string
 	name      string
@@ -56,7 +57,7 @@ func (s *session) sid() string { return hex.EncodeToString(s.id) }
 // loggedApp 是会话登录过的一个接入系统。
 type loggedApp struct {
 	AppID   int64    `json:"app_id"`
-	Tickets []string `json:"tickets,omitempty"` // CAS 的票据，退出请求里要写
+	Tickets []string `json:"tickets,omitempty"` // CAS 的票据，退出请求里要写；最近一次用 OIDC 登录的没有
 }
 
 // login 是一次要建立会话的登录。
@@ -75,6 +76,15 @@ func cookieHash(v string) []byte {
 
 // find 按 Cookie 找会话；没有、已结束、过期或账号停用时返回 nil。
 func (s *Sessions) find(ctx context.Context, q *db.Queries, hash []byte, at time.Time) (*session, error) {
+	v, err := s.read(ctx, q, hash, at)
+	if v != nil && !v.active {
+		return nil, err
+	}
+	return v, err
+}
+
+// read 和 find 相同，但账号停用的也返回：停用账号时先改状态再结束会话，这时仍要发退出通知。
+func (s *Sessions) read(ctx context.Context, q *db.Queries, hash []byte, at time.Time) (*session, error) {
 	r, err := q.SSOSession(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -85,10 +95,10 @@ func (s *Sessions) find(ctx context.Context, q *db.Queries, hash []byte, at time
 	if err != nil {
 		return nil, err
 	}
-	if r.Status != "active" || !at.Before(r.ExpiresAt) || at.Sub(r.LastSeenAt) >= time.Duration(st.IdleTimeout)*time.Second {
+	if !at.Before(r.ExpiresAt) || at.Sub(r.LastSeenAt) >= time.Duration(st.IdleTimeout)*time.Second {
 		return nil, nil
 	}
-	v := &session{id: r.ID, userID: r.UserID, username: r.Username, name: r.DisplayName, authAt: r.AuthAt, expiresAt: r.ExpiresAt}
+	v := &session{id: r.ID, active: r.Status == "active", userID: r.UserID, username: r.Username, name: r.DisplayName, authAt: r.AuthAt, expiresAt: r.ExpiresAt}
 	if err := json.Unmarshal(r.Apps, &v.apps); err != nil {
 		return nil, fmt.Errorf("单点登录会话 %s 登录过的系统：%w", v.sid(), err)
 	}
@@ -152,6 +162,8 @@ func (s *Sessions) use(ctx context.Context, q *db.Queries, sess *session, appID 
 	if ticket != "" {
 		list := append(sess.apps[i].Tickets, ticket)
 		sess.apps[i].Tickets = list[max(0, len(list)-ticketMax):]
+	} else {
+		sess.apps[i].Tickets = nil // 应用从 CAS 改成了 OIDC
 	}
 	apps, err := json.Marshal(sess.apps)
 	if err != nil {
@@ -181,7 +193,7 @@ func (s *Sessions) endUser(ctx context.Context, q *db.Queries, userID int64, dev
 		if devices != nil && !slices.Contains(devices, r.DeviceID.String) {
 			continue
 		}
-		sess, err := s.find(ctx, q, r.TokenHash, at)
+		sess, err := s.read(ctx, q, r.TokenHash, at)
 		if err != nil {
 			return nil, err
 		}
@@ -244,7 +256,7 @@ func (s *Sessions) ended(ctx context.Context, list []*session, v auth.SSOEnd) {
 			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束 " + sess.name + " 的单点登录会话：" + endLabels[v.Reason],
 			Detail: map[string]any{"reason": v.Reason, "result": protocol.SSOResultSuccess, "username": sess.username, "apps": len(sess.apps)}}
 		if v.AppID != 0 {
-			e.Detail["app_id"] = v.AppID
+			e.Detail["app_id"], e.Detail["protocol"] = v.AppID, v.Protocol
 		}
 		if v.ByAdmin {
 			e.ActorID, e.Role = 0, protocol.AuditActorSystem

@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
+	"im/server/internal/sso"
 )
 
 // setPassword 给人员设一个能登录的密码。
@@ -81,6 +84,24 @@ func TestDisableUser(t *testing.T) {
 	want(t, "再恢复一次", e.call(t, root, "POST", fmt.Sprint("/users/", li, "/enable"), nil, nil), "409 conflict")
 	if got := e.row(t, "SELECT owner_id FROM conversations WHERE id = ?", a); got != fmt.Sprint(zhang) {
 		t.Errorf("群主 = %s", got)
+	}
+}
+
+// 停用时结束单点登录会话，照样通知他登录过的接入系统。
+func TestDisableUserSSO(t *testing.T) {
+	e := newEnv(t)
+	e.store.SetSSO(sso.NewSessions(settings.New(e.conn), e))
+	app := e.exec(t, `INSERT INTO apps (app_id, name, description, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris, sso_protocol, logout_url, status, secret_enc, secret_last4, created_by, created_at, updated_at)
+		VALUES ('oa', '测试系统', '', '["sso:login"]', '{"all":true}', '[]', '[]', '[]', 'oidc', 'https://oa.example.local/logout', 'active', '', '', ?, ?, ?)`, root, t0, t0)
+	e.exec(t, `INSERT INTO sso_sessions (id, token_hash, user_id, via, created_at, auth_at, expires_at, last_seen_at, apps)
+		VALUES (REPEAT('a', 16), REPEAT('b', 32), ?, 'password', ?, ?, ?, ?, JSON_ARRAY(JSON_OBJECT('app_id', ?)))`, li, t0, t0, t0.Add(time.Hour), t0, app)
+	want(t, "禁用", e.call(t, root, "POST", fmt.Sprint("/users/", li, "/disable"), nil, nil), "200")
+	if got := e.row(t, "SELECT GROUP_CONCAT(kind) FROM outbox"); got != "sso.logout_notify" {
+		t.Errorf("退出通知 = %s", got)
+	}
+	i := slices.IndexFunc(e.audits, func(a auth.AuditEntry) bool { return a.Action == "sso.logout" })
+	if i < 0 || e.audits[i].Detail["reason"] != "account_disabled" || e.audits[i].Role != "system" || e.row(t, "SELECT revoked_at IS NOT NULL FROM sso_sessions") != "1" {
+		t.Errorf("操作日志 = %+v", e.audits)
 	}
 }
 

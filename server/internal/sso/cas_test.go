@@ -1,10 +1,13 @@
 package sso
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -141,11 +144,40 @@ func TestCAS(t *testing.T) {
 	e.validate(t, p3, service, "ST-x", "", "INTERNAL_ERROR")
 	e.down = nil
 
+	charset := regexp.MustCompile("^ST-[A-Za-z0-9-]{43}$")
 	for range ticketMax + 5 {
-		v = issue()
+		if v = issue(); !charset.MatchString(v) {
+			t.Errorf("票据只能有字母、数字和 -：%s", v)
+		}
 	}
 	if got := e.find(t, cookie).apps; len(got) != 1 || len(got[0].Tickets) != ticketMax || got[0].Tickets[ticketMax-1] != v {
 		t.Errorf("记下的票据 = %+v", got)
+	}
+}
+
+func TestCASJSON(t *testing.T) {
+	e := newLoginEnv(t)
+	e.casApp(t, "cas", casService)
+	cookie, _, _ := e.open(t, login{userID: li, via: viaChat})
+	ticket := e.browse(t, "GET", casLogin(casService, ""), "", cookie).Query().Get("ticket")
+	e.validate(t, "/cas/p3/serviceValidate", casService, ticket, "&format=yaml", "INVALID_REQUEST") // 没有取走票据
+	for _, x := range []struct {
+		format string
+		want   map[string]any
+	}{
+		{"JSON", map[string]any{"authenticationSuccess": map[string]any{"user": "IT0021", "attributes": map[string]any{"user_id": "21", "name": "李想", "dept_id": 3.0, "dept_name": "信息技术部",
+			"authenticationDate": t0.Format(time.RFC3339), "isFromNewLogin": false, "longTermAuthenticationRequestTokenUsed": false}}}},
+		{"json", map[string]any{"authenticationFailure": map[string]any{"code": "INVALID_TICKET", "description": "票据无效、已过期或已使用"}}},
+	} {
+		r := httptest.NewRequest("GET", "/cas/p3/serviceValidate?format="+x.format+"&service="+url.QueryEscape(casService)+"&ticket="+ticket, nil)
+		r.RemoteAddr = "10.10.2.15:40000"
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		var got map[string]map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
+			w.Header().Get("Content-Type") != "application/json; charset=utf-8" || len(got) != 1 || !reflect.DeepEqual(got["serviceResponse"], x.want) {
+			t.Errorf("format=%s = %d %s %v", x.format, w.Code, w.Body, err)
+		}
 	}
 }
 
@@ -198,7 +230,7 @@ func TestCASLogout(t *testing.T) {
 	e.alive(t, false, cookie)
 	e.alive(t, true, keep)
 	e.validate(t, "/cas/serviceValidate", casService, ticket, "", "INVALID_TICKET") // 会话结束前签发的票据也不能再用
-	if e.audits[0].Detail["app_id"] != id {
+	if d := e.audits[0].Detail; d["app_id"] != id || d["protocol"] != "cas" {
 		t.Errorf("要记从哪个系统退出的：%+v", e.audits[0])
 	}
 	e.ended(t, "cas_logout", false, 1)

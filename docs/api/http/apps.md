@@ -407,7 +407,7 @@
 | `workbench_login_enabled` | boolean | 从工作台免密打开：已登录的客户端用一次性登录码直接打开接入系统，默认开 |
 
 - 只接受上面列出的取值（原型的下拉选项），其他值返回 `invalid_request`。
-- 四个字段缺一个就返回 `invalid_request`；`idle_timeout` 大于 `session_ttl` 时 `fields` 里是 `greater_than_session_ttl`。
+- 四个字段缺一个或者为 null 就返回 `invalid_request`；`idle_timeout` 大于 `session_ttl` 时 `fields` 里是 `greater_than_session_ttl`。
 - 有效期和空闲超时对所有单点登录会话一样生效，包括浏览器端登录聊天时建立的会话。
 - 会话的规则见 [sso.md](../sso.md#单点登录会话)；免密打开见 [sso.md](../sso.md#工作台免密打开) 和 [http/workbench.md](workbench.md)。
 
@@ -452,12 +452,12 @@
            "previous": {"kid": "k-20261221-01", "alg": "RS256", "created_at": "2026-12-21T02:00:00.000Z", "expires_at": "2027-01-12T01:00:00.000Z"}},
   "today": {"logins": 15, "rejected": 2},
   "apps": [
-    {"app": {"id": 5, "name": "单点登录测试系统"}, "protocol": "oidc", "client_id": "sso-test",
-     "visible_scope": {"all": false, "dept_ids": [3], "user_ids": [], "depts": [{"id": 3, "name": "信息技术部"}], "users": []},
-     "today_logins": 12, "status": "active"},
     {"app": {"id": 6, "name": "CAS 测试客户端"}, "protocol": "cas", "service_url": "https://cas-test.unit.local/login/cas",
      "visible_scope": {"all": false, "dept_ids": [3], "user_ids": [], "depts": [{"id": 3, "name": "信息技术部"}], "users": []},
-     "today_logins": 3, "status": "active"}
+     "today_logins": 3, "status": "active"},
+    {"app": {"id": 5, "name": "单点登录测试系统"}, "protocol": "oidc", "client_id": "sso-test",
+     "visible_scope": {"all": false, "dept_ids": [3], "user_ids": [], "depts": [{"id": 3, "name": "信息技术部"}], "users": []},
+     "today_logins": 12, "status": "active"}
   ]
 }
 ```

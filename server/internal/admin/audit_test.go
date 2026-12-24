@@ -37,6 +37,9 @@ func checkAudit(t *testing.T, req *http.Request, code int, got []auth.AuditEntry
 	}
 	seen.Unlock()
 	for _, a := range got {
+		if a.Action == "sso.logout" { // 单点登录会话跟着结束，操作人记系统
+			continue
+		}
 		if a.Role != protocol.AuditActorSysadmin && a.Role != protocol.AuditActorDeptAdmin || a.ActorID == 0 || a.Summary == "" ||
 			!auditTarget.MatchString(a.Target) || strings.Contains(strings.ToLower(fmt.Sprint(a.Detail)), "password:") {
 			t.Errorf("%s 的操作日志不完整：%+v", name, a)

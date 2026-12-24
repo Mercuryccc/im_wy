@@ -97,7 +97,7 @@ func TestSettings(t *testing.T) {
 	if l := e.audits[0]; l.Action != "sso.settings.update" || l.ActorID != 9 || l.Role != "sysadmin" || l.IP != "10.10.1.9" || l.Target != "settings:sso" || !reflect.DeepEqual(l.Detail["changes"], want) {
 		t.Errorf("操作日志 = %+v", l)
 	}
-	for _, bad := range []string{`[]`, `{"session_ttl":14400,"idle_timeout":1800,"slo_enabled":true}`, `{"session_ttl":14401,"idle_timeout":1800,"slo_enabled":true,"workbench_login_enabled":true}`,
+	for _, bad := range []string{`[]`, `{"session_ttl":14400,"idle_timeout":1800,"slo_enabled":true}`, `{"session_ttl":14400,"idle_timeout":1800,"slo_enabled":true,"workbench_login_enabled":null}`, `{"session_ttl":14401,"idle_timeout":1800,"slo_enabled":true,"workbench_login_enabled":true}`,
 		`{"session_ttl":14400,"idle_timeout":0,"slo_enabled":true,"workbench_login_enabled":true}`} {
 		e.admin(t, "PUT", "/settings", bad, "invalid_request", nil)
 	}
@@ -146,7 +146,7 @@ func TestLogins(t *testing.T) {
 	notice := add("sso.logout_notify", 0, "sso_notice:a", `{`+mark+`,"attempts":1,"protocol":"cas","result":"notify_retrying","user_id":21,"username":"IT0021"}`)
 	add("sso.login", 0, fmt.Sprintf("app:%d", cas), `{"method":"password","protocol":"cas","result":"wrong_password","username":"IT9999"}`)
 	add("sso.logout", 0, "user:35", `{"apps":1,"reason":"account_disabled","result":"success","username":"IT0035"}`)
-	add("sso.logout", li, "user:21", fmt.Sprintf(`{"app_id":%d,"apps":1,"reason":"cas_logout","result":"success","username":"IT0021"}`, cas))
+	add("sso.logout", li, "user:21", fmt.Sprintf(`{"app_id":%d,"apps":1,"protocol":"cas","reason":"cas_logout","result":"success","username":"IT0021"}`, cas))
 	add("sso.logout_notify", 0, "sso_notice:a", `{`+mark+`,"attempts":2,"protocol":"cas","result":"notify_failed","user_id":21,"username":"IT0021"}`)
 	add("sso.code_exchange", li, "app:1", `{"result":"success"}`)
 	e.logged(t, e.now.Add(-25*time.Hour), "sso.login", li, fmt.Sprintf("app:%d", oidc), "", `{"result":"success","username":"IT0021"}`)
@@ -162,7 +162,7 @@ func TestLogins(t *testing.T) {
 	}
 	user, casRef := &protocol.UserRef{ID: li, DisplayName: "李想"}, &protocol.OpenAppRef{ID: cas, Name: "测试系统 cas"}
 	want := []protocol.SSOLoginRecord{
-		{User: user, Username: "IT0021", App: casRef, Event: "logout", Result: "success"},
+		{User: user, Username: "IT0021", App: casRef, Protocol: "cas", Event: "logout", Result: "success"},
 		{User: &protocol.UserRef{ID: wang, DisplayName: "王强"}, Username: "IT0035", Event: "logout", Result: "success"},
 		{Username: "IT9999", App: casRef, Protocol: "cas", Event: "login", Method: "password", Result: "wrong_password"},
 		{ID: notice, User: user, Username: "IT0021", App: casRef, Protocol: "cas", Event: "logout_notify", Result: "notify_failed"},

@@ -191,8 +191,8 @@ func (h *Handler) registerAdmin(r *gin.Engine) {
 		if err != nil || json.Unmarshal(body, &v) != nil || json.Unmarshal(body, &given) != nil {
 			return nil, invalidFields(map[string]string{"body": "invalid_json"})
 		}
-		for _, f := range []string{"slo_enabled", "workbench_login_enabled"} { // 漏了会当成关闭
-			if given[f] == nil {
+		for _, f := range []string{"slo_enabled", "workbench_login_enabled"} { // 漏了或者传 null 会当成关闭
+			if raw := given[f]; raw == nil || string(raw) == "null" {
 				return nil, invalidFields(map[string]string{f: "required"})
 			}
 		}

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -404,7 +406,7 @@ func TestSSODetails(t *testing.T) {
 }
 
 func TestSSOCAS(t *testing.T) {
-	_, srv, _ := appTestServer(t)
+	srvStub, srv, _ := appTestServer(t)
 	get := func(path, cookie string) appResult {
 		return appDo(t, srv, appReq{method: http.MethodGet, path: path, cookie: cookie})
 	}
@@ -457,6 +459,22 @@ func TestSSOCAS(t *testing.T) {
 	}
 	ssoPageErr(t, get("/cas/login?service="+url.QueryEscape("https://evil.example/cas"), ""), protocol.SSOPageErrInvalidRedirectURI)
 	ssoPageErr(t, get("/cas/login?service="+url.QueryEscape(ssoTestRedirect), ""), protocol.SSOPageErrAppUnavailable)
+	ssoPageErr(t, get("/cas/login?service="+url.QueryEscape(ssoTestService+"?"+strings.Repeat("a", 4096)), cookie), protocol.SSOPageErrInvalidRedirectURI)
+	srvStub.mu.Lock()
+	first := appSt(srvStub).apps[5] // OIDC 应用也登记了同一个地址，仍用能用 CAS 登录的
+	first.info.RedirectURIs = append(first.info.RedirectURIs, ssoTestService)
+	srvStub.mu.Unlock()
+	ticket = ssoLocation(t, get(login, cookie)).Query().Get("ticket")
+	if !regexp.MustCompile("^ST-[A-Za-z0-9-]{43}$").MatchString(ticket) {
+		t.Fatalf("ticket = %s", ticket)
+	}
+	if body = validate("/cas/p3/serviceValidate", service, ticket, "&format=yaml"); !strings.Contains(body, `code="INVALID_REQUEST"`) {
+		t.Fatalf("format = %s", body)
+	}
+	if r := get("/cas/p3/serviceValidate?format=JSON&service="+url.QueryEscape(service)+"&ticket="+ticket, ""); !strings.HasPrefix(string(r.body), `{"serviceResponse":{"authenticationSuccess":{"attributes":{"authenticationDate":`) {
+		t.Fatalf("json = %s", r.body)
+	}
+	ticket = ssoLocation(t, get(login, cookie)).Query().Get("ticket")
 
 	// 退出：结束会话，跳到登记过的地址；会话失效后要重新登录。
 	r := get("/cas/logout?service="+url.QueryEscape(ssoTestService), cookie)
@@ -466,6 +484,16 @@ func TestSSOCAS(t *testing.T) {
 	if c := r.cookie(protocol.SSOCookieName); c == nil || c.MaxAge >= 0 {
 		t.Fatalf("logout cookie = %+v", c)
 	}
+	if body = validate("/cas/serviceValidate", service, ticket, ""); !strings.Contains(body, `code="INVALID_TICKET"`) {
+		t.Fatalf("会话结束后的票据 = %s", body)
+	}
+	srvStub.mu.Lock()
+	logs := appSt(srvStub).sso.logins
+	i := slices.IndexFunc(logs, func(r protocol.SSOLoginRecord) bool { return r.Event == protocol.SSOEventLogout })
+	if i < 0 || logs[i].App == nil || logs[i].App.ID != 6 || logs[i].Protocol != protocol.SSOProtocolCAS {
+		t.Errorf("退出记录 = %+v", logs)
+	}
+	srvStub.mu.Unlock()
 	ssoReqID(t, get(login, cookie))
 	if u := ssoLocation(t, get("/cas/logout?service="+url.QueryEscape("https://evil.example/"), "")); u.Path != "/login" {
 		t.Fatalf("logout = %s", u)
@@ -481,7 +509,7 @@ func TestSSOAdmin(t *testing.T) {
 
 	appErr(t, get("/api/v1/admin/sso", lina), http.StatusForbidden, protocol.CodeForbidden)
 	ov := appWant[protocol.SSOOverview](t, get("/api/v1/admin/sso", admin), http.StatusOK)
-	if ov.Issuer != srv.URL || len(ov.Apps) != 2 || ov.Apps[0].ClientID != ssoTestClient || ov.Apps[1].ServiceURL != ssoTestService ||
+	if ov.Issuer != srv.URL || len(ov.Apps) != 2 || ov.Apps[1].ClientID != ssoTestClient || ov.Apps[0].ServiceURL != ssoTestService ||
 		ov.Settings.SessionTTL != 28800 || !strings.HasPrefix(ov.Keys.Current.Kid, "k-") || ov.Keys.Previous != nil {
 		t.Fatalf("overview = %+v", ov)
 	}
@@ -491,6 +519,9 @@ func TestSSOAdmin(t *testing.T) {
 	}
 	appErr(t, put(protocol.SSOSettings{SessionTTL: 3600, IdleTimeout: 1800}), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	appErr(t, put(protocol.SSOSettings{SessionTTL: 14400, IdleTimeout: 600}), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	for _, body := range []any{map[string]any{"session_ttl": 14400, "idle_timeout": 1800}, map[string]any{"session_ttl": 14400, "idle_timeout": 1800, "slo_enabled": nil, "workbench_login_enabled": true}} {
+		appErr(t, appDo(t, srv, appReq{method: http.MethodPut, path: "/api/v1/admin/sso/settings", token: admin, body: body}), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	}
 	set := appWant[protocol.SSOSettings](t, put(protocol.SSOSettings{SessionTTL: 14400, IdleTimeout: 1800, SLOEnabled: true}), http.StatusOK)
 	if set.SessionTTL != 14400 || set.WorkbenchLoginEnabled {
 		t.Fatalf("settings = %+v", set)

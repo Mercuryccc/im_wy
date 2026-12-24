@@ -309,7 +309,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 - `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节，或者暂存的内容超过 8 KB 时，按不在白名单处理。
 - 几个应用登记了同一个地址时，用其中能用 CAS 登录的那个。
 
-票据（ST）：`ST-` 加随机串，存 Redis，**5 分钟有效、只能用一次**，绑定 `service` 原文、用户和会话；签发即算一次单点登录（写操作日志）。
+票据（ST）：`ST-` 加随机串，只含字母、数字和 `-`，存 Redis，**5 分钟有效、只能用一次**，绑定 `service` 原文、用户和会话；签发即算一次单点登录（写操作日志）。
 
 ### GET /cas/serviceValidate、GET /cas/p3/serviceValidate
 
@@ -320,11 +320,12 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `service` | 是 | 必须与签发票据时的 `service` 原文完全相同 |
 | `ticket` | 是 | 票据 |
 | `renew` | 否 | `true` 时，只接受用户刚输入过密码签发的票据 |
+| `format` | 否 | `XML`（默认）或 `JSON`，不区分大小写；其他值返回 `INVALID_REQUEST`，票据还能再用 |
 | `pgtUrl` | 否 | 不支持代理，忽略 |
 
 - 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败；没设时不限来源。
 - 票据取出来就作废，后面的检查没通过时也要重新登录一次。
-- 响应 `Content-Type: application/xml; charset=utf-8`，HTTP 200（成功和失败都是 200，按 CAS 标准）。
+- 响应 `Content-Type: application/xml; charset=utf-8`（`format=JSON` 时是 `application/json; charset=utf-8`），HTTP 200（成功和失败都是 200，按 CAS 标准）。
 - `/cas/serviceValidate`（2.0）只返回 `cas:user`；`/cas/p3/serviceValidate`（3.0）另返回属性。`cas:user` 是工号（users.username）。
 
 3.0 成功：
@@ -355,9 +356,21 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 </cas:serviceResponse>
 ```
 
+`format=JSON` 时字段相同，`user_id` 是字符串，`dept_id` 是数字：
+
+```json
+{"serviceResponse": {"authenticationSuccess": {"user": "IT0002", "attributes": {
+  "user_id": "21", "name": "李娜", "employee_no": "IT0002", "dept_id": 3, "dept_name": "信息技术部",
+  "authenticationDate": "2027-01-11T02:05:12Z", "isFromNewLogin": true, "longTermAuthenticationRequestTokenUsed": false}}}}
+```
+
+```json
+{"serviceResponse": {"authenticationFailure": {"code": "INVALID_TICKET", "description": "票据无效、已过期或已使用"}}}
+```
+
 | code | 含义 |
 | --- | --- |
-| `INVALID_REQUEST` | 缺少 `service` 或 `ticket` |
+| `INVALID_REQUEST` | 缺少 `service` 或 `ticket`，或者 `format` 不认识 |
 | `INVALID_TICKET` | 票据不存在、过期、已使用，签发后账号已停用或单点登录会话已结束，或 `renew=true` 而票据不是刚输入密码签发的 |
 | `INVALID_SERVICE` | `service` 与签发时不同，应用已停用，或来源 IP 不在白名单 |
 | `INTERNAL_ERROR` | 服务端内部错误 |
@@ -396,6 +409,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 - 只发往应用登记的**单点退出地址**（`logout_url`，必须是 `https://`）；没登记的接入系统不发，停用的应用照样发（员工在那边可能还登录着）。服务端不连接任何其他地址，不跟随重定向（技术设计「安全与审计」）。
 - 校验对方证书（信任内网根证书和操作系统证书库）；连接超时 5 秒，一次请求最多 15 秒。
 - 会话在哪一刻结束，就按那一刻的设置和登记决定发给谁；发送时地址已改的，发到新地址，已去掉的不再发。
+- 按员工登录时用的协议发：登录以后应用改了协议，或者去掉了 `sso:login`，照样通知。
 - 对方返回 2xx 算成功；否则按 10 秒、1 分钟、5 分钟、30 分钟重试，仍失败进入死信队列，后台“调用记录”显示失败，可手动“立即重发”（[http/apps.md](http/apps.md)）。
 
 ### OIDC 后端退出通知
@@ -420,7 +434,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 ### CAS 退出请求
 
-`POST <logout_url>`，`Content-Type: application/x-www-form-urlencoded`，参数 `logoutRequest` 为 SAML 格式（CAS 标准）；会话里记录的每张票据各发一次（每个系统最多记最近的 100 张，免得接入系统出错来回跳转时越积越多）：
+`POST <logout_url>`，`Content-Type: application/x-www-form-urlencoded`，参数 `logoutRequest` 为 SAML 格式（CAS 标准）；会话里记录的每张票据各发一次（每个系统最多记最近的 100 张，免得接入系统出错来回跳转时越积越多）。从最新的一张发起；对方对某一张返回的不是 2xx 时接着发其余的，这次按失败算，重试时全部重发：
 
 ```xml
 <samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"
@@ -589,7 +603,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | --- | --- | --- |
 | `sso.login` | 签发授权码或票据；统一登录页登录成功或失败；被拒绝（不在范围、账号停用、应用停用）；工作台免密打开。带着会话来、不在范围的，同一人同一应用 1 分钟只写一条 | 用户（工号不存在时记输入的工号）、应用、协议、方式（密码、已有会话、工作台）、IP、结果 |
 | `sso.code_exchange` | `/oauth2/token`、`/cas/*serviceValidate`；同一应用同一 IP 同样的失败 1 分钟只写一条，`client_id` 不存在时不写 | 应用、用户、IP、结果 |
-| `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP；经 `/cas/logout` 退出、带着登记过的 `service` 时另有应用。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
+| `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP；经 `/cas/logout` 退出、带着登记过的 `service` 时另有应用和协议。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
 | `sso.logout_notify` | 每个接入系统的退出通知（`actor_role` 为 `system`），每试一次一条；同一条通知的几次 `target` 相同，都是 `sso_notice:<通知编号>` | 应用、用户、第几次、结果（`success`、`notify_retrying`、`notify_failed`）、对方返回的 HTTP 状态、耗时 |
 | `sso.session.cleanup` | 定时清理过期的单点登录会话（自动任务，`actor_role` 为 `system`）；没有要清理的不写 | 清理的会话数 |
 

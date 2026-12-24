@@ -47,10 +47,11 @@ func (e *sessionEnv) notices(t *testing.T) []*task.Task {
 	return out
 }
 
-// system 是接入系统的后端，记下收到的表单。
+// system 是接入系统的后端，记下收到的表单；退出请求里有 stale 这张票据时返回 404。
 type system struct {
 	*httptest.Server
 	status int
+	stale  string
 	got    []url.Values
 }
 
@@ -63,6 +64,10 @@ func (e *sessionEnv) system(t *testing.T) *system {
 		}
 		s.got = append(s.got, r.PostForm)
 		w.Header().Set("Location", "/elsewhere")
+		if s.stale != "" && strings.Contains(r.PostForm.Get("logoutRequest"), s.stale) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		w.WriteHeader(s.status)
 	}))
 	t.Cleanup(s.Close)
@@ -124,7 +129,7 @@ func TestNotify(t *testing.T) {
 		c.Iss != "https://im.local" || c.Aud != "test" || c.Sub != "21" || c.Sid != sess.sid() || c.Iat != t0.Unix() || c.Exp != t0.Unix()+120 || len(c.Jti) < 20 {
 		t.Errorf("退出令牌 = %s %+v", typ, c)
 	}
-	for i, ticket := range []string{"ST-1<", "ST-2"} {
+	for i, ticket := range []string{"ST-2", "ST-1<"} {
 		var got struct {
 			XMLName xml.Name `xml:"urn:oasis:names:tc:SAML:2.0:protocol LogoutRequest"`
 			Name    string   `xml:"urn:oasis:names:tc:SAML:2.0:assertion NameID"`
@@ -197,6 +202,14 @@ func TestNotifyRetry(t *testing.T) {
 		t.Errorf("收到 %d 个请求，操作日志 = %s", len(s.got), got)
 	}
 
+	// 对方不认旧的一张：其余的照样发，整个算没有成功。
+	s.got, s.stale = nil, "ST-1"
+	e.svc.Notices = NoticeClient(s.Certificate())
+	e.exec(t, "UPDATE sso_sessions SET apps = JSON_SET(apps, '$[1].tickets', JSON_ARRAY('ST-1', 'ST-3'))")
+	if send(list[1], "对方返回 404", false); len(s.got) != 2 || !strings.Contains(s.got[0].Get("logoutRequest"), "ST-3") {
+		t.Errorf("每张票据都要发：%v", s.got)
+	}
+
 	// 证书不受信任、连不上：要重试，原因里不带地址。
 	e.svc.Notices = NoticeClient(nil)
 	send(list[0], "连不上：", false)
@@ -204,7 +217,7 @@ func TestNotifyRetry(t *testing.T) {
 	s.Close()
 	send(list[0], "连不上：", false)
 
-	// 重试也没用的直接放弃。
+	// 会话的记录已清理、又不知道当时的票据：重试也没用，直接放弃。
 	e.exec(t, "DELETE FROM sso_sessions")
 	send(list[1], "找不到登录时的票据", true)
 	e.exec(t, "UPDATE apps SET logout_url = ''")
@@ -214,5 +227,31 @@ func TestNotifyRetry(t *testing.T) {
 	var n int
 	if err := e.conn.QueryRow("SELECT COUNT(*) FROM audit_log WHERE detail LIKE '%ST-%' OR summary LIKE '%/logout%'").Scan(&n); err != nil || n != 0 {
 		t.Errorf("日志里有票据或地址：%d %v", n, err)
+	}
+}
+
+// 登录以后应用去掉了单点登录、改了协议：按登录时用的协议发。
+func TestNotifyUsedProtocol(t *testing.T) {
+	e := newOIDCEnv(t)
+	s := e.system(t)
+	oidc, cas := e.app(t, "test", false), e.casApp(t, "cas", casService)
+	e.exec(t, "UPDATE apps SET logout_url = ?", s.URL+"/logout")
+	for _, proto := range []string{"", protocol.SSOProtocolCAS, protocol.SSOProtocolOIDC} {
+		cookie, _, _ := e.open(t, login{userID: li, via: viaChat})
+		e.used(t, cookie, oidc, "ST-0") // 先前是 CAS，后来用 OIDC 登录
+		e.used(t, cookie, oidc, "")
+		e.used(t, cookie, cas, "ST-1")
+		e.end(t, auth.SSOEnd{UserID: li})
+		e.exec(t, "UPDATE apps SET sso_protocol = ?", proto)
+		s.got, e.audits = nil, nil
+		for _, v := range e.notices(t) {
+			if err := e.svc.notify(t.Context(), v); err != nil {
+				t.Errorf("协议改成 %q：%v", proto, err)
+			}
+		}
+		if len(s.got) != 2 || s.got[0].Get("logout_token") == "" || !strings.Contains(s.got[1].Get("logoutRequest"), "ST-1") ||
+			e.audits[0].Detail["protocol"] != "oidc" || e.audits[1].Detail["protocol"] != "cas" {
+			t.Errorf("协议改成 %q：收到 %v，日志 %+v", proto, s.got, e.audits)
+		}
 	}
 }

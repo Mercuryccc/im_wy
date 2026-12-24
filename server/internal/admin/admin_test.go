@@ -52,6 +52,7 @@ type env struct {
 	r       http.Handler
 	now     time.Time
 	auth    *auth.Service
+	store   *auth.MySQLStore
 	im      *im.Service
 	spaces  []string // 收到的文件库通知
 	entries int      // 部门空间里的目录项数
@@ -163,7 +164,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.auth = auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Settings: params, Notifier: kicker{e}, Departments: e.org.Departments(),
+	e.store = auth.NewMySQLStore(e.conn)
+	e.auth = auth.New(auth.Config{Store: e.store, Settings: params, Notifier: kicker{e}, Departments: e.org.Departments(),
 		Hasher: &auth.Hasher{Time: 1, Memory: 64, Threads: 1}, Now: now})
 	e.im = im.New(im.Config{Store: im.NewStore(e.conn), Directory: im.OrgDirectory{Org: e.org}, Pusher: e, Now: now})
 	e.svc = New(Config{DB: e.conn, Org: e.org, Notifier: e, Gateway: e, Versions: e, Accounts: e.auth, Groups: e.im, Spaces: e, Settings: params, Sealer: kek, KV: e, Auditor: e, Now: now})
