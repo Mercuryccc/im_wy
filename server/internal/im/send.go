@@ -37,6 +37,11 @@ func (s *Service) handleSend(ctx context.Context, c *gateway.Conn, d json.RawMes
 
 // Send 发一条消息：校验、在一个事务里写库，提交后推给会话里在会话中的成员的在线终端（跳过 except 这条连接）。
 func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.MsgSendRequest, except *gateway.Conn) (*protocol.MsgSendResponse, error) {
+	return s.send(ctx, from, req, except, func(ctx context.Context) (func(*Message), error) { return s.ai.Ask(ctx, from.UserID, req.ModelID) })
+}
+
+// send 同 Send。ask 在写入 AI 对话里的提问以前调用，约定同 Assistant.Ask。
+func (s *Service) send(ctx context.Context, from gateway.Identity, req protocol.MsgSendRequest, except *gateway.Conn, ask func(context.Context) (func(*Message), error)) (*protocol.MsgSendResponse, error) {
 	if err := s.checkRate(ctx, from.UserID); err != nil {
 		return nil, err
 	}
@@ -105,7 +110,7 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 	var asked *Message // AI 对话里写好的提问
 	var title string
 	if chat {
-		begin, err := s.ai.Ask(ctx, from.UserID, req.ModelID)
+		begin, err := ask(ctx)
 		if err != nil {
 			return nil, err
 		}

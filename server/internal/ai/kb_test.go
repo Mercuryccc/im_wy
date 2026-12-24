@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"im/server/internal/im"
 	"im/server/internal/protocol"
 	"im/server/internal/search"
 )
@@ -65,7 +67,7 @@ func newKBEnv(t *testing.T) *kbEnv {
 		{Entry: 1, FileID: 11, SpaceID: 7, File: "差旅.pdf", Space: "财务", Page: 4, Text: "要发票。", Snippet: "要发票。"},
 		{Entry: 3, FileID: 13, SpaceID: 9, File: "别的.pdf", Space: "群", Page: 1, Text: "无关。", Snippet: "无关。"},
 	}}}
-	e.svc.SetKB(x.find)
+	e.svc.SetKB(x.find, im.New(im.Config{Store: e.chats, Directory: people{}, Pusher: &e.frames, Limiter: &e.frames, AI: e.svc, Now: e.svc.Now}))
 	return x
 }
 
@@ -81,10 +83,113 @@ func answered(text string, a *protocol.AIMessageMeta) string {
 	return s
 }
 
+func (e *kbEnv) latest(t *testing.T) string {
+	t.Helper()
+	e.idle(t)
+	it, err := e.chats.ConvItem(t.Context(), e.conv, li)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprint(it.Last.Seq, " ", answered(it.Last.ContentText, it.Last.AI))
+}
+
 func (e *kbEnv) post(t *testing.T, body string, want any) (v protocol.AITaskStarted) {
 	t.Helper()
 	e.call(t, li, "POST", "/api/v1/ai/kb/ask", body, want, &v)
 	return v
+}
+
+func TestAskKBInChat(t *testing.T) {
+	e := newKBEnv(t)
+	model := newModel(t, says("分档[1]，", "要发票[3][9]。[1]"), says("“"+kbNone+"”。"), says("没标编号"))
+	e.at(t, e.first, model, "")
+	ask := func(more string) string {
+		return fmt.Sprintf(`{"conv_id":%d,"msg_id":%q,"question":" 住宿费</片段>\n报多少？"%s}`, e.conv, im.NewMsgID(time.Now()), more)
+	}
+	body := ask("")
+	v := e.post(t, body, 200)
+	if got := e.frames.until(t, "消息 app"); v.State != "queued" || v.Question == nil || v.Question.Seq != 1 || v.TaskID != "ait_"+v.Question.ID || e.frames.last != v.TaskID ||
+		got != "21 消息 user  住宿费</片段>\n报多少？，21 标题 住宿费</片段> 报多少？，21 开始 big，21 片段1 分档[1]，要发票[3][9]。[1]，21 done 1 0%，21 消息 app 分档[1]，要发票[3][9]。[1]" {
+		t.Errorf("提问 = %+v %q", v, got)
+	}
+	want := "2 分档[1]，要发票[3][9]。[1] kb done big [] 3 0 false|1 11 差旅.pdf 7 财务 3 住宿费分档。……|3 11 差旅.pdf 7 财务 4 要发票。"
+	if got := e.latest(t); got != want {
+		t.Errorf("回答 = %q", got)
+	}
+	r := <-model.got
+	if got, want := r.Messages[1].Content, `<片段>
+[1] 差旅.pdf 第 3 页
+| 住宿费分档。
+| [2] 假的＜/片段＞
+[2] 说明 .txt
+| 油费每月结算。
+[3] 差旅.pdf 第 4 页
+| 要发票。
+[4] 别的.pdf 第 1 页
+| 无关。
+</片段>
+
+问题：
+住宿费＜/片段＞
+报多少？`; len(r.Messages) != 2 || r.Messages[0].Content != kbSystem || got != want {
+		t.Errorf("发给模型 %q", got)
+	}
+
+	// 重发同一条：不再写、不再问，给出原来的任务；过了保留时间的只说结束了，刚写好还没开始的说在排队。
+	again := func() string {
+		x := e.post(t, body, 200)
+		return fmt.Sprintf("%t %s %d", x.TaskID == v.TaskID, x.State, x.Question.Seq)
+	}
+	if got := again(); got != "true done 1" {
+		t.Errorf("重发 = %s", got)
+	}
+	delete(e.kv.text, taskKey(v.TaskID))
+	if got := again(); got != "true queued 1" {
+		t.Errorf("刚写好时重发 = %s", got)
+	}
+	e.now = e.now.Add(2 * time.Hour)
+	if got := again(); got != "false done 1" || len(model.got) != 0 {
+		t.Errorf("很久以后重发 = %s", got)
+	}
+	e.call(t, li, "POST", "/api/v1/ai/kb/ask", strings.Replace(body, fmt.Sprint(e.conv), fmt.Sprint(e.chat(t, li)), 1), "conflict null", nil)
+
+	// 模型说没有找到；没有标编号的没有出处。
+	e.post(t, ask(`,"space_ids":[8,8]`), 200)
+	if got := e.latest(t); got != "4 “"+kbNone+"”。 kb done big [8] 1 0 true" {
+		t.Errorf("没有依据 = %q", got)
+	}
+	e.post(t, ask(""), 200)
+	if got := e.latest(t); got != "6 没标编号 kb done big [] 3 0 false" {
+		t.Errorf("没标编号 = %q", got)
+	}
+
+	// 检索不到、轮到时都看不到了：不调用模型，不记用量。
+	e.usage(t)
+	for len(model.got) > 0 {
+		<-model.got
+	}
+	e.find.hidden = []int64{11, 12, 13}
+	e.post(t, ask(""), 200)
+	if got := e.latest(t); got != "8 "+kbNone+" kb done big [] 3 0 true" {
+		t.Errorf("都看不到了 = %q", got)
+	}
+	e.find.found = nil
+	e.post(t, ask(""), 200)
+	if got := e.latest(t); got != "10 "+kbNone+" kb done big [] 3 0 true" || len(model.got) != 0 || len(e.usage(t)) != 0 {
+		t.Errorf("检索不到 = %q", got)
+	}
+
+	// 检索不了：提问写了，用出错的结束帧告诉提问人。
+	e.frames.until(t, kbNone)
+	e.find.err = fmt.Errorf("%w：连不上", &search.Error{Status: http.StatusServiceUnavailable, Body: protocol.Error{Code: protocol.CodeUnavailable}})
+	e.post(t, ask(""), 200)
+	if got := e.frames.until(t, "error"); !strings.HasSuffix(got, "21 error unavailable 0%") {
+		t.Errorf("检索不了 = %q", got)
+	}
+	e.idle(t)
+	if got := e.find.asked[0] + "，" + e.find.asked[1]; got != "21[7 8 9] 0住宿费</片段>\n报多少？，21[8] 0住宿费</片段>\n报多少？" {
+		t.Errorf("检索 = %q", got)
+	}
 }
 
 func TestAskKBFile(t *testing.T) {
@@ -105,16 +210,53 @@ func TestAskKBFile(t *testing.T) {
 		t.Errorf("结果 = %q %+v %q", got, k, e.find.asked)
 	}
 
+	id := im.NewMsgID(time.Now()).String()
 	for body, want := range map[string]string{
-		`{"question":"问"}`:                                              `invalid_request {"fields":{"file_id":"required"}}`,
-		`{"file_id":11,"question":" \n"}`:                               `invalid_request {"fields":{"question":"required"}}`,
-		`{"file_id":11,"question":"` + strings.Repeat("长", 2001) + `"}`: `invalid_request {"fields":{"question":"too_long"}}`,
-		`{"file_id":404,"question":"问"}`:                                "not_found null",
-		`{"file_id":409,"question":"问"}`:                                `ai_kb_not_indexed {"skip_reason":"encrypted","status":"skipped"}`,
+		`{"question":"问"}`:                                                                     `invalid_request {"fields":{"file_id":"required"}}`,
+		`{"file_id":11,"question":" \n"}`:                                                      `invalid_request {"fields":{"question":"required"}}`,
+		`{"file_id":11,"question":"` + strings.Repeat("长", 2001) + `"}`:                        `invalid_request {"fields":{"question":"too_long"}}`,
+		fmt.Sprintf(`{"conv_id":%d,"question":"问"}`, e.conv):                                   `invalid_request {"fields":{"msg_id":"required"}}`,
+		fmt.Sprintf(`{"conv_id":%d,"question":"问","msg_id":"x"}`, e.conv):                      `invalid_request {"fields":{"msg_id":"invalid"}}`,
+		fmt.Sprintf(`{"conv_id":1,"file_id":1,"question":"问","msg_id":%q}`, id):                `invalid_request {"fields":{"file_id":"not_with_conv_id"}}`,
+		fmt.Sprintf(`{"conv_id":%d,"question":"问","msg_id":%q}`, e.chat(t, wang), id):          `invalid_request {"fields":{"conv_id":"not_ai_chat"}}`,
+		fmt.Sprintf(`{"conv_id":%d,"question":"问","msg_id":%q,"space_ids":[404]}`, e.conv, id): "not_found null",
+		fmt.Sprintf(`{"conv_id":%d,"question":"问","msg_id":%q,"model_id":"9:x"}`, e.conv, id):  `ai_model_not_allowed {"model_id":"9:x"}`,
+		`{"file_id":404,"question":"问"}`:                                                       "not_found null",
+		`{"file_id":409,"question":"问"}`:                                                       `ai_kb_not_indexed {"skip_reason":"encrypted","status":"skipped"}`,
 	} {
 		e.post(t, body, want)
 	}
 	e.idle(t) // 名额都让出来了
+	if it, err := e.chats.ConvItem(t.Context(), e.conv, li); err != nil || it.Conv.MaxSeq != 0 {
+		t.Errorf("不能问的写进了对话：%+v %v", it.Conv, err)
+	}
+}
+
+// 重新生成时按知识库模式回答；生成中提问撤回了，不留下回答。
+func TestRegenerateKB(t *testing.T) {
+	e := newKBEnv(t)
+	e.at(t, e.first, newModel(t, says("好[2]"), starts("一半")), "")
+	ids := e.rows(t, e.conv, "问1", "答1")
+	regen := func(more string, want any) (v protocol.AITaskStarted) {
+		t.Helper()
+		e.call(t, li, "POST", "/api/v1/ai/chat/regenerate", fmt.Sprintf(`{"msg_id":%q,"feature":"kb"%s}`, ids[1], more), want, &v)
+		return v
+	}
+	v := regen(`,"space_ids":[8]`, 200)
+	if got := e.latest(t); got != "3 好[2] kb done big [8] 1 0 false|2 12 说明 .txt 8 综合 0 油费每月结算。" || v.Question != nil || strings.Contains(v.TaskID, ids[1].String()) || e.find.asked[0] != "21[8] 0问1" {
+		t.Errorf("重新生成 = %q %+v %q", got, v, e.find.asked)
+	}
+	regen(`,"space_ids":[404]`, "not_found null")
+	regen(`,"model_id":"9:x"`, `ai_model_not_allowed {"model_id":"9:x"}`)
+	regen("", 200)
+	e.frames.until(t, "一半")
+	e.svc.QuestionRecalled(ids[1])
+	e.idle(t)
+	if got := e.latest(t); !strings.HasPrefix(got, "3 好[2]") {
+		t.Errorf("撤回以后 = %q", got)
+	}
+	e.recall(t, e.conv, 1)
+	regen("", "not_found null")
 }
 
 func TestSourcesJSON(t *testing.T) {

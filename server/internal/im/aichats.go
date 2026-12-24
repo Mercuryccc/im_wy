@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"im/server/internal/db"
+	"im/server/internal/gateway"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
@@ -59,6 +61,33 @@ func (s *Store) Question(ctx context.Context, userID int64, id MsgID) (Message, 
 		err = ErrNotFound
 	}
 	return m, err
+}
+
+// AskChat 把提问 text 写进 from 自己的 AI 对话 convID，和 Send 一样推送、取标题；ask 的约定同 Assistant.Ask。不是他的 AI 对话时返回 ErrNotFound。
+// again 表示同一 ID 的提问以前写过了，这次什么也没做。
+func (s *Service) AskChat(ctx context.Context, from gateway.Identity, convID int64, id MsgID, text string, ask func(context.Context) (func(q *Message), error)) (q Message, again bool, err error) {
+	if _, _, err := s.aiChat(ctx, from.UserID, convID); errors.As(err, new(*Error)) {
+		return q, false, ErrNotFound
+	} else if err != nil {
+		return q, false, err
+	}
+	content, err := json.Marshal(protocol.TextContent{Text: text})
+	if err != nil {
+		return q, false, err
+	}
+	var asked *Message
+	_, err = s.send(ctx, from, protocol.MsgSendRequest{ID: id.String(), ConvID: convID, Kind: protocol.MsgKindText, Content: content}, nil,
+		func(ctx context.Context) (func(*Message), error) {
+			begin, err := ask(ctx)
+			return func(m *Message) { asked = m; begin(m) }, err
+		})
+	if err != nil {
+		return q, false, err
+	} else if asked != nil {
+		return *asked, false, nil
+	}
+	q, err = s.store.MessageByID(ctx, id)
+	return q, true, err
 }
 
 // AIChats 返回本人的 AI 对话，按最后一条消息的时间从新到旧；和 sync.convs 一样不含没有消息的和删除后没有新消息的。

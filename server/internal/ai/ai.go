@@ -98,6 +98,7 @@ type Service struct {
 	pool    *pool
 	tasks   tasks
 	finder  Finder
+	asks    Questions
 }
 
 // New 返回 Service。
@@ -114,8 +115,8 @@ func New(c Config) *Service {
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
 
-// SetKB 接上文件库的检索。
-func (s *Service) SetKB(f Finder) { s.finder = f }
+// SetKB 接上文件库的检索和写提问的一方。
+func (s *Service) SetKB(f Finder, q Questions) { s.finder, s.asks = f, q }
 
 // Actor 是发起请求的人；后台接口里是系统管理员。
 type Actor struct {

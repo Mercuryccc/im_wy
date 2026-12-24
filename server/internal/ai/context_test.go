@@ -353,7 +353,6 @@ func TestRegenerate(t *testing.T) {
 	regen(wang, msg(5), "not_found null")
 	regen(li, `{"msg_id":"x"}`, "not_found null")
 	regen(li, `{}`, `invalid_request {"fields":{"msg_id":"required"}}`)
-	regen(li, strings.Replace(msg(5), "}", `,"feature":"kb"}`, 1), `invalid_request {"fields":{"feature":"unsupported"}}`)
 	regen(li, strings.Replace(msg(5), "}", `,"feature":"summary"}`, 1), `invalid_request {"fields":{"feature":"invalid"}}`)
 	regen(li, strings.Replace(msg(5), "}", `,"model_id":"9:x"}`, 1), `ai_model_not_allowed {"model_id":"9:x"}`)
 	e.idle(t)

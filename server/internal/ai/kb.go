@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
 	"im/server/internal/search"
@@ -34,6 +36,11 @@ type Finder interface {
 	StillVisible(ctx context.Context, userID int64, scope search.KBScope, list []search.Passage) ([]search.Passage, error)
 }
 
+// Questions 把提问写进 AI 对话，由 im.Service 实现。
+type Questions interface {
+	AskChat(ctx context.Context, from gateway.Identity, convID int64, id im.MsgID, text string, ask func(context.Context) (func(q *im.Message), error)) (q im.Message, again bool, err error)
+}
+
 // kbCall 是一次检查过、占好名额的知识库问答。
 type kbCall struct {
 	Call
@@ -42,7 +49,10 @@ type kbCall struct {
 	meta     protocol.AIKBMeta
 }
 
-// AskKB 用文件库里的一个文件回答问题，结果只给发起的终端。
+// kbTaskID 是 AI 对话里的提问 id 第一次回答的任务：重发时靠它找到同一个任务。
+func kbTaskID(id im.MsgID) string { return "ait_" + id.String() }
+
+// AskKB 用文件库回答一个问题：写进 AI 对话，或只问一个文件、结果只给发起的终端。
 func (s *Service) AskKB(ctx context.Context, who Actor, req protocol.AIKBAskRequest) (*protocol.AITaskStarted, error) {
 	fields := map[string]string{}
 	if strings.TrimSpace(req.Question) == "" {
@@ -50,19 +60,71 @@ func (s *Service) AskKB(ctx context.Context, who Actor, req protocol.AIKBAskRequ
 	} else if utf8.RuneCountInString(req.Question) > kbAskMax {
 		fields["question"] = "too_long"
 	}
-	if req.ConvID != 0 {
-		fields["conv_id"] = "unsupported"
-	} else if req.FileID == 0 {
+	id, ok := im.ParseMsgID(req.MsgID)
+	switch {
+	case req.ConvID == 0 && req.FileID == 0:
 		fields["file_id"] = "required"
+	case req.ConvID == 0:
+	case req.FileID != 0:
+		fields["file_id"] = "not_with_conv_id"
+	case req.MsgID == "":
+		fields["msg_id"] = "required"
+	case !ok:
+		fields["msg_id"] = "invalid"
 	}
 	if len(fields) > 0 {
 		return nil, invalidFields(fields)
 	}
-	k, err := s.prepareKB(ctx, who.UserID, req.Question, nil, req.FileID, req.ModelID)
+	if req.ConvID == 0 {
+		k, err := s.prepareKB(ctx, who.UserID, req.Question, nil, req.FileID, req.ModelID)
+		if err != nil {
+			return nil, err
+		}
+		return s.launchKB(&task{device: who.DeviceID}, nil, k), nil
+	}
+
+	var started *protocol.AITaskStarted
+	q, again, err := s.asks.AskChat(ctx, gateway.Identity{UserID: who.UserID, DeviceID: who.DeviceID}, req.ConvID, id, req.Question,
+		func(ctx context.Context) (func(*im.Message), error) {
+			k, err := s.prepareKB(ctx, who.UserID, req.Question, req.SpaceIDs, 0, req.ModelID)
+			if err != nil {
+				return nil, err
+			}
+			return func(q *im.Message) {
+				if q == nil {
+					s.tasks.free(who.UserID)
+					return
+				}
+				started = s.launchKB(&task{v: protocol.AITask{TaskID: kbTaskID(q.ID)}}, q, k)
+			}, nil
+		})
+	if errors.Is(err, im.ErrNotFound) {
+		return nil, invalidFields(map[string]string{"conv_id": "not_ai_chat"})
+	} else if err == nil && again {
+		started, err = s.startedKB(ctx, &q)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return s.launchKB(&task{device: who.DeviceID}, nil, k), nil
+	view := q.View()
+	started.Question = &view
+	return started, nil
+}
+
+// startedKB 是重发的提问 q 的任务现在的状态。
+func (s *Service) startedKB(ctx context.Context, q *im.Message) (*protocol.AITaskStarted, error) {
+	id := kbTaskID(q.ID)
+	k, err := s.find(ctx, id)
+	var e *Error
+	switch {
+	case err == nil:
+		return &protocol.AITaskStarted{TaskID: id, State: k.Task.State, QueuePos: k.Task.QueuePos}, nil
+	case !errors.As(err, &e):
+		return nil, err
+	case s.now().Sub(q.CreatedAt) < time.Minute: // 另一次请求刚写好提问，马上就开始
+		return &protocol.AITaskStarted{TaskID: id, State: protocol.AITaskQueued}, nil
+	}
+	return &protocol.AITaskStarted{State: protocol.AITaskDone}, nil
 }
 
 // prepareKB 定下检索范围，检查能不能问，能就占住一个名额。fileID 不为 0 时只问这个文件。

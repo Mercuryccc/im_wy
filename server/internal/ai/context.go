@@ -284,14 +284,12 @@ func clip(s string, n int) string {
 	return s
 }
 
-// Regenerate 重新回答自己在 AI 对话里的一个提问，上下文是它之前的内容。
+// Regenerate 重新回答自己在 AI 对话里的一个提问：对话模式的上下文是它之前的内容，知识库模式重新检索。
 func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRegenerateRequest) (*protocol.AITaskStarted, error) {
 	switch id, ok := im.ParseMsgID(req.MsgID); {
 	case req.MsgID == "":
 		return nil, invalidFields(map[string]string{"msg_id": "required"})
-	case req.Feature == protocol.AIFeatureKB:
-		return nil, invalidFields(map[string]string{"feature": "unsupported"}) // 知识库问答服务接上以前
-	case req.Feature != "" && req.Feature != protocol.AIFeatureChat:
+	case req.Feature != "" && req.Feature != protocol.AIFeatureChat && req.Feature != protocol.AIFeatureKB:
 		return nil, invalidFields(map[string]string{"feature": "invalid"})
 	case !ok:
 		return nil, errNoQuestion()
@@ -301,6 +299,13 @@ func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRege
 			return nil, errNoQuestion()
 		} else if err != nil {
 			return nil, err
+		}
+		if req.Feature == protocol.AIFeatureKB {
+			k, err := s.prepareKB(ctx, uid, q.ContentText, req.SpaceIDs, 0, req.ModelID)
+			if err != nil {
+				return nil, err
+			}
+			return s.launchKB(&task{}, &q, k), nil
 		}
 		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID); err != nil {
 			return nil, err
