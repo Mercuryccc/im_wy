@@ -537,17 +537,22 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `kind` | string | 是 | `scheduled`、`manual`、`pre_upgrade`、`pre_restore` |
-| `host` | string | 是 | 执行备份的主机名 |
+| `host` | string | 是 | 执行备份的主机名，最多 64 个字 |
+| `started_at` | string | 否 | 实际开始的时间，不带时是收到登记的时间；补发时要带，不能比现在晚 1 分钟以上 |
 
 响应 201：备份对象，`status` 为 `running`。错误：`invalid_request`（400，`kind` 不对或缺字段）。
 
+- 同一台主机、同一个 `started_at` 只有一条：没等到响应再登记一次，返回原来那条。imctl 登记时应当总是带上 `started_at`。
+- 登记新的一次时，更早开始、仍是 `running` 的改为 `failed`，`error` 是“没有收到结果，可能中途被打断”（待确认）。
+
 ### PATCH /api/v1/ops/backups/{backup_id}
 
-回写进度和结果，只改出现的字段：`status`（`running`、`succeeded`、`failed`）、`progress`、`phase`、`snapshot_id`、`added_bytes`、`total_bytes`、`verified`、`error`、`log_tail`（最后 100 行，覆盖旧值）。
+回写进度和结果，只改出现的字段：`status`（`running`、`succeeded`、`failed`）、`progress`、`phase`、`snapshot_id`、`added_bytes`、`total_bytes`、`verified`、`error`、`log_tail`（最后 100 行，覆盖旧值）、`finished_at`（实际结束的时间，和结束的 `status` 一起发；不带时是收到的时间）。
 
 响应 200：备份对象。
 
-- `status` 变为 `succeeded` 或 `failed` 后不能再改（409 `conflict`）。
+- `status` 变为 `succeeded` 或 `failed` 后不能再改（409 `conflict`）；补发时遇到 409，当作已经回写过。成功时 `progress` 改为 100，`error` 清空。`error` 超过 500 个字的截断，日志超过 100 行或 60 KB 的只留最后一段。
+- 错误：`invalid_request`（400）、`not_found`（404）。
 - 结束时写操作日志 `ops.backup`，记一条最近事件；失败时触发 `backup_failed` 告警。
 
 ### POST /api/v1/ops/events

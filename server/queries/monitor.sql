@@ -128,3 +128,22 @@ SELECT * FROM monitor_events WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?;
 
 -- name: DeleteMonitorEventsBefore :execrows
 DELETE FROM monitor_events WHERE at < ? ORDER BY at LIMIT 5000;
+
+-- name: InsertBackup :execlastid
+-- 重复登记的返回原来那条的 ID。
+INSERT INTO backups (kind, status, host, created_at, started_at, log_tail) VALUES (?, 'running', ?, ?, ?, '')
+ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id);
+
+-- name: GetBackup :one
+SELECT * FROM backups WHERE id = ?;
+
+-- name: LockBackup :one
+SELECT * FROM backups WHERE id = ? FOR UPDATE;
+
+-- name: LockRunningBackupsBefore :many
+SELECT * FROM backups WHERE status = 'running' AND started_at < ? FOR UPDATE;
+
+-- name: SaveBackup :exec
+UPDATE backups
+SET status = ?, finished_at = ?, progress = ?, phase = ?, snapshot_id = ?, added_bytes = ?, total_bytes = ?, verified = ?, error = ?, log_tail = ?
+WHERE id = ?;

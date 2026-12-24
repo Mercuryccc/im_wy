@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -180,6 +181,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/cluster", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
 		return h.svc.Cluster(ctx)
 	}))
+	g.GET("/backups/:backup_id", handle(h, bindBackupID, func(ctx context.Context, _ Actor, id int64) (any, error) {
+		return h.svc.Backup(ctx, id)
+	}))
 	g.GET("/alerts", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorAlertListRequest) (any, error) {
 		return h.svc.Alerts(ctx, q)
 	}))
@@ -205,6 +209,15 @@ func (h *Handler) Register(r *gin.Engine) {
 func bindQuery(c *gin.Context, v any) error {
 	if c.ShouldBindQuery(v) != nil {
 		return invalid("query", "invalid")
+	}
+	return nil
+}
+
+// bindBackupID 取路径里的备份编号；v 是 *int64。
+func bindBackupID(c *gin.Context, v any) (err error) {
+	id := v.(*int64)
+	if *id, err = strconv.ParseInt(c.Param("backup_id"), 10, 64); err != nil {
+		return notFound("备份记录不存在")
 	}
 	return nil
 }
