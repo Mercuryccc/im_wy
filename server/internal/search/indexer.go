@@ -75,6 +75,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 // RegisterTasks 登记搜索索引队列和定时任务。
 func (s *Indexer) RegisterTasks(reg *task.Registry) {
 	reg.HandleBatch(task.QueueConfig{Name: QueueIndex, Label: "搜索索引"}, s.handle, KindMessage, KindFile, KindFilesGone, KindNotice, KindEntry)
+	reg.HandleBatch(task.QueueConfig{Name: QueueKB, Label: "AI 知识库索引", Batch: kbBatch}, s.handleKB, KindKB)
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
 }
@@ -109,6 +110,11 @@ func (s *Indexer) handle(ctx context.Context, tasks []*task.Task) ([]error, erro
 	if err := s.loadNotices(ctx, b, byNotice, notices); err != nil {
 		return nil, err
 	}
+	return s.finish(ctx, b)
+}
+
+// finish 写好一批文档，返回各任务的结果。
+func (s *Indexer) finish(ctx context.Context, b *batch) ([]error, error) {
 	if len(b.docs) == 0 {
 		return b.errs, nil
 	}

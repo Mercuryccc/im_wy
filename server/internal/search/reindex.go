@@ -87,6 +87,7 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 	if err := retry(ctx, func() error { return b.start(ctx) }); err != nil {
 		return b, 0, 0, err
 	}
+	var jobs []*db.SaveIndexJobParams // 知识库各文件的状态，换上新索引以后再记
 	next := s.allMessages(p)
 	switch f {
 	case files:
@@ -95,6 +96,8 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 		next = s.allNotices()
 	case people:
 		next = s.allPeople()
+	case kb:
+		next = s.allKB(&jobs)
 	}
 	indexed, failed, err = s.fill(ctx, b, next)
 	if err != nil {
@@ -109,6 +112,11 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 	b.warm(ctx)
 	if err := retry(ctx, func() error { return b.swap(ctx) }); err != nil {
 		return b, indexed, failed, err
+	}
+	for _, j := range jobs {
+		if err := s.q.SaveIndexJob(ctx, *j); err != nil {
+			return b, indexed, failed, err
+		}
 	}
 	select { // 等正在用旧索引的查询做完
 	case <-time.After(s.x.grace):

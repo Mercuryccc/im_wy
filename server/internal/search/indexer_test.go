@@ -101,10 +101,17 @@ func (e *env) recall(t *testing.T, m im.Message) {
 	}
 }
 
-// tasks 取走 outbox 里的建索引任务。
+// tasks 取走 outbox 里的建索引任务，别的丢掉。
 func (e *env) tasks(t *testing.T) []*task.Task {
 	t.Helper()
-	rows, err := e.conn.Query("SELECT kind, payload FROM outbox WHERE queue = ? ORDER BY id", QueueIndex)
+	out := e.take(t, QueueIndex)
+	e.exec(t, "DELETE FROM outbox")
+	return out
+}
+
+func (e *env) take(t *testing.T, queue string) []*task.Task {
+	t.Helper()
+	rows, err := e.conn.Query("SELECT kind, payload FROM outbox WHERE queue = ? ORDER BY id", queue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +129,7 @@ func (e *env) tasks(t *testing.T) []*task.Task {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	e.exec(t, "DELETE FROM outbox")
+	e.exec(t, "DELETE FROM outbox WHERE queue = ?", queue)
 	return out
 }
 

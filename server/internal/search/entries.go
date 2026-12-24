@@ -37,10 +37,17 @@ type entryJob struct {
 
 const entryBatch = 500 // 一个任务最多几个目录项
 
-// EntriesChanged 在改文件库的事务里安排更新索引，接在 space.Config.OnChange 上。
+// EntriesChanged 在改文件库的事务里安排更新索引和知识库，接在 space.Config.OnChange 上。
 func EntriesChanged(ctx context.Context, q *db.Queries, entries []int64) error {
+	now := time.Now().UTC()
 	for part := range slices.Chunk(entries, entryBatch) {
 		if _, err := task.EnqueueTo(ctx, q, KindEntry, entryJob{Entries: part}, time.Now()); err != nil {
+			return err
+		}
+		if _, err := task.EnqueueTo(ctx, q, KindKB, kbJob{Entries: part}, time.Now()); err != nil {
+			return err
+		}
+		if err := q.QueueIndexJobs(ctx, db.QueueIndexJobsParams{Now: now, Now_2: now, Ids: part}); err != nil {
 			return err
 		}
 	}

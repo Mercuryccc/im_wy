@@ -1,11 +1,58 @@
 package search
 
 import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
+	"im/server/internal/db"
+	"im/server/internal/es"
 	"im/server/internal/file"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
+
+// AI 知识库的索引（docs/api/http/ai.md「知识库索引」）：文件库里有正文的文件各一份文档，里面是切好的片段（nested），所以一个文件的
+// 片段总是一起换掉、一起删除。每个文件进没进知识库、为什么没进，记在 ai_index_jobs。
+
+// QueueKB 是建知识库索引队列的短名。
+const QueueKB = "ai.kb_index"
+
+// KindKB 是更新知识库的任务：文件库的目录项有变化，或正文抽取有了结果。
+var KindKB = task.Kind{Name: "ai.kb_index", Queue: QueueKB, Summary: func(p []byte) string {
+	var j kbJob
+	_ = json.Unmarshal(p, &j)
+	switch {
+	case j.Blob != "":
+		return "blob " + j.Blob
+	case len(j.Entries) == 1:
+		return "目录项 " + strconv.FormatInt(j.Entries[0], 10)
+	}
+	return fmt.Sprintf("%d 个目录项", len(j.Entries))
+}}
+
+type kbJob struct {
+	Entries []int64 `json:"entries,omitempty"`
+	Blob    string  `json:"blob,omitempty"` // 或者当前版本是这个 blob 的文件，32 位十六进制
+}
+
+var kb = &family{name: "im-kb", timeField: "at", tieField: "entry_id", mappings: properties(obj{
+	"entry_id": long, "file_id": long, "space_id": long, "at": date, "name": kbText,
+	"chunks": obj{"type": "nested", "dynamic": "strict", "properties": obj{"page": long, "text": kbText}},
+})}
+
+// kbText 是知识库的文字：提问是一句话，按词匹配任意几个，再按相关程度排；只有“什么”“怎么”这类词的不算匹配。
+var kbText = obj{"type": "text", "analyzer": "kb"}
+
+var kbStop = strings.Fields(`的 了 是 在 有 和 与 或 及 把 被 对 从 到 为 吗 呢 吧 啊 呀 么 我 你 您 他 她 它 我们 你们 他们 这 那 这个 那个 哪 哪个 哪些 哪里 哪儿
+	谁 几 多少 多久 什么 什么时候 怎么 怎么办 怎么样 怎样 如何 为什么 为何 是否 是不是 有没有 能不能 可不可以 可以 能 能否 要 需要 应该 应当 会 就 都 也 还 请 请问 告诉 一下`)
 
 // chunk 是一个片段。
 type chunk struct {
@@ -18,6 +65,7 @@ const (
 	chunkSlack   = 100 // 最后这么多字里有句子结尾的，在那里断开
 	chunkOverlap = 50
 	chunksMax    = 10000 // Elasticsearch 一份文档里 nested 的默认上限
+	kbBatch      = 20
 )
 
 // split 把正文切成片段，不跨页。sheet 表示是表格。
@@ -76,4 +124,152 @@ func squeeze(s string, paged, sheet bool) string {
 		prev, gap = r, 0
 	}
 	return b.String()
+}
+
+func (s *Indexer) handleKB(ctx context.Context, tasks []*task.Task) ([]error, error) {
+	b := &batch{tasks: tasks, errs: make([]error, len(tasks))}
+	texts := &textCache{texts: s.texts}
+	for i, t := range tasks {
+		var j kbJob
+		if b.errs[i] = t.Decode(&j); b.errs[i] != nil {
+			continue
+		}
+		blob, err := hex.DecodeString(j.Blob)
+		if err != nil || j.Blob != "" && len(blob) != len(file.BlobID{}) || len(j.Entries) == 0 && j.Blob == "" {
+			b.errs[i] = task.Permanent(errors.New("search: 知识库任务的内容不对"))
+			continue
+		}
+		if err := s.addKB(ctx, b, i, j.Entries, texts); err != nil {
+			return nil, err
+		}
+		if len(blob) == 0 {
+			continue
+		}
+		if err := s.entriesOfBlob(ctx, blob, func(r db.EntriesToIndexRow) error { return s.addKBFile(ctx, b, i, r, texts) }); err != nil {
+			return nil, err
+		}
+	}
+	return s.finish(ctx, b)
+}
+
+// addKB 把这些目录项里的文件加给第 i 个任务；已经彻底删除的加一条删除。
+func (s *Indexer) addKB(ctx context.Context, b *batch, i int, ids []int64, texts *textCache) error {
+	gone, err := s.eachFile(ctx, ids, func(r db.EntriesToIndexRow) error { return s.addKBFile(ctx, b, i, r, texts) })
+	for _, id := range gone {
+		b.add(i, document{family: kb, id: entryKey(id), version: deleteVersion, after: func(ctx context.Context, err error) error { return s.saveKB(ctx, id, nil, err) }})
+	}
+	return err
+}
+
+func (s *Indexer) addKBFile(ctx context.Context, b *batch, i int, r db.EntriesToIndexRow, texts *textCache) error {
+	d, job, err := s.kbDocument(ctx, r, texts)
+	if err != nil {
+		return err
+	}
+	if job != nil && job.Status == protocol.AIKBPending { // 正文抽取好以后会再来一次；上一个版本的片段先留着，检索时不会用
+		return s.saveKB(ctx, r.ID, job, nil)
+	}
+	d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
+	b.add(i, d)
+	return nil
+}
+
+// kbDocument 是一个文件在知识库里该有的文档（没有 body 的要删掉）和状态；在回收站里的没有状态。片段数在写文档时才算出来。
+func (s *Indexer) kbDocument(ctx context.Context, r db.EntriesToIndexRow, texts *textCache) (document, *db.SaveIndexJobParams, error) {
+	d := document{family: kb, at: r.UpdatedAt, id: entryKey(r.ID), version: entryVersion(r.Rev, r.TextID.Valid)}
+	if r.TrashID.Valid {
+		return d, nil, nil
+	}
+	now := time.Now().UTC()
+	job := &db.SaveIndexJobParams{EntryID: r.ID, SpaceID: r.SpaceID, FileID: r.FileID.Int64, Version: d.version, Status: protocol.AIKBDone, QueuedAt: now, UpdatedAt: now}
+	if !r.TextID.Valid {
+		return d, job, s.kbMissing(ctx, r, job)
+	}
+	d.body = obj{"entry_id": r.ID, "file_id": r.FileID.Int64, "space_id": r.SpaceID, "at": r.UpdatedAt.UnixMilli(), "name": clean(r.Name)}
+	d.load = func() (obj, int, error) {
+		t, err := texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
+		list := split(t, slices.Contains([]string{"xls", "xlsx", "et"}, file.Ext(r.Name)))
+		job.Chunks = int32(len(list)) //nolint:gosec // 不超过 chunksMax
+		return obj{"chunks": list}, len(t), err
+	}
+	return d, job, nil
+}
+
+// kbMissing 说明没有正文的文件为什么没有；还没安排过抽取的在这里补排。
+func (s *Indexer) kbMissing(ctx context.Context, r db.EntriesToIndexRow, job *db.SaveIndexJobParams) error {
+	skip := func(reason string) { job.Status, job.SkipReason = protocol.AIKBSkipped, reason }
+	fail := func(why string) { job.Status, job.Error = protocol.AIKBFailed, why }
+	switch preview := r.PreviewStatus.String; {
+	case !file.HasText(r.Name):
+		skip(protocol.AIKBSkipUnsupported)
+	case r.TextStatus.String == file.TextLocked:
+		skip(protocol.AIKBSkipEncrypted)
+	case r.TextStatus.String == file.TextReady:
+		skip(protocol.AIKBSkipNoText)
+	case r.TextStatus.String == file.TextFailed, preview == protocol.FilePreviewStatusFailed:
+		fail("读不出文字：文件损坏、太大，或处理超时")
+	case r.TextStatus.String == file.TextPending, preview == protocol.FilePreviewStatusQueued, preview == protocol.FilePreviewStatusConverting:
+		job.Status = protocol.AIKBPending
+	default:
+		job.Status = protocol.AIKBPending
+		queued, err := s.texts.QueueText(ctx, file.BlobID([]byte(r.BlobID.String)), r.Name, r.BlobSize.Int64)
+		if err != nil {
+			return err
+		}
+		if !queued {
+			fail("没有转换成 PDF：文件太大，或没有接上转换服务")
+		}
+	}
+	return nil
+}
+
+// saveKB 在写好文档以后记下状态；job 为 nil 是删掉了。err 是写文档的结果。
+func (s *Indexer) saveKB(ctx context.Context, entry int64, job *db.SaveIndexJobParams, err error) error {
+	if errors.Is(err, es.ErrUnavailable) {
+		return nil // 整批还会再来
+	}
+	if job == nil {
+		if err != nil {
+			return nil
+		}
+		return s.q.DeleteIndexJob(ctx, entry)
+	}
+	row := *job
+	if err != nil {
+		row.Status, row.SkipReason, row.Chunks, row.Error = protocol.AIKBFailed, "", 0, "写入索引时出错，原因见 im-worker 的日志"
+	}
+	return s.q.SaveIndexJob(ctx, row)
+}
+
+// allKB 读全部文件。没有正文的当场记下状态；有正文的加到 jobs，等新索引换上去以后再记。
+func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([]document, bool, error) {
+	var after int64
+	return func(ctx context.Context) ([]document, bool, error) {
+		rows, err := s.q.EntriesToReindex(ctx, db.EntriesToReindexParams{AfterID: after, Limit: filePage})
+		if err != nil || len(rows) == 0 {
+			return nil, false, err
+		}
+		after = rows[len(rows)-1].ID
+		texts := &textCache{texts: s.texts}
+		var docs []document
+		for _, r := range rows {
+			d, job, err := s.kbDocument(ctx, db.EntriesToIndexRow(r), texts)
+			if err == nil && job != nil && d.body == nil {
+				err = s.saveKB(ctx, r.ID, job, nil)
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			if d.body != nil {
+				d.after = func(_ context.Context, err error) error {
+					if err != nil && !errors.Is(err, es.ErrUnavailable) {
+						job.Status, job.Chunks, job.Error = protocol.AIKBFailed, 0, "重建时没写进索引，原因见 im-worker 的日志"
+					}
+					return nil
+				}
+				docs, *jobs = append(docs, d), append(*jobs, job)
+			}
+		}
+		return docs, true, nil
+	}
 }

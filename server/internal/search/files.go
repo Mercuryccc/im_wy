@@ -30,8 +30,15 @@ type fileJob struct {
 	Blob string `json:"blob"` // blob ID，32 位十六进制
 }
 
-// TextReady 在记下抽取结果的事务里安排更新文件索引，接在 file.Config.OnText 上。没有正文的不用更新。
+// TextReady 在记下抽取结果的事务里安排更新文件索引和知识库，接在 file.Config.OnText 上。没有正文的，知识库也要记下原因。
 func TextReady(ctx context.Context, q *db.Queries, blob file.BlobID, found bool) error {
+	if in, err := q.BlobInSpaces(ctx, blob[:]); err != nil {
+		return err
+	} else if in {
+		if _, err := task.EnqueueTo(ctx, q, KindKB, kbJob{Blob: hex.EncodeToString(blob[:])}, time.Now()); err != nil {
+			return err
+		}
+	}
 	if !found {
 		return nil
 	}
@@ -42,6 +49,7 @@ func TextReady(ctx context.Context, q *db.Queries, blob file.BlobID, found bool)
 // Texts 读抽取好的正文（file.Service 实现）。
 type Texts interface {
 	ReadText(id file.BlobID, wrapped []byte, size int64) (string, error)
+	QueueText(ctx context.Context, id file.BlobID, name string, size int64) (bool, error)
 }
 
 const (
