@@ -3,9 +3,10 @@
 import type { OpenApp } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
 import { listApps } from '../../api/open'
-import { AdminCard, AdminTable, StatusTag, failResult, type ColumnDef } from '../../components/common'
+import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { shortTime } from '../../format'
+import { useDepts } from '../org/useDepts'
 import AppIcon from './AppIcon.vue'
 import AppPanel from './AppPanel.vue'
 import { isOn, tagsOf } from './apps'
@@ -39,7 +40,16 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
-onMounted(load)
+const store = useDepts()
+onMounted(() => Promise.all([load(), store.load()]))
+
+const panel = ref<InstanceType<typeof AppPanel>>()
+/** 换一个应用看：正在改的还没有保存时先问；正在保存时不换。 */
+async function pick(app: OpenApp): Promise<void> {
+  if (app.id === currentId.value || panel.value?.saving) return
+  if (panel.value?.dirty && !(await confirmDanger(`“${current.value?.name}”的修改还没有保存，换到“${app.name}”？`, { title: '还没有保存', detail: '换过去以后，刚才的修改就没有了。', confirmText: '不保存' }))) return
+  currentId.value = app.id
+}
 
 const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) => (a.id === app.id ? app : a)))
 </script>
@@ -63,7 +73,7 @@ const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) =>
         :loading="loading"
         :empty-text="failed ? '没有取到应用' : '还没有登记应用'"
         :current-key="currentId"
-        @pick="(a) => (currentId = a.id)"
+        @pick="pick"
       >
         <template #cell-name="{ row }">
           <button
@@ -98,8 +108,10 @@ const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) =>
     </AdminCard>
     <AppPanel
       v-if="current"
+      ref="panel"
       :key="current.id"
       :app="current"
+      :store="store"
       @changed="replace"
       @stale="load"
     />

@@ -3,7 +3,7 @@ import { ApiError } from '@im/core'
 import type { OpenApp } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AppsPage from '../open/AppsPage.vue'
-import { byText, click, open, reset, settle } from './fake'
+import { DEPTS, byText, choose, click, fill, open, pageText, reset, settle, shows } from './fake'
 import { on, sent } from './fake-client'
 import { app } from './open-data'
 
@@ -21,6 +21,8 @@ beforeEach(() => {
     app({ id: 8, name: '通讯录导出', scopes: ['contact:read'], status: 'disabled', icon_url: '/api/v1/apps/8/icon?v=2' }),
   ]
   on('GET /admin/apps', () => ({ items: apps }))
+  on('GET /admin/depts', () => ({ items: DEPTS }))
+  for (const a of apps) on(`GET /admin/apps/${a.id}`, () => apps.find((x) => x.id === a.id))
 })
 
 describe('应用列表和详情', () => {
@@ -73,5 +75,102 @@ describe('应用列表和详情', () => {
     await click('.el-message-box button', '停用应用')
     await settle()
     expect(sent('GET /admin/apps')).toHaveLength(before + 1)
+  })
+})
+
+describe('修改应用', () => {
+  const patched = (id = 7): unknown[] => sent(`PATCH /admin/apps/${id}`)
+  const box = (label: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
+  const saving = (): HTMLButtonElement => byText('.panel button', '保存') as HTMLButtonElement
+  /** 打开“备份脚本”；保存时把改的项合进去再返回，和服务端一样。 */
+  async function backup(): Promise<void> {
+    on('PATCH /admin/apps/7', ({ visible_scope, group_ids, ...rest }: Partial<OpenApp>) => {
+      apps = apps.map((a) => (a.id === 7 ? { ...a, ...rest, updated_at: '2026-12-20T01:00:00Z', ...(visible_scope && { visible_scope: { ...visible_scope, depts: [], users: [] } }), ...(group_ids && { group_ids, groups: group_ids.map((id) => ({ id, name: '监控告警群' })) }) } : a))
+      return apps[1]
+    })
+    await open(AppsPage)
+    await click('.list button', '备备份脚本')
+  }
+
+  it('只提交改过的项，保存后不能再点', async () => {
+    on('GET /admin/apps/group-options', () => ({ items: [{ id: 1031, name: '监控告警群', member_count: 9 }] }))
+    await backup()
+    expect(saving().disabled).toBe(true)
+    await fill('部门和联系人', ' 信息技术部 张伟 ')
+    await choose('可发消息的群', '监控', '监控告警群')
+    await fill('IP 白名单', '10.10.2.0/24，10.10.2.0/24\n10.10.3.7\n')
+    await click('.panel button', '全部人员')
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ contact: '信息技术部 张伟', group_ids: [1031], ip_allowlist: ['10.10.2.0/24', '10.10.3.7'], visible_scope: { all: true, dept_ids: [], user_ids: [] } }])
+    expect(text('.panel .name')).toContain('对接方 信息技术部 张伟')
+    expect(box('IP 白名单').value).toBe('10.10.2.0/24\n10.10.3.7')
+    expect(saving().disabled).toBe(true)
+  })
+
+  it('开单点登录：默认 OIDC，要填回跳地址；去掉发消息时不带群', async () => {
+    apps[1] = { ...apps[1]!, group_ids: [1031], groups: [{ id: 1031, name: '监控告警群' }] }
+    await backup()
+    for (const label of ['单点登录（OIDC / CAS）', '发消息（通知和卡片消息）', '上传文件']) await click('.panel .el-checkbox', label)
+    await click('.panel button', '保存')
+    await shows('单点登录的应用必须填')
+    await fill('登录回跳地址', 'http://a.unit.local/cb')
+    await click('.panel button', '保存')
+    await shows('每行一个以 https:// 开头的地址')
+    expect(patched()).toEqual([])
+    await fill('登录回跳地址', 'https://a.unit.local/cb?x=1,2\nhttps://b.unit.local/cb')
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ scopes: ['sso:login'], group_ids: [], sso_protocol: 'oidc', redirect_uris: ['https://a.unit.local/cb?x=1,2', 'https://b.unit.local/cb'] }])
+  })
+
+  it('没有填的、写错的不提交；接口说不对的写在那一项下面', async () => {
+    await backup()
+    await fill('例如 巡检脚本', ' ')
+    await fill('IP 白名单', '10.10.2.0/24 abc')
+    await click('.panel button', '保存')
+    for (const part of ['请填写名称', '“abc”不是 IP 地址或 IP 段']) await shows(part)
+    await fill('IP 白名单', '')
+    await click('.panel button', '保存')
+    await shows('调用开放接口的应用必须限定来源 IP')
+    expect(patched()).toEqual([])
+    on('PATCH /admin/apps/7', () => {
+      throw new ApiError(409, 'conflict', '已经有叫“巡检”的应用')
+    })
+    await fill('例如 巡检脚本', '巡检')
+    await fill('IP 白名单', '10.10.3.7')
+    await click('.panel button', '保存')
+    await shows('已经有叫“巡检”的应用')
+    expect(saving().disabled).toBe(false)
+  })
+
+  it('别人刚改过：不同的项一起保留，同一项不提交并说明', async () => {
+    await backup()
+    await fill('部门和联系人', '运维组')
+    apps[1] = { ...apps[1]!, desc: '别人写的说明' }
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ contact: '运维组' }])
+    expect(document.querySelector<HTMLInputElement>('[placeholder^="员工在应用信息"]')!.value).toBe('别人写的说明')
+    await fill('部门和联系人', '甲')
+    apps[1] = { ...apps[1]!, contact: '乙' }
+    await click('.panel button', '保存')
+    expect(patched()).toHaveLength(1)
+    expect(pageText()).toContain('这个应用刚被别人改过：“对接方”已换成最新的')
+    expect(text('.panel .name')).toContain('对接方 乙')
+  })
+
+  it('没有保存就换应用要先问；停用不影响正在改的内容', async () => {
+    on('POST /admin/apps/7/disable', () => ({ ...apps[1], status: 'disabled' }))
+    await backup()
+    await fill('部门和联系人', '运维组')
+    await click('.list button', '单单点登录测试系统')
+    expect(document.querySelector('.el-message-box')?.textContent).toContain('“备份脚本”的修改还没有保存，换到“单点登录测试系统”？')
+    await click('.el-message-box button', '取消')
+    expect(text('.panel .name h2')).toBe('备份脚本')
+    await click('.panel button', '停用应用')
+    await click('.el-message-box button', '停用应用')
+    byText('.panel button', '启用应用')
+    expect(document.querySelector<HTMLInputElement>('[placeholder="部门和联系人"]')!.value).toBe('运维组')
+    await click('.list button', '单单点登录测试系统')
+    await click('.el-message-box button', '不保存')
+    expect(text('.panel .name h2')).toBe('单点登录测试系统')
   })
 })

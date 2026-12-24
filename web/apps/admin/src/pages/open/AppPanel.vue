@@ -1,20 +1,67 @@
 <script setup lang="ts">
-/** 应用详情（原型 AdminApps 右边的卡片）：凭证、停用和启用。 */
+/**
+ * 应用详情（原型 AdminApps 右边的卡片）：凭证、可以改的内容、停用和启用。
+ * 保存前取最新的，只提交改过的项；别人刚改了同一项时不提交（见 api/merge.ts）。
+ */
 import type { OpenApp } from '@im/protocol'
-import { ref } from 'vue'
-import { switchApp } from '../../api/open'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { changedByOthers, merge, type Merged } from '../../api/merge'
+import { getApp, switchApp, updateApp } from '../../api/open'
 import { AdminCard, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { copyText } from '../../copy'
 import { shortTime } from '../../format'
+import type { DeptStore } from '../org/useDepts'
+import AppForm from './AppForm.vue'
 import AppIcon from './AppIcon.vue'
 import { isOn } from './apps'
+import { FIELD_NAMES, bodyOf, draftOf, knownDepts, problems, saveErrors, tidy, type Draft, type Problems } from './draft'
 
-const props = defineProps<{ app: OpenApp }>()
+const props = defineProps<{ app: OpenApp; store: DeptStore }>()
 /** changed 带上改过的应用；stale 是列表旧了，要重新取。 */
 const emit = defineEmits<{ changed: [app: OpenApp]; stale: [] }>()
 
 const busy = ref(false)
+const saving = ref(false)
+/** 打开编辑时的应用：和它比，看自己改了什么、别人改了什么。 */
+const base = shallowRef(props.app)
+const draft = ref(draftOf(props.app))
+const errors = ref<Problems>({})
+const compare = (latest: OpenApp): Merged<Draft> => merge(draftOf(base.value), tidy(draft.value), draftOf(latest))
+const dirty = computed(() => !!compare(base.value).patch)
+defineExpose({ dirty, saving })
+
+/** 换成最新的：没改过的项跟着变，正在改的留着；两边都改了的用最新的并说明。 */
+function sync(latest: OpenApp): Merged<Draft> {
+  const merged = compare(latest)
+  base.value = latest
+  draft.value = merged.next
+  if (merged.clash.length) failResult(changedByOthers('这个应用', merged, (k) => FIELD_NAMES[k]))
+  return merged
+}
+watch(() => props.app, sync)
+
+async function save(): Promise<void> {
+  errors.value = problems(draft.value)
+  if (Object.keys(errors.value).length) return
+  saving.value = true
+  try {
+    let app = await getApp(props.app.id)
+    const { patch, clash } = sync(app)
+    if (!clash.length) {
+      if (patch) app = await updateApp(app.id, bodyOf(patch))
+      base.value = app
+      draft.value = draftOf(app)
+      okResult(`已保存“${app.name}”，立即生效`)
+    }
+    emit('changed', app)
+  } catch (e) {
+    errors.value = saveErrors(e)
+    if (!Object.keys(errors.value).length) failResult(e)
+  } finally {
+    saving.value = false
+  }
+}
 
 async function toggle(): Promise<void> {
   const { id, name } = props.app
@@ -86,18 +133,33 @@ async function toggle(): Promise<void> {
         />旧凭证 {{ shortTime(app.old_secret_expires_at) }} 失效，请提醒对接方尽快更换
       </p>
     </div>
-    <slot />
+    <!-- 提交的是点“保存”时的内容：保存完之前不能再改 -->
+    <AppForm
+      v-model="draft"
+      :inert="saving || undefined"
+      :store="store"
+      :errors="errors"
+      :known="knownDepts(base)"
+    />
     <template #foot>
       <el-button
         :type="isOn(app) ? 'danger' : 'default'"
         :plain="isOn(app)"
         :loading="busy"
+        :disabled="saving"
         @click="toggle"
       >
         {{ isOn(app) ? '停用应用' : '启用应用' }}
       </el-button>
       <span class="fill" />
-      <slot name="save" />
+      <el-button
+        type="primary"
+        :loading="saving"
+        :disabled="!dirty || busy"
+        @click="save"
+      >
+        保存
+      </el-button>
     </template>
   </AdminCard>
 </template>
