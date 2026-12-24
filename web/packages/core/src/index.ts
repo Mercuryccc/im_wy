@@ -169,7 +169,7 @@ export {
   type SystemTextContext,
   type TextSegment,
 } from './present'
-export { WsTransport, type WsStatus, type KickedInfo, type UpgradeInfo, type WsTransportOptions } from './ws'
+export { WsRequestError, WsTransport, type WsStatus, type KickedInfo, type UpgradeInfo, type WsTransportOptions } from './ws'
 export { createClient, isConnected, type ImClient, type ImState, type LanInfo, type CreateClientOptions } from './client'
 export { HlcClock, parseHlc, encodeHlc, compareHlc, compareMessageOrder, type HlcValue } from './hlc'
 export { uuid7, isUuid7 } from './uuid7'

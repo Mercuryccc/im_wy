@@ -35,6 +35,7 @@ import {
 } from '@im/core'
 import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
+import { aiAppId, keepAiApp, resumeAi, startAi, stopAi } from './ai'
 import { appSender, clearApps, keepApps, refreshApps } from './apps'
 import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
@@ -45,7 +46,7 @@ import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
 import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfers } from './transfers'
 
-export type View = 'messages' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
+export type View = 'messages' | 'ai' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
 export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id), nameOf: (id) => nameOf(id), prefetch: !!desktopStore })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
@@ -63,8 +64,6 @@ const state = reactive({
   bookTick: 0,
   /** 当前会话的成员 / 已读快照更新计数。 */
   metaTick: 0,
-  /** AI 助手的应用 ID（/ai/status）；拿到之前 AI 对话按普通应用会话显示。 */
-  aiAppId: undefined as number | undefined,
   orgReady: false,
   orgFailed: false,
 })
@@ -147,13 +146,20 @@ function lastTime(conv: StoredConversation): number {
   return last ? messageTime(last) : 0
 }
 
+/** 是不是 AI 对话；还不知道 AI 助手的应用 ID 时按普通应用会话算。 */
+function isAiConv(conv: StoredConversation): boolean {
+  return conv.type === 'app' && aiAppId.value !== undefined && conv.peer_app_id === aiAppId.value
+}
+
+/** AI 对话，最近的在前。 */
+export const aiConvs = computed(() => state.conversations.filter(isAiConv).sort((a, b) => lastTime(b) - lastTime(a)))
+
 /** 展示用的会话列表：AI 对话折叠成一个“AI 助手”入口（ai.md：未读求和，摘要取最近一个）。 */
 export const convEntries = computed<ConvEntry[]>(() => {
-  const ai = state.aiAppId
   const list: ConvEntry[] = []
   let aiEntry: ConvEntry | undefined
   for (const conv of state.conversations) {
-    if (ai !== undefined && conv.type === 'app' && conv.peer_app_id === ai) {
+    if (isAiConv(conv)) {
       if (!aiEntry) {
         aiEntry = { kind: 'ai', conv, unread: 0 }
         list.push(aiEntry)
@@ -168,16 +174,13 @@ export const convEntries = computed<ConvEntry[]>(() => {
 })
 
 export const totalUnread = computed(() => convEntries.value.reduce((sum, e) => sum + e.unread, 0))
-/** 有没有可打开的 AI 对话（导航栏「AI 助手」在没有时给出提示）。 */
-export const hasAiEntry = computed(() => convEntries.value.some((e) => e.kind === 'ai'))
 export const meId = computed(() => state.meId)
 /** 通讯录更新计数：直接读 book 的计算属性依赖它（OrgBook 本身不是响应式的）。 */
 export const bookTick = computed(() => state.bookTick)
 /** 通讯录是否已取到（第一次上线后同步；接口没就绪时失败，通讯录给出重试）。 */
 export const orgReady = computed(() => state.orgReady)
 export const orgFailed = computed(() => state.orgFailed)
-/** AI 助手的应用 ID（/ai/status）；拿到之前是 undefined。 */
-export const aiAppId = computed(() => state.aiAppId)
+export { aiAppId }
 /** 某个人的头像版本；通讯录里看不到的人没有。 */
 export function avatarOf(userId: number): number | undefined {
   void state.bookTick
@@ -241,6 +244,7 @@ export function start(): void {
   void desktopStore?.open(state.meId)
   engine.start()
   startDirect(engine, (id) => !!book.user(id)) // 停用的人不在通讯录里
+  startAi()
   presence.clear()
   ownTexts.clear()
   extraNames.clear()
@@ -248,6 +252,7 @@ export function start(): void {
 
   if (desktopStore) {
     void restoreCached()
+    void keepAiApp(() => engine.store.getMeta(AI_APP_KEY), (id) => void engine.store.putMeta(AI_APP_KEY, id))
     void keepApps(() => engine.store.getMeta(APPS_KEY), (data) => void engine.store.putMeta(APPS_KEY, data))
   }
 
@@ -294,6 +299,7 @@ function hasAdminRole(roles: ReadonlyArray<{ role: string }>): boolean {
 
 const ORG_BOOK_KEY = 'org.book'
 const APPS_KEY = 'apps'
+const AI_APP_KEY = 'ai.app'
 
 /** 桌面端：先显示本机缓存的会话和通讯录，不等服务器。 */
 async function restoreCached(): Promise<void> {
@@ -325,6 +331,7 @@ export function stop(): void {
   orgLoaded = false
   idleReported = false
   stopDirect()
+  stopAi()
   engine.stop()
   openToken += 1 // 还在路上的成员名单、已读不再写进来
   book.clear()
@@ -334,12 +341,14 @@ export function stop(): void {
   meta.hasMore = true
   state.meId = 0
   state.conversations = []
-  state.aiAppId = undefined
   state.orgReady = false
   state.orgFailed = false
   activeDetail.value = undefined
   activeMessages.value = []
   activeConvId.value = 0
+  watching = 0
+  openedIn.clear()
+  Object.assign(lastOpened, { messages: 0, ai: 0 })
   locateTarget.value = undefined
   isAdmin.value = false
   searcher.reset()
@@ -367,13 +376,13 @@ function onOnline(): void {
   // 断线期间可能错过了 stickers_changed：下次打开表情面板时重新取
   markStickersStale()
   refreshApps()
-  // 断线期间 conv.watch 失效：只在消息页才重新声明，不把正在看通讯录或设置的人带回来
-  if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
+  resumeAi()
+  // 断线期间 conv.watch 失效：只在有聊天区的页面才重新声明，不把正在看通讯录或设置的人带回来
+  if (chatting(view.value) && activeConvId.value) void activate(activeConvId.value)
   if (!adminLoaded) loadAdmin()
   if (!orgLoaded) {
     orgLoaded = true
     void loadOrg()
-    void loadAiAppId()
   }
 }
 
@@ -404,16 +413,6 @@ export async function refreshConversation(convId: number): Promise<void> {
     await refreshConversations()
   } catch {
     /* 取不到就沿用本地资料 */
-  }
-}
-
-async function loadAiAppId(): Promise<void> {
-  if (state.aiAppId !== undefined) return
-  try {
-    const res = await im.rest.get<{ app_id?: number }>('/ai/status')
-    if (typeof res.app_id === 'number') state.aiAppId = res.app_id
-  } catch {
-    /* AI 不可用或接口未就绪：AI 对话按普通应用会话显示 */
   }
 }
 
@@ -460,9 +459,38 @@ let activation: Promise<void> = Promise.resolve()
 /** 打开着的会话最近一次补拉失败了：再点一次这个会话就重新拉。 */
 let pullFailed = false
 
+// ---- 有聊天区的两个页面：消息页、AI 助手页。各自记住离开时开着的会话，换页面时换回来 ----
+
+type ChatView = 'messages' | 'ai'
+
+function chatting(v: View): v is ChatView {
+  return v === 'messages' || v === 'ai'
+}
+
+/** 还没有资料的会话按打开它的页面算。 */
+const openedIn = new Map<number, ChatView>()
+/** 两个页面各自最后开着的会话；AI 助手页的 0 是新对话。 */
+const lastOpened: Record<ChatView, number> = { messages: 0, ai: 0 }
+/** 声明了正在看的会话。 */
+let watching = 0
+
+/** 会话该在哪个页面打开；不知道时没有。 */
+function pageOf(convId: number): ChatView | undefined {
+  const conv = activeDetail.value?.id === convId ? activeDetail.value : state.conversations.find((c) => c.id === convId)
+  if (!conv || (conv.type === 'app' && aiAppId.value === undefined)) return openedIn.get(convId)
+  return isAiConv(conv) ? 'ai' : 'messages'
+}
+
+function stopWatching(): void {
+  watching = 0
+  void engine.closeConversation()
+}
+
 /** 切换当前会话：清掉上一个会话的消息、成员和已读快照（资料在 activate 里取）。 */
 function switchTo(convId: number): void {
   if (activeConvId.value === convId) return
+  const page = activeConvId.value ? pageOf(activeConvId.value) : undefined
+  if (page) lastOpened[page] = activeConvId.value
   activeConvId.value = convId
   activeDetail.value = undefined
   activeMessages.value = []
@@ -472,17 +500,18 @@ function switchTo(convId: number): void {
 }
 
 /**
- * 打开或重新声明会话：先显示本机消息 → conv.watch、补拉 → 取成员与已读位置。不改当前页面；只在消息页上调用。
+ * 打开或重新声明会话：先显示本机消息 → conv.watch、补拉 → 取成员与已读位置。不改当前页面；只在有聊天区的页面上调用。
  * 补拉可能要等后台正在拉的那一次，也可能失败：都不耽误显示本机消息，失败了照样取成员和已读。
  */
 function activate(convId: number): Promise<void> {
   const token = ++openToken
   pullFailed = false
+  watching = convId
   const show = async () => {
     const list = await engine.listMessages(convId)
     if (token !== openToken) return
     activeMessages.value = list
-    if (view.value === 'messages') viewDirect(convId)
+    if (chatting(view.value)) viewDirect(convId)
     rememberOwnTexts(list)
     seenSystemSeq.set(convId, newestSystemSeq(list))
   }
@@ -492,15 +521,15 @@ function activate(convId: number): Promise<void> {
     if (!activeDetail.value) await refreshConversation(convId)
     if (token !== openToken) return
     await show()
-    // 连接还没建立时不碰 socket：上线后 onOnline 会重新声明。已经离开消息页的不再声明
-    if (token === openToken && view.value === 'messages' && isConnected(im.state)) {
+    // 连接还没建立时不碰 socket：上线后 onOnline 会重新声明。已经去了别的页面的不再声明
+    if (token === openToken && chatting(view.value) && isConnected(im.state)) {
       const error = await engine.openConversation(convId).then(() => undefined, (e: unknown) => e ?? true)
       await show()
       // 断线的横幅上已经写了；连接还在的要说出来，不然空白的聊天区像是没有聊过
       if (error && token === openToken && isConnected(im.state)) {
         pullFailed = true
         // 已经去了别的页面的不说：那里没有“这个会话”，回到消息页会重新拉
-        if (view.value === 'messages') toast(activeMessages.value.length ? '最新的消息没有取到，再点一次这个会话重试' : '消息没有取到，再点一次这个会话重试', 'bad', 4000)
+        if (chatting(view.value)) toast(activeMessages.value.length ? '最新的消息没有取到，再点一次这个会话重试' : '消息没有取到，再点一次这个会话重试', 'bad', 4000)
       }
     }
     if (token !== openToken) return
@@ -517,7 +546,7 @@ function activate(convId: number): Promise<void> {
  * 确认整个会话里都没有普通消息了，就按最大序号报一次已读。
  */
 async function clearStaleMention(convId: number, token: number): Promise<void> {
-  const looking = () => token === openToken && view.value === 'messages' && document.visibilityState === 'visible' && isConnected(im.state)
+  const looking = () => token === openToken && chatting(view.value) && document.visibilityState === 'visible' && isConnected(im.state)
   const readable = (list: StoredMessage[]) => list.some((m) => m.seq !== undefined && m.kind !== 'system' && !m.recalled)
   const conv = await engine.getConversation(convId)
   if (!conv || !looking() || (conv.mention_seq ?? 0) <= (conv.read_seq ?? 0) || readable(activeMessages.value)) return
@@ -536,30 +565,51 @@ export function refreshCards(convId: number, msgIds: string[]): Promise<void> {
   return engine.refreshCards(convId, async () => (await im.convs.history(convId, { msg_ids: msgIds })).items as StoredMessage[])
 }
 
-/** 打开会话；在别的页面时切回消息页。已经在消息页开着这个会话、消息也取到了就不动（回到消息页的重新声明见下面的 watcher）。 */
-export async function openConversation(convId: number): Promise<void> {
+/** 打开会话；不在它的页面时切过去（AI 对话在 AI 助手页，其余在消息页）。已经开着、消息也取到了就不动（回到页面的重新声明见下面的 watcher）。 */
+export async function openConversation(convId: number, page: ChatView = pageOf(convId) ?? 'messages'): Promise<void> {
   if (!convId || !im.user) return
-  if (view.value === 'messages' && activeConvId.value === convId && !pullFailed) return
-  if (view.value === 'messages') return activate(convId)
-  // 从别的页面回来：先换成要打开的会话，再切页面——view 的 watcher 声明的就是它，等它完成即可
+  openedIn.set(convId, page)
+  if (view.value === page && activeConvId.value === convId && !pullFailed) return
+  if (view.value === page) return activate(convId)
+  // 从别的页面过来：先换成要打开的会话，再切页面——view 的 watcher 声明的就是它，等它完成即可
   switchTo(convId)
-  view.value = 'messages'
+  view.value = page
   return activation
 }
 
-// 离开消息页＝关闭聊天区：声明不再看任何会话；回来时重新声明并重取已读位置（ws.md「conv.watch」）。
+/** AI 助手页的“新对话”：先不建立，第一次提问时再建。 */
+export function newAiChat(): void {
+  openToken += 1 // 还在路上的不再写进来
+  if (activeConvId.value) switchTo(0)
+  lastOpened.ai = 0
+  if (view.value === 'ai') stopWatching()
+  else view.value = 'ai'
+}
+
+// 离开有聊天区的页面＝关闭聊天区：声明不再看任何会话；回来时重新声明并重取已读位置（ws.md「conv.watch」）。
 // sync：openConversation 切回消息页时靠这里完成声明，同一次打开不会声明两遍。
 watch(
   view,
   (now, was) => {
-    if (now === 'messages') {
-      if (activeConvId.value) void activate(activeConvId.value)
-    } else if (was === 'messages') {
-      void engine.closeConversation()
+    if (!chatting(now)) {
+      if (chatting(was)) stopWatching()
+      return
     }
+    const page = activeConvId.value ? pageOf(activeConvId.value) : undefined
+    if (!activeConvId.value || (page && page !== now)) switchTo(lastOpened[now])
+    if (!activeConvId.value) {
+      if (watching) stopWatching()
+    } else if (watching !== activeConvId.value) void activate(activeConvId.value)
   },
   { flush: 'sync' },
 )
+
+/** 打开之后才知道它是不是 AI 对话（从搜索、通知、地址栏打开的）：换到它该在的页面。 */
+watch([activeConversation, aiAppId], () => {
+  const conv = activeConversation.value
+  const page = conv && pageOf(conv.id)
+  if (page && chatting(view.value)) view.value = page
+})
 
 async function loadConversationMeta(convId: number, token: number): Promise<void> {
   // 已退出、被移出、已解散：本人不再是成员，成员和已读接口会拒绝（403）。不再请求，
@@ -645,15 +695,12 @@ export function openDeptGroup(deptId: number): Promise<void> {
   return openConversation(convId)
 }
 
-/** 点“AI 助手”入口：打开最近的一个 AI 对话（AI 助手页由「对话助手界面」交付后替换）。 */
-export function openAiEntry(): boolean {
-  const ai = state.aiAppId
-  const latest = state.conversations
-    .filter((c) => c.type === 'app' && (ai === undefined || c.peer_app_id === ai))
-    .sort((a, b) => lastTime(b) - lastTime(a))[0]
-  if (!latest) return false
-  void openConversation(latest.id)
-  return true
+/** 点“AI 助手”入口：回到上次开着的对话，没有就打开最近的一个，一个都没有是新对话。 */
+export function openAiEntry(): void {
+  if (view.value === 'ai') return
+  const open = activeConvId.value && pageOf(activeConvId.value) === 'ai' ? activeConvId.value : lastOpened.ai || aiConvs.value[0]?.id
+  if (open) void openConversation(open, 'ai')
+  else view.value = 'ai'
 }
 
 // ---- 消息事件 ----
@@ -668,7 +715,7 @@ async function onEngineMessages(convId: number): Promise<void> {
   const [list, pushedReads] = await Promise.all([engine.listMessages(convId), engine.listMemberReads(convId)])
   if (token !== openToken) return
   activeMessages.value = list
-  if (view.value === 'messages') viewDirect(convId)
+  if (chatting(view.value)) viewDirect(convId)
   if (pushedReads.length) mergeReads(pushedReads)
   rememberOwnTexts(list)
   // 新的 system 消息（成员、群资料变化）：重新取会话资料与成员列表
@@ -728,7 +775,7 @@ function looking(): boolean {
 function considerNotice(msg: StoredMessage): void {
   const visible = document.visibilityState === 'visible'
   // 打开着的会话：在看就不提醒；窗口在后台时有页面外的渠道才提醒
-  if (msg.conv_id === activeConvId.value && view.value === 'messages' && visible && (looking() || !systemNotify.current.available())) return
+  if (msg.conv_id === activeConvId.value && chatting(view.value) && visible && (looking() || !systemNotify.current.available())) return
   const mine = msg.sender_kind === 'user' && msg.sender_id === state.meId
   if (mine || msg.recalled) return
   const content = (msg.content ?? {}) as { mentions?: number[]; mention_all?: boolean; event?: string }
@@ -1035,7 +1082,7 @@ export async function locateMessage(convId: number, seq?: number, msgId?: string
   const mine = ++locating
   await openConversation(convId)
   if (!msgId && seq === undefined) return
-  const here = () => mine === locating && epoch === engine.epoch && activeConvId.value === convId && view.value === 'messages'
+  const here = () => mine === locating && epoch === engine.epoch && activeConvId.value === convId && chatting(view.value)
   // 刚推送来的可能已经入库、还没显示：按本机存着的找
   const jump = async () => {
     const list = await engine.listMessages(convId)
@@ -1195,11 +1242,11 @@ function onVisibility(): void {
   } else {
     lastActive = Date.now()
     setIdle(false)
-    if (view.value === 'messages' && activeConvId.value) void activate(activeConvId.value)
+    if (chatting(view.value) && activeConvId.value) void activate(activeConvId.value)
   }
 }
 
-// ---- 地址栏（#/messages/1024、#/contacts、#/files/3/880、#/settings/appear、#/search/1024?q=评审）：刷新后回到原处，也能直接点链接 ----
+// ---- 地址栏（#/messages/1024、#/ai/3120、#/contacts、#/files/3/880、#/settings/appear、#/search/1024?q=评审）：刷新后回到原处，也能直接点链接 ----
 
 /** 直接用浏览器打开文件库或公告的链接（https://<服务器>/spaces/3/entries/901、/notices/88）：换成页面内的地址，登录后停在那里。 */
 function takeAppLink(): void {
@@ -1218,10 +1265,10 @@ function readHash(): void {
   const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?')
   const parts = path.split('/').filter(Boolean)
   const id = Number(parts[1])
-  if (parts[0] === 'messages') {
-    // 带会话 ID 时由 openConversation 负责切回消息页，免得先把上一个会话声明一遍
-    if (id) void openConversation(id)
-    else view.value = 'messages'
+  if (parts[0] === 'messages' || parts[0] === 'ai') {
+    // 带会话 ID 时由 openConversation 负责切换页面，免得先把上一个会话声明一遍
+    if (id) void openConversation(id, pageOf(id) ?? parts[0])
+    else view.value = parts[0]
   } else if (parts[0] === 'files') {
     filesPath.value = parts.slice(1).join('/')
     view.value = 'files'
@@ -1238,7 +1285,7 @@ function readHash(): void {
 }
 
 function writeHash(): void {
-  let sub = view.value === 'messages' ? String(activeConvId.value || '') : view.value === 'settings' ? settingsSection.value : ''
+  let sub = chatting(view.value) ? String(activeConvId.value || '') : view.value === 'settings' ? settingsSection.value : ''
   if (view.value === 'files') sub = filesPath.value
   if (view.value === 'notices') sub = noticesPath.value
   if (view.value === 'search') sub = searchConvId.value ? String(searchConvId.value) : ''
