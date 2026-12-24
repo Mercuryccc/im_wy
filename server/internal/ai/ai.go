@@ -65,9 +65,10 @@ type Settings interface {
 // Service 是 AI 助手的业务。
 type Service struct {
 	Config
-	q      *db.Queries
-	models *client
-	pool   *pool
+	q       *db.Queries
+	longest time.Duration // 一次生成最多多久
+	models  *client
+	pool    *pool
 }
 
 // New 返回 Service。
@@ -78,7 +79,7 @@ func New(c Config) *Service {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
-	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now)}
+	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now), longest: generateMax}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }

@@ -1,0 +1,174 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"im/server/internal/protocol"
+)
+
+// at 把提供方的地址换成假的模型服务。
+func (e *env) at(t *testing.T, id int64, m *fakeModel, more string) {
+	t.Helper()
+	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", id), fmt.Sprintf(`{"base_url":%q%s}`, m.URL, more), 200, nil)
+}
+
+// run 生成一次，返回收到的进展，写成“排1 用big(备) 文字… 结果”。
+func (e *env) run(ctx context.Context, modelID string, on func(event string)) string {
+	var out []string
+	add := func(s string) {
+		out = append(out, s)
+		if on != nil {
+			on(s)
+		}
+	}
+	err := e.svc.Run(ctx, Call{UserID: li, Feature: "chat", ModelID: modelID, Messages: []Message{{"user", "问题"}}}, Sink{
+		Queued: func(pos int) { add(fmt.Sprintf("排%d", pos)) },
+		Start:  func(m protocol.AIModelUsed) { add("用" + m.Name + map[bool]string{true: "(备)"}[m.Fallback]) },
+		Text:   add,
+	})
+	var x *Error
+	switch {
+	case err == nil:
+		add("完")
+	case errors.As(err, &x):
+		add(strings.TrimSpace(x.Body.Code + " " + x.Body.Msg))
+	default:
+		add(err.Error())
+	}
+	return strings.Join(out, " ")
+}
+
+func TestRun(t *testing.T) {
+	e := newEnv(t)
+	first, second := e.provider(t, "First", "intranet", "big"), e.provider(t, "Second", "intranet", "old")
+	e.setRoute(t, "chat", ref{first, "big"}.id(), ref{second, "old"}.id(), "")
+	check := func(what string, a, b http.HandlerFunc, want string, rows ...string) {
+		t.Helper()
+		e.at(t, first, newModel(t, a), "")
+		e.at(t, second, newModel(t, b), "")
+		if got := e.run(t.Context(), "", nil); got != want {
+			t.Errorf("%s = %q，应为 %q", what, got, want)
+		}
+		for i, r := range rows {
+			rows[i] = fmt.Sprintf("21 chat %s", strings.NewReplacer("首:", fmt.Sprintf("%d:", first), "备:", fmt.Sprintf("%d:", second)).Replace(r))
+		}
+		if got := e.usage(t); !slices.Equal(got, rows) {
+			t.Errorf("%s，调用记录 = %q，应为 %q", what, got, rows)
+		}
+	}
+	const down = "ai_unavailable AI 服务暂时不可用，请稍后再试；聊天不受影响。"
+	check("首选正常", says("你", "好"), says("不该用到"), "用big 你 好 完", "首:big 30+12 ok")
+	check("首选出错，换备选", status4(500, ""), says("好"), "用old(备) 好 完", "首:big 0+0 error", "备:old 30+12 ok")
+	check("都出错", status4(500, ""), status4(429, ""), down, "首:big 0+0 error", "备:old 0+0 error")
+	check("已经输出文字，不换", func(w http.ResponseWriter, _ *http.Request) { send(w, `{"choices":[{"delta":{"content":"你"}}]}`) }, says("不该用到"),
+		"用big 你 ai_unavailable 生成中断，请重试", "首:big 2+1 error")
+	check("内容不合适，不换", status4(400, ""), says("不该用到"), "ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
+
+	// 用户停止：已经输出的留着，用量按输出的估算。
+	ctx, cancel := context.WithCancel(t.Context())
+	e.at(t, first, newModel(t, starts("一二三")), "")
+	if got := e.run(ctx, "", func(s string) {
+		if s == "一二三" {
+			cancel()
+		}
+	}); got != "用big 一二三 context canceled" {
+		t.Errorf("停止 = %q", got)
+	}
+	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:big 2+3 stopped", first)}) {
+		t.Errorf("停止，调用记录 = %q", got)
+	}
+	if l := e.svc.pool.lane(first); l.busy != 0 || l.fails != 0 {
+		t.Errorf("停止不算失败，位置要让出来：%+v", l)
+	}
+
+	if err := e.svc.Check(t.Context(), li, "chat", ""); err != nil {
+		t.Errorf("可以发起 = %v", err)
+	}
+	var x *Error
+	if err := e.svc.Check(t.Context(), li, "kb", ""); !errors.As(err, &x) || x.Body.Code != protocol.CodeAIUnavailable {
+		t.Errorf("没有配置的能力 = %v", err)
+	}
+}
+
+func TestRunOverload(t *testing.T) {
+	e := newEnv(t)
+	first, second := e.provider(t, "First", "intranet", "big", "small"), e.provider(t, "Second", "intranet", "old")
+	e.setRoute(t, "chat", ref{first, "big"}.id(), ref{second, "old"}.id(), "", ref{first, "small"}.id())
+	a, b := newModel(t, says("甲")), newModel(t, says("乙"))
+	e.at(t, first, a, `,"max_concurrency":1`)
+	e.at(t, second, b, `,"max_concurrency":1`)
+	busy := func(id int64) {
+		t.Helper()
+		if !e.svc.pool.take(id, 1) {
+			t.Fatal("应该有空位")
+		}
+	}
+	busy(first)
+	free := func(s string) {
+		if s == "排1" {
+			e.svc.pool.release(first)
+		}
+	}
+	if got := e.run(t.Context(), "", free); got != "排1 用big 甲 完" {
+		t.Errorf("在首选排队 = %q", got)
+	}
+	// 排队时管理员停用了提供方：转到下一个候选。
+	busy(first)
+	if got := e.run(t.Context(), "", func(s string) {
+		if s == "排1" {
+			e.at(t, first, a, `,"enabled":false`)
+		}
+	}); got != "排1 用old(备) 乙 完" {
+		t.Errorf("排队时停用 = %q", got)
+	}
+	e.at(t, first, a, `,"enabled":true`)
+	// 排队时管理员把所选的模型去掉了：轮到时不再用它。
+	if got := e.run(t.Context(), ref{first, "small"}.id(), func(s string) {
+		if s == "排1" {
+			e.setRoute(t, "chat", ref{first, "big"}.id(), ref{second, "old"}.id(), "")
+			e.svc.pool.release(first)
+		}
+	}); got != "排1 ai_model_not_allowed 所选模型现在不能用，请重新选择模型" {
+		t.Errorf("排队时去掉模型 = %q", got)
+	}
+
+	e.api(t, "PUT", "/settings", `{"daily_token_limit":50000,"on_overload":"fallback","context_rounds":10,"proxy_url":""}`, 200, nil)
+	busy(first)
+	if got := e.run(t.Context(), "", nil); got != "用old(备) 乙 完" {
+		t.Errorf("先切到有空位的 = %q", got)
+	}
+	busy(second)
+	if got := e.run(t.Context(), "", free); got != "排1 用big 甲 完" {
+		t.Errorf("都满时在首选排队 = %q", got)
+	}
+	busy(first)
+	for _, id := range []int64{first, second} {
+		l := e.svc.pool.lane(id)
+		l.queue = make([]waiter, queueMax)
+	}
+	if got := e.run(t.Context(), "", nil); got != "ai_queue_full 现在用 AI 的人太多，请稍后再试" {
+		t.Errorf("都排满了 = %q", got)
+	}
+}
+
+// 生成太久时按出错结束，不算提供方的失败。
+func TestTooLong(t *testing.T) {
+	e := newEnv(t)
+	id := e.provider(t, "First", "intranet", "big")
+	e.setRoute(t, "chat", ref{id, "big"}.id(), "", "")
+	e.at(t, id, newModel(t, starts("一")), "")
+	e.svc.longest = 300 * time.Millisecond
+	if got := e.run(t.Context(), "", nil); got != "用big 一 ai_unavailable 生成中断，请重试" {
+		t.Errorf("太久 = %q", got)
+	}
+	if h, _ := e.svc.pool.health(id); h.lastErr != "" {
+		t.Errorf("不该算提供方的失败：%+v", h)
+	}
+}

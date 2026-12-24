@@ -11,7 +11,7 @@ const (
 	downFor   = 60 * time.Second
 )
 
-// pool 记着各提供方最近的失败。放在内存里：im-server 只有一个在服务，重启时进行中的任务本来就丢了。
+// pool 记着各提供方进行中的请求、排队的人和最近的失败。放在内存里：im-server 只有一个在服务，重启时进行中的任务本来就丢了。
 type pool struct {
 	mu    sync.Mutex
 	now   func() time.Time
@@ -22,6 +22,9 @@ type pool struct {
 type lane struct {
 	health
 	fails int // 连续失败的次数
+	busy  int // 进行中的请求
+	limit int // 并发上限
+	queue []waiter
 }
 
 // health 是一个提供方最近好不好用。
@@ -63,13 +66,7 @@ func (p *pool) report(id int64, err error) {
 		l.lastErr, l.lastErrAt = e.reason, p.now()
 		if l.fails++; l.fails >= downAfter {
 			l.downUntil = p.now().Add(downFor)
+			l.dismiss()
 		}
 	}
-}
-
-// forget 在提供方删除后丢掉它的记录；地址、密钥、启用状态改过后也从头算。
-func (p *pool) forget(id int64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.lanes, id)
 }

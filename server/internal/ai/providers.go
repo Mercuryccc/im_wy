@@ -281,7 +281,7 @@ func (s *Service) UpdateProvider(ctx context.Context, who Actor, id int64, req p
 		return nil, err
 	}
 	if len(changes) > 0 {
-		s.pool.forget(id)
+		s.pool.changed(id, out.MaxConcurrency, !out.Enabled)
 		s.recordProvider(ctx, who, "ai.provider.update", "修改", id, out.Name, map[string]any{"changes": changes})
 	}
 	return out, nil
@@ -303,7 +303,7 @@ func (s *Service) DeleteProvider(ctx context.Context, who Actor, id int64) error
 	}); err != nil {
 		return err
 	}
-	s.pool.forget(id)
+	s.pool.changed(id, 0, true)
 	s.recordProvider(ctx, who, "ai.provider.delete", "删除", id, name, nil)
 	return nil
 }
