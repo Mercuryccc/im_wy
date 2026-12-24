@@ -133,7 +133,7 @@ func (s *Scheduler) schedule(ctx context.Context, j Job, now time.Time) error {
 		return nil
 	}
 	if j.Enabled != nil {
-		on, err := j.Enabled(ctx)
+		on, err := j.Enabled(ctx, due)
 		if err != nil || !on {
 			return err
 		}

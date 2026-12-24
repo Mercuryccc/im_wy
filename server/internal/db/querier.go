@@ -77,11 +77,19 @@ type Querier interface {
 	DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error
 	DeleteDeptRoles(ctx context.Context, deptID int64) error
 	DeleteEntriesOfSpace(ctx context.Context, spaceID int64) error
+	DeleteExpiredFilesOf(ctx context.Context, ids [][]byte) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
+	DeleteFiles(ctx context.Context, ids []int64) (int64, error)
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
+	// 转发请求的结果只用来认出 24 小时内的重试。
+	DeleteForwardsBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
+	DeleteMessageFiles(ctx context.Context, ids []sql.NullString) (int64, error)
 	DeleteMessagePushes(ctx context.Context, ids []int64) error
+	// 补传入库的降级消息另存了原始字节，里面有正文，和消息一起删。
+	DeleteMessageSources(ctx context.Context, ids [][]byte) error
+	DeleteMessages(ctx context.Context, ids [][]byte) (int64, error)
 	DeleteNoticeCards(ctx context.Context, annID int64) error
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
@@ -126,6 +134,11 @@ type Querier interface {
 	EntryOfFile(ctx context.Context, fileID int64) (int64, error)
 	// 对账：最后修改时间在这段时间里的文件、修订号和有没有正文。
 	EntryStates(ctx context.Context, arg EntryStatesParams) ([]EntryStatesRow, error)
+	// 编号在 after_id 之后、到期的聊天文件记录，按编号升序。
+	ExpiredChatFiles(ctx context.Context, arg ExpiredChatFilesParams) ([]int64, error)
+	// 保留期清理（server/internal/retention）。
+	// 最早的一批到期消息，走 idx_messages_created。
+	ExpiredMessages(ctx context.Context, arg ExpiredMessagesParams) ([][]byte, error)
 	FailImport(ctx context.Context, arg FailImportParams) error
 	FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
@@ -220,6 +233,8 @@ type Querier interface {
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
+	// 所在消息还在的，留下编号：再打开时才能回“已过保留期”。
+	KeepExpiredFiles(ctx context.Context, arg KeepExpiredFilesParams) error
 	// 操作日志（internal/audit）。应用的数据库账号对 audit_log 只有插入和查询权限，这里不能有 UPDATE；
 	// DELETE 只给 imctl audit prune 用，它连的是单独的账号。
 	LastAuditLog(ctx context.Context) (LastAuditLogRow, error)
@@ -462,6 +477,7 @@ type Querier interface {
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetWipeDelivered(ctx context.Context, arg SetWipeDeliveredParams) error
+	SettingUpdated(ctx context.Context, name string) (time.Time, error)
 	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
 	// 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
 	ShareNotice(ctx context.Context, id int64) (ShareNoticeRow, error)

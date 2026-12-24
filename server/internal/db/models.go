@@ -244,6 +244,15 @@ type DeviceCert struct {
 	CreatedAt    time.Time
 }
 
+type ExpiredFile struct {
+	// 原来的文件编号
+	ID     int64
+	ConvID int64
+	MsgID  []byte
+	// 清理的时间
+	CreatedAt time.Time
+}
+
 type File struct {
 	ID     int64
 	BlobID []byte
