@@ -16,6 +16,7 @@ import {
   readStats,
   buildMessageRows,
   mentionNames,
+  answersMe,
   senderLabel,
   formatFileSize,
   fileBadge,
@@ -66,6 +67,11 @@ describe('会话标题与摘要', () => {
     expect(conversationPreview({ type: 'group', max_seq: 1, last_msg: last } as StoredConversation, ctx)).toBe('李娜：明天上午十点评审')
     expect(conversationPreview({ type: 'group', max_seq: 1, last_msg: { ...last, sender_id: 9 } } as StoredConversation, ctx)).toBe('我：明天上午十点评审')
     expect(conversationPreview({ type: 'direct', max_seq: 1, last_msg: last } as StoredConversation, ctx)).toBe('明天上午十点评审')
+    // AI 对话里知识库的回答：写第一个出处；没有页码的只写文件名
+    const kb = (sources: unknown[]) => ({ type: 'app', max_seq: 1, last_msg: { ...last, sender_kind: 'app', kind: 'markdown', content: { text: '根据文件库' }, ai: { sources } } }) as unknown as StoredConversation
+    expect(conversationPreview(kb([{ file_name: '差旅费管理办法.pdf', page: 3 }, { file_name: '另一个.docx' }]), ctx)).toBe('出处：差旅费管理办法.pdf 第 3 页')
+    expect(conversationPreview(kb([{ file_name: '个人备忘.txt' }]), ctx)).toBe('出处：个人备忘.txt')
+    expect(conversationPreview(kb([]), ctx)).toBe('根据文件库')
     // 群里的应用、机器人：名称接口接入前显示类别
     expect(senderLabel({ sender_kind: 'robot', sender_id: 3 }, ctx.nameOf)).toBe('机器人')
     expect(senderLabel({ sender_kind: 'app', sender_id: 3 }, ctx.nameOf)).toBe('应用')
@@ -208,6 +214,13 @@ describe('正文切分', () => {
     expect(segments.map((s) => s.type === 'text' ? s.text : s.text)).toEqual(['@王强强', ' ', '@王强', ' @李娜'])
     expect(segments[0]).toMatchObject({ type: 'mention', userId: 1 })
     expect(segments[2]).toMatchObject({ type: 'mention', userId: 2 })
+  })
+
+  it('@AI 助手 靠 mention_apps 高亮；群里 AI 对本人提问的回答算提醒本人', () => {
+    const names = mentionNames({ text: '', mention_apps: [1] }, ctx.nameOf)
+    expect(splitText('@AI 助手 哪天发布', names)[0]).toMatchObject({ type: 'mention', text: '@AI 助手', ai: true })
+    const answer = { sender_kind: 'app', ai: { reply_to: { msg_id: 'q', seq: 1, sender_id: 9 } } } as unknown as StoredMessage
+    expect([answersMe(answer, { type: 'group' }, 9), answersMe(answer, { type: 'group' }, 17), answersMe(answer, { type: 'app' }, 9)]).toEqual([true, false, false])
   })
 
   it('mentionNames 以 mentions 为准，取不到姓名的人不生成', () => {

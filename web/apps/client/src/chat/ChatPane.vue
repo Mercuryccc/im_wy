@@ -18,11 +18,13 @@ import {
   type StoredConversation,
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
+import { stopTask } from '../ai/chats'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { blockedOffline, connected, directOn, downAt, localImageId, receiveFile, receiveImage, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
+import { aiAppId, aiProblem, aiStatus, aiTaskList, useAiStatus } from '../im/ai'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -45,14 +47,9 @@ import {
   activeMembers,
   activeMessages,
   activeReads,
-  aiAppId,
   avatarOf,
   book,
-  engine,
-  hasOlder,
-  loadOlder,
   locateMessage,
-  locateTarget,
   meId,
   names,
   openConversation,
@@ -101,11 +98,11 @@ import RecordDialog from './RecordDialog.vue'
 import SelectBar from './SelectBar.vue'
 import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
-import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
+import { buildRows, uploadRows, withAiTasks, type MessageVM, type RowContext, type RowVM } from './rows'
 import { useSelection } from './select'
 import { useFreshCards } from './fresh-cards'
-import { useOlder } from './older'
 import { useQuote } from './quote'
+import { useStream } from './stream'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
@@ -132,8 +129,15 @@ onBeforeUnmount(() => {
   if (clock) clearInterval(clock)
 })
 
-const rows = computed<RowVM[]>(() => [
-  ...buildRows(activeMessages.value, {
+useAiStatus(false)
+/** 群里 @AI 助手（ai.md）：能发言的群才有；还不知道能不能用时先不提示。 */
+const groupAi = computed(() =>
+  caps.value?.isGroup && caps.value.canSend && aiAppId.value !== undefined && (aiStatus.value || serverDown.value) ? { problem: aiProblem('chat') } : undefined,
+)
+
+const rows = computed<RowVM[]>(() => {
+  const group = conv.value?.type === 'group'
+  const ctx: RowContext = {
     meId: meId.value,
     nameOf: names.value.nameOf,
     roleOf: names.value.roleOf,
@@ -145,10 +149,12 @@ const rows = computed<RowVM[]>(() => [
     direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
     appSender,
-  }),
+    ai: group ? { appId: aiAppId.value, group, canAsk: false } : undefined,
+  }
+  const messages = activeMessages.value
   // 还没传完的文件接在末尾（传完后换成消息）
-  ...uploadRows(uploadsOf(convId.value)),
-])
+  return [...withAiTasks(buildRows(messages, ctx), messages, group ? aiTaskList.value.filter((t) => t.convId === convId.value) : [], ctx), ...uploadRows(uploadsOf(convId.value))]
+})
 
 function rowKey(row: (typeof rows.value)[number]): string {
   return row.key
@@ -163,66 +169,14 @@ function fileStateOf(row: RowVM) {
 
 // ---- 滚动、定位、已读 ----
 
-const list = ref<{ scrollToBottom: () => void; atTop: () => boolean }>()
-const targetKey = computed(() => locateTarget.value?.key)
-const highlightKey = ref<string | undefined>()
-const atBottom = ref(true)
-const unseen = ref(0)
+const { list, highlightKey, unseen, visible, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
 
-watch(locateTarget, (t) => (highlightKey.value = t?.key))
-
-function onReached(key: string): void {
-  locateTarget.value = undefined
-  setTimeout(() => {
-    if (highlightKey.value === key) highlightKey.value = undefined
-  }, 2200)
-}
-
-function onBottom(value: boolean): void {
-  atBottom.value = value
-  if (value) unseen.value = 0
-}
-
-watch(
-  () => rows.value.at(-1)?.key,
-  (key, old) => {
-    if (key && key !== old && !atBottom.value) unseen.value++
-  },
-)
-
-const onReachTop = useOlder({
-  source: () => ({ convId: convId.value, online: connected.value }),
-  hasOlder: () => hasOlder.value,
-  load: loadOlder,
-  atTop: () => list.value?.atTop() ?? false,
-  failed: () => toast('更早的消息没有取到，过一会自动再试', 'bad'),
-})
-
-/** 可见范围里最大的序号：页面可见时才算看过，上报已读。 */
-/** 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容。 */
-const visible = ref<[number, number]>([0, -1])
+// 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容
 useFreshCards(() => ({
   convId: convId.value,
   online: connected.value,
   ids: rows.value.slice(visible.value[0], visible.value[1] + 1).flatMap((r) => (r.kind === 'message' && r.app?.kind === 'card' && r.seq !== undefined ? [r.key] : [])),
 }), refreshCards)
-
-function onRange(first: number, last: number): void {
-  visible.value = [first, last]
-  if (document.visibilityState !== 'visible') return
-  const current = conv.value
-  if (!current) return
-  let max = 0
-  for (let i = first; i <= last; i++) {
-    const row = rows.value[i]
-    if (row?.kind === 'message' && row.seq !== undefined && row.seq > max) max = row.seq
-  }
-  if (max > (current.read_seq ?? 0)) engine.markRead(current.id, max)
-}
-
-function scrollBottom(): void {
-  list.value?.scrollToBottom()
-}
 
 // ---- 头部 ----
 
@@ -246,7 +200,7 @@ const subtitle = computed(() => {
     case 'group':
       // 已退出、被移出、已解散：人数没有意义（解散后是 0），只说明现状
       if (caps.value && !caps.value.active) return readonlyLabel.value ?? '群聊'
-      return `${c.member_count ?? activeMembers.value.length} 人 · ${caps.value?.isDeptGroup ? '部门群' : '群聊'}`
+      return `${c.member_count ?? activeMembers.value.length} 人 · ${groupAi.value && !groupAi.value.problem ? '群里 @AI 助手 即可提问' : caps.value?.isDeptGroup ? '部门群' : '群聊'}`
     case 'direct': {
       const user = c.peer_user ? book.user(c.peer_user.id) : undefined
       const membership = user ? primaryMembership(user) : undefined
@@ -325,7 +279,7 @@ const quoteVm = computed<MessageVM | null>(() => {
   return row?.kind === 'message' ? row : null
 })
 
-async function onSend(text: string, opts: { mentions: number[]; mentionAll: boolean }): Promise<void> {
+async function onSend(text: string, opts: { mentions: number[]; mentionAll: boolean; mentionAi: boolean }): Promise<void> {
   await sendText(text, { ...opts, quote: takeQuote() })
   scrollBottom()
 }
@@ -763,6 +717,7 @@ function openTransferConv(id: number): void {
               @recall="(vm) => recall(convId, vm.key)"
               @reedit="reedit"
               @resend="(vm) => resend(convId, vm.key)"
+              @stop-ai="stopTask"
               @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
               @preview="onPreview"
@@ -813,6 +768,7 @@ function openTransferConv(id: number): void {
         :name-of="names.nameOf"
         :avatar-of="avatarOf"
         :can-mention-all="!!caps?.canMentionAll"
+        :ai="groupAi"
         :quote="quoteVm"
         :send-key="prefs.sendKey"
         :files-on="transferPanelOpen"

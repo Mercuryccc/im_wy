@@ -173,7 +173,7 @@ function view(c: MockConv, userId: number): Conv {
   const unread = visible.filter((m) => !m.recalled && m.sender_kind !== 'system' && !(m.sender_kind === 'user' && m.sender_id === userId) && m.seq > ms.read_seq)
   const mention = [...visible].reverse().find((m) => {
     const content = m.content as TextContent | undefined
-    return m.seq > ms.read_seq && (content?.mention_all || content?.mentions?.includes(userId))
+    return m.seq > ms.read_seq && (content?.mention_all || content?.mentions?.includes(userId) || (c.type === 'group' && m.ai?.reply_to?.sender_id === userId))
   })
   const activeCount = [...c.members.values()].filter((s) => s.status === 'active').length
   const peerId = c.type === 'direct' ? [...c.members.keys()].find((id) => id !== userId) : undefined
@@ -238,6 +238,65 @@ function presenceOf(id: number): { user_id: number; status: string; note?: strin
   if (id === 31) return { user_id: id, status: 'busy', note: '会议中' }
   const table = ['online', 'offline', 'away', 'online', 'offline', 'online', 'offline', 'online', 'offline', 'online']
   return { user_id: id, status: table[id % 10]! }
+}
+
+const AI_MODEL = { name: '示例模型', provider: '单位大模型平台', is_public: false }
+/** 正在生成的回答：停止时按已生成的部分结束。 */
+const aiRunning = new Map<string, () => void>()
+let aiTaskNo = 0
+
+/** 照 ai.delta 的顺序：分几次推文字，最后写成一条正式消息。 */
+function answerByAi(conv: MockConv, question: Message): string {
+  const task = `ait_mock_${++aiTaskNo}`
+  const reply_to = { msg_id: question.id, seq: question.seq, sender_id: question.sender_id }
+  const asked = ((question.content as TextContent | undefined)?.text ?? '').replace('@AI 助手', '').trim()
+  const text = `关于“${asked.slice(0, 30)}”，这是示例回答，不是模型的输出：\n\n1. 先确认时间、地点和负责人。\n2. 需要依据制度的，到文件库里查原文。`
+  if (conv.type === 'app' && !conv.title) conv.title = asked.slice(0, 20)
+  const push = (frame: Frame) => {
+    for (const s of sockets) if (conv.members.get(s.userId)?.status === 'active') s.push(frame)
+  }
+  const delta = (d: object) => push({ t: 'ai.delta', d: { task_id: task, feature: 'chat', conv_id: conv.id, reply_to, model: AI_MODEL, ...d } })
+  let sent = 0
+  let no = 0
+  const end = (finish: 'done' | 'stopped') => {
+    clearInterval(timer)
+    aiRunning.delete(task)
+    const ai = { task_id: task, feature: 'chat', model: AI_MODEL, finish, reply_to, ...(conv.type === 'group' && { context_msg_count: 20 }) }
+    const now = new Date()
+    const msg = sent ? addMessage(conv, { sender_kind: 'app', sender_id: AI_APP_ID, kind: 'markdown', content: { text: text.slice(0, sent) }, hlc: hlc(now.getTime(), 3), created_at: now.toISOString(), origin: 'online', ai }) : undefined
+    delta({ state: finish, chunk_no: ++no, msg_id: msg?.id, quota_used_pct: 13 })
+    if (msg) push({ t: 'msg.push', d: msg })
+  }
+  const timer = setInterval(() => {
+    const more = text.slice(sent, sent + 12)
+    sent += more.length
+    delta({ state: 'streaming', chunk_no: ++no, delta: more })
+    if (sent >= text.length) end('done')
+  }, 150)
+  aiRunning.set(task, () => end('stopped'))
+  return task
+}
+
+function handleAiRequest(path: string, method: string, init: RequestInit | undefined, me: MockUser): Response | undefined {
+  const body = () => JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
+  if (path === '/api/v1/ai/chats' && method === 'POST') return json(view(makeConv({ id: nextConvId++, type: 'app', peer_app_id: AI_APP_ID }, [me.id]), me.id), 201)
+  if (path === '/api/v1/ai/chat/regenerate') {
+    for (const conv of convs.values()) {
+      const question = conv.members.has(me.id) && messages.get(conv.id)!.find((m) => m.id === body().msg_id)
+      if (question) return json({ task_id: answerByAi(conv, question), state: 'streaming' }, 202)
+    }
+  }
+  const stop = /^\/api\/v1\/ai\/tasks\/(\w+)\/stop$/.exec(path)
+  if (stop) {
+    aiRunning.get(stop[1]!)?.()
+    return json({ task_id: stop[1], feature: 'chat', state: 'stopped', created_at: new Date().toISOString() })
+  }
+  const conv = convs.get(Number(/^\/api\/v1\/ai\/chats\/(\d+)$/.exec(path)?.[1]))
+  const mine = conv?.members.get(me.id)
+  if (!conv || !mine) return undefined
+  if (method === 'PATCH') conv.title = body().title
+  else mine.hidden_seq = conv.seq
+  return method === 'PATCH' ? json(view(conv, me.id)) : new Response(null, { status: 204 })
 }
 
 export class MockSocket {
@@ -332,6 +391,7 @@ export class MockSocket {
           const msg = addMessage(conv, { id, sender_kind: 'user', sender_id: me.id, kind: String(d.kind), content, hlc: hlc(now.getTime(), 2), created_at: now.toISOString(), origin: 'online' })
           this.reply(frame.id!, true, { seq: msg.seq, hlc: msg.hlc, created_at: msg.created_at, content: msg.content })
           this.broadcast(conv, { t: 'msg.push', d: msg }, this)
+          if (msg.kind === 'text' && (conv.type === 'app' || content.mention_apps?.includes(AI_APP_ID))) answerByAi(conv, msg)
           if (conv.type === 'direct' && [...conv.members.keys()].includes(AUTO_REPLY_PEER) && typeof content.text === 'string') {
             const reply = `（接口桩自动回复）收到：${content.text.slice(0, 30)}`
             setTimeout(() => {
@@ -408,7 +468,11 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   if (path === '/api/v1/auth/logout') return new Response(null, { status: 204 })
   if (path === '/api/v1/auth/password-policy') return json({ min_length: 8, rules: ['upper_lower', 'digit', 'not_username'] })
   if (path === '/api/v1/auth/password' && method === 'POST') return new Response(null, { status: 204 })
-  if (path === '/api/v1/ai/status') return json({ available: true, app_id: AI_APP_ID, features: [], quota: { daily_limit: 0, used: 0, used_pct: 0 }, kb_space_count: 0, context_rounds: 5 })
+  if (path === '/api/v1/ai/status') {
+    const features = ['chat', 'summary', 'writing', 'kb'].map((feature) => ({ feature, available: true, model: AI_MODEL, may_use_public: false }))
+    return json({ available: true, app_id: AI_APP_ID, features, quota: { daily_limit: 100, used: 12, used_pct: 12, resets_at: at(0, 0, -1).toISOString() }, kb_space_count: 4, context_rounds: 20 })
+  }
+  if (path === '/api/v1/ai/models') return json({ items: [{ feature: 'chat', models: [{ model_id: '1:qwen', ...AI_MODEL, default: true, available: true }] }] })
   if (path === '/api/v1/auth/me') {
     if (!me) return fail(401, 'unauthorized', '未登录')
     return json({ id: me.id, username: me.username, display_name: me.display_name, must_change_password: false, roles: me.roles.map((role) => ({ role })) })
@@ -419,6 +483,8 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     const app = (id: number) => ({ id, name: ['AI 助手', '公告助手', '系统通知', '', '审批助手', '考勤助手', '待办助手'][id - 1] ?? '应用', desc: '示例应用', builtin: id < 4, can_do: ['给你发通知和卡片消息'], cannot_do: ['看不到你和别人的聊天', '收不到你的回复'], status: 'active' })
     return json({ apps: ids('app_ids').map(app), robots: ids('robot_ids').map((id) => ({ id, conv_id: 1103, name: '告警机器人', desc: '巡检脚本', format: 'wecom', status: 'active' })) })
   }
+  const aiRes = handleAiRequest(path, method, init, me)
+  if (aiRes) return aiRes
   const fileRes = await handleFileRequest(path, method, init, me)
   if (fileRes) return fileRes
   const pushToMe = (d: Record<string, unknown>) => {

@@ -5,7 +5,7 @@
  * （desktop-store.ts，「本地加密库、登录态与本地搜索」）。
  * 实现必须保证：同一会话内消息按 (hlc, id) 有序可取；read_seq 只增不减由引擎负责。
  */
-import type { P2PPeer, P2PPeerRef } from '@im/protocol'
+import type { AIMessageMeta, P2PPeer, P2PPeerRef } from '@im/protocol'
 import type { compareMessageOrder } from './hlc'
 
 /** 会话对象（docs/api/http/convs.md「会话对象」的客户端缓存子集 + 本地状态）。 */
@@ -58,10 +58,17 @@ export interface StoredMessage {
   created_at?: string
   origin?: string
   recalled?: { by_kind?: string; by: number; at: string }
+  /** AI 的回答、转发的 AI 内容才有（ai.md「Message.ai」）。 */
+  ai?: AIMessageMeta
   /** 本地发送状态：服务端确认后消失（已发送）；failed 时用户可手动重发。 */
-  local?: { status: 'sending' | 'failed'; error?: string; failedAt?: number }
+  local?: { status: 'sending' | 'failed'; error?: string; failedAt?: number; ask?: AskOptions }
   /** 降级直连的消息（docs/design/降级状态机.md §10）；服务端给的消息没有。 */
   p2p?: P2PState
+}
+
+/** AI 对话里的提问：用哪个模型，不带时用首选。 */
+export interface AskOptions {
+  model_id?: string
 }
 
 /** 降级消息在本机的状态。 */

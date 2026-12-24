@@ -468,6 +468,21 @@ describe('已读', () => {
 })
 
 describe('event.push', () => {
+  it('AI 对话改了标题：马上换上，路上的会话对象晚到也不改回去；之后取到的照用', async () => {
+    const old = conv({ id: 3120, type: 'app', title: '旧标题', max_seq: 2 })
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [old] } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    const since = engine.settingsMark
+    fake.push({ t: 'event.push', d: { kind: 'ai_chat_updated', conv_id: 3120, title: '新标题' } })
+    fake.push({ t: 'event.push', d: { kind: 'ai_chat_updated', conv_id: 99, title: '本机没有的' } })
+    await engine.putConversation(old, since)
+    expect((await engine.listConversations()).map((c) => [c.id, c.title])).toEqual([[3120, '新标题']])
+    await engine.putConversation({ ...old, title: '更新的标题' })
+    expect((await engine.getConversation(3120))?.title).toBe('更新的标题')
+  })
+
   it('会话对象在路上时从列表移除、改了置顶：晚到的不改回去；离线期间在别处放回列表的，对账后重新出现', async () => {
     const old = conv({ id: 7, max_seq: 3, pinned: false, muted: false, last_msg: msg({ conv_id: 7, seq: 3, id: 'm3' }) })
     const set = (hidden_seq: number) => ({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 7, pinned: true, muted: true, hidden_seq } })
@@ -746,6 +761,27 @@ describe('发送队列', () => {
     await vi.waitFor(async () => expect((await engine.getConversation(1024))?.unread).toBe(1))
     expect((await engine.listMessages(1024)).length).toBe(2)
     expect(((await engine.getConversation(1024))?.last_msg as StoredMessage).id).toBe(id)
+  })
+
+  it('AI 对话里的提问没被接受：马上标失败，后面别的会话的消息照常发出；重发还用原来选的模型', async () => {
+    const ai: StoredConversation = { id: 3120, type: 'app', peer_app_id: 1, title: '差旅', max_seq: 2, read_seq: 2 }
+    const sent: unknown[] = []
+    const { WsRequestError } = await import('./ws')
+    for (const code of ['ai_quota_exceeded', 'rate_limited']) {
+      sent.length = 0
+      const { engine } = await onlineEngine((t, d) => {
+        if (t !== 'msg.send') return {}
+        sent.push([d!.conv_id, d!.model_id])
+        if (d!.conv_id === 3120) throw new WsRequestError(code, '今天的 AI 额度已用完，明天 0 点恢复。', { retry_after: 60 })
+        return { seq: 301, hlc: '117942505439232100', created_at: 'x', content: d!.content }
+      }, [seededConv, ai])
+      const id = await engine.sendMessage(3120, 'text', { text: '怎么报销' }, { model_id: '3:deepseek-chat' })
+      const other = await engine.sendMessage(1024, 'text', { text: '你好' })
+      await vi.waitFor(async () => expect((await engine.store.getMessage(1024, other))?.seq).toBe(301))
+      expect((await engine.store.getMessage(3120, id))?.local).toMatchObject({ status: 'failed', error: '今天的 AI 额度已用完，明天 0 点恢复。' })
+      engine.resend(3120, id)
+      await vi.waitFor(() => expect(sent).toEqual([[3120, '3:deepseek-chat'], [1024, undefined], [3120, '3:deepseek-chat']]))
+    }
   })
 
   it('入队后会话列表立刻显示“我：…”，不等服务端确认', async () => {

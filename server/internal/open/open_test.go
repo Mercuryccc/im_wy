@@ -39,7 +39,7 @@ func TestLookup(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	logins := 0
-	NewHandler(New(conn), func(*gin.Context) { logins++ }).Register(r)
+	NewHandler(New(Config{DB: conn}), func(*gin.Context) { logins++ }, nil, func(*gin.Context) int64 { return 1 }).Register(r)
 	get := func(query string, want int, out any) {
 		t.Helper()
 		w := httptest.NewRecorder()

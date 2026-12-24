@@ -1,5 +1,5 @@
 // Package open 是开放平台（docs/api/http/apps.md、docs/api/open.md）。
-// 现在有应用表、本系统自带的应用和应用信息查询；登记应用、凭证和开放接口随后实现。
+// 现在有应用的登记和查看、本系统自带的应用和应用信息查询；凭证轮换和开放接口随后实现。
 package open
 
 import (
@@ -7,19 +7,79 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
+	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
+// Config 是 Service 的依赖。
+type Config struct {
+	DB      *sql.DB
+	Org     Org
+	Sealer  Sealer // 加密应用的凭证
+	Auditor auth.Auditor
+	Now     func() time.Time // 可空
+}
+
+// Org 提供组织数据，由 org.Service 实现。
+type Org interface {
+	Snapshot(ctx context.Context) (*org.Snapshot, error)
+}
+
+// Sealer 用主密钥加密要存库的数据，由 file.KEK 实现。
+type Sealer interface {
+	Seal(ad string, plain []byte) []byte
+}
+
 // Service 是开放平台的业务。
 type Service struct {
-	db *sql.DB
+	Config
+	q *db.Queries
 }
 
 // New 返回 Service。
-func New(conn *sql.DB) *Service { return &Service{db: conn} }
+func New(c Config) *Service {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	return &Service{Config: c, q: db.New(c.DB)}
+}
+
+// Error 是业务错误：HTTP 状态和错误体。
+type Error struct {
+	Status int
+	Body   protocol.Error
+}
+
+func (e *Error) Error() string { return "open: " + e.Body.Code }
+
+func fail(status int, code, msg string, details map[string]any) *Error {
+	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}
+}
+
+func invalidFields(fields map[string]string) *Error {
+	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+}
+
+func timePtr(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+// iconURL 是图标的地址；没有图标时为空。
+func iconURL(id int64, has bool, version int32) string {
+	if !has {
+		return ""
+	}
+	return fmt.Sprintf("/api/v1/apps/%d/icon?v=%d", id, version)
+}
 
 // canDo 是登记的应用按权限范围生成的“能做什么”，按这个顺序显示。
 var canDo = []struct{ scope, text string }{
@@ -51,7 +111,7 @@ func (s *Service) Profiles(ctx context.Context, ids []int64) ([]protocol.OpenApp
 		}
 	}
 	if len(registered) > 0 {
-		rows, err := db.New(s.db).AppProfiles(ctx, registered)
+		rows, err := s.q.AppProfiles(ctx, registered)
 		if err != nil {
 			return nil, err
 		}
@@ -60,10 +120,7 @@ func (s *Service) Profiles(ctx context.Context, ids []int64) ([]protocol.OpenApp
 			if err := json.Unmarshal(r.Scopes, &scopes); err != nil {
 				return nil, fmt.Errorf("应用 %d 的权限范围：%w", r.ID, err)
 			}
-			p := protocol.OpenAppProfile{ID: r.ID, Name: r.Name, Desc: r.Description, CanDo: []string{}, CannotDo: noReply, Status: r.Status}
-			if r.HasIcon {
-				p.IconURL = fmt.Sprintf("/api/v1/apps/%d/icon?v=%d", r.ID, r.IconVersion)
-			}
+			p := protocol.OpenAppProfile{ID: r.ID, Name: r.Name, IconURL: iconURL(r.ID, r.HasIcon, r.IconVersion), Desc: r.Description, CanDo: []string{}, CannotDo: noReply, Status: r.Status}
 			for _, c := range canDo {
 				if slices.Contains(scopes, c.scope) {
 					p.CanDo = append(p.CanDo, c.text)

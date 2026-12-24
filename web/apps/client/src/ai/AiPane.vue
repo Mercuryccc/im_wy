@@ -1,0 +1,365 @@
+<script setup lang="ts">
+/**
+ * AI 助手页的聊天区（原型 AI 的 .aip）：头部（标题、最近时间、模型来源、更多）+ 问答 + 输入区。
+ * 会话、消息从 session 拿，正在生成的回答从 im/ai.ts 拿。用不了时输入区换成原因，历史照常看。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { aiEnded, aiModelSource, dayLabel, formatClock, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
+import { im } from '../client'
+import ForwardDialog from '../chat/ForwardDialog.vue'
+import MessageRow from '../chat/MessageRow.vue'
+import VirtualList from '../chat/VirtualList.vue'
+import { buildRows, withAiTasks, type MessageVM, type RowContext, type RowVM } from '../chat/rows'
+import { useStream } from '../chat/stream'
+import ImDialog from '../components/ImDialog.vue'
+import ImIcon from '../components/ImIcon.vue'
+import ImPop from '../components/ImPop.vue'
+import { openLink } from '../files/links'
+import { aiAppId, aiModels, aiProblem, aiTaskList, chatModel, pickedModel, useAiStatus } from '../im/ai'
+import { blockedOffline } from '../im/direct'
+import { prefs } from '../im/prefs'
+import {
+  activeConvId,
+  activeConversation,
+  activeMessages,
+  aiConvs,
+  avatarOf,
+  engine,
+  locateMessage,
+  meId,
+  names,
+  originalText,
+  recall,
+  resend,
+} from '../im/session'
+import AiComposer from './AiComposer.vue'
+import RenameDialog from './RenameDialog.vue'
+import { ask, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, stopTask } from './chats'
+
+/** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
+const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
+
+useAiStatus()
+const problem = computed(() => aiProblem('chat'))
+
+const wallNow = ref(Date.now())
+const clock = setInterval(() => (wallNow.value = Date.now()), 60_000)
+// 提问没被接受：多半是额度用完、模型停了，重新取一次状态
+const offSend = engine.onSendState((s) => {
+  if (s.status === 'failed' && s.convId === activeConvId.value) refreshAfterRefusal()
+})
+onBeforeUnmount(() => {
+  clearInterval(clock)
+  offSend()
+})
+
+const rows = computed<RowVM[]>(() => {
+  if (!activeConvId.value) return []
+  const ctx: RowContext = {
+    meId: meId.value,
+    nameOf: names.value.nameOf,
+    roleOf: () => undefined,
+    caps: undefined,
+    reads: [],
+    serverNow: im.serverNow(),
+    wallNow: wallNow.value,
+    originalText,
+    ai: { appId: aiAppId.value, group: false, canAsk: !problem.value },
+  }
+  return withAiTasks(buildRows(activeMessages.value, ctx), activeMessages.value, aiTaskList.value.filter((t) => t.convId === activeConvId.value), ctx)
+})
+const { list, highlightKey, unseen, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
+
+const subtitle = computed(() => {
+  const last = conv.value?.last_msg as StoredMessage | undefined
+  if (!last) return '每个对话各自带上下文，互不影响'
+  const at = messageTime(last)
+  return `${featureName(chatFeature(conv.value))} · ${dayLabel(at, wallNow.value)} ${formatClock(at)}`
+})
+
+// ---- 提问 ----
+
+const text = ref('')
+const composer = ref<{ focus: () => void }>()
+const asking = ref(false)
+watch(activeConvId, () => composer.value?.focus())
+onMounted(() => composer.value?.focus())
+
+async function send(): Promise<void> {
+  const question = text.value.trim()
+  if (!question || asking.value) return
+  asking.value = true
+  text.value = ''
+  const ok = await ask(question)
+  asking.value = false
+  if (!ok && !text.value) text.value = question
+  scrollBottom()
+}
+
+// ---- 转发、重命名、删除 ----
+
+const forwarding = shallowRef<{ msgIds: string[]; brief: string }>()
+const menuOpen = ref(false)
+const renaming = shallowRef<StoredConversation>()
+const removing = shallowRef<StoredConversation>()
+const busy = ref(false)
+/** 有没生成完的回答：删除时会一起停下。 */
+const generating = computed(() => aiTaskList.value.some((t) => t.convId === removing.value?.id && !aiEnded(t)))
+
+watch(activeConvId, () => (forwarding.value = undefined))
+
+function forward(vm: MessageVM): void {
+  if (vm.forward !== 'none' && !blockedOffline()) forwarding.value = { msgIds: [vm.key], brief: `${vm.senderName}：${vm.text}` }
+}
+
+async function confirmRemove(): Promise<void> {
+  if (!removing.value || busy.value) return
+  busy.value = true
+  if (await removeChat(removing.value)) removing.value = undefined
+  busy.value = false
+}
+</script>
+
+<template>
+  <main class="pane">
+    <header class="pnh">
+      <div class="tt">
+        <h2 class="ell">
+          {{ chatTitle(conv) }}
+        </h2>
+        <p class="num">
+          {{ subtitle }}
+        </p>
+      </div>
+      <div class="act">
+        <span
+          v-if="chatModel"
+          class="mbdg ell"
+        ><ImIcon
+          :name="chatModel.is_public ? 'globe' : 'shield-check'"
+          :size="14"
+        />{{ aiModelSource(chatModel) }}</span>
+        <ImPop
+          v-if="conv"
+          :open="menuOpen"
+          placement="bottom-end"
+          role="menu"
+          label="对话操作"
+          focus-on-open
+          @close="menuOpen = false"
+        >
+          <template #trigger>
+            <button
+              type="button"
+              class="ib"
+              aria-label="更多"
+              aria-haspopup="menu"
+              :aria-expanded="menuOpen"
+              @click="menuOpen = !menuOpen"
+            >
+              <ImIcon
+                name="more"
+                :size="20"
+              />
+            </button>
+          </template>
+          <div class="menu">
+            <button
+              type="button"
+              role="menuitem"
+              @click="menuOpen = false; blockedOffline() || (renaming = conv)"
+            >
+              <ImIcon
+                name="mark-text"
+                :size="16"
+              />重命名
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="dg"
+              @click="menuOpen = false; blockedOffline() || (removing = conv)"
+            >
+              <ImIcon
+                name="trash"
+                :size="16"
+              />删除
+            </button>
+          </div>
+        </ImPop>
+      </div>
+    </header>
+
+    <div class="cbody">
+      <VirtualList
+        v-if="activeConvId"
+        :key="activeConvId"
+        ref="list"
+        :items="rows"
+        :item-key="(row) => row.key"
+        :estimate="120"
+        :target-key="targetKey"
+        :floating="(row) => row.kind === 'date'"
+        class="stream"
+        @reach-top="onReachTop"
+        @range="onRange"
+        @bottom="onBottom"
+        @reached="onReached"
+      >
+        <template #default="{ item }">
+          <MessageRow
+            :vm="item"
+            :avatar-of="avatarOf"
+            :name-of="names.nameOf"
+            :highlight="item.key === highlightKey"
+            :now="wallNow"
+            ai-page
+            @recall="(vm) => recall(activeConvId, vm.key)"
+            @reedit="(t) => (text = t)"
+            @resend="(vm) => resend(activeConvId, vm.key)"
+            @locate="(seq, msgId) => locateMessage(activeConvId, seq, msgId)"
+            @open-link="openLink"
+            @forward="forward"
+            @stop-ai="stopTask"
+            @regenerate="regenerate"
+          />
+        </template>
+      </VirtualList>
+      <div
+        v-else
+        class="emp"
+      >
+        <span class="empi"><ImIcon
+          name="spark"
+          :size="28"
+        /></span>
+        <b>有什么可以帮你？</b>
+        <p>问任何问题，或让 AI 帮你写作、翻译。回答由 AI 生成，仅供参考。</p>
+      </div>
+      <button
+        v-if="unseen"
+        type="button"
+        class="btn new-msgs num"
+        @click="scrollBottom"
+      >
+        <ImIcon
+          name="chevron-down"
+          :size="16"
+        />{{ unseen }} 条新消息
+      </button>
+    </div>
+
+    <div
+      v-if="problem"
+      class="off"
+      role="status"
+    >
+      <ImIcon
+        name="info"
+        :size="16"
+      />{{ problem }}
+    </div>
+    <AiComposer
+      v-else
+      ref="composer"
+      v-model="text"
+      :send-key="prefs.sendKey"
+      :models="aiModels"
+      :current="chatModel"
+      @send="send"
+      @pick="pickedModel = $event"
+    />
+  </main>
+
+  <ForwardDialog
+    v-if="forwarding"
+    :conv-id="activeConvId"
+    :msg-ids="forwarding.msgIds"
+    :brief="forwarding.brief"
+    mode="each"
+    title="转发"
+    @close="forwarding = undefined"
+  />
+  <RenameDialog
+    v-if="renaming"
+    :conv="renaming"
+    @close="renaming = undefined"
+  />
+  <ImDialog
+    v-if="removing"
+    title="删除对话"
+    :body="`「${chatTitle(removing)}」会从你的对话列表里移除，不能恢复。${generating ? '正在生成的回答会一起停下。' : ''}`"
+    confirm-text="删除"
+    danger
+    :busy="busy"
+    @confirm="confirmRemove"
+    @cancel="removing = undefined"
+  />
+</template>
+
+<style scoped>
+.act {
+  min-width: 0;
+}
+.mbdg {
+  height: 24px;
+  max-width: 360px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--am-tile);
+  color: var(--am-tx);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mbdg svg {
+  flex: none;
+  color: var(--am);
+}
+.cbody {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.stream {
+  flex: 1;
+  min-height: 0;
+  padding-top: 24px;
+}
+.emp {
+  margin: auto;
+}
+.empi {
+  background: var(--am-tile);
+  color: var(--am);
+}
+.new-msgs {
+  position: absolute;
+  right: 24px;
+  bottom: 12px;
+}
+.off {
+  flex: none;
+  margin: 4px 24px 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--cbox-ln);
+  border-radius: var(--r-card);
+  background: var(--cbox);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink2);
+}
+.off svg {
+  flex: none;
+  color: var(--ink3);
+}
+</style>

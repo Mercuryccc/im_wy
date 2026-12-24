@@ -117,6 +117,9 @@ export function conversationPreview(
     if (c.event === 'recall') return '撤回了一条消息'
     return systemMessageText(c, { meId: ctx.meId, nameOf: ctx.nameOf })
   }
+  // 知识库的回答写出处，比正文开头有用（ai.md「入口」）
+  const source = last.recalled || conv.type !== 'app' ? undefined : last.ai?.sources?.[0]
+  if (source) return `出处：${source.file_name}${source.page ? ` 第 ${source.page} 页` : ''}`
   const summary = messageSummary(last)
   if (conv.type !== 'group' || last.recalled) return summary
   const sender = last.sender_kind === 'user' ? (last.sender_id === ctx.meId ? '我' : senderLabel(last, ctx.nameOf)) : senderLabel(last, ctx.nameOf)
@@ -363,14 +366,18 @@ function statusReadonlyReason(status: string | undefined): string | undefined {
 
 export type TextSegment =
   | { type: 'text'; text: string }
-  | { type: 'mention'; text: string; userId?: number; all?: boolean }
+  | { type: 'mention'; text: string; userId?: number; all?: boolean; ai?: boolean }
   | { type: 'link'; text: string; href: string }
 
 export interface MentionName {
   name: string
   userId?: number
   all?: boolean
+  ai?: boolean
 }
+
+/** 群里 @ AI 助手时用的名字（AI 助手不是群成员）。 */
+export const AI_NAME = 'AI 助手'
 
 const URL_TAIL = '。，、；：！？）】》”’,.;:!?]'
 
@@ -405,7 +412,7 @@ export function splitText(text: string, mentions: MentionName[] = []): TextSegme
     rest = rest.slice(best.index + best.length)
     if (best.token.kind === 'mention') {
       const m = best.token.mention!
-      out.push({ type: 'mention', text: matched, userId: m.userId, all: m.all })
+      out.push({ type: 'mention', text: matched, userId: m.userId, all: m.all, ai: m.ai })
     } else {
       // 句末标点不算网址的一部分
       const url = trimUrl(matched, URL_TAIL)
@@ -501,6 +508,12 @@ export function mentionNames(content: TextContent | undefined, nameOf: (id: numb
     const name = nameOf(id)
     if (name) out.push({ name, userId: id })
   }
+  if (content?.mention_apps?.length) out.push({ name: AI_NAME, ai: true }) // V1 只能 @ AI 助手
   if (content?.mention_all) out.push({ name: '所有人', all: true })
   return out
+}
+
+/** 群里 AI 对本人提问的回答：和被 @ 一样提醒，开了免打扰也提醒（ai.md「群里 @AI 助手」）。 */
+export function answersMe(msg: StoredMessage, conv: { type?: string } | undefined, me: number): boolean {
+  return conv?.type === 'group' && msg.sender_kind === 'app' && msg.ai?.reply_to?.sender_id === me
 }

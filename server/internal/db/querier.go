@@ -234,6 +234,7 @@ type Querier interface {
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
+	InsertApp(ctx context.Context, arg InsertAppParams) (int64, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	// 重复登记的返回原来那条的 ID。
 	InsertBackup(ctx context.Context, arg InsertBackupParams) (int64, error)
@@ -294,6 +295,8 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
+	// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
+	ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error)
 	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
 	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
@@ -326,6 +329,8 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
+	// 改应用之前锁住这一行。
+	LockApp(ctx context.Context, id int64) (int64, error)
 	LockBackup(ctx context.Context, id int64) (Backup, error)
 	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
@@ -456,6 +461,8 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
+	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
+	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
@@ -502,6 +509,8 @@ type Querier interface {
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
 	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
+	// 现在的凭证成为旧凭证，只留一个：更早的旧凭证随之失效。
+	RotateAppSecret(ctx context.Context, arg RotateAppSecretParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
@@ -521,6 +530,7 @@ type Querier interface {
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
+	SetAppStatus(ctx context.Context, arg SetAppStatusParams) error
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
@@ -625,6 +635,7 @@ type Querier interface {
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error
+	UpdateApp(ctx context.Context, arg UpdateAppParams) error
 	UpdateDepartment(ctx context.Context, arg UpdateDepartmentParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error
