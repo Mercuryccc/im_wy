@@ -6,6 +6,7 @@ import { getSSO } from '../../api/open'
 import { AdminCard, AdminPage, NoteBar, StatusTag, failResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { copyText } from '../../copy'
+import LoginCard from './LoginCard.vue'
 import MoreLink from './MoreLink.vue'
 import SsoApps from './SsoApps.vue'
 import SsoKeys from './SsoKeys.vue'
@@ -112,6 +113,10 @@ onMounted(load)
             :keys="data.keys"
             @changed="(keys) => (data = { ...data!, keys })"
             @stale="load"
+          />
+          <LoginCard
+            :today="data.today"
+            :apps="data.apps"
           />
         </div>
       </div>

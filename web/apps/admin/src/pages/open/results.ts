@@ -1,3 +1,5 @@
+import type { SSOLoginRecord } from '@im/protocol'
+
 /** 开放接口调用、单点登录没有成功的原因：接口给的代码在页面上怎么写（docs/api/open.md、http/apps.md「最近登录」）。 */
 const REASONS: Record<string, string> = {
   invalid_request: '请求内容不对',
@@ -35,6 +37,18 @@ export function callResult(result: string): { kind: 'ok' | 'warn' | 'bad'; text:
   if (result === 'success') return { kind: 'ok', text: '成功' }
   if (result === 'retrying') return { kind: 'warn', text: '失败，重试中' }
   return { kind: 'bad', text: result === 'rejected' ? '已拒绝' : '失败' }
+}
+
+/** 登录记录：登录方式、人员、在哪个系统做了什么、结果。工号不存在的只有输入的工号。 */
+export const METHODS: Record<string, string> = { password: '输入密码', session: '已有会话', workbench: '工作台免密' }
+export const loginName = (r: SSOLoginRecord): string => r.user?.display_name ?? r.username
+export function loginText({ app, event, protocol }: SSOLoginRecord): string {
+  const what = event === 'login' ? (protocol ?? '').toUpperCase() : event === 'logout_notify' ? '单点退出通知' : '单点退出'
+  return [app?.name, what].filter(Boolean).join(' · ')
+}
+export function loginResult(result: string): { kind: 'ok' | 'warn' | 'bad'; text: string } {
+  if (result === 'success') return { kind: 'ok', text: '成功' }
+  return { kind: result === 'notify_retrying' ? 'warn' : 'bad', text: reasonText(result) }
 }
 
 /** 记录按哪几天查，从当天零点算起；ago 是从几天前开始，till 是到几天前为止（不写就是到现在）。 */

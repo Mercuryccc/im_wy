@@ -19,6 +19,7 @@ beforeEach(() => {
   reset()
   now = sso()
   on('GET /admin/sso', () => now)
+  on('GET /admin/sso/logins', () => ({ items: [], total: 0, rejected: 0 }))
   on(PUT, (settings: SSOSettings) => (now = { ...now, settings }).settings)
 })
 
