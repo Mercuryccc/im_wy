@@ -81,6 +81,9 @@ func TestKBScope(t *testing.T) {
 	if got, err := s.KBScope(ctx, 2, nil, 0); err != nil || len(got.Spaces) != 0 {
 		t.Errorf("没有空间的人 = %+v，%v", got, err)
 	}
+	if got, err := s.KBScope(ctx, 2, nil, done); brief(err) != "404 not_found <nil> <nil>" {
+		t.Errorf("看不到的文件 = %+v，%v", got, err)
+	}
 	if got, err := s.Passages(ctx, 2, KBScope{}, "巡检"); err != nil || got != nil {
 		t.Errorf("没有空间时不用查：%v，%v", got, err)
 	}
