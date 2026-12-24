@@ -8,7 +8,6 @@ const h = vi.hoisted(() => ({
   onState: undefined as ((s: string) => void) | undefined,
   onWipe: undefined as ((msg: string) => void) | undefined,
   me: vi.fn(),
-  get: vi.fn(),
 }))
 /** 同连接层：状态变成未登录时马上通知。 */
 const signedOut = () => {
@@ -22,9 +21,8 @@ vi.mock('../../client', () => ({
     },
     onStateChange: (cb: (s: string) => void) => ((h.onState = cb), () => (h.onState = undefined)),
     onWiped: (cb: (msg: string) => void) => ((h.onWipe = cb), () => (h.onWipe = undefined)),
-    api: { me: h.me },
     login: async () => ((h.state = 'online'), 'ok'),
-    rest: { get: h.get },
+    rest: { get: h.me },
     logout: async () => signedOut(),
   },
 }))
@@ -58,7 +56,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   h.state = 'online'
   path = '/users'
-  for (const f of [h.me, h.get, replace, closeBoxes]) f.mockReset()
+  for (const f of [h.me, replace, closeBoxes]) f.mockReset()
 })
 afterEach(() => {
   stop()
@@ -99,15 +97,10 @@ it('每 5 分钟重新取角色：连不上时不动；进不了现在这页的�
   expect(h.me).toHaveBeenCalledTimes(asked)
 })
 
-it('取角色时令牌已被吊销：经 rest 刷新令牌再取；刷新被拒就回登录页', async () => {
+it('取角色时会话已被吊销（连接层刷新被拒）：回登录页', async () => {
   const auth = await open()
   const denied = new ApiError(401, 'unauthorized', '登录已失效，请重新登录')
-  h.me.mockRejectedValueOnce(denied)
-  h.get.mockResolvedValueOnce({})
-  await vi.advanceTimersByTimeAsync(FIVE_MIN)
-  expect([auth.isSysadmin, h.get.mock.calls]).toEqual([true, [['/auth/me']]])
-  h.me.mockRejectedValueOnce(denied)
-  h.get.mockImplementationOnce(async () => (signedOut(), Promise.reject(denied)))
+  h.me.mockImplementationOnce(async () => (signedOut(), Promise.reject(denied)))
   await vi.advanceTimersByTimeAsync(FIVE_MIN)
   expect([auth.identity, replace.mock.calls]).toEqual([undefined, [['/login']]])
 })

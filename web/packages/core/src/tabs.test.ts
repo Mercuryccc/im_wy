@@ -4,27 +4,49 @@ import { MockSocket } from './test-socket'
 
 /** 同一浏览器：各标签页共用一个会话（一个 Cookie，只有最近换到的访问令牌有效）、一把锁、一条广播通道。 */
 function browser(delay: () => number = () => 0) {
-  const s = { token: '', n: 0, user: 9, refreshes: 0, refresh: 'ok' as 'ok' | 'rejected', me: 'ok' as 'ok' | 'down', calls: [] as string[] }
+  const s = {
+    token: '', n: 0, user: 9, name: '', refreshes: 0, calls: [] as string[], made: 0, device: '', devices: [] as string[],
+    refresh: 'ok' as 'ok' | 'rejected' | 'busy', me: 'ok' as 'ok' | 'down', down: false,
+    /** 每个设备是谁的；每个人没有吊销的访问令牌。 */
+    owner: {} as Record<string, number>, live: new Map<number, string>(), sent: [] as Array<string | undefined>,
+  }
   const wait = () => new Promise((r) => setTimeout(r, delay()))
-  const issue = () => ({ access_token: (s.token = `at_${(s.n += 1)}`), access_expires_in: 7200, refresh_expires_in: 2592000 })
+  const issue = () => {
+    s.live.set(s.user, (s.token = `at_${(s.n += 1)}`))
+    return { access_token: s.token, access_expires_in: 7200, refresh_expires_in: 2592000 }
+  }
   const denied = () => Response.json({ err: { code: 'unauthorized', msg: '登录已失效，请重新登录' } }, { status: 401 })
   const answer = (path: string, init?: RequestInit): Response => {
     if (path === '/auth/login') {
-      s.user = (JSON.parse(String(init?.body)) as { username: string }).username === 'IT0002' ? 21 : 9
-      return Response.json({ ...issue(), device_id: 'dv_1', must_change_password: false, user: { id: s.user, username: 'x', display_name: 'x' } })
+      const body = JSON.parse(String(init?.body)) as { username: string; device: { id?: string } }
+      s.user = body.username === 'IT0002' ? 21 : 9
+      s.name = body.username
+      s.sent.push(body.device.id)
+      // 不认识这个设备 ID（没有、是别人的、已被移除）就发一个新的
+      if (body.device.id && s.devices.includes(body.device.id) && s.owner[body.device.id] === s.user) s.device = body.device.id
+      else s.devices.push((s.device = `dv_${(s.made += 1)}`))
+      s.owner[s.device] = s.user
+      return Response.json({ ...issue(), device_id: s.device, must_change_password: false, user: { id: s.user, username: s.name, display_name: 'x' } })
     }
     if (path === '/auth/refresh') {
       s.refreshes += 1
+      if (s.refresh === 'busy') return Response.json({ err: { code: 'rate_limited', msg: '请求太多' } }, { status: 429 })
       return s.refresh === 'ok' ? Response.json(issue()) : denied()
+    }
+    if (path === '/auth/logout') {
+      for (const [id, token] of s.live) if ((init?.headers as Record<string, string>).Authorization === `Bearer ${token}`) s.live.delete(id)
+      s.refresh = 'rejected' // 不管令牌是谁的，都清掉 Cookie
+      return new Response(null, { status: 204 })
     }
     if (path === '/auth/me' && s.me === 'down') throw new TypeError('断网')
     if ((init?.headers as Record<string, string>).Authorization !== `Bearer ${s.token}`) return denied()
-    return Response.json(path === '/auth/me' ? { id: s.user, username: 'x', display_name: 'x', must_change_password: false, roles: [] } : { path })
+    return Response.json(path === '/auth/me' ? { id: s.user, username: s.name, display_name: 'x', must_change_password: false, roles: [] } : { path })
   }
   const fetcher = async (input: string, init?: RequestInit) => {
     const path = input.replace('/api/v1', '')
     await wait()
     s.calls.push(path)
+    if (s.down) throw new TypeError('断网')
     const res = answer(path, init)
     await wait()
     return res
@@ -72,6 +94,7 @@ function locks() {
 
 beforeEach(() => {
   localStorage.clear()
+  MockSocket.instances.length = 0
   FakeChannel.all = []
   FakeChannel.lag = 1
   vi.stubGlobal('BroadcastChannel', FakeChannel)
@@ -161,6 +184,90 @@ describe('同一浏览器的几个标签页', () => {
     await expect(admin.rest.post('/disable')).rejects.toMatchObject({ status: 401 })
     expect(s.calls.filter((c) => c === '/disable')).toHaveLength(1)
     expect([admin.state, admin.user]).toEqual(['anonymous', undefined])
+  })
+
+  it('两页都留着别人的设备 ID、先后登录同一账号：是同一个终端；设备 ID 换了以后聊天页还能重连', async () => {
+    const { s, tab } = browser()
+    localStorage.setItem('im.device_id', 'dv_别人的')
+    const [chat, admin] = [tab(true), tab(false)]
+    s.refresh = 'rejected'
+    for (const p of [chat, admin]) await expect(p.loadSession()).resolves.toBe('anonymous')
+    s.refresh = 'ok'
+    await chat.login('IT0021', 'x')
+    await admin.login('IT0021', 'x')
+    await settle()
+    expect([chat.deviceId, admin.deviceId, s.devices]).toEqual(['dv_1', 'dv_1', ['dv_1']])
+    /** 断线重连，返回 auth 帧里的令牌和设备 ID：要和服务端现在的会话一致，不然一直被拒。 */
+    const reconnect = () => {
+      MockSocket.instances.at(-1)!.close(1006)
+      chat.retryNow()
+      const socket = MockSocket.instances.at(-1)!
+      socket.open()
+      const { id, d } = socket.sent[0] as { id: number; d: { token: string; device_id: string } }
+      socket.receive({ t: 'res', id, ok: true, d: {} })
+      return [d.token === s.token, d.device_id, chat.state]
+    }
+    expect(reconnect()).toEqual([true, 'dv_1', 'online'])
+    // 这个终端被移除，在后台重新登录得到新的设备 ID
+    s.devices = []
+    await admin.logout()
+    s.refresh = 'ok'
+    await admin.login('IT0021', 'x')
+    await settle()
+    expect(reconnect()).toEqual([true, 'dv_2', 'online'])
+  })
+
+  it.each(['退出登录', '令牌过期'])('在后台换了另一个账号，聊天页%s后再登录：沿用本人原来的设备 ID', async (how) => {
+    const { s, tab } = browser()
+    const [chat, admin] = [tab(true), tab(false)]
+    await chat.login('IT0021', 'x')
+    await admin.login('IT0002', 'x')
+    await settle()
+    expect([chat.deviceId, admin.deviceId]).toEqual(['dv_1', 'dv_2'])
+    if (how === '退出登录') await chat.logout()
+    else await chat.rest.get('/history').catch(() => {})
+    expect(chat.state).toBe('anonymous')
+    s.refresh = 'ok'
+    await chat.login('it0021 ', 'x')
+    expect([s.sent.at(-1), chat.deviceId, s.devices]).toEqual(['dv_1', 'dv_1', ['dv_1', 'dv_2']])
+    // 重新打开的页面也一样；后台那个账号仍用它自己的
+    await tab(false).login('IT0002', 'x')
+    await tab(true).login('IT0021', 'x')
+    expect([s.sent.slice(-2), s.devices.length]).toEqual([['dv_2', 'dv_1'], 2])
+  })
+
+  it('在后台换了另一个账号，在聊天页退出：两个人的会话都吊销；断网时退出的，恢复后都补上', async () => {
+    vi.useFakeTimers()
+    const { s, tab } = browser()
+    const run = async (p: Promise<unknown>) => (await vi.advanceTimersByTimeAsync(100), p)
+    for (const down of [false, true]) {
+      const [chat, admin] = [tab(true), tab(false)]
+      s.refresh = 'ok'
+      await run(chat.login('IT0021', 'x'))
+      await run(admin.login('IT0002', 'x'))
+      expect(s.live.size).toBe(2)
+      s.down = down
+      await run(chat.logout())
+      expect(s.live.size).toBe(down ? 2 : 0)
+      s.down = false
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(s.live.size).toBe(0)
+    }
+  })
+
+  it('打开页面时没问到服务器：和没有登录分开说，恢复后再试能进', async () => {
+    const { s, tab } = browser()
+    await tab(false).login('IT0021', 'x')
+    const page = tab(false)
+    s.refresh = 'busy'
+    await expect(page.loadSession()).resolves.toBe('unreachable')
+    s.refresh = 'ok'
+    s.me = 'down'
+    await expect(page.loadSession()).resolves.toBe('unreachable')
+    s.me = 'ok'
+    await expect(page.loadSession()).resolves.toBe('ok')
+    s.refresh = 'rejected'
+    await expect(tab(false).loadSession()).resolves.toBe('anonymous')
   })
 
   it('换到令牌但查不出是谁的：不换上，保留会话，下次请求再试', async () => {

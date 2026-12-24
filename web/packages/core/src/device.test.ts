@@ -60,14 +60,15 @@ describe('远程擦除', () => {
     vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
     const client = createClient({ clientVersion: '0.1.0', socketFactory })
     await client.login('IT0021', 'Test1234')
-    expect(localStorage.getItem('im.device_id')).toBe('dv_test')
+    expect([localStorage.getItem('im.device_id'), localStorage.getItem('im.device_id.it0021')]).toEqual(['dv_test', 'dv_test'])
+    localStorage.setItem('im.device_id.admin', 'dv_2') // 同一浏览器里另一个账号的终端，没有被擦除
     const wiped: string[] = []
     client.onWiped((msg) => wiped.push(msg))
     const socket = MockSocket.instances.at(-1)!
     socket.open()
     socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: false, err: { code: 'device_wiped', msg: '', details: { device_id: 'dv_test' } } })
     await vi.waitFor(() => expect(wiped).toEqual(['本设备的数据已被管理员清除，请重新登录']))
-    expect(localStorage.getItem('im.device_id')).toBeNull()
+    expect(['im.device_id', 'im.device_id.it0021', 'im.device_id.admin'].map((k) => localStorage.getItem(k))).toEqual([null, null, 'dv_2'])
     expect(client.state).toBe('anonymous')
   })
 
@@ -151,7 +152,7 @@ describe('刷新令牌', () => {
     }))
     const { client, store } = desktopClient()
     store.data.set('im.refresh', { refresh_token: 'rt_1', device_id: 'dv_1' })
-    await expect(client.loadSession()).resolves.toBe('anonymous')
+    await expect(client.loadSession()).resolves.toBe('unreachable')
     expect(store.data.get('im.refresh')).toEqual({ refresh_token: 'rt_1', device_id: 'dv_1' })
   })
 })

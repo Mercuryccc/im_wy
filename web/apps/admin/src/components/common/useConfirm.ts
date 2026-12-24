@@ -6,6 +6,7 @@
  */
 import { ElMessageBox } from 'element-plus'
 import { h, type VNode } from 'vue'
+import { useAuthStore } from '../../auth'
 
 export interface ConfirmOptions {
   /** 标题，默认“危险操作”。 */
@@ -36,7 +37,17 @@ export function closeMessageBoxes(): void {
   for (const cancel of pending) cancel()
 }
 
+/** 登录已经失效：请求晚到的结果不再弹出来，框里有姓名工号，会留在登录页上。 */
+const signedOut = (): boolean => !useAuthStore().identity
+
+/** 列出操作结果的提示框，一条一行，只有“知道了”。 */
+export function showResult(title: string, lines: string[]): void {
+  if (signedOut()) return
+  void ElMessageBox.alert(content(lines), title, { confirmButtonText: '知道了' }).catch(() => undefined)
+}
+
 export async function confirmDanger(message: string, options: ConfirmOptions = {}): Promise<boolean> {
+  if (signedOut()) return false
   let cancel!: () => void
   const closed = new Promise<boolean>((resolve) => (cancel = () => resolve(false)))
   pending.add(cancel)

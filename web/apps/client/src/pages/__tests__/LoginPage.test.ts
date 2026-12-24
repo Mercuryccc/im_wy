@@ -1,14 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, type ImClient } from '@im/core'
+import { ApiError, type ImClient, type ImState } from '@im/core'
 import LoginPage from '../LoginPage.vue'
 
 /** 登录页用到的那一部分连接层。 */
-function fakeClient(over: { login?: () => Promise<never>; latest?: unknown } = {}): ImClient {
+function fakeClient(over: { login?: () => Promise<never>; latest?: unknown } & Partial<ImClient> = {}): ImClient {
   return {
     state: 'anonymous',
-    login: over.login,
+    onStateChange: () => () => undefined,
     rest: { resolveUrl: (p: string) => p, get: async () => over.latest ?? { package: null } },
+    ...over,
   } as unknown as ImClient
 }
 
@@ -34,6 +35,26 @@ describe('登录页', () => {
     window.dispatchEvent(new Event('offline'))
     await vi.waitFor(() => expect(w.get('.srv').text()).toBe(`连不上服务器 ${location.host}`))
     w.unmount()
+  })
+
+  it('没改初始密码就刷新页面：会话恢复以后还是改密页，不用重新登录', async () => {
+    let notify!: (s: ImState) => void
+    const passwordPolicy = vi.fn(async () => Promise.reject(new TypeError('failed')))
+    const changePassword = vi.fn(async () => undefined)
+    const off = vi.fn()
+    const w = mount(LoginPage, { props: { client: fakeClient({ onStateChange: (cb) => ((notify = cb), off), passwordPolicy, changePassword }) } })
+    expect(w.find('#lg-acc').exists()).toBe(true)
+    notify('must-change-password')
+    await flushPromises()
+    expect([w.find('#lg-acc').exists(), passwordPolicy.mock.calls.length]).toEqual([false, 1])
+    const inputs = w.findAll('input[type=password]')
+    for (const [i, v] of ['Init1234', 'NewPass123', 'NewPass123'].entries()) await inputs[i]!.setValue(v)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(changePassword).toHaveBeenCalledWith('Init1234', 'NewPass123')
+    expect(w.emitted('logged-in')).toHaveLength(1)
+    w.unmount()
+    expect(off).toHaveBeenCalledTimes(1)
   })
 
   it('有安装包才显示下载，大小和系统取自接口', async () => {

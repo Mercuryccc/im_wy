@@ -4,22 +4,29 @@
  * 仅副标题标注“管理后台”。登录后取 /auth/me 的角色；没有后台角色
  * （普通用户）提示无权访问。
  */
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '@im/core'
 import { ImAlert } from '@im/ui'
-import { useAuthStore } from '../auth'
+import { MUST_CHANGE, NO_ROLE, useAuthStore } from '../auth'
 
 const router = useRouter()
 const auth = useAuthStore()
 const username = ref(localStorage.getItem('im.admin_username') ?? '')
 const password = ref('')
 const submitting = ref(false)
-const errorMsg = ref(auth.notice)
+const errorMsg = ref('')
 /** 后台只在浏览器里用，页面的来源就是服务器。 */
 const host = location.host
-const errorKind = ref<'warn' | 'bad' | 'info'>(auth.notice ? 'info' : 'bad')
-auth.notice = ''
+const errorKind = ref<'warn' | 'bad' | 'info'>('bad')
+
+// 停在登录页时也可能来新的说明（换地址又取了一次会话）：页面不会重新挂载，要跟着换
+watch(() => auth.notice, (notice) => {
+  if (!notice) return
+  errorMsg.value = notice
+  errorKind.value = 'info'
+  auth.notice = ''
+}, { immediate: true })
 
 async function submit(): Promise<void> {
   errorMsg.value = ''
@@ -27,12 +34,12 @@ async function submit(): Promise<void> {
   try {
     const outcome = await auth.login(username.value.trim(), password.value)
     if (outcome === 'must-change-password') {
-      errorMsg.value = '首次登录需要修改密码：请先在聊天客户端登录并修改密码，再回到后台。'
+      errorMsg.value = MUST_CHANGE
       errorKind.value = 'info'
       return
     }
     if (!auth.hasAdminRole()) {
-      errorMsg.value = '你的账号没有后台管理权限，如有疑问请联系系统管理员。'
+      errorMsg.value = NO_ROLE
       errorKind.value = 'warn'
       return
     }

@@ -166,7 +166,7 @@ describe('退出登录', () => {
     server.mode = 'up'
     server.calls.length = 0
     await signedIn(client)
-    expect(server.calls.slice(0, 3)).toEqual(['refresh', 'logout', 'login'])
+    expect(server.calls.slice(0, 4)).toEqual(['refresh', 'logout', 'logout', 'login']) // 凭 Cookie 换到的、退出时手里的都吊销
     expect(client.state).toBe('online')
     await vi.advanceTimersByTimeAsync(120_000)
     expect(client.state).toBe('online')
