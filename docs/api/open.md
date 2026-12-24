@@ -3,7 +3,7 @@
 **状态**：全部接口和 `card_updated` 推送已实现（`server/internal/open`）；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
-- 本文是 OpenAPI 3 描述（`open/openapi.yaml`）的草案：「开放平台与统一认证验收」照本文写 OpenAPI 描述、生成示例；不一致时以 Go 协议结构（`server/internal/protocol/open.go`）为准。
+- 给对接方的 OpenAPI 3 描述是 `open/openapi.yaml`，由测试从 Go 协议结构（`server/internal/protocol/open.go`）和本文的接口一览、错误码表生成，不要手改。改了协议结构或这两张表以后，在 server 目录运行 `go test ./internal/open -run TestOpenAPI -update-openapi` 重新生成；没有重新生成时 CI 不通过。
 - `/open/v1` 只增不改：v1 内只能新增接口和字段，删除或改变含义要发布 v2，v1 至少再保留一个大版本。
 - 应用的登记、凭证轮换、停用和调用记录见 [http/apps.md](http/apps.md)；消息内容的结构见 [messages.md](messages.md)；群机器人另走 [hooks.md](hooks.md)。
 - 本文的规则已经确认；可调的默认值见文末。
@@ -121,6 +121,7 @@
 | `app_disabled` | 403 | 应用已停用 |
 | `ip_not_allowed` | 403 | 来源 IP 不在白名单 |
 | `scope_required` | 403 | 应用没有任何服务端权限 |
+| `payload_too_large` | 413 | 请求体超过 64 KB |
 | `rate_limited` | 429 | 请求过于频繁 |
 
 示例：
