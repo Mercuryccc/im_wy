@@ -1,0 +1,262 @@
+package retention
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"im/server/internal/auth"
+	"im/server/internal/db"
+	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/protocol"
+	"im/server/internal/settings"
+	"im/server/internal/task"
+)
+
+type recorder struct{ got []auth.AuditEntry }
+
+func (r *recorder) Record(_ context.Context, e auth.AuditEntry) { r.got = append(r.got, e) }
+
+type fakeIndex struct {
+	before []time.Time
+	err    error
+}
+
+func (x *fakeIndex) Purge(_ context.Context, before time.Time) (int64, int64, error) {
+	x.before = append(x.before, before)
+	return 7, 1, x.err
+}
+
+type env struct {
+	conn  *sql.DB
+	set   *settings.Service
+	c     *Cleaner
+	log   *recorder
+	index *fakeIndex
+	gone  []int64
+	seq   int64
+	run   *task.JobRun // 明天 01:00 的那一次
+	due   time.Time
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	conn := mysqltest.New(t)
+	y, m, d := time.Now().AddDate(0, 0, 1).Date()
+	e := &env{conn: conn, set: settings.New(conn), log: &recorder{}, index: &fakeIndex{}, run: task.NewJobRun(conn, 1), due: time.Date(y, m, d, 1, 0, 0, 0, time.Local)}
+	e.run.ScheduledFor = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	e.c = New(Config{DB: conn, Settings: e.set, Index: e.index, Auditor: e.log,
+		FilesGone: func(_ context.Context, _ *db.Queries, ids []int64) error { e.gone = append(e.gone, ids...); return nil }})
+	return e
+}
+
+func (e *env) exec(t *testing.T, q string, args ...any) int64 {
+	t.Helper()
+	res, err := e.conn.Exec(q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+// keep 保存保留期限，0 是不清理。
+func (e *env) keep(t *testing.T, messages, files int) {
+	t.Helper()
+	v := settings.DefaultMessages()
+	v.MessageRetention = protocol.AdminRetention{Enabled: messages > 0, KeepYears: max(messages, 1)}
+	v.FileRetention = protocol.AdminRetention{Enabled: files > 0, KeepYears: max(files, 1)}
+	if _, err := e.set.SetMessages(context.Background(), 1, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// message 写一条消息，带补传的原始字节，返回消息 ID。
+func (e *env) message(t *testing.T, at time.Time) []byte {
+	t.Helper()
+	e.seq++
+	id := []byte(fmt.Sprintf("message-%08d", e.seq))
+	e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at)
+		VALUES (1, ?, ?, 'user', 1, 'text', '{}', '正文', 0, ?)`, e.seq, id, at.UTC())
+	e.exec(t, "INSERT INTO message_p2p (msg_id, raw, sig, cert_serial, created_at) VALUES (?, '正文', 'x', 'x', ?)", id, at.UTC())
+	return id
+}
+
+// file 写一条文件记录；msg 为 nil 时没有用在消息里。
+func (e *env) file(t *testing.T, purpose string, msg []byte, at time.Time) int64 {
+	t.Helper()
+	var conv any
+	if msg != nil {
+		conv = 1
+	}
+	return e.exec(t, `INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, created_at)
+		VALUES ('0123456789abcdef', '值班表.pdf', 'application/pdf', 'user', 1, ?, ?, ?, ?)`, purpose, conv, msg, at.UTC())
+}
+
+func (e *env) list(t *testing.T, q string, args ...any) (out []int64) {
+	t.Helper()
+	rows, err := e.conn.Query(q, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var n int64
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func (e *env) clean(t *testing.T) task.Result {
+	t.Helper()
+	res, err := e.c.run(context.Background(), e.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// 验收：到期的消息和聊天文件删掉，文件库和公告附件保留；只差一毫秒没到期的不删。
+func TestRun(t *testing.T) {
+	e := newEnv(t)
+	e.c.batch = 2 // 分几批
+	e.keep(t, 3, 5)
+	cut := settings.RetentionCutoff(e.due, 3)
+	filesCut := settings.RetentionCutoff(e.due, 5)
+	var files []int64
+	for i := range 5 {
+		files = append(files, e.file(t, "chat", e.message(t, cut.Add(-time.Duration(i*400)*24*time.Hour-time.Millisecond)), cut.Add(-time.Hour)))
+	}
+	gone := e.message(t, cut.AddDate(-1, 0, 0))
+	e.exec(t, "INSERT INTO expired_files (id, conv_id, msg_id, created_at) VALUES (900, 1, ?, ?)", gone, e.due.UTC())
+	kept := e.message(t, cut) // 正好在截止时间，留下
+	old := e.file(t, "chat", kept, filesCut.Add(-time.Millisecond))
+	unsent := e.file(t, "open", nil, filesCut.AddDate(-1, 0, 0))
+	keep := []int64{e.file(t, "chat", kept, filesCut)}
+	for _, p := range []string{"space", "notice", "avatar", "sticker"} {
+		keep = append(keep, e.file(t, p, nil, filesCut.AddDate(-3, 0, 0)))
+	}
+
+	res := e.clean(t)
+	if got := e.list(t, "SELECT seq FROM messages"); !slices.Equal(got, []int64{7}) {
+		t.Errorf("留下的消息 = %v", got)
+	}
+	if n := e.list(t, "SELECT COUNT(*) FROM message_p2p"); n[0] != 1 {
+		t.Errorf("留下的原始字节 = %v", n)
+	}
+	if got := e.list(t, "SELECT id FROM files ORDER BY id"); !slices.Equal(got, keep) {
+		t.Errorf("留下的文件 = %v，应为 %v（随消息删的 %v）", got, keep, files)
+	}
+	if got := e.list(t, "SELECT id FROM expired_files"); !slices.Equal(got, []int64{old}) {
+		t.Errorf("记下的过期文件 = %v，应为 %d", got, old)
+	}
+	if !slices.Equal(e.gone, []int64{old, unsent}) || len(e.index.before) != 1 || !e.index.before[0].Equal(cut) {
+		t.Errorf("清索引 = %v，%v", e.gone, e.index.before)
+	}
+	want := `{"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
+		cut.UTC().Format(timeStyle) + `","messages_deleted":6,"search_docs_deleted":9}`
+	if got, _ := json.Marshal(res.Stats); string(got) != want || res.Partial || res.Summary != "删除消息 6 条、聊天文件 7 个" {
+		t.Errorf("结果 = %s，%+v", got, res)
+	}
+	if len(e.log.got) != 1 || e.log.got[0].Action != "admin.retention.run" || e.log.got[0].Role != protocol.AuditActorSystem {
+		t.Errorf("操作日志 = %+v", e.log.got)
+	}
+	if res = e.clean(t); res.Stats["messages_deleted"] != int64(0) || res.Stats["files_deleted"] != int64(0) || len(e.log.got) != 2 {
+		t.Errorf("再运行一次 = %+v", res)
+	}
+}
+
+// 只开了一类时另一类不动；都没开、或者设置是 01:00 以后才保存的，当天不清理。
+func TestPlan(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	on := func(due time.Time) bool {
+		t.Helper()
+		ok, err := e.c.enabled(ctx, due)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if on(e.due) {
+		t.Error("默认不清理")
+	}
+	msg := e.message(t, e.due.AddDate(-20, 0, 0))
+	file := e.file(t, "chat", msg, e.due.AddDate(-20, 0, 0))
+	e.keep(t, 0, 5)
+	if today := e.due.AddDate(0, 0, -1); on(today) || !on(e.due) {
+		t.Error("刚保存的设置要从下一次 01:00 开始生效")
+	}
+	e.run.ScheduledFor = e.run.ScheduledFor.AddDate(0, 0, -1) // 今天的那一次排着队，轮到时设置已经改了
+	if res := e.clean(t); res.Stats != nil || len(e.log.got) != 0 || len(e.list(t, "SELECT id FROM files")) != 1 {
+		t.Errorf("设置刚改过，今天不该清理：%+v", res)
+	}
+	e.run.ScheduledFor = e.run.ScheduledFor.AddDate(0, 0, 1)
+	res := e.clean(t)
+	if _, ok := res.Stats[statMessagesBefore]; ok || len(e.index.before) != 0 || len(e.list(t, "SELECT seq FROM messages")) != 1 {
+		t.Errorf("没开消息清理时 = %+v", res)
+	}
+	if got := e.list(t, "SELECT id FROM expired_files"); !slices.Equal(got, []int64{file}) {
+		t.Errorf("过期的文件 = %v", got)
+	}
+}
+
+// changing 在读了 n 次保存时间以后，变成刚刚改过。
+type changing struct {
+	Settings
+	n int
+}
+
+func (s *changing) MessagesUpdated(ctx context.Context) (time.Time, error) {
+	at, err := s.Settings.MessagesUpdated(ctx)
+	if s.n--; s.n < 0 {
+		at = at.Add(time.Second)
+	}
+	return at, err
+}
+
+// 清理途中改了设置，剩下的不再删；索引清理失败时下次继续。
+func TestStopsAndRetries(t *testing.T) {
+	e := newEnv(t)
+	e.c.batch = 2
+	e.keep(t, 3, 3)
+	for range 5 {
+		e.message(t, e.due.AddDate(-4, 0, 0))
+	}
+	e.c.Settings = &changing{Settings: e.set, n: 2} // 算计划一次、第一批之前一次
+	res := e.clean(t)
+	if n := e.list(t, "SELECT COUNT(*) FROM messages"); n[0] != 3 || !res.Partial || len(e.index.before) != 0 ||
+		!slices.Equal(res.Stats[statUnfinished].([]string), []string{"messages", "files"}) {
+		t.Errorf("还剩 %v 条，%+v", n, res)
+	}
+	e.c.Settings, e.index.err = e.set, errors.New("连不上")
+	res = e.clean(t)
+	if n := e.list(t, "SELECT COUNT(*) FROM messages"); n[0] != 0 || !res.Partial || !slices.Equal(res.Stats[statUnfinished].([]string), []string{"search"}) {
+		t.Errorf("还剩 %v 条，%+v", n, res)
+	}
+	if e.index.err = nil; e.clean(t).Partial {
+		t.Error("索引恢复后应当做完")
+	}
+}
+
+func TestCleanupForwards(t *testing.T) {
+	e := newEnv(t)
+	now := time.Now().UTC()
+	for i, at := range []time.Time{now.Add(-25 * time.Hour), now.Add(-23 * time.Hour)} {
+		e.exec(t, "INSERT INTO forward_requests (user_id, id, digest, response, created_at) VALUES (?, 'x', 'x', '{}', ?)", i, at)
+	}
+	if n, err := e.c.Cleanup(context.Background(), now); n != 1 || err != nil {
+		t.Errorf("清理转发结果 = %d, %v", n, err)
+	}
+}

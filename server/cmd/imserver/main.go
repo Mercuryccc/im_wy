@@ -44,6 +44,7 @@ import (
 	"im/server/internal/open"
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
+	"im/server/internal/retention"
 	"im/server/internal/search"
 	"im/server/internal/settings"
 	"im/server/internal/space"
@@ -411,13 +412,14 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	chain.RegisterTasks(reg)
 	admins.RegisterTasks(reg)
 	files.RegisterTasks(reg)
 	spaces.RegisterTasks(reg)
 	cards.RegisterTasks(reg)
+	cleaner.RegisterTasks(reg)
 	if indexer != nil {
 		indexer.RegisterTasks(reg)
 	}
@@ -469,10 +471,14 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	spaceSvc := space.New(spaceCfg)
 	var indexer *search.Indexer
+	cleanCfg := retention.Config{DB: db, Settings: params, Auditor: auditLog, Log: log}
 	if cfg.ESURL != "" {
-		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
+		index := search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), "")
+		indexer = search.NewIndexer(db, index, fileSvc, orgCache, log)
 		indexer.Auditor = auditLog
+		cleanCfg.Index, cleanCfg.FilesGone = index, search.FilesGone
 	}
+	cleaner := retention.New(cleanCfg)
 	imStore := im.NewStore(db) // 以应用身份发消息；推送由 im-server 做
 	if cfg.ESURL != "" {
 		imStore.OnChange = search.MessageChanged
@@ -481,7 +487,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
-		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), indexer)
+		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {
@@ -490,6 +496,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
+	sched.AddCleanup("forward_requests", cleaner.Cleanup)
 	w := task.NewWorker(db, mqc, topo, reg, log)
 
 	slog.Info("im-worker started", "version", version.Version, "queues", len(reg.Queues()), "jobs", len(reg.Jobs()))

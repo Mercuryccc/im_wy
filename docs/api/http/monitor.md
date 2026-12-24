@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz` 已实现（`server/internal/httpapi`、`server/internal/health`）；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）和「保留期清理」的删除（`server/internal/retention`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -267,7 +267,7 @@
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |
-| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`、`messages_deleted`、`files_deleted`、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted` |
+| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（AI 模块接上后才有）；没做完时另有 `unfinished` |
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |
@@ -305,7 +305,7 @@
 
 1. 每天 01:00，task 模块投递一个 `retention` 任务，由 im-worker 执行；消息和文件都没开启清理时不运行。
 2. 计算截止时间：运行时刻减去保留年数，取那一天的 0 点。例如 2027-01-11 运行、消息保留 3 年，`messages_before` 为 2024-01-11 00:00。
-3. 删除 `created_at` 早于 `messages_before` 的消息，每批 5000 行、每批一个事务；聊天文件记录随所在消息一起删除（[files.md](files.md)）。
+3. 删除 `created_at` 早于 `messages_before` 的消息，每批 5000 行、每批一个事务；聊天文件记录随所在消息一起删除（[files.md](files.md)），补传降级消息时另存的原始字节（`message_p2p`，里面有正文）也在同一事务里删。
 4. 删除上传时间早于 `files_before` 的聊天文件记录（消息里的文件：`purpose` 为 `chat`，以及开放接口上传后发进会话的 `open`，见 [files.md](files.md)），所在消息保留，访问文件返回 `file_gone`（`expired`）；其他用途的文件记录（文件库、公告附件、头像、表情）不动。
 5. 同步删除搜索索引里的文档；整月都已过期的月索引直接删除（技术设计「全文搜索」）。
 6. AI 公网留存记录按消息的保留期删除（技术设计「AI 助手」：公网请求和回答的留存“保留期同消息”，由 ai 模块提供删除方法）。
@@ -313,7 +313,12 @@
 8. 写操作日志 `admin.retention.run`（`actor_role` 为 `system`），`detail` 同运行记录的 `stats`。
 9. 推送 `retention`（见下一节）给全部在线终端。
 
-- 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。
+- 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。没做完的几类记在 `stats` 的 `unfinished`（`messages`、`files`、`search`）里，这时也写操作日志。
+- 01:00 以后保存过消息与文件设置的，当天那一次不清理（im-worker 停着时错过的会补跑，前面的任务也可能让它排队）：设置页上写的是“下一次清理”在第二天 01:00。正在清理时保存设置，剩下的不再删，第二天按新的设置来。
+- 文件记录按 `files_before` 删掉以后，在 `expired_files` 表里留下文件编号和所在的消息（不留文件名），打开时才能返回 `file_gone`；所在消息删除时一起删。
+- 搜索索引：消息和随消息删除的文件按时间范围删，上一次没删掉的这次一起删；按 `files_before` 删的文件在同一事务里安排任务（`search.forget_files`），Elasticsearch 停着时等它恢复。
+- 转发请求的结果（[convs.md](convs.md)，里面有转发的消息）过了 24 小时由每天 05:00 的清理删除，不等这个人下一次转发。
+- 只删数据库、索引和磁盘上的，备份里的随备份的保留份数过期。
 - 删除后任何接口都查不到；`sync.msgs` 翻到保留期截止处即停止（[convs.md](convs.md)）。
 - 降级补传的消息若时间点早于 `messages_before`，服务端不再写入，`sync.offline` 对这条返回 `rejected`、原因 `retention_expired`（[../offline.md](../offline.md#补传-syncoffline)）。
 
@@ -545,6 +550,7 @@
 | 备份记录 | MySQL 表 `backups` | id、kind、status、host、created\_at、started\_at、finished\_at、progress、phase、snapshot\_id、added\_bytes、total\_bytes、verified、error、log\_tail | 不清理（每天一条，量很小） |
 | 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
 | 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
+| 过期的聊天文件 | MySQL 表 `expired_files` | id（原来的文件编号）、conv\_id、msg\_id、created\_at | 随所在消息删除 |
 | 在线人数样本 | Redis | 每 5 分钟一个样本 | 8 天，丢失只影响曲线 |
 
 - 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。实现：每天 05:00（服务器本地时间）后执行一次，每批 5000 行；task 模块自己的“已完成任务”表 `task_done`（消费者按任务 ID 去重用）保留 30 天（待确认），一起清理；告警表由「保留期清理、后台任务与监控告警」用 `Scheduler.AddCleanup` 登记。
