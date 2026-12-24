@@ -21,7 +21,7 @@ const h = vi.hoisted(() => {
       },
     })
   const ws = vi.fn<(t: string, d: Record<string, unknown>) => Promise<unknown>>()
-  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), task: vi.fn(), stop: vi.fn() }
+  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), summary: vi.fn(), task: vi.fn(), stop: vi.fn() }
   const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [], ai, wsRequest: ws }
   const im = new Proxy(own, { get: (t, key) => (key in t ? t[key as string] : deep(`im.${String(key)}`)) })
   const emit = (name: string, v: unknown) => [...(on[name] ?? [])].forEach((cb) => cb(v as never))
@@ -39,6 +39,7 @@ vi.stubGlobal('history', { replaceState: (_: unknown, __: unknown, url: string) 
 const session = await import('../../im/session')
 const ai = await import('../../im/ai')
 const chats = await import('../chats')
+const { closeSummary, summarize, summaryOf } = await import('../summary')
 const { useStream } = await import('../../chat/stream')
 const { dismissToast, toasts } = await import('../../im/notify')
 
@@ -295,6 +296,50 @@ describe('翻看前面的消息时', () => {
     expect(await show(row('b'), row('c'), row('d', { mine: true }), row('e'), row('answer'))).toBe(3)
     s.onBottom(true)
     expect(await show(row('answer'), row('f'))).toBe(0)
+  })
+})
+
+describe('会话总结', () => {
+  const push = (d: Record<string, unknown>) => h.emit('onPush', { t: 'ai.delta', d: { task_id: 's1', feature: 'summary', conv_id: 8, state: 'streaming', chunk_no: 0, ...d } })
+  const model = { name: 'qwen', provider: '', is_public: false }
+  const result = (text: string, more = {}) => ({ text, ai: { task_id: 's1', feature: 'summary', model, finish: 'done', summary: { range: 'unread', conv_id: 8, msg_count: 48, truncated: false, ...more } } })
+
+  it('边生成边显示，每行一个要点；关掉就没了', async () => {
+    const show = vi.fn()
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's1', state: 'queued', queue_pos: 2 })
+    const asking = summarize(8, 'unread', show)
+    expect(show).not.toHaveBeenCalled() // 先打开会变成已读
+    await asking
+    expect([show.mock.calls.length, h.ai.summary.mock.calls]).toEqual([1, [[{ conv_id: 8, range: 'unread' }]]])
+    expect(summaryOf(8)).toMatchObject({ title: '未读消息总结', caption: '仅你可见', status: '排队中，前面还有 1 人', canForward: false })
+    push({ model })
+    push({ chunk_no: 1, text: '- 明天评审\n\n请王强' })
+    expect(summaryOf(8)).toMatchObject({ lines: ['明天评审', '请王强'], caption: '仅你可见 · 由 AI 生成，仅供参考 · 内网平台 · qwen', status: '正在总结…' })
+    await summarize(8, 'unread', show) // 正在生成：不重复发起
+    expect([h.ai.summary.mock.calls.length, show.mock.calls.length]).toEqual([1, 2])
+    push({ state: 'done', chunk_no: 1, result: result('明天评审\n请王强审阅') })
+    expect(summaryOf(8)).toMatchObject({ title: '未读消息总结（48 条）', lines: ['明天评审', '请王强审阅'], status: undefined, canForward: true })
+    expect(summaryOf(3120)).toBeUndefined()
+    closeSummary(8)
+    expect([summaryOf(8), h.ai.stop.mock.calls.length]).toEqual([undefined, 0])
+  })
+
+  it('没有可总结的：说明原因，不打开会话；没生成成的能重来，生成中关掉的一起停下', async () => {
+    const show = vi.fn()
+    h.ai.summary.mockRejectedValueOnce(new ApiError(400, 'ai_no_content', '这段时间没有可总结的消息'))
+    await summarize(8, 'unread', show)
+    expect([toasted(), show.mock.calls.length, summaryOf(8), h.ai.status.mock.calls.length]).toEqual([['这段时间没有可总结的消息'], 0, undefined, 0])
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's1', state: 'streaming' })
+    await summarize(8, 'today')
+    push({ state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } })
+    expect(summaryOf(8)).toMatchObject({ title: '今天的消息总结', problem: 'AI 服务暂时不可用', status: undefined, canForward: false })
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's2', state: 'streaming' })
+    await summarize(8, 'today')
+    expect(summaryOf(8)).toMatchObject({ taskId: 's2', problem: undefined })
+    h.ai.stop.mockResolvedValueOnce({ task_id: 's2', state: 'stopped', chunk_no: 0, text: '' })
+    closeSummary(8)
+    await settle()
+    expect([h.ai.stop.mock.calls, ai.aiTaskList.value.some((t) => t.id === 's2')]).toEqual([[['s2']], false])
   })
 })
 

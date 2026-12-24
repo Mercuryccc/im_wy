@@ -18,13 +18,15 @@ import {
   type StoredConversation,
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
+import SummaryCard from '../ai/SummaryCard.vue'
 import { stopTask } from '../ai/chats'
+import { closeSummary, isStarting, summarize, summaryOf } from '../ai/summary'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { blockedOffline, connected, directOn, downAt, localImageId, receiveFile, receiveImage, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
-import { aiAppId, aiProblem, aiStatus, aiTaskList, groupMayUsePublic, useAiStatus } from '../im/ai'
+import { aiAppId, aiProblem, aiStatus, aiTaskList, groupMayUsePublic, mayUsePublic, PUBLIC_NOTE, useAiStatus } from '../im/ai'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -49,6 +51,7 @@ import {
   activeReads,
   avatarOf,
   book,
+  convEntries,
   locateMessage,
   meId,
   names,
@@ -134,6 +137,18 @@ useAiStatus(false)
 const groupAi = computed(() =>
   caps.value?.isGroup && caps.value.canSend && aiAppId.value !== undefined && (aiStatus.value || serverDown.value) ? { problem: aiProblem('chat'), mayUsePublic: groupMayUsePublic.value } : undefined,
 )
+
+/** 会话总结：看过的都算已读了，所以没有未读时换成“总结今天”。文件传输助手里没什么可总结的，从会话列表里仍能发起。 */
+const canSummarize = computed(() => !serverDown.value && !!aiStatus.value && !!caps.value?.active && conv.value?.type !== 'self')
+// 未读数照会话列表：conv 是打开时取的详情，读过以后不会变
+const summaryRange = computed(() => (convEntries.value.find((e) => e.conv.id === convId.value)?.unread ? 'unread' : 'today'))
+const summary = computed(() => summaryOf(convId.value))
+
+function forwardSummary(): void {
+  const s = summary.value
+  if (!s || blockedOffline()) return
+  forwarding.value = { msgIds: [], summaryTask: s.taskId, mode: 'each', title: '转发总结', brief: `${s.title}：${s.lines[0]}` }
+}
 
 const rows = computed<RowVM[]>(() => {
   const group = conv.value?.type === 'group'
@@ -482,7 +497,7 @@ function openRecord(vm: MessageVM): void {
 
 // ---- 转发、多选 ----
 
-const forwarding = shallowRef<{ msgIds: string[]; mode: 'each' | 'merged'; title: string; brief: string }>()
+const forwarding = shallowRef<{ msgIds: string[]; summaryTask?: string; mode: 'each' | 'merged'; title: string; brief: string }>()
 
 /** 转发一条：应用、机器人发的只能包成聊天记录，注明来源。 */
 function forwardOne(vm: MessageVM): void {
@@ -609,18 +624,25 @@ function openTransferConv(id: number): void {
               :size="20"
             />
           </button>
-          <button
-            v-if="caps?.isGroup && !serverDown"
-            type="button"
-            class="btn"
-            @click="pending('总结未读')"
-          >
-            <ImIcon
-              name="spark"
-              :size="16"
-            />
-            总结未读
-          </button>
+          <template v-if="canSummarize">
+            <span
+              v-if="aiProblem('summary') || mayUsePublic('summary')"
+              class="sumn ell"
+              :title="aiProblem('summary') ?? PUBLIC_NOTE"
+            >{{ aiProblem('summary') ?? PUBLIC_NOTE }}</span>
+            <button
+              v-if="!aiProblem('summary')"
+              type="button"
+              class="btn"
+              @click="summarize(convId, summaryRange)"
+            >
+              <ImIcon
+                name="spark"
+                :size="16"
+              />
+              {{ isStarting(convId) ? '正在总结…' : summaryRange === 'unread' ? '总结未读' : '总结今天' }}
+            </button>
+          </template>
           <button
             v-if="caps?.isGroup || isApp"
             type="button"
@@ -689,6 +711,14 @@ function openTransferConv(id: number): void {
       </div>
 
       <div class="cbody">
+        <SummaryCard
+          v-if="summary"
+          :vm="summary"
+          @stop="stopTask(summary.taskId)"
+          @retry="summarize(convId, summary.range)"
+          @forward="forwardSummary"
+          @close="closeSummary(convId)"
+        />
         <VirtualList
           :key="conv.id"
           ref="list"
@@ -962,6 +992,13 @@ function openTransferConv(id: number): void {
 }
 .cha .btn {
   margin-right: 8px;
+}
+.sumn {
+  max-width: 260px;
+  margin-right: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
 }
 .ntc {
   flex: 0 0 40px;

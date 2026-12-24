@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 
-const h = vi.hoisted(() => ({ forward: vi.fn(), direct: vi.fn(), search: vi.fn() }))
+const h = vi.hoisted(() => ({ forward: vi.fn(), direct: vi.fn(), search: vi.fn(), ai: vi.fn() }))
 
-vi.mock('../../client', () => ({ im: { convs: { forward: h.forward, direct: h.direct } } }))
+vi.mock('../../client', () => ({ im: { convs: { forward: h.forward, direct: h.direct }, ai: { forward: h.ai } } }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
   return { book: { search: h.search, dept: (id: number) => ({ name: `部门${id}` }) }, bookTick: ref(0), convEntries: ref([]), meId: ref(9) }
 })
 
 const session = (await import('../../im/session')) as unknown as { convEntries: { value: unknown[] } }
-const { convTargets, createForward, searchTargets } = await import('../forward')
+const { convTargets, createForward, createSummaryForward, searchTargets } = await import('../forward')
 
 const conv = (id: number, type: string, more = {}) => ({ kind: 'conv', unread: 0, conv: { id, type, name: `群${id}`, status: 'active', ...more } })
 const peer = (id: number, display_name: string) => ({ peer_user: { id, display_name } })
@@ -31,6 +31,20 @@ beforeEach(() => {
     { ...conv(7, 'app'), kind: 'ai' },
     conv(8, 'self'),
   ]
+})
+
+describe('转发会话总结', () => {
+  it('联系人先取单聊；没得到结果时再点，每个会话仍用原来的消息 ID；没成功时说明原因', async () => {
+    const send = createSummaryForward('s1')
+    h.direct.mockResolvedValue({ id: 70 })
+    h.ai.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new ApiError(404, 'not_found', '总结不存在或已过保留时间')).mockResolvedValueOnce({ items: [] })
+    expect((await send([], [target(1), lina])).problem).toContain('网络连接失败')
+    expect(await send([], [target(1), lina])).toEqual({ problem: '总结不存在或已过保留时间' })
+    expect(await send([], [target(1), lina])).toEqual({ results: [{ target: target(1), problem: undefined }, { target: lina, problem: undefined }] })
+    const reqs = h.ai.mock.calls.map(([r]) => r)
+    expect(reqs[0]).toEqual({ task_id: 's1', targets: [{ conv_id: 1, msg_id: expect.any(String) }, { conv_id: 70, msg_id: expect.any(String) }] })
+    expect([reqs[1], reqs[2], h.direct.mock.calls.length]).toEqual([reqs[0], reqs[0], 1])
+  })
 })
 
 describe('能选哪些目标', () => {
