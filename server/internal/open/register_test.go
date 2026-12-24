@@ -141,8 +141,18 @@ func TestDisableAndRotate(t *testing.T) {
 	if a.Status != "disabled" || a.DisabledAt == nil || !a.DisabledAt.Equal(t0.Add(time.Hour)) || a.SecretLast4 != got.App.SecretLast4 {
 		t.Errorf("停用后 = %+v", a)
 	}
-	if e.call(t, "POST", "/1001/enable", "", 200, &a); a.Status != "active" || a.DisabledAt != nil {
-		t.Errorf("启用后 = %+v", a)
+	tokens := func() (n int) {
+		if err := e.conn.QueryRow("SELECT COUNT(*) FROM app_tokens").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	e.exec(t, "INSERT INTO app_tokens (token_hash, app_id, expires_at) VALUES (REPEAT('a', 32), 1001, ?), (REPEAT('b', 32), 1002, ?)", e.now.Add(2*time.Hour), e.now)
+	if e.call(t, "POST", "/1001/disable", "", 200, nil); tokens() != 2 {
+		t.Error("停用时令牌留着：带着它们的请求要返回 app_disabled")
+	}
+	if e.call(t, "POST", "/1001/enable", "", 200, &a); a.Status != "active" || a.DisabledAt != nil || tokens() != 1 {
+		t.Errorf("启用后 = %+v，令牌 %d 个", a, tokens())
 	}
 	secrets := []string{got.AppSecret}
 	for i := range 2 {

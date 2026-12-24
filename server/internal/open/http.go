@@ -37,6 +37,7 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, sysadmin []gin.Handl
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/api/v1/apps/lookup", h.requireLogin, h.handle(http.StatusOK, h.lookup))
+	r.GET("/api/v1/apps/:id/icon", h.icon) // 不用登录：统一登录页在登录前就要显示
 	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
@@ -45,6 +46,13 @@ func (h *Handler) Register(r *gin.Engine) {
 			return nil, err
 		}
 		return h.svc.Create(c.Request.Context(), a, req)
+	}))
+	g.GET("/group-options", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) {
+		var q protocol.OpenGroupOptionsQuery
+		if c.ShouldBindQuery(&q) != nil {
+			return nil, invalidFields(map[string]string{"limit": "invalid"})
+		}
+		return h.svc.GroupOptions(c.Request.Context(), q)
 	}))
 	g.GET("/:id", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.App(c.Request.Context(), pathID(c)) }))
 	g.PATCH("/:id", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
@@ -63,23 +71,56 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/:id/rotate-secret", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
 		return h.svc.Rotate(c.Request.Context(), a, pathID(c))
 	}))
+	g.PUT("/:id/icon", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		data, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, iconMaxSize))
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "图标不能超过 256 KB", nil)
+		} else if err != nil {
+			return nil, invalidFields(map[string]string{"body": "unreadable"})
+		}
+		return h.svc.PutIcon(c.Request.Context(), a, pathID(c), c.ContentType(), data)
+	}))
+	g.DELETE("/:id/icon", h.handle(http.StatusNoContent, func(c *gin.Context, a Actor) (any, error) {
+		return nil, h.svc.DeleteIcon(c.Request.Context(), a, pathID(c))
+	}))
 }
 
 // handle 调用 fn，写出结果或错误。
 func (h *Handler) handle(status int, fn func(c *gin.Context, a Actor) (any, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		body, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
-		var e *Error
 		switch {
-		case errors.As(err, &e):
-			httpapi.WriteError(c, e.Status, e.Body)
 		case err != nil:
-			slog.ErrorContext(c.Request.Context(), "open request failed", "path", c.FullPath(), "err", err)
-			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+			writeError(c, err)
+		case status == http.StatusNoContent:
+			c.Status(status)
 		default:
 			c.JSON(status, body)
 		}
 	}
+}
+
+func writeError(c *gin.Context, err error) {
+	var e *Error
+	if errors.As(err, &e) {
+		httpapi.WriteError(c, e.Status, e.Body)
+		return
+	}
+	slog.ErrorContext(c.Request.Context(), "open request failed", "path", c.FullPath(), "err", err)
+	httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+}
+
+// icon 返回应用图标；地址里带版本号，换了图标地址就变，所以可以缓存。
+func (h *Handler) icon(c *gin.Context) {
+	data, err := h.svc.Icon(c.Request.Context(), pathID(c))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "public, max-age=86400")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, "image/png", data)
 }
 
 // pathID 取路径里的应用 ID；不是数字时为 0，按不存在处理。

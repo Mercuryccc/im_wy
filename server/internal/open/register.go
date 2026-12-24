@@ -24,6 +24,9 @@ import (
 // oldSecretTTL 是轮换后旧凭证还能用多久。
 const oldSecretTTL = 24 * time.Hour
 
+// tokenTTL 是访问令牌的有效时间。
+const tokenTTL = 2 * time.Hour
+
 // Create 登记应用，返回只显示这一次的凭证。
 func (s *Service) Create(ctx context.Context, who Actor, req protocol.OpenAppCreateRequest) (*protocol.OpenAppCreateResponse, error) {
 	fields := map[string]string{}
@@ -114,11 +117,16 @@ func (s *Service) SetEnabled(ctx context.Context, who Actor, id int64, on bool) 
 		p := db.SetAppStatusParams{Status: protocol.OpenAppStatusActive, UpdatedAt: now, ID: id}
 		log := entry{"open.app.enable", "启用应用 " + a.Name, nil}
 		if !on {
-			p.Status, p.DisabledAt = protocol.OpenAppStatusDisabled, sql.NullTime{Time: now, Valid: true}
+			p.Status, p.DisabledAt = protocol.OpenAppStatusDisabled, nullTime(now)
 			log = entry{"open.app.disable", "停用应用 " + a.Name, nil}
 		}
 		if a.Status == p.Status {
 			return nil, nil
+		}
+		if on { // 停用前签发的令牌不恢复。停用时留着：带着它们的请求要返回 app_disabled，不是 unauthorized
+			if err := t.q.DeleteAppTokens(ctx, db.DeleteAppTokensParams{AppID: id, Before: now.Add(tokenTTL)}); err != nil {
+				return nil, err
+			}
 		}
 		return &log, t.q.SetAppStatus(ctx, p)
 	})
@@ -131,7 +139,7 @@ func (s *Service) Rotate(ctx context.Context, who Actor, id int64) (*protocol.Op
 		now := s.now()
 		resp.OldSecretExpiresAt = now.Add(oldSecretTTL)
 		return &entry{"open.app.secret_rotate", "轮换应用 " + a.Name + " 的凭证", map[string]any{"old_secret_expires_at": resp.OldSecretExpiresAt}},
-			t.q.RotateAppSecret(ctx, db.RotateAppSecretParams{OldExpiresAt: sql.NullTime{Time: resp.OldSecretExpiresAt, Valid: true}, SecretEnc: s.seal(a.AppID, resp.AppSecret),
+			t.q.RotateAppSecret(ctx, db.RotateAppSecretParams{OldExpiresAt: nullTime(resp.OldSecretExpiresAt), SecretEnc: s.seal(a.AppID, resp.AppSecret),
 				SecretLast4: last4(resp.AppSecret), UpdatedAt: now, ID: id})
 	})
 	if err != nil {
@@ -148,32 +156,46 @@ type entry struct {
 
 // change 在一个事务里锁住应用再执行 fn，fn 里用 t 读写；提交后写 fn 返回的操作日志（没有改动时返回 nil），返回改过的应用。
 func (s *Service) change(ctx context.Context, who Actor, id int64, fn func(t *Service, a *protocol.OpenApp) (*entry, error)) (*protocol.OpenApp, error) {
+	var log *entry
+	var name string
+	err := s.inApp(ctx, id, func(t *Service) error {
+		list, err := t.apps(ctx, id)
+		if err != nil {
+			return err
+		}
+		name = list[0].Name
+		log, err = fn(t, &list[0])
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if log != nil {
+		s.record(context.WithoutCancel(ctx), who, log.action, id, name, log.summary, log.detail)
+	}
+	return s.App(ctx, id)
+}
+
+// inApp 在一个事务里锁住应用再执行 fn，fn 里用 t 读写。
+func (s *Service) inApp(ctx context.Context, id int64, fn func(t *Service) error) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("开始事务：%w", err)
+		return fmt.Errorf("开始事务：%w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	t := &Service{Config: s.Config, q: s.q.WithTx(tx)}
 	if _, err := t.q.LockApp(ctx, id); errors.Is(err, sql.ErrNoRows) {
-		return nil, errNoApp
+		return errNoApp
 	} else if err != nil {
-		return nil, err
+		return err
 	}
-	list, err := t.apps(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	log, err := fn(t, &list[0])
-	if err != nil {
-		return nil, err
+	if err := fn(t); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("提交事务：%w", err)
+		return fmt.Errorf("提交事务：%w", err)
 	}
-	if log != nil {
-		s.record(context.WithoutCancel(ctx), who, log.action, id, list[0].Name, log.summary, log.detail)
-	}
-	return s.App(ctx, id)
+	return nil
 }
 
 // columns 是存成 JSON 的几列。

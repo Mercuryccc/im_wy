@@ -87,6 +87,8 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
+	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
+	DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error
 	// 只给 imctl audit prune 用。
 	DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error
@@ -191,6 +193,7 @@ type Querier interface {
 	FirstAuditLogID(ctx context.Context) (int64, error)
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
+	GetAppIcon(ctx context.Context, id int64) (sql.NullString, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
 	GetBackup(ctx context.Context, id int64) (Backup, error)
 	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
@@ -229,6 +232,8 @@ type Querier interface {
 	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
+	// 按群名找没有解散的群，部门群的部门也要还在。
+	GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
@@ -530,6 +535,8 @@ type Querier interface {
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
+	// icon 为空是删除；每次换上新的，版本号加 1。
+	SetAppIcon(ctx context.Context, arg SetAppIconParams) error
 	SetAppStatus(ctx context.Context, arg SetAppStatusParams) error
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error

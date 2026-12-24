@@ -104,6 +104,14 @@ type App struct {
 	IconVersion int32
 }
 
+type AppToken struct {
+	// 令牌的 SHA-256
+	TokenHash []byte
+	// apps.id
+	AppID     int64
+	ExpiresAt time.Time
+}
+
 type AuditLog struct {
 	ID          int64
 	At          time.Time
