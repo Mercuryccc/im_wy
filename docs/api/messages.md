@@ -63,7 +63,7 @@
 | `text` | string | 是 | 正文，按纯文本显示，最多 5000 字；表情是 Unicode 字符 |
 | `mentions` | number[] | 否 | 被 @ 的用户 ID；只能 @ 本会话在会话中的成员 |
 | `mention_all` | boolean | 否 | @所有人；只有群主和群管理员能用，否则返回 `forbidden` |
-| `mention_apps` | number[] | 否 | 被 @ 的应用 ID；V1 只能 @ AI 助手，群里 @AI 助手靠这个字段触发，见 [http/ai.md](http/ai.md) |
+| `mention_apps` | number[] | 否 | 被 @ 的应用 ID；V1 只能 @ AI 助手，群里 @AI 助手靠这个字段触发，见 [http/ai.md](http/ai.md)。@ 别的应用返回 `invalid_request`（`fields["content.mention_apps"]` 为 `not_found`），不是群聊为 `not_group`；降级消息里不能带，见 [offline.md](offline.md) |
 | `quote` | object | 否 | 引用回复，见「引用」 |
 
 ```json

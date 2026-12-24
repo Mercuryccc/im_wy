@@ -229,55 +229,28 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	if conv.Type == protocol.ConvTypeDirect {
 		ids = append(ids, directPeer(conv.DirectKey, me))
 	}
-	var appIDs, robotIDs []int64
+	var appIDs []int64
 	if conv.Type == protocol.ConvTypeApp {
 		appIDs = append(appIDs, conv.PeerAppID)
 	}
-	for _, m := range msgs {
-		switch m.SenderKind {
-		case protocol.SenderApp:
-			appIDs = append(appIDs, m.SenderID)
-		case protocol.SenderRobot:
-			robotIDs = append(robotIDs, m.SenderID)
-		default:
-			ids = append(ids, m.SenderID)
-		}
-	}
-	people, err := s.dir.Users(ctx, ids)
+	who, err := senderNames(ctx, s.dir, s.apps, msgs, slices.Clone(ids), appIDs)
 	if err != nil {
 		return nil, err
-	}
-	var apps, robots map[int64]string
-	if len(appIDs) > 0 && s.apps != nil {
-		if apps, err = s.apps.Names(ctx, appIDs); err != nil {
-			return nil, err
-		}
-	}
-	if len(robotIDs) > 0 {
-		if robots, err = s.apps.RobotNames(ctx, robotIDs); err != nil {
-			return nil, err
-		}
 	}
 	title := conv.Name + "的聊天记录" // 群聊
 	switch conv.Type {
 	case protocol.ConvTypeApp:
-		title = apps[conv.PeerAppID] + "的聊天记录"
+		title = who.apps[conv.PeerAppID] + "的聊天记录"
 	case protocol.ConvTypeDirect:
-		title = people[me].Name + "和" + people[ids[1]].Name + "的聊天记录"
+		title = who.people[me].Name + "和" + who.people[ids[1]].Name + "的聊天记录"
 	case protocol.ConvTypeSelf:
-		title = people[me].Name + "的聊天记录"
+		title = who.people[me].Name + "的聊天记录"
 	}
 	rec := protocol.ChatRecordContent{Title: truncate(title, recordTitleMax), Items: make([]protocol.ChatRecordItem, len(msgs))}
 	texts := []string{rec.Title}
 	for i, m := range msgs {
-		it := protocol.ChatRecordItem{SenderKind: m.SenderKind, SenderName: people[m.SenderID].Name, Kind: m.Kind,
+		it := protocol.ChatRecordItem{SenderKind: m.SenderKind, SenderName: who.of(m), Kind: m.Kind,
 			Content: text(m), SentAt: time.UnixMilli(m.HLC >> 16).UTC()}
-		switch m.SenderKind {
-		case protocol.SenderApp:
-			it.SenderName = apps[m.SenderID]
-		case protocol.SenderRobot:
-			it.SenderName = robots[m.SenderID]
-		}
 		line := m.ContentText
 		if m.Kind == protocol.MsgKindChatRecord { // 嵌套的聊天记录只留标题
 			var rc protocol.ChatRecordContent

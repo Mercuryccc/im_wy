@@ -187,9 +187,7 @@ func (s *Service) quoted(ctx context.Context, conv int64, msgs []im.Message) (ma
 	list, err := s.Chats.MessagesByIDs(ctx, conv, ids)
 	out := map[string]string{}
 	for _, m := range list {
-		if m.RecalledAt == nil {
-			out[m.ID.String()] = clip(m.ContentText, quoteMax)
-		}
+		out[m.ID.String()] = clip(im.PlainText(m), quoteMax)
 	}
 	return out, err
 }
@@ -291,7 +289,7 @@ func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRege
 		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID); err != nil {
 			return nil, err
 		}
-		t := s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID})
+		t := s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID}, nil)
 		return &protocol.AITaskStarted{TaskID: t.v.TaskID, State: protocol.AITaskQueued}, nil
 	}
 }

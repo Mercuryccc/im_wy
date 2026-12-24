@@ -37,7 +37,7 @@ type Config struct {
 	KV       KV // 今天用掉的 token、结束了的任务
 	Limiter  im.Limiter
 	Sender   *im.AppSender // 写入回答
-	Chats    *im.Store     // 读对话里的消息
+	Chats    im.Reader     // 读会话里的消息
 	Pusher   Pusher
 	Log      *slog.Logger     // 可空
 	Now      func() time.Time // 可空

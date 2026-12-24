@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现（`feature` 为 `kb` 时先返回 `invalid_request`，等知识库问答接上），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现（`feature` 为 `kb` 时先返回 `invalid_request`，等知识库问答接上），群里 @AI 助手已实现，其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -374,15 +374,15 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | --- | --- |
 | 触发 | 群里一条 `text` 消息 @ 了 AI 助手：`content.mention_apps` 含 AI 助手应用 ID（[messages.md](../messages.md)）。同一条消息只触发一次，重发不重复回答 |
 | 群消息本身 | 照常发出，不受 AI 状态、额度影响（聊天不受影响）；AI 的处理在消息写入之后进行 |
-| 带入的内容 | 该提问之前、提问人能看到的本群最近 20 条消息（入群前的、已撤回的、系统事件不算；图片和文件只带“[图片]”“[文件] 文件名”），加上提问本身；不带提问人 AI 对话里的内容 |
+| 带入的内容 | 该提问之前、提问人能看到的本群最近 20 条消息（入群前的、已撤回的、系统事件不算；每条标明发送人和时间，与指令分开放置，最多带 2000 字；图片和文件只带“[图片]”“[文件] 文件名”，链接和卡片带标题），加上提问本身和它引用的内容；不带提问人 AI 对话里的内容 |
 | 模型 | 从 `chat` 能力的首选开始，群里不能选模型 |
 | 额度和公网 | 按提问人计算：用提问人的额度，按提问人所在部门判断能否用公网 |
 | 回答 | AI 助手以应用身份发到本群：`sender_kind=app`，`kind=markdown`，`ai.reply_to` 指向提问，`ai.context_msg_count` 为实际带入的条数 |
 | 显示 | 回答上方显示被回答的提问（原型 AIWriting）；底部显示“参考了本群最近 N 条消息 · 由 AI 生成，仅供参考 · <模型来源>” |
 | 提醒 | 按 `ai.reply_to.sender_id` 提醒提问人，与被 @ 相同，开了免打扰也提醒 |
-| 生成过程 | 推给该群全部在线成员 |
+| 生成过程 | 推给该群全部在线成员；途中离开的人不再收到。群解散了就不写回答 |
 | 停止 | 只有提问人可以停止 |
-| 不能回答时 | AI 不可用、额度用完、命中敏感词且没有内网模型、排队已满：不写回答，只给提问人的在线终端推一帧 `state=error` 的 `ai.delta`，客户端在该提问下显示 `err.msg`；这条提示不保存 |
+| 不能回答时 | AI 不可用、额度用完、命中敏感词且没有内网模型、排队已满、没结束的任务已有 3 个、发起太频繁：不写回答，只给提问人的在线终端推一帧 `state=error` 的 `ai.delta`，客户端在该提问下显示 `err.msg`；这条提示不保存 |
 | AI 助手的身份 | 不是群成员，不出现在成员列表，不计入群人数 |
 
 示例：张伟（用户 ID 17）在信息技术部群里提问，提问消息的 `content`：
