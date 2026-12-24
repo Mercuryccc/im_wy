@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -192,6 +193,67 @@ func TestAppUpdateCard(t *testing.T) {
 type appNames map[int64]string
 
 func (a appNames) Names(context.Context, []int64) (map[int64]string, error) { return a, nil }
+
+// 应用发的文字、图片能逐条转发；链接只能合并转发，配图换成目标会话的文件记录，带链接的聊天记录还能再逐条转发。
+func TestForwardAppFiles(t *testing.T) {
+	e := newSendEnv(t)
+	e.withFiles(t)
+	e.svc.apps = appNames{1001: "监控告警"}
+	ctx := context.Background()
+	app := NewAppSender(e.svc.store, func() time.Time { return t0 })
+	send := func(n int, kind, content string) Message {
+		t.Helper()
+		m, err := app.Send(ctx, AppMessage{ID: testID(n), AppID: 1001, UserID: 1, Kind: kind, Content: json.RawMessage(content), Text: "文字"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	text := send(1, "text", `{"text":"磁盘满了"}`)
+	pic := e.addFile(t, 1001, "chat", text.ConvID, "曲线.png", 2048)
+	image := send(2, "image", fmt.Sprintf(`{"file":{"id":%d,"name":"曲线.png"},"width":4,"height":3}`, pic))
+	link := send(3, "link", fmt.Sprintf(`{"title":"周报","url":"https://a.local/","image":{"id":%d,"name":"曲线.png"}}`, pic))
+	plain := send(4, "link", `{"title":"没有配图","url":"https://a.local/"}`)
+	e.exec(t, "UPDATE files SET uploader_kind = 'app', msg_id = ? WHERE id = ?", image.ID[:], pic)
+	g, h := newGroup(t, e.svc.store, 1, 2), newGroup(t, e.svc.store, 1, 3)
+	fwd := func(n int, from, to int64, mode string, ms ...string) error {
+		_, err := e.svc.Forward(ctx, 1, from, protocol.ConvForwardRequest{ID: testID(n).String(), MsgIDs: ms, Mode: mode, TargetConvIDs: []int64{to}})
+		return err
+	}
+	wantCode(t, fwd(11, link.ConvID, g, "each", link.ID.String()), protocol.CodeInvalidRequest)
+	if err := errors.Join(fwd(12, text.ConvID, g, "each", text.ID.String(), image.ID.String()), fwd(13, text.ConvID, g, "merged", link.ID.String(), plain.ID.String())); err != nil {
+		t.Fatal(err)
+	}
+	last := e.push.pushes[2].msg
+	if err := fwd(14, g, h, "each", last.ID); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[int64]bool{pic: true}
+	check := func(conv int64, id int64) {
+		t.Helper()
+		var n int
+		if err := e.conn.QueryRow("SELECT COUNT(*) FROM files WHERE id = ? AND conv_id = ? AND uploader_kind = 'user' AND uploader_id = 1 AND msg_id IS NOT NULL", id, conv).Scan(&n); err != nil || n != 1 || seen[id] {
+			t.Errorf("会话 %d 的文件记录 %d 不对：%d %v", conv, id, n, err)
+		}
+		seen[id] = true
+	}
+	var img protocol.ImageContent
+	if p := e.push.pushes[1].msg; p.SenderKind != protocol.SenderUser || p.SenderID != 1 || json.Unmarshal(p.Content, &img) != nil {
+		t.Errorf("逐条转发的图片 = %+v", p)
+	}
+	check(g, img.File.ID)
+	for conv, p := range map[int64]protocol.Message{g: last, h: e.push.pushes[3].msg} {
+		var rec protocol.ChatRecordContent
+		var a, b protocol.LinkContent
+		if err := json.Unmarshal(p.Content, &rec); err != nil || len(rec.Items) != 2 || rec.Items[0].SenderName != "监控告警" || json.Unmarshal(rec.Items[0].Content, &a) != nil ||
+			a.Title != "周报" || a.Image == nil || json.Unmarshal(rec.Items[1].Content, &b) != nil || b.Title != "没有配图" || b.Image != nil {
+			t.Fatalf("聊天记录 = %s %v", p.Content, err)
+		}
+		check(conv, a.Image.ID)
+	}
+	e.exec(t, "DELETE FROM files WHERE id = ?", pic) // 配图过了保留期：和图片消息一样，不能再转发
+	wantCode(t, fwd(15, link.ConvID, g, "merged", link.ID.String()), protocol.CodeInvalidRequest)
+}
 
 // 应用会话里的卡片只能合并转发，标题和条目用应用的名称；转发出去的聊天记录能再逐条转发。
 func TestForwardAppMessages(t *testing.T) {

@@ -107,12 +107,12 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 	return content, text, prepare, err
 }
 
-// hasFile 报告 kind 消息的内容里有没有文件引用（chat_record 看各条目）。
+// hasFile 报告 kind 消息的内容本身就是文件（链接的配图、聊天记录条目里的文件不算，见 mapFiles）。
 func hasFile(kind string) bool {
 	return kind == protocol.MsgKindImage || kind == protocol.MsgKindFile || kind == protocol.MsgKindSticker
 }
 
-// mapFiles 解开 kind 消息的内容，对其中每个文件引用调用 fn（chat_record 是各条目里的），再编回去；
+// mapFiles 解开 kind 消息的内容，对其中每个文件引用调用 fn（chat_record 是各条目里的，链接的配图按图片），再编回去；
 // dropQuote 时顺便去掉图片、文件的引用回复（转发）。没有文件的类型原样返回。
 func mapFiles(kind string, content json.RawMessage, dropQuote bool, fn func(kind string, ref *protocol.FileRef) error) (
 	json.RawMessage, error) {
@@ -128,13 +128,22 @@ func mapFiles(kind string, content json.RawMessage, dropQuote bool, fn func(kind
 	case protocol.MsgKindSticker:
 		c := &protocol.StickerContent{}
 		v, ref = c, &c.File
+	case protocol.MsgKindLink:
+		var c protocol.LinkContent
+		if err := json.Unmarshal(content, &c); err != nil || c.Image == nil {
+			return content, err
+		}
+		if err := fn(protocol.MsgKindImage, c.Image); err != nil {
+			return nil, err
+		}
+		return json.Marshal(c)
 	case protocol.MsgKindChatRecord:
 		var rc protocol.ChatRecordContent
 		if err := json.Unmarshal(content, &rc); err != nil {
 			return nil, err
 		}
 		for i, it := range rc.Items {
-			if hasFile(it.Kind) {
+			if it.Kind != protocol.MsgKindChatRecord { // 嵌套的只有标题
 				c, err := mapFiles(it.Kind, it.Content, false, fn)
 				if err != nil {
 					return nil, err

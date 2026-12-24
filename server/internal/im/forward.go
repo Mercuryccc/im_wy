@@ -180,42 +180,31 @@ func forwardMsgID(userID int64, reqID MsgID, target int64, i int) MsgID {
 	return keyedMsgID(reqID[:6], fmt.Appendf(nil, "%d|%x|%d|%d", userID, reqID[:], target, i))
 }
 
-// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）：用户发的文字、图片、文件、表情和聊天记录，
-// 应用发的卡片和 Markdown（只能合并转发）。AI 助手、机器人发的消息和应用发的链接，等各自的交付项接上。
+// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）：链接、卡片和 Markdown 换成转发人发出会丢掉来源，只能合并转发。
+// AI 助手和机器人发的消息等各自的交付项接上。
 func (s *Service) forwardable(m Message, mode string) bool {
-	if m.RecalledAt != nil {
+	fromApp := m.SenderKind == protocol.SenderApp && s.apps != nil && m.SenderID != protocol.AppIDAIAssistant
+	if m.RecalledAt != nil || m.SenderKind != protocol.SenderUser && !fromApp {
 		return false
 	}
-	if m.SenderKind == protocol.SenderApp {
-		return s.apps != nil && m.SenderID != protocol.AppIDAIAssistant && mode == protocol.ConvForwardMerged &&
-			(m.Kind == protocol.MsgKindCard || m.Kind == protocol.MsgKindMarkdown)
-	}
-	if m.SenderKind != protocol.SenderUser {
-		return false
-	}
-	switch {
-	case m.Kind == protocol.MsgKindText, hasFile(m.Kind):
+	switch m.Kind {
+	case protocol.MsgKindText, protocol.MsgKindImage, protocol.MsgKindFile, protocol.MsgKindSticker, protocol.MsgKindChatRecord:
 		return true
-	case m.Kind == protocol.MsgKindChatRecord: // 逐条转发照原样复制条目，条目里的链接要等应用能发链接时接上
-		var rc protocol.ChatRecordContent
-		return mode == protocol.ConvForwardMerged || json.Unmarshal(m.Content, &rc) == nil &&
-			!slices.ContainsFunc(rc.Items, func(it protocol.ChatRecordItem) bool {
-				return it.Kind != protocol.MsgKindText && it.Kind != protocol.MsgKindChatRecord && it.Kind != protocol.MsgKindCard &&
-					it.Kind != protocol.MsgKindMarkdown && !hasFile(it.Kind)
-			})
+	case protocol.MsgKindLink, protocol.MsgKindCard, protocol.MsgKindMarkdown:
+		return mode == protocol.ConvForwardMerged
 	}
 	return false
 }
 
 // forwardContents 生成要写进每个目标会话的消息（只有类型、内容和搜索文字）。文字只留正文，去掉 @ 和引用；
-// 图片、文件去掉引用；其中的文件 ID 还是原来的，写入目标会话时由 copyFiles 换成新记录。
+// 图片、文件去掉引用，链接、卡片、Markdown 照原内容；其中的文件 ID 还是原来的，写入目标会话时由 copyFiles 换成新记录。
 func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs []Message, mode string) ([]Message, error) {
 	text := func(m Message) json.RawMessage {
 		if hasFile(m.Kind) {
 			b, _ := mapFiles(m.Kind, m.Content, true, func(string, *protocol.FileRef) error { return nil })
 			return b
 		}
-		if m.Kind != protocol.MsgKindText { // 卡片、Markdown 照原内容
+		if m.Kind != protocol.MsgKindText {
 			return m.Content
 		}
 		var tc protocol.TextContent
