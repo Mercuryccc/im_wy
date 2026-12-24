@@ -108,12 +108,13 @@ func (s *Service) authorize(ctx context.Context, a Actor, method, path string) e
 }
 
 // ChainStatus 是哈希链的状态：最新一条、最近的锚点和校验记录。
-// 锚点文件读不了或被改坏时照常返回，不带锚点：这时校验一定失败，原因在校验记录里，不能让管理员只看到服务器出错。
+// 锚点文件读不了、被改坏或不见了时照常返回，不带锚点并注明读不到，不能让管理员只看到服务器出错。
 func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, error) {
 	all, err := s.chain.anchors.load()
 	if err != nil {
 		s.log.ErrorContext(ctx, "读不了操作日志的锚点", "event", "audit_anchor_unreadable", "err", err)
 	}
+	unreadable := err != nil
 	pruned, anchors := split(all)
 	latest, err := s.q.LastAuditLog(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -122,7 +123,7 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		return nil, err
 	}
 	resp := &protocol.AuditChainStatus{State: protocol.AuditChainUnknown, LatestID: latest.ID, LatestHash: latest.Hash,
-		History: []protocol.AuditChainVerify{}}
+		AnchorUnreadable: unreadable, History: []protocol.AuditChainVerify{}}
 	if pruned.LogID != 0 {
 		resp.PrunedBeforeID = pruned.LogID + 1
 	}
@@ -146,6 +147,10 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 			continue
 		case len(resp.History) < historyMax:
 			resp.History = append(resp.History, *v)
+		}
+		// 每日任务做完就有锚点；一条都没有，是文件被删掉了
+		if len(all) == 0 && v.Trigger == protocol.MonitorTriggerSchedule && v.Status == protocol.AuditChainOK && v.ToID > 0 {
+			resp.AnchorUnreadable = true
 		}
 		if resp.State == protocol.AuditChainUnknown && v.Status != protocol.AuditChainFailed {
 			resp.State = v.Status
