@@ -3,6 +3,7 @@ import { compareMessageOrder, encodeHlc, HlcClock, parseHlc, compareHlc } from '
 import { uuid7, isUuid7 } from './uuid7'
 import { SyncEngine } from './sync'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage } from './store-adapter'
+import { WsRequestError } from './ws'
 import type { Frame } from '@im/protocol'
 
 // ---- HLC ----
@@ -148,7 +149,7 @@ function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; i
     sender_kind: 'user',
     sender_id: 17,
     kind: 'text',
-    hlc: String(1799430012000 + partial.seq!),
+    hlc: encodeHlc({ millis: 1799430012000 + partial.seq!, counter: 0 }),
     created_at: '2027-01-11T02:40:12.345Z',
     origin: 'online',
     ...partial,
@@ -259,7 +260,7 @@ describe('msg.push 与缺口补齐', () => {
   })
 
   it('缺口：seq 跳跃时自动补拉，提前到达的消息只入库一次', async () => {
-    const { engine, fake } = await startOpened((t, d) => {
+    const { engine, fake } = makeEngine((t, d) => {
       if (t === 'sync.msgs') {
         const after = (d!.after_seq as number) ?? 0
         // 真实服务端行为：after_seq=356 时会连 357、358（含提前到达的那条）一起返回
@@ -273,12 +274,13 @@ describe('msg.push 与缺口补齐', () => {
       if (t === 'conv.watch') return {}
       return {}
     })
-    const localMax = await engine.store.getLocalMaxSeq(1024)
-    const jumped = (localMax ?? 0) + 2 // 356 → 358：357 缺失
-    const id = uuid7()
-    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: jumped, id }) })
-    await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).filter((m) => m.id === id).length).toBe(1))
-    expect(await engine.store.getLocalMaxSeq(1024)).toBeGreaterThanOrEqual(jumped)
+    fake.setOnline()
+    engine.start()
+    await engine.openConversation(1024)
+    expect(await engine.store.getLocalMaxSeq(1024)).toBe(356)
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: 358, id: 'early' }) }) // 357 缺失
+    await vi.waitFor(async () => expect(await engine.store.getLocalMaxSeq(1024)).toBe(358))
+    expect((await engine.store.listMessages(1024)).map((m) => m.seq)).toEqual([354, 355, 356, 357, 358])
   })
 
   it('重复推送（seq 不大于 local_max）丢弃', async () => {
@@ -379,8 +381,37 @@ describe('msg.push 与缺口补齐', () => {
     })
 
     it('另一端读到第 3 条，服务端数未读时还没有第 4 条', async () => {
-      const self = { read_seq: 3, unread: 0 }
+      const self = { read_seq: 3, unread: 0, max_seq: 3 }
       expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'read.push', d: { conv_id: 7, self } }))).toEqual(all(1))
+    })
+
+    it('另一端读到第 2 条，服务端数未读时已经有第 4 条：先到后到都不多算', async () => {
+      const self = { read_seq: 2, unread: 2, max_seq: 4 }
+      expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'read.push', d: { conv_id: 7, self } }))).toEqual(all(2))
+      // 本机上报的响应也一样；更早的一份晚到不理
+      const res = { read_seq: 3, unread: 1, max_seq: 4 }
+      const act = async ({ engine, fake }: ReturnType<typeof makeEngine>) => () => {
+        void engine.markReadNow(7, 3)
+        fake.push({ t: 'read.push', d: { conv_id: 7, self: { read_seq: 1, unread: 3, max_seq: 4 } } })
+      }
+      expect(await unreadOf((t) => (t === 'read.mark' ? res : {}), act)).toEqual(all(1))
+    })
+
+    it('已读的结果已经含一条 @我 的，这条后到：未读不多加，@ 照样记', async () => {
+      const self = { read_seq: 2, unread: 2, max_seq: 4 }
+      for (const way of ['read.push', 'read.mark']) {
+        const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [conv({ id: 7, type: 'group', max_seq: 3, unread: 2 })] } : t === 'read.mark' ? self : {}))
+        fake.setOnline()
+        engine.start()
+        await engine.reconcile()
+        await engine.store.setLocalMaxSeq(7, 3)
+        if (way === 'read.push') fake.push({ t: 'read.push', d: { conv_id: 7, self } })
+        else await engine.markReadNow(7, 2)
+        await settle()
+        fake.push({ t: 'msg.push', d: { ...at(4), content: { text: '@林晓 看一下', mentions: [9] } } as unknown as Record<string, unknown> })
+        await settle()
+        expect(await engine.getConversation(7)).toMatchObject({ max_seq: 4, unread: 2, mention_seq: 4 })
+      }
     })
 
     it('另一端改了置顶、免打扰', async () => {
@@ -391,7 +422,7 @@ describe('msg.push 与缺口补齐', () => {
 
   it('读过之后才到的旧会话资料：不把未读退回去', async () => {
     const { engine, fake } = await startOpened()
-    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0, max_seq: 356 } } })
     await vi.waitFor(async () => expect(await engine.getReadSeq(1024)).toBe(356))
     await engine.putConversation(CONVS[1]!)
     expect(await engine.getConversation(1024)).toMatchObject({ read_seq: 356, unread: 0 })
@@ -406,7 +437,7 @@ describe('已读', () => {
       const { engine } = makeEngine((t, d) => {
         if (t === 'read.mark') {
           marked.push((d as { read_seq: number }).read_seq)
-          return { read_seq: 356, unread: 0 }
+          return { read_seq: 356, unread: 0, max_seq: 356 }
         }
         if (t === 'conv.watch') return {}
         if (t === 'sync.convs') return { items: [CONVS[1]] }
@@ -425,7 +456,7 @@ describe('已读', () => {
 
   it('read.push 的 self 同步另一端的已读（未读清零）', async () => {
     const { engine, fake } = await startOpened()
-    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0, max_seq: 356 } } })
     await vi.waitFor(async () => expect(await engine.getReadSeq(1024)).toBe(356))
     expect(((await engine.listConversations()).find((c) => c.id === 1024)!.unread) ?? 99).toBe(0)
   })
@@ -438,6 +469,56 @@ describe('已读', () => {
 })
 
 describe('event.push', () => {
+  it('AI 对话改了标题：马上换上，路上的会话对象晚到也不改回去；之后取到的照用', async () => {
+    const old = conv({ id: 3120, type: 'app', title: '旧标题', max_seq: 2 })
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [old] } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    const since = engine.settingsMark
+    fake.push({ t: 'event.push', d: { kind: 'ai_chat_updated', conv_id: 3120, title: '新标题' } })
+    fake.push({ t: 'event.push', d: { kind: 'ai_chat_updated', conv_id: 99, title: '本机没有的' } })
+    await engine.putConversation(old, since)
+    expect((await engine.listConversations()).map((c) => [c.id, c.title])).toEqual([[3120, '新标题']])
+    await engine.putConversation({ ...old, title: '更新的标题' })
+    expect((await engine.getConversation(3120))?.title).toBe('更新的标题')
+  })
+
+  it('会话对象在路上时从列表移除、改了置顶：晚到的不改回去；离线期间在别处放回列表的，对账后重新出现', async () => {
+    const old = conv({ id: 7, max_seq: 3, pinned: false, muted: false, last_msg: msg({ conv_id: 7, seq: 3, id: 'm3' }) })
+    const set = (hidden_seq: number) => ({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 7, pinned: true, muted: true, hidden_seq } })
+    let during: (() => void) | undefined
+    const { engine, fake } = makeEngine((t) => {
+      if (t !== 'sync.convs') return {}
+      during?.()
+      return { items: [old] }
+    })
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    const shown = async () => (await engine.listConversations()).map((c) => [c.id, c.pinned, c.muted])
+    during = () => fake.push(set(3))
+    await engine.reconcile()
+    expect([await shown(), await engine.store.getConversation(7)]).toMatchObject([[], { pinned: true, muted: true, hidden_seq: 3 }])
+    // 单独取的会话对象也一样：请求发出之后又放回列表、再移除
+    const since = engine.settingsMark
+    fake.push(set(0))
+    fake.push(set(3))
+    await engine.putConversation(old, since)
+    expect(await shown()).toEqual([])
+    during = undefined
+    await engine.reconcile()
+    expect(await shown()).toEqual([[7, false, false]])
+  })
+
+  it('还没有消息的会话置顶以后仍在列表里', async () => {
+    const { engine, fake } = makeEngine(() => ({}))
+    engine.start()
+    await engine.putConversation(conv({ id: 7, max_seq: 0 }))
+    fake.push({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 7, pinned: true, muted: false, hidden_seq: 0 } })
+    await vi.waitFor(async () => expect((await engine.listConversations()).map((c) => [c.id, c.pinned])).toEqual([[7, true]]))
+  })
+
   it('conv_settings 多端同步置顶/免打扰，hidden 会话从列表隐藏', async () => {
     const { engine, fake } = await startOpened()
     fake.push({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 1024, pinned: true, muted: true, hidden_seq: 0 } })
@@ -451,7 +532,7 @@ describe('event.push', () => {
     const reminds: string[] = []
     engine.onRemind((r) => reminds.push(r.msgId))
     // 先把已读推到 356：seq 356 已读 → 不弹
-    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0, max_seq: 356 } } })
     await new Promise((r) => setTimeout(r, 10))
     // 已读 356 >= seq 356 → 不弹
     fake.push({ t: 'event.push', d: { kind: 'msg_remind', conv_id: 1024, msg_id: 'm0', seq: 356, sender: { id: 21, display_name: '李娜' }, summary: '看一下' } })
@@ -476,6 +557,147 @@ describe('event.push', () => {
     expect((await engine.store.listMessages(1024)).length).toBeGreaterThan(0)
     fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2030-01-01T00:00:00.000Z', files_before: null } })
     await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).length).toBe(0))
+  })
+
+  it('retention：会话上的最后一条过期了也清掉，没过期的、正在发送的留着；对账时服务端不给最后一条也清掉', async () => {
+    const old = '2024-01-01T00:00:00.000Z'
+    const at = (id: number, created_at: string, more: Partial<StoredConversation> = {}) =>
+      conv({ id, type: 'group', max_seq: 5, read_seq: 5, last_msg: msg({ conv_id: id, seq: 5, id: `m${id}`, created_at, content: { text: '正文' } }), ...more })
+    let items = [at(1, old), at(2, '2026-12-01T00:00:00.000Z'), at(3, old), at(4, old)]
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items } : t === 'msg.send' ? new Promise(() => {}) : t === 'sync.msgs' ? { items: [], has_more: false } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    const sending = await engine.sendMessage(3, 'text', { text: '在路上' })
+    const last = async (id: number) => ((await engine.getConversation(id))?.last_msg as StoredMessage | undefined)?.id
+    fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2025-01-01T00:00:00.000Z', files_before: null } })
+    await vi.waitFor(async () => expect(await last(1)).toBeUndefined())
+    expect([await last(2), await last(3), await last(4)]).toEqual(['m2', sending, undefined])
+
+    // 清理时不在线，没收到 retention：对账的响应里没有最后一条
+    items = [2, 3].map((id) => conv({ id, type: 'group', max_seq: 5, read_seq: 5 }))
+    await engine.reconcile()
+    expect([await last(2), await last(3)]).toEqual([undefined, sending])
+    expect(JSON.stringify(await engine.listConversations())).not.toContain('正文')
+    // 响应比本机旧：不清
+    await engine.store.putConversation(at(2, old, { max_seq: 6 }))
+    await engine.putConversation(conv({ id: 2, max_seq: 5 }))
+    expect(await last(2)).toBe('m2')
+  })
+
+  it('还没有消息的会话：移除后不在列表里，重取资料也不回来，收到第一条消息或直连消息才出现；给它置顶不会消失', async () => {
+    const empty = (id: number) => conv({ id, type: 'direct', max_seq: 0 })
+    const { engine } = makeEngine(() => ({}))
+    const set = { pinned: false, muted: false, hidden_seq: 0 }
+    const ids = async () => (await engine.listConversations()).map((c) => c.id).sort()
+    for (const id of [1, 2, 3]) await engine.putConversation(empty(id))
+    engine.applyLocalConvSettings(1, { ...set, pinned: true })
+    engine.applyLocalConvSettings(2, set, true)
+    engine.applyLocalConvSettings(3, set, true)
+    await vi.waitFor(async () => expect(await ids()).toEqual([1]))
+    await engine.putConversation(empty(2))
+    expect(await ids()).toEqual([1])
+    await engine.putConversation({ ...empty(2), max_seq: 1 })
+    expect(await ids()).toEqual([1, 2])
+    await engine.insertDirect({ ...msg({ conv_id: 3, seq: 1, id: uuid7(), sender_id: 21 }), seq: undefined })
+    expect(await ids()).toEqual([1, 2, 3])
+  })
+
+  it('retention：清理以后隔一会再对一次账，过期的未读和@提示跟着消掉；没有未读的、刚对过的不用', async () => {
+    let items = [conv({ id: 1, type: 'group', max_seq: 5, read_seq: 0, unread: 5, mention_seq: 3 }), conv({ id: 2, type: 'group', max_seq: 5, read_seq: 0, unread: 3 })]
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    vi.useFakeTimers()
+    try {
+      const asked = () => fake.wsRequest.mock.calls.filter(([t]) => t === 'sync.convs').length
+      const before = asked()
+      const prune = () => fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2025-01-01T00:00:00.000Z', files_before: null } })
+      items = [conv({ id: 1, type: 'group', max_seq: 5, read_seq: 0, unread: 0 }), conv({ id: 2, type: 'group', max_seq: 5, read_seq: 0, unread: 1 })]
+      prune() // 登录成功后推的那次：刚对过账
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(asked()).toBe(before)
+      prune()
+      await vi.advanceTimersByTimeAsync(900)
+      expect(asked()).toBe(before)
+      await vi.advanceTimersByTimeAsync(200)
+      const now = await Promise.all([1, 2].map((id) => engine.getConversation(id)))
+      expect([asked(), now.map((c) => [c?.unread, c?.mention_seq])]).toEqual([before + 1, [[0, undefined], [1, undefined]]])
+      items = []
+      await engine.reconcile()
+      const quiet = asked()
+      await vi.advanceTimersByTimeAsync(60_000)
+      prune()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(asked()).toBe(quiet)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('对账：服务端不再返回的字段跟着清掉，本机自己的未读留着', async () => {
+    const full = { mute_all: true, readonly_reason: 'conv_muted', notice: { text: '旧公告' }, mention_seq: 3, hidden_seq: 2, left_seq: 4, title: '旧' }
+    const { engine } = makeEngine(() => ({}))
+    await engine.putConversation(conv({ id: 1, type: 'group', max_seq: 5, ...full } as never))
+    await engine.store.putConversation({ id: 1, unread_local: 2, mention_local: true })
+    await engine.putConversation(conv({ id: 1, type: 'group', max_seq: 5 }))
+    const now = (await engine.getConversation(1)) as unknown as Record<string, unknown>
+    expect(Object.keys(full).filter((k) => now[k] !== undefined)).toEqual([])
+    expect([now.unread_local, now.mention_local]).toEqual([2, true])
+    // 响应比本机旧：它之后@本人的那条还算
+    await engine.store.putConversation({ id: 1, max_seq: 7, mention_seq: 6 })
+    await engine.putConversation(conv({ id: 1, type: 'group', max_seq: 5 }))
+    expect((await engine.getConversation(1))?.mention_seq).toBe(6)
+  })
+
+  it('card_updated：换掉卡片内容和会话列表的摘要，不动未读；本地没有、已撤回的不理', async () => {
+    const { engine, fake } = await startOpened()
+    const card = (id: string, seq: number, title: string) => msg({ conv_id: 1024, seq, id, sender_kind: 'app', sender_id: 7, kind: 'card', content: { title } })
+    const update = (id: string, title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: id, seq: 1, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    const title = async (id: string) => ((await engine.store.getMessage(1024, id))?.content as { title?: string } | undefined)?.title
+    const max = (await engine.store.getLocalMaxSeq(1024))!
+    fake.push({ t: 'msg.push', d: card('c1', max + 1, '告警') as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect(await title('c1')).toBe('告警'))
+    const unread = (await engine.getConversation(1024))?.unread
+    update('c1', '已恢复')
+    update('nope', 'x')
+    await vi.waitFor(async () => expect(await title('c1')).toBe('已恢复'))
+    const conv = await engine.getConversation(1024)
+    expect([conv?.unread, ((conv?.last_msg as StoredMessage).content as { title: string }).title]).toEqual([unread, '已恢复'])
+    expect(await engine.store.getMessage(1024, 'nope')).toBeUndefined()
+
+    // 重新取：内容旧了的换掉；没变的不再通知界面；取的同时推来更新的，以推送为准
+    let notified = 0
+    engine.onMessages(() => notified++)
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '已恢复')]))
+    expect(notified).toBe(0)
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '已关闭')]))
+    expect([await title('c1'), notified]).toEqual(['已关闭', 1])
+    await engine.refreshCards(1024, async () => {
+      update('c1', '最新')
+      return [card('c1', max + 1, '旧的')]
+    })
+    await vi.waitFor(async () => expect(await title('c1')).toBe('最新'))
+    await engine.store.putMessage({ ...card('c1', max + 1, ''), content: undefined, recalled: { by: 7, at: '' } })
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '撤回了')]))
+    expect(await title('c1')).toBeUndefined()
+  })
+
+  it('card_updated：没打开过的会话，列表里的摘要也换；不凭空多出消息，撤回了的不换', async () => {
+    const { engine, fake } = await startOpened()
+    const last = async () => (await engine.getConversation(1024))?.last_msg as StoredMessage
+    const card = msg({ conv_id: 1024, seq: 99, id: 'c9', sender_kind: 'app', sender_id: 7, kind: 'card', content: { title: '待审批' } })
+    const update = (title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: 'c9', seq: 99, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    await engine.store.putConversation({ id: 1024, last_msg: card })
+    const unread = (await engine.getConversation(1024))?.unread
+    update('已通过')
+    await vi.waitFor(async () => expect((await last()).content).toEqual({ title: '已通过' }))
+    expect(await engine.store.getMessage(1024, 'c9')).toBeUndefined()
+    expect((await engine.getConversation(1024))?.unread).toBe(unread)
+    await engine.store.putConversation({ id: 1024, last_msg: { ...card, content: undefined, recalled: { by: 7, at: '' } } })
+    await engine.refreshCards(1024, () => Promise.resolve([{ ...card, content: { title: '又变了' } }]))
+    expect((await last()).content).toBeUndefined()
   })
 
   it('stickers_changed：通知应用层重新取收藏表情，重复收到也只是再取一次', async () => {
@@ -540,6 +762,27 @@ describe('发送队列', () => {
     await vi.waitFor(async () => expect((await engine.getConversation(1024))?.unread).toBe(1))
     expect((await engine.listMessages(1024)).length).toBe(2)
     expect(((await engine.getConversation(1024))?.last_msg as StoredMessage).id).toBe(id)
+  })
+
+  it('AI 对话里的提问没被接受：马上标失败，后面别的会话的消息照常发出；重发还用原来选的模型', async () => {
+    const ai: StoredConversation = { id: 3120, type: 'app', peer_app_id: 1, title: '差旅', max_seq: 2, read_seq: 2 }
+    const sent: unknown[] = []
+    const { WsRequestError } = await import('./ws')
+    for (const code of ['ai_quota_exceeded', 'rate_limited']) {
+      sent.length = 0
+      const { engine } = await onlineEngine((t, d) => {
+        if (t !== 'msg.send') return {}
+        sent.push([d!.conv_id, d!.model_id])
+        if (d!.conv_id === 3120) throw new WsRequestError(code, '今天的 AI 额度已用完，明天 0 点恢复。', { retry_after: 60 })
+        return { seq: 301, hlc: '117942505439232100', created_at: 'x', content: d!.content }
+      }, [seededConv, ai])
+      const id = await engine.sendMessage(3120, 'text', { text: '怎么报销' }, { model_id: '3:deepseek-chat' })
+      const other = await engine.sendMessage(1024, 'text', { text: '你好' })
+      await vi.waitFor(async () => expect((await engine.store.getMessage(1024, other))?.seq).toBe(301))
+      expect((await engine.store.getMessage(3120, id))?.local).toMatchObject({ status: 'failed', error: '今天的 AI 额度已用完，明天 0 点恢复。' })
+      engine.resend(3120, id)
+      await vi.waitFor(() => expect(sent).toEqual([[3120, '3:deepseek-chat'], [1024, undefined], [3120, '3:deepseek-chat']]))
+    }
   })
 
   it('入队后会话列表立刻显示“我：…”，不等服务端确认', async () => {
@@ -645,6 +888,33 @@ describe('发送队列', () => {
       vi.useRealTimers()
     }
   })
+
+  /** 服务端已经存下、响应没收到的消息。 */
+  const back = (id: string) => msg({ conv_id: 1024, seq: 1, id, sender_id: 9 })
+  it.each(['补拉', '历史'])('响应没收到，重启时标成了失败，%s带回来以后不再显示失败', async (how) => {
+    const { engine } = await onlineEngine((t) => (t === 'sync.msgs' ? { items: [back('m1')], has_more: false } : {}), [conv({ id: 1024, max_seq: 1 })])
+    await engine.store.putMessage({ ...back('m1'), seq: undefined, local: { status: 'failed' } })
+    if (how === '补拉') await engine.openConversation(1024)
+    else await engine.putHistory([back('m1')])
+    expect(await engine.store.getMessage(1024, 'm1')).toMatchObject({ seq: 1, local: undefined })
+  })
+
+  it('一直没有响应，期间补拉带回来了：满 2 分钟不标失败', async () => {
+    vi.useFakeTimers()
+    try {
+      let id = ''
+      const { engine } = await onlineEngine((t) => (t === 'msg.send' ? new Promise(() => {}) : t === 'sync.msgs' ? { items: [back(id)], has_more: false } : {}), [conv({ id: 1024, max_seq: 1 })])
+      const states: string[] = []
+      engine.onSendState((s) => states.push(s.status))
+      id = await engine.sendMessage(1024, 'text', { text: '你好' })
+      await engine.openConversation(1024)
+      expect((await engine.store.getMessage(1024, id))?.local).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(130_000)
+      expect([states, (await engine.store.getMessage(1024, id))?.local]).toEqual([['sent'], undefined])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('撤回', () => {
@@ -692,6 +962,132 @@ describe('撤回', () => {
       expect(recalled?.recalled?.by).toBe(21)
       expect(recalled?.content).toBeUndefined()
     })
+  })
+})
+
+describe('翻历史、重发、换账号', () => {
+  it('翻历史的请求在路上时那一页里的一条被撤回：不写入原文，标上撤回', async () => {
+    const { engine, fake } = await startOpened()
+    const max = (await engine.store.getLocalMaxSeq(1024))!
+    const page = [msg({ conv_id: 1024, seq: 1, id: 'h1', content: { text: '撤回之前的原文' } }), msg({ conv_id: 1024, seq: 2, id: 'h2' })]
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: max + 1, id: 'rc', kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', actor_id: 21, msg_id: 'h1' } }) as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect(await engine.store.getMessage(1024, 'rc')).toBeDefined())
+    await engine.putHistory(page)
+    const got = await engine.store.getMessage(1024, 'h1')
+    expect([got?.content, got?.recalled?.by, (await engine.store.getMessage(1024, 'h2'))?.recalled]).toEqual([undefined, 21, undefined])
+  })
+
+  it('翻历史取回的一页写到一半退出：写进去的和本机原有的相连', async () => {
+    const { engine } = await startOpened()
+    const seqs: number[] = []
+    const put = engine.store.putMessage.bind(engine.store)
+    engine.store.putMessage = async (m) => {
+      seqs.push(m.seq!)
+      await put(m)
+      if (seqs.length === 2) engine.stop()
+    }
+    await engine.putHistory([1, 2, 3, 4].map((seq) => msg({ conv_id: 1024, seq, id: `h${seq}` })))
+    expect(seqs).toEqual([4, 3])
+  })
+
+  it('AI 对话里的提问没被接受：旧版本存下的（没有 ask）重发也马上标失败，不堵住别的会话；重发能换选项', async () => {
+    const sent: unknown[] = []
+    const { engine, fake } = makeEngine((t, d) => {
+      if (t === 'sync.convs') return { items: [conv({ id: 1, max_seq: 5 }), conv({ id: 2, type: 'app', max_seq: 5 })] }
+      if (t !== 'msg.send') return { items: [], has_more: false }
+      sent.push([d!.conv_id, d!.model_id])
+      if (d!.conv_id === 2) throw new WsRequestError('ai_quota_exceeded', '额度已用完')
+      return { seq: 6, hlc: '117942504989458435', created_at: '2027-01-11T01:58:03.200Z', content: d!.content }
+    })
+    fake.setOnline()
+    engine.start()
+    await vi.waitFor(async () => expect(await engine.listConversations()).toHaveLength(2))
+    await engine.store.putMessage({ ...msg({ conv_id: 2, seq: 1, id: 'q' }), seq: undefined, local: { status: 'failed', failedAt: 1 } })
+    engine.resend(2, 'q')
+    await vi.waitFor(async () => expect((await engine.store.getMessage(2, 'q'))?.local).toMatchObject({ status: 'failed', error: '额度已用完' }))
+    await engine.sendMessage(1, 'text', { text: '群里的' })
+    await vi.waitFor(() => expect(sent).toEqual([[2, undefined], [1, undefined]]))
+    engine.resend(2, 'q', { model_id: '1:a' })
+    await vi.waitFor(async () => expect([sent.at(-1), (await engine.store.getMessage(2, 'q'))?.local]).toMatchObject([[2, '1:a'], { status: 'failed', ask: { model_id: '1:a' } }]))
+  })
+
+  it.each([['正等着响应', 50], ['等着重试', 1500]])('删掉第一次提问还没结果的新对话（%s）：后面排着的消息马上接着发', async (_, wait) => {
+    vi.useFakeTimers()
+    try {
+      const sent: unknown[] = []
+      const { engine, fake } = makeEngine((t, d) => {
+        if (t === 'sync.convs') return { items: [conv({ id: 1, max_seq: 5 }), conv({ id: 2, type: 'app', max_seq: 0 })] }
+        if (t !== 'msg.send') return { items: [], has_more: false }
+        sent.push(d!.conv_id)
+        return d!.conv_id === 2 ? new Promise(() => {}) : { seq: 6, hlc: '117942504989458435', created_at: '2027-01-11T01:58:03.200Z', content: d!.content }
+      }, { sendTimeoutMs: 1000 })
+      fake.setOnline()
+      engine.start()
+      await vi.advanceTimersByTimeAsync(10)
+      await engine.sendMessage(2, 'text', { text: '提问' }, {})
+      const id = await engine.sendMessage(1, 'text', { text: '群里的' })
+      await vi.advanceTimersByTimeAsync(wait)
+      expect(sent).toEqual([2])
+      await engine.dropEmptyConversation(2)
+      await vi.advanceTimersByTimeAsync(1000 - Math.min(wait, 1000) + 10)
+      expect([sent, (await engine.store.getMessage(1, id))?.seq]).toEqual([[2, 1], 6])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('自己发的消息响应丢失、随后被撤回，重发成功：不写回原文，撤回标记还在', async () => {
+    vi.useFakeTimers()
+    try {
+      let sends = 0
+      const res = { seq: 6, hlc: '117942504989458435', created_at: '2027-01-11T01:58:03.200Z', content: { text: '服务端存着的原文' } }
+      const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [conv({ id: 1, max_seq: 5 })] } : t === 'msg.send' ? (++sends === 1 ? new Promise(() => {}) : res) : { items: [], has_more: false }), { sendTimeoutMs: 100 })
+      fake.setOnline()
+      engine.start()
+      await vi.advanceTimersByTimeAsync(10)
+      const id = await engine.sendMessage(1, 'text', { text: '原文' })
+      fake.push({ t: 'msg.push', d: msg({ conv_id: 1, seq: 7, id: 'rc', kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', actor_id: 21, msg_id: id } }) as unknown as Record<string, unknown> })
+      await vi.advanceTimersByTimeAsync(6000)
+      const got = await engine.store.getMessage(1, id)
+      expect([sends, got?.seq, got?.content, got?.recalled?.by, got?.local]).toEqual([2, 6, undefined, 21, undefined])
+      expect(JSON.stringify([await engine.listConversations(), await engine.listMessages(1)])).not.toContain('原文')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('取会话对象的途中换了账号：前一个账号的未读和已读位置不写进来', async () => {
+    let give = (_: StoredConversation): void => undefined
+    const mine = conv({ id: 5, type: 'group', max_seq: 9, read_seq: 2, unread: 4 })
+    let items: StoredConversation[] = []
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items } : { items: [], has_more: false }), { fetchConversation: () => new Promise((r) => (give = r)) })
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 5, seq: 9, id: 'x' }) as unknown as Record<string, unknown> })
+    await new Promise((r) => setTimeout(r, 5))
+    engine.stop()
+    give({ ...mine, read_seq: 8, unread: 1 })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(await engine.store.getConversation(5)).toBeUndefined()
+    items = [mine]
+    fake.user = { id: 21 }
+    engine.start()
+    await engine.reconcile()
+    const got = await engine.getConversation(5)
+    expect([got?.unread, got?.read_seq]).toEqual([4, 2])
+  })
+})
+
+describe('内存存储', () => {
+  it('乱序写入、同一条重写改了时间，取出来仍按 (hlc, id) 排序且不重复', async () => {
+    const store = createMemorySyncStore(compareMessageOrder)
+    const put = (id: string, ms: number) => store.putMessage({ conv_id: 1, id, kind: 'text', hlc: (BigInt(ms) << 16n).toString() })
+    for (const [id, ms] of [['c', 3], ['a', 1], ['e', 5], ['b2', 2], ['b1', 2], ['d', 4]] as const) await put(id, ms)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['a', 'b1', 'b2', 'c', 'd', 'e'])
+    await put('a', 9)
+    await put('c', 3)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['b1', 'b2', 'c', 'd', 'e', 'a'])
   })
 })
 

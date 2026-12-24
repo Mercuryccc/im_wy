@@ -83,6 +83,14 @@ describe('会话列表', () => {
     expect(rows[2]!.find('.tg').text()).toBe('AI')
   })
 
+  it('“AI 助手”入口没有会话操作：置顶、免打扰、从列表移除都不能作用到某个对话上', async () => {
+    const wrapper = mountList([{ ...ai, conv: { ...ai.conv, pinned: true, muted: true } }])
+    const row = wrapper.get('[role="listitem"]')
+    await row.trigger('contextmenu')
+    await flushPromises()
+    expect([row.find('.mo').exists(), row.find('.ico').exists(), row.find('.pin').exists(), menuItems()]).toEqual([false, false, false, []])
+  })
+
   it('点一行抛出 select；「···」菜单里置顶、免打扰、群设置、从列表移除', async () => {
     const wrapper = mountList([group, zhang])
     await wrapper.findAll('.ci-main')[0]!.trigger('click')

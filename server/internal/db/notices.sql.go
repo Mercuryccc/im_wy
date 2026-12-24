@@ -837,6 +837,35 @@ func (q *Queries) NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRe
 	return items, nil
 }
 
+const noticeRow = `-- name: NoticeRow :one
+SELECT id, title, summary, body, attachments, scope, scope_kind, important, publisher_id, publish_dept_id, request_id, status, recipient_count, published_at, recalled_at, reminded_at FROM announcements WHERE id = ?
+`
+
+// 不管有没有写完接收人。
+func (q *Queries) NoticeRow(ctx context.Context, id int64) (Announcement, error) {
+	row := q.db.QueryRowContext(ctx, noticeRow, id)
+	var i Announcement
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Summary,
+		&i.Body,
+		&i.Attachments,
+		&i.Scope,
+		&i.ScopeKind,
+		&i.Important,
+		&i.PublisherID,
+		&i.PublishDeptID,
+		&i.RequestID,
+		&i.Status,
+		&i.RecipientCount,
+		&i.PublishedAt,
+		&i.RecalledAt,
+		&i.RemindedAt,
+	)
+	return i, err
+}
+
 const noticeStates = `-- name: NoticeStates :many
 SELECT id, published_at, recalled_at FROM announcements
 WHERE status = 'published' AND published_at >= ? AND published_at < ?

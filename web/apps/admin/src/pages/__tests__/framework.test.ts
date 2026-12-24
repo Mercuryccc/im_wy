@@ -126,6 +126,7 @@ describe('危险操作的二次确认', () => {
   const box = (): HTMLElement => document.querySelector<HTMLElement>('.el-message-box')!
   const press = (text: string): void => [...box().querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!.click()
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 20))
+  beforeEach(() => useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: ['sysadmin'], deptIds: [] } }))
 
   it('补充说明显示在确认框里，取消返回 false', async () => {
     const asked = confirmDanger('禁用该账号？', { detail: '禁用后其全部终端立即下线', confirmText: '确认禁用' })

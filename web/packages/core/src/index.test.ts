@@ -44,6 +44,32 @@ describe('登录与连接', () => {
     expect(Math.abs(client.serverNow() - (localNow - 60_000))).toBeLessThan(2000)
   })
 
+  it('桌面端配置了服务器地址：接口和长连接都连它，不带 Cookie', async () => {
+    const urls: string[] = []
+    const credentials: unknown[] = []
+    const ws: string[] = []
+    const client = createClient({
+      clientVersion: '0.1.0',
+      serverUrl: 'https://im.local:8443/',
+      fetcher: async (input, init) => {
+        urls.push(String(input))
+        credentials.push(init?.credentials)
+        return Response.json(String(input).endsWith('/login') ? loginOkBody() : { items: [] })
+      },
+      socketFactory: (url) => {
+        ws.push(url)
+        return mockSocketFactory(url)
+      },
+    })
+    await client.login('IT0021', 'Test1234')
+    await client.convs.members(1)
+    expect(urls[0]).toBe('https://im.local:8443/api/v1/auth/login')
+    expect(urls.at(-1)).toBe('https://im.local:8443/api/v1/convs/1/members')
+    expect(new Set(credentials)).toEqual(new Set(['omit']))
+    expect(ws).toEqual(['wss://im.local:8443/ws'])
+    expect(client.rest.resolveUrl('/readyz')).toBe('https://im.local:8443/readyz')
+  })
+
   it('密码错误抛 ApiError 并带剩余次数', async () => {
     vi.stubGlobal('fetch', mockFetch({
       '/api/v1/auth/login': { status: 401, body: { err: { code: 'wrong_password', msg: '密码错误，还可尝试 2 次', details: { remaining_attempts: 2 } } } },
@@ -79,6 +105,20 @@ describe('登录与连接', () => {
     expect(MockSocket.instances.length).toBe(0)
     await client.changePassword('Test1234', 'NewPass123')
     expect(MockSocket.instances.length).toBe(1)
+  })
+
+  it('没改密就刷新页面：仍然要先改密，不建连接；改密后才连接', async () => {
+    vi.stubGlobal('fetch', mockFetch({
+      '/api/v1/auth/refresh': loginOkBody(),
+      '/api/v1/auth/me': { id: 31, username: 'IT0031', display_name: '新同事', must_change_password: true, roles: [] },
+      '/api/v1/auth/password': {},
+    }))
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+    await expect(client.loadSession()).resolves.toBe('must-change-password')
+    await expect(client.loadSession()).resolves.toBe('must-change-password')
+    expect([client.state, client.user?.username, MockSocket.instances.length]).toEqual(['must-change-password', 'IT0031', 0])
+    await client.changePassword('Test1234', 'NewPass123')
+    expect([client.state, MockSocket.instances.length]).toEqual(['connecting', 1])
   })
 
   it('loadSession 凭 Cookie 刷新恢复会话（浏览器端不传请求体）', async () => {
@@ -168,6 +208,7 @@ describe('登录与连接', () => {
   })
 
   it('页面刷新后 loadSession 恢复会话：auth 帧带上登录时存下的设备 ID', async () => {
+    localStorage.clear()
     localStorage.setItem('im.device_id', 'dv_saved')
     vi.stubGlobal('fetch', mockFetch({
       '/api/v1/auth/refresh': { access_token: 'at_2', access_expires_in: 7200, refresh_expires_in: 2592000 },

@@ -1,0 +1,171 @@
+import type { Frame, P2PPeersPush } from '@im/protocol'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { compareMessageOrder } from '../hlc'
+import type { RestClient } from '../rest'
+import { createMemorySyncStore } from '../store-adapter'
+import { Reach } from './reach'
+import { FakeLink, FakeNet } from './test-link'
+import { Trust } from './trust'
+
+const NOW = Date.UTC(2027, 0, 11, 1, 30)
+const HOUR = 3600_000
+const self = { user_id: 9, device_id: 'dv_me' }
+const net = new FakeNet()
+const peersFrame = (d: Partial<P2PPeersPush>): Frame => ({ t: 'p2p.peers', d: { full: false, peers: [], generated_at: 't1', ...d } })
+const crlFrame = (n: number, ...serials: string[]): Frame => ({
+  t: 'event.push',
+  d: { kind: 'ca_crl', crl_number: n, updated_at: '', revoked: serials.map((serial) => ({ serial, user_id: 1, device_id: 'x', revoked_at: '', reason: 'kicked' })) },
+})
+
+function setup(issued = false) {
+  const store = createMemorySyncStore(compareMessageOrder)
+  const link = new FakeLink(net, self, issued)
+  let serial = 0
+  const post = vi.fn(async () => ({ cert: `c${++serial}`, chain: ['ca'], serial: `c${serial}`, renew_after: new Date(Date.now() + 24 * HOUR).toISOString() }))
+  const get = vi.fn(async () => ({ root_pem: 'root', device_ca_pem: 'ca' }))
+  const members = vi.fn(async (_id: number) => ({ items: [{ user: { id: 9, display_name: '王强' }, role: 'member' }] }))
+  const make = () => new Trust({ link, store, rest: { get, post } as unknown as RestClient, convs: { members } })
+  return { store, link, post, members, make, trust: make() }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+})
+afterEach(() => vi.useRealTimers())
+
+describe('设备证书', () => {
+  it('上线后没有证书就申请，24 小时后续期，断线期间不申请', async () => {
+    const { trust, post, link } = setup()
+    await trust.load(self)
+    expect(trust.ready).toBe(false)
+    trust.setOnline(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(trust.cert?.serial).toBe('c1')
+    expect(trust.ready).toBe(true)
+    trust.setOnline(false)
+    await vi.advanceTimersByTimeAsync(30 * HOUR)
+    expect(post).toHaveBeenCalledTimes(1)
+    trust.setOnline(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(post).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(24 * HOUR)
+    expect([post.mock.calls.length, link.csrs]).toEqual([3, 3])
+    trust.stop()
+  })
+
+  it('申请失败隔 10 分钟再试；断线重连、反复推送 ca_renew 也不会更频繁', async () => {
+    const { trust, post } = setup()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    post.mockRejectedValue(new Error('503'))
+    await trust.load(self)
+    for (let i = 0; i < 59; i++) {
+      trust.setOnline(false)
+      trust.setOnline(true)
+      await trust.onPush({ t: 'event.push', d: { kind: 'ca_renew', reason: 'expiring' } })
+      await vi.advanceTimersByTimeAsync(60_000)
+    }
+    expect(post).toHaveBeenCalledTimes(6)
+    trust.stop()
+  })
+
+  it('换了设备 CA 立即重新申请；过期 3 天内还能用，被吊销就不能', async () => {
+    const { trust, post, link } = setup(true)
+    await trust.load(self)
+    expect(trust.ready).toBe(true)
+    await trust.onPush({ t: 'event.push', d: { kind: 'ca_renew', reason: 'ca_rotated' } })
+    expect(post).toHaveBeenCalledTimes(1)
+    trust.cert = { ...link.cert!, not_after: new Date(NOW - 71 * HOUR).toISOString() }
+    expect(trust.ready).toBe(true)
+    trust.cert = { ...link.cert!, not_after: new Date(NOW - 73 * HOUR).toISOString() }
+    expect(trust.ready).toBe(false)
+    trust.cert = link.cert
+    await trust.onPush(crlFrame(1, link.cert!.serial))
+    expect(trust.ready).toBe(false)
+    trust.stop()
+  })
+})
+
+describe('吊销列表和地址表', () => {
+  it('吊销列表只留版本最大的一份，重启后读得回来', async () => {
+    const { trust, link, make } = setup(true)
+    await trust.load(self)
+    await trust.onPush(crlFrame(42, 'aa', 'bb'))
+    await trust.onPush(crlFrame(41, 'cc'))
+    expect(link.revoked).toEqual(['aa', 'bb'])
+    link.revoked = []
+    const again = make()
+    await again.load(self)
+    expect(link.revoked).toEqual(['aa', 'bb'])
+    expect([again.isRevoked('bb'), again.isRevoked('cc')]).toEqual([true, false])
+  })
+
+  it('本地数据在两帧之间才读完：已经收到的帧不丢', async () => {
+    const { trust } = setup(true)
+    await trust.onPush(peersFrame({ full: true, part: 1, parts: 2, peers: [net.peer(1, 'a')] }))
+    await trust.load(self)
+    trust.setOnline(true)
+    await trust.onPush(peersFrame({ full: true, part: 2, parts: 2, peers: [net.peer(2, 'b')] }))
+    expect([...trust.peers.keys()]).toEqual(['a', 'b'])
+    trust.stop()
+  })
+
+  it('全量收齐全部分帧才替换；没收齐就断线的保留旧表；增量覆盖和删除', async () => {
+    const { trust, link, make } = setup(true)
+    const [a, b, c] = [net.peer(1, 'a'), net.peer(2, 'b'), net.peer(3, 'c')]
+    await trust.load(self)
+    await trust.onPush(peersFrame({ full: true, part: 1, parts: 1, peers: [a, b] }))
+    await trust.onPush(peersFrame({ full: true, part: 1, parts: 2, peers: [c], generated_at: 't2' }))
+    expect([...trust.peers.keys()]).toEqual(['a', 'b'])
+    trust.setOnline(false)
+    await trust.onPush(peersFrame({ full: true, part: 2, parts: 2, peers: [], generated_at: 't2' }))
+    expect([...trust.peers.keys()]).toEqual(['a', 'b'])
+    await trust.onPush(peersFrame({ peers: [c, { ...a, p2p_port: 47200 }], removed: [{ user_id: 2, device_id: 'b' }] }))
+    expect(link.peers.map((p) => p.device_id)).toEqual(['a', 'c'])
+    const again = make()
+    await again.load(self)
+    expect(again.peers.get('a')?.p2p_port).toBe(47200)
+    expect(again.peers.size).toBe(2)
+  })
+})
+
+describe('群成员名单', () => {
+  it('没有缓存、人数变了、超过一天才重新取；已退出的群、单聊不取', async () => {
+    const { trust, members } = setup(true)
+    await trust.load(self)
+    trust.setOnline(true)
+    const convs = [
+      { id: 1, type: 'group', max_seq: 0, member_count: 1 },
+      { id: 2, type: 'group', max_seq: 0, status: 'left' },
+      { id: 3, type: 'direct', max_seq: 0 },
+    ]
+    await trust.refreshMembers(convs)
+    await trust.refreshMembers(convs)
+    expect(members.mock.calls).toEqual([[1]])
+    expect((await trust.membersOf(1))?.items).toEqual([{ id: 9, role: 'member', name: '王强' }])
+    await trust.refreshMembers([{ ...convs[0]!, member_count: 2 }])
+    vi.setSystemTime(NOW + 25 * HOUR)
+    await trust.refreshMembers(convs)
+    expect(members).toHaveBeenCalledTimes(3)
+    trust.stop()
+  })
+})
+
+describe('局域网可达', () => {
+  it('150 秒没有动静就不算；人数按人算，不含本人；广播看到的地址先试', () => {
+    const reach = new Reach()
+    const a = net.peer(1, 'a')
+    expect(reach.sighted({ user_id: 1, device_id: 'a', addr: '10.9.9.9:47100' })).toBe(true)
+    expect(reach.sighted({ user_id: 1, device_id: 'a', addr: '10.9.9.9:47100' })).toBe(false)
+    reach.ok({ user_id: 1, device_id: 'a2' })
+    reach.ok({ user_id: 2, device_id: 'b' })
+    reach.ok({ user_id: 9, device_id: 'mine' })
+    expect(reach.count(9)).toEqual({ total: 2, lan: 1, other: 1 })
+    expect(reach.target(a).addrs).toEqual(['10.9.9.9:47100', '10.0.0.1:47100'])
+    reach.failed({ user_id: 1, device_id: 'a' })
+    expect([reach.device('a'), reach.justFailed('a'), reach.user(1)]).toEqual([false, true, true])
+    expect(reach.target(a).addrs).toEqual(['10.0.0.1:47100'])
+    vi.setSystemTime(NOW + 150_000)
+    expect(reach.count(9).total).toBe(0)
+  })
+})

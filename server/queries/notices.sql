@@ -67,6 +67,10 @@ UPDATE announcements SET attachments = ? WHERE id = ?;
 -- name: GetNotice :one
 SELECT * FROM announcements WHERE id = ? AND status = 'published';
 
+-- name: NoticeRow :one
+-- 不管有没有写完接收人。
+SELECT * FROM announcements WHERE id = ?;
+
 -- name: LockNotice :one
 SELECT * FROM announcements WHERE id = ? FOR UPDATE;
 

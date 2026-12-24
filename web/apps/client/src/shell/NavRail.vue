@@ -1,20 +1,18 @@
 <script setup lang="ts">
 /**
- * 导航栏（原型 72 宽）：消息、通讯录、工作台、文件库；
- * AI 助手点开最近的一个 AI 对话（AI 助手页由「对话助手界面」交付后替换）；
+ * 导航栏（原型 72 宽）：消息、通讯录、工作台、文件库、AI 助手；
  * 管理后台只对有后台角色的人显示，打开的是独立的后台应用（apps/admin）。
  * 底部：连接状态 + 本人头像（点开是个人设置）。
  */
 import { computed } from 'vue'
-import { WorkbenchBuiltinAI } from '@im/protocol'
 import type { IconName } from '../components/icons'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { onExternalClick } from '../desktop/external'
+import { directOn, needsServer, serverDown } from '../im/direct'
 import { toast } from '../im/notify'
 import { unreadCount } from '../notices/state'
-import { openBuiltin } from '../workbench/open'
-import { avatarOf, canOpenAdmin, connection, connectionLabel, me, totalUnread, view } from '../im/session'
+import { avatarOf, canOpenAdmin, connection, connectionLabel, me, openAiEntry, totalUnread, view } from '../im/session'
 
 /** 管理后台应用的地址：开发时是另一个端口（5174），部署后由运维指到后台的路径。 */
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL ?? '/admin/'
@@ -30,7 +28,7 @@ interface RailItem {
 const items = computed<RailItem[]>(() => [
   { key: 'messages', label: '消息', icon: 'chat', badge: totalUnread.value },
   { key: 'contacts', label: '通讯录', icon: 'contacts' },
-  { key: 'workbench', label: '工作台', icon: 'workbench', badge: unreadCount.value },
+  { key: 'workbench', label: '工作台', icon: 'workbench', badge: serverDown.value ? 0 : unreadCount.value },
   { key: 'files', label: '文件库', icon: 'files' },
   { key: 'ai', label: 'AI 助手', icon: 'spark' },
 ])
@@ -39,7 +37,10 @@ const connTone = computed(() => {
   switch (connection.value) {
     case 'online':
       return 'is-online'
+    case 'resyncing':
+      return 'is-online'
     case 'degraded':
+      return directOn.value ? 'is-direct' : 'is-bad'
     case 'upgrade-required':
       return 'is-bad'
     case 'connecting':
@@ -55,7 +56,7 @@ function badgeText(n: number): string {
   return n > 99 ? '99+' : String(n)
 }
 
-/** 当前页对应的导航项（公告算在工作台里；AI 助手还不是独立的页；搜索页的左栏仍是会话列表，算在消息页里）。 */
+/** 当前页对应的导航项（公告算在工作台里；搜索页的左栏仍是会话列表，算在消息页里）。 */
 const currentKey = computed(() =>
   view.value === 'search' ? 'messages' : view.value === 'notices' ? 'workbench' : view.value === 'settings' ? undefined : view.value,
 )
@@ -64,14 +65,22 @@ function badgeClass(n?: number): string {
   return n !== undefined && n > 99 ? 'wide' : ''
 }
 
+/** 服务器不可达时用不了的入口：说明原因。 */
+function offText(item: RailItem): string {
+  return serverDown.value && item.key !== 'messages' && item.key !== 'contacts' ? needsServer(item.label) : ''
+}
+
 function onItem(item: RailItem): void {
+  if (offText(item)) {
+    toast(offText(item), 'warn')
+    return
+  }
   if (item.pending) {
     toast(`「${item.label}」还没有开放`)
     return
   }
   if (item.key === 'ai') {
-    // AI 助手页由「对话助手界面」交付后接入；现在点开最近的一个 AI 对话
-    openBuiltin(WorkbenchBuiltinAI)
+    openAiEntry()
     return
   }
   // 搜索页里点“消息”回到消息页
@@ -94,8 +103,8 @@ function onItem(item: RailItem): void {
       type="button"
       class="ri"
       :aria-current="currentKey === item.key ? 'page' : undefined"
-      :aria-disabled="item.pending ? 'true' : undefined"
-      :title="item.pending ? `${item.label}（由「${item.pending}」交付后接入）` : item.label"
+      :aria-disabled="item.pending || offText(item) ? 'true' : undefined"
+      :title="offText(item) ? offText(item) : item.pending ? `${item.label}（由「${item.pending}」交付后接入）` : item.label"
       @click="onItem(item)"
     >
       <ImIcon
@@ -110,8 +119,20 @@ function onItem(item: RailItem): void {
       >{{ badgeText(item.badge) }}</span>
     </button>
     <span class="fill" />
+    <span
+      v-if="canOpenAdmin && serverDown"
+      class="ri"
+      aria-disabled="true"
+      :title="needsServer('管理后台')"
+    >
+      <ImIcon
+        name="sliders"
+        :size="22"
+      />
+      管理后台
+    </span>
     <a
-      v-if="canOpenAdmin"
+      v-else-if="canOpenAdmin"
       class="ri"
       :href="ADMIN_URL"
       target="_blank"
@@ -187,6 +208,13 @@ function onItem(item: RailItem): void {
 }
 .conn.is-warn i {
   background: var(--warn);
+}
+.conn.is-direct {
+  color: var(--warn-tx);
+}
+.conn.is-direct i {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-bg);
 }
 .conn.is-bad i {
   background: var(--bad);

@@ -5,7 +5,8 @@ import AdminLayout from '../../layouts/AdminLayout.vue'
 import { useAuthStore } from '../../auth'
 import { guardPasswords } from '../org/leave'
 import { byText, click, open, pageText, reset, shows } from './fake'
-import { sent } from './fake-client'
+import { sent, signOut } from './fake-client'
+import { watchSession } from '../../session'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -85,6 +86,21 @@ describe('初始密码没保存时离开页面', () => {
     await click('.el-message-box button', '取消') // 真的页面里由会话处理关掉
     await new Promise((r) => setTimeout(r, 300))
     expect([location.hash, router.currentRoute.value.path]).toEqual(['#/login', '/login'])
+  })
+
+  it.each([[false, '没有在问'], [true, '正在问']])('连接层报告会话失效：直接回登录页，不留确认框（%s：%s）', async (asking) => {
+    const router = await start([{ path: '/login', component: page('登录页') }, { path: '/a', component: page('页面甲') }, { path: '/users', component: Guarded }], '/users')
+    const stop = watchSession(router)
+    if (asking) {
+      void router.push('/a')
+      await vi.waitFor(() => expect(boxes()).toBe(1))
+    }
+    signOut()
+    await vi.waitFor(() => expect([location.hash, router.currentRoute.value.path, boxes()]).toEqual(['#/login', '/login', 0]))
+    await new Promise((r) => setTimeout(r, 300)) // 刚才那次换页不能再把页面换走
+    expect([location.hash, router.currentRoute.value.path, boxes()]).toEqual(['#/login', '/login', 0])
+    expect([useAuthStore().isLoggedIn, useAuthStore().notice]).toEqual([false, '登录已失效，请重新登录。'])
+    stop()
   })
 
   it('退出登录：先问，点“取消”还在登录状态，点“离开”才退出', async () => {

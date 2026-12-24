@@ -80,7 +80,7 @@ type Service struct {
 	onChange func(ctx context.Context, q *db.Queries, id int64) error
 	clock    func() time.Time
 	log      *slog.Logger
-	// publishing 限制同时写接收人的公告数：每个占两条连接，不限的话同时发布的一多就把连接占满、互相等死。
+	// publishing 让公告一条一条地写接收人：只有一个 im-server 在写，在这里排队不占数据库连接。
 	publishing chan struct{}
 }
 
@@ -88,7 +88,7 @@ type Service struct {
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), org: cfg.Org, files: cfg.Files, spaces: cfg.Spaces, kv: cfg.KV, limiter: cfg.Limiter,
 		pusher: cfg.Pusher, auditor: cfg.Auditor, onChange: cfg.OnChange, clock: cfg.Now, log: cfg.Log,
-		publishing: make(chan struct{}, 4)}
+		publishing: make(chan struct{}, 1)}
 	if s.clock == nil {
 		s.clock = time.Now
 	}

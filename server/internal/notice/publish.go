@@ -83,8 +83,8 @@ func (s *Service) Publish(ctx context.Context, a Actor, req protocol.NoticeCreat
 	return s.finish(ctx, a, p, id, req.DraftID)
 }
 
-// finish 写接收人并改为已发布；已经发布过的直接返回。全程锁住公告这一行（发布前没有别人用它），重复提交的在这里排队；
-// 接收人每批单独提交，不占着大量行锁。客户端断开后照常做完。
+// finish 写接收人并改为已发布；已经发布过的直接返回。同时只做一条，重复提交的在这里排队；接收人每批单独提交，不占着大量行锁，
+// 也不在事务里写：事务里再向连接池要一条连接，同时来的请求一多就把连接占满、互相等死。客户端断开后照常做完。
 func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID int64) (*protocol.NoticeDetail, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
@@ -94,16 +94,18 @@ func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	var n db.Announcement
-	var users []int64
-	err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
-		var err error
-		if n, err = q.LockNotice(ctx, id); err != nil || n.Status == statusDone {
-			return err
-		}
-		if users, err = s.writeRecipients(ctx, p, &n); err != nil {
-			return err
-		}
+	n, err := s.q.NoticeRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if n.Status == statusDone {
+		return s.Notice(ctx, a.UserID, id)
+	}
+	users, err := s.writeRecipients(ctx, p, &n)
+	if err != nil {
+		return nil, err
+	}
+	err = s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		if err := q.MarkNoticePublished(ctx, db.MarkNoticePublishedParams{RecipientCount: n.RecipientCount, ID: id}); err != nil {
 			return err
 		}
@@ -127,9 +129,7 @@ func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID
 	if err != nil {
 		return nil, err
 	}
-	if users != nil {
-		s.published(ctx, a, p, n, users, draftID)
-	}
+	s.published(ctx, a, p, n, users, draftID)
 	return s.Notice(ctx, a.UserID, id)
 }
 

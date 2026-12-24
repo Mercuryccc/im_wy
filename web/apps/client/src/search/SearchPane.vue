@@ -202,7 +202,7 @@ watch(
 const convSource = (query: string): PickOption[] => {
   const q = query.trim().toLowerCase()
   return convEntries.value
-    .filter((e) => !q || convDisplay(e).title.toLowerCase().includes(q))
+    .filter((e) => e.conv.id && (!q || convDisplay(e).title.toLowerCase().includes(q)))
     .map((e) => ({
       id: e.conv.id,
       label: convDisplay(e).title,

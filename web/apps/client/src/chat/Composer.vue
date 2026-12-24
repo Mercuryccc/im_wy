@@ -4,7 +4,7 @@
  * - 文字消息，最多 5000 字（messages.md）；表情是 Unicode 字符，由表情面板插入；
  * - 表情面板的“收藏”页：点收藏的表情直接发出（sticker 消息），添加、删除、排序交给聊天区（chat/EmojiPanel.vue）；
  * - 群里输入 @ 弹出成员选择，选中后插入“@姓名 ”并记下被 @ 的人（以 mentions 为准，messages.md）；
- *   “所有人”只有群主和群管理员能选；
+ *   “所有人”只有群主和群管理员能选；AI 助手不是群成员，用得了时排在最后，用不了时写明原因；
  * - 引用回复：消息菜单里点“引用回复”后显示引用条，发送时带上；
  * - 发送方式在个人设置里切换：Enter 发送（Shift + Enter 换行）或 Ctrl + Enter 发送（Enter 换行）；
  *   输入法组字过程中的回车不发送；
@@ -13,6 +13,7 @@
  *   桌面端（nativePick）不用网页的选文件框，交给聊天区打开系统对话框，拿到本机路径（重启后能接着传）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { AI_NAME, TEXT_MAX } from '@im/core'
 import type { ConvMember, Sticker } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -20,7 +21,6 @@ import ImPop from '../components/ImPop.vue'
 import EmojiPanel from './EmojiPanel.vue'
 import type { MessageVM } from './rows'
 
-const MAX_LEN = 5000
 const MAX_HEIGHT = 176
 
 interface Candidate {
@@ -28,6 +28,7 @@ interface Candidate {
   userId?: number
   name: string
   all?: boolean
+  ai?: boolean
 }
 
 const props = defineProps<{
@@ -37,6 +38,8 @@ const props = defineProps<{
   avatarOf: (userId: number) => number | undefined
   /** 群主和群管理员可以 @所有人。 */
   canMentionAll: boolean
+  /** 群里能不能 @AI 助手：还不知道时没有，problem 是用不了的原因；mayUsePublic：内容可能发给第三方公网模型。 */
+  ai?: { problem?: string; mayUsePublic?: boolean }
   /** 引用回复的消息；没有引用时为 null。 */
   quote: MessageVM | null
   sendKey: 'enter' | 'ctrl-enter'
@@ -48,10 +51,12 @@ const props = defineProps<{
   maxFileText?: string
   /** 收藏表情（表情面板的“收藏”页）；不给时按还没取到显示。 */
   stickers?: { items: Sticker[]; loaded: boolean; failed: boolean; adding: number }
+  /** 服务器不可达：direct 时发出的走直连，否则等恢复后发出。 */
+  offline?: 'direct' | 'queue'
 }>()
 
 const emit = defineEmits<{
-  send: [text: string, opts: { mentions: number[]; mentionAll: boolean }]
+  send: [text: string, opts: { mentions: number[]; mentionAll: boolean; mentionAi: boolean }]
   cancelQuote: []
   /** 选好的文件。 */
   files: [files: File[]]
@@ -78,6 +83,7 @@ const picker$ = ref<HTMLInputElement>()
 const text = ref('')
 const mentions = ref<number[]>([])
 const mentionAll = ref(false)
+const mentionAi = ref(false)
 const emojiOpen = ref(false)
 /** 表情面板上次停在哪一页，下次打开还在那一页。 */
 const emojiTab = ref<'emoji' | 'sticker'>('emoji')
@@ -87,7 +93,9 @@ const caretLeft = ref(16)
 
 const canSend = computed(() => !!text.value.trim())
 const placeholder = computed(() =>
-  props.sendKey === 'enter'
+  props.offline
+    ? props.offline === 'direct' ? '直连发送中，对方在线即时送达' : '服务器连接中断，发出的消息会在恢复后送达'
+    : props.sendKey === 'enter'
     ? '输入消息，Enter 发送，Shift + Enter 换行，@ 提及成员'
     : '输入消息，Ctrl + Enter 发送，Enter 换行，@ 提及成员',
 )
@@ -101,7 +109,9 @@ function candidatesFor(query: string): Candidate[] {
     .filter((m) => !m.disabled && m.user.display_name.toLowerCase().includes(q))
     .map((m) => ({ key: `u${m.user.id}`, userId: m.user.id, name: m.user.display_name }))
   if (props.canMentionAll && '所有人'.includes(q)) list.unshift({ key: 'all', name: '所有人', all: true })
-  return list.slice(0, 50)
+  const shown = list.slice(0, 50)
+  if (props.ai && !props.ai.problem && AI_NAME.toLowerCase().includes(q)) shown.push({ key: 'ai', name: AI_NAME, ai: true })
+  return shown
 }
 
 function autoGrow(): void {
@@ -162,6 +172,7 @@ function syncMentions(): void {
   const body = text.value
   mentions.value = mentions.value.filter((id) => body.includes(`@${props.nameOf(id) ?? ''}`))
   if (mentionAll.value && !body.includes('@所有人')) mentionAll.value = false
+  if (mentionAi.value && !body.includes(`@${AI_NAME}`)) mentionAi.value = false
 }
 
 function onInput(): void {
@@ -178,6 +189,7 @@ function pick(c: Candidate): void {
   const insert = c.all ? '@所有人 ' : `@${c.name} `
   text.value = text.value.slice(0, p.start) + insert + text.value.slice(caret)
   if (c.all) mentionAll.value = true
+  else if (c.ai) mentionAi.value = true
   else if (c.userId !== undefined) mentions.value = [...new Set([...mentions.value, c.userId])]
   picker.value = null
   nextTick(() => {
@@ -248,10 +260,10 @@ function onKeydown(e: KeyboardEvent): void {
 function send(): void {
   const body = text.value.trim()
   if (!body) return
-  emit('send', body, { mentions: [...mentions.value], mentionAll: mentionAll.value })
+  emit('send', body, { mentions: [...mentions.value], mentionAll: mentionAll.value, mentionAi: mentionAi.value && !!props.ai })
   text.value = ''
   mentions.value = []
-  mentionAll.value = false
+  mentionAll.value = mentionAi.value = false
   picker.value = null
   nextTick(autoGrow)
 }
@@ -259,6 +271,8 @@ function send(): void {
 function setText(value: string): void {
   text.value = value
   syncMentions()
+  // 撤回后重新编辑：里面的“@AI 助手”照样算提问
+  if (props.ai && !props.ai.problem && value.includes(`@${AI_NAME}`)) mentionAi.value = true
   nextTick(() => {
     autoGrow()
     ta.value?.focus()
@@ -352,7 +366,7 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         v-model="text"
         rows="1"
         :placeholder="placeholder"
-        :maxlength="MAX_LEN"
+        :maxlength="TEXT_MAX"
         autocomplete="off"
         @input="onInput"
         @keydown="onKeydown"
@@ -369,6 +383,14 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         tabindex="-1"
         @change="onPicked"
       >
+
+      <p
+        v-if="mentionAi && ai?.mayUsePublic"
+        class="help ai-pub"
+        role="status"
+      >
+        @AI 助手的内容会脱敏后发给第三方模型
+      </p>
 
       <div
         v-if="picker"
@@ -394,6 +416,13 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
             />所有人
             <span class="at-all">群主和群管理员可用</span>
           </template>
+          <template v-else-if="c.ai">
+            <span class="at-ai"><ImIcon
+              name="spark"
+              :size="14"
+            /></span>{{ c.name }}
+            <span class="at-all">{{ ai?.mayUsePublic ? '内容会脱敏后发给第三方模型' : '向 AI 提问' }}</span>
+          </template>
           <template v-else>
             <ImFace
               :name="c.name"
@@ -403,6 +432,15 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
             {{ c.name }}
           </template>
         </button>
+        <p
+          v-if="ai?.problem && !picker.query"
+          class="at-off"
+        >
+          <span class="at-ai"><ImIcon
+            name="spark"
+            :size="14"
+          /></span>{{ AI_NAME }}<span class="at-all">{{ ai.problem }}</span>
+        </p>
       </div>
 
       <div class="tools">
@@ -498,13 +536,14 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         <button
           type="button"
           class="btn btn-soft"
+          :disabled="!!offline"
           @click="emit('pending', 'AI 写作')"
         >
           <ImIcon
             name="spark"
             :size="16"
           />
-          AI 写作
+          {{ offline ? 'AI 写作 · 恢复连接后可用' : 'AI 写作' }}
         </button>
         <button
           type="button"
@@ -550,6 +589,9 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
 }
 .cbox textarea::placeholder {
   color: var(--ink3);
+}
+.ai-pub {
+  margin: 0;
 }
 .qbar {
   display: flex;
@@ -622,14 +664,40 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
   max-height: 280px;
   overflow-y: auto;
 }
+/* 人多时滚动，不把每行压扁 */
+.at-panel > * {
+  flex: none;
+}
 .at-panel > button {
   height: 36px;
 }
 .at-panel > button > :first-child {
   margin: 0 6px 0 4px;
 }
+.at-ai {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--am-bg);
+  color: var(--am);
+}
+.at-off {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  color: var(--ink3);
+}
+.at-off > :first-child {
+  margin: 0 6px 0 4px;
+}
 .at-all {
   margin-left: auto;
+  padding-left: 16px;
   font-size: 12px;
   line-height: 18px;
   color: var(--ink3);
