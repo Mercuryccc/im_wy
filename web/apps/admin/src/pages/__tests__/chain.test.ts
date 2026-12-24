@@ -20,7 +20,7 @@ const compact = (el: Element | null): string => el!.textContent!.replace(/\s+/g,
 describe('哈希链校验', () => {
   beforeEach(() => {
     reset()
-    chain = { state: 'ok', latest_id: 1234, latest_hash: 'ab'.repeat(32), pruned_before_id: 0, latest_anchor: { at: at(4, 30), log_id: 1200, hash: 'cd'.repeat(32) }, running: none, history: [run(7)] }
+    chain = { state: 'ok', latest_id: 1234, latest_hash: 'ab'.repeat(32), pruned_before_id: 0, anchor_unreadable: false, latest_anchor: { at: at(4, 30), log_id: 1200, hash: 'cd'.repeat(32) }, running: none, history: [run(7)] }
     on('GET /audit/chain', () => structuredClone(chain))
   })
 
@@ -77,6 +77,13 @@ describe('哈希链校验', () => {
     expect(rows).toEqual(['2025-12-1509:00每日任务没有完成—1分5秒没能完成校验：连不上数据库', '2025-12-1504:30每日任务有断裂1到12002秒第88条的内容与哈希不符，可能被修改', '2025-12-1504:30每日任务完整1到12002秒哈希链完整，共校验1200条'])
   })
 
+  it('锚点读不到：写明，提醒联系运维；不说没有清理过', async () => {
+    chain = { ...chain, latest_anchor: none, anchor_unreadable: true }
+    await open(ChainCard)
+    for (const part of ['最近一次锚定读不到', '按保留期清理锚点读不到，无法确定', '锚点文件）读不到了']) expect(pageText().replace(/\s+/g, '')).toContain(part)
+    expect(pageText()).not.toContain('没有清理过')
+  })
+
   it('没有取到：说明，点“刷新”再取；从没校验过的写清楚', async () => {
     on('GET /audit/chain', () => {
       throw new ApiError(500, 'internal', '服务器出错了')
@@ -84,7 +91,7 @@ describe('哈希链校验', () => {
     await open(ChainCard)
     expect(pageText()).toContain('校验结果没有取到，请点“刷新”重试')
     expect(() => byText('button', '立即校验')).toThrow()
-    on('GET /audit/chain', () => ({ state: 'unknown', latest_id: 0, latest_hash: '0'.repeat(64), pruned_before_id: 0, latest_anchor: null, running: null, history: [] }))
+    on('GET /audit/chain', () => ({ state: 'unknown', latest_id: 0, latest_hash: '0'.repeat(64), pruned_before_id: 0, latest_anchor: null, anchor_unreadable: false, running: null, history: [] }))
     await click('button', '刷新')
     expect(pageText()).toContain('还没有校验过')
     expect(() => byText('button', '校验记录')).toThrow()

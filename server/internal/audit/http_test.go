@@ -252,7 +252,7 @@ func TestChainAPIWithBadAnchors(t *testing.T) {
 	e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, error, stats) VALUES ('audit_verify', 'schedule', 'failed', NOW(3), NOW(3), '第 1 行不对', '{}')")
 	var st protocol.AuditChainStatus
 	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
-	if st.LatestID != 4 || st.LatestAnchor != nil || len(st.History) != 1 || !strings.Contains(st.History[0].Msg, "没能完成校验：第 1 行不对") {
+	if st.LatestID != 4 || st.LatestAnchor != nil || !st.AnchorUnreadable || len(st.History) != 1 || !strings.Contains(st.History[0].Msg, "没能完成校验：第 1 行不对") {
 		t.Errorf("锚点文件不对时 %+v", st)
 	}
 	var v protocol.AuditChainVerify
@@ -269,7 +269,20 @@ func TestChainAPIWithBadAnchors(t *testing.T) {
 	}
 	st = protocol.AuditChainStatus{}
 	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
-	if st.LatestAnchor != nil || st.PrunedBeforeID != 0 {
+	if st.LatestAnchor != nil || st.PrunedBeforeID != 0 || !st.AnchorUnreadable {
 		t.Errorf("锚点文件读到一半出错时 %+v", st)
+	}
+
+	// 文件不见了：每日任务没做完过的说不准，做完过的就是被删了
+	if err := os.Remove(string(e.c.anchors)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{false, true} {
+		st = protocol.AuditChainStatus{}
+		e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+		if st.AnchorUnreadable != want || st.LatestAnchor != nil {
+			t.Errorf("锚点文件不见了，想要 %v，得到 %+v", want, st)
+		}
+		e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('audit_verify', 'schedule', 'succeeded', NOW(3), NOW(3), '{\"from_id\":1,\"to_id\":3,\"checked\":3}')")
 	}
 }

@@ -29,7 +29,7 @@ describe('操作日志', () => {
   beforeEach(() => {
     reset()
     on('GET /audit/logs', (q: AuditLogQuery) => (q.cursor ? { items: [log(1)] } : { items: LOGS, next_cursor: 'c2' }))
-    on('GET /audit/chain', () => ({ state: 'unknown', latest_id: 0, latest_hash: '', pruned_before_id: 0, latest_anchor: null, running: null, history: [] }))
+    on('GET /audit/chain', () => ({ state: 'unknown', latest_id: 0, latest_hash: '', pruned_before_id: 0, latest_anchor: null, anchor_unreadable: false, running: null, history: [] }))
     on('GET /audit/actions', () => ({ items: [
       { action: 'admin.device.kick', label: '强制下线', module: '管理后台' },
       { action: 'admin.user.disable', label: '禁用账号', module: '管理后台' },
@@ -94,6 +94,26 @@ describe('操作日志', () => {
     expect(pageText()).toContain('没有符合条件的操作日志按时间从新到旧排列')
   })
 
+  it('查询途中再按回车、点“重置”不重复查；按住回车只查一次', async () => {
+    await open(OplogPage)
+    let give = (): void => {}
+    on('GET /audit/logs', () => new Promise((r) => (give = () => r({ items: LOGS }))))
+    const enter = (repeat = false): void => void byText('input', '关键词').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true }))
+    enter()
+    await settle()
+    for (const repeat of [false, true, true]) enter(repeat)
+    await click('button', '重置')
+    expect(asked()).toHaveLength(2)
+    give()
+    await settle()
+    enter(true)
+    await settle()
+    expect(asked()).toHaveLength(2)
+    await click('button', '重置')
+    expect(asked()).toHaveLength(3)
+    give()
+  })
+
   it('没有取到：说明原因；操作列表没取到时，点开下拉框再取一次', async () => {
     on('GET /audit/logs', () => {
       throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { ip: 'invalid' } })
@@ -125,10 +145,25 @@ describe('操作日志', () => {
     for (const part of ['时间2026-12-1510:52:07', '账号王强用户编号9', '操作强制下线admin.device.kick', '对象孙悦（IT0031）user:31', '日志编号4', '终端类型浏览器', 'odd_keyx']) expect(text).toContain(part)
     await click('.el-drawer button', '只看这个对象的记录')
     expect(asked()[1]).toEqual({ target: 'user:31', limit: 20 })
-    expect(document.querySelector('.filter-bar .el-tag')!.textContent).toContain('孙悦（IT0031）')
+    const tag = document.querySelector<HTMLElement>('.filter-bar .el-tag')!
+    expect([tag.textContent!.trim(), tag.title]).toEqual(['孙悦（IT0031） user:31', '孙悦（IT0031） user:31'])
     await look(0)
     await click('.el-drawer button', '只看这个账号的操作')
     expect(asked()[2]).toEqual({ actor_id: 9, limit: 20 })
+  })
+
+  it('连着看几条：每次只有这一条自己的内容', async () => {
+    on('GET /audit/logs', () => ({ items: [
+      log(3, { detail: { name: '网络组', parent_id: 3, changes: { name: ['网络', '网络组'], parent_id: [2, 3] } } }),
+      log(2, { target: 'dept:5', detail: { platform: 'web' } }),
+      log(1, { detail: {} }),
+    ] }))
+    await open(OplogPage)
+    const shown = (): string[] => [...document.querySelectorAll('.el-drawer dl:nth-of-type(2) > div')].map((d) => d.textContent!.replace(/\s+/g, ''))
+    for (const [n, want] of [['名称网络组', '上级编号3', '名称网络→网络组', '上级编号2→3'], ['终端类型浏览器'], []].entries()) {
+      await look(n)
+      expect(shown()).toEqual(want)
+    }
   })
 
   it('接着查应用、系统、没有登录的人：带上各自的身份；换了身份，应用的编号不能当成人的', async () => {
@@ -151,10 +186,29 @@ describe('操作日志', () => {
     expect(detailRows({ changes: {} })).toEqual([{ key: 'changes', label: '改动', text: '（没有）' }])
     expect(detailRows({
       changes: { recall_window: [300, 120], 'message_retention.enabled': [false, true], extensions: [[], ['exe', 'bat']], phone: ['', '13800000012'] },
-      freed_bytes: 3 * 1024 ** 3, locked_until: at, incomplete: true, before: [{ role: 'dept_admin' }], other: null,
-    }).map((r) => `${r.label || r.key}：${r.text}`)).toEqual([
+      freed_bytes: 3 * 1024 ** 3, locked_until: at, incomplete: true, before: [{ role: 'sysadmin' }, { role: 'dept_admin', dept_id: 3 }], other: null,
+    }).map((r) => `${r.label}：${r.text}`)).toEqual([
       '撤回时限（秒）：300 → 120', '消息保留期 · 开启：否 → 是', '文件类型名单：（无） → exe、bat', '手机号：（空） → 13800000012',
-      '腾出的空间：3 GB', '锁定到：2026-12-15 10:52:07', '没有做完：是', `修改前：${JSON.stringify([{ role: 'dept_admin' }], null, 2)}`, 'other：（空）',
+      '腾出的空间：3 GB', '锁定到：2026-12-15 10:52:07', '没有做完：是', '修改前：角色：系统管理员\n角色：部门管理员；部门编号：3', 'other：（空）',
+    ])
+  })
+
+  it('详细信息：里面再套一层的也写成中文，时间和容量照样换算，每行的键不重复', () => {
+    const at = new Date(2026, 11, 16, 4, 30, 2).toISOString()
+    const limits = (...max: number[]): unknown => ['windows', 'web', 'mobile'].map((c, i) => ({ class: c, max: max[i] }))
+    const lines = (detail: Record<string, unknown>): string[] => {
+      const rows = detailRows(detail)
+      expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length)
+      return rows.map((r) => `${r.label}：${r.text}`)
+    }
+    expect(lines({ status: 'ok', anchor: { at, log_id: 1200, hash: 'ab' } })).toEqual(['状态：ok', '当天的锚点 · 时间：2026-12-16 04:30:02', '当天的锚点 · 日志编号：1200', '当天的锚点 · 哈希：ab'])
+    expect(lines({ host: 'im-1', ok: true, detail: { before: at, deleted: 5, to_id: 9 } })).toEqual(['服务器：im-1', '做完了：是', '清理这以前的：2026-12-16 04:30:02', '删除条数：5', '删到的日志编号：9'])
+    expect(lines({ name: '网络组', changes: { name: ['网络', '网络组'], joined_on: ['2024-01-02', '2024-03-01'], 'password.lock_duration': [900, 1800], on_exceed: ['kick_oldest', 'reject'], device_limits: [limits(1, 1, 1), limits(2, 1, 1)], 'password.rules': [[], ['digit']] } })).toEqual([
+      '名称：网络组', '名称：网络 → 网络组', '入职日期：2024-01-02 → 2024-03-01', '密码策略 · 锁定时长（秒）：900 → 1800', '超出上限时：同类旧终端自动下线 → 拒绝新登录',
+      '终端数上限：Windows 客户端 1、浏览器 1、手机 1 → Windows 客户端 2、浏览器 1、手机 1', '密码策略 · 其他规则：（无） → 含数字',
+    ])
+    expect(lines({ after: { enabled: true, depts: [{ id: 3, name: '信息技术部' }], hidden_users: [], updated_at: at, more: { used_bytes: 1024 ** 3, x: {} } } })).toEqual([
+      '修改后 · 开启：是', '修改后 · 部门：信息技术部（编号 3）', '修改后 · 隐藏的人：（无）', '修改后 · 修改时间：2026-12-16 04:30:02', '修改后 · more：used_bytes：1 GB；x：（空）',
     ])
   })
 

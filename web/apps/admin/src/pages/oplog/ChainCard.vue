@@ -89,12 +89,13 @@ function used(v: AuditChainVerify): string {
 const facts = computed(() => {
   const c = chain.value
   const anchor = c?.latest_anchor
+  const lost = c?.anchor_unreadable
   return [
     { label: running.value ? '正在校验' : '最近一次校验', text: running.value ? `${percent(running.value)} · ${who(running.value)}` : base.value ? `${shortTime(base.value.started_at)} · ${who(base.value)}` : '—' },
     { label: '已校验', text: (running.value ?? base.value) ? `${(running.value ?? base.value)!.checked} 条` : '—' },
-    { label: '最近一次锚定', text: anchor ? `${shortTime(anchor.at)} · 编号 ${anchor.log_id}` : '—', hash: anchor?.hash },
+    { label: '最近一次锚定', text: anchor ? `${shortTime(anchor.at)} · 编号 ${anchor.log_id}` : lost ? '读不到' : '—', hash: anchor?.hash },
     { label: '最新一条日志', text: c?.latest_id ? `编号 ${c.latest_id}` : '—', hash: c?.latest_id ? c.latest_hash : undefined },
-    { label: '按保留期清理', text: c?.pruned_before_id ? `编号 ${c.pruned_before_id} 以前的已清理` : c ? '没有清理过' : '—' },
+    { label: '按保留期清理', text: c?.pruned_before_id ? `编号 ${c.pruned_before_id} 以前的已清理` : lost ? '锚点读不到，无法确定' : c ? '没有清理过' : '—' },
   ]
 })
 </script>
@@ -143,6 +144,13 @@ const facts = computed(() => {
         class="note"
       >
         {{ shortTime(base.started_at) }} 校验发现断裂：{{ base.msg }}。后面的日志没有再往下校验，请尽快联系运维核对。
+      </NoteBar>
+      <NoteBar
+        v-if="chain?.anchor_unreadable"
+        kind="warn"
+        class="note"
+      >
+        每天另存的哈希（锚点文件）读不到了，或者被改动过，查不出整段重写。请联系运维核对。
       </NoteBar>
       <NoteBar
         v-if="last?.status === 'failed'"

@@ -3624,6 +3624,10 @@ export interface AuditChainStatus {
    */
   latest_anchor?: AuditChainAnchor;
   /**
+   * AnchorUnreadable 为 true 表示锚点文件读不了、被改坏或不见了：这时没有最近一次锚定，也不知道清理到哪里。
+   */
+  anchor_unreadable: boolean;
+  /**
    * Running 是正在进行的校验，没有为 null。
    */
   running?: AuditChainVerify;

@@ -7,7 +7,7 @@ import { FilterBar, failResult } from '../../components/common'
 import PeoplePicker from '../org/PeoplePicker.vue'
 import { ROLES, blank, isPeople, type LogFilter } from './logs'
 
-defineProps<{ loading: boolean }>()
+const props = defineProps<{ loading: boolean }>()
 const emit = defineEmits<{ search: [] }>()
 const filter = defineModel<LogFilter>({ required: true })
 
@@ -46,8 +46,16 @@ function reset(): void {
   filter.value = blank()
   emit('search')
 }
-/** 输入法选字时按的回车不算。 */
-const onEnter = (e: Event): void => void ((e as KeyboardEvent).isComposing || emit('search'))
+/** 输入法选字时按的回车不算；按住不放、上一次还没查完的也不算：每查一次都会写一条日志。 */
+function onEnter(e: Event): void {
+  const { isComposing, repeat } = e as KeyboardEvent
+  if (!isComposing && !repeat && !props.loading) emit('search')
+}
+/** 对象说明只写到人或空间，查的其实可能只是其中一个终端或文件，所以编号也写上。 */
+const targetText = computed(() => {
+  const t = filter.value.target
+  return t ? [...new Set([t.label, t.key])].join(' ') : ''
+})
 const future = (d: Date): boolean => d.getTime() > Date.now()
 const ago = (days: number) => (): [Date, Date] => {
   const now = new Date()
@@ -191,9 +199,10 @@ const setPeople = (v: UserRef[]): void => void (filter.value.people = v)
         type="info"
         closable
         disable-transitions
+        :title="targetText"
         @close="filter.target = undefined"
       >
-        {{ filter.target.label }}
+        {{ targetText }}
       </el-tag>
     </div>
   </FilterBar>
