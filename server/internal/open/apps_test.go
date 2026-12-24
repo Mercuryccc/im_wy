@@ -42,6 +42,7 @@ type env struct {
 	h      http.Handler
 	now    time.Time
 	audits []auth.AuditEntry
+	me     int64 // 当前用户
 	kv     map[string]string
 	busy   string // 频率限制拒绝的规则名
 	down   error  // Redis 出错
@@ -105,7 +106,7 @@ func (e *env) exec(t *testing.T, query string, args ...any) int64 {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]string{}}
+	e := &env{conn: mysqltest.New(t), now: t0, me: li, kv: map[string]string{}}
 	e.exec(t, `INSERT INTO departments (id, parent_id, name, path, source, created_at, updated_at, deleted_at) VALUES (1, NULL, '本单位', '/', 'manual', ?, ?, NULL),
 		(3, 1, '信息技术部', '/', 'manual', ?, ?, NULL), (4, 1, '财务部', '/', 'manual', ?, ?, NULL), (5, 1, '旧部门', '/', 'manual', ?, ?, ?),
 		(32, 3, '运维组', '/', 'manual', ?, ?, NULL)`, t0, t0, t0, t0, t0, t0, t0, t0, t0, t0, t0)
@@ -127,14 +128,14 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, KV: e, Limiter: e,
-		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Pusher: e, Files: file.New(file.Config{DB: e.conn, Disk: disk, Now: func() time.Time { return e.now }}), Settings: settings.Static(settings.DefaultMessages()), Now: func() time.Time { return e.now }})
+		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Pusher: e, Files: file.New(file.Config{DB: e.conn, Disk: disk, Now: func() time.Time { return e.now }}), Settings: settings.New(e.conn), Now: func() time.Time { return e.now }})
 	gin.SetMode(gin.TestMode)
 	sysadmin := func(c *gin.Context) {
 		if c.GetHeader("X-User") != "" {
 			c.AbortWithStatus(http.StatusForbidden)
 		}
 	}
-	e.h = httpapi.NewRouter(NewHandler(e.svc, func(*gin.Context) {}, []gin.HandlerFunc{sysadmin}, func(*gin.Context) int64 { return li }).Register)
+	e.h = httpapi.NewRouter(NewHandler(e.svc, func(*gin.Context) {}, []gin.HandlerFunc{sysadmin}, func(*gin.Context) int64 { return e.me }).Register)
 	return e
 }
 

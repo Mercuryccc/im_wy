@@ -23,18 +23,24 @@ import (
 
 // Config 是 Service 的依赖。
 type Config struct {
-	DB      *sql.DB
-	Org     Org
-	Sealer  Sealer // 加密应用的凭证
-	Auditor auth.Auditor
-	KV      KV
-	Limiter Limiter
-	Sender  *im.AppSender
-	Pusher  Pusher
-	Files   Files
-	// Settings 是后台的消息与文件设置：撤回时限。
-	Settings settings.Messages
+	DB       *sql.DB
+	Org      Org
+	Sealer   Sealer // 加密应用的凭证和机器人的签名密钥
+	Auditor  auth.Auditor
+	KV       KV
+	Limiter  Limiter
+	Sender   *im.AppSender
+	Pusher   Pusher
+	Files    Files
+	Settings Settings
 	Now      func() time.Time // 可空
+}
+
+// Settings 是要用的系统参数，由 settings.Service 实现。
+type Settings interface {
+	settings.Messages // 撤回时限
+	RobotSettings(ctx context.Context) (protocol.RobotSettings, error)
+	SetRobots(ctx context.Context, by int64, v protocol.RobotSettings) (old protocol.RobotSettings, err error)
 }
 
 // KV 是要用的 Redis 操作，由 kv.Client 实现。

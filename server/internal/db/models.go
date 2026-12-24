@@ -436,6 +436,33 @@ type Registration struct {
 	Version int32
 }
 
+type Robot struct {
+	ID int64
+	// 所在群
+	ConvID      int64
+	Name        string
+	Description string
+	// native、wecom、dingtalk
+	Format string
+	// Webhook 地址里那段 key 的 SHA-256；删除后为空
+	KeyHash sql.NullString
+	// 签名密钥，没开启签名时为空
+	SignSecretEnc sql.NullString
+	IpAllowlist   json.RawMessage
+	CreatedBy     int64
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	DisabledAt    sql.NullTime
+	// 系统管理员停用的，群里不能自己启用
+	DisabledByAdmin bool
+	DeletedAt       sql.NullTime
+	LastPushedAt    sql.NullTime
+	// 最近推送的那一天，按服务器时区
+	PushedDay sql.NullTime
+	// 那一天推送的条数
+	PushedCount int32
+}
+
 type Session struct {
 	ID          []byte
 	DeviceID    string

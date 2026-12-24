@@ -334,6 +334,9 @@ type Querier interface {
 	// 后台的注册申请：待审核的全部，已处理的只列 since 之后的；id 不为 0 时只读这一条。
 	ListRegistrations(ctx context.Context, arg ListRegistrationsParams) ([]ListRegistrationsRow, error)
 	ListRevokedCerts(ctx context.Context, notAfter time.Time) ([]ListRevokedCertsRow, error)
+	// 群机器人（server/internal/open/robots.go）。
+	// 没删除的机器人，按添加的先后。conv_id、id 为 0 时不限。
+	ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListRobotsRow, error)
 	// 本人的收藏表情，按排好的顺序。
 	ListStickers(ctx context.Context, userID int64) ([]ListStickersRow, error)
 	ListUserDepartments(ctx context.Context) ([]ListUserDepartmentsRow, error)

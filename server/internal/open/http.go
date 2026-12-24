@@ -51,6 +51,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	h.openAPI(r, http.MethodPost, "/contacts/users/resolve", protocol.OpenScopeContactRead, "open.contact.resolve", protocol.OpenCallEventContactResolve,
 		"按工号等换 user_id", h.svc.contactResolve)
 	h.openAPI(r, http.MethodPost, "/files", protocol.OpenScopeFileUpload, "open.file.upload", protocol.OpenCallEventFileUpload, "上传文件", h.svc.uploadFile)
+	h.registerRobots(r)
 	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
@@ -107,6 +108,23 @@ func (h *Handler) Register(r *gin.Engine) {
 	}))
 }
 
+// registerRobots 挂上群机器人的管理接口。
+func (h *Handler) registerRobots(r *gin.Engine) {
+	g := r.Group("/api/v1/admin/robots", h.sysadmin...)
+	g.GET("/settings", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.RobotSettings(c.Request.Context()) }))
+	g.PUT("/settings", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		var req protocol.RobotSettings
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.SetRobotSettings(c.Request.Context(), a, req)
+	}))
+	g = r.Group("/api/v1/convs/:conv_id/robots", h.requireLogin)
+	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.Robots(c.Request.Context(), a, paramID(c, "conv_id"))
+	}))
+}
+
 // handle 调用 fn，写出结果或错误。
 func (h *Handler) handle(status int, fn func(c *gin.Context, a Actor) (any, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -144,9 +162,12 @@ func (h *Handler) icon(c *gin.Context) {
 	c.Data(http.StatusOK, "image/png", data)
 }
 
-// pathID 取路径里的应用 ID；不是数字时为 0，按不存在处理。
-func pathID(c *gin.Context) int64 {
-	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+// pathID 取路径里的应用 ID。
+func pathID(c *gin.Context) int64 { return paramID(c, "id") }
+
+// paramID 取路径里的 ID；不是数字时为 0，按不存在处理。
+func paramID(c *gin.Context, name string) int64 {
+	id, _ := strconv.ParseInt(c.Param(name), 10, 64)
 	return id
 }
 

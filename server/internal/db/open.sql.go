@@ -504,15 +504,16 @@ func (q *Queries) OpenCallAction(ctx context.Context, arg OpenCallActionParams) 
 }
 
 const openGroups = `-- name: OpenGroups :many
-SELECT c.id, c.name, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
+SELECT c.id, c.name, c.owner_id, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
 FROM conversations c WHERE c.type = 'group' AND c.id IN (/*SLICE:ids*/?)
 `
 
 type OpenGroupsRow struct {
-	ID     int64
-	Name   string
-	DeptID sql.NullInt64
-	Live   bool
+	ID      int64
+	Name    string
+	OwnerID sql.NullInt64
+	DeptID  sql.NullInt64
+	Live    bool
 }
 
 // 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
@@ -538,6 +539,7 @@ func (q *Queries) OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow,
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
+			&i.OwnerID,
 			&i.DeptID,
 			&i.Live,
 		); err != nil {

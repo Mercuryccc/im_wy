@@ -14,7 +14,7 @@ import (
 
 // 应用的查看（docs/api/http/apps.md「系统管理员：应用」）。应用和凭证存在 apps 表；本系统自带的应用不在表里，所以查不到也改不了。
 
-// Actor 是发起请求的系统管理员。
+// Actor 是发起请求的人。
 type Actor struct {
 	UserID int64
 	IP     string
@@ -132,10 +132,12 @@ func userRef(snap *org.Snapshot, id int64) protocol.UserRef {
 	return ref
 }
 
-// group 是可发消息的群。
+// group 是一个群。
 type group struct {
-	name string
-	live bool // 没有解散；部门群对应的部门也还在
+	name  string
+	live  bool  // 没有解散；部门群对应的部门也还在
+	dept  int64 // 部门群对应的部门
+	owner int64
 }
 
 // groups 按会话 ID 查群；不是群聊的不返回。
@@ -153,7 +155,7 @@ func (s *Service) groups(ctx context.Context, ids []int64) (map[int64]group, err
 		return nil, err
 	}
 	for _, r := range rows {
-		out[r.ID] = group{name: r.Name, live: r.Live && (!r.DeptID.Valid || snap.Live(r.DeptID.Int64))}
+		out[r.ID] = group{name: r.Name, dept: r.DeptID.Int64, owner: r.OwnerID.Int64, live: r.Live && (!r.DeptID.Valid || snap.Live(r.DeptID.Int64))}
 	}
 	return out, nil
 }
