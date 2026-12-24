@@ -195,7 +195,10 @@ type fakeFound struct {
 	q *db.Queries
 }
 
-func (f fakeFound) SearchResults(ctx context.Context, _, _ int64, ids []int64) (map[int64]space.Found, error) {
+func (f fakeFound) SearchResults(ctx context.Context, userID, _ int64, ids []int64) (map[int64]space.Found, error) {
+	if f.fakeSpaces[userID] == nil { // 一个空间也打不开的人
+		return nil, nil
+	}
 	rows, err := f.q.LiveFileEntries(ctx, ids)
 	out := map[int64]space.Found{}
 	for _, r := range rows {
