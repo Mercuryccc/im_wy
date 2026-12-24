@@ -208,7 +208,11 @@ func TestChatLogout(t *testing.T) {
 		run    func() error
 	}{
 		{protocol.WSKickAdmin, func() error { return e.force(t, accounts, "", protocol.WSKickAdmin) }},
-		{protocol.WSKickAccountDisabled, func() error { return e.force(t, accounts, "", protocol.WSKickAccountDisabled) }},
+		{protocol.WSKickAccountDisabled, func() error {
+			e.exec(t, "UPDATE users SET status = 'disabled' WHERE id = ?", li) // 停用账号时先改状态
+			defer e.exec(t, "UPDATE users SET status = 'active' WHERE id = ?", li)
+			return e.force(t, accounts, "", protocol.WSKickAccountDisabled)
+		}},
 		{protocol.CARevokeDeviceWiped, func() error { return e.force(t, accounts, win.device, protocol.CARevokeDeviceWiped) }},
 		{protocol.WSKickDeviceRemoved, func() error {
 			_, err := accounts.ForceLogoutDevice(t.Context(), win.device, protocol.WSKickDeviceRemoved)

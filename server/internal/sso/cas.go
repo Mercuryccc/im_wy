@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -70,37 +71,44 @@ func (h *Handler) casLogin(c *gin.Context) {
 
 // casFailure 是票据校验的失败：code 是 protocol.SSOCASErr*。
 type casFailure struct {
-	Code string `xml:"code,attr"`
-	Msg  string `xml:",chardata"`
+	Code string `xml:"code,attr" json:"code"`
+	Msg  string `xml:",chardata" json:"description"`
 }
 
 type casSuccess struct {
-	User       string         `xml:"cas:user"`
-	Attributes *casAttributes `xml:"cas:attributes"`
+	User       string         `xml:"cas:user" json:"user"`
+	Attributes *casAttributes `xml:"cas:attributes" json:"attributes,omitempty"`
 }
 
 type casAttributes struct {
-	UserID     string `xml:"cas:user_id"`
-	Name       string `xml:"cas:name"`
-	EmployeeNo string `xml:"cas:employee_no,omitempty"`
-	DeptID     int64  `xml:"cas:dept_id,omitempty"`
-	DeptName   string `xml:"cas:dept_name,omitempty"`
-	AuthAt     string `xml:"cas:authenticationDate"`
-	NewLogin   bool   `xml:"cas:isFromNewLogin"`
-	Remembered bool   `xml:"cas:longTermAuthenticationRequestTokenUsed"`
+	UserID     string `xml:"cas:user_id" json:"user_id"`
+	Name       string `xml:"cas:name" json:"name"`
+	EmployeeNo string `xml:"cas:employee_no,omitempty" json:"employee_no,omitempty"`
+	DeptID     int64  `xml:"cas:dept_id,omitempty" json:"dept_id,omitempty"`
+	DeptName   string `xml:"cas:dept_name,omitempty" json:"dept_name,omitempty"`
+	AuthAt     string `xml:"cas:authenticationDate" json:"authenticationDate"`
+	NewLogin   bool   `xml:"cas:isFromNewLogin" json:"isFromNewLogin"`
+	Remembered bool   `xml:"cas:longTermAuthenticationRequestTokenUsed" json:"longTermAuthenticationRequestTokenUsed"`
 }
 
 type casResponse struct {
-	XMLName xml.Name    `xml:"cas:serviceResponse"`
-	NS      string      `xml:"xmlns:cas,attr"`
-	Success *casSuccess `xml:"cas:authenticationSuccess"`
-	Failure *casFailure `xml:"cas:authenticationFailure"`
+	XMLName xml.Name    `xml:"cas:serviceResponse" json:"-"`
+	NS      string      `xml:"xmlns:cas,attr" json:"-"`
+	Success *casSuccess `xml:"cas:authenticationSuccess" json:"authenticationSuccess,omitempty"`
+	Failure *casFailure `xml:"cas:authenticationFailure" json:"authenticationFailure,omitempty"`
 }
 
 // casValidate 处理两个票据校验接口；withAttrs 时（3.0）另返回属性。成功和失败都是 200。
 func (h *Handler) casValidate(withAttrs bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		resp := casResponse{NS: casNS}
+		c.Header("Cache-Control", "no-store")
+		format := strings.ToUpper(c.Query("format"))
+		if format != "" && format != "XML" && format != "JSON" { // 还没有取票据，改对了可以再校验
+			resp.Failure = &casFailure{protocol.SSOCASErrInvalidRequest, "format 只能是 XML 或 JSON"}
+			h.casXML(c, resp)
+			return
+		}
 		u, g, fail, err := h.svc.validateTicket(c.Request.Context(), c.Query("service"), c.Query("ticket"), c.Query("renew") == "true", c.ClientIP())
 		switch {
 		case err != nil:
@@ -115,14 +123,21 @@ func (h *Handler) casValidate(withAttrs bool) gin.HandlerFunc {
 					AuthAt: g.AuthAt.UTC().Format(time.RFC3339), NewLogin: g.NewLogin}
 			}
 		}
-		body, err := xml.MarshalIndent(resp, "", "  ")
-		if err != nil {
-			h.pageError(c, err)
+		if format == "JSON" {
+			c.JSON(http.StatusOK, gin.H{"serviceResponse": resp})
 			return
 		}
-		c.Header("Cache-Control", "no-store")
-		c.Data(http.StatusOK, "application/xml; charset=utf-8", body)
+		h.casXML(c, resp)
 	}
+}
+
+func (h *Handler) casXML(c *gin.Context, resp casResponse) {
+	body, err := xml.MarshalIndent(resp, "", "  ")
+	if err != nil {
+		h.pageError(c, err)
+		return
+	}
+	c.Data(http.StatusOK, "application/xml; charset=utf-8", body)
 }
 
 // validateTicket 校验票据；票据取出来就作废，没通过也不能再用。
@@ -188,7 +203,7 @@ func (h *Handler) casLogout(c *gin.Context) {
 		if err != nil {
 			s.Log.ErrorContext(ctx, "退出后要跳去的地址没能核对", "err", err)
 		} else if app != nil {
-			end.AppID, to = app.ID, service
+			end.AppID, end.Protocol, to = app.ID, app.SSOProtocol, service
 		}
 	}
 	done := func() {}

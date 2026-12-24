@@ -541,8 +541,8 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET`、`PUT /api/v1/admin/robots/settings` | `scope` 只能是 `all` 或 `depts`；`depts` 时 `dept_ids` 必填且部门要存在，`all` 时 `dept_ids` 存空数组。每次推送、添加、修改都按新设置检查 |
 | `GET /api/v1/admin/robots` | 全部未删除的机器人（含 `ip_allowlist`），新添加的在前，不含已解散的群，可按 `conv_id`、`status` 筛选，游标分页；`today_count` 按服务器时区的自然日统计 |
 | `POST /api/v1/admin/robots/{robot_id}/disable`、`enable` | disable 停用并标 `disabled_by_admin`；enable 恢复并清掉这个标记；群已解散时 `not_found` |
-| `GET /api/v1/admin/sso` | issuer、发现地址、CAS 地址都按请求的 Host 拼。返回设置、当前密钥和保留期内的旧密钥、今日登录和被拒数，以及开了 `sso:login` 的应用 |
-| `PUT /api/v1/admin/sso/settings` | 有效期只能取 14400/28800/43200，空闲超时只能取 1800/3600/7200/14400，空闲超时不能大于有效期。关闭免密打开时，已签发未使用的登录码一并作废 |
+| `GET /api/v1/admin/sso` | issuer、发现地址、CAS 地址都按请求的 Host 拼。返回设置、当前密钥和保留期内的旧密钥、今日登录和被拒数，以及开了 `sso:login` 的应用，新登记的在前 |
+| `PUT /api/v1/admin/sso/settings` | 有效期只能取 14400/28800/43200，空闲超时只能取 1800/3600/7200/14400，空闲超时不能大于有效期，两个开关没给或者为 null 时 `invalid_request`。关闭免密打开时，已签发未使用的登录码一并作废 |
 | `POST /api/v1/admin/sso/keys/rotate` | 生成新的 RSA 2048 密钥，kid 为 `k-<今天>-<当天序号>`。旧密钥在 JWKS 里留 24 小时，只保留一个旧密钥 |
 | `GET /api/v1/admin/sso/logins` | 规则同调用记录；带 `total` 和 `rejected` |
 | `GET /api/v1/convs/{conv_id}/robots` | 群成员能看；只有群主和群管理员看得到 `ip_allowlist`。带 `can_manage`、`blocked_reason`、`max_robots`（10）。不是群成员返回 `not_member`，不是群聊或群已解散返回 `not_found` |
@@ -562,8 +562,8 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）；参数的长度、`code_challenge` 的长度照文档检查，带 `request`、`request_uri` 时报不支持。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |
 | `POST /oauth2/token` | 和发现文档、JWKS、userinfo 一样，给“没有后端”的应用登记的来源返回跨源响应头，也响应预检。支持 `client_secret_basic`、`client_secret_post`，`oidc_public_client` 为 true 时用 none。授权码只能用一次，第二次使用返回 `invalid_grant`，并吊销第一次换出的令牌；签发它的会话已经结束，或者申请时没带 `code_challenge` 却带了 `code_verifier` 的，也是 `invalid_grant`。用 Basic 认证失败时带 `WWW-Authenticate: Basic`。返回 `sat_` 访问令牌（10 分钟）和 RS256 真签名的 id_token（含 `at_hash`、`sid`、`auth_time`），带 `Cache-Control: no-store` |
 | `GET`、`POST /oauth2/userinfo` | 按 scope 给声明，只有 openid 时只给 `sub`。令牌无效、应用或用户已停用时返回 401，带 `WWW-Authenticate: Bearer error="invalid_token"` |
-| `GET /cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate` | `service` 去掉查询参数后与回跳地址比较，支持 `renew`、`gateway`；票据 `ST-…` 5 分钟有效，只能校验一次。校验返回 XML，HTTP 200；应用停用或来源 IP 不在白名单返回 `INVALID_SERVICE`。p3 另返回 user_id、name、employee_no、dept 等属性 |
-| `GET /cas/logout` | 结束浏览器的会话，开着单点退出时给登录过的系统各记一条“发送成功”的退出通知。清除 Cookie；`service` 在回跳白名单里就跳过去，否则跳 `/login` |
+| `GET /cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate` | `service` 去掉查询参数后与回跳地址比较，几个应用登记了同一个地址时用其中能用 CAS 登录的，超过 4096 字节按没有登记处理；支持 `renew`、`gateway`；票据 `ST-…` 5 分钟有效，只能校验一次，签发它的会话结束后作废。校验返回 XML，`format=JSON` 时返回 JSON，HTTP 200；应用停用或来源 IP 不在白名单返回 `INVALID_SERVICE`。p3 另返回 user_id、name、employee_no、dept 等属性 |
+| `GET /cas/logout` | 结束浏览器的会话，开着单点退出时给登录过的系统各记一条“发送成功”的退出通知。清除 Cookie；`service` 在回跳白名单里就跳过去，退出记录里写上是哪个系统，否则跳 `/login` |
 | `GET /api/v1/sso/requests/{req_id}` | 返回 `login_required`；浏览器的会话账号不在范围内时返回 `access_denied` 并带 `user`。过期、不存在，或者暂存以后回跳地址已从应用的登记里去掉时 `sso_request_not_found` |
 | `POST /api/v1/sso/login` | 登录请求找不到的情况同上一行。密码校验、失败计数和锁定与聊天登录共用。拒绝情况：注册申请审核中、被退回，账号停用，须先改密码，不在范围（`sso_access_denied`，`details.app_name`），应用已停用。成功时建立会话并下发 `im_sso`；浏览器已有同一账号的会话就沿用，另一个账号的先单点退出。返回 `redirect_url` |
 | `GET /sso/workbench` | 按 sso.md 的六步实现：应用无效时跳 `/login?sso_error=app_unavailable`；开关关闭，或登录码无效、过期、`app_id` 不符、IP 不符时，不建会话直接跳 `home_url`。通过后建立会话再跳 `home_url`；带 `Referrer-Policy: no-referrer` |
@@ -572,7 +572,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 ### 不模拟的部分
 
-- 单点退出通知不真的发出：不连接 `logout_url`，不生成 logout_token 或 SAML LogoutRequest，按发送成功记一条记录。“立即重发”只改记录状态。
+- 单点退出通知不真的发出：不连接 `logout_url`，不生成 logout_token 或 SAML LogoutRequest，按发送成功记一条记录，协议写应用现在的。“立即重发”只改记录状态。
 - secret、签名密钥以明文存在内存，不用主密钥加密；签名密钥不持久化，重启后 kid 和公钥都会变。
 - issuer、Webhook 地址、`open_url` 按请求的 Host 拼；没有 TLS 时是 `http://`。
 - 频率限制只在内存里计数；凭证不对、令牌无效的开放接口请求不计入每秒 50 次。统一登录页没有单独的频率限制，只有共用的密码锁定；登录 IP 段限制不检查。
@@ -591,7 +591,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 4. `/sso/workbench` 的登录码无效、过期或 IP 不符时是否写“最近登录”：接口桩不写（结果取值里没有对应项）；用户已停用、不在范围时分别记 `account_disabled`、`out_of_scope`。
 5. 换取登录码的检查顺序：接口桩是开关 → 频率（失败的请求也计数）→ 应用与范围。
 6. `/oauth2/token` 第一次用授权码时，即使随后 PKCE 校验失败或 `redirect_uri` 不符，授权码也已作废。
-7. CAS 的 `service` 正好是某个 OIDC 应用的回跳地址时：接口桩跳 `app_unavailable` 页，而不是 `invalid_redirect_uri`。
+7. CAS 的 `service` 正好是某个 OIDC 应用的回跳地址、又没有能用 CAS 登录的应用登记它时：接口桩跳 `app_unavailable` 页，而不是 `invalid_redirect_uri`。
 8. 系统管理员不是某群成员时调这个群的机器人接口：接口桩返回 `not_member`，后台用 `/api/v1/admin/robots`。
 9. 调用记录和最近登录只传了 `to` 时，“最近 24 小时”按 `to` 往前算。
 

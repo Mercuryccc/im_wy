@@ -83,7 +83,7 @@ func (s *Service) parkedPage(ctx context.Context, r *request) (string, error) {
 func (s *Service) complete(ctx context.Context, q *db.Queries, r *request, sess *session, newLogin bool, at time.Time) (string, error) {
 	kind, name, code, ticket := codeKind, "code", random(), ""
 	if r.Protocol == protocol.SSOProtocolCAS {
-		code = ticketPrefix + code
+		code = ticketPrefix + strings.ReplaceAll(code, "_", "-") // 按 CAS 标准，票据只能有字母、数字和 -
 		kind, name, ticket = ticketKind, "ticket", code
 	}
 	if err := s.Sessions.use(ctx, q, sess, r.AppID, ticket, at); err != nil {

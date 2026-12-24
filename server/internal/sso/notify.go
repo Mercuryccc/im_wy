@@ -108,9 +108,13 @@ func (s *Service) notify(ctx context.Context, t *task.Task) error {
 		return err
 	}
 	e := auth.AuditEntry{Action: "sso.logout_notify", Role: protocol.AuditActorSystem, Target: target, TargetLabel: to.AppName, Summary: "单点退出通知 · " + to.DisplayName,
-		Detail: map[string]any{"app_id": n.AppID, "app_name": to.AppName, "attempts": tried + 1, "protocol": to.SsoProtocol, "result": protocol.SSOResultSuccess, "user_id": n.UserID, "username": to.Username}}
+		Detail: map[string]any{"app_id": n.AppID, "app_name": to.AppName, "attempts": tried + 1, "result": protocol.SSOResultSuccess, "user_id": n.UserID, "username": to.Username}}
+	proto, tickets := usedProtocol(n.AppID, to)
+	if proto != "" {
+		e.Detail["protocol"] = proto
+	}
 	start := time.Now()
-	status, err := s.send(ctx, n, to)
+	status, err := s.send(ctx, n, to, proto, tickets)
 	e.Detail["latency_ms"] = time.Since(start).Milliseconds()
 	if status != 0 {
 		e.Detail["http_status"] = status
@@ -138,13 +142,29 @@ type samlLogout struct {
 	SessionIndex string   `xml:"samlp:SessionIndex"`
 }
 
-// send 向应用登记的退出地址发通知：OIDC 发一个退出令牌，CAS 每张票据发一个请求。返回对方最后的 HTTP 状态，没收到响应时为 0。
-func (s *Service) send(ctx context.Context, n notice, to db.SSONoticeRow) (status int, err error) {
+// usedProtocol 返回那次会话登录应用时用的协议和 CAS 的票据：应用以后可能改了协议，或者去掉了单点登录。
+// 会话的记录已清理时返回应用现在的协议。
+func usedProtocol(appID int64, to db.SSONoticeRow) (proto string, tickets []string) {
+	var apps []loggedApp
+	_ = json.Unmarshal(to.SessionApps, &apps)
+	i := slices.IndexFunc(apps, func(a loggedApp) bool { return a.AppID == appID })
+	switch {
+	case i < 0:
+		return to.SsoProtocol, nil
+	case len(apps[i].Tickets) > 0:
+		return protocol.SSOProtocolCAS, apps[i].Tickets
+	}
+	return protocol.SSOProtocolOIDC, nil
+}
+
+// send 向应用登记的退出地址发通知：OIDC 发一个退出令牌，CAS 每张票据发一个请求。
+// 返回对方的 HTTP 状态，没收到响应时为 0；几张票据里有没成功的，返回最后一次没成功的。
+func (s *Service) send(ctx context.Context, n notice, to db.SSONoticeRow, proto string, tickets []string) (status int, err error) {
 	now := s.now()
 	switch {
 	case to.LogoutUrl == "":
 		return 0, task.Permanent(errors.New("应用已去掉单点退出地址"))
-	case to.SsoProtocol == protocol.SSOProtocolOIDC:
+	case proto == protocol.SSOProtocolOIDC:
 		if s.Issuer == "" {
 			return 0, task.Permanent(errors.New("还没有签发方：没有服务器证书，也没有设 IM_SSO_ISSUER"))
 		}
@@ -154,24 +174,27 @@ func (s *Service) send(ctx context.Context, n notice, to db.SSONoticeRow) (statu
 			return 0, err
 		}
 		return s.post(ctx, to.LogoutUrl, "logout_token", token)
-	}
-	var apps []loggedApp
-	_ = json.Unmarshal(to.SessionApps, &apps)
-	i := slices.IndexFunc(apps, func(a loggedApp) bool { return a.AppID == n.AppID && len(a.Tickets) > 0 })
-	if i < 0 { // 会话的记录已清理，或者应用后来从 OIDC 改成了 CAS
+	case len(tickets) == 0: // 会话的记录已清理
 		return 0, task.Permanent(errors.New("找不到登录时的票据"))
 	}
-	for _, ticket := range apps[i].Tickets {
+	var failed error // 对方不认旧票据时，其余的照样发；从最新的开始，它最可能还登录着
+	for _, ticket := range slices.Backward(tickets) {
 		body, err := xml.Marshal(samlLogout{Protocol: "urn:oasis:names:tc:SAML:2.0:protocol", Assertion: "urn:oasis:names:tc:SAML:2.0:assertion", ID: "LR-" + random(), Version: "2.0",
 			IssueInstant: now.Format(time.RFC3339), NameID: to.Username, SessionIndex: ticket})
 		if err != nil {
 			return 0, task.Permanent(err)
 		}
-		if status, err = s.post(ctx, to.LogoutUrl, "logoutRequest", string(body)); err != nil {
-			return status, err
+		got, err := s.post(ctx, to.LogoutUrl, "logoutRequest", string(body))
+		if got == 0 { // 连不上，其余的也发不出去
+			return 0, err
+		}
+		if err != nil {
+			status, failed = got, err
+		} else if failed == nil {
+			status = got
 		}
 	}
-	return status, nil
+	return status, failed
 }
 
 func (s *Service) post(ctx context.Context, to, name, value string) (int, error) {
