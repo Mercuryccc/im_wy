@@ -19,7 +19,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-const opsToken = "0123456789abcdef0123456789abcdef"
+var opsToken = strings.Repeat("ops-", 10)
 
 // opsCall 用正确的令牌请求运维接口，out 为 nil 时不解析响应。
 func (e *env) opsCall(t *testing.T, method, path, body string, out any) int {
