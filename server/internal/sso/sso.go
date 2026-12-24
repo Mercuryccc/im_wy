@@ -1,0 +1,69 @@
+// Package sso 是统一认证（docs/api/sso.md）：接入系统用本系统的账号单点登录。
+// 已有 OIDC 的发现文档和验签公钥。
+package sso
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"im/server/internal/db"
+)
+
+// Config 是 Service 的依赖。
+type Config struct {
+	DB     *sql.DB
+	Sealer Sealer // 加密签名私钥
+	// Issuer 是签发方，即接入系统配置的地址，如 https://im.local；为空时（本机开发，没有 HTTPS）用请求里的地址。
+	Issuer string
+	Now    func() time.Time // 可空
+	Log    *slog.Logger     // 可空
+}
+
+// Sealer 用主密钥加密、解开存库的数据，由 file.KEK 实现。
+type Sealer interface {
+	Seal(ad string, plain []byte) []byte
+	Open(ad string, sealed []byte) ([]byte, error)
+}
+
+// Service 是统一认证的业务。
+type Service struct {
+	Config
+	q *db.Queries
+
+	mu     sync.Mutex
+	parsed map[string]*key // 解开过的签名密钥，按 kid
+}
+
+// New 返回 Service。
+func New(c Config) *Service {
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if c.Log == nil {
+		c.Log = slog.Default()
+	}
+	return &Service{Config: c, q: db.New(c.DB), parsed: map[string]*key{}}
+}
+
+// now 是当前时间：UTC、精确到毫秒，与库里 DATETIME(3) 一致。
+func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
+
+// Warm 在启动时把签名密钥准备好，还没有就生成。失败时只写日志：不影响聊天，用到时会再试。
+func (s *Service) Warm(ctx context.Context) {
+	if _, err := s.keys(ctx); err != nil && ctx.Err() == nil {
+		s.Log.ErrorContext(ctx, "准备统一认证的签名密钥失败，接入系统暂时不能登录", "err", err)
+	}
+}
+
+// issuer 是签发方。请求头里的主机名由对方自己填，所以设了 Issuer 就不看请求。
+func (s *Service) issuer(r *http.Request) string {
+	if s.Issuer != "" {
+		return s.Issuer
+	}
+	return "http://" + strings.ToLower(r.Host)
+}

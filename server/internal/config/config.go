@@ -4,6 +4,7 @@ package config
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -72,6 +73,9 @@ type Config struct {
 	// OpsSocket 是给本机 imctl 回写集群状态、备份结果的 Unix 套接字，环境变量 IM_OPS_SOCKET，服务器上设为 /run/im/ops.sock，
 	// 由 imctl install 写入；不设置时不监听（本机开发、测试）。令牌在数据目录的 keys/ops-token 里。
 	OpsSocket string
+	// SSOIssuer 是统一认证的签发方，也就是接入系统里配置的本系统地址，如 https://im.local（docs/api/sso.md），环境变量 IM_SSO_ISSUER；
+	// 不设置时用服务器证书里的第一个主机名。接入系统配置好以后不能随意改。
+	SSOIssuer string
 	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
 	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
 	DataDir string
@@ -119,6 +123,12 @@ func FromEnv() (Config, error) {
 	c.GotenbergURL = os.Getenv("IM_GOTENBERG_URL")
 	c.HostName = os.Getenv("IM_HOST_NAME")
 	c.OpsSocket = os.Getenv("IM_OPS_SOCKET")
+	if v := os.Getenv("IM_SSO_ISSUER"); v != "" {
+		if u, err := url.Parse(v); err != nil || u.Hostname() == "" || v != "https://"+u.Host {
+			return Config{}, fmt.Errorf("IM_SSO_ISSUER 只写 https://主机名[:端口]，结尾不带 /，当前为 %q", v)
+		}
+		c.SSOIssuer = v
+	}
 	if v := os.Getenv("IM_ES_USER"); v != "" {
 		c.ESUser = v
 	}

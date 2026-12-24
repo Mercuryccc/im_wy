@@ -272,6 +272,7 @@ type Querier interface {
 	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertRobot(ctx context.Context, arg InsertRobotParams) (int64, error)
+	InsertSSOKey(ctx context.Context, arg InsertSSOKeyParams) error
 	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
 	InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error
 	// 文件库（server/internal/space）。
@@ -543,6 +544,9 @@ type Querier interface {
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
+	// 统一认证（server/internal/sso）。
+	// 还能验签的签名密钥，正在用的排第一。
+	SSOKeys(ctx context.Context, expiresAt sql.NullTime) ([]SsoKey, error)
 	SaveBackup(ctx context.Context, arg SaveBackupParams) error
 	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
