@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 登录页（连接层、登录与注册页交付项），布局和文案照原型「登录（浏览器端）」。
- * 从接入系统跳转过来时，父级通过 ssoSystem 传系统名称，页面说明是谁请求登录，按钮文字随之变化。
+ * 从接入系统跳转过来时（sso），页面说明是谁请求登录，登录后跳回那个系统，不登录聊天；不能登录时整页显示原因。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError, DEFAULT_PASSWORD_POLICY, formatFileSize, passwordRules, type ImClient } from '@im/core'
@@ -14,11 +14,12 @@ import FieldError from './FieldError.vue'
 import PasswordInput from './PasswordInput.vue'
 import PasswordRules from './PasswordRules.vue'
 import { serverHost, serverUrlOf } from './server'
+import { useSso, type SsoEntry } from './sso'
 
 const props = defineProps<{
   client: ImClient
-  /** 来自接入系统的名称（统一认证跳转），无则普通登录。 */
-  ssoSystem?: string
+  /** 从接入系统跳来时页面地址带的参数，无则普通登录。 */
+  sso?: SsoEntry
   /** 回到登录页的原因（本设备被远程擦除、退出时连不上服务器），显示在提示条里；清空时提示也撤掉。 */
   notice?: string
 }>()
@@ -45,7 +46,28 @@ const note = ref<{ kind: 'warn' | 'bad' | 'info'; text: string; rejected?: strin
 const passwordError = ref('')
 
 const host = computed(() => serverHost(props.client))
-const loginText = computed(() => (props.ssoSystem ? `登录并返回${props.ssoSystem}` : '登录'))
+const from = props.sso && useSso(props.client, props.sso, (url) => location.assign(url))
+const system = computed(() => from?.app.value)
+const problem = computed(() => from?.problem.value)
+/** 登录请求还没读到，不知道是哪个系统，先不放表单。 */
+const reading = computed(() => !!from && !problem.value && !system.value)
+const iconFailed = ref(false)
+const icon = computed(() => (system.value && !iconFailed.value ? props.client.sso.iconUrl(system.value) : undefined))
+const loginText = computed(() => (system.value ? `登录并返回${system.value.name}` : '登录'))
+const title = computed(() => (changeMode.value ? '修改密码' : (problem.value?.title ?? '登录')))
+
+async function loadSso(): Promise<void> {
+  await from?.load()
+  if (from?.hint.value) username.value = from.hint.value
+}
+
+/** 登录后按浏览器的“后退”回来：页面还是跳走前的样子，按现在的状态重来。 */
+function onPageShow(e: PageTransitionEvent): void {
+  if (!e.persisted || !from) return
+  submitting.value = false
+  password.value = ''
+  void loadSso()
+}
 
 watch(
   () => props.notice,
@@ -61,17 +83,27 @@ async function submit(): Promise<void> {
   note.value = undefined
   stopCountdown()
   submitting.value = true
+  let leaving = false
   try {
+    if (from) {
+      leaving = await from.login(username.value.trim(), password.value)
+      if (leaving) keepUsername()
+      return
+    }
     const outcome = await props.client.login(username.value.trim(), password.value)
-    if (remember.value) localStorage.setItem('im.username', username.value)
-    else localStorage.removeItem('im.username')
+    keepUsername()
     if (outcome === 'must-change-password') startChange()
     else emit('logged-in')
   } catch (e) {
     showLoginError(e)
   } finally {
-    submitting.value = false
+    submitting.value = leaving // 正在跳回接入系统，别让人再点一次
   }
+}
+
+function keepUsername(): void {
+  if (remember.value) localStorage.setItem('im.username', username.value)
+  else localStorage.removeItem('im.username')
 }
 
 function showLoginError(e: unknown): void {
@@ -95,6 +127,9 @@ function showLoginError(e: unknown): void {
       note.value = { kind: 'bad', text: `工号 ${account} 的注册申请被退回：${reason}`, rejected: reason }
       break
     }
+    case 'password_change_required':
+      note.value = { kind: 'warn', text: '你的账号要先修改密码。请先登录聊天工作台修改密码，再回到原系统登录。' }
+      break
     default:
       note.value = { kind: 'bad', text: e.msg }
   }
@@ -120,7 +155,14 @@ function startCountdown(msg: string, seconds: number): void {
   if (seconds > 0) timer = setInterval(show, 1000)
 }
 
-onBeforeUnmount(() => clearInterval(timer))
+// 首次登录强制改密：刷新页面后凭 Cookie 恢复会话，本页打开以后才知道
+const offState = props.client.onStateChange((state) => state === 'must-change-password' && startChange())
+
+onBeforeUnmount(() => {
+  offState()
+  clearInterval(timer)
+  window.removeEventListener('pageshow', onPageShow)
+})
 
 function reapply(): void {
   emit('go-register', { username: username.value.trim(), password: password.value, rejectReason: note.value?.rejected })
@@ -137,6 +179,7 @@ const policy = ref(DEFAULT_PASSWORD_POLICY)
 const rules = computed(() => passwordRules(policy.value, newPassword.value, props.client.user?.username ?? username.value.trim()))
 
 function startChange(): void {
+  if (changeMode.value) return
   changeMode.value = true
   void props.client.passwordPolicy().then((p) => (policy.value = p)).catch(() => {})
 }
@@ -173,7 +216,8 @@ const pkgText = computed(() =>
 )
 
 onMounted(() => {
-  // 首次登录强制改密也可能在刷新会话后出现
+  void loadSso()
+  window.addEventListener('pageshow', onPageShow)
   if (props.client.state === 'must-change-password') startChange()
   if (isDesktop()) return
   void props.client.rest
@@ -222,7 +266,7 @@ onMounted(() => {
     >
       <div class="lfh">
         <h2 id="lf-t">
-          {{ changeMode ? '修改密码' : '登录' }}
+          {{ title }}
         </h2>
         <p>{{ changeMode ? '首次登录需要修改密码；修改前只能改密或退出。' : `统一认证${host ? ` · 服务器 ${host}` : ''}` }}</p>
       </div>
@@ -291,17 +335,57 @@ onMounted(() => {
         </div>
       </form>
 
+      <div
+        v-else-if="problem"
+        class="lfp"
+        data-test="sso-problem"
+      >
+        <div
+          class="note"
+          :class="problem.retry ? 's-bad' : 's-warn'"
+          role="alert"
+        >
+          <ImIcon
+            name="warn"
+            :size="16"
+          />
+          <span>{{ problem.text }}</span>
+        </div>
+        <button
+          v-if="problem.retry"
+          type="button"
+          class="btn btn-lg go"
+          @click="loadSso"
+        >
+          重试
+        </button>
+      </div>
+
+      <p
+        v-else-if="reading"
+        class="t-cap c-ink3"
+        role="status"
+      >
+        正在读取登录请求…
+      </p>
+
       <template v-else>
         <div
-          v-if="ssoSystem"
+          v-if="system"
           class="card ssoc"
           role="status"
         >
-          <span class="fti"><ImIcon
+          <span class="fti"><img
+            v-if="icon"
+            :src="icon"
+            alt=""
+            @error="iconFailed = true"
+          ><ImIcon
+            v-else
             name="shield-check"
             :size="18"
           /></span>
-          <p><b>{{ ssoSystem }}</b>请求用你的账号登录。登录后自动返回该系统；在本浏览器登录过一次，其他内网系统也不用再输入密码。</p>
+          <p><b>{{ system.name }}</b>请求用你的账号登录。登录后自动返回该系统；在本浏览器登录过一次，其他内网系统也不用再输入密码。</p>
         </div>
 
         <form
@@ -399,6 +483,7 @@ onMounted(() => {
 .go { width: 100%; height: 44px; font-size: 15px; }
 .ssoc { padding: 16px; display: flex; align-items: flex-start; gap: 16px; }
 .ssoc .fti { background: var(--gs); box-shadow: none; }
+.ssoc .fti img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .ssoc p { min-width: 0; margin: 0; font-size: 14px; line-height: 22px; color: var(--ink2); overflow-wrap: anywhere; }
 .ssoc b { font-weight: 500; color: var(--ink); }
 .lfoot { padding-top: 14px; border-top: 1px solid var(--hl); display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 13px; line-height: 20px; color: var(--ink3); }

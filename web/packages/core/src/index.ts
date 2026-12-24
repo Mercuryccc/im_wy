@@ -18,6 +18,8 @@ export {
 } from './runtime'
 export { AuthApi } from './api'
 export { DEFAULT_PASSWORD_POLICY, passwordRules, type PasswordRule } from './password'
+export { appCopyText, appView, type AppView, type CardTone } from './app-content'
+export { parseInline, parseMarkdown, webHref, type MdBlock, type MdInline } from './markdown'
 export { probeServer, serverStateText, type ServerState } from './server-status'
 export { RestClient, ApiError, type FetchLike, type RestClientOptions, type RequestOptions, type QueryValue } from './rest'
 export { ConvApi } from './conv-api'
@@ -43,6 +45,8 @@ export { forwardWay, forwardTargetError, forwardError, type ForwardWay } from '.
 export { RECORD_PREVIEW_LINES, recordEntries, recordView, type RecordEntry, type RecordView } from './record'
 export { SpaceApi } from './space-api'
 export { NoticeApi } from './notice-api'
+export { AppApi } from './app-api'
+export { SsoApi } from './sso-api'
 export { WorkbenchApi } from './workbench-api'
 export {
   isNoticeGone,
@@ -70,6 +74,7 @@ export {
   type AppLink,
   type PreviewKind,
   type SpaceCaps,
+  staleCursor,
 } from './spaces'
 export { Sha256, sha256Hex, toHex } from './sha256'
 export {
@@ -135,6 +140,7 @@ export {
   UNKNOWN_USER_NAME,
   RECALL_WINDOW_MS,
   conversationTitle,
+  appNames,
   messageSummary,
   conversationPreview,
   senderLabel,
@@ -162,7 +168,7 @@ export {
   type TextSegment,
 } from './present'
 export { WsTransport, type WsStatus, type KickedInfo, type UpgradeInfo, type WsTransportOptions } from './ws'
-export { createClient, type ImClient, type ImState, type CreateClientOptions } from './client'
+export { createClient, isConnected, type ImClient, type ImState, type LanInfo, type CreateClientOptions } from './client'
 export { HlcClock, parseHlc, encodeHlc, compareHlc, compareMessageOrder, type HlcValue } from './hlc'
 export { uuid7, isUuid7 } from './uuid7'
 export {
@@ -189,3 +195,19 @@ export {
   type SendStateChange,
   type RemindEvent,
 } from './sync'
+export { DirectEngine, type DirectOptions } from './p2p/direct'
+export type { DirectReceiving } from './p2p/files'
+export type { ReachCount } from './p2p/reach'
+export type { ResyncProgress } from './p2p/resync'
+export {
+  DirectError,
+  type DirectCert,
+  type DirectFetch,
+  type DirectIdentity,
+  type DirectLink,
+  type DirectRequest,
+  type DirectSighting,
+  type DirectTarget,
+  type InstallCert,
+} from './p2p/link'
+export type { P2PState } from './store-adapter'

@@ -4,6 +4,7 @@
 //
 // 需要 Node 24.7 以上，以及下面的环境变量（CI 里见 .github/workflows/ci.yml 的 integration 任务）；缺了或连不上就失败，不跳过：
 //   IM_ITEST_SERVER            编译好的 imserver 路径
+//   IM_ITEST_IMCTL             编译好的 imctl 路径，生成测试用的内网证书
 //   IM_ITEST_MYSQL_DSN         MySQL 地址，到斜杠为止，例如 root:口令@tcp(127.0.0.1:3306)/；测试自己建临时库、用完删掉
 //   IM_ITEST_MYSQL_CONTAINER   MySQL 容器的名字或 ID，建库和写测试账号用
 //   IM_ITEST_REDIS_ADDR        Redis 地址

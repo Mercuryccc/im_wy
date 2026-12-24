@@ -4,4 +4,4 @@ import { createClient } from '@im/core'
 import { version } from '../package.json'
 import { adminFetch } from './api/fetch'
 
-export const adminClient = createClient({ clientVersion: version, fetcher: adminFetch })
+export const adminClient = createClient({ realtime: false, clientVersion: version, fetcher: adminFetch })

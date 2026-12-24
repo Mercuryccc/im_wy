@@ -19,6 +19,7 @@ import {
   uploadView,
   type FileHasher,
   type UploadJournal,
+  type UploadManagerOptions,
   type UploadRecord,
   type UploadSnapshot,
   type UploadSource,
@@ -73,11 +74,30 @@ const browserHasher = defaultFileHasher()
 const hasher: FileHasher = (source, opts) =>
   source.path && desktopHooks.hashPath ? desktopHooks.hashPath(source, opts) : browserHasher(source, opts)
 
+/** 文件策略存在本账号的本地库里（session 接上）；浏览器端只在内存里。 */
+export const policyStore: Partial<NonNullable<UploadManagerOptions['policyStore']>> = {}
+
 /** 上传引擎：同时最多 2 个任务，其余排队。 */
-export const uploads = new UploadManager({ api: im.files, journal, hasher })
+export const uploads = new UploadManager({
+  api: im.files,
+  journal,
+  hasher,
+  offline: () => im.state === 'degraded',
+  policyStore: { load: async () => policyStore.load?.(), save: async (p) => policyStore.save?.(p) },
+})
 
 /** 发消息（session 里接上同步引擎的发送队列）；在这里留一个口子，免得和 session 互相引用。 */
 export const messageSender: { send?: (convId: number, kind: string, content: unknown) => Promise<string> } = {}
+
+export interface DirectFileInput {
+  source: UploadSource
+  sha256: string
+  width?: number
+  height?: number
+}
+
+/** 降级时直连发文件（direct.ts 接上）：active 为 true 时不排队上传，直接发给对方。 */
+export const directSender: { active?: () => boolean; send?: (convId: number, f: DirectFileInput) => Promise<boolean> } = {}
 
 const uploadList = shallowRef<UploadSnapshot[]>([])
 const downloadList = shallowRef<DownloadRecord[]>([])
@@ -184,23 +204,27 @@ export function pastedName(file: File, now = new Date()): string {
 
 /**
  * 把文件发到会话：逐个预检，不合规的提示原因后跳过，其余加入上传队列并展开传输列表。
- * 返回加入队列的个数。names 可以给粘贴的截图换个名字。
+ * 返回发出和加入队列的个数。names 可以给粘贴的截图换个名字。
  */
 export async function sendFiles(convId: number, files: File[], names?: string[]): Promise<number> {
   let added = 0
+  let queued = false
   for (const [i, file] of files.entries()) {
     const source = blobSource(file, names?.[i] ?? file.name)
-    if (await enqueueUpload(convId, source, () => Promise.resolve(file), files.length > 1)) added++
+    const r = await enqueueUpload(convId, source, () => Promise.resolve(file), files.length > 1)
+    if (r) added++
+    if (r === 'queued') queued = true
   }
-  if (added) transferPanelOpen.value = true
+  if (queued) transferPanelOpen.value = true
   return added
 }
 
 /**
  * 预检一个文件并加入上传队列（浏览器端的 File 和桌面端按路径打开的文件共用）。
- * readImage 只在文件名像图片时调用，读出内容用来取宽高、上传完成后直接显示；返回是否加入了队列。
+ * readImage 只在文件名像图片时调用，读出内容用来取宽高、上传完成后直接显示。
+ * 返回 sent 已直连发给对方、queued 加入了队列，不能发的返回 false。
  */
-export async function enqueueUpload(convId: number, source: UploadSource, readImage: () => Promise<Blob | undefined>, many = false): Promise<boolean> {
+export async function enqueueUpload(convId: number, source: UploadSource, readImage: () => Promise<Blob | undefined>, many = false): Promise<'sent' | 'queued' | false> {
   const problem = await uploads.check({ name: source.name, size: source.size })
   if (problem) {
     toast(many ? `${source.name}：${problem}` : problem, 'warn', 4000)
@@ -213,9 +237,14 @@ export async function enqueueUpload(convId: number, source: UploadSource, readIm
     const dim = image ? await imageSize(image) : undefined
     if (dim) Object.assign(meta, { kind: 'image', ...dim })
   }
+  if (directSender.active?.() && directSender.send) {
+    if (source.size > 200 * 1024 * 1024) toast('正在准备文件，稍等一下再发出')
+    const sha256 = await hasher(source, {}).catch(() => undefined)
+    if (sha256 && (await directSender.send(convId, { source, sha256, width: meta.width, height: meta.height }))) return 'sent'
+  }
   const task = uploads.add(source, { purpose: 'chat', conv_id: convId }, { ...meta })
   if (meta.kind === 'image' && image) localImages.set(task.id, image)
-  return true
+  return 'queued'
 }
 
 export function pauseUpload(id: string): void {
@@ -252,7 +281,7 @@ let downloadSeq = 0
 
 /** 下载文件：桌面端选择保存位置；浏览器端申请一次性票据后交给浏览器下载。 */
 export async function downloadFile(file: { id: number; name: string; size: number }): Promise<boolean> {
-  if (!file.id) {
+  if (file.id <= 0) {
     toast('文件还没有上传，不能下载', 'warn')
     return false
   }

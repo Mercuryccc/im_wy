@@ -355,11 +355,12 @@ export class MockSocket {
           const msg = (messages.get(conv.id) ?? []).find((m) => m.id === d.msg_id)
           if (!msg || msg.recalled || msg.kind === 'system') return fail({ code: 'not_found', msg: '消息不存在' })
           const role = roleOf(conv, me.id)
-          if (msg.sender_id !== me.id && role === 'member') return fail({ code: 'forbidden', msg: '不是你发的，你也不是群主或群管理员' })
-          if (msg.sender_id === me.id && Date.now() - Date.parse(msg.created_at) > 120_000) return fail({ code: 'recall_expired', msg: '已超过 2 分钟，不能撤回', details: { limit_seconds: 120 } })
+          const own = msg.sender_kind === 'user' && msg.sender_id === me.id
+          if (!own && role === 'member') return fail({ code: 'forbidden', msg: '不是你发的，你也不是群主或群管理员' })
+          if (own && Date.now() - Date.parse(msg.created_at) > 120_000) return fail({ code: 'recall_expired', msg: '已超过 2 分钟，不能撤回', details: { limit_seconds: 120 } })
           const list = messages.get(conv.id)!
           list[list.indexOf(msg)] = { ...msg, content: undefined, recalled: { by: me.id, at: new Date().toISOString() } }
-          systemMessage(conv, { event: 'recall', actor_kind: 'user', actor_id: me.id, msg_id: msg.id, msg_sender_id: msg.sender_id })
+          systemMessage(conv, { event: 'recall', actor_kind: 'user', actor_id: me.id, msg_id: msg.id, msg_sender_kind: msg.sender_kind, msg_sender_id: msg.sender_id })
           return this.reply(frame.id!, true, { recalled: { by: me.id, at: new Date().toISOString() } })
         }
         default:
@@ -413,6 +414,11 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     return json({ id: me.id, username: me.username, display_name: me.display_name, must_change_password: false, roles: me.roles.map((role) => ({ role })) })
   }
   if (!me) return fail(401, 'unauthorized', '未登录')
+  if (path === '/api/v1/apps/lookup') {
+    const ids = (key: string) => url.searchParams.getAll(key).map(Number)
+    const app = (id: number) => ({ id, name: ['AI 助手', '公告助手', '系统通知', '', '审批助手', '考勤助手', '待办助手'][id - 1] ?? '应用', desc: '示例应用', builtin: id < 4, can_do: ['给你发通知和卡片消息'], cannot_do: ['看不到你和别人的聊天', '收不到你的回复'], status: 'active' })
+    return json({ apps: ids('app_ids').map(app), robots: ids('robot_ids').map((id) => ({ id, conv_id: 1103, name: '告警机器人', desc: '巡检脚本', format: 'wecom', status: 'active' })) })
+  }
   const fileRes = await handleFileRequest(path, method, init, me)
   if (fileRes) return fileRes
   const pushToMe = (d: Record<string, unknown>) => {
@@ -573,6 +579,7 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
         .map(({ id, role }) => ({ user: { id, display_name: users.get(id)!.display_name }, role, ...(users.get(id)!.disabled ? { disabled: true } : {}) }))
       return json({ items })
     }
+    if (rest === 'robots' && method === 'GET') return json({ items: [], can_manage: false, max_robots: 10 })
     if (rest === 'members' && method === 'POST') {
       mustActive(conv, me.id)
       if (conv.dept_id !== undefined) return fail(403, 'forbidden', '这是部门群')

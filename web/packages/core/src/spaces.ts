@@ -139,6 +139,11 @@ export function parseAppLink(url: string, origin: string): AppLink | undefined {
   return notice ? { kind: 'notice', noticeId: Number(notice[1]) } : undefined
 }
 
+/** 翻页用的 cursor 已经不能用了（服务端升级后换了排序，spaces.md「实现说明」）：从第一页重新取。 */
+export function staleCursor(e: unknown): boolean {
+  return e instanceof ApiError && e.code === 'invalid_request' && !!(e.details.fields as Record<string, unknown> | undefined)?.cursor
+}
+
 /** 文件库操作失败的说明；没有专门说法的用服务端给的 msg。 */
 export function spaceErrorText(e: unknown, fallback = '操作失败，请重试'): string {
   if (!(e instanceof ApiError)) return e instanceof TypeError ? '网络连接失败，请稍后重试' : fallback
