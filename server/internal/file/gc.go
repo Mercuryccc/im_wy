@@ -3,6 +3,7 @@ package file
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -24,11 +25,16 @@ const (
 )
 
 // collect 是定时任务 blob_gc。
-func (s *Service) collect(ctx context.Context, _ *task.JobRun) (task.Result, error) {
+func (s *Service) collect(ctx context.Context, r *task.JobRun) (task.Result, error) {
+	var sum gcTally // im-worker 中途停了、重新执行时接着数
+	if len(r.Stats) > 0 {
+		if err := json.Unmarshal(r.Stats, &sum); err != nil {
+			return task.Result{}, err
+		}
+	}
 	if err := s.markOrphans(ctx); err != nil {
 		return task.Result{}, fmt.Errorf("查没有引用的 blob：%w", err)
 	}
-	var blobs, freed int64
 	before := sql.NullTime{Time: s.now().UTC().Add(-gcGrace), Valid: true}
 	var failed error
 	for failed == nil {
@@ -37,21 +43,26 @@ func (s *Service) collect(ctx context.Context, _ *task.JobRun) (task.Result, err
 			break
 		}
 		for _, id := range ids {
-			size, err := s.removeOrphan(ctx, id)
-			if err != nil {
-				failed = err
+			if failed = s.removeOrphan(ctx, id, r, &sum); failed != nil {
 				break
-			}
-			if size > 0 {
-				blobs, freed = blobs+1, freed+size
 			}
 		}
 	}
-	res := task.Result{Summary: fmt.Sprintf("删除没有引用的文件 %d 个，腾出 %d 字节", blobs, freed), Stats: map[string]any{"blobs_deleted": blobs, "bytes_freed": freed}}
-	if blobs > 0 {
+	res := task.Result{Summary: fmt.Sprintf("删除没有引用的文件 %d 个，腾出 %d 字节", sum.Blobs, sum.Freed), Stats: sum.stats()}
+	if sum.Blobs > 0 {
 		s.auditor.Record(ctx, auth.AuditEntry{Action: "admin.blob_gc.run", Role: protocol.AuditActorSystem, Summary: res.Summary, Detail: res.Stats})
 	}
 	return res, failed
+}
+
+// gcTally 是一次回收删掉的数量。
+type gcTally struct {
+	Blobs int64 `json:"blobs_deleted"`
+	Freed int64 `json:"bytes_freed"`
+}
+
+func (t gcTally) stats() map[string]any {
+	return map[string]any{"blobs_deleted": t.Blobs, "bytes_freed": t.Freed}
 }
 
 // markOrphans 记下现在没有人引用的 blob；记过又有人引用的清掉。
@@ -72,11 +83,12 @@ func (s *Service) markOrphans(ctx context.Context) error {
 	}
 }
 
-// removeOrphan 删除一个 blob 和它的缩略图、预览、正文，返回腾出的字节数；这时又有人引用的不删，返回 0。
+// removeOrphan 删除一个 blob 和它的缩略图、预览、正文，把数量加进 sum，并在同一事务里存进运行记录；这时又有人引用的不删。
 // 先提交再删磁盘上的文件：反过来的话，提交失败时会留下打不开的记录。
-func (s *Service) removeOrphan(ctx context.Context, id []byte) (size int64, err error) {
+func (s *Service) removeOrphan(ctx context.Context, id []byte, r *task.JobRun, sum *gcTally) error {
 	var ids [][]byte
-	err = s.inTx(ctx, func(q *db.Queries) error {
+	now := *sum
+	err := s.inTx(ctx, func(q *db.Queries) error {
 		b, err := q.LockOrphan(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -94,18 +106,24 @@ func (s *Service) removeOrphan(ctx context.Context, id []byte) (size int64, err 
 				ids = append(ids, []byte(d.String))
 			}
 		}
-		if size, err = q.BlobsSize(ctx, ids); err != nil {
+		size, err := q.BlobsSize(ctx, ids)
+		if err != nil {
 			return err
 		}
-		return q.DeleteBlobs(ctx, ids)
+		if err := q.DeleteBlobs(ctx, ids); err != nil {
+			return err
+		}
+		now.Blobs, now.Freed = now.Blobs+1, now.Freed+size
+		return r.Save(ctx, q, now.stats())
 	})
 	if err != nil {
-		return 0, err
+		return err
 	}
+	*sum = now
 	for _, id := range ids {
 		if err := s.disk.RemoveBlob(BlobID(id)); err != nil {
 			s.log.ErrorContext(ctx, "删除磁盘上的文件失败，只能人工删除", "blob", BlobID(id).String(), "err", err)
 		}
 	}
-	return size, nil
+	return nil
 }

@@ -257,6 +257,8 @@ type Querier interface {
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
+	// 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
+	KeepBlob(ctx context.Context, sha256 sql.NullString) error
 	// 所在消息还在的，留下编号：再打开时才能回“已过保留期”。
 	KeepExpiredFiles(ctx context.Context, arg KeepExpiredFilesParams) error
 	// 操作日志（internal/audit）。应用的数据库账号对 audit_log 只有插入和查询权限，这里不能有 UPDATE；
@@ -266,8 +268,6 @@ type Querier interface {
 	LastJobRuns(ctx context.Context) ([]JobRun, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
 	LastMessages(ctx context.Context, userID int64) ([]Message, error)
-	// 最近一次做完的保留期清理。
-	LastRetention(ctx context.Context) (LastRetentionRow, error)
 	// 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
 	LeaveMembers(ctx context.Context, arg LeaveMembersParams) error
 	// 本人登录状态有效（未吊销、刷新令牌未过期）的会话和它们的终端，按登录时间从早到晚。
@@ -456,6 +456,8 @@ type Querier interface {
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
 	// 空间里最近修改的 n 个文件，不含回收站里的。
 	RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([]SpaceEntry, error)
+	// 最近结束的几次保留期清理，从新到旧。
+	RecentRetentions(ctx context.Context, limit int32) ([]RecentRetentionsRow, error)
 	// 目录（路径以 under 开头）里最近修改的 n 个文件。
 	RecentUnder(ctx context.Context, arg RecentUnderParams) ([]SpaceEntry, error)
 	// 从草稿里去掉的附件，没发布的改回没用掉，之后按无人引用清理。
@@ -502,6 +504,7 @@ type Querier interface {
 	SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error
 	SetImportLogged(ctx context.Context, arg SetImportLoggedParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
+	SetJobRunStats(ctx context.Context, arg SetJobRunStatsParams) error
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error

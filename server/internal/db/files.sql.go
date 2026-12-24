@@ -983,8 +983,18 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) erro
 	return err
 }
 
+const keepBlob = `-- name: KeepBlob :exec
+UPDATE blobs SET orphaned_at = NULL WHERE sha256 = ? AND orphaned_at IS NOT NULL
+`
+
+// 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
+func (q *Queries) KeepBlob(ctx context.Context, sha256 sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, keepBlob, sha256)
+	return err
+}
+
 const lockOrphan = `-- name: LockOrphan :one
-SELECT size, thumb_blob_id, preview_blob_id, text_blob_id FROM blobs WHERE id = ? FOR UPDATE
+SELECT size, thumb_blob_id, preview_blob_id, text_blob_id FROM blobs WHERE id = ? AND orphaned_at IS NOT NULL FOR UPDATE
 `
 
 type LockOrphanRow struct {

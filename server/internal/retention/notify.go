@@ -3,10 +3,7 @@ package retention
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -88,36 +85,25 @@ func (n *Notifier) Connected(ctx context.Context, deviceID string) {
 	}
 }
 
-// load 读最近做完的清理和现在的设置。截止时间用那次清理实际用的：只让终端删服务端已经删掉的；
-// 那次没做完的、现在已经关掉清理的一类不给。
+// load 读最近做完的清理和现在的设置。截止时间用历次清理里最晚的：到那里为止服务端都删掉了，而保留期调长以后，这一次的会更早，
+// 之前没上线的终端就删不到了。现在已经关掉清理的一类不给。
 func (n *Notifier) load(ctx context.Context) error {
 	st, err := n.settings.MessageSettings(ctx)
 	if err != nil {
 		return err
 	}
-	row, err := n.q.LastRetention(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		n.loaded = true
-		return nil
-	} else if err != nil {
-		return err
-	}
-	var s struct {
-		Messages   *time.Time `json:"messages_before"`
-		Files      *time.Time `json:"files_before"`
-		Unfinished []string   `json:"unfinished"`
-	}
-	if err := json.Unmarshal(row.Stats, &s); err != nil {
+	id, messages, files, err := cleared(ctx, n.q)
+	if err != nil {
 		return err
 	}
 	ev := &protocol.MonitorRetentionEvent{Kind: protocol.EventRetention}
-	if st.MessageRetention.Enabled && !slices.Contains(s.Unfinished, unfinishedMessages) {
-		ev.MessagesBefore = s.Messages
+	if st.MessageRetention.Enabled && !messages.IsZero() {
+		ev.MessagesBefore = &messages
 	}
-	if st.FileRetention.Enabled && !slices.Contains(s.Unfinished, unfinishedFiles) {
-		ev.FilesBefore = s.Files
+	if st.FileRetention.Enabled && !files.IsZero() {
+		ev.FilesBefore = &files
 	}
-	if n.loaded, n.last, n.event = true, row.ID, ev; ev.MessagesBefore == nil && ev.FilesBefore == nil {
+	if n.loaded, n.last, n.event = true, id, ev; ev.MessagesBefore == nil && ev.FilesBefore == nil {
 		n.event = nil
 	}
 	return nil

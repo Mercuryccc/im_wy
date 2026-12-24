@@ -559,6 +559,20 @@ func (q *Queries) SetJobRunProgress(ctx context.Context, arg SetJobRunProgressPa
 	return err
 }
 
+const setJobRunStats = `-- name: SetJobRunStats :exec
+UPDATE job_runs SET stats = ? WHERE id = ? AND status = 'running'
+`
+
+type SetJobRunStatsParams struct {
+	Stats json.RawMessage
+	ID    int64
+}
+
+func (q *Queries) SetJobRunStats(ctx context.Context, arg SetJobRunStatsParams) error {
+	_, err := q.db.ExecContext(ctx, setJobRunStats, arg.Stats, arg.ID)
+	return err
+}
+
 const startJobRun = `-- name: StartJobRun :exec
 UPDATE job_runs SET started_at = ? WHERE id = ? AND status = 'running'
 `

@@ -284,7 +284,7 @@
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |
-| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（AI 模块接上后才有）；没做完时另有 `unfinished` |
+| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（AI 模块接上后才有）、`messages_cleared_before`、`files_cleared_before`（历次清理里最晚的截止时间）；没做完时另有 `unfinished` |
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |
@@ -330,10 +330,10 @@
 8. 写操作日志 `admin.retention.run`（`actor_role` 为 `system`），`detail` 同运行记录的 `stats`。
 9. 推送 `retention`（见下一节）给全部在线终端。
 
-- 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。没做完的几类记在 `stats` 的 `unfinished`（`messages`、`files`、`search`）里，这时也写操作日志。
+- 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。没做完的几类记在 `stats` 的 `unfinished`（`messages`、`files`、`search`）里，这时也写操作日志。im-worker 中途停了、任务重新执行时接着数（数量每批都存进运行记录），运行记录和操作日志里是总数；`blob_gc` 也一样。
 - 01:00 以后保存过消息与文件设置的，当天那一次不清理（im-worker 停着时错过的会补跑，前面的任务也可能让它排队）：设置页上写的是“下一次清理”在第二天 01:00。正在清理时保存设置，剩下的不再删，第二天按新的设置来。
 - 文件记录按 `files_before` 删掉以后，在 `expired_files` 表里留下文件编号和所在的消息（不留文件名），打开时才能返回 `file_gone`；所在消息删除时一起删。
-- 搜索索引：消息和随消息删除的文件按时间范围删，上一次没删掉的这次一起删；按 `files_before` 删的文件在同一事务里安排任务（`search.forget_files`），Elasticsearch 停着时等它恢复。
+- 搜索索引：消息和随消息删除的文件按时间范围删，上一次没删掉的这次一起删；清理中途停下或聊天文件没删完时，已经删掉的消息照样从索引里删；Elasticsearch 停着没删成、之后又关掉清理的，由每天 04:00 的对账删掉；按 `files_before` 删的文件在同一事务里安排任务（`search.forget_files`），Elasticsearch 停着时等它恢复。
 - 转发请求的结果（[convs.md](convs.md)，里面有转发的消息）过了 24 小时由每天 05:00 的清理删除，不等这个人下一次转发。
 - 只删数据库、索引和磁盘上的，备份里的随备份的保留份数过期。
 - 删除后任何接口都查不到；`sync.msgs` 翻到保留期截止处即停止（[convs.md](convs.md)）。
@@ -354,7 +354,7 @@
 ```
 
 - 推送时机：每次清理完成后推给全部在线终端；另外每次 WebSocket `auth` 成功后，若有任一类开启了清理，向这条连接推一次（离线的终端上线后也能删）。
-- 实现：清理在 im-worker 里做，im-server 每分钟看一次最近做完的那次，所以最多晚 1 分钟。截止时间就是那次清理实际用的，不按现在的设置另算；那次没做完的一类、现在已经关掉清理的一类为 null，两类都是 null 时不推。
+- 实现：清理在 im-worker 里做，im-server 每分钟看一次最近做完的那次，所以最多晚 1 分钟。截止时间是历次做完的清理里最晚的（保留期调长以后，新的截止时间会更早，而之前没上线的终端仍要删到原来那里），不按现在的设置另算；现在已经关掉清理的一类为 null，两类都是 null 时不推。
 - 终端收到后删除本地库里 `created_at` 早于 `messages_before` 的消息，以及本地缓存的、上传时间早于 `files_before` 的聊天文件和图片（文件库文件和公告附件的缓存不动）；为 null 的一类不动。重复收到无害。
 - Go 结构：`MonitorRetentionEvent`，kind 常量 `EventRetention`。
 
@@ -373,7 +373,7 @@
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
 - 没有配置 Elasticsearch 时 `search.health` 是 `unavailable`，`indices` 为 `[]`。索引还没有统计数字时 `doc_count`、`bytes` 为 0。
-- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
+- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；比库里最早一条消息还早的不管多少都先删掉（保留期清理留下的），计入 `extra` 和 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。写不进新索引的超过 1% 时不切换，记为 `failed`；不超过时照常切换，记为 `partial`。
 
 ## 集群

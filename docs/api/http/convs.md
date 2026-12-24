@@ -84,7 +84,7 @@
 | `left_seq` | number | 退出、被移出、群解散时那条 system 消息的序号，只能看到不大于它的消息；`active` 时不出现 |
 | `read_seq` | number | 本人已读到的序号 |
 | `unread` | number | 未读数：`read_seq` 之后、`max_seq` 以内，不是本人发的、不是 `system`、没有撤回的消息条数 |
-| `mention_seq` | number | 最近一条 @本人或 @所有人的消息序号；大于 `read_seq` 时会话列表显示“[有人@我]”；没有时不出现 |
+| `mention_seq` | number | 最近一条 @本人或 @所有人的消息序号；大于 `read_seq` 时会话列表显示“[有人@我]”；没有时不出现，所指的消息已过保留期被删除、也没有别的未读时同样不出现 |
 | `pinned` | boolean | 本人置顶了这个会话 |
 | `muted` | boolean | 本人开了免打扰：不弹通知、不响铃，@本人、@所有人、群公告和提醒未读仍提醒 |
 | `hidden_seq` | number | 本人“从列表移除”时记下的序号；`max_seq` 不大于它时会话不出现在列表里，见「从列表移除」；没有移除过时不出现 |

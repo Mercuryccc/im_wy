@@ -49,6 +49,8 @@ type JobRun struct {
 	Trigger      string    // protocol.MonitorTriggerSchedule、Manual、Imctl
 	OperatorID   int64     // 手动触发的人，其他为 0
 	ScheduledFor time.Time // 定时触发对应的日期（UTC 0 点表示的本地日期），其他为零值
+	// Stats 是上一次执行用 Save 存下的 JSON：im-worker 中途停了、任务重新执行时接着数。第一次执行时为 {}。
+	Stats []byte
 
 	db *sql.DB
 }
@@ -63,6 +65,15 @@ func (r *JobRun) SetProgress(ctx context.Context, pct int) error {
 		Progress: sql.NullInt32{Int32: int32(pct), Valid: true}, //nolint:gosec // 已限制在 0–100
 		ID:       r.ID,
 	})
+}
+
+// Save 在 q 的事务里存下到这时为止的各项数字。删数据的任务每批都存：中途停了重新执行时，已经删掉的才不会漏记。
+func (r *JobRun) Save(ctx context.Context, q *db.Queries, stats map[string]any) error {
+	b, err := json.Marshal(stats)
+	if err != nil {
+		return err
+	}
+	return q.SetJobRunStats(ctx, db.SetJobRunStatsParams{Stats: b, ID: r.ID})
 }
 
 // JobKind 是执行定时任务的任务类型，队列 job。
@@ -178,7 +189,7 @@ func (r *Registry) runJob(ctx context.Context, t *Task) error {
 	if !ok {
 		status, errText = protocol.MonitorRunFailed, ErrUnknownJob.Error()
 	} else {
-		run := &JobRun{ID: row.ID, Kind: row.Kind, Trigger: row.Trigger, OperatorID: row.OperatorID.Int64, db: t.db}
+		run := &JobRun{ID: row.ID, Kind: row.Kind, Trigger: row.Trigger, OperatorID: row.OperatorID.Int64, Stats: row.Stats, db: t.db}
 		if row.ScheduledFor.Valid {
 			run.ScheduledFor = row.ScheduledFor.Time
 		}

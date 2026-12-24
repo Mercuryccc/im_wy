@@ -33,25 +33,31 @@ func (x *fakeIndex) Purge(_ context.Context, before time.Time) (int64, int64, er
 }
 
 type env struct {
-	conn  *sql.DB
-	set   *settings.Service
-	c     *Cleaner
-	log   *recorder
-	index *fakeIndex
-	gone  []int64
-	seq   int64
-	run   *task.JobRun // 明天 01:00 的那一次
-	due   time.Time
+	conn    *sql.DB
+	set     *settings.Service
+	c       *Cleaner
+	log     *recorder
+	index   *fakeIndex
+	gone    []int64
+	goneErr error
+	seq     int64
+	run     *task.JobRun // 定在 due 的那一次
+	due     time.Time
+	saved   time.Time // 设置是什么时候保存的
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	conn := mysqltest.New(t)
-	y, m, d := time.Now().AddDate(0, 0, 1).Date()
-	e := &env{conn: conn, set: settings.New(conn), log: &recorder{}, index: &fakeIndex{}, run: task.NewJobRun(conn, 1), due: time.Date(y, m, d, 1, 0, 0, 0, time.Local)}
-	e.run.ScheduledFor = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	e := &env{conn: conn, set: settings.New(conn), log: &recorder{}, index: &fakeIndex{}, run: task.NewJobRun(conn, 1),
+		due: time.Date(2027, 1, 12, 1, 0, 0, 0, time.Local), saved: time.Date(2027, 1, 11, 12, 0, 0, 0, time.Local)}
+	e.run.ScheduledFor = time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC)
 	e.c = New(Config{DB: conn, Settings: e.set, Index: e.index, Auditor: e.log,
-		FilesGone: func(_ context.Context, _ *db.Queries, ids []int64) error { e.gone = append(e.gone, ids...); return nil }})
+		FilesGone: func(_ context.Context, _ *db.Queries, ids []int64) error {
+			e.gone = append(e.gone, ids...)
+			return e.goneErr
+		}})
+	e.c.now = func() time.Time { return e.due }
 	return e
 }
 
@@ -65,7 +71,7 @@ func (e *env) exec(t *testing.T, q string, args ...any) int64 {
 	return id
 }
 
-// keep 保存保留期限，0 是不清理。
+// keep 在 e.saved 保存保留期限，0 是不清理。
 func (e *env) keep(t *testing.T, messages, files int) {
 	t.Helper()
 	v := settings.DefaultMessages()
@@ -74,6 +80,7 @@ func (e *env) keep(t *testing.T, messages, files int) {
 	if _, err := e.set.SetMessages(context.Background(), 1, v); err != nil {
 		t.Fatal(err)
 	}
+	e.exec(t, "UPDATE settings SET updated_at = ? WHERE name = 'messages'", e.saved.UTC())
 }
 
 // message 写一条消息，带补传的原始字节，返回消息 ID。
@@ -164,8 +171,8 @@ func TestRun(t *testing.T) {
 	if !slices.Equal(e.gone, []int64{old, unsent}) || len(e.index.before) != 1 || !e.index.before[0].Equal(cut) {
 		t.Errorf("清索引 = %v，%v", e.gone, e.index.before)
 	}
-	want := `{"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
-		cut.UTC().Format(timeStyle) + `","messages_deleted":6,"search_docs_deleted":9}`
+	want := `{"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_cleared_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
+		cut.UTC().Format(timeStyle) + `","messages_cleared_before":"` + cut.UTC().Format(timeStyle) + `","messages_deleted":6,"search_docs_deleted":9}`
 	if got, _ := json.Marshal(res.Stats); string(got) != want || res.Partial || res.Summary != "删除消息 6 条、聊天文件 7 个" {
 		t.Errorf("结果 = %s，%+v", got, res)
 	}
@@ -177,7 +184,7 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// 只开了一类时另一类不动；都没开、或者设置是 01:00 以后才保存的，当天不清理。
+// 只开了一类时另一类不动；都没开、或者设置是 01:00 以后才保存的，当天不清理；01:00 以前保存的当天就清理。
 func TestPlan(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -198,6 +205,12 @@ func TestPlan(t *testing.T) {
 	if today := e.due.AddDate(0, 0, -1); on(today) || !on(e.due) {
 		t.Error("刚保存的设置要从下一次 01:00 开始生效")
 	}
+	e.saved = e.due.Add(-30 * time.Minute)
+	if e.keep(t, 0, 5); !on(e.due) {
+		t.Error("00:30 保存的，当天 01:00 就清理")
+	}
+	e.saved = e.due.Add(-13 * time.Hour)
+	e.keep(t, 0, 5)
 	e.run.ScheduledFor = e.run.ScheduledFor.AddDate(0, 0, -1) // 今天的那一次排着队，轮到时设置已经改了
 	if res := e.clean(t); res.Stats != nil || len(e.log.got) != 0 || len(e.list(t, "SELECT id FROM files")) != 1 {
 		t.Errorf("设置刚改过，今天不该清理：%+v", res)
@@ -226,19 +239,22 @@ func (s *changing) MessagesUpdated(ctx context.Context) (time.Time, error) {
 	return at, err
 }
 
-// 清理途中改了设置，剩下的不再删；索引清理失败时下次继续。
+// 清理途中改了设置，剩下的不再删，已经删掉的照样从索引里删；索引清理失败时下次继续；聊天文件没删完不影响清索引。
 func TestStopsAndRetries(t *testing.T) {
 	e := newEnv(t)
 	e.c.batch = 2
 	e.keep(t, 3, 3)
-	for range 5 {
-		e.message(t, e.due.AddDate(-4, 0, 0))
+	for i := range 5 {
+		e.message(t, e.due.AddDate(-4, 0, i))
 	}
 	e.c.Settings = &changing{Settings: e.set, n: 2} // 算计划一次、第一批之前一次
 	res := e.clean(t)
-	if n := e.list(t, "SELECT COUNT(*) FROM messages"); n[0] != 3 || !res.Partial || len(e.index.before) != 0 ||
-		!slices.Equal(res.Stats[statUnfinished].([]string), []string{"messages", "files"}) {
+	if n := e.list(t, "SELECT COUNT(*) FROM messages"); n[0] != 3 || !res.Partial || res.Stats[statMessagesCleared] != nil ||
+		!slices.Equal(res.Stats[statUnfinished].([]string), []string{"messages"}) {
 		t.Errorf("还剩 %v 条，%+v", n, res)
+	}
+	if len(e.index.before) != 1 || !e.index.before[0].Equal(e.due.AddDate(-4, 0, 2)) {
+		t.Errorf("只能清到还在的最早一条：%v", e.index.before)
 	}
 	e.c.Settings, e.index.err = e.set, errors.New("连不上")
 	res = e.clean(t)
@@ -248,11 +264,62 @@ func TestStopsAndRetries(t *testing.T) {
 	if e.index.err = nil; e.clean(t).Partial {
 		t.Error("索引恢复后应当做完")
 	}
+	e.message(t, e.due.AddDate(-4, 0, 0))
+	e.file(t, "chat", nil, e.due.AddDate(-4, 0, 0))
+	e.goneErr, e.index.before = errors.New("写不进去"), nil
+	res, err := e.c.run(context.Background(), e.run)
+	if err == nil || len(e.index.before) != 1 || !slices.Equal(res.Stats[statUnfinished].([]string), []string{"files"}) || res.Stats["messages_deleted"] != int64(1) {
+		t.Errorf("聊天文件没删完时 = %+v %v，清索引 %v", res, err, e.index.before)
+	}
+}
+
+// stopping 在读了 n 次保存时间以后让进程“停掉”。
+type stopping struct {
+	Settings
+	n int
+}
+
+func (s *stopping) MessagesUpdated(ctx context.Context) (time.Time, error) {
+	if s.n--; s.n < 0 {
+		panic("im-worker 被杀")
+	}
+	return s.Settings.MessagesUpdated(ctx)
+}
+
+// im-worker 中途被杀后重新执行，操作日志和运行记录里是两次加起来的数量；重新执行前又改了设置的，剩下的不删，删掉的照样记。
+func TestResume(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		e := newEnv(t)
+		e.c.batch = 2
+		e.keep(t, 3, 3)
+		for i := range 5 {
+			e.message(t, e.due.AddDate(-4, 0, i))
+		}
+		e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'retention', 'schedule', 'running', ?, '{}')", e.due.UTC())
+		e.c.Settings = &stopping{Settings: e.set, n: 3} // 算计划一次，两批之前各一次
+		func() {
+			defer func() { _ = recover() }()
+			e.clean(t)
+		}()
+		e.c.Settings = e.set
+		if err := e.conn.QueryRow("SELECT stats FROM job_runs WHERE id = 1").Scan(&e.run.Stats); err != nil || len(e.log.got) != 0 {
+			t.Fatalf("停掉以后 = %v，日志 %v", err, e.log.got)
+		}
+		total, left := int64(5), int64(0)
+		if changed {
+			total, left, e.saved = 4, 1, e.due.Add(time.Hour)
+			e.keep(t, 0, 0)
+		}
+		res := e.clean(t)
+		if res.Stats["messages_deleted"] != total || res.Partial != changed || len(e.log.got) != 1 || e.list(t, "SELECT COUNT(*) FROM messages")[0] != left || len(e.index.before) != 1 {
+			t.Errorf("改过设置 %v：%+v，日志 %+v，清索引 %v", changed, res, e.log.got, e.index.before)
+		}
+	}
 }
 
 func TestCleanupForwards(t *testing.T) {
 	e := newEnv(t)
-	now := time.Now().UTC()
+	now := e.due.UTC()
 	for i, at := range []time.Time{now.Add(-25 * time.Hour), now.Add(-23 * time.Hour)} {
 		e.exec(t, "INSERT INTO forward_requests (user_id, id, digest, response, created_at) VALUES (?, 'x', 'x', '{}', ?)", i, at)
 	}
