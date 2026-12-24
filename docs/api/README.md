@@ -410,3 +410,4 @@
 | 审查修正（操作日志的复核） | http/audit.md | `anchor_unreadable`：锚点文件丢过、又由每日任务新建的，也为 true，这时 `latest_anchor` 可能有值 |
 | 审查修正（安全加固的复核） | README.md、http/monitor.md、http/workbench.md、http/auth.md | 请求体要在 30 秒内发完（上传分块、头像、后台导入 5 分钟），到时间断开；地址末尾多一个斜杠的返回 404，不再自动跳转（`/admin` 仍跳到 `/admin/`）；补上监控接口的限额，工作台列表没有单独的限额；Redis 停着时，不存在的工号登录仍返回 `wrong_password` |
 | 管理后台与审计 · 后台概览与集群备份页面（集群状态） | http/monitor.md | `GET /api/v1/admin/cluster` 和概览里的 `cluster` 有了真实实现，新增迁移 000056（`cluster_status`）、000057（`monitor_events`，存集群变化、备份结束和运维操作的最近事件）；写明上报内容的检查和过期怎么算 |
+| 管理后台与审计 · 后台概览与集群备份页面（运维通道） | http/monitor.md | 运维接口的 `health`、`metrics`、`cluster` 有了真实实现；im-server 新增环境变量 `IM_OPS_SOCKET`（给本机 imctl 用的 Unix 套接字，服务器上设为 `/run/im/ops.sock`），令牌在数据目录的 `keys/ops-token`；写明 `data_disk` 的含义和通道启动不了时的处理 |

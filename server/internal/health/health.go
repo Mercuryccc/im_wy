@@ -66,7 +66,8 @@ func New(checks ...Check) *Checker {
 	return &Checker{checks: checks, timeout: probeTimeout, ttl: cacheFor, now: time.Now}
 }
 
-var errTimeout = errors.New("检查超时")
+// ErrTimeout 是一项检查没有在限时内完成。
+var ErrTimeout = errors.New("检查超时")
 
 // Check 返回检查结果：缓存还没过期就直接返回，否则并发地检查每一项，每项最多等 2 秒。只受这 2 秒约束，不管调用方的 ctx
 // 什么时候结束：调用方断开或快到期了，不应让缓存里留下“超时”的结果。
@@ -108,7 +109,7 @@ func (c *Checker) probe(ctx context.Context, ck Check) Result {
 	select {
 	case err = <-done:
 	case <-ctx.Done():
-		err = errTimeout
+		err = ErrTimeout
 	}
 	return Result{Name: ck.Name, Required: ck.Required, Err: err, Latency: time.Since(start)}
 }

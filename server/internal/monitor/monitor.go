@@ -209,8 +209,10 @@ func bindQuery(c *gin.Context, v any) error {
 	return nil
 }
 
-func bindJSON(c *gin.Context, v any) error {
-	if json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)).Decode(v) != nil {
+func bindJSON(c *gin.Context, v any) error { return bindBody(c, v, maxBodyBytes) }
+
+func bindBody(c *gin.Context, v any, limit int64) error {
+	if json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, limit)).Decode(v) != nil {
 		return invalid("body", "invalid_json")
 	}
 	return nil
@@ -226,15 +228,22 @@ func handle[T any](h *Handler, bind func(*gin.Context, any) error, fn func(conte
 		if err == nil {
 			body, err = fn(ctx, Actor{UserID: h.user(c), IP: c.ClientIP()}, req)
 		}
-		var e *Error
-		switch {
-		case errors.As(err, &e):
-			httpapi.WriteError(c, e.Status, e.Body)
-		case err != nil:
-			h.svc.Log.ErrorContext(ctx, "monitor request failed", "path", c.FullPath(), "err", err)
-			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
-		default:
-			c.JSON(http.StatusOK, body)
-		}
+		h.svc.write(c, http.StatusOK, body, err)
+	}
+}
+
+// write 写出结果或错误；204 没有响应体。
+func (s *Service) write(c *gin.Context, status int, body any, err error) {
+	var e *Error
+	switch {
+	case errors.As(err, &e):
+		httpapi.WriteError(c, e.Status, e.Body)
+	case err != nil:
+		s.Log.ErrorContext(c.Request.Context(), "monitor request failed", "path", c.FullPath(), "err", err)
+		httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+	case status == http.StatusNoContent:
+		c.Status(status)
+	default:
+		c.JSON(status, body)
 	}
 }
