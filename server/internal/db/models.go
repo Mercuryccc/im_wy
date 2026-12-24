@@ -10,6 +10,28 @@ import (
 	"time"
 )
 
+type AiProvider struct {
+	ID   int64
+	Name string
+	// intranet 内网平台，public 第三方公网
+	Kind    string
+	BaseUrl string
+	// 没有密钥时为空
+	ApiKeyEnc []byte
+	// 密钥太短时不存
+	ApiKeyLast4 string
+	// 可用的模型名
+	Models         json.RawMessage
+	MaxConcurrency int32
+	// 等待首个输出片段的超时，秒
+	TimeoutS  int32
+	UseProxy  bool
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	UpdatedBy int64
+}
+
 type Alert struct {
 	ID           int64
 	Kind         string

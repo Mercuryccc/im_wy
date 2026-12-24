@@ -278,7 +278,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		adminH.SetLimiter(rl)
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false), adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		openH.SetLimiter(rl)
-		aiH := ai.NewHandler(ai.New(ai.Config{DB: db, Org: orgSvc, Settings: params, Auditor: auditLog}), adminH.SysadminOnly(),
+		aiH := ai.NewHandler(ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Settings: params, Auditor: auditLog}), adminH.SysadminOnly(),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		issuer := cfg.SSOIssuer
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {

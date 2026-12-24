@@ -12,6 +12,8 @@ import (
 )
 
 type Querier interface {
+	// AI 助手（server/internal/ai）。
+	AIProviders(ctx context.Context) ([]AiProvider, error)
 	// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
 	AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error)
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
@@ -51,6 +53,8 @@ type Querier interface {
 	BlobUsed(ctx context.Context, blobID []byte) (bool, error)
 	BlobsSize(ctx context.Context, ids [][]byte) (int64, error)
 	BumpCRL(ctx context.Context, updatedAt time.Time) error
+	// 清空出网代理时，原来经代理的改为直连。
+	ClearAIProxy(ctx context.Context) error
 	ClearExpiredImportPasswords(ctx context.Context, passwordsExpireAt sql.NullTime) error
 	ClearImportPasswords(ctx context.Context, id int64) error
 	// 上次发布中途断开留下的接收人，分批删。
@@ -98,6 +102,7 @@ type Querier interface {
 	// 这些退出通知的死信，旧的在前。
 	DeadNotices(ctx context.Context, taskIds [][]byte) ([]DeadNoticesRow, error)
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
+	DeleteAIProvider(ctx context.Context, id int64) error
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
 	DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error
@@ -253,6 +258,7 @@ type Querier interface {
 	GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
+	InsertAIProvider(ctx context.Context, arg InsertAIProviderParams) (int64, error)
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
@@ -363,6 +369,8 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
+	// 改提供方以前先锁住全部，同时来的修改依次进行。
+	LockAIProviders(ctx context.Context) ([]AiProvider, error)
 	// 改应用之前锁住这一行。
 	LockApp(ctx context.Context, id int64) (int64, error)
 	LockBackup(ctx context.Context, id int64) (Backup, error)
@@ -591,6 +599,7 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	SetAIProviderKey(ctx context.Context, arg SetAIProviderKeyParams) error
 	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
 	// icon 为空是删除；每次换上新的，版本号加 1。
 	SetAppIcon(ctx context.Context, arg SetAppIconParams) error
@@ -708,6 +717,7 @@ type Querier interface {
 	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
 	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
+	UpdateAIProvider(ctx context.Context, arg UpdateAIProviderParams) error
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error
 	UpdateApp(ctx context.Context, arg UpdateAppParams) error
