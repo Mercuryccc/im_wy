@@ -157,7 +157,7 @@
 | 字段 | 说明 |
 | --- | --- |
 | `source` | `alert`、`backup`、`cluster`、`job`、`ops` |
-| `tone` | `ok`（原型“正常”）、`info`（“提示”）、`warn`、`bad`（“注意”） |
+| `tone` | `ok`（原型“正常”）、`info`（“提示”）、`warn`（“注意”）、`bad`（“异常”） |
 | `title`、`detail` | 中文，如“每日自动备份完成，3.4 GB，已复制到备份主机” |
 
 - 实现：定时任务的事件直接取自运行记录（`job_runs`），成功是 `ok`，部分成功 `warn`，失败 `bad`；告警的开始和恢复取自告警记录（`alerts`），恢复是 `ok`。这两种不写 `monitor_events`；那张表存集群变化、备份结束和运维操作，由 im-worker 每天删掉 30 天以前的。

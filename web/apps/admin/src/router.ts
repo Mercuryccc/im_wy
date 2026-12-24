@@ -12,6 +12,7 @@ import { homePath } from './menus'
 import DemoPage from './pages/DemoPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PlaceholderPage from './pages/PlaceholderPage.vue'
+import OverviewPage from './pages/overview/OverviewPage.vue'
 import OplogPage from './pages/oplog/OplogPage.vue'
 import UsersPage from './pages/org/UsersPage.vue'
 import DevicesPage from './pages/org/DevicesPage.vue'
@@ -34,7 +35,7 @@ export function createAdminRouter(): Router {
         children: [
           { path: '', redirect: home },
           // —— 业务页面占位：A 交付时替换 component（meta 不动）——
-          { path: 'overview', component: PlaceholderPage, meta: { title: '概览与运行监控', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
+          { path: 'overview', component: OverviewPage, meta: { title: '概览与运行监控', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'org/users', component: UsersPage, meta: { title: '人员与部门', deliverable: 'admin-web-org', roles: ['sysadmin', 'dept_admin'] } },
           { path: 'org/visibility', component: VisibilityPage, meta: { title: '通讯录可见性规则', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/devices', component: DevicesPage, meta: { title: '登录与终端管控', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
