@@ -138,12 +138,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		defer func() { _ = kvc.Close(); _ = mqc.Close() }()
 		ready := health.New(
-			health.Check{Name: "mysql", Required: true, Probe: func(ctx context.Context) error {
+			health.Check{Name: health.MySQL, Required: true, Probe: func(ctx context.Context) error {
 				var one int
 				return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 			}},
-			health.Check{Name: "redis", Required: true, Probe: kvc.Ping},
-			health.Check{Name: "rabbitmq", Required: true, Probe: mqc.Ping},
+			health.Check{Name: health.Redis, Required: true, Probe: kvc.Ping},
+			health.Check{Name: health.RabbitMQ, Required: true, Probe: mqc.Ping},
 		)
 		// 业务事务里写的 outbox 由本进程的投递协程发布（im-worker 也有一个，用 SKIP LOCKED 分开取）。
 		pub := task.NewPublisher(db, mqc, task.DefaultTopology(), slog.Default())
@@ -279,11 +279,17 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), indexer)
 		topo := task.DefaultTopology()
-		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: mqc, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog}
+		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: mqc, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog,
+			Health: ready, Gateway: gw, Versions: rel, Redis: kvc, DataDir: cfg.DataDir, HostName: cfg.HostName}
+		if authority != nil {
+			monitorCfg.Certs = authority.Certs
+		}
 		if index != nil {
 			monitorCfg.Index = index
 		}
-		monitorH := monitor.NewHandler(monitor.New(monitorCfg),
+		monitorSvc := monitor.New(monitorCfg)
+		go monitorSvc.Run(ctx)
+		monitorH := monitor.NewHandler(monitorSvc,
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)

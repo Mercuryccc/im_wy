@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「死信」「定时任务」和「全文搜索状态」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、`GET /api/v1/admin/monitor/overview`、「死信」「定时任务」和「全文搜索状态」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -91,6 +91,12 @@
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
+- 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。哪一项采集失败，那一项留空或为 0，其余照常，服务日志里开始失败和恢复时各记一条。
+  - `cpu_percent` 是最近一分钟的，启动后头 30 秒为 0；磁盘的 `used_percent` 算法同 `df`（不算留给 root 的部分）。
+  - `host.name` 取环境变量 `IM_HOST_NAME`（imctl install 写入；接上集群状态以后用 imctl 上报的），没有设置时为空。
+  - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
+  - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
+  - `last_backup`、`cluster` 由「后台概览与集群备份页面」接上，在那之前是 null 和 `reported: false`。
 - `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的，看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。

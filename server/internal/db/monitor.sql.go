@@ -8,8 +8,113 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 )
+
+const accountCounts = `-- name: AccountCounts :many
+SELECT source, status, COUNT(*) AS n,
+  CAST(COALESCE(SUM(last_login_at IS NULL AND (locked_until IS NULL OR locked_until <= ?)), 0) AS SIGNED) AS never,
+  CAST(COALESCE(SUM(locked_until > ?), 0) AS SIGNED) AS locked
+FROM users
+GROUP BY source, status
+ORDER BY source, status
+`
+
+type AccountCountsParams struct {
+	Now sql.NullTime
+}
+
+type AccountCountsRow struct {
+	Source string
+	Status string
+	N      int64
+	Never  int64
+	Locked int64
+}
+
+// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
+func (q *Queries) AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, accountCounts, arg.Now, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AccountCountsRow
+	for rows.Next() {
+		var i AccountCountsRow
+		if err := rows.Scan(
+			&i.Source,
+			&i.Status,
+			&i.N,
+			&i.Never,
+			&i.Locked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countPendingRegs = `-- name: CountPendingRegs :one
+SELECT COUNT(*) FROM registrations WHERE status = 'pending'
+`
+
+func (q *Queries) CountPendingRegs(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countPendingRegs)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deviceVersions = `-- name: DeviceVersions :many
+SELECT platform, client_version FROM devices WHERE id IN (/*SLICE:ids*/?)
+`
+
+type DeviceVersionsRow struct {
+	Platform      string
+	ClientVersion string
+}
+
+func (q *Queries) DeviceVersions(ctx context.Context, ids []string) ([]DeviceVersionsRow, error) {
+	query := deviceVersions
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeviceVersionsRow
+	for rows.Next() {
+		var i DeviceVersionsRow
+		if err := rows.Scan(&i.Platform, &i.ClientVersion); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const lastJobRuns = `-- name: LastJobRuns :many
 SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind)
@@ -50,6 +155,31 @@ func (q *Queries) LastJobRuns(ctx context.Context) ([]JobRun, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const messageCounts = `-- name: MessageCounts :one
+SELECT CAST(COALESCE(SUM(created_at >= ?), 0) AS SIGNED) AS today, CAST(COALESCE(SUM(created_at >= ?), 0) AS SIGNED) AS recent
+FROM messages
+WHERE created_at >= ? AND kind <> 'system'
+`
+
+type MessageCountsParams struct {
+	Today  time.Time
+	Recent time.Time
+	Since  time.Time
+}
+
+type MessageCountsRow struct {
+	Today  int64
+	Recent int64
+}
+
+// 今天和最近几分钟写入的消息数，不含系统消息。
+func (q *Queries) MessageCounts(ctx context.Context, arg MessageCountsParams) (MessageCountsRow, error) {
+	row := q.db.QueryRowContext(ctx, messageCounts, arg.Today, arg.Recent, arg.Since)
+	var i MessageCountsRow
+	err := row.Scan(&i.Today, &i.Recent)
+	return i, err
 }
 
 const pageDeadTasks = `-- name: PageDeadTasks :many

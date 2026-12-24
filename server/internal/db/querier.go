@@ -12,6 +12,8 @@ import (
 )
 
 type Querier interface {
+	// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
+	AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error)
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
@@ -64,6 +66,7 @@ type Querier interface {
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
 	CountPendingRegistrations(ctx context.Context, deptID int64) (int64, error)
+	CountPendingRegs(ctx context.Context) (int64, error)
 	CountUnackedNotices(ctx context.Context, userID int64) (int64, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
 	CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error)
@@ -125,6 +128,7 @@ type Querier interface {
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
+	DeviceVersions(ctx context.Context, ids []string) ([]DeviceVersionsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
 	// 当前版本是这个 blob 的文件：正文抽取好以后更新索引。
 	EntriesByBlob(ctx context.Context, arg EntriesByBlobParams) ([]EntriesByBlobRow, error)
@@ -354,6 +358,8 @@ type Querier interface {
 	// 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
 	MemberList(ctx context.Context, convID int64) ([]MemberListRow, error)
 	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
+	// 今天和最近几分钟写入的消息数，不含系统消息。
+	MessageCounts(ctx context.Context, arg MessageCountsParams) (MessageCountsRow, error)
 	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
 	MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error)
 	// 对账：这段时间里应当进搜索索引的消息和有没有撤回。
