@@ -130,7 +130,8 @@ func TestListenOps(t *testing.T) {
 		_ = l.Close()
 		t.Error("在普通文件上监听成功了")
 	}
-	if raw, _ := os.ReadFile(plain); string(raw) != "别删" {
+	raw, _ := os.ReadFile(plain) //nolint:gosec // 测试的临时目录
+	if string(raw) != "别删" {
 		t.Error("普通文件被删了")
 	}
 }
