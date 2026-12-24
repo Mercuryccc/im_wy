@@ -31,6 +31,7 @@ import {
   type RemindEvent,
   type StoredConversation,
   type StoredMessage,
+  answersMe,
   isConnected,
 } from '@im/core'
 import { im } from '../client'
@@ -782,7 +783,7 @@ function considerNotice(msg: StoredMessage): void {
   const groupNotice = msg.kind === 'system' && content.event === 'group_notice'
   if (msg.kind === 'system' && !groupNotice) return
   const conv = state.conversations.find((c) => c.id === msg.conv_id)
-  const mention = msg.kind === 'text' && (content.mention_all === true || !!content.mentions?.includes(state.meId))
+  const mention = (msg.kind === 'text' && (content.mention_all === true || !!content.mentions?.includes(state.meId))) || answersMe(msg, conv, state.meId)
   const dnd = quietNow()
   const strong = (mention && prefs.notify.mentionAlways) || groupNotice
   if (!strong && (conv?.muted || dnd)) return
@@ -1006,12 +1007,13 @@ export function rememberOwnText(msgId: string, text: string): void {
 }
 
 /** 发文字消息：经发送队列（断线排队、超时重发、失败可手动重发）。 */
-export async function sendText(text: string, opts: { mentions?: number[]; mentionAll?: boolean; quote?: StoredMessage } = {}): Promise<void> {
+export async function sendText(text: string, opts: { mentions?: number[]; mentionAll?: boolean; mentionAi?: boolean; quote?: StoredMessage } = {}): Promise<void> {
   const convId = activeConvId.value
   if (!convId) return
   const content: TextContent = { text }
   if (opts.mentions?.length) content.mentions = [...new Set(opts.mentions)]
   if (opts.mentionAll) content.mention_all = true
+  if (opts.mentionAi && aiAppId.value) content.mention_apps = [aiAppId.value]
   if (opts.quote?.id) content.quote = { msg_id: opts.quote.id }
   const id = await engine.sendMessage(convId, 'text', content)
   rememberOwnText(id, text)

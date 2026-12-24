@@ -16,6 +16,7 @@ import {
   readStats,
   buildMessageRows,
   mentionNames,
+  answersMe,
   senderLabel,
   formatFileSize,
   fileBadge,
@@ -213,6 +214,13 @@ describe('正文切分', () => {
     expect(segments.map((s) => s.type === 'text' ? s.text : s.text)).toEqual(['@王强强', ' ', '@王强', ' @李娜'])
     expect(segments[0]).toMatchObject({ type: 'mention', userId: 1 })
     expect(segments[2]).toMatchObject({ type: 'mention', userId: 2 })
+  })
+
+  it('@AI 助手 靠 mention_apps 高亮；群里 AI 对本人提问的回答算提醒本人', () => {
+    const names = mentionNames({ text: '', mention_apps: [1] }, ctx.nameOf)
+    expect(splitText('@AI 助手 哪天发布', names)[0]).toMatchObject({ type: 'mention', text: '@AI 助手', ai: true })
+    const answer = { sender_kind: 'app', ai: { reply_to: { msg_id: 'q', seq: 1, sender_id: 9 } } } as unknown as StoredMessage
+    expect([answersMe(answer, { type: 'group' }, 9), answersMe(answer, { type: 'group' }, 17), answersMe(answer, { type: 'app' }, 9)]).toEqual([true, false, false])
   })
 
   it('mentionNames 以 mentions 为准，取不到姓名的人不生成', () => {

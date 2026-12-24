@@ -162,6 +162,8 @@ export {
   readStats,
   buildMessageRows,
   mentionNames,
+  AI_NAME,
+  answersMe,
   type ConvCaps,
   type MentionName,
   type MessageRow,
