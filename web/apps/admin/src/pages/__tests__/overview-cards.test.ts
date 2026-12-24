@@ -3,9 +3,10 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import AlertCard from '../overview/AlertCard.vue'
 import ClusterCard from '../overview/ClusterCard.vue'
 import EventsCard from '../overview/EventsCard.vue'
-import { click, open, pageText, reset } from './fake'
+import TodoCard from '../overview/TodoCard.vue'
+import { byText, click, open, pageText, reset, visible } from './fake'
 import { on, sent } from './fake-client'
-import { ago, cluster, locked, now } from './monitor-data'
+import { ago, cluster, locked, now, overview } from './monitor-data'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -70,5 +71,18 @@ describe('概览页的卡片', () => {
     on('GET /admin/monitor/events', () => ({ items: [] }))
     await open(EventsCard)
     expect(pageText()).toContain('近 7 天没有事件')
+  })
+
+  it('待处理：只列有的，点进对应的页面；没有时写明', async () => {
+    let dead = 0
+    await open(TodoCard, { todos: { pending_registrations: 3, locked_users: 2, outdated_devices: 14, dead_tasks: 1 }, onDead: () => dead++ })
+    expect(pageText()).toContain('4 项')
+    expect([...document.querySelectorAll('a')].map((a) => `${a.textContent!.trim()} ${a.getAttribute('href')}`)).toEqual(['去审核 #/org/users', '查看 #/org/devices', '查看 #/org/devices'])
+    await click('button', '去处理')
+    expect(dead).toBe(1)
+    await open(TodoCard, { todos: overview().todos })
+    expect(pageText()).toContain('现在没有要处理的')
+    expect([...document.querySelectorAll('li')].filter(visible)).toHaveLength(0)
+    expect(() => byText('button', '去处理')).toThrow()
   })
 })

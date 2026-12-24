@@ -1,5 +1,8 @@
 /** 运行概览、告警、死信、集群和备份的接口（docs/api/http/monitor.md），只有系统管理员能调。读接口不写操作日志，可以定时刷新。 */
-import type { MonitorAlertRuleListResponse, MonitorEvent, MonitorEventListResponse, MonitorOnlineHistoryResponse, MonitorOnlinePoint, MonitorOverview } from '@im/protocol'
+import type {
+  MonitorAlertRuleListResponse, MonitorDeadTaskActionRequest, MonitorDeadTaskActionResponse, MonitorDeadTaskListRequest, MonitorDeadTaskListResponse,
+  MonitorEvent, MonitorEventListResponse, MonitorOnlineHistoryResponse, MonitorOnlinePoint, MonitorOverview,
+} from '@im/protocol'
 import { rest } from './http'
 
 /** 服务端每 30 秒更新一次，不要取得更勤。 */
@@ -9,3 +12,8 @@ export const getOnlineHistory = async (): Promise<MonitorOnlinePoint[]> => (awai
 /** 最近 7 天，从新到旧，最多 50 条。 */
 export const listEvents = async (): Promise<MonitorEvent[]> => (await rest.get<MonitorEventListResponse>('/admin/monitor/events')).items
 export const getAlertRules = (): Promise<MonitorAlertRuleListResponse> => rest.get('/admin/alert-rules')
+
+/** 待处理的死信，从新到旧。 */
+export const listDead = (query: MonitorDeadTaskListRequest): Promise<MonitorDeadTaskListResponse> => rest.get('/admin/dead-tasks', query)
+export const requeueDead = (body: MonitorDeadTaskActionRequest): Promise<MonitorDeadTaskActionResponse> => rest.post('/admin/dead-tasks/requeue', body)
+export const discardDead = (body: MonitorDeadTaskActionRequest): Promise<MonitorDeadTaskActionResponse> => rest.post('/admin/dead-tasks/discard', body)
