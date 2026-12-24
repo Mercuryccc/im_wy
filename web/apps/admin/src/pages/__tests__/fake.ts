@@ -43,7 +43,8 @@ export async function open(page: Component, props: Record<string, unknown> = {},
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().$patch({ loaded: true, identity: { id: 9, username: 'IT0021', display_name: '王强', roles: [role], deptIds } })
-  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus, ...plugins], stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
+  // test-utils 默认把动画组件换成空壳，弹窗就不会发“收起完成”，关了也不清内容、不能再打开；这里用真的
+  mounted = mount(page, { props, attachTo: document.body, global: { plugins: [pinia, ElementPlus, ...plugins], stubs: { transition: false, 'transition-group': false, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } } })
   await settle()
 }
 
