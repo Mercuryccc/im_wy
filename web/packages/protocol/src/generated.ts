@@ -8209,6 +8209,10 @@ export interface MonitorBackupStartRequest {
    * Host 是执行备份的主机名。
    */
   host: string;
+  /**
+   * StartedAt 是实际开始的时间，不带时是收到登记的时间；补发时要带。
+   */
+  started_at?: string /* RFC 3339 时间，UTC */;
 }
 /**
  * MonitorBackupReport 是 PATCH /api/v1/ops/backups/{backup_id} 的请求：imctl 回写进度和结果，只改出现的字段。
@@ -8238,6 +8242,10 @@ export interface MonitorBackupReport {
    * TotalBytes 是快照的数据总量。
    */
   total_bytes?: number /* int64 */;
+  /**
+   * FinishedAt 是实际结束的时间，和结束的 status 一起发；不带时是收到的时间。
+   */
+  finished_at?: string /* RFC 3339 时间，UTC */;
   /**
    * Verified 是校验结果。
    */

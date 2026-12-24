@@ -191,6 +191,7 @@ type Querier interface {
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
+	GetBackup(ctx context.Context, id int64) (Backup, error)
 	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
@@ -233,6 +234,8 @@ type Querier interface {
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	// 重复登记的返回原来那条的 ID。
+	InsertBackup(ctx context.Context, arg InsertBackupParams) (int64, error)
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) (int64, error)
 	// path 含自己的 ID，插入后再写。
@@ -320,6 +323,7 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
+	LockBackup(ctx context.Context, id int64) (Backup, error)
 	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
@@ -345,6 +349,7 @@ type Querier interface {
 	LockPreview(ctx context.Context, id []byte) (sql.NullString, error)
 	// 锁住申请到事务结束，修改和审核不会同时进行。
 	LockRegistration(ctx context.Context, id int64) (string, error)
+	LockRunningBackupsBefore(ctx context.Context, startedAt time.Time) ([]Backup, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里读出并锁住一组设置，同时保存的两次修改因此依次进行，日志里的旧值才准。
 	LockSetting(ctx context.Context, name string) (json.RawMessage, error)
@@ -495,6 +500,7 @@ type Querier interface {
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
+	SaveBackup(ctx context.Context, arg SaveBackupParams) error
 	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)

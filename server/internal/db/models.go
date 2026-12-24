@@ -119,6 +119,24 @@ type AuditLog struct {
 	Hash        string
 }
 
+type Backup struct {
+	ID         int64
+	Kind       string
+	Status     string
+	Host       string
+	CreatedAt  time.Time
+	StartedAt  time.Time
+	FinishedAt sql.NullTime
+	Progress   int32
+	Phase      string
+	SnapshotID string
+	AddedBytes int64
+	TotalBytes int64
+	Verified   bool
+	Error      string
+	LogTail    string
+}
+
 type Blob struct {
 	ID            []byte
 	Sha256        sql.NullString

@@ -95,6 +95,21 @@ func (h *OpsHandler) Register(r *gin.Engine) {
 		}
 		return nil, h.svc.ReportCluster(ctx, req)
 	}))
+	g.POST("/backups", ops(h, http.StatusCreated, func(ctx context.Context, c *gin.Context) (any, error) {
+		var req protocol.MonitorBackupStartRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.StartBackup(ctx, req)
+	}))
+	g.PATCH("/backups/:backup_id", ops(h, http.StatusOK, func(ctx context.Context, c *gin.Context) (any, error) {
+		var id int64
+		var req protocol.MonitorBackupReport
+		if err := errors.Join(bindBackupID(c, &id), bindBody(c, &req, opsBodyBytes)); err != nil {
+			return nil, err
+		}
+		return h.svc.UpdateBackup(ctx, id, req)
+	}))
 }
 
 // auth 检查令牌。

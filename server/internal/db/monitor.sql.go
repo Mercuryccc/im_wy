@@ -460,6 +460,33 @@ func (q *Queries) FiringAlerts(ctx context.Context) ([]Alert, error) {
 	return items, nil
 }
 
+const getBackup = `-- name: GetBackup :one
+SELECT id, kind, status, host, created_at, started_at, finished_at, progress, phase, snapshot_id, added_bytes, total_bytes, verified, error, log_tail FROM backups WHERE id = ?
+`
+
+func (q *Queries) GetBackup(ctx context.Context, id int64) (Backup, error) {
+	row := q.db.QueryRowContext(ctx, getBackup, id)
+	var i Backup
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Status,
+		&i.Host,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Progress,
+		&i.Phase,
+		&i.SnapshotID,
+		&i.AddedBytes,
+		&i.TotalBytes,
+		&i.Verified,
+		&i.Error,
+		&i.LogTail,
+	)
+	return i, err
+}
+
 const insertAlert = `-- name: InsertAlert :execlastid
 INSERT INTO alerts (kind, subject, tone, title, detail, nonce, status, fired_at, last_seen_at, resolved_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -492,6 +519,32 @@ func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64
 		arg.FiredAt,
 		arg.LastSeenAt,
 		arg.ResolvedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+const insertBackup = `-- name: InsertBackup :execlastid
+INSERT INTO backups (kind, status, host, created_at, started_at, log_tail) VALUES (?, 'running', ?, ?, ?, '')
+ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)
+`
+
+type InsertBackupParams struct {
+	Kind      string
+	Host      string
+	CreatedAt time.Time
+	StartedAt time.Time
+}
+
+// 重复登记的返回原来那条的 ID。
+func (q *Queries) InsertBackup(ctx context.Context, arg InsertBackupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertBackup,
+		arg.Kind,
+		arg.Host,
+		arg.CreatedAt,
+		arg.StartedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -569,6 +622,33 @@ func (q *Queries) LastJobRuns(ctx context.Context) ([]JobRun, error) {
 	return items, nil
 }
 
+const lockBackup = `-- name: LockBackup :one
+SELECT id, kind, status, host, created_at, started_at, finished_at, progress, phase, snapshot_id, added_bytes, total_bytes, verified, error, log_tail FROM backups WHERE id = ? FOR UPDATE
+`
+
+func (q *Queries) LockBackup(ctx context.Context, id int64) (Backup, error) {
+	row := q.db.QueryRowContext(ctx, lockBackup, id)
+	var i Backup
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Status,
+		&i.Host,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Progress,
+		&i.Phase,
+		&i.SnapshotID,
+		&i.AddedBytes,
+		&i.TotalBytes,
+		&i.Verified,
+		&i.Error,
+		&i.LogTail,
+	)
+	return i, err
+}
+
 const lockClusterStatus = `-- name: LockClusterStatus :one
 SELECT report FROM cluster_status WHERE id = 1 FOR UPDATE
 `
@@ -578,6 +658,49 @@ func (q *Queries) LockClusterStatus(ctx context.Context) (json.RawMessage, error
 	var report json.RawMessage
 	err := row.Scan(&report)
 	return report, err
+}
+
+const lockRunningBackupsBefore = `-- name: LockRunningBackupsBefore :many
+SELECT id, kind, status, host, created_at, started_at, finished_at, progress, phase, snapshot_id, added_bytes, total_bytes, verified, error, log_tail FROM backups WHERE status = 'running' AND started_at < ? FOR UPDATE
+`
+
+func (q *Queries) LockRunningBackupsBefore(ctx context.Context, startedAt time.Time) ([]Backup, error) {
+	rows, err := q.db.QueryContext(ctx, lockRunningBackupsBefore, startedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Backup
+	for rows.Next() {
+		var i Backup
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.Host,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Progress,
+			&i.Phase,
+			&i.SnapshotID,
+			&i.AddedBytes,
+			&i.TotalBytes,
+			&i.Verified,
+			&i.Error,
+			&i.LogTail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const messageCounts = `-- name: MessageCounts :one
@@ -893,6 +1016,43 @@ func (q *Queries) PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]Job
 		return nil, err
 	}
 	return items, nil
+}
+
+const saveBackup = `-- name: SaveBackup :exec
+UPDATE backups
+SET status = ?, finished_at = ?, progress = ?, phase = ?, snapshot_id = ?, added_bytes = ?, total_bytes = ?, verified = ?, error = ?, log_tail = ?
+WHERE id = ?
+`
+
+type SaveBackupParams struct {
+	Status     string
+	FinishedAt sql.NullTime
+	Progress   int32
+	Phase      string
+	SnapshotID string
+	AddedBytes int64
+	TotalBytes int64
+	Verified   bool
+	Error      string
+	LogTail    string
+	ID         int64
+}
+
+func (q *Queries) SaveBackup(ctx context.Context, arg SaveBackupParams) error {
+	_, err := q.db.ExecContext(ctx, saveBackup,
+		arg.Status,
+		arg.FinishedAt,
+		arg.Progress,
+		arg.Phase,
+		arg.SnapshotID,
+		arg.AddedBytes,
+		arg.TotalBytes,
+		arg.Verified,
+		arg.Error,
+		arg.LogTail,
+		arg.ID,
+	)
+	return err
 }
 
 const saveClusterStatus = `-- name: SaveClusterStatus :exec
