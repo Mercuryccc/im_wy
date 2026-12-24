@@ -5,10 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,13 +40,15 @@ type env struct {
 	h      http.Handler
 	now    time.Time
 	audits []auth.AuditEntry
+	kv     *memKV
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{conn: mysqltest.New(t), now: t0}
+	t.Parallel()
+	e := &env{conn: mysqltest.New(t), now: t0, kv: &memKV{m: map[string]int64{}}}
 	e.exec(t, `INSERT INTO departments (id, parent_id, name, path, source, created_at, updated_at) VALUES (1, NULL, '本单位', '/', 'manual', ?, ?), (3, 1, '信息技术部', '/', 'manual', ?, ?),
 		(4, 1, '综合办公室', '/', 'manual', ?, ?), (32, 3, '开发组', '/', 'manual', ?, ?)`, t0, t0, t0, t0, t0, t0, t0, t0)
 	for id, u := range map[int64]struct {
@@ -57,7 +62,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, KV: e.kv, Now: func() time.Time { return e.now }})
 	h := NewHandler(e.svc, []gin.HandlerFunc{func(c *gin.Context) {
 		if c.GetHeader("X-Test-User") != "9" {
 			c.AbortWithStatus(http.StatusForbidden)
@@ -65,6 +70,74 @@ func newEnv(t *testing.T) *env {
 	}}, func(*gin.Context) int64 { return boss })
 	e.h = httpapi.NewRouter(h.Register)
 	return e
+}
+
+// memKV 是放在内存里的计数；down 为 true 时像 Redis 停了一样。
+type memKV struct {
+	mu   sync.Mutex
+	m    map[string]int64
+	down bool
+}
+
+var errDown = errors.New("redis 停了")
+
+func (k *memKV) Get(_ context.Context, key string) (string, bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.down {
+		return "", false, errDown
+	}
+	v, ok := k.m[key]
+	return strconv.FormatInt(v, 10), ok, nil
+}
+
+func (k *memKV) SetNX(_ context.Context, key, value string, _ time.Duration) (bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.down {
+		return false, errDown
+	}
+	if _, ok := k.m[key]; ok {
+		return false, nil
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	k.m[key] = n
+	return true, err
+}
+
+func (k *memKV) AddExisting(_ context.Context, key string, delta int64) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.down {
+		return errDown
+	}
+	if _, ok := k.m[key]; ok {
+		k.m[key] += delta
+	}
+	return nil
+}
+
+// usage 取出并清空调用记录，每条写成“人 能力 提供方:模型 输入+输出 结果”，触达上限的后面加“ 上限”。
+func (e *env) usage(t *testing.T) []string {
+	t.Helper()
+	rows, err := e.conn.Query("SELECT CONCAT(user_id, ' ', feature, ' ', provider_id, ':', model, ' ', tokens_in, '+', tokens_out, ' ', status, IF(quota_hit, ' 上限', '')) FROM ai_usage ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "DELETE FROM ai_usage")
+	return out
 }
 
 func (e *env) exec(t *testing.T, query string, args ...any) {

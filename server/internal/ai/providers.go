@@ -407,22 +407,25 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 	call, cancel := context.WithCancel(ctx)
 	defer cancel()
 	start := time.Now()
-	_, err = s.models.stream(call, to, []Message{{Role: "user", Content: "你好"}}, func(string) {
+	used, err := s.models.stream(call, to, []Message{{Role: "user", Content: "你好"}}, func(string) {
 		if !resp.OK {
 			resp.OK, resp.LatencyMS = true, int(time.Since(start).Milliseconds())
 			cancel()
 		}
 	})
+	latency := time.Since(start)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	detail := map[string]any{"model": resp.Model, "ok": resp.OK}
+	detail, row := map[string]any{"model": resp.Model, "ok": resp.OK}, usage{uid: who.UserID, feature: featureTest, model: ref{id, resp.Model}, public: to.public, tokens: used, status: usageError, latency: latency}
 	if resp.OK {
+		row.status, row.ttft = usageOK, time.Duration(resp.LatencyMS)*time.Millisecond
 		detail["latency_ms"] = resp.LatencyMS
 	} else {
 		resp.Err = &protocol.Error{Code: protocol.CodeUnavailable, Msg: err.Error()}
 		detail["error"] = err.Error()
 	}
+	s.record(ctx, row)
 	s.recordProvider(ctx, who, "ai.provider.test", "测试", id, p.Name, detail)
 	return resp, nil
 }

@@ -33,3 +33,11 @@ INSERT INTO ai_routes (feature, primary_model, fallback_model, selectable_models
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE primary_model = VALUES(primary_model), fallback_model = VALUES(fallback_model), selectable_models = VALUES(selectable_models),
   allow_public = VALUES(allow_public), public_scope = VALUES(public_scope), public_dept_ids = VALUES(public_dept_ids), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by);
+
+-- name: InsertAIUsage :exec
+INSERT INTO ai_usage (user_id, feature, provider_id, model, tokens_in, tokens_out, is_public, status, quota_hit, ttft_ms, latency_ms, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: AITokensSince :one
+-- 某人从 since 起用掉的 token，输入加输出；后台测试连接不算。
+SELECT CAST(COALESCE(SUM(tokens_in + tokens_out), 0) AS SIGNED) AS used FROM ai_usage WHERE user_id = ? AND created_at >= sqlc.arg(since) AND feature <> 'test';

@@ -107,7 +107,7 @@ func TestProviderCheck(t *testing.T) {
 
 func TestTestProvider(t *testing.T) {
 	e := newEnv(t)
-	m := newModel(t, says("你好"), status4(401, `{"error":{"message":"bad key `+secretKey+`","code":"invalid_api_key"}}`))
+	m := newModel(t, starts("你好"), status4(401, `{"error":{"message":"bad key `+secretKey+`","code":"invalid_api_key"}}`))
 	id := e.provider(t, "Platform", "intranet", "big", "small")
 	path := fmt.Sprintf("/providers/%d", id)
 	e.api(t, "PATCH", path, fmt.Sprintf(`{"base_url":%q,"enabled":false}`, m.URL+"/v1"), 200, nil)
@@ -121,6 +121,9 @@ func TestTestProvider(t *testing.T) {
 	e.api(t, "POST", path+"/test", "", 200, &v)
 	if v.OK || v.Err == nil || v.Err.Code != "unavailable" || v.Err.Msg != "返回 401（invalid_api_key）" {
 		t.Errorf("失败 = %+v %+v", v, v.Err)
+	}
+	if got, want := e.usage(t), []string{fmt.Sprintf("9 test %d:big 2+2 ok", id), fmt.Sprintf("9 test %d:big 0+0 error", id)}; !slices.Equal(got, want) {
+		t.Errorf("调用记录 = %q", got)
 	}
 	if got := e.logs(); len(got) != 2 || !strings.HasPrefix(got[0], fmt.Sprintf(`ai.provider.test ai_provider:%d {"latency_ms":`, id)) ||
 		got[1] != fmt.Sprintf(`ai.provider.test ai_provider:%d {"error":"返回 401（invalid_api_key）","model":"big","ok":false}`, id) {
