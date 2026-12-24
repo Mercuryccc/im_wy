@@ -380,8 +380,20 @@ describe('msg.push 与缺口补齐', () => {
     })
 
     it('另一端读到第 3 条，服务端数未读时还没有第 4 条', async () => {
-      const self = { read_seq: 3, unread: 0 }
+      const self = { read_seq: 3, unread: 0, max_seq: 3 }
       expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'read.push', d: { conv_id: 7, self } }))).toEqual(all(1))
+    })
+
+    it('另一端读到第 2 条，服务端数未读时已经有第 4 条：先到后到都不多算', async () => {
+      const self = { read_seq: 2, unread: 2, max_seq: 4 }
+      expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'read.push', d: { conv_id: 7, self } }))).toEqual(all(2))
+      // 本机上报的响应也一样；更早的一份晚到不理
+      const res = { read_seq: 3, unread: 1, max_seq: 4 }
+      const act = async ({ engine, fake }: ReturnType<typeof makeEngine>) => () => {
+        void engine.markReadNow(7, 3)
+        fake.push({ t: 'read.push', d: { conv_id: 7, self: { read_seq: 1, unread: 3, max_seq: 4 } } })
+      }
+      expect(await unreadOf((t) => (t === 'read.mark' ? res : {}), act)).toEqual(all(1))
     })
 
     it('另一端改了置顶、免打扰', async () => {
@@ -392,7 +404,7 @@ describe('msg.push 与缺口补齐', () => {
 
   it('读过之后才到的旧会话资料：不把未读退回去', async () => {
     const { engine, fake } = await startOpened()
-    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0, max_seq: 356 } } })
     await vi.waitFor(async () => expect(await engine.getReadSeq(1024)).toBe(356))
     await engine.putConversation(CONVS[1]!)
     expect(await engine.getConversation(1024)).toMatchObject({ read_seq: 356, unread: 0 })
@@ -407,7 +419,7 @@ describe('已读', () => {
       const { engine } = makeEngine((t, d) => {
         if (t === 'read.mark') {
           marked.push((d as { read_seq: number }).read_seq)
-          return { read_seq: 356, unread: 0 }
+          return { read_seq: 356, unread: 0, max_seq: 356 }
         }
         if (t === 'conv.watch') return {}
         if (t === 'sync.convs') return { items: [CONVS[1]] }
@@ -426,7 +438,7 @@ describe('已读', () => {
 
   it('read.push 的 self 同步另一端的已读（未读清零）', async () => {
     const { engine, fake } = await startOpened()
-    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0, max_seq: 356 } } })
     await vi.waitFor(async () => expect(await engine.getReadSeq(1024)).toBe(356))
     expect(((await engine.listConversations()).find((c) => c.id === 1024)!.unread) ?? 99).toBe(0)
   })
@@ -439,6 +451,24 @@ describe('已读', () => {
 })
 
 describe('event.push', () => {
+  it('还没有消息的会话：移除后不在列表里，重取资料也不回来，收到第一条消息或直连消息才出现；给它置顶不会消失', async () => {
+    const empty = (id: number) => conv({ id, type: 'direct', max_seq: 0 })
+    const { engine } = makeEngine(() => ({}))
+    const set = { pinned: false, muted: false, hidden_seq: 0 }
+    const ids = async () => (await engine.listConversations()).map((c) => c.id).sort()
+    for (const id of [1, 2, 3]) await engine.putConversation(empty(id))
+    engine.applyLocalConvSettings(1, { ...set, pinned: true })
+    engine.applyLocalConvSettings(2, set, true)
+    engine.applyLocalConvSettings(3, set, true)
+    await vi.waitFor(async () => expect(await ids()).toEqual([1]))
+    await engine.putConversation(empty(2))
+    expect(await ids()).toEqual([1])
+    await engine.putConversation({ ...empty(2), max_seq: 1 })
+    expect(await ids()).toEqual([1, 2])
+    await engine.insertDirect({ ...msg({ conv_id: 3, seq: 1, id: uuid7(), sender_id: 21 }), seq: undefined })
+    expect(await ids()).toEqual([1, 2, 3])
+  })
+
   it('会话对象在路上时从列表移除、改了置顶：晚到的不改回去；离线期间在别处放回列表的，对账后重新出现', async () => {
     const old = conv({ id: 7, max_seq: 3, pinned: false, muted: false, last_msg: msg({ conv_id: 7, seq: 3, id: 'm3' }) })
     const set = (hidden_seq: number) => ({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 7, pinned: true, muted: true, hidden_seq } })
@@ -487,7 +517,7 @@ describe('event.push', () => {
     const reminds: string[] = []
     engine.onRemind((r) => reminds.push(r.msgId))
     // 先把已读推到 356：seq 356 已读 → 不弹
-    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0 } } })
+    fake.push({ t: 'read.push', d: { conv_id: 1024, self: { read_seq: 356, unread: 0, max_seq: 356 } } })
     await new Promise((r) => setTimeout(r, 10))
     // 已读 356 >= seq 356 → 不弹
     fake.push({ t: 'event.push', d: { kind: 'msg_remind', conv_id: 1024, msg_id: 'm0', seq: 356, sender: { id: 21, display_name: '李娜' }, summary: '看一下' } })

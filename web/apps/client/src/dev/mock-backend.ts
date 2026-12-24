@@ -347,7 +347,7 @@ export class MockSocket {
           const maxSeq = ms.status === 'active' ? conv.seq : (ms.left_seq ?? conv.seq)
           ms.read_seq = Math.min(maxSeq, Math.max(ms.read_seq, Number(d.read_seq ?? 0)))
           const v = view(conv, me.id)
-          return this.reply(frame.id!, true, { read_seq: ms.read_seq, unread: v.unread })
+          return this.reply(frame.id!, true, { read_seq: ms.read_seq, unread: v.unread, max_seq: v.max_seq })
         }
         case 'msg.recall': {
           const conv = mustMember(d.conv_id as number, me.id)
