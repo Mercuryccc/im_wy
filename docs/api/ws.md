@@ -211,7 +211,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | `seq` 不大于 `local_max_seq` | 重复推送，丢弃；本地有同一 `id` 但没有序号的降级消息时，按 [offline.md](offline.md) 合并 |
 
 - `kind` 为 `system` 时更新本地会话资料：成员、群名、公告、全员禁言、群主、角色；`user_ids` 含本人的 `member_removed` 把本人状态改为 `removed`，本人发起的 `member_left` 改为 `left`，`group_dissolved` 改为 `dissolved`，之后不能再发消息。字段不够时重新取会话详情。
-- `system` 的 `recall`：把 `msg_id` 对应的原消息换成撤回提示，删除本地缓存的原内容（[messages.md](messages.md#system)）。
+- `system` 的 `recall`：把 `msg_id` 对应的原消息换成撤回提示，删除本地缓存的原内容（[messages.md](messages.md#system)）。本地还没有原消息时也要记下 `msg_id`：撤回之前发出的历史、补拉请求，响应可能晚到、还带着原文，入库时去掉。
 - 不是本人发的、不是 `system` 的消息，且该会话当前不在屏幕上时，未读数加 1；`mentions` 含本人或 `mention_all` 为 true 时记下 `mention_seq`。
 - 提醒：开了免打扰的会话不弹窗、不响铃；@本人、@所有人、群公告（`group_notice`）仍提醒，提醒未读见「msg\_remind」。
 
@@ -229,7 +229,10 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 - 用响应替换本地的会话资料、置顶、免打扰、`read_seq`、未读数和 `mention_seq`。AI 对话也在里面（带 `title`），客户端不在主会话列表里逐个显示，只显示一个“AI 助手”入口（[http/ai.md](http/ai.md)）。
 - `max_seq` 大于本地 `local_max_seq` 的会话，按最近活跃顺序用 `sync.msgs` 补齐。浏览器端不保存消息，只在打开会话时拉取；会话列表直接用 `last_msg` 显示摘要。例外：最后一条是补传的降级消息（`origin` 为 `p2p`）时，它的序号最大、时间却可能更早，两端都在对账后到后台拉最近一页，按 `(hlc, id)` 确定哪条最晚。
 - 桌面端首次登录时，每个会话预取最近 200 条：`after_seq` 取 `max(max_seq - 200, joined_seq)`。
-- 本地有、响应里没有的会话，从会话列表移除；桌面端本地缓存的消息保留，会话重新出现时照常显示。
+- 本地有、响应里没有的会话，从会话列表移除；桌面端本地缓存的消息保留，会话重新出现时照常显示。响应里没有的不一定真的该移除（取响应的同时又来了消息，或者是还没有消息的新会话），所以：
+  - 只跟发出 `sync.convs` **之前**本机已有的会话比，之后新加进来的不移除；
+  - 移除每一个之前再看一次，`max_seq` 比那时大的不移除；
+  - 收到 `msg.push`、`msg.send` 成功以后，等正在进行的对账结束，会话不在列表里的用 [GET /api/v1/convs/{conv_id}](http/convs.md#get-apiv1convsconv_id) 取回来。
 
 ## sync.msgs
 

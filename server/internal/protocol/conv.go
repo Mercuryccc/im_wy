@@ -269,7 +269,7 @@ type SyncConvsResponse struct {
 type SyncMsgsRequest struct {
 	// ConvID 是会话 ID。
 	ConvID int64 `json:"conv_id"`
-	// AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时填 Conv.JoinedSeq。
+	// AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时取 max(Conv.MaxSeq-200, Conv.JoinedSeq)，见 ws.md 的「msg.push」。
 	AfterSeq int64 `json:"after_seq"`
 	// Limit 是本页最多条数，默认 200，最大 200。
 	Limit int `json:"limit,omitempty"`

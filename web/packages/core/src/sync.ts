@@ -170,11 +170,6 @@ function archivedP2P(p2p: P2PState, msg: StoredMessage): P2PState {
   return { ...p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined, saving: undefined, stale: undefined }
 }
 
-/** 撤回之前取回来、撤回之后才入库的：保留撤回标记，不把原文写回来。 */
-function keepRecalled(known: StoredMessage | undefined, msg: StoredMessage): StoredMessage {
-  return known?.recalled && !msg.recalled ? { ...msg, content: undefined, recalled: known.recalled } : msg
-}
-
 /** 降级消息补传时没有带文件：等发送者补上。 */
 function lacksFile(msg: StoredMessage): boolean {
   const c = msg.content as { file?: { id?: number } } | undefined
@@ -203,6 +198,11 @@ export class SyncEngine {
   myId = 0
   private openedConvId = 0
   private started = false
+  /** 登录的代数：应用层发请求前记下，响应回来时变了就是换过登录（同一个人退出再登录也算），那份数据不能再写进来。 */
+  get epoch(): number {
+    return this.gen
+  }
+
   /** start/stop 的代数：登出后仍在飞行中的对账、补拉、发送结果一律丢弃。 */
   private gen = 0
   private offs: Array<() => void> = []
@@ -211,6 +211,8 @@ export class SyncEngine {
   private reconcileRound = 0
   private reconcileTries = 0
   private reconcileTimer?: ReturnType<typeof setTimeout>
+  /** 本次登录期间撤回、而本机当时没有原消息的（消息 ID → 撤回标记）：之后才取回来的那份可能还带着原文。 */
+  private readonly recalledAhead = new Map<string, StoredMessage['recalled']>()
   /** 拉取中的会话（防止重复补拉）：后来的等同一次的结果，那次失败它也失败。断线后不再算数。 */
   private readonly filling = new Map<number, Promise<void>>()
   /** 缺口期间提前到达的消息。 */
@@ -337,6 +339,7 @@ export class SyncEngine {
     this.outbox.length = 0
     this.early.clear()
     this.cardPushes.clear()
+    this.recalledAhead.clear()
     this.countedTo.clear()
     this.countedHere.clear()
     this.pendingMarks.clear()
@@ -509,14 +512,17 @@ export class SyncEngine {
     if ([...this.missing.values()].some((m) => m.convId === convId)) await this.refetchFiles(convId)
   }
 
-  /** 向上翻历史取回的一页入库：不动会话的未读和最后一条。 */
+  /**
+   * 向上翻历史取回的一页入库：不动会话的未读和最后一条。
+   * 从新到旧写：写到一半退出时，写进去的仍和本机原有的相连，下次从最早一条接着往前取，中间不会缺一段。
+   */
   putHistory(items: StoredMessage[]): Promise<void> {
     const gen = this.gen
     return this.exclusive(async () => {
-      for (const msg of items) {
+      for (const msg of [...items].reverse()) {
         const known = await this.store.getMessage(msg.conv_id, msg.id)
         if (gen !== this.gen) return
-        await this.store.putMessage(keepRecalled(known, msg))
+        await this.store.putMessage(this.withoutRecalled(known, msg))
       }
     })
   }
@@ -634,10 +640,17 @@ export class SyncEngine {
     out.list()
   }
 
+  /** 要入库的这份是撤回之前取的：去掉原文，标上撤回。 */
+  private withoutRecalled(known: StoredMessage | undefined, msg: StoredMessage): StoredMessage {
+    const recalled = known?.recalled ?? this.recalledAhead.get(msg.id)
+    return recalled && !msg.recalled ? { ...msg, content: undefined, recalled } : msg
+  }
+
   /** 原消息换成撤回提示；它正好是会话的最后一条时一起换，列表和本地库里都不留原文。在 exclusive 里调用。 */
   private async markRecalled(convId: number, msgId: string, recalled: StoredMessage['recalled'], out = this.notify): Promise<StoredMessage | undefined> {
     const orig = await this.store.getMessage(convId, msgId)
     if (orig) await this.store.putMessage({ ...orig, content: undefined, recalled })
+    else this.recalledAhead.set(msgId, recalled)
     const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
     if (last?.id === msgId) {
       await this.store.putConversation({ id: convId, last_msg: { ...last, content: undefined, recalled } })
@@ -724,7 +737,9 @@ export class SyncEngine {
     let conv = await this.store.getConversation(msg.conv_id)
     if (!conv) {
       if (this.options.fetchConversation) {
+        const gen = this.gen
         conv = await this.options.fetchConversation(msg.conv_id)
+        if (gen !== this.gen) return // 途中退出登录：不能写进下一个账号的数据里
         if (conv) {
           await this.putConversation(conv)
         }
@@ -858,7 +873,7 @@ export class SyncEngine {
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
     if (gen !== this.gen) return
-    msg = keepRecalled(known, msg)
+    msg = this.withoutRecalled(known, msg)
     await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: archivedP2P(known.p2p, msg) } : msg)
     if (msg.seq !== undefined && (known?.p2p?.saving || known?.p2p?.stale)) this.direct?.archived?.(known)
     this.hlc.observe(msg.hlc)
@@ -1215,17 +1230,23 @@ export class SyncEngine {
         ])) as { seq: number; hlc: string; created_at: string; content: unknown }
         if (gen !== this.gen) return
         // 成功：记下 seq/hlc/created_at，用服务端 content 替换本地内容，推进本地 HLC
-        const msg = await this.store.getMessage(item.convId, item.msgId)
-        if (msg) {
-          const sent: StoredMessage = {
+        // 重发得到的是第一次的结果，带着原文：响应丢失之后已经撤回的，不写回来
+        let stored = false
+        await this.exclusive(async () => {
+          const msg = await this.store.getMessage(item.convId, item.msgId)
+          if (!msg || gen !== this.gen) return
+          stored = true
+          await this.store.putMessage({
             ...msg,
             seq: res.seq,
             hlc: res.hlc,
             created_at: res.created_at,
-            content: res.content,
+            content: msg.recalled ? undefined : res.content,
             local: undefined,
-          }
-          await this.store.putMessage(sent)
+          })
+        })
+        if (gen !== this.gen) return
+        if (stored) {
           const conv = await this.store.getConversation(item.convId)
           await this.advanceAfterSend(conv, item.convId, res.seq)
           this.hlc.recv(res.hlc)
@@ -1233,7 +1254,8 @@ export class SyncEngine {
           // 发出这条消息的连接收不到它的 msg.push：会话列表的“最后一条”在这里更新
           await this.exclusive(async () => {
             const now = await this.store.getConversation(item.convId)
-            if (!now || res.seq <= now.max_seq) return
+            const sent = await this.store.getMessage(item.convId, item.msgId)
+            if (!now || !sent || res.seq <= now.max_seq) return
             const last = lastMessageOf(now) // 后面还排着自己发的：仍显示最晚的那条
             const newer = !last || last.id === sent.id || compareMessageOrder(last, sent) < 0
             await this.store.putConversation({ id: item.convId, max_seq: res.seq, ...(newer ? { last_msg: sent } : {}) })
