@@ -77,7 +77,8 @@ type Message struct {
 	RecalledAt     *time.Time
 	RecalledBy     int64
 	RecalledByKind string
-	prepare        prepareFunc // 写入前在同一事务里调用，见 fileContent
+	AI             *protocol.AIMessageMeta // AI 生成的内容才有
+	prepare        prepareFunc             // 写入前在同一事务里调用，见 fileContent
 }
 
 // Store 是 im 的 MySQL 存取。
@@ -525,6 +526,9 @@ func messageFromDB(r db.Message) Message {
 		CreatedAt: r.CreatedAt.UTC(), Origin: r.Origin, RecalledAt: timePtr(r.RecalledAt), RecalledBy: r.RecalledBy.Int64,
 		RecalledByKind: r.RecalledByKind.String}
 	copy(m.ID[:], r.ID)
+	if r.Ai.Valid {
+		_ = json.Unmarshal([]byte(r.Ai.String), &m.AI) // 存的就是它编的
+	}
 	return m
 }
 
@@ -721,9 +725,16 @@ func appendMsg(ctx context.Context, q *db.Queries, m *Message, mentions []int64,
 			return err
 		}
 	}
+	var ai []byte
+	if m.AI != nil {
+		if ai, err = json.Marshal(m.AI); err != nil {
+			return err
+		}
+	}
 	if err := q.InsertMessage(ctx, db.InsertMessageParams{ConvID: m.ConvID, Seq: seq, ID: m.ID[:],
 		SenderKind: m.SenderKind, SenderID: m.SenderID, SenderDeviceID: nullStr(m.SenderDeviceID), Kind: m.Kind,
-		Content: m.Content, ContentText: m.ContentText, Hlc: m.HLC, CreatedAt: m.CreatedAt, Origin: m.Origin}); err != nil {
+		Content: m.Content, ContentText: m.ContentText, Hlc: m.HLC, CreatedAt: m.CreatedAt, Origin: m.Origin,
+		Ai: nullStr(string(ai))}); err != nil {
 		return err
 	}
 	if len(mentions) == 0 {

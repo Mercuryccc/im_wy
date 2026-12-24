@@ -322,6 +322,28 @@ func (q *Queries) DirectConvID(ctx context.Context, directKey sql.NullString) (i
 	return id, err
 }
 
+const emptyAIChat = `-- name: EmptyAIChat :one
+SELECT c.id
+FROM conversation_members m
+JOIN conversations c ON c.id = m.conv_id
+WHERE m.user_id = ? AND c.type = 'app' AND c.peer_app_id = ? AND c.max_seq = 0
+ORDER BY c.id
+LIMIT 1
+`
+
+type EmptyAIChatParams struct {
+	UserID int64
+	AppID  sql.NullInt64
+}
+
+// 本人还没有消息的 AI 对话，取最早建的。
+func (q *Queries) EmptyAIChat(ctx context.Context, arg EmptyAIChatParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, emptyAIChat, arg.UserID, arg.AppID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const fileMessages = `-- name: FileMessages :many
 SELECT seq, id, sender_kind, sender_id, content, created_at
 FROM messages
@@ -485,7 +507,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Conversat
 
 const getMessage = `-- name: GetMessage :one
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
-       recalled_at, recalled_by, recalled_by_kind
+       recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
 WHERE conv_id = ? AND seq = ?
 `
@@ -514,13 +536,14 @@ func (q *Queries) GetMessage(ctx context.Context, arg GetMessageParams) (Message
 		&i.RecalledAt,
 		&i.RecalledBy,
 		&i.RecalledByKind,
+		&i.Ai,
 	)
 	return i, err
 }
 
 const getMessageByID = `-- name: GetMessageByID :one
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
-       recalled_at, recalled_by, recalled_by_kind
+       recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
 WHERE id = ?
 `
@@ -544,6 +567,7 @@ func (q *Queries) GetMessageByID(ctx context.Context, id []byte) (Message, error
 		&i.RecalledAt,
 		&i.RecalledBy,
 		&i.RecalledByKind,
+		&i.Ai,
 	)
 	return i, err
 }
@@ -573,8 +597,8 @@ func (q *Queries) InsertForward(ctx context.Context, arg InsertForwardParams) er
 
 const insertMessage = `-- name: InsertMessage :exec
 INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc,
-                      created_at, origin)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      created_at, origin, ai)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertMessageParams struct {
@@ -590,6 +614,7 @@ type InsertMessageParams struct {
 	Hlc            int64
 	CreatedAt      time.Time
 	Origin         string
+	Ai             sql.NullString
 }
 
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) error {
@@ -606,6 +631,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) er
 		arg.Hlc,
 		arg.CreatedAt,
 		arg.Origin,
+		arg.Ai,
 	)
 	return err
 }
@@ -642,7 +668,8 @@ func (q *Queries) JoinMember(ctx context.Context, arg JoinMemberParams) error {
 
 const lastMessages = `-- name: LastMessages :many
 SELECT msg.conv_id, msg.seq, msg.id, msg.sender_kind, msg.sender_id, msg.sender_device_id, msg.kind, msg.content,
-       msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind
+       msg.content_text, msg.hlc, msg.created_at, msg.origin, msg.recalled_at, msg.recalled_by, msg.recalled_by_kind,
+       msg.ai
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
 JOIN messages msg ON msg.conv_id = m.conv_id AND msg.seq = COALESCE(m.left_seq, c.max_seq)
@@ -675,6 +702,7 @@ func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]Message, er
 			&i.RecalledAt,
 			&i.RecalledBy,
 			&i.RecalledByKind,
+			&i.Ai,
 		); err != nil {
 			return nil, err
 		}
@@ -954,7 +982,7 @@ func (q *Queries) MessageStates(ctx context.Context, arg MessageStatesParams) ([
 
 const messagesAfter = `-- name: MessagesAfter :many
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
-       recalled_at, recalled_by, recalled_by_kind
+       recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
 WHERE conv_id = ? AND seq > ? AND seq <= ?
 ORDER BY seq
@@ -999,6 +1027,7 @@ func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([
 			&i.RecalledAt,
 			&i.RecalledBy,
 			&i.RecalledByKind,
+			&i.Ai,
 		); err != nil {
 			return nil, err
 		}
@@ -1015,7 +1044,7 @@ func (q *Queries) MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([
 
 const messagesBefore = `-- name: MessagesBefore :many
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
-       recalled_at, recalled_by, recalled_by_kind
+       recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
 WHERE conv_id = ? AND seq > ? AND seq < ?
 ORDER BY seq DESC
@@ -1060,6 +1089,7 @@ func (q *Queries) MessagesBefore(ctx context.Context, arg MessagesBeforeParams) 
 			&i.RecalledAt,
 			&i.RecalledBy,
 			&i.RecalledByKind,
+			&i.Ai,
 		); err != nil {
 			return nil, err
 		}
@@ -1076,7 +1106,7 @@ func (q *Queries) MessagesBefore(ctx context.Context, arg MessagesBeforeParams) 
 
 const messagesByIDs = `-- name: MessagesByIDs :many
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
-       recalled_at, recalled_by, recalled_by_kind
+       recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
 WHERE conv_id = ? AND id IN (/*SLICE:ids*/?)
 ORDER BY seq
@@ -1123,6 +1153,7 @@ func (q *Queries) MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([
 			&i.RecalledAt,
 			&i.RecalledBy,
 			&i.RecalledByKind,
+			&i.Ai,
 		); err != nil {
 			return nil, err
 		}
@@ -1413,7 +1444,7 @@ func (q *Queries) SearchScope(ctx context.Context, userID int64) ([]SearchScopeR
 }
 
 const searchableMessages = `-- name: SearchableMessages :many
-SELECT STRAIGHT_JOIN m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind, m.content, m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind
+SELECT STRAIGHT_JOIN m.conv_id, m.seq, m.id, m.sender_kind, m.sender_id, m.sender_device_id, m.kind, m.content, m.content_text, m.hlc, m.created_at, m.origin, m.recalled_at, m.recalled_by, m.recalled_by_kind, m.ai
 FROM messages m
 JOIN conversation_members cm ON cm.conv_id = m.conv_id AND cm.user_id = ?
 WHERE m.id IN (/*SLICE:ids*/?) AND cm.status = 'active' AND m.seq > cm.joined_seq
@@ -1468,6 +1499,7 @@ func (q *Queries) SearchableMessages(ctx context.Context, arg SearchableMessages
 			&i.Message.RecalledAt,
 			&i.Message.RecalledBy,
 			&i.Message.RecalledByKind,
+			&i.Message.Ai,
 		); err != nil {
 			return nil, err
 		}
@@ -1499,6 +1531,21 @@ func (q *Queries) SentInConv(ctx context.Context, arg SentInConvParams) (bool, e
 	var sent bool
 	err := row.Scan(&sent)
 	return sent, err
+}
+
+const setConvTitle = `-- name: SetConvTitle :exec
+UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?
+`
+
+type SetConvTitleParams struct {
+	Title     string
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) SetConvTitle(ctx context.Context, arg SetConvTitleParams) error {
+	_, err := q.db.ExecContext(ctx, setConvTitle, arg.Title, arg.UpdatedAt, arg.ID)
+	return err
 }
 
 const setMemberRole = `-- name: SetMemberRole :exec

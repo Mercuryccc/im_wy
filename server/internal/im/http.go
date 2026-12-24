@@ -17,7 +17,8 @@ import (
 	"im/server/internal/protocol"
 )
 
-// Handler 是 /api/v1/convs 的 HTTP 层（docs/api/http/convs.md）：只做参数绑定和响应，业务在 Service。
+// Handler 是 /api/v1/convs（docs/api/http/convs.md）和 /api/v1/ai/chats（docs/api/http/ai.md「AI 对话」）的 HTTP 层：
+// 只做参数绑定和响应，业务在 Service。
 type Handler struct {
 	svc          *Service
 	requireLogin gin.HandlerFunc
@@ -53,6 +54,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/:conv_id/forward", h.forward)
 	g.POST("/:conv_id/messages/:msg_id/remind", h.remind)
 	g.PATCH("/:conv_id/settings", h.settings)
+
+	a := r.Group("/api/v1/ai/chats", h.requireLogin)
+	a.GET("", h.aiChats)
+	a.POST("", h.newAIChat)
+	a.PATCH("/:conv_id", h.renameAIChat)
+	a.DELETE("/:conv_id", h.noContent((*Service).DeleteAIChat))
 }
 
 // fail 写失败响应：业务错误按它的状态和错误码；其他错误记服务日志后回 500 internal。
@@ -182,6 +189,11 @@ func (h *Handler) direct(c *gin.Context) {
 		return
 	}
 	conv, created, err := h.svc.Direct(c.Request.Context(), h.userID(c), req.UserID)
+	h.replyConv(c, conv, created, err)
+}
+
+// replyConv 回一个会话：新建的 201，原来就有的 200。
+func (h *Handler) replyConv(c *gin.Context, conv *protocol.Conv, created bool, err error) {
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
@@ -219,11 +231,32 @@ func (h *Handler) settings(c *gin.Context) {
 
 func (h *Handler) self(c *gin.Context) {
 	conv, created, err := h.svc.SelfConv(c.Request.Context(), h.userID(c))
-	status := http.StatusOK
-	if created {
-		status = http.StatusCreated
+	h.replyConv(c, conv, created, err)
+}
+
+func (h *Handler) aiChats(c *gin.Context) {
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "0"))
+	if err != nil {
+		h.fail(c, invalid("limit", "invalid"))
+		return
 	}
-	h.reply(c, status, conv, err)
+	resp, err := h.svc.AIChats(c.Request.Context(), h.userID(c), protocol.AIChatListQuery{Cursor: c.Query("cursor"), Limit: limit})
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) newAIChat(c *gin.Context) {
+	conv, created, err := h.svc.NewAIChat(c.Request.Context(), h.userID(c))
+	h.replyConv(c, conv, created, err)
+}
+
+func (h *Handler) renameAIChat(c *gin.Context) {
+	id, ok := h.convID(c)
+	var req protocol.AIChatUpdateRequest
+	if !ok || !h.bindJSON(c, &req) {
+		return
+	}
+	conv, err := h.svc.RenameAIChat(c.Request.Context(), h.userID(c), id, req.Title)
+	h.reply(c, http.StatusOK, conv, err)
 }
 
 func (h *Handler) commonGroups(c *gin.Context) {
