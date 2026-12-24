@@ -75,6 +75,7 @@ watch(text, () =>
 let bottom = true
 let top = 0
 function readScroll(el: HTMLElement): void {
+  if (el.scrollTop === top) return // 位置没变：不能因为离底部近，就把“往上翻了”改回去
   const [up, rest] = [el.scrollTop < top, el.scrollHeight - el.scrollTop - el.clientHeight]
   top = el.scrollTop
   if (up && rest > 1) bottom = false // 内容变矮时浏览器自己往上收，仍在最底部
