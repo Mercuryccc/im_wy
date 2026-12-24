@@ -33,7 +33,7 @@ func Backlog(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, q
 //   - retrying：各级延迟重试队列里的任务数之和；
 //   - dead：dead_tasks 里本队列还没处理的条数。
 //
-// unacked、oldest_seconds 这里给 0：AMQP 协议拿不到，要用 RabbitMQ 管理接口，而仲裁队列不提供队首消息的时间（待确认）。
+// unacked、oldest_seconds 这里给 0：AMQP 协议拿不到，由 Meter 从 im-worker 的进度推算。
 // 队列还没建（没投递过任务）时各项为 0。
 func QueueStats(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, queues []QueueConfig) ([]protocol.MonitorQueue, error) {
 	dead := map[string]int64{}

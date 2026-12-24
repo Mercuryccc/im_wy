@@ -500,6 +500,39 @@ func (q *Queries) OldestOutbox(ctx context.Context) (time.Time, error) {
 	return created_at, err
 }
 
+const oldestOutboxByQueue = `-- name: OldestOutboxByQueue :many
+SELECT queue, CAST(MIN(created_at) AS DATETIME(3)) AS created_at FROM outbox GROUP BY queue
+`
+
+type OldestOutboxByQueueRow struct {
+	Queue     string
+	CreatedAt time.Time
+}
+
+// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
+func (q *Queries) OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error) {
+	rows, err := q.db.QueryContext(ctx, oldestOutboxByQueue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OldestOutboxByQueueRow
+	for rows.Next() {
+		var i OldestOutboxByQueueRow
+		if err := rows.Scan(&i.Queue, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const runningJob = `-- name: RunningJob :one
 SELECT id FROM job_runs WHERE kind = ? AND status = 'running' ORDER BY id DESC LIMIT 1
 `

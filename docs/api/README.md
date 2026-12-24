@@ -363,3 +363,4 @@
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（通知终端） | http/monitor.md | 清理做完后最多 1 分钟推送 `retention`，每次 `auth` 成功后也推一次；截止时间是最近一次清理实际用的。补充实现说明，字段没有变化 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（死信） | http/monitor.md | 死信的三个接口接上真实数据，字段没有变化；补充实现说明 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（定时任务） | http/monitor.md | `GET /api/v1/admin/jobs`、`GET /api/v1/admin/jobs/schedules` 接上真实数据，字段没有变化 |
+| 管理后台与审计 · 保留期清理、后台任务与监控告警（搜索状态、队列等待时间） | http/monitor.md | `GET /api/v1/admin/search/status` 接上真实数据；队列的 `unacked`、`oldest_seconds` 不再是 0，由 im-worker 的进度推算。字段没有变化 |

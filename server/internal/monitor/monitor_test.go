@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"slices"
@@ -26,23 +27,43 @@ type auditor struct{ got []auth.AuditEntry }
 
 func (a *auditor) Record(_ context.Context, e auth.AuditEntry) { a.got = append(a.got, e) }
 
+// fakeMeter 是队列的统计。
+type fakeMeter struct {
+	stats []task.QueueStat
+	err   error
+}
+
+func (m *fakeMeter) Queues(context.Context, []task.QueueConfig, time.Time) ([]task.QueueStat, error) {
+	return m.stats, m.err
+}
+
+// fakeIndex 是搜索索引的状态。
+type fakeIndex struct{ st protocol.MonitorSearch }
+
+func (x *fakeIndex) Status(context.Context) (protocol.MonitorSearch, []protocol.MonitorSearchIndex, error) {
+	return x.st, []protocol.MonitorSearchIndex{{Name: "im-file-all"}}, nil
+}
+
 type env struct {
 	conn  *sql.DB
 	audit *auditor
 	h     *gin.Engine
+	svc   *Service
+	meter *fakeMeter
+	index *fakeIndex
 	kicks int
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{conn: mysqltest.New(t), audit: &auditor{}}
+	e := &env{conn: mysqltest.New(t), audit: &auditor{}, meter: &fakeMeter{}, index: &fakeIndex{}}
 	reg := task.NewRegistry()
 	run := func(context.Context, *task.JobRun) (task.Result, error) { return task.Result{}, nil }
 	reg.AddJob(task.Job{Kind: "retention", Label: "保留期清理", At: "01:00", Run: run, Enabled: func(context.Context, time.Time) (bool, error) { return false, nil }})
 	reg.AddJob(task.Job{Kind: "blob_gc", Label: "回收没有引用的文件", At: "03:30", Run: run})
 	reg.AddJob(task.Job{Kind: "search_reindex", Label: "搜索索引重建", Run: run})
-	svc := New(Config{DB: e.conn, Registry: reg, Topology: task.DefaultTopology(), Kick: func() { e.kicks++ }, Auditor: e.audit, Now: func() time.Time { return t0 }})
-	e.h = httpapi.NewRouter(NewHandler(svc, nil, func(*gin.Context) int64 { return 9 }).Register)
+	e.svc = New(Config{DB: e.conn, Registry: reg, Topology: task.DefaultTopology(), Index: e.index, Meter: e.meter, Kick: func() { e.kicks++ }, Auditor: e.audit, Now: func() time.Time { return t0 }})
+	e.h = httpapi.NewRouter(NewHandler(e.svc, nil, func(*gin.Context) int64 { return 9 }).Register)
 	e.exec(t, "INSERT INTO users (id, username, display_name, source, password_hash, status, created_at, updated_at) VALUES (9, 'it0009', '王强', 'manual', '', 'active', ?, ?)", t0, t0)
 	return e
 }
@@ -189,5 +210,29 @@ func TestJobs(t *testing.T) {
 	}
 	if p := plan.Items[2]; !p.Enabled || p.NextRunAt != nil || p.LastRun == nil || p.LastRun.Status != "running" {
 		t.Errorf("不定时的 = %+v", p)
+	}
+}
+
+// 搜索状态：延迟按队列里最早没做完的算；逐索引的对账结果取最近一次的；队列统计不了时其余照常。
+func TestSearchStatus(t *testing.T) {
+	e := newEnv(t)
+	e.index.st = protocol.MonitorSearch{Health: "green", DocCount: 5}
+	e.meter.stats = []task.QueueStat{{Unfinished: 90 * time.Second}}
+	var st protocol.MonitorSearchStatus
+	if code := e.call(t, "GET", "/search/status", "", &st); code != 200 || st.Search != (protocol.MonitorSearch{Health: "green", DocCount: 5, LagSeconds: 90}) ||
+		len(st.Indices) != 1 || st.LastReconcile != nil || st.LastReindex != nil || st.ReconcileItems == nil {
+		t.Errorf("没对账过 = %d %+v", code, st)
+	}
+	e.exec(t, "INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('search_reconcile', 'schedule', 'succeeded', ?, ?, ?)", t0, t0,
+		`{"items": [{"index": "im-file-all", "mysql_count": 7, "es_count": 6, "missing": 1, "extra": 0, "action": "repaired"}]}`)
+	e.meter.stats, e.meter.err = nil, errors.New("RabbitMQ 停着")
+	st = protocol.MonitorSearchStatus{}
+	if code := e.call(t, "GET", "/search/status", "", &st); code != 200 || st.Search.LagSeconds != 0 || st.LastReconcile == nil ||
+		len(st.ReconcileItems) != 1 || st.ReconcileItems[0] != (protocol.MonitorReconcileItem{Index: "im-file-all", MySQLCount: 7, ESCount: 6, Missing: 1, Action: "repaired"}) {
+		t.Errorf("对账过 = %d %+v", code, st)
+	}
+	e.svc.Index = nil
+	if code := e.call(t, "GET", "/search/status", "", &st); code != 200 || st.Search.Health != protocol.MonitorESUnavailable || len(st.Indices) != 0 {
+		t.Errorf("没有配置 = %d %+v", code, st)
 	}
 }
