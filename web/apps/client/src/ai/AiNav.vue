@@ -1,10 +1,12 @@
 <script setup lang="ts">
-/** AI 助手的二级栏（原型 AI 的 .cl）：新对话、按时间分组的对话列表，底部是今日额度。 */
+/** AI 助手的二级栏（原型 AI 的 .cl）：新对话、模式（对话、问文件库）、按时间分组的对话列表，底部是今日额度。 */
 import { computed, onBeforeUnmount, ref } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
-import { aiQuotaPct } from '../im/ai'
+import { aiMode, aiQuotaPct } from '../im/ai'
 import { activeConvId, aiConvs, newAiChat, openConversation } from '../im/session'
 import { groupChats } from './chats'
+
+const MODES = [{ id: 'chat', name: '对话', icon: 'chat' }, { id: 'kb', name: '知识库问答', icon: 'book' }] as const
 
 const now = ref(Date.now())
 const clock = setInterval(() => (now.value = Date.now()), 60_000)
@@ -32,6 +34,24 @@ const tone = computed(() => (pct.value === undefined || pct.value < 80 ? '' : pc
             name="plus"
             :size="16"
           />新对话
+        </button>
+      </div>
+      <div
+        class="seg sgf"
+        role="group"
+        aria-label="模式"
+      >
+        <button
+          v-for="m in MODES"
+          :key="m.id"
+          type="button"
+          :aria-pressed="aiMode === m.id"
+          @click="aiMode = m.id"
+        >
+          <ImIcon
+            :name="m.icon"
+            :size="16"
+          />{{ m.name }}
         </button>
       </div>
     </div>
@@ -97,6 +117,14 @@ const tone = computed(() => (pct.value === undefined || pct.value < 80 ? '' : pc
 </template>
 
 <style scoped>
+.sgf {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.sgf > button {
+  justify-content: center;
+  white-space: nowrap;
+}
 .cv {
   overflow-y: auto;
 }

@@ -95,7 +95,10 @@ const emit = defineEmits<{
           />停止生成
         </button>
       </template>
-      <template v-else>
+      <span
+        v-else
+        class="ops"
+      >
         <template v-if="actions && !vm.live">
           <button
             type="button"
@@ -129,7 +132,7 @@ const emit = defineEmits<{
             :size="14"
           />重新生成
         </button>
-      </template>
+      </span>
     </div>
   </section>
 </template>
@@ -208,6 +211,11 @@ const emit = defineEmits<{
   font-size: 12px;
   line-height: 18px;
   color: var(--ink3);
+}
+.ops {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
 }
 .aib .btn-g {
   border-color: transparent;

@@ -18,10 +18,25 @@ export const aiStatus = shallowRef<AIStatusResponse>()
 export const aiQuotaPct = ref<number>()
 /** AI 助手的应用 ID；拿到之前 AI 对话按普通应用会话显示。 */
 export const aiAppId = ref<number>()
-/** 对话能选的模型，默认的在最前；还没取到、只有默认的一个时不给选。 */
-export const aiModels = shallowRef<AIModelOption[]>([])
-/** 选了哪个模型；没选用默认的。 */
-export const pickedModel = ref<string>()
+/** AI 助手页现在用哪种模式提问：对话，或问文件库。 */
+export type AiMode = 'chat' | 'kb'
+export const aiMode = ref<AiMode>('chat')
+/** 问文件库时指定的空间；空的是全部有权限的。 */
+export const kbSpaces = ref<number[]>([])
+const modelsOf = shallowRef<Partial<Record<AiMode, AIModelOption[]>>>({})
+const picks = ref<Partial<Record<AiMode, string>>>({})
+/** 现在的模式能选的模型，默认的在最前；还没取到、只有默认的一个时不给选。 */
+export const aiModels = computed({
+  get: () => modelsOf.value[aiMode.value] ?? [],
+  set: (models) => (modelsOf.value = { ...modelsOf.value, [aiMode.value]: models }),
+})
+/** 现在的模式选了哪个模型；没选用默认的。 */
+export const pickedModel = computed({
+  get: () => picks.value[aiMode.value],
+  set: (id) => (picks.value = { ...picks.value, [aiMode.value]: id }),
+})
+/** 某种模式选了哪个模型。 */
+export const pickOf = (mode: string): string | undefined => picks.value[mode as AiMode]
 
 let statusAt = 0
 let modelsAt = 0
@@ -55,8 +70,11 @@ export function stopAi(): void {
   save = undefined
   statusAt = modelsAt = 0
   aiTaskList.value = []
-  aiModels.value = []
-  aiStatus.value = aiQuotaPct.value = aiAppId.value = pickedModel.value = undefined
+  modelsOf.value = {}
+  picks.value = {}
+  aiMode.value = 'chat'
+  kbSpaces.value = []
+  aiStatus.value = aiQuotaPct.value = aiAppId.value = undefined
 }
 
 /** 桌面端：应用 ID 存一份在本机，连不上服务器时启动也认得出 AI 对话。 */
@@ -94,10 +112,11 @@ export async function refreshModels(force = false): Promise<void> {
   const mine = gen
   modelsAt = Date.now()
   try {
-    const res = await im.ai.models('chat')
+    const { items } = await im.ai.models()
     if (mine !== gen) return
-    aiModels.value = res.items[0]?.models ?? []
-    if (!aiModels.value.some((m) => m.model_id === pickedModel.value)) pickedModel.value = undefined
+    const modes = ['chat', 'kb'] as const
+    modelsOf.value = Object.fromEntries(modes.map((mode) => [mode, items.find((f) => f.feature === mode)?.models ?? []]))
+    picks.value = Object.fromEntries(modes.map((mode) => [mode, modelsOf.value[mode]!.find((m) => m.model_id === picks.value[mode])?.model_id]))
   } catch {
     if (mine === gen) modelsAt = 0
   }
@@ -123,12 +142,15 @@ export function useAiStatus(models = true): void {
   onScopeDispose(() => clearInterval(timer))
 }
 
-/** 提问带的选项：没选模型时不带，从首选的开始。was 是重发的提问原来的：没另选时仍用原来的模型，已经不能选的除外——首选可能是公网模型。 */
+/** 提问带的选项：重发的仍按原来的模式和检索范围。没选模型时不带，从首选的开始。was 是重发的提问原来的：没另选时仍用原来的模型，已经不能选的除外——首选可能是公网模型。 */
 export function askOptions(was?: AskOptions): AskOptions {
+  const mode = was ? (was.kb ? 'kb' : 'chat') : aiMode.value
+  const models = modelsOf.value[mode] ?? []
   const old = was?.model_id
-  const kept = old && (!aiModels.value.length || aiModels.value.some((m) => m.model_id === old)) ? old : undefined
-  const model_id = pickedModel.value ?? kept
-  return model_id ? { model_id } : {}
+  const kept = old && (!models.length || models.some((m) => m.model_id === old)) ? old : undefined
+  const model_id = pickOf(mode) ?? kept
+  const kb = was ? was.kb : mode === 'kb' ? (kbSpaces.value.length ? { space_ids: [...kbSpaces.value] } : {}) : undefined
+  return { ...(model_id && { model_id }), ...(kb && { kb }) }
 }
 
 /** 问文件库的提问：写进 AI 对话，任务由这里登记。 */
@@ -150,7 +172,7 @@ export async function askKb({ msgId, convId, content, ask }: OutgoingMessage): P
 /** 提问会用的模型：选了的，或默认的。 */
 export const chatModel = computed(() => {
   const picked = aiModels.value.find((m) => m.model_id === pickedModel.value) ?? aiModels.value[0]
-  return picked ?? aiStatus.value?.features.find((f) => f.feature === 'chat')?.model
+  return picked ?? aiStatus.value?.features.find((f) => f.feature === aiMode.value)?.model
 })
 
 /** 一项能力可能用到第三方公网模型：首选就是，或首选用不了时会改用。 */
@@ -162,4 +184,4 @@ export const PUBLIC_NOTE = '内容会脱敏后发给第三方模型'
 /** 群里 @AI 助手不能选模型。 */
 export const groupMayUsePublic = computed(() => mayUsePublic('chat'))
 /** AI 助手页还可能是自己选的。 */
-export const chatMayUsePublic = computed(() => groupMayUsePublic.value || !!chatModel.value?.is_public)
+export const chatMayUsePublic = computed(() => mayUsePublic(aiMode.value) || !!chatModel.value?.is_public)

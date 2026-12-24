@@ -159,8 +159,8 @@ export interface RowContext {
     /** 切换到直连的时间；没切到直连为 0。 */
     since: number
   }
-  /** AI 对话、有 AI 回答的群；canAsk：现在能重新生成；busy：已经在重新生成的提问。 */
-  ai?: { appId: number | undefined; group: boolean; canAsk: boolean; busy?: ReadonlySet<string> }
+  /** AI 对话、有 AI 回答的群；canAsk：这种模式现在能重新生成；busy：已经在重新生成的提问。 */
+  ai?: { appId: number | undefined; group: boolean; canAsk: (feature: string) => boolean; busy?: ReadonlySet<string> }
   /** 本机的图片：换成能给 images.ts 用的 ID。 */
   localImage?: (path: string) => number
 }
@@ -229,7 +229,7 @@ function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>
     text,
     caption: aiCaption(meta),
     canStop: false,
-    again: to && ctx.ai?.canAsk && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature, ...(meta.kb?.space_ids?.length && { spaceIds: meta.kb.space_ids }) } : undefined,
+    again: to && ctx.ai?.canAsk(meta.feature) && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature, ...(meta.kb?.space_ids?.length && { spaceIds: meta.kb.space_ids }) } : undefined,
     asked: to && ctx.ai?.group ? askedVM(to, byId, ctx) : undefined,
     ...(meta.sources?.length && { sources: meta.sources }),
   }

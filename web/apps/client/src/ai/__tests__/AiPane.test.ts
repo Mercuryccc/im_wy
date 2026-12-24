@@ -3,18 +3,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoredConversation, StoredMessage } from '@im/core'
 import { track, useFakeLayout } from '../../test/support'
 
-const h = vi.hoisted(() => ({ ask: vi.fn(), regenerate: vi.fn(), removeChat: vi.fn(), stopTask: vi.fn(), open: vi.fn(), create: vi.fn() }))
+const h = vi.hoisted(() => ({ ask: vi.fn(), regenerate: vi.fn(), removeChat: vi.fn(), stopTask: vi.fn(), open: vi.fn(), create: vi.fn(), source: vi.fn() }))
 
 vi.mock('../../client', () => ({ im: { serverNow: () => Date.now() } }))
 vi.mock('../../files/links', () => ({ openLink: vi.fn() }))
 vi.mock('../../chat/ForwardDialog.vue', () => ({ default: { props: ['msgIds', 'brief'], template: '<i class="fwd">{{ msgIds.join() }} {{ brief }}</i>' } }))
+vi.mock('../../preview/state', () => ({ openSource: h.source }))
+vi.mock('../KbRange.vue', () => ({ default: { props: ['modelValue', 'total'], template: '<i class="range">{{ modelValue.join() }}/{{ total }}</i>' } }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../im/direct', async () => ({ blockedOffline: () => false, connected: (await import('vue')).ref(true) }))
 vi.mock('../../im/ai', async () => {
   const { ref, shallowRef } = await import('vue')
   const problem = ref<string>()
   return {
-    problem, aiProblem: () => problem.value, aiAppId: ref(1), aiQuotaPct: ref(12), aiModels: ref([]), aiTaskList: shallowRef([]), pickedModel: ref(),
+    problem, aiProblem: () => problem.value, aiAppId: ref(1), aiMode: ref('chat'), kbSpaces: ref([]), aiStatus: ref({ kb_space_count: 4 }), aiQuotaPct: ref(12), aiModels: ref([]), aiTaskList: shallowRef([]), pickedModel: ref(),
     chatModel: ref({ name: 'qwen', provider: '单位大模型平台', is_public: false }), chatMayUsePublic: ref(false), askOptions: () => ({}), useAiStatus: () => undefined,
   }
 })
@@ -34,7 +36,7 @@ vi.mock('../chats', async (actual) => ({ ...(await actual<typeof import('../chat
 const { default: AiPane } = await import('../AiPane.vue')
 const { default: AiNav } = await import('../AiNav.vue')
 const session = (await import('../../im/session')) as unknown as { activeConvId: { value: number }; aiConvs: { value: StoredConversation[] }; activeMessages: { value: StoredMessage[] } }
-const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiTaskList: { value: unknown[] } }
+const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiMode: { value: string }; kbSpaces: { value: number[] }; aiTaskList: { value: unknown[] } }
 
 useFakeLayout(800)
 
@@ -61,6 +63,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   ai.problem.value = undefined
   ai.aiTaskList.value = []
+  ai.aiMode.value = 'chat'
+  ai.kbSpaces.value = []
 })
 
 describe('AI 助手的聊天区', () => {
@@ -87,6 +91,23 @@ describe('AI 助手的聊天区', () => {
     await flushPromises()
     await click(w, '停止生成')
     expect(h.stopTask.mock.calls[0]![0]).toBe('t2')
+  })
+
+  it('问文件库：新对话写明检索几个空间；打开以前的对话接着用它的模式和检索范围，出处点了打开预览', async () => {
+    ai.aiMode.value = 'kb'
+    const fresh = await open(0)
+    expect([fresh.get('.pnh p').text(), fresh.get('.emp b').text(), fresh.get('.range').text()]).toEqual(['知识库问答 · 检索你有权限的 4 个空间', '想从文件库里找什么？', '/4'])
+    ai.aiMode.value = 'chat'
+    const sources = [1, 2].map((no) => ({ no, file_id: 5600 + no, file_name: `制度${no}.pdf`, space_id: 3, space_name: '信息技术部空间', page: no, snippet: '……' }))
+    const kb = msg('a1', 2, { ...answer, ai: { ...answer.ai!, feature: 'kb', kb: { space_ids: [3], space_count: 1 }, sources } })
+    session.aiConvs.value = [{ ...chat, last_msg: kb }]
+    session.activeMessages.value = [msg('q1', 1), kb]
+    session.activeConvId.value = 3120
+    const w = track(mount(AiPane, { attachTo: document.body }))
+    await flushPromises()
+    expect([ai.aiMode.value, ai.kbSpaces.value, w.get('.pnh p').text().split(' · ').at(-1)]).toEqual(['kb', [3], '检索指定的 1 个空间'])
+    await w.findAll('.cite')[1]!.trigger('click')
+    expect(h.source.mock.calls[0]![0]).toEqual(sources[1])
   })
 
   it('用不了：输入区换成原因，历史照常看，不能重新生成', async () => {
@@ -118,4 +139,6 @@ it('对话列表：分组、未读、今日额度；新对话', async () => {
   expect(h.open).toHaveBeenCalledWith(3120, 'ai')
   await w.get('.clt button').trigger('click')
   expect(h.create).toHaveBeenCalledTimes(1)
+  await w.findAll('.sgf button')[1]!.trigger('click')
+  expect([ai.aiMode.value, w.get('.sgf [aria-pressed=true]').text()]).toEqual(['kb', '知识库问答'])
 })

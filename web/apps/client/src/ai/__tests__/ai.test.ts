@@ -21,7 +21,7 @@ const h = vi.hoisted(() => {
       },
     })
   const ws = vi.fn<(t: string, d: Record<string, unknown>) => Promise<unknown>>()
-  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), summary: vi.fn(), writing: vi.fn(), task: vi.fn(), stop: vi.fn() }
+  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), askKb: vi.fn(), summary: vi.fn(), writing: vi.fn(), task: vi.fn(), stop: vi.fn() }
   const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [], ai, wsRequest: ws }
   const im = new Proxy(own, { get: (t, key) => (key in t ? t[key as string] : deep(`im.${String(key)}`)) })
   const emit = (name: string, v: unknown) => [...(on[name] ?? [])].forEach((cb) => cb(v as never))
@@ -148,6 +148,38 @@ describe('提问', () => {
     session.newAiChat()
     h.ai.createChat.mockRejectedValueOnce(new ApiError(429, 'rate_limited', '新建太频繁'))
     expect([await chats.ask('问题'), toasted()]).toEqual([false, ['新建太频繁']])
+  })
+
+  it('问文件库：带着检索范围和这种模式选的模型；没被接受的重发仍问文件库；重新生成在原来的空间里找', async () => {
+    await openConversation(3120)
+    ai.pickedModel.value = '3:deepseek-chat' // 对话模式选的，不带过去
+    ai.aiMode.value = 'kb'
+    ai.kbSpaces.value = [3]
+    ai.pickedModel.value = '1:kb'
+    const asked = () => h.ai.askKb.mock.calls.map(([req]) => req)
+    const accept = (req: { msg_id: string; question: string }) => ({ task_id: 'k1', state: 'streaming', question: { id: req.msg_id, seq: 9, hlc: '117942505439232900', sender_id: 9, created_at: '2026-12-24T01:00:00Z', content: { text: req.question } } })
+    h.ai.askKb.mockRejectedValueOnce(new ApiError(429, 'ai_queue_full', '排队的人太多')).mockImplementation(async (req) => accept(req))
+    await chats.ask('怎么报销')
+    await settle()
+    const sent = session.activeMessages.value.at(-1)!
+    expect(sent.local).toMatchObject({ status: 'failed', error: '排队的人太多' })
+    ai.aiMode.value = 'chat' // 重发以前换了模式
+    ai.kbSpaces.value = []
+    chats.resendAsk(sent.id)
+    await settle()
+    const req = { question: '怎么报销', conv_id: 3120, msg_id: sent.id, space_ids: [3], model_id: '1:kb' }
+    expect([asked(), h.ws.mock.calls.filter(([t]) => t === 'msg.send')]).toEqual([[req, req], []])
+    expect(ai.aiTasks.get('k1')).toMatchObject({ feature: 'kb', convId: 3120, spaceIds: [3], replyTo: { msg_id: sent.id, seq: 9 } })
+    ai.aiTasks.clear()
+    h.ai.regenerate.mockResolvedValueOnce({ task_id: 'k2', state: 'streaming' })
+    await chats.regenerate({ msgId: sent.id, feature: 'kb', spaceIds: [3] })
+    expect(h.ai.regenerate).toHaveBeenLastCalledWith({ msg_id: sent.id, feature: 'kb', space_ids: [3], model_id: '1:kb' })
+    ai.aiTasks.clear()
+    ai.pickedModel.value = undefined
+    ai.aiMode.value = 'kb'
+    ai.pickedModel.value = undefined
+    expect(ai.askOptions()).toEqual({ kb: {} })
+    ai.aiMode.value = 'chat'
   })
 
   it('没被接受：马上标失败，写明原因', async () => {
@@ -601,5 +633,11 @@ describe('可用状态', () => {
     h.ai.models.mockResolvedValueOnce({ items: [{ feature: 'chat', models: [model('a')] }] })
     await ai.refreshModels(true)
     expect([ai.pickedModel.value, ai.chatModel.value?.name]).toEqual([undefined, 'a'])
+    // 两种模式各有各的
+    h.ai.models.mockResolvedValueOnce({ items: [{ feature: 'chat', models: [model('a')] }, { feature: 'kb', models: [model('k')] }] })
+    await ai.refreshModels(true)
+    ai.aiMode.value = 'kb'
+    expect(ai.aiModels.value.map((m) => m.model_id)).toEqual(['k'])
+    ai.aiMode.value = 'chat'
   })
 })
