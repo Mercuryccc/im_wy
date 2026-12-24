@@ -121,7 +121,7 @@ func (s *Service) openWorkbench(ctx context.Context, app *protocol.OpenApp, code
 			return none, err
 		}
 	}
-	s.Sessions.ended(ctx, ended, auth.SSOEndSwitched, false, ip)
+	s.Sessions.ended(ctx, ended, auth.SSOEnd{Reason: auth.SSOEndSwitched, IP: ip})
 	s.recordLogin(ctx, a)
 	return ck, nil
 }

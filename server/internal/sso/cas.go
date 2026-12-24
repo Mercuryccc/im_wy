@@ -177,9 +177,18 @@ func (s *Service) validateTicket(ctx context.Context, service, ticket string, re
 func (h *Handler) casLogout(c *gin.Context) {
 	ctx, s := c.Request.Context(), h.svc
 	c.Header("Cache-Control", "no-store")
+	end, to := auth.SSOEnd{Cookie: cookie(c), Reason: endCAS, IP: c.ClientIP(), At: s.now()}, "/login"
+	if service := c.Query("service"); service != "" {
+		app, err := s.Apps.CASApp(ctx, service)
+		if err != nil {
+			s.Log.ErrorContext(ctx, "退出后要跳去的地址没能核对", "err", err)
+		} else if app != nil {
+			end.AppID, to = app.ID, service
+		}
+	}
 	done := func() {}
 	err := s.inTx(ctx, func(q *db.Queries) (err error) {
-		done, err = s.Sessions.End(ctx, q, auth.SSOEnd{Cookie: cookie(c), Reason: endCAS, IP: c.ClientIP(), At: s.now()})
+		done, err = s.Sessions.End(ctx, q, end)
 		return err
 	})
 	if err != nil {
@@ -188,14 +197,5 @@ func (h *Handler) casLogout(c *gin.Context) {
 	}
 	done()
 	auth.SetSSOCookie(c, "", -1)
-	to := "/login"
-	if service := c.Query("service"); service != "" {
-		app, err := s.Apps.CASApp(ctx, service)
-		if err != nil {
-			s.Log.ErrorContext(ctx, "退出后要跳去的地址没能核对", "err", err)
-		} else if app != nil {
-			to = service
-		}
-	}
 	c.Redirect(http.StatusFound, to)
 }

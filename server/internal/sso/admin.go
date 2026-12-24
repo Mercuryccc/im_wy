@@ -198,5 +198,12 @@ func (h *Handler) registerAdmin(r *gin.Engine) {
 		}
 		return v, h.svc.setSettings(c.Request.Context(), who, v)
 	})
+	handle(http.MethodGet, "/logins", func(c *gin.Context, who Actor) (any, error) {
+		var q protocol.SSOLoginsQuery
+		if c.ShouldBindQuery(&q) != nil {
+			return nil, invalidFields(map[string]string{"query": "invalid"})
+		}
+		return h.svc.logins(c.Request.Context(), who, q)
+	})
 	handle(http.MethodPost, "/keys/rotate", func(c *gin.Context, who Actor) (any, error) { return h.svc.rotate(c.Request.Context(), who) })
 }

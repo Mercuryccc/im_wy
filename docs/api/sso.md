@@ -578,7 +578,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | --- | --- | --- |
 | `sso.login` | 签发授权码或票据；统一登录页登录成功或失败；被拒绝（不在范围、账号停用、应用停用）；工作台免密打开 | 用户（工号不存在时记输入的工号）、应用、协议、方式（密码、已有会话、工作台）、IP、结果 |
 | `sso.code_exchange` | `/oauth2/token`、`/cas/*serviceValidate`；同一应用同一 IP 同样的失败 1 分钟只写一条，`client_id` 不存在时不写 | 应用、用户、IP、结果 |
-| `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
+| `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP；经 `/cas/logout` 退出、带着登记过的 `service` 时另有应用。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
 | `sso.logout_notify` | 每个接入系统的退出通知（`actor_role` 为 `system`），每试一次一条；同一条通知的几次 `target` 相同，都是 `sso_notice:<通知编号>` | 应用、用户、第几次、结果（`success`、`notify_retrying`、`notify_failed`）、对方返回的 HTTP 状态、耗时 |
 | `sso.session.cleanup` | 定时清理过期的单点登录会话（自动任务，`actor_role` 为 `system`）；没有要清理的不写 | 清理的会话数 |
 

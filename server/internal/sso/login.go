@@ -182,7 +182,7 @@ func (s *Service) login(ctx context.Context, req protocol.SSOLoginRequest, cooki
 	if err := s.KV.Del(context.WithoutCancel(ctx), requestKey(req.ReqID)); err != nil {
 		s.Log.WarnContext(ctx, "没能删除用过的登录请求，10 分钟后自动过期", "err", err)
 	}
-	s.Sessions.ended(ctx, ended, auth.SSOEndSwitched, false, ip)
+	s.Sessions.ended(ctx, ended, auth.SSOEnd{Reason: auth.SSOEndSwitched, IP: ip})
 	a.result = protocol.SSOResultSuccess
 	s.recordLogin(ctx, a)
 	return res, nil

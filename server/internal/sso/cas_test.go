@@ -177,7 +177,7 @@ func TestCASLoginErrors(t *testing.T) {
 
 func TestCASLogout(t *testing.T) {
 	e := newLoginEnv(t)
-	e.casApp(t, "cas", casService)
+	id := e.casApp(t, "cas", casService)
 	cookie, _, _ := e.open(t, login{userID: li, via: viaChat, deviceID: "d1"})
 	keep, _, _ := e.open(t, login{userID: li, via: viaChat, deviceID: "d2"})
 	for _, x := range []struct{ path, want string }{
@@ -189,6 +189,9 @@ func TestCASLogout(t *testing.T) {
 	}
 	e.alive(t, false, cookie)
 	e.alive(t, true, keep)
+	if e.audits[0].Detail["app_id"] != id {
+		t.Errorf("要记从哪个系统退出的：%+v", e.audits[0])
+	}
 	e.ended(t, "cas_logout", false, 1)
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, httptest.NewRequest("GET", "/cas/logout", nil))

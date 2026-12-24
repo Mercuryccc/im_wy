@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`/api/v1/admin/robots` 和 `/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），`GET /api/v1/admin/sso`、`PUT …/settings`、`POST …/keys/rotate` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`/api/v1/admin/robots` 和 `/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），`GET /api/v1/admin/sso`、`PUT …/settings`、`POST …/keys/rotate`、`GET …/logins` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -480,7 +480,7 @@
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `from`、`to` | string | 否 | 时间范围，不传时为最近 24 小时 |
+| `from`、`to` | string | 否 | 时间范围，规则同「调用记录」：都不传时为最近 24 小时，只传 `to` 时从它往前 24 小时，最早 90 天前 |
 | `app_id` | number | 否 | 应用的数字 ID |
 | `result` | string | 否 | `success` 或 `failed`（含被拒绝和通知失败） |
 | `limit`、`cursor` | — | 否 | 游标分页 |
@@ -493,7 +493,7 @@
 | `at` | string | 时间 |
 | `user` | object \| null | 用户 `UserRef`；工号不存在时为 null |
 | `username` | string | 输入的工号（`user` 为 null 时用它显示） |
-| `app` | object \| null | 接入系统 `id`、`name`；会话结束（`logout`）不是由某个接入系统发起时（例如退出聊天）为 null |
+| `app` | object \| null | 接入系统 `id`、`name`；会话结束（`logout`）只在经 `/cas/logout` 退出、带着登记过的 `service` 时有，其余（例如退出聊天）为 null |
 | `protocol` | string | `oidc` 或 `cas`；`app` 为 null 时不出现 |
 | `event` | string | `login`（登录）、`logout`（单点登录会话结束）、`logout_notify`（退出通知） |
 | `method` | string | 登录方式：`password`（输入密码）、`session`（已有会话）、`workbench`（工作台免密打开）；非登录事件不出现 |
@@ -510,8 +510,11 @@
 | `app_unavailable` | 应用已停用 |
 | `notify_retrying` | 通知失败，重试中 |
 | `notify_failed` | 通知失败 |
+| `ip_not_allowed`、`registration_pending`、`registration_rejected`、`password_change_required` | 统一登录页返回的同名错误码（[sso.md](../sso.md#操作日志)），文案同登录页 |
 
 - 只含时间、人员、应用、事件、结果、IP，不含消息内容，最近 90 天。
+- 一条退出通知试了几次也只列一条：`id`、`at` 取第一次的，`result` 是最近一次的。
+- `rejected` 是除 `success` 以外的条数，含密码错误和通知失败。
 - 页面右上的“操作日志”打开后台的操作日志页（[audit.md](audit.md)），按 `sso.` 开头的动作筛选。
 
 ## 群主和群管理员：群机器人

@@ -44,6 +44,7 @@ type SSOEnd struct {
 	ByAdmin bool     // 管理员的操作引起的
 	IP      string
 	At      time.Time
+	AppID   int64 // 从哪个接入系统退出的，不知道时为 0
 }
 
 // SSOEndSwitched 是这个浏览器换了别人登录时的 Reason。

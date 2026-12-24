@@ -68,6 +68,8 @@ type Querier interface {
 	CopyFileToSpace(ctx context.Context, arg CopyFileToSpaceParams) (sql.Result, error)
 	// 为公告新建一条附件记录，引用同一个 blob：从文件库选的，和已经用在别的公告、草稿里的。
 	CopyNoticeFile(ctx context.Context, arg CopyNoticeFileParams) (sql.Result, error)
+	// 同样条件的有多少条，其中多少条没成功。
+	CountAppRecords(ctx context.Context, arg CountAppRecordsParams) (CountAppRecordsRow, error)
 	// 保留期预估：早于截止时间上传的聊天文件记录数和总字节数（去重前）。
 	CountChatFilesBefore(ctx context.Context, createdAt time.Time) (CountChatFilesBeforeRow, error)
 	// 一条退出通知（target 是 sso_notice:<任务 ID>）已经试过几次。
@@ -77,8 +79,6 @@ type Querier interface {
 	// 保留期预估：早于截止时间的消息条数，走 idx_messages_created。
 	CountMessagesBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	CountNoticeDrafts(ctx context.Context, authorID int64) (int64, error)
-	// 符合条件的调用记录有多少条，其中多少条没成功。
-	CountOpenCalls(ctx context.Context, arg CountOpenCallsParams) (CountOpenCallsRow, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
@@ -319,6 +319,10 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
+	// 从新到旧读和应用有关的日志（调用记录、单点登录记录）。一条退出通知试了几次就有几条日志、target 相同，合并成一条：位置取第一次的 l，内容取最近一次的 r。
+	// detail 是键按字典序排好的紧凑 JSON，值里的引号写成 \"，所以按 "result":"success" 找不会认错。应用记在哪里：open. 开头的是 actor_id，
+	// sso.login 是 target，其余在 detail 里（app_mark 是 "app_id":ID,）。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
+	ListAppRecords(ctx context.Context, arg ListAppRecordsParams) ([]ListAppRecordsRow, error)
 	// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
 	ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error)
 	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
@@ -339,9 +343,6 @@ type Querier interface {
 	// 全部群的在会话中的成员。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
-	// 调用记录：从新到旧读操作日志里的这些动作。result 为空时不限，success 之外的都算没成功。detail 是键按字典序排好的紧凑 JSON，
-	// 值里的引号写成 \"，所以按 "result":"success" 找不会认错。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
-	ListOpenCalls(ctx context.Context, arg ListOpenCallsParams) ([]ListOpenCallsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
 	// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
 	ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) ([]ListP2PDevicesRow, error)

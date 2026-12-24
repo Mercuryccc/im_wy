@@ -77,26 +77,5 @@ UPDATE apps SET last_called_at = ? WHERE id = ?;
 -- name: UsersByEmail :many
 SELECT id, email FROM users WHERE email IN (sqlc.slice(emails));
 
--- name: ListOpenCalls :many
--- 调用记录：从新到旧读操作日志里的这些动作。result 为空时不限，success 之外的都算没成功。detail 是键按字典序排好的紧凑 JSON，
--- 值里的引号写成 \"，所以按 "result":"success" 找不会认错。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
-SELECT l.id, l.at, l.actor_id, l.summary, l.detail, l.ip, COALESCE(a.name, '') AS app_name
-FROM audit_log l
-LEFT JOIN apps a ON a.id = l.actor_id
-WHERE l.action IN (sqlc.slice(actions)) AND l.at >= sqlc.arg(from_at) AND l.at < sqlc.arg(to_at)
-  AND (sqlc.arg(app_id) = 0 OR l.actor_id = sqlc.arg(app_id))
-  AND (sqlc.arg(result) = '' OR (INSTR(l.detail, '"result":"success"') > 0) = (sqlc.arg(result) = 'success'))
-  AND l.at <= sqlc.arg(cursor_at) AND (l.at < sqlc.arg(cursor_at) OR l.id < sqlc.arg(cursor_id))
-ORDER BY l.at DESC, l.id DESC
-LIMIT ?;
-
--- name: CountOpenCalls :one
--- 符合条件的调用记录有多少条，其中多少条没成功。
-SELECT COUNT(*) AS total, COUNT(CASE WHEN INSTR(l.detail, '"result":"success"') = 0 THEN 1 END) AS failed
-FROM audit_log l
-WHERE l.action IN (sqlc.slice(actions)) AND l.at >= sqlc.arg(from_at) AND l.at < sqlc.arg(to_at)
-  AND (sqlc.arg(app_id) = 0 OR l.actor_id = sqlc.arg(app_id))
-  AND (sqlc.arg(result) = '' OR (INSTR(l.detail, '"result":"success"') > 0) = (sqlc.arg(result) = 'success'));
-
 -- name: OpenCallAction :one
 SELECT action FROM audit_log WHERE id = ? AND action IN (sqlc.slice(actions));

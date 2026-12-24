@@ -131,3 +131,67 @@ func TestRotate(t *testing.T) {
 		t.Errorf("到期后 = %+v", v.Keys)
 	}
 }
+
+func TestLogins(t *testing.T) {
+	e := newOIDCEnv(t)
+	e.now = time.Now().UTC().Truncate(time.Millisecond)
+	oidc, cas := e.app(t, "test", false), e.casApp(t, "cas", casService)
+	at := e.now.Add(-time.Hour)
+	add := func(action string, actor int64, target, detail string) int64 {
+		at = at.Add(time.Minute)
+		return e.logged(t, at, action, actor, target, "x", detail)
+	}
+	mark := fmt.Sprintf(`"app_id":%d,"app_name":"早先的名字"`, cas)
+	first := add("sso.login", li, fmt.Sprintf("app:%d", oidc), `{"app_name":"早先的名字","method":"password","protocol":"oidc","result":"success","username":"IT0021"}`)
+	notice := add("sso.logout_notify", 0, "sso_notice:a", `{`+mark+`,"attempts":1,"protocol":"cas","result":"notify_retrying","user_id":21,"username":"IT0021"}`)
+	add("sso.login", 0, fmt.Sprintf("app:%d", cas), `{"method":"password","protocol":"cas","result":"wrong_password","username":"IT9999"}`)
+	add("sso.logout", 0, "user:35", `{"apps":1,"reason":"account_disabled","result":"success","username":"IT0035"}`)
+	add("sso.logout", li, "user:21", fmt.Sprintf(`{"app_id":%d,"apps":1,"reason":"cas_logout","result":"success","username":"IT0021"}`, cas))
+	add("sso.logout_notify", 0, "sso_notice:a", `{`+mark+`,"attempts":2,"protocol":"cas","result":"notify_failed","user_id":21,"username":"IT0021"}`)
+	add("sso.code_exchange", li, "app:1", `{"result":"success"}`)
+	e.logged(t, e.now.Add(-25*time.Hour), "sso.login", li, fmt.Sprintf("app:%d", oidc), "", `{"result":"success","username":"IT0021"}`)
+
+	list := func(query string) (out protocol.SSOLoginsResponse) {
+		t.Helper()
+		e.admin(t, "GET", "/logins?"+query, "", "", &out)
+		return out
+	}
+	all := list("")
+	if all.Total != 5 || all.Rejected != 2 || len(all.Items) != 5 || all.NextCursor != "" {
+		t.Fatalf("最近 24 小时 = %+v", all)
+	}
+	user, casRef := &protocol.UserRef{ID: li, DisplayName: "李想"}, &protocol.OpenAppRef{ID: cas, Name: "测试系统 cas"}
+	want := []protocol.SSOLoginRecord{
+		{User: user, Username: "IT0021", App: casRef, Event: "logout", Result: "success"},
+		{User: &protocol.UserRef{ID: wang, DisplayName: "王强"}, Username: "IT0035", Event: "logout", Result: "success"},
+		{Username: "IT9999", App: casRef, Protocol: "cas", Event: "login", Method: "password", Result: "wrong_password"},
+		{ID: notice, User: user, Username: "IT0021", App: casRef, Protocol: "cas", Event: "logout_notify", Result: "notify_failed"},
+		{ID: first, User: user, Username: "IT0021", App: &protocol.OpenAppRef{ID: oidc, Name: "测试系统 test"}, Protocol: "oidc", Event: "login", Method: "password", Result: "success"},
+	}
+	for i, got := range all.Items {
+		if want[i].ID == 0 {
+			want[i].ID = got.ID
+		}
+		want[i].At, want[i].IP = got.At, "10.10.3.21"
+		if !reflect.DeepEqual(got, want[i]) {
+			t.Errorf("第 %d 条 = %+v，应为 %+v", i+1, got, want[i])
+		}
+	}
+	for query, n := range map[string][2]int{"result=failed": {2, 2}, "result=success": {3, 0}, fmt.Sprintf("app_id=%d", cas): {3, 2}, fmt.Sprintf("app_id=%d&result=failed", oidc): {0, 0},
+		"from=2020-01-01T00:00:00Z": {6, 2}} {
+		if got := list(query); got.Total != n[0] || got.Rejected != n[1] || len(got.Items) != n[0] {
+			t.Errorf("%s = %d 条，%d 条没成功，应为 %v", query, got.Total, got.Rejected, n)
+		}
+	}
+	e.audits = nil
+	one := list("limit=2")
+	if two := list("limit=2&cursor=" + one.NextCursor); len(two.Items) != 2 || two.Items[0].ID != all.Items[2].ID || two.Total != 5 {
+		t.Errorf("第二页 = %+v", two)
+	}
+	if l := e.audits[0]; len(e.audits) != 1 || l.Action != "sso.login_record.query" || l.ActorID != 9 || l.Role != "sysadmin" {
+		t.Errorf("翻页只写一条查看日志：%+v", e.audits)
+	}
+	for _, q := range []string{"app_id=-1", "app_id=x", "result=rejected", "limit=201", "cursor=x", "from=x"} {
+		e.admin(t, "GET", "/logins?"+q, "", "invalid_request", nil)
+	}
+}
