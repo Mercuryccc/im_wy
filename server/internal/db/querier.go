@@ -124,6 +124,8 @@ type Querier interface {
 	DeleteOutbox(ctx context.Context, ids []int64) error
 	// 工号的账号已由后台开通，已退回的申请作废：否则用它登录时一直提示申请被退回。
 	DeleteRejectedRegistration(ctx context.Context, username string) error
+	// 地址和签名密钥不留，名称留着给历史消息显示。
+	DeleteRobot(ctx context.Context, arg DeleteRobotParams) error
 	DeleteSharesInSpace(ctx context.Context, spaceID int64) (int64, error)
 	DeleteSharesOf(ctx context.Context, entryIds []int64) error
 	DeleteSharesToUser(ctx context.Context, userID int64) (int64, error)
@@ -574,6 +576,8 @@ type Querier interface {
 	SetPreview(ctx context.Context, arg SetPreviewParams) error
 	SetPreviewConverting(ctx context.Context, id []byte) error
 	SetPreviewRequeued(ctx context.Context, id []byte) error
+	SetRobotDisabled(ctx context.Context, arg SetRobotDisabledParams) error
+	SetRobotKey(ctx context.Context, arg SetRobotKeyParams) error
 	// 换签名密钥；关闭签名时为空。
 	SetRobotSign(ctx context.Context, arg SetRobotSignParams) error
 	// 目录项指向新的当前版本。
@@ -669,6 +673,7 @@ type Querier interface {
 	UpdateNoticeDraft(ctx context.Context, arg UpdateNoticeDraftParams) error
 	// 修改申请：内容整体替换，版本加 1；审核人、审核时间和退回原因按调用方给的值写（重新提交时清空）。
 	UpdateRegistration(ctx context.Context, arg UpdateRegistrationParams) error
+	UpdateRobot(ctx context.Context, arg UpdateRobotParams) error
 	UpdateUserAvatar(ctx context.Context, arg UpdateUserAvatarParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
 	UpdateVisibilityRule(ctx context.Context, arg UpdateVisibilityRuleParams) error

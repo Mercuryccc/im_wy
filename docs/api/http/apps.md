@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`GET`/`PUT /api/v1/admin/robots/settings`、`GET`/`POST /api/v1/convs/{conv_id}/robots`、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`GET`/`PUT /api/v1/admin/robots/settings`、`/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -578,7 +578,7 @@
 }
 ```
 
-- Webhook 地址里的服务器地址就是客户端访问本服务器用的地址（用域名访问得到域名，用 IP 访问得到 IP），两种写法都能推送。
+- Webhook 地址里的服务器地址就是客户端访问本服务器用的地址（用域名访问得到域名，用 IP 访问得到 IP），两种写法都能推送；重置地址时相同。
 - 检查顺序：群和身份 → 字段 → 全局设置和部门 → 上限。
 - 原型的添加对话框在“添加”前就显示 Webhook 地址；本接口在添加后才返回地址（地址随机器人创建），界面改为添加成功后显示地址和“复制”，提示“只显示这一次”。
 - 添加、删除机器人不在群里发系统提示；成员在群信息的机器人列表里能看到。
@@ -607,6 +607,7 @@
 | `credentials.sign_secret` | string | 只在 `sign_enabled` 从 false 改为 true 时出现：新生成的签名密钥，只显示一次 |
 
 - 关闭签名再打开会生成新的密钥，旧密钥作废。
+- 系统管理员全局关闭或本群所在部门不允许时不能修改；停用、启用、重置和删除不受影响。
 
 错误：同添加，另有 `not_found`（机器人不存在或不属于本群）。
 
@@ -615,6 +616,7 @@
 停用、启用。请求体无；响应 200：机器人对象。
 
 - 停用后推送返回 `robot_disabled`；启用后恢复。
+- 已经是要改成的状态时按成功返回，不写操作日志；系统管理员停用的，群里再停用一次仍算系统管理员停用的。
 - 系统管理员停用的机器人不能在这里启用：返回 403 `robot_disabled_by_admin`。
 
 ### POST /api/v1/convs/{conv_id}/robots/{robot_id}/reset-key
@@ -629,7 +631,7 @@
 
 删除机器人，响应 204。
 
-- 地址立即失效；机器人从列表消失。
+- 地址立即失效；机器人从列表消失。系统管理员停用的也可以删除。
 - 它已发出的消息保留，名称仍按 `GET /api/v1/apps/lookup` 取得（状态为 `deleted`）。
 
 ## 普通用户：应用和机器人信息
