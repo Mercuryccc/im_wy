@@ -119,6 +119,18 @@ func (h *Handler) registerRobots(r *gin.Engine) {
 		}
 		return h.svc.SetRobotSettings(c.Request.Context(), a, req)
 	}))
+	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) {
+		var q protocol.RobotAdminListQuery
+		if err := c.ShouldBindQuery(&q); err != nil {
+			return nil, invalidFields(map[string]string{"query": "invalid"})
+		}
+		return h.svc.AdminRobots(c.Request.Context(), q)
+	}))
+	for path, on := range map[string]bool{"/:robot_id/disable": false, "/:robot_id/enable": true} {
+		g.POST(path, h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+			return h.svc.AdminEnableRobot(c.Request.Context(), a, paramID(c, "robot_id"), on)
+		}))
+	}
 	g = r.Group("/api/v1/convs/:conv_id/robots", h.requireLogin)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
 		return h.svc.Robots(c.Request.Context(), a, paramID(c, "conv_id"))
@@ -227,7 +239,7 @@ func bindJSON(c *gin.Context, v any) error {
 }
 
 // lookup 按 ID 批量查应用和机器人的显示信息，任何已登录用户都能查。
-func (h *Handler) lookup(c *gin.Context, _ Actor) (any, error) {
+func (h *Handler) lookup(c *gin.Context, who Actor) (any, error) {
 	bad := map[string]string{}
 	apps, robots := queryIDs(c, "app_ids", bad), queryIDs(c, "robot_ids", bad)
 	if len(apps)+len(robots)+len(bad) == 0 {
@@ -237,7 +249,11 @@ func (h *Handler) lookup(c *gin.Context, _ Actor) (any, error) {
 		return nil, invalidFields(bad)
 	}
 	list, err := h.svc.Profiles(c.Request.Context(), apps)
-	return protocol.OpenLookupResponse{Apps: list, Robots: []protocol.RobotProfile{}}, err // 群机器人还没有实现
+	if err != nil {
+		return nil, err
+	}
+	bots, err := h.svc.RobotProfiles(c.Request.Context(), who.UserID, robots)
+	return protocol.OpenLookupResponse{Apps: list, Robots: bots}, err
 }
 
 // queryIDs 取重复传的 ID 参数，去掉重复的；不对时记进 bad。

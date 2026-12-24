@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`GET`/`PUT /api/v1/admin/robots/settings`、`/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`/api/v1/admin/robots` 和 `/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -368,7 +368,7 @@
 
 ### GET /api/v1/admin/robots
 
-全部群的机器人（原型 AdminApps“群机器人”），不含已删除的。
+全部群的机器人（原型 AdminApps“群机器人”），新添加的在前；不含已删除的，也不含已解散的群里的。
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -388,7 +388,8 @@
 
 系统管理员停用或恢复某个机器人。请求体无；响应 200：机器人对象。
 
-- 系统管理员停用的机器人 `disabled_by_admin` 为 true，群主和群管理员不能自行启用（返回 `robot_disabled_by_admin`），可以删除。
+- 系统管理员停用的机器人 `disabled_by_admin` 为 true，群主和群管理员不能自行启用（返回 `robot_disabled_by_admin`），可以删除。群里自己停用的，系统管理员还可以再停用一次，效果相同。
+- 已经是要改成的状态时按成功返回，不写操作日志。机器人不存在、已删除或所在群已解散时返回 `not_found`。
 
 ## 统一认证设置
 

@@ -22,6 +22,8 @@ type Querier interface {
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
+	// 后台的列表：没删除、所在群没解散的，新添加的在前；列同 ListRobots。conv_id 为 0、status 为空时不限。
+	AdminRobots(ctx context.Context, arg AdminRobotsParams) ([]AdminRobotsRow, error)
 	AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, error)
 	AlertsFiredSince(ctx context.Context, arg AlertsFiredSinceParams) ([]Alert, error)
 	AlertsResolvedSince(ctx context.Context, arg AlertsResolvedSinceParams) ([]Alert, error)
@@ -529,6 +531,8 @@ type Querier interface {
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
 	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
+	// 给普通用户看的机器人信息，含已删除的；只有 user_id 所在或曾经在的群里的。
+	RobotProfiles(ctx context.Context, arg RobotProfilesParams) ([]RobotProfilesRow, error)
 	// 现在的凭证成为旧凭证，只留一个：更早的旧凭证随之失效。
 	RotateAppSecret(ctx context.Context, arg RotateAppSecretParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error

@@ -149,6 +149,10 @@ func (s *Service) robots(ctx context.Context, convID, id int64) ([]protocol.Robo
 	if err != nil {
 		return nil, err
 	}
+	return s.toRobots(ctx, rows)
+}
+
+func (s *Service) toRobots(ctx context.Context, rows []db.ListRobotsRow) ([]protocol.Robot, error) {
 	snap, err := s.Org.Snapshot(ctx)
 	if err != nil {
 		return nil, err
