@@ -11,10 +11,18 @@ function fakeServer() {
   const s = {
     mode: 'up' as 'up' | 'down' | 'hang' | 'error',
     calls: [] as string[],
+    /** 退出接口收到的令牌。 */
+    revoked: [] as Array<string | undefined>,
     /** 浏览器里的 Cookie im_rt（页面读不到）。 */
     cookie: undefined as string | undefined,
     access: undefined as string | undefined,
     n: 0,
+    /** 只有退出接口出错。 */
+    failLogout: false,
+    /** 用这个令牌退出时出错。 */
+    failToken: undefined as string | undefined,
+    /** 只有刷新接口出错。 */
+    failRefresh: false,
     /** 暂停某个接口的响应，返回放行函数。 */
     gate: undefined as Promise<void> | undefined,
   }
@@ -36,6 +44,7 @@ function fakeServer() {
       return Response.json(loginOkBody({ access_token: s.access, refresh_token: s.cookie }))
     }
     if (path === 'refresh') {
+      if (s.failRefresh) return err(502, 'internal')
       const token = init?.body ? (JSON.parse(String(init.body)) as { refresh_token: string }).refresh_token : s.cookie
       if (!token || token !== s.cookie) return err(401, 'unauthorized')
       issue()
@@ -44,8 +53,10 @@ function fakeServer() {
       return Response.json(body)
     }
     if (path === 'logout') {
+      if (s.failLogout || (bearer && bearer === s.failToken)) return err(503, 'unavailable')
+      s.revoked.push(bearer)
       if (bearer === s.access) s.access = undefined
-      s.cookie = undefined
+      if (init?.credentials !== 'omit') s.cookie = undefined
       return new Response(null, { status: 204 })
     }
     return Response.json({ id: 9, username: 'IT0021', display_name: '王强', must_change_password: false, roles: [] })
@@ -66,6 +77,7 @@ async function signedIn(client = browser()) {
 beforeEach(() => {
   MockSocket.instances.length = 0
   localStorage.clear()
+  vi.stubGlobal('BroadcastChannel', undefined) // 前面测试留下的客户端不掺进来；几个标签页的情况见 tabs.test.ts
   vi.useFakeTimers()
 })
 afterEach(() => {
@@ -154,6 +166,21 @@ describe('退出登录', () => {
     expect(server.cookie).toBeUndefined()
   })
 
+  it('补退出时刷新接口出错：不拿已经换掉的令牌退出了事，记号和提示留着，下次再补', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    const pending: boolean[] = []
+    client.onLogoutPending((p) => pending.push(p))
+    server.failLogout = true // 刷新成功，手里的令牌已经换掉，退出却没成
+    await client.logout()
+    Object.assign(server, { failLogout: false, failRefresh: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([pending, localStorage.getItem(PENDING) !== null, server.cookie !== undefined]).toEqual([[true], true, true])
+    server.failRefresh = false
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([pending, server.access, server.cookie]).toEqual([[true, false], undefined, undefined])
+  })
+
   it('还没补上就重新登录：先吊销旧会话再登录，新会话不受影响', async () => {
     const server = fakeServer()
     const client = await signedIn()
@@ -162,12 +189,80 @@ describe('退出登录', () => {
     server.mode = 'up'
     server.calls.length = 0
     await signedIn(client)
-    expect(server.calls.slice(0, 3)).toEqual(['refresh', 'logout', 'login'])
+    expect(server.calls.slice(0, 4)).toEqual(['refresh', 'logout', 'logout', 'login']) // 凭 Cookie 换到的、退出时手里的都吊销
     expect(client.state).toBe('online')
     await vi.advanceTimersByTimeAsync(120_000)
     expect(client.state).toBe('online')
     expect(server.cookie).toBeDefined()
     await expect(browser().loadSession()).resolves.toBe('ok')
+  })
+
+  it('刷新接口出错、没补上就换人登录：用手里的令牌吊销前一个人的会话，不带 Cookie，不影响新登录的', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    const pending: boolean[] = []
+    client.onLogoutPending((p) => pending.push(p))
+    server.failRefresh = true
+    await client.logout()
+    await signedIn(client)
+    expect(server.revoked).toEqual(['at_1'])
+    expect([pending, server.access, server.cookie]).toEqual([[true, false], 'at_2', 'rt_2'])
+  })
+
+  it('换出了令牌、退出接口却一直出错，随后换人登录：换出来的也吊销', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.failLogout = true
+    await client.logout()
+    Object.assign(server, { failRefresh: true, failLogout: false })
+    await signedIn(client)
+    expect(server.revoked).toEqual(['at_2', 'at_1'])
+    expect([server.access, server.cookie]).toEqual(['at_3', 'rt_3'])
+  })
+
+  it('换出来的没能吊销：退出时手里的照样吊销', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.failLogout = true
+    await client.logout()
+    Object.assign(server, { failRefresh: true, failLogout: false, failToken: 'at_2' })
+    await signedIn(client)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(server.revoked).toEqual(['at_1'])
+    expect([server.access, server.cookie]).toEqual(['at_3', 'rt_3'])
+  })
+
+  it('还没补上就从统一登录页登录：先吊销再登录，以后打开聊天不会再退出一次', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.mode = 'down'
+    await client.logout()
+    server.mode = 'up'
+    server.calls.length = 0
+    const page = browser() // 统一登录页：刷新过的页面，不恢复聊天
+    await page.sso.login('sr_1', 'IT0021', 'Test1234')
+    expect(server.calls).toEqual(['refresh', 'logout', '/api/v1/sso/login'])
+    await expect(browser().loadSession()).resolves.toBe('anonymous')
+    expect(server.calls.filter((c) => c === 'logout')).toHaveLength(1)
+  })
+
+  it('从统一登录页登录：没有要补的只发登录，聊天不受影响；没补上的保留记号', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.calls.length = 0
+    await browser().sso.login('sr_1', 'IT0021', 'Test1234')
+    expect(server.calls).toEqual(['/api/v1/sso/login'])
+    expect(server.cookie).toBeDefined()
+    server.mode = 'down'
+    await client.logout()
+    await expect(browser().sso.login('sr_1', 'IT0021', 'Test1234')).rejects.toThrow()
+    expect(localStorage.getItem(PENDING)).not.toBeNull()
+    server.failLogout = true
+    server.mode = 'up'
+    server.calls.length = 0
+    await browser().sso.login('sr_1', 'IT0021', 'Test1234')
+    expect(server.calls).toEqual(['refresh', 'logout', '/api/v1/sso/login'])
+    expect(localStorage.getItem(PENDING)).not.toBeNull()
   })
 
   it('退出时正好在刷新令牌：晚到的新令牌不会把会话救活，也会被吊销', async () => {

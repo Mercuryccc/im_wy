@@ -19,6 +19,13 @@ export const ICONS = {
   files: { body: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>' },
   spark: { body: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>' },
   sliders: { body: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>' },
+  // ---- AI 写作（原型 AIWriting） ----
+  'write-rewrite': { body: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>' },
+  'write-polish': { body: '<path d="M4 20L15 9M13 7l2-2 4 4-2 2M17 3v2M21 7h-2M19.5 4.5l-1 1"/>' },
+  'write-shorten': { body: '<path d="M4 7h16M4 12h10M4 17h6"/>' },
+  'write-expand': { body: '<path d="M4 6h16M4 10h16M4 14h16M4 18h10"/>' },
+  'write-translate': { body: '<path d="M4 6h9M8.5 4v2M6 6c.6 3.5 3 6 6 7.5M11 6c-.6 3.5-3 6-6 7.5M13 20l3.5-8 3.5 8M14.2 17.5h4.6"/>' },
+  'write-reply': { body: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4zM8.5 9h7M8.5 12h4"/>' },
   // ---- 操作 ----
   search: { body: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>' },
   plus: { body: '<path d="M12 5v14M5 12h14"/>', sw: 1.75 },
@@ -30,6 +37,7 @@ export const ICONS = {
   'chevron-down': { body: '<path d="M6 9l6 6 6-6"/>', sw: 1.75 },
   check: { body: '<path d="M5 12.5l4 4 10-11"/>', sw: 2 },
   'check-read': { body: '<path d="M2.5 12.5l4 4 8-9M11.5 15.5l1 1 8-9"/>', sw: 2 },
+  'x-circle': { body: '<circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>', sw: 2 },
   'check-circle': { body: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5 5-5.5"/>', sw: 2 },
   logout: { body: '<path d="M14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h9"/>', sw: 1.75 },
   power: { body: '<path d="M12 4v7M7.5 6.5a7 7 0 1 0 9 0"/>', sw: 1.75 },
@@ -59,6 +67,7 @@ export const ICONS = {
   'list-ul': { body: '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>', sw: 2 },
   'list-ol': { body: '<path d="M10 6h10M10 12h10M10 18h10M4 5l1.5-1v5M3.5 14.5c.4-.6 1-.9 1.6-.9.8 0 1.4.5 1.4 1.2 0 1.2-3 2.2-3 3.7h3"/>', sw: 1.75 },
   clip: { body: '<path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>', sw: 1.75 },
+  direct: { body: '<rect x="3" y="3.5" width="7.5" height="6" rx="1.2"/><rect x="13.5" y="14.5" width="7.5" height="6" rx="1.2"/><path d="M6.75 9.5V12h10.5v2.5"/>' },
   link: { body: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', sw: 1.75 },
   upload: { body: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>', sw: 1.75 },
   archive: { body: '<rect x="3.5" y="4" width="17" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>' },
@@ -107,6 +116,10 @@ export const ICONS = {
   'mark-undo': { body: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', sw: 2 },
   eye: { body: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>', sw: 1.75 },
   'eye-off': { body: '<path d="M10.2 5.7c.6-.1 1.2-.2 1.8-.2 6 0 9.5 6.5 9.5 6.5s-1 1.8-2.8 3.5M6 7.6C3.7 9.4 2.5 12 2.5 12S6 18.5 12 18.5c1.7 0 3.2-.5 4.5-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2M4 4l16 16"/>', sw: 1.75 },
+  /** 停止生成。 */
+  stop: { body: '<rect x="7" y="7" width="10" height="10" rx="2"/>' },
+  /** 知识库问答。 */
+  book: { body: '<path d="M12 6.5C10.2 5.2 7.7 4.5 4.5 4.5v13c3.2 0 5.7.7 7.5 2 1.8-1.3 4.3-2 7.5-2v-13c-3.2 0-5.7.7-7.5 2zM12 6.5v13"/>' },
   pause: { body: '<path d="M9 6.5v11M15 6.5v11"/>', sw: 1.75 },
   play: { body: '<path d="M8.5 6v12l9.5-6z"/>', sw: 1.75 },
   warn: { body: '<path d="M12 4.5l8.5 15h-17z"/><path d="M12 10.5v4M12 17h.01"/>', sw: 1.75 },

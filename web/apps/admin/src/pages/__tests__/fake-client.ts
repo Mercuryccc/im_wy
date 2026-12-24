@@ -24,7 +24,17 @@ async function send(method: string, path: string, data?: unknown): Promise<unkno
   return handler(data as never)
 }
 
+let onState: ((state: string) => void) | undefined
+/** 会话失效：同连接层，状态马上变成未登录并通知（要先用 watchSession 接上）。 */
+export function signOut(): void {
+  fakeClient.state = 'anonymous'
+  onState?.('anonymous')
+}
+
 export const fakeClient = {
+  state: 'online',
+  onStateChange: (cb: (state: string) => void) => ((onState = cb), () => (onState = undefined)),
+  onWiped: () => () => undefined,
   logout: (): void => void calls.push({ method: 'LOGOUT', path: '' }),
   rest: {
     get: (path: string, query?: unknown) => send('GET', path, query),
@@ -40,6 +50,7 @@ export const fakeClient = {
 export const sent = (route: string): unknown[] => calls.filter((c) => `${c.method} ${c.path}` === route).map((c) => c.data)
 
 export function resetClient(): void {
+  fakeClient.state = 'online'
   calls.length = 0
   routes.clear()
 }

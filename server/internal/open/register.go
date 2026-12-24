@@ -16,6 +16,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/mysql"
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
@@ -178,17 +179,30 @@ func (s *Service) change(ctx context.Context, who Actor, id int64, fn func(t *Se
 
 // inApp 在一个事务里锁住应用再执行 fn，fn 里用 t 读写。
 func (s *Service) inApp(ctx context.Context, id int64, fn func(t *Service) error) error {
+	return s.inTx(ctx, func(t *Service) error {
+		if _, err := t.q.LockApp(ctx, id); errors.Is(err, sql.ErrNoRows) {
+			return errNoApp
+		} else if err != nil {
+			return err
+		}
+		return fn(t)
+	})
+}
+
+// inTx 在一个事务里执行 fn，fn 里只用 t 读写。组织数据在开事务以前取好：
+// 事务里再向连接池要一条连接，同时来的请求一多就把连接占满、互相等死。
+func (s *Service) inTx(ctx context.Context, fn func(t *Service) error) error {
+	snap, err := s.Org.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("开始事务：%w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	t := &Service{Config: s.Config, q: s.q.WithTx(tx)}
-	if _, err := t.q.LockApp(ctx, id); errors.Is(err, sql.ErrNoRows) {
-		return errNoApp
-	} else if err != nil {
-		return err
-	}
+	t.Org = fixedOrg{snap}
 	if err := fn(t); err != nil {
 		return err
 	}
@@ -197,6 +211,11 @@ func (s *Service) inApp(ctx context.Context, id int64, fn func(t *Service) error
 	}
 	return nil
 }
+
+// fixedOrg 是已经取好的组织数据。
+type fixedOrg struct{ snap *org.Snapshot }
+
+func (f fixedOrg) Snapshot(context.Context) (*org.Snapshot, error) { return f.snap, nil }
 
 // columns 是存成 JSON 的几列。
 type columns struct{ scopes, visible, groups, ips, redirects json.RawMessage }

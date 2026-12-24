@@ -54,6 +54,33 @@ function clickMenuItem(label: string): void {
   item?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
+describe('会话总结', () => {
+  const open = async (summary: { problem?: string; note?: string }, i: number) => {
+    const wrapper = mountList([group, li])
+    await wrapper.setProps({ summary })
+    await wrapper.findAll('[role="listitem"]')[i]!.trigger('contextmenu')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('菜单里总结未读、总结今天；没有未读的只有总结今天；可能用公网模型时写明', async () => {
+    const wrapper = await open({ note: '内容会脱敏后发给第三方模型' }, 0)
+    expect(menuItems()).toEqual(expect.arrayContaining(['总结未读', '总结今天']))
+    expect(document.body.querySelector('[role="menu"] p')?.textContent).toContain('内容会脱敏后发给第三方模型')
+    clickMenuItem('总结未读')
+    expect(wrapper.emitted('summarize')).toEqual([[3001, 'unread']])
+    wrapper.unmount()
+    await open({}, 1)
+    expect(menuItems().filter((t) => t.startsWith('总结'))).toEqual(['总结今天'])
+  })
+
+  it('用不了时写明原因，没有能点的', async () => {
+    await open({ problem: '恢复连接后可用' }, 0)
+    expect(menuItems().some((t) => t.startsWith('总结'))).toBe(false)
+    expect(document.body.querySelector('[role="menu"] p')?.textContent).toContain('总结：恢复连接后可用')
+  })
+})
+
 describe('会话列表', () => {
   it('每行显示标题、摘要、置顶和免打扰图标、未读数；当前会话高亮', () => {
     const wrapper = mountList([group, zhang, li])
@@ -81,6 +108,14 @@ describe('会话列表', () => {
     expect(rows[1]!.find('.tg').text()).toBe('应用')
     expect(rows[2]!.text()).toContain('AI 助手')
     expect(rows[2]!.find('.tg').text()).toBe('AI')
+  })
+
+  it('“AI 助手”入口没有会话操作：置顶、免打扰、从列表移除都不能作用到某个对话上', async () => {
+    const wrapper = mountList([{ ...ai, conv: { ...ai.conv, pinned: true, muted: true } }])
+    const row = wrapper.get('[role="listitem"]')
+    await row.trigger('contextmenu')
+    await flushPromises()
+    expect([row.find('.mo').exists(), row.find('.ico').exists(), row.find('.pin').exists(), menuItems()]).toEqual([false, false, false, []])
   })
 
   it('点一行抛出 select；「···」菜单里置顶、免打扰、群设置、从列表移除', async () => {

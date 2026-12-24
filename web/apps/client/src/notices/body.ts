@@ -114,6 +114,26 @@ export function textToHtml(text: string): string {
     .join('')
 }
 
+/** AI 起草的结果（纯文本）：空行分段，每段一个段落，段里的换行照留。 */
+export function draftToHtml(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .split(/\n\s*\n/)
+    .map((p) => `<p>${escapeText(p).replace(/\n/g, '<br>')}</p>`)
+    .join('')
+}
+
+/** 编辑框里选中的一段。 */
+export interface Picked {
+  text: string
+  /** 带格式：换成纯文本后就没有了。 */
+  styled: boolean
+  range: Range
+  /** 选中时 range 里的文字，用来认有没有改过。 */
+  raw: string
+}
+
 /** 正文里有没有文字。 */
 export function hasText(html: string): boolean {
   return html.replace(/<[^>]*>|&nbsp;|\s/g, '') !== ''

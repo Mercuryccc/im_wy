@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
 .srv.down i { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
 .vl { width: 1px; height: 20px; background: var(--hl); }
 /* 放得下时居中，放不下时从顶上开始滚动（居中对齐会把上面一截裁掉） */
-.ac { margin: auto; }
+.ac { max-width: 100%; margin: auto; }
 @media (min-width: 2400px) {
   .aside { flex-basis: 880px; }
 }

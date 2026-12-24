@@ -190,12 +190,13 @@ func (s *Service) CompleteUpload(ctx context.Context, userID int64, uploadID str
 }
 
 func (s *Service) complete(ctx context.Context, userID int64, uploadID string) (db.UploadSession, error) {
+	denied := s.recheck(ctx, userID, uploadID)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return db.UploadSession{}, err
 	}
 	placed := false
-	up, hashBad, err := s.completeTx(ctx, tx, userID, uploadID, &placed)
+	up, hashBad, err := s.completeTx(ctx, tx, userID, uploadID, denied, &placed)
 	if err != nil {
 		if placed { // 登记没成，放进去的 blob 文件没人引用
 			err = errors.Join(err, s.disk.RemoveBlob(BlobID(up.BlobID)))
@@ -212,8 +213,8 @@ func (s *Service) complete(ctx context.Context, userID int64, uploadID string) (
 	return up, nil
 }
 
-// completeTx 是完成上传在事务 tx 里的部分；哈希不一致时删除会话（照常提交），hashBad 为 true。
-func (s *Service) completeTx(ctx context.Context, tx *sql.Tx, userID int64, uploadID string, placed *bool) (
+// completeTx 是完成上传在事务 tx 里的部分，denied 是 recheck 的结果；哈希不一致时删除会话（照常提交），hashBad 为 true。
+func (s *Service) completeTx(ctx context.Context, tx *sql.Tx, userID int64, uploadID string, denied error, placed *bool) (
 	up db.UploadSession, hashBad bool, err error) {
 	q := s.q.WithTx(tx)
 	if up, err = s.ownUpload(ctx, q, userID, uploadID, true); err != nil || up.Status == protocol.UploadStatusCompleted {
@@ -224,11 +225,8 @@ func (s *Service) completeTx(ctx context.Context, tx *sql.Tx, userID int64, uplo
 		return up, false, fail(http.StatusConflict, protocol.CodeFileUploadIncomplete, fmt.Sprintf("还有 %d 块没有收到", missing),
 			map[string]any{"missing_count": missing})
 	}
-	if err := s.checkFile(ctx, up.Purpose, up.Name, up.Size); err != nil {
-		return up, false, err
-	}
-	if err := s.checkTarget(ctx, userID, targetOf(up)); err != nil {
-		return up, false, err
+	if denied != nil {
+		return up, false, denied
 	}
 	h := sha256.New()
 	path, err := s.assemble(up, h)

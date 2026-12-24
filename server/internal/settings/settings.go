@@ -89,9 +89,9 @@ func (s *Service) MessageSettings(ctx context.Context) (protocol.AdminMessageSet
 	return get(ctx, s.q.GetSetting, groupMessages, DefaultMessages())
 }
 
-// RobotSettings 是群机器人的全局设置；默认开启，所有群可用。
-func (s *Service) RobotSettings(ctx context.Context) (protocol.RobotSettings, error) {
-	return get(ctx, s.q.GetSetting, groupRobots, defaultRobots())
+// RobotSettings 是群机器人的全局设置，用 q 读（改机器人时在事务里读它）；默认开启，所有群可用。
+func (s *Service) RobotSettings(ctx context.Context, q *db.Queries) (protocol.RobotSettings, error) {
+	return get(ctx, q.GetSetting, groupRobots, defaultRobots())
 }
 
 // SSOSettings 是统一认证设置，用 q 读：单点登录会话在事务里读它，不能另要一条连接。

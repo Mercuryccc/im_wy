@@ -9,12 +9,15 @@ import '@im/ui/styles.css'
 import './styles/admin.css'
 import App from './App.vue'
 import { createAdminRouter } from './router'
+import { watchSession } from './session'
 import { initTheme } from '@im/ui'
 
 initTheme()
 
 const app = createApp(App)
 app.use(createPinia())
-app.use(createAdminRouter())
+const router = createAdminRouter()
+watchSession(router)
+app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 app.mount('#app')

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** PDF 的一页：出现时才画，离开就停下并释放画布。缩略图也用它，不带文字和链接。 */
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { dpr } from '../components/dpr'
 import { onExternalClick } from '../desktop/external'
 import { pixelRatio, type Size } from './layout'
 import { AnnotationMode, TextLayer, pageLinks, type PDFDocumentProxy, type PDFPageProxy, type PdfLink } from './pdf'
@@ -46,7 +47,7 @@ async function draw(): Promise<void> {
     emit('size', { width, height })
     const viewport = page.getViewport({ scale: props.scale })
     // 缩略图多画几倍再缩小，直接画那么小的字会糊成一片
-    const ratio = props.thumb ? 4 : pixelRatio(viewport.width, viewport.height, window.devicePixelRatio || 1)
+    const ratio = props.thumb ? 4 : pixelRatio(viewport.width, viewport.height, dpr.value)
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.floor(viewport.width * ratio))
     canvas.height = Math.max(1, Math.floor(viewport.height * ratio))
@@ -80,6 +81,9 @@ function start(wait: number): void {
 }
 
 watch(() => props.scale, () => start(WAIT_MS))
+watch(dpr, () => {
+  if (!props.thumb) start(WAIT_MS)
+})
 onMounted(() => start(WAIT_MS))
 onBeforeUnmount(() => {
   stop()

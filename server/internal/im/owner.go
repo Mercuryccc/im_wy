@@ -219,18 +219,16 @@ func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done [
 	}
 	var errs []error
 	for _, convID := range ids {
+		people, err := s.membersOf(ctx, convID) // 开事务以前查：事务里不再向连接池要连接
+		if err != nil {
+			errs = append(errs, fmt.Errorf("群 %d：%w", convID, err))
+			left = append(left, convID)
+			continue
+		}
 		now, to, owner := s.now(), int64(0), false
 		msgs, err := s.store.InGroupTx(ctx, convID, s.stamp, func(t *GroupTx) error {
 			members, err := t.Members()
 			if owner = roleOf(members, userID) == protocol.ConvRoleOwner; err != nil || !owner {
-				return err
-			}
-			ids := make([]int64, len(members))
-			for i, m := range members {
-				ids[i] = m.UserID
-			}
-			people, err := s.dir.Users(ctx, ids)
-			if err != nil {
 				return err
 			}
 			for _, m := range members { // 已按群主、群管理员、普通成员排好，同一角色内按入群先后
@@ -265,4 +263,13 @@ func (s *Service) TransferOwnedGroups(ctx context.Context, userID int64) (done [
 		}
 	}
 	return done, left, errors.Join(errs...)
+}
+
+// membersOf 是会话里的人。
+func (s *Service) membersOf(ctx context.Context, convID int64) (map[int64]Person, error) {
+	ids, err := s.store.ActiveMembers(ctx, convID)
+	if err != nil {
+		return nil, err
+	}
+	return s.dir.Users(ctx, ids)
 }

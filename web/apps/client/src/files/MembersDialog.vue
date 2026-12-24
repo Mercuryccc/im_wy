@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 成员权限：空间管理员把部门空间、群空间的成员设为只读，或恢复读写；改一个保存一个。 */
 import { onMounted, ref, watch } from 'vue'
-import { spaceErrorText } from '@im/core'
+import { spaceErrorText, staleCursor } from '@im/core'
 import type { Space, SpaceMember } from '@im/protocol'
 import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
@@ -17,24 +17,35 @@ const cursor = ref('')
 const keyword = ref('')
 const loading = ref(true)
 const problem = ref('')
+/** 最近一次没取到，可以重试。 */
+const failed = ref(false)
 const saving = ref(0)
 let token = 0
+/** 列表和 cursor 是按哪个关键词取到的。 */
+let asked = ''
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function load(more = false): Promise<void> {
   const mine = ++token
+  const kw = keyword.value.trim()
+  // 换了关键词、新的第一页还没取到：cursor 是上一个关键词的，接着取会混进不匹配的人
+  if (kw !== asked) more = false
   loading.value = true
   try {
-    const res = await im.spaces.members(props.space.id, {
-      keyword: keyword.value.trim() || undefined,
-      cursor: more ? cursor.value : undefined,
-    })
+    const res = await im.spaces.members(props.space.id, { keyword: kw || undefined, cursor: more ? cursor.value : undefined })
     if (mine !== token) return
-    items.value = more ? [...items.value, ...res.items] : res.items
+    asked = kw
+    failed.value = false
+    // 列表按权限排：刚改过权限的人会排到后面，再返回一次
+    const seen = new Set(more ? items.value.map((m) => m.user.id) : [])
+    items.value = more ? [...items.value, ...res.items.filter((m) => !seen.has(m.user.id))] : res.items
     cursor.value = res.next_cursor ?? ''
     problem.value = ''
   } catch (e) {
-    if (mine === token) problem.value = spaceErrorText(e, '成员没有取到')
+    if (mine !== token) return
+    if (more && staleCursor(e)) return load() // 从第一页重新取
+    failed.value = true
+    problem.value = spaceErrorText(e, '成员没有取到')
   } finally {
     if (mine === token) loading.value = false
   }
@@ -128,6 +139,15 @@ onMounted(() => void load())
         @click="load(true)"
       >
         加载更多
+      </button>
+      <button
+        v-else-if="failed"
+        type="button"
+        class="btn btn-t btn-sm"
+        :disabled="loading"
+        @click="load()"
+      >
+        重试
       </button>
       <p
         v-if="!items.length && !problem"

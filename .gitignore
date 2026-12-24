@@ -20,6 +20,14 @@ desktop/src-tauri/target/
 /docs/prototype/
 /docs/design/
 /docs/verification/
+/docs/test/
+/docs/security/
+/docs/open/
+/docs/drill/
+/docs/pilot/
+/docs/manual/
+/docs/ops/
+/docs/screenshots/
 
 # 本机配置
 /deploy/dev.env
