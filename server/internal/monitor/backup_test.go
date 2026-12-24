@@ -101,6 +101,21 @@ func TestBackupInterrupted(t *testing.T) {
 	}
 }
 
+// 从备份恢复以后，这次备份自己的记录还是“进行中”：先照原来的开始时间补登、回写结果，再登记恢复前备份，它就还是成功的。
+func TestBackupAfterRestore(t *testing.T) {
+	e := newEnv(t)
+	at := t0.Add(-13 * time.Hour)
+	used := e.start(t, "scheduled", at)
+	again := e.start(t, "scheduled", at)
+	if got, code := e.patch(t, again.ID, `{"status":"succeeded","snapshot_id":"a1b2c3d4","finished_at":"`+at.Add(20*time.Minute).Format(time.RFC3339)+`"}`); again.ID != used.ID || code != 200 || got.Status != "succeeded" {
+		t.Fatalf("补发 = %d %+v，原来的编号 %d", code, got, used.ID)
+	}
+	e.start(t, "pre_restore", t0.Add(-time.Hour))
+	if b, err := e.svc.Backup(t.Context(), used.ID); err != nil || b.Status != "succeeded" || b.SnapshotID != "a1b2c3d4" || len(e.audit.got) != 1 {
+		t.Errorf("= %+v %v，操作日志 %d 条", b, err, len(e.audit.got))
+	}
+}
+
 // 列表从新到旧翻页，不带日志；备份策略和下一次的时间来自集群上报，没上报过为 null。
 func TestBackupList(t *testing.T) {
 	e := newEnv(t)

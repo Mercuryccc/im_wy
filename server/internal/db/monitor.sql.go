@@ -689,14 +689,19 @@ func (q *Queries) LockBackup(ctx context.Context, id int64) (Backup, error) {
 }
 
 const lockClusterStatus = `-- name: LockClusterStatus :one
-SELECT report FROM cluster_status WHERE id = 1 FOR UPDATE
+SELECT report, first_at FROM cluster_status WHERE id = 1 FOR UPDATE
 `
 
-func (q *Queries) LockClusterStatus(ctx context.Context) (json.RawMessage, error) {
+type LockClusterStatusRow struct {
+	Report  json.RawMessage
+	FirstAt time.Time
+}
+
+func (q *Queries) LockClusterStatus(ctx context.Context) (LockClusterStatusRow, error) {
 	row := q.db.QueryRowContext(ctx, lockClusterStatus)
-	var report json.RawMessage
-	err := row.Scan(&report)
-	return report, err
+	var i LockClusterStatusRow
+	err := row.Scan(&i.Report, &i.FirstAt)
+	return i, err
 }
 
 const lockRunningBackupsBefore = `-- name: LockRunningBackupsBefore :many

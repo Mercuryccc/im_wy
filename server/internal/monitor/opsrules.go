@@ -13,7 +13,8 @@ import (
 // 从没收到过上报的是没有装 imctl 的单机环境，不判断后两条。
 
 const (
-	backupLate    = 2 * time.Hour // 计划时间过了这么久还没有成功的备份就告警
+	backupLate    = 2 * time.Hour   // 计划时间过了这么久还没有成功的备份就告警
+	backupGrace   = 5 * time.Minute // im-server 启动后等 imctl 补发备份记录的时间
 	clusterReport = "cluster_report"
 )
 
@@ -26,15 +27,16 @@ func (s *Service) opsChecks(ctx context.Context, r *round, v *protocol.MonitorOv
 		return
 	}
 	if row != nil {
-		since := row.received
-		if s.started.After(since) { // im-server 停着的时候收不到上报，从启动时算起
-			since = s.started
+		silent := now.Sub(row.received) > reportStale
+		if silent && now.Sub(s.started) <= reportStale { // im-server 停着的时候收不到上报，刚启动时还不知道
+			r.skip[alertKey{protocol.MonitorAlertHealthCheckFailed, clusterReport}] = true
+		} else {
+			r.checks = append(r.checks, check{kind: protocol.MonitorAlertHealthCheckFailed, subject: clusterReport, tone: toneOf(false, silent), clear: 2,
+				title: "收不到集群状态", detail: "超过 3 分钟没有收到 imctl 的上报，不知道现在有没有冗余；请在主节点上执行 imctl status，查看定时上报是否在运行"})
 		}
-		r.checks = append(r.checks, check{kind: protocol.MonitorAlertHealthCheckFailed, subject: clusterReport, tone: toneOf(false, now.Sub(since) > reportStale), clear: 2,
-			title: "收不到集群状态", detail: "超过 3 分钟没有收到 imctl 的上报，不知道现在有没有冗余；请在主节点上执行 imctl status，查看定时上报是否在运行"})
-		if now.Sub(row.received) > reportStale {
+		if silent {
 			r.skipAll(protocol.MonitorAlertRedundancyLost)
-		} else if issues := clusterIssues(row.report); len(issues) > 0 {
+		} else if issues := clusterIssues(row.report.MonitorClusterReport); len(issues) > 0 {
 			r.checks = append(r.checks, check{kind: protocol.MonitorAlertRedundancyLost, tone: protocol.ToneBad, title: "失去冗余，主机再出故障时服务会中断", detail: cut500(strings.Join(issues, "；"))})
 		}
 	}
@@ -53,6 +55,10 @@ func (s *Service) opsChecks(ctx context.Context, r *round, v *protocol.MonitorOv
 	if due.IsZero() {
 		return
 	}
+	if now.Sub(s.started) < backupGrace { // 从备份恢复以后，那次备份的结果要等 imctl 补发
+		r.skipAll(protocol.MonitorAlertBackupFailed)
+		return
+	}
 	ok, err := s.q.BackupSucceededSince(ctx, due.UTC())
 	if s.note(ctx, "备份的告警", err); err != nil {
 		r.skipAll(protocol.MonitorAlertBackupFailed)
@@ -62,13 +68,13 @@ func (s *Service) opsChecks(ctx context.Context, r *round, v *protocol.MonitorOv
 	}
 }
 
-// lastDue 是已经过了 backupLate 的最近一次计划备份时间；没有计划，或者那时还没有开始上报的，返回零值。
+// lastDue 是已经过了 backupLate 的最近一次计划备份时间；没有计划，或者那时上报里还没有这个钟点的，返回零值。
 func lastDue(row *clusterRow, now time.Time) (due time.Time) {
 	if row == nil {
 		return due
 	}
 	for _, hm := range row.report.Backup.Times {
-		if at, ok := task.NextRun(task.Job{At: hm}, now.Add(-backupLate-24*time.Hour)); ok && at.After(row.first) && at.After(due) {
+		if at, ok := task.NextRun(task.Job{At: hm}, now.Add(-backupLate-24*time.Hour)); ok && at.After(row.report.BackupSince[hm]) && at.After(due) {
 			due = at
 		}
 	}

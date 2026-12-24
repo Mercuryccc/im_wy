@@ -113,7 +113,7 @@ SELECT * FROM alerts WHERE resolved_at >= ? ORDER BY resolved_at DESC LIMIT ?;
 SELECT * FROM cluster_status WHERE id = 1;
 
 -- name: LockClusterStatus :one
-SELECT report FROM cluster_status WHERE id = 1 FOR UPDATE;
+SELECT report, first_at FROM cluster_status WHERE id = 1 FOR UPDATE;
 
 -- name: SaveClusterStatus :exec
 INSERT INTO cluster_status (report, first_at, received_at) VALUES (sqlc.arg(report), sqlc.arg(now), sqlc.arg(now))

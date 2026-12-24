@@ -113,7 +113,6 @@ func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorO
 	s.part(ctx, "消息", func(ctx context.Context) error { return s.messages(ctx, v, now) })
 	var err error
 	v.Host, err = s.host.read(now)
-	v.Host.Name = s.HostName
 	s.note(ctx, "主机", err)
 	s.part(ctx, "集群", func(ctx context.Context) error { return s.cluster(ctx, v, now) })
 	s.part(ctx, "备份", func(ctx context.Context) error { return s.lastBackup(ctx, v) })
