@@ -3,16 +3,19 @@
  * 消息流里的一行：日期分隔线、系统提示（含“你撤回了一条消息 · 重新编辑”）、消息。
  * 消息分他人的（头像 + 姓名 / 角色 / 时间 + 气泡）和本人的（蓝色气泡 + 左侧一列：操作“…”、已读人数）。
  * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人 2 分钟内的消息或群主 / 群管理员显示。
- * 图片、文件、聊天记录消息用卡片显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
+ * 图片、文件、聊天记录、应用发的卡片和链接用卡片显示，Markdown 在气泡里显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { STICKER_BOX, fitImage } from '@im/core'
+import { STICKER_BOX, fitImage, type DirectReceiving } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import ImMarkdown from '../components/ImMarkdown'
 import ImPop from '../components/ImPop.vue'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
+import AiAnswer from './AiAnswer.vue'
+import AppCard from './AppCard.vue'
 import FileCard from './FileCard.vue'
 import ImageCard from './ImageCard.vue'
 import ReadList from './ReadList.vue'
@@ -32,10 +35,12 @@ const props = defineProps<{
   /** 本机当前时间（毫秒），判断消息是否还能提醒未读。 */
   now: number
   /** 文件消息：本人秒传发出的、本次打开页面后点过下载的。 */
-  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean }
+  fileState?: { instant: boolean; downloaded: boolean; saved?: boolean; direct?: { path?: string; sealed?: true; canReceive: boolean; receiving?: DirectReceiving } }
   /** 正在多选。 */
   selecting?: boolean
   selected?: boolean
+  /** AI 助手页：回答底部放“复制”“转发”“重新生成”，不能多选。 */
+  aiPage?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -66,6 +71,8 @@ const emit = defineEmits<{
   cancelUpload: [id: string]
   /** 图片、表情消息“添加到表情”。 */
   addSticker: [vm: MessageVM]
+  stopAi: [taskId: string]
+  regenerate: [ask: { msgId: string; feature: string }, taskId?: string]
 }>()
 
 const msg = computed(() => (props.vm.kind === 'message' ? props.vm : undefined))
@@ -74,6 +81,9 @@ const card = computed(() => {
   const f = msg.value?.file
   return f && (f.kind === 'image' || f.kind === 'file') ? f : undefined
 })
+/** 应用发的卡片、链接。 */
+const appCard = computed(() => (msg.value?.app && msg.value.app.kind !== 'markdown' ? msg.value.app : undefined))
+const markdown = computed(() => (msg.value?.app?.kind === 'markdown' ? msg.value.app.text : undefined))
 /** 表情消息：按原图比例缩进 160 × 160。 */
 const sticker = computed(() => {
   const f = msg.value?.file
@@ -149,7 +159,7 @@ function openReads(): void {
 
 async function copy(): Promise<void> {
   menuOpen.value = false
-  const ok = await copyText(msg.value?.text ?? '')
+  const ok = await copyText(msg.value?.copy ?? '')
   toast(ok ? '已复制' : '复制失败，请手动选择文字', ok ? 'ok' : 'bad')
 }
 </script>
@@ -182,9 +192,14 @@ async function copy(): Promise<void> {
 
     <div
       v-else-if="vm.kind === 'system'"
-      class="sys rcl"
+      :class="['sys', vm.icon ? 'dgs' : 'rcl']"
     >
-      <span>{{ vm.text }}</span>
+      <ImIcon
+        v-if="vm.icon"
+        :name="vm.icon"
+        :size="14"
+      />
+      <span :class="{ num: vm.icon }">{{ vm.text }}</span>
       <button
         v-if="vm.canReedit"
         type="button"
@@ -226,7 +241,9 @@ async function copy(): Promise<void> {
             v-if="card.kind === 'image'"
             :class="{ pending: vm.state }"
             :file="card"
+            :direct="fileState?.direct"
             @open="emit('openImage', vm)"
+            @receive="emit('download', vm)"
           />
           <FileCard
             v-else
@@ -236,6 +253,7 @@ async function copy(): Promise<void> {
             :instant="!!fileState?.instant"
             :downloaded="!!fileState?.downloaded"
             :saved="!!fileState?.saved"
+            :direct="fileState?.direct"
             :sending="vm.state === 'sending'"
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
@@ -260,6 +278,18 @@ async function copy(): Promise<void> {
           :record="vm.record"
           @open="emit('openRecord', vm)"
         />
+        <AiAnswer
+          v-else-if="vm.ai"
+          :vm="vm.ai"
+          @open="(e, href) => emit('openLink', e, href)"
+        />
+        <AppCard
+          v-else-if="appCard"
+          :class="{ pending: vm.state }"
+          :view="appCard"
+          :from="vm.from"
+          @open="(e, href) => emit('openLink', e, href)"
+        />
         <div
           v-else
           class="bub my"
@@ -274,7 +304,12 @@ async function copy(): Promise<void> {
             <b>{{ vm.quote.who }}</b>
             <span class="ell">{{ vm.quote.text }}</span>
           </button>
-          <template v-if="vm.segments.length">
+          <ImMarkdown
+            v-if="markdown !== undefined"
+            :text="markdown"
+            @open="(e, href) => emit('openLink', e, href)"
+          />
+          <template v-else-if="vm.segments.length">
             <template
               v-for="(seg, i) in vm.segments"
               :key="i"
@@ -290,6 +325,7 @@ async function copy(): Promise<void> {
               <span
                 v-else-if="seg.type === 'mention'"
                 class="at"
+                :class="{ ai: seg.ai }"
               >{{ seg.text }}</span>
               <template v-else>
                 {{ seg.text }}
@@ -371,7 +407,7 @@ async function copy(): Promise<void> {
               />转发
             </button>
             <button
-              v-if="vm.forward !== 'none'"
+              v-if="vm.forward !== 'none' && !aiPage"
               type="button"
               role="menuitem"
               @click="menuOpen = false; emit('select', vm)"
@@ -382,7 +418,7 @@ async function copy(): Promise<void> {
               />多选
             </button>
             <button
-              v-if="card && card.id"
+              v-if="card && card.id > 0"
               type="button"
               role="menuitem"
               @click="menuOpen = false; emit('store', vm)"
@@ -393,7 +429,7 @@ async function copy(): Promise<void> {
               />存入文件库
             </button>
             <button
-              v-if="card && card.id"
+              v-if="card && card.id > 0"
               type="button"
               role="menuitem"
               @click="menuOpen = false; emit('download', vm)"
@@ -415,7 +451,7 @@ async function copy(): Promise<void> {
               />添加到表情
             </button>
             <button
-              v-if="vm.text && !vm.file && !vm.record"
+              v-if="vm.copy"
               type="button"
               role="menuitem"
               @click="copy"
@@ -446,6 +482,14 @@ async function copy(): Promise<void> {
             </p>
           </div>
         </ImPop>
+        <span
+          v-if="vm.direct && !vm.state"
+          class="rd dlv num"
+          :class="vm.direct.tone"
+        ><ImIcon
+          :name="vm.direct.tone === 'ok' ? 'check-circle' : vm.direct.tone === 'bad' ? 'warn' : 'clock'"
+          :size="14"
+        />{{ vm.direct.text }}</span>
         <ImPop
           v-if="vm.read"
           :open="readsOpen"
@@ -483,10 +527,12 @@ async function copy(): Promise<void> {
     <div
       v-else
       class="msg"
+      :class="{ aim: vm.ai }"
     >
       <ImFace
         :name="vm.senderName"
-        :shape="vm.senderKind === 'user' ? 'person' : 'square'"
+        :shape="vm.senderKind === 'user' ? 'person' : vm.tag === 'AI' ? 'ai' : 'square'"
+        :icon="vm.icon"
         :size="36"
         :user="vm.senderKind === 'user' && vm.senderId !== undefined ? { id: vm.senderId, avatar_ver: avatarOf(vm.senderId) } : undefined"
       />
@@ -504,6 +550,7 @@ async function copy(): Promise<void> {
           >{{ vm.tag }}</span>
           <span class="num">{{ vm.time }}</span>
           <ImPop
+            v-if="!vm.ai?.live"
             :open="menuOpen"
             role="menu"
             label="消息操作"
@@ -549,7 +596,7 @@ async function copy(): Promise<void> {
                 />转发
               </button>
               <button
-                v-if="vm.forward !== 'none'"
+                v-if="vm.forward !== 'none' && !aiPage"
                 type="button"
                 role="menuitem"
                 @click="menuOpen = false; emit('select', vm)"
@@ -560,7 +607,7 @@ async function copy(): Promise<void> {
                 />多选
               </button>
               <button
-                v-if="card && card.id"
+                v-if="card && card.id > 0"
                 type="button"
                 role="menuitem"
                 @click="menuOpen = false; emit('store', vm)"
@@ -571,7 +618,7 @@ async function copy(): Promise<void> {
                 />存入文件库
               </button>
               <button
-                v-if="card && card.id"
+                v-if="card && card.id > 0"
                 type="button"
                 role="menuitem"
                 @click="menuOpen = false; emit('download', vm)"
@@ -593,7 +640,7 @@ async function copy(): Promise<void> {
                 />添加到表情
               </button>
               <button
-                v-if="vm.text && !vm.file && !vm.record"
+                v-if="vm.copy"
                 type="button"
                 role="menuitem"
                 @click="copy"
@@ -638,7 +685,9 @@ async function copy(): Promise<void> {
           <ImageCard
             v-if="card.kind === 'image'"
             :file="card"
+            :direct="fileState?.direct"
             @open="emit('openImage', vm)"
+            @receive="emit('download', vm)"
           />
           <FileCard
             v-else
@@ -647,6 +696,7 @@ async function copy(): Promise<void> {
             :instant="false"
             :downloaded="!!fileState?.downloaded"
             :saved="!!fileState?.saved"
+            :direct="fileState?.direct"
             :sending="false"
             @download="emit('download', vm)"
             @reveal="emit('reveal', vm)"
@@ -669,10 +719,27 @@ async function copy(): Promise<void> {
           :record="vm.record"
           @open="emit('openRecord', vm)"
         />
+        <AiAnswer
+          v-else-if="vm.ai"
+          :vm="vm.ai"
+          :actions="aiPage"
+          @open="(e, href) => emit('openLink', e, href)"
+          @locate="(seq, msgId) => emit('locate', seq, msgId)"
+          @copy="copy"
+          @forward="emit('forward', vm)"
+          @stop="vm.ai.taskId && emit('stopAi', vm.ai.taskId)"
+          @regenerate="vm.ai.again && emit('regenerate', vm.ai.again, vm.ai.taskId)"
+        />
+        <AppCard
+          v-else-if="appCard"
+          :view="appCard"
+          :from="vm.from"
+          @open="(e, href) => emit('openLink', e, href)"
+        />
         <div
           v-else
           class="bub"
-          :class="{ other: !vm.segments.length }"
+          :class="{ other: !vm.segments.length && markdown === undefined }"
         >
           <button
             v-if="vm.quote"
@@ -683,7 +750,12 @@ async function copy(): Promise<void> {
             <b>{{ vm.quote.who }}</b>
             <span class="ell">{{ vm.quote.text }}</span>
           </button>
-          <template v-if="vm.segments.length">
+          <ImMarkdown
+            v-if="markdown !== undefined"
+            :text="markdown"
+            @open="(e, href) => emit('openLink', e, href)"
+          />
+          <template v-else-if="vm.segments.length">
             <template
               v-for="(seg, i) in vm.segments"
               :key="i"
@@ -699,6 +771,7 @@ async function copy(): Promise<void> {
               <span
                 v-else-if="seg.type === 'mention'"
                 class="at"
+                :class="{ ai: seg.ai }"
               >{{ seg.text }}</span>
               <template v-else>
                 {{ seg.text }}
@@ -756,6 +829,13 @@ async function copy(): Promise<void> {
   gap: 12px;
   max-width: 680px;
 }
+/* AI 的回答：琥珀区块比气泡宽 */
+.msg.aim {
+  max-width: 800px;
+}
+.aim .mb {
+  flex: 1;
+}
 .mb {
   min-width: 0;
   display: flex;
@@ -777,7 +857,8 @@ async function copy(): Promise<void> {
   color: var(--ink2);
 }
 .bub {
-  max-width: 560px;
+  /* 代码块的长行不换行：不能把气泡撑出聊天区 */
+  max-width: min(560px, 100%);
   padding: 10px 16px;
   border: 1px solid var(--bub-ln);
   border-radius: 6px var(--r-bub) var(--r-bub) var(--r-bub);
@@ -791,11 +872,14 @@ async function copy(): Promise<void> {
 }
 /* 2K：气泡最多宽到 720，整行（头像、已读一列）跟着放宽 */
 .t2k .bub {
-  max-width: 720px;
+  max-width: min(720px, 100%);
 }
 .t2k .msg,
 .t2k .mine {
   max-width: 840px;
+}
+.t2k .mcol {
+  max-width: 720px;
 }
 .bub.other {
   color: var(--ink2);
@@ -832,6 +916,8 @@ async function copy(): Promise<void> {
 }
 .mcol {
   min-width: 0;
+  /* 上限写在这一列上，不写在气泡上：气泡用带百分比的上限时，这一列会比气泡宽，已读就离远了 */
+  max-width: 560px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -846,6 +932,7 @@ async function copy(): Promise<void> {
   gap: 4px;
 }
 .bub.my {
+  max-width: 100%;
   border-color: var(--me);
   border-radius: var(--r-bub) 6px var(--r-bub) var(--r-bub);
   background: var(--me);
@@ -879,9 +966,42 @@ async function copy(): Promise<void> {
 .rd[aria-expanded='true'] {
   color: var(--link);
 }
+/* 直连消息的投递情况（原型 Offline 的 .dlv）：和已读人数同一个位置 */
+.rd.dlv {
+  cursor: default;
+}
+.rd.dlv:hover {
+  background: none;
+}
+.dlv.q svg,
+.dlv.bad svg {
+  color: inherit;
+}
+.dlv.ok svg {
+  color: var(--ok-tx);
+}
+.dlv.q {
+  color: var(--info-tx);
+}
+.dlv.bad {
+  color: var(--bad-tx);
+}
+/* “已切换到局域网直连”（原型的 .sys.dgs）：居中的小字 */
+.sys.dgs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink2);
+}
 .at {
   color: var(--link);
   font-weight: 500;
+}
+.at.ai {
+  color: var(--am-tx);
 }
 .bub.my .at {
   color: inherit;
@@ -928,15 +1048,29 @@ async function copy(): Promise<void> {
   line-height: 18px;
   color: var(--ink3);
 }
+/* 系统消息（原型的 .sys）：居中的灰色小字，“你创建了群聊”“你撤回了一条消息”都是这一种 */
 .sys.rcl {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+  text-align: center;
+}
+.sys.rcl > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* 操作“…”：消息行悬停、键盘聚焦或菜单打开时出现 */
 .mo {
   display: none;
   color: var(--ink3);
+}
+/* 出现时不撑高姓名这一行，下面的内容不跳动 */
+.who .mo {
+  margin-block: -5px;
 }
 .row:hover .mo,
 .row:focus-within .mo,

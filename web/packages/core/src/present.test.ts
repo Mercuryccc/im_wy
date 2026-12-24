@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  appNames,
   conversationTitle,
   messageSummary,
   conversationPreview,
@@ -15,6 +16,7 @@ import {
   readStats,
   buildMessageRows,
   mentionNames,
+  answersMe,
   senderLabel,
   formatFileSize,
   fileBadge,
@@ -65,6 +67,11 @@ describe('会话标题与摘要', () => {
     expect(conversationPreview({ type: 'group', max_seq: 1, last_msg: last } as StoredConversation, ctx)).toBe('李娜：明天上午十点评审')
     expect(conversationPreview({ type: 'group', max_seq: 1, last_msg: { ...last, sender_id: 9 } } as StoredConversation, ctx)).toBe('我：明天上午十点评审')
     expect(conversationPreview({ type: 'direct', max_seq: 1, last_msg: last } as StoredConversation, ctx)).toBe('明天上午十点评审')
+    // AI 对话里知识库的回答：写第一个出处；没有页码的只写文件名
+    const kb = (sources: unknown[]) => ({ type: 'app', max_seq: 1, last_msg: { ...last, sender_kind: 'app', kind: 'markdown', content: { text: '根据文件库' }, ai: { sources } } }) as unknown as StoredConversation
+    expect(conversationPreview(kb([{ file_name: '差旅费管理办法.pdf', page: 3 }, { file_name: '另一个.docx' }]), ctx)).toBe('出处：差旅费管理办法.pdf 第 3 页')
+    expect(conversationPreview(kb([{ file_name: '个人备忘.txt' }]), ctx)).toBe('出处：个人备忘.txt')
+    expect(conversationPreview(kb([]), ctx)).toBe('根据文件库')
     // 群里的应用、机器人：名称接口接入前显示类别
     expect(senderLabel({ sender_kind: 'robot', sender_id: 3 }, ctx.nameOf)).toBe('机器人')
     expect(senderLabel({ sender_kind: 'app', sender_id: 3 }, ctx.nameOf)).toBe('应用')
@@ -80,6 +87,7 @@ describe('会话标题与摘要', () => {
 describe('时间格式', () => {
   it('会话列表：今天显示时刻，昨天、本周显示星期，更早显示日期', () => {
     const clock = (h: number, m: number) => new Date(2027, 0, 11, h, m).getTime()
+    expect(formatListTime(0)).toBe('')
     expect(formatListTime(clock(10, 42), T0)).toBe('10:42')
     expect(formatListTime(clock(23, 59), T0)).toBe('23:59')
     expect(formatListTime(new Date(2027, 0, 10, 22, 3).getTime(), T0)).toBe('昨天')
@@ -139,6 +147,20 @@ describe('system 提示行', () => {
     expect(recallText({ sender_id: 9, sender_kind: 'user', recalled: { by: 12, at: '' } }, group)).toBe('赵磊撤回了你的一条消息')
     expect(recallText({ sender_id: 31, sender_kind: 'user', recalled: { by_kind: 'app', by: 5, at: '' } }, group)).toBe('应用撤回了一条消息')
   })
+
+  it('撤回应用、机器人的消息：写登记的名称，不当成同号的人', () => {
+    const by21 = { by: 21, at: '' }
+    expect(recallText({ sender_id: 9, sender_kind: 'robot', recalled: by21 }, group)).toBe('李娜（群管理员）撤回了机器人的一条消息')
+    appNames.app = (id) => (id === 31 ? '运维监控' : undefined)
+    appNames.robot = (id) => (id === 9 ? '告警机器人' : undefined)
+    try {
+      expect(recallText({ sender_id: 9, sender_kind: 'robot', recalled: by21 }, group)).toBe('李娜（群管理员）撤回了告警机器人的一条消息')
+      expect(recallText({ sender_id: 31, sender_kind: 'app', recalled: { by: 9, at: '' } }, group)).toMatch(/^你.*撤回了运维监控的一条消息$/)
+      expect(recallText({ sender_id: 31, sender_kind: 'app', recalled: { by_kind: 'app', by: 31, at: '' } }, group)).toBe('运维监控撤回了一条消息')
+    } finally {
+      appNames.app = appNames.robot = undefined
+    }
+  })
 })
 
 describe('权限', () => {
@@ -172,6 +194,7 @@ describe('权限', () => {
 
 describe('正文切分', () => {
   it('@ 姓名和所有人高亮，网址可点击，其余按纯文本', () => {
+    expect(splitText('见 https://im.local/备份_(手册)。(https://im.local/a)').filter((s) => s.type === 'link').map((s) => s.text)).toEqual(['https://im.local/备份_(手册)', 'https://im.local/a'])
     const segments = splitText('@王强 看一下 @所有人 这个 https://im.local/notices/1。', [
       { name: '王强', userId: 9 },
       { name: '所有人', all: true },
@@ -191,6 +214,13 @@ describe('正文切分', () => {
     expect(segments.map((s) => s.type === 'text' ? s.text : s.text)).toEqual(['@王强强', ' ', '@王强', ' @李娜'])
     expect(segments[0]).toMatchObject({ type: 'mention', userId: 1 })
     expect(segments[2]).toMatchObject({ type: 'mention', userId: 2 })
+  })
+
+  it('@AI 助手 靠 mention_apps 高亮；群里 AI 对本人提问的回答算提醒本人', () => {
+    const names = mentionNames({ text: '', mention_apps: [1] }, ctx.nameOf)
+    expect(splitText('@AI 助手 哪天发布', names)[0]).toMatchObject({ type: 'mention', text: '@AI 助手', ai: true })
+    const answer = { sender_kind: 'app', ai: { reply_to: { msg_id: 'q', seq: 1, sender_id: 9 } } } as unknown as StoredMessage
+    expect([answersMe(answer, { type: 'group' }, 9), answersMe(answer, { type: 'group' }, 17), answersMe(answer, { type: 'app' }, 9)]).toEqual([true, false, false])
   })
 
   it('mentionNames 以 mentions 为准，取不到姓名的人不生成', () => {

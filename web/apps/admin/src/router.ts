@@ -3,7 +3,7 @@
  *
  * A 的业务页面交付时：把对应占位路由的 component 换成业务页面组件，
  * meta.title / meta.deliverable 保持不变（页面标题依赖它们；菜单和面包屑的名称在 menus.ts）。
- * 守卫：未登录（无后台角色）→ /login；已登录访问 /login → 首页。
+ * 守卫：未登录（无后台角色）→ /login；第一次加载就停在 /login、而登录还有效 → 首页。
  */
 import { createRouter, createWebHashHistory, type Router } from 'vue-router'
 import { useAuthStore } from './auth'
@@ -60,8 +60,13 @@ export function createAdminRouter(): Router {
   // 权限守卫：未加载会话先加载；无后台角色 → /login；角色不满足 → 回首页
   router.beforeEach(async (to) => {
     const auth = useAuthStore()
+    // 刚取过、没连上而转到登录页的，不接着再取一次
+    if (!auth.loaded && !(to.meta.public && to.redirectedFrom)) {
+      await auth.loadSession()
+      // 只在加载时这样做：退出登录是先到登录页再退出，每次都送回首页就退不出去了
+      if (to.meta.public && auth.isLoggedIn && auth.hasAdminRole()) return home()
+    }
     if (to.meta.public) return true
-    if (!auth.loaded) await auth.loadSession()
     if (!auth.isLoggedIn || !auth.hasAdminRole()) return '/login'
     const roles = to.meta.roles as string[] | undefined
     if (roles && !roles.some((r) => auth.identity?.roles.includes(r as never))) return home()

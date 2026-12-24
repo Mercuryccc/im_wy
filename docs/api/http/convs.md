@@ -553,7 +553,7 @@ Content-Type: application/json
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `items` | Message[] | 翻页时是 `before_seq` 之前最近的若干条；按 ID 取时是找到的那些，不在本会话或不在本人可见范围的 ID 直接略过。都按 seq 升序 |
-| `has_more` | boolean | 为 true 表示更早还有消息，用 `items[0].seq` 作 `before_seq` 继续翻；按 ID 取时总是 false |
+| `has_more` | boolean | 为 true 表示更早还有消息，用 `items[0].seq` 作 `before_seq` 继续翻（从本机已有的消息往前翻时，用其中最小的 `seq`，不是显示在最前面那条的：补传的降级消息序号大、时间早）；按 ID 取时总是 false |
 
 - 只返回本人可见范围内的消息（见「可见范围」）；翻到 `joined_seq` 或保留期截止处时 `has_more` 为 false。
 - 已撤回的消息照常返回，不带 `content`，带 `recalled`。

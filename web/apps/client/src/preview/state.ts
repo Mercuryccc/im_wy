@@ -3,10 +3,13 @@
  * 内容只放在内存里，关掉就释放；不能预览时说明原因，留下载入口。
  */
 import { shallowRef, watch } from 'vue'
-import { ApiError } from '@im/core'
+import { ApiError, probeServer } from '@im/core'
 import type { FileRef } from '@im/protocol'
 import { im } from '../client'
+import { isDesktop } from '../desktop/bridge'
+import { serverUrl } from '../desktop/external'
 import { activeConvId, filesPath, meId, noticesPath, view } from '../im/session'
+import { ScriptMissing } from './script'
 
 export interface PreviewTarget {
   file: FileRef
@@ -29,6 +32,8 @@ export type PreviewState =
   /** 没有取到，可以重试。 */
   | { at: 'failed'; reason: string }
   | { at: 'gone'; reason: string }
+  /** 服务器升级过，这个页面要的脚本已经没有了：重试没有用，刷新才行。 */
+  | { at: 'stale' }
 
 /** PDF 内容：先取到开头一段，其余看到哪里取到哪里。 */
 export interface PdfSource {
@@ -77,7 +82,15 @@ function show(next: PreviewState): void {
   state.value = next
 }
 
+/** 脚本没有加载到：连得上服务器就是页面旧了，连不上才算网络问题。桌面端的脚本在安装包里，和服务器升级无关。 */
+async function scriptMissing(mine: number): Promise<void> {
+  show({ at: 'loading' })
+  const stale = !isDesktop() && (await probeServer(serverUrl('/readyz'))) === 'ready'
+  if (mine === token) show(stale ? { at: 'stale' } : { at: 'failed', reason: '网络连接失败，没有取到文件' })
+}
+
 function onError(e: unknown, mine: number): void {
+  if (e instanceof ScriptMissing) return void scriptMissing(mine)
   const code = e instanceof ApiError ? e.code : ''
   if (code === 'preview_not_ready') {
     // 状态和内容之间又变了：继续等

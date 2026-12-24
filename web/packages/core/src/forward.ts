@@ -7,7 +7,7 @@ import type { StoredMessage } from './store-adapter'
 /** any：逐条、合并都行；merged：只能合并（应用、机器人发的，换成转发人发出会丢掉来源）；none：不能转发。 */
 export type ForwardWay = 'any' | 'merged' | 'none'
 
-export function forwardWay(msg: Pick<StoredMessage, 'kind' | 'content' | 'sender_kind' | 'recalled' | 'local' | 'seq'>): ForwardWay {
+export function forwardWay(msg: Pick<StoredMessage, 'kind' | 'content' | 'sender_kind' | 'recalled' | 'local' | 'seq' | 'ai'>): ForwardWay {
   if (msg.sender_kind === 'system' || msg.recalled || msg.local || msg.seq === undefined) return 'none'
   switch (msg.kind) {
     case 'text':
@@ -19,7 +19,7 @@ export function forwardWay(msg: Pick<StoredMessage, 'kind' | 'content' | 'sender
       // 降级期间发的文件还没补传
       return messageFile(msg.kind, msg.content)?.id ? 'any' : 'none'
     case 'markdown':
-      return (msg as { ai?: unknown }).ai === undefined ? 'merged' : 'any'
+      return msg.ai === undefined ? 'merged' : 'any'
     case 'link':
     case 'card':
       return 'merged'

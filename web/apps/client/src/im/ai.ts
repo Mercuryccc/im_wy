@@ -1,0 +1,146 @@
+/**
+ * AI 助手的公共状态：能不能用、今日额度、可选的模型、正在生成的回答（ai.md「客户端处理」「可用状态、额度与可选模型」）。
+ * 登录后由 session.ts 启动；服务器连不上时不发任何 AI 请求。
+ */
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { AiTasks, type AiTask, type AskOptions } from '@im/core'
+import { FrameAIDelta, type AIDelta, type AIModelOption, type AIStatusResponse } from '@im/protocol'
+import { im } from '../client'
+import { connected, serverDown } from './direct'
+
+/** 状态、可选模型缓存这么久。 */
+const CACHE_MS = 60_000
+
+export const aiTasks = new AiTasks({ task: (id) => im.ai.task(id), stop: (id) => im.ai.stop(id) }, () => connected.value)
+export const aiTaskList = shallowRef<AiTask[]>([])
+export const aiStatus = shallowRef<AIStatusResponse>()
+/** 今日额度已用的百分比；还不知道时没有。 */
+export const aiQuotaPct = ref<number>()
+/** AI 助手的应用 ID；拿到之前 AI 对话按普通应用会话显示。 */
+export const aiAppId = ref<number>()
+/** 对话能选的模型，默认的在最前；还没取到、只有默认的一个时不给选。 */
+export const aiModels = shallowRef<AIModelOption[]>([])
+/** 选了哪个模型；没选用默认的。 */
+export const pickedModel = ref<string>()
+
+let statusAt = 0
+let modelsAt = 0
+/** 换了账号，路上的请求回来不再写进来。 */
+let gen = 0
+let offs: Array<() => void> = []
+let save: ((appId: number) => void) | undefined
+
+/** isAiConv：是不是本人的 AI 对话。 */
+export function startAi(isAiConv: (convId: number) => boolean): void {
+  offs = [
+    im.onPush((frame) => {
+      if (frame.t === FrameAIDelta) aiTasks.push(frame.d as AIDelta)
+    }),
+    aiTasks.onChange(() => (aiTaskList.value = aiTasks.list())),
+    aiTasks.onQuota((pct, task) => {
+      // 群里 @AI 助手的算提问人的额度；总结、写作只推给发起的终端
+      const mine = task.replyTo ? task.replyTo.sender_id === im.user?.id : task.feature !== 'chat' || isAiConv(task.convId ?? 0)
+      if (!mine) return
+      aiQuotaPct.value = pct
+      if (pct >= 100) void refreshAi(true)
+    }),
+  ]
+}
+
+export function stopAi(): void {
+  gen += 1
+  aiTasks.clear()
+  for (const off of offs) off()
+  offs = []
+  save = undefined
+  statusAt = modelsAt = 0
+  aiTaskList.value = []
+  aiModels.value = []
+  aiStatus.value = aiQuotaPct.value = aiAppId.value = pickedModel.value = undefined
+}
+
+/** 桌面端：应用 ID 存一份在本机，连不上服务器时启动也认得出 AI 对话。 */
+export async function keepAiApp(load: () => Promise<unknown>, store: (appId: number) => void): Promise<void> {
+  const mine = gen
+  save = store
+  const saved = await load()
+  if (mine === gen && typeof saved === 'number') aiAppId.value ??= saved
+}
+
+/** 连上服务器后：断线期间的片段补齐，状态重新取。 */
+export function resumeAi(): void {
+  aiTasks.resync()
+  void refreshAi(true)
+}
+
+export async function refreshAi(force = false): Promise<void> {
+  if (!connected.value || (!force && Date.now() - statusAt < CACHE_MS)) return
+  const mine = gen
+  statusAt = Date.now()
+  try {
+    const res = await im.ai.status()
+    if (mine !== gen) return
+    aiStatus.value = res
+    aiQuotaPct.value = res.quota.used_pct
+    aiAppId.value = res.app_id
+    save?.(res.app_id)
+  } catch {
+    if (mine === gen) statusAt = 0 // 没取到：先按上次的，下次再取
+  }
+}
+
+export async function refreshModels(force = false): Promise<void> {
+  if (!connected.value || (!force && Date.now() - modelsAt < CACHE_MS)) return
+  const mine = gen
+  modelsAt = Date.now()
+  try {
+    const res = await im.ai.models('chat')
+    if (mine !== gen) return
+    aiModels.value = res.items[0]?.models ?? []
+    if (!aiModels.value.some((m) => m.model_id === pickedModel.value)) pickedModel.value = undefined
+  } catch {
+    if (mine === gen) modelsAt = 0
+  }
+}
+
+/** 某项能力现在用不了的原因；能用、还不知道时没有。 */
+export function aiProblem(feature: string): string | undefined {
+  if (serverDown.value) return '恢复连接后可用'
+  const status = aiStatus.value
+  const one = status?.features.find((f) => f.feature === feature)
+  if (!status || one?.available) return undefined
+  return one?.msg || status.msg || 'AI 助手暂不可用'
+}
+
+/** 界面开着时每分钟看一次还能不能用；群里不能选模型，不用取可选的模型。 */
+export function useAiStatus(models = true): void {
+  const look = () => {
+    void refreshAi()
+    if (models) void refreshModels()
+  }
+  look()
+  const timer = setInterval(look, CACHE_MS)
+  onScopeDispose(() => clearInterval(timer))
+}
+
+/** 提问带的选项：没选模型时不带，从首选的开始。was 是重发的提问原来的：没另选时仍用原来的模型，已经不能选的除外——首选可能是公网模型。 */
+export function askOptions(was?: AskOptions): AskOptions {
+  const old = was?.model_id
+  const kept = old && (!aiModels.value.length || aiModels.value.some((m) => m.model_id === old)) ? old : undefined
+  const model_id = pickedModel.value ?? kept
+  return model_id ? { model_id } : {}
+}
+
+/** 提问会用的模型：选了的，或默认的。 */
+export const chatModel = computed(() => {
+  const picked = aiModels.value.find((m) => m.model_id === pickedModel.value) ?? aiModels.value[0]
+  return picked ?? aiStatus.value?.features.find((f) => f.feature === 'chat')?.model
+})
+
+/** 群里 @AI 助手可能用到第三方公网模型：首选就是，或首选用不了时会改用。 */
+export const groupMayUsePublic = computed(() => {
+  const chat = aiStatus.value?.features.find((f) => f.feature === 'chat')
+  return !!chat && (chat.may_use_public || !!chat.model?.is_public)
+})
+/** AI 助手页还可能是自己选的。 */
+export const chatMayUsePublic = computed(() => groupMayUsePublic.value || !!chatModel.value?.is_public)

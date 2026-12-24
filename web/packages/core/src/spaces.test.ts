@@ -14,6 +14,7 @@ import {
   spaceNameProblem,
   spaceNote,
   spaceTitle,
+  staleCursor,
   stemLength,
 } from './spaces'
 
@@ -137,6 +138,7 @@ describe('错误说明', () => {
     expect(spaceErrorText(err('invalid_request', { fields: { parent_id: 'inside_self' } }))).toContain('它自己')
     expect(spaceErrorText(err('conflict'))).toBe('服务端说明')
     expect(spaceErrorText(new TypeError('fetch'))).toContain('网络')
+    expect([err('invalid_request', { fields: { cursor: 'invalid' } }), err('invalid_request', { fields: { limit: 'invalid' } }), err('conflict'), new TypeError('fetch')].map(staleCursor)).toEqual([true, false, false, false])
   })
 })
 

@@ -1,0 +1,397 @@
+// @vitest-environment node
+/** AI 助手页的接线：和消息页之间切换、新对话、提问、重新生成、删除、可用状态。 */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick, shallowRef } from 'vue' // 在下面垫 document 之前加载
+import { ApiError, WsRequestError, type StoredConversation, type StoredMessage } from '@im/core'
+import type { RowVM } from '../../chat/rows'
+
+const h = vi.hoisted(() => {
+  const on: Record<string, Array<(v: never) => void>> = {}
+  /** 没有列出来的接口：on 开头的登记回调，其余一直不返回（像断了网）。 */
+  const deep = (name: string): unknown =>
+    new Proxy(() => undefined, {
+      get: (_, key) => (typeof key === 'string' && key !== 'then' ? deep(`${name}.${key}`) : undefined),
+      apply: (_, __, args: never[]) => {
+        if (/\.on[A-Z]/.test(name)) {
+          const list = (on[name.slice(3)] ??= [])
+          list.push(args[0] as never)
+          return () => list.splice(list.indexOf(args[0] as never), 1)
+        }
+        return /\.(set|now|serverNow)/.test(name) ? undefined : new Promise(() => undefined)
+      },
+    })
+  const ws = vi.fn<(t: string, d: Record<string, unknown>) => Promise<unknown>>()
+  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), task: vi.fn(), stop: vi.fn() }
+  const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [], ai, wsRequest: ws }
+  const im = new Proxy(own, { get: (t, key) => (key in t ? t[key as string] : deep(`im.${String(key)}`)) })
+  const emit = (name: string, v: unknown) => [...(on[name] ?? [])].forEach((cb) => cb(v as never))
+  return { im, own, ws, ai, emit }
+})
+vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false }))
+vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
+
+const target = { addEventListener: () => undefined, removeEventListener: () => undefined }
+vi.stubGlobal('document', { ...target, visibilityState: 'visible', hasFocus: () => true })
+vi.stubGlobal('window', { ...target })
+vi.stubGlobal('location', { hash: '', href: 'http://localhost/' })
+vi.stubGlobal('history', { replaceState: (_: unknown, __: unknown, url: string) => (location.hash = url), pushState: () => undefined })
+
+const session = await import('../../im/session')
+const ai = await import('../../im/ai')
+const chats = await import('../chats')
+const { useStream } = await import('../../chat/stream')
+const { dismissToast, toasts } = await import('../../im/notify')
+
+const { view, activeConvId, openConversation } = session
+const settle = () => new Promise((r) => setTimeout(r, 30))
+const toasted = () => toasts.value.map((t) => t.text)
+
+const status = (more = {}) => ({ available: true, app_id: 1, features: [{ feature: 'chat', available: true, may_use_public: false }], quota: { daily_limit: 100, used: 12, used_pct: 12, resets_at: '' }, kb_space_count: 4, context_rounds: 20, ...more })
+const last = (id: string, at: string, extra: Partial<StoredMessage> = {}) => ({ id, conv_id: 0, kind: 'text', content: { text: id }, sender_kind: 'user', sender_id: 9, hlc: '1', created_at: at, ...extra })
+const conv = (id: number, extra: Partial<StoredConversation>): StoredConversation => ({ id, type: 'app', peer_app_id: 1, max_seq: 2, read_seq: 2, status: 'active', ...extra })
+const CONVS = [
+  conv(8, { type: 'group', name: '机房', peer_app_id: undefined }),
+  conv(3120, { title: '差旅', last_msg: last('a', '2026-12-24T01:00:00Z') }),
+  conv(3121, { title: '纪要', last_msg: last('b', '2026-12-23T01:00:00Z') }),
+  conv(77, { peer_app_id: 5, last_msg: last('c', '2026-12-22T01:00:00Z') }),
+]
+/** 每次声明在看的会话（0 是不看了）。 */
+const watched = () => h.ws.mock.calls.filter(([t]) => t === 'conv.watch').map(([, d]) => d.conv_id)
+
+/** 发出去的提问和带的模型。 */
+const asked = () => h.ws.mock.calls.filter(([t]) => t === 'msg.send').map(([, d]) => [(d.content as { text: string }).text, d.model_id])
+
+let sendError: Error | undefined
+beforeAll(async () => {
+  h.ws.mockImplementation(async (t, d) => {
+    if (t === 'sync.convs') return { items: CONVS }
+    if (t === 'sync.msgs') return { items: [], has_more: false }
+    if (t !== 'msg.send') return {}
+    if (sendError) throw sendError
+    return { seq: 3, hlc: '117942505439232100', created_at: '2026-12-24T01:00:00Z', content: d.content }
+  })
+  h.ai.status.mockResolvedValue(status())
+  h.ai.models.mockResolvedValue({ items: [] })
+  session.start()
+  await settle()
+})
+beforeEach(() => {
+  vi.clearAllMocks()
+  sendError = undefined
+  for (const t of [...toasts.value]) dismissToast(t.id)
+})
+afterAll(async () => {
+  session.stop()
+  await settle()
+  vi.unstubAllGlobals()
+})
+
+describe('消息页和 AI 助手页', () => {
+  it('AI 对话在 AI 助手页打开，其余在消息页；来回切换时各自回到上次开着的，不重复声明', async () => {
+    expect(session.aiConvs.value.map((c) => c.id)).toEqual([3120, 3121])
+    await openConversation(8)
+    session.openAiEntry()
+    expect([view.value, activeConvId.value]).toEqual(['ai', 3120]) // 最近的一个
+    await settle()
+    await openConversation(3121)
+    await settle()
+    expect(location.hash).toBe('#/ai/3121')
+    view.value = 'messages'
+    expect(activeConvId.value).toBe(8)
+    await settle()
+    view.value = 'contacts'
+    session.openAiEntry()
+    expect([view.value, activeConvId.value]).toEqual(['ai', 3121])
+    await settle()
+    expect(watched()).toEqual([8, 3120, 3121, 8, 0, 3121])
+  })
+
+  it('打开之后才知道是 AI 对话：换到 AI 助手页，只声明一次', async () => {
+    await openConversation(8)
+    vi.clearAllMocks()
+    void openConversation(3120, 'messages')
+    await settle()
+    expect([view.value, activeConvId.value, watched()]).toEqual(['ai', 3120, [3120]])
+  })
+
+  it('普通应用的会话留在消息页', async () => {
+    await openConversation(77)
+    await settle()
+    expect(view.value).toBe('messages')
+  })
+})
+
+describe('提问', () => {
+  it('新对话第一次提问时才建立，带着选的模型', async () => {
+    session.newAiChat()
+    expect([view.value, activeConvId.value, h.ai.createChat.mock.calls.length]).toEqual(['ai', 0, 0])
+    h.ai.createChat.mockResolvedValue(conv(3200, { max_seq: 0, read_seq: 0 }))
+    ai.pickedModel.value = '3:deepseek-chat'
+    expect(await chats.ask('怎么报销')).toBe(true)
+    await settle()
+    expect(activeConvId.value).toBe(3200)
+    expect(h.ws.mock.calls.find(([t]) => t === 'msg.send')![1]).toMatchObject({ conv_id: 3200, kind: 'text', content: { text: '怎么报销' }, model_id: '3:deepseek-chat' })
+    ai.pickedModel.value = undefined
+  })
+
+  it('等着新建时去看了别的对话：照样提问，不把人拉回来；没建成的把问题还回去', async () => {
+    session.newAiChat()
+    let created!: (c: StoredConversation) => void
+    h.ai.createChat.mockReturnValueOnce(new Promise((r) => (created = r)))
+    const asked = chats.ask('问题')
+    await openConversation(3121)
+    created(conv(3201, { max_seq: 0, read_seq: 0 }))
+    expect([await asked, activeConvId.value]).toEqual([true, 3121])
+    session.newAiChat()
+    h.ai.createChat.mockRejectedValueOnce(new ApiError(429, 'rate_limited', '新建太频繁'))
+    expect([await chats.ask('问题'), toasted()]).toEqual([false, ['新建太频繁']])
+  })
+
+  it('没被接受：马上标失败，写明原因', async () => {
+    await openConversation(3120)
+    sendError = new WsRequestError('ai_quota_exceeded', '今天的 AI 额度已用完，明天 0 点恢复。')
+    await chats.ask('再问一个')
+    await settle()
+    expect(session.activeMessages.value.at(-1)?.local).toMatchObject({ status: 'failed', error: '今天的 AI 额度已用完，明天 0 点恢复。' })
+  })
+
+  it('没被接受的重发：用现在选的模型，不带已经不能选的；消息页发别的会话不受影响', async () => {
+    await openConversation(3120)
+    ai.pickedModel.value = 'gone'
+    sendError = new WsRequestError('ai_model_not_allowed', '这个模型不能用')
+    await chats.ask('换个模型')
+    await settle()
+    ai.pickedModel.value = undefined
+    sendError = undefined
+    ai.aiModels.value = [{ model_id: 'a' }] as never
+    chats.resendAsk(session.activeMessages.value.at(-1)!.id)
+    await settle()
+    expect(asked()).toEqual([['换个模型', 'gone'], ['换个模型', undefined]])
+  })
+
+  it('重发时没另选模型：原来的还能选、或可选的还没取到，就仍用原来的；另选了就用选的', async () => {
+    await openConversation(3120)
+    ai.aiModels.value = [{ model_id: 'a' }, { model_id: 'inner' }] as never
+    ai.pickedModel.value = 'inner'
+    sendError = new WsRequestError('ai_queue_full', '排队的人太多')
+    await chats.ask('用内网的')
+    await settle()
+    const id = session.activeMessages.value.at(-1)!.id
+    const again = async (picked?: string) => {
+      ai.pickedModel.value = picked
+      chats.resendAsk(id)
+      await settle()
+    }
+    await again() // 重启以后没有选过
+    ai.aiModels.value = []
+    await again()
+    ai.aiModels.value = [{ model_id: 'a' }, { model_id: 'inner' }] as never
+    await again('a')
+    ai.pickedModel.value = undefined
+    ai.aiModels.value = []
+    expect(asked().map(([, m]) => m)).toEqual(['inner', 'inner', 'inner', 'a'])
+  })
+
+  it('新对话的第一个提问就没被接受：删除后马上从列表里消失，晚到的推送不带回来', async () => {
+    session.newAiChat()
+    h.ai.createChat.mockResolvedValue(conv(3300, { max_seq: 0, read_seq: 0 }))
+    h.ai.removeChat.mockResolvedValue(undefined)
+    sendError = new WsRequestError('ai_queue_full', '排队的人太多')
+    await chats.ask('问题')
+    await settle()
+    const chat = session.aiConvs.value.find((c) => c.id === 3300)!
+    expect(await chats.removeChat(chat)).toBe(true)
+    h.emit('onPush', { t: 'event.push', d: { kind: 'conv_settings', conv_id: 3300, pinned: false, muted: false, hidden_seq: 0 } })
+    await settle()
+    expect([session.aiConvs.value.some((c) => c.id === 3300), await session.engine.listMessages(3300), activeConvId.value]).toEqual([false, [], 0])
+  })
+
+  it('“@AI 助手”只在群里带上', async () => {
+    for (const id of [8, 77]) {
+      await openConversation(id)
+      await settle()
+      await session.sendText('@AI 助手 在吗', { mentionAi: true })
+    }
+    await settle()
+    expect(h.ws.mock.calls.filter(([t]) => t === 'msg.send').map(([, d]) => (d.content as { mention_apps?: number[] }).mention_apps)).toEqual([[1], undefined])
+  })
+
+  it('重新生成：马上显示出来，没生成成的那次由它代替；说用不了时重新取状态', async () => {
+    await openConversation(3120)
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: 'old', feature: 'chat', conv_id: 3120, state: 'error', chunk_no: 0, err: { code: 'internal', msg: '出错' } } })
+    h.ai.regenerate.mockResolvedValueOnce({ task_id: 'new', state: 'queued', queue_pos: 2 })
+    await chats.regenerate({ msgId: 'q', feature: 'chat' }, 'old')
+    expect(h.ai.regenerate).toHaveBeenCalledWith({ msg_id: 'q', feature: 'chat' })
+    expect(ai.aiTaskList.value).toMatchObject([{ id: 'new', state: 'queued', queuePos: 2, convId: 3120 }])
+    // 还没生成完，连点不再发；请求在路上时也一样
+    await chats.regenerate({ msgId: 'q', feature: 'chat' })
+    expect(h.ai.regenerate).toHaveBeenCalledTimes(1)
+    let refuse!: (e: Error) => void
+    h.ai.regenerate.mockReturnValueOnce(new Promise((_, r) => (refuse = r)))
+    const first = chats.regenerate({ msgId: 'q2', feature: 'chat' })
+    void chats.regenerate({ msgId: 'q2', feature: 'chat' })
+    expect([[...chats.busyQuestions()].sort(), h.ai.regenerate.mock.calls.length]).toEqual([['q', 'q2'], 2])
+    refuse(new ApiError(503, 'ai_unavailable', 'AI 服务暂时不可用'))
+    await first
+    expect([...chats.busyQuestions()]).toEqual(['q'])
+    expect([toasted(), h.ai.status.mock.calls.length, h.ai.models.mock.calls.length]).toEqual([['AI 服务暂时不可用'], 1, 1])
+  })
+})
+
+describe('对话列表', () => {
+  it('删除：从列表里移除，正开着的换成新对话', async () => {
+    await openConversation(3121)
+    h.ai.removeChat.mockResolvedValue(undefined)
+    expect(await chats.removeChat(CONVS[2]!)).toBe(true)
+    await settle()
+    expect([session.aiConvs.value.some((c) => c.id === 3121), view.value, activeConvId.value]).toEqual([false, 'ai', 0])
+  })
+
+  it('上次开着的在别的终端删掉了：从入口进来、从别的页面回来都不再打开它', async () => {
+    const list = session.aiConvs.value.map((c) => c.id)
+    await openConversation(3120)
+    await settle()
+    const seq = session.aiConvs.value.find((c) => c.id === 3120)!.max_seq
+    const set = (hidden_seq: number) => h.emit('onPush', { t: 'event.push', d: { kind: 'conv_settings', conv_id: 3120, pinned: false, muted: false, hidden_seq } })
+    for (const away of ['contacts', 'messages'] as const) {
+      view.value = away
+      if (away === 'messages') await openConversation(8)
+      set(seq)
+      await settle()
+      session.openAiEntry()
+      expect([view.value, activeConvId.value]).toEqual(['ai', list.find((id) => id !== 3120) ?? 0])
+      set(0)
+      await settle()
+      await openConversation(3120)
+      await settle()
+    }
+  })
+
+  it('会话列表里的入口：按最近一个的时间排，不跟着某个对话置顶；没提过问的人也有，在最后', async () => {
+    const entries = () => session.convEntries.value.map((e) => (e.kind === 'ai' ? 'ai' : e.conv.id))
+    await session.engine.putConversation(conv(9, { type: 'group', name: '值班', peer_app_id: undefined, pinned: true, last_msg: last('d', '2026-12-01T01:00:00Z') }))
+    await session.engine.putConversation(conv(3120, { title: '差旅', max_seq: 90, last_msg: last('e', '2099-12-24T01:00:00Z') }))
+    await vi.waitFor(() => expect(entries().slice(0, 2)).toEqual([9, 'ai']))
+    const appId = ai.aiAppId.value
+    ai.aiAppId.value = 99
+    const entry = session.convEntries.value.at(-1)!
+    expect([entry.kind, entry.conv.id, entry.unread, session.convDisplay(entry)]).toMatchObject(['ai', 0, 0, { title: 'AI 助手', time: 0 }])
+    ai.aiAppId.value = undefined
+    expect(entries()).not.toContain('ai')
+    ai.aiAppId.value = appId
+  })
+
+  it('分成今天、本周、更早；写明是哪种模式', () => {
+    const now = new Date(2026, 11, 24, 12).getTime() // 周四
+    const at = (d: number, hour: number) => new Date(2026, 11, d, hour, 5).toISOString()
+    const kb = { ai: { feature: 'kb' } } as Partial<StoredMessage>
+    const groups = chats.groupChats([conv(1, { title: '报销', last_msg: last('a', at(24, 9), kb) }), conv(2, { last_msg: last('b', at(21, 14)) }), conv(3, { title: '周报', last_msg: last('c', at(20, 8), { ai: { feature: 'chat' } } as never) })], now)
+    expect(groups.map((g) => [g.label, g.items.map((i) => [i.title, i.note])])).toEqual([
+      ['今天', [['报销', '知识库问答 · 09:05']]],
+      ['本周', [['新对话', '周一 14:05']]],
+      ['更早', [['周报', '对话 · 周日']]],
+    ])
+  })
+
+  it('名称 1 到 30 个字，前后的空格不算；没保存时给出原因', async () => {
+    expect([chats.titleProblem('  '), chats.titleProblem(` ${'字'.repeat(30)} `), chats.titleProblem('字'.repeat(31))]).toEqual(['请填写名称', undefined, '最多 30 个字'])
+    h.ai.renameChat.mockRejectedValueOnce(new ApiError(404, 'not_found', '会话不存在')).mockResolvedValueOnce(conv(3120, { title: '报销标准' }))
+    expect(await chats.renameChat(3120, ' 报销标准 ')).toBe('会话不存在')
+    expect(await chats.renameChat(3120, ' 报销标准 ')).toBeUndefined()
+    expect(h.ai.renameChat).toHaveBeenCalledWith(3120, '报销标准')
+    await vi.waitFor(() => expect(session.aiConvs.value.find((c) => c.id === 3120)?.title).toBe('报销标准'))
+  })
+})
+
+describe('翻看前面的消息时', () => {
+  const row = (key: string, more = {}) => ({ kind: 'message', key, mine: false, ...more }) as RowVM
+  function stream(first: RowVM[]) {
+    const rows = shallowRef<RowVM[]>(first)
+    const s = useStream(shallowRef(undefined), rows)
+    const show = async (...list: RowVM[]) => {
+      rows.value = list
+      await nextTick()
+      return s.unseen.value
+    }
+    return { s, show }
+  }
+
+  it('“N 条新消息”只数别人新发的：排队、正在生成的回答和自己的不算，也不挡住后面的', async () => {
+    const { s, show } = stream([row('a')])
+    await show(row('a'), row('b'))
+    s.onBottom(false)
+    const live = row('ai:t', { ai: { live: 'queued' } })
+    expect(await show(row('a'), row('b'), live)).toBe(0)
+    expect(await show(row('0'), row('a'), row('b'), row('c'), row('d', { mine: true }), row('e'), live)).toBe(2)
+    expect(await show(row('b'), row('c'), row('d', { mine: true }), row('e'), row('answer'))).toBe(3)
+    s.onBottom(true)
+    expect(await show(row('answer'), row('f'))).toBe(0)
+  })
+
+  it('回到底部看过的不再算进来', async () => {
+    const { s, show } = stream([])
+    await show(row('a'))
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'))).toBe(2)
+    s.onBottom(true)
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'), row('d'))).toBe(1)
+  })
+
+  it('起点那条被撤回：提示还在', async () => {
+    const { s, show } = stream([])
+    await show(row('a'), row('b'))
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'), row('d'))).toBe(2)
+    expect(await show(row('a'), row('b', { kind: 'system' }), row('c'), row('d'))).toBe(2)
+  })
+})
+
+describe('可用状态', () => {
+  it('额度：群里别人的回答结束时不算到自己头上；自己问的算', () => {
+    const done = (sender_id: number, quota_used_pct: number) => h.emit('onPush', { t: 'ai.delta', d: { task_id: `g${sender_id}`, feature: 'chat', conv_id: 8, state: 'done', chunk_no: 1, quota_used_pct, reply_to: { msg_id: 'q', seq: 1, sender_id } } })
+    ai.aiQuotaPct.value = 12
+    done(17, 97)
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: 'g?', feature: 'chat', conv_id: 8, state: 'done', chunk_no: 1, quota_used_pct: 96 } }) // 不知道是谁问的
+    expect(ai.aiQuotaPct.value).toBe(12)
+    done(9, 14)
+    expect(ai.aiQuotaPct.value).toBe(14)
+    ai.aiQuotaPct.value = 12
+  })
+
+  it('可能改用公网模型时要提示：选的是内网的也一样', () => {
+    const before = ai.aiStatus.value
+    ai.aiStatus.value = status({ features: [{ feature: 'chat', available: true, may_use_public: true, model: { name: 'a', provider: '', is_public: false } }] }) as never
+    expect([ai.groupMayUsePublic.value, ai.chatMayUsePublic.value]).toEqual([true, true])
+    ai.aiStatus.value = before
+    expect([ai.groupMayUsePublic.value, ai.chatMayUsePublic.value]).toEqual([false, false])
+  })
+
+  it('用不了写明原因，恢复后又能用；额度用完马上重新取；连不上服务器时不发请求', async () => {
+    expect([ai.aiProblem('chat'), ai.aiQuotaPct.value]).toEqual([undefined, 12])
+    const msg = '今天的 AI 额度已用完，明天 0 点恢复。'
+    h.ai.status.mockResolvedValueOnce(status({ available: false, msg, features: [{ feature: 'chat', available: false, msg, may_use_public: false }] }))
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: 'x', feature: 'chat', conv_id: 3120, state: 'done', chunk_no: 3, quota_used_pct: 100 } })
+    expect(ai.aiQuotaPct.value).toBe(100)
+    await vi.waitFor(() => expect(ai.aiProblem('chat')).toBe(msg))
+    await ai.refreshAi() // 刚取过
+    expect(h.ai.status).toHaveBeenCalledTimes(1)
+    h.emit('onStateChange', 'reconnecting')
+    h.emit('onStateChange', 'degraded')
+    await ai.refreshAi(true)
+    expect([ai.aiProblem('chat'), h.ai.status.mock.calls.length]).toEqual(['恢复连接后可用', 1])
+    h.emit('onStateChange', 'online')
+    await vi.waitFor(() => expect(ai.aiProblem('chat')).toBeUndefined())
+  })
+
+  it('选的模型不再可选：换回默认的', async () => {
+    const model = (id: string) => ({ model_id: id, name: id, provider: '', is_public: false, default: id === 'a', available: true })
+    h.ai.models.mockResolvedValueOnce({ items: [{ feature: 'chat', models: [model('a'), model('b')] }] })
+    await ai.refreshModels(true)
+    ai.pickedModel.value = 'b'
+    expect(ai.chatModel.value?.name).toBe('b')
+    h.ai.models.mockResolvedValueOnce({ items: [{ feature: 'chat', models: [model('a')] }] })
+    await ai.refreshModels(true)
+    expect([ai.pickedModel.value, ai.chatModel.value?.name]).toEqual([undefined, 'a'])
+  })
+})

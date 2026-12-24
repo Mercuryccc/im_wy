@@ -20,6 +20,20 @@ export interface ImageEntry {
   local?: boolean
 }
 
+/** 直连收发、服务器上还没有的图片：给本机路径编一个负数 ID，和服务端的文件 ID 一起用。 */
+const localPaths: string[] = []
+export function localImageId(path: string): number {
+  const i = localPaths.indexOf(path)
+  return i >= 0 ? -1 - i : -localPaths.push(path)
+}
+
+/** 按路径读本机图片（桌面端接上）。 */
+export const localImages: { read?: (path: string) => Promise<Blob> } = {}
+
+function readLocal(id: number): Promise<Blob> {
+  return localImages.read?.(localPaths[-1 - id]!) ?? Promise.reject(new Error('读不了本机图片'))
+}
+
 type Kind = 'thumb' | 'original'
 
 const MAX_ENTRIES: Record<Kind, number> = { thumb: 300, original: 60 }
@@ -108,7 +122,7 @@ async function fetchOne(kind: Kind, fileId: number, key: string): Promise<void> 
   const gen = generation
   const cache = caches[kind]
   try {
-    const blob = await imageFetchers[kind](fileId)
+    const blob = await (fileId < 0 ? readLocal(fileId) : imageFetchers[kind](fileId))
     if (gen !== generation) return
     tries.delete(key)
     drop(kind, fileId)

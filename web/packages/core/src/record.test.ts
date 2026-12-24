@@ -36,7 +36,7 @@ describe('聊天记录', () => {
   it('嵌套的聊天记录只显示标题；AI 回答显示正文并标明；不认识的类型说明要升级', () => {
     const [, , , nested, ai, unknown] = recordEntries(content)
     expect(nested).toMatchObject({ summary: '[聊天记录] 李娜和张伟的聊天记录', segments: [] })
-    expect(ai).toMatchObject({ ai: true, summary: '', segments: [{ type: 'text', text: '每天 400 元' }] })
+    expect(ai).toMatchObject({ ai: true, summary: '', segments: [], app: { kind: 'markdown', text: '每天 400 元' } })
     expect(unknown!.summary).toBe('[暂不支持的消息，请升级客户端]')
     expect(recordEntries(null)).toEqual([])
   })

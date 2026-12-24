@@ -41,6 +41,8 @@ export interface RequestOptions {
   /** 二进制请求体（上传头像）或需要覆盖的头。 */
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** 这一次不带 Cookie，也不接受响应里的 Cookie。 */
+  noCookie?: boolean
 }
 
 export interface RestClientOptions {
@@ -48,17 +50,39 @@ export interface RestClientOptions {
   base?: string
   fetcher?: FetchLike
   getToken?: () => string | undefined
+  /** 返回 401 unauthorized 时调用，参数是这次请求用的令牌；返回 true 就用现在的令牌重试。 */
+  onUnauthorized?: (token: string | undefined) => Promise<boolean>
 }
 
 export class RestClient {
   private readonly base: string
   private readonly fetcher: FetchLike
   private readonly getToken: () => string | undefined
+  private readonly onUnauthorized: RestClientOptions['onUnauthorized']
+  /** 浏览器端同源，刷新令牌在 Cookie 里；桌面端跨源连服务器，令牌在请求头和请求体里，不带 Cookie。 */
+  private readonly credentials: RequestCredentials
 
   constructor(options: RestClientOptions = {}) {
     this.base = (options.base ?? '/api/v1').replace(/\/+$/, '')
+    this.credentials = /^https?:/i.test(this.base) ? 'omit' : 'include'
     this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init))
     this.getToken = options.getToken ?? (() => undefined)
+    this.onUnauthorized = options.onUnauthorized
+  }
+
+  private async send(method: string, path: string, opts?: RequestOptions, extra?: (init: RequestInit) => RequestInit): Promise<Response> {
+    const once = (): Promise<Response> => {
+      const { url, init } = this.build(method, path, opts)
+      return this.fetcher(url, extra ? extra(init) : init)
+    }
+    // 最多重试三次：几页同时换令牌、广播又晚到时，重试前令牌会接连被别的标签页换掉。返回 unauthorized 的请求没有执行，重发写操作不会重复
+    for (let left = 3; ; left -= 1) {
+      const token = this.getToken()
+      const res = await once()
+      if (res.status !== 401 || !this.onUnauthorized || !left) return res
+      const { code } = errorOf(res.status, await res.clone().text())
+      if (code !== 'unauthorized' || !(await this.onUnauthorized(token))) return res
+    }
   }
 
   /**
@@ -97,7 +121,7 @@ export class RestClient {
       url: this.url(path, opts?.query),
       init: {
         method,
-        credentials: 'include',
+        credentials: opts?.noCookie ? 'omit' : this.credentials,
         headers: {
           ...(body === undefined ? {} : raw ? opts?.headers : { 'Content-Type': 'application/json' }),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -117,9 +141,8 @@ export class RestClient {
   }
 
   async request<T>(method: string, path: string, opts?: RequestOptions): Promise<T> {
-    const { url, init } = this.build(method, path, opts)
     // 不走浏览器缓存：410（公告已撤回、文件已过期）按 HTTP 默认会一直缓存，换个人登录也会拿到
-    return this.parse<T>(await this.fetcher(url, { ...init, cache: 'no-store' }))
+    return this.parse<T>(await this.send(method, path, opts, (init) => ({ ...init, cache: 'no-store' })))
   }
 
   get<T>(path: string, query?: QueryParams, signal?: AbortSignal): Promise<T> {
@@ -144,17 +167,17 @@ export class RestClient {
 
   /** 取二进制资源（头像等需要 Authorization、不能写进 <img src> 的内容）。失败同样抛 ApiError。 */
   async blob(path: string, query?: QueryParams): Promise<Blob> {
-    const { url, init } = this.build('GET', path, { query })
-    const res = await this.fetcher(url, init)
+    const res = await this.send('GET', path, { query })
     if (!res.ok) throw errorOf(res.status, await res.text())
     return res.blob()
   }
 
   /** 取二进制内容的一段 [begin, end)，大文件边看边取。服务端没有按段返回时给出整个内容。 */
   async range(path: string, begin: number, end: number, signal?: AbortSignal): Promise<BytesPart> {
-    const { url, init } = this.build('GET', path, { signal })
-    const headers = { ...(init.headers as Record<string, string>), Range: `bytes=${begin}-${end - 1}` }
-    const res = await this.fetcher(url, { ...init, headers, cache: 'no-store' })
+    const res = await this.send('GET', path, { signal }, (init) => {
+      const headers = { ...(init.headers as Record<string, string>), Range: `bytes=${begin}-${end - 1}` }
+      return { ...init, headers, cache: 'no-store' }
+    })
     if (!res.ok) throw errorOf(res.status, await res.text())
     const data = await res.arrayBuffer()
     if (res.status !== 206) return { data, total: data.byteLength, whole: true }
@@ -166,7 +189,7 @@ export class RestClient {
 /** 一段二进制内容。 */
 export interface BytesPart {
   data: ArrayBuffer
-  /** 整个内容的大小；跨源时读不到 Content-Range，为 undefined。 */
+  /** 整个内容的大小；响应里没有 Content-Range 或读不出总数时为 undefined。 */
   total?: number
   /** data 是整个内容。 */
   whole: boolean
