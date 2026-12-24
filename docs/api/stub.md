@@ -388,7 +388,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 后台 · 路由 | 固定返回 4 项。PUT 时首选必填且模型须存在；备选不能和首选相同；用户可选最多 10 个、不能重复，和首选相同的忽略；部门须存在，已经选了的部门后来被删除的保存时去掉；`allow_public` 必须出现。新开放公网（`allow_public` 由关变开、范围改成全员、增加部门）但没带 `confirm_public` 时返回 `ai_public_confirm_required`（带 `allow_public`、`scope_all`、`added_dept_ids`）。改动立即影响用户侧的 status、models 和路由 |
 | 后台 · 设置、总开关、敏感词 | PUT settings 立即影响额度和上下文轮数，`proxy_url` 必须出现（空字符串表示不用代理）、只写协议、主机名和端口；清空出网代理时所有提供方的 `use_proxy` 改为 false。开启总开关缺批准文号或 `acknowledged` 时返回 `ai_public_confirm_required`（带 `missing`）；已开启时不做任何事。关闭总开关时进行中和排队的公网任务按出错结束，已生成的部分保留。补充敏感词去掉首尾空白后去重，最多 1000 个，每个 1 到 32 字 |
 | 后台 · 用量 | `from`、`to` 必填，格式 YYYY-MM-DD，`to` 不早于 `from`，相隔不超过 366 天；`/usage` 和 export 的 `group_by` 必填。按人、部门（当前主部门）、能力、模型汇总，按 token 从多到少排序；没有请求的日子也列出。export 生成只有一张表的 xlsx |
-| 后台 · 知识库、指标 | stats 和 jobs 按示例文件统计；jobs 可按 `status`、`space_id` 筛选，按 `updated_at` 倒序分页。retry 把失败文件改为 pending，5 秒后改为 done。rebuild 期间再调返回 409 `conflict`，5 秒后结束。metrics 里排队数、进行中数是真实值，首字延迟和失败率是示例值，`kb_backlog` 和 `public_requests_today` 按实际数据算 |
+| 后台 · 知识库、指标 | stats 和 jobs 按示例文件统计；jobs 可按 `status`、`space_id` 筛选，按 `updated_at` 倒序分页，个人空间、群空间里的文件不给文件名。retry 把失败文件改为 pending，5 秒后改为 done。rebuild 期间再调返回 409 `conflict`，5 秒后结束。metrics 里排队数、进行中数是真实值，首字延迟和失败率是示例值，`kb_backlog` 和 `public_requests_today` 按实际数据算 |
 
 ### 不模拟的部分
 

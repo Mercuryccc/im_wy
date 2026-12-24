@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,9 @@ func TestKBAdminJobs(t *testing.T) {
 	call := e.adminAPI(t, &kbAudit{})
 	at := func(minute int) time.Time { return t0.Add(time.Duration(minute) * time.Minute) }
 	b := e.blob(t, "x")
+	e.exec(t, "INSERT INTO spaces (id, kind, owner_ref, quota_bytes, created_at) VALUES (7, 'dept', 1, 1, ?), (8, 'personal', 1, 1, ?), (9, 'group', 1, 1, ?)", t0, t0, t0)
 	var ids []int64
+	byFile := map[int64]string{}
 	for i, j := range []struct {
 		status, reason, why string
 		space               int64
@@ -72,7 +75,7 @@ func TestKBAdminJobs(t *testing.T) {
 		id := e.entry(t, j.space, "/", fmt.Sprintf("%d.pdf", i), &b)
 		e.exec(t, `INSERT INTO ai_index_jobs (entry_id, space_id, file_id, version, status, skip_reason, chunks, error, queued_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
 			id, j.space, e.fileOf(t, id), j.status, j.reason, j.chunks, j.why, at(j.minute-1), at(j.minute))
-		ids = append(ids, id)
+		ids, byFile[e.fileOf(t, id)] = append(ids, id), strconv.Itoa(i)
 	}
 	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", ids[6]) // 都不算：正等着删除
 	e.exec(t, "UPDATE ai_index_jobs SET file_id = 1 WHERE entry_id = ?", ids[7])
@@ -92,7 +95,9 @@ func TestKBAdminJobs(t *testing.T) {
 				return fail
 			}
 			for _, j := range resp.Items {
-				names = append(names, strings.TrimSuffix(j.FileName, ".pdf"))
+				if names = append(names, byFile[j.FileID]); j.Space.ID == 7 && j.FileName != byFile[j.FileID]+".pdf" || j.Space.ID != 7 && j.FileName != "" {
+					t.Errorf("文件名只给部门空间的 = %+v", j)
+				}
 			}
 			if next = resp.NextCursor; next == "" {
 				return strings.Join(names, " ")
@@ -109,6 +114,8 @@ func TestKBAdminJobs(t *testing.T) {
 	if got := call("GET", "/jobs?cursor=x", "", nil); got != "400 invalid_request" {
 		t.Errorf("游标不对 = %s", got)
 	}
+	e.exec(t, "UPDATE spaces SET kind = 'group', owner_ref = 2 WHERE id = 8")
+	list("space_id=8")
 	var resp protocol.AIKBJobListResponse
 	call("GET", "/jobs?status=failed", "", &resp)
 	if j := resp.Items[0]; j.FileID != e.fileOf(t, ids[4]) || j.Space != (protocol.AISpaceRef{ID: 7, Name: "空间7"}) || j.Error != "读不出文字" || !j.UpdatedAt.Equal(at(7)) {
@@ -221,7 +228,7 @@ func TestKBAdminRebuild(t *testing.T) {
 		t.Errorf("运行记录 = %s %s %d，%v", kind, trigger, by, err)
 	}
 	e.x.grace = 0
-	if res, err := e.in.rebuildKB(context.Background(), nil); err != nil || res.Summary != "重建了 1 个文件" || res.Stats["new_index"] != "im-kb-all-r1" || e.job(t, a) != "done  1" {
+	if res, err := e.in.rebuildKB(context.Background(), task.NewJobRun(e.conn, 1)); err != nil || res.Summary != "重建了 1 个文件" || res.Stats["new_index"] != "im-kb-all-r1" || e.job(t, a) != "done  1" {
 		t.Errorf("重建的结果 = %+v，%v", res, err)
 	}
 	e.exec(t, "UPDATE job_runs SET status = 'succeeded'")

@@ -149,6 +149,9 @@ func (k *KBAdmin) jobs(c *gin.Context) (any, error) {
 	}
 	names, err := k.Names(ctx, ids)
 	for _, r := range rows {
+		if r.Kind != protocol.SpaceKindDept { // 系统管理员也看不到个人空间、群空间里有哪些文件（spaces.md）
+			r.Name = ""
+		}
 		out.Items = append(out.Items, protocol.AIKBJob{FileID: r.FileID, FileName: r.Name, Space: protocol.AISpaceRef{ID: r.SpaceID, Name: names[r.SpaceID]},
 			Status: r.Status, SkipReason: r.SkipReason, Chunks: int(r.Chunks), Error: r.Error, UpdatedAt: r.UpdatedAt.UTC()})
 	}

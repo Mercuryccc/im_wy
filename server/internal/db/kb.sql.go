@@ -33,6 +33,25 @@ func (q *Queries) DeleteIndexJob(ctx context.Context, entryID int64) error {
 	return err
 }
 
+const deleteIndexJobs = `-- name: DeleteIndexJobs :exec
+DELETE FROM ai_index_jobs WHERE entry_id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) DeleteIndexJobs(ctx context.Context, ids []int64) error {
+	query := deleteIndexJobs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
 const failedIndexJobs = `-- name: FailedIndexJobs :many
 SELECT j.entry_id, j.file_id FROM ai_index_jobs j
 JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
@@ -58,6 +77,36 @@ func (q *Queries) FailedIndexJobs(ctx context.Context) ([]FailedIndexJobsRow, er
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const goneIndexJobs = `-- name: GoneIndexJobs :many
+SELECT j.entry_id FROM ai_index_jobs j
+LEFT JOIN space_entries e ON e.id = j.entry_id
+WHERE e.id IS NULL OR e.trash_id IS NOT NULL
+`
+
+// 已经彻底删除、在回收站里的文件留下的状态。先查出来再删，不锁文件库。
+func (q *Queries) GoneIndexJobs(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, goneIndexJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var entry_id int64
+		if err := rows.Scan(&entry_id); err != nil {
+			return nil, err
+		}
+		items = append(items, entry_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -296,9 +345,10 @@ func (q *Queries) LastKBRebuild(ctx context.Context) (LastKBRebuildRow, error) {
 }
 
 const pageIndexJobs = `-- name: PageIndexJobs :many
-SELECT j.entry_id, j.space_id, j.file_id, j.status, j.skip_reason, j.chunks, j.error, j.updated_at, e.name
+SELECT j.entry_id, j.space_id, j.file_id, j.status, j.skip_reason, j.chunks, j.error, j.updated_at, e.name, s.kind
 FROM ai_index_jobs j
 JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+JOIN spaces s ON s.id = j.space_id
 WHERE e.trash_id IS NULL AND (? = '' OR j.status = ?) AND (? = 0 OR j.space_id = ?)
   AND (j.updated_at < ? OR (j.updated_at = ? AND j.entry_id < ?))
 ORDER BY j.updated_at DESC, j.entry_id DESC
@@ -323,6 +373,7 @@ type PageIndexJobsRow struct {
 	Error      string
 	UpdatedAt  time.Time
 	Name       string
+	Kind       string
 }
 
 // 从新到旧；status 为空、space_id 为 0 表示全部。
@@ -354,6 +405,7 @@ func (q *Queries) PageIndexJobs(ctx context.Context, arg PageIndexJobsParams) ([
 			&i.Error,
 			&i.UpdatedAt,
 			&i.Name,
+			&i.Kind,
 		); err != nil {
 			return nil, err
 		}
@@ -501,4 +553,48 @@ func (q *Queries) SaveIndexJob(ctx context.Context, arg SaveIndexJobParams) erro
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const staleIndexJobs = `-- name: StaleIndexJobs :many
+SELECT e.id FROM space_entries e
+LEFT JOIN ai_index_jobs j ON j.entry_id = e.id
+WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND e.updated_at < ? AND e.id > ?
+  AND (j.entry_id IS NULL OR j.file_id <> e.file_id OR j.status = 'pending' AND j.queued_at < ?)
+ORDER BY e.id
+LIMIT ?
+`
+
+type StaleIndexJobsParams struct {
+	Before  time.Time
+	AfterID int64
+	Limit   int32
+}
+
+// 对账：before 以前就有、状态却没跟上的文件：没有状态，状态是以前版本的，before 以前就开始排队、到现在还没有结果的。
+func (q *Queries) StaleIndexJobs(ctx context.Context, arg StaleIndexJobsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, staleIndexJobs,
+		arg.Before,
+		arg.AfterID,
+		arg.Before,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

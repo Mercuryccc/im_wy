@@ -47,8 +47,11 @@ func (s *Service) KBScope(ctx context.Context, userID int64, spaceIDs []int64, f
 		return s.kbFile(ctx, userID, fileID)
 	}
 	scope, err := s.spaces.SearchScope(ctx, userID, 0)
-	if err != nil || len(spaceIDs) == 0 {
-		return KBScope{Spaces: scope.Spaces}, err
+	if err != nil {
+		return KBScope{}, err
+	}
+	if len(spaceIDs) == 0 {
+		return KBScope{Spaces: scope.Spaces}, nil
 	}
 	out := KBScope{}
 	for _, id := range spaceIDs {
@@ -158,8 +161,10 @@ func kbQuery(scope KBScope, question string) obj {
 func (x *Index) passages(ctx context.Context, scope KBScope, question string) ([]Passage, error) {
 	var res struct {
 		TimedOut bool `json:"timed_out"`
-		Shards   struct{ Failed int }
-		Hits     struct {
+		Shards   struct {
+			Failed int `json:"failed"`
+		} `json:"_shards"`
+		Hits struct {
 			Hits []struct {
 				Score  float64 `json:"_score"`
 				Source struct {

@@ -17,6 +17,7 @@ import (
 	"im/server/internal/es"
 	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
@@ -207,7 +208,7 @@ func TestKBFollowsFiles(t *testing.T) {
 	if got := e.job(t, a); got != "pending  0" {
 		t.Errorf("刚换版本 = %q", got)
 	}
-	step("新版本还没有正文，旧的先留着", a, "pending  0", first)
+	step("新版本还没有正文，旧的先删掉", a, "pending  0", "")
 	e.setText(t, v2, "每天\f")
 	second := fmt.Sprint(e.fileOf(t, a), " [{1 每天}]")
 	step("新版本", a, "done  1", second)
@@ -386,6 +387,82 @@ func TestKBReindex(t *testing.T) {
 	}
 }
 
+// 重建途中删除、进回收站的文件，和以前残留的，都不留状态；有的没写成、又整批重试成功的，记为已入库；进度按文件数算。
+func TestKBRebuildMeanwhile(t *testing.T) {
+	e := newKBEnv(t)
+	e.x.grace = 0
+	txt := e.blob(t, "txt")
+	e.setText(t, txt, "巡检安排")
+	ids := make([]int64, 5)
+	for i := range ids {
+		ids[i] = e.entry(t, 7, "/", "a.txt", &txt)
+	}
+	e.entriesChanged(t, ids...)
+	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", ids[4])
+	e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'ai_kb_rebuild', 'manual', 'running', NOW(3), '{}')")
+	e.es.once = []int{500, 429}
+	e.es.during = func() {
+		e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", ids[2])
+		e.exec(t, "DELETE FROM space_entries WHERE id = ?", ids[3])
+	}
+	res, err := e.in.rebuildKB(context.Background(), task.NewJobRun(e.conn, 1))
+	if err != nil || res.Partial {
+		t.Fatalf("重建 = %+v，%v", res, err)
+	}
+	for i, want := range []string{"done  1", "done  1", "", "", ""} {
+		if got := e.job(t, ids[i]); got != want {
+			t.Errorf("第 %d 个 = %q，应为 %q", i+1, got, want)
+		}
+	}
+	var pct int
+	if err := e.conn.QueryRow("SELECT progress FROM job_runs").Scan(&pct); err != nil || pct != 99 {
+		t.Errorf("进度 = %d，%v", pct, err)
+	}
+}
+
+// 对账也核对状态：任务丢了、被放弃了的按现在的样子补上；确实还在等正文的、刚排上的不动。
+func TestKBReconcileStates(t *testing.T) {
+	ctx := context.Background()
+	e := newKBEnv(t)
+	var all []int64
+	add := func(name, set, text string) int64 {
+		b := e.blob(t, name)
+		if set != "" {
+			e.exec(t, "UPDATE blobs SET "+set+" WHERE id = ?", b[:])
+		} else if text != "" {
+			e.setText(t, b, text)
+		}
+		all = append(all, e.entry(t, 7, "/", name, &b))
+		return all[len(all)-1]
+	}
+	dwg, scan, txt := add("图纸.dwg", "", ""), add("扫描件.pdf", "text_status = 'ready'", ""), add("a.txt", "", "巡检")
+	none, old, bad := add("没有状态.dwg", "", ""), add("旧版本.dwg", "", ""), add("b.txt", "", "写不进去")
+	waiting, fresh := add("转换中.docx", "preview_status = 'queued'", ""), add("刚排上.dwg", "", "")
+	e.entriesChanged(t, all...)
+	e.tasks(t) // 任务都丢了
+	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ? WHERE entry_id <> ?", noticeT0, fresh)
+	e.exec(t, "UPDATE ai_index_jobs SET status = 'done', file_id = 1 WHERE entry_id = ?", old)
+	e.exec(t, "DELETE FROM ai_index_jobs WHERE entry_id = ?", none)
+	e.es.reject = "写不进去"
+	repaired, failed, err := e.in.reconcileKB(ctx, time.Now().UTC().Add(-reconcileLag))
+	if err != nil || repaired != 5 || failed != 1 {
+		t.Errorf("改好 %d 个，%d 个没写进去，%v", repaired, failed, err)
+	}
+	for id, want := range map[int64]string{dwg: "skipped unsupported 0", scan: "skipped no_text 0", txt: "done  1", none: "skipped unsupported 0", old: "skipped unsupported 0",
+		bad: "failed  0 写入索引时出错，原因见 im-worker 的日志", waiting: "pending  0", fresh: "pending  0"} {
+		if got := e.job(t, id); got != want {
+			t.Errorf("%d = %q，应为 %q", id, got, want)
+		}
+	}
+	if e.indexed(t, txt) == "" {
+		t.Error("没有写进索引")
+	}
+	e.exec(t, "UPDATE ai_index_jobs SET status = 'pending', queued_at = ? WHERE entry_id = ?", noticeT0, dwg)
+	if e.runReconcile(t); e.job(t, dwg) != "skipped unsupported 0" {
+		t.Errorf("整个对账以后 = %q", e.job(t, dwg))
+	}
+}
+
 // 对账：应有的只有不在回收站、有正文的；缺的按目录项补，多的删掉。
 func TestKBReconcile(t *testing.T) {
 	ctx := context.Background()
@@ -410,8 +487,48 @@ func TestKBReconcile(t *testing.T) {
 	for _, d := range fixed.docs {
 		got[d.id] = d.body != nil
 	}
-	if want := map[string]bool{entryKey(a): true, entryKey(c): false, entryKey(dir + 1000): false}; !reflect.DeepEqual(got, want) {
+	if want := map[string]bool{entryKey(a): true, entryKey(b): false, entryKey(c): false, entryKey(dir + 1000): false}; !reflect.DeepEqual(got, want) {
 		t.Errorf("补写 = %v，应为 %v", got, want)
+	}
+}
+
+// 真的 Elasticsearch：缺的、多的、状态没跟上的一次对好，再对一次没有差异；换了版本还没有正文的不算多。
+func TestKBReconcileIndex(t *testing.T) {
+	e := newEnv(t)
+	txt, doc, next := e.blob(t, "txt"), e.blob(t, "第一版"), e.blob(t, "第二版")
+	a, c := e.entry(t, 7, "/", "a.txt", &txt), e.entry(t, 7, "/", "c.docx", &doc)
+	e.setText(t, txt, "每周巡检")
+	e.setText(t, doc, "第一版")
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "UPDATE blobs SET preview_status = 'queued' WHERE id = ?", next[:])
+	e.exec(t, "INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, space_id, created_at) VALUES (?, 'c.docx', '', 'user', 1, 'space', 7, ?)", next[:], t0)
+	e.exec(t, "UPDATE space_entries SET rev = rev + 1, version = 2, file_id = (SELECT MAX(id) FROM files) WHERE id = ?", c)
+	e.entriesChanged(t, c)
+	if err := e.run(t); err != nil || e.job(t, c) != "pending  0" {
+		t.Fatalf("换了版本 = %v，%s", err, e.job(t, c))
+	}
+	b, d := e.entry(t, 7, "/", "b.txt", &txt), e.entry(t, 7, "/", "d.dwg", &doc)
+	e.entriesChanged(t, b, d)
+	e.tasks(t) // 任务都丢了
+	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ?", noticeT0)
+	at := noticeT0.AddDate(0, 0, -1)
+	for i := range 2 {
+		e.x.mustWrite(t, document{family: kb, id: entryKey(int64(99990 + i)), version: 2, at: at, body: obj{"entry_id": 99990 + i, "file_id": 1, "space_id": 7, "at": at.UnixMilli(),
+			"name": "多的.txt", "chunks": []chunk{{Text: "一"}, {Text: "二"}}}})
+	}
+	e.x.refresh(t, kb)
+	index := e.x.indexName(kb, allPeriod, 0)
+	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileRepaired || it.MySQLCount != 2 || it.ESCount != 3 || it.Missing != 1 || it.Extra != 2 {
+		t.Errorf("对账 = %+v", it)
+	}
+	if e.job(t, a) != "done  1" || e.job(t, b) != "done  1" || e.job(t, c) != "pending  0" || e.job(t, d) != "skipped unsupported 0" || e.source(t, kb, entryKey(b)) == nil {
+		t.Errorf("状态 = %q %q %q %q", e.job(t, a), e.job(t, b), e.job(t, c), e.job(t, d))
+	}
+	res := e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileOK || it.ESCount != 2 || res.Stats["repaired"] != int64(0) {
+		t.Errorf("再对一次 = %+v，%+v", it, res)
 	}
 }
 

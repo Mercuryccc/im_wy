@@ -200,13 +200,11 @@ func (s *Indexer) addKB(ctx context.Context, b *batch, i int, ids []int64, texts
 	return err
 }
 
+// addKBFile 加一个文件。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
 func (s *Indexer) addKBFile(ctx context.Context, b *batch, i int, r db.EntriesToIndexRow, texts *textCache) error {
 	d, job, err := s.kbDocument(ctx, r, texts)
 	if err != nil {
 		return err
-	}
-	if job != nil && job.Status == protocol.AIKBPending { // 正文抽取好以后会再来一次；上一个版本的片段先留着，检索时不会用
-		return s.saveKB(ctx, r.ID, job, nil)
 	}
 	d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
 	b.add(i, d)
@@ -281,7 +279,7 @@ func (s *Indexer) saveKB(ctx context.Context, entry int64, job *db.SaveIndexJobP
 }
 
 // allKB 读全部文件。没有正文的当场记下状态；有正文的加到 jobs，等新索引换上去以后再记。
-func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([]document, bool, error) {
+func (s *Indexer) allKB(p *progress, jobs *[]*db.SaveIndexJobParams) func(context.Context) ([]document, bool, error) {
 	var after int64
 	return func(ctx context.Context) ([]document, bool, error) {
 		rows, err := s.q.EntriesToReindex(ctx, db.EntriesToReindexParams{AfterID: after, Limit: filePage})
@@ -289,6 +287,7 @@ func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([
 			return nil, false, err
 		}
 		after = rows[len(rows)-1].ID
+		p.add(len(rows))
 		texts := &textCache{texts: s.texts}
 		var docs []document
 		for _, r := range rows {
@@ -300,8 +299,8 @@ func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([
 				return nil, false, err
 			}
 			if d.body != nil {
-				d.after = func(_ context.Context, err error) error {
-					if err != nil && !errors.Is(err, es.ErrUnavailable) {
+				d.after = func(_ context.Context, err error) error { // 整批重试时会再来，按最后一次的结果记
+					if job.Status, job.Error = protocol.AIKBDone, ""; err != nil && !errors.Is(err, es.ErrUnavailable) {
 						job.Status, job.Chunks, job.Error = protocol.AIKBFailed, 0, "重建时没写进索引，原因见 im-worker 的日志"
 					}
 					return nil
