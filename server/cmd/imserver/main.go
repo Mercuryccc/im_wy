@@ -220,7 +220,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			slog.Warn("读不到内网根证书：内网的模型平台只信任系统里的证书", "err", err)
 		}
 		aiSvc := ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Root: root, Settings: params, Auditor: auditLog, Spaces: spaceSvc, KV: kvc,
-			Limiter: kvc.Limiter(), Sender: im.NewAppSender(imStore, nil), Pusher: gw})
+			Limiter: kvc.Limiter(), Sender: im.NewAppSender(imStore, nil), Chats: imStore, Pusher: gw})
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, AI: aiSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)

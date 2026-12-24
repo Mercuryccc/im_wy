@@ -99,6 +99,9 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 	if err != nil {
 		return nil, err
 	}
+	if chat && strings.TrimSpace(text) == "" {
+		return nil, invalid("content.text", "required")
+	}
 	var asked *Message // AI 对话里写好的提问
 	var title string
 	if chat {

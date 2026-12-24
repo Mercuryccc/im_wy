@@ -184,6 +184,7 @@ func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text f
 	}
 
 	answered, finished, broke := false, false, ""
+	blank := "" // 开头的空白先攒着：只有空白不算回答
 	lines := bufio.NewScanner(io.LimitReader(resp.Body, streamMax))
 	lines.Buffer(nil, lineMax)
 	for lines.Scan() {
@@ -210,8 +211,14 @@ func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text f
 				first.Stop()
 				said.WriteString(thinking)
 				said.WriteString(x.Delta.Content)
-				answered = answered || x.Delta.Content != ""
-				text(x.Delta.Content)
+				out := x.Delta.Content
+				if !answered {
+					blank += out
+					if out = ""; strings.TrimSpace(blank) != "" {
+						out, answered = blank, true
+					}
+				}
+				text(out)
 			}
 			if finished = finished || x.FinishReason != ""; slices.Contains(gaveUp, x.FinishReason) {
 				broke = x.FinishReason // 后面可能还有用量

@@ -27,14 +27,12 @@ const (
 	tasksMax   = 3 // 每人同时没结束的
 	taskKeep   = time.Hour
 	pieceEvery = 100 * time.Millisecond // 模型的输出隔这么久合并成一个片段
-	finishMax  = 30 * time.Second       // 结束时查额度、写回答最多这么久
+	saveMax    = 30 * time.Second       // 写回答最多这么久
+	briefMax   = 5 * time.Second        // 结束时查额度、存 Redis 各最多这么久
 )
 
 // limitTasks 是每人每分钟发起 20 次。
 var limitTasks = kv.Limit{Count: 20, Per: time.Minute}
-
-// system 是给模型的说明，和用户的内容分开放。
-const system = "你是单位内部即时通讯系统里的 AI 助手，默认用简体中文回答，格式用 Markdown。你只能回答问题，不能替用户发消息、查系统或做别的操作。不知道的直接说不知道，不要编造。"
 
 // tasks 是没结束的任务。
 type tasks struct {
@@ -87,7 +85,7 @@ func (s *Service) Ask(ctx context.Context, uid int64, modelID string) (func(q *i
 			s.tasks.free(uid)
 			return
 		}
-		s.launch(q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: modelID, Messages: []Message{{"system", system}, {"user", q.ContentText}}})
+		s.launch(q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: modelID})
 	}, nil
 }
 
@@ -129,20 +127,23 @@ func (s *Service) launch(q *im.Message, call Call) *task {
 	s.tasks.mu.Unlock()
 	go func() {
 		defer cancel()
-		err := s.run(ctx, call, Sink{Queued: t.queued, Start: t.started, Text: t.wrote})
+		err := t.run(ctx, q, call)
 		t.finish(err, ctx.Err() != nil)
 	}()
 	return t
 }
 
-// run 和 Run 一样，崩溃时只结束这一个任务，聊天不受影响。
-func (s *Service) run(ctx context.Context, call Call, out Sink) (err error) {
+// run 拼好要发的内容再生成。崩溃时只结束这一个任务，聊天不受影响。
+func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("崩溃：%v\n%s", p, debug.Stack())
 		}
 	}()
-	return s.Run(ctx, call, out)
+	if call.Messages, err = t.chatPrompt(ctx, q, call); err != nil {
+		return err
+	}
+	return t.s.Run(ctx, call, Sink{Queued: t.queued, Start: t.started, Text: t.wrote})
 }
 
 func (t *task) queued(pos int) {
@@ -207,8 +208,7 @@ func (t *task) view() *protocol.AITask {
 func (t *task) finish(err error, stopped bool) {
 	defer close(t.done)
 	s := t.s
-	ctx, cancel := context.WithTimeout(context.Background(), finishMax)
-	defer cancel()
+	ctx := context.Background() // 三步各有各的时限：写库卡住时结果还能存进 Redis
 	pct := s.usedPct(ctx, t.uid)
 
 	t.mu.Lock()
@@ -240,6 +240,8 @@ func (t *task) finish(err error, stopped bool) {
 		s.answer(ctx, t.uid, v)
 	}
 	raw, err := json.Marshal(kept{t.uid, v})
+	ctx, cancel := context.WithTimeout(ctx, briefMax)
+	defer cancel()
 	if err = cmp.Or(err, s.KV.Set(ctx, taskKey(v.TaskID), string(raw), taskKeep)); err != nil {
 		s.Log.WarnContext(ctx, "没有存下 AI 任务的结果", "task_id", v.TaskID, "err", err)
 	}
@@ -250,6 +252,8 @@ func (t *task) finish(err error, stopped bool) {
 
 // usedPct 是结束帧里的今日额度，查不到时不带。
 func (s *Service) usedPct(ctx context.Context, uid int64) *int {
+	ctx, cancel := context.WithTimeout(ctx, briefMax)
+	defer cancel()
 	set, err := s.Settings.AISettings(ctx, s.q)
 	if err == nil {
 		var q protocol.AIQuota
@@ -263,6 +267,8 @@ func (s *Service) usedPct(ctx context.Context, uid int64) *int {
 
 // answer 把回答写成 AI 助手的正式消息，推给本人的全部在线终端。没写成时回答只在任务里留 1 小时。
 func (s *Service) answer(ctx context.Context, uid int64, v protocol.AITask) {
+	ctx, cancel := context.WithTimeout(ctx, s.saving)
+	defer cancel()
 	content, err := json.Marshal(protocol.MarkdownContent{Text: v.Text})
 	id, _ := im.ParseMsgID(v.MsgID)
 	var m im.Message

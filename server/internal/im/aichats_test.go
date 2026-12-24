@@ -298,7 +298,7 @@ func TestAskInChat(t *testing.T) {
 	_, err = e.send(1, id, 1, "text", `{"text":"问题"}`)
 	wantCode(t, err, protocol.CodeAIQueueFull)
 	ai.err = nil
-	for _, c := range [][2]string{{"image", `{"file_id":1}`}, {"text", `{"text":""}`}} {
+	for _, c := range [][2]string{{"image", `{"file_id":1}`}, {"text", `{"text":""}`}, {"text", `{"text":" \n\t"}`}} {
 		_, err = e.send(1, id, 1, c[0], c[1])
 		wantCode(t, err, protocol.CodeInvalidRequest)
 	}

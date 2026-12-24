@@ -375,7 +375,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET`、`POST /api/v1/ai/chats` | 列表：只列本人有消息、没删除（或删除后又有新消息）的 AI 对话，按最后一条消息倒序分页。新建：已有空对话时直接返回它（200），否则新建 `type=app` 的会话（201），每分钟最多 20 次 |
 | `PATCH /api/v1/ai/chats/{conv_id}` | 标题去掉首尾空白后须 1 到 30 字；不是本人的 AI 对话返回 `not_found`；推 `ai_chat_updated` 给本人全部终端；重命名过的不再自动取标题 |
 | `DELETE /api/v1/ai/chats/{conv_id}` | 记 `hidden_seq` 为当前最大序号，停止本人在该对话里未结束的任务（不写回答），推 `conv_settings`，返回 204；重复删除也是 204。还没有消息的对话只去掉重命名的标题（推 `ai_chat_updated`，`title` 为空），下次新建时仍返回它 |
-| 在 AI 对话里提问（`msg.send`）、群里 @AI 助手 | 发前检查不通过时不写入提问；第一个提问自动取前 20 字作标题；群里带入最近 20 条消息、提醒提问人；不能回答时只给提问人的终端推一帧 `error`。AI 对话里只能发文字，否则 `invalid_request`（`fields.kind` 为 `ai_text_only`） |
+| 在 AI 对话里提问（`msg.send`）、群里 @AI 助手 | 发前检查不通过时不写入提问；第一个提问自动取前 20 字作标题，换行和连续的空格先合并成一个空格；群里带入最近 20 条消息、提醒提问人；不能回答时只给提问人的终端推一帧 `error`。AI 对话里只能发文字，否则 `invalid_request`（`fields.kind` 为 `ai_text_only`） |
 | `POST /api/v1/ai/chat/regenerate` | 提问须是本人 AI 对话里本人发的、未撤回的文字，否则 `not_found`；可按 chat 或 kb 模式回答；新回答追加为新消息，`ai.reply_to` 指向原提问 |
 | `POST /api/v1/ai/summary` | 不是会话成员返回 `not_member`。`unread` 指本人已读位置之后、别人发的、本人能看到的消息；`today` 从北京时间当天 0 点起算。没有消息返回 `ai_no_content`。最多取最近 2000 条。结果只推给发起终端，是模板文字：条数、参与人和最后 3 条消息 |
 | `POST /api/v1/ai/writing` | 校验 `scene` 与 `action` 的搭配，以及 `text`、`instruction`、`target_lang`。`notice` 场景须系统管理员或部门管理员，否则 `forbidden`。`reply` 取会话最近 10 条，没有时 `ai_no_content`。结果按动作套模板，只推给发起终端 |
@@ -413,7 +413,6 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 8. 关闭总开关后批准文号还显示吗：接口桩保留 `approval_no`。
 9. 测试连接的调用记录：文档一处说“记一条调用记录（使用人是操作的管理员）”，又说“不计入额度”，而调用记录和额度是同一份数据。接口桩不记。
 10. 按能力或模型分组时的 `quota_hits`：触达上限没法归到某个能力或模型，接口桩给 0。
-11. 在 AI 对话里发非文字消息的错误详情：文档只写 `invalid_request`，没写 details。接口桩给 `fields.kind` 为 `ai_text_only`。
 
 ## 会话与群管理、消息
 
