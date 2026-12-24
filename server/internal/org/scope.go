@@ -104,3 +104,16 @@ func (s *Snapshot) PinyinOf(userID int64) (full, initials string) {
 	p := s.pinyin[userID]
 	return p[0], p[1]
 }
+
+// Users 返回全部人员，含已停用的和系统内置管理员，按 ID；只能读，不要改。
+func (s *Snapshot) Users() []*User { return s.byID }
+
+// Hidden 报告有没有启用中的「人员隐藏」规则隐藏了这个人。规则的可见范围是给人用的，不是人在看时（开放接口）一律当作看不到。
+func (s *Snapshot) Hidden(userID int64) bool {
+	for i := range s.rules {
+		if s.rules[i].Kind == RuleUserHidden && containsID(s.rules[i].HiddenUserIDs, userID) {
+			return true
+		}
+	}
+	return false
+}

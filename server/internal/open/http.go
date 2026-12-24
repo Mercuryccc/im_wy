@@ -42,6 +42,14 @@ func (h *Handler) Register(r *gin.Engine) {
 	h.openAPI(r, http.MethodPost, "/messages", protocol.OpenScopeMsgSend, "open.message.send", protocol.OpenCallEventSendUser, "发消息给个人", h.svc.send)
 	h.openAPI(r, http.MethodPost, "/messages/:id/recall", protocol.OpenScopeMsgSend, "open.message.recall", protocol.OpenCallEventRecall, "撤回消息", h.svc.recall)
 	h.openAPI(r, http.MethodPut, "/cards/:id", protocol.OpenScopeMsgSend, "open.card.update", protocol.OpenCallEventCardUpdate, "更新卡片", h.svc.updateCard)
+	for path, api := range map[string]struct {
+		what string
+		fn   func(*call) (int, any, error)
+	}{"departments": {"部门", h.svc.contactDepts}, "users": {"人员", h.svc.contactUsers}, "users/:id": {"人员", h.svc.contactUser}} {
+		h.openAPI(r, http.MethodGet, "/contacts/"+path, protocol.OpenScopeContactRead, "open.contact.read", protocol.OpenCallEventContactRead, "读取通讯录 · "+api.what, api.fn)
+	}
+	h.openAPI(r, http.MethodPost, "/contacts/users/resolve", protocol.OpenScopeContactRead, "open.contact.resolve", protocol.OpenCallEventContactResolve,
+		"按工号等换 user_id", h.svc.contactResolve)
 	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {

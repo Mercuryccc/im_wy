@@ -73,3 +73,6 @@ DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= sqlc.arg(before);
 
 -- name: TouchApp :exec
 UPDATE apps SET last_called_at = ? WHERE id = ?;
+
+-- name: UsersByEmail :many
+SELECT id, email FROM users WHERE email IN (sqlc.slice(emails));

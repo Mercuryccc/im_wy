@@ -1,5 +1,5 @@
 // Package open 是开放平台（docs/api/http/apps.md、docs/api/open.md）。
-// 现在有应用的登记和管理、应用信息查询、换访问令牌；发消息、撤回和更新卡片；其余开放接口随后实现。
+// 现在有应用的登记和管理、应用信息查询、换访问令牌；发消息、撤回、更新卡片和通讯录；上传文件随后实现。
 package open
 
 import (
@@ -93,6 +93,14 @@ func fail(status int, code, msg string, details map[string]any) *Error {
 
 func invalidFields(fields map[string]string) *Error {
 	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+}
+
+func nullStrings(list []string) []sql.NullString {
+	out := make([]sql.NullString, len(list))
+	for i, s := range list {
+		out[i] = sql.NullString{String: s, Valid: true}
+	}
+	return out
 }
 
 func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }

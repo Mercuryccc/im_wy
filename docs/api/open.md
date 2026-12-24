@@ -1,6 +1,6 @@
 # 开放接口（/open/v1）
 
-**状态**：`POST /open/v1/auth/token`、`POST /open/v1/messages`（除图片、文件和带配图的链接）、撤回、更新卡片（含 `card_updated` 推送）已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
+**状态**：`POST /open/v1/auth/token`、`POST /open/v1/messages`（除图片、文件和带配图的链接）、撤回、更新卡片（含 `card_updated` 推送）、通讯录已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
 - 本文是 OpenAPI 3 描述（`open/openapi.yaml`）的草案：「开放平台与统一认证验收」照本文写 OpenAPI 描述、生成示例；不一致时以 Go 协议结构（`server/internal/protocol/open.go`）为准。
@@ -338,6 +338,7 @@ Content-Type: application/json
 
 - 被可见性规则「人员隐藏」隐藏的人（[http/org.md](http/org.md#可见性规则)）不出现在通讯录接口里，按工号等换 user_id 也查不到；给他发消息仍只看可见范围。
 - 「部门隔离」约束的是两个部门的人之间，不影响应用。
+- 系统内置管理员不进通讯录，通讯录接口查不到，也不能给他发消息。
 
 ### GET /open/v1/contacts/departments
 
@@ -390,6 +391,7 @@ Content-Type: application/json
 ```
 
 - 一个人属于多个部门时，在不带 `dept_id` 的列表里只出现一次。
+- 按用户 ID 从小到大排；翻页途中有人加入、停用时，后面的页按当时的情况返回。
 
 错误：`dept_id` 不在可见范围内返回 `not_found`；其余同「错误码」。
 

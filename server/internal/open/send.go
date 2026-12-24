@@ -153,8 +153,11 @@ func (s *Service) receiver(x *call, to protocol.OpenReceiver, am *im.AppMessage)
 	return nil
 }
 
-// inScope 报告这个人在不在应用的可见范围里：部门含它的下级，属于多个部门时有一个在就算。
+// inScope 报告这个人在不在应用的可见范围里：部门含它的下级，属于多个部门时有一个在就算。系统内置管理员不进通讯录，应用也看不到。
 func inScope(snap *org.Snapshot, v *protocol.OpenVisibleScope, userID int64) bool {
+	if u, ok := snap.User(userID); !ok || u.Builtin {
+		return false
+	}
 	return v.All || slices.Contains(v.UserIDs, userID) ||
 		slices.ContainsFunc(snap.DeptsOf(userID), func(id int64) bool { return slices.Contains(v.DeptIDs, id) })
 }
