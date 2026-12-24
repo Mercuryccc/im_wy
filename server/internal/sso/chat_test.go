@@ -21,7 +21,7 @@ func (e *sessionEnv) chat(t *testing.T, path, body, token string, cookies map[st
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.RemoteAddr = "10.10.3.21:40000"
 	for k, v := range cookies {
-		r.AddCookie(&http.Cookie{Name: k, Value: v})
+		r.AddCookie(&http.Cookie{Name: k, Value: v}) //nolint:gosec // 请求里带的 Cookie，没有这些属性
 	}
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
