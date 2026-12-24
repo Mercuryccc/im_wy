@@ -23,12 +23,13 @@ import (
 // 会话的建立方式（sso_sessions.via）；统一登录页和工作台用 protocol.SSOMethod*。
 const viaChat = "chat" // 浏览器端登录聊天
 
-// Settings 读取统一认证设置，由 settings.Service 实现。
+// Settings 用 q 读统一认证设置，由 settings.Service 实现。
 type Settings interface {
-	SSOSettings(ctx context.Context) (protocol.SSOSettings, error)
+	SSOSettings(ctx context.Context, q *db.Queries) (protocol.SSOSettings, error)
 }
 
-// Sessions 建立和结束单点登录会话，都在调用方的事务 q 里做；实现 auth.SSO。
+// Sessions 建立和结束单点登录会话，都在调用方的事务 q 里做，实现 auth.SSO。
+// 事务里只能用 q：再向连接池要一条连接，同时登录的人一多就把连接占满、互相等死。
 type Sessions struct {
 	settings Settings
 	audit    auth.Auditor
@@ -79,7 +80,7 @@ func (s *Sessions) find(ctx context.Context, q *db.Queries, hash []byte, at time
 	} else if err != nil {
 		return nil, err
 	}
-	st, err := s.settings.SSOSettings(ctx)
+	st, err := s.settings.SSOSettings(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +96,7 @@ func (s *Sessions) find(ctx context.Context, q *db.Queries, hash []byte, at time
 
 // open 为 l 建立会话，返回 Cookie 的值。浏览器带着同一个人的有效会话时沿用；带着别人的时先结束它，放在 ended 里。
 func (s *Sessions) open(ctx context.Context, q *db.Queries, l login) (cookie string, sess *session, ended []*session, err error) {
-	st, err := s.settings.SSOSettings(ctx)
+	st, err := s.settings.SSOSettings(ctx, q)
 	if err != nil {
 		return "", nil, nil, err
 	}

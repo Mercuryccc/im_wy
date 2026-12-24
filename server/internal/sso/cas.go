@@ -12,7 +12,6 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
-	"im/server/internal/iprange"
 	"im/server/internal/open"
 	"im/server/internal/protocol"
 )
@@ -51,10 +50,16 @@ func (h *Handler) casLogin(c *gin.Context) {
 	to, err := s.authorize(ctx, app, r, cookie(c), c.ClientIP())
 	var fail *oauthFailure
 	if errors.As(err, &fail) { // gateway：没有会话时不带票据跳回；不在可登录范围的照样去登录页，说明原因
-		to, err = service, nil
-		if fail.code != protocol.SSOOAuthErrLoginRequired {
+		switch fail.code {
+		case protocol.SSOOAuthErrLoginRequired:
+			to, err = service, nil
+		case protocol.SSOOAuthErrAccessDenied:
 			to, err = s.parkedPage(ctx, &r.request)
 		}
+	}
+	if errors.As(err, &fail) { // 有很多要转义的字符，存下来太大
+		loginPage(c, "sso_error", protocol.SSOPageErrInvalidRedirectURI)
+		return
 	}
 	if err != nil {
 		h.pageError(c, err)
@@ -147,7 +152,7 @@ func (s *Service) validateTicket(ctx context.Context, service, ticket string, re
 	case !ok:
 	case service != g.RedirectURI:
 		fail = &casFailure{protocol.SSOCASErrInvalidService, "service 与签发票据时不同"}
-	case app == nil || !open.HasSSO(app, protocol.SSOProtocolCAS) || !iprange.Contains(app.IPAllowlist, ip):
+	case app == nil || !open.HasSSO(app, protocol.SSOProtocolCAS) || !auth.IPAllowed(app.IPAllowlist, ip): // 没填就不限
 		fail = &casFailure{protocol.SSOCASErrInvalidService, "应用已停用，或来源 IP 不在白名单"}
 	case renew && !g.NewLogin:
 		fail.Msg = "票据不是刚输入密码签发的"

@@ -27,14 +27,14 @@ func TestSSOApps(t *testing.T) {
 	}
 	test, _ := e.svc.RegisteredApp(ctx, id)
 	everyone, _ := e.svc.RegisteredApp(ctx, all)
+	in, err := e.svc.SignInScope(ctx, test)
+	all2, err2 := e.svc.SignInScope(ctx, everyone)
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
 	got := ""
 	for _, u := range []int64{li, wang, 1, 999} {
-		in, err := e.svc.CanSignIn(ctx, test, u)
-		any, err2 := e.svc.CanSignIn(ctx, everyone, u)
-		if err != nil || err2 != nil {
-			t.Fatal(err, err2)
-		}
-		got += fmt.Sprint(in, any, " ")
+		got += fmt.Sprint(in(u), all2(u), " ")
 	}
 	if got != "true true true true false true false true " { // 王强在信息技术部下面的运维组；内置管理员只在全部人员里
 		t.Errorf("可登录范围 = %s", got)
