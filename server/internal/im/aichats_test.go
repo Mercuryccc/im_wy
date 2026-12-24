@@ -2,6 +2,8 @@ package im
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/gateway"
 	"im/server/internal/protocol"
 )
 
@@ -222,6 +225,8 @@ func TestAIChatHTTP(t *testing.T) {
 		{"PATCH", "/x", `{"title":"报销"}`, http.StatusNotFound, protocol.CodeNotFound},
 		{"GET", "", "", http.StatusOK, `{"items":[]}`},
 		{"GET", "?limit=x", "", http.StatusBadRequest, `"limit":"invalid"`},
+		{"GET", "?limit=0", "", http.StatusBadRequest, `"limit":"invalid"`},
+		{"GET", "?limit=200", "", http.StatusOK, `{"items":[]}`},
 		{"DELETE", "/1", "", http.StatusNoContent, ""},
 		{"DELETE", "/2", "", http.StatusNotFound, "AI 对话不存在"},
 	} {
@@ -232,5 +237,123 @@ func TestAIChatHTTP(t *testing.T) {
 		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.want) {
 			t.Errorf("%s %s = %d %s", tc.method, tc.path, w.Code, w.Body)
 		}
+	}
+}
+
+// fakeAssistant 是假的 AI：记下每次调用，如“问 1 m”“答 1:问题”“让出”“停 1 5”。
+type fakeAssistant struct {
+	err  error
+	hook func()
+	list []string
+}
+
+func (a *fakeAssistant) add(format string, v ...any) {
+	a.list = append(a.list, fmt.Sprintf(format, v...))
+}
+
+func (a *fakeAssistant) Ask(_ context.Context, uid int64, modelID string) (func(*Message), error) {
+	if a.err != nil {
+		return nil, a.err
+	}
+	a.add("问 %d %s", uid, modelID)
+	if a.hook != nil {
+		a.hook()
+	}
+	return func(q *Message) {
+		if q == nil {
+			a.add("让出")
+			return
+		}
+		a.add("答 %d:%s", q.Seq, q.ContentText)
+	}, nil
+}
+
+func (a *fakeAssistant) StopChat(_ context.Context, uid, conv int64) { a.add("停 %d %d", uid, conv) }
+
+func (a *fakeAssistant) take() string {
+	s := strings.Join(a.list, "，")
+	a.list = nil
+	return s
+}
+
+func TestAskInChat(t *testing.T) {
+	e := newChatEnv(t)
+	ctx := context.Background()
+	id := e.newChat(t, 1, 0)
+	_, err := e.send(1, id, 1, "text", `{"text":"没有接上 AI"}`)
+	wantCode(t, err, protocol.CodeForbidden)
+
+	ai := &fakeAssistant{}
+	e.svc.ai = ai
+	title := func() string {
+		t.Helper()
+		v, err := e.svc.Conv(ctx, 1, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%s/%d", v.Title, v.MaxSeq)
+	}
+	// 不能问的不写入，也不取标题；内容不对的不占名额。
+	ai.err = fail(http.StatusServiceUnavailable, protocol.CodeAIQueueFull, "", nil)
+	_, err = e.send(1, id, 1, "text", `{"text":"问题"}`)
+	wantCode(t, err, protocol.CodeAIQueueFull)
+	ai.err = nil
+	for _, c := range [][2]string{{"image", `{"file_id":1}`}, {"text", `{"text":""}`}} {
+		_, err = e.send(1, id, 1, c[0], c[1])
+		wantCode(t, err, protocol.CodeInvalidRequest)
+	}
+	_, err = e.send(2, id, 1, "text", `{"text":"别人的对话"}`)
+	wantCode(t, err, protocol.CodeNotFound)
+	if got := ai.take() + title(); got != "/0" {
+		t.Errorf("没有写入 = %q", got)
+	}
+
+	// 第一个提问写入后取前 20 个字作标题；重发不再问。
+	e.push.pushes = nil
+	long := strings.Repeat("差旅", 11)
+	for range 2 {
+		r, err := e.svc.Send(ctx, gateway.Identity{UserID: 1, DeviceID: "dv_1"}, protocol.MsgSendRequest{ID: testID(1).String(), ConvID: id, Kind: "text", ModelID: "1:big",
+			Content: json.RawMessage(`{"text":" 住宿费\n` + long + `"}`)}, nil)
+		if err != nil || r.Seq != 1 {
+			t.Fatal(r, err)
+		}
+	}
+	want := "住宿费 " + strings.Repeat("差旅", 8)
+	if got := ai.take(); !strings.HasPrefix(got, "问 1 1:big，答 1:") || strings.Count(got, "，") != 1 || title() != want+"/1" {
+		t.Errorf("提问 = %q %q", got, title())
+	}
+	if p := e.push.pushes; len(p) != 2 || p[0].t != protocol.FrameMsgPush || p[1].d != (protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: id, Title: want}) {
+		t.Errorf("push = %+v", p)
+	}
+	if _, err := e.send(1, id, 2, "text", `{"text":"第二个"}`); err != nil || title() != want+"/2" {
+		t.Errorf("第二个提问 = %v %q", err, title())
+	}
+	ai.take()
+	// 重命名过的不改。
+	other := e.newChat(t, 1, 0)
+	if _, err := e.svc.RenameAIChat(ctx, 1, other, "周报"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.send(1, other, 3, "text", `{"text":"问题"}`); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := e.svc.Conv(ctx, 1, other); err != nil || v.Title != "周报" {
+		t.Errorf("重命名过的 = %+v %v", v, err)
+	}
+	ai.take()
+	// 同时重发，另一个先写成了：让出名额，不答两遍。
+	ai.hook = func() {
+		if _, _, err := e.svc.store.Append(ctx, Message{ConvID: other, ID: testID(4), SenderKind: protocol.SenderUser, SenderID: 1, Kind: protocol.MsgKindText,
+			Content: []byte(`{"text":"问题"}`), Origin: protocol.MsgOriginOnline}, nil, e.svc.stamp); err != nil {
+			t.Error(err)
+		}
+	}
+	if r, err := e.send(1, other, 4, "text", `{"text":"问题"}`); err != nil || r.Seq != 2 || ai.take() != "问 1 ，让出" {
+		t.Errorf("同时重发 = %+v %v", r, err)
+	}
+
+	// 删除时先停下没结束的回答。
+	if err := e.svc.DeleteAIChat(ctx, 1, id); err != nil || ai.take() != fmt.Sprintf("停 1 %d", id) {
+		t.Errorf("删除 = %v", err)
 	}
 }

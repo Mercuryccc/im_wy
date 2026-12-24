@@ -1548,6 +1548,23 @@ func (q *Queries) SetConvTitle(ctx context.Context, arg SetConvTitleParams) erro
 	return err
 }
 
+const setFirstTitle = `-- name: SetFirstTitle :execrows
+UPDATE conversations SET title = ? WHERE id = ? AND title = ''
+`
+
+type SetFirstTitleParams struct {
+	Title string
+	ID    int64
+}
+
+func (q *Queries) SetFirstTitle(ctx context.Context, arg SetFirstTitleParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setFirstTitle, arg.Title, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setMemberRole = `-- name: SetMemberRole :exec
 UPDATE conversation_members
 SET role = ?

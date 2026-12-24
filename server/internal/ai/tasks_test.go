@@ -2,7 +2,9 @@ package ai
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -14,16 +16,24 @@ import (
 
 	"im/server/internal/gateway"
 	"im/server/internal/im"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
 
-// frames 是假的网关：推送按先后写成一行，如“21 开始 big”“21 片段1 你好”“21 done 0%”“21 消息 app 你好”。
+// frames 是假的网关和限频：推送按先后写成一行，如“21 开始 big”“21 片段1 你好”“21 done 0%”“21 消息 app 你好”。
 type frames struct {
 	mu   sync.Mutex
 	list []string
 	last string // 最近的任务 ID
 	// answer 是最近一帧给出的正式消息 ID。
 	answer string
+	deny   bool
+}
+
+func (f *frames) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.deny, 1500 * time.Millisecond, nil
 }
 
 func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
@@ -52,7 +62,7 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 		var c protocol.TextContent
 		_ = json.Unmarshal(v.Content, &c)
 		s = "消息 " + v.SenderKind + " " + c.Text
-		if v.ID != f.answer {
+		if v.SenderKind == protocol.SenderApp && v.ID != f.answer {
 			s += " ID 不对"
 		}
 	case protocol.AIChatUpdatedEvent:
@@ -82,14 +92,19 @@ func (f *frames) until(t *testing.T, want string) string {
 	return ""
 }
 
+func (f *frames) PushWatchers(int64, string, func(int64) (any, bool)) {}
+
 // idle 等任务都结束。
 func (e *env) idle(t *testing.T) {
 	t.Helper()
 	for range 500 {
 		e.svc.tasks.mu.Lock()
-		live := len(e.svc.tasks.live)
+		live, held := len(e.svc.tasks.live), len(e.svc.tasks.held)
 		e.svc.tasks.mu.Unlock()
 		if live == 0 {
+			if held != 0 {
+				t.Errorf("没有任务了还占着名额：%d", held)
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -110,10 +125,14 @@ func (e *env) chat(t *testing.T, uid int64) int64 {
 // ask 以李想的身份在 conv 里提问。
 func (e *env) ask(t *testing.T, conv int64, text string) error {
 	t.Helper()
+	begin, err := e.svc.Ask(t.Context(), li, "")
+	if err != nil {
+		return err
+	}
 	content, _ := json.Marshal(protocol.TextContent{Text: text})
 	m, _, err := e.chats.Append(t.Context(), im.Message{ConvID: conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderUser, SenderID: li, Kind: protocol.MsgKindText,
 		Content: content, ContentText: text, Origin: protocol.MsgOriginOnline}, nil, func(m *im.Message) { m.CreatedAt = t0 })
-	e.svc.launch(&m, Call{UserID: li, Feature: protocol.AIFeatureChat, Messages: []Message{{"user", text}}})
+	begin(&m)
 	return err
 }
 
@@ -162,7 +181,7 @@ func TestTasks(t *testing.T) {
 	if got := e.frames.until(t, "片段1"); got != "21 开始 big，21 片段1 你" {
 		t.Errorf("开始 = %q", got)
 	}
-	if r := <-model.got; len(r.Messages) != 1 || r.Messages[0] != (Message{"user", "问题"}) {
+	if r := <-model.got; len(r.Messages) != 2 || r.Messages[0].Role != "system" || r.Messages[1] != (Message{"user", "问题"}) {
 		t.Errorf("发给模型的 = %+v", r.Messages)
 	}
 	if v := task(); v.State != "streaming" || v.Text != "你" || v.ChunkNo != 1 || v.MsgID == "" || v.Model.Name != "big" || v.AI != nil || v.FinishedAt != nil || !v.CreatedAt.Equal(t0) {
@@ -184,7 +203,9 @@ func TestTasks(t *testing.T) {
 		t.Errorf("结束后 = %+v", v)
 	}
 	path := "/api/v1/ai/tasks/" + e.frames.last
+	e.call(t, li, "POST", path+"/stop", "", 200, nil)
 	e.call(t, wang, "GET", path, "", "not_found null", nil)
+	e.call(t, wang, "POST", path+"/stop", "", "not_found null", nil)
 	e.call(t, li, "GET", "/api/v1/ai/tasks/"+strings.Repeat("a", 65), "", "not_found null", nil)
 
 	// 首选没有输出就失败：再推一次开始帧，以后一次为准。
@@ -217,4 +238,132 @@ func TestTasks(t *testing.T) {
 	e.frames.until(t, "error internal")
 	e.idle(t)
 	e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", "internal null", nil)
+}
+
+func TestStopTask(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	start := func(text, until string) string {
+		t.Helper()
+		if err := e.ask(t, conv, text); err != nil {
+			t.Fatal(err)
+		}
+		e.frames.until(t, until)
+		return "/api/v1/ai/tasks/" + e.frames.last + "/stop"
+	}
+	stop := func(path, want, last string) {
+		t.Helper()
+		var v protocol.AITask
+		e.call(t, li, "POST", path, "", 200, &v)
+		if got := e.frames.until(t, "stopped"); v.State != "stopped" || got != want || e.last(t, conv) != last { // 返回时正式消息已经写好
+			t.Errorf("停止 = %+v %q %q，应为 %q %q", v, got, e.last(t, conv), want, last)
+		}
+	}
+	e.at(t, first, newModel(t, starts("一二三"), hang, starts("四"), starts("五")), `,"max_concurrency":1`)
+	stop(start("问一", "片段1"), "21 stopped 1 0%，21 消息 app 一二三", "2 app 一二三 stopped big false 1")
+	stop(start("问二", "开始"), "21 stopped 0 0%", "3 user 问二")
+	busy := start("问三", "片段1")
+	waiting := start("问四", "排1")
+	e.call(t, wang, "POST", waiting, "", "not_found null", nil)
+	stop(waiting, "21 stopped 0 0%", "5 user 问四")
+	stop(busy, "21 stopped 1 0%，21 消息 app 四", "6 app 四 stopped big false 4")
+	e.idle(t)
+
+	// 对话删除了：都停下，已经生成的不写。
+	start("问五", "片段1")
+	other := e.chat(t, li)
+	if err := e.ask(t, other, "别的对话"); err != nil {
+		t.Fatal(err)
+	}
+	e.frames.until(t, "排1")
+	e.svc.StopChat(t.Context(), li, conv)
+	if got := e.frames.until(t, "stopped"); !strings.Contains(got, "21 stopped 1 0%") || strings.Contains(got, "消息") || e.last(t, conv) != "7 user 问五" {
+		t.Errorf("删除对话 = %q %q", got, e.last(t, conv))
+	}
+	e.svc.StopChat(t.Context(), li, other)
+	e.idle(t)
+}
+
+func TestAskRefused(t *testing.T) {
+	e, conv, first, second := newTaskEnv(t)
+	e.at(t, first, newModel(t, hang), "")
+	refused := func(what, want string) {
+		t.Helper()
+		_, err := e.svc.Ask(t.Context(), li, "")
+		var x *Error
+		if !errors.As(err, &x) || fmt.Sprintf("%s %v", x.Body.Code, x.Body.Details) != want {
+			t.Errorf("%s = %v，应为 %s", what, err, want)
+		}
+	}
+	for range tasksMax - 1 {
+		if err := e.ask(t, conv, "问"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin, err := e.svc.Ask(t.Context(), li, "") // 正在写入的也占着名额
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("没结束的太多", "rate_limited map[retry_after:5]")
+	begin(nil)
+	e.frames.deny = true
+	refused("太频繁", "rate_limited map[retry_after:2]")
+	e.frames.deny = false
+	for _, id := range []int64{first, second} {
+		e.svc.pool.lane(id).busy, e.svc.pool.lane(id).queue = 2, make([]waiter, queueMax)
+	}
+	refused("排队满了", "ai_queue_full map[retry_after:30]")
+	for _, id := range []int64{first, second} {
+		e.svc.pool.lane(id).queue = nil
+	}
+	e.svc.StopChat(t.Context(), li, conv)
+	e.idle(t)
+}
+
+// noPeople 是空的通讯录：AI 对话里用不到。
+type noPeople struct{}
+
+func (noPeople) CanSee(context.Context, int64, int64) (bool, error) { return false, nil }
+
+func (noPeople) Users(context.Context, []int64) (map[int64]im.Person, error) { return nil, nil }
+
+// 和聊天模块接起来：用 msg.send 提问，两个模块推送的先后，生成中删除对话。
+func TestAskBySending(t *testing.T) {
+	e, _, first, second := newTaskEnv(t)
+	chats := im.New(im.Config{Store: e.chats, Directory: noPeople{}, Pusher: &e.frames, Limiter: &e.frames, AI: e.svc, Now: e.svc.Now})
+	c, _, err := chats.NewAIChat(t.Context(), li)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func(text string) error {
+		content, _ := json.Marshal(protocol.TextContent{Text: text})
+		_, err := chats.Send(t.Context(), gateway.Identity{UserID: li, DeviceID: "dv_1"},
+			protocol.MsgSendRequest{ID: im.NewMsgID(time.Now()).String(), ConvID: c.ID, Kind: protocol.MsgKindText, Content: content}, nil)
+		return err
+	}
+	e.at(t, first, newModel(t, says("好"), starts("一半")), "")
+	if err := ask("报销标准"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.frames.until(t, "消息 app"); got != "21 消息 user 报销标准，21 标题 报销标准，21 开始 big，21 片段1 好，21 done 1 0%，21 消息 app 好" {
+		t.Errorf("提问 = %q", got)
+	}
+	if err := ask("再问"); err != nil {
+		t.Fatal(err)
+	}
+	e.frames.until(t, "片段1")
+	if err := chats.DeleteAIChat(t.Context(), li, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := chats.AIChats(t.Context(), li, protocol.AIChatListQuery{}); err != nil || len(list.Items) != 0 || e.last(t, c.ID) != "3 user 再问" {
+		t.Errorf("删除后 = %+v %v %s", list, err, e.last(t, c.ID))
+	}
+	// 不能用时提问不写入，错误原样回给客户端；聊天照常。
+	for _, id := range []int64{first, second} {
+		e.api(t, "PATCH", "/providers/"+strconv.FormatInt(id, 10), `{"enabled":false}`, 200, nil)
+	}
+	var x interface{ ProtocolError() protocol.Error }
+	if err := ask("停用了"); !errors.As(err, &x) || x.ProtocolError().Code != protocol.CodeAIUnavailable || e.last(t, c.ID) != "3 user 再问" {
+		t.Errorf("停用了 = %v %s", err, e.last(t, c.ID))
+	}
+	e.idle(t)
 }

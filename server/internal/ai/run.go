@@ -30,16 +30,27 @@ type Sink struct {
 	Text   func(text string)
 }
 
-// Check 在发起以前检查：有没有能用的模型，今天的额度用完没有。
+// Check 在发起以前检查：有没有能用的模型，今天的额度用完没有，排队的人满了没有。
 func (s *Service) Check(ctx context.Context, uid int64, feature, modelID string) error {
 	c, err := s.catalog(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := c.candidates(uid, feature, modelID, false); err != nil {
+	list, err := c.candidates(uid, feature, modelID, false)
+	if err != nil {
 		return err
 	}
-	return s.checkQuota(ctx, uid, c.settings.DailyTokenLimit, feature)
+	if err := s.checkQuota(ctx, uid, c.settings.DailyTokenLimit, feature); err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(list, func(x candidate) bool { return s.pool.room(x.provider, x.p.facts.MaxConcurrency) }) {
+		return queueFull()
+	}
+	return nil
+}
+
+func queueFull() *Error {
+	return fail(http.StatusServiceUnavailable, protocol.CodeAIQueueFull, "现在用 AI 的人太多，请稍后再试", map[string]any{"retry_after": 30})
 }
 
 // Run 选模型、排队并生成，全部输出交给 out 以后返回。ctx 取消（用户停止）时返回 ctx 的错误；已经输出过文字的失败也返回错误，不再换模型。
@@ -113,7 +124,7 @@ func (s *Service) seat(ctx context.Context, c *catalog, list []candidate, queued
 			return x, err
 		}
 	}
-	return candidate{}, fail(http.StatusServiceUnavailable, protocol.CodeAIQueueFull, "现在用 AI 的人太多，请稍后再试", map[string]any{"retry_after": 30})
+	return candidate{}, queueFull()
 }
 
 // generate 用占好的位置调一次模型，完了让出位置、记下结果。started 表示已经输出过文字。

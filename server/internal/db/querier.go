@@ -621,6 +621,7 @@ type Querier interface {
 	SetDeviceP2P(ctx context.Context, arg SetDeviceP2PParams) error
 	SetDeviceSeen(ctx context.Context, arg SetDeviceSeenParams) error
 	SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error
+	SetFirstTitle(ctx context.Context, arg SetFirstTitleParams) (int64, error)
 	SetImportLogged(ctx context.Context, arg SetImportLoggedParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
 	SetJobRunStats(ctx context.Context, arg SetJobRunStatsParams) error

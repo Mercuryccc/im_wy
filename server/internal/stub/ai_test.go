@@ -192,6 +192,18 @@ func TestAIChatsCRUD(t *testing.T) {
 	if ev.Kind != protocol.EventAIChatUpdated || ev.ConvID != chat.ID || ev.Title != "周报" {
 		t.Fatalf("event = %+v", ev)
 	}
+	// 还没有消息的删除后只去掉标题，下次新建又用它。
+	if r := aiDo(t, srv, tok, http.MethodDelete, path, nil); r.status != http.StatusNoContent {
+		t.Fatalf("delete empty = %d %s", r.status, r.body)
+	}
+	if ev := decode[protocol.AIChatUpdatedEvent](t, aiNext(t, c, protocol.FrameEventPush).D); ev != (protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: chat.ID}) {
+		t.Fatalf("title removed = %+v", ev)
+	}
+	if again := aiNewChat(t, srv, tok); again.ID != chat.ID || again.Title != "" {
+		t.Fatalf("empty chat not reused after delete: %+v", again)
+	}
+	aiOK[protocol.Conv](t, aiDo(t, srv, tok, http.MethodPatch, path, protocol.AIChatUpdateRequest{Title: "周报"}), http.StatusOK)
+	aiNext(t, c, protocol.FrameEventPush)
 
 	// 有了消息才出现在列表里；重命名过的不再自动取标题。
 	r := aiOK[protocol.AITaskStarted](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/ai/kb/ask", aiKBInChat(chat.ID, 1, "机房温度")), http.StatusOK)
@@ -412,6 +424,12 @@ func TestAISummaryAndForward(t *testing.T) {
 		protocol.AIForwardRequest{MsgID: ds[0].MsgID, Targets: target(2048, 21)}), http.StatusOK)
 	if m := out.Items[0]; m.Kind != protocol.MsgKindMarkdown || m.AI == nil || !m.AI.Forwarded || len(m.AI.Sources) == 0 || m.SenderKind != "user" {
 		t.Fatalf("forward answer = %+v", m)
+	}
+	// 撤回后和 content 一样不再返回 ai。
+	ok[protocol.MsgRecallResponse](t, authed(t, srv, l).request(protocol.FrameMsgRecall, protocol.MsgRecallRequest{ConvID: 2048, MsgID: msgID(21)}))
+	h := aiOK[protocol.ConvHistoryResponse](t, aiDo(t, srv, tok, http.MethodGet, "/api/v1/convs/2048/messages?msg_ids="+msgID(21), nil), http.StatusOK)
+	if m := h.Items[0]; m.Recalled == nil || m.Content != nil || m.AI != nil {
+		t.Fatalf("recalled = %+v", m)
 	}
 }
 

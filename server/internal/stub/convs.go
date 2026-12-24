@@ -1491,7 +1491,7 @@ func convRecallFrame(s *Server, conn *wsConn, raw json.RawMessage) (any, *apiErr
 	for _, id := range convMsgFileIDs(msg.Kind, msg.Content) {
 		st.goneFiles[id] = ref // 消息里的文件不能再下载、再引用
 	}
-	msg.Recalled, msg.Content = &protocol.MsgRecalled{By: conn.userID, At: s.convNow()}, nil
+	msg.Recalled, msg.Content, msg.AI = &protocol.MsgRecalled{By: conn.userID, At: s.convNow()}, nil, nil // 出处里有文件的摘录
 	ev := protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: conn.userID, MsgID: msg.ID, MsgSenderID: msg.SenderID}
 	if msg.SenderKind != protocol.SenderUser {
 		ev.MsgSenderKind = msg.SenderKind // 群主、群管理员撤回应用、机器人或 AI 助手的消息

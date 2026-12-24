@@ -235,12 +235,12 @@ func (h *Handler) self(c *gin.Context) {
 }
 
 func (h *Handler) aiChats(c *gin.Context) {
-	limit, err := strconv.Atoi(c.DefaultQuery("limit", "0"))
-	if err != nil {
+	limit, ok := positiveParam(c.Query("limit"), chatsPageMax)
+	if !ok {
 		h.fail(c, invalid("limit", "invalid"))
 		return
 	}
-	resp, err := h.svc.AIChats(c.Request.Context(), h.userID(c), protocol.AIChatListQuery{Cursor: c.Query("cursor"), Limit: limit})
+	resp, err := h.svc.AIChats(c.Request.Context(), h.userID(c), protocol.AIChatListQuery{Cursor: c.Query("cursor"), Limit: int(limit)})
 	h.reply(c, http.StatusOK, resp, err)
 }
 

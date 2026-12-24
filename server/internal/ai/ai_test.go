@@ -67,7 +67,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Spaces: e, KV: e.kv, Now: func() time.Time { return e.now },
-		Sender: im.NewAppSender(e.chats, nil), Pusher: &e.frames})
+		Limiter: &e.frames, Sender: im.NewAppSender(e.chats, nil), Pusher: &e.frames})
 	user := func(c *gin.Context) int64 {
 		id, _ := strconv.ParseInt(c.GetHeader("X-Test-User"), 10, 64)
 		return id
