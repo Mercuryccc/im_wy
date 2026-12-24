@@ -2,7 +2,7 @@
 /**
  * 会话列表（二级栏，原型 ModeLight 的 .cl）：
  * 标题行 + 搜索 + 会话行（头像 44、标题、时间、置顶 / 免打扰图标、最后一条、未读数）。
- * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、群设置、从列表移除。
+ * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、群设置、从列表移除；“AI 助手”是全部 AI 对话的入口，没有这些操作。
  * 搜索：按标题过滤会话；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口；
  * 关键词非空时给出“到搜索页搜聊天记录和文件”的入口。
  * 只负责显示和抛出事件，数据与动作在容器（MainShell）里接 session。
@@ -20,6 +20,8 @@ export interface ConvDisplay {
   preview: string
   time: number
   mention: boolean
+  /** 应用的图标。 */
+  icon?: string
 }
 
 const props = defineProps<{
@@ -31,6 +33,12 @@ const props = defineProps<{
   avatarOf: (userId: number) => number | undefined
   /** 通讯录检索（姓名、拼音、工号、分机），用于搜索框下面的人。 */
   searchContacts: (query: string) => OrgContact[]
+  /** 服务器不可达（降级）时给出：局域网在线人数、群里连得上的人数、单聊里对方还没收到的条数。 */
+  offline?: {
+    online: number
+    groupOnline: (convId: number) => { online: number; total: number } | undefined
+    waiting: Map<number, number>
+  }
 }>()
 
 const emit = defineEmits<{
@@ -63,6 +71,7 @@ const selfHit = computed(
 )
 
 const unreadText = computed(() => {
+  if (props.offline?.online) return `局域网在线 ${props.offline.online} 人`
   const n = props.entries.reduce((sum, e) => sum + e.unread, 0)
   return n ? `${n} 条未读` : ''
 })
@@ -87,6 +96,18 @@ function peer(entry: ConvEntry): { id: number; avatar_ver?: number } | undefined
 function tag(entry: ConvEntry): string {
   if (entry.kind === 'ai') return 'AI'
   return entry.conv.type === 'app' ? '应用' : ''
+}
+
+/** 降级时的第二行：用不了的会话、等待对方上线、群里的在线人数；其余照常显示最后一条。 */
+function offlineLine(entry: ConvEntry): { text: string; icon?: 'direct' | 'clock' } | undefined {
+  const off = props.offline
+  if (!off) return undefined
+  if (entry.kind === 'ai') return { text: '恢复连接后可用' }
+  if (entry.conv.type === 'app') return { text: '服务器恢复后可用' }
+  const n = off.waiting.get(entry.conv.id)
+  if (n) return { text: `${n} 条消息等待对方上线`, icon: 'clock' }
+  const g = entry.unread ? undefined : off.groupOnline(entry.conv.id)
+  return g && { text: `直连 · ${g.online} / ${g.total} 人在线`, icon: 'direct' }
 }
 
 function isGroup(entry: ConvEntry): boolean {
@@ -124,7 +145,8 @@ function closeMenu(): void {
           type="button"
           class="ibd"
           aria-label="发起群聊"
-          title="发起群聊"
+          :aria-disabled="offline ? 'true' : undefined"
+          :title="offline ? '建群需要服务器，恢复后可用' : '发起群聊'"
           @click="emit('createGroup')"
         >
           <ImIcon
@@ -142,7 +164,7 @@ function closeMenu(): void {
         <input
           v-model="query"
           type="search"
-          placeholder="搜索联系人、群和聊天记录"
+          :placeholder="offline ? '搜索本机缓存的聊天记录' : '搜索联系人、群和聊天记录'"
           @keydown.esc="query = ''"
         >
       </label>
@@ -154,12 +176,12 @@ function closeMenu(): void {
     >
       <div
         v-for="entry in filtered"
-        :key="entry.conv.id"
+        :key="entry.kind === 'ai' ? 'ai' : entry.conv.id"
         role="listitem"
         class="ci"
-        :class="{ un: entry.unread > 0 }"
-        :aria-current="entry.conv.id === activeId ? 'true' : undefined"
-        @contextmenu.prevent="menuFor = entry.conv.id"
+        :class="{ un: entry.unread > 0, off: offline && (entry.kind === 'ai' || entry.conv.type === 'app') }"
+        :aria-current="entry.kind === 'conv' && entry.conv.id === activeId ? 'true' : undefined"
+        @contextmenu.prevent="menuFor = entry.kind === 'conv' ? entry.conv.id : undefined"
       >
         <button
           type="button"
@@ -169,6 +191,7 @@ function closeMenu(): void {
           <ImFace
             :name="display(entry).title"
             :shape="faceShape(entry)"
+            :icon="display(entry).icon"
             :size="44"
             :user="peer(entry)"
           />
@@ -182,7 +205,7 @@ function closeMenu(): void {
                   :class="{ am: tag(entry) === 'AI' }"
                 >{{ tag(entry) }}</span>
                 <ImIcon
-                  v-if="entry.conv.muted"
+                  v-if="entry.kind === 'conv' && entry.conv.muted"
                   name="mute"
                   :size="14"
                   class="ico"
@@ -190,7 +213,7 @@ function closeMenu(): void {
                 />
               </span>
               <span class="ctm num"><ImIcon
-                v-if="entry.conv.pinned"
+                v-if="entry.kind === 'conv' && entry.conv.pinned"
                 name="pin"
                 :size="13"
                 class="pin"
@@ -198,16 +221,29 @@ function closeMenu(): void {
               />{{ formatListTime(display(entry).time) }}</span>
             </span>
             <span class="cr">
-              <span class="cp ell"><em v-if="display(entry).mention">[有人@我]</em> {{ display(entry).preview }}</span>
+              <span
+                v-if="offlineLine(entry)"
+                class="cp ell num"
+                :class="{ q: offlineLine(entry)!.icon === 'clock' }"
+              ><ImIcon
+                v-if="offlineLine(entry)!.icon"
+                :name="offlineLine(entry)!.icon!"
+                :size="14"
+              />{{ offlineLine(entry)!.text }}</span>
+              <span
+                v-else
+                class="cp ell"
+              ><em v-if="display(entry).mention">[有人@我]</em> {{ display(entry).preview }}</span>
               <span
                 v-if="entry.unread"
                 class="bdg num"
-                :class="{ mt: entry.conv.muted }"
+                :class="{ mt: entry.kind === 'conv' && entry.conv.muted }"
               >{{ entry.unread > 99 ? '99+' : entry.unread }}</span>
             </span>
           </span>
         </button>
         <ImPop
+          v-if="entry.kind === 'conv'"
           :open="menuFor === entry.conv.id"
           placement="bottom-end"
           role="menu"
@@ -373,6 +409,21 @@ function closeMenu(): void {
 </template>
 
 <style scoped>
+/* 降级时的第二行（原型 Offline） */
+.cp > svg {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.cp.q {
+  color: var(--info-tx);
+}
+.ci.off .cn {
+  color: var(--ink3);
+}
+.ibd[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .cl .cv {
   overflow-y: auto;
   overflow-x: hidden;

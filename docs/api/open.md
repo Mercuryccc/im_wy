@@ -73,7 +73,7 @@
 | `scope_required` | 403 | 应用没有这个接口需要的权限范围；`msg` 写出缺的权限，如“缺少权限 msg:send” |
 | `receiver_not_allowed` | 403 | 接收人不存在、已停用或不在应用的可见范围内；或群不在应用可发消息的群里、已解散 |
 | `recall_expired` | 403 | 超过撤回时限 |
-| `not_found` | 404 | 消息、文件、人员不存在，或不属于本应用、不在可见范围内 |
+| `not_found` | 404 | 消息、文件、人员不存在，或不属于本应用、不在可见范围内；接口的路径或方法写错了也是它（`msg` 为“接口不存在”） |
 | `message_recalled` | 409 | 卡片消息已撤回，不能再更新 |
 | `payload_too_large` | 413 | 请求体超过上限 |
 | `file_too_large` | 413 | 文件超过上传上限 |
@@ -157,7 +157,7 @@ Content-Type: application/json
 | `text` | `text` | 纯文本，最多 5000 字；`mentions`、`mention_all`、`quote` 不支持，出现时返回 `invalid_request`（需要提醒某人时发给个人） |
 | `markdown` | `title`、`text` | `title` 可空，最多 64 字，用作会话列表摘要；`text` 最多 5000 字 |
 | `link` | `title`、`desc`、`url`、`image` | `title` 最多 64 字；`desc` 最多 200 字；`url` 只允许 `http`、`https`，最多 2048 字符；`image` 可空，只填 `{"id": 文件 ID}` |
-| `image` | `file`、`width`、`height` | `file` 只填 `{"id": 文件 ID}`，必须是 JPG、PNG、GIF、WebP、BMP；`width`、`height` 可省略，服务端从图片读出 |
+| `image` | `file`、`width`、`height` | `file` 只填 `{"id": 文件 ID}`，必须是 JPG、PNG、GIF、WebP、BMP；`width`、`height` 可省略，服务端从图片读出（JPEG 是按 EXIF 方向转正后的） |
 | `file` | `file` | 只填 `{"id": 文件 ID}` |
 | `card` | `title`、`status`、`fields`、`buttons` | `title` 最多 64 字；`status.text` 最多 8 字，`status.tone` 取 `ok`、`warn`、`bad`、`info`、`neutral`；`fields` 最多 20 个，`label` 最多 16 字，`value` 最多 500 字；`buttons` 最多 3 个，`text` 最多 10 字，`url` 只允许 `http`、`https` |
 
@@ -447,6 +447,7 @@ Content-Type: application/json
 上传一个文件，得到可在本应用消息里引用的 `file_id`。
 
 - 请求：`Content-Type: multipart/form-data`，字段 `file` 是文件内容；可选字段 `name` 覆盖文件名（最多 255 字符）。
+- 请求体要在 5 分钟内发完，到时间没有发完的，连接直接断开。
 - 大小上限：管理员设置的单文件上限与 100 MB 中较小的一个；只支持单次请求上传，更大的文件不能经开放接口发送。文件类型受管理员的文件类型限制。
 - 文件由文件模块按 `purpose: open` 保存，加密存储与用户上传的文件相同，见 [http/files.md](http/files.md)；上传后多久未被消息引用会被清理，按该文件中 `purpose: open` 的规则。
 - 文件只能在本应用发出的消息里引用；接收人按消息权限下载。同一个 `file_id` 可以在多条消息里引用，每条消息各有一条自己的文件记录（内容不重复存储），所以消息里的 `file.id` 与 `file_id` 不同。
@@ -507,6 +508,7 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 | 限制 | 默认值 | 超出时 |
 | --- | --- | --- |
 | 每个应用的请求数（全部 `/open/v1` 接口，含换令牌） | 每秒 50 次 | `rate_limited` |
+| 因为应用停用、来源 IP 不在白名单、缺权限而被拒绝的请求，同一个应用、同一个来源 IP | 每秒 50 次，和上一行分开计 | `rate_limited`，不再返回原来的错误码 |
 | 同一个人收到同一应用的消息 | 每分钟 20 条 | `receiver_rate_limited` |
 | 同一个群收到同一应用的消息 | 每分钟 20 条（把群当作一个接收方，不按成员逐人计数） | `receiver_rate_limited` |
 
@@ -548,7 +550,7 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 | 换 user_id | `open.contact.resolve` |
 | 上传文件 | `open.file.upload` |
 
-- 日志删不掉，而有些失败可以无限地造出来，所以 `invalid_credentials`、`rate_limited`、`receiver_rate_limited` 三种，同一应用、同一接口、同一来源 IP（和同一接收方）1 分钟内只写一条。
+- 日志删不掉，而有些失败可以无限地造出来，所以 `invalid_credentials`、`rate_limited`、`receiver_rate_limited`、`app_disabled`、`ip_not_allowed`、`scope_required` 这几种，同一应用、同一接口、同一来源 IP（和同一接收方）1 分钟内只写一条。
 - 认不出是哪个应用的请求（令牌无效、过期，`app_id` 不存在）没有“谁”可记，不写操作日志，只在服务器的访问日志里。
 - 系统管理员在后台“应用与机器人 · 调用记录”看最近 90 天的调用摘要（[http/apps.md](http/apps.md#get-apiv1adminappscalls)）；完整记录在操作日志页查（[http/audit.md](http/audit.md)），也由系统管理员查看。
 

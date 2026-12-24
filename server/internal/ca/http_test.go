@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -41,15 +42,24 @@ func TestHTTP(t *testing.T) {
 	if certs.RootSHA256 != hex.EncodeToString(sum[:]) || !strings.Contains(certs.DeviceCAPEM, "BEGIN CERTIFICATE") {
 		t.Errorf("certs = %+v", certs)
 	}
-	fp, subject, _, _ := a.RootCAInfo()
+	fp, subject, until, _ := a.RootCAInfo()
 	if strings.ToLower(strings.ReplaceAll(fp, ":", "")) != certs.RootSHA256 || subject != "CN=局域网聊天工作台 内网根证书" {
 		t.Errorf("根证书信息 = %s %s", fp, subject)
 	}
 
 	plain := a.PlainHandler(":443")
 	for _, h := range []http.Handler{r, plain} {
-		if w := get(h, "/ca"); !strings.Contains(w.Body.String(), fp) {
-			t.Errorf("下载页没有指纹：%d %s", w.Code, w.Body)
+		w := get(h, "/ca")
+		for _, want := range []string{fp, subject, until.Format("2006-01-02"), `href="/ca/root.crt"`, `href="/ca/root.pem"`,
+			// 指纹是 DER 的：算文件哈希的命令对 PEM 不适用，要另给算法
+			`\root.crt").Hash`, `openssl x509 -in root.pem -noout -fingerprint -sha256`} {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("下载页没有 %s：%d", want, w.Code)
+			}
+		}
+		// 80 端口上别的地址都会跳转，页面不能引用别的文件
+		if m := regexp.MustCompile(`(?i)<(script|link|img|iframe)|url\(|@import|https?://`).FindString(w.Body.String()); m != "" {
+			t.Errorf("下载页引用了别的文件：%s", m)
 		}
 		if w := get(h, "/ca/root.crt"); !slices.Equal(w.Body.Bytes(), block.Bytes) || w.Header().Get("Content-Type") != "application/x-x509-ca-cert" {
 			t.Errorf("root.crt = %d %v", w.Code, w.Header())

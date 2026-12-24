@@ -21,7 +21,7 @@ const robotsMax = 10 // 每个群
 
 // RobotSettings 返回群机器人的全局设置，带上部门的名称。
 func (s *Service) RobotSettings(ctx context.Context) (*protocol.RobotSettings, error) {
-	v, err := s.Settings.RobotSettings(ctx)
+	v, err := s.Settings.RobotSettings(ctx, s.q)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (s *Service) RobotSettings(ctx context.Context) (*protocol.RobotSettings, e
 
 // SetRobotSettings 整体替换群机器人的全局设置，立即生效。范围是所有群时不保存部门；已经选了的部门后来被删除，不妨碍改别的。
 func (s *Service) SetRobotSettings(ctx context.Context, who Actor, req protocol.RobotSettings) (*protocol.RobotSettings, error) {
-	old, err := s.Settings.RobotSettings(ctx)
+	old, err := s.Settings.RobotSettings(ctx, s.q)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (s *Service) SetRobotSettings(ctx context.Context, who Actor, req protocol.
 
 // robotsBlocked 是 g 里的机器人不能添加和推送的原因；可用时为 nil。
 func (s *Service) robotsBlocked(ctx context.Context, g group) (*Error, error) {
-	v, err := s.Settings.RobotSettings(ctx)
+	v, err := s.Settings.RobotSettings(ctx, s.q)
 	if err != nil {
 		return nil, err
 	}

@@ -4,13 +4,13 @@
  * 先确认再执行；批量时做不了的人先挑出来说明，其余的逐个执行，没成功的列出原因。
  */
 import type { AdminUser, AdminUserBatchResult } from '@im/protocol'
-import { ElLoading, ElMessageBox } from 'element-plus'
-import { computed, h, reactive, ref, watch } from 'vue'
+import { ElLoading } from 'element-plus'
+import { computed, reactive, ref, watch } from 'vue'
 import { useAuthStore } from '../../auth'
 import { reasonOf } from '../../api/http'
 import { batchUsers, disableUser, enableUser, getUser, resetPassword, setRoles, unlockUser } from '../../api/org'
 import { ApiError } from '@im/core'
-import { NoteBar, confirmDanger, failResult, okResult } from '../../components/common'
+import { NoteBar, confirmDanger, failResult, okResult, showResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
 import { adminDepts, labelOf, namesOf, wipeFirst, type Blocked, type UserAction } from './limits'
 import type { PasswordRow } from './PasswordDialog.vue'
@@ -83,7 +83,7 @@ function report(done: string, list: AdminUser[], items: AdminUserBatchResult[]):
   const failed = items.filter((i) => !i.ok)
   if (!failed.length) return okResult(`${done} ${items.length} 人`)
   const lines = failed.map((i) => `${labelOf(list.find((u) => u.id === i.user_id)!)}：${i.err?.msg ?? '没有成功'}`)
-  void ElMessageBox.alert(h('div', { class: 'confirm-box' }, lines.map((l) => h('p', l))), `${done} ${items.length - failed.length} 人，${failed.length} 人没有成功`, { confirmButtonText: '知道了' }).catch(() => undefined)
+  showResult(`${done} ${items.length - failed.length} 人，${failed.length} 人没有成功`, lines)
 }
 
 const disable = (): Promise<void> => run(async () => {

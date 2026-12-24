@@ -53,6 +53,7 @@ const (
 // 调用记录的事件（OpenCallRecord.Event）。
 const (
 	OpenCallEventToken          = "token"           // 换访问令牌
+	OpenCallEventSend           = "send"            // 发消息，还没读到发给谁就被拒绝了
 	OpenCallEventSendUser       = "send_user"       // 发消息给个人
 	OpenCallEventSendGroup      = "send_group"      // 发消息给群
 	OpenCallEventRecall         = "recall"          // 撤回消息

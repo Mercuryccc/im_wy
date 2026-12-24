@@ -126,12 +126,15 @@ func (s *Service) PublicOrigin(ctx context.Context, origin string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(list, func(a protocol.OpenApp) bool {
-		return a.OIDCPublicClient && HasSSO(&a, protocol.SSOProtocolOIDC) && slices.ContainsFunc(a.RedirectURIs, func(v string) bool {
-			u, err := url.Parse(v)
-			return err == nil && origin == u.Scheme+"://"+strings.TrimSuffix(strings.ToLower(u.Host), ":443")
-		})
-	}), nil
+	return slices.ContainsFunc(list, func(a protocol.OpenApp) bool { return OwnsOrigin(&a, origin) }), nil
+}
+
+// OwnsOrigin 报告应用是不是启用中的 OIDC 公开客户端，并且登记的回跳地址里有 origin 这个来源的。
+func OwnsOrigin(a *protocol.OpenApp, origin string) bool {
+	return a.OIDCPublicClient && HasSSO(a, protocol.SSOProtocolOIDC) && slices.ContainsFunc(a.RedirectURIs, func(v string) bool {
+		u, err := url.Parse(v)
+		return err == nil && origin == u.Scheme+"://"+strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+	})
 }
 
 // Touch 更新应用的最近调用时间；失败只写日志。

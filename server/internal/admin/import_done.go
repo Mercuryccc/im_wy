@@ -52,6 +52,11 @@ func (s *Service) finishImports(ctx context.Context) (busy bool, err error) {
 		s.q.FailStuckImports(ctx, db.FailStuckImportsParams{Error: "等待写入的时间太长，已作废，请重新上传", ConfirmedAt: nullTime(now.Add(-importStuck))})); err != nil {
 		return false, err
 	}
+	// 先看有没有正在写的，再找写完的：反过来的话，恰好在两次查询之间写完的两边都看不到，要等 importIdle 才通知
+	if _, err = s.q.GetRunningImport(ctx); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	busy = err == nil
 	list, err := s.q.ListFinishedImports(ctx)
 	if err != nil {
 		return false, err
@@ -72,11 +77,7 @@ func (s *Service) finishImports(ctx context.Context) (busy bool, err error) {
 			return false, err
 		}
 	}
-	_, err = s.q.GetRunningImport(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil, err
+	return busy, nil
 }
 
 func (h *Handler) importPasswords(c *gin.Context, a *Actor) (int, any, error) {

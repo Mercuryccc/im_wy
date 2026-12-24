@@ -18,6 +18,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/httpapi"
 	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
@@ -51,7 +52,7 @@ func checkRobot(v *protocol.RobotCreateRequest) error {
 	ips, ok := iprange.Clean(v.IPAllowlist)
 	if !ok {
 		fields["ip_allowlist"] = "invalid"
-	} else if len(ips) > robotIPMax {
+	} else if len(v.IPAllowlist) > robotIPMax { // 按填的条数，和文档一致
 		fields["ip_allowlist"] = "too_many"
 	}
 	if v.IPAllowlist = ips; len(fields) > 0 {
@@ -106,8 +107,17 @@ func (s *Service) CreateRobot(ctx context.Context, who Actor, convID int64, base
 		return nil, err
 	}
 	s.recordRobot(ctx, who, protocol.AuditActorUser, entry{"open.robot.create", "添加",
-		map[string]any{"desc": req.Desc, "format": req.Format, "sign_enabled": req.SignEnabled, "ip_allowlist": req.IPAllowlist}}, resp.Robot, g.name)
+		robotFacts(resp.Robot, false)}, resp.Robot, g.name)
 	return resp, nil
+}
+
+// robotFacts 是操作日志里机器人的设置，字段总是齐全：请求的结构里 false 会省略，比较改动时会写成空。名称已经是日志的对象，只在比较时带。
+func robotFacts(r protocol.Robot, name bool) map[string]any {
+	v := map[string]any{"desc": r.Desc, "format": r.Format, "sign_enabled": r.SignEnabled, "ip_allowlist": *r.IPAllowlist}
+	if name {
+		v["name"] = r.Name
+	}
+	return v
 }
 
 var errNotRobotAdmin = fail(http.StatusForbidden, protocol.CodeForbidden, "只有群主和群管理员可以管理机器人", nil)
@@ -122,37 +132,37 @@ func (s *Service) notBlocked(ctx context.Context, g group) error {
 }
 
 // inGroup 在一个事务里锁住群、确认 who 是群主或群管理员，再执行 fn，fn 里用 t 读写。
+// 锁住以前先查一次：不相干的人不能靠反复请求占住群这一行，发消息也要锁它。
 func (s *Service) inGroup(ctx context.Context, who Actor, convID int64, fn func(t *Service, g group) error) error {
+	if _, err := s.managedGroup(ctx, convID, who.UserID); err != nil {
+		return err
+	}
 	return s.lockGroup(ctx, convID, func(t *Service) error {
-		g, role, err := t.robotGroup(ctx, convID, who.UserID)
+		g, err := t.managedGroup(ctx, convID, who.UserID)
 		if err != nil {
 			return err
-		}
-		if !canManage(role) {
-			return errNotRobotAdmin
 		}
 		return fn(t, g)
 	})
 }
 
+// managedGroup 返回 userID 是群主或群管理员的群。
+func (s *Service) managedGroup(ctx context.Context, convID, userID int64) (group, error) {
+	g, role, err := s.robotGroup(ctx, convID, userID)
+	if err == nil && !canManage(role) {
+		err = errNotRobotAdmin
+	}
+	return g, err
+}
+
 // lockGroup 在一个事务里锁住群再执行 fn；群不存在时照样执行，由 fn 报错。
 func (s *Service) lockGroup(ctx context.Context, convID int64, fn func(t *Service) error) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("开始事务：%w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	t := &Service{Config: s.Config, q: s.q.WithTx(tx)}
-	if _, err := t.q.LockConv(ctx, convID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err := fn(t); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交事务：%w", err)
-	}
-	return nil
+	return s.inTx(ctx, func(t *Service) error {
+		if _, err := t.q.LockConv(ctx, convID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return fn(t)
+	})
 }
 
 // recordRobot 写一条管理机器人的日志；log.summary 是动作的中文名，conv 是群名。
@@ -163,7 +173,7 @@ func (s *Service) recordRobot(ctx context.Context, who Actor, role string, log e
 		TargetLabel: r.Name, Summary: fmt.Sprintf("%s群机器人 %s（%s）", log.summary, r.Name, conv), Detail: detail})
 }
 
-func hookURL(base, key string) string { return base + "/hooks/robot/" + key }
+func hookURL(base, key string) string { return base + httpapi.HookPrefix + key }
 
 // randomKey 是 Webhook 地址里的一段：32 字节随机数，43 个字符。
 func randomKey() string {

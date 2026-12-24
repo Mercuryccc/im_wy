@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS member_reads (
   PRIMARY KEY (conv_id, user_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS contacts (pos INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS peers (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_p2p ON messages (conv_id) WHERE json_extract(data, '$.p2p.state') = 'pending';
 ";
 
 fn db_err(e: rusqlite::Error) -> String {
@@ -216,6 +218,21 @@ pub fn list_messages(conn: &Connection, conv_id: i64) -> Result<Vec<Value>, Stri
     list_data(conn, "SELECT data FROM messages WHERE conv_id = ?1 ORDER BY hlc, id", [conv_id])
 }
 
+pub fn remove_message(conn: &Connection, conv_id: i64, id: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM messages WHERE conv_id = ?1 AND id = ?2", params![conv_id, id])
+        .map_err(db_err)?;
+    Ok(())
+}
+
+/// 全部还没补传的降级消息，按 (hlc, id) 排序。条件和 messages_p2p 索引的写法相同，才用得上索引。
+pub fn list_pending(conn: &Connection) -> Result<Vec<Value>, String> {
+    list_data(
+        conn,
+        "SELECT data FROM messages WHERE json_extract(data, '$.p2p.state') = 'pending' ORDER BY hlc, id",
+        [],
+    )
+}
+
 /// 保留期：删掉 created_at 早于截止时间的消息，返回删了几条。没有 created_at 的（本机还没发出的）不删；
 /// 截止时间不是合法时间时什么也不做（同内存实现）。
 pub fn prune_messages_before(conn: &Connection, cutoff: &str) -> Result<usize, String> {
@@ -237,7 +254,12 @@ fn fail_unsent(conn: &Connection, now_ms: i64) -> Result<(), String> {
         let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&data) else { continue };
         let status = obj.get("local").and_then(|l| l.get("status")).and_then(Value::as_str);
         if status == Some("sending") {
-            obj.insert("local".into(), json!({ "status": "failed", "failedAt": now_ms }));
+            // 其余的留着：AI 对话里的提问重发时要用原来选的模型（ask）
+            if let Some(Value::Object(local)) = obj.get_mut("local") {
+                local.remove("error");
+                local.insert("status".into(), json!("failed"));
+                local.insert("failedAt".into(), json!(now_ms));
+            }
             write_message(conn, conv_id, &id, obj)?;
         }
     }
@@ -365,11 +387,34 @@ pub fn list_peers(conn: &Connection) -> Result<Vec<Value>, String> {
     list_data(conn, "SELECT data FROM peers ORDER BY device_id", [])
 }
 
+// ---- 零散的缓存（降级用的吊销列表、群成员名单等） ----
+
+pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<Value>, String> {
+    let data: Option<String> = conn
+        .query_row("SELECT data FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .optional()
+        .map_err(db_err)?;
+    data.map(parse).transpose()
+}
+
+/// 整个值覆盖；None 表示删掉。
+pub fn put_meta(conn: &Connection, key: &str, value: Option<&Value>) -> Result<(), String> {
+    match value {
+        Some(v) => conn.execute(
+            "INSERT INTO meta (key, data) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET data = ?2",
+            params![key, v.to_string()],
+        ),
+        None => conn.execute("DELETE FROM meta WHERE key = ?1", [key]),
+    }
+    .map_err(db_err)?;
+    Ok(())
+}
+
 /// 清空全部表（内存实现的 clear）；退出登录不调它，见 store.rs。
 pub fn clear(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "BEGIN; DELETE FROM convs; DELETE FROM conv_state; DELETE FROM messages; DELETE FROM member_reads;
-         DELETE FROM contacts; DELETE FROM peers; COMMIT;",
+         DELETE FROM contacts; DELETE FROM peers; DELETE FROM meta; COMMIT;",
     )
     .map_err(db_err)
 }

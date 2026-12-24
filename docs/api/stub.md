@@ -530,7 +530,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 接口 | 接口桩的行为 |
 | --- | --- |
 | `GET /api/v1/admin/apps` | 只有系统管理员能调，其他人 `forbidden`（应用、机器人、统一认证的后台接口都一样）。返回第三方应用（不含自带应用），按登记时间倒序。`groups`、可见范围的 `depts`/`users`、`kinds`、`secret_last4`、`icon_url`（`?v=` 版本号）都由服务端算出 |
-| `POST /api/v1/admin/apps` | 按 apps.md「校验」逐项检查，出错时 `invalid_request` 带 `details.fields`。同名返回 `conflict`；自定义 `app_id` 已被使用返回 `app_id_taken`；没传 `app_id` 时生成 `app`+12 位十六进制。返回 201，`app_secret` 只出现这一次 |
+| `POST /api/v1/admin/apps` | 按 apps.md「校验」逐项检查，出错时 `invalid_request` 带 `details.fields`。同名（不分大小写，含自带应用）返回 `conflict`；自定义 `app_id` 已被使用返回 `app_id_taken`；没传 `app_id` 时生成 `app`+12 位十六进制。返回 201，`app_secret` 只出现这一次 |
 | `GET`、`PATCH /api/v1/admin/apps/{id}` | 不存在或是自带应用时 `not_found`。PATCH 只改出现的字段，改后整体重新校验；错误码同登记 |
 | `POST /api/v1/admin/apps/{id}/disable`、`enable` | disable：状态改为 disabled，写 `disabled_at`；已签发的令牌保留，调用时返回 `app_disabled`；单点登录和工作台入口随即失效。enable：恢复启用，之前签发的开放接口令牌全部作废 |
 | `POST /api/v1/admin/apps/{id}/rotate-secret` | 生成新 secret。旧 secret 24 小时内仍可换令牌、做 OIDC 客户端认证；只保留一个旧 secret |
@@ -538,34 +538,34 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/admin/apps/group-options` | `q` 为 1–32 字，按群名包含匹配（不区分大小写）；`limit` 默认 20、最大 50 |
 | `GET /api/v1/admin/apps/calls` | 默认最近 24 小时，最早 90 天前（更早的截断，不报错）。可按 `app_id`、`result` 筛选，按时间倒序，游标分页，带 `total` 和 `failed`。开放接口和单点登录的每次调用都会追加记录 |
 | `POST /api/v1/admin/apps/calls/{call_id}/retry` | 只有失败的单点退出通知能重发：改为 `retrying`，`attempts` 加 1，之后停在这个状态。其他记录返回 `conflict`，不存在返回 `not_found` |
-| `GET`、`PUT /api/v1/admin/robots/settings` | `scope` 只能是 `all` 或 `depts`；`depts` 时 `dept_ids` 必填且部门要存在。每次推送、添加、修改都按新设置检查 |
-| `GET /api/v1/admin/robots` | 全部未删除的机器人（含 `ip_allowlist`），可按 `conv_id`、`status` 筛选，游标分页；`today_count` 按服务器时区的自然日统计 |
-| `POST /api/v1/admin/robots/{robot_id}/disable`、`enable` | disable 停用并标 `disabled_by_admin`；enable 恢复并清掉这个标记 |
+| `GET`、`PUT /api/v1/admin/robots/settings` | `scope` 只能是 `all` 或 `depts`；`depts` 时 `dept_ids` 必填且部门要存在，`all` 时 `dept_ids` 存空数组。每次推送、添加、修改都按新设置检查 |
+| `GET /api/v1/admin/robots` | 全部未删除的机器人（含 `ip_allowlist`），新添加的在前，不含已解散的群，可按 `conv_id`、`status` 筛选，游标分页；`today_count` 按服务器时区的自然日统计 |
+| `POST /api/v1/admin/robots/{robot_id}/disable`、`enable` | disable 停用并标 `disabled_by_admin`；enable 恢复并清掉这个标记；群已解散时 `not_found` |
 | `GET /api/v1/admin/sso` | issuer、发现地址、CAS 地址都按请求的 Host 拼。返回设置、当前密钥和保留期内的旧密钥、今日登录和被拒数，以及开了 `sso:login` 的应用 |
 | `PUT /api/v1/admin/sso/settings` | 有效期只能取 14400/28800/43200，空闲超时只能取 1800/3600/7200/14400，空闲超时不能大于有效期。关闭免密打开时，已签发未使用的登录码一并作废 |
 | `POST /api/v1/admin/sso/keys/rotate` | 生成新的 RSA 2048 密钥，kid 为 `k-<今天>-<当天序号>`。旧密钥在 JWKS 里留 24 小时，只保留一个旧密钥 |
 | `GET /api/v1/admin/sso/logins` | 规则同调用记录；带 `total` 和 `rejected` |
-| `GET /api/v1/convs/{conv_id}/robots` | 群成员能看；只有群主和群管理员看得到 `ip_allowlist`。带 `can_manage`、`blocked_reason`、`max_robots`（10）。不是群成员返回 `not_member`，不是群聊返回 `not_found` |
+| `GET /api/v1/convs/{conv_id}/robots` | 群成员能看；只有群主和群管理员看得到 `ip_allowlist`。带 `can_manage`、`blocked_reason`、`max_robots`（10）。不是群成员返回 `not_member`，不是群聊或群已解散返回 `not_found` |
 | `POST /api/v1/convs/{conv_id}/robots` | 只有群主和群管理员能加。检查顺序：字段 → 全局开关与部门 → 上限 10 个（`robot_limit_reached`）。返回 201，带 Webhook 地址；开了签名时还带 `SEC`+64 位十六进制的签名密钥 |
 | `PATCH …/robots/{robot_id}` | 只改出现的字段。签名从关改成开时生成新密钥，在 `credentials.sign_secret` 返回；关掉签名时作废旧密钥 |
 | `POST …/robots/{robot_id}/disable`、`enable`、`reset-key`、`reset-sign-secret`，`DELETE …/robots/{robot_id}` | 群主或群管理员操作；系统管理员停用的，enable 返回 `robot_disabled_by_admin`。reset-key 旧地址立即失效；没开签名时 reset-sign-secret 返回 `invalid_request`。DELETE 返回 204，地址失效，lookup 里状态为 `deleted` |
 | `GET /api/v1/apps/lookup` | `app_ids`、`robot_ids` 为重复参数，各最多 100 个，都不传返回 `invalid_request`。第三方应用的 `can_do` 按权限范围生成，`cannot_do` 是固定两句；自带应用的两项为空数组。机器人只返回本人当前所在群里的 |
 | `GET /api/v1/apps/{id}/icon` | 不需要登录。返回 PNG，带 `Cache-Control: public, max-age=86400`；没有图标或是自带应用时 `not_found` |
 | `POST /open/v1/auth/token` | 每次签发新的 `oat_` 令牌（2 小时）；本应用之前的令牌最多再用 5 分钟。检查顺序：凭证 → 停用 → IP 白名单 → 至少一项服务端权限 → 每秒 50 次 |
-| `POST /open/v1/messages` | 失败统一为平铺的 `{code, msg, request_id}`，每个响应都带 `X-Request-Id`；JSON 请求体最大 64 KB。`request_id` 24 小时内幂等：重复请求返回 200 和 `duplicate: true`。<br>发给个人时，消息进这个人和这个应用的应用会话（第一次时新建）。发给群时群必须在 `group_ids` 里，否则 `receiver_not_allowed`；同一接收方每分钟最多 20 条（`receiver_rate_limited` 带 `Retry-After`）。<br>消息以 `sender_kind: app` 写进会话并推 `msg.push`。引用的文件必须是本应用上传的，否则 `not_found` |
+| `POST /open/v1/messages` | 失败统一为平铺的 `{code, msg, request_id}`，每个响应都带 `X-Request-Id`；JSON 请求体最大 64 KB。`request_id` 24 小时内幂等：重复请求返回 200 和 `duplicate: true`。<br>发给个人时，消息进这个人和这个应用的应用会话（第一次时新建）。发给群时群必须在 `group_ids` 里，否则 `receiver_not_allowed`；同一接收方每分钟最多 20 条（`receiver_rate_limited` 带 `Retry-After`）。<br>消息以 `sender_kind: app` 写进会话并推 `msg.push`。引用的文件必须是本应用上传的，否则 `not_found`；每条消息各建一条文件记录，消息里的 `file.id` 与 `file_id` 不同 |
 | `POST /open/v1/messages/{message_id}/recall` | 只能撤回本应用发的消息，2 分钟内有效，超时 `recall_expired`。消息标记为 `recalled{by_kind: app}`、内容清空，同时追加撤回的系统事件（`actor_kind: app`）并推 `msg.push`；重复撤回返回同样的结果 |
 | `PUT /open/v1/cards/{message_id}`、`card_updated` | 不限时间，整体替换卡片内容。不是卡片返回 `invalid_request`，已撤回返回 `message_recalled`。成功后给会话全部成员的在线终端推 `card_updated` |
-| `GET /open/v1/contacts/departments`、`users`、`users/{user_id}`，`POST /open/v1/contacts/users/resolve` | 只返回可见范围内、启用状态的部门和人员；`dept_id` 不在范围内、人员不存在、已停用或不在范围内都返回 `not_found`；支持 `recursive` 和游标分页。resolve 支持工号和手机号（去掉空格、`-`、开头的 `+86`），不在范围内的为 null |
+| `GET /open/v1/contacts/departments`、`users`、`users/{user_id}`，`POST /open/v1/contacts/users/resolve` | 只返回可见范围内、启用状态的部门和人员；`dept_id` 不在范围内、人员不存在、已停用或不在范围内都返回 `not_found`；支持 `recursive` 和游标分页。resolve 支持工号、手机号（去掉空格、`-`、开头的 `+86`）和邮箱（按后台录入的，不分大小写），不在范围内的为 null |
 | `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
-| `POST /hooks/robot/{key}` | 检查顺序：地址 → 停用 → 全局开关与部门 → IP → 签名（钉钉算法，5 分钟窗口）→ 每分钟 20 条 → 请求体。分三种格式解析：格式对不上返回 `robot_format_mismatch`，不支持的类型返回 `robot_msgtype_unsupported`。@ 按手机号和工号找群里启用状态的成员，最多 20 人，`@all` 和 `isAtAll` 忽略。消息以 `sender_kind: robot` 写进群并推 `msg.push`。响应 `{errcode, errmsg, code?, message_id?}`，`errcode` 等于 HTTP 状态；429 带 `Retry-After`。其他方法返回 405 |
+| `POST /hooks/robot/{key}` | 检查顺序：地址（群已解散也算不存在）→ 停用 → 全局开关与部门 → IP → 签名（钉钉算法，5 分钟窗口）→ 每分钟 20 条 → 请求体。分三种格式解析：格式对不上返回 `robot_format_mismatch`，不支持的类型返回 `robot_msgtype_unsupported`。@ 按手机号和工号找群里启用状态的成员，最多 20 人，`@all` 和 `isAtAll` 忽略。消息以 `sender_kind: robot` 写进群并推 `msg.push`。响应 `{errcode, errmsg, code?, message_id?}`，`errcode` 等于 HTTP 状态；429 带 `Retry-After`。其他方法返回 405 |
 | `GET /.well-known/openid-configuration`、`/oauth2/jwks` | issuer 等于请求的 `scheme://Host`；JWKS 是当前密钥加上保留期内的旧密钥，带 `Cache-Control: max-age=300` |
-| `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |
-| `POST /oauth2/token` | 支持 `client_secret_basic`、`client_secret_post`，`oidc_public_client` 为 true 时用 none。授权码只能用一次，第二次使用返回 `invalid_grant`，并吊销第一次换出的令牌。返回 `sat_` 访问令牌（10 分钟）和 RS256 真签名的 id_token（含 `at_hash`、`sid`、`auth_time`），带 `Cache-Control: no-store` |
-| `GET`、`POST /oauth2/userinfo` | 按 scope 给声明，只有 openid 时只给 `sub`。令牌无效或用户已停用时返回 401，带 `WWW-Authenticate: Bearer error="invalid_token"` |
+| `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）；参数的长度、`code_challenge` 的长度照文档检查，带 `request`、`request_uri` 时报不支持。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |
+| `POST /oauth2/token` | 和发现文档、JWKS、userinfo 一样，给“没有后端”的应用登记的来源返回跨源响应头，也响应预检。支持 `client_secret_basic`、`client_secret_post`，`oidc_public_client` 为 true 时用 none。授权码只能用一次，第二次使用返回 `invalid_grant`，并吊销第一次换出的令牌；签发它的会话已经结束，或者申请时没带 `code_challenge` 却带了 `code_verifier` 的，也是 `invalid_grant`。用 Basic 认证失败时带 `WWW-Authenticate: Basic`。返回 `sat_` 访问令牌（10 分钟）和 RS256 真签名的 id_token（含 `at_hash`、`sid`、`auth_time`），带 `Cache-Control: no-store` |
+| `GET`、`POST /oauth2/userinfo` | 按 scope 给声明，只有 openid 时只给 `sub`。令牌无效、应用或用户已停用时返回 401，带 `WWW-Authenticate: Bearer error="invalid_token"` |
 | `GET /cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate` | `service` 去掉查询参数后与回跳地址比较，支持 `renew`、`gateway`；票据 `ST-…` 5 分钟有效，只能校验一次。校验返回 XML，HTTP 200；应用停用或来源 IP 不在白名单返回 `INVALID_SERVICE`。p3 另返回 user_id、name、employee_no、dept 等属性 |
 | `GET /cas/logout` | 结束浏览器的会话，开着单点退出时给登录过的系统各记一条“发送成功”的退出通知。清除 Cookie；`service` 在回跳白名单里就跳过去，否则跳 `/login` |
-| `GET /api/v1/sso/requests/{req_id}` | 返回 `login_required`；浏览器的会话账号不在范围内时返回 `access_denied` 并带 `user`。过期或不存在时 `sso_request_not_found` |
-| `POST /api/v1/sso/login` | 密码校验、失败计数和锁定与聊天登录共用。拒绝情况：注册申请审核中、被退回，账号停用，须先改密码，不在范围（`sso_access_denied`，`details.app_name`），应用已停用。成功时建立会话并下发 `im_sso`；浏览器已有同一账号的会话就沿用，另一个账号的先单点退出。返回 `redirect_url` |
+| `GET /api/v1/sso/requests/{req_id}` | 返回 `login_required`；浏览器的会话账号不在范围内时返回 `access_denied` 并带 `user`。过期、不存在，或者暂存以后回跳地址已从应用的登记里去掉时 `sso_request_not_found` |
+| `POST /api/v1/sso/login` | 登录请求找不到的情况同上一行。密码校验、失败计数和锁定与聊天登录共用。拒绝情况：注册申请审核中、被退回，账号停用，须先改密码，不在范围（`sso_access_denied`，`details.app_name`），应用已停用。成功时建立会话并下发 `im_sso`；浏览器已有同一账号的会话就沿用，另一个账号的先单点退出。返回 `redirect_url` |
 | `GET /sso/workbench` | 按 sso.md 的六步实现：应用无效时跳 `/login?sso_error=app_unavailable`；开关关闭，或登录码无效、过期、`app_id` 不符、IP 不符时，不建会话直接跳 `home_url`。通过后建立会话再跳 `home_url`；带 `Referrer-Policy: no-referrer` |
 | `GET /api/v1/workbench/apps` | 先是公告、文件库、AI 助手三项自带功能，再按登记先后列出当前用户有权登录、有首页地址的启用 SSO 应用；带 `passwordless_enabled` |
 | `POST /api/v1/workbench/apps/{app_id}/login-code` | 检查顺序：开关（`feature_disabled`）→ 每人每分钟 10 次（`rate_limited`）→ 应用和范围（`not_found`）。返回 `wl_` 登录码（60 秒，绑定用户、应用、设备和来源 IP）；`open_url` 为 `<scheme://Host>/sso/workbench?code=…&app_id=…` |
@@ -577,8 +577,9 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - issuer、Webhook 地址、`open_url` 按请求的 Host 拼；没有 TLS 时是 `http://`。
 - 频率限制只在内存里计数；凭证不对、令牌无效的开放接口请求不计入每秒 50 次。统一登录页没有单独的频率限制，只有共用的密码锁定；登录 IP 段限制不检查。
 - 管理员的文件类型和单文件上限不检查；撤回时限固定 2 分钟；`purpose: open` 文件的过期清理不做。
-- “人员隐藏”可见性规则不检查；示例人员都没有邮箱，按 email 换 user_id 总是 null。
+- “人员隐藏”可见性规则不检查。
 - 浏览器端登录聊天不建立 `im_sso` 会话；退出聊天、终端被下线、改密、停用账号都不结束单点登录会话。只有统一登录页和 `/sso/workbench` 会建立会话。
+- `/oauth2/authorize` 不认 `id_token_hint`，所以不会因为换了别人登录而跳回 `login_required`；没有打开授权入口的频率限制。
 - 工作台公告的角标（`badge`）不给；AI 助手的 `available` 总是 true。
 - lookup 只按“当前是群成员”返回机器人，不记录“曾经在群里”。
 
@@ -586,14 +587,13 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 1. 没有 `sso:login` 却传了非空的 `sso_protocol`：接口桩返回 `invalid_request`（`fields.sso_protocol` 为 `not_allowed`）。
 2. 修改机器人在全局关闭或部门不允许时是否也拒绝：文档写“错误同添加”，接口桩返回 `feature_disabled` 或 `robot_dept_not_allowed`；停用、启用、重置、删除不检查。
-3. 开放接口上传的同一个文件被发到多个会话：接口桩第一次引用时绑定到那个会话；被另一个会话引用时复制出一条新文件记录。
-4. 机器人 Webhook 每分钟 20 条怎么计数：接口桩只对通过签名检查的请求计数，之后请求体不合法的也计入。
-5. `/sso/workbench` 的登录码无效、过期或 IP 不符时是否写“最近登录”：接口桩不写（结果取值里没有对应项）；用户已停用、不在范围时分别记 `account_disabled`、`out_of_scope`。
-6. 换取登录码的检查顺序：接口桩是开关 → 频率（失败的请求也计数）→ 应用与范围。
-7. `/oauth2/token` 第一次用授权码时，即使随后 PKCE 校验失败或 `redirect_uri` 不符，授权码也已作废。
-8. CAS 的 `service` 正好是某个 OIDC 应用的回跳地址时：接口桩跳 `app_unavailable` 页，而不是 `invalid_redirect_uri`。
-9. 系统管理员不是某群成员时调这个群的机器人接口：接口桩返回 `not_member`，后台用 `/api/v1/admin/robots`。
-10. 调用记录和最近登录只传了 `to` 时，“最近 24 小时”按 `to` 往前算。
+3. 机器人 Webhook 每分钟 20 条怎么计数：接口桩只对通过签名检查的请求计数，之后请求体不合法的也计入。
+4. `/sso/workbench` 的登录码无效、过期或 IP 不符时是否写“最近登录”：接口桩不写（结果取值里没有对应项）；用户已停用、不在范围时分别记 `account_disabled`、`out_of_scope`。
+5. 换取登录码的检查顺序：接口桩是开关 → 频率（失败的请求也计数）→ 应用与范围。
+6. `/oauth2/token` 第一次用授权码时，即使随后 PKCE 校验失败或 `redirect_uri` 不符，授权码也已作废。
+7. CAS 的 `service` 正好是某个 OIDC 应用的回跳地址时：接口桩跳 `app_unavailable` 页，而不是 `invalid_redirect_uri`。
+8. 系统管理员不是某群成员时调这个群的机器人接口：接口桩返回 `not_member`，后台用 `/api/v1/admin/robots`。
+9. 调用记录和最近登录只传了 `to` 时，“最近 24 小时”按 `to` 往前算。
 
 ## 文件、收藏表情、文件库
 

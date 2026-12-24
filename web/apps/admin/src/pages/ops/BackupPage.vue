@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 import { getCluster, listBackups } from '../../api/monitor'
 import { AdminCard, AdminPage, NoteBar } from '../../components/common'
+import { shortTime } from '../../format'
 import { usePolling } from '../../usePolling'
 import BackupCard from './BackupCard.vue'
 import ClusterCard from './ClusterCard.vue'
@@ -13,9 +14,17 @@ import CommandList from './CommandList.vue'
 import NodeNotice from './NodeNotice.vue'
 import PolicyCard from './PolicyCard.vue'
 
-const { data: cluster, failed: noCluster, load: loadCluster } = usePolling(getCluster, 30_000)
-const { data: backups, failed: noBackups, load: loadBackups } = usePolling(() => listBackups(), 30_000)
-const missing = computed(() => [noCluster.value && '集群状态', noBackups.value && '备份记录'].filter(Boolean).join('和'))
+const { data: got, failed: noCluster, at: clusterAt, load: loadCluster } = usePolling(getCluster, 30_000)
+const { data: backups, failed: noBackups, at: backupsAt, load: loadBackups } = usePolling((signal) => listBackups(undefined, signal), 30_000)
+const loading = computed(() => (!got.value && !noCluster.value) || (!backups.value && !noBackups.value))
+const missing = computed(() => {
+  const list = [{ what: '集群状态', at: clusterAt.value, failed: noCluster.value }, { what: '备份记录', at: backupsAt.value, failed: noBackups.value }].filter((x) => x.failed)
+  const never = list.filter((x) => !x.at).map((x) => x.what).join('和')
+  return [never && `${never}没有取到`, ...list.filter((x) => x.at).map((x) => `最新的${x.what}没有取到，下面是${shortTime(x.at)} 的`)].filter(Boolean).join('；')
+})
+/** 以前取到的不能当成现在的状态，和上报过期一样不带颜色。 */
+const old = computed(() => noCluster.value && !got.value?.stale)
+const cluster = computed(() => (got.value && old.value ? { ...got.value, stale: true } : got.value))
 const commands = computed(() => [...(cluster.value?.commands ?? []), ...(backups.value?.commands ?? [])])
 /** 等待解锁、正在同步的服务器；上报过期了的不说，那是以前的情况。 */
 const notices = computed(() => (!cluster.value || cluster.value.stale ? [] : cluster.value.nodes.filter((n) => n.status === 'locked' || n.status === 'syncing')))
@@ -35,7 +44,7 @@ function retry(): void {
       v-if="missing"
       kind="warn"
     >
-      {{ missing }}没有取到。过一会儿会自动再取。
+      {{ missing }}。过一会儿会自动再取。
       <template #extra>
         <el-button
           size="small"
@@ -45,11 +54,18 @@ function retry(): void {
         </el-button>
       </template>
     </NoteBar>
+    <p
+      v-if="loading"
+      class="wait"
+    >
+      正在读取…
+    </p>
     <div class="cols">
       <div class="col">
         <ClusterCard
           v-if="cluster"
           :cluster="cluster"
+          :old="old"
         />
         <BackupCard
           v-if="backups"
@@ -81,6 +97,7 @@ function retry(): void {
 </template>
 
 <style scoped>
+.wait { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 520px; align-items: start; gap: 24px; }
 .col { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
 @media (max-width: 1679px) {

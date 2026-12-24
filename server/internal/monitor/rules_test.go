@@ -186,12 +186,41 @@ func TestOpsChecks(t *testing.T) {
 	}
 	e.svc.started = now.Add(-time.Minute)
 	want("刚启动，还没到上报的时候")
+	if _, r := eval(); !r.skipped(alertKey{"health_check_failed", clusterReport}) {
+		t.Error("刚启动时不知道收不收得到上报，应当保持原样")
+	}
 
 	now = t0.Add(3*time.Hour - time.Second) // 第一个计划时间是 t0 之后 1 小时
 	put(nil)
 	want("计划时间过了不到 2 小时")
 	now = now.Add(time.Second)
+	e.svc.started = now.Add(-backupGrace + time.Second)
+	want("刚启动，可能在等补发")
+	if _, r := eval(); !r.skipped(alertKey{kind: "backup_failed"}) {
+		t.Error("刚启动时不知道有没有备份，应当保持原样")
+	}
+	e.svc.started = t0
 	want("过了 2 小时没有备份", "backup_failed/计划在 ")
+	times := func(ds ...time.Duration) {
+		put(func(r *protocol.MonitorClusterReport) {
+			r.Backup.Times = nil
+			for _, d := range ds {
+				r.Backup.Times = append(r.Backup.Times, due(d))
+			}
+		})
+	}
+	times(-30 * time.Minute)
+	want("计划改到今天已经过去的钟点")
+	times(-30*time.Minute, -time.Hour)
+	want("改回去也从这时算起")
+	now = t0.Add(26*time.Hour + 31*time.Minute)
+	times(-30*time.Minute, -time.Hour)
+	want("第二天漏做的照常告警", "backup_failed/计划在 "+t0.Add(24*time.Hour+30*time.Minute).In(time.Local).Format("01-02 15:04"))
+	e.exec(t, "DELETE FROM cluster_status")
+	now = t0
+	put(nil)
+	now = t0.Add(3 * time.Hour)
+	put(nil)
 	b := e.start(t, "scheduled", t0.Add(time.Hour))
 	want("还没做完", "backup_failed/计划在 ")
 	e.patch(t, b.ID, `{"status":"failed","error":"备份目标空间不足"}`)

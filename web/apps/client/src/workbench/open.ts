@@ -14,7 +14,7 @@ import { isDesktop } from '../desktop/bridge'
 import { openExternal } from '../desktop/external'
 import { go as goFiles } from '../files/state'
 import { toast, type ToastKind } from '../im/notify'
-import { hasAiEntry, meId, openAiEntry } from '../im/session'
+import { meId, openAiEntry } from '../im/session'
 import { go as goNotices } from '../notices/route'
 import { apps, loadApps } from './state'
 
@@ -111,12 +111,9 @@ async function passwordless(id: number, app: WorkbenchApp): Promise<Target> {
   }
 }
 
-/** 打开自带功能。AI 助手页还没有，先打开最近的一个 AI 对话。 */
+/** 打开自带功能。 */
 export function openBuiltin(key: string | undefined): void {
   if (key === WorkbenchBuiltinNotices) goNotices({ at: 'list', tab: 'all' })
   else if (key === WorkbenchBuiltinSpaces) goFiles({ at: 'home' })
-  else if (key === WorkbenchBuiltinAI) {
-    if (hasAiEntry.value) openAiEntry()
-    else toast('还没有 AI 对话')
-  }
+  else if (key === WorkbenchBuiltinAI) openAiEntry()
 }

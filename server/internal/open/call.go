@@ -35,7 +35,8 @@ const (
 )
 
 // mergedCodes 是合并着写日志的错误：不知道凭证的人、停不下来的脚本可以无限地造出来，而操作日志删不掉。
-var mergedCodes = []string{protocol.CodeOpenInvalidCredentials, protocol.CodeRateLimited, protocol.CodeOpenReceiverRateLimited}
+var mergedCodes = []string{protocol.CodeOpenInvalidCredentials, protocol.CodeRateLimited, protocol.CodeOpenReceiverRateLimited,
+	protocol.CodeOpenAppDisabled, protocol.CodeIPNotAllowed, protocol.CodeOpenScopeRequired}
 
 // rejected 是算作“被拒绝”的错误和写在摘要里的原因。
 var rejected = map[string]string{
@@ -137,20 +138,29 @@ func (s *Service) admit(x *call, scope string) error {
 	a := x.app
 	switch {
 	case a.Status != protocol.OpenAppStatusActive:
-		return fail(http.StatusForbidden, protocol.CodeOpenAppDisabled, "应用已被停用，请联系系统管理员", nil)
+		return s.deny(x, "open", a.ID, fail(http.StatusForbidden, protocol.CodeOpenAppDisabled, "应用已被停用，请联系系统管理员", nil))
 	case !iprange.Contains(a.IPAllowlist, x.ClientIP()):
-		return fail(http.StatusForbidden, protocol.CodeIPNotAllowed, "来源 IP 不在应用的 IP 白名单里："+x.ClientIP(), nil)
+		return s.deny(x, "open", a.ID, fail(http.StatusForbidden, protocol.CodeIPNotAllowed, "来源 IP 不在应用的 IP 白名单里："+x.ClientIP(), nil))
 	case scope == "" && !hasServer(a.Scopes):
-		return fail(http.StatusForbidden, protocol.CodeOpenScopeRequired, "应用没有服务端权限（msg:send、contact:read、file:upload），不能换取访问令牌", nil)
+		return s.deny(x, "open", a.ID, fail(http.StatusForbidden, protocol.CodeOpenScopeRequired, "应用没有服务端权限（msg:send、contact:read、file:upload），不能换取访问令牌", nil))
 	case scope != "" && !slices.Contains(a.Scopes, scope):
-		return fail(http.StatusForbidden, protocol.CodeOpenScopeRequired, "应用缺少权限 "+scope+"，请联系系统管理员在应用设置里勾选", nil)
+		return s.deny(x, "open", a.ID, fail(http.StatusForbidden, protocol.CodeOpenScopeRequired, "应用缺少权限 "+scope+"，请联系系统管理员在应用设置里勾选", nil))
 	}
-	ok, wait, err := s.Limiter.Allow(x.ctx, "open", strconv.FormatInt(a.ID, 10), kv.Limit{Count: openPerSec, Per: time.Second}, s.Now())
+	return s.perSecond(x, "open", strconv.FormatInt(a.ID, 10))
+}
+
+// deny 给因为 err 被拒绝的请求计数，太多时改为返回 429：停用后停不下来的脚本也要有上限。
+// 和正常请求分开、按来源 IP 计，白名单外的人占不掉正常请求的次数。
+func (s *Service) deny(x *call, rule string, id int64, err error) error {
+	return cmp.Or(s.perSecond(x, rule+".denied", fmt.Sprintf("%d:%s", id, x.ClientIP())), err)
+}
+
+// perSecond 限制每秒 50 次；计数不可用时放行。
+func (s *Service) perSecond(x *call, rule, subject string) error {
+	ok, wait, err := s.Limiter.Allow(x.ctx, rule, subject, kv.Limit{Count: openPerSec, Per: time.Second}, s.Now())
 	if err != nil {
-		slog.WarnContext(x.ctx, "频率限制不可用，放行", "rule", "open", "err", err)
-		return nil
-	}
-	if !ok {
+		slog.WarnContext(x.ctx, "频率限制不可用，放行", "rule", rule, "err", err)
+	} else if !ok {
 		return x.limited(protocol.CodeRateLimited, "请求过于频繁，请稍后再试", wait)
 	}
 	return nil

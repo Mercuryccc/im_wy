@@ -44,6 +44,11 @@ export async function saveFile(file: { id: number; name: string; size: number })
   return downloadKey(url)
 }
 
+/** 直连收文件：选保存位置；取消时返回 undefined。 */
+export async function pickSavePath(name: string): Promise<string | undefined> {
+  return (await invoke<string | null>('save_dialog', { name, dir: await saveDir() })) ?? undefined
+}
+
 /** 打开所在文件夹并选中文件；文件已被移动或删除时提示。 */
 export async function revealFile(path: string): Promise<void> {
   try {

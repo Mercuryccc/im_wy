@@ -90,12 +90,13 @@ const facts = computed(() => {
   const c = chain.value
   const anchor = c?.latest_anchor
   const lost = c?.anchor_unreadable
+  const pruned = c?.pruned_before_id ? `编号 ${c.pruned_before_id} 以前的已清理` : c ? '没有清理过' : '—'
   return [
     { label: running.value ? '正在校验' : '最近一次校验', text: running.value ? `${percent(running.value)} · ${who(running.value)}` : base.value ? `${shortTime(base.value.started_at)} · ${who(base.value)}` : '—' },
     { label: '已校验', text: (running.value ?? base.value) ? `${(running.value ?? base.value)!.checked} 条` : '—' },
     { label: '最近一次锚定', text: anchor ? `${shortTime(anchor.at)} · 编号 ${anchor.log_id}` : lost ? '读不到' : '—', hash: anchor?.hash },
     { label: '最新一条日志', text: c?.latest_id ? `编号 ${c.latest_id}` : '—', hash: c?.latest_id ? c.latest_hash : undefined },
-    { label: '按保留期清理', text: c?.pruned_before_id ? `编号 ${c.pruned_before_id} 以前的已清理` : lost ? '锚点文件丢失过，无法确定' : c ? '没有清理过' : '—' },
+    { label: '按保留期清理', text: !lost ? pruned : anchor ? '没有清理记录，但前面的日志不在了，无法确定' : '锚点读不到，无法确定' },
   ]
 })
 </script>
@@ -150,7 +151,12 @@ const facts = computed(() => {
         kind="warn"
         class="note"
       >
-        每天另存的哈希（锚点文件）丢失过、读不到或者被改动过，查不出整段重写，也不知道日志清理到了哪里。请联系运维核对。
+        <template v-if="chain.latest_anchor">
+          第一条日志已经不在，又没有清理记录：可能是每天另存的哈希（锚点文件）丢失过，也可能是日志被人删除。请联系运维核对。
+        </template>
+        <template v-else>
+          每天另存的哈希（锚点文件）读不到、不见了或者被改动过，查不出整段重写，也不知道日志清理到了哪里。请联系运维核对。
+        </template>
       </NoteBar>
       <NoteBar
         v-if="last?.status === 'failed'"
@@ -181,7 +187,7 @@ const facts = computed(() => {
       align-center
     >
       <p class="intro">
-        每条日志都带着上一条的哈希，内容被改、中间被删，校验时都能查出来。每天自动校验一次，并把当时最新一条的哈希另存一份（锚定），整段重写也能查出来。下面是最近 30 次，从新到旧。
+        每条日志都带着上一条的哈希，内容被改、中间被删，校验时都能查出来。每天自动校验一次，并把当时最新一条的哈希另存一份（锚定），整段重写也能查出来。下面是最近 30 次，从新到旧；都没有完成时，最后另列最近一次有结论的。
       </p>
       <div class="records">
         <AdminTable

@@ -129,6 +129,7 @@ func TestHookPushFormats(t *testing.T) {
 	if today < hookRate {
 		t.Fatalf("today = %d", today)
 	}
+	hookWant(t, hookPost(t, srv, strings.Replace(hookSigned(alarm, hookAlarmSecret, clk.now()), "?", "&", 1), wecom), http.StatusOK, "") // 直接接在地址后面
 }
 
 func TestHookManage(t *testing.T) {
@@ -202,11 +203,17 @@ func TestHookManage(t *testing.T) {
 	// 后台列表。
 	adm := appWant[protocol.RobotAdminListResponse](t, appDo(t, srv, appReq{method: http.MethodGet, path: "/api/v1/admin/robots?conv_id=1101",
 		token: wq}), http.StatusOK)
-	if len(adm.Items) != 2 || adm.Items[0].Conv.Name != "项目周会" || adm.Items[1].TodayCount != 3 {
+	if len(adm.Items) != 2 || adm.Items[0].Conv.Name != "项目周会" || adm.Items[0].TodayCount != 3 {
 		t.Fatalf("admin list = %+v", adm)
 	}
 	appErr(t, appDo(t, srv, appReq{method: http.MethodGet, path: "/api/v1/admin/robots?status=deleted", token: wq}),
 		http.StatusBadRequest, protocol.CodeInvalidRequest)
+
+	set := appWant[protocol.RobotSettings](t, appDo(t, srv, appReq{method: http.MethodPut, path: "/api/v1/admin/robots/settings", token: wq,
+		body: protocol.RobotSettings{Enabled: true, Scope: protocol.RobotScopeAll, DeptIDs: []int64{4}}}), http.StatusOK)
+	if len(set.DeptIDs) != 0 { // 所有群可用时不保存部门
+		t.Fatalf("settings = %+v", set)
+	}
 
 	// 上限 10 个。
 	for i := 0; i < hookMaxRobots-2; i++ {
@@ -226,6 +233,18 @@ func TestHookManage(t *testing.T) {
 	}
 	appErr(t, appDo(t, srv, appReq{method: http.MethodPatch, path: one, token: wq, body: protocol.RobotUpdateRequest{}}),
 		http.StatusNotFound, protocol.CodeNotFound)
+
+	// 群解散后机器人都看不到、改不了，也不能推送。
+	if r := appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/convs/1101/dissolve", token: wq}); r.status >= 300 {
+		t.Fatalf("dissolve = %d %s", r.status, r.body)
+	}
+	appErr(t, appDo(t, srv, appReq{method: http.MethodGet, path: robots, token: wq}), http.StatusNotFound, protocol.CodeNotFound)
+	appErr(t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/admin/robots/12/disable", token: wq}), http.StatusNotFound, protocol.CodeNotFound)
+	hookWant(t, hookPost(t, srv, alarm, `{}`), http.StatusNotFound, protocol.CodeNotFound)
+	if left := appWant[protocol.RobotAdminListResponse](t, appDo(t, srv, appReq{method: http.MethodGet, path: "/api/v1/admin/robots", token: wq}),
+		http.StatusOK); len(left.Items) != 1 || left.Items[0].Robot.ID != 13 {
+		t.Fatalf("解散后 = %+v", left)
+	}
 }
 
 func TestHookSettings(t *testing.T) {

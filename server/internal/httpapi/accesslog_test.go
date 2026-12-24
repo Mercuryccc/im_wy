@@ -67,6 +67,9 @@ func TestAccessLog(t *testing.T) {
 	if _, v := do(http.MethodPost, "/hooks/robot/secret"+strings.Repeat("k", 37)+"?sign=secret"); v["path"] != "/hooks/robot/***" || v["status"] != 404.0 {
 		t.Errorf("机器人地址 = %v", v)
 	}
+	if _, v := do(http.MethodPost, "/hooks/robot/k&timestamp=1&sign=se/cret"); v["path"] != "/hooks/robot/***" {
+		t.Errorf("接在地址后面的签名 = %v", v)
+	}
 	if _, v := do(http.MethodGet, "/"+strings.Repeat("很长/", 200)); len(v["path"].(string)) > maxLogged+3 {
 		t.Errorf("很长的地址 = %v", v["path"])
 	}

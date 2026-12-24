@@ -31,7 +31,9 @@ func (s *Service) UpdateRobot(ctx context.Context, who Actor, convID, id int64, 
 		if err := t.notBlocked(ctx, g); err != nil {
 			return nil, err
 		}
-		changes := audit.Changes(old, v)
+		after := r
+		after.Name, after.Desc, after.Format, after.SignEnabled, after.IPAllowlist = v.Name, v.Desc, v.Format, v.SignEnabled, &v.IPAllowlist
+		changes := audit.Changes(robotFacts(r, true), robotFacts(after, true))
 		if len(changes) == 0 {
 			return nil, nil
 		}
@@ -111,9 +113,9 @@ func (s *Service) ResetRobotSign(ctx context.Context, who Actor, convID, id int6
 
 // DeleteRobot 删除机器人，地址立即失效；它发过的消息还在，名称照样查得到。
 func (s *Service) DeleteRobot(ctx context.Context, who Actor, convID, id int64) error {
-	_, err := s.changeRobot(ctx, who, convID, id, func(t *Service, _ group, _ protocol.Robot) (*entry, error) {
+	_, err := s.changeRobot(ctx, who, convID, id, func(t *Service, _ group, r protocol.Robot) (*entry, error) {
 		now := s.now()
-		return &entry{"open.robot.delete", "删除", nil}, t.q.DeleteRobot(ctx, db.DeleteRobotParams{DeletedAt: nullTime(now), UpdatedAt: now, ID: id})
+		return &entry{"open.robot.delete", "删除", robotFacts(r, false)}, t.q.DeleteRobot(ctx, db.DeleteRobotParams{DeletedAt: nullTime(now), UpdatedAt: now, ID: id})
 	})
 	return err
 }

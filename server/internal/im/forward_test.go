@@ -9,11 +9,34 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/protocol"
 )
+
+// 合并转发的几条长文字加起来超过检索列的长度，截在完整的字符处，消息照常发出。
+func TestForwardLongRecord(t *testing.T) {
+	e := newSendEnv(t)
+	g := newGroup(t, e.svc.store, 1, 2)
+	var ids []string
+	for i := range 5 {
+		if _, err := e.send(1, g, i+1, "text", `{"text":"`+strings.Repeat("长", 5000)+`"}`); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, testID(i+1).String())
+	}
+	r, err := e.svc.Forward(context.Background(), 1, g, protocol.ConvForwardRequest{ID: testID(100).String(), MsgIDs: ids, Mode: "merged", TargetConvIDs: []int64{g}})
+	if err != nil || r.Items[0].Err != nil {
+		t.Fatalf("合并转发 = %s %v", jsonString(r), err)
+	}
+	var text string
+	if err := e.conn.QueryRow("SELECT content_text FROM messages WHERE conv_id = ? AND kind = 'chat_record'", g).Scan(&text); err != nil ||
+		len(text) > searchTextMax || len(text) < searchTextMax-3 || !utf8.ValidString(text) {
+		t.Errorf("检索文字 %d 字节：%v", len(text), err)
+	}
+}
 
 func TestForward(t *testing.T) {
 	e := newSendEnv(t)

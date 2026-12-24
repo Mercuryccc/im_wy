@@ -297,7 +297,6 @@ const robotProfiles = `-- name: RobotProfiles :many
 SELECT r.id, r.conv_id, r.name, r.description, r.format, r.disabled_at, r.deleted_at
 FROM robots r JOIN conversation_members m ON m.conv_id = r.conv_id AND m.user_id = ?
 WHERE r.id IN (/*SLICE:ids*/?)
-ORDER BY r.id
 `
 
 type RobotProfilesParams struct {

@@ -24,6 +24,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
+	"im/server/internal/open"
 	"im/server/internal/protocol"
 )
 
@@ -34,6 +36,8 @@ const (
 	ssoKeyKeep    = 24 * time.Hour   // 轮换后旧密钥在 JWKS 里保留多久
 	ssoAlg        = "RS256"
 	ssoCASNS      = "http://www.yale.edu/tp/cas"
+	ssoParamMax   = 4096 // 授权请求一个参数的最大长度
+	ssoStateMax   = 2048 // state、nonce 的最大长度
 )
 
 var (
@@ -101,6 +105,7 @@ type ssoCode struct {
 }
 
 type ssoAccess struct {
+	appID  int64
 	userID int64
 	scope  string
 	exp    time.Time
@@ -168,13 +173,17 @@ func ssoSeed(s *Server, st *appState, now time.Time) {
 }
 
 func ssoRoutes(s *Server, pub, authed *gin.RouterGroup) {
-	pub.GET("/.well-known/openid-configuration", s.ssoDiscovery)
-	pub.GET("/oauth2/jwks", s.ssoJWKS)
+	x := pub.Group("", s.ssoCORS)
+	x.GET("/.well-known/openid-configuration", s.ssoDiscovery)
+	x.GET("/oauth2/jwks", s.ssoJWKS)
 	pub.GET("/oauth2/authorize", s.ssoAuthorize)
 	pub.POST("/oauth2/authorize", s.ssoAuthorize)
-	pub.POST("/oauth2/token", s.ssoToken)
-	pub.GET("/oauth2/userinfo", s.ssoUserinfo)
-	pub.POST("/oauth2/userinfo", s.ssoUserinfo)
+	x.POST("/oauth2/token", s.ssoToken)
+	x.GET("/oauth2/userinfo", s.ssoUserinfo)
+	x.POST("/oauth2/userinfo", s.ssoUserinfo)
+	for _, p := range []string{"/.well-known/openid-configuration", "/oauth2/jwks", "/oauth2/token", "/oauth2/userinfo"} {
+		x.OPTIONS(p, func(*gin.Context) {}) // 预检由 ssoCORS 回
+	}
 	pub.GET("/cas/login", s.ssoCASLogin)
 	pub.GET("/cas/serviceValidate", s.ssoCASValidate)
 	pub.GET("/cas/p3/serviceValidate", s.ssoCASValidate)
@@ -197,25 +206,41 @@ func ssoUsable(a *appRec, proto string) bool {
 		appHas(a, protocol.OpenScopeSSOLogin) && a.info.SSOProtocol == proto
 }
 
+// ssoCORS 只给启用中的“没有后端”的应用登记的来源返回跨源响应头。
+func (s *Server) ssoCORS(c *gin.Context) {
+	c.Header("Vary", "Origin")
+	origin := c.GetHeader("Origin")
+	if origin != "" && slices.ContainsFunc(s.appSortedApps(), func(a *appRec) bool { return open.OwnsOrigin(&a.info, origin) }) {
+		c.Header("Access-Control-Allow-Origin", origin)
+		if c.Request.Method == http.MethodOptions {
+			c.Header("Access-Control-Allow-Methods", "GET, POST")
+			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			c.Header("Access-Control-Max-Age", "600")
+		}
+	}
+	if c.Request.Method == http.MethodOptions {
+		c.AbortWithStatus(http.StatusNoContent)
+	}
+}
+
 // ssoLoginPage 跳到统一登录页，q 是查询参数（sso_req 或 sso_error）。
 func ssoLoginPage(c *gin.Context, key, value string) {
 	c.Redirect(http.StatusFound, "/login?"+url.Values{key: {value}}.Encode())
 }
 
-// ssoAddQuery 在地址后面加查询参数，值为空的不加。
+// ssoAddQuery 在登记的回跳地址（不会有片段）后面加查询参数，原有的部分原样保留，值为空的不加。
 func ssoAddQuery(raw string, kv ...string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
+	sep := "?"
+	if strings.Contains(raw, "?") {
+		sep = "&"
 	}
-	q := u.Query()
 	for i := 0; i+1 < len(kv); i += 2 {
 		if kv[i+1] != "" {
-			q.Set(kv[i], kv[i+1])
+			raw += sep + kv[i] + "=" + url.QueryEscape(kv[i+1])
+			sep = "&"
 		}
 	}
-	u.RawQuery = q.Encode()
-	return u.String()
+	return raw
 }
 
 // ssoStripQuery 去掉地址的查询参数和片段（CAS 的 service 比较方法）。
@@ -374,10 +399,17 @@ func (s *Server) ssoPark(r *ssoRequest, now time.Time) string {
 	return r.id
 }
 
-// ssoRequestByID 找没过期的登录请求。
+// ssoRequestByID 找没过期的登录请求；暂存以后回跳地址从应用的登记里去掉了的，也当作找不到。
 func (s *Server) ssoRequestByID(id string, now time.Time) *ssoRequest {
 	r := appSt(s).sso.requests[id]
 	if r == nil || now.Sub(r.createdAt) > ssoRequestTTL {
+		return nil
+	}
+	to := r.redirectURI
+	if r.protocol == protocol.SSOProtocolCAS {
+		to = r.service
+	}
+	if !open.Registered(&appSt(s).apps[r.appID].info, to) {
 		return nil
 	}
 	return r
@@ -508,14 +540,33 @@ func (s *Server) ssoAuthorize(c *gin.Context) {
 	}
 	state := form.Get("state")
 	back := func(code, desc string) {
+		if len(state) > ssoParamMax {
+			state = ""
+		}
 		c.Redirect(http.StatusFound, ssoAddQuery(redirect, "error", code, "error_description", desc, "state", state))
 	}
 	for _, k := range []string{"response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge",
 		"code_challenge_method", "prompt", "max_age", "login_hint"} {
-		if len(form[k]) > 1 {
+		limit := ssoParamMax
+		if k == "state" || k == "nonce" {
+			limit = ssoStateMax
+		}
+		switch {
+		case len(form[k]) > 1:
 			back(protocol.SSOOAuthErrInvalidRequest, "参数 "+k+" 重复")
 			return
+		case len(form.Get(k)) > limit:
+			back(protocol.SSOOAuthErrInvalidRequest, "参数 "+k+" 太长")
+			return
 		}
+	}
+	switch {
+	case form.Get("request") != "":
+		back(protocol.SSOOAuthErrRequestNotSupported, "不支持 request 参数")
+		return
+	case form.Get("request_uri") != "":
+		back(protocol.SSOOAuthErrRequestURINotSupported, "不支持 request_uri 参数")
+		return
 	}
 	if form.Get("response_type") != "code" {
 		back(protocol.SSOOAuthErrUnsupportedResponseType, "response_type 只能是 code")
@@ -550,10 +601,16 @@ func (s *Server) ssoAuthorize(c *gin.Context) {
 	case challenge != "" && method != "S256":
 		back(protocol.SSOOAuthErrInvalidRequest, "code_challenge_method 只支持 S256")
 		return
+	case challenge != "" && len(challenge) != 43: // SHA-256 的 base64url 写法
+		back(protocol.SSOOAuthErrInvalidRequest, "code_challenge 不对")
+		return
 	}
 
 	req := &ssoRequest{appID: a.info.ID, protocol: protocol.SSOProtocolOIDC, createdAt: now, loginHint: form.Get("login_hint"),
 		redirectURI: redirect, state: state, nonce: form.Get("nonce"), scope: granted, challenge: challenge}
+	if auth.CheckGivenUsername(req.loginHint) != "" { // 太长的不预填
+		req.loginHint = ""
+	}
 	prompt := form.Get("prompt")
 	sess, _ := s.ssoCurrent(c, now)
 	var u *user
@@ -604,7 +661,12 @@ func (s *Server) ssoToken(c *gin.Context) {
 	st := appSt(s)
 	now := s.appNow()
 	a := s.appByAppID(clientID)
-	badClient := func(desc string) { ssoOAuthFail(c, http.StatusUnauthorized, protocol.SSOOAuthErrInvalidClient, desc) }
+	badClient := func(desc string) {
+		if basic {
+			c.Header("WWW-Authenticate", `Basic realm="oauth2"`)
+		}
+		ssoOAuthFail(c, http.StatusUnauthorized, protocol.SSOOAuthErrInvalidClient, desc)
+	}
 	switch {
 	case a == nil || a.info.Status != protocol.OpenAppStatusActive:
 		badClient("client_id 不存在或应用已停用")
@@ -643,13 +705,21 @@ func (s *Server) ssoToken(c *gin.Context) {
 	}
 	rec.used = true
 	u := s.users[rec.userID]
+	alive := false // 签发授权码的会话还在
+	for _, sess := range st.sso.sessions {
+		alive = alive || sess.sid == rec.sid
+	}
 	if now.Sub(rec.createdAt) > ssoCodeTTL || rec.appID != a.info.ID || rec.redirectURI != f.Get("redirect_uri") ||
-		u == nil || u.disabled {
+		u == nil || u.disabled || !alive {
 		badGrant()
 		return
 	}
+	verifier := f.Get("code_verifier")
+	if rec.challenge == "" && verifier != "" { // 申请里的 code_challenge 可能是被人去掉的
+		ssoOAuthFail(c, http.StatusBadRequest, protocol.SSOOAuthErrInvalidGrant, "PKCE 校验失败")
+		return
+	}
 	if rec.challenge != "" {
-		verifier := f.Get("code_verifier")
 		if verifier == "" {
 			ssoOAuthFail(c, http.StatusBadRequest, protocol.SSOOAuthErrInvalidRequest, "缺少 code_verifier")
 			return
@@ -662,7 +732,7 @@ func (s *Server) ssoToken(c *gin.Context) {
 	}
 
 	access := "sat_" + appRandom(32)
-	st.sso.tokens[access] = &ssoAccess{userID: u.id, scope: rec.scope, exp: now.Add(ssoTokenTTL)}
+	st.sso.tokens[access] = &ssoAccess{appID: a.info.ID, userID: u.id, scope: rec.scope, exp: now.Add(ssoTokenTTL)}
 	rec.tokens = append(rec.tokens, access)
 	atSum := sha256.Sum256([]byte(access))
 	p := s.ssoProfile(u, rec.scope)
@@ -678,7 +748,7 @@ func (s *Server) ssoUserinfo(c *gin.Context) {
 	st := appSt(s)
 	t := st.sso.tokens[bearer(c)]
 	var u *user
-	if t != nil && s.appNow().Before(t.exp) {
+	if t != nil && s.appNow().Before(t.exp) && ssoUsable(st.apps[t.appID], protocol.SSOProtocolOIDC) {
 		u = s.users[t.userID]
 	}
 	if u == nil || u.disabled {

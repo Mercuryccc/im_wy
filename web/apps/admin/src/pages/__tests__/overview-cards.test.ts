@@ -4,7 +4,7 @@ import AlertCard from '../overview/AlertCard.vue'
 import ClusterCard from '../overview/ClusterCard.vue'
 import EventsCard from '../overview/EventsCard.vue'
 import TodoCard from '../overview/TodoCard.vue'
-import { byText, click, open, pageText, reset, visible } from './fake'
+import { byText, click, open, pageText, reset, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 import { ago, cluster, locked, now, overview } from './monitor-data'
 
@@ -71,6 +71,16 @@ describe('概览页的卡片', () => {
     on('GET /admin/monitor/events', () => ({ items: [] }))
     await open(EventsCard)
     expect(pageText()).toContain('近 7 天没有事件')
+    on('GET /admin/monitor/events', () => { throw new Error('断网') })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await shows('近 7 天 · 0 条 · 最新的没有取到')
+  })
+
+  it('最近事件太多、没有列全时写明', async () => {
+    const event: MonitorEvent = { at: ago(1), source: 'backup', tone: 'ok', title: '每日自动备份完成' }
+    on('GET /admin/monitor/events', ({ limit }: { limit: number }) => ({ items: Array.from({ length: limit }, () => event) }))
+    await open(EventsCard)
+    expect(pageText()).toContain('近 7 天 · 只显示最近 200 条')
   })
 
   it('待处理：只列有的，点进对应的页面；没有时写明', async () => {

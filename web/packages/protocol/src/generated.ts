@@ -3624,7 +3624,8 @@ export interface AuditChainStatus {
    */
   latest_anchor?: AuditChainAnchor;
   /**
-   * AnchorUnreadable 为 true 表示锚点文件读不了、被改坏或不见了：这时没有最近一次锚定，也不知道清理到哪里。
+   * AnchorUnreadable 为 true 表示不知道清理到哪里：LatestAnchor 为 null 时是锚点文件读不了、被改坏或不见了；
+   * 有值时是前面的日志不在了、又没有清理记录，可能是文件丢失过，也可能是日志被人删除。
    */
   anchor_unreadable: boolean;
   /**
@@ -3632,7 +3633,7 @@ export interface AuditChainStatus {
    */
   running?: AuditChainVerify;
   /**
-   * History 是最近 30 次已结束的校验，从新到旧。
+   * History 是最近 30 次已结束的校验，从新到旧；都没有做成时，末尾另加最近一次有结论的。
    */
   history: AuditChainVerify[];
 }
@@ -5067,7 +5068,7 @@ export interface SyncMsgsRequest {
    */
   conv_id: number /* int64 */;
   /**
-   * AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时填 Conv.JoinedSeq。
+   * AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时取 max(Conv.MaxSeq-200, Conv.JoinedSeq)，见 ws.md 的「msg.push」。
    */
   after_seq: number /* int64 */;
   /**
@@ -9659,6 +9660,10 @@ export const OpenCallEventToken = "token"; // 换访问令牌
 /**
  * 调用记录的事件（OpenCallRecord.Event）。
  */
+export const OpenCallEventSend = "send"; // 发消息，还没读到发给谁就被拒绝了
+/**
+ * 调用记录的事件（OpenCallRecord.Event）。
+ */
 export const OpenCallEventSendUser = "send_user"; // 发消息给个人
 /**
  * 调用记录的事件（OpenCallRecord.Event）。
@@ -12616,6 +12621,14 @@ export const SSOOAuthErrLoginRequired = "login_required"; // prompt=none 且没�
 /**
  * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
  */
+export const SSOOAuthErrRequestNotSupported = "request_not_supported"; // 带了 request 参数
+/**
+ * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
+ */
+export const SSOOAuthErrRequestURINotSupported = "request_uri_not_supported"; // 带了 request_uri 参数
+/**
+ * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
+ */
 export const SSOOAuthErrServerError = "server_error"; // 服务端内部错误
 /**
  * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
@@ -12693,6 +12706,10 @@ export const SSOResultOutOfScope = "out_of_scope"; // 不在可登录范围
  * 登录记录的结果（SSOLoginRecord.Result）。查询时的筛选值只用 success 和 failed。
  */
 export const SSOResultAppUnavailable = "app_unavailable"; // 应用已停用
+/**
+ * 登录记录的结果（SSOLoginRecord.Result）。查询时的筛选值只用 success 和 failed。
+ */
+export const SSOResultWrongAccount = "wrong_account"; // 密码对了，但不是接入系统用 id_token_hint 指定的账号
 /**
  * 登录记录的结果（SSOLoginRecord.Result）。查询时的筛选值只用 success 和 failed。
  */
@@ -12790,6 +12807,14 @@ export interface SSODiscovery {
    * BackchannelLogoutSessionSupported 为 true：退出令牌带 sid。
    */
   backchannel_logout_session_supported: boolean;
+  /**
+   * RequestParameterSupported 为 false：不支持 request 参数。
+   */
+  request_parameter_supported: boolean;
+  /**
+   * RequestURIParameterSupported 为 false：不支持 request_uri 参数（不写时按标准默认是支持）。
+   */
+  request_uri_parameter_supported: boolean;
 }
 /**
  * SSOJWKS 是 GET /oauth2/jwks 的响应：当前密钥和 24 小时内的旧密钥。

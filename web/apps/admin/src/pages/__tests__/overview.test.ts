@@ -59,6 +59,19 @@ describe('概览与运行监控', () => {
     expect(bars([{ ...history[0]!, at: ago(72) }], now)[0]!.day).toBe('12 月 12 日')
   })
 
+  it('还没有结果时写“正在读取”；在线人数后来没有取到，在标题旁写明', async () => {
+    on('GET /admin/monitor/overview', () => new Promise(() => undefined))
+    await open(OverviewPage)
+    expect(pageText()).toContain('正在读取…')
+    on('GET /admin/monitor/overview', () => overview())
+    await open(OverviewPage)
+    expect(pageText()).not.toContain('正在读取…')
+    on('GET /admin/monitor/online-history', () => { throw new Error('断网') })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await shows('峰值出现在昨天 15 时 · 最新的没有取到')
+    expect(document.querySelectorAll('.bars button')).toHaveLength(24)
+  })
+
   it('没有取到：说明后面会再取，可以马上重试；以前取到过的继续显示', async () => {
     let bad = true
     on('GET /admin/monitor/overview', () => {
@@ -97,5 +110,43 @@ describe('定时刷新', () => {
     reset()
     await new Promise((r) => setTimeout(r, 120))
     expect(calls).toHaveLength(0)
+  })
+
+  /** 每 20 毫秒取一次，最多等 400 毫秒。 */
+  const slow = async (fetch: (signal: AbortSignal) => Promise<unknown>): Promise<void> => {
+    reset()
+    await open(defineComponent(() => {
+      const { data, failed, at, load } = usePolling(fetch, 20, 400)
+      return () => [h('p', `${data.value} ${failed.value ? '没有取到' : '正常'} ${at.value ? '有时间' : ''}`), h('button', { onClick: load }, '重试')]
+    }))
+  }
+
+  it('比间隔慢的结果也用得上，还没回来时不再发新的', async () => {
+    let [asked, now, most] = [0, 0, 0]
+    await slow(async () => {
+      const n = ++asked
+      most = Math.max(most, ++now)
+      await new Promise((r) => setTimeout(r, 35))
+      now--
+      return n
+    })
+    await vi.waitFor(() => expect(Number(pageText().split(' ')[0])).toBeGreaterThan(1))
+    expect(pageText()).toContain('正常 有时间')
+    expect(most).toBe(1)
+  })
+
+  it('一直没有回应的算没有取到，下次接着取；手动重试不等它', async () => {
+    const signals: AbortSignal[] = []
+    await slow((signal) => {
+      signals.push(signal)
+      return new Promise(() => undefined)
+    })
+    await shows('没有取到')
+    expect(signals[0]!.aborted).toBe(true)
+    await vi.waitFor(() => expect(signals.length).toBeGreaterThan(1))
+    const n = signals.length
+    byText('button', '重试').click()
+    expect(signals).toHaveLength(n + 1)
+    expect(signals[n - 1]!.aborted).toBe(true)
   })
 })

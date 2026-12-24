@@ -93,7 +93,7 @@
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
 - 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。每一项最多用 3 秒，哪一项采集失败或不回应，那一项留空或为 0，其余照常；判断告警另外计时，不受影响。服务日志里开始失败和恢复时各记一条。
   - `cpu_percent` 是最近一分钟的，启动后头 30 秒为 0；磁盘的 `used_percent` 算法同 `df`（不算留给 root 的部分）。
-  - `host.name` 用最近一次集群状态上报里的 `reporter`；没收到过上报时取环境变量 `IM_HOST_NAME`（imctl install 写入），没有设置时为空。
+  - `host.name` 用最近一次集群状态上报里的 `reporter`，数据库不可用、读不出上报时沿用上一次的；没收到过上报时取环境变量 `IM_HOST_NAME`（imctl install 写入），没有设置时为空。
   - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
   - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 不含 `log_tail`，没有备份过时是 null。
@@ -196,8 +196,8 @@
   - 服务器证书剩 30 天时自动续期（每小时检查一次），所以 `https` 再晚 2 小时还没续上才告警。
   - 没有配置 Elasticsearch 时不判断 `search_lag`、`search_not_green`。
   - `audit_chain_broken` 看最近一次有结论的校验（通过，或查出了断裂）；没做成的不算，也不会让已有的告警恢复。
-  - 从没收到过集群状态的（没有装 imctl 的单机环境）不判断 `cluster_report` 和 `redundancy_lost`（待确认）。`cluster_report` 从最近一次收到上报算起，im-server 停过的从启动算起；这时不知道现在有没有冗余，`redundancy_lost` 保持原样。
-  - `backup_failed` 先看最近一次已结束的备份，不分类型；没有失败的，再看最近一次过了 2 小时的计划时间（取自上报的备份策略，只算开始上报以后的），那之后有任何一次开始并成功的备份就不告警，手动执行的也算（待确认）。
+  - 从没收到过集群状态的（没有装 imctl 的单机环境）不判断 `cluster_report` 和 `redundancy_lost`（待确认）。`cluster_report` 从最近一次收到上报算起；im-server 启动后头 3 分钟还没收到上报的不判断，已经在告警的保持原样，收到新的上报才算恢复。收不到上报时不知道现在有没有冗余，`redundancy_lost` 保持原样。
+  - `backup_failed` 先看最近一次已结束的备份，不分类型；没有失败的，再看最近一次过了 2 小时的计划时间（取自上报的备份策略；每个钟点从它第一次出现在上报里算起，改计划以前的不算漏做；im-server 启动后头 5 分钟不判断，等 imctl 补发恢复以前的记录），那之后有任何一次开始并成功的备份就不告警，手动执行的也算（待确认）。
   - AI 三项由 ai 模块接上。
 
 ### 通知
@@ -378,7 +378,7 @@
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
 - 没有配置 Elasticsearch 时 `search.health` 是 `unavailable`，`indices` 为 `[]`。索引还没有统计数字时 `doc_count`、`bytes` 为 0。
-- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；比库里最早一条消息还早的不管多少都先删掉（保留期清理留下的），计入 `extra` 和 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
+- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；比库里最早一条消息还早的不管多少都先删掉（保留期清理留下的），计入 `extra` 和 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`；搜索服务连得上但不回应时，开始前等 1 分钟、删旧文档等 30 分钟、之后每一步等 5 分钟就算没做成，不让后面的定时任务一直等。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。写不进新索引的超过 1% 时不切换，记为 `failed`；不超过时照常切换，记为 `partial`。
 
 ## 集群
@@ -481,7 +481,11 @@
 1. **集群状态**：主节点上的 systemd 定时器每分钟执行一次 `imctl agent`：采集 Pacemaker、DRBD、仲裁和容器状态，`PUT /api/v1/ops/cluster`。备节点不运行 im-server，不回写。
 2. **备份**：`imctl backup`（cron 每日自动、在服务器上手动执行、升级前、恢复前）开始时 `POST /api/v1/ops/backups` 登记，之后按阶段 `PATCH` 进度和结果。
 3. **运维事件**：`imctl unlock`、加入或退出集群、`switchover`、自动切换后的新主节点、`upgrade`、`rollback`、`restore`、清理操作日志之后，`POST /api/v1/ops/events`。
-4. 服务端不可用时（升级、恢复期间），imctl 把要回写的内容先记在本机（如 `/var/lib/imctl/pending/`），服务恢复后补发。恢复会把数据库回到快照时的状态，快照之后的备份记录也随之丢失，imctl 在恢复后补发本次恢复和恢复前备份的记录。
+4. 服务端不可用时（升级、恢复期间），imctl 把要回写的内容先记在本机（如 `/var/lib/imctl/pending/`），服务恢复后补发。恢复会把数据库回到快照时的状态，快照之后的备份记录也随之丢失，imctl 在恢复后按顺序补发：
+   1. 用来恢复的那次备份。它先登记、再导出数据库，所以快照里它自己还是 `running`、没有快照 ID：用原来的 `kind`、`host`、`started_at` 再登记一次（返回原来那条），然后 `PATCH` 回写 `succeeded`、`snapshot_id` 和 `finished_at`。为此 imctl 要把这三项存进快照的标签，换了服务器恢复时也取得到。
+   2. 恢复前（回滚时是升级前以后又做的）备份，再是本次恢复的运维事件。
+
+   顺序不能反：登记新的备份时，更早的还是 `running` 的会改成失败，之后改不回来。`imctl rollback` 恢复升级前的快照时也一样。im-server 启动 5 分钟内要补发完，否则会误报“备份没有完成”。
 
 ### GET /api/v1/ops/health
 

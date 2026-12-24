@@ -7,7 +7,8 @@ import MenuIcon from '../../components/MenuIcon.vue'
 import { shortTime } from '../../format'
 import { ROLES, nodeState, quorumState, syncState, uptime, type State } from './nodes'
 
-const props = defineProps<{ cluster: MonitorCluster }>()
+/** old：cluster 是以前取到的，页面上方已经写明，这里只是不再用颜色表示现在的状态。 */
+const props = defineProps<{ cluster: MonitorCluster; old?: boolean }>()
 
 const primary = computed(() => props.cluster.nodes.find((n) => n.role === 'primary'))
 const sync = computed<State>(() => (props.cluster.stale ? { ...syncState(props.cluster), kind: 'neutral' } : syncState(props.cluster)))
@@ -46,13 +47,13 @@ function detail(n: MonitorClusterNode): string {
     <template v-else>
       <div class="body">
         <NoteBar
-          v-if="cluster.stale"
+          v-if="cluster.stale && !old"
           kind="warn"
         >
           超过 3 分钟没有收到集群状态，下面是{{ shortTime(cluster.collected_at) }} 的。请到主机上看 imctl agent 有没有在运行。
         </NoteBar>
         <NoteBar
-          v-else-if="!cluster.redundant"
+          v-else-if="!cluster.stale && !cluster.redundant"
           kind="bad"
         >
           现在没有冗余：{{ cluster.issues.join('；') }}。这时主机再出故障，服务会中断。

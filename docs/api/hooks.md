@@ -53,7 +53,7 @@
 | 字段 | 转成本系统消息 |
 | --- | --- |
 | `msgtype` = `text`，`text.content` | `text` 消息，`content.text` = `text.content` |
-| `msgtype` = `markdown`，`markdown.content` | `markdown` 消息，`content.text` = `markdown.content`；`content.title` 取正文第一行去掉 Markdown 标记后的前 64 字 |
+| `msgtype` = `markdown`，`markdown.content` | `markdown` 消息，`content.text` = `markdown.content`；`content.title` 取自正文，见「标题」 |
 | `text.mentioned_list`、`text.mentioned_mobile_list` | 按工号、手机号 @ 群里的人，见「@ 群成员」；`@all` 忽略 |
 
 - 企业微信 Markdown 里的 `<font color="...">` 标签不渲染，按客户端的 Markdown 白名单显示为纯文本（白名单见 [messages.md](messages.md#markdown)）。
@@ -71,11 +71,18 @@
 | 字段 | 转成本系统消息 |
 | --- | --- |
 | `msgtype` = `text`，`text.content` | `text` 消息 |
-| `msgtype` = `markdown`，`markdown.title`、`markdown.text` | `markdown` 消息，`content.title` = `markdown.title`，`content.text` = `markdown.text` |
+| `msgtype` = `markdown`，`markdown.title`、`markdown.text` | `markdown` 消息，`content.title` 取自 `markdown.title`，见「标题」，`content.text` = `markdown.text` |
 | `at.atMobiles`、`at.atUserIds` | `text` 消息按手机号、工号 @ 群里的人，见「@ 群成员」；`markdown` 消息忽略 |
 | `at.isAtAll` | 忽略，不 @所有人 |
 
 - 钉钉的字段名是驼峰（`atMobiles`、`isAtAll`），按钉钉原样接收。
+
+### 标题
+
+企业微信和钉钉的 `markdown` 换成本系统消息时，标题最多 64 字，超出的截掉，不报错：
+
+- 钉钉：`markdown.title` 去掉首尾空白、换行变成空格；没写时同企业微信，取自正文。
+- 企业微信：正文第一个有字的行，去掉行首的 `#`、`-`、`*`、`+`（后面有空白的才算标记）和 `>`，去掉成对的 `**`、`__`、`~~`、`*` 和反引号，链接只留文字，去掉 `<font>` 标签。代码块的围栏和分隔线跳过。例如 `### **[已恢复]** 磁盘` 的标题是“[已恢复] 磁盘”，`#1024 号工单` 原样保留。
 
 ### 本系统格式
 
@@ -119,7 +126,7 @@
 ### 内容上限
 
 - 文字、Markdown 正文最多 5000 字；卡片和链接的字数上限同 [open.md](open.md#post-openv1messages)（都是可调的默认值，见 [open.md](open.md#可调的默认值)）。
-- 内容为空、超长时返回 `invalid_request`。
+- 内容为空、超长时返回 `invalid_request`，`errmsg` 里写的是所选格式的字段名，如“markdown.content（too_long）”。
 
 ## 签名
 
@@ -127,7 +134,7 @@
 
 | 项目 | 规则 |
 | --- | --- |
-| 参数位置 | 查询参数：`?timestamp=<毫秒>&sign=<签名>` |
+| 参数位置 | 查询参数：`?timestamp=<毫秒>&sign=<签名>`。钉钉的地址自带问号，现成的加签脚本把 `&timestamp=…&sign=…` 直接接在地址后面，这样写也认：地址里第一个 `&` 起的部分当作查询参数 |
 | `timestamp` | 发送时的 Unix 时间，毫秒 |
 | 待签名字符串 | `timestamp + "\n" + 签名密钥`（`\n` 是换行符） |
 | 签名 | `Base64( HMAC-SHA256(key = 签名密钥, message = 待签名字符串) )`，放进查询参数前做 URL 编码 |
@@ -197,7 +204,7 @@ curl --cacert im-root-ca.crt -H 'Content-Type: application/json' \
 | `robot_dept_not_allowed` | 403 | 系统管理员只允许指定部门的群使用机器人，本群不在其中 |
 | `robot_disabled` | 403 | 机器人已被群主、群管理员或系统管理员停用 |
 | `robot_ip_not_allowed` | 403 | 来源 IP 不在机器人的 IP 白名单里 |
-| `not_found` | 404 | 地址不存在、已重置、机器人已删除或所在群已解散 |
+| `not_found` | 404 | 地址不存在、已重置、机器人已删除或所在群已解散；没写 key 时也是它 |
 | `payload_too_large` | 413 | 请求体超过 64 KB |
 | `rate_limited` | 429 | 超过频率限制 |
 | `internal` | 500 | 服务端内部错误 |
@@ -228,6 +235,8 @@ curl --cacert im-root-ca.crt -H 'Content-Type: application/json' \
 | 每个机器人 | 每分钟 20 条 | 与企业微信、钉钉群机器人的限制相同，原有脚本不用改 |
 
 计数放在 Redis，按任意一段 60 秒算；只计通过签名检查的请求，被拒绝的不占次数，请求体有错的也算一次。超出返回 429 `rate_limited`，带 `Retry-After`。
+
+没通过签名和以前几项检查的请求另外计：同一个机器人、同一个来源 IP 每秒 50 次，超出也返回 429 `rate_limited`。
 
 ### 操作日志
 

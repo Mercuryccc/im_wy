@@ -5,7 +5,7 @@
  * （desktop-store.ts，「本地加密库、登录态与本地搜索」）。
  * 实现必须保证：同一会话内消息按 (hlc, id) 有序可取；read_seq 只增不减由引擎负责。
  */
-import type { P2PPeer, P2PPeerRef } from '@im/protocol'
+import type { AIMessageMeta, P2PPeer, P2PPeerRef } from '@im/protocol'
 import type { compareMessageOrder } from './hlc'
 
 /** 会话对象（docs/api/http/convs.md「会话对象」的客户端缓存子集 + 本地状态）。 */
@@ -29,6 +29,10 @@ export interface StoredConversation {
   read_seq?: number
   unread?: number
   mention_seq?: number
+  /** 直连收到、还没有序号的未读（服务端不知道，不在 unread 里）；补传后有了序号、或看过就减掉。界面显示两者之和。 */
+  unread_local?: number
+  /** unread_local 里有 @ 本人的；unread_local 清零时一起清掉。 */
+  mention_local?: boolean
   pinned?: boolean
   muted?: boolean
   hidden_seq?: number
@@ -54,8 +58,45 @@ export interface StoredMessage {
   created_at?: string
   origin?: string
   recalled?: { by_kind?: string; by: number; at: string }
+  /** AI 的回答、转发的 AI 内容才有（ai.md「Message.ai」）。 */
+  ai?: AIMessageMeta
   /** 本地发送状态：服务端确认后消失（已发送）；failed 时用户可手动重发。 */
-  local?: { status: 'sending' | 'failed'; error?: string; failedAt?: number }
+  local?: { status: 'sending' | 'failed'; error?: string; failedAt?: number; ask?: AskOptions }
+  /** 降级直连的消息（docs/design/降级状态机.md §10）；服务端给的消息没有。 */
+  p2p?: P2PState
+}
+
+/** AI 对话里的提问：用哪个模型，不带时用首选。 */
+export interface AskOptions {
+  model_id?: string
+}
+
+/** 降级消息在本机的状态。 */
+export interface P2PState {
+  /** pending 还没补传到服务端；archived 已存档（raw、sig 随之删掉）；rejected 服务端拒绝存档。 */
+  state: 'pending' | 'archived' | 'rejected'
+  raw?: string
+  sig?: string
+  /** rejected 的原因（offline.md「补传」的 reason）。 */
+  reason?: string
+  /** 自己发的：已确认收到的终端，和它们属于哪个用户。 */
+  acks?: Array<{ user_id: number; device_id: string }>
+  /** 自己发的：拒收的终端和原因。 */
+  refused?: Array<{ user_id: number; device_id: string; code: string }>
+  /** 收到的：本机收到的时间（消息里的时间是发送端自己写的）。 */
+  received_at?: string
+  /** 收到的：还算在会话的 unread_local 里（没看过，也还没有序号）。 */
+  unread?: true
+  /** 文件在本机的位置：自己发的是原文件，收到的是收完后的位置。 */
+  path?: string
+  /** 自己发的：path 在收件目录里，是加密存放的（粘贴来的文件），用别的程序打不开。 */
+  sealed?: true
+  /** 自己发的文件的校验值：补传后消息内容换成服务端的，里面没有它，别人还来取时要用。 */
+  sha256?: string
+  /** 正在收、还没收完的文件要存到哪里：重启后点“接收”从断开的地方接着收。 */
+  saving?: string
+  /** 写不进去、收了一半的位置：换了位置就删掉那里没收完的部分，还存到那里就接着收。 */
+  stale?: string
 }
 
 /** 成员已读位置（read.push 的 members / REST 已读名单快照）。 */
@@ -86,6 +127,10 @@ export interface SyncStore {
   putMessage(msg: StoredMessage): Promise<void>
   getMessage(convId: number, msgId: string): Promise<StoredMessage | undefined>
   listMessages(convId: number): Promise<StoredMessage[]>
+  /** 删掉一条消息（服务端已过保留期、不再存档的降级消息）。 */
+  removeMessage(convId: number, msgId: string): Promise<void>
+  /** 全部还没补传的降级消息（p2p.state 为 pending），按 (hlc, id) 排序。 */
+  listPending(): Promise<StoredMessage[]>
   /** 删除本地缓存里 created_at 早于 cutoffIso 的消息（保留期 event.push · retention）。 */
   pruneMessagesBefore(cutoffIso: string): Promise<void>
   /** 会话内本地最大序号；无消息时返回 undefined。 */
@@ -105,6 +150,9 @@ export interface SyncStore {
   /** 增量：新增或有变化的按 device_id 覆盖，removed 里的删掉。 */
   updatePeers(peers: StoredPeer[], removed: P2PPeerRef[]): Promise<void>
   listPeers(): Promise<StoredPeer[]>
+  // 零散的缓存（吊销列表、群成员名单等降级要用的快照）：整个值覆盖，undefined 表示删掉
+  getMeta(key: string): Promise<unknown>
+  putMeta(key: string, value: unknown): Promise<void>
   /** 清空（浏览器端退出登录时）。 */
   clear(): Promise<void>
   /** 持久化的实现（桌面端）退出登录时只关库、不清空；有这个方法时引擎 stop() 调它而不调 clear()。 */
@@ -120,6 +168,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
   const memberReads = new Map<number, MemberRead[]>()
   let contacts: StoredContact[] = []
   const peers = new Map<string, StoredPeer>()
+  const meta = new Map<string, unknown>()
 
   function sorted(convId: number): StoredMessage[] {
     let list = messages.get(convId)
@@ -147,15 +196,29 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
     async putMessage(msg) {
       const list = sorted(msg.conv_id)
       const i = list.findIndex((m) => m.id === msg.id)
-      if (i >= 0) list[i] = { ...list[i], ...msg }
-      else list.push(msg)
-      list.sort((a, b) => order(a, b))
+      const next = i >= 0 ? { ...list[i], ...msg } : msg
+      if (i >= 0) list.splice(i, 1)
+      // 列表一直有序，折半找位置：几千条的会话翻历史时一次写 50 条，每条都整列重排会卡
+      let lo = 0
+      let hi = list.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (order(list[mid]!, next) <= 0) lo = mid + 1
+        else hi = mid
+      }
+      list.splice(lo, 0, next)
     },
     async getMessage(convId, msgId) {
       return sorted(convId).find((m) => m.id === msgId)
     },
     async listMessages(convId) {
       return [...sorted(convId)]
+    },
+    async removeMessage(convId, msgId) {
+      messages.set(convId, sorted(convId).filter((m) => m.id !== msgId))
+    },
+    async listPending() {
+      return [...messages.values()].flat().filter((m) => m.p2p?.state === 'pending').sort((a, b) => order(a, b))
     },
     async pruneMessagesBefore(cutoffIso) {
       const cutoff = Date.parse(cutoffIso)
@@ -204,6 +267,13 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
     async listPeers() {
       return [...peers.values()]
     },
+    async getMeta(key) {
+      return meta.get(key)
+    },
+    async putMeta(key, value) {
+      if (value === undefined) meta.delete(key)
+      else meta.set(key, value)
+    },
     async clear() {
       convs.clear()
       messages.clear()
@@ -212,6 +282,7 @@ export function createMemorySyncStore(order: typeof compareMessageOrder): SyncSt
       memberReads.clear()
       contacts = []
       peers.clear()
+      meta.clear()
     },
   }
 }

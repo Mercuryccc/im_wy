@@ -44,6 +44,12 @@ const dead = ref(false)
         </el-button>
       </template>
     </NoteBar>
+    <p
+      v-if="!overview && !failed"
+      class="wait"
+    >
+      正在读取…
+    </p>
     <template v-if="overview">
       <AlertCard
         v-if="overview.alerts.length"
@@ -79,6 +85,7 @@ const dead = ref(false)
 
 <style scoped>
 .updated { font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.wait { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 24px; }
 @media (max-width: 1679px) {
   .pair { grid-template-columns: minmax(0, 1fr) 400px; }

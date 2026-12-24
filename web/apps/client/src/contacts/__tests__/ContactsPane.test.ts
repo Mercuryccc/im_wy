@@ -12,6 +12,7 @@ vi.mock('../../client', () => ({
   im: {
     state: 'online',
     onStateChange: () => () => {},
+    onRetry: () => () => {},
     onPush: () => () => {},
     org: { user: vi.fn(), presence: vi.fn() },
     convs: { commonGroups: vi.fn() },

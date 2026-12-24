@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /**
  * 主界面外壳（原型 frames.html 的桌面窗口）：标题栏 + 导航栏 + 二级栏 + 工作区（.sheet）。
- * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；个人设置；搜索页（左栏仍是会话列表）。
+ * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；AI 助手；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AiNav from '../ai/AiNav.vue'
+import AiPane from '../ai/AiPane.vue'
 import ChatPane from '../chat/ChatPane.vue'
 import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -16,12 +18,14 @@ import FilesView from '../files/FilesView.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { APP_VERSION } from '../client'
+import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
 import WorkbenchView from '../workbench/WorkbenchView.vue'
 import ConnectionBar from './ConnectionBar.vue'
+import DirectBar from './DirectBar.vue'
 import FeedbackHost from './FeedbackHost.vue'
 import NoticePopup from '../notices/NoticePopup.vue'
 import NoticesView from '../notices/NoticesView.vue'
@@ -42,6 +46,7 @@ import {
   convDisplay,
   convEntries,
   hideConversation,
+  openAiEntry,
   openConversation,
   openDirect,
   openSearch,
@@ -64,8 +69,12 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 const groupCreateOpen = ref(false)
-/** 从会话列表打开的群设置（不一定是当前打开的会话）。 */
-const settingsFor = ref<number>()
+function createGroup(): void {
+  if (!blockedOffline(needsServer('建群'))) groupCreateOpen.value = true
+}
+/** 打开着的群设置：从聊天标题栏、群信息栏或会话列表打开，不一定是当前的会话。 */
+const settingsFor = ref<{ convId: number; tab?: 'members' | 'robots' | 'settings' }>()
+const drawer = ref<InstanceType<typeof GroupSettingsDrawer>>()
 const confirmingLogout = ref(false)
 
 /** 会话列表的搜索框里列出通讯录命中的人（给出“发消息”入口）。 */
@@ -79,9 +88,13 @@ async function confirmLogout(): Promise<void> {
   await logout()
 }
 
-function openGroupSettings(convId: number): void {
-  settingsFor.value = convId
+function openGroupSettings(convId: number, tab?: 'members' | 'robots' | 'settings'): void {
+  const open = () => (settingsFor.value = { convId, tab })
+  if (!drawer.value) open()
+  else if (settingsFor.value?.convId !== convId) drawer.value.close(open)
 }
+// 遮罩不盖会话列表和导航栏：换会话、换页面时一起关
+watch([view, activeConvId], () => drawer.value?.close())
 </script>
 
 <template>
@@ -91,6 +104,7 @@ function openGroupSettings(convId: number): void {
   >
     <TitleBar />
     <ConnectionBar />
+    <DirectBar />
     <div class="wbody">
       <NavRail />
 
@@ -101,10 +115,11 @@ function openGroupSettings(convId: number): void {
         :display="convDisplay"
         :avatar-of="avatarOf"
         :search-contacts="searchContacts"
-        @select="openConversation($event.conv.id)"
+        :offline="serverDown ? { online: reachCount.total, groupOnline, waiting } : undefined"
+        @select="$event.conv.id ? openConversation($event.conv.id) : openAiEntry()"
         @open-direct="openDirect"
         @open-self="openSelfConv"
-        @create-group="groupCreateOpen = true"
+        @create-group="createGroup"
         @pin="setPinned"
         @mute="setMuted"
         @group-settings="openGroupSettings"
@@ -113,9 +128,10 @@ function openGroupSettings(convId: number): void {
       />
       <ContactsTree
         v-else-if="view === 'contacts'"
-        @create-group="groupCreateOpen = true"
+        @create-group="createGroup"
       />
       <FilesNav v-else-if="view === 'files'" />
+      <AiNav v-else-if="view === 'ai'" />
       <SettingsNav
         v-else-if="view === 'settings'"
         :section="settingsSection as SettingsSection"
@@ -127,7 +143,11 @@ function openGroupSettings(convId: number): void {
 
       <div class="sheet">
         <template v-if="view === 'messages'">
-          <ChatPane v-if="activeConversation" />
+          <ChatPane
+            v-if="activeConversation"
+            :settings-open="!!settingsFor"
+            @group-settings="openGroupSettings"
+          />
           <main
             v-else
             class="pane"
@@ -149,14 +169,19 @@ function openGroupSettings(convId: number): void {
         <ContactsPane v-else-if="view === 'contacts'" />
         <WorkbenchView v-else-if="view === 'workbench'" />
         <FilesView v-else-if="view === 'files'" />
+        <AiPane v-else-if="view === 'ai'" />
         <NoticesView v-else-if="view === 'notices'" />
         <SettingsPane v-else />
 
         <FilePreview v-if="previewing" />
 
+        <!-- 遮罩不盖会话列表，开着时能再点别的群：换群要整个重建，否则界面还是原来的群、操作却落到新的群 -->
         <GroupSettingsDrawer
           v-if="settingsFor"
-          :conv-id="settingsFor"
+          :key="settingsFor.convId"
+          ref="drawer"
+          :conv-id="settingsFor.convId"
+          :initial-tab="settingsFor.tab"
           @close="settingsFor = undefined"
         />
 

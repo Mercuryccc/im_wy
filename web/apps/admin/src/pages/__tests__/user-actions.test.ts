@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { h } from 'vue'
 import { RouterView, createMemoryHistory, createRouter } from 'vue-router'
 import UsersPage from '../org/UsersPage.vue'
-import { DEPTS, byText, click, fill, menuItem, open, pageText, people, reset, settle, shows, user } from './fake'
-import { on, sent } from './fake-client'
+import { DEPTS, byText, click, fill, menuItem, open, pageText, people, reset, settle, shows, user, visible } from './fake'
+import { on, sent, signOut } from './fake-client'
+import { watchSession } from '../../session'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -106,6 +107,24 @@ describe('人员的账号操作', () => {
     expect(sent('POST /admin/users/batch')).toEqual([{ action: 'disable', user_ids: [17, 2], reason: '' }])
     await shows('已禁用 1 人，1 人没有成功')
     await shows('李娜（IT0002）：至少要保留一名系统管理员')
+  })
+
+  it('批量禁用的途中登录失效：结果晚到，登录页上不弹框', async () => {
+    let answer = (): void => undefined
+    on('POST /admin/users/batch', () => new Promise((resolve) => (answer = () => resolve({ items: [{ user_id: 17, ok: true, incomplete: true }, { user_id: 2, ok: false, err: { code: 'last_sysadmin', msg: '至少要保留一名系统管理员' } }] }))))
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: UsersPage }, { path: '/login', component: { template: '<p>登录页</p>' } }] })
+    await router.push('/')
+    await open({ render: () => h(RouterView) }, {}, 'sysadmin', [], [router])
+    const stop = watchSession(router) // 要在 open 之后：它换了一份登录状态
+    await pickAll()
+    await click('.card-head button', '禁用账号')
+    await inDialog('禁用账号')
+    signOut()
+    await shows('登录页')
+    answer()
+    await settle()
+    expect([...document.querySelectorAll('.el-message-box')].filter(visible).map((b) => b.textContent)).toEqual([])
+    stop()
   })
 
   it('重置密码：确认后显示一次新密码；恢复账号也要确认', async () => {

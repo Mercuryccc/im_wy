@@ -63,6 +63,8 @@ export function createDesktopSyncStore(invoke: Invoke, onOpenFailed?: (e: unknow
     putMessage: (msg) => call('putMessage', { msg: nullify(msg) }),
     getMessage: async (convId, msgId) => (await call<never>('getMessage', { convId, msgId })) ?? undefined,
     listMessages: (convId) => call('listMessages', { convId }),
+    removeMessage: (convId, msgId) => call('removeMessage', { convId, msgId }),
+    listPending: () => call('listPending'),
     pruneMessagesBefore: (cutoff) => call('pruneMessagesBefore', { cutoff }),
     getLocalMaxSeq: async (convId) => (await call<number | null>('getLocalMaxSeq', { convId })) ?? undefined,
     setLocalMaxSeq: (convId, seq) => call('setLocalMaxSeq', { convId, seq }),
@@ -75,6 +77,8 @@ export function createDesktopSyncStore(invoke: Invoke, onOpenFailed?: (e: unknow
     replacePeers: (peers) => call('replacePeers', { peers }),
     updatePeers: (peers, removed) => call('updatePeers', { peers, removed }),
     listPeers: () => call('listPeers'),
+    getMeta: async (key) => (await call<unknown>('getMeta', { key })) ?? undefined,
+    putMeta: (key, value) => call('putMeta', { key, value: value ?? null }),
     clear: () => call('clear'),
     searchMessages: (query) => call('searchMessages', { ...query }),
   }
@@ -138,6 +142,8 @@ export function createDesktopSyncStore(invoke: Invoke, onOpenFailed?: (e: unknow
     putMessage: (msg) => use(undefined, (s) => s.putMessage(msg)),
     getMessage: (convId, msgId) => use(undefined, (s) => s.getMessage(convId, msgId)),
     listMessages: (convId) => use([], (s) => s.listMessages(convId)),
+    removeMessage: (convId, msgId) => use(undefined, (s) => s.removeMessage(convId, msgId)),
+    listPending: () => use([], (s) => s.listPending()),
     pruneMessagesBefore: (cutoff) => use(undefined, (s) => s.pruneMessagesBefore(cutoff)),
     getLocalMaxSeq: (convId) => use(undefined, (s) => s.getLocalMaxSeq(convId)),
     setLocalMaxSeq: (convId, seq) => use(undefined, (s) => s.setLocalMaxSeq(convId, seq)),
@@ -150,6 +156,8 @@ export function createDesktopSyncStore(invoke: Invoke, onOpenFailed?: (e: unknow
     replacePeers: (peers) => use(undefined, (s) => s.replacePeers(peers)),
     updatePeers: (peers, removed) => use(undefined, (s) => s.updatePeers(peers, removed)),
     listPeers: () => use([], (s) => s.listPeers()),
+    getMeta: (key) => use<unknown>(undefined, (s) => s.getMeta(key)),
+    putMeta: (key, value) => use(undefined, (s) => s.putMeta(key, value)),
     clear: () => use(undefined, (s) => s.clear()),
   }
   return store

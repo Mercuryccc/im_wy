@@ -164,7 +164,7 @@ fn reopen_keeps_data_and_fails_unsent() {
     {
         let conn = db::open(&path, &KEY, 0).unwrap();
         let mut sending = msg(1, "s", "5", None, "还没发出");
-        sending["local"] = json!({ "status": "sending" });
+        sending["local"] = json!({ "status": "sending", "ask": { "model_id": "3:deepseek-chat" } });
         db::put_message(&conn, &sending).unwrap();
         let mut failed = msg(1, "f", "6", None, "早就失败");
         failed["local"] = json!({ "status": "failed", "error": "发送超时，请手动重发", "failedAt": 1 });
@@ -173,7 +173,7 @@ fn reopen_keeps_data_and_fails_unsent() {
     }
     let conn = db::open(&path, &KEY, 1234).unwrap();
     let s = db::get_message(&conn, 1, "s").unwrap().unwrap();
-    assert_eq!(s["local"], json!({ "status": "failed", "failedAt": 1234 }));
+    assert_eq!(s["local"], json!({ "status": "failed", "failedAt": 1234, "ask": { "model_id": "3:deepseek-chat" } }));
     let f = db::get_message(&conn, 1, "f").unwrap().unwrap();
     assert_eq!(f["local"]["error"], "发送超时，请手动重发");
     assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), Some(3));
@@ -210,4 +210,35 @@ fn rfc3339_to_millis() {
     for bad in ["", "2026-12-12", "2026-12-12T06:15:40", "2026-13-01T00:00:00Z", "2026-12-12T06:15:40.Z", "２026-12-12T06:15:40Z"] {
         assert_eq!(db::parse_rfc3339_ms(bad), None, "{bad}");
     }
+}
+
+#[test]
+fn pending_p2p_messages_and_meta() {
+    let conn = open("p2p");
+    for (conv, id, hlc, state) in [(2, "c", "30", "pending"), (1, "b", "20", "archived"), (1, "a", "10", "pending"), (1, "d", "40", "pending")] {
+        let mut m = msg(conv, id, hlc, None, "直连");
+        m["p2p"] = json!({ "state": state, "raw": "cmF3", "sig": "c2ln" });
+        db::put_message(&conn, &m).unwrap();
+    }
+    db::put_message(&conn, &msg(1, "e", "50", None, "普通消息")).unwrap();
+    assert_eq!(ids(&db::list_pending(&conn).unwrap()), ["a", "c", "d"]);
+    // 用得上索引，消息多了也不用整表扫
+    let plan: String = conn
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT data FROM messages WHERE json_extract(data, '$.p2p.state') = 'pending'",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("messages_p2p"), "{plan}");
+    db::put_message(&conn, &json!({ "conv_id": 1, "id": "a", "hlc": "10", "p2p": { "state": "rejected" } })).unwrap();
+    db::remove_message(&conn, 1, "d").unwrap();
+    assert_eq!(ids(&db::list_pending(&conn).unwrap()), ["c"]);
+
+    assert_eq!(db::get_meta(&conn, "crl").unwrap(), None);
+    db::put_meta(&conn, "crl", Some(&json!({ "crl_number": 41 }))).unwrap();
+    db::put_meta(&conn, "crl", Some(&json!({ "crl_number": 42 }))).unwrap();
+    assert_eq!(db::get_meta(&conn, "crl").unwrap(), Some(json!({ "crl_number": 42 })));
+    db::put_meta(&conn, "crl", None).unwrap();
+    assert_eq!(db::get_meta(&conn, "crl").unwrap(), None);
 }

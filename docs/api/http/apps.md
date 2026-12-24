@@ -319,6 +319,7 @@
 | event | 含义 |
 | --- | --- |
 | `token` | 换访问令牌 |
+| `send` | 发消息，还没读到发给谁就被拒绝了（应用停用、来源 IP 不对、缺权限、请求太多或请求体不对） |
 | `send_user` | 发消息给个人 |
 | `send_group` | 发消息给群 |
 | `recall` | 撤回消息 |
@@ -511,6 +512,7 @@
 | `account_disabled` | 账号已停用 |
 | `out_of_scope` | 不在可登录范围 |
 | `app_unavailable` | 应用已停用 |
+| `wrong_account` | 不是接入系统指定的账号 |
 | `notify_retrying` | 通知失败，重试中 |
 | `notify_failed` | 通知失败 |
 | `ip_not_allowed`、`registration_pending`、`registration_rejected`、`password_change_required` | 统一登录页返回的同名错误码（[sso.md](../sso.md#操作日志)），文案同登录页 |
@@ -732,7 +734,7 @@
 | `open.app.icon_update` | 系统管理员 | 应用 |
 | `open.app.call_retry` | 系统管理员 | 调用记录 ID |
 | `open.robot.settings_update` | 系统管理员 | 改前和改后 |
-| `open.robot.create`、`open.robot.update`、`open.robot.delete` | 群主、群管理员 | 群、机器人、格式、签名开关、IP 白名单 |
+| `open.robot.create`、`open.robot.update`、`open.robot.delete` | 群主、群管理员 | 群、机器人、说明、格式、签名开关、IP 白名单（修改时是改前和改后，删除时是删除前的） |
 | `open.robot.disable`、`open.robot.enable` | 群主、群管理员、系统管理员 | 群、机器人、操作人角色 |
 | `open.robot.key_reset`、`open.robot.sign_secret_reset` | 群主、群管理员 | 群、机器人 |
 | `sso.settings.update` | 系统管理员 | 改前和改后 |
@@ -748,6 +750,7 @@
 下面的数值是默认值，实现时可按实测调整，改了要同步本文。
 
 - **每个群的机器人上限**：10 个（技术设计没写，够一个群接几套告警和构建工具）。
+- **群主、群管理员管理机器人的频率**：添加、修改、停用、启用、重置、删除合起来每人每分钟 30 次，超过时返回 429 `rate_limited` 和 `Retry-After`；看列表不限。
 - **应用信息谁能查**：任何已登录用户都能按 ID 查应用的名称、图标、说明和能做什么；机器人只返回本人所在或曾在的群里的（显示消息要用，名称和说明不敏感）。
 - **应用图标不需要登录就能取**：是（统一登录页在登录前要显示图标，工作台直接用 `<img>`）。
 - **群机器人加入、移除时的群内提示**：不发（原型没画，成员在群信息里能看到机器人列表）。

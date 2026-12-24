@@ -42,6 +42,8 @@ const (
 	SSOOAuthErrInvalidScope            = "invalid_scope"             // scope 不含 openid
 	SSOOAuthErrAccessDenied            = "access_denied"             // prompt=none 且不在可登录范围
 	SSOOAuthErrLoginRequired           = "login_required"            // prompt=none 且没有有效会话
+	SSOOAuthErrRequestNotSupported     = "request_not_supported"     // 带了 request 参数
+	SSOOAuthErrRequestURINotSupported  = "request_uri_not_supported" // 带了 request_uri 参数
 	SSOOAuthErrServerError             = "server_error"              // 服务端内部错误
 	SSOOAuthErrInvalidToken            = "invalid_token"             // userinfo 的访问令牌无效（WWW-Authenticate 头里）
 )
@@ -80,6 +82,7 @@ const (
 	SSOResultAccountDisabled = "account_disabled" // 账号已停用
 	SSOResultOutOfScope      = "out_of_scope"     // 不在可登录范围
 	SSOResultAppUnavailable  = "app_unavailable"  // 应用已停用
+	SSOResultWrongAccount    = "wrong_account"    // 密码对了，但不是接入系统用 id_token_hint 指定的账号
 	SSOResultNotifyRetrying  = "notify_retrying"  // 退出通知失败，重试中
 	SSOResultNotifyFailed    = "notify_failed"    // 退出通知失败
 )
@@ -133,6 +136,10 @@ type SSODiscovery struct {
 	BackchannelLogoutSupported bool `json:"backchannel_logout_supported"`
 	// BackchannelLogoutSessionSupported 为 true：退出令牌带 sid。
 	BackchannelLogoutSessionSupported bool `json:"backchannel_logout_session_supported"`
+	// RequestParameterSupported 为 false：不支持 request 参数。
+	RequestParameterSupported bool `json:"request_parameter_supported"`
+	// RequestURIParameterSupported 为 false：不支持 request_uri 参数（不写时按标准默认是支持）。
+	RequestURIParameterSupported bool `json:"request_uri_parameter_supported"`
 }
 
 // SSOJWKS 是 GET /oauth2/jwks 的响应：当前密钥和 24 小时内的旧密钥。

@@ -130,12 +130,13 @@ func (s *Service) RobotNames(ctx context.Context, ids []int64) (map[int64]string
 	return out, err
 }
 
-// RobotProfiles 返回 ids 里 userID 所在（或曾经在）的群里的机器人，含已删除的。
+// RobotProfiles 返回 ids 里 userID 所在（或曾经在）的群里的机器人，含已删除的，按 ids 的顺序。
 func (s *Service) RobotProfiles(ctx context.Context, userID int64, ids []int64) ([]protocol.RobotProfile, error) {
 	list := []protocol.RobotProfile{}
 	if len(ids) == 0 {
 		return list, nil
 	}
+	found := map[int64]protocol.RobotProfile{}
 	rows, err := s.q.RobotProfiles(ctx, db.RobotProfilesParams{UserID: userID, Ids: ids})
 	for _, r := range rows {
 		p := protocol.RobotProfile{ID: r.ID, ConvID: r.ConvID, Name: r.Name, Desc: r.Description, Format: r.Format, Status: protocol.RobotStatusActive}
@@ -145,7 +146,12 @@ func (s *Service) RobotProfiles(ctx context.Context, userID int64, ids []int64) 
 		if r.DeletedAt.Valid {
 			p.Status = protocol.RobotStatusDeleted
 		}
-		list = append(list, p)
+		found[r.ID] = p
+	}
+	for _, id := range ids { // 按传入的顺序
+		if p, ok := found[id]; ok {
+			list = append(list, p)
+		}
 	}
 	return list, err
 }

@@ -192,9 +192,11 @@ func TestAppAdminCRUD(t *testing.T) {
 		VisibleScope: &protocol.OpenVisibleScope{DeptIDs: []int64{3}}, GroupIDs: []int64{1101}, IPAllowlist: []string{"10.0.0.0/8"}}
 	appErr(t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/admin/apps", token: admin, body: valid}),
 		http.StatusConflict, protocol.CodeOpenAppIDTaken)
-	valid.AppID, valid.Name = "", "巡检脚本"
-	appErr(t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/admin/apps", token: admin, body: valid}),
-		http.StatusConflict, protocol.CodeConflict)
+	for _, name := range []string{"巡检脚本", "ai 助手"} { // 不分大小写，也不能和自带应用同名
+		valid.AppID, valid.Name = "", name
+		appErr(t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/admin/apps", token: admin, body: valid}),
+			http.StatusConflict, protocol.CodeConflict)
+	}
 	valid.Name = "门户"
 	created := appWant[protocol.OpenAppCreateResponse](t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/admin/apps",
 		token: admin, body: valid}), http.StatusCreated)

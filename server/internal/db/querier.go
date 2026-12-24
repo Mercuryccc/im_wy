@@ -331,8 +331,8 @@ type Querier interface {
 	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名、应用和机器人的名称取现在的，系统、imctl 为空。
 	// 应用和机器人的身份都是 app，机器人只有推送这一个动作。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
-	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
-	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
+	// 哈希链校验的运行记录，编号小于 before 的；正在运行的在前，其余从新到旧。
+	ListAuditVerifies(ctx context.Context, arg ListAuditVerifiesParams) ([]ListAuditVerifiesRow, error)
 	// 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
 	ListBuiltinRevokedDevices(ctx context.Context, arg ListBuiltinRevokedDevicesParams) ([]string, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)
@@ -366,7 +366,7 @@ type Querier interface {
 	// 改应用之前锁住这一行。
 	LockApp(ctx context.Context, id int64) (int64, error)
 	LockBackup(ctx context.Context, id int64) (Backup, error)
-	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
+	LockClusterStatus(ctx context.Context) (LockClusterStatusRow, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
@@ -488,6 +488,8 @@ type Querier interface {
 	NoticeRecipientIDs(ctx context.Context, annID int64) ([]int64, error)
 	// 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
 	NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRecipientsRow, error)
+	// 不管有没有写完接收人。
+	NoticeRow(ctx context.Context, id int64) (Announcement, error)
 	// 对账：这段时间里发布的公告有没有撤回。
 	NoticeStates(ctx context.Context, arg NoticeStatesParams) ([]NoticeStatesRow, error)
 	// 这些公告的摘要和本人的阅读状态。

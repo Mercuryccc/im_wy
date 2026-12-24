@@ -553,7 +553,7 @@ Content-Type: application/json
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `items` | Message[] | 翻页时是 `before_seq` 之前最近的若干条；按 ID 取时是找到的那些，不在本会话或不在本人可见范围的 ID 直接略过。都按 seq 升序 |
-| `has_more` | boolean | 为 true 表示更早还有消息，用 `items[0].seq` 作 `before_seq` 继续翻；按 ID 取时总是 false |
+| `has_more` | boolean | 为 true 表示更早还有消息，用 `items[0].seq` 作 `before_seq` 继续翻（从本机已有的消息往前翻时，用其中最小的 `seq`，不是显示在最前面那条的：补传的降级消息序号大、时间早）；按 ID 取时总是 false |
 
 - 只返回本人可见范围内的消息（见「可见范围」）；翻到 `joined_seq` 或保留期截止处时 `has_more` 为 false。
 - 已撤回的消息照常返回，不带 `content`，带 `recalled`。
@@ -881,7 +881,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
   - 判断“内容不同”时，`msg_ids` 不计顺序，`target_conv_ids` 计顺序。
   - 每个目标的消息在一个事务里写完；新消息的 ID 由转发人、请求 ID、目标会话和序号算出（时间部分取请求 ID 的）。写库出错时整个请求返回 500、不记结果，客户端用同一个 `id` 重试，已写好的目标不会再写、不再推送。
   - 记录在表 `forward_requests`（迁移 000020），这个人下一次转发时删掉超过 24 小时的。
-  - 聊天记录的标题按来源会话取：群聊用群名，单聊用两人的姓名，文件传输助手用本人的姓名；应用会话用应用名称。`content_text` 是标题和各条目的文字，每行一条，供搜索使用。
+  - 聊天记录的标题按来源会话取：群聊用群名，单聊用两人的姓名，文件传输助手用本人的姓名；应用会话用应用名称。`content_text` 是标题和各条目的文字，每行一条，供搜索使用；最多 60000 字节，超出的部分搜不到，消息内容不受影响。
 - `POST /api/v1/convs/self`：两个终端同时第一次调用时只建一个，后到的返回 200。
 - `GET /api/v1/convs/common-groups`：`user_id` 缺少或不是正整数时回 `invalid_request`（`fields.user_id` 为 `required`）；对方不存在时返回空列表；群名相同的按会话 ID 排。
 - 序号：发消息时在同一事务里 `UPDATE conversations SET max_seq = LAST_INSERT_ID(max_seq + 1)`，会话行锁让同一会话的写入串行，序号连续无空洞；消息 ID 重复（含并发重发）时整个事务回滚、分配的序号作废，返回已有的那条。

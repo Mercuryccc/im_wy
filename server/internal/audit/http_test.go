@@ -242,6 +242,25 @@ func TestBrokenWithoutAnchor(t *testing.T) {
 	}
 }
 
+// 查出断裂以后一直没做成：结论仍是断裂，校验记录的末尾看得到断在哪里。
+func TestBrokenThenFailing(t *testing.T) {
+	e := newAPI(t)
+	e.write(3)
+	const add = "INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, error, stats) VALUES ('audit_verify', 'schedule', ?, NOW(3), NOW(3), ?, ?)"
+	e.exec(add, "succeeded", "", `{"from_id":1,"to_id":3,"checked":1,"broken_at_id":2,"broken_reason":"content"}`)
+	for n := 1; n <= 80; n++ {
+		e.exec(add, "failed", "第 9 行不对", "{}")
+		if n != 29 && n != 30 && n != 40 && n != 80 {
+			continue
+		}
+		var st protocol.AuditChainStatus
+		e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+		if last := st.History[len(st.History)-1]; st.State != protocol.AuditChainBroken || len(st.History) != min(n, 30)+1 || last.BrokenAtID == nil || *last.BrokenAtID != 2 {
+			t.Errorf("没做成 %d 次以后 = %s，%d 条，最后一条 %+v", n, st.State, len(st.History), last)
+		}
+	}
+}
+
 func TestChainAPIWithBadAnchors(t *testing.T) {
 	e := newAPI(t)
 	e.write(3)

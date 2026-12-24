@@ -39,7 +39,7 @@ type Config struct {
 // Settings 是要用的系统参数，由 settings.Service 实现。
 type Settings interface {
 	settings.Messages // 撤回时限
-	RobotSettings(ctx context.Context) (protocol.RobotSettings, error)
+	RobotSettings(ctx context.Context, q *db.Queries) (protocol.RobotSettings, error)
 	SetRobots(ctx context.Context, by int64, v protocol.RobotSettings) (old protocol.RobotSettings, err error)
 }
 
