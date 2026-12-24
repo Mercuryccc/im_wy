@@ -440,3 +440,4 @@
 | 开放平台与统一认证 · OIDC 身份提供（统一登录页接口） | sso.md | 实现 `GET /api/v1/sso/requests/{req_id}`、`POST /api/v1/sso/login`；`sso_request_not_found` 补上用过了和回跳地址已去掉的情况；写明 `sso.login` 日志的结果值 |
 | 开放平台与统一认证 · OIDC 身份提供（换令牌和用户信息） | sso.md | 实现 `/oauth2/token`、`/oauth2/userinfo`；写明授权码取出即作废、会话已结束或账号已停用时返回 `invalid_grant`、应用停用后访问令牌失效，以及 `sso.code_exchange` 的合并规则 |
 | 开放平台与统一认证 · OIDC 身份提供（和聊天登录联动） | sso.md、http/auth.md | 浏览器端登录聊天建立单点登录会话，退出、下线、改密、停用、擦除时结束；写明 `sso.logout` 的写法 |
+| 开放平台与统一认证 · OIDC 身份提供（工作台打开、跨源和定时清理） | sso.md | 实现 `/sso/workbench`；写明签发登录码的终端已下线时不建立会话、哪些情况不写 `sso.login`；写明没有后端的系统跨源调用的规则；加定时任务 `sso_sessions` |

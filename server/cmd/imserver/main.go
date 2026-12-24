@@ -295,7 +295,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if index != nil {
 			indexer = search.NewIndexer(db, index, fileSvc, orgSvc, slog.Default())
 		}
-		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), indexer)
+		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), sso.NewCleaner(db, auditLog), indexer)
 		topo := task.DefaultTopology()
 		// RabbitMQ 的内存或磁盘不足时不再读发布过消息的连接；看队列另用一条只查看的，这时仍看得到积压
 		statsMQ := mq.New(cfg.RabbitMQURL, "im-server-monitor")
@@ -490,7 +490,7 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（列出队列和定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, sessions *sso.Cleaner, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	chain.RegisterTasks(reg)
 	admins.RegisterTasks(reg)
@@ -498,6 +498,7 @@ func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, ch
 	spaces.RegisterTasks(reg)
 	cards.RegisterTasks(reg)
 	cleaner.RegisterTasks(reg)
+	sessions.RegisterTasks(reg)
 	if indexer != nil {
 		indexer.RegisterTasks(reg)
 	}
@@ -565,7 +566,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
-		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, indexer)
+		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, sso.NewCleaner(db, auditLog), indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {

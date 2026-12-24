@@ -105,6 +105,7 @@ type Querier interface {
 	DeleteEntriesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteExpiredFilesOf(ctx context.Context, ids [][]byte) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
+	DeleteExpiredSSOSessions(ctx context.Context, expiresAt time.Time) (int64, error)
 	DeleteExpiredUpload(ctx context.Context, arg DeleteExpiredUploadParams) error
 	DeleteFiles(ctx context.Context, ids []int64) (int64, error)
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
@@ -360,6 +361,8 @@ type Querier interface {
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
+	// 终端是不是还登录着这个账号。加共享锁：同时在让它下线时，等这边建好会话再去结束，不会漏掉。
+	LockDeviceSignedIn(ctx context.Context, arg LockDeviceSignedInParams) ([]byte, error)
 	LockImport(ctx context.Context, id int64) (LockImportRow, error)
 	LockImportPasswords(ctx context.Context, id int64) (LockImportPasswordsRow, error)
 	// 锁住消息行到事务结束：给还缺文件的降级消息补文件时，几个人同时补只有一个成功。

@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -55,6 +57,20 @@ func (s *Service) CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int
 		return false, err
 	}
 	return inScope(snap, &a.VisibleScope, userID), nil
+}
+
+// PublicOrigin 报告 origin（浏览器的 Origin 请求头）是不是某个启用中的 OIDC 公开客户端的来源，也就是它登记的回跳地址所在的网站。
+func (s *Service) PublicOrigin(ctx context.Context, origin string) (bool, error) {
+	list, err := s.apps(ctx, 0)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(list, func(a protocol.OpenApp) bool {
+		return a.OIDCPublicClient && HasSSO(&a, protocol.SSOProtocolOIDC) && slices.ContainsFunc(a.RedirectURIs, func(v string) bool {
+			u, err := url.Parse(v)
+			return err == nil && origin == u.Scheme+"://"+strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+		})
+	}), nil
 }
 
 // Touch 更新应用的最近调用时间；失败只写日志。

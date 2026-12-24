@@ -1,6 +1,6 @@
 # 统一认证（OIDC、CAS、单点退出、统一登录页、工作台免密打开）
 
-**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize`、`/oauth2/token`、`/oauth2/userinfo` 、统一登录页的两个接口和「单点退出 · 触发」里除 `/cas/logout` 以外的各种情况已实现（`server/internal/sso`；退出通知还没有），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
+**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize`、`/oauth2/token`、`/oauth2/userinfo` 、统一登录页的两个接口、`/sso/workbench` 和「单点退出 · 触发」里除 `/cas/logout` 以外的各种情况已实现（`server/internal/sso`；退出通知还没有，工作台的登录码由「工作台 · 工作台应用列表与免密打开」签发），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
 
 - 依据：技术设计「统一认证」「应用与凭证」「工作台应用入口」「安全与审计」「数据模型」（apps、sso\_sessions；授权码和票据存 Redis）「网络与端口」（出站到单点退出地址），需求「开放平台与第三方对接 · 统一认证」「开放平台与第三方对接 · 工作台应用」「安全 · 第三方接入」，原型 Login（从接入系统跳转来的状态）、AdminDirSync、AdminApps、Workbench。
 - 接入系统在后台“应用与机器人”登记为勾选了“单点登录”的应用，统一认证的设置（会话时长、单点退出开关、免密打开开关、签名密钥）见 [http/apps.md](http/apps.md)。
@@ -203,6 +203,7 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 - **有后端的系统**（登记时 `oidc_public_client` 为 false）：必须带 client\_secret；用了 PKCE 也要带。
 - **没有后端的系统**（`oidc_public_client` 为 true）：不带 secret，必须用 PKCE。
 - 应用设了 IP 白名单时，有后端的系统调用本接口的来源 IP 必须在白名单里；没有后端的系统从员工浏览器调用，不检查 IP。
+- **跨源**：没有后端的系统从自己的网页里调 `/oauth2/token`、`/oauth2/userinfo`、`/oauth2/jwks` 和发现文档，服务端对这四个地址返回 `Access-Control-Allow-Origin`，只给启用中的“没有后端”的 OIDC 应用登记的回跳地址所在的来源（协议、主机、端口都相同），其他网站没有；不返回 `Access-Control-Allow-Credentials`。预检允许 `Authorization`、`Content-Type` 请求头。
 
 响应 200（带 `Cache-Control: no-store`）：
 
@@ -537,7 +538,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | --- | --- | --- |
 | 1 | 应用存在、启用、有 `sso:login` 权限、登记了工作台首页地址（`home_url`） | 302 到 `/login?sso_error=app_unavailable` |
 | 2 | 后台“从工作台免密打开”开关是开的 | 不建会话，302 到 `home_url`（走正常登录，要输密码） |
-| 3 | 登录码存在、未过期（60 秒，见 [http/workbench.md](http/workbench.md#一次性登录码)）、未用过，是为这个 `app_id` 签发的，且来源 IP 与签发时一致；取用即删除（Redis 原子取出并删除），不符时也作废 | 同上：不建会话，302 到 `home_url` |
+| 3 | 登录码存在、未过期（60 秒，见 [http/workbench.md](http/workbench.md#一次性登录码)）、未用过，是为这个 `app_id` 签发的，来源 IP 与签发时一致，且签发它的终端还登录着；取用即删除（Redis 原子取出并删除），不符时也作废 | 同上：不建会话，302 到 `home_url` |
 | 4 | 登录码对应的用户仍是启用状态，且在应用的可登录范围内 | 不建会话，302 到 `home_url`（接入系统跳来后由统一登录页显示“无权访问”） |
 | 5 | 建立单点登录会话，记在签发登录码的终端下（见「单点退出 · 触发」），下发 `im_sso` Cookie | — |
 | 6 | 302 到 `home_url` | — |
@@ -545,7 +546,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 - 登录码失效、已用过或不符时不另显示错误页：跳到 `home_url` 后，接入系统会把员工带到统一登录页输入密码，与关闭免密打开时的体验相同。
 - 浏览器已有同一账号的有效会话时，沿用它，只刷新最近使用时间；已有**另一个账号**的会话时，先按单点退出结束它，再为新账号建立会话（见「单点登录会话 · 建立」）。
 - 响应带 `Referrer-Policy: no-referrer` 和 `Cache-Control: no-store`；服务日志里不记录 `code`。
-- 每次打开写操作日志（`sso.login`，方式记为“工作台”，结果记成功或失败原因）。
+- 通过前 3 步的写操作日志（`sso.login`，方式记为“工作台”，结果记成功或失败原因）；前 3 步不满足的不写，员工随后在统一登录页登录时另有记录。
 - 降级模式下服务端不可达，无法免密打开，也无法单点登录。
 
 ## 规则
@@ -556,6 +557,8 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 - 可登录范围就是应用的可见范围；范围外的人登录时显示“无权访问”，写操作日志。
 - 账号被停用后，它的单点登录会话立即失效。
 - 回跳地址：OIDC 完全相同比较；CAS 去掉查询参数后比较；都只允许 `https://`（待确认 1）。
+
+- 过期的会话由定时任务 `sso_sessions` 每天 05:00 删除（[http/monitor.md](http/monitor.md#定时任务)），`stats` 的键是 `sessions_deleted`；只删记录，不发退出通知。
 
 ### 可用性
 
@@ -572,7 +575,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `sso.code_exchange` | `/oauth2/token`、`/cas/*serviceValidate`；同一应用同一 IP 同样的失败 1 分钟只写一条，`client_id` 不存在时不写 | 应用、用户、IP、结果 |
 | `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
 | `sso.logout_notify` | 每个接入系统的退出通知（含重试） | 应用、用户、结果、尝试次数 |
-| `sso.session.cleanup` | 定时清理过期的单点登录会话（自动任务，`actor_role` 为 `system`） | 清理的会话数 |
+| `sso.session.cleanup` | 定时清理过期的单点登录会话（自动任务，`actor_role` 为 `system`）；没有要清理的不写 | 清理的会话数 |
 
 - 日志里不记密码、授权码、票据、令牌和 Cookie。
 - `sso.login` 的结果取 [http/apps.md](http/apps.md#get-apiv1adminssologins) 的 `result`；统一登录页返回的其他错误（`ip_not_allowed`、`registration_pending`、`registration_rejected`、`password_change_required`）直接写错误码。缺少字段、登录请求已过期时不写。

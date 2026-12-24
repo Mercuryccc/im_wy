@@ -40,3 +40,10 @@ SELECT NOT EXISTS (SELECT 1 FROM sso_sessions WHERE sso_sessions.id = ? AND sso_
 
 -- name: SSOUser :one
 SELECT username, display_name, employee_no, status FROM users WHERE id = ?;
+
+-- name: LockDeviceSignedIn :one
+-- 终端是不是还登录着这个账号。加共享锁：同时在让它下线时，等这边建好会话再去结束，不会漏掉。
+SELECT id FROM sessions WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1 FOR SHARE;
+
+-- name: DeleteExpiredSSOSessions :execrows
+DELETE FROM sso_sessions WHERE expires_at < ? LIMIT 5000;

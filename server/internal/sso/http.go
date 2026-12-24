@@ -24,13 +24,18 @@ func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
-	r.GET("/.well-known/openid-configuration", h.discovery)
-	r.GET("/oauth2/jwks", h.jwks)
+	x := r.Group("", h.cors)
+	x.GET("/.well-known/openid-configuration", h.discovery)
+	x.GET("/oauth2/jwks", h.jwks)
+	x.POST("/oauth2/token", h.token)
+	x.GET("/oauth2/userinfo", h.userinfo)
+	x.POST("/oauth2/userinfo", h.userinfo)
+	for _, p := range []string{"/.well-known/openid-configuration", "/oauth2/jwks", "/oauth2/token", "/oauth2/userinfo"} {
+		x.OPTIONS(p, func(*gin.Context) {}) // 预检由 cors 回
+	}
 	r.GET("/oauth2/authorize", h.authorize)
 	r.POST("/oauth2/authorize", h.authorize)
-	r.POST("/oauth2/token", h.token)
-	r.GET("/oauth2/userinfo", h.userinfo)
-	r.POST("/oauth2/userinfo", h.userinfo)
+	r.GET("/sso/workbench", h.workbench)
 	r.GET("/api/v1/sso/requests/:req_id", h.requestInfo)
 	r.POST("/api/v1/sso/login", h.rl.ByIP(auth.LimitLogin), h.login) // 和登录聊天共用一个计数
 }
