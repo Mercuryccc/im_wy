@@ -36,7 +36,9 @@ func (s *Service) SearchStatus(ctx context.Context) (*protocol.MonitorSearchStat
 	if st.Search, st.Indices, err = s.searchStatus(ctx); err != nil {
 		return nil, err
 	}
-	stats, err := s.Meter.Queues(ctx, []task.QueueConfig{{Name: search.QueueIndex}}, s.Now())
+	qctx, cancel := context.WithTimeout(ctx, s.partTimeout)
+	defer cancel()
+	stats, err := s.Meter.Queues(qctx, []task.QueueConfig{{Name: search.QueueIndex}}, s.Now())
 	if err != nil { // RabbitMQ 或 Redis 停着：别的照常显示
 		s.Log.WarnContext(ctx, "统计搜索索引的延迟失败", "err", err)
 	}

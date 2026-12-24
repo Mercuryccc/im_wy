@@ -12,9 +12,11 @@ import (
 	"im/server/internal/protocol"
 )
 
-// Status 返回 Elasticsearch 的健康状态和本系统的全部索引，按名称排列。连不上时健康状态是 unavailable，不算错误。
+// Status 返回 Elasticsearch 的健康状态和本系统的全部索引，按名称排列。连不上、没有按时响应时健康状态是 unavailable，不算错误。
 // LagSeconds 不在这里算（task.Meter）。
 func (x *Index) Status(ctx context.Context) (protocol.MonitorSearch, []protocol.MonitorSearchIndex, error) {
+	ctx, cancel := context.WithTimeout(ctx, replyTimeout)
+	defer cancel()
 	st, list := protocol.MonitorSearch{Health: protocol.MonitorESUnavailable}, []protocol.MonitorSearchIndex{}
 	var health struct {
 		Status string `json:"status"`

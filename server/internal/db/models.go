@@ -22,6 +22,8 @@ type Alert struct {
 	LastSeenAt   time.Time
 	ResolvedAt   sql.NullTime
 	NotifiedTone string
+	Nonce        string
+	Firing       sql.NullInt16
 }
 
 type Announcement struct {

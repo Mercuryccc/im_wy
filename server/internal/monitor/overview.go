@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"im/server/internal/db"
@@ -11,12 +13,14 @@ import (
 	"im/server/internal/health"
 	"im/server/internal/protocol"
 	"im/server/internal/search"
+	"im/server/internal/task"
 	"im/server/internal/version"
 )
 
 const (
-	refreshEvery   = 30 * time.Second
-	refreshTimeout = 20 * time.Second
+	refreshEvery = 30 * time.Second
+	partTimeout  = 3 * time.Second  // 采集每一项最多用多久
+	alertTimeout = 15 * time.Second // 判断、写表和发通知一共最多用多久
 )
 
 // Gateway 给出在线终端，由 gateway.Server 实现。
@@ -67,11 +71,11 @@ func (s *Service) Overview(ctx context.Context) (*protocol.MonitorOverview, erro
 }
 
 func (s *Service) refresh(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
-	defer cancel()
 	now := s.Now()
 	v := s.collect(ctx, now)
-	s.note(ctx, "告警", s.alert(ctx, v, now))
+	actx, cancel := context.WithTimeout(ctx, alertTimeout) // 不管采集用了多久，都有时间判断和通知
+	defer cancel()
+	s.note(actx, "告警", s.alert(actx, v, now))
 	s.latest.Store(v)
 	s.once.Do(func() { close(s.ready) })
 }
@@ -90,6 +94,13 @@ func (s *Service) note(ctx context.Context, what string, err error) {
 	s.failing[what] = err != nil
 }
 
+// part 采集一项，限时 partTimeout：哪个依赖不回应，只影响用到它的那几项。
+func (s *Service) part(ctx context.Context, what string, collect func(ctx context.Context) error) {
+	ctx, cancel := context.WithTimeout(ctx, s.partTimeout)
+	defer cancel()
+	s.note(ctx, what, collect(ctx))
+}
+
 // collect 采集一次。哪一项失败就留空，其余照常。
 func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorOverview {
 	v := &protocol.MonitorOverview{GeneratedAt: now.UTC(), Version: version.Version, Certs: []protocol.MonitorCert{}, Alerts: []protocol.MonitorAlert{},
@@ -104,22 +115,27 @@ func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorO
 			v.Redis.Status = protocol.MonitorComponentDown
 		}
 	}
-	s.note(ctx, "账号", s.accounts(ctx, v, now))
-	s.note(ctx, "在线", s.online(ctx, v))
-	s.note(ctx, "在线曲线", s.sample(ctx, v, now))
-	s.note(ctx, "消息", s.messages(ctx, v, now))
+	s.part(ctx, "账号", func(ctx context.Context) error { return s.accounts(ctx, v, now) })
+	s.part(ctx, "在线", func(ctx context.Context) error { return s.online(ctx, v) })
+	s.part(ctx, "在线曲线", func(ctx context.Context) error { return s.sample(ctx, v, now) })
+	s.part(ctx, "消息", func(ctx context.Context) error { return s.messages(ctx, v, now) })
 	var err error
 	v.Host, err = s.host.read(now)
 	v.Host.Name = s.HostName
 	s.note(ctx, "主机", err)
-	// 大小取 MySQL 的统计信息，默认每天更新一次
-	s.note(ctx, "数据库大小", s.DB.QueryRowContext(ctx,
-		"SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS SIGNED) FROM information_schema.tables WHERE table_schema = DATABASE()").Scan(&v.MySQL.UsedBytes))
-	v.Redis.UsedBytes, v.Redis.MaxBytes, err = s.Redis.Memory(ctx)
-	s.note(ctx, "Redis 内存", err)
-	v.Search, _, err = s.searchStatus(ctx)
-	s.note(ctx, "搜索", err)
-	s.note(ctx, "任务队列", s.queues(ctx, v, now))
+	s.part(ctx, "数据库大小", func(ctx context.Context) error { // 取 MySQL 的统计信息，默认每天更新一次
+		return s.DB.QueryRowContext(ctx,
+			"SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS SIGNED) FROM information_schema.tables WHERE table_schema = DATABASE()").Scan(&v.MySQL.UsedBytes)
+	})
+	s.part(ctx, "Redis 内存", func(ctx context.Context) (err error) {
+		v.Redis.UsedBytes, v.Redis.MaxBytes, err = s.Redis.Memory(ctx)
+		return err
+	})
+	s.part(ctx, "搜索", func(ctx context.Context) (err error) {
+		v.Search, _, err = s.searchStatus(ctx)
+		return err
+	})
+	s.queues(ctx, v, now)
 	if s.Certs != nil {
 		v.Certs = s.Certs(now)
 	}
@@ -191,31 +207,52 @@ func midnight(now time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 }
 
-// queues 采集 outbox 和各任务队列。
-func (s *Service) queues(ctx context.Context, v *protocol.MonitorOverview, now time.Time) error {
+// queues 采集 outbox、死信和各任务队列。前两项只查 MySQL，RabbitMQ、Redis 停着时照样有。
+func (s *Service) queues(ctx context.Context, v *protocol.MonitorOverview, now time.Time) {
 	v.Queues = []protocol.MonitorQueue{}
 	for _, q := range s.Registry.Queues() { // 统计不了时也列出来
 		v.Queues = append(v.Queues, protocol.MonitorQueue{Name: s.Topology.Queue(q.Name), Label: q.Label})
 	}
-	n, err := s.q.CountOutbox(ctx)
-	if err != nil {
-		return err
-	}
-	if v.Outbox.Pending = n; n > 0 {
-		switch at, err := s.q.OldestOutbox(ctx); {
-		case err == nil:
-			v.Outbox.OldestSeconds = int64(max(now.Sub(at), 0) / time.Second)
-		case !errors.Is(err, sql.ErrNoRows): // 刚好投递完了
+	s.part(ctx, "outbox", func(ctx context.Context) error {
+		n, err := s.q.CountOutbox(ctx)
+		if err != nil || n == 0 {
 			return err
 		}
-	}
-	stats, err := s.Meter.Queues(ctx, s.Registry.Queues(), now)
-	for i, q := range stats {
-		v.Queues[i] = q.MonitorQueue
-		v.Todos.DeadTasks += q.Dead
-		if q.Name == s.Topology.Queue(search.QueueIndex) {
-			v.Search.LagSeconds = int64(q.Unfinished / time.Second)
+		v.Outbox.Pending = n
+		at, err := s.q.OldestOutbox(ctx)
+		if errors.Is(err, sql.ErrNoRows) { // 刚好投递完了
+			return nil
+		} else if err != nil {
+			return err
 		}
-	}
-	return err
+		v.Outbox.OldestSeconds = int64(max(now.Sub(at), 0) / time.Second)
+		return nil
+	})
+	s.part(ctx, "任务队列", func(ctx context.Context) error {
+		stats, err := s.Meter.Queues(ctx, s.Registry.Queues(), now)
+		for i, q := range stats {
+			v.Queues[i] = q.MonitorQueue
+			if q.Name == s.Topology.Queue(search.QueueIndex) {
+				v.Search.LagSeconds = int64(q.Unfinished / time.Second)
+			}
+		}
+		return err
+	})
+	s.part(ctx, "死信", func(ctx context.Context) error {
+		dead, err := task.DeadCounts(ctx, s.DB)
+		if err != nil {
+			return err
+		}
+		for i := range v.Queues {
+			q := &v.Queues[i]
+			q.Dead = dead[q.Name]
+			v.Todos.DeadTasks += q.Dead
+			delete(dead, q.Name)
+		}
+		for _, name := range slices.Sorted(maps.Keys(dead)) { // 已经不用的队列里还有没处理的
+			v.Queues = append(v.Queues, protocol.MonitorQueue{Name: name, Label: name, Dead: dead[name]})
+			v.Todos.DeadTasks += dead[name]
+		}
+		return nil
+	})
 }

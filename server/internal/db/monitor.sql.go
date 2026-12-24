@@ -98,7 +98,7 @@ func (q *Queries) AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, er
 }
 
 const alertsFiredSince = `-- name: AlertsFiredSince :many
-SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts WHERE fired_at >= ? ORDER BY fired_at DESC LIMIT ?
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone, nonce, firing FROM alerts WHERE fired_at >= ? ORDER BY fired_at DESC LIMIT ?
 `
 
 type AlertsFiredSinceParams struct {
@@ -127,6 +127,8 @@ func (q *Queries) AlertsFiredSince(ctx context.Context, arg AlertsFiredSincePara
 			&i.LastSeenAt,
 			&i.ResolvedAt,
 			&i.NotifiedTone,
+			&i.Nonce,
+			&i.Firing,
 		); err != nil {
 			return nil, err
 		}
@@ -142,7 +144,7 @@ func (q *Queries) AlertsFiredSince(ctx context.Context, arg AlertsFiredSincePara
 }
 
 const alertsResolvedSince = `-- name: AlertsResolvedSince :many
-SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts WHERE resolved_at >= ? ORDER BY resolved_at DESC LIMIT ?
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone, nonce, firing FROM alerts WHERE resolved_at >= ? ORDER BY resolved_at DESC LIMIT ?
 `
 
 type AlertsResolvedSinceParams struct {
@@ -171,6 +173,8 @@ func (q *Queries) AlertsResolvedSince(ctx context.Context, arg AlertsResolvedSin
 			&i.LastSeenAt,
 			&i.ResolvedAt,
 			&i.NotifiedTone,
+			&i.Nonce,
+			&i.Firing,
 		); err != nil {
 			return nil, err
 		}
@@ -186,7 +190,7 @@ func (q *Queries) AlertsResolvedSince(ctx context.Context, arg AlertsResolvedSin
 }
 
 const alertsToNotify = `-- name: AlertsToNotify :many
-SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone, nonce, firing FROM alerts
 WHERE (status = 'firing' AND (notified_tone = '' OR (tone = 'bad' AND notified_tone = 'warn')))
    OR (status = 'resolved' AND notified_tone <> 'resolved')
 ORDER BY id
@@ -214,6 +218,8 @@ func (q *Queries) AlertsToNotify(ctx context.Context) ([]Alert, error) {
 			&i.LastSeenAt,
 			&i.ResolvedAt,
 			&i.NotifiedTone,
+			&i.Nonce,
+			&i.Firing,
 		); err != nil {
 			return nil, err
 		}
@@ -343,7 +349,7 @@ func (q *Queries) FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams
 }
 
 const firingAlerts = `-- name: FiringAlerts :many
-SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts WHERE status = 'firing' ORDER BY fired_at DESC, id DESC
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone, nonce, firing FROM alerts WHERE status = 'firing' ORDER BY fired_at DESC, id DESC
 `
 
 func (q *Queries) FiringAlerts(ctx context.Context) ([]Alert, error) {
@@ -367,6 +373,8 @@ func (q *Queries) FiringAlerts(ctx context.Context) ([]Alert, error) {
 			&i.LastSeenAt,
 			&i.ResolvedAt,
 			&i.NotifiedTone,
+			&i.Nonce,
+			&i.Firing,
 		); err != nil {
 			return nil, err
 		}
@@ -382,8 +390,9 @@ func (q *Queries) FiringAlerts(ctx context.Context) ([]Alert, error) {
 }
 
 const insertAlert = `-- name: InsertAlert :execlastid
-INSERT INTO alerts (kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO alerts (kind, subject, tone, title, detail, nonce, status, fired_at, last_seen_at, resolved_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), tone = VALUES(tone), title = VALUES(title), detail = VALUES(detail), last_seen_at = VALUES(last_seen_at)
 `
 
 type InsertAlertParams struct {
@@ -392,12 +401,14 @@ type InsertAlertParams struct {
 	Tone       string
 	Title      string
 	Detail     string
+	Nonce      string
 	Status     string
 	FiredAt    time.Time
 	LastSeenAt time.Time
 	ResolvedAt sql.NullTime
 }
 
+// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertAlert,
 		arg.Kind,
@@ -405,6 +416,7 @@ func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64
 		arg.Tone,
 		arg.Title,
 		arg.Detail,
+		arg.Nonce,
 		arg.Status,
 		arg.FiredAt,
 		arg.LastSeenAt,
@@ -523,7 +535,7 @@ func (q *Queries) MessagesByHour(ctx context.Context, arg MessagesByHourParams) 
 }
 
 const pageAlerts = `-- name: PageAlerts :many
-SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone, nonce, firing FROM alerts
 WHERE (? = '' OR kind = ?) AND (? = '' OR status = ?)
   AND ((? = 0 AND status = 'resolved') OR ((? = 0 OR status = 'resolved')
     AND (fired_at < ? OR (fired_at = ? AND id < ?))))
@@ -573,6 +585,8 @@ func (q *Queries) PageAlerts(ctx context.Context, arg PageAlertsParams) ([]Alert
 			&i.LastSeenAt,
 			&i.ResolvedAt,
 			&i.NotifiedTone,
+			&i.Nonce,
+			&i.Firing,
 		); err != nil {
 			return nil, err
 		}

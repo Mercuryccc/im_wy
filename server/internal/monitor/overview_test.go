@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,20 +23,36 @@ type fakeVersions struct{}
 func (fakeVersions) Outdated(_, version string) bool { return version == "1.0.0" }
 
 type fakeRedis struct {
-	err  error
-	keys map[string]string
+	err    error
+	keys   map[string]string
+	frozen bool
 }
 
-func (r fakeRedis) Memory(context.Context) (int64, int64, error) { return 10, 100, r.err }
+// wait 在 Redis 不回应时等到 ctx 结束。
+func (r fakeRedis) wait(ctx context.Context) error {
+	if r.frozen {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return r.err
+}
 
-func (r fakeRedis) Get(_ context.Context, key string) (string, bool, error) {
+func (r fakeRedis) Memory(ctx context.Context) (int64, int64, error) { return 10, 100, r.wait(ctx) }
+
+func (r fakeRedis) Get(ctx context.Context, key string) (string, bool, error) {
+	if err := r.wait(ctx); err != nil {
+		return "", false, err
+	}
 	v, ok := r.keys[key]
-	return v, ok, r.err
+	return v, ok, nil
 }
 
 func (r fakeRedis) SetNX(ctx context.Context, key, v string, ttl time.Duration) (bool, error) {
-	if _, ok := r.keys[key]; ok || r.err != nil {
-		return false, r.err
+	if err := r.wait(ctx); err != nil {
+		return false, err
+	}
+	if _, ok := r.keys[key]; ok {
+		return false, nil
 	}
 	return true, r.Set(ctx, key, v, ttl)
 }
@@ -79,7 +96,10 @@ func TestOverview(t *testing.T) {
 	}
 	id := task.NewID()
 	e.exec(t, "INSERT INTO outbox (task_id, queue, kind, payload, created_at) VALUES (?, 'job', 'x', '{}', ?)", id[:], now.UTC().Add(-90*time.Second))
-	e.meter.stats = []task.QueueStat{{MonitorQueue: protocol.MonitorQueue{Name: "im.job", Label: "定时任务", Ready: 4, Dead: 2}}}
+	e.meter.stats = []task.QueueStat{{MonitorQueue: protocol.MonitorQueue{Name: "im.job", Label: "定时任务", Ready: 4}}}
+	e.dead(t, 1, "im.job", t0)
+	e.dead(t, 2, "im.job", t0)
+	e.dead(t, 3, "im.gone", t0) // 已经不用的队列也要看得到
 
 	early, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
@@ -101,8 +121,8 @@ func TestOverview(t *testing.T) {
 		{"Redis", v.Redis, protocol.MonitorStore{Status: "ok", UsedBytes: 10, MaxBytes: 100}},
 		{"搜索", v.Search, protocol.MonitorSearch{Health: "green", DocCount: 5}},
 		{"outbox", v.Outbox, protocol.MonitorOutbox{Pending: 1, OldestSeconds: 90}},
-		{"队列", v.Queues, []protocol.MonitorQueue{e.meter.stats[0].MonitorQueue}},
-		{"待处理", v.Todos, protocol.MonitorTodos{LockedUsers: 1, OutdatedDevices: 2, DeadTasks: 2}},
+		{"队列", v.Queues, []protocol.MonitorQueue{{Name: "im.job", Label: "定时任务", Ready: 4, Dead: 2}, {Name: "im.gone", Label: "im.gone", Dead: 1}}},
+		{"待处理", v.Todos, protocol.MonitorTodos{LockedUsers: 1, OutdatedDevices: 2, DeadTasks: 3}},
 		{"主机", v.Host.Name, "server-a"},
 	} {
 		if fmt.Sprintf("%+v", c.got) != fmt.Sprintf("%+v", c.want) {
@@ -117,8 +137,45 @@ func TestOverview(t *testing.T) {
 	e.meter.stats, e.meter.err = nil, errors.New("停着")
 	e.svc.Health = health.New(health.Check{Name: health.Redis, Probe: func(context.Context) error { return redis }})
 	e.svc.refresh(context.Background())
-	if e.call(t, "GET", "/monitor/overview", "", &v); v.Redis.Status != "down" || v.Accounts.Total != 5 || len(v.Queues) != 1 || v.Queues[0].Name != "im.job" || v.Queues[0].Ready != 0 {
+	if e.call(t, "GET", "/monitor/overview", "", &v); v.Redis.Status != "down" || v.Accounts.Total != 5 || len(v.Queues) != 2 || v.Queues[0].Name != "im.job" || v.Queues[0].Ready != 0 || v.Queues[0].Dead != 2 || v.Outbox.Pending != 1 {
 		t.Errorf("依赖停着 = %+v", v)
+	}
+}
+
+// Elasticsearch、RabbitMQ 和 Redis 都连着但不回应时，采集照样按时做完：别的各项照常，告警照常写表，就绪检查不受影响。
+func TestRefreshWhileFrozen(t *testing.T) {
+	e := newEnv(t)
+	ok := func(context.Context) error { return nil }
+	e.svc.Health = health.New(health.Check{Name: health.MySQL, Required: true, Probe: ok}, health.Check{Name: health.Redis, Required: true, Probe: ok})
+	e.svc.Gateway, e.svc.Versions, e.svc.Redis, e.svc.partTimeout = fakeGateway{}, fakeVersions{}, fakeRedis{frozen: true}, 100*time.Millisecond
+	e.index.frozen, e.meter.frozen = true, true
+	e.dead(t, 1, "im.job", t0)
+	id := task.NewID()
+	e.exec(t, "INSERT INTO outbox (task_id, queue, kind, payload, created_at) VALUES (?, 'job', 'x', '{}', ?)", id[:], t0.Add(-11*time.Minute))
+	start := time.Now()
+	for range 2 {
+		e.svc.refresh(context.Background())
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("用了 %v", d)
+	}
+	v, _ := e.svc.Overview(context.Background())
+	got := map[string]bool{}
+	for _, a := range v.Alerts {
+		got[a.Kind+" "+a.Subject] = true
+	}
+	for _, want := range []string{"dead_letters im.job", "queue_backlog outbox", "search_not_green "} {
+		if !got[want] {
+			t.Errorf("没有告警 %s：%v", want, got)
+		}
+	}
+	if v.Accounts.Total != 1 || !e.svc.Health.Check(context.Background()).Ready {
+		t.Errorf("别的各项 = %+v", v)
+	}
+	for k := range got {
+		if strings.HasPrefix(k, protocol.MonitorAlertHealthCheckFailed) {
+			t.Errorf("误报 %s", k)
+		}
 	}
 }
 
@@ -161,6 +218,10 @@ func TestOnlineHistory(t *testing.T) {
 	}
 	if e.call(t, "GET", "/monitor/online-history", "", &r); len(r.Items) != 24 || r.Items[12].PeakUsers != 3 || r.Items[11].PeakUsers != 90 {
 		t.Errorf("默认 24 小时 = %+v", r.Items)
+	}
+	e.svc.Redis = fakeRedis{err: errors.New("停着")}
+	if code := e.call(t, "GET", "/monitor/online-history?hours=48", "", &r); code != 200 || len(r.Items) != 48 || r.Items[47].Messages != 1 || r.Items[47].PeakUsers != 0 {
+		t.Errorf("Redis 停着 = %d %+v", code, r.Items)
 	}
 }
 

@@ -35,7 +35,7 @@ func (s *Service) notify(ctx context.Context) error {
 			return err
 		}
 		for _, u := range users {
-			msg.UserID, msg.ID = u.ID, im.KeyedMsgID(at, fmt.Sprintf("alert/%d/%s/%d", a.ID, stage, u.ID))
+			msg.UserID, msg.ID = u.ID, im.KeyedMsgID(at, fmt.Sprintf("alert/%d/%s/%s/%d", a.ID, a.Nonce, stage, u.ID))
 			if _, err := s.Sender.Send(ctx, msg); err != nil {
 				return err
 			}

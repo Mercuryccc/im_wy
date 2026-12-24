@@ -29,18 +29,30 @@ func (a *auditor) Record(_ context.Context, e auth.AuditEntry) { a.got = append(
 
 // fakeMeter 是队列的统计。
 type fakeMeter struct {
-	stats []task.QueueStat
-	err   error
+	stats  []task.QueueStat
+	err    error
+	frozen bool // 不回应
 }
 
-func (m *fakeMeter) Queues(context.Context, []task.QueueConfig, time.Time) ([]task.QueueStat, error) {
+func (m *fakeMeter) Queues(ctx context.Context, _ []task.QueueConfig, _ time.Time) ([]task.QueueStat, error) {
+	if m.frozen {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	return m.stats, m.err
 }
 
 // fakeIndex 是搜索索引的状态。
-type fakeIndex struct{ st protocol.MonitorSearch }
+type fakeIndex struct {
+	st     protocol.MonitorSearch
+	frozen bool
+}
 
-func (x *fakeIndex) Status(context.Context) (protocol.MonitorSearch, []protocol.MonitorSearchIndex, error) {
+func (x *fakeIndex) Status(ctx context.Context) (protocol.MonitorSearch, []protocol.MonitorSearchIndex, error) {
+	if x.frozen {
+		<-ctx.Done()
+		return protocol.MonitorSearch{Health: protocol.MonitorESUnavailable}, nil, nil
+	}
 	return x.st, []protocol.MonitorSearchIndex{{Name: "im-file-all"}}, nil
 }
 

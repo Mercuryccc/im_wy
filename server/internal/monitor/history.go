@@ -65,23 +65,21 @@ func (s *Service) sample(ctx context.Context, v *protocol.MonitorOverview, now t
 	return err
 }
 
-// peaksSince 是从 first 到 last（都是整点，含）每小时的峰值，没有记录的是 0。
+// peaksSince 是从 first 到 last（都是整点，含）每小时的峰值，没有记录的是 0。出错时也返回全部小时，读不到的是 0。
 func (s *Service) peaksSince(ctx context.Context, first, last time.Time) ([]protocol.MonitorOnlinePoint, error) {
 	out := []protocol.MonitorOnlinePoint{}
 	var p peaks
 	var day string
+	var failed error
 	for h := first; !h.After(last); h = h.Add(time.Hour) {
-		if d := h.Format(time.DateOnly); d != day {
-			var err error
-			if p, err = s.loadPeaks(ctx, h); err != nil {
-				return nil, err
-			}
+		if d := h.Format(time.DateOnly); d != day && failed == nil { // Redis 停着时不必每天都等一次
+			p, failed = s.loadPeaks(ctx, h)
 			day = d
 		}
 		n := p[h.Hour()]
 		out = append(out, protocol.MonitorOnlinePoint{At: h, PeakUsers: n[0], PeakDevices: n[1]})
 	}
-	return out, nil
+	return out, failed
 }
 
 // OnlineHistory 是最近几小时逐小时的在线峰值和消息数，最后一项是现在这一小时。
@@ -95,8 +93,8 @@ func (s *Service) OnlineHistory(ctx context.Context, q protocol.MonitorOnlineHis
 	last := hourOf(s.Now())
 	first := last.Add(-time.Duration(q.Hours-1) * time.Hour)
 	items, err := s.peaksSince(ctx, first, last)
-	if err != nil {
-		return nil, err
+	if err != nil { // Redis 停着：人数按 0 给，消息数照常
+		s.Log.WarnContext(ctx, "读在线人数的曲线失败", "err", err)
 	}
 	rows, err := s.q.MessagesByHour(ctx, db.MessagesByHourParams{Since: first})
 	if err != nil {

@@ -91,13 +91,13 @@
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
-- 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。哪一项采集失败，那一项留空或为 0，其余照常，服务日志里开始失败和恢复时各记一条。
+- 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。每一项最多用 3 秒，哪一项采集失败或不回应，那一项留空或为 0，其余照常；判断告警另外计时，不受影响。服务日志里开始失败和恢复时各记一条。
   - `cpu_percent` 是最近一分钟的，启动后头 30 秒为 0；磁盘的 `used_percent` 算法同 `df`（不算留给 root 的部分）。
   - `host.name` 取环境变量 `IM_HOST_NAME`（imctl install 写入；接上集群状态以后用 imctl 上报的），没有设置时为空。
   - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
   - `last_backup`、`cluster` 由「后台概览与集群备份页面」接上，在那之前是 null 和 `reported: false`。
-- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，5 秒后按统计不了处理。不用 RabbitMQ 管理接口。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
@@ -141,7 +141,7 @@
 
 参数 `hours`：默认 24，最大 168。响应 200：`{items: [{at, peak_users, peak_devices, messages}]}`，按时间从早到晚，每小时一项，没有数据的小时数值为 0。
 
-- 服务端每 5 分钟采样一次在线人数，按小时取峰值；放 Redis，保留 8 天（临时数据，丢了只影响曲线）。实现：Redis 里按天存每小时的峰值；`messages` 直接数消息表，不含 system 消息；最后一项是现在这一小时；小时按整点（UTC）分。
+- 服务端每 5 分钟采样一次在线人数，按小时取峰值；放 Redis，保留 8 天（临时数据，丢了只影响曲线）。实现：Redis 里按天存每小时的峰值；`messages` 直接数消息表，不含 system 消息；最后一项是现在这一小时；小时按整点（UTC）分。Redis 停着时人数和终端数为 0，消息数照常。
 
 ### GET /api/v1/admin/monitor/events
 
@@ -191,7 +191,8 @@
 - 实现说明（`server/internal/monitor` 的 `rules.go`、`alerts.go`）：im-server 每 30 秒采集完概览就判断一次，所以 im-worker 停着也能发现积压。
   - Redis 里的锁有效期 90 秒；Redis 停着时不加锁，照常检查。
   - “连续几次”记在内存里，im-server 重启后从头数；已经在告警的从表里读出来，接着算同一次。
-  - 某一项没采集到时不判断相关的规则，已经在告警的保持原样。
+  - 某一项没采集到时不判断相关的规则，已经在告警的保持原样。outbox 的积压和死信只查 MySQL，RabbitMQ、Redis 停着时照常判断；这时 `search_lag` 只算还没投递的，超过 5 分钟照常告警。
+  - 同一个 `kind` + `subject` 在表里同时只有一行没恢复的（唯一键）；写表没等到结果的，下一轮先从表里重新读。
   - 服务器证书剩 30 天时自动续期（每小时检查一次），所以 `https` 再晚 2 小时还没续上才告警。
   - 没有配置 Elasticsearch 时不判断 `search_lag`、`search_not_green`。
   - `backup_failed`、`redundancy_lost` 和 `cluster_report` 由「后台概览与集群备份页面」接上 imctl 的上报以后才判断；AI 三项由 ai 模块接上。
@@ -566,7 +567,7 @@
 | --- | --- | --- | --- |
 | 死信 | MySQL 表 `dead_tasks` | id、queue、task\_kind、task\_id、payload（原任务，由任务保证不含正文）、summary、attempts、last\_error、first\_failed\_at、dead\_at、status、handled\_by、handled\_at | 已处理的 30 天 |
 | 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、scheduled\_for（定时触发对应的日期，其他为空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
-| 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度） | 180 天 |
+| 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度）、nonce（算通知的消息 ID 用的随机串，不出现在接口里） | 180 天 |
 | 备份记录 | MySQL 表 `backups` | id、kind、status、host、created\_at、started\_at、finished\_at、progress、phase、snapshot\_id、added\_bytes、total\_bytes、verified、error、log\_tail | 不清理（每天一条，量很小） |
 | 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
 | 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
