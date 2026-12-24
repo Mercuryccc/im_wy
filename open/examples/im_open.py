@@ -35,7 +35,7 @@ class ApiError(Exception):
 
 class Client:
     WAITS = (3, 6, 12, 24, 48, 60)  # 每次失败后等几秒再试，一共约两分半：主备切换最长 2 分钟
-    MAX_FILE = 100 << 20
+    MAX_FILE, MAX_JSON = 100 << 20, 64 << 10
 
     def __init__(self, url, ca, app_id, app_secret):
         at = urllib.parse.urlsplit(url)
@@ -49,6 +49,8 @@ class Client:
     def call(self, method, path, body=None):
         """调一个接口，返回响应体。body 是要转成 JSON 的内容。"""
         data = None if body is None else json.dumps(body).encode()
+        if data and len(data) > self.MAX_JSON:  # 发出去只会断在半路，看着像断网
+            raise ValueError("内容超过 64 KB，请缩短，或改成上传文件")
         return self._send(method, path, data, "application/json")
 
     def upload(self, name, content):
