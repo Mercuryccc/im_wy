@@ -277,6 +277,22 @@ func (q *Queries) AuditVerifyResults(ctx context.Context, arg AuditVerifyResults
 	return items, nil
 }
 
+const clusterStatus = `-- name: ClusterStatus :one
+SELECT id, report, first_at, received_at FROM cluster_status WHERE id = 1
+`
+
+func (q *Queries) ClusterStatus(ctx context.Context) (ClusterStatus, error) {
+	row := q.db.QueryRowContext(ctx, clusterStatus)
+	var i ClusterStatus
+	err := row.Scan(
+		&i.ID,
+		&i.Report,
+		&i.FirstAt,
+		&i.ReceivedAt,
+	)
+	return i, err
+}
+
 const countPendingRegs = `-- name: CountPendingRegs :one
 SELECT COUNT(*) FROM registrations WHERE status = 'pending'
 `
@@ -294,6 +310,18 @@ DELETE FROM alerts WHERE resolved_at < ? LIMIT 5000
 
 func (q *Queries) DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteAlertsBefore, resolvedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteMonitorEventsBefore = `-- name: DeleteMonitorEventsBefore :execrows
+DELETE FROM monitor_events WHERE at < ? ORDER BY at LIMIT 5000
+`
+
+func (q *Queries) DeleteMonitorEventsBefore(ctx context.Context, at time.Time) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteMonitorEventsBefore, at)
 	if err != nil {
 		return 0, err
 	}
@@ -471,6 +499,35 @@ func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) (int64
 	return result.LastInsertId()
 }
 
+const insertMonitorEvent = `-- name: InsertMonitorEvent :execrows
+INSERT IGNORE INTO monitor_events (at, source, tone, title, detail, ref) VALUES (?, ?, ?, ?, ?, ?)
+`
+
+type InsertMonitorEventParams struct {
+	At     time.Time
+	Source string
+	Tone   string
+	Title  string
+	Detail string
+	Ref    sql.NullString
+}
+
+// 同一个 ref 的已经有了时不写，返回 0。
+func (q *Queries) InsertMonitorEvent(ctx context.Context, arg InsertMonitorEventParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertMonitorEvent,
+		arg.At,
+		arg.Source,
+		arg.Tone,
+		arg.Title,
+		arg.Detail,
+		arg.Ref,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const lastJobRuns = `-- name: LastJobRuns :many
 SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind)
 `
@@ -510,6 +567,17 @@ func (q *Queries) LastJobRuns(ctx context.Context) ([]JobRun, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockClusterStatus = `-- name: LockClusterStatus :one
+SELECT report FROM cluster_status WHERE id = 1 FOR UPDATE
+`
+
+func (q *Queries) LockClusterStatus(ctx context.Context) (json.RawMessage, error) {
+	row := q.db.QueryRowContext(ctx, lockClusterStatus)
+	var report json.RawMessage
+	err := row.Scan(&report)
+	return report, err
 }
 
 const messageCounts = `-- name: MessageCounts :one
@@ -564,6 +632,46 @@ func (q *Queries) MessagesByHour(ctx context.Context, arg MessagesByHourParams) 
 	for rows.Next() {
 		var i MessagesByHourRow
 		if err := rows.Scan(&i.Hour, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const monitorEventsSince = `-- name: MonitorEventsSince :many
+SELECT id, at, source, tone, title, detail, ref FROM monitor_events WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?
+`
+
+type MonitorEventsSinceParams struct {
+	At    time.Time
+	Limit int32
+}
+
+func (q *Queries) MonitorEventsSince(ctx context.Context, arg MonitorEventsSinceParams) ([]MonitorEvent, error) {
+	rows, err := q.db.QueryContext(ctx, monitorEventsSince, arg.At, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MonitorEvent
+	for rows.Next() {
+		var i MonitorEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.Source,
+			&i.Tone,
+			&i.Title,
+			&i.Detail,
+			&i.Ref,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -785,6 +893,27 @@ func (q *Queries) PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]Job
 		return nil, err
 	}
 	return items, nil
+}
+
+const saveClusterStatus = `-- name: SaveClusterStatus :exec
+INSERT INTO cluster_status (report, first_at, received_at) VALUES (?, ?, ?)
+ON DUPLICATE KEY UPDATE report = ?, received_at = ?
+`
+
+type SaveClusterStatusParams struct {
+	Report json.RawMessage
+	Now    time.Time
+}
+
+func (q *Queries) SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error {
+	_, err := q.db.ExecContext(ctx, saveClusterStatus,
+		arg.Report,
+		arg.Now,
+		arg.Now,
+		arg.Report,
+		arg.Now,
+	)
+	return err
 }
 
 const setAlertNotified = `-- name: SetAlertNotified :exec

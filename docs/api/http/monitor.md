@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「运行概览」的三个接口、「告警」、「死信」「定时任务」和「全文搜索状态」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「运行概览」的三个接口、「告警」、「死信」「定时任务」和「全文搜索状态」「集群」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -93,10 +93,10 @@
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
 - 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。每一项最多用 3 秒，哪一项采集失败或不回应，那一项留空或为 0，其余照常；判断告警另外计时，不受影响。服务日志里开始失败和恢复时各记一条。
   - `cpu_percent` 是最近一分钟的，启动后头 30 秒为 0；磁盘的 `used_percent` 算法同 `df`（不算留给 root 的部分）。
-  - `host.name` 取环境变量 `IM_HOST_NAME`（imctl install 写入；接上集群状态以后用 imctl 上报的），没有设置时为空。
+  - `host.name` 用最近一次集群状态上报里的 `reporter`；没收到过上报时取环境变量 `IM_HOST_NAME`（imctl install 写入），没有设置时为空。
   - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
-  - `last_backup`、`cluster` 由「后台概览与集群备份页面」接上，在那之前是 null 和 `reported: false`。
+  - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 由「后台概览与集群备份页面」接上，在那之前是 null。
 - `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
@@ -160,7 +160,7 @@
 | `tone` | `ok`（原型“正常”）、`info`（“提示”）、`warn`、`bad`（“注意”） |
 | `title`、`detail` | 中文，如“每日自动备份完成，3.4 GB，已复制到备份主机” |
 
-- 实现：定时任务的事件直接取自运行记录（`job_runs`），成功是 `ok`，部分成功 `warn`，失败 `bad`；告警的开始和恢复取自告警记录（`alerts`），恢复是 `ok`。这两种不写 `monitor_events`，那张表留给备份、集群和运维操作，由「后台概览与集群备份页面」建。
+- 实现：定时任务的事件直接取自运行记录（`job_runs`），成功是 `ok`，部分成功 `warn`，失败 `bad`；告警的开始和恢复取自告警记录（`alerts`），恢复是 `ok`。这两种不写 `monitor_events`；那张表存集群变化、备份结束和运维操作，由 im-worker 每天删掉 30 天以前的。
 
 ## 告警
 
@@ -414,6 +414,7 @@
 | `version` | 安装的服务端版本 |
 
 - 原型的“解锁口令”输入框和“切换到 server-b”按钮不做：解锁和切换只在服务器上执行（`imctl unlock`、`imctl switchover`，技术设计「部署与运维」），网页只显示 `commands` 里的命令提示。
+- 实现（`server/internal/monitor` 的 `cluster.go`）：每次读的时候按最近一次上报计算；`stale` 按收到上报的时间算，不看 `collected_at`，两台服务器的时钟不一致也不受影响。过期时 `redundant`、`issues` 仍是最近一次上报的结果，页面要先看 `stale`。只上报一个节点时没有冗余，原因是“集群里只有一台服务器”。
 - `commands` 的内容由服务端固定生成，例如 `{"label": "查看集群状态", "command": "imctl status"}`、`{"label": "计划内主备切换", "command": "imctl switchover", "note": "服务中断约 1–2 分钟，客户端自动重连"}`、`{"label": "解锁重启后的服务器", "command": "imctl unlock"}`。
 
 ## 备份
@@ -508,7 +509,9 @@
 | `backup` | object | imctl 配置里的备份策略：`times`、`keep`、`target`、`target_free_bytes` |
 | `collected_at` | string | 采集时间 |
 
-响应 204。服务端保存最新一份（覆盖），计算 `redundant`、`issues`、`switchover_ready`；节点角色或状态变化时记一条最近事件（`source` 为 `cluster`）。
+响应 204。服务端保存最新一份（覆盖），计算 `redundant`、`issues`、`switchover_ready`；节点角色或状态变化时记一条最近事件（`source` 为 `cluster`），第一次上报不记。
+
+- 错误：`invalid_request`（400），`fields` 里是第一个不对的字段：`nodes` 要有 1–2 个、主机名不重复，`role`、`status` 只能取上面的值，`backup.times` 是 `HH:MM`，必须有 `reporter` 和 `collected_at`；主机名、地址、版本最多 64 个字，`drbd` 的状态最多 32 个，`backup.target` 最多 200 个。不对的上报不覆盖上一份。
 
 ```json
 {

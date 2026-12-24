@@ -39,13 +39,6 @@ type Redis interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
-// clusterCommands 是集群页上的命令提示，只读展示。
-var clusterCommands = []protocol.MonitorCommandHint{
-	{Label: "查看集群状态", Command: "imctl status"},
-	{Label: "计划内主备切换", Command: "imctl switchover", Note: "服务中断约 1–2 分钟，客户端自动重连"},
-	{Label: "解锁重启后的服务器", Command: "imctl unlock"},
-}
-
 // Run 每 30 秒采集一次，直到 ctx 结束。
 func (s *Service) Run(ctx context.Context) {
 	t := time.NewTicker(refreshEvery)
@@ -104,8 +97,7 @@ func (s *Service) part(ctx context.Context, what string, collect func(ctx contex
 // collect 采集一次。哪一项失败就留空，其余照常。
 func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorOverview {
 	v := &protocol.MonitorOverview{GeneratedAt: now.UTC(), Version: version.Version, Certs: []protocol.MonitorCert{}, Alerts: []protocol.MonitorAlert{},
-		MySQL: protocol.MonitorStore{Status: protocol.MonitorComponentOK}, Redis: protocol.MonitorStore{Status: protocol.MonitorComponentOK},
-		Cluster: protocol.MonitorCluster{Nodes: []protocol.MonitorClusterNode{}, Issues: []string{}, Commands: clusterCommands}}
+		MySQL: protocol.MonitorStore{Status: protocol.MonitorComponentOK}, Redis: protocol.MonitorStore{Status: protocol.MonitorComponentOK}}
 	for _, r := range s.Health.Check(ctx).Results {
 		switch {
 		case r.Err == nil:
@@ -123,6 +115,7 @@ func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorO
 	v.Host, err = s.host.read(now)
 	v.Host.Name = s.HostName
 	s.note(ctx, "主机", err)
+	s.part(ctx, "集群", func(ctx context.Context) error { return s.cluster(ctx, v, now) })
 	s.part(ctx, "数据库大小", func(ctx context.Context) error { // 取 MySQL 的统计信息，默认每天更新一次
 		return s.DB.QueryRowContext(ctx,
 			"SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS SIGNED) FROM information_schema.tables WHERE table_schema = DATABASE()").Scan(&v.MySQL.UsedBytes)

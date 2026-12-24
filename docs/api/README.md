@@ -409,3 +409,4 @@
 | 审查修正（清理、死信和告警的复核） | http/monitor.md | 清理途中存的 `stats` 带上 `unfinished`，没做完就进死信的不当成清到了截止时间；清搜索索引放到最后，最多 30 分钟；没做成的哈希链校验不会让断裂告警恢复；重新投递的定时任务一定再运行一次；积压告警里的数量算上 im-worker 手上的 |
 | 审查修正（操作日志的复核） | http/audit.md | `anchor_unreadable`：锚点文件丢过、又由每日任务新建的，也为 true，这时 `latest_anchor` 可能有值 |
 | 审查修正（安全加固的复核） | README.md、http/monitor.md、http/workbench.md、http/auth.md | 请求体要在 30 秒内发完（上传分块、头像、后台导入 5 分钟），到时间断开；地址末尾多一个斜杠的返回 404，不再自动跳转（`/admin` 仍跳到 `/admin/`）；补上监控接口的限额，工作台列表没有单独的限额；Redis 停着时，不存在的工号登录仍返回 `wrong_password` |
+| 管理后台与审计 · 后台概览与集群备份页面（集群状态） | http/monitor.md | `GET /api/v1/admin/cluster` 和概览里的 `cluster` 有了真实实现，新增迁移 000056（`cluster_status`）、000057（`monitor_events`，存集群变化、备份结束和运维操作的最近事件）；写明上报内容的检查和过期怎么算 |

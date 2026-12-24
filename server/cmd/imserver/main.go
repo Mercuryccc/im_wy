@@ -538,6 +538,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
 	sched.AddCleanup("forward_requests", cleaner.Cleanup)
 	sched.AddCleanup("alerts", monitor.CleanupAlerts(db))
+	sched.AddCleanup("monitor_events", monitor.CleanupEvents(db))
 	w := task.NewWorker(db, mqc, topo, reg, log)
 
 	slog.Info("im-worker started", "version", version.Version, "queues", len(reg.Queues()), "jobs", len(reg.Jobs()))

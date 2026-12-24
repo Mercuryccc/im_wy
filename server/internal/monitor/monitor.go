@@ -177,6 +177,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/monitor/events", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorEventListRequest) (any, error) {
 		return h.svc.Events(ctx, q)
 	}))
+	g.GET("/cluster", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
+		return h.svc.Cluster(ctx)
+	}))
 	g.GET("/alerts", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorAlertListRequest) (any, error) {
 		return h.svc.Alerts(ctx, q)
 	}))
