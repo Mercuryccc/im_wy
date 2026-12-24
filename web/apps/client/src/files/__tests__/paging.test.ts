@@ -20,7 +20,7 @@ const { default: MembersDialog } = await import('../MembersDialog.vue')
 const { default: TrashPane } = await import('../TrashPane.vue')
 
 const stale = () => new ApiError(400, 'invalid_request', '参数不正确', { fields: { cursor: 'invalid' } })
-const dir = (id: number, name: string) => ({ id, space_id: 3, parent_id: 0, kind: 'dir', name }) as SpaceEntry
+const dir = (id: number, name: string) => ({ id, space_id: 3, parent_id: 0, kind: 'dir', name, updated_by: { id: 9, display_name: '王强' }, updated_at: '2026-12-21T02:00:00.000Z' }) as SpaceEntry
 const level = (items: SpaceEntry[], next_cursor = '') => ({ items, path: [], next_cursor })
 const member = (id: number, perm: string) => ({ user: { id, display_name: `成员${id}` }, perm }) as SpaceMember
 
