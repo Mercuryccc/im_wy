@@ -50,3 +50,7 @@ ORDER BY r.id;
 -- name: RobotNames :many
 -- 含已删除的，转发它以前发的消息时用。
 SELECT id, name FROM robots WHERE id IN (sqlc.slice(ids));
+
+-- name: RobotByKey :one
+-- 按 Webhook 地址找机器人；删除后 key_hash 为空，找不到。
+SELECT id, conv_id, name, format, sign_secret_enc, ip_allowlist, disabled_at FROM robots WHERE key_hash = ?;

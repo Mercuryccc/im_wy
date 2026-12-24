@@ -52,6 +52,7 @@ func (h *Handler) Register(r *gin.Engine) {
 		"按工号等换 user_id", h.svc.contactResolve)
 	h.openAPI(r, http.MethodPost, "/files", protocol.OpenScopeFileUpload, "open.file.upload", protocol.OpenCallEventFileUpload, "上传文件", h.svc.uploadFile)
 	h.registerRobots(r)
+	h.registerHook(r)
 	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
