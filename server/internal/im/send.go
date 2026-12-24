@@ -73,8 +73,14 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 	if me.Status != protocol.ConvStatusActive {
 		return nil, errNotMember(me.Status)
 	}
-	if err := s.checkConv(ctx, conv, me); err != nil {
-		return nil, err
+	chat := s.ai != nil && isAIChat(conv)
+	if chat && req.Kind != protocol.MsgKindText {
+		return nil, invalid("kind", "ai_text_only")
+	}
+	if !chat {
+		if err := s.checkConv(ctx, conv, me); err != nil {
+			return nil, err
+		}
 	}
 	members, err := s.store.ActiveMembers(ctx, conv.ID)
 	if err != nil {
@@ -93,6 +99,16 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 	if err != nil {
 		return nil, err
 	}
+	var asked *Message // AI 对话里写好的提问
+	var title string
+	if chat {
+		begin, err := s.ai.Ask(ctx, from.UserID, req.ModelID)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { begin(asked) }()
+		prepare = s.autoTitle(conv.ID, &title)
+	}
 
 	m := Message{ConvID: conv.ID, ID: id, SenderKind: protocol.SenderUser, SenderID: from.UserID,
 		SenderDeviceID: from.DeviceID, Kind: req.Kind, Content: content, ContentText: text, Origin: protocol.MsgOriginOnline,
@@ -108,6 +124,12 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 		return resent(stored, from.UserID, req.ConvID)
 	}
 	s.pusher.Push(members, protocol.FrameMsgPush, messageView(stored), except)
+	if title != "" {
+		s.pushChatTitle(from.UserID, conv.ID, title)
+	}
+	if chat {
+		asked = &stored
+	}
 	return sendResponse(stored), nil
 }
 
@@ -144,7 +166,7 @@ func resent(old Message, userID, convID int64) (*protocol.MsgSendResponse, error
 // checkConv 按会话类型检查能不能发：应用会话、全员禁言、单聊对方停用或互相看不到。
 func (s *Service) checkConv(ctx context.Context, conv Conv, me Member) error {
 	switch conv.Type {
-	case protocol.ConvTypeApp: // AI 助手的会话由「AI 助手」交付项接上，接上前一律不能发
+	case protocol.ConvTypeApp: // AI 对话里提问不走这里
 		return fail(http.StatusForbidden, protocol.CodeForbidden, "这个会话不能回复", nil)
 	case protocol.ConvTypeGroup:
 		if conv.MuteAll && me.Role == protocol.ConvRoleMember {

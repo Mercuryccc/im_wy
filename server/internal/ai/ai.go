@@ -34,7 +34,8 @@ type Config struct {
 	Settings Settings
 	Auditor  auth.Auditor
 	Spaces   Spaces
-	KV       KV            // 今天用掉的 token、结束了的任务
+	KV       KV // 今天用掉的 token、结束了的任务
+	Limiter  im.Limiter
 	Sender   *im.AppSender // 写入回答
 	Pusher   Pusher
 	Log      *slog.Logger     // 可空
@@ -96,7 +97,7 @@ func New(c Config) *Service {
 		c.Log = slog.Default()
 	}
 	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now), longest: generateMax,
-		tasks: tasks{live: map[string]*task{}}}
+		tasks: tasks{held: map[int64]int{}, live: map[string]*task{}}}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }

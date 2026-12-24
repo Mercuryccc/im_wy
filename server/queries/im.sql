@@ -319,3 +319,6 @@ LIMIT 1;
 
 -- name: SetConvTitle :exec
 UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?;
+
+-- name: SetFirstTitle :execrows
+UPDATE conversations SET title = ? WHERE id = ? AND title = '';

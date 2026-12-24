@@ -88,6 +88,8 @@ type Config struct {
 	Apps Apps
 	// Spaces 不设时群的变化不通知文件库。
 	Spaces Spaces
+	// AI 不设时 AI 对话里不能提问。
+	AI Assistant
 	// OnGroupMembers 不为 nil 时，在建群、解散和群成员变化提交后调用（降级模式的地址表按同群成员算范围）。
 	OnGroupMembers func(convID int64)
 	// Certs 是设备证书；不设时不接受补传降级消息。
@@ -107,6 +109,7 @@ type Service struct {
 	files        Files
 	apps         Apps
 	spaces       Spaces
+	ai           Assistant
 	groupMembers func(convID int64)
 	certs        Certs
 	syncing      sync.Map // 正在处理 sync.offline 的连接
@@ -120,7 +123,7 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, apps: cfg.Apps, spaces: cfg.Spaces,
+	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, apps: cfg.Apps, spaces: cfg.Spaces, ai: cfg.AI,
 		settings: cfg.Settings, certs: cfg.Certs, now: cfg.Now, log: cfg.Log}
 	if s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())

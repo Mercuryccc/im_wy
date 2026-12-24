@@ -839,6 +839,14 @@ func (s *Server) aiHandleChatDelete(c *gin.Context) {
 		return
 	}
 	maxSeq := int64(len(cv.msgs))
+	if maxSeq == 0 { // 本来就不在列表里：只去掉标题，下次新建时再用
+		if ch.title != "" {
+			ch.title, ch.renamed, cv.title = "", false, ""
+			s.pushEvent([]int64{u.id}, protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: cv.id})
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
 	if ch.deleted && maxSeq <= ch.hiddenSeq {
 		c.Status(http.StatusNoContent)
 		return

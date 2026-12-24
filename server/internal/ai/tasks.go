@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"im/server/internal/im"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
 
@@ -21,14 +24,22 @@ import (
 // 没结束的只在内存里，服务重启就没有了；结束的在 Redis 里留 1 小时。
 
 const (
+	tasksMax   = 3 // 每人同时没结束的
 	taskKeep   = time.Hour
 	pieceEvery = 100 * time.Millisecond // 模型的输出隔这么久合并成一个片段
 	finishMax  = 30 * time.Second       // 结束时查额度、写回答最多这么久
 )
 
+// limitTasks 是每人每分钟发起 20 次。
+var limitTasks = kv.Limit{Count: 20, Per: time.Minute}
+
+// system 是给模型的说明，和用户的内容分开放。
+const system = "你是单位内部即时通讯系统里的 AI 助手，默认用简体中文回答，格式用 Markdown。你只能回答问题，不能替用户发消息、查系统或做别的操作。不知道的直接说不知道，不要编造。"
+
 // tasks 是没结束的任务。
 type tasks struct {
 	mu   sync.Mutex
+	held map[int64]int // 每人占着几个名额：没结束的，和正在写入提问的
 	live map[string]*task
 }
 
@@ -38,16 +49,26 @@ func (r *tasks) get(id string) *task {
 	return r.live[id]
 }
 
+func (r *tasks) free(uid int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.held[uid]--; r.held[uid] <= 0 {
+		delete(r.held, uid)
+	}
+}
+
 // task 是一个任务。推送都在 mu 里做，终端收到的顺序和生成的一致。
 type task struct {
 	s    *Service
 	uid  int64
 	stop context.CancelFunc
+	done chan struct{} // 写完正式消息以后关闭
 
 	mu    sync.Mutex
 	v     protocol.AITask // GET 返回的就是它
 	buf   string          // 还没推的文字
 	timer *time.Timer
+	drop  bool // 对话删除了，已经生成的不写进去
 }
 
 // kept 是存在 Redis 里的任务。
@@ -56,10 +77,52 @@ type kept struct {
 	Task   protocol.AITask `json:"task"`
 }
 
-// launch 开始回答 q，马上返回。
+// Ask 检查 uid 现在能不能在 AI 对话里提问，能就占住一个任务的名额。提问写好以后调返回的函数开始回答；没有写成时传 nil，让出名额。
+func (s *Service) Ask(ctx context.Context, uid int64, modelID string) (func(q *im.Message), error) {
+	if err := s.reserve(ctx, uid, protocol.AIFeatureChat, modelID); err != nil {
+		return nil, err
+	}
+	return func(q *im.Message) {
+		if q == nil {
+			s.tasks.free(uid)
+			return
+		}
+		s.launch(q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: modelID, Messages: []Message{{"system", system}, {"user", q.ContentText}}})
+	}, nil
+}
+
+// reserve 检查能不能再发起一个任务，能就占住一个名额，结束或不用了要 free。
+func (s *Service) reserve(ctx context.Context, uid int64, feature, modelID string) error {
+	if err := s.Check(ctx, uid, feature, modelID); err != nil {
+		return err
+	}
+	s.tasks.mu.Lock()
+	full := s.tasks.held[uid] >= tasksMax
+	if !full {
+		s.tasks.held[uid]++
+	}
+	s.tasks.mu.Unlock()
+	if full {
+		return tooFast("前面的问题还没有回答完，请稍后再试", 5*time.Second)
+	}
+	ok, wait, err := s.Limiter.Allow(ctx, "ai.task", strconv.FormatInt(uid, 10), limitTasks, s.Now())
+	if err != nil {
+		s.Log.WarnContext(ctx, "限频出错，放行", "name", "ai.task", "err", err)
+	} else if !ok {
+		s.tasks.free(uid)
+		return tooFast("问得太快了，请稍后再试", wait)
+	}
+	return nil
+}
+
+func tooFast(msg string, wait time.Duration) *Error {
+	return fail(http.StatusTooManyRequests, protocol.CodeRateLimited, msg, map[string]any{"retry_after": max(1, int(math.Ceil(wait.Seconds())))})
+}
+
+// launch 开始回答 q，名额已经占好。
 func (s *Service) launch(q *im.Message, call Call) *task {
 	ctx, cancel := context.WithCancel(context.Background()) // 提问的人断线了也继续
-	t := &task{s: s, uid: call.UserID, stop: cancel, v: protocol.AITask{TaskID: "ait_" + rand.Text(), Feature: call.Feature, ConvID: q.ConvID,
+	t := &task{s: s, uid: call.UserID, stop: cancel, done: make(chan struct{}), v: protocol.AITask{TaskID: "ait_" + rand.Text(), Feature: call.Feature, ConvID: q.ConvID,
 		ReplyTo: &protocol.AIReplyTo{MsgID: q.ID.String(), Seq: q.Seq, SenderID: q.SenderID}, State: protocol.AITaskQueued, CreatedAt: s.now()}}
 	s.tasks.mu.Lock()
 	s.tasks.live[t.v.TaskID] = t
@@ -142,6 +205,7 @@ func (t *task) view() *protocol.AITask {
 
 // finish 推结束帧，把回答写成正式消息，存下结果。
 func (t *task) finish(err error, stopped bool) {
+	defer close(t.done)
 	s := t.s
 	ctx, cancel := context.WithTimeout(context.Background(), finishMax)
 	defer cancel()
@@ -167,11 +231,12 @@ func (t *task) finish(err error, stopped bool) {
 	}
 	d := t.delta()
 	d.Err, d.QuotaUsedPct = t.v.Err, pct
+	s.tasks.free(t.uid) // 收到结束帧就能接着问
 	t.push(d)
-	v := t.v
+	v, drop := t.v, t.drop
 	t.mu.Unlock()
 
-	if strings.TrimSpace(v.Text) != "" {
+	if !drop && strings.TrimSpace(v.Text) != "" {
 		s.answer(ctx, t.uid, v)
 	}
 	raw, err := json.Marshal(kept{t.uid, v})
@@ -235,4 +300,43 @@ func (s *Service) Task(ctx context.Context, uid int64, id string) (*protocol.AIT
 		return nil, errNoTask()
 	}
 	return &k.Task, nil
+}
+
+// StopTask 停止任务，已经生成的部分写好以后返回；已经结束的返回当前状态。
+func (s *Service) StopTask(ctx context.Context, uid int64, id string) (*protocol.AITask, error) {
+	t := s.tasks.get(id)
+	if t == nil || t.uid != uid {
+		return s.Task(ctx, uid, id)
+	}
+	t.stop()
+	t.wait(ctx)
+	return t.view(), nil
+}
+
+func (t *task) wait(ctx context.Context) {
+	select {
+	case <-t.done:
+	case <-ctx.Done():
+	}
+}
+
+// StopChat 停下 uid 在这个对话里没结束的任务，已经生成的不写进对话；都停下以后才返回。
+func (s *Service) StopChat(ctx context.Context, uid, convID int64) {
+	var list []*task
+	s.tasks.mu.Lock()
+	for _, t := range s.tasks.live {
+		if t.uid == uid && t.v.ConvID == convID {
+			list = append(list, t)
+		}
+	}
+	s.tasks.mu.Unlock()
+	for _, t := range list {
+		t.mu.Lock()
+		t.drop = true
+		t.mu.Unlock()
+		t.stop()
+	}
+	for _, t := range list {
+		t.wait(ctx)
+	}
 }

@@ -212,7 +212,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | `seq` 不大于 `local_max_seq` | 重复推送，丢弃；本地有同一 `id` 但没有序号的降级消息时，按 [offline.md](offline.md) 合并 |
 
 - `kind` 为 `system` 时更新本地会话资料：成员、群名、公告、全员禁言、群主、角色；`user_ids` 含本人的 `member_removed` 把本人状态改为 `removed`，本人发起的 `member_left` 改为 `left`，`group_dissolved` 改为 `dissolved`，之后不能再发消息。字段不够时重新取会话详情。
-- `system` 的 `recall`：把 `msg_id` 对应的原消息换成撤回提示，删除本地缓存的原内容（[messages.md](messages.md#system)）。本地还没有原消息时也要记下 `msg_id`：撤回之前发出的历史、补拉请求，响应可能晚到、还带着原文，入库时去掉。
+- `system` 的 `recall`：把 `msg_id` 对应的原消息换成撤回提示，删除本地缓存的原内容，`content` 和 `ai` 一起清（[messages.md](messages.md#system)）。本地还没有原消息时也要记下 `msg_id`：撤回之前发出的历史、补拉请求，响应可能晚到、还带着原文，入库时去掉。
 - 不是本人发的、不是 `system` 的消息，且该会话当前不在屏幕上时，未读数加 1；`mentions` 含本人或 `mention_all` 为 true 时记下 `mention_seq`。
 - 提醒：开了免打扰的会话不弹窗、不响铃；@本人、@所有人、群公告（`group_notice`）仍提醒，提醒未读见「msg\_remind」。
 
@@ -256,7 +256,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 
 - 只返回本人可见范围内的消息：seq 大于 `joined_seq`，已退出时不大于 `left_seq`（[http/convs.md](http/convs.md#可见范围)）。`after_seq` 小于 `joined_seq` 时从 `joined_seq` 之后开始。
 - 第一条的 seq 可能大于 `after_seq + 1`（更早的已过保留期被清理）；客户端以返回结果为准，不再当作缺口。
-- 已撤回的消息照常返回，不带 `content`，带 `recalled`。
+- 已撤回的消息照常返回，不带 `content` 和 `ai`，带 `recalled`。
 
 错误：
 
@@ -509,7 +509,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
     - 用户能访问但所在消息已撤回的文件也回 `not_found`。
     - 绑定文件或为本会话新建文件记录，和写消息在同一事务里：消息没写成时不留记录；两条消息同时绑定同一个文件时，后写的改为新建记录。
     - 检索文本：`image`、`file` 是文件名，`sticker` 没有。
-  - 接上前的限制：应用会话一律回 `forbidden`，`content.mention_apps` 不为空时回 `invalid_request`（`fields` 为 `unsupported`，待确认 4），都由「AI 助手」相关交付项接上。
+  - AI 对话里可以提问（[http/ai.md](http/ai.md)），其他应用会话一律回 `forbidden`。接上前的限制：`content.mention_apps` 不为空时回 `invalid_request`（`fields` 为 `unsupported`，待确认 4），由「AI 助手」相关交付项接上。
   - 限频按「频率限制」表，计数放 Redis；Redis 不可用时放行，记服务日志。
 - `sync.convs`：
   - 排序先置顶，再按最后一条消息的时间倒序；没有消息的群按建群时间排，时间相同的按会话 ID 倒序。

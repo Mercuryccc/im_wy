@@ -374,7 +374,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/ai/models` | 只列本人可选的模型：首选排第一，`default` 为 true；down 的列出但 `available` 为 false；停用的不列；公网模型只在总开关开、`allow_public` 为 true、本人在开放范围内时列出。`feature` 不合法返回 `invalid_request` |
 | `GET`、`POST /api/v1/ai/chats` | 列表：只列本人有消息、没删除（或删除后又有新消息）的 AI 对话，按最后一条消息倒序分页。新建：已有空对话时直接返回它（200），否则新建 `type=app` 的会话（201），每分钟最多 20 次 |
 | `PATCH /api/v1/ai/chats/{conv_id}` | 标题去掉首尾空白后须 1 到 30 字；不是本人的 AI 对话返回 `not_found`；推 `ai_chat_updated` 给本人全部终端；重命名过的不再自动取标题 |
-| `DELETE /api/v1/ai/chats/{conv_id}` | 记 `hidden_seq` 为当前最大序号，停止本人在该对话里未结束的任务（不写回答），推 `conv_settings`，返回 204；重复删除也是 204 |
+| `DELETE /api/v1/ai/chats/{conv_id}` | 记 `hidden_seq` 为当前最大序号，停止本人在该对话里未结束的任务（不写回答），推 `conv_settings`，返回 204；重复删除也是 204。还没有消息的对话只去掉重命名的标题（推 `ai_chat_updated`，`title` 为空），下次新建时仍返回它 |
 | 在 AI 对话里提问（`msg.send`）、群里 @AI 助手 | 发前检查不通过时不写入提问；第一个提问自动取前 20 字作标题；群里带入最近 20 条消息、提醒提问人；不能回答时只给提问人的终端推一帧 `error`。AI 对话里只能发文字，否则 `invalid_request`（`fields.kind` 为 `ai_text_only`） |
 | `POST /api/v1/ai/chat/regenerate` | 提问须是本人 AI 对话里本人发的、未撤回的文字，否则 `not_found`；可按 chat 或 kb 模式回答；新回答追加为新消息，`ai.reply_to` 指向原提问 |
 | `POST /api/v1/ai/summary` | 不是会话成员返回 `not_member`。`unread` 指本人已读位置之后、别人发的、本人能看到的消息；`today` 从北京时间当天 0 点起算。没有消息返回 `ai_no_content`。最多取最近 2000 条。结果只推给发起终端，是模板文字：条数、参与人和最后 3 条消息 |
@@ -439,7 +439,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST …/forward` | 有逐条转发（`each`）和合并转发（`merged`）两种模式，同一个请求 `id` 24 小时内只执行一次，内容不同返回 409。有不能转发的消息返回 400，`details.msg_ids` 列出它们；消息不在本会话或看不到返回 404。<br>每个目标单独检查，失败原因放在这个目标的 `err` 里（`not_member`、`conv_muted`、`peer_disabled`，应用会话返回 `forbidden`）。<br>图片、文件、表情为目标会话新建文件记录；AI 回答转成 markdown，`ai.forwarded` 为 true；合并转发生成一条 `chat_record`，标题按 messages.md。每人每分钟 20 次，超过返回 429 |
 | `GET …/reads`、`GET …/files`、`GET /api/v1/convs/common-groups` | reads 返回在会话中成员的已读位置；files 返回 file 消息，按时间倒序，用通用的 cursor 分页；common-groups 只算双方都在群里的群聊 |
 | `msg.send`（补充） | 先统一检查能不能发：已退出、被移出、群已解散的返回 `not_member`，普通应用的会话返回 `forbidden`。<br>文字消息的 @ 和引用只认在会话中的成员；`mention_apps` 只能在群里 @AI 助手（应用 ID 1），否则 `invalid_request`。<br>`image`、`file`、`sticker` 要求文件存在、本人有权引用，图片按扩展名判断是不是 JPG、PNG、GIF、WebP、BMP，表情不超过 1 MB；入库时补全文件名、大小和类型。本会话里还没被消息引用的聊天文件直接用，其他情况为本会话新建文件记录（表情总是新建）。<br>AI 对话只能发文字（`fields.kind` 为 `ai_text_only`），写入后开始回答，见「AI 助手」 |
-| `msg.recall` | 本人在 2 分钟内可以撤回自己的消息，超时返回 `recall_expired`，`details.limit_seconds` 为 120；群主、群管理员随时能撤回本群任何人的消息。已撤回的再撤回，返回原来的撤回信息。撤回后生成 `recall` 事件，推给在会话中的成员，撤回人自己的终端在响应之后收到；消息里的文件不能再引用 |
+| `msg.recall` | 本人在 2 分钟内可以撤回自己的消息，超时返回 `recall_expired`，`details.limit_seconds` 为 120；群主、群管理员随时能撤回本群任何人的消息。已撤回的再撤回，返回原来的撤回信息。撤回后生成 `recall` 事件，推给在会话中的成员，撤回人自己的终端在响应之后收到；`content` 和 `ai` 都不再返回，消息里的文件不能再引用 |
 | `conv.watch` | `conv_id` 必填，缺少时返回 `invalid_request`。每个连接只记一个会话，0 表示不再看。打开了这个会话的连接，在别人 `read.mark` 时立即收到 `read.push` 的 `members` |
 | 推送顺序 | 处理一个请求期间推给本连接的帧，在这个请求的 `res` 之后发出 |
 

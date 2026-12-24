@@ -32,6 +32,14 @@ func (p *pool) take(id int64, limit int) bool {
 	return true
 }
 
+// room 报告现在占得到位置或排得进去。
+func (p *pool) room(id int64, limit int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	l := p.lane(id)
+	return l.busy < limit || len(l.queue) < queueMax
+}
+
 // wait 占一个位置，没有空位时排队，轮到才返回；位置变了就调 moved，每秒最多一次。返回 nil 时用完要 release。
 func (p *pool) wait(ctx context.Context, id int64, limit int, moved func(pos int)) error {
 	if p.take(id, limit) {

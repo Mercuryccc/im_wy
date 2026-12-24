@@ -20,10 +20,19 @@ import (
 
 // AI 对话：本人和 AI 助手的会话，一人可以有多个，各带标题（docs/api/http/ai.md「AI 对话」）。
 
+// Assistant 回答 AI 对话里的提问，由 ai.Service 实现。
+type Assistant interface {
+	// Ask 检查这个人现在能不能提问，能就占住一个任务的名额。提问写好以后调 begin 开始回答；没有写成时传 nil，让出名额。
+	Ask(ctx context.Context, userID int64, modelID string) (begin func(q *Message), err error)
+	// StopChat 停下这个人在这个对话里没结束的任务，已经生成的不写进对话；都停下以后才返回。
+	StopChat(ctx context.Context, userID, convID int64)
+}
+
 const (
-	chatTitleMax = 30
-	chatsPage    = 50
-	chatsPageMax = 200
+	chatTitleMax  = 30
+	chatAutoTitle = 20 // 自动取标题时取提问的前几个字
+	chatsPage     = 50
+	chatsPageMax  = 200
 )
 
 // limitNewChat 是每人每分钟新建 20 个。
@@ -135,8 +144,24 @@ func (s *Service) setChatTitle(ctx context.Context, userID, convID int64, title 
 	if err := s.store.q.SetConvTitle(ctx, db.SetConvTitleParams{Title: title, UpdatedAt: s.now().UTC(), ID: convID}); err != nil {
 		return err
 	}
-	s.pusher.Push([]int64{userID}, protocol.FrameEventPush, protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: convID, Title: title}, nil)
+	s.pushChatTitle(userID, convID, title)
 	return nil
+}
+
+func (s *Service) pushChatTitle(userID, convID int64, title string) {
+	s.pusher.Push([]int64{userID}, protocol.FrameEventPush, protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: convID, Title: title}, nil)
+}
+
+// autoTitle 是写入第一个提问时调的 prepare：对话还没有标题就取提问的前 20 个字，存进 *title 由调用方推送。
+func (s *Service) autoTitle(convID int64, title *string) prepareFunc {
+	return func(ctx context.Context, q *db.Queries, m *Message) error {
+		v := truncate(strings.Join(strings.Fields(m.ContentText), " "), chatAutoTitle)
+		n, err := q.SetFirstTitle(ctx, db.SetFirstTitleParams{Title: v, ID: convID})
+		if n > 0 {
+			*title = v
+		}
+		return err
+	}
 }
 
 // DeleteAIChat 从本人的列表里移除，消息留到保留期；已经删除过的什么也不做。
@@ -150,6 +175,9 @@ func (s *Service) DeleteAIChat(ctx context.Context, userID, convID int64) error 
 		return s.setChatTitle(ctx, userID, convID, "")
 	case !(ConvItem{Conv: c, Member: me}).listed():
 		return nil
+	}
+	if s.ai != nil {
+		s.ai.StopChat(ctx, userID, convID)
 	}
 	hidden := true
 	_, err = s.SetSettings(ctx, userID, convID, protocol.ConvSettingsRequest{Hidden: &hidden})
