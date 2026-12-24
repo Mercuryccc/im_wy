@@ -12,15 +12,17 @@ import { AdminCard, SegButtons, confirmDanger, failResult, okResult } from '../.
 import DeptPicker from '../org/DeptPicker.vue'
 import SettingRow from '../org/SettingRow.vue'
 import type { DeptStore } from '../org/useDepts'
+import { dropGone } from './draft'
 
 interface Form {
   enabled: boolean
   range: { all: boolean; dept_ids: number[] }
 }
 
-defineProps<{ store: DeptStore }>()
+const props = defineProps<{ store: DeptStore }>()
 const RANGES = [{ key: true, label: '所有群' }, { key: false, label: '指定部门的群' }] as const
 const NAMES: Record<keyof Form, string> = { enabled: '允许添加群机器人', range: '哪些群可以用' }
+const GONE = '选的部门有的已经删除，请重新选'
 
 const saved = shallowRef<RobotSettings>()
 const form = ref<Form>()
@@ -46,7 +48,8 @@ async function run(work: () => Promise<void>): Promise<void> {
   try {
     await work()
   } catch (e) {
-    failResult(reasonOf(e, { 'dept_ids.required': '至少选一个部门', 'dept_ids.not_found': '选的部门有的已经删除，请重新选' }))
+    const reason = reasonOf(e, { 'dept_ids.required': '至少选一个部门', 'dept_ids.not_found': GONE })
+    failResult((reason === GONE && (await dropGone(form.value!.range, saved.value!.dept_ids, props.store))) || reason)
   } finally {
     busy.value = false
   }

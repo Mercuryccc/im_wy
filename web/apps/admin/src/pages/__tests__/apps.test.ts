@@ -232,6 +232,37 @@ describe('修改应用', () => {
     expect(patched()).toEqual([{ contact: '运维组' }])
   })
 
+  it('去掉能力时别人也改了能力，还清空了它的设置：不把旧的群、“没有后端”改回去', async () => {
+    const groups = { group_ids: [1031], groups: [{ id: 1031, name: '监控告警群' }] }
+    const cases: Array<[Partial<OpenApp>, string, Partial<OpenApp>]> = [
+      [{ scopes: ['msg:send', 'file:upload'], ...groups }, '发消息（通知和卡片消息）', { scopes: ['msg:send', 'file:upload', 'contact:read'], group_ids: [], groups: [] }],
+      [{ scopes: ['sso:login', 'file:upload'], sso_protocol: 'oidc', oidc_public_client: true, redirect_uris: ['https://a.unit.local/cb'] }, '单点登录（OIDC / CAS）', { scopes: ['sso:login', 'contact:read'], oidc_public_client: false }],
+    ]
+    for (const [over, label, theirs] of cases) {
+      apps[1] = app({ id: 7, name: '备份脚本', ...over })
+      await backup()
+      await click('.panel .el-checkbox', label)
+      apps[1] = { ...apps[1]!, ...theirs }
+      await click('.panel button', '保存')
+      await shows('请核对后重新修改')
+      expect(saving().disabled).toBe(true)
+      expect(patched()).toEqual([])
+    }
+  })
+
+  it('去掉“发消息”以后别人清空了群，换凭证时取到最新的：再勾回来不带出旧的群', async () => {
+    apps[1] = { ...apps[1]!, group_ids: [1031], groups: [{ id: 1031, name: '监控告警群' }] }
+    await backup()
+    await click('.panel .el-checkbox', '发消息（通知和卡片消息）')
+    apps[1] = { ...apps[1]!, group_ids: [], groups: [] }
+    await click('.panel button', '轮换凭证')
+    await click('.el-message-box button', '取消')
+    await click('.panel .el-checkbox', '发消息（通知和卡片消息）')
+    await fill('部门和联系人', '运维组')
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ contact: '运维组' }])
+  })
+
   it('别人刚加的群跟着“发消息”一起去掉', async () => {
     await backup()
     await click('.panel .el-checkbox', '发消息（通知和卡片消息）')

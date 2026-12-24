@@ -11,6 +11,7 @@ vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client
 
 const PUT = 'PUT /admin/robots/settings'
 const squash = (s?: string | null): string => (s ?? '').replace(/\s+/g, ' ').trim()
+const text = (sel: string): string => squash(document.querySelector(sel)?.textContent)
 const cells = (): string[] => [...document.querySelectorAll('.robots tbody tr')].map((r) => [...r.querySelectorAll('td')].map((c) => squash(c.textContent)).join('|'))
 const box = (): string => squash([...document.querySelectorAll('.el-message-box')].filter(visible).at(-1)?.textContent)
 const tabNames = (): string[] => [...document.querySelectorAll('[role="tab"]')].map((t) => squash(t.textContent))
@@ -136,6 +137,24 @@ describe('全局设置', () => {
     expect(sent(PUT)).toHaveLength(0)
     await shows('“哪些群可以用”已换成最新的')
     expect(pageText()).toContain('综合办公室')
+  })
+
+  it('选的部门刚被删了：重新取部门，写明是哪一个并去掉，原来就选着的留着', async () => {
+    now = robotSettings({ scope: 'depts', dept_ids: [3], depts: [{ id: 3, name: '信息技术部' }] })
+    await show()
+    await click('input', '可以用群机器人的部门')
+    await click('.el-tree-node__content', '综合办公室')
+    on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => ![3, 4].includes(d.id)) }))
+    on(PUT, () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { dept_ids: 'not_found' } })
+    })
+    const before = sent('GET /admin/depts').length
+    await click('.stack button', '保存范围')
+    expect(sent(PUT)).toEqual([{ enabled: true, scope: 'depts', dept_ids: [3, 4] }])
+    await shows('“综合办公室”已被删除，请重新选')
+    expect(sent('GET /admin/depts')).toHaveLength(before + 1)
+    expect(document.querySelectorAll('.stack .el-button--primary')).toHaveLength(0) // 只剩原来选着的，没有要保存的
+    expect(text('.depts')).toContain('信息技术部')
   })
 
   it('没有取到时可以重新加载', async () => {

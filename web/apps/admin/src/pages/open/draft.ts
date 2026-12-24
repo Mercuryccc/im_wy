@@ -122,20 +122,22 @@ function saveErrors(e: unknown): Problems {
 export const showsSSO = (d: Draft, errors: Problems): boolean => hasSSO(d) || !!(errors.redirect_uris || errors.logout_url || errors.home_url)
 
 /**
- * 没有保存成功：返回写在各项下面的说明；对不上哪一项、或那一项现在没有显示的，用提示条说。
- * 有部门刚被别人删了时重新取部门树，去掉它并写明是哪一个，其他内容留着；原来就选着的（kept）服务端允许留。
+ * 选的部门刚被别人删了：重新取部门树，从 range 里去掉它，返回写明是哪一个的说明；原来就选着的（kept）服务端允许留。
+ * 没有取到、或都还在时不动，返回空字符串。
  */
+export async function dropGone(range: { dept_ids: number[] }, kept: number[], store: DeptStore): Promise<string> {
+  const names = new Map(range.dept_ids.map((id) => [id, store.path(id)]))
+  await store.load()
+  const gone = [...names.keys()].filter((id) => !kept.includes(id) && !store.byId.value.has(id))
+  if (store.error.value || !gone.length) return ''
+  range.dept_ids = range.dept_ids.filter((id) => !gone.includes(id))
+  return `“${gone.map((id) => names.get(id)).join('”“')}”已被删除，请重新选`
+}
+
+/** 没有保存成功：返回写在各项下面的说明；对不上哪一项、或那一项现在没有显示的，用提示条说。kept 是原来就选着的部门。 */
 export async function explain(e: unknown, d: Draft, store: DeptStore, kept: number[] = []): Promise<Problems> {
   const errors = saveErrors(e)
-  if (errors.visible_scope === DEPT_GONE) {
-    const names = new Map(d.visible_scope.dept_ids.map((id) => [id, store.path(id)]))
-    await store.load()
-    const gone = [...names.keys()].filter((id) => !kept.includes(id) && !store.byId.value.has(id))
-    if (!store.error.value && gone.length) {
-      d.visible_scope.dept_ids = d.visible_scope.dept_ids.filter((id) => !gone.includes(id))
-      errors.visible_scope = `“${gone.map((id) => names.get(id)).join('”“')}”已被删除，请重新选`
-    }
-  }
+  if (errors.visible_scope === DEPT_GONE) errors.visible_scope = (await dropGone(d.visible_scope, kept, store)) || DEPT_GONE
   const hidden: Partial<Record<keyof Draft, boolean>> = { group_ids: !d.scopes.includes('msg:send'), sso_protocol: !showsSSO(d, errors), oidc_public_client: !showsSSO(d, errors) }
   const unseen = (Object.keys(errors) as Array<keyof Draft>).filter((k) => hidden[k] || !(k in FIELD_NAMES))
   if (unseen.length) failResult(`没有保存：${unseen.map((k) => `${FIELD_NAMES[k] ?? k}${errors[k]}`).join('；')}`)

@@ -38,14 +38,15 @@ defineExpose({ dirty, saving, rotating })
 
 /**
  * 换成最新的：没改过的项跟着变，正在改的留着；两边都改了的用最新的并说明。返回还能提交的项，要重新核对时没有。
- * 和最新的一样的项不动：整理时清掉的协议、群还在表单里，重新勾选时要接着用。
+ * 和最新的一样、别人也没有改过的项不动：整理时清掉的协议、群还在表单里，重新勾选时要接着用。别人改过的不能留着旧的，不然下次保存会改回去。
  */
 function sync(latest: OpenApp): { patch?: Partial<Draft>; stop: boolean } {
   const mine = tidy(draft.value)
   const merged = compare(latest, mine)
   const keys = Object.keys(mine) as Array<keyof Draft>
+  const [was, now] = [draftOf(base.value), draftOf(latest)]
   base.value = latest
-  draft.value = { ...draft.value, ...Object.fromEntries(keys.filter((k) => !same(mine[k], merged.next[k])).map((k) => [k, merged.next[k]])) }
+  draft.value = { ...draft.value, ...Object.fromEntries(keys.filter((k) => !same(mine[k], merged.next[k]) || !same(was[k], now[k])).map((k) => [k, merged.next[k]])) }
   // 换成最新的以后重新整理：去掉“发消息”时，别人刚加的群要一起清掉
   const { patch } = compare(latest)
   if (merged.clash.length) failResult(changedByOthers('这个应用', { patch, clash: merged.clash }, (k) => FIELD_NAMES[k]))
