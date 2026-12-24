@@ -42,6 +42,7 @@ type AppRecord struct {
 type AppDetail struct {
 	AppID      int64  `json:"app_id"`
 	AppName    string `json:"app_name"`
+	Attempts   int    `json:"attempts"`
 	ErrorCode  string `json:"error_code"`
 	Event      string `json:"event"`
 	HTTPStatus int    `json:"http_status"`
