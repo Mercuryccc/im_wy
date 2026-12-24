@@ -66,9 +66,10 @@ export interface StoredMessage {
   p2p?: P2PState
 }
 
-/** AI 对话里的提问：用哪个模型，不带时用首选。 */
+/** AI 对话里的提问：用哪个模型，不带时用首选；带 kb 的是问文件库，space_ids 不填为全部有权限的空间。 */
 export interface AskOptions {
   model_id?: string
+  kb?: { space_ids?: number[] }
 }
 
 /** 降级消息在本机的状态。 */

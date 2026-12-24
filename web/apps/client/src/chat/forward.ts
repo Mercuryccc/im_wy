@@ -70,15 +70,10 @@ export interface ForwardOutcome {
   badIds?: string[]
 }
 
-/**
- * 一次转发。没有得到结果（断网、服务端出错）时再点一次用同一个请求 ID，服务端不会重复写；
- * 得到结果后重试没发出去的目标，或者改了内容，是一次新的请求，换新的 ID。
- */
-export function createForward(convId: number, mode: ConvForwardRequest['mode']) {
-  let last: { id: string; key: string } | undefined
+/** 目标是联系人的先取或建单聊；建过的记着。 */
+function createResolver() {
   const directs = new Map<number, number>()
-
-  async function resolve(t: ForwardTarget): Promise<{ target: ForwardTarget; convId?: number; problem?: string }> {
+  return async function resolve(t: ForwardTarget): Promise<{ target: ForwardTarget; convId?: number; problem?: string }> {
     const known = t.convId ?? directs.get(t.userId!)
     if (known) return { target: t, convId: known }
     try {
@@ -89,6 +84,33 @@ export function createForward(convId: number, mode: ConvForwardRequest['mode']) 
       return { target: t, problem: e instanceof ApiError ? e.msg || '无法发起单聊' : '网络连接失败，没有发出去' }
     }
   }
+}
+
+/** 转发一份会话总结（ai.md「POST /api/v1/ai/forward」）：要么全部写入，要么一个都没写。没得到结果时重试，每个会话仍用同一个消息 ID。 */
+export function createSummaryForward(taskId: string) {
+  const resolve = createResolver()
+  const msgIds = new Map<number, string>()
+  return async function send(_msgIds: string[], targets: ForwardTarget[]): Promise<ForwardOutcome> {
+    const list = await Promise.all(targets.map(resolve))
+    const ids = list.flatMap((t) => (t.convId ? [t.convId] : []))
+    if (!ids.length) return { results: list }
+    for (const id of ids) if (!msgIds.has(id)) msgIds.set(id, uuid7())
+    try {
+      await im.ai.forward({ task_id: taskId, targets: ids.map((id) => ({ conv_id: id, msg_id: msgIds.get(id)! })) })
+      return { results: list.map(({ target, problem }) => ({ target, problem })) }
+    } catch (e) {
+      return { problem: forwardError(e).problem }
+    }
+  }
+}
+
+/**
+ * 一次转发。没有得到结果（断网、服务端出错）时再点一次用同一个请求 ID，服务端不会重复写；
+ * 得到结果后重试没发出去的目标，或者改了内容，是一次新的请求，换新的 ID。
+ */
+export function createForward(convId: number, mode: ConvForwardRequest['mode']) {
+  let last: { id: string; key: string } | undefined
+  const resolve = createResolver()
 
   return async function send(msgIds: string[], targets: ForwardTarget[]): Promise<ForwardOutcome> {
     const list = await Promise.all(targets.map(resolve))
