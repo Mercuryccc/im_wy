@@ -38,7 +38,7 @@ func (s *Server) aiHandleSummary(c *gin.Context) {
 		return
 	}
 	cv := s.convs[req.ConvID]
-	if cv == nil || cv.members[u.id] == nil {
+	if cv == nil || cv.members[u.id] == nil || !convActive(cv.members[u.id]) {
 		reply(c, 0, nil, aiNotMember())
 		return
 	}
@@ -169,7 +169,7 @@ func (s *Server) aiHandleWriting(c *gin.Context) {
 	var ctx, last string
 	if req.Action == protocol.AIWriteReply {
 		cv := s.convs[req.ConvID]
-		if cv == nil || cv.members[u.id] == nil {
+		if cv == nil || cv.members[u.id] == nil || !convActive(cv.members[u.id]) {
 			reply(c, 0, nil, aiNotMember())
 			return
 		}

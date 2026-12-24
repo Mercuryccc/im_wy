@@ -2,6 +2,7 @@ package im
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -24,16 +25,35 @@ type Line struct {
 	Text string
 }
 
-const linesLoad = 200 // Lines 最多往前看这么多条
+// Span 是会话里的一段：序号在 (From, Before) 里的消息。
+type Span struct {
+	ConvID, From, Before int64
+	Since                time.Time // 只要这以后的
+	Except               int64     // 不要这个人发的
+}
 
-// Lines 返回序号在 (from, before) 里最近的 n 条，按序号升序；系统事件和已撤回的不算。
-func (r Reader) Lines(ctx context.Context, convID, from, before int64, n int) ([]Line, error) {
-	msgs, err := r.MessagesBefore(ctx, convID, from, before, linesLoad)
-	if err != nil {
-		return nil, err
+// Lines 返回 sp 里最近的 n 条，按序号升序；系统事件和已撤回的不算。
+func (r Reader) Lines(ctx context.Context, sp Span, n int) ([]Line, error) {
+	var out []Line
+	for page := min(max(n, 200), 500); ; {
+		msgs, err := r.MessagesBefore(ctx, sp.ConvID, sp.From, sp.Before, page)
+		if err != nil || len(msgs) == 0 {
+			return out, err
+		}
+		sp.Before = msgs[0].Seq
+		early := func(m Message) bool { return m.CreatedAt.Before(sp.Since) }
+		end := len(msgs) < page || !slices.ContainsFunc(msgs, func(m Message) bool { return !early(m) })
+		msgs = slices.DeleteFunc(msgs, func(m Message) bool {
+			return PlainText(m) == "" || early(m) || m.SenderKind == protocol.SenderUser && m.SenderID == sp.Except
+		})
+		lines, err := r.lines(ctx, msgs[max(0, len(msgs)+len(out)-n):])
+		if err != nil {
+			return nil, err
+		}
+		if out = append(lines, out...); end || len(out) == n {
+			return out, nil
+		}
 	}
-	msgs = slices.DeleteFunc(msgs, func(m Message) bool { return PlainText(m) == "" })
-	return r.lines(ctx, msgs[max(0, len(msgs)-n):])
 }
 
 // Line 返回会话里的消息 id；没有、已撤回或是系统事件时返回 nil。
@@ -61,13 +81,21 @@ func (r Reader) lines(ctx context.Context, msgs []Message) ([]Line, error) {
 	return out, nil
 }
 
-// PlainText 是消息里能带给 AI 的文字：图片和文件只有“[图片]”“[文件] 文件名”，链接和卡片是标题；系统事件和已撤回的为空。
+// PlainText 是消息里能带给 AI 的文字：图片和文件只有“[图片]”“[文件] 文件名”，链接是标题，卡片是标题和字段；系统事件和已撤回的为空。
 func PlainText(m Message) string {
 	switch {
 	case m.RecalledAt != nil || m.Kind == protocol.MsgKindSystem:
 		return ""
 	case hasFile(m.Kind) || m.Kind == protocol.MsgKindChatRecord:
 		return summary(m)
+	case m.Kind == protocol.MsgKindCard:
+		var c protocol.CardContent
+		_ = json.Unmarshal(m.Content, &c)
+		out := m.ContentText
+		for _, f := range c.Fields {
+			out += "\n" + f.Label + "：" + f.Value
+		}
+		return out
 	}
 	return m.ContentText
 }

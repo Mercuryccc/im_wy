@@ -82,6 +82,10 @@ type task struct {
 	drop  bool // 对话删除了，已经生成的不写进去
 	gone  bool // 提问撤回了，已经生成的不推、不写、不留
 
+	// 没有提问的任务才有：结果只给一个终端，不写进会话。
+	device string
+	sum    *protocol.AISummaryMeta
+
 	// 群里的提问才有。
 	asker   *im.Member  // 提问人在群里的身份
 	lines   int         // 带上了几条群消息
@@ -138,19 +142,25 @@ func tooFast(msg string, wait time.Duration) *Error {
 }
 
 // launch 开始回答 q，名额已经占好。asker 只有群里的提问才有。
-func (s *Service) launch(q *im.Message, call Call, asker *im.Member) *task {
+func (s *Service) launch(q *im.Message, call Call, asker *im.Member) *protocol.AITaskStarted {
+	t := &task{asker: asker, v: protocol.AITask{ConvID: q.ConvID, ReplyTo: replyTo(q)}}
+	return s.start(t, call, func(ctx context.Context) error { return t.run(ctx, q, call) })
+}
+
+// start 开始任务 t，名额已经占好。
+func (s *Service) start(t *task, call Call, run func(context.Context) error) *protocol.AITaskStarted {
 	ctx, cancel := context.WithCancel(context.Background()) // 提问的人断线了也继续
-	t := &task{s: s, uid: call.UserID, stop: cancel, done: make(chan struct{}), asker: asker, v: protocol.AITask{TaskID: newTaskID(), Feature: call.Feature,
-		ConvID: q.ConvID, ReplyTo: replyTo(q), State: protocol.AITaskQueued, CreatedAt: s.now()}}
+	t.s, t.uid, t.stop, t.done = s, call.UserID, cancel, make(chan struct{})
+	t.v.TaskID, t.v.Feature, t.v.State, t.v.CreatedAt = newTaskID(), call.Feature, protocol.AITaskQueued, s.now()
 	s.tasks.mu.Lock()
 	s.tasks.live[t.v.TaskID] = t
 	s.tasks.mu.Unlock()
 	go func() {
 		defer cancel()
-		err := guard(func() error { return t.run(ctx, q, call) })
+		err := guard(func() error { return run(ctx) })
 		t.finish(err, ctx.Err() != nil)
 	}()
-	return t
+	return &protocol.AITaskStarted{TaskID: t.v.TaskID, State: protocol.AITaskQueued}
 }
 
 // guard 把 fn 里的崩溃变成错误：只结束这一个任务，聊天不受影响。
@@ -166,15 +176,20 @@ func guard(fn func() error) (err error) {
 // run 拼好要发的内容再生成。
 func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 	if t.asker != nil {
-		call.Prompt = func(ctx context.Context) ([]Message, error) { return t.groupPrompt(ctx, q) }
+		call.Prompt = func(ctx context.Context, short bool) ([]Message, error) { return t.groupPrompt(ctx, q, short) }
 	} else {
 		call, err = t.chatPrompt(ctx, q, call)
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = t.s.Run(ctx, call, t.sink())
 	}
-	return t.s.Run(ctx, call, Sink{Queued: t.queued, Start: t.started, Text: t.wrote})
+	if t.asker == nil && call.Prompt != nil && errors.Is(err, errRefused) {
+		return interrupted("模型没有接受这次请求，可能是这个对话太长了，请新开一个对话")
+	}
+	return err
 }
+
+func (t *task) sink() Sink { return Sink{Queued: t.queued, Start: t.started, Text: t.wrote} }
 
 func (t *task) queued(pos int) {
 	t.mu.Lock()
@@ -189,7 +204,10 @@ func (t *task) queued(pos int) {
 func (t *task) started(used protocol.AIModelUsed) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.v.State, t.v.QueuePos, t.v.Model, t.v.MsgID = protocol.AITaskStreaming, 0, &used, im.NewMsgID(t.s.now()).String()
+	t.v.State, t.v.QueuePos, t.v.Model = protocol.AITaskStreaming, 0, &used
+	if t.v.ReplyTo != nil {
+		t.v.MsgID = im.NewMsgID(t.s.now()).String()
+	}
 	d := t.delta()
 	d.Model, d.ReplyTo = t.v.Model, t.v.ReplyTo
 	t.push(d)
@@ -223,10 +241,14 @@ func (t *task) flush() {
 }
 
 func (t *task) delta() protocol.AIDelta {
-	return protocol.AIDelta{TaskID: t.v.TaskID, Feature: t.v.Feature, ConvID: t.v.ConvID, MsgID: t.v.MsgID, State: t.v.State, ChunkNo: t.v.ChunkNo}
+	return protocol.AIDelta{TaskID: t.v.TaskID, Feature: t.v.Feature, Action: t.v.Action, ConvID: t.v.ConvID, MsgID: t.v.MsgID, State: t.v.State, ChunkNo: t.v.ChunkNo}
 }
 
 func (t *task) push(d protocol.AIDelta) {
+	if t.v.ReplyTo == nil {
+		t.s.Pusher.PushDevices([]string{t.device}, protocol.FrameAIDelta, d)
+		return
+	}
 	t.s.Pusher.Push(t.audience(d.State), protocol.FrameAIDelta, d, nil)
 }
 
@@ -237,7 +259,7 @@ func (t *task) view() *protocol.AITask {
 	return &v
 }
 
-// finish 推结束帧，把回答写成正式消息，存下结果。
+// finish 推结束帧，把回答写成正式消息，存下结果。没有提问的，结果放在结束帧里。
 func (t *task) finish(err error, stopped bool) {
 	defer close(t.done)
 	s := t.s
@@ -255,18 +277,21 @@ func (t *task) finish(err error, stopped bool) {
 	}
 	if t.v.Model != nil && !t.gone {
 		t.v.AI = &protocol.AIMessageMeta{TaskID: t.v.TaskID, Feature: t.v.Feature, Model: *t.v.Model, Finish: t.v.State, ReplyTo: t.v.ReplyTo,
-			ContextMsgCount: t.lines}
+			ContextMsgCount: t.lines, Summary: t.sum}
 	}
 	d := t.delta()
 	if d.Err, d.QuotaUsedPct = t.v.Err, pct; d.Err != nil {
 		d.ReplyTo = t.v.ReplyTo // 可能还没有推过别的帧
+	}
+	if t.v.ReplyTo == nil && t.v.AI != nil {
+		d.Result = &protocol.AITaskResult{Text: t.v.Text, AI: *t.v.AI}
 	}
 	s.tasks.free(t.uid) // 收到结束帧就能接着问
 	t.push(d)
 	v, drop := t.v, t.drop
 	t.mu.Unlock()
 
-	if !drop && strings.TrimSpace(v.Text) != "" && !t.answer(ctx, v) {
+	if !drop && v.ReplyTo != nil && strings.TrimSpace(v.Text) != "" && !t.answer(ctx, v) {
 		v.Text, v.AI = "", nil
 		t.mu.Lock()
 		t.v.Text, t.v.AI = "", nil

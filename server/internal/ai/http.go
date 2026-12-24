@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 )
@@ -21,11 +22,11 @@ type Handler struct {
 	svc      *Service
 	login    gin.HandlerFunc
 	sysadmin []gin.HandlerFunc
-	user     func(*gin.Context) int64
+	user     func(*gin.Context) auth.Principal
 }
 
-// NewHandler 返回 Handler：login 检查登录，sysadmin 只放行系统管理员（admin.Handler.SysadminOnly），user 从请求上下文取当前用户 ID（由 auth 提供）。
-func NewHandler(svc *Service, login gin.HandlerFunc, sysadmin []gin.HandlerFunc, user func(*gin.Context) int64) *Handler {
+// NewHandler 返回 Handler：login 检查登录，sysadmin 只放行系统管理员（admin.Handler.SysadminOnly），user 从请求上下文取当前用户（auth.CurrentPrincipal）。
+func NewHandler(svc *Service, login gin.HandlerFunc, sysadmin []gin.HandlerFunc, user func(*gin.Context) auth.Principal) *Handler {
 	return &Handler{svc: svc, login: login, sysadmin: sysadmin, user: user}
 }
 
@@ -39,6 +40,11 @@ func (h *Handler) Register(r *gin.Engine) {
 	u.POST("/chat/regenerate", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AIRegenerateRequest) (any, error) {
 			return h.svc.Regenerate(c.Request.Context(), who.UserID, req)
+		})
+	}))
+	u.POST("/summary", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AISummaryRequest) (any, error) {
+			return h.svc.Summarize(c.Request.Context(), who, req)
 		})
 	}))
 	u.GET("/tasks/:task_id", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
@@ -85,7 +91,8 @@ func (h *Handler) Register(r *gin.Engine) {
 
 func (h *Handler) handle(status int, fn func(c *gin.Context, who Actor) (any, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		v, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
+		p := h.user(c)
+		v, err := fn(c, Actor{UserID: p.UserID, DeviceID: p.DeviceID, IP: c.ClientIP()})
 		switch {
 		case err != nil:
 			writeError(c, err)

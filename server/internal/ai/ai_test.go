@@ -68,16 +68,16 @@ func newEnv(t *testing.T) *env {
 	}
 	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Spaces: e, KV: e.kv, Now: func() time.Time { return e.now },
 		Limiter: &e.frames, Sender: im.NewAppSender(e.chats, nil), Chats: im.Reader{Store: e.chats, Directory: people{}, Apps: people{}}, Pusher: &e.frames})
-	user := func(c *gin.Context) int64 {
+	user := func(c *gin.Context) auth.Principal {
 		id, _ := strconv.ParseInt(c.GetHeader("X-Test-User"), 10, 64)
-		return id
+		return auth.Principal{UserID: id, DeviceID: fmt.Sprintf("dv_%d", id)}
 	}
 	h := NewHandler(e.svc, func(c *gin.Context) {
-		if user(c) == 0 {
+		if user(c).UserID == 0 {
 			c.AbortWithStatus(http.StatusUnauthorized)
 		}
 	}, []gin.HandlerFunc{func(c *gin.Context) {
-		if user(c) != boss {
+		if user(c).UserID != boss {
 			c.AbortWithStatus(http.StatusForbidden)
 		}
 	}}, user)

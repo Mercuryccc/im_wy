@@ -284,8 +284,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		adminH.SetLimiter(rl)
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false), adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		openH.SetLimiter(rl)
-		aiH := ai.NewHandler(aiSvc, authH.RequireLogin(false), adminH.SysadminOnly(),
-			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		aiH := ai.NewHandler(aiSvc, authH.RequireLogin(false), adminH.SysadminOnly(), auth.CurrentPrincipal)
 		issuer := cfg.SSOIssuer
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {
 			issuer = authority.PublicAddress(cfg.HTTPSAddr)

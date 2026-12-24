@@ -57,6 +57,7 @@ type KV interface {
 // Pusher 推送给在线终端，由 gateway.Server 实现。
 type Pusher interface {
 	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
+	PushDevices(deviceIDs []string, t string, d any)
 }
 
 // Spaces 列出一个人能打开的文件库空间，由 space.Service 实现。
@@ -106,8 +107,9 @@ func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Milliseco
 
 // Actor 是发起请求的人；后台接口里是系统管理员。
 type Actor struct {
-	UserID int64
-	IP     string
+	UserID   int64
+	DeviceID string
+	IP       string
 }
 
 func (a Actor) entry(action, target, label, summary string, detail map[string]any) auth.AuditEntry {

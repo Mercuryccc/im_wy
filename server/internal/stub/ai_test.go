@@ -355,7 +355,7 @@ func TestAIKBAskFile(t *testing.T) {
 }
 
 func TestAISummaryAndForward(t *testing.T) {
-	_, srv := aiServer(t)
+	s, srv := aiServer(t)
 	l := login(t, srv, "IT0021", protocol.PlatformWindows)
 	c := authed(t, srv, l)
 	c2 := authed(t, srv, login(t, srv, "IT0021", protocol.PlatformAndroid))
@@ -378,6 +378,13 @@ func TestAISummaryAndForward(t *testing.T) {
 	apiErr(t, sum(2048, "unread"), http.StatusBadRequest, protocol.CodeAINoContent)
 	apiErr(t, sum(2050, "unread"), http.StatusForbidden, protocol.CodeNotMember)
 	apiErr(t, sum(1024, "week"), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	s.mu.Lock()
+	s.convs[1101].members[9].status = protocol.ConvStatusLeft
+	s.mu.Unlock()
+	apiErr(t, sum(1101, "today"), http.StatusForbidden, protocol.CodeNotMember)
+	s.mu.Lock()
+	s.convs[1101].members[9].status = ""
+	s.mu.Unlock()
 
 	// 转发总结：服务端写入目标会话，保留“由 AI 生成”标识。
 	zl := authed(t, srv, login(t, srv, "IT0012", protocol.PlatformWindows))

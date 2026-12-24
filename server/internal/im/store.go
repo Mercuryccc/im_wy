@@ -465,7 +465,7 @@ func (s *Store) MessagesAfter(ctx context.Context, convID, after, upto int64, n 
 
 // MessagesBefore 返回序号在 (from, before) 里最近的 n 条，按序号升序。
 func (s *Store) MessagesBefore(ctx context.Context, convID, from, before int64, n int) ([]Message, error) {
-	rows, err := s.q.MessagesBefore(ctx, db.MessagesBeforeParams{ConvID: convID, FromSeq: from, BeforeSeq: before, Limit: int32(n)}) //nolint:gosec // n 不超过 201
+	rows, err := s.q.MessagesBefore(ctx, db.MessagesBeforeParams{ConvID: convID, FromSeq: from, BeforeSeq: before, Limit: int32(n)}) //nolint:gosec // n 不超过 500
 	out := messagesFromDB(rows)
 	slices.Reverse(out)
 	return out, err

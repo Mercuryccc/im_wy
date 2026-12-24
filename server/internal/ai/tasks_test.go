@@ -84,6 +84,33 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 	return 0
 }
 
+// PushDevices 记下只给一个终端的帧，结束帧后面写结果和总结的范围、条数。
+func (f *frames) PushDevices(to []string, _ string, d any) {
+	v := d.(protocol.AIDelta)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.last = v.TaskID
+	s := fmt.Sprintf("%s %d %s", v.State, v.ChunkNo, v.Text)
+	if v.State == protocol.AITaskQueued {
+		s = fmt.Sprintf("排%d", v.QueuePos)
+	} else if v.Model != nil {
+		s = "开始 " + v.Model.Name
+	}
+	if v.Err != nil {
+		s += v.Err.Code
+	}
+	if r := v.Result; r != nil {
+		s += fmt.Sprintf("“%s” %s", r.Text, r.AI.Finish)
+		if x := r.AI.Summary; x != nil {
+			s += fmt.Sprintf(" %s %d %d %t", x.Range, x.ConvID, x.MsgCount, x.Truncated)
+		}
+	}
+	if v.ReplyTo != nil || v.MsgID != "" {
+		s += fmt.Sprintf(" 不对：%+v", v)
+	}
+	f.list = append(f.list, strings.Join(to, " ")+" "+s)
+}
+
 // until 等到推了含有 want 的一帧，取出并清空到现在为止的全部推送。
 func (f *frames) until(t *testing.T, want string) string {
 	t.Helper()
