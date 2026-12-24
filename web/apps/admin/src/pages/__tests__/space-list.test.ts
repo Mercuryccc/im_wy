@@ -94,7 +94,31 @@ describe('全部空间', () => {
     expect(row('IT0035').textContent).toContain('已删除')
     expect(row('IT0035').querySelectorAll('button')).toHaveLength(0)
     expect(pageText()).toContain('共 3 个')
-    expect(sent(LIST)).toHaveLength(1)
+    expect(sent(LIST)).toHaveLength(3) // 打开列表、点“删除”、确认以后各一次
+  })
+
+  it('删除前取最新的：确认框写现在的大小；确认框开着时又多了文件、恢复使用、没有了的都不删', async () => {
+    let now: Space[] = [{ ...old, used_bytes: 0 }]
+    on(LIST, () => ({ items: now }))
+    on('DELETE /spaces/66', () => undefined)
+    await open(SpaceList)
+    now = [{ ...old, used_bytes: 3 * GB }]
+    await press('IT0035', '删除')
+    await shows('现在共 3 GB）从服务器删除，不能恢复')
+    now = [{ ...old, used_bytes: 4 * GB }]
+    await typeName('王强的个人空间')
+    await shows('“王强的个人空间”（IT0035）里又有了新的文件，现在共 4 GB，请核对后再删除')
+    expect(row('IT0035').textContent).toContain('4 GB / 5 GB')
+    now = [{ ...old, state: 'active' }]
+    await press('IT0035', '删除')
+    await shows('“王强的个人空间”（IT0035）已经恢复正常使用，不能删除')
+    expect(row('IT0035').textContent).not.toContain('删除')
+    now = [old]
+    await click('button', '刷新')
+    now = []
+    await press('IT0035', '删除')
+    await shows('没有找到“王强的个人空间”（IT0035）')
+    expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
   })
 
   it('同名的已解散群空间：列表和确认框都写空间编号、建立时间和成员数，删的是点的那一个', async () => {

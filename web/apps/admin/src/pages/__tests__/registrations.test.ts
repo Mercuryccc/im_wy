@@ -82,6 +82,7 @@ describe('注册审核', () => {
     await inDialog('拒绝申请')
     await shows('服务器出错了，请稍后再试')
     expect(byText('.el-dialog button', '拒绝申请')).toBeTruthy()
+    expect(document.querySelector<HTMLTextAreaElement>('.el-dialog textarea')!.disabled).toBe(false)
     expect(sent('GET /admin/registrations')).toHaveLength(2)
   })
 
@@ -95,6 +96,7 @@ describe('注册审核', () => {
     await click('button', '拒绝')
     await inDialog('拒绝申请')
     expect((byText('.el-dialog button', '取消') as HTMLButtonElement).disabled).toBe(true)
+    expect(document.querySelector<HTMLTextAreaElement>('.el-dialog textarea')!.disabled).toBe(true)
     finish(reg({ status: 'rejected' }))
     await shows('已拒绝郑浩的申请')
     await click('.panel .el-pager li', '2')
