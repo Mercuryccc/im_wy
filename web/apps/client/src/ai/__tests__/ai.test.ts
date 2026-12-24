@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** AI 助手页的接线：和消息页之间切换、新对话、提问、重新生成、删除、可用状态。 */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, shallowRef } from 'vue' // 在下面垫 document 之前加载
+import { effectScope, nextTick, shallowRef } from 'vue' // 在下面垫 document 之前加载
 import { ApiError, WsRequestError, type StoredConversation, type StoredMessage } from '@im/core'
 import type { RowVM } from '../../chat/rows'
 
@@ -21,7 +21,7 @@ const h = vi.hoisted(() => {
       },
     })
   const ws = vi.fn<(t: string, d: Record<string, unknown>) => Promise<unknown>>()
-  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), summary: vi.fn(), task: vi.fn(), stop: vi.fn() }
+  const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), summary: vi.fn(), writing: vi.fn(), task: vi.fn(), stop: vi.fn() }
   const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [], ai, wsRequest: ws }
   const im = new Proxy(own, { get: (t, key) => (key in t ? t[key as string] : deep(`im.${String(key)}`)) })
   const emit = (name: string, v: unknown) => [...(on[name] ?? [])].forEach((cb) => cb(v as never))
@@ -40,6 +40,7 @@ const session = await import('../../im/session')
 const ai = await import('../../im/ai')
 const chats = await import('../chats')
 const { closeSummary, hasUnread, summarize, summaryOf } = await import('../summary')
+const { translateTo, useWriting } = await import('../writing')
 const { useStream } = await import('../../chat/stream')
 const { dismissToast, toasts } = await import('../../im/notify')
 
@@ -428,6 +429,64 @@ describe('会话总结', () => {
     closeSummary(8)
     await settle()
     expect([h.ai.stop.mock.calls, ai.aiTaskList.value.some((t) => t.id === 's2')]).toEqual([[['s2']], false])
+  })
+})
+
+describe('写作辅助', () => {
+  const push = (id: string, d: Record<string, unknown>) => h.emit('onPush', { t: 'ai.delta', d: { task_id: id, feature: 'writing', action: 'polish', state: 'streaming', chunk_no: 0, ...d } })
+  const model = { name: 'qwen', provider: '', is_public: false }
+  const polish = { scene: 'chat', action: 'polish', text: '原文' }
+  const started = (task_id: string) => ({ task_id, state: 'streaming' })
+  const open = () => {
+    const scope = effectScope()
+    return { scope, w: scope.run(useWriting)! }
+  }
+
+  it('结束后才能用；重新生成换一份，原来的不留；关掉时没生成完的一起停下', async () => {
+    const { scope, w } = open()
+    expect(w.vm.value).toBeUndefined()
+    h.ai.writing.mockResolvedValueOnce(started('w1'))
+    await w.run(polish)
+    push('w1', { model })
+    push('w1', { chunk_no: 1, text: '润色' })
+    expect(w.vm.value).toMatchObject({ text: '润色', status: '正在生成…', source: '内网平台 · qwen', ready: false })
+    push('w1', { state: 'done', chunk_no: 1, result: { text: '润色好的\n', ai: { model } } })
+    expect(w.vm.value).toMatchObject({ text: '润色好的', status: undefined, ready: true, stopped: false })
+    h.ai.writing.mockResolvedValueOnce(started('w2'))
+    h.ai.stop.mockResolvedValue({ task_id: 'w2', state: 'stopped', chunk_no: 0, text: '' })
+    await w.again()
+    expect([h.ai.writing.mock.calls, w.vm.value]).toMatchObject([[[polish], [polish]], { text: '', ready: false }])
+    scope.stop()
+    await settle()
+    expect([h.ai.stop.mock.calls, ai.aiTaskList.value.filter((t) => t.feature === 'writing')]).toEqual([[['w2']], []])
+  })
+
+  it('发起还没回来就换了一次：前一次回来后停下，不顶掉后面的', async () => {
+    const { scope, w } = open()
+    let first = (_: unknown): void => undefined
+    h.ai.writing.mockReturnValueOnce(new Promise((r) => (first = r))).mockResolvedValueOnce(started('w4'))
+    h.ai.stop.mockResolvedValue({ task_id: 'w3', state: 'stopped', chunk_no: 0, text: '' })
+    const slow = w.run(polish)
+    await w.run({ ...polish, action: 'shorten' })
+    first(started('w3'))
+    await slow
+    push('w4', { state: 'done', chunk_no: 0, result: { text: '缩写好的', ai: { model } } })
+    expect([w.vm.value?.text, h.ai.stop.mock.calls]).toEqual(['缩写好的', [['w3']]])
+    scope.stop()
+  })
+
+  it('没能发起、没生成成的说明原因，不能用；翻译按哪种文字多定方向', async () => {
+    const { scope, w } = open()
+    h.ai.writing.mockRejectedValueOnce(new ApiError(400, 'ai_no_content', '会话里还没有可参考的消息'))
+    await w.run({ scene: 'chat', action: 'reply', conv_id: 8 })
+    expect([w.vm.value, h.ai.status.mock.calls.length]).toMatchObject([{ problem: '会话里还没有可参考的消息', status: undefined, ready: false }, 0])
+    h.ai.writing.mockResolvedValueOnce(started('w5'))
+    await w.again()
+    push('w5', { chunk_no: 1, text: '写了一半', model })
+    push('w5', { state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } })
+    expect(w.vm.value).toMatchObject({ text: '写了一半', problem: 'AI 服务暂时不可用', ready: false })
+    scope.stop()
+    expect(['周六 20:00 发布 v2', 'The pilot release 周六', '123'].map(translateTo)).toEqual(['en', 'zh', 'zh'])
   })
 })
 

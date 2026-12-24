@@ -6,12 +6,12 @@
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
  * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
  * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
- * AI 助手的对话（回答是固定的示例，见 answerByAi）、会话总结。
- * 不模拟：限流、system 消息的完整推送范围、AI 的写作和知识库、卡片更新。
+ * AI 助手的对话（回答是固定的示例，见 answerByAi）、会话总结和写作辅助。
+ * 不模拟：限流、system 消息的完整推送范围、AI 的知识库、卡片更新。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
  */
-import type { AIDelta, AIForwardRequest, AIMessageMeta, AITask, Conv, ConvMemberRead, Message, OrgContact, SystemContent, TextContent } from '@im/protocol'
+import type { AIDelta, AIForwardRequest, AIMessageMeta, AITask, AIWritingRequest, Conv, ConvMemberRead, Message, OrgContact, SystemContent, TextContent } from '@im/protocol'
 import { APPROVAL_CARD, DEPT_GROUP_MEMBERS, GROUP_NOTICE, TODO_CARD, sampleText, textContent } from './mock-data'
 import { MOCK_DEPTS, mockUsers } from './mock-data'
 import type { MockUser } from './mock-data'
@@ -306,6 +306,13 @@ function summarizeByAi(conv: MockConv, me: MockUser, range: string): Response {
   return runAlone(me, { feature: 'summary', conv_id: conv.id }, lines.join('\n'), lines.join(), { summary: { range, conv_id: conv.id, msg_count: list.length } })
 }
 
+const WRITING: Record<string, string> = { rewrite: '改写', polish: '润色', shorten: '缩写', expand: '扩写', translate: '翻译', reply: '回复建议', draft: '起草' }
+function writeByAi(me: MockUser, req: AIWritingRequest): Response {
+  const about = req.text ?? req.instruction ?? ''
+  const text = req.action === 'reply' ? `收到，我看过以后回复。${about}` : `（示例${WRITING[req.action]}${req.target_lang ? `，目标语言 ${req.target_lang}` : ''}）${about}`
+  return runAlone(me, { feature: 'writing', action: req.action }, text, about)
+}
+
 function forwardAi(me: MockUser, req: AIForwardRequest): Response {
   const task = aiRunning.get(req.task_id ?? '')?.task
   if (!task?.ai) throw { status: 404, code: 'not_found', msg: '总结不存在或已过保留时间' }
@@ -344,6 +351,7 @@ function handleAiRequest(path: string, method: string, init: RequestInit | undef
   const body = () => JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
   if (path === '/api/v1/ai/chats' && method === 'POST') return json(view(makeConv({ id: nextConvId++, type: 'app', peer_app_id: AI_APP_ID }, [me.id]), me.id), 201)
   if (path === '/api/v1/ai/summary') return summarizeByAi(mustMember(Number(body().conv_id), me.id), me, body().range!)
+  if (path === '/api/v1/ai/writing') return writeByAi(me, body() as unknown as AIWritingRequest)
   if (path === '/api/v1/ai/forward') return forwardAi(me, body() as unknown as AIForwardRequest)
   if (path === '/api/v1/ai/chat/regenerate') {
     for (const conv of convs.values()) {

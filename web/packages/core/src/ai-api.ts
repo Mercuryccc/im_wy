@@ -9,6 +9,7 @@ import type {
   AISummaryRequest,
   AITask,
   AITaskStarted,
+  AIWritingRequest,
   Conv,
 } from '@im/protocol'
 import type { RestClient } from './rest'
@@ -52,6 +53,11 @@ export class AiApi {
   /** 总结一个会话；结果只推给本机。 */
   summary(req: AISummaryRequest): Promise<AITaskStarted> {
     return this.rest.post('/ai/summary', req)
+  }
+
+  /** 写作辅助、回复建议、公告起草；结果只推给本机。 */
+  writing(req: AIWritingRequest): Promise<AITaskStarted> {
+    return this.rest.post('/ai/writing', req)
   }
 
   /** 转发总结或 AI 回答：由服务端写入目标会话，保留“由 AI 生成”的标识。 */

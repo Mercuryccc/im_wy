@@ -237,10 +237,6 @@ function faceShape(c: StoredConversation | undefined): 'person' | 'square' | 'ai
 
 const notice = computed(() => (conv.value?.notice ? (conv.value.notice as ConvNotice) : undefined))
 
-function pending(label: string): void {
-  toast(`「${label}」还没有开放`)
-}
-
 // ---- 群信息栏、群设置 ----
 
 /** 1K 以下的窗口默认收起群信息栏，点标题栏上的按钮可以打开；换会话、窗口档位变化时回到默认。 */
@@ -816,7 +812,6 @@ function openTransferConv(id: number): void {
         @delete-sticker="deleteSticker"
         @move-sticker="moveSticker"
         @need-stickers="onNeedStickers"
-        @pending="pending"
       />
       <div
         v-else
