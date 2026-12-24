@@ -2,9 +2,11 @@ package notice
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 
+	"im/server/internal/file"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -42,6 +44,15 @@ func (s *Service) publisher(ctx context.Context, userID int64) (*publisher, erro
 		return nil, fail(http.StatusForbidden, protocol.CodeForbidden, "只有系统管理员和部门管理员可以发布公告", nil)
 	}
 	return p, nil
+}
+
+// CanPublish 报告 userID 能不能发布公告。
+func (s *Service) CanPublish(ctx context.Context, userID int64) (bool, error) {
+	_, err := s.publisher(ctx, userID)
+	if e := (*file.Error)(nil); errors.As(err, &e) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // manages 报告部门在管理范围内：被任命的部门和它们的下级部门。

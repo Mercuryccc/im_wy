@@ -25,6 +25,11 @@ func TestComposeOptions(t *testing.T) {
 	if e.call(t, root, "GET", "/compose-options", nil, 200, &o); o.DefaultPublishDept != nil {
 		t.Errorf("没有主部门的系统管理员：%+v", o)
 	}
+	for id, want := range map[int64]bool{root: true, admin: true, li: true, wang: false, zhou: false} { // 周婷管的部门已经删除
+		if ok, err := e.svc.CanPublish(t.Context(), id); err != nil || ok != want {
+			t.Errorf("%d 能不能发布 = %v %v", id, ok, err)
+		}
+	}
 	o = protocol.NoticeComposeOptions{}
 	e.call(t, li, "GET", "/compose-options", nil, 200, &o)
 	if o.CanPublishAll || len(o.ScopeDepts) != 1 || o.ScopeDepts[0].ID != 3 || o.DefaultPublishDept.ID != 3 ||

@@ -53,18 +53,9 @@ func (s *Service) Summarize(ctx context.Context, who Actor, req protocol.AISumma
 		sp.Since = time.Date(y, mon, d, 0, 0, 0, 0, zone)
 	}
 	call := Call{UserID: who.UserID, Feature: protocol.AIFeatureSummary, ModelID: req.ModelID}
-	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID); err != nil {
+	if err := s.reserveFor(ctx, call, &sp, errNothing); err != nil {
 		return nil, err
 	}
-	last, err := s.Chats.Lines(ctx, sp, 1)
-	if err == nil && len(last) == 0 {
-		err = errNothing
-	}
-	if err != nil {
-		s.tasks.free(who.UserID)
-		return nil, err
-	}
-	sp.Before = last[0].Seq + 1 // 以后来的不算
 	t := &task{device: who.DeviceID, sum: &protocol.AISummaryMeta{Range: req.Range, ConvID: req.ConvID}, v: protocol.AITask{ConvID: req.ConvID}}
 	return s.start(t, call, func(ctx context.Context) error { return t.summarize(ctx, call, sp) }), nil
 }

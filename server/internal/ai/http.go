@@ -47,6 +47,9 @@ func (h *Handler) Register(r *gin.Engine) {
 			return h.svc.Summarize(c.Request.Context(), who, req)
 		})
 	}))
+	u.POST("/writing", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AIWritingRequest) (any, error) { return h.svc.Write(c.Request.Context(), who, req) })
+	}))
 	u.GET("/tasks/:task_id", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return h.svc.Task(c.Request.Context(), who.UserID, c.Param("task_id"))
 	}))
