@@ -159,6 +159,8 @@ type Querier interface {
 	ExpiredMessages(ctx context.Context, arg ExpiredMessagesParams) ([][]byte, error)
 	ExpiredUploads(ctx context.Context, expiresAt time.Time) ([][]byte, error)
 	FailImport(ctx context.Context, arg FailImportParams) error
+	// 任务进了死信，这次运行不会再有结果。
+	FailJobRun(ctx context.Context, arg FailJobRunParams) error
 	FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
@@ -225,7 +227,7 @@ type Querier interface {
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
-	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) (int64, error)
 	// path 含自己的 ID，插入后再写。
 	InsertDepartment(ctx context.Context, arg InsertDepartmentParams) (int64, error)
 	InsertDeviceCert(ctx context.Context, arg InsertDeviceCertParams) error
@@ -327,7 +329,8 @@ type Querier interface {
 	// 锁住再查有没有人引用：秒传要先拿共享锁（GetBlobBySHA），所以查过以后不会再有新的引用。
 	LockOrphan(ctx context.Context, id []byte) (LockOrphanRow, error)
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
-	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
+	// skip 是建不了的队列，不能为空列表（NOT IN (NULL) 一条都取不到）。
+	LockOutboxBatch(ctx context.Context, arg LockOutboxBatchParams) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockPreview(ctx context.Context, id []byte) (sql.NullString, error)
 	// 锁住申请到事务结束，修改和审核不会同时进行。
@@ -467,6 +470,8 @@ type Querier interface {
 	RenameFile(ctx context.Context, arg RenameFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
+	// 死信重新投递，接着运行。
+	ReopenJobRun(ctx context.Context, id int64) error
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
 	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error

@@ -41,7 +41,8 @@ type report struct {
 	At      int64 `json:"at"`
 	Picked  int64 `json:"picked"`  // 取走过的任务里最晚产生的
 	Since   int64 `json:"since"`   // 手上的任务里最早产生的，不算重试的
-	Unacked int   `json:"unacked"` // 手上还没做完的任务数
+	Waiting int64 `json:"waiting"` // 手上还没开始处理的里最早产生的，不算重试的
+	Unacked int   `json:"unacked"` // 手上还没做完的任务数，包括还没开始的
 }
 
 // progress 是 im-worker 各队列的进度。
@@ -52,19 +53,17 @@ type progress struct {
 
 type queueProgress struct {
 	picked time.Time
-	hands  map[int]hand
-	next   int
+	hands  map[*hand]bool // 值是有没有开始处理
 }
 
-// hand 是正在处理的一个或一批任务。
+// hand 是取到手上的一个任务。
 type hand struct {
-	n     int
-	since time.Time
+	amqp.Delivery
+	q *queueProgress
 }
 
-// begin 记下开始处理队列 queue 的这些任务；处理完（无论成功、重试还是退回）调用返回的函数。
-func (p *progress) begin(queue string, ds ...amqp.Delivery) (done func()) {
-	h := hand{n: len(ds)}
+// take 记下从队列 queue 取到的一个任务。成批处理的队列会先取到很多，等着凑批或等前一批做完，这时还没有 start。
+func (p *progress) take(queue string, d amqp.Delivery) *hand {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.queues == nil {
@@ -72,24 +71,32 @@ func (p *progress) begin(queue string, ds ...amqp.Delivery) (done func()) {
 	}
 	q := p.queues[queue]
 	if q == nil {
-		q = &queueProgress{hands: map[int]hand{}}
+		q = &queueProgress{hands: map[*hand]bool{}}
 		p.queues[queue] = q
 	}
-	for _, d := range ds {
-		if d.Timestamp.After(q.picked) {
-			q.picked = d.Timestamp
-		}
-		if attempts(d.Headers) == 0 && (h.since.IsZero() || d.Timestamp.Before(h.since)) {
-			h.since = d.Timestamp
-		}
+	if d.Timestamp.After(q.picked) {
+		q.picked = d.Timestamp
 	}
-	id := q.next
-	q.next++
-	q.hands[id] = h
-	return func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		delete(q.hands, id)
+	h := &hand{Delivery: d, q: q}
+	q.hands[h] = false
+	return h
+}
+
+// start 记下开始处理这些任务。
+func (p *progress) start(hs ...*hand) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, h := range hs {
+		h.q.hands[h] = true
+	}
+}
+
+// done 记下这些任务不在手上了，无论成功、重试还是退回。
+func (p *progress) done(hs ...*hand) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, h := range hs {
+		delete(h.q.hands, h)
 	}
 }
 
@@ -97,13 +104,21 @@ func (p *progress) begin(queue string, ds ...amqp.Delivery) (done func()) {
 func (p *progress) reports(now time.Time) map[string]report {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	earliest := func(at *int64, ms int64) {
+		if *at == 0 || ms < *at {
+			*at = ms
+		}
+	}
 	out := make(map[string]report, len(p.queues))
 	for name, q := range p.queues {
-		r := report{At: now.UnixMilli(), Picked: q.picked.UnixMilli()}
-		for _, h := range q.hands {
-			r.Unacked += h.n
-			if ms := h.since.UnixMilli(); !h.since.IsZero() && (r.Since == 0 || ms < r.Since) {
-				r.Since = ms
+		r := report{At: now.UnixMilli(), Picked: q.picked.UnixMilli(), Unacked: len(q.hands)}
+		for h, started := range q.hands {
+			if attempts(h.Headers) > 0 {
+				continue
+			}
+			earliest(&r.Since, h.Timestamp.UnixMilli())
+			if !started {
+				earliest(&r.Waiting, h.Timestamp.UnixMilli())
 			}
 		}
 		out[name] = r
@@ -142,12 +157,8 @@ type Meter struct {
 	Topo Topology
 }
 
-// Queues 返回各队列的统计，按 queues 的顺序。Redis 读不了时仍返回其余数字，同时返回错误。
+// Queues 返回各队列的统计，按 queues 的顺序。RabbitMQ 或 Redis 用不了时仍返回其余数字（没投递出去的等了多久只看 MySQL），同时返回错误。
 func (m *Meter) Queues(ctx context.Context, queues []QueueConfig, now time.Time) ([]QueueStat, error) {
-	list, err := QueueStats(ctx, m.Conn, m.DB, m.Topo, queues)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := db.New(m.DB).OldestOutboxByQueue(ctx)
 	if err != nil {
 		return nil, err
@@ -156,19 +167,32 @@ func (m *Meter) Queues(ctx context.Context, queues []QueueConfig, now time.Time)
 	for _, r := range rows {
 		outbox[m.Topo.Queue(r.Queue)] = r.CreatedAt
 	}
+	list, err := QueueStats(ctx, m.Conn, m.DB, m.Topo, queues)
+	if err != nil {
+		for _, q := range queues {
+			list = append(list, protocol.MonitorQueue{Name: m.Topo.Queue(q.Name), Label: q.Label})
+		}
+		return unpublished(list, outbox, now), err
+	}
 	return m.ages(ctx, list, outbox, now)
 }
 
-// ages 给 list 补上等待时间。outbox 是各队列最早一条还没投递的任务的产生时间。
-func (m *Meter) ages(ctx context.Context, list []protocol.MonitorQueue, outbox map[string]time.Time, now time.Time) ([]QueueStat, error) {
-	since := func(t time.Time) time.Duration { return max(now.Sub(t), 0) }
+// unpublished 只按还没投递的任务算各队列的 Unfinished。outbox 是各队列最早一条的产生时间。
+func unpublished(list []protocol.MonitorQueue, outbox map[string]time.Time, now time.Time) []QueueStat {
 	out := make([]QueueStat, len(list))
 	for i, q := range list {
 		out[i].MonitorQueue = q
 		if t, ok := outbox[q.Name]; ok {
-			out[i].Unfinished = since(t)
+			out[i].Unfinished = max(now.Sub(t), 0)
 		}
 	}
+	return out
+}
+
+// ages 给 list 补上等待时间。
+func (m *Meter) ages(ctx context.Context, list []protocol.MonitorQueue, outbox map[string]time.Time, now time.Time) ([]QueueStat, error) {
+	since := func(t time.Time) time.Duration { return max(now.Sub(t), 0) }
+	out := unpublished(list, outbox, now)
 	for i := range out {
 		q := &out[i]
 		var r report
@@ -180,7 +204,13 @@ func (m *Meter) ages(ctx context.Context, list []protocol.MonitorQueue, outbox m
 			}
 		}
 		if since(time.UnixMilli(r.At)) < reportFresh {
-			q.Unacked = int64(r.Unacked)
+			if q.Unacked = int64(r.Unacked); q.Consumers == 0 {
+				// 一个任务做了 30 分钟以上，RabbitMQ 会断开通道，把它退回队列；做完才会重新连上。退回的就是手上这几个，不算在等
+				q.Ready = max(q.Ready-q.Unacked, 0)
+			}
+			if r.Waiting > 0 {
+				q.OldestSeconds = int64(since(time.UnixMilli(r.Waiting)) / time.Second)
+			}
 			if r.Since > 0 {
 				q.Unfinished = max(q.Unfinished, since(time.UnixMilli(r.Since)))
 			}
@@ -197,7 +227,7 @@ func (m *Meter) ages(ctx context.Context, list []protocol.MonitorQueue, outbox m
 		}
 		ms, _ := strconv.ParseInt(idle, 10, 64)
 		wait := since(time.UnixMilli(max(ms, r.Picked)))
-		q.OldestSeconds = int64(wait / time.Second)
+		q.OldestSeconds = max(q.OldestSeconds, int64(wait/time.Second))
 		q.Unfinished = max(q.Unfinished, wait)
 	}
 	return out, nil

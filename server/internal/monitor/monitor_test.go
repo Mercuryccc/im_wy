@@ -96,6 +96,7 @@ func (e *env) call(t *testing.T, method, path, body string, out any) int {
 // 死信：从新到旧翻页，按状态和队列筛选；重新投递用原来的任务编号；处理过的、不存在的跳过；都写操作日志。
 func TestDeadTasks(t *testing.T) {
 	e := newEnv(t)
+	e.svc.Registry.AddQueue(task.QueueConfig{Name: "file"})
 	for i := 1; i <= 3; i++ {
 		e.dead(t, i, "im.file", t0) // 时间相同的按编号
 	}
@@ -140,6 +141,7 @@ func TestDeadTasks(t *testing.T) {
 // 一个队列超过 500 条时分几批全部处理完。
 func TestDeadTasksWholeQueue(t *testing.T) {
 	e := newEnv(t)
+	e.svc.Registry.AddQueue(task.QueueConfig{Name: "file"})
 	e.dead(t, 1, "im.file", t0)
 	for range 10 { // 1024 条
 		e.exec(t, "INSERT INTO dead_tasks (queue, task_kind, task_id, payload, summary, attempts, last_error, first_failed_at, dead_at) SELECT queue, task_kind, UUID_TO_BIN(UUID()), payload, '', 5, '', first_failed_at, dead_at FROM dead_tasks")
@@ -147,6 +149,10 @@ func TestDeadTasksWholeQueue(t *testing.T) {
 	var done protocol.MonitorDeadTaskActionResponse
 	if code := e.call(t, "POST", "/dead-tasks/requeue", `{"queue":"im.file"}`, &done); code != 200 || done.Done != 1024 || len(e.audit.got) != 1 {
 		t.Errorf("= %d %+v，日志 %d 条", code, done, len(e.audit.got))
+	}
+	e.exec(t, "UPDATE dead_tasks SET queue = 'im.gone', status = 'pending'")
+	if code := e.call(t, "POST", "/dead-tasks/requeue", `{"queue":"im.gone"}`, &done); code != 200 || done.Done != 0 || done.Skipped != 500 {
+		t.Errorf("没有登记的队列 = %d %+v", code, done)
 	}
 }
 
