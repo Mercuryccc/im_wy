@@ -44,9 +44,7 @@ func (f *fake) Unread(_ context.Context, userID int64) (int, error) {
 	return f.unread[userID], f.err("unread")
 }
 
-func (f *fake) SSOSettings(context.Context) (protocol.SSOSettings, error) {
-	return protocol.SSOSettings{WorkbenchLoginEnabled: f.on}, f.err("settings")
-}
+func (f *fake) WorkbenchLogin(context.Context) (bool, error) { return f.on, f.err("settings") }
 
 func (f *fake) OnWorkbench(_ context.Context, userID, appID int64) (out []protocol.OpenApp, err error) {
 	for _, a := range f.systems[userID] {

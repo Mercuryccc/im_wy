@@ -94,9 +94,15 @@ func (s *Service) RobotSettings(ctx context.Context) (protocol.RobotSettings, er
 	return get(ctx, s.q.GetSetting, groupRobots, defaultRobots())
 }
 
-// SSOSettings 是统一认证设置。
-func (s *Service) SSOSettings(ctx context.Context) (protocol.SSOSettings, error) {
-	return get(ctx, s.q.GetSetting, groupSSO, defaultSSO())
+// SSOSettings 是统一认证设置，用 q 读：单点登录会话在事务里读它，不能另要一条连接。
+func (s *Service) SSOSettings(ctx context.Context, q *db.Queries) (protocol.SSOSettings, error) {
+	return get(ctx, q.GetSetting, groupSSO, defaultSSO())
+}
+
+// WorkbenchLogin 是“从工作台免密打开”的开关。
+func (s *Service) WorkbenchLogin(ctx context.Context) (bool, error) {
+	v, err := s.SSOSettings(ctx, s.q)
+	return v.WorkbenchLoginEnabled, err
 }
 
 func defaultSSO() protocol.SSOSettings {

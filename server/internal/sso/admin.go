@@ -43,7 +43,7 @@ func (a Actor) entry(action, summary string, detail map[string]any) auth.AuditEn
 
 // overview 是统一认证页的全部数据，issuer 是签发方。
 func (s *Service) overview(ctx context.Context, issuer string) (*protocol.SSOOverview, error) {
-	st, err := s.Sessions.settings.SSOSettings(ctx)
+	st, err := s.Sessions.settings.SSOSettings(ctx, s.q)
 	if err != nil {
 		return nil, err
 	}
