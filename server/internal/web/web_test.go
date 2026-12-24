@@ -77,7 +77,7 @@ func TestSite(t *testing.T) {
 	// 没有的脚本、接口和目录外的文件都是 JSON 404，不回退到网页
 	for _, p := range []string{"/assets/main-old.js", "/assets/", "/admin/assets/old.js", "/admin/index.htm", "/nope", "/secret.txt", "/assets/../../secret.txt",
 		"/admin/..%2f..%2fsecret.txt", "/api/v1/nope", "/api/v1/notices/88", "/open/v1/nope", "/oauth2/authorize", "/cas/login"} {
-		if w := do(http.MethodGet, p); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"not_found"`) || w.Header().Get("Cache-Control") == forever || w.Header().Get("Content-Security-Policy") == httpapi.PolicyPage {
+		if w := do(http.MethodGet, p); w.Code != http.StatusNotFound || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") || w.Header().Get("Cache-Control") == forever || w.Header().Get("Content-Security-Policy") == httpapi.PolicyPage {
 			t.Errorf("%s = %d %q %v", p, w.Code, w.Body, w.Header())
 		}
 	}
