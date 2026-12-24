@@ -279,6 +279,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			})
 		adminH.SetLimiter(rl)
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false), adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		openH.SetLimiter(rl)
 		// 任务都在 im-worker 里执行；这里登记同样的一份，只用来列出队列和定时任务。
 		var indexer *search.Indexer
 		if index != nil {

@@ -1,14 +1,20 @@
 package open
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"im/server/internal/file"
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 const inspect = `{"name":" 巡检脚本 ","desc":"机房巡检","contact":"信息技术部","scopes":["msg:send","msg:send"],"visible_scope":{"all":false,"dept_ids":[3,3],"user_ids":[]},
@@ -58,6 +64,63 @@ func TestCreateApp(t *testing.T) {
 		t.Errorf("没有登记成的不写操作日志：%d 条", len(e.audits))
 	}
 	e.call(t, "POST", "", `{"name":"`+strings.Repeat("长", maxBodyBytes/3)+`"}`, 413, nil)
+}
+
+// 事务里不再向连接池要第二条连接：同时来的请求一多，那样会把连接占满、互相等死。
+func TestOneConnection(t *testing.T) {
+	e := newEnv(t)
+	e.conn.SetMaxOpenConns(1)
+	app, _ := e.register(t, inspect)
+	one := fmt.Sprintf("/%d", app.App.ID)
+	e.call(t, "PATCH", one, `{"visible_scope":{"dept_ids":[4],"user_ids":[21]},"group_ids":[1031]}`, 200, nil)
+	e.call(t, "POST", one+"/rotate-secret", "", 200, nil)
+	e.call(t, "POST", one+"/disable", "", 200, nil)
+	made, path := e.robot(t, `{"name":"告警机器人","format":"wecom"}`)
+	robot := fmt.Sprintf("/%d", made.Robot.ID)
+	e.as(t, wang, "PATCH", alarmRobots+robot, `{"desc":"值班"}`, 200, nil)
+	e.as(t, wang, "POST", alarmRobots+robot+"/reset-key", "", 200, nil)
+	e.hook(t, path, pushText, 404, "not_found")
+	e.as(t, li, "POST", adminRobots+robot+"/disable", "", 200, nil)
+	e.as(t, li, "POST", adminRobots+robot+"/enable", "", 200, nil)
+	e.as(t, wang, "DELETE", alarmRobots+robot, "", 204, nil)
+	// 不相干的人、没有的群：照样不占着连接
+	e.as(t, chen, "POST", alarmRobots, `{"name":"a","format":"native"}`, 403, nil)
+	e.as(t, li, "POST", alarmRobots, `{"name":"a","format":"native"}`, 403, nil)
+	e.as(t, li, "POST", "/convs/99999/robots", `{"name":"a","format":"native"}`, 404, nil)
+}
+
+// 不是群主、群管理员的人不锁群：群里正在发消息、群被锁着的时候也马上回绝。
+func TestStrangerDoesNotLock(t *testing.T) {
+	e := newEnv(t)
+	tx, err := e.conn.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec("SELECT id FROM conversations WHERE id = ? FOR UPDATE", alarm); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for _, user := range []int64{li, chen} {
+		var fail *Error
+		if _, err := e.svc.CreateRobot(ctx, Actor{UserID: user}, alarm, "", protocol.RobotCreateRequest{Name: "a", Format: "native"}); !errors.As(err, &fail) || fail.Status != 403 {
+			t.Errorf("用户 %d = %v", user, err)
+		}
+	}
+}
+
+func TestRobotManageLimit(t *testing.T) {
+	e := newEnv(t)
+	h := NewHandler(e.svc, func(*gin.Context) {}, nil, func(*gin.Context) int64 { return e.me })
+	h.SetLimiter(ratelimit.New(e, nil, nil))
+	e.h = httpapi.NewRouter(h.Register)
+	e.busy = "robot.manage"
+	if code := e.as(t, wang, "POST", alarmRobots, `{"name":"a","format":"native"}`, 429, nil); code != "rate_limited" {
+		t.Errorf("添加 = %s", code)
+	}
+	e.as(t, wang, "DELETE", alarmRobots+"/1", "", 429, nil)
+	e.as(t, wang, "GET", alarmRobots, "", 200, nil) // 看列表不限
 }
 
 func TestCreateAppInvalid(t *testing.T) {

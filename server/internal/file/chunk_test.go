@@ -137,6 +137,31 @@ func TestChunksAndComplete(t *testing.T) {
 	}
 }
 
+// 完成上传和秒传应答的事务里不再向连接池要第二条连接：同时传完的文件一多，那样会把连接占满、互相等死。
+func TestCompleteOneConnection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	data := randBytes(100)
+	req := protocol.UploadCreateRequest{Name: "备份.zip", Size: int64(len(data)), SHA256: hexSum(data), Purpose: "chat", ConvID: e.group(t, map[int64]string{1: "active"})}
+	e.conn.SetMaxOpenConns(1)
+	up, _, err := e.svc.CreateUpload(ctx, 1, req)
+	if err == nil {
+		_, err = e.put(1, up, data, 0)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := e.svc.CompleteUpload(ctx, 1, up.UploadID); err != nil || done.File == nil {
+		t.Fatalf("完成 = %+v，%v", done, err)
+	}
+	if up, _, err = e.svc.CreateUpload(ctx, 1, req); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := e.svc.Proof(ctx, 1, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)}); err != nil || done.File == nil {
+		t.Errorf("秒传 = %+v，%v", done, err)
+	}
+}
+
 // 上传期间后台改了文件策略：完成时按新的检查，不合的被拒绝；会话和块都留着，策略改回来可以直接完成。
 func TestCompleteChecksPolicyAgain(t *testing.T) {
 	e := newEnv(t)
