@@ -239,12 +239,8 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 		return nil, nil, nil, err
 	}
 	var cookie SSOCookie
-	if dev.Platform == protocol.PlatformWeb {
-		if u.MustChangePassword { // 改密以前不建立；浏览器里要是别人的会话，还是要结束
-			err = s.endSSO(ctx, tx, SSOEnd{Cookie: ssoCookie, Reason: SSOEndSwitched, IP: ip})
-		} else {
-			cookie, err = s.chatSSO(ctx, tx, SSOChatLogin{UserID: u.ID, DeviceID: deviceID, Cookie: ssoCookie, IP: ip, At: now})
-		}
+	if dev.Platform == protocol.PlatformWeb && !u.MustChangePassword {
+		cookie, err = s.chatSSO(ctx, tx, SSOChatLogin{UserID: u.ID, DeviceID: deviceID, Cookie: ssoCookie, IP: ip, At: now})
 		if err != nil {
 			return nil, nil, nil, err
 		}

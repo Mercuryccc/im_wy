@@ -127,8 +127,8 @@ func TestChatLogin(t *testing.T) {
 	if e.login(t, "IT0035", "web", "", b.sso).sso != "" {
 		t.Error("要先改密码的不应建立会话")
 	}
-	e.alive(t, false, b.sso)
-	e.ended(t, "switched", false, 1)
+	e.alive(t, true, b.sso) // 也不动浏览器里原有的
+	e.ended(t, "", false, 0)
 }
 
 // 触发单点退出的各种情况（docs/api/sso.md「单点退出 · 触发」）。
