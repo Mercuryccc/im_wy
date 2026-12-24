@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, shallowRef, watch, type DefineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import VirtualList from '../VirtualList.vue'
@@ -213,6 +213,26 @@ describe('虚拟列表', () => {
     await wrapper.setProps({ items: items(61) })
     await flushPromises()
     expect(el.scrollTop).toBe(20 * 64)
+  })
+
+  it('上方的卡片一缩一伸：变高时位置被浏览器往上收，下一帧之前又变矮了，仍贴底', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    const [, resized] = resizeObservers()
+    const height = (h: number) => {
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(h)
+      el.scrollTop = Math.min(el.scrollTop, 60 * 64 - h)
+      resized!([])
+    }
+    height(600)
+    await nextFrame()
+    height(700)
+    height(500)
+    await nextFrame()
+    await flushPromises()
+    expect(el.scrollTop).toBe(60 * 64)
+    expect(lastEvent(wrapper, 'bottom')).toBe(true)
   })
 
   it('卸载时不再回头按行下标取数据，清单和行一起换掉也不报错', async () => {
