@@ -321,6 +321,8 @@ type Querier interface {
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
 	// 对账：每天（UTC，按最后修改时间）应当进知识库的文件数，不含回收站里的。
 	KBDays(ctx context.Context, toTime time.Time) ([]KBDaysRow, error)
+	// 文件记录所在的目录项、它现在的版本，和这个文件的知识库状态（还没排进队列时为空）。
+	KBFile(ctx context.Context, fileID int64) (KBFileRow, error)
 	KBFileCount(ctx context.Context) (int64, error)
 	KBStates(ctx context.Context, arg KBStatesParams) ([]KBStatesRow, error)
 	// 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。

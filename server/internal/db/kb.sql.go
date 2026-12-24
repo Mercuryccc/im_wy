@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 )
@@ -192,6 +193,35 @@ func (q *Queries) KBDays(ctx context.Context, toTime time.Time) ([]KBDaysRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const kBFile = `-- name: KBFile :one
+SELECT e.id, e.file_id, j.status, j.skip_reason
+FROM space_file_versions v
+JOIN space_entries e ON e.id = v.entry_id
+LEFT JOIN ai_index_jobs j ON j.entry_id = e.id AND j.file_id = v.file_id
+WHERE v.file_id = ? AND e.trash_id IS NULL
+LIMIT 1
+`
+
+type KBFileRow struct {
+	ID         int64
+	FileID     sql.NullInt64
+	Status     sql.NullString
+	SkipReason sql.NullString
+}
+
+// 文件记录所在的目录项、它现在的版本，和这个文件的知识库状态（还没排进队列时为空）。
+func (q *Queries) KBFile(ctx context.Context, fileID int64) (KBFileRow, error) {
+	row := q.db.QueryRowContext(ctx, kBFile, fileID)
+	var i KBFileRow
+	err := row.Scan(
+		&i.ID,
+		&i.FileID,
+		&i.Status,
+		&i.SkipReason,
+	)
+	return i, err
 }
 
 const kBFileCount = `-- name: KBFileCount :one
