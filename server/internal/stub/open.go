@@ -26,6 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 )
 
@@ -79,7 +80,7 @@ func openRoutes(s *Server, pub *gin.RouterGroup) {
 	pub.GET("/open/v1/contacts/users", s.openUsers)
 	pub.GET("/open/v1/contacts/users/:user_id", s.openUser)
 	pub.POST("/open/v1/contacts/users/resolve", s.openResolve)
-	pub.POST("/open/v1/files", s.openUpload)
+	pub.POST("/open/v1/files", httpapi.BodyWithin(httpapi.UploadTimeout), s.openUpload)
 }
 
 // openCall 是一次开放接口调用：写响应头 X-Request-Id、按开放接口的格式写结果，并记一条调用记录。

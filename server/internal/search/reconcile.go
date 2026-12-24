@@ -27,7 +27,18 @@ const (
 	repairAlways = 100
 
 	drainMax = 20 * time.Minute // 等建索引队列做完，最多等这么久
+
+	// Elasticsearch 连得上但不回应时，这一次就算没做成，不能占着定时任务队列到任务期限，让后面的哈希链校验一直等。
+	probeMax = time.Minute     // 开始前先看它回不回应
+	stepMax  = 5 * time.Minute // 之后每一步（比一个索引的数量、比一天、写一批）
 )
+
+// within 给一步限时。
+func within[T any](ctx context.Context, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	return fn(ctx)
+}
 
 // deleteVersion 比文档的任何版本都大，删除多余的文档用；删掉的 ID 不会再用。
 const deleteVersion = 1 << 62
@@ -72,10 +83,15 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 		return task.Result{Partial: true, Summary: "建索引的任务积压太多，这次没有对账，做完后下次再对",
 			Stats: map[string]any{"indices_checked": 0, "missing": 0, "extra": 0, "repaired": 0, "reindex_needed": 0, "items": []protocol.MonitorReconcileItem{}}}, nil
 	}
-	if err := s.x.ensureTemplates(ctx); err != nil {
+	if _, err := within(ctx, s.probeMax, func(ctx context.Context) (layout, error) {
+		if err := s.x.ensureTemplates(ctx); err != nil { // 建好以后不再发请求，所以还要看一次索引
+			return layout{}, err
+		}
+		return s.x.layout(ctx, messages)
+	}); err != nil {
 		return task.Result{}, err
 	}
-	left, err := s.purgeLeft(ctx)
+	left, err := within(ctx, PurgeTimeout, s.purgeLeft)
 	if err != nil {
 		return task.Result{}, err
 	}
@@ -83,7 +99,7 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	missing, extra, repaired, failed := int64(0), left, left, int64(0)
 	reindex := 0
 	for _, f := range []*family{messages, files, notices} { // 人员索引每天整份重写，不用对
-		l, err := s.x.layout(ctx, f)
+		l, err := within(ctx, s.stepMax, func(ctx context.Context) (layout, error) { return s.x.layout(ctx, f) })
 		if err != nil {
 			return task.Result{}, err
 		}
@@ -167,7 +183,7 @@ func (s *Indexer) reconcileIndex(ctx context.Context, f *family, name, period st
 	}
 	got := map[string]tally{}
 	if name != "" {
-		if got, err = s.x.days(ctx, f, name, to); err != nil {
+		if got, err = within(ctx, s.stepMax, func(ctx context.Context) (map[string]tally, error) { return s.x.days(ctx, f, name, to) }); err != nil {
 			return it, 0, 0, err
 		}
 	}
@@ -226,7 +242,7 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 	}
 	got := map[string]state{}
 	if name != "" { // 还没有这个索引时，补写会把它建出来
-		if got, err = s.x.states(ctx, f, name, from, to); err != nil {
+		if got, err = within(ctx, s.stepMax, func(ctx context.Context) (map[string]state, error) { return s.x.states(ctx, f, name, from, to) }); err != nil {
 			return 0, 0, 0, 0, err
 		}
 	}
@@ -237,7 +253,7 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 		if err := s.loadBroken(ctx, f, b, byKey, keys); err != nil {
 			return err
 		}
-		errs, err := s.x.write(ctx, b.docs)
+		errs, err := within(ctx, s.stepMax, func(ctx context.Context) ([]error, error) { return s.x.write(ctx, b.docs) })
 		if err != nil {
 			return err
 		}

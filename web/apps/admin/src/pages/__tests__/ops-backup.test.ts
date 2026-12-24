@@ -97,5 +97,15 @@ describe('集群与备份 · 备份', () => {
     await click('button', '重试')
     expect(pageText()).not.toContain('没有取到')
     expect(pageText()).toContain('server-a')
+    // 以前取到过的：写明是什么时候的，不再用颜色表示现在的状态
+    bad = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    await shows('最新的集群状态没有取到，下面是今天 10:42 的；最新的备份记录没有取到，下面是今天 10:42 的。过一会儿会自动再取。')
+    expect([...document.querySelectorAll('.node, .link, .witness .status-tag, .switch .status-tag')].map((e) => e.className.split(' ')[1])).toEqual(['neutral', 'neutral', 'neutral', 'is-neutral', 'is-neutral'])
+    expect(pageText()).toContain('不知道现在能不能切换')
+    expect(pageText()).not.toContain('imctl agent')
+    on('GET /admin/cluster', () => new Promise(() => undefined))
+    await open(BackupPage)
+    expect(pageText()).toContain('正在读取…')
   })
 })

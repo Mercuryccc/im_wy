@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -126,7 +127,7 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		AnchorUnreadable: unreadable, History: []protocol.AuditChainVerify{}}
 	if pruned.LogID != 0 {
 		resp.PrunedBeforeID = pruned.LogID + 1
-	} else if latest.ID != 0 { // 清理总是先写清理记录再删；前面的日志没了却没有清理记录，说明文件丢过，后来又由每日任务新建了一个
+	} else if latest.ID != 0 { // 清理总是先写清理记录再删；前面的日志没了却没有清理记录：文件丢过、后来又由每日任务新建了一个，或者日志被人直接删了
 		first, err := s.q.FirstAuditLogID(ctx)
 		if err != nil {
 			return nil, err
@@ -137,32 +138,41 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		a := anchors[n-1]
 		resp.LatestAnchor = &protocol.AuditChainAnchor{At: a.At, LogID: a.LogID, Hash: a.Hash}
 	}
-	rows, err := s.q.ListAuditVerifies(ctx, historyMax+5)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		v, err := verifyOf(r, pruned.LogID+1, latest.ID)
-		switch {
-		case err != nil:
+	// 没做成的没有结论，一直往前找到最近一次有结论的
+	const batch = historyMax + 5
+	for before := int64(math.MaxInt64); ; {
+		rows, err := s.q.ListAuditVerifies(ctx, db.ListAuditVerifiesParams{Before: before, Limit: batch})
+		if err != nil {
 			return nil, err
-		case v.Status == protocol.AuditChainRunning:
-			if resp.Running == nil {
-				resp.Running = v
+		}
+		for _, r := range rows {
+			before = r.ID
+			v, err := verifyOf(r, pruned.LogID+1, latest.ID)
+			if err != nil {
+				return nil, err
 			}
-			continue
-		case len(resp.History) < historyMax:
-			resp.History = append(resp.History, *v)
+			if v.Status == protocol.AuditChainRunning {
+				if resp.Running == nil {
+					resp.Running = v
+				}
+				continue
+			}
+			latestDone := resp.State == protocol.AuditChainUnknown && v.Status != protocol.AuditChainFailed
+			if latestDone {
+				resp.State = v.Status
+			}
+			if len(resp.History) < historyMax || latestDone {
+				resp.History = append(resp.History, *v)
+			}
+			// 每日任务做完就有锚点，查出断裂的也一样；一条都没有，是文件被删掉了
+			if len(all) == 0 && v.Trigger == protocol.MonitorTriggerSchedule && v.Status != protocol.AuditChainFailed && v.ToID > 0 {
+				resp.AnchorUnreadable = true
+			}
 		}
-		// 每日任务做完就有锚点，查出断裂的也一样；一条都没有，是文件被删掉了
-		if len(all) == 0 && v.Trigger == protocol.MonitorTriggerSchedule && v.Status != protocol.AuditChainFailed && v.ToID > 0 {
-			resp.AnchorUnreadable = true
-		}
-		if resp.State == protocol.AuditChainUnknown && v.Status != protocol.AuditChainFailed {
-			resp.State = v.Status
+		if len(rows) < batch || resp.State != protocol.AuditChainUnknown {
+			return resp, nil
 		}
 	}
-	return resp, nil
 }
 
 // verifyOf 把运行记录换成校验记录；正在进行的，范围是现在的第一条到最新一条，条数按进度估算。

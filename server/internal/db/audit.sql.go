@@ -472,10 +472,15 @@ func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([
 const listAuditVerifies = `-- name: ListAuditVerifies :many
 SELECT j.id, j.kind, j.` + "`" + `trigger` + "`" + `, j.operator_id, j.scheduled_for, j.status, j.started_at, j.finished_at, j.progress, j.summary, j.stats, j.error, COALESCE(u.display_name, '') AS operator_name
 FROM job_runs j LEFT JOIN users u ON u.id = j.operator_id
-WHERE j.kind = 'audit_verify'
+WHERE j.kind = 'audit_verify' AND j.id < ?
 ORDER BY j.status = 'running' DESC, j.id DESC
 LIMIT ?
 `
+
+type ListAuditVerifiesParams struct {
+	Before int64
+	Limit  int32
+}
 
 type ListAuditVerifiesRow struct {
 	ID           int64
@@ -493,9 +498,9 @@ type ListAuditVerifiesRow struct {
 	OperatorName string
 }
 
-// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
-func (q *Queries) ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listAuditVerifies, limit)
+// 哈希链校验的运行记录，编号小于 before 的；正在运行的在前，其余从新到旧。
+func (q *Queries) ListAuditVerifies(ctx context.Context, arg ListAuditVerifiesParams) ([]ListAuditVerifiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAuditVerifies, arg.Before, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

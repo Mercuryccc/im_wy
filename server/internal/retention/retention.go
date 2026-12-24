@@ -15,6 +15,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 	"im/server/internal/settings"
 	"im/server/internal/task"
 )
@@ -23,8 +24,6 @@ const (
 	runAt     = "01:00"
 	batchSize = 5000 // 每批的行数，一批一个事务
 	timeStyle = "2006-01-02T15:04:05.000Z"
-
-	purgeTimeout = 30 * time.Minute // 清搜索索引最多用多久；到时间的下次再清，不让后面的任务一直等
 )
 
 // 运行记录 stats 和操作日志 detail 里的键。
@@ -83,7 +82,7 @@ func New(cfg Config) *Cleaner {
 	if cfg.Auditor == nil {
 		cfg.Auditor = auth.LogAuditor{Log: cfg.Log}
 	}
-	return &Cleaner{Config: cfg, q: db.New(cfg.DB), now: time.Now, batch: batchSize, purgeTimeout: purgeTimeout}
+	return &Cleaner{Config: cfg, q: db.New(cfg.DB), now: time.Now, batch: batchSize, purgeTimeout: search.PurgeTimeout}
 }
 
 // RegisterTasks 登记定时任务。

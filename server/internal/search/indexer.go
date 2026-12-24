@@ -60,6 +60,8 @@ type Indexer struct {
 	Auditor auth.Auditor
 	// Backlog 返回建索引队列里还没做的任务数，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
+
+	probeMax, stepMax time.Duration
 }
 
 // NewIndexer 返回 Indexer。dir 为 nil 时不建人员索引。
@@ -67,7 +69,7 @@ func NewIndexer(conn *sql.DB, x *Index, texts Texts, dir Directory, log *slog.Lo
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log}
+	return &Indexer{q: db.New(conn), x: x, texts: texts, people: dir, Auditor: auth.LogAuditor{Log: log}, log: log, probeMax: probeMax, stepMax: stepMax}
 }
 
 // RegisterTasks 登记搜索索引队列和定时任务。

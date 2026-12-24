@@ -18,6 +18,9 @@ import (
 // purgeDocs 是一次请求最多删多少份文档：删得多时分几次，一次请求不会拖太久。
 const purgeDocs = 20000
 
+// PurgeTimeout 是一次 Purge 最多用多久，保留期清理和对账都用它；到时间的下次再清，不让后面的定时任务一直等。
+const PurgeTimeout = 30 * time.Minute
+
 // Purge 删除 before 以前的消息和其中的聊天文件，返回删掉的文档数和直接删掉的索引个数。按时间范围删，
 // 上一次没删完的、中断的重建留下的，这一次一起删。
 func (x *Index) Purge(ctx context.Context, before time.Time) (docs, indices int64, err error) {

@@ -68,9 +68,15 @@ func TestNotifier(t *testing.T) {
 	done(`{"messages_before":` + late + `,"files_before":` + early + `,"unfinished":["messages"]}`)
 	n.check(ctx)
 	want("消息没删完，仍是上一次的", event("全部", a, early))
+	// 进了死信、重新投递后很快做完：编号没有变，也要推，只推一次
+	const redone = `"2024-06-10T16:00:00Z"`
+	e.exec(t, "UPDATE job_runs SET stats = ? ORDER BY id DESC LIMIT 1", `{"messages_before":`+redone+`,"files_before":`+early+`}`)
+	n.check(ctx)
+	n.check(ctx)
+	want("重新投递后做完", event("全部", redone, early))
 	done(`{"messages_before":` + b + `,"files_before":` + b + `}`)
 	n.check(ctx)
-	want("保留期调长以后，仍是已经删到的最晚时间", event("全部", a, early))
+	want("保留期调长以后，仍是已经删到的最晚时间", event("全部", redone, early))
 	done(`{}`)
 	e.exec(t, "DELETE FROM job_runs WHERE stats LIKE '%before%'")
 	done(`{"messages_before":` + b + `,"messages_cleared_before":` + late + `}`)
