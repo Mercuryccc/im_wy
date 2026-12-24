@@ -234,6 +234,7 @@ type Querier interface {
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
+	InsertApp(ctx context.Context, arg InsertAppParams) (int64, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	// 重复登记的返回原来那条的 ID。
 	InsertBackup(ctx context.Context, arg InsertBackupParams) (int64, error)
