@@ -11,16 +11,16 @@
   IM_EMPLOYEE_NO  接收人的工号
   IM_GROUP_ID     群的会话 ID，可以不填；要先由系统管理员加进“可发消息的群”
 
-Client 可以直接搬进自己的程序：令牌快到期时自动换新，限频、网络中断和服务暂不可用时等一会儿再试。
+Client 可以直接搬进自己的程序：令牌快到期时自动换新，限频、网络中断和服务暂不可用时等一会儿再试，等得过服务器的主备切换。
 """
+import http.client
 import json
 import os
 import ssl
 import struct
 import sys
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 import uuid
 import zlib
 
@@ -34,10 +34,14 @@ class ApiError(Exception):
 
 
 class Client:
-    TRIES = 5  # 最多试几次
+    WAITS = (3, 6, 12, 24, 48, 60)  # 每次失败后等几秒再试，一共约两分半：主备切换最长 2 分钟
+    MAX_FILE = 100 << 20
 
     def __init__(self, url, ca, app_id, app_secret):
-        self.base = url.rstrip("/") + "/open/v1"
+        at = urllib.parse.urlsplit(url)
+        if at.scheme != "https":
+            raise ValueError("服务器地址要以 https:// 开头：" + url)
+        self.host, self.base = at.netloc, at.path.rstrip("/") + "/open/v1"
         self.credentials = {"app_id": app_id, "app_secret": app_secret}
         self.tls = ssl.create_default_context(cafile=ca)
         self.token, self.renew_at = None, 0.0
@@ -48,31 +52,38 @@ class Client:
         return self._send(method, path, data, "application/json")
 
     def upload(self, name, content):
-        """上传一个文件（不超过 100 MB），返回 file_id；只能在本应用发的消息里用。"""
+        """上传一个文件（不超过 100 MB，管理员可能设得更小），返回 file_id；只能在本应用发的消息里用。"""
+        if len(content) > self.MAX_FILE:
+            raise ValueError("文件超过 100 MB：" + name)
         boundary = uuid.uuid4().hex
         head = '--%s\r\nContent-Disposition: form-data; name="name"\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name="file"; filename="file"\r\n\r\n'
         data = (head % (boundary, name, boundary)).encode() + content + ("\r\n--%s--\r\n" % boundary).encode()
         return self._send("POST", "/files", data, "multipart/form-data; boundary=" + boundary)["file_id"]
 
     def send(self, to, kind, content, request_id=None):
-        """发一条消息。重试时用同一个 request_id，不会重复发出；有业务编号时最好自己给，如 inspect-20270111-0942-db01。"""
+        """发一条消息。重试时用同一个 request_id，不会重复发出。
+
+        一直失败时抛出异常。以后要补发，就自己给 request_id，24 小时内用同一个再调一次，已经发出去的不会再发；最好用业务编号，
+        如 inspect-20270111-0942-db01：1–64 个字符，只能有英文字母、数字和 - _ . :。
+        """
         return self.call("POST", "/messages", {"request_id": request_id or uuid.uuid4().hex, "to": to, "kind": kind, "content": content})
 
     def _send(self, method, path, data, content_type):
-        for left in range(self.TRIES - 1, -1, -1):
+        renewed = False
+        for wait in self.WAITS + (0,):  # 0：最后一次，不再等
             try:
                 return self._once(method, path, data, {"Content-Type": content_type, "Authorization": "Bearer " + self._token()})
             except ApiError as e:
-                if e.code == "unauthorized" and left:  # 令牌提前失效：换一个再试
-                    self.token = None
-                elif e.status in (429, 500, 503) and left:
-                    time.sleep(e.wait)
-                else:
+                if e.code == "unauthorized" and wait and not renewed:  # 令牌提前失效：换一个马上再试，只换一次
+                    self.token, renewed = None, True
+                    continue
+                if e.status not in (429, 500, 503) or not wait:
                     raise
-            except OSError as e:  # 连不上、中途断开，例如正在主备切换；证书不对的重试也没用
-                if not left or isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+                wait = e.wait or wait
+            except (OSError, http.client.HTTPException) as e:  # 连不上、中途断开，例如正在主备切换；证书不对的重试也没用
+                if not wait or isinstance(e, ssl.SSLCertVerificationError):
                     raise
-                time.sleep(3)
+            time.sleep(wait)
 
     def _token(self):
         if not self.token or time.time() > self.renew_at:
@@ -81,16 +92,28 @@ class Client:
         return self.token
 
     def _once(self, method, path, data, headers):
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        conn = http.client.HTTPSConnection(self.host, timeout=60, context=self.tls)
         try:
-            with urllib.request.urlopen(req, timeout=60, context=self.tls) as resp:
-                return json.load(resp)
-        except urllib.error.HTTPError as e:
-            try:
-                body = json.loads(e.read())
-            except ValueError:
-                body = {}
-            raise ApiError(e.code, body, int(e.headers.get("Retry-After") or 3)) from None
+            if path == "/files":  # 先只发请求头，服务器答应了（100）再发文件。直接发的话，令牌失效、没有权限时连接会断在半路，看不到原因
+                conn.request(method, self.base + path, headers=dict(headers, **{"Content-Length": str(len(data)), "Expect": "100-continue"}))
+                resp = http.client.HTTPResponse(conn.sock, method=method)
+                if resp.fp.peek(12)[9:12] == b"100":
+                    conn.sock.settimeout(300)  # 和服务器收文件的时限一样，5 分钟
+                    conn.send(data)
+                resp.begin()
+            else:
+                conn.request(method, self.base + path, data, headers)
+                resp = conn.getresponse()
+            body = resp.read()
+        finally:
+            conn.close()
+        if resp.status // 100 == 2:
+            return json.loads(body)
+        try:
+            body = json.loads(body)
+        except ValueError:
+            body = {}
+        raise ApiError(resp.status, body, int(resp.getheader("Retry-After") or 0))
 
 
 def picture(width=320, height=120):
@@ -144,5 +167,5 @@ if __name__ == "__main__":
         main()
     except KeyError as e:
         sys.exit("没有设置环境变量 %s，说明见本文件开头" % e)
-    except (ApiError, OSError) as e:
+    except (ApiError, OSError, ValueError, http.client.HTTPException) as e:
         sys.exit("失败：%s" % e)

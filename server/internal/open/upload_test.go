@@ -1,18 +1,23 @@
 package open
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"mime/multipart"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 const uploader = `{"name":"上传","scopes":["msg:send","file:upload"],"visible_scope":{"all":true},"group_ids":[1031],"ip_allowlist":["10.10.2.15"]}`
@@ -130,4 +135,44 @@ func TestUploadRejected(t *testing.T) {
 	}
 	e.call(t, "PATCH", "/1001", `{"scopes":["msg:send"]}`, 200, nil)
 	e.upload(t, token, 403, "scope_required", [2]string{"file:a.txt", "a"})
+}
+
+// 上传被拒绝时，先把内容发完再看响应的客户端也看得到原因，不是连接中断；说了先等答复（Expect: 100-continue）的，不等它发内容就答复。
+func TestUploadRefusedLarge(t *testing.T) {
+	e := newEnv(t)
+	limits := settings.DefaultMessages()
+	limits.MaxFileSize = 1 << 20
+	if _, err := settings.New(e.conn).SetMessages(t.Context(), li, limits); err != nil {
+		t.Fatal(err)
+	}
+	_, token := e.register(t, strings.Replace(uploader, `"10.10.2.15"`, `"10.10.2.15","127.0.0.1"`, 1))
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	content := "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\n" + strings.Repeat("a", 30<<20) + "\r\n--x--\r\n"
+	size := len(content)
+	send := func(header, content string, want int, code string) {
+		t.Helper()
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+		_, _ = fmt.Fprintf(conn, "POST /open/v1/files HTTP/1.1\r\nHost: im\r\nAuthorization: Bearer %s\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: %d\r\n%s\r\n", token, size, header)
+		if _, err = io.Copy(conn, struct{ io.Reader }{strings.NewReader(content)}); err != nil { // 分成小块发：一次交给系统的话，断开了也不报错
+			t.Fatalf("%s 没有发完：%v", code, err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatalf("%s 没有响应：%v", code, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if body, err := io.ReadAll(resp.Body); err != nil || resp.StatusCode != want || !strings.Contains(string(body), code) {
+			t.Errorf("响应 %d %s %v，应为 %d %s", resp.StatusCode, body, err, want, code)
+		}
+	}
+	send("Connection: close\r\n", content, 413, "file_too_large")
+	e.call(t, "PATCH", "/1001", `{"scopes":["msg:send"]}`, 200, nil)
+	send("Connection: close\r\n", content, 403, "scope_required")
+	send("Expect: 100-continue\r\n", "", 403, "scope_required")
 }
