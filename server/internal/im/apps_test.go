@@ -194,6 +194,10 @@ type appNames map[int64]string
 
 func (a appNames) Names(context.Context, []int64) (map[int64]string, error) { return a, nil }
 
+func (a appNames) RobotNames(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{12: "告警机器人"}, nil
+}
+
 // 应用发的文字、图片能逐条转发；链接只能合并转发，配图换成目标会话的文件记录，带链接的聊天记录还能再逐条转发。
 func TestForwardAppFiles(t *testing.T) {
 	e := newSendEnv(t)
@@ -284,6 +288,61 @@ func TestForwardAppMessages(t *testing.T) {
 	}
 	if err := fwd(14, g, p.ID, "each"); err != nil {
 		t.Errorf("再逐条转发 = %v", err)
+	}
+}
+
+// 群机器人发的文字带 @ 的人，能逐条转发；卡片只能合并转发，条目用机器人的名称，不会当成同号的用户或应用。
+func TestRobotMessages(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g, to := newGroup(t, e.svc.store, 1, 7, 8), newGroup(t, e.svc.store, 1, 2)
+	bot := NewAppSender(e.svc.store, func() time.Time { return t0 })
+	text := AppMessage{ID: testID(1), RobotID: 12, GroupID: g, Kind: protocol.MsgKindText, Content: json.RawMessage(`{"text":"磁盘满了","mentions":[7]}`), Text: "磁盘满了", Mentions: []int64{7}}
+	m, err := bot.Send(ctx, text)
+	if err != nil || m.SenderKind != protocol.SenderRobot || m.SenderID != 12 || m.ConvID != g {
+		t.Fatalf("机器人发的 = %+v %v", m, err)
+	}
+	if again, err := bot.Send(ctx, text); err != nil || again.Seq != m.Seq {
+		t.Errorf("重试 = %+v %v", again, err)
+	}
+	for user, want := range map[int64]int64{7: m.Seq, 8: 0} {
+		if x, err := e.svc.store.Member(ctx, g, user); err != nil || x.MentionSeq != want {
+			t.Errorf("%d 的 @ 序号 = %d %v", user, x.MentionSeq, err)
+		}
+	}
+	if _, err := bot.Message(ctx, 12, m.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("同号的应用不应认得机器人的消息：%v", err)
+	}
+	c := card(t, testID(2), 0, "磁盘告警")
+	c.AppID, c.RobotID, c.GroupID = 0, 12, g
+	if _, err := bot.Send(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.apps = appNames{12: "同号的应用"}
+	e.pending(t)
+	e.push.pushes = nil
+	fwd := func(n int, mode string, ids ...string) error {
+		_, err := e.svc.Forward(ctx, 1, g, protocol.ConvForwardRequest{ID: testID(n).String(), MsgIDs: ids, Mode: mode, TargetConvIDs: []int64{to}})
+		return err
+	}
+	if err := fwd(11, "each", testID(1).String()); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(e.push.pushes[0].msg.Content); got != `{"text":"磁盘满了"}` {
+		t.Errorf("逐条转发 = %s", got)
+	}
+	wantCode(t, fwd(12, "each", testID(2).String()), protocol.CodeInvalidRequest)
+	if err := fwd(13, "merged", testID(1).String(), testID(2).String()); err != nil {
+		t.Fatal(err)
+	}
+	var rec protocol.ChatRecordContent
+	if err := json.Unmarshal(e.push.pushes[1].msg.Content, &rec); err != nil || len(rec.Items) != 2 {
+		t.Fatalf("聊天记录 = %+v %v", rec, err)
+	}
+	for _, it := range rec.Items {
+		if it.SenderKind != protocol.SenderRobot || it.SenderName != "告警机器人" {
+			t.Errorf("条目 = %+v", it)
+		}
 	}
 }
 

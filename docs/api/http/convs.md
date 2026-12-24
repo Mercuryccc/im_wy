@@ -861,7 +861,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `PUT`/`DELETE …/admins/{user_id}`：`user_id` 不是正整数时 `fields.user_id` 为 `invalid`；设群管理员时对方已停用为 `disabled`、不在群里为 `not_member`、是群主为 `owner`；取消时对方不是群管理员（含不在群里、是群主）一律返回 204，不生成事件。
 - `POST …/transfer-owner`：`fields.user_id` 依次为 `required`（缺少或不是正整数）、`self`、`disabled`（不存在或已停用）、`not_member`。
 - `POST …/leave`：并发退群、被移出后再退，返回 204，不再生成事件。
-- `POST …/dissolve`：群机器人随群停用由「开放平台与统一认证 · 群机器人」接上。群空间的状态按群的当前状态算，解散后立即生效（[spaces.md](spaces.md#实现说明)）。
+- `POST …/dissolve`：群机器人每次推送时看群的当前状态，解散后立即返回 `not_found`；群空间的状态按群的当前状态算，解散后立即生效（[spaces.md](spaces.md#实现说明)）。
 - 账号停用时的群主转让：内部服务 `im.Service.TransferOwnedGroups`，返回转让了的群和新群主，供停用操作写日志；每个群各用一个事务，在停用账号提交之后调用（见「待确认」2）。
 - `POST …/messages/{msg_id}/remind`：
   - 请求体可以不带；`msg_id` 不是 UUIDv7 时回 `not_found`；
@@ -874,7 +874,7 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
   - 迁移 000019 给 messages 加 (conv_id, kind, seq) 索引，按类型倒序翻页时不用扫别的消息；
   - 用户发文件消息要等「文件与截图 · 文件上传、加密存储与下载」接上 `msg.send`，在那之前列表是空的。
 - `POST …/forward`：
-  - 用户和应用（“公告助手”和第三方应用）发的消息已按上表接上。群机器人和 AI 助手发的消息等各自的交付项接上，在那之前按“不能转发”处理，返回 `invalid_request` 和 `details.msg_ids`（待确认 3）。
+  - 用户、应用（“公告助手”和第三方应用）和群机器人发的消息已按上表接上。AI 助手发的消息等它的交付项接上，在那之前按“不能转发”处理，返回 `invalid_request` 和 `details.msg_ids`（待确认 3）。
   - 带文件的消息（含链接的配图；逐条转发的聊天记录看各条目）：转发人对其中每个文件都要有访问权限（[files.md](files.md#访问权限)），否则这条按“不能转发”处理，例如已退群的人转发群里的文件、文件还没补传的降级消息。写入每个目标时，在同一事务里为目标会话新建文件记录（上传人记为转发人），写回新的 `file.id`。
   - 检查顺序：字段 → 来源会话的成员资格 → 请求 ID 是否已执行过 → 每分钟 20 次 → 消息是否在可见范围内（`not_found`）→ 能不能转发（`invalid_request`）→ 逐个目标。重试返回第一次的结果，不计入频率限制。
   - `fields` 的原因：`id` 为 `required`、`invalid`；`msg_ids` 为 `required`、`too_many`、`invalid`、`duplicate`；`mode` 为 `required`、`invalid`；`target_conv_ids` 为 `required`、`too_many`、`invalid`（不是正整数）、`duplicate`。
@@ -890,4 +890,4 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 
 1. **已有单聊的 `POST /api/v1/convs/direct`**：「错误」表没说已有单聊时是否也判断对方停用、看不到。现在和接口桩一样直接返回已有的单聊，让用户从资料卡也能打开和已离职同事的聊天记录（只读）；也可以改为一律按表回 `not_found`，那样只能从会话列表打开。
 2. **账号停用和群主转让是否同一事务**：「账号停用时的群主转让」写的是在停用账号的同一事务里触发。现在的内部服务在停用提交之后逐个群转让，每个群一个事务，和加人、移人一样锁住会话行；某个群失败时已转让的不回退，再停用一次会接着转让仍由该账号担任群主的群（[admin.md](admin.md#post-apiv1adminusersuser_iddisable)）。手动转让时锁住对方的账号状态，对方正在被停用的，等停用结束后拒绝，不会把群主转给停用的人。如果必须同一事务，需要「管理后台与审计 · 管理后台接口」把事务交给本模块。
-3. **转发暂不支持的消息**：应用发的消息已经接上；在群机器人、AI 助手的交付项接上之前，它们发的消息一律按“不能转发”处理（见「实现说明」）。这是暂时最保守的做法，各交付项接上时放开。
+3. **转发暂不支持的消息**：应用和群机器人发的消息已经接上；在 AI 助手的交付项接上之前，它发的消息一律按“不能转发”处理（见「实现说明」）。这是暂时最保守的做法，接上时放开。

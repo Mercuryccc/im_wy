@@ -181,10 +181,11 @@ func forwardMsgID(userID int64, reqID MsgID, target int64, i int) MsgID {
 }
 
 // forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）：链接、卡片和 Markdown 换成转发人发出会丢掉来源，只能合并转发。
-// AI 助手和机器人发的消息等各自的交付项接上。
+// AI 助手发的消息等它的交付项接上。
 func (s *Service) forwardable(m Message, mode string) bool {
-	fromApp := m.SenderKind == protocol.SenderApp && s.apps != nil && m.SenderID != protocol.AppIDAIAssistant
-	if m.RecalledAt != nil || m.SenderKind != protocol.SenderUser && !fromApp {
+	known := m.SenderKind == protocol.SenderUser ||
+		s.apps != nil && (m.SenderKind == protocol.SenderRobot || m.SenderKind == protocol.SenderApp && m.SenderID != protocol.AppIDAIAssistant)
+	if m.RecalledAt != nil || !known {
 		return false
 	}
 	switch m.Kind {
@@ -227,14 +228,17 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	if conv.Type == protocol.ConvTypeDirect {
 		ids = append(ids, directPeer(conv.DirectKey, me))
 	}
-	var appIDs []int64
+	var appIDs, robotIDs []int64
 	if conv.Type == protocol.ConvTypeApp {
 		appIDs = append(appIDs, conv.PeerAppID)
 	}
 	for _, m := range msgs {
-		if m.SenderKind == protocol.SenderApp {
+		switch m.SenderKind {
+		case protocol.SenderApp:
 			appIDs = append(appIDs, m.SenderID)
-		} else {
+		case protocol.SenderRobot:
+			robotIDs = append(robotIDs, m.SenderID)
+		default:
 			ids = append(ids, m.SenderID)
 		}
 	}
@@ -242,9 +246,14 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	if err != nil {
 		return nil, err
 	}
-	var apps map[int64]string
+	var apps, robots map[int64]string
 	if len(appIDs) > 0 && s.apps != nil {
 		if apps, err = s.apps.Names(ctx, appIDs); err != nil {
+			return nil, err
+		}
+	}
+	if len(robotIDs) > 0 {
+		if robots, err = s.apps.RobotNames(ctx, robotIDs); err != nil {
 			return nil, err
 		}
 	}
@@ -262,8 +271,11 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	for i, m := range msgs {
 		it := protocol.ChatRecordItem{SenderKind: m.SenderKind, SenderName: people[m.SenderID].Name, Kind: m.Kind,
 			Content: text(m), SentAt: time.UnixMilli(m.HLC >> 16).UTC()}
-		if m.SenderKind == protocol.SenderApp {
+		switch m.SenderKind {
+		case protocol.SenderApp:
 			it.SenderName = apps[m.SenderID]
+		case protocol.SenderRobot:
+			it.SenderName = robots[m.SenderID]
 		}
 		line := m.ContentText
 		if m.Kind == protocol.MsgKindChatRecord { // 嵌套的聊天记录只留标题

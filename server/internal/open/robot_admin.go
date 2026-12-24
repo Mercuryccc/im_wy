@@ -117,6 +117,19 @@ func (s *Service) AdminEnableRobot(ctx context.Context, who Actor, id int64, on 
 	return &r, nil
 }
 
+// RobotNames 返回机器人的名称，含已删除的；没有的不返回。
+func (s *Service) RobotNames(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.q.RobotNames(ctx, ids)
+	for _, r := range rows {
+		out[r.ID] = r.Name
+	}
+	return out, err
+}
+
 // RobotProfiles 返回 ids 里 userID 所在（或曾经在）的群里的机器人，含已删除的。
 func (s *Service) RobotProfiles(ctx context.Context, userID int64, ids []int64) ([]protocol.RobotProfile, error) {
 	list := []protocol.RobotProfile{}

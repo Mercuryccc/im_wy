@@ -220,6 +220,49 @@ func (q *Queries) ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListR
 	return items, nil
 }
 
+const robotNames = `-- name: RobotNames :many
+SELECT id, name FROM robots WHERE id IN (/*SLICE:ids*/?)
+`
+
+type RobotNamesRow struct {
+	ID   int64
+	Name string
+}
+
+// 含已删除的，转发它以前发的消息时用。
+func (q *Queries) RobotNames(ctx context.Context, ids []int64) ([]RobotNamesRow, error) {
+	query := robotNames
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RobotNamesRow
+	for rows.Next() {
+		var i RobotNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const robotProfiles = `-- name: RobotProfiles :many
 SELECT r.id, r.conv_id, r.name, r.description, r.format, r.disabled_at, r.deleted_at
 FROM robots r JOIN conversation_members m ON m.conv_id = r.conv_id AND m.user_id = ?

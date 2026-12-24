@@ -95,6 +95,9 @@ func TestRobotLookup(t *testing.T) {
 	if got := get(li); len(got) != 3 {
 		t.Errorf("退出群以后 = %+v", got)
 	}
+	if names, err := e.svc.RobotNames(t.Context(), []int64{1, 3, 99}); err != nil || len(names) != 2 || names[1] != "告警机器人" || names[3] != "删掉的" {
+		t.Errorf("名称 = %v %v", names, err)
+	}
 	if got := get(chen); got == nil || len(got) != 0 {
 		t.Errorf("没在群里待过 = %+v", got)
 	}
