@@ -91,6 +91,19 @@ describe('选人框：只选进点过的人', () => {
     expect(lit()).toBe('')
     await press('部门', 'Enter')
     expect(ids.value).toEqual([32, 3])
+    // 用输入法打的：上屏以后组件才筛选、放高亮
+    const input = byText('input', '部门') as HTMLInputElement
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    input.value = '网络'
+    input.dispatchEvent(new CompositionEvent('compositionupdate', { data: '网络', bubbles: true }))
+    input.dispatchEvent(new InputEvent('input', { isComposing: true, bubbles: true }))
+    await settle()
+    input.dispatchEvent(new CompositionEvent('compositionend', { data: '网络', bubbles: true }))
+    await settle()
+    expect(lit()).toBe('')
+    await press('部门', 'Enter')
+    expect(ids.value).toEqual([32, 3])
+    await fill('部门', '综合')
     await press('部门', 'ArrowDown')
     expect(lit()).toBe('综合办公室')
     await press('部门', 'Enter')
