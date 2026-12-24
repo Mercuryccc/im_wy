@@ -85,6 +85,10 @@ func setRefreshCookie(c *gin.Context, token string, maxAge int) {
 }
 
 func (s *Server) handleLogin(c *gin.Context) {
+	if c.ContentType() != "application/json" { // 防止跨站伪造登录
+		reply(c, 0, nil, badField("content_type", "must_be_json"))
+		return
+	}
 	var req protocol.AuthLoginRequest
 	if !bindJSON(c, &req) {
 		return

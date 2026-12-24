@@ -11,17 +11,23 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/open"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 // OIDC 授权码流程的浏览器入口（docs/api/sso.md「GET、POST /oauth2/authorize」）。
 
 const (
 	formMax  = 64 << 10 // 表单请求体的上限
-	paramMax = 4096     // 一个参数的最大长度：state、nonce 等要存 Redis
+	paramMax = 4096     // 一个参数的最大长度
+	stateMax = 1024     // state、nonce 的最大长度：要存 Redis
 )
+
+// limitEntry 是打开授权入口的频率限制：不用登录就能存登录请求，不限的话能把 Redis 写满。
+var limitEntry = ratelimit.PerMinute("sso.entry", 60)
 
 // authorizeParams 是认得的参数，都只能出现一次；其他的忽略。
 var authorizeParams = []string{"response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method", "prompt", "max_age", "login_hint"}
@@ -80,7 +86,7 @@ func (h *Handler) authorize(c *gin.Context) {
 	}
 	if fail != nil {
 		state := form.Get("state")
-		if len(state) > paramMax {
+		if len(state) > stateMax {
 			state = ""
 		}
 		to = addQuery(redirect, "error", fail.code, "error_description", fail.desc, "state", state)
@@ -91,10 +97,14 @@ func (h *Handler) authorize(c *gin.Context) {
 // parseAuthorize 检查授权请求的参数。
 func parseAuthorize(form url.Values, app *protocol.OpenApp) (*authorizeRequest, error) {
 	for _, k := range authorizeParams {
+		limit := paramMax
+		if k == "state" || k == "nonce" {
+			limit = stateMax
+		}
 		switch v := form[k]; {
 		case len(v) > 1:
 			return nil, invalid("参数 " + k + " 重复")
-		case len(form.Get(k)) > paramMax:
+		case len(form.Get(k)) > limit:
 			return nil, invalid("参数 " + k + " 太长")
 		}
 	}
@@ -109,6 +119,9 @@ func parseAuthorize(form url.Values, app *protocol.OpenApp) (*authorizeRequest, 
 	r := &authorizeRequest{none: slices.Contains(prompt, "none"), login: slices.Contains(prompt, "login"), maxAge: -1,
 		request: request{AppID: app.ID, Protocol: protocol.SSOProtocolOIDC, LoginHint: form.Get("login_hint"), RedirectURI: form.Get("redirect_uri"),
 			State: form.Get("state"), Nonce: form.Get("nonce"), Scope: "openid", Challenge: form.Get("code_challenge")}}
+	if auth.CheckGivenUsername(r.LoginHint) != "" { // 不像工号的不预填
+		r.LoginHint = ""
+	}
 	if slices.Contains(scopes, "profile") {
 		r.Scope = "openid profile"
 	}
@@ -135,20 +148,21 @@ func parseAuthorize(form url.Values, app *protocol.OpenApp) (*authorizeRequest, 
 // authorize 按浏览器的会话处理授权请求，返回要跳去的地址：带授权码的回跳地址，或统一登录页。
 func (s *Service) authorize(ctx context.Context, app *protocol.OpenApp, r *authorizeRequest, cookie, ip string) (string, error) {
 	now := s.now()
+	in, err := s.Apps.SignInScope(ctx, app)
+	if err != nil {
+		return "", err
+	}
 	to, result := "", ""
 	var sess *session
-	err := s.inTx(ctx, func(q *db.Queries) (err error) {
+	err = s.inTx(ctx, func(q *db.Queries) (err error) {
 		if sess, err = s.Sessions.lock(ctx, q, cookie, now); err != nil {
 			return err
 		}
-		if sess == nil || r.login || (r.maxAge >= 0 && now.Sub(sess.authAt).Seconds() > float64(r.maxAge)) {
+		r.Reauth = r.login || (sess != nil && r.maxAge >= 0 && now.Sub(sess.authAt).Seconds() > float64(r.maxAge))
+		if sess == nil || r.Reauth {
 			return nil // 要输密码
 		}
-		in, err := s.Apps.CanSignIn(ctx, app, sess.userID)
-		if err != nil {
-			return err
-		}
-		if !in {
+		if !in(sess.userID) {
 			result = protocol.SSOResultOutOfScope
 			return nil
 		}
