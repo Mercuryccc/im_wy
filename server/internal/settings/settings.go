@@ -24,6 +24,7 @@ const (
 	groupMessages = "messages"
 	groupFields   = "fields"
 	groupRobots   = "robots"
+	groupSSO      = "sso"
 )
 
 // Messages 提供消息与文件设置，由 *Service 实现；im、file、space 用它。
@@ -91,6 +92,15 @@ func (s *Service) MessageSettings(ctx context.Context) (protocol.AdminMessageSet
 // RobotSettings 是群机器人的全局设置；默认开启，所有群可用。
 func (s *Service) RobotSettings(ctx context.Context) (protocol.RobotSettings, error) {
 	return get(ctx, s.q.GetSetting, groupRobots, defaultRobots())
+}
+
+// SSOSettings 是统一认证设置。
+func (s *Service) SSOSettings(ctx context.Context) (protocol.SSOSettings, error) {
+	return get(ctx, s.q.GetSetting, groupSSO, defaultSSO())
+}
+
+func defaultSSO() protocol.SSOSettings {
+	return protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600, SLOEnabled: true, WorkbenchLoginEnabled: true}
 }
 
 func defaultRobots() protocol.RobotSettings {

@@ -1,5 +1,5 @@
 // Package sso 是统一认证（docs/api/sso.md）：接入系统用本系统的账号单点登录。
-// 已有 OIDC 的发现文档和验签公钥。
+// 已有 OIDC 的发现文档和验签公钥、单点登录会话。
 package sso
 
 import (
@@ -66,4 +66,16 @@ func (s *Service) issuer(r *http.Request) string {
 		return s.Issuer
 	}
 	return "http://" + strings.ToLower(r.Host)
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(db.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
