@@ -18,6 +18,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/httpapi"
 	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
@@ -163,7 +164,7 @@ func (s *Service) recordRobot(ctx context.Context, who Actor, role string, log e
 		TargetLabel: r.Name, Summary: fmt.Sprintf("%s群机器人 %s（%s）", log.summary, r.Name, conv), Detail: detail})
 }
 
-func hookURL(base, key string) string { return base + "/hooks/robot/" + key }
+func hookURL(base, key string) string { return base + httpapi.HookPrefix + key }
 
 // randomKey 是 Webhook 地址里的一段：32 字节随机数，43 个字符。
 func randomKey() string {

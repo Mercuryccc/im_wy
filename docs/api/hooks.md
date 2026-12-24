@@ -127,7 +127,7 @@
 
 | 项目 | 规则 |
 | --- | --- |
-| 参数位置 | 查询参数：`?timestamp=<毫秒>&sign=<签名>` |
+| 参数位置 | 查询参数：`?timestamp=<毫秒>&sign=<签名>`。钉钉的地址自带问号，现成的加签脚本把 `&timestamp=…&sign=…` 直接接在地址后面，这样写也认：地址里第一个 `&` 起的部分当作查询参数 |
 | `timestamp` | 发送时的 Unix 时间，毫秒 |
 | 待签名字符串 | `timestamp + "\n" + 签名密钥`（`\n` 是换行符） |
 | 签名 | `Base64( HMAC-SHA256(key = 签名密钥, message = 待签名字符串) )`，放进查询参数前做 URL 编码 |
@@ -197,7 +197,7 @@ curl --cacert im-root-ca.crt -H 'Content-Type: application/json' \
 | `robot_dept_not_allowed` | 403 | 系统管理员只允许指定部门的群使用机器人，本群不在其中 |
 | `robot_disabled` | 403 | 机器人已被群主、群管理员或系统管理员停用 |
 | `robot_ip_not_allowed` | 403 | 来源 IP 不在机器人的 IP 白名单里 |
-| `not_found` | 404 | 地址不存在、已重置、机器人已删除或所在群已解散 |
+| `not_found` | 404 | 地址不存在、已重置、机器人已删除或所在群已解散；没写 key 时也是它 |
 | `payload_too_large` | 413 | 请求体超过 64 KB |
 | `rate_limited` | 429 | 超过频率限制 |
 | `internal` | 500 | 服务端内部错误 |
@@ -228,6 +228,8 @@ curl --cacert im-root-ca.crt -H 'Content-Type: application/json' \
 | 每个机器人 | 每分钟 20 条 | 与企业微信、钉钉群机器人的限制相同，原有脚本不用改 |
 
 计数放在 Redis，按任意一段 60 秒算；只计通过签名检查的请求，被拒绝的不占次数，请求体有错的也算一次。超出返回 429 `rate_limited`，带 `Retry-After`。
+
+没通过签名和以前几项检查的请求另外计：同一个机器人、同一个来源 IP 每秒 50 次，超出也返回 429 `rate_limited`。
 
 ### 操作日志
 

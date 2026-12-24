@@ -44,8 +44,9 @@ type env struct {
 	audits []auth.AuditEntry
 	me     int64 // 当前用户
 	kv     map[string]string
-	busy   string // 频率限制拒绝的规则名
-	down   error  // Redis 出错
+	busy   string         // 频率限制拒绝的规则名
+	down   error          // Redis 出错
+	hits   map[string]int // 不为 nil 时按每秒的次数限制
 
 	counted []string // 按接收方计过的数
 	race    func()   // 下一次 Get 查完、返回之前运行
@@ -88,7 +89,11 @@ func (e *env) Push(users []int64, t string, d any, _ *gateway.Conn) int {
 	return len(users)
 }
 
-func (e *env) Allow(_ context.Context, name, _ string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
+func (e *env) Allow(_ context.Context, name, subject string, l kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	if e.hits != nil {
+		e.hits[name+" "+subject]++
+		return e.hits[name+" "+subject] <= l.Count, time.Second, nil
+	}
 	return name != e.busy, 1500 * time.Millisecond, e.down
 }
 

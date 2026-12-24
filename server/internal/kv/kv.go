@@ -24,6 +24,10 @@ const DefaultPrefix = "im:"
 const (
 	dialTimeout = 2 * time.Second
 	ioTimeout   = 2 * time.Second
+	// 默认拨号 5 次、命令重试 3 次，主机没有回应时一次操作要等 40 多秒。用的地方在 Redis 不可用时都有退路，等不了这么久。
+	// 命令留一次重试：Redis 重启后，连接池里的旧连接第一次用会失败。
+	dialTries  = 1
+	cmdRetries = 1
 )
 
 // ErrNoTTL 是写入时没有给过期时间。
@@ -39,11 +43,13 @@ type Client struct {
 // im-server 照常启动，由就绪检查报告不可用（docs/api/http/monitor.md「GET /readyz」）。
 func Open(addr, password string) *Client {
 	return New(redis.NewClient(&redis.Options{
-		Addr:         addr,
-		Password:     password,
-		DialTimeout:  dialTimeout,
-		ReadTimeout:  ioTimeout,
-		WriteTimeout: ioTimeout,
+		Addr:          addr,
+		Password:      password,
+		DialTimeout:   dialTimeout,
+		ReadTimeout:   ioTimeout,
+		WriteTimeout:  ioTimeout,
+		DialerRetries: dialTries,
+		MaxRetries:    cmdRetries,
 	}), DefaultPrefix)
 }
 

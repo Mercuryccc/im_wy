@@ -129,6 +129,7 @@ func TestHookPushFormats(t *testing.T) {
 	if today < hookRate {
 		t.Fatalf("today = %d", today)
 	}
+	hookWant(t, hookPost(t, srv, strings.Replace(hookSigned(alarm, hookAlarmSecret, clk.now()), "?", "&", 1), wecom), http.StatusOK, "") // 直接接在地址后面
 }
 
 func TestHookManage(t *testing.T) {
