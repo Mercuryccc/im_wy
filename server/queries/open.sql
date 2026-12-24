@@ -53,3 +53,7 @@ FROM conversations c LEFT JOIN departments d ON d.id = c.dept_id
 WHERE c.type = 'group' AND INSTR(c.name, sqlc.arg(q)) > 0 AND (c.dept_id IS NULL OR d.deleted_at IS NULL)
   AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active')
 ORDER BY c.name, c.id LIMIT ?;
+
+-- name: DeleteAppTokens :exec
+-- 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
+DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= sqlc.arg(before);

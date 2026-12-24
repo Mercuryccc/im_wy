@@ -87,6 +87,8 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
+	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
+	DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error
 	// 只给 imctl audit prune 用。
 	DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error

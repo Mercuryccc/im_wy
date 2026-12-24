@@ -71,6 +71,21 @@ func (q *Queries) AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRo
 	return items, nil
 }
 
+const deleteAppTokens = `-- name: DeleteAppTokens :exec
+DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= ?
+`
+
+type DeleteAppTokensParams struct {
+	AppID  int64
+	Before time.Time
+}
+
+// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
+func (q *Queries) DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error {
+	_, err := q.db.ExecContext(ctx, deleteAppTokens, arg.AppID, arg.Before)
+	return err
+}
+
 const getAppIcon = `-- name: GetAppIcon :one
 SELECT icon FROM apps WHERE id = ? AND icon IS NOT NULL
 `

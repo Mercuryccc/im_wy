@@ -66,6 +66,8 @@ func invalidFields(fields map[string]string) *Error {
 	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
 }
 
+func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
+
 func timePtr(t sql.NullTime) *time.Time {
 	if !t.Valid {
 		return nil
