@@ -540,7 +540,8 @@ export class SyncEngine {
       for (const msg of [...items].reverse()) {
         const known = await this.store.getMessage(msg.conv_id, msg.id)
         if (gen !== this.gen) return
-        await this.store.putMessage(this.withoutRecalled(known, msg))
+        await this.store.putMessage(this.merged(known, msg))
+        if (known?.p2p?.saving || known?.p2p?.stale) this.direct?.archived?.(known)
       }
     })
   }
@@ -662,6 +663,16 @@ export class SyncEngine {
   private withoutRecalled(known: StoredMessage | undefined, msg: StoredMessage): StoredMessage {
     const recalled = known?.recalled ?? this.recalledAhead.get(msg.id)
     return recalled && !msg.recalled ? { ...msg, content: undefined, recalled } : msg
+  }
+
+  /**
+   * 服务端给的一条写进本机时要带的改动。有了序号说明服务端已经存下：本机标着发送中、发送失败的去掉
+   * （响应没收到，或重启时按失败标的），不然一直显示失败，用户会再发一遍；直连收到的标已存档。
+   */
+  private merged(known: StoredMessage | undefined, msg: StoredMessage): StoredMessage {
+    const next = this.withoutRecalled(known, msg)
+    if (!known || msg.seq === undefined) return next
+    return { ...next, ...(known.local ? { local: undefined } : {}), ...(known.p2p ? { p2p: archivedP2P(known.p2p, next) } : {}) }
   }
 
   /** 原消息换成撤回提示；它正好是会话的最后一条时一起换，列表和本地库里都不留原文。在 exclusive 里调用。 */
@@ -893,8 +904,8 @@ export class SyncEngine {
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
     if (gen !== this.gen) return
-    msg = this.withoutRecalled(known, msg)
-    await this.store.putMessage(known?.p2p && msg.seq !== undefined ? { ...msg, p2p: archivedP2P(known.p2p, msg) } : msg)
+    msg = this.merged(known, msg)
+    await this.store.putMessage(msg)
     if (msg.seq !== undefined && (known?.p2p?.saving || known?.p2p?.stale)) this.direct?.archived?.(known)
     this.hlc.observe(msg.hlc)
     await this.setMissing(msg.id, lacksFile(msg) ? { convId: msg.conv_id, seq: msg.seq! } : undefined)
@@ -1220,15 +1231,12 @@ export class SyncEngine {
       void (async () => {
         if (gen !== this.gen) return
         if (diverted) return this.flushOutbox()
-        const msg = await this.store.getMessage(item.convId, item.msgId)
-        if (msg) {
-          await this.store.putMessage({
-            ...msg,
-            local: status === 'sent' ? undefined : { status: 'failed', error: errorMsg, failedAt: this.wallNow() },
-          })
-          this.events.emit('messages', item.convId)
-        }
-        this.events.emit('sendState', { convId: item.convId, msgId: item.msgId, status, errorMsg })
+        await this.patchMessage(item.convId, item.msgId, (msg) => {
+          if (msg.seq !== undefined) status = 'sent' // 等响应时补拉已经带回来了：服务端存下了，不能标失败
+          return { ...msg, local: status === 'sent' ? undefined : { status: 'failed', error: errorMsg, failedAt: this.wallNow() } }
+        })
+        if (gen !== this.gen) return
+        this.events.emit('sendState', { convId: item.convId, msgId: item.msgId, status, errorMsg: status === 'sent' ? undefined : errorMsg })
         this.flushOutbox() // 下一条
       })()
     }

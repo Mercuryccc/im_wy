@@ -250,6 +250,31 @@ describe('补传前后的边界', () => {
     expect((await zhang.badge(GROUP))[0]).toBe(1)
   })
 
+  it('补传得到的序号在本机最近一页之前：不单独标上，往前翻中间不缺；翻到那一页才有序号', async () => {
+    const server = new FakeServer([{ id: GROUP, type: 'group', members: [{ id: 9 }, { id: 17 }] }])
+    const add = (n: number) => {
+      for (let i = 0; i < n; i++) server.add({ conv_id: GROUP, id: `on${server.list(GROUP).length}`, sender_kind: 'user', sender_id: 9, kind: 'text', content: text('在线'), hlc: encodeHlc({ millis: NOW - 1e6 + server.list(GROUP).length, counter: 0 }) })
+    }
+    add(600)
+    const [wang, zhang] = [new Terminal(server, 9), new Terminal(server, 17)]
+    for (const t of [wang, zhang]) await t.login()
+    await run()
+    for (const t of [wang, zhang]) t.down()
+    const id = await wang.sync.sendMessage(GROUP, 'text', text('直连的'))
+    await run(300)
+    wang.back()
+    await run(500)
+    add(300)
+    zhang.back()
+    await run(3_000)
+    const local = async () => (await zhang.sync.listMessages(GROUP)).find((m) => m.id === id)
+    const seqs = async () => (await zhang.sync.listMessages(GROUP)).flatMap((m) => m.seq ?? []).sort((a, b) => a - b)
+    expect([(await local())?.seq, (await local())?.p2p?.state, (await seqs())[0]]).toEqual([undefined, 'archived', 702])
+    await zhang.sync.putHistory(server.list(GROUP).slice(501, 701))
+    expect([(await local())?.seq, await zhang.sync.store.listPending()]).toEqual([601, []])
+    expect(await seqs()).toEqual(Array.from({ length: 400 }, (_, i) => 502 + i))
+  })
+
   it('重新登录时已经在线、本地还有上次没补传的：在后台补传，不显示补传中', async () => {
     const server = new FakeServer([{ id: DIRECT, type: 'direct', members: [{ id: 9 }, { id: 17 }] }])
     const wang = new Terminal(server, 9)

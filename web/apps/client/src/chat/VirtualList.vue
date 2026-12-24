@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
   refFns.clear()
 })
 
-defineExpose({ scrollToBottom, atBottom: () => stick })
+defineExpose({ scrollToBottom, atBottom: () => stick, atTop: () => !!el.value && el.value.scrollTop < TOP_TRIGGER })
 </script>
 
 <template>

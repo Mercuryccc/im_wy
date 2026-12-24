@@ -769,6 +769,33 @@ describe('发送队列', () => {
       vi.useRealTimers()
     }
   })
+
+  /** 服务端已经存下、响应没收到的消息。 */
+  const back = (id: string) => msg({ conv_id: 1024, seq: 1, id, sender_id: 9 })
+  it.each(['补拉', '历史'])('响应没收到，重启时标成了失败，%s带回来以后不再显示失败', async (how) => {
+    const { engine } = await onlineEngine((t) => (t === 'sync.msgs' ? { items: [back('m1')], has_more: false } : {}), [conv({ id: 1024, max_seq: 1 })])
+    await engine.store.putMessage({ ...back('m1'), seq: undefined, local: { status: 'failed' } })
+    if (how === '补拉') await engine.openConversation(1024)
+    else await engine.putHistory([back('m1')])
+    expect(await engine.store.getMessage(1024, 'm1')).toMatchObject({ seq: 1, local: undefined })
+  })
+
+  it('一直没有响应，期间补拉带回来了：满 2 分钟不标失败', async () => {
+    vi.useFakeTimers()
+    try {
+      let id = ''
+      const { engine } = await onlineEngine((t) => (t === 'msg.send' ? new Promise(() => {}) : t === 'sync.msgs' ? { items: [back(id)], has_more: false } : {}), [conv({ id: 1024, max_seq: 1 })])
+      const states: string[] = []
+      engine.onSendState((s) => states.push(s.status))
+      id = await engine.sendMessage(1024, 'text', { text: '你好' })
+      await engine.openConversation(1024)
+      expect((await engine.store.getMessage(1024, id))?.local).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(130_000)
+      expect([states, (await engine.store.getMessage(1024, id))?.local]).toEqual([['sent'], undefined])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('撤回', () => {

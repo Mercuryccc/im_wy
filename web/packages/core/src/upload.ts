@@ -449,7 +449,13 @@ export class UploadTask {
         space_id: t.space_id,
         parent_id: t.parent_id ?? undefined,
       }
-      session = await this.retry(() => this.mgr.api.createUpload(req), signal)
+      session = await this.retry(async () => {
+        const made = await this.mgr.api.createUpload(req)
+        // 等响应时取消了，那时还不知道会话编号，在这里补删；只是暂停的先记下，之后取消时才删得掉
+        if (this.phase === 'canceled') void this.mgr.api.cancelUpload(made.upload_id).catch(() => undefined)
+        else this.uploadId = made.upload_id
+        return made
+      }, signal)
     }
     this.adopt(session)
     return session
@@ -604,7 +610,9 @@ export class UploadTask {
     for (let attempt = 0; ; attempt++) {
       if (signal.aborted) throw abortError()
       try {
-        return await fn()
+        const res = await fn()
+        if (signal.aborted) throw abortError() // 等响应时取消、暂停了：不能再接着传，更不能算传完
+        return res
       } catch (err) {
         if (isAbort(err) || signal.aborted) throw err
         if (err instanceof ApiError && err.code === CodeRateLimited && err.details.reason !== 'too_many_uploads' && limited < RATE_LIMIT_RETRIES) {

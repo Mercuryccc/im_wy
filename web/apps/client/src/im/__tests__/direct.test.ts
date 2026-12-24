@@ -301,13 +301,76 @@ describe('降级直连的界面接线', () => {
     it('历史没有取到、断线时，不说没有找到', async () => {
       failAt = 1
       await session.locateMessage(12, 2300, 'n2300')
-      expect([session.locateTarget.value, texts()]).toEqual([undefined, ['更早的消息没有取到，请再试一次']])
+      expect([session.locateTarget.value, texts()]).toEqual([undefined, ['这条消息没有取到，请再试一次']])
       clearToasts()
       h.own.state = 'reconnecting'
       failAt = 2
       await session.locateMessage(12, 2300, 'n2300')
       h.own.state = 'online'
       expect(texts()).toEqual(['正在连接服务器，恢复后再试'])
+    })
+
+    it('往上翻没取到、断线时：不当成没有更早的，之后还能翻', async () => {
+      await session.openConversation(12)
+      failAt = 1
+      expect([await session.loadOlder(), session.hasOlder.value]).toEqual([false, true])
+      h.own.state = 'reconnecting'
+      expect([await session.loadOlder(), session.hasOlder.value, asked.length]).toEqual([false, true, 1])
+      h.own.state = 'online'
+      expect([await session.loadOlder(), mins()]).toEqual([true, 2451])
+    })
+
+    it('对账还没成功时，跳到断线期间来的消息：先补拉再跳；没取到时说没有取到', async () => {
+      const known = { ...conv, max_seq: 2690 }
+      ;(h.own.convs as Record<string, unknown>).get = async () => known
+      await session.engine.store.putConversation(known as never)
+      await session.engine.store.setLocalMaxSeq(12, 2690)
+      await session.openConversation(12)
+      hold = Promise.reject(new Error('服务器忙'))
+      await session.locateMessage(12, 2695, 'n2695')
+      expect([session.locateTarget.value, texts()]).toEqual([undefined, ['这条消息没有取到，请再试一次']])
+      clearToasts()
+      hold = undefined
+      await session.locateMessage(12, 2695, 'n2695')
+      expect([session.locateTarget.value?.key, texts(), asked]).toEqual(['n2695', [], []])
+    })
+
+    it('先点要往前翻几页的，再点马上能跳到的：停在后点的那条，前一次不再往前取', async () => {
+      await session.openConversation(12)
+      const convs = h.own.convs as { history: (id: number, q: object) => Promise<unknown> }
+      const history = convs.history
+      convs.history = async (id, q) => (await settle(), history(id, q))
+      const first = session.locateMessage(12, 1900, 'n1900')
+      await new Promise((r) => setTimeout(r, 5))
+      await session.locateMessage(12, 2600, 'n2600')
+      await first
+      expect([session.locateTarget.value?.key, texts(), asked.length]).toEqual(['n2600', [], 1])
+    })
+
+    it('读本机消息的时候切走：不在别的会话里提示，也不去取历史', async () => {
+      const store = session.engine.store
+      const read = store.listMessages
+      // 从第几次读列表时切走：两次核对都要覆盖到
+      for (const at of [1, 2, 3, 4, 5]) {
+        await session.openConversation(12)
+        await settle()
+        asked.length = 0
+        clearToasts()
+        let n = 0
+        let away: Promise<void> | undefined
+        store.listMessages = async (id: number) => {
+          const list = await read.call(store, id)
+          if (id === 12 && ++n === at) {
+            away = session.openConversation(10)
+            await settle()
+          }
+          return list
+        }
+        await session.locateMessage(12, 2650, 'gone')
+        store.listMessages = read
+        await away
+        expect([texts(), asked], `第 ${at} 次`).toEqual(away ? [[], []] : [['没有找到这条消息'], []])
+      }
     })
 
     it('会话还在加载时跳转、连着跳两次：等加载完再找', async () => {
@@ -354,6 +417,42 @@ describe('降级直连的界面接线', () => {
       expect(await session.engine.store.listMessages(12)).toEqual([])
       h.own.user = { id: 9, username: '', display_name: '林晓' }
     })
+  })
+
+  it('置顶、移除会话、改资料、换头像的响应在换账号以后才回来：不写进下一个账号，也不弹提示', async () => {
+    const mine = { id: 13, type: 'group', name: '两人都在的群', status: 'active', max_seq: 9, joined_seq: 0, read_seq: 5, unread: 4 }
+    for (const [ok, relogin] of [[true, true], [false, true], [true, false], [false, false]] as const) {
+      await session.engine.putConversation(mine as never)
+      let go = (): void => undefined
+      const wait = new Promise<void>((r) => (go = r))
+      const late = (v: unknown) => async () => {
+        await wait
+        if (!ok) throw new Error('超时')
+        return v
+      }
+      h.own.convs = { settings: late({ pinned: true, muted: true, hidden_seq: 9 }), update: late({}), get: async () => mine }
+      h.own.org = { updateMe: late({ id: 9, display_name: '林晓' }), uploadAvatar: late({ avatar_ver: 777 }) }
+      const { me } = session.book
+      clearToasts()
+      const all = [session.setPinned(13, true), session.hideConversation(13), session.renameGroup(13, '改名'), session.saveProfile({}), session.uploadMyAvatar(new Blob(['x']))]
+      session.stop()
+      if (relogin) {
+        h.own.user = { id: 21, username: '', display_name: '李娜' }
+        session.start()
+        await settle()
+        await session.engine.putConversation(mine as never)
+      }
+      go()
+      await Promise.all(all)
+      await settle()
+      const now = await session.engine.getConversation(13)
+      expect([now?.pinned, now?.hidden_seq, session.book.me === me, toasts.value.length], `${ok} ${relogin}`).toEqual([undefined, undefined, true, 0])
+      if (relogin) session.stop()
+      h.own.user = { id: 9, username: '', display_name: '林晓' }
+      session.start()
+      await settle()
+    }
+    delete h.own.org
   })
 
   it('@本人的消息过了保留期，只剩系统提示：打开后按最大序号报一次已读；往前还有普通消息、或没取到时不报', async () => {

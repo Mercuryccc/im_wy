@@ -777,7 +777,11 @@ function onRemind(evt: RemindEvent): void {
 
 async function patchSettings(convId: number, req: { pinned?: boolean; muted?: boolean; hidden?: boolean }): Promise<void> {
   if (blockedOffline()) return
-  const res = await im.convs.settings(convId, req)
+  const epoch = engine.epoch
+  const res = await im.convs.settings(convId, req).catch((e: unknown) => {
+    if (epoch === engine.epoch) throw e
+  })
+  if (!res || epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里，提示也不弹给下一个人（下同）
   engine.applyLocalConvSettings(convId, { pinned: res.pinned, muted: res.muted, hidden_seq: res.hidden_seq })
   await refreshConversations()
   if (activeConvId.value === convId) activeDetail.value = await engine.store.getConversation(convId)
@@ -812,12 +816,15 @@ export async function hideConversation(convId: number): Promise<void> {
 
 async function mutateConversation(convId: number, run: () => Promise<unknown>, fallback: string): Promise<boolean> {
   if (blockedOffline()) return false
+  const epoch = engine.epoch
   try {
     await run()
+    if (epoch !== engine.epoch) return false
     await refreshConversation(convId)
     if (activeConvId.value === convId) void loadConversationMeta(convId, openToken)
     return true
   } catch (e) {
+    if (epoch !== engine.epoch) return false
     toastError(e, fallback)
     return false
   }
@@ -864,13 +871,16 @@ export function dissolveGroup(convId: number): Promise<boolean> {
 
 /** 改本人的个性签名、分机；保存后通讯录里的本人资料以返回值为准。 */
 export async function saveProfile(req: OrgUpdateMeRequest): Promise<boolean> {
+  const epoch = engine.epoch
   try {
     const contact = await im.org.updateMe(req)
+    if (epoch !== engine.epoch) return false
     book.setMe(contact)
     state.bookTick++
     toast('已保存', 'ok')
     return true
   } catch (e) {
+    if (epoch !== engine.epoch) return false
     toastError(e, '没有保存')
     return false
   }
@@ -878,14 +888,17 @@ export async function saveProfile(req: OrgUpdateMeRequest): Promise<boolean> {
 
 /** 换头像（图片已裁好，见 im/avatar.ts）；成功后本人资料里的头像版本以返回值为准，其他终端随 org_changed 更新。 */
 export async function uploadMyAvatar(image: Blob): Promise<boolean> {
+  const epoch = engine.epoch
   try {
     const res = await im.org.uploadAvatar(image)
+    if (epoch !== engine.epoch) return false
     const me = book.me
     if (me) book.setMe({ ...me, avatar_ver: res.avatar_ver })
     state.bookTick++
     toast('头像已更换', 'ok')
     return true
   } catch (e) {
+    if (epoch !== engine.epoch) return false
     if (e instanceof ApiError && e.code === 'payload_too_large') toast('头像图片太大，换一张试试', 'bad', 4000)
     else if (e instanceof ApiError && e.code === 'invalid_request') toast('这张图片不能做头像，换一张试试', 'bad', 4000)
     else if (e instanceof ApiError && e.code === 'rate_limited') toast('更换太频繁，请稍后再试', 'bad', 4000)
@@ -976,16 +989,16 @@ export async function recall(convId: number, msgId: string): Promise<void> {
   }
 }
 
-/** 向上翻历史：取比本地最早一条更早的消息；翻到加入位置或保留期截止处为止。返回是否还有更早的。 */
+/** 向上翻历史：取比本地最早一条更早的消息；翻到加入位置或保留期截止处为止。返回是否取到了（没连上、没取到时还能再翻）。 */
 export async function loadOlder(): Promise<boolean> {
   const convId = activeConvId.value
-  if (!convId || !meta.hasMore) return false
+  if (!convId || !meta.hasMore || !isConnected(im.state)) return false
   const epoch = engine.epoch
   const conv = await engine.store.getConversation(convId)
   const before = oldestSeq(activeMessages.value) ?? (conv?.max_seq ?? 0) + 1
   if (before - 1 <= (conv?.joined_seq ?? 0)) {
     meta.hasMore = false
-    return false
+    return true
   }
   const here = () => epoch === engine.epoch && activeConvId.value === convId
   try {
@@ -996,9 +1009,8 @@ export async function loadOlder(): Promise<boolean> {
     if (!here()) return false
     meta.hasMore = res.has_more
     activeMessages.value = list
-    return res.has_more
+    return true
   } catch {
-    if (here()) meta.hasMore = false
     return false
   }
 }
@@ -1014,12 +1026,16 @@ export async function remindUnread(msgId: string, userIds?: number[]): Promise<v
   }
 }
 
+/** 第几次跳转：只有最后点的那一次能动画面、弹提示。 */
+let locating = 0
+
 /** 跳到某条消息（搜索结果、提醒未读、引用回复）：不在本地时把从它到已有消息之间的历史取回来，中间不留缺口。 */
 export async function locateMessage(convId: number, seq?: number, msgId?: string): Promise<void> {
   const epoch = engine.epoch
+  const mine = ++locating
   await openConversation(convId)
   if (!msgId && seq === undefined) return
-  const here = () => epoch === engine.epoch && activeConvId.value === convId && view.value === 'messages'
+  const here = () => mine === locating && epoch === engine.epoch && activeConvId.value === convId && view.value === 'messages'
   // 刚推送来的可能已经入库、还没显示：按本机存着的找
   const jump = async () => {
     const list = await engine.listMessages(convId)
@@ -1031,32 +1047,43 @@ export async function locateMessage(convId: number, seq?: number, msgId?: string
   }
   if (await jump()) return
   if (here()) await activation // 会话已经开着、还在加载：等它取完再找
-  if (!here() || (await jump())) return
-  const stop = seq === undefined ? 'end' : await loadUntil(convId, seq)
-  if (!here() || (await jump())) return
+  if (!here() || (await jump()) || !here()) return
+  const stop = seq === undefined ? 'end' : await loadUntil(convId, seq, here)
+  if (!here() || (await jump()) || !here()) return
   locateTarget.value = undefined
   if (!isConnected(im.state)) toast('正在连接服务器，恢复后再试', 'warn')
   else if (pullFailed) return // 打开会话时已经提示过
-  else if (stop === 'failed') toast('更早的消息没有取到，请再试一次', 'bad')
+  else if (stop === 'failed') toast('这条消息没有取到，请再试一次', 'bad')
   else if (stop === 'far') toast('这条消息比较早，还没有翻到，再点一次继续找', 'warn')
   else toast('没有找到这条消息', 'warn')
 }
 
 /**
- * 打开的会话只有最近一页时，把比本地最早一条更早、直到 seq 的历史取回来（每次一页 200 条，最多 10 页）。
- * 返回停下的原因：end 已经取到 seq、没有更早的了，或用户切走了；failed 没取到；far 取满 10 页还没到。
+ * 打开的会话只有最近一页时，把比本地最早一条更早、直到 seq 的历史取回来（每次一页 200 条，最多 10 页）；
+ * 比本机拉到的还新（断线期间来的，对账还没成功）时先补拉。here 为 false 说明用户切走了、又点了别的，停下。
+ * 返回停下的原因：end 已经取到 seq、没有更早的了，或停下了；failed 没取到；far 取满 10 页还没到。
  */
-async function loadUntil(convId: number, seq: number): Promise<'end' | 'failed' | 'far'> {
+async function loadUntil(convId: number, seq: number, here: () => boolean): Promise<'end' | 'failed' | 'far'> {
   const epoch = engine.epoch
+  if (isConnected(im.state) && seq > ((await engine.store.getLocalMaxSeq(convId)) ?? 0)) {
+    try {
+      await engine.catchUp(convId)
+    } catch {
+      return 'failed'
+    }
+    if (here()) pullFailed = false
+    return 'end'
+  }
+  if (!here()) return 'end'
   for (let page = 0; page < 10; page++) {
     const before = oldestSeq(activeMessages.value)
     if (before === undefined || before <= seq) return 'end'
     try {
       const res = await im.convs.history(convId, { before_seq: before, limit: 200 })
-      if (epoch !== engine.epoch || activeConvId.value !== convId || !res.items.length) return 'end'
+      if (epoch !== engine.epoch || !res.items.length) return 'end'
       await engine.putHistory(res.items as StoredMessage[])
       const list = await engine.listMessages(convId)
-      if (epoch !== engine.epoch || activeConvId.value !== convId) return 'end'
+      if (!here()) return 'end'
       activeMessages.value = list
       meta.hasMore = res.has_more
       if (!res.has_more) return 'end'
