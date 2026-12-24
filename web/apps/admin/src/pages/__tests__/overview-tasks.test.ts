@@ -116,6 +116,7 @@ describe('失败的后台任务', () => {
     document.querySelector<HTMLElement>('.el-dialog__headerbtn')!.click()
     await settle()
     await click('button', '打开')
+    await vi.waitFor(() => byText('button', '下一页')) // 机器忙时刚关上的还没收起，要等一下才打开
     await click('button', '下一页')
     document.querySelector<HTMLElement>('tbody .el-checkbox')!.click()
     await settle()
