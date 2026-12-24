@@ -153,7 +153,7 @@ func (s *Service) authorize(ctx context.Context, app *protocol.OpenApp, r *autho
 			return nil
 		}
 		result = protocol.SSOResultSuccess
-		to, err = s.complete(ctx, q, &r.request, sess, now)
+		to, err = s.complete(ctx, q, &r.request, sess, false, now)
 		return err
 	})
 	if err != nil {
@@ -170,6 +170,5 @@ func (s *Service) authorize(ctx context.Context, app *protocol.OpenApp, r *autho
 	case r.none:
 		return "", &oauthFailure{protocol.SSOOAuthErrAccessDenied, "不在该系统的可登录范围"}
 	}
-	id, err := s.park(ctx, &r.request)
-	return addQuery("/login", "sso_req", id), err
+	return s.parkedPage(ctx, &r.request)
 }

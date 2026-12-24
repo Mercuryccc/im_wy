@@ -148,7 +148,8 @@ func (s *Sessions) use(ctx context.Context, q *db.Queries, sess *session, appID 
 		sess.apps = append(sess.apps, loggedApp{AppID: appID})
 	}
 	if ticket != "" {
-		sess.apps[i].Tickets = append(sess.apps[i].Tickets, ticket)
+		list := append(sess.apps[i].Tickets, ticket)
+		sess.apps[i].Tickets = list[max(0, len(list)-ticketMax):]
 	}
 	apps, err := json.Marshal(sess.apps)
 	if err != nil {
@@ -220,8 +221,11 @@ func (s *Sessions) End(ctx context.Context, q *db.Queries, e auth.SSOEnd) (func(
 	return func() { s.ended(ctx, list, e.Reason, e.ByAdmin, e.IP) }, nil
 }
 
+// endCAS 是经 /cas/logout 退出时的原因。
+const endCAS = "cas_logout"
+
 var endLabels = map[string]string{
-	auth.SSOEndSwitched: "这个浏览器换了账号登录", "logout": "退出聊天", "refresh_reused": "终端的刷新令牌被重复使用",
+	endCAS: "在接入系统里退出", auth.SSOEndSwitched: "这个浏览器换了账号登录", "logout": "退出聊天", "refresh_reused": "终端的刷新令牌被重复使用",
 	protocol.WSKickSelfLogout: "本人让终端下线", protocol.WSKickSamePlatformLogin: "终端被挤下线", protocol.WSKickPasswordChanged: "修改密码",
 	protocol.WSKickAdmin: "管理员重置密码或强制下线", protocol.WSKickAccountDisabled: "账号停用", protocol.WSKickDeviceRemoved: "管理员强制终端下线",
 	protocol.CARevokeDeviceWiped: "远程擦除终端",

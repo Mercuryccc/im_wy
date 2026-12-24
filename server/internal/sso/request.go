@@ -21,7 +21,7 @@ import (
 
 const (
 	requestTTL = 10 * time.Minute
-	codeTTL    = 5 * time.Minute // 授权码
+	codeTTL    = 5 * time.Minute // 授权码和 CAS 票据
 	codeKind   = "oidc_code"     // 授权码在一次性码里的用途
 )
 
@@ -30,14 +30,14 @@ type request struct {
 	AppID       int64  `json:"app_id"`
 	Protocol    string `json:"protocol"`
 	LoginHint   string `json:"login_hint,omitempty"`
-	RedirectURI string `json:"redirect_uri"`
+	RedirectURI string `json:"redirect_uri"` // CAS 是 service 原文
 	State       string `json:"state,omitempty"`
 	Nonce       string `json:"nonce,omitempty"`
 	Scope       string `json:"scope,omitempty"`
 	Challenge   string `json:"challenge,omitempty"` // PKCE 的 code_challenge
 }
 
-// grant 是授权码对应的内容。
+// grant 是授权码或 CAS 票据对应的内容。
 type grant struct {
 	AppID       int64     `json:"app_id"`
 	RedirectURI string    `json:"redirect_uri"`
@@ -47,32 +47,38 @@ type grant struct {
 	Nonce       string    `json:"nonce,omitempty"`
 	Scope       string    `json:"scope"`
 	Challenge   string    `json:"challenge,omitempty"`
+	NewLogin    bool      `json:"new_login,omitempty"` // 刚输入过密码
 }
 
 func requestKey(id string) string { return "sso:req:" + id }
 
-// park 存下登录请求，返回编号。编号有 46 个字符，访问日志会打码。
-func (s *Service) park(ctx context.Context, r *request) (string, error) {
+// parkedPage 存下登录请求，返回带着它的编号的统一登录页地址。编号有 46 个字符，访问日志会打码。
+func (s *Service) parkedPage(ctx context.Context, r *request) (string, error) {
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return "", err
 	}
 	id := "sr_" + random()
-	return id, s.KV.Set(ctx, requestKey(id), string(raw), requestTTL)
+	return addQuery("/login", "sso_req", id), s.KV.Set(ctx, requestKey(id), string(raw), requestTTL)
 }
 
-// complete 用会话做完登录请求：把接入系统记进会话，签发授权码；返回跳回接入系统的地址。sess 要是在 q 里锁着的。
-func (s *Service) complete(ctx context.Context, q *db.Queries, r *request, sess *session, at time.Time) (string, error) {
-	if err := s.Sessions.use(ctx, q, sess, r.AppID, "", at); err != nil {
+// complete 用会话做完登录请求：把接入系统记进会话，签发授权码或 CAS 票据；返回跳回接入系统的地址。
+// sess 要是在 q 里锁着的，newLogin 是刚输入过密码。
+func (s *Service) complete(ctx context.Context, q *db.Queries, r *request, sess *session, newLogin bool, at time.Time) (string, error) {
+	kind, name, code, ticket := codeKind, "code", random(), ""
+	if r.Protocol == protocol.SSOProtocolCAS {
+		code = ticketPrefix + code
+		kind, name, ticket = ticketKind, "ticket", code
+	}
+	if err := s.Sessions.use(ctx, q, sess, r.AppID, ticket, at); err != nil {
 		return "", err
 	}
 	raw, err := json.Marshal(grant{AppID: r.AppID, RedirectURI: r.RedirectURI, UserID: sess.userID, SessionID: sess.id, AuthAt: sess.authAt,
-		Nonce: r.Nonce, Scope: r.Scope, Challenge: r.Challenge})
+		Nonce: r.Nonce, Scope: r.Scope, Challenge: r.Challenge, NewLogin: newLogin})
 	if err != nil {
 		return "", err
 	}
-	code := random()
-	return addQuery(r.RedirectURI, "code", code, "state", r.State), s.KV.PutOnce(ctx, codeKind, code, string(raw), codeTTL)
+	return addQuery(r.RedirectURI, name, code, "state", r.State), s.KV.PutOnce(ctx, kind, code, string(raw), codeTTL)
 }
 
 // addQuery 在地址后面加查询参数，原有的部分原样保留，值为空的不加。
