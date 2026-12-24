@@ -48,11 +48,7 @@ import {
   aiAppId,
   avatarOf,
   book,
-  engine,
-  hasOlder,
-  loadOlder,
   locateMessage,
-  locateTarget,
   meId,
   names,
   openConversation,
@@ -104,8 +100,8 @@ import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import { useSelection } from './select'
 import { useFreshCards } from './fresh-cards'
-import { useOlder } from './older'
 import { useQuote } from './quote'
+import { useStream } from './stream'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
@@ -163,66 +159,14 @@ function fileStateOf(row: RowVM) {
 
 // ---- 滚动、定位、已读 ----
 
-const list = ref<{ scrollToBottom: () => void; atTop: () => boolean }>()
-const targetKey = computed(() => locateTarget.value?.key)
-const highlightKey = ref<string | undefined>()
-const atBottom = ref(true)
-const unseen = ref(0)
+const { list, highlightKey, unseen, visible, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
 
-watch(locateTarget, (t) => (highlightKey.value = t?.key))
-
-function onReached(key: string): void {
-  locateTarget.value = undefined
-  setTimeout(() => {
-    if (highlightKey.value === key) highlightKey.value = undefined
-  }, 2200)
-}
-
-function onBottom(value: boolean): void {
-  atBottom.value = value
-  if (value) unseen.value = 0
-}
-
-watch(
-  () => rows.value.at(-1)?.key,
-  (key, old) => {
-    if (key && key !== old && !atBottom.value) unseen.value++
-  },
-)
-
-const onReachTop = useOlder({
-  source: () => ({ convId: convId.value, online: connected.value }),
-  hasOlder: () => hasOlder.value,
-  load: loadOlder,
-  atTop: () => list.value?.atTop() ?? false,
-  failed: () => toast('更早的消息没有取到，过一会自动再试', 'bad'),
-})
-
-/** 可见范围里最大的序号：页面可见时才算看过，上报已读。 */
-/** 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容。 */
-const visible = ref<[number, number]>([0, -1])
+// 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容
 useFreshCards(() => ({
   convId: convId.value,
   online: connected.value,
   ids: rows.value.slice(visible.value[0], visible.value[1] + 1).flatMap((r) => (r.kind === 'message' && r.app?.kind === 'card' && r.seq !== undefined ? [r.key] : [])),
 }), refreshCards)
-
-function onRange(first: number, last: number): void {
-  visible.value = [first, last]
-  if (document.visibilityState !== 'visible') return
-  const current = conv.value
-  if (!current) return
-  let max = 0
-  for (let i = first; i <= last; i++) {
-    const row = rows.value[i]
-    if (row?.kind === 'message' && row.seq !== undefined && row.seq > max) max = row.seq
-  }
-  if (max > (current.read_seq ?? 0)) engine.markRead(current.id, max)
-}
-
-function scrollBottom(): void {
-  list.value?.scrollToBottom()
-}
 
 // ---- 头部 ----
 
