@@ -20,7 +20,9 @@ describe('会话总结卡片', () => {
   it('正在生成能停止；没生成成写明原因，能重来', () => {
     const live = open({ status: '正在总结…', canForward: false })
     expect([buttons(live), live.get('[role=status]').text()]).toEqual([['停止生成', '关闭'], '正在总结…'])
-    const bad = open({ lines: [], problem: 'AI 服务暂时不可用', canForward: false })
+    const bad = open({ lines: [], problem: 'AI 服务暂时不可用', retry: { range: 'unread', label: '重新总结' }, canForward: false })
     expect([buttons(bad), bad.get('[role=status]').text()]).toEqual([['重新总结', '关闭'], 'AI 服务暂时不可用'])
+    const read = open({ lines: [], problem: 'AI 服务暂时不可用', retry: { range: 'today', label: '总结今天', note: '已算已读' }, canForward: false })
+    expect([buttons(read), read.get('.note').text()]).toEqual([['总结今天', '关闭'], '已算已读'])
   })
 })

@@ -39,7 +39,7 @@ vi.stubGlobal('history', { replaceState: (_: unknown, __: unknown, url: string) 
 const session = await import('../../im/session')
 const ai = await import('../../im/ai')
 const chats = await import('../chats')
-const { closeSummary, summarize, summaryOf } = await import('../summary')
+const { closeSummary, hasUnread, summarize, summaryOf } = await import('../summary')
 const { useStream } = await import('../../chat/stream')
 const { dismissToast, toasts } = await import('../../im/notify')
 
@@ -66,6 +66,7 @@ let sendError: Error | undefined
 beforeAll(async () => {
   h.ws.mockImplementation(async (t, d) => {
     if (t === 'sync.convs') return { items: CONVS }
+    if (t === 'read.mark') return { read_seq: d.read_seq, unread: 0, max_seq: d.read_seq }
     if (t === 'sync.msgs') return { items: [], has_more: false }
     if (t !== 'msg.send') return {}
     if (sendError) throw sendError
@@ -371,6 +372,44 @@ describe('会话总结', () => {
     expect(summaryOf(3120)).toBeUndefined()
     closeSummary(8)
     expect([summaryOf(8), h.ai.stop.mock.calls.length]).toEqual([undefined, 0])
+  })
+
+  it('总结未读后打开会话、已读前移，这时才失败：不能再按未读重来，换成总结今天', async () => {
+    h.emit('onPush', { t: 'msg.push', d: { ...last('u3', '2026-12-24T02:00:00Z', { sender_id: 17 }), conv_id: 8, seq: 3 } })
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(true))
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's1', state: 'streaming' })
+    await summarize(8, 'unread', () => session.engine.markRead(8, 3))
+    const failed = { state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } }
+    push(failed)
+    expect(summaryOf(8)!.retry).toEqual({ range: 'unread', label: '重新总结' }) // 还没报已读
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(false), 3000)
+    expect(summaryOf(8)).toMatchObject({ problem: 'AI 服务暂时不可用', retry: { range: 'today', label: '总结今天', note: '这些消息已算已读，不能再按未读重新总结' } })
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's2', state: 'streaming' })
+    await summarize(8, summaryOf(8)!.retry!.range)
+    expect([h.ai.summary.mock.calls.map(([r]) => r.range), summaryOf(8)]).toMatchObject([['unread', 'today'], { taskId: 's2', title: '今天的消息总结', retry: undefined }])
+    push({ ...failed, task_id: 's2' })
+    expect(summaryOf(8)!.retry).toEqual({ range: 'today', label: '重新总结' })
+    closeSummary(8)
+  })
+
+  it('正在总结时换个范围再点：说明原因，不发请求、不打开会话、不停掉正在进行的', async () => {
+    const show = vi.fn()
+    let started = (_: unknown): void => undefined
+    h.ai.summary.mockReturnValueOnce(new Promise((r) => (started = r)))
+    const asking = summarize(8, 'unread', show)
+    await summarize(8, 'today', show) // 还在发起
+    started({ task_id: 's1', state: 'streaming' })
+    await asking
+    await summarize(8, 'today', show) // 正在生成
+    expect(toasted()).toEqual(['正在总结未读消息，完成后再试', '正在总结未读消息，完成后再试'])
+    expect([h.ai.summary.mock.calls.length, show.mock.calls.length, h.ai.stop.mock.calls.length, summaryOf(8)?.range]).toEqual([1, 1, 0, 'unread'])
+    push({ state: 'done', chunk_no: 0, result: result('明天评审') })
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's2', state: 'streaming' })
+    await summarize(8, 'today') // 完成后可以
+    await summarize(8, 'unread')
+    expect([toasted().at(-1), h.ai.summary.mock.calls.length]).toEqual(['正在总结今天的消息，完成后再试', 2])
+    push({ task_id: 's2', state: 'done', chunk_no: 0, result: result('明天评审') })
+    closeSummary(8)
   })
 
   it('没有可总结的：说明原因，不打开会话；没生成成的能重来，生成中关掉的一起停下', async () => {

@@ -33,12 +33,12 @@ const emit = defineEmits<{ stop: []; retry: []; forward: []; close: [] }>()
           停止生成
         </button>
         <button
-          v-if="vm.problem"
+          v-if="vm.retry"
           type="button"
           class="btn btn-sm"
           @click="emit('retry')"
         >
-          重新总结
+          {{ vm.retry.label }}
         </button>
         <button
           v-if="vm.canForward"
@@ -75,6 +75,12 @@ const emit = defineEmits<{ stop: []; retry: []; forward: []; close: [] }>()
       role="status"
     >
       {{ vm.problem ?? vm.status }}
+    </p>
+    <p
+      v-if="vm.retry?.note"
+      class="note"
+    >
+      {{ vm.retry.note }}
     </p>
   </section>
 </template>
@@ -137,5 +143,8 @@ p {
 }
 .run {
   color: var(--am-tx);
+}
+.note {
+  color: var(--ink2);
 }
 </style>
