@@ -30,7 +30,7 @@ func (e *env) row(t *testing.T, q string, args ...any) string {
 func (e *env) login(t *testing.T, no, password string) string {
 	t.Helper()
 	resp, err := e.auth.Login(context.Background(), protocol.AuthLoginRequest{Username: no, Password: password,
-		Device: protocol.AuthLoginDevice{Platform: "windows"}}, "192.0.2.9")
+		Device: protocol.AuthLoginDevice{Platform: "windows"}}, "192.0.2.9", "")
 	var ae *auth.Error
 	switch {
 	case errors.As(err, &ae):

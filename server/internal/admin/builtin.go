@@ -101,10 +101,11 @@ func (b Builtin) Create(ctx context.Context) (BuiltinResult, error) {
 	return res, nil
 }
 
-// ResetPassword 换成新的随机初始密码并解除锁定，登录后必须改密；同时吊销它全部终端的令牌和设备证书。
+// ResetPassword 换成新的随机初始密码并解除锁定，登录后必须改密；同时吊销它全部终端的令牌和设备证书，结束单点登录会话。
 // 在线的终端由 im-server 断开（auth.Service 的 WatchRevoked）。
 func (b Builtin) ResetPassword(ctx context.Context) (BuiltinResult, error) {
 	var res BuiltinResult
+	var out *auth.ForcedLogout
 	hash, err := b.password(ctx, &res)
 	if err != nil {
 		return BuiltinResult{}, err
@@ -122,8 +123,7 @@ func (b Builtin) ResetPassword(ctx context.Context) (BuiltinResult, error) {
 		if err := q.SetUserPassword(ctx, db.SetUserPasswordParams{PasswordHash: hash, MustChangePassword: true, UpdatedAt: now, ID: u.ID}); err != nil {
 			return err
 		}
-		out, err := b.Accounts.ForceLogout(ctx, q, u.ID, "", protocol.WSKickAdmin)
-		if err != nil {
+		if out, err = b.Accounts.ForceLogout(ctx, q, u.ID, "", protocol.WSKickAdmin); err != nil {
 			return err
 		}
 		res.UserID, res.Devices = u.ID, len(out.Devices)
@@ -132,6 +132,7 @@ func (b Builtin) ResetPassword(ctx context.Context) (BuiltinResult, error) {
 	if err != nil {
 		return BuiltinResult{}, err
 	}
+	out.Done(false)
 	return res, nil
 }
 

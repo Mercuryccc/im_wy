@@ -439,3 +439,4 @@
 | 开放平台与统一认证 · OIDC 身份提供（授权入口） | sso.md | 实现 `/oauth2/authorize`；补上内部错误时的结果、参数的长度上限和 `code_challenge` 的长度，回跳地址原有的查询参数原样保留 |
 | 开放平台与统一认证 · OIDC 身份提供（统一登录页接口） | sso.md | 实现 `GET /api/v1/sso/requests/{req_id}`、`POST /api/v1/sso/login`；`sso_request_not_found` 补上用过了和回跳地址已去掉的情况；写明 `sso.login` 日志的结果值 |
 | 开放平台与统一认证 · OIDC 身份提供（换令牌和用户信息） | sso.md | 实现 `/oauth2/token`、`/oauth2/userinfo`；写明授权码取出即作废、会话已结束或账号已停用时返回 `invalid_grant`、应用停用后访问令牌失效，以及 `sso.code_exchange` 的合并规则 |
+| 开放平台与统一认证 · OIDC 身份提供（和聊天登录联动） | sso.md、http/auth.md | 浏览器端登录聊天建立单点登录会话，退出、下线、改密、停用、擦除时结束；写明 `sso.logout` 的写法 |

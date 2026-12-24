@@ -286,7 +286,7 @@ func TestLockedAt(t *testing.T) {
 	}
 	for i := 1; i <= 5; i++ {
 		_, _ = e.svc.Login(context.Background(), protocol.AuthLoginRequest{Username: "IT0002", Password: "wrong",
-			Device: protocol.AuthLoginDevice{Platform: "web"}}, "192.0.2.77")
+			Device: protocol.AuthLoginDevice{Platform: "web"}}, "192.0.2.77", "")
 		if at, ip, n := row(); n != i || ip != "192.0.2.77" || at.Valid != (i == 5) || i == 5 && !at.Time.Equal(e.svc.now()) {
 			t.Fatalf("输错 %d 次：%v %s %d", i, at, ip, n)
 		}

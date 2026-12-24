@@ -200,6 +200,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		authStore := auth.NewMySQLStore(db)
 		authStore.SetCerts(caSvc)
+		sessions := sso.NewSessions(params, auditLog)
+		authStore.SetSSO(sessions)
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
 			Attempts: kvc.Attempts(), Auditor: auditLog})
 		login.Sessions = authSvc
@@ -284,7 +286,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {
 			issuer = authority.PublicAddress(cfg.HTTPSAddr)
 		}
-		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Sessions: sso.NewSessions(params, auditLog), Apps: openSvc, Org: orgSvc, Accounts: authSvc, KV: kvc, Auditor: auditLog})
+		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Sessions: sessions, Apps: openSvc, Org: orgSvc, Accounts: authSvc, KV: kvc, Auditor: auditLog})
 		go ssoSvc.Warm(ctx)
 		ssoH := sso.NewHandler(ssoSvc)
 		ssoH.SetLimiter(rl)
