@@ -187,5 +187,13 @@ describe('AI 回答的说明', () => {
     expect(aiCaption({ finish: 'done', context_msg_count: 20, model })).toBe('参考了本群最近 20 条消息 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     expect(aiCaption({ finish: 'stopped', model })).toBe('已停止生成 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     expect(aiCaption({ finish: 'error' })).toBe('生成中断 · 由 AI 生成，仅供参考')
+    const kb = { finish: 'done', model }
+    const base = '由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct'
+    expect(aiCaption({ ...kb, kb: { space_count: 4 } })).toBe(`${base} · 检索范围：你有权限的 4 个空间`)
+    expect(aiCaption({ ...kb, kb: { space_count: 1, space_ids: [3] } })).toBe(`${base} · 检索范围：指定的 1 个空间`)
+    expect(aiCaption({ ...kb, kb: { space_count: 4 }, forwarded: true })).toBe(base)
+    expect(aiCaption({ ...kb, kb: { space_count: 1, file_id: 5601 } })).toBe(base)
+    // 没找到依据时没有调用模型
+    expect(aiCaption({ finish: 'done', kb: { space_count: 4, no_answer: true }, model: { name: '', provider: '', is_public: false } })).toBe('由 AI 生成，仅供参考 · 检索范围：你有权限的 4 个空间')
   })
 })

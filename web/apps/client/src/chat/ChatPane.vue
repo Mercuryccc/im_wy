@@ -110,7 +110,7 @@ import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
 import { appInfo, appSender, refreshApp } from '../im/apps'
-import { openPreview } from '../preview/state'
+import { openPreview, openSource } from '../preview/state'
 import { tier } from '../shell/tier'
 
 /** settingsOpen：群设置抽屉开着，盖住聊天区和右侧栏。抽屉在 MainShell 里，和从会话列表打开的是同一个。 */
@@ -749,6 +749,7 @@ function openTransferConv(id: number): void {
               @preview="onPreview"
               @store="(vm) => blockedOffline() || (saving = vm.file)"
               @open-link="openLink"
+              @source="openSource"
               @select="(vm) => selection.start(vm.key)"
               @toggle="toggleSelect"
               @open-image="openImage"

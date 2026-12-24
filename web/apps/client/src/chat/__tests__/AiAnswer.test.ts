@@ -17,6 +17,17 @@ describe('AI 回答', () => {
     expect(['copy', 'forward', 'regenerate'].map((e) => w.emitted(e)?.length)).toEqual([1, 1, 1])
   })
 
+  it('知识库的回答：正文里的编号和下面的出处都能点开；没有出处时不显示这一栏', async () => {
+    const source = (no: number, page?: number) => ({ no, file_id: 5600 + no, file_name: `制度${no}.pdf`, space_id: 1, space_name: '本单位空间', page, snippet: '……' })
+    const w = show({ text: '按标准报销。[2]', sources: [source(1, 3), source(2)] })
+    expect(w.findAll('.cite').map((b) => b.text())).toEqual(['1制度1.pdf第 3 页', '2制度2.pdf'])
+    await w.get('.md .cm').trigger('click')
+    await w.get('.cite').trigger('click')
+    expect(w.emitted<[{ no: number }]>('source')!.map((e) => e[0].no)).toEqual([2, 1])
+    expect(w.emitted('open')).toBeUndefined()
+    expect(show({ text: '文件库里没有找到相关内容' }).find('.cts').exists()).toBe(false)
+  })
+
   it('正在生成：能停止，不能停的只有说明；一直有“正在生成”的标记', async () => {
     const w = show({ text: '生成', live: 'streaming', status: '正在生成…', canStop: true }, true)
     expect([w.attributes('aria-busy'), buttons(w), w.get('.cap').text()]).toEqual(['true', ['停止生成'], '由 AI 生成，仅供参考 · 内网平台 · qwen'])

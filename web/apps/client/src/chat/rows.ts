@@ -29,7 +29,7 @@ import {
   type UploadSnapshot,
   type TextSegment,
 } from '@im/core'
-import type { ConvMemberRead, MsgQuote, TextContent } from '@im/protocol'
+import type { AISource, ConvMemberRead, MsgQuote, TextContent } from '@im/protocol'
 
 export interface QuoteVM {
   who: string
@@ -95,6 +95,13 @@ export interface MessageVM {
   createdAt: number
 }
 
+/** 重新回答哪个提问、按哪种模式；spaceIds：问文件库时原来指定的空间。 */
+export interface AskAgain {
+  msgId: string
+  feature: string
+  spaceIds?: number[]
+}
+
 /** AI 生成的内容（琥珀区块）。 */
 export interface AiVM {
   text: string
@@ -109,9 +116,11 @@ export interface AiVM {
   taskId?: string
   canStop: boolean
   /** 能重新生成时：哪个提问、哪种模式。 */
-  again?: { msgId: string; feature: string }
+  again?: AskAgain
   /** 群里：被回答的提问。 */
   asked?: QuoteVM
+  /** 问文件库的回答：出处，正文里的 [1] 对应 no。 */
+  sources?: AISource[]
 }
 
 /** 消息流末尾的上传卡片：本会话里还没传完、还没变成消息的文件。 */
@@ -220,8 +229,9 @@ function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>
     text,
     caption: aiCaption(meta),
     canStop: false,
-    again: to && ctx.ai?.canAsk && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature } : undefined,
+    again: to && ctx.ai?.canAsk && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature, ...(meta.kb?.space_ids?.length && { spaceIds: meta.kb.space_ids }) } : undefined,
     asked: to && ctx.ai?.group ? askedVM(to, byId, ctx) : undefined,
+    ...(meta.sources?.length && { sources: meta.sources }),
   }
 }
 
@@ -339,7 +349,7 @@ export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: rea
       canStop: mine && (live === 'queued' || live === 'streaming'),
       status: live === 'queued' ? queueText(t.queuePos, mine) : live === 'streaming' ? '正在生成…' : undefined,
       problem: live === 'failed' ? (t.err?.msg ?? '生成中断，请重试') : undefined,
-      ...(live !== 'failed' && { again: undefined }),
+      again: live === 'failed' && vm.ai!.again ? { ...vm.ai!.again, ...(t.spaceIds?.length && { spaceIds: t.spaceIds }) } : undefined,
     }
     const row: MessageVM = { ...vm, ai, copy: '', canQuote: false, canRecall: false }
     const at = live === 'failed' && t.replyTo ? out.findIndex((r) => r.key === t.replyTo!.msg_id) : -1

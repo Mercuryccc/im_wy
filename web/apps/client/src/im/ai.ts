@@ -3,8 +3,8 @@
  * 登录后由 session.ts 启动；服务器连不上时不发任何 AI 请求。
  */
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { AiTasks, type AiTask, type AskOptions } from '@im/core'
-import { FrameAIDelta, type AIDelta, type AIModelOption, type AIStatusResponse } from '@im/protocol'
+import { AiTasks, type AiTask, type AskOptions, type OutgoingMessage } from '@im/core'
+import { FrameAIDelta, type AIDelta, type AIModelOption, type AIStatusResponse, type Message } from '@im/protocol'
 import { im } from '../client'
 import { connected, serverDown } from './direct'
 
@@ -129,6 +129,22 @@ export function askOptions(was?: AskOptions): AskOptions {
   const kept = old && (!aiModels.value.length || aiModels.value.some((m) => m.model_id === old)) ? old : undefined
   const model_id = pickedModel.value ?? kept
   return model_id ? { model_id } : {}
+}
+
+/** 问文件库的提问：写进 AI 对话，任务由这里登记。 */
+export async function askKb({ msgId, convId, content, ask }: OutgoingMessage): Promise<Message> {
+  const mine = gen
+  const spaceIds = ask?.kb?.space_ids
+  const res = await im.ai.askKb({
+    question: (content as { text: string }).text,
+    conv_id: convId,
+    msg_id: msgId,
+    ...(spaceIds?.length && { space_ids: spaceIds }),
+    ...(ask?.model_id && { model_id: ask.model_id }),
+  })
+  const question = res.question!
+  if (mine === gen) aiTasks.track(res, { feature: 'kb', convId, spaceIds, replyTo: { msg_id: msgId, seq: question.seq, sender_id: question.sender_id } })
+  return question
 }
 
 /** 提问会用的模型：选了的，或默认的。 */

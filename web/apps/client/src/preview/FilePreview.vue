@@ -29,7 +29,7 @@ const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
 const file = computed(() => target.value?.file)
 const name = computed(() => file.value?.name ?? '文件')
 const badge = computed(() => fileBadge(file.value?.name, file.value?.mime))
-const line = computed(() => [target.value?.info, formatFileSize(file.value?.size ?? 0)].filter(Boolean).join(' · '))
+const line = computed(() => [target.value?.info, file.value?.size === undefined ? '' : formatFileSize(file.value.size)].filter(Boolean).join(' · '))
 const sending = ref(false)
 const backBtn = ref<HTMLButtonElement>()
 let restoreFocus: HTMLElement | null = null
@@ -61,7 +61,7 @@ const larger = computed(() => LEVELS.find((l) => l > percent.value))
 
 const pages = ref({ n: 0, total: 0 })
 
-watch(file, () => {
+watch(() => file.value?.id, () => {
   zoom.value = undefined
   pages.value = { n: 0, total: 0 }
   natural.value = { width: 0, height: 0 }

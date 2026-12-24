@@ -4,7 +4,7 @@
  */
 import { shallowRef, watch } from 'vue'
 import { ApiError, probeServer } from '@im/core'
-import type { FileRef } from '@im/protocol'
+import type { AISource, FileRef } from '@im/protocol'
 import { im } from '../client'
 import { isDesktop } from '../desktop/bridge'
 import { serverUrl } from '../desktop/external'
@@ -17,6 +17,8 @@ export interface PreviewTarget {
   info?: string
   /** “第 3 版”；聊天文件没有。 */
   version?: string
+  /** 打开后翻到第几页，从 1 数。 */
+  page?: number
 }
 
 export type PreviewState =
@@ -51,6 +53,9 @@ export const FIRST_BYTES = 1024 * 1024
 
 export const target = shallowRef<PreviewTarget>()
 export const state = shallowRef<PreviewState>({ at: 'loading' })
+
+/** 要翻到的页；PDF 打开后翻过去，开着时改了马上翻。 */
+export const jump = shallowRef<{ page: number }>()
 
 const BROKEN = '文件是空的或已损坏，打不开'
 
@@ -158,7 +163,20 @@ export function reload(): void {
 
 export function openPreview(next: PreviewTarget): void {
   target.value = next
+  jump.value = next.page ? { page: next.page } : undefined
   reload()
+}
+
+/** 打开知识库回答的出处，翻到那一页。出处里没有大小和类型，另外取；没有权限的由预览说明。 */
+export function openSource(s: AISource): void {
+  const next: PreviewTarget = { file: { id: s.file_id, name: s.file_name }, info: s.space_name, page: s.page }
+  openPreview(next)
+  im.files.info(s.file_id).then(
+    ({ id, name, size, mime }) => {
+      if (target.value === next) target.value = { ...next, file: { id, name, size, mime } }
+    },
+    () => undefined,
+  )
 }
 
 export function closePreview(): void {
