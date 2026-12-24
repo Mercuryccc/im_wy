@@ -77,8 +77,9 @@ async function load(): Promise<void> {
   try {
     const c = await im.convs.get(props.convId)
     if (epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里
-    conv.value = c
     await engine.putConversation(c, since)
+    await followSettings()
+    conv.value = c
     // 已退出、被移出、已解散：不再是成员，取不到成员列表（403），抽屉只说明现状
     if (isConvActive(c)) members.value = (await im.convs.members(props.convId)).items
   } catch (e) {
@@ -88,6 +89,17 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
+
+// 免打扰、置顶跟着本地库变：会话列表或别的终端也会改。只更新这两个，整个换掉 conv 会重置没保存的群名、公告
+const muted = ref(false)
+const pinned = ref(false)
+async function followSettings(): Promise<void> {
+  const c = await engine.getConversation(props.convId)
+  if (!c) return
+  muted.value = !!c.muted
+  pinned.value = !!c.pinned
+}
+onUnmounted(engine.onConversations(() => void followSettings()))
 
 onMounted(() => {
   window.addEventListener('keydown', onKey)
@@ -633,9 +645,9 @@ async function confirmDissolve(): Promise<void> {
               <small>不弹通知，@我的消息仍然提醒</small>
             </span>
             <ImSwitch
-              :model-value="!!conv.muted"
+              :model-value="muted"
               aria-labelledby="gs-mute"
-              @update:model-value="setMuted(convId, $event).then(refresh)"
+              @update:model-value="setMuted(convId, $event)"
             />
           </div>
           <div class="str">
@@ -644,9 +656,9 @@ async function confirmDissolve(): Promise<void> {
               <small>在消息列表里固定在最上面</small>
             </span>
             <ImSwitch
-              :model-value="!!conv.pinned"
+              :model-value="pinned"
               aria-labelledby="gs-pin"
-              @update:model-value="setPinned(convId, $event).then(refresh)"
+              @update:model-value="setPinned(convId, $event)"
             />
           </div>
         </section>

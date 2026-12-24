@@ -966,11 +966,14 @@ export class SyncEngine {
         const seen = !!direct?.received_at && !direct.unread
         // 另一端已经读到它后面的，也不再加
         const read = (await this.store.getReadSeq(conv.id)) ?? 0
-        const fresh = msg.seq > this.countedFrom(conv) && msg.seq > read && known?.seq === undefined && !seen
-        if (fresh && !mine && !isSystem && msg.recalled === undefined && !hidden) {
-          update.unread = (conv.unread ?? 0) + 1
-          this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
-          if (mentionsMe(msg, this.myId)) update.mention_seq = msg.seq
+        const from = this.countedFrom(conv)
+        if (msg.seq > read && known?.seq === undefined && !seen && !mine && !isSystem && msg.recalled === undefined && !hidden) {
+          if (msg.seq > from) {
+            update.unread = (conv.unread ?? 0) + 1
+            this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
+          }
+          // 已读的结果只给未读数，不说有没有 @：未读已经算过的也要记
+          if (msg.seq > (conv.mention_seq ?? 0) && mentionsMe(msg, this.myId)) update.mention_seq = msg.seq
         }
         await this.store.putConversation(update)
         out.list()

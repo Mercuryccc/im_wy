@@ -246,19 +246,20 @@ describe('UploadManager', () => {
       const first = mgr.add(memorySource(data), target)
       await until(mgr, first.id, (x) => x.sent >= 5 * 1024)
       const create = server.api.createUpload.bind(server.api)
-      let second!: ReturnType<typeof mgr.add>
-      if (early) {
-        // 创建请求还在路上就取消
+      let answer!: () => void
+      const asked = new Promise<void>((onAsked) => {
         server.api.createUpload = async (req) => {
-          second.cancel()
+          onAsked()
+          if (early) await new Promise<void>((r) => (answer = r))
           return create(req)
         }
-      }
-      second = mgr.add(memorySource(data), target)
-      if (!early) {
-        await until(mgr, second.id, (x) => x.sent > 0)
-        second.cancel()
-      }
+      })
+      const second = mgr.add(memorySource(data), target)
+      // 创建请求还在路上就取消，或者传到一半再取消
+      if (early) await asked
+      else await until(mgr, second.id, (x) => x.sent > 0)
+      second.cancel()
+      if (early) answer()
       await until(mgr, second.id, (x) => x.phase === 'canceled')
       await new Promise((r) => setTimeout(r, 5))
       go()
@@ -266,6 +267,9 @@ describe('UploadManager', () => {
       expect([server.calls.filter((c) => c === 'create').length, server.calls.includes('cancel')]).toEqual([2, false])
     }
     const { server, mgr } = setup()
+    // 第 6 块起一直不返回：不然取消之前可能已经传完
+    const put = server.api.putChunk.bind(server.api)
+    server.api.putChunk = (...args) => (args[1] >= 5 ? new Promise(() => undefined) : put(...args))
     const both = [mgr.add(memorySource(data), target), mgr.add(memorySource(data), target)]
     for (const t of both) await until(mgr, t.id, (x) => x.sent > 0)
     for (const t of both) t.cancel()

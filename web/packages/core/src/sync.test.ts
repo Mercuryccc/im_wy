@@ -396,6 +396,23 @@ describe('msg.push 与缺口补齐', () => {
       expect(await unreadOf((t) => (t === 'read.mark' ? res : {}), act)).toEqual(all(1))
     })
 
+    it('已读的结果已经含一条 @我 的，这条后到：未读不多加，@ 照样记', async () => {
+      const self = { read_seq: 2, unread: 2, max_seq: 4 }
+      for (const way of ['read.push', 'read.mark']) {
+        const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [conv({ id: 7, type: 'group', max_seq: 3, unread: 2 })] } : t === 'read.mark' ? self : {}))
+        fake.setOnline()
+        engine.start()
+        await engine.reconcile()
+        await engine.store.setLocalMaxSeq(7, 3)
+        if (way === 'read.push') fake.push({ t: 'read.push', d: { conv_id: 7, self } })
+        else await engine.markReadNow(7, 2)
+        await settle()
+        fake.push({ t: 'msg.push', d: { ...at(4), content: { text: '@林晓 看一下', mentions: [9] } } as unknown as Record<string, unknown> })
+        await settle()
+        expect(await engine.getConversation(7)).toMatchObject({ max_seq: 4, unread: 2, mention_seq: 4 })
+      }
+    })
+
     it('另一端改了置顶、免打扰', async () => {
       const event = { kind: 'conv_settings', conv_id: 7, pinned: true, muted: false, hidden_seq: 0 }
       expect(await unreadOf(() => ({}), async ({ fake }) => () => fake.push({ t: 'event.push', d: event }))).toEqual(all(3))

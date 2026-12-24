@@ -318,7 +318,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | `members` | object[] | 成员已读位置的变化：`user_id`、`read_seq`；不含本人。只发给用 `conv.watch` 打开了该会话的终端，每 2 秒合并一次；没有时不出现 |
 
 - `self`：客户端用它覆盖本地的 `read_seq` 和未读数，多端的未读数因此同步清零（需求「多端同步」）。
-- 未读数和 `read.mark` 响应里的一样算到 `max_seq` 为止：`msg.push` 是另外推的，可能比它先到，也可能后到。客户端收下后，序号不大于 `max_seq` 的消息再入库不加未读，大于它的才加；已经加过、序号大于 `max_seq` 的留着，加在收到的 `unread` 上。
+- 未读数和 `read.mark` 响应里的一样算到 `max_seq` 为止：`msg.push` 是另外推的，可能比它先到，也可能后到。客户端收下后，序号不大于 `max_seq` 的消息再入库不加未读（@我 的照样要记，见 `mentions`：这里的结果不带 `mention_seq`），大于它的才加；已经加过、序号大于 `max_seq` 的留着，加在收到的 `unread` 上。
 - `members`：客户端更新本地的成员已读表，重算已读人数和名单（算法见 [http/convs.md](http/convs.md#get-apiv1convsconv_idreads)）。单聊同样，对方读了就推。
 - `read_seq` 只增不减，客户端取本地值和推送值中较大的，所以推送和 REST 快照的先后顺序不影响结果。
 
