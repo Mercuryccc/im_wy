@@ -267,6 +267,7 @@ type Querier interface {
 	InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error)
 	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
+	InsertRobot(ctx context.Context, arg InsertRobotParams) (int64, error)
 	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
 	InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error
 	// 文件库（server/internal/space）。
@@ -573,6 +574,8 @@ type Querier interface {
 	SetPreview(ctx context.Context, arg SetPreviewParams) error
 	SetPreviewConverting(ctx context.Context, id []byte) error
 	SetPreviewRequeued(ctx context.Context, id []byte) error
+	// 换签名密钥；关闭签名时为空。
+	SetRobotSign(ctx context.Context, arg SetRobotSignParams) error
 	// 目录项指向新的当前版本。
 	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
 	SetSpaceQuota(ctx context.Context, arg SetSpaceQuotaParams) error
