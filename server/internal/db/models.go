@@ -61,7 +61,7 @@ type AiUsage struct {
 	IsPublic   bool
 	// ok、stopped 用户停止、error、blocked 没有发出请求
 	Status string
-	// 因额度用完被拒绝；统计时每人每天算一次
+	// 当天用量达到上限时另记的一行，不是一次请求；统计时每人每天算一次
 	QuotaHit bool
 	// 收到首个片段的耗时，没有收到为 0
 	TtftMs    int32

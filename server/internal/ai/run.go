@@ -154,7 +154,9 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	s.pool.report(x.provider, err)
 	s.record(ctx, row)
 	if row.tokens != (tokens{}) {
-		if _, err := s.noteHit(context.WithoutCancel(ctx), call.UserID, c.settings.DailyTokenLimit, call.Feature); err != nil {
+		note, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // 数据库卡住时不能一直占着位置
+		defer cancel()
+		if _, err := s.noteHit(note, call.UserID, c.settings.DailyTokenLimit, call.Feature); err != nil {
 			s.Log.WarnContext(ctx, "没有查成今天的额度用完没有", "user_id", call.UserID, "err", err)
 		}
 	}

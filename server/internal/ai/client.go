@@ -136,8 +136,8 @@ var gaveUp = []string{"insufficient_system_resource", "error", "abort"}
 
 var errFirstTimeout = errors.New("首个片段超时")
 
-// stream 发一次请求，每收到一段文字就调 text；模型在思考时文字为空。返回用量：模型没有给的按字数估算；没有输出就失败的不计，
-// 用户停止的只要请求发出去了就计输入，不然反复发起再停止可以绕过额度。
+// stream 发一次请求，每收到一段文字就调 text；模型在思考时文字为空。返回用量，失败时也返回：模型给了的照用；
+// 没有给的，输出过内容（含思考过程）按字数估算，什么都没输出的不计。用户停止的只要请求发出去了就计输入，不然反复发起再停止可以绕过额度。
 // ctx 取消时返回 ctx 的错误；其余的错误都是 *callError。
 func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text func(string)) (tokens, error) {
 	body, err := json.Marshal(map[string]any{"model": to.model, "messages": msgs, "stream": true, "stream_options": map[string]bool{"include_usage": true}})
