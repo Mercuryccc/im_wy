@@ -1,5 +1,5 @@
 // Package open 是开放平台（docs/api/http/apps.md、docs/api/open.md）。
-// 现在有应用的登记和管理、应用信息查询、换访问令牌；发消息、撤回、更新卡片和通讯录；上传文件随后实现。
+// 有应用的登记和管理、应用信息查询，和开放接口：换访问令牌、发消息、撤回、更新卡片、通讯录、上传文件。
 package open
 
 import (
@@ -31,6 +31,7 @@ type Config struct {
 	Limiter Limiter
 	Sender  *im.AppSender
 	Pusher  Pusher
+	Files   Files
 	// Settings 是后台的消息与文件设置：撤回时限。
 	Settings settings.Messages
 	Now      func() time.Time // 可空

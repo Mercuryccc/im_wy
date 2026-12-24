@@ -1,6 +1,6 @@
 # 开放接口（/open/v1）
 
-**状态**：`POST /open/v1/auth/token`、`POST /open/v1/messages`（除图片、文件和带配图的链接）、撤回、更新卡片（含 `card_updated` 推送）、通讯录已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
+**状态**：全部接口和 `card_updated` 推送已实现（`server/internal/open`）；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
 - 本文是 OpenAPI 3 描述（`open/openapi.yaml`）的草案：「开放平台与统一认证验收」照本文写 OpenAPI 描述、生成示例；不一致时以 Go 协议结构（`server/internal/protocol/open.go`）为准。
@@ -449,7 +449,8 @@ Content-Type: application/json
 - 请求：`Content-Type: multipart/form-data`，字段 `file` 是文件内容；可选字段 `name` 覆盖文件名（最多 255 字符）。
 - 大小上限：管理员设置的单文件上限与 100 MB 中较小的一个；只支持单次请求上传，更大的文件不能经开放接口发送。文件类型受管理员的文件类型限制。
 - 文件由文件模块按 `purpose: open` 保存，加密存储与用户上传的文件相同，见 [http/files.md](http/files.md)；上传后多久未被消息引用会被清理，按该文件中 `purpose: open` 的规则。
-- 文件只能在本应用发出的消息里引用；接收人按消息权限下载。
+- 文件只能在本应用发出的消息里引用；接收人按消息权限下载。同一个 `file_id` 可以在多条消息里引用，每条消息各有一条自己的文件记录（内容不重复存储），所以消息里的 `file.id` 与 `file_id` 不同。
+- `file` 只能有一个，`name` 在它前面、后面都可以；请求体要在 5 分钟内传完。
 
 响应 201：
 
@@ -473,7 +474,7 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `invalid_request` | 400 | 没有 `file` 字段，或文件为空 |
+| `invalid_request` | 400 | 没有 `file` 字段、有多个，文件为空，或文件名不合规则（[http/files.md](http/files.md)） |
 | `file_type_not_allowed` | 400 | 文件类型被禁止 |
 | `scope_required` | 403 | 缺少 `file:upload` |
 | `file_too_large` | 413 | 超过上限 |
