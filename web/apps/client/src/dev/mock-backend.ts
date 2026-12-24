@@ -6,11 +6,12 @@
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
  * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
  * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
- * 不模拟：限流、system 消息的完整推送范围、AI、卡片更新。
+ * AI 助手的对话（回答是固定的示例，见 answerByAi）。
+ * 不模拟：限流、system 消息的完整推送范围、AI 的总结、写作和知识库、卡片更新。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
  */
-import type { Conv, ConvMemberRead, Message, OrgContact, SystemContent, TextContent } from '@im/protocol'
+import type { AIDelta, AITask, Conv, ConvMemberRead, Message, OrgContact, SystemContent, TextContent } from '@im/protocol'
 import { APPROVAL_CARD, DEPT_GROUP_MEMBERS, GROUP_NOTICE, TODO_CARD, sampleText, textContent } from './mock-data'
 import { MOCK_DEPTS, mockUsers } from './mock-data'
 import type { MockUser } from './mock-data'
@@ -241,39 +242,56 @@ function presenceOf(id: number): { user_id: number; status: string; note?: strin
 }
 
 const AI_MODEL = { name: '示例模型', provider: '单位大模型平台', is_public: false }
-/** 正在生成的回答：停止时按已生成的部分结束。 */
-const aiRunning = new Map<string, () => void>()
+/** 任务现在的样子（GET /ai/tasks/{id}），和停止它的办法。 */
+const aiRunning = new Map<string, { task: AITask; stop: () => void }>()
 let aiTaskNo = 0
 
-/** 照 ai.delta 的顺序：分几次推文字，最后写成一条正式消息。 */
-function answerByAi(conv: MockConv, question: Message): string {
-  const task = `ait_mock_${++aiTaskNo}`
-  const reply_to = { msg_id: question.id, seq: question.seq, sender_id: question.sender_id }
+/** 照 ai.delta 的顺序：（排队）、开始帧、分几次推文字、结束帧，最后写成一条正式消息。问题里带“排队”“失败”“详细”的，演示这几种。 */
+function answerByAi(conv: MockConv, question: Message): AITask {
   const asked = ((question.content as TextContent | undefined)?.text ?? '').replace('@AI 助手', '').trim()
-  const text = `关于“${asked.slice(0, 30)}”，这是示例回答，不是模型的输出：\n\n1. 先确认时间、地点和负责人。\n2. 需要依据制度的，到文件库里查原文。`
+  const lines = '1. 先确认时间、地点和负责人。\n2. 需要依据制度的，到文件库里查原文。'
+  const text = `关于“${asked.slice(0, 30)}”，这是示例回答，不是模型的输出：\n\n${asked.includes('详细') ? `${lines}\n\n`.repeat(12) : lines}`
   if (conv.type === 'app' && !conv.title) conv.title = asked.slice(0, 20)
-  const push = (frame: Frame) => {
-    for (const s of sockets) if (conv.members.get(s.userId)?.status === 'active') s.push(frame)
+  const reply_to = { msg_id: question.id, seq: question.seq, sender_id: question.sender_id }
+  const task: AITask = { task_id: `ait_mock_${++aiTaskNo}`, feature: 'chat', conv_id: conv.id, reply_to, state: 'streaming', chunk_no: 0, text: '', created_at: new Date().toISOString() }
+  const push = (frame: Frame, only?: number) => {
+    for (const s of sockets) if (conv.members.get(s.userId)?.status === 'active' && (only ?? s.userId) === s.userId) s.push(frame)
   }
-  const delta = (d: object) => push({ t: 'ai.delta', d: { task_id: task, feature: 'chat', conv_id: conv.id, reply_to, model: AI_MODEL, ...d } })
-  let sent = 0
-  let no = 0
-  const end = (finish: 'done' | 'stopped') => {
+  const delta = (d: Partial<AIDelta>, only?: number) => push({ t: 'ai.delta', d: { task_id: task.task_id, feature: 'chat', conv_id: conv.id, msg_id: task.msg_id, state: task.state, chunk_no: task.chunk_no, ...d } satisfies AIDelta }, only)
+  const queue = asked.includes('排队') ? [3, 2, 1] : []
+  let ticks = 0
+  const end = (state: 'done' | 'stopped' | 'error') => {
     clearInterval(timer)
-    aiRunning.delete(task)
-    const ai = { task_id: task, feature: 'chat', model: AI_MODEL, finish, reply_to, ...(conv.type === 'group' && { context_msg_count: 20 }) }
+    task.state = state
+    task.queue_pos = undefined
+    if (state === 'error') task.err = { code: 'ai_unavailable', msg: 'AI 服务暂时不可用，请稍后再试' }
+    delta({ quota_used_pct: 13, err: task.err }, state === 'error' ? question.sender_id : undefined)
+    if (state === 'error' || !task.text) return
     const now = new Date()
-    const msg = sent ? addMessage(conv, { sender_kind: 'app', sender_id: AI_APP_ID, kind: 'markdown', content: { text: text.slice(0, sent) }, hlc: hlc(now.getTime(), 3), created_at: now.toISOString(), origin: 'online', ai }) : undefined
-    delta({ state: finish, chunk_no: ++no, msg_id: msg?.id, quota_used_pct: 13 })
-    if (msg) push({ t: 'msg.push', d: msg })
+    const ai = { task_id: task.task_id, feature: 'chat', model: AI_MODEL, finish: state, reply_to, ...(conv.type === 'group' && { context_msg_count: 20 }) }
+    push({ t: 'msg.push', d: addMessage(conv, { id: task.msg_id, sender_kind: 'app', sender_id: AI_APP_ID, kind: 'markdown', content: { text: task.text }, hlc: hlc(now.getTime(), 3), created_at: now.toISOString(), origin: 'online', ai }) })
   }
-  const timer = setInterval(() => {
-    const more = text.slice(sent, sent + 12)
-    sent += more.length
-    delta({ state: 'streaming', chunk_no: ++no, delta: more })
-    if (sent >= text.length) end('done')
-  }, 150)
-  aiRunning.set(task, () => end('stopped'))
+  const step = () => {
+    // 每个排队位置停 3 秒
+    const pos = queue[Math.floor(ticks++ / 20)]
+    if (pos) {
+      if (task.queue_pos !== pos) delta({ state: (task.state = 'queued'), queue_pos: (task.queue_pos = pos), reply_to })
+      return
+    }
+    if (!task.msg_id) {
+      Object.assign(task, { state: 'streaming', queue_pos: undefined, msg_id: msgId(conv.id, 900_000 + aiTaskNo), model: AI_MODEL })
+      return delta({ reply_to, model: AI_MODEL })
+    }
+    const more = text.slice(task.text.length, task.text.length + 12)
+    task.text += more
+    task.chunk_no += 1
+    delta({ text: more })
+    if (asked.includes('失败') && task.chunk_no > 5) end('error')
+    else if (task.text.length >= text.length) end('done')
+  }
+  const timer = setInterval(step, 150)
+  step()
+  aiRunning.set(task.task_id, { task, stop: () => end('stopped') })
   return task
 }
 
@@ -283,13 +301,17 @@ function handleAiRequest(path: string, method: string, init: RequestInit | undef
   if (path === '/api/v1/ai/chat/regenerate') {
     for (const conv of convs.values()) {
       const question = conv.members.has(me.id) && messages.get(conv.id)!.find((m) => m.id === body().msg_id)
-      if (question) return json({ task_id: answerByAi(conv, question), state: 'streaming' }, 202)
+      if (question) {
+        const { task_id, state, queue_pos } = answerByAi(conv, question)
+        return json({ task_id, state, queue_pos }, 202)
+      }
     }
   }
-  const stop = /^\/api\/v1\/ai\/tasks\/(\w+)\/stop$/.exec(path)
-  if (stop) {
-    aiRunning.get(stop[1]!)?.()
-    return json({ task_id: stop[1], feature: 'chat', state: 'stopped', created_at: new Date().toISOString() })
+  const [, taskId, stopping] = /^\/api\/v1\/ai\/tasks\/(\w+)(\/stop)?$/.exec(path) ?? []
+  const running = aiRunning.get(taskId ?? '')
+  if (running) {
+    if (stopping && (running.task.state === 'queued' || running.task.state === 'streaming')) running.stop()
+    return json(running.task)
   }
   const conv = convs.get(Number(/^\/api\/v1\/ai\/chats\/(\d+)$/.exec(path)?.[1]))
   const mine = conv?.members.get(me.id)
@@ -469,10 +491,10 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   if (path === '/api/v1/auth/password-policy') return json({ min_length: 8, rules: ['upper_lower', 'digit', 'not_username'] })
   if (path === '/api/v1/auth/password' && method === 'POST') return new Response(null, { status: 204 })
   if (path === '/api/v1/ai/status') {
-    const features = ['chat', 'summary', 'writing', 'kb'].map((feature) => ({ feature, available: true, model: AI_MODEL, may_use_public: false }))
+    const features = ['chat', 'summary', 'writing', 'kb'].map((feature) => ({ feature, available: true, model: AI_MODEL, may_use_public: feature === 'chat' }))
     return json({ available: true, app_id: AI_APP_ID, features, quota: { daily_limit: 100, used: 12, used_pct: 12, resets_at: at(0, 0, -1).toISOString() }, kb_space_count: 4, context_rounds: 20 })
   }
-  if (path === '/api/v1/ai/models') return json({ items: [{ feature: 'chat', models: [{ model_id: '1:qwen', ...AI_MODEL, default: true, available: true }] }] })
+  if (path === '/api/v1/ai/models') return json({ items: [{ feature: 'chat', models: [{ model_id: '1:qwen', ...AI_MODEL, default: true, available: true }, { model_id: '2:demo', name: '示例公网模型', provider: '第三方', is_public: true, default: false, available: true }] }] })
   if (path === '/api/v1/auth/me') {
     if (!me) return fail(401, 'unauthorized', '未登录')
     return json({ id: me.id, username: me.username, display_name: me.display_name, must_change_password: false, roles: me.roles.map((role) => ({ role })) })
@@ -784,15 +806,23 @@ function* descendants(deptId: number): Generator<number> {
   }
 }
 
+let down = false
+/** 演示服务器连不上和恢复：在控制台里 `(await import('/src/dev/mock-backend.ts')).setMockDown(true)`。 */
+export function setMockDown(value: boolean): void {
+  down = value
+  if (down) for (const s of [...sockets]) s.close(1006)
+}
+
 /** 装上假后端：返回给 createClient 的 fetch 与 WebSocket 工厂。 */
 export function installMockBackend(): { fetcher: typeof fetch; socketFactory: (url: string) => WebSocket } {
   seed()
   return {
-    fetcher: handleFetch,
+    fetcher: (input, init) => (down ? Promise.reject(new TypeError('Failed to fetch')) : handleFetch(input, init)),
     socketFactory: (url) => {
       const socket = new MockSocket(url)
       sockets.add(socket)
       setTimeout(() => {
+        if (down) return socket.close(1006)
         socket.readyState = 1
         socket.onopen?.()
       }, 50)

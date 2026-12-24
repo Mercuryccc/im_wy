@@ -177,6 +177,7 @@ export { HlcClock, parseHlc, encodeHlc, compareHlc, compareMessageOrder, type Hl
 export { uuid7, isUuid7 } from './uuid7'
 export {
   createMemorySyncStore,
+  type AskOptions,
   type SyncStore,
   type StoredConversation,
   type StoredMessage,
@@ -200,6 +201,7 @@ export {
   type RemindEvent,
 } from './sync'
 export { DirectEngine, type DirectOptions } from './p2p/direct'
+export { TEXT_MAX } from './p2p/message'
 export type { DirectReceiving } from './p2p/files'
 export type { ReachCount } from './p2p/reach'
 export type { ResyncProgress } from './p2p/resync'

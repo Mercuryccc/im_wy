@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 通讯录的二级栏（原型 Contacts 的 .cl）：标题 + 搜索 + 组织架构树 + 我的群组 + 说明。
+ * 通讯录的二级栏（原型 Contacts 的 .cl）：标题 + 搜索 + 组织架构树 + 我的群组 + AI 助手（同手机端）+ 说明。
  * 部门树按 parent_id 组成，默认展开前两层；当前部门是浮起卡片。搜索时树让位给主区的搜索结果。
  * 只能看到管理员允许看的部门（org.md 的可见性规则），所以树里不会有断开的枝。
  */
@@ -9,7 +9,7 @@ import { conversationTitle, isConvActive } from '@im/core'
 import type { OrgDept } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
-import { book, bookTick, convEntries, openConversation, orgFailed, orgReady, reloadOrg } from '../im/session'
+import { aiAppId, book, bookTick, convEntries, openAiEntry, openConversation, orgFailed, orgReady, reloadOrg } from '../im/session'
 import { deptId, query } from './state'
 
 const emit = defineEmits<{ createGroup: [] }>()
@@ -221,6 +221,23 @@ async function retry(): Promise<void> {
       >
         还不在任何群里
       </p>
+      <button
+        v-if="aiAppId !== undefined"
+        type="button"
+        class="cli gr ai"
+        @click="openAiEntry"
+      >
+        <ImFace
+          name="AI 助手"
+          shape="ai"
+          :size="32"
+        />
+        <span class="grn">
+          <b class="ell">AI 助手</b>
+          <small class="ell">提问、写作、翻译</small>
+        </span>
+        <span class="tg am">AI</span>
+      </button>
       <p class="cvn">
         <ImIcon
           name="info"

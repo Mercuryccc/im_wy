@@ -3,7 +3,7 @@
  * 登录后由 session.ts 启动；服务器连不上时不发任何 AI 请求。
  */
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { AiTasks, type AiTask } from '@im/core'
+import { AiTasks, type AiTask, type AskOptions } from '@im/core'
 import { FrameAIDelta, type AIDelta, type AIModelOption, type AIStatusResponse } from '@im/protocol'
 import { im } from '../client'
 import { connected, serverDown } from './direct'
@@ -11,7 +11,7 @@ import { connected, serverDown } from './direct'
 /** 状态、可选模型缓存这么久。 */
 const CACHE_MS = 60_000
 
-export const aiTasks = new AiTasks({ task: (id) => im.ai.task(id), stop: (id) => im.ai.stop(id) })
+export const aiTasks = new AiTasks({ task: (id) => im.ai.task(id), stop: (id) => im.ai.stop(id) }, () => connected.value)
 export const aiTaskList = shallowRef<AiTask[]>([])
 export const aiStatus = shallowRef<AIStatusResponse>()
 /** 今日额度已用的百分比；还不知道时没有。 */
@@ -30,13 +30,17 @@ let gen = 0
 let offs: Array<() => void> = []
 let save: ((appId: number) => void) | undefined
 
-export function startAi(): void {
+/** isAiConv：是不是本人的 AI 对话。 */
+export function startAi(isAiConv: (convId: number) => boolean): void {
   offs = [
     im.onPush((frame) => {
       if (frame.t === FrameAIDelta) aiTasks.push(frame.d as AIDelta)
     }),
     aiTasks.onChange(() => (aiTaskList.value = aiTasks.list())),
-    aiTasks.onQuota((pct) => {
+    aiTasks.onQuota((pct, task) => {
+      // 群里 @AI 助手的算提问人的额度；总结、写作只推给发起的终端
+      const mine = task.replyTo ? task.replyTo.sender_id === im.user?.id : task.feature !== 'chat' || isAiConv(task.convId ?? 0)
+      if (!mine) return
       aiQuotaPct.value = pct
       if (pct >= 100) void refreshAi(true)
     }),
@@ -119,8 +123,21 @@ export function useAiStatus(models = true): void {
   onScopeDispose(() => clearInterval(timer))
 }
 
+/** 提问带的选项：没选模型时不带，从首选的开始。 */
+export function askOptions(): AskOptions {
+  return pickedModel.value ? { model_id: pickedModel.value } : {}
+}
+
 /** 提问会用的模型：选了的，或默认的。 */
 export const chatModel = computed(() => {
   const picked = aiModels.value.find((m) => m.model_id === pickedModel.value) ?? aiModels.value[0]
   return picked ?? aiStatus.value?.features.find((f) => f.feature === 'chat')?.model
 })
+
+/** 群里 @AI 助手可能用到第三方公网模型：首选就是，或首选用不了时会改用。 */
+export const groupMayUsePublic = computed(() => {
+  const chat = aiStatus.value?.features.find((f) => f.feature === 'chat')
+  return !!chat && (chat.may_use_public || !!chat.model?.is_public)
+})
+/** AI 助手页还可能是自己选的。 */
+export const chatMayUsePublic = computed(() => groupMayUsePublic.value || !!chatModel.value?.is_public)

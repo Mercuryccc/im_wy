@@ -57,6 +57,14 @@ const emit = defineEmits<{
       v-if="!vm.problem || vm.text || vm.again"
       class="aft"
     >
+      <span
+        v-if="vm.text"
+        class="cap num"
+      >{{ vm.caption }}</span>
+      <span
+        v-if="vm.text || !vm.status"
+        class="fx"
+      />
       <template v-if="vm.status">
         <span
           class="gen num"
@@ -78,11 +86,6 @@ const emit = defineEmits<{
         </button>
       </template>
       <template v-else>
-        <span
-          v-if="vm.text"
-          class="cap num"
-        >{{ vm.caption }}</span>
-        <span class="fx" />
         <template v-if="actions && !vm.live">
           <button
             type="button"

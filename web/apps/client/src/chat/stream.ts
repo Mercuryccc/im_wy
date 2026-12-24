@@ -17,12 +17,26 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
 
   watch(locateTarget, (t) => (highlightKey.value = t?.key))
 
-  watch(
-    () => rows.value.at(-1)?.key,
-    (key, old) => {
-      if (key && key !== old && !atBottom.value) unseen.value++
-    },
-  )
+  /** 离开底部时最后一条正式消息。没写成消息的 AI 回答、上传卡片一直排在末尾，不算。 */
+  let mark: string | undefined
+  watch(rows, (all) => {
+    let last: string | undefined
+    let count = 0
+    for (let i = all.length - 1; i >= 0; i--) {
+      const row = all[i]!
+      if (row.kind !== 'message' || row.ai?.live) continue
+      last ??= row.key
+      if (atBottom.value) break
+      if (row.key === mark) {
+        unseen.value = count
+        return
+      }
+      if (!row.mine) count++
+    }
+    // 在底部，或记着的那条已经没了：从现在的最后一条重新数
+    mark = last
+    unseen.value = 0
+  })
 
   const onReachTop = useOlder({
     source: () => ({ convId: conv.value?.id ?? 0, online: connected.value }),

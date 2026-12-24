@@ -1,7 +1,8 @@
 /** AI 助手页的对话：分组、提问、重新生成、停止、重命名和删除（ai.md「AI 对话」「对话助手」）。 */
-import { ApiError, formatClock, formatListTime, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
+import { shallowRef } from 'vue'
+import { ApiError, aiEnded, formatClock, formatListTime, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
 import { im } from '../client'
-import { aiTasks, pickedModel, refreshAi, refreshModels } from '../im/ai'
+import { aiTaskList, aiTasks, askOptions, pickedModel, refreshAi, refreshModels } from '../im/ai'
 import { blockedOffline } from '../im/direct'
 import { toastError } from '../im/notify'
 import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, view } from '../im/session'
@@ -62,7 +63,7 @@ export function featureName(feature: 'chat' | 'kb' | undefined): string {
 
 /** 提问；新对话在第一次提问时才建立。没能建立时返回 false，问题还给输入框。 */
 export async function ask(text: string): Promise<boolean> {
-  const modelId = pickedModel.value
+  const options = askOptions()
   let convId = activeConvId.value
   if (!convId) {
     const [epoch, since] = [engine.epoch, engine.settingsMark]
@@ -78,7 +79,7 @@ export async function ask(text: string): Promise<boolean> {
     // 等的时候去看了别的对话：照样提问，不把人拉回来
     if (!activeConvId.value && view.value === 'ai') void openConversation(convId, 'ai')
   }
-  const id = await engine.sendMessage(convId, 'text', { text }, modelId ? { model_id: modelId } : {})
+  const id = await engine.sendMessage(convId, 'text', { text }, options)
   rememberOwnText(id, text)
   return true
 }
@@ -89,9 +90,18 @@ export function refreshAfterRefusal(): void {
   void refreshModels(true)
 }
 
+/** 正在请求重新生成的提问。 */
+const regenerating = shallowRef<ReadonlySet<string>>(new Set())
+
+/** 正在重新生成、正在排队或生成的提问：不能再点“重新生成”。 */
+export function busyQuestions(): ReadonlySet<string> {
+  return new Set([...regenerating.value, ...aiTaskList.value.flatMap((t) => (!aiEnded(t) && t.replyTo ? [t.replyTo.msg_id] : []))])
+}
+
 /** 对一个提问重新生成；failedTask 是没生成成的那一次，由新的代替。 */
 export async function regenerate(again: { msgId: string; feature: string }, failedTask?: string): Promise<void> {
-  if (blockedOffline()) return
+  if (busyQuestions().has(again.msgId) || blockedOffline()) return
+  regenerating.value = new Set([...regenerating.value, again.msgId])
   const [epoch, convId, question] = [engine.epoch, activeConvId.value, activeMessages.value.find((m) => m.id === again.msgId)]
   try {
     const started = await im.ai.regenerate({
@@ -106,6 +116,8 @@ export async function regenerate(again: { msgId: string; feature: string }, fail
     if (epoch !== engine.epoch) return
     toastError(e, '没能重新生成，请再试一次')
     if (e instanceof ApiError && e.code.startsWith('ai_')) refreshAfterRefusal()
+  } finally {
+    regenerating.value = new Set([...regenerating.value].filter((id) => id !== again.msgId))
   }
 }
 
@@ -144,7 +156,8 @@ export async function removeChat(conv: StoredConversation): Promise<boolean> {
     if (epoch !== engine.epoch) return true
     // 等的时候可能又写进了消息，按本机最新的序号移除；服务端也会推 conv_settings
     const now = (await engine.getConversation(conv.id)) ?? conv
-    engine.applyLocalConvSettings(conv.id, { pinned: !!now.pinned, muted: !!now.muted, hidden_seq: now.max_seq })
+    if (!now.max_seq) await engine.dropEmptyConversation(conv.id) // 第一个提问就没被接受
+    else engine.applyLocalConvSettings(conv.id, { pinned: !!now.pinned, muted: !!now.muted, hidden_seq: now.max_seq })
     if (activeConvId.value === conv.id) newAiChat()
     return true
   } catch (e) {

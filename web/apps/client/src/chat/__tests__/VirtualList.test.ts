@@ -82,6 +82,31 @@ describe('虚拟列表', () => {
     expect(el.scrollTop).toBe(62 * 64)
   })
 
+  it('慢慢往上翻一点就不再跟随，不等离开底部多远；回到底部又跟随；内容变矮不算往上翻', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    const to = async (top: number, count: number) => {
+      el.scrollTop = top
+      await wrapper.get('.vl').trigger('scroll')
+      await wrapper.setProps({ items: items(count) })
+      await flushPromises()
+      return el.scrollTop
+    }
+    const bottom = 60 * 64 - 600
+    expect(await to(bottom, 60)).toBe(60 * 64) // 正好在最底部：浏览器自己收的，照样贴底
+    await to(bottom, 60)
+    el.scrollTop = bottom
+    await wrapper.get('.vl').trigger('scroll')
+    expect(await to(bottom - 36, 61)).toBe(bottom - 36)
+    expect(await to(61 * 64 - 600, 62)).toBe(62 * 64)
+    // 刚滚过、scroll 事件还没到就来了新内容：不放回滚之前的地方
+    el.scrollTop = 20 * 64
+    await wrapper.setProps({ items: items(63) })
+    await flushPromises()
+    expect(el.scrollTop).toBe(20 * 64)
+  })
+
   it('滚到接近顶部时发出 reachTop（向上翻历史）', async () => {
     const wrapper = mountList({ stickToBottom: false })
     await flushPromises()

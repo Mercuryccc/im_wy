@@ -13,7 +13,7 @@
  *   桌面端（nativePick）不用网页的选文件框，交给聊天区打开系统对话框，拿到本机路径（重启后能接着传）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { AI_NAME } from '@im/core'
+import { AI_NAME, TEXT_MAX } from '@im/core'
 import type { ConvMember, Sticker } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -21,7 +21,6 @@ import ImPop from '../components/ImPop.vue'
 import EmojiPanel from './EmojiPanel.vue'
 import type { MessageVM } from './rows'
 
-const MAX_LEN = 5000
 const MAX_HEIGHT = 176
 
 interface Candidate {
@@ -39,8 +38,8 @@ const props = defineProps<{
   avatarOf: (userId: number) => number | undefined
   /** 群主和群管理员可以 @所有人。 */
   canMentionAll: boolean
-  /** 群里能不能 @AI 助手：还不知道时没有，problem 是用不了的原因。 */
-  ai?: { problem?: string }
+  /** 群里能不能 @AI 助手：还不知道时没有，problem 是用不了的原因；mayUsePublic：内容可能发给第三方公网模型。 */
+  ai?: { problem?: string; mayUsePublic?: boolean }
   /** 引用回复的消息；没有引用时为 null。 */
   quote: MessageVM | null
   sendKey: 'enter' | 'ctrl-enter'
@@ -261,7 +260,7 @@ function onKeydown(e: KeyboardEvent): void {
 function send(): void {
   const body = text.value.trim()
   if (!body) return
-  emit('send', body, { mentions: [...mentions.value], mentionAll: mentionAll.value, mentionAi: mentionAi.value })
+  emit('send', body, { mentions: [...mentions.value], mentionAll: mentionAll.value, mentionAi: mentionAi.value && !!props.ai })
   text.value = ''
   mentions.value = []
   mentionAll.value = mentionAi.value = false
@@ -272,6 +271,8 @@ function send(): void {
 function setText(value: string): void {
   text.value = value
   syncMentions()
+  // 撤回后重新编辑：里面的“@AI 助手”照样算提问
+  if (props.ai && !props.ai.problem && value.includes(`@${AI_NAME}`)) mentionAi.value = true
   nextTick(() => {
     autoGrow()
     ta.value?.focus()
@@ -365,7 +366,7 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         v-model="text"
         rows="1"
         :placeholder="placeholder"
-        :maxlength="MAX_LEN"
+        :maxlength="TEXT_MAX"
         autocomplete="off"
         @input="onInput"
         @keydown="onKeydown"
@@ -382,6 +383,14 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         tabindex="-1"
         @change="onPicked"
       >
+
+      <p
+        v-if="mentionAi && ai?.mayUsePublic"
+        class="help ai-pub"
+        role="status"
+      >
+        @AI 助手的内容会脱敏后发给第三方模型
+      </p>
 
       <div
         v-if="picker"
@@ -412,7 +421,7 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
               name="spark"
               :size="14"
             /></span>{{ c.name }}
-            <span class="at-all">向 AI 提问</span>
+            <span class="at-all">{{ ai?.mayUsePublic ? '内容会脱敏后发给第三方模型' : '向 AI 提问' }}</span>
           </template>
           <template v-else>
             <ImFace
@@ -581,6 +590,9 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
 .cbox textarea::placeholder {
   color: var(--ink3);
 }
+.ai-pub {
+  margin: 0;
+}
 .qbar {
   display: flex;
   align-items: center;
@@ -651,6 +663,10 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
   z-index: 5;
   max-height: 280px;
   overflow-y: auto;
+}
+/* 人多时滚动，不把每行压扁 */
+.at-panel > * {
+  flex: none;
 }
 .at-panel > button {
   height: 36px;

@@ -78,6 +78,38 @@ describe('AI 任务', () => {
     }
   })
 
+  it('没取到时逐次加长再取，按接口说的时间等，新来的片段不引起请求；连不上服务器时不取，重连后马上取', async () => {
+    vi.useFakeTimers()
+    try {
+      let online = true
+      tasks = new AiTasks(api, () => online)
+      const at: number[] = []
+      const from = Date.now()
+      const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+      api.task.mockImplementation(async () => {
+        at.push((Date.now() - from) / 1000)
+        throw at.length === 3 ? new ApiError(429, 'rate_limited', '太频繁', { retry_after: 20 }) : new ApiError(500, 'internal', '出错')
+      })
+      tasks.push(frame({ chunk_no: 5, text: '五' }))
+      for (let no = 6; no < 306; no++) {
+        await wait(200)
+        tasks.push(frame({ chunk_no: no, text: '字' }))
+      }
+      expect(at).toEqual([0, 3, 9, 29, 59])
+      online = false
+      await wait(600_000)
+      expect(at).toHaveLength(5)
+      online = true
+      tasks.resync()
+      expect(at).toHaveLength(6)
+      await wait(3000)
+      expect(at).toHaveLength(7) // 重新从 3 秒开始
+    } finally {
+      tasks.clear()
+      vi.useRealTimers()
+    }
+  })
+
   it('半分钟没有新的片段：去问一次，已经停了的就停下，还在生成的接着等', async () => {
     vi.useFakeTimers()
     try {

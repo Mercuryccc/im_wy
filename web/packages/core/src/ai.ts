@@ -31,6 +31,9 @@ export interface AiTask {
   readonly since: number
 }
 
+/** 额度是哪个任务的：群里 @AI 助手的算提问人的。 */
+export type QuotaTask = Pick<AiTask, 'feature' | 'convId' | 'replyTo'>
+
 interface Entry {
   task: AiTask
   chunkNo: number
@@ -39,15 +42,19 @@ interface Entry {
   /** 前面还缺着的片段。 */
   ahead: Map<number, string>
   fetching: boolean
-  /** 没取到，等重试或重连。 */
+  /** 没取到，等重试或重连；这时新来的片段不再引起请求。 */
   stale: boolean
+  /** 连着几次没取到。 */
+  tries: number
+  timer?: ReturnType<typeof setTimeout>
   /** 最近一次有消息的时间。 */
   heard: number
 }
 
 /** 结束了的任务最多留几个：正式消息到了就不再显示，出错、停下的提示要留着。 */
 const KEEP_ENDED = 30
-const RETRY_MS = 3000
+/** 没取到时隔多久再取，逐次加长；接口给了 Retry-After 的至少等那么久。 */
+const RETRY_MS = [3000, 6000, 12_000, 30_000]
 /** 这么久没有新的片段就去问一次：结束帧可能丢了；群里出错只告诉提问人，别人要靠问才知道已经停了。 */
 const SILENT_MS = 30_000
 
@@ -59,14 +66,16 @@ export class AiTasks {
   private readonly api: Pick<AiApi, 'task' | 'stop'>
   private readonly entries = new Map<string, Entry>()
   private readonly listeners = new Set<() => void>()
-  private readonly quotaListeners = new Set<(pct: number) => void>()
-  private timer: ReturnType<typeof setTimeout> | undefined
+  private readonly quotaListeners = new Set<(pct: number, task: QuotaTask) => void>()
+  /** 现在连不连得上服务器：连不上时不取，等重连后的 resync。 */
+  private readonly online: () => boolean
   private watchdog: ReturnType<typeof setInterval> | undefined
   /** 换账号后，路上的请求回来不再写进来。 */
   private gen = 0
 
-  constructor(api: Pick<AiApi, 'task' | 'stop'>) {
+  constructor(api: Pick<AiApi, 'task' | 'stop'>, online: () => boolean = () => true) {
     this.api = api
+    this.online = online
   }
 
   /** 按出现的先后。 */
@@ -83,8 +92,8 @@ export class AiTasks {
     return () => this.listeners.delete(cb)
   }
 
-  /** 结束帧带来的今日额度百分比。 */
-  onQuota(cb: (usedPct: number) => void): () => void {
+  /** 结束帧带来的今日额度百分比，是提问人的：群里别人的提问也会推来，由调用方按任务判断要不要用。 */
+  onQuota(cb: (usedPct: number, task: QuotaTask) => void): () => void {
     this.quotaListeners.add(cb)
     return () => this.quotaListeners.delete(cb)
   }
@@ -98,8 +107,11 @@ export class AiTasks {
 
   /** 收到一帧 ai.delta。 */
   push(d: AIDelta): void {
-    if (d.quota_used_pct !== undefined) for (const cb of [...this.quotaListeners]) cb(d.quota_used_pct)
     let e = this.entries.get(d.task_id)
+    if (d.quota_used_pct !== undefined) {
+      const task = { feature: d.feature, convId: d.conv_id, replyTo: d.reply_to ?? e?.task.replyTo }
+      for (const cb of [...this.quotaListeners]) cb(d.quota_used_pct, task)
+    }
     if (!e) {
       // 没见过又已经结束了：正式消息会来，只有出错的要说明，不写入会话的要结果
       if ((d.state === 'done' || d.state === 'stopped') && !d.result) return
@@ -121,14 +133,19 @@ export class AiTasks {
     }
     if (d.state === 'streaming' && d.chunk_no === 0) e.known = true
     // 中途才看到的，开始帧里的提问、模型也没有
-    if (d.state === 'streaming' && (e.ahead.size || !e.known)) void this.refetch(e)
+    if (d.state === 'streaming' && (e.ahead.size || !e.known) && !e.stale) void this.refetch(e)
     if (aiEnded(e.task)) this.prune()
     this.changed()
   }
 
   /** 重连后：还没结束的都重新取一次。 */
   resync(): void {
-    for (const e of [...this.entries.values()]) if (!aiEnded(e.task)) void this.refetch(e)
+    for (const e of [...this.entries.values()]) {
+      clearTimeout(e.timer)
+      e.timer = undefined
+      e.tries = 0
+      if (!aiEnded(e.task)) void this.refetch(e)
+    }
   }
 
   /** 停止生成；没停成时抛错。 */
@@ -148,16 +165,15 @@ export class AiTasks {
 
   clear(): void {
     this.gen += 1
+    for (const e of this.entries.values()) clearTimeout(e.timer)
     this.entries.clear()
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = undefined
     this.changed()
   }
 
   private add(fields: Omit<AiTask, 'since'>): Entry {
     const now = Date.now()
     const task = { ...fields, since: now }
-    const e: Entry = { task, heard: now, chunkNo: 0, known: false, ahead: new Map(), fetching: false, stale: false }
+    const e: Entry = { task, heard: now, chunkNo: 0, known: false, ahead: new Map(), fetching: false, stale: false, tries: 0 }
     this.entries.set(task.id, e)
     this.watchdog ??= setInterval(() => this.checkSilent(), SILENT_MS / 2)
     return e
@@ -180,17 +196,23 @@ export class AiTasks {
 
   private async refetch(e: Entry): Promise<void> {
     if (e.fetching) return
+    if (!this.online()) {
+      e.stale = true
+      return
+    }
     const gen = this.gen
     const here = () => gen === this.gen && this.entries.get(e.task.id) === e
     e.fetching = true
     e.stale = false
     try {
       const res = await this.api.task(e.task.id)
-      if (here()) this.merge(e, res)
+      if (!here()) return
+      e.tries = 0
+      this.merge(e, res)
     } catch (err) {
       if (!here() || aiEnded(e.task)) return
       if (err instanceof ApiError && err.code === 'not_found') this.patch(e, { state: 'error', err: { code: 'not_found', msg: '生成中断，请重试' } })
-      else this.retryLater(e)
+      else this.retryLater(e, err instanceof ApiError ? Number(err.details.retry_after) || 0 : 0)
     } finally {
       e.fetching = false
       if (here()) {
@@ -203,18 +225,21 @@ export class AiTasks {
 
   private checkSilent(): void {
     const live = [...this.entries.values()].filter((e) => !aiEnded(e.task))
-    for (const e of live) if (Date.now() - e.heard >= SILENT_MS) void this.refetch(e)
+    for (const e of live) if (Date.now() - e.heard >= SILENT_MS && !e.stale) void this.refetch(e)
     if (live.length) return
     clearInterval(this.watchdog)
     this.watchdog = undefined
   }
 
-  private retryLater(e: Entry): void {
+  private retryLater(e: Entry, waitSeconds = 0): void {
+    const wait = Math.max(RETRY_MS[Math.min(e.tries, RETRY_MS.length - 1)]!, waitSeconds * 1000)
     e.stale = true
-    this.timer ??= setTimeout(() => {
-      this.timer = undefined
-      for (const x of [...this.entries.values()]) if (x.stale && !aiEnded(x.task)) void this.refetch(x)
-    }, RETRY_MS)
+    e.tries += 1
+    clearTimeout(e.timer)
+    e.timer = setTimeout(() => {
+      e.timer = undefined
+      if (this.entries.get(e.task.id) === e && !aiEnded(e.task)) void this.refetch(e)
+    }, wait)
   }
 
   /** 接口给的任务状态。请求回来时可能又收到了几帧，不能退回去。 */

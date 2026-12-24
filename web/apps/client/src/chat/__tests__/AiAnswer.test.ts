@@ -19,10 +19,11 @@ describe('AI 回答', () => {
 
   it('正在生成：能停止，不能停的只有说明；一直有“正在生成”的标记', async () => {
     const w = show({ text: '生成', live: 'streaming', status: '正在生成…', canStop: true }, true)
-    expect([w.attributes('aria-busy'), buttons(w)]).toEqual(['true', ['停止生成']])
+    expect([w.attributes('aria-busy'), buttons(w), w.get('.cap').text()]).toEqual(['true', ['停止生成'], '由 AI 生成，仅供参考 · 内网平台 · qwen'])
     await w.get('.aft button').trigger('click')
     expect(w.emitted('stop')).toHaveLength(1)
-    expect(buttons(show({ live: 'queued', status: '排队中，前面还有 2 人' }))).toEqual([])
+    const queued = show({ live: 'queued', status: '排队中，前面还有 2 人' })
+    expect([buttons(queued), queued.find('.cap').exists()]).toEqual([[], false])
   })
 
   it('没生成成的：写明原因，没有正文就不写“由 AI 生成”；群里点提问跳过去', async () => {

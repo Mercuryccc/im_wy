@@ -24,7 +24,7 @@ import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { blockedOffline, connected, directOn, downAt, localImageId, receiveFile, receiveImage, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
-import { aiAppId, aiProblem, aiStatus, aiTaskList, useAiStatus } from '../im/ai'
+import { aiAppId, aiProblem, aiStatus, aiTaskList, groupMayUsePublic, useAiStatus } from '../im/ai'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
 useAiStatus(false)
 /** 群里 @AI 助手（ai.md）：能发言的群才有；还不知道能不能用时先不提示。 */
 const groupAi = computed(() =>
-  caps.value?.isGroup && caps.value.canSend && aiAppId.value !== undefined && (aiStatus.value || serverDown.value) ? { problem: aiProblem('chat') } : undefined,
+  caps.value?.isGroup && caps.value.canSend && aiAppId.value !== undefined && (aiStatus.value || serverDown.value) ? { problem: aiProblem('chat'), mayUsePublic: groupMayUsePublic.value } : undefined,
 )
 
 const rows = computed<RowVM[]>(() => {

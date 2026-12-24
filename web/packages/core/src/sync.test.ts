@@ -3,6 +3,7 @@ import { compareMessageOrder, encodeHlc, HlcClock, parseHlc, compareHlc } from '
 import { uuid7, isUuid7 } from './uuid7'
 import { SyncEngine } from './sync'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage } from './store-adapter'
+import { WsRequestError } from './ws'
 import type { Frame } from '@im/protocol'
 
 // ---- HLC ----
@@ -940,6 +941,27 @@ describe('翻历史、重发、换账号', () => {
     }
     await engine.putHistory([1, 2, 3, 4].map((seq) => msg({ conv_id: 1024, seq, id: `h${seq}` })))
     expect(seqs).toEqual([4, 3])
+  })
+
+  it('AI 对话里的提问没被接受：旧版本存下的（没有 ask）重发也马上标失败，不堵住别的会话；重发能换选项', async () => {
+    const sent: unknown[] = []
+    const { engine, fake } = makeEngine((t, d) => {
+      if (t === 'sync.convs') return { items: [conv({ id: 1, max_seq: 5 }), conv({ id: 2, type: 'app', max_seq: 5 })] }
+      if (t !== 'msg.send') return { items: [], has_more: false }
+      sent.push([d!.conv_id, d!.model_id])
+      if (d!.conv_id === 2) throw new WsRequestError('ai_quota_exceeded', '额度已用完')
+      return { seq: 6, hlc: '117942504989458435', created_at: '2027-01-11T01:58:03.200Z', content: d!.content }
+    })
+    fake.setOnline()
+    engine.start()
+    await vi.waitFor(async () => expect(await engine.listConversations()).toHaveLength(2))
+    await engine.store.putMessage({ ...msg({ conv_id: 2, seq: 1, id: 'q' }), seq: undefined, local: { status: 'failed', failedAt: 1 } })
+    engine.resend(2, 'q')
+    await vi.waitFor(async () => expect((await engine.store.getMessage(2, 'q'))?.local).toMatchObject({ status: 'failed', error: '额度已用完' }))
+    await engine.sendMessage(1, 'text', { text: '群里的' })
+    await vi.waitFor(() => expect(sent).toEqual([[2, undefined], [1, undefined]]))
+    engine.resend(2, 'q', { model_id: '1:a' })
+    await vi.waitFor(async () => expect([sent.at(-1), (await engine.store.getMessage(2, 'q'))?.local]).toMatchObject([[2, '1:a'], { status: 'failed', ask: { model_id: '1:a' } }]))
   })
 
   it('自己发的消息响应丢失、随后被撤回，重发成功：不写回原文，撤回标记还在', async () => {
