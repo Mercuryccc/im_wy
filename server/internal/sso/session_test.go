@@ -23,14 +23,13 @@ func (f *fakeSettings) SSOSettings(context.Context) (protocol.SSOSettings, error
 
 type sessionEnv struct {
 	*env
-	st *fakeSettings
-	s  *Sessions
-	q  *db.Queries
+	s *Sessions
+	q *db.Queries
 }
 
 func newSessionEnv(t *testing.T) *sessionEnv {
-	e := &sessionEnv{env: newEnv(t), st: &fakeSettings{protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600}}}
-	e.s, e.q = NewSessions(e.st), db.New(e.conn)
+	e := &sessionEnv{env: newEnv(t)}
+	e.s, e.q = e.svc.Sessions, db.New(e.conn)
 	for id, name := range map[int64]string{li: "李想", wang: "王强"} {
 		e.exec(t, "INSERT INTO users (id, username, display_name, password_hash, source, created_at, updated_at) VALUES (?, ?, ?, '', 'manual', ?, ?)", id, fmt.Sprintf("IT%04d", id), name, t0, t0)
 	}

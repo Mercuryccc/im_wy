@@ -1,5 +1,5 @@
 // Package sso 是统一认证（docs/api/sso.md）：接入系统用本系统的账号单点登录。
-// 已有 OIDC 的发现文档和验签公钥、单点登录会话。
+// 已有 OIDC 的发现文档、验签公钥和授权入口，单点登录会话。
 package sso
 
 import (
@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/protocol"
 )
 
 // Config 是 Service 的依赖。
@@ -19,9 +21,26 @@ type Config struct {
 	DB     *sql.DB
 	Sealer Sealer // 加密签名私钥
 	// Issuer 是签发方，即接入系统配置的地址，如 https://im.local；为空时（本机开发，没有 HTTPS）用请求里的地址。
-	Issuer string
-	Now    func() time.Time // 可空
-	Log    *slog.Logger     // 可空
+	Issuer   string
+	Sessions *Sessions
+	Apps     Apps
+	KV       KV
+	Auditor  auth.Auditor
+	Now      func() time.Time // 可空
+	Log      *slog.Logger     // 可空
+}
+
+// Apps 提供接入系统的信息，由 open.Service 实现。
+type Apps interface {
+	ClientApp(ctx context.Context, appID string) (*protocol.OpenApp, error)
+	CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error)
+	Touch(ctx context.Context, a *protocol.OpenApp, at time.Time)
+}
+
+// KV 是要用的 Redis 操作，由 kv.Client 实现。
+type KV interface {
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error
 }
 
 // Sealer 用主密钥加密、解开存库的数据，由 file.KEK 实现。
