@@ -123,6 +123,17 @@ func (q *Queries) DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToPa
 	return result.RowsAffected()
 }
 
+const firstAuditLogID = `-- name: FirstAuditLogID :one
+SELECT id FROM audit_log ORDER BY id LIMIT 1
+`
+
+func (q *Queries) FirstAuditLogID(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, firstAuditLogID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const firstAuditLogSince = `-- name: FirstAuditLogSince :one
 SELECT id FROM audit_log WHERE at >= ? ORDER BY id LIMIT 1
 `

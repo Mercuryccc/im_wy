@@ -122,7 +122,7 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 	a := &apiClient{t: t, addr: ln.Addr().String()}
 	_ = ln.Close()
 	redis := os.Getenv("IM_TEST_REDIS_ADDR")
-	cfg := config.Config{HTTPAddr: a.addr, ShutdownTimeout: 5 * time.Second, MySQLDSN: dsn, RedisAddr: redis, RedisPassword: os.Getenv("IM_TEST_REDIS_PASSWORD"),
+	cfg := config.Config{HTTPAddr: a.addr, ShutdownTimeout: 5 * time.Second, MySQLDSN: dsn, RedisAddr: redis, RedisPassword: os.Getenv("IM_TEST_REDIS_PASSWORD"), //nolint:gosec // 地址里的口令是编的，只用来看它会不会写进日志
 		RabbitMQURL: "amqp://im:Rabbit-Key%zz@127.0.0.1:1/", ESURL: search.URL, ESUser: "elastic", ESPassword: "Es-Key-35", DataDir: dir}
 	if redis == "" {
 		cfg.RedisAddr = "127.0.0.1:1"

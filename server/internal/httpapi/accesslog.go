@@ -38,7 +38,7 @@ func accessLog(c *gin.Context) {
 	if status >= http.StatusInternalServerError {
 		level = slog.LevelWarn // 出错的原因由各模块另记一条 ERROR
 	}
-	attrs := []slog.Attr{slog.String("method", c.Request.Method), slog.String("path", maskPath(c.Request.URL.Path)), slog.Int("status", status),
+	attrs := []slog.Attr{slog.String("method", cutLog(c.Request.Method)), slog.String("path", maskPath(c.Request.URL.Path)), slog.Int("status", status),
 		slog.Int64("ms", time.Since(start).Milliseconds()), slog.Int("bytes", max(c.Writer.Size(), 0)), slog.String("ip", c.ClientIP())}
 	if q := maskQuery(c.Request.URL.RawQuery); q != "" {
 		attrs = append(attrs, slog.String("query", q))
@@ -88,7 +88,7 @@ func cutLog(s string) string {
 
 // recovered 处理崩溃的请求：记下位置，回 500。不用 gin.Recovery：连接断开时它把请求头和查询串写进日志，格式也不是 JSON。
 func recovered(c *gin.Context, reason any) {
-	slog.ErrorContext(c.Request.Context(), "处理请求时崩溃", "method", c.Request.Method, "path", maskPath(c.Request.URL.Path), "panic", fmt.Sprint(reason), "stack", string(debug.Stack()))
+	slog.ErrorContext(c.Request.Context(), "处理请求时崩溃", "method", cutLog(c.Request.Method), "path", maskPath(c.Request.URL.Path), "panic", fmt.Sprint(reason), "stack", string(debug.Stack()))
 	if c.Writer.Written() {
 		c.Abort()
 		return

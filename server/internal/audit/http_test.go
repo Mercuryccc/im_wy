@@ -285,4 +285,20 @@ func TestChainAPIWithBadAnchors(t *testing.T) {
 		}
 		e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('audit_verify', 'schedule', 'succeeded', NOW(3), NOW(3), '{\"from_id\":1,\"to_id\":3,\"checked\":3}')")
 	}
+
+	// 清理过日志以后文件丢了，下一次每日任务又新建了一个：一直说不准有没有清理过
+	e.exec("DELETE FROM audit_log WHERE id <= 2")
+	e.daily()
+	st = protocol.AuditChainStatus{}
+	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+	if st.LatestAnchor == nil || st.PrunedBeforeID != 0 || !st.AnchorUnreadable {
+		t.Errorf("文件丢过又新建以后 = %+v", st)
+	}
+	if err := e.c.anchors.add(anchor{At: time.Now(), LogID: 2, Hash: zeroHash, Pruned: true}); err != nil {
+		t.Fatal(err)
+	}
+	st = protocol.AuditChainStatus{}
+	if e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st); st.PrunedBeforeID != 3 || st.AnchorUnreadable {
+		t.Errorf("有清理记录时 = %+v", st)
+	}
 }

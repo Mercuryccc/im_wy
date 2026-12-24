@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
 
@@ -59,6 +62,34 @@ func TestLoginUnknownUsername(t *testing.T) {
 		wantErr(t, e.loginRec("NOBODY", "x", "web"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
 		wantErr(t, e.loginRec("it0021", testPassword, "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
 	})
+}
+
+// Redis 停着时，不存在的工号和已有的工号输错密码，结果仍然一样；审核中的申请照样看得到。
+func TestLoginWithoutRedis(t *testing.T) {
+	m := newMemStore()
+	e := newEnv(t, m, memSeeder{m})
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 100 * time.Millisecond, MaxRetries: -1})
+	defer func() { _ = rdb.Close() }()
+	e.svc.attempts = kv.New(rdb, "").Attempts()
+	e.user("IT0021", "王强")
+	if rec := e.register(application("IT0090")); rec.Code != http.StatusCreated {
+		t.Fatalf("申请 = %d %s", rec.Code, rec.Body)
+	}
+	for i := 1; i <= 4; i++ {
+		known, unknown := e.loginRec("IT0021", "x", "web"), e.loginRec("NOBODY", "x", "web")
+		err := wantErr(t, unknown, http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+		if err.Details["remaining_attempts"] != float64(5-i) || known.Code != unknown.Code || known.Body.String() != unknown.Body.String() {
+			t.Fatalf("第 %d 次：%s，%s", i, known.Body, unknown.Body)
+		}
+	}
+	for _, name := range []string{"IT0021", "NOBODY"} {
+		wantErr(t, e.loginRec(name, "x", "web"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
+	}
+	wantErr(t, e.loginRec("IT0090", "x", "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+	wantErr(t, e.loginRec("IT0090", "Regpass88", "web"), http.StatusForbidden, protocol.CodeAuthRegistrationPending)
+	if s := e.logs.String(); strings.Count(s, "失败计数用不了 Redis") != 7 { // 每次请求只连一次
+		t.Errorf("日志 = %s", s)
+	}
 }
 
 func TestLoginValidation(t *testing.T) {

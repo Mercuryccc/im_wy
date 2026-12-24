@@ -36,6 +36,8 @@ type Querier interface {
 	AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error)
 	// 从新往旧读 id 及之前的，校验清理后剩下的。
 	AuditLogsUpTo(ctx context.Context, arg AuditLogsUpToParams) ([]AuditLog, error)
+	// 已经结束的哈希链校验，从新到旧。
+	AuditVerifyResults(ctx context.Context, arg AuditVerifyResultsParams) ([]AuditVerifyResultsRow, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	// 公告（server/internal/notice）。
@@ -123,6 +125,7 @@ type Querier interface {
 	DeleteSpaceFiles(ctx context.Context, ids []int64) error
 	DeleteSpaceShares(ctx context.Context, arg DeleteSpaceSharesParams) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
+	DeleteTaskDone(ctx context.Context, taskID []byte) error
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
 	// 上传后一直没被用掉的文件记录，走 idx_files_unbound。
 	DeleteUnusedFiles(ctx context.Context, createdAt time.Time) (int64, error)
@@ -184,6 +187,7 @@ type Querier interface {
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
 	FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams) ([]FinishedJobRunsRow, error)
 	FiringAlerts(ctx context.Context) ([]Alert, error)
+	FirstAuditLogID(ctx context.Context) (int64, error)
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
@@ -478,7 +482,7 @@ type Querier interface {
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
 	// 死信重新投递，接着运行。
-	ReopenJobRun(ctx context.Context, id int64) error
+	ReopenJobRun(ctx context.Context, id int64) (int64, error)
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
 	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error

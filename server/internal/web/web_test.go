@@ -84,7 +84,7 @@ func TestSite(t *testing.T) {
 	if w := do(http.MethodPost, "/login"); w.Code != http.StatusNotFound {
 		t.Errorf("POST /login = %d", w.Code)
 	}
-	if w := do(http.MethodGet, "/admin"); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/admin/" {
+	if w := do(http.MethodGet, "/admin"); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/admin/" || w.Header().Get("X-Frame-Options") != "DENY" {
 		t.Errorf("/admin = %d %v", w.Code, w.Header())
 	}
 	if w := do(http.MethodGet, "/api/v1/x"); w.Code != http.StatusOK {

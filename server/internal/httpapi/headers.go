@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -17,24 +18,27 @@ const (
 		"connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 )
 
-// setHeaders 写每个响应都带的安全响应头；网页（internal/web）再把内容安全策略换成 PolicyPage。
-func setHeaders(h http.Header, path string) {
+// secureHeaders 写每个响应都带的安全响应头；网页（internal/web）再把内容安全策略换成 PolicyPage。
+func secureHeaders(c *gin.Context) {
+	h := c.Writer.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin") // 从聊天里打开别的系统时，不把本页地址带过去
 	h.Set("X-Frame-Options", "DENY")
 	policy := policyNone
-	if path == "/ca" {
+	if c.Request.URL.Path == "/ca" {
 		policy = policyRoot
 	}
 	h.Set("Content-Security-Policy", policy)
 }
 
-func secureHeaders(c *gin.Context) { setHeaders(c.Writer.Header(), c.Request.URL.Path) }
+// Secure 给不经过 NewRouter 的服务（80 端口的根证书下载页）加上同样的响应头、访问日志和收请求体的时限。
+func Secure(next http.Handler) http.Handler { return secure(bodyTimeout, next) }
 
-// Secure 给不经过 NewRouter 的服务（80 端口的根证书下载页）加上同样的响应头。
-func Secure(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		setHeaders(w.Header(), r.URL.Path)
-		next.ServeHTTP(w, r)
+func secure(limit time.Duration, next http.Handler) http.Handler {
+	r := newEngine(limit)
+	r.NoRoute(func(c *gin.Context) {
+		c.Status(http.StatusOK) // NoRoute 先设成了 404；由 next 自己决定
+		next.ServeHTTP(c.Writer, c.Request)
 	})
+	return r
 }

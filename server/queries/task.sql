@@ -72,6 +72,9 @@ SELECT * FROM dead_tasks
 WHERE queue = ?
 ORDER BY id;
 
+-- name: DeleteTaskDone :exec
+DELETE FROM task_done WHERE task_id = ?;
+
 -- name: DeleteHandledDeadTasksBefore :execrows
 DELETE FROM dead_tasks WHERE status <> 'pending' AND handled_at < ? LIMIT 5000;
 
@@ -100,7 +103,7 @@ WHERE id = ? AND status = 'running';
 -- 任务进了死信，这次运行不会再有结果。
 UPDATE job_runs SET status = 'failed', finished_at = ?, progress = NULL, error = ? WHERE id = ? AND status = 'running';
 
--- name: ReopenJobRun :exec
+-- name: ReopenJobRun :execrows
 -- 死信重新投递，接着运行。
 UPDATE job_runs SET status = 'running', finished_at = NULL, error = '' WHERE id = ? AND status = 'failed';
 

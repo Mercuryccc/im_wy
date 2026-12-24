@@ -23,6 +23,13 @@ LIMIT ?;
 -- 每种定时任务最近的一次运行，含正在运行的。
 SELECT * FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind);
 
+-- name: AuditVerifyResults :many
+-- 已经结束的哈希链校验，从新到旧。
+SELECT id, status, stats FROM job_runs
+WHERE kind = 'audit_verify' AND status <> 'running' AND id < sqlc.arg(before)
+ORDER BY id DESC
+LIMIT ?;
+
 -- name: AccountCounts :many
 -- 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
 SELECT source, status, COUNT(*) AS n,
