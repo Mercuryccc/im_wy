@@ -1,5 +1,5 @@
 /** 应用与机器人的接口（docs/api/http/apps.md），只有系统管理员能调。 */
-import type { OpenApp, OpenAppCreateRequest, OpenAppCreateResponse, OpenAppIconResponse, OpenAppListResponse, OpenAppRotateSecretResponse, OpenAppUpdateRequest, OpenCallRecord, OpenCallsQuery, OpenCallsResponse, OpenGroupOption, OpenGroupOptionsResponse, Robot, RobotAdminListResponse, RobotSettings, SSOKeys, SSOOverview, SSOSettings } from '@im/protocol'
+import type { OpenApp, OpenAppCreateRequest, OpenAppCreateResponse, OpenAppIconResponse, OpenAppListResponse, OpenAppRotateSecretResponse, OpenAppUpdateRequest, OpenCallRecord, OpenCallsQuery, OpenCallsResponse, OpenGroupOption, OpenGroupOptionsResponse, Robot, RobotAdminListResponse, RobotSettings, SSOKeys, SSOLoginsQuery, SSOLoginsResponse, SSOOverview, SSOSettings } from '@im/protocol'
 import { rest } from './http'
 
 export const listApps = async (): Promise<OpenApp[]> => (await rest.get<OpenAppListResponse>('/admin/apps')).items
@@ -34,3 +34,5 @@ export const getSSO = (): Promise<SSOOverview> => rest.get('/admin/sso')
 /** 整份替换。 */
 export const putSSOSettings = (req: SSOSettings): Promise<SSOSettings> => rest.put('/admin/sso/settings', req)
 export const rotateKeys = (): Promise<SSOKeys> => rest.post('/admin/sso/keys/rotate')
+/** 不带游标的每次查询都会写一条操作日志，不要自动刷新。 */
+export const listLogins = (query: SSOLoginsQuery): Promise<SSOLoginsResponse> => rest.get('/admin/sso/logins', query)

@@ -1,5 +1,5 @@
 /** 开放平台页面测试用的示例数据。 */
-import type { OpenApp, OpenCallRecord, Robot, RobotAdminItem, RobotSettings, SSOOverview } from '@im/protocol'
+import type { OpenApp, OpenCallRecord, Robot, RobotAdminItem, RobotSettings, SSOLoginRecord, SSOOverview } from '@im/protocol'
 import { on } from './fake-client'
 
 export const app = (over: Partial<OpenApp> = {}): OpenApp => ({
@@ -29,6 +29,10 @@ export const sso = (over: Partial<SSOOverview> = {}): SSOOverview => ({
     { app: { id: 5, name: '单点登录测试系统' }, protocol: 'oidc', client_id: 'sso-test', visible_scope: { all: false, dept_ids: [3], user_ids: [17], depts: [{ id: 3, name: '信息技术部' }], users: [{ id: 17, display_name: '张伟' }] }, today_logins: 12, status: 'active' },
     { app: { id: 6, name: 'CAS 测试客户端' }, protocol: 'cas', service_url: 'https://cas-test.example/login', visible_scope: { all: true, dept_ids: [], user_ids: [] }, today_logins: 0, status: 'disabled' },
   ], ...over,
+})
+
+export const login = (over: Partial<SSOLoginRecord> = {}): SSOLoginRecord => ({
+  id: 401, at: '2026-12-15T01:20:31Z', user: { id: 21, display_name: '李娜' }, username: 'IT0033', app: { id: 5, name: '单点登录测试系统' }, protocol: 'oidc', event: 'login', method: 'password', result: 'success', ip: '10.10.3.21', ...over,
 })
 
 /** 登记“应用与机器人”页打开就会取的内容：应用由各个用例自己登记。 */

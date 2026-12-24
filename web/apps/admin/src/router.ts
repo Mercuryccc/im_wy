@@ -43,7 +43,7 @@ export function createAdminRouter(): Router {
           { path: 'org/visibility', component: VisibilityPage, meta: { title: '通讯录可见性规则', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/devices', component: DevicesPage, meta: { title: '登录与终端管控', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/settings', component: SettingsPage, meta: { title: '消息与文件设置', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
-          { path: 'oplog', component: OplogPage, meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
+          { path: 'oplog', component: OplogPage, props: (to: { query: Record<string, unknown> }) => ({ action: to.query.action }), meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
           { path: 'ops/backup', component: BackupPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'open/apps', component: AppsPage, meta: { title: '应用与机器人', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'open/sso', component: SsoPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
