@@ -1,0 +1,120 @@
+<script setup lang="ts">
+/** 已登记应用（原型 AdminApps 的“应用”页签）：左边列表，点一行在右边看详情。 */
+import type { OpenApp } from '@im/protocol'
+import { computed, onMounted, ref } from 'vue'
+import { listApps } from '../../api/open'
+import { AdminCard, AdminTable, StatusTag, failResult, type ColumnDef } from '../../components/common'
+import MenuIcon from '../../components/MenuIcon.vue'
+import { shortTime } from '../../format'
+import AppIcon from './AppIcon.vue'
+import AppPanel from './AppPanel.vue'
+import { isOn, tagsOf } from './apps'
+
+const apps = ref<OpenApp[]>([])
+const loading = ref(false)
+const loaded = ref(false)
+const failed = ref(false)
+const currentId = ref(0)
+const current = computed(() => apps.value.find((a) => a.id === currentId.value))
+const summary = computed(() => (loaded.value ? `${apps.value.length} 个，${apps.value.filter(isOn).length} 个启用` : ''))
+
+const columns: ColumnDef[] = [
+  { prop: 'name', label: '应用', minWidth: 220, slot: true },
+  { prop: 'scopes', label: '能力', minWidth: 248, slot: true, tooltip: false },
+  { prop: 'status', label: '状态', width: 112, slot: true, tooltip: false },
+  { prop: 'last_called_at', label: '最近调用', width: 136, slot: true },
+]
+
+async function load(): Promise<void> {
+  loading.value = true
+  failed.value = false
+  try {
+    apps.value = await listApps()
+    loaded.value = true
+    if (!current.value) currentId.value = apps.value[0]?.id ?? 0
+  } catch (e) {
+    failed.value = true
+    failResult(e)
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+
+const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) => (a.id === app.id ? app : a)))
+</script>
+
+<template>
+  <div class="cols">
+    <AdminCard
+      class="list"
+      title="已登记应用"
+      :sub="summary"
+    >
+      <template #head>
+        <span class="tip"><MenuIcon
+          name="info"
+          :size="14"
+        />点一行查看和修改应用的权限</span>
+      </template>
+      <AdminTable
+        :columns="columns"
+        :rows="apps"
+        :loading="loading"
+        :empty-text="failed ? '没有取到应用' : '还没有登记应用'"
+        :current-key="currentId"
+        @pick="(a) => (currentId = a.id)"
+      >
+        <template #cell-name="{ row }">
+          <button
+            type="button"
+            class="who"
+            :aria-current="row.id === currentId || undefined"
+          >
+            <AppIcon
+              :name="row.name"
+              :url="row.icon_url"
+            /><b>{{ row.name }}</b>
+          </button>
+        </template>
+        <template #cell-scopes="{ row }">
+          <span class="tags"><StatusTag
+            v-for="t in tagsOf(row)"
+            :key="t"
+            :text="t"
+            :dot="false"
+          /></span>
+        </template>
+        <template #cell-status="{ row }">
+          <StatusTag
+            :kind="isOn(row) ? 'ok' : 'neutral'"
+            :text="isOn(row) ? '启用' : '停用'"
+          />
+        </template>
+        <template #cell-last_called_at="{ row }">
+          <span class="time">{{ shortTime(row.last_called_at) }}</span>
+        </template>
+      </AdminTable>
+    </AdminCard>
+    <AppPanel
+      v-if="current"
+      :key="current.id"
+      :app="current"
+      @changed="replace"
+      @stale="load"
+    />
+  </div>
+</template>
+
+<style scoped>
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 600px; gap: 24px; align-items: start; }
+.list:only-child { grid-column: 1 / -1; }
+.tip { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+.who { max-width: 100%; padding: 0; border: 0; background: none; display: flex; align-items: center; gap: 12px; font: inherit; color: var(--ink); cursor: pointer; }
+.who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.time { color: var(--ink2); }
+@media (max-width: 1599px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+}
+</style>

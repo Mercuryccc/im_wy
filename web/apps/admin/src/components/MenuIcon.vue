@@ -6,7 +6,7 @@ type ActionIconName =
   | 'back' | 'chevron-right' | 'chevron-down' | 'logout' | 'download' | 'upload' | 'plus' | 'info' | 'warn' | 'search'
   | 'folder' | 'key' | 'more' | 'close' | 'check' | 'trash' | 'unlock' | 'lock' | 'swap' | 'eye-off' | 'chat' | 'filter'
   | 'browser' | 'phone' | 'globe' | 'edit' | 'up' | 'down'
-  | 'user' | 'disk' | 'cpu' | 'ram' | 'bars' | 'grid' | 'scale' | 'link' | 'bell'
+  | 'user' | 'disk' | 'cpu' | 'ram' | 'bars' | 'grid' | 'scale' | 'link' | 'bell' | 'copy' | 'refresh' | 'robot' | 'send'
 
 withDefaults(defineProps<{ name: MenuIconName | ActionIconName; size?: number }>(), { size: 18 })
 
@@ -57,6 +57,10 @@ const ICONS: Record<string, string> = {
   scale: '<path d="M12 4v16M7.5 20h9M5 7.5h14M5 7.5l-2.5 6a2.5 2.5 0 0 0 5 0zM19 7.5l-2.5 6a2.5 2.5 0 0 0 5 0z"/>',
   link: '<path d="M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>',
   bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5zM10 20.5h4"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.9-3M4 13a8 8 0 0 0 14.9 3M4 4v4h4M20 20v-4h-4"/>',
+  robot: '<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 4.5V8M9.5 13h.01M14.5 13h.01M2.5 12.5v2M21.5 12.5v2"/>',
+  send: '<path d="M20 4L3.5 11l6.5 2.5L12.5 20z"/><path d="M20 4l-10 9.5"/>',
   // 原型没画编辑和上移、下移：用同一套线条补
   edit: '<path d="M5 19h3.5L19 8.5 15.5 5 5 15.5zM13 7.5l3.5 3.5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
