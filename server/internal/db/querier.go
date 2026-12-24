@@ -294,6 +294,8 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
+	// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
+	ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error)
 	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
 	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
@@ -456,6 +458,8 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
+	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
+	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。

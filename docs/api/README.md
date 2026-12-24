@@ -405,3 +405,4 @@
 | 管理后台与审计 · 后台概览与集群备份页面（运维通道） | http/monitor.md | 运维接口的 `health`、`metrics`、`cluster` 有了真实实现；im-server 新增环境变量 `IM_OPS_SOCKET`（给本机 imctl 用的 Unix 套接字，服务器上设为 `/run/im/ops.sock`），令牌在数据目录的 `keys/ops-token`；写明 `data_disk` 的含义和通道启动不了时的处理 |
 | 管理后台与审计 · 后台概览与集群备份页面（备份登记） | http/monitor.md | 运维接口的备份登记和回写有了真实实现，新增迁移 000058（`backups`）；登记加可选的 `started_at`，回写加可选的 `finished_at`，补发时用实际时间；重复登记返回原来那条 |
 | 管理后台与审计 · 后台概览与集群备份页面（备份列表、运维事件和告警） | http/monitor.md | `GET /api/v1/admin/backups`、`POST /api/v1/ops/events` 和概览的 `last_backup` 有了真实实现；`backup_failed`、`redundancy_lost` 和 `cluster_report` 三条告警开始判断。备份列表按开始时间排；运维事件写明重复的只记一次 |
+| 开放平台与统一认证 · 应用、凭证与开放接口（查看应用） | http/apps.md | 实现应用列表和详情；说明解散了的群仍列在 `groups` 里 |

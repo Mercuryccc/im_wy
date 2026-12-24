@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup` 已实现（`server/internal/open`；群机器人还没有，`robots` 是空数组），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET /api/v1/admin/apps`、`GET /api/v1/admin/apps/{id}` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -93,7 +93,7 @@
 | `scopes` | string[] | 权限范围：`msg:send`、`contact:read`、`file:upload`、`sso:login` |
 | `visible_scope` | object | 可见范围（也是单点登录的可登录范围），见「可见范围」 |
 | `group_ids` | number[] | 可发消息的群（会话 ID）；只有 `msg:send` 时可设，见 [open.md](../open.md#可见范围与可发消息的群) |
-| `groups` | object[] | 响应里给出 `group_ids` 对应的群：`id`、`name` |
+| `groups` | object[] | 响应里给出 `group_ids` 对应的群：`id`、`name`；解散了的群仍列出，但不能再发 |
 | `ip_allowlist` | string[] | IP 白名单：IPv4、IPv6 地址或 CIDR，最多 50 条；有服务端权限时必填；保存时统一写法、去掉重复的，规则同 [admin.md](admin.md#登录限制与密码策略) 的 `ip_allowlist` |
 | `redirect_uris` | string[] | 登录回跳地址（OIDC 的 redirect\_uri 或 CAS 的 service），最多 10 个，必须是 `https://`；有 `sso:login` 时必填 |
 | `logout_url` | string | 单点退出地址，必须是 `https://`；不填则不发退出通知 |
