@@ -153,7 +153,7 @@ func TestDeadTasksWholeQueue(t *testing.T) {
 func TestBadRequests(t *testing.T) {
 	e := newEnv(t)
 	for _, c := range [][3]string{
-		{"GET", "/dead-tasks?status=x", ""}, {"GET", "/dead-tasks?limit=201", ""}, {"GET", "/dead-tasks?cursor=x", ""}, {"GET", "/jobs?status=x", ""}, {"GET", "/monitor/online-history?hours=169", ""}, {"GET", "/monitor/events?days=31", ""}, {"GET", "/monitor/events?limit=201", ""}, {"GET", "/jobs?limit=x", ""},
+		{"GET", "/dead-tasks?status=x", ""}, {"GET", "/dead-tasks?limit=201", ""}, {"GET", "/dead-tasks?cursor=x", ""}, {"GET", "/jobs?status=x", ""}, {"GET", "/monitor/online-history?hours=169", ""}, {"GET", "/alerts?status=x", ""}, {"GET", "/alerts?kind=x", ""}, {"GET", "/monitor/events?days=31", ""}, {"GET", "/monitor/events?limit=201", ""}, {"GET", "/jobs?limit=x", ""},
 		{"POST", "/dead-tasks/requeue", ""}, {"POST", "/dead-tasks/requeue", "{}"}, {"POST", "/dead-tasks/discard", `{"ids":[1],"queue":"im.file"}`},
 	} {
 		var b protocol.ErrorBody

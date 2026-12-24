@@ -98,6 +98,94 @@ func (q *Queries) AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, er
 	return items, nil
 }
 
+const alertsFiredSince = `-- name: AlertsFiredSince :many
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts WHERE fired_at >= ? ORDER BY fired_at DESC LIMIT ?
+`
+
+type AlertsFiredSinceParams struct {
+	FiredAt time.Time
+	Limit   int32
+}
+
+func (q *Queries) AlertsFiredSince(ctx context.Context, arg AlertsFiredSinceParams) ([]Alert, error) {
+	rows, err := q.db.QueryContext(ctx, alertsFiredSince, arg.FiredAt, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Alert
+	for rows.Next() {
+		var i Alert
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.Tone,
+			&i.Title,
+			&i.Detail,
+			&i.Status,
+			&i.FiredAt,
+			&i.LastSeenAt,
+			&i.ResolvedAt,
+			&i.NotifiedTone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const alertsResolvedSince = `-- name: AlertsResolvedSince :many
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts WHERE resolved_at >= ? ORDER BY resolved_at DESC LIMIT ?
+`
+
+type AlertsResolvedSinceParams struct {
+	ResolvedAt sql.NullTime
+	Limit      int32
+}
+
+func (q *Queries) AlertsResolvedSince(ctx context.Context, arg AlertsResolvedSinceParams) ([]Alert, error) {
+	rows, err := q.db.QueryContext(ctx, alertsResolvedSince, arg.ResolvedAt, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Alert
+	for rows.Next() {
+		var i Alert
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.Tone,
+			&i.Title,
+			&i.Detail,
+			&i.Status,
+			&i.FiredAt,
+			&i.LastSeenAt,
+			&i.ResolvedAt,
+			&i.NotifiedTone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const alertsToNotify = `-- name: AlertsToNotify :many
 SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts
 WHERE (status = 'firing' AND (notified_tone = '' OR (tone = 'bad' AND notified_tone = 'warn')))
@@ -434,6 +522,71 @@ func (q *Queries) MessagesByHour(ctx context.Context, arg MessagesByHourParams) 
 	for rows.Next() {
 		var i MessagesByHourRow
 		if err := rows.Scan(&i.Hour, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pageAlerts = `-- name: PageAlerts :many
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts
+WHERE (? = '' OR kind = ?) AND (? = '' OR status = ?)
+  AND ((? = 0 AND status = 'resolved') OR ((? = 0 OR status = 'resolved')
+    AND (fired_at < ? OR (fired_at = ? AND id < ?))))
+ORDER BY status = 'firing' DESC, fired_at DESC, id DESC
+LIMIT ?
+`
+
+type PageAlertsParams struct {
+	Kind     string
+	Status   string
+	Past     interface{}
+	CursorAt time.Time
+	CursorID int64
+	Limit    int32
+}
+
+// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
+func (q *Queries) PageAlerts(ctx context.Context, arg PageAlertsParams) ([]Alert, error) {
+	rows, err := q.db.QueryContext(ctx, pageAlerts,
+		arg.Kind,
+		arg.Kind,
+		arg.Status,
+		arg.Status,
+		arg.Past,
+		arg.Past,
+		arg.CursorAt,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Alert
+	for rows.Next() {
+		var i Alert
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.Tone,
+			&i.Title,
+			&i.Detail,
+			&i.Status,
+			&i.FiredAt,
+			&i.LastSeenAt,
+			&i.ResolvedAt,
+			&i.NotifiedTone,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

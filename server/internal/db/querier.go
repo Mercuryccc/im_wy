@@ -23,6 +23,8 @@ type Querier interface {
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, error)
+	AlertsFiredSince(ctx context.Context, arg AlertsFiredSinceParams) ([]Alert, error)
+	AlertsResolvedSince(ctx context.Context, arg AlertsResolvedSinceParams) ([]Alert, error)
 	// 还要通知的告警：开始、升级为 bad、恢复。
 	AlertsToNotify(ctx context.Context) ([]Alert, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
@@ -436,6 +438,8 @@ type Querier interface {
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
+	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
+	PageAlerts(ctx context.Context, arg PageAlertsParams) ([]Alert, error)
 	// 运行监控接口的查询（docs/api/http/monitor.md）。
 	// 从新到旧；queue 为空表示全部队列。
 	PageDeadTasks(ctx context.Context, arg PageDeadTasksParams) ([]PageDeadTasksRow, error)

@@ -127,6 +127,11 @@ func (s *Service) Events(ctx context.Context, q protocol.MonitorEventListRequest
 	if err != nil {
 		return nil, err
 	}
+	alerts, err := s.alertEvents(ctx, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	items = append(items, alerts...)
 	slices.SortStableFunc(items, func(a, b protocol.MonitorEvent) int { return b.At.Compare(a.At) })
 	return &protocol.MonitorEventListResponse{Items: items[:min(len(items), limit)]}, nil
 }

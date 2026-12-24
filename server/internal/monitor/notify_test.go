@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/health"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
 )
@@ -105,4 +106,32 @@ func TestNotify(t *testing.T) {
 	step("", false)
 	step("", false)
 	want(map[int][]string{9: {warn, bad, ok}, 10: {warn, bad, ok}, 11: nil, 12: nil})
+}
+
+// CPU 超过 85% 满 5 分钟（每 30 秒检查一次）系统管理员才收到卡片，中途降下来过的重新数；连续 2 次不超过才算恢复。
+func TestCPUAlertCard(t *testing.T) {
+	e := newEnv(t)
+	e.exec(t, "INSERT INTO user_roles (user_id, role, created_at) VALUES (9, 'sysadmin', ?)", t0)
+	e.svc.Sender = im.NewAppSender(im.NewStore(e.conn), nil)
+	e.svc.Health, e.svc.Redis, e.svc.Index = health.New(), fakeRedis{keys: map[string]string{}}, nil
+	n := 0
+	look := func(times int, percent float64, want ...string) {
+		t.Helper()
+		for range times {
+			v := &protocol.MonitorOverview{Host: protocol.MonitorHost{Name: "server-a", CPUCores: 16, CPUPercent: percent}}
+			if err := e.svc.alert(context.Background(), v, t0.Add(time.Duration(n)*refreshEvery)); err != nil {
+				t.Fatal(err)
+			}
+			n++
+		}
+		if got, _ := e.cards(t, 9); !slices.Equal(got, want) {
+			t.Errorf("第 %d 次之后收到 %q，应为 %q", n, got, want)
+		}
+	}
+	look(9, 96)
+	look(1, 85)
+	look(9, 96)
+	look(1, 96, "警告 server-a CPU 使用率 96%")
+	look(1, 20, "警告 server-a CPU 使用率 96%")
+	look(1, 20, "警告 server-a CPU 使用率 96%", "已恢复 已恢复：server-a CPU 使用率 96%")
 }
