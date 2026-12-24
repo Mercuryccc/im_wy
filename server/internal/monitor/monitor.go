@@ -79,6 +79,8 @@ type Service struct {
 	alerts  tracker
 	owner   string // 本进程，见 leading
 
+	partTimeout time.Duration // 只有测试改短
+
 	latest atomic.Pointer[protocol.MonitorOverview]
 	ready  chan struct{} // 第一次采集完后关闭
 }
@@ -95,7 +97,7 @@ func New(c Config) *Service {
 		c.Now = time.Now
 	}
 	q := db.New(c.DB)
-	return &Service{Config: c, q: q, alerts: tracker{q: q}, owner: task.NewID().String(), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, ready: make(chan struct{})}
+	return &Service{Config: c, q: q, alerts: tracker{q: q}, owner: task.NewID().String(), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, partTimeout: partTimeout, ready: make(chan struct{})}
 }
 
 // Actor 是发起请求的系统管理员。

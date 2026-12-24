@@ -100,7 +100,7 @@ func (c *Conn) Ping(ctx context.Context) error {
 	return ch.Close()
 }
 
-// Close 关闭连接，之后 Get 返回 ErrClosed。
+// Close 关闭连接，之后 Get 返回 ErrClosed。RabbitMQ 不回应时最多等 dialTimeout。
 func (c *Conn) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -108,5 +108,5 @@ func (c *Conn) Close() error {
 	if c.conn == nil || c.conn.IsClosed() {
 		return nil
 	}
-	return c.conn.Close()
+	return c.conn.CloseDeadline(time.Now().Add(dialTimeout))
 }

@@ -38,16 +38,20 @@ func toneOf(warn, bad bool) string {
 
 // evaluate 按刚采集的概览 v 判断各条规则。failing 是没采集到的几项（见 collect）。
 func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, failing map[string]bool, now time.Time) round {
-	r := round{skip: map[string]bool{}}
+	r := round{skip: map[alertKey]bool{}}
 	add := func(c check) { r.checks = append(r.checks, c) }
 
-	if r.skip[protocol.MonitorAlertDiskUsage] = len(v.Host.Disks) == 0; !r.skip[protocol.MonitorAlertDiskUsage] {
+	if len(v.Host.Disks) == 0 {
+		r.skipAll(protocol.MonitorAlertDiskUsage)
+	} else {
 		for _, d := range v.Host.Disks {
 			add(check{kind: protocol.MonitorAlertDiskUsage, subject: d.Mount, tone: toneOf(d.UsedPercent > diskWarn, d.UsedPercent > diskBad),
 				title: fmt.Sprintf("磁盘 %s 已用 %.0f%%", d.Mount, d.UsedPercent), detail: "请清理到期数据或扩容；可以在“消息与文件设置”里开启保留期清理"})
 		}
 	}
-	if r.skip[protocol.MonitorAlertCPUHigh] = v.Host.CPUCores == 0; !r.skip[protocol.MonitorAlertCPUHigh] {
+	if v.Host.CPUCores == 0 {
+		r.skipAll(protocol.MonitorAlertCPUHigh)
+	} else {
 		add(check{kind: protocol.MonitorAlertCPUHigh, subject: v.Host.Name, tone: toneOf(v.Host.CPUPercent > cpuMax, false), fire: cpuChecks, clear: 2,
 			title: strings.TrimSpace(v.Host.Name+" CPU 使用率 ") + fmt.Sprintf(" %.0f%%", v.Host.CPUPercent), detail: "已经持续 5 分钟以上，请登录服务器看是哪个程序占用"})
 	}
@@ -68,7 +72,7 @@ func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, fai
 		add(check{kind: protocol.MonitorAlertHealthCheckFailed, subject: p.Name, tone: toneOf(false, p.Err != nil), fire: 3, clear: 2,
 			title: healthNames[p.Name] + " 不可用", detail: "连续 3 次检查失败，请在服务器上查看这个容器是否在运行"})
 	}
-	s.queueChecks(&r, v, failing["任务队列"])
+	s.queueChecks(&r, v, failing)
 	if s.Index != nil && v.Search.Health != protocol.MonitorESGreen {
 		c := check{kind: protocol.MonitorAlertSearchNotGreen, tone: protocol.ToneBad, fire: 2, title: "搜索服务不可用", detail: "搜索暂时用不了，聊天不受影响；请在服务器上查看 Elasticsearch 是否在运行"}
 		if v.Search.Health == protocol.MonitorESYellow {
@@ -76,10 +80,12 @@ func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, fai
 		}
 		add(c)
 	}
-	r.skip[protocol.MonitorAlertSearchNotGreen] = failing["搜索"]
+	if failing["搜索"] {
+		r.skipAll(protocol.MonitorAlertSearchNotGreen)
+	}
 	broken, err := s.chainBroken(ctx)
 	if s.note(ctx, "哈希链校验结果", err); err != nil {
-		r.skip[protocol.MonitorAlertAuditChainBroken] = true
+		r.skipAll(protocol.MonitorAlertAuditChainBroken)
 	} else if broken != 0 {
 		add(check{kind: protocol.MonitorAlertAuditChainBroken, tone: protocol.ToneBad, title: "操作日志的哈希链断裂",
 			detail: fmt.Sprintf("从第 %d 条日志起对不上，可能有人改动过数据库；请到“操作日志”查看校验记录", broken)})
@@ -89,14 +95,13 @@ func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, fai
 
 var healthNames = map[string]string{health.MySQL: "MySQL", health.Redis: "Redis", health.RabbitMQ: "RabbitMQ"}
 
-// queueChecks 判断死信、积压和搜索索引的延迟。
-func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing bool) {
-	r.skip[protocol.MonitorAlertDeadLetters], r.skip[protocol.MonitorAlertQueueBacklog], r.skip[protocol.MonitorAlertSearchLag] = failing, failing, failing
-	if failing {
-		return
-	}
+// queueChecks 判断死信、积压和搜索索引的延迟。RabbitMQ 或 Redis 停着、统计不了各队列时，死信和没投递出去的照样判断。
+func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing map[string]bool) {
 	late := func(seconds int64, limit time.Duration) string {
 		return toneOf(time.Duration(seconds)*time.Second > limit, false)
+	}
+	if failing["死信"] {
+		r.skipAll(protocol.MonitorAlertDeadLetters)
 	}
 	for _, q := range v.Queues {
 		if q.Dead > 0 {
@@ -105,12 +110,17 @@ func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing boo
 		}
 		r.checks = append(r.checks, check{kind: protocol.MonitorAlertQueueBacklog, subject: q.Name, tone: late(q.OldestSeconds, backlogMax),
 			title: fmt.Sprintf("“%s”积压 %d 分钟", q.Label, q.OldestSeconds/60), detail: fmt.Sprintf("还有 %d 个任务在等；请查看 im-worker 是否在运行", q.Ready)})
+		r.skip[alertKey{protocol.MonitorAlertQueueBacklog, q.Name}] = failing["任务队列"]
 	}
 	r.checks = append(r.checks, check{kind: protocol.MonitorAlertQueueBacklog, subject: "outbox", tone: late(v.Outbox.OldestSeconds, backlogMax),
 		title: fmt.Sprintf("后台任务 %d 分钟没有投递出去", v.Outbox.OldestSeconds/60), detail: fmt.Sprintf("还有 %d 个任务没有投递；请查看 RabbitMQ 是否在运行", v.Outbox.Pending)})
+	r.skip[alertKey{protocol.MonitorAlertQueueBacklog, "outbox"}] = failing["outbox"]
 	if s.Index != nil {
-		r.checks = append(r.checks, check{kind: protocol.MonitorAlertSearchLag, tone: late(v.Search.LagSeconds, searchLagMax),
-			title: fmt.Sprintf("搜索索引落后 %d 分钟", v.Search.LagSeconds/60), detail: "新的消息和文件暂时搜不到；请查看 im-worker 和 Elasticsearch 是否在运行"})
+		c := check{kind: protocol.MonitorAlertSearchLag, tone: late(v.Search.LagSeconds, searchLagMax),
+			title: fmt.Sprintf("搜索索引落后 %d 分钟", v.Search.LagSeconds/60), detail: "新的消息和文件暂时搜不到；请查看 im-worker 和 Elasticsearch 是否在运行"}
+		r.checks = append(r.checks, c)
+		// 统计不了各队列时，延迟只算了还没投递的：已经超过的照样告警，没超过的不知道，保持原样
+		r.skip[alertKey{kind: c.kind}] = failing["任务队列"] && c.tone == ""
 	}
 }
 
@@ -142,6 +152,8 @@ const (
 // leading 报告告警是不是由本进程判断：主备切换时可能短时间有两个 im-server，只让拿到 Redis 里租约的那个做。
 // Redis 停着时照样做，否则 Redis 停了就没有人告警。
 func (s *Service) leading(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, s.partTimeout) // Redis 不回应时也要留出时间判断
+	defer cancel()
 	got, err := s.Redis.SetNX(ctx, leaseKey, s.owner, leaseTTL)
 	if err != nil || got {
 		return true

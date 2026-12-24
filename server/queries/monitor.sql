@@ -61,8 +61,10 @@ LIMIT ?;
 SELECT * FROM alerts WHERE status = 'firing' ORDER BY fired_at DESC, id DESC;
 
 -- name: InsertAlert :execlastid
-INSERT INTO alerts (kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+-- 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
+INSERT INTO alerts (kind, subject, tone, title, detail, nonce, status, fired_at, last_seen_at, resolved_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), tone = VALUES(tone), title = VALUES(title), detail = VALUES(detail), last_seen_at = VALUES(last_seen_at);
 
 -- name: UpdateAlert :exec
 UPDATE alerts SET tone = ?, title = ?, detail = ?, status = ?, last_seen_at = ?, resolved_at = ? WHERE id = ?;

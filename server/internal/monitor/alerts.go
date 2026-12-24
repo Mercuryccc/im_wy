@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"time"
 
@@ -31,10 +32,17 @@ type check struct {
 // round 是一轮判断。
 type round struct {
 	checks []check
-	skip   map[string]bool // 这一轮没法判断的告警类型：已经在告警的保持原样
+	skip   map[alertKey]bool // 这一轮没法判断的：已经在告警的保持原样
 }
 
 type alertKey struct{ kind, subject string }
+
+// anySubject 在 round.skip 里表示这类告警的全部对象。
+const anySubject = "*"
+
+func (r round) skipAll(kind string) { r.skip[alertKey{kind, anySubject}] = true }
+
+func (r round) skipped(k alertKey) bool { return r.skip[k] || r.skip[alertKey{k.kind, anySubject}] }
 
 // track 是一个对象的状态。
 type track struct {
@@ -65,10 +73,10 @@ func (t *tracker) step(ctx context.Context, r round, now time.Time) error {
 	}
 	checked := map[alertKey]bool{}
 	for _, c := range r.checks {
-		if r.skip[c.kind] {
+		k := alertKey{c.kind, c.subject}
+		if r.skipped(k) {
 			continue
 		}
-		k := alertKey{c.kind, c.subject}
 		checked[k] = true
 		tr := t.tracks[k]
 		if tr == nil {
@@ -81,7 +89,7 @@ func (t *tracker) step(ctx context.Context, r round, now time.Time) error {
 		tr.update(c, now)
 	}
 	for k, tr := range t.tracks { // 这一轮没有出现的就是正常了，例如死信都处理了
-		if !checked[k] && !r.skip[k.kind] {
+		if !checked[k] && !r.skipped(k) {
 			tr.update(check{fire: tr.last.fire, clear: tr.last.clear}, now)
 		}
 	}
@@ -143,12 +151,13 @@ func (t *tracker) save(ctx context.Context) error {
 		c := tr.last
 		var err error
 		if tr.id == 0 {
-			tr.id, err = t.q.InsertAlert(ctx, db.InsertAlertParams{Kind: k.kind, Subject: k.subject, Tone: c.tone, Title: c.title, Detail: c.detail,
+			tr.id, err = t.q.InsertAlert(ctx, db.InsertAlertParams{Kind: k.kind, Subject: k.subject, Tone: c.tone, Title: c.title, Detail: c.detail, Nonce: rand.Text(),
 				Status: status, FiredAt: tr.since.UTC(), LastSeenAt: tr.seen.UTC(), ResolvedAt: resolved})
 		} else {
 			err = t.q.UpdateAlert(ctx, db.UpdateAlertParams{Tone: c.tone, Title: c.title, Detail: c.detail, Status: status, LastSeenAt: tr.seen.UTC(), ResolvedAt: resolved, ID: tr.id})
 		}
 		if err != nil {
+			t.loaded = false // 可能其实写进去了，只是没等到结果：下一轮先从表里重新读，免得同一个告警写成两行
 			return err
 		}
 		if tr.needsClosing {

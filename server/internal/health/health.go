@@ -68,10 +68,12 @@ func New(checks ...Check) *Checker {
 
 var errTimeout = errors.New("检查超时")
 
-// Check 返回检查结果：缓存还没过期就直接返回，否则并发地检查每一项，每项最多等 2 秒。
+// Check 返回检查结果：缓存还没过期就直接返回，否则并发地检查每一项，每项最多等 2 秒。只受这 2 秒约束，不管调用方的 ctx
+// 什么时候结束：调用方断开或快到期了，不应让缓存里留下“超时”的结果。
 func (c *Checker) Check(ctx context.Context) Report {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	ctx = context.WithoutCancel(ctx)
 	if c.last != nil && c.now().Sub(c.last.CheckedAt) < c.ttl {
 		return *c.last
 	}
@@ -115,8 +117,7 @@ func (c *Checker) probe(ctx context.Context, ck Check) Result {
 func (c *Checker) Register(r *gin.Engine) {
 	r.GET("/readyz", func(ctx *gin.Context) {
 		httpapi.Quiet(ctx)
-		// 不用请求的 ctx：客户端断开不应让缓存里留下“超时”的结果。
-		if c.Check(context.WithoutCancel(ctx.Request.Context())).Ready {
+		if c.Check(ctx.Request.Context()).Ready {
 			ctx.JSON(http.StatusOK, protocol.MonitorReadyResponse{Status: protocol.MonitorReady})
 			return
 		}

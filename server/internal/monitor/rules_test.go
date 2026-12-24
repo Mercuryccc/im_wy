@@ -20,7 +20,7 @@ func TestEvaluate(t *testing.T) {
 	eval := func(v *protocol.MonitorOverview, failing map[string]bool) (got []string) {
 		r := e.svc.evaluate(ctx, v, failing, t0)
 		for _, c := range r.checks {
-			if c.tone != "" && !r.skip[c.kind] {
+			if c.tone != "" && !r.skipped(alertKey{c.kind, c.subject}) {
 				got = append(got, c.kind+" "+c.subject+" "+c.tone)
 			}
 		}
@@ -52,8 +52,15 @@ func TestEvaluate(t *testing.T) {
 		t.Errorf("都超过 = %v", got)
 	}
 	v.Host, v.Search.Health = protocol.MonitorHost{}, "unavailable"
-	if got := eval(v, map[string]bool{"任务队列": true}); !slices.Equal(got, []string{all[0], all[1], all[2], all[3], all[8], "search_not_green  bad"}) {
+	if got := eval(v, map[string]bool{"任务队列": true}); !slices.Equal(got, []string{all[0], all[1], all[2], all[3], all[5], all[8], all[10], all[11], "search_not_green  bad"}) {
 		t.Errorf("主机和队列没采集到 = %v", got)
+	}
+	if got := eval(v, map[string]bool{"任务队列": true, "outbox": true, "死信": true, "搜索": true}); !slices.Equal(got, []string{all[0], all[1], all[2], all[3], all[8], all[11]}) {
+		t.Errorf("都没采集到 = %v", got)
+	}
+	v.Search.LagSeconds = 0
+	if r := e.svc.evaluate(ctx, v, map[string]bool{"任务队列": true}, t0); !r.skipped(alertKey{kind: "search_lag"}) || !r.skipped(alertKey{"queue_backlog", "im.job"}) || r.skipped(alertKey{"queue_backlog", "outbox"}) {
+		t.Errorf("不知道的要保持原样 = %+v", r.skip)
 	}
 	e.svc.Index = nil
 	if got := eval(v, map[string]bool{"任务队列": true}); slices.Contains(got, "search_not_green  bad") {

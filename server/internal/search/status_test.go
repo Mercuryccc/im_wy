@@ -34,6 +34,20 @@ func TestStatusFake(t *testing.T) {
 	}
 }
 
+// 连得上但一直不响应时，几秒后按 unavailable 返回。
+func TestStatusNoReply(t *testing.T) {
+	t.Parallel()
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	defer srv.Close()
+	defer close(stop)
+	start := time.Now()
+	st, _, err := NewIndex(es.New(srv.URL, "", ""), "").Status(t.Context())
+	if d := time.Since(start); err != nil || st.Health != protocol.MonitorESUnavailable || d > replyTimeout+2*time.Second {
+		t.Errorf("= %+v %v，等了 %v", st, err, d)
+	}
+}
+
 // 真的 Elasticsearch：写过的索引都列出来。
 func TestStatus(t *testing.T) {
 	x := newIndex(t)
