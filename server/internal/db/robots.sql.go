@@ -12,6 +12,40 @@ import (
 	"time"
 )
 
+const insertRobot = `-- name: InsertRobot :execlastid
+INSERT INTO robots (conv_id, name, description, format, key_hash, ip_allowlist, created_by, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertRobotParams struct {
+	ConvID      int64
+	Name        string
+	Description string
+	Format      string
+	KeyHash     sql.NullString
+	IpAllowlist json.RawMessage
+	CreatedBy   int64
+	CreatedAt   time.Time
+}
+
+func (q *Queries) InsertRobot(ctx context.Context, arg InsertRobotParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertRobot,
+		arg.ConvID,
+		arg.Name,
+		arg.Description,
+		arg.Format,
+		arg.KeyHash,
+		arg.IpAllowlist,
+		arg.CreatedBy,
+		arg.CreatedAt,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
 const listRobots = `-- name: ListRobots :many
 
 SELECT id, conv_id, name, description, format, sign_secret_enc IS NOT NULL AS sign_enabled, ip_allowlist, created_by, created_at, disabled_at, disabled_by_admin,
@@ -86,4 +120,20 @@ func (q *Queries) ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListR
 		return nil, err
 	}
 	return items, nil
+}
+
+const setRobotSign = `-- name: SetRobotSign :exec
+UPDATE robots SET sign_secret_enc = ?, updated_at = ? WHERE id = ?
+`
+
+type SetRobotSignParams struct {
+	SignSecretEnc sql.NullString
+	UpdatedAt     time.Time
+	ID            int64
+}
+
+// 换签名密钥；关闭签名时为空。
+func (q *Queries) SetRobotSign(ctx context.Context, arg SetRobotSignParams) error {
+	_, err := q.db.ExecContext(ctx, setRobotSign, arg.SignSecretEnc, arg.UpdatedAt, arg.ID)
+	return err
 }

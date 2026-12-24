@@ -123,6 +123,21 @@ func (h *Handler) registerRobots(r *gin.Engine) {
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
 		return h.svc.Robots(c.Request.Context(), a, paramID(c, "conv_id"))
 	}))
+	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
+		var req protocol.RobotCreateRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.CreateRobot(c.Request.Context(), a, paramID(c, "conv_id"), baseURL(c), req)
+	}))
+}
+
+// baseURL 是客户端访问本服务器用的地址，Webhook 地址按它给。
+func baseURL(c *gin.Context) string {
+	if c.Request.TLS == nil { // 只有本机开发时不走 HTTPS
+		return "http://" + c.Request.Host
+	}
+	return "https://" + c.Request.Host
 }
 
 // handle 调用 fn，写出结果或错误。
