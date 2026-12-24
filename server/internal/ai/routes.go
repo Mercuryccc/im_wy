@@ -92,7 +92,7 @@ func routeView(feature string, r route, list []db.AiProvider, snap *org.Snapshot
 		v.SelectableModels = append(v.SelectableModels, *model(x))
 	}
 	for _, id := range r.depts {
-		if d, ok := snap.Dept(id); ok { // 部门已经删掉的不列
+		if d, ok := snap.Dept(id); ok && snap.Live(id) { // 部门已经删掉的不列
 			v.PublicDepts = append(v.PublicDepts, protocol.DeptRef{ID: id, Name: d.Name})
 		}
 	}
@@ -137,15 +137,15 @@ func (s *Service) SetRoute(ctx context.Context, who Actor, feature string, req p
 	var out protocol.AIRoute
 	var changes map[string]any
 	if err := s.locked(ctx, func(q *db.Queries, list []db.AiProvider) error {
-		v, err := newRoute(req, list, snap)
-		if err != nil {
-			return err
-		}
 		routes, err := loadRoutes(ctx, q)
 		if err != nil {
 			return err
 		}
 		old := routes[feature]
+		v, err := newRoute(req, old, list, snap)
+		if err != nil {
+			return err
+		}
 		if err := confirmPublic(old, v, req.ConfirmPublic); err != nil {
 			return err
 		}
@@ -170,8 +170,8 @@ func (s *Service) SetRoute(ctx context.Context, who Actor, feature string, req p
 	return &out, nil
 }
 
-// newRoute 检查请求，换成要保存的路由。
-func newRoute(req protocol.AIRouteUpdateRequest, list []db.AiProvider, snap *org.Snapshot) (route, error) {
+// newRoute 检查请求，换成要保存的路由。old 是现在的：里面的部门后来删掉了的，直接去掉，不妨碍改别的设置。
+func newRoute(req protocol.AIRouteUpdateRequest, old route, list []db.AiProvider, snap *org.Snapshot) (route, error) {
 	bad := map[string]string{}
 	model := func(field string, m protocol.AIModelRef) ref {
 		if p, err := find(list, m.ProviderID); err == nil {
@@ -215,10 +215,13 @@ func newRoute(req protocol.AIRouteUpdateRequest, list []db.AiProvider, snap *org
 		bad["public_scope"] = "invalid"
 	}
 	for _, id := range req.PublicDeptIDs {
-		if !snap.Live(id) {
+		switch {
+		case snap.Live(id):
+			if !slices.Contains(v.depts, id) {
+				v.depts = append(v.depts, id)
+			}
+		case !slices.Contains(old.depts, id):
 			bad["public_dept_ids"] = "not_found"
-		} else if !slices.Contains(v.depts, id) {
-			v.depts = append(v.depts, id)
 		}
 	}
 	if len(bad) > 0 {

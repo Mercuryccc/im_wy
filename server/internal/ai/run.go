@@ -12,6 +12,9 @@ import (
 
 const generateMax = 5 * time.Minute // 一次生成最多这么久，不含排队
 
+// errTooLong 是生成满了时限：不算提供方的失败，也不换模型。
+var errTooLong = &callError{reason: "生成超过 5 分钟"}
+
 // Call 是一次生成。
 type Call struct {
 	UserID   int64
@@ -33,7 +36,7 @@ func (s *Service) Check(ctx context.Context, uid int64, feature, modelID string)
 	if err != nil {
 		return err
 	}
-	if _, err := c.candidates(uid, feature, modelID); err != nil {
+	if _, err := c.candidates(uid, feature, modelID, false); err != nil {
 		return err
 	}
 	return s.checkQuota(ctx, uid, c.settings.DailyTokenLimit, feature)
@@ -43,12 +46,12 @@ func (s *Service) Check(ctx context.Context, uid int64, feature, modelID string)
 // 额度由调用方在发起以前用 Check 检查：已经开始的不中途截断。
 func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	var failed []ref
-	for {
+	for again := false; ; again = true {
 		c, err := s.catalog(ctx)
 		if err != nil {
 			return err
 		}
-		list, err := c.candidates(call.UserID, call.Feature, call.ModelID)
+		list, err := c.candidates(call.UserID, call.Feature, call.ModelID, again)
 		if err != nil {
 			return err
 		}
@@ -64,7 +67,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		if waited { // 排队时设置可能改了：公网关了、换了地址或密钥
 			if c, err = s.catalog(ctx); err == nil {
-				list, err = c.candidates(call.UserID, call.Feature, call.ModelID)
+				list, err = c.candidates(call.UserID, call.Feature, call.ModelID, true)
 			}
 			i := slices.IndexFunc(list, func(y candidate) bool { return y.ref == x.ref })
 			if err != nil || i < 0 {
@@ -81,6 +84,8 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		switch {
 		case !errors.As(err, &e):
 			return err
+		case e == errTooLong: //nolint:errorlint // 就是上面这一个
+			return interrupted("生成时间太长，已经中断，请重试")
 		case started:
 			return interrupted("生成中断，请重试")
 		case !e.next:
@@ -114,27 +119,26 @@ func (s *Service) seat(ctx context.Context, c *catalog, list []candidate, queued
 // generate 用占好的位置调一次模型，完了让出位置、记下结果。started 表示已经输出过文字。
 func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Call, out Sink) (started bool, err error) {
 	defer s.pool.release(x.provider)
-	to, err := s.endpoint(&x.p.AiProvider, x.model, c.settings.ProxyURL)
-	if err != nil {
-		return false, err
-	}
 	run, cancel := context.WithTimeout(ctx, s.longest)
 	defer cancel()
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	begin := time.Now()
-	row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
-		if row.ttft == 0 {
-			row.ttft = time.Since(begin)
-		}
-		if text == "" {
-			return
-		}
-		if !started {
-			started = true
-			out.Start(x.used())
-		}
-		out.Text(text)
-	})
+	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)
+	if err == nil {
+		row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
+			if row.ttft == 0 {
+				row.ttft = time.Since(begin)
+			}
+			if text == "" {
+				return
+			}
+			if !started {
+				started = true
+				out.Start(x.used())
+			}
+			out.Text(text)
+		})
+	}
 	row.latency = time.Since(begin)
 	switch {
 	case err == nil:
@@ -142,12 +146,19 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 		row.status, err = usageStopped, ctx.Err()
 	default:
 		if run.Err() != nil {
-			err = &callError{reason: "生成超过 5 分钟"}
+			err = errTooLong
 		}
 		row.status = usageError
 		s.Log.WarnContext(ctx, "调用模型没有成功", "provider_id", x.provider, "model", x.model, "feature", call.Feature, "started", started, "err", err)
 	}
 	s.pool.report(x.provider, err)
 	s.record(ctx, row)
+	if row.tokens != (tokens{}) {
+		note, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // 数据库卡住时不能一直占着位置
+		defer cancel()
+		if _, err := s.noteHit(note, call.UserID, c.settings.DailyTokenLimit, call.Feature); err != nil {
+			s.Log.WarnContext(ctx, "没有查成今天的额度用完没有", "user_id", call.UserID, "err", err)
+		}
+	}
 	return started, err
 }

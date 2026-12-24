@@ -12,9 +12,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -61,9 +66,20 @@ type client struct{ intranet, public *http.Client }
 
 type proxyKey struct{}
 
-// newClient 返回 client。内网提供方另外信任内网根证书 root（可空），公网提供方只信任系统证书。
+var errPublicAddress = errors.New("不是内网地址")
+
+// intranetOnly 在建立连接以前检查解析出来的地址，不是内网的不连：公网地址登记成内网平台时，总开关、脱敏和开放范围都管不到它。
+func intranetOnly(_, address string, _ syscall.RawConn) error {
+	at, err := netip.ParseAddrPort(address)
+	if err != nil || !intranetIP(at.Addr()) {
+		return errPublicAddress
+	}
+	return nil
+}
+
+// newClient 返回 client。内网提供方只连内网地址，另外信任内网根证书 root（可空）；公网提供方只信任系统证书。
 func newClient(root *x509.Certificate) *client {
-	build := func(root *x509.Certificate) *http.Client {
+	build := func(root *x509.Certificate, dialer *net.Dialer) *http.Client {
 		pool, err := x509.SystemCertPool()
 		if err != nil {
 			pool = x509.NewCertPool()
@@ -72,7 +88,7 @@ func newClient(root *x509.Certificate) *client {
 			pool.AddCert(root)
 		}
 		return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: connectTimeout}).DialContext, TLSHandshakeTimeout: connectTimeout, DisableCompression: true,
+			Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: connectTimeout, DisableCompression: true,
 				TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, MaxIdleConnsPerHost: 16, IdleConnTimeout: time.Minute,
 				Proxy: func(r *http.Request) (*url.URL, error) {
 					if p, _ := r.Context().Value(proxyKey{}).(string); p != "" {
@@ -81,16 +97,13 @@ func newClient(root *x509.Certificate) *client {
 					return nil, nil
 				}}}
 	}
-	return &client{intranet: build(root), public: build(nil)}
+	return &client{intranet: build(root, &net.Dialer{Timeout: connectTimeout, Control: intranetOnly}), public: build(nil, &net.Dialer{Timeout: connectTimeout})}
 }
 
 // chunk 是流里的一个片段，只取用得到的字段。
 type chunk struct {
 	Choices []struct {
-		Delta struct {
-			Content   string `json:"content"`
-			Reasoning string `json:"reasoning_content"` // 推理模型的思考过程：不给用户看，但说明模型在工作
-		} `json:"delta"`
+		Delta        delta  `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage *struct {
@@ -100,9 +113,31 @@ type chunk struct {
 	Error json.RawMessage `json:"error"`
 }
 
+// delta 是片段里的文字。推理模型的思考过程不给用户看，但说明模型在工作；有的服务放在 reasoning_content，有的放在 reasoning。
+type delta struct {
+	Content          string          `json:"content"`
+	ReasoningContent json.RawMessage `json:"reasoning_content"`
+	Reasoning        json.RawMessage `json:"reasoning"`
+}
+
+// thinking 是思考过程；两个字段都有时内容一样，只取一个。不是文字的不要。
+func (d delta) thinking() string {
+	for _, raw := range []json.RawMessage{d.ReasoningContent, d.Reasoning} {
+		var s string
+		if len(raw) > 0 && json.Unmarshal(raw, &s) == nil && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// gaveUp 是模型服务自己中途停下时给的 finish_reason：回答不完整，按失败处理。
+var gaveUp = []string{"insufficient_system_resource", "error", "abort"}
+
 var errFirstTimeout = errors.New("首个片段超时")
 
-// stream 发一次请求，每收到一段文字就调 text；模型在思考时文字为空。返回用量：模型没有给的按字数估算，没有输出就失败的不计。
+// stream 发一次请求，每收到一段文字就调 text；模型在思考时文字为空。返回用量，失败时也返回：模型给了的照用；
+// 没有给的，输出过内容（含思考过程）按字数估算，什么都没输出的不计。用户停止的只要请求发出去了就计输入，不然反复发起再停止可以绕过额度。
 // ctx 取消时返回 ctx 的错误；其余的错误都是 *callError。
 func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text func(string)) (tokens, error) {
 	body, err := json.Marshal(map[string]any{"model": to.model, "messages": msgs, "stream": true, "stream_options": map[string]bool{"include_usage": true}})
@@ -111,6 +146,19 @@ func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text f
 	}
 	call, cancel := context.WithCancelCause(context.WithValue(ctx, proxyKey{}, to.proxy))
 	defer cancel(nil)
+	var sent atomic.Bool
+	call = httptrace.WithClientTrace(call, &httptrace.ClientTrace{WroteRequest: func(i httptrace.WroteRequestInfo) { sent.Store(i.Err == nil) }})
+	var used tokens
+	var said strings.Builder // 收到的全部文字，含思考过程，用来估算用量
+	estimate := func() tokens {
+		if used == (tokens{}) && (said.Len() > 0 || errors.Is(ctx.Err(), context.Canceled) && sent.Load()) {
+			for _, m := range msgs {
+				used.in += estimateTokens(m.Content)
+			}
+			used.out = estimateTokens(said.String())
+		}
+		return used
+	}
 	first := time.AfterFunc(to.timeout, func() { cancel(errFirstTimeout) })
 	defer first.Stop()
 	req, err := http.NewRequestWithContext(call, http.MethodPost, strings.TrimRight(to.baseURL, "/")+"/chat/completions", bytes.NewReader(body))
@@ -128,25 +176,14 @@ func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text f
 	}
 	resp, err := hc.Do(req) //nolint:gosec // 地址由系统管理员登记，只发往这个地址
 	if err != nil {
-		return tokens{}, broken(ctx, call, err, "连接失败")
+		return estimate(), broken(ctx, call, err, "连接失败")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return tokens{}, refused(resp)
 	}
 
-	var used tokens
-	var said strings.Builder // 收到的全部文字，含思考过程，用来估算用量
-	estimate := func() tokens {
-		if used == (tokens{}) && said.Len() > 0 {
-			for _, m := range msgs {
-				used.in += estimateTokens(m.Content)
-			}
-			used.out = estimateTokens(said.String())
-		}
-		return used
-	}
-	answered, finished := false, false
+	answered, finished, broke := false, false, ""
 	lines := bufio.NewScanner(io.LimitReader(resp.Body, streamMax))
 	lines.Buffer(nil, lineMax)
 	for lines.Scan() {
@@ -169,17 +206,21 @@ func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text f
 			used = tokens{v.Usage.In, v.Usage.Out}
 		}
 		for _, x := range v.Choices {
-			if x.Delta.Content != "" || x.Delta.Reasoning != "" {
+			if thinking := x.Delta.thinking(); x.Delta.Content != "" || thinking != "" {
 				first.Stop()
-				said.WriteString(x.Delta.Reasoning)
+				said.WriteString(thinking)
 				said.WriteString(x.Delta.Content)
 				answered = answered || x.Delta.Content != ""
 				text(x.Delta.Content)
 			}
-			finished = finished || x.FinishReason != ""
+			if finished = finished || x.FinishReason != ""; slices.Contains(gaveUp, x.FinishReason) {
+				broke = x.FinishReason // 后面可能还有用量
+			}
 		}
 	}
 	switch err := lines.Err(); {
+	case broke != "":
+		return estimate(), faulty("模型服务中途停止（%s）", broke)
 	case err != nil && !finished:
 		return estimate(), broken(ctx, call, err, "连接中断")
 	case !finished:
@@ -200,6 +241,9 @@ func broken(ctx, call context.Context, err error, what string) error {
 	}
 	if errors.Is(err, bufio.ErrTooLong) {
 		return faulty("返回的内容不是 OpenAI 兼容的格式")
+	}
+	if errors.Is(err, errPublicAddress) {
+		return faulty("不是内网地址，请登记为第三方公网")
 	}
 	var cert *tls.CertificateVerificationError
 	if errors.As(err, &cert) {

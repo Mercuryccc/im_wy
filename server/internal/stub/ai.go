@@ -674,7 +674,13 @@ func (s *Server) aiHandleStatus(c *gin.Context) {
 		resp.Features = append(resp.Features, fs)
 	}
 	if !resp.Available {
-		resp.Reason, resp.Msg = reasons[0], aiReasonMsg[reasons[0]]
+		// 各项的原因不一样时，先说自己会恢复的。
+		for _, r := range []string{protocol.AIReasonQuotaExceeded, protocol.AIReasonProviderDown, protocol.AIReasonNotAllowed, protocol.AIReasonNotConfigured} {
+			if slices.Contains(reasons, r) {
+				resp.Reason, resp.Msg = r, aiReasonMsg[r]
+				break
+			}
+		}
 	}
 	reply(c, http.StatusOK, resp, nil)
 }

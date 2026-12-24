@@ -16,7 +16,7 @@ import (
 // at 把提供方的地址换成假的模型服务。
 func (e *env) at(t *testing.T, id int64, m *fakeModel, more string) {
 	t.Helper()
-	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", id), fmt.Sprintf(`{"base_url":%q%s}`, m.URL, more), 200, nil)
+	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", id), fmt.Sprintf(`{"base_url":%q,"api_key":%q%s}`, m.URL, secretKey, more), 200, nil)
 }
 
 // run 生成一次，返回收到的进展，写成“排1 用big(备) 文字… 结果”。
@@ -69,7 +69,17 @@ func TestRun(t *testing.T) {
 	check("都出错", status4(500, ""), status4(429, ""), down, "首:big 0+0 error", "备:old 0+0 error")
 	check("已经输出文字，不换", func(w http.ResponseWriter, _ *http.Request) { send(w, `{"choices":[{"delta":{"content":"你"}}]}`) }, says("不该用到"),
 		"用big 你 ai_unavailable 生成中断，请重试", "首:big 2+1 error")
-	check("内容不合适，不换", status4(400, ""), says("不该用到"), "ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
+	check("内容不合适，不换", status4(400, ""), says("好"), "ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
+
+	// 首选的密钥解不开（换了主密钥、密文损坏）：不发请求，换备选。
+	e.at(t, first, newModel(t, says("不该用到")), "")
+	e.exec(t, "UPDATE ai_providers SET api_key_enc = X'00' WHERE id = ?", first)
+	if got := e.run(t.Context(), "", nil); got != "用old(备) 好 完" {
+		t.Errorf("密钥解不开 = %q", got)
+	}
+	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:big 0+0 error", first), fmt.Sprintf("21 chat %d:old 30+12 ok", second)}) {
+		t.Errorf("密钥解不开，调用记录 = %q", got)
+	}
 
 	// 用户停止：已经输出的留着，用量按输出的估算。
 	ctx, cancel := context.WithCancel(t.Context())
@@ -128,6 +138,18 @@ func TestRunOverload(t *testing.T) {
 	}); got != "排1 用old(备) 乙 完" {
 		t.Errorf("排队时停用 = %q", got)
 	}
+	// 自己选了模型的也一样，不报错。
+	e.at(t, first, a, `,"enabled":true`)
+	if got := e.run(t.Context(), ref{first, "small"}.id(), func(s string) {
+		if s == "排1" {
+			e.at(t, first, a, `,"enabled":false`)
+		}
+	}); got != "排1 用old(备) 乙 完" {
+		t.Errorf("自选的模型，排队时停用 = %q", got)
+	}
+	if got := e.run(t.Context(), ref{first, "small"}.id(), nil); got != "ai_model_not_allowed 所选模型现在不能用，请重新选择模型" { // 重新提问时要重选
+		t.Errorf("自选的模型已经停用 = %q", got)
+	}
 	e.at(t, first, a, `,"enabled":true`)
 	// 排队时管理员把所选的模型去掉了：轮到时不再用它。
 	if got := e.run(t.Context(), ref{first, "small"}.id(), func(s string) {
@@ -165,10 +187,33 @@ func TestTooLong(t *testing.T) {
 	e.setRoute(t, "chat", ref{id, "big"}.id(), "", "")
 	e.at(t, id, newModel(t, starts("一")), "")
 	e.svc.longest = 300 * time.Millisecond
-	if got := e.run(t.Context(), "", nil); got != "用big 一 ai_unavailable 生成中断，请重试" {
+	if got := e.run(t.Context(), "", nil); got != "用big 一 ai_unavailable 生成时间太长，已经中断，请重试" {
 		t.Errorf("太久 = %q", got)
+	}
+	e.at(t, id, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		send(w, `{"choices":[{"delta":{"reasoning_content":"想一想"}}]}`)
+		hang(w, r)
+	}), "")
+	if got := e.run(t.Context(), "", nil); got != "ai_unavailable 生成时间太长，已经中断，请重试" {
+		t.Errorf("一直在想 = %q", got)
 	}
 	if h, _ := e.svc.pool.health(id); h.lastErr != "" {
 		t.Errorf("不该算提供方的失败：%+v", h)
+	}
+}
+
+// 用量到了上限就记一次触达，不用等下一次被拒绝：界面这时已经不让再问了。
+func TestQuotaHit(t *testing.T) {
+	e := newEnv(t)
+	id := e.provider(t, "First", "intranet", "big")
+	e.setRoute(t, "chat", ref{id, "big"}.id(), "", "")
+	e.at(t, id, newModel(t, says("好")), "") // 每次 42 个
+	e.api(t, "PUT", "/settings", `{"daily_token_limit":80,"on_overload":"queue","context_rounds":10,"proxy_url":""}`, 200, nil)
+	ok := fmt.Sprintf("21 chat %d:big 30+12 ok", id)
+	for i, want := range [][]string{{ok}, {ok, "21 chat 0: 0+0 blocked 上限"}, {ok}} { // 每人每天只记一次
+		e.run(t.Context(), "", nil)
+		if got := e.usage(t); !slices.Equal(got, want) {
+			t.Errorf("第 %d 次 = %q，应为 %q", i+1, got, want)
+		}
 	}
 }

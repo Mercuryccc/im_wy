@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"sort"
@@ -29,8 +31,10 @@ func (s *Server) aiProviderView(p *aiProvider) protocol.AIProvider {
 		Models: append([]string{}, p.models...), MaxConcurrency: p.maxConc, TimeoutS: p.timeoutS, UseProxy: p.useProxy,
 		Enabled: p.enabled, Status: aiSt(s).status(p), LastError: p.lastError, LastErrorAt: p.lastErrorAt,
 		UpdatedAt: p.updatedAt, UpdatedBy: p.updatedBy}
-	if r := []rune(p.apiKey); len(r) > 0 {
-		v.APIKeyMasked = "••••" + string(r[max(0, len(r)-4):])
+	if n := len(p.apiKey); n >= 12 {
+		v.APIKeyMasked = "••••" + p.apiKey[n-4:]
+	} else if n > 0 {
+		v.APIKeyMasked = "••••"
 	}
 	return v
 }
@@ -51,18 +55,33 @@ func (s *Server) aiProviderFields(p *aiProvider) map[string]any {
 	switch {
 	case p.baseURL == "":
 		f["base_url"] = "required"
-	case err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https"):
+	case err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "":
 		f["base_url"] = "invalid"
 	case p.kind == protocol.AIProviderPublic && u.Scheme != "https":
 		f["base_url"] = "https_required"
+	case p.kind == protocol.AIProviderIntranet:
+		if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !ip.Unmap().IsPrivate() && !ip.Unmap().IsLoopback() {
+			f["base_url"] = "public_address"
+		}
 	}
-	if len(p.models) == 0 {
+	switch {
+	case strings.ContainsFunc(p.apiKey, func(r rune) bool { return r <= ' ' || r > '~' }):
+		f["api_key"] = "invalid"
+	case len(p.apiKey) > 1024:
+		f["api_key"] = "too_long"
+	}
+	switch {
+	case len(p.models) == 0:
 		f["models"] = "required"
+	case len(p.models) > 100:
+		f["models"] = "too_many"
 	}
 	for i, m := range p.models {
 		switch {
 		case m == "":
 			f["models"] = "invalid"
+		case aiRunes(m) > 128:
+			f["models"] = "too_long"
 		case slices.Contains(p.models[:i], m):
 			f["models"] = "duplicate"
 		}
@@ -80,6 +99,34 @@ func (s *Server) aiProviderFields(p *aiProvider) map[string]any {
 		f["use_proxy"] = "proxy_not_set"
 	}
 	return f
+}
+
+// aiOrigin 是地址的协议、主机名和端口。
+func aiOrigin(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// aiBind 读请求体；required 里的字段没有出现或者是 null 时不通过。
+func aiBind(c *gin.Context, v any, required string) bool {
+	given := map[string]json.RawMessage{}
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil || json.Unmarshal(body, v) != nil || json.Unmarshal(body, &given) != nil {
+		reply(c, 0, nil, badField("body", "invalid_json"))
+		return false
+	}
+	if raw := given[required]; raw == nil || string(raw) == "null" {
+		reply(c, 0, nil, badField(required, "required"))
+		return false
+	}
+	return true
 }
 
 func aiTrimAll(xs []string) []string {
@@ -139,7 +186,7 @@ func (s *Server) aiHandleProviderCreate(c *gin.Context) {
 		return
 	}
 	p := &aiProvider{name: strings.TrimSpace(req.Name), kind: req.Kind, baseURL: strings.TrimSpace(req.BaseURL),
-		apiKey: req.APIKey, models: aiTrimAll(req.Models), maxConc: req.MaxConcurrency, timeoutS: req.TimeoutS,
+		apiKey: strings.TrimSpace(req.APIKey), models: aiTrimAll(req.Models), maxConc: req.MaxConcurrency, timeoutS: req.TimeoutS,
 		useProxy: req.UseProxy, enabled: req.Enabled}
 	if p.timeoutS == 0 {
 		p.timeoutS = 30
@@ -189,7 +236,7 @@ func (s *Server) aiHandleProviderUpdate(c *gin.Context) {
 		np.baseURL = strings.TrimSpace(*req.BaseURL)
 	}
 	if req.APIKey != nil {
-		np.apiKey = *req.APIKey
+		np.apiKey = strings.TrimSpace(*req.APIKey)
 	}
 	if req.Models != nil {
 		np.models = aiTrimAll(req.Models)
@@ -208,6 +255,11 @@ func (s *Server) aiHandleProviderUpdate(c *gin.Context) {
 	}
 	if f := s.aiProviderFields(&np); len(f) > 0 {
 		reply(c, 0, nil, invalidRequest(f))
+		return
+	}
+	if req.APIKey == nil && p.apiKey != "" && aiOrigin(np.baseURL) != aiOrigin(p.baseURL) {
+		reply(c, 0, nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "地址的协议、主机名或端口变了，要重新填写密钥：原来的密钥不会发给新的地址",
+			map[string]any{"fields": map[string]any{"api_key": "required"}}))
 		return
 	}
 	if s.aiNameTaken(np.name, p.id) {
@@ -292,7 +344,9 @@ func (s *Server) aiRouteView(r *aiRoute) protocol.AIRoute {
 		v.SelectableModels = append(v.SelectableModels, s.aiRefView(ref))
 	}
 	for _, d := range r.depts {
-		v.PublicDepts = append(v.PublicDepts, s.deptRef(d))
+		if s.depts[d] != nil { // 后来被删除的不列
+			v.PublicDepts = append(v.PublicDepts, s.deptRef(d))
+		}
 	}
 	return v
 }
@@ -313,7 +367,7 @@ func (s *Server) aiHandleRouteUpdate(c *gin.Context) {
 		return
 	}
 	var req protocol.AIRouteUpdateRequest
-	if !bindJSON(c, &req) {
+	if !aiBind(c, &req, "allow_public") {
 		return
 	}
 	valid := func(m protocol.AIModelRef) bool {
@@ -367,7 +421,9 @@ func (s *Server) aiHandleRouteUpdate(c *gin.Context) {
 	for _, id := range req.PublicDeptIDs {
 		switch {
 		case s.depts[id] == nil:
-			fields["public_dept_ids"] = "not_found"
+			if !slices.Contains(r.depts, id) { // 原来就有、后来被删除的直接去掉
+				fields["public_dept_ids"] = "not_found"
+			}
 		case !slices.Contains(depts, id):
 			depts = append(depts, id)
 		}
@@ -420,7 +476,7 @@ func (s *Server) aiHandleSettingsGet(c *gin.Context) {
 
 func (s *Server) aiHandleSettingsUpdate(c *gin.Context) {
 	var req protocol.AISettingsUpdateRequest
-	if !bindJSON(c, &req) {
+	if !aiBind(c, &req, "proxy_url") {
 		return
 	}
 	fields := map[string]any{}
@@ -435,7 +491,8 @@ func (s *Server) aiHandleSettingsUpdate(c *gin.Context) {
 	}
 	proxy := strings.TrimSpace(req.ProxyURL)
 	if proxy != "" {
-		if u, err := url.Parse(proxy); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		if u, err := url.Parse(proxy); err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+			strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
 			fields["proxy_url"] = "invalid"
 		}
 	}

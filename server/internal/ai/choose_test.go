@@ -40,7 +40,7 @@ func (e *env) pick(t *testing.T, uid int64, feature, modelID string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := c.candidates(uid, feature, modelID)
+	list, err := c.candidates(uid, feature, modelID, false)
 	var x *Error
 	if errors.As(err, &x) {
 		return fmt.Sprintf("%s %v", x.Body.Code, x.Body.Details["reason"])
@@ -148,7 +148,7 @@ func TestStatus(t *testing.T) {
 	e.svc.record(t.Context(), usage{uid: li, feature: "chat", model: ref{in, "big"}, tokens: tokens{199999, 1}, status: usageOK})
 	e.kv.m = map[string]int64{}
 	v = status()
-	if w := v.Features[2]; v.Available || v.Quota.UsedPct != 100 || w.Reason != "quota_exceeded" || w.Model != nil || !strings.Contains(w.Msg, "额度已用完") {
+	if w := v.Features[2]; v.Available || v.Reason != "quota_exceeded" || v.Msg != w.Msg || v.Features[0].Reason != "not_configured" || v.Quota.UsedPct != 100 || w.Reason != "quota_exceeded" || w.Model != nil || !strings.Contains(w.Msg, "额度已用完") {
 		t.Errorf("额度用完 = %+v", v)
 	}
 	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:big 199999+1 ok", in)}) { // 只是看状态，不算触达上限

@@ -72,14 +72,23 @@ func (s *Service) usedSince(ctx context.Context, uid int64, day time.Time) (int6
 	return n, nil
 }
 
-// checkQuota 在今天的额度用完时返回 ai_quota_exceeded，并记一次触达上限（每人每天一次）。
-func (s *Service) checkQuota(ctx context.Context, uid, limit int64, feature string) error {
+// noteHit 查今天的额度，已经用完时记一次触达上限，每人每天一次。每次调用完都查：用完以后界面就不让再问了，等到被拒绝才记会漏掉大多数人。
+func (s *Service) noteHit(ctx context.Context, uid, limit int64, feature string) (protocol.AIQuota, error) {
 	v, err := s.quota(ctx, uid, limit)
 	if err != nil || v.Used < limit {
-		return err
+		return v, err
 	}
 	if first, err := s.KV.SetNX(ctx, dayKey("quota_hit", uid, dayStart(s.now())), "1", 24*time.Hour); first || err != nil {
 		s.record(ctx, usage{uid: uid, feature: feature, status: usageBlocked, quotaHit: true})
+	}
+	return v, nil
+}
+
+// checkQuota 在今天的额度用完时返回 ai_quota_exceeded。
+func (s *Service) checkQuota(ctx context.Context, uid, limit int64, feature string) error {
+	v, err := s.noteHit(ctx, uid, limit, feature)
+	if err != nil || v.Used < limit {
+		return err
 	}
 	return fail(http.StatusTooManyRequests, protocol.CodeAIQuotaExceeded, reasonMsg[protocol.AIReasonQuotaExceeded],
 		map[string]any{"daily_limit": limit, "used": v.Used, "resets_at": v.ResetsAt})

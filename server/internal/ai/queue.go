@@ -48,6 +48,12 @@ func (p *pool) wait(ctx context.Context, id int64, limit int, moved func(pos int
 	l.admit() // take 之后可能正好空出了位置
 	pos := slices.Index(l.queue, w) + 1
 	p.mu.Unlock()
+	turned := false
+	defer func() {
+		if !turned { // 停止了，或者 moved 崩溃了：不能占着位置
+			p.leave(id, w)
+		}
+	}()
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -58,9 +64,9 @@ func (p *pool) wait(ctx context.Context, id int64, limit int, moved func(pos int
 		}
 		select {
 		case err := <-w:
+			turned = true
 			return err
 		case <-ctx.Done():
-			p.leave(id, w)
 			return ctx.Err()
 		case <-tick.C:
 			p.mu.Lock()

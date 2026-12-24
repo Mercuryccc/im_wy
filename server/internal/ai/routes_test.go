@@ -62,5 +62,17 @@ func TestRoutes(t *testing.T) {
 	} {
 		e.api(t, "PUT", "/routes/chat", body, `invalid_request {"fields":`+fields+`}`, nil)
 	}
+	// 选了的部门后来被删除：不再列出，不妨碍改别的设置；没选过的照样拒绝。
+	e.api(t, "PUT", "/routes/chat", body(`,"public_dept_ids":[3,4],"confirm_public":true`), 200, nil)
+	e.exec(t, "UPDATE departments SET deleted_at = ? WHERE id = 4", t0)
+	e.exec(t, "INSERT INTO org_state (id, seq, full_seq) VALUES (1, 1, 1) ON DUPLICATE KEY UPDATE seq = seq + 1")
+	if e.api(t, "GET", "/routes", "", 200, &list); len(list.Items[0].PublicDepts) != 1 || list.Items[0].PublicDepts[0].ID != 3 {
+		t.Errorf("部门删除以后 = %+v", list.Items[0].PublicDepts)
+	}
+	e.api(t, "PUT", "/routes/chat", `{"primary":`+m(in, "small")+`,"allow_public":false,"public_dept_ids":[3,4]}`, 200, &r)
+	if r.Primary.Model != "small" || len(r.PublicDepts) != 1 {
+		t.Errorf("只换首选 = %+v", r)
+	}
+	e.api(t, "PUT", "/routes/chat", `{"primary":`+m(in, "small")+`,"allow_public":false,"public_dept_ids":[3,4]}`, `invalid_request {"fields":{"public_dept_ids":"not_found"}}`, nil)
 	e.api(t, "PUT", "/routes/embedding", `{"allow_public":false}`, `invalid_request {"fields":{"feature":"invalid"}}`, nil)
 }

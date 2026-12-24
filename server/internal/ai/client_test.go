@@ -108,18 +108,24 @@ func TestStream(t *testing.T) {
 		"正常":       {says("你好", "，李想"), "你好，李想", tokens{30, 12}, "", false, false},
 		"没有给用量时估算": {raw(": 心跳", "event: message", hi, `data:{"choices":[{"delta":{},"finish_reason":"stop"}]}`), "你好", tokens{6, 2}, "", false, false},
 		"思考过程不输出":  {raw(`data: {"choices":[{"delta":{"reasoning_content":"想一想"}}]}`, hi, "data: [DONE]"), "你好", tokens{6, 5}, "", false, false},
-		"断在中间":     {raw(hi), "你好", tokens{6, 2}, "回答没有结束就断开了", true, true},
-		"没有文字":     {raw(`data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}`), "", tokens{}, "模型没有返回文字", true, false},
-		"流里报错":     {raw(`data: {"error":{"message":"key sk-1234 busy","type":"overloaded_error"}}`), "", tokens{}, "模型服务出错（overloaded_error）", true, true},
-		"不是流式":     {raw(`{"choices":[{"message":{"content":"你好"}}]}`), "", tokens{}, "回答没有结束就断开了", true, true},
-		"格式不对":     {raw("data: <html>"), "", tokens{}, "返回的内容不是 OpenAI 兼容的格式", true, true},
-		"一行太长":     {raw("data: " + strings.Repeat("x", lineMax)), "", tokens{}, "返回的内容不是 OpenAI 兼容的格式", true, true},
-		"500":      {status4(500, "oops"), "", tokens{}, "返回 500", true, true},
-		"429":      {status4(429, `{"error":{"code":"rate_limit_exceeded"}}`), "", tokens{}, "返回 429（rate_limit_exceeded）", true, true},
-		"401":      {status4(401, `{"error":{"message":"Incorrect API key provided: sk-1234","code":"invalid api key: sk-1234","type":"auth_error"}}`), "", tokens{}, "返回 401（auth_error）", true, true},
-		"400":      {status4(400, `{"error":{"code":"context_length_exceeded"}}`), "", tokens{}, "返回 400（context_length_exceeded）", false, false},
-		"跳转":       {moved, "", tokens{}, "返回 307", true, true},
-		"首个片段超时":   {hang, "", tokens{}, "等待首个片段超时", true, true},
+		"思考过程在 reasoning 里": {raw(`data: {"choices":[{"delta":{"reasoning":"想一想"}}]}`, `data: {"choices":[{"delta":{"reasoning_content":"想","reasoning":"想"}}]}`,
+			`data: {"choices":[{"delta":{"reasoning":{"x":1},"content":null}}]}`, hi, "data: [DONE]"), "你好", tokens{6, 6}, "", false, false},
+		"模型服务中途停止": {raw(hi, `data: {"choices":[{"delta":{},"finish_reason":"insufficient_system_resource"}]}`, `data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":1}}`, "data: [DONE]"),
+			"你好", tokens{9, 1}, "模型服务中途停止（insufficient_system_resource）", true, true},
+		"思考后断开":     {raw(`data: {"choices":[{"delta":{"reasoning":"想一想"}}]}`), "", tokens{6, 3}, "回答没有结束就断开了", true, true},
+		"没有文字但给了用量": {raw(`data: {"choices":[{"delta":{},"finish_reason":"abort"}],"usage":{"prompt_tokens":30,"completion_tokens":0}}`), "", tokens{30, 0}, "模型服务中途停止（abort）", true, true},
+		"断在中间":      {raw(hi), "你好", tokens{6, 2}, "回答没有结束就断开了", true, true},
+		"没有文字":      {raw(`data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]}`), "", tokens{}, "模型没有返回文字", true, false},
+		"流里报错":      {raw(`data: {"error":{"message":"key sk-1234 busy","type":"overloaded_error"}}`), "", tokens{}, "模型服务出错（overloaded_error）", true, true},
+		"不是流式":      {raw(`{"choices":[{"message":{"content":"你好"}}]}`), "", tokens{}, "回答没有结束就断开了", true, true},
+		"格式不对":      {raw("data: <html>"), "", tokens{}, "返回的内容不是 OpenAI 兼容的格式", true, true},
+		"一行太长":      {raw("data: " + strings.Repeat("x", lineMax)), "", tokens{}, "返回的内容不是 OpenAI 兼容的格式", true, true},
+		"500":       {status4(500, "oops"), "", tokens{}, "返回 500", true, true},
+		"429":       {status4(429, `{"error":{"code":"rate_limit_exceeded"}}`), "", tokens{}, "返回 429（rate_limit_exceeded）", true, true},
+		"401":       {status4(401, `{"error":{"message":"Incorrect API key provided: sk-1234","code":"invalid api key: sk-1234","type":"auth_error"}}`), "", tokens{}, "返回 401（auth_error）", true, true},
+		"400":       {status4(400, `{"error":{"code":"context_length_exceeded"}}`), "", tokens{}, "返回 400（context_length_exceeded）", false, false},
+		"跳转":        {moved, "", tokens{}, "返回 307", true, true},
+		"首个片段超时":    {hang, "", tokens{}, "等待首个片段超时", true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -175,11 +181,29 @@ func TestStreamConnection(t *testing.T) {
 	if got := reason(t.Context(), endpoint{baseURL: gone.URL}); got != "连接失败" {
 		t.Errorf("连不上 = %s", got)
 	}
+	// 内网提供方只连内网地址，公网地址在建立连接以前就停下。
+	if got := reason(t.Context(), endpoint{baseURL: "http://8.8.8.8/v1"}); got != "不是内网地址，请登记为第三方公网" {
+		t.Errorf("公网地址当成内网 = %s", got)
+	}
+	for at, want := range map[string]bool{"127.0.0.1:80": true, "10.1.2.3:80": true, "172.31.0.1:80": true, "192.168.1.1:443": true, "[::1]:80": true, "[fd00::1]:80": true, "[::ffff:10.0.0.1]:80": true,
+		"8.8.8.8:80": false, "172.32.0.1:80": false, "169.254.169.254:80": false, "100.64.0.1:80": false, "0.0.0.0:80": false, "[2001:db8::1]:80": false, "[::ffff:8.8.8.8]:80": false, "[fe80::1%1]:80": false, "x": false} {
+		if got := intranetOnly("tcp", at, nil) == nil; got != want {
+			t.Errorf("%s 算内网 = %v", at, got)
+		}
+	}
 	// 用户停止：返回 ctx 的错误，用量按已输出的估算。
 	ctx, cancel := context.WithCancel(t.Context())
 	m := newModel(t, starts("一二三"))
 	used, err := c.stream(ctx, endpoint{baseURL: m.URL, timeout: 5 * time.Second}, msgs, func(string) { cancel() })
 	if !errors.Is(err, context.Canceled) || used != (tokens{1, 3}) {
 		t.Errorf("停止 = %v %+v", err, used)
+	}
+	// 一个字都没有输出就停止：请求已经发出去，输入照计。
+	ctx, cancel = context.WithCancel(t.Context())
+	m = newModel(t, hang)
+	go func() { <-m.got; cancel() }()
+	used, err = c.stream(ctx, endpoint{baseURL: m.URL, timeout: 5 * time.Second}, msgs, func(string) {})
+	if !errors.Is(err, context.Canceled) || used != (tokens{1, 0}) {
+		t.Errorf("没有输出就停止 = %v %+v", err, used)
 	}
 }
