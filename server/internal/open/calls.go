@@ -80,7 +80,7 @@ func (s *Service) deadNotices(ctx context.Context, list []audit.AppRecord) (map[
 func callRecord(r audit.AppRecord, names map[int64]string, dead string) protocol.OpenCallRecord {
 	d := r.Detail
 	v := protocol.OpenCallRecord{ID: r.ID, At: r.At, App: protocol.OpenAppRef{ID: r.AppID, Name: cmp.Or(names[r.AppID], d.AppName)}, Event: d.Event, Summary: r.Summary,
-		Result: d.Result, Attempts: 1, ErrorCode: d.ErrorCode, IP: r.Ip, RequestID: d.RequestID, HTTPStatus: d.HTTPStatus, LatencyMS: d.LatencyMS}
+		Result: d.Result, Attempts: int(r.Tries), ErrorCode: d.ErrorCode, IP: r.Ip, RequestID: d.RequestID, HTTPStatus: d.HTTPStatus, LatencyMS: d.LatencyMS}
 	if d.Result != protocol.OpenCallResultSuccess && strings.HasPrefix(r.Action, "sso.") {
 		v.ErrorCode = d.Result
 	}
@@ -95,7 +95,7 @@ func callRecord(r audit.AppRecord, names map[int64]string, dead string) protocol
 			v.Result = protocol.OpenCallResultRejected
 		}
 	case actionNotice:
-		v.Event, v.Attempts = protocol.OpenCallEventSLONotify, d.Attempts
+		v.Event = protocol.OpenCallEventSLONotify
 		switch {
 		case d.Result == protocol.OpenCallResultSuccess:
 		case dead == protocol.MonitorDeadRequeued || dead == "" && d.Result == protocol.SSOResultNotifyRetrying:

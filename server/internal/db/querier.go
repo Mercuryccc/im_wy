@@ -321,7 +321,8 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
-	// 从新到旧读和应用有关的日志（调用记录、单点登录记录）。一条退出通知试了几次就有几条日志、target 相同，合并成一条：位置取第一次的 l，内容取最近一次的 r。
+	// 从新到旧读和应用有关的日志（调用记录、单点登录记录）。一条退出通知试了几次就有几条日志、target 相同，合并成一条：位置取第一次的 l，内容取最近一次的 r，
+	// tries 是一共试了几次（detail 里的 attempts 在重新投递后从 1 重新数）。
 	// detail 是键按字典序排好的紧凑 JSON，值里的引号写成 \"，所以按 "result":"success" 找不会认错。应用记在哪里：open. 开头的是 actor_id，
 	// sso.login 是 target，其余在 detail 里（app_mark 是 "app_id":ID,）。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
 	ListAppRecords(ctx context.Context, arg ListAppRecordsParams) ([]ListAppRecordsRow, error)

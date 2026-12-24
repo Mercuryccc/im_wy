@@ -308,7 +308,7 @@
 | `event` | string | 事件，见下表 |
 | `summary` | string | 摘要，例如“发消息给群 · 监控告警群”“单点登录 · 李娜（OIDC）”“上传文件 · 夜间备份报告.pdf”“读取通讯录 · 应用已停用” |
 | `result` | string | `success`、`failed`、`rejected`（被拒绝，如应用已停用、缺权限、IP 不在白名单）、`retrying`（重试中） |
-| `attempts` | number | 尝试次数；单点退出通知的多次重试合并为一条，这里是已尝试的次数 |
+| `attempts` | number | 尝试次数；单点退出通知的多次重试合并为一条，这里是已尝试的总次数，含立即重发之后的 |
 | `can_retry` | boolean | 能否“立即重发”：只有失败的单点退出通知为 true；它的死信已经在后台放弃的为 false |
 | `error_code` | string | 失败时的错误码，如 `app_disabled`；单点登录和退出通知为「最近登录」的 `result`，如 `out_of_scope`、`notify_failed`；成功时不出现 |
 | `ip` | string | 来源 IP（单点退出通知为空） |

@@ -111,7 +111,7 @@ SELECT COUNT(*) AS total, COUNT(CASE WHEN INSTR(r.detail, '"result":"success"') 
 FROM audit_log l
 JOIN audit_log r ON r.id = CASE WHEN l.action = 'sso.logout_notify' THEN (SELECT MAX(x.id) FROM audit_log x WHERE x.target = l.target AND x.action = 'sso.logout_notify') ELSE l.id END
 WHERE l.action IN (/*SLICE:actions*/?) AND l.at >= ? AND l.at < ?
-  AND (l.action <> 'sso.logout_notify' OR INSTR(l.detail, '"attempts":1,') > 0)
+  AND (l.action <> 'sso.logout_notify' OR l.id = (SELECT MIN(x.id) FROM audit_log x WHERE x.target = l.target AND x.action = 'sso.logout_notify'))
   AND (? = 0 OR CASE WHEN l.action LIKE 'open.%' THEN l.actor_id = ? ELSE l.target = ? OR INSTR(l.detail, ?) > 0 END)
   AND (? = '' OR (INSTR(r.detail, '"result":"success"') > 0) = (? = 'success'))
 `
@@ -256,11 +256,12 @@ func (q *Queries) LastAuditLog(ctx context.Context) (LastAuditLogRow, error) {
 }
 
 const listAppRecords = `-- name: ListAppRecords :many
-SELECT l.id, l.at, l.action, l.actor_id, l.target, l.ip, r.summary, r.detail
+SELECT l.id, l.at, l.action, l.actor_id, l.target, l.ip, r.summary, r.detail,
+  CASE WHEN l.action = 'sso.logout_notify' THEN (SELECT COUNT(*) FROM audit_log x WHERE x.target = l.target AND x.action = 'sso.logout_notify') ELSE 1 END AS tries
 FROM audit_log l
 JOIN audit_log r ON r.id = CASE WHEN l.action = 'sso.logout_notify' THEN (SELECT MAX(x.id) FROM audit_log x WHERE x.target = l.target AND x.action = 'sso.logout_notify') ELSE l.id END
 WHERE l.action IN (/*SLICE:actions*/?) AND l.at >= ? AND l.at < ?
-  AND (l.action <> 'sso.logout_notify' OR INSTR(l.detail, '"attempts":1,') > 0)
+  AND (l.action <> 'sso.logout_notify' OR l.id = (SELECT MIN(x.id) FROM audit_log x WHERE x.target = l.target AND x.action = 'sso.logout_notify'))
   AND (? = 0 OR CASE WHEN l.action LIKE 'open.%' THEN l.actor_id = ? ELSE l.target = ? OR INSTR(l.detail, ?) > 0 END)
   AND (? = 0 OR l.id = ?)
   AND (? = '' OR (INSTR(r.detail, '"result":"success"') > 0) = (? = 'success'))
@@ -292,9 +293,11 @@ type ListAppRecordsRow struct {
 	Ip      string
 	Summary string
 	Detail  string
+	Tries   int32
 }
 
-// 从新到旧读和应用有关的日志（调用记录、单点登录记录）。一条退出通知试了几次就有几条日志、target 相同，合并成一条：位置取第一次的 l，内容取最近一次的 r。
+// 从新到旧读和应用有关的日志（调用记录、单点登录记录）。一条退出通知试了几次就有几条日志、target 相同，合并成一条：位置取第一次的 l，内容取最近一次的 r，
+// tries 是一共试了几次（detail 里的 attempts 在重新投递后从 1 重新数）。
 // detail 是键按字典序排好的紧凑 JSON，值里的引号写成 \"，所以按 "result":"success" 找不会认错。应用记在哪里：open. 开头的是 actor_id，
 // sso.login 是 target，其余在 detail 里（app_mark 是 "app_id":ID,）。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
 func (q *Queries) ListAppRecords(ctx context.Context, arg ListAppRecordsParams) ([]ListAppRecordsRow, error) {
@@ -339,6 +342,7 @@ func (q *Queries) ListAppRecords(ctx context.Context, arg ListAppRecordsParams) 
 			&i.Ip,
 			&i.Summary,
 			&i.Detail,
+			&i.Tries,
 		); err != nil {
 			return nil, err
 		}
