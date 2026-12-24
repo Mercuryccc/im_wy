@@ -44,7 +44,7 @@ function go(what: 'actor' | 'target'): void {
     title="日志详情"
   >
     <!-- 换一条日志就整块重建，不沿用上一条的行 -->
-    <template
+    <div
       v-if="entry"
       :key="entry.id"
     >
@@ -72,7 +72,7 @@ function go(what: 'actor' | 'target'): void {
       <p v-else>
         这条日志没有更多内容。
       </p>
-    </template>
+    </div>
     <template #footer>
       <el-button
         v-if="entry?.target"

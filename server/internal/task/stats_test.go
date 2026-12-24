@@ -19,7 +19,7 @@ func frozenMQ(t *testing.T) *mq.Conn {
 		t.Fatal(err)
 	}
 	frame := func(payload string) []byte { // 通道 0 上的一个方法帧
-		return append(append([]byte{1, 0, 0, 0, 0, 0, byte(len(payload))}, payload...), 0xCE)
+		return append(append([]byte{1, 0, 0, 0, 0, 0, byte(len(payload))}, payload...), 0xCE) //nolint:gosec // 只有几十个字节
 	}
 	go func() {
 		for {
