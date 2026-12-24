@@ -185,6 +185,7 @@ function syncMentions(): void {
 /** 那段文字现在在哪；改过了、同样的文字不止一处分不清是哪一处时返回 -1。 */
 function locate(span: TextSpan): number {
   if (span.all) return text.value === span.text ? 0 : -1
+  if (span.before !== undefined) return text.value.startsWith(span.before + span.text) ? span.start : -1
   if (text.value.startsWith(span.text, span.start)) return span.start
   const at = text.value.indexOf(span.text)
   return at === text.value.lastIndexOf(span.text) ? at : -1
@@ -197,7 +198,9 @@ function onSelect(): void {
   if (!el || !on) return
   const picked = text.value.slice(el.selectionStart, el.selectionEnd)
   const lead = picked.length - picked.trimStart().length
-  if (picked.trim()) on.selected = { start: el.selectionStart + lead, text: picked.trim() }
+  const [start, body] = [el.selectionStart + lead, picked.trim()]
+  const many = text.value.indexOf(body) !== text.value.lastIndexOf(body)
+  if (body) on.selected = { start, text: body, ...(many && { before: text.value.slice(0, start) }) }
   else if (on.selected && locate(on.selected) < 0) on.selected = undefined
 }
 

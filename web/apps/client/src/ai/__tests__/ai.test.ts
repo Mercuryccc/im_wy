@@ -462,6 +462,22 @@ describe('会话总结', () => {
     closeSummary(8)
   })
 
+  it('总结未读后已读，再把会话从列表移除，这时才失败：仍换成总结今天', async () => {
+    const come = (id: string, seq: number) => h.emit('onPush', { t: 'msg.push', d: { ...last(id, '2026-12-24T02:00:00Z', { sender_id: 17 }), conv_id: 8, seq } })
+    come('u6', 6)
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(true))
+    h.ai.summary.mockResolvedValueOnce({ task_id: 's1', state: 'streaming' })
+    await summarize(8, 'unread', () => session.engine.markRead(8, 6))
+    await vi.waitFor(() => expect(hasUnread(8)).toBe(false), 3000)
+    h.own.convs = { settings: vi.fn(async () => ({ pinned: false, muted: false, hidden_seq: 6 })) }
+    await session.hideConversation(8)
+    expect(session.convEntries.value.some((e) => e.conv.id === 8)).toBe(false)
+    push({ state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } })
+    expect(summaryOf(8)!.retry).toMatchObject({ range: 'today', label: '总结今天' })
+    delete h.own.convs
+    closeSummary(8)
+  })
+
   it('正在总结时换个范围再点：说明原因，不发请求、不打开会话、不停掉正在进行的', async () => {
     const show = vi.fn()
     let started = (_: unknown): void => undefined
