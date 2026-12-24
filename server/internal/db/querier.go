@@ -477,6 +477,8 @@ type Querier interface {
 	NoticeRecipientIDs(ctx context.Context, annID int64) ([]int64, error)
 	// 一条公告的全部接收人和阅读状态；部门、姓名不在这张表里，排序和筛选在内存里做。
 	NoticeRecipients(ctx context.Context, annID int64) ([]NoticeRecipientsRow, error)
+	// 不管有没有写完接收人。
+	NoticeRow(ctx context.Context, id int64) (Announcement, error)
 	// 对账：这段时间里发布的公告有没有撤回。
 	NoticeStates(ctx context.Context, arg NoticeStatesParams) ([]NoticeStatesRow, error)
 	// 这些公告的摘要和本人的阅读状态。

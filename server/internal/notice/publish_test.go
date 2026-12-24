@@ -2,10 +2,14 @@ package notice
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,6 +151,52 @@ func TestPublishRefused(t *testing.T) {
 	}
 	if n := e.count(t, "announcements") + e.count(t, "announcement_recipients"); n != 0 || len(e.pushes)+len(e.audits) != 0 {
 		t.Errorf("没发布成功却写了 %d 行，推送 %v，日志 %v", n, e.pushes, e.audits)
+	}
+}
+
+// 只有一条数据库连接也能做完：事务里不再要第二条。同一条公告反复提交的排着队，都拿到第一次的结果。上传公告附件、文件库的文件也一样。
+func TestOneConnection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.conn.SetMaxOpenConns(1)
+	list, err := e.spaces.List(ctx, li, protocol.SpaceListQuery{Kind: "personal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []int64
+	for _, req := range []protocol.UploadCreateRequest{{Name: "a.txt", Purpose: "notice"}, {Name: "b.txt", Purpose: "space", SpaceID: list.Items[0].ID}} {
+		sum := sha256.Sum256([]byte(req.Name))
+		req.Size, req.SHA256 = int64(len(req.Name)), hex.EncodeToString(sum[:])
+		up, _, err := e.files.CreateUpload(ctx, li, req)
+		if err == nil {
+			_, err = e.files.UploadChunk(ctx, li, up.UploadID, 0, req.SHA256, req.Size, strings.NewReader(req.Name))
+		}
+		if err == nil {
+			up, err = e.files.CompleteUpload(ctx, li, up.UploadID)
+		}
+		if err != nil {
+			t.Fatalf("上传 %s：%v", req.Purpose, err)
+		}
+		files = append(files, up.File.ID)
+	}
+	req := protocol.NoticeCreateRequest{Title: "a", BodyHTML: "b", Scope: depts(32), RequestID: "r1", AttachmentFileIDs: files[:1]}
+	p, err := e.svc.publisher(ctx, li)
+	if err != nil || p == nil {
+		t.Fatal(err)
+	}
+	ids, failed := make([]int64, 8), make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Go(func() {
+			n, err := e.svc.Publish(ctx, Actor{UserID: li}, req)
+			if failed[i] = err; err == nil {
+				ids[i] = n.ID
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(failed...); err != nil || len(slices.Compact(ids)) != 1 || len(e.pushes) != 1 {
+		t.Errorf("同时提交 = %v %v，推送 %d 次", ids, err, len(e.pushes))
 	}
 }
 

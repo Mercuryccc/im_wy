@@ -20,6 +20,7 @@ import (
 // 一个请求最长占名额 5 分钟，慢网下传一块超过它时名额提前释放。
 const (
 	chunkConcurrency = 6
+	doneConcurrency  = 6 // 完成上传和秒传应答：拼一个大文件要几秒，一直占着一条数据库连接
 	chunkHold        = 5 * time.Minute
 	maxBodyBytes     = 16 << 10 // JSON 请求体上限
 )
@@ -50,9 +51,10 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.GET("/policy", h.policy)
 	g.POST("/uploads", h.createUpload)
 	g.GET("/uploads/:upload_id", h.getUpload)
-	g.POST("/uploads/:upload_id/proof", h.proof)
+	done := h.rl.ConcurrentBy("file.complete", doneConcurrency, chunkHold, byUser)
+	g.POST("/uploads/:upload_id/proof", done, h.proof)
 	g.PUT("/uploads/:upload_id/chunks/:index", httpapi.BodyWithin(httpapi.UploadTimeout), h.rl.ConcurrentBy("file.chunk", chunkConcurrency, chunkHold, byUser), h.chunk)
-	g.POST("/uploads/:upload_id/complete", h.complete)
+	g.POST("/uploads/:upload_id/complete", done, h.complete)
 	g.DELETE("/uploads/:upload_id", h.cancel)
 	g.GET("/:file_id", h.info)
 	g.POST("/:file_id/download-ticket", h.ticket)

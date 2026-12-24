@@ -2,6 +2,7 @@ package im
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 func TestAdminsTransferLeaveDissolve(t *testing.T) {
@@ -157,6 +160,22 @@ func TestTransferOwnedGroups(t *testing.T) {
 	}
 	if out, left, err := e.svc.TransferOwnedGroups(ctx, 5); err != nil || len(out) != 0 || len(left) != 1 { // 只剩 solo，仍然没人可转
 		t.Errorf("again = %+v %v", out, err)
+	}
+}
+
+// 只有一条数据库连接也能转完：转让的事务里不再要第二条。组织数据用真的，它从数据库读。
+func TestTransferOneConnection(t *testing.T) {
+	e := newSendEnv(t)
+	for id := 5; id <= 7; id++ {
+		e.exec(t, "INSERT INTO users (id, username, display_name, password_hash, status, source, created_at, updated_at) VALUES (?, ?, 'a', 'x', IF(? = 5, 'disabled', 'active'), 'manual', NOW(), NOW())", id, fmt.Sprintf("T%d", id), id)
+	}
+	g := newGroup(t, e.svc.store, 5, 6, 7)
+	svc := New(Config{Store: e.svc.store, Directory: OrgDirectory{Org: org.New(org.Config{Store: org.NewMySQLStore(e.conn)})}, Pusher: e.push, Settings: settings.New(e.conn)})
+	e.conn.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if out, left, err := svc.TransferOwnedGroups(ctx, 5); err != nil || !slices.Equal(out, []OwnerTransfer{{ConvID: g, NewOwner: 6}}) || len(left) != 0 {
+		t.Errorf("转让 = %+v %v %v", out, left, err)
 	}
 }
 
