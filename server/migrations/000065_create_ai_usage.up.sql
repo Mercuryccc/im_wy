@@ -10,7 +10,7 @@ CREATE TABLE ai_usage (
   tokens_out  BIGINT       NOT NULL,
   is_public   BOOLEAN      NOT NULL,
   status      VARCHAR(8)   CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'ok、stopped 用户停止、error、blocked 没有发出请求',
-  quota_hit   BOOLEAN      NOT NULL DEFAULT FALSE COMMENT '因额度用完被拒绝；统计时每人每天算一次',
+  quota_hit   BOOLEAN      NOT NULL DEFAULT FALSE COMMENT '当天用量达到上限时另记的一行，不是一次请求；统计时每人每天算一次',
   ttft_ms     INT          NOT NULL COMMENT '收到首个片段的耗时，没有收到为 0',
   latency_ms  INT          NOT NULL,
   created_at  DATETIME(3)  NOT NULL,

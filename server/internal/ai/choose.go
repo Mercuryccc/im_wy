@@ -117,11 +117,14 @@ func (c *catalog) options(uid int64, feature string) []protocol.AIModelOption {
 }
 
 // candidates 按“所选 → 首选 → 备选”列出能用的模型；一个也没有时返回为什么。
-func (c *catalog) candidates(uid int64, feature, modelID string) ([]candidate, error) {
+// again 表示所选的模型已经确认过可选，这次是重新选：它的提供方在这中间停用、删除了，就改用后面的，不再报错。
+func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]candidate, error) {
 	r := c.routes[feature]
 	all := []ref{r.primary, r.fallback}
 	if modelID != "" {
-		if !slices.ContainsFunc(c.options(uid, feature), func(o protocol.AIModelOption) bool { return o.ModelID == modelID }) {
+		p := c.providers[parseRef(modelID).provider]
+		gone := again && (p == nil || !p.facts.Enabled)
+		if !gone && !slices.ContainsFunc(c.options(uid, feature), func(o protocol.AIModelOption) bool { return o.ModelID == modelID }) {
 			return nil, fail(http.StatusForbidden, protocol.CodeAIModelNotAllowed, "所选模型现在不能用，请重新选择模型", map[string]any{"model_id": modelID})
 		}
 		all = append([]ref{parseRef(modelID)}, all...)
@@ -169,7 +172,7 @@ func (s *Service) Status(ctx context.Context, uid int64) (*protocol.AIStatusResp
 	resp.KBSpaceCount = len(spaces.Items)
 	for _, f := range features {
 		v := protocol.AIFeatureStatus{Feature: f}
-		list, err := c.candidates(uid, f, "")
+		list, err := c.candidates(uid, f, "", false)
 		switch e, _ := err.(*Error); { //nolint:errorlint // candidates 只返回 *Error
 		case e != nil:
 			v.Reason, _ = e.Body.Details["reason"].(string)
@@ -185,7 +188,13 @@ func (s *Service) Status(ctx context.Context, uid int64) (*protocol.AIStatusResp
 		resp.Features = append(resp.Features, v)
 	}
 	if !resp.Available {
-		resp.Reason, resp.Msg = resp.Features[0].Reason, resp.Features[0].Msg
+		// 各项的原因不一样时，先说自己会恢复的。
+		for _, r := range []string{protocol.AIReasonQuotaExceeded, protocol.AIReasonProviderDown, protocol.AIReasonNotAllowed, protocol.AIReasonNotConfigured} {
+			if slices.ContainsFunc(resp.Features, func(f protocol.AIFeatureStatus) bool { return f.Reason == r }) {
+				resp.Reason, resp.Msg = r, reasonMsg[r]
+				break
+			}
+		}
 	}
 	return resp, nil
 }

@@ -163,7 +163,7 @@ func TestTestProvider(t *testing.T) {
 	if _, err := e.svc.TestProvider(ctx, Actor{UserID: boss}, id); !errors.Is(err, context.Canceled) {
 		t.Errorf("测试中断 = %v", err)
 	}
-	if got, logs := e.usage(t), e.logs(); !slices.Equal(got, []string{fmt.Sprintf("9 test %d:big 0+0 stopped", id)}) || len(logs) != 1 || !strings.Contains(logs[0], `"error":"测试中断"`) {
+	if got, logs := e.usage(t), e.logs(); !slices.Equal(got, []string{fmt.Sprintf("9 test %d:big 2+0 stopped", id)}) || len(logs) != 1 || !strings.Contains(logs[0], `"error":"测试中断"`) {
 		t.Errorf("测试中断，调用记录 = %q，操作日志 = %q", got, logs)
 	}
 	pub := e.provider(t, "Vendor", "public", "chat")

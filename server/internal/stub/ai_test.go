@@ -3,6 +3,7 @@ package stub
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -813,10 +814,26 @@ func TestAIAdminProviders(t *testing.T) {
 	bad.Name = "DeepSeek"
 	apiErr(t, create(bad), http.StatusConflict, protocol.CodeConflict)
 	p := aiOK[protocol.AIProvider](t, create(good), http.StatusCreated)
-	if p.Status != "disabled" || p.TimeoutS != 30 || p.APIKeyMasked != "••••3456" {
+	if p.Status != "disabled" || p.TimeoutS != 30 || p.APIKeyMasked != "••••" { // 太短，不显示末 4 位
 		t.Fatalf("created = %+v", p)
 	}
 	path := fmt.Sprint("/api/v1/admin/ai/providers/", p.ID)
+	for body, want := range map[string]string{
+		`{"base_url":"https://other.example.com/v1"}`:                     "map[api_key:required]", // 换了服务器要重新填密钥
+		`{"base_url":"https://u:p@dashscope.example.com/v1"}`:             "map[base_url:invalid]",
+		`{"base_url":"https://dashscope.example.com/v2","api_key":"k 1"}`: "map[api_key:invalid]",
+		`{"models":["` + strings.Repeat("m", 129) + `"]}`:                 "map[models:too_long]",
+	} {
+		e := apiErr(t, aiDo(t, srv, tok, http.MethodPatch, path, json.RawMessage(body)), http.StatusBadRequest, protocol.CodeInvalidRequest)
+		if got := fmt.Sprint(e.Details["fields"]); got != want {
+			t.Errorf("%s = %s，应为 %s", body, got, want)
+		}
+	}
+	aiOK[protocol.AIProvider](t, aiDo(t, srv, tok, http.MethodPatch, path, json.RawMessage(`{"base_url":"https://dashscope.example.com:443/v2"}`)), http.StatusOK)
+	e = apiErr(t, aiDo(t, srv, tok, http.MethodPatch, "/api/v1/admin/ai/providers/1", json.RawMessage(`{"base_url":"http://8.8.8.8/v1","api_key":""}`)), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	if fields, _ := e.Details["fields"].(map[string]any); fields["base_url"] != "public_address" {
+		t.Fatalf("details = %v", e.Details)
+	}
 	on := true
 	p = aiOK[protocol.AIProvider](t, aiDo(t, srv, tok, http.MethodPatch, path, protocol.AIProviderUpdateRequest{Enabled: &on,
 		Models: []string{"qwen-max", "qwen-plus"}}), http.StatusOK)
@@ -855,6 +872,7 @@ func TestAIAdminRoutes(t *testing.T) {
 	put := func(feature string, req protocol.AIRouteUpdateRequest) result {
 		return aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/routes/"+feature, req)
 	}
+	apiErr(t, aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/routes/chat", json.RawMessage(`{"primary":{"provider_id":1,"model":"qwen2.5-72b-instruct"}}`)), http.StatusBadRequest, protocol.CodeInvalidRequest) // 没写 allow_public
 	q72 := protocol.AIModelRef{ProviderID: 1, Model: "qwen2.5-72b-instruct"}
 	e := apiErr(t, put("chat", protocol.AIRouteUpdateRequest{Primary: q72, AllowPublic: true, PublicScope: "all"}),
 		http.StatusBadRequest, protocol.CodeAIPublicConfirmRequired)
@@ -915,8 +933,10 @@ func TestAIAdminSettingsAndWords(t *testing.T) {
 	}
 	apiErr(t, put(protocol.AISettingsUpdateRequest{DailyTokenLimit: 1, OnOverload: "queue", ContextRounds: 15}), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	apiErr(t, put(protocol.AISettingsUpdateRequest{DailyTokenLimit: 1, OnOverload: "drop", ContextRounds: 10}), http.StatusBadRequest, protocol.CodeInvalidRequest)
-	apiErr(t, put(protocol.AISettingsUpdateRequest{DailyTokenLimit: 1, OnOverload: "queue", ContextRounds: 10, ProxyURL: "socks://x"}),
-		http.StatusBadRequest, protocol.CodeInvalidRequest)
+	for _, proxy := range []string{`,"proxy_url":"socks://x"`, `,"proxy_url":"http://u:p@x:3128"`, `,"proxy_url":"http://x:3128/a"`, `,"proxy_url":null`, ""} { // 整体替换，没写出来的不当成清空
+		apiErr(t, aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/settings", json.RawMessage(`{"daily_token_limit":1,"on_overload":"queue","context_rounds":10`+proxy+`}`)),
+			http.StatusBadRequest, protocol.CodeInvalidRequest)
+	}
 	set = aiOK[protocol.AISettings](t, put(protocol.AISettingsUpdateRequest{DailyTokenLimit: 500000, OnOverload: "fallback",
 		ContextRounds: 10, ProxyURL: "http://proxy.example.local:3128"}), http.StatusOK)
 	if set.DailyTokenLimit != 500000 || set.UpdatedBy == nil || set.ProxyURL == "" {

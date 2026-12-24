@@ -101,6 +101,19 @@ func TestQueue(t *testing.T) {
 }
 
 // 不等了和轮到同时发生时，位置不能丢。
+// 推送位置的回调崩溃时，不能留在队里占掉以后的位置。
+func TestQueuedPanics(t *testing.T) {
+	p := newPool(time.Now)
+	p.take(1, 1)
+	func() {
+		defer func() { _ = recover() }()
+		_ = p.wait(t.Context(), 1, 1, func(int) { panic("回调崩溃") })
+	}()
+	if p.release(1); !p.take(1, 1) {
+		t.Errorf("位置没有让出来：%+v", p.lane(1))
+	}
+}
+
 func TestLeaveWhileAdmitted(t *testing.T) {
 	p := newPool(time.Now)
 	for range 200 {

@@ -138,6 +138,18 @@ func TestRunOverload(t *testing.T) {
 	}); got != "排1 用old(备) 乙 完" {
 		t.Errorf("排队时停用 = %q", got)
 	}
+	// 自己选了模型的也一样，不报错。
+	e.at(t, first, a, `,"enabled":true`)
+	if got := e.run(t.Context(), ref{first, "small"}.id(), func(s string) {
+		if s == "排1" {
+			e.at(t, first, a, `,"enabled":false`)
+		}
+	}); got != "排1 用old(备) 乙 完" {
+		t.Errorf("自选的模型，排队时停用 = %q", got)
+	}
+	if got := e.run(t.Context(), ref{first, "small"}.id(), nil); got != "ai_model_not_allowed 所选模型现在不能用，请重新选择模型" { // 重新提问时要重选
+		t.Errorf("自选的模型已经停用 = %q", got)
+	}
 	e.at(t, first, a, `,"enabled":true`)
 	// 排队时管理员把所选的模型去掉了：轮到时不再用它。
 	if got := e.run(t.Context(), ref{first, "small"}.id(), func(s string) {
@@ -175,10 +187,33 @@ func TestTooLong(t *testing.T) {
 	e.setRoute(t, "chat", ref{id, "big"}.id(), "", "")
 	e.at(t, id, newModel(t, starts("一")), "")
 	e.svc.longest = 300 * time.Millisecond
-	if got := e.run(t.Context(), "", nil); got != "用big 一 ai_unavailable 生成中断，请重试" {
+	if got := e.run(t.Context(), "", nil); got != "用big 一 ai_unavailable 生成时间太长，已经中断，请重试" {
 		t.Errorf("太久 = %q", got)
+	}
+	e.at(t, id, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		send(w, `{"choices":[{"delta":{"reasoning_content":"想一想"}}]}`)
+		hang(w, r)
+	}), "")
+	if got := e.run(t.Context(), "", nil); got != "ai_unavailable 生成时间太长，已经中断，请重试" {
+		t.Errorf("一直在想 = %q", got)
 	}
 	if h, _ := e.svc.pool.health(id); h.lastErr != "" {
 		t.Errorf("不该算提供方的失败：%+v", h)
+	}
+}
+
+// 用量到了上限就记一次触达，不用等下一次被拒绝：界面这时已经不让再问了。
+func TestQuotaHit(t *testing.T) {
+	e := newEnv(t)
+	id := e.provider(t, "First", "intranet", "big")
+	e.setRoute(t, "chat", ref{id, "big"}.id(), "", "")
+	e.at(t, id, newModel(t, says("好")), "") // 每次 42 个
+	e.api(t, "PUT", "/settings", `{"daily_token_limit":80,"on_overload":"queue","context_rounds":10,"proxy_url":""}`, 200, nil)
+	ok := fmt.Sprintf("21 chat %d:big 30+12 ok", id)
+	for i, want := range [][]string{{ok}, {ok, "21 chat 0: 0+0 blocked 上限"}, {ok}} { // 每人每天只记一次
+		e.run(t.Context(), "", nil)
+		if got := e.usage(t); !slices.Equal(got, want) {
+			t.Errorf("第 %d 次 = %q，应为 %q", i+1, got, want)
+		}
 	}
 }
