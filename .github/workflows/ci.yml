@@ -58,6 +58,8 @@ jobs:
       IM_TEST_IK_DICT_ADDR: ":18081"
       IM_TEST_GOTENBERG_URL: http://127.0.0.1:3000
       IM_TEST_GOTENBERG_REQUIRED: "1"
+      # open/examples 的示例要用 python3、bash、curl 和 java，运行环境自带；没有时不能跳过。
+      IM_TEST_EXAMPLES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v4
 
