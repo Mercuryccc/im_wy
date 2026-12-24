@@ -48,7 +48,7 @@ type browser struct {
 // login 在一个终端登录聊天；device、cookie 是它带来的终端编号和 im_sso。
 func (e *sessionEnv) login(t *testing.T, username, platform, device, cookie string) browser {
 	t.Helper()
-	body, _ := json.Marshal(protocol.AuthLoginRequest{Username: username, Password: password, Device: protocol.AuthLoginDevice{Platform: platform, ID: device}})
+	body, _ := json.Marshal(protocol.AuthLoginRequest{Username: username, Password: password, Device: protocol.AuthLoginDevice{Platform: platform, ID: device}}) //nolint:gosec // 测试账号的密码，要发给登录接口
 	var res protocol.AuthLoginResponse
 	got := e.chat(t, "login", string(body), "", map[string]string{"im_sso": cookie}, &res)
 	b := browser{token: res.AccessToken, device: res.DeviceID, refresh: res.RefreshToken}
