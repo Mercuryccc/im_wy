@@ -178,6 +178,40 @@ func (q *Queries) SSOSession(ctx context.Context, tokenHash []byte) (SSOSessionR
 	return i, err
 }
 
+const sSOSessionEnded = `-- name: SSOSessionEnded :one
+SELECT NOT EXISTS (SELECT 1 FROM sso_sessions WHERE sso_sessions.id = ? AND sso_sessions.revoked_at IS NULL) AS ended
+`
+
+func (q *Queries) SSOSessionEnded(ctx context.Context, id []byte) (bool, error) {
+	row := q.db.QueryRowContext(ctx, sSOSessionEnded, id)
+	var ended bool
+	err := row.Scan(&ended)
+	return ended, err
+}
+
+const sSOUser = `-- name: SSOUser :one
+SELECT username, display_name, employee_no, status FROM users WHERE id = ?
+`
+
+type SSOUserRow struct {
+	Username    string
+	DisplayName string
+	EmployeeNo  string
+	Status      string
+}
+
+func (q *Queries) SSOUser(ctx context.Context, id int64) (SSOUserRow, error) {
+	row := q.db.QueryRowContext(ctx, sSOUser, id)
+	var i SSOUserRow
+	err := row.Scan(
+		&i.Username,
+		&i.DisplayName,
+		&i.EmployeeNo,
+		&i.Status,
+	)
+	return i, err
+}
+
 const useSSOSession = `-- name: UseSSOSession :exec
 UPDATE sso_sessions SET apps = ?, last_seen_at = ? WHERE id = ?
 `

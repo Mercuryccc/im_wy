@@ -34,6 +34,17 @@ func (s *Service) RegisteredApp(ctx context.Context, id int64) (*protocol.OpenAp
 	return &list[0], nil
 }
 
+// SecretOK 核对应用的凭证，轮换后还没失效的旧凭证也算。
+func (s *Service) SecretOK(ctx context.Context, appID, secret string) (bool, error) {
+	r, err := s.secrets(ctx, appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return s.secretOK(appID, secret, r)
+}
+
 // CanSignIn 报告这个人在不在应用的可登录范围（也就是可见范围）里。系统内置管理员没有部门，范围是全部人员时才在。
 func (s *Service) CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error) {
 	if a.VisibleScope.All {

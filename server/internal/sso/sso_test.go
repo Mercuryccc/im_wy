@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -63,6 +64,18 @@ func (e *env) Del(_ context.Context, keys ...string) error {
 	return e.down
 }
 
+func (e *env) SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	if _, ok := e.kv[key]; ok {
+		return false, e.down
+	}
+	return true, e.Set(ctx, key, value, ttl)
+}
+
+func (e *env) TakeOnce(ctx context.Context, kind, code string) (string, bool, error) {
+	v, ok, err := e.Get(ctx, kind+":"+code)
+	return v, ok, errors.Join(err, e.Del(ctx, kind+":"+code))
+}
+
 func (e *env) PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error {
 	return e.Set(ctx, kind+":"+code, value, ttl)
 }
@@ -84,8 +97,9 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]string{}, ttl: map[string]time.Duration{}, st: &fakeSettings{protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600}}}
 	now := func() time.Time { return e.now }
-	apps := open.New(open.Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek(t, 7), Now: now})
-	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st), Apps: apps,
+	cache := orgCache{org.NewCache(org.NewMySQLStore(e.conn))}
+	apps := open.New(open.Config{DB: e.conn, Org: cache, Sealer: kek(t, 7), Now: now})
+	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st), Apps: apps, Org: cache,
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Auditor: e, Hasher: hasher, Now: now}), KV: e, Auditor: e, Now: now,
 		Log: slog.New(slog.NewTextHandler(&e.logs, nil))})
 	e.h = httpapi.NewRouter(NewHandler(e.svc).Register)
