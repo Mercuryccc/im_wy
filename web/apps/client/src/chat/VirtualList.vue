@@ -64,6 +64,11 @@ let stick = props.stickToBottom
 let ownScrollTop: number | undefined
 let frame = 0
 let pendingTarget: string | undefined
+/**
+ * 跳到的那一行：用户滚动、回到底部、末尾来了新行之前，每次布局都按它重新放位置。
+ * 刚跳过去时下面的行高还是估的，按视口顶上那一行放，量出来以后会偏。
+ */
+let held: string | undefined
 let pendingAnchor: { key: string; delta: number } | undefined
 let layoutToken = 0
 
@@ -158,6 +163,14 @@ function holdPlace(): void {
   if (!stick && pendingTarget === undefined && !pendingAnchor) pendingAnchor = captureAnchor()
 }
 
+/** 把一行放在视口上方约三分之一处；没有这一行时返回 false。 */
+function placeAt(node: HTMLElement, key: string): boolean {
+  const idx = prevKeys.indexOf(key)
+  if (idx < 0) return false
+  setScrollTop(node, Math.max(0, offsets.value[idx]! - Math.min(200, viewH.value * 0.3)))
+  return true
+}
+
 async function layout(): Promise<void> {
   const token = ++layoutToken
   measure()
@@ -167,20 +180,19 @@ async function layout(): Promise<void> {
   const anchor = pendingAnchor
   pendingAnchor = undefined
   const target = pendingTarget
-  if (target !== undefined) {
-    const idx = prevKeys.indexOf(target)
-    if (idx >= 0) {
-      pendingTarget = undefined
-      stick = false
-      setScrollTop(node, Math.max(0, offsets.value[idx]! - Math.min(200, viewH.value * 0.3)))
-      top.value = node.scrollTop
-      emit('reached', target)
-      publish()
-      return
-    }
+  if (target !== undefined && placeAt(node, target)) {
+    pendingTarget = undefined
+    held = target
+    stick = false
+    top.value = node.scrollTop
+    emit('reached', target)
+    publish()
+    return
   }
   if (stick) setScrollTop(node, node.scrollHeight)
-  else if (anchor) {
+  else if (held !== undefined && placeAt(node, held)) {
+    // 已经放好
+  } else if (anchor) {
     const idx = prevKeys.indexOf(anchor.key)
     if (idx >= 0) setScrollTop(node, Math.max(0, offsets.value[idx]! - anchor.delta))
   }
@@ -198,10 +210,13 @@ function readScroll(): void {
   const node = el.value
   if (!node || node.scrollTop === top.value) return
   // 用户往上翻一点就不再跟着走，哪怕还没离开底部多远：生成回答时每来一段都贴一次底，慢慢翻会一直被拉回去。
-  // 内容变矮时浏览器也会把位置往上收，这时正好在最底部，不算
-  const up = node.scrollTop < top.value && node.scrollHeight - node.scrollTop - node.clientHeight > 1
+  // 内容变矮、列表变高时浏览器也会把位置往上收，这时正好在最底部，不算
+  const up = node.scrollTop < top.value
+  const pulled = up && node.scrollHeight - node.scrollTop - node.clientHeight <= 1
   top.value = node.scrollTop
-  if (node.scrollTop !== ownScrollTop) stick = props.stickToBottom && !up && isAtBottom()
+  if (node.scrollTop === ownScrollTop || (pulled && held !== undefined)) return
+  held = undefined
+  stick = props.stickToBottom && (!up || pulled) && isAtBottom()
 }
 
 function onScroll(): void {
@@ -276,8 +291,15 @@ const viewportRo = new ResizeObserver(() => {
 watch(
   () => props.items,
   () => {
-    // 跳到指定的行后正好在最底部，也算在底部。等来了新内容才认：刚跳过去时下面的行高还是估的，马上跟着走会把那一行推出去
-    if (props.stickToBottom && atEnd()) stick = true
+    // 跳到指定的行后正好在最底部，也算在底部。等末尾来了新行才认：成员、已读回来时也会换一份内容相同的，这时行高可能还是估的
+    readScroll()
+    const last = props.items.at(-1)
+    if (last !== undefined && props.itemKey(last) !== prevKeys.at(-1)) {
+      // 跳到的那一行刚变高、还没重新布局（窗口最小化时会停在这一步）：按上次布局时的高度看是不是在最底部
+      const end = atEnd() || (held !== undefined && total.value - top.value - viewH.value < 2)
+      held = undefined
+      if (props.stickToBottom && end) stick = true
+    }
     holdPlace()
     void layout()
   },
@@ -293,6 +315,7 @@ watch(
 )
 
 function scrollToBottom(): void {
+  held = undefined
   stick = true
   void nextTick(() => {
     if (el.value) setScrollTop(el.value, el.value.scrollHeight)
