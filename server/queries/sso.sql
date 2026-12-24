@@ -17,6 +17,10 @@ WHERE s.token_hash = ? AND s.revoked_at IS NULL;
 -- 锁住没有结束的会话，再改它或结束它。
 SELECT id FROM sso_sessions WHERE token_hash = ? AND revoked_at IS NULL FOR UPDATE;
 
+-- name: LockUserSSOSessions :many
+-- 一个账号还没到期的会话。
+SELECT id, token_hash, device_id FROM sso_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? FOR UPDATE;
+
 -- name: InsertSSOSession :exec
 INSERT INTO sso_sessions (id, token_hash, user_id, via, device_id, created_at, auth_at, expires_at, last_seen_at, apps)
 VALUES (sqlc.arg(id), sqlc.arg(token_hash), sqlc.arg(user_id), sqlc.arg(via), sqlc.narg(device_id), sqlc.arg(at), sqlc.arg(at), sqlc.arg(expires_at), sqlc.arg(at), '[]');

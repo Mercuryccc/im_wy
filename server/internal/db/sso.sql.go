@@ -69,6 +69,45 @@ func (q *Queries) LockSSOSession(ctx context.Context, tokenHash []byte) ([]byte,
 	return id, err
 }
 
+const lockUserSSOSessions = `-- name: LockUserSSOSessions :many
+SELECT id, token_hash, device_id FROM sso_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? FOR UPDATE
+`
+
+type LockUserSSOSessionsParams struct {
+	UserID    int64
+	ExpiresAt time.Time
+}
+
+type LockUserSSOSessionsRow struct {
+	ID        []byte
+	TokenHash []byte
+	DeviceID  sql.NullString
+}
+
+// 一个账号还没到期的会话。
+func (q *Queries) LockUserSSOSessions(ctx context.Context, arg LockUserSSOSessionsParams) ([]LockUserSSOSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, lockUserSSOSessions, arg.UserID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockUserSSOSessionsRow
+	for rows.Next() {
+		var i LockUserSSOSessionsRow
+		if err := rows.Scan(&i.ID, &i.TokenHash, &i.DeviceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const renewSSOSession = `-- name: RenewSSOSession :exec
 UPDATE sso_sessions SET auth_at = ?, expires_at = ?, last_seen_at = ?, device_id = COALESCE(?, device_id) WHERE id = ?
 `

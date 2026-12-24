@@ -284,7 +284,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {
 			issuer = authority.PublicAddress(cfg.HTTPSAddr)
 		}
-		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Sessions: sso.NewSessions(params), Apps: openSvc, Org: orgSvc, Accounts: authSvc, KV: kvc, Auditor: auditLog})
+		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Sessions: sso.NewSessions(params, auditLog), Apps: openSvc, Org: orgSvc, Accounts: authSvc, KV: kvc, Auditor: auditLog})
 		go ssoSvc.Warm(ctx)
 		ssoH := sso.NewHandler(ssoSvc)
 		ssoH.SetLimiter(rl)

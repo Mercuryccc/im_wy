@@ -99,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	now := func() time.Time { return e.now }
 	cache := orgCache{org.NewCache(org.NewMySQLStore(e.conn))}
 	apps := open.New(open.Config{DB: e.conn, Org: cache, Sealer: kek(t, 7), Now: now})
-	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st), Apps: apps, Org: cache,
+	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st, e), Apps: apps, Org: cache,
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Auditor: e, Hasher: hasher, Now: now}), KV: e, Auditor: e, Now: now,
 		Log: slog.New(slog.NewTextHandler(&e.logs, nil))})
 	e.h = httpapi.NewRouter(NewHandler(e.svc).Register)

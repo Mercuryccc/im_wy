@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -93,7 +92,7 @@ func (h *Handler) login(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	setCookie(c, res.cookie, int(res.ttl/time.Second))
+	auth.SetSSOCookie(c, res.cookie, int(res.ttl/time.Second))
 	c.JSON(http.StatusOK, protocol.SSOLoginResponse{RedirectURL: res.to})
 }
 
@@ -184,23 +183,8 @@ func (s *Service) login(ctx context.Context, req protocol.SSOLoginRequest, cooki
 	if err := s.KV.Del(context.WithoutCancel(ctx), requestKey(req.ReqID)); err != nil {
 		s.Log.WarnContext(ctx, "没能删除用过的登录请求，10 分钟后自动过期", "err", err)
 	}
-	s.ended(ctx, ended, endSwitched, "", ip)
+	s.Sessions.ended(ctx, ended, auth.SSOEndSwitched, false, ip)
 	a.result = protocol.SSOResultSuccess
 	s.recordLogin(ctx, a)
 	return res, nil
-}
-
-// 会话结束的原因（sso.logout 日志的 reason）。
-const endSwitched = "switched" // 这个浏览器换了别人登录
-
-var endLabels = map[string]string{endSwitched: "这个浏览器换了账号登录"}
-
-// ended 在事务提交后为结束了的会话写 sso.logout。role 为空时是本人触发的。
-func (s *Service) ended(ctx context.Context, list []*session, reason, role, ip string) {
-	ctx = context.WithoutCancel(ctx)
-	for _, sess := range list {
-		s.Auditor.Record(ctx, auth.AuditEntry{Action: "sso.logout", ActorID: sess.userID, Role: role, IP: ip, Target: "user:" + strconv.FormatInt(sess.userID, 10),
-			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束 " + sess.name + " 的单点登录会话：" + endLabels[reason],
-			Detail: map[string]any{"reason": reason, "result": protocol.SSOResultSuccess, "username": sess.username, "apps": len(sess.apps)}})
-	}
 }
