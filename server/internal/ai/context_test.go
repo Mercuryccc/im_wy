@@ -211,3 +211,44 @@ func TestSummary(t *testing.T) {
 		t.Errorf("Redis 停着 %q", got)
 	}
 }
+
+func TestRegenerate(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	e.tenRounds(t)
+	model := newModel(t, says("重答"))
+	e.at(t, first, model, "")
+	ids := e.rows(t, conv, append(turns(16), "问33")...)
+	regen := func(uid int64, body string, want any) (v protocol.AITaskStarted) {
+		t.Helper()
+		e.call(t, uid, "POST", "/api/v1/ai/chat/regenerate", body, want, &v)
+		return v
+	}
+	msg := func(n int) string { return `{"msg_id":"` + ids[n].String() + `"}` }
+	v := regen(li, msg(33), 200)
+	if got := e.frames.until(t, "消息"); v.State != "queued" || v.TaskID != e.frames.last || !strings.HasSuffix(got, "21 消息 app 重答") {
+		t.Errorf("重新生成 = %+v %q", v, got)
+	}
+	e.idle(t)
+	if got := e.last(t, conv); got != "34 app 重答 done big false 33" {
+		t.Errorf("新的回答 = %q", got)
+	}
+	sent(t, model) // 摘要
+	sent(t, model)
+	saved := e.kv.text[summaryKey(conv)]
+	// 较早的提问：只带它之前的内容；存着的摘要在它以后，不用也不改。
+	regen(li, msg(5), 200)
+	e.idle(t)
+	if got := sent(t, model); got != ">问1<答1:>问3<答3:>问5" || saved == "" || e.kv.text[summaryKey(conv)] != saved {
+		t.Errorf("较早的提问，发出 %q，存着 %q", got, e.kv.text[summaryKey(conv)])
+	}
+	e.recall(t, conv, 7)
+	regen(li, msg(7), "not_found null")
+	regen(li, msg(2), "not_found null") // 是回答
+	regen(wang, msg(5), "not_found null")
+	regen(li, `{"msg_id":"x"}`, "not_found null")
+	regen(li, `{}`, `invalid_request {"fields":{"msg_id":"required"}}`)
+	regen(li, strings.Replace(msg(5), "}", `,"feature":"kb"}`, 1), `invalid_request {"fields":{"feature":"unsupported"}}`)
+	regen(li, strings.Replace(msg(5), "}", `,"feature":"summary"}`, 1), `invalid_request {"fields":{"feature":"invalid"}}`)
+	regen(li, strings.Replace(msg(5), "}", `,"model_id":"9:x"}`, 1), `ai_model_not_allowed {"model_id":"9:x"}`)
+	e.idle(t)
+}

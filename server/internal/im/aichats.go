@@ -42,6 +42,19 @@ func isAIChat(c Conv) bool {
 	return c.Type == protocol.ConvTypeApp && c.PeerAppID == protocol.AppIDAIAssistant
 }
 
+// Question 返回 userID 在自己的 AI 对话里发的提问；不是这样的消息、已经撤回的返回 ErrNotFound。
+func (s *Store) Question(ctx context.Context, userID int64, id MsgID) (Message, error) {
+	m, err := s.MessageByID(ctx, id)
+	if err != nil {
+		return Message{}, err
+	}
+	c, err := s.Conv(ctx, m.ConvID)
+	if err == nil && (!isAIChat(c) || m.SenderKind != protocol.SenderUser || m.SenderID != userID || m.Kind != protocol.MsgKindText || m.RecalledAt != nil) {
+		err = ErrNotFound
+	}
+	return m, err
+}
+
 // AIChats 返回本人的 AI 对话，按最后一条消息的时间从新到旧；和 sync.convs 一样不含没有消息的和删除后没有新消息的。
 func (s *Service) AIChats(ctx context.Context, userID int64, q protocol.AIChatListQuery) (*protocol.AIChatListResponse, error) {
 	limit := cmp.Or(q.Limit, chatsPage)

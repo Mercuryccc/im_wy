@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -211,4 +213,34 @@ func clip(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// Regenerate 重新回答自己在 AI 对话里的一个提问，上下文是它之前的内容。
+func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRegenerateRequest) (*protocol.AITaskStarted, error) {
+	switch id, ok := im.ParseMsgID(req.MsgID); {
+	case req.MsgID == "":
+		return nil, invalidFields(map[string]string{"msg_id": "required"})
+	case req.Feature == protocol.AIFeatureKB:
+		return nil, invalidFields(map[string]string{"feature": "unsupported"}) // 知识库问答服务接上以前
+	case req.Feature != "" && req.Feature != protocol.AIFeatureChat:
+		return nil, invalidFields(map[string]string{"feature": "invalid"})
+	case !ok:
+		return nil, errNoQuestion()
+	default:
+		q, err := s.Chats.Question(ctx, uid, id)
+		if errors.Is(err, im.ErrNotFound) {
+			return nil, errNoQuestion()
+		} else if err != nil {
+			return nil, err
+		}
+		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID); err != nil {
+			return nil, err
+		}
+		t := s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID})
+		return &protocol.AITaskStarted{TaskID: t.v.TaskID, State: protocol.AITaskQueued}, nil
+	}
+}
+
+func errNoQuestion() *Error {
+	return fail(http.StatusNotFound, protocol.CodeNotFound, "提问不存在", nil)
 }

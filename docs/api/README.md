@@ -473,3 +473,4 @@
 | AI 助手 | http/ai.md | 对话助手的 `ai.delta` 和 `GET /api/v1/ai/tasks/{task_id}` 已实现；写明开始帧在交给模型时就推，换了模型再推一次。字段没有变 |
 | AI 助手 | http/ai.md、ws.md、messages.md、stub.md | 在 AI 对话里用 `msg.send` 提问、停止任务已实现；写明撤回时 `content` 和 `ai` 一起清，新建时还没有消息的对话删除过也再用，自动取标题时合并空白，`rate_limited` 带 `retry_after`。字段没有变 |
 | AI 助手 | http/ai.md、stub.md | AI 对话的上下文已实现：写明一轮怎么算、更早的内容怎么摘要、摘要计入额度、摘要时的排队帧没有 `queue_pos`、引用的内容带给模型；AI 对话里不能发只有空白的提问。字段没有变 |
+| AI 助手 | http/ai.md | `POST /api/v1/ai/chat/regenerate` 已实现（对话模式）；补上 `invalid_request` 的说明。字段没有变 |
