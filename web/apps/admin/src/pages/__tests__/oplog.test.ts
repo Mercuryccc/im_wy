@@ -186,10 +186,10 @@ describe('操作日志', () => {
     expect(detailRows({ changes: {} })).toEqual([{ key: 'changes', label: '改动', text: '（没有）' }])
     expect(detailRows({
       changes: { recall_window: [300, 120], 'message_retention.enabled': [false, true], extensions: [[], ['exe', 'bat']], phone: ['', '13800000012'] },
-      freed_bytes: 3 * 1024 ** 3, locked_until: at, incomplete: true, before: [{ role: 'sysadmin' }, { role: 'dept_admin', dept_id: 3 }], other: null,
+      freed_bytes: 3 * 1024 ** 3, locked_until: at, incomplete: true, before: [{ role: 'sysadmin' }, { role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }], other: null,
     }).map((r) => `${r.label}：${r.text}`)).toEqual([
       '撤回时限（秒）：300 → 120', '消息保留期 · 开启：否 → 是', '文件类型名单：（无） → exe、bat', '手机号：（空） → 13800000012',
-      '腾出的空间：3 GB', '锁定到：2026-12-15 10:52:07', '没有做完：是', '修改前：角色：系统管理员\n角色：部门管理员；部门编号：3', 'other：（空）',
+      '腾出的空间：3 GB', '锁定到：2026-12-15 10:52:07', '没有做完：是', '修改前：角色：系统管理员\n角色：部门管理员；部门：信息技术部（编号 3）', 'other：（空）',
     ])
   })
 
@@ -207,6 +207,10 @@ describe('操作日志', () => {
       '名称：网络组', '名称：网络 → 网络组', '入职日期：2024-01-02 → 2024-03-01', '密码策略 · 锁定时长（秒）：900 → 1800', '超出上限时：同类旧终端自动下线 → 拒绝新登录',
       '终端数上限：Windows 客户端 1、浏览器 1、手机 1 → Windows 客户端 2、浏览器 1、手机 1', '密码策略 · 其他规则：（无） → 含数字',
     ])
+    const main = { dept_id: 33, title: '网络工程师', primary: true, sort: 1 }
+    expect(lines({ title: '停水通知', changes: { depts: [[main, { dept_id: 3, title: '顾问', sort: 2 }], [main, { dept_id: 4, sort: 2 }]] } })).toEqual(['标题：停水通知',
+      '所属部门：原来：\n部门编号：33；职务：网络工程师；主部门：是；排序：1\n部门编号：3；职务：顾问；排序：2\n改为：\n部门编号：33；职务：网络工程师；主部门：是；排序：1\n部门编号：4；排序：2'])
+    expect(lines({ depts: [main] })).toEqual(['所属部门：部门编号：33；职务：网络工程师；主部门：是；排序：1'])
     expect(lines({ after: { enabled: true, depts: [{ id: 3, name: '信息技术部' }], hidden_users: [], updated_at: at, more: { used_bytes: 1024 ** 3, x: {} } } })).toEqual([
       '修改后 · 开启：是', '修改后 · 部门：信息技术部（编号 3）', '修改后 · 隐藏的人：（无）', '修改后 · 修改时间：2026-12-16 04:30:02', '修改后 · more：used_bytes：1 GB；x：（空）',
     ])

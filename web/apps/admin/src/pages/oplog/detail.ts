@@ -6,7 +6,7 @@ import { ROLES } from './logs'
 const LABELS: Record<string, string> = {
   // 人员、部门、注册、导入
   user_id: '用户编号', user_ids: '用户编号', username: '工号', old_username: '原来的工号', employee_no: '工号', name: '名称', display_name: '姓名', phone: '手机号', email: '邮箱',
-  joined_on: '入职日期', role: '角色', sort: '排序', dept_id: '部门编号', dept_ids: '部门编号', depts: '所属部门', parent_id: '上级编号', code: '代码', leader_ids: '负责人编号', reason: '原因', error: '错误',
+  joined_on: '入职日期', role: '角色', sort: '排序', dept_id: '部门编号', dept_ids: '部门编号', depts: '所属部门', dept: '部门', parent_id: '上级编号', code: '代码', leader_ids: '负责人编号', reason: '原因', error: '错误',
   revoked_devices: '下线的终端数', revoked_roles: '撤销的管理角色', transferred: '转让的群', untransferred: '没能转让的群', removed_shares: '删除的共享数', incomplete: '没有做完',
   file_name: '文件名', user_rows: '人员行数', ok_rows: '可导入行数', error_rows: '错误行数', confirm_rows: '要确认的行数', created_depts: '新建部门数', created_users: '新建人员数', skipped_rows: '跳过行数',
   // 终端和登录
@@ -27,6 +27,7 @@ const LABELS: Record<string, string> = {
   actor_id: '账号编号', actor_role: '角色', status: '状态', state: '状态', method: '请求方法', path: '请求路径', before: '修改前', after: '修改后',
   verify_id: '校验编号', trigger: '触发方式', checked: '已校验条数', from_id: '起始日志编号', to_id: '结束日志编号', broken_at_id: '断裂处的日志编号', broken_reason: '断裂原因', anchor: '当天的锚点',
   run_id: '任务编号', result: '结果', os_user: '服务器账号', host: '服务器', ok: '做完了', deleted: '删除条数', at: '时间', log_id: '日志编号', hash: '哈希',
+  'depts.title': '职务', 'depts.primary': '主部门',
   'before.depts': '修改前 · 部门', 'after.depts': '修改后 · 部门', 'detail.before': '清理这以前的', 'detail.to_id': '删到的日志编号',
   // 嵌在里面的
   id: '编号', updated_at: '修改时间', new_owner_id: '新群主编号', items: '全员', overrides: '单独设置的人', field: '资料', scope: '可见范围', hidden_users: '隐藏的人', visible_depts: '仍能看到的部门', visible_users: '仍能看到的人',
@@ -56,8 +57,9 @@ function brief(v: Fields): string {
   const name = v.display_name ?? v.name
   return 'id' in v && name && !rest.length ? `${String(name)}（编号 ${String(v.id)}）` : ''
 }
-function fieldsText(v: Fields): string {
-  const all = Object.entries(v).map(([k, x]) => `${labelOf(k)}：${isFields(x) && !brief(x) && Object.keys(x).length ? `（${fieldsText(x)}）` : textOf(k, x)}`)
+/** key 是外层的键：同一个键在不同的地方意思不同，例如所属部门里的 title 是职务。 */
+function fieldsText(key: string, v: Fields): string {
+  const all = Object.entries(v).map(([k, x]) => `${LABELS[`${key}.${k}`] ?? labelOf(k)}：${isFields(x) && !brief(x) && Object.keys(x).length ? `（${fieldsText(k, x)}）` : textOf(k, x)}`)
   return brief(v) || all.join('；') || '（空）'
 }
 function listText(key: string, list: unknown[]): string {
@@ -70,8 +72,11 @@ function textOf(key: string, v: unknown): string {
   if (typeof v === 'number') return isBytes(key) ? fileSize(v) : String(v)
   if (typeof v === 'string') return key === 'platform' ? platformName(v) : isTime(v) ? exactTime(v) : (VALUES[key.split('.').pop()!]?.[v] ?? v)
   if (Array.isArray(v)) return listText(key, v)
-  return isFields(v) ? fieldsText(v) : String(v)
+  return isFields(v) ? fieldsText(key, v) : String(v)
 }
+
+const changeText = (before: string, after: string): string =>
+  `${before}${after}`.includes('\n') ? `原来：\n${before}\n改为：\n${after}` : `${before} → ${after}`
 
 export interface DetailRow {
   /** 从外到里的键名，各行不重复。 */
@@ -81,7 +86,7 @@ export interface DetailRow {
   text: string
 }
 
-/** 把 detail 摊成一行一项；里面再套一层的（修改前后的内容、当天的锚点、运维命令的说明）也摊开。changes 里每个改过的字段单独一行，写成“旧值 → 新值”。 */
+/** 把 detail 摊成一行一项；里面再套一层的（修改前后的内容、当天的锚点、运维命令的说明）也摊开。changes 里每个改过的字段单独一行，写成“旧值 → 新值”；有好几行的分成“原来”和“改为”两段。 */
 export function detailRows(detail: Record<string, unknown> | undefined): DetailRow[] {
   return Object.entries(detail ?? {}).flatMap(([key, v]) => {
     if (!isFields(v) || (key !== 'changes' && (brief(v) || !Object.keys(v).length))) return [{ key, label: labelOf(key), text: textOf(key, v) }]
@@ -95,7 +100,7 @@ export function detailRows(detail: Record<string, unknown> | undefined): DetailR
     return Object.entries(v).map(([field, pair]) => ({
       key: `changes.${field}`,
       label: labelOf(field),
-      text: Array.isArray(pair) && pair.length === 2 ? `${textOf(field, pair[0])} → ${textOf(field, pair[1])}` : textOf(field, pair),
+      text: Array.isArray(pair) && pair.length === 2 ? changeText(textOf(field, pair[0]), textOf(field, pair[1])) : textOf(field, pair),
     }))
   })
 }

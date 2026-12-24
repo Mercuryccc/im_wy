@@ -4,6 +4,9 @@
 -- name: LastAuditLog :one
 SELECT id, hash FROM audit_log ORDER BY id DESC LIMIT 1;
 
+-- name: FirstAuditLogID :one
+SELECT id FROM audit_log ORDER BY id LIMIT 1;
+
 -- name: InsertAuditLog :exec
 INSERT INTO audit_log (id, at, actor_role, actor_id, action, target, target_label, summary, detail, ip, prev_hash, hash)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);

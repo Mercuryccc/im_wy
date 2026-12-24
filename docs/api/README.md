@@ -397,3 +397,4 @@
 | 审查修正（操作日志页面） | http/audit.md | 哈希链状态加 `anchor_unreadable`：锚点文件读不了、被改坏或不见了时为 true |
 | 审查修正（未读数） | ws.md | `read.mark` 的响应和 `read.push` 的 `self` 加 `max_seq`：未读数算到的序号，客户端据此不重复加还没入库的消息；原有字段不变 |
 | 审查修正（清理、死信和告警的复核） | http/monitor.md | 清理途中存的 `stats` 带上 `unfinished`，没做完就进死信的不当成清到了截止时间；清搜索索引放到最后，最多 30 分钟；没做成的哈希链校验不会让断裂告警恢复；重新投递的定时任务一定再运行一次；积压告警里的数量算上 im-worker 手上的 |
+| 审查修正（操作日志的复核） | http/audit.md | `anchor_unreadable`：锚点文件丢过、又由每日任务新建的，也为 true，这时 `latest_anchor` 可能有值 |

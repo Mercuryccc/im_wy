@@ -185,6 +185,7 @@ type Querier interface {
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
 	FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams) ([]FinishedJobRunsRow, error)
 	FiringAlerts(ctx context.Context) ([]Alert, error)
+	FirstAuditLogID(ctx context.Context) (int64, error)
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
