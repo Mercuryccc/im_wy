@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * AI 助手页的聊天区（原型 AI 的 .aip）：头部（标题、最近时间、模型来源、更多）+ 问答 + 输入区。
+ * AI 助手页的聊天区（原型 AI 的 .aip）：头部（标题、最近时间、模型来源、更多）+ 问答 + 输入区；问文件库时右侧是出处。
  * 会话、消息从 session 拿，正在生成的回答从 im/ai.ts 拿。用不了时输入区换成原因，历史照常看。
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { AISource } from '@im/protocol'
 import { aiEnded, aiModelSource, dayLabel, formatClock, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
 import { im } from '../client'
 import ForwardDialog from '../chat/ForwardDialog.vue'
@@ -33,8 +34,10 @@ import {
 } from '../im/session'
 import AiComposer from './AiComposer.vue'
 import { openSource } from '../preview/state'
+import { tier } from '../shell/tier'
 import KbRange from './KbRange.vue'
 import RenameDialog from './RenameDialog.vue'
+import SourcesPanel from './SourcesPanel.vue'
 import { ask, busyQuestions, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
 /** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
@@ -89,6 +92,24 @@ const subtitle = computed(() => {
   const kb = last.value.ai?.kb
   return [featureName(chatFeature(conv.value)), `${dayLabel(at, wallNow.value)} ${formatClock(at)}`, kb && `检索${kb.space_ids?.length ? '指定' : '你有权限'}的 ${kb.space_count} 个空间`].filter(Boolean).join(' · ')
 })
+
+// ---- 出处栏：默认是最近一个回答的，点了别的回答的就换成它；1K 以下的窗口点了才打开 ----
+
+const picked = shallowRef<{ key: string; sources: AISource[]; no: number }>()
+const latest = computed(() => activeMessages.value.reduce<StoredMessage | undefined>((found, m) => (m.ai && !m.recalled ? m : found), undefined))
+const sourcesOpen = ref(tier.value !== 'narrow')
+const cited = computed(() => {
+  if (!sourcesOpen.value) return undefined
+  const m = latest.value
+  return picked.value ?? (m?.ai?.sources?.length ? { key: m.id, sources: m.ai.sources, no: 0 } : undefined)
+})
+watch([activeConvId, tier], () => (sourcesOpen.value = tier.value !== 'narrow'))
+watch(() => latest.value?.id, () => (picked.value = undefined))
+
+function pickSource(source: AISource, vm: MessageVM): void {
+  picked.value = { key: vm.key, sources: vm.ai!.sources!, no: source.no }
+  sourcesOpen.value = true
+}
 
 // ---- 提问 ----
 
@@ -227,7 +248,8 @@ async function confirmRemove(): Promise<void> {
             :highlight="item.key === highlightKey"
             :now="wallNow"
             ai-page
-            @source="openSource"
+            :source-no="cited?.key === item.key ? cited.no : undefined"
+            @source="pickSource"
             @recall="(vm) => recall(activeConvId, vm.key)"
             @reedit="(t) => (text = t)"
             @resend="(vm) => resendAsk(vm.key)"
@@ -302,6 +324,15 @@ async function confirmRemove(): Promise<void> {
       </template>
     </AiComposer>
   </main>
+
+  <SourcesPanel
+    v-if="cited"
+    :key="cited.key"
+    :sources="cited.sources"
+    :current="cited.no"
+    @open="openSource"
+    @close="sourcesOpen = false"
+  />
 
   <ForwardDialog
     v-if="forwarding"

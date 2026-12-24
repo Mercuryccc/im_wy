@@ -42,6 +42,8 @@ const props = defineProps<{
   selected?: boolean
   /** AI 助手页：回答底部放“复制”“转发”“重新生成”，不能多选。 */
   aiPage?: boolean
+  /** AI 助手页：右侧正在看这个回答的哪个出处。 */
+  sourceNo?: number
 }>()
 
 const emit = defineEmits<{
@@ -727,6 +729,7 @@ async function copy(): Promise<void> {
           v-else-if="vm.ai"
           :vm="vm.ai"
           :actions="aiPage"
+          :source-no="sourceNo"
           @open="(e, href) => emit('openLink', e, href)"
           @source="(s) => emit('source', s, vm as MessageVM)"
           @locate="(seq, msgId) => emit('locate', seq, msgId)"

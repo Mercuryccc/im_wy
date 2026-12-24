@@ -2,7 +2,7 @@
 /** 知识库回答的出处（原型 AI 的 .cts）：编号、文件名、页码，点了由外面打开预览，打开时照常校验权限。 */
 import type { AISource } from '@im/protocol'
 
-defineProps<{ sources: AISource[] }>()
+defineProps<{ sources: AISource[]; current?: number }>()
 const emit = defineEmits<{ open: [source: AISource] }>()
 </script>
 
@@ -14,6 +14,7 @@ const emit = defineEmits<{ open: [source: AISource] }>()
       :key="s.no"
       type="button"
       class="btn btn-sm cite"
+      :aria-pressed="current === undefined ? undefined : s.no === current"
       :title="`${s.space_name}\n${s.snippet}`"
       @click="emit('open', s)"
     >
@@ -40,6 +41,11 @@ const emit = defineEmits<{ open: [source: AISource] }>()
 .cite {
   max-width: 100%;
   min-width: 0;
+}
+.cite[aria-pressed='true'] {
+  background: var(--am-tile);
+  color: var(--am-tx);
+  font-weight: 500;
 }
 .cite > :not(.ell) {
   flex: none;

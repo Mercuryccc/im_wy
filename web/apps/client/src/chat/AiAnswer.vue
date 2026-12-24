@@ -13,6 +13,7 @@ defineProps<{
   vm: AiVM
   /** AI 助手页：底部放“复制”“转发”；聊天里在消息菜单里。 */
   actions?: boolean
+  sourceNo?: number
 }>()
 const emit = defineEmits<{
   open: [e: MouseEvent, href: string]
@@ -51,6 +52,7 @@ const emit = defineEmits<{
     <AiSources
       v-if="vm.sources"
       :sources="vm.sources"
+      :current="sourceNo"
       @open="emit('source', $event)"
     />
     <p
