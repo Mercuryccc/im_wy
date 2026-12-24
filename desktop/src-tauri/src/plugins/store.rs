@@ -23,6 +23,8 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Manager, State, Webview};
 
 use super::localdb::{self, SearchQuery};
+use super::p2p::commands::P2p;
+use super::p2p::vault::{Vault, INBOX_DIR};
 
 const KEY_FILE: &str = "local.key";
 const DB_FILE: &str = "local.db";
@@ -45,7 +47,7 @@ pub struct LocalStore {
 // ---------- 密钥文件（DPAPI） ----------
 
 #[cfg(windows)]
-fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{
@@ -74,7 +76,7 @@ fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(windows)]
-fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{
         CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -102,23 +104,23 @@ fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(windows))]
-fn dpapi_protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
     Err("DPAPI 只在 Windows 上实现".into())
 }
 
 #[cfg(not(windows))]
-fn dpapi_unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
     Err("DPAPI 只在 Windows 上实现".into())
 }
 
 /// 先写临时文件再改名，断电不留半个文件。
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes).map_err(|e| format!("写文件失败：{e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("写文件失败：{e}"))
 }
 
-fn remove_file(path: &Path) -> Result<(), String> {
+pub(crate) fn remove_file(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除 {} 失败：{e}", path.display())),
         _ => Ok(()),
@@ -155,7 +157,8 @@ fn remove_db(dir: &Path) -> Result<(), String> {
     for name in [KEY_FILE, DB_FILE, "local.db-wal", "local.db-shm"] {
         remove_file(&dir.join(name))?;
     }
-    Ok(())
+    // 用同一个密钥加密的，换了密钥就读不出了
+    remove_dir(&dir.join(INBOX_DIR))
 }
 
 /// 打开某账号的本地库。密钥读不出或库读不出（密钥丢了、文件坏了）就删掉重建：
@@ -240,6 +243,8 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
         "putMessage" => done(localdb::put_message(conn, arg("msg")?)),
         "getMessage" => Ok(json!(localdb::get_message(conn, int("convId")?, text("msgId")?)?)),
         "listMessages" => many(localdb::list_messages(conn, int("convId")?)),
+        "removeMessage" => done(localdb::remove_message(conn, int("convId")?, text("msgId")?)),
+        "listPending" => many(localdb::list_pending(conn)),
         "pruneMessagesBefore" => Ok(json!(localdb::prune_messages_before(conn, text("cutoff")?)?)),
         "getLocalMaxSeq" => Ok(json!(localdb::get_local_max_seq(conn, int("convId")?)?)),
         "setLocalMaxSeq" => done(localdb::set_local_max_seq(conn, int("convId")?, int("seq")?)),
@@ -255,6 +260,10 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
         "replacePeers" => done(localdb::replace_peers(conn, list("peers")?)),
         "updatePeers" => done(localdb::update_peers(conn, list("peers")?, list("removed")?)),
         "listPeers" => many(localdb::list_peers(conn)),
+        "getMeta" => Ok(json!(localdb::get_meta(conn, text("key")?)?)),
+        "putMeta" => {
+            done(localdb::put_meta(conn, text("key")?, args.get("value").filter(|v| !v.is_null())))
+        }
         "clear" => done(localdb::clear(conn)),
         "searchMessages" => {
             let query: SearchQuery =
@@ -268,16 +277,29 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
 // ---------- 命令 ----------
 // 都是 async：在后台线程跑，本地搜索逐行匹配时不卡界面。
 
-fn main_only(webview: &Webview) -> Result<(), String> {
+pub(crate) fn main_only(webview: &Webview) -> Result<(), String> {
     if webview.label() == "main" {
         Ok(())
     } else {
-        Err("只有主窗口能读写本地库".into())
+        Err("只有主窗口能做这个操作".into())
     }
 }
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| format!("找不到应用数据目录：{e}"))
+}
+
+/// 一个账号在本机的目录。
+pub(crate) fn account_dir(app: &AppHandle, user_id: i64) -> Result<PathBuf, String> {
+    if user_id <= 0 {
+        return Err("账号 ID 不对".into());
+    }
+    Ok(data_dir(app)?.join(ACCOUNTS_DIR).join(user_id.to_string()))
+}
+
+/// 本机路径在某个账号的直连收件目录里时，读的时候要解密。
+pub(crate) fn vault_of(app: &AppHandle, path: &Path) -> Result<Option<Vault>, String> {
+    Vault::in_accounts(&data_dir(app)?.join(ACCOUNTS_DIR), path)
 }
 
 fn now_ms() -> i64 {
@@ -295,15 +317,12 @@ pub async fn local_db_open(
     user_id: i64,
 ) -> Result<(), String> {
     main_only(&webview)?;
-    if user_id <= 0 {
-        return Err("账号 ID 不对".into());
-    }
+    let dir = account_dir(&app, user_id)?;
     let mut db = state.db.lock().map_err(|e| e.to_string())?;
     if db.as_ref().is_some_and(|d| d.user_id == user_id) {
         return Ok(());
     }
     *db = None;
-    let dir = data_dir(&app)?.join(ACCOUNTS_DIR).join(user_id.to_string());
     *db = Some(OpenDb { user_id, conn: open_account_at(&dir, now_ms())? });
     Ok(())
 }
@@ -328,10 +347,11 @@ pub async fn local_db_call(
     call(&db.as_ref().ok_or("本地库没有打开")?.conn, &op, &args)
 }
 
-/// 远程擦除：关库，删本地数据，再清 WebView 的浏览数据。
+/// 远程擦除：断开直连，关库，删本地数据，再清 WebView 的浏览数据。
 #[tauri::command]
-pub async fn local_wipe(app: AppHandle, webview: Webview, state: State<'_, LocalStore>) -> Result<(), String> {
+pub async fn local_wipe(app: AppHandle, webview: Webview, state: State<'_, LocalStore>, p2p: State<'_, P2p>) -> Result<(), String> {
     main_only(&webview)?;
+    p2p.stop(false)?; // 证书和密钥随账号目录一起删
     *state.db.lock().map_err(|e| e.to_string())? = None;
     {
         let _guard = state.secrets.lock().map_err(|e| e.to_string())?;

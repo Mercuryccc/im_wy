@@ -19,10 +19,11 @@ Windows 桌面客户端：加载 `web/apps/client` 的 Vue 界面，Rust 只做�
 cd web && pnpm --filter client dev
 
 # 2. 再跑桌面壳（也可以用 tauri-cli：cargo tauri dev）
-cd desktop/src-tauri && cargo run
+cd desktop/src-tauri && cargo run --no-default-features
 ```
 
 - `frontendDist` 暂指向壳内占位页 `app-dist/`（Tauri 要求该目录存在才能编译）；apps/client 构建产物就绪后把它切成 `../web/apps/client/dist`。
+- 一定要带 `--no-default-features`：默认特性是正式构建用的，页面取内嵌的 `app-dist`，还会读注册表里的服务器地址，并和已安装的客户端抢“只运行一个程序”的名字（开着正式客户端时，它只会叫出那个窗口就退出）。
 - 前端没起时窗口报加载错误，壳本身照常运行；本地想单独看壳，可 `python -m http.server 5173 -d app-dist` 起占位页。
 - `make dev` 起服务端后即可联调登录。
 
@@ -40,4 +41,10 @@ cd desktop/src-tauri && cargo run
 
 1. `identifier`（现为 `cn.imwy.desktop`）和 `productName`（现为 IMWorkbench）：以技术设计「桌面端要点」为准，该文档暂未入库。
 2. 窗口标题「IM 工作台」和图标为占位；文案照原型（Desktop 界面），正式图标和品牌色以设计规范第 2 版为准。
-3. `app.security.csp` 现为 null；严格 CSP 在 A-18 安全加固时统一收紧。
+
+## 连接哪台服务器
+
+- 开发时页面来自 Vite（`devUrl`），接口由 Vite 代理到本机服务端，不用配置。
+- 正式构建从注册表 `HKLM\Software\IMWorkbench` 的 `ServerUrl` 读服务器地址（由安装包写入），没有时用编译时的环境变量 `IM_SERVER_URL`。格式是 `https://主机[:端口]`，主机写主机名或 IPv4 地址，不支持 IPv6；只有本机可以用 `http`。
+- 页面的安全策略（`tauri.conf.json` 的 `csp`）只允许连自己和这台服务器（`src/plugins/server.rs`）。
+- 版本号写在 `Cargo.toml`、`tauri.conf.json` 和 `web/apps/client/package.json`，三处要一起改，`tests/server_test.rs` 会检查。

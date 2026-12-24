@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { h, type DefineComponent } from 'vue'
+import { defineComponent, h, shallowRef, watch, type DefineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import VirtualList from '../VirtualList.vue'
 import { nextFrame, resizeObservers, track, useFakeLayout } from '../../test/support'
@@ -16,6 +16,7 @@ interface ListProps {
   overscan?: number
   targetKey?: string
   stickToBottom?: boolean
+  floating?: (item: Item) => boolean
 }
 
 const key = (item: Item) => `k${item.id}`
@@ -91,6 +92,47 @@ describe('虚拟列表', () => {
     el.scrollTop = 100
     await wrapper.get('.vl').trigger('scroll')
     expect(wrapper.emitted('reachTop')).toHaveLength(1)
+  })
+
+  it('翻到顶时取回更早的一页，同一刻列表又更新一次：原来最上面那行仍停在原处', async () => {
+    const list = shallowRef(items(60))
+    let again = true
+    const Host = defineComponent(() => {
+      watch(
+        list,
+        () => {
+          if (again) list.value = [...list.value]
+          again = false
+        },
+        { flush: 'post' },
+      )
+      return () => h(List, { items: list.value, itemKey: key, estimate: 64 }, { default: () => h('div') })
+    })
+    const wrapper = track(mount(Host, { attachTo: document.body }))
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    el.scrollTop = 0
+    await wrapper.get('.vl').trigger('scroll')
+
+    const older = Array.from({ length: 50 }, (_, i) => ({ id: i - 50 }))
+    list.value = [...older, ...list.value]
+    await flushPromises()
+    expect(again).toBe(false)
+    expect(el.scrollTop).toBe(50 * 64)
+  })
+
+  it('最上面是日期分隔条时，更早的消息插到它下面，原来的第一条消息仍停在原处', async () => {
+    const date = { id: 999 }
+    const wrapper = mountList({ items: [date, ...items(60)], floating: (item: Item) => item.id === 999 })
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    el.scrollTop = 0
+    await wrapper.get('.vl').trigger('scroll')
+
+    const older = Array.from({ length: 50 }, (_, i) => ({ id: i - 50 }))
+    await wrapper.setProps({ items: [date, ...older, ...items(60)] })
+    await flushPromises()
+    expect(el.scrollTop).toBe(50 * 64)
   })
 
   it('stickToBottom=false 的列表从顶部开始', async () => {

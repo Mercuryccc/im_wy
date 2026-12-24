@@ -35,28 +35,37 @@ mod reg {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
-        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ,
     };
 
-    /// 读字符串值；没有这个值时是 None。
+    /// 读当前用户的字符串值；没有这个值时是 None。
     pub fn get(key: &str, name: &str) -> Result<Option<String>, String> {
+        read(HKEY_CURRENT_USER, key, name)
+    }
+
+    /// 读本机的字符串值（安装包写的）。
+    pub fn get_machine(key: &str, name: &str) -> Result<Option<String>, String> {
+        read(HKEY_LOCAL_MACHINE, key, name)
+    }
+
+    fn read(root: HKEY, key: &str, name: &str) -> Result<Option<String>, String> {
         let (key, name) = (HSTRING::from(key), HSTRING::from(name));
         let mut len = 0u32;
         // SAFETY: 先只取长度，再按长度分配缓冲区读出；字符串参数在调用期间有效
-        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut len)) };
+        let r = unsafe { RegGetValueW(root, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut len)) };
         if r == ERROR_FILE_NOT_FOUND {
             return Ok(None);
         }
         if r != ERROR_SUCCESS {
-            return Err(format!("读启动项失败（{}）", r.0));
+            return Err(format!("读注册表失败（{}）", r.0));
         }
         let mut buf = vec![0u16; (len as usize).div_ceil(2)];
         // SAFETY: buf 的字节数不小于 len
         let r = unsafe {
-            RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+            RegGetValueW(root, &key, &name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
         };
         if r != ERROR_SUCCESS {
-            return Err(format!("读启动项失败（{}）", r.0));
+            return Err(format!("读注册表失败（{}）", r.0));
         }
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Ok(Some(String::from_utf16_lossy(&buf[..end])))
@@ -94,7 +103,7 @@ mod reg {
 }
 
 #[cfg(windows)]
-pub use reg::{delete, get, set};
+pub use reg::{delete, get, get_machine, set};
 
 fn exe() -> Result<std::path::PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("找不到程序路径：{e}"))

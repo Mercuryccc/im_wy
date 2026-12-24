@@ -2,15 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 import type { PdfSource } from '../state'
 
-const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn(), range: vi.fn() }))
+const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn(), range: vi.fn(), desktop: false, ready: vi.fn() }))
 
 vi.mock('../../client', () => ({ im: { files: { preview: h.preview, previewContent: h.content, previewRange: h.range } } }))
+vi.mock('../../desktop/bridge', () => ({ isDesktop: () => h.desktop }))
+vi.mock('../../desktop/external', () => ({ serverUrl: (path: string) => `https://im.test${path}` }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
   return { activeConvId: ref(0), filesPath: ref('3'), noticesPath: ref(''), meId: ref(9), view: ref('files') }
 })
 
 const session = (await import('../../im/session')) as unknown as { filesPath: { value: string } }
+vi.stubGlobal('fetch', h.ready)
+const { ScriptMissing } = await import('../script')
 const { FIRST_BYTES, POLL_MS, closePreview, openPreview, pdfFailed, reasonText, reload, state, target } = await import('../state')
 const file = (name = 'a.docx') => ({ file: { id: 6001, name, size: 10 } })
 const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -89,6 +93,38 @@ describe('在线预览', () => {
     h.range.mockRejectedValueOnce(fail(416, 'range_not_satisfiable'))
     await open()
     expect(state.value).toMatchObject({ at: 'none', reason: '文件是空的或已损坏，打不开' })
+  })
+
+  it('预览的脚本加载不到：连得上服务器时提示刷新，连不上、服务器没就绪和桌面端按网络失败', async () => {
+    h.preview.mockResolvedValue({ kind: 'pdf', status: 'ready' })
+    const ready = async () => new Response(JSON.stringify({ status: 'ready' }))
+    const result = async () => {
+      openPreview(file('a.pdf'))
+      await settle()
+      expect(state.value.at).toBe('pdf')
+      pdfFailed('network', new ScriptMissing())
+      expect(state.value.at).not.toBe('pdf')
+      await vi.waitFor(() => expect(state.value.at).not.toBe('loading'))
+      return state.value.at
+    }
+    h.ready.mockImplementation(ready)
+    expect(await result()).toBe('stale')
+    expect(h.ready.mock.lastCall?.[0]).toBe('https://im.test/readyz')
+    h.ready.mockRejectedValue(new TypeError('offline'))
+    expect(await result()).toBe('failed')
+    h.ready.mockImplementation(async () => new Response('{}', { status: 503 }))
+    expect(await result()).toBe('failed')
+    h.ready.mockImplementation(ready)
+    h.desktop = true
+    expect(await result()).toBe('failed')
+    h.desktop = false
+    // 等结果时已经关掉：不再显示
+    openPreview(file('a.pdf'))
+    await settle()
+    pdfFailed('network', new ScriptMissing())
+    closePreview()
+    await settle()
+    expect([target.value, state.value.at]).toEqual([undefined, 'loading'])
   })
 
   it('关掉或换到别的页面后不再查询', async () => {

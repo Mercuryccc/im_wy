@@ -47,8 +47,9 @@ export class AuthApi {
     await this.rest.post('/logout', undefined, { headers: { Authorization: `Bearer ${token}` }, signal })
   }
 
-  me(): Promise<AuthMeResponse> {
-    return this.rest.get('/me')
+  /** token：查这个访问令牌是谁的；不给就用现在的。 */
+  me(signal?: AbortSignal, token?: string): Promise<AuthMeResponse> {
+    return this.rest.request('GET', '/me', { signal, ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) })
   }
 
   changePassword(req: AuthChangePasswordRequest): Promise<void> {

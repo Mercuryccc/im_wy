@@ -1,6 +1,7 @@
 // 客户端单例：应用各处共用同一个连接层实例。
 import { createClient, createRuntime, createSecretStore } from '@im/core'
-import { invoke, isDesktop } from './desktop/bridge'
+import { version } from '../package.json'
+import { invoke, isDesktop, serverUrl } from './desktop/bridge'
 import { desktopStore } from './desktop/local-store'
 import { installMockBackend } from './dev/mock-backend'
 
@@ -13,11 +14,12 @@ export const MOCK_ENABLED = mock !== undefined
 /** 桌面端的本地加密库（浏览器端为 undefined），远程擦除时连同其他本地数据一起删掉。 */
 const localStore = desktopStore
 
-/** 客户端版本（个人设置的“关于”显示，登录和建连时带给服务端）。 */
-export const APP_VERSION = '0.1.0'
+/** 客户端版本（个人设置的“关于”显示，登录和建连时带给服务端）：只写在 package.json，桌面端的版本和它相同。 */
+export const APP_VERSION = version
 
 export const im = createClient({
   clientVersion: APP_VERSION,
+  serverUrl: serverUrl(),
   fetcher: mock?.fetcher,
   socketFactory: mock?.socketFactory,
   // 桌面端：设备 ID 和刷新令牌经 DPAPI 加密后存本机；远程擦除时删掉本地库等全部本地数据

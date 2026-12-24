@@ -68,6 +68,12 @@ export class OrgBook {
     if (contact) this.users.set(contact.id, contact)
   }
 
+  /** 整本导出，桌面端存进本地库；用 apply、setMe 读回来。 */
+  dump(): { sync: OrgSyncResponse; me?: OrgContact } | undefined {
+    if (this.versionValue === undefined) return undefined
+    return { sync: { mode: 'full', version: this.versionValue, depts: [...this.depts.values()], users: [...this.users.values()], removed_dept_ids: [], removed_user_ids: [] }, me: this.meValue }
+  }
+
   /** 登出或远程擦除时清空。 */
   clear(): void {
     this.depts.clear()

@@ -142,6 +142,45 @@ describe('目录内容', () => {
     expect(state.listing.value.cursor).toBe('')
   })
 
+  it('加载更多时 cursor 已经不能用：从第一页重新取，连同下一页；其他错误留着可以再点', async () => {
+    const page = Array.from({ length: 50 }, (_, i) => entry(i + 1))
+    api.entries.mockResolvedValueOnce(dir(page, { next_cursor: 'old' }))
+    state.openDir(3)
+    await settle()
+    api.entries.mockRejectedValueOnce(new ApiError(400, 'invalid_request', '参数不正确', { fields: { limit: 'invalid' } }))
+    await state.loadMore()
+    expect([state.listing.value.items.length, state.listing.value.cursor]).toEqual([50, 'old'])
+    api.entries.mockClear()
+    api.entries.mockRejectedValueOnce(new ApiError(400, 'invalid_request', '参数不正确', { fields: { cursor: 'invalid' } }))
+    api.entries.mockResolvedValueOnce(dir([...page, entry(51)], { next_cursor: 'new' }))
+    await state.loadMore()
+    expect(api.entries.mock.calls.map((c) => c[1])).toEqual([
+      { parent_id: 0, sort: 'updated_at', limit: 50, cursor: 'old' },
+      { parent_id: 0, sort: 'updated_at', limit: 100 },
+    ])
+    expect([state.listing.value.items.length, state.listing.value.cursor, state.loadingMore.value]).toEqual([51, 'new', false])
+  })
+
+  it('换了排序但没取到：再点“加载更多”不用旧排序的 cursor，从第一页按新排序取', async () => {
+    api.entries.mockResolvedValueOnce(dir([entry(1), entry(2)], { next_cursor: 'by-time' }))
+    state.openDir(3)
+    await settle()
+    api.entries.mockRejectedValueOnce(new TypeError('fetch'))
+    state.sort.value = 'name'
+    await settle()
+    api.entries.mockClear()
+    api.entries.mockResolvedValueOnce(dir([entry(2), entry(1), entry(5)], { next_cursor: 'by-name' }))
+    await state.loadMore()
+    await state.loadMore()
+    expect(api.entries.mock.calls.map((c) => c[1])).toEqual([
+      { parent_id: 0, sort: 'name', limit: 52 },
+      { parent_id: 0, sort: 'name', limit: 50, cursor: 'by-name' },
+    ])
+    expect(state.listing.value.items.map((e) => e.id)).toEqual([2, 1, 5, 901])
+    state.sort.value = 'updated_at'
+    await settle()
+  })
+
   it('静默刷新遇到网络问题保留原内容，目录没了才换成提示', async () => {
     state.openDir(3)
     await settle()

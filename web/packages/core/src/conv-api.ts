@@ -21,6 +21,13 @@ import type {
   ConvUpdateRequest,
   MsgRemindRequest,
   MsgRemindResponse,
+  Robot,
+  RobotCreateRequest,
+  RobotCreateResponse,
+  RobotCredentials,
+  RobotListResponse,
+  RobotUpdateRequest,
+  RobotUpdateResponse,
 } from '@im/protocol'
 import type { RestClient } from './rest'
 
@@ -67,6 +74,39 @@ export class ConvApi {
   /** 移出一名成员：响应 204。 */
   removeMember(convId: number, userId: number): Promise<void> {
     return this.rest.delete(`/convs/${convId}/members/${userId}`)
+  }
+
+  /** 本群的机器人：群成员都能看。 */
+  robots(convId: number): Promise<RobotListResponse> {
+    return this.rest.get(`/convs/${convId}/robots`)
+  }
+
+  /** 以下由群主和群管理员调。地址和签名密钥只在添加、重置、开启签名的响应里出现一次。 */
+  addRobot(convId: number, req: RobotCreateRequest): Promise<RobotCreateResponse> {
+    return this.rest.post(`/convs/${convId}/robots`, req)
+  }
+
+  /** 只改出现的字段。 */
+  updateRobot(convId: number, robotId: number, req: RobotUpdateRequest): Promise<RobotUpdateResponse> {
+    return this.rest.patch(`/convs/${convId}/robots/${robotId}`, req)
+  }
+
+  enableRobot(convId: number, robotId: number, enabled: boolean): Promise<Robot> {
+    return this.rest.post(`/convs/${convId}/robots/${robotId}/${enabled ? 'enable' : 'disable'}`)
+  }
+
+  /** 换一个 Webhook 地址，旧的立即失效。 */
+  resetRobotKey(convId: number, robotId: number): Promise<RobotCredentials> {
+    return this.rest.post(`/convs/${convId}/robots/${robotId}/reset-key`)
+  }
+
+  /** 换一个签名密钥，旧的立即失效；只在启用了签名时能调。 */
+  resetRobotSecret(convId: number, robotId: number): Promise<RobotCredentials> {
+    return this.rest.post(`/convs/${convId}/robots/${robotId}/reset-sign-secret`)
+  }
+
+  removeRobot(convId: number, robotId: number): Promise<void> {
+    return this.rest.delete(`/convs/${convId}/robots/${robotId}`)
   }
 
   setAdmin(convId: number, userId: number): Promise<void> {
