@@ -19,17 +19,20 @@ const loading = ref(true)
 const problem = ref('')
 const saving = ref(0)
 let token = 0
+/** 列表和 cursor 是按哪个关键词取到的。 */
+let asked = ''
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function load(more = false): Promise<void> {
   const mine = ++token
+  const kw = keyword.value.trim()
+  // 换了关键词、新的第一页还没取到：cursor 是上一个关键词的，接着取会混进不匹配的人
+  if (kw !== asked) more = false
   loading.value = true
   try {
-    const res = await im.spaces.members(props.space.id, {
-      keyword: keyword.value.trim() || undefined,
-      cursor: more ? cursor.value : undefined,
-    })
+    const res = await im.spaces.members(props.space.id, { keyword: kw || undefined, cursor: more ? cursor.value : undefined })
     if (mine !== token) return
+    asked = kw
     // 列表按权限排：刚改过权限的人会排到后面，再返回一次
     const seen = new Set(more ? items.value.map((m) => m.user.id) : [])
     items.value = more ? [...items.value, ...res.items.filter((m) => !seen.has(m.user.id))] : res.items

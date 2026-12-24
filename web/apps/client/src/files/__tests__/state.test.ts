@@ -181,6 +181,29 @@ describe('目录内容', () => {
     await settle()
   })
 
+  it('翻到 200 条以后静默刷新：接着取，条数不缩回；中途失败保留原内容', async () => {
+    const all = Array.from({ length: 400 }, (_, i) => entry(i + 1))
+    const serve = async (_: number, q: { limit?: number; cursor?: string }) => {
+      const from = Number(q.cursor ?? 0)
+      const to = from + q.limit!
+      return dir(all.slice(from, to), { next_cursor: to < all.length ? String(to) : undefined })
+    }
+    api.entries.mockImplementation(serve as never)
+    state.openDir(3)
+    await settle()
+    for (let i = 0; i < 4; i++) await state.loadMore()
+    const now = () => [state.listing.value.items.length, state.listing.value.cursor]
+    expect(now()).toEqual([250, '250'])
+    api.entries.mockClear()
+    event({ kind: 'space_entries_changed', space_id: 3, dir_ids: [0] })
+    await settle()
+    expect([now(), api.entries.mock.calls.map((c) => c[1]?.limit)]).toEqual([[250, '250'], [200, 50]])
+    api.entries.mockImplementationOnce(serve as never).mockRejectedValueOnce(new TypeError('fetch'))
+    state.refresh()
+    await settle()
+    expect(now()).toEqual([250, '250'])
+  })
+
   it('静默刷新遇到网络问题保留原内容，目录没了才换成提示', async () => {
     state.openDir(3)
     await settle()

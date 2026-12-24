@@ -176,8 +176,9 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
   /**
    * 一次只做一件；出错时说明原因并重新取列表（可能被别人删了、停用了，或自己不再是管理员）。
    * unsure：结果不确定时的说明——没收到回应，或 5xx（中间的代理超时、服务端正在切换，可能已经生效）。
+   * saving：正在保存的机器人名称。等结果时可能已经打开了别的机器人，提示里要写明说的是哪个。
    */
-  async function run(work: () => Promise<void>, unsure: string, onUnsure?: () => void): Promise<boolean> {
+  async function run(work: () => Promise<void>, unsure: string, onUnsure?: () => void, saving?: string): Promise<boolean> {
     if (busy.value) return false
     busy.value = true
     errors.value = {}
@@ -191,7 +192,7 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
       if (!known) onUnsure?.()
       const fields = e instanceof ApiError ? (e.details.fields as Record<string, unknown> | undefined) : undefined
       for (const [key, at, text] of FIELD_ERRORS) if (fields?.[key]) errors.value[at] = text
-      if (!Object.keys(errors.value).length) toast(known && e.msg ? e.msg : unsure, 'bad', 6000)
+      if (!Object.keys(errors.value).length) toast(known && e.msg ? (saving ? `“${saving}”没有保存：${e.msg}` : e.msg) : unsure, 'bad', 6000)
       void load()
       return false
     } finally {
@@ -227,8 +228,8 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
       // 上一次其实已经启用，只是没收到回应：这一次不会再给密钥
       if (!req.sign_enabled) return toast('已保存', 'ok')
       noKey(robot.id)
-      toast('已保存。签名校验之前已经启用，没有新的密钥，请重置一次签名密钥', 'warn', 6000)
-    }, `没有收到结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次签名密钥' : ''}`, () => req.sign_enabled && noKey(robot.id))
+      toast(`已保存。“${res.robot.name}”的签名校验之前已经启用，没有新的密钥，请重置一次签名密钥`, 'warn', 6000)
+    }, `没有收到“${robot.name}”的保存结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次它的签名密钥' : ''}`, () => req.sign_enabled && noKey(robot.id), robot.name)
   }
 
   function setEnabled(robot: Robot, enabled: boolean): Promise<boolean> {
