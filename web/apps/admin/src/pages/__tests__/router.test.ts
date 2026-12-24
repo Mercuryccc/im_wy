@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Router } from 'vue-router'
 import { createAdminRouter } from '../../router'
 import { useAuthStore } from '../../auth'
 import App from '../../App.vue'
@@ -13,10 +14,22 @@ vi.mock('../org/UsersPage.vue', () => ({ default: { render: () => null } }))
 
 const ME = { id: 9, username: 'IT0021', display_name: '王强', roles: [{ role: 'sysadmin' }] }
 
+const routers: Router[] = []
+const openRouter = () => {
+  const router = createAdminRouter()
+  routers.push(router)
+  return router
+}
+/** 只换地址，不触发 popstate：真实页面打开时也没有这个事件。 */
+const setAddress = (hash: string) => history.replaceState(null, '', location.pathname + hash)
+
 describe('后台路由和登录', () => {
+  // 真实页面只有一个路由。前面用例的路由不停掉，会接着监听地址变化，把取会话的次数算到后面的用例上
+  afterEach(() => routers.splice(0).forEach((r) => r.options.history.destroy()))
+
   beforeEach(() => {
     setActivePinia(createPinia())
-    location.hash = ''
+    setAddress('')
     client.loadSession.mockReset().mockResolvedValue('anonymous')
     client.login.mockReset().mockResolvedValue('ok')
     client.me.mockReset().mockResolvedValue(ME)
@@ -24,14 +37,14 @@ describe('后台路由和登录', () => {
   })
 
   it('没有登录：打开任何页面都到登录页，地址在 # 后面', async () => {
-    const router = createAdminRouter()
+    const router = openRouter()
     await router.push('/overview')
     expect(router.currentRoute.value.path).toBe('/login')
     expect(location.hash).toBe('#/login')
   })
 
   it('登录成功：进入首页，不再重新加载会话', async () => {
-    const router = createAdminRouter()
+    const router = openRouter()
     await router.push('/login')
     client.loadSession.mockClear()
     const page = mount(LoginPage, { global: { plugins: [router] } })
@@ -46,7 +59,7 @@ describe('后台路由和登录', () => {
   it('整个后台挂上真实路由：打开是登录页，登录后换成首页', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
-    const app = mount(App, { global: { plugins: [pinia, createAdminRouter()] } })
+    const app = mount(App, { global: { plugins: [pinia, openRouter()] } })
     await vi.waitFor(() => expect(app.find('input[type=password]').exists()).toBe(true))
     expect(app.find('.sidebar').exists()).toBe(false)
 
@@ -67,7 +80,7 @@ describe('后台路由和登录', () => {
     client.loadSession.mockResolvedValue('ok')
     const pinia = createPinia()
     setActivePinia(pinia)
-    const router = createAdminRouter()
+    const router = openRouter()
     const app = mount(App, { global: { plugins: [pinia, router] } })
     await vi.waitFor(() => expect(app.findAll('.menu-item').map((e) => e.text())).toEqual(['人员与部门']))
     expect(router.currentRoute.value.path).toBe('/org/users')
@@ -81,7 +94,7 @@ describe('后台路由和登录', () => {
     client.loadSession.mockResolvedValue('must-change-password')
     const pinia = createPinia()
     setActivePinia(pinia)
-    const app = mount(App, { global: { plugins: [pinia, createAdminRouter()] } })
+    const app = mount(App, { global: { plugins: [pinia, openRouter()] } })
     await vi.waitFor(() => expect(app.text()).toContain('请先在聊天客户端登录并修改密码'))
     expect([useAuthStore().isLoggedIn, client.me.mock.calls.length]).toEqual([false, 0])
     app.unmount()
@@ -89,7 +102,7 @@ describe('后台路由和登录', () => {
 
   it('会话有效时直接打开或刷新登录页：进入首页；之后退出登录能停在登录页', async () => {
     client.loadSession.mockResolvedValue('ok')
-    const router = createAdminRouter()
+    const router = openRouter()
     await router.push('/login')
     expect(router.currentRoute.value.path).toBe('/overview')
     await router.replace('/login')
@@ -100,8 +113,8 @@ describe('后台路由和登录', () => {
     client.loadSession.mockResolvedValue('unreachable')
     const pinia = createPinia()
     setActivePinia(pinia)
-    location.hash = '#/org/users'
-    const router = createAdminRouter()
+    setAddress('#/org/users')
+    const router = openRouter()
     const app = mount(App, { global: { plugins: [pinia, router] } })
     await vi.waitFor(() => expect(app.text()).toContain('暂时连不上服务器'))
     expect([router.currentRoute.value.path, client.loadSession.mock.calls.length]).toEqual(['/login', 1])
@@ -116,14 +129,14 @@ describe('后台路由和登录', () => {
     client.me.mockResolvedValue({ ...ME, roles: [] })
     const pinia = createPinia()
     setActivePinia(pinia)
-    const app = mount(App, { global: { plugins: [pinia, createAdminRouter()] } })
+    const app = mount(App, { global: { plugins: [pinia, openRouter()] } })
     await vi.waitFor(() => expect(app.text()).toContain('没有后台管理权限'))
     app.unmount()
   })
 
   it('没有后台角色：留在登录页并说明原因', async () => {
     client.me.mockResolvedValue({ ...ME, roles: [] })
-    const router = createAdminRouter()
+    const router = openRouter()
     await router.push('/login')
     const page = mount(LoginPage, { global: { plugins: [router] } })
     await page.get('button').trigger('click')
