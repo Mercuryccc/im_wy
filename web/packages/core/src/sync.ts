@@ -18,6 +18,7 @@ import type { Frame, SystemContent } from '@im/protocol'
 import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
+import { answersMe } from './present'
 import { WsRequestError } from './ws'
 import type {
   AskOptions,
@@ -970,7 +971,7 @@ export class SyncEngine {
         if (fresh && !mine && !isSystem && msg.recalled === undefined && !hidden) {
           update.unread = (conv.unread ?? 0) + 1
           this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
-          if (mentionsMe(msg, this.myId)) update.mention_seq = msg.seq
+          if (mentionsMe(msg, this.myId) || answersMe(msg, conv, this.myId)) update.mention_seq = msg.seq
         }
         await this.store.putConversation(update)
         out.list()

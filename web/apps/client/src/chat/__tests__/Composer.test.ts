@@ -10,6 +10,7 @@ interface ComposerProps {
   nameOf: (id: number) => string | undefined
   avatarOf: (userId: number) => number | undefined
   canMentionAll: boolean
+  ai?: { problem?: string }
   quote: MessageVM | null
   sendKey: 'enter' | 'ctrl-enter'
 }
@@ -29,8 +30,8 @@ function textarea(wrapper: ReturnType<typeof mountComposer>): HTMLTextAreaElemen
   return wrapper.get('textarea').element as HTMLTextAreaElement
 }
 
-function sent(wrapper: ReturnType<typeof mountComposer>): Array<[string, { mentions: number[]; mentionAll: boolean }]> {
-  return (wrapper.emitted('send') ?? []) as Array<[string, { mentions: number[]; mentionAll: boolean }]>
+function sent(wrapper: ReturnType<typeof mountComposer>): Array<[string, { mentions: number[]; mentionAll: boolean; mentionAi: boolean }]> {
+  return (wrapper.emitted('send') ?? []) as Array<[string, { mentions: number[]; mentionAll: boolean; mentionAi: boolean }]>
 }
 
 /** 候选项的文字：人员项是“头像首字 姓名”，“所有人”项带一句说明。 */
@@ -62,7 +63,7 @@ describe('输入区', () => {
     expect(sent(wrapper)).toHaveLength(0)
 
     await ta.trigger('keydown', { key: 'Enter' })
-    expect(sent(wrapper)).toEqual([['第一行', { mentions: [], mentionAll: false }]])
+    expect(sent(wrapper)).toEqual([['第一行', { mentions: [], mentionAll: false, mentionAi: false }]])
     await flushPromises()
     expect(textarea(wrapper).value).toBe('')
   })
@@ -75,7 +76,7 @@ describe('输入区', () => {
     await ta.trigger('keydown', { key: 'Enter' })
     expect(sent(wrapper)).toHaveLength(0)
     await ta.trigger('keydown', { key: 'Enter', ctrlKey: true })
-    expect(sent(wrapper)).toEqual([['hello', { mentions: [], mentionAll: false }]])
+    expect(sent(wrapper)).toEqual([['hello', { mentions: [], mentionAll: false, mentionAi: false }]])
 
     await ta.setValue('mac')
     await ta.trigger('keydown', { key: 'Enter', metaKey: true })
@@ -107,7 +108,7 @@ describe('输入区', () => {
     await ta.setValue('@刘洋 看一下这个')
     expect(wrapper.find('.at-panel').exists()).toBe(false)
     await ta.trigger('keydown', { key: 'Enter' })
-    expect(sent(wrapper)).toEqual([['@刘洋 看一下这个', { mentions: [31], mentionAll: false }]])
+    expect(sent(wrapper)).toEqual([['@刘洋 看一下这个', { mentions: [31], mentionAll: false, mentionAi: false }]])
 
     // 名字过滤：只输入名字的一部分
     await ta.setValue('@李')
@@ -122,7 +123,25 @@ describe('输入区', () => {
     expect(textarea(wrapper).value).toBe('@李娜 ')
     await ta.setValue('李娜 你看')
     await ta.trigger('keydown', { key: 'Enter' })
-    expect(sent(wrapper)).toEqual([['李娜 你看', { mentions: [], mentionAll: false }]])
+    expect(sent(wrapper)).toEqual([['李娜 你看', { mentions: [], mentionAll: false, mentionAi: false }]])
+  })
+
+  it('@AI 助手：排在成员后面；删掉文字就不带了；用不了时只写原因', async () => {
+    const wrapper = mountComposer({ ai: {} })
+    const ta = wrapper.get('textarea')
+    await ta.setValue('@')
+    expect(options(wrapper)).toEqual(['李 李娜', '刘 刘洋', '王 王强', 'AI 助手 向 AI 提问'])
+    await ta.setValue('@ai')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(textarea(wrapper).value).toBe('@AI 助手 ')
+    await ta.setValue('@AI 助手 哪天发布')
+    await ta.trigger('keydown', { key: 'Enter' })
+    await ta.setValue('AI 助手 哪天发布')
+    await ta.trigger('keydown', { key: 'Enter' })
+    expect(sent(wrapper).map(([, o]) => o.mentionAi)).toEqual([true, false])
+    await wrapper.setProps({ ai: { problem: '恢复连接后可用' } })
+    await ta.setValue('@')
+    expect([options(wrapper).length, wrapper.get('.at-off').text()]).toEqual([3, 'AI 助手恢复连接后可用'])
   })
 
   it('“所有人”只有群主和群管理员能选', async () => {
@@ -134,7 +153,7 @@ describe('输入区', () => {
     expect(textarea(admin).value).toBe('@所有人 ')
     await ta.setValue('@所有人 开会')
     await ta.trigger('keydown', { key: 'Enter' })
-    expect(sent(admin)).toEqual([['@所有人 开会', { mentions: [], mentionAll: true }]])
+    expect(sent(admin)).toEqual([['@所有人 开会', { mentions: [], mentionAll: true, mentionAi: false }]])
     admin.unmount()
 
     const memberView = mountComposer()

@@ -325,6 +325,7 @@ async function copy(): Promise<void> {
               <span
                 v-else-if="seg.type === 'mention'"
                 class="at"
+                :class="{ ai: seg.ai }"
               >{{ seg.text }}</span>
               <template v-else>
                 {{ seg.text }}
@@ -770,6 +771,7 @@ async function copy(): Promise<void> {
               <span
                 v-else-if="seg.type === 'mention'"
                 class="at"
+                :class="{ ai: seg.ai }"
               >{{ seg.text }}</span>
               <template v-else>
                 {{ seg.text }}
@@ -998,6 +1000,9 @@ async function copy(): Promise<void> {
   color: var(--link);
   font-weight: 500;
 }
+.at.ai {
+  color: var(--am-tx);
+}
 .bub.my .at {
   color: inherit;
   font-weight: 600;
@@ -1062,6 +1067,10 @@ async function copy(): Promise<void> {
 .mo {
   display: none;
   color: var(--ink3);
+}
+/* 出现时不撑高姓名这一行，下面的内容不跳动 */
+.who .mo {
+  margin-block: -5px;
 }
 .row:hover .mo,
 .row:focus-within .mo,

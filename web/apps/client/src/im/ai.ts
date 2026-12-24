@@ -108,11 +108,11 @@ export function aiProblem(feature: string): string | undefined {
   return one?.msg || status.msg || 'AI 助手暂不可用'
 }
 
-/** 界面开着时每分钟看一次还能不能用。 */
-export function useAiStatus(): void {
+/** 界面开着时每分钟看一次还能不能用；群里不能选模型，不用取可选的模型。 */
+export function useAiStatus(models = true): void {
   const look = () => {
     void refreshAi()
-    void refreshModels()
+    if (models) void refreshModels()
   }
   look()
   const timer = setInterval(look, CACHE_MS)
