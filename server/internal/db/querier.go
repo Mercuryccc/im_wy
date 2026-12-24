@@ -531,6 +531,8 @@ type Querier interface {
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
 	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
+	// 按 Webhook 地址找机器人；删除后 key_hash 为空，找不到。
+	RobotByKey(ctx context.Context, keyHash sql.NullString) (RobotByKeyRow, error)
 	// 含已删除的，转发它以前发的消息时用。
 	RobotNames(ctx context.Context, ids []int64) ([]RobotNamesRow, error)
 	// 给普通用户看的机器人信息，含已删除的；只有 user_id 所在或曾经在的群里的。

@@ -220,6 +220,36 @@ func (q *Queries) ListRobots(ctx context.Context, arg ListRobotsParams) ([]ListR
 	return items, nil
 }
 
+const robotByKey = `-- name: RobotByKey :one
+SELECT id, conv_id, name, format, sign_secret_enc, ip_allowlist, disabled_at FROM robots WHERE key_hash = ?
+`
+
+type RobotByKeyRow struct {
+	ID            int64
+	ConvID        int64
+	Name          string
+	Format        string
+	SignSecretEnc sql.NullString
+	IpAllowlist   json.RawMessage
+	DisabledAt    sql.NullTime
+}
+
+// 按 Webhook 地址找机器人；删除后 key_hash 为空，找不到。
+func (q *Queries) RobotByKey(ctx context.Context, keyHash sql.NullString) (RobotByKeyRow, error) {
+	row := q.db.QueryRowContext(ctx, robotByKey, keyHash)
+	var i RobotByKeyRow
+	err := row.Scan(
+		&i.ID,
+		&i.ConvID,
+		&i.Name,
+		&i.Format,
+		&i.SignSecretEnc,
+		&i.IpAllowlist,
+		&i.DisabledAt,
+	)
+	return i, err
+}
+
 const robotNames = `-- name: RobotNames :many
 SELECT id, name FROM robots WHERE id IN (/*SLICE:ids*/?)
 `
