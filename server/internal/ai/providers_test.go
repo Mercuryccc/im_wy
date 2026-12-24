@@ -104,3 +104,29 @@ func TestProviderCheck(t *testing.T) {
 	other := e.provider(t, "Other", "intranet", "m1")
 	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", other), `{"name":"platform"}`, "conflict null", nil)
 }
+
+func TestTestProvider(t *testing.T) {
+	e := newEnv(t)
+	m := newModel(t, says("你好"), status4(401, `{"error":{"message":"bad key `+secretKey+`","code":"invalid_api_key"}}`))
+	id := e.provider(t, "Platform", "intranet", "big", "small")
+	path := fmt.Sprintf("/providers/%d", id)
+	e.api(t, "PATCH", path, fmt.Sprintf(`{"base_url":%q,"enabled":false}`, m.URL+"/v1"), 200, nil)
+	e.audits = nil
+	var v protocol.AIProviderTestResponse
+	e.api(t, "POST", path+"/test", "", 200, &v)
+	if r := <-m.got; !v.OK || v.Model != "big" || v.Err != nil || r.Model != "big" || r.Auth != "Bearer "+secretKey || len(r.Messages) != 1 {
+		t.Errorf("成功 = %+v，请求 = %+v", v, r)
+	}
+	v = protocol.AIProviderTestResponse{}
+	e.api(t, "POST", path+"/test", "", 200, &v)
+	if v.OK || v.Err == nil || v.Err.Code != "unavailable" || v.Err.Msg != "返回 401（invalid_api_key）" {
+		t.Errorf("失败 = %+v %+v", v, v.Err)
+	}
+	if got := e.logs(); len(got) != 2 || !strings.HasPrefix(got[0], fmt.Sprintf(`ai.provider.test ai_provider:%d {"latency_ms":`, id)) ||
+		got[1] != fmt.Sprintf(`ai.provider.test ai_provider:%d {"error":"返回 401（invalid_api_key）","model":"big","ok":false}`, id) {
+		t.Errorf("操作日志 = %q", got)
+	}
+	pub := e.provider(t, "Vendor", "public", "chat")
+	e.api(t, "POST", fmt.Sprintf("/providers/%d/test", pub), "", "ai_public_disabled null", nil)
+	e.api(t, "POST", "/providers/99/test", "", "not_found null", nil)
+}

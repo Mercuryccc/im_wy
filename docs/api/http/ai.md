@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改和删除，能力路由已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -808,7 +808,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 #### POST /api/v1/admin/ai/providers/{id}/test
 
-用 `models` 里的第一个模型发一次最小的对话请求，检查地址、密钥和网络。
+用 `models` 里的第一个模型发一次最小的对话请求，检查地址、密钥和网络；收到首个片段就算成功，随即断开。停用的提供方也能测。
 
 响应 200（`AIProviderTestResponse`）：
 
@@ -817,7 +817,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `ok` | boolean | 是否成功 |
 | `model` | string | 测试用的模型 |
 | `latency_ms` | number | 收到首个片段的耗时 |
-| `err` | object | 失败原因，只在 `ok` 为 false 时出现 |
+| `err` | object | 失败原因，只在 `ok` 为 false 时出现：`code` 为 `unavailable`，`msg` 如“返回 401（invalid_api_key）”“等待首个片段超时”“服务器证书不受信任”。只写状态码和错误码，不转述模型服务返回的说明（里面可能带着密钥） |
 
 - 公网总开关关闭时不能测试公网提供方，返回 `ai_public_disabled`，保证没开启时没有任何请求发往公网。
 - 测试请求不计入任何人的额度，记一条调用记录（使用人是操作的管理员）。
@@ -1189,6 +1189,8 @@ AI 的三条告警规则写在 [monitor.md](monitor.md#告警规则) 的规则�
 ### 提示词
 
 - 调用大模型只经 ai 模块的统一客户端（OpenAI 兼容的 Chat Completions，流式），业务代码不自行发请求。
+- 对模型服务的要求：支持 `stream` 和 `stream_options.include_usage`；`Authorization: Bearer` 带密钥。返回的 `reasoning_content`（推理模型的思考过程）不给用户看，但算作首个片段。没有返回用量时按字数估算：汉字等每个算 1，英文、数字和符号每 4 个算 1。
+- 不跟随任何跳转，不用服务器环境变量里的代理。内网提供方信任系统证书和内网根证书，公网提供方只信任系统证书。
 - 拼进提示词的消息和文档片段标明来源（发送人、时间，或文件名、页码），与指令分开放置，降低消息或文档里隐藏指令的影响。
 
 ### 操作日志

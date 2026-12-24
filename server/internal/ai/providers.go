@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -355,6 +356,75 @@ func (s *Service) providerIn(ctx context.Context, q *db.Queries, id int64, snap 
 		return nil, err
 	}
 	return providerView(p, pub, snap)
+}
+
+// endpoint 是调提供方 p 的模型 model 时请求发往哪里，proxy 是出网代理的地址。
+func (s *Service) endpoint(p *db.AiProvider, model, proxy string) (endpoint, error) {
+	to := endpoint{baseURL: p.BaseUrl, model: model, public: p.Kind == protocol.AIProviderPublic, timeout: time.Duration(p.TimeoutS) * time.Second}
+	if p.UseProxy {
+		to.proxy = proxy
+	}
+	if len(p.ApiKeyEnc) > 0 {
+		key, err := s.Sealer.Open(keyAD(p.ID), p.ApiKeyEnc)
+		if err != nil {
+			return to, fmt.Errorf("解开提供方 %d 的密钥：%w", p.ID, err)
+		}
+		to.key = string(key)
+	}
+	return to, nil
+}
+
+// TestProvider 用第一个模型发一次最小的请求，收到首个片段就算成功。停用的也能测；公网总开关关闭时不能测公网提供方，不发出任何请求。
+func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*protocol.AIProviderTestResponse, error) {
+	list, err := s.q.AIProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := find(list, id)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := s.Settings.AIPublic(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind == protocol.AIProviderPublic && !pub.Enabled {
+		return nil, fail(http.StatusConflict, protocol.CodeAIPublicDisabled, "公网大模型总开关关闭，不能测试公网提供方", nil)
+	}
+	st, err := s.Settings.AISettings(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
+	f, err := factsOf(p)
+	if err != nil {
+		return nil, err
+	}
+	resp := &protocol.AIProviderTestResponse{Model: f.Models[0]}
+	to, err := s.endpoint(p, resp.Model, st.ProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	call, cancel := context.WithCancel(ctx)
+	defer cancel()
+	start := time.Now()
+	_, err = s.models.stream(call, to, []Message{{Role: "user", Content: "你好"}}, func(string) {
+		if !resp.OK {
+			resp.OK, resp.LatencyMS = true, int(time.Since(start).Milliseconds())
+			cancel()
+		}
+	})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	detail := map[string]any{"model": resp.Model, "ok": resp.OK}
+	if resp.OK {
+		detail["latency_ms"] = resp.LatencyMS
+	} else {
+		resp.Err = &protocol.Error{Code: protocol.CodeUnavailable, Msg: err.Error()}
+		detail["error"] = err.Error()
+	}
+	s.recordProvider(ctx, who, "ai.provider.test", "测试", id, p.Name, detail)
+	return resp, nil
 }
 
 // unused 检查提供方 id 里符合 gone 的模型没有被能力路由（首选、备选、用户可选）引用。
