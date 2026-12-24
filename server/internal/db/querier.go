@@ -77,6 +77,7 @@ type Querier interface {
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
+	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 只给 imctl audit prune 用。
 	DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error
@@ -173,6 +174,7 @@ type Querier interface {
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
 	FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams) ([]FinishedJobRunsRow, error)
+	FiringAlerts(ctx context.Context) ([]Alert, error)
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
@@ -215,6 +217,7 @@ type Querier interface {
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
+	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
 	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
@@ -582,6 +585,7 @@ type Querier interface {
 	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
+	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error
 	UpdateDepartment(ctx context.Context, arg UpdateDepartmentParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error

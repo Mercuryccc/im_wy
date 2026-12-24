@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+type Alert struct {
+	ID           int64
+	Kind         string
+	Subject      string
+	Tone         string
+	Title        string
+	Detail       string
+	Status       string
+	FiredAt      time.Time
+	LastSeenAt   time.Time
+	ResolvedAt   sql.NullTime
+	NotifiedTone string
+}
+
 type Announcement struct {
 	ID          int64
 	Title       string

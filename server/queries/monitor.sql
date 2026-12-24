@@ -56,3 +56,16 @@ SELECT kind, status, finished_at, summary, error FROM job_runs
 WHERE finished_at >= ?
 ORDER BY finished_at DESC, id DESC
 LIMIT ?;
+
+-- name: FiringAlerts :many
+SELECT * FROM alerts WHERE status = 'firing' ORDER BY fired_at DESC, id DESC;
+
+-- name: InsertAlert :execlastid
+INSERT INTO alerts (kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: UpdateAlert :exec
+UPDATE alerts SET tone = ?, title = ?, detail = ?, status = ?, last_seen_at = ?, resolved_at = ? WHERE id = ?;
+
+-- name: DeleteAlertsBefore :execrows
+DELETE FROM alerts WHERE resolved_at < ? LIMIT 5000;
