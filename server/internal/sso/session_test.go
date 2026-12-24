@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
@@ -143,5 +144,56 @@ func TestSessionExpiry(t *testing.T) {
 	e.exec(t, "UPDATE users SET status = 'disabled' WHERE id = ?", li)
 	if e.find(t, cookie) != nil {
 		t.Error("账号停用后应失效")
+	}
+}
+
+func TestSessionEnd(t *testing.T) {
+	e := newSessionEnv(t)
+	cookies := map[string]string{}
+	for _, d := range []string{"d1", "d2", ""} {
+		cookies[d], _, _ = e.open(t, login{userID: li, via: viaChat, deviceID: d})
+	}
+	mine, _, _ := e.open(t, login{userID: wang, via: viaChat, deviceID: "d1"})
+	end := func(devices []string, want int) {
+		t.Helper()
+		if list, err := e.s.endUser(t.Context(), e.q, li, devices, e.now); err != nil || len(list) != want {
+			t.Errorf("结束 %v = %+v %v", devices, list, err)
+		}
+	}
+	end([]string{}, 0)
+	end([]string{"d1", "d9"}, 1)
+	if e.find(t, cookies["d1"]) != nil || e.find(t, cookies["d2"]) == nil || e.find(t, cookies[""]) == nil {
+		t.Error("应只结束记在 d1 下的")
+	}
+	for i, want := range []bool{true, false} {
+		if sess, err := e.s.endCookie(t.Context(), e.q, cookies["d2"], e.now); err != nil || (sess != nil) != want {
+			t.Errorf("第 %d 次按 Cookie 结束 = %+v %v", i+1, sess, err)
+		}
+	}
+	e.now = t0.Add(2 * time.Hour) // 都空闲超时了：作废，但不算结束了一个有效的会话
+	end(nil, 0)
+	e.st.v.IdleTimeout = 4 * 3600
+	if e.find(t, cookies[""]) != nil || e.find(t, mine) == nil {
+		t.Error("应作废本人的全部会话，不动别人的")
+	}
+}
+
+// 按 auth.SSO 的接口结束：Cookie 指向的不论是谁的都结束，再加上账号在这些终端下的；提交后才写日志。
+func TestSessionsEnd(t *testing.T) {
+	e := newSessionEnv(t)
+	var sso auth.SSO = e.s
+	other, _, _ := e.open(t, login{userID: wang, via: viaChat, deviceID: "d9"})
+	chat, done, err := sso.ChatLogin(t.Context(), e.q, auth.SSOChatLogin{UserID: li, DeviceID: "d1", IP: "10.10.3.21", At: e.now})
+	if err != nil || chat.MaxAge != 8*3600 || e.find(t, chat.Value) == nil {
+		t.Fatalf("登录聊天 = %+v %v", chat, err)
+	}
+	done()
+	done, err = sso.End(t.Context(), e.q, auth.SSOEnd{UserID: li, Devices: []string{"d1"}, Cookie: other, Reason: "logout", IP: "10.10.3.21", At: e.now})
+	if err != nil || len(e.audits) != 0 || e.find(t, other) != nil || e.find(t, chat.Value) != nil {
+		t.Fatalf("退出 = %v，日志 %+v", err, e.audits)
+	}
+	done()
+	if len(e.audits) != 2 || e.audits[0].ActorID != wang || e.audits[1].ActorID != li || e.audits[1].Detail["reason"] != "logout" || e.audits[1].IP != "10.10.3.21" {
+		t.Errorf("日志 = %+v", e.audits)
 	}
 }

@@ -400,6 +400,8 @@ type Querier interface {
 	LockUserAvatar(ctx context.Context, id int64) (LockUserAvatarRow, error)
 	// 在事务里读出并锁住本人可改的资料。
 	LockUserProfile(ctx context.Context, id int64) (LockUserProfileRow, error)
+	// 一个账号还没到期的会话。
+	LockUserSSOSessions(ctx context.Context, arg LockUserSSOSessionsParams) ([]LockUserSSOSessionsRow, error)
 	// 记下收到的块；在 challenge 状态直接传块时挑战作废，转为 uploading。
 	MarkChunk(ctx context.Context, arg MarkChunkParams) error
 	MarkDeadTasks(ctx context.Context, arg MarkDeadTasksParams) error

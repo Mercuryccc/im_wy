@@ -101,11 +101,6 @@ func loginPage(c *gin.Context, key, value string) {
 	c.Redirect(http.StatusFound, addQuery("/login", key, value))
 }
 
-// setCookie 下发会话的 Cookie；maxAge 小于 0 时清除。
-func setCookie(c *gin.Context, value string, maxAge int) {
-	http.SetCookie(c.Writer, &http.Cookie{Name: protocol.SSOCookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
-}
-
 func cookie(c *gin.Context) string {
 	v, _ := c.Cookie(protocol.SSOCookieName)
 	return v

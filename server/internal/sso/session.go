@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
+	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
@@ -26,11 +28,14 @@ type Settings interface {
 	SSOSettings(ctx context.Context) (protocol.SSOSettings, error)
 }
 
-// Sessions 建立和结束单点登录会话，都在调用方的事务 q 里做。
-type Sessions struct{ settings Settings }
+// Sessions 建立和结束单点登录会话，都在调用方的事务 q 里做；实现 auth.SSO。
+type Sessions struct {
+	settings Settings
+	audit    auth.Auditor
+}
 
-// NewSessions 返回 Sessions。
-func NewSessions(st Settings) *Sessions { return &Sessions{settings: st} }
+// NewSessions 返回 Sessions；结束会话时往 log 写操作日志。
+func NewSessions(st Settings, log auth.Auditor) *Sessions { return &Sessions{settings: st, audit: log} }
 
 // session 是一个有效的会话。
 type session struct {
@@ -150,6 +155,90 @@ func (s *Sessions) use(ctx context.Context, q *db.Queries, sess *session, appID 
 		return err
 	}
 	return q.UseSSOSession(ctx, db.UseSSOSessionParams{Apps: apps, LastSeenAt: at, ID: sess.id})
+}
+
+// endCookie 结束 Cookie 对应的会话，没有时返回 nil。
+func (s *Sessions) endCookie(ctx context.Context, q *db.Queries, cookie string, at time.Time) (*session, error) {
+	sess, err := s.lock(ctx, q, cookie, at)
+	if err != nil || sess == nil {
+		return nil, err
+	}
+	return sess, q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(at), ID: sess.id})
+}
+
+// endUser 结束一个账号记在 devices 这些终端下的会话，devices 为 nil 时结束全部，返回结束了的有效会话。
+// 空闲超时的也一起作废，免得以后放宽空闲超时又能用；但它们本来就失效了，不算在结果里。
+func (s *Sessions) endUser(ctx context.Context, q *db.Queries, userID int64, devices []string, at time.Time) ([]*session, error) {
+	rows, err := q.LockUserSSOSessions(ctx, db.LockUserSSOSessionsParams{UserID: userID, ExpiresAt: at})
+	if err != nil {
+		return nil, err
+	}
+	var out []*session
+	for _, r := range rows {
+		if devices != nil && !slices.Contains(devices, r.DeviceID.String) {
+			continue
+		}
+		sess, err := s.find(ctx, q, r.TokenHash, at)
+		if err != nil {
+			return nil, err
+		}
+		if err := q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(at), ID: r.ID}); err != nil {
+			return nil, err
+		}
+		if sess != nil {
+			out = append(out, sess)
+		}
+	}
+	return out, nil
+}
+
+// ChatLogin 实现 auth.SSO。
+func (s *Sessions) ChatLogin(ctx context.Context, q *db.Queries, l auth.SSOChatLogin) (auth.SSOCookie, func(), error) {
+	cookie, sess, ended, err := s.open(ctx, q, login{userID: l.UserID, cookie: l.Cookie, via: viaChat, deviceID: l.DeviceID, at: l.At})
+	if err != nil {
+		return auth.SSOCookie{}, func() {}, err
+	}
+	return auth.SSOCookie{Value: cookie, MaxAge: int(sess.expiresAt.Sub(l.At) / time.Second)},
+		func() { s.ended(ctx, ended, auth.SSOEndSwitched, false, l.IP) }, nil
+}
+
+// End 实现 auth.SSO。
+func (s *Sessions) End(ctx context.Context, q *db.Queries, e auth.SSOEnd) (func(), error) {
+	var list []*session
+	if sess, err := s.endCookie(ctx, q, e.Cookie, e.At); err != nil {
+		return func() {}, err
+	} else if sess != nil {
+		list = append(list, sess)
+	}
+	if e.UserID != 0 {
+		more, err := s.endUser(ctx, q, e.UserID, e.Devices, e.At)
+		if err != nil {
+			return func() {}, err
+		}
+		list = append(list, more...)
+	}
+	return func() { s.ended(ctx, list, e.Reason, e.ByAdmin, e.IP) }, nil
+}
+
+var endLabels = map[string]string{
+	auth.SSOEndSwitched: "这个浏览器换了账号登录", "logout": "退出聊天", "refresh_reused": "终端的刷新令牌被重复使用",
+	protocol.WSKickSelfLogout: "本人让终端下线", protocol.WSKickSamePlatformLogin: "终端被挤下线", protocol.WSKickPasswordChanged: "修改密码",
+	protocol.WSKickAdmin: "管理员重置密码或强制下线", protocol.WSKickAccountDisabled: "账号停用", protocol.WSKickDeviceRemoved: "管理员强制终端下线",
+	protocol.CARevokeDeviceWiped: "远程擦除终端",
+}
+
+// ended 在事务提交后为结束了的会话写 sso.logout。
+func (s *Sessions) ended(ctx context.Context, list []*session, reason string, byAdmin bool, ip string) {
+	ctx = context.WithoutCancel(ctx)
+	for _, sess := range list {
+		e := auth.AuditEntry{Action: "sso.logout", ActorID: sess.userID, IP: ip, Target: "user:" + strconv.FormatInt(sess.userID, 10),
+			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束 " + sess.name + " 的单点登录会话：" + endLabels[reason],
+			Detail: map[string]any{"reason": reason, "result": protocol.SSOResultSuccess, "username": sess.username, "apps": len(sess.apps)}}
+		if byAdmin {
+			e.ActorID, e.Role = 0, protocol.AuditActorSystem
+		}
+		s.audit.Record(ctx, e)
+	}
 }
 
 // random 返回 32 字节随机数的 base64url 写法，43 个字符。
