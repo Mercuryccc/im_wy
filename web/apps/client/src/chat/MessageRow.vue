@@ -39,7 +39,7 @@ const props = defineProps<{
   /** 正在多选。 */
   selecting?: boolean
   selected?: boolean
-  /** AI 助手页：回答底部放“复制”“转发”“重新生成”。 */
+  /** AI 助手页：回答底部放“复制”“转发”“重新生成”，不能多选。 */
   aiPage?: boolean
 }>()
 
@@ -406,7 +406,7 @@ async function copy(): Promise<void> {
               />转发
             </button>
             <button
-              v-if="vm.forward !== 'none'"
+              v-if="vm.forward !== 'none' && !aiPage"
               type="button"
               role="menuitem"
               @click="menuOpen = false; emit('select', vm)"
@@ -595,7 +595,7 @@ async function copy(): Promise<void> {
                 />转发
               </button>
               <button
-                v-if="vm.forward !== 'none'"
+                v-if="vm.forward !== 'none' && !aiPage"
                 type="button"
                 role="menuitem"
                 @click="menuOpen = false; emit('select', vm)"

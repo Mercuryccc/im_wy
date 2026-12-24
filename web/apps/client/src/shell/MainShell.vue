@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /**
  * 主界面外壳（原型 frames.html 的桌面窗口）：标题栏 + 导航栏 + 二级栏 + 工作区（.sheet）。
- * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；个人设置；搜索页（左栏仍是会话列表）。
+ * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；AI 助手；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AiNav from '../ai/AiNav.vue'
+import AiPane from '../ai/AiPane.vue'
 import ChatPane from '../chat/ChatPane.vue'
 import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -106,7 +108,7 @@ watch([view, activeConvId], () => drawer.value?.close())
       <NavRail />
 
       <ConversationList
-        v-if="view === 'messages' || view === 'search' || view === 'ai'"
+        v-if="view === 'messages' || view === 'search'"
         :entries="convEntries"
         :active-id="activeConvId"
         :display="convDisplay"
@@ -128,6 +130,7 @@ watch([view, activeConvId], () => drawer.value?.close())
         @create-group="createGroup"
       />
       <FilesNav v-else-if="view === 'files'" />
+      <AiNav v-else-if="view === 'ai'" />
       <SettingsNav
         v-else-if="view === 'settings'"
         :section="settingsSection as SettingsSection"
@@ -138,7 +141,7 @@ watch([view, activeConvId], () => drawer.value?.close())
       />
 
       <div class="sheet">
-        <template v-if="view === 'messages' || view === 'ai'">
+        <template v-if="view === 'messages'">
           <ChatPane
             v-if="activeConversation"
             :settings-open="!!settingsFor"
@@ -165,6 +168,7 @@ watch([view, activeConvId], () => drawer.value?.close())
         <ContactsPane v-else-if="view === 'contacts'" />
         <WorkbenchView v-else-if="view === 'workbench'" />
         <FilesView v-else-if="view === 'files'" />
+        <AiPane v-else-if="view === 'ai'" />
         <NoticesView v-else-if="view === 'notices'" />
         <SettingsPane v-else />
 
