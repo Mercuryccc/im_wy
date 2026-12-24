@@ -185,3 +185,36 @@ func TestOneTimeCode(t *testing.T) {
 		t.Errorf("不带过期时间 = %v", err)
 	}
 }
+
+// 严格的限额：不补，最早那次满 1 分钟才让出一个；被拒绝的不算。
+func TestWindow(t *testing.T) {
+	c, rdb := kvtest.New(t)
+	ctx, l, lim := context.Background(), c.Limiter(), kv.Limit{Count: 2, Per: time.Minute}
+	allow := func(subject string, after time.Duration) (bool, time.Duration) {
+		t.Helper()
+		ok, wait, err := l.Window(ctx, "recv", subject, lim, t0.Add(after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok, wait
+	}
+	for _, s := range []struct {
+		after time.Duration
+		ok    bool
+		wait  time.Duration
+	}{{0, true, 0}, {40 * time.Second, true, 0}, {41 * time.Second, false, 19 * time.Second}, {59 * time.Second, false, time.Second}, {time.Minute, true, 0},
+		{99 * time.Second, false, time.Second}, {100 * time.Second, true, 0}} {
+		if ok, wait := allow("1:user:9", s.after); ok != s.ok || wait != s.wait {
+			t.Errorf("%v 时 = %v %v，应为 %v %v", s.after, ok, wait, s.ok, s.wait)
+		}
+	}
+	if ok, _ := allow("1:user:10", 41*time.Second); !ok {
+		t.Error("别的接收方不受影响")
+	}
+	if d, _ := rdb.PTTL(ctx, c.Key("win:recv:1:user:9")).Result(); d <= 0 || d > time.Minute {
+		t.Errorf("过期时间 = %v", d)
+	}
+	if _, _, err := l.Window(ctx, "recv", "x", kv.Limit{}, t0); err == nil {
+		t.Error("没有上限应报错")
+	}
+}

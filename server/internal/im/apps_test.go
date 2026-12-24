@@ -148,6 +148,47 @@ func TestAppRecall(t *testing.T) {
 	}
 }
 
+func TestAppUpdateCard(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	app := NewAppSender(e.svc.store, func() time.Time { return t0 })
+	m, err := app.Send(ctx, card(t, testID(1), 7, "磁盘使用率超过 90%"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var indexed []string
+	e.svc.store.OnChange = func(_ context.Context, _ *db.Queries, m Message) error {
+		indexed = append(indexed, m.ContentText)
+		return nil
+	}
+	fixed := protocol.CardContent{Title: "磁盘使用率", Status: &protocol.CardStatus{Text: "已恢复", Tone: protocol.ToneOK}}
+	got, members, err := app.UpdateCard(ctx, 2, m.ID, fixed)
+	if err != nil || got.Seq != m.Seq || !slices.Equal(members, []int64{7}) || !slices.Equal(indexed, []string{"磁盘使用率"}) {
+		t.Fatalf("改卡片 = %+v %v %v %v", got, members, indexed, err)
+	}
+	stored, err := e.svc.store.Message(ctx, m.ConvID, m.Seq)
+	var c protocol.CardContent
+	if err != nil || json.Unmarshal(stored.Content, &c) != nil || !reflect.DeepEqual(c, fixed) || stored.ContentText != "磁盘使用率" || stored.HLC != m.HLC || !stored.CreatedAt.Equal(m.CreatedAt) {
+		t.Errorf("库里的 = %+v %v", stored, err)
+	}
+	text, err := app.Send(ctx, AppMessage{ID: testID(2), AppID: 2, UserID: 7, Kind: "text", Content: json.RawMessage(`{"text":"a"}`), Text: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Recall(ctx, 2, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		app  int64
+		id   MsgID
+		want error
+	}{{1001, m.ID, ErrNotFound}, {2, testID(9), ErrNotFound}, {2, text.ID, ErrNotCard}, {2, m.ID, ErrRecalled}} {
+		if _, _, err := app.UpdateCard(ctx, c.app, c.id, fixed); !errors.Is(err, c.want) {
+			t.Errorf("%d 改 %s = %v，应为 %v", c.app, c.id, err, c.want)
+		}
+	}
+}
+
 type appNames map[int64]string
 
 func (a appNames) Names(context.Context, []int64) (map[int64]string, error) { return a, nil }
@@ -275,5 +316,35 @@ func TestKeyedMsgID(t *testing.T) {
 	}
 	if !strings.HasPrefix(NewMsgID(t0).String(), a.String()[:13]) { // 时间部分和随机生成的一致，列表仍按时间排
 		t.Errorf("时间部分 = %s", a)
+	}
+}
+
+// 发到群里：在群里的人都收到，离开了的收不到；同一 ID 只写一次。应用只能取到自己发的消息。
+func TestAppSendGroup(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g := newGroup(t, e.svc.store, 1, 7, 8)
+	e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 0 WHERE conv_id = ? AND user_id = 8", g)
+	app := NewAppSender(e.svc.store, func() time.Time { return t0 })
+	am := card(t, testID(1), 0, "磁盘告警")
+	am.AppID, am.GroupID = 1001, g
+	m, err := app.Send(ctx, am)
+	if err != nil || m.ConvID != g {
+		t.Fatalf("发到群里 = %+v %v", m, err)
+	}
+	if again, err := app.Send(ctx, am); err != nil || again.Seq != m.Seq {
+		t.Errorf("重试 = %+v %v", again, err)
+	}
+	if n := e.pending(t); n != 1 || !slices.Equal(e.push.pushes[0].users, []int64{1, 7}) {
+		t.Errorf("处理了 %d 条，推送 %+v", n, e.push.pushes)
+	}
+	if got, err := app.Message(ctx, 1001, m.ID); err != nil || got.ConvID != g {
+		t.Errorf("自己发的 = %+v %v", got, err)
+	}
+	if _, err := app.Message(ctx, 1002, m.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("别的应用发的 = %v", err)
+	}
+	if _, err := app.Message(ctx, 1001, testID(9)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("没有的 = %v", err)
 	}
 }
