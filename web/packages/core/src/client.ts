@@ -16,6 +16,7 @@
  */
 import type { AuthLoginResponse, AuthMeResponse, AuthRole, AuthUser, AuthPasswordPolicy, Frame, WSAuthResponse } from '@im/protocol'
 import { AuthApi, type FetchLike } from './api'
+import { AiApi } from './ai-api'
 import { ConvApi } from './conv-api'
 import { FileApi } from './file-api'
 import { OrgApi } from './org-api'
@@ -152,6 +153,7 @@ export interface ImClient {
   readonly rest: RestClient
   /** 会话与群管理（convs.md）。 */
   readonly convs: ConvApi
+  readonly ai: AiApi
   /** 通讯录、个人资料与在线状态（org.md）。 */
   readonly org: OrgApi
   /** 搜索消息、文件、公告（search.md）。 */
@@ -572,6 +574,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     api,
     rest,
     convs: new ConvApi(rest),
+    ai: new AiApi(rest),
     org: new OrgApi(rest),
     search: new SearchApi(rest),
     files: new FileApi(rest),

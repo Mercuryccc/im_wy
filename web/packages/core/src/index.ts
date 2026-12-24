@@ -23,6 +23,8 @@ export { parseInline, parseMarkdown, webHref, type MdBlock, type MdInline } from
 export { probeServer, serverStateText, type ServerState } from './server-status'
 export { RestClient, ApiError, type FetchLike, type RestClientOptions, type RequestOptions, type QueryValue } from './rest'
 export { ConvApi } from './conv-api'
+export { AiApi } from './ai-api'
+export { AiTasks, aiCaption, aiEnded, aiModelSource, type AiTask, type AiTaskState } from './ai'
 export { OrgApi } from './org-api'
 export { SearchApi } from './search-api'
 export {

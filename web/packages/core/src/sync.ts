@@ -8,7 +8,7 @@
  * - msg.push 按 local_max_seq 判缺口：seq == max+1 追加；> max+1 先缓存并
  *   从 max 补拉；<= max 丢弃（重复推送）；未知会话先取会话详情再加入；
  * - 发送队列：客户端生成 UUIDv7，5 秒无响应同 id 重发，2 分钟标失败可手动
- *   重发；rate_limited 按 retry_after 等待；断线暂停、重连并完成对账后按序重发；
+ *   重发；rate_limited 按 retry_after 等待；AI 对话里的提问没被接受就标失败，不占队列；断线暂停、重连并完成对账后按序重发；
  * - 已读：read.mark 同会话 1 秒节流、离开时补报；read.push 的 self 覆盖本地
  *   已读与未读（多端同步）、members 更新成员已读表；
  * - conv_settings 多端同步置顶/免打扰/从列表移除；msg_remind 强提醒
@@ -20,6 +20,7 @@ import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
 import { WsRequestError } from './ws'
 import type {
+  AskOptions,
   ConversationPatch,
   MemberRead,
   P2PState,
@@ -75,6 +76,8 @@ export interface OutgoingMessage {
   kind: string
   content: unknown
   hlc: string
+  /** AI 对话里的提问。没被接受就马上标失败，不占着队列等：等的时候别的会话也发不出去。 */
+  ask?: AskOptions
 }
 
 /** 降级时接手发送（p2p/direct.ts）：返回 true 表示已经改走直连，false 留在发送队列里等服务端恢复。 */
@@ -231,6 +234,8 @@ export class SyncEngine {
   private readonly recalledAhead = new Map<string, StoredMessage['recalled']>()
   /** 收到过的个人设置（会话 → 内容和第几次）：请求发出之后又改过的，晚到的会话对象不能改回去。 */
   private readonly settingsHere = new Map<number, { tick: number; pinned: boolean; muted: boolean; hidden_seq?: number }>()
+  /** 收到过的 AI 对话标题，做法同上。 */
+  private readonly titledHere = new Map<number, { tick: number; title: string }>()
   private settingsTick = 0
   /**
    * 各会话的资料已经算到的序号（最近一份会话对象的 max_seq、用过的系统消息，取较大的）：比它旧的会话对象、系统消息都不能再改资料。
@@ -366,6 +371,7 @@ export class SyncEngine {
     this.recalledAhead.clear()
     this.profiledTo.clear()
     this.settingsHere.clear()
+    this.titledHere.clear()
     this.countedTo.clear()
     this.countedHere.clear()
     this.pendingMarks.clear()
@@ -864,6 +870,8 @@ export class SyncEngine {
       const local = await this.store.getConversation(conv.id)
       const set = this.settingsHere.get(conv.id)
       const next: StoredConversation = { ...ABSENT, ...conv, ...(set && set.tick > since ? { pinned: set.pinned, muted: set.muted, hidden_seq: set.hidden_seq } : {}) }
+      const titled = this.titledHere.get(conv.id)
+      if (titled && titled.tick > since) next.title = titled.title
       const profiled = this.profiledTo.get(conv.id) ?? 0
       this.profiledTo.set(conv.id, Math.max(profiled, conv.max_seq))
       if (local && local.max_seq > conv.max_seq) {
@@ -1050,6 +1058,16 @@ export class SyncEngine {
         void this.putCard(convId, msgId, d.content)
         return
       }
+      case 'ai_chat_updated': {
+        const [id, title] = [d.conv_id as number, d.title as string]
+        this.titledHere.set(id, { title, tick: (this.settingsTick += 1) })
+        void this.exclusive(async () => {
+          if (!(await this.store.getConversation(id))) return
+          await this.store.putConversation({ id, title })
+          this.events.emit('conversations', undefined)
+        })
+        return
+      }
       case 'org_changed':
         this.events.emit('orgChanged', undefined)
         return
@@ -1088,7 +1106,7 @@ export class SyncEngine {
   // ---- 发送队列 ----
 
   /** 入队一条待发消息：本地先落库显示“发送中”，队列按序冲洗。 */
-  async sendMessage(convId: number, kind: string, content: unknown): Promise<string> {
+  async sendMessage(convId: number, kind: string, content: unknown, ask?: AskOptions): Promise<string> {
     const id = uuid7()
     const hlc = this.hlc.now()
     const msg: StoredMessage = {
@@ -1100,7 +1118,7 @@ export class SyncEngine {
       content,
       hlc,
       origin: 'online',
-      local: { status: 'sending' },
+      local: { status: 'sending', ...(ask && { ask }) },
     }
     await this.store.putMessage(msg)
     // 会话列表立刻显示“我：…”，不等服务端确认
@@ -1112,7 +1130,7 @@ export class SyncEngine {
       this.events.emit('conversations', undefined)
     }
     this.events.emit('messages', convId)
-    const item: OutgoingMessage = { msgId: id, convId, kind, content, hlc }
+    const item: OutgoingMessage = { msgId: id, convId, kind, content, hlc, ...(ask && { ask }) }
     if (this.direct?.active() && (await this.direct.send(item))) return id
     this.outbox.push({ ...item, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
     this.flushOutbox()
@@ -1235,10 +1253,10 @@ export class SyncEngine {
     void (async () => {
       const msg = await this.store.getMessage(convId, msgId)
       if (!msg) return
-      const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc }
+      const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, ...(msg.local?.ask && { ask: msg.local.ask }) }
       if (this.direct?.active() && (await this.direct.send(item))) return
       this.outbox.unshift({ ...item, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
-      await this.store.putMessage({ ...msg, local: { status: 'sending' } })
+      await this.store.putMessage({ ...msg, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } })
       this.events.emit('messages', convId)
       this.flushOutbox()
     })()
@@ -1265,7 +1283,7 @@ export class SyncEngine {
         if (diverted) return this.flushOutbox()
         await this.patchMessage(item.convId, item.msgId, (msg) => {
           if (msg.seq !== undefined) status = 'sent' // 等响应时补拉已经带回来了：服务端存下了，不能标失败
-          return { ...msg, local: status === 'sent' ? undefined : { status: 'failed', error: errorMsg, failedAt: this.wallNow() } }
+          return { ...msg, local: status === 'sent' ? undefined : { status: 'failed', error: errorMsg, failedAt: this.wallNow(), ...(item.ask && { ask: item.ask }) } }
         })
         if (gen !== this.gen) return
         this.events.emit('sendState', { convId: item.convId, msgId: item.msgId, status, errorMsg: status === 'sent' ? undefined : errorMsg })
@@ -1305,6 +1323,7 @@ export class SyncEngine {
             kind: item.kind,
             content: item.content,
             hlc: item.hlc,
+            ...(item.ask?.model_id && { model_id: item.ask.model_id }),
           }),
           new Promise<never>((_, reject) => setTimeout(() => reject(new Error('send-timeout')), this.options.sendTimeoutMs ?? 5000)),
         ])) as { seq: number; hlc: string; created_at: string; content: unknown }
@@ -1351,6 +1370,10 @@ export class SyncEngine {
       } catch (e) {
         if (gen !== this.gen) return
         if (e instanceof WsRequestError) {
+          if (item.ask) {
+            finish('failed', e.message)
+            return
+          }
           if (e.code === 'rate_limited') {
             const wait = (Number(e.details?.retry_after ?? 1) || 1) * 1000
             retryLater(wait, false)

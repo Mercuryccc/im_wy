@@ -117,6 +117,9 @@ export function conversationPreview(
     if (c.event === 'recall') return '撤回了一条消息'
     return systemMessageText(c, { meId: ctx.meId, nameOf: ctx.nameOf })
   }
+  // 知识库的回答写出处，比正文开头有用（ai.md「入口」）
+  const source = last.recalled || conv.type !== 'app' ? undefined : last.ai?.sources?.[0]
+  if (source) return `出处：${source.file_name}${source.page ? ` 第 ${source.page} 页` : ''}`
   const summary = messageSummary(last)
   if (conv.type !== 'group' || last.recalled) return summary
   const sender = last.sender_kind === 'user' ? (last.sender_id === ctx.meId ? '我' : senderLabel(last, ctx.nameOf)) : senderLabel(last, ctx.nameOf)
