@@ -280,6 +280,22 @@ func (e *env) wantLogs(t *testing.T, name string, want ...string) {
 	}
 }
 
+// 别的模块挂的接口：系统管理员才进得去，被拒绝的不执行，写一条 admin.denied。
+func TestSysadminOnly(t *testing.T) {
+	e := newEnv(t)
+	ran := 0
+	e.r.(*gin.Engine).Group(prefix, e.h.SysadminOnly()...).GET("/other", func(c *gin.Context) { ran++; c.Status(http.StatusNoContent) })
+	for _, user := range []int64{wang, li} {
+		want(t, "不是系统管理员", e.call(t, user, "GET", "/other", nil, nil), "403 forbidden")
+		e.wantLogs(t, "不是系统管理员", "admin.denied")
+	}
+	want(t, "系统管理员", e.call(t, root, "GET", "/other", nil, nil), "204")
+	e.wantLogs(t, "系统管理员")
+	if ran != 1 {
+		t.Errorf("执行了 %d 次", ran)
+	}
+}
+
 // 路径里塞进一大段内容：日志里只留开头，只差后面的算同一路径，不重复写。
 func TestDeniedLongPath(t *testing.T) {
 	e := newEnv(t)

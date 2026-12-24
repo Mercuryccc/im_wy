@@ -1,0 +1,180 @@
+// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：死信。
+// 只给系统管理员用，返回的都是运行数据，不含消息正文和文件名。
+package monitor
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/auth"
+	"im/server/internal/db"
+	"im/server/internal/httpapi"
+	"im/server/internal/protocol"
+	"im/server/internal/task"
+)
+
+const (
+	pageDefault  = 50
+	pageMax      = 200
+	maxBodyBytes = 64 << 10
+)
+
+// Error 是业务错误：HTTP 状态和错误体。
+type Error struct {
+	Status int
+	Body   protocol.Error
+}
+
+func (e *Error) Error() string { return "monitor: " + e.Body.Code }
+
+func invalid(field, reason string) *Error {
+	return &Error{Status: http.StatusBadRequest, Body: protocol.Error{Code: protocol.CodeInvalidRequest, Msg: "请求参数不对",
+		Details: map[string]any{"fields": map[string]string{field: reason}}}}
+}
+
+// Config 是 Service 的依赖。
+type Config struct {
+	DB       *sql.DB
+	Topology task.Topology
+	Kick     func() // 投递任务后调用（Publisher.Kick），可空
+	Auditor  auth.Auditor
+	Log      *slog.Logger
+	Now      func() time.Time
+}
+
+// Service 是运行监控。
+type Service struct {
+	Config
+	q *db.Queries
+}
+
+// New 返回 Service。
+func New(c Config) *Service {
+	if c.Kick == nil {
+		c.Kick = func() {}
+	}
+	if c.Log == nil {
+		c.Log = slog.Default()
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	return &Service{Config: c, q: db.New(c.DB)}
+}
+
+// Actor 是发起请求的系统管理员。
+type Actor struct {
+	UserID int64
+	IP     string
+}
+
+// position 是游标：上一页最后一条的时间（毫秒）和 ID。
+type position struct {
+	At int64 `json:"at"`
+	ID int64 `json:"id"`
+}
+
+func (p position) time() time.Time { return time.UnixMilli(p.At).UTC() }
+
+// window 检查分页参数：返回从哪里接着往下取，和每页多少条。
+func window(cursor string, limit int) (position, int, error) {
+	p := position{At: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), ID: math.MaxInt64}
+	if cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil || json.Unmarshal(raw, &p) != nil || p.ID < 1 {
+			return p, 0, invalid("cursor", "invalid")
+		}
+	}
+	if limit == 0 {
+		limit = pageDefault
+	}
+	if limit < 0 || limit > pageMax {
+		return p, 0, invalid("limit", "out_of_range")
+	}
+	return p, limit, nil
+}
+
+// cut 把多取了一条的 rows 截成一页，后面还有时给出下一页的游标。
+func cut[T any](rows []T, limit int, at func(T) (time.Time, int64)) ([]T, string) {
+	if len(rows) <= limit {
+		return rows, ""
+	}
+	t, id := at(rows[limit-1])
+	raw, _ := json.Marshal(position{At: t.UnixMilli(), ID: id})
+	return rows[:limit], base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func timePtr(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+// Handler 是 HTTP 层。
+type Handler struct {
+	svc   *Service
+	gates []gin.HandlerFunc
+	user  func(*gin.Context) int64
+}
+
+// NewHandler 返回 Handler。gates 只放行系统管理员（admin.Handler.SysadminOnly），user 从请求上下文取当前用户 ID。
+func NewHandler(svc *Service, gates []gin.HandlerFunc, user func(*gin.Context) int64) *Handler {
+	return &Handler{svc: svc, gates: gates, user: user}
+}
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	g := r.Group("/api/v1/admin", h.gates...)
+	g.GET("/dead-tasks", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorDeadTaskListRequest) (any, error) {
+		return h.svc.DeadTasks(ctx, q)
+	}))
+	g.POST("/dead-tasks/requeue", handle(h, bindJSON, h.svc.Requeue))
+	g.POST("/dead-tasks/discard", handle(h, bindJSON, h.svc.Discard))
+}
+
+func bindQuery(c *gin.Context, v any) error {
+	if c.ShouldBindQuery(v) != nil {
+		return invalid("query", "invalid")
+	}
+	return nil
+}
+
+func bindJSON(c *gin.Context, v any) error {
+	if json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)).Decode(v) != nil {
+		return invalid("body", "invalid_json")
+	}
+	return nil
+}
+
+// handle 解析请求、调用 fn，写出结果或错误。
+func handle[T any](h *Handler, bind func(*gin.Context, any) error, fn func(context.Context, Actor, T) (any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		var req T
+		var body any
+		err := bind(c, &req)
+		if err == nil {
+			body, err = fn(ctx, Actor{UserID: h.user(c), IP: c.ClientIP()}, req)
+		}
+		var e *Error
+		switch {
+		case errors.As(err, &e):
+			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil:
+			h.svc.Log.ErrorContext(ctx, "monitor request failed", "path", c.FullPath(), "err", err)
+			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+		default:
+			c.JSON(http.StatusOK, body)
+		}
+	}
+}
