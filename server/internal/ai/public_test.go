@@ -171,7 +171,7 @@ func (e *env) publicLogs(t *testing.T) []string {
 // 发往公网的是脱敏以后的，留存的和发出的一样；用户看到的换回了原来的内容。内网模型收到原文，不留存。
 func TestPublicRequest(t *testing.T) {
 	e := newEnv(t)
-	outside := newModel(t, says("请打[手", "机号", "1]，", "抄送[邮箱1]"), starts("半句[手机号1]"), status4(500, ""), hang)
+	outside := newModel(t, says("请打[手", "机号", "1]，", "抄送[邮箱1]", "，见["), starts("半句[手机号1]"), status4(500, ""), hang)
 	inside := newModel(t, says("内"))
 	pub, in := e.vendor(t, outside), e.provider(t, "Platform", "intranet", "big")
 	e.at(t, in, inside, "")
@@ -191,14 +191,14 @@ func TestPublicRequest(t *testing.T) {
 	}
 	const masked = "说明|打 [手机号1]，写信到 [邮箱1]|好|再打 [手机号1]|"
 
-	if got := run(t.Context()); got != "chat 请打 "+phone+"， 抄送a@example.com <nil>" {
+	if got := run(t.Context()); got != "chat 请打 "+phone+"， 抄送a@example.com ，见 [ <nil>" {
 		t.Errorf("看到的 = %q", got)
 	}
 	r := <-outside.got
 	if got := r.Messages[0].Content + r.Messages[1].Content + r.Messages[3].Content; got != "说明"+maskNote+"打 [手机号1]，写信到 [邮箱1]再打 [手机号1]" {
 		t.Errorf("发出的 = %q", got)
 	}
-	if got := e.publicLogs(t); !slices.Equal(got, []string{"21 chat ok 30+12：" + masked + " → 请打[手机号1]，抄送[邮箱1]"}) {
+	if got := e.publicLogs(t); !slices.Equal(got, []string{"21 chat ok 30+12：" + masked + " → 请打[手机号1]，抄送[邮箱1]，见["}) {
 		t.Errorf("留存 = %q", got)
 	}
 	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:chat 30+12 ok", pub)}) { // 只有一行
