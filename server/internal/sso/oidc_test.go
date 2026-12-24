@@ -45,7 +45,7 @@ func (e *sessionEnv) browse(t *testing.T, method, path, body, cookie string) *ur
 	if body != "" {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie})
+	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie}) //nolint:gosec // 请求里带的 Cookie，没有这些属性
 	r.RemoteAddr = "10.10.3.21:40000"
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
@@ -132,7 +132,7 @@ func TestAuthorizeErrors(t *testing.T) {
 	with := func(kv ...string) string {
 		q := url.Values{"response_type": {"code"}, "client_id": {"test"}, "scope": {"openid"}, "state": {"s1"}, "redirect_uri": {callback}}
 		for i := 0; i < len(kv); i += 2 {
-			q[kv[i]] = strings.Split(kv[i+1], "|")
+			q[kv[i]] = strings.Split(kv[i+1], "|") //nolint:gosec // 参数成对给出
 		}
 		return "/oauth2/authorize?" + q.Encode()
 	}
