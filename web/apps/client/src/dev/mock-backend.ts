@@ -7,7 +7,7 @@
  * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
  * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
  * AI 助手的对话（回答是固定的示例，见 answerByAi）、会话总结和写作辅助。
- * 不模拟：限流、system 消息的完整推送范围、AI 的知识库、卡片更新。
+ * 不模拟：限流、system 消息的完整推送范围、AI 的知识库、卡片更新、公告（只能打开发布页）。
  *
  * 启动：web 目录 `VITE_IM_MOCK=1 pnpm dev:client`，用 IT0021 / Test1234 登录（其他示例账号见 mock-data.ts）。
  */
@@ -560,6 +560,7 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     const app = (id: number) => ({ id, name: ['AI 助手', '公告助手', '系统通知', '', '审批助手', '考勤助手', '待办助手'][id - 1] ?? '应用', desc: '示例应用', builtin: id < 4, can_do: ['给你发通知和卡片消息'], cannot_do: ['看不到你和别人的聊天', '收不到你的回复'], status: 'active' })
     return json({ apps: ids('app_ids').map(app), robots: ids('robot_ids').map((id) => ({ id, conv_id: 1103, name: '告警机器人', desc: '巡检脚本', format: 'wecom', status: 'active' })) })
   }
+  if (path === '/api/v1/notices/compose-options' && me.roles.includes('sysadmin')) return json({ can_publish_all: true, scope_depts: [], publish_depts: [], all_user_count: 186 })
   const aiRes = handleAiRequest(path, method, init, me)
   if (aiRes) return aiRes
   const fileRes = await handleFileRequest(path, method, init, me)

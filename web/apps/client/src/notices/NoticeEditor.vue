@@ -8,10 +8,17 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
-import { cleanHtml, hasText, nodesToHtml, safeHref, textToHtml } from './body'
+import { cleanHtml, draftToHtml, hasText, nodesToHtml, safeHref, textToHtml, type Picked } from './body'
 import './body.css'
 
 const model = defineModel<string>({ required: true })
+defineProps<{ placeholder: string }>()
+const emit = defineEmits<{
+  /** 选中的文字变了；焦点到了别处时不变。 */
+  pick: [picked: Picked | undefined]
+  /** 正文里有没有 AI 起草的部分。 */
+  marked: [on: boolean]
+}>()
 
 const box = ref<HTMLElement>()
 const empty = ref(!hasText(model.value))
@@ -20,6 +27,8 @@ const linking = ref(false)
 const url = ref('')
 const urlInput = ref<HTMLInputElement>()
 let saved: Range | undefined
+/** 光标最后在哪：点右边的“AI 起草”时焦点已经不在这里。 */
+let caret: Range | undefined
 
 const FORMATS = [
   { cmd: 'bold', label: '加粗', key: 'Ctrl+B', tag: 'b', text: 'B' },
@@ -41,6 +50,7 @@ function changed(): void {
   if (!box.value) return
   model.value = nodesToHtml(box.value.childNodes)
   empty.value = !hasText(model.value) && !box.value.querySelector('li, table, hr')
+  emit('marked', !!box.value.querySelector('.aiins'))
   refreshState()
 }
 
@@ -48,11 +58,57 @@ function changed(): void {
 function refreshState(): void {
   const sel = document.getSelection()
   if (!box.value || !sel?.anchorNode || !box.value.contains(sel.anchorNode)) return
+  const range = sel.getRangeAt(0).cloneRange()
+  caret = range
+  const text = sel.toString().trim()
+  emit('pick', text && box.value.contains(range.commonAncestorContainer) ? { text, range, raw: range.toString(), styled: styled(range) } : undefined)
   const state = Object.fromEntries([...FORMATS, ...LISTS].map((f) => [f.cmd, document.queryCommandState(f.cmd)]))
   // 链接自带的下划线不算
   const at = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement
   if (at?.closest('a') && !at.closest('u')) state.underline = false
   on.value = state
+}
+
+function styled(range: Range): boolean {
+  const at = range.commonAncestorContainer
+  return !!range.cloneContents().querySelector('b, strong, i, em, u, s, a') || !!(at instanceof Element ? at : at.parentElement)?.closest('b, strong, i, em, u, s, a')
+}
+
+/** 放进 AI 起草的内容：已经有一稿时换掉它，没有时放在光标所在那一段的后面。 */
+function insertDraft(text: string): void {
+  if (!box.value) return
+  const html = draftToHtml(text)
+  const range = document.createRange()
+  const old = box.value.querySelector('.aiins')
+  box.value.focus()
+  if (old) {
+    range.selectNodeContents(old)
+    select(range)
+    return run('insertHTML', html)
+  }
+  let at: Node | null | undefined = caret && box.value.contains(caret.endContainer) ? caret.endContainer : box.value.lastChild
+  while (at && at.parentNode !== box.value) at = at.parentNode
+  let place = at ?? box.value.lastChild
+  // 只有在空的段落里插入，才不会和前后的文字接成一段
+  if (place?.nodeName !== 'P' || place.textContent) {
+    const p = document.createElement('p')
+    p.append(document.createElement('br'))
+    box.value.insertBefore(p, place?.nextSibling ?? null)
+    place = p
+  }
+  range.setStart(place, 0)
+  select(range)
+  run('insertHTML', `<div class="aiins">${html}</div>`)
+  box.value.querySelector('.aiins')?.scrollIntoView({ block: 'nearest' })
+}
+
+/** 用润色的结果换掉选中的那段；那段已经改过时不换，返回原因。 */
+function replacePicked(target: Picked, text: string): string | undefined {
+  if (!box.value?.contains(target.range.commonAncestorContainer) || target.range.toString() !== target.raw) return '这段文字已经改过，请重新选中再润色'
+  box.value.focus()
+  select(target.range)
+  run('insertText', text.replace(/\s*\n\s*/g, '\n'))
+  return undefined
 }
 
 function insert(data: DataTransfer | null): void {
@@ -121,7 +177,12 @@ onMounted(() => {
   document.execCommand('styleWithCSS', false, 'false')
   document.addEventListener('selectionchange', refreshState)
 })
-onBeforeUnmount(() => document.removeEventListener('selectionchange', refreshState))
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', refreshState)
+  emit('pick', undefined)
+  emit('marked', false)
+})
+defineExpose({ insertDraft, replacePicked })
 </script>
 
 <template>
@@ -227,7 +288,7 @@ onBeforeUnmount(() => document.removeEventListener('selectionchange', refreshSta
         class="ph"
         aria-hidden="true"
       >
-        在这里输入正文…
+        {{ placeholder }}
       </p>
       <!-- 内容由浏览器维护，不在模板里写子节点 -->
       <div
