@@ -148,5 +148,12 @@ func (s *Service) convView(ctx context.Context, it ConvItem, counts map[int64]in
 		}
 		v.Unread = n
 	}
+	if v.MentionSeq > m.ReadSeq && v.Unread == 0 { // 所指的消息过了保留期被删掉，没有东西可读，这个提示就再也消不掉
+		if _, err := s.store.Message(ctx, c.ID, v.MentionSeq); errors.Is(err, ErrNotFound) {
+			v.MentionSeq = 0
+		} else if err != nil {
+			return v, err
+		}
+	}
 	return v, nil
 }

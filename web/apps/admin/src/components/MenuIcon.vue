@@ -6,6 +6,7 @@ type ActionIconName =
   | 'back' | 'chevron-right' | 'chevron-down' | 'logout' | 'download' | 'upload' | 'plus' | 'info' | 'warn' | 'search'
   | 'folder' | 'key' | 'more' | 'close' | 'check' | 'trash' | 'unlock' | 'lock' | 'swap' | 'eye-off' | 'chat' | 'filter'
   | 'browser' | 'phone' | 'globe' | 'edit' | 'up' | 'down'
+  | 'user' | 'disk' | 'cpu' | 'ram' | 'bars' | 'grid' | 'scale' | 'link' | 'bell'
 
 withDefaults(defineProps<{ name: MenuIconName | ActionIconName; size?: number }>(), { size: 18 })
 
@@ -47,6 +48,15 @@ const ICONS: Record<string, string> = {
   browser: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18M6.5 6.8h.01M9 6.8h.01"/>',
   phone: '<rect x="6.5" y="3" width="11" height="18" rx="2.5"/><path d="M10.5 18h3"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5S9.7 5.9 12 3.5z"/>',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>',
+  disk: '<ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 9.5h5v5h-5zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+  ram: '<rect x="3.5" y="7" width="17" height="10" rx="1.5"/><path d="M7 10.5v3M10.5 10.5v3M14 10.5v3M17.5 10.5v3M6.5 17v2.5M17.5 17v2.5"/>',
+  bars: '<path d="M4 20h16M7 16.5V11M12 16.5V6.5M17 16.5v-3.5"/>',
+  grid: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.5h16M10 10v9"/>',
+  scale: '<path d="M12 4v16M7.5 20h9M5 7.5h14M5 7.5l-2.5 6a2.5 2.5 0 0 0 5 0zM19 7.5l-2.5 6a2.5 2.5 0 0 0 5 0z"/>',
+  link: '<path d="M10 14a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1M14 10a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>',
+  bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5zM10 20.5h4"/>',
   // 原型没画编辑和上移、下移：用同一套线条补
   edit: '<path d="M5 19h3.5L19 8.5 15.5 5 5 15.5zM13 7.5l3.5 3.5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',

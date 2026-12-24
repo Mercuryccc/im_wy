@@ -6,8 +6,11 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync/atomic"
 	"time"
+
+	"im/server/internal/protocol"
 )
 
 // serverCheck 是检查服务器证书的间隔：换上 imctl 新签的，快到期时续期。
@@ -90,5 +93,18 @@ func (a *Authority) Run(ctx context.Context) {
 				a.log.Error("检查服务器证书失败，继续用现在的", "err", err)
 			}
 		}
+	}
+}
+
+// Certs 是各证书的到期情况（docs/api/http/monitor.md 的 certs）。
+func (a *Authority) Certs(now time.Time) []protocol.MonitorCert {
+	view := func(name, label string, c *x509.Certificate) protocol.MonitorCert {
+		return protocol.MonitorCert{Name: name, Label: label, Subject: c.Subject.String(), NotAfter: c.NotAfter.UTC(),
+			DaysLeft: int(math.Floor(c.NotAfter.Sub(now).Hours() / 24))}
+	}
+	return []protocol.MonitorCert{
+		view(protocol.MonitorCertHTTPS, "服务器 HTTPS 证书", a.server.Load().Leaf),
+		view(protocol.MonitorCertRootCA, "内网根证书", a.root),
+		view(protocol.MonitorCertDeviceCA, "签发终端证书的 CA", a.device.cert),
 	}
 }

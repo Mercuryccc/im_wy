@@ -48,8 +48,10 @@ type thumbJob struct {
 	Blob string `json:"blob"` // blob ID，32 位十六进制
 }
 
-// RegisterTasks 登记文件模块的异步任务：im-worker 消费，im-server 统计队列。
+// RegisterTasks 登记文件模块的异步任务和定时任务：im-worker 消费，im-server 统计队列。
 func (s *Service) RegisterTasks(reg *task.Registry) {
+	reg.AddJob(task.Job{Kind: jobUploads, Label: "清理过期的上传", At: uploadsAt, Run: s.cleanUploads})
+	reg.AddJob(task.Job{Kind: protocol.MonitorJobBlobGC, Label: "回收没有引用的文件", At: gcAt, Run: s.collect})
 	reg.AddQueue(task.QueueConfig{Name: KindThumbnail.Queue, Label: "缩略图", Concurrency: 2, Timeout: 2 * time.Minute})
 	reg.AddQueue(task.QueueConfig{Name: KindExtractText.Queue, Label: "正文抽取", Concurrency: 1, Timeout: 2 * time.Minute})
 	// 技术设计写的是同时最多 2 个；Gotenberg 里的 LibreOffice 一次只转一个，第 2 个的等待时间会算进它的 120 秒，所以只用 1 个。

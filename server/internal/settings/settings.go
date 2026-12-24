@@ -87,6 +87,15 @@ func (s *Service) MessageSettings(ctx context.Context) (protocol.AdminMessageSet
 	return get(ctx, s.q.GetSetting, groupMessages, DefaultMessages())
 }
 
+// MessagesUpdated 是最近一次保存消息与文件设置的时间；没有保存过时是零值。
+func (s *Service) MessagesUpdated(ctx context.Context) (time.Time, error) {
+	at, err := s.q.SettingUpdated(ctx, groupMessages)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return at, err
+}
+
 // FieldSettings 是资料字段的可见范围；Overrides 里不带姓名。
 func (s *Service) FieldSettings(ctx context.Context) (protocol.AdminFieldVisibilityList, error) {
 	return get(ctx, s.q.GetSetting, groupFields, DefaultFields())

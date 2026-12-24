@@ -38,11 +38,15 @@ import (
 	"im/server/internal/httpapi"
 	"im/server/internal/im"
 	"im/server/internal/kv"
+	"im/server/internal/monitor"
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
 	"im/server/internal/notice"
+	"im/server/internal/open"
 	"im/server/internal/org"
+	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
+	"im/server/internal/retention"
 	"im/server/internal/search"
 	"im/server/internal/settings"
 	"im/server/internal/space"
@@ -97,6 +101,12 @@ func run(args []string) error {
 	}
 }
 
+// 只发一部分请求头、或者连上以后一直不发请求的连接，到时间就关掉；不影响 WebSocket 和传输中的文件。
+const (
+	headerTimeout = 10 * time.Second
+	idleTimeout   = 2 * time.Minute
+)
+
 func serve(ctx context.Context, cfg config.Config) error {
 	var modules []func(*gin.Engine)
 	var gw *gateway.Server
@@ -134,12 +144,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		defer func() { _ = kvc.Close(); _ = mqc.Close() }()
 		ready := health.New(
-			health.Check{Name: "mysql", Required: true, Probe: func(ctx context.Context) error {
+			health.Check{Name: health.MySQL, Required: true, Probe: func(ctx context.Context) error {
 				var one int
 				return db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
 			}},
-			health.Check{Name: "redis", Required: true, Probe: kvc.Ping},
-			health.Check{Name: "rabbitmq", Required: true, Probe: mqc.Ping},
+			health.Check{Name: health.Redis, Required: true, Probe: kvc.Ping},
+			health.Check{Name: health.RabbitMQ, Required: true, Probe: mqc.Ping},
 		)
 		// 业务事务里写的 outbox 由本进程的投递协程发布（im-worker 也有一个，用 SKIP LOCKED 分开取）。
 		pub := task.NewPublisher(db, mqc, task.DefaultTopology(), slog.Default())
@@ -181,7 +191,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		orgSvc = org.New(org.Config{Store: org.NewMySQLStore(db), Settings: params, Notifier: orgNotifiers{gw, caSvc}, Presences: presences, Online: gw.Online,
 			Convs: imStore, Avatars: fileSvc})
 		go caSvc.Run(ctx)
-		login.OnConnected = caSvc.Connected
+		expiry := retention.NewNotifier(db, params, gw, slog.Default())
+		go expiry.Run(ctx)
+		login.OnConnected = func(ctx context.Context, id gateway.Identity, req protocol.WSAuthRequest) {
+			caSvc.Connected(ctx, id, req)
+			expiry.Connected(ctx, id.DeviceID)
+		}
 		authStore := auth.NewMySQLStore(db)
 		authStore.SetCerts(caSvc)
 		authSvc := auth.New(auth.Config{Store: authStore, Settings: params, Notifier: gw, Departments: orgSvc.Departments(),
@@ -200,16 +215,19 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
+		openSvc := open.New(db)
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
+			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)
-		rl := ratelimit.New(kvc, slog.Default())
+		go imSvc.RunPushes(ctx)
+		rl := ratelimit.New(kvc.Limiter(), kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },
 			func(c *gin.Context) string { return auth.CurrentPrincipal(c).DeviceID })
 		orgH.SetLimiter(rl)
-		auditH := audit.NewHandler(audit.NewService(db, auditLog, audit.NewChain(db, auditLog, cfg.DataDir, slog.Default()), pub.Kick, kvc, slog.Default()),
+		chain := audit.NewChain(db, auditLog, cfg.DataDir, slog.Default())
+		auditH := audit.NewHandler(audit.NewService(db, auditLog, chain, pub.Kick, kvc, slog.Default()),
 			authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		auditH.SetLimiter(rl)
 		imH := im.NewHandler(imSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
@@ -219,7 +237,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		})
 		fileH.SetLimiter(rl)
 		if cfg.DictAddr != "" {
-			dict := &http.Server{Addr: cfg.DictAddr, Handler: search.Dict{Org: orgSvc}, ReadHeaderTimeout: 10 * time.Second}
+			dict := &http.Server{Addr: cfg.DictAddr, Handler: search.Dict{Org: orgSvc}, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
 			go func() { // 出错不影响服务：Elasticsearch 继续用上一次的词典
 				if err := dict.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("扩展词典没有启动", "addr", cfg.DictAddr, "err", err)
@@ -237,8 +255,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 			func(c *gin.Context) (int64, string) {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
-			})
+			}, authority.Address)
 		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		openH := open.NewHandler(openSvc, authH.RequireLogin(false))
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}
@@ -259,8 +278,40 @@ func serve(ctx context.Context, cfg config.Config) error {
 				return p.UserID, p.DeviceID
 			})
 		adminH.SetLimiter(rl)
-		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register)
+		// 任务都在 im-worker 里执行；这里登记同样的一份，只用来列出队列和定时任务。
+		var indexer *search.Indexer
+		if index != nil {
+			indexer = search.NewIndexer(db, index, fileSvc, orgSvc, slog.Default())
+		}
+		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), indexer)
+		topo := task.DefaultTopology()
+		// RabbitMQ 的内存或磁盘不足时不再读发布过消息的连接；看队列另用一条只查看的，这时仍看得到积压
+		statsMQ := mq.New(cfg.RabbitMQURL, "im-server-monitor")
+		defer func() { _ = statsMQ.Close() }()
+		monitorCfg := monitor.Config{DB: db, Registry: reg, Topology: topo, Meter: &task.Meter{DB: db, Conn: statsMQ, KV: kvc, Topo: topo}, Kick: pub.Kick, Auditor: auditLog,
+			Health: ready, Gateway: gw, Versions: rel, Redis: kvc, Sender: im.NewAppSender(imStore, nil), DataDir: cfg.DataDir, HostName: cfg.HostName}
+		if authority != nil {
+			monitorCfg.Certs = authority.Certs
+			if cfg.HTTPSAddr != "" {
+				monitorCfg.Address = authority.PublicAddress(cfg.HTTPSAddr)
+			}
+		}
+		if index != nil {
+			monitorCfg.Index = index
+		}
+		monitorSvc := monitor.New(monitorCfg)
+		go monitorSvc.Run(ctx)
+		if cfg.OpsSocket == "" {
+			slog.Warn("没有设置 IM_OPS_SOCKET（运维套接字），收不到 imctl 上报的集群状态和备份结果")
+		} else if closeOps, err := serveOps(cfg, monitorSvc); err != nil { // 不影响聊天，照常启动
+			slog.Error("运维接口没有启动", "socket", cfg.OpsSocket, "err", err)
+		} else {
+			defer closeOps()
+		}
+		monitorH := monitor.NewHandler(monitorSvc,
+			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)
 	}
 	if cfg.WebDir == "" {
 		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")
@@ -274,7 +325,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           httpapi.NewRouter(modules...),
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: headerTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	errc := make(chan error, 2)
@@ -285,7 +337,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}()
 	} else {
 		srv.Addr, srv.TLSConfig = cfg.HTTPSAddr, authority.TLSConfig()
-		plain := &http.Server{Addr: cfg.HTTPAddr, Handler: authority.PlainHandler(cfg.HTTPSAddr), ReadHeaderTimeout: 10 * time.Second}
+		plain := &http.Server{Addr: cfg.HTTPAddr, Handler: httpapi.Secure(authority.PlainHandler(cfg.HTTPSAddr)), ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
 		defer func() { _ = plain.Close() }()
 		go func() {
 			slog.Info("im-server listening", "addr", cfg.HTTPSAddr, "http_addr", cfg.HTTPAddr, "version", version.Version)
@@ -311,6 +363,25 @@ func serve(ctx context.Context, cfg config.Config) error {
 		err = errors.Join(err, gw.Shutdown(shutdownCtx))
 	}
 	return err
+}
+
+// serveOps 在 Unix 套接字上提供运维接口，返回关闭它的函数。
+func serveOps(cfg config.Config, svc *monitor.Service) (func(), error) {
+	token, err := monitor.LoadOpsToken(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	l, err := monitor.ListenOps(cfg.OpsSocket)
+	if err != nil {
+		return nil, err
+	}
+	srv := &http.Server{Handler: httpapi.NewRouter(monitor.NewOpsHandler(svc, token).Register), ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
+	go func() {
+		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("运维接口停止了", "socket", cfg.OpsSocket, "err", err)
+		}
+	}()
+	return func() { _ = srv.Close() }, nil
 }
 
 // orgNotifiers 把组织变化通知给几个模块。
@@ -405,14 +476,16 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
-// tasks 返回异步任务和定时任务的登记表。im-server（统计队列、手动触发定时任务）和 im-worker（消费）用同一份；
+// tasks 返回异步任务和定时任务的登记表。im-server（列出队列和定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	chain.RegisterTasks(reg)
 	admins.RegisterTasks(reg)
 	files.RegisterTasks(reg)
 	spaces.RegisterTasks(reg)
+	cards.RegisterTasks(reg)
+	cleaner.RegisterTasks(reg)
 	if indexer != nil {
 		indexer.RegisterTasks(reg)
 	}
@@ -451,27 +524,36 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	log := slog.Default()
 	params := settings.New(db)
-	fileCfg := file.Config{DB: db, Disk: disk, Office: office(cfg), Settings: params}
+	auditLog := audit.New(db, log)
+	fileCfg := file.Config{DB: db, Disk: disk, Auditor: auditLog, Office: office(cfg), Settings: params}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}
 	fileSvc := file.New(fileCfg)
 	orgCache := org.NewCache(org.NewMySQLStore(db))
-	auditLog := audit.New(db, log)
 	spaceCfg := space.Config{DB: db, Org: orgCache, Files: fileSvc, Settings: params, Auditor: auditLog}
 	if cfg.ESURL != "" {
 		spaceCfg.OnChange = search.EntriesChanged
 	}
 	spaceSvc := space.New(spaceCfg)
 	var indexer *search.Indexer
+	cleanCfg := retention.Config{DB: db, Settings: params, Auditor: auditLog, Log: log}
 	if cfg.ESURL != "" {
-		indexer = search.NewIndexer(db, search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), ""), fileSvc, orgCache, log)
+		index := search.NewIndex(es.New(cfg.ESURL, cfg.ESUser, cfg.ESPassword), "")
+		indexer = search.NewIndexer(db, index, fileSvc, orgCache, log)
 		indexer.Auditor = auditLog
+		cleanCfg.Index, cleanCfg.FilesGone = index, search.FilesGone
+	}
+	cleaner := retention.New(cleanCfg)
+	imStore := im.NewStore(db) // 以应用身份发消息；推送由 im-server 做
+	if cfg.ESURL != "" {
+		imStore.OnChange = search.MessageChanged
 	}
 	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
-	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log), indexer)
+	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
+		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {
@@ -480,6 +562,9 @@ func worker(ctx context.Context, cfg config.Config) error {
 	}
 	pub := task.NewPublisher(db, mqc, topo, log)
 	sched := task.NewScheduler(db, kvc, reg, pub.Kick, log)
+	sched.AddCleanup("forward_requests", cleaner.Cleanup)
+	sched.AddCleanup("alerts", monitor.CleanupAlerts(db))
+	sched.AddCleanup("monitor_events", monitor.CleanupEvents(db))
 	w := task.NewWorker(db, mqc, topo, reg, log)
 
 	slog.Info("im-worker started", "version", version.Version, "queues", len(reg.Queues()), "jobs", len(reg.Jobs()))
@@ -487,6 +572,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	wg.Go(func() { pub.Run(ctx) })
 	wg.Go(func() { sched.Run(ctx) })
 	wg.Go(func() { w.Run(ctx) })
+	wg.Go(func() { w.Report(ctx, kvc) })
 	if indexer != nil {
 		wg.Go(func() { indexer.RunPeople(ctx) })
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -99,5 +100,27 @@ func TestServerRenew(t *testing.T) {
 	}
 	if h := hostsOf(a.server.Load().Leaf); !slices.Equal(h, []string{"new.example.internal"}) {
 		t.Errorf("换上的 = %v", h)
+	}
+}
+
+// 到期天数向下取整，过期的是负数。
+func TestCerts(t *testing.T) {
+	now := t0
+	a, _ := newAuthority(t, &now)
+	left := func(at time.Time) (days []int) {
+		for _, c := range a.Certs(at) {
+			days = append(days, c.DaysLeft)
+			if c.Label == "" || !strings.HasPrefix(c.Subject, "CN=") {
+				t.Errorf("证书 = %+v", c)
+			}
+		}
+		return days
+	}
+	https := a.server.Load().Leaf.NotAfter
+	if d := left(https.Add(-36 * time.Hour)); len(d) != 3 || d[0] != 1 || d[1] < 3000 || d[2] < 1000 {
+		t.Errorf("还剩 = %v", d)
+	}
+	if d := left(https.Add(time.Hour)); d[0] != -1 {
+		t.Errorf("过期后 = %v", d)
 	}
 }

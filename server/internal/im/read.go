@@ -52,15 +52,15 @@ func (s *Service) ReadMark(ctx context.Context, userID int64, req protocol.ReadM
 	if me, err = s.store.Member(ctx, conv.ID, userID); err != nil { // 取并发上报后的值
 		return nil, err
 	}
-	resp := &protocol.ReadMarkResponse{ReadSeq: me.ReadSeq}
-	if from, upto := max(me.ReadSeq, me.JoinedSeq), visibleMax(conv, me); upto > from {
-		if resp.Unread, err = s.store.CountUnread(ctx, conv.ID, userID, from, upto); err != nil {
+	resp := &protocol.ReadMarkResponse{ReadSeq: me.ReadSeq, MaxSeq: max(me.ReadSeq, visibleMax(conv, me))}
+	if from := max(me.ReadSeq, me.JoinedSeq); resp.MaxSeq > from {
+		if resp.Unread, err = s.store.CountUnread(ctx, conv.ID, userID, from, resp.MaxSeq); err != nil {
 			return nil, err
 		}
 	}
 	if changed {
 		s.pusher.Push([]int64{userID}, protocol.FrameReadPush, protocol.ReadPush{ConvID: conv.ID,
-			Self: &protocol.ReadSelf{ReadSeq: resp.ReadSeq, Unread: resp.Unread}}, from)
+			Self: &protocol.ReadSelf{ReadSeq: resp.ReadSeq, Unread: resp.Unread, MaxSeq: resp.MaxSeq}}, from)
 		if me.Status == protocol.ConvStatusActive {
 			s.reads.add(conv.ID, userID, me.ReadSeq)
 		}

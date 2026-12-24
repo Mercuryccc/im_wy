@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -12,6 +13,9 @@ import (
 	"im/server/internal/mq"
 	"im/server/internal/protocol"
 )
+
+// statsTimeout 是看一遍各队列最多用多久。
+const statsTimeout = 5 * time.Second
 
 // Backlog 返回某个队列还有多少任务没做：没投递的（outbox 不分队列，全算上）、等待的和等着重试的，不含正在处理的。
 func Backlog(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, queue string) (int64, error) {
@@ -33,18 +37,33 @@ func Backlog(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, q
 //   - retrying：各级延迟重试队列里的任务数之和；
 //   - dead：dead_tasks 里本队列还没处理的条数。
 //
-// unacked、oldest_seconds 这里给 0：AMQP 协议拿不到，要用 RabbitMQ 管理接口，而仲裁队列不提供队首消息的时间（待确认）。
-// 队列还没建（没投递过任务）时各项为 0。
+// unacked、oldest_seconds 这里给 0：AMQP 协议拿不到，由 Meter 从 im-worker 的进度推算。
+// 队列还没建（没投递过任务）时各项为 0。RabbitMQ 连着但不回应时（容器被冻结、因内存或磁盘不足停读这条连接）最多等 statsTimeout。
 func QueueStats(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology, queues []QueueConfig) ([]protocol.MonitorQueue, error) {
-	dead := map[string]int64{}
-	rows, err := db.New(sqlDB).CountPendingDeadByQueue(ctx)
+	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
+	defer cancel()
+	dead, err := DeadCounts(ctx, sqlDB)
 	if err != nil {
-		return nil, fmt.Errorf("统计死信：%w", err)
+		return nil, err
 	}
-	for _, r := range rows {
-		dead[r.Queue] = r.N
+	type result struct {
+		list []protocol.MonitorQueue
+		err  error
 	}
+	done := make(chan result, 1) // 客户端库的调用不理会 ctx：等不到时先返回，连接断开（心跳超时）后它自己结束
+	go func() {
+		list, err := inspectQueues(ctx, conn, topo, queues, dead)
+		done <- result{list, err}
+	}()
+	select {
+	case r := <-done:
+		return r.list, r.err
+	case <-ctx.Done():
+		return nil, fmt.Errorf("RabbitMQ 没有回应：%w", ctx.Err())
+	}
+}
 
+func inspectQueues(ctx context.Context, conn *mq.Conn, topo Topology, queues []QueueConfig, dead map[string]int64) ([]protocol.MonitorQueue, error) {
 	var ch *amqp.Channel
 	defer func() {
 		if ch != nil {
@@ -92,15 +111,15 @@ func QueueStats(ctx context.Context, conn *mq.Conn, sqlDB *sql.DB, topo Topology
 	return out, nil
 }
 
-// DeadPending 返回还没处理的死信总数（运行概览的 todos.dead_tasks）。
-func DeadPending(ctx context.Context, sqlDB *sql.DB) (int64, error) {
+// DeadCounts 返回各队列还没处理的死信数，键是完整队列名；不在登记的队列里的也有。只查 MySQL。
+func DeadCounts(ctx context.Context, sqlDB *sql.DB) (map[string]int64, error) {
 	rows, err := db.New(sqlDB).CountPendingDeadByQueue(ctx)
 	if err != nil {
-		return 0, err
+		return nil, fmt.Errorf("统计死信：%w", err)
 	}
-	var n int64
+	out := make(map[string]int64, len(rows))
 	for _, r := range rows {
-		n += r.N
+		out[r.Queue] = r.N
 	}
-	return n, nil
+	return out, nil
 }

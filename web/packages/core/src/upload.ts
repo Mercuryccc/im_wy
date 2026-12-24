@@ -118,6 +118,8 @@ export interface UploadManagerOptions {
 
 /** 分块失败后的退避（files.md：按 1、2、4 秒退避重试）。 */
 export const CHUNK_RETRY_DELAYS = [1000, 2000, 4000] as const
+/** 一块传了这么久还是断开：网络太慢。服务端 5 分钟收不完就断开连接，几块一起传会平分带宽，都传不完。 */
+const SLOW_CHUNK_MS = 60_000
 /** 被频率限制时等待后重试的次数上限。 */
 const RATE_LIMIT_RETRIES = 30
 /** 上传会话丢失（过期、找不到）或整文件校验不一致时，最多从头再来几次。 */
@@ -286,6 +288,8 @@ export class UploadTask {
   private chunkSize = 0
   private received: boolean[] = []
   private parallel = 3
+  /** 网络太慢，这个文件一次只传一块。 */
+  private slow = false
   private ctrl?: AbortController
   private restarts = 0
   private samples: Array<{ t: number; bytes: number }> = []
@@ -449,7 +453,13 @@ export class UploadTask {
         space_id: t.space_id,
         parent_id: t.parent_id ?? undefined,
       }
-      session = await this.retry(() => this.mgr.api.createUpload(req), signal)
+      session = await this.retry(async () => {
+        const made = await this.mgr.api.createUpload(req)
+        // 等响应时取消了，那时还不知道会话编号，在这里补删；只是暂停的先记下，之后取消时才删得掉
+        if (this.phase === 'canceled') void this.mgr.api.cancelUpload(made.upload_id).catch(() => undefined)
+        else this.uploadId = made.upload_id
+        return made
+      }, signal)
     }
     this.adopt(session)
     return session
@@ -521,13 +531,12 @@ export class UploadTask {
     const round = new AbortController()
     const stop = (): void => round.abort()
     signal.addEventListener('abort', stop)
-    let next = 0
     let failure: unknown
-    const lane = async (): Promise<void> => {
-      while (failure === undefined && next < missing.length) {
-        const i = missing[next++]!
+    const lane = async (_: unknown, n: number): Promise<void> => {
+      while (failure === undefined && missing.length && n < this.width()) {
+        const i = missing.shift()!
         try {
-          await this.sendChunk(i, round.signal)
+          if (!(await this.sendChunk(i, n, round.signal))) missing.unshift(i)
         } catch (err) {
           // 先失败的那块是原因；其余被连带中止的块不算
           if (failure === undefined) failure = err
@@ -536,7 +545,8 @@ export class UploadTask {
       }
     }
     try {
-      await Promise.all(Array.from({ length: Math.min(this.parallel, missing.length) }, lane))
+      // 减到一次一块时，第一路可能已经收工：交回来的再起一轮
+      while (failure === undefined && missing.length) await Promise.all(Array.from({ length: Math.min(this.width(), missing.length) }, lane))
     } finally {
       signal.removeEventListener('abort', stop)
     }
@@ -547,7 +557,12 @@ export class UploadTask {
     throw failure
   }
 
-  private async sendChunk(i: number, signal: AbortSignal): Promise<void> {
+  private width(): number {
+    return this.slow ? 1 : this.parallel
+  }
+
+  /** 第 n 路传第 i 块；返回 false 表示没传成、要减少同时传的块数，这一块交给第一路。 */
+  private async sendChunk(i: number, n: number, signal: AbortSignal): Promise<boolean> {
     const start = i * this.chunkSize
     const body = await this.source.slice(start, start + this.chunkLength(i))
     if (signal.aborted) throw abortError()
@@ -555,12 +570,13 @@ export class UploadTask {
     let limited = 0
     for (let attempt = 0; ; attempt++) {
       if (signal.aborted) throw abortError()
+      const began = this.mgr.now()
       try {
         await this.mgr.api.putChunk(this.uploadId!, i, body, sha, signal)
         this.received[i] = true
         this.addSample(body.byteLength)
         this.set({ sent: this.state.sent + body.byteLength }, false)
-        return
+        return true
       } catch (err) {
         if (isAbort(err) || signal.aborted) throw err
         if (err instanceof ApiError && err.code === CodeRateLimited && limited < RATE_LIMIT_RETRIES) {
@@ -568,6 +584,10 @@ export class UploadTask {
           attempt--
           await this.mgr.sleep(1000, signal)
           continue
+        }
+        if (isTransient(err)) {
+          if (this.mgr.now() - began >= SLOW_CHUNK_MS) this.slow = true
+          if (n >= this.width()) return false
         }
         const retryable = isTransient(err) || (err instanceof ApiError && err.code === CodeFileChunkHashMismatch)
         if (!retryable || attempt >= CHUNK_RETRY_DELAYS.length) throw err
@@ -604,7 +624,9 @@ export class UploadTask {
     for (let attempt = 0; ; attempt++) {
       if (signal.aborted) throw abortError()
       try {
-        return await fn()
+        const res = await fn()
+        if (signal.aborted) throw abortError() // 等响应时取消、暂停了：不能再接着传，更不能算传完
+        return res
       } catch (err) {
         if (isAbort(err) || signal.aborted) throw err
         if (err instanceof ApiError && err.code === CodeRateLimited && err.details.reason !== 'too_many_uploads' && limited < RATE_LIMIT_RETRIES) {

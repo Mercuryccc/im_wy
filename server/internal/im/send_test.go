@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,9 +82,11 @@ func (p *fakePusher) Push(users []int64, t string, d any, except *gateway.Conn) 
 	return n
 }
 
-type denyLimiter struct{}
+// denyLimiter 总是说超过了，记下按什么限的。
+type denyLimiter struct{ got string }
 
-func (denyLimiter) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
+func (l *denyLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	l.got = fmt.Sprintf("%s %s %d 次 / %v", name, subject, lim.Count, lim.Per)
 	return false, 1500 * time.Millisecond, nil
 }
 
@@ -260,11 +263,12 @@ func TestSendOrderAndRate(t *testing.T) {
 			t.Fatalf("seq %d 的 HLC %d 不大于前一条的 %d", e.push.pushes[i].msg.Seq, b, a)
 		}
 	}
-	e.svc.limiter = denyLimiter{}
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
 	_, err := e.send(1, conv, 99, "text", `{"text":"x"}`)
 	wantCode(t, err, protocol.CodeRateLimited)
-	if ae := (*Error)(nil); !errors.As(err, &ae) || ae.Body.Details["retry_after"] != 2 {
-		t.Errorf("retry_after = %v", err)
+	if ae := (*Error)(nil); !errors.As(err, &ae) || ae.Body.Details["retry_after"] != 2 || deny.got != "msg.send 1 20 次 / 1s" {
+		t.Errorf("retry_after = %v，%s", err, deny.got)
 	}
 }
 

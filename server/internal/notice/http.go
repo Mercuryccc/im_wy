@@ -24,18 +24,20 @@ type Handler struct {
 	actor        func(*gin.Context) Actor
 }
 
-// Actor 是发起操作的人、他用的终端和来源 IP。
+// Actor 是发起操作的人、他用的终端、来源 IP 和他连的服务器地址（写进卡片的“查看全文”）。
 type Actor struct {
 	UserID   int64
 	DeviceID string
 	IP       string
+	Server   string
 }
 
-// NewHandler 返回 Handler：requireLogin 是登录校验中间件，principal 从请求上下文取当前用户和终端（都由 auth 提供）。
-func NewHandler(svc *Service, requireLogin gin.HandlerFunc, principal func(*gin.Context) (int64, string)) *Handler {
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，principal 从请求上下文取当前用户和终端（都由 auth 提供），
+// server 返回服务器地址，如 https://im.example.local（由 ca 提供）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, principal func(*gin.Context) (int64, string), server func(*http.Request) string) *Handler {
 	return &Handler{svc: svc, requireLogin: requireLogin, actor: func(c *gin.Context) Actor {
 		id, device := principal(c)
-		return Actor{UserID: id, DeviceID: device, IP: c.ClientIP()}
+		return Actor{UserID: id, DeviceID: device, IP: c.ClientIP(), Server: server(c.Request)}
 	}}
 }
 

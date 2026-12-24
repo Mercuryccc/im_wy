@@ -42,6 +42,16 @@ func readyz(t *testing.T, c *Checker) (int, string) {
 	return w.Code, w.Body.String()
 }
 
+// 调用方快到期的 ctx 不影响结果：不会在缓存里留下“超时”。
+func TestCheckIgnoresCaller(t *testing.T) {
+	c := New(Check{Name: "mysql", Required: true, Probe: func(ctx context.Context) error { return ctx.Err() }})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if r := c.Check(ctx); !r.Ready {
+		t.Errorf("= %+v", r)
+	}
+}
+
 func TestReadyz(t *testing.T) {
 	mysql, redis, mq, es := &fakeProbe{}, &fakeProbe{}, &fakeProbe{}, &fakeProbe{}
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
@@ -88,7 +98,7 @@ func TestProbeTimeout(t *testing.T) {
 	c.timeout = 50 * time.Millisecond
 	start := time.Now()
 	rep := c.Check(context.Background())
-	if rep.Ready || !errors.Is(rep.Results[0].Err, errTimeout) {
+	if rep.Ready || !errors.Is(rep.Results[0].Err, ErrTimeout) {
 		t.Errorf("卡住的检查 = %+v", rep)
 	}
 	if d := time.Since(start); d > time.Second {

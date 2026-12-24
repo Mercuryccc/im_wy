@@ -132,3 +132,32 @@ func equal(a, b []int64) bool {
 	}
 	return true
 }
+
+// @本人的消息过了保留期被删掉、又没有别的未读时，不再说有人 @；撤回的还在库里，不受影响。
+func TestMentionExpired(t *testing.T) {
+	e := newSendEnv(t)
+	g := newGroup(t, e.svc.store, 1, 2)
+	for n, text := range []string{`{"text":"一"}`, `{"text":"二","mentions":[1]}`, `{"text":"三"}`} {
+		if _, err := e.send(2, g, n+1, "text", text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mention := func(name string, unread, want int64) {
+		t.Helper()
+		r, err := e.svc.SyncConvs(context.Background(), 1)
+		if err != nil || len(r.Items) != 1 || r.Items[0].Unread != unread || r.Items[0].MentionSeq != want {
+			t.Errorf("%s：%+v %v", name, r, err)
+		}
+	}
+	mention("都在", 3, 2)
+	e.exec(t, "DELETE FROM messages WHERE seq < 3")
+	mention("后面还有没读的，读过就消掉", 1, 2)
+	e.exec(t, "DELETE FROM messages")
+	mention("都删掉了", 0, 0)
+	e.exec(t, "UPDATE conversation_members SET mention_seq = 4 WHERE user_id = 1")
+	if _, err := e.send(2, g, 4, "text", `{"text":"四","mentions":[1]}`); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "UPDATE messages SET recalled_at = created_at")
+	mention("撤回的", 0, 4)
+}

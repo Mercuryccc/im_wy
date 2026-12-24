@@ -181,6 +181,75 @@ describe('目录内容', () => {
     await settle()
   })
 
+  it('翻到 200 条以后静默刷新：接着取，条数不缩回；中途失败保留原内容', async () => {
+    const all = Array.from({ length: 400 }, (_, i) => entry(i + 1))
+    const serve = async (_: number, q: { limit?: number; cursor?: string }) => {
+      const from = Number(q.cursor ?? 0)
+      const to = from + q.limit!
+      return dir(all.slice(from, to), { next_cursor: to < all.length ? String(to) : undefined })
+    }
+    api.entries.mockImplementation(serve as never)
+    state.openDir(3)
+    await settle()
+    for (let i = 0; i < 4; i++) await state.loadMore()
+    const now = () => [state.listing.value.items.length, state.listing.value.cursor]
+    expect(now()).toEqual([250, '250'])
+    api.entries.mockClear()
+    event({ kind: 'space_entries_changed', space_id: 3, dir_ids: [0] })
+    await settle()
+    expect([now(), api.entries.mock.calls.map((c) => c[1]?.limit)]).toEqual([[250, '250'], [200, 50]])
+    api.entries.mockImplementationOnce(serve as never).mockRejectedValueOnce(new TypeError('fetch'))
+    state.refresh()
+    await settle()
+    expect(now()).toEqual([250, '250'])
+  })
+
+  it('刷新和“加载更多”同时在取：谁先回来都多一页，不缩回，也不白点', async () => {
+    const all = Array.from({ length: 400 }, (_, i) => entry(i + 1))
+    const waiting: Array<() => void> = []
+    let hold = false
+    api.entries.mockImplementation((async (_: number, q: { limit?: number; cursor?: string }) => {
+      if (hold) await new Promise<void>((r) => waiting.push(r))
+      const from = Number(q.cursor ?? 0)
+      const to = from + q.limit!
+      return dir(all.slice(from, to), { next_cursor: to < all.length ? String(to) : undefined })
+    }) as never)
+    const now = () => [state.listing.value.items.length, state.listing.value.cursor]
+    for (const [first, more] of [['刷新', false], ['加载更多', false], ['刷新', true]] as const) {
+      state.openDir(3, first === '刷新' ? 880 : 881) // 换个目录，从 50 条开始
+      if (more) state.openDir(3, 882)
+      await settle()
+      expect(now()).toEqual([50, '50'])
+      hold = true
+      const acts = [() => state.refresh(), () => void state.loadMore()]
+      if (more) acts.reverse() // 先点的加载更多，途中来了推送
+      for (const act of acts) act()
+      await settle()
+      const [refresh, load] = more ? [waiting[1]!, waiting[0]!] : [waiting[0]!, waiting[1]!]
+      waiting.length = 0
+      hold = false
+      for (const go of first === '刷新' ? [refresh, load] : [load, refresh]) {
+        go()
+        await settle()
+      }
+      expect([first, more, ...now()]).toEqual([first, more, 100, '100'])
+      expect(state.loadingMore.value).toBe(false)
+    }
+  })
+
+  it('第一页还没取到就换排序，又没取到：说明原因，不一直显示正在读取', async () => {
+    api.entries.mockReturnValueOnce(new Promise(() => {}))
+    state.openDir(3, 885)
+    await settle()
+    expect(state.listing.value.status).toBe('loading')
+    api.entries.mockRejectedValueOnce(new ApiError(503, 'unavailable', '服务暂时不可用'))
+    state.sort.value = 'name'
+    await settle()
+    expect([state.listing.value.status, state.listing.value.error !== '']).toEqual(['failed', true])
+    state.sort.value = 'updated_at'
+    await settle()
+  })
+
   it('静默刷新遇到网络问题保留原内容，目录没了才换成提示', async () => {
     state.openDir(3)
     await settle()

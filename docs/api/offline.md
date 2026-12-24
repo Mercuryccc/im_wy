@@ -429,7 +429,7 @@
 
 客户端处理：
 
-- `created`、`exists`：本地消息按 `id` 补上 `seq`（和纠正后的 `hlc`），标记为已存档；不必等 `msg.push`。之后收到 `msg.push` 时按消息 ID 合并，本地已有的只补序号，并用服务端的内容替换（文件描述换成带 `file.id` 的文件引用）。
+- `created`、`exists`：本地消息按 `id` 更新为纠正后的 `hlc`，标记为已存档；不必等 `msg.push`。`seq` 不从这里单独写：每批之后从 `local_max_seq` 补拉一次（`sync.msgs`），连同中间的消息一起带上；序号在本机最近一页之前、补拉不到的，先不带序号，向上翻历史翻到那一页时再带上（只给这一条写上较小的序号，往前翻会从它开始，它和最近一页之间的就取不到了）。收到 `msg.push`、`sync.msgs`、历史时都按消息 ID 合并，补上序号，并用服务端的内容替换（文件描述换成带 `file.id` 的文件引用）。没有序号期间不能撤回、转发，也不显示已读。
 - `rejected`：本地保留，标记为“未能存档”，不再重传；界面怎么显示见 docs/design/降级状态机.md。`file_mismatch` 说明客户端绑定错了文件，可改正 `file_id` 后重传这一条。`retention_expired` 的消息按 [http/monitor.md](http/monitor.md#retention) 的 `retention` 规则从本地删除。
 - 被拒绝的条目服务端写安全日志（提交者、消息 ID、原因，不含正文），验签失败计入运行监控。
 

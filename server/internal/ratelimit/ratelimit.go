@@ -35,20 +35,31 @@ func PerHour(name string, n int) Rule {
 	return Rule{Name: name, Limit: kv.Limit{Count: n, Per: time.Hour}}
 }
 
+// Buckets 是按次数的计数（kv.Limiter），Slots 是同时进行的请求数（kv.Client）。
+type (
+	Buckets interface {
+		Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
+	}
+	Slots interface {
+		Acquire(ctx context.Context, name, subject string, limit int, hold time.Duration, now time.Time) (string, bool, error)
+		Release(ctx context.Context, name, subject, token string) error
+	}
+)
+
 // Limiter 检查频率限制。
 type Limiter struct {
-	kv  *kv.Client
-	l   *kv.Limiter
+	l   Buckets
+	kv  Slots
 	log *slog.Logger
 	now func() time.Time
 }
 
 // New 返回频率限制。
-func New(kvc *kv.Client, log *slog.Logger) *Limiter {
+func New(b Buckets, s Slots, log *slog.Logger) *Limiter {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Limiter{kv: kvc, l: kvc.Limiter(), log: log, now: time.Now}
+	return &Limiter{l: b, kv: s, log: log, now: time.Now}
 }
 
 // Check 从 subject 的桶里取一个令牌；超过时写 429 响应并中止请求，返回 false。

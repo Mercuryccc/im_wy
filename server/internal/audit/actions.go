@@ -38,7 +38,7 @@ var groups = []struct {
 	{"ops.", []string{"backup", "备份", "unlock", "解锁", "join", "加入集群", "leave", "退出集群", "switchover", "主备切换",
 		"failover", "故障切换", "fencing", "隔离故障节点", "upgrade", "升级", "rollback", "回滚", "restore", "恢复", "audit_prune", "清理操作日志",
 		"admin_create", "创建内置管理员", "admin_reset_password", "重置内置管理员密码"}},
-	{"file.", []string{"download", "下载文件", "preview", "预览文件"}},
+	{"file.", []string{"download", "下载文件", "preview", "预览文件", "upload_cleanup", "清理没有用掉的文件"}},
 	{"space.", []string{"open", "开启群空间", "mkdir", "新建目录", "add_file", "存入文件", "rename", "重命名", "move", "移动",
 		"delete", "删除", "restore", "从回收站恢复", "set_perm", "设置成员权限", "set_quota", "调整空间容量",
 		"restore_version", "恢复旧版本", "share", "设置共享", "purge", "彻底删除回收站的一项", "empty_trash", "清空回收站", "trash_purge", "清理到期的回收站", "delete_space", "后台删除空间"}},

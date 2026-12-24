@@ -28,8 +28,9 @@ type Job struct {
 	Label string
 	// At 是每天运行的时间（服务器本地时间，"01:00"）；为空表示不定时，只由手动或 imctl 触发。
 	At string
-	// Enabled 返回当前是否运行（例如保留期没开启时不运行）；为空表示总是运行。只影响定时触发。
-	Enabled func(ctx context.Context) (bool, error)
+	// Enabled 返回定在 due 的这一次要不要运行（例如保留期没开启时不运行）；为空表示总是运行。只影响定时触发。
+	// 错过的定时会补跑，所以 due 可能是几小时以前。
+	Enabled func(ctx context.Context, due time.Time) (bool, error)
 	// Run 执行一次。返回错误时运行记录为 failed；Result.Partial 为 true 时为 partial。
 	Run func(ctx context.Context, r *JobRun) (Result, error)
 }
@@ -48,6 +49,8 @@ type JobRun struct {
 	Trigger      string    // protocol.MonitorTriggerSchedule、Manual、Imctl
 	OperatorID   int64     // 手动触发的人，其他为 0
 	ScheduledFor time.Time // 定时触发对应的日期（UTC 0 点表示的本地日期），其他为零值
+	// Stats 是上一次执行用 Save 存下的 JSON：im-worker 中途停了、任务重新执行时接着数。第一次执行时为 {}。
+	Stats []byte
 
 	db *sql.DB
 }
@@ -62,6 +65,15 @@ func (r *JobRun) SetProgress(ctx context.Context, pct int) error {
 		Progress: sql.NullInt32{Int32: int32(pct), Valid: true}, //nolint:gosec // 已限制在 0–100
 		ID:       r.ID,
 	})
+}
+
+// Save 在 q 的事务里存下到这时为止的各项数字。删数据的任务每批都存：中途停了重新执行时，已经删掉的才不会漏记。
+func (r *JobRun) Save(ctx context.Context, q *db.Queries, stats map[string]any) error {
+	b, err := json.Marshal(stats)
+	if err != nil {
+		return err
+	}
+	return q.SetJobRunStats(ctx, db.SetJobRunStatsParams{Stats: b, ID: r.ID})
 }
 
 // JobKind 是执行定时任务的任务类型，队列 job。
@@ -177,7 +189,7 @@ func (r *Registry) runJob(ctx context.Context, t *Task) error {
 	if !ok {
 		status, errText = protocol.MonitorRunFailed, ErrUnknownJob.Error()
 	} else {
-		run := &JobRun{ID: row.ID, Kind: row.Kind, Trigger: row.Trigger, OperatorID: row.OperatorID.Int64, db: t.db}
+		run := &JobRun{ID: row.ID, Kind: row.Kind, Trigger: row.Trigger, OperatorID: row.OperatorID.Int64, Stats: row.Stats, db: t.db}
 		if row.ScheduledFor.Valid {
 			run.ScheduledFor = row.ScheduledFor.Time
 		}

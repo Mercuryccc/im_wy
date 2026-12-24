@@ -297,3 +297,12 @@ WHERE created_at >= sqlc.arg(from_time) AND created_at < sqlc.arg(to_time) AND k
 -- name: ShareUserStatus :one
 -- 读账号状态并加共享锁：正在停用此人的事务结束后才返回，停用也要等本事务结束。
 SELECT status FROM users WHERE id = ? FOR SHARE;
+
+-- name: AddMessagePush :exec
+INSERT INTO message_pushes (conv_id, seq) VALUES (?, ?);
+
+-- name: NextMessagePushes :many
+SELECT * FROM message_pushes ORDER BY id LIMIT ?;
+
+-- name: DeleteMessagePushes :exec
+DELETE FROM message_pushes WHERE id IN (sqlc.slice(ids));

@@ -228,6 +228,48 @@ it('保存前别人已经启用签名：说明没有新的密钥；别的栏目�
 })
 const answerSigned = (answer: (v: unknown) => void) => answer(list(robot(12, '告警机器人', { sign_enabled: true }), robot(13, '构建通知')))
 
+it('等保存、添加的结果时，兼容格式不能改', async () => {
+  const { w, answer } = await hold(setIp)
+  const formats = () => w.findAll('[role=group][aria-label="兼容格式"] button').map((b) => (b.element as HTMLButtonElement).disabled)
+  expect(formats()).toEqual([true, true, true])
+  api.updateRobot.mockRejectedValue(new ApiError(404, 'not_found', '机器人不存在'))
+  answer(list(robot(12, '告警机器人'), robot(13, '构建通知')))
+  await flushPromises()
+  expect(formats()).toEqual([false, false, false])
+})
+
+it('启用签名没收到结果、列表也没取到，再点一次保存：说请重置，不说去问别人', async () => {
+  const w = await open({ items: [robot(12, '告警机器人')] })
+  await press(w, '设置')
+  await w.get('input[type=checkbox]').setValue(true)
+  api.updateRobot.mockImplementationOnce(async () => {
+    api.robots.mockRejectedValue(new ApiError(502, 'internal', '请求失败（502）'))
+    throw new ApiError(504, 'internal', '请求失败（504）')
+  })
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(toast.mock.lastCall![0]).toContain('没有收到“告警机器人”的保存结果')
+  api.robots.mockResolvedValue(list(robot(12, '告警机器人', { sign_enabled: true })))
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(toast.mock.lastCall![0]).toContain('请重置一次')
+  expect(toast.mock.lastCall![0]).not.toContain('别人')
+  expect(api.updateRobot).toHaveBeenCalledTimes(1)
+})
+
+it('保存途中返回列表、又打开同一个，遇到别人改了同一项：说明没有保存', async () => {
+  const { w, answer } = await hold(setIp)
+  await press(w, '返回列表')
+  const now = list(robot(12, '告警机器人', { ip_allowlist: ['10.1.1.1'] }), robot(13, '构建通知'))
+  api.robots.mockResolvedValue(now)
+  await w.findAll('.rb')[0]!.findAll('button').find((b) => b.text() === '设置')!.trigger('click')
+  await flushPromises()
+  answer(now)
+  await flushPromises()
+  expect(api.updateRobot).not.toHaveBeenCalled()
+  expect([toast.mock.lastCall![0], w.find('form').exists()]).toEqual([expect.stringContaining('这次没有保存'), true])
+})
+
 it('添加没收到结果、列表也没取到：说明列表不是最新的，重试以前不能再添加', async () => {
   const w = await open({})
   await w.get('input[type=text]').setValue('机房环境监测')

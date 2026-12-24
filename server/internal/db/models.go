@@ -10,6 +10,22 @@ import (
 	"time"
 )
 
+type Alert struct {
+	ID           int64
+	Kind         string
+	Subject      string
+	Tone         string
+	Title        string
+	Detail       string
+	Status       string
+	FiredAt      time.Time
+	LastSeenAt   time.Time
+	ResolvedAt   sql.NullTime
+	NotifiedTone string
+	Nonce        string
+	Firing       sql.NullInt16
+}
+
 type Announcement struct {
 	ID          int64
 	Title       string
@@ -52,6 +68,42 @@ type AnnouncementRecipient struct {
 	AckedAt sql.NullTime
 }
 
+type App struct {
+	ID int64
+	// 凭证里的应用 ID
+	AppID       string
+	Name        string
+	Description string
+	// 对接方
+	Contact string
+	// 128×128 的 PNG
+	Icon         sql.NullString
+	Scopes       json.RawMessage
+	VisibleScope json.RawMessage
+	// 可发消息的群
+	GroupIds     json.RawMessage
+	IpAllowlist  json.RawMessage
+	RedirectUris json.RawMessage
+	LogoutUrl    string
+	HomeUrl      string
+	// oidc、cas
+	SsoProtocol      string
+	OidcPublicClient bool
+	// active、disabled
+	Status             string
+	SecretEnc          []byte
+	SecretLast4        string
+	OldSecretEnc       sql.NullString
+	OldSecretExpiresAt sql.NullTime
+	CreatedBy          int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DisabledAt         sql.NullTime
+	LastCalledAt       sql.NullTime
+	// 用过的最大图标版本，只增不减；有没有图标看 icon 是不是空
+	IconVersion int32
+}
+
 type AuditLog struct {
 	ID          int64
 	At          time.Time
@@ -67,6 +119,24 @@ type AuditLog struct {
 	Hash        string
 }
 
+type Backup struct {
+	ID         int64
+	Kind       string
+	Status     string
+	Host       string
+	CreatedAt  time.Time
+	StartedAt  time.Time
+	FinishedAt sql.NullTime
+	Progress   int32
+	Phase      string
+	SnapshotID string
+	AddedBytes int64
+	TotalBytes int64
+	Verified   bool
+	Error      string
+	LogTail    string
+}
+
 type Blob struct {
 	ID            []byte
 	Sha256        sql.NullString
@@ -80,12 +150,20 @@ type Blob struct {
 	CreatedAt     time.Time
 	// none、pending、ready、failed
 	TextStatus string
+	OrphanedAt sql.NullTime
 }
 
 type CaState struct {
 	ID        int8
 	CrlNumber int64
 	UpdatedAt time.Time
+}
+
+type ClusterStatus struct {
+	ID         int8
+	Report     json.RawMessage
+	FirstAt    time.Time
+	ReceivedAt time.Time
 }
 
 type Conversation struct {
@@ -208,6 +286,15 @@ type DeviceCert struct {
 	CreatedAt    time.Time
 }
 
+type ExpiredFile struct {
+	// 原来的文件编号
+	ID     int64
+	ConvID int64
+	MsgID  []byte
+	// 清理的时间
+	CreatedAt time.Time
+}
+
 type File struct {
 	ID     int64
 	BlobID []byte
@@ -278,6 +365,27 @@ type MessageP2p struct {
 	Sig        []byte
 	CertSerial string
 	CreatedAt  time.Time
+}
+
+type MessagePush struct {
+	ID     int64
+	ConvID int64
+	Seq    int64
+}
+
+type MonitorEvent struct {
+	ID     int64
+	At     time.Time
+	Source string
+	Tone   string
+	Title  string
+	Detail string
+	Ref    sql.NullString
+}
+
+type NoticeCard struct {
+	AnnID     int64
+	MessageID []byte
 }
 
 type OrgState struct {

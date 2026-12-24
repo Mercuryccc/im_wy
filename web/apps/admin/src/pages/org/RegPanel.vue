@@ -278,6 +278,7 @@ defineExpose({ pendingCount })
         <label class="field">拒绝原因（选填）<el-input
           v-model="reason"
           type="textarea"
+          :disabled="!!busy"
           :rows="3"
           maxlength="200"
           placeholder="例如：部门信息不符，请先联系人事部核实"

@@ -63,7 +63,7 @@ func TestSite(t *testing.T) {
 		w := do(http.MethodGet, c.path)
 		h := w.Header()
 		if w.Code != http.StatusOK || w.Body.String() != "内容："+c.file || h.Get("Content-Type") != c.contentType ||
-			h.Get("Cache-Control") != c.cache || h.Get("X-Content-Type-Options") != "nosniff" {
+			h.Get("Cache-Control") != c.cache || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != httpapi.PolicyPage {
 			t.Errorf("%s = %d %q %v", c.path, w.Code, w.Body, h)
 		}
 		if w := do(http.MethodGet, c.path, "If-None-Match", h.Get("ETag")); w.Code != http.StatusNotModified {
@@ -77,14 +77,14 @@ func TestSite(t *testing.T) {
 	// 没有的脚本、接口和目录外的文件都是 JSON 404，不回退到网页
 	for _, p := range []string{"/assets/main-old.js", "/assets/", "/admin/assets/old.js", "/admin/index.htm", "/nope", "/secret.txt", "/assets/../../secret.txt",
 		"/admin/..%2f..%2fsecret.txt", "/api/v1/nope", "/api/v1/notices/88", "/open/v1/nope", "/oauth2/authorize", "/cas/login"} {
-		if w := do(http.MethodGet, p); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"not_found"`) || w.Header().Get("Cache-Control") == forever {
+		if w := do(http.MethodGet, p); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"not_found"`) || w.Header().Get("Cache-Control") == forever || w.Header().Get("Content-Security-Policy") == httpapi.PolicyPage {
 			t.Errorf("%s = %d %q %v", p, w.Code, w.Body, w.Header())
 		}
 	}
 	if w := do(http.MethodPost, "/login"); w.Code != http.StatusNotFound {
 		t.Errorf("POST /login = %d", w.Code)
 	}
-	if w := do(http.MethodGet, "/admin"); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/admin/" {
+	if w := do(http.MethodGet, "/admin"); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/admin/" || w.Header().Get("X-Frame-Options") != "DENY" {
 		t.Errorf("/admin = %d %v", w.Code, w.Header())
 	}
 	if w := do(http.MethodGet, "/api/v1/x"); w.Code != http.StatusOK {

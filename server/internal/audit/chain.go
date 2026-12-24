@@ -202,19 +202,21 @@ func (c *Chain) run(ctx context.Context, r *task.JobRun) (task.Result, error) {
 		return task.Result{}, err
 	}
 	c.report(ctx, res)
-	detail := details(res)
+	detail, summary := details(res), "校验哈希链："+res.Msg()
 	out := task.Result{Summary: res.Msg(), Stats: details(res)}
+	var failed error
 	if r.Trigger == protocol.MonitorTriggerSchedule && res.latest.ID != 0 {
 		a := anchor{At: c.now(), LogID: res.latest.ID, Hash: res.latest.Hash}
-		if err := c.anchors.add(a); err != nil {
-			return out, err
+		if failed = c.anchors.add(a); failed != nil { // 校验结果照样写日志，运行记录记失败
+			summary += "；锚点没有写进文件"
+		} else {
+			c.log.InfoContext(ctx, "操作日志每日锚定", "event", "audit_anchor", "log_id", a.LogID, "hash", a.Hash)
+			detail["anchor"] = a
 		}
-		c.log.InfoContext(ctx, "操作日志每日锚定", "event", "audit_anchor", "log_id", a.LogID, "hash", a.Hash)
-		detail["anchor"] = a
 	}
 	detail["verify_id"], detail["trigger"], detail["status"] = r.ID, r.Trigger, res.Status()
-	c.audit.Record(ctx, auth.AuditEntry{Action: "audit.chain.verify", Role: protocol.AuditActorSystem, Summary: "校验哈希链：" + res.Msg(), Detail: detail})
-	return out, nil
+	c.audit.Record(ctx, auth.AuditEntry{Action: "audit.chain.verify", Role: protocol.AuditActorSystem, Summary: summary, Detail: detail})
+	return out, failed
 }
 
 // report 把断裂写进服务日志；「保留期清理、后台任务与监控告警」据校验记录触发 audit_chain_broken 告警。

@@ -128,6 +128,30 @@ func TestPublisher(t *testing.T) {
 	}
 }
 
+// 有一个队列建不了（已有同名队列，参数不同）时，只留下它的任务，别的照常投递。
+func TestPublisherRefusedQueue(t *testing.T) {
+	e := newEnv(t, kindIndex.Queue, kindThumb.Queue)
+	ch := e.channel(t)
+	if _, err := ch.QueueDeclare(e.topo.Queue(kindIndex.Queue), true, false, false, false, quorum()); err != nil {
+		t.Fatal(err)
+	}
+	e.enqueue(t, kindIndex, 1)
+	e.enqueue(t, kindThumb, 2)
+	p := NewPublisher(e.db, e.conn, e.topo, nil)
+	defer p.closeChannel()
+	for i, want := range []int{0, 1, 0} {
+		if n, err := p.publishPending(context.Background()); n != want || err != nil {
+			t.Errorf("第 %d 次投递 = %d %v，应为 %d", i+1, n, err, want)
+		}
+	}
+	if d := get(t, ch, e.topo.Queue(kindThumb.Queue), 5*time.Second); string(d.Body) != "2" || e.outboxCount(t) != 1 {
+		t.Errorf("投递出去的 = %s，outbox 还有 %d 条", d.Body, e.outboxCount(t))
+	}
+	if got := p.skip(time.Now().Add(refusedRetry)); len(got) != 1 {
+		t.Errorf("过一会儿要再试：%q", got)
+	}
+}
+
 // sameJSON 按内容比较 JSON：MySQL 的 JSON 列取出时会重排格式（冒号后加空格、键重新排序）。
 func sameJSON(got []byte, want string) bool {
 	var a, b any

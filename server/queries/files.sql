@@ -38,6 +38,10 @@ WHERE id = ?;
 -- name: DeleteUpload :exec
 DELETE FROM upload_sessions WHERE id = ?;
 
+-- name: KeepBlob :exec
+-- 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
+UPDATE blobs SET orphaned_at = NULL WHERE sha256 = ? AND orphaned_at IS NOT NULL;
+
 -- name: GetBlobBySHA :one
 -- 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 SELECT * FROM blobs WHERE sha256 = ? FOR SHARE;
@@ -215,3 +219,58 @@ INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, spa
 SELECT f.blob_id, sqlc.arg(name), sqlc.arg(mime), 'user', sqlc.arg(uploader_id), 'space', sqlc.arg(space_id),
        sqlc.arg(bound_at), sqlc.arg(created_at)
 FROM files f WHERE f.id = sqlc.arg(id);
+
+-- name: GetExpiredFile :one
+-- 记录已按保留期删掉、所在消息还在的聊天文件：判断 user_id 原来能不能访问要用的。
+SELECT m.seq, m.recalled_at, cm.status, cm.joined_seq, cm.left_seq
+FROM expired_files x
+JOIN messages m ON m.id = x.msg_id AND m.conv_id = x.conv_id
+JOIN conversation_members cm ON cm.conv_id = x.conv_id AND cm.user_id = sqlc.arg(user_id)
+WHERE x.id = sqlc.arg(id);
+
+-- name: ExpiredUploads :many
+SELECT id FROM upload_sessions WHERE expires_at < ? LIMIT 500;
+
+-- name: DeleteExpiredUpload :exec
+DELETE FROM upload_sessions WHERE id = ? AND expires_at < ?;
+
+-- name: DeleteUnusedFiles :execrows
+-- 上传后一直没被用掉的文件记录，走 idx_files_unbound。
+DELETE FROM files WHERE bound_at IS NULL AND created_at < ? LIMIT 5000;
+
+-- name: RemovedStickerFiles :many
+-- 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
+SELECT f.id FROM files f
+WHERE f.purpose = 'sticker' AND f.bound_at < ? AND NOT EXISTS (SELECT 1 FROM user_stickers s WHERE s.file_id = f.id)
+LIMIT 5000;
+
+-- name: ClearOrphans :exec
+-- 又有文件记录引用的（秒传到同样的内容），不再当作没人引用。
+UPDATE blobs b JOIN files f ON f.blob_id = b.id SET b.orphaned_at = NULL WHERE b.orphaned_at IS NOT NULL;
+
+-- name: NewOrphans :many
+-- 编号在 after_id 之后、没有文件记录引用、还没记下的 blob。缩略图这类派生的没有 sha256，跟着原文件删，不算在内。
+SELECT b.id FROM blobs b
+WHERE b.id > sqlc.arg(after_id) AND b.sha256 IS NOT NULL AND b.orphaned_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM files f WHERE f.blob_id = b.id)
+ORDER BY b.id
+LIMIT ?;
+
+-- name: MarkOrphans :exec
+UPDATE blobs SET orphaned_at = ? WHERE id IN (sqlc.slice(ids));
+
+-- name: OldOrphans :many
+SELECT id FROM blobs WHERE orphaned_at <= ? ORDER BY orphaned_at LIMIT ?;
+
+-- name: LockOrphan :one
+-- 锁住再查有没有人引用：秒传要先拿共享锁（GetBlobBySHA），所以查过以后不会再有新的引用。
+SELECT size, thumb_blob_id, preview_blob_id, text_blob_id FROM blobs WHERE id = ? AND orphaned_at IS NOT NULL FOR UPDATE;
+
+-- name: BlobUsed :one
+SELECT EXISTS (SELECT 1 FROM files WHERE blob_id = ?) AS used;
+
+-- name: BlobsSize :one
+SELECT CAST(COALESCE(SUM(size), 0) AS SIGNED) FROM blobs WHERE id IN (sqlc.slice(ids));
+
+-- name: DeleteBlobs :exec
+DELETE FROM blobs WHERE id IN (sqlc.slice(ids));

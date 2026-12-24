@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 从全单位里找人：输入姓名、拼音、工号或部门检索，可以选多个；已禁用的账号不在通讯录里，不列出来。
+ * 从全单位里找人：输入姓名、拼音、工号或部门检索，可以选多个，single 时只选一个。
+ * 已禁用的账号不在通讯录里，不列出来；查操作日志这类要找离职人员的传 everyone。
  * 选项里只放检索到、还没选的人：已选的混在里面时，按回车会把他去掉，搜不到时也不提示。
  */
 import type { UserRef } from '@im/protocol'
@@ -9,7 +10,7 @@ import { searchUsers } from '../../api/org'
 import { failResult } from '../../components/common'
 import { useHighlight } from './highlight'
 
-withDefaults(defineProps<{ label: string; placeholder?: string; max?: number }>(), { placeholder: '输入姓名或工号，可选多人', max: 0 })
+const props = withDefaults(defineProps<{ label: string; placeholder?: string; max?: number; single?: boolean; everyone?: boolean }>(), { placeholder: '输入姓名或工号，可选多人', max: 0 })
 const picked = defineModel<UserRef[]>({ required: true })
 
 const loading = ref(false)
@@ -27,7 +28,10 @@ interface Choice {
 const hits = ref<Choice[]>([])
 const choice = (u: UserRef): Choice => ({ id: u.id, label: u.display_name })
 const known = computed(() => new Map([...picked.value, ...hits.value.flatMap((h) => h.user ?? [])].map((u) => [u.id, u])))
-const values = computed({ get: () => picked.value.map(choice), set: (v: Choice[]) => (picked.value = v.flatMap((c) => known.value.get(c.id) ?? [])) })
+const values = computed({
+  get: () => (props.single ? picked.value.map(choice)[0] : picked.value.map(choice)),
+  set: (v: Choice[] | Choice | undefined | '') => (picked.value = [v || []].flat().flatMap((c) => known.value.get(c.id) ?? [])), // 只选一个的，清空时是空值
+})
 const options = computed(() => hits.value.filter((h) => !picked.value.some((u) => u.id === h.id)))
 
 async function search(q: string): Promise<void> {
@@ -37,7 +41,9 @@ async function search(q: string): Promise<void> {
   try {
     const found = q.trim() ? await searchUsers(q.trim()) : []
     if (mine !== seq) return
-    hits.value = found.filter((h) => h.state !== 'disabled').map((h) => ({ ...choice(h.user), user: h.user, note: [h.username, ...h.depts.map((d) => d.name)].join(' · ') }))
+    hits.value = found
+      .filter((h) => props.everyone || h.state !== 'disabled')
+      .map((h) => ({ ...choice(h.user), user: h.user, note: [h.username, ...h.depts.map((d) => d.name), ...(h.state === 'disabled' ? ['已禁用'] : [])].join(' · ') }))
   } catch (e) {
     if (mine === seq) failResult(e)
   } finally {
@@ -51,7 +57,8 @@ async function search(q: string): Promise<void> {
     ref="select"
     v-model="values"
     value-key="id"
-    multiple
+    :multiple="!single"
+    :clearable="single"
     filterable
     remote
     :reserve-keyword="false"

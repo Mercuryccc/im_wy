@@ -61,3 +61,14 @@ func (q *Queries) PutSetting(ctx context.Context, arg PutSettingParams) error {
 	)
 	return err
 }
+
+const settingUpdated = `-- name: SettingUpdated :one
+SELECT updated_at FROM settings WHERE name = ?
+`
+
+func (q *Queries) SettingUpdated(ctx context.Context, name string) (time.Time, error) {
+	row := q.db.QueryRowContext(ctx, settingUpdated, name)
+	var updated_at time.Time
+	err := row.Scan(&updated_at)
+	return updated_at, err
+}

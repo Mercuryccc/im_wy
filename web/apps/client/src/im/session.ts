@@ -47,7 +47,7 @@ import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfe
 
 export type View = 'messages' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
-export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
+export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id), nameOf: (id) => nameOf(id), prefetch: !!desktopStore })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
 messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
 const POLICY_KEY = 'files.policy'
@@ -226,7 +226,8 @@ export const hasOlder = computed(() => meta.hasMore)
 const offs: Array<() => void> = []
 /** 每次打开会话递增；异步步骤回来时对不上就说明用户已经切走了。 */
 let openToken = 0
-let orgLoading = false
+/** 正在取通讯录的是第几次登录（engine.epoch）；没有在取是 undefined。 */
+let orgLoading: number | undefined
 let orgTimer: ReturnType<typeof setTimeout> | undefined
 const seenSystemSeq = new Map<number, number>()
 
@@ -275,10 +276,12 @@ export function start(): void {
 
 let adminLoaded = false
 function loadAdmin(): void {
+  const epoch = engine.epoch
   isAdmin.value = hasAdminRole(im.roles) // 服务器不可达时启动：先按上次的角色
   void im.api
     .me()
     .then((res) => {
+      if (epoch !== engine.epoch) return
       adminLoaded = true
       isAdmin.value = hasAdminRole(res.roles)
     })
@@ -323,6 +326,7 @@ export function stop(): void {
   idleReported = false
   stopDirect()
   engine.stop()
+  openToken += 1 // 还在路上的成员名单、已读不再写进来
   book.clear()
   presence.clear()
   meta.members = []
@@ -384,10 +388,17 @@ async function refreshConversations(): Promise<void> {
   if (activeConvId.value && !list.some((c) => c.id === activeConvId.value) && !activeDetail.value) void refreshConversation(activeConvId.value)
 }
 
+/** 本机已有的最早一条的序号。补传的消息序号大、时间早，会显示在最前面：不能用显示在最前的那条。 */
+function oldestSeq(list: StoredMessage[]): number | undefined {
+  return list.reduce<number | undefined>((min, m) => (m.seq !== undefined && (min === undefined || m.seq < min) ? m.seq : min), undefined)
+}
+
 export async function refreshConversation(convId: number): Promise<void> {
+  const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
     const conv = await im.convs.get(convId)
-    await engine.putConversation(conv)
+    if (epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里（下同）
+    await engine.putConversation(conv, since)
     if (activeConvId.value === convId) activeDetail.value = conv
     state.metaTick++
     await refreshConversations()
@@ -409,25 +420,26 @@ async function loadAiAppId(): Promise<void> {
 // ---- 通讯录 ----
 
 async function loadOrg(): Promise<void> {
-  if (orgLoading) return
-  orgLoading = true
+  const epoch = engine.epoch
+  if (orgLoading === epoch) return
+  orgLoading = epoch
   try {
     const before = book.version
     const res = await im.org.sync(before)
+    if (epoch !== engine.epoch) return
     book.apply(res)
-    try {
-      book.setMe(await im.org.me())
-    } catch {
-      /* 本人资料取不到时用同步结果里的 */
-    }
+    // 本人资料取不到时用同步结果里的
+    const mine = await im.org.me().catch(() => undefined)
+    if (epoch !== engine.epoch) return
+    if (mine) book.setMe(mine)
     if (desktopStore && book.version !== before) void engine.store.putMeta(ORG_BOOK_KEY, book.dump())
     state.orgReady = true
     state.orgFailed = false
   } catch {
-    state.orgFailed = true
+    if (epoch === engine.epoch) state.orgFailed = true
   } finally {
     state.bookTick++
-    orgLoading = false
+    if (orgLoading === epoch) orgLoading = undefined
   }
 }
 
@@ -487,15 +499,36 @@ function activate(convId: number): Promise<void> {
       // 断线的横幅上已经写了；连接还在的要说出来，不然空白的聊天区像是没有聊过
       if (error && token === openToken && isConnected(im.state)) {
         pullFailed = true
-        toast(activeMessages.value.length ? '最新的消息没有取到，再点一次这个会话重试' : '消息没有取到，再点一次这个会话重试', 'bad', 4000)
+        // 已经去了别的页面的不说：那里没有“这个会话”，回到消息页会重新拉
+        if (view.value === 'messages') toast(activeMessages.value.length ? '最新的消息没有取到，再点一次这个会话重试' : '消息没有取到，再点一次这个会话重试', 'bad', 4000)
       }
     }
     if (token !== openToken) return
+    if (!pullFailed) void clearStaleMention(convId, token)
     const conv = activeDetail.value
     if (conv && isConvActive(conv)) void loadConversationMeta(convId, token)
     void refreshConversation(convId)
   })()
   return activation
+}
+
+/**
+ * @本人的消息过了保留期已经删掉，剩下的只有入群、撤回这类提示时，屏幕上没有能报已读的消息，列表里的“[有人@我]”一直消不掉：
+ * 确认整个会话里都没有普通消息了，就按最大序号报一次已读。
+ */
+async function clearStaleMention(convId: number, token: number): Promise<void> {
+  const looking = () => token === openToken && view.value === 'messages' && document.visibilityState === 'visible' && isConnected(im.state)
+  const readable = (list: StoredMessage[]) => list.some((m) => m.seq !== undefined && m.kind !== 'system' && !m.recalled)
+  const conv = await engine.getConversation(convId)
+  if (!conv || !looking() || (conv.mention_seq ?? 0) <= (conv.read_seq ?? 0) || readable(activeMessages.value)) return
+  try {
+    // 从最大序号往前查：刚对过账的会话，新消息可能还没拉到，屏幕上看不到不等于没有
+    const res = await im.convs.history(convId, { before_seq: conv.max_seq + 1, limit: 200 })
+    if (!looking() || res.has_more || readable(res.items as StoredMessage[]) || readable(activeMessages.value)) return
+    await engine.markReadNow(convId, conv.max_seq)
+  } catch {
+    // 没取到就不报：下次打开再看
+  }
 }
 
 /** 重新取这些卡片的最新内容（一次最多 50 个）。 */
@@ -560,10 +593,12 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
 /** 从通讯录发起单聊：先取或建会话，加入列表后打开。 */
 export async function openDirect(userId: number): Promise<void> {
   if (serverDown.value) return openLocal((c) => c.peer_user?.id === userId, '还没有和对方聊过，服务器恢复后才能发起')
+  const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
     const conv = await im.convs.direct({ user_id: userId })
+    if (epoch !== engine.epoch) return
     if (conv.peer_user) extraNames.set(conv.peer_user.id, conv.peer_user.display_name)
-    await engine.putConversation(conv)
+    await engine.putConversation(conv, since)
     await openConversation(conv.id)
   } catch (e) {
     toastError(e, '无法发起单聊')
@@ -589,9 +624,11 @@ async function openLocal(match: (c: StoredConversation) => boolean, missing: str
 
 export async function openSelfConv(): Promise<void> {
   if (serverDown.value) return openLocal((c) => c.type === 'self', '服务器恢复后才能打开文件传输助手')
+  const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
     const conv = await im.convs.selfConv()
-    await engine.putConversation(conv)
+    if (epoch !== engine.epoch) return
+    await engine.putConversation(conv, since)
     await openConversation(conv.id)
   } catch (e) {
     toastError(e, '打不开文件传输助手')
@@ -740,7 +777,11 @@ function onRemind(evt: RemindEvent): void {
 
 async function patchSettings(convId: number, req: { pinned?: boolean; muted?: boolean; hidden?: boolean }): Promise<void> {
   if (blockedOffline()) return
-  const res = await im.convs.settings(convId, req)
+  const epoch = engine.epoch
+  const res = await im.convs.settings(convId, req).catch((e: unknown) => {
+    if (epoch === engine.epoch) throw e
+  })
+  if (!res || epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里，提示也不弹给下一个人（下同）
   engine.applyLocalConvSettings(convId, { pinned: res.pinned, muted: res.muted, hidden_seq: res.hidden_seq })
   await refreshConversations()
   if (activeConvId.value === convId) activeDetail.value = await engine.store.getConversation(convId)
@@ -775,12 +816,15 @@ export async function hideConversation(convId: number): Promise<void> {
 
 async function mutateConversation(convId: number, run: () => Promise<unknown>, fallback: string): Promise<boolean> {
   if (blockedOffline()) return false
+  const epoch = engine.epoch
   try {
     await run()
+    if (epoch !== engine.epoch) return false
     await refreshConversation(convId)
     if (activeConvId.value === convId) void loadConversationMeta(convId, openToken)
     return true
   } catch (e) {
+    if (epoch !== engine.epoch) return false
     toastError(e, fallback)
     return false
   }
@@ -827,13 +871,16 @@ export function dissolveGroup(convId: number): Promise<boolean> {
 
 /** 改本人的个性签名、分机；保存后通讯录里的本人资料以返回值为准。 */
 export async function saveProfile(req: OrgUpdateMeRequest): Promise<boolean> {
+  const epoch = engine.epoch
   try {
     const contact = await im.org.updateMe(req)
+    if (epoch !== engine.epoch) return false
     book.setMe(contact)
     state.bookTick++
     toast('已保存', 'ok')
     return true
   } catch (e) {
+    if (epoch !== engine.epoch) return false
     toastError(e, '没有保存')
     return false
   }
@@ -841,14 +888,17 @@ export async function saveProfile(req: OrgUpdateMeRequest): Promise<boolean> {
 
 /** 换头像（图片已裁好，见 im/avatar.ts）；成功后本人资料里的头像版本以返回值为准，其他终端随 org_changed 更新。 */
 export async function uploadMyAvatar(image: Blob): Promise<boolean> {
+  const epoch = engine.epoch
   try {
     const res = await im.org.uploadAvatar(image)
+    if (epoch !== engine.epoch) return false
     const me = book.me
     if (me) book.setMe({ ...me, avatar_ver: res.avatar_ver })
     state.bookTick++
     toast('头像已更换', 'ok')
     return true
   } catch (e) {
+    if (epoch !== engine.epoch) return false
     if (e instanceof ApiError && e.code === 'payload_too_large') toast('头像图片太大，换一张试试', 'bad', 4000)
     else if (e instanceof ApiError && e.code === 'invalid_request') toast('这张图片不能做头像，换一张试试', 'bad', 4000)
     else if (e instanceof ApiError && e.code === 'rate_limited') toast('更换太频繁，请稍后再试', 'bad', 4000)
@@ -886,8 +936,10 @@ export async function logout(): Promise<void> {
 }
 
 export async function createGroup(name: string | undefined, userIds: number[]): Promise<StoredConversation | undefined> {
+  const epoch = engine.epoch
   try {
     const conv = await im.convs.createGroup({ name: name?.trim() || undefined, user_ids: userIds })
+    if (epoch !== engine.epoch) return undefined
     await refreshConversations()
     await openConversation(conv.id)
     return conv
@@ -937,25 +989,28 @@ export async function recall(convId: number, msgId: string): Promise<void> {
   }
 }
 
-/** 向上翻历史：取比本地最早一条更早的消息；翻到加入位置或保留期截止处为止。返回是否还有更早的。 */
+/** 向上翻历史：取比本地最早一条更早的消息；翻到加入位置或保留期截止处为止。返回是否取到了（没连上、没取到时还能再翻）。 */
 export async function loadOlder(): Promise<boolean> {
   const convId = activeConvId.value
-  if (!convId || !meta.hasMore) return false
+  if (!convId || !meta.hasMore || !isConnected(im.state)) return false
+  const epoch = engine.epoch
   const conv = await engine.store.getConversation(convId)
-  const first = activeMessages.value.find((m) => m.seq !== undefined)
-  const before = first?.seq ?? ((conv?.max_seq ?? 0) + 1)
+  const before = oldestSeq(activeMessages.value) ?? (conv?.max_seq ?? 0) + 1
   if (before - 1 <= (conv?.joined_seq ?? 0)) {
     meta.hasMore = false
-    return false
+    return true
   }
+  const here = () => epoch === engine.epoch && activeConvId.value === convId
   try {
     const res = await im.convs.history(convId, { before_seq: before, limit: 50 })
+    if (epoch !== engine.epoch) return false
     await engine.putHistory(res.items as StoredMessage[])
+    const list = await engine.listMessages(convId)
+    if (!here()) return false
     meta.hasMore = res.has_more
-    if (activeConvId.value === convId) activeMessages.value = await engine.listMessages(convId)
-    return res.has_more
+    activeMessages.value = list
+    return true
   } catch {
-    meta.hasMore = false
     return false
   }
 }
@@ -971,44 +1026,72 @@ export async function remindUnread(msgId: string, userIds?: number[]): Promise<v
   }
 }
 
+/** 第几次跳转：只有最后点的那一次能动画面、弹提示。 */
+let locating = 0
+
 /** 跳到某条消息（搜索结果、提醒未读、引用回复）：不在本地时把从它到已有消息之间的历史取回来，中间不留缺口。 */
 export async function locateMessage(convId: number, seq?: number, msgId?: string): Promise<void> {
+  const epoch = engine.epoch
+  const mine = ++locating
   await openConversation(convId)
-  if (seq !== undefined && !activeMessages.value.some((m) => m.id === msgId)) await loadUntil(convId, seq)
-  if (activeConvId.value !== convId || (!msgId && seq === undefined)) return
+  if (!msgId && seq === undefined) return
+  const here = () => mine === locating && epoch === engine.epoch && activeConvId.value === convId && view.value === 'messages'
   // 刚推送来的可能已经入库、还没显示：按本机存着的找
-  const list = await engine.listMessages(convId)
-  if (activeConvId.value !== convId) return
-  const found = list.find((m) => (msgId ? m.id === msgId : m.seq === seq))
-  if (found) {
+  const jump = async () => {
+    const list = await engine.listMessages(convId)
+    const found = list.find((m) => (msgId ? m.id === msgId : m.seq === seq))
+    if (!found || !here()) return false
     activeMessages.value = list
     locateTarget.value = { key: found.id, seq: seq ?? 0 }
-    return
+    return true
   }
+  if (await jump()) return
+  if (here()) await activation // 会话已经开着、还在加载：等它取完再找
+  if (!here() || (await jump()) || !here()) return
+  const stop = seq === undefined ? 'end' : await loadUntil(convId, seq, here)
+  if (!here() || (await jump()) || !here()) return
   locateTarget.value = undefined
-  if (!pullFailed) toast('没有找到这条消息', 'warn') // 补拉失败的已经提示过
+  if (!isConnected(im.state)) toast('正在连接服务器，恢复后再试', 'warn')
+  else if (pullFailed) return // 打开会话时已经提示过
+  else if (stop === 'failed') toast('这条消息没有取到，请再试一次', 'bad')
+  else if (stop === 'far') toast('这条消息比较早，还没有翻到，再点一次继续找', 'warn')
+  else toast('没有找到这条消息', 'warn')
 }
 
 /**
- * 打开的会话只有最近一页时，把比本地最早一条更早、直到 seq 的历史取回来（每次一页 200 条，最多 10 页）。
- * 用户已经切到别的会话、没有更早的、或者取失败了就停下。
+ * 打开的会话只有最近一页时，把比本地最早一条更早、直到 seq 的历史取回来（每次一页 200 条，最多 10 页）；
+ * 比本机拉到的还新（断线期间来的，对账还没成功）时先补拉。here 为 false 说明用户切走了、又点了别的，停下。
+ * 返回停下的原因：end 已经取到 seq、没有更早的了，或停下了；failed 没取到；far 取满 10 页还没到。
  */
-async function loadUntil(convId: number, seq: number): Promise<void> {
-  for (let page = 0; page < 10; page++) {
-    const first = activeMessages.value.find((m) => m.seq !== undefined)
-    const firstSeq = first?.seq
-    if (firstSeq === undefined || firstSeq <= seq) return
+async function loadUntil(convId: number, seq: number, here: () => boolean): Promise<'end' | 'failed' | 'far'> {
+  const epoch = engine.epoch
+  if (isConnected(im.state) && seq > ((await engine.store.getLocalMaxSeq(convId)) ?? 0)) {
     try {
-      const res = await im.convs.history(convId, { before_seq: firstSeq, limit: 200 })
-      if (activeConvId.value !== convId || !res.items.length) return
-      await engine.putHistory(res.items as StoredMessage[])
-      activeMessages.value = await engine.listMessages(convId)
-      meta.hasMore = res.has_more
-      if (res.items[0]?.seq === firstSeq) return
+      await engine.catchUp(convId)
     } catch {
-      return
+      return 'failed'
+    }
+    if (here()) pullFailed = false
+    return 'end'
+  }
+  if (!here()) return 'end'
+  for (let page = 0; page < 10; page++) {
+    const before = oldestSeq(activeMessages.value)
+    if (before === undefined || before <= seq) return 'end'
+    try {
+      const res = await im.convs.history(convId, { before_seq: before, limit: 200 })
+      if (epoch !== engine.epoch || !res.items.length) return 'end'
+      await engine.putHistory(res.items as StoredMessage[])
+      const list = await engine.listMessages(convId)
+      if (!here()) return 'end'
+      activeMessages.value = list
+      meta.hasMore = res.has_more
+      if (!res.has_more) return 'end'
+    } catch {
+      return 'failed'
     }
   }
+  return (oldestSeq(activeMessages.value) ?? 0) <= seq ? 'end' : 'far'
 }
 
 // ---- 搜索（搜索界面交付项）----

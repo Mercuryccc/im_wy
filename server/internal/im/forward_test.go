@@ -158,4 +158,11 @@ func TestForward(t *testing.T) {
 			t.Errorf("POST forward %s = %d %s", tc.body, w.Code, w.Body.String())
 		}
 	}
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
+	_, err = fwd(1, g, 7, "each", ids(2), direct.ID)
+	wantCode(t, err, protocol.CodeRateLimited)
+	if deny.got != "conv.forward 1 20 次 / 1m0s" {
+		t.Errorf("转发的限额 = %s", deny.got)
+	}
 }

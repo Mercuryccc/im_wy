@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 )
@@ -138,7 +139,7 @@ func (s *Service) Avatar(ctx context.Context, viewerID, userID int64) ([]byte, s
 func (h *Handler) registerAvatar(g *gin.RouterGroup, byUser func(*gin.Context) string) {
 	write := h.rl.By(limitAvatarWrite, byUser)
 	g.GET("/users/:user_id/avatar", h.rl.By(limitAvatarRead, byUser), h.avatar)
-	g.PUT("/me/avatar", write, h.putAvatar)
+	g.PUT("/me/avatar", httpapi.BodyWithin(httpapi.UploadTimeout), write, h.putAvatar)
 	g.DELETE("/me/avatar", write, func(c *gin.Context) {
 		resp, err := h.svc.DeleteAvatar(c.Request.Context(), h.userID(c))
 		h.reply(c, resp, err)

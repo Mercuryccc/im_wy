@@ -103,6 +103,15 @@ func (q *Queries) DeleteOutbox(ctx context.Context, ids []int64) error {
 	return err
 }
 
+const deleteTaskDone = `-- name: DeleteTaskDone :exec
+DELETE FROM task_done WHERE task_id = ?
+`
+
+func (q *Queries) DeleteTaskDone(ctx context.Context, taskID []byte) error {
+	_, err := q.db.ExecContext(ctx, deleteTaskDone, taskID)
+	return err
+}
+
 const deleteTaskDoneBefore = `-- name: DeleteTaskDoneBefore :execrows
 DELETE FROM task_done WHERE done_at < ? LIMIT 5000
 `
@@ -113,6 +122,22 @@ func (q *Queries) DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const failJobRun = `-- name: FailJobRun :exec
+UPDATE job_runs SET status = 'failed', finished_at = ?, progress = NULL, error = ? WHERE id = ? AND status = 'running'
+`
+
+type FailJobRunParams struct {
+	FinishedAt sql.NullTime
+	Error      string
+	ID         int64
+}
+
+// 任务进了死信，这次运行不会再有结果。
+func (q *Queries) FailJobRun(ctx context.Context, arg FailJobRunParams) error {
+	_, err := q.db.ExecContext(ctx, failJobRun, arg.FinishedAt, arg.Error, arg.ID)
+	return err
 }
 
 const finishJobRun = `-- name: FinishJobRun :exec
@@ -166,7 +191,7 @@ func (q *Queries) GetJobRun(ctx context.Context, id int64) (JobRun, error) {
 	return i, err
 }
 
-const insertDeadTask = `-- name: InsertDeadTask :exec
+const insertDeadTask = `-- name: InsertDeadTask :execrows
 INSERT IGNORE INTO dead_tasks (queue, task_kind, task_id, payload, summary, attempts, last_error, first_failed_at, dead_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
@@ -183,8 +208,8 @@ type InsertDeadTaskParams struct {
 	DeadAt        time.Time
 }
 
-func (q *Queries) InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error {
-	_, err := q.db.ExecContext(ctx, insertDeadTask,
+func (q *Queries) InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertDeadTask,
 		arg.Queue,
 		arg.TaskKind,
 		arg.TaskID,
@@ -195,7 +220,10 @@ func (q *Queries) InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) 
 		arg.FirstFailedAt,
 		arg.DeadAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const insertJobRun = `-- name: InsertJobRun :execlastid
@@ -366,14 +394,32 @@ func (q *Queries) LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDea
 const lockOutboxBatch = `-- name: LockOutboxBatch :many
 SELECT id, task_id, queue, kind, payload, created_at
 FROM outbox
+WHERE queue NOT IN (/*SLICE:skip*/?)
 ORDER BY id
 LIMIT ?
 FOR UPDATE SKIP LOCKED
 `
 
+type LockOutboxBatchParams struct {
+	Skip  []string
+	Limit int32
+}
+
 // 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
-func (q *Queries) LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error) {
-	rows, err := q.db.QueryContext(ctx, lockOutboxBatch, limit)
+// skip 是建不了的队列，不能为空列表（NOT IN (NULL) 一条都取不到）。
+func (q *Queries) LockOutboxBatch(ctx context.Context, arg LockOutboxBatchParams) ([]Outbox, error) {
+	query := lockOutboxBatch
+	var queryParams []interface{}
+	if len(arg.Skip) > 0 {
+		for _, v := range arg.Skip {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:skip*/?", strings.Repeat(",?", len(arg.Skip))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:skip*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -500,6 +546,52 @@ func (q *Queries) OldestOutbox(ctx context.Context) (time.Time, error) {
 	return created_at, err
 }
 
+const oldestOutboxByQueue = `-- name: OldestOutboxByQueue :many
+SELECT queue, CAST(MIN(created_at) AS DATETIME(3)) AS created_at FROM outbox GROUP BY queue
+`
+
+type OldestOutboxByQueueRow struct {
+	Queue     string
+	CreatedAt time.Time
+}
+
+// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
+func (q *Queries) OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error) {
+	rows, err := q.db.QueryContext(ctx, oldestOutboxByQueue)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OldestOutboxByQueueRow
+	for rows.Next() {
+		var i OldestOutboxByQueueRow
+		if err := rows.Scan(&i.Queue, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reopenJobRun = `-- name: ReopenJobRun :execrows
+UPDATE job_runs SET status = 'running', finished_at = NULL, error = '' WHERE id = ? AND status = 'failed'
+`
+
+// 死信重新投递，接着运行。
+func (q *Queries) ReopenJobRun(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reopenJobRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const runningJob = `-- name: RunningJob :one
 SELECT id FROM job_runs WHERE kind = ? AND status = 'running' ORDER BY id DESC LIMIT 1
 `
@@ -523,6 +615,20 @@ type SetJobRunProgressParams struct {
 
 func (q *Queries) SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error {
 	_, err := q.db.ExecContext(ctx, setJobRunProgress, arg.Progress, arg.ID)
+	return err
+}
+
+const setJobRunStats = `-- name: SetJobRunStats :exec
+UPDATE job_runs SET stats = ? WHERE id = ? AND status = 'running'
+`
+
+type SetJobRunStatsParams struct {
+	Stats json.RawMessage
+	ID    int64
+}
+
+func (q *Queries) SetJobRunStats(ctx context.Context, arg SetJobRunStatsParams) error {
+	_, err := q.db.ExecContext(ctx, setJobRunStats, arg.Stats, arg.ID)
 	return err
 }
 

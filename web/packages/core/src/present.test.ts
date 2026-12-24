@@ -81,6 +81,7 @@ describe('会话标题与摘要', () => {
 describe('时间格式', () => {
   it('会话列表：今天显示时刻，昨天、本周显示星期，更早显示日期', () => {
     const clock = (h: number, m: number) => new Date(2027, 0, 11, h, m).getTime()
+    expect(formatListTime(0)).toBe('')
     expect(formatListTime(clock(10, 42), T0)).toBe('10:42')
     expect(formatListTime(clock(23, 59), T0)).toBe('23:59')
     expect(formatListTime(new Date(2027, 0, 10, 22, 3).getTime(), T0)).toBe('昨天')

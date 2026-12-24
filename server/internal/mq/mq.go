@@ -27,8 +27,11 @@ type Conn struct {
 	closed bool
 }
 
-// ErrClosed 是 Conn 已关闭。
-var ErrClosed = errors.New("mq: 连接已关闭")
+// ErrClosed 是 Conn 已关闭；ErrURL 是地址写错了，不带原来的错误：它会把整个地址连同密码写进日志。
+var (
+	ErrClosed = errors.New("mq: 连接已关闭")
+	ErrURL    = errors.New("RabbitMQ 地址的格式不对，应为 amqp://用户:密码@主机:5672/，密码里的特殊字符要写成 %XX")
+)
 
 // New 返回 Conn；name 是在 RabbitMQ 管理界面里显示的连接名（如 im-server、im-worker）。不在这里连接：
 // RabbitMQ 暂时不可用时，im-server 照常启动，由就绪检查报告不可用。
@@ -45,6 +48,9 @@ func (c *Conn) Get(ctx context.Context) (*amqp.Connection, error) {
 	}
 	if c.conn != nil && !c.conn.IsClosed() {
 		return c.conn, nil
+	}
+	if _, err := amqp.ParseURI(c.url); err != nil {
+		return nil, ErrURL
 	}
 	type result struct {
 		conn *amqp.Connection
@@ -94,7 +100,7 @@ func (c *Conn) Ping(ctx context.Context) error {
 	return ch.Close()
 }
 
-// Close 关闭连接，之后 Get 返回 ErrClosed。
+// Close 关闭连接，之后 Get 返回 ErrClosed。RabbitMQ 不回应时最多等 dialTimeout。
 func (c *Conn) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -102,5 +108,5 @@ func (c *Conn) Close() error {
 	if c.conn == nil || c.conn.IsClosed() {
 		return nil
 	}
-	return c.conn.Close()
+	return c.conn.CloseDeadline(time.Now().Add(dialTimeout))
 }
