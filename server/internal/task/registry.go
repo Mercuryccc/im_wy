@@ -53,6 +53,11 @@ type permanentError struct{ err error }
 func (e permanentError) Error() string { return e.err.Error() }
 func (e permanentError) Unwrap() error { return e.err }
 
+// GivesUp 表示这次以 err 失败后不再自动重试，要进死信了。
+func (t *Task) GivesUp(err error) bool {
+	return isPermanent(err) || t.Attempts >= len(DefaultTopology().Delays)
+}
+
 // Permanent 标记重试也不会成功的错误（例如任务内容不合法），任务直接进死信。
 func Permanent(err error) error { return permanentError{err} }
 

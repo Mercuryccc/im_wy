@@ -29,6 +29,7 @@ type Config struct {
 	Accounts Accounts
 	KV       KV
 	Auditor  auth.Auditor
+	Notices  *http.Client     // 发退出通知用，见 NoticeClient；只有 im-worker 需要
 	Now      func() time.Time // 可空
 	Log      *slog.Logger     // 可空
 }

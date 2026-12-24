@@ -111,7 +111,7 @@ func (s *Sessions) open(ctx context.Context, q *db.Queries, l login) (cookie str
 		}
 		return l.cookie, old, nil, q.RenewSSOSession(ctx, db.RenewSSOSessionParams{AuthAt: old.authAt, ExpiresAt: old.expiresAt, LastSeenAt: l.at, DeviceID: device, ID: old.id})
 	case old != nil:
-		if err := q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(l.at), ID: old.id}); err != nil {
+		if err := s.revoke(ctx, q, old, l.at); err != nil {
 			return "", nil, nil, err
 		}
 		ended = append(ended, old)
@@ -164,11 +164,11 @@ func (s *Sessions) endCookie(ctx context.Context, q *db.Queries, cookie string, 
 	if err != nil || sess == nil {
 		return nil, err
 	}
-	return sess, q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(at), ID: sess.id})
+	return sess, s.revoke(ctx, q, sess, at)
 }
 
 // endUser 结束一个账号记在 devices 这些终端下的会话，devices 为 nil 时结束全部，返回结束了的有效会话。
-// 空闲超时的也一起作废，免得以后放宽空闲超时又能用；但它们本来就失效了，不算在结果里。
+// 空闲超时的也一起作废，免得以后放宽空闲超时又能用；但它们本来就失效了，不算在结果里，也不发退出通知。
 func (s *Sessions) endUser(ctx context.Context, q *db.Queries, userID int64, devices []string, at time.Time) ([]*session, error) {
 	rows, err := q.LockUserSSOSessions(ctx, db.LockUserSSOSessionsParams{UserID: userID, ExpiresAt: at})
 	if err != nil {
@@ -183,11 +183,14 @@ func (s *Sessions) endUser(ctx context.Context, q *db.Queries, userID int64, dev
 		if err != nil {
 			return nil, err
 		}
-		if err := q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(at), ID: r.ID}); err != nil {
-			return nil, err
-		}
-		if sess != nil {
+		if sess == nil {
+			err = q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(at), ID: r.ID})
+		} else {
+			err = s.revoke(ctx, q, sess, at)
 			out = append(out, sess)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	return out, nil

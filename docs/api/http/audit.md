@@ -69,7 +69,7 @@
 | `system` | 服务端自动任务 | 自动任务 |
 | `ops` | 服务器上的 imctl，`detail.os_user` 为系统账号 | 运维 |
 
-`target` 的类型：`user`、`dept`、`device`、`conv`、`msg`（`<conv_id>:<seq>`）、`file`、`space`、`notice`、`app`、`robot`、`registration`、`import`、`visibility_rule`、`backup`、`settings`（如 `settings:login`）、`ai_provider`、`space_entry`（文件库的文件或文件夹）、`notice_draft` 等，新类型由各模块在自己的文档里注明。
+`target` 的类型：`user`、`dept`、`device`、`conv`、`msg`（`<conv_id>:<seq>`）、`file`、`space`、`notice`、`app`、`robot`、`registration`、`import`、`visibility_rule`、`backup`、`settings`（如 `settings:login`）、`ai_provider`、`sso_notice`（一条单点退出通知）、`space_entry`（文件库的文件或文件夹）、`notice_draft` 等，新类型由各模块在自己的文档里注明。
 
 ### GET /api/v1/audit/logs
 

@@ -295,7 +295,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		if index != nil {
 			indexer = search.NewIndexer(db, index, fileSvc, orgSvc, slog.Default())
 		}
-		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), sso.NewCleaner(db, auditLog), indexer)
+		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), ssoSvc, indexer)
 		topo := task.DefaultTopology()
 		// RabbitMQ 的内存或磁盘不足时不再读发布过消息的连接；看队列另用一条只查看的，这时仍看得到积压
 		statsMQ := mq.New(cfg.RabbitMQURL, "im-server-monitor")
@@ -490,7 +490,7 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 
 // tasks 返回异步任务和定时任务的登记表。im-server（列出队列和定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
-func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, sessions *sso.Cleaner, indexer *search.Indexer) *task.Registry {
+func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, signOn *sso.Service, indexer *search.Indexer) *task.Registry {
 	reg := task.NewRegistry()
 	chain.RegisterTasks(reg)
 	admins.RegisterTasks(reg)
@@ -498,7 +498,7 @@ func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, ch
 	spaces.RegisterTasks(reg)
 	cards.RegisterTasks(reg)
 	cleaner.RegisterTasks(reg)
-	sessions.RegisterTasks(reg)
+	signOn.RegisterTasks(reg)
 	if indexer != nil {
 		indexer.RegisterTasks(reg)
 	}
@@ -565,8 +565,17 @@ func worker(ctx context.Context, cfg config.Config) error {
 	// 导入人员：只用到写库和生成初始密码的部分，通知和日志由 im-server 做。
 	adminSvc := admin.New(admin.Config{DB: db, Org: orgCache, Settings: params, Sealer: disk.KEK(),
 		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(db), Settings: params})})
+	root, issuer, err := ca.Public(cfg.DataDir, cfg.HTTPSAddr)
+	if err != nil {
+		log.Warn("读不到内网证书：退出通知只信任系统里的证书，没有设 IM_SSO_ISSUER 时发不了 OIDC 的退出通知", "err", err)
+	}
+	if cfg.SSOIssuer != "" {
+		issuer = cfg.SSOIssuer
+	}
+	// 只用到发退出通知和清理会话的部分。
+	signOn := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Auditor: auditLog, Notices: sso.NoticeClient(root), Log: log})
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
-		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, sso.NewCleaner(db, auditLog), indexer)
+		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, signOn, indexer)
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {
