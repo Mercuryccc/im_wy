@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"crypto/x509"
 	"net"
 	"net/http"
 	"slices"
@@ -25,11 +26,15 @@ func (a *Authority) Address(r *http.Request) string {
 
 // PublicAddress 返回服务器地址，没有请求可以参照时用：证书里的第一个主机名，加上 HTTPS 监听的端口。
 func (a *Authority) PublicAddress(httpsAddr string) string {
+	return publicAddress(a.server.Load().Leaf, httpsAddr)
+}
+
+func publicAddress(server *x509.Certificate, httpsAddr string) string {
 	_, port, _ := net.SplitHostPort(httpsAddr)
 	if port == "443" {
 		port = ""
 	}
-	return address(hostsOf(a.server.Load().Leaf)[0], port)
+	return address(hostsOf(server)[0], port)
 }
 
 func address(host, port string) string {

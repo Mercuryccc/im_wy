@@ -1,6 +1,6 @@
 # 统一认证（OIDC、CAS、单点退出、统一登录页、工作台免密打开）
 
-**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize`、`/oauth2/token`、`/oauth2/userinfo` 、统一登录页的两个接口、`/cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate`、`/cas/logout`、`/sso/workbench` 和「单点退出 · 触发」的各种情况已实现（`server/internal/sso`；退出通知还没有，工作台的登录码由「工作台 · 工作台应用列表与免密打开」签发），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
+**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize`、`/oauth2/token`、`/oauth2/userinfo`、统一登录页的两个接口、`/cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate`、`/cas/logout`、`/sso/workbench` 和「单点退出」已实现（`server/internal/sso`；工作台的登录码由「工作台 · 工作台应用列表与免密打开」签发），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
 
 - 依据：技术设计「统一认证」「应用与凭证」「工作台应用入口」「安全与审计」「数据模型」（apps、sso\_sessions；授权码和票据存 Redis）「网络与端口」（出站到单点退出地址），需求「开放平台与第三方对接 · 统一认证」「开放平台与第三方对接 · 工作台应用」「安全 · 第三方接入」，原型 Login（从接入系统跳转来的状态）、AdminDirSync、AdminApps、Workbench。
 - 接入系统在后台“应用与机器人”登记为勾选了“单点登录”的应用，统一认证的设置（会话时长、单点退出开关、免密打开开关、签名密钥）见 [http/apps.md](http/apps.md)。
@@ -387,8 +387,9 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 ### 发往哪里
 
-- 只发往应用登记的**单点退出地址**（`logout_url`，必须是 `https://`）；没登记的接入系统不发。服务端不连接任何其他地址，不跟随重定向（技术设计「安全与审计」）。
-- 校验对方证书（信任内网根证书和操作系统证书库）；连接超时 5 秒。
+- 只发往应用登记的**单点退出地址**（`logout_url`，必须是 `https://`）；没登记的接入系统不发，停用的应用照样发（员工在那边可能还登录着）。服务端不连接任何其他地址，不跟随重定向（技术设计「安全与审计」）。
+- 校验对方证书（信任内网根证书和操作系统证书库）；连接超时 5 秒，一次请求最多 15 秒。
+- 会话在哪一刻结束，就按那一刻的设置和登记决定发给谁；发送时地址已改的，发到新地址，已去掉的不再发。
 - 对方返回 2xx 算成功；否则按 10 秒、1 分钟、5 分钟、30 分钟重试，仍失败进入死信队列，后台“调用记录”显示失败，可手动“立即重发”（[http/apps.md](http/apps.md)）。
 
 ### OIDC 后端退出通知
@@ -408,6 +409,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `sid` | 单点登录会话编号（同 id\_token） |
 | `events` | `{"http://schemas.openid.net/event/backchannel-logout": {}}` |
 
+- 每次重试都重新签发，`jti` 也换新的。
 - 退出令牌不含 `nonce`。接入系统按 `sid` 结束对应的本地登录。
 
 ### CAS 退出请求
@@ -566,7 +568,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 - 账号被停用后，它的单点登录会话立即失效。
 - 回跳地址：OIDC 完全相同比较；CAS 去掉查询参数后比较；都只允许 `https://`（待确认 1）。
 
-- 过期的会话由定时任务 `sso_sessions` 每天 05:00 删除（[http/monitor.md](http/monitor.md#定时任务)），`stats` 的键是 `sessions_deleted`；只删记录，不发退出通知。
+- 过期满 7 天的会话由定时任务 `sso_sessions` 每天 05:00 删除（多留 7 天是因为重发 CAS 退出请求要用里面的票据）（[http/monitor.md](http/monitor.md#定时任务)），`stats` 的键是 `sessions_deleted`；只删记录，不发退出通知。
 
 ### 可用性
 
@@ -582,7 +584,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `sso.login` | 签发授权码或票据；统一登录页登录成功或失败；被拒绝（不在范围、账号停用、应用停用）；工作台免密打开 | 用户（工号不存在时记输入的工号）、应用、协议、方式（密码、已有会话、工作台）、IP、结果 |
 | `sso.code_exchange` | `/oauth2/token`、`/cas/*serviceValidate`；同一应用同一 IP 同样的失败 1 分钟只写一条，`client_id` 不存在时不写 | 应用、用户、IP、结果 |
 | `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
-| `sso.logout_notify` | 每个接入系统的退出通知（含重试） | 应用、用户、结果、尝试次数 |
+| `sso.logout_notify` | 每个接入系统的退出通知（`actor_role` 为 `system`），每试一次一条；同一条通知的几次 `target` 相同，都是 `sso_notice:<通知编号>` | 应用、用户、第几次、结果（`success`、`notify_retrying`、`notify_failed`）、对方返回的 HTTP 状态、耗时 |
 | `sso.session.cleanup` | 定时清理过期的单点登录会话（自动任务，`actor_role` 为 `system`）；没有要清理的不写 | 清理的会话数 |
 
 - 日志里不记密码、授权码、票据、令牌和 Cookie。

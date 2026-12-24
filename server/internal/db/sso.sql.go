@@ -9,8 +9,21 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 )
+
+const countLogoutNotices = `-- name: CountLogoutNotices :one
+SELECT COUNT(*) FROM audit_log WHERE target = ? AND action = 'sso.logout_notify'
+`
+
+// 一条退出通知（target 是 sso_notice:<任务 ID>）已经试过几次。
+func (q *Queries) CountLogoutNotices(ctx context.Context, target string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLogoutNotices, target)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
 
 const deleteExpiredSSOSessions = `-- name: DeleteExpiredSSOSessions :execrows
 DELETE FROM sso_sessions WHERE expires_at < ? LIMIT 5000
@@ -176,6 +189,43 @@ func (q *Queries) RevokeSSOSession(ctx context.Context, arg RevokeSSOSessionPara
 	return err
 }
 
+const sSOAppsWithLogoutURL = `-- name: SSOAppsWithLogoutURL :many
+SELECT id FROM apps WHERE id IN (/*SLICE:ids*/?) AND logout_url <> '' ORDER BY id
+`
+
+func (q *Queries) SSOAppsWithLogoutURL(ctx context.Context, ids []int64) ([]int64, error) {
+	query := sSOAppsWithLogoutURL
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sSOKeys = `-- name: SSOKeys :many
 
 SELECT kid, private_enc, created_at, expires_at FROM sso_keys WHERE expires_at IS NULL OR expires_at > ?
@@ -210,6 +260,44 @@ func (q *Queries) SSOKeys(ctx context.Context, expiresAt sql.NullTime) ([]SsoKey
 		return nil, err
 	}
 	return items, nil
+}
+
+const sSONotice = `-- name: SSONotice :one
+SELECT u.username, u.display_name, a.app_id, a.name AS app_name, a.sso_protocol, a.logout_url, COALESCE(s.apps, JSON_ARRAY()) AS session_apps
+FROM users u JOIN apps a ON a.id = ? LEFT JOIN sso_sessions s ON s.id = ?
+WHERE u.id = ?
+`
+
+type SSONoticeParams struct {
+	AppID     int64
+	SessionID []byte
+	UserID    int64
+}
+
+type SSONoticeRow struct {
+	Username    string
+	DisplayName string
+	AppID       string
+	AppName     string
+	SsoProtocol string
+	LogoutUrl   string
+	SessionApps json.RawMessage
+}
+
+// 发一条退出通知要用的内容。会话的记录已经清理时 session_apps 是空数组。
+func (q *Queries) SSONotice(ctx context.Context, arg SSONoticeParams) (SSONoticeRow, error) {
+	row := q.db.QueryRowContext(ctx, sSONotice, arg.AppID, arg.SessionID, arg.UserID)
+	var i SSONoticeRow
+	err := row.Scan(
+		&i.Username,
+		&i.DisplayName,
+		&i.AppID,
+		&i.AppName,
+		&i.SsoProtocol,
+		&i.LogoutUrl,
+		&i.SessionApps,
+	)
+	return i, err
 }
 
 const sSOSession = `-- name: SSOSession :one

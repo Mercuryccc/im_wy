@@ -177,11 +177,12 @@ func TestCleanup(t *testing.T) {
 	fresh, _, _ := e.open(t, login{userID: li, via: viaChat})
 	e.now = t0.Add(8*time.Hour + time.Second)
 	e.st.v.IdleTimeout = 24 * 3600
-	for _, want := range []int64{1, 0} {
+	for _, want := range []int64{0, 1, 0} {
 		res, err := c.run(t.Context(), nil)
 		if err != nil || res.Stats["sessions_deleted"] != want {
 			t.Errorf("清理 = %+v %v，应为 %d", res, err, want)
 		}
+		c.now = func() time.Time { return e.now.Add(7 * 24 * time.Hour) } // 过期满 7 天才删
 	}
 	e.alive(t, false, old)
 	e.alive(t, true, fresh)

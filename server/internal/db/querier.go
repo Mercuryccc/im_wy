@@ -70,6 +70,8 @@ type Querier interface {
 	CopyNoticeFile(ctx context.Context, arg CopyNoticeFileParams) (sql.Result, error)
 	// 保留期预估：早于截止时间上传的聊天文件记录数和总字节数（去重前）。
 	CountChatFilesBefore(ctx context.Context, createdAt time.Time) (CountChatFilesBeforeRow, error)
+	// 一条退出通知（target 是 sso_notice:<任务 ID>）已经试过几次。
+	CountLogoutNotices(ctx context.Context, target string) (int64, error)
 	CountMessages(ctx context.Context) (int64, error)
 	// 管理后台（internal/admin，docs/api/http/admin.md）。
 	// 保留期预估：早于截止时间的消息条数，走 idx_messages_created。
@@ -557,9 +559,12 @@ type Querier interface {
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
+	SSOAppsWithLogoutURL(ctx context.Context, ids []int64) ([]int64, error)
 	// 统一认证（server/internal/sso）。
 	// 还能验签的签名密钥，正在用的排第一。
 	SSOKeys(ctx context.Context, expiresAt sql.NullTime) ([]SsoKey, error)
+	// 发一条退出通知要用的内容。会话的记录已经清理时 session_apps 是空数组。
+	SSONotice(ctx context.Context, arg SSONoticeParams) (SSONoticeRow, error)
 	SSOSession(ctx context.Context, tokenHash []byte) (SSOSessionRow, error)
 	SSOSessionEnded(ctx context.Context, id []byte) (bool, error)
 	SSOUser(ctx context.Context, id int64) (SSOUserRow, error)

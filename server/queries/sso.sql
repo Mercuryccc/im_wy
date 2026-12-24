@@ -47,3 +47,16 @@ SELECT id FROM sessions WHERE device_id = ? AND user_id = ? AND revoked_at IS NU
 
 -- name: DeleteExpiredSSOSessions :execrows
 DELETE FROM sso_sessions WHERE expires_at < ? LIMIT 5000;
+
+-- name: SSOAppsWithLogoutURL :many
+SELECT id FROM apps WHERE id IN (sqlc.slice(ids)) AND logout_url <> '' ORDER BY id;
+
+-- name: SSONotice :one
+-- 发一条退出通知要用的内容。会话的记录已经清理时 session_apps 是空数组。
+SELECT u.username, u.display_name, a.app_id, a.name AS app_name, a.sso_protocol, a.logout_url, COALESCE(s.apps, JSON_ARRAY()) AS session_apps
+FROM users u JOIN apps a ON a.id = sqlc.arg(app_id) LEFT JOIN sso_sessions s ON s.id = sqlc.arg(session_id)
+WHERE u.id = sqlc.arg(user_id);
+
+-- name: CountLogoutNotices :one
+-- 一条退出通知（target 是 sso_notice:<任务 ID>）已经试过几次。
+SELECT COUNT(*) FROM audit_log WHERE target = ? AND action = 'sso.logout_notify';

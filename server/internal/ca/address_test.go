@@ -2,6 +2,7 @@ package ca
 
 import (
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -31,10 +32,16 @@ func TestAddress(t *testing.T) {
 // 没有请求可以参照时用证书里的第一个主机名，端口不是 443 时带上。
 func TestPublicAddress(t *testing.T) {
 	now := t0
-	a, _ := newAuthority(t, &now)
+	a, dir := newAuthority(t, &now)
 	for addr, want := range map[string]string{":443": "https://im.example.internal", "0.0.0.0:8443": "https://im.example.internal:8443"} {
 		if got := a.PublicAddress(addr); got != want {
 			t.Errorf("%s = %s，应为 %s", addr, got, want)
 		}
+		if root, got, err := Public(dir, addr); err != nil || got != want || !root.Equal(a.root) {
+			t.Errorf("Public(%s) = %s %v", addr, got, err)
+		}
+	}
+	if _, _, err := Public(t.TempDir(), ""); !errors.Is(err, ErrNotInitialized) {
+		t.Errorf("没有证书 = %v", err)
 	}
 }

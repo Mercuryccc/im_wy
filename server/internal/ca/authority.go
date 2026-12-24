@@ -60,6 +60,20 @@ func Open(dataDir string, now func() time.Time, log *slog.Logger) (*Authority, e
 	return a, nil
 }
 
+// Public 读出根证书和服务器地址（服务器证书里的第一个主机名加 httpsAddr 的端口），给 im-worker 用：不管续期，也不读 CA 的私钥。
+// 还没有生成过时返回 ErrNotInitialized。
+func Public(dataDir, httpsAddr string) (root *x509.Certificate, address string, err error) {
+	dir := caDir(dataDir)
+	if root, err = loadCert(dir, rootName); err != nil {
+		return nil, "", err
+	}
+	c, err := readServer(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	return root, publicAddress(c.Leaf, httpsAddr), nil
+}
+
 // refreshServer 从磁盘重新读服务器证书，剩余有效期不到 30 天时按原来的主机名和 IP 续期。
 func (a *Authority) refreshServer() error {
 	c, err := readServer(a.dir)

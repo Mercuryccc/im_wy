@@ -15,6 +15,9 @@ import (
 // jobSessions 是清理任务的 kind。
 const jobSessions = "sso_sessions"
 
+// keepExpired 是会话到期后记录再留多久：退出通知失败后，重发还要用到里面的票据。
+const keepExpired = 7 * 24 * time.Hour
+
 // Cleaner 每天删除过期的单点登录会话，在 im-worker 里运行。它们早就不能用了，删除只为腾出地方，不发退出通知。
 type Cleaner struct {
 	q     *db.Queries
@@ -34,7 +37,7 @@ func (c *Cleaner) RegisterTasks(reg *task.Registry) {
 
 func (c *Cleaner) run(ctx context.Context, _ *task.JobRun) (task.Result, error) {
 	var total int64
-	before := c.now().UTC()
+	before := c.now().UTC().Add(-keepExpired)
 	for {
 		n, err := c.q.DeleteExpiredSSOSessions(ctx, before)
 		total += n
