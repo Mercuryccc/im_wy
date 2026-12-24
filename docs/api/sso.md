@@ -299,7 +299,8 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | 有有效会话但不在范围内 | 302 到 `/login?sso_req=…`，显示“无权访问” |
 | 没有有效会话（`gateway=true` 除外），或 `renew=true` | 暂存登录请求，302 到 `/login?sso_req=…` |
 
-- `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节按不在白名单处理。
+- 按来源 IP 限每分钟 60 次，和 `/oauth2/authorize` 共用一个计数；超过时返回 429，不跳转。
+- `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节，或者暂存的内容超过 8 KB 时，按不在白名单处理。
 - 几个应用登记了同一个地址时，用其中能用 CAS 登录的那个。
 
 票据（ST）：`ST-` 加随机串，存 Redis，**5 分钟有效、只能用一次**，绑定 `service` 原文、用户和会话；签发即算一次单点登录（写操作日志）。
@@ -315,7 +316,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `renew` | 否 | `true` 时，只接受用户刚输入过密码签发的票据 |
 | `pgtUrl` | 否 | 不支持代理，忽略 |
 
-- 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败。
+- 应用设了 IP 白名单时，来源 IP 必须在白名单里，否则按 `INVALID_SERVICE` 失败；没设时不限来源。
 - 票据取出来就作废，后面的检查没通过时也要重新登录一次。
 - 响应 `Content-Type: application/xml; charset=utf-8`，HTTP 200（成功和失败都是 200，按 CAS 标准）。
 - `/cas/serviceValidate`（2.0）只返回 `cas:user`；`/cas/p3/serviceValidate`（3.0）另返回属性。`cas:user` 是工号（users.username）。

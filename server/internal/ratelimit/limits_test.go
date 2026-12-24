@@ -135,6 +135,7 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /client/files/im.apk", "", "同时 4 个 按 " + ip},
 		{"GET /oauth2/authorize", "", "60 次 / 1m0s 按 " + ip},
 		{"POST /oauth2/authorize", "", "60 次 / 1m0s 按 " + ip},
+		{"GET /cas/login", "", "60 次 / 1m0s 按 " + ip},
 		{"POST /sso/login", "", "20 次 / 1m0s 按 " + ip},
 	} {
 		counts.got, counts.pass = "", 0
@@ -143,7 +144,7 @@ func TestDocumentedLimits(t *testing.T) {
 			counts.pass = 1
 		}
 		prefix := "/api/v1"
-		if strings.HasPrefix(path, "/oauth2/") {
+		if strings.HasPrefix(path, "/oauth2/") || strings.HasPrefix(path, "/cas/") {
 			prefix = ""
 		}
 		req := httptest.NewRequest(method, prefix+path, strings.NewReader(c.body))
