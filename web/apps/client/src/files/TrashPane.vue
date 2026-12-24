@@ -19,6 +19,8 @@ const status = ref<'loading' | 'ready' | 'failed'>('loading')
 const error = ref('')
 const restoring = ref(0)
 let token = 0
+/** 正在取的那一次要比已有的多取几条；没有在取时为 undefined。 */
+let running: number | undefined
 
 const caps = computed(() => (props.space.state === 'active' ? spaceCaps(props.space.my_perm) : spaceCaps(undefined)))
 const title = computed(() => spaceTitle(props.space, meId.value))
@@ -26,12 +28,18 @@ const rows = computed(() => items.value.map((t) => ({ ...t, row: entryRow(t.entr
 
 /** more 接着取下一页；否则从第一页重新取，已经翻过页的取够翻到的条数，extra 是再多取几条。 */
 async function load(more = false, extra = 0): Promise<void> {
+  // 上一次还没回来就作废：它要取的（刷新、下一页）合到这一次里，从第一页重新取
+  if (running !== undefined) {
+    extra = Math.max(extra, running, more ? PAGE : 0)
+    more = false
+  }
+  running = more ? PAGE : extra
   const mine = ++token
   try {
     const res = more
       ? await im.spaces.trash(props.space.id, { cursor: cursor.value })
       : await takePages(
-          items.value.length + extra,
+          () => items.value.length + extra,
           (limit, cursor) => im.spaces.trash(props.space.id, { limit, cursor }),
           (t) => t.entry.id,
           () => mine === token,
@@ -41,10 +49,12 @@ async function load(more = false, extra = 0): Promise<void> {
     cursor.value = res.next_cursor ?? ''
     status.value = 'ready'
   } catch (e) {
-    if (mine === token && more && staleCursor(e)) return load(false, PAGE) // 从第一页重新取，连同要看的下一页
+    if (mine === token && more && staleCursor(e)) return load() // 从第一页重新取，连同要看的下一页（running 里记着）
     if (mine !== token || (status.value === 'ready' && items.value.length)) return
     status.value = 'failed'
     error.value = spaceErrorText(e, '回收站没有取到')
+  } finally {
+    if (mine === token) running = undefined
   }
 }
 

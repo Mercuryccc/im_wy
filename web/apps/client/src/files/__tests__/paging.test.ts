@@ -106,8 +106,48 @@ it('成员权限：换了关键词没取到，再点“加载更多”按新关�
   }
 })
 
+it('成员权限：没取到时可以点“重试”，取到后按钮消失', async () => {
+  api.members.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  track(mount(MembersDialog, { props: { space: { id: 3 } as Space }, attachTo: document.body }))
+  await flushPromises()
+  const retry = () => [...document.querySelectorAll('button')].find((b) => b.textContent!.trim() === '重试')
+  api.members.mockResolvedValueOnce({ items: [member(1, 'readwrite')] })
+  retry()!.click()
+  await flushPromises()
+  expect([[...document.querySelectorAll('.mr .ell')].map((e) => e.textContent), retry()]).toEqual([['成员1'], undefined])
+})
+
+const trashed = (n: number) => Array.from({ length: n }, (_, i) => ({ entry: { ...dir(i + 1, `文件 ${i + 1}`), kind: 'file' }, deleted_by: { id: 9, display_name: '王强' }, deleted_at: '2026-12-21T02:00:00.000Z', purge_at: '2027-01-20T02:00:00.000Z', original_path: '' }) as SpaceTrashItem)
+
+it.each([['刷新途中点“加载更多”', false], ['“加载更多”途中刷新', true]])('回收站：%s，多出一页，已经恢复的那项不留下', async (_, moreFirst) => {
+  let all = trashed(130)
+  const waiting: Array<() => void> = []
+  let hold = false
+  api.trash.mockImplementation(async (_: number, q: { limit?: number; cursor?: string }) => {
+    const now = all
+    if (hold) await new Promise<void>((r) => waiting.push(r))
+    const from = Number(q.cursor ?? 0)
+    const to = from + (q.limit ?? 50)
+    return { items: now.slice(from, to), next_cursor: to < now.length ? String(to) : undefined }
+  })
+  const w = track(mount(TrashPane, { props: { space: { id: 3, kind: 'dept', name: '信息技术部', state: 'active', my_perm: 'readwrite' } as Space } }))
+  await flushPromises()
+  hold = true
+  all = all.filter((t) => t.entry.id !== 5)
+  const acts = [async () => void revision.value.value++, () => w.findAll('button').find((b) => b.text() === '加载更多')!.trigger('click')]
+  for (const act of moreFirst ? acts.reverse() : acts) {
+    await act()
+    await flushPromises()
+  }
+  hold = false
+  for (const go of waiting) go()
+  await flushPromises()
+  const rows = w.findAll('tbody tr').map((r) => r.text())
+  expect([rows.length, rows.some((t) => /文件 5(?!\d)/.test(t))]).toEqual([100, false])
+})
+
 it('回收站：翻过页以后有变化，条数不缩回第一页', async () => {
-  let all = Array.from({ length: 130 }, (_, i) => ({ entry: { ...dir(i + 1, `文件 ${i + 1}`), kind: 'file' }, deleted_by: { id: 9, display_name: '王强' }, deleted_at: '2026-12-21T02:00:00.000Z', purge_at: '2027-01-20T02:00:00.000Z', original_path: '' }) as SpaceTrashItem)
+  let all = trashed(130)
   api.trash.mockImplementation(async (_: number, q: { limit?: number; cursor?: string }) => {
     const from = Number(q.cursor ?? 0)
     const to = from + (q.limit ?? 50)
