@@ -445,3 +445,4 @@
 | 开放平台与统一认证 · OIDC 身份提供（复核后的修正） | sso.md、http/auth.md | `/oauth2/authorize` 按来源 IP 限每分钟 60 次，`state`、`nonce` 限 1024 字节，暂存的登录请求限 8 KB；接入系统要求重新登录时，登录请求的 `status` 总是 `login_required`；没填 IP 白名单的应用换令牌不检查来源 IP；`POST /auth/login` 只接受 `application/json`。接口和协议结构都没有改 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（CAS 登录、票据校验和退出） | sso.md | 实现四个 `/cas/*` 接口；写明 `renew` 和 `gateway` 同时出现、几个应用登记同一个地址、票据取出即作废、`INVALID_TICKET` 的另两种情况，每个系统最多记 100 张票据，以及 `/cas/login` 的频率限制和长度上限 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（退出通知） | sso.md、http/audit.md | 实现向接入系统发退出通知；写明停用的应用照样发、一次请求最多 15 秒、发送时地址已改或去掉怎么办、重试时重新签发退出令牌；`sso.logout_notify` 每试一次一条，`target` 是新类型 `sso_notice`；过期的会话多留 7 天再删 |
+| 开放平台与统一认证 · CAS、单点退出与签名密钥（后台设置和换密钥） | http/apps.md | 实现 `GET /api/v1/admin/sso`、`PUT …/settings`、`POST …/keys/rotate`；写明设置的四个字段缺一不可、今日次数含没成功的、接入的系统含停用的 |

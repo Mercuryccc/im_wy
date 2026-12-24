@@ -84,6 +84,8 @@ type Querier interface {
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
 	CountPendingRegistrations(ctx context.Context, deptID int64) (int64, error)
 	CountPendingRegs(ctx context.Context) (int64, error)
+	// 从 since 起每个应用（target 是 app:<ID>）的单点登录次数，和其中没成功的次数。
+	CountSSOLogins(ctx context.Context, since time.Time) ([]CountSSOLoginsRow, error)
 	CountUnackedNotices(ctx context.Context, userID int64) (int64, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
 	CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error)
@@ -123,6 +125,7 @@ type Querier interface {
 	DeleteMonitorEventsBefore(ctx context.Context, at time.Time) (int64, error)
 	DeleteNoticeCards(ctx context.Context, annID int64) error
 	DeleteNoticeDraft(ctx context.Context, id int64) error
+	DeleteOldSSOKeys(ctx context.Context) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	// 创建系统内置管理员时，还没通过的同名申请作废：这时还没有人能到后台去退回。
 	DeleteOpenRegistration(ctx context.Context, username string) (int64, error)
@@ -171,6 +174,7 @@ type Querier interface {
 	EntryOfFile(ctx context.Context, fileID int64) (int64, error)
 	// 对账：最后修改时间在这段时间里的文件、修订号和有没有正文。
 	EntryStates(ctx context.Context, arg EntryStatesParams) ([]EntryStatesRow, error)
+	ExpireSSOKey(ctx context.Context, expiresAt sql.NullTime) error
 	// 编号在 after_id 之后、到期的聊天文件记录，按编号升序。
 	ExpiredChatFiles(ctx context.Context, arg ExpiredChatFilesParams) ([]int64, error)
 	// 保留期清理（server/internal/retention）。
@@ -387,6 +391,8 @@ type Querier interface {
 	// 锁住申请到事务结束，修改和审核不会同时进行。
 	LockRegistration(ctx context.Context, id int64) (string, error)
 	LockRunningBackupsBefore(ctx context.Context, startedAt time.Time) ([]Backup, error)
+	// 轮换前锁住全部签名密钥，两个人同时轮换时依次进行。
+	LockSSOKeys(ctx context.Context) ([]LockSSOKeysRow, error)
 	// 锁住没有结束的会话，再改它或结束它。
 	LockSSOSession(ctx context.Context, tokenHash []byte) ([]byte, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)

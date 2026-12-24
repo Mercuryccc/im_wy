@@ -160,6 +160,11 @@ func (s *Service) SetRobots(ctx context.Context, by int64, v protocol.RobotSetti
 	return set(ctx, s, groupRobots, by, defaultRobots(), v)
 }
 
+// SetSSO 整体替换统一认证设置，返回原来的值。v 须先由调用方检查。
+func (s *Service) SetSSO(ctx context.Context, by int64, v protocol.SSOSettings) (protocol.SSOSettings, error) {
+	return set(ctx, s, groupSSO, by, defaultSSO(), v)
+}
+
 // get 用 read 读出一组设置；库里没有时返回 def。
 func get[T any](ctx context.Context, read func(context.Context, string) (json.RawMessage, error), name string, def T) (T, error) {
 	raw, err := read(ctx, name)

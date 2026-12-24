@@ -23,9 +23,10 @@ import (
 // 会话的建立方式（sso_sessions.via）；统一登录页和工作台用 protocol.SSOMethod*。
 const viaChat = "chat" // 浏览器端登录聊天
 
-// Settings 用 q 读统一认证设置，由 settings.Service 实现。
+// Settings 读写统一认证设置，由 settings.Service 实现。读的时候用 q：在事务里也读。
 type Settings interface {
 	SSOSettings(ctx context.Context, q *db.Queries) (protocol.SSOSettings, error)
+	SetSSO(ctx context.Context, by int64, v protocol.SSOSettings) (old protocol.SSOSettings, err error)
 }
 
 // Sessions 建立和结束单点登录会话，都在调用方的事务 q 里做，实现 auth.SSO。

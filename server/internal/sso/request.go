@@ -147,6 +147,9 @@ var resultLabels = map[string]string{
 	protocol.CodeAuthRegistrationPending: "注册申请审核中", protocol.CodeAuthRegistrationRejected: "注册申请被退回", protocol.CodePasswordChangeRequired: "须先修改密码",
 }
 
+// appTarget 是 sso.login 的 target。
+func appTarget(id int64) string { return "app:" + strconv.FormatInt(id, 10) }
+
 // recordLogin 写 sso.login（docs/api/sso.md「操作日志」），更新应用的最近调用时间。
 func (s *Service) recordLogin(ctx context.Context, a attempt) {
 	ctx = context.WithoutCancel(ctx)
@@ -155,6 +158,6 @@ func (s *Service) recordLogin(ctx context.Context, a attempt) {
 		summary += " · " + cmp.Or(resultLabels[a.result], a.result)
 	}
 	s.Apps.Touch(ctx, a.app, a.at)
-	s.Auditor.Record(ctx, auth.AuditEntry{Action: "sso.login", ActorID: a.userID, IP: a.ip, Target: "app:" + strconv.FormatInt(a.app.ID, 10), TargetLabel: a.app.Name,
+	s.Auditor.Record(ctx, auth.AuditEntry{Action: "sso.login", ActorID: a.userID, IP: a.ip, Target: appTarget(a.app.ID), TargetLabel: a.app.Name,
 		Summary: summary, Detail: map[string]any{"result": a.result, "method": a.method, "protocol": a.app.SSOProtocol, "username": a.username, "app_name": a.app.Name}})
 }
