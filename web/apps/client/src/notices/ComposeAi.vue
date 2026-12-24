@@ -46,22 +46,22 @@ const source = computed(() => {
 function draft(): void {
   const instruction = ask.value.trim()
   if (!instruction) return
+  if (!run({ scene: 'notice', action: 'draft', instruction })) return
   target.value = refused.value = undefined
   count.value += 1
-  void run({ scene: 'notice', action: 'draft', instruction })
 }
 
 function polish(): void {
   if (!props.picked) return
+  if (!run({ scene: 'notice', action: 'polish', text: props.picked.text })) return
   target.value = props.picked
   refused.value = undefined
-  void run({ scene: 'notice', action: 'polish', text: props.picked.text })
 }
 
 function redo(): void {
+  if (!again()) return
   refused.value = undefined
   if (!target.value) count.value += 1
-  void again()
 }
 
 function use(): void {

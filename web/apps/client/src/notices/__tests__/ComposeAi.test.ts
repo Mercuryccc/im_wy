@@ -39,6 +39,8 @@ function open() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  h.run.mockResolvedValue(undefined)
+  h.again.mockResolvedValue(undefined)
   h.vm.value = h.problem.value = undefined
 })
 
@@ -82,6 +84,24 @@ describe('公告的 AI 起草', () => {
     await p.w.setProps({ picked: picked('字'.repeat(5001)) })
     expect(p.w.text()).toContain('一次最多润色 5000 字')
     expect(p.buttons()).not.toContain('润色选中的文字')
+  })
+
+  it('没发起成时结果、针对的文字、第几稿都不变', async () => {
+    const p = open()
+    const first = picked('请注意')
+    await p.w.setProps({ picked: first })
+    await p.click('润色选中的文字')
+    h.vm.value = done('敬请留意')
+    await p.w.setProps({ picked: picked('另一段') })
+    h.run.mockReturnValue(undefined)
+    h.again.mockReturnValue(undefined)
+    await p.click('润色选中的文字')
+    await p.w.get('textarea').setValue('假期值班')
+    await p.click('生成')
+    await p.click('重新生成')
+    expect(p.w.get('.aibh').text()).toContain('润色结果')
+    await p.click('替换选中的文字')
+    expect(replace.mock.calls).toEqual([[first, '敬请留意']])
   })
 
   it('用不了时只写原因，已经有的结果还能插入；生成中能停止', async () => {

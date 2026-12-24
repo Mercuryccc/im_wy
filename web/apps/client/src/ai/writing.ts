@@ -12,10 +12,11 @@ import { blockedOffline } from '../im/direct'
 import { engine } from '../im/session'
 import { refreshAfterRefusal, stopTask } from './chats'
 
-/** 输入框里的一段文字：从哪里开始、是什么。 */
+/** 输入框里的一段文字：从哪里开始、是什么；all 是整份草稿，后来接着写的也算改过。 */
 export interface TextSpan {
   start: number
   text: string
+  all?: boolean
 }
 
 export interface WritingVM {
@@ -60,10 +61,15 @@ export function useWriting() {
     task.value = last.value = refused.value = undefined
   }
 
-  async function run(req: AIWritingRequest): Promise<void> {
-    if (blockedOffline()) return
+  /** 连不上服务器时不发起，原来的结果不动，返回 undefined。 */
+  function run(req: AIWritingRequest): Promise<void> | undefined {
+    if (blockedOffline()) return undefined
     discard()
     last.value = req
+    return send(req)
+  }
+
+  async function send(req: AIWritingRequest): Promise<void> {
     const [mine, epoch] = [turn, engine.epoch]
     try {
       const started = await im.ai.writing(req)
@@ -87,7 +93,8 @@ export function useWriting() {
   return {
     run,
     discard,
-    again: () => last.value && run(last.value),
+    /** 同 run。 */
+    again: () => (last.value ? run(last.value) : undefined),
     stop: () => task.value && stopTask(task.value.id),
     /** 没发起过时没有。 */
     vm: computed<WritingVM | undefined>(() => {

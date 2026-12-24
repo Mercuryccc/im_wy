@@ -182,17 +182,22 @@ function syncMentions(): void {
   if (mentionAi.value && !body.includes(`@${AI_NAME}`)) mentionAi.value = false
 }
 
+/** 那段文字现在在哪；改过了、同样的文字不止一处分不清是哪一处时返回 -1。 */
 function locate(span: TextSpan): number {
-  return text.value.startsWith(span.text, span.start) ? span.start : text.value.indexOf(span.text)
+  if (span.all) return text.value === span.text ? 0 : -1
+  if (text.value.startsWith(span.text, span.start)) return span.start
+  const at = text.value.indexOf(span.text)
+  return at === text.value.lastIndexOf(span.text) ? at : -1
 }
 
-/** 记下选中的文字。点到别处、选区空了时留着原来的；那段文字改掉了就没有了。 */
+/** 记下选中的文字，首尾的空白和换行不算：替换后还留在原处。点到别处、选区空了时留着原来的；那段文字改掉了就没有了。 */
 function onSelect(): void {
   const el = ta.value
   const on = writingOn.value
   if (!el || !on) return
   const picked = text.value.slice(el.selectionStart, el.selectionEnd)
-  if (picked.trim()) on.selected = { start: el.selectionStart, text: picked }
+  const lead = picked.length - picked.trimStart().length
+  if (picked.trim()) on.selected = { start: el.selectionStart + lead, text: picked.trim() }
   else if (on.selected && locate(on.selected) < 0) on.selected = undefined
 }
 
@@ -615,8 +620,8 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles, closeWriting 
         >AI 写作 · {{ writing.problem }}</span>
         <template v-else-if="writing">
           <span
-            v-if="writingOn && !filesOn"
-            class="hint"
+            v-if="!writingOn && !filesOn"
+            class="hint ell"
           >选中文字后点「AI 写作」，或按 <kbd>Ctrl J</kbd></span>
           <button
             type="button"

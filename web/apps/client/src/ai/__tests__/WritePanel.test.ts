@@ -5,8 +5,11 @@ import WritePanel from '../WritePanel.vue'
 import type { TextSpan, WritingVM } from '../writing'
 import { track } from '../../test/support'
 
-const h = vi.hoisted(() => ({ run: vi.fn(), again: vi.fn(), stop: vi.fn(), vm: undefined as unknown as Ref<WritingVM | undefined>, pub: false }))
-vi.mock('../../im/ai', () => ({ PUBLIC_NOTE: '内容会脱敏后发给第三方模型', mayUsePublic: () => h.pub }))
+const h = vi.hoisted(() => ({ run: vi.fn(), again: vi.fn(), stop: vi.fn(), vm: undefined as unknown as Ref<WritingVM | undefined>, pub: false, problem: undefined as unknown as Ref<string | undefined> }))
+vi.mock('../../im/ai', async () => {
+  h.problem = (await import('vue')).ref()
+  return { aiProblem: () => h.problem.value, PUBLIC_NOTE: '内容会脱敏后发给第三方模型', mayUsePublic: () => h.pub }
+})
 vi.mock('../writing', async () => {
   h.vm = (await import('vue')).ref()
   return { translateTo: () => 'en', useWriting: () => ({ vm: h.vm, run: h.run, again: h.again, stop: h.stop }) }
@@ -26,7 +29,9 @@ function open(props: { selected?: TextSpan; draft?: string; keyboard?: boolean }
 
 beforeEach(() => {
   vi.resetAllMocks()
-  h.vm.value = undefined
+  h.run.mockResolvedValue(undefined)
+  h.again.mockResolvedValue(undefined)
+  h.vm.value = h.problem.value = undefined
   h.pub = false
 })
 
@@ -59,6 +64,55 @@ describe('AI 写作面板', () => {
     expect(p.w.get('[role=status]').text()).toBe('原来的文字已经改过')
     await p.click('插入')
     expect(apply.mock.calls).toEqual([['replace', done.text, span], ['insert', done.text, span]])
+  })
+
+  it('没发起成时标题、针对的文字、结果都不变；用不了时不给写法，已有的结果还能放进去', async () => {
+    const p = open({ selected: span })
+    await p.click('润色')
+    h.vm.value = done
+    await p.w.setProps({ selected: { start: 0, text: '各位' } })
+    h.run.mockReturnValueOnce(undefined)
+    await p.click('缩写')
+    expect(p.w.get('.aibh strong').text()).toBe('润色')
+    await p.click('替换')
+    expect(apply).toHaveBeenLastCalledWith('replace', done.text, span)
+    h.problem.value = '恢复连接后可用'
+    await p.w.vm.$nextTick()
+    expect([p.items(), p.w.get('.awm p').text(), p.buttons()]).toEqual([[], '恢复连接后可用', ['替换', '插入', '放弃']])
+  })
+
+  it('放不进去以后重新生成：原来的提示不盖着排队位置和失败原因', async () => {
+    const p = open({ selected: span })
+    await p.click('润色')
+    h.vm.value = done
+    await p.w.vm.$nextTick()
+    apply.mockReturnValueOnce('原来的文字已经改过')
+    await p.click('替换')
+    const line = () => p.w.get('[role=status]').text()
+    h.again.mockReturnValueOnce(undefined) // 没发起成
+    await p.click('重新生成')
+    expect(line()).toBe('原来的文字已经改过')
+    await p.click('重新生成')
+    h.vm.value = { text: '', status: '排队中，前面还有 2 人', stopped: false, ready: false }
+    await p.w.vm.$nextTick()
+    expect(line()).toBe('排队中，前面还有 2 人')
+    h.vm.value = { text: '', problem: 'AI 服务暂时不可用', stopped: false, ready: false }
+    await p.w.vm.$nextTick()
+    expect(line()).toBe('AI 服务暂时不可用')
+  })
+
+  it('回复建议针对整份草稿，重新生成时按现在的', async () => {
+    const p = open({ draft: '好的' })
+    await p.click('回复建议')
+    h.vm.value = done
+    await p.w.vm.$nextTick()
+    await p.click('插入')
+    expect(apply).toHaveBeenLastCalledWith('insert', done.text, { start: 0, text: '好的', all: true })
+    await p.w.setProps({ draft: '好的，我下午去' })
+    await p.click('重新生成')
+    expect(h.run).toHaveBeenLastCalledWith({ scene: 'chat', action: 'reply', text: '好的，我下午去', conv_id: 8 })
+    await p.click('替换')
+    expect(apply).toHaveBeenLastCalledWith('replace', done.text, { start: 0, text: '好的，我下午去', all: true })
   })
 
   it('没生成成的不能放进去；可能用公网模型时写明；放弃和 Esc 都关掉', async () => {
