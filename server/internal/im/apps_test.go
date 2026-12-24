@@ -344,6 +344,20 @@ func TestRobotMessages(t *testing.T) {
 			t.Errorf("条目 = %+v", it)
 		}
 	}
+
+	// 群主随时能撤回机器人发的，普通成员不能；撤回的事件写明原来是机器人发的。
+	e.svc.now = func() time.Time { return t0.Add(time.Hour) }
+	req := protocol.MsgRecallRequest{ConvID: g, MsgID: testID(1).String()}
+	_, err = e.svc.Recall(ctx, 7, req)
+	wantCode(t, err, protocol.CodeForbidden)
+	e.push.pushes = nil
+	if r, err := e.svc.Recall(ctx, 1, req); err != nil || r.Recalled.By != 1 {
+		t.Fatalf("群主撤回 = %+v %v", r, err)
+	}
+	var sys protocol.SystemContent
+	if err := json.Unmarshal(e.push.pushes[0].msg.Content, &sys); err != nil || sys.Event != protocol.SysEventRecall || sys.ActorID != 1 || sys.MsgSenderKind != protocol.SenderRobot || sys.MsgSenderID != 12 {
+		t.Errorf("撤回的事件 = %+v %v", sys, err)
+	}
 }
 
 func TestRunPushes(t *testing.T) {
