@@ -1,5 +1,5 @@
 // Package open 是开放平台（docs/api/http/apps.md、docs/api/open.md）。
-// 现在有应用的登记和管理、应用信息查询、换访问令牌；其余开放接口随后实现。
+// 现在有应用的登记和管理、应用信息查询、换访问令牌；发消息；其余开放接口随后实现。
 package open
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -26,17 +27,21 @@ type Config struct {
 	Auditor auth.Auditor
 	KV      KV
 	Limiter Limiter
+	Sender  *im.AppSender
 	Now     func() time.Time // 可空
 }
 
 // KV 是要用的 Redis 操作，由 kv.Client 实现。
 type KV interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	Get(ctx context.Context, key string) (string, bool, error)
 }
 
 // Limiter 是频率限制的计数，由 kv.Limiter 实现。
 type Limiter interface {
 	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
+	Window(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
 }
 
 // Org 提供组织数据，由 org.Service 实现。

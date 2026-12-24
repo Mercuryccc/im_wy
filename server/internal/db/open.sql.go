@@ -480,6 +480,20 @@ func (q *Queries) ShortenAppTokens(ctx context.Context, arg ShortenAppTokensPara
 	return err
 }
 
+const touchApp = `-- name: TouchApp :exec
+UPDATE apps SET last_called_at = ? WHERE id = ?
+`
+
+type TouchAppParams struct {
+	LastCalledAt sql.NullTime
+	ID           int64
+}
+
+func (q *Queries) TouchApp(ctx context.Context, arg TouchAppParams) error {
+	_, err := q.db.ExecContext(ctx, touchApp, arg.LastCalledAt, arg.ID)
+	return err
+}
+
 const updateApp = `-- name: UpdateApp :exec
 UPDATE apps SET name = ?, description = ?, contact = ?, scopes = ?, visible_scope = ?, group_ids = ?, ip_allowlist = ?, redirect_uris = ?, logout_url = ?,
                 home_url = ?, sso_protocol = ?, oidc_public_client = ?, updated_at = ?

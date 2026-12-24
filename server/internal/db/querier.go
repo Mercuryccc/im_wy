@@ -638,6 +638,7 @@ type Querier interface {
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
+	TouchApp(ctx context.Context, arg TouchAppParams) error
 	TouchDepartments(ctx context.Context, arg TouchDepartmentsParams) error
 	TouchSpaceEntry(ctx context.Context, arg TouchSpaceEntryParams) error
 	TrashSpaceEntry(ctx context.Context, arg TrashSpaceEntryParams) error

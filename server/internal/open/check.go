@@ -163,6 +163,11 @@ func unique[T comparable](in []T) []T {
 
 // httpsURL 报告地址能不能用：https://，有主机，不带片段。
 func httpsURL(raw string) bool {
+	return strings.HasPrefix(raw, "https:") && linkURL(raw) && !strings.Contains(raw, "#")
+}
+
+// linkURL 报告地址能不能放在消息里让人点开：http 或 https，有主机。
+func linkURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && len(raw) <= urlMax && u.Scheme == "https" && u.Hostname() != "" && !strings.ContainsAny(raw, "# \\")
+	return err == nil && len(raw) <= urlMax && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && !strings.ContainsAny(raw, " \\")
 }

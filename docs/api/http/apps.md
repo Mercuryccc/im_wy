@@ -107,7 +107,7 @@
 | `created_at` | string | 登记时间 |
 | `updated_at` | string | 最近修改时间 |
 | `disabled_at` | string \| null | 停用时间 |
-| `last_called_at` | string \| null | 最近一次调用开放接口或单点登录的时间（原型“最近调用”） |
+| `last_called_at` | string \| null | 最近一次调用开放接口或单点登录的时间（原型“最近调用”），调用频繁时最多晚 10 秒 |
 
 ### 可见范围
 
