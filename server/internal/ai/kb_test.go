@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
 	"im/server/internal/search"
@@ -23,6 +25,7 @@ type fakeFinder struct {
 	hidden []int64
 	asked  []string
 	err    error
+	during func() // 检索的时候发生的事，可空
 }
 
 func (f *fakeFinder) KBScope(_ context.Context, uid int64, spaces []int64, file int64) (search.KBScope, error) {
@@ -43,6 +46,9 @@ func (f *fakeFinder) Passages(_ context.Context, uid int64, scope search.KBScope
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, fmt.Sprintf("%d%v %d%s", uid, scope.Spaces, scope.Entry, question))
+	if f.during != nil {
+		f.during()
+	}
 	return f.found, f.err
 }
 
@@ -189,6 +195,39 @@ func TestAskKBInChat(t *testing.T) {
 	e.idle(t)
 	if got := e.find.asked[0] + "，" + e.find.asked[1]; got != "21[7 8 9] 0住宿费</片段>\n报多少？，21[8] 0住宿费</片段>\n报多少？" {
 		t.Errorf("检索 = %q", got)
+	}
+}
+
+// unsaved 检查过以后没有写成提问。
+type unsaved struct{}
+
+func (unsaved) AskChat(ctx context.Context, _ gateway.Identity, _ int64, _ im.MsgID, _ string, ask func(context.Context) (func(q *im.Message), error)) (im.Message, bool, error) {
+	begin, err := ask(ctx)
+	if err == nil {
+		begin(nil)
+	}
+	return im.Message{}, false, errors.Join(err, im.ErrNotFound)
+}
+
+// 没有写成提问的让出名额；检索的时候撤回了提问，片段不发给模型。
+func TestAskKBGivenUp(t *testing.T) {
+	e := newKBEnv(t)
+	model := newModel(t, says("好[1]"))
+	e.at(t, e.first, model, "")
+	body := func() string {
+		return fmt.Sprintf(`{"conv_id":%d,"msg_id":%q,"question":"问"}`, e.conv, im.NewMsgID(time.Now()))
+	}
+	was := e.svc.asks
+	e.svc.asks = unsaved{}
+	e.post(t, body(), `invalid_request {"fields":{"conv_id":"not_ai_chat"}}`)
+	e.idle(t)
+
+	e.svc.asks = was
+	e.find.during = func() { e.recall(t, e.conv, 1) }
+	e.post(t, body(), 200)
+	e.idle(t)
+	if it, err := e.chats.ConvItem(t.Context(), e.conv, li); err != nil || it.Conv.MaxSeq != 1 || len(e.find.asked) != 1 || len(model.got) != 0 {
+		t.Errorf("撤回以后写到 %d，检索 %q，发给模型 %d 次，%v", it.Conv.MaxSeq, e.find.asked, len(model.got), err)
 	}
 }
 
