@@ -103,6 +103,15 @@ func (q *Queries) DeleteOutbox(ctx context.Context, ids []int64) error {
 	return err
 }
 
+const deleteTaskDone = `-- name: DeleteTaskDone :exec
+DELETE FROM task_done WHERE task_id = ?
+`
+
+func (q *Queries) DeleteTaskDone(ctx context.Context, taskID []byte) error {
+	_, err := q.db.ExecContext(ctx, deleteTaskDone, taskID)
+	return err
+}
+
 const deleteTaskDoneBefore = `-- name: DeleteTaskDoneBefore :execrows
 DELETE FROM task_done WHERE done_at < ? LIMIT 5000
 `
@@ -570,14 +579,17 @@ func (q *Queries) OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueu
 	return items, nil
 }
 
-const reopenJobRun = `-- name: ReopenJobRun :exec
+const reopenJobRun = `-- name: ReopenJobRun :execrows
 UPDATE job_runs SET status = 'running', finished_at = NULL, error = '' WHERE id = ? AND status = 'failed'
 `
 
 // 死信重新投递，接着运行。
-func (q *Queries) ReopenJobRun(ctx context.Context, id int64) error {
-	_, err := q.db.ExecContext(ctx, reopenJobRun, id)
-	return err
+func (q *Queries) ReopenJobRun(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, reopenJobRun, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const runningJob = `-- name: RunningJob :one

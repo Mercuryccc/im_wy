@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -221,6 +222,48 @@ func (q *Queries) AlertsToNotify(ctx context.Context) ([]Alert, error) {
 			&i.Nonce,
 			&i.Firing,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const auditVerifyResults = `-- name: AuditVerifyResults :many
+SELECT id, status, stats FROM job_runs
+WHERE kind = 'audit_verify' AND status <> 'running' AND id < ?
+ORDER BY id DESC
+LIMIT ?
+`
+
+type AuditVerifyResultsParams struct {
+	Before int64
+	Limit  int32
+}
+
+type AuditVerifyResultsRow struct {
+	ID     int64
+	Status string
+	Stats  json.RawMessage
+}
+
+// 已经结束的哈希链校验，从新到旧。
+func (q *Queries) AuditVerifyResults(ctx context.Context, arg AuditVerifyResultsParams) ([]AuditVerifyResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, auditVerifyResults, arg.Before, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditVerifyResultsRow
+	for rows.Next() {
+		var i AuditVerifyResultsRow
+		if err := rows.Scan(&i.ID, &i.Status, &i.Stats); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

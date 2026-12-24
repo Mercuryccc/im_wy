@@ -164,7 +164,12 @@ func Requeue(ctx context.Context, sqlDB *sql.DB, topo Topology, reg *Registry, a
 			return false, err
 		}
 		if run, ok := jobRunOf(r.TaskKind, r.Payload); ok {
-			if err := db.New(tx).ReopenJobRun(ctx, run); err != nil {
+			q := db.New(tx)
+			n, err := q.ReopenJobRun(ctx, run)
+			if err == nil && n > 0 { // 队列里还有一份同样的任务、已经当成做完时，也要真的再运行一次，否则一直“正在运行”
+				err = q.DeleteTaskDone(ctx, r.TaskID)
+			}
+			if err != nil {
 				return false, err
 			}
 		}

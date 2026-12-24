@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -83,8 +84,8 @@ func (s *Service) evaluate(ctx context.Context, v *protocol.MonitorOverview, fai
 	if failing["搜索"] {
 		r.skipAll(protocol.MonitorAlertSearchNotGreen)
 	}
-	broken, err := s.chainBroken(ctx)
-	if s.note(ctx, "哈希链校验结果", err); err != nil {
+	broken, known, err := s.chainBroken(ctx)
+	if s.note(ctx, "哈希链校验结果", err); !known { // 从来没校验过的本来也没有告警，保持原样就是没有
 		r.skipAll(protocol.MonitorAlertAuditChainBroken)
 	} else if broken != 0 {
 		add(check{kind: protocol.MonitorAlertAuditChainBroken, tone: protocol.ToneBad, title: "操作日志的哈希链断裂",
@@ -109,7 +110,7 @@ func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing map
 				title: fmt.Sprintf("“%s”有 %d 个任务失败", q.Label, q.Dead), detail: "重试用完仍然失败；请在概览页查看原因，再重新投递或放弃"})
 		}
 		r.checks = append(r.checks, check{kind: protocol.MonitorAlertQueueBacklog, subject: q.Name, tone: late(q.OldestSeconds, backlogMax),
-			title: fmt.Sprintf("“%s”积压 %d 分钟", q.Label, q.OldestSeconds/60), detail: fmt.Sprintf("还有 %d 个任务在等；请查看 im-worker 是否在运行", q.Ready)})
+			title: fmt.Sprintf("“%s”积压 %d 分钟", q.Label, q.OldestSeconds/60), detail: fmt.Sprintf("还有 %d 个任务没有做完；请查看 im-worker 和它用到的服务是否在运行", q.Ready+q.Unacked)})
 		r.skip[alertKey{protocol.MonitorAlertQueueBacklog, q.Name}] = failing["任务队列"]
 	}
 	r.checks = append(r.checks, check{kind: protocol.MonitorAlertQueueBacklog, subject: "outbox", tone: late(v.Outbox.OldestSeconds, backlogMax),
@@ -124,24 +125,31 @@ func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing map
 	}
 }
 
-// chainBroken 返回最近一次哈希链校验发现的第一处断裂的日志 ID，没有断裂为 0。没做完的不算，但查出了断裂、只是锚点没写进去的要算。
-func (s *Service) chainBroken(ctx context.Context) (int64, error) {
-	runs, err := s.q.ListAuditVerifies(ctx, 20)
-	if err != nil {
-		return 0, err
+// chainBroken 返回最近一次有结论的哈希链校验发现的第一处断裂的日志 ID，没有断裂为 0；一次有结论的都没有时 known 为 false。
+// 没做成的没有结论，一直往前找；查出了断裂、只是锚点没写进去的算有结论。
+func (s *Service) chainBroken(ctx context.Context) (id int64, known bool, err error) {
+	const batch = 20
+	for before := int64(math.MaxInt64); ; {
+		runs, err := s.q.AuditVerifyResults(ctx, db.AuditVerifyResultsParams{Before: before, Limit: batch})
+		if err != nil {
+			return 0, false, err
+		}
+		for _, r := range runs {
+			var st struct {
+				BrokenAt int64 `json:"broken_at_id"`
+			}
+			if err := json.Unmarshal(r.Stats, &st); err != nil {
+				return 0, false, err
+			}
+			if st.BrokenAt != 0 || r.Status == protocol.MonitorRunSucceeded {
+				return st.BrokenAt, true, nil
+			}
+			before = r.ID
+		}
+		if len(runs) < batch {
+			return 0, false, nil
+		}
 	}
-	for _, r := range runs {
-		var st struct {
-			BrokenAt int64 `json:"broken_at_id"`
-		}
-		if err := json.Unmarshal(r.Stats, &st); err != nil {
-			return 0, err
-		}
-		if st.BrokenAt != 0 || r.Status == protocol.MonitorRunSucceeded {
-			return st.BrokenAt, nil
-		}
-	}
-	return 0, nil
 }
 
 const (

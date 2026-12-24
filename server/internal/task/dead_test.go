@@ -47,6 +47,58 @@ func TestLastDeath(t *testing.T) {
 	}
 }
 
+// 同一个定时任务在队列里有两份、其中一份进了死信时，重新投递后会真的再运行一次，运行记录有结果。
+func TestRequeueDuplicateJob(t *testing.T) {
+	for _, name := range []string{"死信先转存", "另一份正在运行时转存"} {
+		conn, topo, ctx := mysqltest.New(t), DefaultTopology(), context.Background()
+		at, runs := time.Date(2027, 1, 11, 2, 0, 0, 0, time.UTC), 0
+		during := func() {}
+		reg := NewRegistry()
+		reg.AddJob(Job{Kind: "verify", Label: "校验", Run: func(context.Context, *JobRun) (Result, error) {
+			runs++
+			during()
+			return Result{Summary: "做完了"}, nil
+		}})
+		w := NewWorker(conn, nil, topo, reg, nil)
+		run, err := TriggerJob(ctx, conn, reg, "verify", protocol.MonitorTriggerManual, 1, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id, payload []byte
+		if err := conn.QueryRow("SELECT task_id, payload FROM outbox").Scan(&id, &payload); err != nil {
+			t.Fatal(err)
+		}
+		tid, _ := idFromBytes(id)
+		if _, err := conn.Exec("DELETE FROM outbox"); err != nil { // 两份都已经投递出去
+			t.Fatal(err)
+		}
+		store := func() {
+			if err := w.storeDead(ctx, amqp.Delivery{MessageId: tid.String(), Type: JobKind.Name, Body: payload, Headers: killed(topo, JobKind.Queue, at)}); err != nil {
+				t.Error(err)
+			}
+		}
+		take := func() {
+			if err := w.run(ctx, &Task{ID: tid, Kind: JobKind.Name, Payload: payload, db: conn}); err != nil {
+				t.Error(err)
+			}
+		}
+		want := 1
+		if name == "死信先转存" {
+			store()
+		} else {
+			during, want = func() { during = func() {}; store() }, 2
+		}
+		take()
+		if done, _, err := Requeue(ctx, conn, topo, reg, DeadAction{IDs: []int64{1}}, 9, at); done != 1 || err != nil {
+			t.Fatalf("%s：重新投递 = %d %v", name, done, err)
+		}
+		take()
+		if r, err := db.New(conn).GetJobRun(ctx, run); err != nil || r.Status != protocol.MonitorRunSucceeded || r.Summary != "做完了" || runs != want {
+			t.Errorf("%s：运行了 %d 次，记录 = %+v %v", name, runs, r, err)
+		}
+	}
+}
+
 // 被取走太多次的任务记在工作队列名下，能重新投递；定时任务的运行记录跟着失败和恢复；没有登记的队列跳过。
 func TestStoreDead(t *testing.T) {
 	conn, topo, ctx := mysqltest.New(t), DefaultTopology(), context.Background()
