@@ -546,6 +546,16 @@ type SpaceShare struct {
 	CreatedAt time.Time
 }
 
+type SsoKey struct {
+	// k-创建日期-序号，如 k-20270111-01
+	Kid string
+	// PKCS#8 格式的 RSA 私钥，加密
+	PrivateEnc []byte
+	CreatedAt  time.Time
+	// 旧密钥从 JWKS 删除的时间；正在用的为空
+	ExpiresAt sql.NullTime
+}
+
 type TaskDone struct {
 	TaskID []byte
 	Kind   string

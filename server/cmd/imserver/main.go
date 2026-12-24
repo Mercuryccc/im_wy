@@ -50,6 +50,7 @@ import (
 	"im/server/internal/search"
 	"im/server/internal/settings"
 	"im/server/internal/space"
+	"im/server/internal/sso"
 	"im/server/internal/stub"
 	"im/server/internal/task"
 	"im/server/internal/version"
@@ -279,6 +280,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 			})
 		adminH.SetLimiter(rl)
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false), adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		issuer := cfg.SSOIssuer
+		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {
+			issuer = authority.PublicAddress(cfg.HTTPSAddr)
+		}
+		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer})
+		go ssoSvc.Warm(ctx)
+		ssoH := sso.NewHandler(ssoSvc)
 		// 任务都在 im-worker 里执行；这里登记同样的一份，只用来列出队列和定时任务。
 		var indexer *search.Indexer
 		if index != nil {
@@ -312,7 +320,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		monitorH := monitor.NewHandler(monitorSvc,
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register, ssoH.Register)
 	}
 	if cfg.WebDir == "" {
 		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")
