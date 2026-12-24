@@ -74,6 +74,10 @@ func status4(code int, body string) http.HandlerFunc {
 
 func hang(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 
+func moved(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "http://127.0.0.1:1/", http.StatusTemporaryRedirect)
+}
+
 func TestStream(t *testing.T) {
 	c := newClient(nil)
 	msgs := []Message{{"system", "你是助手"}, {"user", "hello"}}
@@ -106,7 +110,7 @@ func TestStream(t *testing.T) {
 		"429":      {status4(429, `{"error":{"code":"rate_limit_exceeded"}}`), "", tokens{}, "返回 429（rate_limit_exceeded）", true, true},
 		"401":      {status4(401, `{"error":{"message":"Incorrect API key provided: sk-1234","code":"invalid api key: sk-1234","type":"auth_error"}}`), "", tokens{}, "返回 401（auth_error）", true, true},
 		"400":      {status4(400, `{"error":{"code":"context_length_exceeded"}}`), "", tokens{}, "返回 400（context_length_exceeded）", false, false},
-		"跳转":       {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "http://127.0.0.1:1/", 307) }, "", tokens{}, "返回 307", true, true},
+		"跳转":       {moved, "", tokens{}, "返回 307", true, true},
 		"首个片段超时":   {hang, "", tokens{}, "等待首个片段超时", true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
