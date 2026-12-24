@@ -116,6 +116,7 @@ type Blob struct {
 	CreatedAt     time.Time
 	// none、pending、ready、failed
 	TextStatus string
+	OrphanedAt sql.NullTime
 }
 
 type CaState struct {

@@ -34,6 +34,48 @@ func (q *Queries) BindFile(ctx context.Context, arg BindFileParams) (sql.Result,
 	)
 }
 
+const blobUsed = `-- name: BlobUsed :one
+SELECT EXISTS (SELECT 1 FROM files WHERE blob_id = ?) AS used
+`
+
+func (q *Queries) BlobUsed(ctx context.Context, blobID []byte) (bool, error) {
+	row := q.db.QueryRowContext(ctx, blobUsed, blobID)
+	var used bool
+	err := row.Scan(&used)
+	return used, err
+}
+
+const blobsSize = `-- name: BlobsSize :one
+SELECT CAST(COALESCE(SUM(size), 0) AS SIGNED) FROM blobs WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) BlobsSize(ctx context.Context, ids [][]byte) (int64, error) {
+	query := blobsSize
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const clearOrphans = `-- name: ClearOrphans :exec
+UPDATE blobs b JOIN files f ON f.blob_id = b.id SET b.orphaned_at = NULL WHERE b.orphaned_at IS NOT NULL
+`
+
+// 又有文件记录引用的（秒传到同样的内容），不再当作没人引用。
+func (q *Queries) ClearOrphans(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearOrphans)
+	return err
+}
+
 const copyFile = `-- name: CopyFile :execresult
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, bound_at, created_at)
 SELECT f.blob_id, f.name, f.mime, 'user', ?, 'chat', ?, ?,
@@ -115,6 +157,25 @@ DELETE FROM files WHERE id = ? AND purpose = 'avatar'
 
 func (q *Queries) DeleteAvatarFile(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, deleteAvatarFile, id)
+	return err
+}
+
+const deleteBlobs = `-- name: DeleteBlobs :exec
+DELETE FROM blobs WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) DeleteBlobs(ctx context.Context, ids [][]byte) error {
+	query := deleteBlobs
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
 }
 
@@ -631,7 +692,7 @@ func (q *Queries) GetBlob(ctx context.Context, id []byte) (GetBlobRow, error) {
 }
 
 const getBlobBySHA = `-- name: GetBlobBySHA :one
-SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at, text_status FROM blobs WHERE sha256 = ? FOR SHARE
+SELECT id, sha256, size, dek_wrapped, thumb_blob_id, thumb_status, preview_blob_id, preview_status, text_blob_id, created_at, text_status, orphaned_at FROM blobs WHERE sha256 = ? FOR SHARE
 `
 
 // 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
@@ -650,6 +711,7 @@ func (q *Queries) GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob
 		&i.TextBlobID,
 		&i.CreatedAt,
 		&i.TextStatus,
+		&i.OrphanedAt,
 	)
 	return i, err
 }
@@ -921,6 +983,30 @@ func (q *Queries) InsertUpload(ctx context.Context, arg InsertUploadParams) erro
 	return err
 }
 
+const lockOrphan = `-- name: LockOrphan :one
+SELECT size, thumb_blob_id, preview_blob_id, text_blob_id FROM blobs WHERE id = ? FOR UPDATE
+`
+
+type LockOrphanRow struct {
+	Size          int64
+	ThumbBlobID   sql.NullString
+	PreviewBlobID sql.NullString
+	TextBlobID    sql.NullString
+}
+
+// 锁住再查有没有人引用：秒传要先拿共享锁（GetBlobBySHA），所以查过以后不会再有新的引用。
+func (q *Queries) LockOrphan(ctx context.Context, id []byte) (LockOrphanRow, error) {
+	row := q.db.QueryRowContext(ctx, lockOrphan, id)
+	var i LockOrphanRow
+	err := row.Scan(
+		&i.Size,
+		&i.ThumbBlobID,
+		&i.PreviewBlobID,
+		&i.TextBlobID,
+	)
+	return i, err
+}
+
 const lockPreview = `-- name: LockPreview :one
 SELECT preview_status FROM blobs WHERE id = ? FOR UPDATE
 `
@@ -1019,6 +1105,31 @@ func (q *Queries) MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) erro
 	return err
 }
 
+const markOrphans = `-- name: MarkOrphans :exec
+UPDATE blobs SET orphaned_at = ? WHERE id IN (/*SLICE:ids*/?)
+`
+
+type MarkOrphansParams struct {
+	OrphanedAt sql.NullTime
+	Ids        [][]byte
+}
+
+func (q *Queries) MarkOrphans(ctx context.Context, arg MarkOrphansParams) error {
+	query := markOrphans
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.OrphanedAt)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
 const markPreviewQueued = `-- name: MarkPreviewQueued :execrows
 UPDATE blobs SET preview_status = 'queued' WHERE id = ? AND preview_status IS NULL AND size <= ?
 `
@@ -1061,6 +1172,75 @@ func (q *Queries) MarkThumbPending(ctx context.Context, id []byte) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const newOrphans = `-- name: NewOrphans :many
+SELECT b.id FROM blobs b
+WHERE b.id > ? AND b.sha256 IS NOT NULL AND b.orphaned_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM files f WHERE f.blob_id = b.id)
+ORDER BY b.id
+LIMIT ?
+`
+
+type NewOrphansParams struct {
+	AfterID []byte
+	Limit   int32
+}
+
+// 编号在 after_id 之后、没有文件记录引用、还没记下的 blob。缩略图这类派生的没有 sha256，跟着原文件删，不算在内。
+func (q *Queries) NewOrphans(ctx context.Context, arg NewOrphansParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, newOrphans, arg.AfterID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var id []byte
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const oldOrphans = `-- name: OldOrphans :many
+SELECT id FROM blobs WHERE orphaned_at <= ? ORDER BY orphaned_at LIMIT ?
+`
+
+type OldOrphansParams struct {
+	OrphanedAt sql.NullTime
+	Limit      int32
+}
+
+func (q *Queries) OldOrphans(ctx context.Context, arg OldOrphansParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, oldOrphans, arg.OrphanedAt, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var id []byte
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const removedStickerFiles = `-- name: RemovedStickerFiles :many

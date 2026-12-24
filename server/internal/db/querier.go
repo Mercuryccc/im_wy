@@ -34,11 +34,15 @@ type Querier interface {
 	// 公告（server/internal/notice）。
 	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
 	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
+	BlobUsed(ctx context.Context, blobID []byte) (bool, error)
+	BlobsSize(ctx context.Context, ids [][]byte) (int64, error)
 	BumpCRL(ctx context.Context, updatedAt time.Time) error
 	ClearExpiredImportPasswords(ctx context.Context, passwordsExpireAt sql.NullTime) error
 	ClearImportPasswords(ctx context.Context, id int64) error
 	// 上次发布中途断开留下的接收人，分批删。
 	ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error)
+	// 又有文件记录引用的（秒传到同样的内容），不再当作没人引用。
+	ClearOrphans(ctx context.Context) error
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
 	ClearUserDeviceCerts(ctx context.Context, arg ClearUserDeviceCertsParams) error
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
@@ -73,6 +77,7 @@ type Querier interface {
 	// 只给 imctl audit prune 用。
 	DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error
+	DeleteBlobs(ctx context.Context, ids [][]byte) error
 	// 留着行，供通讯录增量同步。
 	DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error
 	DeleteDeptRoles(ctx context.Context, deptID int64) error
@@ -302,6 +307,8 @@ type Querier interface {
 	// 锁住变更序号行但不取号：写组织数据的事务一开始就锁它，依次进行，校验（工号、手机号重复，管理范围）就没有竞态。
 	// 要在锁人员行之前调用，全部写组织数据的事务顺序一致才不会死锁。
 	LockOrgState(ctx context.Context) error
+	// 锁住再查有没有人引用：秒传要先拿共享锁（GetBlobBySHA），所以查过以后不会再有新的引用。
+	LockOrphan(ctx context.Context, id []byte) (LockOrphanRow, error)
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
 	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
@@ -331,6 +338,7 @@ type Querier interface {
 	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
 	MarkNoticePublished(ctx context.Context, arg MarkNoticePublishedParams) error
 	MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) error
+	MarkOrphans(ctx context.Context, arg MarkOrphansParams) error
 	// 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
 	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
@@ -366,6 +374,8 @@ type Querier interface {
 	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
 	MyUnackedNotices(ctx context.Context, arg MyUnackedNoticesParams) ([]int64, error)
 	MyUnreadNotices(ctx context.Context, arg MyUnreadNoticesParams) ([]int64, error)
+	// 编号在 after_id 之后、没有文件记录引用、还没记下的 blob。缩略图这类派生的没有 sha256，跟着原文件删，不算在内。
+	NewOrphans(ctx context.Context, arg NewOrphansParams) ([][]byte, error)
 	NextMessagePushes(ctx context.Context, limit int32) ([]MessagePush, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
@@ -396,6 +406,7 @@ type Querier interface {
 	NoticesToIndex(ctx context.Context, ids []int64) ([]NoticesToIndexRow, error)
 	// 重建索引时按 ID 顺序读全部已发布的公告，从 after_id 之后取 n 条。
 	NoticesToReindex(ctx context.Context, arg NoticesToReindexParams) ([]NoticesToReindexRow, error)
+	OldOrphans(ctx context.Context, arg OldOrphansParams) ([][]byte, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
