@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -102,7 +103,7 @@ func TestGroupOptions(t *testing.T) {
 		e.call(t, "GET", "/group-options?q="+url.QueryEscape(q), "", 200, &got)
 		s := ""
 		for _, g := range got.Items {
-			s += "[" + g.Name + " " + string(rune('0'+g.MemberCount)) + "]"
+			s += "[" + g.Name + " " + strconv.Itoa(g.MemberCount) + "]"
 		}
 		if s != want || got.Items == nil {
 			t.Errorf("%s = %s，应为 %s", q, s, want)
