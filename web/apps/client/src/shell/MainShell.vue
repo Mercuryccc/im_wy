@@ -46,6 +46,7 @@ import {
   convDisplay,
   convEntries,
   hideConversation,
+  openAiEntry,
   openConversation,
   openDirect,
   openSearch,
@@ -115,7 +116,7 @@ watch([view, activeConvId], () => drawer.value?.close())
         :avatar-of="avatarOf"
         :search-contacts="searchContacts"
         :offline="serverDown ? { online: reachCount.total, groupOnline, waiting } : undefined"
-        @select="openConversation($event.conv.id)"
+        @select="$event.conv.id ? openConversation($event.conv.id) : openAiEntry()"
         @open-direct="openDirect"
         @open-self="openSelfConv"
         @create-group="createGroup"

@@ -15,7 +15,7 @@ import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { openLink } from '../files/links'
-import { aiAppId, aiModels, aiProblem, aiTaskList, chatModel, pickedModel, useAiStatus } from '../im/ai'
+import { aiAppId, aiModels, aiProblem, aiTaskList, chatMayUsePublic, chatModel, pickedModel, useAiStatus } from '../im/ai'
 import { blockedOffline } from '../im/direct'
 import { prefs } from '../im/prefs'
 import {
@@ -30,11 +30,10 @@ import {
   names,
   originalText,
   recall,
-  resend,
 } from '../im/session'
 import AiComposer from './AiComposer.vue'
 import RenameDialog from './RenameDialog.vue'
-import { ask, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, stopTask } from './chats'
+import { ask, busyQuestions, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
 /** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
 const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
@@ -64,7 +63,7 @@ const rows = computed<RowVM[]>(() => {
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
-    ai: { appId: aiAppId.value, group: false, canAsk: !problem.value },
+    ai: { appId: aiAppId.value, group: false, canAsk: !problem.value, busy: busyQuestions() },
   }
   return withAiTasks(buildRows(activeMessages.value, ctx), activeMessages.value, aiTaskList.value.filter((t) => t.convId === activeConvId.value), ctx)
 })
@@ -216,7 +215,7 @@ async function confirmRemove(): Promise<void> {
             ai-page
             @recall="(vm) => recall(activeConvId, vm.key)"
             @reedit="(t) => (text = t)"
-            @resend="(vm) => resend(activeConvId, vm.key)"
+            @resend="(vm) => resendAsk(vm.key)"
             @locate="(seq, msgId) => locateMessage(activeConvId, seq, msgId)"
             @open-link="openLink"
             @forward="forward"
@@ -266,6 +265,7 @@ async function confirmRemove(): Promise<void> {
       :send-key="prefs.sendKey"
       :models="aiModels"
       :current="chatModel"
+      :may-use-public="chatMayUsePublic"
       @send="send"
       @pick="pickedModel = $event"
     />

@@ -150,8 +150,8 @@ export interface RowContext {
     /** 切换到直连的时间；没切到直连为 0。 */
     since: number
   }
-  /** AI 对话、有 AI 回答的群；canAsk：现在能重新生成。 */
-  ai?: { appId: number | undefined; group: boolean; canAsk: boolean }
+  /** AI 对话、有 AI 回答的群；canAsk：现在能重新生成；busy：已经在重新生成的提问。 */
+  ai?: { appId: number | undefined; group: boolean; canAsk: boolean; busy?: ReadonlySet<string> }
   /** 本机的图片：换成能给 images.ts 用的 ID。 */
   localImage?: (path: string) => number
 }
@@ -220,7 +220,7 @@ function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>
     text,
     caption: aiCaption(meta),
     canStop: false,
-    again: to && ctx.ai?.canAsk && !ctx.ai.group ? { msgId: to.msg_id, feature: meta.feature } : undefined,
+    again: to && ctx.ai?.canAsk && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature } : undefined,
     asked: to && ctx.ai?.group ? askedVM(to, byId, ctx) : undefined,
   }
 }
@@ -304,8 +304,8 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
   return out
 }
 
-function queueText(pos: number | undefined): string {
-  return !pos ? '排队中…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : '排队中，下一个就是你'
+function queueText(pos: number | undefined, mine: boolean): string {
+  return !pos ? '排队中…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : `排队中，下一个就${mine ? '是你' : '到'}`
 }
 
 /**
@@ -315,9 +315,10 @@ function queueText(pos: number | undefined): string {
 export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: readonly AiTask[], ctx: RowContext): RowVM[] {
   if (!ctx.ai || !tasks.length) return rows
   const byId = new Map(messages.map((m) => [m.id, m]))
+  const written = new Set(messages.map((m) => m.ai?.task_id))
   const out = [...rows]
   for (const t of tasks) {
-    if (t.msgId && byId.has(t.msgId)) continue
+    if (written.has(t.id) || (t.msgId && byId.has(t.msgId))) continue
     const mine = !ctx.ai.group || t.replyTo?.sender_id === ctx.meId
     const live = t.state === 'error' ? 'failed' : t.state === 'queued' || t.state === 'streaming' ? t.state : 'ended'
     if (live === 'failed' ? !mine : live === 'ended' && !t.text) continue
@@ -335,7 +336,7 @@ export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: rea
       live,
       taskId: t.id,
       canStop: mine && (live === 'queued' || live === 'streaming'),
-      status: live === 'queued' ? queueText(t.queuePos) : live === 'streaming' ? '正在生成…' : undefined,
+      status: live === 'queued' ? queueText(t.queuePos, mine) : live === 'streaming' ? '正在生成…' : undefined,
       problem: live === 'failed' ? (t.err?.msg ?? '生成中断，请重试') : undefined,
       ...(live !== 'failed' && { again: undefined }),
     }

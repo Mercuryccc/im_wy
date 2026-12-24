@@ -11,7 +11,8 @@ import type { DirectIdentity } from './link'
 
 /** 原始字节串最长 64 KB。 */
 export const RAW_MAX_BYTES = 64 * 1024
-const TEXT_MAX = 5000
+/** 一条文字消息最多多少字（messages.md），AI 对话里的提问也一样。 */
+export const TEXT_MAX = 5000
 
 export function toBase64(bytes: Uint8Array): string {
   let bin = ''

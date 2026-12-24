@@ -24,6 +24,7 @@ describe('AI 的回答', () => {
     const list = [msg('q1', 1), answer('a1', 2), answer('f1', 3, { reply_to: undefined, forwarded: true }, { sender_kind: 'user' })]
     expect(rows(list, []).map((r) => r.ai)).toMatchObject([undefined, { caption, again: { msgId: 'q1', feature: 'chat' }, asked: undefined }, { caption, again: undefined }])
     expect(rows(list, [], { canAsk: false })[1]!.ai!.again).toBeUndefined()
+    expect(rows(list, [], { busy: new Set(['q1']) })[1]!.ai!.again).toBeUndefined() // 已经在重新生成
   })
 
   it('群里写明回答的是哪个提问，不能重新生成；提问不在本机时只写是谁问的', () => {
@@ -48,6 +49,10 @@ describe('还没写成消息的回答', () => {
     expect(rows([...list, answer('a1', 3)], [task({ state: 'done', text: '全文', msgId: 'a1' })]).map((r) => r.key)).toEqual(['q1', 'm2', 'a1'])
   })
 
+  it('断线太久任务查不到了，正式回答其实已经在：按任务对上，不再显示“生成中断”', () => {
+    expect(rows([...list, answer('a1', 3, { task_id: 't1' })], [task({ state: 'error' })]).map((r) => r.key)).toEqual(['q1', 'm2', 'a1'])
+  })
+
   it('没生成成的写在提问下面，能重新生成；一个字没生成就停下的不显示', () => {
     const failed = task({ state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } })
     const out = rows(list, [failed])
@@ -58,6 +63,7 @@ describe('还没写成消息的回答', () => {
 
   it('群里别人的提问：看得到正在生成，不能停止；没问成的不显示', () => {
     expect(rows(list, [task({ text: '生成' })], { group: true }, 21).at(-1)!.ai).toMatchObject({ live: 'streaming', canStop: false, asked: { who: '王强' } })
+    expect(rows(list, [task({ state: 'queued', queuePos: 1 })], { group: true }, 21).at(-1)!.ai!.status).toBe('排队中，下一个就到')
     expect(rows(list, [task({ state: 'error' })], { group: true }, 21)).toHaveLength(2)
     expect(rows(list, [task({ state: 'error' })], { group: true })[1]!.ai).toMatchObject({ problem: '生成中断，请重试', again: undefined })
   })

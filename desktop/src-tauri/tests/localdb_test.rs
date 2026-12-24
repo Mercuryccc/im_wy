@@ -164,7 +164,7 @@ fn reopen_keeps_data_and_fails_unsent() {
     {
         let conn = db::open(&path, &KEY, 0).unwrap();
         let mut sending = msg(1, "s", "5", None, "还没发出");
-        sending["local"] = json!({ "status": "sending" });
+        sending["local"] = json!({ "status": "sending", "ask": { "model_id": "3:deepseek-chat" } });
         db::put_message(&conn, &sending).unwrap();
         let mut failed = msg(1, "f", "6", None, "早就失败");
         failed["local"] = json!({ "status": "failed", "error": "发送超时，请手动重发", "failedAt": 1 });
@@ -173,7 +173,7 @@ fn reopen_keeps_data_and_fails_unsent() {
     }
     let conn = db::open(&path, &KEY, 1234).unwrap();
     let s = db::get_message(&conn, 1, "s").unwrap().unwrap();
-    assert_eq!(s["local"], json!({ "status": "failed", "failedAt": 1234 }));
+    assert_eq!(s["local"], json!({ "status": "failed", "failedAt": 1234, "ask": { "model_id": "3:deepseek-chat" } }));
     let f = db::get_message(&conn, 1, "f").unwrap().unwrap();
     assert_eq!(f["local"]["error"], "发送超时，请手动重发");
     assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), Some(3));

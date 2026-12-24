@@ -5,7 +5,7 @@ import { connected } from '../im/direct'
 import { toast } from '../im/notify'
 import { engine, hasOlder, loadOlder, locateTarget } from '../im/session'
 import { useOlder } from './older'
-import type { RowVM } from './rows'
+import type { MessageVM, RowVM } from './rows'
 
 export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<RowVM[]>) {
   const list = ref<{ scrollToBottom: () => void; atTop: () => boolean }>()
@@ -17,12 +17,29 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
 
   watch(locateTarget, (t) => (highlightKey.value = t?.key))
 
-  watch(
-    () => rows.value.at(-1)?.key,
-    (key, old) => {
-      if (key && key !== old && !atBottom.value) unseen.value++
-    },
-  )
+  /** 离开底部时最后一条正式消息。没写成消息的 AI 回答、上传卡片一直排在末尾，不算。 */
+  let mark: string | undefined
+  const counts = (row: RowVM): row is MessageVM => row.kind === 'message' && !row.ai?.live
+  const seenAll = () => {
+    let i = rows.value.length - 1
+    while (i >= 0 && !counts(rows.value[i]!)) i--
+    mark = rows.value[i]?.key
+    unseen.value = 0
+  }
+  watch(rows, (all) => {
+    let count = 0
+    for (let i = all.length - 1; i >= 0 && !atBottom.value; i--) {
+      const row = all[i]!
+      // 先认这一条：撤回后它不再是消息行，key 不变
+      if (row.key === mark) {
+        unseen.value = count
+        return
+      }
+      if (counts(row) && !row.mine) count++
+    }
+    // 在底部，或记着的那条已经没了：从现在的最后一条重新数
+    seenAll()
+  })
 
   const onReachTop = useOlder({
     source: () => ({ convId: conv.value?.id ?? 0, online: connected.value }),
@@ -47,7 +64,7 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
     },
     onBottom(value: boolean): void {
       atBottom.value = value
-      if (value) unseen.value = 0
+      if (value) seenAll()
     },
     onRange(first: number, last: number): void {
       visible.value = [first, last]

@@ -1,8 +1,9 @@
 // @vitest-environment node
 /** AI 助手页的接线：和消息页之间切换、新对话、提问、重新生成、删除、可用状态。 */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import 'vue' // 在下面垫 document 之前加载
+import { nextTick, shallowRef } from 'vue' // 在下面垫 document 之前加载
 import { ApiError, WsRequestError, type StoredConversation, type StoredMessage } from '@im/core'
+import type { RowVM } from '../../chat/rows'
 
 const h = vi.hoisted(() => {
   const on: Record<string, Array<(v: never) => void>> = {}
@@ -38,6 +39,7 @@ vi.stubGlobal('history', { replaceState: (_: unknown, __: unknown, url: string) 
 const session = await import('../../im/session')
 const ai = await import('../../im/ai')
 const chats = await import('../chats')
+const { useStream } = await import('../../chat/stream')
 const { dismissToast, toasts } = await import('../../im/notify')
 
 const { view, activeConvId, openConversation } = session
@@ -55,6 +57,9 @@ const CONVS = [
 ]
 /** 每次声明在看的会话（0 是不看了）。 */
 const watched = () => h.ws.mock.calls.filter(([t]) => t === 'conv.watch').map(([, d]) => d.conv_id)
+
+/** 发出去的提问和带的模型。 */
+const asked = () => h.ws.mock.calls.filter(([t]) => t === 'msg.send').map(([, d]) => [(d.content as { text: string }).text, d.model_id])
 
 let sendError: Error | undefined
 beforeAll(async () => {
@@ -150,6 +155,67 @@ describe('提问', () => {
     expect(session.activeMessages.value.at(-1)?.local).toMatchObject({ status: 'failed', error: '今天的 AI 额度已用完，明天 0 点恢复。' })
   })
 
+  it('没被接受的重发：用现在选的模型，不带已经不能选的；消息页发别的会话不受影响', async () => {
+    await openConversation(3120)
+    ai.pickedModel.value = 'gone'
+    sendError = new WsRequestError('ai_model_not_allowed', '这个模型不能用')
+    await chats.ask('换个模型')
+    await settle()
+    ai.pickedModel.value = undefined
+    sendError = undefined
+    ai.aiModels.value = [{ model_id: 'a' }] as never
+    chats.resendAsk(session.activeMessages.value.at(-1)!.id)
+    await settle()
+    expect(asked()).toEqual([['换个模型', 'gone'], ['换个模型', undefined]])
+  })
+
+  it('重发时没另选模型：原来的还能选、或可选的还没取到，就仍用原来的；另选了就用选的', async () => {
+    await openConversation(3120)
+    ai.aiModels.value = [{ model_id: 'a' }, { model_id: 'inner' }] as never
+    ai.pickedModel.value = 'inner'
+    sendError = new WsRequestError('ai_queue_full', '排队的人太多')
+    await chats.ask('用内网的')
+    await settle()
+    const id = session.activeMessages.value.at(-1)!.id
+    const again = async (picked?: string) => {
+      ai.pickedModel.value = picked
+      chats.resendAsk(id)
+      await settle()
+    }
+    await again() // 重启以后没有选过
+    ai.aiModels.value = []
+    await again()
+    ai.aiModels.value = [{ model_id: 'a' }, { model_id: 'inner' }] as never
+    await again('a')
+    ai.pickedModel.value = undefined
+    ai.aiModels.value = []
+    expect(asked().map(([, m]) => m)).toEqual(['inner', 'inner', 'inner', 'a'])
+  })
+
+  it('新对话的第一个提问就没被接受：删除后马上从列表里消失，晚到的推送不带回来', async () => {
+    session.newAiChat()
+    h.ai.createChat.mockResolvedValue(conv(3300, { max_seq: 0, read_seq: 0 }))
+    h.ai.removeChat.mockResolvedValue(undefined)
+    sendError = new WsRequestError('ai_queue_full', '排队的人太多')
+    await chats.ask('问题')
+    await settle()
+    const chat = session.aiConvs.value.find((c) => c.id === 3300)!
+    expect(await chats.removeChat(chat)).toBe(true)
+    h.emit('onPush', { t: 'event.push', d: { kind: 'conv_settings', conv_id: 3300, pinned: false, muted: false, hidden_seq: 0 } })
+    await settle()
+    expect([session.aiConvs.value.some((c) => c.id === 3300), await session.engine.listMessages(3300), activeConvId.value]).toEqual([false, [], 0])
+  })
+
+  it('“@AI 助手”只在群里带上', async () => {
+    for (const id of [8, 77]) {
+      await openConversation(id)
+      await settle()
+      await session.sendText('@AI 助手 在吗', { mentionAi: true })
+    }
+    await settle()
+    expect(h.ws.mock.calls.filter(([t]) => t === 'msg.send').map(([, d]) => (d.content as { mention_apps?: number[] }).mention_apps)).toEqual([[1], undefined])
+  })
+
   it('重新生成：马上显示出来，没生成成的那次由它代替；说用不了时重新取状态', async () => {
     await openConversation(3120)
     h.emit('onPush', { t: 'ai.delta', d: { task_id: 'old', feature: 'chat', conv_id: 3120, state: 'error', chunk_no: 0, err: { code: 'internal', msg: '出错' } } })
@@ -157,8 +223,17 @@ describe('提问', () => {
     await chats.regenerate({ msgId: 'q', feature: 'chat' }, 'old')
     expect(h.ai.regenerate).toHaveBeenCalledWith({ msg_id: 'q', feature: 'chat' })
     expect(ai.aiTaskList.value).toMatchObject([{ id: 'new', state: 'queued', queuePos: 2, convId: 3120 }])
-    h.ai.regenerate.mockRejectedValueOnce(new ApiError(503, 'ai_unavailable', 'AI 服务暂时不可用'))
+    // 还没生成完，连点不再发；请求在路上时也一样
     await chats.regenerate({ msgId: 'q', feature: 'chat' })
+    expect(h.ai.regenerate).toHaveBeenCalledTimes(1)
+    let refuse!: (e: Error) => void
+    h.ai.regenerate.mockReturnValueOnce(new Promise((_, r) => (refuse = r)))
+    const first = chats.regenerate({ msgId: 'q2', feature: 'chat' })
+    void chats.regenerate({ msgId: 'q2', feature: 'chat' })
+    expect([[...chats.busyQuestions()].sort(), h.ai.regenerate.mock.calls.length]).toEqual([['q', 'q2'], 2])
+    refuse(new ApiError(503, 'ai_unavailable', 'AI 服务暂时不可用'))
+    await first
+    expect([...chats.busyQuestions()]).toEqual(['q'])
     expect([toasted(), h.ai.status.mock.calls.length, h.ai.models.mock.calls.length]).toEqual([['AI 服务暂时不可用'], 1, 1])
   })
 })
@@ -170,6 +245,40 @@ describe('对话列表', () => {
     expect(await chats.removeChat(CONVS[2]!)).toBe(true)
     await settle()
     expect([session.aiConvs.value.some((c) => c.id === 3121), view.value, activeConvId.value]).toEqual([false, 'ai', 0])
+  })
+
+  it('上次开着的在别的终端删掉了：从入口进来、从别的页面回来都不再打开它', async () => {
+    const list = session.aiConvs.value.map((c) => c.id)
+    await openConversation(3120)
+    await settle()
+    const seq = session.aiConvs.value.find((c) => c.id === 3120)!.max_seq
+    const set = (hidden_seq: number) => h.emit('onPush', { t: 'event.push', d: { kind: 'conv_settings', conv_id: 3120, pinned: false, muted: false, hidden_seq } })
+    for (const away of ['contacts', 'messages'] as const) {
+      view.value = away
+      if (away === 'messages') await openConversation(8)
+      set(seq)
+      await settle()
+      session.openAiEntry()
+      expect([view.value, activeConvId.value]).toEqual(['ai', list.find((id) => id !== 3120) ?? 0])
+      set(0)
+      await settle()
+      await openConversation(3120)
+      await settle()
+    }
+  })
+
+  it('会话列表里的入口：按最近一个的时间排，不跟着某个对话置顶；没提过问的人也有，在最后', async () => {
+    const entries = () => session.convEntries.value.map((e) => (e.kind === 'ai' ? 'ai' : e.conv.id))
+    await session.engine.putConversation(conv(9, { type: 'group', name: '值班', peer_app_id: undefined, pinned: true, last_msg: last('d', '2026-12-01T01:00:00Z') }))
+    await session.engine.putConversation(conv(3120, { title: '差旅', max_seq: 90, last_msg: last('e', '2099-12-24T01:00:00Z') }))
+    await vi.waitFor(() => expect(entries().slice(0, 2)).toEqual([9, 'ai']))
+    const appId = ai.aiAppId.value
+    ai.aiAppId.value = 99
+    const entry = session.convEntries.value.at(-1)!
+    expect([entry.kind, entry.conv.id, entry.unread, session.convDisplay(entry)]).toMatchObject(['ai', 0, 0, { title: 'AI 助手', time: 0 }])
+    ai.aiAppId.value = undefined
+    expect(entries()).not.toContain('ai')
+    ai.aiAppId.value = appId
   })
 
   it('分成今天、本周、更早；写明是哪种模式', () => {
@@ -194,7 +303,70 @@ describe('对话列表', () => {
   })
 })
 
+describe('翻看前面的消息时', () => {
+  const row = (key: string, more = {}) => ({ kind: 'message', key, mine: false, ...more }) as RowVM
+  function stream(first: RowVM[]) {
+    const rows = shallowRef<RowVM[]>(first)
+    const s = useStream(shallowRef(undefined), rows)
+    const show = async (...list: RowVM[]) => {
+      rows.value = list
+      await nextTick()
+      return s.unseen.value
+    }
+    return { s, show }
+  }
+
+  it('“N 条新消息”只数别人新发的：排队、正在生成的回答和自己的不算，也不挡住后面的', async () => {
+    const { s, show } = stream([row('a')])
+    await show(row('a'), row('b'))
+    s.onBottom(false)
+    const live = row('ai:t', { ai: { live: 'queued' } })
+    expect(await show(row('a'), row('b'), live)).toBe(0)
+    expect(await show(row('0'), row('a'), row('b'), row('c'), row('d', { mine: true }), row('e'), live)).toBe(2)
+    expect(await show(row('b'), row('c'), row('d', { mine: true }), row('e'), row('answer'))).toBe(3)
+    s.onBottom(true)
+    expect(await show(row('answer'), row('f'))).toBe(0)
+  })
+
+  it('回到底部看过的不再算进来', async () => {
+    const { s, show } = stream([])
+    await show(row('a'))
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'))).toBe(2)
+    s.onBottom(true)
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'), row('d'))).toBe(1)
+  })
+
+  it('起点那条被撤回：提示还在', async () => {
+    const { s, show } = stream([])
+    await show(row('a'), row('b'))
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'), row('d'))).toBe(2)
+    expect(await show(row('a'), row('b', { kind: 'system' }), row('c'), row('d'))).toBe(2)
+  })
+})
+
 describe('可用状态', () => {
+  it('额度：群里别人的回答结束时不算到自己头上；自己问的算', () => {
+    const done = (sender_id: number, quota_used_pct: number) => h.emit('onPush', { t: 'ai.delta', d: { task_id: `g${sender_id}`, feature: 'chat', conv_id: 8, state: 'done', chunk_no: 1, quota_used_pct, reply_to: { msg_id: 'q', seq: 1, sender_id } } })
+    ai.aiQuotaPct.value = 12
+    done(17, 97)
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: 'g?', feature: 'chat', conv_id: 8, state: 'done', chunk_no: 1, quota_used_pct: 96 } }) // 不知道是谁问的
+    expect(ai.aiQuotaPct.value).toBe(12)
+    done(9, 14)
+    expect(ai.aiQuotaPct.value).toBe(14)
+    ai.aiQuotaPct.value = 12
+  })
+
+  it('可能改用公网模型时要提示：选的是内网的也一样', () => {
+    const before = ai.aiStatus.value
+    ai.aiStatus.value = status({ features: [{ feature: 'chat', available: true, may_use_public: true, model: { name: 'a', provider: '', is_public: false } }] }) as never
+    expect([ai.groupMayUsePublic.value, ai.chatMayUsePublic.value]).toEqual([true, true])
+    ai.aiStatus.value = before
+    expect([ai.groupMayUsePublic.value, ai.chatMayUsePublic.value]).toEqual([false, false])
+  })
+
   it('用不了写明原因，恢复后又能用；额度用完马上重新取；连不上服务器时不发请求', async () => {
     expect([ai.aiProblem('chat'), ai.aiQuotaPct.value]).toEqual([undefined, 12])
     const msg = '今天的 AI 额度已用完，明天 0 点恢复。'

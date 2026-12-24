@@ -1259,14 +1259,15 @@ export class SyncEngine {
     })
   }
 
-  /** 手动重发失败的消息：仍用同一个 id，回到队首保持顺序；降级时先试直连。 */
-  resend(convId: number, msgId: string): void {
+  /** 手动重发失败的消息：仍用同一个 id，回到队首保持顺序；降级时先试直连。ask：AI 对话里的提问改用这次的选项。 */
+  resend(convId: number, msgId: string, ask?: AskOptions): void {
     const i = this.outbox.findIndex((o) => o.msgId === msgId && o.convId === convId)
     if (i >= 0) return // 已在队列中等待重试
     void (async () => {
       const msg = await this.store.getMessage(convId, msgId)
       if (!msg) return
-      const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, ...(msg.local?.ask && { ask: msg.local.ask }) }
+      const asking = ask ?? msg.local?.ask
+      const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, ...(asking && { ask: asking }) }
       if (this.direct?.active() && (await this.direct.send(item))) return
       this.outbox.unshift({ ...item, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
       await this.store.putMessage({ ...msg, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } })
@@ -1312,12 +1313,9 @@ export class SyncEngine {
         return
       }
       item.nextAt = this.wallNow() + delayMs
-      const timer = setTimeout(() => {
-        const idx = this.outbox.findIndex((o) => o.msgId === item.msgId)
-        if (idx >= 0) this.flushOutbox()
-      }, delayMs)
-      // 计时器在队列前进时自动失效（flushOutbox 只看队首）
-      void timer
+      // 等响应时这一条被删掉了：不用等，接着发后面的
+      if (!this.outbox.some((o) => o.msgId === item.msgId)) return this.flushOutbox()
+      setTimeout(() => this.flushOutbox(), delayMs) // 只看队首，队列已经前进了也不碍事
     }
 
     void (async () => {
@@ -1383,7 +1381,10 @@ export class SyncEngine {
       } catch (e) {
         if (gen !== this.gen) return
         if (e instanceof WsRequestError) {
-          if (item.ask) {
+          // 能发消息的应用会话只有 AI 对话；旧版本存下的提问没有 ask，按会话认
+          const isAsk = !!item.ask || (await this.store.getConversation(item.convId))?.type === 'app'
+          if (gen !== this.gen) return
+          if (isAsk) {
             finish('failed', e.message)
             return
           }
@@ -1481,6 +1482,18 @@ export class SyncEngine {
     const list = await fetch()
     if (gen !== this.gen) return
     for (const m of list) if ((this.cardPushes.get(m.id) ?? 0) <= since) await this.putCard(convId, m.id, m.content)
+  }
+
+  /** 从本机去掉一个没有写入过消息的会话，连同没发出去的提问：移除记的序号是 0，和没移除分不开。 */
+  dropEmptyConversation(convId: number): Promise<void> {
+    return this.exclusive(async () => {
+      if ((await this.store.getConversation(convId))?.max_seq) return
+      for (const item of this.outbox.filter((o) => o.convId === convId)) this.dequeue(item)
+      for (const msg of await this.store.listMessages(convId)) await this.store.removeMessage(convId, msg.id)
+      await this.store.removeConversation(convId)
+      this.events.emit('conversations', undefined)
+      this.flushOutbox() // 去掉的可能正排在队首等着重试
+    })
   }
 
   // ---- 置顶/免打扰（设置本身经 REST PATCH，由 im-web-main 调；这里提供本地应用） ----

@@ -15,7 +15,7 @@ vi.mock('../../im/ai', async () => {
   const problem = ref<string>()
   return {
     problem, aiProblem: () => problem.value, aiAppId: ref(1), aiQuotaPct: ref(12), aiModels: ref([]), aiTaskList: shallowRef([]), pickedModel: ref(),
-    chatModel: ref({ name: 'qwen', provider: '单位大模型平台', is_public: false }), useAiStatus: () => undefined,
+    chatModel: ref({ name: 'qwen', provider: '单位大模型平台', is_public: false }), chatMayUsePublic: ref(false), askOptions: () => ({}), useAiStatus: () => undefined,
   }
 })
 vi.mock('../../im/session', async () => {

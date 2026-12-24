@@ -10,7 +10,7 @@ interface ComposerProps {
   nameOf: (id: number) => string | undefined
   avatarOf: (userId: number) => number | undefined
   canMentionAll: boolean
-  ai?: { problem?: string }
+  ai?: { problem?: string; mayUsePublic?: boolean }
   quote: MessageVM | null
   sendKey: 'enter' | 'ctrl-enter'
 }
@@ -142,6 +142,22 @@ describe('输入区', () => {
     await wrapper.setProps({ ai: { problem: '恢复连接后可用' } })
     await ta.setValue('@')
     expect([options(wrapper).length, wrapper.get('.at-off').text()]).toEqual([3, 'AI 助手恢复连接后可用'])
+  })
+
+  it('@AI 助手：重新编辑的照样算提问；换到没有 AI 助手的会话就不带；可能用公网模型时提示', async () => {
+    const wrapper = mountComposer({ ai: { mayUsePublic: true } })
+    const edit = async () => {
+      ;(wrapper.vm as unknown as { setText: (t: string) => void }).setText('@AI 助手 发布窗口是哪天')
+      await flushPromises()
+    }
+    await edit()
+    expect(wrapper.get('.ai-pub').text()).toBe('@AI 助手的内容会脱敏后发给第三方模型')
+    await wrapper.get('.btn-p').trigger('click')
+    await edit()
+    await wrapper.setProps({ ai: undefined })
+    expect(wrapper.find('.ai-pub').exists()).toBe(false)
+    await wrapper.get('.btn-p').trigger('click')
+    expect(wrapper.emitted('send')!.map((e) => (e[1] as { mentionAi: boolean }).mentionAi)).toEqual([true, false])
   })
 
   it('“所有人”只有群主和群管理员能选', async () => {

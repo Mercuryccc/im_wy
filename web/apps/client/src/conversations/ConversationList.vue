@@ -2,7 +2,7 @@
 /**
  * 会话列表（二级栏，原型 ModeLight 的 .cl）：
  * 标题行 + 搜索 + 会话行（头像 44、标题、时间、置顶 / 免打扰图标、最后一条、未读数）。
- * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、群设置、从列表移除。
+ * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、群设置、从列表移除；“AI 助手”是全部 AI 对话的入口，没有这些操作。
  * 搜索：按标题过滤会话；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口；
  * 关键词非空时给出“到搜索页搜聊天记录和文件”的入口。
  * 只负责显示和抛出事件，数据与动作在容器（MainShell）里接 session。
@@ -176,12 +176,12 @@ function closeMenu(): void {
     >
       <div
         v-for="entry in filtered"
-        :key="entry.conv.id"
+        :key="entry.kind === 'ai' ? 'ai' : entry.conv.id"
         role="listitem"
         class="ci"
         :class="{ un: entry.unread > 0, off: offline && (entry.kind === 'ai' || entry.conv.type === 'app') }"
-        :aria-current="entry.conv.id === activeId ? 'true' : undefined"
-        @contextmenu.prevent="menuFor = entry.conv.id"
+        :aria-current="entry.kind === 'conv' && entry.conv.id === activeId ? 'true' : undefined"
+        @contextmenu.prevent="menuFor = entry.kind === 'conv' ? entry.conv.id : undefined"
       >
         <button
           type="button"
@@ -205,7 +205,7 @@ function closeMenu(): void {
                   :class="{ am: tag(entry) === 'AI' }"
                 >{{ tag(entry) }}</span>
                 <ImIcon
-                  v-if="entry.conv.muted"
+                  v-if="entry.kind === 'conv' && entry.conv.muted"
                   name="mute"
                   :size="14"
                   class="ico"
@@ -213,7 +213,7 @@ function closeMenu(): void {
                 />
               </span>
               <span class="ctm num"><ImIcon
-                v-if="entry.conv.pinned"
+                v-if="entry.kind === 'conv' && entry.conv.pinned"
                 name="pin"
                 :size="13"
                 class="pin"
@@ -237,12 +237,13 @@ function closeMenu(): void {
               <span
                 v-if="entry.unread"
                 class="bdg num"
-                :class="{ mt: entry.conv.muted }"
+                :class="{ mt: entry.kind === 'conv' && entry.conv.muted }"
               >{{ entry.unread > 99 ? '99+' : entry.unread }}</span>
             </span>
           </span>
         </button>
         <ImPop
+          v-if="entry.kind === 'conv'"
           :open="menuFor === entry.conv.id"
           placement="bottom-end"
           role="menu"

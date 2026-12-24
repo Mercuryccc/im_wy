@@ -254,7 +254,12 @@ fn fail_unsent(conn: &Connection, now_ms: i64) -> Result<(), String> {
         let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&data) else { continue };
         let status = obj.get("local").and_then(|l| l.get("status")).and_then(Value::as_str);
         if status == Some("sending") {
-            obj.insert("local".into(), json!({ "status": "failed", "failedAt": now_ms }));
+            // 其余的留着：AI 对话里的提问重发时要用原来选的模型（ask）
+            if let Some(Value::Object(local)) = obj.get_mut("local") {
+                local.remove("error");
+                local.insert("status".into(), json!("failed"));
+                local.insert("failedAt".into(), json!(now_ms));
+            }
             write_message(conn, conv_id, &id, obj)?;
         }
     }

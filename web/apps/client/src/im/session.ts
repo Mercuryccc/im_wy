@@ -25,6 +25,7 @@ import {
   parseAppLink,
   senderLabel,
   systemMessageText,
+  type AskOptions,
   type ConvCaps,
   type ImState,
   type MemberRead,
@@ -136,7 +137,7 @@ export const names = computed(() => {
 // ---- 会话列表 ----
 
 export interface ConvEntry {
-  /** ai：折叠后的“AI 助手”入口（conv 是最近的一个 AI 对话）。 */
+  /** ai：折叠后的“AI 助手”入口（conv 是最近的一个 AI 对话；还没有对话时 id 是 0）。 */
   kind: 'conv' | 'ai'
   conv: StoredConversation
   unread: number
@@ -157,20 +158,13 @@ export const aiConvs = computed(() => state.conversations.filter(isAiConv).sort(
 
 /** 展示用的会话列表：AI 对话折叠成一个“AI 助手”入口（ai.md：未读求和，摘要取最近一个）。 */
 export const convEntries = computed<ConvEntry[]>(() => {
-  const list: ConvEntry[] = []
-  let aiEntry: ConvEntry | undefined
-  for (const conv of state.conversations) {
-    if (isAiConv(conv)) {
-      if (!aiEntry) {
-        aiEntry = { kind: 'ai', conv, unread: 0 }
-        list.push(aiEntry)
-      }
-      aiEntry.unread += conv.unread ?? 0
-      if (lastTime(conv) > lastTime(aiEntry.conv)) aiEntry.conv = conv
-      continue
-    }
-    list.push({ kind: 'conv', conv, unread: (conv.unread ?? 0) + (conv.unread_local ?? 0) })
-  }
+  const list = state.conversations.filter((c) => !isAiConv(c)).map((conv): ConvEntry => ({ kind: 'conv', conv, unread: (conv.unread ?? 0) + (conv.unread_local ?? 0) }))
+  if (aiAppId.value === undefined) return list
+  // AI 对话不分置顶，入口按最近一个的时间排在置顶的后面；还没提问过的人也有这个入口，在最后
+  const conv = aiConvs.value[0] ?? { id: 0, type: 'app', peer_app_id: aiAppId.value, max_seq: 0 }
+  const entry: ConvEntry = { kind: 'ai', conv, unread: aiConvs.value.reduce((sum, c) => sum + (c.unread ?? 0), 0) }
+  const at = list.findIndex((e) => !e.conv.pinned && lastTime(e.conv) < lastTime(conv))
+  list.splice(at < 0 ? list.length : at, 0, entry)
   return list
 })
 
@@ -198,7 +192,7 @@ export function convDisplay(entry: ConvEntry): { title: string; preview: string;
   const conv = entry.conv
   return {
     title: entry.kind === 'ai' ? 'AI 助手' : conversationTitle(conv),
-    preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : '',
+    preview: conv.last_msg ? conversationPreview(conv, { meId: state.meId, nameOf }) : conv.id ? '' : '提问、写作、翻译',
     time: lastTime(conv),
     mention: entry.kind === 'conv' && (!!conv.mention_local || (conv.mention_seq ?? 0) > (conv.read_seq ?? 0)),
     icon: conv.type === 'app' && entry.kind === 'conv' ? appSender('app', conv.peer_app_id).icon : undefined,
@@ -245,7 +239,7 @@ export function start(): void {
   void desktopStore?.open(state.meId)
   engine.start()
   startDirect(engine, (id) => !!book.user(id)) // 停用的人不在通讯录里
-  startAi()
+  startAi((convId) => aiConvs.value.some((c) => c.id === convId))
   presence.clear()
   ownTexts.clear()
   extraNames.clear()
@@ -607,7 +601,7 @@ watch(
       return
     }
     const page = activeConvId.value ? pageOf(activeConvId.value) : undefined
-    if (!activeConvId.value || (page && page !== now)) switchTo(lastOpened[now])
+    if (!activeConvId.value || (page && page !== now)) switchTo(now === 'ai' && lastOpened.ai ? lastAiChat() : lastOpened[now])
     if (!activeConvId.value) {
       if (watching) stopWatching()
     } else if (watching !== activeConvId.value) void activate(activeConvId.value)
@@ -706,12 +700,18 @@ export function openDeptGroup(deptId: number): Promise<void> {
   return openConversation(convId)
 }
 
+/** 上次开着的 AI 对话；已经不在列表里（在别的终端删掉了）就是最近的一个，一个都没有是 0。 */
+function lastAiChat(): number {
+  const listed = (id: number) => aiConvs.value.some((c) => c.id === id)
+  return [activeConvId.value, lastOpened.ai].find(listed) ?? aiConvs.value[0]?.id ?? 0
+}
+
 /** 点“AI 助手”入口：回到上次开着的对话，没有就打开最近的一个，一个都没有是新对话。 */
 export function openAiEntry(): void {
   if (view.value === 'ai') return
-  const open = activeConvId.value && pageOf(activeConvId.value) === 'ai' ? activeConvId.value : lastOpened.ai || aiConvs.value[0]?.id
+  const open = lastAiChat()
   if (open) void openConversation(open, 'ai')
-  else view.value = 'ai'
+  else newAiChat()
 }
 
 // ---- 消息事件 ----
@@ -1023,7 +1023,7 @@ export async function sendText(text: string, opts: { mentions?: number[]; mentio
   const content: TextContent = { text }
   if (opts.mentions?.length) content.mentions = [...new Set(opts.mentions)]
   if (opts.mentionAll) content.mention_all = true
-  if (opts.mentionAi && aiAppId.value) content.mention_apps = [aiAppId.value]
+  if (opts.mentionAi && aiAppId.value && activeConversation.value?.type === 'group') content.mention_apps = [aiAppId.value]
   if (opts.quote?.id) content.quote = { msg_id: opts.quote.id }
   const id = await engine.sendMessage(convId, 'text', content)
   rememberOwnText(id, text)
@@ -1035,8 +1035,8 @@ export async function sendTextTo(convId: number, text: string): Promise<void> {
   rememberOwnText(id, text)
 }
 
-export function resend(convId: number, msgId: string): void {
-  engine.resend(convId, msgId)
+export function resend(convId: number, msgId: string, ask?: AskOptions): void {
+  engine.resend(convId, msgId, ask)
 }
 
 export async function recall(convId: number, msgId: string): Promise<void> {

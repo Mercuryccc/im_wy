@@ -1,16 +1,19 @@
 <script setup lang="ts">
 /** AI 助手页的输入区（原型 AI 的 .cmp）：提问、选模型。只有默认的一个模型时不给选，只写明用的是哪个。 */
 import { computed, nextTick, ref, watch } from 'vue'
-import { aiModelSource } from '@im/core'
+import { TEXT_MAX, aiModelSource } from '@im/core'
 import type { AIModelOption, AIModelUsed } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
+import { toast } from '../im/notify'
 
 const props = defineProps<{
   sendKey: 'enter' | 'ctrl-enter'
   models: AIModelOption[]
   /** 现在会用的模型。 */
   current: AIModelOption | AIModelUsed | undefined
+  /** 内容可能发给第三方公网模型：现在的模型就是，或它用不了时会改用。 */
+  mayUsePublic: boolean
 }>()
 const text = defineModel<string>({ required: true })
 const emit = defineEmits<{ send: []; pick: [modelId: string] }>()
@@ -37,8 +40,15 @@ function onKeydown(e: KeyboardEvent): void {
   if (text.value.trim()) emit('send')
 }
 
+/** 粘贴的放不下时浏览器只留前面的，说明一声。 */
+function onPaste(e: ClipboardEvent): void {
+  const el = ta.value
+  const pasted = e.clipboardData?.getData('text/plain') ?? ''
+  if (el && text.value.length - (el.selectionEnd - el.selectionStart) + pasted.length > TEXT_MAX) toast(`最多 ${TEXT_MAX} 字，超出的没有粘贴进来`, 'warn')
+}
+
 function note(m: AIModelOption): string {
-  return [m.default ? '默认' : '', m.is_public ? '内容会脱敏后发给第三方模型' : `${m.provider} · 内容不出内网`, m.available ? '' : '暂不可用'].filter(Boolean).join(' · ')
+  return [m.default ? '默认' : '', m.is_public ? '内容会脱敏后发给第三方模型' : m.provider, m.available ? '' : '暂不可用'].filter(Boolean).join(' · ')
 }
 
 function pick(m: AIModelOption): void {
@@ -62,7 +72,9 @@ defineExpose({ focus: () => ta.value?.focus() })
         v-model="text"
         rows="2"
         placeholder="问任何问题，或让 AI 帮你写作、翻译"
+        :maxlength="TEXT_MAX"
         @keydown="onKeydown"
+        @paste="onPaste"
       />
       <div class="tools">
         <ImPop
@@ -126,7 +138,7 @@ defineExpose({ focus: () => ta.value?.focus() })
           class="help ell"
         >模型：{{ aiModelSource(current) }}（管理员配置）</span>
         <span
-          v-if="current?.is_public"
+          v-if="mayUsePublic"
           class="help pub"
         >内容会脱敏后发给第三方模型</span>
         <span class="sp" />
