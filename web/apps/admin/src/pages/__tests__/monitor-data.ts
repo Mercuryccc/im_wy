@@ -23,6 +23,14 @@ export const cluster = (over: Partial<MonitorCluster> = {}): MonitorCluster => (
   ...over,
 })
 
+/** 备机重启后等待解锁。 */
+export const locked = (): MonitorCluster => {
+  const c = cluster({ redundant: false, switchover_ready: false, issues: ['备机 server-b 等待解锁', '两台服务器的数据同步没有连上（DRBD Connecting）'] })
+  c.nodes[1]!.status = 'locked'
+  c.drbd!.connection = 'Connecting'
+  return c
+}
+
 export const overview = (over: Partial<MonitorOverview> = {}): MonitorOverview => ({
   generated_at: now.toISOString(),
   version: '1.0.3',

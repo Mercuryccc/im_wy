@@ -5,6 +5,9 @@ import { getOverview } from '../../api/monitor'
 import { AdminPage, NoteBar } from '../../components/common'
 import { shortTime } from '../../format'
 import { usePolling } from '../../usePolling'
+import AlertCard from './AlertCard.vue'
+import ClusterCard from './ClusterCard.vue'
+import EventsCard from './EventsCard.vue'
 import KpiRow from './KpiRow.vue'
 import { kpis } from './kpis'
 import OnlineCard from './OnlineCard.vue'
@@ -36,12 +39,24 @@ const updated = computed(() => shortTime(overview.value?.generated_at).replace('
       </template>
     </NoteBar>
     <template v-if="overview">
+      <AlertCard
+        v-if="overview.alerts.length"
+        :alerts="overview.alerts"
+      />
       <KpiRow :items="kpis(overview)" />
-      <OnlineCard />
+      <div class="pair">
+        <OnlineCard />
+        <ClusterCard :cluster="overview.cluster" />
+      </div>
+      <EventsCard />
     </template>
   </AdminPage>
 </template>
 
 <style scoped>
 .updated { font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 24px; }
+@media (max-width: 1679px) {
+  .pair { grid-template-columns: minmax(0, 1fr) 400px; }
+}
 </style>
