@@ -161,6 +161,13 @@ describe('AI 任务', () => {
     expect(tasks.get('t2')).toMatchObject({ state: 'done', text: '另一份', result: { text: '另一份' } })
   })
 
+  it('开始帧比接口响应先到：指定的空间补上，没生成成时重新生成要用', () => {
+    tasks.push(frame({ feature: 'kb', reply_to: ask, msg_id: 'a1', model }))
+    tasks.track({ task_id: 't1', state: 'streaming' } as never, { feature: 'kb', convId: 3120, spaceIds: [3], replyTo: { ...ask, seq: 0 } })
+    tasks.push(frame({ state: 'error', err: { code: 'ai_unavailable', msg: '' } as AIDelta['err'] }))
+    expect(tasks.list()).toMatchObject([{ state: 'error', spaceIds: [3], replyTo: ask }])
+  })
+
   it('没见过的任务：结束了的不管，出错的要显示；换账号后不再写进来', async () => {
     tasks.push(frame({ state: 'done', chunk_no: 3 }))
     expect(tasks.list()).toEqual([])
@@ -187,5 +194,13 @@ describe('AI 回答的说明', () => {
     expect(aiCaption({ finish: 'done', context_msg_count: 20, model })).toBe('参考了本群最近 20 条消息 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     expect(aiCaption({ finish: 'stopped', model })).toBe('已停止生成 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     expect(aiCaption({ finish: 'error' })).toBe('生成中断 · 由 AI 生成，仅供参考')
+    const kb = { finish: 'done', model }
+    const base = '由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct'
+    expect(aiCaption({ ...kb, kb: { space_count: 4 } })).toBe(`${base} · 检索范围：你有权限的 4 个空间`)
+    expect(aiCaption({ ...kb, kb: { space_count: 1, space_ids: [3] } })).toBe(`${base} · 检索范围：指定的 1 个空间`)
+    expect(aiCaption({ ...kb, kb: { space_count: 4 }, forwarded: true })).toBe(base)
+    expect(aiCaption({ ...kb, kb: { space_count: 1, file_id: 5601 } })).toBe(base)
+    // 没找到依据时没有调用模型
+    expect(aiCaption({ finish: 'done', kb: { space_count: 4, no_answer: true }, model: { name: '', provider: '', is_public: false } })).toBe('由 AI 生成，仅供参考 · 检索范围：你有权限的 4 个空间')
   })
 })
