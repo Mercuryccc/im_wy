@@ -214,6 +214,50 @@ describe('UploadManager', () => {
     expect(server.sessions.size).toBe(0)
   })
 
+  it('创建、秒传应答的响应在路上时取消、暂停：不再往下传，不会变成传完，也不留上传会话和记录', async () => {
+    const run = async (name: 'createUpload' | 'proof', stop: 'cancel' | 'pause') => {
+      const records = new Map<string, UploadRecord>()
+      const { server, mgr } = setup({ journal: { save: (r) => void records.set(r.taskId, r), remove: (id) => void records.delete(id) } })
+      const data = testBytes(5 * 1024, 40)
+      if (name === 'proof') server.blobs.set(sha256Hex(data), data)
+      let go = (): void => undefined
+      const wait = new Promise<void>((r) => (go = r))
+      const api = server.api as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+      const real = api[name]!
+      let asked = false
+      api[name] = async (...a) => {
+        const res = await real(...a)
+        asked = true
+        await wait
+        return res
+      }
+      const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
+      const phases: string[] = []
+      mgr.onChange((s) => phases.push(s.phase))
+      await vi.waitFor(() => expect(asked).toBe(true))
+      task[stop]()
+      phases.length = 0
+      go()
+      await new Promise((r) => setTimeout(r, 20))
+      return { server, mgr, task, phases, records }
+    }
+    for (const name of ['createUpload', 'proof'] as const) {
+      const { server, task, phases, records } = await run(name, 'cancel')
+      expect([task.phase, phases, server.chunkCalls(), server.sessions.size, records.size], name).toEqual(['canceled', [], 0, 0, 0])
+    }
+    for (const name of ['createUpload', 'proof'] as const) {
+      const { server, mgr, task, phases } = await run(name, 'pause')
+      expect([task.phase, phases, server.chunkCalls()], name).toEqual(['paused', [], 0])
+      task.resume()
+      await until(mgr, task.id, (x) => x.phase === 'done')
+    }
+    // 暂停以后再取消：会话也删掉
+    const { server, task } = await run('createUpload', 'pause')
+    task.cancel()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(server.sessions.size).toBe(0)
+  })
+
   it('分块校验不一致重传这一块；频率限制等一会儿再试', async () => {
     const { server, mgr } = setup()
     const data = testBytes(4 * 1024, 10)

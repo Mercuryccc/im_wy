@@ -104,6 +104,7 @@ import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import { useSelection } from './select'
 import { useFreshCards } from './fresh-cards'
+import { useOlder } from './older'
 import { useQuote } from './quote'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
@@ -162,12 +163,11 @@ function fileStateOf(row: RowVM) {
 
 // ---- 滚动、定位、已读 ----
 
-const list = ref<{ scrollToBottom: () => void }>()
+const list = ref<{ scrollToBottom: () => void; atTop: () => boolean }>()
 const targetKey = computed(() => locateTarget.value?.key)
 const highlightKey = ref<string | undefined>()
 const atBottom = ref(true)
 const unseen = ref(0)
-let loadingOlder = false
 
 watch(locateTarget, (t) => (highlightKey.value = t?.key))
 
@@ -190,15 +190,13 @@ watch(
   },
 )
 
-async function onReachTop(): Promise<void> {
-  if (loadingOlder || !hasOlder.value) return
-  loadingOlder = true
-  try {
-    await loadOlder()
-  } finally {
-    loadingOlder = false
-  }
-}
+const onReachTop = useOlder({
+  source: () => ({ convId: convId.value, online: connected.value }),
+  hasOlder: () => hasOlder.value,
+  load: loadOlder,
+  atTop: () => list.value?.atTop() ?? false,
+  failed: () => toast('更早的消息没有取到，过一会自动再试', 'bad'),
+})
 
 /** 可见范围里最大的序号：页面可见时才算看过，上报已读。 */
 /** 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容。 */

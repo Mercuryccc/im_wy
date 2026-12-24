@@ -248,9 +248,10 @@ export class Resync {
       return r.file_attached && fileId && c?.file ? { ...c, file: { ...c.file, id: fileId } } : content
     }
     if (r.result !== OfflineResultRejected) {
-      // 补拉时一般已经换成服务端的内容；没拉到的（序号在本地最近一页之前）在这里标上
+      // 补拉时一般已经换成服务端的内容。没拉到的（序号在本机最近一页之前）只标已存档，不写序号：
+      // 往前翻从本机最小的序号取，单独写上一个小的，它到最近一页之间的就永远取不回来。翻到那一页时由历史带上
       await sync.patchMessage(msg.conv_id, msg.id, (m) =>
-        m.p2p?.state === 'pending' ? { ...m, content: attach(m.content), seq: r.seq, hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined } } : undefined,
+        m.p2p?.state === 'pending' ? { ...m, content: attach(m.content), hlc: r.hlc ?? m.hlc, p2p: { ...m.p2p, state: 'archived', raw: undefined, sig: undefined, unread: undefined } } : undefined,
       )
     } else if (r.reason === OfflineRejectRetentionExpired) await sync.dropMessage(msg.conv_id, msg.id)
     else await sync.patchMessage(msg.conv_id, msg.id, (m) => (m.p2p ? { ...m, p2p: { ...m.p2p, state: 'rejected', reason: r.reason } } : undefined))
@@ -265,12 +266,13 @@ export class Resync {
     const left = new Set((await sync.store.listPending()).map((m) => m.conv_id))
     for (const [convId, seen] of viewed) {
       const read = (await sync.store.getReadSeq(convId)) ?? 0
-      const bySeq = new Map((await sync.listMessages(convId)).flatMap((m) => (m.seq === undefined ? [] : [[m.seq, m] as const])))
+      const list = await sync.listMessages(convId)
+      const bySeq = new Map(list.flatMap((m) => (m.seq === undefined ? [] : [[m.seq, m] as const])))
       let upTo = read
       for (let m = bySeq.get(read + 1); m && (seen.has(m.id) || m.sender_kind === 'system' || m.sender_id === sync.myId); m = bySeq.get(upTo + 1)) upTo += 1
       if (upTo > read && !(await sync.markReadNow(convId, upTo))) continue
-      // 还有没补成的：等它们有了序号再往后报
-      if (!left.has(convId)) {
+      // 还有没补成的、看过的里有还没取回序号的：等它们有了序号再往后报
+      if (!left.has(convId) && !list.some((m) => m.seq === undefined && seen.has(m.id))) {
         viewed.delete(convId)
         await this.opts.saveViewed()
       }
