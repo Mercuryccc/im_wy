@@ -56,8 +56,9 @@ func TestSensitiveWords(t *testing.T) {
 		t.Errorf("操作日志 = %q", got)
 	}
 	for body, reason := range map[string]string{
-		`{}`:                "required",
-		`{"custom":["  "]}`: "empty",
+		`{}`:                        "required",
+		`{"custom":["  "]}`:         "empty",
+		`{"custom":["词","\u200b"]}`: "empty",
 		`{"custom":["` + strings.Repeat("长", 33) + `"]}`:           "too_long",
 		`{"custom":[` + strings.Repeat(`"词",`, wordsMax) + `"词"]}`: "too_many",
 	} {

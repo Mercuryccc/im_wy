@@ -172,10 +172,10 @@ var builtinWords = []string{}
 
 func foldWord(s string) string {
 	plain, _ := narrow(s)
-	return strings.ToLower(plain)
+	return strings.ToLower(string(plain[1 : len(plain)-1]))
 }
 
-// hit 报告内容有没有命中敏感词：不分大小写、全角半角，含有就算。
+// hit 报告内容有没有命中敏感词：不分大小写、全角半角，不管中间夹没夹零宽字符，含有就算。
 func (c *catalog) hit(s string) bool {
 	if len(c.words) == 0 {
 		return false

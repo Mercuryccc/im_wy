@@ -218,7 +218,7 @@ func (c *Cleaner) run(ctx context.Context, r *task.JobRun) (task.Result, error) 
 		}
 	}
 	if p.empty() {
-		if prev.Messages+prev.Files == 0 {
+		if prev.Messages+prev.Files+prev.AILogs == 0 {
 			return task.Result{Summary: "没有开启，或者设置刚改过，这次没有清理"}, nil
 		}
 		p.messages, p.files, p.stopped = prev.MessagesBefore, prev.FilesBefore, true
@@ -385,6 +385,9 @@ func (c *Cleaner) messages(ctx context.Context, p plan, sum *tally) error {
 // aiLogs 分批删除发往公网模型的留存，期限和消息一样。
 func (c *Cleaner) aiLogs(ctx context.Context, p plan, sum *tally) error {
 	for size := min(c.batch, logBatch); ; {
+		if found, err := c.q.HasExpiredAIPublicLogs(ctx, p.messages); err != nil || !found { // 没有要删的就不管设置改没改：消息已经删完了
+			return err
+		}
 		if err := c.unchanged(ctx, p); err != nil {
 			return err
 		}

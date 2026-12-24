@@ -333,9 +333,54 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// 消息和 AI 公网留存都删完了，停在聊天文件，重新执行前又改了设置：消息这一类照样算清完了。只删过留存的也接着数，留下记录。
+func TestResumeAfterLogs(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		msgs, logs   int
+		reads        int
+		left         []string
+		deleted, log int64
+		cleared      bool
+	}{
+		{"停在聊天文件", 1, 1, 4, []string{unfinishedFiles}, 1, 0, true}, // 算计划、消息、留存、第一批文件各读一次
+		{"没有留存", 1, 0, 3, []string{unfinishedFiles}, 1, 0, true},
+		{"只删过留存", 0, 3, 2, []string{unfinishedMessages, unfinishedFiles}, 0, 1, false},
+	} {
+		e := newEnv(t)
+		e.c.batch = 2
+		e.keep(t, 3, 3)
+		for i := range 3 {
+			if i < c.msgs {
+				e.message(t, e.due.AddDate(-4, 0, i))
+			}
+			if i < c.logs {
+				e.exec(t, "INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, '{}', '', ?)", i+1, e.due.AddDate(-4, 0, i).UTC())
+			}
+			e.file(t, "chat", nil, e.due.AddDate(-4, 0, i))
+		}
+		e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'retention', 'schedule', 'running', ?, '{}')", e.due.UTC())
+		e.c.Settings = &stopping{Settings: e.set, n: c.reads}
+		func() {
+			defer func() { _ = recover() }()
+			e.clean(t)
+		}()
+		e.c.Settings, e.saved = e.set, e.due.Add(time.Hour)
+		e.keep(t, 5, 5)
+		if err := e.conn.QueryRow("SELECT stats FROM job_runs WHERE id = 1").Scan(&e.run.Stats); err != nil {
+			t.Fatal(err)
+		}
+		res := e.clean(t)
+		if left, _ := res.Stats[statUnfinished].([]string); !slices.Equal(left, c.left) || !res.Partial || res.Stats["messages_deleted"] != c.deleted ||
+			e.list(t, "SELECT COUNT(*) FROM ai_public_logs")[0] != c.log || (res.Stats[statMessagesCleared] != nil) != c.cleared || len(e.log.got) != 1 {
+			t.Errorf("%s：%+v，日志 %+v", c.name, res, e.log.got)
+		}
+	}
+}
+
 // 没做完就进了死信的，运行记录里是中途存的那份：只有删完的一类算数，终端不跟着没删完的一类删。
 func TestDeadHalfway(t *testing.T) {
-	for reads, want := range map[int]string{2: "", 4: "", 5: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，消息删完、没删 AI 公网留存，和聊天文件删到一半
+	for reads, want := range map[int]string{2: "", 3: "", 5: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，消息删完、没删 AI 公网留存，和聊天文件删到一半
 		e := newEnv(t)
 		e.c.batch = 2
 		e.keep(t, 3, 3)
@@ -343,6 +388,7 @@ func TestDeadHalfway(t *testing.T) {
 			e.message(t, e.due.AddDate(-4, 0, i))
 			e.file(t, "chat", nil, e.due.AddDate(-4, 0, i))
 		}
+		e.exec(t, "INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (1, '{}', '', ?)", e.due.AddDate(-4, 0, 0).UTC())
 		e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'retention', 'schedule', 'running', ?, '{}')", e.due.UTC())
 		e.c.Settings = &stopping{Settings: e.set, n: reads}
 		func() {
