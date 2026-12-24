@@ -123,9 +123,12 @@ export function useAiStatus(models = true): void {
   onScopeDispose(() => clearInterval(timer))
 }
 
-/** 提问带的选项：没选模型时不带，从首选的开始。 */
-export function askOptions(): AskOptions {
-  return pickedModel.value ? { model_id: pickedModel.value } : {}
+/** 提问带的选项：没选模型时不带，从首选的开始。was 是重发的提问原来的：没另选时仍用原来的模型，已经不能选的除外——首选可能是公网模型。 */
+export function askOptions(was?: AskOptions): AskOptions {
+  const old = was?.model_id
+  const kept = old && (!aiModels.value.length || aiModels.value.some((m) => m.model_id === old)) ? old : undefined
+  const model_id = pickedModel.value ?? kept
+  return model_id ? { model_id } : {}
 }
 
 /** 提问会用的模型：选了的，或默认的。 */

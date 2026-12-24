@@ -5,7 +5,7 @@ import { im } from '../client'
 import { aiTaskList, aiTasks, askOptions, pickedModel, refreshAi, refreshModels } from '../im/ai'
 import { blockedOffline } from '../im/direct'
 import { toastError } from '../im/notify'
-import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, view } from '../im/session'
+import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, resend, view } from '../im/session'
 
 export const TITLE_MAX = 30
 export const NEW_CHAT_TITLE = '新对话'
@@ -82,6 +82,11 @@ export async function ask(text: string): Promise<boolean> {
   const id = await engine.sendMessage(convId, 'text', { text }, options)
   rememberOwnText(id, text)
   return true
+}
+
+/** 重发没发出去的提问。 */
+export function resendAsk(msgId: string): void {
+  resend(activeConvId.value, msgId, askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask))
 }
 
 /** 发起时说用不了、模型不能选了：状态和可选的模型重新取。 */

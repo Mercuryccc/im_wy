@@ -1313,12 +1313,9 @@ export class SyncEngine {
         return
       }
       item.nextAt = this.wallNow() + delayMs
-      const timer = setTimeout(() => {
-        const idx = this.outbox.findIndex((o) => o.msgId === item.msgId)
-        if (idx >= 0) this.flushOutbox()
-      }, delayMs)
-      // 计时器在队列前进时自动失效（flushOutbox 只看队首）
-      void timer
+      // 等响应时这一条被删掉了：不用等，接着发后面的
+      if (!this.outbox.some((o) => o.msgId === item.msgId)) return this.flushOutbox()
+      setTimeout(() => this.flushOutbox(), delayMs) // 只看队首，队列已经前进了也不碍事
     }
 
     void (async () => {
@@ -1495,6 +1492,7 @@ export class SyncEngine {
       for (const msg of await this.store.listMessages(convId)) await this.store.removeMessage(convId, msg.id)
       await this.store.removeConversation(convId)
       this.events.emit('conversations', undefined)
+      this.flushOutbox() // 去掉的可能正排在队首等着重试
     })
   }
 
