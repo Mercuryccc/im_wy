@@ -5,6 +5,8 @@
  */
 import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
+import AiSources from './AiSources.vue'
+import type { AISource } from '@im/protocol'
 import type { AiVM } from './rows'
 
 defineProps<{
@@ -18,6 +20,7 @@ const emit = defineEmits<{
   copy: []
   forward: []
   regenerate: []
+  source: [source: AISource]
   stop: []
 }>()
 </script>
@@ -41,7 +44,14 @@ const emit = defineEmits<{
       v-if="vm.text"
       :class="{ live: vm.live === 'streaming' }"
       :text="vm.text"
+      :cites="vm.sources?.map((s) => s.no)"
       @open="(e, href) => emit('open', e, href)"
+      @cite="(no) => emit('source', vm.sources!.find((s) => s.no === no)!)"
+    />
+    <AiSources
+      v-if="vm.sources"
+      :sources="vm.sources"
+      @open="emit('source', $event)"
     />
     <p
       v-if="vm.problem"

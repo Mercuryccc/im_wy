@@ -27,6 +27,15 @@ describe('AI 的回答', () => {
     expect(rows(list, [], { busy: new Set(['q1']) })[1]!.ai!.again).toBeUndefined() // 已经在重新生成
   })
 
+  it('问文件库的回答：带着出处，重新生成仍在原来指定的空间里找；没生成成的也是', () => {
+    const sources = [{ no: 1, file_id: 5601, file_name: '差旅费管理办法.pdf', space_id: 1, space_name: '本单位空间', page: 3, snippet: '' }]
+    const [, a1, a2, a3] = rows([msg('q1', 1), answer('a1', 2, { feature: 'kb', kb: { space_ids: [3], space_count: 1 }, sources }), answer('a2', 3, { feature: 'kb', kb: { space_count: 4, no_answer: true }, sources: [] })], [])
+    expect(a1!.ai).toMatchObject({ sources, again: { msgId: 'q1', feature: 'kb', spaceIds: [3] } })
+    expect([a2!.ai!.sources, a2!.ai!.again, a3]).toEqual([undefined, { msgId: 'q1', feature: 'kb' }, undefined])
+    const failed = rows([msg('q1', 1)], [task({ feature: 'kb', state: 'error', spaceIds: [3] })])
+    expect(failed[1]!.ai!.again).toEqual({ msgId: 'q1', feature: 'kb', spaceIds: [3] })
+  })
+
   it('群里写明回答的是哪个提问，不能重新生成；提问不在本机时只写是谁问的', () => {
     const list = [msg('q1', 1), answer('a1', 2), answer('a2', 3, { reply_to: { msg_id: 'old', seq: 0, sender_id: 21 }, context_msg_count: 20 })]
     const [, a1, a2] = rows(list, [], { group: true })
