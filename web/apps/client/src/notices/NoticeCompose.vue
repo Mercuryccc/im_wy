@@ -25,7 +25,7 @@ import {
   saveDraft,
   status,
 } from './compose'
-import type { Picked } from './body'
+import type { Drafted, Picked } from './body'
 import ComposeAi from './ComposeAi.vue'
 import ComposeSide from './ComposeSide.vue'
 import LibraryDialog from './LibraryDialog.vue'
@@ -39,7 +39,7 @@ const dialog = ref<'' | 'library' | 'preview'>('')
 const input = ref<HTMLInputElement>()
 const editor = ref<InstanceType<typeof NoticeEditor>>()
 const picked = shallowRef<Picked>()
-const marked = ref(false)
+const drafted = shallowRef<Drafted>()
 /** 窗口窄时“AI 起草”平时收起。 */
 const aiOpen = ref(false)
 
@@ -199,10 +199,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
               v-model="form.body"
               :placeholder="aiStatus && !aiProblem('writing') ? '在右侧让 AI 起草，或直接在这里输入正文…' : '在这里输入正文…'"
               @pick="picked = $event"
-              @marked="marked = $event"
+              @drafted="drafted = $event"
             />
             <p
-              v-if="marked"
+              v-if="drafted"
               class="aicap"
             >
               <ImIcon
@@ -309,8 +309,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
     :key="editorKey(form)"
     :open="aiOpen"
     :picked="picked"
-    :marked="marked"
-    :insert="(text) => editor?.insertDraft(text)"
+    :drafted="drafted"
+    :insert="(text, apart) => editor?.insertDraft(text, apart)"
     :replace="(target, text) => editor?.replacePicked(target, text)"
     @close="aiOpen = false"
   />
