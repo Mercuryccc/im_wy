@@ -36,6 +36,17 @@
   border-left: 3px solid var(--hl);
   color: var(--ink2);
 }
+/* 编辑框里 AI 起草的部分；只在界面上标出来，保存和发布的正文里没有。 */
+.abody .aiins {
+  margin: 0 -12px 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--am);
+  border-radius: 0 var(--r-ctl-sm) var(--r-ctl-sm) 0;
+  background: var(--am-bg);
+}
+.abody .aiins > :last-child {
+  margin-bottom: 0;
+}
 .abody hr {
   margin: 20px 0;
   border: 0;

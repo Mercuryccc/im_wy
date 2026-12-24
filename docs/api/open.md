@@ -294,6 +294,7 @@ Content-Type: application/json
 | `unauthorized`、`app_disabled`、`ip_not_allowed`、`scope_required` | — | 同发消息 |
 | `not_found` | 404 | 消息不存在，或不是本应用发出的 |
 | `message_recalled` | 409 | 卡片已撤回 |
+| `payload_too_large` | 413 | 请求体超过 64 KB |
 | `rate_limited` | 429 | 请求过于频繁 |
 
 示例：
@@ -443,6 +444,7 @@ Content-Type: application/json
 | --- | --- | --- |
 | `invalid_request` | 400 | `id_type` 不合法，或 `values` 为空、超过 100 个 |
 | `scope_required` | 403 | 缺少 `contact:read` |
+| `payload_too_large` | 413 | 请求体超过 64 KB |
 
 ## POST /open/v1/files
 
@@ -453,7 +455,9 @@ Content-Type: application/json
 - 大小上限：管理员设置的单文件上限与 100 MB 中较小的一个；只支持单次请求上传，更大的文件不能经开放接口发送。文件类型受管理员的文件类型限制。
 - 文件由文件模块按 `purpose: open` 保存，加密存储与用户上传的文件相同，见 [http/files.md](http/files.md)；上传后多久未被消息引用会被清理，按该文件中 `purpose: open` 的规则。
 - 文件只能在本应用发出的消息里引用；接收人按消息权限下载。同一个 `file_id` 可以在多条消息里引用，每条消息各有一条自己的文件记录（内容不重复存储），所以消息里的 `file.id` 与 `file_id` 不同。
-- `file` 只能有一个，`name` 在它前面、后面都可以；请求体要在 5 分钟内传完。
+- `file` 只能有一个，`name` 在它前面、后面都可以。
+- 认得出应用的请求被拒绝时（没有权限、文件超过上限等），服务端先把请求体收完丢掉再返回错误，所以发完再看响应的客户端也看得到 `code`；HTTP/2 不用收完，直接返回。下面几种情况不收完就断开，发完再看响应的客户端可能只看到连接中断：令牌无效（401）；请求体超过 101 MB（`file_too_large`），所以上传前要自己先检查文件不超过 100 MB；带了 `Expect: 100-continue` 却没有等 100 就发内容。
+- 用 HTTP/1.1 传大文件时建议带请求头 `Expect: 100-continue`，先只发请求头，收到 100 再发内容（curl 走 HTTP/1.1 传超过 1 MB 的内容时会自动这样做，程序里的写法见 `im_open.py` 的 `_once`）：令牌失效、没有权限时马上得到答复，不用白传。所用的库不会等 100 的（如 Python 的 urllib、requests）不要带。HTTP/2 不用带，被拒绝时本来就马上得到答复。
 
 响应 201：
 
