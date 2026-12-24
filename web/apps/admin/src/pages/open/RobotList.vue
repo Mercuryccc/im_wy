@@ -4,10 +4,10 @@ import type { RobotAdminItem } from '@im/protocol'
 import { computed, onMounted, ref, watch } from 'vue'
 import { listRobots, switchRobot } from '../../api/open'
 import { AdminCard, AdminTable, CursorPagination, StatusTag, confirmDanger, failResult, okResult, useCursorPages, type ColumnDef } from '../../components/common'
-import MenuIcon from '../../components/MenuIcon.vue'
 import PersonCell from '../org/PersonCell.vue'
 import AppIcon from './AppIcon.vue'
 import { ROBOT_FORMATS, isOn } from './apps'
+import FootNote from './FootNote.vue'
 
 /** 机器人有几个；一页列不完时不知道，是 undefined。 */
 const emit = defineEmits<{ count: [n?: number] }>()
@@ -102,10 +102,7 @@ async function toggle({ robot, conv }: RobotAdminItem): Promise<void> {
       </template>
     </AdminTable>
     <template #foot>
-      <span class="note"><MenuIcon
-        name="info"
-        :size="14"
-      />机器人用 Webhook 地址推送，兼容企业微信和钉钉的消息格式；地址只在添加和重置时显示一次，在群设置里重置。</span>
+      <FootNote>机器人用 Webhook 地址推送，兼容企业微信和钉钉的消息格式；地址只在添加和重置时显示一次，在群设置里重置。</FootNote>
       <CursorPagination
         v-if="page > 1 || hasNext"
         class="pages"
@@ -126,7 +123,5 @@ async function toggle({ robot, conv }: RobotAdminItem): Promise<void> {
 .near :deep(b) { font-weight: 400; }
 .soft { color: var(--ink2); }
 small { margin-left: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
-.note { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
-.note svg { flex: none; }
 .pages { flex: 1; }
 </style>

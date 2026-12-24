@@ -1,5 +1,5 @@
 /** 应用与机器人的接口（docs/api/http/apps.md），只有系统管理员能调。 */
-import type { OpenApp, OpenAppCreateRequest, OpenAppCreateResponse, OpenAppIconResponse, OpenAppListResponse, OpenAppRotateSecretResponse, OpenAppUpdateRequest, OpenCallRecord, OpenCallsQuery, OpenCallsResponse, OpenGroupOption, OpenGroupOptionsResponse, Robot, RobotAdminListResponse, RobotSettings } from '@im/protocol'
+import type { OpenApp, OpenAppCreateRequest, OpenAppCreateResponse, OpenAppIconResponse, OpenAppListResponse, OpenAppRotateSecretResponse, OpenAppUpdateRequest, OpenCallRecord, OpenCallsQuery, OpenCallsResponse, OpenGroupOption, OpenGroupOptionsResponse, Robot, RobotAdminListResponse, RobotSettings, SSOKeys, SSOOverview, SSOSettings } from '@im/protocol'
 import { rest } from './http'
 
 export const listApps = async (): Promise<OpenApp[]> => (await rest.get<OpenAppListResponse>('/admin/apps')).items
@@ -28,3 +28,9 @@ export const putRobotSettings = (req: RobotSettings): Promise<RobotSettings> => 
 /** 全部群的机器人，一页 200 个：一般一页就能列完，才说得出总数。 */
 export const listRobots = (cursor?: string): Promise<RobotAdminListResponse> => rest.get('/admin/robots', { limit: 200, cursor })
 export const switchRobot = (id: number, on: boolean): Promise<Robot> => rest.post(`/admin/robots/${id}/${on ? 'enable' : 'disable'}`)
+
+/** 统一认证页的全部数据。 */
+export const getSSO = (): Promise<SSOOverview> => rest.get('/admin/sso')
+/** 整份替换。 */
+export const putSSOSettings = (req: SSOSettings): Promise<SSOSettings> => rest.put('/admin/sso/settings', req)
+export const rotateKeys = (): Promise<SSOKeys> => rest.post('/admin/sso/keys/rotate')
