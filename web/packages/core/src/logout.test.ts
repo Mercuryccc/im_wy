@@ -19,6 +19,8 @@ function fakeServer() {
     n: 0,
     /** 只有退出接口出错。 */
     failLogout: false,
+    /** 用这个令牌退出时出错。 */
+    failToken: undefined as string | undefined,
     /** 只有刷新接口出错。 */
     failRefresh: false,
     /** 暂停某个接口的响应，返回放行函数。 */
@@ -51,7 +53,7 @@ function fakeServer() {
       return Response.json(body)
     }
     if (path === 'logout') {
-      if (s.failLogout) return err(503, 'unavailable')
+      if (s.failLogout || (bearer && bearer === s.failToken)) return err(503, 'unavailable')
       s.revoked.push(bearer)
       if (bearer === s.access) s.access = undefined
       if (init?.credentials !== 'omit') s.cookie = undefined
@@ -215,6 +217,18 @@ describe('退出登录', () => {
     Object.assign(server, { failRefresh: true, failLogout: false })
     await signedIn(client)
     expect(server.revoked).toEqual(['at_2', 'at_1'])
+    expect([server.access, server.cookie]).toEqual(['at_3', 'rt_3'])
+  })
+
+  it('换出来的没能吊销：退出时手里的照样吊销', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.failLogout = true
+    await client.logout()
+    Object.assign(server, { failRefresh: true, failLogout: false, failToken: 'at_2' })
+    await signedIn(client)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(server.revoked).toEqual(['at_1'])
     expect([server.access, server.cookie]).toEqual(['at_3', 'rt_3'])
   })
 

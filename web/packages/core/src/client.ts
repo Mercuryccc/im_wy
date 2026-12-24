@@ -439,12 +439,15 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   /** 只用手里的令牌吊销，不带 Cookie：Cookie 可能已经是新登录的人的。令牌早已换掉、会话已经没了的，服务端什么都不做。 */
   async function revokeHeld(signal?: AbortSignal): Promise<void> {
-    for (const token of [revokeSwapped, revokeToken]) {
-      if (!token) continue
-      await api.logout(token, signal, true).catch((e: unknown) => {
-        if (!refreshRejected(e)) throw e
-      })
-    }
+    // 同时发：一个没成不能耽误另一个。登录时调用的没有下一次，依次发的话前一个失败，后一个就漏了
+    await Promise.all(
+      [revokeSwapped, revokeToken].map(async (token) => {
+        if (!token) return
+        await api.logout(token, signal, true).catch((e: unknown) => {
+          if (!refreshRejected(e)) throw e
+        })
+      }),
+    )
   }
 
   /** 吊销已在本机退出的会话；连不上就每 30 秒、以及网络恢复时再试。不抛错。 */
