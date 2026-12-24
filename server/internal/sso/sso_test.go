@@ -37,6 +37,7 @@ type env struct {
 	logs   bytes.Buffer
 	st     *fakeSettings
 	kv     map[string]string
+	ttl    map[string]time.Duration
 	down   error // Redis 出错
 	audits []auth.AuditEntry
 }
@@ -45,7 +46,19 @@ func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e
 
 func (e *env) Set(_ context.Context, key, value string, ttl time.Duration) error {
 	if e.down == nil {
-		e.kv[key+" "+ttl.String()] = value
+		e.kv[key], e.ttl[key] = value, ttl
+	}
+	return e.down
+}
+
+func (e *env) Get(_ context.Context, key string) (string, bool, error) {
+	v, ok := e.kv[key]
+	return v, ok && e.down == nil, e.down
+}
+
+func (e *env) Del(_ context.Context, keys ...string) error {
+	for _, k := range keys {
+		delete(e.kv, k)
 	}
 	return e.down
 }
@@ -53,6 +66,8 @@ func (e *env) Set(_ context.Context, key, value string, ttl time.Duration) error
 func (e *env) PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error {
 	return e.Set(ctx, kind+":"+code, value, ttl)
 }
+
+var hasher = &auth.Hasher{Time: 1, Memory: 64, Threads: 1}
 
 type orgCache struct{ *org.Cache }
 
@@ -67,10 +82,11 @@ func kek(t *testing.T, fill byte) *file.KEK {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]string{}, st: &fakeSettings{protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600}}}
+	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]string{}, ttl: map[string]time.Duration{}, st: &fakeSettings{protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600}}}
 	now := func() time.Time { return e.now }
 	apps := open.New(open.Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek(t, 7), Now: now})
-	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st), Apps: apps, KV: e, Auditor: e, Now: now,
+	e.svc = New(Config{DB: e.conn, Sealer: kek(t, 7), Issuer: "https://im.local", Sessions: NewSessions(e.st), Apps: apps,
+		Accounts: auth.New(auth.Config{Store: auth.NewMySQLStore(e.conn), Auditor: e, Hasher: hasher, Now: now}), KV: e, Auditor: e, Now: now,
 		Log: slog.New(slog.NewTextHandler(&e.logs, nil))})
 	e.h = httpapi.NewRouter(NewHandler(e.svc).Register)
 	return e

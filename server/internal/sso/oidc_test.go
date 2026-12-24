@@ -56,15 +56,12 @@ func (e *sessionEnv) browse(t *testing.T, method, path, body, cookie string) *ur
 	return to
 }
 
-// stored 返回 Redis 里前缀对得上的唯一一条，解析到 out。
-func (e *env) stored(t *testing.T, prefix, ttl string, out any) {
+// stored 把 Redis 里的一条解析到 out，检查有效时间。
+func (e *env) stored(t *testing.T, key string, ttl time.Duration, out any) {
 	t.Helper()
-	for k, v := range e.kv {
-		if strings.HasPrefix(k, prefix) && strings.HasSuffix(k, " "+ttl) && json.Unmarshal([]byte(v), out) == nil {
-			return
-		}
+	if err := json.Unmarshal([]byte(e.kv[key]), out); err != nil || e.ttl[key] != ttl {
+		t.Fatalf("Redis 里的 %s = %q %s", key, e.kv[key], e.ttl[key])
 	}
-	t.Fatalf("Redis 里没有 %s：%v", prefix, e.kv)
 }
 
 func TestAuthorize(t *testing.T) {
@@ -81,7 +78,7 @@ func TestAuthorize(t *testing.T) {
 		t.Fatalf("跳回 = %s", to)
 	}
 	var g grant
-	e.stored(t, "oidc_code:"+code, "5m0s", &g)
+	e.stored(t, "oidc_code:"+code, 5*time.Minute, &g)
 	if g.AppID != id || g.RedirectURI != callback || g.UserID != li || string(g.SessionID) != string(sess.id) || !g.AuthAt.Equal(t0) || g.Nonce != "n1" || g.Scope != "openid profile" || g.Challenge != challenge {
 		t.Errorf("授权码 = %+v", g)
 	}
@@ -110,7 +107,7 @@ func TestAuthorize(t *testing.T) {
 			t.Fatalf("%s = %s", x.body, to)
 		}
 		var r request
-		e.stored(t, "sso:req:"+to.Query().Get("sso_req"), "10m0s", &r)
+		e.stored(t, "sso:req:"+to.Query().Get("sso_req"), 10*time.Minute, &r)
 		if r.AppID != id || r.State != "s&=#中" || r.Nonce != "n1" || r.RedirectURI != callback || (r.LoginHint != "") != (x.cookie == others) {
 			t.Errorf("登录请求 = %+v", r)
 		}

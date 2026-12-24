@@ -39,7 +39,7 @@ func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
 // 频率限制（docs/api/http/auth.md「频率限制」）；同一行的接口共用一个计数。
 var (
-	limitLogin        = ratelimit.PerMinute("auth.login", 20)
+	LimitLogin        = ratelimit.PerMinute("auth.login", 20)
 	limitRefresh      = ratelimit.PerMinute("auth.refresh", 10)
 	limitPassword     = ratelimit.PerMinute("auth.password", 5)
 	limitDeviceLogout = ratelimit.PerMinute("auth.device_logout", 10)
@@ -52,7 +52,7 @@ var (
 func (h *Handler) Register(r *gin.Engine) {
 	byUser := func(c *gin.Context) string { return strconv.FormatInt(CurrentPrincipal(c).UserID, 10) }
 	g := r.Group("/api/v1/auth")
-	g.POST("/login", h.rl.ByIP(limitLogin), h.login)
+	g.POST("/login", h.rl.ByIP(LimitLogin), h.login)
 	g.POST("/refresh", h.refresh) // 按设备计数，读了请求体才知道，在 refresh 里检查
 	g.POST("/logout", h.logout)
 	g.GET("/password-policy", h.rl.ByIP(limitPublicRead), h.passwordPolicy)
