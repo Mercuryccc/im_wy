@@ -75,7 +75,7 @@ func (p *party) json(r *http.Request, out any) error {
 }
 
 func (p *party) discover(r *http.Request) (meta map[string]any, err error) {
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.issuer+"/.well-known/openid-configuration", nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.issuer+"/.well-known/openid-configuration", nil) //nolint:gosec // 测试系统，地址都是本机的测试服务器
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (p *party) jwt(r *http.Request, meta map[string]any, token string) (map[str
 	if err := json.Unmarshal(raw[1], &claims); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, meta["jwks_uri"].(string), nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, meta["jwks_uri"].(string), nil) //nolint:gosec // 测试系统，地址都是本机的测试服务器
 	if err != nil {
 		return nil, err
 	}
@@ -145,8 +145,8 @@ func serveOIDC(p *party, w http.ResponseWriter, r *http.Request) error {
 		state, verifier := rand.Text(), rand.Text()+rand.Text()
 		p.pending[state] = verifier
 		sum := sha256.Sum256([]byte(verifier))
-		http.Redirect(w, r, meta["authorization_endpoint"].(string)+"?"+url.Values{"response_type": {"code"}, "client_id": {p.id}, "redirect_uri": {callback}, "scope": {"openid profile"},
-			"state": {state}, "nonce": {"n-" + state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}.Encode(), http.StatusFound) //nolint:gosec // 测试系统，地址都是本机的测试服务器
+		http.Redirect(w, r, meta["authorization_endpoint"].(string)+"?"+url.Values{"response_type": {"code"}, "client_id": {p.id}, "redirect_uri": {callback}, "scope": {"openid profile"}, //nolint:gosec // 测试系统，地址都是本机的测试服务器
+			"state": {state}, "nonce": {"n-" + state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}.Encode(), http.StatusFound)
 	case "/callback":
 		state := r.URL.Query().Get("state")
 		verifier, ok := p.pending[state]
@@ -154,7 +154,7 @@ func serveOIDC(p *party, w http.ResponseWriter, r *http.Request) error {
 			return fmt.Errorf("没有发起过的 state")
 		}
 		form := url.Values{"grant_type": {"authorization_code"}, "code": {r.URL.Query().Get("code")}, "redirect_uri": {callback}, "code_verifier": {verifier}}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, meta["token_endpoint"].(string), strings.NewReader(form.Encode()))
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, meta["token_endpoint"].(string), strings.NewReader(form.Encode())) //nolint:gosec // 测试系统，地址都是本机的测试服务器
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func serveOIDC(p *party, w http.ResponseWriter, r *http.Request) error {
 		if err != nil || claims["nonce"] != "n-"+state {
 			return fmt.Errorf("id_token %v：%w", claims, err)
 		}
-		if req, err = http.NewRequestWithContext(r.Context(), http.MethodGet, meta["userinfo_endpoint"].(string), nil); err != nil {
+		if req, err = http.NewRequestWithContext(r.Context(), http.MethodGet, meta["userinfo_endpoint"].(string), nil); err != nil { //nolint:gosec // 测试系统，地址都是本机的测试服务器
 			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
@@ -201,14 +201,14 @@ func serveCAS(p *party, w http.ResponseWriter, r *http.Request) error {
 		var v struct {
 			Session string `xml:"SessionIndex"`
 		}
-		if err := xml.Unmarshal([]byte(r.PostFormValue("logoutRequest")), &v); err != nil {
+		if err := xml.Unmarshal([]byte(r.PostFormValue("logoutRequest")), &v); err != nil { //nolint:gosec // 测试系统，内容来自被测的服务端
 			return err
 		}
 		delete(p.users, v.Session)
 	case ticket == "":
 		http.Redirect(w, r, p.issuer+"/cas/login?service="+url.QueryEscape(p.URL+"/"), http.StatusFound) //nolint:gosec // 测试系统，地址都是本机的测试服务器
 	default:
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.issuer+"/cas/p3/serviceValidate?service="+url.QueryEscape(p.URL+"/")+"&ticket="+url.QueryEscape(ticket), nil)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.issuer+"/cas/p3/serviceValidate?service="+url.QueryEscape(p.URL+"/")+"&ticket="+url.QueryEscape(ticket), nil) //nolint:gosec // 测试系统，地址都是本机的测试服务器
 		if err != nil {
 			return err
 		}
