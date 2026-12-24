@@ -13,6 +13,22 @@ import (
 	"time"
 )
 
+const appOfToken = `-- name: AppOfToken :one
+SELECT app_id FROM app_tokens WHERE token_hash = ? AND expires_at > ?
+`
+
+type AppOfTokenParams struct {
+	TokenHash []byte
+	ExpiresAt time.Time
+}
+
+func (q *Queries) AppOfToken(ctx context.Context, arg AppOfTokenParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, appOfToken, arg.TokenHash, arg.ExpiresAt)
+	var app_id int64
+	err := row.Scan(&app_id)
+	return app_id, err
+}
+
 const appProfiles = `-- name: AppProfiles :many
 
 SELECT id, name, description, icon IS NOT NULL AS has_icon, icon_version, scopes, status FROM apps WHERE id IN (/*SLICE:ids*/?) ORDER BY id
@@ -69,6 +85,29 @@ func (q *Queries) AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRo
 		return nil, err
 	}
 	return items, nil
+}
+
+const appSecrets = `-- name: AppSecrets :one
+SELECT id, secret_enc, old_secret_enc, old_secret_expires_at FROM apps WHERE app_id = ?
+`
+
+type AppSecretsRow struct {
+	ID                 int64
+	SecretEnc          []byte
+	OldSecretEnc       sql.NullString
+	OldSecretExpiresAt sql.NullTime
+}
+
+func (q *Queries) AppSecrets(ctx context.Context, appID string) (AppSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, appSecrets, appID)
+	var i AppSecretsRow
+	err := row.Scan(
+		&i.ID,
+		&i.SecretEnc,
+		&i.OldSecretEnc,
+		&i.OldSecretExpiresAt,
+	)
+	return i, err
 }
 
 const deleteAppTokens = `-- name: DeleteAppTokens :exec
@@ -191,6 +230,21 @@ func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (int64, er
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+const insertAppToken = `-- name: InsertAppToken :exec
+INSERT INTO app_tokens (token_hash, app_id, expires_at) VALUES (?, ?, ?)
+`
+
+type InsertAppTokenParams struct {
+	TokenHash []byte
+	AppID     int64
+	ExpiresAt time.Time
+}
+
+func (q *Queries) InsertAppToken(ctx context.Context, arg InsertAppTokenParams) error {
+	_, err := q.db.ExecContext(ctx, insertAppToken, arg.TokenHash, arg.AppID, arg.ExpiresAt)
+	return err
 }
 
 const listApps = `-- name: ListApps :many
@@ -408,6 +462,21 @@ func (q *Queries) SetAppStatus(ctx context.Context, arg SetAppStatusParams) erro
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const shortenAppTokens = `-- name: ShortenAppTokens :exec
+UPDATE app_tokens SET expires_at = LEAST(expires_at, ?) WHERE app_id = ?
+`
+
+type ShortenAppTokensParams struct {
+	ExpiresAt interface{}
+	AppID     int64
+}
+
+// 换了新令牌，以前的最多再用到 expires_at。
+func (q *Queries) ShortenAppTokens(ctx context.Context, arg ShortenAppTokensParams) error {
+	_, err := q.db.ExecContext(ctx, shortenAppTokens, arg.ExpiresAt, arg.AppID)
 	return err
 }
 

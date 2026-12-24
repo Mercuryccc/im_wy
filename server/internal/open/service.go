@@ -1,5 +1,5 @@
 // Package open 是开放平台（docs/api/http/apps.md、docs/api/open.md）。
-// 现在有应用的登记和查看、本系统自带的应用和应用信息查询；凭证轮换和开放接口随后实现。
+// 现在有应用的登记和管理、应用信息查询、换访问令牌；其余开放接口随后实现。
 package open
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/kv"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -23,7 +24,19 @@ type Config struct {
 	Org     Org
 	Sealer  Sealer // 加密应用的凭证
 	Auditor auth.Auditor
+	KV      KV
+	Limiter Limiter
 	Now     func() time.Time // 可空
+}
+
+// KV 是要用的 Redis 操作，由 kv.Client 实现。
+type KV interface {
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+}
+
+// Limiter 是频率限制的计数，由 kv.Limiter 实现。
+type Limiter interface {
+	Allow(ctx context.Context, name, subject string, lim kv.Limit, now time.Time) (bool, time.Duration, error)
 }
 
 // Org 提供组织数据，由 org.Service 实现。
@@ -31,9 +44,10 @@ type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
 }
 
-// Sealer 用主密钥加密要存库的数据，由 file.KEK 实现。
+// Sealer 用主密钥加密、解开存库的数据，由 file.KEK 实现。
 type Sealer interface {
 	Seal(ad string, plain []byte) []byte
+	Open(ad string, sealed []byte) ([]byte, error)
 }
 
 // Service 是开放平台的业务。

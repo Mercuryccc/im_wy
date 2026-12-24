@@ -38,6 +38,7 @@ func NewHandler(svc *Service, requireLogin gin.HandlerFunc, sysadmin []gin.Handl
 func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/api/v1/apps/lookup", h.requireLogin, h.handle(http.StatusOK, h.lookup))
 	r.GET("/api/v1/apps/:id/icon", h.icon) // 不用登录：统一登录页在登录前就要显示
+	h.openAPI(r, http.MethodPost, "/auth/token", "", "open.token.issue", protocol.OpenCallEventToken, "换访问令牌", h.svc.issueToken)
 	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {

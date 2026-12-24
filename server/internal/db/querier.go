@@ -29,9 +29,11 @@ type Querier interface {
 	AlertsToNotify(ctx context.Context) ([]Alert, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
 	AllSpaces(ctx context.Context) ([]Space, error)
+	AppOfToken(ctx context.Context, arg AppOfTokenParams) (int64, error)
 	// 应用（server/internal/open）。
 	// 给普通用户看的应用信息，不含可见范围、白名单、地址等配置。
 	AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRow, error)
+	AppSecrets(ctx context.Context, appID string) (AppSecretsRow, error)
 	// 校验哈希链时按 id 顺序分批读。
 	AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error)
 	// 从新往旧读 id 及之前的，校验清理后剩下的。
@@ -240,6 +242,7 @@ type Querier interface {
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
 	InsertApp(ctx context.Context, arg InsertAppParams) (int64, error)
+	InsertAppToken(ctx context.Context, arg InsertAppTokenParams) error
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	// 重复登记的返回原来那条的 ID。
 	InsertBackup(ctx context.Context, arg InsertBackupParams) (int64, error)
@@ -593,6 +596,8 @@ type Querier interface {
 	SharesOf(ctx context.Context, entryID int64) ([]SharesOfRow, error)
 	// 目录 entry_id 和它的下级（路径符合 under）的共享。
 	SharesUnder(ctx context.Context, arg SharesUnderParams) ([]SharesUnderRow, error)
+	// 换了新令牌，以前的最多再用到 expires_at。
+	ShortenAppTokens(ctx context.Context, arg ShortenAppTokensParams) error
 	// 目录的直接下级，不含回收站里的。
 	SpaceChildren(ctx context.Context, arg SpaceChildrenParams) ([]SpaceEntry, error)
 	// 路径符合 under的目录里最深的层级（根目录下为 1）；没有时为 0。

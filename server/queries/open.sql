@@ -54,6 +54,19 @@ WHERE c.type = 'group' AND INSTR(c.name, sqlc.arg(q)) > 0 AND (c.dept_id IS NULL
   AND EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active')
 ORDER BY c.name, c.id LIMIT ?;
 
+-- name: AppSecrets :one
+SELECT id, secret_enc, old_secret_enc, old_secret_expires_at FROM apps WHERE app_id = ?;
+
+-- name: AppOfToken :one
+SELECT app_id FROM app_tokens WHERE token_hash = ? AND expires_at > ?;
+
+-- name: ShortenAppTokens :exec
+-- 换了新令牌，以前的最多再用到 expires_at。
+UPDATE app_tokens SET expires_at = LEAST(expires_at, sqlc.arg(expires_at)) WHERE app_id = sqlc.arg(app_id);
+
+-- name: InsertAppToken :exec
+INSERT INTO app_tokens (token_hash, app_id, expires_at) VALUES (?, ?, ?);
+
 -- name: DeleteAppTokens :exec
 -- 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
 DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= sqlc.arg(before);

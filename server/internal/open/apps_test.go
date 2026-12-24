@@ -16,6 +16,8 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/file"
+	"im/server/internal/httpapi"
+	"im/server/internal/kv"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -37,9 +39,24 @@ type env struct {
 	h      http.Handler
 	now    time.Time
 	audits []auth.AuditEntry
+	kv     map[string]string
+	busy   string // 频率限制拒绝的规则名
+	down   error  // Redis 出错
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
+
+func (e *env) SetNX(_ context.Context, key, value string, _ time.Duration) (bool, error) {
+	if _, ok := e.kv[key]; ok || e.down != nil {
+		return false, e.down
+	}
+	e.kv[key] = value
+	return true, nil
+}
+
+func (e *env) Allow(_ context.Context, name, _ string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	return name != e.busy, 1500 * time.Millisecond, e.down
+}
 
 type orgCache struct{ *org.Cache }
 
@@ -55,7 +72,7 @@ func (e *env) exec(t *testing.T, query string, args ...any) int64 {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{conn: mysqltest.New(t), now: t0}
+	e := &env{conn: mysqltest.New(t), now: t0, kv: map[string]string{}}
 	e.exec(t, `INSERT INTO departments (id, parent_id, name, path, source, created_at, updated_at, deleted_at) VALUES (1, NULL, '本单位', '/', 'manual', ?, ?, NULL),
 		(3, 1, '信息技术部', '/', 'manual', ?, ?, NULL), (4, 1, '财务部', '/', 'manual', ?, ?, NULL), (5, 1, '旧部门', '/', 'manual', ?, ?, ?),
 		(32, 3, '运维组', '/', 'manual', ?, ?, NULL)`, t0, t0, t0, t0, t0, t0, t0, t0, t0, t0, t0)
@@ -72,16 +89,14 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, KV: e, Limiter: e, Now: func() time.Time { return e.now }})
 	gin.SetMode(gin.TestMode)
-	r := gin.New()
 	sysadmin := func(c *gin.Context) {
 		if c.GetHeader("X-User") != "" {
 			c.AbortWithStatus(http.StatusForbidden)
 		}
 	}
-	NewHandler(e.svc, func(*gin.Context) {}, []gin.HandlerFunc{sysadmin}, func(*gin.Context) int64 { return li }).Register(r)
-	e.h = r
+	e.h = httpapi.NewRouter(NewHandler(e.svc, func(*gin.Context) {}, []gin.HandlerFunc{sysadmin}, func(*gin.Context) int64 { return li }).Register)
 	return e
 }
 
