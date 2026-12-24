@@ -67,3 +67,24 @@
 .inh{flex:0 0 64px;padding:0 12px 0 20px;border-bottom:1px solid var(--hl);display:flex;align-items:center;justify-content:space-between}
 .inh h2{margin:0;font-size:16px;line-height:24px;font-weight:700}
 .ibody{flex:1;min-height:0;overflow:hidden;padding:16px;display:flex;flex-direction:column;gap:12px}
+/*
+ * 比最小窗口（1280 × 720）还小：1920 × 1080 的屏幕缩放到 150%、200%，去掉任务栏和标题栏只剩 1280 × 633、960 × 453。
+ * 窄：标题栏的按钮放不下就换到第二行，右侧栏浮在内容上面；矮：导航栏收紧，弹窗和菜单在里面滚动，按钮一直看得到。
+ */
+@media (max-width:1100px){
+.pnh{flex-basis:auto;min-height:64px;padding-top:8px;padding-bottom:8px;flex-wrap:wrap;row-gap:8px}
+.pnh .tt{min-width:160px}
+.xff{flex-wrap:wrap}
+/* 能关掉的右侧栏（群信息、传输列表、文件详情）浮在内容上面，不再把主区域挤窄 */
+.info:not(.st4,.ctx,.pf){position:absolute;top:0;right:0;bottom:0;width:320px;z-index:5;box-shadow:var(--e3)}
+}
+@media (max-height:599px){
+.rail{gap:4px;padding:4px 0 8px}
+.rail .ri,.rail button.ri.me{flex:0 1 48px;height:auto;min-height:40px}
+.rail .conn{margin:0}
+}
+@media (max-height:719px){
+.mdl{max-height:calc(100% - 32px)}
+.mdb{min-height:0;overflow:auto}
+.im-pop{max-height:calc(100vh - 16px);overflow:auto}
+}

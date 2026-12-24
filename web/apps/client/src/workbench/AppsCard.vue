@@ -4,11 +4,12 @@
  * 不能用的应用不做成按钮，说明文字换成原因；降级模式下接入系统和 AI 助手都不能用（workbench.md、ai.md）。
  */
 import { computed, reactive } from 'vue'
-import { WorkbenchBuiltinAI, WorkbenchBuiltinSpaces, WorkbenchKindSSO, type WorkbenchApp } from '@im/protocol'
+import { WorkbenchBuiltinAI, WorkbenchBuiltinNotices, WorkbenchBuiltinSpaces, WorkbenchKindSSO, type WorkbenchApp } from '@im/protocol'
 import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { connection } from '../im/session'
+import { unreadCount, unreadKnown } from '../notices/state'
 import { openBuiltin, opening, openSystem } from './open'
 import { apps, loadApps } from './state'
 import WorkbenchCard from './WorkbenchCard.vue'
@@ -28,6 +29,8 @@ const tiles = computed(() =>
       key: app.key ?? `app-${app.app_id}`,
       reason,
       busy,
+      // 公告的未读数随时会变，和导航栏用同一个；还没取到时先用服务端随应用给的
+      badge: app.key === WorkbenchBuiltinNotices && unreadKnown.value ? unreadCount.value : app.badge,
       desc: reason || (busy ? '正在打开…' : (app.desc ?? (isSystem(app) ? '单位系统' : ''))),
       icon: isSystem(app) && !broken.has(app.app_id ?? 0) ? im.workbench.iconUrl(app) : undefined,
     }
@@ -83,10 +86,10 @@ function open(app: WorkbenchApp): void {
             aria-hidden="true"
           />
           <span
-            v-if="t.app.badge"
+            v-if="t.badge"
             class="bdg num"
-            :aria-label="`${t.app.badge} 条未读`"
-          >{{ t.app.badge > 99 ? '99+' : t.app.badge }}</span>
+            :aria-label="`${t.badge} 条未读`"
+          >{{ t.badge > 99 ? '99+' : t.badge }}</span>
         </span>
         <span class="apt"><b class="ell">{{ t.app.name }}</b><small :class="{ ell: !t.reason }">{{ t.desc }}</small></span>
       </component>

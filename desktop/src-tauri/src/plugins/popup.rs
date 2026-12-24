@@ -54,7 +54,8 @@ pub fn ensure(app: &AppHandle, label: &str, title: &str) -> Result<WebviewWindow
         .map_err(|e| e.to_string())
 }
 
-fn monitor_rect(m: &tauri::Monitor) -> Rect {
+/// 显示器的工作区（任务栏以外，物理像素）。
+pub(crate) fn monitor_rect(m: &tauri::Monitor) -> Rect {
     let a = m.work_area();
     Rect { x: a.position.x, y: a.position.y, w: a.size.width, h: a.size.height }
 }

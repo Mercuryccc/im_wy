@@ -18,11 +18,20 @@ getrandom = "0.2"
 sha2 = "0.10"
 log = "0.4"
 rusqlite = { version = "0.32", default-features = false, features = ["bundled"] }
+# 局域网直连（p2p）：TLS 1.3 双向认证用 rustls，签名用 ring；不用系统自带的 Schannel（Windows 10 没有 TLS 1.3）
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+ring = "0.17.14"
+tokio = { version = "1.54.2", features = ["net", "io-util", "time", "rt", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
     "Win32_System_Com",
     "Win32_System_Memory",

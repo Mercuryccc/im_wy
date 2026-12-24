@@ -11,6 +11,7 @@ import type { IconName } from '../components/icons'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { onExternalClick } from '../desktop/external'
+import { directOn, needsServer, serverDown } from '../im/direct'
 import { toast } from '../im/notify'
 import { unreadCount } from '../notices/state'
 import { openBuiltin } from '../workbench/open'
@@ -30,7 +31,7 @@ interface RailItem {
 const items = computed<RailItem[]>(() => [
   { key: 'messages', label: '消息', icon: 'chat', badge: totalUnread.value },
   { key: 'contacts', label: '通讯录', icon: 'contacts' },
-  { key: 'workbench', label: '工作台', icon: 'workbench', badge: unreadCount.value },
+  { key: 'workbench', label: '工作台', icon: 'workbench', badge: serverDown.value ? 0 : unreadCount.value },
   { key: 'files', label: '文件库', icon: 'files' },
   { key: 'ai', label: 'AI 助手', icon: 'spark' },
 ])
@@ -39,7 +40,10 @@ const connTone = computed(() => {
   switch (connection.value) {
     case 'online':
       return 'is-online'
+    case 'resyncing':
+      return 'is-online'
     case 'degraded':
+      return directOn.value ? 'is-direct' : 'is-bad'
     case 'upgrade-required':
       return 'is-bad'
     case 'connecting':
@@ -64,7 +68,16 @@ function badgeClass(n?: number): string {
   return n !== undefined && n > 99 ? 'wide' : ''
 }
 
+/** 服务器不可达时用不了的入口：说明原因。 */
+function offText(item: RailItem): string {
+  return serverDown.value && item.key !== 'messages' && item.key !== 'contacts' ? needsServer(item.label) : ''
+}
+
 function onItem(item: RailItem): void {
+  if (offText(item)) {
+    toast(offText(item), 'warn')
+    return
+  }
   if (item.pending) {
     toast(`「${item.label}」还没有开放`)
     return
@@ -94,8 +107,8 @@ function onItem(item: RailItem): void {
       type="button"
       class="ri"
       :aria-current="currentKey === item.key ? 'page' : undefined"
-      :aria-disabled="item.pending ? 'true' : undefined"
-      :title="item.pending ? `${item.label}（由「${item.pending}」交付后接入）` : item.label"
+      :aria-disabled="item.pending || offText(item) ? 'true' : undefined"
+      :title="offText(item) ? offText(item) : item.pending ? `${item.label}（由「${item.pending}」交付后接入）` : item.label"
       @click="onItem(item)"
     >
       <ImIcon
@@ -110,8 +123,20 @@ function onItem(item: RailItem): void {
       >{{ badgeText(item.badge) }}</span>
     </button>
     <span class="fill" />
+    <span
+      v-if="canOpenAdmin && serverDown"
+      class="ri"
+      aria-disabled="true"
+      :title="needsServer('管理后台')"
+    >
+      <ImIcon
+        name="sliders"
+        :size="22"
+      />
+      管理后台
+    </span>
     <a
-      v-if="canOpenAdmin"
+      v-else-if="canOpenAdmin"
       class="ri"
       :href="ADMIN_URL"
       target="_blank"
@@ -187,6 +212,13 @@ function onItem(item: RailItem): void {
 }
 .conn.is-warn i {
   background: var(--warn);
+}
+.conn.is-direct {
+  color: var(--warn-tx);
+}
+.conn.is-direct i {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-bg);
 }
 .conn.is-bad i {
   background: var(--bad);

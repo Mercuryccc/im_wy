@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 一个空间的回收站：恢复；空间管理员可以彻底删除一项或全部清空。 */
 import { computed, ref, watch } from 'vue'
-import { spaceCaps, spaceErrorText, spaceTitle } from '@im/core'
+import { spaceCaps, spaceErrorText, spaceTitle, staleCursor } from '@im/core'
 import type { Space, SpaceTrashItem } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
@@ -32,6 +32,7 @@ async function load(more = false): Promise<void> {
     cursor.value = res.next_cursor ?? ''
     status.value = 'ready'
   } catch (e) {
+    if (mine === token && more && staleCursor(e)) return load() // 从第一页重新取
     if (mine !== token || (status.value === 'ready' && items.value.length)) return
     status.value = 'failed'
     error.value = spaceErrorText(e, '回收站没有取到')

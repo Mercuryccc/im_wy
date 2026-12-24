@@ -9,15 +9,20 @@ import { fileBadge, formatFileSize } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import SendDialog from '../files/SendDialog.vue'
 import { downloadFile } from '../im/transfers'
+import { ScriptMissing } from './script'
 import { closePreview, pdfFailed, reload, state, target } from './state'
 
 /** PDF.js 比较大，打开 PDF 时才加载。 */
 const PdfView = defineAsyncComponent(() =>
   import('./PdfView.vue').catch((e: unknown) => {
-    pdfFailed('network', e)
+    pdfFailed('network', new ScriptMissing('PdfView', { cause: e }))
     throw e
   }),
 )
+
+function refresh(): void {
+  location.reload()
+}
 
 const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
 
@@ -275,6 +280,17 @@ function download(): void {
               @click="reload"
             >
               重试
+            </button>
+          </template>
+          <template v-else-if="state.at === 'stale'">
+            <b>页面已更新，请刷新后再打开</b>
+            <p>刷新会中断正在上传的文件</p>
+            <button
+              type="button"
+              class="btn btn-p"
+              @click="refresh"
+            >
+              刷新页面
             </button>
           </template>
           <b v-else-if="state.at === 'gone'">{{ state.reason }}</b>
