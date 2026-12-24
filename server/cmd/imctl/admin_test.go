@@ -82,7 +82,7 @@ func TestBuiltinAdmin(t *testing.T) {
 	login := func(password string) (*auth.LoginResult, string) {
 		t.Helper()
 		res, err := svc.Login(ctx, protocol.AuthLoginRequest{Username: admin.BuiltinUsername, Password: password,
-			Device: protocol.AuthLoginDevice{Platform: protocol.PlatformWindows}}, "127.0.0.1")
+			Device: protocol.AuthLoginDevice{Platform: protocol.PlatformWindows}}, "127.0.0.1", "")
 		var ae *auth.Error
 		if errors.As(err, &ae) {
 			return nil, ae.Body.Code
@@ -136,6 +136,10 @@ func TestBuiltinAdmin(t *testing.T) {
 		VALUES ('01', ?, ?, 'k', REPEAT('i', 32), NOW(3), NOW(3) + INTERVAL 1 DAY, NOW(3))`, p.UserID, p.DeviceID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := conn.Exec(`INSERT INTO sso_sessions (id, token_hash, user_id, via, created_at, auth_at, expires_at, last_seen_at, apps)
+		VALUES (REPEAT('a', 16), REPEAT('b', 32), ?, 'password', NOW(3), NOW(3), NOW(3) + INTERVAL 1 HOUR, NOW(3), '[]')`, p.UserID); err != nil {
+		t.Fatal(err)
+	}
 	for range policy.Password.LockThreshold { // 输错到锁定
 		login("wrong")
 	}
@@ -178,8 +182,8 @@ func TestBuiltinAdmin(t *testing.T) {
 		logs = append(logs, s)
 	}
 	object := fmt.Sprintf(" user:%d 系统管理员（admin） ", res.User.ID)
-	if err := rows.Err(); err != nil || len(logs) != 2 || !strings.HasPrefix(logs[0], "ops ops.admin_create"+object) || !strings.Contains(logs[0], "os_user") ||
-		!strings.Contains(logs[0], "root_dept_id") || !strings.HasPrefix(logs[1], "ops ops.admin_reset_password"+object) || !strings.Contains(logs[1], `"revoked_devices":1`) {
+	if err := rows.Err(); err != nil || len(logs) != 3 || !strings.HasPrefix(logs[0], "ops ops.admin_create"+object) || !strings.Contains(logs[0], "os_user") ||
+		!strings.Contains(logs[0], "root_dept_id") || !strings.HasPrefix(logs[1], "system sso.logout"+object) || !strings.HasPrefix(logs[2], "ops ops.admin_reset_password"+object) || !strings.Contains(logs[2], `"revoked_devices":1`) {
 		t.Errorf("操作日志 = %q，%v", logs, err)
 	}
 }

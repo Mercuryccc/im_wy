@@ -49,7 +49,52 @@ type SSOEnd struct {
 // SSOEndSwitched 是这个浏览器换了别人登录时的 Reason。
 const SSOEndSwitched = "switched"
 
+// SetSSO 接上单点登录会话；不接时登录、退出和它无关。
+func (s *MySQLStore) SetSSO(v SSO) { s.sso = v }
+
 // SetSSOCookie 下发 im_sso；maxAge 小于 0 时清除。
 func SetSSOCookie(c *gin.Context, value string, maxAge int) {
 	http.SetCookie(c.Writer, &http.Cookie{Name: protocol.SSOCookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+// chatSSO 在登录聊天的事务 tx 里建立单点登录会话。
+func (s *Service) chatSSO(ctx context.Context, tx Store, l SSOChatLogin) (SSOCookie, error) {
+	st, ok := tx.(*MySQLStore)
+	if !ok || st.sso == nil {
+		return SSOCookie{}, nil
+	}
+	c, done, err := st.sso.ChatLogin(ctx, st.q, l)
+	st.after = append(st.after, done)
+	return c, err
+}
+
+// endSSO 在事务 tx 里结束单点登录会话。
+func (s *Service) endSSO(ctx context.Context, tx Store, e SSOEnd) error {
+	st, ok := tx.(*MySQLStore)
+	if !ok || st.sso == nil {
+		return nil
+	}
+	e.At = s.now()
+	done, err := st.sso.End(ctx, st.q, e)
+	st.after = append(st.after, done)
+	return err
+}
+
+// endKicked 在终端因 reason 下线时结束单点登录会话。管理员的操作和修改密码结束账号的全部会话，不让旧会话继续登录接入系统；
+// 其他的只结束记在这些终端下的。
+func (s *Service) endKicked(ctx context.Context, tx Store, userID int64, list []kicked, reason, ip string) error {
+	e := SSOEnd{UserID: userID, Reason: reason, IP: ip}
+	switch reason {
+	case revokeRelogin: // 同一台机器重新登录，会话接着用
+		return nil
+	case protocol.WSKickPasswordChanged:
+	case protocol.WSKickAdmin, protocol.WSKickAccountDisabled, protocol.WSKickDeviceRemoved, protocol.CARevokeDeviceWiped:
+		e.ByAdmin = true
+	default:
+		e.Devices = []string{}
+		for _, k := range list {
+			e.Devices = append(e.Devices, k.deviceID)
+		}
+	}
+	return s.endSSO(ctx, tx, e)
 }

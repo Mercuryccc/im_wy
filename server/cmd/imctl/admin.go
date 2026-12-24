@@ -16,6 +16,8 @@ import (
 	"im/server/internal/config"
 	"im/server/internal/mysql"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
+	"im/server/internal/sso"
 )
 
 const adminUsage = `用法：
@@ -58,6 +60,7 @@ func adminCmd(ctx context.Context, args []string, out *os.File) error {
 func builtinAdmin(ctx context.Context, conn *sql.DB, log auth.Auditor, create bool, out io.Writer) error {
 	store := auth.NewMySQLStore(conn)
 	store.SetCerts(ca.New(ca.Config{DB: conn})) // 重置时一起吊销设备证书；不签发，不用读证书文件
+	store.SetSSO(sso.NewSessions(settings.New(conn), log))
 	b := admin.Builtin{DB: conn, Accounts: auth.New(auth.Config{Store: store})}
 	osUser, host := whoami()
 	detail := map[string]any{"os_user": osUser, "host": host}

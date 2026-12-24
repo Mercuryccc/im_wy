@@ -287,7 +287,8 @@ func (s *Service) notifyKicked(ctx context.Context, list []kicked, ip string) {
 }
 
 // revokeActive 在事务里吊销账号下符合 match 的全部有效会话，返回被下线的终端（每个终端一次）。
-func (s *Service) revokeActive(ctx context.Context, tx Store, userID int64, reason string, match func(ActiveSession) bool) ([]kicked, error) {
+// 单点登录会话跟着结束，ip 写在它的日志里。
+func (s *Service) revokeActive(ctx context.Context, tx Store, userID int64, reason, ip string, match func(ActiveSession) bool) ([]kicked, error) {
 	now := s.now()
 	active, err := tx.ActiveSessions(ctx, userID, now)
 	if err != nil {
@@ -307,7 +308,10 @@ func (s *Service) revokeActive(ctx context.Context, tx Store, userID int64, reas
 			out = append(out, kicked{userID: userID, deviceID: a.DeviceID, reason: reason, platform: a.Platform, class: deviceClass(a.Platform)})
 		}
 	}
-	return out, nil
+	if reason == protocol.WSKickDeviceRemoved && len(out) == 0 {
+		return nil, nil // 这个终端已经不在登录状态，什么都不做
+	}
+	return out, s.endKicked(ctx, tx, userID, out, reason, ip)
 }
 
 // ForcedLogout 是 ForceLogout 做的一次下线。
@@ -316,7 +320,8 @@ type ForcedLogout struct {
 
 	s     *Service
 	list  []kicked
-	certs Certs // 吊销过证书时不为 nil
+	certs Certs    // 吊销过证书时不为 nil
+	after []func() // 单点登录会话的
 }
 
 // Done 在事务提交后调用：新的吊销列表尽快推给其他终端；kick 为 true 时下线的在线终端收到 kicked 并断开
@@ -324,6 +329,9 @@ type ForcedLogout struct {
 func (f *ForcedLogout) Done(kick bool) {
 	if f.certs != nil {
 		f.certs.CertsRevoked()
+	}
+	for _, fn := range f.after {
+		fn()
 	}
 	for _, k := range f.list {
 		if kick {
@@ -333,7 +341,7 @@ func (f *ForcedLogout) Done(kick bool) {
 }
 
 // ForceLogout 在调用方的事务 q 里让账号的全部终端（deviceID 不为空时只有这一个）下线：吊销令牌，并吊销设备证书，
-// 含现在没有登录的终端的。reason 见 protocol.WSKick*。供管理后台停用账号、重置密码、远程擦除调用，
+// 含现在没有登录的终端的；账号的单点登录会话全部结束。reason 见 protocol.WSKick*。供管理后台停用账号、重置密码、远程擦除调用，
 // 和那些操作在同一个事务里；提交后要调用 Done。操作日志由调用方按管理员操作写。
 func (s *Service) ForceLogout(ctx context.Context, q *db.Queries, userID int64, deviceID, reason string) (*ForcedLogout, error) {
 	st, ok := s.store.(*MySQLStore)
@@ -343,9 +351,11 @@ func (s *Service) ForceLogout(ctx context.Context, q *db.Queries, userID int64, 
 	f := &ForcedLogout{s: s, Devices: []string{}}
 	var err error
 	// 证书在下面按账号一次吊销，这里的 Store 不带证书模块。
-	f.list, err = s.revokeActive(ctx, &MySQLStore{q: q}, userID, reason, func(a ActiveSession) bool {
+	tx := &MySQLStore{q: q, sso: st.sso}
+	f.list, err = s.revokeActive(ctx, tx, userID, reason, "", func(a ActiveSession) bool {
 		return deviceID == "" || a.DeviceID == deviceID
 	})
+	f.after = tx.after
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +390,7 @@ func (s *Service) ForceLogoutDevice(ctx context.Context, deviceID, reason string
 		if err != nil {
 			return err
 		}
-		list, err = s.revokeActive(ctx, tx, d.UserID, reason, func(a ActiveSession) bool { return a.DeviceID == deviceID })
+		list, err = s.revokeActive(ctx, tx, d.UserID, reason, "", func(a ActiveSession) bool { return a.DeviceID == deviceID })
 		return err
 	})
 	if err != nil {

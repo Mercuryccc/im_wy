@@ -20,13 +20,15 @@ const deviceNameMaxLen = 64
 // LoginResult 是登录成功的结果；浏览器端的刷新令牌由 HTTP 层放进 Cookie，不放响应体。
 type LoginResult struct {
 	protocol.AuthLoginResponse
+	SSO SSOCookie // 浏览器端同时建立的单点登录会话
 }
 
 // Login 是 POST /api/v1/auth/login。
 //
 // 顺序：参数 → 允许的网段 → 密码（含锁定）→ 注册申请 → 停用 → 远程擦除 → 终端数上限 → 建会话。
 // 先校验密码再提示停用、终端擦除和上限，不向不知道密码的人透露账号状态。
-func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip string) (*LoginResult, error) {
+// ssoCookie 是浏览器带来的 im_sso。
+func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip, ssoCookie string) (*LoginResult, error) {
 	fields := map[string]string{}
 	if reason := CheckGivenUsername(req.Username); reason != "" {
 		fields["username"] = reason
@@ -51,7 +53,7 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 	var res *LoginResult
 	var kicks []kicked
 	u, fail, err := s.signIn(ctx, req.Username, req.Password, ip, st, func(tx Store, u User) (fail *Error, err error) {
-		res, kicks, fail, err = s.openSession(ctx, tx, u, req.Device, class, st, ip)
+		res, kicks, fail, err = s.openSession(ctx, tx, u, req.Device, class, st, ip, ssoCookie)
 		return fail, err
 	})
 	if err != nil {
@@ -157,7 +159,7 @@ func (s *Service) loginWithoutAccount(ctx context.Context, username, password st
 
 // openSession 在登录事务里检查远程擦除和终端数上限，沿用或新建设备，挤掉超限的同类终端，建会话。
 func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protocol.AuthLoginDevice, class string,
-	st protocol.AdminLoginSettings, ip string) (*LoginResult, []kicked, *Error, error) {
+	st protocol.AdminLoginSettings, ip, ssoCookie string) (*LoginResult, []kicked, *Error, error) {
 	now := s.now()
 	// 沿用设备 ID：属于同一账号、同一终端类型时沿用，否则新建。已被远程擦除的设备不论属于谁都拒绝：那台机器上要先清数据。
 	deviceID := ""
@@ -211,18 +213,6 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 			evict = append(evict, a.DeviceID)
 		}
 	}
-	kicks, err := s.revokeActive(ctx, tx, u.ID, protocol.WSKickSamePlatformLogin, func(a ActiveSession) bool {
-		for _, id := range evict {
-			if a.DeviceID == id {
-				return true
-			}
-		}
-		return false
-	})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
 	if deviceID == "" {
 		deviceID = newDeviceID()
 		if err := tx.CreateDevice(ctx, Device{ID: deviceID, UserID: u.ID, Platform: dev.Platform, Name: dev.Name, IP: ip}, now); err != nil {
@@ -230,7 +220,7 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 		}
 	} else {
 		// 同一设备重新登录：旧会话作废，不推送 kicked（是同一台机器）。
-		if _, err := s.revokeActive(ctx, tx, u.ID, revokeRelogin, func(a ActiveSession) bool { return a.DeviceID == deviceID }); err != nil {
+		if _, err := s.revokeActive(ctx, tx, u.ID, revokeRelogin, ip, func(a ActiveSession) bool { return a.DeviceID == deviceID }); err != nil {
 			return nil, nil, nil, err
 		}
 		if err := tx.SetDeviceLogin(ctx, deviceID, dev.Name, ip, now); err != nil {
@@ -248,7 +238,30 @@ func (s *Service) openSession(ctx context.Context, tx Store, u User, dev protoco
 	if err := tx.SetUserLoggedIn(ctx, u.ID, now); err != nil {
 		return nil, nil, nil, err
 	}
-	return &LoginResult{protocol.AuthLoginResponse{
+	var cookie SSOCookie
+	if dev.Platform == protocol.PlatformWeb {
+		if u.MustChangePassword { // 改密以前不建立；浏览器里要是别人的会话，还是要结束
+			err = s.endSSO(ctx, tx, SSOEnd{Cookie: ssoCookie, Reason: SSOEndSwitched, IP: ip})
+		} else {
+			cookie, err = s.chatSSO(ctx, tx, SSOChatLogin{UserID: u.ID, DeviceID: deviceID, Cookie: ssoCookie, IP: ip, At: now})
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	// 单点登录会话已改记在这次的终端下，挤掉旧终端时不会一起结束。
+	kicks, err := s.revokeActive(ctx, tx, u.ID, protocol.WSKickSamePlatformLogin, ip, func(a ActiveSession) bool {
+		for _, id := range evict {
+			if a.DeviceID == id {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return &LoginResult{SSO: cookie, AuthLoginResponse: protocol.AuthLoginResponse{
 		AccessToken:        access,
 		AccessExpiresIn:    int(accessTTL.Seconds()),
 		RefreshToken:       refresh,
@@ -317,7 +330,10 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 			return nil
 		case !bytes.Equal(sess.RefreshHash, hash):
 			fail, reused = errUnauthorized(), &sess
-			return tx.RevokeSession(ctx, sess.ID, now, revokeRefreshReused)
+			if err := tx.RevokeSession(ctx, sess.ID, now, revokeRefreshReused); err != nil {
+				return err
+			}
+			return s.endSSO(ctx, tx, SSOEnd{UserID: sess.UserID, Devices: []string{sess.DeviceID}, Reason: revokeRefreshReused, IP: ip})
 		case !req.Web && req.DeviceID != sess.DeviceID:
 			fail = errUnauthorized()
 			return nil
@@ -352,24 +368,28 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	return resp, nil
 }
 
-// Logout 是 POST /api/v1/auth/logout：吊销本终端的会话，以 1000 断开本终端的连接。
-// 令牌无效时什么都不做（接口照样返回 204）；访问令牌过期但会话还有效时也吊销，免得退出后刷新令牌仍然可用。
-func (s *Service) Logout(ctx context.Context, token, ip string) error {
-	hash := accessHash(token)
-	if hash == nil {
-		return nil
+// Logout 是 POST /api/v1/auth/logout：吊销本终端的会话，以 1000 断开本终端的连接；记在它下面的和 ssoCookie 指向的单点登录会话也结束。
+// 令牌无效时只结束单点登录会话（接口照样返回 204）；访问令牌过期但会话还有效时也吊销，免得退出后刷新令牌仍然可用。
+func (s *Service) Logout(ctx context.Context, token, ip, ssoCookie string) error {
+	var as AccessSession // 没有有效的会话时为零值
+	if hash := accessHash(token); hash != nil {
+		v, err := s.store.SessionByAccess(ctx, hash)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if err == nil && !v.Revoked && s.now().Before(v.ExpiresAt) {
+			as = v
+		}
 	}
-	as, err := s.store.SessionByAccess(ctx, hash)
-	if errors.Is(err, ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if as.Revoked || !s.now().Before(as.ExpiresAt) {
-		return nil
-	}
-	if err := s.store.RevokeSession(ctx, as.SessionID, s.now(), revokeLogout); err != nil {
+	err := s.store.InTx(ctx, func(tx Store) error {
+		if as.UserID != 0 {
+			if err := tx.RevokeSession(ctx, as.SessionID, s.now(), revokeLogout); err != nil {
+				return err
+			}
+		}
+		return s.endSSO(ctx, tx, SSOEnd{UserID: as.UserID, Devices: []string{as.DeviceID}, Cookie: ssoCookie, Reason: revokeLogout, IP: ip})
+	})
+	if err != nil || as.UserID == 0 {
 		return err
 	}
 	s.notifier.Close(as.DeviceID, wsCloseNormal, "logout")

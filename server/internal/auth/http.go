@@ -167,12 +167,17 @@ func setRefreshCookie(c *gin.Context, token string, maxAge int) {
 	})
 }
 
+func ssoCookie(c *gin.Context) string {
+	v, _ := c.Cookie(protocol.SSOCookieName)
+	return v
+}
+
 func (h *Handler) login(c *gin.Context) {
 	var req protocol.AuthLoginRequest
 	if !h.bindJSON(c, &req) {
 		return
 	}
-	res, err := h.svc.Login(c.Request.Context(), req, c.ClientIP())
+	res, err := h.svc.Login(c.Request.Context(), req, c.ClientIP(), ssoCookie(c))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -180,6 +185,9 @@ func (h *Handler) login(c *gin.Context) {
 	if req.Device.Platform == protocol.PlatformWeb {
 		setRefreshCookie(c, res.RefreshToken, res.RefreshExpiresIn)
 		res.RefreshToken = ""
+		if res.SSO.Value != "" {
+			SetSSOCookie(c, res.SSO.Value, res.SSO.MaxAge)
+		}
 	}
 	c.JSON(http.StatusOK, res.AuthLoginResponse)
 }
@@ -217,11 +225,12 @@ func (h *Handler) refresh(c *gin.Context) {
 }
 
 func (h *Handler) logout(c *gin.Context) {
-	if err := h.svc.Logout(c.Request.Context(), bearer(c), c.ClientIP()); err != nil {
+	if err := h.svc.Logout(c.Request.Context(), bearer(c), c.ClientIP(), ssoCookie(c)); err != nil {
 		h.fail(c, err)
 		return
 	}
 	setRefreshCookie(c, "", -1)
+	SetSSOCookie(c, "", -1)
 	c.Status(http.StatusNoContent)
 }
 

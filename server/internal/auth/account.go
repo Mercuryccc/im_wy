@@ -96,7 +96,7 @@ func (s *Service) ChangePassword(ctx context.Context, p Principal, req protocol.
 		if err := tx.SetUserPassword(ctx, u.ID, hash, false, s.now()); err != nil {
 			return err
 		}
-		kicks, err = s.revokeActive(ctx, tx, u.ID, protocol.WSKickPasswordChanged, func(a ActiveSession) bool {
+		kicks, err = s.revokeActive(ctx, tx, u.ID, protocol.WSKickPasswordChanged, ip, func(a ActiveSession) bool {
 			return a.DeviceID != p.DeviceID
 		})
 		return err
@@ -167,7 +167,7 @@ func (s *Service) LogoutDevice(ctx context.Context, p Principal, deviceID, ip st
 	var kicks []kicked
 	err := s.store.InTx(ctx, func(tx Store) error {
 		var err error
-		kicks, err = s.revokeActive(ctx, tx, p.UserID, protocol.WSKickSelfLogout, func(a ActiveSession) bool {
+		kicks, err = s.revokeActive(ctx, tx, p.UserID, protocol.WSKickSelfLogout, ip, func(a ActiveSession) bool {
 			return a.DeviceID == deviceID
 		})
 		return err
@@ -187,7 +187,7 @@ func (s *Service) LogoutOthers(ctx context.Context, p Principal, ip string) erro
 	var kicks []kicked
 	err := s.store.InTx(ctx, func(tx Store) error {
 		var err error
-		kicks, err = s.revokeActive(ctx, tx, p.UserID, protocol.WSKickSelfLogout, func(a ActiveSession) bool {
+		kicks, err = s.revokeActive(ctx, tx, p.UserID, protocol.WSKickSelfLogout, ip, func(a ActiveSession) bool {
 			return a.DeviceID != p.DeviceID
 		})
 		return err

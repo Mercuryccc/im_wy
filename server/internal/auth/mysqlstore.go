@@ -21,6 +21,9 @@ type MySQLStore struct {
 	// 本事务里吊销过设备证书，和吊销时间
 	certsRevoked   bool
 	certsRevokedAt time.Time
+
+	sso   SSO
+	after []func() // 本事务提交后要做的
 }
 
 // Certs 是设备证书模块（*ca.Service）：终端下线时，在同一个事务里吊销它的设备证书（docs/api/offline.md「吊销」）。
@@ -69,7 +72,7 @@ func (s *MySQLStore) InTx(ctx context.Context, fn func(Store) error) error {
 	if err != nil {
 		return fmt.Errorf("开始事务：%w", err)
 	}
-	st := &MySQLStore{q: s.q.WithTx(tx), certs: s.certs}
+	st := &MySQLStore{q: s.q.WithTx(tx), certs: s.certs, sso: s.sso}
 	err = fn(st)
 	if err == nil && st.certsRevoked {
 		err = st.certs.BumpCRL(ctx, st.q, st.certsRevokedAt)
@@ -83,6 +86,9 @@ func (s *MySQLStore) InTx(ctx context.Context, fn func(Store) error) error {
 	}
 	if st.certsRevoked {
 		s.certs.CertsRevoked()
+	}
+	for _, f := range st.after {
+		f()
 	}
 	return nil
 }
