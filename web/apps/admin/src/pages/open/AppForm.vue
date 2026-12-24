@@ -61,6 +61,7 @@ watch(() => hasSSO(d.value), (on) => {
           maxlength="64"
         />
       </el-form-item>
+      <slot name="basic" />
     </div>
     <div class="part">
       <h3>{{ NAMES.scopes }}</h3>

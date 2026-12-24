@@ -1,15 +1,18 @@
 <script setup lang="ts">
 /** 已登记应用（原型 AdminApps 的“应用”页签）：左边列表，点一行在右边看详情。 */
-import type { OpenApp } from '@im/protocol'
+import type { OpenApp, OpenAppCreateResponse } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
 import { listApps } from '../../api/open'
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { shortTime } from '../../format'
+import { guardPasswords } from '../org/leave'
 import { useDepts } from '../org/useDepts'
 import AppIcon from './AppIcon.vue'
 import AppPanel from './AppPanel.vue'
 import { isOn, tagsOf } from './apps'
+import CreateDrawer from './CreateDrawer.vue'
+import SecretDialog from './SecretDialog.vue'
 
 const apps = ref<OpenApp[]>([])
 const loading = ref(false)
@@ -46,10 +49,24 @@ onMounted(() => Promise.all([load(), store.load()]))
 const panel = ref<InstanceType<typeof AppPanel>>()
 /** 换一个应用看：正在改的还没有保存时先问；正在保存时不换。 */
 async function pick(app: OpenApp): Promise<void> {
-  if (app.id === currentId.value || panel.value?.saving) return
+  if (app.id === currentId.value || panel.value?.saving || panel.value?.rotating) return
   if (panel.value?.dirty && !(await confirmDanger(`“${current.value?.name}”的修改还没有保存，换到“${app.name}”？`, { title: '还没有保存', detail: '换过去以后，刚才的修改就没有了。', confirmText: '不保存' }))) return
   currentId.value = app.id
 }
+
+const drawer = ref<InstanceType<typeof CreateDrawer>>()
+const secrets = ref<InstanceType<typeof SecretDialog>>()
+guardPasswords(() => !!(drawer.value?.saving || panel.value?.rotating || secrets.value?.visible), '应用凭证', '要再轮换一次凭证才行')
+
+const ONCE = '新 Secret 只显示这一次，关闭后不能再查看。'
+const rowsOf = (app: OpenApp, value: string): Array<{ label: string; value: string }> => [{ label: 'AppID', value: app.app_id }, { label: 'Secret', value }]
+function created({ app, app_secret }: OpenAppCreateResponse): void {
+  secrets.value?.show(`“${app.name}”已登记`, `${ONCE}请立即保存，经内部渠道交给对接方。`, rowsOf(app, app_secret))
+  apps.value = [app, ...apps.value]
+  if (!panel.value?.dirty) currentId.value = app.id
+}
+const rotated = (app: OpenApp, value: string): void => secrets.value?.show(`“${app.name}”的新凭证`, `${ONCE}旧凭证 24 小时后失效，请通知${app.contact || '对接方'}尽快更换。`, rowsOf(app, value))
+defineExpose({ create: () => drawer.value?.show() })
 
 const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) => (a.id === app.id ? app : a)))
 </script>
@@ -114,7 +131,14 @@ const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) =>
       :store="store"
       @changed="replace"
       @stale="load"
+      @secret="rotated"
     />
+    <CreateDrawer
+      ref="drawer"
+      :store="store"
+      @created="created"
+    />
+    <SecretDialog ref="secrets" />
   </div>
 </template>
 
