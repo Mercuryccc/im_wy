@@ -7,8 +7,10 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 const appProfiles = `-- name: AppProfiles :many
@@ -55,6 +57,144 @@ func (q *Queries) AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRo
 			&i.IconVersion,
 			&i.Scopes,
 			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listApps = `-- name: ListApps :many
+SELECT id, app_id, name, description, contact, icon IS NOT NULL AS has_icon, icon_version, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris,
+       logout_url, home_url, sso_protocol, oidc_public_client, status, secret_last4, old_secret_expires_at,
+       created_by, created_at, updated_at, disabled_at, last_called_at
+FROM apps WHERE ? = 0 OR id = ? ORDER BY created_at DESC, id DESC
+`
+
+type ListAppsParams struct {
+	ID int64
+}
+
+type ListAppsRow struct {
+	ID                 int64
+	AppID              string
+	Name               string
+	Description        string
+	Contact            string
+	HasIcon            bool
+	IconVersion        int32
+	Scopes             json.RawMessage
+	VisibleScope       json.RawMessage
+	GroupIds           json.RawMessage
+	IpAllowlist        json.RawMessage
+	RedirectUris       json.RawMessage
+	LogoutUrl          string
+	HomeUrl            string
+	SsoProtocol        string
+	OidcPublicClient   bool
+	Status             string
+	SecretLast4        string
+	OldSecretExpiresAt sql.NullTime
+	CreatedBy          int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DisabledAt         sql.NullTime
+	LastCalledAt       sql.NullTime
+}
+
+// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
+func (q *Queries) ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listApps, arg.ID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAppsRow
+	for rows.Next() {
+		var i ListAppsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppID,
+			&i.Name,
+			&i.Description,
+			&i.Contact,
+			&i.HasIcon,
+			&i.IconVersion,
+			&i.Scopes,
+			&i.VisibleScope,
+			&i.GroupIds,
+			&i.IpAllowlist,
+			&i.RedirectUris,
+			&i.LogoutUrl,
+			&i.HomeUrl,
+			&i.SsoProtocol,
+			&i.OidcPublicClient,
+			&i.Status,
+			&i.SecretLast4,
+			&i.OldSecretExpiresAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DisabledAt,
+			&i.LastCalledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openGroups = `-- name: OpenGroups :many
+SELECT c.id, c.name, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
+FROM conversations c WHERE c.type = 'group' AND c.id IN (/*SLICE:ids*/?)
+`
+
+type OpenGroupsRow struct {
+	ID     int64
+	Name   string
+	DeptID sql.NullInt64
+	Live   bool
+}
+
+// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
+func (q *Queries) OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error) {
+	query := openGroups
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenGroupsRow
+	for rows.Next() {
+		var i OpenGroupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.DeptID,
+			&i.Live,
 		); err != nil {
 			return nil, err
 		}
