@@ -326,6 +326,83 @@ func TestSSOPKCEAndLoginErrors(t *testing.T) {
 	ssoPageErr(t, get(ssoAuthorizeURL("d5"), cookie2), protocol.SSOPageErrAppUnavailable)
 }
 
+// 接口桩和 sso.md 一致的细节：跨源、参数检查、原样保留回跳地址，会话、应用、登记变了以后不再放行。
+func TestSSODetails(t *testing.T) {
+	_, srv, _ := appTestServer(t)
+	admin := appLogin(t, srv, "IT0021")
+	get := func(path, cookie string) appResult {
+		return appDo(t, srv, appReq{method: http.MethodGet, path: path, cookie: cookie})
+	}
+	patch := func(id string, body protocol.OpenAppUpdateRequest) {
+		t.Helper()
+		appWant[protocol.OpenApp](t, appDo(t, srv, appReq{method: http.MethodPatch, path: "/api/v1/admin/apps/" + id, token: admin, body: body}), http.StatusOK)
+	}
+	_, cookie := ssoLoginOK(t, srv, ssoReqID(t, get(ssoAuthorizeURL("s0"), "")), "IT0002")
+
+	for _, tc := range []struct{ key, value, code string }{
+		{"code_challenge", "abc", protocol.SSOOAuthErrInvalidRequest},
+		{"state", strings.Repeat("s", 2049), protocol.SSOOAuthErrInvalidRequest},
+		{"scope", "openid " + strings.Repeat("s", 4096), protocol.SSOOAuthErrInvalidRequest},
+		{"request", "eyJ", protocol.SSOOAuthErrRequestNotSupported},
+		{"request_uri", "https://x.unit.local/r", protocol.SSOOAuthErrRequestURINotSupported},
+	} {
+		q := ssoLocation(t, get(ssoAuthorizeURL("s1", "code_challenge_method", "S256", "code_challenge", strings.Repeat("c", 43), tc.key, tc.value), cookie)).Query()
+		if q.Get("error") != tc.code || q.Get("state") == "" {
+			t.Errorf("%s 不对时 = %v", tc.key, q)
+		}
+	}
+
+	form := ssoCodeForm(ssoLocation(t, get(ssoAuthorizeURL("s2"), cookie)).Query().Get("code"))
+	form.Set("code_verifier", strings.Repeat("v", 50))
+	ssoOAuthErr(t, ssoExchange(t, srv, form, true), http.StatusBadRequest, protocol.SSOOAuthErrInvalidGrant)
+	bad := appDo(t, srv, appReq{method: http.MethodPost, path: "/oauth2/token", ctype: "application/x-www-form-urlencoded",
+		header: map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte(ssoTestClient+":no"))}})
+	if ssoOAuthErr(t, bad, http.StatusUnauthorized, protocol.SSOOAuthErrInvalidClient); bad.header.Get("WWW-Authenticate") != `Basic realm="oauth2"` {
+		t.Errorf("凭证不对 = %v", bad.header)
+	}
+
+	// 会话结束以后，之前签发的授权码不能再换令牌
+	tok := appWant[protocol.SSOTokenResponse](t, ssoExchange(t, srv, ssoCodeForm(ssoLocation(t, get(ssoAuthorizeURL("s3"), cookie)).Query().Get("code")), true), http.StatusOK)
+	form = ssoCodeForm(ssoLocation(t, get(ssoAuthorizeURL("s4"), cookie)).Query().Get("code"))
+	get("/cas/logout", cookie)
+	ssoOAuthErr(t, ssoExchange(t, srv, form, true), http.StatusBadRequest, protocol.SSOOAuthErrInvalidGrant)
+
+	// 暂存以后回跳地址被去掉：登录请求作废；新地址原有的查询参数原样保留
+	reqID, casID := ssoReqID(t, get(ssoAuthorizeURL("s5"), "")), ssoReqID(t, get("/cas/login?service="+url.QueryEscape(ssoTestService+"?a=1"), ""))
+	appWant[protocol.SSORequestInfo](t, get("/api/v1/sso/requests/"+casID, ""), http.StatusOK)
+	const to = "https://spa.unit.local/cb?a=1&A=%2f"
+	public := true
+	patch("5", protocol.OpenAppUpdateRequest{RedirectURIs: &[]string{to}, OIDCPublicClient: &public})
+	patch("6", protocol.OpenAppUpdateRequest{RedirectURIs: &[]string{"https://cas-test.unit.local/new"}})
+	for _, id := range []string{reqID, casID} {
+		appErr(t, get("/api/v1/sso/requests/"+id, ""), http.StatusNotFound, protocol.CodeSSORequestNotFound)
+		appErr(t, ssoPostLogin(t, srv, id, "IT0002", samplePassword, ""), http.StatusNotFound, protocol.CodeSSORequestNotFound)
+	}
+	reqID = ssoReqID(t, get(ssoAuthorizeURL("s6", "redirect_uri", to, "code_challenge_method", "S256", "code_challenge", strings.Repeat("c", 43), "login_hint", strings.Repeat("9", 33)), ""))
+	if info := appWant[protocol.SSORequestInfo](t, get("/api/v1/sso/requests/"+reqID, ""), http.StatusOK); info.LoginHint != "" {
+		t.Errorf("预填的工号 = %q", info.LoginHint)
+	}
+	if back, _ := ssoLoginOK(t, srv, reqID, "IT0002"); !strings.HasPrefix(back.String(), to+"&code=") {
+		t.Errorf("跳回 %s", back)
+	}
+
+	// 跨源：只给登记的来源
+	for origin, want := range map[string]string{"https://spa.unit.local": "https://spa.unit.local", "https://sso-test.unit.local": ""} {
+		for _, method := range []string{http.MethodOptions, http.MethodGet} {
+			r := appDo(t, srv, appReq{method: method, path: "/oauth2/userinfo", header: map[string]string{"Origin": origin, "Authorization": "Bearer " + tok.AccessToken}})
+			if r.header.Get("Access-Control-Allow-Origin") != want || (r.header.Get("Access-Control-Allow-Headers") != "") != (want != "" && method == http.MethodOptions) {
+				t.Errorf("%s 来源 %s = %d %v", method, origin, r.status, r.header)
+			}
+		}
+	}
+
+	// 应用停用以后，之前的访问令牌取不到用户信息
+	info := appReq{method: http.MethodGet, path: "/oauth2/userinfo", token: tok.AccessToken}
+	appWant[protocol.SSOUserInfo](t, appDo(t, srv, info), http.StatusOK)
+	appWant[protocol.OpenApp](t, appDo(t, srv, appReq{method: http.MethodPost, path: "/api/v1/admin/apps/5/disable", token: admin}), http.StatusOK)
+	ssoOAuthErr(t, appDo(t, srv, info), http.StatusUnauthorized, protocol.SSOOAuthErrInvalidToken)
+}
+
 func TestSSOCAS(t *testing.T) {
 	_, srv, _ := appTestServer(t)
 	get := func(path, cookie string) appResult {
