@@ -156,6 +156,8 @@ func TestMapFiles(t *testing.T) {
 		{"file", `{"file":{"id":1},"quote":{"msg_id":"x"}}`, `{"file":{"id":101},"quote":{"msg_id":"x"}}`, false},
 		{"sticker", `{"file":{"id":7},"width":1,"height":1}`, `{"file":{"id":107},"width":1,"height":1}`, false},
 		{"text", `{"text":"x"}`, `{"text":"x"}`, false},
+		{"link", `{"title":"t","url":"u","image":{"id":3}}`, `{"title":"t","url":"u","image":{"id":103}}`, false},
+		{"link", `{"title":"t","url":"u"}`, `{"title":"t","url":"u"}`, false},
 		{"chat_record", `{"title":"t","items":[{"sender_kind":"user","sender_name":"a","kind":"file","content":{"file":{"id":5}},"sent_at":"2027-01-11T01:20:00Z"},` +
 			`{"sender_kind":"user","sender_name":"b","kind":"chat_record","content":{"title":"n"},"sent_at":"2027-01-11T01:20:00Z"}]}`,
 			`{"title":"t","items":[{"sender_kind":"user","sender_name":"a","kind":"file","content":{"file":{"id":105}},"sent_at":"2027-01-11T01:20:00Z"},` +
