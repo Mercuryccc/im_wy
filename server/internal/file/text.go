@@ -30,6 +30,8 @@ import (
 //
 // PDF 用 github.com/ledongthuc/pdf 解析。它是个人维护的库，解析放在子进程里（本程序的 extract-pdf 子命令）：
 // 只给它 64 MB 以内的文件，30 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败。
+//
+// PDF 每页的文字后面有一个换页符 PageEnd，AI 知识库按它算页码；纯文本文件没有页。
 
 // KindExtractText 是抽取正文的任务。
 var KindExtractText = task.Kind{Name: "file.extract_text", Queue: "file.text", Summary: func(p []byte) string {
@@ -38,12 +40,22 @@ var KindExtractText = task.Kind{Name: "file.extract_text", Queue: "file.text", S
 	return "blob " + job.Blob
 }}
 
-// 正文抽取的状态（blobs.text_status）。
+// 正文抽取的状态（blobs.text_status），none 是没安排过。Office 文件转换不了时也记在这里。
 const (
-	textPending = "pending"
-	textReady   = "ready"
-	textFailed  = "failed"
+	TextNone    = "none"
+	TextPending = "pending"
+	TextReady   = "ready" // 没有文字的（如扫描件）没有 text_blob_id
+	TextFailed  = "failed"
+	TextLocked  = "locked" // 文件有密码
 )
+
+// PageEnd 是抽取好的正文里每一页结束的标记。
+const PageEnd = '\f'
+
+// exitLocked 是 extract-pdf 子命令遇到有密码的 PDF 时的退出码。
+const exitLocked = 3
+
+var errLocked = errors.New("文件有密码")
 
 const (
 	textMax     = 1 << 20 // 只取前 1 MB 文字
@@ -61,6 +73,8 @@ type textJob struct {
 
 // badText 是文件本身的问题（格式不对、太大、解析超时或崩溃），重试也不会好，记为 failed。
 type badText struct{ error }
+
+func (e badText) Unwrap() error { return e.error }
 
 // queueText 在事务 tx 里给 blob 安排正文抽取：名称是 PDF 或纯文本、blob 还是 none 时改为 pending 并写任务。
 func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
@@ -97,7 +111,7 @@ func (s *Service) handleText(ctx context.Context, t *task.Task) error {
 // extractText 抽取 blob 的正文。begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
 func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin func() (*sql.Tx, error)) error {
 	b, err := s.q.GetBlob(ctx, id[:])
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.TextStatus != textPending) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.TextStatus != TextPending) {
 		return nil
 	} else if err != nil {
 		return err
@@ -113,6 +127,7 @@ func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin
 		text, err = s.pdfText(ctx, BlobID(src.ID), src.DekWrapped, src.Size)
 	} else {
 		text, err = s.plainText(BlobID(src.ID), src.DekWrapped, src.Size)
+		text = bytes.ReplaceAll(text, []byte{PageEnd}, []byte("\n")) // 文本没有页
 	}
 	var bad badText
 	if err != nil && !errors.As(err, &bad) {
@@ -123,15 +138,15 @@ func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin
 		return txErr
 	}
 	q := s.q.WithTx(tx)
-	if status, err := q.LockText(ctx, id[:]); err != nil || status != textPending {
+	if status, err := q.LockText(ctx, id[:]); err != nil || status != TextPending {
 		return err // 期间被别的任务处理了
 	}
 	switch {
 	case bad.error != nil:
 		s.log.WarnContext(ctx, "extract text failed", "blob", hex.EncodeToString(id[:]), "err", bad.error)
-		return q.SetText(ctx, db.SetTextParams{TextStatus: textFailed, ID: id[:]})
+		return s.noText(ctx, q, id, bad.error)
 	case len(bytes.TrimSpace(text)) == 0: // 没有文字（如扫描件），只有空白也算
-		return q.SetText(ctx, db.SetTextParams{TextStatus: textReady, ID: id[:]})
+		return s.noText(ctx, q, id, nil)
 	}
 	out, wrapped, err := s.disk.PutBlob(text)
 	if err != nil {
@@ -140,15 +155,30 @@ func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin
 	err = q.InsertBlob(ctx, db.InsertBlobParams{ID: out[:], Size: int64(len(text)), DekWrapped: wrapped,
 		ThumbStatus: protocol.FileThumbNone, CreatedAt: s.now().UTC()})
 	if err == nil {
-		err = q.SetText(ctx, db.SetTextParams{TextStatus: textReady, TextBlobID: sql.NullString{String: string(out[:]), Valid: true}, ID: id[:]})
+		err = q.SetText(ctx, db.SetTextParams{TextStatus: TextReady, TextBlobID: sql.NullString{String: string(out[:]), Valid: true}, ID: id[:]})
 	}
 	if err == nil && s.onText != nil {
-		err = s.onText(ctx, q, id)
+		err = s.onText(ctx, q, id, true)
 	}
 	if err != nil {
 		return errors.Join(err, s.disk.RemoveBlob(out))
 	}
 	return nil
+}
+
+// noText 记下 blob 没有正文：cause 是抽不出来的原因，nil 是文件里没有文字。
+func (s *Service) noText(ctx context.Context, q *db.Queries, id BlobID, cause error) error {
+	status := TextReady
+	if errors.Is(cause, errLocked) {
+		status = TextLocked
+	} else if cause != nil {
+		status = TextFailed
+	}
+	err := q.SetText(ctx, db.SetTextParams{TextStatus: status, ID: id[:]})
+	if err == nil && s.onText != nil {
+		err = s.onText(ctx, q, id, false)
+	}
+	return err
 }
 
 // ReadText 读抽取好的正文：id、wrapped、size 是 text_blob_id 指向的 blob 的。
@@ -221,17 +251,31 @@ func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size i
 	cmd.Stdout = &out // 子进程最多写 1 MB；stderr 不收，免得文件内容进日志
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
 		if ctx.Err() != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 			err = fmt.Errorf("超过 %s 没完成：%w", s.pdfTimeout, err)
+		} else if errors.As(err, &exit) && exit.ExitCode() == exitLocked {
+			err = errLocked
 		}
 		return nil, badText{err}
 	}
 	return cutUTF8(bytes.ToValidUTF8(out.Bytes(), nil), textMax), nil
 }
 
-// ExtractPDF 是 extract-pdf 子命令（只由 im-worker 在子进程里调用）：从 in 读 PDF（最多 64 MB），
-// 把前 1 MB 正文写到 out。PDF 格式不对时返回错误；库内部崩溃转成错误。
-func ExtractPDF(in io.Reader, out io.Writer) (err error) {
+// ExtractPDF 是 extract-pdf 子命令（只由 im-worker 在子进程里调用），返回退出码：从 in 读 PDF（最多 64 MB），
+// 把前 1 MB 正文写到 out。
+func ExtractPDF(in io.Reader, out io.Writer) int {
+	switch err := extractPDF(in, out); {
+	case err == nil:
+		return 0
+	case errors.Is(err, pdf.ErrInvalidPassword), strings.HasPrefix(err.Error(), "unsupported PDF: encryption"): // 后一种是这个库不会解的加密
+		return exitLocked
+	}
+	return 1
+}
+
+// extractPDF 在 PDF 格式不对时返回错误；库内部崩溃转成错误。
+func extractPDF(in io.Reader, out io.Writer) (err error) {
 	debug.SetMemoryLimit(pdfMemLimit)
 	data, err := io.ReadAll(io.LimitReader(in, pdfMaxBytes+1))
 	if err != nil {
@@ -255,7 +299,8 @@ func ExtractPDF(in io.Reader, out io.Writer) (err error) {
 		if err != nil {
 			return err
 		}
-		b.WriteString(t)
+		b.WriteString(strings.ReplaceAll(t, string(PageEnd), " "))
+		b.WriteRune(PageEnd)
 	}
 	_, err = out.Write(cutUTF8([]byte(b.String()), textMax))
 	return err

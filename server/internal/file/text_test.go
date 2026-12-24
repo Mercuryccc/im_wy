@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
 
@@ -22,10 +23,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "extract-pdf":
-			if ExtractPDF(os.Stdin, os.Stdout) != nil {
-				os.Exit(1)
-			}
-			os.Exit(0)
+			os.Exit(ExtractPDF(os.Stdin, os.Stdout))
 		case "hang":
 			time.Sleep(time.Hour)
 		case "crash":
@@ -35,16 +33,20 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// makePDF 生成一页、用 Helvetica 写一行 ASCII 文字的 PDF。
-func makePDF(text string) []byte {
-	content := fmt.Sprintf("BT /F1 12 Tf 10 100 Td (%s) Tj ET", text)
-	objs := []string{
-		"<< /Type /Catalog /Pages 2 0 R >>",
-		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content),
-		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+// makePDF 生成用 Helvetica 写 ASCII 文字的 PDF，每页一行。
+func makePDF(pages ...string) []byte { return buildPDF("", pages...) }
+
+// buildPDF 的 trailer 是文件尾里另加的内容。
+func buildPDF(trailer string, pages ...string) []byte {
+	objs := []string{"<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"}
+	kids := ""
+	for _, text := range pages {
+		content := fmt.Sprintf("BT /F1 12 Tf 10 100 Td (%s) Tj ET", text)
+		kids += fmt.Sprintf("%d 0 R ", len(objs)+1)
+		objs = append(objs, fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>", len(objs)+2),
+			fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content))
 	}
+	objs[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids, len(pages))
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.4\n")
 	offsets := make([]int, len(objs))
@@ -57,7 +59,7 @@ func makePDF(text string) []byte {
 	for _, off := range offsets {
 		fmt.Fprintf(&b, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, trailer, xref)
 	return b.Bytes()
 }
 
@@ -98,9 +100,17 @@ func TestExtract(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	id, wrapped, size := put(makePDF("Hello PDF text"))
-	if got, err := s.pdfText(ctx, id, wrapped, size); err != nil || !strings.Contains(string(got), "Hello PDF text") || !utf8.Valid(got) {
+	id, wrapped, size := put(makePDF("Hello PDF text", "", "Page three"))
+	got, err := s.pdfText(ctx, id, wrapped, size)
+	if p := strings.Split(string(got), string(PageEnd)); err != nil || len(p) != 4 || !strings.Contains(p[0], "Hello PDF text") || !strings.Contains(p[2], "Page three") || p[3] != "" {
 		t.Errorf("PDF = %q, %v", got, err)
+	}
+	zeros := strings.Repeat("00", 32)
+	for _, r := range []string{"/V 1 /R 2", "/V 2 /R 3 /Length 128", "/V 2 /R 6 /Length 128"} {
+		did, dw, ds := put(buildPDF(fmt.Sprintf("/ID [<00> <00>] /Encrypt << /Filter /Standard %s /P -4 /O <%s> /U <%s> >>", r, zeros, zeros), "Secret"))
+		if got, err := s.pdfText(ctx, did, dw, ds); !errors.Is(err, errLocked) {
+			t.Errorf("有密码的 PDF（%s）= %q, %v", r, got, err)
+		}
 	}
 	broken := func(name string, err error) {
 		t.Helper()
@@ -109,7 +119,7 @@ func TestExtract(t *testing.T) {
 			t.Errorf("%s = %v，应记为抽取失败", name, err)
 		}
 	}
-	_, err := s.pdfText(ctx, BlobID{}, nil, pdfMaxBytes+1)
+	_, err = s.pdfText(ctx, BlobID{}, nil, pdfMaxBytes+1)
 	broken("太大", err)
 	bid, bw, bs := put([]byte("%PDF-1.4 坏的"))
 	_, err = s.pdfText(ctx, bid, bw, bs)
@@ -148,6 +158,11 @@ func TestExtractTextTask(t *testing.T) {
 		_ = e.conn.QueryRow("SELECT blob_id FROM files WHERE id = ?", done.File.ID).Scan(&blob)
 		return blob
 	}
+	var told []bool // 通知过的结果：有没有正文
+	e.svc.onText = func(_ context.Context, _ *db.Queries, _ BlobID, found bool) error {
+		told = append(told, found)
+		return nil
+	}
 	run := func(blob []byte, isPDF bool) {
 		t.Helper()
 		var tx *sql.Tx
@@ -181,13 +196,13 @@ func TestExtractTextTask(t *testing.T) {
 	}
 	doc := upload("会议纪要.pdf", makePDF("Meeting notes"))
 	upload("会议纪要副本.pdf", makePDF("Meeting notes")) // 同一内容不再安排
-	if st, _ := status(doc); st != textPending || tasks() != 1 {
+	if st, _ := status(doc); st != TextPending || tasks() != 1 {
 		t.Fatalf("PDF = %s, 任务 %d 个", st, tasks())
 	}
 	run(doc, true)
 	run(doc, true) // 重复投递无害
 	st, text := status(doc)
-	if st != textReady || !text.Valid {
+	if st != TextReady || !text.Valid {
 		t.Fatalf("抽取后 = %s %v", st, text.Valid)
 	}
 	var size int64
@@ -197,14 +212,32 @@ func TestExtractTextTask(t *testing.T) {
 		t.Errorf("正文 = %q, %v", got, err)
 	}
 
+	plain := upload("值班表.txt", []byte("一\f二"))
+	run(plain, false)
+	if err := e.conn.QueryRow("SELECT t.id, t.dek_wrapped, t.size FROM blobs b JOIN blobs t ON t.id = b.text_blob_id WHERE b.id = ?", plain).Scan(&text, &wrapped, &size); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.ReadText(BlobID([]byte(text.String)), wrapped, size); err != nil || got != "一\n二" {
+		t.Errorf("文本里的换页符 = %q, %v", got, err)
+	}
+
 	empty := upload("空.txt", []byte("\n"))
 	run(empty, false)
-	if st, text := status(empty); st != textReady || text.Valid {
+	if st, text := status(empty); st != TextReady || text.Valid {
 		t.Errorf("只有空白的文本 = %s %v，应为 ready 且不存正文", st, text.Valid)
 	}
 	bad := upload("坏.pdf", []byte("%PDF-1.4 坏的"))
 	run(bad, true)
-	if st, _ := status(bad); st != textFailed {
+	if st, _ := status(bad); st != TextFailed {
 		t.Errorf("坏 PDF = %s", st)
+	}
+	zeros := strings.Repeat("00", 32)
+	secret := upload("加密.pdf", buildPDF("/ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <"+zeros+"> /U <"+zeros+"> >>", "Secret"))
+	run(secret, true)
+	if st, _ := status(secret); st != TextLocked {
+		t.Errorf("有密码的 PDF = %s", st)
+	}
+	if want := []bool{true, true, false, false, false}; !slices.Equal(told, want) {
+		t.Errorf("通知 = %v，应为 %v", told, want)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,8 +165,8 @@ func TestOfficePreview(t *testing.T) {
 		t.Fatalf("正文任务 = %d 个", e.tasks("file.extract_text"))
 	}
 	var text string
-	e.svc.onText = func(ctx context.Context, q *db.Queries, got BlobID) error {
-		if got != blob {
+	e.svc.onText = func(_ context.Context, _ *db.Queries, got BlobID, found bool) error {
+		if got != blob || !found {
 			t.Errorf("正文抽好的 blob = %s", got)
 		}
 		return nil
@@ -186,12 +187,27 @@ func TestOfficePreview(t *testing.T) {
 	}
 }
 
-// 文档本身的问题、超时记为失败；连不上时退回排队，由任务框架重试。
+// 文档本身的问题、超时、有密码的记为失败；连不上时退回排队，由任务框架重试。
 func TestOfficeFailures(t *testing.T) {
 	e := newOfficeEnv(t)
 	status := func(id BlobID) (st string) {
 		_ = e.conn.QueryRow("SELECT preview_status FROM blobs WHERE id = ?", id[:]).Scan(&st)
 		return st
+	}
+	told := 0
+	text := func(id BlobID, want string) { // 没转成的也没有正文，每个都要通知一次
+		t.Helper()
+		var st string
+		if _ = e.conn.QueryRow("SELECT text_status FROM blobs WHERE id = ?", id[:]).Scan(&st); st != want || told != 1 {
+			t.Errorf("正文 = %s，通知了 %d 次；应为 %s", st, told, want)
+		}
+		told = 0
+	}
+	e.svc.onText = func(_ context.Context, _ *db.Queries, _ BlobID, found bool) error {
+		if told++; found {
+			t.Error("没转成的说有正文")
+		}
+		return nil
 	}
 	reason := func(file int64) string {
 		p, err := e.svc.Preview(context.Background(), 1, file)
@@ -206,6 +222,7 @@ func TestOfficeFailures(t *testing.T) {
 	if err := e.convertOnce(blob, "xlsx", 0); err != nil || reason(id) != "failed convert_failed" {
 		t.Errorf("加密的 = %v, %s", err, reason(id))
 	}
+	text(blob, TextFailed)
 	if w := do(t, e.router(), "GET", "/api/v1/files/"+strconv.FormatInt(id, 10)+"/preview/content", nil, nil); w.Code != 409 ||
 		!strings.Contains(w.Body.String(), `"reason":"convert_failed"`) {
 		t.Errorf("失败后取内容 = %d %s", w.Code, w.Body)
@@ -221,6 +238,20 @@ func TestOfficeFailures(t *testing.T) {
 	if err := e.convertOnce(blob, "pptx", officeAttempts-1); err != nil || reason(id) != "failed convert_failed" {
 		t.Errorf("一直 500 = %v, %s", err, reason(id))
 	}
+	text(blob, TextFailed)
+
+	// 加了密码的 docx 是 OLE 文件，不用发给 Gotenberg；扩展名写错的旧格式照常转换。
+	sent := len(e.names)
+	id, blob = e.upload(t, "有密码.docx", slices.Concat([]byte(oleMagic), make([]byte, 100<<10), lockedName))
+	if err := e.convertOnce(blob, "docx", 0); err != nil || reason(id) != "failed convert_failed" || len(e.names) != sent {
+		t.Errorf("有密码 = %v, %s, 发了 %d 次", err, reason(id), len(e.names)-sent)
+	}
+	text(blob, TextLocked)
+	e.handle = respond(200, makePDF("ok"))
+	id, blob = e.upload(t, "其实是旧格式.docx", []byte(oleMagic+"旧格式"))
+	if err := e.convertOnce(blob, "docx", 0); err != nil || reason(id) != "ready " || e.tasks("file.extract_text") != 1 {
+		t.Errorf("旧格式 = %v, %s", err, reason(id))
+	}
 
 	id, blob = e.upload(t, "很慢.doc", []byte("很慢"))
 	real := e.svc.office
@@ -228,7 +259,8 @@ func TestOfficeFailures(t *testing.T) {
 	if err := e.convertOnce(blob, "doc", 0); err != nil || reason(id) != "failed convert_timeout" {
 		t.Errorf("超时 = %v, %s", err, reason(id))
 	}
-	if n := e.tasks("file.extract_text"); n != 0 {
+	text(blob, TextFailed)
+	if n := e.tasks("file.extract_text"); n != 1 {
 		t.Errorf("失败的不抽取正文，任务 %d 个", n)
 	}
 
@@ -299,5 +331,21 @@ func TestOfficeQueue(t *testing.T) {
 	e.exec(t, "UPDATE blobs SET size = ? WHERE id = ?", officeMaxBytes, b[:])
 	if p := preview(big); p.Status != "queued" || e.tasks("file.preview") != 3 {
 		t.Errorf("正好 100 MB = %+v", p)
+	}
+}
+
+// 要找的名字正好分在两次写入里也找得到。
+func TestFinder(t *testing.T) {
+	for cut := range len(lockedName) + 1 {
+		f := finder{want: lockedName}
+		_, _ = f.Write(append([]byte("前面"), lockedName[:cut]...))
+		_, _ = f.Write(append(slices.Clone(lockedName[cut:]), "后面"...))
+		if !f.found {
+			t.Errorf("在第 %d 字节断开时没找到", cut)
+		}
+	}
+	f := finder{want: lockedName}
+	if _, _ = f.Write(lockedName[1:]); f.found {
+		t.Error("不全的也算找到了")
 	}
 }

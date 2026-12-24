@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -29,8 +30,11 @@ type fileJob struct {
 	Blob string `json:"blob"` // blob ID，32 位十六进制
 }
 
-// TextReady 在记下抽取结果的事务里安排更新文件索引，接在 file.Config.OnText 上。
-func TextReady(ctx context.Context, q *db.Queries, blob file.BlobID) error {
+// TextReady 在记下抽取结果的事务里安排更新文件索引，接在 file.Config.OnText 上。没有正文的不用更新。
+func TextReady(ctx context.Context, q *db.Queries, blob file.BlobID, found bool) error {
+	if !found {
+		return nil
+	}
 	_, err := task.EnqueueTo(ctx, q, KindFile, fileJob{Blob: hex.EncodeToString(blob[:])}, time.Now())
 	return err
 }
@@ -135,6 +139,6 @@ func (c *textCache) get(id file.BlobID, wrapped []byte, size int64) (string, err
 	if err != nil {
 		return "", fmt.Errorf("读抽取好的正文：%w", err)
 	}
-	c.id, c.text = id, clean(t)
+	c.id, c.text = id, clean(strings.ReplaceAll(t, string(file.PageEnd), "\n"))
 	return c.text, nil
 }

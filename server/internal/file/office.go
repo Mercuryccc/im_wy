@@ -1,6 +1,7 @@
 package file
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -8,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -96,7 +99,7 @@ func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, atte
 	case err == nil:
 	case errors.Is(err, gotenberg.ErrTimeout):
 		status = previewTimeout
-	case errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && attempts+1 >= officeAttempts:
+	case errors.Is(err, errLocked), errors.Is(err, gotenberg.ErrDocument), errors.As(err, &se) && se.Status >= 500 && attempts+1 >= officeAttempts:
 		status = protocol.FilePreviewStatusFailed
 	default: // 可以重试：退回排队中。im-worker 退出时 ctx 已取消，也要能写
 		back, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -106,7 +109,7 @@ func (s *Service) convertOffice(ctx context.Context, id BlobID, ext string, atte
 	if err != nil {
 		s.log.WarnContext(ctx, "office convert failed", "blob", hex.EncodeToString(id[:]), "err", err)
 	}
-	if done, err := s.finishOffice(ctx, id, status, out, wrapped, size, begin); err != nil || !done {
+	if done, err := s.finishOffice(ctx, id, status, err, out, wrapped, size, begin); err != nil || !done {
 		if status == protocol.FilePreviewStatusReady {
 			err = errors.Join(err, s.disk.RemoveBlob(out))
 		}
@@ -119,8 +122,8 @@ func waiting(status string) bool {
 	return status == protocol.FilePreviewStatusQueued || status == protocol.FilePreviewStatusConverting
 }
 
-// finishOffice 在任务的事务里记下结果；转好的再安排抽取正文。期间已被别的任务处理了时返回 false。
-func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, out BlobID, wrapped []byte, size int64, begin func() (*sql.Tx, error)) (bool, error) {
+// finishOffice 在任务的事务里记下结果；转好的再安排抽取正文，没转成的（原因是 cause）也就没有正文。期间已被别的任务处理了时返回 false。
+func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, cause error, out BlobID, wrapped []byte, size int64, begin func() (*sql.Tx, error)) (bool, error) {
 	tx, err := begin()
 	if err != nil {
 		return false, err
@@ -133,7 +136,13 @@ func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, ou
 	}
 	set := db.SetPreviewParams{PreviewStatus: sql.NullString{String: status, Valid: true}, ID: id[:]}
 	if status != protocol.FilePreviewStatusReady {
-		return true, q.SetPreview(ctx, set)
+		if err := q.SetPreview(ctx, set); err != nil {
+			return true, err
+		}
+		if text, err := q.LockText(ctx, id[:]); err != nil || text != TextNone {
+			return true, err
+		}
+		return true, s.noText(ctx, q, id, cause)
 	}
 	if err := q.InsertBlob(ctx, db.InsertBlobParams{ID: out[:], Size: size, DekWrapped: wrapped,
 		ThumbStatus: protocol.FileThumbNone, CreatedAt: s.now().UTC()}); err != nil {
@@ -155,6 +164,11 @@ func (s *Service) officePDF(ctx context.Context, id BlobID, wrapped []byte, size
 	defer func() { _ = r.Close() }()
 	if ext, err = officeExt(ext, r.Reader, size); err != nil {
 		return out, nil, 0, err
+	}
+	if yes, err := locked(ext, r.Reader, size); err != nil {
+		return out, nil, 0, err
+	} else if yes {
+		return out, nil, 0, errLocked
 	}
 	err = s.office.Convert(ctx, ext, size, func(w io.Writer) error {
 		_, err := r.Copy(w, 0, size)
@@ -181,6 +195,45 @@ func officeExt(ext string, r *Reader, size int64) (string, error) {
 		return old + "x", nil
 	}
 	return old, nil
+}
+
+// oleMagic 是 OLE 文件的文件头。docx、xlsx、pptx 本来是 ZIP，加了密码以后外面是一个 OLE 文件，里面有名为 lockedName 的流。
+const oleMagic = "\xD0\xCF\x11\xE0"
+
+var lockedName = func() (b []byte) {
+	for _, c := range []byte("EncryptedPackage") {
+		b = append(b, c, 0) // 目录里的名字是 UTF-16
+	}
+	return b
+}()
+
+// locked 报告 docx、xlsx、pptx 是不是加了密码。旧格式（doc、xls、ppt）加了密码认不出来，转换时会失败。
+func locked(ext string, r *Reader, size int64) (bool, error) {
+	if !strings.HasSuffix(ext, "x") {
+		return false, nil
+	}
+	var head headWriter
+	if _, err := r.Copy(&head, 0, min(size, 4)); err != nil || string(head) != oleMagic {
+		return false, err
+	}
+	find := finder{want: lockedName}
+	_, err := r.Copy(&find, 0, size)
+	return find.found, err
+}
+
+// finder 在写进来的内容里找 want。
+type finder struct {
+	want, tail []byte
+	found      bool
+}
+
+func (f *finder) Write(p []byte) (int, error) {
+	if !f.found {
+		buf := append(f.tail, p...)
+		f.found = bytes.Contains(buf, f.want)
+		f.tail = slices.Clone(buf[max(0, len(buf)-len(f.want)+1):]) // 可能正好分在两次里
+	}
+	return len(p), nil
 }
 
 type headWriter []byte

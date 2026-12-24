@@ -44,8 +44,9 @@ type Config struct {
 	KV      KV
 	Auditor Auditor
 	Pusher  Pusher // 推 stickers_changed；不设时不推
-	// OnText 在 blob 的正文抽取好（有文字）时，在记下结果的事务里调用（服务端搜索据此更新索引）；可空。
-	OnText func(ctx context.Context, q *db.Queries, blob BlobID) error
+	// OnText 在 blob 的正文抽取有了结果时，在记下结果的事务里调用（服务端搜索据此更新索引）；found 为 false 是没有文字或
+	// 抽不出来。可空。
+	OnText func(ctx context.Context, q *db.Queries, blob BlobID, found bool) error
 	// Office 把 Office 文件转成 PDF；不设时不转换，Office 文件不能预览。im-server 里只用来判断要不要排任务。
 	Office Converter
 	// Settings 是后台的消息与文件设置（文件策略）；不设时用默认值。
@@ -65,7 +66,7 @@ type Service struct {
 	pusher  Pusher
 	spaces  Spaces
 	notices Notices
-	onText  func(ctx context.Context, q *db.Queries, blob BlobID) error
+	onText  func(ctx context.Context, q *db.Queries, blob BlobID, found bool) error
 	office  Converter
 	now     func() time.Time
 
