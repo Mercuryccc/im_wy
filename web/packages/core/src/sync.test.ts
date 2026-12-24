@@ -148,7 +148,7 @@ function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; i
     sender_kind: 'user',
     sender_id: 17,
     kind: 'text',
-    hlc: String(1799430012000 + partial.seq!),
+    hlc: encodeHlc({ millis: 1799430012000 + partial.seq!, counter: 0 }),
     created_at: '2027-01-11T02:40:12.345Z',
     origin: 'online',
     ...partial,
@@ -259,7 +259,7 @@ describe('msg.push 与缺口补齐', () => {
   })
 
   it('缺口：seq 跳跃时自动补拉，提前到达的消息只入库一次', async () => {
-    const { engine, fake } = await startOpened((t, d) => {
+    const { engine, fake } = makeEngine((t, d) => {
       if (t === 'sync.msgs') {
         const after = (d!.after_seq as number) ?? 0
         // 真实服务端行为：after_seq=356 时会连 357、358（含提前到达的那条）一起返回
@@ -273,12 +273,13 @@ describe('msg.push 与缺口补齐', () => {
       if (t === 'conv.watch') return {}
       return {}
     })
-    const localMax = await engine.store.getLocalMaxSeq(1024)
-    const jumped = (localMax ?? 0) + 2 // 356 → 358：357 缺失
-    const id = uuid7()
-    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: jumped, id }) })
-    await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).filter((m) => m.id === id).length).toBe(1))
-    expect(await engine.store.getLocalMaxSeq(1024)).toBeGreaterThanOrEqual(jumped)
+    fake.setOnline()
+    engine.start()
+    await engine.openConversation(1024)
+    expect(await engine.store.getLocalMaxSeq(1024)).toBe(356)
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: 358, id: 'early' }) }) // 357 缺失
+    await vi.waitFor(async () => expect(await engine.store.getLocalMaxSeq(1024)).toBe(358))
+    expect((await engine.store.listMessages(1024)).map((m) => m.seq)).toEqual([354, 355, 356, 357, 358])
   })
 
   it('重复推送（seq 不大于 local_max）丢弃', async () => {

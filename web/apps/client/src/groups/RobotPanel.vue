@@ -4,21 +4,22 @@
  * 普通成员只看列表；群主和群管理员才有添加、停用、删除、设置。
  * 原型在添加前就显示 Webhook 地址，接口在添加以后才返回，所以添加、重置后单独显示一次。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { formatListTime } from '@im/core'
 import type { Robot } from '@im/protocol'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { toast } from '../im/notify'
 import RobotForm from './RobotForm.vue'
 import RobotSecretCard from './RobotSecretCard.vue'
-import { ROBOT_FORMATS, useRobots, type RobotDraft } from './robots'
+import { changedKeys, draftOf, rebase, ROBOT_FORMATS, useRobots, type RobotDraft } from './robots'
 
 /** manager：抽屉里看到的身份，转让群主后马上就变，不等列表重新取。 */
-const props = defineProps<{ convId: number; manager: boolean }>()
+const props = defineProps<{ convId: number; manager: boolean; me: number }>()
 const emit = defineEmits<{ lost: [] }>()
-const bots = useRobots(() => props.convId, () => emit('lost'))
-const { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless } = bots
+const bots = useRobots(() => props.convId, () => props.me, () => emit('lost'))
+const { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, unsureAdd } = bots
 void bots.load()
 
 const editId = ref<number>()
@@ -39,17 +40,51 @@ function about(r: Robot): string {
   return [r.desc, ROBOT_FORMATS[r.format]].filter(Boolean).join(' · ')
 }
 
+/** 打开设置时重新取一次：列表是打开抽屉时的，表单里没动过的栏目会跟着换成最新的。 */
 function edit(id: number | undefined): void {
   errors.value = {}
   editId.value = id
+  if (id !== undefined) void bots.load()
 }
 
 async function add(draft: RobotDraft): Promise<void> {
   if (await bots.add(draft)) formKey.value += 1
 }
 
+let gone = false
+onBeforeUnmount(() => (gone = true))
+
+/**
+ * 保存前再取一次：别人改了同一项就先不提交，表单里会写明改成了什么，核对后再点一次才换成本人填的。
+ * 取的时候可能已经返回列表、打开了别的机器人，或关了抽屉：只认点保存时的那一个，照常保存完，要说的用提示说。
+ */
 async function save(draft: RobotDraft, base: RobotDraft): Promise<void> {
-  if (editing.value && (await bots.update(editing.value, base, draft))) edit(undefined)
+  const from = editing.value
+  if (!from || busy.value) return
+  if (!changedKeys(base, draft).length) return edit(undefined)
+  const here = () => !gone && editId.value === from.id
+  const wantSign = draft.sign && !base.sign
+  const got = await bots.recheck(wantSign)
+  if (!got) return toast(`没有取到最新的设置，“${from.name}”这次没有保存，请稍后重试`, 'bad', 6000)
+  const now = robots.value.find((r) => r.id === from.id)
+  if (!now) return toast(`“${from.name}”已经被别人删除，没有保存`, 'bad', 6000)
+  if (!canManage.value || blocked.value) return toast(`现在不能修改“${from.name}”，没有保存`, 'bad', 6000)
+  if (rebase(base, draft, draftOf(now)).length) {
+    if (!here()) toast(`“${from.name}”的设置刚被别人改过，这次没有保存，请打开设置核对`, 'warn', 6000)
+    return
+  }
+  const rest = changedKeys(base, draft).length > 0
+  if (rest && !(await bots.update(now, base, draft))) {
+    const why = Object.values(errors.value).join('；')
+    if (here() || !why) return
+    // 已经不在这个机器人的表单里：不标到别的表单上
+    errors.value = {}
+    return toast(`“${from.name}”没有保存：${why}`, 'bad', 6000)
+  }
+  // 本来要启用的，别人刚启用了：表单里写着“保存后显示签名密钥”，要说清楚
+  if (wantSign && now.sign_enabled) toast(`已保存。“${from.name}”的签名校验已经启用，没有新的密钥。可能是别人刚启用的，可以先向对方要；重置一次会让现在的密钥失效`, 'warn', 8000)
+  else if (!rest) toast('已保存', 'ok')
+  if (here()) edit(undefined)
 }
 
 async function confirmAsk(): Promise<void> {
@@ -65,6 +100,7 @@ defineExpose({
   count: computed(() => (list.value ? robots.value.length : undefined)),
   unsaved,
   load: bots.load,
+  stay: () => card.value?.stay(),
   /** 按 Esc 时先退回列表；已经在列表时返回 false。 */
   back(): boolean {
     if (secret.value) card.value?.done()
@@ -91,6 +127,25 @@ defineExpose({
       v-show="!secret"
       class="rbp"
     >
+      <div
+        v-if="list && failed"
+        class="note s-warn"
+        role="alert"
+      >
+        <ImIcon
+          name="warn"
+          :size="16"
+        />
+        <span class="fill">{{ unsureAdd ? '刚才的添加没有收到结果，列表也没有取到。请先重试，看看列表里有没有' : '群机器人没有取到最新的，下面可能不是最新情况' }}</span>
+        <button
+          type="button"
+          class="btn btn-sm"
+          @click="bots.load()"
+        >
+          重试
+        </button>
+      </div>
+
       <!-- 单个机器人的设置 -->
       <template v-if="editing && canManage">
         <button
@@ -157,7 +212,7 @@ defineExpose({
           >
             <span class="stt">
               <span>签名密钥</span>
-              <small>{{ keyless === editing.id ? '签名校验已经启用，但没有拿到密钥，请重置一次' : '只在启用签名和重置时显示一次；重置后旧密钥立即失效' }}</small>
+              <small>{{ keyless.includes(editing.id) ? '签名校验已经启用，但没有拿到密钥，请重置一次' : '只在启用签名和重置时显示一次；重置后旧密钥立即失效' }}</small>
             </span>
             <button
               type="button"
@@ -291,7 +346,13 @@ defineExpose({
                 name="lock"
                 :size="14"
               />添加后显示 Webhook 地址，只显示一次。地址只在内网可用；系统管理员可在后台全局关闭群机器人。</span>
+              <span
+                v-if="unsureAdd"
+                class="help"
+                role="status"
+              >{{ failed ? '取到最新的列表以后才能再添加' : '正在核对列表…' }}</span>
               <button
+                v-else
                 type="submit"
                 class="btn btn-p"
                 :disabled="busy"

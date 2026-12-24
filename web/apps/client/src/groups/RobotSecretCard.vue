@@ -35,7 +35,8 @@ function done(): void {
   else emit('done')
 }
 
-defineExpose({ done })
+/** stay：抽屉要问同一句了，先收起这里的，不叠出两个框。 */
+defineExpose({ done, stay: () => (leaving.value = false) })
 </script>
 
 <template>

@@ -445,6 +445,8 @@ function scheduleOrgSync(): void {
 
 /** 最近一次 activate 的进行中的 Promise；从别的页面打开会话时由 view 的 watcher 发起，openConversation 直接复用。 */
 let activation: Promise<void> = Promise.resolve()
+/** 打开着的会话最近一次补拉失败了：再点一次这个会话就重新拉。 */
+let pullFailed = false
 
 /** 切换当前会话：清掉上一个会话的消息、成员和已读快照（资料在 activate 里取）。 */
 function switchTo(convId: number): void {
@@ -457,23 +459,38 @@ function switchTo(convId: number): void {
   meta.hasMore = true
 }
 
-/** 打开或重新声明会话：conv.watch → 取消息 → 取成员与已读位置。不改当前页面；只在消息页上调用。 */
+/**
+ * 打开或重新声明会话：先显示本机消息 → conv.watch、补拉 → 取成员与已读位置。不改当前页面；只在消息页上调用。
+ * 补拉可能要等后台正在拉的那一次，也可能失败：都不耽误显示本机消息，失败了照样取成员和已读。
+ */
 function activate(convId: number): Promise<void> {
   const token = ++openToken
+  pullFailed = false
+  const show = async () => {
+    const list = await engine.listMessages(convId)
+    if (token !== openToken) return
+    activeMessages.value = list
+    if (view.value === 'messages') viewDirect(convId)
+    rememberOwnTexts(list)
+    seenSystemSeq.set(convId, newestSystemSeq(list))
+  }
   activation = (async () => {
     switchTo(convId)
     activeDetail.value = await engine.store.getConversation(convId)
     if (!activeDetail.value) await refreshConversation(convId)
     if (token !== openToken) return
-    // 连接还没建立时不碰 socket：上线后 onOnline 会重新声明
-    if (im.state === 'online' || im.state === 'resyncing') await engine.openConversation(convId)
+    await show()
+    // 连接还没建立时不碰 socket：上线后 onOnline 会重新声明。已经离开消息页的不再声明
+    if (token === openToken && view.value === 'messages' && isConnected(im.state)) {
+      const error = await engine.openConversation(convId).then(() => undefined, (e: unknown) => e ?? true)
+      await show()
+      // 断线的横幅上已经写了；连接还在的要说出来，不然空白的聊天区像是没有聊过
+      if (error && token === openToken && isConnected(im.state)) {
+        pullFailed = true
+        toast(activeMessages.value.length ? '最新的消息没有取到，再点一次这个会话重试' : '消息没有取到，再点一次这个会话重试', 'bad', 4000)
+      }
+    }
     if (token !== openToken) return
-    const list = await engine.listMessages(convId)
-    if (token !== openToken) return
-    activeMessages.value = list
-    viewDirect(convId)
-    rememberOwnTexts(list)
-    seenSystemSeq.set(convId, newestSystemSeq(list))
     const conv = activeDetail.value
     if (conv && isConvActive(conv)) void loadConversationMeta(convId, token)
     void refreshConversation(convId)
@@ -486,10 +503,10 @@ export function refreshCards(convId: number, msgIds: string[]): Promise<void> {
   return engine.refreshCards(convId, async () => (await im.convs.history(convId, { msg_ids: msgIds })).items as StoredMessage[])
 }
 
-/** 打开会话；在别的页面时切回消息页。已经在消息页开着这个会话就不动（回到消息页的重新声明见下面的 watcher）。 */
+/** 打开会话；在别的页面时切回消息页。已经在消息页开着这个会话、消息也取到了就不动（回到消息页的重新声明见下面的 watcher）。 */
 export async function openConversation(convId: number): Promise<void> {
   if (!convId || !im.user) return
-  if (view.value === 'messages' && activeConvId.value === convId) return
+  if (view.value === 'messages' && activeConvId.value === convId && !pullFailed) return
   if (view.value === 'messages') return activate(convId)
   // 从别的页面回来：先换成要打开的会话，再切页面——view 的 watcher 声明的就是它，等它完成即可
   switchTo(convId)
@@ -933,7 +950,7 @@ export async function loadOlder(): Promise<boolean> {
   }
   try {
     const res = await im.convs.history(convId, { before_seq: before, limit: 50 })
-    for (const m of res.items) await engine.store.putMessage(m)
+    await engine.putHistory(res.items as StoredMessage[])
     meta.hasMore = res.has_more
     if (activeConvId.value === convId) activeMessages.value = await engine.listMessages(convId)
     return res.has_more
@@ -958,9 +975,18 @@ export async function remindUnread(msgId: string, userIds?: number[]): Promise<v
 export async function locateMessage(convId: number, seq?: number, msgId?: string): Promise<void> {
   await openConversation(convId)
   if (seq !== undefined && !activeMessages.value.some((m) => m.id === msgId)) await loadUntil(convId, seq)
-  const key = msgId ?? activeMessages.value.find((m) => m.seq === seq)?.id
-  if (!key) return
-  locateTarget.value = { key, seq: seq ?? 0 }
+  if (activeConvId.value !== convId || (!msgId && seq === undefined)) return
+  // 刚推送来的可能已经入库、还没显示：按本机存着的找
+  const list = await engine.listMessages(convId)
+  if (activeConvId.value !== convId) return
+  const found = list.find((m) => (msgId ? m.id === msgId : m.seq === seq))
+  if (found) {
+    activeMessages.value = list
+    locateTarget.value = { key: found.id, seq: seq ?? 0 }
+    return
+  }
+  locateTarget.value = undefined
+  if (!pullFailed) toast('没有找到这条消息', 'warn') // 补拉失败的已经提示过
 }
 
 /**
@@ -975,7 +1001,7 @@ async function loadUntil(convId: number, seq: number): Promise<void> {
     try {
       const res = await im.convs.history(convId, { before_seq: firstSeq, limit: 200 })
       if (activeConvId.value !== convId || !res.items.length) return
-      for (const m of res.items) await engine.store.putMessage(m)
+      await engine.putHistory(res.items as StoredMessage[])
       activeMessages.value = await engine.listMessages(convId)
       meta.hasMore = res.has_more
       if (res.items[0]?.seq === firstSeq) return

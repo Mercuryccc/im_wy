@@ -4,7 +4,7 @@
  * 在共享的文件夹里时，最上面一级是共享的文件夹本身。
  */
 import { computed, ref, watch } from 'vue'
-import { fileBadge, spaceErrorText } from '@im/core'
+import { fileBadge, spaceErrorText, staleCursor } from '@im/core'
 import type { SpaceEntry, SpacePathItem } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
@@ -34,7 +34,8 @@ let token = 0
 
 const levels = computed(() => (props.root ? [{ id: 0, name: props.root }, ...path.value] : path.value))
 
-async function open(id: number): Promise<void> {
+/** retry：翻到一半 cursor 不能用了，从第一页重新取，只重来一次。 */
+async function open(id: number, retry = true): Promise<void> {
   const mine = ++token
   loading.value = true
   problem.value = ''
@@ -54,7 +55,9 @@ async function open(id: number): Promise<void> {
     dirs.value = found
     model.value = id
   } catch (e) {
-    if (mine === token) problem.value = spaceErrorText(e, '文件夹没有取到')
+    if (mine !== token) return
+    if (retry && staleCursor(e)) return open(id, false)
+    problem.value = spaceErrorText(e, '文件夹没有取到')
   } finally {
     if (mine === token) loading.value = false
   }
@@ -85,8 +88,9 @@ watch(
         name="chevron-right"
         :size="14"
       />
+      <!-- 没取到时当前这一级也能点，用来重新取 -->
       <span
-        v-if="i === levels.length - 1"
+        v-if="i === levels.length - 1 && !problem"
         aria-current="location"
       >{{ item.name }}</span>
       <button
@@ -135,6 +139,12 @@ watch(
       {{ loading ? '正在读取…' : problem || (files ? '这里是空的' : '这里没有下一级文件夹') }}
     </p>
   </div>
+  <!-- 进下一级没取到：列表还是上一级的，说明没有进去 -->
+  <span
+    v-if="problem && dirs.length"
+    class="help errt"
+    role="alert"
+  >{{ problem }}</span>
 </template>
 
 <style scoped>
