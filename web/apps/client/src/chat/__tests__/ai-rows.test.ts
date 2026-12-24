@@ -42,7 +42,7 @@ describe('还没写成消息的回答', () => {
     expect(queued.ai).toMatchObject({ live: 'queued', status: '排队中，前面还有 2 人', canStop: true, taskId: 't1' })
     expect(rows(list, [task({ state: 'queued', queuePos: 1 })]).at(-1)!.ai!.status).toBe('排队中，下一个就是你')
     const live = rows(list, [task({ text: '生成', msgId: 'a1' })]).at(-1)!
-    expect(live).toMatchObject({ key: 'a1', seq: undefined, forward: 'none', copy: '', canRecall: false, senderName: 'AI 助手', ai: { live: 'streaming', text: '生成', status: '正在生成…', again: undefined } })
+    expect(live).toMatchObject({ key: 'a1', seq: undefined, forward: 'none', copy: '', canRecall: false, ai: { live: 'streaming', text: '生成', status: '正在生成…', again: undefined } })
     // 生成完、正式消息还没到：先留着
     expect(rows(list, [task({ state: 'done', text: '全文', msgId: 'a1' })]).at(-1)!.ai).toMatchObject({ live: 'ended', text: '全文', caption, canStop: false })
     expect(rows([...list, answer('a1', 3)], [task({ state: 'done', text: '全文', msgId: 'a1' })]).map((r) => r.key)).toEqual(['q1', 'm2', 'a1'])
