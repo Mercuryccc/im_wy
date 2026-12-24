@@ -69,7 +69,7 @@ func TestKBScope(t *testing.T) {
 		{"失败", nil, failed, KBScope{}, "409 ai_kb_not_indexed failed <nil>"},
 		{"不入库", nil, skipped, KBScope{}, "409 ai_kb_not_indexed skipped encrypted"},
 		{"还没排队", nil, fresh, KBScope{}, "409 ai_kb_not_indexed pending <nil>"},
-		{"旧版本", nil, old, KBScope{}, "409 ai_kb_not_indexed <nil> <nil>"},
+		{"旧版本", nil, old, KBScope{}, "409 ai_kb_not_indexed skipped <nil>"},
 		{"回收站里的", nil, gone, KBScope{}, "404 not_found <nil> <nil>"},
 		{"没有的文件", nil, 99999, KBScope{}, "404 not_found <nil> <nil>"},
 	} {

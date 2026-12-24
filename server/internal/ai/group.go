@@ -61,7 +61,7 @@ func (t *task) asked(ctx context.Context, q *im.Message) error {
 
 // markers 是提示词里分隔材料的标记，marks 是换行的各种写法。
 var (
-	markers = regexp.MustCompile(`<(\s*/?\s*(?:群消息|引用|对话|聊天记录|分段总结|原文|草稿)\s*)>`)
+	markers = regexp.MustCompile(`<(\s*/?\s*(?:群消息|引用|对话|聊天记录|分段总结|原文|草稿|片段)\s*)>`)
 	marks   = strings.NewReplacer("\r\n", "\n| ", "\n", "\n| ", "\r", "\n| ", "\v", "\n| ", "\f", "\n| ", "\u0085", "\n| ", "\u2028", "\n| ", "\u2029", "\n| ")
 )
 

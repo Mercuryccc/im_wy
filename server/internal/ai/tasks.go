@@ -19,6 +19,7 @@ import (
 	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 )
 
 // 任务（docs/api/http/ai.md「任务」「ai.delta」）：每让 AI 生成一次就是一个任务。
@@ -85,6 +86,10 @@ type task struct {
 	// 没有提问的任务才有：结果只给一个终端，不写进会话。
 	device string
 	sum    *protocol.AISummaryMeta
+
+	// 知识库问答才有。
+	kb    *protocol.AIKBMeta
+	found []search.Passage // 送给模型的片段，回答里的编号是它们的顺序
 
 	// 群里的提问才有。
 	asker   *im.Member  // 提问人在群里的身份
@@ -278,6 +283,7 @@ func (t *task) finish(err error, stopped bool) {
 	if t.v.Model != nil && !t.gone {
 		t.v.AI = &protocol.AIMessageMeta{TaskID: t.v.TaskID, Feature: t.v.Feature, Model: *t.v.Model, Finish: t.v.State, ReplyTo: t.v.ReplyTo,
 			ContextMsgCount: t.lines, Summary: t.sum}
+		t.cite()
 	}
 	d := t.delta()
 	if d.Err, d.QuotaUsedPct = t.v.Err, pct; d.Err != nil {
@@ -310,8 +316,7 @@ func (t *task) finish(err error, stopped bool) {
 
 // problem 是给提问人看的出错原因；不是预料中的错误时记日志。
 func (s *Service) problem(ctx context.Context, taskID string, err error) *protocol.Error {
-	var e *Error
-	if errors.As(err, &e) {
+	if e := asError(err); e != nil {
 		return &e.Body
 	}
 	s.Log.ErrorContext(ctx, "AI 任务出错", "task_id", taskID, "err", err)

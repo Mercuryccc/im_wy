@@ -50,6 +50,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	u.POST("/writing", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AIWritingRequest) (any, error) { return h.svc.Write(c.Request.Context(), who, req) })
 	}))
+	u.POST("/kb/ask", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AIKBAskRequest) (any, error) { return h.svc.AskKB(c.Request.Context(), who, req) })
+	}))
 	u.GET("/tasks/:task_id", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return h.svc.Task(c.Request.Context(), who.UserID, c.Param("task_id"))
 	}))
@@ -134,8 +137,7 @@ func bind[T any](c *gin.Context, fn func(req T) (any, error), required ...string
 }
 
 func writeError(c *gin.Context, err error) {
-	var e *Error
-	if errors.As(err, &e) {
+	if e := asError(err); e != nil {
 		if v, ok := e.Body.Details["retry_after"].(int); ok && e.Status == http.StatusTooManyRequests {
 			c.Header("Retry-After", strconv.Itoa(v))
 		}

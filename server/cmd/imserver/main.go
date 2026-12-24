@@ -250,6 +250,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		searchSvc := search.NewService(db, index, imStore, slog.Default())
 		searchSvc.SetSpaces(spaceSvc)
+		aiSvc.SetKB(searchSvc)
 		searchH := search.NewHandler(searchSvc, authH.RequireLogin(false),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		searchH.SetLimiter(rl)
