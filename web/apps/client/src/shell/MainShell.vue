@@ -106,7 +106,7 @@ watch([view, activeConvId], () => drawer.value?.close())
       <NavRail />
 
       <ConversationList
-        v-if="view === 'messages' || view === 'search'"
+        v-if="view === 'messages' || view === 'search' || view === 'ai'"
         :entries="convEntries"
         :active-id="activeConvId"
         :display="convDisplay"
@@ -138,7 +138,7 @@ watch([view, activeConvId], () => drawer.value?.close())
       />
 
       <div class="sheet">
-        <template v-if="view === 'messages'">
+        <template v-if="view === 'messages' || view === 'ai'">
           <ChatPane
             v-if="activeConversation"
             :settings-open="!!settingsFor"
