@@ -4,6 +4,7 @@
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
 - 给对接方的 OpenAPI 3 描述是 `open/openapi.yaml`，由测试从 Go 协议结构（`server/internal/protocol/open.go`）和本文的接口一览、错误码表生成，不要手改。改了协议结构或这两张表以后，在 server 目录运行 `go test ./internal/open -run TestOpenAPI -update-openapi` 重新生成；没有重新生成时 CI 不通过。
+- 示例在 `open/examples/`：`im_open.py`（Python，全部消息类型、更新卡片、撤回，里面的 `Client` 可以直接搬用）、`send.sh`（curl）、`ImOpen.java`（Java）、`robot.py`（群机器人三种格式和签名）。CI 每次都拿它们调真的接口。
 - `/open/v1` 只增不改：v1 内只能新增接口和字段，删除或改变含义要发布 v2，v1 至少再保留一个大版本。
 - 应用的登记、凭证轮换、停用和调用记录见 [http/apps.md](http/apps.md)；消息内容的结构见 [messages.md](messages.md)；群机器人另走 [hooks.md](hooks.md)。
 - 本文的规则已经确认；可调的默认值见文末。
