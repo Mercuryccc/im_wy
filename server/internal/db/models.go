@@ -322,6 +322,11 @@ type MessagePush struct {
 	Seq    int64
 }
 
+type NoticeCard struct {
+	AnnID     int64
+	MessageID []byte
+}
+
 type OrgState struct {
 	ID      int8
 	Seq     int64
