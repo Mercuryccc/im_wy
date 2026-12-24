@@ -69,7 +69,8 @@ function created({ app, app_secret }: OpenAppCreateResponse): void {
   if (!panel.value?.dirty) currentId.value = app.id
 }
 const rotated = (app: OpenApp, value: string): void => secrets.value?.show(`“${app.name}”的新凭证`, `${ONCE}旧凭证 24 小时后失效，请通知${app.contact || '对接方'}尽快更换。`, rowsOf(app, value))
-defineExpose({ create: () => drawer.value?.show() })
+/** 正在换凭证时不打开登记：两份只显示一次的凭证会互相盖掉。 */
+defineExpose({ create: () => void (panel.value?.rotating || drawer.value?.show()) })
 
 const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) => (a.id === app.id ? app : a)))
 </script>
@@ -132,9 +133,9 @@ const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) =>
       :key="current.id"
       :app="current"
       :store="store"
-      @changed="replace"
-      @stale="load"
-      @secret="rotated"
+      :done="replace"
+      :stale="load"
+      :secret="rotated"
     />
     <CreateDrawer
       ref="drawer"

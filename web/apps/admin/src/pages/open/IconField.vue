@@ -8,15 +8,15 @@ import { failResult, okResult } from '../../components/common'
 import AppIcon from './AppIcon.vue'
 
 const MAX = 256 * 1024
-const props = defineProps<{ app: OpenApp }>()
-const emit = defineEmits<{ changed: [url?: string] }>()
+/** done 收到新图标的地址，去掉时没有；上传途中可能已经换到别的应用，所以不用事件。 */
+const props = defineProps<{ app: OpenApp; done: (url?: string) => void }>()
 const picker = ref<HTMLInputElement>()
 const busy = ref(false)
 
 async function run(action: () => Promise<string | undefined>, done: string): Promise<void> {
   busy.value = true
   try {
-    emit('changed', await action())
+    props.done(await action())
     okResult(done)
   } catch (e) {
     failResult(reasonOf(e, { 'body.size_out_of_range': '图片的边长不能超过 2048 像素', 'body.invalid': '不是能识别的 PNG 或 JPEG 图片' }))

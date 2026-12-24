@@ -18,9 +18,11 @@ import { isOn } from './apps'
 import IconField from './IconField.vue'
 import { FIELD_NAMES, bodyOf, draftOf, knownDepts, problems, saveErrors, tidy, type Draft, type Problems } from './draft'
 
-const props = defineProps<{ app: OpenApp; store: DeptStore }>()
-/** changed 带上改过的应用；stale 是列表旧了，要重新取。 */
-const emit = defineEmits<{ changed: [app: OpenApp]; stale: []; secret: [app: OpenApp, value: string] }>()
+/**
+ * done 收到改过的应用；stale 是列表旧了，要重新取；secret 收到新的凭证。
+ * 用回调不用事件：请求途中换到别的应用时这张卡片已经卸载，事件会被丢掉。
+ */
+const props = defineProps<{ app: OpenApp; store: DeptStore; done: (app: OpenApp) => void; stale: () => void; secret: (app: OpenApp, value: string) => void }>()
 
 const busy = ref(false)
 const saving = ref(false)
@@ -52,11 +54,11 @@ async function rotate(): Promise<void> {
   try {
     const { app_secret: value, old_secret_expires_at } = await rotateSecret(id)
     const app = { ...props.app, secret_last4: value.slice(-4), old_secret_expires_at }
-    emit('secret', app, value)
-    emit('changed', app)
+    props.secret(app, value)
+    props.done(app)
   } catch (e) {
     failResult(e)
-    emit('stale')
+    props.stale()
   } finally {
     rotating.value = false
   }
@@ -75,7 +77,7 @@ async function save(): Promise<void> {
       draft.value = draftOf(app)
       okResult(`已保存“${app.name}”，立即生效`)
     }
-    emit('changed', app)
+    props.done(app)
   } catch (e) {
     errors.value = saveErrors(e)
     if (!Object.keys(errors.value).length) failResult(e)
@@ -90,11 +92,11 @@ async function toggle(): Promise<void> {
   if (!on && !(await confirmDanger(`停用后，“${name}”不能再调用开放接口和单点登录，工作台入口对所有人隐藏。`, { title: '停用应用', detail: '配置和凭证保留，可以随时重新启用。该操作会写入操作日志。', confirmText: '停用应用' }))) return
   busy.value = true
   try {
-    emit('changed', await switchApp(id, on))
+    props.done(await switchApp(id, on))
     okResult(on ? `已启用“${name}”，对方要重新换访问令牌` : `已停用“${name}”`)
   } catch (e) {
     failResult(e)
-    emit('stale')
+    props.stale()
   } finally {
     busy.value = false
   }
@@ -175,7 +177,7 @@ async function toggle(): Promise<void> {
       <template #basic>
         <IconField
           :app="app"
-          @changed="(icon_url) => emit('changed', { ...app, icon_url })"
+          :done="(icon_url) => done({ ...app, icon_url })"
         />
       </template>
     </AppForm>
