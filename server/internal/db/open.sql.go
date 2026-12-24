@@ -110,6 +110,51 @@ func (q *Queries) AppSecrets(ctx context.Context, appID string) (AppSecretsRow, 
 	return i, err
 }
 
+const countOpenCalls = `-- name: CountOpenCalls :one
+SELECT COUNT(*) AS total, COUNT(CASE WHEN INSTR(l.detail, '"result":"success"') = 0 THEN 1 END) AS failed
+FROM audit_log l
+WHERE l.action IN (/*SLICE:actions*/?) AND l.at >= ? AND l.at < ?
+  AND (? = 0 OR l.actor_id = ?)
+  AND (? = '' OR (INSTR(l.detail, '"result":"success"') > 0) = (? = 'success'))
+`
+
+type CountOpenCallsParams struct {
+	Actions []string
+	FromAt  time.Time
+	ToAt    time.Time
+	AppID   int64
+	Result  interface{}
+}
+
+type CountOpenCallsRow struct {
+	Total  int64
+	Failed int64
+}
+
+// 符合条件的调用记录有多少条，其中多少条没成功。
+func (q *Queries) CountOpenCalls(ctx context.Context, arg CountOpenCallsParams) (CountOpenCallsRow, error) {
+	query := countOpenCalls
+	var queryParams []interface{}
+	if len(arg.Actions) > 0 {
+		for _, v := range arg.Actions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:actions*/?", strings.Repeat(",?", len(arg.Actions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:actions*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.FromAt)
+	queryParams = append(queryParams, arg.ToAt)
+	queryParams = append(queryParams, arg.AppID)
+	queryParams = append(queryParams, arg.AppID)
+	queryParams = append(queryParams, arg.Result)
+	queryParams = append(queryParams, arg.Result)
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var i CountOpenCallsRow
+	err := row.Scan(&i.Total, &i.Failed)
+	return i, err
+}
+
 const deleteAppTokens = `-- name: DeleteAppTokens :exec
 DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= ?
 `
@@ -334,6 +379,92 @@ func (q *Queries) ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsR
 	return items, nil
 }
 
+const listOpenCalls = `-- name: ListOpenCalls :many
+SELECT l.id, l.at, l.actor_id, l.summary, l.detail, l.ip, COALESCE(a.name, '') AS app_name
+FROM audit_log l
+LEFT JOIN apps a ON a.id = l.actor_id
+WHERE l.action IN (/*SLICE:actions*/?) AND l.at >= ? AND l.at < ?
+  AND (? = 0 OR l.actor_id = ?)
+  AND (? = '' OR (INSTR(l.detail, '"result":"success"') > 0) = (? = 'success'))
+  AND l.at <= ? AND (l.at < ? OR l.id < ?)
+ORDER BY l.at DESC, l.id DESC
+LIMIT ?
+`
+
+type ListOpenCallsParams struct {
+	Actions  []string
+	FromAt   time.Time
+	ToAt     time.Time
+	AppID    int64
+	Result   interface{}
+	CursorAt time.Time
+	CursorID int64
+	Limit    int32
+}
+
+type ListOpenCallsRow struct {
+	ID      int64
+	At      time.Time
+	ActorID int64
+	Summary string
+	Detail  string
+	Ip      string
+	AppName string
+}
+
+// 调用记录：从新到旧读操作日志里的这些动作。result 为空时不限，success 之外的都算没成功。detail 是键按字典序排好的紧凑 JSON，
+// 值里的引号写成 \"，所以按 "result":"success" 找不会认错。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
+func (q *Queries) ListOpenCalls(ctx context.Context, arg ListOpenCallsParams) ([]ListOpenCallsRow, error) {
+	query := listOpenCalls
+	var queryParams []interface{}
+	if len(arg.Actions) > 0 {
+		for _, v := range arg.Actions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:actions*/?", strings.Repeat(",?", len(arg.Actions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:actions*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.FromAt)
+	queryParams = append(queryParams, arg.ToAt)
+	queryParams = append(queryParams, arg.AppID)
+	queryParams = append(queryParams, arg.AppID)
+	queryParams = append(queryParams, arg.Result)
+	queryParams = append(queryParams, arg.Result)
+	queryParams = append(queryParams, arg.CursorAt)
+	queryParams = append(queryParams, arg.CursorAt)
+	queryParams = append(queryParams, arg.CursorID)
+	queryParams = append(queryParams, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpenCallsRow
+	for rows.Next() {
+		var i ListOpenCallsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ActorID,
+			&i.Summary,
+			&i.Detail,
+			&i.Ip,
+			&i.AppName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockApp = `-- name: LockApp :one
 SELECT id FROM apps WHERE id = ? FOR UPDATE
 `
@@ -343,6 +474,33 @@ func (q *Queries) LockApp(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, lockApp, id)
 	err := row.Scan(&id)
 	return id, err
+}
+
+const openCallAction = `-- name: OpenCallAction :one
+SELECT action FROM audit_log WHERE id = ? AND action IN (/*SLICE:actions*/?)
+`
+
+type OpenCallActionParams struct {
+	ID      int64
+	Actions []string
+}
+
+func (q *Queries) OpenCallAction(ctx context.Context, arg OpenCallActionParams) (string, error) {
+	query := openCallAction
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ID)
+	if len(arg.Actions) > 0 {
+		for _, v := range arg.Actions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:actions*/?", strings.Repeat(",?", len(arg.Actions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:actions*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var action string
+	err := row.Scan(&action)
+	return action, err
 }
 
 const openGroups = `-- name: OpenGroups :many

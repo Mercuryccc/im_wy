@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -284,7 +284,7 @@
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `from`、`to` | string | 否 | 时间范围（RFC 3339）；不传时为最近 24 小时；最早只能查到 90 天前 |
+| `from`、`to` | string | 否 | 时间范围（RFC 3339）；都不传时为最近 24 小时，只传 `to` 时从它往前 24 小时；最早只能查到 90 天前，更早的 `from` 按 90 天前算 |
 | `app_id` | number | 否 | 应用的数字 ID |
 | `result` | string | 否 | `success`（成功）或 `failed`（含失败、被拒绝和重试中） |
 | `limit`、`cursor` | — | 否 | 游标分页 |
@@ -304,7 +304,7 @@
 | --- | --- | --- |
 | `id` | number | 记录 ID |
 | `at` | string | 时间 |
-| `app` | object | `id`、`name` |
+| `app` | object | `id`、`name`；名称取现在的 |
 | `event` | string | 事件，见下表 |
 | `summary` | string | 摘要，例如“发消息给群 · 监控告警群”“单点登录 · 李娜（OIDC）”“上传文件 · 夜间备份报告.pdf”“读取通讯录 · 应用已停用” |
 | `result` | string | `success`、`failed`、`rejected`（被拒绝，如应用已停用、缺权限、IP 不在白名单）、`retrying`（重试中） |
@@ -329,6 +329,7 @@
 | `sso_login` | 单点登录 |
 | `slo_notify` | 单点退出通知 |
 
+- 反复失败的调用合并后只有一条（[open.md](../open.md#操作日志)），这里也只列一条。
 - 原型的“详情”按钮展示同一条记录的 `error_code`、`ip`、`request_id`、`http_status`、`latency_ms`，不另设接口。
 
 ### POST /api/v1/admin/apps/calls/{call_id}/retry

@@ -202,8 +202,8 @@ func (c *Chain) run(ctx context.Context, r *task.JobRun) (task.Result, error) {
 		return task.Result{}, err
 	}
 	c.report(ctx, res)
-	detail, summary := details(res), "校验哈希链："+res.Msg()
-	out := task.Result{Summary: res.Msg(), Stats: details(res)}
+	detail, summary := Details(res), "校验哈希链："+res.Msg()
+	out := task.Result{Summary: res.Msg(), Stats: Details(res)}
 	var failed error
 	if r.Trigger == protocol.MonitorTriggerSchedule && res.latest.ID != 0 {
 		a := anchor{At: c.now(), LogID: res.latest.ID, Hash: res.latest.Hash}
@@ -235,7 +235,7 @@ func (c *Chain) VerifyNow(ctx context.Context, osUser, host string, progress fun
 		return nil, err
 	}
 	c.report(ctx, res)
-	stats, err := json.Marshal(details(res))
+	stats, err := json.Marshal(Details(res))
 	if err != nil {
 		return res, err
 	}
@@ -256,15 +256,15 @@ func (c *Chain) VerifyNow(ctx context.Context, osUser, host string, progress fun
 	if err := tx.Commit(); err != nil {
 		return res, err
 	}
-	detail := details(res)
+	detail := Details(res)
 	detail["verify_id"], detail["trigger"], detail["status"] = id, protocol.MonitorTriggerImctl, res.Status()
 	detail["os_user"], detail["host"] = osUser, host
 	c.audit.Record(ctx, auth.AuditEntry{Action: "audit.chain.verify", Role: protocol.AuditActorOps, Summary: "校验哈希链：" + res.Msg(), Detail: detail})
 	return res, nil
 }
 
-// details 按 JSON 的字段把 v 换成 map。
-func details(v any) map[string]any {
+// Details 按 JSON 的字段把 v 换成 map。
+func Details(v any) map[string]any {
 	out := map[string]any{}
 	raw, _ := json.Marshal(v)
 	_ = json.Unmarshal(raw, &out)

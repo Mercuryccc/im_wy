@@ -73,6 +73,8 @@ type Querier interface {
 	// 保留期预估：早于截止时间的消息条数，走 idx_messages_created。
 	CountMessagesBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	CountNoticeDrafts(ctx context.Context, authorID int64) (int64, error)
+	// 符合条件的调用记录有多少条，其中多少条没成功。
+	CountOpenCalls(ctx context.Context, arg CountOpenCallsParams) (CountOpenCallsRow, error)
 	CountOpenUploads(ctx context.Context, arg CountOpenUploadsParams) (int64, error)
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
@@ -306,7 +308,7 @@ type Querier interface {
 	// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
 	ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error)
 	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
-	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
+	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名和应用名取现在的，系统、imctl 为空。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
 	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
@@ -322,6 +324,9 @@ type Querier interface {
 	// 全部群的在会话中的成员。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
+	// 调用记录：从新到旧读操作日志里的这些动作。result 为空时不限，success 之外的都算没成功。detail 是键按字典序排好的紧凑 JSON，
+	// 值里的引号写成 \"，所以按 "result":"success" 找不会认错。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。
+	ListOpenCalls(ctx context.Context, arg ListOpenCallsParams) ([]ListOpenCallsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)
 	// 参与降级、有没吊销的当前证书的终端；到期时间早于参数的不要（很久没用过的）。
 	ListP2PDevices(ctx context.Context, arg ListP2PDevicesParams) ([]ListP2PDevicesRow, error)
@@ -469,6 +474,7 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
+	OpenCallAction(ctx context.Context, arg OpenCallActionParams) (string, error)
 	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
 	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
 	// 本人担任群主、还没解散的群。

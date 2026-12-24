@@ -3,7 +3,10 @@ package audit
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -28,4 +31,23 @@ func NewView(ctx context.Context, kv KV, first bool, userID int64, action string
 	}
 	fresh, err := kv.SetNX(ctx, key, "1", viewTTL)
 	return fresh || err != nil
+}
+
+// Cursor 把一条日志的位置编码成游标，接着它往更早的查。
+func Cursor(at time.Time, id int64) string {
+	raw, _ := json.Marshal(position{At: at.UnixMilli(), ID: id}) // 两个整数，不会失败
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// ParseCursor 解开 Cursor 的结果；空的是第一页，给最大的位置。不是 Cursor 编的返回 false。
+func ParseCursor(cursor string) (time.Time, int64, bool) {
+	if cursor == "" {
+		return maxTime, math.MaxInt64, true
+	}
+	var p position
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil || json.Unmarshal(raw, &p) != nil || p.ID < 1 {
+		return time.Time{}, 0, false
+	}
+	return time.UnixMilli(p.At).UTC(), p.ID, true
 }
