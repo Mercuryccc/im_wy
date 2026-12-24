@@ -364,3 +364,4 @@
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（死信） | http/monitor.md | 死信的三个接口接上真实数据，字段没有变化；补充实现说明 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（定时任务） | http/monitor.md | `GET /api/v1/admin/jobs`、`GET /api/v1/admin/jobs/schedules` 接上真实数据，字段没有变化 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（搜索状态、队列等待时间） | http/monitor.md | `GET /api/v1/admin/search/status` 接上真实数据；队列的 `unacked`、`oldest_seconds` 不再是 0，由 im-worker 的进度推算。字段没有变化 |
+| 管理后台与审计 · 保留期清理、后台任务与监控告警（主机用量） | 无 | im-server 新增环境变量 `IM_HOST_NAME`（这台服务器的主机名，后台概览里显示），由 imctl install 写入；不设置时为空，其余照常 |

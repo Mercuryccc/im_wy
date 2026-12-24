@@ -20,6 +20,13 @@ const (
 	cacheFor     = 5 * time.Second
 )
 
+// 各项检查的名字（protocol.MonitorComponent.Name）。
+const (
+	MySQL    = "mysql"
+	Redis    = "redis"
+	RabbitMQ = "rabbitmq"
+)
+
 // Check 是一项检查。Required 为 true 的计入就绪。
 type Check struct {
 	Name     string
