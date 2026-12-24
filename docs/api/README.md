@@ -459,3 +459,4 @@
 | 审查修正（CAS、单点退出和统一认证设置的复核） | sso.md、http/apps.md、http/admin.md、stub.md | 停用账号时照样发退出通知；CAS 票据只含字母、数字和 `-`，校验接口支持 `format=JSON`；一张票据发送失败时其余的照样发，退出通知按登录时用的协议发；经 `/cas/logout` 退出的记录带上协议；保存统一认证设置时开关为 null 和没给一样；接口桩跟上这些规则 |
 | 开放平台 | [open.md](open.md) | 新增 OpenAPI 3 描述 `open/openapi.yaml`，由协议结构和本文的表格生成；换令牌补上请求体超过 64 KB 时返回 `payload_too_large`（一直如此，原来漏写）。接口没有变 |
 | 开放平台 | [open.md](open.md) | 新增 Python、curl、Java 和群机器人的示例 `open/examples/`。接口没有变 |
+| AI 助手 | http/ai.md | 后台的 AI 设置（额度、排队、上下文、出网代理）已实现；补充 `proxy_url` 的写法 |

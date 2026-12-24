@@ -1,0 +1,79 @@
+package ai
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/httpapi"
+	"im/server/internal/protocol"
+)
+
+const bodyMax = 256 << 10 // JSON 请求体上限
+
+// Handler 是 AI 助手的 HTTP 层：只做参数绑定和响应，业务在 Service。
+type Handler struct {
+	svc      *Service
+	sysadmin []gin.HandlerFunc
+	user     func(*gin.Context) int64
+}
+
+// NewHandler 返回 Handler：sysadmin 只放行系统管理员（admin.Handler.SysadminOnly），user 从请求上下文取当前用户 ID（由 auth 提供）。
+func NewHandler(svc *Service, sysadmin []gin.HandlerFunc, user func(*gin.Context) int64) *Handler {
+	return &Handler{svc: svc, sysadmin: sysadmin, user: user}
+}
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	g := r.Group("/api/v1/admin/ai", h.sysadmin...)
+	handle := func(method, path string, fn func(c *gin.Context, who Actor) (any, error)) {
+		g.Handle(method, path, func(c *gin.Context) {
+			v, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
+			if err != nil {
+				writeError(c, err)
+				return
+			}
+			c.JSON(http.StatusOK, v)
+		})
+	}
+	handle(http.MethodGet, "/settings", func(c *gin.Context, _ Actor) (any, error) { return h.svc.AdminSettings(c.Request.Context()) })
+	handle(http.MethodPut, "/settings", func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AISettingsUpdateRequest) (any, error) {
+			return h.svc.SetSettings(c.Request.Context(), who, req)
+		}, "proxy_url")
+	})
+}
+
+// bind 解析 JSON 请求体再执行 fn，忽略未知字段；required 是漏了会被当成关闭、清空的字段，必须出现。
+func bind[T any](c *gin.Context, fn func(req T) (any, error), required ...string) (any, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, bodyMax))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil)
+	}
+	var req T
+	given := map[string]json.RawMessage{}
+	if err != nil || json.Unmarshal(body, &req) != nil || json.Unmarshal(body, &given) != nil {
+		return nil, invalidFields(map[string]string{"body": "invalid_json"})
+	}
+	for _, f := range required {
+		if raw := given[f]; raw == nil || string(raw) == "null" {
+			return nil, invalidFields(map[string]string{f: "required"})
+		}
+	}
+	return fn(req)
+}
+
+func writeError(c *gin.Context, err error) {
+	var e *Error
+	if errors.As(err, &e) {
+		httpapi.WriteError(c, e.Status, e.Body)
+		return
+	}
+	slog.ErrorContext(c.Request.Context(), "ai request failed", "path", c.FullPath(), "err", err)
+	httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+}

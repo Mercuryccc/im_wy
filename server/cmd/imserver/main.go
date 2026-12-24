@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/admin"
+	"im/server/internal/ai"
 	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/ca"
@@ -277,6 +278,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		adminH.SetLimiter(rl)
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false), adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		openH.SetLimiter(rl)
+		aiH := ai.NewHandler(ai.New(ai.Config{DB: db, Org: orgSvc, Settings: params, Auditor: auditLog}), adminH.SysadminOnly(),
+			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		issuer := cfg.SSOIssuer
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {
 			issuer = authority.PublicAddress(cfg.HTTPSAddr)
@@ -327,7 +330,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		monitorH := monitor.NewHandler(monitorSvc,
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register, ssoH.Register)
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register, ssoH.Register, aiH.Register)
 	}
 	if cfg.WebDir == "" {
 		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")

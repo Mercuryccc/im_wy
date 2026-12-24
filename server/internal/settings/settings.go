@@ -25,6 +25,8 @@ const (
 	groupFields   = "fields"
 	groupRobots   = "robots"
 	groupSSO      = "sso"
+	groupAI       = "ai"
+	groupAIPublic = "ai_public"
 )
 
 // Messages 提供消息与文件设置，由 *Service 实现；im、file、space 用它。
@@ -113,6 +115,47 @@ func defaultRobots() protocol.RobotSettings {
 	return protocol.RobotSettings{Enabled: true, Scope: protocol.RobotScopeAll, DeptIDs: []int64{}}
 }
 
+// AISettings 是 AI 助手的额度、排队、上下文和出网代理。
+func (s *Service) AISettings(ctx context.Context, q *db.Queries) (protocol.AISettingsUpdateRequest, error) {
+	return get(ctx, q.GetSetting, groupAI, defaultAI())
+}
+
+func defaultAI() protocol.AISettingsUpdateRequest {
+	return protocol.AISettingsUpdateRequest{DailyTokenLimit: 200000, OnOverload: protocol.AIOverloadQueue, ContextRounds: 20}
+}
+
+// AIPublic 是公网大模型的总开关。
+type AIPublic struct {
+	Enabled    bool   `json:"enabled"`
+	ApprovalNo string `json:"approval_no"` // 保密部门的批准文号
+}
+
+// AIPublic 是公网大模型的总开关，默认关闭。
+func (s *Service) AIPublic(ctx context.Context, q *db.Queries) (AIPublic, error) {
+	return get(ctx, q.GetSetting, groupAIPublic, AIPublic{})
+}
+
+// AIChange、AIPublicChange 是最近一次是谁、什么时候改的；没有改过时返回 nil。
+func (s *Service) AIChange(ctx context.Context) (*Change, error) { return s.change(ctx, groupAI) }
+
+func (s *Service) AIPublicChange(ctx context.Context) (*Change, error) {
+	return s.change(ctx, groupAIPublic)
+}
+
+// Change 是一次修改。
+type Change struct {
+	By int64
+	At time.Time
+}
+
+func (s *Service) change(ctx context.Context, name string) (*Change, error) {
+	r, err := s.q.SettingChange(ctx, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &Change{r.UpdatedBy, r.UpdatedAt}, err
+}
+
 // MessagesUpdated 是最近一次保存消息与文件设置的时间；没有保存过时是零值。
 func (s *Service) MessagesUpdated(ctx context.Context) (time.Time, error) {
 	at, err := s.q.SettingUpdated(ctx, groupMessages)
@@ -169,6 +212,11 @@ func (s *Service) SetRobots(ctx context.Context, by int64, v protocol.RobotSetti
 // SetSSO 整体替换统一认证设置，返回原来的值。v 须先由调用方检查。
 func (s *Service) SetSSO(ctx context.Context, by int64, v protocol.SSOSettings) (protocol.SSOSettings, error) {
 	return set(ctx, s, groupSSO, by, defaultSSO(), v)
+}
+
+// SetAI 整体替换 AI 助手的设置，返回原来的值。v 须先由调用方检查。
+func (s *Service) SetAI(ctx context.Context, by int64, v protocol.AISettingsUpdateRequest) (protocol.AISettingsUpdateRequest, error) {
+	return set(ctx, s, groupAI, by, defaultAI(), v)
 }
 
 // get 用 read 读出一组设置；库里没有时返回 def。
