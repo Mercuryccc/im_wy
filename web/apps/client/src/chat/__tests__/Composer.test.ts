@@ -133,7 +133,7 @@ describe('AI 写作', () => {
     const c = open('甲：请确认\n乙：请确认', 8, 11)
     await c.start()
     const target = c.panel().selected
-    expect(target).toEqual({ start: 8, text: '请确认' })
+    expect(target).toMatchObject({ start: 8, text: '请确认' })
     await c.ta.setValue('大家好\n甲：请确认\n乙：请确认')
     expect(c.panel().apply('replace', '请回复', target)).toContain('不能替换')
     expect(c.el.value).toBe('大家好\n甲：请确认\n乙：请确认')
@@ -144,6 +144,26 @@ describe('AI 写作', () => {
     c.panel().apply('replace', '请回复', target)
     await flushPromises()
     expect(c.el.value).toBe('甲：请确认\n乙：请回复')
+  })
+
+  it('选中时不止一处，那处自己改掉、删掉，或前面换了等长的一行：别处剩下的同样文字不能当成它', async () => {
+    const cases: Array<[string, number, string]> = [
+      ['王工：请确认\n李工：请确认', 11, '王工：请确认\n李工：请尽快回复'],
+      ['王工：请确认\n李工：请确认', 11, '王工：请确认'],
+      ['周一：请确认\n周二：请确认\n周三：请确认', 11, '周二：请确认\n周三：请确认'],
+      ['周一：请确认\n周二：请确认', 4, '周日：请确认\n周一：请确认\n周二：请确认'],
+    ]
+    for (const [before, at, after] of cases) {
+      const start = before.indexOf('请确认', at - 4)
+      const c = open(before, start, start + 3)
+      await c.start()
+      const target = c.panel().selected
+      await c.ta.setValue(after)
+      expect(c.panel().apply('replace', '新的', target)).toContain('不能替换')
+      c.panel().apply('insert', '新的', target)
+      await flushPromises()
+      expect(c.el.value).toBe(`${after} 新的`)
+    }
   })
 
   it('选中整行带着行尾换行、行首空格：只换文字，后面仍另起一行', async () => {
