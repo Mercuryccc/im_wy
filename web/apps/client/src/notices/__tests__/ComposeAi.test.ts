@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Ref } from 'vue'
 import ComposeAi from '../ComposeAi.vue'
-import type { Picked } from '../body'
+import type { Drafted, Picked } from '../body'
 import type { WritingVM } from '../../ai/writing'
 import { track } from '../../test/support'
 
@@ -25,13 +25,13 @@ vi.mock('../../ai/writing', async () => {
   return { useWriting: () => h }
 })
 
-const insert = vi.fn<(text: string) => void>()
+const insert = vi.fn<(text: string, apart?: boolean) => void>()
 const replace = vi.fn<(target: Picked, text: string) => string | undefined>()
 const done = (text: string): WritingVM => ({ text, source: '内网平台 · qwen', stopped: false, ready: true })
 const picked = (text: string, styled = false): Picked => ({ text, styled, raw: text, range: document.createRange() })
 
 function open() {
-  const w = track(mount(ComposeAi, { props: { open: true, marked: false, insert, replace }, attachTo: document.body }))
+  const w = track(mount(ComposeAi, { props: { open: true, insert, replace }, attachTo: document.body }))
   const buttons = () => w.findAll('.ibody button').map((b) => b.text())
   const click = (text: string) => w.findAll('.ibody button').find((b) => b.text() === text)!.trigger('click')
   return { w, buttons, click }
@@ -57,7 +57,7 @@ describe('公告的 AI 起草', () => {
     expect(p.w.get('.aibh').text()).toContain('由 AI 生成，仅供参考')
     expect(insert).not.toHaveBeenCalled()
     await p.click('插入正文')
-    await p.w.setProps({ marked: true })
+    await p.w.setProps({ drafted: { source: '第一稿', edited: false } })
     expect([insert.mock.calls, p.buttons()]).toEqual([[['第一稿']], ['生成', '重新生成', '放弃']])
     await p.click('重新生成')
     h.vm.value = done('第二稿')
@@ -65,6 +65,23 @@ describe('公告的 AI 起草', () => {
     expect([h.again.mock.calls.length, p.w.get('.aibh').text().includes('第 2 稿')]).toEqual([1, true])
     await p.click('替换为这一稿')
     expect(insert).toHaveBeenLastCalledWith('第二稿')
+  })
+
+  it('按正文里现在是哪一稿显示：前一稿自己改过，先说明、可以另外插入；撤销换稿能再换；删光了能再插入', async () => {
+    const p = open()
+    h.vm.value = done('第二稿')
+    const see = async (drafted?: Drafted) => {
+      await p.w.setProps({ drafted })
+      return [p.buttons(), p.w.get('.dr').text().includes('已插入正文'), p.w.get('.dr').text().includes('你改过')]
+    }
+    expect(await see({ source: '第一稿', edited: true })).toEqual([['另外插入', '替换为这一稿', '重新生成', '放弃'], false, true])
+    await p.click('另外插入')
+    await p.click('替换为这一稿')
+    expect(insert.mock.calls).toEqual([['第二稿', true], ['第二稿']])
+    expect(await see({ source: '第二稿', edited: false })).toEqual([['重新生成', '放弃'], true, false])
+    expect(await see({ source: '第二稿', edited: true })).toEqual([['重新生成', '放弃'], true, false])
+    expect(await see({ source: '第一稿', edited: false })).toEqual([['替换为这一稿', '重新生成', '放弃'], false, false])
+    expect(await see()).toEqual([['插入正文', '重新生成', '放弃'], false, false])
   })
 
   it('润色选中的文字：换的是发起时选中的那段；换不了写明原因，结果还留着', async () => {

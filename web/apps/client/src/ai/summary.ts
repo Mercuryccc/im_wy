@@ -125,8 +125,8 @@ export function summaryOf(convId: number): SummaryVM | undefined {
     lines,
     status: task.state === 'queued' ? queueText(task.queuePos, true) : ended ? undefined : '正在总结…',
     problem,
-    // 打开会话后已读位置往前移了，再按未读总结就漏掉原来那批，哪怕后来又有新的未读
-    retry: !problem ? undefined : range === 'unread' && readSeqOf(convId) > slot.readSeq ? { range: 'today', label: '总结今天', note: '这些消息已算已读，不能再按未读重新总结' } : { range, label: '重新总结' },
+    // 打开会话后已读位置往前移了，再按未读总结就漏掉原来那批，哪怕后来又有新的未读；从列表移除的会话取不到已读位置，没有未读就一定总结不了
+    retry: !problem ? undefined : range === 'unread' && (!hasUnread(convId) || readSeqOf(convId) > slot.readSeq) ? { range: 'today', label: '总结今天', note: '这些消息已算已读，不能再按未读重新总结' } : { range, label: '重新总结' },
     canForward: ended && task.state !== 'error' && lines.length > 0,
   }
 }

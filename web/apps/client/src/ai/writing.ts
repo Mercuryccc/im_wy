@@ -17,6 +17,8 @@ export interface TextSpan {
   start: number
   text: string
   all?: boolean
+  /** 选中时前面的全部文字；这段文字在草稿里不止一处时才有，用来认是哪一处。 */
+  before?: string
 }
 
 export interface WritingVM {

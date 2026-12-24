@@ -8,7 +8,7 @@ import { aiModelSource } from '@im/core'
 import { useWriting } from '../ai/writing'
 import ImIcon from '../components/ImIcon.vue'
 import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE, useAiStatus } from '../im/ai'
-import type { Picked } from './body'
+import type { Drafted, Picked } from './body'
 
 const ASK_MAX = 500
 const TEXT_MAX = 5000
@@ -17,9 +17,10 @@ const props = defineProps<{
   open: boolean
   /** 正文里选中的文字。 */
   picked?: Picked
-  /** 正文里还有插入的起草内容。 */
-  marked: boolean
-  insert: (text: string) => void
+  /** 正文里的起草内容是哪一稿；没有时不传。 */
+  drafted?: Drafted
+  /** 放进正文，换掉前一稿；apart 是留着前一稿，放在它后面。 */
+  insert: (text: string, apart?: boolean) => void
   /** 换掉选中的那段；换不了时返回原因。 */
   replace: (target: Picked, text: string) => string | undefined
 }>()
@@ -33,9 +34,11 @@ const ask = ref('')
 const target = ref<Picked>()
 /** 第几稿。 */
 const count = ref(0)
-/** 插进正文的是哪一稿的文字。 */
-const inserted = ref<string>()
 const refused = ref<string>()
+
+const inserted = computed(() => !target.value && !!vm.value?.ready && props.drafted?.source === vm.value.text)
+/** 正文里的前一稿自己改过：换掉以前说明，也可以留着它另外插入。 */
+const touched = computed(() => !target.value && !!vm.value?.ready && !inserted.value && !!props.drafted?.edited)
 
 const problem = computed(() => aiProblem('writing'))
 const source = computed(() => {
@@ -68,7 +71,6 @@ function use(): void {
   const text = vm.value!.text
   if (!target.value) {
     props.insert(text)
-    inserted.value = text
     return
   }
   refused.value = props.replace(target.value, text)
@@ -203,15 +205,31 @@ function use(): void {
           v-if="vm.ready && target?.styled"
           class="dis"
         >
-          替换后，这段文字原来的加粗、链接等格式不保留
+          替换后，这段文字原来的加粗、链接、列表、小标题等格式不保留
+        </p>
+        <p
+          v-if="touched"
+          class="dis"
+          role="status"
+        >
+          正文里的前一稿你改过，替换会把你改的一起换掉
         </p>
         <div class="dra">
           <span
-            v-if="vm.ready && !target && marked && inserted === vm.text"
+            v-if="inserted"
             class="dis"
           >已插入正文</span>
           <button
-            v-else-if="vm.ready"
+            v-if="touched"
+            type="button"
+            class="btn btn-sm"
+            @mousedown.prevent
+            @click="insert(vm.text, true)"
+          >
+            另外插入
+          </button>
+          <button
+            v-if="vm.ready && !inserted"
             type="button"
             class="btn btn-sm"
             @mousedown.prevent
@@ -220,7 +238,7 @@ function use(): void {
             <ImIcon
               name="check"
               :size="14"
-            />{{ target ? '替换选中的文字' : marked ? '替换为这一稿' : '插入正文' }}
+            />{{ target ? '替换选中的文字' : drafted ? '替换为这一稿' : '插入正文' }}
           </button>
           <button
             v-if="vm.status"
@@ -328,6 +346,7 @@ function use(): void {
 }
 .dra {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
