@@ -1,0 +1,153 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"im/server/internal/protocol"
+)
+
+const generateMax = 5 * time.Minute // 一次生成最多这么久，不含排队
+
+// Call 是一次生成。
+type Call struct {
+	UserID   int64
+	Feature  string
+	ModelID  string // 用户选的模型，没有选为空
+	Messages []Message
+}
+
+// Sink 接收生成的进展，几个函数依次调用。
+type Sink struct {
+	Queued func(pos int)                   // 排队的位置，1 表示下一个
+	Start  func(used protocol.AIModelUsed) // 第一段文字以前调一次
+	Text   func(text string)
+}
+
+// Check 在发起以前检查：有没有能用的模型，今天的额度用完没有。
+func (s *Service) Check(ctx context.Context, uid int64, feature, modelID string) error {
+	c, err := s.catalog(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := c.candidates(uid, feature, modelID); err != nil {
+		return err
+	}
+	return s.checkQuota(ctx, uid, c.settings.DailyTokenLimit, feature)
+}
+
+// Run 选模型、排队并生成，全部输出交给 out 以后返回。ctx 取消（用户停止）时返回 ctx 的错误；已经输出过文字的失败也返回错误，不再换模型。
+// 额度由调用方在发起以前用 Check 检查：已经开始的不中途截断。
+func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
+	var failed []ref
+	for {
+		c, err := s.catalog(ctx)
+		if err != nil {
+			return err
+		}
+		list, err := c.candidates(call.UserID, call.Feature, call.ModelID)
+		if err != nil {
+			return err
+		}
+		if list = slices.DeleteFunc(list, func(x candidate) bool { return slices.Contains(failed, x.ref) }); len(list) == 0 {
+			return unavailable(protocol.AIReasonProviderDown)
+		}
+		waited := false
+		x, err := s.seat(ctx, c, list, func(pos int) { waited = true; out.Queued(pos) })
+		if errors.Is(err, errGone) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if waited { // 排队时设置可能改了：公网关了、换了地址或密钥
+			if c, err = s.catalog(ctx); err == nil {
+				list, err = c.candidates(call.UserID, call.Feature, call.ModelID)
+			}
+			i := slices.IndexFunc(list, func(y candidate) bool { return y.ref == x.ref })
+			if err != nil || i < 0 {
+				s.pool.release(x.provider)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			x = list[i]
+		}
+		started, err := s.generate(ctx, c, x, call, out)
+		var e *callError
+		switch {
+		case !errors.As(err, &e):
+			return err
+		case started:
+			return interrupted("生成中断，请重试")
+		case !e.next:
+			return interrupted("模型没有接受这次请求，内容可能太长了")
+		}
+		failed = append(failed, x.ref)
+	}
+}
+
+func interrupted(msg string) *Error {
+	return fail(http.StatusServiceUnavailable, protocol.CodeAIUnavailable, msg, map[string]any{"reason": protocol.AIReasonProviderDown})
+}
+
+// seat 在候选里占一个位置，要排队时等到轮到为止。默认在第一个候选排队；设置成 fallback 时先找有空位的。
+func (s *Service) seat(ctx context.Context, c *catalog, list []candidate, queued func(int)) (candidate, error) {
+	if c.settings.OnOverload == protocol.AIOverloadFallback {
+		for _, x := range list {
+			if s.pool.take(x.provider, x.p.facts.MaxConcurrency) {
+				return x, nil
+			}
+		}
+	}
+	for _, x := range list {
+		if err := s.pool.wait(ctx, x.provider, x.p.facts.MaxConcurrency, queued); !errors.Is(err, errFull) {
+			return x, err
+		}
+	}
+	return candidate{}, fail(http.StatusServiceUnavailable, protocol.CodeAIQueueFull, "现在用 AI 的人太多，请稍后再试", map[string]any{"retry_after": 30})
+}
+
+// generate 用占好的位置调一次模型，完了让出位置、记下结果。started 表示已经输出过文字。
+func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Call, out Sink) (started bool, err error) {
+	defer s.pool.release(x.provider)
+	to, err := s.endpoint(&x.p.AiProvider, x.model, c.settings.ProxyURL)
+	if err != nil {
+		return false, err
+	}
+	run, cancel := context.WithTimeout(ctx, s.longest)
+	defer cancel()
+	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
+	begin := time.Now()
+	row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
+		if row.ttft == 0 {
+			row.ttft = time.Since(begin)
+		}
+		if text == "" {
+			return
+		}
+		if !started {
+			started = true
+			out.Start(x.used())
+		}
+		out.Text(text)
+	})
+	row.latency = time.Since(begin)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		row.status, err = usageStopped, ctx.Err()
+	default:
+		if run.Err() != nil {
+			err = &callError{reason: "生成超过 5 分钟"}
+		}
+		row.status = usageError
+		s.Log.WarnContext(ctx, "调用模型没有成功", "provider_id", x.provider, "model", x.model, "feature", call.Feature, "started", started, "err", err)
+	}
+	s.pool.report(x.provider, err)
+	s.record(ctx, row)
+	return started, err
+}

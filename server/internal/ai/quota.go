@@ -22,6 +22,7 @@ const quotaTTL = 10 * time.Minute
 // 调用记录的结果；featureTest 是后台测试连接，不算进额度。
 const (
 	usageOK      = "ok"
+	usageStopped = "stopped"
 	usageError   = "error"
 	usageBlocked = "blocked"
 	featureTest  = "test"
