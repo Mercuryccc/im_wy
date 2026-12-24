@@ -59,7 +59,8 @@ func (e *env) https(t *testing.T) (url string, env []string, other string) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(e.h)
-	srv.TLS = certs.TLSConfig()
+	srv.EnableHTTP2, srv.TLS = true, certs.TLSConfig() // 和正式的服务一样：Java 和 Linux 上的 curl 会用 HTTP/2
+	srv.TLS.NextProtos = []string{"h2", "http/1.1"}
 	cert, err := srv.TLS.GetCertificate(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -201,6 +202,12 @@ print(im.upload("截图.bin", os.urandom(3 << 20)) > 0, *paths)
 fails(im, 30 << 20)
 fails(client("NO"), 3 << 20)
 
+del paths[:]
+try:
+    im.send({"type": "user", "id": 9}, "text", {"text": "x" * (1 << 20)})
+except ValueError as e:
+    print(e, *paths)
+
 def down(*args):
     raise ConnectionRefusedError("连不上")
 im_open.Client._once = down
@@ -209,9 +216,40 @@ try:
 except ConnectionRefusedError as e:
     print(e, sum(slept) > 120)
 `}, env...)
-	want := "True /files /auth/token /files\n413 file_too_large /files\n403 scope_required /files\n连不上 True\n"
+	want := "True /files /auth/token /files\n413 file_too_large /files\n403 scope_required /files\n内容超过 64 KB，请缩短，或改成上传文件\n连不上 True\n"
 	if out = strings.ReplaceAll(out, "\r", ""); err != nil || out != want {
 		t.Errorf("输出 %q，应为 %q：%v", out, want, err)
+	}
+}
+
+// ImOpen.java 上传大文件被拒绝时（它走 HTTP/2），看得到原因：没有权限的还没开始收，超过管理员设的上限的收到一半。
+func TestExampleJavaRefused(t *testing.T) {
+	e := newEnv(t)
+	limits := settings.DefaultMessages()
+	limits.MaxFileSize = 4 << 20
+	if _, err := settings.New(e.conn).SetMessages(t.Context(), li, limits); err != nil {
+		t.Fatal(err)
+	}
+	_, server, _ := e.https(t)
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "Probe.java")
+	if err := os.WriteFile(probe, []byte(`public class Probe {
+    public static void main(String[] args) throws Exception {
+        ImOpen im = new ImOpen(ImOpen.env("IM_URL"), java.nio.file.Path.of(ImOpen.env("IM_CA")));
+        im.login(ImOpen.env("IM_APP_ID"), ImOpen.env("IM_APP_SECRET"));
+        im.upload("a.bin", new byte[Integer.parseInt(args[0]) << 20]);
+    }
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, "javac", []string{"-encoding", "UTF-8", "-d", dir, "ImOpen.java", probe}); err != nil {
+		t.Fatalf("编译 %v：%s", err, out)
+	}
+	for _, x := range []struct{ scopes, size, code string }{{`["msg:send"]`, "3", "scope_required"}, {everything, "30", "file_too_large"}} {
+		out, err := run(t, "java", []string{"-cp", dir, "Probe", x.size}, append(server, e.demo(t, x.code, x.scopes)...)...)
+		if err == nil || !strings.Contains(out, x.code) {
+			t.Errorf("应该看得到 %s：%v\n%s", x.code, err, out)
+		}
 	}
 }
 

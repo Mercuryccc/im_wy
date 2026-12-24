@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,4 +176,37 @@ func TestUploadRefusedLarge(t *testing.T) {
 	e.call(t, "PATCH", "/1001", `{"scopes":["msg:send"]}`, 200, nil)
 	send("Connection: close\r\n", content, 403, "scope_required")
 	send("Expect: 100-continue\r\n", "", 403, "scope_required")
+
+	// HTTP/2 提前答复不断开连接：不用收完，客户端马上看到原因。
+	h2 := httptest.NewUnstartedServer(e.h)
+	h2.EnableHTTP2 = true
+	h2.StartTLS()
+	defer h2.Close()
+	body := &counted{Reader: strings.NewReader(content)}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, h2.URL+"/open/v1/files", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	resp, err := h2.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if got, err := io.ReadAll(resp.Body); err != nil || resp.ProtoMajor != 2 || resp.StatusCode != 403 || !strings.Contains(string(got), "scope_required") || body.n.Load() > int64(size/2) {
+		t.Errorf("HTTP/%d 响应 %d %s %v，发了 %d 字节", resp.ProtoMajor, resp.StatusCode, got, err, body.n.Load())
+	}
+}
+
+// counted 记下读走了多少。
+type counted struct {
+	io.Reader
+	n atomic.Int64
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	c.n.Add(int64(n))
+	return n, err
 }

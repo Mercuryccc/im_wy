@@ -90,7 +90,11 @@ func (h *Handler) openAPI(r *gin.Engine, method, path, scope, action, event, sum
 
 // drain 在上传失败时把剩下的文件内容收完丢掉，再返回错误：不收完就断开的话，还在发送的客户端只看到连接中断，看不到错误码。
 // begun 是已经开始收了。还没有开始、客户端又在等答复（Expect: 100-continue）的，它没有在发，不用收。
+// HTTP/2 不用收：提前答复只结束这一个请求，不断开连接；这时 Go 也不给出 Expect，一收就等于叫客户端发。
 func (x *call) drain(begun bool) {
+	if x.Request.ProtoMajor >= 2 {
+		return
+	}
 	if !begun {
 		if x.GetHeader("Expect") != "" {
 			return

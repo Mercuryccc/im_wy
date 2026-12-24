@@ -458,5 +458,6 @@
 | 审查修正（接口桩的统一认证，六） | stub.md | 接口桩补上 sso.md 的规则：跨源响应头、参数和 `code_challenge` 的长度、没申请 PKCE 却带了原文、会话结束后的授权码、停用应用的访问令牌、回跳地址去掉以后的登录请求；跳回时原样保留回跳地址的查询参数 |
 | 审查修正（CAS、单点退出和统一认证设置的复核） | sso.md、http/apps.md、http/admin.md、stub.md | 停用账号时照样发退出通知；CAS 票据只含字母、数字和 `-`，校验接口支持 `format=JSON`；一张票据发送失败时其余的照样发，退出通知按登录时用的协议发；经 `/cas/logout` 退出的记录带上协议；保存统一认证设置时开关为 null 和没给一样；接口桩跟上这些规则 |
 | 开放平台 | [open.md](open.md) | 新增 OpenAPI 3 描述 `open/openapi.yaml`，由协议结构和本文的表格生成；换令牌补上请求体超过 64 KB 时返回 `payload_too_large`（一直如此，原来漏写）。接口没有变 |
-| 审查修正（开放平台验收） | [open.md](open.md) | 上传文件：没有权限、超过上限时收完请求体再返回错误，客户端看得到错误码；建议大文件带 `Expect: 100-continue`。更新卡片、换 user_id 的错误表补上 `payload_too_large`（一直如此，原来漏写） |
+| 审查修正（开放平台验收） | [open.md](open.md) | 上传文件：没有权限、超过上限时收完请求体（最多 101 MB）再返回错误，客户端看得到错误码；建议大文件带 `Expect: 100-continue`。更新卡片、换 user_id 的错误表补上 `payload_too_large`（一直如此，原来漏写） |
+| 审查修正（开放平台验收） | [open.md](open.md) | 上传文件：HTTP/2 被拒绝时马上返回错误，不用传完；写明请求体超过 101 MB、带了 `Expect` 却不等 100 时会断在半路。接口没有变 |
 | 开放平台 | [open.md](open.md) | 新增 Python、curl、Java 和群机器人的示例 `open/examples/`。接口没有变 |
