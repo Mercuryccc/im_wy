@@ -2,6 +2,7 @@ package im
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -35,17 +36,18 @@ func TestReadMarkAndWatch(t *testing.T) {
 		}
 		return r
 	}
-	if r := mark(2, 2); r.ReadSeq != 2 || r.Unread != 1 {
-		t.Errorf("mark 2 = %+v", r)
-	}
-	if r := mark(2, 1); r.ReadSeq != 2 || r.Unread != 1 { // 只增不减，没变化不推
-		t.Errorf("mark 1 = %+v", r)
-	}
-	if r := mark(2, 99); r.ReadSeq != 3 || r.Unread != 0 { // 超过可见的最大序号按最大序号记
-		t.Errorf("mark 99 = %+v", r)
-	}
-	if r := mark(3, 99); r.ReadSeq != 2 || r.Unread != 0 { // 已退出的也能记，只到 left_seq
-		t.Errorf("left mark = %+v", r)
+	for _, c := range []struct {
+		uid, seq int64
+		want     protocol.ReadMarkResponse
+	}{
+		{2, 2, protocol.ReadMarkResponse{ReadSeq: 2, Unread: 1, MaxSeq: 3}},
+		{2, 1, protocol.ReadMarkResponse{ReadSeq: 2, Unread: 1, MaxSeq: 3}}, // 只增不减，没变化不推
+		{2, 99, protocol.ReadMarkResponse{ReadSeq: 3, MaxSeq: 3}},           // 超过可见的最大序号按最大序号记
+		{3, 99, protocol.ReadMarkResponse{ReadSeq: 2, MaxSeq: 2}},           // 已退出的也能记，只到 left_seq
+	} {
+		if r := mark(c.uid, c.seq); *r != c.want {
+			t.Errorf("mark(%d, %d) = %+v", c.uid, c.seq, r)
+		}
 	}
 	var selves []string
 	for _, p := range e.push.pushes {
@@ -53,9 +55,9 @@ func TestReadMarkAndWatch(t *testing.T) {
 		if p.t != protocol.FrameReadPush || rp.Self == nil || rp.Members != nil {
 			t.Fatalf("push = %+v", p)
 		}
-		selves = append(selves, strconv.FormatInt(p.users[0], 10)+":"+strconv.FormatInt(rp.Self.ReadSeq, 10))
+		selves = append(selves, fmt.Sprintf("%d:%d/%d+%d", p.users[0], rp.Self.ReadSeq, rp.Self.MaxSeq, rp.Self.Unread))
 	}
-	if !slices.Equal(selves, []string{"2:2", "2:3", "3:2"}) {
+	if !slices.Equal(selves, []string{"2:2/3+1", "2:3/3+0", "3:2/2+0"}) {
 		t.Errorf("self pushes = %v", selves)
 	}
 	for _, req := range []protocol.ReadMarkRequest{{}, {ConvID: g, ReadSeq: -1}} {

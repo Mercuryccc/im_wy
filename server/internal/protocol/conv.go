@@ -297,6 +297,8 @@ type ReadMarkResponse struct {
 	ReadSeq int64 `json:"read_seq"`
 	// Unread 是更新后的未读数。
 	Unread int64 `json:"unread"`
+	// MaxSeq 是 Unread 数到的序号：不大于它的消息都已经算在 Unread 里或者已读。
+	MaxSeq int64 `json:"max_seq"`
 }
 
 // ReadPush 是 read.push 的 d：本人其他终端的已读进度，或打开中会话的成员已读变化。
@@ -315,6 +317,8 @@ type ReadSelf struct {
 	ReadSeq int64 `json:"read_seq"`
 	// Unread 是本人在该会话的未读数。
 	Unread int64 `json:"unread"`
+	// MaxSeq 是 Unread 数到的序号，同 ReadMarkResponse。
+	MaxSeq int64 `json:"max_seq"`
 }
 
 // ReadMember 是某个成员的新已读位置。

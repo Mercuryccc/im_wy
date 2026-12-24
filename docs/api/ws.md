@@ -284,6 +284,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | --- | --- | --- |
 | `read_seq` | number | 服务端记下的已读序号 |
 | `unread` | number | 更新后的未读数 |
+| `max_seq` | number | 未读数算到的序号，不小于 `read_seq`：序号不大于它的消息，没读的都已经算在 `unread` 里 |
 
 - 服务端只增不减：新值取原值和请求值中较大的；超过本人可见的最大序号时按最大序号记。
 - 更新后：立即用 `read.push`（`self`）通知本人的其他终端；同时把本人的新位置合并进该会话给 `conv.watch` 打开者的成员已读推送。
@@ -308,15 +309,16 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `conv_id` | number | 会话 ID |
-| `self` | object | 本人在其他终端上报的已读进度：`read_seq`、`unread`；没有时不出现。上报后立即推送，不发给上报的那个终端 |
+| `self` | object | 本人在其他终端上报的已读进度：`read_seq`、`unread`、`max_seq`（同 `read.mark` 的响应）；没有时不出现。上报后立即推送，不发给上报的那个终端 |
 | `members` | object[] | 成员已读位置的变化：`user_id`、`read_seq`；不含本人。只发给用 `conv.watch` 打开了该会话的终端，每 2 秒合并一次；没有时不出现 |
 
 - `self`：客户端用它覆盖本地的 `read_seq` 和未读数，多端的未读数因此同步清零（需求「多端同步」）。
+- 未读数和 `read.mark` 响应里的一样算到 `max_seq` 为止：`msg.push` 是另外推的，可能比它先到，也可能后到。客户端收下后，序号不大于 `max_seq` 的消息再入库不加未读，大于它的才加；已经加过、序号大于 `max_seq` 的留着，加在收到的 `unread` 上。
 - `members`：客户端更新本地的成员已读表，重算已读人数和名单（算法见 [http/convs.md](http/convs.md#get-apiv1convsconv_idreads)）。单聊同样，对方读了就推。
 - `read_seq` 只增不减，客户端取本地值和推送值中较大的，所以推送和 REST 快照的先后顺序不影响结果。
 
 ```json
-{"t": "read.push", "d": {"conv_id": 2048, "self": {"read_seq": 88, "unread": 0}}}
+{"t": "read.push", "d": {"conv_id": 2048, "self": {"read_seq": 88, "unread": 0, "max_seq": 88}}}
 {"t": "read.push", "d": {"conv_id": 1024, "members": [{"user_id": 21, "read_seq": 356}, {"user_id": 12, "read_seq": 352}]}}
 ```
 

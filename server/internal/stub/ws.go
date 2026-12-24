@@ -678,10 +678,10 @@ func (s *Server) readMark(conn *wsConn, raw json.RawMessage) (any, *apiError) {
 	if seq := min(req.ReadSeq, convMaxSeq(c, mem)); seq > mem.readSeq {
 		mem.readSeq, changed = seq, true
 	}
-	resp := protocol.ReadMarkResponse{ReadSeq: mem.readSeq, Unread: unread(c, conn.userID, mem.readSeq)}
+	resp := protocol.ReadMarkResponse{ReadSeq: mem.readSeq, Unread: unread(c, conn.userID, mem.readSeq), MaxSeq: convMaxSeq(c, mem)}
 	if changed {
 		push := protocol.Frame{T: protocol.FrameReadPush, D: mustJSON(protocol.ReadPush{
-			ConvID: c.id, Self: &protocol.ReadSelf{ReadSeq: resp.ReadSeq, Unread: resp.Unread}})}
+			ConvID: c.id, Self: &protocol.ReadSelf{ReadSeq: resp.ReadSeq, Unread: resp.Unread, MaxSeq: resp.MaxSeq}})}
 		for _, other := range s.conns {
 			if other != conn && other.userID == conn.userID {
 				other.push(push)
