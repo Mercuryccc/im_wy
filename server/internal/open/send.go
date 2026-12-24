@@ -33,7 +33,10 @@ func (s *Service) send(x *call) (int, any, error) {
 	if err := x.bind(&req); err != nil {
 		return 0, nil, err
 	}
-	if req.To.Type == protocol.OpenReceiverGroup {
+	switch req.To.Type {
+	case protocol.OpenReceiverUser:
+		x.event, x.summary = protocol.OpenCallEventSendUser, "发消息给个人"
+	case protocol.OpenReceiverGroup:
 		x.event, x.summary = protocol.OpenCallEventSendGroup, "发消息给群"
 	}
 	if !requestIDPattern.MatchString(req.RequestID) {

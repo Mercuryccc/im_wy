@@ -59,7 +59,7 @@ func TestUploadAndSend(t *testing.T) {
 	if shot.FileID == 0 || shot.Name != "巡检截图.png" || shot.Size != int64(pic.Len()) || shot.Mime != "image/png" {
 		t.Fatalf("上传 = %+v", shot)
 	}
-	if l := e.audits[0]; l.Action != "open.file.upload" || l.Target != fmt.Sprintf("file:%d", shot.FileID) || l.TargetLabel != "巡检截图.png" || l.Detail["size"] != shot.Size {
+	if l := e.audits[0]; l.Action != "open.file.upload" || l.Target != fmt.Sprintf("file:%d", shot.FileID) || l.TargetLabel != "巡检截图.png" || l.Summary != "上传文件 · 巡检截图.png" || l.Detail["size"] != shot.Size {
 		t.Errorf("操作日志 = %+v", l)
 	}
 	report := e.upload(t, token, 201, "", [2]string{"other", "忽略"}, [2]string{"file:夜间备份报告.txt", "正常"})

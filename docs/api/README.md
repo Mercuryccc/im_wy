@@ -441,7 +441,7 @@
 | 开放平台与统一认证 · OIDC 身份提供（统一登录页接口） | sso.md | 实现 `GET /api/v1/sso/requests/{req_id}`、`POST /api/v1/sso/login`；`sso_request_not_found` 补上用过了和回跳地址已去掉的情况；写明 `sso.login` 日志的结果值 |
 | 开放平台与统一认证 · OIDC 身份提供（换令牌和用户信息） | sso.md | 实现 `/oauth2/token`、`/oauth2/userinfo`；写明授权码取出即作废、会话已结束或账号已停用时返回 `invalid_grant`、应用停用后访问令牌失效，以及 `sso.code_exchange` 的合并规则 |
 | 开放平台与统一认证 · OIDC 身份提供（和聊天登录联动） | sso.md、http/auth.md | 浏览器端登录聊天建立单点登录会话，退出、下线、改密、停用、擦除时结束；写明 `sso.logout` 的写法 |
-| 开放平台与统一认证 · OIDC 身份提供（工作台打开、跨源和定时清理） | sso.md | 实现 `/sso/workbench`；写明签发登录码的终端已下线时不建立会话、哪些情况不写 `sso.login`；写明没有后端的系统跨源调用的规则；加定时任务 `sso_sessions` |
+| 开放平台与统一认证 · OIDC 身份提供（工作台打开、跨源和定时清理） | sso.md、http/workbench.md | 实现 `/sso/workbench`；写明签发登录码的终端已下线时不建立会话、哪些情况不写 `sso.login`；写明没有后端的系统跨源调用的规则；加定时任务 `sso_sessions` |
 | 开放平台与统一认证 · OIDC 身份提供（复核后的修正） | sso.md、http/auth.md | `/oauth2/authorize` 按来源 IP 限每分钟 60 次，`state`、`nonce` 限 1024 字节，暂存的登录请求限 8 KB；接入系统要求重新登录时，登录请求的 `status` 总是 `login_required`；没填 IP 白名单的应用换令牌不检查来源 IP；`POST /auth/login` 只接受 `application/json`。接口和协议结构都没有改 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（CAS 登录、票据校验和退出） | sso.md | 实现四个 `/cas/*` 接口；写明 `renew` 和 `gateway` 同时出现、几个应用登记同一个地址、票据取出即作废、`INVALID_TICKET` 的另两种情况，每个系统最多记 100 张票据，以及 `/cas/login` 的频率限制和长度上限 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（退出通知） | sso.md、http/audit.md | 实现向接入系统发退出通知；写明停用的应用照样发、一次请求最多 15 秒、发送时地址已改或去掉怎么办、重试时重新签发退出令牌；`sso.logout_notify` 每试一次一条，`target` 是新类型 `sso_notice`；过期的会话多留 7 天再删 |
@@ -452,3 +452,5 @@
 | 审查修正（开放平台与统一认证的复核，一） | open.md、hooks.md、sso.md、README.md、http/convs.md | 被停用、来源 IP 不对、缺权限的开放接口请求和没通过检查的机器人推送另计每秒 50 次，日志 1 分钟合并一条；群机器人地址后面直接接 `&timestamp=…&sign=…` 也认；开放接口、群机器人、单点登录的地址写错和内部错误用各自的格式；合并转发的检索文字截到 60000 字节 |
 | 审查修正（后台概览的复核，服务端） | http/monitor.md | 改备份计划不再误报漏做；im-server 重启后头几分钟不判断收不到上报和漏做的备份，已有的告警保持原样；写明恢复和回滚以后 imctl 补发备份记录的顺序；没有配置备份时间时 `policy.times` 为 `[]` |
 | 审查修正（开放平台与统一认证的复核，二） | hooks.md | 写明企业微信、钉钉 Markdown 消息的标题怎么取：超长截断不再报错，没写标题时取正文第一行，并补上取法的例子；字段不对时报所选格式的字段名 |
+| 审查修正（开放平台与统一认证的复核，三） | open.md、http/apps.md | 还没读到发给谁就被拒绝的发消息记为新的 `send` 事件，不再当成“发给个人”；图片宽高按 EXIF 方向转正；IP 白名单按填的条数算上限；登记和轮换凭证在提交前读好应用，不会提交了却看不到凭证 |
+| 审查修正（开放平台与统一认证的复核，四） | sso.md、http/apps.md、http/auth.md、http/audit.md、http/workbench.md、stub.md | 授权入口按单点登录会话每分钟限 30 次，被拒绝的登录 1 分钟合并一条；带 `request`、`request_uri` 时返回标准的错误码，发现文档写明不支持；支持 `id_token_hint`，换了别人登录时结果记 `wrong_account`；`state`、`nonce` 放宽到 2048 字节，太长时错误里也带回 `state`；写明员工要用签发方的地址打开聊天才免密；工作台登录码的规则和操作日志的接入情况按实际补齐 |

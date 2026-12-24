@@ -319,6 +319,7 @@
 | event | 含义 |
 | --- | --- |
 | `token` | 换访问令牌 |
+| `send` | 发消息，还没读到发给谁就被拒绝了（应用停用、来源 IP 不对、缺权限、请求太多或请求体不对） |
 | `send_user` | 发消息给个人 |
 | `send_group` | 发消息给群 |
 | `recall` | 撤回消息 |
@@ -511,6 +512,7 @@
 | `account_disabled` | 账号已停用 |
 | `out_of_scope` | 不在可登录范围 |
 | `app_unavailable` | 应用已停用 |
+| `wrong_account` | 不是接入系统指定的账号 |
 | `notify_retrying` | 通知失败，重试中 |
 | `notify_failed` | 通知失败 |
 | `ip_not_allowed`、`registration_pending`、`registration_rejected`、`password_change_required` | 统一登录页返回的同名错误码（[sso.md](../sso.md#操作日志)），文案同登录页 |
@@ -732,7 +734,7 @@
 | `open.app.icon_update` | 系统管理员 | 应用 |
 | `open.app.call_retry` | 系统管理员 | 调用记录 ID |
 | `open.robot.settings_update` | 系统管理员 | 改前和改后 |
-| `open.robot.create`、`open.robot.update`、`open.robot.delete` | 群主、群管理员 | 群、机器人、格式、签名开关、IP 白名单 |
+| `open.robot.create`、`open.robot.update`、`open.robot.delete` | 群主、群管理员 | 群、机器人、说明、格式、签名开关、IP 白名单（修改时是改前和改后，删除时是删除前的） |
 | `open.robot.disable`、`open.robot.enable` | 群主、群管理员、系统管理员 | 群、机器人、操作人角色 |
 | `open.robot.key_reset`、`open.robot.sign_secret_reset` | 群主、群管理员 | 群、机器人 |
 | `sso.settings.update` | 系统管理员 | 改前和改后 |

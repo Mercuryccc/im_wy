@@ -52,7 +52,7 @@ func checkRobot(v *protocol.RobotCreateRequest) error {
 	ips, ok := iprange.Clean(v.IPAllowlist)
 	if !ok {
 		fields["ip_allowlist"] = "invalid"
-	} else if len(ips) > robotIPMax {
+	} else if len(v.IPAllowlist) > robotIPMax { // 按填的条数，和文档一致
 		fields["ip_allowlist"] = "too_many"
 	}
 	if v.IPAllowlist = ips; len(fields) > 0 {
@@ -107,8 +107,17 @@ func (s *Service) CreateRobot(ctx context.Context, who Actor, convID int64, base
 		return nil, err
 	}
 	s.recordRobot(ctx, who, protocol.AuditActorUser, entry{"open.robot.create", "添加",
-		map[string]any{"desc": req.Desc, "format": req.Format, "sign_enabled": req.SignEnabled, "ip_allowlist": req.IPAllowlist}}, resp.Robot, g.name)
+		robotFacts(resp.Robot, false)}, resp.Robot, g.name)
 	return resp, nil
+}
+
+// robotFacts 是操作日志里机器人的设置，字段总是齐全：请求的结构里 false 会省略，比较改动时会写成空。名称已经是日志的对象，只在比较时带。
+func robotFacts(r protocol.Robot, name bool) map[string]any {
+	v := map[string]any{"desc": r.Desc, "format": r.Format, "sign_enabled": r.SignEnabled, "ip_allowlist": *r.IPAllowlist}
+	if name {
+		v["name"] = r.Name
+	}
+	return v
 }
 
 var errNotRobotAdmin = fail(http.StatusForbidden, protocol.CodeForbidden, "只有群主和群管理员可以管理机器人", nil)

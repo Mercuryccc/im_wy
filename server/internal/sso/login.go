@@ -162,8 +162,14 @@ func (s *Service) login(ctx context.Context, req protocol.SSOLoginRequest, cooki
 		if err != nil {
 			return err
 		}
-		to, err := s.complete(ctx, q, r, sess, true, now)
-		res, ended = &signedIn{to: to, cookie: ck, ttl: sess.expiresAt.Sub(now)}, old
+		res, ended = &signedIn{cookie: ck, ttl: sess.expiresAt.Sub(now)}, old
+		if r.Subject != 0 && r.Subject != u.ID { // 会话照样建立，但不把这个人交给要找另一个人的系统
+			a.result = protocol.SSOResultWrongAccount
+			res.to = addQuery(r.RedirectURI, "error", protocol.SSOOAuthErrLoginRequired, "error_description", "登录的不是原来的账号", "state", r.State)
+			return nil
+		}
+		a.result = protocol.SSOResultSuccess
+		res.to, err = s.complete(ctx, q, r, sess, true, now)
 		return err
 	})
 	if err != nil && !errors.As(err, &denied) {
@@ -186,7 +192,6 @@ func (s *Service) login(ctx context.Context, req protocol.SSOLoginRequest, cooki
 		s.Log.WarnContext(ctx, "没能删除用过的登录请求，10 分钟后自动过期", "err", err)
 	}
 	s.Sessions.ended(ctx, ended, auth.SSOEnd{Reason: auth.SSOEndSwitched, IP: ip})
-	a.result = protocol.SSOResultSuccess
 	s.recordLogin(ctx, a)
 	return res, nil
 }

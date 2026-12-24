@@ -148,6 +148,26 @@ func TestCreateAppInvalid(t *testing.T) {
 	}
 }
 
+// 白名单的条数按填的算，重复的也算。
+func TestAllowlistCount(t *testing.T) {
+	e := newEnv(t)
+	ips := []string{"10.0.0.1", "10.0.0.1"}
+	for i := range robotIPMax - 1 {
+		ips = append(ips, fmt.Sprintf("10.0.1.%d", i+1))
+	}
+	raw, _ := json.Marshal(ips)
+	if code := e.as(t, wang, "POST", alarmRobots, fmt.Sprintf(`{"name":"a","format":"native","ip_allowlist":%s}`, raw), 400, nil); code != "invalid_request" {
+		t.Errorf("机器人 = %s", code)
+	}
+	for i := range ipMax - robotIPMax {
+		ips = append(ips, fmt.Sprintf("10.0.2.%d", i+1))
+	}
+	raw, _ = json.Marshal(ips)
+	if got := e.call(t, "POST", "", fmt.Sprintf(`{"name":"a","scopes":["file:upload"],"ip_allowlist":%s}`, raw), 400, nil); !strings.Contains(got, `"ip_allowlist":"too_many"`) {
+		t.Errorf("应用 = %s", got)
+	}
+}
+
 func TestUpdateApp(t *testing.T) {
 	e := newEnv(t)
 	e.call(t, "POST", "", inspect, 201, nil)

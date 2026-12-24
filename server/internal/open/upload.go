@@ -79,6 +79,7 @@ func (s *Service) uploadFile(x *call) (int, any, error) {
 		return 0, nil, err
 	}
 	x.target, x.label, x.detail["size"] = fmt.Sprintf("file:%d", ref.ID), ref.Name, ref.Size
+	x.summary += " · " + ref.Name
 	return http.StatusCreated, protocol.OpenFileUploadResponse{FileID: ref.ID, Name: ref.Name, Size: ref.Size, Mime: ref.Mime}, nil
 }
 

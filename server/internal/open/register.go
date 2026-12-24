@@ -47,18 +47,26 @@ func (s *Service) Create(ctx context.Context, who Actor, req protocol.OpenAppCre
 		return nil, err
 	}
 	secret := newSecret()
-	id, err := s.q.InsertApp(ctx, db.InsertAppParams{AppID: req.AppID, Name: req.Name, Description: req.Desc, Contact: req.Contact, Scopes: c.scopes, VisibleScope: c.visible,
-		GroupIds: c.groups, IpAllowlist: c.ips, RedirectUris: c.redirects, LogoutUrl: req.LogoutURL, HomeUrl: req.HomeURL, SsoProtocol: req.SSOProtocol,
-		OidcPublicClient: req.OIDCPublicClient, SecretEnc: s.seal(req.AppID, secret), SecretLast4: last4(secret), CreatedBy: who.UserID, CreatedAt: s.now()})
-	if err != nil {
-		return nil, duplicate(err)
-	}
-	s.record(ctx, who, "open.app.create", id, req.Name, "登记应用 "+req.Name, map[string]any{"app": req})
-	a, err := s.App(ctx, id)
+	resp := &protocol.OpenAppCreateResponse{AppSecret: secret}
+	// 登记和读回在一个事务里：凭证只显示这一次，登记成了却没读回来就再也看不到了
+	err = s.inTx(ctx, func(t *Service) error {
+		id, err := t.q.InsertApp(ctx, db.InsertAppParams{AppID: req.AppID, Name: req.Name, Description: req.Desc, Contact: req.Contact, Scopes: c.scopes, VisibleScope: c.visible,
+			GroupIds: c.groups, IpAllowlist: c.ips, RedirectUris: c.redirects, LogoutUrl: req.LogoutURL, HomeUrl: req.HomeURL, SsoProtocol: req.SSOProtocol,
+			OidcPublicClient: req.OIDCPublicClient, SecretEnc: s.seal(req.AppID, secret), SecretLast4: last4(secret), CreatedBy: who.UserID, CreatedAt: s.now()})
+		if err != nil {
+			return duplicate(err)
+		}
+		a, err := t.App(ctx, id)
+		if err == nil {
+			resp.App = *a
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.OpenAppCreateResponse{App: *a, AppSecret: secret}, nil
+	s.record(context.WithoutCancel(ctx), who, "open.app.create", resp.App.ID, req.Name, "登记应用 "+req.Name, map[string]any{"app": req})
+	return resp, nil
 }
 
 // Update 修改应用，只改请求里出现的字段；什么都没变时不写操作日志。
@@ -83,7 +91,7 @@ func (s *Service) Update(ctx context.Context, who Actor, id int64, req protocol.
 		if err := t.check(ctx, &v, old, map[string]string{}); err != nil {
 			return nil, err
 		}
-		changes := audit.Changes(old, v)
+		changes := audit.Changes(appFacts{old, old.OIDCPublicClient}, appFacts{v, v.OIDCPublicClient})
 		if len(changes) == 0 {
 			return nil, nil
 		}
@@ -103,6 +111,12 @@ func settingsOf(a *protocol.OpenApp) protocol.OpenAppCreateRequest {
 	vs := a.VisibleScope
 	return protocol.OpenAppCreateRequest{AppID: a.AppID, Name: a.Name, Desc: a.Desc, Contact: a.Contact, Scopes: a.Scopes, VisibleScope: &vs, GroupIDs: a.GroupIDs,
 		IPAllowlist: a.IPAllowlist, RedirectURIs: a.RedirectURIs, LogoutURL: a.LogoutURL, HomeURL: a.HomeURL, SSOProtocol: a.SSOProtocol, OIDCPublicClient: a.OIDCPublicClient}
+}
+
+// appFacts 用来比较改动：请求的结构里 oidc_public_client 为 false 时省略，会被记成空。
+type appFacts struct {
+	protocol.OpenAppCreateRequest
+	OIDCPublicClient bool `json:"oidc_public_client"`
 }
 
 func set[T any](dst, v *T) {
@@ -156,16 +170,21 @@ type entry struct {
 }
 
 // change 在一个事务里锁住应用再执行 fn，fn 里用 t 读写；提交后写 fn 返回的操作日志（没有改动时返回 nil），返回改过的应用。
+// 提交前就读好：轮换的新凭证只显示这一次，提交以后再读，读不到时新凭证就丢了。
 func (s *Service) change(ctx context.Context, who Actor, id int64, fn func(t *Service, a *protocol.OpenApp) (*entry, error)) (*protocol.OpenApp, error) {
 	var log *entry
 	var name string
+	var out *protocol.OpenApp
 	err := s.inApp(ctx, id, func(t *Service) error {
 		list, err := t.apps(ctx, id)
 		if err != nil {
 			return err
 		}
 		name = list[0].Name
-		log, err = fn(t, &list[0])
+		if log, err = fn(t, &list[0]); err != nil {
+			return err
+		}
+		out, err = t.App(ctx, id)
 		return err
 	})
 	if err != nil {
@@ -174,7 +193,7 @@ func (s *Service) change(ctx context.Context, who Actor, id int64, fn func(t *Se
 	if log != nil {
 		s.record(context.WithoutCancel(ctx), who, log.action, id, name, log.summary, log.detail)
 	}
-	return s.App(ctx, id)
+	return out, nil
 }
 
 // inApp 在一个事务里锁住应用再执行 fn，fn 里用 t 读写。

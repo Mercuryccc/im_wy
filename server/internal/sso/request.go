@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -37,6 +38,7 @@ type request struct {
 	Scope       string `json:"scope,omitempty"`
 	Challenge   string `json:"challenge,omitempty"` // PKCE 的 code_challenge
 	Reauth      bool   `json:"reauth,omitempty"`    // 接入系统要求重新输密码
+	Subject     int64  `json:"subject,omitempty"`   // 接入系统用 id_token_hint 指定的人
 }
 
 // grant 是授权码或 CAS 票据对应的内容。
@@ -143,7 +145,7 @@ var protocolLabels = map[string]string{protocol.SSOProtocolOIDC: "OIDC", protoco
 // resultLabels 是没有成功的结果写在日志摘要里的说法。
 var resultLabels = map[string]string{
 	protocol.SSOResultWrongPassword: "密码错误", protocol.SSOResultAccountLocked: "账号已锁定", protocol.SSOResultAccountDisabled: "账号已停用",
-	protocol.SSOResultOutOfScope: "不在可登录范围", protocol.SSOResultAppUnavailable: "应用已停用", protocol.CodeIPNotAllowed: "IP 不在允许的网段",
+	protocol.SSOResultOutOfScope: "不在可登录范围", protocol.SSOResultAppUnavailable: "应用已停用", protocol.SSOResultWrongAccount: "不是接入系统指定的账号", protocol.CodeIPNotAllowed: "IP 不在允许的网段",
 	protocol.CodeAuthRegistrationPending: "注册申请审核中", protocol.CodeAuthRegistrationRejected: "注册申请被退回", protocol.CodePasswordChangeRequired: "须先修改密码",
 }
 
@@ -151,8 +153,15 @@ var resultLabels = map[string]string{
 func appTarget(id int64) string { return "app:" + strconv.FormatInt(id, 10) }
 
 // recordLogin 写 sso.login（docs/api/sso.md「操作日志」），更新应用的最近调用时间。
+// 带着会话来、不在可登录范围的，同一人同一应用一分钟只写一条：接入系统会自己反复跳过来。
 func (s *Service) recordLogin(ctx context.Context, a attempt) {
 	ctx = context.WithoutCancel(ctx)
+	if a.method == protocol.SSOMethodSession && a.result != protocol.SSOResultSuccess {
+		first, err := s.KV.SetNX(ctx, fmt.Sprintf("sso:log:%d:%s:%d", a.app.ID, a.result, a.userID), "1", logMerge)
+		if err == nil && !first {
+			return
+		}
+	}
 	summary := "单点登录 · " + cmp.Or(a.name, a.username) + "（" + protocolLabels[a.app.SSOProtocol] + "）"
 	if a.result != protocol.SSOResultSuccess {
 		summary += " · " + cmp.Or(resultLabels[a.result], a.result)

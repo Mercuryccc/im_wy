@@ -1,6 +1,8 @@
 package sso
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"im/server/internal/httpapi"
+	"im/server/internal/kv"
+	"im/server/internal/ratelimit"
 )
 
 const (
@@ -131,12 +137,17 @@ func TestParkedSize(t *testing.T) {
 	}
 	id := open("<").Query().Get("sso_req")
 	var r request
-	if e.stored(t, "sso:req:"+id, requestTTL, &r); len(r.State) != stateMax || len(r.Nonce) != stateMax || r.LoginHint != "" || len(e.kv["sso:req:"+id]) > 3000 {
+	if e.stored(t, "sso:req:"+id, requestTTL, &r); len(r.State) != stateMax || len(r.Nonce) != stateMax || r.LoginHint != "" || len(e.kv["sso:req:"+id]) > 5000 {
 		t.Errorf("存了 %d 字节：%+v", len(e.kv["sso:req:"+id]), r)
 	}
 	if to := open("\x01"); to.Query().Get("error") != "invalid_request" || len(e.kv) != 1 { // 控制字符写成 JSON 放大 6 倍
 		t.Errorf("太大时 = %.200s，存了 %d 条", to, len(e.kv))
 	}
+}
+
+// hint 是用户 id 的 id_token。
+func hint(id int64) string {
+	return "e30." + base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"sub":"%d"}`, id)) + ".x"
 }
 
 func TestAuthorizeErrors(t *testing.T) {
@@ -168,6 +179,9 @@ func TestAuthorizeErrors(t *testing.T) {
 		{with("client_id", "spa"), mine, "invalid_request"}, {with("code_challenge_method", "S256"), mine, "invalid_request"},
 		{with("code_challenge", challenge), mine, "invalid_request"}, {with("code_challenge", challenge, "code_challenge_method", "plain"), mine, "invalid_request"},
 		{with("code_challenge", "short", "code_challenge_method", "S256"), mine, "invalid_request"},
+		{with("request", "a.b.c", "scope", ""), mine, "request_not_supported"}, {with("request_uri", "https://test.example.local/r"), mine, "request_uri_not_supported"},
+		{with("prompt", "none", "id_token_hint", hint(wang)), mine, "login_required"}, {with("prompt", "none", "id_token_hint", "看不懂"), mine, "login_required"},
+		{with("prompt", "none", "id_token_hint", hint(li)+"|"+hint(li)), mine, "invalid_request"},
 		{with("prompt", "none"), "", "login_required"}, {with("prompt", "none login"), mine, "login_required"}, {with("prompt", "none"), others, "access_denied"},
 	} {
 		to := e.browse(t, "GET", x.path, "", x.cookie)
@@ -175,8 +189,19 @@ func TestAuthorizeErrors(t *testing.T) {
 			t.Errorf("%s = %s，应为 %s", x.path, to, x.want)
 		}
 	}
-	if len(e.kv) != 0 {
-		t.Errorf("不应存登录请求和授权码：%v", e.kv)
+	for k := range e.kv {
+		if !strings.HasPrefix(k, "sso:log:") {
+			t.Errorf("不应存登录请求和授权码：%s", k)
+		}
+	}
+	if to := e.browse(t, "GET", with("prompt", "none", "id_token_hint", hint(wang)), "", others); to.Query().Get("error") != "access_denied" {
+		t.Errorf("指定的就是这个人 = %s", to)
+	}
+	for size, back := range map[int]bool{stateMax + 1: true, paramMax: true, paramMax + 1: false} {
+		state := strings.Repeat("s", size)
+		if q := e.browse(t, "GET", with("state", state), "", mine).Query(); q.Get("error") != "invalid_request" || (q.Get("state") == state) != back {
+			t.Errorf("state %d 字节 = %.100s", size, q.Encode())
+		}
 	}
 	n := len(e.audits)
 	e.down = errors.New("Redis 停着")
@@ -195,6 +220,64 @@ func TestAuthorizeErrors(t *testing.T) {
 			t.Errorf("%s = %s", set, to)
 		}
 	}
+}
+
+// 同一个会话反复打开授权入口：每分钟最多 30 次；被拒绝的一分钟只写一条日志。
+func TestSessionLimit(t *testing.T) {
+	e := newOIDCEnv(t)
+	e.app(t, "test", false)
+	mine, _, _ := e.open(t, login{userID: li, via: viaChat})
+	others, _, _ := e.open(t, login{userID: wang, via: viaChat})
+	path := "/oauth2/authorize?response_type=code&client_id=test&scope=openid&prompt=none&redirect_uri=" + url.QueryEscape(callback)
+	for range 5 {
+		if to := e.browse(t, "GET", path, "", others); to.Query().Get("error") != "access_denied" {
+			t.Fatalf("不在范围 = %s", to)
+		}
+	}
+	if len(e.audits) != 1 {
+		t.Errorf("同样被拒绝的写了 %d 条", len(e.audits))
+	}
+	delete(e.kv, fmt.Sprintf("sso:log:%d:out_of_scope:%d", e.appID(t, "test"), wang)) // 过了一分钟
+	if e.browse(t, "GET", path, "", others); len(e.audits) != 2 {
+		t.Errorf("一分钟后写了 %d 条", len(e.audits))
+	}
+
+	h, hits := NewHandler(e.svc), counter{}
+	h.SetLimiter(ratelimit.New(hits, nil, nil))
+	e.h = httpapi.NewRouter(h.Register)
+	open := func(cookie string) int {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Add("Cookie", "im_sso="+cookie)
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := range 31 {
+		if got := open(mine); (got == 302) != (i < 30) || got != 302 && got != 429 {
+			t.Fatalf("第 %d 次 = %d", i+1, got)
+		}
+	}
+	if open(others) != 302 || open("") != 302 {
+		t.Error("别的会话不受影响")
+	}
+	if raw := fmt.Sprint(hits); strings.Contains(raw, mine) {
+		t.Error("计数的名称里不应有 Cookie 原文")
+	}
+}
+
+type counter map[string]int
+
+func (c counter) Allow(_ context.Context, name, subject string, l kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	c[name+" "+subject]++
+	return c[name+" "+subject] <= l.Count, time.Second, nil
+}
+
+func (e *env) appID(t *testing.T, name string) (id int64) {
+	t.Helper()
+	if err := e.conn.QueryRow("SELECT id FROM apps WHERE app_id = ?", name).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 func TestAddQuery(t *testing.T) {

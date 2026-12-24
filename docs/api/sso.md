@@ -48,7 +48,8 @@
 | 统一登录页 | `https://im.local/login`（C 的登录页，带 `sso_req` 或 `sso_error` 参数时显示统一认证状态） |
 
 - 只走 HTTPS；接入系统后端调用 `/oauth2/token`、`/oauth2/userinfo`、`/cas/*serviceValidate` 时要信任内网根证书（同 [open.md](open.md#接入前提)）。
-- 签发方取服务器证书里的第一个主机名（和 HTTPS 端口），不看请求里的主机名；要固定成别的地址时，给 im-server 和 im-worker 设环境变量 `IM_SSO_ISSUER`，写成 `https://主机名[:端口]`，结尾不带 `/`。
+- 签发方取服务器证书里的第一个域名，证书里没有域名时才取第一个 IP（和 HTTPS 端口），不看请求里的主机名；要固定成别的地址时，给 im-server 和 im-worker 设环境变量 `IM_SSO_ISSUER`，写成 `https://主机名[:端口]`，结尾不带 `/`。
+- `im_sso` 只对浏览器当时访问的主机名有效，接入系统总是跳到签发方的地址。所以员工要用签发方的地址打开聊天才能免密；用 IP 或证书里的其他主机名打开的，要在统一登录页再输一次密码，退出聊天也只结束当时那个主机名下的会话。部署时对员工只公布一个地址，和签发方一致。
 - issuer 一经接入系统配置不能随意改：服务器名变化后，所有接入系统都要更新配置。
 
 ## 单点登录会话
@@ -122,11 +123,13 @@
   "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
   "code_challenge_methods_supported": ["S256"],
   "backchannel_logout_supported": true,
-  "backchannel_logout_session_supported": true
+  "backchannel_logout_session_supported": true,
+  "request_parameter_supported": false,
+  "request_uri_parameter_supported": false
 }
 ```
 
-- 不支持：隐式流程和混合流程（`response_type` 只能是 `code`）、刷新令牌、`end_session_endpoint`、动态注册。OIDC 接入系统要让员工退出整个单点登录时，也把浏览器跳到 `/cas/logout`。
+- 不支持：隐式流程和混合流程（`response_type` 只能是 `code`）、`request` 和 `request_uri` 参数、刷新令牌、`end_session_endpoint`、动态注册。OIDC 接入系统要让员工退出整个单点登录时，也把浏览器跳到 `/cas/logout`。
 
 ### GET /oauth2/jwks
 
@@ -162,9 +165,10 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | `prompt` | 否 | `none`：没有会话时不显示登录页，直接回跳 `error=login_required`；`login`：即使有会话也要重新输入密码。其他值忽略 |
 | `max_age` | 否 | 秒；会话的登录时间早于它时要求重新输入密码 |
 | `login_hint` | 否 | 工号，统一登录页预先填进账号框；超过 32 个字符的忽略 |
+| `id_token_hint` | 否 | 以前拿到的 id\_token，表示要的就是这个人（只看 `sub`，不验签名，过期的也认）。当前会话是另一个人，或看不出是谁时，按没有会话处理：`prompt=none` 跳回 `login_required`，否则去统一登录页输密码；在那里换了另一个人登录的，会话照样建立，但不签发授权码，跳回 `login_required` |
 
-- 按来源 IP 限每分钟 60 次，和 `/cas/login` 共用一个计数；超过时直接返回 429（本系统的格式，带 `Retry-After`），不跳转。
-- `state`、`nonce` 各最多 1024 字节，其他参数最多 4096 字节；要暂存的内容合起来最多 8 KB。超过时按 `invalid_request` 跳回。
+- 按来源 IP 限每分钟 60 次，同一个单点登录会话每分钟 30 次，都和 `/cas/login` 共用一个计数；超过时直接返回 429（本系统的格式，带 `Retry-After`），不跳转。
+- `state`、`nonce` 各最多 2048 字节，其他参数最多 4096 字节；要暂存的内容合起来最多 8 KB。超过时按 `invalid_request` 跳回，`state` 照样带回，超过 4096 字节的才不带。
 
 处理结果：
 
@@ -172,6 +176,7 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | --- | --- |
 | `client_id` 不存在，或 `redirect_uri` 不在白名单 | **不跳回接入系统**（防止被利用跳到任意地址），302 到 `/login?sso_error=invalid_client` 或 `invalid_redirect_uri` |
 | 应用已停用，或没有 `sso:login` 权限、协议不是 `oidc` | 302 到 `/login?sso_error=app_unavailable` |
+| 带了 `request` 或 `request_uri` | 302 到 `redirect_uri?error=request_not_supported&state=…` 或 `request_uri_not_supported` |
 | `response_type` 不是 `code` | 302 到 `redirect_uri?error=unsupported_response_type&state=…` |
 | `scope` 不含 `openid` | 302 到 `redirect_uri?error=invalid_scope&state=…` |
 | 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、`code_challenge` 不是 43 个字符、`max_age` 不是非负整数、参数重复或太长） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
@@ -300,7 +305,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | 有有效会话但不在范围内 | 302 到 `/login?sso_req=…`，显示“无权访问” |
 | 没有有效会话（`gateway=true` 除外），或 `renew=true` | 暂存登录请求，302 到 `/login?sso_req=…` |
 
-- 按来源 IP 限每分钟 60 次，和 `/oauth2/authorize` 共用一个计数；超过时返回 429，不跳转。
+- 按来源 IP 限每分钟 60 次，同一个单点登录会话每分钟 30 次，都和 `/oauth2/authorize` 共用一个计数；超过时返回 429，不跳转。
 - `renew` 和 `gateway` 都为 `true` 时只看 `renew`。`service` 超过 4096 字节，或者暂存的内容超过 8 KB 时，按不在白名单处理。
 - 几个应用登记了同一个地址时，用其中能用 CAS 登录的那个。
 
@@ -582,7 +587,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 | 动作 | 何时写 | 记什么 |
 | --- | --- | --- |
-| `sso.login` | 签发授权码或票据；统一登录页登录成功或失败；被拒绝（不在范围、账号停用、应用停用）；工作台免密打开 | 用户（工号不存在时记输入的工号）、应用、协议、方式（密码、已有会话、工作台）、IP、结果 |
+| `sso.login` | 签发授权码或票据；统一登录页登录成功或失败；被拒绝（不在范围、账号停用、应用停用）；工作台免密打开。带着会话来、不在范围的，同一人同一应用 1 分钟只写一条 | 用户（工号不存在时记输入的工号）、应用、协议、方式（密码、已有会话、工作台）、IP、结果 |
 | `sso.code_exchange` | `/oauth2/token`、`/cas/*serviceValidate`；同一应用同一 IP 同样的失败 1 分钟只写一条，`client_id` 不存在时不写 | 应用、用户、IP、结果 |
 | `sso.logout` | 单点登录会话结束（触发见「单点退出」）；一个会话一条 | 用户、触发原因、IP；经 `/cas/logout` 退出、带着登记过的 `service` 时另有应用。管理员的操作引起的 `actor_role` 为 `system`、不记 IP，是谁操作的看同时写的那条管理日志 |
 | `sso.logout_notify` | 每个接入系统的退出通知（`actor_role` 为 `system`），每试一次一条；同一条通知的几次 `target` 相同，都是 `sso_notice:<通知编号>` | 应用、用户、第几次、结果（`success`、`notify_retrying`、`notify_failed`）、对方返回的 HTTP 状态、耗时 |

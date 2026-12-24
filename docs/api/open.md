@@ -157,7 +157,7 @@ Content-Type: application/json
 | `text` | `text` | 纯文本，最多 5000 字；`mentions`、`mention_all`、`quote` 不支持，出现时返回 `invalid_request`（需要提醒某人时发给个人） |
 | `markdown` | `title`、`text` | `title` 可空，最多 64 字，用作会话列表摘要；`text` 最多 5000 字 |
 | `link` | `title`、`desc`、`url`、`image` | `title` 最多 64 字；`desc` 最多 200 字；`url` 只允许 `http`、`https`，最多 2048 字符；`image` 可空，只填 `{"id": 文件 ID}` |
-| `image` | `file`、`width`、`height` | `file` 只填 `{"id": 文件 ID}`，必须是 JPG、PNG、GIF、WebP、BMP；`width`、`height` 可省略，服务端从图片读出 |
+| `image` | `file`、`width`、`height` | `file` 只填 `{"id": 文件 ID}`，必须是 JPG、PNG、GIF、WebP、BMP；`width`、`height` 可省略，服务端从图片读出（JPEG 是按 EXIF 方向转正后的） |
 | `file` | `file` | 只填 `{"id": 文件 ID}` |
 | `card` | `title`、`status`、`fields`、`buttons` | `title` 最多 64 字；`status.text` 最多 8 字，`status.tone` 取 `ok`、`warn`、`bad`、`info`、`neutral`；`fields` 最多 20 个，`label` 最多 16 字，`value` 最多 500 字；`buttons` 最多 3 个，`text` 最多 10 字，`url` 只允许 `http`、`https` |
 

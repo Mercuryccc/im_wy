@@ -36,9 +36,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	for _, p := range []string{"/.well-known/openid-configuration", "/oauth2/jwks", "/oauth2/token", "/oauth2/userinfo"} {
 		x.OPTIONS(p, func(*gin.Context) {}) // 预检由 cors 回
 	}
-	r.GET("/oauth2/authorize", h.rl.ByIP(limitEntry), h.authorize)
-	r.POST("/oauth2/authorize", h.rl.ByIP(limitEntry), h.authorize)
-	r.GET("/cas/login", h.rl.ByIP(limitEntry), h.casLogin)
+	r.GET("/oauth2/authorize", h.rl.ByIP(limitEntry), h.limitSession, h.authorize)
+	r.POST("/oauth2/authorize", h.rl.ByIP(limitEntry), h.limitSession, h.authorize)
+	r.GET("/cas/login", h.rl.ByIP(limitEntry), h.limitSession, h.casLogin)
 	r.GET("/cas/serviceValidate", h.casValidate(false))
 	r.GET("/cas/p3/serviceValidate", h.casValidate(true))
 	r.GET("/cas/logout", h.casLogout)

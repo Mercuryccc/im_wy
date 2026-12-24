@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"im/server/internal/auth"
 	"im/server/internal/protocol"
 )
 
@@ -22,6 +23,10 @@ func TestRobotEdit(t *testing.T) {
 		return key, sign
 	}
 	key0, sign0 := stored()
+	changed := func(l auth.AuditEntry) string {
+		c, _ := l.Detail["changes"].(map[string]any)
+		return fmt.Sprint(c["sign_enabled"])
+	}
 
 	var up protocol.RobotUpdateResponse
 	e.as(t, wang, "PATCH", one, `{"name":"巡检","sign_enabled":false,"ip_allowlist":[]}`, 200, &up)
@@ -31,7 +36,7 @@ func TestRobotEdit(t *testing.T) {
 	if key, sign := stored(); key != key0 || sign != "" {
 		t.Error("关闭签名应删掉密钥、不动地址")
 	}
-	if l := e.audits[len(e.audits)-1]; l.Action != "open.robot.update" || l.TargetLabel != "巡检" || l.Detail["changes"] == nil {
+	if l := e.audits[len(e.audits)-1]; l.Action != "open.robot.update" || l.TargetLabel != "巡检" || changed(l) != "[true false]" {
 		t.Errorf("操作日志 = %+v", l)
 	}
 	n := len(e.audits)
@@ -45,6 +50,9 @@ func TestRobotEdit(t *testing.T) {
 	e.as(t, wang, "PATCH", one, `{"sign_enabled":true}`, 200, &up)
 	if up.Credentials == nil || up.Credentials.WebhookURL != "" || !strings.HasPrefix(up.Credentials.SignSecret, "SEC") || up.Credentials.SignSecret == made.Credentials.SignSecret {
 		t.Errorf("重新开启签名 = %+v", up.Credentials)
+	}
+	if l := e.audits[len(e.audits)-1]; changed(l) != "[false true]" {
+		t.Errorf("开启签名的日志 = %+v", l)
 	}
 	_, sign1 := stored()
 
@@ -96,7 +104,7 @@ func TestRobotEdit(t *testing.T) {
 	if key, sign := stored(); key != "" || sign != "" {
 		t.Error("删除后不应留着地址和密钥")
 	}
-	if l := e.audits[len(e.audits)-1]; l.Action != "open.robot.delete" || l.TargetLabel != "巡检" {
+	if l := e.audits[len(e.audits)-1]; l.Action != "open.robot.delete" || l.TargetLabel != "巡检" || l.Detail["format"] != "wecom" || l.Detail["sign_enabled"] != true || l.Detail["ip_allowlist"] == nil || l.Detail["conv_id"] == nil {
 		t.Errorf("删除的日志 = %+v", l)
 	}
 	var list protocol.RobotListResponse

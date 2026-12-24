@@ -578,10 +578,10 @@ func (s *Server) appValidate(v *protocol.OpenApp, fields map[string]any) {
 	appNormalize(v)
 }
 
-// appNameTaken 判断名称是否已被别的应用（含自带应用）使用。
+// appNameTaken 判断名称是否已被别的应用（含自带应用）使用，不分大小写。
 func (s *Server) appNameTaken(name string, self int64) bool {
 	for _, a := range appSt(s).apps {
-		if a.info.ID != self && a.info.Name == name {
+		if a.info.ID != self && strings.EqualFold(a.info.Name, name) {
 			return true
 		}
 	}
