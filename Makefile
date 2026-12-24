@@ -74,7 +74,7 @@ web-build: ## 前端构建（client + admin）
 	cd web && pnpm run build
 
 desktop-dev: ## 运行桌面壳（先起 apps/client 的 dev server，见 desktop/README.md）
-	cd desktop/src-tauri && cargo run
+	cd desktop/src-tauri && cargo run --no-default-features
 
 desktop-lint: ## 桌面端 clippy 检查（CI 同款）
 	cd desktop/src-tauri && cargo clippy --all-targets -- -D warnings

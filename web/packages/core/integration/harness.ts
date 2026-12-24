@@ -63,6 +63,23 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 })
 
+/** 标签页之间的广播只在同一个浏览器里：Node 自带的会发给全部终端。 */
+class ProfileChannel {
+  private static readonly peers = new Map<Profile | undefined, Set<ProfileChannel>>()
+  private readonly profile = current.getStore()
+  onmessage?: (e: { data: unknown }) => void
+
+  constructor() {
+    const peers = ProfileChannel.peers.get(this.profile) ?? new Set()
+    ProfileChannel.peers.set(this.profile, peers.add(this))
+  }
+
+  postMessage(data: unknown): void {
+    for (const c of ProfileChannel.peers.get(this.profile)!) if (c !== this) setTimeout(() => c.onmessage?.({ data }), 1)
+  }
+}
+Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, value: ProfileChannel })
+
 const opened = new Set<Terminal>()
 afterAll(async () => {
   for (const t of [...opened]) await t.close()
@@ -82,12 +99,14 @@ export class Terminal {
     readonly profile: Profile,
     readonly runtime: Runtime,
   ) {
-    this.client = createClient({
-      runtime,
-      clientVersion: '1.0.0',
-      fetcher: this.fetch,
-      wsUrl: () => `ws://127.0.0.1:${link.port}/ws`,
-    })
+    this.client = current.run(profile, () =>
+      createClient({
+        runtime,
+        clientVersion: '1.0.0',
+        fetcher: this.fetch,
+        wsUrl: () => `ws://127.0.0.1:${link.port}/ws`,
+      }),
+    )
     this.engine = new SyncEngine({ client: this.client, fetchConversation: (id) => this.client.convs.get(id) })
     this.client.onKicked((info) => this.kicked.push(info))
     this.client.onSessionExpired(() => (this.expired += 1))
@@ -118,7 +137,7 @@ export class Terminal {
     return current.run(this.profile, () => this.client.login(ACCOUNTS[who].username, password))
   }
 
-  loadSession(): Promise<'ok' | 'anonymous'> {
+  loadSession(): ReturnType<ImClient['loadSession']> {
     return current.run(this.profile, () => this.client.loadSession())
   }
 

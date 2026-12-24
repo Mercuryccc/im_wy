@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ImClient } from '@im/core'
+import { ApiError, type ImClient } from '@im/core'
 import type { AuthRegisterUpdateRequest, AuthRegistration } from '@im/protocol'
 import RegisterPage from '../RegisterPage.vue'
 
@@ -51,6 +51,19 @@ describe('注册页', () => {
     const req = api.registerUpdate.mock.calls[0]![0]
     expect([req.username, req.password, req.application.username, req.application.password]).toEqual(['IT0040', 'x', 'IT0041', undefined])
     expect(w.get('#rs-t').text()).toBe('已提交，等待管理员审核')
+    w.unmount()
+  })
+
+  it('工号不合规定：太长和含有别的字符分开写明', async () => {
+    const { api, client } = fakeClient()
+    const w = mount(RegisterPage, { props: { client, initialUsername: 'IT0040', initialPassword: 'x' } })
+    await flushPromises()
+    for (const [reason, text] of [['too_long', '工号最多 32 个字符'], ['invalid', '工号只能用字母、数字、- 和 _']]) {
+      api.registerUpdate.mockRejectedValueOnce(new ApiError(400, 'invalid_request', '请求参数不对', { fields: { username: reason } }))
+      await w.get('form').trigger('submit')
+      await flushPromises()
+      expect(w.findAll('.errt').map((e) => e.text())).toEqual([text])
+    }
     w.unmount()
   })
 })

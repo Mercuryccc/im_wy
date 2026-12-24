@@ -14,7 +14,6 @@ import { isDesktop } from './desktop/bridge'
 import { initDesktop } from './desktop'
 
 initTheme()
-if (isDesktop()) initDesktop()
 
 // 文件拖到聊天区以外的地方松开时，浏览器默认会打开这个文件、离开当前页面：拦下来（聊天区自己处理拖放）
 for (const type of ['dragover', 'drop'] as const) {
@@ -23,4 +22,6 @@ for (const type of ['dragover', 'drop'] as const) {
   })
 }
 
-createApp(App).use(createPinia()).use(ElementPlus).mount('#app')
+const mount = () => void createApp(App).use(createPinia()).use(ElementPlus).mount('#app')
+if (isDesktop()) void initDesktop().finally(mount)
+else mount()

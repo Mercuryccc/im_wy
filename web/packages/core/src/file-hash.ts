@@ -70,7 +70,7 @@ export const hashInThread: FileHasher = async (source, opts = {}) => {
   return hash.hex()
 }
 
-/** Worker 计算：每个文件起一个 Worker，算完或取消即结束。 */
+/** Worker 计算：每个文件起一个 Worker，算完或取消即结束；脚本加载不到（服务器升级过、页面还是旧的）时退回主线程。 */
 export const hashInWorker: FileHasher = (source, opts = {}) => {
   const blob = source.blob
   if (!blob) return hashInThread(source, opts)
@@ -87,6 +87,7 @@ export const hashInWorker: FileHasher = (source, opts = {}) => {
       hashInThread(source, opts).then(resolve, reject)
       return
     }
+    let started = false
     const done = (): void => {
       worker.terminate()
       opts.signal?.removeEventListener('abort', onAbort)
@@ -98,6 +99,7 @@ export const hashInWorker: FileHasher = (source, opts = {}) => {
     opts.signal?.addEventListener('abort', onAbort)
     worker.onmessage = (e: MessageEvent<{ type: string; done?: number; sha256?: string; message?: string }>) => {
       const m = e.data
+      started = true
       if (m.type === 'progress') opts.onProgress?.(m.done ?? 0, source.size)
       else if (m.type === 'done') {
         done()
@@ -110,7 +112,9 @@ export const hashInWorker: FileHasher = (source, opts = {}) => {
     }
     worker.onerror = () => {
       done()
-      reject(new Error('计算校验值失败，请重新发送'))
+      // 一条消息都没有收到过：脚本没有加载到
+      if (!started) hashInThread(source, opts).then(resolve, reject)
+      else reject(new Error('计算校验值失败，请重新发送'))
     }
     worker.postMessage({ blob, slice: HASH_READ_SLICE })
   })

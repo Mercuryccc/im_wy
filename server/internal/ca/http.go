@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
+	_ "embed" // 根证书下载页
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -159,17 +160,12 @@ func (a *Authority) serveRoot(w http.ResponseWriter, path string) bool {
 	return true
 }
 
-// rootTmpl 是最简单的下载页；正式的文字和导入说明由「安装包、自动更新与下载页」提供，换在这里。
-var rootTmpl = template.Must(template.New("ca").Parse(`<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>下载根证书</title></head>
-<body>
-<h1>下载根证书</h1>
-<p>证书：{{.Subject}}，有效期到 {{.NotAfter}}</p>
-<p>SHA-256 指纹：<code>{{.Fingerprint}}</code></p>
-<p>导入前，请与信息技术部门公布的指纹核对，不一致时不要导入。</p>
-<p><a href="/ca/root.crt">root.crt</a>　<a href="/ca/root.pem">root.pem</a></p>
-</body></html>
-`))
+// rootTmpl 是根证书下载页和导入说明。80 端口上只有它和证书文件，所以样式写在页面里，不引用别的文件，也没有脚本。
+//
+//go:embed root_page.html
+var rootPageHTML string
+
+var rootTmpl = template.Must(template.New("ca").Parse(rootPageHTML))
 
 func (a *Authority) rootPage() []byte {
 	fp, subject, until, _ := a.RootCAInfo()

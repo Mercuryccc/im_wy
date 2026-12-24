@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { encodeHlc, parseHlc } from '../hlc'
+import { uuid7 } from '../uuid7'
+import { encodeRaw } from './message'
+import { FakeServer, Terminal } from './test-terminal'
+
+const DIRECT = 1
+const GROUP = 2
+const SELF = 3
+const run = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+/** 王强（9，两台终端）、张伟（17）、陈晨（21）；单聊 9–17，三人的群，王强的文件传输助手。 */
+async function office() {
+  const server = new FakeServer([
+    { id: DIRECT, type: 'direct', members: [{ id: 9 }, { id: 17 }] },
+    { id: GROUP, type: 'group', members: [{ id: 9, role: 'owner' }, { id: 17 }, { id: 21 }] },
+    { id: SELF, type: 'self', members: [{ id: 9 }] },
+  ])
+  const [wang, wang2, zhang, chen] = [new Terminal(server, 9), new Terminal(server, 9, 'dv_9b'), new Terminal(server, 17), new Terminal(server, 21)]
+  const all = [wang, wang2, zhang, chen]
+  for (const t of all) await t.login()
+  await run()
+  return { server, wang, wang2, zhang, chen, all }
+}
+const text = (t: string) => ({ text: t })
+const hlcAt = (ms: number) => encodeHlc({ millis: ms, counter: 0 })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.UTC(2027, 0, 11, 6, 5))
+})
+afterEach(() => vi.useRealTimers())
+
+describe('降级时的发送', () => {
+  it('单聊：发给对方和自己的其他终端，对方写进本地才算送达', async () => {
+    const { all, wang, wang2, zhang, chen } = await office()
+    for (const t of all) t.down()
+    expect(wang.link.discovering).toBe(true)
+    const incoming: string[] = []
+    zhang.sync.onDirect((m) => incoming.push(m.id))
+    wang2.sync.onDirect((m) => incoming.push(m.id))
+    const id = await wang.sync.sendMessage(DIRECT, 'text', text('现在走直连'))
+    await run(300)
+    expect(await zhang.texts(DIRECT)).toEqual(['现在走直连'])
+    expect(await wang2.texts(DIRECT)).toEqual(['现在走直连'])
+    expect(await chen.texts(DIRECT)).toEqual([])
+    expect(incoming).toEqual([id]) // 自己的另一台终端不提醒
+    const mine = await wang.last(DIRECT)
+    expect(mine).toMatchObject({ origin: 'p2p', p2p: { state: 'pending' } })
+    expect(mine.local).toBeUndefined()
+    expect(mine.p2p?.acks?.map((a) => a.device_id).sort()).toEqual(['dv_17', 'dv_9b'])
+    // 收到的一方保存的原文和签名一模一样，才能替发送方补传
+    const theirs = await zhang.last(DIRECT)
+    expect([theirs.p2p?.raw, theirs.p2p?.sig]).toEqual([mine.p2p?.raw, mine.p2p?.sig])
+    expect((await zhang.badge(DIRECT))[0]).toBe(1)
+    expect((await wang2.badge(DIRECT))[0]).toBe(0)
+    expect(wang.direct.reach.count(9)).toMatchObject({ total: 2 })
+  })
+
+  it('对方不在线：留在发件箱，每 30 秒重试；发现对方上线马上补发，按顺序、不重复', async () => {
+    const { all, wang, zhang } = await office()
+    zhang.link.up = false
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'text', text('第一条'))
+    await wang.sync.sendMessage(DIRECT, 'text', text('第二条'))
+    await run(1_000)
+    expect((await wang.direct.waiting()).get(DIRECT)).toBe(2)
+    zhang.link.up = true
+    await run(30_000)
+    expect(await zhang.texts(DIRECT)).toEqual(['第一条', '第二条'])
+    expect((await wang.direct.waiting()).size).toBe(0)
+
+    zhang.link.up = false
+    await wang.sync.sendMessage(DIRECT, 'text', text('第三条'))
+    await run(100)
+    zhang.link.up = true
+    zhang.link.hello(wang.link)
+    await run(100)
+    expect(await zhang.texts(DIRECT)).toEqual(['第一条', '第二条', '第三条'])
+    await run(120_000)
+    expect(await zhang.texts(DIRECT)).toHaveLength(3)
+  })
+
+  it('群聊：逐一发给每个成员，没发到的不重试，等服务端补发', async () => {
+    const { all, wang, zhang, chen } = await office()
+    chen.link.up = false
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(GROUP, 'text', text('大家先别重启'))
+    await run(300)
+    expect(await zhang.texts(GROUP)).toEqual(['大家先别重启'])
+    chen.link.up = true
+    await run(90_000)
+    expect(await chen.texts(GROUP)).toEqual([])
+    expect((await wang.last(GROUP)).p2p?.acks).toHaveLength(2)
+  })
+
+  it('大群同时最多发 32 个', async () => {
+    const members = Array.from({ length: 80 }, (_, i) => ({ id: i + 1 }))
+    const server = new FakeServer([{ id: GROUP, type: 'group', members }])
+    const all = members.map((m) => new Terminal(server, m.id))
+    for (const t of all) await t.login()
+    await run()
+    let busy = 0
+    let most = 0
+    all[0]!.link.gate = async () => {
+      most = Math.max(most, ++busy)
+      await new Promise((r) => setTimeout(r, 50))
+      busy -= 1
+    }
+    for (const t of all) t.down()
+    await all[0]!.sync.sendMessage(GROUP, 'text', text('通知'))
+    await run(1_000)
+    expect(most).toBe(32)
+    expect((await all[0]!.last(GROUP)).p2p?.acks).toHaveLength(79)
+  })
+
+  it('断线后、进入降级前发的消息：用原来的 ID 和时间改走直连', async () => {
+    const { all, wang, zhang } = await office()
+    for (const t of all) t.set('reconnecting')
+    const id = await wang.sync.sendMessage(DIRECT, 'text', text('在吗'))
+    const before = await wang.last(DIRECT)
+    expect(before.local?.status).toBe('sending')
+    await run(30_000)
+    for (const t of all) t.set('degraded')
+    await run(300)
+    expect(await zhang.last(DIRECT)).toMatchObject({ id, hlc: before.hlc, content: { text: '在吗' } })
+    expect((await wang.last(DIRECT)).local).toBeUndefined()
+  })
+
+  it('没有证书、不能直连的内容：留在发送队列里，服务端恢复后照常发出', async () => {
+    const { server, all, wang, zhang } = await office()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(DIRECT, 'sticker', { file: { id: 5 } })
+    wang.direct.trust.cert = undefined
+    await wang.sync.sendMessage(DIRECT, 'text', text('没有证书'))
+    await run(300)
+    expect(await zhang.sync.listMessages(DIRECT)).toEqual([])
+    wang.back()
+    await run(300)
+    expect(server.list(DIRECT).map((m) => m.kind)).toEqual(['sticker', 'text'])
+  })
+})
+
+describe('降级时的接收', () => {
+  /** 张伟的终端直接发一条自己拼的消息给王强；返回对方的答复。 */
+  async function forge(over: Record<string, unknown> = {}, tamper = false) {
+    const o = await office()
+    for (const t of o.all) t.down()
+    const { zhang, wang } = o
+    const signed = { id: uuid7(), conv_id: DIRECT, sender_id: 17, device_id: 'dv_17', cert_serial: 's-dv_17', kind: 'text', content: text('你好') as unknown, hlc: hlcAt(Date.now()), ...over }
+    const raw = encodeRaw(signed)!
+    const sig = tamper ? 'xx' : await zhang.link.sign(raw)
+    const send = () => zhang.link.request(zhang.direct.reach.target(o.server.net.peer(9, 'dv_9')), 'p2p.msg', { raw, sig }).then(() => 'ok', (e: { code?: string }) => e.code ?? 'closed')
+    return { ...o, send, stored: () => wang.sync.listMessages((over.conv_id as number) ?? DIRECT) }
+  }
+
+  it('同一条发两次：只存一份，两次都确认', async () => {
+    const { send, stored, wang } = await forge()
+    expect([await send(), await send()]).toEqual(['ok', 'ok'])
+    expect(await stored()).toHaveLength(1)
+    expect((await wang.badge(DIRECT))[0]).toBe(1)
+  })
+
+  it('签名不对、冒充别人：拒收，不入库', async () => {
+    for (const f of [await forge({}, true), await forge({ sender_id: 21 }), await forge({ device_id: 'dv_x' })]) {
+      expect(await f.send()).toBe('bad_signature')
+      expect(await f.stored()).toEqual([])
+    }
+  })
+
+  it('格式不对、没有的会话、不是联系人、不在群里：按表里的 code 拒收', async () => {
+    expect(await (await forge({ kind: 'sticker' })).send()).toBe('bad_format')
+    expect(await (await forge({ conv_id: 99 })).send()).toBe('conv_unknown')
+    const hidden = await forge()
+    hidden.wang.contacts.delete(17)
+    expect(await hidden.send()).toBe('not_contact')
+    const left = await forge({ conv_id: GROUP })
+    await left.wang.direct.trust.putMembers(GROUP, { items: [{ user: { id: 9, display_name: '' }, role: 'owner' }] })
+    expect(await left.send()).toBe('not_member')
+    expect(await (await forge({ conv_id: GROUP, content: { text: '@所有人', mention_all: true } })).send()).toBe('not_allowed')
+  })
+
+  it('已被吊销的终端：不管消息写的是几点，收到时已在吊销列表里就拒收', async () => {
+    const f = await forge({ hlc: hlcAt(Date.UTC(2027, 0, 1)) })
+    // 连接是吊销前建好的，绕过握手时的检查，只看收消息时查不查
+    const revoke = { t: 'event.push', d: { kind: 'ca_crl', crl_number: 9, updated_at: '', revoked: [{ serial: 's-dv_17', user_id: 17, device_id: 'dv_17', revoked_at: '2027-01-11T06:00:00Z', reason: 'kicked' }] } }
+    f.wang.push(revoke)
+    await run()
+    f.wang.link.revoked = []
+    expect(await f.send()).toBe('revoked')
+    expect(await f.stored()).toEqual([])
+    // 原文里写一个没被吊销的旧序列号也不行
+    const old = await forge({ cert_serial: 'old' })
+    old.wang.push(revoke)
+    await run()
+    old.wang.link.revoked = []
+    expect(await old.send()).toBe('revoked')
+  })
+
+  it('时间错乱的终端：消息照收，但不把本机的时钟带到将来', async () => {
+    const f = await forge({ hlc: hlcAt(Date.now() + 365 * 86_400_000) })
+    expect(await f.send()).toBe('ok')
+    expect(parseHlc((await f.stored())[0]!.hlc).millis).toBe(Date.now())
+    expect(parseHlc(f.wang.sync.hlc.now()).millis).toBe(Date.now())
+  })
+
+  it('地址表之外的广播不理会；退出登录后不再接受，证书删掉', async () => {
+    const { wang, zhang, send } = await forge()
+    wang.direct.trust.peers.delete('dv_17')
+    zhang.link.hello(wang.link)
+    expect(wang.direct.reach.device('dv_17')).toBe(false)
+    await wang.direct.stop()
+    expect(await send()).toBe('closed')
+    expect(wang.link.cert).toBeUndefined()
+  })
+})

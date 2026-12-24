@@ -8,9 +8,13 @@ import { installDownloads } from './download'
 import { forgetAccount, installFileHooks, restoreUploads } from './files'
 import { installKeepalive } from './keepalive'
 import { installNotify } from './notify'
+import { installP2P } from './p2p'
 import { installTray } from './tray'
 
-export function initDesktop(): void {
+/** 等直连端口开始监听最多这么久：认证时要把本机地址报给服务器，晚了这次在线期间别人就连不到。 */
+const BIND_WAIT_MS = 1500
+
+export async function initDesktop(): Promise<void> {
   installFileHooks()
   installKeepalive()
   installTray()
@@ -19,4 +23,5 @@ export function initDesktop(): void {
   desktopHooks.loggedOut = forgetAccount
   void installDownloads().catch(() => undefined)
   void installCapture().catch(() => undefined)
+  await Promise.race([installP2P().catch(() => undefined), new Promise((r) => setTimeout(r, BIND_WAIT_MS))])
 }

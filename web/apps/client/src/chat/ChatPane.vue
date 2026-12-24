@@ -16,13 +16,13 @@ import {
   readonlyText,
   type MessageFile,
   type StoredConversation,
-  type StoredMessage,
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { blockedOffline, connected, directOn, downAt, localImageId, receiveFile, receiveImage, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -60,6 +60,7 @@ import {
   pickFilesIn,
   originalText,
   recall,
+  refreshCards,
   remindUnread,
   resend,
   sendText,
@@ -88,9 +89,12 @@ import ForwardDialog from './ForwardDialog.vue'
 import { isDesktop } from '../desktop/bridge'
 import { startCapture } from '../desktop/capture'
 import { useDesktopDrop } from '../desktop/drop'
-import { revealFile } from '../desktop/download'
+import { pickSavePath, revealFile } from '../desktop/download'
 import { pickFiles, sendPaths } from '../desktop/files'
+import DirectPanel from './DirectPanel.vue'
+import AppInfoPanel from './AppInfoPanel.vue'
 import GroupInfoPanel from './GroupInfoPanel.vue'
+import GroupRobots from './GroupRobots.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
 import RecordDialog from './RecordDialog.vue'
@@ -99,14 +103,21 @@ import TransferPanel from './TransferPanel.vue'
 import VirtualList from './VirtualList.vue'
 import { buildRows, uploadRows, type MessageVM, type RowVM } from './rows'
 import { useSelection } from './select'
+import { useFreshCards } from './fresh-cards'
+import { useQuote } from './quote'
 import GroupFiles from '../files/GroupFiles.vue'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
+import { appInfo, appSender, refreshApp } from '../im/apps'
 import { openPreview } from '../preview/state'
-import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { tier } from '../shell/tier'
 
+/** settingsOpen：群设置抽屉开着，盖住聊天区和右侧栏。抽屉在 MainShell 里，和从会话列表打开的是同一个。 */
+defineProps<{ settingsOpen: boolean }>()
+const emit = defineEmits<{ groupSettings: [convId: number, tab: 'members' | 'robots' | 'settings'] }>()
+
 const conv = activeConversation
+const desktop = isDesktop()
 const caps = activeCaps
 const convId = computed(() => conv.value?.id ?? 0)
 
@@ -130,6 +141,9 @@ const rows = computed<RowVM[]>(() => [
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
+    direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
+    localImage: desktop ? localImageId : undefined,
+    appSender,
   }),
   // 还没传完的文件接在末尾（传完后换成消息）
   ...uploadRows(uploadsOf(convId.value)),
@@ -139,9 +153,11 @@ function rowKey(row: (typeof rows.value)[number]): string {
   return row.key
 }
 
-function fileStateOf(row: RowVM): { instant: boolean; downloaded: boolean; saved: boolean } | undefined {
+function fileStateOf(row: RowVM) {
   if (row.kind !== 'message' || !row.file) return undefined
-  return { instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), saved: !!savedPathOf(row.file.id) }
+  return {
+    direct: row.localFile && { ...row.localFile, receiving: receivingOf(row.key) },
+    instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), saved: !!savedPathOf(row.file.id) }
 }
 
 // ---- 滚动、定位、已读 ----
@@ -185,7 +201,16 @@ async function onReachTop(): Promise<void> {
 }
 
 /** 可见范围里最大的序号：页面可见时才算看过，上报已读。 */
+/** 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容。 */
+const visible = ref<[number, number]>([0, -1])
+useFreshCards(() => ({
+  convId: convId.value,
+  online: connected.value,
+  ids: rows.value.slice(visible.value[0], visible.value[1] + 1).flatMap((r) => (r.kind === 'message' && r.app?.kind === 'card' && r.seq !== undefined ? [r.key] : [])),
+}), refreshCards)
+
 function onRange(first: number, last: number): void {
+  visible.value = [first, last]
   if (document.visibilityState !== 'visible') return
   const current = conv.value
   if (!current) return
@@ -206,7 +231,15 @@ function scrollBottom(): void {
 const peerId = computed(() => (conv.value?.type === 'direct' ? conv.value.peer_user?.id : undefined))
 usePresence(() => (peerId.value !== undefined ? [peerId.value] : []))
 
-const readonlyLabel = computed(() => readonlyText(caps.value?.readonlyReason))
+/** 应用会话、AI 对话要经过服务器，降级时不能发。 */
+const appOffline = computed(() => serverDown.value && conv.value?.type === 'app')
+const canSend = computed(() => !!caps.value?.canSend && !appOffline.value)
+const readonlyLabel = computed(() => (appOffline.value ? '服务器恢复后可用' : readonlyText(caps.value?.readonlyReason)))
+/** 降级时单聊对方连不连得上。 */
+const directPeer = computed(() => (directOn.value && conv.value?.type === 'direct' ? (userReachable(peerId.value) ? '局域网直连 · 对方在线' : '局域网直连 · 对方不在线，上线后自动送达') : ''))
+
+/** 应用通知会话（AI 对话除外）。 */
+const isApp = computed(() => conv.value?.type === 'app' && (conv.value.peer_app_id === undefined || conv.value.peer_app_id !== aiAppId.value))
 
 const subtitle = computed(() => {
   const c = conv.value
@@ -225,7 +258,7 @@ const subtitle = computed(() => {
     case 'self':
       return '在本机和手机之间传文件'
     default:
-      return c.peer_app_id !== undefined && c.peer_app_id === aiAppId.value ? 'AI 助手' : '应用通知'
+      return isApp.value ? appInfo(c.peer_app_id)?.desc || '应用通知' : 'AI 助手'
   }
 })
 
@@ -249,24 +282,29 @@ function pending(label: string): void {
 const infoByDefault = computed(() => tier.value !== 'narrow')
 const showInfo = ref(infoByDefault.value)
 watch(infoByDefault, (on) => (showInfo.value = on))
-const settingsOpen = ref(false)
-const settingsTab = ref<'members' | 'robots' | 'settings'>('members')
 
 watch(
   () => conv.value?.id,
   () => {
     showInfo.value = infoByDefault.value
-    settingsOpen.value = false
   },
 )
 
 /** 右侧栏：传输列表展开时盖过群信息栏。 */
-const aside = computed<'transfers' | 'info' | undefined>(() =>
-  transferPanelOpen.value ? 'transfers' : showInfo.value && caps.value?.isGroup ? 'info' : undefined,
-)
+const aside = computed<'transfers' | 'direct' | 'info' | 'app' | undefined>(() => {
+  if (transferPanelOpen.value) return 'transfers'
+  if (!showInfo.value) return undefined
+  // 降级时和补传时，所有会话都显示“直连状态”（浏览器端不能直连，没有）
+  if (desktop && (serverDown.value || resyncing.value)) return 'direct'
+  return caps.value?.isGroup ? 'info' : isApp.value ? 'app' : undefined
+})
+// 应用改名、停用没有推送：打开应用信息、开着时换到另一个应用，都重新查一次
+watch(() => (aside.value === 'app' ? conv.value?.peer_app_id : undefined), refreshApp, { immediate: true })
+const infoName = computed(() => (desktop && (serverDown.value || resyncing.value) ? '直连状态' : isApp.value ? '应用信息' : '群信息'))
+const infoOpen = computed(() => aside.value !== undefined && aside.value !== 'transfers')
 
 function toggleInfo(): void {
-  if (aside.value === 'info') {
+  if (infoOpen.value) {
     showInfo.value = false
   } else {
     showInfo.value = true
@@ -274,15 +312,14 @@ function toggleInfo(): void {
   }
 }
 
-function openSettings(tab: 'members' | 'robots' | 'settings' = 'members'): void {
-  settingsTab.value = tab
-  settingsOpen.value = true
+function openSettings(tab: 'members' | 'robots' | 'settings'): void {
+  if (conv.value) emit('groupSettings', conv.value.id, tab)
 }
 
 // ---- 发送 ----
 
 const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void }>()
-const quoteMsg = shallowRef<StoredMessage>()
+const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
   if (!msg) return null
@@ -291,8 +328,7 @@ const quoteVm = computed<MessageVM | null>(() => {
 })
 
 async function onSend(text: string, opts: { mentions: number[]; mentionAll: boolean }): Promise<void> {
-  await sendText(text, { ...opts, quote: quoteMsg.value })
-  quoteMsg.value = undefined
+  await sendText(text, { ...opts, quote: takeQuote() })
   scrollBottom()
 }
 
@@ -325,7 +361,7 @@ watch(
   [pickFilesIn, composer],
   () => {
     if (!pickFilesIn.value) return
-    const ok = pickFilesIn.value === convId.value && !!caps.value?.canSend
+    const ok = pickFilesIn.value === convId.value && canSend.value
     if (ok && !composer.value) return
     pickFilesIn.value = 0
     if (!ok) return
@@ -336,7 +372,6 @@ watch(
 )
 
 // ---- 桌面端：系统的选择文件对话框、拖进窗口的文件，都按本机路径上传（重启后能接着传） ----
-const desktop = isDesktop()
 const pane = ref<HTMLElement>()
 
 async function onPaths(target: number, paths: string[]): Promise<void> {
@@ -357,7 +392,7 @@ function onCapture(): void {
 
 useDesktopDrop({
   target: () => pane.value,
-  canDrop: () => !!caps.value?.canSend,
+  canDrop: () => canSend.value,
   over: (v) => (dragging.value = v),
   drop: (paths) => void onPaths(convId.value, paths),
 })
@@ -416,7 +451,7 @@ function hasFiles(e: DragEvent): boolean {
 }
 
 function onDragEnter(e: DragEvent): void {
-  if (!hasFiles(e) || !caps.value?.canSend) return
+  if (!hasFiles(e) || !canSend.value) return
   e.preventDefault()
   dragDepth++
   dragging.value = true
@@ -425,7 +460,7 @@ function onDragEnter(e: DragEvent): void {
 function onDragOver(e: DragEvent): void {
   if (!hasFiles(e)) return
   e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = caps.value?.canSend ? 'copy' : 'none'
+  if (e.dataTransfer) e.dataTransfer.dropEffect = canSend.value ? 'copy' : 'none'
 }
 
 function onDragLeave(e: DragEvent): void {
@@ -440,7 +475,7 @@ function onDrop(e: DragEvent): void {
   e.preventDefault()
   dragDepth = 0
   dragging.value = false
-  if (!caps.value?.canSend) return
+  if (!canSend.value) return
   const items = Array.from(e.dataTransfer?.items ?? [])
   const folders = items.filter((it) => it.kind === 'file' && it.webkitGetAsEntry?.()?.isDirectory).length
   if (folders) toast('不能直接发送文件夹，请先压缩成一个文件再发送', 'warn', 4000)
@@ -451,13 +486,22 @@ function onDrop(e: DragEvent): void {
   if (files.length) void onFiles(files)
 }
 
-function onDownload(vm: MessageVM): void {
+async function onDownload(vm: MessageVM): Promise<void> {
+  // 服务器上还没有的：直接向对方取
+  const msg = vm.localFile?.canReceive ? activeMessages.value.find((m) => m.id === vm.key) : undefined
+  if (msg && vm.file) {
+    if (msg.kind === 'image' && (await receiveImage(msg))) return
+    const path = msg.p2p?.saving ?? (await pickSavePath(vm.file.name))
+    if (path) await receiveFile(msg, path)
+    return
+  }
+  if (blockedOffline()) return
   if (vm.file) void downloadFile(vm.file)
 }
 
 /** 桌面端：打开已下载文件所在的文件夹。 */
 function onReveal(vm: MessageVM): void {
-  const path = vm.file ? savedPathOf(vm.file.id) : undefined
+  const path = vm.localFile?.path ?? (vm.file ? savedPathOf(vm.file.id) : undefined)
   if (path) void revealFile(path)
 }
 
@@ -490,7 +534,7 @@ const forwarding = shallowRef<{ msgIds: string[]; mode: 'each' | 'merged'; title
 
 /** 转发一条：应用、机器人发的只能包成聊天记录，注明来源。 */
 function forwardOne(vm: MessageVM): void {
-  if (vm.forward === 'none') return
+  if (vm.forward === 'none' || blockedOffline()) return
   const merged = vm.forward === 'merged'
   const brief = `${vm.senderName}：${vm.text}`
   forwarding.value = { msgIds: [vm.key], mode: merged ? 'merged' : 'each', title: '转发', brief: merged ? `${brief}（以聊天记录的形式转发）` : brief }
@@ -505,7 +549,7 @@ function toggleSelect(vm: MessageVM): void {
 
 function forwardPicked(mode: 'each' | 'merged'): void {
   const n = picked.value.length
-  if (!n) return
+  if (!n || blockedOffline()) return
   forwarding.value = {
     msgIds: picked.value.map((m) => m.key),
     mode,
@@ -563,12 +607,17 @@ function openTransferConv(id: number): void {
         <ImFace
           :name="conversationTitle(conv)"
           :shape="faceShape(conv)"
+          :icon="conv.type === 'app' ? appSender('app', conv.peer_app_id).icon : undefined"
           :size="40"
           :user="peerId !== undefined ? { id: peerId, avatar_ver: avatarOf(peerId) } : undefined"
         />
         <div class="tt">
           <h2>
             {{ conversationTitle(conv) }}
+            <span
+              v-if="isApp"
+              class="tg"
+            >应用</span>
             <ImIcon
               v-if="conv.muted"
               name="mute"
@@ -576,7 +625,20 @@ function openTransferConv(id: number): void {
               aria-label="已免打扰"
             />
           </h2>
-          <p class="num">
+          <p
+            v-if="directPeer"
+            class="onl"
+          >
+            <ImIcon
+              name="direct"
+              :size="14"
+              :class="{ on: userReachable(peerId) }"
+            />{{ directPeer }}
+          </p>
+          <p
+            v-else
+            class="num"
+          >
             {{ subtitle }}
           </p>
         </div>
@@ -596,7 +658,7 @@ function openTransferConv(id: number): void {
             />
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup && !serverDown"
             type="button"
             class="btn"
             @click="pending('总结未读')"
@@ -608,7 +670,7 @@ function openTransferConv(id: number): void {
             总结未读
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup || isApp"
             type="button"
             class="ib"
             aria-label="搜索聊天记录"
@@ -621,12 +683,12 @@ function openTransferConv(id: number): void {
             />
           </button>
           <button
-            v-if="caps?.isGroup"
+            v-if="caps?.isGroup || isApp || infoName === '直连状态'"
             type="button"
             class="ib"
-            :aria-label="aside === 'info' ? '收起群信息' : '展开群信息'"
-            :title="aside === 'info' ? '收起群信息' : '展开群信息'"
-            :aria-pressed="aside === 'info'"
+            :aria-label="`${infoOpen ? '收起' : '展开'}${infoName}`"
+            :title="`${infoOpen ? '收起' : '展开'}${infoName}`"
+            :aria-pressed="infoOpen"
             @click="toggleInfo"
           >
             <ImIcon
@@ -682,6 +744,7 @@ function openTransferConv(id: number): void {
           :item-key="rowKey"
           :estimate="72"
           :target-key="targetKey"
+          :floating="(row) => row.kind === 'date'"
           class="stream"
           @reach-top="onReachTop"
           @range="onRange"
@@ -696,6 +759,8 @@ function openTransferConv(id: number): void {
               :highlight="item.key === highlightKey"
               :now="wallNow"
               :file-state="fileStateOf(item)"
+              :selecting="selecting"
+              :selected="selecting && selectedKeys.has(item.key)"
               @quote="startQuote"
               @recall="(vm) => recall(convId, vm.key)"
               @reedit="reedit"
@@ -703,10 +768,8 @@ function openTransferConv(id: number): void {
               @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
               @preview="onPreview"
-              @store="(vm) => (saving = vm.file)"
+              @store="(vm) => blockedOffline() || (saving = vm.file)"
               @open-link="openLink"
-              :selecting="selecting"
-              :selected="selecting && selectedKeys.has(item.key)"
               @select="(vm) => selection.start(vm.key)"
               @toggle="toggleSelect"
               @open-image="openImage"
@@ -745,10 +808,10 @@ function openTransferConv(id: number): void {
       />
       <!-- 多选时只是藏起来，没发的草稿还在 -->
       <Composer
-        v-if="caps?.canSend"
+        v-if="canSend"
         v-show="!selecting"
         ref="composer"
-        :members="caps.isGroup ? activeMembers : []"
+        :members="caps?.isGroup ? activeMembers : []"
         :name-of="names.nameOf"
         :avatar-of="avatarOf"
         :can-mention-all="!!caps?.canMentionAll"
@@ -756,6 +819,7 @@ function openTransferConv(id: number): void {
         :send-key="prefs.sendKey"
         :files-on="transferPanelOpen"
         :native-pick="desktop"
+        :offline="serverDown ? (directOn ? 'direct' : 'queue') : undefined"
         :max-file-text="maxFileText"
         :stickers="stickerState"
         @send="onSend"
@@ -846,6 +910,21 @@ function openTransferConv(id: number): void {
       @close="transferPanelOpen = false"
       @open="openTransferConv"
     />
+    <DirectPanel
+      v-else-if="aside === 'direct'"
+      :inert="settingsOpen"
+      @close="showInfo = false"
+    />
+    <AppInfoPanel
+      v-else-if="aside === 'app'"
+      :inert="settingsOpen"
+      :name="conversationTitle(conv)"
+      :icon="appSender('app', conv.peer_app_id).icon"
+      :app="appInfo(conv.peer_app_id)"
+      :muted="!!conv.muted"
+      @close="showInfo = false"
+      @update:muted="setMuted(convId, $event)"
+    />
     <GroupInfoPanel
       v-else-if="aside === 'info' && caps"
       :inert="settingsOpen"
@@ -859,7 +938,6 @@ function openTransferConv(id: number): void {
       @manage="openSettings('members')"
       @update:muted="setMuted(convId, $event)"
       @update:pinned="setPinned(convId, $event)"
-      @pending="pending"
     >
       <template #files>
         <GroupFiles
@@ -870,15 +948,15 @@ function openTransferConv(id: number): void {
           @settings="openSettings('settings')"
         />
       </template>
+      <template #robots>
+        <GroupRobots
+          v-if="caps.active"
+          :conv-id="convId"
+          :online="connected"
+          @manage="openSettings('robots')"
+        />
+      </template>
     </GroupInfoPanel>
-
-    <!-- 放在聊天区和信息栏外面：贴着工作区右边，遮罩把两块都盖住（原型 GroupSettings） -->
-    <GroupSettingsDrawer
-      v-if="settingsOpen"
-      :conv-id="conv.id"
-      :initial-tab="settingsTab"
-      @close="settingsOpen = false"
-    />
 
     <SaveDialog
       v-if="saving"
@@ -914,6 +992,14 @@ function openTransferConv(id: number): void {
 </template>
 
 <style scoped>
+.onl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.onl svg.on {
+  color: var(--ok-tx);
+}
 .pnh h2 > :last-child {
   color: var(--ink3);
 }

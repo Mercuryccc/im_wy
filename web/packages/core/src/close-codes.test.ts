@@ -136,3 +136,37 @@ describe('其他关闭码照旧', () => {
     }
   })
 })
+
+describe('补传中（resyncing）', () => {
+  it('认证成功时还有没补传的消息：先是补传中，请求照常能发，补传完才算在线', async () => {
+    const client = await signIn()
+    const states: string[] = []
+    client.onStateChange((s) => states.push(s))
+    accept()
+    let pending = true
+    client.setResyncGate(() => pending)
+    last().close(1006)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const socket = accept()
+    expect(client.state).toBe('resyncing')
+    void client.wsRequest('sync.offline', { items: [] }).catch(() => undefined)
+    expect(socket.sent.at(-1)?.t).toBe('sync.offline')
+    // 补传到一半又断开：回到重连，再连上还是补传中
+    socket.close(1006)
+    await vi.advanceTimersByTimeAsync(1_000)
+    accept()
+    pending = false
+    client.resyncDone()
+    client.resyncDone()
+    expect(states).toEqual(['online', 'reconnecting', 'resyncing', 'reconnecting', 'resyncing', 'online'])
+  })
+
+  it('直连端口开始监听后，auth 才带本机地址和端口', async () => {
+    const client = await signIn()
+    expect(accept().sent[0]!.d).not.toHaveProperty('lan_addrs')
+    client.setLan({ lan_addrs: ['10.1.20.37'], p2p_port: 47100 })
+    last().close(1006)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(accept().sent[0]!.d).toMatchObject({ lan_addrs: ['10.1.20.37'], p2p_port: 47100 })
+  })
+})
