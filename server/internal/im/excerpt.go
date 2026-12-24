@@ -18,6 +18,7 @@ type Reader struct {
 // Line 是给 AI 看的一条消息。
 type Line struct {
 	Seq  int64
+	Kind string // 发送者类型
 	Name string // 发送人
 	At   time.Time
 	Text string
@@ -32,14 +33,30 @@ func (r Reader) Lines(ctx context.Context, convID, from, before int64, n int) ([
 		return nil, err
 	}
 	msgs = slices.DeleteFunc(msgs, func(m Message) bool { return PlainText(m) == "" })
-	msgs = msgs[max(0, len(msgs)-n):]
+	return r.lines(ctx, msgs[max(0, len(msgs)-n):])
+}
+
+// Line 返回会话里的消息 id；没有、已撤回或是系统事件时返回 nil。
+func (r Reader) Line(ctx context.Context, convID int64, id MsgID) (*Line, error) {
+	msgs, err := r.MessagesByIDs(ctx, convID, []MsgID{id})
+	if err != nil || len(msgs) == 0 || PlainText(msgs[0]) == "" {
+		return nil, err
+	}
+	out, err := r.lines(ctx, msgs)
+	if err != nil {
+		return nil, err
+	}
+	return &out[0], nil
+}
+
+func (r Reader) lines(ctx context.Context, msgs []Message) ([]Line, error) {
 	names, err := senderNames(ctx, r.Directory, r.Apps, msgs, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Line, len(msgs))
 	for i, m := range msgs {
-		out[i] = Line{Seq: m.Seq, Name: names.of(m), At: m.CreatedAt, Text: PlainText(m)}
+		out[i] = Line{Seq: m.Seq, Kind: m.SenderKind, Name: names.of(m), At: m.CreatedAt, Text: PlainText(m)}
 	}
 	return out, nil
 }

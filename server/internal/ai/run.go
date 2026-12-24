@@ -22,8 +22,9 @@ type Call struct {
 	Feature  string
 	ModelID  string // 用户选的模型，没有选为空
 	Messages []Message
-	Short    []Message     // 模型不接受 Messages 时改发的，少带一些以前的内容；没有带就为空
-	Limit    time.Duration // 最多生成这么久，0 是 generateMax
+	Prompt   func(context.Context) ([]Message, error) // 轮到以后才拼的内容，有它就不看 Messages
+	Short    []Message                                // 模型不接受 Messages 时改发的，少带一些以前的内容；没有带就为空
+	Limit    time.Duration                            // 最多生成这么久，0 是 generateMax
 }
 
 // Sink 接收生成的进展，几个函数依次调用。
@@ -141,6 +142,11 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	defer s.pool.release(x.provider)
 	run, cancel := context.WithTimeout(ctx, cmp.Or(call.Limit, s.longest))
 	defer cancel()
+	if call.Prompt != nil {
+		if call.Messages, err = call.Prompt(run); err != nil {
+			return false, err
+		}
+	}
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	begin := time.Now()
 	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)

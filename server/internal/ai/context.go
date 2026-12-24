@@ -74,6 +74,9 @@ func summaryKey(conv int64) string { return "ai_summary:" + strconv.FormatInt(co
 // chatPrompt 在 call 里填好回答 q 时发给模型的内容。更早的攒多了先摘要，所以可能要多等一次生成。
 func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, error) {
 	s := t.s
+	if err := t.asked(ctx, q); err != nil {
+		return call, err
+	}
 	set, err := s.Settings.AISettings(ctx, s.q)
 	if err != nil {
 		return call, err

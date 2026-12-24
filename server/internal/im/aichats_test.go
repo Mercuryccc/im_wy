@@ -275,6 +275,8 @@ func (a *fakeAssistant) AskInGroup(q *Message, asker Member) {
 
 func (a *fakeAssistant) StopChat(_ context.Context, uid, conv int64) { a.add("停 %d %d", uid, conv) }
 
+func (a *fakeAssistant) QuestionRecalled(id MsgID) { a.add("撤回 %x", id[15:]) }
+
 func (a *fakeAssistant) Summary(_ context.Context, uid int64, id string) (string, *protocol.AIMessageMeta, error) {
 	a.add("总结 %d %s", uid, id)
 	return "今天的总结", &protocol.AIMessageMeta{TaskID: id, Feature: protocol.AIFeatureSummary, Finish: protocol.AITaskDone}, a.err
@@ -404,5 +406,13 @@ func TestAskInGroup(t *testing.T) {
 	m, err := e.svc.store.Message(context.Background(), conv, 1)
 	if err != nil || !strings.Contains(strings.ReplaceAll(string(m.Content), " ", ""), `"mention_apps":[1]`) {
 		t.Errorf("写入 = %s %v", m.Content, err)
+	}
+	for range 2 { // 撤回过的不再通知
+		if _, err := e.svc.Recall(context.Background(), 1, protocol.MsgRecallRequest{ConvID: conv, MsgID: m.ID.String()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := ai.take(), fmt.Sprintf("撤回 %x", m.ID[15:]); got != want {
+		t.Errorf("撤回提问 = %q，应该是 %q", got, want)
 	}
 }

@@ -27,8 +27,9 @@ type aiTask struct {
 	convID   int64
 	replyTo  *protocol.AIReplyTo
 	writes   bool // 结束后把回答写入 convID
-	group    bool // 群里 @AI 助手：生成过程推给全部在线成员，出错只推给提问人
+	group    bool // 群里 @AI 助手：生成过程推给在会话中的在线成员，出错只推给提问人
 	discard  bool // 所在 AI 对话已删除：已生成的部分不写入
+	gone     bool // 提问已撤回：已生成的不写入，也不再返回
 	noModel  bool // 知识库没检索到片段，不调用模型，不计用量
 
 	ref      aiRef
@@ -178,7 +179,7 @@ func (s *Server) aiTargets(t *aiTask, isErr bool) []*wsConn {
 		var out []*wsConn
 		if cv := s.convs[t.convID]; cv != nil {
 			for _, c := range s.conns {
-				if cv.members[c.userID] != nil {
+				if m := cv.members[c.userID]; m != nil && convActive(m) {
 					out = append(out, c)
 				}
 			}
@@ -217,19 +218,32 @@ func (s *Server) aiFinish(t *aiTask, state string, e *protocol.Error) {
 	d := t.delta()
 	pct := s.aiQuota(t.userID).UsedPct
 	d.QuotaUsedPct, d.Err = &pct, e
+	if state == protocol.AITaskError {
+		d.ReplyTo = t.replyTo
+	}
 	if !t.writes {
 		d.Result = &protocol.AITaskResult{Text: t.text, AI: t.meta}
 	}
 	s.aiPush(t, d)
-	if t.writes && t.chunkNo > 0 && !t.discard {
+	if t.writes && t.chunkNo > 0 && !t.discard && !t.gone {
 		s.aiWriteAnswer(t)
+	}
+}
+
+// aiQuestionRecalled 停下正在回答提问 id 的任务。调用方持有 mu。
+func (s *Server) aiQuestionRecalled(id string) {
+	for _, t := range aiSt(s).tasks {
+		if t.finishedAt == nil && t.replyTo != nil && t.replyTo.MsgID == id {
+			t.gone = true
+			s.aiFinish(t, protocol.AITaskStopped, nil)
+		}
 	}
 }
 
 // aiWriteAnswer 以 AI 助手的身份把回答写入会话，按正常流程 msg.push。调用方持有 mu。
 func (s *Server) aiWriteAnswer(t *aiTask) {
 	cv := s.convs[t.convID]
-	if cv == nil {
+	if cv == nil || t.group && len(convActiveIDs(cv)) == 0 { // 群解散了
 		return
 	}
 	msg := s.newMsg(cv, aiAppID, protocol.MsgKindMarkdown, mustJSON(protocol.MarkdownContent{Text: t.text}))
@@ -292,7 +306,7 @@ func (s *Server) aiTaskFor(id string, uid int64, allowGroup bool) *aiTask {
 	}
 	if allowGroup && t.group {
 		if cv := s.convs[t.convID]; cv != nil {
-			if m := cv.members[uid]; m != nil && t.replyTo != nil && m.joinedSeq < t.replyTo.Seq {
+			if m := cv.members[uid]; m != nil && convActive(m) && t.replyTo != nil && m.joinedSeq < t.replyTo.Seq {
 				return t
 			}
 		}
@@ -309,6 +323,11 @@ func (s *Server) aiTaskView(t *aiTask) protocol.AITask {
 		v.Model = &m
 	}
 	if t.finishedAt != nil {
+		ref, ok := s.msgByID[t.msgID]
+		if t.gone || ok && s.convs[ref.convID].msgs[ref.seq-1].Recalled != nil {
+			v.Text = "" // 提问或回答撤回了
+			return v
+		}
 		meta := t.meta
 		v.AI = &meta
 	}

@@ -1505,6 +1505,7 @@ func convRecallFrame(s *Server, conn *wsConn, raw json.RawMessage) (any, *apiErr
 		ev.MsgSenderKind = msg.SenderKind // 群主、群管理员撤回应用、机器人或 AI 助手的消息
 	}
 	s.convSystem(c, ev)
+	s.aiQuestionRecalled(msg.ID)
 	return protocol.MsgRecallResponse{Recalled: *msg.Recalled}, nil
 }
 
