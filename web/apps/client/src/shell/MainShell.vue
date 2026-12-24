@@ -7,6 +7,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AiNav from '../ai/AiNav.vue'
 import AiPane from '../ai/AiPane.vue'
+import { summarize } from '../ai/summary'
 import ChatPane from '../chat/ChatPane.vue'
 import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -18,6 +19,7 @@ import FilesView from '../files/FilesView.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { APP_VERSION } from '../client'
+import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE } from '../im/ai'
 import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
@@ -116,7 +118,9 @@ watch([view, activeConvId], () => drawer.value?.close())
         :avatar-of="avatarOf"
         :search-contacts="searchContacts"
         :offline="serverDown ? { online: reachCount.total, groupOnline, waiting } : undefined"
+        :summary="aiStatus || serverDown ? { problem: aiProblem('summary'), note: mayUsePublic('summary') ? PUBLIC_NOTE : undefined } : undefined"
         @select="$event.conv.id ? openConversation($event.conv.id) : openAiEntry()"
+        @summarize="(id, range) => summarize(id, range, () => openConversation(id))"
         @open-direct="openDirect"
         @open-self="openSelfConv"
         @create-group="createGroup"
