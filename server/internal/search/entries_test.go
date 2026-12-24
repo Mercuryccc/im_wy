@@ -313,7 +313,7 @@ func TestIndexEntries(t *testing.T) {
 	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileOK || it.ESCount != 2 {
 		t.Errorf("修好以后 = %+v", it)
 	}
-	if res, err := e.runReindex(t); err != nil || res.Stats["docs_indexed"] != int64(2) {
+	if res, err := e.runReindex(t); err != nil || res.Stats["docs_indexed"] != int64(4) { // 2 个文件，知识库也是 2 份
 		t.Errorf("重建 = %+v，%v", res, err)
 	}
 	if d := e.source(t, files, entryKey(a)); d["text"] != "锅炉房巡检" {

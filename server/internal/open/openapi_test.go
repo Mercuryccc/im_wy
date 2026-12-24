@@ -18,7 +18,7 @@ import (
 )
 
 // 开放接口的 OpenAPI 3 描述 open/openapi.yaml 由这里生成：字段取自协议结构，字段说明取自协议结构的注释，
-// 接口用途、权限和错误码取自 docs/api/open.md，长度和数量上限取自本包的常量。改了以后重新生成：
+// 接口用途、权限、错误码的状态码和含义取自 docs/api/open.md，各接口有哪些错误码写在 apiOps 里，长度和数量上限取自本包的常量。改了以后重新生成：
 //
 //	cd server && go test ./internal/open -run TestOpenAPI -update-openapi
 

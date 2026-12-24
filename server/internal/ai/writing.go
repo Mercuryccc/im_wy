@@ -45,7 +45,7 @@ func writeFields(req protocol.AIWritingRequest) map[string]string {
 	notice, draft := req.Scene == protocol.AIWriteSceneNotice, req.Action == protocol.AIWriteDraft
 	set("scene", !notice && req.Scene != protocol.AIWriteSceneChat, "invalid")
 	set("action", writes[req.Action] == "", "invalid")
-	set("action", fields["scene"] == "" && (notice != draft) && !(notice && req.Action == protocol.AIWritePolish), "scene_mismatch")
+	set("action", fields["scene"] == "" && notice != draft && (!notice || req.Action != protocol.AIWritePolish), "scene_mismatch")
 	set("text", draft && req.Text != "", "not_allowed")
 	set("text", !draft && writes[req.Action] != "" && req.Action != protocol.AIWriteReply && strings.TrimSpace(req.Text) == "", "required")
 	set("text", utf8.RuneCountInString(req.Text) > writeTextMax, "too_long")
