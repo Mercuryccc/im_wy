@@ -45,7 +45,7 @@ describe('群机器人列表', () => {
     on('POST /admin/robots/21/disable', () => robot({ status: 'disabled', disabled_by_admin: true }))
     on('POST /admin/robots/22/enable', () => robot({ id: 22, name: '周报提醒', format: 'native' }))
     await show()
-    expect(tabNames()).toEqual(['应用0', '群机器人2'])
+    expect(tabNames()).toEqual(['应用0', '群机器人2', '调用记录'])
     expect(squash(document.querySelector('.robots h2')!.textContent)).toBe('群机器人2 个，1 个启用')
     expect(cells()).toEqual(['告警机器人|监监控告警群|张张伟|企业微信格式|23|启用|停用', '周报提醒|项项目周会|张张伟|本系统格式|—|停用群里停用|启用'])
     await click('button', '停用 告警机器人')
@@ -61,7 +61,7 @@ describe('群机器人列表', () => {
   })
 
   it('一页列不完时不写总数，可以翻页；停用出错时重新取', async () => {
-    on('GET /admin/robots', (q: { query?: { cursor?: string } }) => (q.query?.cursor ? { items: items.slice(1) } : { items: items.slice(0, 1), next_cursor: 'n2' }))
+    on('GET /admin/robots', (q: { cursor?: string }) => (q.cursor ? { items: items.slice(1) } : { items: items.slice(0, 1), next_cursor: 'n2' }))
     on('POST /admin/robots/21/disable', () => {
       throw new ApiError(404, 'not_found', '机器人不存在')
     })
@@ -74,7 +74,7 @@ describe('群机器人列表', () => {
     await click('.robots button', '下一页')
     expect(cells()).toHaveLength(1)
     expect(cells()[0]).toContain('周报提醒')
-    expect(tabNames()).toEqual(['应用0', '群机器人'])
+    expect(tabNames()).toEqual(['应用0', '群机器人', '调用记录'])
   })
 })
 

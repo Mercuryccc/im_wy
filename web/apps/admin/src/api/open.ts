@@ -1,5 +1,5 @@
 /** 应用与机器人的接口（docs/api/http/apps.md），只有系统管理员能调。 */
-import type { OpenApp, OpenAppCreateRequest, OpenAppCreateResponse, OpenAppIconResponse, OpenAppListResponse, OpenAppRotateSecretResponse, OpenAppUpdateRequest, OpenGroupOption, OpenGroupOptionsResponse, Robot, RobotAdminListResponse, RobotSettings } from '@im/protocol'
+import type { OpenApp, OpenAppCreateRequest, OpenAppCreateResponse, OpenAppIconResponse, OpenAppListResponse, OpenAppRotateSecretResponse, OpenAppUpdateRequest, OpenCallRecord, OpenCallsQuery, OpenCallsResponse, OpenGroupOption, OpenGroupOptionsResponse, Robot, RobotAdminListResponse, RobotSettings } from '@im/protocol'
 import { rest } from './http'
 
 export const listApps = async (): Promise<OpenApp[]> => (await rest.get<OpenAppListResponse>('/admin/apps')).items
@@ -15,11 +15,16 @@ export const deleteIcon = (id: number): Promise<void> => rest.delete(`/admin/app
 /** 停用、启用：已经是那个状态时按成功返回。 */
 export const switchApp = (id: number, on: boolean): Promise<OpenApp> => rest.post(`/admin/apps/${id}/${on ? 'enable' : 'disable'}`)
 /** 按群名找没有解散的群。 */
-export const searchGroups = async (q: string): Promise<OpenGroupOption[]> => (await rest.get<OpenGroupOptionsResponse>('/admin/apps/group-options', { query: { q } })).items
+export const searchGroups = async (q: string): Promise<OpenGroupOption[]> => (await rest.get<OpenGroupOptionsResponse>('/admin/apps/group-options', { q })).items
+
+/** 不带游标的每次查询都会写一条操作日志，不要自动刷新。 */
+export const listCalls = (query: OpenCallsQuery): Promise<OpenCallsResponse> => rest.get('/admin/apps/calls', query)
+/** 立即重发一条失败的单点退出通知。 */
+export const retryCall = (id: number): Promise<OpenCallRecord> => rest.post(`/admin/apps/calls/${id}/retry`)
 
 export const getRobotSettings = (): Promise<RobotSettings> => rest.get('/admin/robots/settings')
 /** 整份替换。 */
 export const putRobotSettings = (req: RobotSettings): Promise<RobotSettings> => rest.put('/admin/robots/settings', req)
 /** 全部群的机器人，一页 200 个：一般一页就能列完，才说得出总数。 */
-export const listRobots = (cursor?: string): Promise<RobotAdminListResponse> => rest.get('/admin/robots', { query: { limit: 200, cursor } })
+export const listRobots = (cursor?: string): Promise<RobotAdminListResponse> => rest.get('/admin/robots', { limit: 200, cursor })
 export const switchRobot = (id: number, on: boolean): Promise<Robot> => rest.post(`/admin/robots/${id}/${on ? 'enable' : 'disable'}`)

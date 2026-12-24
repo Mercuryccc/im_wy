@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /** 应用与机器人（原型 AdminApps），只有系统管理员能进。 */
+import type { OpenApp } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
 import { AdminPage, PageTabs } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { useDepts } from '../org/useDepts'
 import AppList from './AppList.vue'
+import CallList from './CallList.vue'
 import RobotList from './RobotList.vue'
 import RobotSettings from './RobotSettings.vue'
 
@@ -12,11 +14,13 @@ const store = useDepts()
 onMounted(store.load)
 
 const list = ref<InstanceType<typeof AppList>>()
-const tab = ref<'apps' | 'robots'>('apps')
-const counts = ref<{ apps?: number; robots?: number }>({})
+const tab = ref<'apps' | 'robots' | 'calls'>('apps')
+const apps = ref<OpenApp[]>()
+const robots = ref<number>()
 const tabs = computed(() => [
-  { key: 'apps' as const, label: '应用', count: counts.value.apps },
-  { key: 'robots' as const, label: '群机器人', count: counts.value.robots },
+  { key: 'apps' as const, label: '应用', count: apps.value?.length },
+  { key: 'robots' as const, label: '群机器人', count: robots.value },
+  { key: 'calls' as const, label: '调用记录' },
 ])
 
 function create(): void {
@@ -50,15 +54,22 @@ function create(): void {
       v-show="tab === 'apps'"
       ref="list"
       :store="store"
-      @count="(n) => (counts.apps = n)"
+      @listed="(list) => (apps = list)"
     />
     <div
       v-show="tab === 'robots'"
       class="stack"
     >
       <RobotSettings :store="store" />
-      <RobotList @count="(n) => (counts.robots = n)" />
+      <RobotList @count="(n) => (robots = n)" />
     </div>
+    <!-- 查一次就记一条操作日志：打开这个页签才查，换到别的页签再回来不重新查 -->
+    <KeepAlive>
+      <CallList
+        v-if="tab === 'calls'"
+        :apps="apps ?? []"
+      />
+    </KeepAlive>
   </AdminPage>
 </template>
 

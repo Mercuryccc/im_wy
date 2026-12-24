@@ -15,8 +15,7 @@ import CreateDrawer from './CreateDrawer.vue'
 import SecretDialog from './SecretDialog.vue'
 
 defineProps<{ store: DeptStore }>()
-/** 登记了几个应用。 */
-const emit = defineEmits<{ count: [n: number] }>()
+const emit = defineEmits<{ listed: [apps: OpenApp[]] }>()
 
 const apps = ref<OpenApp[]>([])
 const loading = ref(false)
@@ -48,7 +47,7 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load)
-watch(apps, (list) => emit('count', list.length))
+watch(apps, (list) => emit('listed', list))
 
 const panel = ref<InstanceType<typeof AppPanel>>()
 /** 换一个应用看：正在改的还没有保存时先问；正在保存时不换。 */
