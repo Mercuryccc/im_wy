@@ -40,6 +40,7 @@ func (h *Handler) Register(r *gin.Engine) {
 			c.JSON(http.StatusOK, v)
 		})
 	}
+	handle(http.MethodGet, "/providers", func(c *gin.Context, _ Actor) (any, error) { return h.svc.Providers(c.Request.Context()) })
 	handle(http.MethodGet, "/settings", func(c *gin.Context, _ Actor) (any, error) { return h.svc.AdminSettings(c.Request.Context()) })
 	handle(http.MethodPut, "/settings", func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AISettingsUpdateRequest) (any, error) {

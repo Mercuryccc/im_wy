@@ -460,3 +460,4 @@
 | 开放平台 | [open.md](open.md) | 新增 OpenAPI 3 描述 `open/openapi.yaml`，由协议结构和本文的表格生成；换令牌补上请求体超过 64 KB 时返回 `payload_too_large`（一直如此，原来漏写）。接口没有变 |
 | 开放平台 | [open.md](open.md) | 新增 Python、curl、Java 和群机器人的示例 `open/examples/`。接口没有变 |
 | AI 助手 | http/ai.md | 后台的 AI 设置（额度、排队、上下文、出网代理）已实现；补充 `proxy_url` 的写法 |
+| AI 助手 | http/ai.md | 模型提供方的表和列表已实现；接口没有变 |

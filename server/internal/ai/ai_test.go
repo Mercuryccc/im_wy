@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/file"
 	"im/server/internal/httpapi"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
@@ -51,7 +53,11 @@ func newEnv(t *testing.T) *env {
 		e.exec(t, "INSERT INTO users (id, username, display_name, password_hash, source, created_at, updated_at) VALUES (?, ?, ?, '', 'manual', ?, ?)", id, fmt.Sprintf("IT%04d", id), u.name, t0, t0)
 		e.exec(t, "INSERT INTO user_departments (user_id, dept_id, is_primary) VALUES (?, ?, TRUE)", id, u.dept)
 	}
-	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Settings: settings.New(e.conn), Auditor: e, Now: func() time.Time { return e.now }})
+	kek, err := file.NewKEK(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Now: func() time.Time { return e.now }})
 	h := NewHandler(e.svc, []gin.HandlerFunc{func(c *gin.Context) {
 		if c.GetHeader("X-Test-User") != "9" {
 			c.AbortWithStatus(http.StatusForbidden)

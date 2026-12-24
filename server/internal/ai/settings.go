@@ -64,7 +64,7 @@ func (s *Service) publicSwitch(ctx context.Context, snap *org.Snapshot) (*protoc
 	return v, nil
 }
 
-// SetSettings 整体替换设置，立即生效。
+// SetSettings 整体替换设置，立即生效；清空出网代理时，原来经代理的提供方改为直连。
 func (s *Service) SetSettings(ctx context.Context, who Actor, v protocol.AISettingsUpdateRequest) (*protocol.AISettings, error) {
 	v.ProxyURL = strings.TrimSpace(v.ProxyURL)
 	bad := map[string]string{}
@@ -90,6 +90,11 @@ func (s *Service) SetSettings(ctx context.Context, who Actor, v protocol.AISetti
 	}
 	if changes := audit.Changes(old, v); len(changes) > 0 {
 		s.Auditor.Record(context.WithoutCancel(ctx), who.entry("ai.settings.update", "settings:ai", "AI 设置", "修改 AI 设置", map[string]any{"changes": changes}))
+	}
+	if v.ProxyURL == "" {
+		if err := s.q.ClearAIProxy(ctx); err != nil { // 没清掉也不会经代理：没有代理地址时一律直连
+			return nil, err
+		}
 	}
 	return s.AdminSettings(ctx)
 }

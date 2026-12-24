@@ -19,6 +19,7 @@ import (
 type Config struct {
 	DB       *sql.DB
 	Org      Org
+	Sealer   Sealer // 加密提供方的密钥
 	Settings Settings
 	Auditor  auth.Auditor
 	Now      func() time.Time // 可空
@@ -27,6 +28,12 @@ type Config struct {
 // Org 提供组织数据，由 org.Service 实现。
 type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
+}
+
+// Sealer 用主密钥加密、解开存库的数据，由 file.KEK 实现。
+type Sealer interface {
+	Seal(ad string, plain []byte) []byte
+	Open(ad string, sealed []byte) ([]byte, error)
 }
 
 // Settings 是要用的系统参数，由 settings.Service 实现。带 q 的用它读，可以在事务里用。
