@@ -36,6 +36,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	u.GET("/models", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return h.svc.Models(c.Request.Context(), who.UserID, c.Query("feature"))
 	}))
+	u.GET("/tasks/:task_id", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return h.svc.Task(c.Request.Context(), who.UserID, c.Param("task_id"))
+	}))
 
 	g := r.Group("/api/v1/admin/ai", h.sysadmin...)
 	handle := func(method, path string, status int, fn func(c *gin.Context, who Actor) (any, error)) {

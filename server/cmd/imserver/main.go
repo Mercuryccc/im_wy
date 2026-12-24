@@ -215,6 +215,12 @@ func serve(ctx context.Context, cfg config.Config) error {
 		fileSvc.SetNotices(noticeSvc)
 		openSvc := open.New(open.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Auditor: auditLog, KV: kvc, Limiter: kvc.Limiter(),
 			Sender: im.NewAppSender(imStore, nil), Pusher: gw, Files: fileSvc, Settings: params})
+		root, _, err := ca.Public(cfg.DataDir, cfg.HTTPSAddr)
+		if err != nil && authority != nil {
+			slog.Warn("读不到内网根证书：内网的模型平台只信任系统里的证书", "err", err)
+		}
+		aiSvc := ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Root: root, Settings: params, Auditor: auditLog, Spaces: spaceSvc, KV: kvc,
+			Sender: im.NewAppSender(imStore, nil), Pusher: gw})
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)
@@ -278,11 +284,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		adminH.SetLimiter(rl)
 		openH := open.NewHandler(openSvc, authH.RequireLogin(false), adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		openH.SetLimiter(rl)
-		root, _, err := ca.Public(cfg.DataDir, cfg.HTTPSAddr)
-		if err != nil && authority != nil {
-			slog.Warn("读不到内网根证书：内网的模型平台只信任系统里的证书", "err", err)
-		}
-		aiH := ai.NewHandler(ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Root: root, Settings: params, Auditor: auditLog, Spaces: spaceSvc, KV: kvc}), authH.RequireLogin(false), adminH.SysadminOnly(),
+		aiH := ai.NewHandler(aiSvc, authH.RequireLogin(false), adminH.SysadminOnly(),
 			func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		issuer := cfg.SSOIssuer
 		if issuer == "" && authority != nil && cfg.HTTPSAddr != "" {

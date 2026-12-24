@@ -1,0 +1,213 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"im/server/internal/gateway"
+	"im/server/internal/im"
+	"im/server/internal/protocol"
+)
+
+// frames 是假的网关：推送按先后写成一行，如“21 开始 big”“21 片段1 你好”“21 done 0%”“21 消息 app 你好”。
+type frames struct {
+	mu   sync.Mutex
+	list []string
+	last string // 最近的任务 ID
+}
+
+func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var s string
+	switch v := d.(type) {
+	case protocol.AIDelta:
+		switch f.last = v.TaskID; {
+		case v.State == protocol.AITaskQueued:
+			s = fmt.Sprintf("排%d", v.QueuePos)
+		case v.Model != nil:
+			s = "开始 " + v.Model.Name
+		case v.Text != "":
+			s = fmt.Sprintf("片段%d %s", v.ChunkNo, v.Text)
+		case v.Err != nil:
+			s = "error " + v.Err.Code + " " + strconv.Itoa(*v.QuotaUsedPct) + "%"
+		default:
+			s = fmt.Sprintf("%s %d %d%%", v.State, v.ChunkNo, *v.QuotaUsedPct)
+		}
+		if first := v.State == protocol.AITaskQueued || v.Model != nil; first != (v.ReplyTo != nil) || v.State == protocol.AITaskStreaming && v.MsgID == "" {
+			s += fmt.Sprintf(" 不对：%+v", v)
+		}
+	case protocol.Message:
+		var c protocol.TextContent
+		_ = json.Unmarshal(v.Content, &c)
+		s = "消息 " + v.SenderKind + " " + c.Text
+	case protocol.AIChatUpdatedEvent:
+		s = "标题 " + v.Title
+	default:
+		s = fmt.Sprintf("%T", d)
+	}
+	f.list = append(f.list, strings.Trim(fmt.Sprint(to), "[]")+" "+s)
+	return 0
+}
+
+// until 等到推了含有 want 的一帧，取出并清空到现在为止的全部推送。
+func (f *frames) until(t *testing.T, want string) string {
+	t.Helper()
+	for range 500 {
+		f.mu.Lock()
+		if slices.ContainsFunc(f.list, func(s string) bool { return strings.Contains(s, want) }) {
+			out := strings.Join(f.list, "，")
+			f.list = nil
+			f.mu.Unlock()
+			return out
+		}
+		f.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("没有等到“%s”：%q", want, f.list)
+	return ""
+}
+
+// idle 等任务都结束。
+func (e *env) idle(t *testing.T) {
+	t.Helper()
+	for range 500 {
+		e.svc.tasks.mu.Lock()
+		live := len(e.svc.tasks.live)
+		e.svc.tasks.mu.Unlock()
+		if live == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("任务没有结束")
+}
+
+func (e *env) chat(t *testing.T, uid int64) int64 {
+	t.Helper()
+	id, err := e.chats.CreateConv(t.Context(), im.Conv{Type: protocol.ConvTypeApp, PeerAppID: protocol.AppIDAIAssistant, CreatedAt: t0},
+		[]im.Member{{UserID: uid, Role: protocol.ConvRoleMember, JoinedAt: t0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// ask 以李想的身份在 conv 里提问。
+func (e *env) ask(t *testing.T, conv int64, text string) error {
+	t.Helper()
+	content, _ := json.Marshal(protocol.TextContent{Text: text})
+	m, _, err := e.chats.Append(t.Context(), im.Message{ConvID: conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderUser, SenderID: li, Kind: protocol.MsgKindText,
+		Content: content, ContentText: text, Origin: protocol.MsgOriginOnline}, nil, func(m *im.Message) { m.CreatedAt = t0 })
+	e.svc.launch(&m, Call{UserID: li, Feature: protocol.AIFeatureChat, Messages: []Message{{"user", text}}})
+	return err
+}
+
+// last 是对话里的最后一条，写成“序号 发送者 文字”，AI 的后面加上“结果 模型 回答的序号”。
+func (e *env) last(t *testing.T, conv int64) string {
+	t.Helper()
+	it, err := e.chats.ConvItem(t.Context(), conv, li)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := fmt.Sprintf("%d %s %s", it.Last.Seq, it.Last.SenderKind, it.Last.ContentText)
+	if a := it.Last.AI; a != nil {
+		s += fmt.Sprintf(" %s %s %t %d", a.Finish, a.Model.Name, a.Model.Fallback, a.ReplyTo.Seq)
+	}
+	return s
+}
+
+func newTaskEnv(t *testing.T) (e *env, conv, first, second int64) {
+	e = newEnv(t)
+	first, second = e.provider(t, "First", "intranet", "big"), e.provider(t, "Second", "intranet", "old")
+	e.setRoute(t, "chat", ref{first, "big"}.id(), ref{second, "old"}.id(), "")
+	return e, e.chat(t, li), first, second
+}
+
+func TestTasks(t *testing.T) {
+	e, conv, first, second := newTaskEnv(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	task := func() (v protocol.AITask) {
+		t.Helper()
+		e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", 200, &v)
+		return v
+	}
+	more := make(chan struct{})
+	model := newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		send(w, `{"choices":[{"delta":{"content":"你"}}]}`)
+		<-more
+		says("好", "吗")(w, r)
+	})
+	e.at(t, first, model, "")
+	must(e.ask(t, conv, "问题"))
+	if got := e.frames.until(t, "片段1"); got != "21 开始 big，21 片段1 你" {
+		t.Errorf("开始 = %q", got)
+	}
+	if r := <-model.got; len(r.Messages) != 1 || r.Messages[0] != (Message{"user", "问题"}) {
+		t.Errorf("发给模型的 = %+v", r.Messages)
+	}
+	if v := task(); v.State != "streaming" || v.Text != "你" || v.ChunkNo != 1 || v.MsgID == "" || v.Model.Name != "big" || v.AI != nil || v.FinishedAt != nil || !v.CreatedAt.Equal(t0) {
+		t.Errorf("生成中 = %+v", v)
+	}
+	close(more)
+	if got := e.frames.until(t, "消息"); got != "21 片段2 好吗，21 done 2 0%，21 消息 app 你好吗" { // 挨着的两段合并
+		t.Errorf("结束 = %q", got)
+	}
+	e.idle(t)
+	if got := e.last(t, conv); got != "2 app 你好吗 done big false 1" {
+		t.Errorf("正式消息 = %q", got)
+	}
+	var again int
+	if err := e.conn.QueryRow("SELECT COUNT(*) FROM message_pushes").Scan(&again); err != nil || again != 0 {
+		t.Errorf("已经推过的不该再排队推送：%d %v", again, err)
+	}
+	if v := task(); v.State != "done" || v.Text != "你好吗" || v.AI == nil || v.AI.TaskID != v.TaskID || v.FinishedAt == nil {
+		t.Errorf("结束后 = %+v", v)
+	}
+	path := "/api/v1/ai/tasks/" + e.frames.last
+	e.call(t, wang, "GET", path, "", "not_found null", nil)
+	e.call(t, li, "GET", "/api/v1/ai/tasks/"+strings.Repeat("a", 65), "", "not_found null", nil)
+
+	// 首选没有输出就失败：再推一次开始帧，以后一次为准。
+	e.at(t, first, newModel(t, status4(500, "")), "")
+	e.at(t, second, newModel(t, says("好")), "")
+	must(e.ask(t, conv, "再问"))
+	if got := e.frames.until(t, "消息"); got != "21 开始 big，21 开始 old，21 片段1 好，21 done 1 0%，21 消息 app 好" {
+		t.Errorf("换备选 = %q", got)
+	}
+	e.idle(t)
+	if got := e.last(t, conv); got != "4 app 好 done old true 3" {
+		t.Errorf("换备选的消息 = %q", got)
+	}
+
+	// 都不能用：只推出错，不写消息。
+	e.at(t, second, newModel(t, status4(500, "")), "")
+	must(e.ask(t, conv, "又问"))
+	if got := e.frames.until(t, "error"); got != "21 开始 big，21 开始 old，21 error ai_unavailable 0%" {
+		t.Errorf("都不能用 = %q", got)
+	}
+	e.idle(t)
+	if v := task(); v.State != "error" || v.Err == nil || v.Err.Code != protocol.CodeAIUnavailable || e.last(t, conv) != "5 user 又问" {
+		t.Errorf("出错后 = %+v %s", v, e.last(t, conv))
+	}
+
+	// 崩溃只结束这一个任务；Redis 停了查不到结果，不说任务不存在。
+	e.at(t, first, newModel(t, says("不该用到")), "")
+	e.svc.models, e.kv.down = nil, true
+	must(e.ask(t, conv, "崩溃"))
+	e.frames.until(t, "error internal")
+	e.idle(t)
+	e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", "internal null", nil)
+}

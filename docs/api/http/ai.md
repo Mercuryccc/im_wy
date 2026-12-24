@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除已实现（`server/internal/im`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、`GET /api/v1/ai/tasks/{task_id}` 和对话助手的 `ai.delta` 已实现（`server/internal/ai`；在 `msg.send` 里提问和停止还没有接上），AI 对话的列表、新建、重命名、删除已实现（`server/internal/im`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -149,7 +149,7 @@
 | `queue_pos` | number | 排队位置，1 表示下一个；只在 `queued` 时出现 |
 | `chunk_no` | number | 片段序号：开始帧为 0，之后每个文本片段加 1；结束帧给出最后一个片段的序号 |
 | `text` | string | 本片段新增的文本 |
-| `model` | object | 实际使用的模型，结构同消息的 `ai.model`；只在开始帧里出现 |
+| `model` | object | 实际使用的模型，结构同消息的 `ai.model`；只在开始帧里出现，换了模型会再推一次开始帧 |
 | `err` | object | 出错原因 `{code, msg}`，只在 `error` 时出现；错误码见「错误码」 |
 | `result` | object | 完整结果 `{text, ai}`；只在不写入会话的任务的结束帧里出现，`ai` 结构同消息的 `ai` |
 | `quota_used_pct` | number | 提问人今天已用额度的百分比，在结束帧里出现。群里 @AI 助手的回答推给全部在线成员，不是自己提的问（`reply_to.sender_id` 不是本人），客户端不用这个值更新本人的额度 |
@@ -165,7 +165,7 @@
 ### 帧的顺序
 
 1. **排队**：需要排队时推 `state=queued`，带 `queue_pos`；排位变化时再推，最多每秒一次。
-2. **开始**：开始生成时推一帧 `state=streaming`、`chunk_no=0`、不带 `text`，带 `model`、`reply_to`、`msg_id`。
+2. **开始**：交给模型时推一帧 `state=streaming`、`chunk_no=0`、不带 `text`，带 `model`、`reply_to`、`msg_id`；模型思考期间没有别的帧。这个模型一个字也没输出就失败、换了后面的模型时，再推一次开始帧（中间可能又有排队帧），`model`、`msg_id` 以最后一次为准。
 3. **片段**：`state=streaming`，`chunk_no` 从 1 起连续递增，`text` 是新增的文本。服务端把模型输出按约 100 毫秒合并成一个片段推送。
 4. **结束**：推一帧 `state` 为 `done`、`stopped` 或 `error`，不带 `text`，`chunk_no` 是最后一个片段的序号（一个字也没生成时为 0）；带 `quota_used_pct`；出错时带 `err`；不写入会话的任务带 `result`。
 5. **写入会话**：写入会话的任务在结束帧之后写入正式消息（`id` 等于 `msg_id`），按正常流程 `msg.push` 给会话成员，本人的全部终端也收到。一个字也没生成就停止或出错时，不写消息。
