@@ -1,4 +1,4 @@
-/** 应用的权限范围在页面上怎么写。 */
+/** 应用的权限范围、机器人的消息格式在页面上怎么写。 */
 import type { OpenApp } from '@im/protocol'
 
 /** tag 是列表里的短名称，label 是详情里的说明。 */
@@ -10,4 +10,5 @@ export const SCOPES = [
 ] as const
 
 export const tagsOf = (app: OpenApp): string[] => SCOPES.filter((s) => app.scopes.includes(s.key)).map((s) => s.tag)
+export const ROBOT_FORMATS: Record<string, string> = { native: '本系统格式', wecom: '企业微信格式', dingtalk: '钉钉格式' }
 export const isOn = (app: { status: string }): boolean => app.status === 'active'

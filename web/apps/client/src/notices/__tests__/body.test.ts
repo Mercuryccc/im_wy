@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VNode } from 'vue'
-import { hasText, nodesToHtml, renderNodes, safeHref, textToHtml } from '../body'
+import { draftToHtml, draftTracker, hasText, nodesToHtml, renderNodes, safeHref, textToHtml } from '../body'
 
 // 不依赖浏览器环境：用最小的节点结构，结构和 DOM 一样
 interface Fake {
@@ -24,6 +24,39 @@ function show(node: unknown): unknown {
   return [v.type, v.props ?? {}, ...((v.children as unknown[]) ?? []).map(show)]
 }
 const render = (...nodes: Fake[]) => renderNodes(nodes as unknown as Node[]).map(show)
+
+describe('正文里是哪一稿起草内容', () => {
+  const [one, two] = ['<p>一、甲</p>', '<p>一、乙</p>']
+
+  it('自己改过的认得出来；换稿后撤销，认回前一稿，改过的也一样', () => {
+    const t = draftTracker()
+    expect(t.see()).toBeUndefined()
+    expect(t.put(one, '甲')).toEqual({ source: '甲', edited: false })
+    const mine = '<p>各部门：</p>' + one
+    expect(t.see(mine)).toEqual({ source: '甲', edited: true })
+    expect(t.put(two, '乙')).toEqual({ source: '乙', edited: false })
+    expect(t.see(mine)).toEqual({ source: '甲', edited: true }) // 撤销
+    expect(t.see(one)).toEqual({ source: '甲', edited: false })
+    expect(t.see(two)).toEqual({ source: '乙', edited: false }) // 重做
+  })
+
+  it('加粗、改成列表也算改过', () => {
+    const t = draftTracker()
+    t.put(one, '甲')
+    expect(t.see('<p><b>一、甲</b></p>')?.edited).toBe(true)
+  })
+
+  it('删光了就不算，之后写的是自己的；撤销回来又算', () => {
+    const t = draftTracker()
+    t.put(one, '甲')
+    t.see(one + '<p>补充</p>')
+    expect(t.see('<p><br></p>')).toBeUndefined()
+    expect(t.see('<p>自己写的</p>')).toBeUndefined()
+    expect(t.see('<p><br></p>')).toBeUndefined()
+    expect(t.see(one + '<p>补充</p>')).toEqual({ source: '甲', edited: true })
+    expect(t.see()).toBeUndefined() // 整个框撤销掉
+  })
+})
 
 describe('公告正文', () => {
   it('白名单里的标签照常显示，样式、类名和事件都去掉', () => {
@@ -51,6 +84,11 @@ describe('公告正文', () => {
 
 describe('编辑框和粘贴的内容', () => {
   const html = (...nodes: Fake[]) => nodesToHtml(nodes as unknown as Node[])
+
+  it('AI 起草的结果按空行分段；编辑框里的标记不带进正文', () => {
+    expect(draftToHtml('\n一、甲<乙\r\n接着\n \n二、丙\n\n\n特此通知。\n')).toBe('<p>一、甲&lt;乙<br>接着</p><p>二、丙</p><p>特此通知。</p>')
+    expect(html(el('p', {}, '前'), el('div', { class: 'aiins' }, el('p', {}, '一'), el('p', {}, '二')))).toBe('<p>前</p><p>一</p><p>二</p>')
+  })
 
   it('只留白名单里的标签和属性，文字转义', () => {
     expect(html(el('p', { class: 'MsoNormal', style: 'margin:0' }, el('span', { lang: 'EN-US' }, 'a<b & c'), el('o:p')))).toBe('<p>a&lt;b &amp; c</p>')

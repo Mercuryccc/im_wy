@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@im/core'
 import type { PdfSource } from '../state'
 
-const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn(), range: vi.fn(), desktop: false, ready: vi.fn() }))
+const h = vi.hoisted(() => ({ preview: vi.fn(), content: vi.fn(), range: vi.fn(), info: vi.fn(), desktop: false, ready: vi.fn() }))
 
-vi.mock('../../client', () => ({ im: { files: { preview: h.preview, previewContent: h.content, previewRange: h.range } } }))
+vi.mock('../../client', () => ({ im: { files: { preview: h.preview, previewContent: h.content, previewRange: h.range, info: h.info } } }))
 vi.mock('../../desktop/bridge', () => ({ isDesktop: () => h.desktop }))
 vi.mock('../../desktop/external', () => ({ serverUrl: (path: string) => `https://im.test${path}` }))
 vi.mock('../../im/session', async () => {
@@ -15,7 +15,7 @@ vi.mock('../../im/session', async () => {
 const session = (await import('../../im/session')) as unknown as { filesPath: { value: string } }
 vi.stubGlobal('fetch', h.ready)
 const { ScriptMissing } = await import('../script')
-const { FIRST_BYTES, POLL_MS, closePreview, openPreview, pdfFailed, reasonText, reload, state, target } = await import('../state')
+const { FIRST_BYTES, POLL_MS, closePreview, jump, openPreview, openSource, pdfFailed, reasonText, reload, state, target } = await import('../state')
 const file = (name = 'a.docx') => ({ file: { id: 6001, name, size: 10 } })
 const settle = () => vi.advanceTimersByTimeAsync(0)
 /** jsdom 的 Blob 没有 text() 和 arrayBuffer()，浏览器都有：补上，内容一样。 */
@@ -34,6 +34,28 @@ afterEach(() => {
 })
 
 describe('在线预览', () => {
+  it('打开出处：翻到那一页，大小另外取；换了文件以后晚到的不写进来；没有权限的说明原因', async () => {
+    const source = { no: 1, file_id: 5601, file_name: '差旅费管理办法.pdf', space_id: 1, space_name: '本单位空间', page: 3, snippet: '' }
+    let info!: (v: unknown) => void
+    h.info.mockReturnValue(new Promise((r) => (info = r)))
+    h.preview.mockResolvedValue({ kind: 'text', status: 'ready' })
+    openSource(source)
+    expect([target.value, jump.value]).toEqual([{ file: { id: 5601, name: '差旅费管理办法.pdf' }, info: '本单位空间', page: 3, library: true }, { page: 3 }])
+    info({ id: 5601, name: '差旅费管理办法.pdf', size: 900, mime: 'application/pdf', sha256: '' })
+    await settle()
+    expect(target.value!.file).toEqual({ id: 5601, name: '差旅费管理办法.pdf', size: 900, mime: 'application/pdf' })
+    openSource({ ...source, page: undefined })
+    openPreview(file())
+    info({ id: 5601, name: 'x', size: 1, mime: '' })
+    await settle()
+    expect([target.value!.file.id, jump.value]).toEqual([6001, undefined])
+    h.info.mockRejectedValue(fail(404, 'not_found'))
+    h.preview.mockRejectedValue(fail(404, 'not_found'))
+    openSource(source)
+    await settle()
+    expect(state.value).toEqual({ at: 'gone', reason: '无权访问，或文件已删除' })
+  })
+
   it('Office 转换中每 3 秒查一次，转换好了再取 PDF', async () => {
     h.preview.mockResolvedValueOnce({ kind: 'office', status: 'queued' }).mockResolvedValueOnce({ kind: 'office', status: 'converting' }).mockResolvedValue({ kind: 'office', status: 'ready' })
     openPreview(file())

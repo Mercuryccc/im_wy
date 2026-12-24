@@ -54,6 +54,33 @@ function clickMenuItem(label: string): void {
   item?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
+describe('会话总结', () => {
+  const open = async (summary: { problem?: string; note?: string }, i: number) => {
+    const wrapper = mountList([group, li])
+    await wrapper.setProps({ summary })
+    await wrapper.findAll('[role="listitem"]')[i]!.trigger('contextmenu')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('菜单里总结未读、总结今天；没有未读的只有总结今天；可能用公网模型时写明', async () => {
+    const wrapper = await open({ note: '内容会脱敏后发给第三方模型' }, 0)
+    expect(menuItems()).toEqual(expect.arrayContaining(['总结未读', '总结今天']))
+    expect(document.body.querySelector('[role="menu"] p')?.textContent).toContain('内容会脱敏后发给第三方模型')
+    clickMenuItem('总结未读')
+    expect(wrapper.emitted('summarize')).toEqual([[3001, 'unread']])
+    wrapper.unmount()
+    await open({}, 1)
+    expect(menuItems().filter((t) => t.startsWith('总结'))).toEqual(['总结今天'])
+  })
+
+  it('用不了时写明原因，没有能点的', async () => {
+    await open({ problem: '恢复连接后可用' }, 0)
+    expect(menuItems().some((t) => t.startsWith('总结'))).toBe(false)
+    expect(document.body.querySelector('[role="menu"] p')?.textContent).toContain('总结：恢复连接后可用')
+  })
+})
+
 describe('会话列表', () => {
   it('每行显示标题、摘要、置顶和免打扰图标、未读数；当前会话高亮', () => {
     const wrapper = mountList([group, zhang, li])

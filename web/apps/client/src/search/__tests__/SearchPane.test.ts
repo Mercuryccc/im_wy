@@ -343,7 +343,8 @@ describe('搜索页', () => {
     await rows[0]!.findAll('.fa button')[2]!.trigger('click')
     expect(fake.downloadFile).toHaveBeenLastCalledWith(expect.objectContaining({ id: 5200 }))
     await rows[0]!.findAll('.fa button')[0]!.trigger('click')
-    expect(fake.openPreview).toHaveBeenLastCalledWith(expect.objectContaining({ file: expect.objectContaining({ id: 5200 }) }))
+    // 大小由预览自己写，这里不带
+    expect(fake.openPreview).toHaveBeenLastCalledWith({ file: expect.objectContaining({ id: 5200 }), info: `信息技术部 · 张伟 · ${AT_TEXT}`, library: false })
     await rows[1]!.findAll('.fa button')[1]!.trigger('click')
     expect(fake.goFiles).toHaveBeenLastCalledWith({ at: 'entry', spaceId: 3, entryId: 9 })
     expect(wrapper.find('.info.ctx').exists()).toBe(false)

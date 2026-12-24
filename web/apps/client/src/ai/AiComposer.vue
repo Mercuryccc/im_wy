@@ -5,7 +5,7 @@ import { TEXT_MAX, aiModelSource } from '@im/core'
 import type { AIModelOption, AIModelUsed } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
-import { toast } from '../im/notify'
+import { QUESTION_MAX, warnPasteOver } from './question'
 
 const props = defineProps<{
   sendKey: 'enter' | 'ctrl-enter'
@@ -14,11 +14,17 @@ const props = defineProps<{
   current: AIModelOption | AIModelUsed | undefined
   /** 内容可能发给第三方公网模型：现在的模型就是，或它用不了时会改用。 */
   mayUsePublic: boolean
+  /** 问文件库：前面多一个检索范围（#range），问题短一些。 */
+  kb?: boolean
 }>()
 const text = defineModel<string>({ required: true })
 const emit = defineEmits<{ send: []; pick: [modelId: string] }>()
 
 const MAX_HEIGHT = 200
+const limit = computed(() => (props.kb ? QUESTION_MAX : TEXT_MAX))
+/** 写了长的再换到问文件库：说明一声，不截断。 */
+const over = computed(() => text.value.length > limit.value)
+const canSend = computed(() => !!text.value.trim() && !over.value)
 const ta = ref<HTMLTextAreaElement>()
 const menuOpen = ref(false)
 const currentId = computed(() => (props.current && 'model_id' in props.current ? props.current.model_id : undefined))
@@ -37,14 +43,7 @@ function onKeydown(e: KeyboardEvent): void {
   const ctrl = e.ctrlKey || e.metaKey
   if (props.sendKey === 'enter' ? ctrl || e.altKey : !ctrl) return
   e.preventDefault()
-  if (text.value.trim()) emit('send')
-}
-
-/** 粘贴的放不下时浏览器只留前面的，说明一声。 */
-function onPaste(e: ClipboardEvent): void {
-  const el = ta.value
-  const pasted = e.clipboardData?.getData('text/plain') ?? ''
-  if (el && text.value.length - (el.selectionEnd - el.selectionStart) + pasted.length > TEXT_MAX) toast(`最多 ${TEXT_MAX} 字，超出的没有粘贴进来`, 'warn')
+  if (canSend.value) emit('send')
 }
 
 function note(m: AIModelOption): string {
@@ -71,12 +70,13 @@ defineExpose({ focus: () => ta.value?.focus() })
         ref="ta"
         v-model="text"
         rows="2"
-        placeholder="问任何问题，或让 AI 帮你写作、翻译"
-        :maxlength="TEXT_MAX"
+        :placeholder="kb ? '问文件库，例如：采购超过多少金额需要招标？' : '问任何问题，或让 AI 帮你写作、翻译'"
+        :maxlength="limit"
         @keydown="onKeydown"
-        @paste="onPaste"
+        @paste="warnPasteOver($event, limit)"
       />
       <div class="tools">
+        <slot name="range" />
         <ImPop
           v-if="models.length > 1 && current"
           :open="menuOpen"
@@ -142,10 +142,15 @@ defineExpose({ focus: () => ta.value?.focus() })
           class="help pub"
         >内容会脱敏后发给第三方模型</span>
         <span class="sp" />
+        <span
+          v-if="over"
+          class="help pub"
+          role="status"
+        >问题最多 {{ limit }} 字，现在 {{ text.length }} 字</span>
         <button
           type="button"
           class="btn btn-p"
-          :disabled="!text.trim()"
+          :disabled="!canSend"
           @click="emit('send')"
         >
           发送
