@@ -231,19 +231,35 @@ func (q *Queries) KeepExpiredFiles(ctx context.Context, arg KeepExpiredFilesPara
 	return err
 }
 
-const lastRetention = `-- name: LastRetention :one
-SELECT id, stats FROM job_runs WHERE kind = 'retention' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1
+const recentRetentions = `-- name: RecentRetentions :many
+SELECT id, stats FROM job_runs WHERE kind = 'retention' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT ?
 `
 
-type LastRetentionRow struct {
+type RecentRetentionsRow struct {
 	ID    int64
 	Stats json.RawMessage
 }
 
-// 最近一次做完的保留期清理。
-func (q *Queries) LastRetention(ctx context.Context) (LastRetentionRow, error) {
-	row := q.db.QueryRowContext(ctx, lastRetention)
-	var i LastRetentionRow
-	err := row.Scan(&i.ID, &i.Stats)
-	return i, err
+// 最近结束的几次保留期清理，从新到旧。
+func (q *Queries) RecentRetentions(ctx context.Context, limit int32) ([]RecentRetentionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, recentRetentions, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentRetentionsRow
+	for rows.Next() {
+		var i RecentRetentionsRow
+		if err := rows.Scan(&i.ID, &i.Stats); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

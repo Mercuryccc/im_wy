@@ -86,6 +86,9 @@ UPDATE job_runs SET started_at = ? WHERE id = ? AND status = 'running';
 -- name: SetJobRunProgress :exec
 UPDATE job_runs SET progress = ? WHERE id = ? AND status = 'running';
 
+-- name: SetJobRunStats :exec
+UPDATE job_runs SET stats = ? WHERE id = ? AND status = 'running';
+
 -- name: FinishJobRun :exec
 UPDATE job_runs
 SET status = ?, finished_at = ?, progress = NULL, summary = ?, stats = ?, error = ?

@@ -240,7 +240,7 @@ func (s *Service) completeTx(ctx context.Context, tx *sql.Tx, userID int64, uplo
 	}
 	target := BlobID(up.BlobID)
 	sum := sql.NullString{String: string(up.Sha256), Valid: true}
-	have, err := q.GetBlobBySHA(ctx, sum)
+	have, err := blobBySHA(ctx, q, up.Sha256)
 	switch {
 	case err == nil: // 已有相同内容（期间别人传完了）：用已有的，自己拼的这份随临时目录删除
 		target = BlobID(have.ID)

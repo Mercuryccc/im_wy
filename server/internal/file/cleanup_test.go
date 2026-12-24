@@ -142,7 +142,75 @@ func TestCollect(t *testing.T) {
 
 	// 删之前那一刻又有人引用
 	e.exec(t, "UPDATE blobs SET orphaned_at = ? WHERE id = ?", t0, blobC[:])
-	if n, err := e.svc.removeOrphan(context.Background(), blobC[:]); n != 0 || err != nil || !onDisk(blobC) {
-		t.Errorf("还有人引用的删掉了：%d, %v", n, err)
+	r, sum := task.NewJobRun(e.conn, 1), gcTally{Blobs: 1, Freed: 1}
+	if err := e.svc.removeOrphan(context.Background(), blobC[:], r, &sum); sum.Blobs != 1 || err != nil || !onDisk(blobC) {
+		t.Errorf("还有人引用的删掉了：%+v, %v", sum, err)
 	}
+
+	// 删到一半 im-worker 停了，重新执行时接着数
+	e.exec(t, "DELETE FROM files WHERE blob_id = ?", blobC[:])
+	e.exec(t, "UPDATE blobs SET orphaned_at = ? WHERE id = ?", t0, blobC[:])
+	e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'blob_gc', 'schedule', 'running', ?, '{}')", t0)
+	if err := e.svc.removeOrphan(context.Background(), blobC[:], r, &sum); sum != (gcTally{Blobs: 2, Freed: 2}) || err != nil || onDisk(blobC) {
+		t.Errorf("没有人引用的 = %+v, %v", sum, err)
+	}
+	if err := e.conn.QueryRow("SELECT stats FROM job_runs WHERE id = 1").Scan(&r.Stats); err != nil {
+		t.Fatal(err)
+	}
+	audit.got = nil
+	if res, err := e.svc.collect(context.Background(), r); err != nil || res.Stats["blobs_deleted"] != int64(2) || len(audit.got) != 1 {
+		t.Errorf("重新执行 = %+v %v，日志 %+v", res, err, audit.got)
+	}
+}
+
+// 两次回收之间又被引用、又放掉的，从放掉以后重新算满 24 小时：换头像、分块上传、秒传都一样。
+func TestCollectReused(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	conv := e.group(t, map[int64]string{1: "active"})
+	data := randBytes(3000)
+	e.putBlob(t, data)
+	free := func() { t.Helper(); e.exec(t, "DELETE FROM files") }
+	gone := func(want int64, name string) {
+		t.Helper()
+		if res := runJob(t, e.svc.collect); res.Stats["blobs_deleted"] != want {
+			t.Errorf("%s：%+v", name, res)
+		}
+	}
+	upload := func() *protocol.UploadSession {
+		t.Helper()
+		up, _, err := e.svc.CreateUpload(ctx, 1, protocol.UploadCreateRequest{Name: "周报.pdf", Size: int64(len(data)), SHA256: hexSum(data), Purpose: "chat", ConvID: conv})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return up
+	}
+	free()
+	gone(0, "刚没有人引用")
+	for name, use := range map[string]func() error{
+		"换头像": func() error { _, err := e.svc.SaveAvatar(ctx, 1, "image/png", data); return err },
+		"分块上传": func() error {
+			up := upload()
+			if _, err := e.put(1, up, data, 0); err != nil {
+				return err
+			}
+			_, err := e.svc.CompleteUpload(ctx, 1, up.UploadID)
+			return err
+		},
+		"秒传": func() error {
+			up := upload()
+			_, err := e.svc.Proof(ctx, 1, up.UploadID, protocol.UploadProofRequest{SHA256: answerFor(up, data)})
+			return err
+		},
+	} {
+		if err := use(); err != nil {
+			t.Fatalf("%s：%v", name, err)
+		}
+		e.exec(t, "DELETE FROM upload_sessions")
+		free()
+		e.now = e.now.Add(24 * time.Hour)
+		gone(0, name+"后又放掉")
+	}
+	e.now = e.now.Add(24 * time.Hour)
+	gone(1, "满 24 小时")
 }

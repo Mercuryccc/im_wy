@@ -399,3 +399,4 @@
 | 安全加固（频率限制核对） | README.md、http/spaces.md、http/notices.md | 逐个接口核对了限额，数值没有变化；去掉“服务端的通用限额”的说法（没有这样的限额） |
 | 安全加固（日志脱敏复查） | README.md | 复查全部服务日志：RabbitMQ 地址写错时不再把地址里的密码写进日志；接口没有变化 |
 | 审查修正（开放平台、登录、操作日志） | http/apps.md、http/notices.md、http/auth.md、http/audit.md | 公告卡片的消息 ID 加上随机部分，被占用时换一个再发；应用图标的版本号只增不减；刷新接口出内部错误时不清除 `im_rt`；查出断裂但锚点写不进文件的校验记录按 `broken` 返回；字段没有变化 |
+| 审查修正（保留期清理） | http/monitor.md、http/convs.md、http/files.md | 清理中途停下时索引照样清、数量不漏记；`retention` 的截止时间取历次最晚的；运行记录的 `stats` 新增 `messages_cleared_before`、`files_cleared_before`；`mention_seq` 所指的消息已过保留期时不出现；回收文件内容的 24 小时从再次没有人引用时重新算 |

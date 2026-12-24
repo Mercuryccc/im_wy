@@ -38,6 +38,10 @@ WHERE id = ?;
 -- name: DeleteUpload :exec
 DELETE FROM upload_sessions WHERE id = ?;
 
+-- name: KeepBlob :exec
+-- 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
+UPDATE blobs SET orphaned_at = NULL WHERE sha256 = ? AND orphaned_at IS NOT NULL;
+
 -- name: GetBlobBySHA :one
 -- 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 SELECT * FROM blobs WHERE sha256 = ? FOR SHARE;
@@ -260,7 +264,7 @@ SELECT id FROM blobs WHERE orphaned_at <= ? ORDER BY orphaned_at LIMIT ?;
 
 -- name: LockOrphan :one
 -- 锁住再查有没有人引用：秒传要先拿共享锁（GetBlobBySHA），所以查过以后不会再有新的引用。
-SELECT size, thumb_blob_id, preview_blob_id, text_blob_id FROM blobs WHERE id = ? FOR UPDATE;
+SELECT size, thumb_blob_id, preview_blob_id, text_blob_id FROM blobs WHERE id = ? AND orphaned_at IS NOT NULL FOR UPDATE;
 
 -- name: BlobUsed :one
 SELECT EXISTS (SELECT 1 FROM files WHERE blob_id = ?) AS used;
