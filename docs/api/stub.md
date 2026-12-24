@@ -559,13 +559,13 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
 | `POST /hooks/robot/{key}` | 检查顺序：地址（群已解散也算不存在）→ 停用 → 全局开关与部门 → IP → 签名（钉钉算法，5 分钟窗口）→ 每分钟 20 条 → 请求体。分三种格式解析：格式对不上返回 `robot_format_mismatch`，不支持的类型返回 `robot_msgtype_unsupported`。@ 按手机号和工号找群里启用状态的成员，最多 20 人，`@all` 和 `isAtAll` 忽略。消息以 `sender_kind: robot` 写进群并推 `msg.push`。响应 `{errcode, errmsg, code?, message_id?}`，`errcode` 等于 HTTP 状态；429 带 `Retry-After`。其他方法返回 405 |
 | `GET /.well-known/openid-configuration`、`/oauth2/jwks` | issuer 等于请求的 `scheme://Host`；JWKS 是当前密钥加上保留期内的旧密钥，带 `Cache-Control: max-age=300` |
-| `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |
-| `POST /oauth2/token` | 支持 `client_secret_basic`、`client_secret_post`，`oidc_public_client` 为 true 时用 none。授权码只能用一次，第二次使用返回 `invalid_grant`，并吊销第一次换出的令牌。返回 `sat_` 访问令牌（10 分钟）和 RS256 真签名的 id_token（含 `at_hash`、`sid`、`auth_time`），带 `Cache-Control: no-store` |
-| `GET`、`POST /oauth2/userinfo` | 按 scope 给声明，只有 openid 时只给 `sub`。令牌无效或用户已停用时返回 401，带 `WWW-Authenticate: Bearer error="invalid_token"` |
+| `GET`、`POST /oauth2/authorize` | 按 sso.md 的「处理结果」表实现：`client_id`、`redirect_uri` 不对时跳 `/login?sso_error=…`；其他参数错误跳回 `redirect_uri?error=…&state=…`；支持 `prompt`（none/login）、`max_age`、`login_hint`、PKCE（只支持 S256）；参数的长度、`code_challenge` 的长度照文档检查，带 `request`、`request_uri` 时报不支持。有会话且在范围内时直接签发 5 分钟的授权码；否则暂存登录请求（10 分钟），跳 `/login?sso_req=sr_…` |
+| `POST /oauth2/token` | 和发现文档、JWKS、userinfo 一样，给“没有后端”的应用登记的来源返回跨源响应头，也响应预检。支持 `client_secret_basic`、`client_secret_post`，`oidc_public_client` 为 true 时用 none。授权码只能用一次，第二次使用返回 `invalid_grant`，并吊销第一次换出的令牌；签发它的会话已经结束，或者申请时没带 `code_challenge` 却带了 `code_verifier` 的，也是 `invalid_grant`。用 Basic 认证失败时带 `WWW-Authenticate: Basic`。返回 `sat_` 访问令牌（10 分钟）和 RS256 真签名的 id_token（含 `at_hash`、`sid`、`auth_time`），带 `Cache-Control: no-store` |
+| `GET`、`POST /oauth2/userinfo` | 按 scope 给声明，只有 openid 时只给 `sub`。令牌无效、应用或用户已停用时返回 401，带 `WWW-Authenticate: Bearer error="invalid_token"` |
 | `GET /cas/login`、`/cas/serviceValidate`、`/cas/p3/serviceValidate` | `service` 去掉查询参数后与回跳地址比较，支持 `renew`、`gateway`；票据 `ST-…` 5 分钟有效，只能校验一次。校验返回 XML，HTTP 200；应用停用或来源 IP 不在白名单返回 `INVALID_SERVICE`。p3 另返回 user_id、name、employee_no、dept 等属性 |
 | `GET /cas/logout` | 结束浏览器的会话，开着单点退出时给登录过的系统各记一条“发送成功”的退出通知。清除 Cookie；`service` 在回跳白名单里就跳过去，否则跳 `/login` |
-| `GET /api/v1/sso/requests/{req_id}` | 返回 `login_required`；浏览器的会话账号不在范围内时返回 `access_denied` 并带 `user`。过期或不存在时 `sso_request_not_found` |
-| `POST /api/v1/sso/login` | 密码校验、失败计数和锁定与聊天登录共用。拒绝情况：注册申请审核中、被退回，账号停用，须先改密码，不在范围（`sso_access_denied`，`details.app_name`），应用已停用。成功时建立会话并下发 `im_sso`；浏览器已有同一账号的会话就沿用，另一个账号的先单点退出。返回 `redirect_url` |
+| `GET /api/v1/sso/requests/{req_id}` | 返回 `login_required`；浏览器的会话账号不在范围内时返回 `access_denied` 并带 `user`。过期、不存在，或者暂存以后回跳地址已从应用的登记里去掉时 `sso_request_not_found` |
+| `POST /api/v1/sso/login` | 登录请求找不到的情况同上一行。密码校验、失败计数和锁定与聊天登录共用。拒绝情况：注册申请审核中、被退回，账号停用，须先改密码，不在范围（`sso_access_denied`，`details.app_name`），应用已停用。成功时建立会话并下发 `im_sso`；浏览器已有同一账号的会话就沿用，另一个账号的先单点退出。返回 `redirect_url` |
 | `GET /sso/workbench` | 按 sso.md 的六步实现：应用无效时跳 `/login?sso_error=app_unavailable`；开关关闭，或登录码无效、过期、`app_id` 不符、IP 不符时，不建会话直接跳 `home_url`。通过后建立会话再跳 `home_url`；带 `Referrer-Policy: no-referrer` |
 | `GET /api/v1/workbench/apps` | 先是公告、文件库、AI 助手三项自带功能，再按登记先后列出当前用户有权登录、有首页地址的启用 SSO 应用；带 `passwordless_enabled` |
 | `POST /api/v1/workbench/apps/{app_id}/login-code` | 检查顺序：开关（`feature_disabled`）→ 每人每分钟 10 次（`rate_limited`）→ 应用和范围（`not_found`）。返回 `wl_` 登录码（60 秒，绑定用户、应用、设备和来源 IP）；`open_url` 为 `<scheme://Host>/sso/workbench?code=…&app_id=…` |
@@ -579,6 +579,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - 管理员的文件类型和单文件上限不检查；撤回时限固定 2 分钟；`purpose: open` 文件的过期清理不做。
 - “人员隐藏”可见性规则不检查。
 - 浏览器端登录聊天不建立 `im_sso` 会话；退出聊天、终端被下线、改密、停用账号都不结束单点登录会话。只有统一登录页和 `/sso/workbench` 会建立会话。
+- `/oauth2/authorize` 不认 `id_token_hint`，所以不会因为换了别人登录而跳回 `login_required`；没有打开授权入口的频率限制。
 - 工作台公告的角标（`badge`）不给；AI 助手的 `available` 总是 true。
 - lookup 只按“当前是群成员”返回机器人，不记录“曾经在群里”。
 
