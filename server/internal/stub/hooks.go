@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -192,14 +193,14 @@ func hookCheckFields(name, desc, format *string, ips *[]string, fields map[strin
 
 // ---- 群主和群管理员：群机器人 ----
 
-// hookConv 找群和本人的成员记录：会话不存在或不是群聊返回 not_found，不是成员返回 not_member。
+// hookConv 找群和本人的成员记录：会话不存在、不是群聊或已解散返回 not_found，不是成员返回 not_member。
 func (s *Server) hookConv(c *gin.Context) (*conv, *member, *apiError) {
 	id, e := pathID(c, "conv_id")
 	if e != nil {
 		return nil, nil, notFoundMsg("群不存在")
 	}
 	cv := s.convs[id]
-	if cv == nil || cv.typ != protocol.ConvTypeGroup {
+	if cv == nil || cv.dissolved || cv.typ != protocol.ConvTypeGroup {
 		return nil, nil, notFoundMsg("群不存在")
 	}
 	mem := cv.members[s.curUser(c).id]
@@ -439,6 +440,7 @@ func (s *Server) hookPutSettings(c *gin.Context) {
 	fields := map[string]any{}
 	switch req.Scope {
 	case protocol.RobotScopeAll:
+		req.DeptIDs = nil
 	case protocol.RobotScopeDepts:
 		if len(req.DeptIDs) == 0 {
 			fields["dept_ids"] = "required"
@@ -487,15 +489,12 @@ func (s *Server) hookAdminList(c *gin.Context) {
 	}
 	now := s.appNow()
 	var items []protocol.RobotAdminItem
-	for _, r := range s.hookSorted() {
-		if r.deleted || (convID != 0 && r.info.ConvID != convID) || (status != "" && r.info.Status != status) {
+	for _, r := range slices.Backward(s.hookSorted()) { // 新添加的在前
+		cv := s.convs[r.info.ConvID]
+		if r.deleted || cv == nil || cv.dissolved || (convID != 0 && r.info.ConvID != convID) || (status != "" && r.info.Status != status) {
 			continue
 		}
-		ref := protocol.OpenGroupRef{ID: r.info.ConvID}
-		if cv := s.convs[r.info.ConvID]; cv != nil {
-			ref.Name = cv.name
-		}
-		items = append(items, protocol.RobotAdminItem{Robot: hookView(r, true), Conv: ref, TodayCount: hookToday(r, now)})
+		items = append(items, protocol.RobotAdminItem{Robot: hookView(r, true), Conv: protocol.OpenGroupRef{ID: cv.id, Name: cv.name}, TodayCount: hookToday(r, now)})
 	}
 	pg, next, e := page(c, items)
 	if e != nil {
@@ -512,7 +511,9 @@ func (s *Server) hookAdminRobot(c *gin.Context) *hookRobot {
 	id, e := pathID(c, "robot_id")
 	if e == nil {
 		if r := appSt(s).hook.robots[id]; r != nil && !r.deleted {
-			return r
+			if cv := s.convs[r.info.ConvID]; cv != nil && !cv.dissolved {
+				return r
+			}
 		}
 	}
 	reply(c, 0, nil, notFoundMsg("机器人不存在"))
@@ -556,7 +557,7 @@ func (s *Server) hookPush(c *gin.Context) {
 	}
 	// 检查顺序：地址 → 机器人是否停用 → 全局开关与部门 → IP 白名单 → 签名 → 频率 → 请求体。
 	switch {
-	case cv == nil:
+	case cv == nil || cv.dissolved:
 		hookErr(c, notFoundMsg("机器人地址不存在或已重置"))
 		return
 	case r.info.Status != protocol.RobotStatusActive:

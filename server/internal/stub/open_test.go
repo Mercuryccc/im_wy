@@ -315,6 +315,10 @@ func TestOpenContactsAndFiles(t *testing.T) {
 	if res.Items[0].UserID == nil || *res.Items[0].UserID != 17 {
 		t.Fatalf("resolve mobile = %s", mustJSON(res))
 	}
+	res = appWant[protocol.OpenResolveResponse](t, resolve(protocol.OpenIDTypeEmail, []string{" ZhangWei@corp.local ", ""}), http.StatusOK)
+	if res.Items[0].UserID == nil || *res.Items[0].UserID != 17 || res.Items[1].UserID != nil {
+		t.Fatalf("resolve email = %s", mustJSON(res))
+	}
 	openWantErr(t, resolve("name", []string{"x"}), http.StatusBadRequest, protocol.CodeInvalidRequest)
 	openWantErr(t, resolve(protocol.OpenIDTypeEmail, nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
 

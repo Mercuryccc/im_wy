@@ -395,22 +395,15 @@ func openCheckContent(kind string, raw json.RawMessage, fields map[string]any) a
 // openImageMimes 是 image 消息允许的图片类型。
 var openImageMimes = []string{"image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp"}
 
-// openFile 找本应用经 POST /open/v1/files 上传的文件，并绑定到会话：第一次引用时把会话记到文件上，
-// 被别的会话引用时为那个会话复制一条记录。文件不存在或不是本应用上传的返回 nil。
+// openFile 找本应用经 POST /open/v1/files 上传的文件，每次引用都为会话 convID 新建一条记录，所以消息里的 file.id 和 file_id 不同。
+// 文件不存在或不是本应用上传的返回 nil。
 func (s *Server) openFile(a *appRec, id, convID int64, now time.Time) *fileRec {
 	f := s.files[id]
 	if f == nil || f.info.Purpose != protocol.FilePurposeOpen || f.info.UploaderKind != protocol.SenderApp ||
 		f.info.UploaderID != a.info.ID {
 		return nil
 	}
-	switch f.info.ConvID {
-	case 0:
-		f.info.ConvID = convID
-	case convID:
-	default:
-		f = s.addFile(0, f.info.Name, protocol.FilePurposeOpen, protocol.SenderApp, a.info.ID, convID, 0, f.data, now)
-	}
-	return f
+	return s.addFile(0, f.info.Name, protocol.FilePurposeOpen, protocol.SenderApp, a.info.ID, convID, 0, f.data, now)
 }
 
 func openFileRef(f *fileRec) protocol.FileRef {
@@ -483,7 +476,7 @@ func (s *Server) openAppConv(a *appRec, userID int64, now time.Time) *conv {
 // ---- 发消息、撤回、更新卡片 ----
 
 func (s *Server) openSend(c *gin.Context) {
-	x := s.openBegin(c, protocol.OpenCallEventSendUser, "发消息给个人")
+	x := s.openBegin(c, protocol.OpenCallEventSend, "发消息")
 	if !x.auth(protocol.OpenScopeMsgSend) {
 		return
 	}
@@ -491,7 +484,10 @@ func (s *Server) openSend(c *gin.Context) {
 	if !x.readJSON(&req) {
 		return
 	}
-	if req.To.Type == protocol.OpenReceiverGroup {
+	switch req.To.Type {
+	case protocol.OpenReceiverUser:
+		x.event, x.summary = protocol.OpenCallEventSendUser, "发消息给个人"
+	case protocol.OpenReceiverGroup:
 		x.event, x.summary = protocol.OpenCallEventSendGroup, "发消息给群"
 	}
 	if !openRequestIDPattern.MatchString(req.RequestID) {
@@ -533,7 +529,7 @@ func (s *Server) openSend(c *gin.Context) {
 		cv = s.openAppConv(a, u.id, x.now)
 	} else {
 		g := s.convs[req.To.ID]
-		if g == nil || g.typ != protocol.ConvTypeGroup || !slices.Contains(a.info.GroupIDs, g.id) {
+		if g == nil || g.dissolved || g.typ != protocol.ConvTypeGroup || !slices.Contains(a.info.GroupIDs, g.id) {
 			x.fail(fail(http.StatusForbidden, protocol.CodeOpenReceiverNotAllowed, "群不在应用可发消息的群里，或已解散", nil))
 			return
 		}
@@ -769,8 +765,9 @@ func (s *Server) openResolve(c *gin.Context) {
 					break
 				}
 			}
+		case protocol.OpenIDTypeEmail:
+			found = s.adminEmailOwner(strings.TrimSpace(v), 0)
 		}
-		// 示例人员都没有录入邮箱，按邮箱查不到。
 		if s.openVisible(x.app, found) {
 			id := found.id
 			item.UserID = &id
