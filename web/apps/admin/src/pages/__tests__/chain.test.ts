@@ -80,7 +80,7 @@ describe('哈希链校验', () => {
   it('锚点读不到：写明，提醒联系运维；不说没有清理过', async () => {
     chain = { ...chain, latest_anchor: none, anchor_unreadable: true }
     await open(ChainCard)
-    for (const part of ['最近一次锚定读不到', '按保留期清理锚点读不到，无法确定', '锚点文件）读不到了']) expect(pageText().replace(/\s+/g, '')).toContain(part)
+    for (const part of ['最近一次锚定读不到', '按保留期清理锚点文件丢失过，无法确定', '锚点文件）丢失过、读不到']) expect(pageText().replace(/\s+/g, '')).toContain(part)
     expect(pageText()).not.toContain('没有清理过')
   })
 
