@@ -217,6 +217,19 @@ func (s *Service) CancelUpload(ctx context.Context, userID int64, uploadID strin
 	return s.disk.RemoveUpload(id)
 }
 
+// recheck 在完成上传以前再查一次策略和权限，要在开事务以前做：这些检查用别的连接，
+// 事务里再向连接池要一条，同时传完的文件一多就把连接占满、互相等死。
+func (s *Service) recheck(ctx context.Context, userID int64, uploadID string) error {
+	up, err := s.ownUpload(ctx, s.q, userID, uploadID, false)
+	if err != nil {
+		return err
+	}
+	if err := s.checkFile(ctx, up.Purpose, up.Name, up.Size); err != nil {
+		return err
+	}
+	return s.checkTarget(ctx, userID, targetOf(up))
+}
+
 // Proof 是秒传应答（files.md「POST /api/v1/files/uploads/{upload_id}/proof」）：每个会话只有一次机会，
 // 答错时会话转为 uploading；答对时在已有的 blob 上新建文件记录。
 func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req protocol.UploadProofRequest) (
@@ -226,6 +239,7 @@ func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req 
 	}
 	var up db.UploadSession
 	wrong := false
+	denied := s.recheck(ctx, userID, uploadID)
 	err := s.inTxWith(ctx, func(tx *sql.Tx, q *db.Queries) error {
 		var err error
 		if up, err = s.ownUpload(ctx, q, userID, uploadID, true); err != nil {
@@ -242,11 +256,8 @@ func (s *Service) Proof(ctx context.Context, userID int64, uploadID string, req 
 			wrong = true // 挑战作废，转为普通上传；照常提交
 			return q.SetUploadStatus(ctx, db.SetUploadStatusParams{Status: protocol.UploadStatusUploading, ID: up.ID})
 		}
-		if err := s.checkFile(ctx, up.Purpose, up.Name, up.Size); err != nil {
-			return err
-		}
-		if err := s.checkTarget(ctx, userID, targetOf(up)); err != nil {
-			return err
+		if denied != nil {
+			return denied
 		}
 		fileID, err := s.insertFile(ctx, tx, blob.id, up)
 		if err != nil {

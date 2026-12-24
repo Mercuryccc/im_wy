@@ -54,8 +54,11 @@ const (
 	maxLogged = 300
 )
 
-// maskPath 把路径里超过 40 个字符的一段换成 ***：群机器人的地址里带密钥（43 个字符），编号最长的是 36 个字符的 UUID。
+// maskPath 把群机器人地址里的密钥和后面接着的签名换成 ***，别的路径里超过 40 个字符的一段也换掉：编号最长的是 36 个字符的 UUID。
 func maskPath(p string) string {
+	if len(p) > len(HookPrefix) && strings.HasPrefix(p, HookPrefix) {
+		return HookPrefix + masked
+	}
 	parts := strings.Split(p, "/")
 	for i, s := range parts {
 		if len(s) > 40 {
@@ -93,5 +96,5 @@ func recovered(c *gin.Context, reason any) {
 		c.Abort()
 		return
 	}
-	WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+	writeOuter(c, http.StatusInternalServerError, protocol.CodeInternal, "服务器出错了，请稍后再试")
 }

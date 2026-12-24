@@ -19,6 +19,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/httpapi"
 	"im/server/internal/im"
 	"im/server/internal/iprange"
 	"im/server/internal/kv"
@@ -28,7 +29,7 @@ import (
 // 群机器人的 Webhook（docs/api/hooks.md）：往机器人所在的群发一条消息。请求体的解析在 hookbody.go。
 
 const (
-	hookPath   = "/hooks/robot/:key"
+	hookPath   = httpapi.HookPrefix + "*key" // 签名会接在后面，里面有斜杠
 	signWindow = 5 * time.Minute
 	robotPerM  = 20 // 每个机器人每分钟的条数
 )
@@ -71,7 +72,7 @@ var errNoHook = fail(http.StatusNotFound, protocol.CodeNotFound, "地址不存�
 
 // push 按 hooks.md「错误」的顺序检查，然后把消息写进机器人所在的群，返回消息 ID。
 func (s *Service) push(x *push) (id im.MsgID, err error) {
-	if x.robot, err = s.q.RobotByKey(x.ctx, keyHash(x.Param("key"))); errors.Is(err, sql.ErrNoRows) {
+	if x.robot, err = s.q.RobotByKey(x.ctx, keyHash(httpapi.HookKey(x.Request))); errors.Is(err, sql.ErrNoRows) {
 		return id, errNoHook
 	} else if err != nil {
 		return id, err
@@ -84,27 +85,8 @@ func (s *Service) push(x *push) (id im.MsgID, err error) {
 	if x.conv = groups[r.ConvID]; !x.conv.live {
 		return id, errNoHook
 	}
-	if r.DisabledAt.Valid {
-		return id, fail(http.StatusForbidden, protocol.CodeRobotDisabled, "机器人已停用", nil)
-	}
-	if err := s.notBlocked(x.ctx, x.conv); err != nil {
-		return id, err
-	}
-	var ips []string
-	if err := json.Unmarshal(r.IpAllowlist, &ips); err != nil {
-		return id, fmt.Errorf("机器人 %d 的 IP 白名单：%w", r.ID, err)
-	}
-	if len(ips) > 0 && !iprange.Contains(ips, x.ClientIP()) {
-		return id, fail(http.StatusForbidden, protocol.CodeRobotIPNotAllowed, "来源 IP 不在机器人的 IP 白名单里："+x.ClientIP(), nil)
-	}
-	if r.SignSecretEnc.Valid {
-		secret, err := s.Sealer.Open(signAD(r.ID), []byte(r.SignSecretEnc.String))
-		if err != nil {
-			return id, fmt.Errorf("解开机器人 %d 的签名密钥：%w", r.ID, err)
-		}
-		if err := checkSign(string(secret), x.Query("timestamp"), x.Query("sign"), s.Now()); err != nil {
-			return id, err
-		}
+	if err := s.admitPush(x); err != nil {
+		return id, s.deny(&x.call, "hook", r.ID, err)
 	}
 	ok, wait, err := s.Limiter.Window(x.ctx, "hook", strconv.FormatInt(r.ID, 10), kv.Limit{Count: robotPerM, Per: time.Minute}, s.Now())
 	if err != nil {
@@ -141,6 +123,32 @@ func (s *Service) push(x *push) (id im.MsgID, err error) {
 	}
 	m, err := s.Sender.Send(x.ctx, am)
 	return m.ID, err
+}
+
+// admitPush 依次检查机器人是否停用、全局开关与部门、来源 IP 和签名。
+func (s *Service) admitPush(x *push) error {
+	r := x.robot
+	if r.DisabledAt.Valid {
+		return fail(http.StatusForbidden, protocol.CodeRobotDisabled, "机器人已停用", nil)
+	}
+	if err := s.notBlocked(x.ctx, x.conv); err != nil {
+		return err
+	}
+	var ips []string
+	if err := json.Unmarshal(r.IpAllowlist, &ips); err != nil {
+		return fmt.Errorf("机器人 %d 的 IP 白名单：%w", r.ID, err)
+	}
+	if len(ips) > 0 && !iprange.Contains(ips, x.ClientIP()) {
+		return fail(http.StatusForbidden, protocol.CodeRobotIPNotAllowed, "来源 IP 不在机器人的 IP 白名单里："+x.ClientIP(), nil)
+	}
+	if !r.SignSecretEnc.Valid {
+		return nil
+	}
+	secret, err := s.Sealer.Open(signAD(r.ID), []byte(r.SignSecretEnc.String))
+	if err != nil {
+		return fmt.Errorf("解开机器人 %d 的签名密钥：%w", r.ID, err)
+	}
+	return checkSign(string(secret), x.Query("timestamp"), x.Query("sign"), s.Now())
 }
 
 // checkSign 按钉钉加签的算法检查：Base64(HMAC-SHA256(密钥, timestamp + "\n" + 密钥))，timestamp 是毫秒。

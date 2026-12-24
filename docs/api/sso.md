@@ -141,6 +141,7 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 
 - 响应带 `Cache-Control: max-age=300`；接入系统遇到不认识的 `kid` 时应重新拉取。
 - 内部错误（例如解不开签名密钥）：HTTP 500，`{"error": "server_error", …}`。
+- `/oauth2/`、`/.well-known/` 下没有的路径和不支持的方法：HTTP 404，`{"error": "invalid_request", "error_description": "接口不存在"}`。
 
 ### GET、POST /oauth2/authorize
 

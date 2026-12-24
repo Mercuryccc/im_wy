@@ -60,6 +60,25 @@ func TestCreateApp(t *testing.T) {
 	e.call(t, "POST", "", `{"name":"`+strings.Repeat("长", maxBodyBytes/3)+`"}`, 413, nil)
 }
 
+// 事务里不再向连接池要第二条连接：同时来的请求一多，那样会把连接占满、互相等死。
+func TestOneConnection(t *testing.T) {
+	e := newEnv(t)
+	e.conn.SetMaxOpenConns(1)
+	app, _ := e.register(t, inspect)
+	one := fmt.Sprintf("/%d", app.App.ID)
+	e.call(t, "PATCH", one, `{"visible_scope":{"dept_ids":[4],"user_ids":[21]},"group_ids":[1031]}`, 200, nil)
+	e.call(t, "POST", one+"/rotate-secret", "", 200, nil)
+	e.call(t, "POST", one+"/disable", "", 200, nil)
+	made, path := e.robot(t, `{"name":"告警机器人","format":"wecom"}`)
+	robot := fmt.Sprintf("/%d", made.Robot.ID)
+	e.as(t, wang, "PATCH", alarmRobots+robot, `{"desc":"值班"}`, 200, nil)
+	e.as(t, wang, "POST", alarmRobots+robot+"/reset-key", "", 200, nil)
+	e.hook(t, path, pushText, 404, "not_found")
+	e.as(t, li, "POST", adminRobots+robot+"/disable", "", 200, nil)
+	e.as(t, li, "POST", adminRobots+robot+"/enable", "", 200, nil)
+	e.as(t, wang, "DELETE", alarmRobots+robot, "", 204, nil)
+}
+
 func TestCreateAppInvalid(t *testing.T) {
 	e := newEnv(t)
 	for body, want := range map[string]string{

@@ -52,12 +52,7 @@ func newRouter(limit time.Duration, register ...func(*gin.Engine)) *gin.Engine {
 		fn(r)
 	}
 
-	r.NoRoute(func(c *gin.Context) {
-		WriteError(c, http.StatusNotFound, protocol.Error{
-			Code: protocol.CodeNotFound,
-			Msg:  "接口不存在",
-		})
-	})
+	r.NoRoute(func(c *gin.Context) { writeOuter(c, http.StatusNotFound, protocol.CodeNotFound, "接口不存在") })
 	return r
 }
 

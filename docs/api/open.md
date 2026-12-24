@@ -73,7 +73,7 @@
 | `scope_required` | 403 | 应用没有这个接口需要的权限范围；`msg` 写出缺的权限，如“缺少权限 msg:send” |
 | `receiver_not_allowed` | 403 | 接收人不存在、已停用或不在应用的可见范围内；或群不在应用可发消息的群里、已解散 |
 | `recall_expired` | 403 | 超过撤回时限 |
-| `not_found` | 404 | 消息、文件、人员不存在，或不属于本应用、不在可见范围内 |
+| `not_found` | 404 | 消息、文件、人员不存在，或不属于本应用、不在可见范围内；接口的路径或方法写错了也是它（`msg` 为“接口不存在”） |
 | `message_recalled` | 409 | 卡片消息已撤回，不能再更新 |
 | `payload_too_large` | 413 | 请求体超过上限 |
 | `file_too_large` | 413 | 文件超过上传上限 |
@@ -507,6 +507,7 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 | 限制 | 默认值 | 超出时 |
 | --- | --- | --- |
 | 每个应用的请求数（全部 `/open/v1` 接口，含换令牌） | 每秒 50 次 | `rate_limited` |
+| 因为应用停用、来源 IP 不在白名单、缺权限而被拒绝的请求，同一个应用、同一个来源 IP | 每秒 50 次，和上一行分开计 | `rate_limited`，不再返回原来的错误码 |
 | 同一个人收到同一应用的消息 | 每分钟 20 条 | `receiver_rate_limited` |
 | 同一个群收到同一应用的消息 | 每分钟 20 条（把群当作一个接收方，不按成员逐人计数） | `receiver_rate_limited` |
 
@@ -548,7 +549,7 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 | 换 user_id | `open.contact.resolve` |
 | 上传文件 | `open.file.upload` |
 
-- 日志删不掉，而有些失败可以无限地造出来，所以 `invalid_credentials`、`rate_limited`、`receiver_rate_limited` 三种，同一应用、同一接口、同一来源 IP（和同一接收方）1 分钟内只写一条。
+- 日志删不掉，而有些失败可以无限地造出来，所以 `invalid_credentials`、`rate_limited`、`receiver_rate_limited`、`app_disabled`、`ip_not_allowed`、`scope_required` 这几种，同一应用、同一接口、同一来源 IP（和同一接收方）1 分钟内只写一条。
 - 认不出是哪个应用的请求（令牌无效、过期，`app_id` 不存在）没有“谁”可记，不写操作日志，只在服务器的访问日志里。
 - 系统管理员在后台“应用与机器人 · 调用记录”看最近 90 天的调用摘要（[http/apps.md](http/apps.md#get-apiv1adminappscalls)）；完整记录在操作日志页查（[http/audit.md](http/audit.md)），也由系统管理员查看。
 

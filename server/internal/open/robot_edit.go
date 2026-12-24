@@ -18,6 +18,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/httpapi"
 	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
@@ -137,22 +138,12 @@ func (s *Service) inGroup(ctx context.Context, who Actor, convID int64, fn func(
 
 // lockGroup 在一个事务里锁住群再执行 fn；群不存在时照样执行，由 fn 报错。
 func (s *Service) lockGroup(ctx context.Context, convID int64, fn func(t *Service) error) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("开始事务：%w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	t := &Service{Config: s.Config, q: s.q.WithTx(tx)}
-	if _, err := t.q.LockConv(ctx, convID); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err := fn(t); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("提交事务：%w", err)
-	}
-	return nil
+	return s.inTx(ctx, func(t *Service) error {
+		if _, err := t.q.LockConv(ctx, convID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return fn(t)
+	})
 }
 
 // recordRobot 写一条管理机器人的日志；log.summary 是动作的中文名，conv 是群名。
@@ -163,7 +154,7 @@ func (s *Service) recordRobot(ctx context.Context, who Actor, role string, log e
 		TargetLabel: r.Name, Summary: fmt.Sprintf("%s群机器人 %s（%s）", log.summary, r.Name, conv), Detail: detail})
 }
 
-func hookURL(base, key string) string { return base + "/hooks/robot/" + key }
+func hookURL(base, key string) string { return base + httpapi.HookPrefix + key }
 
 // randomKey 是 Webhook 地址里的一段：32 字节随机数，43 个字符。
 func randomKey() string {

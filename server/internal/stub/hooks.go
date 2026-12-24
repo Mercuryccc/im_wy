@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/httpapi"
 	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
@@ -89,9 +90,9 @@ func hookRoutes(s *Server, pub, authed *gin.RouterGroup) {
 	authed.POST("/api/v1/convs/:conv_id/robots/:robot_id/reset-key", s.hookResetKey)
 	authed.POST("/api/v1/convs/:conv_id/robots/:robot_id/reset-sign-secret", s.hookResetSign)
 
-	pub.POST("/hooks/robot/:key", s.hookPush)
+	pub.POST(httpapi.HookPrefix+"*key", s.hookPush)
 	for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
-		pub.Handle(m, "/hooks/robot/:key", hookMethodNotAllowed)
+		pub.Handle(m, httpapi.HookPrefix+"*key", hookMethodNotAllowed)
 	}
 }
 
@@ -547,7 +548,7 @@ func hookMethodNotAllowed(c *gin.Context) {
 func (s *Server) hookPush(c *gin.Context) {
 	st := appSt(s)
 	now := s.appNow()
-	r := st.hook.keys[appHash(c.Param("key"))]
+	r := st.hook.keys[appHash(httpapi.HookKey(c.Request))]
 	var cv *conv
 	if r != nil && !r.deleted {
 		cv = s.convs[r.info.ConvID]

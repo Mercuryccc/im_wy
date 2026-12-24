@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -111,6 +112,30 @@ func TestToken(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(e.audits); strings.Contains(string(raw), "sk_") || strings.Contains(string(raw), "oat_") {
 		t.Errorf("日志里有凭证或令牌：%s", raw)
+	}
+}
+
+// 停用、来源 IP 不对、缺权限的请求也有次数上限，和正常请求分开、按来源 IP 计；同样的日志一分钟只写一条。
+func TestDeniedLimited(t *testing.T) {
+	for change, code := range map[string]string{`{"ip_allowlist":["10.10.3.0/24"]}`: "ip_not_allowed", `{"scopes":["file:upload"],"group_ids":[]}`: "scope_required", "": "app_disabled"} {
+		e := newEnv(t)
+		_, token := e.register(t, inspect)
+		if change != "" {
+			e.call(t, "PATCH", "/1001", change, 200, nil)
+		} else {
+			e.call(t, "POST", "/1001/disable", "", 200, nil)
+		}
+		e.audits, e.hits = nil, map[string]int{}
+		for i := range openPerSec + 10 {
+			if i < openPerSec {
+				e.open(t, "POST", "/messages", token, `{}`, 403, code, nil)
+			} else if w := e.open(t, "POST", "/messages", token, `{}`, 429, "rate_limited", nil); w.Header().Get("Retry-After") != "1" {
+				t.Errorf("Retry-After = %q", w.Header().Get("Retry-After"))
+			}
+		}
+		if want := map[string]int{"open.denied 1001:10.10.2.15": openPerSec + 10}; len(e.audits) != 2 || !maps.Equal(e.hits, want) {
+			t.Errorf("%s：写了 %d 条日志，计数 %v", code, len(e.audits), e.hits)
+		}
 	}
 }
 

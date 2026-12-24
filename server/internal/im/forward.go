@@ -22,6 +22,7 @@ import (
 const (
 	forwardTTL     = 24 * time.Hour // 同一请求 ID 24 小时内只执行一次
 	recordTitleMax = 64             // 聊天记录标题最多 64 字
+	searchTextMax  = 60000          // 检索文字的字节数：content_text 列最多 65535
 )
 
 // limitForward 是每人每分钟 20 次。
@@ -288,7 +289,9 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 		texts = append(texts, line)
 	}
 	content, err := json.Marshal(rec)
-	return []Message{{Kind: protocol.MsgKindChatRecord, Content: content, ContentText: strings.Join(texts, "\n")}}, err
+	search := strings.Join(texts, "\n")
+	search = strings.ToValidUTF8(search[:min(len(search), searchTextMax)], "") // 截在完整的字符处
+	return []Message{{Kind: protocol.MsgKindChatRecord, Content: content, ContentText: search}}, err
 }
 
 // forwardTo 按 msg.send 的规则检查本人能不能在目标会话发言，再在一个事务里写入 tmpl，推给目标会话的成员（含本人的全部终端）。

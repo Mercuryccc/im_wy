@@ -130,7 +130,7 @@
   - `code`：错误码，客户端只按它判断；
   - `msg`：可以直接展示给用户的中文短句，客户端不解析它；
   - `details`：可选，放展示或处理需要的数据。
-- 开放接口 `/open/v1` 的失败格式不同，为 `{code, msg, request_id}`，见 [open.md](open.md)。
+- 给接入系统和脚本调的接口，失败格式不同：开放接口 `/open/v1` 为 `{code, msg, request_id}`（[open.md](open.md)），群机器人 `/hooks/robot` 为 `{errcode, errmsg, code}`（[hooks.md](hooks.md)），单点登录 `/oauth2`、`/.well-known` 为 `{error, error_description}`（[sso.md](sso.md)）。这些前缀下不存在的路径和服务端内部错误也用各自的格式。
 - 缓存：`/api/` 下的响应默认带 `Cache-Control: no-store`（含错误响应）；能缓存的（头像、应用图标、安装包等）在各自的文档里写明。
 - 未知字段：服务端忽略请求里的未知字段；客户端忽略响应里的未知字段，以便服务端新增字段时不破坏旧客户端。
 
@@ -438,3 +438,4 @@
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（最近登录） | http/apps.md、sso.md | 实现 `GET /api/v1/admin/sso/logins`；写明退出通知的几次尝试合并成一条、`result` 还会是统一登录页的几个错误码、`logout` 什么时候有应用 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（调用记录和立即重发） | http/apps.md | 调用记录加上单点登录和单点退出通知，“立即重发”可用；写明这两类记录的 `result`、`error_code`、`can_retry` 怎么取，重发就是重新投递死信 |
 | 工作台 · 工作台应用列表与免密打开（接入系统和登录码） | http/workbench.md、http/audit.md | 工作台列出当前用户能登录的接入系统，实现 `POST /api/v1/workbench/apps/{app_id}/login-code`；写明检查顺序和 `open_url` 用哪个主机名 |
+| 审查修正（开放平台与统一认证的复核，一） | open.md、hooks.md、sso.md、README.md、http/convs.md | 被停用、来源 IP 不对、缺权限的开放接口请求和没通过检查的机器人推送另计每秒 50 次，日志 1 分钟合并一条；群机器人地址后面直接接 `&timestamp=…&sign=…` 也认；开放接口、群机器人、单点登录的地址写错和内部错误用各自的格式；合并转发的检索文字截到 60000 字节 |

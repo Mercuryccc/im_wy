@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,44 @@ func TestHookFormats(t *testing.T) {
 	}
 }
 
+// 钉钉的加签脚本把 &timestamp=…&sign=… 直接接在地址后面；签名没编码、里面有斜杠也认得。没开签名的带了也不校验。
+func TestHookSignAppended(t *testing.T) {
+	e := newEnv(t)
+	made, path := e.robot(t, `{"name":"告警机器人","format":"wecom","sign_enabled":true}`)
+	seen := map[bool]bool{}
+	for i := 0; len(seen) < 2; i++ {
+		ts, secret := strconv.FormatInt(e.now.UnixMilli()+int64(i), 10), made.Credentials.SignSecret
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(ts + "\n" + secret))
+		sign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+		if slash := strings.Contains(sign, "/"); !seen[slash] {
+			seen[slash] = true
+			e.hook(t, path+"&timestamp="+ts+"&sign="+url.QueryEscape(sign), pushText, 200, "")
+			e.hook(t, path+"&timestamp="+ts+"&sign="+sign, pushText, 200, "")
+		}
+	}
+	e.hook(t, path+"&timestamp=1&sign=a/b", pushText, 401, "robot_timestamp_expired")
+	_, plain := e.robot(t, `{"name":"构建通知","format":"wecom"}`)
+	e.hook(t, plain+"&timestamp=1&sign=a/b", pushText, 200, "")
+}
+
+// 签名不对之类的请求不占每分钟 20 条，另有每秒的上限。
+func TestHookDeniedLimited(t *testing.T) {
+	e := newEnv(t)
+	made, path := e.robot(t, `{"name":"告警机器人","format":"wecom","sign_enabled":true}`)
+	e.hits, e.audits = map[string]int{}, nil
+	for i := range openPerSec + 10 {
+		if i < openPerSec {
+			e.hook(t, path, pushText, 401, "robot_sign_invalid")
+		} else {
+			e.hook(t, path, pushText, 429, "rate_limited")
+		}
+	}
+	if key := fmt.Sprintf("hook.denied %d:10.10.2.15", made.Robot.ID); len(e.audits) != 2 || len(e.hits) != 1 || e.hits[key] != openPerSec+10 || len(e.counted) != 0 {
+		t.Errorf("写了 %d 条日志，计数 %v %v", len(e.audits), e.hits, e.counted)
+	}
+}
+
 func TestHookChecks(t *testing.T) {
 	e := newEnv(t)
 	made, path := e.robot(t, `{"name":"告警机器人","format":"wecom","sign_enabled":true,"ip_allowlist":["10.10.2.0/24"]}`)
@@ -173,7 +212,7 @@ func TestHookChecks(t *testing.T) {
 	e.exec(t, "UPDATE conversation_members SET status = 'dissolved' WHERE conv_id = ?", alarm)
 	e.hook(t, path, pushText, 404, "not_found")
 	w := httptest.NewRecorder()
-	if e.h.ServeHTTP(w, httptest.NewRequest("GET", path, nil)); w.Code != 405 || w.Header().Get("Allow") != "POST" || !strings.Contains(w.Body.String(), `"errcode":405`) {
+	if e.h.ServeHTTP(w, httptest.NewRequest("GET", path+"&sign=a/b", nil)); w.Code != 405 || w.Header().Get("Allow") != "POST" || !strings.Contains(w.Body.String(), `"errcode":405`) {
 		t.Errorf("GET = %d %s", w.Code, w.Body)
 	}
 }

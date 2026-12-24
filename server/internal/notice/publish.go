@@ -88,6 +88,12 @@ func (s *Service) Publish(ctx context.Context, a Actor, req protocol.NoticeCreat
 func (s *Service) finish(ctx context.Context, a Actor, p *publisher, id, draftID int64) (*protocol.NoticeDetail, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
+	select {
+	case s.publishing <- struct{}{}:
+		defer func() { <-s.publishing }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	var n db.Announcement
 	var users []int64
 	err := s.inTx(ctx, func(_ *sql.Tx, q *db.Queries) error {
