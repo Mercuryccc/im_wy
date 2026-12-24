@@ -492,3 +492,4 @@
 | AI 助手 | http/ai.md、http/monitor.md | 发往公网的请求接上脱敏和留存：新表 `ai_public_logs`（迁移 000068），保留期清理时一起删，`stats` 有了 `ai_logs_deleted`；写明先留存再发出。接口没有变 |
 | AI 助手 | http/ai.md | 实现开启、关闭公网总开关；写明关闭时排队和还没有发出的重新选模型。接口没有变 |
 | AI 助手 | http/ai.md | 实现用量统计；写明请求次数怎么算、没有主部门的归到哪里、翻页固定在第一页的时刻和错误的字段说明。接口没有变 |
+| AI 助手 | http/ai.md、http/monitor.md | 实现用量导出，写明文件名和列。保留期清理时一起删调用记录，`stats` 有了 `ai_usage_deleted`。接口没有变 |

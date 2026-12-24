@@ -286,6 +286,24 @@ func (q *Queries) DeleteAIPublicLogs(ctx context.Context, arg DeleteAIPublicLogs
 	return result.RowsAffected()
 }
 
+const deleteAIUsage = `-- name: DeleteAIUsage :execrows
+DELETE FROM ai_usage WHERE created_at < ? ORDER BY created_at LIMIT ?
+`
+
+type DeleteAIUsageParams struct {
+	CreatedAt time.Time
+	Limit     int32
+}
+
+// 保留期清理用，从最早的删起。
+func (q *Queries) DeleteAIUsage(ctx context.Context, arg DeleteAIUsageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAIUsage, arg.CreatedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const finishAIPublicLog = `-- name: FinishAIPublicLog :exec
 UPDATE ai_public_logs SET response = ? WHERE usage_id = ?
 `

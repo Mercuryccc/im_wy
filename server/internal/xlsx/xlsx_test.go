@@ -33,6 +33,16 @@ func TestWriteThenRead(t *testing.T) {
 	if _, err := b.Rows("别的", 2); !errors.Is(err, ErrFormat) {
 		t.Errorf("没有的工作表 = %v", err)
 	}
+	parts, err := Open(Write(Sheet{Name: "用量", Numbers: []int{1}, Rows: [][]string{{"姓名", "次数"}, {"12", "34"}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := parts.Rows("用量", 10); err != nil || !slices.Equal(rows[0].Cells, []string{"姓名", "次数"}) || !slices.Equal(rows[1].Cells, []string{"12", "34"}) {
+		t.Errorf("有数字的 = %+v %v", rows, err)
+	}
+	if s := (Sheet{Numbers: []int{1}, Rows: [][]string{{"姓名", "次数"}, {"12", "34"}}}).xml(); !strings.Contains(s, `<c r="B2" s="0"><v>34</v></c>`) || strings.Count(s, "inlineStr") != 3 {
+		t.Errorf("数字写成了 %s", s)
+	}
 	if colName(0) != "A" || colName(25) != "Z" || colName(26) != "AA" || colIndex("AB12") != 27 || colIndex("") != -1 {
 		t.Error("列名换算")
 	}

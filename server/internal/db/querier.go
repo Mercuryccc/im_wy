@@ -116,6 +116,8 @@ type Querier interface {
 	DeleteAIProvider(ctx context.Context, id int64) error
 	// 保留期清理用，从最早的删起。
 	DeleteAIPublicLogs(ctx context.Context, arg DeleteAIPublicLogsParams) (int64, error)
+	// 保留期清理用，从最早的删起。
+	DeleteAIUsage(ctx context.Context, arg DeleteAIUsageParams) (int64, error)
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
 	DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error

@@ -77,3 +77,7 @@ SELECT user_id, COUNT(DISTINCT TIMESTAMPDIFF(DAY, sqlc.arg(since), created_at)) 
 FROM ai_usage
 WHERE created_at >= sqlc.arg(since) AND created_at < sqlc.arg(ending) AND quota_hit
 GROUP BY user_id;
+
+-- name: DeleteAIUsage :execrows
+-- 保留期清理用，从最早的删起。
+DELETE FROM ai_usage WHERE created_at < ? ORDER BY created_at LIMIT ?;

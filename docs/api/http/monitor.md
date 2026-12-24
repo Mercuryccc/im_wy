@@ -289,7 +289,7 @@
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |
-| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（删掉的 AI 公网留存条数）、`messages_cleared_before`、`files_cleared_before`（历次清理里最晚的截止时间）；没做完时另有 `unfinished` |
+| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`、`ai_usage_deleted`（删掉的 AI 公网留存、调用记录条数）、`messages_cleared_before`、`files_cleared_before`（历次清理里最晚的截止时间）；没做完时另有 `unfinished` |
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |

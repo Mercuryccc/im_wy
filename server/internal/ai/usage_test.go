@@ -3,12 +3,15 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"im/server/internal/protocol"
+	"im/server/internal/xlsx"
 )
 
 // used 写一条调用记录，输入 in、输出 1；at 是北京时间。
@@ -92,14 +95,51 @@ func TestUsageErrors(t *testing.T) {
 		"usage/overview": `{"fields":{"from":"required","to":"required"}}`,
 		"usage/daily?from=2027-1-1&to=2027-02-30":                                 `{"fields":{"from":"invalid","to":"invalid"}}`,
 		"usage/daily?from=2027-01-02&to=2027-01-01":                               `{"fields":{"to":"before_from"}}`,
-		"usage?from=2026-01-01&to=2027-01-03&group_by=day":                        `{"fields":{"group_by":"invalid","to":"out_of_range"}}`,
+		"usage/export?from=2026-01-01&to=2027-01-03&group_by=day":                 `{"fields":{"group_by":"invalid","to":"out_of_range"}}`,
 		"usage?from=2026-01-01&to=2027-01-02&group_by=user&limit=201&cursor=eyJ9": `{"fields":{"cursor":"invalid","limit":"out_of_range"}}`,
 		"usage?from=2026-01-01&to=2027-01-02&group_by=user&limit=x":               `{"fields":{"limit":"invalid"}}`,
 	} {
 		e.api(t, "GET", "/"+q, "", "invalid_request "+want, nil)
 	}
-	for _, path := range []string{"usage?from=2026-01-01&to=2027-01-02&group_by=user", "usage/overview?from=2026-01-01&to=2027-01-02", "usage/daily?from=2026-01-01&to=2027-01-02"} {
+	for _, path := range []string{"usage?from=2026-01-01&to=2027-01-02&group_by=user", "usage/overview?from=2026-01-01&to=2027-01-02", "usage/daily?from=2026-01-01&to=2027-01-02", "usage/export?from=2026-01-01&to=2027-01-02&group_by=user"} {
 		e.api(t, "GET", "/"+path, "", 200, nil)
 		e.call(t, li, "GET", "/api/v1/admin/ai/"+path, "", 403, nil)
+	}
+}
+
+func TestUsageExport(t *testing.T) {
+	e := newEnv(t)
+	pub := e.provider(t, "Vendor", "public", "chat")
+	e.used(t, "01-08 12:00:00.000", li, "kb", pub, "chat", 20, "ok")
+	e.used(t, "01-08 12:00:00.000", li, "kb", 0, "", 0, "blocked+")
+	e.logs()
+	for by, want := range map[string]string{
+		"user":    "人员 [姓名 工号 部门 请求次数 输入 token 输出 token token 合计 发往公网的请求 触达上限人次] [李想 IT0021 开发组 1 20 1 21 1 1]",
+		"dept":    "部门 [部门 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数 触达上限人次] [开发组 1 20 1 21 1 1 1]",
+		"feature": "能力 [能力 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数] [知识库问答 1 20 1 21 1 1]",
+		"model":   "模型 [提供方 类型 模型 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数] [Vendor 公网 chat 1 20 1 21 1 1]",
+	} {
+		r := httptest.NewRequest("GET", "/api/v1/admin/ai/usage/export?from=2027-01-01&to=2027-01-31&group_by="+by, nil)
+		r.Header.Set("X-Test-User", strconv.FormatInt(boss, 10))
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		b, err := xlsx.Open(w.Body.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := b.Rows("AI 用量", 10)
+		if err != nil || len(rows) != 2 {
+			t.Fatal(rows, err)
+		}
+		name, _, _ := strings.Cut(want, " ")
+		if got := fmt.Sprint(name, " ", rows[0].Cells, " ", rows[1].Cells); got != want {
+			t.Errorf("%s = %s", by, got)
+		}
+		if got := w.Header().Get("Content-Disposition"); !strings.Contains(got, "-2027-01-01-2027-01-31.xlsx") || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("响应头 = %v", w.Header())
+		}
+		if got := e.logs(); !slices.Equal(got, []string{`ai.usage.export  {"from":"2027-01-01","group_by":"` + by + `","to":"2027-01-31"}`}) {
+			t.Errorf("操作日志 = %q", got)
+		}
 	}
 }

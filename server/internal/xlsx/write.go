@@ -1,5 +1,5 @@
 // Package xlsx 用标准库读写 Excel 工作簿（.xlsx），只做管理后台导入导出要用的部分：
-// 写出文字单元格；读出每个单元格显示的值（公式取保存时的结果，日期换成 YYYY-MM-DD），不管样式、图片和宏。
+// 写出文字和整数单元格；读出每个单元格显示的值（公式取保存时的结果，日期换成 YYYY-MM-DD），不管样式、图片和宏。
 package xlsx
 
 import (
@@ -21,6 +21,8 @@ type Sheet struct {
 	Rows [][]string
 	// Dates 是给人填日期的列（从 0 数）。其他列设成“文本”格式，在 Excel 里填工号 0012、手机号时不会变成数字。
 	Dates []int
+	// Numbers 是写成数字的列（从 0 数），在 Excel 里能求和；除表头外都要是整数。
+	Numbers []int
 }
 
 const (
@@ -49,7 +51,7 @@ func escape(v string) string {
 	return b.String()
 }
 
-// Write 生成工作簿。内容都按文字写，以“=”开头的也不会当成公式。
+// Write 生成工作簿。除了 Numbers 的列，内容都按文字写，以“=”开头的也不会当成公式。
 func Write(sheets ...Sheet) []byte {
 	var types, list, rels strings.Builder
 	parts := [][2]string{}
@@ -99,7 +101,7 @@ func (sh Sheet) xml() string {
 		}
 	}
 	style := func(col int) int {
-		if slices.Contains(sh.Dates, col) {
+		if slices.Contains(sh.Dates, col) || slices.Contains(sh.Numbers, col) {
 			return styleGeneral
 		}
 		return styleText
@@ -118,6 +120,9 @@ func (sh Sheet) xml() string {
 			s := style(i)
 			if r == 0 {
 				s = styleHead
+			} else if slices.Contains(sh.Numbers, i) {
+				fmt.Fprintf(&b, `<c r="%s%d" s="%d"><v>%s</v></c>`, colName(i), r+1, s, escape(v))
+				continue
 			}
 			fmt.Fprintf(&b, `<c r="%s%d" s="%d" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, colName(i), r+1, s, escape(v))
 		}

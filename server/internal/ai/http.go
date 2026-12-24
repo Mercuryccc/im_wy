@@ -14,6 +14,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/xlsx"
 )
 
 const bodyMax = 256 << 10 // JSON 请求体上限
@@ -114,6 +115,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	handle(http.MethodGet, "/usage", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.Usage(ctx, q) }))
 	handle(http.MethodGet, "/usage/overview", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.UsageOverview(ctx, q) }))
 	handle(http.MethodGet, "/usage/daily", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.UsageDaily(ctx, q) }))
+	g.GET("/usage/export", h.exportUsage)
 	handle(http.MethodGet, "/sensitive-words", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.SensitiveWords(c.Request.Context()) })
 	handle(http.MethodPut, "/sensitive-words", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AISensitiveWordsUpdateRequest) (any, error) {
@@ -142,6 +144,22 @@ func usageQuery(c *gin.Context) (q protocol.AIUsageQuery, err error) {
 		err = invalidFields(map[string]string{"limit": "invalid"}) // 只有它不是文字
 	}
 	return q, err
+}
+
+func (h *Handler) exportUsage(c *gin.Context) {
+	q, err := usageQuery(c)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	name, body, err := h.svc.ExportUsage(c.Request.Context(), Actor{UserID: h.user(c).UserID, IP: c.ClientIP()}, q)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.Header("Content-Disposition", httpapi.Attachment(name))
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, xlsx.MIME, body)
 }
 
 // pathID 取路径里的 ID；不是数字时为 0，按不存在处理。
