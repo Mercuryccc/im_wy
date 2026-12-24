@@ -436,3 +436,4 @@
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（后台设置和换密钥） | http/apps.md | 实现 `GET /api/v1/admin/sso`、`PUT …/settings`、`POST …/keys/rotate`；写明设置的四个字段缺一不可、今日次数含没成功的、接入的系统含停用的 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（最近登录） | http/apps.md、sso.md | 实现 `GET /api/v1/admin/sso/logins`；写明退出通知的几次尝试合并成一条、`result` 还会是统一登录页的几个错误码、`logout` 什么时候有应用 |
 | 开放平台与统一认证 · CAS、单点退出与签名密钥（调用记录和立即重发） | http/apps.md | 调用记录加上单点登录和单点退出通知，“立即重发”可用；写明这两类记录的 `result`、`error_code`、`can_retry` 怎么取，重发就是重新投递死信 |
+| 工作台 · 工作台应用列表与免密打开（接入系统和登录码） | http/workbench.md、http/audit.md | 工作台列出当前用户能登录的接入系统，实现 `POST /api/v1/workbench/apps/{app_id}/login-code`；写明检查顺序和 `open_url` 用哪个主机名 |

@@ -50,3 +50,38 @@ func TestSSOApps(t *testing.T) {
 		}
 	}
 }
+
+func TestOnWorkbench(t *testing.T) {
+	e := newEnv(t)
+	add := func(appID, scopes, visible, home, status string) int64 {
+		id := e.insert(t, appID, appID, t0, scopes, visible, "[]")
+		e.exec(t, "UPDATE apps SET sso_protocol = 'oidc', home_url = ?, status = ? WHERE id = ?", home, status, id)
+		return id
+	}
+	const sso, all, home = `["sso:login"]`, `{"all":true,"dept_ids":[],"user_ids":[]}`, "https://test.example.local/"
+	everyone := add("everyone", sso, all, home, "active")
+	add("no-home", sso, all, "", "active")
+	add("off", sso, all, home, "disabled")
+	add("server", `["msg:send"]`, all, home, "active")
+	some := add("some", sso, fmt.Sprintf(`{"all":false,"dept_ids":[],"user_ids":[%d]}`, wang), home, "active")
+	list := func(userID, appID int64) string {
+		t.Helper()
+		got, err := e.svc.OnWorkbench(t.Context(), userID, appID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []int64{}
+		for _, a := range got {
+			ids = append(ids, a.ID)
+		}
+		return fmt.Sprint(ids)
+	}
+	for _, x := range []struct {
+		userID, appID int64
+		want          []int64
+	}{{wang, 0, []int64{everyone, some}}, {li, 0, []int64{everyone}}, {wang, some, []int64{some}}, {li, some, []int64{}}, {li, some - 1, []int64{}}, {li, 999, []int64{}}} {
+		if got := list(x.userID, x.appID); got != fmt.Sprint(x.want) {
+			t.Errorf("%d 的 %d = %s，应为 %v", x.userID, x.appID, got, x.want)
+		}
+	}
+}

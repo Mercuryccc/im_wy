@@ -34,17 +34,18 @@ type WorkbenchCode struct {
 	IP       string `json:"ip"`
 }
 
-// IssueWorkbenchCode 签发登录码，返回它和要打开的路径。能不能签发（开关、范围）由调用方检查。
-func (s *Service) IssueWorkbenchCode(ctx context.Context, v WorkbenchCode) (code, path string, err error) {
+// IssueWorkbenchCode 签发登录码，返回它和要打开的地址，r 是换码的请求。能不能签发（开关、范围）由调用方检查。
+// 地址用签发方的主机名：单点登录的 Cookie 要落在接入系统跳来的那个主机名下。
+func (s *Service) IssueWorkbenchCode(r *http.Request, v WorkbenchCode) (code, openURL string, err error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return "", "", err
 	}
 	code = workbenchCodePrefix + random()
-	if err := s.KV.PutOnce(ctx, workbenchCodeKind, code, string(raw), WorkbenchCodeTTL); err != nil {
+	if err := s.KV.PutOnce(r.Context(), workbenchCodeKind, code, string(raw), WorkbenchCodeTTL); err != nil {
 		return "", "", err
 	}
-	return code, addQuery("/sso/workbench", "code", code, "app_id", strconv.FormatInt(v.AppID, 10)), nil
+	return code, addQuery(s.issuer(r)+"/sso/workbench", "code", code, "app_id", strconv.FormatInt(v.AppID, 10)), nil
 }
 
 func (h *Handler) workbench(c *gin.Context) {

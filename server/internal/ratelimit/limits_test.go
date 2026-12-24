@@ -25,6 +25,7 @@ import (
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/workbench"
 )
 
 // full 当作计数都已经满了（先放行 pass 次），记下最后用的是哪条限额、按什么计数。
@@ -52,6 +53,13 @@ type oneSession struct{ auth.Store }
 func (oneSession) SessionByAccess(context.Context, []byte) (auth.AccessSession, error) {
 	far := time.Now().Add(time.Hour)
 	return auth.AccessSession{UserID: 42, DeviceID: "dv_1", UserStatus: "active", Platform: protocol.PlatformWindows, AccessExpiresAt: far, ExpiresAt: far}, nil
+}
+
+// passwordless 打开了“从工作台免密打开”。
+type passwordless struct{}
+
+func (passwordless) SSOSettings(context.Context) (protocol.SSOSettings, error) {
+	return protocol.SSOSettings{WorkbenchLoginEnabled: true}, nil
 }
 
 // 接口文档写明的限额都接在对应的接口上，超过时返回 429 rate_limited 和 Retry-After，不再往下执行。
@@ -82,11 +90,12 @@ func TestDocumentedLimits(t *testing.T) {
 			return ca.Device{UserID: user(c), DeviceID: device(c), Platform: protocol.PlatformWindows}
 		})
 	clientH := client.NewHandler(nil, nil)
+	workbenchH := workbench.NewHandler(workbench.Config{Settings: passwordless{}, Login: login, User: auth.CurrentPrincipal})
 	var register []func(*gin.Engine)
 	for _, h := range []interface {
 		SetLimiter(*ratelimit.Limiter)
 		Register(*gin.Engine)
-	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH} {
+	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH, workbenchH} {
 		h.SetLimiter(rl)
 		register = append(register, h.Register)
 	}
@@ -128,6 +137,7 @@ func TestDocumentedLimits(t *testing.T) {
 		{"PUT /files/uploads/up_1/chunks/0", "", "同时 6 个 按 " + me},
 		{"GET /search/messages?q=x", "", "5 次 / 1s 按 " + me},
 		{"POST /ca/device-cert", "", "10 次 / 1h0m0s 按 dv_1"},
+		{"POST /workbench/apps/5/login-code", "", "10 次 / 1m0s 按 " + me},
 		{"GET /client/latest?platform=windows", "", "60 次 / 1m0s 按 " + ip},
 		{"GET /client/downloads", "", "60 次 / 1m0s 按 " + ip},
 		{"GET /client/tauri/windows/x86_64/1.0.0", "", "60 次 / 1m0s 按 " + ip},

@@ -97,6 +97,28 @@ func (s *Service) CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int
 	return inScope(snap, &a.VisibleScope, userID), nil
 }
 
+// OnWorkbench 返回这个人工作台上的接入系统，按登记先后：启用、能单点登录、登记了工作台首页，人在可登录范围内。appID 不为 0 时只看这一个。
+func (s *Service) OnWorkbench(ctx context.Context, userID, appID int64) ([]protocol.OpenApp, error) {
+	list, err := s.apps(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	var out []protocol.OpenApp
+	for _, a := range slices.Backward(list) { // apps 是新登记的在前
+		if a.HomeURL == "" || !HasSSO(&a, a.SSOProtocol) {
+			continue
+		}
+		in, err := s.CanSignIn(ctx, &a, userID)
+		if err != nil {
+			return nil, err
+		}
+		if in {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
 // PublicOrigin 报告 origin（浏览器的 Origin 请求头）是不是某个启用中的 OIDC 公开客户端的来源，也就是它登记的回跳地址所在的网站。
 func (s *Service) PublicOrigin(ctx context.Context, origin string) (bool, error) {
 	list, err := s.apps(ctx, 0)
