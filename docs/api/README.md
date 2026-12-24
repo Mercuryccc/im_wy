@@ -463,3 +463,4 @@
 | 开放平台 | [open.md](open.md) | 新增 Python、curl、Java 和群机器人的示例 `open/examples/`。接口没有变 |
 | AI 助手 | http/ai.md | 后台的 AI 设置（额度、排队、上下文、出网代理）已实现；补充 `proxy_url` 的写法 |
 | AI 助手 | http/ai.md | 模型提供方的表和列表已实现；接口没有变 |
+| AI 助手 | http/ai.md | 添加、修改、删除模型提供方已实现；写明 `base_url`、`api_key`、`models` 的限制 |

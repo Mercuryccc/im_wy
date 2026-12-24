@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：`GET`、`PUT /api/v1/admin/ai/settings` 和 `GET /api/v1/admin/ai/providers` 已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改和删除已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -782,9 +782,9 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | --- | --- | --- | --- |
 | `name` | string | 是 | 最多 32 字，不能重名 |
 | `kind` | string | 是 | `intranet` 或 `public`；建立后不能改 |
-| `base_url` | string | 是 | 公网提供方必须是 `https`；内网平台可以是 `http` 或 `https` |
-| `api_key` | string | 否 | 密钥；内网平台不要求密钥时可不填。服务端用主密钥加密保存 |
-| `models` | string[] | 是 | 至少 1 个 |
+| `base_url` | string | 是 | 公网提供方必须是 `https`；内网平台可以是 `http` 或 `https`。`/chat/completions` 接在它后面；不能带用户名、口令和参数 |
+| `api_key` | string | 否 | 密钥；内网平台不要求密钥时可不填。服务端用主密钥加密保存。只能是可打印的 ASCII 字符，中间不能有空格，最多 1024 个字符；不足 12 个字符时掩码只显示 `••••` |
+| `models` | string[] | 是 | 1 到 100 个，不能重复；每个最多 128 字 |
 | `max_concurrency` | number | 是 | 1 到 256 |
 | `timeout_s` | number | 否 | 5 到 120，默认 30 |
 | `use_proxy` | boolean | 否 | 只能用于公网提供方，且须先在设置里填出网代理 |
@@ -796,7 +796,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 #### PATCH /api/v1/admin/ai/providers/{id}
 
-只改请求里出现的字段（`AIProviderUpdateRequest`）：`name`、`base_url`、`api_key`（不出现表示不改，空字符串表示清除）、`models`（整体替换）、`max_concurrency`、`timeout_s`、`use_proxy`、`enabled`。`kind` 不能改，需要换类型时删除后重建。
+只改请求里出现的字段（`AIProviderUpdateRequest`）：`name`、`base_url`、`api_key`（不出现表示不改，空字符串表示清除）、`models`（整体替换）、`max_concurrency`、`timeout_s`、`use_proxy`、`enabled`。`kind` 不能改，需要换类型时删除后重建。改了地址而没带 `api_key` 时，原来的密钥继续用。
 
 响应 200：修改后的提供方。
 

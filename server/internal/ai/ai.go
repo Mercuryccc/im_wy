@@ -5,6 +5,7 @@ package ai
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -59,6 +60,8 @@ func New(c Config) *Service {
 	return &Service{Config: c, q: db.New(c.DB)}
 }
 
+func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
+
 // Actor 是操作的系统管理员。
 type Actor struct {
 	UserID int64
@@ -92,4 +95,26 @@ func userRef(snap *org.Snapshot, id int64) *protocol.UserRef {
 		v.DisplayName = u.DisplayName
 	}
 	return v
+}
+
+// locked 在一个事务里锁住全部提供方再执行 fn，同时来的修改依次进行。
+// fn 里只用 q 读写，组织数据在开事务以前取好（事务里再要一条连接，请求一多就互相等死）。
+func (s *Service) locked(ctx context.Context, fn func(q *db.Queries, list []db.AiProvider) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("开始事务：%w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	list, err := q.LockAIProviders(ctx)
+	if err != nil {
+		return err
+	}
+	if err := fn(q, list); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("提交事务：%w", err)
+	}
+	return nil
 }
