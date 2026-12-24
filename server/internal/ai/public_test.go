@@ -260,6 +260,25 @@ func TestPublicTest(t *testing.T) {
 	}
 }
 
+// 没有找到片段时不调用模型，标的也是本来会用的：问题命中敏感词时是内网的。
+func TestSensitiveNoPassages(t *testing.T) {
+	e := newKBEnv(t)
+	pub := e.vendor(t, newModel(t, says("外")))
+	e.setRoute(t, "kb", ref{pub, "chat"}.id(), ref{e.first, "big"}.id(), `,"public_scope":"all"`)
+	e.setPublic(t, true)
+	e.words(t, `"代号"`)
+	e.find.found = nil
+	for question, want := range map[string]string{"代号是什么": "big", "油费": "chat"} {
+		v := e.post(t, `{"file_id":11,"question":"`+question+`"}`, 200)
+		e.frames.until(t, "done")
+		e.idle(t)
+		var k protocol.AITask
+		if e.call(t, li, "GET", "/api/v1/ai/tasks/"+v.TaskID, "", 200, &k); k.Text != kbNone || k.AI == nil || k.AI.Model.Name != want {
+			t.Errorf("%s = %q %+v", question, k.Text, k.AI)
+		}
+	}
+}
+
 func TestPublicSwitch(t *testing.T) {
 	e := newEnv(t)
 	change := func(path, body string) string {
