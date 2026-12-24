@@ -170,7 +170,7 @@ func TestCallsSSO(t *testing.T) {
 	}
 	e.call(t, "POST", "/calls/999/retry", "", 404, nil)
 
-	// 重发之后任务的次数从 1 重新数，仍合并在原来那条里；又用尽了可以再重发
+	// 重发之后仍合并在原来那条里，次数接着数；又用尽了可以再重发
 	check := func(result string, attempts int, canRetry bool) {
 		t.Helper()
 		e.call(t, "GET", fmt.Sprintf("/calls?app_id=%d", app), "", 200, &got)
@@ -178,9 +178,9 @@ func TestCallsSSO(t *testing.T) {
 			t.Errorf("重发之后 = 共 %d 条，%+v", got.Total, v)
 		}
 	}
-	notice(3, 1, "notify_retrying")
+	notice(3, 3, "notify_retrying")
 	check("retrying", 3, false)
-	notice(3, 2, "notify_failed")
+	notice(3, 4, "notify_failed")
 	dead(3, "pending")
 	check("failed", 4, true)
 }
