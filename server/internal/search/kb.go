@@ -119,19 +119,19 @@ func WholeCut(r []rune, n int) int {
 	return n
 }
 
-// joined 报告从 r[i] 前面切开会不会切断一串。spaced 时，隔着空白、逗号的两个数字也算一串，如 138 0000 0000、12,000。
+// joined 报告从 r[i] 前面切开会不会切断一串。spaced 时，隔着一两个空白、逗号的两个数字也算一串，如 138 0000 0000、12,000。
 func joined(r []rune, i int, spaced bool) bool {
 	a, b := i-1, i
 	if spaced {
 		gap := func(c rune) bool { return c == ',' || unicode.IsSpace(c) }
-		for a > 0 && gap(r[a]) {
+		for a > max(0, i-3) && gap(r[a]) {
 			a--
 		}
-		for b < len(r)-1 && gap(r[b]) {
+		for b < min(len(r)-1, i+2) && gap(r[b]) {
 			b++
 		}
 		if b-a > 1 {
-			return unicode.IsDigit(r[a]) && unicode.IsDigit(r[b])
+			return b-a <= 3 && unicode.IsDigit(r[a]) && unicode.IsDigit(r[b])
 		}
 	}
 	in := func(c rune) bool {
