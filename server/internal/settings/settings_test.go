@@ -98,7 +98,7 @@ func TestStore(t *testing.T) {
 	if v, err := s.LoginSettings(ctx); err != nil || !reflect.DeepEqual(v, auth.DefaultLoginSettings()) {
 		t.Fatalf("没存过时 = %+v，%v，应为默认值", v, err)
 	}
-	if v, err := s.SSOSettings(ctx); err != nil || v.SessionTTL != 28800 || v.IdleTimeout != 7200 || !v.SLOEnabled || !v.WorkbenchLoginEnabled {
+	if v, err := s.SSOSettings(ctx, s.q); err != nil || v.SessionTTL != 28800 || v.IdleTimeout != 7200 || !v.SLOEnabled || !v.WorkbenchLoginEnabled {
 		t.Errorf("统一认证默认 = %+v，%v", v, err)
 	}
 	next := DefaultMessages()

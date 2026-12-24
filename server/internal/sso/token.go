@@ -18,7 +18,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
-	"im/server/internal/iprange"
 	"im/server/internal/open"
 	"im/server/internal/protocol"
 )
@@ -107,7 +106,7 @@ func (s *Service) admit(ctx context.Context, app *protocol.OpenApp, secret, ip s
 			return err
 		case !ok:
 			return no("client_secret 不对")
-		case !iprange.Contains(app.IPAllowlist, ip):
+		case !auth.IPAllowed(app.IPAllowlist, ip): // 没填就不限
 			return no("来源 IP 不在应用的 IP 白名单里")
 		}
 	}

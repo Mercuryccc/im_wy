@@ -431,3 +431,4 @@
 | 开放平台与统一认证 · OIDC 身份提供（换令牌和用户信息） | sso.md | 实现 `/oauth2/token`、`/oauth2/userinfo`；写明授权码取出即作废、会话已结束或账号已停用时返回 `invalid_grant`、应用停用后访问令牌失效，以及 `sso.code_exchange` 的合并规则 |
 | 开放平台与统一认证 · OIDC 身份提供（和聊天登录联动） | sso.md、http/auth.md | 浏览器端登录聊天建立单点登录会话，退出、下线、改密、停用、擦除时结束；写明 `sso.logout` 的写法 |
 | 开放平台与统一认证 · OIDC 身份提供（工作台打开、跨源和定时清理） | sso.md | 实现 `/sso/workbench`；写明签发登录码的终端已下线时不建立会话、哪些情况不写 `sso.login`；写明没有后端的系统跨源调用的规则；加定时任务 `sso_sessions` |
+| 开放平台与统一认证 · OIDC 身份提供（复核后的修正） | sso.md、http/auth.md | `/oauth2/authorize` 按来源 IP 限每分钟 60 次，`state`、`nonce` 限 1024 字节，暂存的登录请求限 8 KB；接入系统要求重新登录时，登录请求的 `status` 总是 `login_required`；没填 IP 白名单的应用换令牌不检查来源 IP；`POST /auth/login` 只接受 `application/json`。接口和协议结构都没有改 |

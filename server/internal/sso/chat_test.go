@@ -131,6 +131,18 @@ func TestChatLogin(t *testing.T) {
 	e.ended(t, "", false, 0)
 }
 
+// 别的网站的页面只能发表单，发不出 JSON：不能让人的浏览器登录成别人，连单点登录会话也换掉。
+func TestChatLoginForged(t *testing.T) {
+	e := newLoginEnv(t)
+	r := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"IT0035","password":"`+password+`","device":{"platform":"web"},"x":"="}`))
+	r.Header.Set("Content-Type", "text/plain")
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest || w.Header().Get("Set-Cookie") != "" || !strings.Contains(w.Body.String(), `"content_type":"must_be_json"`) {
+		t.Errorf("表单 = %d %s %v", w.Code, w.Body, w.Header())
+	}
+}
+
 // 触发单点退出的各种情况（docs/api/sso.md「单点退出 · 触发」）。
 func TestChatLogout(t *testing.T) {
 	e := newLoginEnv(t)

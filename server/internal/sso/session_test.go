@@ -20,7 +20,9 @@ const (
 // fakeSettings 是测试用的统一认证设置。
 type fakeSettings struct{ v protocol.SSOSettings }
 
-func (f *fakeSettings) SSOSettings(context.Context) (protocol.SSOSettings, error) { return f.v, nil }
+func (f *fakeSettings) SSOSettings(context.Context, *db.Queries) (protocol.SSOSettings, error) {
+	return f.v, nil
+}
 
 type sessionEnv struct {
 	*env

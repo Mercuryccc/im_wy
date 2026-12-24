@@ -77,8 +77,15 @@ func TestLogin(t *testing.T) {
 	if info.Status != "login_required" || info.App.ID != app || info.App.Name != "测试系统 test" || info.Protocol != "oidc" || info.LoginHint != "IT0021" || info.User != nil {
 		t.Errorf("登录请求 = %+v", info)
 	}
-	if e.api(t, "GET", "requests/"+id, "", others, "", &info); info.Status != "access_denied" || info.User == nil || info.User.ID != wang || info.User.DisplayName != "王强" {
+	if e.api(t, "GET", "requests/"+e.request(t, others, ""), "", others, "", &info); info.Status != "access_denied" || info.User == nil || info.User.ID != wang || info.User.DisplayName != "王强" {
 		t.Errorf("不在范围内 = %+v", info)
+	}
+	e.now = t0.Add(time.Second)
+	for _, r := range []string{id, e.request(t, others, "&max_age=0")} { // 要求重新输密码的可以换账号，不管现在是谁的会话
+		info = protocol.SSORequestInfo{}
+		if e.api(t, "GET", "requests/"+r, "", others, "", &info); info.Status != "login_required" || info.User != nil {
+			t.Errorf("要求重新登录 = %+v", info)
+		}
 	}
 	e.audits = nil
 	e.now = t0.Add(time.Minute)

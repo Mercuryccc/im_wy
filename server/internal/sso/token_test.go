@@ -91,6 +91,17 @@ func (c client) userinfo(t *testing.T, token string, want int) (v protocol.SSOUs
 	return v
 }
 
+// 只开单点登录的应用可以不填 IP 白名单，不填就不限来源；填了的只能从名单里的地址来。
+func TestExchangeIP(t *testing.T) {
+	e := newLoginEnv(t)
+	e.app(t, "test", false)
+	cookie := e.login(t, "IT0021", "web", "", "").sso
+	c := client{e, "test", "secret-test", false, "10.9.9.9"}
+	c.exchange(t, c.code(t, cookie, ""), "invalid_client")
+	e.exec(t, "UPDATE apps SET ip_allowlist = '[]'")
+	c.exchange(t, c.code(t, cookie, ""), "")
+}
+
 // 完整走一遍：没有会话 → 统一登录页输密码 → 换令牌、验签 → 取用户信息；打开第二个系统不用再输密码。
 func TestOIDCFlow(t *testing.T) {
 	e := newLoginEnv(t)
