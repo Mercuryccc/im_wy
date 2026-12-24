@@ -288,6 +288,15 @@ func summary(m Message) string {
 		var rc protocol.ChatRecordContent
 		_ = json.Unmarshal(m.Content, &rc)
 		return "[聊天记录] " + rc.Title
+	case protocol.MsgKindLink:
+		return "[链接] " + m.ContentText
+	case protocol.MsgKindCard:
+		return "[卡片] " + m.ContentText
+	case protocol.MsgKindMarkdown:
+		var mc protocol.MarkdownContent
+		if _ = json.Unmarshal(m.Content, &mc); mc.Title != "" {
+			return mc.Title
+		}
 	}
 	return truncate(m.ContentText, summaryLen)
 }

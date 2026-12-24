@@ -73,3 +73,25 @@ func (l *Limiter) Allow(ctx context.Context, name, subject string, lim Limit, no
 	wait := time.Duration(res[1]) * time.Millisecond
 	return false, max(wait, time.Second), nil
 }
+
+// windowScript：KEYS[1] 有序集合，成员是一次计数，分数是它满 per 的时间（毫秒）；ARGV：现在（毫秒）、上限、成员、满的时间、键的过期时间（毫秒）。
+// 返回 0 表示记上了，否则是最早那次还差多少毫秒满。
+var windowScript = redis.NewScript(`
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+  return math.max(1, tonumber(redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')[2]) - tonumber(ARGV[1]))
+end
+redis.call('ZADD', KEYS[1], ARGV[4], ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[5])
+return 0
+`)
+
+// Window 是严格的限额：任意一段 lim.Per 里最多放行 lim.Count 次，不像 Allow 那样边用边补。每次都要存一条，只用在次数不多的地方。
+func (l *Limiter) Window(ctx context.Context, name, subject string, lim Limit, now time.Time) (ok bool, retryAfter time.Duration, err error) {
+	if lim.Count <= 0 || lim.Per < time.Millisecond {
+		return false, 0, fmt.Errorf("kv: 限额 %s 不合法：%+v", name, lim)
+	}
+	wait, err := windowScript.Run(ctx, l.c.rdb, []string{l.c.Key("win:" + name + ":" + subject)},
+		now.UnixMilli(), lim.Count, NewCode(), now.Add(lim.Per).UnixMilli(), lim.Per.Milliseconds()).Int64()
+	return err == nil && wait == 0, time.Duration(wait) * time.Millisecond, err
+}

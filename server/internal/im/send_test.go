@@ -293,6 +293,10 @@ func TestHelpers(t *testing.T) {
 		{Message{Kind: "text", ContentText: strings.Repeat("字", 60)}, strings.Repeat("字", 50)},
 		{Message{Kind: "image"}, "[图片]"},
 		{Message{Kind: "file", Content: json.RawMessage(`{"file":{"id":3,"name":"方案.docx"}}`)}, "[文件] 方案.docx"},
+		{Message{Kind: "link", ContentText: "周报"}, "[链接] 周报"},
+		{Message{Kind: "card", ContentText: "磁盘告警"}, "[卡片] 磁盘告警"},
+		{Message{Kind: "markdown", ContentText: "# 正常", Content: json.RawMessage(`{"title":"日报","text":"# 正常"}`)}, "日报"},
+		{Message{Kind: "markdown", ContentText: "# 正常", Content: json.RawMessage(`{"text":"# 正常"}`)}, "# 正常"},
 		{Message{Kind: "text", ContentText: "x", RecalledAt: &recalled}, ""},
 	} {
 		if got := summary(c.m); got != c.want {

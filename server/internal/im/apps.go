@@ -18,6 +18,12 @@ import (
 
 // 以应用身份发消息和撤回（公告助手、系统通知；开放接口也用它）。
 
+// UpdateCard 的错误。
+var (
+	ErrNotCard  = errors.New("im: 不是卡片")
+	ErrRecalled = errors.New("im: 消息已撤回")
+)
+
 // AppSender 以应用身份写消息。im-server 和 im-worker 都能用：要推送的记在 message_pushes 里，由 im-server 的 RunPushes 推。
 type AppSender struct {
 	store *Store
@@ -33,11 +39,12 @@ func NewAppSender(store *Store, now func() time.Time) *AppSender {
 	return &AppSender{store: store, now: now}
 }
 
-// AppMessage 是一条以应用身份发给个人的消息。
+// AppMessage 是一条以应用身份发给个人或群的消息，UserID、GroupID 填一个。能不能发给这个人、这个群由调用方检查。
 type AppMessage struct {
 	ID      MsgID // 由调用方定，同一 ID 只写一次：重试时用同一个（KeyedMsgID）
 	AppID   int64
 	UserID  int64
+	GroupID int64 // 群的会话 ID
 	Kind    string
 	Content json.RawMessage
 	Text    string // 检索用的文字
@@ -74,12 +81,20 @@ func keyedMsgID(ms, key []byte) MsgID {
 // appKey 是应用会话的 direct_key：每人与每个应用一个（AI 助手除外，一人可以有多个对话，不设）。
 func appKey(appID, userID int64) string { return fmt.Sprintf("app:%d:%d", appID, userID) }
 
-// Send 把消息写进此人与应用的会话，第一次时新建会话。这个 ID 已经写过时什么也不做，返回原来那条；被别的消息占用时换一个再发。
+// conv 返回消息要写进的会话；此人与应用还没有会话时返回 sql.ErrNoRows。
+func (am AppMessage) conv(ctx context.Context, q *db.Queries) (int64, error) {
+	if am.GroupID != 0 {
+		return am.GroupID, nil
+	}
+	return q.DirectConvID(ctx, nullStr(appKey(am.AppID, am.UserID)))
+}
+
+// Send 把消息写进群，或此人与应用的会话（第一次时新建）。这个 ID 已经写过时什么也不做，返回原来那条；被别的消息占用时换一个再发。
 func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
 	m := Message{ID: am.ID, SenderKind: protocol.SenderApp, SenderID: am.AppID, Kind: am.Kind, Content: am.Content, ContentText: am.Text,
 		Origin: protocol.MsgOriginOnline, prepare: addPush}
 	write := func(q *db.Queries) error {
-		id, err := q.DirectConvID(ctx, nullStr(appKey(am.AppID, am.UserID)))
+		id, err := am.conv(ctx, q)
 		if errors.Is(err, sql.ErrNoRows) {
 			now := a.now().UTC().Truncate(time.Millisecond)
 			id, err = createConv(ctx, q, Conv{Type: protocol.ConvTypeApp, DirectKey: appKey(am.AppID, am.UserID), PeerAppID: am.AppID, CreatedAt: now},
@@ -114,33 +129,39 @@ func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
 			return old, nil
 		}
 		slog.WarnContext(ctx, "应用消息的 ID 被别的消息占用，换一个再发", "msg_id", am.ID.String(), "used_by", old.SenderKind, "sender_id", old.SenderID,
-			"app_id", am.AppID, "user_id", am.UserID)
+			"app_id", am.AppID, "user_id", am.UserID, "group_id", am.GroupID)
 		am.ID = NewMsgID(a.now())
 		return a.Send(ctx, am)
 	}
 	return m, err
 }
 
-// sent 报告 old 是不是这个应用发给此人的，也就是 am 已经写过。
+// sent 报告 old 是不是这个应用发给此人、此群的，也就是 am 已经写过。
 func (a *AppSender) sent(ctx context.Context, old Message, am AppMessage) (bool, error) {
 	if old.SenderKind != protocol.SenderApp || old.SenderID != am.AppID {
 		return false, nil
 	}
-	id, err := a.store.q.DirectConvID(ctx, nullStr(appKey(am.AppID, am.UserID)))
+	id, err := am.conv(ctx, a.store.q)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	return id == old.ConvID, err
 }
 
+// Message 返回本应用发的一条消息；没有这条或不是它发的返回 ErrNotFound。
+func (a *AppSender) Message(ctx context.Context, appID int64, id MsgID) (Message, error) {
+	m, err := a.store.MessageByID(ctx, id)
+	if err == nil && (m.SenderKind != protocol.SenderApp || m.SenderID != appID) {
+		err = ErrNotFound
+	}
+	return m, err
+}
+
 // Recall 撤回本应用发的一条消息，不限时间；已经撤回过（包括群主、群管理员撤回的）时什么也不做。不是本应用发的返回 ErrNotFound。
 func (a *AppSender) Recall(ctx context.Context, appID int64, id MsgID) error {
-	m, err := a.store.MessageByID(ctx, id)
+	m, err := a.Message(ctx, appID, id)
 	if err != nil {
 		return err
-	}
-	if m.SenderKind != protocol.SenderApp || m.SenderID != appID {
-		return ErrNotFound
 	}
 	now := a.now()
 	ev, err := systemMsg(now, protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: appID, ActorKind: protocol.SenderApp,
@@ -151,6 +172,38 @@ func (a *AppSender) Recall(ctx context.Context, appID int64, id MsgID) error {
 	ev.prepare = addPush
 	_, _, err = a.store.Recall(ctx, m, protocol.SenderApp, appID, now.UTC().Truncate(time.Millisecond), ev, a.stamp)
 	return err
+}
+
+// UpdateCard 把本应用发的卡片整体换成 c，序号和时间不变。返回换好的消息和要通知的人（在会话中的成员）；推送由调用方做。
+// 没有这条或不是它发的返回 ErrNotFound，不是卡片返回 ErrNotCard，已撤回的返回 ErrRecalled。
+func (a *AppSender) UpdateCard(ctx context.Context, appID int64, id MsgID, c protocol.CardContent) (Message, []int64, error) {
+	m, err := a.Message(ctx, appID, id)
+	switch {
+	case err != nil:
+		return Message{}, nil, err
+	case m.Kind != protocol.MsgKindCard:
+		return Message{}, nil, ErrNotCard
+	}
+	if m.Content, err = json.Marshal(c); err != nil {
+		return Message{}, nil, err
+	}
+	m.ContentText = c.Title
+	err = a.store.inTx(ctx, func(q *db.Queries) error {
+		if now, err := q.LockMessage(ctx, id[:]); err != nil { // 免得和撤回撞上
+			return notFound(err)
+		} else if now.RecalledAt.Valid {
+			return ErrRecalled
+		}
+		if err := q.SetMessageContent(ctx, db.SetMessageContentParams{Content: m.Content, ContentText: m.ContentText, ConvID: m.ConvID, Seq: m.Seq}); err != nil {
+			return err
+		}
+		return a.store.changed(ctx, q, m)
+	})
+	if err != nil {
+		return Message{}, nil, err
+	}
+	members, err := a.store.ActiveMembers(ctx, m.ConvID)
+	return m, members, err
 }
 
 func (a *AppSender) stamp(m *Message) {
