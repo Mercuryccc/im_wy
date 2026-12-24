@@ -317,9 +317,9 @@ func (m Message) View() protocol.Message { return messageView(m) }
 // messageView 是消息对象（docs/api/messages.md「消息对象」）；已撤回的不带内容。
 func messageView(m Message) protocol.Message {
 	v := protocol.Message{ConvID: m.ConvID, Seq: m.Seq, ID: m.ID.String(), SenderKind: m.SenderKind, SenderID: m.SenderID,
-		Kind: m.Kind, Content: m.Content, HLC: strconv.FormatInt(m.HLC, 10), CreatedAt: m.CreatedAt, Origin: m.Origin}
+		Kind: m.Kind, Content: m.Content, HLC: strconv.FormatInt(m.HLC, 10), CreatedAt: m.CreatedAt, Origin: m.Origin, AI: m.AI}
 	if m.RecalledAt != nil {
-		v.Content = nil
+		v.Content, v.AI = nil, nil // 出处里有文件的摘录
 		v.Recalled = &protocol.MsgRecalled{ByKind: m.RecalledByKind, By: m.RecalledBy, At: *m.RecalledAt}
 	}
 	return v

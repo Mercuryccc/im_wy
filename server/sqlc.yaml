@@ -11,3 +11,6 @@ sql:
         out: "internal/db"
         emit_json_tags: false
         emit_interface: true
+        overrides: # 可空的 JSON 列默认生成的 json.RawMessage 读不了 NULL
+          - column: "messages.ai"
+            go_type: "database/sql.NullString"

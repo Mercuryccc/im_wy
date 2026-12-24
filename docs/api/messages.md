@@ -27,7 +27,7 @@
 | `created_at` | string | 服务端写库时间；降级消息是补传入库的时间 |
 | `origin` | string | `online`（在线发送）或 `p2p`（降级直连、恢复后补传） |
 | `recalled` | object | 已撤回时出现：`by_kind` 撤回人类型（`user` 或 `app`，缺省为 `user`），`by` 撤回人 ID（用户 ID；应用经开放接口撤回时为应用 ID），`at` 撤回时间 |
-| `ai` | object | AI 助手的回答（`sender_kind` 为 `app`），以及用户转发的 AI 内容（回答、会话总结；`sender_kind` 为 `user`，`ai.forwarded` 为 true）上出现；客户端据此显示“由 AI 生成，仅供参考”和出处，见 [http/ai.md](http/ai.md) |
+| `ai` | object | AI 助手的回答（`sender_kind` 为 `app`），以及用户转发的 AI 内容（回答、会话总结；`sender_kind` 为 `user`，`ai.forwarded` 为 true）上出现；客户端据此显示“由 AI 生成，仅供参考”和出处，已撤回的消息不返回，见 [http/ai.md](http/ai.md) |
 
 - **显示顺序**：客户端按 (`hlc`, `id`) 排序显示；`seq` 只用于发现缺口、补齐和已读。
 - **在线消息**：服务端写库时用服务端 HLC 覆盖客户端给的 HLC，所以显示顺序与序号顺序一致。

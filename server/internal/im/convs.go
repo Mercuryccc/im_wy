@@ -25,11 +25,7 @@ func (s *Service) SyncConvs(ctx context.Context, userID int64) (*protocol.SyncCo
 	if err != nil {
 		return nil, err
 	}
-	items = slices.DeleteFunc(items, func(it ConvItem) bool {
-		maxSeq := it.VisibleMax()
-		return it.Conv.Type != protocol.ConvTypeGroup && maxSeq == 0 ||
-			it.Member.HiddenSeq > 0 && maxSeq <= it.Member.HiddenSeq
-	})
+	items = slices.DeleteFunc(items, func(it ConvItem) bool { return !it.listed() })
 	slices.SortFunc(items, func(a, b ConvItem) int {
 		if a.Member.Pinned != b.Member.Pinned {
 			if a.Member.Pinned {
@@ -47,6 +43,12 @@ func (s *Service) SyncConvs(ctx context.Context, userID int64) (*protocol.SyncCo
 		return nil, err
 	}
 	return &protocol.SyncConvsResponse{Items: views}, nil
+}
+
+// listed 报告会话在不在本人的列表里。
+func (it ConvItem) listed() bool {
+	maxSeq := it.VisibleMax()
+	return (it.Conv.Type == protocol.ConvTypeGroup || maxSeq > 0) && (it.Member.HiddenSeq == 0 || maxSeq > it.Member.HiddenSeq)
 }
 
 // lastActive 是会话列表排序用的时间：最后一条消息的时间，没有消息时是建会话的时间。

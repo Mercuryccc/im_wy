@@ -168,6 +168,8 @@ type Querier interface {
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DeviceVersions(ctx context.Context, ids []string) ([]DeviceVersionsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
+	// 本人还没有消息的 AI 对话，取最早建的。
+	EmptyAIChat(ctx context.Context, arg EmptyAIChatParams) (int64, error)
 	// 当前版本是这个 blob 的文件：正文抽取好以后更新索引。
 	EntriesByBlob(ctx context.Context, arg EntriesByBlobParams) ([]EntriesByBlobRow, error)
 	// 文件库的文件写进搜索索引（server/internal/search）。每个文件一份文档，内容是当前版本的；回收站里的也在，标记出来。
@@ -609,6 +611,7 @@ type Querier interface {
 	// icon 为空是删除；每次换上新的，版本号加 1。
 	SetAppIcon(ctx context.Context, arg SetAppIconParams) error
 	SetAppStatus(ctx context.Context, arg SetAppStatusParams) error
+	SetConvTitle(ctx context.Context, arg SetConvTitleParams) error
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error

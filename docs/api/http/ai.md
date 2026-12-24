@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models` 已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除已实现（`server/internal/im`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -217,6 +217,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 - 按最后一条消息的时间从新到旧排列。
 - 不返回已删除的对话（删除后又有新消息的除外），也不返回还没有任何消息的对话（同 `sync.convs`）。
+- `limit` 不在 1 到 200 之间、`cursor` 不是本接口给的，返回 `invalid_request`。
 - 客户端按 `last_msg.created_at` 分组显示“今天”“本周”“更早”；最后一条是 AI 回答时，按它的 `ai.feature` 显示“对话”（`chat`）或“知识库问答”（`kb`）标签，不是 AI 回答时不显示标签。
 
 示例（`last_msg` 略去）：
@@ -239,7 +240,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 - 新对话在第一个提问写入之前只在发起的终端显示；提问写入后，本人其他终端按 [ws.md](../ws.md) 的规则（`msg.push` 里遇到不认识的 `conv_id` 时取会话对象）得到它。
 - AI 不可用时也可以新建（只是不能提问），以便入口和历史照常显示。
 
-错误：`rate_limited`（429）新建太频繁。
+错误：`rate_limited`（429）新建太频繁（每人每分钟最多 20 次，返回已有空对话的不算），`details.retry_after` 是要等的秒数。
 
 ### PATCH /api/v1/ai/chats/{conv_id}
 
@@ -261,7 +262,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | code | HTTP | 含义 |
 | --- | --- | --- |
 | `not_found` | 404 | 会话不存在或不是本人的 AI 对话 |
-| `invalid_request` | 400 | 标题为空或超过 30 字 |
+| `invalid_request` | 400 | 标题为空（`fields.title` 为 `required`）或超过 30 字（`too_long`） |
 
 ### DELETE /api/v1/ai/chats/{conv_id}
 
@@ -271,6 +272,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 - 该对话里本人发起、还没结束的任务立即停止，已生成的部分不写入（不让回答把对话带回列表）。
 - 之后又有新消息（例如另一个终端在删除前已打开该对话并继续提问）时，对话重新出现在列表里。
 - 已删除的对话再调本接口：不做任何事，返回 204。
+- 还没有任何消息的对话本来就不在列表里，没有序号可记：重命名过的去掉标题（推 `ai_chat_updated`，`title` 为空），下次新建时仍返回它。
 
 错误：`not_found`（404）会话不存在或不是本人的 AI 对话。
 
@@ -289,6 +291,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 ```
 
 - 本地没有这个会话时忽略；之后取会话对象时会拿到新标题。
+- `title` 可以为空：删除了一个重命名过、还没有消息的对话。
 
 ## 对话助手
 
@@ -744,6 +747,8 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `sources[]` | object[] | 知识库出处：`no` 编号、`file_id`、`file_name`、`space_id`、`space_name`、`page` 页码（没有页码时不出现）、`snippet` 片段摘录（最多 120 字） |
 | `summary` | object | 总结的范围：`range`、`conv_id`、`msg_count`、`truncated` |
 | `forwarded` | boolean | 用户转发的 AI 内容为 true |
+
+消息撤回后和 `content` 一样不再返回 `ai`：出处里有文件的摘录。
 
 ## 后台（/api/v1/admin/ai）
 

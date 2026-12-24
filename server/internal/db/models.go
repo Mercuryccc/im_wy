@@ -423,6 +423,8 @@ type Message struct {
 	RecalledBy sql.NullInt64
 	// user、app
 	RecalledByKind sql.NullString
+	// 用的模型、出处、回答的是哪条提问等
+	Ai sql.NullString
 }
 
 type MessageP2p struct {

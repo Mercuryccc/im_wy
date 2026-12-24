@@ -58,7 +58,7 @@ func (q *Queries) InsertMessageP2P(ctx context.Context, arg InsertMessageP2PPara
 
 const lockMessage = `-- name: LockMessage :one
 SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind, content, content_text, hlc, created_at, origin,
-       recalled_at, recalled_by, recalled_by_kind
+       recalled_at, recalled_by, recalled_by_kind, ai
 FROM messages
 WHERE id = ?
 FOR UPDATE
@@ -84,6 +84,7 @@ func (q *Queries) LockMessage(ctx context.Context, id []byte) (Message, error) {
 		&i.RecalledAt,
 		&i.RecalledBy,
 		&i.RecalledByKind,
+		&i.Ai,
 	)
 	return i, err
 }
