@@ -135,15 +135,20 @@ func (s *Service) Jobs(ctx context.Context, q protocol.MonitorJobListRequest) (*
 	return resp, nil
 }
 
-// run 把一条运行记录换成接口里的样子。
-func (s *Service) run(r db.JobRun) (*protocol.MonitorJobRun, error) {
-	v := &protocol.MonitorJobRun{ID: r.ID, Kind: r.Kind, Label: r.Kind, Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
-		FinishedAt: timePtr(r.FinishedAt), Summary: r.Summary, Error: r.Error}
+// label 是定时任务的中文名，没有登记的就用类型本身。
+func (s *Service) label(kind string) string {
 	for _, j := range s.Registry.Jobs() {
-		if j.Kind == r.Kind {
-			v.Label = j.Label
+		if j.Kind == kind {
+			return j.Label
 		}
 	}
+	return kind
+}
+
+// run 把一条运行记录换成接口里的样子。
+func (s *Service) run(r db.JobRun) (*protocol.MonitorJobRun, error) {
+	v := &protocol.MonitorJobRun{ID: r.ID, Kind: r.Kind, Label: s.label(r.Kind), Trigger: r.Trigger, Status: r.Status, StartedAt: r.StartedAt,
+		FinishedAt: timePtr(r.FinishedAt), Summary: r.Summary, Error: r.Error}
 	if r.Progress.Valid {
 		n := int(r.Progress.Int32)
 		v.Progress = &n

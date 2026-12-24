@@ -172,6 +172,7 @@ type Querier interface {
 	FinishImport(ctx context.Context, arg FinishImportParams) error
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
+	FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams) ([]FinishedJobRunsRow, error)
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
@@ -368,6 +369,8 @@ type Querier interface {
 	MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error)
 	// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
 	MessagesBefore(ctx context.Context, arg MessagesBeforeParams) ([]Message, error)
+	// 从 since（整点）起每小时写入的消息数，不含系统消息；hour 是第几个小时，从 0 起。
+	MessagesByHour(ctx context.Context, arg MessagesByHourParams) ([]MessagesByHourRow, error)
 	MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error)
 	// 要写进搜索索引的消息。
 	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)

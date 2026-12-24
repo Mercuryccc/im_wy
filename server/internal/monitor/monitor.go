@@ -1,4 +1,4 @@
-// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：运行概览、死信、定时任务的运行记录和计划、搜索索引的状态。
+// Package monitor 是后台的运行监控接口（docs/api/http/monitor.md）：运行概览、在线曲线和最近事件、死信、定时任务的运行记录和计划、搜索索引的状态。
 // 只给系统管理员用，返回的都是运行数据，不含消息正文和文件名。
 package monitor
 
@@ -69,10 +69,11 @@ type Service struct {
 	Config
 	q *db.Queries
 
-	// 运行概览：下面三个只在 Run 的协程里用
+	// 运行概览：下面几个只在 Run 的协程里用
 	host    hostMeter
 	failing map[string]bool // 采集失败的几项
 	once    sync.Once
+	sampled time.Time // 上次记在线人数的时刻
 
 	latest atomic.Pointer[protocol.MonitorOverview]
 	ready  chan struct{} // 第一次采集完后关闭
@@ -134,6 +135,8 @@ func cut[T any](rows []T, limit int, at func(T) (time.Time, int64)) ([]T, string
 	return rows[:limit], base64.RawURLEncoding.EncodeToString(raw)
 }
 
+func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: true} }
+
 func timePtr(t sql.NullTime) *time.Time {
 	if !t.Valid {
 		return nil
@@ -158,6 +161,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/admin", h.gates...)
 	g.GET("/monitor/overview", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
 		return h.svc.Overview(ctx)
+	}))
+	g.GET("/monitor/online-history", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorOnlineHistoryRequest) (any, error) {
+		return h.svc.OnlineHistory(ctx, q)
+	}))
+	g.GET("/monitor/events", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorEventListRequest) (any, error) {
+		return h.svc.Events(ctx, q)
 	}))
 	g.GET("/dead-tasks", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorDeadTaskListRequest) (any, error) {
 		return h.svc.DeadTasks(ctx, q)
