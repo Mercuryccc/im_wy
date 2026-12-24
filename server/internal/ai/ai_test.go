@@ -62,12 +62,20 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, KV: e.kv, Now: func() time.Time { return e.now }})
-	h := NewHandler(e.svc, []gin.HandlerFunc{func(c *gin.Context) {
-		if c.GetHeader("X-Test-User") != "9" {
+	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Spaces: e, KV: e.kv, Now: func() time.Time { return e.now }})
+	user := func(c *gin.Context) int64 {
+		id, _ := strconv.ParseInt(c.GetHeader("X-Test-User"), 10, 64)
+		return id
+	}
+	h := NewHandler(e.svc, func(c *gin.Context) {
+		if user(c) == 0 {
+			c.AbortWithStatus(http.StatusUnauthorized)
+		}
+	}, []gin.HandlerFunc{func(c *gin.Context) {
+		if user(c) != boss {
 			c.AbortWithStatus(http.StatusForbidden)
 		}
-	}}, func(*gin.Context) int64 { return boss })
+	}}, user)
 	e.h = httpapi.NewRouter(h.Register)
 	return e
 }
@@ -147,11 +155,22 @@ func (e *env) exec(t *testing.T, query string, args ...any) {
 	}
 }
 
-// api 以系统管理员调后台接口；want 是成功的状态码，或者“错误码 details 的 JSON”。
+// List 是假的文件库：每人能打开 4 个空间。
+func (e *env) List(context.Context, int64, protocol.SpaceListQuery) (*protocol.SpaceListResponse, error) {
+	return &protocol.SpaceListResponse{Items: make([]protocol.Space, 4)}, nil
+}
+
+// api 以系统管理员调后台接口，见 call。
 func (e *env) api(t *testing.T, method, path, body string, want, out any) {
 	t.Helper()
-	r := httptest.NewRequest(method, "/api/v1/admin/ai"+path, strings.NewReader(body))
-	r.Header.Set("X-Test-User", "9")
+	e.call(t, boss, method, "/api/v1/admin/ai"+path, body, want, out)
+}
+
+// call 以 uid 调一个接口；want 是成功的状态码，或者“错误码 details 的 JSON”。
+func (e *env) call(t *testing.T, uid int64, method, path, body string, want, out any) {
+	t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("X-Test-User", strconv.FormatInt(uid, 10))
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
 	if code, ok := want.(int); ok {

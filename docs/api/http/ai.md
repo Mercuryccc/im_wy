@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models` 已实现（`server/internal/ai`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -1112,8 +1112,11 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 3. 公网模型只在同时满足下面四条时保留：公网总开关开启；该能力 `allow_public` 为 true；本人在开放范围内（`all`，或本人所属任一部门是 `public_dept_ids` 里的部门或其下级）；这次要发出的内容没有命中敏感词。
 4. 剩下的按候选顺序选用；第一个满了按 `on_overload` 处理（见「排队与并发」）。
 5. 一个也没剩时：没配置路由或提供方 → `not_configured`；被第 3 步的开关、范围去掉 → `not_allowed`；被敏感词去掉 → `ai_sensitive_blocked`；被第 2 步去掉 → `provider_down`。
-6. 调用失败（连接失败、超时、返回 5xx 或 429）且**还没输出任何文字**时，自动改用下一个候选再试一次；已经输出文字后失败，按出错结束，已生成的部分保留。
-7. 同一提供方连续 3 次失败标为 `down`，60 秒后再试。
+6. 调用失败（哪些算失败见第 7 条）且**还没输出任何文字**时，自动改用下一个候选再试一次；已经输出文字后失败，按出错结束，已生成的部分保留。
+7. 同一提供方连续 3 次失败标为 `down`，60 秒后恢复为可用、照常再试；这时再失败一次又标为 `down`，成功一次就清零。
+   - 算失败的：连接失败、等首个片段超时、返回 5xx 或 429、返回的内容不是 OpenAI 兼容的格式，以及 401 到 404（密钥、地址或模型名不对）和跳转。
+   - 其余的 4xx（如内容超过模型的长度限制）是这次的内容不合适：不换下一个候选，也不算提供方的失败。
+   - 管理员测试连接的结果同样计入；修改提供方后从头计。状态放在 im-server 内存里，重启后清零。
 
 - 没用上第一个候选时，结果的 `model.fallback` 为 true，界面标明“备选”。
 - **命中敏感词**：要发出的内容命中敏感词时，第 3 步去掉全部公网模型，改用候选里的内网模型（用户选的是公网模型也一样），结果的 `model.sensitive_rerouted` 为 true；候选里没有可用的内网模型时拒绝，返回 `ai_sensitive_blocked`。
