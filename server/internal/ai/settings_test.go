@@ -29,7 +29,7 @@ func TestSettings(t *testing.T) {
 	if len(got) != 3 || got[2] != `ai.settings.update settings:ai {"changes":{"proxy_url":["http://proxy.example.local:3128",""]}}` {
 		t.Errorf("操作日志 = %q", got)
 	}
-	for body, fields := range map[string]string{
+	for body, fields := range map[string]string{ //nolint:gosec // 测试数据，daily_token_limit 不是凭据
 		`{"proxy_url":""}`: `{"context_rounds":"invalid","daily_token_limit":"out_of_range","on_overload":"invalid"}`,
 		`{"daily_token_limit":1,"on_overload":"queue","context_rounds":20,"proxy_url":"http://user:pw@proxy.example.local"}`: `{"proxy_url":"invalid"}`,
 		`{"daily_token_limit":1,"on_overload":"queue","context_rounds":20,"proxy_url":"socks5://proxy.example.local"}`:       `{"proxy_url":"invalid"}`,
