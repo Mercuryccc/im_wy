@@ -451,24 +451,6 @@ describe('已读', () => {
 })
 
 describe('event.push', () => {
-  it('还没有消息的会话：移除后不在列表里，重取资料也不回来，收到第一条消息或直连消息才出现；给它置顶不会消失', async () => {
-    const empty = (id: number) => conv({ id, type: 'direct', max_seq: 0 })
-    const { engine } = makeEngine(() => ({}))
-    const set = { pinned: false, muted: false, hidden_seq: 0 }
-    const ids = async () => (await engine.listConversations()).map((c) => c.id).sort()
-    for (const id of [1, 2, 3]) await engine.putConversation(empty(id))
-    engine.applyLocalConvSettings(1, { ...set, pinned: true })
-    engine.applyLocalConvSettings(2, set, true)
-    engine.applyLocalConvSettings(3, set, true)
-    await vi.waitFor(async () => expect(await ids()).toEqual([1]))
-    await engine.putConversation(empty(2))
-    expect(await ids()).toEqual([1])
-    await engine.putConversation({ ...empty(2), max_seq: 1 })
-    expect(await ids()).toEqual([1, 2])
-    await engine.insertDirect({ ...msg({ conv_id: 3, seq: 1, id: uuid7(), sender_id: 21 }), seq: undefined })
-    expect(await ids()).toEqual([1, 2, 3])
-  })
-
   it('会话对象在路上时从列表移除、改了置顶：晚到的不改回去；离线期间在别处放回列表的，对账后重新出现', async () => {
     const old = conv({ id: 7, max_seq: 3, pinned: false, muted: false, last_msg: msg({ conv_id: 7, seq: 3, id: 'm3' }) })
     const set = (hidden_seq: number) => ({ t: 'event.push', d: { kind: 'conv_settings', conv_id: 7, pinned: true, muted: true, hidden_seq } })
@@ -568,6 +550,24 @@ describe('event.push', () => {
     await engine.store.putConversation(at(2, old, { max_seq: 6 }))
     await engine.putConversation(conv({ id: 2, max_seq: 5 }))
     expect(await last(2)).toBe('m2')
+  })
+
+  it('还没有消息的会话：移除后不在列表里，重取资料也不回来，收到第一条消息或直连消息才出现；给它置顶不会消失', async () => {
+    const empty = (id: number) => conv({ id, type: 'direct', max_seq: 0 })
+    const { engine } = makeEngine(() => ({}))
+    const set = { pinned: false, muted: false, hidden_seq: 0 }
+    const ids = async () => (await engine.listConversations()).map((c) => c.id).sort()
+    for (const id of [1, 2, 3]) await engine.putConversation(empty(id))
+    engine.applyLocalConvSettings(1, { ...set, pinned: true })
+    engine.applyLocalConvSettings(2, set, true)
+    engine.applyLocalConvSettings(3, set, true)
+    await vi.waitFor(async () => expect(await ids()).toEqual([1]))
+    await engine.putConversation(empty(2))
+    expect(await ids()).toEqual([1])
+    await engine.putConversation({ ...empty(2), max_seq: 1 })
+    expect(await ids()).toEqual([1, 2])
+    await engine.insertDirect({ ...msg({ conv_id: 3, seq: 1, id: uuid7(), sender_id: 21 }), seq: undefined })
+    expect(await ids()).toEqual([1, 2, 3])
   })
 
   it('retention：清理以后隔一会再对一次账，过期的未读和@提示跟着消掉；没有未读的、刚对过的不用', async () => {
