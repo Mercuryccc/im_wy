@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/auth"
@@ -15,6 +17,9 @@ import (
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
 )
+
+// features 是四项能力，也是响应里的顺序。
+var features = []string{protocol.AIFeatureChat, protocol.AIFeatureSummary, protocol.AIFeatureWriting, protocol.AIFeatureKB}
 
 // Config 是 Service 的依赖。
 type Config struct {
@@ -88,6 +93,30 @@ func invalidFields(fields map[string]string) *Error {
 	return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
 }
 
+// ref 是一个模型：提供方和模型名。写成“提供方 ID:模型名”，就是接口里的 model_id，也是库里存的样子。
+type ref struct {
+	provider int64
+	model    string
+}
+
+// id 是接口里的 model_id；零值为空。
+func (r ref) id() string {
+	if r == (ref{}) {
+		return ""
+	}
+	return strconv.FormatInt(r.provider, 10) + ":" + r.model
+}
+
+// parseRef 解开 model_id；模型名里可以有冒号。不认识的返回零值，不会和任何模型相同。
+func parseRef(s string) ref {
+	id, model, _ := strings.Cut(s, ":")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 || model == "" {
+		return ref{}
+	}
+	return ref{n, model}
+}
+
 // userRef 是最后修改人。
 func userRef(snap *org.Snapshot, id int64) *protocol.UserRef {
 	v := &protocol.UserRef{ID: id}
@@ -97,7 +126,7 @@ func userRef(snap *org.Snapshot, id int64) *protocol.UserRef {
 	return v
 }
 
-// locked 在一个事务里锁住全部提供方再执行 fn，同时来的修改依次进行。
+// locked 在一个事务里锁住全部提供方再执行 fn：改提供方和改能力路由因此依次进行。
 // fn 里只用 q 读写，组织数据在开事务以前取好（事务里再要一条连接，请求一多就互相等死）。
 func (s *Service) locked(ctx context.Context, fn func(q *db.Queries, list []db.AiProvider) error) error {
 	tx, err := s.DB.BeginTx(ctx, nil)

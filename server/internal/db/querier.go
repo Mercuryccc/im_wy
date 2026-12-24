@@ -14,6 +14,7 @@ import (
 type Querier interface {
 	// AI 助手（server/internal/ai）。
 	AIProviders(ctx context.Context) ([]AiProvider, error)
+	AIRoutes(ctx context.Context) ([]AiRoute, error)
 	// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
 	AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error)
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
@@ -369,7 +370,7 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
-	// 改提供方以前先锁住全部，同时来的修改依次进行。
+	// 改提供方、改能力路由都先锁住全部提供方：被路由引用的提供方和模型不会同时被删掉。
 	LockAIProviders(ctx context.Context) ([]AiProvider, error)
 	// 改应用之前锁住这一行。
 	LockApp(ctx context.Context, id int64) (int64, error)
@@ -530,6 +531,7 @@ type Querier interface {
 	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashVersions(ctx context.Context, trashIds []sql.NullInt64) error
+	PutAIRoute(ctx context.Context, arg PutAIRouteParams) error
 	PutSetting(ctx context.Context, arg PutSettingParams) error
 	// 新增共享，或改已有共享的权限；改权限不改共享时间。
 	PutSpaceShare(ctx context.Context, arg PutSpaceShareParams) error

@@ -4,7 +4,7 @@
 SELECT * FROM ai_providers ORDER BY id;
 
 -- name: LockAIProviders :many
--- 改提供方以前先锁住全部，同时来的修改依次进行。
+-- 改提供方、改能力路由都先锁住全部提供方：被路由引用的提供方和模型不会同时被删掉。
 SELECT * FROM ai_providers ORDER BY id FOR UPDATE;
 
 -- name: InsertAIProvider :execlastid
@@ -24,3 +24,12 @@ DELETE FROM ai_providers WHERE id = ?;
 -- name: ClearAIProxy :exec
 -- 清空出网代理时，原来经代理的改为直连。
 UPDATE ai_providers SET use_proxy = FALSE WHERE use_proxy;
+
+-- name: AIRoutes :many
+SELECT * FROM ai_routes;
+
+-- name: PutAIRoute :exec
+INSERT INTO ai_routes (feature, primary_model, fallback_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE primary_model = VALUES(primary_model), fallback_model = VALUES(fallback_model), selectable_models = VALUES(selectable_models),
+  allow_public = VALUES(allow_public), public_scope = VALUES(public_scope), public_dept_ids = VALUES(public_dept_ids), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by);

@@ -55,6 +55,43 @@ func (q *Queries) AIProviders(ctx context.Context) ([]AiProvider, error) {
 	return items, nil
 }
 
+const aIRoutes = `-- name: AIRoutes :many
+SELECT feature, primary_model, fallback_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by FROM ai_routes
+`
+
+func (q *Queries) AIRoutes(ctx context.Context) ([]AiRoute, error) {
+	rows, err := q.db.QueryContext(ctx, aIRoutes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiRoute
+	for rows.Next() {
+		var i AiRoute
+		if err := rows.Scan(
+			&i.Feature,
+			&i.PrimaryModel,
+			&i.FallbackModel,
+			&i.SelectableModels,
+			&i.AllowPublic,
+			&i.PublicScope,
+			&i.PublicDeptIds,
+			&i.UpdatedAt,
+			&i.UpdatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearAIProxy = `-- name: ClearAIProxy :exec
 UPDATE ai_providers SET use_proxy = FALSE WHERE use_proxy
 `
@@ -116,7 +153,7 @@ const lockAIProviders = `-- name: LockAIProviders :many
 SELECT id, name, kind, base_url, api_key_enc, api_key_last4, models, max_concurrency, timeout_s, use_proxy, enabled, created_at, updated_at, updated_by FROM ai_providers ORDER BY id FOR UPDATE
 `
 
-// 改提供方以前先锁住全部，同时来的修改依次进行。
+// 改提供方、改能力路由都先锁住全部提供方：被路由引用的提供方和模型不会同时被删掉。
 func (q *Queries) LockAIProviders(ctx context.Context) ([]AiProvider, error) {
 	rows, err := q.db.QueryContext(ctx, lockAIProviders)
 	if err != nil {
@@ -153,6 +190,40 @@ func (q *Queries) LockAIProviders(ctx context.Context) ([]AiProvider, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const putAIRoute = `-- name: PutAIRoute :exec
+INSERT INTO ai_routes (feature, primary_model, fallback_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE primary_model = VALUES(primary_model), fallback_model = VALUES(fallback_model), selectable_models = VALUES(selectable_models),
+  allow_public = VALUES(allow_public), public_scope = VALUES(public_scope), public_dept_ids = VALUES(public_dept_ids), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by)
+`
+
+type PutAIRouteParams struct {
+	Feature          string
+	PrimaryModel     string
+	FallbackModel    string
+	SelectableModels json.RawMessage
+	AllowPublic      bool
+	PublicScope      string
+	PublicDeptIds    json.RawMessage
+	UpdatedAt        time.Time
+	UpdatedBy        int64
+}
+
+func (q *Queries) PutAIRoute(ctx context.Context, arg PutAIRouteParams) error {
+	_, err := q.db.ExecContext(ctx, putAIRoute,
+		arg.Feature,
+		arg.PrimaryModel,
+		arg.FallbackModel,
+		arg.SelectableModels,
+		arg.AllowPublic,
+		arg.PublicScope,
+		arg.PublicDeptIds,
+		arg.UpdatedAt,
+		arg.UpdatedBy,
+	)
+	return err
 }
 
 const setAIProviderKey = `-- name: SetAIProviderKey :exec
