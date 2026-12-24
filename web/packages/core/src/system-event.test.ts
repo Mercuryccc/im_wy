@@ -14,6 +14,7 @@ async function group(more: Partial<StoredConversation> = {}) {
   const listeners: Array<(f: Frame) => void> = []
   const wsRequest = async (t: string) => {
     s.asked.push(t)
+    if (t === 'msg.send') return { seq: s.base.max_seq + 2, hlc: encodeHlc({ millis: 1799430012999, counter: 0 }), created_at: AT, content: { text: '发到群里' } }
     return t === 'sync.convs' ? { items: [s.base] } : { items: [], has_more: false }
   }
   const client = { user: { id: ME }, state: 'online', wsRequest, onPush: (cb: (f: Frame) => void) => (listeners.push(cb), () => {}), onStateChange: () => () => {} }
@@ -37,7 +38,8 @@ async function group(more: Partial<StoredConversation> = {}) {
     seq += 1
     const msg: StoredMessage = { conv_id: 1, seq, id: `s${seq}`, kind: 'system', sender_kind: 'system', sender_id: 0, content: { event, actor_id: 21, ...content }, hlc: encodeHlc({ millis: 1799430012000 + seq, counter: 0 }), created_at: AT }
     for (const l of listeners) l({ t: 'msg.push', d: msg } as never)
-    await vi.waitFor(async () => expect((await engine.getConversation(1))?.max_seq).toBe(seq))
+    await vi.waitFor(async () => expect(await engine.store.getMessage(1, msg.id)).toBeDefined())
+    await vi.waitFor(async () => expect((await engine.getConversation(1))?.max_seq).toBeGreaterThanOrEqual(seq))
     return (await engine.getConversation(1))!
   }
   return { s, engine, push }
@@ -102,6 +104,20 @@ describe('没打开的群收到系统消息：会话资料跟着变，不重取�
     await engine.putConversation({ ...s.base, name: '又改了', max_seq: 5 })
     const c = await engine.getConversation(1)
     expect([c?.name, c?.mute_all]).toEqual(['又改了', undefined])
+  })
+
+  it.each([
+    ['group_mute_all', { mute_all: true }, { mute_all: true, readonly_reason: 'conv_muted' }],
+    ['group_renamed', { name: '新名字' }, { name: '新名字' }],
+    ['members_added', { user_ids: [30, 31] }, { member_count: 7 }],
+    ['member_removed', { user_ids: [ME] }, { status: 'removed', member_count: 4 }],
+  ])('自己发的先得到了序号，排在前面的 %s 才到：资料照样更新，只算一次', async (event, content, want) => {
+    const { engine, push } = await group()
+    await engine.sendMessage(1, 'text', { text: '发到群里' })
+    await vi.waitFor(async () => expect((await engine.getConversation(1))?.max_seq).toBe(5))
+    expect(await push(event, content)).toMatchObject({ ...want, max_seq: 5 })
+    await engine.putHistory([(await engine.store.getMessage(1, 's4'))!])
+    expect(await engine.getConversation(1)).toMatchObject(want)
   })
 
   it('拉到的历史里的旧事件不算数', async () => {
