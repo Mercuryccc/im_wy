@@ -218,3 +218,26 @@ func TestWindow(t *testing.T) {
 		t.Error("没有上限应报错")
 	}
 }
+
+func TestAddExisting(t *testing.T) {
+	c, rdb := kvtest.New(t)
+	ctx := t.Context()
+	if err := c.AddExisting(ctx, "n", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := c.Get(ctx, "n"); ok || err != nil {
+		t.Errorf("不存在的计数不该建出来：%v %v", ok, err)
+	}
+	if _, err := c.SetNX(ctx, "n", "100", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddExisting(ctx, "n", 5); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := c.Get(ctx, "n"); v != "105" || err != nil {
+		t.Errorf("计数 = %q %v", v, err)
+	}
+	if ttl := rdb.PTTL(ctx, c.Key("n")).Val(); ttl <= 0 || ttl > time.Minute {
+		t.Errorf("过期时间 = %s", ttl)
+	}
+}

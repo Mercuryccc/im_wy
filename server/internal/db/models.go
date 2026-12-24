@@ -48,6 +48,27 @@ type AiRoute struct {
 	UpdatedBy     int64
 }
 
+type AiUsage struct {
+	ID     int64
+	UserID int64
+	// chat、summary、writing、kb；test 为后台测试连接，不算进额度
+	Feature string
+	// 没有发出请求就被拒绝的为 0
+	ProviderID int64
+	Model      string
+	TokensIn   int64
+	TokensOut  int64
+	IsPublic   bool
+	// ok、stopped 用户停止、error、blocked 没有发出请求
+	Status string
+	// 因额度用完被拒绝；统计时每人每天算一次
+	QuotaHit bool
+	// 收到首个片段的耗时，没有收到为 0
+	TtftMs    int32
+	LatencyMs int32
+	CreatedAt time.Time
+}
+
 type Alert struct {
 	ID           int64
 	Kind         string

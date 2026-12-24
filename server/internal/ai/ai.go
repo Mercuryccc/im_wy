@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,6 +31,8 @@ type Config struct {
 	Root     *x509.Certificate // 内网根证书，访问内网提供方时信任它；可空
 	Settings Settings
 	Auditor  auth.Auditor
+	KV       Counter          // 今天用掉的 token
+	Log      *slog.Logger     // 可空
 	Now      func() time.Time // 可空
 }
 
@@ -64,6 +67,9 @@ type Service struct {
 func New(c Config) *Service {
 	if c.Now == nil {
 		c.Now = time.Now
+	}
+	if c.Log == nil {
+		c.Log = slog.Default()
 	}
 	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root)}
 }

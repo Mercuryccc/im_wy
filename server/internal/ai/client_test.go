@@ -60,6 +60,14 @@ func says(parts ...string) http.HandlerFunc {
 	}
 }
 
+// starts 输出一段后就停住，直到对方断开。
+func starts(text string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		send(w, `{"choices":[{"index":0,"delta":{"content":"`+text+`"}}]}`)
+		hang(w, r)
+	}
+}
+
 func send(w http.ResponseWriter, data string) {
 	_, _ = io.WriteString(w, "data: "+data+"\n\n")
 	w.(http.Flusher).Flush()
@@ -165,10 +173,7 @@ func TestStreamConnection(t *testing.T) {
 	}
 	// 用户停止：返回 ctx 的错误，用量按已输出的估算。
 	ctx, cancel := context.WithCancel(t.Context())
-	m := newModel(t, func(w http.ResponseWriter, r *http.Request) {
-		send(w, `{"choices":[{"delta":{"content":"一二三"}}]}`)
-		hang(w, r)
-	})
+	m := newModel(t, starts("一二三"))
 	used, err := c.stream(ctx, endpoint{baseURL: m.URL, timeout: 5 * time.Second}, msgs, func(string) { cancel() })
 	if !errors.Is(err, context.Canceled) || used != (tokens{1, 3}) {
 		t.Errorf("停止 = %v %+v", err, used)

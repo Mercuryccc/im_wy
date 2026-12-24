@@ -92,6 +92,23 @@ func (q *Queries) AIRoutes(ctx context.Context) ([]AiRoute, error) {
 	return items, nil
 }
 
+const aITokensSince = `-- name: AITokensSince :one
+SELECT CAST(COALESCE(SUM(tokens_in + tokens_out), 0) AS SIGNED) AS used FROM ai_usage WHERE user_id = ? AND created_at >= ? AND feature <> 'test'
+`
+
+type AITokensSinceParams struct {
+	UserID int64
+	Since  time.Time
+}
+
+// 某人从 since 起用掉的 token，输入加输出；后台测试连接不算。
+func (q *Queries) AITokensSince(ctx context.Context, arg AITokensSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, aITokensSince, arg.UserID, arg.Since)
+	var used int64
+	err := row.Scan(&used)
+	return used, err
+}
+
 const clearAIProxy = `-- name: ClearAIProxy :exec
 UPDATE ai_providers SET use_proxy = FALSE WHERE use_proxy
 `
@@ -147,6 +164,44 @@ func (q *Queries) InsertAIProvider(ctx context.Context, arg InsertAIProviderPara
 		return 0, err
 	}
 	return result.LastInsertId()
+}
+
+const insertAIUsage = `-- name: InsertAIUsage :exec
+INSERT INTO ai_usage (user_id, feature, provider_id, model, tokens_in, tokens_out, is_public, status, quota_hit, ttft_ms, latency_ms, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertAIUsageParams struct {
+	UserID     int64
+	Feature    string
+	ProviderID int64
+	Model      string
+	TokensIn   int64
+	TokensOut  int64
+	IsPublic   bool
+	Status     string
+	QuotaHit   bool
+	TtftMs     int32
+	LatencyMs  int32
+	CreatedAt  time.Time
+}
+
+func (q *Queries) InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) error {
+	_, err := q.db.ExecContext(ctx, insertAIUsage,
+		arg.UserID,
+		arg.Feature,
+		arg.ProviderID,
+		arg.Model,
+		arg.TokensIn,
+		arg.TokensOut,
+		arg.IsPublic,
+		arg.Status,
+		arg.QuotaHit,
+		arg.TtftMs,
+		arg.LatencyMs,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const lockAIProviders = `-- name: LockAIProviders :many

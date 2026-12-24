@@ -15,6 +15,8 @@ type Querier interface {
 	// AI 助手（server/internal/ai）。
 	AIProviders(ctx context.Context) ([]AiProvider, error)
 	AIRoutes(ctx context.Context) ([]AiRoute, error)
+	// 某人从 since 起用掉的 token，输入加输出；后台测试连接不算。
+	AITokensSince(ctx context.Context, arg AITokensSinceParams) (int64, error)
 	// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
 	AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error)
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
@@ -260,6 +262,7 @@ type Querier interface {
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	InsertAIProvider(ctx context.Context, arg InsertAIProviderParams) (int64, error)
+	InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) error
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
