@@ -39,6 +39,7 @@ type Config struct {
 	Sender   *im.AppSender // 写入回答
 	Chats    im.Reader     // 读会话里的消息
 	Pusher   Pusher
+	Notices  Notices
 	Log      *slog.Logger     // 可空
 	Now      func() time.Time // 可空
 }
@@ -58,6 +59,11 @@ type KV interface {
 type Pusher interface {
 	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
 	PushDevices(deviceIDs []string, t string, d any)
+}
+
+// Notices 由 notice.Service 实现。
+type Notices interface {
+	CanPublish(ctx context.Context, userID int64) (bool, error)
 }
 
 // Spaces 列出一个人能打开的文件库空间，由 space.Service 实现。

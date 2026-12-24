@@ -67,7 +67,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Spaces: e, KV: e.kv, Now: func() time.Time { return e.now },
-		Limiter: &e.frames, Sender: im.NewAppSender(e.chats, nil), Chats: im.Reader{Store: e.chats, Directory: people{}, Apps: people{}}, Pusher: &e.frames})
+		Limiter: &e.frames, Sender: im.NewAppSender(e.chats, nil), Chats: im.Reader{Store: e.chats, Directory: people{}, Apps: people{}}, Pusher: &e.frames, Notices: e})
 	user := func(c *gin.Context) auth.Principal {
 		id, _ := strconv.ParseInt(c.GetHeader("X-Test-User"), 10, 64)
 		return auth.Principal{UserID: id, DeviceID: fmt.Sprintf("dv_%d", id)}
@@ -235,3 +235,6 @@ func TestParseRef(t *testing.T) {
 		}
 	}
 }
+
+// CanPublish 是假的公告模块：只有周敏能发布公告。
+func (e *env) CanPublish(_ context.Context, userID int64) (bool, error) { return userID == boss, nil }
