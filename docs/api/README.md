@@ -487,3 +487,4 @@
 | AI 助手 | http/ai.md、http/monitor.md | 后台重试失败文件和知识库全量重建已实现：写明从哪一步重试、没接 Elasticsearch 时返回 `unavailable`；新增任务类型 `ai_kb_rebuild`。字段没有变 |
 | AI 助手 | http/ai.md | 知识库问答的问这个文件已实现：写明检索出错怎么告诉提问人、旧版本不能问；新增错误 `unavailable`。字段没有变 |
 | AI 助手 | http/ai.md | 知识库问答写进 AI 对话、按知识库模式重新生成已实现：写明重发时返回什么；新增错误 `conflict`。字段没有变 |
+| AI 助手 | http/ai.md | 写明公网脱敏认得出哪些写法。接口没有变 |
