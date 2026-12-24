@@ -41,8 +41,8 @@ func TestWorkbench(t *testing.T) {
 	win := e.login(t, "IT0021", "windows", "", "")
 	issue := func() string {
 		t.Helper()
-		code, path, err := e.svc.IssueWorkbenchCode(t.Context(), WorkbenchCode{UserID: li, AppID: id, DeviceID: win.device, IP: ip})
-		if err != nil || !strings.HasPrefix(code, "wl_") || e.ttl["workbench:"+code] != time.Minute {
+		code, path, err := e.svc.IssueWorkbenchCode(httptest.NewRequest("POST", "https://10.10.1.5/", nil), WorkbenchCode{UserID: li, AppID: id, DeviceID: win.device, IP: ip})
+		if err != nil || !strings.HasPrefix(code, "wl_") || !strings.HasPrefix(path, e.svc.Issuer+"/sso/workbench?code=wl_") || e.ttl["workbench:"+code] != time.Minute {
 			t.Fatalf("登录码 = %q %v", code, err)
 		}
 		return path

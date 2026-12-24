@@ -1,6 +1,6 @@
 # 工作台接口（/api/v1/workbench）
 
-**状态**：部分已实现：`GET /api/v1/workbench/apps` 的自带功能有了真实实现（`server/internal/workbench`，见「实现说明」）；接入系统和一次性登录码仍是接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「工作台 · 工作台应用列表与免密打开」，使用方 C 的「工作台 · 工作台页」、B 的「工作台 · 工作台页」；登录码的消费由 A 的「开放平台与统一认证 · OIDC 身份提供」「CAS、单点退出与签名密钥」实现（[../sso.md](../sso.md)）。
+**状态**：已实现（`server/internal/workbench`，见「实现说明」），只有 AI 助手一项等 ai 模块；接口桩的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「工作台 · 工作台应用列表与免密打开」，使用方 C 的「工作台 · 工作台页」、B 的「工作台 · 工作台页」；登录码的消费由 A 的「开放平台与统一认证 · OIDC 身份提供」「CAS、单点退出与签名密钥」实现（[../sso.md](../sso.md)）。
 
 - 依据：技术设计「工作台应用入口」「统一认证」「应用与凭证」「数据模型」（apps、sso\_sessions；一次性码存 Redis），需求「开放平台与第三方对接 · 工作台应用」「统一认证」，原型 Workbench、MobileWorkbench、AdminDirSync（“从工作台免密打开”开关）、AdminApps（停用应用后工作台入口隐藏）。
 - 结构定义在 `server/internal/protocol/workbench.go`。
@@ -169,7 +169,10 @@
 
 ## 实现说明
 
-- 接入系统和免密打开要用应用表和统一认证，等「开放平台与统一认证」做好后接上。在这之前真实服务的 `items` 只有自带功能，`passwordless_enabled` 为 false；换取登录码的接口还没有，返回 404 `not_found`。
+- 换取登录码按这个顺序检查：开关（`feature_disabled`）、每人每分钟 10 次（`rate_limited`，后面没通过的也算一次）、系统和可登录范围（`not_found`）。
+- `open_url` 的主机名是统一认证的签发方（[../sso.md](../sso.md)），和客户端连服务器用的地址可能不同：单点登录的 Cookie 要落在接入系统跳来的那个主机名下。
+- 换码的响应带 `Cache-Control: no-store`。
+- 系统内置管理员没有部门，只有可登录范围是全部人员的系统才出现在它的工作台上。
 - AI 助手还没有实现，`available` 为 false、`unavailable_msg` 为“AI 助手暂不可用”；做好后由 ai 模块给出。
 - 公告的角标与 `GET /api/v1/notices` 的 `unread_count` 相同。
 

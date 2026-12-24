@@ -260,7 +260,6 @@ func serve(ctx context.Context, cfg config.Config) error {
 				p := auth.CurrentPrincipal(c)
 				return p.UserID, p.DeviceID
 			}, authority.Address)
-		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}
@@ -289,6 +288,9 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Sessions: sessions, Apps: openSvc, Org: orgSvc, Accounts: authSvc, KV: kvc, Auditor: auditLog})
 		go ssoSvc.Warm(ctx)
+		workbenchH := workbench.NewHandler(workbench.Config{Notices: noticeSvc, Systems: openSvc, Settings: params, Codes: ssoSvc, Auditor: auditLog,
+			Login: authH.RequireLogin(false), User: auth.CurrentPrincipal})
+		workbenchH.SetLimiter(rl)
 		ssoH := sso.NewHandler(ssoSvc)
 		ssoH.SetLimiter(rl)
 		ssoH.SetAdmin(adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })

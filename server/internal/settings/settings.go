@@ -99,6 +99,12 @@ func (s *Service) SSOSettings(ctx context.Context, q *db.Queries) (protocol.SSOS
 	return get(ctx, q.GetSetting, groupSSO, defaultSSO())
 }
 
+// WorkbenchLogin 是“从工作台免密打开”的开关。
+func (s *Service) WorkbenchLogin(ctx context.Context) (bool, error) {
+	v, err := s.SSOSettings(ctx, s.q)
+	return v.WorkbenchLoginEnabled, err
+}
+
 func defaultSSO() protocol.SSOSettings {
 	return protocol.SSOSettings{SessionTTL: 8 * 3600, IdleTimeout: 2 * 3600, SLOEnabled: true, WorkbenchLoginEnabled: true}
 }
