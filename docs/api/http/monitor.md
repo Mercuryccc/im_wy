@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「运行概览」的三个接口、「告警」、「死信」「定时任务」和「全文搜索状态」「集群」（`server/internal/monitor`）已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「运行概览」的三个接口、「告警」、「死信」「定时任务」和「全文搜索状态」「集群」（`server/internal/monitor`）、运维接口的 `health`、`metrics`、`cluster` 已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -470,6 +470,7 @@
 - **只走本机的 Unix 套接字**：im-server 额外监听 `/run/im/ops.sock`，该目录从宿主机挂载进容器；不开任何 TCP 端口，局域网里的机器无法访问。443 上访问 `/api/v1/ops/*` 返回 404。
 - **令牌**：`imctl install` 生成随机令牌，写入 `/data/keys/ops-token`（权限 0600，随 DRBD 跟着主节点走），以只读方式挂载给 im-server。请求带 `Authorization: Bearer <令牌>`；不对返回 401 `unauthorized`。
 - 令牌不写日志；换令牌用 `imctl` 重写文件后重启 im-server。
+- 实现（`server/internal/monitor` 的 `ops.go`）：环境变量 `IM_OPS_SOCKET` 设为套接字的路径，由 imctl install 写入；不设置时不监听（本机开发、Windows）。套接字文件的权限是 0600，上次留下的先删掉。令牌至少 32 个字符，首尾的空白不算。令牌文件没有或太短、监听不了时，im-server 照常启动，只写一条 ERROR 日志，运维接口不可用。
 - 本组接口不受频率限制，不写访问日志以外的日志（除下表注明的操作日志）。
 
 ### imctl 与服务端的配合
@@ -489,6 +490,8 @@
 | `version` | 服务端版本 |
 | `components` | `[{name, status, required, latency_ms, msg}]`；`name` 为 `mysql`、`redis`、`rabbitmq`、`elasticsearch`、`data_disk`；`required` 为 true 的三项计入就绪 |
 | `checked_at` | 检查时间 |
+
+- 没有配置 Elasticsearch 时没有 `elasticsearch` 这一项，yellow 时是 `degraded`。`data_disk` 试着往数据目录里写一个文件，写不进去是 `down`，已用超过 90% 是 `degraded`。`msg` 不带连接地址和错误原文，原因到 im-server 的日志里看。
 
 ### GET /api/v1/ops/metrics
 

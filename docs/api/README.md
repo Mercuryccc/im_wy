@@ -397,3 +397,4 @@
 | 审查修正（操作日志页面） | http/audit.md | 哈希链状态加 `anchor_unreadable`：锚点文件读不了、被改坏或不见了时为 true |
 | 审查修正（未读数） | ws.md | `read.mark` 的响应和 `read.push` 的 `self` 加 `max_seq`：未读数算到的序号，客户端据此不重复加还没入库的消息；原有字段不变 |
 | 管理后台与审计 · 后台概览与集群备份页面（集群状态） | http/monitor.md | `GET /api/v1/admin/cluster` 和概览里的 `cluster` 有了真实实现，新增迁移 000056（`cluster_status`）、000057（`monitor_events`，存集群变化、备份结束和运维操作的最近事件）；写明上报内容的检查和过期怎么算 |
+| 管理后台与审计 · 后台概览与集群备份页面（运维通道） | http/monitor.md | 运维接口的 `health`、`metrics`、`cluster` 有了真实实现；im-server 新增环境变量 `IM_OPS_SOCKET`（给本机 imctl 用的 Unix 套接字，服务器上设为 `/run/im/ops.sock`），令牌在数据目录的 `keys/ops-token`；写明 `data_disk` 的含义和通道启动不了时的处理 |

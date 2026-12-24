@@ -301,6 +301,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		monitorSvc := monitor.New(monitorCfg)
 		go monitorSvc.Run(ctx)
+		if cfg.OpsSocket == "" {
+			slog.Warn("没有设置 IM_OPS_SOCKET（运维套接字），收不到 imctl 上报的集群状态和备份结果")
+		} else if closeOps, err := serveOps(cfg, monitorSvc); err != nil { // 不影响聊天，照常启动
+			slog.Error("运维接口没有启动", "socket", cfg.OpsSocket, "err", err)
+		} else {
+			defer closeOps()
+		}
 		monitorH := monitor.NewHandler(monitorSvc,
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
 		modules = append(modules, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
@@ -356,6 +363,25 @@ func serve(ctx context.Context, cfg config.Config) error {
 		err = errors.Join(err, gw.Shutdown(shutdownCtx))
 	}
 	return err
+}
+
+// serveOps 在 Unix 套接字上提供运维接口，返回关闭它的函数。
+func serveOps(cfg config.Config, svc *monitor.Service) (func(), error) {
+	token, err := monitor.LoadOpsToken(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	l, err := monitor.ListenOps(cfg.OpsSocket)
+	if err != nil {
+		return nil, err
+	}
+	srv := &http.Server{Handler: httpapi.NewRouter(monitor.NewOpsHandler(svc, token).Register), ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
+	go func() {
+		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("运维接口停止了", "socket", cfg.OpsSocket, "err", err)
+		}
+	}()
+	return func() { _ = srv.Close() }, nil
 }
 
 // orgNotifiers 把组织变化通知给几个模块。

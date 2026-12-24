@@ -98,7 +98,7 @@ func TestProbeTimeout(t *testing.T) {
 	c.timeout = 50 * time.Millisecond
 	start := time.Now()
 	rep := c.Check(context.Background())
-	if rep.Ready || !errors.Is(rep.Results[0].Err, errTimeout) {
+	if rep.Ready || !errors.Is(rep.Results[0].Err, ErrTimeout) {
 		t.Errorf("卡住的检查 = %+v", rep)
 	}
 	if d := time.Since(start); d > time.Second {
