@@ -331,6 +331,29 @@ describe('翻看前面的消息时', () => {
     expect(await show(row('answer'), row('f'))).toBe(0)
   })
 
+  it('跳到某条消息后高亮 2.2 秒；接着跳到另一条，从那时重新算', async () => {
+    vi.useFakeTimers()
+    try {
+      const { s } = stream([row('a'), row('b')])
+      const jump = async (key: string) => {
+        session.locateTarget.value = { key, seq: 1 }
+        await nextTick()
+        s.onReached(key)
+        await nextTick()
+        return [s.highlightKey.value, s.targetKey.value]
+      }
+      expect(await jump('a')).toEqual(['a', undefined])
+      vi.advanceTimersByTime(2000)
+      expect(await jump('b')).toEqual(['b', undefined])
+      vi.advanceTimersByTime(2000)
+      expect(s.highlightKey.value).toBe('b')
+      vi.advanceTimersByTime(200)
+      expect(s.highlightKey.value).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('回到底部看过的不再算进来', async () => {
     const { s, show } = stream([])
     await show(row('a'))
