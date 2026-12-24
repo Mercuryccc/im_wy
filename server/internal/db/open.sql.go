@@ -71,6 +71,59 @@ func (q *Queries) AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRo
 	return items, nil
 }
 
+const insertApp = `-- name: InsertApp :execlastid
+INSERT INTO apps (app_id, name, description, contact, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris, logout_url, home_url, sso_protocol,
+                  oidc_public_client, status, secret_enc, secret_last4, created_by, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
+`
+
+type InsertAppParams struct {
+	AppID            string
+	Name             string
+	Description      string
+	Contact          string
+	Scopes           json.RawMessage
+	VisibleScope     json.RawMessage
+	GroupIds         json.RawMessage
+	IpAllowlist      json.RawMessage
+	RedirectUris     json.RawMessage
+	LogoutUrl        string
+	HomeUrl          string
+	SsoProtocol      string
+	OidcPublicClient bool
+	SecretEnc        []byte
+	SecretLast4      string
+	CreatedBy        int64
+	CreatedAt        time.Time
+}
+
+func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertApp,
+		arg.AppID,
+		arg.Name,
+		arg.Description,
+		arg.Contact,
+		arg.Scopes,
+		arg.VisibleScope,
+		arg.GroupIds,
+		arg.IpAllowlist,
+		arg.RedirectUris,
+		arg.LogoutUrl,
+		arg.HomeUrl,
+		arg.SsoProtocol,
+		arg.OidcPublicClient,
+		arg.SecretEnc,
+		arg.SecretLast4,
+		arg.CreatedBy,
+		arg.CreatedAt,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
 const listApps = `-- name: ListApps :many
 SELECT id, app_id, name, description, contact, icon IS NOT NULL AS has_icon, icon_version, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris,
        logout_url, home_url, sso_protocol, oidc_public_client, status, secret_last4, old_secret_expires_at,

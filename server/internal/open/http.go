@@ -1,7 +1,9 @@
 package open
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -13,8 +15,10 @@ import (
 	"im/server/internal/protocol"
 )
 
-// lookupMax 是一次最多查多少个应用、多少个机器人。
-const lookupMax = 100
+const (
+	lookupMax    = 100       // 一次最多查多少个应用、多少个机器人
+	maxBodyBytes = 256 << 10 // JSON 请求体上限
+)
 
 // Handler 是开放平台的 HTTP 层：只做参数绑定和响应，业务在 Service。
 type Handler struct {
@@ -35,6 +39,13 @@ func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/api/v1/apps/lookup", h.requireLogin, h.handle(http.StatusOK, h.lookup))
 	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
 	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
+	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
+		var req protocol.OpenAppCreateRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.Create(c.Request.Context(), a, req)
+	}))
 	g.GET("/:id", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.App(c.Request.Context(), pathID(c)) }))
 }
 
@@ -59,6 +70,19 @@ func (h *Handler) handle(status int, fn func(c *gin.Context, a Actor) (any, erro
 func pathID(c *gin.Context) int64 {
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	return id
+}
+
+// bindJSON 解析 JSON 请求体，忽略未知字段。
+func bindJSON(c *gin.Context, v any) error {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil)
+	case err != nil || json.Unmarshal(body, v) != nil:
+		return invalidFields(map[string]string{"body": "invalid_json"})
+	}
+	return nil
 }
 
 // lookup 按 ID 批量查应用和机器人的显示信息，任何已登录用户都能查。

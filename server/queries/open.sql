@@ -11,6 +11,11 @@ SELECT id, app_id, name, description, contact, icon IS NOT NULL AS has_icon, ico
        created_by, created_at, updated_at, disabled_at, last_called_at
 FROM apps WHERE sqlc.arg(id) = 0 OR id = sqlc.arg(id) ORDER BY created_at DESC, id DESC;
 
+-- name: InsertApp :execlastid
+INSERT INTO apps (app_id, name, description, contact, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris, logout_url, home_url, sso_protocol,
+                  oidc_public_client, status, secret_enc, secret_last4, created_by, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, sqlc.arg(created_at), sqlc.arg(created_at));
+
 -- name: OpenGroups :many
 -- 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
 SELECT c.id, c.name, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
