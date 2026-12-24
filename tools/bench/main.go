@@ -6,10 +6,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func main() {
@@ -23,7 +25,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -67,6 +69,20 @@ func run(ctx context.Context, args []string) error {
 		n := fs.Int64("n", 1_000_000, "条数")
 		_ = fs.Parse(args[1:])
 		return messagesSQL(*n, os.Stdout)
+	case "ai":
+		url := fs.String("url", "http://127.0.0.1:18080", "im-server 地址")
+		n := fs.Int("n", 50, "同时用的人数")
+		rounds := fs.Int("rounds", 3, "每人生成几次")
+		_ = fs.Parse(args[1:])
+		return aiLoad(ctx, *url, fs.Arg(0), *n, *rounds)
+	case "ai-model":
+		listen := fs.String("listen", "127.0.0.1:18090", "监听地址")
+		first := fs.Duration("first", time.Second, "多久出第一个字")
+		speed := fs.Int("speed", 40, "每秒几个字")
+		chars := fs.Int("chars", 300, "一共几个字")
+		_ = fs.Parse(args[1:])
+		srv := &http.Server{Addr: *listen, Handler: aiModel(*first, *speed, *chars), ReadHeaderTimeout: 10 * time.Second}
+		return srv.ListenAndServe()
 	case "timing":
 		api := fs.String("api", "127.0.0.1:18081=http://127.0.0.1:18080", "监听地址=imserver 地址")
 		es := fs.String("es", "127.0.0.1:19200=http://127.0.0.1:9200", "监听地址=Elasticsearch 地址")
