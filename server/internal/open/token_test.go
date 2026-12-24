@@ -121,6 +121,7 @@ func TestTokenRejected(t *testing.T) {
 	e.open(t, "POST", "/auth/token", "", `{"app_id":"x"}`, 400, "invalid_request", nil)
 	e.open(t, "POST", "/auth/token", "", `{"app_id":1}`, 400, "invalid_request", nil)
 	e.open(t, "POST", "/auth/token", "", `{"app_id":"nobody","app_secret":"sk_x"}`, 401, "invalid_credentials", nil)
+	e.open(t, "POST", "/auth/token", "", `{"app_id":"测试","app_secret":"sk_x"}`, 401, "invalid_credentials", nil)
 	e.open(t, "POST", "/auth/token", "", `{"app_id":"`+strings.Repeat("x", openBodyMax)+`"}`, 413, "payload_too_large", nil)
 
 	e.busy = "open"
