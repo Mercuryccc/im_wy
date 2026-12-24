@@ -505,6 +505,54 @@ describe('event.push', () => {
     expect(await last(2)).toBe('m2')
   })
 
+  it('retention：清理以后隔一会再对一次账，过期的未读和@提示跟着消掉；没有未读的、刚对过的不用', async () => {
+    let items = [conv({ id: 1, type: 'group', max_seq: 5, read_seq: 0, unread: 5, mention_seq: 3 }), conv({ id: 2, type: 'group', max_seq: 5, read_seq: 0, unread: 3 })]
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    vi.useFakeTimers()
+    try {
+      const asked = () => fake.wsRequest.mock.calls.filter(([t]) => t === 'sync.convs').length
+      const before = asked()
+      const prune = () => fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2025-01-01T00:00:00.000Z', files_before: null } })
+      items = [conv({ id: 1, type: 'group', max_seq: 5, read_seq: 0, unread: 0 }), conv({ id: 2, type: 'group', max_seq: 5, read_seq: 0, unread: 1 })]
+      prune() // 登录成功后推的那次：刚对过账
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(asked()).toBe(before)
+      prune()
+      await vi.advanceTimersByTimeAsync(900)
+      expect(asked()).toBe(before)
+      await vi.advanceTimersByTimeAsync(200)
+      const now = await Promise.all([1, 2].map((id) => engine.getConversation(id)))
+      expect([asked(), now.map((c) => [c?.unread, c?.mention_seq])]).toEqual([before + 1, [[0, undefined], [1, undefined]]])
+      items = []
+      await engine.reconcile()
+      const quiet = asked()
+      await vi.advanceTimersByTimeAsync(60_000)
+      prune()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(asked()).toBe(quiet)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('对账：服务端不再返回的字段跟着清掉，本机自己的未读留着', async () => {
+    const full = { mute_all: true, readonly_reason: 'conv_muted', notice: { text: '旧公告' }, mention_seq: 3, hidden_seq: 2, left_seq: 4, title: '旧' }
+    const { engine } = makeEngine(() => ({}))
+    await engine.putConversation(conv({ id: 1, type: 'group', max_seq: 5, ...full } as never))
+    await engine.store.putConversation({ id: 1, unread_local: 2, mention_local: true })
+    await engine.putConversation(conv({ id: 1, type: 'group', max_seq: 5 }))
+    const now = (await engine.getConversation(1)) as unknown as Record<string, unknown>
+    expect(Object.keys(full).filter((k) => now[k] !== undefined)).toEqual([])
+    expect([now.unread_local, now.mention_local]).toEqual([2, true])
+    // 响应比本机旧：它之后@本人的那条还算
+    await engine.store.putConversation({ id: 1, max_seq: 7, mention_seq: 6 })
+    await engine.putConversation(conv({ id: 1, type: 'group', max_seq: 5 }))
+    expect((await engine.getConversation(1))?.mention_seq).toBe(6)
+  })
+
   it('card_updated：换掉卡片内容和会话列表的摘要，不动未读；本地没有、已撤回的不理', async () => {
     const { engine, fake } = await startOpened()
     const card = (id: string, seq: number, title: string) => msg({ conv_id: 1024, seq, id, sender_kind: 'app', sender_id: 7, kind: 'card', content: { title } })
