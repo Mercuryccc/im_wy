@@ -22,10 +22,11 @@ const h = vi.hoisted(() => {
     })
   const ws = vi.fn<(t: string, d: Record<string, unknown>) => Promise<unknown>>()
   const ai = { status: vi.fn(), models: vi.fn(), createChat: vi.fn(), renameChat: vi.fn(), removeChat: vi.fn(), regenerate: vi.fn(), askKb: vi.fn(), summary: vi.fn(), writing: vi.fn(), task: vi.fn(), stop: vi.fn() }
-  const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [], ai, wsRequest: ws }
+  const spaces = { list: vi.fn() }
+  const own: Record<string, unknown> = { state: 'online', user: { id: 9, username: '', display_name: '林晓' }, deviceId: '90', retries: 0, roles: [], ai, spaces, wsRequest: ws }
   const im = new Proxy(own, { get: (t, key) => (key in t ? t[key as string] : deep(`im.${String(key)}`)) })
   const emit = (name: string, v: unknown) => [...(on[name] ?? [])].forEach((cb) => cb(v as never))
-  return { im, own, ws, ai, emit }
+  return { im, own, ws, ai, spaces, emit }
 })
 vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false }))
 vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
@@ -38,6 +39,7 @@ vi.stubGlobal('history', { replaceState: (_: unknown, __: unknown, url: string) 
 
 const session = await import('../../im/session')
 const ai = await import('../../im/ai')
+const mode = await import('../../im/ai-mode')
 const chats = await import('../chats')
 const { closeSummary, hasUnread, summarize, summaryOf } = await import('../summary')
 const { translateTo, useWriting } = await import('../writing')
@@ -80,6 +82,7 @@ beforeAll(async () => {
 })
 beforeEach(() => {
   vi.clearAllMocks()
+  h.spaces.list.mockResolvedValue({ items: [{ id: 3 }, { id: 15 }] })
   sendError = undefined
   for (const t of [...toasts.value]) dismissToast(t.id)
 })
@@ -153,8 +156,8 @@ describe('提问', () => {
   it('问文件库：带着检索范围和这种模式选的模型；没被接受的重发仍问文件库；重新生成在原来的空间里找', async () => {
     await openConversation(3120)
     ai.pickedModel.value = '3:deepseek-chat' // 对话模式选的，不带过去
-    ai.aiMode.value = 'kb'
-    ai.kbSpaces.value = [3]
+    mode.aiMode.value = 'kb'
+    mode.kbSpaces.value = [3]
     ai.pickedModel.value = '1:kb'
     const asked = () => h.ai.askKb.mock.calls.map(([req]) => req)
     const accept = (req: { msg_id: string; question: string }) => ({ task_id: 'k1', state: 'streaming', question: { id: req.msg_id, seq: 9, hlc: '117942505439232900', sender_id: 9, created_at: '2026-12-24T01:00:00Z', content: { text: req.question } } })
@@ -163,8 +166,8 @@ describe('提问', () => {
     await settle()
     const sent = session.activeMessages.value.at(-1)!
     expect(sent.local).toMatchObject({ status: 'failed', error: '排队的人太多' })
-    ai.aiMode.value = 'chat' // 重发以前换了模式
-    ai.kbSpaces.value = []
+    mode.aiMode.value = 'chat' // 重发以前换了模式
+    mode.kbSpaces.value = []
     chats.resendAsk(sent.id)
     await settle()
     const req = { question: '怎么报销', conv_id: 3120, msg_id: sent.id, space_ids: [3], model_id: '1:kb' }
@@ -176,10 +179,44 @@ describe('提问', () => {
     expect(h.ai.regenerate).toHaveBeenLastCalledWith({ msg_id: sent.id, feature: 'kb', space_ids: [3], model_id: '1:kb' })
     ai.aiTasks.clear()
     ai.pickedModel.value = undefined
-    ai.aiMode.value = 'kb'
+    mode.aiMode.value = 'kb'
     ai.pickedModel.value = undefined
     expect(ai.askOptions()).toEqual({ kb: {} })
-    ai.aiMode.value = 'chat'
+    mode.aiMode.value = 'chat'
+  })
+
+  it('指定的空间后来没有权限了：重发、重新生成、接着问都去掉它；一个都不剩时说明，不改成在全部空间里找', async () => {
+    await openConversation(3120)
+    const spaces = () => [...h.ai.askKb.mock.calls, ...h.ai.regenerate.mock.calls].map(([req]) => req.space_ids)
+    const refuse = new ApiError(404, 'not_found', '指定的空间不存在，或你没有权限')
+    h.ai.askKb.mockRejectedValue(refuse)
+    h.ai.regenerate.mockRejectedValue(refuse)
+    mode.aiMode.value = 'kb'
+    mode.kbSpaces.value = [3, 15]
+    await chats.ask('怎么报销')
+    await settle()
+    const id = session.activeMessages.value.at(-1)!.id
+    h.spaces.list.mockResolvedValue({ items: [{ id: 3 }] })
+    await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [3, 15] }) // 被拒绝后重新取空间列表
+    await settle()
+    await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [3, 15] })
+    await chats.resendAsk(id)
+    await settle()
+    expect(spaces()).toEqual([[3, 15], [3], [3, 15], [3]])
+    vi.clearAllMocks()
+    for (const t of [...toasts.value]) dismissToast(t.id)
+    mode.kbSpaces.value = [15]
+    expect(await chats.ask('再问')).toBe(false) // 问题留在输入框里
+    await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [15] })
+    expect([spaces(), mode.kbSpaces.value, new Set(toasted())]).toEqual([[], [15], new Set(['原来指定的空间已经没有权限，请选好检索范围再问一次'])])
+    // 空间列表取不到：照原样带上，由接口判断
+    h.spaces.list.mockRejectedValue(new Error('断网'))
+    await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [15] })
+    expect(spaces()).toEqual([[15]])
+    mode.kbSpaces.value = []
+    mode.aiMode.value = 'chat'
+    h.ai.askKb.mockReset()
+    h.ai.regenerate.mockReset()
   })
 
   it('没被接受：马上标失败，写明原因', async () => {
@@ -270,6 +307,60 @@ describe('提问', () => {
     await first
     expect([...chats.busyQuestions()]).toEqual(['q'])
     expect([toasted(), h.ai.status.mock.calls.length, h.ai.models.mock.calls.length]).toEqual([['AI 服务暂时不可用'], 1, 1])
+  })
+})
+
+describe('模式和检索范围按对话记', () => {
+  const [q, a] = [last('q', '', { conv_id: 5 }), last('a', '', { conv_id: 5, ai: { feature: 'kb', kb: { space_ids: [3], space_count: 1 } } as never })]
+  const kbTask = { id: 't', feature: 'kb', convId: 5, replyTo: { msg_id: 'q', seq: 1, sender_id: 9 }, spaceIds: [15], state: 'streaming', text: '', since: 0 } as never
+  const now = () => [mode.aiMode.value, mode.kbSpaces.value]
+  beforeEach(() => mode.resetAiModes())
+  afterAll(() => mode.resetAiModes())
+
+  it('以前用的：没发出去的提问、正在回答的任务、最近的回答；都没有时看最后一条，仍看不出来就没有', () => {
+    const [chat, kb] = [{ mode: 'chat', spaces: [] }, (...spaces: number[]) => ({ mode: 'kb', spaces })]
+    const failed = (ask: object) => ({ ...q, id: 'f', local: { status: 'failed' as const, ask } })
+    expect(chats.askedIn(5, undefined, [a, q], [])).toEqual(kb(3)) // 最后一条是还没有回答的提问
+    expect(chats.askedIn(5, undefined, [a, q], [kbTask])).toEqual(kb(15))
+    expect([chats.askedIn(5, undefined, [a, failed({ kb: {} })], []), chats.askedIn(5, undefined, [a, failed({})], [])]).toEqual([kb(), chat])
+    const other = { ...a, conv_id: 6 }
+    expect(chats.askedIn(5, undefined, [q, other], [])).toBeUndefined()
+    expect(chats.askedIn(5, conv(5, { last_msg: a }), [other], [])).toEqual(kb(3))
+    expect(chats.askedIn(0, undefined, [a], [kbTask])).toBeUndefined()
+  })
+
+  it('资料晚到时补上；自己改过的不覆盖；切走再回来不变，不带上别的对话的', () => {
+    mode.openAiChat(5)
+    expect(now()).toEqual(['chat', []])
+    mode.openAiChat(5, { mode: 'kb', spaces: [3] })
+    expect(now()).toEqual(['kb', [3]])
+    mode.openAiChat(6) // 看不出来的：对话、全部空间
+    expect(now()).toEqual(['chat', []])
+    mode.aiMode.value = 'kb'
+    mode.kbSpaces.value = [15]
+    mode.openAiChat(6, { mode: 'chat', spaces: [] })
+    expect(now()).toEqual(['kb', [15]])
+    mode.openAiChat(5)
+    expect(now()).toEqual(['kb', [3]])
+  })
+
+  it('新对话接着用刚才的模式，从全部空间开始；选好没问的留着；问了以后归建好的对话', async () => {
+    mode.openAiChat(5, { mode: 'kb', spaces: [3] })
+    mode.openAiChat(0)
+    expect(now()).toEqual(['kb', []])
+    mode.kbSpaces.value = [15]
+    mode.openAiChat(6, { mode: 'chat', spaces: [] })
+    mode.openAiChat(0)
+    expect(now()).toEqual(['kb', [15]])
+    session.newAiChat()
+    h.ai.createChat.mockResolvedValue(conv(3400, { max_seq: 0, read_seq: 0 }))
+    h.ai.askKb.mockRejectedValueOnce(new ApiError(429, 'ai_queue_full', '排队的人太多'))
+    await chats.ask('怎么报销')
+    mode.openAiChat(3400)
+    expect(now()).toEqual(['kb', [15]])
+    mode.openAiChat(0)
+    expect(now()).toEqual(['kb', []])
+    await settle()
   })
 })
 
@@ -636,8 +727,8 @@ describe('可用状态', () => {
     // 两种模式各有各的
     h.ai.models.mockResolvedValueOnce({ items: [{ feature: 'chat', models: [model('a')] }, { feature: 'kb', models: [model('k')] }] })
     await ai.refreshModels(true)
-    ai.aiMode.value = 'kb'
+    mode.aiMode.value = 'kb'
     expect(ai.aiModels.value.map((m) => m.model_id)).toEqual(['k'])
-    ai.aiMode.value = 'chat'
+    mode.aiMode.value = 'chat'
   })
 })

@@ -163,13 +163,13 @@ watch(answers, (now, was) => {
                 :title="s.snippet"
                 @click="go(a.key, s)"
               >
-                <span class="cm num">{{ s.no }}</span><span class="num">第 {{ s.page }} 页</span>
+                <span class="cno num">{{ s.no }}</span><span class="num">第 {{ s.page }} 页</span>
               </button>
               <span
                 v-else
                 class="cap"
                 :title="s.snippet"
-              ><span class="cm num">{{ s.no }}</span> 没有页码</span>
+              ><span class="cno num">{{ s.no }}</span> 没有页码</span>
             </template>
           </div>
           <p

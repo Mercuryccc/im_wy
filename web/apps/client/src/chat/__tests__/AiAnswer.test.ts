@@ -21,7 +21,7 @@ describe('AI 回答', () => {
     const source = (no: number, page?: number) => ({ no, file_id: 5600 + no, file_name: `制度${no}.pdf`, space_id: 1, space_name: '本单位空间', page, snippet: '……' })
     const w = show({ text: '按标准报销。[2]', sources: [source(1, 3), source(2)] })
     expect(w.findAll('.cite').map((b) => b.text())).toEqual(['1制度1.pdf第 3 页', '2制度2.pdf'])
-    await w.get('.md .cm').trigger('click')
+    await w.get('.md .cno').trigger('click')
     await w.get('.cite').trigger('click')
     expect(w.emitted<[{ no: number }]>('source')!.map((e) => e[0].no)).toEqual([2, 1])
     expect(w.emitted('open')).toBeUndefined()

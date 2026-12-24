@@ -6,6 +6,7 @@ import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { loadSpaces, spaces, spacesStatus } from '../files/state'
 import { meId } from '../im/session'
+import { NO_SPACE_LEFT } from './range'
 
 const props = defineProps<{
   /** 有权限的空间数；还不知道时没有。 */
@@ -14,7 +15,13 @@ const props = defineProps<{
 const picked = defineModel<number[]>({ required: true })
 
 const open = ref(false)
+/** 空间列表是新取的，不认识的就是没有权限了。 */
+const fresh = ref(false)
+const known = (ids: number[]) => ids.filter((id) => spaces.value.some((s) => s.id === id))
+/** 指定的都没有权限了：留着原来的，让人重选，不悄悄变成全部。 */
+const lost = computed(() => fresh.value && !!picked.value.length && !known(picked.value).length)
 const label = computed(() => {
+  if (lost.value) return '原来的已没有权限，请重选'
   if (!picked.value.length) return `全部有权限的空间${props.total ? `（${props.total} 个）` : ''}`
   const only = picked.value.length === 1 && spaces.value.find((s) => s.id === picked.value[0])
   return only ? spaceTitle(only, meId.value) : `指定的 ${picked.value.length} 个空间`
@@ -22,16 +29,18 @@ const label = computed(() => {
 
 // 打开菜单时取一次；以前指定过的要知道名字，已经没有权限的去掉
 async function load(): Promise<void> {
-  await loadSpaces()
-  if (spacesStatus.value !== 'ready') return
-  const left = picked.value.filter((id) => spaces.value.some((s) => s.id === id))
-  if (left.length < picked.value.length) picked.value = left
+  fresh.value = false
+  fresh.value = await loadSpaces()
 }
 watch(open, (on) => on && void load())
-watch(picked, (ids) => ids.some((id) => !spaces.value.some((s) => s.id === id)) && void load(), { immediate: true })
+watch(picked, (ids) => known(ids).length < ids.length && void load(), { immediate: true })
+watch([spaces, fresh], () => {
+  const left = known(picked.value)
+  if (fresh.value && left.length && left.length < picked.value.length) picked.value = left
+})
 
 function toggle(id: number): void {
-  picked.value = picked.value.includes(id) ? picked.value.filter((x) => x !== id) : [...picked.value, id]
+  picked.value = picked.value.includes(id) ? picked.value.filter((x) => x !== id) : [...known(picked.value), id]
 }
 </script>
 
@@ -63,6 +72,13 @@ function toggle(id: number): void {
     </template>
     <div class="menu rmenu">
       <span class="lb mh">检索范围</span>
+      <p
+        v-if="lost"
+        class="mf"
+        role="status"
+      >
+        {{ NO_SPACE_LEFT }}
+      </p>
       <button
         type="button"
         role="menuitemradio"

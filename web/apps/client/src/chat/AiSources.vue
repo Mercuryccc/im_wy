@@ -18,7 +18,7 @@ const emit = defineEmits<{ open: [source: AISource] }>()
       :title="`${s.space_name}\n${s.snippet}`"
       @click="emit('open', s)"
     >
-      <span class="cm num">{{ s.no }}</span><span class="ell num">{{ s.file_name }}</span><span
+      <span class="cno num">{{ s.no }}</span><span class="ell num">{{ s.file_name }}</span><span
         v-if="s.page"
         class="pg num"
       >第 {{ s.page }} 页</span>

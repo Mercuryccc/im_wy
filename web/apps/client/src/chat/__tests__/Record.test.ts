@@ -56,7 +56,7 @@ describe('聊天记录', () => {
   it('问文件库的回答：出处能点开', async () => {
     const source = { no: 1, file_id: 5601, file_name: '差旅费管理办法.pdf', space_id: 1, space_name: '本单位空间', page: 3, snippet: '' }
     const w = track(mount(RecordDialog, { props: { title: '', content: { items: [item('AI 助手', 'markdown', { text: '按标准[1]' }, { ai: { sources: [source] } })] }, conv }, attachTo: document.body }))
-    await w.get('.md .cm').trigger('click')
+    await w.get('.md .cno').trigger('click')
     await w.get('.cite').trigger('click')
     expect(h.source.mock.calls).toEqual([[source], [source]])
   })

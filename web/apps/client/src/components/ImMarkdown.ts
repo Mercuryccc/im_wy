@@ -13,7 +13,7 @@ type Inline = (n: MdInline) => VNode | string | Array<VNode | string>
 function citing(text: string, cites: readonly number[]): Array<VNode | string> {
   return text.split(/\[(\d{1,3})\]/).flatMap((part, i): Array<VNode | string> => {
     if (i % 2 === 0) return part ? [part] : []
-    return cites.includes(Number(part)) ? [h('button', { type: 'button', class: 'cm num', 'data-cite': part, 'aria-label': `出处 ${part}` }, part)] : [`[${part}]`]
+    return cites.includes(Number(part)) ? [h('button', { type: 'button', class: 'cno num', 'data-cite': part, 'aria-label': `出处 ${part}` }, part)] : [`[${part}]`]
   })
 }
 

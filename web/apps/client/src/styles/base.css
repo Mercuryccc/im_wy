@@ -216,9 +216,9 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .aibh{display:flex;align-items:center;gap:12px;min-height:28px}
 .aibh strong{flex:none;font-size:14px;line-height:22px;font-weight:500;color:var(--ink)}
 .aic{flex:none;width:24px;height:24px;border-radius:8px;background:var(--am-tile);color:var(--am);display:flex;align-items:center;justify-content:center}
-.cm{min-width:16px;height:16px;padding:0 4px;border:0;border-radius:4px;background:var(--am-tile);color:var(--am-tx);display:inline-flex;align-items:center;justify-content:center;font-family:inherit;font-size:11px;line-height:16px;font-weight:500}
-button.cm{margin-left:4px;vertical-align:2px}
-button.cm:hover{box-shadow:0 0 0 1px var(--am-btn)}
+.cno{min-width:16px;height:16px;padding:0 4px;border:0;border-radius:4px;background:var(--am-tile);color:var(--am-tx);display:inline-flex;align-items:center;justify-content:center;font-family:inherit;font-size:11px;line-height:16px;font-weight:500}
+button.cno{margin-left:4px;vertical-align:2px}
+button.cno:hover{box-shadow:0 0 0 1px var(--am-btn)}
 .aib .btn{border-color:var(--am-btn);background:none;box-shadow:none;color:var(--ink2)}
 /* 进度 */
 .prog{height:6px;border-radius:3px;background:var(--gs);overflow:hidden}

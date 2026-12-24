@@ -102,7 +102,12 @@ export class AiTasks {
 
   /** 刚经接口发起的任务：第一帧到之前就显示出来。 */
   track(started: AITaskStarted, info: Pick<AiTask, 'feature' | 'action' | 'convId' | 'replyTo' | 'spaceIds'>): void {
-    if (this.entries.has(started.task_id)) return // 帧先到了
+    const e = this.entries.get(started.task_id)
+    if (e) {
+      // 帧先到了：里面没有指定的空间，补上，没生成成时重新生成要用
+      if (info.spaceIds) this.patch(e, { spaceIds: info.spaceIds })
+      return this.changed()
+    }
     this.add({ ...info, id: started.task_id, state: started.state === 'streaming' ? 'streaming' : 'queued', queuePos: started.queue_pos, text: '' })
     this.changed()
   }
