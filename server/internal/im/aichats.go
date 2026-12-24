@@ -20,10 +20,12 @@ import (
 
 // AI 对话：本人和 AI 助手的会话，一人可以有多个，各带标题（docs/api/http/ai.md「AI 对话」）。
 
-// Assistant 回答 AI 对话里的提问，由 ai.Service 实现。
+// Assistant 回答 AI 对话里的提问和群里 @AI 助手的提问，由 ai.Service 实现。
 type Assistant interface {
 	// Ask 检查这个人现在能不能提问，能就占住一个任务的名额。提问写好以后调 begin 开始回答；没有写成时传 nil，让出名额。
 	Ask(ctx context.Context, userID int64, modelID string) (begin func(q *Message), err error)
+	// AskInGroup 开始回答群里已经写好的提问 q，asker 是提问人在群里的身份。马上返回；不能回答时只告诉提问人。
+	AskInGroup(q *Message, asker Member)
 	// StopChat 停下这个人在这个对话里没结束的任务，已经生成的不写进对话；都停下以后才返回。
 	StopChat(ctx context.Context, userID, convID int64)
 }

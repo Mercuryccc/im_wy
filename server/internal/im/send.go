@@ -132,8 +132,16 @@ func (s *Service) Send(ctx context.Context, from gateway.Identity, req protocol.
 	}
 	if chat {
 		asked = &stored
+	} else if conv.Type == protocol.ConvTypeGroup && s.ai != nil && mentionsApp(stored) {
+		s.ai.AskInGroup(&stored, me)
 	}
 	return sendResponse(stored), nil
+}
+
+// mentionsApp 报告文字消息有没有 @ 应用。
+func mentionsApp(m Message) bool {
+	var c protocol.TextContent
+	return m.Kind == protocol.MsgKindText && json.Unmarshal(m.Content, &c) == nil && len(c.MentionApps) > 0
 }
 
 // checkRate 按每人每秒 20 条限频；Redis 不可用时放行并记日志。
@@ -236,8 +244,15 @@ func (s *Service) buildContent(ctx context.Context, conv Conv, me Member, member
 	case n > textMaxLen:
 		return nil, "", nil, invalid("content.text", "too_long")
 	}
-	if len(tc.MentionApps) > 0 { // 群里 @AI 助手由「AI 助手」交付项接上
-		return nil, "", nil, invalid("content.mention_apps", "unsupported")
+	if len(tc.MentionApps) > 0 { // 现在只能 @ AI 助手
+		switch tc.MentionApps = slices.Compact(tc.MentionApps); {
+		case s.ai == nil:
+			return nil, "", nil, invalid("content.mention_apps", "unsupported")
+		case len(tc.MentionApps) != 1 || tc.MentionApps[0] != protocol.AppIDAIAssistant:
+			return nil, "", nil, invalid("content.mention_apps", "not_found")
+		case conv.Type != protocol.ConvTypeGroup:
+			return nil, "", nil, invalid("content.mention_apps", "not_group")
+		}
 	}
 	var mentions []int64
 	if len(tc.Mentions) > 0 || tc.MentionAll {

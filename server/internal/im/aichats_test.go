@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -268,6 +269,10 @@ func (a *fakeAssistant) Ask(_ context.Context, uid int64, modelID string) (func(
 	}, nil
 }
 
+func (a *fakeAssistant) AskInGroup(q *Message, asker Member) {
+	a.add("群 %d %d:%s", asker.UserID, q.Seq, q.ContentText)
+}
+
 func (a *fakeAssistant) StopChat(_ context.Context, uid, conv int64) { a.add("停 %d %d", uid, conv) }
 
 func (a *fakeAssistant) take() string {
@@ -355,5 +360,44 @@ func TestAskInChat(t *testing.T) {
 	// 删除时先停下没结束的回答。
 	if err := e.svc.DeleteAIChat(ctx, 1, id); err != nil || ai.take() != fmt.Sprintf("停 1 %d", id) {
 		t.Errorf("删除 = %v", err)
+	}
+}
+
+func TestAskInGroup(t *testing.T) {
+	e := newChatEnv(t)
+	ai := &fakeAssistant{}
+	e.svc.ai = ai
+	conv := newGroup(t, e.svc.store, 1, 2)
+	files, err := e.svc.store.CreateConv(context.Background(), Conv{Type: protocol.ConvTypeSelf, DirectKey: "self:1", CreatedAt: t0}, []Member{{UserID: 1, Role: protocol.ConvRoleMember, JoinedAt: t0}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(id int64, n int, apps string) error {
+		_, err := e.send(1, id, n, "text", `{"text":"@AI 助手 哪天？","mention_apps":`+apps+`}`)
+		return err
+	}
+	for _, c := range []struct {
+		conv       int64
+		apps, want string
+	}{{conv, "[2]", "not_found"}, {conv, "[1,2]", "not_found"}, {files, "[1]", "not_group"}, {e.newChat(t, 1, 0), "[1]", "not_group"}} {
+		var ae *Error
+		if err := send(c.conv, 1, c.apps); !errors.As(err, &ae) || !strings.Contains(jsonString(ae.Body.Details), `"content.mention_apps":"`+c.want+`"`) {
+			t.Errorf("%s = %v", c.apps, err)
+		}
+	}
+	for range 2 { // 重发不再问
+		if err := send(conv, 1, "[1,1]"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := send(conv, 2, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ai.take(); got != "群 1 1:@AI 助手 哪天？" {
+		t.Errorf("群里 @AI 助手 = %q", got)
+	}
+	m, err := e.svc.store.Message(context.Background(), conv, 1)
+	if err != nil || !strings.Contains(strings.ReplaceAll(string(m.Content), " ", ""), `"mention_apps":[1]`) {
+		t.Errorf("写入 = %s %v", m.Content, err)
 	}
 }

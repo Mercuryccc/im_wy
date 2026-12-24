@@ -158,6 +158,7 @@ func TestOfflineRejected(t *testing.T) {
 		{"空内容", e.sign(t, text(2, conv, 1, at, "")), protocol.OfflineRejectInvalidContent},
 		{"太长", e.sign(t, text(2, conv, 1, at, strings.Repeat("长", 5001))), protocol.OfflineRejectInvalidContent},
 		{"普通成员 @所有人", with(ok, func(m *M) { m.Content = json.RawMessage(`{"text":"x","mention_all":true}`) }), protocol.OfflineRejectInvalidContent},
+		{"@AI 助手", with(ok, func(m *M) { m.Content = json.RawMessage(`{"text":"x","mention_apps":[1]}`) }), protocol.OfflineRejectBadFormat},
 		{"@ 的不是成员", with(ok, func(m *M) { m.Content = json.RawMessage(`{"text":"x","mentions":[4]}`) }), protocol.OfflineRejectInvalidContent},
 	} {
 		if r := e.sync(t, 2, tc.it)[0]; r.Result != protocol.OfflineResultRejected || r.Reason != tc.want || r.Seq != 0 {

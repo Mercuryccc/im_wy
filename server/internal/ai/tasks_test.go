@@ -42,6 +42,10 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 	var s string
 	switch v := d.(type) {
 	case protocol.AIDelta:
+		pct := "没有额度"
+		if v.QuotaUsedPct != nil {
+			pct = strconv.Itoa(*v.QuotaUsedPct) + "%"
+		}
 		switch f.last = v.TaskID; {
 		case v.State == protocol.AITaskQueued:
 			s = fmt.Sprintf("排%d", v.QueuePos)
@@ -49,13 +53,15 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 			s = "开始 " + v.Model.Name
 		case v.Text != "":
 			s = fmt.Sprintf("片段%d %s", v.ChunkNo, v.Text)
+		case v.Err != nil && v.QuotaUsedPct == nil:
+			s = "不能回答 " + v.Err.Code
 		case v.Err != nil:
-			s = "error " + v.Err.Code + " " + strconv.Itoa(*v.QuotaUsedPct) + "%"
+			s = "error " + v.Err.Code + " " + pct
 		default:
-			s = fmt.Sprintf("%s %d %d%%", v.State, v.ChunkNo, *v.QuotaUsedPct)
+			s = fmt.Sprintf("%s %d %s", v.State, v.ChunkNo, pct)
 		}
 		f.answer = cmp.Or(v.MsgID, f.answer)
-		if first := v.State == protocol.AITaskQueued || v.Model != nil; first != (v.ReplyTo != nil) || v.State == protocol.AITaskStreaming && v.MsgID == "" {
+		if first := v.State == protocol.AITaskQueued || v.Model != nil || v.Err != nil && v.QuotaUsedPct == nil; first != (v.ReplyTo != nil) || v.State == protocol.AITaskStreaming && v.MsgID == "" {
 			s += fmt.Sprintf(" 不对：%+v", v)
 		}
 	case protocol.Message:
@@ -323,17 +329,27 @@ func TestAskRefused(t *testing.T) {
 	e.idle(t)
 }
 
-// noPeople 是空的通讯录：AI 对话里用不到。
-type noPeople struct{}
+// people 是假的通讯录和应用名称。
+type people struct{}
 
-func (noPeople) CanSee(context.Context, int64, int64) (bool, error) { return false, nil }
+func (people) CanSee(context.Context, int64, int64) (bool, error) { return false, nil }
 
-func (noPeople) Users(context.Context, []int64) (map[int64]im.Person, error) { return nil, nil }
+func (people) Users(context.Context, []int64) (map[int64]im.Person, error) {
+	return map[int64]im.Person{li: {Name: "李想"}, wang: {Name: "王强"}, boss: {Name: "周敏"}}, nil
+}
+
+func (people) Names(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{1: "AI 助手", 1001: "考勤"}, nil
+}
+
+func (people) RobotNames(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{5: "告警"}, nil
+}
 
 // 和聊天模块接起来：用 msg.send 提问，两个模块推送的先后，生成中删除对话。
 func TestAskBySending(t *testing.T) {
 	e, _, first, second := newTaskEnv(t)
-	chats := im.New(im.Config{Store: e.chats, Directory: noPeople{}, Pusher: &e.frames, Limiter: &e.frames, AI: e.svc, Now: e.svc.Now})
+	chats := im.New(im.Config{Store: e.chats, Directory: people{}, Pusher: &e.frames, Limiter: &e.frames, AI: e.svc, Now: e.svc.Now})
 	c, _, err := chats.NewAIChat(t.Context(), li)
 	if err != nil {
 		t.Fatal(err)
