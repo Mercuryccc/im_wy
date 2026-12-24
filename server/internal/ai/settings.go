@@ -11,8 +11,6 @@ import (
 	"im/server/internal/protocol"
 )
 
-const urlMax = 2048
-
 // AI 设置（docs/api/http/ai.md「设置与公网总开关」）。
 
 // redactionRules 是发往公网前的脱敏规则，固定全部开启。

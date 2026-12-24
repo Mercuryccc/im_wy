@@ -17,10 +17,16 @@ func TestSettings(t *testing.T) {
 	if v.DailyTokenLimit != 50000 || v.ProxyURL != "http://proxy.example.local:3128" || v.UpdatedBy == nil || v.UpdatedBy.ID != boss {
 		t.Errorf("改后的设置 = %+v", v)
 	}
+	var p protocol.AIProvider
+	e.api(t, "POST", "/providers", `{"name":"Vendor","kind":"public","base_url":"https://api.example.com","models":["m"],"max_concurrency":1,"use_proxy":true}`, 201, &p)
 	e.api(t, "PUT", "/settings", `{"daily_token_limit":50000,"on_overload":"fallback","context_rounds":10,"proxy_url":""}`, 200, nil)
+	var list protocol.AIProviderListResponse
+	if e.api(t, "GET", "/providers", "", 200, &list); !p.UseProxy || list.Items[0].UseProxy {
+		t.Error("清空出网代理后，经代理的提供方要改为直连")
+	}
 	e.api(t, "PUT", "/settings", `{"daily_token_limit":50000,"on_overload":"fallback","context_rounds":10,"proxy_url":""}`, 200, nil)
 	got := e.logs()
-	if len(got) != 2 || got[1] != `ai.settings.update settings:ai {"changes":{"proxy_url":["http://proxy.example.local:3128",""]}}` {
+	if len(got) != 3 || got[2] != `ai.settings.update settings:ai {"changes":{"proxy_url":["http://proxy.example.local:3128",""]}}` {
 		t.Errorf("操作日志 = %q", got)
 	}
 	for body, fields := range map[string]string{

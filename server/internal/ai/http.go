@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -30,23 +31,45 @@ func NewHandler(svc *Service, sysadmin []gin.HandlerFunc, user func(*gin.Context
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
 	g := r.Group("/api/v1/admin/ai", h.sysadmin...)
-	handle := func(method, path string, fn func(c *gin.Context, who Actor) (any, error)) {
+	handle := func(method, path string, status int, fn func(c *gin.Context, who Actor) (any, error)) {
 		g.Handle(method, path, func(c *gin.Context) {
 			v, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
-			if err != nil {
+			switch {
+			case err != nil:
 				writeError(c, err)
-				return
+			case status == http.StatusNoContent:
+				c.Status(status)
+			default:
+				c.JSON(status, v)
 			}
-			c.JSON(http.StatusOK, v)
 		})
 	}
-	handle(http.MethodGet, "/providers", func(c *gin.Context, _ Actor) (any, error) { return h.svc.Providers(c.Request.Context()) })
-	handle(http.MethodGet, "/settings", func(c *gin.Context, _ Actor) (any, error) { return h.svc.AdminSettings(c.Request.Context()) })
-	handle(http.MethodPut, "/settings", func(c *gin.Context, who Actor) (any, error) {
+	handle(http.MethodGet, "/providers", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Providers(c.Request.Context()) })
+	handle(http.MethodPost, "/providers", http.StatusCreated, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AIProviderCreateRequest) (any, error) {
+			return h.svc.CreateProvider(c.Request.Context(), who, req)
+		})
+	})
+	handle(http.MethodPatch, "/providers/:id", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AIProviderUpdateRequest) (any, error) {
+			return h.svc.UpdateProvider(c.Request.Context(), who, pathID(c), req)
+		})
+	})
+	handle(http.MethodDelete, "/providers/:id", http.StatusNoContent, func(c *gin.Context, who Actor) (any, error) {
+		return nil, h.svc.DeleteProvider(c.Request.Context(), who, pathID(c))
+	})
+	handle(http.MethodGet, "/settings", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.AdminSettings(c.Request.Context()) })
+	handle(http.MethodPut, "/settings", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AISettingsUpdateRequest) (any, error) {
 			return h.svc.SetSettings(c.Request.Context(), who, req)
 		}, "proxy_url")
 	})
+}
+
+// pathID 取路径里的 ID；不是数字时为 0，按不存在处理。
+func pathID(c *gin.Context) int64 {
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	return id
 }
 
 // bind 解析 JSON 请求体再执行 fn，忽略未知字段；required 是漏了会被当成关闭、清空的字段，必须出现。
