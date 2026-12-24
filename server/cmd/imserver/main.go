@@ -298,6 +298,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), ssoSvc, indexer)
 		topo := task.DefaultTopology()
+		openSvc.SetRequeue(func(ctx context.Context, id, by int64) (bool, error) {
+			done, _, err := task.Requeue(ctx, db, topo, reg, task.DeadAction{IDs: []int64{id}}, by, time.Now())
+			pub.Kick()
+			return done > 0, err
+		})
 		// RabbitMQ 的内存或磁盘不足时不再读发布过消息的连接；看队列另用一条只查看的，这时仍看得到积压
 		statsMQ := mq.New(cfg.RabbitMQURL, "im-server-monitor")
 		defer func() { _ = statsMQ.Close() }()

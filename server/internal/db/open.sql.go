@@ -110,6 +110,50 @@ func (q *Queries) AppSecrets(ctx context.Context, appID string) (AppSecretsRow, 
 	return i, err
 }
 
+const deadNotices = `-- name: DeadNotices :many
+SELECT id, task_id, status FROM dead_tasks WHERE task_id IN (/*SLICE:task_ids*/?) ORDER BY id
+`
+
+type DeadNoticesRow struct {
+	ID     int64
+	TaskID []byte
+	Status string
+}
+
+// 这些退出通知的死信，旧的在前。
+func (q *Queries) DeadNotices(ctx context.Context, taskIds [][]byte) ([]DeadNoticesRow, error) {
+	query := deadNotices
+	var queryParams []interface{}
+	if len(taskIds) > 0 {
+		for _, v := range taskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(taskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeadNoticesRow
+	for rows.Next() {
+		var i DeadNoticesRow
+		if err := rows.Scan(&i.ID, &i.TaskID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteAppTokens = `-- name: DeleteAppTokens :exec
 DELETE FROM app_tokens WHERE app_id = ? AND expires_at <= ?
 `
@@ -343,33 +387,6 @@ func (q *Queries) LockApp(ctx context.Context, id int64) (int64, error) {
 	row := q.db.QueryRowContext(ctx, lockApp, id)
 	err := row.Scan(&id)
 	return id, err
-}
-
-const openCallAction = `-- name: OpenCallAction :one
-SELECT action FROM audit_log WHERE id = ? AND action IN (/*SLICE:actions*/?)
-`
-
-type OpenCallActionParams struct {
-	ID      int64
-	Actions []string
-}
-
-func (q *Queries) OpenCallAction(ctx context.Context, arg OpenCallActionParams) (string, error) {
-	query := openCallAction
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.ID)
-	if len(arg.Actions) > 0 {
-		for _, v := range arg.Actions {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:actions*/?", strings.Repeat(",?", len(arg.Actions))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:actions*/?", "NULL", 1)
-	}
-	row := q.db.QueryRowContext(ctx, query, queryParams...)
-	var action string
-	err := row.Scan(&action)
-	return action, err
 }
 
 const openGroups = `-- name: OpenGroups :many

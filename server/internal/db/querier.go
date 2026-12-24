@@ -95,6 +95,8 @@ type Querier interface {
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) error
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
+	// 这些退出通知的死信，旧的在前。
+	DeadNotices(ctx context.Context, taskIds [][]byte) ([]DeadNoticesRow, error)
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
@@ -501,7 +503,6 @@ type Querier interface {
 	OldestOutbox(ctx context.Context) (time.Time, error)
 	// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
-	OpenCallAction(ctx context.Context, arg OpenCallActionParams) (string, error)
 	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
 	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
 	// 本人担任群主、还没解散的群。

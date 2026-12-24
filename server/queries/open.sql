@@ -77,5 +77,6 @@ UPDATE apps SET last_called_at = ? WHERE id = ?;
 -- name: UsersByEmail :many
 SELECT id, email FROM users WHERE email IN (sqlc.slice(emails));
 
--- name: OpenCallAction :one
-SELECT action FROM audit_log WHERE id = ? AND action IN (sqlc.slice(actions));
+-- name: DeadNotices :many
+-- 这些退出通知的死信，旧的在前。
+SELECT id, task_id, status FROM dead_tasks WHERE task_id IN (sqlc.slice(task_ids)) ORDER BY id;

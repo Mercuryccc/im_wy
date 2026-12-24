@@ -262,6 +262,7 @@ JOIN audit_log r ON r.id = CASE WHEN l.action = 'sso.logout_notify' THEN (SELECT
 WHERE l.action IN (/*SLICE:actions*/?) AND l.at >= ? AND l.at < ?
   AND (l.action <> 'sso.logout_notify' OR INSTR(l.detail, '"attempts":1,') > 0)
   AND (? = 0 OR CASE WHEN l.action LIKE 'open.%' THEN l.actor_id = ? ELSE l.target = ? OR INSTR(l.detail, ?) > 0 END)
+  AND (? = 0 OR l.id = ?)
   AND (? = '' OR (INSTR(r.detail, '"result":"success"') > 0) = (? = 'success'))
   AND l.at <= ? AND (l.at < ? OR l.id < ?)
 ORDER BY l.at DESC, l.id DESC
@@ -275,6 +276,7 @@ type ListAppRecordsParams struct {
 	AppID     int64
 	AppTarget string
 	AppMark   string
+	ID        int64
 	Result    interface{}
 	CursorAt  time.Time
 	CursorID  int64
@@ -312,6 +314,8 @@ func (q *Queries) ListAppRecords(ctx context.Context, arg ListAppRecordsParams) 
 	queryParams = append(queryParams, arg.AppID)
 	queryParams = append(queryParams, arg.AppTarget)
 	queryParams = append(queryParams, arg.AppMark)
+	queryParams = append(queryParams, arg.ID)
+	queryParams = append(queryParams, arg.ID)
 	queryParams = append(queryParams, arg.Result)
 	queryParams = append(queryParams, arg.Result)
 	queryParams = append(queryParams, arg.CursorAt)
