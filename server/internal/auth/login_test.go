@@ -12,6 +12,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"im/server/internal/db"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
@@ -524,4 +525,55 @@ func TestConcurrentLogin(t *testing.T) {
 			t.Errorf("有效的手机终端 %d 台，want 1", valid)
 		}
 	})
+}
+
+// 统一登录页的核对和聊天登录是同一套，失败次数一起算；不写登录失败的日志。
+func TestVerifyLogin(t *testing.T) {
+	e := newMySQLEnv(t)
+	id := e.user("IT0021", "王强")
+	if rec := e.register(application("IT0090")); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body)
+	}
+	calls := 0
+	verify := func(username, password, code string, then error) User {
+		t.Helper()
+		u, err := e.svc.VerifyLogin(context.Background(), username, password, "10.10.3.21", func(q *db.Queries, u User) error {
+			calls++
+			if u.ID != id || q == nil {
+				t.Errorf("传给 then 的是 %+v", u)
+			}
+			return then
+		})
+		var got *Error
+		if errors.As(err, &got); (got == nil && code != "") || (got != nil && got.Body.Code != code) || (code == "" && !errors.Is(err, then)) {
+			t.Errorf("%s = %v，应为 %q", username, err, code)
+		}
+		return u
+	}
+	verify("", "", protocol.CodeInvalidRequest, nil)
+	verify("NOBODY", "x", protocol.CodeAuthWrongPassword, nil)
+	verify("IT0090", "Regpass88", protocol.CodeAuthRegistrationPending, nil)
+	if u := verify("IT0021", testPassword, "", nil); calls != 1 || u.ID != id || u.Username != "IT0021" {
+		t.Errorf("通过 = %+v，调了 %d 次", u, calls)
+	}
+	for range 2 {
+		verify("IT0021", "x", protocol.CodeAuthWrongPassword, nil)
+		wantErr(t, e.loginRec("IT0021", "x", "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+	}
+	verify("IT0021", testPassword, "", errors.New("回滚")) // then 出错时回滚，失败次数还在
+	failed := strings.Count(e.logs.String(), "auth.login_failed")
+	if u := verify("IT0021", "x", protocol.CodeAuthAccountLocked, nil); u.ID != id {
+		t.Errorf("失败时也应返回账号：%+v", u)
+	}
+	if s := e.logs.String(); strings.Count(s, "auth.login_failed") != failed || strings.Count(s, "auth.locked") != 1 {
+		t.Errorf("日志 = %s", s)
+	}
+	e.clock.advance(time.Hour)
+	e.seed.setUserStatus(t, id, "disabled")
+	verify("IT0021", testPassword, protocol.CodeAuthAccountDisabled, nil)
+	e.settings.IPAllowlist = []string{"10.20.0.0/16"}
+	verify("IT0021", testPassword, protocol.CodeIPNotAllowed, nil)
+	if calls != 2 {
+		t.Errorf("then 调了 %d 次", calls)
+	}
 }
