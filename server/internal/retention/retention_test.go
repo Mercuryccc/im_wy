@@ -25,10 +25,15 @@ func (r *recorder) Record(_ context.Context, e auth.AuditEntry) { r.got = append
 type fakeIndex struct {
 	before []time.Time
 	err    error
+	frozen bool // 不回应
 }
 
-func (x *fakeIndex) Purge(_ context.Context, before time.Time) (int64, int64, error) {
+func (x *fakeIndex) Purge(ctx context.Context, before time.Time) (int64, int64, error) {
 	x.before = append(x.before, before)
+	if x.frozen {
+		<-ctx.Done()
+		return 0, 0, ctx.Err()
+	}
 	return 7, 1, x.err
 }
 
@@ -271,6 +276,10 @@ func TestStopsAndRetries(t *testing.T) {
 	if err == nil || len(e.index.before) != 1 || !slices.Equal(res.Stats[statUnfinished].([]string), []string{"files"}) || res.Stats["messages_deleted"] != int64(1) {
 		t.Errorf("聊天文件没删完时 = %+v %v，清索引 %v", res, err, e.index.before)
 	}
+	e.goneErr, e.index.frozen, e.c.purgeTimeout = nil, true, 10*time.Millisecond
+	if res = e.clean(t); !slices.Equal(res.Stats[statUnfinished].([]string), []string{"search"}) || e.list(t, "SELECT COUNT(*) FROM files")[0] != 0 {
+		t.Errorf("Elasticsearch 不回应时，聊天文件照样删 = %+v", res)
+	}
 }
 
 // stopping 在读了 n 次保存时间以后让进程“停掉”。
@@ -313,6 +322,33 @@ func TestResume(t *testing.T) {
 		res := e.clean(t)
 		if res.Stats["messages_deleted"] != total || res.Partial != changed || len(e.log.got) != 1 || e.list(t, "SELECT COUNT(*) FROM messages")[0] != left || len(e.index.before) != 1 {
 			t.Errorf("改过设置 %v：%+v，日志 %+v，清索引 %v", changed, res, e.log.got, e.index.before)
+		}
+	}
+}
+
+// 没做完就进了死信的，运行记录里是中途存的那份：只有删完的一类算数，终端不跟着没删完的一类删。
+func TestDeadHalfway(t *testing.T) {
+	for reads, want := range map[int]string{2: "", 4: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，和消息删完、聊天文件删到一半
+		e := newEnv(t)
+		e.c.batch = 2
+		e.keep(t, 3, 3)
+		for i := range 3 {
+			e.message(t, e.due.AddDate(-4, 0, i))
+			e.file(t, "chat", nil, e.due.AddDate(-4, 0, i))
+		}
+		e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'retention', 'schedule', 'running', ?, '{}')", e.due.UTC())
+		e.c.Settings = &stopping{Settings: e.set, n: reads}
+		func() {
+			defer func() { _ = recover() }()
+			e.clean(t)
+		}()
+		ctx, q, cut := context.Background(), db.New(e.conn), settings.RetentionCutoff(e.due, 3)
+		if err := q.FailJobRun(ctx, db.FailJobRunParams{FinishedAt: sql.NullTime{Time: e.due.UTC(), Valid: true}, ID: 1}); err != nil {
+			t.Fatal(err)
+		}
+		_, messages, files, err := cleared(ctx, q)
+		if err != nil || !files.IsZero() || (want == "" && !messages.IsZero()) || (want != "" && !messages.Equal(cut)) {
+			t.Errorf("读了 %d 次后停下：消息清到 %v，文件清到 %v，%v", reads, messages, files, err)
 		}
 	}
 }

@@ -126,6 +126,12 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		AnchorUnreadable: unreadable, History: []protocol.AuditChainVerify{}}
 	if pruned.LogID != 0 {
 		resp.PrunedBeforeID = pruned.LogID + 1
+	} else if latest.ID != 0 { // 清理总是先写清理记录再删；前面的日志没了却没有清理记录，说明文件丢过，后来又由每日任务新建了一个
+		first, err := s.q.FirstAuditLogID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		resp.AnchorUnreadable = unreadable || first > 1
 	}
 	if n := len(anchors); n > 0 {
 		a := anchors[n-1]
@@ -148,8 +154,8 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		case len(resp.History) < historyMax:
 			resp.History = append(resp.History, *v)
 		}
-		// 每日任务做完就有锚点；一条都没有，是文件被删掉了
-		if len(all) == 0 && v.Trigger == protocol.MonitorTriggerSchedule && v.Status == protocol.AuditChainOK && v.ToID > 0 {
+		// 每日任务做完就有锚点，查出断裂的也一样；一条都没有，是文件被删掉了
+		if len(all) == 0 && v.Trigger == protocol.MonitorTriggerSchedule && v.Status != protocol.AuditChainFailed && v.ToID > 0 {
 			resp.AnchorUnreadable = true
 		}
 		if resp.State == protocol.AuditChainUnknown && v.Status != protocol.AuditChainFailed {

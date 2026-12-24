@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/db"
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 	"im/server/internal/xlsx"
 )
@@ -50,6 +51,7 @@ func (h *Handler) importTemplate(*gin.Context, *Actor) (int, any, error) {
 func importTarget(id int64) string { return "import:" + strconv.FormatInt(id, 10) }
 
 func (h *Handler) uploadImport(c *gin.Context, a *Actor) (int, any, error) {
+	httpapi.BodyWithin(httpapi.UploadTimeout)(c)
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, importFileMax+1<<20) // 表单里除文件外的部分不到 1 MB
 	fh, err := c.FormFile("file")
 	var tooLarge *http.MaxBytesError

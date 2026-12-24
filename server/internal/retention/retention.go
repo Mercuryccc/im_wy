@@ -23,6 +23,8 @@ const (
 	runAt     = "01:00"
 	batchSize = 5000 // 每批的行数，一批一个事务
 	timeStyle = "2006-01-02T15:04:05.000Z"
+
+	purgeTimeout = 30 * time.Minute // 清搜索索引最多用多久；到时间的下次再清，不让后面的任务一直等
 )
 
 // 运行记录 stats 和操作日志 detail 里的键。
@@ -69,6 +71,8 @@ type Cleaner struct {
 	q     *db.Queries
 	now   func() time.Time
 	batch int
+
+	purgeTimeout time.Duration
 }
 
 // New 返回 Cleaner。
@@ -79,7 +83,7 @@ func New(cfg Config) *Cleaner {
 	if cfg.Auditor == nil {
 		cfg.Auditor = auth.LogAuditor{Log: cfg.Log}
 	}
-	return &Cleaner{Config: cfg, q: db.New(cfg.DB), now: time.Now, batch: batchSize}
+	return &Cleaner{Config: cfg, q: db.New(cfg.DB), now: time.Now, batch: batchSize, purgeTimeout: purgeTimeout}
 }
 
 // RegisterTasks 登记定时任务。
@@ -96,7 +100,8 @@ func (c *Cleaner) Cleanup(ctx context.Context, now time.Time) (int64, error) {
 type plan struct {
 	messages, files, updated time.Time
 
-	stopped bool // 删了一部分以后设置又改了，剩下的不再删
+	left    []string // 还没做完的类别，写进每一批存的 stats：中途进了死信时，后面看得出清到哪里不能算数
+	stopped bool     // 删了一部分以后设置又改了，剩下的不再删
 	run     *task.JobRun
 	step    func(n int64) // 每删一批后调用，更新进度
 }
@@ -180,6 +185,9 @@ func (p plan) stats(sum tally) map[string]any {
 	out := map[string]any{"messages_deleted": sum.Messages, "files_deleted": sum.Files, "search_docs_deleted": sum.Docs, "indices_dropped": sum.Indices}
 	setTime(out, statMessagesBefore, p.messages)
 	setTime(out, statFilesBefore, p.files)
+	if len(p.left) > 0 {
+		out[statUnfinished] = p.left
+	}
 	return out
 }
 
@@ -217,25 +225,37 @@ func (c *Cleaner) run(ctx context.Context, r *task.JobRun) (task.Result, error) 
 	p.run, p.step = r, c.progress(ctx, r, p)
 	sum := prev.tally
 	var res task.Result
-	var unfinished []string
 	var errs []error
+	finish := func(what string) {
+		p.left = slices.DeleteFunc(slices.Clone(p.left), func(s string) bool { return s == what })
+	}
 	if !p.messages.IsZero() {
-		err := c.messages(ctx, p, &sum)
-		if err != nil {
-			unfinished, errs = append(unfinished, unfinishedMessages), append(errs, fmt.Errorf("删除到期的消息：%w", err))
+		p.left = append(p.left, unfinishedMessages)
+	}
+	if !p.files.IsZero() {
+		p.left = append(p.left, unfinishedFiles)
+	}
+	if !p.messages.IsZero() {
+		if err := c.messages(ctx, p, &sum); err != nil {
+			errs = append(errs, fmt.Errorf("删除到期的消息：%w", err))
 		} else {
 			messagesCleared = later(messagesCleared, p.messages)
-		}
-		if serr := c.purge(ctx, p, &sum, err == nil); serr != nil { // 数据库里已经删掉，搜不到了；索引里剩下的由对账或下一次清理删
-			c.Log.WarnContext(ctx, "清理搜索索引失败，稍后继续", "err", serr)
-			res.Partial, unfinished = true, append(unfinished, unfinishedSearch)
+			finish(unfinishedMessages)
 		}
 	}
 	if !p.files.IsZero() {
 		if err := c.files(ctx, p, &sum); err != nil {
-			unfinished, errs = append(unfinished, unfinishedFiles), append(errs, fmt.Errorf("删除到期的聊天文件：%w", err))
+			errs = append(errs, fmt.Errorf("删除到期的聊天文件：%w", err))
 		} else {
 			filesCleared = later(filesCleared, p.files)
+			finish(unfinishedFiles)
+		}
+	}
+	unfinished := p.left
+	if !p.messages.IsZero() { // 放在最后：Elasticsearch 不回应时，聊天文件已经删完了
+		if err := c.purge(ctx, p, &sum, !slices.Contains(p.left, unfinishedMessages)); err != nil { // 数据库里已经删掉，搜不到了；索引里剩下的由对账或下一次清理删
+			c.Log.WarnContext(ctx, "清理搜索索引失败，稍后继续", "err", err)
+			res.Partial, unfinished = true, append(unfinished, unfinishedSearch)
 		}
 	}
 	res.Stats = p.stats(sum)
@@ -271,6 +291,8 @@ func (c *Cleaner) purge(ctx context.Context, p plan, sum *tally, done bool) erro
 			before = oldest
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.purgeTimeout)
+	defer cancel()
 	docs, indices, err := c.Index.Purge(ctx, before)
 	sum.Docs, sum.Indices = sum.Docs+docs, sum.Indices+indices
 	return err

@@ -105,4 +105,9 @@ func TestTLS(t *testing.T) {
 			t.Errorf("ok = %v，err = %v", tc.ok, err)
 		}
 	}
+	old, err := tls.Dial("tcp", l.Addr().String(), &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}) //nolint:gosec // 就是要用旧版本连，应当连不上
+	if err == nil {
+		_ = old.Close()
+		t.Error("TLS 1.1 也能连上")
+	}
 }

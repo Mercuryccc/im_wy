@@ -26,6 +26,7 @@ const (
 	PingInterval       = 25 * time.Second // 写在 auth 响应里，客户端按它发 ping
 	OrgChangedWindow   = 10 * time.Second // org_changed 的合并窗口
 
+	maxDeviceID    = 64               // 服务端发的都是 36 个字符
 	readLimit      = 1 << 20          // 客户端单帧上限 1 MB，超过时 coder/websocket 以 1009 关闭
 	outQueue       = 256              // 每条连接待写出的帧；满了说明客户端读得太慢，断开
 	writeTimeout   = 10 * time.Second // 写一帧的超时
@@ -236,7 +237,9 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 		return nil
 	}
 	var req protocol.WSAuthRequest
-	_ = json.Unmarshal(f.D, &req) // d 不合法时令牌为空，按 unauthorized 处理
+	if json.Unmarshal(f.D, &req) != nil || len(req.DeviceID) > maxDeviceID {
+		req = protocol.WSAuthRequest{} // 令牌为空，按 unauthorized 处理；不拿超长的值去查库、写日志
+	}
 	actx, cancel := context.WithTimeout(ctx, authCheckLimit)
 	id, err := s.auth.Authenticate(actx, req, peer)
 	cancel()

@@ -188,8 +188,9 @@ func TestWebPageOnlyDownloads(t *testing.T) {
 			}
 		}
 	}
-	e.svc.limiter = denyLimiter{}
-	if w := do(t, h, "POST", "/api/v1/files/1/download-ticket", nil, nil); w.Code != 429 || w.Header().Get("Retry-After") != "2" {
-		t.Errorf("申请票据超过限额 = %d %v", w.Code, w.Header())
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
+	if w := do(t, h, "POST", "/api/v1/files/1/download-ticket", nil, nil); w.Code != 429 || w.Header().Get("Retry-After") != "2" || deny.got != "file.ticket 1 60 次 / 1m0s" {
+		t.Errorf("申请票据超过限额 = %d %v %s", w.Code, w.Header(), deny.got)
 	}
 }

@@ -70,6 +70,12 @@ func TestAccessLog(t *testing.T) {
 	if _, v := do(http.MethodGet, "/"+strings.Repeat("很长/", 200)); len(v["path"].(string)) > maxLogged+3 {
 		t.Errorf("很长的地址 = %v", v["path"])
 	}
+	if _, v := do(strings.Repeat("A", 1000), "/nope"); len(v["method"].(string)) > maxLogged+3 {
+		t.Errorf("很长的方法 = %v", v["method"])
+	}
+	if w, v := do(http.MethodPost, "/api/v1/files/55/"); w.Code != http.StatusNotFound || v["status"] != 404.0 {
+		t.Errorf("末尾多一个斜杠 = %d %v", w.Code, v)
+	}
 
 	w, v := do(http.MethodGet, "/api/v1/panic?ticket=secret")
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), `"internal"`) || v["status"] != 500.0 || v["level"] != "WARN" {

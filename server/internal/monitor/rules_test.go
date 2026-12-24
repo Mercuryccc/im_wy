@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,38 @@ func TestEvaluate(t *testing.T) {
 	e.svc.Index = nil
 	if got := eval(v, map[string]bool{"任务队列": true}); slices.Contains(got, "search_not_green  bad") {
 		t.Errorf("没有配置 Elasticsearch = %v", got)
+	}
+}
+
+// 查出断裂以后，没做成的校验不管有多少次都不算恢复，下一次校验通过才算；从来没有结论的不告警。
+func TestChainBroken(t *testing.T) {
+	e := newEnv(t)
+	add := func(n int, status, stats string) {
+		for range n {
+			e.exec(t, "INSERT INTO job_runs (kind, `trigger`, status, started_at, stats) VALUES ('audit_verify', 'manual', ?, ?, ?)", status, t0, stats)
+		}
+	}
+	want := func(name string, id int64, known bool) {
+		t.Helper()
+		if got, ok, err := e.svc.chainBroken(t.Context()); got != id || ok != known || err != nil {
+			t.Errorf("%s = %d %v %v", name, got, ok, err)
+		}
+	}
+	want("没有校验过", 0, false)
+	add(1, "succeeded", `{"broken_at_id": 7}`)
+	add(45, "failed", `{}`)
+	add(1, "running", `{}`)
+	want("断裂以后都没做成", 7, true)
+	add(1, "succeeded", `{}`)
+	want("校验通过", 0, true)
+}
+
+// 积压的说明里，数量算上 im-worker 手上还没做完的。
+func TestBacklogText(t *testing.T) {
+	r := round{skip: map[alertKey]bool{}}
+	(&Service{}).queueChecks(&r, &protocol.MonitorOverview{Queues: []protocol.MonitorQueue{{Name: "im.search.index", Label: "搜索索引", Unacked: 153, OldestSeconds: 720}}}, nil)
+	if c := r.checks[0]; c.tone != "warn" || c.title != "“搜索索引”积压 12 分钟" || !strings.HasPrefix(c.detail, "还有 153 个任务没有做完") {
+		t.Errorf("= %+v", c)
 	}
 }
 

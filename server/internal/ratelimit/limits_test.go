@@ -20,6 +20,7 @@ import (
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
 	"im/server/internal/kv"
+	"im/server/internal/monitor"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
@@ -89,6 +90,7 @@ func TestDocumentedLimits(t *testing.T) {
 		h.SetLimiter(rl)
 		register = append(register, h.Register)
 	}
+	register = append(register, monitor.NewHandler(monitor.New(monitor.Config{}), adminH.SysadminOnly(), user).Register)
 	r := httpapi.NewRouter(register...)
 
 	sid := base64.RawURLEncoding.EncodeToString(make([]byte, 16))
@@ -121,6 +123,7 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /admin/users", "", "120 次 / 1m0s 按 " + me},
 		{"POST /admin/users/export", "", "5 次 / 1m0s 按 " + me},
 		{"POST /admin/import", "", "5 次 / 1m0s 按 " + me},
+		{"GET /admin/monitor/overview", "", "120 次 / 1m0s 按 " + me},
 		{"GET /audit/logs", "", "60 次 / 1m0s 按 " + me},
 		{"PUT /files/uploads/up_1/chunks/0", "", "同时 6 个 按 " + me},
 		{"GET /search/messages?q=x", "", "5 次 / 1s 按 " + me},

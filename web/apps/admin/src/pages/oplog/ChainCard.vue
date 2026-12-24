@@ -95,7 +95,7 @@ const facts = computed(() => {
     { label: '已校验', text: (running.value ?? base.value) ? `${(running.value ?? base.value)!.checked} 条` : '—' },
     { label: '最近一次锚定', text: anchor ? `${shortTime(anchor.at)} · 编号 ${anchor.log_id}` : lost ? '读不到' : '—', hash: anchor?.hash },
     { label: '最新一条日志', text: c?.latest_id ? `编号 ${c.latest_id}` : '—', hash: c?.latest_id ? c.latest_hash : undefined },
-    { label: '按保留期清理', text: c?.pruned_before_id ? `编号 ${c.pruned_before_id} 以前的已清理` : lost ? '锚点读不到，无法确定' : c ? '没有清理过' : '—' },
+    { label: '按保留期清理', text: c?.pruned_before_id ? `编号 ${c.pruned_before_id} 以前的已清理` : lost ? '锚点文件丢失过，无法确定' : c ? '没有清理过' : '—' },
   ]
 })
 </script>
@@ -150,7 +150,7 @@ const facts = computed(() => {
         kind="warn"
         class="note"
       >
-        每天另存的哈希（锚点文件）读不到了，或者被改动过，查不出整段重写。请联系运维核对。
+        每天另存的哈希（锚点文件）丢失过、读不到或者被改动过，查不出整段重写，也不知道日志清理到了哪里。请联系运维核对。
       </NoteBar>
       <NoteBar
         v-if="last?.status === 'failed'"
