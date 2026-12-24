@@ -1,6 +1,8 @@
 package ai
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"slices"
@@ -88,13 +90,15 @@ func TestProviderCheck(t *testing.T) {
 	for body, fields := range map[string]string{
 		`{}`: `{"base_url":"required","kind":"invalid","max_concurrency":"out_of_range","models":"required","name":"required"}`,
 		`{"name":"` + strings.Repeat("长", 33) + `","kind":"public","base_url":"http://a.example.com","models":["m","m "],"max_concurrency":257,"timeout_s":4}`: `{"base_url":"https_required","max_concurrency":"out_of_range","models":"duplicate","name":"too_long","timeout_s":"out_of_range"}`,
-		`{` + good + `,"base_url":"https://user:pw@a.example.com"}`:  `{"base_url":"invalid"}`,
-		`{` + good + `,"base_url":"https://a.example.com/v1?key=1"}`: `{"base_url":"invalid"}`,
-		`{` + good + `,"base_url":"ftp://a.example.com"}`:            `{"base_url":"invalid"}`,
-		`{` + good + `,"models":["a\nb"]}`:                           `{"models":"invalid"}`,
-		`{` + good + `,"api_key":"sk\r\nX-Evil: 1"}`:                 `{"api_key":"invalid"}`,
-		`{` + good + `,"use_proxy":true}`:                            `{"use_proxy":"proxy_not_set"}`,
-		`{` + good + `,"kind":"intranet","use_proxy":true}`:          `{"use_proxy":"intranet"}`,
+		`{` + good + `,"base_url":"https://user:pw@a.example.com"}`:                            `{"base_url":"invalid"}`,
+		`{` + good + `,"base_url":"https://a.example.com/v1?key=1"}`:                           `{"base_url":"invalid"}`,
+		`{` + good + `,"base_url":"ftp://a.example.com"}`:                                      `{"base_url":"invalid"}`,
+		`{` + good + `,"models":["a\nb"]}`:                                                     `{"models":"invalid"}`,
+		`{` + good + `,"api_key":"sk\r\nX-Evil: 1"}`:                                           `{"api_key":"invalid"}`,
+		`{` + good + `,"use_proxy":true}`:                                                      `{"use_proxy":"proxy_not_set"}`,
+		`{` + good + `,"kind":"intranet","use_proxy":true}`:                                    `{"use_proxy":"intranet"}`,
+		`{` + good + `,"kind":"intranet","base_url":"http://8.8.8.8/v1"}`:                      `{"base_url":"public_address"}`,
+		`{` + good + `,"kind":"intranet","base_url":"https://[2001:4860:4860::8888]:8443/v1"}`: `{"base_url":"public_address"}`,
 		`{"name":`: `{"body":"invalid_json"}`,
 	} {
 		e.api(t, "POST", "/providers", body, `invalid_request {"fields":`+fields+`}`, nil)
@@ -110,7 +114,7 @@ func TestTestProvider(t *testing.T) {
 	m := newModel(t, starts("你好"), status4(401, `{"error":{"message":"bad key `+secretKey+`","code":"invalid_api_key"}}`))
 	id := e.provider(t, "Platform", "intranet", "big", "small")
 	path := fmt.Sprintf("/providers/%d", id)
-	e.api(t, "PATCH", path, fmt.Sprintf(`{"base_url":%q,"enabled":false}`, m.URL+"/v1"), 200, nil)
+	e.api(t, "PATCH", path, fmt.Sprintf(`{"base_url":%q,"api_key":%q,"enabled":false}`, m.URL+"/v1", secretKey), 200, nil)
 	e.audits = nil
 	var v protocol.AIProviderTestResponse
 	e.api(t, "POST", path+"/test", "", 200, &v)
@@ -129,7 +133,56 @@ func TestTestProvider(t *testing.T) {
 		got[1] != fmt.Sprintf(`ai.provider.test ai_provider:%d {"error":"返回 401（invalid_api_key）","model":"big","ok":false}`, id) {
 		t.Errorf("操作日志 = %q", got)
 	}
+	// 连续失败标为 down 以后换了密钥：响应里已经是从头计的状态。
+	for range 2 {
+		e.api(t, "POST", path+"/test", "", 200, nil)
+	}
+	e.api(t, "PATCH", path, `{"enabled":true}`, 200, nil)
+	for range 3 {
+		e.api(t, "POST", path+"/test", "", 200, nil)
+	}
+	var p protocol.AIProvider
+	if e.api(t, "PATCH", path, `{"name":"platform"}`, 200, &p); p.Status != "ok" || p.LastError != "" || p.LastErrorAt != nil {
+		t.Errorf("修改后的状态 = %+v", p)
+	}
+
+	// 密钥解不开：说得出原因，照样有记录。
+	e.usage(t)
+	e.exec(t, "UPDATE ai_providers SET api_key_enc = X'00' WHERE id = ?", id)
+	e.audits, v = nil, protocol.AIProviderTestResponse{}
+	if e.api(t, "POST", path+"/test", "", 200, &v); v.OK || v.Err == nil || v.Err.Msg != "密钥解不开，请重新填写" || len(e.logs()) != 1 || len(e.usage(t)) != 1 {
+		t.Errorf("密钥解不开 = %+v %+v", v, v.Err)
+	}
+
+	// 等不及关掉了页面：请求已经发出，照样有记录。
+	slow := newModel(t, hang)
+	e.at(t, id, slow, "")
+	e.audits = nil
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-slow.got; cancel() }()
+	if _, err := e.svc.TestProvider(ctx, Actor{UserID: boss}, id); !errors.Is(err, context.Canceled) {
+		t.Errorf("测试中断 = %v", err)
+	}
+	if got, logs := e.usage(t), e.logs(); !slices.Equal(got, []string{fmt.Sprintf("9 test %d:big 0+0 stopped", id)}) || len(logs) != 1 || !strings.Contains(logs[0], `"error":"测试中断"`) {
+		t.Errorf("测试中断，调用记录 = %q，操作日志 = %q", got, logs)
+	}
 	pub := e.provider(t, "Vendor", "public", "chat")
 	e.api(t, "POST", fmt.Sprintf("/providers/%d/test", pub), "", "ai_public_disabled null", nil)
 	e.api(t, "POST", "/providers/99/test", "", "not_found null", nil)
+}
+
+// 换了服务器要重新填密钥，免得原来的密钥发到别处；只改路径的沿用。
+func TestProviderOrigin(t *testing.T) {
+	e := newEnv(t)
+	path := fmt.Sprintf("/providers/%d", e.provider(t, "Platform", "intranet", "m1")) // https://platform.example.local/v1
+	for _, u := range []string{"https://platform.example.local/v2", "https://PLATFORM.example.local:443/v2/"} {
+		e.api(t, "PATCH", path, fmt.Sprintf(`{"base_url":%q}`, u), 200, nil)
+	}
+	for _, u := range []string{"http://platform.example.local/v2", "https://other.example.local/v2", "https://platform.example.local:8443/v2"} {
+		e.api(t, "PATCH", path, fmt.Sprintf(`{"base_url":%q}`, u), `invalid_request {"fields":{"api_key":"required"}}`, nil)
+	}
+	e.api(t, "PATCH", path, `{"base_url":"http://8.8.8.8/v1","api_key":"sk-new"}`, `invalid_request {"fields":{"base_url":"public_address"}}`, nil)
+	e.api(t, "PATCH", path, `{"base_url":"https://other.example.local/v1","api_key":"sk-new"}`, 200, nil)
+	e.api(t, "PATCH", path, `{"base_url":"http://10.1.2.3:8000/v1","api_key":""}`, 200, nil) // 新的地址不用密钥
+	e.api(t, "PATCH", path, `{"base_url":"http://localhost:8000/v1"}`, 200, nil)             // 没有密钥，随便换
 }

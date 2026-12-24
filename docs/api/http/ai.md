@@ -782,7 +782,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | --- | --- | --- | --- |
 | `name` | string | 是 | 最多 32 字，不能重名 |
 | `kind` | string | 是 | `intranet` 或 `public`；建立后不能改 |
-| `base_url` | string | 是 | 公网提供方必须是 `https`；内网平台可以是 `http` 或 `https`。`/chat/completions` 接在它后面；不能带用户名、口令和参数 |
+| `base_url` | string | 是 | 公网提供方必须是 `https`；内网平台可以是 `http` 或 `https`。`/chat/completions` 接在它后面；不能带用户名、口令和参数。内网平台只能是内网地址，见下面的说明 |
 | `api_key` | string | 否 | 密钥；内网平台不要求密钥时可不填。服务端用主密钥加密保存。只能是可打印的 ASCII 字符，中间不能有空格，最多 1024 个字符；不足 12 个字符时掩码只显示 `••••` |
 | `models` | string[] | 是 | 1 到 100 个，不能重复；每个最多 128 字 |
 | `max_concurrency` | number | 是 | 1 到 256 |
@@ -793,10 +793,13 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 响应 201：新建的提供方。
 
 - 建立公网提供方不会发出任何请求；公网总开关关闭时它的状态是 `public_off`。
+- 内网平台（`intranet`）只连内网地址：私有地址（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、IPv6 的 `fc00::/7`）和本机。地址直接写成其他 IP 的不能保存，`fields.base_url` 为 `public_address`；写成主机名的在每次建立连接时检查，解析出来不是内网地址就不连接，失败原因是“不是内网地址，请登记为第三方公网”。这样公网地址误登记成内网平台时，不会绕过总开关、开放范围和脱敏。
 
 #### PATCH /api/v1/admin/ai/providers/{id}
 
-只改请求里出现的字段（`AIProviderUpdateRequest`）：`name`、`base_url`、`api_key`（不出现表示不改，空字符串表示清除）、`models`（整体替换）、`max_concurrency`、`timeout_s`、`use_proxy`、`enabled`。`kind` 不能改，需要换类型时删除后重建。改了地址而没带 `api_key` 时，原来的密钥继续用。
+只改请求里出现的字段（`AIProviderUpdateRequest`）：`name`、`base_url`、`api_key`（不出现表示不改，空字符串表示清除）、`models`（整体替换）、`max_concurrency`、`timeout_s`、`use_proxy`、`enabled`。`kind` 不能改，需要换类型时删除后重建。
+
+- 已经填了密钥的，`base_url` 的协议、主机名或端口有变化时必须同时带上 `api_key`（重新填写，新地址不用密钥时传空字符串），否则返回 `invalid_request`，`fields.api_key` 为 `required`，`msg` 写明原因：原来的密钥不会发给新的地址。只改路径时原来的密钥继续用。
 
 响应 200：修改后的提供方。
 
@@ -817,10 +820,10 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `ok` | boolean | 是否成功 |
 | `model` | string | 测试用的模型 |
 | `latency_ms` | number | 收到首个片段的耗时 |
-| `err` | object | 失败原因，只在 `ok` 为 false 时出现：`code` 为 `unavailable`，`msg` 如“返回 401（invalid_api_key）”“等待首个片段超时”“服务器证书不受信任”。只写状态码和错误码，不转述模型服务返回的说明（里面可能带着密钥） |
+| `err` | object | 失败原因，只在 `ok` 为 false 时出现：`code` 为 `unavailable`，`msg` 如“返回 401（invalid_api_key）”“等待首个片段超时”“服务器证书不受信任”“密钥解不开，请重新填写”（换了主密钥或密文损坏，不发出请求）。只写状态码和错误码，不转述模型服务返回的说明（里面可能带着密钥） |
 
 - 公网总开关关闭时不能测试公网提供方，返回 `ai_public_disabled`，保证没开启时没有任何请求发往公网。
-- 测试请求不计入任何人的额度，记一条调用记录（使用人是操作的管理员）。
+- 测试请求不计入任何人的额度，记一条调用记录（使用人是操作的管理员）。没等到结果就关掉页面的也记，操作日志的失败原因是“测试中断”。
 
 提供方接口的错误：
 
@@ -844,7 +847,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | `selectable_models` | object[] | 管理员勾选的用户可选模型，结构同上；为空表示用户不能选，一律从首选开始 |
 | `allow_public` | boolean | 这项能力是否允许使用公网模型 |
 | `public_scope` | string | 公网开放范围：`all`（全员）或 `depts`（指定部门，含下级部门） |
-| `public_depts` | object[] | 开放公网的部门（`DeptRef`），只在 `depts` 时有意义 |
+| `public_depts` | object[] | 开放公网的部门（`DeptRef`），只在 `depts` 时有意义；后来被删除的不列出 |
 | `updated_at`、`updated_by` | — | 最后修改的时间和人 |
 
 #### GET /api/v1/admin/ai/routes
@@ -880,7 +883,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 | code | HTTP | 含义 | details |
 | --- | --- | --- | --- |
-| `invalid_request` | 400 | `feature` 不合法；提供方或模型不存在；首选与备选相同；用户可选模型重复或超过 10 个；部门不存在 | `fields` |
+| `invalid_request` | 400 | `feature` 不合法；提供方或模型不存在；首选与备选相同；用户可选模型重复或超过 10 个；部门不存在（已经选了的部门后来被删除的，不妨碍改别的设置，保存时去掉） | `fields` |
 | `ai_public_confirm_required` | 400 | 新开放了公网但没有确认 | `allow_public`、`scope_all`、`added_dept_ids` |
 
 ### 设置与公网总开关
@@ -1114,7 +1117,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 5. 一个也没剩时：没配置路由或提供方 → `not_configured`；被第 3 步的开关、范围去掉 → `not_allowed`；被敏感词去掉 → `ai_sensitive_blocked`；被第 2 步去掉 → `provider_down`。
 6. 调用失败（哪些算失败见第 7 条）且**还没输出任何文字**时，自动改用下一个候选再试一次；已经输出文字后失败，按出错结束，已生成的部分保留。
 7. 同一提供方连续 3 次失败标为 `down`，60 秒后恢复为可用、照常再试；这时再失败一次又标为 `down`，成功一次就清零。
-   - 算失败的：连接失败、等首个片段超时、返回 5xx 或 429、返回的内容不是 OpenAI 兼容的格式，以及 401 到 404（密钥、地址或模型名不对）和跳转。
+   - 算失败的：连接失败、等首个片段超时、返回 5xx 或 429、返回的内容不是 OpenAI 兼容的格式、返回 401 到 404（密钥、地址或模型名不对）、跳转，以及密钥解不开、内网平台的地址不是内网地址。
    - 其余的 4xx（如内容超过模型的长度限制）是这次的内容不合适：不换下一个候选，也不算提供方的失败。
    - 管理员测试连接的结果同样计入；修改提供方后从头计。状态放在 im-server 内存里，重启后清零。
 

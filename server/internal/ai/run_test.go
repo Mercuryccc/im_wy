@@ -16,7 +16,7 @@ import (
 // at 把提供方的地址换成假的模型服务。
 func (e *env) at(t *testing.T, id int64, m *fakeModel, more string) {
 	t.Helper()
-	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", id), fmt.Sprintf(`{"base_url":%q%s}`, m.URL, more), 200, nil)
+	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", id), fmt.Sprintf(`{"base_url":%q,"api_key":%q%s}`, m.URL, secretKey, more), 200, nil)
 }
 
 // run 生成一次，返回收到的进展，写成“排1 用big(备) 文字… 结果”。
@@ -69,7 +69,17 @@ func TestRun(t *testing.T) {
 	check("都出错", status4(500, ""), status4(429, ""), down, "首:big 0+0 error", "备:old 0+0 error")
 	check("已经输出文字，不换", func(w http.ResponseWriter, _ *http.Request) { send(w, `{"choices":[{"delta":{"content":"你"}}]}`) }, says("不该用到"),
 		"用big 你 ai_unavailable 生成中断，请重试", "首:big 2+1 error")
-	check("内容不合适，不换", status4(400, ""), says("不该用到"), "ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
+	check("内容不合适，不换", status4(400, ""), says("好"), "ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
+
+	// 首选的密钥解不开（换了主密钥、密文损坏）：不发请求，换备选。
+	e.at(t, first, newModel(t, says("不该用到")), "")
+	e.exec(t, "UPDATE ai_providers SET api_key_enc = X'00' WHERE id = ?", first)
+	if got := e.run(t.Context(), "", nil); got != "用old(备) 好 完" {
+		t.Errorf("密钥解不开 = %q", got)
+	}
+	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:big 0+0 error", first), fmt.Sprintf("21 chat %d:old 30+12 ok", second)}) {
+		t.Errorf("密钥解不开，调用记录 = %q", got)
+	}
 
 	// 用户停止：已经输出的留着，用量按输出的估算。
 	ctx, cancel := context.WithCancel(t.Context())

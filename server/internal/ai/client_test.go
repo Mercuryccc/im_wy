@@ -171,6 +171,16 @@ func TestStreamConnection(t *testing.T) {
 	if got := reason(t.Context(), endpoint{baseURL: gone.URL}); got != "连接失败" {
 		t.Errorf("连不上 = %s", got)
 	}
+	// 内网提供方只连内网地址，公网地址在建立连接以前就停下。
+	if got := reason(t.Context(), endpoint{baseURL: "http://8.8.8.8/v1"}); got != "不是内网地址，请登记为第三方公网" {
+		t.Errorf("公网地址当成内网 = %s", got)
+	}
+	for at, want := range map[string]bool{"127.0.0.1:80": true, "10.1.2.3:80": true, "172.31.0.1:80": true, "192.168.1.1:443": true, "[::1]:80": true, "[fd00::1]:80": true, "[::ffff:10.0.0.1]:80": true,
+		"8.8.8.8:80": false, "172.32.0.1:80": false, "169.254.169.254:80": false, "100.64.0.1:80": false, "0.0.0.0:80": false, "[2001:db8::1]:80": false, "[::ffff:8.8.8.8]:80": false, "[fe80::1%1]:80": false, "x": false} {
+		if got := intranetOnly("tcp", at, nil) == nil; got != want {
+			t.Errorf("%s 算内网 = %v", at, got)
+		}
+	}
 	// 用户停止：返回 ctx 的错误，用量按已输出的估算。
 	ctx, cancel := context.WithCancel(t.Context())
 	m := newModel(t, starts("一二三"))

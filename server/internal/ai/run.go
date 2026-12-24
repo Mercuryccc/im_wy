@@ -114,27 +114,26 @@ func (s *Service) seat(ctx context.Context, c *catalog, list []candidate, queued
 // generate 用占好的位置调一次模型，完了让出位置、记下结果。started 表示已经输出过文字。
 func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Call, out Sink) (started bool, err error) {
 	defer s.pool.release(x.provider)
-	to, err := s.endpoint(&x.p.AiProvider, x.model, c.settings.ProxyURL)
-	if err != nil {
-		return false, err
-	}
 	run, cancel := context.WithTimeout(ctx, s.longest)
 	defer cancel()
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	begin := time.Now()
-	row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
-		if row.ttft == 0 {
-			row.ttft = time.Since(begin)
-		}
-		if text == "" {
-			return
-		}
-		if !started {
-			started = true
-			out.Start(x.used())
-		}
-		out.Text(text)
-	})
+	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)
+	if err == nil {
+		row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
+			if row.ttft == 0 {
+				row.ttft = time.Since(begin)
+			}
+			if text == "" {
+				return
+			}
+			if !started {
+				started = true
+				out.Start(x.used())
+			}
+			out.Text(text)
+		})
+	}
 	row.latency = time.Since(begin)
 	switch {
 	case err == nil:

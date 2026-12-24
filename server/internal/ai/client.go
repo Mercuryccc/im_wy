@@ -12,9 +12,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -61,9 +63,20 @@ type client struct{ intranet, public *http.Client }
 
 type proxyKey struct{}
 
-// newClient 返回 client。内网提供方另外信任内网根证书 root（可空），公网提供方只信任系统证书。
+var errPublicAddress = errors.New("不是内网地址")
+
+// intranetOnly 在建立连接以前检查解析出来的地址，不是内网的不连：公网地址登记成内网平台时，总开关、脱敏和开放范围都管不到它。
+func intranetOnly(_, address string, _ syscall.RawConn) error {
+	at, err := netip.ParseAddrPort(address)
+	if err != nil || !intranetIP(at.Addr()) {
+		return errPublicAddress
+	}
+	return nil
+}
+
+// newClient 返回 client。内网提供方只连内网地址，另外信任内网根证书 root（可空）；公网提供方只信任系统证书。
 func newClient(root *x509.Certificate) *client {
-	build := func(root *x509.Certificate) *http.Client {
+	build := func(root *x509.Certificate, dialer *net.Dialer) *http.Client {
 		pool, err := x509.SystemCertPool()
 		if err != nil {
 			pool = x509.NewCertPool()
@@ -72,7 +85,7 @@ func newClient(root *x509.Certificate) *client {
 			pool.AddCert(root)
 		}
 		return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: connectTimeout}).DialContext, TLSHandshakeTimeout: connectTimeout, DisableCompression: true,
+			Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: connectTimeout, DisableCompression: true,
 				TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, MaxIdleConnsPerHost: 16, IdleConnTimeout: time.Minute,
 				Proxy: func(r *http.Request) (*url.URL, error) {
 					if p, _ := r.Context().Value(proxyKey{}).(string); p != "" {
@@ -81,7 +94,7 @@ func newClient(root *x509.Certificate) *client {
 					return nil, nil
 				}}}
 	}
-	return &client{intranet: build(root), public: build(nil)}
+	return &client{intranet: build(root, &net.Dialer{Timeout: connectTimeout, Control: intranetOnly}), public: build(nil, &net.Dialer{Timeout: connectTimeout})}
 }
 
 // chunk 是流里的一个片段，只取用得到的字段。
@@ -200,6 +213,9 @@ func broken(ctx, call context.Context, err error, what string) error {
 	}
 	if errors.Is(err, bufio.ErrTooLong) {
 		return faulty("返回的内容不是 OpenAI 兼容的格式")
+	}
+	if errors.Is(err, errPublicAddress) {
+		return faulty("不是内网地址，请登记为第三方公网")
 	}
 	var cert *tls.CertificateVerificationError
 	if errors.As(err, &cert) {

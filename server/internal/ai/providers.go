@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -79,6 +80,10 @@ func (v *facts) check(proxy string, bad map[string]string) {
 		bad["base_url"] = "invalid" // 接口路径接在后面，不能带参数；口令填在密钥里，地址会显示出来
 	case v.Kind == protocol.AIProviderPublic && u.Scheme != "https":
 		bad["base_url"] = "https_required"
+	case v.Kind == protocol.AIProviderIntranet:
+		if ip, err := netip.ParseAddr(u.Hostname()); err == nil && !intranetIP(ip) { // 写成主机名的连接时再查，见 newClient
+			bad["base_url"] = "public_address"
+		}
 	}
 	models := make([]string, len(v.Models))
 	for i, m := range v.Models {
@@ -111,6 +116,25 @@ func (v *facts) check(proxy string, bad map[string]string) {
 	case v.UseProxy && proxy == "":
 		bad["use_proxy"] = "proxy_not_set"
 	}
+}
+
+// intranetIP 判断 ip 是不是内网地址：私有地址和本机。单位内网用了公网网段的也不算，先按最保守的来。
+func intranetIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsPrivate() || ip.IsLoopback()
+}
+
+// origin 是地址的协议、主机名和端口：密钥只发给填它的时候登记的这一个。
+func origin(base string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // checkKey 检查密钥：要放进请求头，只能是没有空格的 ASCII 字符。
@@ -260,6 +284,9 @@ func (s *Service) UpdateProvider(ctx context.Context, who Actor, id int64, req p
 		if err != nil {
 			return err
 		}
+		if key == nil && len(p.ApiKeyEnc) > 0 && origin(old.BaseURL) != origin(v.BaseURL) {
+			return fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "地址的协议、主机名或端口变了，要重新填写密钥：原来的密钥不会发给新的地址", map[string]any{"fields": map[string]string{"api_key": "required"}})
+		}
 		if err := unused(ctx, q, id, func(m string) bool { return !slices.Contains(v.Models, m) }); err != nil {
 			return err
 		}
@@ -282,6 +309,9 @@ func (s *Service) UpdateProvider(ctx context.Context, who Actor, id int64, req p
 	}
 	if len(changes) > 0 {
 		s.pool.changed(id, out.MaxConcurrency, !out.Enabled)
+		if out.LastError, out.LastErrorAt = "", nil; out.Status == protocol.AIProviderStatusDown { // 失败从头计，out 是这以前读的
+			out.Status = protocol.AIProviderStatusOK
+		}
 		s.recordProvider(ctx, who, "ai.provider.update", "修改", id, out.Name, map[string]any{"changes": changes})
 	}
 	return out, nil
@@ -366,8 +396,8 @@ func (s *Service) providerIn(ctx context.Context, q *db.Queries, id int64, snap 
 	return s.providerView(p, pub, snap)
 }
 
-// endpoint 是调提供方 p 的模型 model 时请求发往哪里，proxy 是出网代理的地址。
-func (s *Service) endpoint(p *db.AiProvider, model, proxy string) (endpoint, error) {
+// endpoint 是调提供方 p 的模型 model 时请求发往哪里，proxy 是出网代理的地址。密钥解不开（换了主密钥、密文损坏）算提供方的失败。
+func (s *Service) endpoint(ctx context.Context, p *db.AiProvider, model, proxy string) (endpoint, error) {
 	to := endpoint{baseURL: p.BaseUrl, model: model, public: p.Kind == protocol.AIProviderPublic, timeout: time.Duration(p.TimeoutS) * time.Second}
 	if p.UseProxy {
 		to.proxy = proxy
@@ -375,7 +405,8 @@ func (s *Service) endpoint(p *db.AiProvider, model, proxy string) (endpoint, err
 	if len(p.ApiKeyEnc) > 0 {
 		key, err := s.Sealer.Open(keyAD(p.ID), p.ApiKeyEnc)
 		if err != nil {
-			return to, fmt.Errorf("解开提供方 %d 的密钥：%w", p.ID, err)
+			s.Log.ErrorContext(ctx, "模型提供方的密钥解不开", "provider_id", p.ID, "err", err)
+			return to, faulty("密钥解不开，请重新填写")
 		}
 		to.key = string(key)
 	}
@@ -383,6 +414,7 @@ func (s *Service) endpoint(p *db.AiProvider, model, proxy string) (endpoint, err
 }
 
 // TestProvider 用第一个模型发一次最小的请求，收到首个片段就算成功。停用的也能测；公网总开关关闭时不能测公网提供方，不发出任何请求。
+// 管理员等不及关掉了页面时，请求已经发出去了，照样写操作日志和调用记录。
 func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*protocol.AIProviderTestResponse, error) {
 	list, err := s.q.AIProviders(ctx)
 	if err != nil {
@@ -408,38 +440,38 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 		return nil, err
 	}
 	resp := &protocol.AIProviderTestResponse{Model: f.Models[0]}
-	to, err := s.endpoint(p, resp.Model, st.ProxyURL)
-	if err != nil {
-		return nil, err
-	}
 	call, cancel := context.WithCancel(ctx)
 	defer cancel()
 	start := time.Now()
-	used, err := s.models.stream(call, to, []Message{{Role: "user", Content: "你好"}}, func(string) {
-		if !resp.OK {
-			resp.OK, resp.LatencyMS = true, int(time.Since(start).Milliseconds())
-			cancel()
-		}
-	})
-	latency := time.Since(start)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	var used tokens
+	to, err := s.endpoint(ctx, p, resp.Model, st.ProxyURL)
+	if err == nil {
+		used, err = s.models.stream(call, to, []Message{{Role: "user", Content: "你好"}}, func(string) {
+			if !resp.OK {
+				resp.OK, resp.LatencyMS = true, int(time.Since(start).Milliseconds())
+				cancel()
+			}
+		})
 	}
+	latency := time.Since(start)
 	if resp.OK {
 		err = nil // 收到片段后是自己断开的
 	}
 	s.pool.report(id, err)
 	detail, row := map[string]any{"model": resp.Model, "ok": resp.OK}, usage{uid: who.UserID, feature: featureTest, model: ref{id, resp.Model}, public: to.public, tokens: used, status: usageError, latency: latency}
-	if resp.OK {
+	switch {
+	case resp.OK:
 		row.status, row.ttft = usageOK, time.Duration(resp.LatencyMS)*time.Millisecond
 		detail["latency_ms"] = resp.LatencyMS
-	} else {
+	case ctx.Err() != nil:
+		row.status, detail["error"] = usageStopped, "测试中断"
+	default:
 		resp.Err = &protocol.Error{Code: protocol.CodeUnavailable, Msg: err.Error()}
 		detail["error"] = err.Error()
 	}
 	s.record(ctx, row)
 	s.recordProvider(ctx, who, "ai.provider.test", "测试", id, p.Name, detail)
-	return resp, nil
+	return resp, ctx.Err()
 }
 
 // unused 检查提供方 id 里符合 gone 的模型没有被能力路由（首选、备选、用户可选）引用。
