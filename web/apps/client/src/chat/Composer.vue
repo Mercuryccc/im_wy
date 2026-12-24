@@ -11,6 +11,7 @@
  * - 发送文件：点“发送文件”选文件（可多选）；粘贴截图或文件时先确认（剪贴板里有文字时照常粘贴文字）；
  *   拖放由聊天区处理。传输列表展开时“发送文件”按下，旁边提示可以拖放和单个文件的上限（原型 FileTransfer）。
  *   桌面端（nativePick）不用网页的选文件框，交给聊天区打开系统对话框，拿到本机路径（重启后能接着传）。
+ * - AI 写作：点按钮或按 Ctrl + J 打开，面板由聊天区经 writing 插槽给出；面板点了“替换”“插入”才改输入框里的文字。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { AI_NAME, TEXT_MAX } from '@im/core'
@@ -18,6 +19,7 @@ import type { ConvMember, Sticker } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
+import type { TextSpan } from '../ai/writing'
 import EmojiPanel from './EmojiPanel.vue'
 import type { MessageVM } from './rows'
 
@@ -51,6 +53,8 @@ const props = defineProps<{
   maxFileText?: string
   /** 收藏表情（表情面板的“收藏”页）；不给时按还没取到显示。 */
   stickers?: { items: Sticker[]; loaded: boolean; failed: boolean; adding: number }
+  /** AI 写作：还不知道能不能用时没有，problem 是用不了的原因。 */
+  writing?: { problem?: string }
   /** 服务器不可达：direct 时发出的走直连，否则等恢复后发出。 */
   offline?: 'direct' | 'queue'
 }>()
@@ -68,8 +72,6 @@ const emit = defineEmits<{
   capture: []
   /** 点了“聊天记录”。 */
   history: []
-  /** 由后续交付项接入的功能（AI 写作）。 */
-  pending: [label: string]
   /** 收藏表情：发出、从本机添加、删除、挪位置、切到“收藏”页时取列表。 */
   sendSticker: [sticker: Sticker]
   addSticker: [file: File]
@@ -90,6 +92,11 @@ const emojiTab = ref<'emoji' | 'sticker'>('emoji')
 /** 正在输入的 @：起点、已输入的部分、高亮的候选项。 */
 const picker = ref<{ start: number; query: string; index: number } | null>(null)
 const caretLeft = ref(16)
+
+defineSlots<{ writing(p: { keyboard: boolean; selected?: TextSpan; draft: string; apply: typeof applyWriting; close: () => void }): unknown }>()
+
+/** 打开着的 AI 写作；selected 是最近选中的文字。 */
+const writingOn = ref<{ selected?: TextSpan; keyboard: boolean }>()
 
 const canSend = computed(() => !!text.value.trim())
 const placeholder = computed(() =>
@@ -175,8 +182,55 @@ function syncMentions(): void {
   if (mentionAi.value && !body.includes(`@${AI_NAME}`)) mentionAi.value = false
 }
 
+function locate(span: TextSpan): number {
+  return text.value.startsWith(span.text, span.start) ? span.start : text.value.indexOf(span.text)
+}
+
+/** 记下选中的文字。点到别处、选区空了时留着原来的；那段文字改掉了就没有了。 */
+function onSelect(): void {
+  const el = ta.value
+  const on = writingOn.value
+  if (!el || !on) return
+  const picked = text.value.slice(el.selectionStart, el.selectionEnd)
+  if (picked.trim()) on.selected = { start: el.selectionStart, text: picked }
+  else if (on.selected && locate(on.selected) < 0) on.selected = undefined
+}
+
+function toggleWriting(keyboard: boolean): void {
+  if (writingOn.value) return closeWriting()
+  if (!props.writing || props.writing.problem) return
+  picker.value = null
+  writingOn.value = { keyboard }
+  onSelect()
+}
+
+function closeWriting(): void {
+  if (!writingOn.value) return
+  writingOn.value = undefined
+  ta.value?.focus()
+}
+
+/** 把写作结果放进输入框：替换那段文字，或插在它后面（没有就插在最后）。放不进去时返回原因。 */
+function applyWriting(mode: 'replace' | 'insert', result: string, target?: TextSpan): string | undefined {
+  const at = target ? locate(target) : -1
+  if (mode === 'replace' && at < 0) return '原来的文字已经改过，不能替换；可以点“插入”'
+  const end = at < 0 ? text.value.length : at + target!.text.length
+  const before = text.value.slice(0, mode === 'replace' ? at : end)
+  const head = before + (mode === 'insert' && before && !/\s$/.test(before) ? ' ' : '') + result
+  const next = head + text.value.slice(end)
+  if (next.length > TEXT_MAX) return `放进去会超过 ${TEXT_MAX} 字，请先删掉一些`
+  text.value = next
+  syncMentions()
+  closeWriting()
+  nextTick(() => {
+    ta.value?.setSelectionRange(head.length, head.length)
+    autoGrow()
+  })
+}
+
 function onInput(): void {
   syncMentions()
+  onSelect()
   autoGrow()
   detectAt()
 }
@@ -231,6 +285,11 @@ function sendSticker(s: Sticker): void {
 function onKeydown(e: KeyboardEvent): void {
   // 输入法正在组字：回车是确认候选词，不处理
   if (e.isComposing || e.keyCode === 229) return
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+    e.preventDefault()
+    toggleWriting(true)
+    return
+  }
   if (picker.value) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
@@ -249,6 +308,11 @@ function onKeydown(e: KeyboardEvent): void {
       return
     }
   }
+  if (e.key === 'Escape' && writingOn.value) {
+    e.preventDefault()
+    closeWriting()
+    return
+  }
   const enter = e.key === 'Enter' && !e.shiftKey
   const shouldSend = props.sendKey === 'enter' ? enter && !e.ctrlKey && !e.metaKey && !e.altKey : enter && (e.ctrlKey || e.metaKey)
   if (shouldSend) {
@@ -265,6 +329,7 @@ function send(): void {
   mentions.value = []
   mentionAll.value = mentionAi.value = false
   picker.value = null
+  writingOn.value = undefined
   nextTick(autoGrow)
 }
 
@@ -329,11 +394,20 @@ onMounted(() => {
 
 onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer, true))
 
-defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
+defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles, closeWriting })
 </script>
 
 <template>
   <div class="cmp">
+    <slot
+      v-if="writingOn"
+      name="writing"
+      :selected="writingOn.selected"
+      :keyboard="writingOn.keyboard"
+      :draft="text"
+      :apply="applyWriting"
+      :close="closeWriting"
+    />
     <div class="cbox">
       <div
         v-if="quote"
@@ -370,7 +444,8 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
         autocomplete="off"
         @input="onInput"
         @keydown="onKeydown"
-        @click="detectAt"
+        @click="detectAt(); onSelect()"
+        @select="onSelect"
         @blur="syncMentions"
         @paste="onPaste"
       />
@@ -533,18 +608,31 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
           :title="`可直接把文件拖到这里 · 单个文件最大 ${maxFileText || '4 GB'}`"
         >可直接把文件拖到这里 · 单个文件最大 {{ maxFileText || '4 GB' }}</span>
         <span class="sp" />
-        <button
-          type="button"
-          class="btn btn-soft"
-          :disabled="!!offline"
-          @click="emit('pending', 'AI 写作')"
-        >
-          <ImIcon
-            name="spark"
-            :size="16"
-          />
-          {{ offline ? 'AI 写作 · 恢复连接后可用' : 'AI 写作' }}
-        </button>
+        <span
+          v-if="writing?.problem"
+          class="hint ell"
+          :title="writing.problem"
+        >AI 写作 · {{ writing.problem }}</span>
+        <template v-else-if="writing">
+          <span
+            v-if="writingOn && !filesOn"
+            class="hint"
+          >选中文字后点「AI 写作」，或按 <kbd>Ctrl J</kbd></span>
+          <button
+            type="button"
+            class="btn btn-soft aiw"
+            :aria-expanded="!!writingOn"
+            title="AI 写作（Ctrl + J）"
+            @mousedown.prevent
+            @click="toggleWriting($event.detail === 0)"
+          >
+            <ImIcon
+              name="spark"
+              :size="16"
+            />
+            AI 写作
+          </button>
+        </template>
         <button
           type="button"
           class="btn btn-p"
@@ -560,6 +648,7 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
 
 <style scoped>
 .cmp {
+  position: relative;
   flex: none;
   padding: 4px 24px 20px;
 }
@@ -643,6 +732,18 @@ defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles })
   color: var(--ink3);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.hint {
+  max-width: 300px;
+  margin-right: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
+  white-space: nowrap;
+}
+.aiw[aria-expanded='true'] {
+  border-color: var(--am-btn);
+  background: var(--am-bg);
 }
 .tools .btn {
   margin-right: 4px;

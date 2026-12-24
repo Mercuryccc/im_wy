@@ -268,6 +268,7 @@ function relayout(): void {
 
 const viewportRo = new ResizeObserver(() => {
   if (!el.value) return
+  readScroll() // 变高时浏览器会把位置往上收，等下一帧又变矮了再看，就像是用户往上翻了
   viewH.value = el.value.clientHeight
   relayout()
 })
