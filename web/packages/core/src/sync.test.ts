@@ -148,7 +148,7 @@ function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; i
     sender_kind: 'user',
     sender_id: 17,
     kind: 'text',
-    hlc: String(1799430012000 + partial.seq!),
+    hlc: encodeHlc({ millis: 1799430012000 + partial.seq!, counter: 0 }),
     created_at: '2027-01-11T02:40:12.345Z',
     origin: 'online',
     ...partial,
