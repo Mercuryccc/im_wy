@@ -40,7 +40,7 @@ describe('在线预览', () => {
     h.info.mockReturnValue(new Promise((r) => (info = r)))
     h.preview.mockResolvedValue({ kind: 'text', status: 'ready' })
     openSource(source)
-    expect([target.value, jump.value]).toEqual([{ file: { id: 5601, name: '差旅费管理办法.pdf' }, info: '本单位空间', page: 3 }, { page: 3 }])
+    expect([target.value, jump.value]).toEqual([{ file: { id: 5601, name: '差旅费管理办法.pdf' }, info: '本单位空间', page: 3, library: true }, { page: 3 }])
     info({ id: 5601, name: '差旅费管理办法.pdf', size: 900, mime: 'application/pdf', sha256: '' })
     await settle()
     expect(target.value!.file).toEqual({ id: 5601, name: '差旅费管理办法.pdf', size: 900, mime: 'application/pdf' })

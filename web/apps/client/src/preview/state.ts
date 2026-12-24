@@ -19,6 +19,8 @@ export interface PreviewTarget {
   version?: string
   /** 打开后翻到第几页，从 1 数。 */
   page?: number
+  /** 文件库里的文件：可以让 AI 只就它回答。 */
+  library?: boolean
 }
 
 export type PreviewState =
@@ -169,7 +171,7 @@ export function openPreview(next: PreviewTarget): void {
 
 /** 打开知识库回答的出处，翻到那一页。出处里没有大小和类型，另外取；没有权限的由预览说明。 */
 export function openSource(s: AISource): void {
-  const next: PreviewTarget = { file: { id: s.file_id, name: s.file_name }, info: s.space_name, page: s.page }
+  const next: PreviewTarget = { file: { id: s.file_id, name: s.file_name }, info: s.space_name, page: s.page, library: true }
   openPreview(next)
   im.files.info(s.file_id).then(
     ({ id, name, size, mime }) => {

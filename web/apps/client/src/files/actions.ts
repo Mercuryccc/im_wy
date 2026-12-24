@@ -40,6 +40,7 @@ export function preview(entry: SpaceEntry): void {
   openPreview({
     file: entry.file,
     version: `第 ${entry.version ?? 1} 版`,
+    library: true,
     info: [space ? spaceTitle(space, meId.value) : '', changed].filter(Boolean).join(' · '),
   })
 }

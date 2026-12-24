@@ -869,7 +869,7 @@ function clearKeyword(): void {
                       v-if="previewKind(row.hit.file.name ?? '') !== 'none'"
                       type="button"
                       class="btn btn-sm"
-                      @click="openPreview({ file: row.hit.file, info: row.meta })"
+                      @click="openPreview({ file: row.hit.file, info: row.meta, library: !!row.hit.space_id })"
                     >
                       预览
                     </button>
