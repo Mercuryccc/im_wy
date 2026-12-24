@@ -10,3 +10,15 @@ WHERE d.status = sqlc.arg(status) AND (sqlc.arg(queue) = '' OR d.queue = sqlc.ar
   AND (d.dead_at < sqlc.arg(cursor_at) OR (d.dead_at = sqlc.arg(cursor_at) AND d.id < sqlc.arg(cursor_id)))
 ORDER BY d.dead_at DESC, d.id DESC
 LIMIT ?;
+
+-- name: PageJobRuns :many
+-- 从新到旧；kind、status 为空表示全部。
+SELECT * FROM job_runs
+WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind)) AND (sqlc.arg(status) = '' OR status = sqlc.arg(status))
+  AND (started_at < sqlc.arg(cursor_at) OR (started_at = sqlc.arg(cursor_at) AND id < sqlc.arg(cursor_id)))
+ORDER BY started_at DESC, id DESC
+LIMIT ?;
+
+-- name: LastJobRuns :many
+-- 每种定时任务最近的一次运行，含正在运行的。
+SELECT * FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind);

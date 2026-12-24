@@ -11,6 +11,47 @@ import (
 	"time"
 )
 
+const lastJobRuns = `-- name: LastJobRuns :many
+SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs WHERE id IN (SELECT MAX(id) FROM job_runs GROUP BY kind)
+`
+
+// 每种定时任务最近的一次运行，含正在运行的。
+func (q *Queries) LastJobRuns(ctx context.Context) ([]JobRun, error) {
+	rows, err := q.db.QueryContext(ctx, lastJobRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []JobRun
+	for rows.Next() {
+		var i JobRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Trigger,
+			&i.OperatorID,
+			&i.ScheduledFor,
+			&i.Status,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Progress,
+			&i.Summary,
+			&i.Stats,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pageDeadTasks = `-- name: PageDeadTasks :many
 
 SELECT d.id, d.queue, d.task_kind, d.summary, d.attempts, d.last_error, d.first_failed_at, d.dead_at, d.status, d.handled_by, d.handled_at,
@@ -78,6 +119,68 @@ func (q *Queries) PageDeadTasks(ctx context.Context, arg PageDeadTasksParams) ([
 			&i.HandledBy,
 			&i.HandledAt,
 			&i.Handler,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pageJobRuns = `-- name: PageJobRuns :many
+SELECT id, kind, ` + "`" + `trigger` + "`" + `, operator_id, scheduled_for, status, started_at, finished_at, progress, summary, stats, error FROM job_runs
+WHERE (? = '' OR kind = ?) AND (? = '' OR status = ?)
+  AND (started_at < ? OR (started_at = ? AND id < ?))
+ORDER BY started_at DESC, id DESC
+LIMIT ?
+`
+
+type PageJobRunsParams struct {
+	Kind     string
+	Status   string
+	CursorAt time.Time
+	CursorID int64
+	Limit    int32
+}
+
+// 从新到旧；kind、status 为空表示全部。
+func (q *Queries) PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]JobRun, error) {
+	rows, err := q.db.QueryContext(ctx, pageJobRuns,
+		arg.Kind,
+		arg.Kind,
+		arg.Status,
+		arg.Status,
+		arg.CursorAt,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []JobRun
+	for rows.Next() {
+		var i JobRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Trigger,
+			&i.OperatorID,
+			&i.ScheduledFor,
+			&i.Status,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Progress,
+			&i.Summary,
+			&i.Stats,
+			&i.Error,
 		); err != nil {
 			return nil, err
 		}

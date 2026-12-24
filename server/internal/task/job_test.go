@@ -25,13 +25,13 @@ func TestParseClockAndNextRun(t *testing.T) {
 	}
 	s := &Scheduler{loc: cst}
 	j := Job{At: "01:00"}
-	if next, ok := s.NextRun(j, at(21, 0, 30, 0)); !ok || !next.Equal(at(21, 1, 0, 0)) {
+	if next, ok := nextRun(j, at(21, 0, 30, 0)); !ok || !next.Equal(at(21, 1, 0, 0)) {
 		t.Errorf("01:00 前 = %v", next)
 	}
-	if next, _ := s.NextRun(j, at(21, 1, 0, 0)); !next.Equal(at(22, 1, 0, 0)) {
+	if next, _ := nextRun(j, at(21, 1, 0, 0)); !next.Equal(at(22, 1, 0, 0)) {
 		t.Errorf("01:00 整 = %v", next)
 	}
-	if _, ok := s.NextRun(Job{}, at(21, 0, 0, 0)); ok {
+	if _, ok := nextRun(Job{}, at(21, 0, 0, 0)); ok {
 		t.Error("不定时的任务没有下一次")
 	}
 	if due, ok := s.lastDue("01:00", at(21, 0, 30, 0)); ok || !due.Equal(at(20, 1, 0, 0)) {
