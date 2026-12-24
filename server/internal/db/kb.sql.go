@@ -32,6 +32,132 @@ func (q *Queries) DeleteIndexJob(ctx context.Context, entryID int64) error {
 	return err
 }
 
+const indexStates = `-- name: IndexStates :many
+SELECT j.entry_id, j.status FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE j.entry_id IN (/*SLICE:ids*/?)
+`
+
+type IndexStatesRow struct {
+	EntryID int64
+	Status  string
+}
+
+// 这些文件当前版本的状态。
+func (q *Queries) IndexStates(ctx context.Context, ids []int64) ([]IndexStatesRow, error) {
+	query := indexStates
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IndexStatesRow
+	for rows.Next() {
+		var i IndexStatesRow
+		if err := rows.Scan(&i.EntryID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kBDays = `-- name: KBDays :many
+SELECT DATE(e.updated_at) AS day, COUNT(*) AS total
+FROM space_entries e
+JOIN files f ON f.id = e.file_id
+JOIN blobs b ON b.id = f.blob_id
+WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND b.text_blob_id IS NOT NULL AND e.updated_at < ?
+GROUP BY day
+`
+
+type KBDaysRow struct {
+	Day   time.Time
+	Total int64
+}
+
+// 对账：每天（UTC，按最后修改时间）应当进知识库的文件数，不含回收站里的。
+func (q *Queries) KBDays(ctx context.Context, toTime time.Time) ([]KBDaysRow, error) {
+	rows, err := q.db.QueryContext(ctx, kBDays, toTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KBDaysRow
+	for rows.Next() {
+		var i KBDaysRow
+		if err := rows.Scan(&i.Day, &i.Total); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kBStates = `-- name: KBStates :many
+SELECT e.id, e.updated_at, e.rev
+FROM space_entries e
+JOIN files f ON f.id = e.file_id
+JOIN blobs b ON b.id = f.blob_id
+WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND b.text_blob_id IS NOT NULL
+  AND e.updated_at >= ? AND e.updated_at < ?
+`
+
+type KBStatesParams struct {
+	FromTime time.Time
+	ToTime   time.Time
+}
+
+type KBStatesRow struct {
+	ID        int64
+	UpdatedAt time.Time
+	Rev       int64
+}
+
+func (q *Queries) KBStates(ctx context.Context, arg KBStatesParams) ([]KBStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, kBStates, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KBStatesRow
+	for rows.Next() {
+		var i KBStatesRow
+		if err := rows.Scan(&i.ID, &i.UpdatedAt, &i.Rev); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const queueIndexJobs = `-- name: QueueIndexJobs :exec
 
 INSERT INTO ai_index_jobs (entry_id, space_id, file_id, version, status, queued_at, updated_at)

@@ -70,6 +70,13 @@ func (s *Indexer) wantDays(ctx context.Context, f *family, from, to time.Time) (
 		}
 		return out, err
 	}
+	if f == kb {
+		rows, err := s.q.KBDays(ctx, to)
+		for _, r := range rows {
+			out[r.Day.Format(time.DateOnly)] = tally{total: r.Total}
+		}
+		return out, err
+	}
 	if f == notices {
 		rows, err := s.q.NoticeDays(ctx, to)
 		for _, r := range rows {
@@ -98,6 +105,13 @@ func (s *Indexer) wantStates(ctx context.Context, f *family, from, to time.Time)
 		entries, err := s.q.EntryStates(ctx, db.EntryStatesParams{FromTime: from, ToTime: to})
 		for _, r := range entries {
 			out[entryKey(r.ID)] = state{entryVersion(r.Rev, r.TextBlobID.Valid), r.UpdatedAt, []byte(entryKey(r.ID))}
+		}
+		return out, err
+	}
+	if f == kb {
+		rows, err := s.q.KBStates(ctx, db.KBStatesParams{FromTime: from, ToTime: to})
+		for _, r := range rows {
+			out[entryKey(r.ID)] = state{entryVersion(r.Rev, true), r.UpdatedAt, []byte(entryKey(r.ID))}
 		}
 		return out, err
 	}

@@ -98,7 +98,7 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	var items []protocol.MonitorReconcileItem
 	missing, extra, repaired, failed := int64(0), left, left, int64(0)
 	reindex := 0
-	for _, f := range []*family{messages, files, notices} { // 人员索引每天整份重写，不用对
+	for _, f := range []*family{messages, files, notices, kb} { // 人员索引每天整份重写，不用对
 		l, err := within(ctx, s.stepMax, func(ctx context.Context) (layout, error) { return s.x.layout(ctx, f) })
 		if err != nil {
 			return task.Result{}, err
@@ -308,6 +308,9 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 
 func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map[string][]int, keys [][]byte) error {
 	switch f {
+	case kb:
+		_, entries := splitKeys(keys)
+		return s.addKB(ctx, b, 0, entries, &textCache{texts: s.texts})
 	case files:
 		msgs, entries := splitKeys(keys)
 		if err := s.loadFiles(ctx, b, byKey, msgs); err != nil || len(entries) == 0 {
