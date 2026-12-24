@@ -1,9 +1,10 @@
+import type { FilePolicyResponse } from '@im/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { hashInThread, sha256Of, type FileHasher } from './file-hash'
 import { ApiError } from './rest'
 import { Sha256, sha256Hex } from './sha256'
 import { FakeFileServer, memorySource, testBytes } from './test-file-server'
-import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadJournal, type UploadRecord, type UploadSnapshot } from './upload'
+import { decodeBitmap, encodeBitmap, fileExtension, isTransient, UploadManager, uploadErrorText, uploadProblem, type UploadJournal, type UploadManagerOptions, type UploadRecord, type UploadSnapshot } from './upload'
 
 const enc = new TextEncoder()
 
@@ -17,16 +18,39 @@ async function until(mgr: UploadManager, id: string, ok: (s: UploadSnapshot) => 
   throw new Error(`等不到期望状态，当前：${JSON.stringify(mgr.get(id)!.snapshot)}`)
 }
 
-function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: UploadJournal } = {}) {
+function setup(opts: { now?: () => number; hasher?: FileHasher; maxActive?: number; journal?: UploadJournal; policyStore?: UploadManagerOptions['policyStore'] } = {}) {
   const server = new FakeFileServer()
   const mgr = new UploadManager({
     api: server.api,
     hasher: opts.hasher ?? hashInThread,
     maxActive: opts.maxActive,
     journal: opts.journal,
+    policyStore: opts.policyStore,
+    now: opts.now,
     sleep: (_ms, signal) => (signal?.aborted ? Promise.reject(new DOMException('已取消', 'AbortError')) : Promise.resolve()),
   })
   return { server, mgr }
+}
+
+/** 慢网络：crowded 说这一块会不会受影响；受影响的块和别的块同时传时平分带宽，5 分钟收不完，被服务端断开。 */
+function slowNet(crowded: (index: number) => boolean) {
+  let t = 0
+  const { server, mgr } = setup({ now: () => t })
+  const net = { most: 0, cut: 0, slow: true }
+  const put = server.api.putChunk.bind(server.api)
+  let busy = 0
+  server.api.putChunk = async (...args) => {
+    net.most = Math.max(net.most, (busy += 1))
+    await new Promise((r) => setTimeout(r, 1))
+    const lost = crowded(args[1]) && busy > 1
+    if (lost) await new Promise((r) => setTimeout(r, 1))
+    busy -= 1
+    if (!lost) return put(...args)
+    net.cut += 1
+    t += 300_000
+    throw new TypeError('Failed to fetch')
+  }
+  return { server, mgr, net }
 }
 
 describe('SHA-256', () => {
@@ -176,6 +200,82 @@ describe('UploadManager', () => {
     for (const i of [0, 1, 2]) expect(server.attemptsOf(i)).toBe(1)
   })
 
+  it('网络太慢，几块同时传都到不了时限就被服务端断开：改成一次一块，已收到的不重传，能传完', async () => {
+    const { server, mgr, net } = slowNet((i) => i >= 3) // 前三块网络还好
+    const data = testBytes(9 * 1024, 6)
+    const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
+    await until(mgr, task.id, (x) => x.phase === 'done')
+    expect(server.blobs.get(sha256Hex(data))).toEqual(data)
+    expect([net.most, server.chunkCalls()]).toEqual([3, 9])
+    expect(net.cut).toBeLessThanOrEqual(3)
+  })
+
+  it('网络太慢时几个文件一起传：合计一次一块，都能传完，等着时能暂停；传完后新加的恢复并发', async () => {
+    const { server, mgr, net } = slowNet(() => net.slow)
+    const files = [6, 7, 8].map((seed) => testBytes(8 * 1024, seed))
+    const [a, b, c] = files.map((f) => mgr.add(memorySource(f), { purpose: 'chat', conv_id: 2048 }))
+    await until(mgr, a!.id, () => net.cut >= 6) // 两个文件各三块，都被断开
+    net.most = 0
+    await until(mgr, b!.id, (x) => x.sent > 0)
+    b!.pause()
+    await until(mgr, a!.id, (x) => x.phase === 'done')
+    b!.resume()
+    for (const t of [b, c]) await until(mgr, t!.id, (x) => x.phase === 'done')
+    for (const f of files) expect(server.blobs.get(sha256Hex(f))).toEqual(f)
+    expect([net.most, net.cut]).toEqual([1, 6])
+
+    net.slow = false
+    const d = mgr.add(memorySource(testBytes(8 * 1024, 9)), { purpose: 'chat', conv_id: 2048 })
+    await until(mgr, d.id, (x) => x.phase === 'done')
+    expect(net.most).toBe(3)
+  })
+
+  it('同一个文件往同一会话发两次，取消一个：另一个接着传，不从头来；都取消了才删服务端的会话', async () => {
+    const data = testBytes(20 * 1024, 6)
+    const target = { purpose: 'chat', conv_id: 2048 } as const
+    for (const early of [false, true]) {
+      const { server, mgr } = setup()
+      // 第 6 块起等第二个取消了再收
+      const put = server.api.putChunk.bind(server.api)
+      let go!: () => void
+      const canceled = new Promise<void>((r) => (go = r))
+      server.api.putChunk = async (...args) => {
+        if (args[1] >= 5) await canceled
+        return put(...args)
+      }
+      const first = mgr.add(memorySource(data), target)
+      await until(mgr, first.id, (x) => x.sent >= 5 * 1024)
+      const create = server.api.createUpload.bind(server.api)
+      let answer!: () => void
+      const asked = new Promise<void>((onAsked) => {
+        server.api.createUpload = async (req) => {
+          onAsked()
+          if (early) await new Promise<void>((r) => (answer = r))
+          return create(req)
+        }
+      })
+      const second = mgr.add(memorySource(data), target)
+      // 创建请求还在路上就取消，或者传到一半再取消
+      if (early) await asked
+      else await until(mgr, second.id, (x) => x.sent > 0)
+      second.cancel()
+      if (early) answer()
+      await until(mgr, second.id, (x) => x.phase === 'canceled')
+      await new Promise((r) => setTimeout(r, 5))
+      go()
+      await until(mgr, first.id, (x) => x.phase === 'done')
+      expect([server.calls.filter((c) => c === 'create').length, server.calls.includes('cancel')]).toEqual([2, false])
+    }
+    const { server, mgr } = setup()
+    // 第 6 块起一直不返回：不然取消之前可能已经传完
+    const put = server.api.putChunk.bind(server.api)
+    server.api.putChunk = (...args) => (args[1] >= 5 ? new Promise(() => undefined) : put(...args))
+    const both = [mgr.add(memorySource(data), target), mgr.add(memorySource(data), target)]
+    for (const t of both) await until(mgr, t.id, (x) => x.sent > 0)
+    for (const t of both) t.cancel()
+    expect(server.calls.filter((c) => c === 'cancel')).toHaveLength(1)
+  })
+
   it('暂停后不再发新块；继续时从断点接着传', async () => {
     const { server, mgr } = setup()
     const data = testBytes(20 * 1024, 6)
@@ -209,6 +309,50 @@ describe('UploadManager', () => {
     await until(mgr, task.id, (x) => x.phase === 'canceled')
     await new Promise((r) => setTimeout(r, 10))
     expect(server.calls).toContain('cancel')
+    expect(server.sessions.size).toBe(0)
+  })
+
+  it('创建、秒传应答的响应在路上时取消、暂停：不再往下传，不会变成传完，也不留上传会话和记录', async () => {
+    const run = async (name: 'createUpload' | 'proof', stop: 'cancel' | 'pause') => {
+      const records = new Map<string, UploadRecord>()
+      const { server, mgr } = setup({ journal: { save: (r) => void records.set(r.taskId, r), remove: (id) => void records.delete(id) } })
+      const data = testBytes(5 * 1024, 40)
+      if (name === 'proof') server.blobs.set(sha256Hex(data), data)
+      let go = (): void => undefined
+      const wait = new Promise<void>((r) => (go = r))
+      const api = server.api as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+      const real = api[name]!
+      let asked = false
+      api[name] = async (...a) => {
+        const res = await real(...a)
+        asked = true
+        await wait
+        return res
+      }
+      const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
+      const phases: string[] = []
+      mgr.onChange((s) => phases.push(s.phase))
+      await vi.waitFor(() => expect(asked).toBe(true))
+      task[stop]()
+      phases.length = 0
+      go()
+      await new Promise((r) => setTimeout(r, 20))
+      return { server, mgr, task, phases, records }
+    }
+    for (const name of ['createUpload', 'proof'] as const) {
+      const { server, task, phases, records } = await run(name, 'cancel')
+      expect([task.phase, phases, server.chunkCalls(), server.sessions.size, records.size], name).toEqual(['canceled', [], 0, 0, 0])
+    }
+    for (const name of ['createUpload', 'proof'] as const) {
+      const { server, mgr, task, phases } = await run(name, 'pause')
+      expect([task.phase, phases, server.chunkCalls()], name).toEqual(['paused', [], 0])
+      task.resume()
+      await until(mgr, task.id, (x) => x.phase === 'done')
+    }
+    // 暂停以后再取消：会话也删掉
+    const { server, task } = await run('createUpload', 'pause')
+    task.cancel()
+    await new Promise((r) => setTimeout(r, 10))
     expect(server.sessions.size).toBe(0)
   })
 
@@ -294,6 +438,34 @@ describe('UploadManager', () => {
     const again = mgr.add(files[0]!, { purpose: 'chat', conv_id: 1024 })
     await until(mgr, again.id, (x) => x.phase === 'done')
     expect(hashes).toBe(3)
+  })
+
+  it('服务器连不上时用存下的文件策略，过了 5 分钟也不去请求', async () => {
+    let [now, down, asked] = [0, false, 0]
+    const policy = { max_file_size: 100, type_rule: 'blacklist', extensions: ['exe'], chunk_size: 10, upload_parallel: 1 }
+    const api = { policy: async () => ((asked += 1), policy) } as unknown as FakeFileServer['api']
+    const mgr = new UploadManager({ api, hasher: hashInThread, now: () => now, offline: () => down })
+    down = true
+    // 从来没有取到过：只按默认的 4 GB 上限检查
+    expect(await mgr.check({ name: 'a.exe', size: 1 })).toBeUndefined()
+    expect(await mgr.check({ name: 'a.iso', size: 4 * 1024 ** 3 + 1 })).toBe('文件超过 4 GB 的上限')
+    down = false
+    expect(await mgr.check({ name: 'a.exe', size: 1 })).toContain('.exe')
+    now = 3600_000
+    down = true
+    expect(await mgr.check({ name: 'a.exe', size: 1 })).toContain('.exe')
+    expect(asked).toBe(1)
+  })
+
+  it('重新打开客户端时服务器连不上：用上次存在本机的策略', async () => {
+    let saved: FilePolicyResponse | undefined
+    const policyStore = { load: async () => saved, save: async (p: FilePolicyResponse) => void (saved = p) }
+    const { server, mgr } = setup({ policyStore })
+    server.policyValue = { ...server.policyValue, extensions: ['exe'], max_file_size: 100 }
+    await mgr.policy()
+    const again = new UploadManager({ api: server.api, hasher: hashInThread, offline: () => true, policyStore })
+    expect(await again.check({ name: 'a.exe', size: 1 })).toBe('管理员不允许发送 .exe 文件')
+    expect(await again.check({ name: 'a.txt', size: 101 })).toContain('的上限')
   })
 
   it('预检用文件策略（缓存），不合规直接给出原因', async () => {

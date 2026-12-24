@@ -30,6 +30,14 @@ fn call_dispatches_sync_store_ops() {
     let found = call("searchMessages", json!({ "q": "周报", "conv_id": 0, "limit": 10 })).unwrap();
     assert_eq!(found["total"], 1);
     assert_eq!(call("pruneMessagesBefore", json!({ "cutoff": "2027-01-01T00:00:00Z" })).unwrap(), json!(1));
+    call("putMeta", json!({ "key": "crl", "value": { "crl_number": 3 } })).unwrap();
+    assert_eq!(call("getMeta", json!({ "key": "crl" })).unwrap(), json!({ "crl_number": 3 }));
+    call("putMeta", json!({ "key": "crl", "value": null })).unwrap();
+    assert_eq!(call("getMeta", json!({ "key": "crl" })).unwrap(), Value::Null);
+    call("putMessage", json!({ "msg": { "conv_id": 3, "id": "m2", "hlc": "8", "p2p": { "state": "pending" } } })).unwrap();
+    assert_eq!(call("listPending", json!({})).unwrap()[0]["id"], "m2");
+    call("removeMessage", json!({ "convId": 3, "msgId": "m2" })).unwrap();
+    assert_eq!(call("listPending", json!({})).unwrap(), json!([]));
     assert!(call("dropTable", json!({})).unwrap_err().contains("不认识"));
     assert!(call("getMessage", json!({ "convId": 3 })).unwrap_err().contains("msgId"));
     assert!(call("setLocalMaxSeq", json!({ "convId": 3, "seq": "9" })).unwrap_err().contains("不是整数"));

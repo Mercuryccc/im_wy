@@ -13,6 +13,7 @@ import (
 
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 const (
@@ -26,7 +27,14 @@ type Handler struct {
 	requireLogin gin.HandlerFunc
 	sysadmin     []gin.HandlerFunc
 	user         func(*gin.Context) int64
+	rl           *ratelimit.Limiter
 }
+
+// limitRobot 是群主、群管理员添加、修改机器人的频率限制，几个接口共用一个计数。
+var limitRobot = ratelimit.PerMinute("robot.manage", 30)
+
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
 // NewHandler 返回 Handler：requireLogin 是登录校验中间件，user 从请求上下文取当前用户 ID（都由 auth 提供）；sysadmin 只放行系统管理员
 // （admin.Handler.SysadminOnly）。
@@ -132,10 +140,10 @@ func (h *Handler) registerRobots(r *gin.Engine) {
 			return h.svc.AdminEnableRobot(c.Request.Context(), a, paramID(c, "robot_id"), on)
 		}))
 	}
-	g = r.Group("/api/v1/convs/:conv_id/robots", h.requireLogin)
-	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+	r.GET("/api/v1/convs/:conv_id/robots", h.requireLogin, h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
 		return h.svc.Robots(c.Request.Context(), a, paramID(c, "conv_id"))
 	}))
+	g = r.Group("/api/v1/convs/:conv_id/robots", h.requireLogin, func(c *gin.Context) { h.rl.Check(c, limitRobot, strconv.FormatInt(h.user(c), 10)) })
 	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
 		var req protocol.RobotCreateRequest
 		if err := bindJSON(c, &req); err != nil {

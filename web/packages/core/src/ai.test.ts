@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AIDelta, AITask } from '@im/protocol'
+import { AiTasks, aiCaption, aiModelSource } from './ai'
+import { ApiError } from './rest'
+
+const model = { name: 'qwen2.5-72b-instruct', provider: '单位大模型平台', is_public: false }
+const ask = { msg_id: 'q1', seq: 1, sender_id: 9 }
+const frame = (d: Partial<AIDelta>): AIDelta => ({ task_id: 't1', feature: 'chat', conv_id: 3120, state: 'streaming', chunk_no: 0, ...d })
+const taskOf = (d: Partial<AITask>): AITask => ({ task_id: 't1', feature: 'chat', conv_id: 3120, reply_to: ask, msg_id: 'a1', state: 'streaming', chunk_no: 0, text: '', model, created_at: '', ...d })
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve()
+}
+
+describe('AI 任务', () => {
+  const api = { task: vi.fn<(id: string) => Promise<AITask>>(), stop: vi.fn<(id: string) => Promise<AITask>>() }
+  let tasks: AiTasks
+  beforeEach(() => {
+    vi.resetAllMocks()
+    tasks = new AiTasks(api)
+  })
+  const start = () => tasks.push(frame({ reply_to: ask, msg_id: 'a1', model }))
+
+  it('排队、开始、逐段拼接、结束；额度随结束帧更新', () => {
+    const quota: number[] = []
+    tasks.onQuota((n) => quota.push(n))
+    tasks.push(frame({ state: 'queued', queue_pos: 2, reply_to: ask }))
+    expect(tasks.get('t1')).toMatchObject({ state: 'queued', queuePos: 2, replyTo: ask })
+    start()
+    tasks.push(frame({ chunk_no: 1, text: '你' }))
+    tasks.push(frame({ chunk_no: 1, text: '你' })) // 重复的不算
+    tasks.push(frame({ chunk_no: 2, text: '好' }))
+    expect(tasks.get('t1')).toMatchObject({ state: 'streaming', queuePos: undefined, text: '你好', msgId: 'a1', model })
+    tasks.push(frame({ state: 'done', chunk_no: 2, quota_used_pct: 12 }))
+    expect([tasks.get('t1')!.state, quota]).toEqual(['done', [12]])
+    expect(api.task).not.toHaveBeenCalled()
+  })
+
+  it('丢了一段：取全部文字补齐，取的同时到的接在后面', async () => {
+    start()
+    let answer!: (t: AITask) => void
+    api.task.mockReturnValue(new Promise((r) => (answer = r)))
+    tasks.push(frame({ chunk_no: 1, text: 'A' }))
+    tasks.push(frame({ chunk_no: 3, text: 'C' }))
+    tasks.push(frame({ chunk_no: 4, text: 'D' }))
+    expect(tasks.get('t1')!.text).toBe('A') // 不能把缺着的跳过去
+    answer(taskOf({ chunk_no: 3, text: 'ABC' }))
+    await flush()
+    expect(tasks.get('t1')!.text).toBe('ABCD')
+    expect(api.task).toHaveBeenCalledTimes(1)
+  })
+
+  it('生成到一半才上线的终端：取一次全部文字，提问和模型也补上；没有模型的不会每段都取', async () => {
+    api.task.mockResolvedValue(taskOf({ chunk_no: 5, text: '前五段', model: undefined }))
+    tasks.push(frame({ chunk_no: 5, text: '五' }))
+    await flush()
+    tasks.push(frame({ chunk_no: 6, text: '六' }))
+    await flush()
+    expect(tasks.get('t1')).toMatchObject({ text: '前五段六', replyTo: ask, msgId: 'a1' })
+    expect(api.task).toHaveBeenCalledTimes(1)
+  })
+
+  it('重连：没结束的重新取；查不到的说明中断，没取到的过一会再取', async () => {
+    vi.useFakeTimers()
+    try {
+      start()
+      tasks.push(frame({ chunk_no: 1, text: 'A' }))
+      api.task.mockRejectedValueOnce(new TypeError('断网')).mockResolvedValueOnce(taskOf({ chunk_no: 3, text: 'ABC' })).mockRejectedValueOnce(new ApiError(404, 'not_found', '任务不存在'))
+      tasks.resync()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(tasks.get('t1')).toMatchObject({ state: 'streaming', text: 'ABC' })
+      tasks.resync()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(tasks.get('t1')).toMatchObject({ state: 'error', err: { msg: '生成中断，请重试' }, text: 'ABC' })
+      tasks.resync()
+      expect(api.task).toHaveBeenCalledTimes(3) // 结束了的不再取
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('没取到时逐次加长再取，按接口说的时间等，新来的片段不引起请求；连不上服务器时不取，重连后马上取', async () => {
+    vi.useFakeTimers()
+    try {
+      let online = true
+      tasks = new AiTasks(api, () => online)
+      const at: number[] = []
+      const from = Date.now()
+      const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+      api.task.mockImplementation(async () => {
+        at.push((Date.now() - from) / 1000)
+        throw at.length === 3 ? new ApiError(429, 'rate_limited', '太频繁', { retry_after: 20 }) : new ApiError(500, 'internal', '出错')
+      })
+      tasks.push(frame({ chunk_no: 5, text: '五' }))
+      for (let no = 6; no < 306; no++) {
+        await wait(200)
+        tasks.push(frame({ chunk_no: no, text: '字' }))
+      }
+      expect(at).toEqual([0, 3, 9, 29, 59])
+      online = false
+      await wait(600_000)
+      expect(at).toHaveLength(5)
+      online = true
+      tasks.resync()
+      expect(at).toHaveLength(6)
+      await wait(3000)
+      expect(at).toHaveLength(7) // 重新从 3 秒开始
+    } finally {
+      tasks.clear()
+      vi.useRealTimers()
+    }
+  })
+
+  it('半分钟没有新的片段：去问一次，已经停了的就停下，还在生成的接着等', async () => {
+    vi.useFakeTimers()
+    try {
+      start()
+      api.task.mockResolvedValueOnce(taskOf({})).mockResolvedValueOnce(taskOf({ state: 'error', err: { code: 'ai_unavailable', msg: '出错' } as AITask['err'] }))
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(api.task).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(tasks.get('t1')!.state).toBe('error')
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(api.task).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('接口回来得晚，不能把已经收到的退回去', async () => {
+    start()
+    let answer!: (t: AITask) => void
+    api.task.mockReturnValue(new Promise((r) => (answer = r)))
+    tasks.resync()
+    tasks.push(frame({ chunk_no: 1, text: 'A' }))
+    tasks.push(frame({ chunk_no: 2, text: 'B' }))
+    tasks.push(frame({ state: 'done', chunk_no: 2 }))
+    answer(taskOf({ chunk_no: 1, text: 'A' }))
+    await flush()
+    expect(tasks.get('t1')).toMatchObject({ state: 'done', text: 'AB' })
+  })
+
+  it('停止：按返回的状态显示；没停成时抛错，原样留着', async () => {
+    start()
+    tasks.push(frame({ chunk_no: 1, text: 'A' }))
+    api.stop.mockRejectedValueOnce(new TypeError('断网')).mockResolvedValueOnce(taskOf({ state: 'stopped', chunk_no: 2, text: 'AB' }))
+    await expect(tasks.stop('t1')).rejects.toThrow('断网')
+    expect(tasks.get('t1')!.state).toBe('streaming')
+    await tasks.stop('t1')
+    expect(tasks.get('t1')).toMatchObject({ state: 'stopped', text: 'AB' })
+  })
+
+  it('不写入会话的任务：结果在结束帧里；断线错过了的从接口取', async () => {
+    const meta = { task_id: 't1', feature: 'summary', model, finish: 'done' }
+    tasks.track({ task_id: 't1', state: 'streaming' }, { feature: 'summary', convId: 1024 })
+    tasks.push(frame({ feature: 'summary', state: 'done', chunk_no: 9, result: { text: '全文', ai: meta } }))
+    expect(tasks.get('t1')).toMatchObject({ state: 'done', text: '全文', result: { ai: meta } })
+    tasks.track({ task_id: 't2', state: 'streaming' }, { feature: 'summary', convId: 1024 })
+    api.task.mockResolvedValue(taskOf({ task_id: 't2', msg_id: undefined, state: 'done', chunk_no: 9, text: '另一份', ai: { ...meta, task_id: 't2' } }))
+    tasks.resync()
+    await flush()
+    expect(tasks.get('t2')).toMatchObject({ state: 'done', text: '另一份', result: { text: '另一份' } })
+  })
+
+  it('没见过的任务：结束了的不管，出错的要显示；换账号后不再写进来', async () => {
+    tasks.push(frame({ state: 'done', chunk_no: 3 }))
+    expect(tasks.list()).toEqual([])
+    tasks.push(frame({ state: 'error', reply_to: ask, err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' } as AIDelta['err'] }))
+    expect(tasks.list()).toMatchObject([{ state: 'error', err: { code: 'ai_unavailable', msg: 'AI 服务暂时不可用' }, replyTo: ask }])
+    let answer!: (t: AITask) => void
+    api.task.mockReturnValue(new Promise((r) => (answer = r)))
+    tasks.push(frame({ task_id: 't2', chunk_no: 4, text: '四' }))
+    tasks.clear()
+    answer(taskOf({ task_id: 't2', chunk_no: 4, text: '一二三四' }))
+    await flush()
+    expect(tasks.list()).toEqual([])
+  })
+})
+
+describe('AI 回答的说明', () => {
+  it('模型来源：内网、公网、备选、因敏感词改用内网', () => {
+    expect(aiModelSource(model)).toBe('内网平台 · qwen2.5-72b-instruct')
+    expect(aiModelSource({ name: 'deepseek-chat', provider: 'DeepSeek', is_public: true, fallback: true })).toBe('公网 · deepseek-chat（备选）')
+    expect(aiModelSource({ ...model, fallback: true, sensitive_rerouted: true })).toBe('内网平台 · qwen2.5-72b-instruct（备选）（内容含敏感信息，已改用内网模型）')
+  })
+
+  it('底部的一行', () => {
+    expect(aiCaption({ finish: 'done', context_msg_count: 20, model })).toBe('参考了本群最近 20 条消息 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
+    expect(aiCaption({ finish: 'stopped', model })).toBe('已停止生成 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
+    expect(aiCaption({ finish: 'error' })).toBe('生成中断 · 由 AI 生成，仅供参考')
+  })
+})

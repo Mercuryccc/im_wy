@@ -697,4 +697,20 @@ button.pk:hover {
 .chp-note {
   padding: 12px 8px;
 }
+/* 窗口很矮（1K 屏缩放 200%）：已选的人只留一行，把高度让给人员列表 */
+@media (max-height: 599px) {
+  .slim .gcl,
+  .slim .gcm {
+    height: calc(100% - 76px);
+  }
+  .slim .gcr {
+    height: 76px;
+  }
+  .slim .gcr .gch {
+    height: 32px;
+  }
+  .slim .gcn {
+    display: none;
+  }
+}
 </style>

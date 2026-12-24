@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /** 一个空间的回收站：恢复；空间管理员可以彻底删除一项或全部清空。 */
 import { computed, ref, watch } from 'vue'
-import { spaceCaps, spaceErrorText, spaceTitle } from '@im/core'
+import { spaceCaps, spaceErrorText, spaceTitle, staleCursor } from '@im/core'
 import type { Space, SpaceTrashItem } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
 import { meId } from '../im/session'
 import { dialog, restoreEntry } from './actions'
+import { PAGE, takePages } from './pages'
 import { daysLeft, entryRow, fileTime } from './rows'
 import { openDir, revision } from './state'
 
@@ -18,23 +19,42 @@ const status = ref<'loading' | 'ready' | 'failed'>('loading')
 const error = ref('')
 const restoring = ref(0)
 let token = 0
+/** 正在取的那一次要比已有的多取几条；没有在取时为 undefined。 */
+let running: number | undefined
 
 const caps = computed(() => (props.space.state === 'active' ? spaceCaps(props.space.my_perm) : spaceCaps(undefined)))
 const title = computed(() => spaceTitle(props.space, meId.value))
 const rows = computed(() => items.value.map((t) => ({ ...t, row: entryRow(t.entry) })))
 
-async function load(more = false): Promise<void> {
+/** more 接着取下一页；否则从第一页重新取，已经翻过页的取够翻到的条数，extra 是再多取几条。 */
+async function load(more = false, extra = 0): Promise<void> {
+  // 上一次还没回来就作废：它要取的（刷新、下一页）合到这一次里，从第一页重新取
+  if (running !== undefined) {
+    extra = Math.max(extra, running, more ? PAGE : 0)
+    more = false
+  }
+  running = more ? PAGE : extra
   const mine = ++token
   try {
-    const res = await im.spaces.trash(props.space.id, { cursor: more ? cursor.value : undefined })
-    if (mine !== token) return
+    const res = more
+      ? await im.spaces.trash(props.space.id, { cursor: cursor.value })
+      : await takePages(
+          () => items.value.length + extra,
+          (limit, cursor) => im.spaces.trash(props.space.id, { limit, cursor }),
+          (t) => t.entry.id,
+          () => mine === token,
+        )
+    if (!res || mine !== token) return
     items.value = more ? [...items.value, ...res.items] : res.items
     cursor.value = res.next_cursor ?? ''
     status.value = 'ready'
   } catch (e) {
+    if (mine === token && more && staleCursor(e)) return load() // 从第一页重新取，连同要看的下一页（running 里记着）
     if (mine !== token || (status.value === 'ready' && items.value.length)) return
     status.value = 'failed'
     error.value = spaceErrorText(e, '回收站没有取到')
+  } finally {
+    if (mine === token) running = undefined
   }
 }
 

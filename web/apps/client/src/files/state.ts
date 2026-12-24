@@ -4,7 +4,7 @@
  * 收到 space_entries_changed、space_updated 或重新连上时，正在看的内容静默刷新。
  */
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ApiError, primaryMembership, spaceErrorText } from '@im/core'
+import { ApiError, primaryMembership, spaceErrorText, staleCursor } from '@im/core'
 import {
   EventSpaceEntriesChanged,
   EventSpaceUpdated,
@@ -18,6 +18,7 @@ import {
 } from '@im/protocol'
 import { im } from '../client'
 import { book, filesPath, meId, view } from '../im/session'
+import { PAGE, takePages } from './pages'
 import { filesPathOf, parseFilesPath, type FilesRoute } from './route'
 
 export type LoadStatus = 'loading' | 'ready' | 'failed'
@@ -33,13 +34,13 @@ export interface Listing {
   /** 我在这个目录的权限；取到之前为空字符串。 */
   perm: string
   cursor: string
+  /** cursor 是按哪种排序取的，只能配这一种用。 */
+  sort: SortKey
 }
 
 export type SortKey = 'updated_at' | 'name' | 'size'
 
-const PAGE = 50
-const MAX_PAGE = 200
-const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '' }
+const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '', sort: 'updated_at' }
 
 export const route = computed<FilesRoute>(() => parseFilesPath(filesPath.value))
 export const spaces = shallowRef<Space[]>([])
@@ -109,7 +110,7 @@ async function loadRecent(): Promise<void> {
   const mine = token
   if (!recent.value.length) recentStatus.value = 'loading'
   try {
-    const res = await im.spaces.recent(MAX_PAGE / 4)
+    const res = await im.spaces.recent(PAGE)
     if (mine !== token) return
     recent.value = res.items
     recentStatus.value = 'ready'
@@ -118,14 +119,20 @@ async function loadRecent(): Promise<void> {
   }
 }
 
-/** 取当前目录；quiet 为静默刷新：保留已经显示的内容，已经翻过页的按翻到的条数重新取。 */
-async function loadDir(spaceId: number, dirId: number, quiet = false): Promise<void> {
+/** 取当前目录；quiet 为静默刷新：保留已经显示的内容，已经翻过页的按翻到的条数重新取，extra 是再多取几条。 */
+async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0): Promise<void> {
   const mine = token
   if (!quiet) listing.value = EMPTY
-  const limit = Math.min(MAX_PAGE, Math.max(PAGE, quiet ? listing.value.items.length : 0))
+  const by = sort.value
+  const want = () => (quiet ? listing.value.items.length + extra : PAGE)
   try {
-    const res = await im.spaces.entries(spaceId, { parent_id: dirId, sort: sort.value, limit })
-    if (mine !== token) return
+    const res = await takePages(
+      want,
+      (limit, cursor) => im.spaces.entries(spaceId, { parent_id: dirId, sort: by, limit, cursor }),
+      (e) => e.id,
+      () => mine === token,
+    )
+    if (!res) return
     listing.value = {
       status: 'ready',
       error: '',
@@ -135,28 +142,40 @@ async function loadDir(spaceId: number, dirId: number, quiet = false): Promise<v
       fileCount: res.file_count,
       perm: res.my_perm,
       cursor: res.next_cursor ?? '',
+      sort: by,
     }
   } catch (e) {
     if (mine !== token) return
-    // 静默刷新遇到网络问题时保留原来的内容；目录没了、没有权限了要说清楚
-    if (quiet && !(e instanceof ApiError && e.code === 'not_found')) return
+    // 静默刷新遇到网络问题时保留原来的内容；还没有内容、目录没了、没有权限了要说清楚
+    if (quiet && listing.value.status === 'ready' && !(e instanceof ApiError && e.code === 'not_found')) return
     listing.value = { ...EMPTY, status: 'failed', error: spaceErrorText(e, '文件列表没有取到') }
   }
 }
 
 export async function loadMore(): Promise<void> {
   const r = route.value
-  const cur = listing.value
-  if (r.at !== 'dir' || !cur.cursor || loadingMore.value) return
+  if (r.at !== 'dir' || !listing.value.cursor || loadingMore.value) return
   const mine = token
   loadingMore.value = true
+  const again = () => loadDir(r.spaceId, r.dirId, true, PAGE)
   try {
-    const res = await im.spaces.entries(r.spaceId, { parent_id: r.dirId, sort: sort.value, limit: PAGE, cursor: cur.cursor })
-    if (mine !== token || listing.value !== cur) return
-    const seen = new Set(cur.items.map((e) => e.id))
-    listing.value = { ...cur, items: [...cur.items, ...res.items.filter((e) => !seen.has(e.id))], cursor: res.next_cursor ?? '' }
-  } catch {
-    /* 保留“加载更多”，可以再点 */
+    // 途中列表被刷新换掉了：取到的这一页接不上，用新列表的 cursor 再取一次，不能当作没点过
+    for (let cur = listing.value; mine === token && cur.cursor; cur = listing.value) {
+      // 换了排序、新的第一页还没有取到：cursor 是旧排序的，配新排序会漏掉文件
+      if (cur.sort !== sort.value) return await again()
+      try {
+        const res = await im.spaces.entries(r.spaceId, { parent_id: r.dirId, sort: cur.sort, limit: PAGE, cursor: cur.cursor })
+        if (mine !== token) return
+        if (listing.value !== cur) continue
+        const seen = new Set(cur.items.map((e) => e.id))
+        listing.value = { ...cur, items: [...cur.items, ...res.items.filter((e) => !seen.has(e.id))], cursor: res.next_cursor ?? '' }
+        return
+      } catch (e) {
+        // cursor 不能用了：再点多少次都一样，从第一页重新取，连同要看的下一页；其他错误保留“加载更多”，可以再点
+        if (!staleCursor(e) || mine !== token) return
+        if (listing.value === cur) return await again()
+      }
+    }
   } finally {
     loadingMore.value = false
   }

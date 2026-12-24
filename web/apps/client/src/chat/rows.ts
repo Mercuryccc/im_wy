@@ -5,6 +5,9 @@
 import {
   RECALL_WINDOW_MS,
   UNKNOWN_USER_NAME,
+  aiCaption,
+  appCopyText,
+  appView,
   buildMessageRows,
   forwardWay,
   formatMessageTime,
@@ -16,6 +19,8 @@ import {
   recordView,
   senderLabel,
   splitText,
+  type AiTask,
+  type AppView,
   type ConvCaps,
   type ForwardWay,
   type MessageFile,
@@ -33,6 +38,11 @@ export interface QuoteVM {
   msgId: string
 }
 
+export interface DeliveryVM {
+  text: string
+  tone: 'ok' | 'q' | 'bad'
+}
+
 export interface MessageVM {
   kind: 'message'
   key: string
@@ -46,14 +56,22 @@ export interface MessageVM {
   /** 应用、机器人、AI 回答的标签；普通人的消息为空。 */
   tag: '' | '应用' | '机器人' | 'AI'
   time: string
-  /** 原文（复制、引用用）；非文字消息是摘要。 */
+  /** 原文；非文字消息是摘要。 */
   text: string
+  /** “复制”得到的文字；不能复制的为空。 */
+  copy: string
   /** 文字消息按 @、链接切好的片段；非文字消息为空。 */
   segments: TextSegment[]
   /** 非文字消息的摘要；文字消息为空。 */
   summary: string
   /** 图片、文件、表情消息的文件；其他类型为 undefined。 */
   file: MessageFile | undefined
+  /** 应用的图标。 */
+  icon?: string
+  /** 卡片底部“来自 …”：应用名称，或者机器人的说明。 */
+  from: string
+  /** 应用、机器人发的 Markdown、链接、卡片，和转发的 AI 回答。 */
+  app: AppView | undefined
   /** 聊天记录消息：标题和前几条。 */
   record: RecordView | undefined
   quote: QuoteVM | undefined
@@ -67,8 +85,33 @@ export interface MessageVM {
   canRecall: boolean
   /** 本人消息的撤回时限（本机墙钟）；群主、群管理员撤回他人的消息没有时限。 */
   recallDeadline: number | undefined
+  /** 直连消息的投递情况（代替已读人数）；已存档的没有。 */
+  direct?: DeliveryVM
+  /** 直连收发、服务器上还没有的文件：在本机的位置，或者可以向对方取。 */
+  localFile?: { path?: string; sealed?: true; canReceive: boolean }
+  /** AI 的回答、转发的 AI 内容。 */
+  ai?: AiVM
   /** 服务端写库时间（毫秒）；提醒未读只对 3 天内的消息有效。 */
   createdAt: number
+}
+
+/** AI 生成的内容（琥珀区块）。 */
+export interface AiVM {
+  text: string
+  /** 还没写成消息的：排队、正在生成、等正式消息、没生成成。 */
+  live?: 'queued' | 'streaming' | 'ended' | 'failed'
+  /** 正在排队、生成时的说明。 */
+  status?: string
+  /** 没生成成的原因。 */
+  problem?: string
+  /** 底部的一行：参考了什么、“由 AI 生成，仅供参考”、模型来源。 */
+  caption: string
+  taskId?: string
+  canStop: boolean
+  /** 能重新生成时：哪个提问、哪种模式。 */
+  again?: { msgId: string; feature: string }
+  /** 群里：被回答的提问。 */
+  asked?: QuoteVM
 }
 
 /** 消息流末尾的上传卡片：本会话里还没传完、还没变成消息的文件。 */
@@ -80,7 +123,7 @@ export interface UploadRowVM {
 
 export type RowVM =
   | { kind: 'date'; key: string; label: string }
-  | { kind: 'system'; key: string; text: string; canReedit: boolean; originalText: string }
+  | { kind: 'system'; key: string; text: string; canReedit: boolean; originalText: string; icon?: 'direct' }
   | MessageVM
   | UploadRowVM
 
@@ -95,6 +138,54 @@ export interface RowContext {
   wallNow: number
   /** 本人撤回的文字消息原文（“重新编辑”用）。 */
   originalText: (msgId: string) => string | undefined
+  /** 应用、机器人的图标和说明。 */
+  appSender?: (kind: string | undefined, id: number | undefined) => { icon?: string; from?: string }
+  /** 降级时、恢复后补传时给出。 */
+  direct?: {
+    convType: string | undefined
+    /** 连着服务器：还没补传的等着补传，不是等对方上线。 */
+    connected: boolean
+    /** 本机现在能直连。 */
+    on: boolean
+    /** 切换到直连的时间；没切到直连为 0。 */
+    since: number
+  }
+  /** AI 对话、有 AI 回答的群；canAsk：现在能重新生成；busy：已经在重新生成的提问。 */
+  ai?: { appId: number | undefined; group: boolean; canAsk: boolean; busy?: ReadonlySet<string> }
+  /** 本机的图片：换成能给 images.ts 用的 ID。 */
+  localImage?: (path: string) => number
+}
+
+const REJECT_TEXT: Record<string, string> = {
+  conv_not_found: '会话已不存在',
+  not_member: '发送时已不在会话里',
+  submitter_not_member: '已不在会话里',
+  invalid_content: '内容不符合规则',
+  cert_unknown: '这台电脑的直连证书无效',
+  cert_expired: '这台电脑的直连证书已过期',
+  cert_revoked: '这台电脑的直连证书已被吊销',
+}
+
+/** 本人直连消息的投递文字（docs/design/降级状态机.md §5）。 */
+function delivery(msg: StoredMessage, ctx: RowContext): DeliveryVM | undefined {
+  const { p2p } = msg
+  if (!p2p || p2p.state === 'archived') return undefined
+  if (p2p.state === 'rejected') return { text: `未能存档：${REJECT_TEXT[p2p.reason ?? ''] ?? '服务器没有接收'}`, tone: 'bad' }
+  const people = new Set((p2p.acks ?? []).filter((a) => a.user_id !== ctx.meId).map((a) => a.user_id)).size
+  const type = ctx.direct?.convType
+  if (ctx.direct?.connected) return { text: people ? '已送达 · 待补传到服务器' : '待补传到服务器', tone: 'q' }
+  if (type === 'self') return p2p.acks?.length ? { text: '已送达 · 直连', tone: 'ok' } : { text: '已保存在本机', tone: 'q' }
+  if (people) return { text: type === 'group' ? `已送达 ${people} 人 · 直连` : '已送达 · 直连', tone: 'ok' }
+  if (type === 'group') return { text: '等服务器恢复后送达', tone: 'q' }
+  return p2p.refused?.some((r) => r.user_id !== ctx.meId) ? { text: '对方没有接收', tone: 'bad' } : { text: ctx.direct?.on ? '等待对方上线' : '等服务器恢复后送达', tone: 'q' }
+}
+
+function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | 'localFile'> {
+  const file = messageFile(msg.kind, msg.content)
+  const { p2p } = msg
+  if (!file || file.id || !p2p) return { file, localFile: undefined }
+  const id = p2p.path && file.kind === 'image' ? (ctx.localImage?.(p2p.path) ?? 0) : 0
+  return { file: { ...file, id }, localFile: { path: p2p.path, sealed: p2p.sealed, canReceive: !p2p.path && !!p2p.raw && msg.sender_id !== ctx.meId } }
 }
 
 function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM | undefined {
@@ -114,21 +205,45 @@ function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, 
   return { who, text, seq: quote.seq, msgId: quote.msg_id }
 }
 
+/** 被回答的提问；不在本机时只写是谁问的。 */
+function askedVM(to: { msg_id: string; seq: number; sender_id: number }, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM {
+  const target = byId.get(to.msg_id)
+  const text = target?.recalled ? '该消息已撤回' : target ? messageSummary(target) : '查看提问'
+  return { who: to.sender_id === ctx.meId ? '我' : (ctx.nameOf(to.sender_id) ?? UNKNOWN_USER_NAME), text, seq: to.seq, msgId: to.msg_id }
+}
+
+function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>, ctx: RowContext): AiVM | undefined {
+  const meta = msg.ai
+  if (!meta || msg.recalled) return undefined
+  const to = msg.sender_kind === 'app' ? meta.reply_to : undefined
+  return {
+    text,
+    caption: aiCaption(meta),
+    canStop: false,
+    again: to && ctx.ai?.canAsk && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature } : undefined,
+    asked: to && ctx.ai?.group ? askedVM(to, byId, ctx) : undefined,
+  }
+}
+
 function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: RowContext): MessageVM {
   const mine = msg.sender_kind === 'user' && msg.sender_id === ctx.meId
   const isText = msg.kind === 'text'
   const content = (msg.content ?? {}) as TextContent
   const senderKind = msg.sender_kind
-  const ai = (msg as { ai?: unknown }).ai !== undefined
-  const role = ctx.roleOf(msg.sender_id ?? 0)
+  const ai = msg.ai !== undefined
+  // 应用、机器人的 ID 和用户的 ID 各自编号，会重复
+  const role = senderKind === 'user' ? ctx.roleOf(msg.sender_id ?? 0) : undefined
   const createdAt = messageTime(msg)
   const recallDeadline =
-    mine && !msg.local && createdAt ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
-  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind === 'user'
+    mine && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
+  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind !== 'system'
   const reads =
     mine && msg.seq !== undefined && ctx.reads.length && !msg.local
       ? readStats(msg.seq, ctx.meId, ctx.reads)
       : undefined
+  const app = appView(msg.kind, msg.content)
+  const sender = ctx.appSender?.(senderKind, msg.sender_id)
+  const senderName = senderLabel(msg, ctx.nameOf)
   return {
     kind: 'message',
     key: msg.id,
@@ -136,22 +251,28 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     mine,
     senderId: msg.sender_id,
     senderKind,
-    senderName: senderLabel(msg, ctx.nameOf),
+    senderName,
+    icon: sender?.icon,
+    from: sender?.from || senderName,
     roleTag: role === 'admin' ? '群管理员' : '',
     tag: ai ? 'AI' : senderKind === 'app' ? '应用' : senderKind === 'robot' ? '机器人' : '',
     time: formatMessageTime(createdAt, ctx.wallNow),
     text: isText ? content.text : messageSummary(msg),
+    copy: isText ? content.text : app ? appCopyText(app) : '',
     segments: isText ? splitText(content.text, mentionNames(content, ctx.nameOf)) : [],
     summary: isText ? '' : messageSummary(msg),
-    file: messageFile(msg.kind, msg.content),
+    ...fileOf(msg, ctx),
+    direct: mine ? delivery(msg, ctx) : undefined,
+    app,
+    ai: aiVM(msg, isText ? content.text : app?.kind === 'markdown' ? app.text : messageSummary(msg), byId, ctx),
     record: recordView(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
     read: reads,
     state: msg.local?.status,
     error: msg.local?.error,
-    canQuote: senderKind !== 'system',
+    canQuote: senderKind !== 'system' && !!ctx.caps?.canSend,
     forward: forwardWay(msg),
-    canRecall: (mine || senderKind === 'user') && canRecall,
+    canRecall: canRecall && msg.seq !== undefined,
     recallDeadline,
     createdAt,
   }
@@ -167,11 +288,63 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
     now: ctx.wallNow,
     originalText: ctx.originalText,
   })
-  return rows.map((row): RowVM => {
+  const out = rows.map((row): RowVM => {
     if (row.kind === 'date') return { kind: 'date', key: row.key, label: row.label }
     if (row.kind === 'system') return { kind: 'system', key: row.key, text: row.text, canReedit: row.canReedit, originalText: row.originalText }
     return messageVM(row.msg, byId, ctx)
   })
+  const since = ctx.direct?.since
+  if (since) {
+    // “服务器连接中断，已切换到局域网直连”：放在切换之后的第一条消息前面
+    const i = out.findIndex((r) => r.kind === 'message' && r.createdAt > since)
+    out.splice(i < 0 ? out.length : i, 0, {
+      kind: 'system', key: `direct:${since}`, text: `${formatMessageTime(since, ctx.wallNow)} 服务器连接中断，已切换到局域网直连`, canReedit: false, originalText: '', icon: 'direct',
+    })
+  }
+  return out
+}
+
+function queueText(pos: number | undefined, mine: boolean): string {
+  return !pos ? '排队中…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : `排队中，下一个就${mine ? '是你' : '到'}`
+}
+
+/**
+ * 把还没写成消息的回答接进来：正在排队、生成的在末尾，没生成成的放在提问下面。
+ * 正式消息到了（ID 就是任务的 msgId）就由它代替；一个字没生成就停下的、别人在群里没问成的不显示。
+ */
+export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: readonly AiTask[], ctx: RowContext): RowVM[] {
+  if (!ctx.ai || !tasks.length) return rows
+  const byId = new Map(messages.map((m) => [m.id, m]))
+  const written = new Set(messages.map((m) => m.ai?.task_id))
+  const out = [...rows]
+  for (const t of tasks) {
+    if (written.has(t.id) || (t.msgId && byId.has(t.msgId))) continue
+    const mine = !ctx.ai.group || t.replyTo?.sender_id === ctx.meId
+    const live = t.state === 'error' ? 'failed' : t.state === 'queued' || t.state === 'streaming' ? t.state : 'ended'
+    if (live === 'failed' ? !mine : live === 'ended' && !t.text) continue
+    const key = t.msgId ?? `ai:${t.id}`
+    const vm = messageVM(
+      {
+        conv_id: t.convId ?? 0, id: key, sender_kind: 'app', sender_id: ctx.ai.appId, kind: 'markdown', content: { text: t.text }, hlc: '0', created_at: new Date(t.since).toISOString(),
+        ai: { task_id: t.id, feature: t.feature, model: t.model!, finish: t.state === 'streaming' ? '' : t.state, reply_to: t.replyTo },
+      },
+      byId,
+      ctx,
+    )
+    const ai: AiVM = {
+      ...vm.ai!,
+      live,
+      taskId: t.id,
+      canStop: mine && (live === 'queued' || live === 'streaming'),
+      status: live === 'queued' ? queueText(t.queuePos, mine) : live === 'streaming' ? '正在生成…' : undefined,
+      problem: live === 'failed' ? (t.err?.msg ?? '生成中断，请重试') : undefined,
+      ...(live !== 'failed' && { again: undefined }),
+    }
+    const row: MessageVM = { ...vm, ai, copy: '', canQuote: false, canRecall: false }
+    const at = live === 'failed' && t.replyTo ? out.findIndex((r) => r.key === t.replyTo!.msg_id) : -1
+    out.splice(at < 0 ? out.length : at + 1, 0, row)
+  }
+  return out
 }
 
 /** 上传卡片行。 */
