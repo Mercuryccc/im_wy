@@ -78,6 +78,22 @@ describe('AI 任务', () => {
     }
   })
 
+  it('半分钟没有新的片段：去问一次，已经停了的就停下，还在生成的接着等', async () => {
+    vi.useFakeTimers()
+    try {
+      start()
+      api.task.mockResolvedValueOnce(taskOf({})).mockResolvedValueOnce(taskOf({ state: 'error', err: { code: 'ai_unavailable', msg: '出错' } as AITask['err'] }))
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(api.task).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(tasks.get('t1')!.state).toBe('error')
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(api.task).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('接口回来得晚，不能把已经收到的退回去', async () => {
     start()
     let answer!: (t: AITask) => void

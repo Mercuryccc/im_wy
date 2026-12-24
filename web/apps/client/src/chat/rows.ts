@@ -5,6 +5,7 @@
 import {
   RECALL_WINDOW_MS,
   UNKNOWN_USER_NAME,
+  aiCaption,
   appCopyText,
   appView,
   buildMessageRows,
@@ -18,6 +19,7 @@ import {
   recordView,
   senderLabel,
   splitText,
+  type AiTask,
   type AppView,
   type ConvCaps,
   type ForwardWay,
@@ -87,8 +89,29 @@ export interface MessageVM {
   direct?: DeliveryVM
   /** 直连收发、服务器上还没有的文件：在本机的位置，或者可以向对方取。 */
   localFile?: { path?: string; sealed?: true; canReceive: boolean }
+  /** AI 的回答、转发的 AI 内容。 */
+  ai?: AiVM
   /** 服务端写库时间（毫秒）；提醒未读只对 3 天内的消息有效。 */
   createdAt: number
+}
+
+/** AI 生成的内容（琥珀区块）。 */
+export interface AiVM {
+  text: string
+  /** 还没写成消息的：排队、正在生成、等正式消息、没生成成。 */
+  live?: 'queued' | 'streaming' | 'ended' | 'failed'
+  /** 正在排队、生成时的说明。 */
+  status?: string
+  /** 没生成成的原因。 */
+  problem?: string
+  /** 底部的一行：参考了什么、“由 AI 生成，仅供参考”、模型来源。 */
+  caption: string
+  taskId?: string
+  canStop: boolean
+  /** 能重新生成时：哪个提问、哪种模式。 */
+  again?: { msgId: string; feature: string }
+  /** 群里：被回答的提问。 */
+  asked?: QuoteVM
 }
 
 /** 消息流末尾的上传卡片：本会话里还没传完、还没变成消息的文件。 */
@@ -127,6 +150,8 @@ export interface RowContext {
     /** 切换到直连的时间；没切到直连为 0。 */
     since: number
   }
+  /** AI 对话、有 AI 回答的群；canAsk：现在能重新生成。 */
+  ai?: { appId: number | undefined; group: boolean; canAsk: boolean }
   /** 本机的图片：换成能给 images.ts 用的 ID。 */
   localImage?: (path: string) => number
 }
@@ -180,6 +205,26 @@ function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, 
   return { who, text, seq: quote.seq, msgId: quote.msg_id }
 }
 
+/** 被回答的提问；不在本机时只写是谁问的。 */
+function askedVM(to: { msg_id: string; seq: number; sender_id: number }, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM {
+  const target = byId.get(to.msg_id)
+  const text = target?.recalled ? '该消息已撤回' : target ? messageSummary(target) : '查看提问'
+  return { who: to.sender_id === ctx.meId ? '我' : (ctx.nameOf(to.sender_id) ?? UNKNOWN_USER_NAME), text, seq: to.seq, msgId: to.msg_id }
+}
+
+function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>, ctx: RowContext): AiVM | undefined {
+  const meta = msg.ai
+  if (!meta || msg.recalled) return undefined
+  const to = msg.sender_kind === 'app' ? meta.reply_to : undefined
+  return {
+    text,
+    caption: aiCaption(meta),
+    canStop: false,
+    again: to && ctx.ai?.canAsk && !ctx.ai.group ? { msgId: to.msg_id, feature: meta.feature } : undefined,
+    asked: to && ctx.ai?.group ? askedVM(to, byId, ctx) : undefined,
+  }
+}
+
 function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: RowContext): MessageVM {
   const mine = msg.sender_kind === 'user' && msg.sender_id === ctx.meId
   const isText = msg.kind === 'text'
@@ -219,6 +264,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     ...fileOf(msg, ctx),
     direct: mine ? delivery(msg, ctx) : undefined,
     app,
+    ai: aiVM(msg, isText ? content.text : app?.kind === 'markdown' ? app.text : messageSummary(msg), byId, ctx),
     record: recordView(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
     read: reads,
@@ -254,6 +300,48 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
     out.splice(i < 0 ? out.length : i, 0, {
       kind: 'system', key: `direct:${since}`, text: `${formatMessageTime(since, ctx.wallNow)} 服务器连接中断，已切换到局域网直连`, canReedit: false, originalText: '', icon: 'direct',
     })
+  }
+  return out
+}
+
+function queueText(pos: number | undefined): string {
+  return !pos ? '排队中…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : '排队中，下一个就是你'
+}
+
+/**
+ * 把还没写成消息的回答接进来：正在排队、生成的在末尾，没生成成的放在提问下面。
+ * 正式消息到了（ID 就是任务的 msgId）就由它代替；一个字没生成就停下的、别人在群里没问成的不显示。
+ */
+export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: readonly AiTask[], ctx: RowContext): RowVM[] {
+  if (!ctx.ai || !tasks.length) return rows
+  const byId = new Map(messages.map((m) => [m.id, m]))
+  const out = [...rows]
+  for (const t of tasks) {
+    if (t.msgId && byId.has(t.msgId)) continue
+    const mine = !ctx.ai.group || t.replyTo?.sender_id === ctx.meId
+    const live = t.state === 'error' ? 'failed' : t.state === 'queued' || t.state === 'streaming' ? t.state : 'ended'
+    if (live === 'failed' ? !mine : live === 'ended' && !t.text) continue
+    const key = t.msgId ?? `ai:${t.id}`
+    const vm = messageVM(
+      {
+        conv_id: t.convId ?? 0, id: key, sender_kind: 'app', sender_id: ctx.ai.appId, kind: 'markdown', content: { text: t.text }, hlc: '0', created_at: new Date(t.since).toISOString(),
+        ai: { task_id: t.id, feature: t.feature, model: t.model!, finish: t.state === 'streaming' ? '' : t.state, reply_to: t.replyTo },
+      },
+      byId,
+      ctx,
+    )
+    const ai: AiVM = {
+      ...vm.ai!,
+      live,
+      taskId: t.id,
+      canStop: mine && (live === 'queued' || live === 'streaming'),
+      status: live === 'queued' ? queueText(t.queuePos) : live === 'streaming' ? '正在生成…' : undefined,
+      problem: live === 'failed' ? (t.err?.msg ?? '生成中断，请重试') : undefined,
+      ...(live !== 'failed' && { again: undefined }),
+    }
+    const row: MessageVM = { ...vm, ai, copy: '', canQuote: false, canRecall: false }
+    const at = live === 'failed' && t.replyTo ? out.findIndex((r) => r.key === t.replyTo!.msg_id) : -1
+    out.splice(at < 0 ? out.length : at + 1, 0, row)
   }
   return out
 }

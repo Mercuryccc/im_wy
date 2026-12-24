@@ -27,6 +27,8 @@ export interface AiTask {
   readonly err?: { code: string; msg: string }
   /** 不写入会话的任务的完整结果。 */
   readonly result?: AITaskResult
+  /** 本机第一次见到它的时间。 */
+  readonly since: number
 }
 
 interface Entry {
@@ -39,11 +41,15 @@ interface Entry {
   fetching: boolean
   /** 没取到，等重试或重连。 */
   stale: boolean
+  /** 最近一次有消息的时间。 */
+  heard: number
 }
 
 /** 结束了的任务最多留几个：正式消息到了就不再显示，出错、停下的提示要留着。 */
 const KEEP_ENDED = 30
 const RETRY_MS = 3000
+/** 这么久没有新的片段就去问一次：结束帧可能丢了；群里出错只告诉提问人，别人要靠问才知道已经停了。 */
+const SILENT_MS = 30_000
 
 export function aiEnded(task: Pick<AiTask, 'state'>): boolean {
   return task.state === 'done' || task.state === 'stopped' || task.state === 'error'
@@ -55,6 +61,7 @@ export class AiTasks {
   private readonly listeners = new Set<() => void>()
   private readonly quotaListeners = new Set<(pct: number) => void>()
   private timer: ReturnType<typeof setTimeout> | undefined
+  private watchdog: ReturnType<typeof setInterval> | undefined
   /** 换账号后，路上的请求回来不再写进来。 */
   private gen = 0
 
@@ -98,6 +105,7 @@ export class AiTasks {
       if ((d.state === 'done' || d.state === 'stopped') && !d.result) return
       e = this.add({ id: d.task_id, feature: d.feature, action: d.action, convId: d.conv_id, state: 'queued', text: '' })
     } else if (aiEnded(e.task)) return
+    e.heard = Date.now()
     this.patch(e, {
       state: d.state as AiTaskState,
       queuePos: d.queue_pos,
@@ -146,9 +154,12 @@ export class AiTasks {
     this.changed()
   }
 
-  private add(task: AiTask): Entry {
-    const e: Entry = { task, chunkNo: 0, known: false, ahead: new Map(), fetching: false, stale: false }
+  private add(fields: Omit<AiTask, 'since'>): Entry {
+    const now = Date.now()
+    const task = { ...fields, since: now }
+    const e: Entry = { task, heard: now, chunkNo: 0, known: false, ahead: new Map(), fetching: false, stale: false }
     this.entries.set(task.id, e)
+    this.watchdog ??= setInterval(() => this.checkSilent(), SILENT_MS / 2)
     return e
   }
 
@@ -190,6 +201,14 @@ export class AiTasks {
     }
   }
 
+  private checkSilent(): void {
+    const live = [...this.entries.values()].filter((e) => !aiEnded(e.task))
+    for (const e of live) if (Date.now() - e.heard >= SILENT_MS) void this.refetch(e)
+    if (live.length) return
+    clearInterval(this.watchdog)
+    this.watchdog = undefined
+  }
+
   private retryLater(e: Entry): void {
     e.stale = true
     this.timer ??= setTimeout(() => {
@@ -201,6 +220,7 @@ export class AiTasks {
   /** 接口给的任务状态。请求回来时可能又收到了几帧，不能退回去。 */
   private merge(e: Entry, res: AITask): void {
     e.known = true
+    e.heard = Date.now()
     const ended = aiEnded(e.task)
     const state = res.state as AiTaskState
     this.patch(e, {
