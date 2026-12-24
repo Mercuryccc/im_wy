@@ -55,6 +55,47 @@ func (q *Queries) AIProviders(ctx context.Context) ([]AiProvider, error) {
 	return items, nil
 }
 
+const aIQuotaHits = `-- name: AIQuotaHits :many
+SELECT user_id, COUNT(DISTINCT TIMESTAMPDIFF(DAY, ?, created_at)) AS days
+FROM ai_usage
+WHERE created_at >= ? AND created_at < ? AND quota_hit
+GROUP BY user_id
+`
+
+type AIQuotaHitsParams struct {
+	Since  time.Time
+	Ending time.Time
+}
+
+type AIQuotaHitsRow struct {
+	UserID int64
+	Days   int64
+}
+
+// 各人有几天触达上限，since 是某天 0 点；Redis 停着时一天可能记了不止一行。
+func (q *Queries) AIQuotaHits(ctx context.Context, arg AIQuotaHitsParams) ([]AIQuotaHitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, aIQuotaHits, arg.Since, arg.Since, arg.Ending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AIQuotaHitsRow
+	for rows.Next() {
+		var i AIQuotaHitsRow
+		if err := rows.Scan(&i.UserID, &i.Days); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const aIRoutes = `-- name: AIRoutes :many
 SELECT feature, primary_model, fallback_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by FROM ai_routes
 `
@@ -107,6 +148,105 @@ func (q *Queries) AITokensSince(ctx context.Context, arg AITokensSinceParams) (i
 	var used int64
 	err := row.Scan(&used)
 	return used, err
+}
+
+const aIUsageDays = `-- name: AIUsageDays :many
+SELECT CAST(TIMESTAMPDIFF(DAY, ?, created_at) AS SIGNED) AS day, COUNT(*) AS requests, CAST(SUM(tokens_in + tokens_out) AS SIGNED) AS tokens
+FROM ai_usage
+WHERE created_at >= ? AND created_at < ? AND feature <> 'test' AND status <> 'blocked'
+GROUP BY day
+`
+
+type AIUsageDaysParams struct {
+	Since  time.Time
+	Ending time.Time
+}
+
+type AIUsageDaysRow struct {
+	Day      int64
+	Requests int64
+	Tokens   int64
+}
+
+// 每天的用量；day 是从 since 起的第几天，从 0 数，since 是某天 0 点。
+func (q *Queries) AIUsageDays(ctx context.Context, arg AIUsageDaysParams) ([]AIUsageDaysRow, error) {
+	rows, err := q.db.QueryContext(ctx, aIUsageDays, arg.Since, arg.Since, arg.Ending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AIUsageDaysRow
+	for rows.Next() {
+		var i AIUsageDaysRow
+		if err := rows.Scan(&i.Day, &i.Requests, &i.Tokens); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const aIUsageGroups = `-- name: AIUsageGroups :many
+SELECT user_id, feature, provider_id, model, is_public, COUNT(*) AS requests,
+  CAST(SUM(tokens_in) AS SIGNED) AS tokens_in, CAST(SUM(tokens_out) AS SIGNED) AS tokens_out
+FROM ai_usage
+WHERE created_at >= ? AND created_at < ? AND feature <> 'test' AND status <> 'blocked'
+GROUP BY user_id, feature, provider_id, model, is_public
+`
+
+type AIUsageGroupsParams struct {
+	Since  time.Time
+	Ending time.Time
+}
+
+type AIUsageGroupsRow struct {
+	UserID     int64
+	Feature    string
+	ProviderID int64
+	Model      string
+	IsPublic   bool
+	Requests   int64
+	TokensIn   int64
+	TokensOut  int64
+}
+
+// 用量按人、能力和模型分组，其他分法再合并。后台测试连接、没有发出请求的（blocked，含触达上限另记的一行）不算。
+func (q *Queries) AIUsageGroups(ctx context.Context, arg AIUsageGroupsParams) ([]AIUsageGroupsRow, error) {
+	rows, err := q.db.QueryContext(ctx, aIUsageGroups, arg.Since, arg.Ending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AIUsageGroupsRow
+	for rows.Next() {
+		var i AIUsageGroupsRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Feature,
+			&i.ProviderID,
+			&i.Model,
+			&i.IsPublic,
+			&i.Requests,
+			&i.TokensIn,
+			&i.TokensOut,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const clearAIProxy = `-- name: ClearAIProxy :exec

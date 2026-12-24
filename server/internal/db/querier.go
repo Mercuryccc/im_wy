@@ -14,9 +14,15 @@ import (
 type Querier interface {
 	// AI 助手（server/internal/ai）。
 	AIProviders(ctx context.Context) ([]AiProvider, error)
+	// 各人有几天触达上限，since 是某天 0 点；Redis 停着时一天可能记了不止一行。
+	AIQuotaHits(ctx context.Context, arg AIQuotaHitsParams) ([]AIQuotaHitsRow, error)
 	AIRoutes(ctx context.Context) ([]AiRoute, error)
 	// 某人从 since 起用掉的 token，输入加输出；后台测试连接不算。
 	AITokensSince(ctx context.Context, arg AITokensSinceParams) (int64, error)
+	// 每天的用量；day 是从 since 起的第几天，从 0 数，since 是某天 0 点。
+	AIUsageDays(ctx context.Context, arg AIUsageDaysParams) ([]AIUsageDaysRow, error)
+	// 用量按人、能力和模型分组，其他分法再合并。后台测试连接、没有发出请求的（blocked，含触达上限另记的一行）不算。
+	AIUsageGroups(ctx context.Context, arg AIUsageGroupsParams) ([]AIUsageGroupsRow, error)
 	// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
 	AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error)
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)

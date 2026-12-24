@@ -75,17 +75,21 @@ func (r route) facts() routeFacts {
 	return v
 }
 
+func modelRef(x ref, list []db.AiProvider) *protocol.AIModelRef {
+	m := &protocol.AIModelRef{ProviderID: x.provider, Model: x.model, ModelID: x.id()}
+	if p, err := find(list, x.provider); err == nil {
+		m.ProviderName, m.ProviderKind = p.Name, p.Kind
+	}
+	return m
+}
+
 func routeView(feature string, r route, list []db.AiProvider, snap *org.Snapshot) protocol.AIRoute {
 	v := protocol.AIRoute{Feature: feature, SelectableModels: []protocol.AIModelRef{}, AllowPublic: r.allowPublic, PublicScope: r.scope, PublicDepts: []protocol.DeptRef{}}
 	model := func(x ref) *protocol.AIModelRef {
 		if x == (ref{}) {
 			return nil
 		}
-		m := &protocol.AIModelRef{ProviderID: x.provider, Model: x.model, ModelID: x.id()}
-		if p, err := find(list, x.provider); err == nil {
-			m.ProviderName, m.ProviderKind = p.Name, p.Kind
-		}
-		return m
+		return modelRef(x, list)
 	}
 	v.Primary, v.Fallback = model(r.primary), model(r.fallback)
 	for _, x := range r.selectable {
