@@ -70,9 +70,10 @@ type Spaces interface {
 	GroupChanged(ctx context.Context, convID int64, users []int64)
 }
 
-// Apps 给出应用的名称（open.Service 实现）。
+// Apps 给出应用和群机器人的名称（open.Service 实现）。
 type Apps interface {
 	Names(ctx context.Context, ids []int64) (map[int64]string, error)
+	RobotNames(ctx context.Context, ids []int64) (map[int64]string, error)
 }
 
 // Config 是 Service 的依赖；Store、Directory、Pusher 必填。Limiter 不填时不限频。

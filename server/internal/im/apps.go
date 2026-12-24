@@ -16,7 +16,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-// 以应用身份发消息和撤回（公告助手、系统通知；开放接口也用它）。
+// 以应用身份发消息和撤回（公告助手、系统通知；开放接口也用它），以群机器人身份发消息。
 
 // UpdateCard 的错误。
 var (
@@ -39,15 +39,18 @@ func NewAppSender(store *Store, now func() time.Time) *AppSender {
 	return &AppSender{store: store, now: now}
 }
 
-// AppMessage 是一条以应用身份发给个人或群的消息，UserID、GroupID 填一个。能不能发给这个人、这个群由调用方检查。
+// AppMessage 是一条以应用身份发给个人或群的消息，UserID、GroupID 填一个；群机器人发的填 RobotID 和 GroupID。
+// 能不能发给这个人、这个群由调用方检查。
 type AppMessage struct {
-	ID      MsgID // 由调用方定，同一 ID 只写一次：重试时用同一个（KeyedMsgID）
-	AppID   int64
-	UserID  int64
-	GroupID int64 // 群的会话 ID
-	Kind    string
-	Content json.RawMessage
-	Text    string // 检索用的文字
+	ID       MsgID // 由调用方定，同一 ID 只写一次：重试时用同一个（KeyedMsgID）
+	AppID    int64
+	RobotID  int64
+	UserID   int64
+	GroupID  int64 // 群的会话 ID
+	Kind     string
+	Content  json.RawMessage
+	Text     string  // 检索用的文字
+	Mentions []int64 // 内容里 @ 的人，记到他们的成员记录上
 	// Prepare 在写入之前、在同一事务里调用，可以改 m.Content（为消息里的文件新建记录、写回 ID）；可空。
 	Prepare func(ctx context.Context, q *db.Queries, m *Message) error
 	// With 在写消息的同一事务里调用，返回错误时整个事务回滚；可空。
@@ -83,6 +86,14 @@ func keyedMsgID(ms, key []byte) MsgID {
 // appKey 是应用会话的 direct_key：每人与每个应用一个（AI 助手除外，一人可以有多个对话，不设）。
 func appKey(appID, userID int64) string { return fmt.Sprintf("app:%d:%d", appID, userID) }
 
+// sender 是消息的发送者。
+func (am AppMessage) sender() (kind string, id int64) {
+	if am.RobotID != 0 {
+		return protocol.SenderRobot, am.RobotID
+	}
+	return protocol.SenderApp, am.AppID
+}
+
 // conv 返回消息要写进的会话；此人与应用还没有会话时返回 sql.ErrNoRows。
 func (am AppMessage) conv(ctx context.Context, q *db.Queries) (int64, error) {
 	if am.GroupID != 0 {
@@ -93,8 +104,8 @@ func (am AppMessage) conv(ctx context.Context, q *db.Queries) (int64, error) {
 
 // Send 把消息写进群，或此人与应用的会话（第一次时新建）。这个 ID 已经写过时什么也不做，返回原来那条；被别的消息占用时换一个再发。
 func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
-	m := Message{ID: am.ID, SenderKind: protocol.SenderApp, SenderID: am.AppID, Kind: am.Kind, Content: am.Content, ContentText: am.Text,
-		Origin: protocol.MsgOriginOnline}
+	m := Message{ID: am.ID, Kind: am.Kind, Content: am.Content, ContentText: am.Text, Origin: protocol.MsgOriginOnline}
+	m.SenderKind, m.SenderID = am.sender()
 	m.prepare = func(ctx context.Context, q *db.Queries, m *Message) error {
 		if am.Prepare != nil {
 			if err := am.Prepare(ctx, q, m); err != nil {
@@ -114,7 +125,7 @@ func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
 			return err
 		}
 		m.ConvID = id
-		if err := appendMsg(ctx, q, &m, nil, a.stamp); err != nil {
+		if err := appendMsg(ctx, q, &m, am.Mentions, a.stamp); err != nil {
 			return err
 		}
 		if err := a.store.changed(ctx, q, m); err != nil || am.With == nil {
@@ -139,16 +150,16 @@ func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
 			return old, nil
 		}
 		slog.WarnContext(ctx, "应用消息的 ID 被别的消息占用，换一个再发", "msg_id", am.ID.String(), "used_by", old.SenderKind, "sender_id", old.SenderID,
-			"app_id", am.AppID, "user_id", am.UserID, "group_id", am.GroupID)
+			"app_id", am.AppID, "robot_id", am.RobotID, "user_id", am.UserID, "group_id", am.GroupID)
 		am.ID = NewMsgID(a.now())
 		return a.Send(ctx, am)
 	}
 	return m, err
 }
 
-// sent 报告 old 是不是这个应用发给此人、此群的，也就是 am 已经写过。
+// sent 报告 old 是不是这个应用（或机器人）发给此人、此群的，也就是 am 已经写过。
 func (a *AppSender) sent(ctx context.Context, old Message, am AppMessage) (bool, error) {
-	if old.SenderKind != protocol.SenderApp || old.SenderID != am.AppID {
+	if kind, id := am.sender(); old.SenderKind != kind || old.SenderID != id {
 		return false, nil
 	}
 	id, err := am.conv(ctx, a.store.q)
