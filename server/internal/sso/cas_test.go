@@ -112,8 +112,10 @@ func TestCAS(t *testing.T) {
 		t.Errorf("2.0 不应有属性：%s", body)
 	}
 	e.validate(t, "/cas/p3/serviceValidate", service, issue(), "&renew=true", "INVALID_TICKET")
-	if to := e.browse(t, "GET", casLogin(service, "&renew=true&gateway=true"), "", cookie); to.Path != "/login" || to.Query().Get("sso_req") == "" {
-		t.Errorf("renew = %s", to)
+	to = e.browse(t, "GET", casLogin(service, "&renew=true&gateway=true"), "", cookie)
+	var r request
+	if e.stored(t, "sso:req:"+to.Query().Get("sso_req"), requestTTL, &r); to.Path != "/login" || !r.Reauth {
+		t.Errorf("renew = %s %+v", to, r)
 	}
 
 	const p3 = "/cas/p3/serviceValidate"
@@ -124,6 +126,9 @@ func TestCAS(t *testing.T) {
 	e.validate(t, p3, casService, v, "", "INVALID_SERVICE") // 和签发时的原文不同，票据也作废
 	e.validate(t, p3, service, v, "", "INVALID_TICKET")
 	e.validate(t, p3, service, issue(), "&from=outside", "INVALID_SERVICE")
+	e.exec(t, "UPDATE apps SET ip_allowlist = '[]'") // 没填白名单就不限来源
+	e.validate(t, p3, service, issue(), "&from=outside", "")
+	e.exec(t, "UPDATE apps SET ip_allowlist = '[\"10.10.2.0/24\"]'")
 	v = issue()
 	e.exec(t, "UPDATE users SET status = 'disabled' WHERE id = ?", li)
 	e.validate(t, p3, service, v, "", "INVALID_TICKET")
@@ -151,9 +156,10 @@ func TestCASLoginErrors(t *testing.T) {
 	others, _, _ := e.open(t, login{userID: wang, via: viaChat})
 	for path, want := range map[string]string{
 		"/cas/login": "/login", casLogin(casService+"/x", ""): "/login?sso_error=invalid_redirect_uri", casLogin("https://evil.example/?"+casService, ""): "/login?sso_error=invalid_redirect_uri",
-		casLogin(casService+"?"+strings.Repeat("a", paramMax), ""): "/login?sso_error=invalid_redirect_uri",
-		casLogin("https://test.example.local/other", ""):           "/login?sso_error=app_unavailable", // 登记的是 OIDC
-		casLogin(casService+"?a=1", "&gateway=true"):               casService + "?a=1",
+		casLogin(casService+"?"+strings.Repeat("a", paramMax), ""):      "/login?sso_error=invalid_redirect_uri",
+		casLogin(casService+"?"+strings.Repeat("\x01", stateMax*2), ""): "/login?sso_error=invalid_redirect_uri", // 存下来放大 6 倍
+		casLogin("https://test.example.local/other", ""):                "/login?sso_error=app_unavailable",      // 登记的是 OIDC
+		casLogin(casService+"?a=1", "&gateway=true"):                    casService + "?a=1",
 	} {
 		if to := e.browse(t, "GET", path, "", ""); to.String() != want {
 			t.Errorf("%s = %s，应为 %s", path, to, want)

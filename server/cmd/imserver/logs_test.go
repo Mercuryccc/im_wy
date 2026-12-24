@@ -65,6 +65,8 @@ func (a *apiClient) do(method, path string, body, out any) int {
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	if ok {
 		req.Header.Set(protocol.UploadChunkSHA256Header, sum(raw))
+	} else {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -42,7 +42,7 @@ type Apps interface {
 	CASApp(ctx context.Context, service string) (*protocol.OpenApp, error)
 	SecretOK(ctx context.Context, appID, secret string) (bool, error)
 	PublicOrigin(ctx context.Context, origin string) (bool, error)
-	CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error)
+	SignInScope(ctx context.Context, a *protocol.OpenApp) (func(userID int64) bool, error) // 要在开事务以前取
 	Touch(ctx context.Context, a *protocol.OpenApp, at time.Time)
 }
 

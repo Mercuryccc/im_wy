@@ -25,6 +25,7 @@ import (
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/sso"
 )
 
 // full 当作计数都已经满了（先放行 pass 次），记下最后用的是哪条限额、按什么计数。
@@ -86,7 +87,7 @@ func TestDocumentedLimits(t *testing.T) {
 	for _, h := range []interface {
 		SetLimiter(*ratelimit.Limiter)
 		Register(*gin.Engine)
-	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH} {
+	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH, sso.NewHandler(sso.New(sso.Config{}))} {
 		h.SetLimiter(rl)
 		register = append(register, h.Register)
 	}
@@ -132,13 +133,21 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /client/downloads", "", "60 次 / 1m0s 按 " + ip},
 		{"GET /client/tauri/windows/x86_64/1.0.0", "", "60 次 / 1m0s 按 " + ip},
 		{"GET /client/files/im.apk", "", "同时 4 个 按 " + ip},
+		{"GET /oauth2/authorize", "", "60 次 / 1m0s 按 " + ip},
+		{"POST /oauth2/authorize", "", "60 次 / 1m0s 按 " + ip},
+		{"GET /cas/login", "", "60 次 / 1m0s 按 " + ip},
+		{"POST /sso/login", "", "20 次 / 1m0s 按 " + ip},
 	} {
 		counts.got, counts.pass = "", 0
 		method, path, _ := strings.Cut(c.path, " ")
 		if path == "/admin/users/export" || path == "/admin/import" { // 先过每分钟 120 次的那一条
 			counts.pass = 1
 		}
-		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(c.body))
+		prefix := "/api/v1"
+		if strings.HasPrefix(path, "/oauth2/") || strings.HasPrefix(path, "/cas/") {
+			prefix = ""
+		}
+		req := httptest.NewRequest(method, prefix+path, strings.NewReader(c.body))
 		req.RemoteAddr = ip + ":40000"
 		req.Header.Set("Authorization", "Bearer at_x")
 		w := httptest.NewRecorder()

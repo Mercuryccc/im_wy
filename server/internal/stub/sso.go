@@ -79,6 +79,7 @@ type ssoRequest struct {
 	protocol  string
 	createdAt time.Time
 	loginHint string
+	reauth    bool // 接入系统要求重新输密码
 	// OIDC
 	redirectURI, state, nonce, scope, challenge string
 	// CAS
@@ -559,20 +560,20 @@ func (s *Server) ssoAuthorize(c *gin.Context) {
 	if sess != nil {
 		u = s.users[sess.userID]
 	}
-	force := prompt == "login" || (sess != nil && maxAge >= 0 && now.Sub(sess.authTime) > time.Duration(maxAge)*time.Second)
+	req.reauth = prompt == "login" || (sess != nil && maxAge >= 0 && now.Sub(sess.authTime) > time.Duration(maxAge)*time.Second)
 	in := u != nil && s.appInScope(a.info.VisibleScope, u)
 	ip := appRemoteIP(c)
 	switch {
-	case prompt == "none" && (sess == nil || force):
+	case prompt == "none" && (sess == nil || req.reauth):
 		back(protocol.SSOOAuthErrLoginRequired, "没有有效的单点登录会话")
 	case prompt == "none" && !in:
 		s.ssoLoginRecord(u, "", a, protocol.SSOMethodSession, protocol.SSOResultOutOfScope, ip, now)
 		back(protocol.SSOOAuthErrAccessDenied, "不在该系统的可登录范围")
-	case sess != nil && !force && in:
+	case sess != nil && !req.reauth && in:
 		s.ssoLoginRecord(u, "", a, protocol.SSOMethodSession, protocol.SSOResultSuccess, ip, now)
 		c.Redirect(http.StatusFound, s.ssoComplete(req, sess, false, now))
 	default:
-		if sess != nil && !force {
+		if sess != nil && !req.reauth {
 			s.ssoLoginRecord(u, "", a, protocol.SSOMethodSession, protocol.SSOResultOutOfScope, ip, now)
 		}
 		ssoLoginPage(c, "sso_req", s.ssoPark(req, now))
@@ -707,7 +708,7 @@ func (s *Server) ssoCASLogin(c *gin.Context) {
 	}
 	now := s.appNow()
 	renew, gateway := c.Query("renew") == "true", c.Query("gateway") == "true"
-	req := &ssoRequest{appID: a.info.ID, protocol: protocol.SSOProtocolCAS, createdAt: now, service: service}
+	req := &ssoRequest{appID: a.info.ID, protocol: protocol.SSOProtocolCAS, createdAt: now, service: service, reauth: renew}
 	sess, _ := s.ssoCurrent(c, now)
 	ip := appRemoteIP(c)
 	switch {
@@ -821,7 +822,7 @@ func (s *Server) ssoRequestInfo(c *gin.Context) {
 	a := appSt(s).apps[r.appID]
 	info := protocol.SSORequestInfo{Status: protocol.SSORequestLoginRequired, Protocol: r.protocol, LoginHint: r.loginHint,
 		App: protocol.SSOAppBrief{ID: a.info.ID, Name: a.info.Name, IconURL: appIconURL(a)}}
-	if sess, _ := s.ssoCurrent(c, now); sess != nil && !s.appInScope(a.info.VisibleScope, s.users[sess.userID]) {
+	if sess, _ := s.ssoCurrent(c, now); sess != nil && !r.reauth && !s.appInScope(a.info.VisibleScope, s.users[sess.userID]) {
 		ref := s.userRef(sess.userID)
 		info.Status, info.User = protocol.SSORequestAccessDenied, &ref
 	}

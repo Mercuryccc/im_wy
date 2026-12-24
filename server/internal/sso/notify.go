@@ -53,7 +53,7 @@ func (s *Sessions) revoke(ctx context.Context, q *db.Queries, sess *session, at 
 	if err := q.RevokeSSOSession(ctx, db.RevokeSSOSessionParams{RevokedAt: nullTime(at), ID: sess.id}); err != nil || len(sess.apps) == 0 {
 		return err
 	}
-	st, err := s.settings.SSOSettings(ctx)
+	st, err := s.settings.SSOSettings(ctx, q)
 	if err != nil || !st.SLOEnabled {
 		return err
 	}
