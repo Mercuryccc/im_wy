@@ -75,8 +75,8 @@ export class RestClient {
       const { url, init } = this.build(method, path, opts)
       return this.fetcher(url, extra ? extra(init) : init)
     }
-    // 最多重试两次：重试前令牌可能又被别的标签页换掉。返回 unauthorized 的请求没有执行，重发写操作不会重复
-    for (let left = 2; ; left -= 1) {
+    // 最多重试三次：几页同时换令牌、广播又晚到时，重试前令牌会接连被别的标签页换掉。返回 unauthorized 的请求没有执行，重发写操作不会重复
+    for (let left = 3; ; left -= 1) {
       const token = this.getToken()
       const res = await once()
       if (res.status !== 401 || !this.onUnauthorized || !left) return res

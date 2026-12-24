@@ -102,6 +102,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -151,28 +152,39 @@ describe('同一浏览器的几个标签页', () => {
     }
   })
 
-  it('几页的令牌都失效、同时发请求：都成功，谁也不退出', async () => {
-    for (const lag of [0, 1, 30]) {
+  it('几页的令牌都失效、同时发请求：都成功，谁也不退出；广播晚到也一样', async () => {
+    vi.useFakeTimers() // 虚拟时间加固定的随机数：先后每次都一样，机器再慢也不影响
+    let seed = 0
+    vi.spyOn(Math, 'random').mockImplementation(() => (seed = (seed * 48271) % 2147483647) / 2147483647)
+    const run = async <T>(p: Promise<T>) => {
+      let done = false
+      void p.finally(() => (done = true)).catch(() => {})
+      while (!done) await vi.advanceTimersByTimeAsync(1)
+      return p
+    }
+    // 最后一组：前一页刚换到的令牌，接连被没等到广播的两页作废，只重试两次不够
+    for (const [slow, lag] of [[6, 0], [6, 1], [6, 30], [20, 100]] as const) {
       for (const lock of [true, false]) {
+        seed = 23757
         FakeChannel.all = []
         FakeChannel.lag = lag
         vi.stubGlobal('navigator', lock ? { locks: locks() } : {})
-        const { s, tab } = browser(() => Math.random() * 6)
+        const { s, tab } = browser(() => Math.random() * slow)
         const pages = [tab(false), tab(false), tab(true)]
-        await pages[0]!.login('IT0021', 'x')
-        await pages[1]!.loadSession()
-        await pages[2]!.loadSession()
+        await run(pages[0]!.login('IT0021', 'x'))
+        await run(pages[1]!.loadSession())
+        await run(pages[2]!.loadSession())
         const expired = vi.fn()
         for (const p of pages) p.onSessionExpired(expired)
-        for (let round = 0; round < 3; round += 1) {
+        for (let round = 0; round < 5; round += 1) {
           s.token = '别的'
-          const got = await Promise.allSettled(pages.map((p, i) => p.rest.post(`/p${i}`)))
+          const got = await run(Promise.allSettled(pages.map((p, i) => p.rest.post(`/p${i}`))))
           if (lock) expect(got.map((r) => r.status), `${lag}`).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
         }
         expect([expired.mock.calls.length, pages.map((p) => p.user?.id)]).toEqual([0, [9, 9, 9]])
       }
     }
-  }, 20_000)
+  })
 
   it('换了人登录：不接那个人的令牌；自己的请求失败后查出来，回登录页', async () => {
     const { s, tab } = browser()
