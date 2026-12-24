@@ -22,6 +22,9 @@ type Querier interface {
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
+	AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, error)
+	// 还要通知的告警：开始、升级为 bad、恢复。
+	AlertsToNotify(ctx context.Context) ([]Alert, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
 	AllSpaces(ctx context.Context) ([]Space, error)
 	// 应用（server/internal/open）。
@@ -485,6 +488,7 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error

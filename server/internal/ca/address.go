@@ -20,6 +20,19 @@ func (a *Authority) Address(r *http.Request) string {
 	if hosts := hostsOf(a.server.Load().Leaf); !slices.ContainsFunc(hosts, func(h string) bool { return strings.EqualFold(h, host) }) {
 		host, port = hosts[0], ""
 	}
+	return address(host, port)
+}
+
+// PublicAddress 返回服务器地址，没有请求可以参照时用：证书里的第一个主机名，加上 HTTPS 监听的端口。
+func (a *Authority) PublicAddress(httpsAddr string) string {
+	_, port, _ := net.SplitHostPort(httpsAddr)
+	if port == "443" {
+		port = ""
+	}
+	return address(hostsOf(a.server.Load().Leaf)[0], port)
+}
+
+func address(host, port string) string {
 	switch {
 	case port != "":
 		host = net.JoinHostPort(host, port)

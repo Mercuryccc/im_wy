@@ -64,6 +64,83 @@ func (q *Queries) AccountCounts(ctx context.Context, arg AccountCountsParams) ([
 	return items, nil
 }
 
+const alertRecipients = `-- name: AlertRecipients :many
+SELECT u.id, u.display_name FROM user_roles r JOIN users u ON u.id = r.user_id
+WHERE r.role = 'sysadmin' AND u.status = 'active'
+ORDER BY u.id
+`
+
+type AlertRecipientsRow struct {
+	ID          int64
+	DisplayName string
+}
+
+func (q *Queries) AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, error) {
+	rows, err := q.db.QueryContext(ctx, alertRecipients)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AlertRecipientsRow
+	for rows.Next() {
+		var i AlertRecipientsRow
+		if err := rows.Scan(&i.ID, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const alertsToNotify = `-- name: AlertsToNotify :many
+SELECT id, kind, subject, tone, title, detail, status, fired_at, last_seen_at, resolved_at, notified_tone FROM alerts
+WHERE (status = 'firing' AND (notified_tone = '' OR (tone = 'bad' AND notified_tone = 'warn')))
+   OR (status = 'resolved' AND notified_tone <> 'resolved')
+ORDER BY id
+`
+
+// 还要通知的告警：开始、升级为 bad、恢复。
+func (q *Queries) AlertsToNotify(ctx context.Context) ([]Alert, error) {
+	rows, err := q.db.QueryContext(ctx, alertsToNotify)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Alert
+	for rows.Next() {
+		var i Alert
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.Tone,
+			&i.Title,
+			&i.Detail,
+			&i.Status,
+			&i.FiredAt,
+			&i.LastSeenAt,
+			&i.ResolvedAt,
+			&i.NotifiedTone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countPendingRegs = `-- name: CountPendingRegs :one
 SELECT COUNT(*) FROM registrations WHERE status = 'pending'
 `
@@ -511,6 +588,20 @@ func (q *Queries) PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]Job
 		return nil, err
 	}
 	return items, nil
+}
+
+const setAlertNotified = `-- name: SetAlertNotified :exec
+UPDATE alerts SET notified_tone = ? WHERE id = ?
+`
+
+type SetAlertNotifiedParams struct {
+	NotifiedTone string
+	ID           int64
+}
+
+func (q *Queries) SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error {
+	_, err := q.db.ExecContext(ctx, setAlertNotified, arg.NotifiedTone, arg.ID)
+	return err
 }
 
 const updateAlert = `-- name: UpdateAlert :exec

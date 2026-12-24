@@ -73,3 +73,18 @@ DELETE FROM alerts WHERE resolved_at < ? LIMIT 5000;
 -- name: LastAuditVerify :one
 -- 最近一次做完的哈希链校验。
 SELECT stats FROM job_runs WHERE kind = 'audit_verify' AND status = 'succeeded' ORDER BY id DESC LIMIT 1;
+
+-- name: AlertsToNotify :many
+-- 还要通知的告警：开始、升级为 bad、恢复。
+SELECT * FROM alerts
+WHERE (status = 'firing' AND (notified_tone = '' OR (tone = 'bad' AND notified_tone = 'warn')))
+   OR (status = 'resolved' AND notified_tone <> 'resolved')
+ORDER BY id;
+
+-- name: SetAlertNotified :exec
+UPDATE alerts SET notified_tone = ? WHERE id = ?;
+
+-- name: AlertRecipients :many
+SELECT u.id, u.display_name FROM user_roles r JOIN users u ON u.id = r.user_id
+WHERE r.role = 'sysadmin' AND u.status = 'active'
+ORDER BY u.id;

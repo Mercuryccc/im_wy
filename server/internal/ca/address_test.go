@@ -27,3 +27,14 @@ func TestAddress(t *testing.T) {
 		t.Errorf("没有证书 = %s", got)
 	}
 }
+
+// 没有请求可以参照时用证书里的第一个主机名，端口不是 443 时带上。
+func TestPublicAddress(t *testing.T) {
+	now := t0
+	a, _ := newAuthority(t, &now)
+	for addr, want := range map[string]string{":443": "https://im.example.internal", "0.0.0.0:8443": "https://im.example.internal:8443"} {
+		if got := a.PublicAddress(addr); got != want {
+			t.Errorf("%s = %s，应为 %s", addr, got, want)
+		}
+	}
+}

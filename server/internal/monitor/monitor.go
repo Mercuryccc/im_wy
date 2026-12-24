@@ -58,6 +58,8 @@ type Config struct {
 	Certs    func(now time.Time) []protocol.MonitorCert // 没有内网证书时为 nil
 	DataDir  string                                     // 数据目录，看它所在的磁盘
 	HostName string                                     // 主机名，不知道时为空
+	Sender   Sender                                     // 发告警通知
+	Address  string                                     // 服务器地址（https://主机名），通知里的按钮打开后台概览页；不知道时为空，不带按钮
 	Kick     func()                                     // 投递任务后调用（Publisher.Kick），可空
 	Auditor  auth.Auditor
 	Log      *slog.Logger

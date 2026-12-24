@@ -157,6 +157,7 @@ func (s *Service) alert(ctx context.Context, v *protocol.MonitorOverview, now ti
 		if err := s.alerts.step(ctx, s.evaluate(ctx, v, s.failing, now), now); err != nil {
 			return err
 		}
+		s.note(ctx, "告警通知", s.notify(ctx))
 	} else {
 		s.alerts = tracker{q: s.q} // 别的进程在做；轮到自己时从表里重新读
 	}
