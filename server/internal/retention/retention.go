@@ -23,6 +23,7 @@ import (
 const (
 	runAt     = "01:00"
 	batchSize = 5000 // 每批的行数，一批一个事务
+	logBatch  = 500  // AI 公网留存一行就可能有几十万字
 	timeStyle = "2006-01-02T15:04:05.000Z"
 )
 
@@ -139,6 +140,7 @@ var errChanged = errors.New("清理途中消息与文件设置有改动")
 type tally struct {
 	Messages int64 `json:"messages_deleted"`
 	Files    int64 `json:"files_deleted"`
+	AILogs   int64 `json:"ai_logs_deleted"`
 	Docs     int64 `json:"search_docs_deleted"`
 	Indices  int64 `json:"indices_dropped"`
 }
@@ -181,7 +183,7 @@ func later(a, b time.Time) time.Time {
 
 // stats 是存进运行记录的各项数字。
 func (p plan) stats(sum tally) map[string]any {
-	out := map[string]any{"messages_deleted": sum.Messages, "files_deleted": sum.Files, "search_docs_deleted": sum.Docs, "indices_dropped": sum.Indices}
+	out := map[string]any{"messages_deleted": sum.Messages, "files_deleted": sum.Files, "ai_logs_deleted": sum.AILogs, "search_docs_deleted": sum.Docs, "indices_dropped": sum.Indices}
 	setTime(out, statMessagesBefore, p.messages)
 	setTime(out, statFilesBefore, p.files)
 	if len(p.left) > 0 {
@@ -235,7 +237,11 @@ func (c *Cleaner) run(ctx context.Context, r *task.JobRun) (task.Result, error) 
 		p.left = append(p.left, unfinishedFiles)
 	}
 	if !p.messages.IsZero() {
-		if err := c.messages(ctx, p, &sum); err != nil {
+		err := c.messages(ctx, p, &sum)
+		if err == nil {
+			err = c.aiLogs(ctx, p, &sum)
+		}
+		if err != nil {
 			errs = append(errs, fmt.Errorf("删除到期的消息：%w", err))
 		} else {
 			messagesCleared = later(messagesCleared, p.messages)
@@ -371,6 +377,31 @@ func (c *Cleaner) messages(ctx context.Context, p plan, sum *tally) error {
 		}
 		*sum = now
 		if p.step(msgs); len(ids) < c.batch {
+			return nil
+		}
+	}
+}
+
+// aiLogs 分批删除发往公网模型的留存，期限和消息一样。
+func (c *Cleaner) aiLogs(ctx context.Context, p plan, sum *tally) error {
+	for size := min(c.batch, logBatch); ; {
+		if err := c.unchanged(ctx, p); err != nil {
+			return err
+		}
+		now := *sum
+		err := c.inTx(ctx, func(q *db.Queries) error {
+			n, err := q.DeleteAIPublicLogs(ctx, db.DeleteAIPublicLogsParams{CreatedAt: p.messages, Limit: int32(size)}) //nolint:gosec // 批大小是常量
+			if err != nil {
+				return fmt.Errorf("AI 公网留存：%w", err)
+			}
+			now.AILogs += n
+			return p.run.Save(ctx, q, p.stats(now))
+		})
+		if err != nil {
+			return err
+		}
+		n := now.AILogs - sum.AILogs
+		if *sum = now; n < int64(size) {
 			return nil
 		}
 	}

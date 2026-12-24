@@ -108,6 +108,8 @@ type Querier interface {
 	DeadNotices(ctx context.Context, taskIds [][]byte) ([]DeadNoticesRow, error)
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
 	DeleteAIProvider(ctx context.Context, id int64) error
+	// 保留期清理用，从最早的删起。
+	DeleteAIPublicLogs(ctx context.Context, arg DeleteAIPublicLogsParams) (int64, error)
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
 	DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error
@@ -216,6 +218,9 @@ type Querier interface {
 	FilesToReindex(ctx context.Context, arg FilesToReindexParams) ([]FilesToReindexRow, error)
 	// 同一个人、同一内容、同一用途和目标、未过期、未完成的会话，取最新的一个。
 	FindReusableUpload(ctx context.Context, arg FindReusableUploadParams) (UploadSession, error)
+	FinishAIPublicLog(ctx context.Context, arg FinishAIPublicLogParams) error
+	// 公网的调用在发出以前就记了，结束时补上结果。
+	FinishAIUsage(ctx context.Context, arg FinishAIUsageParams) error
 	FinishImport(ctx context.Context, arg FinishImportParams) error
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
@@ -272,7 +277,8 @@ type Querier interface {
 	// 这些文件当前版本的状态。
 	IndexStates(ctx context.Context, ids []int64) ([]IndexStatesRow, error)
 	InsertAIProvider(ctx context.Context, arg InsertAIProviderParams) (int64, error)
-	InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) error
+	InsertAIPublicLog(ctx context.Context, arg InsertAIPublicLogParams) error
+	InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) (int64, error)
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
 	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
 	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)

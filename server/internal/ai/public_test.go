@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -129,5 +130,132 @@ func TestSensitive(t *testing.T) {
 	e.setPublic(t, false)
 	if got := run("chat", "代号", false); got != "big* 内 外2内5" { // 公网关着，和敏感词没有关系
 		t.Errorf("公网关着 = %q", got)
+	}
+}
+
+// publicLogs 取出并清空公网留存，每条写成“人 能力 结果 输入+输出：请求 → 回答”。
+func (e *env) publicLogs(t *testing.T) []string {
+	t.Helper()
+	rows, err := e.conn.Query(`SELECT u.user_id, u.feature, u.status, u.tokens_in, u.tokens_out, u.is_public, l.request, l.response
+		FROM ai_public_logs l JOIN ai_usage u ON u.id = l.usage_id ORDER BY l.usage_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var uid, in, tokensOut int64
+		var feature, status, answer string
+		var public bool
+		var raw []byte
+		if err := rows.Scan(&uid, &feature, &status, &in, &tokensOut, &public, &raw, &answer); err != nil {
+			t.Fatal(err)
+		}
+		var req modelRequest
+		if err := json.Unmarshal(raw, &req); err != nil || !public || req.Model == "" {
+			t.Errorf("留存的请求 = %s，%v", raw, err)
+		}
+		s := fmt.Sprintf("%d %s %s %d+%d：", uid, feature, status, in, tokensOut)
+		for _, m := range req.Messages {
+			s += strings.TrimSuffix(m.Content, maskNote) + "|"
+		}
+		out = append(out, s+" → "+answer)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "DELETE FROM ai_public_logs")
+	return out
+}
+
+// 发往公网的是脱敏以后的，留存的和发出的一样；用户看到的换回了原来的内容。内网模型收到原文，不留存。
+func TestPublicRequest(t *testing.T) {
+	e := newEnv(t)
+	outside := newModel(t, says("请打[手", "机号", "1]，", "抄送[邮箱1]"), starts("半句[手机号1]"), status4(500, ""), hang)
+	inside := newModel(t, says("内"))
+	pub, in := e.vendor(t, outside), e.provider(t, "Platform", "intranet", "big")
+	e.at(t, in, inside, "")
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), ref{in, "big"}.id(), `,"public_scope":"all"`)
+	e.setPublic(t, true)
+	const phone = "13812345678"
+	ask := []Message{{"system", "说明"}, {"user", "打 " + phone + "，写信到 a@example.com"}, {"assistant", "好"}, {"user", "再打 " + phone}}
+	run := func(ctx context.Context) string {
+		var out []string
+		err := e.svc.Run(ctx, Call{UserID: li, Feature: "chat", Messages: ask}, Sink{Start: func(m protocol.AIModelUsed) { out = append(out, m.Name) }, Text: func(s string) {
+			out = append(out, s)
+			if strings.Contains(s, "半句") {
+				ctx.Value(stopKey{}).(context.CancelFunc)()
+			}
+		}})
+		return fmt.Sprintf("%s %v", strings.Join(out, " "), err)
+	}
+	const masked = "说明|打 [手机号1]，写信到 [邮箱1]|好|再打 [手机号1]|"
+
+	if got := run(t.Context()); got != "chat 请打 "+phone+"， 抄送a@example.com <nil>" {
+		t.Errorf("看到的 = %q", got)
+	}
+	r := <-outside.got
+	if got := r.Messages[0].Content + r.Messages[1].Content + r.Messages[3].Content; got != "说明"+maskNote+"打 [手机号1]，写信到 [邮箱1]再打 [手机号1]" {
+		t.Errorf("发出的 = %q", got)
+	}
+	if got := e.publicLogs(t); !slices.Equal(got, []string{"21 chat ok 30+12：" + masked + " → 请打[手机号1]，抄送[邮箱1]"}) {
+		t.Errorf("留存 = %q", got)
+	}
+	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:chat 30+12 ok", pub)}) { // 只有一行
+		t.Errorf("调用记录 = %q", got)
+	}
+
+	// 用户停止的留到停止为止；没有接上的改用内网模型，内网的不脱敏也不留存。
+	ctx, stop := context.WithCancel(t.Context())
+	if got := run(context.WithValue(ctx, stopKey{}, stop)); got != "chat 半句"+phone+" context canceled" {
+		t.Errorf("停止 = %q", got)
+	}
+	<-outside.got
+	if got := run(t.Context()); got != "chat big 内 <nil>" {
+		t.Errorf("换成内网 = %q", got)
+	}
+	if r := <-inside.got; r.Messages[0].Content != "说明" || r.Messages[3].Content != "再打 "+phone {
+		t.Errorf("内网收到 = %q", r.Messages)
+	}
+	if got := e.publicLogs(t); len(got) != 2 || !strings.HasPrefix(got[0], "21 chat stopped ") || !strings.HasSuffix(got[0], masked+" → 半句[手机号1]") || got[1] != "21 chat error 0+0："+masked+" → " {
+		t.Errorf("停止和没接上的留存 = %q", got)
+	}
+
+	// 发出以前就写好了。
+	e.usage(t)
+	<-outside.got
+	ctx, stop = context.WithCancel(t.Context())
+	done := make(chan string, 1)
+	go func() { done <- run(ctx) }()
+	<-outside.got
+	if got := e.publicLogs(t); !slices.Equal(got, []string{"21 chat error 0+0：" + masked + " → "}) {
+		t.Errorf("还没有结束时的留存 = %q", got)
+	}
+	stop()
+	<-done
+
+	// 留存不了就不发，也不改用别的模型。
+	e.usage(t)
+	e.exec(t, "DROP TABLE ai_public_logs")
+	if got := run(t.Context()); !strings.Contains(got, "留存发往公网的内容") || len(outside.got)+len(inside.got) != 0 || len(e.usage(t)) != 0 {
+		t.Errorf("留存不了 = %q", got)
+	}
+	e.api(t, "POST", fmt.Sprintf("/providers/%d/test", pub), "", "internal null", nil)
+	if len(outside.got) != 0 {
+		t.Error("留存不了还发出了测试请求")
+	}
+}
+
+type stopKey struct{}
+
+// 测试公网提供方也留存。
+func TestPublicTest(t *testing.T) {
+	e := newEnv(t)
+	pub := e.vendor(t, newModel(t, starts("你好")))
+	e.setPublic(t, true)
+	var v protocol.AIProviderTestResponse
+	e.api(t, "POST", fmt.Sprintf("/providers/%d/test", pub), "", 200, &v)
+	if got := e.publicLogs(t); !v.OK || !slices.Equal(got, []string{"9 test ok 2+2：你好| → 你好"}) {
+		t.Errorf("测试 = %+v，留存 = %q", v, got)
 	}
 }

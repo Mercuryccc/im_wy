@@ -52,6 +52,16 @@ type AiProvider struct {
 	UpdatedBy int64
 }
 
+type AiPublicLog struct {
+	// ai_usage.id，在那里看得到是谁、哪项能力、哪个模型
+	UsageID int64
+	// 发出的全部内容，发出以前就写好
+	Request json.RawMessage
+	// 模型的回答，还原占位符以前的；没有收到或者还没有结束时为空
+	Response  string
+	CreatedAt time.Time
+}
+
 type AiRoute struct {
 	// chat、summary、writing、kb
 	Feature      string

@@ -34,9 +34,23 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE primary_model = VALUES(primary_model), fallback_model = VALUES(fallback_model), selectable_models = VALUES(selectable_models),
   allow_public = VALUES(allow_public), public_scope = VALUES(public_scope), public_dept_ids = VALUES(public_dept_ids), updated_at = VALUES(updated_at), updated_by = VALUES(updated_by);
 
--- name: InsertAIUsage :exec
+-- name: InsertAIUsage :execlastid
 INSERT INTO ai_usage (user_id, feature, provider_id, model, tokens_in, tokens_out, is_public, status, quota_hit, ttft_ms, latency_ms, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: FinishAIUsage :exec
+-- 公网的调用在发出以前就记了，结束时补上结果。
+UPDATE ai_usage SET tokens_in = ?, tokens_out = ?, status = ?, ttft_ms = ?, latency_ms = ?, created_at = ? WHERE id = ?;
+
+-- name: InsertAIPublicLog :exec
+INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, ?, '', ?);
+
+-- name: FinishAIPublicLog :exec
+UPDATE ai_public_logs SET response = ? WHERE usage_id = ?;
+
+-- name: DeleteAIPublicLogs :execrows
+-- 保留期清理用，从最早的删起。
+DELETE FROM ai_public_logs WHERE created_at < ? ORDER BY created_at LIMIT ?;
 
 -- name: AITokensSince :one
 -- 某人从 since 起用掉的 token，输入加输出；后台测试连接不算。

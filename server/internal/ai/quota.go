@@ -104,6 +104,7 @@ var reasonMsg = map[string]string{
 
 // usage 是一条调用记录。
 type usage struct {
+	id       int64 // 发往公网的在发出以前就写了，见 keep
 	uid      int64
 	feature  string
 	model    ref
@@ -113,6 +114,12 @@ type usage struct {
 	quotaHit bool
 	ttft     time.Duration // 没有收到片段为 0
 	latency  time.Duration
+	answer   string // 发往公网的回答全文，还没有换回占位符
+}
+
+func (u usage) row(now time.Time) db.InsertAIUsageParams {
+	return db.InsertAIUsageParams{UserID: u.uid, Feature: u.feature, ProviderID: u.model.provider, Model: u.model.model, TokensIn: u.tokens.in, TokensOut: u.tokens.out,
+		IsPublic: u.public, Status: u.status, QuotaHit: u.quotaHit, TtftMs: int32(u.ttft.Milliseconds()), LatencyMs: int32(u.latency.Milliseconds()), CreatedAt: now} //nolint:gosec // 一次调用最多几分钟
 }
 
 // record 写一条调用记录，再加到今天的计数上。请求已经取消时照样写；写不上只记日志，不影响回答。
@@ -120,8 +127,13 @@ func (s *Service) record(ctx context.Context, u usage) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	now := s.now()
-	if err := s.q.InsertAIUsage(ctx, db.InsertAIUsageParams{UserID: u.uid, Feature: u.feature, ProviderID: u.model.provider, Model: u.model.model, TokensIn: u.tokens.in, TokensOut: u.tokens.out,
-		IsPublic: u.public, Status: u.status, QuotaHit: u.quotaHit, TtftMs: int32(u.ttft.Milliseconds()), LatencyMs: int32(u.latency.Milliseconds()), CreatedAt: now}); err != nil { //nolint:gosec // 一次调用最多几分钟
+	var err error
+	if u.id != 0 {
+		err = s.kept(ctx, u, now)
+	} else {
+		_, err = s.q.InsertAIUsage(ctx, u.row(now))
+	}
+	if err != nil {
 		s.Log.ErrorContext(ctx, "没有写上 AI 调用记录", "user_id", u.uid, "feature", u.feature, "err", err)
 		return
 	}
