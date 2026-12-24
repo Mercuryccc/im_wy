@@ -31,6 +31,9 @@ export function fullTime(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${clockOf(d)}`
 }
 
+/** 2026-12-14 09:05:07：一条记录的详情里用。 */
+export const exactTime = (iso: string): string => `${fullTime(iso)}:${two(new Date(iso).getSeconds())}`
+
 /** 139****0021：列表里手机号中间四位不显示。 */
 export const maskPhone = (phone: string): string => phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2')
 

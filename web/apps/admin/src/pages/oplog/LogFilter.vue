@@ -37,9 +37,10 @@ async function load(): Promise<void> {
 }
 onMounted(load)
 
-/** 系统、运维、应用不是人：选了这些身份，就不能再按人查。 */
-function onRole(role: string): void {
-  if (!isPeople(role)) filter.value.people = []
+/** 系统、运维、应用不是人：换成或换掉这些身份时，原来的账号对不上了。 */
+function setRole(role: string): void {
+  if (!isPeople(role) || !isPeople(filter.value.role)) filter.value.people = []
+  filter.value.role = role
 }
 function reset(): void {
   filter.value = blank()
@@ -85,10 +86,10 @@ const setPeople = (v: UserRef[]): void => void (filter.value.people = v)
     >
       <span>角色</span>
       <el-select
-        v-model="filter.role"
+        :model-value="filter.role"
         aria-label="角色"
         :empty-values="[null, undefined]"
-        @change="onRole"
+        @update:model-value="setRole"
       >
         <el-option
           label="全部角色"
@@ -180,11 +181,28 @@ const setPeople = (v: UserRef[]): void => void (filter.value.people = v)
         @keydown.enter="onEnter"
       />
     </div>
+    <div
+      v-if="filter.target"
+      class="field"
+    >
+      <span>对象</span>
+      <el-tag
+        class="target"
+        type="info"
+        closable
+        disable-transitions
+        @close="filter.target = undefined"
+      >
+        {{ filter.target.label }}
+      </el-tag>
+    </div>
   </FilterBar>
 </template>
 
 <style scoped>
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--ink2); }
+.target { height: 32px; max-width: 320px; }
+.target :deep(.el-tag__content) { overflow: hidden; text-overflow: ellipsis; }
 .field :deep(.el-date-editor) { width: 100%; box-sizing: border-box; }
 </style>
