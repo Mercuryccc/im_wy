@@ -17,6 +17,7 @@ beforeEach(() => {
   reset()
   apps = [app({ id: 7, name: '备份脚本', contact: '信息技术部 张伟' })]
   on('GET /admin/apps', () => ({ items: apps }))
+  on('GET /admin/apps/7', () => apps[0])
   on('GET /admin/depts', () => ({ items: DEPTS }))
   robots()
 })
@@ -88,12 +89,26 @@ describe('轮换凭证和图标', () => {
     expect(document.querySelector('.panel dl')!.textContent).toContain('••••1f2e')
     expect(document.querySelector('.panel .old')!.textContent).toContain('失效，请提醒对接方尽快更换')
     await click('button', '已保存，关闭')
+  })
+
+  it('别人刚换过：确认框按最新的提醒；没有取到最新的就不问', async () => {
+    await open(AppsPage)
+    apps = [{ ...apps[0]!, name: '备份脚本二', old_secret_expires_at: '2026-12-26T01:00:00Z' }]
     await click('.panel button', '轮换凭证')
+    expect(pageText()).toContain('为“备份脚本二”生成新的 Secret？')
     expect(pageText()).toContain('上次换下来的旧 Secret')
+    await click('.el-message-box button', '取消')
+    on('GET /admin/apps/7', () => {
+      throw new ApiError(404, 'not_found', '应用不存在')
+    })
+    const before = sent('GET /admin/apps').length
+    await click('.panel button', '轮换凭证')
+    await shows('应用不存在')
+    expect([...document.querySelectorAll('.el-message-box')].filter(visible)).toHaveLength(0)
+    expect(sent('GET /admin/apps')).toHaveLength(before + 1)
   })
 
   it('图标：不是图片、太大的不上传；上传、去掉以后列表跟着变', async () => {
-    on('PUT /admin/apps/7/icon', () => ({ icon_url: '/api/v1/apps/7/icon?v=1' }))
     on('DELETE /admin/apps/7/icon', () => undefined)
     await open(AppsPage)
     const choose = async (file: File): Promise<void> => {
@@ -105,8 +120,14 @@ describe('轮换凭证和图标', () => {
     await choose(new File(['x'], 'a.svg', { type: 'image/svg+xml' }))
     await choose(new File([new Uint8Array(256 * 1024 + 1)], 'a.png', { type: 'image/png' }))
     expect(sent('PUT /admin/apps/7/icon')).toHaveLength(0)
+    on('PUT /admin/apps/7/icon', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { body: 'invalid_image' } })
+    })
     await choose(new File(['x'], 'a.png', { type: 'image/png' }))
-    expect(sent('PUT /admin/apps/7/icon')).toHaveLength(1)
+    await shows('不是能识别的 PNG 或 JPEG 图片')
+    on('PUT /admin/apps/7/icon', () => ({ icon_url: '/api/v1/apps/7/icon?v=1' }))
+    await choose(new File(['x'], 'a.png', { type: 'image/png' }))
+    expect(sent('PUT /admin/apps/7/icon')).toHaveLength(2)
     expect(document.querySelector('.list img')!.getAttribute('src')).toBe('/api/v1/apps/7/icon?v=1')
     await click('.panel button', '去掉图标')
     expect(document.querySelector('.list img')).toBeNull()

@@ -75,6 +75,26 @@ describe('调用记录', () => {
     expect(squash(document.querySelector('.calls h2')!.textContent)).toBe('调用记录最近 7 天 · 0 条')
   })
 
+  it('先查的后返回：条数和表格一样，只认最后一次', async () => {
+    await show()
+    let finish = (_: unknown): void => undefined
+    on(CALLS, () => new Promise((resolve) => (finish = resolve)))
+    await pick('日期', '最近 90 天')
+    on(CALLS, () => ({ items: items.slice(0, 1), total: 1, failed: 0 }))
+    await pick('日期', '今天')
+    finish({ items, total: 8000, failed: 312 })
+    await settle()
+    expect(squash(document.querySelector('.calls h2')!.textContent)).toBe('调用记录今天 · 1 条')
+    expect(cells()).toHaveLength(1)
+  })
+
+  it('单点登录没有记耗时，不写 0 毫秒', async () => {
+    items = [call({ event: 'sso_login', summary: '单点登录 · 张伟', latency_ms: 0, http_status: undefined })]
+    await show()
+    await click('.calls button', '详情')
+    expect(squash(document.querySelector('.el-drawer dl')!.textContent)).toContain('耗时—')
+  })
+
   it('详情写明原因和来源', async () => {
     await show()
     const row = [...document.querySelectorAll('.calls tbody tr')][2]!

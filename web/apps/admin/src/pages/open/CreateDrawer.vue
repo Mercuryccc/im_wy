@@ -4,12 +4,11 @@ import { ApiError } from '@im/core'
 import type { OpenAppCreateResponse } from '@im/protocol'
 import { ref } from 'vue'
 import { createApp } from '../../api/open'
-import { failResult } from '../../components/common'
 import type { DeptStore } from '../org/useDepts'
 import AppForm from './AppForm.vue'
-import { bodyOf, draftOf, problems, saveErrors, tidy, type Problems } from './draft'
+import { bodyOf, draftOf, explain, problems, tidy, type Problems } from './draft'
 
-defineProps<{ store: DeptStore }>()
+const props = defineProps<{ store: DeptStore }>()
 const emit = defineEmits<{ created: [res: OpenAppCreateResponse] }>()
 
 const ID_RULE = '3–32 个小写字母、数字或连字符，以字母开头'
@@ -37,8 +36,7 @@ async function save(): Promise<void> {
     emit('created', await createApp({ ...bodyOf(rest), name, scopes, ...(id && { app_id: id }) }))
     visible.value = false
   } catch (e) {
-    errors.value = e instanceof ApiError && e.code === 'app_id_taken' ? { app_id: '已经有应用用了这个 AppID，换一个' } : saveErrors(e)
-    if (!Object.keys(errors.value).length) failResult(e)
+    errors.value = e instanceof ApiError && e.code === 'app_id_taken' ? { app_id: '已经有应用用了这个 AppID，换一个' } : await explain(e, draft.value, props.store)
   } finally {
     saving.value = false
   }

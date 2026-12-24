@@ -73,6 +73,8 @@ const rotated = (app: OpenApp, value: string): void => secrets.value?.show(`“$
 defineExpose({ create: () => void (panel.value?.rotating || drawer.value?.show()) })
 
 const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) => (a.id === app.id ? app : a)))
+/** 上传图标途中可能停用过：只换图标，别的照列表里现在的。 */
+const setIcon = (id: number, icon_url?: string): void => void (apps.value = apps.value.map((a) => (a.id === id ? { ...a, icon_url } : a)))
 </script>
 
 <template>
@@ -134,6 +136,7 @@ const replace = (app: OpenApp): void => void (apps.value = apps.value.map((a) =>
       :app="current"
       :store="store"
       :done="replace"
+      :icon="setIcon"
       :stale="load"
       :secret="rotated"
     />

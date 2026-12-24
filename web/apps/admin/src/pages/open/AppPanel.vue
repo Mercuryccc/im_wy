@@ -5,7 +5,7 @@
  */
 import type { OpenApp } from '@im/protocol'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { changedByOthers, merge, type Merged } from '../../api/merge'
+import { changedByOthers, merge, same, type Merged } from '../../api/merge'
 import { getApp, rotateSecret, switchApp, updateApp } from '../../api/open'
 import { AdminCard, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
@@ -16,13 +16,13 @@ import AppForm from './AppForm.vue'
 import AppIcon from './AppIcon.vue'
 import { isOn } from './apps'
 import IconField from './IconField.vue'
-import { FIELD_NAMES, bodyOf, draftOf, knownDepts, problems, saveErrors, tidy, type Draft, type Problems } from './draft'
+import { FIELD_NAMES, bodyOf, draftOf, explain, knownDepts, problems, tidy, type Draft, type Problems } from './draft'
 
 /**
- * done 收到改过的应用；stale 是列表旧了，要重新取；secret 收到新的凭证。
+ * done 收到改过的应用；icon 只换图标，没有地址是去掉了；stale 是列表旧了，要重新取；secret 收到新的凭证。
  * 用回调不用事件：请求途中换到别的应用时这张卡片已经卸载，事件会被丢掉。
  */
-const props = defineProps<{ app: OpenApp; store: DeptStore; done: (app: OpenApp) => void; stale: () => void; secret: (app: OpenApp, value: string) => void }>()
+const props = defineProps<{ app: OpenApp; store: DeptStore; done: (app: OpenApp) => void; icon: (id: number, url?: string) => void; stale: () => void; secret: (app: OpenApp, value: string) => void }>()
 
 const busy = ref(false)
 const saving = ref(false)
@@ -30,30 +30,55 @@ const saving = ref(false)
 const base = shallowRef(props.app)
 const draft = ref(draftOf(props.app))
 const errors = ref<Problems>({})
-const compare = (latest: OpenApp): Merged<Draft> => merge(draftOf(base.value), tidy(draft.value), draftOf(latest))
+const compare = (latest: OpenApp, mine = tidy(draft.value)): Merged<Draft> => merge(draftOf(base.value), mine, draftOf(latest))
 const dirty = computed(() => !!compare(base.value).patch)
-/** 正在换凭证：新的只在响应里出现一次，这时不能换到别的应用。 */
+/** 正在换凭证（含先取最新的）：新的只在响应里出现一次，这时不能换到别的应用。 */
 const rotating = ref(false)
 defineExpose({ dirty, saving, rotating })
 
-/** 换成最新的：没改过的项跟着变，正在改的留着；两边都改了的用最新的并说明。 */
-function sync(latest: OpenApp): Merged<Draft> {
-  const merged = compare(latest)
+/**
+ * 换成最新的：没改过的项跟着变，正在改的留着；两边都改了的用最新的并说明。返回还能提交的项，要重新核对时没有。
+ * 和最新的一样、别人也没有改过的项不动：整理时清掉的协议、群还在表单里，重新勾选时要接着用。别人改过的不能留着旧的，不然下次保存会改回去。
+ */
+function sync(latest: OpenApp): { patch?: Partial<Draft>; stop: boolean } {
+  const mine = tidy(draft.value)
+  const merged = compare(latest, mine)
+  const keys = Object.keys(mine) as Array<keyof Draft>
+  const [was, now] = [draftOf(base.value), draftOf(latest)]
   base.value = latest
-  draft.value = merged.next
-  if (merged.clash.length) failResult(changedByOthers('这个应用', merged, (k) => FIELD_NAMES[k]))
-  return merged
+  draft.value = { ...draft.value, ...Object.fromEntries(keys.filter((k) => !same(mine[k], merged.next[k]) || !same(was[k], now[k])).map((k) => [k, merged.next[k]])) }
+  // 换成最新的以后重新整理：去掉“发消息”时，别人刚加的群要一起清掉
+  const { patch } = compare(latest)
+  if (merged.clash.length) failResult(changedByOthers('这个应用', { patch, clash: merged.clash }, (k) => FIELD_NAMES[k]))
+  else {
+    // 别人刚去掉的能力，它的设置就不能提交了
+    const lost = keys.filter((k) => merged.patch && k in merged.patch && !(patch && k in patch))
+    if (lost.length) failResult(`别人刚改了这个应用，“${lost.map((k) => FIELD_NAMES[k]).join('”“')}”用不上了，没有保存${patch ? '；其他修改还在，请核对后再保存' : ''}`)
+    else return { patch, stop: false }
+  }
+  return { stop: true }
 }
 watch(() => props.app, sync)
 
 async function rotate(): Promise<void> {
-  const { id, name, old_secret_expires_at: old } = props.app
+  rotating.value = true
+  let latest: OpenApp
+  try {
+    latest = await getApp(props.app.id) // 别人可能刚换过：要不要提醒旧的会立即失效，按最新的说
+    props.done(latest)
+  } catch (e) {
+    failResult(e)
+    return props.stale()
+  } finally {
+    rotating.value = false
+  }
+  const { id, name, old_secret_expires_at: old } = latest
   const detail = ['现在的 Secret 24 小时内还能用，之后失效。', ...(old ? [`上次换下来的旧 Secret 本来到 ${shortTime(old)} 失效，会立即失效：还在用它的系统马上就调不通。`] : [])]
   if (!(await confirmDanger(`为“${name}”生成新的 Secret？`, { title: '轮换凭证', detail, confirmText: '轮换凭证' }))) return
   rotating.value = true
   try {
     const { app_secret: value, old_secret_expires_at } = await rotateSecret(id)
-    const app = { ...props.app, secret_last4: value.slice(-4), old_secret_expires_at }
+    const app = { ...latest, secret_last4: value.slice(-4), old_secret_expires_at }
     props.secret(app, value)
     props.done(app)
   } catch (e) {
@@ -70,8 +95,8 @@ async function save(): Promise<void> {
   saving.value = true
   try {
     let app = await getApp(props.app.id)
-    const { patch, clash } = sync(app)
-    if (!clash.length) {
+    const { patch, stop } = sync(app)
+    if (!stop) {
       if (patch) app = await updateApp(app.id, bodyOf(patch))
       base.value = app
       draft.value = draftOf(app)
@@ -79,8 +104,7 @@ async function save(): Promise<void> {
     }
     props.done(app)
   } catch (e) {
-    errors.value = saveErrors(e)
-    if (!Object.keys(errors.value).length) failResult(e)
+    errors.value = await explain(e, draft.value, props.store, base.value.visible_scope.dept_ids)
   } finally {
     saving.value = false
   }
@@ -177,7 +201,7 @@ async function toggle(): Promise<void> {
       <template #basic>
         <IconField
           :app="app"
-          :done="(icon_url) => done({ ...app, icon_url })"
+          :done="(url) => icon(app.id, url)"
         />
       </template>
     </AppForm>

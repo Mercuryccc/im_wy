@@ -11,6 +11,7 @@ vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client
 
 const PUT = 'PUT /admin/robots/settings'
 const squash = (s?: string | null): string => (s ?? '').replace(/\s+/g, ' ').trim()
+const text = (sel: string): string => squash(document.querySelector(sel)?.textContent)
 const cells = (): string[] => [...document.querySelectorAll('.robots tbody tr')].map((r) => [...r.querySelectorAll('td')].map((c) => squash(c.textContent)).join('|'))
 const box = (): string => squash([...document.querySelectorAll('.el-message-box')].filter(visible).at(-1)?.textContent)
 const tabNames = (): string[] => [...document.querySelectorAll('[role="tab"]')].map((t) => squash(t.textContent))
@@ -47,7 +48,7 @@ describe('群机器人列表', () => {
     await show()
     expect(tabNames()).toEqual(['应用0', '群机器人2', '调用记录'])
     expect(squash(document.querySelector('.robots h2')!.textContent)).toBe('群机器人2 个，1 个启用')
-    expect(cells()).toEqual(['告警机器人|监监控告警群|张张伟|企业微信格式|23|启用|停用', '周报提醒|项项目周会|张张伟|本系统格式|—|停用群里停用|启用'])
+    expect(cells()).toEqual(['告警机器人|监监控告警群|张张伟|企业微信格式|23|启用|停用', '周报提醒|项项目周会|张张伟|本系统格式|—|停用群里停用|禁止启用 启用'])
     await click('button', '停用 告警机器人')
     expect(box()).toContain('停用“监控告警群”里的“告警机器人”？')
     await click('.el-message-box button', '取消')
@@ -58,6 +59,16 @@ describe('群机器人列表', () => {
     await click('button', '启用 周报提醒')
     expect(cells()[1]).toContain('|启用|停用')
     expect(sent('GET /admin/robots')).toHaveLength(1)
+  })
+
+  it('群里自己停用的，管理员可以直接禁止启用', async () => {
+    on('POST /admin/robots/22/disable', () => robot({ id: 22, name: '周报提醒', status: 'disabled', disabled_by_admin: true }))
+    await show()
+    await click('button', '禁止启用 周报提醒')
+    expect(box()).toContain('禁止启用“项目周会”里的“周报提醒”？')
+    await click('.el-message-box button', '禁止启用')
+    expect(sent('POST /admin/robots/22/disable')).toHaveLength(1)
+    expect(cells()[1]).toMatch(/停用管理员停用\|启用$/)
   })
 
   it('一页列不完时不写总数，可以翻页；停用出错时重新取', async () => {
@@ -126,6 +137,24 @@ describe('全局设置', () => {
     expect(sent(PUT)).toHaveLength(0)
     await shows('“哪些群可以用”已换成最新的')
     expect(pageText()).toContain('综合办公室')
+  })
+
+  it('选的部门刚被删了：重新取部门，写明是哪一个并去掉，原来就选着的留着', async () => {
+    now = robotSettings({ scope: 'depts', dept_ids: [3], depts: [{ id: 3, name: '信息技术部' }] })
+    await show()
+    await click('input', '可以用群机器人的部门')
+    await click('.el-tree-node__content', '综合办公室')
+    on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => ![3, 4].includes(d.id)) }))
+    on(PUT, () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { dept_ids: 'not_found' } })
+    })
+    const before = sent('GET /admin/depts').length
+    await click('.stack button', '保存范围')
+    expect(sent(PUT)).toEqual([{ enabled: true, scope: 'depts', dept_ids: [3, 4] }])
+    await shows('“综合办公室”已被删除，请重新选')
+    expect(sent('GET /admin/depts')).toHaveLength(before + 1)
+    expect(document.querySelectorAll('.stack .el-button--primary')).toHaveLength(0) // 只剩原来选着的，没有要保存的
+    expect(text('.depts')).toContain('信息技术部')
   })
 
   it('没有取到时可以重新加载', async () => {

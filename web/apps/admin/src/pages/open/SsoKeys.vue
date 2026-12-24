@@ -1,8 +1,8 @@
 <script setup lang="ts">
-/** 签名密钥（原型 AdminDirSync）：新的马上用来签名，旧的保留 24 小时供接入系统验签。 */
+/** 签名密钥（原型 AdminDirSync）：新的马上用来签名，没有过渡期；旧的再公开 24 小时，只够验轮换前已经签出的令牌。 */
 import type { SSOKeys } from '@im/protocol'
 import { computed, ref } from 'vue'
-import { rotateKeys } from '../../api/open'
+import { getSSO, rotateKeys } from '../../api/open'
 import { AdminCard, confirmDanger, failResult, okResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { shortTime } from '../../format'
@@ -23,16 +23,28 @@ const lines = computed(() => {
 
 const busy = ref(false)
 async function rotate(): Promise<void> {
-  const old = props.keys.previous
+  const seen = props.keys.current.kid
+  busy.value = true
+  let latest: SSOKeys
+  try {
+    latest = (await getSSO()).keys // 别人可能刚换过：要提醒什么，按最新的说
+    emit('changed', latest)
+  } catch (e) {
+    return failResult(e)
+  } finally {
+    busy.value = false
+  }
+  const { current, previous: old } = latest
   const detail = [
-    '新密钥立即用来签名，现在的密钥保留 24 小时供接入系统验签。会自动取公钥的系统不用改；把公钥写死在配置里的，要在 24 小时内更新。',
-    ...(old ? [`上次换下来的 ${old.kid} 本来到 ${shortTime(old.expires_at)} 停用，会立即删除：还在用它验签的系统马上就登录不了。`] : []),
+    ...(current.kid === seen ? [] : [`别人刚换过密钥：现在用的是 ${current.kid}，${shortTime(current.created_at)} 生成。请核对还要不要再换。`]),
+    '新密钥立即用来签名。会自动取公钥的系统不用改；把公钥写死在配置里的，轮换后新的登录马上验签失败，要先安排好，轮换后立即换上新公钥。现在的密钥再公开 24 小时，只用来验轮换前已经签出的令牌。',
+    ...(old ? [`上次换下来的 ${old.kid} 本来公开到 ${shortTime(old.expires_at)}，会立即从公钥列表删除。`] : []),
   ]
   if (!(await confirmDanger('生成新的签名密钥？', { title: '轮换密钥', detail, confirmText: '轮换密钥' }))) return
   busy.value = true
   try {
     emit('changed', await rotateKeys())
-    okResult('已生成新密钥，旧密钥保留 24 小时供验签')
+    okResult('已生成新密钥并开始使用；公钥写死在配置里的系统，请马上换上新公钥')
   } catch (e) {
     failResult(e)
     emit('stale')
@@ -70,7 +82,7 @@ async function rotate(): Promise<void> {
       </template>
     </dl>
     <template #foot>
-      <FootNote>密钥用主密钥加密保存；轮换后旧密钥保留 24 小时，供接入系统验签。</FootNote>
+      <FootNote>密钥用主密钥加密保存；轮换后旧密钥再公开 24 小时，只用来验轮换前已经签出的令牌。</FootNote>
     </template>
   </AdminCard>
 </template>

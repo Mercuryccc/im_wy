@@ -59,12 +59,12 @@ describe('统一认证', () => {
 
   it('轮换密钥先确认；旧密钥还没停用时提醒会立即删除', async () => {
     const [first, second] = [now.keys.current, { kid: 'k-20261225-01', alg: 'RS256', created_at: '2026-12-25T01:00:00Z' }]
-    on('POST /admin/sso/keys/rotate', () => ({ current: second, previous: { ...first, expires_at: '2026-12-26T01:00:00Z' } }))
+    on('POST /admin/sso/keys/rotate', () => (now = { ...now, keys: { current: second, previous: { ...first, expires_at: '2026-12-26T01:00:00Z' } } }).keys)
     await open(SsoPage)
     expect(keys()).toContain('旧密钥无')
     await click('button', '轮换密钥')
-    expect(box()).toContain('保留 24 小时供接入系统验签')
-    expect(box()).not.toContain('会立即删除')
+    expect(box()).toContain('轮换后新的登录马上验签失败')
+    for (const part of ['会立即从公钥列表删除', '别人刚换过']) expect(box()).not.toContain(part)
     await click('.el-message-box button', '取消')
     expect(sent('POST /admin/sso/keys/rotate')).toHaveLength(0)
     await click('button', '轮换密钥')
@@ -72,8 +72,24 @@ describe('统一认证', () => {
     expect(keys()).toContain('当前密钥k-20261225-01')
     expect(keys()).toMatch(/旧密钥k-20261201-01.* 停用/)
     await click('.keys button', '轮换密钥')
-    expect(box()).toContain('k-20261201-01')
-    expect(box()).toContain('会立即删除')
+    expect(box()).toMatch(/k-20261201-01.*会立即从公钥列表删除/)
+    expect(box()).not.toContain('别人刚换过')
+  })
+
+  it('打开页面以后别人换过密钥：先取最新的再问；没有取到就不问', async () => {
+    await open(SsoPage)
+    now = sso({ keys: { current: { kid: 'k-20261225-01', alg: 'RS256', created_at: '2026-12-25T01:00:00Z' }, previous: { ...now.keys.current, expires_at: '2026-12-26T01:00:00Z' } } })
+    await click('button', '轮换密钥')
+    expect(box()).toContain('别人刚换过密钥：现在用的是 k-20261225-01')
+    expect(box()).toMatch(/k-20261201-01.*会立即从公钥列表删除/)
+    expect(keys()).toContain('当前密钥k-20261225-01')
+    await click('.el-message-box button', '取消')
+    on('GET /admin/sso', () => {
+      throw new ApiError(500, 'internal', '服务器出错了')
+    })
+    await click('button', '轮换密钥')
+    await shows('服务器出错了')
+    expect(box()).toBe('')
   })
 
   it('没有取到时可以重新加载', async () => {
