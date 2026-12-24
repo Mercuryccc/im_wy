@@ -42,6 +42,24 @@ describe('选人框：只选进点过的人', () => {
     expect(shown()).toEqual(['张伟'])
   })
 
+  it('只选一个、包括离职的：再选一个就换掉，能清空，已禁用的写明', async () => {
+    on('GET /admin/user-search', () => ({ items: names.map((n, i) => ({ user: { id: i + 1, display_name: n }, username: `IT000${i + 1}`, state: i ? 'active' : 'disabled', depts: [{ id: 3, name: '信息技术部' }] })) }))
+    const picked = ref<UserRef[]>([])
+    await open(defineComponent(() => () => h(PeoplePicker, { label: '账号', single: true, everyone: true, modelValue: picked.value, 'onUpdate:modelValue': (v: UserRef[]) => (picked.value = v) })))
+    await fill('账号', '张')
+    await vi.waitFor(() => byText('.el-select-dropdown__item', '张伟IT0001 · 信息技术部 · 已禁用'))
+    await choose('账号', '张', '张伟')
+    expect(picked.value).toEqual([{ id: 1, display_name: '张伟' }])
+    await choose('账号', '张', '张三')
+    expect(picked.value).toEqual([{ id: 2, display_name: '张三' }])
+    expect(document.querySelector('.el-select__placeholder')!.textContent).toContain('张三')
+    byText('input', '账号').closest('.el-select')!.dispatchEvent(new MouseEvent('mouseenter'))
+    await settle()
+    document.querySelector<HTMLElement>('.el-select__clear')!.click()
+    await settle()
+    expect(picked.value).toEqual([])
+  })
+
   it('选部门直属人员的：选中后再按回车不多选，接着点别人可以', async () => {
     const ids = ref<number[]>([])
     await open(defineComponent(() => () => h(MemberPicker, { deptId: 3, picked: [], placeholder: '领导', modelValue: ids.value, 'onUpdate:modelValue': (v: number[]) => (ids.value = v) })))
