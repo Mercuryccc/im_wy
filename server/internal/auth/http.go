@@ -89,6 +89,7 @@ func (h *Handler) RequireLogin(allowMustChange bool) gin.HandlerFunc {
 			return
 		}
 		c.Set(ctxPrincipal, p)
+		httpapi.SetUser(c, p.UserID)
 		c.Next()
 	}
 }

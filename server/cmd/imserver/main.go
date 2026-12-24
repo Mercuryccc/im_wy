@@ -320,7 +320,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}()
 	} else {
 		srv.Addr, srv.TLSConfig = cfg.HTTPSAddr, authority.TLSConfig()
-		plain := &http.Server{Addr: cfg.HTTPAddr, Handler: authority.PlainHandler(cfg.HTTPSAddr), ReadHeaderTimeout: 10 * time.Second}
+		plain := &http.Server{Addr: cfg.HTTPAddr, Handler: httpapi.Secure(authority.PlainHandler(cfg.HTTPSAddr)), ReadHeaderTimeout: 10 * time.Second}
 		defer func() { _ = plain.Close() }()
 		go func() {
 			slog.Info("im-server listening", "addr", cfg.HTTPSAddr, "http_addr", cfg.HTTPAddr, "version", version.Version)

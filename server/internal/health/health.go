@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 )
 
@@ -113,6 +114,7 @@ func (c *Checker) probe(ctx context.Context, ck Check) Result {
 // Register 挂上 GET /readyz，传给 httpapi.NewRouter。响应不带任何内部细节。
 func (c *Checker) Register(r *gin.Engine) {
 	r.GET("/readyz", func(ctx *gin.Context) {
+		httpapi.Quiet(ctx)
 		// 不用请求的 ctx：客户端断开不应让缓存里留下“超时”的结果。
 		if c.Check(context.WithoutCancel(ctx.Request.Context())).Ready {
 			ctx.JSON(http.StatusOK, protocol.MonitorReadyResponse{Status: protocol.MonitorReady})

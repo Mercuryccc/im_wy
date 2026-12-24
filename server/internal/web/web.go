@@ -113,6 +113,7 @@ func (s *Site) Register(r *gin.Engine) {
 }
 
 func serve(c *gin.Context, files map[string]file, name string) {
+	httpapi.Quiet(c)
 	f, ok := files[name]
 	if !ok { // 不能回退到首页：升级后旧页面来要已经没有的脚本时，拿到网页会当成脚本执行
 		httpapi.WriteError(c, http.StatusNotFound, protocol.Error{Code: protocol.CodeNotFound, Msg: "页面不存在"})
@@ -120,7 +121,7 @@ func serve(c *gin.Context, files map[string]file, name string) {
 	}
 	h := c.Writer.Header()
 	h.Set("Content-Type", f.contentType)
-	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", httpapi.PolicyPage)
 	h.Set("Cache-Control", f.cache)
 	h.Set("ETag", f.etag)
 	http.ServeContent(c.Writer, c.Request, name, time.Time{}, bytes.NewReader(f.body))
