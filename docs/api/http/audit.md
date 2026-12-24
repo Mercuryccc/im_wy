@@ -158,9 +158,9 @@
 | `latest_id`、`latest_hash` | number、string | 当前最新一条 |
 | `pruned_before_id` | number | ID 小于它的日志已按保留期清理；没清理过为 0 |
 | `latest_anchor` | object \| null | 最近一次锚定 `{at, log_id, hash}`；还没有锚定过、或者锚点文件读不到时为 null |
-| `anchor_unreadable` | boolean | 锚点文件读不了、被改坏，或者每日任务做完过、文件却不见了；文件丢过以后每日任务又新建了一个的，只要最早的日志不是第 1 条、又没有清理记录，也为 true，直到运维处理（这时 `latest_anchor` 可能有值）。这时 `pruned_before_id` 为 0 但不代表没有清理过，其他字段照常返回；页面提示联系运维 |
+| `anchor_unreadable` | boolean | `latest_anchor` 为 null 时：锚点文件读不了、被改坏，或者每日任务做完过、文件却不见了。`latest_anchor` 有值时：最早的日志不是第 1 条、又没有清理记录，可能是锚点文件丢失过（之后每日任务又新建了一个），也可能是日志被人直接删除，直到运维处理。为 true 时 `pruned_before_id` 为 0 但不代表没有清理过，其他字段照常返回；页面提示联系运维 |
 | `running` | object \| null | 正在进行的校验 |
-| `history` | object[] | 最近 30 次已结束的校验，从新到旧 |
+| `history` | object[] | 最近 30 次已结束的校验，从新到旧；都没有做成时，末尾另加最近一次有结论的（`state` 就是它的结果） |
 
 校验记录：
 

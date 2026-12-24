@@ -3,7 +3,7 @@
  * 通用表格（后台框架交付项）：列配置 + 行数据 + 加载/空态，样子照原型的 .tbl（表头 40、行高 44）。
  * 行操作不用插槽名约定，直接用 el-table-column 的默认插槽写法（见示例页）。
  * currentKey：点一行选中它（发 pick），选中的那行标出来；第一格里要放按钮，键盘也能点。
- * selectable：前面加勾选列，勾选变化发 select；换页、重新查询后勾选清空，看得见的才会被操作到。
+ * selectable：前面加勾选列，勾选变化发 select；换页、重新查询后勾选清空，看得见的才会被操作到。canSelect 返回 false 的行不能勾选。
  */
 import { ref } from 'vue'
 import type { TableInstance } from 'element-plus'
@@ -17,9 +17,10 @@ const props = withDefaults(
     loading?: boolean
     emptyText?: string
     selectable?: boolean
+    canSelect?: (row: Row) => boolean
     currentKey?: string | number
   }>(),
-  { rowKey: 'id', loading: false, emptyText: '暂无数据', selectable: false, currentKey: undefined },
+  { rowKey: 'id', loading: false, emptyText: '暂无数据', selectable: false, canSelect: () => true, currentKey: undefined },
 )
 const emit = defineEmits<{ select: [rows: Row[]]; pick: [row: Row] }>()
 defineSlots<{ actions?: () => unknown } & { [name: `cell-${string}`]: (scope: { row: Row }) => unknown }>()
@@ -47,6 +48,7 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
       <el-table-column
         v-if="selectable"
         type="selection"
+        :selectable="canSelect"
         width="56"
       />
       <el-table-column

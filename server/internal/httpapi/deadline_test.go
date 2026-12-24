@@ -28,15 +28,17 @@ func TestBodyDeadline(t *testing.T) {
 		r.POST("/upload", BodyWithin(time.Minute), slow)
 	})
 	for name, h := range map[string]http.Handler{"443": r, "80": secure(limit, http.NotFoundHandler())} {
-		srv := httptest.NewServer(h)
+		srv := httptest.NewUnstartedServer(nil)
+		srv.Config = NewServer(h)
+		srv.Start()
 		t.Cleanup(srv.Close)
-		half := func(path string, wait time.Duration) error {
+		half := func(line string, wait time.Duration) error {
 			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = conn.Close() }()
-			_, _ = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n1", path)
+			_, _ = fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n1", line)
 			_ = conn.SetReadDeadline(time.Now().Add(wait))
 			_, err = io.Copy(io.Discard, conn)               // 对方断开时返回 nil 或“连接被重置”，等不到时超时
 			if e, ok := err.(net.Error); ok && e.Timeout() { //nolint:errorlint // 直接来自 net
@@ -44,10 +46,23 @@ func TestBodyDeadline(t *testing.T) {
 			}
 			return nil
 		}
-		if err := half("/nope", 5*time.Second); err != nil {
-			t.Errorf("%s 端口请求体只发一半：没有断开", name)
+		for _, line := range []string{"POST /nope", "OPTIONS *"} {
+			if err := half(line, 5*time.Second); err != nil {
+				t.Errorf("%s 端口 %s 请求体只发一半：没有断开", name, line)
+			}
 		}
-		if name == "443" && half("/upload", 4*limit) == nil {
+		// 没有请求体的 OPTIONS * 也经过我们的中间件
+		req, _ := http.NewRequest(http.MethodOptions, srv.URL, nil)
+		req.URL.Path = "*"
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s 端口 OPTIONS * = %d %v", name, resp.StatusCode, resp.Header)
+		}
+		if name == "443" && half("POST /upload", 4*limit) == nil {
 			t.Error("放宽了时限的接口断开得太早")
 		}
 	}

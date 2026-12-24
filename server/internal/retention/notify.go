@@ -29,7 +29,9 @@ type Notifier struct {
 	mu     sync.Mutex
 	loaded bool
 	last   int64 // 最近一次清理的运行记录 ID
-	event  *protocol.MonitorRetentionEvent
+	// 服务端已经删到的时间，不看设置里是不是关掉了。
+	messages, files time.Time
+	event           *protocol.MonitorRetentionEvent
 }
 
 // NewNotifier 返回 Notifier，用 Run 启动。
@@ -55,17 +57,18 @@ func (n *Notifier) Run(ctx context.Context) {
 }
 
 // check 重新读一次；有新做完的清理时推给全部在线终端。启动后的第一次不推，终端连上时会各推一次。
+// 进了死信、重新投递后做完的还是同一条运行记录，所以还要看删到的时间有没有变晚。
 func (n *Notifier) check(ctx context.Context) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	first, old := !n.loaded, n.last
+	first, old, messages, files := !n.loaded, n.last, n.messages, n.files
 	if err := n.load(ctx); err != nil {
 		if ctx.Err() == nil {
 			n.log.WarnContext(ctx, "读最近一次保留期清理失败，稍后再试", "err", err)
 		}
 		return
 	}
-	if !first && n.last != old && n.event != nil {
+	if !first && n.event != nil && (n.last != old || n.messages.After(messages) || n.files.After(files)) {
 		n.gw.PushAll(protocol.FrameEventPush, n.event)
 	}
 }
@@ -103,6 +106,7 @@ func (n *Notifier) load(ctx context.Context) error {
 	if st.FileRetention.Enabled && !files.IsZero() {
 		ev.FilesBefore = &files
 	}
+	n.messages, n.files = messages, files
 	if n.loaded, n.last, n.event = true, id, ev; ev.MessagesBefore == nil && ev.FilesBefore == nil {
 		n.event = nil
 	}

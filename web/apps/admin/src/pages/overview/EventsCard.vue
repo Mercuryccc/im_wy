@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 最近事件（原型 AdminOverview）：告警开始和恢复、备份、集群变化、定时任务、运维操作，最近 7 天。 */
-import { ref } from 'vue'
-import { listEvents } from '../../api/monitor'
+import { computed, ref } from 'vue'
+import { EVENTS_MAX, listEvents } from '../../api/monitor'
 import { AdminCard, StatusTag } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { fullTime, shortTime } from '../../format'
@@ -10,13 +10,18 @@ import RulesDialog from './RulesDialog.vue'
 import { TONES } from './tones'
 
 const { data, failed } = usePolling(listEvents, 30_000)
+const sub = computed(() => {
+  if (!data.value) return ''
+  const n = data.value.length
+  return `近 7 天 · ${n < EVENTS_MAX ? `${n} 条` : `只显示最近 ${n} 条`}${failed.value ? ' · 最新的没有取到' : ''}`
+})
 const rules = ref(false)
 </script>
 
 <template>
   <AdminCard
     title="最近事件"
-    :sub="data ? `近 7 天 · ${data.length} 条` : ''"
+    :sub="sub"
   >
     <template #head>
       <el-button @click="rules = true">

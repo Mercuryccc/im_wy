@@ -4,30 +4,37 @@ import type { MonitorOverview } from '@im/protocol'
 import { computed } from 'vue'
 import { AdminCard, AdminTable, NoteBar, StatusTag, type ColumnDef } from '../../components/common'
 import { num } from './kpis'
-import { duration, queueRows } from './tasks'
+import { useMedia } from '../../useWide'
+import { duration, queueRows, uncounted } from './tasks'
 
 const props = defineProps<{ overview: MonitorOverview }>()
 const emit = defineEmits<{ dead: [] }>()
 
-const right = { width: 120, align: 'right' as const, slot: true }
-const columns: ColumnDef[] = [
-  { prop: 'label', label: '队列', minWidth: 160 },
-  { prop: 'ready', label: '等待', ...right },
-  { prop: 'unacked', label: '正在做', ...right },
+/** 1366 宽时刚好放下；再窄就不显示“正在做”，“失败”要一直看得到。 */
+const narrow = useMedia('(max-width: 1359px)')
+const right = { width: 88, align: 'right' as const, slot: true }
+const columns = computed<ColumnDef[]>(() => [
+  { prop: 'label', label: '队列', minWidth: 128 },
+  { prop: 'ready', label: '等待', ...right, width: 80 },
+  ...(narrow.value ? [] : [{ prop: 'unacked', label: '正在做', ...right, width: 80 }]),
   { prop: 'retrying', label: '等待重试', ...right },
-  { prop: 'oldest', label: '等得最久的', ...right, width: 144 },
+  { prop: 'oldest', label: '等得最久的', ...right, width: 136 },
   { prop: 'dead', label: '失败', ...right },
-]
+])
 const rows = computed(() => queueRows(props.overview))
 const dead = computed(() => rows.value.reduce((n, r) => n + r.dead, 0))
-const waiting = computed(() => rows.value.reduce((n, r) => n + r.ready + (r.unacked ?? 0) + (r.retrying ?? 0), 0))
+const waiting = computed(() => rows.value.reduce((n, r) => n + (r.ready ?? 0) + (r.unacked ?? 0) + (r.retrying ?? 0), 0))
 const idle = computed(() => props.overview.queues.every((q) => q.consumers === 0))
+const sub = computed(() => {
+  if (!uncounted(props.overview)) return waiting.value ? `${num(waiting.value)} 个没有做完` : '都做完了'
+  return waiting.value ? `${num(waiting.value)} 个没有投递，其余不知道` : '现在不知道还有多少没做'
+})
 </script>
 
 <template>
   <AdminCard
     title="后台任务"
-    :sub="waiting ? `${num(waiting)} 个没有做完` : '都做完了'"
+    :sub="sub"
   >
     <template
       v-if="dead"
@@ -49,7 +56,7 @@ const idle = computed(() => props.overview.queues.every((q) => q.consumers === 0
       :rows="rows"
     >
       <template #cell-ready="{ row }">
-        {{ num(row.ready) }}
+        {{ row.ready === undefined ? '—' : num(row.ready) }}
       </template>
       <template #cell-unacked="{ row }">
         {{ row.unacked === undefined ? '—' : num(row.unacked) }}

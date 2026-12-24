@@ -331,8 +331,8 @@ type Querier interface {
 	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名、应用和机器人的名称取现在的，系统、imctl 为空。
 	// 应用和机器人的身份都是 app，机器人只有推送这一个动作。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
-	// 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
-	ListAuditVerifies(ctx context.Context, limit int32) ([]ListAuditVerifiesRow, error)
+	// 哈希链校验的运行记录，编号小于 before 的；正在运行的在前，其余从新到旧。
+	ListAuditVerifies(ctx context.Context, arg ListAuditVerifiesParams) ([]ListAuditVerifiesRow, error)
 	// 内置管理员在这个时间之后被吊销、现在没有有效登录的终端。
 	ListBuiltinRevokedDevices(ctx context.Context, arg ListBuiltinRevokedDevicesParams) ([]string, error)
 	ListDeadTasks(ctx context.Context, queue string) ([]DeadTask, error)

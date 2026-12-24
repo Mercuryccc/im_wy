@@ -1,23 +1,26 @@
 <script setup lang="ts">
 /** 备份记录（原型 AdminBackup）。第一页由外面定时取好传进来，进行中的能看到进度；往后翻时才另外取。 */
 import type { MonitorBackup, MonitorBackupListResponse } from '@im/protocol'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { listBackups } from '../../api/monitor'
 import { AdminCard, AdminTable, CursorPagination, StatusTag, useCursorPages, type ColumnDef } from '../../components/common'
 import { fileSize, fullTime, shortTime } from '../../format'
+import { useMedia } from '../../useWide'
 import GuideDialog from './GuideDialog.vue'
 import LogDialog from './LogDialog.vue'
 import { BACKUP_KINDS, backupState } from './backups'
 
 const props = defineProps<{ first: MonitorBackupListResponse }>()
 
-const columns: ColumnDef[] = [
+/** 窄时不显示“新增数据”和进度条，状态要看得到。 */
+const narrow = useMedia('(max-width: 1439px)')
+const columns = computed<ColumnDef[]>(() => [
   { prop: 'started_at', label: '时间', width: 144, slot: true },
   { prop: 'kind', label: '类型', width: 96, slot: true },
-  { prop: 'added_bytes', label: '新增数据', width: 112, align: 'right', slot: true },
-  { prop: 'status', label: '状态', minWidth: 200, slot: true, tooltip: false },
-  { prop: 'actions', label: '操作', width: 176, align: 'right', slot: true, tooltip: false },
-]
+  ...(narrow.value ? [] : [{ prop: 'added_bytes', label: '新增数据', width: 112, align: 'right' as const, slot: true }]),
+  { prop: 'status', label: '状态', minWidth: narrow.value ? 140 : 200, slot: true, tooltip: false },
+  { prop: 'actions', label: '操作', width: 176, align: 'right', fixed: 'right', slot: true, tooltip: false },
+])
 const { rows, page, hasNext, loading, first, next, prev } = useCursorPages<MonitorBackup>(async (cursor) => (cursor ? listBackups(cursor) : props.first))
 // 翻到后面时不动，回到第一页再换成新的
 watch([() => props.first, page], () => {
@@ -50,6 +53,7 @@ const restore = ref<MonitorBackup>()
           <StatusTag v-bind="backupState(row)" />
           <template v-if="row.status === 'running'">
             <span
+              v-if="!narrow"
               class="meter"
               role="progressbar"
               aria-label="备份进度"

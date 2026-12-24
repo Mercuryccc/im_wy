@@ -50,10 +50,10 @@ ORDER BY l.at DESC, l.id DESC
 LIMIT ?;
 
 -- name: ListAuditVerifies :many
--- 哈希链校验的运行记录，正在运行的在前，其余从新到旧。
+-- 哈希链校验的运行记录，编号小于 before 的；正在运行的在前，其余从新到旧。
 SELECT j.*, COALESCE(u.display_name, '') AS operator_name
 FROM job_runs j LEFT JOIN users u ON u.id = j.operator_id
-WHERE j.kind = 'audit_verify'
+WHERE j.kind = 'audit_verify' AND j.id < sqlc.arg(before)
 ORDER BY j.status = 'running' DESC, j.id DESC
 LIMIT ?;
 

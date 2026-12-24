@@ -4,11 +4,14 @@ import { computed, ref } from 'vue'
 import { getOnlineHistory } from '../../api/monitor'
 import { AdminCard, AdminTable, SegButtons, type ColumnDef } from '../../components/common'
 import { usePolling } from '../../usePolling'
+import { useMedia } from '../../useWide'
 import { bars, peakIndex, ticks, type Bar } from './online'
 
 const VIEWS = [{ key: 'chart', label: '图表', icon: 'bars' }, { key: 'table', label: '数据表', icon: 'grid' }] as const
-const PAIRS = [0, 1, 2, 3]
-const columns: ColumnDef[] = PAIRS.flatMap((k) => [{ prop: `t${k}`, label: '时段', minWidth: 96 }, { prop: `n${k}`, label: '在线人数', minWidth: 88, align: 'right' as const }])
+/** 数据表分几栏：窄时少分几栏，最近的在最后一栏，不能被挤到外面。 */
+const [below1680, below1360] = [useMedia('(max-width: 1679px)'), useMedia('(max-width: 1359px)')]
+const pairs = computed(() => [0, 1, 2, 3].slice(0, below1360.value ? 2 : below1680.value ? 3 : 4))
+const columns = computed<ColumnDef[]>(() => pairs.value.flatMap((k) => [{ prop: `t${k}`, label: '时段', minWidth: 96 }, { prop: `n${k}`, label: '在线人数', minWidth: 88, align: 'right' as const }]))
 
 const { data, failed, load } = usePolling(getOnlineHistory, 5 * 60_000)
 const view = ref<'chart' | 'table'>('chart')
@@ -20,10 +23,10 @@ const last = computed(() => list.value.length - 1)
 const split = computed(() => list.value.findIndex((b, i) => i > 0 && b.day !== list.value[i - 1]!.day))
 const when = (b: Bar): string => `${b.day} ${b.hour} 时`
 const say = (b: Bar, i: number): string => `${when(b)}${i === last.value ? '到现在' : ''}最多 ${b.n} 人在线`
-const sub = computed(() => `最近 24 小时 · 按小时统计${peak.value < 0 ? '' : ` · 峰值出现在${when(list.value[peak.value]!)}`}`)
+const sub = computed(() => `最近 24 小时 · 按小时统计${peak.value < 0 ? '' : ` · 峰值出现在${when(list.value[peak.value]!)}`}${data.value && failed.value ? ' · 最新的没有取到' : ''}`)
 const rows = computed(() => {
-  const size = Math.ceil(list.value.length / PAIRS.length)
-  return Array.from({ length: size }, (_, r) => Object.fromEntries([['id', r], ...PAIRS.flatMap((k) => {
+  const size = Math.ceil(list.value.length / pairs.value.length)
+  return Array.from({ length: size }, (_, r) => Object.fromEntries([['id', r], ...pairs.value.flatMap((k) => {
     const b = list.value[k * size + r]
     return [[`t${k}`, b ? `${b.day} ${b.hour}:00` : ''], [`n${k}`, b?.n ?? '']]
   })]))

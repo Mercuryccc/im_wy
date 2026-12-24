@@ -102,12 +102,6 @@ func run(args []string) error {
 	}
 }
 
-// 只发一部分请求头、或者连上以后一直不发请求的连接，到时间就关掉；不影响 WebSocket 和传输中的文件。
-const (
-	headerTimeout = 10 * time.Second
-	idleTimeout   = 2 * time.Minute
-)
-
 func serve(ctx context.Context, cfg config.Config) error {
 	var modules []func(*gin.Engine)
 	var gw *gateway.Server
@@ -241,7 +235,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		})
 		fileH.SetLimiter(rl)
 		if cfg.DictAddr != "" {
-			dict := &http.Server{Addr: cfg.DictAddr, Handler: search.Dict{Org: orgSvc}, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
+			dict := httpapi.NewServer(search.Dict{Org: orgSvc})
+			dict.Addr = cfg.DictAddr
 			go func() { // 出错不影响服务：Elasticsearch 继续用上一次的词典
 				if err := dict.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("扩展词典没有启动", "addr", cfg.DictAddr, "err", err)
@@ -343,12 +338,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		modules = append(modules, site.Register)
 	}
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(modules...),
-		ReadHeaderTimeout: headerTimeout,
-		IdleTimeout:       idleTimeout,
-	}
+	srv := httpapi.NewServer(httpapi.NewRouter(modules...))
+	srv.Addr = cfg.HTTPAddr
 
 	errc := make(chan error, 2)
 	if cfg.HTTPSAddr == "" {
@@ -358,7 +349,8 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}()
 	} else {
 		srv.Addr, srv.TLSConfig = cfg.HTTPSAddr, authority.TLSConfig()
-		plain := &http.Server{Addr: cfg.HTTPAddr, Handler: httpapi.Secure(authority.PlainHandler(cfg.HTTPSAddr)), ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
+		plain := httpapi.NewServer(httpapi.Secure(authority.PlainHandler(cfg.HTTPSAddr)))
+		plain.Addr = cfg.HTTPAddr
 		defer func() { _ = plain.Close() }()
 		go func() {
 			slog.Info("im-server listening", "addr", cfg.HTTPSAddr, "http_addr", cfg.HTTPAddr, "version", version.Version)
@@ -396,7 +388,7 @@ func serveOps(cfg config.Config, svc *monitor.Service) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := &http.Server{Handler: httpapi.NewRouter(monitor.NewOpsHandler(svc, token).Register), ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout}
+	srv := httpapi.NewServer(httpapi.NewRouter(monitor.NewOpsHandler(svc, token).Register))
 	go func() {
 		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("运维接口停止了", "socket", cfg.OpsSocket, "err", err)

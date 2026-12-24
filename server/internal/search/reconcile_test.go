@@ -2,11 +2,15 @@ package search
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"im/server/internal/es"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
@@ -123,6 +127,37 @@ func TestReconcilePurgesLeft(t *testing.T) {
 	}
 	if e.source(t, messages, "edge") != nil || e.source(t, messages, docs[0].id) == nil {
 		t.Error("过期的要删掉，还在的要留下")
+	}
+}
+
+// 搜索服务连得上但不回应：很快记为没做成，不一直占着定时任务队列；模板建没建好都一样。
+func TestReconcileNoReply(t *testing.T) {
+	t.Parallel()
+	stop, quiet := make(chan struct{}), false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if quiet {
+			<-stop
+		}
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("{}"))
+		}
+	}))
+	defer srv.Close()
+	defer close(stop)
+	for _, ready := range []bool{false, true} {
+		x := NewIndex(es.New(srv.URL, "", ""), "")
+		if quiet = false; ready {
+			if err := x.ensureTemplates(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		quiet = true
+		s := NewIndexer(nil, x, nil, nil, nil)
+		s.probeMax = 100 * time.Millisecond
+		start := time.Now()
+		if _, err := s.reconcile(t.Context(), &task.JobRun{}); !errors.Is(err, es.ErrUnavailable) || time.Since(start) > 5*time.Second {
+			t.Errorf("模板建好 %v：%v，用了 %v", ready, err, time.Since(start))
+		}
 	}
 }
 
