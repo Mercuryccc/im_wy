@@ -437,3 +437,4 @@
 | 开放平台与统一认证 · 群机器人（操作日志里的名称） | http/audit.md | `actor_name` 对机器人推送给出机器人的名称；写明 `actor_role` 为 `app` 时怎么区分应用和机器人 |
 | 开放平台与统一认证 · OIDC 身份提供（发现文档和签名密钥） | sso.md | 实现发现文档和 JWKS；写明签发方取服务器证书里的第一个主机名，im-server 和 im-worker 新增环境变量 `IM_SSO_ISSUER` 可以改；首个签名密钥改成 im-server 第一次启动时生成 |
 | 开放平台与统一认证 · OIDC 身份提供（授权入口） | sso.md | 实现 `/oauth2/authorize`；补上内部错误时的结果、参数的长度上限和 `code_challenge` 的长度，回跳地址原有的查询参数原样保留 |
+| 开放平台与统一认证 · OIDC 身份提供（统一登录页接口） | sso.md | 实现 `GET /api/v1/sso/requests/{req_id}`、`POST /api/v1/sso/login`；`sso_request_not_found` 补上用过了和回跳地址已去掉的情况；写明 `sso.login` 日志的结果值 |

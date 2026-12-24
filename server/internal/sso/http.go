@@ -5,14 +5,22 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/auth"
 	"im/server/internal/protocol"
+	"im/server/internal/ratelimit"
 )
 
 // Handler 是统一认证的 HTTP 层。
-type Handler struct{ svc *Service }
+type Handler struct {
+	svc *Service
+	rl  *ratelimit.Limiter
+}
 
 // NewHandler 返回 Handler。
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// SetLimiter 接上频率限制；不接时不限频。
+func (h *Handler) SetLimiter(rl *ratelimit.Limiter) { h.rl = rl }
 
 // Register 挂上路由，传给 httpapi.NewRouter。
 func (h *Handler) Register(r *gin.Engine) {
@@ -20,6 +28,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/oauth2/jwks", h.jwks)
 	r.GET("/oauth2/authorize", h.authorize)
 	r.POST("/oauth2/authorize", h.authorize)
+	r.GET("/api/v1/sso/requests/:req_id", h.requestInfo)
+	r.POST("/api/v1/sso/login", h.rl.ByIP(auth.LimitLogin), h.login) // 和登录聊天共用一个计数
 }
 
 func (h *Handler) discovery(c *gin.Context) {

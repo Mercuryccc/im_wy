@@ -1,5 +1,5 @@
 // Package sso 是统一认证（docs/api/sso.md）：接入系统用本系统的账号单点登录。
-// 已有 OIDC 的发现文档、验签公钥和授权入口，单点登录会话。
+// 已有 OIDC 的发现文档、验签公钥和授权入口，单点登录会话，统一登录页的接口。
 package sso
 
 import (
@@ -24,6 +24,7 @@ type Config struct {
 	Issuer   string
 	Sessions *Sessions
 	Apps     Apps
+	Accounts Accounts
 	KV       KV
 	Auditor  auth.Auditor
 	Now      func() time.Time // 可空
@@ -33,13 +34,21 @@ type Config struct {
 // Apps 提供接入系统的信息，由 open.Service 实现。
 type Apps interface {
 	ClientApp(ctx context.Context, appID string) (*protocol.OpenApp, error)
+	RegisteredApp(ctx context.Context, id int64) (*protocol.OpenApp, error)
 	CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error)
 	Touch(ctx context.Context, a *protocol.OpenApp, at time.Time)
+}
+
+// Accounts 校验工号和密码，由 auth.Service 实现。
+type Accounts interface {
+	VerifyLogin(ctx context.Context, username, password, ip string, then func(q *db.Queries, u auth.User) error) (auth.User, error)
 }
 
 // KV 是要用的 Redis 操作，由 kv.Client 实现。
 type KV interface {
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	Get(ctx context.Context, key string) (string, bool, error)
+	Del(ctx context.Context, keys ...string) error
 	PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error
 }
 

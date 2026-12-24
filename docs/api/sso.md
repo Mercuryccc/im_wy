@@ -1,6 +1,6 @@
 # 统一认证（OIDC、CAS、单点退出、统一登录页、工作台免密打开）
 
-**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
+**状态**：`GET /.well-known/openid-configuration`、`GET /oauth2/jwks`、`/oauth2/authorize` 和统一登录页的两个接口已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩（单点退出通知不真的发出），桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · OIDC 身份提供」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方：接入统一认证的内网系统；C 的「开放平台与统一认证 · 统一登录页与群机器人界面」（统一登录页接口）；A 的「工作台 · 工作台应用列表与免密打开」（免密打开地址）、C 的「工作台 · 工作台页」。
 
 - 依据：技术设计「统一认证」「应用与凭证」「工作台应用入口」「安全与审计」「数据模型」（apps、sso\_sessions；授权码和票据存 Redis）「网络与端口」（出站到单点退出地址），需求「开放平台与第三方对接 · 统一认证」「开放平台与第三方对接 · 工作台应用」「安全 · 第三方接入」，原型 Login（从接入系统跳转来的状态）、AdminDirSync、AdminApps、Workbench。
 - 接入系统在后台“应用与机器人”登记为勾选了“单点登录”的应用，统一认证的设置（会话时长、单点退出开关、免密打开开关、签名密钥）见 [http/apps.md](http/apps.md)。
@@ -462,7 +462,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `sso_request_not_found` | 404 | 请求不存在或已过期（10 分钟）。文案草拟：“登录请求已过期，请回到原系统重新登录。” |
+| `sso_request_not_found` | 404 | 请求不存在、已过期（10 分钟）、已经用它登录过，或回跳地址已从应用的登记里去掉。文案草拟：“登录请求已过期，请回到原系统重新登录。” |
 
 ### POST /api/v1/sso/login
 
@@ -572,6 +572,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 | `sso.session.cleanup` | 定时清理过期的单点登录会话（自动任务，`actor_role` 为 `system`） | 清理的会话数 |
 
 - 日志里不记密码、授权码、票据、令牌和 Cookie。
+- `sso.login` 的结果取 [http/apps.md](http/apps.md#get-apiv1adminssologins) 的 `result`；统一登录页返回的其他错误（`ip_not_allowed`、`registration_pending`、`registration_rejected`、`password_change_required`）直接写错误码。缺少字段、登录请求已过期时不写。
 - 系统管理员在后台“统一认证 · 最近登录”看最近 90 天的摘要（[http/apps.md](http/apps.md#get-apiv1adminssologins)）；完整记录在操作日志页查（[http/audit.md](http/audit.md)），也由系统管理员查看。
 
 ## 可调的默认值
