@@ -16,6 +16,7 @@ import BackupPage from './pages/ops/BackupPage.vue'
 import OverviewPage from './pages/overview/OverviewPage.vue'
 import OplogPage from './pages/oplog/OplogPage.vue'
 import AppsPage from './pages/open/AppsPage.vue'
+import SsoPage from './pages/open/SsoPage.vue'
 import UsersPage from './pages/org/UsersPage.vue'
 import DevicesPage from './pages/org/DevicesPage.vue'
 import SettingsPage from './pages/org/SettingsPage.vue'
@@ -42,10 +43,10 @@ export function createAdminRouter(): Router {
           { path: 'org/visibility', component: VisibilityPage, meta: { title: '通讯录可见性规则', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/devices', component: DevicesPage, meta: { title: '登录与终端管控', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/settings', component: SettingsPage, meta: { title: '消息与文件设置', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
-          { path: 'oplog', component: OplogPage, meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
+          { path: 'oplog', component: OplogPage, props: (to: { query: Record<string, unknown> }) => ({ action: to.query.action }), meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
           { path: 'ops/backup', component: BackupPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'open/apps', component: AppsPage, meta: { title: '应用与机器人', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
-          { path: 'open/sso', component: PlaceholderPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
+          { path: 'open/sso', component: SsoPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'ai/models', component: PlaceholderPage, meta: { title: '模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
           { path: 'ai/usage', component: PlaceholderPage, meta: { title: '用量与知识库', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
           // —— 示例页：C 交付，用全部公共组件 ——
