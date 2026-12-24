@@ -6,17 +6,31 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/auth"
+	"im/server/internal/file"
 	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
+type kbAudit []string
+
+func (a *kbAudit) Record(_ context.Context, e auth.AuditEntry) {
+	*a = append(*a, fmt.Sprint(e.Action, " ", e.ActorID, " ", e.Summary))
+}
+
 // adminAPI 返回调后台接口的函数：结果是状态码，200 时解析到 out，出错时返回错误码。
-func (e *kbEnv) adminAPI(t *testing.T) func(method, path, body string, out any) string {
+func (e *kbEnv) adminAPI(t *testing.T, log *kbAudit) func(method, path, body string, out any) string {
 	t.Helper()
+	reg := task.NewRegistry()
+	e.in.RegisterTasks(reg)
 	names := func(_ context.Context, ids []int64) (map[int64]string, error) {
 		out := map[int64]string{}
 		for _, id := range ids {
@@ -24,7 +38,7 @@ func (e *kbEnv) adminAPI(t *testing.T) func(method, path, body string, out any) 
 		}
 		return out, nil
 	}
-	k := &KBAdmin{DB: e.conn, Names: names}
+	k := &KBAdmin{DB: e.conn, Registry: reg, Names: names, Auditor: log, User: func(*gin.Context) auth.Principal { return auth.Principal{UserID: 9} }}
 	r := httpapi.NewRouter(k.Register)
 	return func(method, path, body string, out any) string {
 		t.Helper()
@@ -44,7 +58,7 @@ func (e *kbEnv) adminAPI(t *testing.T) func(method, path, body string, out any) 
 
 func TestKBAdminJobs(t *testing.T) {
 	e := newKBEnv(t)
-	call := e.adminAPI(t)
+	call := e.adminAPI(t, &kbAudit{})
 	at := func(minute int) time.Time { return t0.Add(time.Duration(minute) * time.Minute) }
 	b := e.blob(t, "x")
 	var ids []int64
@@ -98,5 +112,99 @@ func TestKBAdminJobs(t *testing.T) {
 	call("GET", "/jobs?status=failed", "", &resp)
 	if j := resp.Items[0]; j.FileID != e.fileOf(t, ids[4]) || j.Space != (protocol.AISpaceRef{ID: 7, Name: "空间7"}) || j.Error != "读不出文字" || !j.UpdatedAt.Equal(at(7)) {
 		t.Errorf("失败的 = %+v", j)
+	}
+}
+
+// 重试：没抽出文字的从抽取重来，写入出错的直接重写；指定文件时只重试这些。
+func TestKBAdminRetry(t *testing.T) {
+	e := newKBEnv(t)
+	log := &kbAudit{}
+	call := e.adminAPI(t, log)
+	broken, office, written := e.blob(t, "坏的"), e.blob(t, "没转成"), e.blob(t, "原文")
+	e.exec(t, "UPDATE blobs SET text_status = 'failed' WHERE id = ?", broken[:])
+	e.exec(t, "UPDATE blobs SET text_status = 'failed', preview_status = 'failed' WHERE id = ?", office[:])
+	a, b, c := e.entry(t, 7, "/", "坏的.pdf", &broken), e.entry(t, 7, "/", "没转成.docx", &office), e.entry(t, 7, "/", "写不进去.txt", &written)
+	e.entriesChanged(t, a, b, c)
+	e.setText(t, written, "写不进去")
+	e.es.reject = "写不进去"
+	_ = e.run(t)
+	for _, id := range []int64{a, b, c} {
+		if got := e.job(t, id); !strings.HasPrefix(got, "failed") {
+			t.Fatalf("%d = %q，应先失败", id, got)
+		}
+	}
+	e.es.reject = ""
+	var got protocol.AIKBQueuedResponse
+	if fail := call("POST", "/jobs/retry", fmt.Sprintf(`{"file_ids": [%d, 99999]}`, e.fileOf(t, c)), &got); fail != "" || got.Queued != 1 || e.job(t, c) != "pending  0" {
+		t.Errorf("重试一个 = %s %+v %s", fail, got, e.job(t, c))
+	}
+	if err := e.run(t); err != nil || e.job(t, c) != "done  1" || !strings.HasPrefix(e.job(t, a), "failed") {
+		t.Errorf("重试以后 = %v %s，%s", err, e.job(t, c), e.job(t, a))
+	}
+	if fail := call("POST", "/jobs/retry", "", &got); fail != "" || got.Queued != 2 || e.job(t, a) != "pending  0" {
+		t.Errorf("全部重试 = %s %+v", fail, got)
+	}
+	e.exec(t, "DELETE FROM outbox WHERE queue = 'file.text'")
+	if err := e.run(t); err != nil || e.job(t, a) != "pending  0" || len(e.take(t, "file.text")) != 1 {
+		t.Errorf("没抽出文字的要重新抽取：%v，%s", err, e.job(t, a))
+	}
+	var text, preview string
+	if err := e.conn.QueryRow("SELECT text_status, COALESCE(preview_status, 'unset') FROM blobs WHERE id = ?", office[:]).Scan(&text, &preview); err != nil || text != file.TextNone || preview != "unset" {
+		t.Errorf("没转成的 = %s %s，%v", text, preview, err)
+	}
+	e.exec(t, "UPDATE ai_index_jobs SET status = 'done'")
+	if fail := call("POST", "/jobs/retry", "{}", &got); fail != "" || got.Queued != 0 {
+		t.Errorf("没有失败的 = %s %+v", fail, got)
+	}
+	if fail := call("POST", "/jobs/retry", "[", &got); fail != "400 invalid_request" {
+		t.Errorf("请求体不对 = %s", fail)
+	}
+	if want := []string{"ai.kb.retry 9 重试知识库里失败的 1 个文件", "ai.kb.retry 9 重试知识库里失败的 2 个文件"}; !slices.Equal(*log, want) {
+		t.Errorf("操作日志 = %q", *log)
+	}
+}
+
+func TestKBAdminRebuild(t *testing.T) {
+	e := newKBEnv(t)
+	log := &kbAudit{}
+	call := e.adminAPI(t, log)
+	txt := e.blob(t, "txt")
+	a := e.entry(t, 7, "/", "a.txt", &txt)
+	e.setText(t, txt, "巡检安排")
+	gone := e.entry(t, 7, "/", "b.txt", &txt)
+	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", gone)
+	var got protocol.AIKBQueuedResponse
+	if fail := call("POST", "/rebuild", "", &got); fail != "" || got.Queued != 1 {
+		t.Fatalf("重建 = %s %+v", fail, got)
+	}
+	if fail := call("POST", "/rebuild", "", &got); fail != "409 conflict" {
+		t.Errorf("正在重建时 = %s", fail)
+	}
+	var st protocol.AIKBStats
+	if call("GET", "/stats", "", &st); !st.Rebuilding || st.RebuildStartedAt == nil {
+		t.Errorf("正在重建的统计 = %+v", st)
+	}
+	var kind, trigger string
+	var by int64
+	if err := e.conn.QueryRow("SELECT kind, `trigger`, operator_id FROM job_runs").Scan(&kind, &trigger, &by); err != nil || kind != "ai_kb_rebuild" || trigger != "manual" || by != 9 {
+		t.Errorf("运行记录 = %s %s %d，%v", kind, trigger, by, err)
+	}
+	e.x.grace = 0
+	if res, err := e.in.rebuildKB(context.Background(), nil); err != nil || res.Summary != "重建了 1 个文件" || res.Stats["new_index"] != "im-kb-all-r1" || e.job(t, a) != "done  1" {
+		t.Errorf("重建的结果 = %+v，%v", res, err)
+	}
+	e.exec(t, "UPDATE job_runs SET status = 'succeeded'")
+	st = protocol.AIKBStats{}
+	if call("GET", "/stats", "", &st); st.Rebuilding || st.RebuildStartedAt == nil || st.Done != 1 {
+		t.Errorf("重建完的统计 = %+v", st)
+	}
+	if want := []string{"ai.kb.rebuild 9 发起知识库全量重建，共 1 个文件"}; !slices.Equal(*log, want) {
+		t.Errorf("操作日志 = %q", *log)
+	}
+
+	// 没接 Elasticsearch：只能看
+	k := &KBAdmin{DB: e.conn, Registry: task.NewRegistry(), Auditor: log}
+	if err := k.ready(); err == nil {
+		t.Error("没接搜索服务时应不能重试、重建")
 	}
 }

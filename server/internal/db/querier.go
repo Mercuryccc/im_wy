@@ -200,6 +200,7 @@ type Querier interface {
 	// 任务进了死信，这次运行不会再有结果。
 	FailJobRun(ctx context.Context, arg FailJobRunParams) error
 	FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error
+	FailedIndexJobs(ctx context.Context) ([]FailedIndexJobsRow, error)
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
 	FileDays(ctx context.Context, toTime time.Time) ([]FileDaysRow, error)
@@ -320,6 +321,7 @@ type Querier interface {
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
 	// 对账：每天（UTC，按最后修改时间）应当进知识库的文件数，不含回收站里的。
 	KBDays(ctx context.Context, toTime time.Time) ([]KBDaysRow, error)
+	KBFileCount(ctx context.Context) (int64, error)
 	KBStates(ctx context.Context, arg KBStatesParams) ([]KBStatesRow, error)
 	// 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
 	KeepBlob(ctx context.Context, sha256 sql.NullString) error
@@ -581,6 +583,9 @@ type Querier interface {
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
 	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error
+	// 重试以前把没转成、没抽出来的退回到还没安排过；知识库任务看到时会补排。
+	RetryBlobTexts(ctx context.Context, ids []int64) error
+	RetryIndexJobs(ctx context.Context, arg RetryIndexJobsParams) (int64, error)
 	ReviewRegistration(ctx context.Context, arg ReviewRegistrationParams) error
 	// 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
 	RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsParams) (int64, error)

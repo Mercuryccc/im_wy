@@ -509,6 +509,7 @@ const (
 	MonitorJobSearchReconcile = "search_reconcile" // 搜索索引对账
 	MonitorJobSearchReindex   = "search_reindex"   // 搜索索引重建（imctl search reindex）
 	MonitorJobAuditVerify     = "audit_verify"     // 操作日志哈希链校验与每日锚定
+	MonitorJobAIKBRebuild     = "ai_kb_rebuild"    // AI 知识库全量重建，后台手动发起
 )
 
 // 任务的触发方式（MonitorJobRun.Trigger）。

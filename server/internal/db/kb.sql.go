@@ -32,6 +32,41 @@ func (q *Queries) DeleteIndexJob(ctx context.Context, entryID int64) error {
 	return err
 }
 
+const failedIndexJobs = `-- name: FailedIndexJobs :many
+SELECT j.entry_id, j.file_id FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE j.status = 'failed' AND e.trash_id IS NULL
+ORDER BY j.entry_id
+`
+
+type FailedIndexJobsRow struct {
+	EntryID int64
+	FileID  int64
+}
+
+func (q *Queries) FailedIndexJobs(ctx context.Context) ([]FailedIndexJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, failedIndexJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FailedIndexJobsRow
+	for rows.Next() {
+		var i FailedIndexJobsRow
+		if err := rows.Scan(&i.EntryID, &i.FileID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const indexJobCounts = `-- name: IndexJobCounts :many
 SELECT j.status, COUNT(*) AS n, CAST(SUM(j.chunks) AS SIGNED) AS chunks, CAST(MIN(j.queued_at) AS DATETIME(3)) AS oldest
 FROM ai_index_jobs j
@@ -157,6 +192,17 @@ func (q *Queries) KBDays(ctx context.Context, toTime time.Time) ([]KBDaysRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const kBFileCount = `-- name: KBFileCount :one
+SELECT COUNT(*) FROM space_entries WHERE is_dir = FALSE AND trash_id IS NULL
+`
+
+func (q *Queries) KBFileCount(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, kBFileCount)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const kBStates = `-- name: KBStates :many
@@ -325,6 +371,60 @@ func (q *Queries) QueueIndexJobs(ctx context.Context, arg QueueIndexJobsParams) 
 	}
 	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
+}
+
+const retryBlobTexts = `-- name: RetryBlobTexts :exec
+UPDATE blobs b
+JOIN files f ON f.blob_id = b.id
+JOIN ai_index_jobs j ON j.file_id = f.id
+SET b.text_status = 'none', b.preview_status = IF(b.preview_status = 'failed', NULL, b.preview_status)
+WHERE j.entry_id IN (/*SLICE:ids*/?) AND j.status = 'failed' AND (b.text_status = 'failed' OR b.text_status = 'none' AND b.preview_status = 'failed')
+`
+
+// 重试以前把没转成、没抽出来的退回到还没安排过；知识库任务看到时会补排。
+func (q *Queries) RetryBlobTexts(ctx context.Context, ids []int64) error {
+	query := retryBlobTexts
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
+	return err
+}
+
+const retryIndexJobs = `-- name: RetryIndexJobs :execrows
+UPDATE ai_index_jobs SET status = 'pending', error = '', queued_at = ?, updated_at = ?
+WHERE entry_id IN (/*SLICE:ids*/?) AND status = 'failed'
+`
+
+type RetryIndexJobsParams struct {
+	Now time.Time
+	Ids []int64
+}
+
+func (q *Queries) RetryIndexJobs(ctx context.Context, arg RetryIndexJobsParams) (int64, error) {
+	query := retryIndexJobs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Now)
+	queryParams = append(queryParams, arg.Now)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	result, err := q.db.ExecContext(ctx, query, queryParams...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const saveIndexJob = `-- name: SaveIndexJob :exec
