@@ -148,7 +148,7 @@ function msg(partial: Partial<StoredMessage> & { conv_id: number; seq: number; i
     sender_kind: 'user',
     sender_id: 17,
     kind: 'text',
-    hlc: String(1799430012000 + partial.seq!),
+    hlc: encodeHlc({ millis: 1799430012000 + partial.seq!, counter: 0 }),
     created_at: '2027-01-11T02:40:12.345Z',
     origin: 'online',
     ...partial,
@@ -259,7 +259,7 @@ describe('msg.push 与缺口补齐', () => {
   })
 
   it('缺口：seq 跳跃时自动补拉，提前到达的消息只入库一次', async () => {
-    const { engine, fake } = await startOpened((t, d) => {
+    const { engine, fake } = makeEngine((t, d) => {
       if (t === 'sync.msgs') {
         const after = (d!.after_seq as number) ?? 0
         // 真实服务端行为：after_seq=356 时会连 357、358（含提前到达的那条）一起返回
@@ -273,12 +273,13 @@ describe('msg.push 与缺口补齐', () => {
       if (t === 'conv.watch') return {}
       return {}
     })
-    const localMax = await engine.store.getLocalMaxSeq(1024)
-    const jumped = (localMax ?? 0) + 2 // 356 → 358：357 缺失
-    const id = uuid7()
-    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: jumped, id }) })
-    await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).filter((m) => m.id === id).length).toBe(1))
-    expect(await engine.store.getLocalMaxSeq(1024)).toBeGreaterThanOrEqual(jumped)
+    fake.setOnline()
+    engine.start()
+    await engine.openConversation(1024)
+    expect(await engine.store.getLocalMaxSeq(1024)).toBe(356)
+    fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: 358, id: 'early' }) }) // 357 缺失
+    await vi.waitFor(async () => expect(await engine.store.getLocalMaxSeq(1024)).toBe(358))
+    expect((await engine.store.listMessages(1024)).map((m) => m.seq)).toEqual([354, 355, 356, 357, 358])
   })
 
   it('重复推送（seq 不大于 local_max）丢弃', async () => {
@@ -476,6 +477,81 @@ describe('event.push', () => {
     expect((await engine.store.listMessages(1024)).length).toBeGreaterThan(0)
     fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2030-01-01T00:00:00.000Z', files_before: null } })
     await vi.waitFor(async () => expect((await engine.store.listMessages(1024)).length).toBe(0))
+  })
+
+  it('retention：会话上的最后一条过期了也清掉，没过期的、正在发送的留着；对账时服务端不给最后一条也清掉', async () => {
+    const old = '2024-01-01T00:00:00.000Z'
+    const at = (id: number, created_at: string, more: Partial<StoredConversation> = {}) =>
+      conv({ id, type: 'group', max_seq: 5, read_seq: 5, last_msg: msg({ conv_id: id, seq: 5, id: `m${id}`, created_at, content: { text: '正文' } }), ...more })
+    let items = [at(1, old), at(2, '2026-12-01T00:00:00.000Z'), at(3, old), at(4, old)]
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items } : t === 'msg.send' ? new Promise(() => {}) : t === 'sync.msgs' ? { items: [], has_more: false } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    const sending = await engine.sendMessage(3, 'text', { text: '在路上' })
+    const last = async (id: number) => ((await engine.getConversation(id))?.last_msg as StoredMessage | undefined)?.id
+    fake.push({ t: 'event.push', d: { kind: 'retention', messages_before: '2025-01-01T00:00:00.000Z', files_before: null } })
+    await vi.waitFor(async () => expect(await last(1)).toBeUndefined())
+    expect([await last(2), await last(3), await last(4)]).toEqual(['m2', sending, undefined])
+
+    // 清理时不在线，没收到 retention：对账的响应里没有最后一条
+    items = [2, 3].map((id) => conv({ id, type: 'group', max_seq: 5, read_seq: 5 }))
+    await engine.reconcile()
+    expect([await last(2), await last(3)]).toEqual([undefined, sending])
+    expect(JSON.stringify(await engine.listConversations())).not.toContain('正文')
+    // 响应比本机旧：不清
+    await engine.store.putConversation(at(2, old, { max_seq: 6 }))
+    await engine.putConversation(conv({ id: 2, max_seq: 5 }))
+    expect(await last(2)).toBe('m2')
+  })
+
+  it('card_updated：换掉卡片内容和会话列表的摘要，不动未读；本地没有、已撤回的不理', async () => {
+    const { engine, fake } = await startOpened()
+    const card = (id: string, seq: number, title: string) => msg({ conv_id: 1024, seq, id, sender_kind: 'app', sender_id: 7, kind: 'card', content: { title } })
+    const update = (id: string, title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: id, seq: 1, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    const title = async (id: string) => ((await engine.store.getMessage(1024, id))?.content as { title?: string } | undefined)?.title
+    const max = (await engine.store.getLocalMaxSeq(1024))!
+    fake.push({ t: 'msg.push', d: card('c1', max + 1, '告警') as unknown as Record<string, unknown> })
+    await vi.waitFor(async () => expect(await title('c1')).toBe('告警'))
+    const unread = (await engine.getConversation(1024))?.unread
+    update('c1', '已恢复')
+    update('nope', 'x')
+    await vi.waitFor(async () => expect(await title('c1')).toBe('已恢复'))
+    const conv = await engine.getConversation(1024)
+    expect([conv?.unread, ((conv?.last_msg as StoredMessage).content as { title: string }).title]).toEqual([unread, '已恢复'])
+    expect(await engine.store.getMessage(1024, 'nope')).toBeUndefined()
+
+    // 重新取：内容旧了的换掉；没变的不再通知界面；取的同时推来更新的，以推送为准
+    let notified = 0
+    engine.onMessages(() => notified++)
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '已恢复')]))
+    expect(notified).toBe(0)
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '已关闭')]))
+    expect([await title('c1'), notified]).toEqual(['已关闭', 1])
+    await engine.refreshCards(1024, async () => {
+      update('c1', '最新')
+      return [card('c1', max + 1, '旧的')]
+    })
+    await vi.waitFor(async () => expect(await title('c1')).toBe('最新'))
+    await engine.store.putMessage({ ...card('c1', max + 1, ''), content: undefined, recalled: { by: 7, at: '' } })
+    await engine.refreshCards(1024, () => Promise.resolve([card('c1', max + 1, '撤回了')]))
+    expect(await title('c1')).toBeUndefined()
+  })
+
+  it('card_updated：没打开过的会话，列表里的摘要也换；不凭空多出消息，撤回了的不换', async () => {
+    const { engine, fake } = await startOpened()
+    const last = async () => (await engine.getConversation(1024))?.last_msg as StoredMessage
+    const card = msg({ conv_id: 1024, seq: 99, id: 'c9', sender_kind: 'app', sender_id: 7, kind: 'card', content: { title: '待审批' } })
+    const update = (title: string) => fake.push({ t: 'event.push', d: { kind: 'card_updated', conv_id: 1024, msg_id: 'c9', seq: 99, content: { title }, updated_at: '2027-01-11T01:58:03.200Z' } })
+    await engine.store.putConversation({ id: 1024, last_msg: card })
+    const unread = (await engine.getConversation(1024))?.unread
+    update('已通过')
+    await vi.waitFor(async () => expect((await last()).content).toEqual({ title: '已通过' }))
+    expect(await engine.store.getMessage(1024, 'c9')).toBeUndefined()
+    expect((await engine.getConversation(1024))?.unread).toBe(unread)
+    await engine.store.putConversation({ id: 1024, last_msg: { ...card, content: undefined, recalled: { by: 7, at: '' } } })
+    await engine.refreshCards(1024, () => Promise.resolve([{ ...card, content: { title: '又变了' } }]))
+    expect((await last()).content).toBeUndefined()
   })
 
   it('stickers_changed：通知应用层重新取收藏表情，重复收到也只是再取一次', async () => {
@@ -692,6 +768,18 @@ describe('撤回', () => {
       expect(recalled?.recalled?.by).toBe(21)
       expect(recalled?.content).toBeUndefined()
     })
+  })
+})
+
+describe('内存存储', () => {
+  it('乱序写入、同一条重写改了时间，取出来仍按 (hlc, id) 排序且不重复', async () => {
+    const store = createMemorySyncStore(compareMessageOrder)
+    const put = (id: string, ms: number) => store.putMessage({ conv_id: 1, id, kind: 'text', hlc: (BigInt(ms) << 16n).toString() })
+    for (const [id, ms] of [['c', 3], ['a', 1], ['e', 5], ['b2', 2], ['b1', 2], ['d', 4]] as const) await put(id, ms)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['a', 'b1', 'b2', 'c', 'd', 'e'])
+    await put('a', 9)
+    await put('c', 3)
+    expect((await store.listMessages(1)).map((m) => m.id)).toEqual(['b1', 'b2', 'c', 'd', 'e', 'a'])
   })
 })
 
