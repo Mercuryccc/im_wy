@@ -173,6 +173,11 @@ func ssoCookie(c *gin.Context) string {
 }
 
 func (h *Handler) login(c *gin.Context) {
+	// 别的网站的页面发不出 JSON：不然能让人的浏览器登录成别人，连单点登录会话也换掉
+	if c.ContentType() != "application/json" {
+		h.fail(c, invalidRequest(map[string]string{"content_type": "must_be_json"}))
+		return
+	}
 	var req protocol.AuthLoginRequest
 	if !h.bindJSON(c, &req) {
 		return

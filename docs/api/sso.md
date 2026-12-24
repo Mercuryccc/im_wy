@@ -160,7 +160,10 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | `code_challenge_method` | 同上 | 只支持 `S256` |
 | `prompt` | 否 | `none`：没有会话时不显示登录页，直接回跳 `error=login_required`；`login`：即使有会话也要重新输入密码。其他值忽略 |
 | `max_age` | 否 | 秒；会话的登录时间早于它时要求重新输入密码 |
-| `login_hint` | 否 | 工号，统一登录页预先填进账号框 |
+| `login_hint` | 否 | 工号，统一登录页预先填进账号框；超过 32 个字符的忽略 |
+
+- 按来源 IP 限每分钟 60 次，和 `/cas/login` 共用一个计数；超过时直接返回 429（本系统的格式，带 `Retry-After`），不跳转。
+- `state`、`nonce` 各最多 1024 字节，其他参数最多 4096 字节；要暂存的内容合起来最多 8 KB。超过时按 `invalid_request` 跳回。
 
 处理结果：
 
@@ -170,7 +173,7 @@ id\_token 和退出令牌的验签公钥，含当前密钥和轮换后 24 小时
 | 应用已停用，或没有 `sso:login` 权限、协议不是 `oidc` | 302 到 `/login?sso_error=app_unavailable` |
 | `response_type` 不是 `code` | 302 到 `redirect_uri?error=unsupported_response_type&state=…` |
 | `scope` 不含 `openid` | 302 到 `redirect_uri?error=invalid_scope&state=…` |
-| 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、`code_challenge` 不是 43 个字符、`max_age` 不是非负整数、参数重复或超过 4096 字节） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
+| 其他参数不对（没有后端的系统没带 PKCE、`code_challenge_method` 不是 `S256`、`code_challenge` 不是 43 个字符、`max_age` 不是非负整数、参数重复或太长） | 302 到 `redirect_uri?error=invalid_request&error_description=…&state=…` |
 | `prompt=none` 且没有有效会话 | 302 到 `redirect_uri?error=login_required&state=…` |
 | `prompt=none` 且不在可登录范围 | 302 到 `redirect_uri?error=access_denied&state=…` |
 | 有有效会话、在范围内、不要求重新登录 | 签发授权码，302 到 `redirect_uri?code=…&state=…` |
@@ -451,7 +454,7 @@ JWT，RS256 签名，头部 `kid` 指向 JWKS 里的密钥。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `status` | string | `login_required`：要输入工号和密码；`access_denied`：当前会话的账号不在该系统的可登录范围 |
+| `status` | string | `login_required`：要输入工号和密码；`access_denied`：当前会话的账号不在该系统的可登录范围。接入系统要求重新登录时（`prompt=login`、超过 `max_age`、CAS 的 `renew=true`）总是 `login_required`，可以换一个账号 |
 | `app.id` | number | 接入系统的应用 ID |
 | `app.name` | string | 接入系统名称，如“单点登录测试系统” |
 | `app.icon_url` | string | 图标地址，没有时不出现 |

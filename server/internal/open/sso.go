@@ -85,16 +85,17 @@ func (s *Service) SecretOK(ctx context.Context, appID, secret string) (bool, err
 	return s.secretOK(appID, secret, r)
 }
 
-// CanSignIn 报告这个人在不在应用的可登录范围（也就是可见范围）里。系统内置管理员没有部门，范围是全部人员时才在。
-func (s *Service) CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error) {
+// SignInScope 返回判断一个人在不在应用的可登录范围（也就是可见范围）里的函数。系统内置管理员没有部门，范围是全部人员时才在。
+// 读组织数据要用一条连接，所以要在开事务以前取，事务里只用来判断。
+func (s *Service) SignInScope(ctx context.Context, a *protocol.OpenApp) (func(userID int64) bool, error) {
 	if a.VisibleScope.All {
-		return true, nil
+		return func(int64) bool { return true }, nil
 	}
 	snap, err := s.Org.Snapshot(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return inScope(snap, &a.VisibleScope, userID), nil
+	return func(userID int64) bool { return inScope(snap, &a.VisibleScope, userID) }, nil
 }
 
 // PublicOrigin 报告 origin（浏览器的 Origin 请求头）是不是某个启用中的 OIDC 公开客户端的来源，也就是它登记的回跳地址所在的网站。
