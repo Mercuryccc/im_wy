@@ -47,7 +47,7 @@ import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfe
 
 export type View = 'messages' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
-export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id) })
+export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id), nameOf: (id) => nameOf(id) })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
 messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
 const POLICY_KEY = 'files.policy'

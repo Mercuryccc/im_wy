@@ -28,6 +28,7 @@ import type {
   SyncStore,
 } from './store-adapter'
 import { createMemorySyncStore } from './store-adapter'
+import { PROFILE_FIELDS, systemEventPatch } from './system-event'
 
 export interface SyncEngineOptions {
   client: ImClient
@@ -37,6 +38,8 @@ export interface SyncEngineOptions {
   hlc?: HlcClock
   /** 未消息会话详情时取会话对象（GET /api/v1/convs/{id}），由应用层提供。 */
   fetchConversation?: (convId: number) => Promise<StoredConversation>
+  /** 通讯录里的姓名：群公告的修改人在事件里只有 ID。 */
+  nameOf?: (userId: number) => string | undefined
   /** 测试注入。 */
   random?: () => number
   now?: () => number
@@ -224,6 +227,8 @@ export class SyncEngine {
   private reconciledAt = 0
   /** 本次登录期间撤回、而本机当时没有原消息的（消息 ID → 撤回标记）：之后才取回来的那份可能还带着原文。 */
   private readonly recalledAhead = new Map<string, StoredMessage['recalled']>()
+  /** 各会话的资料已经用到哪条系统消息：比它旧的会话对象晚到时，不能把资料改回去。 */
+  private readonly profiledTo = new Map<number, number>()
   /** 拉取中的会话（防止重复补拉）：后来的等同一次的结果，那次失败它也失败。断线后不再算数。 */
   private readonly filling = new Map<number, Promise<void>>()
   /** 缺口期间提前到达的消息。 */
@@ -351,6 +356,7 @@ export class SyncEngine {
     this.early.clear()
     this.cardPushes.clear()
     this.recalledAhead.clear()
+    this.profiledTo.clear()
     this.countedTo.clear()
     this.countedHere.clear()
     this.pendingMarks.clear()
@@ -827,6 +833,8 @@ export class SyncEngine {
         next.max_seq = local.max_seq
         next.last_msg = local.last_msg
         if ((local.mention_seq ?? 0) > conv.max_seq) next.mention_seq = local.mention_seq
+        // 它读出之后又改了群名、开关了禁言：资料也不能退回去
+        if (conv.max_seq < (this.profiledTo.get(conv.id) ?? 0)) for (const k of PROFILE_FIELDS) Object.assign(next, { [k]: local[k] })
       } else if (!conv.last_msg) {
         // 消息都过了保留期：写明没有，不然按字段合并会留着本机的旧正文。本人正在发、没发出去的（没有序号）仍要显示
         const unsent = local?.last_msg as StoredMessage | undefined
@@ -897,6 +905,13 @@ export class SyncEngine {
         // 只按时间比，不看序号：补传的序号大、时间早，几次补拉重叠时入库的先后也不按序号
         const last = lastMessageOf(conv)
         if (!last || last.id === msg.id || compareMessageOrder(last, msg) < 0) update.last_msg = msg
+        // 会话对象已经算到它的不用：拉到的历史里的事件比现在的资料旧
+        const profile = msg.kind === 'system' && msg.seq > conv.max_seq ? systemEventPatch(conv, msg, this.myId, this.options.nameOf) : undefined
+        if (profile) {
+          Object.assign(update, profile)
+          this.profiledTo.set(conv.id, msg.seq)
+          if (profile.status === 'active') void this.refetchConversation(conv.id)
+        }
         const mine = msg.sender_kind === 'user' && msg.sender_id === this.myId
         const isSystem = msg.sender_kind === 'system'
         const hidden = conv.hidden_seq !== undefined && update.max_seq! <= conv.hidden_seq
@@ -917,6 +932,13 @@ export class SyncEngine {
       }
     }
     out.msgs(msg.conv_id)
+  }
+
+  /** 又被加回群里：能看到的起点变了，重取会话。没取到就等下次对账。 */
+  private async refetchConversation(convId: number): Promise<void> {
+    const gen = this.gen
+    const conv = await this.options.fetchConversation?.(convId).catch(() => undefined)
+    if (conv && gen === this.gen) await this.putConversation(conv)
   }
 
   private countedFrom(conv: StoredConversation): number {
