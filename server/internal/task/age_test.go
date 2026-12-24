@@ -33,9 +33,10 @@ func TestAges(t *testing.T) {
 	m := &Meter{KV: kv}
 	var p progress
 	const name = "im.a"
+	consumers := 1
 	look := func(what string, at time.Duration, ready int64, outbox map[string]time.Time, wait, unfinished time.Duration, unacked int64) {
 		t.Helper()
-		got, err := m.ages(context.Background(), []protocol.MonitorQueue{{Name: name, Ready: ready}}, outbox, t0.Add(at))
+		got, err := m.ages(context.Background(), []protocol.MonitorQueue{{Name: name, Ready: ready, Consumers: consumers}}, outbox, t0.Add(at))
 		if err != nil || got[0].OldestSeconds != int64(wait/time.Second) || got[0].Unfinished != unfinished || got[0].Unacked != unacked {
 			t.Errorf("%s = %+v %v，应为等待 %v、没做完 %v、手上 %d 个", what, got, err, wait, unfinished, unacked)
 		}
@@ -56,12 +57,22 @@ func TestAges(t *testing.T) {
 	look("空了", 12*time.Minute, 0, nil, 0, 0, 0)
 	look("空过之后又来的", 13*time.Minute, 1, nil, time.Minute, time.Minute, 0)
 
-	done := p.begin(name, task(12*time.Minute+30*time.Second), task(12*time.Minute+40*time.Second), retried(0))
+	batch := []*hand{p.take(name, task(12*time.Minute+30*time.Second)), p.take(name, task(12*time.Minute+40*time.Second)), p.take(name, retried(0))}
+	p.start(batch...)
 	report(14 * time.Minute)
 	look("取走一批后还有在等的", 14*time.Minute, 1, nil, 80*time.Second, 90*time.Second, 3)
 	look("手上的做了很久，后面没有新的", 14*time.Minute+20*time.Second, 0, nil, 0, 110*time.Second, 3)
+	next := p.take(name, task(14*time.Minute+10*time.Second))
+	report(14*time.Minute + 20*time.Second)
+	look("又取到一个，还没开始", 14*time.Minute+20*time.Second, 0, nil, 10*time.Second, 110*time.Second, 4)
+	p.start(next)
+	report(17 * time.Minute)
+	consumers = 0
+	look("做得太久被退回队列的，不算在等", 17*time.Minute, 4, nil, 0, 270*time.Second, 4)
+	look("后面还有别的在等", 17*time.Minute+10*time.Second, 5, nil, 10*time.Second, 280*time.Second, 4)
+	consumers = 1
 	look("im-worker 停了", 20*time.Minute, 0, nil, 0, 0, 0)
-	done()
+	p.done(append(batch, next)...)
 	report(21 * time.Minute)
 	look("做完了", 21*time.Minute, 0, map[string]time.Time{"im.b": t0}, 0, 0, 0)
 	look("还没投递的", 22*time.Minute, 0, map[string]time.Time{name: t0.Add(20 * time.Minute)}, 0, 2*time.Minute, 0)

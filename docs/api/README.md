@@ -400,3 +400,4 @@
 | 安全加固（日志脱敏复查） | README.md | 复查全部服务日志：RabbitMQ 地址写错时不再把地址里的密码写进日志；接口没有变化 |
 | 审查修正（开放平台、登录、操作日志） | http/apps.md、http/notices.md、http/auth.md、http/audit.md | 公告卡片的消息 ID 加上随机部分，被占用时换一个再发；应用图标的版本号只增不减；刷新接口出内部错误时不清除 `im_rt`；查出断裂但锚点写不进文件的校验记录按 `broken` 返回；字段没有变化 |
 | 审查修正（保留期清理） | http/monitor.md、http/convs.md、http/files.md | 清理中途停下时索引照样清、数量不漏记；`retention` 的截止时间取历次最晚的；运行记录的 `stats` 新增 `messages_cleared_before`、`files_cleared_before`；`mention_seq` 所指的消息已过保留期时不出现；回收文件内容的 24 小时从再次没有人引用时重新算 |
+| 审查修正（任务队列） | http/monitor.md | 死信的 `queue` 总是工作队列；重新投递跳过已经不用的队列；`task.job` 进死信时运行记录改为 `failed`；`unacked`、`oldest_seconds` 算上已取到、还没开始的；做得太久被退回队列的不算在等 |

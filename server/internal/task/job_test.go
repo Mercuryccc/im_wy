@@ -218,7 +218,7 @@ func TestDailyCleanup(t *testing.T) {
 		handled time.Time
 	}{{"discarded", old(31)}, {"requeued", old(29)}, {"pending", time.Time{}}} {
 		id := NewID()
-		if err := q.InsertDeadTask(ctx, db.InsertDeadTaskParams{Queue: "q", TaskKind: "k", TaskID: id[:], Payload: []byte("{}"),
+		if _, err := q.InsertDeadTask(ctx, db.InsertDeadTaskParams{Queue: "q", TaskKind: "k", TaskID: id[:], Payload: []byte("{}"),
 			Attempts: 5, FirstFailedAt: old(60), DeadAt: old(60)}); err != nil {
 			t.Fatal(i, err)
 		}

@@ -58,7 +58,7 @@ func (s *Service) DeadTasks(ctx context.Context, q protocol.MonitorDeadTaskListR
 // Requeue 把死信按原来的任务重新投递。
 func (s *Service) Requeue(ctx context.Context, a Actor, req protocol.MonitorDeadTaskActionRequest) (any, error) {
 	return s.handleDead(ctx, a, req, "admin.dead_task.requeue", "重新投递死信", func(act task.DeadAction) (int, int, error) {
-		return task.Requeue(ctx, s.DB, s.Topology, act, a.UserID, s.Now())
+		return task.Requeue(ctx, s.DB, s.Topology, s.Registry, act, a.UserID, s.Now())
 	})
 }
 
@@ -95,7 +95,9 @@ func (s *Service) handleDead(ctx context.Context, a Actor, req protocol.MonitorD
 			failed = err
 			break
 		}
-		resp.Done, resp.Skipped = resp.Done+done, resp.Skipped+skipped
+		if resp.Done, resp.Skipped = resp.Done+done, resp.Skipped+skipped; done == 0 {
+			break // 剩下的都处理不了，再来也一样
+		}
 	}
 	if resp.Done > 0 || failed == nil { // 中途出错时，前面几批已经生效，照样记日志
 		detail["done"], detail["skipped"] = resp.Done, resp.Skipped

@@ -19,6 +19,7 @@ const (
 	publishPoll    = time.Second      // 没人 Kick 时多久查一次 outbox
 	confirmTimeout = 10 * time.Second // 等发布确认的最长时间
 	maxBackoff     = 30 * time.Second // RabbitMQ 或 MySQL 不可用时重试间隔的上限
+	refusedRetry   = time.Minute      // 建不了的队列隔多久再试
 )
 
 // Publisher 是投递协程：把 outbox 里的任务发布到 RabbitMQ，收到发布确认后删除。im-server 和 im-worker 各跑一个，
@@ -34,6 +35,7 @@ type Publisher struct {
 	ch       *amqp.Channel
 	returns  chan amqp.Return
 	declared map[string]bool
+	refused  map[string]time.Time // 建不了的队列，到这个时间再试；之前跳过它的任务
 }
 
 // NewPublisher 返回投递协程，用 Run 启动。
@@ -41,7 +43,7 @@ func NewPublisher(sqlDB *sql.DB, conn *mq.Conn, topo Topology, log *slog.Logger)
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Publisher{db: sqlDB, conn: conn, topo: topo, log: log, kick: make(chan struct{}, 1)}
+	return &Publisher{db: sqlDB, conn: conn, topo: topo, log: log, kick: make(chan struct{}, 1), refused: map[string]time.Time{}}
 }
 
 // Kick 让投递协程马上查一次 outbox；业务事务提交后调用。不阻塞。
@@ -123,6 +125,25 @@ func (p *Publisher) closeChannel() {
 	}
 }
 
+// skip 是现在要跳过的队列，至少有一项（见 LockOutboxBatch）。
+func (p *Publisher) skip(now time.Time) []string {
+	out := []string{""}
+	for q, until := range p.refused {
+		if now.Before(until) {
+			out = append(out, q)
+		} else {
+			delete(p.refused, q)
+		}
+	}
+	return out
+}
+
+// declareRefused 报告 err 是不是 RabbitMQ 不让建这个队列（例如已有同名队列、参数不同），而不是连接出了问题。
+func declareRefused(err error) bool {
+	var e *amqp.Error
+	return errors.As(err, &e) && (e.Code == amqp.PreconditionFailed || e.Code == amqp.ResourceLocked || e.Code == amqp.AccessRefused)
+}
+
 // publishPending 投递一批，返回投递成功（已确认并删除）的条数。
 func (p *Publisher) publishPending(ctx context.Context) (int, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
@@ -131,7 +152,7 @@ func (p *Publisher) publishPending(ctx context.Context) (int, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
-	rows, err := q.LockOutboxBatch(ctx, publishBatch)
+	rows, err := q.LockOutboxBatch(ctx, db.LockOutboxBatchParams{Skip: p.skip(time.Now()), Limit: publishBatch})
 	if err != nil {
 		return 0, fmt.Errorf("读 outbox：%w", err)
 	}
@@ -142,15 +163,25 @@ func (p *Publisher) publishPending(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	confirms := make([]*amqp.DeferredConfirmation, len(rows))
-	for i, r := range rows {
-		if !p.declared[r.Queue] {
-			if err := p.topo.DeclareQueue(ch, r.Queue); err != nil {
-				p.closeChannel()
+	for _, r := range rows { // 都建好再发布：建不了时 RabbitMQ 会关掉通道，已经发布的就等不到确认了
+		if p.declared[r.Queue] {
+			continue
+		}
+		if err := p.topo.DeclareQueue(ch, r.Queue); err != nil {
+			p.closeChannel()
+			if !declareRefused(err) {
 				return 0, err
 			}
-			p.declared[r.Queue] = true
+			// 只跳过这个队列的任务，别的照常投递
+			p.log.Error("建不了队列，先跳过它的任务", "queue", p.topo.Queue(r.Queue), "err", err, "retry_in", refusedRetry.String())
+			p.refused[r.Queue] = time.Now().Add(refusedRetry)
+			p.Kick()
+			return 0, nil
 		}
+		p.declared[r.Queue] = true
+	}
+	confirms := make([]*amqp.DeferredConfirmation, len(rows))
+	for i, r := range rows {
 		id, err := idFromBytes(r.TaskID)
 		if err != nil {
 			return 0, fmt.Errorf("outbox %d：%w", r.ID, err)

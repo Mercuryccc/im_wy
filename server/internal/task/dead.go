@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +52,8 @@ func (w *Worker) consumeDead(ctx context.Context) error {
 	}
 }
 
-// storeDead 写一条死信记录；同一条死信消息重复送达时按 (task_id, dead_at) 忽略。
+// storeDead 写一条死信记录；同一条死信消息重复送达时按 (task_id, dead_at) 忽略。定时任务的运行记录同时改为失败：
+// 留着“正在运行”的话，再也发起不了同一种任务。
 func (w *Worker) storeDead(ctx context.Context, d amqp.Delivery) error {
 	now := w.now().UTC()
 	id, err := ParseID(d.MessageId)
@@ -63,8 +65,8 @@ func (w *Worker) storeDead(ctx context.Context, d amqp.Delivery) error {
 	deadAt, ok := headerTime(d.Headers, headerDeadAt)
 	if !ok {
 		// 不是消费者转来的：RabbitMQ 因投递次数超限把它从工作队列转了过来。
-		q, at := firstDeath(d.Headers)
-		queue, deadAt = q, at
+		q, at := lastDeath(d.Headers)
+		queue, deadAt = w.topo.WorkQueue(q), at
 		if deadAt.IsZero() {
 			deadAt = now
 		}
@@ -78,7 +80,13 @@ func (w *Worker) storeDead(ctx context.Context, d amqp.Delivery) error {
 	if !json.Valid(payload) {
 		payload, _ = json.Marshal(string(d.Body))
 	}
-	return db.New(w.db).InsertDeadTask(ctx, db.InsertDeadTaskParams{
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	dbq := db.New(tx)
+	n, err := dbq.InsertDeadTask(ctx, db.InsertDeadTaskParams{
 		Queue:         queue,
 		TaskKind:      truncate(d.Type, 64),
 		TaskID:        id[:],
@@ -89,23 +97,46 @@ func (w *Worker) storeDead(ctx context.Context, d amqp.Delivery) error {
 		FirstFailedAt: first,
 		DeadAt:        deadAt,
 	})
-}
-
-// firstDeath 读 RabbitMQ 转进死信时加的 x-death 头：原队列和时间（秒）。
-func firstDeath(h amqp.Table) (string, time.Time) {
-	queue, _ := h["x-first-death-queue"].(string)
-	deaths, _ := h["x-death"].([]any)
-	if len(deaths) > 0 {
-		if t, ok := deaths[0].(amqp.Table); ok {
-			if queue == "" {
-				queue, _ = t["queue"].(string)
-			}
-			if at, ok := t["time"].(time.Time); ok {
-				return queue, at.UTC()
-			}
+	if err != nil {
+		return err
+	}
+	if run, ok := jobRunOf(d.Type, payload); ok && n > 0 {
+		if err := dbq.FailJobRun(ctx, db.FailJobRunParams{FinishedAt: sql.NullTime{Time: deadAt, Valid: true}, Error: truncate(lastError, 1000), ID: run}); err != nil {
+			return err
 		}
 	}
-	return queue, time.Time{}
+	return tx.Commit()
+}
+
+// jobRunOf 返回 task.job 任务的运行记录 ID；别的任务为 false。
+func jobRunOf(kind string, payload []byte) (int64, bool) {
+	var p jobPayload
+	if kind != JobKind.Name || json.Unmarshal(payload, &p) != nil {
+		return 0, false
+	}
+	return p.RunID, true
+}
+
+// lastDeath 读 RabbitMQ 转进死信时加的 x-death 头：因投递次数超限从哪个队列转来的，和时间（秒）。
+// 不能用 x-first-death-queue：先失败过、在重试队列里过期回来的任务，那里记的是重试队列。
+func lastDeath(h amqp.Table) (queue string, at time.Time) {
+	deaths, _ := h["x-death"].([]any)
+	for i, v := range deaths { // 最近的在前
+		t, _ := v.(amqp.Table)
+		reason, _ := t["reason"].(string)
+		if i > 0 && reason != "delivery_limit" {
+			continue
+		}
+		queue, _ = t["queue"].(string)
+		at, _ = t["time"].(time.Time)
+		if reason == "delivery_limit" {
+			break
+		}
+	}
+	if queue == "" {
+		queue, _ = h["x-last-death-queue"].(string)
+	}
+	return queue, at.UTC()
 }
 
 // DeadAction 选出要处理的死信：IDs 和 Queue 二选一（docs/api/http/monitor.md「POST /api/v1/admin/dead-tasks/requeue」）。
@@ -120,19 +151,24 @@ const MaxDeadAction = 500
 // ErrInvalidDeadAction 是 IDs 和 Queue 都给了或都没给，或 IDs 超过 MaxDeadAction 个。
 var ErrInvalidDeadAction = errors.New("ids 和 queue 必须二选一，ids 最多 500 个")
 
-// Requeue 把选中的待处理死信按原任务 ID 重新投递到原队列，重试次数清零，标记为已重新投递；不是待处理的跳过。
+// Requeue 把选中的待处理死信按原任务 ID 重新投递到原队列，重试次数清零，标记为已重新投递；不是待处理的、原队列没有在 reg 登记的跳过。
 // 在一个事务里完成；返回处理和跳过的条数。提交后调 Publisher.Kick 可以马上投递。
-func Requeue(ctx context.Context, sqlDB *sql.DB, topo Topology, a DeadAction, operatorID int64, now time.Time) (done, skipped int, err error) {
-	return handleDead(ctx, sqlDB, a, protocol.MonitorDeadRequeued, operatorID, now, func(tx *sql.Tx, r deadRow) error {
+func Requeue(ctx context.Context, sqlDB *sql.DB, topo Topology, reg *Registry, a DeadAction, operatorID int64, now time.Time) (done, skipped int, err error) {
+	return handleDead(ctx, sqlDB, a, protocol.MonitorDeadRequeued, operatorID, now, func(tx *sql.Tx, r deadRow) (bool, error) {
+		queue, ok := strings.CutPrefix(topo.WorkQueue(r.Queue), topo.Prefix)
+		if !ok || !slices.ContainsFunc(reg.Queues(), func(q QueueConfig) bool { return q.Name == queue }) {
+			return false, nil
+		}
 		id, err := idFromBytes(r.TaskID)
 		if err != nil {
-			return err
+			return false, err
 		}
-		short, ok := strings.CutPrefix(r.Queue, topo.Prefix)
-		if !ok || short == "" {
-			return fmt.Errorf("死信 %d 的队列 %q 不是本系统的队列", r.ID, r.Queue)
+		if run, ok := jobRunOf(r.TaskKind, r.Payload); ok {
+			if err := db.New(tx).ReopenJobRun(ctx, run); err != nil {
+				return false, err
+			}
 		}
-		return enqueueID(ctx, tx, id, Kind{Name: r.TaskKind, Queue: short}, r.Payload, now)
+		return true, enqueueID(ctx, tx, id, Kind{Name: r.TaskKind, Queue: queue}, r.Payload, now)
 	})
 }
 
@@ -150,8 +186,9 @@ type deadRow struct {
 	Status   string
 }
 
+// handleDead 在一个事务里处理选中的死信：each 处理一条，返回 false 是跳过它；为空时只标记。
 func handleDead(ctx context.Context, sqlDB *sql.DB, a DeadAction, status string, operatorID int64, now time.Time,
-	each func(tx *sql.Tx, r deadRow) error) (done, skipped int, err error) {
+	each func(tx *sql.Tx, r deadRow) (bool, error)) (done, skipped int, err error) {
 	if (len(a.IDs) == 0) == (a.Queue == "") || len(a.IDs) > MaxDeadAction {
 		return 0, 0, ErrInvalidDeadAction
 	}
@@ -187,8 +224,11 @@ func handleDead(ctx context.Context, sqlDB *sql.DB, a DeadAction, status string,
 			continue
 		}
 		if each != nil {
-			if err := each(tx, r); err != nil {
+			if ok, err := each(tx, r); err != nil {
 				return 0, 0, err
+			} else if !ok {
+				skipped++
+				continue
 			}
 		}
 		ids = append(ids, r.ID)

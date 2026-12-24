@@ -101,10 +101,14 @@ func (w *Worker) consume(ctx context.Context, q QueueConfig) error {
 
 	var stopping atomic.Bool
 	var wg sync.WaitGroup
+	var hands <-chan *hand
+	if q.batch != nil {
+		hands = w.received(q, deliveries, prefetch)
+	}
 	for range q.Concurrency {
 		wg.Go(func() {
 			if q.batch != nil {
-				w.batches(ctx, ch, q, deliveries, &stopping)
+				w.batches(ctx, ch, q, hands, &stopping)
 				return
 			}
 			for d := range deliveries {
@@ -112,9 +116,10 @@ func (w *Worker) consume(ctx context.Context, q QueueConfig) error {
 					_ = d.Nack(false, true) // 还没开始的退回队列
 					continue
 				}
-				done := w.progress.begin(w.topo.Queue(q.Name), d)
+				h := w.progress.take(w.topo.Queue(q.Name), d)
+				w.progress.start(h)
 				w.process(ctx, ch, q, d)
-				done()
+				w.progress.done(h)
 			}
 		})
 	}

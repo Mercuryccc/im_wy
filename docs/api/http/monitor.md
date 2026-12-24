@@ -97,7 +97,7 @@
   - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
   - `last_backup`、`cluster` 由「后台概览与集群备份页面」接上，在那之前是 null 和 `reported: false`。
-- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的，看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。不用 RabbitMQ 管理接口。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，5 秒后按统计不了处理。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
@@ -242,7 +242,8 @@
 - 死信消费者（「即时通讯 · Redis 与异步任务框架」）把死信队列里的任务转存到 MySQL 的死信表 `dead_tasks`（见「数据存放」），后台从表里读，避免反复从 RabbitMQ 取。
 - 重新投递：把原任务（同一个任务 ID）发回原队列，重试次数清零；消费者按任务 ID 幂等，重复投递不会重复生效。
 - 放弃：只标记，不再处理。已处理的死信记录保留 30 天。
-- 实现说明（「即时通讯 · Redis 与异步任务框架」）：死信消费者、重新投递和放弃的服务端函数在 `server/internal/task`（`dead.go`），下面三个接口在 `server/internal/monitor`。进死信时 `attempts` 为 5（1 次加 4 次重试）；任务内容不合法等不可重试的错误第一次就进死信（`attempts` 为 1）；同一条消息被取走 20 次都没处理完（消费者反复中途退出）时由 RabbitMQ 转进死信，`last_error` 说明这个原因。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」）：死信消费者、重新投递和放弃的服务端函数在 `server/internal/task`（`dead.go`），下面三个接口在 `server/internal/monitor`。进死信时 `attempts` 为 5（1 次加 4 次重试）；任务内容不合法等不可重试的错误第一次就进死信（`attempts` 为 1）；同一条消息被取走 20 次都没处理完（消费者反复中途退出）时由 RabbitMQ 转进死信，`last_error` 说明这个原因，`queue` 是工作队列，不是中间经过的延迟重试队列。`task.job` 进死信时，对应的运行记录改为 `failed`；重新投递时改回 `running`。
+- 某个队列建不了时（已有同名队列、参数不同），只有它的任务留在 outbox，每分钟再试一次，别的照常投递。
 
 ### 死信对象
 
@@ -272,7 +273,7 @@
 
 请求：`{"ids": [301, 302]}` 或 `{"queue": "im.search.index"}`（该队列全部待处理的），二选一；`ids` 最多 500 个。
 
-响应 200：`{"done": 2, "skipped": 0}`；不是 `pending` 的、不存在的跳过。按队列处理时每 500 条一个事务，中途出错的已处理的部分有效，再点一次接着处理。错误：`invalid_request`（两项都给或都没给）。
+响应 200：`{"done": 2, "skipped": 0}`；不是 `pending` 的、不存在的、原队列已经不用了的跳过。按队列处理时每 500 条一个事务，中途出错的已处理的部分有效，再点一次接着处理。错误：`invalid_request`（两项都给或都没给）。
 
 ### POST /api/v1/admin/dead-tasks/discard
 

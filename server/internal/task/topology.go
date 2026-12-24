@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -36,6 +37,16 @@ func (t Topology) Queue(queue string) string { return t.Prefix + queue }
 // RetryQueue 返回第 level 级（从 0 起）延迟重试队列的完整名字。
 func (t Topology) RetryQueue(queue string, level int) string {
 	return t.Queue(queue) + ".retry." + delayLabel(t.Delays[level])
+}
+
+// WorkQueue 返回队列 name（完整名字）所属的工作队列：延迟重试队列换成它的工作队列，其他原样返回。
+func (t Topology) WorkQueue(name string) string {
+	for _, d := range t.Delays {
+		if q, ok := strings.CutSuffix(name, ".retry."+delayLabel(d)); ok {
+			return q
+		}
+	}
+	return name
 }
 
 // DeadQueue 返回死信队列的完整名字。
