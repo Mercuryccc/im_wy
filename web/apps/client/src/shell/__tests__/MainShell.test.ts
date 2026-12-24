@@ -4,7 +4,9 @@ import { nextTick, ref } from 'vue'
 import ChatPane from '../../chat/ChatPane.vue'
 import { im } from '../../client'
 import ConversationList from '../../conversations/ConversationList.vue'
+import { aiStatus } from '../../im/ai'
 import { activeConvId, dissolveGroup, view } from '../../im/session'
+import { closePreview, openPreview } from '../../preview/state'
 import MainShell from '../MainShell.vue'
 import { member, track, useFakeLayout } from '../../test/support'
 
@@ -39,8 +41,8 @@ const RobotPanel = {
 }
 
 /** 只留外壳、群设置抽屉和确认弹窗，其余的子组件换成空壳。 */
-function open() {
-  return track(mount(MainShell, { shallow: true, global: { stubs: { GroupSettingsDrawer: false, ImDialog: false, RobotPanel } }, attachTo: document.body }))
+function open(stubs = {}) {
+  return track(mount(MainShell, { shallow: true, global: { stubs: { GroupSettingsDrawer: false, ImDialog: false, RobotPanel, ...stubs } }, attachTo: document.body }))
 }
 
 type Wrapper = ReturnType<typeof open>
@@ -157,4 +159,26 @@ describe('群设置抽屉', () => {
     await flushPromises()
     expect([w.find('#gs-title').exists(), w.get('.mdl').text()]).toEqual([true, expect.stringContaining('还没有复制')])
   })
+})
+
+it('预览文件库的文件：开着面板时标题栏不放按钮，焦点跟着换；聊天文件没有', async () => {
+  aiStatus.value = { features: [] } as never
+  const FileAsk = { emits: ['close'], template: '<textarea id="file-ask" />' }
+  const w = open({ FilePreview: { template: '<div><slot name="tools" /><slot name="ask" /></div>' }, FileAsk })
+  openPreview({ file: { id: 1 } })
+  await nextTick()
+  expect([w.find('#ask-file').exists(), w.find('#file-ask').exists()]).toEqual([false, false])
+  openPreview({ file: { id: 2 }, library: true })
+  await nextTick()
+  if (w.find('#ask-file').exists()) await w.get('#ask-file').trigger('click') // 窄窗口默认收起
+  await flushPromises()
+  expect([w.find('#ask-file').exists(), w.find('#file-ask').exists()]).toEqual([false, true])
+  w.getComponent(FileAsk).vm.$emit('close')
+  await flushPromises()
+  expect([w.find('#file-ask').exists(), document.activeElement?.id]).toEqual([false, 'ask-file'])
+  await w.get('#ask-file').trigger('click')
+  await flushPromises()
+  expect(document.activeElement?.id).toBe('file-ask')
+  closePreview()
+  aiStatus.value = undefined
 })
