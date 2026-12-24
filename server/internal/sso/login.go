@@ -46,16 +46,18 @@ func (h *Handler) requestInfo(c *gin.Context) {
 	}
 	info := protocol.SSORequestInfo{Status: protocol.SSORequestLoginRequired, Protocol: r.Protocol, LoginHint: r.LoginHint,
 		App: protocol.SSOAppBrief{ID: app.ID, Name: app.Name, IconURL: app.IconURL}}
-	sess, err := s.Sessions.find(ctx, s.q, cookieHash(cookie(c)), s.now())
-	if err == nil && sess != nil {
-		var in bool
-		if in, err = s.Apps.CanSignIn(ctx, app, sess.userID); err == nil && !in {
-			info.Status, info.User = protocol.SSORequestAccessDenied, &protocol.UserRef{ID: sess.userID, DisplayName: sess.name}
+	if !r.Reauth { // 要重新输密码的，不管现在是谁的会话都让他输：可能正是要换一个账号
+		sess, err := s.Sessions.find(ctx, s.q, cookieHash(cookie(c)), s.now())
+		if err == nil && sess != nil {
+			var in func(int64) bool
+			if in, err = s.Apps.SignInScope(ctx, app); err == nil && !in(sess.userID) {
+				info.Status, info.User = protocol.SSORequestAccessDenied, &protocol.UserRef{ID: sess.userID, DisplayName: sess.name}
+			}
 		}
-	}
-	if err != nil {
-		h.fail(c, err)
-		return
+		if err != nil {
+			h.fail(c, err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, info)
 }
@@ -139,18 +141,19 @@ func (s *Service) login(ctx context.Context, req protocol.SSOLoginRequest, cooki
 		s.recordLogin(ctx, a)
 		return nil, fail(http.StatusForbidden, protocol.CodeSSOAppUnavailable, "该系统已停用单点登录，请联系信息技术部门。", nil)
 	}
+	in, err := s.Apps.SignInScope(ctx, app)
+	if err != nil {
+		return nil, err
+	}
 	var res *signedIn
 	var ended []*session
 	var denied *auth.Error // 密码对了但不能登录：照样提交，失败次数要清零
 	u, err := s.Accounts.VerifyLogin(ctx, req.Username, req.Password, ip, func(q *db.Queries, u auth.User) error {
-		in, err := s.Apps.CanSignIn(ctx, app, u.ID)
 		switch {
-		case err != nil:
-			return err
 		case u.MustChangePassword:
 			denied = fail(http.StatusForbidden, protocol.CodePasswordChangeRequired, "请先登录聊天工作台修改密码", nil)
 			return nil
-		case !in:
+		case !in(u.ID):
 			denied = fail(http.StatusForbidden, protocol.CodeSSOAccessDenied, fmt.Sprintf("你（%s）不在%s的可登录范围内，请联系信息技术部门开通。", u.DisplayName, app.Name),
 				map[string]any{"app_name": app.Name})
 			return nil

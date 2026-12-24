@@ -42,7 +42,7 @@ type Systems interface {
 
 // Settings 给出“从工作台免密打开”的开关，由 settings.Service 实现。
 type Settings interface {
-	SSOSettings(ctx context.Context) (protocol.SSOSettings, error)
+	WorkbenchLogin(ctx context.Context) (bool, error)
 }
 
 // Codes 签发一次性登录码，由 sso.Service 实现。
@@ -78,7 +78,7 @@ func (h *Handler) apps(c *gin.Context) {
 		internal(c, "取公告的未读数失败", err)
 		return
 	}
-	st, err := h.Settings.SSOSettings(ctx)
+	on, err := h.Settings.WorkbenchLogin(ctx)
 	if err != nil {
 		internal(c, "取统一认证的设置失败", err)
 		return
@@ -99,18 +99,18 @@ func (h *Handler) apps(c *gin.Context) {
 	for _, a := range systems {
 		items = append(items, protocol.WorkbenchApp{Kind: protocol.WorkbenchKindSSO, AppID: a.ID, Name: a.Name, Desc: a.Desc, IconURL: a.IconURL, HomeURL: a.HomeURL, Available: true})
 	}
-	c.JSON(http.StatusOK, protocol.WorkbenchAppsResponse{Items: items, PasswordlessEnabled: st.WorkbenchLoginEnabled})
+	c.JSON(http.StatusOK, protocol.WorkbenchAppsResponse{Items: items, PasswordlessEnabled: on})
 }
 
 // loginCode 换取一次性登录码。每次都重新检查开关、应用和可登录范围。
 func (h *Handler) loginCode(c *gin.Context) {
 	ctx, who := c.Request.Context(), h.User(c)
-	st, err := h.Settings.SSOSettings(ctx)
+	on, err := h.Settings.WorkbenchLogin(ctx)
 	if err != nil {
 		internal(c, "取统一认证的设置失败", err)
 		return
 	}
-	if !st.WorkbenchLoginEnabled {
+	if !on {
 		httpapi.WriteError(c, http.StatusForbidden, protocol.Error{Code: protocol.CodeFeatureDisabled, Msg: "系统管理员已关闭“从工作台免密打开”"})
 		return
 	}

@@ -25,6 +25,7 @@ import (
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
+	"im/server/internal/sso"
 	"im/server/internal/workbench"
 )
 
@@ -58,9 +59,7 @@ func (oneSession) SessionByAccess(context.Context, []byte) (auth.AccessSession, 
 // passwordless 打开了“从工作台免密打开”。
 type passwordless struct{}
 
-func (passwordless) SSOSettings(context.Context) (protocol.SSOSettings, error) {
-	return protocol.SSOSettings{WorkbenchLoginEnabled: true}, nil
-}
+func (passwordless) WorkbenchLogin(context.Context) (bool, error) { return true, nil }
 
 // 接口文档写明的限额都接在对应的接口上，超过时返回 429 rate_limited 和 Retry-After，不再往下执行。
 // 发消息、转发、创建上传、申请下载票据、发布公告的限额在业务层检查，测试在各自的模块里。
@@ -95,7 +94,7 @@ func TestDocumentedLimits(t *testing.T) {
 	for _, h := range []interface {
 		SetLimiter(*ratelimit.Limiter)
 		Register(*gin.Engine)
-	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH, workbenchH} {
+	}{authH, orgH, adminH, auditH, fileH, searchH, caH, clientH, sso.NewHandler(sso.New(sso.Config{})), workbenchH} {
 		h.SetLimiter(rl)
 		register = append(register, h.Register)
 	}
@@ -142,13 +141,21 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /client/downloads", "", "60 次 / 1m0s 按 " + ip},
 		{"GET /client/tauri/windows/x86_64/1.0.0", "", "60 次 / 1m0s 按 " + ip},
 		{"GET /client/files/im.apk", "", "同时 4 个 按 " + ip},
+		{"GET /oauth2/authorize", "", "60 次 / 1m0s 按 " + ip},
+		{"POST /oauth2/authorize", "", "60 次 / 1m0s 按 " + ip},
+		{"GET /cas/login", "", "60 次 / 1m0s 按 " + ip},
+		{"POST /sso/login", "", "20 次 / 1m0s 按 " + ip},
 	} {
 		counts.got, counts.pass = "", 0
 		method, path, _ := strings.Cut(c.path, " ")
 		if path == "/admin/users/export" || path == "/admin/import" { // 先过每分钟 120 次的那一条
 			counts.pass = 1
 		}
-		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(c.body))
+		prefix := "/api/v1"
+		if strings.HasPrefix(path, "/oauth2/") || strings.HasPrefix(path, "/cas/") {
+			prefix = ""
+		}
+		req := httptest.NewRequest(method, prefix+path, strings.NewReader(c.body))
 		req.RemoteAddr = ip + ":40000"
 		req.Header.Set("Authorization", "Bearer at_x")
 		w := httptest.NewRecorder()
