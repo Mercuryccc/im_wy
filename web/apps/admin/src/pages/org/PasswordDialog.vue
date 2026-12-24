@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** 初始密码只在接口响应里出现一次：在这里显示，提示管理员立即保存；关掉就看不到了。 */
 import { ref } from 'vue'
-import { AdminTable, NoteBar, failResult, okResult } from '../../components/common'
+import { AdminTable, NoteBar } from '../../components/common'
+import { copyText } from '../../copy'
 
 export interface PasswordRow {
   id: number
@@ -24,14 +25,9 @@ function show(heading: string, list: PasswordRow[]): void {
   visible.value = true
 }
 
-async function copy(): Promise<void> {
+function copy(): void {
   const text = rows.value.filter((r) => r.password).map((r) => (rows.value.length > 1 ? `${r.name}\t${r.username}\t${r.password}` : r.password)).join('\n')
-  try {
-    await navigator.clipboard.writeText(text)
-    okResult('已复制')
-  } catch {
-    failResult('剪贴板用不了，请选中密码手动复制')
-  }
+  void copyText(text, '密码')
 }
 
 /** 关掉后不留在内存里。 */

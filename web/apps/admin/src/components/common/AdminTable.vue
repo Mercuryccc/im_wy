@@ -2,13 +2,14 @@
 /**
  * 通用表格（后台框架交付项）：列配置 + 行数据 + 加载/空态，样子照原型的 .tbl（表头 40、行高 44）。
  * 行操作不用插槽名约定，直接用 el-table-column 的默认插槽写法（见示例页）。
+ * currentKey：点一行选中它（发 pick），选中的那行标出来；第一格里要放按钮，键盘也能点。
  * selectable：前面加勾选列，勾选变化发 select；换页、重新查询后勾选清空，看得见的才会被操作到。
  */
 import { ref } from 'vue'
 import type { TableInstance } from 'element-plus'
 import type { ColumnDef } from './table-types'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     columns: ColumnDef[]
     rows: Row[]
@@ -16,13 +17,15 @@ withDefaults(
     loading?: boolean
     emptyText?: string
     selectable?: boolean
+    currentKey?: string | number
   }>(),
-  { rowKey: 'id', loading: false, emptyText: '暂无数据', selectable: false },
+  { rowKey: 'id', loading: false, emptyText: '暂无数据', selectable: false, currentKey: undefined },
 )
-const emit = defineEmits<{ select: [rows: Row[]] }>()
+const emit = defineEmits<{ select: [rows: Row[]]; pick: [row: Row] }>()
 defineSlots<{ actions?: () => unknown } & { [name: `cell-${string}`]: (scope: { row: Row }) => unknown }>()
 
 const table = ref<TableInstance>()
+const rowClass = ({ row }: { row: Row }): string => (props.currentKey !== undefined && row[props.rowKey as keyof Row] === props.currentKey ? 'is-current' : '')
 defineExpose({ clearSelection: () => table.value?.clearSelection() })
 </script>
 
@@ -36,6 +39,9 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
       :data="rows"
       :empty-text="loading ? ' ' : emptyText"
       :row-key="rowKey"
+      :class="{ 'is-picking': currentKey !== undefined }"
+      :row-class-name="rowClass"
+      @row-click="(row: Row) => emit('pick', row)"
       @selection-change="(picked: Row[]) => emit('select', picked)"
     >
       <el-table-column
@@ -87,6 +93,9 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
 .admin-table :deep(.el-table th.el-table__cell) { height: 40px; padding: 0; font-size: 12px; line-height: 18px; font-weight: 500; letter-spacing: .04em; }
 .admin-table :deep(.el-table td.el-table__cell) { height: 44px; padding: 0; }
 .admin-table :deep(.el-table tbody tr:last-child td.el-table__cell) { border-bottom: 0; }
+.admin-table :deep(.is-picking .el-table__row) { cursor: pointer; }
+.admin-table :deep(.el-table .is-current > td.el-table__cell) { background: var(--row-sel); }
+.admin-table :deep(.el-table .is-current > td.el-table__cell:first-child) { box-shadow: inset 3px 0 0 var(--link); }
 /* 固定的操作列盖在横向滚动的内容上面，要有底色；悬停的颜色可能是半透明的，叠在底色上 */
 .admin-table :deep(.el-table th.el-table-fixed-column--right) { background: linear-gradient(var(--th), var(--th)), var(--card); }
 .admin-table :deep(.el-table td.el-table-fixed-column--right) { background: var(--card); }

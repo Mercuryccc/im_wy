@@ -1,18 +1,9 @@
 <script setup lang="ts">
 /** 在服务器上执行的命令：只展示，可以复制。 */
 import type { MonitorCommandHint } from '@im/protocol'
-import { failResult, okResult } from '../../components/common'
+import { copyText } from '../../copy'
 
 defineProps<{ items: MonitorCommandHint[] }>()
-
-async function copy(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    okResult('已复制')
-  } catch {
-    failResult('剪贴板用不了，请选中命令手动复制')
-  }
-}
 </script>
 
 <template>
@@ -27,7 +18,7 @@ async function copy(text: string): Promise<void> {
         <el-button
           size="small"
           :aria-label="`复制 ${c.command}`"
-          @click="copy(c.command)"
+          @click="copyText(c.command, '命令')"
         >
           复制
         </el-button>
