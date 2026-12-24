@@ -46,11 +46,13 @@ type AppMessage struct {
 	AppID    int64
 	RobotID  int64
 	UserID   int64
-	GroupID  int64 // 群的会话 ID
+	GroupID  int64 // 群的会话 ID；AI 助手回答时是 AI 对话的
 	Kind     string
 	Content  json.RawMessage
 	Text     string  // 检索用的文字
 	Mentions []int64 // 内容里 @ 的人，记到他们的成员记录上
+	AI       *protocol.AIMessageMeta
+	Pushed   bool // 写好以后调用方自己马上推送，不用 RunPushes 推
 	// Prepare 在写入之前、在同一事务里调用，可以改 m.Content（为消息里的文件新建记录、写回 ID）；可空。
 	Prepare func(ctx context.Context, q *db.Queries, m *Message) error
 	// With 在写消息的同一事务里调用，返回错误时整个事务回滚；可空。
@@ -104,13 +106,16 @@ func (am AppMessage) conv(ctx context.Context, q *db.Queries) (int64, error) {
 
 // Send 把消息写进群，或此人与应用的会话（第一次时新建）。这个 ID 已经写过时什么也不做，返回原来那条；被别的消息占用时换一个再发。
 func (a *AppSender) Send(ctx context.Context, am AppMessage) (Message, error) {
-	m := Message{ID: am.ID, Kind: am.Kind, Content: am.Content, ContentText: am.Text, Origin: protocol.MsgOriginOnline}
+	m := Message{ID: am.ID, Kind: am.Kind, Content: am.Content, ContentText: searchText(am.Text), Origin: protocol.MsgOriginOnline, AI: am.AI}
 	m.SenderKind, m.SenderID = am.sender()
 	m.prepare = func(ctx context.Context, q *db.Queries, m *Message) error {
 		if am.Prepare != nil {
 			if err := am.Prepare(ctx, q, m); err != nil {
 				return err
 			}
+		}
+		if am.Pushed {
+			return nil
 		}
 		return addPush(ctx, q, m)
 	}

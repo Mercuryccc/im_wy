@@ -20,6 +20,7 @@ import (
 	"im/server/internal/auth"
 	"im/server/internal/file"
 	"im/server/internal/httpapi"
+	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
@@ -41,6 +42,8 @@ type env struct {
 	now    time.Time
 	audits []auth.AuditEntry
 	kv     *memKV
+	chats  *im.Store
+	frames frames
 }
 
 func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e.audits, a) }
@@ -48,7 +51,8 @@ func (e *env) Record(_ context.Context, a auth.AuditEntry) { e.audits = append(e
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	t.Parallel()
-	e := &env{conn: mysqltest.New(t), now: t0, kv: &memKV{m: map[string]int64{}}}
+	e := &env{conn: mysqltest.New(t), now: t0, kv: &memKV{m: map[string]int64{}, text: map[string]string{}}}
+	e.chats = im.NewStore(e.conn)
 	e.exec(t, `INSERT INTO departments (id, parent_id, name, path, source, created_at, updated_at) VALUES (1, NULL, '本单位', '/', 'manual', ?, ?), (3, 1, '信息技术部', '/', 'manual', ?, ?),
 		(4, 1, '综合办公室', '/', 'manual', ?, ?), (32, 3, '开发组', '/', 'manual', ?, ?)`, t0, t0, t0, t0, t0, t0, t0, t0)
 	for id, u := range map[int64]struct {
@@ -62,7 +66,8 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Spaces: e, KV: e.kv, Now: func() time.Time { return e.now }})
+	e.svc = New(Config{DB: e.conn, Org: org.NewCache(org.NewMySQLStore(e.conn)), Sealer: kek, Settings: settings.New(e.conn), Auditor: e, Spaces: e, KV: e.kv, Now: func() time.Time { return e.now },
+		Sender: im.NewAppSender(e.chats, nil), Pusher: &e.frames})
 	user := func(c *gin.Context) int64 {
 		id, _ := strconv.ParseInt(c.GetHeader("X-Test-User"), 10, 64)
 		return id
@@ -84,6 +89,7 @@ func newEnv(t *testing.T) *env {
 type memKV struct {
 	mu   sync.Mutex
 	m    map[string]int64
+	text map[string]string
 	down bool
 }
 
@@ -95,8 +101,21 @@ func (k *memKV) Get(_ context.Context, key string) (string, bool, error) {
 	if k.down {
 		return "", false, errDown
 	}
+	if v, ok := k.text[key]; ok {
+		return v, true, nil
+	}
 	v, ok := k.m[key]
 	return strconv.FormatInt(v, 10), ok, nil
+}
+
+func (k *memKV) Set(_ context.Context, key, value string, _ time.Duration) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.down {
+		return errDown
+	}
+	k.text[key] = value
+	return nil
 }
 
 func (k *memKV) SetNX(_ context.Context, key, value string, _ time.Duration) (bool, error) {

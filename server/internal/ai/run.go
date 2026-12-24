@@ -26,7 +26,7 @@ type Call struct {
 // Sink 接收生成的进展，几个函数依次调用。
 type Sink struct {
 	Queued func(pos int)                   // 排队的位置，1 表示下一个
-	Start  func(used protocol.AIModelUsed) // 第一段文字以前调一次
+	Start  func(used protocol.AIModelUsed) // 交给一个模型时调；它没有输出就失败、换了一个时再调一次
 	Text   func(text string)
 }
 
@@ -125,6 +125,7 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	begin := time.Now()
 	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)
 	if err == nil {
+		out.Start(x.used())
 		row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
 			if row.ttft == 0 {
 				row.ttft = time.Since(begin)
@@ -132,10 +133,7 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 			if text == "" {
 				return
 			}
-			if !started {
-				started = true
-				out.Start(x.used())
-			}
+			started = true
 			out.Text(text)
 		})
 	}

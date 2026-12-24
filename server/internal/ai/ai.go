@@ -15,6 +15,8 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/gateway"
+	"im/server/internal/im"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
@@ -32,7 +34,9 @@ type Config struct {
 	Settings Settings
 	Auditor  auth.Auditor
 	Spaces   Spaces
-	KV       Counter          // 今天用掉的 token
+	KV       KV            // 今天用掉的 token、结束了的任务
+	Sender   *im.AppSender // 写入回答
+	Pusher   Pusher
 	Log      *slog.Logger     // 可空
 	Now      func() time.Time // 可空
 }
@@ -40,6 +44,17 @@ type Config struct {
 // Org 提供组织数据，由 org.Service 实现。
 type Org interface {
 	Snapshot(ctx context.Context) (*org.Snapshot, error)
+}
+
+// KV 是用到的 Redis，由 kv.Client 实现。
+type KV interface {
+	Counter
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
+}
+
+// Pusher 推送给在线终端，由 gateway.Server 实现。
+type Pusher interface {
+	Push(userIDs []int64, t string, d any, except *gateway.Conn) int
 }
 
 // Spaces 列出一个人能打开的文件库空间，由 space.Service 实现。
@@ -69,6 +84,7 @@ type Service struct {
 	longest time.Duration // 一次生成最多多久
 	models  *client
 	pool    *pool
+	tasks   tasks
 }
 
 // New 返回 Service。
@@ -79,7 +95,8 @@ func New(c Config) *Service {
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
-	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now), longest: generateMax}
+	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root), pool: newPool(c.Now), longest: generateMax,
+		tasks: tasks{live: map[string]*task{}}}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
@@ -101,6 +118,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return "ai: " + e.Body.Code }
+
+// ProtocolError 让 msg.send 把它原样回给客户端。
+func (e *Error) ProtocolError() protocol.Error { return e.Body }
 
 func fail(status int, code, msg string, details map[string]any) *Error {
 	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}

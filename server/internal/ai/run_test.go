@@ -65,11 +65,11 @@ func TestRun(t *testing.T) {
 	}
 	const down = "ai_unavailable AI 服务暂时不可用，请稍后再试；聊天不受影响。"
 	check("首选正常", says("你", "好"), says("不该用到"), "用big 你 好 完", "首:big 30+12 ok")
-	check("首选出错，换备选", status4(500, ""), says("好"), "用old(备) 好 完", "首:big 0+0 error", "备:old 30+12 ok")
-	check("都出错", status4(500, ""), status4(429, ""), down, "首:big 0+0 error", "备:old 0+0 error")
+	check("首选出错，换备选", status4(500, ""), says("好"), "用big 用old(备) 好 完", "首:big 0+0 error", "备:old 30+12 ok")
+	check("都出错", status4(500, ""), status4(429, ""), "用big 用old(备) "+down, "首:big 0+0 error", "备:old 0+0 error")
 	check("已经输出文字，不换", func(w http.ResponseWriter, _ *http.Request) { send(w, `{"choices":[{"delta":{"content":"你"}}]}`) }, says("不该用到"),
 		"用big 你 ai_unavailable 生成中断，请重试", "首:big 2+1 error")
-	check("内容不合适，不换", status4(400, ""), says("好"), "ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
+	check("内容不合适，不换", status4(400, ""), says("好"), "用big ai_unavailable 模型没有接受这次请求，内容可能太长了", "首:big 0+0 error")
 
 	// 首选的密钥解不开（换了主密钥、密文损坏）：不发请求，换备选。
 	e.at(t, first, newModel(t, says("不该用到")), "")
@@ -194,7 +194,7 @@ func TestTooLong(t *testing.T) {
 		send(w, `{"choices":[{"delta":{"reasoning_content":"想一想"}}]}`)
 		hang(w, r)
 	}), "")
-	if got := e.run(t.Context(), "", nil); got != "ai_unavailable 生成时间太长，已经中断，请重试" {
+	if got := e.run(t.Context(), "", nil); got != "用big ai_unavailable 生成时间太长，已经中断，请重试" {
 		t.Errorf("一直在想 = %q", got)
 	}
 	if h, _ := e.svc.pool.health(id); h.lastErr != "" {
