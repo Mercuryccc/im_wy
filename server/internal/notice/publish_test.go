@@ -13,9 +13,11 @@ import (
 	"im/server/internal/protocol"
 )
 
-type denyLimiter struct{}
+// denyLimiter 总是说超过了，记下按什么限的。
+type denyLimiter struct{ got string }
 
-func (denyLimiter) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
+func (l *denyLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	l.got = fmt.Sprintf("%s %s %d 次 / %v", name, subject, lim.Count, lim.Per)
 	return false, 1500 * time.Millisecond, nil
 }
 
@@ -137,8 +139,12 @@ func TestPublishRefused(t *testing.T) {
 		t.Errorf("别人试过之后的草稿 = %+v", kept)
 	}
 	e.audits = nil
-	e.svc.limiter = denyLimiter{}
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
 	wantCode(t, e.call(t, li, "POST", "", ok, 429, nil), protocol.CodeRateLimited, `"retry_after":2`)
+	if deny.got != fmt.Sprintf("notice.publish %d 5 次 / 1m0s", li) {
+		t.Errorf("发布的限额 = %s", deny.got)
+	}
 	if n := e.count(t, "announcements") + e.count(t, "announcement_recipients"); n != 0 || len(e.pushes)+len(e.audits) != 0 {
 		t.Errorf("没发布成功却写了 %d 行，推送 %v，日志 %v", n, e.pushes, e.audits)
 	}
@@ -166,7 +172,7 @@ func TestPublishOnce(t *testing.T) {
 			t.Errorf("重复提交得到 %d 和 %d", first, id)
 		}
 	}
-	e.svc.limiter = denyLimiter{} // 重试不受限频影响，也不重新检查内容
+	e.svc.limiter = &denyLimiter{} // 重试不受限频影响，也不重新检查内容
 	var again protocol.NoticeDetail
 	if e.call(t, li, "POST", "", protocol.NoticeCreateRequest{RequestID: "r1"}, 201, &again); again.ID != first || again.Title != "a" {
 		t.Errorf("重试得到 %+v", again)
