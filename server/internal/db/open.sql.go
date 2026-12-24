@@ -13,13 +13,14 @@ import (
 
 const appProfiles = `-- name: AppProfiles :many
 
-SELECT id, name, description, icon_version, scopes, status FROM apps WHERE id IN (/*SLICE:ids*/?) ORDER BY id
+SELECT id, name, description, icon IS NOT NULL AS has_icon, icon_version, scopes, status FROM apps WHERE id IN (/*SLICE:ids*/?) ORDER BY id
 `
 
 type AppProfilesRow struct {
 	ID          int64
 	Name        string
 	Description string
+	HasIcon     bool
 	IconVersion int32
 	Scopes      json.RawMessage
 	Status      string
@@ -50,6 +51,7 @@ func (q *Queries) AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRo
 			&i.ID,
 			&i.Name,
 			&i.Description,
+			&i.HasIcon,
 			&i.IconVersion,
 			&i.Scopes,
 			&i.Status,

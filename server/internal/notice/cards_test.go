@@ -85,7 +85,7 @@ func TestCards(t *testing.T) {
 	e.call(t, li, "POST", "", req, 201, &n)
 	e.call(t, li, "POST", "", req, 201, nil) // 重试不再安排一次
 	jobs := e.jobs(t)
-	if len(jobs) != 1 || jobs[0].Remind || !slices.Equal(jobs[0].Users, []int64{wang, qian}) {
+	if len(jobs) != 1 || jobs[0].Remind || len(jobs[0].Key) < 20 || !slices.Equal(jobs[0].Users, []int64{wang, qian}) {
 		t.Fatalf("发布后的任务 = %+v", jobs)
 	}
 	for range 2 { // 重复投递不重复发
@@ -111,6 +111,9 @@ func TestCards(t *testing.T) {
 	e.call(t, wang, "POST", fmt.Sprintf("/%d/read", n.ID), nil, 200, nil)
 	e.call(t, li, "POST", fmt.Sprintf("/%d/remind", n.ID), nil, 200, nil)
 	remind := e.jobs(t)[1]
+	if remind.Key == jobs[0].Key {
+		t.Error("每次发布、提醒的随机串要不一样")
+	}
 	if err := c.send(ctx, remind); err != nil {
 		t.Fatal(err)
 	}

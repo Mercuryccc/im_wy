@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -361,6 +363,35 @@ func TestWebCookie(t *testing.T) {
 			t.Errorf("刷新失败应清除 Cookie：%+v", c)
 		}
 	})
+}
+
+// downStore 在 down 时每个事务都出错，像数据库断开。
+type downStore struct {
+	Store
+	down bool
+}
+
+func (s *downStore) InTx(ctx context.Context, fn func(Store) error) error {
+	if s.down {
+		return errors.New("连不上")
+	}
+	return s.Store.InTx(ctx, fn)
+}
+
+// 数据库短暂出错时不清 Cookie，恢复后凭原来的接着用。
+func TestRefreshKeepsCookieOnError(t *testing.T) {
+	m := newMemStore()
+	st := &downStore{Store: m}
+	e := newEnv(t, st, memSeeder{m})
+	e.user("IT0002", "李娜")
+	ck := findCookie(t, e.loginRec("IT0002", testPassword, "web"), refreshCookie)
+	st.down = true
+	rec := e.do("POST", "/api/v1/auth/refresh", nil, withCookie(refreshCookie, ck.Value))
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("Set-Cookie") != "" {
+		t.Errorf("出错时 = %d，Set-Cookie: %s", rec.Code, rec.Header().Get("Set-Cookie"))
+	}
+	st.down = false
+	wantStatus(t, e.do("POST", "/api/v1/auth/refresh", nil, withCookie(refreshCookie, ck.Value)), http.StatusOK)
 }
 
 func findCookie(t *testing.T, rec interface{ Result() *http.Response }, name string) *http.Cookie {

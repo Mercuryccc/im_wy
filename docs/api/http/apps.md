@@ -256,7 +256,7 @@
 
 ### DELETE /api/v1/admin/apps/{id}/icon
 
-删除图标，响应 204；之后客户端显示名称首字。
+删除图标，响应 204；之后客户端显示名称首字。版本号（`icon_url` 的 `v`）不归零，再上传时接着加 1，客户端不会用到缓存的旧图。
 
 ### GET /api/v1/admin/apps/group-options
 

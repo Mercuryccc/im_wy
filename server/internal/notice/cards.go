@@ -2,6 +2,7 @@ package notice
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -22,11 +23,13 @@ const (
 	cardBatch = 200 // 一个任务发给多少人
 )
 
-// cardJob 发一批卡片。At 是发布或提醒的时间：和公告、接收人一起算出消息 ID，重试不会重复发。
+// cardJob 发一批卡片。消息 ID 由发布或提醒的时间 At、随机串 Key、公告和接收人算出，重试不会重复发；没有 Key 时接收人能算出
+// 别人的卡片的 ID，抢先用掉它。
 type cardJob struct {
 	Notice int64     `json:"notice"`
 	Remind bool      `json:"remind,omitempty"`
 	At     time.Time `json:"at"`
+	Key    string    `json:"key"`
 	URL    string    `json:"url"`
 	Users  []int64   `json:"users"`
 }
@@ -49,8 +52,9 @@ var (
 
 // enqueueCards 在发布或提醒的事务里安排给 users 发卡片；base 是服务器地址，如 https://im.example.local。
 func enqueueCards(ctx context.Context, q *db.Queries, base string, id int64, users []int64, remind bool, at time.Time) error {
+	key := rand.Text()
 	for part := range slices.Chunk(users, cardBatch) {
-		job := cardJob{Notice: id, Remind: remind, At: at, URL: fmt.Sprintf("%s/notices/%d", base, id), Users: part}
+		job := cardJob{Notice: id, Remind: remind, At: at, Key: key, URL: fmt.Sprintf("%s/notices/%d", base, id), Users: part}
 		if _, err := task.EnqueueTo(ctx, q, KindCards, job, at); err != nil {
 			return err
 		}
@@ -113,7 +117,7 @@ func (c *Cards) send(ctx context.Context, job cardJob) error {
 		return err
 	}
 	for _, u := range job.Users {
-		msg.UserID, msg.ID = u, im.KeyedMsgID(job.At, fmt.Sprintf("notice/%d/%t/%d", job.Notice, job.Remind, u))
+		msg.UserID, msg.ID = u, im.KeyedMsgID(job.At, fmt.Sprintf("notice/%s/%d/%t/%d", job.Key, job.Notice, job.Remind, u))
 		if _, err := c.app.Send(ctx, msg); errors.Is(err, errStop) {
 			return nil
 		} else if err != nil {

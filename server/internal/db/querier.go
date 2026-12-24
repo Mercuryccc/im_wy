@@ -262,8 +262,6 @@ type Querier interface {
 	// 操作日志（internal/audit）。应用的数据库账号对 audit_log 只有插入和查询权限，这里不能有 UPDATE；
 	// DELETE 只给 imctl audit prune 用，它连的是单独的账号。
 	LastAuditLog(ctx context.Context) (LastAuditLogRow, error)
-	// 最近一次做完的哈希链校验。
-	LastAuditVerify(ctx context.Context) (json.RawMessage, error)
 	// 每种定时任务最近的一次运行，含正在运行的。
 	LastJobRuns(ctx context.Context) ([]JobRun, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。

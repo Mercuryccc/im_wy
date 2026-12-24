@@ -61,7 +61,7 @@ func (s *Service) Profiles(ctx context.Context, ids []int64) ([]protocol.OpenApp
 				return nil, fmt.Errorf("应用 %d 的权限范围：%w", r.ID, err)
 			}
 			p := protocol.OpenAppProfile{ID: r.ID, Name: r.Name, Desc: r.Description, CanDo: []string{}, CannotDo: noReply, Status: r.Status}
-			if r.IconVersion > 0 {
+			if r.HasIcon {
 				p.IconURL = fmt.Sprintf("/api/v1/apps/%d/icon?v=%d", r.ID, r.IconVersion)
 			}
 			for _, c := range canDo {
