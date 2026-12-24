@@ -709,6 +709,89 @@ func TestAIMsgSendHooks(t *testing.T) {
 	aiPong(t, cz)
 }
 
+// 提问撤回就停下、回答撤回后查不到，退群的人不再收到，群解散了不写回答。
+func TestAIRecallAndLeave(t *testing.T) {
+	s, srv := aiServer(t, aiSlow)
+	l := login(t, srv, "IT0021", protocol.PlatformWindows)
+	c := authed(t, srv, l)
+	zl := login(t, srv, "IT0012", protocol.PlatformWindows)
+	cz := authed(t, srv, zl)
+	drain := func(c *client) (out []string) { // 到现在为止收到的帧
+		t.Helper()
+		c.write(`{"t":"ping"}`)
+		for f := c.read(); f.T != protocol.FramePong; f = c.read() {
+			if d := decode[protocol.AIDelta](t, f.D); f.T == protocol.FrameAIDelta {
+				out = append(out, d.State+d.Text)
+			} else if m := decode[protocol.Message](t, f.D); f.T == protocol.FrameMsgPush {
+				out = append(out, m.SenderKind)
+			}
+		}
+		return out
+	}
+	ask := func(n int) *aiTask {
+		t.Helper()
+		ok[protocol.MsgSendResponse](t, c.request(protocol.FrameMsgSend, protocol.MsgSendRequest{ID: msgID(n), ConvID: 1101, Kind: protocol.MsgKindText,
+			Content: mustJSON(protocol.TextContent{Text: "@AI 助手 几点？", MentionApps: []int64{1}})}))
+		id := decode[protocol.AIDelta](t, aiNext(t, c, protocol.FrameAIDelta).D).TaskID
+		s.mu.Lock()
+		x := aiSt(s).tasks[id]
+		s.aiStep(x)
+		s.mu.Unlock()
+		aiNext(t, c, protocol.FrameAIDelta)
+		return x
+	}
+	finish := func(x *aiTask) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for x.finishedAt == nil {
+			s.aiStep(x)
+		}
+	}
+	recall := func(id string) {
+		t.Helper()
+		ok[protocol.MsgRecallResponse](t, c.request(protocol.FrameMsgRecall, protocol.MsgRecallRequest{ConvID: 1101, MsgID: id}))
+	}
+	see := func(x *aiTask, state string) {
+		t.Helper()
+		if v := aiOK[protocol.AITask](t, aiDo(t, srv, zl.AccessToken, http.MethodGet, "/api/v1/ai/tasks/"+x.id, nil), http.StatusOK); v.State != state || v.Text != "" || v.AI != nil {
+			t.Fatalf("撤回以后查到 %+v", v)
+		}
+	}
+
+	x := ask(1)
+	drain(cz)
+	recall(msgID(1))
+	if got := fmt.Sprint(drain(cz)); got != "[system stopped]" {
+		t.Fatalf("撤回提问 = %s", got)
+	}
+	see(x, "stopped")
+	drain(c)
+	x = ask(2)
+	finish(x)
+	drain(c)
+	recall(x.msgID)
+	see(x, "done")
+
+	drain(c)
+	drain(cz)
+	x = ask(3)
+	convNoContent(t, convDo(t, srv, zl.AccessToken, http.MethodPost, "/1101/leave", nil))
+	drain(cz)
+	drain(c)
+	s.mu.Lock()
+	s.aiStep(x)
+	s.mu.Unlock()
+	if got, left := drain(c), drain(cz); len(got) != 1 || len(left) != 0 {
+		t.Fatalf("退群以后，提问人收到 %v，退群的收到 %v", got, left)
+	}
+	apiErr(t, aiDo(t, srv, zl.AccessToken, http.MethodGet, "/api/v1/ai/tasks/"+x.id, nil), http.StatusNotFound, protocol.CodeNotFound)
+	convNoContent(t, convDo(t, srv, l.AccessToken, http.MethodPost, "/1101/dissolve", nil))
+	finish(x)
+	if m := convLast(t, srv, l.AccessToken, 1101, 1); m[0].SenderKind != protocol.SenderSystem {
+		t.Fatalf("解散以后还写了 %+v", m[0])
+	}
+}
+
 func TestAIPublicSwitchAndSensitive(t *testing.T) {
 	s, srv := aiServer(t)
 	l := login(t, srv, "IT0021", protocol.PlatformWindows)

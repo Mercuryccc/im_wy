@@ -195,6 +195,9 @@ func (e *env) call(t *testing.T, uid int64, method, path, body string, want, out
 	r.Header.Set("X-Test-User", strconv.FormatInt(uid, 10))
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)
+	if s := w.Body.String(); w.Code == http.StatusTooManyRequests && strings.Contains(s, "retry_after") && !strings.Contains(s, `"retry_after":`+w.Header().Get("Retry-After")+"}") {
+		t.Errorf("Retry-After = %q，响应是 %s", w.Header().Get("Retry-After"), s)
+	}
 	if code, ok := want.(int); ok {
 		if w.Code != code {
 			t.Fatalf("%s %s %s = %d %s，应为 %d", method, path, body, w.Code, w.Body, code)

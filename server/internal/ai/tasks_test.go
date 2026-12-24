@@ -28,6 +28,7 @@ type frames struct {
 	// answer 是最近一帧给出的正式消息 ID。
 	answer string
 	deny   bool
+	done   func() // 推完成的结束帧时调用
 }
 
 func (f *frames) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
@@ -59,9 +60,12 @@ func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {
 			s = "error " + v.Err.Code + " " + pct
 		default:
 			s = fmt.Sprintf("%s %d %s", v.State, v.ChunkNo, pct)
+			if f.done != nil && v.State == protocol.AITaskDone {
+				f.done()
+			}
 		}
 		f.answer = cmp.Or(v.MsgID, f.answer)
-		if first := v.State == protocol.AITaskQueued || v.Model != nil || v.Err != nil && v.QuotaUsedPct == nil; first != (v.ReplyTo != nil) || v.State == protocol.AITaskStreaming && v.MsgID == "" {
+		if first := v.State == protocol.AITaskQueued || v.Model != nil || v.Err != nil; first != (v.ReplyTo != nil) || v.State == protocol.AITaskStreaming && v.MsgID == "" {
 			s += fmt.Sprintf(" 不对：%+v", v)
 		}
 	case protocol.Message:

@@ -84,6 +84,9 @@ func (s *Service) Recall(ctx context.Context, userID int64, req protocol.MsgReca
 		}
 		return &protocol.MsgRecallResponse{Recalled: *messageView(m).Recalled}, nil
 	}
+	if s.ai != nil {
+		s.ai.QuestionRecalled(id)
+	}
 	s.pushEvents(ctx, conv.ID, []Message{ev})
 	return &protocol.MsgRecallResponse{Recalled: protocol.MsgRecalled{ByKind: protocol.SenderUser, By: userID, At: at}}, nil
 }

@@ -357,4 +357,6 @@ func TestRegenerate(t *testing.T) {
 	regen(li, strings.Replace(msg(5), "}", `,"feature":"summary"}`, 1), `invalid_request {"fields":{"feature":"invalid"}}`)
 	regen(li, strings.Replace(msg(5), "}", `,"model_id":"9:x"}`, 1), `ai_model_not_allowed {"model_id":"9:x"}`)
 	e.idle(t)
+	e.frames.deny = true
+	regen(li, msg(5), `rate_limited {"retry_after":2}`)
 }

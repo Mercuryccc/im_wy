@@ -126,6 +126,9 @@ func bind[T any](c *gin.Context, fn func(req T) (any, error), required ...string
 func writeError(c *gin.Context, err error) {
 	var e *Error
 	if errors.As(err, &e) {
+		if v, ok := e.Body.Details["retry_after"].(int); ok && e.Status == http.StatusTooManyRequests {
+			c.Header("Retry-After", strconv.Itoa(v))
+		}
 		httpapi.WriteError(c, e.Status, e.Body)
 		return
 	}

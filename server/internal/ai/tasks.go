@@ -56,6 +56,18 @@ func (r *tasks) free(uid int64) {
 	}
 }
 
+// of 返回还没结束的任务里符合条件的；is 只能看开始以后不再变的内容。
+func (r *tasks) of(is func(*task) bool) (list []*task) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range r.live {
+		if is(t) {
+			list = append(list, t)
+		}
+	}
+	return list
+}
+
 // task 是一个任务。推送都在 mu 里做，终端收到的顺序和生成的一致。
 type task struct {
 	s    *Service
@@ -68,6 +80,7 @@ type task struct {
 	buf   string          // 还没推的文字
 	timer *time.Timer
 	drop  bool // 对话删除了，已经生成的不写进去
+	gone  bool // 提问撤回了，已经生成的不推、不写、不留
 
 	// 群里的提问才有。
 	asker   *im.Member  // 提问人在群里的身份
@@ -153,7 +166,7 @@ func guard(fn func() error) (err error) {
 // run 拼好要发的内容再生成。
 func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 	if t.asker != nil {
-		call.Messages, err = t.groupPrompt(ctx, q)
+		call.Prompt = func(ctx context.Context) ([]Message, error) { return t.groupPrompt(ctx, q) }
 	} else {
 		call, err = t.chatPrompt(ctx, q, call)
 	}
@@ -185,6 +198,9 @@ func (t *task) started(used protocol.AIModelUsed) {
 func (t *task) wrote(text string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.gone {
+		return
+	}
 	if t.buf += text; t.timer == nil {
 		t.timer = time.AfterFunc(pieceEvery, func() {
 			t.mu.Lock()
@@ -232,24 +248,29 @@ func (t *task) finish(err error, stopped bool) {
 	t.flush()
 	at := s.now()
 	t.v.State, t.v.QueuePos, t.v.FinishedAt = protocol.AITaskDone, 0, &at
-	if stopped && err != nil {
+	if t.gone || stopped && err != nil {
 		t.v.State = protocol.AITaskStopped
 	} else if err != nil {
 		t.v.State, t.v.Err = protocol.AITaskError, s.problem(ctx, t.v.TaskID, err)
 	}
-	if t.v.Model != nil {
+	if t.v.Model != nil && !t.gone {
 		t.v.AI = &protocol.AIMessageMeta{TaskID: t.v.TaskID, Feature: t.v.Feature, Model: *t.v.Model, Finish: t.v.State, ReplyTo: t.v.ReplyTo,
 			ContextMsgCount: t.lines}
 	}
 	d := t.delta()
-	d.Err, d.QuotaUsedPct = t.v.Err, pct
+	if d.Err, d.QuotaUsedPct = t.v.Err, pct; d.Err != nil {
+		d.ReplyTo = t.v.ReplyTo // 可能还没有推过别的帧
+	}
 	s.tasks.free(t.uid) // 收到结束帧就能接着问
 	t.push(d)
 	v, drop := t.v, t.drop
 	t.mu.Unlock()
 
-	if !drop && strings.TrimSpace(v.Text) != "" {
-		t.answer(ctx, v)
+	if !drop && strings.TrimSpace(v.Text) != "" && !t.answer(ctx, v) {
+		v.Text, v.AI = "", nil
+		t.mu.Lock()
+		t.v.Text, t.v.AI = "", nil
+		t.mu.Unlock()
 	}
 	raw, err := json.Marshal(kept{t.uid, v})
 	ctx, cancel := context.WithTimeout(ctx, briefMax)
@@ -287,8 +308,26 @@ func (s *Service) usedPct(ctx context.Context, uid int64) *int {
 	return nil
 }
 
+// forget 在提问撤回以后停下任务，已经生成的不要了。已经生成完、正在写回答的由 answer 自己查。
+func (t *task) forget() {
+	t.mu.Lock()
+	if t.v.FinishedAt == nil {
+		t.drop, t.gone, t.v.Text, t.buf = true, true, "", ""
+	}
+	t.mu.Unlock()
+	t.stop()
+}
+
+// QuestionRecalled 停下正在回答消息 id 的任务。
+func (s *Service) QuestionRecalled(id im.MsgID) {
+	for _, t := range s.tasks.of(func(t *task) bool { return t.v.ReplyTo != nil && t.v.ReplyTo.MsgID == id.String() }) {
+		t.forget()
+	}
+}
+
 // answer 把回答写成 AI 助手的正式消息，推给会话里的人；群里的提醒提问人，群解散了就不写。没写成时回答只在任务里留 1 小时。
-func (t *task) answer(ctx context.Context, v protocol.AITask) {
+// 提问已经撤回时不写，返回 false。
+func (t *task) answer(ctx context.Context, v protocol.AITask) bool {
 	s := t.s
 	ctx, cancel := context.WithTimeout(ctx, s.saving)
 	defer cancel()
@@ -303,19 +342,31 @@ func (t *task) answer(ctx context.Context, v protocol.AITask) {
 		m, err = s.Sender.Send(ctx, im.AppMessage{ID: id, AppID: protocol.AppIDAIAssistant, GroupID: v.ConvID, Kind: protocol.MsgKindMarkdown,
 			Content: content, Text: v.Text, AI: v.AI, Mentions: remind, Pushed: true, Prepare: func(ctx context.Context, q *db.Queries, _ *im.Message) (err error) {
 				if to, err = q.ActiveMemberIDs(ctx, v.ConvID); err == nil && len(to) == 0 {
-					err = errDissolved
+					return errDissolved
+				} else if err != nil {
+					return err
 				}
-				return err
+				asked, _ := im.ParseMsgID(v.ReplyTo.MsgID)
+				if m, err := q.GetMessageByID(ctx, asked[:]); err != nil {
+					return err
+				} else if m.RecalledAt.Valid {
+					return errRecalled
+				}
+				return nil
 			}})
 	}
-	if errors.Is(err, errDissolved) {
-		return
-	} else if err != nil {
+	switch {
+	case err == nil:
+		s.Pusher.Push(to, protocol.FrameMsgPush, m.View(), nil)
+	case errors.Is(err, errRecalled):
+		return false
+	case !errors.Is(err, errDissolved):
 		s.Log.ErrorContext(ctx, "没有写入 AI 的回答", "task_id", v.TaskID, "conv_id", v.ConvID, "err", err)
-		return
 	}
-	s.Pusher.Push(to, protocol.FrameMsgPush, m.View(), nil)
+	return true
 }
+
+var errRecalled = errors.New("提问已撤回")
 
 func taskKey(id string) string { return "ai_task:" + id }
 
@@ -339,16 +390,30 @@ func (s *Service) Task(ctx context.Context, uid int64, id string) (*protocol.AIT
 
 func (s *Service) find(ctx context.Context, id string) (k kept, err error) {
 	if t := s.tasks.get(id); t != nil {
-		return kept{t.uid, *t.view()}, nil
-	}
-	if len(id) > 64 {
+		k = kept{t.uid, *t.view()}
+	} else if len(id) > 64 {
+		return k, errNoTask()
+	} else if raw, ok, err := s.KV.Get(ctx, taskKey(id)); err != nil {
+		return k, err
+	} else if !ok || json.Unmarshal([]byte(raw), &k) != nil {
 		return k, errNoTask()
 	}
-	raw, ok, err := s.KV.Get(ctx, taskKey(id))
-	if err == nil && (!ok || json.Unmarshal([]byte(raw), &k) != nil) {
-		err = errNoTask()
+	return k, s.redact(ctx, &k.Task)
+}
+
+// redact 去掉已经撤回的回答。没有写成消息的照原样。
+func (s *Service) redact(ctx context.Context, v *protocol.AITask) error {
+	id, ok := im.ParseMsgID(v.MsgID)
+	if !ok || v.FinishedAt == nil {
+		return nil
 	}
-	return k, err
+	m, err := s.Chats.MessageByID(ctx, id)
+	if errors.Is(err, im.ErrNotFound) {
+		return nil
+	} else if err == nil && m.RecalledAt != nil {
+		v.Text, v.AI = "", nil
+	}
+	return err
 }
 
 // Summary 返回 uid 的一份已经结束的会话总结，供转发。
@@ -371,7 +436,8 @@ func (s *Service) StopTask(ctx context.Context, uid int64, id string) (*protocol
 	if t := s.tasks.get(id); t != nil && t.uid == uid {
 		t.stop()
 		t.wait(ctx)
-		return t.view(), nil
+		v := t.view()
+		return v, s.redact(ctx, v)
 	}
 	k, err := s.find(ctx, id)
 	if err == nil && k.UserID != uid {
@@ -389,14 +455,7 @@ func (t *task) wait(ctx context.Context) {
 
 // StopChat 停下 uid 在这个对话里没结束的任务，已经生成的不写进对话；都停下以后才返回。
 func (s *Service) StopChat(ctx context.Context, uid, convID int64) {
-	var list []*task
-	s.tasks.mu.Lock()
-	for _, t := range s.tasks.live {
-		if t.uid == uid && t.v.ConvID == convID {
-			list = append(list, t)
-		}
-	}
-	s.tasks.mu.Unlock()
+	list := s.tasks.of(func(t *task) bool { return t.uid == uid && t.v.ConvID == convID })
 	for _, t := range list {
 		t.mu.Lock()
 		t.drop = true

@@ -250,7 +250,7 @@ type AIDelta struct {
 	Action string `json:"action,omitempty"`
 	// ConvID 是任务所属的会话：对话和知识库问答是回答写入的会话，总结是被总结的会话，回复建议是所在会话；其余为 0。
 	ConvID int64 `json:"conv_id,omitempty"`
-	// ReplyTo 是对应的提问消息，只在排队帧和开始帧（chunk_no 为 0）里给出。
+	// ReplyTo 是对应的提问消息，只在排队帧、开始帧（chunk_no 为 0）和出错的结束帧里给出。
 	ReplyTo *AIReplyTo `json:"reply_to,omitempty"`
 	// MsgID 是回答结束后写入会话的正式消息 ID；只有回答要写入会话的任务才有，开始生成时（streaming 的第一帧）分配，
 	// 排队帧（queued）还没有。

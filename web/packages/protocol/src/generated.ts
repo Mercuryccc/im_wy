@@ -2034,7 +2034,7 @@ export interface AIDelta {
    */
   conv_id?: number /* int64 */;
   /**
-   * ReplyTo 是对应的提问消息，只在排队帧和开始帧（chunk_no 为 0）里给出。
+   * ReplyTo 是对应的提问消息，只在排队帧、开始帧（chunk_no 为 0）和出错的结束帧里给出。
    */
   reply_to?: AIReplyTo;
   /**
