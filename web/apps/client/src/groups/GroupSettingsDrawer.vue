@@ -73,8 +73,10 @@ const roleLabel = computed(() => {
 const headLine = computed(() => (caps.value?.active ? `${members.value.length} 人 · ${roleLabel.value}` : roleLabel.value))
 
 async function load(): Promise<void> {
+  const epoch = engine.epoch
   try {
     const c = await im.convs.get(props.convId)
+    if (epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里
     conv.value = c
     await engine.putConversation(c)
     // 已退出、被移出、已解散：不再是成员，取不到成员列表（403），抽屉只说明现状
@@ -132,7 +134,9 @@ onUnmounted(() => {
 
 /** 改动了群资料或成员：抽屉和本地缓存都换成最新的。 */
 async function refresh(): Promise<void> {
+  const epoch = engine.epoch
   const c = await im.convs.get(props.convId).catch(() => undefined)
+  if (epoch !== engine.epoch) return
   if (c) {
     conv.value = c
     await engine.putConversation(c)

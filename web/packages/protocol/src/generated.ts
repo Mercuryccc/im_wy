@@ -5063,7 +5063,7 @@ export interface SyncMsgsRequest {
    */
   conv_id: number /* int64 */;
   /**
-   * AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时填 Conv.JoinedSeq。
+   * AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时取 max(Conv.MaxSeq-200, Conv.JoinedSeq)，见 ws.md 的「msg.push」。
    */
   after_seq: number /* int64 */;
   /**
