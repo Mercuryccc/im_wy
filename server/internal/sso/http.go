@@ -1,0 +1,59 @@
+package sso
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/protocol"
+)
+
+// Handler 是统一认证的 HTTP 层。
+type Handler struct{ svc *Service }
+
+// NewHandler 返回 Handler。
+func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	r.GET("/.well-known/openid-configuration", h.discovery)
+	r.GET("/oauth2/jwks", h.jwks)
+}
+
+func (h *Handler) discovery(c *gin.Context) {
+	base := h.svc.issuer(c.Request)
+	c.JSON(http.StatusOK, protocol.SSODiscovery{
+		Issuer:                            base,
+		AuthorizationEndpoint:             base + "/oauth2/authorize",
+		TokenEndpoint:                     base + "/oauth2/token",
+		UserinfoEndpoint:                  base + "/oauth2/userinfo",
+		JWKSURI:                           base + "/oauth2/jwks",
+		ResponseTypesSupported:            []string{"code"},
+		ResponseModesSupported:            []string{"query"},
+		GrantTypesSupported:               []string{"authorization_code"},
+		SubjectTypesSupported:             []string{"public"},
+		IDTokenSigningAlgValuesSupported:  []string{signAlg},
+		ScopesSupported:                   []string{"openid", "profile"},
+		ClaimsSupported:                   []string{"sub", "name", "preferred_username", "employee_no", "dept_id", "dept_name", "depts", "auth_time", "nonce", "sid"},
+		TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "client_secret_post", "none"},
+		CodeChallengeMethodsSupported:     []string{"S256"},
+		BackchannelLogoutSupported:        true,
+		BackchannelLogoutSessionSupported: true,
+	})
+}
+
+func (h *Handler) jwks(c *gin.Context) {
+	keys, err := h.svc.jwks(c.Request.Context())
+	if err != nil {
+		h.oauthError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "max-age=300")
+	c.JSON(http.StatusOK, keys)
+}
+
+// oauthError 按 OAuth 的格式回内部错误（docs/api/sso.md「OIDC、CAS 的错误格式」），原因只写日志。
+func (h *Handler) oauthError(c *gin.Context, err error) {
+	h.svc.Log.ErrorContext(c.Request.Context(), "统一认证出错", "path", c.FullPath(), "err", err)
+	c.JSON(http.StatusInternalServerError, protocol.SSOOAuthError{Error: protocol.SSOOAuthErrServerError, ErrorDescription: "服务器内部错误，请稍后再试"})
+}

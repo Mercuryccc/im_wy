@@ -119,3 +119,13 @@ func TestP2PPlatforms(t *testing.T) {
 		}
 	}
 }
+
+func TestFromEnvSSOIssuer(t *testing.T) {
+	for v, ok := range map[string]bool{"": true, "https://im.local": true, "https://im.local:8443": true, "https://im.local/": false, "http://im.local": false,
+		"im.local": false, "https://": false, "https://u@im.local": false} {
+		t.Setenv("IM_SSO_ISSUER", v)
+		if c, err := FromEnv(); (err == nil) != ok || ok && c.SSOIssuer != v {
+			t.Errorf("%q = %q %v", v, c.SSOIssuer, err)
+		}
+	}
+}

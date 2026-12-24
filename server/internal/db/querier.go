@@ -272,6 +272,8 @@ type Querier interface {
 	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertRobot(ctx context.Context, arg InsertRobotParams) (int64, error)
+	InsertSSOKey(ctx context.Context, arg InsertSSOKeyParams) error
+	InsertSSOSession(ctx context.Context, arg InsertSSOSessionParams) error
 	InsertSpaceEntry(ctx context.Context, arg InsertSpaceEntryParams) (int64, error)
 	InsertSpaceVersion(ctx context.Context, arg InsertSpaceVersionParams) error
 	// 文件库（server/internal/space）。
@@ -380,6 +382,8 @@ type Querier interface {
 	// 锁住申请到事务结束，修改和审核不会同时进行。
 	LockRegistration(ctx context.Context, id int64) (string, error)
 	LockRunningBackupsBefore(ctx context.Context, startedAt time.Time) ([]Backup, error)
+	// 锁住没有结束的会话，再改它或结束它。
+	LockSSOSession(ctx context.Context, tokenHash []byte) ([]byte, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里读出并锁住一组设置，同时保存的两次修改因此依次进行，日志里的旧值才准。
 	LockSetting(ctx context.Context, name string) (json.RawMessage, error)
@@ -523,6 +527,8 @@ type Querier interface {
 	RenameFile(ctx context.Context, arg RenameFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
+	// 同一个人再次登录时沿用；device_id 为空时不改记在哪个终端下。
+	RenewSSOSession(ctx context.Context, arg RenewSSOSessionParams) error
 	// 死信重新投递，接着运行。
 	ReopenJobRun(ctx context.Context, id int64) (int64, error)
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
@@ -531,6 +537,7 @@ type Querier interface {
 	ReviewRegistration(ctx context.Context, arg ReviewRegistrationParams) error
 	// 吊销终端全部还能用（没过宽限期）的证书；已吊销的不变。
 	RevokeDeviceCerts(ctx context.Context, arg RevokeDeviceCertsParams) (int64, error)
+	RevokeSSOSession(ctx context.Context, arg RevokeSSOSessionParams) error
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
 	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
@@ -545,6 +552,10 @@ type Querier interface {
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
+	// 统一认证（server/internal/sso）。
+	// 还能验签的签名密钥，正在用的排第一。
+	SSOKeys(ctx context.Context, expiresAt sql.NullTime) ([]SsoKey, error)
+	SSOSession(ctx context.Context, tokenHash []byte) (SSOSessionRow, error)
 	SaveBackup(ctx context.Context, arg SaveBackupParams) error
 	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
@@ -692,6 +703,7 @@ type Querier interface {
 	UpdateVisibilityRule(ctx context.Context, arg UpdateVisibilityRuleParams) error
 	// 把刚上传、还没用掉的公告附件放进草稿；已经在别的草稿或公告里时不改（影响 0 行）。
 	UseNoticeFile(ctx context.Context, arg UseNoticeFileParams) (int64, error)
+	UseSSOSession(ctx context.Context, arg UseSSOSessionParams) error
 	// 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 	UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, error)
 	UsersByEmail(ctx context.Context, emails []sql.NullString) ([]UsersByEmailRow, error)

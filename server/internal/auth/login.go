@@ -9,6 +9,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
+	"im/server/internal/db"
 	"im/server/internal/iprange"
 	"im/server/internal/protocol"
 )
@@ -47,43 +48,11 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 	if err != nil {
 		return nil, err
 	}
-	if !IPAllowed(st.IPAllowlist, ip) {
-		e := newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil)
-		s.recordFailed(ctx, req.Username, User{}, e, ip)
-		return nil, e
-	}
-
-	u, err := s.store.UserByUsername(ctx, req.Username)
-	switch {
-	case errors.Is(err, ErrNotFound) || (err == nil && u.Username != req.Username):
-		// 没有账号（工号只差大小写也算没有）：可能是还不能登录的注册申请。
-		e, err := s.loginWithoutAccount(ctx, req, st.Password, ip)
-		if err != nil {
-			return nil, err
-		}
-		s.recordFailed(ctx, req.Username, User{}, e, ip)
-		return nil, e
-	case err != nil:
-		return nil, err
-	}
-
 	var res *LoginResult
-	var fail *Error
 	var kicks []kicked
-	err = s.store.InTx(ctx, func(tx Store) error {
-		u, err := tx.LockUser(ctx, u.ID)
-		if err != nil {
-			return err
-		}
-		if fail, err = s.checkUserPassword(ctx, tx, u, u.PasswordHash, req.Password, wrongLogin, st.Password, ip); fail != nil || err != nil {
-			return err // 密码错误时提交，留下失败计数
-		}
-		if u.Status != userActive {
-			fail = newError(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
-			return nil
-		}
+	u, fail, err := s.signIn(ctx, req.Username, req.Password, ip, st, func(tx Store, u User) (fail *Error, err error) {
 		res, kicks, fail, err = s.openSession(ctx, tx, u, req.Device, class, st, ip)
-		return err
+		return fail, err
 	})
 	if err != nil {
 		return nil, err
@@ -98,26 +67,91 @@ func (s *Service) Login(ctx context.Context, req protocol.AuthLoginRequest, ip s
 	return res, nil
 }
 
+// VerifyLogin 为统一登录页校验工号和密码，规则和 Login 相同（允许的网段、锁定、注册申请、停用），失败次数一起算。
+// 通过后在同一个事务里调 then，这时账号的行锁着。登录成功和失败的操作日志由调用方写；
+// 返回的 User 是这个工号的账号，没有时为零值，失败时也返回。
+func (s *Service) VerifyLogin(ctx context.Context, username, password, ip string, then func(q *db.Queries, u User) error) (User, error) {
+	fields := map[string]string{}
+	if reason := CheckGivenUsername(username); reason != "" {
+		fields["username"] = reason
+	}
+	if password == "" {
+		fields["password"] = "required"
+	}
+	if len(fields) > 0 {
+		return User{}, invalidRequest(fields)
+	}
+	st, err := s.loginSettings(ctx)
+	if err != nil {
+		return User{}, err
+	}
+	u, fail, err := s.signIn(ctx, username, password, ip, st, func(tx Store, u User) (*Error, error) {
+		return nil, then(tx.(*MySQLStore).q, u)
+	})
+	if fail != nil {
+		s.recordLocked(ctx, u, fail, ip)
+	}
+	return u, errOr(fail, err)
+}
+
+// signIn 是登录和统一登录页共用的检查：允许的网段 → 密码（含锁定）→ 注册申请 → 停用，都通过后在同一个事务里调 then。
+// 密码错误和 then 返回 *Error 时照样提交，留下失败计数。
+func (s *Service) signIn(ctx context.Context, username, password, ip string, st protocol.AdminLoginSettings,
+	then func(tx Store, u User) (*Error, error)) (User, *Error, error) {
+	if !IPAllowed(st.IPAllowlist, ip) {
+		return User{}, newError(http.StatusForbidden, protocol.CodeIPNotAllowed, "当前网络不允许登录，请在单位内网的指定网段使用", nil), nil
+	}
+	u, err := s.store.UserByUsername(ctx, username)
+	switch {
+	case errors.Is(err, ErrNotFound) || (err == nil && u.Username != username):
+		// 没有账号（工号只差大小写也算没有）：可能是还不能登录的注册申请。
+		fail, err := s.loginWithoutAccount(ctx, username, password, st.Password, ip)
+		return User{}, fail, err
+	case err != nil:
+		return User{}, nil, err
+	}
+	var fail *Error
+	err = s.store.InTx(ctx, func(tx Store) error {
+		u, err := tx.LockUser(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		if fail, err = s.checkUserPassword(ctx, tx, u, u.PasswordHash, password, wrongLogin, st.Password, ip); fail != nil || err != nil {
+			return err // 密码错误时提交，留下失败计数
+		}
+		if u.Status != userActive {
+			fail = newError(http.StatusForbidden, protocol.CodeAuthAccountDisabled, "账号已被停用，如有疑问请联系管理员", nil)
+			return nil
+		}
+		fail, err = then(tx, u)
+		return err
+	})
+	if err != nil {
+		return User{}, nil, err
+	}
+	return u, fail, nil
+}
+
 // loginWithoutAccount 处理没有账号的工号：注册申请审核中或被退回时，用申请时设置的密码校验后返回原因；
 // 工号不存在时与密码错误的结果相同。总是返回 *Error。
-func (s *Service) loginWithoutAccount(ctx context.Context, req protocol.AuthLoginRequest, p protocol.AdminPasswordPolicy, ip string) (*Error, error) {
-	reg, err := s.store.RegistrationByUsername(ctx, req.Username)
+func (s *Service) loginWithoutAccount(ctx context.Context, username, password string, p protocol.AdminPasswordPolicy, ip string) (*Error, error) {
+	reg, err := s.store.RegistrationByUsername(ctx, username)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 	want := ""
-	if err == nil && reg.Username == req.Username && reg.Status != protocol.AuthRegStatusApproved {
+	if err == nil && reg.Username == username && reg.Status != protocol.AuthRegStatusApproved {
 		want = reg.PasswordHash
 	}
-	if e, err := s.checkOtherPassword(ctx, req.Username, want, req.Password, wrongLogin, p, ip); e != nil || err != nil {
+	if e, err := s.checkOtherPassword(ctx, username, want, password, wrongLogin, p, ip); e != nil || err != nil {
 		return e, err
 	}
 	if reg.Status == protocol.AuthRegStatusPending {
 		return newError(http.StatusForbidden, protocol.CodeAuthRegistrationPending,
-			fmt.Sprintf("工号 %s 的注册申请还在审核中，审核通过后才能登录。", req.Username), nil), nil
+			fmt.Sprintf("工号 %s 的注册申请还在审核中，审核通过后才能登录。", username), nil), nil
 	}
 	return newError(http.StatusForbidden, protocol.CodeAuthRegistrationRejected,
-		fmt.Sprintf("工号 %s 的注册申请被退回：%s", req.Username, reg.RejectReason),
+		fmt.Sprintf("工号 %s 的注册申请被退回：%s", username, reg.RejectReason),
 		protocol.AuthRejectedDetails{Reason: reg.RejectReason}), nil
 }
 

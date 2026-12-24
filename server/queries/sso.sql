@@ -1,0 +1,32 @@
+-- 统一认证（server/internal/sso）。
+
+-- name: SSOKeys :many
+-- 还能验签的签名密钥，正在用的排第一。
+SELECT kid, private_enc, created_at, expires_at FROM sso_keys WHERE expires_at IS NULL OR expires_at > ?
+ORDER BY expires_at IS NULL DESC, created_at DESC, kid DESC;
+
+-- name: InsertSSOKey :exec
+INSERT INTO sso_keys (kid, private_enc, created_at) VALUES (?, ?, ?);
+
+-- name: SSOSession :one
+SELECT s.id, s.user_id, s.auth_at, s.expires_at, s.last_seen_at, s.apps, u.username, u.display_name, u.status
+FROM sso_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.token_hash = ? AND s.revoked_at IS NULL;
+
+-- name: LockSSOSession :one
+-- 锁住没有结束的会话，再改它或结束它。
+SELECT id FROM sso_sessions WHERE token_hash = ? AND revoked_at IS NULL FOR UPDATE;
+
+-- name: InsertSSOSession :exec
+INSERT INTO sso_sessions (id, token_hash, user_id, via, device_id, created_at, auth_at, expires_at, last_seen_at, apps)
+VALUES (sqlc.arg(id), sqlc.arg(token_hash), sqlc.arg(user_id), sqlc.arg(via), sqlc.narg(device_id), sqlc.arg(at), sqlc.arg(at), sqlc.arg(expires_at), sqlc.arg(at), '[]');
+
+-- name: RenewSSOSession :exec
+-- 同一个人再次登录时沿用；device_id 为空时不改记在哪个终端下。
+UPDATE sso_sessions SET auth_at = ?, expires_at = ?, last_seen_at = ?, device_id = COALESCE(sqlc.narg(device_id), device_id) WHERE id = ?;
+
+-- name: UseSSOSession :exec
+UPDATE sso_sessions SET apps = ?, last_seen_at = ? WHERE id = ?;
+
+-- name: RevokeSSOSession :exec
+UPDATE sso_sessions SET revoked_at = ? WHERE id = ?;

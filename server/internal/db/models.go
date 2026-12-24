@@ -546,6 +546,38 @@ type SpaceShare struct {
 	CreatedAt time.Time
 }
 
+type SsoKey struct {
+	// k-创建日期-序号，如 k-20270111-01
+	Kid string
+	// PKCS#8 格式的 RSA 私钥，加密
+	PrivateEnc []byte
+	CreatedAt  time.Time
+	// 旧密钥从 JWKS 删除的时间；正在用的为空
+	ExpiresAt sql.NullTime
+}
+
+type SsoSession struct {
+	// 随机数，十六进制写法就是给接入系统的 sid
+	ID []byte
+	// Cookie im_sso 的 SHA-256
+	TokenHash []byte
+	UserID    int64
+	// 建立方式：password 统一登录页，chat 浏览器端登录聊天，workbench 工作台
+	Via string
+	// 记在哪个聊天终端下，它下线时一起结束
+	DeviceID  sql.NullString
+	CreatedAt time.Time
+	// 登录时间：最近一次输入密码，或从工作台打开
+	AuthAt time.Time
+	// 从登录时间算起，不顺延
+	ExpiresAt time.Time
+	// 建立时，或最近一次用它登录接入系统
+	LastSeenAt time.Time
+	// 登录过的接入系统，单点退出时逐个通知
+	Apps      json.RawMessage
+	RevokedAt sql.NullTime
+}
+
 type TaskDone struct {
 	TaskID []byte
 	Kind   string
