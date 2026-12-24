@@ -158,4 +158,7 @@ func TestForward(t *testing.T) {
 			t.Errorf("POST forward %s = %d %s", tc.body, w.Code, w.Body.String())
 		}
 	}
+	e.svc.limiter = denyLimiter{}
+	_, err = fwd(1, g, 7, "each", ids(2), direct.ID)
+	wantCode(t, err, protocol.CodeRateLimited)
 }
