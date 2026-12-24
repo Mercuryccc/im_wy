@@ -114,6 +114,62 @@ export function textToHtml(text: string): string {
     .join('')
 }
 
+/** AI 起草的结果（纯文本）：空行分段，每段一个段落，段里的换行照留。 */
+export function draftToHtml(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .split(/\n\s*\n/)
+    .map((p) => `<p>${escapeText(p).replace(/\n/g, '<br>')}</p>`)
+    .join('')
+}
+
+/** 正文里那一稿起草内容：source 是放进来时的原文，edited 是放进来以后自己又改过。 */
+export interface Drafted {
+  source: string
+  edited: boolean
+}
+
+/**
+ * 认出底色框里现在是哪一稿，按框里的 HTML 认，撤销、重做以后也认得。
+ * 框里删光了就不算起草内容了，之后再写的是自己的；撤销回来才又算。
+ */
+export function draftTracker() {
+  const known = new Map<string, Drafted>()
+  let last = ''
+  let now: Drafted | undefined
+  return {
+    /** 刚放进来一稿。 */
+    put(html: string, source: string): Drafted {
+      if (now) known.set(last, now)
+      now = { source, edited: false }
+      known.set(html, now)
+      last = html
+      return now
+    },
+    /** 正文变了；没有底色框时不传。 */
+    see(html?: string): Drafted | undefined {
+      if (html === undefined) return undefined
+      if (html === last) return now
+      const was = now
+      now = known.get(html) ?? (was && hasText(html) ? { source: was.source, edited: true } : undefined)
+      if (was && !now) known.set(last, was)
+      last = html
+      return now
+    },
+  }
+}
+
+/** 编辑框里选中的一段。 */
+export interface Picked {
+  text: string
+  /** 带格式，或跨着列表、小标题、表格：换成纯文本后就没有了。 */
+  styled: boolean
+  range: Range
+  /** 选中时 range 里的文字，用来认有没有改过。 */
+  raw: string
+}
+
 /** 正文里有没有文字。 */
 export function hasText(html: string): boolean {
   return html.replace(/<[^>]*>|&nbsp;|\s/g, '') !== ''

@@ -2,7 +2,7 @@
 /**
  * 文件在线预览（原型 FilePreview）：盖住工作区，关掉后回到原来的位置。
  * 图片和 PDF 可以缩放；文本按纯文本显示；Office 文件由服务器转换成 PDF 再显示。
- * “问这份文件”由「AI 助手 · 知识库问答」放进 #ask 插槽。
+ * “问这份文件”由主界面放进 #tools（按钮）和 #ask（右侧面板）插槽。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fileBadge, formatFileSize } from '@im/core'
@@ -29,7 +29,7 @@ const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
 const file = computed(() => target.value?.file)
 const name = computed(() => file.value?.name ?? '文件')
 const badge = computed(() => fileBadge(file.value?.name, file.value?.mime))
-const line = computed(() => [target.value?.info, formatFileSize(file.value?.size ?? 0)].filter(Boolean).join(' · '))
+const line = computed(() => [target.value?.info, file.value?.size === undefined ? '' : formatFileSize(file.value.size)].filter(Boolean).join(' · '))
 const sending = ref(false)
 const backBtn = ref<HTMLButtonElement>()
 let restoreFocus: HTMLElement | null = null
@@ -55,13 +55,20 @@ function onImage(e: Event): void {
   measure()
 }
 
+// 窗口大小变了、右侧面板打开或收起，画布都会跟着变
+const watcher = new ResizeObserver(measure)
+watch(canvas, (el) => {
+  watcher.disconnect()
+  if (el) watcher.observe(el)
+})
+
 const percent = computed(() => zoom.value ?? fit.value)
 const smaller = computed(() => LEVELS.filter((l) => l < percent.value).pop())
 const larger = computed(() => LEVELS.find((l) => l > percent.value))
 
 const pages = ref({ n: 0, total: 0 })
 
-watch(file, () => {
+watch(() => file.value?.id, () => {
   zoom.value = undefined
   pages.value = { n: 0, total: 0 }
   natural.value = { width: 0, height: 0 }
@@ -69,7 +76,8 @@ watch(file, () => {
 })
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key !== 'Escape' || sending.value) return
+  // 输入法正在组字：Esc 是取消候选词
+  if (e.key !== 'Escape' || sending.value || e.isComposing || e.keyCode === 229) return
   e.preventDefault()
   e.stopPropagation()
   closePreview()
@@ -78,12 +86,11 @@ function onKey(e: KeyboardEvent): void {
 onMounted(() => {
   restoreFocus = document.activeElement as HTMLElement | null
   document.addEventListener('keydown', onKey, true)
-  window.addEventListener('resize', measure)
   void nextTick(() => backBtn.value?.focus())
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey, true)
-  window.removeEventListener('resize', measure)
+  watcher.disconnect()
   restoreFocus?.focus?.()
 })
 
@@ -327,6 +334,18 @@ function download(): void {
 }
 .fp .pnh {
   padding-left: 16px;
+}
+/* 开着右侧面板时一行可能放不下：标题不到 160 就把按钮换到第二行 */
+.fp .pnh {
+  flex: none;
+  min-height: 64px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.fp .tt {
+  min-width: 160px;
 }
 .pnh h2 {
   min-width: 0;

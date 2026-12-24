@@ -17,6 +17,8 @@ export interface AiTask {
   readonly action?: string
   readonly convId?: number
   readonly replyTo?: AIReplyTo
+  /** 问文件库时指定的空间；没指定、不是本机发起的没有。 */
+  readonly spaceIds?: number[]
   /** 回答写入会话后的消息 ID；不写入会话的任务、还在排队的没有。 */
   readonly msgId?: string
   readonly state: AiTaskState
@@ -99,8 +101,13 @@ export class AiTasks {
   }
 
   /** 刚经接口发起的任务：第一帧到之前就显示出来。 */
-  track(started: AITaskStarted, info: Pick<AiTask, 'feature' | 'action' | 'convId' | 'replyTo'>): void {
-    if (this.entries.has(started.task_id)) return // 帧先到了
+  track(started: AITaskStarted, info: Pick<AiTask, 'feature' | 'action' | 'convId' | 'replyTo' | 'spaceIds'>): void {
+    const e = this.entries.get(started.task_id)
+    if (e) {
+      // 帧先到了：里面没有指定的空间，补上，没生成成时重新生成要用
+      if (info.spaceIds) this.patch(e, { spaceIds: info.spaceIds })
+      return this.changed()
+    }
     this.add({ ...info, id: started.task_id, state: started.state === 'streaming' ? 'streaming' : 'queued', queuePos: started.queue_pos, text: '' })
     this.changed()
   }
@@ -283,12 +290,15 @@ export function aiModelSource(model: AIModelUsed): string {
   return `${model.is_public ? '公网' : '内网平台'} · ${model.name}${model.fallback ? '（备选）' : ''}${model.sensitive_rerouted ? '（内容含敏感信息，已改用内网模型）' : ''}`
 }
 
-/** 回答底部的一行：没生成完的说明、参考了什么、“由 AI 生成，仅供参考”、模型来源。 */
-export function aiCaption(meta: Pick<AIMessageMeta, 'finish' | 'context_msg_count' | 'kb'> & { model?: AIModelUsed }): string {
+/** 回答底部的一行：没生成完的说明、参考了什么、“由 AI 生成，仅供参考”、模型来源、检索了哪里。文件库里没找到依据时没有用到模型。 */
+export function aiCaption(meta: Pick<AIMessageMeta, 'finish' | 'context_msg_count' | 'kb' | 'forwarded'> & { model?: AIModelUsed }): string {
+  // 转发出去的不写：看的人有权限的空间不是这几个
+  const spaces = meta.kb && !meta.kb.file_id && !meta.forwarded ? `检索范围：${meta.kb.space_ids?.length ? '指定' : '你有权限'}的 ${meta.kb.space_count} 个空间` : ''
   return [
     meta.finish === 'stopped' ? '已停止生成' : meta.finish === 'error' ? '生成中断' : '',
     meta.context_msg_count ? `参考了本群最近 ${meta.context_msg_count} 条消息` : '',
     '由 AI 生成，仅供参考',
-    meta.model ? aiModelSource(meta.model) : '',
+    meta.model?.name ? aiModelSource(meta.model) : '',
+    spaces,
   ].filter(Boolean).join(' · ')
 }
