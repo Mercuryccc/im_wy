@@ -130,3 +130,83 @@ func TestAlertInOverview(t *testing.T) {
 		t.Error("Redis 停着时应当照样判断")
 	}
 }
+
+// 按 imctl 上报判断的几条：从没收到过上报的不告警；备份失败、计划时间过了 2 小时没有成功的备份、失去冗余、收不到上报。
+func TestOpsChecks(t *testing.T) {
+	e := newEnv(t)
+	ctx, now := t.Context(), t0
+	e.svc.Now = func() time.Time { return now }
+	eval := func() (got string, r round) {
+		t.Helper()
+		v := &protocol.MonitorOverview{}
+		if err := e.svc.lastBackup(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		r = round{skip: map[alertKey]bool{}}
+		e.svc.opsChecks(ctx, &r, v, nil, now)
+		for _, c := range r.checks {
+			if c.tone != "" {
+				got += c.kind + "/" + c.title + "/" + c.detail + "\n"
+			}
+		}
+		return got, r
+	}
+	want := func(name string, parts ...string) {
+		t.Helper()
+		got, _ := eval()
+		if strings.Count(got, "\n") != len(parts) {
+			t.Errorf("%s = %q，应有 %d 条", name, got, len(parts))
+		}
+		for _, p := range parts {
+			if !strings.Contains(got, p) {
+				t.Errorf("%s = %q，应有 %q", name, got, p)
+			}
+		}
+	}
+	put := func(change func(r *protocol.MonitorClusterReport)) {
+		t.Helper()
+		if err := e.svc.ReportCluster(ctx, report(func(r *protocol.MonitorClusterReport) {
+			r.Backup.Times, r.CollectedAt = []string{due(3 * time.Hour), due(-time.Hour)}, now
+			if change != nil {
+				change(r)
+			}
+		})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("没收到过上报")
+	put(nil)
+	want("刚开始上报，之前的计划时间不算")
+	put(func(r *protocol.MonitorClusterReport) { r.Nodes[1].Status = "locked" })
+	want("失去冗余", "redundancy_lost/失去冗余，主机再出故障时服务会中断/备机 server-b 等待解锁")
+	now = t0.Add(3*time.Minute + time.Second)
+	want("收不到上报", "health_check_failed/收不到集群状态")
+	if _, r := eval(); !r.skipped(alertKey{kind: "redundancy_lost"}) {
+		t.Error("收不到上报时不知道有没有冗余，应当保持原样")
+	}
+	e.svc.started = now.Add(-time.Minute)
+	want("刚启动，还没到上报的时候")
+
+	now = t0.Add(3*time.Hour - time.Second) // 第一个计划时间是 t0 之后 1 小时
+	put(nil)
+	want("计划时间过了不到 2 小时")
+	now = now.Add(time.Second)
+	want("过了 2 小时没有备份", "backup_failed/计划在 ")
+	b := e.start(t, "scheduled", t0.Add(time.Hour))
+	want("还没做完", "backup_failed/计划在 ")
+	e.patch(t, b.ID, `{"status":"failed","error":"备份目标空间不足"}`)
+	want("备份失败", "backup_failed/每日自动备份失败/备份目标空间不足。处理后")
+	b = e.start(t, "manual", t0.Add(2*time.Hour))
+	e.patch(t, b.ID, `{"status":"succeeded"}`)
+	want("手动备份成功")
+
+	if _, err := e.conn.Exec("DROP TABLE cluster_status"); err != nil {
+		t.Fatal(err)
+	}
+	if got, r := eval(); got != "" || !r.skipped(alertKey{kind: "backup_failed"}) || !r.skipped(alertKey{"health_check_failed", clusterReport}) || r.skipped(alertKey{"health_check_failed", "mysql"}) {
+		t.Errorf("读不出集群状态 = %q %+v", got, r.skip)
+	}
+}
+
+// due 是比 t0 早 d 的钟点，按服务器本地时间。
+func due(d time.Duration) string { return t0.Add(-d).In(time.Local).Format("15:04") }

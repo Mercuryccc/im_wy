@@ -81,6 +81,7 @@ type Service struct {
 	owner   string // 本进程，见 leading
 
 	partTimeout time.Duration // 只有测试改短
+	started     time.Time     // 本进程启动的时间
 
 	latest atomic.Pointer[protocol.MonitorOverview]
 	ready  chan struct{} // 第一次采集完后关闭
@@ -98,7 +99,7 @@ func New(c Config) *Service {
 		c.Now = time.Now
 	}
 	q := db.New(c.DB)
-	return &Service{Config: c, q: q, alerts: tracker{q: q}, owner: task.NewID().String(), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, partTimeout: partTimeout, ready: make(chan struct{})}
+	return &Service{Config: c, q: q, alerts: tracker{q: q}, owner: task.NewID().String(), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, partTimeout: partTimeout, started: c.Now(), ready: make(chan struct{})}
 }
 
 // Actor 是发起请求的系统管理员。
@@ -180,6 +181,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	}))
 	g.GET("/cluster", handle(h, bindQuery, func(ctx context.Context, _ Actor, _ struct{}) (any, error) {
 		return h.svc.Cluster(ctx)
+	}))
+	g.GET("/backups", handle(h, bindQuery, func(ctx context.Context, _ Actor, q protocol.MonitorBackupListRequest) (any, error) {
+		return h.svc.Backups(ctx, q)
 	}))
 	g.GET("/backups/:backup_id", handle(h, bindBackupID, func(ctx context.Context, _ Actor, id int64) (any, error) {
 		return h.svc.Backup(ctx, id)

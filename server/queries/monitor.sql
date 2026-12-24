@@ -147,3 +147,18 @@ SELECT * FROM backups WHERE status = 'running' AND started_at < ? FOR UPDATE;
 UPDATE backups
 SET status = ?, finished_at = ?, progress = ?, phase = ?, snapshot_id = ?, added_bytes = ?, total_bytes = ?, verified = ?, error = ?, log_tail = ?
 WHERE id = ?;
+
+-- name: PageBackups :many
+-- 从新到旧，不取日志。
+SELECT id, kind, status, host, created_at, started_at, finished_at, progress, phase, snapshot_id, added_bytes, total_bytes, verified, error, LEFT(log_tail, 0) AS log_tail
+FROM backups
+WHERE started_at < sqlc.arg(cursor_at) OR (started_at = sqlc.arg(cursor_at) AND id < sqlc.arg(cursor_id))
+ORDER BY started_at DESC, id DESC
+LIMIT ?;
+
+-- name: LastBackup :one
+-- 最近一次已结束的备份。
+SELECT * FROM backups WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1;
+
+-- name: BackupSucceededSince :one
+SELECT EXISTS (SELECT 1 FROM backups WHERE status = 'succeeded' AND started_at >= ?) AS ok;

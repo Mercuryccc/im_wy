@@ -38,6 +38,7 @@ type Querier interface {
 	AuditLogsUpTo(ctx context.Context, arg AuditLogsUpToParams) ([]AuditLog, error)
 	// 已经结束的哈希链校验，从新到旧。
 	AuditVerifyResults(ctx context.Context, arg AuditVerifyResultsParams) ([]AuditVerifyResultsRow, error)
+	BackupSucceededSince(ctx context.Context, startedAt time.Time) (bool, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	// 公告（server/internal/notice）。
@@ -278,6 +279,8 @@ type Querier interface {
 	// 操作日志（internal/audit）。应用的数据库账号对 audit_log 只有插入和查询权限，这里不能有 UPDATE；
 	// DELETE 只给 imctl audit prune 用，它连的是单独的账号。
 	LastAuditLog(ctx context.Context) (LastAuditLogRow, error)
+	// 最近一次已结束的备份。
+	LastBackup(ctx context.Context) (Backup, error)
 	// 每种定时任务最近的一次运行，含正在运行的。
 	LastJobRuns(ctx context.Context) ([]JobRun, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
@@ -457,6 +460,8 @@ type Querier interface {
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
 	PageAlerts(ctx context.Context, arg PageAlertsParams) ([]Alert, error)
+	// 从新到旧，不取日志。
+	PageBackups(ctx context.Context, arg PageBackupsParams) ([]PageBackupsRow, error)
 	// 运行监控接口的查询（docs/api/http/monitor.md）。
 	// 从新到旧；queue 为空表示全部队列。
 	PageDeadTasks(ctx context.Context, arg PageDeadTasksParams) ([]PageDeadTasksRow, error)

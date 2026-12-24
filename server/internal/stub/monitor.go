@@ -706,7 +706,7 @@ func (s *Server) monitorBackups(c *gin.Context, st *monitorState) {
 	}
 	reply(c, http.StatusOK, protocol.MonitorBackupListResponse{
 		Items: pg, NextCursor: next, Policy: &policy, NextRunAt: nextRun,
-		RestoreGuide: monitorRestoreGuide, Commands: monitorBackupCommands,
+		RestoreGuide: monitor.RestoreGuide, Commands: monitor.BackupCommands,
 	}, nil)
 }
 
