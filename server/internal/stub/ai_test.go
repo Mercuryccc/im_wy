@@ -794,8 +794,11 @@ func TestAIRecallAndLeave(t *testing.T) {
 	apiErr(t, aiDo(t, srv, zl.AccessToken, http.MethodGet, "/api/v1/ai/tasks/"+x.id, nil), http.StatusNotFound, protocol.CodeNotFound)
 	convNoContent(t, convDo(t, srv, l.AccessToken, http.MethodPost, "/1101/dissolve", nil))
 	finish(x)
-	if m := convLast(t, srv, l.AccessToken, 1101, 1); m[0].SenderKind != protocol.SenderSystem {
-		t.Fatalf("解散以后还写了 %+v", m[0])
+	// 接口只给到解散为止，后面写的看不到，所以直接看会话。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ms := s.convs[1101].msgs; ms[len(ms)-1].SenderKind != protocol.SenderSystem {
+		t.Fatalf("解散以后还写了 %+v", ms[len(ms)-1])
 	}
 }
 
