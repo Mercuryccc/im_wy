@@ -46,7 +46,7 @@ type env struct {
 	kv     map[string]string
 	busy   string         // 频率限制拒绝的规则名
 	down   error          // Redis 出错
-	hits   map[string]int // 不为 nil 时按每秒的次数限制
+	hits   map[string]int // 不为 nil 时按次数限制
 
 	counted []string // 按接收方计过的数
 	race    func()   // 下一次 Get 查完、返回之前运行
@@ -79,8 +79,12 @@ func (e *env) Get(_ context.Context, key string) (string, bool, error) {
 	return v, ok && e.down == nil, e.down
 }
 
-func (e *env) Window(_ context.Context, name, subject string, _ kv.Limit, _ time.Time) (bool, time.Duration, error) {
+func (e *env) Window(_ context.Context, name, subject string, l kv.Limit, _ time.Time) (bool, time.Duration, error) {
 	e.counted = append(e.counted, subject)
+	if e.hits != nil {
+		e.hits["win "+name+" "+subject]++
+		return e.hits["win "+name+" "+subject] <= l.Count, 30 * time.Second, nil
+	}
 	return name != e.busy, 30 * time.Second, e.down
 }
 
