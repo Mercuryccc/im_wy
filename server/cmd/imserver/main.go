@@ -216,7 +216,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		noticeSvc := notice.New(noticeCfg)
 		fileSvc.SetNotices(noticeSvc)
 		openSvc := open.New(open.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Auditor: auditLog, KV: kvc, Limiter: kvc.Limiter(),
-			Sender: im.NewAppSender(imStore, nil)})
+			Sender: im.NewAppSender(imStore, nil), Pusher: gw, Settings: params})
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
 			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)

@@ -19,7 +19,7 @@ import (
 	"im/server/internal/protocol"
 )
 
-// 以应用身份发消息（docs/api/open.md「POST /open/v1/messages」）。消息由 im.AppSender 写，推送由 RunPushes 做。
+// 以应用身份发消息、撤回和更新卡片（docs/api/open.md「POST /open/v1/messages」）。消息由 im.AppSender 写，推送由 RunPushes 做。
 
 const idemTTL = 24 * time.Hour // 幂等键保存多久
 
@@ -157,6 +157,78 @@ func (s *Service) receiver(x *call, to protocol.OpenReceiver, am *im.AppMessage)
 func inScope(snap *org.Snapshot, v *protocol.OpenVisibleScope, userID int64) bool {
 	return v.All || slices.Contains(v.UserIDs, userID) ||
 		slices.ContainsFunc(snap.DeptsOf(userID), func(id int64) bool { return slices.Contains(v.DeptIDs, id) })
+}
+
+// ownMsg 按路径里的消息 ID 取本应用发的消息。
+func (s *Service) ownMsg(x *call) (im.Message, error) {
+	x.detail["msg_id"] = x.Param("id")
+	missing := fail(http.StatusNotFound, protocol.CodeNotFound, "消息不存在，或不是本应用发出的", nil)
+	id, ok := im.ParseMsgID(x.Param("id"))
+	if !ok {
+		delete(x.detail, "msg_id") // 不是消息 ID 的不写进日志
+		return im.Message{}, missing
+	}
+	m, err := s.Sender.Message(x.ctx, x.app.ID, id)
+	if errors.Is(err, im.ErrNotFound) {
+		return im.Message{}, missing
+	} else if err != nil {
+		return im.Message{}, err
+	}
+	x.target = fmt.Sprintf("msg:%d:%d", m.ConvID, m.Seq)
+	return m, nil
+}
+
+// recall 撤回本应用发的消息，时限和用户撤回自己的消息相同；已经撤回的按成功返回原来的撤回时间。
+func (s *Service) recall(x *call) (int, any, error) {
+	m, err := s.ownMsg(x)
+	if err != nil {
+		return 0, nil, err
+	}
+	if m.RecalledAt == nil {
+		st, err := s.Settings.MessageSettings(x.ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		if window := time.Duration(st.RecallWindow) * time.Second; s.Now().Sub(m.CreatedAt) > window {
+			return 0, nil, fail(http.StatusForbidden, protocol.CodeRecallExpired, fmt.Sprintf("发出已超过 %d 分钟，不能撤回", st.RecallWindow/60), nil)
+		}
+		if err := s.Sender.Recall(x.ctx, x.app.ID, m.ID); err != nil {
+			return 0, nil, err
+		}
+		if m, err = s.Sender.Message(x.ctx, x.app.ID, m.ID); err != nil {
+			return 0, nil, err
+		}
+	}
+	return http.StatusOK, protocol.OpenRecallResponse{MessageID: m.ID.String(), RecalledAt: *m.RecalledAt}, nil
+}
+
+// updateCard 换掉已发出的卡片，推给会话成员的在线终端。推送丢了也没关系：客户端打开会话时会重新取卡片。
+func (s *Service) updateCard(x *call) (int, any, error) {
+	var req protocol.OpenCardUpdateRequest
+	if err := x.bind(&req); err != nil {
+		return 0, nil, err
+	}
+	fields := map[string]string{}
+	if checkCard(&req.Card, "card", fields); len(fields) > 0 {
+		return 0, nil, invalidFields(fields)
+	}
+	m, err := s.ownMsg(x)
+	if err != nil {
+		return 0, nil, err
+	}
+	now := s.now()
+	m, members, err := s.Sender.UpdateCard(x.ctx, x.app.ID, m.ID, req.Card)
+	switch {
+	case errors.Is(err, im.ErrNotCard):
+		return 0, nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "这条消息不是卡片", nil)
+	case errors.Is(err, im.ErrRecalled):
+		return 0, nil, fail(http.StatusConflict, protocol.CodeOpenMessageRecalled, "卡片已撤回，不能再更新", nil)
+	case err != nil:
+		return 0, nil, err
+	}
+	s.Pusher.Push(members, protocol.FrameEventPush, protocol.OpenCardUpdatedEvent{Kind: protocol.EventCardUpdated, ConvID: m.ConvID, MsgID: m.ID.String(), Seq: m.Seq,
+		Content: req.Card, UpdatedAt: now}, nil)
+	return http.StatusOK, protocol.OpenCardUpdateResponse{MessageID: m.ID.String(), UpdatedAt: now}, nil
 }
 
 func hasFile(content any) bool {
