@@ -93,6 +93,12 @@ func (h *Handler) Register(r *gin.Engine) {
 			return h.svc.SetSettings(c.Request.Context(), who, req)
 		}, "proxy_url")
 	})
+	handle(http.MethodGet, "/sensitive-words", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.SensitiveWords(c.Request.Context()) })
+	handle(http.MethodPut, "/sensitive-words", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AISensitiveWordsUpdateRequest) (any, error) {
+			return h.svc.SetSensitiveWords(c.Request.Context(), who, req.Custom)
+		}, "custom")
+	})
 }
 
 func (h *Handler) handle(status int, fn func(c *gin.Context, who Actor) (any, error)) gin.HandlerFunc {

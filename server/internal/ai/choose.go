@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"im/server/internal/db"
 	"im/server/internal/org"
@@ -17,7 +18,9 @@ import (
 type catalog struct {
 	snap      *org.Snapshot
 	settings  protocol.AISettingsUpdateRequest
-	public    bool // 公网总开关
+	public    bool     // 公网总开关
+	words     []string // 公网敏感词，换成小写和半角；总开关关着时不取
+	sensitive bool     // 这次的内容命中了敏感词，不能用公网模型
 	providers map[int64]*provider
 	routes    map[string]route
 }
@@ -33,13 +36,14 @@ func (p *provider) isPublic() bool { return p.facts.Kind == protocol.AIProviderP
 // candidate 是一个能用的候选，no 是它在全部候选里的位置。
 type candidate struct {
 	ref
-	p  *provider
-	no int
+	p        *provider
+	no       int
+	rerouted bool // 排在它前面的公网模型因为敏感词没有用
 }
 
 // used 是实际用的模型，界面按它标明来源。
 func (c candidate) used() protocol.AIModelUsed {
-	return protocol.AIModelUsed{Name: c.model, Provider: c.p.facts.Name, IsPublic: c.p.isPublic(), Fallback: c.no > 0}
+	return protocol.AIModelUsed{Name: c.model, Provider: c.p.facts.Name, IsPublic: c.p.isPublic(), Fallback: c.no > 0, SensitiveRerouted: c.rerouted}
 }
 
 func (s *Service) catalog(ctx context.Context) (*catalog, error) {
@@ -55,7 +59,15 @@ func (s *Service) catalog(ctx context.Context) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.public = pub.Enabled
+	if c.public = pub.Enabled; c.public {
+		custom, err := s.Settings.AIWords(ctx, s.q)
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range append(custom.Custom, builtinWords...) {
+			c.words = append(c.words, foldWord(w))
+		}
+	}
 	list, err := s.q.AIProviders(ctx)
 	if err != nil {
 		return nil, err
@@ -130,7 +142,7 @@ func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]
 		all = append([]ref{parseRef(modelID)}, all...)
 	}
 	var out []candidate
-	reason := protocol.AIReasonNotConfigured
+	reason, blocked := protocol.AIReasonNotConfigured, false
 	for i, m := range all {
 		p := c.provider(m)
 		switch {
@@ -141,14 +153,40 @@ func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]
 			if reason == protocol.AIReasonNotConfigured {
 				reason = protocol.AIReasonNotAllowed
 			}
+		case p.isPublic() && c.sensitive:
+			blocked = true
 		default:
-			out = append(out, candidate{m, p, i})
+			out = append(out, candidate{m, p, i, blocked})
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && blocked {
+		return nil, fail(http.StatusBadRequest, protocol.CodeAISensitiveBlocked, "该内容包含敏感信息，不能交给公网模型处理", nil)
+	} else if len(out) == 0 {
 		return nil, unavailable(reason)
 	}
 	return out, nil
+}
+
+// builtinWords 是随系统发布的公网敏感词，由保密部门提供；还没有提供，先空着。
+var builtinWords = []string{}
+
+func foldWord(s string) string {
+	plain, _ := narrow(s)
+	return strings.ToLower(plain)
+}
+
+// hit 报告内容有没有命中敏感词：不分大小写、全角半角，含有就算。
+func (c *catalog) hit(s string) bool {
+	if len(c.words) == 0 {
+		return false
+	}
+	s = foldWord(s)
+	return slices.ContainsFunc(c.words, func(w string) bool { return strings.Contains(s, w) })
+}
+
+// hitIn 看要发给模型的内容。系统的说明是固定的，不看。
+func (c *catalog) hitIn(msgs []Message) bool {
+	return slices.ContainsFunc(msgs, func(m Message) bool { return m.Role != "system" && c.hit(m.Content) })
 }
 
 func unavailable(reason string) *Error {

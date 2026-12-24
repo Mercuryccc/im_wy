@@ -27,6 +27,7 @@ const (
 	groupSSO      = "sso"
 	groupAI       = "ai"
 	groupAIPublic = "ai_public"
+	groupAIWords  = "ai_words"
 )
 
 // Messages 提供消息与文件设置，由 *Service 实现；im、file、space 用它。
@@ -133,6 +134,26 @@ type AIPublic struct {
 // AIPublic 是公网大模型的总开关，默认关闭。
 func (s *Service) AIPublic(ctx context.Context, q *db.Queries) (AIPublic, error) {
 	return get(ctx, q.GetSetting, groupAIPublic, AIPublic{})
+}
+
+// AIWords 是管理员补充的公网敏感词。
+type AIWords struct {
+	Custom []string `json:"custom"`
+}
+
+// AIWords 是补充的公网敏感词，默认没有。
+func (s *Service) AIWords(ctx context.Context, q *db.Queries) (AIWords, error) {
+	return get(ctx, q.GetSetting, groupAIWords, AIWords{Custom: []string{}})
+}
+
+// SetAIWords 整体替换补充的公网敏感词，返回原来的。
+func (s *Service) SetAIWords(ctx context.Context, by int64, v AIWords) (AIWords, error) {
+	return set(ctx, s, groupAIWords, by, AIWords{Custom: []string{}}, v)
+}
+
+// AIWordsChange 是补充的敏感词最近一次修改；没有改过时返回 nil。
+func (s *Service) AIWordsChange(ctx context.Context) (*Change, error) {
+	return s.change(ctx, groupAIWords)
 }
 
 // AIChange、AIPublicChange 是最近一次是谁、什么时候改的；没有改过时返回 nil。

@@ -53,7 +53,7 @@ func (s *Service) Summarize(ctx context.Context, who Actor, req protocol.AISumma
 		sp.Since = time.Date(y, mon, d, 0, 0, 0, 0, zone)
 	}
 	call := Call{UserID: who.UserID, Feature: protocol.AIFeatureSummary, ModelID: req.ModelID}
-	if err := s.reserveFor(ctx, call, &sp, errNothing); err != nil {
+	if err := s.reserveFor(ctx, call, "", &sp, errNothing); err != nil {
 		return nil, err
 	}
 	t := &task{device: who.DeviceID, sum: &protocol.AISummaryMeta{Range: req.Range, ConvID: req.ConvID}, v: protocol.AITask{ConvID: req.ConvID}}

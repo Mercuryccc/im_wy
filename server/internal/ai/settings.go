@@ -2,13 +2,16 @@ package ai
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"im/server/internal/audit"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // AI 设置（docs/api/http/ai.md「设置与公网总开关」）。
@@ -95,4 +98,58 @@ func (s *Service) SetSettings(ctx context.Context, who Actor, v protocol.AISetti
 		}
 	}
 	return s.AdminSettings(ctx)
+}
+
+const (
+	wordsMax = 1000
+	wordMax  = 32 // 一个词最多这么多字
+)
+
+// SensitiveWords 是公网敏感词表。
+func (s *Service) SensitiveWords(ctx context.Context) (*protocol.AISensitiveWords, error) {
+	words, err := s.Settings.AIWords(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
+	v := &protocol.AISensitiveWords{Builtin: builtinWords, Custom: words.Custom}
+	change, err := s.Settings.AIWordsChange(ctx)
+	if err != nil || change == nil {
+		return v, err
+	}
+	snap, err := s.Org.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v.UpdatedAt, v.UpdatedBy = &change.At, userRef(snap, change.By)
+	return v, nil
+}
+
+// SetSensitiveWords 整体替换补充的敏感词，立即生效。
+func (s *Service) SetSensitiveWords(ctx context.Context, who Actor, custom []string) (*protocol.AISensitiveWords, error) {
+	if len(custom) > wordsMax {
+		return nil, invalidFields(map[string]string{"custom": "too_many"})
+	}
+	words := []string{}
+	for _, w := range custom {
+		switch w = strings.TrimSpace(w); {
+		case w == "":
+			return nil, invalidFields(map[string]string{"custom": "empty"})
+		case utf8.RuneCountInString(w) > wordMax:
+			return nil, invalidFields(map[string]string{"custom": "too_long"})
+		case !slices.Contains(words, w):
+			words = append(words, w)
+		}
+	}
+	old, err := s.Settings.SetAIWords(ctx, who.UserID, settings.AIWords{Custom: words})
+	if err != nil {
+		return nil, err
+	}
+	without := func(a, b []string) []string {
+		return slices.DeleteFunc(slices.Clone(a), func(w string) bool { return slices.Contains(b, w) })
+	}
+	if added, removed := without(words, old.Custom), without(old.Custom, words); len(added)+len(removed) > 0 {
+		s.Auditor.Record(context.WithoutCancel(ctx), who.entry("ai.sensitive_words.update", "settings:ai_words", "公网敏感词",
+			fmt.Sprintf("修改公网敏感词：增加 %d 个，删除 %d 个", len(added), len(removed)), map[string]any{"added": added, "removed": removed}))
+	}
+	return s.SensitiveWords(ctx)
 }

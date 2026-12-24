@@ -140,7 +140,7 @@ func (s *Service) prepareKB(ctx context.Context, uid int64, question string, spa
 	} else if len(spaceIDs) > 0 {
 		k.meta.SpaceIDs = k.scope.Spaces
 	}
-	return k, s.reserve(ctx, uid, k.Feature, modelID)
+	return k, s.reserve(ctx, uid, k.Feature, modelID, question)
 }
 
 // launchKB 开始回答 k，名额已经占好。q 是写进对话的提问，问一个文件时没有。
@@ -200,6 +200,7 @@ func (t *task) noPassages(ctx context.Context, k *kbCall) error {
 	if err != nil {
 		return err
 	}
+	c.sensitive = c.hit(k.question)
 	list, err := c.candidates(k.UserID, k.Feature, k.ModelID, true)
 	if err != nil {
 		return err

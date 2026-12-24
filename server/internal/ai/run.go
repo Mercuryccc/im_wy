@@ -34,15 +34,16 @@ type Sink struct {
 	Text   func(text string)
 }
 
-// Check 在发起以前检查：有没有能用的模型，今天的额度用完没有，排队的人满了没有。
-func (s *Service) Check(ctx context.Context, uid int64, feature, modelID string) error {
+// Check 在发起以前检查：有没有能用的模型，今天的额度用完没有，排队的人满了没有。text 是用户写的内容，命中敏感词时不能用公网模型。
+func (s *Service) Check(ctx context.Context, uid int64, feature, modelID, text string) error {
 	c, err := s.catalog(ctx)
 	if err != nil {
 		return err
 	}
+	c.sensitive = c.hit(text)
 	list, err := c.candidates(uid, feature, modelID, false)
 	if err != nil {
-		return err
+		return s.blocked(ctx, uid, feature, err)
 	}
 	if err := s.checkQuota(ctx, uid, c.settings.DailyTokenLimit, feature); err != nil {
 		return err
@@ -51,6 +52,14 @@ func (s *Service) Check(ctx context.Context, uid int64, feature, modelID string)
 		return queueFull()
 	}
 	return nil
+}
+
+// blocked 在内容命中敏感词被拒绝时记一条调用记录，不记命中的词和内容；原样返回 err。
+func (s *Service) blocked(ctx context.Context, uid int64, feature string, err error) error {
+	if e := asError(err); e != nil && e.Body.Code == protocol.CodeAISensitiveBlocked {
+		s.record(ctx, usage{uid: uid, feature: feature, status: usageBlocked})
+	}
+	return err
 }
 
 func queueFull() *Error {
@@ -62,14 +71,16 @@ func queueFull() *Error {
 func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	var failed []ref
 	var refused []Message // 模型没有接受的内容
+	sensitive := false    // 拼好的内容命中了敏感词
 	for again := false; ; again = true {
 		c, err := s.catalog(ctx)
 		if err != nil {
 			return err
 		}
+		c.sensitive = sensitive || c.hitIn(call.Messages)
 		list, err := c.candidates(call.UserID, call.Feature, call.ModelID, again)
 		if err != nil {
-			return err
+			return s.blocked(ctx, call.UserID, call.Feature, err)
 		}
 		if list = slices.DeleteFunc(list, func(x candidate) bool { return slices.Contains(failed, x.ref) }); len(list) == 0 {
 			return unavailable(protocol.AIReasonProviderDown)
@@ -83,13 +94,14 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		if waited { // 排队时设置可能改了：公网关了、换了地址或密钥
 			if c, err = s.catalog(ctx); err == nil {
+				c.sensitive = sensitive || c.hitIn(call.Messages)
 				list, err = c.candidates(call.UserID, call.Feature, call.ModelID, true)
 			}
 			i := slices.IndexFunc(list, func(y candidate) bool { return y.ref == x.ref })
 			if err != nil || i < 0 {
 				s.pool.release(x.provider)
 				if err != nil {
-					return err
+					return s.blocked(ctx, call.UserID, call.Feature, err)
 				}
 				continue
 			}
@@ -104,6 +116,11 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 				s.pool.release(x.provider)
 				return err
 			}
+		}
+		if x.p.isPublic() && c.hitIn(call.Messages) { // 轮到才拼好的内容里有
+			s.pool.release(x.provider)
+			sensitive = true
+			continue
 		}
 		started, err := s.generate(ctx, c, x, call, out)
 		var e *callError

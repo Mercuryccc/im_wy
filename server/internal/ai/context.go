@@ -307,7 +307,7 @@ func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRege
 			}
 			return s.launchKB(&task{}, &q, k), nil
 		}
-		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID); err != nil {
+		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID, q.ContentText); err != nil {
 			return nil, err
 		}
 		return s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID}, nil), nil
