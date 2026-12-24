@@ -7,7 +7,7 @@ import DeptPicker from '../org/DeptPicker.vue'
 import PeoplePicker from '../org/PeoplePicker.vue'
 import type { DeptStore } from '../org/useDepts'
 import { SCOPES } from './apps'
-import { FIELD_NAMES as NAMES, hasSSO, hasServer, type Draft, type Problems } from './draft'
+import { FIELD_NAMES as NAMES, hasSSO, hasServer, showsSSO, type Draft, type Problems } from './draft'
 import GroupPicker from './GroupPicker.vue'
 
 defineProps<{ store: DeptStore; errors: Problems; known?: DeptRef[] }>()
@@ -137,8 +137,7 @@ watch(() => hasSSO(d.value), (on) => {
           spellcheck="false"
         />
       </el-form-item>
-      <!-- 去掉了单点登录，但地址写得不对：显示出来才能改 -->
-      <template v-if="hasSSO(d) || errors.redirect_uris || errors.logout_url || errors.home_url">
+      <template v-if="showsSSO(d, errors)">
         <el-form-item
           :label="NAMES.sso_protocol"
           :error="errors.sso_protocol || errors.oidc_public_client"

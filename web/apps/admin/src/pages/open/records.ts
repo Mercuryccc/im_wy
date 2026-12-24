@@ -39,8 +39,9 @@ export function useRecords<Row>(what: string, fetch: (q: RecordQuery) => Promise
   const period = ref(PERIODS[0]!)
 
   const pages = useCursorPages<Row>(async (cursor) => {
-    const res = await fetch({ ...used, cursor })
-    if (!cursor) counts.value = { total: res.total, bad: res.bad }
+    const at = used
+    const res = await fetch({ ...at, cursor })
+    if (!cursor && at === used) counts.value = { total: res.total, bad: res.bad }
     return res
   })
   async function search(): Promise<void> {

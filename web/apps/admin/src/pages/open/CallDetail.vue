@@ -24,7 +24,7 @@ const lines = computed(() => {
     ...(r.error_code ? [{ label: '原因', text: reasonText(r.error_code), code: r.error_code }] : []),
     { label: 'HTTP 状态', text: String(r.http_status ?? '—') },
     { label: '来源 IP', text: r.ip || '—' },
-    { label: '耗时', text: `${r.latency_ms} 毫秒` },
+    { label: '耗时', text: r.event === 'sso_login' ? '—' : `${r.latency_ms} 毫秒` },
     { label: '次数', text: String(r.attempts) },
     { label: '请求编号', text: r.request_id || '—' },
     { label: '记录编号', text: String(r.id) },

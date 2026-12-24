@@ -19,7 +19,7 @@ async function run(action: () => Promise<string | undefined>, done: string): Pro
     props.done(await action())
     okResult(done)
   } catch (e) {
-    failResult(reasonOf(e, { 'body.size_out_of_range': '图片的边长不能超过 2048 像素', 'body.invalid': '不是能识别的 PNG 或 JPEG 图片' }))
+    failResult(reasonOf(e, { 'body.size_out_of_range': '图片的边长不能超过 2048 像素', 'body.invalid_image': '不是能识别的 PNG 或 JPEG 图片' }))
   } finally {
     busy.value = false
   }

@@ -2,7 +2,9 @@
 import type { DeptRef, OpenApp, OpenAppCreateRequest, OpenGroupRef, UserRef } from '@im/protocol'
 import { ApiError } from '@im/core'
 import { fieldErrors } from '../../api/http'
+import { failResult } from '../../components/common'
 import { isIpRange, splitIps } from '../org/loginPolicy'
+import type { DeptStore } from '../org/useDepts'
 import { SCOPES } from './apps'
 
 export interface Draft {
@@ -26,7 +28,7 @@ export const FIELD_NAMES: Record<keyof Draft, string> = {
   sso_protocol: '登录协议', oidc_public_client: '没有后端', redirect_uris: '登录回跳地址', logout_url: '退出通知地址', home_url: '工作台首页',
 }
 
-/** 已经删除的部门和人接口不再给名称，这里不留。 */
+/** 已经删除的部门和人接口还给名称，照样留着：不影响改别的设置。 */
 export const draftOf = (a?: OpenApp): Draft => ({
   name: a?.name ?? '', contact: a?.contact ?? '', desc: a?.desc ?? '',
   scopes: ordered(a?.scopes ?? []),
@@ -48,7 +50,10 @@ export const hasSSO = (d: Draft): boolean => d.scopes.includes('sso:login')
 /** 除了单点登录，其他几项都由对方的服务端来调，要限定来源 IP。 */
 export const hasServer = (d: Draft): boolean => d.scopes.some((s) => s !== 'sso:login')
 
-/** 整理成要提交的样子：去掉空行，没有勾选的能力不带它的设置。回跳、退出、首页地址留着，重新勾选时不用再填。 */
+/**
+ * 整理成要比较、要提交的样子：去掉空行，没有勾选的能力不带它的设置。不要写回表单：藏起来的协议、群、部门和人，重新勾选时要接着用。
+ * 回跳、退出、首页地址没有勾选也提交，服务端允许留着。
+ */
 export function tidy(d: Draft): Draft {
   const { all, dept_ids, users } = d.visible_scope
   const protocol = hasSSO(d) ? d.sso_protocol : ''
@@ -98,15 +103,42 @@ export function problems(d: Draft): Problems {
   return Object.fromEntries(Object.entries(found).filter(([, v]) => v))
 }
 
+const DEPT_GONE = '有部门已经不存在了，请重新选'
+
 /** 接口返回的错误对应到哪一项；对不上的返回空对象。 */
-export function saveErrors(e: unknown): Problems {
+function saveErrors(e: unknown): Problems {
   if (e instanceof ApiError && e.code === 'conflict') return { name: e.msg }
   const {
     'visible_scope.dept_ids': depts, 'visible_scope.user_ids': users, ...rest
   } = fieldErrors(e, {
-    'visible_scope.dept_ids.not_found': '有部门已经不存在了，请重新选', 'visible_scope.user_ids.not_found': '有的人已经不存在了，请重新选', 'group_ids.not_found': '有的群已经解散，请去掉',
+    'visible_scope.dept_ids.not_found': DEPT_GONE, 'visible_scope.user_ids.not_found': '有的人已经不存在了，请重新选', 'group_ids.not_found': '有的群已经解散，请去掉',
     'redirect_uris.invalid': REDIRECT, 'redirect_uris.too_many': '最多 10 个', 'logout_url.invalid': HTTPS, 'home_url.invalid': HTTPS,
   })
   const visible = depts ?? users
   return { ...rest, ...(visible && { visible_scope: visible }) }
+}
+
+/** 单点登录的几项显不显示：去掉了单点登录、但地址写得不对时也显示，不然没法改。 */
+export const showsSSO = (d: Draft, errors: Problems): boolean => hasSSO(d) || !!(errors.redirect_uris || errors.logout_url || errors.home_url)
+
+/**
+ * 没有保存成功：返回写在各项下面的说明；对不上哪一项、或那一项现在没有显示的，用提示条说。
+ * 有部门刚被别人删了时重新取部门树，去掉它并写明是哪一个，其他内容留着；原来就选着的（kept）服务端允许留。
+ */
+export async function explain(e: unknown, d: Draft, store: DeptStore, kept: number[] = []): Promise<Problems> {
+  const errors = saveErrors(e)
+  if (errors.visible_scope === DEPT_GONE) {
+    const names = new Map(d.visible_scope.dept_ids.map((id) => [id, store.path(id)]))
+    await store.load()
+    const gone = [...names.keys()].filter((id) => !kept.includes(id) && !store.byId.value.has(id))
+    if (!store.error.value && gone.length) {
+      d.visible_scope.dept_ids = d.visible_scope.dept_ids.filter((id) => !gone.includes(id))
+      errors.visible_scope = `“${gone.map((id) => names.get(id)).join('”“')}”已被删除，请重新选`
+    }
+  }
+  const hidden: Partial<Record<keyof Draft, boolean>> = { group_ids: !d.scopes.includes('msg:send'), sso_protocol: !showsSSO(d, errors), oidc_public_client: !showsSSO(d, errors) }
+  const unseen = (Object.keys(errors) as Array<keyof Draft>).filter((k) => hidden[k] || !(k in FIELD_NAMES))
+  if (unseen.length) failResult(`没有保存：${unseen.map((k) => `${FIELD_NAMES[k] ?? k}${errors[k]}`).join('；')}`)
+  else if (!Object.keys(errors).length) failResult(e)
+  return errors
 }

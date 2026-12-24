@@ -196,6 +196,93 @@ describe('修改应用', () => {
     expect(text('.panel .name')).toContain('对接方 乙')
   })
 
+  it('去掉的能力又勾回来：中间停用过，协议、没有后端和群都照原来的', async () => {
+    on('POST /admin/apps/7/disable', () => (apps[1] = { ...apps[1]!, status: 'disabled' }))
+    const cas = { scopes: ['sso:login'], ip_allowlist: [], redirect_uris: ['https://a.unit.local/cb'] }
+    const cases: Array<[Partial<OpenApp>, string]> = [
+      [{ ...cas, sso_protocol: 'cas' }, '单点登录（OIDC / CAS）'],
+      [{ ...cas, sso_protocol: 'oidc', oidc_public_client: true }, '单点登录（OIDC / CAS）'],
+      [{ scopes: ['msg:send', 'file:upload'], group_ids: [1031], groups: [{ id: 1031, name: '监控告警群' }] }, '发消息（通知和卡片消息）'],
+    ]
+    for (const [over, label] of cases) {
+      const before = patched().length
+      apps[1] = app({ id: 7, name: '备份脚本', ...over })
+      await backup()
+      await click('.panel .el-checkbox', label)
+      await click('.panel button', '停用应用')
+      await click('.el-message-box button', '停用应用')
+      await click('.panel .el-checkbox', label)
+      expect(saving().disabled).toBe(true)
+      await fill('部门和联系人', '运维组')
+      await click('.panel button', '保存')
+      expect(patched().slice(before)).toEqual([{ contact: '运维组' }])
+    }
+  })
+
+  it('去掉单点登录时别人也改了能力：协议照原来的，再保存不会变成 OIDC', async () => {
+    apps[1] = app({ id: 7, name: '备份脚本', scopes: ['sso:login', 'file:upload'], sso_protocol: 'cas', redirect_uris: ['https://a.unit.local/cb'] })
+    await backup()
+    await click('.panel .el-checkbox', '单点登录（OIDC / CAS）')
+    apps[1] = { ...apps[1]!, scopes: ['sso:login', 'contact:read'] }
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([])
+    await shows('“允许它做什么”已换成最新的')
+    await fill('部门和联系人', '运维组')
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ contact: '运维组' }])
+  })
+
+  it('别人刚加的群跟着“发消息”一起去掉', async () => {
+    await backup()
+    await click('.panel .el-checkbox', '发消息（通知和卡片消息）')
+    apps[1] = { ...apps[1]!, group_ids: [1031], groups: [{ id: 1031, name: '监控告警群' }] }
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ scopes: ['file:upload'], group_ids: [] }])
+  })
+
+  it('别人刚去掉单点登录：说明“没有后端”没有保存，不说已保存', async () => {
+    apps[1] = app({ id: 7, name: '备份脚本', scopes: ['sso:login', 'file:upload'], sso_protocol: 'oidc', redirect_uris: ['https://a.unit.local/cb'] })
+    await backup()
+    await click('.panel .el-checkbox', '对方没有后端（不用 Secret，必须用 PKCE）')
+    apps[1] = { ...apps[1]!, scopes: ['file:upload'], sso_protocol: '' }
+    await click('.panel button', '保存')
+    await shows('“没有后端”用不上了，没有保存')
+    expect(patched()).toEqual([])
+    expect(pageText()).not.toContain('已保存')
+  })
+
+  it('接口说不对的那一项没有显示时，用提示条说没有保存', async () => {
+    await backup()
+    on('PATCH /admin/apps/7', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { sso_protocol: 'required' } })
+    })
+    await fill('部门和联系人', '运维组')
+    await click('.panel button', '保存')
+    await shows('没有保存：登录协议必填')
+  })
+
+  it('部门没有取到时说明；选的部门刚被删了，写明是哪一个并去掉，原来就选着的留着', async () => {
+    let gone = false
+    on('GET /admin/depts', () => ({ items: DEPTS.filter((d) => !gone || ![3, 4].includes(d.id)) }))
+    await backup()
+    await click('input', '可见的部门')
+    await click('.el-tree-node__content', '综合办公室')
+    gone = true
+    on('PATCH /admin/apps/7', () => {
+      throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { 'visible_scope.dept_ids': 'not_found' } })
+    })
+    await click('.panel button', '保存')
+    expect(patched()).toEqual([{ visible_scope: { all: false, dept_ids: [3, 4], user_ids: [] } }])
+    await shows('“综合办公室”已被删除，请重新选')
+    expect(saving().disabled).toBe(true)
+
+    on('GET /admin/depts', () => {
+      throw new ApiError(500, 'internal', '服务器出错了')
+    })
+    await open(AppsPage)
+    await shows('服务器出错了')
+  })
+
   it('没有保存就换应用要先问；停用不影响正在改的内容', async () => {
     on('POST /admin/apps/7/disable', () => ({ ...apps[1], status: 'disabled' }))
     await backup()

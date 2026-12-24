@@ -47,7 +47,7 @@ describe('群机器人列表', () => {
     await show()
     expect(tabNames()).toEqual(['应用0', '群机器人2', '调用记录'])
     expect(squash(document.querySelector('.robots h2')!.textContent)).toBe('群机器人2 个，1 个启用')
-    expect(cells()).toEqual(['告警机器人|监监控告警群|张张伟|企业微信格式|23|启用|停用', '周报提醒|项项目周会|张张伟|本系统格式|—|停用群里停用|启用'])
+    expect(cells()).toEqual(['告警机器人|监监控告警群|张张伟|企业微信格式|23|启用|停用', '周报提醒|项项目周会|张张伟|本系统格式|—|停用群里停用|禁止启用 启用'])
     await click('button', '停用 告警机器人')
     expect(box()).toContain('停用“监控告警群”里的“告警机器人”？')
     await click('.el-message-box button', '取消')
@@ -58,6 +58,16 @@ describe('群机器人列表', () => {
     await click('button', '启用 周报提醒')
     expect(cells()[1]).toContain('|启用|停用')
     expect(sent('GET /admin/robots')).toHaveLength(1)
+  })
+
+  it('群里自己停用的，管理员可以直接禁止启用', async () => {
+    on('POST /admin/robots/22/disable', () => robot({ id: 22, name: '周报提醒', status: 'disabled', disabled_by_admin: true }))
+    await show()
+    await click('button', '禁止启用 周报提醒')
+    expect(box()).toContain('禁止启用“项目周会”里的“周报提醒”？')
+    await click('.el-message-box button', '禁止启用')
+    expect(sent('POST /admin/robots/22/disable')).toHaveLength(1)
+    expect(cells()[1]).toMatch(/停用管理员停用\|启用$/)
   })
 
   it('一页列不完时不写总数，可以翻页；停用出错时重新取', async () => {

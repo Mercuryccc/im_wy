@@ -13,13 +13,13 @@ import FootNote from './FootNote.vue'
 const emit = defineEmits<{ count: [n?: number] }>()
 
 const columns: ColumnDef[] = [
-  { prop: 'name', label: '机器人', minWidth: 196, slot: true },
-  { prop: 'conv', label: '所在群', minWidth: 220, slot: true },
-  { prop: 'by', label: '添加人', width: 144, slot: true },
+  { prop: 'name', label: '机器人', minWidth: 176, slot: true },
+  { prop: 'conv', label: '所在群', minWidth: 176, slot: true },
+  { prop: 'by', label: '添加人', width: 124, slot: true },
   { prop: 'format', label: '消息格式', width: 136, slot: true },
-  { prop: 'today_count', label: '今日推送', width: 104, align: 'right', slot: true },
+  { prop: 'today_count', label: '今日推送', width: 96, align: 'right', slot: true },
   { prop: 'status', label: '状态', width: 176, slot: true, tooltip: false },
-  { prop: 'ops', label: '操作', width: 96, align: 'right', fixed: 'right', slot: true, tooltip: false },
+  { prop: 'ops', label: '操作', width: 176, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
 const busy = ref(0)
 const { rows, page, hasNext, loading, failed, first, next, prev, update } = useCursorPages<RobotAdminItem>(listRobots)
@@ -30,14 +30,15 @@ const total = computed(() => (page.value > 1 || hasNext.value || loading.value |
 const summary = computed(() => (total.value ? `${total.value} 个，${shown.value.filter((r) => isOn(r.robot)).length} 个启用` : ''))
 watch(total, (n) => emit('count', n))
 
-async function toggle({ robot, conv }: RobotAdminItem): Promise<void> {
-  const on = !isOn(robot)
-  if (!on && !(await confirmDanger(`停用“${conv.name}”里的“${robot.name}”？`, { title: '停用群机器人', detail: '立即停止推送，群主和群管理员不能自己启用；配置和推送地址保留，可以随时在这里启用。该操作会写入操作日志。', confirmText: '停用' }))) return
+/** 群里自己停用的也能由管理员停用：不用先恢复推送，群里就不能自己启用了。 */
+async function toggle({ robot, conv }: RobotAdminItem, on: boolean): Promise<void> {
+  const [verb, now] = isOn(robot) ? ['停用', '立即停止推送，群主和群管理员不能自己启用'] : ['禁止启用', '机器人现在已经停用，确认后群主和群管理员不能自己启用']
+  if (!on && !(await confirmDanger(`${verb}“${conv.name}”里的“${robot.name}”？`, { title: `${verb}群机器人`, detail: `${now}；配置和推送地址保留，可以随时在这里启用。该操作会写入操作日志。`, confirmText: verb }))) return
   busy.value = robot.id
   try {
-    const now = await switchRobot(robot.id, on)
-    update((r) => (r.robot.id === now.id ? { ...r, robot: now } : r))
-    okResult(on ? `已启用“${robot.name}”` : `已停用“${robot.name}”`)
+    const saved = await switchRobot(robot.id, on)
+    update((r) => (r.robot.id === saved.id ? { ...r, robot: saved } : r))
+    okResult(on ? `已启用“${robot.name}”` : `已${verb}“${robot.name}”`)
   } catch (e) {
     failResult(e)
     await first()
@@ -92,10 +93,19 @@ async function toggle({ robot, conv }: RobotAdminItem): Promise<void> {
       </template>
       <template #cell-ops="{ row }">
         <el-button
+          v-if="!isOn(row.robot) && !row.robot.disabled_by_admin"
+          size="small"
+          :disabled="!!busy || loading"
+          :aria-label="`禁止启用 ${row.robot.name}`"
+          @click="toggle(row, false)"
+        >
+          禁止启用
+        </el-button>
+        <el-button
           size="small"
           :disabled="!!busy || loading"
           :aria-label="`${isOn(row.robot) ? '停用' : '启用'} ${row.robot.name}`"
-          @click="toggle(row)"
+          @click="toggle(row, !isOn(row.robot))"
         >
           {{ isOn(row.robot) ? '停用' : '启用' }}
         </el-button>
@@ -123,5 +133,6 @@ async function toggle({ robot, conv }: RobotAdminItem): Promise<void> {
 .near :deep(b) { font-weight: 400; }
 .soft { color: var(--ink2); }
 small { margin-left: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+.robots :deep(td .el-button + .el-button) { margin-left: 8px; }
 .pages { flex: 1; }
 </style>

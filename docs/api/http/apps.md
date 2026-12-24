@@ -254,7 +254,7 @@
 - 服务端从中间裁成正方形、缩放到 128×128 像素、转成 PNG 保存。
 - 响应 200：`{"icon_url": "/api/v1/apps/7/icon?v=3"}`。
 
-错误：`invalid_request`（不是 PNG 或 JPEG、无法解码）、`payload_too_large`。
+错误：`invalid_request`（不是 PNG 或 JPEG、无法解码时 `fields.body` 为 `invalid_image`）、`payload_too_large`。
 
 ### DELETE /api/v1/admin/apps/{id}/icon
 

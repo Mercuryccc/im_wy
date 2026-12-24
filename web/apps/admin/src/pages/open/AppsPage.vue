@@ -2,7 +2,7 @@
 /** 应用与机器人（原型 AdminApps），只有系统管理员能进。 */
 import type { OpenApp } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
-import { AdminPage, PageTabs } from '../../components/common'
+import { AdminPage, PageTabs, failResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { useDepts } from '../org/useDepts'
 import AppList from './AppList.vue'
@@ -11,7 +11,10 @@ import RobotList from './RobotList.vue'
 import RobotSettings from './RobotSettings.vue'
 
 const store = useDepts()
-onMounted(store.load)
+onMounted(async () => {
+  await store.load()
+  if (store.error.value) failResult(store.error.value)
+})
 
 const list = ref<InstanceType<typeof AppList>>()
 const tab = ref<'apps' | 'robots' | 'calls'>('apps')
