@@ -1,0 +1,124 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import NoticeEditor from '../NoticeEditor.vue'
+import type { Drafted, Picked } from '../body'
+import { track } from '../../test/support'
+
+/** jsdom 没有 execCommand：只按这里用得到的样子改 DOM，照浏览器改完发一次 input。 */
+const ran: string[] = []
+function exec(cmd: string, _: boolean, value = ''): boolean {
+  ran.push(cmd)
+  if (cmd !== 'insertHTML' && cmd !== 'insertText') return true
+  const range = document.getSelection()!.getRangeAt(0)
+  range.deleteContents()
+  const holder = document.createElement('template')
+  if (cmd === 'insertHTML') holder.innerHTML = value
+  else holder.content.append(value)
+  const at = range.startContainer
+  if (cmd === 'insertHTML' && at.nodeName === 'P' && !at.textContent) (at as Element).replaceWith(holder.content)
+  else range.insertNode(holder.content)
+  document.querySelector('.ed')!.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+}
+
+beforeEach(() => {
+  ran.length = 0
+  Object.assign(document, { execCommand: exec, queryCommandState: () => false })
+})
+afterEach(() => vi.restoreAllMocks())
+
+function open(html = '') {
+  const w = track(mount(NoticeEditor, { props: { modelValue: html, placeholder: '' }, attachTo: document.body }))
+  const ed = w.get('.ed').element as HTMLElement
+  const input = () => ed.dispatchEvent(new Event('input', { bubbles: true }))
+  const pick = (from: Node, start: number, to: Node, end: number) => {
+    const range = document.createRange()
+    range.setStart(from, start)
+    range.setEnd(to, end)
+    const sel = document.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    return w.emitted<[Picked | undefined]>('pick')!.at(-1)![0]!
+  }
+  return {
+    ed,
+    input,
+    pick,
+    vm: w.vm as unknown as { insertDraft: (text: string, apart?: boolean) => void; replacePicked: (target: Picked, text: string) => string | undefined },
+    body: () => w.emitted<[string]>('update:modelValue')!.at(-1)![0],
+    drafted: () => w.emitted<[Drafted | undefined]>('drafted')!.at(-1)![0],
+    marked: () => ed.querySelectorAll('.aiins').length,
+  }
+}
+
+describe('放进 AI 起草的内容', () => {
+  it('光标在底色外面的空段落里，接着写的字是自己的，换稿时留着；没写的空段落不算进正文', async () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    expect([e.body(), e.drafted()]).toEqual(['<p>一、甲</p>', { source: '一、甲', edited: false }])
+    const line = document.getSelection()!.anchorNode as HTMLElement
+    expect([line.nodeName, line.closest('.aiins'), line.previousElementSibling!.className]).toEqual(['P', null, 'aiins'])
+    line.textContent = '综合办公室'
+    e.input()
+    expect(e.drafted()).toEqual({ source: '一、甲', edited: false })
+    e.vm.insertDraft('一、乙')
+    expect(e.body()).toBe('<p>一、乙</p><p>综合办公室</p>')
+  })
+
+  it('底色里的自己改过：能认出来；另外插入时前一稿连同改过的都留着，不再算起草内容', () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    e.ed.querySelector('.aiins')!.prepend(Object.assign(document.createElement('p'), { textContent: '各部门：' }))
+    e.input()
+    expect(e.drafted()).toEqual({ source: '一、甲', edited: true })
+    e.vm.insertDraft('一、乙', true)
+    expect([e.body(), e.marked(), e.drafted()]).toEqual(['<p>各部门：</p><p>一、甲</p><p>一、乙</p>', 1, { source: '一、乙', edited: false }])
+  })
+
+  it('删光了：底色和提示都去掉，自己接着写也不算；还能再放进来', () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    const box = e.ed.querySelector('.aiins')!
+    box.innerHTML = '<p><br></p>'
+    e.input()
+    expect([e.drafted(), e.marked()]).toEqual([undefined, 0])
+    e.vm.insertDraft('一、甲')
+    expect([e.body(), e.marked()]).toEqual(['<p>一、甲</p>', 1])
+    e.ed.querySelector('.aiins')!.innerHTML = ''
+    e.input()
+    e.ed.querySelector('[data-ai]')!.innerHTML = '<p>自己写的</p>'
+    e.input()
+    expect([e.drafted(), e.marked()]).toEqual([undefined, 0])
+  })
+})
+
+describe('换掉选中的文字', () => {
+  it('选中的带加粗、链接：先去掉再放进去；没有格式的直接换', async () => {
+    const e = open('<p><b>一、安排</b>：报名单</p><p>第二段</p>')
+    await flushPromises()
+    const [first, second] = Array.from(e.ed.children) as [Element, Element]
+    const bold = e.pick(first.firstChild!.firstChild!, 0, second, 0) // 三击：终点在下一段开头
+    expect([bold.text, bold.styled]).toEqual(['一、安排：报名单', true])
+    ran.length = 0
+    e.vm.replacePicked(bold, '新的')
+    expect(ran).toEqual(['unlink', 'removeFormat', 'insertText'])
+    expect(e.ed.children).toHaveLength(2)
+    const plain = e.pick(second.firstChild!, 0, second.firstChild!, 3)
+    ran.length = 0
+    e.vm.replacePicked(plain, '新的')
+    expect([plain.styled, ran]).toEqual([false, ['insertText']])
+  })
+
+  it('跨着列表、小标题、表格的说明格式不保留；在一个里面选的不用', async () => {
+    const e = open('<p>如下</p><ol><li>交表</li><li>畅通</li></ol><h2>标题</h2><table><tbody><tr><td>甲</td><td>乙</td></tr></tbody></table><p>完</p>')
+    await flushPromises()
+    const [p, ol, h2, table, end] = Array.from(e.ed.children) as [Element, Element, Element, Element, Element]
+    const text = (el: Element) => el.firstChild!
+    const [a, b] = Array.from(ol.children) as [Element, Element]
+    const [c, d] = Array.from<Element>(table.querySelectorAll('td')) as [Element, Element]
+    const styled = (from: Element, to: Element) => e.pick(text(from), 0, text(to), 1).styled
+    expect([styled(p, b), styled(b, h2), styled(h2, end), styled(c, d)]).toEqual([true, true, true, true])
+    expect([styled(a, b), styled(a, a), styled(h2, h2), styled(c, c)]).toEqual([false, false, false, false])
+  })
+})
