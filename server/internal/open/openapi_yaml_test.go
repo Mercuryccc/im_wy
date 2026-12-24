@@ -21,7 +21,7 @@ type (
 	list   []any
 )
 
-const yamlWidth = 150 // 一行最多多少个字符，写不下就分行
+const yamlWidth = 180 // 一行最多多少个字符，写不下就分行
 
 // plainText 是不加引号也不会有歧义的文字。
 var plainText = regexp.MustCompile(`^[A-Za-z$/][A-Za-z0-9_$/.{}-]*$`)
