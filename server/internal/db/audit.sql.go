@@ -204,9 +204,10 @@ func (q *Queries) LastAuditLog(ctx context.Context) (LastAuditLogRow, error) {
 }
 
 const listAuditLogs = `-- name: ListAuditLogs :many
-SELECT l.id, l.at, l.actor_role, l.actor_id, l.action, l.target, l.target_label, l.summary, l.detail, l.ip, l.prev_hash, l.hash, COALESCE(u.display_name, '') AS actor_name
+SELECT l.id, l.at, l.actor_role, l.actor_id, l.action, l.target, l.target_label, l.summary, l.detail, l.ip, l.prev_hash, l.hash, COALESCE(u.display_name, a.name, '') AS actor_name
 FROM audit_log l
 LEFT JOIN users u ON u.id = l.actor_id AND l.actor_role IN ('sysadmin', 'dept_admin', 'user')
+LEFT JOIN apps a ON a.id = l.actor_id AND l.actor_role = 'app'
 WHERE (? = 1 OR l.actor_id = ?)
   AND (? = 1 OR ? <> '' OR l.actor_role IN ('sysadmin', 'dept_admin', 'user'))
   AND (? = '' OR l.actor_role = ?)
@@ -254,7 +255,7 @@ type ListAuditLogsRow struct {
 }
 
 // 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
-// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
+// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名和应用名取现在的，系统、imctl 为空。
 func (q *Queries) ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listAuditLogs,
 		arg.AllActors,

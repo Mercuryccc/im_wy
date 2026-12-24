@@ -48,6 +48,10 @@ func TestLogFilters(t *testing.T) {
 			t.Fatalf("写了 %d 条", n)
 		}
 	}
+	if _, err := e.db.Exec(`INSERT INTO apps (id, app_id, name, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris, status, secret_enc, secret_last4, created_by, created_at, updated_at)
+		VALUES (9, 'app_x', '监控告警', '[]', '{}', '[]', '[]', '[]', 'active', '', '', 1, ?, ?)`, e.now, e.now); err != nil {
+		t.Fatal(err)
+	}
 	e.l.clock = func() time.Time { return e.now.Add(time.Hour) }
 	at := func(ago time.Duration) string { return url.QueryEscape(e.now.Add(-ago).Format(time.RFC3339Nano)) }
 	to := "&to=" + at(0) // 不算上测试自己的查询
@@ -85,7 +89,7 @@ func TestLogFilters(t *testing.T) {
 	for _, l := range resp.Items {
 		names = append(names, l.ActorName)
 	}
-	if want := []string{"运维（imctl）", "系统", "", "未登录", "王强", "李娜", "王强"}; !slices.Equal(names, want) || resp.NextCursor != "" {
+	if want := []string{"运维（imctl）", "系统", "监控告警", "未登录", "王强", "李娜", "王强"}; !slices.Equal(names, want) || resp.NextCursor != "" {
 		t.Errorf("操作人 %v，应为 %v", names, want)
 	}
 	if l := resp.Items[6]; l.ActionLabel != "禁用账号" || l.TargetLabel != "张伟（IT0012）" || l.IP != "10.0.0.1" || !l.At.Equal(e.now.Add(-40*24*time.Hour)) {

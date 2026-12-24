@@ -3,10 +3,8 @@ package audit
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net"
 	"net/http"
 	"regexp"
@@ -66,7 +64,7 @@ func CheckQuery(q protocol.AuditLogQuery) map[string]string {
 func params(q *protocol.AuditLogQuery, hasActor bool, now time.Time) (db.ListAuditLogsParams, error) {
 	fields := CheckQuery(*q)
 	p := db.ListAuditLogsParams{AllActors: !hasActor, ActorID: q.ActorID, ActorRole: q.ActorRole, Action: q.Action, Target: q.Target, Ip: q.IP, Q: strings.TrimSpace(q.Q),
-		FromAt: minTime, ToAt: maxTime, CursorAt: maxTime, CursorID: math.MaxInt64}
+		FromAt: minTime, ToAt: maxTime}
 	if q.ActionPrefix != "" {
 		p.ActionLike = strings.ReplaceAll(q.ActionPrefix, "_", `\_`) + "%"
 	}
@@ -81,13 +79,9 @@ func params(q *protocol.AuditLogQuery, hasActor bool, now time.Time) (db.ListAud
 	if q.To != nil {
 		p.ToAt = q.To.UTC()
 	}
-	if q.Cursor != "" {
-		var at position
-		raw, err := base64.RawURLEncoding.DecodeString(q.Cursor)
-		if err != nil || json.Unmarshal(raw, &at) != nil || at.ID < 1 {
-			fields["cursor"] = "invalid"
-		}
-		p.CursorAt, p.CursorID = time.UnixMilli(at.At).UTC(), at.ID
+	var ok bool
+	if p.CursorAt, p.CursorID, ok = ParseCursor(q.Cursor); !ok {
+		fields["cursor"] = "invalid"
 	}
 	if q.Limit == 0 {
 		q.Limit = pageDefault
@@ -115,12 +109,7 @@ func (s *Service) Logs(ctx context.Context, a Actor, q protocol.AuditLogQuery, h
 	resp := &protocol.AuditLogListResponse{}
 	if len(rows) > q.Limit {
 		rows = rows[:q.Limit]
-		last := rows[q.Limit-1]
-		raw, err := json.Marshal(position{At: last.At.UnixMilli(), ID: last.ID})
-		if err != nil {
-			return nil, err
-		}
-		resp.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
+		resp.NextCursor = Cursor(rows[q.Limit-1].At, rows[q.Limit-1].ID)
 	}
 	resp.Items = make([]protocol.AuditLogEntry, len(rows))
 	for i, r := range rows {
@@ -131,7 +120,7 @@ func (s *Service) Logs(ctx context.Context, a Actor, q protocol.AuditLogQuery, h
 	filter := q
 	filter.Cursor, filter.Limit = "", 0
 	if NewView(ctx, s.kv, q.Cursor == "", a.UserID, "audit.log.query", []any{hasActor, filter}) {
-		detail := details(q)
+		detail := Details(q)
 		if hasActor {
 			detail["actor_id"] = q.ActorID
 		}
@@ -141,7 +130,7 @@ func (s *Service) Logs(ctx context.Context, a Actor, q protocol.AuditLogQuery, h
 	return resp, nil
 }
 
-// actorName 是操作人的名字；没有账号时（工号不存在的登录、自助注册）为“未登录”。
+// actorName 是操作人或应用的名字；没有账号时（工号不存在的登录、自助注册）为“未登录”。
 func actorName(r db.ListAuditLogsRow) string {
 	switch {
 	case r.ActorRole == protocol.AuditActorSystem:
