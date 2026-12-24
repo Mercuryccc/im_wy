@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,6 +120,16 @@ func AppRecords(ctx context.Context, q *db.Queries, now time.Time, v AppQuery) (
 		}
 	}
 	return page, nil, nil
+}
+
+// AppRecordByID 按 ID 取一条记录，不在 actions 里的不算；没有时返回 nil。
+func AppRecordByID(ctx context.Context, q *db.Queries, actions []string, id int64) (*AppRecord, error) {
+	rows, err := q.ListAppRecords(ctx, db.ListAppRecordsParams{Actions: actions, FromAt: minTime, ToAt: maxTime, ID: id, Result: "", CursorAt: maxTime, CursorID: math.MaxInt64, Limit: 1})
+	if err != nil || id <= 0 || len(rows) == 0 {
+		return nil, err
+	}
+	r := appRecord(rows[0])
+	return &r, nil
 }
 
 func appRecord(r db.ListAppRecordsRow) AppRecord {

@@ -67,6 +67,7 @@ JOIN audit_log r ON r.id = CASE WHEN l.action = 'sso.logout_notify' THEN (SELECT
 WHERE l.action IN (sqlc.slice(actions)) AND l.at >= sqlc.arg(from_at) AND l.at < sqlc.arg(to_at)
   AND (l.action <> 'sso.logout_notify' OR INSTR(l.detail, '"attempts":1,') > 0)
   AND (sqlc.arg(app_id) = 0 OR CASE WHEN l.action LIKE 'open.%' THEN l.actor_id = sqlc.arg(app_id) ELSE l.target = sqlc.arg(app_target) OR INSTR(l.detail, sqlc.arg(app_mark)) > 0 END)
+  AND (sqlc.arg(id) = 0 OR l.id = sqlc.arg(id))
   AND (sqlc.arg(result) = '' OR (INSTR(r.detail, '"result":"success"') > 0) = (sqlc.arg(result) = 'success'))
   AND l.at <= sqlc.arg(cursor_at) AND (l.at < sqlc.arg(cursor_at) OR l.id < sqlc.arg(cursor_id))
 ORDER BY l.at DESC, l.id DESC

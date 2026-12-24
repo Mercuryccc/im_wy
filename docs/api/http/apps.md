@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`/api/v1/admin/robots` 和 `/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），`GET /api/v1/admin/sso`、`PUT …/settings`、`POST …/keys/rotate`、`GET …/logins` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`、`/api/v1/admin/robots` 和 `/api/v1/convs/{conv_id}/robots` 下的全部接口、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），`GET /api/v1/admin/sso`、`PUT …/settings`、`POST …/keys/rotate`、`GET …/logins` 已实现（`server/internal/sso`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -308,9 +308,9 @@
 | `event` | string | 事件，见下表 |
 | `summary` | string | 摘要，例如“发消息给群 · 监控告警群”“单点登录 · 李娜（OIDC）”“上传文件 · 夜间备份报告.pdf”“读取通讯录 · 应用已停用” |
 | `result` | string | `success`、`failed`、`rejected`（被拒绝，如应用已停用、缺权限、IP 不在白名单）、`retrying`（重试中） |
-| `attempts` | number | 尝试次数；单点退出通知的多次重试合并为一条，这里是已尝试的次数 |
-| `can_retry` | boolean | 能否“立即重发”：只有失败的单点退出通知为 true |
-| `error_code` | string | 失败时的错误码，如 `app_disabled`；成功时不出现 |
+| `attempts` | number | 尝试次数；单点退出通知的多次重试合并为一条，这里是已尝试的总次数，含立即重发之后的 |
+| `can_retry` | boolean | 能否“立即重发”：只有失败的单点退出通知为 true；它的死信已经在后台放弃的为 false |
+| `error_code` | string | 失败时的错误码，如 `app_disabled`；单点登录和退出通知为「最近登录」的 `result`，如 `out_of_scope`、`notify_failed`；成功时不出现 |
 | `ip` | string | 来源 IP（单点退出通知为空） |
 | `request_id` | string | 开放接口的请求编号（`X-Request-Id`），没有时不出现 |
 | `http_status` | number | 返回的 HTTP 状态，或退出通知收到的状态；没有时不出现 |
@@ -329,6 +329,8 @@
 | `sso_login` | 单点登录 |
 | `slo_notify` | 单点退出通知 |
 
+- 单点登录的 `result`：密码错误、账号已锁定为 `failed`，其余没成功的为 `rejected`。
+- 单点退出通知的 `at` 是第一次尝试的时间，摘要、状态和耗时是最近一次的；重发了还没有结果时 `result` 为 `retrying`。
 - 反复失败的调用合并后只有一条（[open.md](../open.md#操作日志)），这里也只列一条。
 - 原型的“详情”按钮展示同一条记录的 `error_code`、`ip`、`request_id`、`http_status`、`latency_ms`，不另设接口。
 
@@ -337,7 +339,8 @@
 立即重发一条失败的单点退出通知（原型“立即重发”）。请求体无。
 
 - 响应 200：该调用记录，`result` 为 `retrying`；重发的结果写进新的操作日志，列表里仍合并在这条记录下显示。
-- 记录不是单点退出通知或不是失败状态：返回 `conflict`。
+- 重发就是把这条通知的死信重新投递，和在后台“运行概览”里重新投递死信（[monitor.md](monitor.md)）一样；失败后再按 10 秒、1 分钟、5 分钟、30 分钟自动重试。
+- 记录不是单点退出通知、不是失败状态（含正在重试的）或死信已经放弃：返回 `conflict`。没有这条记录：返回 `not_found`。
 
 ## 系统管理员：群机器人
 

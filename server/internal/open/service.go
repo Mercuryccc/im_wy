@@ -75,7 +75,8 @@ type Sealer interface {
 // Service 是开放平台的业务。
 type Service struct {
 	Config
-	q *db.Queries
+	q       *db.Queries
+	requeue func(ctx context.Context, id, by int64) (bool, error) // 见 SetRequeue
 }
 
 // New 返回 Service。

@@ -186,6 +186,8 @@ func TestCASLogout(t *testing.T) {
 	id := e.casApp(t, "cas", casService)
 	cookie, _, _ := e.open(t, login{userID: li, via: viaChat, deviceID: "d1"})
 	keep, _, _ := e.open(t, login{userID: li, via: viaChat, deviceID: "d2"})
+	ticket := e.browse(t, "GET", casLogin(casService, ""), "", cookie).Query().Get("ticket")
+	e.audits = nil
 	for _, x := range []struct{ path, want string }{
 		{"/cas/logout?service=" + url.QueryEscape(casService+"?bye=1"), casService + "?bye=1"}, {"/cas/logout?service=https://evil.example/", "/login"}, {"/cas/logout", "/login"},
 	} {
@@ -195,6 +197,7 @@ func TestCASLogout(t *testing.T) {
 	}
 	e.alive(t, false, cookie)
 	e.alive(t, true, keep)
+	e.validate(t, "/cas/serviceValidate", casService, ticket, "", "INVALID_TICKET") // 会话结束前签发的票据也不能再用
 	if e.audits[0].Detail["app_id"] != id {
 		t.Errorf("要记从哪个系统退出的：%+v", e.audits[0])
 	}

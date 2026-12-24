@@ -84,7 +84,7 @@ func (h *Handler) Register(r *gin.Engine) {
 		}
 		return h.svc.Calls(c.Request.Context(), a, q)
 	}))
-	g.POST("/calls/:id/retry", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.RetryCall(c.Request.Context(), pathID(c)) }))
+	g.POST("/calls/:id/retry", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) { return h.svc.RetryCall(c.Request.Context(), a, pathID(c)) }))
 	g.GET("/:id", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.App(c.Request.Context(), pathID(c)) }))
 	g.PATCH("/:id", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
 		var req protocol.OpenAppUpdateRequest
