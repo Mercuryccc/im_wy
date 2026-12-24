@@ -373,8 +373,10 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   // ---- 退出登录后吊销服务端的会话 ----
 
-  /** 待吊销的访问令牌：只在内存，吊销后或重新登录后丢掉。 */
+  /** 待吊销的访问令牌：只在内存，吊销后丢掉。 */
   let revokeToken: string | undefined
+  /** 浏览器端：补吊销时凭 Cookie 换出来、还没退掉的令牌。 */
+  let revokeSwapped: string | undefined
   /** 桌面端用缓存进入后没连上服务器就退出：没有访问令牌，留着刷新令牌，连上后换一个再退出。 */
   let revokeRefresh: StoredRefresh | undefined
   let revoking: Promise<void> | undefined
@@ -430,10 +432,24 @@ export function createClient(options: CreateClientOptions): ImClient {
 
   function endLogout(): void {
     revokeToken = undefined
+    revokeSwapped = undefined
     revokeRefresh = undefined
     unmarkLogout()
     stopRevoke()
     showPending(false)
+  }
+
+  /** 只用手里的令牌吊销，不带 Cookie：Cookie 可能已经是新登录的人的。令牌早已换掉、会话已经没了的，服务端什么都不做。 */
+  async function revokeHeld(signal?: AbortSignal): Promise<void> {
+    // 同时发：一个没成不能耽误另一个。登录时调用的没有下一次，依次发的话前一个失败，后一个就漏了
+    await Promise.all(
+      [revokeSwapped, revokeToken].map(async (token) => {
+        if (!token) return
+        await api.logout(token, signal, true).catch((e: unknown) => {
+          if (!refreshRejected(e)) throw e
+        })
+      }),
+    )
   }
 
   /** 吊销已在本机退出的会话；连不上就每 30 秒、以及网络恢复时再试。不抛错。 */
@@ -444,14 +460,15 @@ export function createClient(options: CreateClientOptions): ImClient {
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         await withLock(async () => {
-          if (!logoutPending()) return // 别的标签页已经补上，或又登录了
           timer = setTimeout(() => abort.abort(), REVOKE_TIMEOUT_MS)
+          // 别的标签页已经补上，或又登录了：那边退的是 Cookie 的会话，不一定是本人的
+          if (!logoutPending()) return revokeHeld(abort.signal)
           const own = revokeToken
           let token = own
           if (runtime.kind === 'browser') {
             // 内存里的令牌可能没有（刷新过页面）或已被别的标签页换掉：凭 Cookie 换一个再退出
             try {
-              token = (await api.refresh(undefined, abort.signal)).access_token
+              token = revokeSwapped = (await api.refresh(undefined, abort.signal)).access_token
             } catch (e) {
               if (isWiped(e)) return wipeDevice(e.msg)
               // 没有被明确拒绝就算这次没成：手里的令牌可能早已换掉，只退它会清掉 Cookie，剩下的会话就没法补了
@@ -725,6 +742,7 @@ export function createClient(options: CreateClientOptions): ImClient {
           const id = await loadDeviceId(username) // 在锁内读和存：别的标签页刚登录过就沿用它得到的设备 ID，不再多出一个终端
           res = await api.login({ username, password, device: { platform, ...(id ? { id } : {}) } })
           persistDeviceId(res.device_id, [username, res.user.username])
+          void revokeHeld().catch(() => {}) // 登录前没补上的：上一个人的会话还在，提示一去掉就没人管了。不等它，免得拖慢登录
           endLogout()
           shareTokens(res.user.id, res, Date.now())
         })

@@ -11,12 +11,16 @@ function fakeServer() {
   const s = {
     mode: 'up' as 'up' | 'down' | 'hang' | 'error',
     calls: [] as string[],
+    /** 退出接口收到的令牌。 */
+    revoked: [] as Array<string | undefined>,
     /** 浏览器里的 Cookie im_rt（页面读不到）。 */
     cookie: undefined as string | undefined,
     access: undefined as string | undefined,
     n: 0,
     /** 只有退出接口出错。 */
     failLogout: false,
+    /** 用这个令牌退出时出错。 */
+    failToken: undefined as string | undefined,
     /** 只有刷新接口出错。 */
     failRefresh: false,
     /** 暂停某个接口的响应，返回放行函数。 */
@@ -49,9 +53,10 @@ function fakeServer() {
       return Response.json(body)
     }
     if (path === 'logout') {
-      if (s.failLogout) return err(503, 'unavailable')
+      if (s.failLogout || (bearer && bearer === s.failToken)) return err(503, 'unavailable')
+      s.revoked.push(bearer)
       if (bearer === s.access) s.access = undefined
-      s.cookie = undefined
+      if (init?.credentials !== 'omit') s.cookie = undefined
       return new Response(null, { status: 204 })
     }
     return Response.json({ id: 9, username: 'IT0021', display_name: '王强', must_change_password: false, roles: [] })
@@ -190,6 +195,41 @@ describe('退出登录', () => {
     expect(client.state).toBe('online')
     expect(server.cookie).toBeDefined()
     await expect(browser().loadSession()).resolves.toBe('ok')
+  })
+
+  it('刷新接口出错、没补上就换人登录：用手里的令牌吊销前一个人的会话，不带 Cookie，不影响新登录的', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    const pending: boolean[] = []
+    client.onLogoutPending((p) => pending.push(p))
+    server.failRefresh = true
+    await client.logout()
+    await signedIn(client)
+    expect(server.revoked).toEqual(['at_1'])
+    expect([pending, server.access, server.cookie]).toEqual([[true, false], 'at_2', 'rt_2'])
+  })
+
+  it('换出了令牌、退出接口却一直出错，随后换人登录：换出来的也吊销', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.failLogout = true
+    await client.logout()
+    Object.assign(server, { failRefresh: true, failLogout: false })
+    await signedIn(client)
+    expect(server.revoked).toEqual(['at_2', 'at_1'])
+    expect([server.access, server.cookie]).toEqual(['at_3', 'rt_3'])
+  })
+
+  it('换出来的没能吊销：退出时手里的照样吊销', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    server.failLogout = true
+    await client.logout()
+    Object.assign(server, { failRefresh: true, failLogout: false, failToken: 'at_2' })
+    await signedIn(client)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(server.revoked).toEqual(['at_1'])
+    expect([server.access, server.cookie]).toEqual(['at_3', 'rt_3'])
   })
 
   it('还没补上就从统一登录页登录：先吊销再登录，以后打开聊天不会再退出一次', async () => {
