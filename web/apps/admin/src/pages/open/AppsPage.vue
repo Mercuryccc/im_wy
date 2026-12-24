@@ -1,11 +1,28 @@
 <script setup lang="ts">
 /** 应用与机器人（原型 AdminApps），只有系统管理员能进。 */
-import { ref } from 'vue'
-import { AdminPage } from '../../components/common'
+import { computed, onMounted, ref } from 'vue'
+import { AdminPage, PageTabs } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
+import { useDepts } from '../org/useDepts'
 import AppList from './AppList.vue'
+import RobotList from './RobotList.vue'
+import RobotSettings from './RobotSettings.vue'
+
+const store = useDepts()
+onMounted(store.load)
 
 const list = ref<InstanceType<typeof AppList>>()
+const tab = ref<'apps' | 'robots'>('apps')
+const counts = ref<{ apps?: number; robots?: number }>({})
+const tabs = computed(() => [
+  { key: 'apps' as const, label: '应用', count: counts.value.apps },
+  { key: 'robots' as const, label: '群机器人', count: counts.value.robots },
+])
+
+function create(): void {
+  tab.value = 'apps'
+  list.value?.create()
+}
 </script>
 
 <template>
@@ -16,7 +33,7 @@ const list = ref<InstanceType<typeof AppList>>()
     <template #actions>
       <el-button
         type="primary"
-        @click="list?.create()"
+        @click="create"
       >
         <MenuIcon
           name="plus"
@@ -24,6 +41,27 @@ const list = ref<InstanceType<typeof AppList>>()
         />登记新应用
       </el-button>
     </template>
-    <AppList ref="list" />
+    <PageTabs
+      v-model="tab"
+      :tabs="tabs"
+      label="应用与机器人"
+    />
+    <AppList
+      v-show="tab === 'apps'"
+      ref="list"
+      :store="store"
+      @count="(n) => (counts.apps = n)"
+    />
+    <div
+      v-show="tab === 'robots'"
+      class="stack"
+    >
+      <RobotSettings :store="store" />
+      <RobotList @count="(n) => (counts.robots = n)" />
+    </div>
   </AdminPage>
 </template>
+
+<style scoped>
+.stack { display: flex; flex-direction: column; gap: 24px; }
+</style>

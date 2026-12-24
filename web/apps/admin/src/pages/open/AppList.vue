@@ -1,18 +1,22 @@
 <script setup lang="ts">
 /** 已登记应用（原型 AdminApps 的“应用”页签）：左边列表，点一行在右边看详情。 */
 import type { OpenApp, OpenAppCreateResponse } from '@im/protocol'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { listApps } from '../../api/open'
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { shortTime } from '../../format'
 import { guardPasswords } from '../org/leave'
-import { useDepts } from '../org/useDepts'
+import type { DeptStore } from '../org/useDepts'
 import AppIcon from './AppIcon.vue'
 import AppPanel from './AppPanel.vue'
 import { isOn, tagsOf } from './apps'
 import CreateDrawer from './CreateDrawer.vue'
 import SecretDialog from './SecretDialog.vue'
+
+defineProps<{ store: DeptStore }>()
+/** 登记了几个应用。 */
+const emit = defineEmits<{ count: [n: number] }>()
 
 const apps = ref<OpenApp[]>([])
 const loading = ref(false)
@@ -43,8 +47,8 @@ async function load(): Promise<void> {
     loading.value = false
   }
 }
-const store = useDepts()
-onMounted(() => Promise.all([load(), store.load()]))
+onMounted(load)
+watch(apps, (list) => emit('count', list.length))
 
 const panel = ref<InstanceType<typeof AppPanel>>()
 /** 换一个应用看：正在改的还没有保存时先问；正在保存时不换。 */

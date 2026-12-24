@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AppsPage from '../open/AppsPage.vue'
 import { DEPTS, byText, choose, click, fill, open, pageText, reset, settle, shows } from './fake'
 import { on, sent } from './fake-client'
-import { app } from './open-data'
+import { app, robots } from './open-data'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -22,6 +22,7 @@ beforeEach(() => {
   ]
   on('GET /admin/apps', () => ({ items: apps }))
   on('GET /admin/depts', () => ({ items: DEPTS }))
+  robots()
   for (const a of apps) on(`GET /admin/apps/${a.id}`, () => apps.find((x) => x.id === a.id))
 })
 
