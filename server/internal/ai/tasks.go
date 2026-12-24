@@ -351,6 +351,21 @@ func (s *Service) find(ctx context.Context, id string) (k kept, err error) {
 	return k, err
 }
 
+// Summary 返回 uid 的一份已经结束的会话总结，供转发。
+func (s *Service) Summary(ctx context.Context, uid int64, id string) (string, *protocol.AIMessageMeta, error) {
+	k, err := s.find(ctx, id)
+	if err == nil && k.UserID != uid {
+		err = errNoTask()
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	if t := k.Task; t.Feature == protocol.AIFeatureSummary && t.AI != nil && t.Text != "" {
+		return t.Text, t.AI, nil
+	}
+	return "", nil, invalidFields(map[string]string{"task_id": "not_finished_summary"})
+}
+
 // StopTask 停止本人的任务，已经生成的部分写好以后返回；已经结束的返回当前状态。
 func (s *Service) StopTask(ctx context.Context, uid int64, id string) (*protocol.AITask, error) {
 	if t := s.tasks.get(id); t != nil && t.uid == uid {

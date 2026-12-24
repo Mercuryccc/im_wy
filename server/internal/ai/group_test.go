@@ -133,7 +133,20 @@ func TestGroup(t *testing.T) {
 	}
 	e.frames.until(t, "消息 app")
 	e.idle(t)
-	if got := answer(39); got != "好 done 20 38:21 0 39 11" {
+	long := strings.Repeat("字", 2500) // 每条带 2000 字，合计最多 2 万字
+	for range 19 {
+		add("user", li, "text", long, "")
+	}
+	ask(li, `{"text":"@AI 助手","mention_apps":[1]}`)
+	if got := (<-model.got).Messages[1].Content; strings.Count(got, "字") != 20000 || strings.Count(got, "李想 ") != 10 {
+		t.Errorf("太长的 = %d 字", strings.Count(got, "字"))
+	}
+	e.frames.until(t, "消息 app")
+	e.idle(t)
+	if got := answer(60); got != "好 done 10 59:21 0 60 11" {
+		t.Errorf("回答 = %q", got)
+	}
+	if got := answer(39); got != "好 done 20 38:21 0 60 11" {
 		t.Errorf("回答 = %q", got)
 	}
 
@@ -145,7 +158,7 @@ func TestGroup(t *testing.T) {
 		e.frames.until(t, "开始")
 		e.exec(t, "UPDATE conversation_members SET status = 'active', left_seq = NULL WHERE conv_id = ?", conv)
 		for _, u := range left {
-			e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 40 WHERE conv_id = ? AND user_id = ?", conv, u)
+			e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 61 WHERE conv_id = ? AND user_id = ?", conv, u)
 		}
 		e.svc.GroupChanged(conv)
 		close(more)
@@ -158,7 +171,7 @@ func TestGroup(t *testing.T) {
 			t.Errorf("离开了 %v = %q", left, got)
 		}
 	}
-	if m, err := e.chats.Message(t.Context(), conv, 42); err != nil || m.SenderKind != protocol.SenderUser {
+	if m, err := e.chats.Message(t.Context(), conv, 63); err != nil || m.SenderKind != protocol.SenderUser {
 		t.Errorf("解散后写了回答 %+v %v", m, err)
 	}
 	e.exec(t, "UPDATE conversation_members SET status = 'active', left_seq = NULL WHERE conv_id = ?", conv)

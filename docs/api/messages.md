@@ -190,7 +190,7 @@
 | `kind` | string | 原消息的类型：`text`、`image`、`file`、`sticker`、`markdown`、`link`、`card`、`chat_record` |
 | `content` | object | 原消息的内容，按下面的规则处理 |
 | `sent_at` | string | 原消息的发送时间：HLC 的时间部分，在线消息与 `created_at` 相同 |
-| `ai` | object | 原消息是 AI 回答时复制它的 `ai`，保留出处；没有时不出现 |
+| `ai` | object | 原消息是 AI 回答时复制它的 `ai`，保留出处，`forwarded` 为 true、去掉 `reply_to`；没有时不出现 |
 
 内容的处理：
 

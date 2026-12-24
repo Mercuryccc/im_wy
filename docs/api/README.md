@@ -476,3 +476,4 @@
 | AI 助手 | http/ai.md | `POST /api/v1/ai/chat/regenerate` 已实现（对话模式）；补上 `invalid_request` 的说明。字段没有变 |
 | AI 助手 | http/ai.md | AI 对话原样带入的内容合计最多 2 万字，模型不接受时少带一些再试一次；摘要每一轮都有内容、最多 1 分钟、没做成的 5 分钟内不再试，正在摘要时不带排队位置 |
 | AI 助手 | http/ai.md、ws.md、messages.md | 群里 @AI 助手已实现：`content.mention_apps` 不再返回 `unsupported`，补上它的错误；写明每条消息最多带 2000 字、途中离开和群解散时怎么办、任务太多和太频繁时怎么告诉提问人。字段没有变 |
+| AI 助手 | http/ai.md、http/convs.md、http/apps.md、messages.md | `POST /api/v1/ai/forward` 已实现（会话总结等总结服务接上），补上各字段的错误、`forbidden` 和 `conflict`；会话里的逐条、合并转发可以带 AI 助手的回答，聊天记录条目的 `ai` 改为和逐条转发一样（`forwarded` 为 true、没有 `reply_to`）；群里 @AI 助手带入的消息合计最多 2 万字；`GET /api/v1/apps/lookup` 里 AI 助手有了能做什么、不能做什么。字段没有变 |

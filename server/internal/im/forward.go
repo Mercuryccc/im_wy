@@ -181,11 +181,10 @@ func forwardMsgID(userID int64, reqID MsgID, target int64, i int) MsgID {
 	return keyedMsgID(reqID[:6], fmt.Appendf(nil, "%d|%x|%d|%d", userID, reqID[:], target, i))
 }
 
-// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）：链接、卡片和 Markdown 换成转发人发出会丢掉来源，只能合并转发。
-// AI 助手发的消息等它的交付项接上。
+// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）：链接、卡片和 Markdown 换成转发人发出会丢掉来源，只能合并转发；
+// AI 的回答带着“由 AI 生成”的标识，可以逐条转发。
 func (s *Service) forwardable(m Message, mode string) bool {
-	known := m.SenderKind == protocol.SenderUser ||
-		s.apps != nil && (m.SenderKind == protocol.SenderRobot || m.SenderKind == protocol.SenderApp && m.SenderID != protocol.AppIDAIAssistant)
+	known := m.SenderKind == protocol.SenderUser || s.apps != nil && (m.SenderKind == protocol.SenderRobot || m.SenderKind == protocol.SenderApp)
 	if m.RecalledAt != nil || !known {
 		return false
 	}
@@ -193,12 +192,12 @@ func (s *Service) forwardable(m Message, mode string) bool {
 	case protocol.MsgKindText, protocol.MsgKindImage, protocol.MsgKindFile, protocol.MsgKindSticker, protocol.MsgKindChatRecord:
 		return true
 	case protocol.MsgKindLink, protocol.MsgKindCard, protocol.MsgKindMarkdown:
-		return mode == protocol.ConvForwardMerged
+		return mode == protocol.ConvForwardMerged || m.AI != nil
 	}
 	return false
 }
 
-// forwardContents 生成要写进每个目标会话的消息（只有类型、内容和搜索文字）。文字只留正文，去掉 @ 和引用；
+// forwardContents 生成要写进每个目标会话的消息（只有类型、内容、搜索文字和 AI 标识）。文字只留正文，去掉 @ 和引用；
 // 图片、文件去掉引用，链接、卡片、Markdown 照原内容；其中的文件 ID 还是原来的，写入目标会话时由 copyFiles 换成新记录。
 func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs []Message, mode string) ([]Message, error) {
 	text := func(m Message) json.RawMessage {
@@ -217,7 +216,7 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	if mode == protocol.ConvForwardEach {
 		out := make([]Message, len(msgs))
 		for i, m := range msgs {
-			out[i] = Message{Kind: m.Kind, Content: m.Content, ContentText: m.ContentText}
+			out[i] = Message{Kind: m.Kind, Content: m.Content, ContentText: m.ContentText, AI: forwardedAI(m.AI)}
 			if m.Kind != protocol.MsgKindChatRecord {
 				out[i].Content = text(m)
 			}
@@ -250,7 +249,7 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	texts := []string{rec.Title}
 	for i, m := range msgs {
 		it := protocol.ChatRecordItem{SenderKind: m.SenderKind, SenderName: who.of(m), Kind: m.Kind,
-			Content: text(m), SentAt: time.UnixMilli(m.HLC >> 16).UTC()}
+			Content: text(m), SentAt: time.UnixMilli(m.HLC >> 16).UTC(), AI: forwardedAI(m.AI)}
 		line := m.ContentText
 		if m.Kind == protocol.MsgKindChatRecord { // 嵌套的聊天记录只留标题
 			var rc protocol.ChatRecordContent
@@ -265,33 +264,31 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	return []Message{{Kind: protocol.MsgKindChatRecord, Content: content, ContentText: searchText(strings.Join(texts, "\n"))}}, err
 }
 
+// forwardedAI 是转发出去的内容带的 AI 标识：和原来的一样，只是标明转发的，不再指向原来的提问。
+func forwardedAI(a *protocol.AIMessageMeta) *protocol.AIMessageMeta {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Forwarded, c.ReplyTo = true, nil
+	return &c
+}
+
 // searchText 把检索文字截到 content_text 列放得下的长度，截在完整的字符处。
 func searchText(s string) string {
 	return strings.ToValidUTF8(s[:min(len(s), searchTextMax)], "")
 }
 
-// forwardTo 按 msg.send 的规则检查本人能不能在目标会话发言，再在一个事务里写入 tmpl，推给目标会话的成员（含本人的全部终端）。
+// forwardTo 按 msg.send 的规则检查本人能不能在目标会话发言，再写入 tmpl。
 func (s *Service) forwardTo(ctx context.Context, userID int64, reqID MsgID, target int64, tmpl []Message) ([]string, error) {
-	conv, err := s.store.Conv(ctx, target)
-	if errors.Is(err, ErrNotFound) {
-		return nil, errConvNotFound()
-	} else if err != nil {
-		return nil, err
-	}
-	me, err := s.store.Member(ctx, conv.ID, userID)
-	if errors.Is(err, ErrNotFound) {
-		return nil, errConvNotFound()
-	} else if err != nil {
+	conv, me, err := s.membership(ctx, target, userID)
+	if err != nil {
 		return nil, err
 	}
 	if me.Status != protocol.ConvStatusActive {
 		return nil, errNotMember(me.Status)
 	}
 	if err := s.checkConv(ctx, conv, me); err != nil {
-		return nil, err
-	}
-	members, err := s.store.ActiveMembers(ctx, conv.ID)
-	if err != nil {
 		return nil, err
 	}
 	msgs := make([]Message, len(tmpl))
@@ -302,7 +299,24 @@ func (s *Service) forwardTo(ctx context.Context, userID int64, reqID MsgID, targ
 		}
 		msgs[i] = m
 	}
-	stored, dup, err := s.store.AppendAll(ctx, conv.ID, msgs, s.stamp)
+	stored, err := s.writeForwarded(ctx, conv.ID, msgs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(stored))
+	for i, m := range stored {
+		out[i] = m.ID.String()
+	}
+	return out, nil
+}
+
+// writeForwarded 在一个事务里把 msgs 写进会话，推给它的成员（含本人的全部终端）；重试时返回已经写好的，不再推送。
+func (s *Service) writeForwarded(ctx context.Context, convID int64, msgs []Message) ([]Message, error) {
+	members, err := s.store.ActiveMembers(ctx, convID)
+	if err != nil {
+		return nil, err
+	}
+	stored, dup, err := s.store.AppendAll(ctx, convID, msgs, s.stamp)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return nil, errConvNotFound()
@@ -311,12 +325,10 @@ func (s *Service) forwardTo(ctx context.Context, userID int64, reqID MsgID, targ
 	case err != nil:
 		return nil, err
 	}
-	out := make([]string, len(stored))
-	for i, m := range stored {
-		out[i] = m.ID.String()
+	for _, m := range stored {
 		if !dup {
 			s.pusher.Push(members, protocol.FrameMsgPush, messageView(m), nil)
 		}
 	}
-	return out, nil
+	return stored, nil
 }

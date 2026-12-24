@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现（`feature` 为 `kb` 时先返回 `invalid_request`，等知识库问答接上），群里 @AI 助手已实现，其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现（`feature` 为 `kb` 时先返回 `invalid_request`，等知识库问答接上），群里 @AI 助手已实现，转发 AI 内容已实现（会话总结等总结服务接上），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -374,7 +374,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 | --- | --- |
 | 触发 | 群里一条 `text` 消息 @ 了 AI 助手：`content.mention_apps` 含 AI 助手应用 ID（[messages.md](../messages.md)）。同一条消息只触发一次，重发不重复回答 |
 | 群消息本身 | 照常发出，不受 AI 状态、额度影响（聊天不受影响）；AI 的处理在消息写入之后进行 |
-| 带入的内容 | 该提问之前、提问人能看到的本群最近 20 条消息（入群前的、已撤回的、系统事件不算；每条标明发送人和时间，与指令分开放置，最多带 2000 字；图片和文件只带“[图片]”“[文件] 文件名”，链接和卡片带标题），加上提问本身和它引用的内容；不带提问人 AI 对话里的内容 |
+| 带入的内容 | 该提问之前、提问人能看到的本群最近 20 条消息（入群前的、已撤回的、系统事件不算；每条标明发送人和时间，与指令分开放置，每条最多带 2000 字、合计最多 2 万字，超出的不带更早的；图片和文件只带“[图片]”“[文件] 文件名”，链接和卡片带标题），加上提问本身和它引用的内容；不带提问人 AI 对话里的内容 |
 | 模型 | 从 `chat` 能力的首选开始，群里不能选模型 |
 | 额度和公网 | 按提问人计算：用提问人的额度，按提问人所在部门判断能否用公网 |
 | 回答 | AI 助手以应用身份发到本群：`sender_kind=app`，`kind=markdown`，`ai.reply_to` 指向提问，`ai.context_msg_count` 为实际带入的条数 |
@@ -464,6 +464,8 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 - 写入的消息：`sender_kind=user`，`sender_id` 是转发人；总结转发成 `text`，AI 回答转发成 `markdown`（内容同原消息）；`ai` 字段复制原内容的，`forwarded` 为 true，去掉 `reply_to`。
 - 知识库回答转发后保留出处（文件名、空间、页码、片段摘录原样带上）；收到的人点出处时照常校验文件权限，没有权限的提示无权访问、打不开。
 - 目标必须是本人能发消息的单聊、群聊或文件传输助手，不能是应用会话（含 AI 对话）。
+- 先检查全部目标，都能发才写，否则一条都不写。写入中途服务端出错（500）时用同样的 `msg_id` 重试：写好的不会再写、不再推送。每次请求计一次频率。
+- 新消息推给目标会话的全体成员，含转发人自己的全部终端；不提醒任何人，也不触发 @AI 助手。
 - 写作辅助的结果不能转发，它只进输入框。
 - 在会话里多选消息（含 AI 回答）逐条转发或合并转发，走 [convs.md](convs.md) 的转发接口；会话总结不在任何会话里，只能用本接口转发。
 
@@ -471,10 +473,12 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 | code | HTTP | 含义 |
 | --- | --- | --- |
-| `invalid_request` | 400 | `task_id` 和 `msg_id` 都填或都没填；目标超过 9 个；任务不是会话总结；目标是应用会话 |
+| `invalid_request` | 400 | `fields.task_id`：`one_of_task_id_msg_id`（都填或都没填）、`not_finished_summary`（不是会话总结，或还没有结果）；`fields.targets`：`required`、`too_many`；`fields["targets[i].conv_id"]`：`required`、`app_conv`（是应用会话）；`fields["targets[i].msg_id"]`：`invalid` |
 | `not_found` | 404 | 任务不存在或已过保留时间；消息不存在、本人看不到或不带 `ai` 字段 |
 | `not_member` | 403 | 不是某个目标会话的成员 |
 | `conv_muted`、`peer_disabled` | 403 | 某个目标现在不能发消息：群开启了全员禁言而本人不是群主或群管理员，或单聊对方账号已停用（[convs.md](convs.md)） |
+| `forbidden` | 403 | 和单聊对方在通讯录里互相看不到 |
+| `conflict` | 409 | 目标的 `msg_id` 已被别的消息使用 |
 | `rate_limited` | 429 | 转发太频繁 |
 
 ## 会话总结
@@ -738,7 +742,7 @@ AI 对话里的知识库问答（王强，用户 ID 9）：
 
 ## 消息上的 AI 字段（Message.ai）
 
-`Message.ai`（`AIMessageMeta`）出现在：AI 助手的回答（`sender_kind=app`），以及用户经 `POST /api/v1/ai/forward` 转发的 AI 内容（`sender_kind=user`）。客户端按它显示“由 AI 生成，仅供参考”、模型来源和出处；不写入会话的任务的 `result.ai` 也是这个结构。
+`Message.ai`（`AIMessageMeta`）出现在：AI 助手的回答（`sender_kind=app`），以及用户经 `POST /api/v1/ai/forward` 或会话里的转发接口（[convs.md](convs.md)）转发的 AI 内容（`sender_kind=user`）。客户端按它显示“由 AI 生成，仅供参考”、模型来源和出处；不写入会话的任务的 `result.ai` 也是这个结构。
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |

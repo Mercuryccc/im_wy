@@ -275,6 +275,11 @@ func (a *fakeAssistant) AskInGroup(q *Message, asker Member) {
 
 func (a *fakeAssistant) StopChat(_ context.Context, uid, conv int64) { a.add("停 %d %d", uid, conv) }
 
+func (a *fakeAssistant) Summary(_ context.Context, uid int64, id string) (string, *protocol.AIMessageMeta, error) {
+	a.add("总结 %d %s", uid, id)
+	return "今天的总结", &protocol.AIMessageMeta{TaskID: id, Feature: protocol.AIFeatureSummary, Finish: protocol.AITaskDone}, a.err
+}
+
 func (a *fakeAssistant) take() string {
 	s := strings.Join(a.list, "，")
 	a.list = nil

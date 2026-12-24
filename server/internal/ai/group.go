@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"im/server/internal/im"
 	"im/server/internal/protocol"
@@ -50,6 +52,14 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message) ([]Message, error
 	if err != nil {
 		return nil, err
 	}
+	left := recentMax // 和 AI 对话一样有总数，太长的不带更早的
+	for i, l := range slices.Backward(lines) {
+		lines[i].Text = clip(l.Text, groupLineMax)
+		if left -= utf8.RuneCountInString(lines[i].Text); left < 0 {
+			lines = lines[i+1:]
+			break
+		}
+	}
 	quoted, err := t.s.quoted(ctx, q.ConvID, []im.Message{*q})
 	if err != nil {
 		return nil, err
@@ -62,7 +72,7 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message) ([]Message, error
 	if t.lines = len(lines); t.lines > 0 {
 		b.WriteString("<群消息>\n")
 		for _, l := range lines {
-			fmt.Fprintf(&b, "[%s %s] %s\n", l.Name, l.At.In(zone).Format("01-02 15:04"), clip(l.Text, groupLineMax))
+			fmt.Fprintf(&b, "[%s %s] %s\n", l.Name, l.At.In(zone).Format("01-02 15:04"), l.Text)
 		}
 		b.WriteString("</群消息>\n\n")
 	}
