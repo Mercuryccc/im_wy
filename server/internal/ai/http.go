@@ -58,6 +58,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	handle(http.MethodDelete, "/providers/:id", http.StatusNoContent, func(c *gin.Context, who Actor) (any, error) {
 		return nil, h.svc.DeleteProvider(c.Request.Context(), who, pathID(c))
 	})
+	handle(http.MethodPost, "/providers/:id/test", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return h.svc.TestProvider(c.Request.Context(), who, pathID(c))
+	})
 	handle(http.MethodGet, "/routes", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Routes(c.Request.Context()) })
 	handle(http.MethodPut, "/routes/:feature", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AIRouteUpdateRequest) (any, error) {

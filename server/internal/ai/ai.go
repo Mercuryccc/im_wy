@@ -4,6 +4,7 @@ package ai
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -25,7 +26,8 @@ var features = []string{protocol.AIFeatureChat, protocol.AIFeatureSummary, proto
 type Config struct {
 	DB       *sql.DB
 	Org      Org
-	Sealer   Sealer // 加密提供方的密钥
+	Sealer   Sealer            // 加密提供方的密钥
+	Root     *x509.Certificate // 内网根证书，访问内网提供方时信任它；可空
 	Settings Settings
 	Auditor  auth.Auditor
 	Now      func() time.Time // 可空
@@ -54,7 +56,8 @@ type Settings interface {
 // Service 是 AI 助手的业务。
 type Service struct {
 	Config
-	q *db.Queries
+	q      *db.Queries
+	models *client
 }
 
 // New 返回 Service。
@@ -62,7 +65,7 @@ func New(c Config) *Service {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Service{Config: c, q: db.New(c.DB)}
+	return &Service{Config: c, q: db.New(c.DB), models: newClient(c.Root)}
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
