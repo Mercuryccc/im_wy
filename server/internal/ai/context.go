@@ -117,7 +117,13 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 	question := questionText(*q, quoted)
 	call.Messages = prompt(sum.Text, recent, question)
 	if sum.Text != "" || len(recent) > 0 {
-		call.Short = prompt(sum.Text, newest(recent, 1, recentMax), question)
+		full := call.Messages
+		call.Prompt = func(_ context.Context, short bool) ([]Message, error) {
+			if short {
+				return prompt(sum.Text, newest(recent, 1, recentMax), question), nil
+			}
+			return full, nil
+		}
 	}
 	return call, nil
 }
@@ -212,6 +218,20 @@ func (s *Service) summary(ctx context.Context, q *im.Message) (summary, error) {
 	return v, nil
 }
 
+// aside 生成一段不给人看的内容，返回它和生成用了多久。
+func (t *task) aside(ctx context.Context, call Call) (text string, used time.Duration, err error) {
+	var out strings.Builder
+	var begin time.Time
+	err = t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {
+		begin = time.Now()
+		t.queued(0) // 不再排队了。这段时间没有别的帧，让界面显示在等、能停止
+	}, Text: func(v string) { out.WriteString(v) }})
+	if !begin.IsZero() {
+		used = time.Since(begin)
+	}
+	return strings.TrimSpace(out.String()), used, err
+}
+
 var errFoldPause = errors.New("刚才没有做成，过几分钟再试")
 
 // fold 把 older 并进摘要 old，存起来。at 是读消息的时间。没有做成时返回 old。摘要用掉的时间从 answer 的时限里扣。
@@ -236,15 +256,8 @@ func (t *task) fold(ctx context.Context, answer *Call, conv int64, old summary, 
 	call := *answer
 	call.Messages = []Message{{"system", foldSystem}, {"user", "<对话>\n" + strings.Join(parts, "\n\n") + "\n</对话>"}}
 	call.Limit = t.s.longest / 5
-	var out strings.Builder
-	var begin time.Time
-	err := t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {
-		begin = time.Now()
-		t.queued(0) // 不再排队了。这段时间没有别的帧，让界面显示在等、能停止
-	}, Text: func(v string) { out.WriteString(v) }})
-	if !begin.IsZero() {
-		answer.Limit = t.s.longest - min(time.Since(begin), call.Limit)
-	}
+	text, used, err := t.aside(ctx, call)
+	answer.Limit = t.s.longest - min(used, call.Limit)
 	if err != nil {
 		if ctx.Err() == nil {
 			if kerr := t.s.KV.Set(ctx, pause, "1", foldPause); kerr != nil {
@@ -253,7 +266,7 @@ func (t *task) fold(ctx context.Context, answer *Call, conv int64, old summary, 
 		}
 		return old, err
 	}
-	next.Text = clip(strings.TrimSpace(out.String()), summaryMax)
+	next.Text = clip(text, summaryMax)
 	if old.later {
 		return next, nil
 	}
@@ -292,8 +305,7 @@ func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRege
 		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID); err != nil {
 			return nil, err
 		}
-		t := s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID}, nil)
-		return &protocol.AITaskStarted{TaskID: t.v.TaskID, State: protocol.AITaskQueued}, nil
+		return s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID}, nil), nil
 	}
 }
 

@@ -22,9 +22,9 @@ type Call struct {
 	Feature  string
 	ModelID  string // 用户选的模型，没有选为空
 	Messages []Message
-	Prompt   func(context.Context) ([]Message, error) // 轮到以后才拼的内容，有它就不看 Messages
-	Short    []Message                                // 模型不接受 Messages 时改发的，少带一些以前的内容；没有带就为空
-	Limit    time.Duration                            // 最多生成这么久，0 是 generateMax
+	// Prompt 在轮到以后才拼内容，有它就不看 Messages。模型不接受时再用 short 拼一次，少带一些。
+	Prompt func(ctx context.Context, short bool) ([]Message, error)
+	Limit  time.Duration // 最多生成这么久，0 是 generateMax
 }
 
 // Sink 接收生成的进展，几个函数依次调用。
@@ -61,6 +61,7 @@ func queueFull() *Error {
 // 额度由调用方在发起以前用 Check 检查：已经开始的不中途截断。
 func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	var failed []ref
+	var refused []Message // 模型没有接受的内容
 	for again := false; ; again = true {
 		c, err := s.catalog(ctx)
 		if err != nil {
@@ -94,6 +95,16 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 			}
 			x = list[i]
 		}
+		if call.Prompt != nil {
+			err := guard(func() (err error) { call.Messages, err = call.Prompt(ctx, refused != nil); return err })
+			if err == nil && slices.Equal(call.Messages, refused) {
+				err = errRefused
+			}
+			if err != nil {
+				s.pool.release(x.provider)
+				return err
+			}
+		}
 		started, err := s.generate(ctx, c, x, call, out)
 		var e *callError
 		switch {
@@ -103,18 +114,17 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 			return interrupted("生成时间太长，已经中断，请重试")
 		case started:
 			return interrupted("生成中断，请重试")
-		case !e.next && call.Short != nil:
-			if slices.Equal(call.Messages, call.Short) {
-				return interrupted("模型没有接受这次请求，可能是这个对话太长了，请新开一个对话")
-			}
-			call.Messages = call.Short
+		case !e.next && call.Prompt != nil && refused == nil:
+			refused = call.Messages
 			continue
 		case !e.next:
-			return interrupted("模型没有接受这次请求，内容可能太长了")
+			return errRefused
 		}
 		failed = append(failed, x.ref)
 	}
 }
+
+var errRefused = interrupted("模型没有接受这次请求，内容可能太长了")
 
 func interrupted(msg string) *Error {
 	return fail(http.StatusServiceUnavailable, protocol.CodeAIUnavailable, msg, map[string]any{"reason": protocol.AIReasonProviderDown})
@@ -142,11 +152,6 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	defer s.pool.release(x.provider)
 	run, cancel := context.WithTimeout(ctx, cmp.Or(call.Limit, s.longest))
 	defer cancel()
-	if call.Prompt != nil {
-		if call.Messages, err = call.Prompt(run); err != nil {
-			return false, err
-		}
-	}
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	begin := time.Now()
 	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)

@@ -221,7 +221,7 @@ func (s *Server) aiFinish(t *aiTask, state string, e *protocol.Error) {
 	if state == protocol.AITaskError {
 		d.ReplyTo = t.replyTo
 	}
-	if !t.writes {
+	if !t.writes && t.started {
 		d.Result = &protocol.AITaskResult{Text: t.text, AI: t.meta}
 	}
 	s.aiPush(t, d)
@@ -357,7 +357,7 @@ func (s *Server) aiHandleTaskStop(c *gin.Context) {
 
 // ---- 对话助手 ----
 
-// aiMsgText 是消息里带给模型的文字：图片和文件只带“[图片]”“[文件] 文件名”；已撤回、系统事件为空。
+// aiMsgText 是消息里带给模型的文字：图片和文件只带“[图片]”“[文件] 文件名”，卡片带标题和字段；已撤回、系统事件为空。
 func aiMsgText(m protocol.Message) string {
 	if m.Recalled != nil || m.Kind == protocol.MsgKindSystem {
 		return ""
@@ -372,11 +372,13 @@ func aiMsgText(m protocol.Message) string {
 		_ = json.Unmarshal(m.Content, &t)
 		return t.Text
 	case protocol.MsgKindLink, protocol.MsgKindCard:
-		var t struct {
-			Title string `json:"title"`
-		}
+		var t protocol.CardContent
 		_ = json.Unmarshal(m.Content, &t)
-		return t.Title
+		out := t.Title
+		for _, f := range t.Fields {
+			out += "\n" + f.Label + "：" + f.Value
+		}
+		return out
 	}
 	return summary(m)
 }

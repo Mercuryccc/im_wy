@@ -377,7 +377,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `DELETE /api/v1/ai/chats/{conv_id}` | 记 `hidden_seq` 为当前最大序号，停止本人在该对话里未结束的任务（不写回答），推 `conv_settings`，返回 204；重复删除也是 204。还没有消息的对话只去掉重命名的标题（推 `ai_chat_updated`，`title` 为空），下次新建时仍返回它 |
 | 在 AI 对话里提问（`msg.send`）、群里 @AI 助手 | 发前检查不通过时不写入提问；第一个提问自动取前 20 字作标题，换行和连续的空格先合并成一个空格；群里带入最近 20 条消息、提醒提问人；不能回答时只给提问人的终端推一帧 `error`。提问撤回了就停止、不写回答。AI 对话里只能发文字，否则 `invalid_request`（`fields.kind` 为 `ai_text_only`） |
 | `POST /api/v1/ai/chat/regenerate` | 提问须是本人 AI 对话里本人发的、未撤回的文字，否则 `not_found`；可按 chat 或 kb 模式回答；新回答追加为新消息，`ai.reply_to` 指向原提问 |
-| `POST /api/v1/ai/summary` | 不是会话成员返回 `not_member`。`unread` 指本人已读位置之后、别人发的、本人能看到的消息；`today` 从北京时间当天 0 点起算。没有消息返回 `ai_no_content`。最多取最近 2000 条。结果只推给发起终端，是模板文字：条数、参与人和最后 3 条消息 |
+| `POST /api/v1/ai/summary` | 不是会话成员，或已经离开的，返回 `not_member`。`unread` 指本人已读位置之后、别人发的、本人能看到的消息；`today` 从北京时间当天 0 点起算。没有消息返回 `ai_no_content`。最多取最近 2000 条。结果只推给发起终端，是模板文字：条数、参与人和最后 3 条消息 |
 | `POST /api/v1/ai/writing` | 校验 `scene` 与 `action` 的搭配，以及 `text`、`instruction`、`target_lang`。`notice` 场景须系统管理员或部门管理员，否则 `forbidden`。`reply` 取会话最近 10 条，没有时 `ai_no_content`。结果按动作套模板，只推给发起终端 |
 | `POST /api/v1/ai/kb/ask` | 对话模式：写入提问（重发同一 `msg_id` 返回同一个任务），自动取标题，回答写入对话。文件模式：结果只推给发起终端。<br>检索用关键词（汉字按两字一组，英文和数字按词）匹配示例段落，最多取 8 段，引用最相关的 3 段并给出处（文件、空间、页码、片段）。没有匹配时回答“文件库里没有找到相关内容”，`no_answer` 为 true，不计用量。<br>不是本人能检索的文件或空间返回 `not_found`；文件状态不是 done 返回 409 `ai_kb_not_indexed`（带 `status`、`skip_reason`） |
 | `GET /api/v1/ai/tasks/{task_id}`、`.../stop` | 只有发起人能查、能停；群里的任务，能看到提问的成员也能查。任务结束 1 小时后返回 `not_found`。停止排队中的任务直接结束；生成中的按已生成的部分结束；已结束的返回当前状态。提问或回答撤回以后没有 `text` 和 `ai` |

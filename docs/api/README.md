@@ -478,3 +478,4 @@
 | AI 助手 | http/ai.md、ws.md、messages.md | 群里 @AI 助手已实现：`content.mention_apps` 不再返回 `unsupported`，补上它的错误；写明每条消息最多带 2000 字、途中离开和群解散时怎么办、任务太多和太频繁时怎么告诉提问人。字段没有变 |
 | AI 助手 | http/ai.md、http/convs.md、http/apps.md、messages.md | `POST /api/v1/ai/forward` 已实现（会话总结等总结服务接上），补上各字段的错误、`forbidden` 和 `conflict`；会话里的逐条、合并转发可以带 AI 助手的回答，聊天记录条目的 `ai` 改为和逐条转发一样（`forwarded` 为 true、没有 `reply_to`）；群里 @AI 助手带入的消息合计最多 2 万字；`GET /api/v1/apps/lookup` 里 AI 助手有了能做什么、不能做什么。字段没有变 |
 | AI 助手 | http/ai.md | 提问撤回以后停止生成、不写回答，AI 对话和群里一样；提问或回答撤回以后，任务接口不再返回 `text` 和 `ai`；出错的结束帧也带 `reply_to`；群里带入的引用标明发送人和时间，应用和群机器人发的另外标明，引用算在合计 2 万字里；`POST /api/v1/ai/chat/regenerate` 太频繁时带 `Retry-After` 响应头。字段没有变 |
+| AI 助手 | http/ai.md、http/apps.md | `POST /api/v1/ai/summary` 已实现：写明每段的字数、分段期间的帧、发起以后来的和排队期间撤回的不算、已经离开的不能总结；没交给模型就结束的任务，结束帧里没有 `result`；带给模型的卡片加上字段；AI 助手的应用信息加上总结。字段没有变 |

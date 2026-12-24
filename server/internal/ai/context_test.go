@@ -297,7 +297,7 @@ func TestSummaryTime(t *testing.T) {
 	e.tenRounds(t)
 	model := newModel(t, starts("概"), starts("答"))
 	e.at(t, first, model, `,"max_concurrency":1`)
-	e.svc.longest = 2 * time.Second
+	e.svc.longest = 5 * time.Second // 不扣的话是 6 秒
 	e.rows(t, conv, turns(15)...)
 	e.svc.pool.take(first, 1)
 	if err := e.ask(t, conv, "甲"); err != nil {
@@ -312,7 +312,7 @@ func TestSummaryTime(t *testing.T) {
 		t.Errorf("正在摘要 = %+v", v)
 	}
 	got := e.frames.until(t, "error")
-	if d := time.Since(begin); d < 1900*time.Millisecond || d > 2300*time.Millisecond || !strings.HasPrefix(got, "21 开始 big，21 片段1 答，21 error ai_unavailable") {
+	if d := time.Since(begin); d < 4900*time.Millisecond || d > 5800*time.Millisecond || !strings.HasPrefix(got, "21 开始 big，21 片段1 答，21 error ai_unavailable") {
 		t.Errorf("用了 %v，%q", d, got)
 	}
 	e.idle(t)
