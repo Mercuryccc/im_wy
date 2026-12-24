@@ -33,6 +33,13 @@ func (r fakeRedis) Get(_ context.Context, key string) (string, bool, error) {
 	return v, ok, r.err
 }
 
+func (r fakeRedis) SetNX(ctx context.Context, key, v string, ttl time.Duration) (bool, error) {
+	if _, ok := r.keys[key]; ok || r.err != nil {
+		return false, r.err
+	}
+	return true, r.Set(ctx, key, v, ttl)
+}
+
 func (r fakeRedis) Set(_ context.Context, key, v string, _ time.Duration) error {
 	r.keys[key] = v
 	return nil

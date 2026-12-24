@@ -32,6 +32,7 @@ type Redis interface {
 	Memory(ctx context.Context) (used, limit int64, err error)
 	Get(ctx context.Context, key string) (value string, ok bool, err error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 }
 
 // clusterCommands 是集群页上的命令提示，只读展示。
@@ -68,7 +69,10 @@ func (s *Service) Overview(ctx context.Context) (*protocol.MonitorOverview, erro
 func (s *Service) refresh(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
-	s.latest.Store(s.collect(ctx))
+	now := s.Now()
+	v := s.collect(ctx, now)
+	s.note(ctx, "告警", s.alert(ctx, v, now))
+	s.latest.Store(v)
 	s.once.Do(func() { close(s.ready) })
 }
 
@@ -87,8 +91,7 @@ func (s *Service) note(ctx context.Context, what string, err error) {
 }
 
 // collect 采集一次。哪一项失败就留空，其余照常。
-func (s *Service) collect(ctx context.Context) *protocol.MonitorOverview {
-	now := s.Now()
+func (s *Service) collect(ctx context.Context, now time.Time) *protocol.MonitorOverview {
 	v := &protocol.MonitorOverview{GeneratedAt: now.UTC(), Version: version.Version, Certs: []protocol.MonitorCert{}, Alerts: []protocol.MonitorAlert{},
 		MySQL: protocol.MonitorStore{Status: protocol.MonitorComponentOK}, Redis: protocol.MonitorStore{Status: protocol.MonitorComponentOK},
 		Cluster: protocol.MonitorCluster{Nodes: []protocol.MonitorClusterNode{}, Issues: []string{}, Commands: clusterCommands}}

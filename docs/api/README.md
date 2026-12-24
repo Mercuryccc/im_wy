@@ -368,3 +368,4 @@
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（运行概览） | http/monitor.md | `GET /api/v1/admin/monitor/overview` 接上真实数据，字段没有变化；备份、集群、告警和今天的在线峰值还没有接上，补充实现说明 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（在线曲线、最近事件） | http/monitor.md | `GET /api/v1/admin/monitor/online-history`、`GET /api/v1/admin/monitor/events` 接上真实数据，概览有了今天的在线峰值；字段没有变化。最近事件暂时只有定时任务 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（告警表） | 无 | 新增迁移 000054，建告警表 `alerts`，字段和 http/monitor.md「数据存放」一致；接口还没有接上 |
+| 管理后台与审计 · 保留期清理、后台任务与监控告警（告警规则） | http/monitor.md | im-server 每 30 秒按规则判断一次，概览的 `alerts` 有了真实数据；备份、集群和 AI 的几条还没有接上，补充实现说明 |

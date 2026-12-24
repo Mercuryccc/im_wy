@@ -74,6 +74,8 @@ type Service struct {
 	failing map[string]bool // 采集失败的几项
 	once    sync.Once
 	sampled time.Time // 上次记在线人数的时刻
+	alerts  tracker
+	owner   string // 本进程，见 leading
 
 	latest atomic.Pointer[protocol.MonitorOverview]
 	ready  chan struct{} // 第一次采集完后关闭
@@ -90,7 +92,8 @@ func New(c Config) *Service {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Service{Config: c, q: db.New(c.DB), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, ready: make(chan struct{})}
+	q := db.New(c.DB)
+	return &Service{Config: c, q: q, alerts: tracker{q: q}, owner: task.NewID().String(), host: hostMeter{proc: "/proc", dataDir: c.DataDir}, failing: map[string]bool{}, ready: make(chan struct{})}
 }
 
 // Actor 是发起请求的系统管理员。
