@@ -62,6 +62,23 @@ func (q *Queries) PutSetting(ctx context.Context, arg PutSettingParams) error {
 	return err
 }
 
+const settingChange = `-- name: SettingChange :one
+SELECT updated_by, updated_at FROM settings WHERE name = ?
+`
+
+type SettingChangeRow struct {
+	UpdatedBy int64
+	UpdatedAt time.Time
+}
+
+// 一组设置最近一次是谁、什么时候改的。
+func (q *Queries) SettingChange(ctx context.Context, name string) (SettingChangeRow, error) {
+	row := q.db.QueryRowContext(ctx, settingChange, name)
+	var i SettingChangeRow
+	err := row.Scan(&i.UpdatedBy, &i.UpdatedAt)
+	return i, err
+}
+
 const settingUpdated = `-- name: SettingUpdated :one
 SELECT updated_at FROM settings WHERE name = ?
 `

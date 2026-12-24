@@ -636,6 +636,8 @@ type Querier interface {
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetWipeDelivered(ctx context.Context, arg SetWipeDeliveredParams) error
+	// 一组设置最近一次是谁、什么时候改的。
+	SettingChange(ctx context.Context, name string) (SettingChangeRow, error)
 	SettingUpdated(ctx context.Context, name string) (time.Time, error)
 	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
 	// 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
