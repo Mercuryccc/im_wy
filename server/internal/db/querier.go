@@ -15,6 +15,7 @@ type Querier interface {
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
+	AddMessagePush(ctx context.Context, arg AddMessagePushParams) error
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
@@ -79,6 +80,7 @@ type Querier interface {
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
+	DeleteMessagePushes(ctx context.Context, ids []int64) error
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	// 创建系统内置管理员时，还没通过的同名申请作废：这时还没有人能到后台去退回。
@@ -341,6 +343,7 @@ type Querier interface {
 	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
 	MyUnackedNotices(ctx context.Context, arg MyUnackedNoticesParams) ([]int64, error)
 	MyUnreadNotices(ctx context.Context, arg MyUnreadNoticesParams) ([]int64, error)
+	NextMessagePushes(ctx context.Context, limit int32) ([]MessagePush, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)

@@ -29,6 +29,16 @@ var canDo = []struct{ scope, text string }{
 	{protocol.OpenScopeSSOLogin, "用你的账号登录该系统"},
 }
 
+// Names 返回应用的名称；没有的不返回。
+func (s *Service) Names(ctx context.Context, ids []int64) (map[int64]string, error) {
+	list, err := s.Profiles(ctx, ids)
+	out := make(map[int64]string, len(list))
+	for _, p := range list {
+		out[p.ID] = p.Name
+	}
+	return out, err
+}
+
 // Profiles 返回应用的显示信息，按 ids 的顺序；没有的不返回，停用的也返回（旧消息仍要显示名称）。
 func (s *Service) Profiles(ctx context.Context, ids []int64) ([]protocol.OpenAppProfile, error) {
 	found := map[int64]protocol.OpenAppProfile{}

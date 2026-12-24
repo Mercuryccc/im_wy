@@ -316,6 +316,12 @@ type MessageP2p struct {
 	CreatedAt  time.Time
 }
 
+type MessagePush struct {
+	ID     int64
+	ConvID int64
+	Seq    int64
+}
+
 type OrgState struct {
 	ID      int8
 	Seq     int64

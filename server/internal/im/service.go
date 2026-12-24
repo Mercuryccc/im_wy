@@ -70,6 +70,11 @@ type Spaces interface {
 	GroupChanged(ctx context.Context, convID int64, users []int64)
 }
 
+// Apps 给出应用的名称（open.Service 实现）。
+type Apps interface {
+	Names(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
 // Config 是 Service 的依赖；Store、Directory、Pusher 必填。Limiter 不填时不限频。
 type Config struct {
 	Store     *Store
@@ -78,6 +83,8 @@ type Config struct {
 	Limiter   Limiter
 	// Files 是消息里的文件；不设时图片、文件、表情消息一律回 not_found。
 	Files Files
+	// Apps 不设时不能转发应用发的消息。
+	Apps Apps
 	// Spaces 不设时群的变化不通知文件库。
 	Spaces Spaces
 	// OnGroupMembers 不为 nil 时，在建群、解散和群成员变化提交后调用（降级模式的地址表按同群成员算范围）。
@@ -97,6 +104,7 @@ type Service struct {
 	pusher       Pusher
 	limiter      Limiter
 	files        Files
+	apps         Apps
 	spaces       Spaces
 	groupMembers func(convID int64)
 	certs        Certs
@@ -111,7 +119,7 @@ type Service struct {
 
 // New 返回 Service。
 func New(cfg Config) *Service {
-	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, spaces: cfg.Spaces,
+	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, apps: cfg.Apps, spaces: cfg.Spaces,
 		settings: cfg.Settings, certs: cfg.Certs, now: cfg.Now, log: cfg.Log}
 	if s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())
