@@ -55,6 +55,13 @@ function onImage(e: Event): void {
   measure()
 }
 
+// 窗口大小变了、右侧面板打开或收起，画布都会跟着变
+const watcher = new ResizeObserver(measure)
+watch(canvas, (el) => {
+  watcher.disconnect()
+  if (el) watcher.observe(el)
+})
+
 const percent = computed(() => zoom.value ?? fit.value)
 const smaller = computed(() => LEVELS.filter((l) => l < percent.value).pop())
 const larger = computed(() => LEVELS.find((l) => l > percent.value))
@@ -79,12 +86,11 @@ function onKey(e: KeyboardEvent): void {
 onMounted(() => {
   restoreFocus = document.activeElement as HTMLElement | null
   document.addEventListener('keydown', onKey, true)
-  window.addEventListener('resize', measure)
   void nextTick(() => backBtn.value?.focus())
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey, true)
-  window.removeEventListener('resize', measure)
+  watcher.disconnect()
   restoreFocus?.focus?.()
 })
 
@@ -329,19 +335,17 @@ function download(): void {
 .fp .pnh {
   padding-left: 16px;
 }
-/* 窄窗口开着右侧面板时一行放不下：按钮换到第二行 */
-@media (max-width: 1439px) {
-  .fp .pnh {
-    flex: none;
-    min-height: 64px;
-    padding-top: 8px;
-    padding-bottom: 8px;
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
-  .fp .tt {
-    min-width: 160px;
-  }
+/* 开着右侧面板时一行可能放不下：标题不到 160 就把按钮换到第二行 */
+.fp .pnh {
+  flex: none;
+  min-height: 64px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.fp .tt {
+  min-width: 160px;
 }
 .pnh h2 {
   min-width: 0;

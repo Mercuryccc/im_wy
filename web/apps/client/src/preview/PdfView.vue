@@ -143,7 +143,8 @@ onMounted(async () => {
     emit('fit', fit.value)
     await nextTick() // 按窗口宽度排好以后
     land()
-    scroller.value?.focus({ preventScroll: true })
+    // 焦点在返回按钮或页面上时才移过来：正在面板、弹窗里打字的不打断
+    if (!document.activeElement?.closest('input, textarea, .ask, .mdl')) scroller.value?.focus({ preventScroll: true })
   } catch (e) {
     if (!gone) pdfFailed(problemOf(e), e)
   }
