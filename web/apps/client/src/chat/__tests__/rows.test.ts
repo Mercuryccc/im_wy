@@ -114,7 +114,7 @@ describe('消息行的显示数据', () => {
       messages([
         msg('m1', 1, 4 * MINUTE, { sender_kind: 'app', sender_id: undefined, content: { title: '审批通过' } }),
         msg('m2', 2, 3 * MINUTE, { sender_kind: 'robot', sender_id: undefined }),
-        msg('m3', 3, 2 * MINUTE, { sender_kind: 'app', sender_id: undefined, ai: { model: 'x' } } as Partial<StoredMessage>),
+        msg('m3', 3, 2 * MINUTE, { sender_kind: 'app', sender_id: undefined, ai: { model: 'x' } } as unknown as Partial<StoredMessage>),
         msg('local', 4, 0, { sender_id: 9, seq: undefined, local: { status: 'failed', error: '网络错误' } }),
       ]),
       4,

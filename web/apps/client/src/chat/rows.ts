@@ -185,7 +185,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
   const isText = msg.kind === 'text'
   const content = (msg.content ?? {}) as TextContent
   const senderKind = msg.sender_kind
-  const ai = (msg as { ai?: unknown }).ai !== undefined
+  const ai = msg.ai !== undefined
   // 应用、机器人的 ID 和用户的 ID 各自编号，会重复
   const role = senderKind === 'user' ? ctx.roleOf(msg.sender_id ?? 0) : undefined
   const createdAt = messageTime(msg)

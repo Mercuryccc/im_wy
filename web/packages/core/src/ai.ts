@@ -1,0 +1,249 @@
+/**
+ * AI 任务的客户端状态（docs/api/http/ai.md「ai.delta」「客户端处理」）和模型来源的写法。不依赖 Vue。
+ *
+ * - 按 task_id 记，按 chunk_no 拼接文字；序号不连续（中途才上线、丢了几段）或断线重连后，取一次任务的全部文字补齐；
+ * - 写入会话的任务，结束后由正式消息接替（界面按 msg_id 换掉），这里留着最近的几个；
+ * - 任务已经查不到（服务端重启、过了保留时间）：说明生成中断了。
+ */
+import type { AIDelta, AIMessageMeta, AIModelUsed, AIReplyTo, AITask, AITaskResult, AITaskStarted } from '@im/protocol'
+import type { AiApi } from './ai-api'
+import { ApiError } from './rest'
+
+export type AiTaskState = 'queued' | 'streaming' | 'done' | 'stopped' | 'error'
+
+export interface AiTask {
+  readonly id: string
+  readonly feature: string
+  readonly action?: string
+  readonly convId?: number
+  readonly replyTo?: AIReplyTo
+  /** 回答写入会话后的消息 ID；不写入会话的任务、还在排队的没有。 */
+  readonly msgId?: string
+  readonly state: AiTaskState
+  /** 排队位置，1 表示下一个。 */
+  readonly queuePos?: number
+  readonly text: string
+  readonly model?: AIModelUsed
+  readonly err?: { code: string; msg: string }
+  /** 不写入会话的任务的完整结果。 */
+  readonly result?: AITaskResult
+}
+
+interface Entry {
+  task: AiTask
+  chunkNo: number
+  /** 收到过开始帧，或取过一次：提问、模型都有了。 */
+  known: boolean
+  /** 前面还缺着的片段。 */
+  ahead: Map<number, string>
+  fetching: boolean
+  /** 没取到，等重试或重连。 */
+  stale: boolean
+}
+
+/** 结束了的任务最多留几个：正式消息到了就不再显示，出错、停下的提示要留着。 */
+const KEEP_ENDED = 30
+const RETRY_MS = 3000
+
+export function aiEnded(task: Pick<AiTask, 'state'>): boolean {
+  return task.state === 'done' || task.state === 'stopped' || task.state === 'error'
+}
+
+export class AiTasks {
+  private readonly api: Pick<AiApi, 'task' | 'stop'>
+  private readonly entries = new Map<string, Entry>()
+  private readonly listeners = new Set<() => void>()
+  private readonly quotaListeners = new Set<(pct: number) => void>()
+  private timer: ReturnType<typeof setTimeout> | undefined
+  /** 换账号后，路上的请求回来不再写进来。 */
+  private gen = 0
+
+  constructor(api: Pick<AiApi, 'task' | 'stop'>) {
+    this.api = api
+  }
+
+  /** 按出现的先后。 */
+  list(): AiTask[] {
+    return [...this.entries.values()].map((e) => e.task)
+  }
+
+  get(id: string): AiTask | undefined {
+    return this.entries.get(id)?.task
+  }
+
+  onChange(cb: () => void): () => void {
+    this.listeners.add(cb)
+    return () => this.listeners.delete(cb)
+  }
+
+  /** 结束帧带来的今日额度百分比。 */
+  onQuota(cb: (usedPct: number) => void): () => void {
+    this.quotaListeners.add(cb)
+    return () => this.quotaListeners.delete(cb)
+  }
+
+  /** 刚经接口发起的任务：第一帧到之前就显示出来。 */
+  track(started: AITaskStarted, info: Pick<AiTask, 'feature' | 'action' | 'convId' | 'replyTo'>): void {
+    if (this.entries.has(started.task_id)) return // 帧先到了
+    this.add({ ...info, id: started.task_id, state: started.state === 'streaming' ? 'streaming' : 'queued', queuePos: started.queue_pos, text: '' })
+    this.changed()
+  }
+
+  /** 收到一帧 ai.delta。 */
+  push(d: AIDelta): void {
+    if (d.quota_used_pct !== undefined) for (const cb of [...this.quotaListeners]) cb(d.quota_used_pct)
+    let e = this.entries.get(d.task_id)
+    if (!e) {
+      // 没见过又已经结束了：正式消息会来，只有出错的要说明，不写入会话的要结果
+      if ((d.state === 'done' || d.state === 'stopped') && !d.result) return
+      e = this.add({ id: d.task_id, feature: d.feature, action: d.action, convId: d.conv_id, state: 'queued', text: '' })
+    } else if (aiEnded(e.task)) return
+    this.patch(e, {
+      state: d.state as AiTaskState,
+      queuePos: d.queue_pos,
+      ...(d.reply_to && { replyTo: d.reply_to }),
+      ...(d.msg_id && { msgId: d.msg_id }),
+      ...(d.model && { model: d.model }),
+      ...(d.err && { err: { code: d.err.code, msg: d.err.msg } }),
+      ...(d.result && { result: d.result, text: d.result.text }),
+    })
+    if (d.state === 'streaming' && d.text) {
+      if (d.chunk_no > e.chunkNo) e.ahead.set(d.chunk_no, d.text)
+      this.join(e)
+    }
+    if (d.state === 'streaming' && d.chunk_no === 0) e.known = true
+    // 中途才看到的，开始帧里的提问、模型也没有
+    if (d.state === 'streaming' && (e.ahead.size || !e.known)) void this.refetch(e)
+    if (aiEnded(e.task)) this.prune()
+    this.changed()
+  }
+
+  /** 重连后：还没结束的都重新取一次。 */
+  resync(): void {
+    for (const e of [...this.entries.values()]) if (!aiEnded(e.task)) void this.refetch(e)
+  }
+
+  /** 停止生成；没停成时抛错。 */
+  async stop(id: string): Promise<void> {
+    const gen = this.gen
+    const res = await this.api.stop(id)
+    const e = this.entries.get(id)
+    if (gen !== this.gen || !e) return
+    this.merge(e, res)
+    this.changed()
+  }
+
+  /** 不再需要的任务（关掉总结、换了一次写作）。 */
+  drop(id: string): void {
+    if (this.entries.delete(id)) this.changed()
+  }
+
+  clear(): void {
+    this.gen += 1
+    this.entries.clear()
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = undefined
+    this.changed()
+  }
+
+  private add(task: AiTask): Entry {
+    const e: Entry = { task, chunkNo: 0, known: false, ahead: new Map(), fetching: false, stale: false }
+    this.entries.set(task.id, e)
+    return e
+  }
+
+  private patch(e: Entry, fields: Partial<AiTask>): void {
+    e.task = { ...e.task, ...fields }
+  }
+
+  /** 把接得上的片段接到后面。 */
+  private join(e: Entry): void {
+    let text = e.task.text
+    for (let next = e.ahead.get(e.chunkNo + 1); next !== undefined; next = e.ahead.get(e.chunkNo + 1)) {
+      text += next
+      e.chunkNo += 1
+      e.ahead.delete(e.chunkNo)
+    }
+    if (text !== e.task.text) this.patch(e, { text })
+  }
+
+  private async refetch(e: Entry): Promise<void> {
+    if (e.fetching) return
+    const gen = this.gen
+    const here = () => gen === this.gen && this.entries.get(e.task.id) === e
+    e.fetching = true
+    e.stale = false
+    try {
+      const res = await this.api.task(e.task.id)
+      if (here()) this.merge(e, res)
+    } catch (err) {
+      if (!here() || aiEnded(e.task)) return
+      if (err instanceof ApiError && err.code === 'not_found') this.patch(e, { state: 'error', err: { code: 'not_found', msg: '生成中断，请重试' } })
+      else this.retryLater(e)
+    } finally {
+      e.fetching = false
+      if (here()) {
+        this.changed()
+        // 取的同时又丢了几段
+        if (e.ahead.size && !e.stale && !aiEnded(e.task)) this.retryLater(e)
+      }
+    }
+  }
+
+  private retryLater(e: Entry): void {
+    e.stale = true
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined
+      for (const x of [...this.entries.values()]) if (x.stale && !aiEnded(x.task)) void this.refetch(x)
+    }, RETRY_MS)
+  }
+
+  /** 接口给的任务状态。请求回来时可能又收到了几帧，不能退回去。 */
+  private merge(e: Entry, res: AITask): void {
+    e.known = true
+    const ended = aiEnded(e.task)
+    const state = res.state as AiTaskState
+    this.patch(e, {
+      replyTo: res.reply_to ?? e.task.replyTo,
+      msgId: res.msg_id ?? e.task.msgId,
+      model: res.model ?? e.task.model,
+      // 已经在生成的不退回排队
+      ...(!ended && (state !== 'queued' || e.task.state === 'queued') && { state, queuePos: res.queue_pos }),
+      ...(!ended && res.err && { err: { code: res.err.code, msg: res.err.msg } }),
+      ...(res.ai && !res.msg_id && !e.task.result && { result: { text: res.text, ai: res.ai } }),
+    })
+    if (res.chunk_no >= e.chunkNo && !e.task.result) {
+      e.chunkNo = res.chunk_no
+      this.patch(e, { text: res.text })
+    } else if (e.task.result) this.patch(e, { text: e.task.result.text })
+    for (const no of [...e.ahead.keys()]) if (no <= e.chunkNo) e.ahead.delete(no)
+    this.join(e)
+    if (aiEnded(e.task)) this.prune()
+  }
+
+  private prune(): void {
+    const ended = [...this.entries.values()].filter((e) => aiEnded(e.task))
+    for (const e of ended.slice(0, Math.max(0, ended.length - KEEP_ENDED))) this.entries.delete(e.task.id)
+  }
+
+  private changed(): void {
+    for (const cb of [...this.listeners]) cb()
+  }
+}
+
+// ---- 显示用 ----
+
+/** 模型来源：“内网平台 · <模型名>”“公网 · <模型名>”，没用上首选、因敏感词改用内网模型的注明。 */
+export function aiModelSource(model: AIModelUsed): string {
+  return `${model.is_public ? '公网' : '内网平台'} · ${model.name}${model.fallback ? '（备选）' : ''}${model.sensitive_rerouted ? '（内容含敏感信息，已改用内网模型）' : ''}`
+}
+
+/** 回答底部的一行：没生成完的说明、参考了什么、“由 AI 生成，仅供参考”、模型来源。 */
+export function aiCaption(meta: Pick<AIMessageMeta, 'finish' | 'context_msg_count' | 'kb'> & { model?: AIModelUsed }): string {
+  return [
+    meta.finish === 'stopped' ? '已停止生成' : meta.finish === 'error' ? '生成中断' : '',
+    meta.context_msg_count ? `参考了本群最近 ${meta.context_msg_count} 条消息` : '',
+    '由 AI 生成，仅供参考',
+    meta.model ? aiModelSource(meta.model) : '',
+  ].filter(Boolean).join(' · ')
+}

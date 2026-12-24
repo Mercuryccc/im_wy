@@ -66,6 +66,11 @@ describe('会话标题与摘要', () => {
     expect(conversationPreview({ type: 'group', max_seq: 1, last_msg: last } as StoredConversation, ctx)).toBe('李娜：明天上午十点评审')
     expect(conversationPreview({ type: 'group', max_seq: 1, last_msg: { ...last, sender_id: 9 } } as StoredConversation, ctx)).toBe('我：明天上午十点评审')
     expect(conversationPreview({ type: 'direct', max_seq: 1, last_msg: last } as StoredConversation, ctx)).toBe('明天上午十点评审')
+    // AI 对话里知识库的回答：写第一个出处；没有页码的只写文件名
+    const kb = (sources: unknown[]) => ({ type: 'app', max_seq: 1, last_msg: { ...last, sender_kind: 'app', kind: 'markdown', content: { text: '根据文件库' }, ai: { sources } } }) as unknown as StoredConversation
+    expect(conversationPreview(kb([{ file_name: '差旅费管理办法.pdf', page: 3 }, { file_name: '另一个.docx' }]), ctx)).toBe('出处：差旅费管理办法.pdf 第 3 页')
+    expect(conversationPreview(kb([{ file_name: '个人备忘.txt' }]), ctx)).toBe('出处：个人备忘.txt')
+    expect(conversationPreview(kb([]), ctx)).toBe('根据文件库')
     // 群里的应用、机器人：名称接口接入前显示类别
     expect(senderLabel({ sender_kind: 'robot', sender_id: 3 }, ctx.nameOf)).toBe('机器人')
     expect(senderLabel({ sender_kind: 'app', sender_id: 3 }, ctx.nameOf)).toBe('应用')
