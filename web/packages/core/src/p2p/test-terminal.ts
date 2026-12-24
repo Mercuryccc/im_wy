@@ -52,7 +52,7 @@ export class FakeServer {
     const peer = c.type === 'direct' ? c.members.find((m) => m.id !== userId) : undefined
     const read = Math.max(0, ...this.reads.filter((r) => r.user === userId && r.conv_id === c.id).map((r) => r.read_seq))
     return {
-      id: c.id, type: c.type, max_seq: list.length, status: 'active', mute_all: c.mute_all, joined_seq: 0, read_seq: read,
+      id: c.id, type: c.type, max_seq: list.length, status: 'active', ...(c.mute_all ? { mute_all: true } : {}), joined_seq: 0, read_seq: read,
       unread: list.filter((m) => m.seq! > read && m.sender_id !== userId).length,
       mention_seq: list.filter((m) => (m.content as { mentions?: number[] } | undefined)?.mentions?.includes(userId)).at(-1)?.seq,
       ...(peer ? { peer_user: { id: peer.id, display_name: `用户${peer.id}` } } : {}),

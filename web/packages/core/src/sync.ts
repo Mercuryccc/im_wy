@@ -133,6 +133,15 @@ const FILE_RETRY_MS = [5_000, 15_000, 60_000, 300_000, 900_000]
 const FILES_KEY = 'files.missing'
 /** 后台拉齐没成功的会话隔多久再试；都不成就等下次上线或打开会话。 */
 const LATE_RETRY_MS = [5_000, 30_000]
+/** 服务端没有值就不返回的会话字段：响应里没有就是没有，要写明清掉，不然按字段合并会一直留着旧值（解除了全员禁言仍当成禁言）。 */
+const ABSENT: Partial<StoredConversation> = {
+  name: undefined, title: undefined, owner_id: undefined, notice: undefined, mute_all: undefined,
+  left_seq: undefined, mention_seq: undefined, hidden_seq: undefined, readonly_reason: undefined,
+}
+/** 清理过期消息以后再对账：最少等多久、再随机加上最多多久。全部在线终端同时收到清理的推送，不能一起来。 */
+const PRUNE_RECONCILE_MS = [1_000, 9_000] as const
+/** 每次登录成功服务端也推一次清理：刚对过账的，未读数已经是清理以后的，不用再对。 */
+const FRESH_RECONCILE_MS = 60_000
 /** 对账没成功、连接还在时隔多久再对账，一直试到成功：对账不成，整个客户端都是旧的，排队的消息也不发。 */
 const RECONCILE_RETRY_MS = [5_000, 10_000, 20_000, 40_000, 60_000]
 /** 最多记这么多条，多了丢掉最早的。 */
@@ -211,6 +220,8 @@ export class SyncEngine {
   private reconcileRound = 0
   private reconcileTries = 0
   private reconcileTimer?: ReturnType<typeof setTimeout>
+  /** 最近一次对账是什么时候开始的（本机时间）。 */
+  private reconciledAt = 0
   /** 本次登录期间撤回、而本机当时没有原消息的（消息 ID → 撤回标记）：之后才取回来的那份可能还带着原文。 */
   private readonly recalledAhead = new Map<string, StoredMessage['recalled']>()
   /** 拉取中的会话（防止重复补拉）：后来的等同一次的结果，那次失败它也失败。断线后不再算数。 */
@@ -390,6 +401,7 @@ export class SyncEngine {
     if (this.reconciling) return this.reconciling
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer)
     this.reconcileTimer = undefined
+    this.reconciledAt = this.wallNow()
     const round = ++this.reconcileRound
     const live = () => round === this.reconcileRound // 退出登录、重连后又开始一次：这一次停下
     this.reconciling = (async () => {
@@ -810,7 +822,7 @@ export class SyncEngine {
   private putSnapshot(conv: StoredConversation, out = this.notify): Promise<void> {
     return this.exclusive(async () => {
       const local = await this.store.getConversation(conv.id)
-      const next: StoredConversation = { ...conv }
+      const next: StoredConversation = { ...ABSENT, ...conv }
       if (local && local.max_seq > conv.max_seq) {
         next.max_seq = local.max_seq
         next.last_msg = local.last_msg
@@ -1000,6 +1012,12 @@ export class SyncEngine {
       }
       this.events.emit('conversations', undefined)
       if (this.openedConvId) this.events.emit('messages', this.openedConvId)
+      // 过期的未读、@本人的有多少本机算不准：隔一会再对一次账。已经排着一次、刚对过的不用
+      if (this.reconcileTimer || this.wallNow() - this.reconciledAt < FRESH_RECONCILE_MS) return
+      const unsure = (await this.store.listConversations()).some((c) => c.unread || (c.mention_seq ?? 0) > (c.read_seq ?? 0))
+      if (gen !== this.gen || !unsure || !this.outboxOnline()) return
+      const [least, spread] = PRUNE_RECONCILE_MS
+      this.reconcileTimer = setTimeout(() => void this.reconcile(), least + spread * (this.options.random ?? Math.random)())
     })
   }
 

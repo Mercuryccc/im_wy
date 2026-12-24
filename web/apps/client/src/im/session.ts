@@ -514,16 +514,16 @@ function activate(convId: number): Promise<void> {
 
 /**
  * @本人的消息过了保留期已经删掉，剩下的只有入群、撤回这类提示时，屏幕上没有能报已读的消息，列表里的“[有人@我]”一直消不掉：
- * 确认再往前也没有普通消息了，就按最大序号报一次已读。
+ * 确认整个会话里都没有普通消息了，就按最大序号报一次已读。
  */
 async function clearStaleMention(convId: number, token: number): Promise<void> {
   const looking = () => token === openToken && view.value === 'messages' && document.visibilityState === 'visible' && isConnected(im.state)
   const readable = (list: StoredMessage[]) => list.some((m) => m.seq !== undefined && m.kind !== 'system' && !m.recalled)
   const conv = await engine.getConversation(convId)
   if (!conv || !looking() || (conv.mention_seq ?? 0) <= (conv.read_seq ?? 0) || readable(activeMessages.value)) return
-  const before = oldestSeq(activeMessages.value) ?? conv.max_seq + 1
   try {
-    const res = await im.convs.history(convId, { before_seq: before, limit: 200 })
+    // 从最大序号往前查：刚对过账的会话，新消息可能还没拉到，屏幕上看不到不等于没有
+    const res = await im.convs.history(convId, { before_seq: conv.max_seq + 1, limit: 200 })
     if (!looking() || res.has_more || readable(res.items as StoredMessage[]) || readable(activeMessages.value)) return
     await engine.markReadNow(convId, conv.max_seq)
   } catch {

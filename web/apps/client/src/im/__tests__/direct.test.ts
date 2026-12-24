@@ -385,6 +385,11 @@ describe('降级直连的界面接线', () => {
     expect((await session.engine.getConversation(11))?.read_seq).toBe(6)
     await reopen()
     expect(marks).toHaveLength(1)
+    // 新消息已经算进最大序号、本机还没拉到：不能当成没有
+    await session.engine.putConversation({ ...conv, max_seq: 9, mention_seq: 8, read_seq: 6, unread: 1 } as never)
+    ;(h.own.convs as Record<string, unknown>).history = async (_: number, q: { before_seq: number }) => ({ items: [message('new', { conv_id: 11, seq: 8 })].filter((m) => m.seq! < q.before_seq), has_more: false })
+    await reopen()
+    expect(marks).toHaveLength(1)
     page.visibilityState = 'hidden'
   })
 })
