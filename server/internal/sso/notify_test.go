@@ -1,7 +1,6 @@
 package sso
 
 import (
-	"database/sql"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -120,22 +119,19 @@ func TestNotify(t *testing.T) {
 		t.Fatalf("收到 %d 个请求", len(s.got))
 	}
 	var c protocol.SSOLogoutTokenClaims
-	if typ := e.verify(t, s.got[0].Get("logout_token"), &c); typ != "logout+jwt" {
-		t.Errorf("typ = %s", typ)
-	}
-	if ev, ok := c.Events["http://schemas.openid.net/event/backchannel-logout"]; !ok || len(ev) != 0 || len(c.Events) != 1 ||
+	typ := e.verify(t, s.got[0].Get("logout_token"), &c)
+	if ev, ok := c.Events["http://schemas.openid.net/event/backchannel-logout"]; !ok || len(ev) != 0 || len(c.Events) != 1 || typ != "logout+jwt" ||
 		c.Iss != "https://im.local" || c.Aud != "test" || c.Sub != "21" || c.Sid != sess.sid() || c.Iat != t0.Unix() || c.Exp != t0.Unix()+120 || len(c.Jti) < 20 {
-		t.Errorf("退出令牌 = %+v", c)
+		t.Errorf("退出令牌 = %s %+v", typ, c)
 	}
 	for i, ticket := range []string{"ST-1<", "ST-2"} {
 		var got struct {
 			XMLName xml.Name `xml:"urn:oasis:names:tc:SAML:2.0:protocol LogoutRequest"`
-			Version string   `xml:"Version,attr"`
 			Name    string   `xml:"urn:oasis:names:tc:SAML:2.0:assertion NameID"`
 			Ticket  string   `xml:"urn:oasis:names:tc:SAML:2.0:protocol SessionIndex"`
 		}
 		raw := s.got[i+1].Get("logoutRequest")
-		if err := xml.Unmarshal([]byte(raw), &got); err != nil || got.Version != "2.0" || got.Name != "IT0021" || got.Ticket != ticket || !strings.HasPrefix(raw, "<samlp:LogoutRequest ") {
+		if err := xml.Unmarshal([]byte(raw), &got); err != nil || !strings.Contains(raw, ` Version="2.0" `) || got.Name != "IT0021" || got.Ticket != ticket || !strings.HasPrefix(raw, "<samlp:LogoutRequest ") {
 			t.Errorf("退出请求 = %s %v", raw, err)
 		}
 	}
@@ -189,9 +185,6 @@ func TestNotifyRetry(t *testing.T) {
 	s.status = 500
 	list[0].Attempts = 4
 	send(list[0], "对方返回 500", true)
-	if len(s.got) != 2 {
-		t.Errorf("收到 %d 个请求", len(s.got))
-	}
 	s.status = 204
 	list[0].Attempts = 0 // 手动重发
 	send(list[0], "<nil>", false)
@@ -200,8 +193,8 @@ func TestNotifyRetry(t *testing.T) {
 		FROM audit_log WHERE action = 'sso.logout_notify' AND target = ?`, "sso_notice:"+list[0].ID.String()).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != "1 notify_retrying 302 单点退出通知 · 李想 · 对方返回 302\n2 notify_failed 500 单点退出通知 · 李想 · 对方返回 500\n3 success 204 单点退出通知 · 李想" {
-		t.Errorf("操作日志 = %s", got)
+	if got != "1 notify_retrying 302 单点退出通知 · 李想 · 对方返回 302\n2 notify_failed 500 单点退出通知 · 李想 · 对方返回 500\n3 success 204 单点退出通知 · 李想" || len(s.got) != 3 {
+		t.Errorf("收到 %d 个请求，操作日志 = %s", len(s.got), got)
 	}
 
 	// 证书不受信任、连不上：要重试，原因里不带地址。
@@ -210,10 +203,6 @@ func TestNotifyRetry(t *testing.T) {
 	e.svc.Notices = NoticeClient(s.Certificate())
 	s.Close()
 	send(list[0], "连不上：", false)
-	var last string
-	if err := e.conn.QueryRow("SELECT summary FROM audit_log ORDER BY id DESC LIMIT 1").Scan(&last); err != nil || strings.Contains(last, "/logout") {
-		t.Errorf("日志 = %s %v", last, err)
-	}
 
 	// 重试也没用的直接放弃。
 	e.exec(t, "DELETE FROM sso_sessions")
@@ -222,8 +211,8 @@ func TestNotifyRetry(t *testing.T) {
 	send(list[1], "应用已去掉单点退出地址", true)
 	list[1].Payload = json.RawMessage(`{"session_id":"00","app_id":1,"user_id":21}`)
 	send(list[1], "应用或账号不存在", true)
-	var null sql.NullString
-	if err := e.conn.QueryRow("SELECT MAX(detail) FROM audit_log WHERE detail LIKE '%ST-%'").Scan(&null); err != nil || null.Valid {
-		t.Errorf("日志里有票据：%v %v", null, err)
+	var n int
+	if err := e.conn.QueryRow("SELECT COUNT(*) FROM audit_log WHERE detail LIKE '%ST-%' OR summary LIKE '%/logout%'").Scan(&n); err != nil || n != 0 {
+		t.Errorf("日志里有票据或地址：%d %v", n, err)
 	}
 }
