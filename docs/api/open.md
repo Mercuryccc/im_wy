@@ -1,6 +1,6 @@
 # 开放接口（/open/v1）
 
-**状态**：接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
+**状态**：`POST /open/v1/auth/token` 已实现（`server/internal/open`），其余是接口桩；全部接口和 `card_updated` 推送已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」（接口与规则）、「开放平台与统一认证验收」（频率限制、OpenAPI 3 描述和 Java、Python、curl 示例）；使用方：登记为应用的第三方系统和脚本；C 的「开放平台与统一认证 · 应用消息与卡片显示」、B 的「开放平台与统一认证 · 应用消息与卡片显示」使用本文的 `card_updated` 推送。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、开放接口、安全与审计）「网络与端口」「开发约定」，需求「开放平台与第三方对接」「安全 · 第三方接入」，原型 AppMessages、AdminApps。
 - 本文是 OpenAPI 3 描述（`open/openapi.yaml`）的草案：「开放平台与统一认证验收」照本文写 OpenAPI 描述、生成示例；不一致时以 Go 协议结构（`server/internal/protocol/open.go`）为准。
@@ -544,6 +544,8 @@ curl --cacert im-root-ca.crt -H "Authorization: Bearer $TOKEN" \
 | 换 user_id | `open.contact.resolve` |
 | 上传文件 | `open.file.upload` |
 
+- 日志删不掉，而有些失败可以无限地造出来，所以 `invalid_credentials`、`rate_limited`、`receiver_rate_limited` 三种，同一应用、同一接口、同一来源 IP（和同一接收方）1 分钟内只写一条。
+- 认不出是哪个应用的请求（令牌无效、过期，`app_id` 不存在）没有“谁”可记，不写操作日志，只在服务器的访问日志里。
 - 系统管理员在后台“应用与机器人 · 调用记录”看最近 90 天的调用摘要（[http/apps.md](http/apps.md#get-apiv1adminappscalls)）；完整记录在操作日志页查（[http/audit.md](http/audit.md)），也由系统管理员查看。
 
 ## 可调的默认值
