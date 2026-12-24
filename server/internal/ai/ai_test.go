@@ -110,3 +110,11 @@ func (e *env) logs() []string {
 	e.audits = nil
 	return out
 }
+
+func TestParseRef(t *testing.T) {
+	for in, want := range map[string]ref{"3:deepseek-chat": {3, "deepseek-chat"}, "12:qwen2.5:72b": {12, "qwen2.5:72b"}, "": {}, "3": {}, "3:": {}, "0:m": {}, "-1:m": {}, "x:m": {}} {
+		if got := parseRef(in); got != want || want != (ref{}) && got.id() != in {
+			t.Errorf("%q = %+v", in, got)
+		}
+	}
+}

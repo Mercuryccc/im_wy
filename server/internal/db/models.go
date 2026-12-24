@@ -32,6 +32,22 @@ type AiProvider struct {
 	UpdatedBy int64
 }
 
+type AiRoute struct {
+	// chat、summary、writing、kb
+	Feature      string
+	PrimaryModel string
+	// 没有备选时为空
+	FallbackModel string
+	// 用户可选的模型
+	SelectableModels json.RawMessage
+	AllowPublic      bool
+	// all 全员，depts 指定部门（含下级）
+	PublicScope   string
+	PublicDeptIds json.RawMessage
+	UpdatedAt     time.Time
+	UpdatedBy     int64
+}
+
 type Alert struct {
 	ID           int64
 	Kind         string

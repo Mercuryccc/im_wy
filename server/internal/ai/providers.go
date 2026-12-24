@@ -253,6 +253,9 @@ func (s *Service) UpdateProvider(ctx context.Context, who Actor, id int64, req p
 		if err != nil {
 			return err
 		}
+		if err := unused(ctx, q, id, func(m string) bool { return !slices.Contains(v.Models, m) }); err != nil {
+			return err
+		}
 		if changes = audit.Changes(old, v); key != nil && (*key != "" || len(p.ApiKeyEnc) > 0) {
 			changes["api_key"] = map[bool]string{true: "已更换", false: "已清除"}[*key != ""]
 			if err := s.setKey(ctx, q, id, *key); err != nil {
@@ -276,7 +279,7 @@ func (s *Service) UpdateProvider(ctx context.Context, who Actor, id int64, req p
 	return out, nil
 }
 
-// DeleteProvider 删除提供方。
+// DeleteProvider 删除提供方；还被能力路由引用的不能删。
 func (s *Service) DeleteProvider(ctx context.Context, who Actor, id int64) error {
 	var name string
 	if err := s.locked(ctx, func(q *db.Queries, list []db.AiProvider) error {
@@ -285,6 +288,9 @@ func (s *Service) DeleteProvider(ctx context.Context, who Actor, id int64) error
 			return err
 		}
 		name = p.Name
+		if err := unused(ctx, q, id, func(string) bool { return true }); err != nil {
+			return err
+		}
 		return q.DeleteAIProvider(ctx, id)
 	}); err != nil {
 		return err
@@ -349,4 +355,22 @@ func (s *Service) providerIn(ctx context.Context, q *db.Queries, id int64, snap 
 		return nil, err
 	}
 	return providerView(p, pub, snap)
+}
+
+// unused 检查提供方 id 里符合 gone 的模型没有被能力路由（首选、备选、用户可选）引用。
+func unused(ctx context.Context, q *db.Queries, id int64, gone func(model string) bool) error {
+	routes, err := loadRoutes(ctx, q)
+	if err != nil {
+		return err
+	}
+	var by []string
+	for _, f := range features {
+		if slices.ContainsFunc(routes[f].refs(), func(r ref) bool { return r.provider == id && gone(r.model) }) {
+			by = append(by, f)
+		}
+	}
+	if len(by) > 0 {
+		return fail(http.StatusConflict, protocol.CodeAIProviderInUse, "提供方或它的模型还被能力路由引用，请先修改路由", map[string]any{"features": by})
+	}
+	return nil
 }

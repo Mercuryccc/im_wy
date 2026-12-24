@@ -58,6 +58,12 @@ func (h *Handler) Register(r *gin.Engine) {
 	handle(http.MethodDelete, "/providers/:id", http.StatusNoContent, func(c *gin.Context, who Actor) (any, error) {
 		return nil, h.svc.DeleteProvider(c.Request.Context(), who, pathID(c))
 	})
+	handle(http.MethodGet, "/routes", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Routes(c.Request.Context()) })
+	handle(http.MethodPut, "/routes/:feature", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AIRouteUpdateRequest) (any, error) {
+			return h.svc.SetRoute(c.Request.Context(), who, c.Param("feature"), req)
+		}, "allow_public")
+	})
 	handle(http.MethodGet, "/settings", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.AdminSettings(c.Request.Context()) })
 	handle(http.MethodPut, "/settings", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AISettingsUpdateRequest) (any, error) {
