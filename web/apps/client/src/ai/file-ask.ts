@@ -13,8 +13,7 @@ import { engine } from '../im/session'
 import { state, target } from '../preview/state'
 import { tier } from '../shell/tier'
 import { refreshAfterRefusal, stopTask } from './chats'
-
-export const QUESTION_MAX = 2000
+import { QUESTION_MAX } from './question'
 
 /** 面板开着没有：1K 及以上默认打开，窄窗口点了才打开。 */
 export const askOpen = ref(false)

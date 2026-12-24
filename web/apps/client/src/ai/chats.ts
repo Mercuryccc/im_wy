@@ -4,7 +4,7 @@ import { ApiError, aiEnded, formatClock, formatListTime, messageTime, type AiTas
 import { im } from '../client'
 import type { AskAgain } from '../chat/rows'
 import { aiTaskList, aiTasks, askOptions, pickOf, refreshAi, refreshModels } from '../im/ai'
-import { aiMode, kbSpaces, keepAsked, type AskSetting } from '../im/ai-mode'
+import { aiMode, kbSpaces, keepAsked, openAiChat, type AskSetting } from '../im/ai-mode'
 import { blockedOffline } from '../im/direct'
 import { toast, toastError } from '../im/notify'
 import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, resend, view } from '../im/session'
@@ -79,6 +79,18 @@ export function groupChats(convs: StoredConversation[], now: number): Array<{ la
 
 export function featureName(feature: 'chat' | 'kb' | undefined): string {
   return FEATURE_NAMES[feature ?? 'chat']
+}
+
+/** 从工作台带过来的问题，AI 助手页打开后直接问。 */
+export const broughtAsk = shallowRef('')
+
+/** 工作台“问文件库”：新建对话，在全部有权限的空间里找。 */
+export function askFiles(question: string): void {
+  newAiChat()
+  openAiChat(0)
+  aiMode.value = 'kb'
+  kbSpaces.value = []
+  broughtAsk.value = question
 }
 
 /** 提问；新对话在第一次提问时才建立。没能建立时返回 false，问题还给输入框。 */

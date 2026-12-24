@@ -7,10 +7,10 @@ import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
 import { openLink } from '../files/links'
 import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE, useAiStatus } from '../im/ai'
-import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import { jump } from '../preview/state'
-import { QUESTION_MAX, useFileAsk } from './file-ask'
+import { useFileAsk } from './file-ask'
+import { QUESTION_MAX, warnPasteOver } from './question'
 
 const props = defineProps<{ fileId: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -48,12 +48,6 @@ function onKeydown(e: KeyboardEvent): void {
   if (prefs.sendKey === 'enter' ? ctrl || e.altKey : !ctrl) return
   e.preventDefault()
   send()
-}
-
-function onPaste(e: ClipboardEvent): void {
-  const el = ta.value!
-  const pasted = e.clipboardData?.getData('text/plain') ?? ''
-  if (text.value.length - (el.selectionEnd - el.selectionStart) + pasted.length > QUESTION_MAX) toast(`最多 ${QUESTION_MAX} 字，超出的没有粘贴进来`, 'warn')
 }
 
 function go(key: number, s: AISource | undefined): void {
@@ -249,7 +243,7 @@ watch(answers, (now, was) => {
             placeholder="就这份文件提问"
             :maxlength="QUESTION_MAX"
             @keydown="onKeydown"
-            @paste="onPaste"
+            @paste="warnPasteOver($event, QUESTION_MAX)"
           />
           <button
             v-if="!busy"

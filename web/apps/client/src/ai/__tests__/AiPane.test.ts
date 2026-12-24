@@ -36,6 +36,7 @@ vi.mock('../../im/session', async () => {
 vi.mock('../chats', async (actual) => ({ ...(await actual<typeof import('../chats')>()), ask: h.ask, regenerate: h.regenerate, removeChat: h.removeChat, stopTask: h.stopTask }))
 
 const { default: AiPane } = await import('../AiPane.vue')
+const { broughtAsk } = await import('../chats')
 const { default: AiNav } = await import('../AiNav.vue')
 const session = (await import('../../im/session')) as unknown as { activeConvId: { value: number }; aiConvs: { value: StoredConversation[] }; activeMessages: { value: StoredMessage[] } }
 const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiTaskList: { value: unknown[] } }
@@ -83,6 +84,24 @@ describe('AI 助手的聊天区', () => {
     await click(w, '发送')
     await flushPromises()
     expect(w.get('textarea').element.value).toBe('')
+  })
+
+  it('从工作台带来的问题：打开就问，只问一次；没建成的还给输入框；用不了时先留在输入框里', async () => {
+    h.ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    broughtAsk.value = '年假怎么请？'
+    const first = await open(0)
+    expect([h.ask.mock.calls, first.get('textarea').element.value, broughtAsk.value]).toEqual([[['年假怎么请？']], '', ''])
+    await open(0)
+    expect(h.ask).toHaveBeenCalledTimes(1)
+    broughtAsk.value = '年假怎么请？'
+    expect((await open(0)).get('textarea').element.value).toBe('年假怎么请？')
+    ai.problem.value = 'AI 助手暂不可用'
+    broughtAsk.value = '机房巡检？'
+    const w = await open(0)
+    expect(h.ask).toHaveBeenCalledTimes(2)
+    ai.problem.value = undefined
+    await flushPromises()
+    expect(w.get('textarea').element.value).toBe('机房巡检？')
   })
 
   it('回答能转发、重新生成；正在生成的能停止', async () => {

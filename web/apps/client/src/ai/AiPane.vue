@@ -40,7 +40,7 @@ import KbRange from './KbRange.vue'
 import RenameDialog from './RenameDialog.vue'
 import { recheckSpaces } from './range'
 import SourcesPanel from './SourcesPanel.vue'
-import { ask, askedIn, busyQuestions, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
+import { ask, askedIn, broughtAsk, busyQuestions, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
 /** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
 const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
@@ -114,7 +114,12 @@ const text = ref('')
 const composer = ref<{ focus: () => void }>()
 const asking = ref(false)
 watch(activeConvId, () => composer.value?.focus())
-onMounted(() => composer.value?.focus())
+onMounted(() => {
+  composer.value?.focus()
+  text.value = broughtAsk.value
+  broughtAsk.value = ''
+  if (!problem.value) void send()
+})
 
 async function send(): Promise<void> {
   const question = text.value.trim()

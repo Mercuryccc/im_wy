@@ -364,6 +364,23 @@ describe('模式和检索范围按对话记', () => {
   })
 })
 
+it('工作台“问文件库”：新对话、知识库模式、全部空间，不管原来开着什么、选了什么', async () => {
+  session.newAiChat()
+  mode.openAiChat(0)
+  mode.aiMode.value = 'kb'
+  mode.kbSpaces.value = [15] // 选好没问的
+  await openConversation(3120)
+  mode.openAiChat(3120)
+  view.value = 'workbench'
+  chats.askFiles('出差报销需要哪些材料？')
+  expect([view.value, activeConvId.value, mode.aiMode.value, mode.kbSpaces.value, chats.broughtAsk.value]).toEqual(['ai', 0, 'kb', [], '出差报销需要哪些材料？'])
+  mode.openAiChat(0) // AI 助手页打开时再来一次
+  expect([mode.aiMode.value, mode.kbSpaces.value]).toEqual(['kb', []])
+  chats.broughtAsk.value = ''
+  mode.resetAiModes()
+  await settle()
+})
+
 describe('对话列表', () => {
   it('删除：从列表里移除，正开着的换成新对话', async () => {
     await openConversation(3121)

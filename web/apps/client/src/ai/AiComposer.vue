@@ -5,7 +5,7 @@ import { TEXT_MAX, aiModelSource } from '@im/core'
 import type { AIModelOption, AIModelUsed } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
-import { toast } from '../im/notify'
+import { QUESTION_MAX, warnPasteOver } from './question'
 
 const props = defineProps<{
   sendKey: 'enter' | 'ctrl-enter'
@@ -21,8 +21,7 @@ const text = defineModel<string>({ required: true })
 const emit = defineEmits<{ send: []; pick: [modelId: string] }>()
 
 const MAX_HEIGHT = 200
-/** 问文件库最多 2000 字（ai.md）。 */
-const limit = computed(() => (props.kb ? 2000 : TEXT_MAX))
+const limit = computed(() => (props.kb ? QUESTION_MAX : TEXT_MAX))
 /** 写了长的再换到问文件库：说明一声，不截断。 */
 const over = computed(() => text.value.length > limit.value)
 const canSend = computed(() => !!text.value.trim() && !over.value)
@@ -45,13 +44,6 @@ function onKeydown(e: KeyboardEvent): void {
   if (props.sendKey === 'enter' ? ctrl || e.altKey : !ctrl) return
   e.preventDefault()
   if (canSend.value) emit('send')
-}
-
-/** 粘贴的放不下时浏览器只留前面的，说明一声。 */
-function onPaste(e: ClipboardEvent): void {
-  const el = ta.value
-  const pasted = e.clipboardData?.getData('text/plain') ?? ''
-  if (el && text.value.length - (el.selectionEnd - el.selectionStart) + pasted.length > limit.value) toast(`最多 ${limit.value} 字，超出的没有粘贴进来`, 'warn')
 }
 
 function note(m: AIModelOption): string {
@@ -81,7 +73,7 @@ defineExpose({ focus: () => ta.value?.focus() })
         :placeholder="kb ? '问文件库，例如：采购超过多少金额需要招标？' : '问任何问题，或让 AI 帮你写作、翻译'"
         :maxlength="limit"
         @keydown="onKeydown"
-        @paste="onPaste"
+        @paste="warnPasteOver($event, limit)"
       />
       <div class="tools">
         <slot name="range" />

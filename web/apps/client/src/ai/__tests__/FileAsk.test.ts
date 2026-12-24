@@ -16,7 +16,7 @@ vi.mock('../file-ask', async () => {
   const { ref } = await import('vue')
   h.answers = ref([])
   h.busy = ref(false)
-  return { QUESTION_MAX: 2000, useFileAsk: () => h }
+  return { useFileAsk: () => h }
 })
 vi.mock('../../im/ai', async () => {
   const { ref } = await import('vue')
