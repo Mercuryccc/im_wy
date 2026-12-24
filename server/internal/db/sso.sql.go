@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -23,6 +24,86 @@ type InsertSSOKeyParams struct {
 
 func (q *Queries) InsertSSOKey(ctx context.Context, arg InsertSSOKeyParams) error {
 	_, err := q.db.ExecContext(ctx, insertSSOKey, arg.Kid, arg.PrivateEnc, arg.CreatedAt)
+	return err
+}
+
+const insertSSOSession = `-- name: InsertSSOSession :exec
+INSERT INTO sso_sessions (id, token_hash, user_id, via, device_id, created_at, auth_at, expires_at, last_seen_at, apps)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')
+`
+
+type InsertSSOSessionParams struct {
+	ID        []byte
+	TokenHash []byte
+	UserID    int64
+	Via       string
+	DeviceID  sql.NullString
+	At        time.Time
+	ExpiresAt time.Time
+}
+
+func (q *Queries) InsertSSOSession(ctx context.Context, arg InsertSSOSessionParams) error {
+	_, err := q.db.ExecContext(ctx, insertSSOSession,
+		arg.ID,
+		arg.TokenHash,
+		arg.UserID,
+		arg.Via,
+		arg.DeviceID,
+		arg.At,
+		arg.At,
+		arg.ExpiresAt,
+		arg.At,
+	)
+	return err
+}
+
+const lockSSOSession = `-- name: LockSSOSession :one
+SELECT id FROM sso_sessions WHERE token_hash = ? AND revoked_at IS NULL FOR UPDATE
+`
+
+// 锁住没有结束的会话，再改它或结束它。
+func (q *Queries) LockSSOSession(ctx context.Context, tokenHash []byte) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, lockSSOSession, tokenHash)
+	var id []byte
+	err := row.Scan(&id)
+	return id, err
+}
+
+const renewSSOSession = `-- name: RenewSSOSession :exec
+UPDATE sso_sessions SET auth_at = ?, expires_at = ?, last_seen_at = ?, device_id = COALESCE(?, device_id) WHERE id = ?
+`
+
+type RenewSSOSessionParams struct {
+	AuthAt     time.Time
+	ExpiresAt  time.Time
+	LastSeenAt time.Time
+	DeviceID   sql.NullString
+	ID         []byte
+}
+
+// 同一个人再次登录时沿用；device_id 为空时不改记在哪个终端下。
+func (q *Queries) RenewSSOSession(ctx context.Context, arg RenewSSOSessionParams) error {
+	_, err := q.db.ExecContext(ctx, renewSSOSession,
+		arg.AuthAt,
+		arg.ExpiresAt,
+		arg.LastSeenAt,
+		arg.DeviceID,
+		arg.ID,
+	)
+	return err
+}
+
+const revokeSSOSession = `-- name: RevokeSSOSession :exec
+UPDATE sso_sessions SET revoked_at = ? WHERE id = ?
+`
+
+type RevokeSSOSessionParams struct {
+	RevokedAt sql.NullTime
+	ID        []byte
+}
+
+func (q *Queries) RevokeSSOSession(ctx context.Context, arg RevokeSSOSessionParams) error {
+	_, err := q.db.ExecContext(ctx, revokeSSOSession, arg.RevokedAt, arg.ID)
 	return err
 }
 
@@ -60,4 +141,54 @@ func (q *Queries) SSOKeys(ctx context.Context, expiresAt sql.NullTime) ([]SsoKey
 		return nil, err
 	}
 	return items, nil
+}
+
+const sSOSession = `-- name: SSOSession :one
+SELECT s.id, s.user_id, s.auth_at, s.expires_at, s.last_seen_at, s.apps, u.username, u.display_name, u.status
+FROM sso_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.token_hash = ? AND s.revoked_at IS NULL
+`
+
+type SSOSessionRow struct {
+	ID          []byte
+	UserID      int64
+	AuthAt      time.Time
+	ExpiresAt   time.Time
+	LastSeenAt  time.Time
+	Apps        json.RawMessage
+	Username    string
+	DisplayName string
+	Status      string
+}
+
+func (q *Queries) SSOSession(ctx context.Context, tokenHash []byte) (SSOSessionRow, error) {
+	row := q.db.QueryRowContext(ctx, sSOSession, tokenHash)
+	var i SSOSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.AuthAt,
+		&i.ExpiresAt,
+		&i.LastSeenAt,
+		&i.Apps,
+		&i.Username,
+		&i.DisplayName,
+		&i.Status,
+	)
+	return i, err
+}
+
+const useSSOSession = `-- name: UseSSOSession :exec
+UPDATE sso_sessions SET apps = ?, last_seen_at = ? WHERE id = ?
+`
+
+type UseSSOSessionParams struct {
+	Apps       json.RawMessage
+	LastSeenAt time.Time
+	ID         []byte
+}
+
+func (q *Queries) UseSSOSession(ctx context.Context, arg UseSSOSessionParams) error {
+	_, err := q.db.ExecContext(ctx, useSSOSession, arg.Apps, arg.LastSeenAt, arg.ID)
+	return err
 }
