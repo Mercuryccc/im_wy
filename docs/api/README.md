@@ -396,3 +396,4 @@
 | 审查修正（概览和告警） | http/monitor.md | 每一项采集单独限时，一个依赖不回应不影响别的各项和告警；RabbitMQ 停着时 outbox 积压、死信照常告警；已经不用的队列有待处理死信时也列出来；在线曲线在 Redis 停着时人数为 0；同一个告警只有一行没恢复的 |
 | 审查修正（操作日志页面） | http/audit.md | 哈希链状态加 `anchor_unreadable`：锚点文件读不了、被改坏或不见了时为 true |
 | 审查修正（未读数） | ws.md | `read.mark` 的响应和 `read.push` 的 `self` 加 `max_seq`：未读数算到的序号，客户端据此不重复加还没入库的消息；原有字段不变 |
+| 管理后台与审计 · 后台概览与集群备份页面（集群状态） | http/monitor.md | `GET /api/v1/admin/cluster` 和概览里的 `cluster` 有了真实实现，新增迁移 000056（`cluster_status`）、000057（`monitor_events`，存集群变化、备份结束和运维操作的最近事件）；写明上报内容的检查和过期怎么算 |

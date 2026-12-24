@@ -52,6 +52,7 @@ type Querier interface {
 	ClearOrphans(ctx context.Context) error
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
 	ClearUserDeviceCerts(ctx context.Context, arg ClearUserDeviceCertsParams) error
+	ClusterStatus(ctx context.Context) (ClusterStatus, error)
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
@@ -105,6 +106,7 @@ type Querier interface {
 	// 补传入库的降级消息另存了原始字节，里面有正文，和消息一起删。
 	DeleteMessageSources(ctx context.Context, ids [][]byte) error
 	DeleteMessages(ctx context.Context, ids [][]byte) (int64, error)
+	DeleteMonitorEventsBefore(ctx context.Context, at time.Time) (int64, error)
 	DeleteNoticeCards(ctx context.Context, annID int64) error
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
@@ -240,6 +242,8 @@ type Querier interface {
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	// 补传降级消息（server/internal/im 的 offline.go）。
 	InsertMessageP2P(ctx context.Context, arg InsertMessageP2PParams) error
+	// 同一个 ref 的已经有了时不写，返回 0。
+	InsertMonitorEvent(ctx context.Context, arg InsertMonitorEventParams) (int64, error)
 	InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error)
 	InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error)
 	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
@@ -312,6 +316,7 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
+	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
@@ -388,6 +393,7 @@ type Querier interface {
 	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)
 	// 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
 	MessagesToReindex(ctx context.Context, arg MessagesToReindexParams) ([]MessagesToReindexRow, error)
+	MonitorEventsSince(ctx context.Context, arg MonitorEventsSinceParams) ([]MonitorEvent, error)
 	MoveSpaceEntry(ctx context.Context, arg MoveSpaceEntryParams) error
 	// 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
 	MoveSpaceSubtree(ctx context.Context, arg MoveSpaceSubtreeParams) error
@@ -485,6 +491,7 @@ type Querier interface {
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
+	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
 	// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。

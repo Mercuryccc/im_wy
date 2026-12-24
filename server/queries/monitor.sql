@@ -101,3 +101,23 @@ SELECT * FROM alerts WHERE fired_at >= ? ORDER BY fired_at DESC LIMIT ?;
 
 -- name: AlertsResolvedSince :many
 SELECT * FROM alerts WHERE resolved_at >= ? ORDER BY resolved_at DESC LIMIT ?;
+
+-- name: ClusterStatus :one
+SELECT * FROM cluster_status WHERE id = 1;
+
+-- name: LockClusterStatus :one
+SELECT report FROM cluster_status WHERE id = 1 FOR UPDATE;
+
+-- name: SaveClusterStatus :exec
+INSERT INTO cluster_status (report, first_at, received_at) VALUES (sqlc.arg(report), sqlc.arg(now), sqlc.arg(now))
+ON DUPLICATE KEY UPDATE report = sqlc.arg(report), received_at = sqlc.arg(now);
+
+-- name: InsertMonitorEvent :execrows
+-- 同一个 ref 的已经有了时不写，返回 0。
+INSERT IGNORE INTO monitor_events (at, source, tone, title, detail, ref) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: MonitorEventsSince :many
+SELECT * FROM monitor_events WHERE at >= ? ORDER BY at DESC, id DESC LIMIT ?;
+
+-- name: DeleteMonitorEventsBefore :execrows
+DELETE FROM monitor_events WHERE at < ? ORDER BY at LIMIT 5000;

@@ -141,6 +141,13 @@ type CaState struct {
 	UpdatedAt time.Time
 }
 
+type ClusterStatus struct {
+	ID         int8
+	Report     json.RawMessage
+	FirstAt    time.Time
+	ReceivedAt time.Time
+}
+
 type Conversation struct {
 	ID int64
 	// direct、group、app、self
@@ -346,6 +353,16 @@ type MessagePush struct {
 	ID     int64
 	ConvID int64
 	Seq    int64
+}
+
+type MonitorEvent struct {
+	ID     int64
+	At     time.Time
+	Source string
+	Tone   string
+	Title  string
+	Detail string
+	Ref    sql.NullString
 }
 
 type NoticeCard struct {
