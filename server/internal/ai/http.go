@@ -36,6 +36,11 @@ func (h *Handler) Register(r *gin.Engine) {
 	u.GET("/models", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return h.svc.Models(c.Request.Context(), who.UserID, c.Query("feature"))
 	}))
+	u.POST("/chat/regenerate", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
+		return bind(c, func(req protocol.AIRegenerateRequest) (any, error) {
+			return h.svc.Regenerate(c.Request.Context(), who.UserID, req)
+		})
+	}))
 	u.GET("/tasks/:task_id", h.handle(http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return h.svc.Task(c.Request.Context(), who.UserID, c.Param("task_id"))
 	}))

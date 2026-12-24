@@ -140,7 +140,7 @@ func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 			err = fmt.Errorf("崩溃：%v\n%s", p, debug.Stack())
 		}
 	}()
-	if call.Messages, err = t.chatPrompt(ctx, q, call); err != nil {
+	if call, err = t.chatPrompt(ctx, q, call); err != nil {
 		return err
 	}
 	return t.s.Run(ctx, call, Sink{Queued: t.queued, Start: t.started, Text: t.wrote})

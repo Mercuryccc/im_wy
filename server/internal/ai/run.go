@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -13,7 +14,7 @@ import (
 const generateMax = 5 * time.Minute // 一次生成最多这么久，不含排队
 
 // errTooLong 是生成满了时限：不算提供方的失败，也不换模型。
-var errTooLong = &callError{reason: "生成超过 5 分钟"}
+var errTooLong = &callError{reason: "生成超过时限"}
 
 // Call 是一次生成。
 type Call struct {
@@ -21,6 +22,8 @@ type Call struct {
 	Feature  string
 	ModelID  string // 用户选的模型，没有选为空
 	Messages []Message
+	Short    []Message     // 模型不接受 Messages 时改发的，少带一些以前的内容；没有带就为空
+	Limit    time.Duration // 最多生成这么久，0 是 generateMax
 }
 
 // Sink 接收生成的进展，几个函数依次调用。
@@ -99,6 +102,12 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 			return interrupted("生成时间太长，已经中断，请重试")
 		case started:
 			return interrupted("生成中断，请重试")
+		case !e.next && call.Short != nil:
+			if slices.Equal(call.Messages, call.Short) {
+				return interrupted("模型没有接受这次请求，可能是这个对话太长了，请新开一个对话")
+			}
+			call.Messages = call.Short
+			continue
 		case !e.next:
 			return interrupted("模型没有接受这次请求，内容可能太长了")
 		}
@@ -130,7 +139,7 @@ func (s *Service) seat(ctx context.Context, c *catalog, list []candidate, queued
 // generate 用占好的位置调一次模型，完了让出位置、记下结果。started 表示已经输出过文字。
 func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Call, out Sink) (started bool, err error) {
 	defer s.pool.release(x.provider)
-	run, cancel := context.WithTimeout(ctx, s.longest)
+	run, cancel := context.WithTimeout(ctx, cmp.Or(call.Limit, s.longest))
 	defer cancel()
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	begin := time.Now()
