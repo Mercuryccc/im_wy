@@ -58,6 +58,43 @@ describe('应用列表和详情', () => {
     byText('.panel button', '停用应用')
   })
 
+  it('停用、换图标途中点了别的应用：返回后照样改列表，出错时重新取', async () => {
+    let finish = (_: unknown): void => undefined
+    const wait = (): Promise<unknown> => new Promise((resolve) => (finish = resolve))
+    on('POST /admin/apps/5/disable', wait)
+    on('DELETE /admin/apps/8/icon', wait)
+    await open(AppsPage)
+    const disable = async (): Promise<void> => {
+      await click('.panel button', '停用应用')
+      await click('.el-message-box button', '停用应用')
+      await click('.list button', '备备份脚本')
+      expect(text('.panel .name h2')).toBe('备份脚本')
+    }
+    await disable()
+    finish({ ...apps[0], status: 'disabled' })
+    await settle()
+    expect(text('.list h2')).toBe('已登记应用3 个，1 个启用')
+    expect(cells()[0]).toBe('单单点登录测试系统|单点登录|停用|—')
+
+    await click('.list button', '通讯录导出')
+    await click('.panel button', '去掉图标')
+    await click('.list button', '备备份脚本')
+    finish(undefined)
+    await settle()
+    expect(document.querySelector('.list img')).toBeNull()
+
+    on('POST /admin/apps/5/disable', () => wait().then(() => Promise.reject(new ApiError(404, 'not_found', '应用不存在'))))
+    await open(AppsPage)
+    const before = sent('GET /admin/apps').length
+    await disable()
+    apps = apps.slice(1)
+    finish(undefined)
+    await settle()
+    expect(sent('GET /admin/apps')).toHaveLength(before + 1)
+    expect(cells()).toHaveLength(2)
+    expect(text('.panel .name h2')).toBe('备份脚本')
+  })
+
   it('没有取到时说明，停用出错时重新取', async () => {
     on('GET /admin/apps', () => {
       throw new ApiError(500, 'internal', '服务器出错了')
