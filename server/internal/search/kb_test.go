@@ -72,6 +72,10 @@ func TestSplit(t *testing.T) {
 	if got := split(english.String(), false); len(got) != 2 || !strings.HasSuffix(got[0].Text, "end.") {
 		t.Errorf("英文句子 = %q", got)
 	}
+	start := time.Now()
+	if n := len(split(strings.Repeat(",", 1<<20), false)); n < 2000 || time.Since(start) > 10*time.Second {
+		t.Errorf("一兆逗号切成 %d 段，用了 %s", n, time.Since(start))
+	}
 	if n := len(split(strings.Repeat("一\f", chunksMax+5), false)); n != chunksMax {
 		t.Errorf("片段 %d 个，应封顶", n)
 	}
@@ -89,6 +93,8 @@ func TestWholeCut(t *testing.T) {
 		{"手机13800000000，谢谢", 12, "手机"},
 		{"手机138 0000 0000", 7, "手机"},
 		{"卡号6222 0000 0000 0000 000", 12, "卡号"},
+		{"卡号6222, 0000", 7, "卡号"},
+		{"价格100    200", 7, "价格100  "},
 		{"邮箱zhang.san@example.com吧", 12, "邮箱"},
 		{"地址10.0.0.12上", 7, "地址"},
 		{"共12,000.50元", 5, "共"},
