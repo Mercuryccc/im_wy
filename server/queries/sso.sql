@@ -30,3 +30,9 @@ UPDATE sso_sessions SET apps = ?, last_seen_at = ? WHERE id = ?;
 
 -- name: RevokeSSOSession :exec
 UPDATE sso_sessions SET revoked_at = ? WHERE id = ?;
+
+-- name: SSOSessionEnded :one
+SELECT NOT EXISTS (SELECT 1 FROM sso_sessions WHERE sso_sessions.id = ? AND sso_sessions.revoked_at IS NULL) AS ended;
+
+-- name: SSOUser :one
+SELECT username, display_name, employee_no, status FROM users WHERE id = ?;

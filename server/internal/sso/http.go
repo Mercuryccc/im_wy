@@ -28,6 +28,9 @@ func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/oauth2/jwks", h.jwks)
 	r.GET("/oauth2/authorize", h.authorize)
 	r.POST("/oauth2/authorize", h.authorize)
+	r.POST("/oauth2/token", h.token)
+	r.GET("/oauth2/userinfo", h.userinfo)
+	r.POST("/oauth2/userinfo", h.userinfo)
 	r.GET("/api/v1/sso/requests/:req_id", h.requestInfo)
 	r.POST("/api/v1/sso/login", h.rl.ByIP(auth.LimitLogin), h.login) // 和登录聊天共用一个计数
 }

@@ -1,5 +1,5 @@
 // Package sso 是统一认证（docs/api/sso.md）：接入系统用本系统的账号单点登录。
-// 已有 OIDC 的发现文档、验签公钥和授权入口，单点登录会话，统一登录页的接口。
+// 已有 OIDC 身份提供、单点登录会话和统一登录页的接口。
 package sso
 
 import (
@@ -13,6 +13,7 @@ import (
 
 	"im/server/internal/auth"
 	"im/server/internal/db"
+	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
 
@@ -24,6 +25,7 @@ type Config struct {
 	Issuer   string
 	Sessions *Sessions
 	Apps     Apps
+	Org      Org
 	Accounts Accounts
 	KV       KV
 	Auditor  auth.Auditor
@@ -35,8 +37,14 @@ type Config struct {
 type Apps interface {
 	ClientApp(ctx context.Context, appID string) (*protocol.OpenApp, error)
 	RegisteredApp(ctx context.Context, id int64) (*protocol.OpenApp, error)
+	SecretOK(ctx context.Context, appID, secret string) (bool, error)
 	CanSignIn(ctx context.Context, a *protocol.OpenApp, userID int64) (bool, error)
 	Touch(ctx context.Context, a *protocol.OpenApp, at time.Time)
+}
+
+// Org 提供组织数据，由 org.Service 实现。
+type Org interface {
+	Snapshot(ctx context.Context) (*org.Snapshot, error)
 }
 
 // Accounts 校验工号和密码，由 auth.Service 实现。
@@ -47,9 +55,11 @@ type Accounts interface {
 // KV 是要用的 Redis 操作，由 kv.Client 实现。
 type KV interface {
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
 	Get(ctx context.Context, key string) (string, bool, error)
 	Del(ctx context.Context, keys ...string) error
 	PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error
+	TakeOnce(ctx context.Context, kind, code string) (string, bool, error)
 }
 
 // Sealer 用主密钥加密、解开存库的数据，由 file.KEK 实现。
