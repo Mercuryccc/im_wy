@@ -69,6 +69,7 @@ async function signedIn(client = browser()) {
 beforeEach(() => {
   MockSocket.instances.length = 0
   localStorage.clear()
+  vi.stubGlobal('BroadcastChannel', undefined) // 前面测试留下的客户端不掺进来；几个标签页的情况见 tabs.test.ts
   vi.useFakeTimers()
 })
 afterEach(() => {

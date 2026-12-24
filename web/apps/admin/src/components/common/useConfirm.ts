@@ -27,7 +27,27 @@ function content(lines: Array<string | undefined>): VNode {
   return h('div', { class: 'confirm-box' }, lines.filter(Boolean).map((line) => h('p', line)))
 }
 
+/** 正开着的确认框：调用后按取消返回。 */
+const pending = new Set<() => void>()
+
+/** 关掉全部弹出的确认框、提示框（回登录页时），没确认的按取消处理。ElMessageBox.close() 只关框，不会让等着的确认返回。 */
+export function closeMessageBoxes(): void {
+  ElMessageBox.close()
+  for (const cancel of pending) cancel()
+}
+
 export async function confirmDanger(message: string, options: ConfirmOptions = {}): Promise<boolean> {
+  let cancel!: () => void
+  const closed = new Promise<boolean>((resolve) => (cancel = () => resolve(false)))
+  pending.add(cancel)
+  try {
+    return await Promise.race([ask(message, options), closed])
+  } finally {
+    pending.delete(cancel)
+  }
+}
+
+async function ask(message: string, options: ConfirmOptions): Promise<boolean> {
   const { title = '危险操作', detail, confirmText = '确认执行', typeInput, leaving = false } = options
   const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false, closeOnHashChange: !leaving }
   const lines = [detail ?? ''].flat()
