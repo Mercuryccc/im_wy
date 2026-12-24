@@ -114,7 +114,8 @@ describe('失败的后台任务', () => {
     on('GET /admin/dead-tasks', ({ cursor }: { cursor?: string }) => ({ items: cursor ? [task(202), task(201)] : [task(302)], next_cursor: cursor ? undefined : 'c1', pending_by_queue: [{ key: 'im.search.index', count: 3 }] }))
     on('POST /admin/dead-tasks/requeue', () => ({ done: 1, skipped: 0 }))
     document.querySelector<HTMLElement>('.el-dialog__headerbtn')!.click()
-    await settle()
+    // 收起动画播完才算关上，在这之前点“打开”没有用
+    await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.el-overlay')!.style.display).toBe('none'))
     await click('button', '打开')
     await click('button', '下一页')
     document.querySelector<HTMLElement>('tbody .el-checkbox')!.click()
