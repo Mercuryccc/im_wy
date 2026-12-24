@@ -20,6 +20,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/file"
+	"im/server/internal/httpapi"
 	"im/server/internal/iprange"
 	"im/server/internal/kv"
 	"im/server/internal/protocol"
@@ -64,13 +66,14 @@ func (h *Handler) openAPI(r *gin.Engine, method, path, scope, action, event, sum
 	r.Handle(method, "/open/v1"+path, func(c *gin.Context) {
 		x := &call{Context: c, ctx: c.Request.Context(), id: "req_" + rand.Text(), now: h.svc.now(), event: event, summary: summary, detail: map[string]any{}}
 		c.Header("X-Request-Id", x.id)
-		status, body, err := 0, any(nil), error(nil)
+		status, body, err, begun := 0, any(nil), error(nil), false
 		if scope != "" {
 			if err = h.svc.authenticate(x); err == nil {
 				err = h.svc.admit(x, scope)
 			}
 		}
 		if err == nil {
+			begun = true
 			status, body, err = fn(x)
 		}
 		code := ""
@@ -78,8 +81,23 @@ func (h *Handler) openAPI(r *gin.Engine, method, path, scope, action, event, sum
 			status, code, body = x.failure(err)
 		}
 		h.svc.recordCall(x, action, status, code)
+		if err != nil && x.app != nil && scope == protocol.OpenScopeFileUpload {
+			x.drain(begun)
+		}
 		c.JSON(status, body)
 	})
+}
+
+// drain 在上传失败时把剩下的文件内容收完丢掉，再返回错误：不收完就断开的话，还在发送的客户端只看到连接中断，看不到错误码。
+// begun 是已经开始收了。还没有开始、客户端又在等答复（Expect: 100-continue）的，它没有在发，不用收。
+func (x *call) drain(begun bool) {
+	if !begun {
+		if x.GetHeader("Expect") != "" {
+			return
+		}
+		httpapi.BodyWithin(httpapi.UploadTimeout)(x.Context)
+	}
+	_, _ = io.Copy(io.Discard, http.MaxBytesReader(x.Writer, x.Request.Body, file.AppMaxFile+1<<20))
 }
 
 // failure 把错误换成平铺的 {code, msg, request_id}。这里没有 details，出错的字段写进 msg。
