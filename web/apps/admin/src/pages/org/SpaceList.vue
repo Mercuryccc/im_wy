@@ -94,7 +94,7 @@ async function run(s: Space, work: () => Promise<unknown>): Promise<boolean> {
     return (await work()) !== false
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) gone.value.add(s.id) // 别人刚删掉
-    if (e instanceof ApiError && e.status === 409) replace({ ...s, state: 'active' }) // 账号刚恢复
+    if (e instanceof ApiError && e.status === 409) replace({ ...(rows.value.find((r) => r.id === s.id) ?? s), state: 'active' }) // 账号刚恢复
     failResult(e)
     return gone.value.has(s.id)
   } finally {
@@ -109,16 +109,18 @@ const visible = ref(false)
 const gb = ref(1)
 /** 清空的时候先是空的；没有改也不用保存。 */
 const changed = computed(() => !!editing.value && !!gb.value && gb.value * GB !== editing.value.quota_bytes)
-/** 列表可能是很久以前取的：打开弹窗、提交之前都取这个空间最新的，写到这一行和弹窗里。 */
-async function fresh(s: Space): Promise<Space | undefined> {
+/** 列表可能是很久以前取的：调容量、删除之前都取这个空间最新的，写到这一行。 */
+async function latestOf(s: Space): Promise<Space | undefined> {
   const now = await findSpace(s)
-  if (now) {
-    replace(now)
-    editing.value = now
-  } else {
-    visible.value = false
-    failResult(`没有找到${nameOf(s)}，可能刚改了名或被删除，请点“刷新”重新取列表`)
-  }
+  if (now) replace(now)
+  else failResult(`没有找到${nameOf(s)}，可能刚改了名或被删除，请点“刷新”重新取列表`)
+  return now
+}
+/** 同时写到调容量的弹窗里。 */
+async function fresh(s: Space): Promise<Space | undefined> {
+  const now = await latestOf(s)
+  if (now) editing.value = now
+  else visible.value = false
   return now
 }
 const edit = (s: Space): Promise<unknown> => run(s, async () => {
@@ -153,19 +155,29 @@ async function saveQuota(): Promise<void> {
   if (close) visible.value = false
 }
 
-async function remove(s: Space): Promise<void> {
+/** 要删的空间现在的样子；没找到、又恢复使用了的返回空。 */
+async function removable(s: Space): Promise<Space | undefined> {
+  const now = await latestOf(s)
+  if (now?.state !== 'active') return now
+  failResult(`${nameOf(now)}已经恢复正常使用，不能删除`)
+  return undefined
+}
+const remove = (row: Space): Promise<unknown> => run(row, async () => {
+  const s = await removable(row)
+  if (!s) return
   const detail = [
     `建立于 ${fullTime(s.created_at)}${s.kind === 'personal' ? '' : `，成员 ${s.member_count} 人`}。`,
     `里面的全部文件、历史版本和回收站（现在共 ${fileSize(s.used_bytes)}）从服务器删除，不能恢复。`,
     `${LOST[s.state] ?? ''}系统管理员看不到里面有什么，请先问清楚还有没有人需要。该操作会写入操作日志。`,
   ]
   if (!(await confirmDanger(`彻底删除${nameOf(s)}？`, { title: '删除空间', detail, confirmText: '彻底删除', typeInput: s.name }))) return
-  await run(s, async () => {
-    await deleteSpace(s.id)
-    gone.value.add(s.id)
-    okResult(`已删除${nameOf(s)}`)
-  })
-}
+  const now = await removable(s) // 确认框可能开了很久
+  if (!now) return
+  if (now.used_bytes > s.used_bytes) return failResult(`${nameOf(now)}里又有了新的文件，现在共 ${fileSize(now.used_bytes)}，请核对后再删除`)
+  await deleteSpace(s.id)
+  gone.value.add(s.id)
+  okResult(`已删除${nameOf(s)}`)
+})
 </script>
 
 <template>

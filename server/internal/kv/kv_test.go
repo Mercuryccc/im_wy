@@ -84,3 +84,10 @@ func TestClient(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestMemory(t *testing.T) {
+	c, _ := kvtest.New(t)
+	if used, limit, err := c.Memory(context.Background()); err != nil || used < 100<<10 || limit < 0 {
+		t.Errorf("= %d %d %v", used, limit, err)
+	}
+}

@@ -161,6 +161,7 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 /* 分段控件：<div class="seg" role="group"><button aria-pressed="true">日</button><button>周</button></div> */
 .seg{display:inline-flex;gap:2px;padding:2px;border-radius:var(--r-ctl);background:var(--seg)}
 .seg>button,.seg>a{height:28px;padding:0 12px;border:0;border-radius:var(--r-ctl-sm);background:none;color:var(--ink2);font-size:13px;line-height:20px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.seg>button:disabled{color:var(--ink4);cursor:not-allowed}
 .seg>[aria-pressed=true],.seg>[aria-current]{background:var(--seg-on);color:var(--ink);font-weight:500;box-shadow:var(--seg-sh)}
 /* 日期 / 周期筛选：<button class="chip"><svg 日历/><span><b>最近登录：</b>不限</span><svg 下箭头/></button>
    已筛选加 aria-pressed="true"（浅蓝底蓝字）· .prd 周期步进 [‹ 2026 年 12 月 ›] */

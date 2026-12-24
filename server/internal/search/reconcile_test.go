@@ -100,6 +100,32 @@ func TestReconcileSmallMonth(t *testing.T) {
 	}
 }
 
+// 比库里最早一条消息还早的，不管有多少都直接删：保留期清理当时没能从索引里删掉的。
+func TestReconcilePurgesLeft(t *testing.T) {
+	e := newEnv(t)
+	conv := e.group(t, 1)
+	m := e.send(t, conv, 1, protocol.MsgKindText, "评审")
+	oldest := time.Date(2026, 10, 5, 3, 0, 0, 0, time.UTC)
+	e.exec(t, "UPDATE messages SET created_at = ? WHERE id = ?", oldest, m.ID[:])
+	m.CreatedAt = oldest
+	e.tasks(t)
+	docs := []document{messageDocumentOf(m)}
+	const n = 150
+	for i := range n {
+		docs = append(docs, msgDoc("old"+strconv.Itoa(i), oldest.AddDate(0, 0, -40).Add(time.Duration(i)*time.Minute), "过期"))
+	}
+	docs = append(docs, msgDoc("edge", oldest.Add(-time.Millisecond), "过期"))
+	e.x.mustWrite(t, docs...)
+	e.x.refresh(t, messages)
+	res := e.runReconcile(t)
+	if res.Stats["repaired"] != int64(n+1) || res.Stats["extra"] != int64(n+1) || res.Stats["reindex_needed"] != 0 {
+		t.Errorf("对账 = %+v", res)
+	}
+	if e.source(t, messages, "edge") != nil || e.source(t, messages, docs[0].id) == nil {
+		t.Error("过期的要删掉，还在的要留下")
+	}
+}
+
 func TestNeedsReindex(t *testing.T) {
 	for _, c := range []struct {
 		gap, total int64

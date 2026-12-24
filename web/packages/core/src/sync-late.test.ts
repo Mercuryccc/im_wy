@@ -571,7 +571,7 @@ describe('几次补拉重叠', () => {
     await o.engine.closeConversation()
     slow(o.store, 1)
     for (let i = 2; i <= 40; i += 1) o.arrive(m(1, i, 100 + i))
-    o.emit({ t: 'read.push', d: { conv_id: 1, self: { read_seq: 40, unread: 0 } } } as unknown as Frame)
+    o.emit({ t: 'read.push', d: { conv_id: 1, self: { read_seq: 40, unread: 0, max_seq: 40 } } } as unknown as Frame)
     await run(20_000)
     const got = o.store.getConversation(1)
     await run(5)

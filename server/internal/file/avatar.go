@@ -30,7 +30,7 @@ func (s *Service) SaveAvatar(ctx context.Context, userID int64, mime string, dat
 		var placed *BlobID
 		err = s.inTx(ctx, func(q *db.Queries) error {
 			now := s.now().UTC()
-			blob, err := q.GetBlobBySHA(ctx, sql.NullString{String: string(sum[:]), Valid: true})
+			blob, err := blobBySHA(ctx, q, sum[:])
 			if errors.Is(err, sql.ErrNoRows) {
 				b, wrapped, err := s.disk.PutBlob(data)
 				if err != nil {

@@ -12,30 +12,50 @@ import (
 )
 
 type Querier interface {
+	// 账号按来源和状态的个数；never 是从未登录、也没有锁定的（同后台人员列表的“待激活”），locked 是正锁定的。
+	AccountCounts(ctx context.Context, arg AccountCountsParams) ([]AccountCountsRow, error)
 	ActiveMemberCounts(ctx context.Context, convIds []int64) ([]ActiveMemberCountsRow, error)
 	ActiveMemberIDs(ctx context.Context, convID int64) ([]int64, error)
 	AddMember(ctx context.Context, arg AddMemberParams) error
+	AddMessagePush(ctx context.Context, arg AddMessagePushParams) error
+	AddNoticeCard(ctx context.Context, arg AddNoticeCardParams) error
 	AddSpaceUsed(ctx context.Context, arg AddSpaceUsedParams) error
 	// 本人被任命为部门管理员的部门（管理范围还含它们的下级），先任命的在前。
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
+	AlertRecipients(ctx context.Context) ([]AlertRecipientsRow, error)
+	AlertsFiredSince(ctx context.Context, arg AlertsFiredSinceParams) ([]Alert, error)
+	AlertsResolvedSince(ctx context.Context, arg AlertsResolvedSinceParams) ([]Alert, error)
+	// 还要通知的告警：开始、升级为 bad、恢复。
+	AlertsToNotify(ctx context.Context) ([]Alert, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
 	AllSpaces(ctx context.Context) ([]Space, error)
+	// 应用（server/internal/open）。
+	// 给普通用户看的应用信息，不含可见范围、白名单、地址等配置。
+	AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRow, error)
 	// 校验哈希链时按 id 顺序分批读。
 	AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error)
 	// 从新往旧读 id 及之前的，校验清理后剩下的。
 	AuditLogsUpTo(ctx context.Context, arg AuditLogsUpToParams) ([]AuditLog, error)
+	// 已经结束的哈希链校验，从新到旧。
+	AuditVerifyResults(ctx context.Context, arg AuditVerifyResultsParams) ([]AuditVerifyResultsRow, error)
+	BackupSucceededSince(ctx context.Context, startedAt time.Time) (bool, error)
 	// 把会话里还没被消息引用的聊天文件绑定到消息 msg_id；已被引用时不改（影响 0 行）。
 	BindFile(ctx context.Context, arg BindFileParams) (sql.Result, error)
 	// 公告（server/internal/notice）。
 	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
 	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
+	BlobUsed(ctx context.Context, blobID []byte) (bool, error)
+	BlobsSize(ctx context.Context, ids [][]byte) (int64, error)
 	BumpCRL(ctx context.Context, updatedAt time.Time) error
 	ClearExpiredImportPasswords(ctx context.Context, passwordsExpireAt sql.NullTime) error
 	ClearImportPasswords(ctx context.Context, id int64) error
 	// 上次发布中途断开留下的接收人，分批删。
 	ClearNoticeRecipients(ctx context.Context, arg ClearNoticeRecipientsParams) (int64, error)
+	// 又有文件记录引用的（秒传到同样的内容），不再当作没人引用。
+	ClearOrphans(ctx context.Context) error
 	ClearSpaceReadonly(ctx context.Context, arg ClearSpaceReadonlyParams) error
 	ClearUserDeviceCerts(ctx context.Context, arg ClearUserDeviceCertsParams) error
+	ClusterStatus(ctx context.Context) (ClusterStatus, error)
 	// 两人都在其中（都在会话中）的群，含部门群，按群名排序。
 	CommonGroups(ctx context.Context, arg CommonGroupsParams) ([]CommonGroupsRow, error)
 	// 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次）。
@@ -55,6 +75,7 @@ type Querier interface {
 	CountOutbox(ctx context.Context) (int64, error)
 	CountPendingDeadByQueue(ctx context.Context) ([]CountPendingDeadByQueueRow, error)
 	CountPendingRegistrations(ctx context.Context, deptID int64) (int64, error)
+	CountPendingRegs(ctx context.Context) (int64, error)
 	CountUnackedNotices(ctx context.Context, userID int64) (int64, error)
 	// 未读数：(read_seq, max_seq] 里不是本人发的、不是 system、没有撤回的消息。
 	CountUnread(ctx context.Context, arg CountUnreadParams) (int64, error)
@@ -65,17 +86,31 @@ type Querier interface {
 	CreateRegistration(ctx context.Context, arg CreateRegistrationParams) error
 	CreateSession(ctx context.Context, arg CreateSessionParams) error
 	DeleteACLOfSpace(ctx context.Context, spaceID int64) error
+	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 只给 imctl audit prune 用。
 	DeleteAuditLogsTo(ctx context.Context, arg DeleteAuditLogsToParams) (int64, error)
 	DeleteAvatarFile(ctx context.Context, id int64) error
+	DeleteBlobs(ctx context.Context, ids [][]byte) error
 	// 留着行，供通讯录增量同步。
 	DeleteDepartment(ctx context.Context, arg DeleteDepartmentParams) error
 	DeleteDeptRoles(ctx context.Context, deptID int64) error
 	DeleteEntriesOfSpace(ctx context.Context, spaceID int64) error
+	DeleteExpiredFilesOf(ctx context.Context, ids [][]byte) error
 	DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error
+	DeleteExpiredUpload(ctx context.Context, arg DeleteExpiredUploadParams) error
+	DeleteFiles(ctx context.Context, ids []int64) (int64, error)
 	DeleteFilesOfSpace(ctx context.Context, spaceID int64) error
+	// 转发请求的结果只用来认出 24 小时内的重试。
+	DeleteForwardsBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
+	DeleteMessageFiles(ctx context.Context, ids []sql.NullString) (int64, error)
+	DeleteMessagePushes(ctx context.Context, ids []int64) error
+	// 补传入库的降级消息另存了原始字节，里面有正文，和消息一起删。
+	DeleteMessageSources(ctx context.Context, ids [][]byte) error
+	DeleteMessages(ctx context.Context, ids [][]byte) (int64, error)
+	DeleteMonitorEventsBefore(ctx context.Context, at time.Time) (int64, error)
+	DeleteNoticeCards(ctx context.Context, annID int64) error
 	DeleteNoticeDraft(ctx context.Context, id int64) error
 	DeleteOldSpaceVersions(ctx context.Context, arg DeleteOldSpaceVersionsParams) error
 	// 创建系统内置管理员时，还没通过的同名申请作废：这时还没有人能到后台去退回。
@@ -91,7 +126,10 @@ type Querier interface {
 	DeleteSpaceFiles(ctx context.Context, ids []int64) error
 	DeleteSpaceShares(ctx context.Context, arg DeleteSpaceSharesParams) error
 	DeleteSticker(ctx context.Context, arg DeleteStickerParams) (sql.Result, error)
+	DeleteTaskDone(ctx context.Context, taskID []byte) error
 	DeleteTaskDoneBefore(ctx context.Context, doneAt time.Time) (int64, error)
+	// 上传后一直没被用掉的文件记录，走 idx_files_unbound。
+	DeleteUnusedFiles(ctx context.Context, createdAt time.Time) (int64, error)
 	DeleteUpload(ctx context.Context, id []byte) error
 	DeleteUserDepartments(ctx context.Context, userID int64) error
 	DeleteUserRole(ctx context.Context, arg DeleteUserRoleParams) error
@@ -102,6 +140,7 @@ type Querier interface {
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
+	DeviceVersions(ctx context.Context, ids []string) ([]DeviceVersionsRow, error)
 	DirectConvID(ctx context.Context, directKey sql.NullString) (int64, error)
 	// 当前版本是这个 blob 的文件：正文抽取好以后更新索引。
 	EntriesByBlob(ctx context.Context, arg EntriesByBlobParams) ([]EntriesByBlobRow, error)
@@ -119,7 +158,15 @@ type Querier interface {
 	EntryOfFile(ctx context.Context, fileID int64) (int64, error)
 	// 对账：最后修改时间在这段时间里的文件、修订号和有没有正文。
 	EntryStates(ctx context.Context, arg EntryStatesParams) ([]EntryStatesRow, error)
+	// 编号在 after_id 之后、到期的聊天文件记录，按编号升序。
+	ExpiredChatFiles(ctx context.Context, arg ExpiredChatFilesParams) ([]int64, error)
+	// 保留期清理（server/internal/retention）。
+	// 最早的一批到期消息，走 idx_messages_created。
+	ExpiredMessages(ctx context.Context, arg ExpiredMessagesParams) ([][]byte, error)
+	ExpiredUploads(ctx context.Context, expiresAt time.Time) ([][]byte, error)
 	FailImport(ctx context.Context, arg FailImportParams) error
+	// 任务进了死信，这次运行不会再有结果。
+	FailJobRun(ctx context.Context, arg FailJobRunParams) error
 	FailStuckImports(ctx context.Context, arg FailStuckImportsParams) error
 	FileBlobID(ctx context.Context, id int64) ([]byte, error)
 	// 对账：每天（UTC，按所在消息的时间）应当进搜索索引的聊天文件数，其中撤回的、有正文的各几个。
@@ -139,9 +186,13 @@ type Querier interface {
 	FinishImport(ctx context.Context, arg FinishImportParams) error
 	FinishJobRun(ctx context.Context, arg FinishJobRunParams) error
 	FinishUpload(ctx context.Context, arg FinishUploadParams) error
+	FinishedJobRuns(ctx context.Context, arg FinishedJobRunsParams) ([]FinishedJobRunsRow, error)
+	FiringAlerts(ctx context.Context) ([]Alert, error)
+	FirstAuditLogID(ctx context.Context) (int64, error)
 	// 从最旧的往后找第一条还在保留期内的。不按 at 取边界：时钟错过的个别日志不能让它前面没到期的也被删。
 	FirstAuditLogSince(ctx context.Context, at time.Time) (int64, error)
 	GetAvatarFile(ctx context.Context, id int64) (GetAvatarFileRow, error)
+	GetBackup(ctx context.Context, id int64) (Backup, error)
 	GetBlob(ctx context.Context, id []byte) (GetBlobRow, error)
 	// 在事务里加共享锁：引用它的文件记录提交前，清理任务删不掉这个 blob。
 	GetBlobBySHA(ctx context.Context, sha256 sql.NullString) (Blob, error)
@@ -149,6 +200,8 @@ type Querier interface {
 	GetConv(ctx context.Context, id int64) (GetConvRow, error)
 	GetDevice(ctx context.Context, id string) (GetDeviceRow, error)
 	GetDeviceCert(ctx context.Context, serial string) (DeviceCert, error)
+	// 记录已按保留期删掉、所在消息还在的聊天文件：判断 user_id 原来能不能访问要用的。
+	GetExpiredFile(ctx context.Context, arg GetExpiredFileParams) (GetExpiredFileRow, error)
 	// 文件记录和它的 blob（文件对象要用 sha256 和缩略图状态，下载要用数据密钥），
 	// 以及判断 user_id 能否访问要用的：所在消息的序号和撤回时间、本人在所属会话里的成员状态、是不是所在公告的接收人（公告没撤回）。
 	GetFile(ctx context.Context, arg GetFileParams) (GetFileRow, error)
@@ -179,9 +232,14 @@ type Querier interface {
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
+	// 同一个告警已经有一行没恢复的（上次写进去了，只是没等到结果），就更新它，返回它的 ID。
+	InsertAlert(ctx context.Context, arg InsertAlertParams) (int64, error)
+	InsertApp(ctx context.Context, arg InsertAppParams) (int64, error)
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
+	// 重复登记的返回原来那条的 ID。
+	InsertBackup(ctx context.Context, arg InsertBackupParams) (int64, error)
 	InsertBlob(ctx context.Context, arg InsertBlobParams) error
-	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) error
+	InsertDeadTask(ctx context.Context, arg InsertDeadTaskParams) (int64, error)
 	// path 含自己的 ID，插入后再写。
 	InsertDepartment(ctx context.Context, arg InsertDepartmentParams) (int64, error)
 	InsertDeviceCert(ctx context.Context, arg InsertDeviceCertParams) error
@@ -193,6 +251,8 @@ type Querier interface {
 	InsertMessage(ctx context.Context, arg InsertMessageParams) error
 	// 补传降级消息（server/internal/im 的 offline.go）。
 	InsertMessageP2P(ctx context.Context, arg InsertMessageP2PParams) error
+	// 同一个 ref 的已经有了时不写，返回 0。
+	InsertMonitorEvent(ctx context.Context, arg InsertMonitorEventParams) (int64, error)
 	InsertNotice(ctx context.Context, arg InsertNoticeParams) (int64, error)
 	InsertNoticeDraft(ctx context.Context, arg InsertNoticeDraftParams) (int64, error)
 	InsertNoticeRecipients(ctx context.Context, arg InsertNoticeRecipientsParams) (int64, error)
@@ -213,9 +273,17 @@ type Querier interface {
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
+	// 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
+	KeepBlob(ctx context.Context, sha256 sql.NullString) error
+	// 所在消息还在的，留下编号：再打开时才能回“已过保留期”。
+	KeepExpiredFiles(ctx context.Context, arg KeepExpiredFilesParams) error
 	// 操作日志（internal/audit）。应用的数据库账号对 audit_log 只有插入和查询权限，这里不能有 UPDATE；
 	// DELETE 只给 imctl audit prune 用，它连的是单独的账号。
 	LastAuditLog(ctx context.Context) (LastAuditLogRow, error)
+	// 最近一次已结束的备份。
+	LastBackup(ctx context.Context) (Backup, error)
+	// 每种定时任务最近的一次运行，含正在运行的。
+	LastJobRuns(ctx context.Context) ([]JobRun, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
 	LastMessages(ctx context.Context, userID int64) ([]Message, error)
 	// 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
@@ -227,6 +295,8 @@ type Querier interface {
 	// 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
 	ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) ([]ListAdminUsersRow, error)
 	ListAllRoles(ctx context.Context) ([]ListAllRolesRow, error)
+	// id 为 0 时是全部应用，否则只有这一个（MySQL 执行时按主键取）。图标只取有没有。
+	ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsRow, error)
 	// 从新到旧。没给的条件传空字符串、0 或最宽的时间范围，MySQL 执行时会去掉它们，按给了的条件选索引。
 	// all_actors 为 1 表示不限操作人；给了 actor_id 没给身份时只找人。（cursor_at、cursor_id）是上一页最后一条，首页传最大值。姓名取现在的，操作人不是人（应用、系统、imctl）时为空。
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
@@ -259,6 +329,10 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
+	// 改应用之前锁住这一行。
+	LockApp(ctx context.Context, id int64) (int64, error)
+	LockBackup(ctx context.Context, id int64) (Backup, error)
+	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
 	LockConv(ctx context.Context, id int64) (LockConvRow, error)
 	LockDeadTasksByID(ctx context.Context, ids []int64) ([]LockDeadTasksByIDRow, error)
@@ -274,12 +348,16 @@ type Querier interface {
 	// 锁住变更序号行但不取号：写组织数据的事务一开始就锁它，依次进行，校验（工号、手机号重复，管理范围）就没有竞态。
 	// 要在锁人员行之前调用，全部写组织数据的事务顺序一致才不会死锁。
 	LockOrgState(ctx context.Context) error
+	// 锁住再查有没有人引用：秒传要先拿共享锁（GetBlobBySHA），所以查过以后不会再有新的引用。
+	LockOrphan(ctx context.Context, id []byte) (LockOrphanRow, error)
 	// 取一批待投递的任务并锁住；别的投递协程跳过这些行（SKIP LOCKED），同一行不会同时被两个协程投递。
-	LockOutboxBatch(ctx context.Context, limit int32) ([]Outbox, error)
+	// skip 是建不了的队列，不能为空列表（NOT IN (NULL) 一条都取不到）。
+	LockOutboxBatch(ctx context.Context, arg LockOutboxBatchParams) ([]Outbox, error)
 	LockPendingDeadTasksByQueue(ctx context.Context, arg LockPendingDeadTasksByQueueParams) ([]LockPendingDeadTasksByQueueRow, error)
 	LockPreview(ctx context.Context, id []byte) (sql.NullString, error)
 	// 锁住申请到事务结束，修改和审核不会同时进行。
 	LockRegistration(ctx context.Context, id int64) (string, error)
+	LockRunningBackupsBefore(ctx context.Context, startedAt time.Time) ([]Backup, error)
 	LockSession(ctx context.Context, id []byte) (LockSessionRow, error)
 	// 在事务里读出并锁住一组设置，同时保存的两次修改因此依次进行，日志里的旧值才准。
 	LockSetting(ctx context.Context, name string) (json.RawMessage, error)
@@ -303,6 +381,7 @@ type Querier interface {
 	MarkFileUsed(ctx context.Context, arg MarkFileUsedParams) error
 	MarkNoticePublished(ctx context.Context, arg MarkNoticePublishedParams) error
 	MarkNoticeRead(ctx context.Context, arg MarkNoticeReadParams) error
+	MarkOrphans(ctx context.Context, arg MarkOrphansParams) error
 	// 名称是 Office 文档、不超过 size 字节、blob 还没安排过转换时改为 queued（同一内容只转换一次）。
 	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
@@ -314,6 +393,8 @@ type Querier interface {
 	// 在会话中的成员：群主、群管理员、普通成员，同一角色内按入群先后。
 	MemberList(ctx context.Context, convID int64) ([]MemberListRow, error)
 	MemberReads(ctx context.Context, convID int64) ([]MemberReadsRow, error)
+	// 今天和最近几分钟写入的消息数，不含系统消息。
+	MessageCounts(ctx context.Context, arg MessageCountsParams) (MessageCountsRow, error)
 	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
 	MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error)
 	// 对账：这段时间里应当进搜索索引的消息和有没有撤回。
@@ -322,11 +403,14 @@ type Querier interface {
 	MessagesAfter(ctx context.Context, arg MessagesAfterParams) ([]Message, error)
 	// 序号在 (from_seq, before_seq) 里最近的 n 条，按序号倒序。
 	MessagesBefore(ctx context.Context, arg MessagesBeforeParams) ([]Message, error)
+	// 从 since（整点）起每小时写入的消息数，不含系统消息；hour 是第几个小时，从 0 起。
+	MessagesByHour(ctx context.Context, arg MessagesByHourParams) ([]MessagesByHourRow, error)
 	MessagesByIDs(ctx context.Context, arg MessagesByIDsParams) ([]Message, error)
 	// 要写进搜索索引的消息。
 	MessagesToIndex(ctx context.Context, ids [][]byte) ([]MessagesToIndexRow, error)
 	// 重建索引时按主键顺序读全部消息，从 (after_conv, after_seq) 之后取 n 条。
 	MessagesToReindex(ctx context.Context, arg MessagesToReindexParams) ([]MessagesToReindexRow, error)
+	MonitorEventsSince(ctx context.Context, arg MonitorEventsSinceParams) ([]MonitorEvent, error)
 	MoveSpaceEntry(ctx context.Context, arg MoveSpaceEntryParams) error
 	// 目录移动后更新全部下级的 path：去掉前 skip 个字符，换成 prefix。单独进了回收站的不改，恢复时按当时的上级目录重算。
 	MoveSpaceSubtree(ctx context.Context, arg MoveSpaceSubtreeParams) error
@@ -338,6 +422,9 @@ type Querier interface {
 	MyShares(ctx context.Context, arg MySharesParams) ([]MySharesRow, error)
 	MyUnackedNotices(ctx context.Context, arg MyUnackedNoticesParams) ([]int64, error)
 	MyUnreadNotices(ctx context.Context, arg MyUnreadNoticesParams) ([]int64, error)
+	// 编号在 after_id 之后、没有文件记录引用、还没记下的 blob。缩略图这类派生的没有 sha256，跟着原文件删，不算在内。
+	NewOrphans(ctx context.Context, arg NewOrphansParams) ([][]byte, error)
+	NextMessagePushes(ctx context.Context, limit int32) ([]MessagePush, error)
 	// 取下一个组织变更序号：LAST_INSERT_ID(expr) 让新值作为 LastInsertId 返回。
 	// 行锁到事务结束，所以并发的变更依次取号、依次提交，读到某个 seq 时，号更小的变更都已提交。
 	NextOrgSeq(ctx context.Context) (int64, error)
@@ -347,6 +434,7 @@ type Querier interface {
 	NextSeq(ctx context.Context, arg NextSeqParams) (sql.Result, error)
 	// 同一发布人用这个 request_id 发布过的公告。
 	NoticeByRequest(ctx context.Context, arg NoticeByRequestParams) (int64, error)
+	NoticeCards(ctx context.Context, annID int64) ([][]byte, error)
 	// 对账：每天（UTC，按发布时间）应当进搜索索引的公告数，其中撤回的几条。
 	NoticeDays(ctx context.Context, toTime time.Time) ([]NoticeDaysRow, error)
 	NoticeDrafts(ctx context.Context, authorID int64) ([]AnnouncementDraft, error)
@@ -366,12 +454,26 @@ type Querier interface {
 	NoticesToIndex(ctx context.Context, ids []int64) ([]NoticesToIndexRow, error)
 	// 重建索引时按 ID 顺序读全部已发布的公告，从 after_id 之后取 n 条。
 	NoticesToReindex(ctx context.Context, arg NoticesToReindexParams) ([]NoticesToReindexRow, error)
+	OldOrphans(ctx context.Context, arg OldOrphansParams) ([][]byte, error)
 	// 版本号不大于 version 的版本：超过保留个数、要删除的。
 	OldSpaceVersions(ctx context.Context, arg OldSpaceVersionsParams) ([]OldSpaceVersionsRow, error)
 	OldestMessageTime(ctx context.Context) (time.Time, error)
 	OldestOutbox(ctx context.Context) (time.Time, error)
+	// 各队列最早一条还没投递的任务；CAST 只是让生成的代码认出类型。
+	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
+	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
+	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
+	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
+	PageAlerts(ctx context.Context, arg PageAlertsParams) ([]Alert, error)
+	// 从新到旧，不取日志。
+	PageBackups(ctx context.Context, arg PageBackupsParams) ([]PageBackupsRow, error)
+	// 运行监控接口的查询（docs/api/http/monitor.md）。
+	// 从新到旧；queue 为空表示全部队列。
+	PageDeadTasks(ctx context.Context, arg PageDeadTasksParams) ([]PageDeadTasksRow, error)
+	// 从新到旧；kind、status 为空表示全部。
+	PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]JobRun, error)
 	PublishedNotices(ctx context.Context, arg PublishedNoticesParams) ([]PublishedNoticesRow, error)
 	PurgeTrashEntries(ctx context.Context, trashIds []sql.NullInt64) error
 	PurgeTrashFiles(ctx context.Context, trashIds []sql.NullInt64) error
@@ -385,13 +487,19 @@ type Querier interface {
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
 	// 空间里最近修改的 n 个文件，不含回收站里的。
 	RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([]SpaceEntry, error)
+	// 最近结束的几次保留期清理，从新到旧。
+	RecentRetentions(ctx context.Context, limit int32) ([]RecentRetentionsRow, error)
 	// 目录（路径以 under 开头）里最近修改的 n 个文件。
 	RecentUnder(ctx context.Context, arg RecentUnderParams) ([]SpaceEntry, error)
 	// 从草稿里去掉的附件，没发布的改回没用掉，之后按无人引用清理。
 	ReleaseNoticeFiles(ctx context.Context, ids []int64) error
+	// 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
+	RemovedStickerFiles(ctx context.Context, boundAt sql.NullTime) ([]int64, error)
 	RenameFile(ctx context.Context, arg RenameFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
+	// 死信重新投递，接着运行。
+	ReopenJobRun(ctx context.Context, id int64) (int64, error)
 	RestoreSpaceEntry(ctx context.Context, arg RestoreSpaceEntryParams) error
 	// 随 trash_id 一起删除的下级跟着恢复，path 去掉前 skip 个字符、换成 prefix。
 	RestoreSpaceSubtree(ctx context.Context, arg RestoreSpaceSubtreeParams) error
@@ -401,9 +509,13 @@ type Querier interface {
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
 	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
+	// 现在的凭证成为旧凭证，只留一个：更早的旧凭证随之失效。
+	RotateAppSecret(ctx context.Context, arg RotateAppSecretParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
+	SaveBackup(ctx context.Context, arg SaveBackupParams) error
+	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
 	// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。
@@ -417,6 +529,8 @@ type Querier interface {
 	SearchableNotices(ctx context.Context, arg SearchableNoticesParams) ([]SearchableNoticesRow, error)
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
+	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
+	SetAppStatus(ctx context.Context, arg SetAppStatusParams) error
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
@@ -428,6 +542,7 @@ type Querier interface {
 	SetDeviceWipe(ctx context.Context, arg SetDeviceWipeParams) error
 	SetImportLogged(ctx context.Context, arg SetImportLoggedParams) error
 	SetJobRunProgress(ctx context.Context, arg SetJobRunProgressParams) error
+	SetJobRunStats(ctx context.Context, arg SetJobRunStatsParams) error
 	SetMemberRole(ctx context.Context, arg SetMemberRoleParams) error
 	// 被 @ 的在会话中的成员记下这条消息的序号。和分配序号在同一事务里、持有会话行锁，所以只增不减。
 	SetMentionSeq(ctx context.Context, arg SetMentionSeqParams) error
@@ -453,6 +568,7 @@ type Querier interface {
 	SetUserLoggedIn(ctx context.Context, arg SetUserLoggedInParams) error
 	SetUserPassword(ctx context.Context, arg SetUserPasswordParams) error
 	SetWipeDelivered(ctx context.Context, arg SetWipeDeliveredParams) error
+	SettingUpdated(ctx context.Context, name string) (time.Time, error)
 	ShareCounts(ctx context.Context, entryIds []int64) ([]ShareCountsRow, error)
 	// 加共享锁：标记已读和撤回不会交错，很多人同时标记时互不等待。
 	ShareNotice(ctx context.Context, id int64) (ShareNoticeRow, error)
@@ -518,6 +634,8 @@ type Querier interface {
 	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
+	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error
+	UpdateApp(ctx context.Context, arg UpdateAppParams) error
 	UpdateDepartment(ctx context.Context, arg UpdateDepartmentParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error

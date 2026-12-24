@@ -1,0 +1,136 @@
+package open
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+
+	"im/server/internal/httpapi"
+	"im/server/internal/protocol"
+)
+
+const (
+	lookupMax    = 100       // 一次最多查多少个应用、多少个机器人
+	maxBodyBytes = 256 << 10 // JSON 请求体上限
+)
+
+// Handler 是开放平台的 HTTP 层：只做参数绑定和响应，业务在 Service。
+type Handler struct {
+	svc          *Service
+	requireLogin gin.HandlerFunc
+	sysadmin     []gin.HandlerFunc
+	user         func(*gin.Context) int64
+}
+
+// NewHandler 返回 Handler：requireLogin 是登录校验中间件，user 从请求上下文取当前用户 ID（都由 auth 提供）；sysadmin 只放行系统管理员
+// （admin.Handler.SysadminOnly）。
+func NewHandler(svc *Service, requireLogin gin.HandlerFunc, sysadmin []gin.HandlerFunc, user func(*gin.Context) int64) *Handler {
+	return &Handler{svc: svc, requireLogin: requireLogin, sysadmin: sysadmin, user: user}
+}
+
+// Register 挂上路由，传给 httpapi.NewRouter。
+func (h *Handler) Register(r *gin.Engine) {
+	r.GET("/api/v1/apps/lookup", h.requireLogin, h.handle(http.StatusOK, h.lookup))
+	g := r.Group("/api/v1/admin/apps", h.sysadmin...)
+	g.GET("", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.Apps(c.Request.Context()) }))
+	g.POST("", h.handle(http.StatusCreated, func(c *gin.Context, a Actor) (any, error) {
+		var req protocol.OpenAppCreateRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.Create(c.Request.Context(), a, req)
+	}))
+	g.GET("/:id", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.App(c.Request.Context(), pathID(c)) }))
+	g.PATCH("/:id", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		var req protocol.OpenAppUpdateRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.Update(c.Request.Context(), a, pathID(c), req)
+	}))
+	g.POST("/:id/disable", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.SetEnabled(c.Request.Context(), a, pathID(c), false)
+	}))
+	g.POST("/:id/enable", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.SetEnabled(c.Request.Context(), a, pathID(c), true)
+	}))
+	g.POST("/:id/rotate-secret", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.Rotate(c.Request.Context(), a, pathID(c))
+	}))
+}
+
+// handle 调用 fn，写出结果或错误。
+func (h *Handler) handle(status int, fn func(c *gin.Context, a Actor) (any, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		body, err := fn(c, Actor{UserID: h.user(c), IP: c.ClientIP()})
+		var e *Error
+		switch {
+		case errors.As(err, &e):
+			httpapi.WriteError(c, e.Status, e.Body)
+		case err != nil:
+			slog.ErrorContext(c.Request.Context(), "open request failed", "path", c.FullPath(), "err", err)
+			httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
+		default:
+			c.JSON(status, body)
+		}
+	}
+}
+
+// pathID 取路径里的应用 ID；不是数字时为 0，按不存在处理。
+func pathID(c *gin.Context) int64 {
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	return id
+}
+
+// bindJSON 解析 JSON 请求体，忽略未知字段。
+func bindJSON(c *gin.Context, v any) error {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return fail(http.StatusRequestEntityTooLarge, protocol.CodePayloadTooLarge, "请求内容太大", nil)
+	case err != nil || json.Unmarshal(body, v) != nil:
+		return invalidFields(map[string]string{"body": "invalid_json"})
+	}
+	return nil
+}
+
+// lookup 按 ID 批量查应用和机器人的显示信息，任何已登录用户都能查。
+func (h *Handler) lookup(c *gin.Context, _ Actor) (any, error) {
+	bad := map[string]string{}
+	apps, robots := queryIDs(c, "app_ids", bad), queryIDs(c, "robot_ids", bad)
+	if len(apps)+len(robots)+len(bad) == 0 {
+		bad["app_ids"], bad["robot_ids"] = "required", "required"
+	}
+	if len(bad) > 0 {
+		return nil, invalidFields(bad)
+	}
+	list, err := h.svc.Profiles(c.Request.Context(), apps)
+	return protocol.OpenLookupResponse{Apps: list, Robots: []protocol.RobotProfile{}}, err // 群机器人还没有实现
+}
+
+// queryIDs 取重复传的 ID 参数，去掉重复的；不对时记进 bad。
+func queryIDs(c *gin.Context, name string, bad map[string]string) (ids []int64) {
+	vals := c.QueryArray(name)
+	if len(vals) > lookupMax {
+		bad[name] = "too_many"
+		return nil
+	}
+	for _, v := range vals {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			bad[name] = "invalid"
+			return nil
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}

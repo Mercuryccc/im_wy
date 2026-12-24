@@ -269,12 +269,58 @@ describe('Excel 批量导入', () => {
     on('GET /admin/import/4', () => report({ status: 'failed', error: '第 3 行写入出错' }))
     await show()
     await shows('没有导入任何人员：第 3 行写入出错')
-    localStorage.setItem(KEY, '5') // 另一个标签页
+    localStorage.setItem(KEY, '4,5') // 另一个标签页
     await click('.el-dialog button', '取消')
     expect(localStorage.getItem(KEY)).toBe('5')
     on('GET /admin/import/5', () => finished())
     await dialog.value!.show()
     await vi.waitFor(() => expect(button('下载初始密码')).toBeTruthy())
+  })
+
+  it('两个标签页先后导入：各自重新打开都是自己那次；没能开始写入的不留编号', async () => {
+    const pages = [ref<InstanceType<typeof ImportDialog>>(), ref<InstanceType<typeof ImportDialog>>()]
+    const box = (n: number): HTMLElement => document.querySelectorAll<HTMLElement>('.el-dialog')[n]!
+    const press = async (n: number, text: string): Promise<void> => {
+      [...box(n).querySelectorAll('button')].find((b) => b.textContent!.trim() === text)!.click()
+      await settle()
+    }
+    const reopen = async (n: number): Promise<string> => {
+      await press(n, '关闭')
+      await vi.waitFor(() => click('.el-message-box button', '先关闭'))
+      await pages[n]!.value!.show()
+      await settle()
+      return box(n).textContent!
+    }
+    const done = (id: number): AdminImport => ({ ...finished(), id, file_name: `文件${id}.xlsx` })
+    let next = 4
+    on('POST /admin/import', () => report({ id: next++ }))
+    for (const id of [4, 5]) on(`GET /admin/import/${id}`, () => done(id))
+    on('POST /admin/import/4/confirm', () => done(4))
+    on('POST /admin/import/5/confirm', () => {
+      throw new ApiError(409, 'conflict', '另一次导入正在写入，请稍后再试')
+    })
+    on('GET /admin/import/5/passwords', () => undefined)
+    await open(defineComponent({ setup: () => () => pages.map((p, n) => h(ImportDialog, { ref: p, key: n, pollMs: 1 })) }))
+    for (const [n, p] of pages.entries()) {
+      await p.value!.show()
+      const input = box(n).querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, 'files', { value: [new File(['x'], '新入职.xlsx')], configurable: true })
+      input.dispatchEvent(new Event('change'))
+      await settle()
+    }
+    await press(0, '导入 16 人')
+    await press(1, '导入 16 人')
+    await shows('另一次导入正在写入，请稍后再试')
+    expect(localStorage.getItem(KEY)).toBe('4')
+    on('POST /admin/import/5/confirm', () => done(5))
+    await press(1, '导入 16 人')
+    expect(localStorage.getItem(KEY)).toBe('4,5')
+    expect(await reopen(0)).toContain('文件4.xlsx')
+    expect(await reopen(1)).toContain('文件5.xlsx')
+    await press(1, '下载初始密码')
+    await press(1, '已保存，关闭')
+    expect(localStorage.getItem(KEY)).toBe('4')
+    expect(await reopen(0)).toContain('文件4.xlsx')
   })
 
   it('写入时才跳过的行：说明是哪几行、什么原因，可以下载问题清单；一个人也没有新建时关着弹窗也提醒', async () => {

@@ -71,7 +71,9 @@ func (f failure) ProtocolError() protocol.Error { return f.e }
 func newTestServer(t *testing.T, cfg Config) (*Server, string) {
 	t.Helper()
 	cfg.Auth = fakeAuth{}
-	cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	if cfg.Log == nil {
+		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	s := New(cfg)
 	var mu sync.Mutex
 	var order []int
@@ -222,6 +224,37 @@ func TestAuthFailures(t *testing.T) {
 		}
 		c.closed(tc.close)
 	}
+}
+
+type logLines chan string
+
+func (l logLines) Write(b []byte) (int, error) { l <- string(b); return len(b), nil }
+
+// 过长的终端编号按没有登录处理，日志里不照抄；单帧超过 1 MB 时以 1009 关闭，刚好 1 MB 的照常处理。
+func TestTooLong(t *testing.T) {
+	lines := make(logLines, 20)
+	_, url := newTestServer(t, Config{Log: slog.New(slog.NewTextHandler(lines, nil))})
+	c := dial(t, url)
+	c.write(`{"t":"auth","id":7,"d":{"token":"u1","device_id":"` + strings.Repeat("d", maxDeviceID+1) + `"}}`)
+	if res := c.res(); res.OK || res.Err.Code != protocol.CodeUnauthorized {
+		t.Errorf("终端编号过长 = %+v", res)
+	}
+	c.closed(protocol.WSCloseUnauthenticated)
+	if s := <-lines; !strings.Contains(s, "WebSocket 认证失败") || strings.Contains(s, "ddd") {
+		t.Errorf("日志 = %.300s", s)
+	}
+
+	c, _ = login(t, url, "u1", "d1")
+	frame := func(size int) string {
+		head, tail := `{"t":"test.echo","id":2,"d":"`, `"}`
+		return head + strings.Repeat("x", size-len(head)-len(tail)) + tail
+	}
+	c.ws.SetReadLimit(4 << 20)
+	if c.write(frame(1 << 20)); !c.res().OK {
+		t.Error("刚好 1 MB 的一帧应当照常处理")
+	}
+	c.write(frame(1<<20 + 1))
+	c.closed(websocket.StatusMessageTooBig)
 }
 
 func TestAuthPingAndRequests(t *testing.T) {

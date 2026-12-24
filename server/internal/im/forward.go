@@ -65,7 +65,7 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 	}
 	var bad []string
 	for _, m := range msgs {
-		ok := forwardable(m, req.Mode)
+		ok := s.forwardable(m, req.Mode)
 		if ok && (req.Mode == protocol.ConvForwardEach || m.Kind != protocol.MsgKindChatRecord) { // 合并时嵌套的只留标题
 			if ok, err = s.forwardFilesOK(ctx, userID, conv.ID, m); err != nil {
 				return nil, err
@@ -177,29 +177,31 @@ func replayForward(oldDigest []byte, body json.RawMessage, digest []byte) (*prot
 // forwardMsgID 是转发写入的第 i 条新消息的 ID：时间部分取请求 ID 的，其余由转发人、请求 ID、目标会话和 i 算出，
 // 同一请求重试时得到同一个 ID。
 func forwardMsgID(userID int64, reqID MsgID, target int64, i int) MsgID {
-	h := sha256.Sum256(fmt.Appendf(nil, "%d|%x|%d|%d", userID, reqID[:], target, i))
-	var id MsgID
-	copy(id[:6], reqID[:6])
-	copy(id[6:], h[:10])
-	id[6] = 0x70 | id[6]&0x0f
-	id[8] = 0x80 | id[8]&0x3f
-	return id
+	return keyedMsgID(reqID[:6], fmt.Appendf(nil, "%d|%x|%d|%d", userID, reqID[:], target, i))
 }
 
-// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）。只转发用户发的文字、图片、文件、表情和聊天记录；
-// 应用、机器人发的消息要取它们的名称，等各自的交付项接上。
-func forwardable(m Message, mode string) bool {
-	if m.RecalledAt != nil || m.SenderKind != protocol.SenderUser {
+// forwardable 报告消息能否按 mode 转发（文件另由 forwardFilesOK 查）：用户发的文字、图片、文件、表情和聊天记录，
+// 应用发的卡片和 Markdown（只能合并转发）。AI 助手、机器人发的消息和应用发的链接，等各自的交付项接上。
+func (s *Service) forwardable(m Message, mode string) bool {
+	if m.RecalledAt != nil {
+		return false
+	}
+	if m.SenderKind == protocol.SenderApp {
+		return s.apps != nil && m.SenderID != protocol.AppIDAIAssistant && mode == protocol.ConvForwardMerged &&
+			(m.Kind == protocol.MsgKindCard || m.Kind == protocol.MsgKindMarkdown)
+	}
+	if m.SenderKind != protocol.SenderUser {
 		return false
 	}
 	switch {
 	case m.Kind == protocol.MsgKindText, hasFile(m.Kind):
 		return true
-	case m.Kind == protocol.MsgKindChatRecord: // 逐条转发照原样复制条目，条目里的链接、卡片等要等各自的交付项
+	case m.Kind == protocol.MsgKindChatRecord: // 逐条转发照原样复制条目，条目里的链接要等应用能发链接时接上
 		var rc protocol.ChatRecordContent
 		return mode == protocol.ConvForwardMerged || json.Unmarshal(m.Content, &rc) == nil &&
 			!slices.ContainsFunc(rc.Items, func(it protocol.ChatRecordItem) bool {
-				return it.Kind != protocol.MsgKindText && it.Kind != protocol.MsgKindChatRecord && !hasFile(it.Kind)
+				return it.Kind != protocol.MsgKindText && it.Kind != protocol.MsgKindChatRecord && it.Kind != protocol.MsgKindCard &&
+					it.Kind != protocol.MsgKindMarkdown && !hasFile(it.Kind)
 			})
 	}
 	return false
@@ -212,6 +214,9 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 		if hasFile(m.Kind) {
 			b, _ := mapFiles(m.Kind, m.Content, true, func(string, *protocol.FileRef) error { return nil })
 			return b
+		}
+		if m.Kind != protocol.MsgKindText { // 卡片、Markdown 照原内容
+			return m.Content
 		}
 		var tc protocol.TextContent
 		_ = json.Unmarshal(m.Content, &tc)
@@ -233,15 +238,31 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	if conv.Type == protocol.ConvTypeDirect {
 		ids = append(ids, directPeer(conv.DirectKey, me))
 	}
+	var appIDs []int64
+	if conv.Type == protocol.ConvTypeApp {
+		appIDs = append(appIDs, conv.PeerAppID)
+	}
 	for _, m := range msgs {
-		ids = append(ids, m.SenderID)
+		if m.SenderKind == protocol.SenderApp {
+			appIDs = append(appIDs, m.SenderID)
+		} else {
+			ids = append(ids, m.SenderID)
+		}
 	}
 	people, err := s.dir.Users(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	title := conv.Name + "的聊天记录" // 群聊；应用会话的名称由各自的交付项接上
+	var apps map[int64]string
+	if len(appIDs) > 0 && s.apps != nil {
+		if apps, err = s.apps.Names(ctx, appIDs); err != nil {
+			return nil, err
+		}
+	}
+	title := conv.Name + "的聊天记录" // 群聊
 	switch conv.Type {
+	case protocol.ConvTypeApp:
+		title = apps[conv.PeerAppID] + "的聊天记录"
 	case protocol.ConvTypeDirect:
 		title = people[me].Name + "和" + people[ids[1]].Name + "的聊天记录"
 	case protocol.ConvTypeSelf:
@@ -252,6 +273,9 @@ func (s *Service) forwardContents(ctx context.Context, conv Conv, me int64, msgs
 	for i, m := range msgs {
 		it := protocol.ChatRecordItem{SenderKind: m.SenderKind, SenderName: people[m.SenderID].Name, Kind: m.Kind,
 			Content: text(m), SentAt: time.UnixMilli(m.HLC >> 16).UTC()}
+		if m.SenderKind == protocol.SenderApp {
+			it.SenderName = apps[m.SenderID]
+		}
 		line := m.ContentText
 		if m.Kind == protocol.MsgKindChatRecord { // 嵌套的聊天记录只留标题
 			var rc protocol.ChatRecordContent

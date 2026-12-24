@@ -124,7 +124,7 @@ func newEnv(t *testing.T) *env {
 	NewHandler(e.svc, func(*gin.Context) {}, func(c *gin.Context) (int64, string) {
 		id, _ := strconv.ParseInt(c.GetHeader("X-User"), 10, 64)
 		return id, "d1"
-	}).Register(r)
+	}, func(*http.Request) string { return "https://im.example.local" }).Register(r)
 	e.h = r
 	return e
 }

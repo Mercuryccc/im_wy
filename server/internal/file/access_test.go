@@ -91,6 +91,10 @@ func TestAccess(t *testing.T) {
 	e.bind(t, after, gone, 7, false)
 	sticker := e.file(t, 1, "sticker", 0, data)
 	avatar := e.file(t, 1, "avatar", 0, data)
+	expired := e.file(t, 1, "chat", conv, data)
+	e.bind(t, expired, conv, 11, false)
+	e.exec(t, "INSERT INTO expired_files (id, conv_id, msg_id, created_at) SELECT id, conv_id, msg_id, ? FROM files WHERE id = ?", t0, expired)
+	e.exec(t, "DELETE FROM files WHERE id = ?", expired)
 
 	cases := []struct {
 		name         string
@@ -111,6 +115,9 @@ func TestAccess(t *testing.T) {
 		{"收藏的表情：本人", 1, sticker, "", ""},
 		{"收藏的表情：别人", 2, sticker, protocol.CodeNotFound, ""},
 		{"头像不经本模块", 1, avatar, protocol.CodeNotFound, ""},
+		{"过了保留期", 2, expired, protocol.CodeFileGone, protocol.FileGoneExpired},
+		{"过了保留期：退了群", 3, expired, protocol.CodeNotFound, ""},
+		{"过了保留期：不是成员", 9, expired, protocol.CodeNotFound, ""},
 		{"不存在", 1, avatar + 100, protocol.CodeNotFound, ""},
 	}
 	for _, c := range cases {

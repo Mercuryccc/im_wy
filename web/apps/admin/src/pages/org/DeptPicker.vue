@@ -51,6 +51,7 @@ const filter = (q: string, data: Partial<Option>): boolean => (data.label ?? '')
     style="width: 100%"
     @change="clear"
     @input="clear"
+    @compositionend="clear"
     @keydown="onKey"
     @visible-change="(on: boolean) => on && multiple && clear()"
   />

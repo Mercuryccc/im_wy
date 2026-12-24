@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -93,7 +93,7 @@
 | `scopes` | string[] | 权限范围：`msg:send`、`contact:read`、`file:upload`、`sso:login` |
 | `visible_scope` | object | 可见范围（也是单点登录的可登录范围），见「可见范围」 |
 | `group_ids` | number[] | 可发消息的群（会话 ID）；只有 `msg:send` 时可设，见 [open.md](../open.md#可见范围与可发消息的群) |
-| `groups` | object[] | 响应里给出 `group_ids` 对应的群：`id`、`name` |
+| `groups` | object[] | 响应里给出 `group_ids` 对应的群：`id`、`name`；解散了的群仍列出，但不能再发 |
 | `ip_allowlist` | string[] | IP 白名单：IPv4、IPv6 地址或 CIDR，最多 50 条；有服务端权限时必填；保存时统一写法、去掉重复的，规则同 [admin.md](admin.md#登录限制与密码策略) 的 `ip_allowlist` |
 | `redirect_uris` | string[] | 登录回跳地址（OIDC 的 redirect\_uri 或 CAS 的 service），最多 10 个，必须是 `https://`；有 `sso:login` 时必填 |
 | `logout_url` | string | 单点退出地址，必须是 `https://`；不填则不发退出通知 |
@@ -129,11 +129,12 @@
 | --- | --- |
 | `scopes` 只能取四个值，至少一个 | `invalid_request`，`fields.scopes` |
 | 有服务端权限时 `ip_allowlist` 必填（[open.md](../open.md#ip-白名单与-https)） | `invalid_request`，`fields.ip_allowlist` |
-| 有 `sso:login` 时 `sso_protocol`、`redirect_uris` 必填 | `invalid_request` |
+| 有 `sso:login` 时 `sso_protocol`、`redirect_uris` 必填；没有时不能填 `sso_protocol`（`not_allowed`） | `invalid_request` |
+| 可见范围里新选的部门、人员必须存在；已经选了的后来被删除，不妨碍改别的设置，群也一样 | `invalid_request` |
 | `group_ids` 只在有 `msg:send` 时允许，群必须存在且未解散 | `invalid_request` |
-| 地址类字段必须是 `https://`，不带片段（`#…`）；CAS 的回跳地址不带查询参数 | `invalid_request` |
+| 地址类字段必须是 `https://`，不带片段（`#…`），最多 2048 字符；CAS 的回跳地址不带查询参数 | `invalid_request` |
 | `oidc_public_client` 只在 `sso_protocol` 为 `oidc` 时允许 | `invalid_request` |
-| `name` 重名 | `conflict` |
+| `name` 与别的应用重名（不分大小写），或与本系统自带的应用同名 | `conflict` |
 | 自定义 `app_id` 已被使用 | `app_id_taken`（409） |
 
 ## 系统管理员：应用
@@ -210,7 +211,7 @@
 
 - 改权限范围、可见范围、可发消息的群、IP 白名单立即生效：已签发的令牌不变，但下一次调用按新设置校验。
 - 去掉 `sso:login` 或缩小可见范围，不影响员工已在接入系统里的登录，只影响之后的登录。
-- 操作日志记录改了哪些字段、改前和改后的值。
+- 操作日志记录改了哪些字段、改前和改后的值（`detail.changes`，格式同 [admin.md](admin.md) 的系统设置）；和原来一样时什么也不改，也不写日志。
 
 错误：同登记，另有 `not_found`（404）。
 
@@ -227,7 +228,7 @@
 
 ### POST /api/v1/admin/apps/{id}/enable
 
-重新启用。请求体无；响应 200：应用对象。之前签发的令牌不恢复，需要重新换令牌。
+重新启用。请求体无；响应 200：应用对象。已经是启用（或停用）状态时再调一次，按成功返回，不写操作日志。之前签发的令牌不恢复，需要重新换令牌。
 
 ### POST /api/v1/admin/apps/{id}/rotate-secret
 
@@ -256,7 +257,7 @@
 
 ### DELETE /api/v1/admin/apps/{id}/icon
 
-删除图标，响应 204；之后客户端显示名称首字。
+删除图标，响应 204；之后客户端显示名称首字。版本号（`icon_url` 的 `v`）不归零，再上传时接着加 1，客户端不会用到缓存的旧图。
 
 ### GET /api/v1/admin/apps/group-options
 
@@ -655,7 +656,7 @@
 | `icon_url` | string | 图标地址，没有时不出现，客户端显示名称首字 |
 | `desc` | string | 说明（原型“审批进度和结果都在这里通知”） |
 | `builtin` | boolean | 本系统自带的应用（如 AI 助手），界面显示“本系统自带” |
-| `can_do` | string[] | “能做什么”，服务端按权限范围生成的短句，自带应用由所属模块提供 |
+| `can_do` | string[] | “能做什么”，服务端按权限范围生成的短句，自带应用由所属模块提供；还没有时是空数组 |
 | `cannot_do` | string[] | “不能做什么”，例如“看不到你和别人的聊天” |
 | `status` | string | `active` 或 `disabled` |
 
@@ -689,7 +690,8 @@
 }
 ```
 
-- 两个参数都不传时返回 `invalid_request`。
+- 两个参数都不传、ID 不是数字、超过 100 个时返回 `invalid_request`。
+- 按传入的顺序返回，重复的 ID 只返回一次；停用的应用也返回，旧消息要显示名称。
 - 应用的名称、图标不是敏感信息，任何已登录用户都能按 ID 查；不返回权限范围以外的配置（可见范围、IP 白名单、地址等）。
 - 原型应用信息面板的“最近推送”（按审批类别统计）属于 V2 的审批助手，V1 不返回。
 

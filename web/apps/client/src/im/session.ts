@@ -381,6 +381,15 @@ function onOnline(): void {
   }
 }
 
+/** 打开着的会话是单独取的一份：置顶、免打扰、从列表移除跟着本地库变，别的终端改了也一样。 */
+async function followSettings(): Promise<void> {
+  const open = activeDetail.value
+  const now = open && (await engine.store.getConversation(open.id))
+  if (!now || activeDetail.value !== open) return
+  if (!now.pinned === !open.pinned && !now.muted === !open.muted && (now.hidden_seq || 0) === (open.hidden_seq || 0)) return
+  activeDetail.value = { ...open, pinned: now.pinned, muted: now.muted, hidden_seq: now.hidden_seq }
+}
+
 async function refreshConversations(): Promise<void> {
   const list = await engine.listConversations()
   for (const c of list) {
@@ -388,6 +397,7 @@ async function refreshConversations(): Promise<void> {
     if (peer && !extraNames.has(peer.id)) extraNames.set(peer.id, peer.display_name)
   }
   state.conversations = list
+  await followSettings()
   // 打开的会话不在列表里（已退出、从列表移除、还没消息的新单聊）：资料单独取
   if (activeConvId.value && !list.some((c) => c.id === activeConvId.value) && !activeDetail.value) void refreshConversation(activeConvId.value)
 }
@@ -830,7 +840,7 @@ async function patchSettings(convId: number, req: { pinned?: boolean; muted?: bo
     if (epoch === engine.epoch) throw e
   })
   if (!res || epoch !== engine.epoch) return // 途中退出登录：不能写进下一个账号的数据里，提示也不弹给下一个人（下同）
-  engine.applyLocalConvSettings(convId, { pinned: res.pinned, muted: res.muted, hidden_seq: res.hidden_seq })
+  engine.applyLocalConvSettings(convId, { pinned: res.pinned, muted: res.muted, hidden_seq: res.hidden_seq }, req.hidden)
   await refreshConversations()
   if (activeConvId.value === convId) activeDetail.value = await engine.store.getConversation(convId)
 }

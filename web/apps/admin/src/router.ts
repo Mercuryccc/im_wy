@@ -3,7 +3,7 @@
  *
  * A 的业务页面交付时：把对应占位路由的 component 换成业务页面组件，
  * meta.title / meta.deliverable 保持不变（页面标题依赖它们；菜单和面包屑的名称在 menus.ts）。
- * 守卫：未登录（无后台角色）→ /login；已登录访问 /login → 首页。
+ * 守卫：未登录（无后台角色）→ /login；第一次加载就停在 /login、而登录还有效 → 首页。
  */
 import { createRouter, createWebHashHistory, type Router } from 'vue-router'
 import { useAuthStore } from './auth'
@@ -12,6 +12,9 @@ import { homePath } from './menus'
 import DemoPage from './pages/DemoPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PlaceholderPage from './pages/PlaceholderPage.vue'
+import BackupPage from './pages/ops/BackupPage.vue'
+import OverviewPage from './pages/overview/OverviewPage.vue'
+import OplogPage from './pages/oplog/OplogPage.vue'
 import UsersPage from './pages/org/UsersPage.vue'
 import DevicesPage from './pages/org/DevicesPage.vue'
 import SettingsPage from './pages/org/SettingsPage.vue'
@@ -33,13 +36,13 @@ export function createAdminRouter(): Router {
         children: [
           { path: '', redirect: home },
           // —— 业务页面占位：A 交付时替换 component（meta 不动）——
-          { path: 'overview', component: PlaceholderPage, meta: { title: '概览与运行监控', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
+          { path: 'overview', component: OverviewPage, meta: { title: '概览与运行监控', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'org/users', component: UsersPage, meta: { title: '人员与部门', deliverable: 'admin-web-org', roles: ['sysadmin', 'dept_admin'] } },
           { path: 'org/visibility', component: VisibilityPage, meta: { title: '通讯录可见性规则', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/devices', component: DevicesPage, meta: { title: '登录与终端管控', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
           { path: 'org/settings', component: SettingsPage, meta: { title: '消息与文件设置', deliverable: 'admin-web-org', roles: ['sysadmin'] } },
-          { path: 'oplog', component: PlaceholderPage, meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
-          { path: 'ops/backup', component: PlaceholderPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
+          { path: 'oplog', component: OplogPage, meta: { title: '操作日志', deliverable: 'admin-web-oplog', roles: ['sysadmin'] } },
+          { path: 'ops/backup', component: BackupPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'open/apps', component: PlaceholderPage, meta: { title: '应用与机器人', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'open/sso', component: PlaceholderPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'ai/models', component: PlaceholderPage, meta: { title: '模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
@@ -56,8 +59,13 @@ export function createAdminRouter(): Router {
   // 权限守卫：未加载会话先加载；无后台角色 → /login；角色不满足 → 回首页
   router.beforeEach(async (to) => {
     const auth = useAuthStore()
+    // 刚取过、没连上而转到登录页的，不接着再取一次
+    if (!auth.loaded && !(to.meta.public && to.redirectedFrom)) {
+      await auth.loadSession()
+      // 只在加载时这样做：退出登录是先到登录页再退出，每次都送回首页就退不出去了
+      if (to.meta.public && auth.isLoggedIn && auth.hasAdminRole()) return home()
+    }
     if (to.meta.public) return true
-    if (!auth.loaded) await auth.loadSession()
     if (!auth.isLoggedIn || !auth.hasAdminRole()) return '/login'
     const roles = to.meta.roles as string[] | undefined
     if (roles && !roles.some((r) => auth.identity?.roles.includes(r as never))) return home()

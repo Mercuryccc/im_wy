@@ -49,12 +49,6 @@ type Pusher interface {
 	PushOthers(userID int64, deviceID, t string, d any)
 }
 
-// Assistant 是内置应用“公告助手”，在事务 tx 里安排给 users 发提醒卡片。由「开放平台与统一认证 · 应用、凭证与开放接口」实现，
-// 接上前没有实现。
-type Assistant interface {
-	Remind(ctx context.Context, tx *sql.Tx, noticeID int64, users []int64) error
-}
-
 // Config 是 Service 的依赖；DB、Org、Files、Spaces 必填。KV 不填时操作日志不合并，Limiter 不填时不限频，Pusher 不填时不推送，
 // Auditor 不填时操作日志写进服务日志。
 type Config struct {
@@ -74,19 +68,18 @@ type Config struct {
 
 // Service 是公告的业务逻辑。
 type Service struct {
-	db        *sql.DB
-	q         *db.Queries
-	org       Org
-	files     Files
-	spaces    Spaces
-	kv        KV
-	limiter   Limiter
-	pusher    Pusher
-	assistant Assistant // 接上前为 nil，提醒未读返回 unavailable
-	auditor   auth.Auditor
-	onChange  func(ctx context.Context, q *db.Queries, id int64) error
-	clock     func() time.Time
-	log       *slog.Logger
+	db       *sql.DB
+	q        *db.Queries
+	org      Org
+	files    Files
+	spaces   Spaces
+	kv       KV
+	limiter  Limiter
+	pusher   Pusher
+	auditor  auth.Auditor
+	onChange func(ctx context.Context, q *db.Queries, id int64) error
+	clock    func() time.Time
+	log      *slog.Logger
 }
 
 // New 返回 Service。

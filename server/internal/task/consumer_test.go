@@ -238,17 +238,21 @@ func TestRetryDeadAndRequeue(t *testing.T) {
 	if err != nil || len(stats) != 1 || stats[0].Dead != 1 || stats[0].Consumers != 1 || stats[0].Name != e.topo.Queue(kindCount.Queue) {
 		t.Errorf("队列统计 = %+v %v", stats, err)
 	}
-	if n, _ := DeadPending(context.Background(), e.db); n != 1 {
-		t.Errorf("待处理死信 = %d", n)
+	m := &Meter{DB: e.db, Conn: e.conn, KV: mapKV{}, Topo: e.topo}
+	if got, err := m.Queues(context.Background(), reg.Queues(), time.Now()); err != nil || len(got) != 1 || got[0].Dead != 1 || got[0].OldestSeconds != 0 || got[0].Unfinished != 0 {
+		t.Errorf("带等待时间的统计 = %+v %v", got, err)
+	}
+	if n, err := DeadCounts(context.Background(), e.db); err != nil || len(n) != 1 || n[e.topo.Queue(kindCount.Queue)] != 1 {
+		t.Errorf("待处理死信 = %v %v", n, err)
 	}
 
 	// 修好后重新投递：同一任务 ID、重试次数清零，生效一次。
 	healthy.Store(true)
 	ctx := context.Background()
-	if _, _, err := Requeue(ctx, e.db, e.topo, DeadAction{}, 9, time.Now()); !errors.Is(err, ErrInvalidDeadAction) {
+	if _, _, err := Requeue(ctx, e.db, e.topo, reg, DeadAction{}, 9, time.Now()); !errors.Is(err, ErrInvalidDeadAction) {
 		t.Errorf("没选死信 = %v", err)
 	}
-	done, skipped, err := Requeue(ctx, e.db, e.topo, DeadAction{IDs: []int64{dead.ID, 99999}}, 9, time.Now())
+	done, skipped, err := Requeue(ctx, e.db, e.topo, reg, DeadAction{IDs: []int64{dead.ID, 99999}}, 9, time.Now())
 	if err != nil || done != 1 || skipped != 1 {
 		t.Fatalf("重新投递 = %d %d %v", done, skipped, err)
 	}
@@ -258,7 +262,7 @@ func TestRetryDeadAndRequeue(t *testing.T) {
 	}
 	e.publishAll(t)
 	waitFor(t, 10*time.Second, "重新投递的任务完成", func() bool { return e.counter(t) == 1 })
-	if done, skipped, _ := Requeue(ctx, e.db, e.topo, DeadAction{IDs: []int64{dead.ID}}, 9, time.Now()); done != 0 || skipped != 1 {
+	if done, skipped, _ := Requeue(ctx, e.db, e.topo, reg, DeadAction{IDs: []int64{dead.ID}}, 9, time.Now()); done != 0 || skipped != 1 {
 		t.Errorf("已处理的应跳过：%d %d", done, skipped)
 	}
 	var status string

@@ -32,6 +32,27 @@ function setup(opts: { now?: () => number; hasher?: FileHasher; maxActive?: numb
   return { server, mgr }
 }
 
+/** 慢网络：crowded 说这一块会不会受影响；受影响的块和别的块同时传时平分带宽，5 分钟收不完，被服务端断开。 */
+function slowNet(crowded: (index: number) => boolean) {
+  let t = 0
+  const { server, mgr } = setup({ now: () => t })
+  const net = { most: 0, cut: 0, slow: true }
+  const put = server.api.putChunk.bind(server.api)
+  let busy = 0
+  server.api.putChunk = async (...args) => {
+    net.most = Math.max(net.most, (busy += 1))
+    await new Promise((r) => setTimeout(r, 1))
+    const lost = crowded(args[1]) && busy > 1
+    if (lost) await new Promise((r) => setTimeout(r, 1))
+    busy -= 1
+    if (!lost) return put(...args)
+    net.cut += 1
+    t += 300_000
+    throw new TypeError('Failed to fetch')
+  }
+  return { server, mgr, net }
+}
+
 describe('SHA-256', () => {
   it('与标准向量一致', () => {
     expect(sha256Hex(new Uint8Array())).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
@@ -180,29 +201,79 @@ describe('UploadManager', () => {
   })
 
   it('网络太慢，几块同时传都到不了时限就被服务端断开：改成一次一块，已收到的不重传，能传完', async () => {
-    let t = 0
-    const { server, mgr } = setup({ now: () => t })
-    const put = server.api.putChunk.bind(server.api)
-    let busy = 0
-    let most = 0
-    let cut = 0
-    server.api.putChunk = async (...args) => {
-      most = Math.max(most, (busy += 1))
-      await new Promise((r) => setTimeout(r, 1))
-      const crowded = args[1] >= 3 && busy > 1 // 前三块网络还好；之后同时传的平分带宽，5 分钟收不完
-      if (crowded) await new Promise((r) => setTimeout(r, 1))
-      busy -= 1
-      if (!crowded) return put(...args)
-      cut += 1
-      t += 300_000
-      throw new TypeError('Failed to fetch')
-    }
+    const { server, mgr, net } = slowNet((i) => i >= 3) // 前三块网络还好
     const data = testBytes(9 * 1024, 6)
     const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
     await until(mgr, task.id, (x) => x.phase === 'done')
     expect(server.blobs.get(sha256Hex(data))).toEqual(data)
-    expect([most, server.chunkCalls()]).toEqual([3, 9])
-    expect(cut).toBeLessThanOrEqual(3)
+    expect([net.most, server.chunkCalls()]).toEqual([3, 9])
+    expect(net.cut).toBeLessThanOrEqual(3)
+  })
+
+  it('网络太慢时几个文件一起传：合计一次一块，都能传完，等着时能暂停；传完后新加的恢复并发', async () => {
+    const { server, mgr, net } = slowNet(() => net.slow)
+    const files = [6, 7, 8].map((seed) => testBytes(8 * 1024, seed))
+    const [a, b, c] = files.map((f) => mgr.add(memorySource(f), { purpose: 'chat', conv_id: 2048 }))
+    await until(mgr, a!.id, () => net.cut >= 6) // 两个文件各三块，都被断开
+    net.most = 0
+    await until(mgr, b!.id, (x) => x.sent > 0)
+    b!.pause()
+    await until(mgr, a!.id, (x) => x.phase === 'done')
+    b!.resume()
+    for (const t of [b, c]) await until(mgr, t!.id, (x) => x.phase === 'done')
+    for (const f of files) expect(server.blobs.get(sha256Hex(f))).toEqual(f)
+    expect([net.most, net.cut]).toEqual([1, 6])
+
+    net.slow = false
+    const d = mgr.add(memorySource(testBytes(8 * 1024, 9)), { purpose: 'chat', conv_id: 2048 })
+    await until(mgr, d.id, (x) => x.phase === 'done')
+    expect(net.most).toBe(3)
+  })
+
+  it('同一个文件往同一会话发两次，取消一个：另一个接着传，不从头来；都取消了才删服务端的会话', async () => {
+    const data = testBytes(20 * 1024, 6)
+    const target = { purpose: 'chat', conv_id: 2048 } as const
+    for (const early of [false, true]) {
+      const { server, mgr } = setup()
+      // 第 6 块起等第二个取消了再收
+      const put = server.api.putChunk.bind(server.api)
+      let go!: () => void
+      const canceled = new Promise<void>((r) => (go = r))
+      server.api.putChunk = async (...args) => {
+        if (args[1] >= 5) await canceled
+        return put(...args)
+      }
+      const first = mgr.add(memorySource(data), target)
+      await until(mgr, first.id, (x) => x.sent >= 5 * 1024)
+      const create = server.api.createUpload.bind(server.api)
+      let answer!: () => void
+      const asked = new Promise<void>((onAsked) => {
+        server.api.createUpload = async (req) => {
+          onAsked()
+          if (early) await new Promise<void>((r) => (answer = r))
+          return create(req)
+        }
+      })
+      const second = mgr.add(memorySource(data), target)
+      // 创建请求还在路上就取消，或者传到一半再取消
+      if (early) await asked
+      else await until(mgr, second.id, (x) => x.sent > 0)
+      second.cancel()
+      if (early) answer()
+      await until(mgr, second.id, (x) => x.phase === 'canceled')
+      await new Promise((r) => setTimeout(r, 5))
+      go()
+      await until(mgr, first.id, (x) => x.phase === 'done')
+      expect([server.calls.filter((c) => c === 'create').length, server.calls.includes('cancel')]).toEqual([2, false])
+    }
+    const { server, mgr } = setup()
+    // 第 6 块起一直不返回：不然取消之前可能已经传完
+    const put = server.api.putChunk.bind(server.api)
+    server.api.putChunk = (...args) => (args[1] >= 5 ? new Promise(() => undefined) : put(...args))
+    const both = [mgr.add(memorySource(data), target), mgr.add(memorySource(data), target)]
+    for (const t of both) await until(mgr, t.id, (x) => x.sent > 0)
+    for (const t of both) t.cancel()
+    expect(server.calls.filter((c) => c === 'cancel')).toHaveLength(1)
   })
 
   it('暂停后不再发新块；继续时从断点接着传', async () => {

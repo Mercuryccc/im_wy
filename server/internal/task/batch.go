@@ -64,26 +64,44 @@ func (r *Registry) HandleBatch(q QueueConfig, h BatchHandler, kinds ...Kind) {
 	}
 }
 
-// batches 从 deliveries 凑批并处理，直到它关闭。
-func (w *Worker) batches(ctx context.Context, ch *amqp.Channel, q QueueConfig, deliveries <-chan amqp.Delivery, stopping *atomic.Bool) {
-	for first := range deliveries {
-		batch := collect(ctx, first, deliveries, q)
+// received 把取到的任务都记进进度再交出去。缓冲放得下 prefetch 个，RabbitMQ 不会送来更多，所以不会堵住。
+func (w *Worker) received(q QueueConfig, deliveries <-chan amqp.Delivery, prefetch int) <-chan *hand {
+	out := make(chan *hand, prefetch)
+	go func() {
+		defer close(out)
+		for d := range deliveries {
+			out <- w.progress.take(w.topo.Queue(q.Name), d)
+		}
+	}()
+	return out
+}
+
+// batches 从 hands 凑批并处理，直到它关闭。
+func (w *Worker) batches(ctx context.Context, ch *amqp.Channel, q QueueConfig, hands <-chan *hand, stopping *atomic.Bool) {
+	for first := range hands {
+		got := collect(ctx, first, hands, q)
+		batch := make([]amqp.Delivery, len(got))
+		for i, h := range got {
+			batch[i] = h.Delivery
+		}
 		if stopping.Load() || ctx.Err() != nil {
 			requeue(batch)
-			continue
+		} else {
+			w.progress.start(got...)
+			w.processBatch(ctx, ch, q, batch)
 		}
-		w.processBatch(ctx, ch, q, batch)
+		w.progress.done(got...)
 	}
 }
 
-// collect 从 first 起凑一批：满 q.Batch 个、等了 q.BatchWait、deliveries 关闭或 ctx 结束时返回。
-func collect(ctx context.Context, first amqp.Delivery, deliveries <-chan amqp.Delivery, q QueueConfig) []amqp.Delivery {
-	batch := append(make([]amqp.Delivery, 0, q.Batch), first)
+// collect 从 first 起凑一批：满 q.Batch 个、等了 q.BatchWait、in 关闭或 ctx 结束时返回。
+func collect[T any](ctx context.Context, first T, in <-chan T, q QueueConfig) []T {
+	batch := append(make([]T, 0, q.Batch), first)
 	timer := time.NewTimer(q.BatchWait)
 	defer timer.Stop()
 	for len(batch) < q.Batch {
 		select {
-		case d, ok := <-deliveries:
+		case d, ok := <-in:
 			if !ok {
 				return batch
 			}

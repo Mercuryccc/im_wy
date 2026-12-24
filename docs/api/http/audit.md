@@ -142,7 +142,7 @@
   - 起点之前不该有记录，否则 `prev_mismatch`（插进来的不接在链上，查询却会列出来）；清理中途断开时没删完的旧日志除外，它们同样要一条接一条、以清理记录收尾。`id` 必须大于 0，由数据库约束保证。
 - 校验途中正好在清理时，从新的起点重新校验，不当成断裂。
 - `anchors.log` 每行一个 JSON 对象 `{at, log_id, hash}`，只在末尾加行；清理记录另带 `pruned: true`，表示 ID 不大于 `log_id` 的日志已按保留期删除，校验从下一条接上。有一行读不懂时校验失败，不当成没有锚点。
-- 每日任务的顺序是：校验、锚定开始校验时的最新一条、写一条 `audit.chain.verify`；发现断裂时锚点照写。
+- 每日任务的顺序是：校验、锚定开始校验时的最新一条、写一条 `audit.chain.verify`；发现断裂时锚点照写。锚点写不进文件时，这条日志仍写校验结果并注明，运行记录记为失败；已经查出断裂的，校验记录和告警仍按断裂算。
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，当场运行、不经任务队列，服务停着也能用；断裂时退出码为 1。结果也记一条运行记录（`trigger` 为 `imctl`）和一条操作日志（`actor_role` 为 `ops`，`detail` 带 `os_user`、`host`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。
@@ -157,7 +157,8 @@
 | `state` | string | 最近一次完成的校验结果：`ok`、`broken`、`unknown`（还没校验过） |
 | `latest_id`、`latest_hash` | number、string | 当前最新一条 |
 | `pruned_before_id` | number | ID 小于它的日志已按保留期清理；没清理过为 0 |
-| `latest_anchor` | object \| null | 最近一次锚定 `{at, log_id, hash}`；锚点文件读不了或被改坏时为 null，`pruned_before_id` 为 0，其他字段照常返回，原因见 `history` 里状态为 `failed` 的一条 |
+| `latest_anchor` | object \| null | 最近一次锚定 `{at, log_id, hash}`；还没有锚定过、或者锚点文件读不到时为 null |
+| `anchor_unreadable` | boolean | 锚点文件读不了、被改坏，或者每日任务做完过、文件却不见了；文件丢过以后每日任务又新建了一个的，只要最早的日志不是第 1 条、又没有清理记录，也为 true，直到运维处理（这时 `latest_anchor` 可能有值）。这时 `pruned_before_id` 为 0 但不代表没有清理过，其他字段照常返回；页面提示联系运维 |
 | `running` | object \| null | 正在进行的校验 |
 | `history` | object[] | 最近 30 次已结束的校验，从新到旧 |
 
@@ -168,7 +169,7 @@
 | `id` | number | 校验记录 ID（即运行记录 ID） |
 | `trigger` | string | `schedule`、`manual`（系统管理员发起）、`imctl` |
 | `operator` | object \| null | 发起校验的系统管理员 |
-| `status` | string | `running`、`ok`、`broken`、`failed`（没能完成，如数据库不可用） |
+| `status` | string | `running`、`ok`、`broken`、`failed`（没能完成，如数据库不可用、锚点写不进文件；查出断裂后锚点才写不进去的是 `broken`，`msg` 里写明） |
 | `started_at`、`finished_at` | string | 开始和结束时间 |
 | `from_id`、`to_id` | number | 校验的范围；进行中时是现在的第一条到最新一条 |
 | `checked` | number | 已校验条数，遇到断裂就停；进行中时按进度估算 |
@@ -239,7 +240,7 @@
 | `search.reconcile.run`、`search.reindex.run` | 搜索索引对账修复、重建搜索索引（用 imctl 发起时写一条，带系统账号；结束时再写一条结果） | [monitor.md](monitor.md) |
 | `ops.backup`、`ops.unlock`、`ops.join`、`ops.leave`、`ops.switchover`、`ops.failover`、`ops.fencing`、`ops.upgrade`、`ops.rollback`、`ops.restore`、`ops.audit_prune` | 备份、解锁、加入集群、退出集群、主备切换、故障切换、隔离故障节点、升级、回滚、恢复、清理操作日志 | [monitor.md](monitor.md) |
 | `ops.admin_create`、`ops.admin_reset_password` | 在服务器上创建系统内置管理员、重置它的密码（`target` 为 `user:<内置管理员的用户 ID>`；`detail` 为 `os_user`、`host`，重置时另有 `revoked_devices`，创建时一起建了最上级部门、作废了注册申请的另有 `root_dept_id`、`voided_registrations`） | [auth.md](auth.md#内置管理员) |
-| `file.download`、`file.preview` | 下载文件、预览文件 | [files.md](files.md) |
+| `file.download`、`file.preview`、`file.upload_cleanup` | 下载文件、预览文件、清理没有用掉的文件（自动任务） | [files.md](files.md) |
 | `space.open`、`mkdir`、`add_file`、`rename`、`move`、`delete`、`restore`、`set_perm`、`set_quota` | 文件库操作 | [spaces.md](spaces.md) |
 | `space.restore_version`、`share`、`purge`、`empty_trash`、`trash_purge`、`delete_space` | 恢复旧版本、设置共享、彻底删除回收站的一项、清空回收站、清理到期的回收站（自动任务）、后台删除空间 | [spaces.md](spaces.md) |
 | `notice.publish`、`notice.remind`、`notice.recall` | 发布、提醒、撤回公告 | [notices.md](notices.md) |

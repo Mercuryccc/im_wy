@@ -17,6 +17,7 @@ import (
 
 // 每日对账（docs/api/http/monitor.md「全文搜索状态」）：逐个索引比较 MySQL 应有的和索引里的。先按天比数量，
 // 数量不同的那几天才逐条比；缺的、旧的补写，多的删除。差得太多（超过 100 条并且超过 1%）时不动它，只提示重建。
+// 比库里最早一条消息还早的先一起删掉：保留期清理当时没能从索引里删（Elasticsearch 停着），之后清理又关掉了的，只有这里能补。
 
 const (
 	reconcileAt   = "04:00"
@@ -74,8 +75,12 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	if err := s.x.ensureTemplates(ctx); err != nil {
 		return task.Result{}, err
 	}
+	left, err := s.purgeLeft(ctx)
+	if err != nil {
+		return task.Result{}, err
+	}
 	var items []protocol.MonitorReconcileItem
-	var missing, extra, repaired, failed int64
+	missing, extra, repaired, failed := int64(0), left, left, int64(0)
 	reindex := 0
 	for _, f := range []*family{messages, files, notices} { // 人员索引每天整份重写，不用对
 		l, err := s.x.layout(ctx, f)
@@ -109,6 +114,18 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 			Detail: map[string]any{"repaired": repaired, "reindex_needed": reindex}})
 	}
 	return res, nil
+}
+
+// purgeLeft 删掉比库里最早一条消息还早的，返回删了几份文档。库里一条消息都没有时不动。
+func (s *Indexer) purgeLeft(ctx context.Context) (int64, error) {
+	oldest, err := s.q.OldestMessageTime(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	docs, _, err := s.x.Purge(ctx, oldest)
+	return docs, err
 }
 
 // periods 是要对账的月份：最早一条消息到现在，加上索引里有的（可能多出来）。

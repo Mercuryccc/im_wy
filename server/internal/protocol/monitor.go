@@ -864,6 +864,8 @@ type MonitorBackupStartRequest struct {
 	Kind string `json:"kind"`
 	// Host 是执行备份的主机名。
 	Host string `json:"host"`
+	// StartedAt 是实际开始的时间，不带时是收到登记的时间；补发时要带。
+	StartedAt *time.Time `json:"started_at,omitempty"`
 }
 
 // MonitorBackupReport 是 PATCH /api/v1/ops/backups/{backup_id} 的请求：imctl 回写进度和结果，只改出现的字段。
@@ -880,6 +882,8 @@ type MonitorBackupReport struct {
 	AddedBytes *int64 `json:"added_bytes,omitempty"`
 	// TotalBytes 是快照的数据总量。
 	TotalBytes *int64 `json:"total_bytes,omitempty"`
+	// FinishedAt 是实际结束的时间，和结束的 status 一起发；不带时是收到的时间。
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	// Verified 是校验结果。
 	Verified *bool `json:"verified,omitempty"`
 	// Error 是失败原因。

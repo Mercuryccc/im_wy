@@ -118,7 +118,7 @@ export interface UploadManagerOptions {
 
 /** 分块失败后的退避（files.md：按 1、2、4 秒退避重试）。 */
 export const CHUNK_RETRY_DELAYS = [1000, 2000, 4000] as const
-/** 一块传了这么久还是断开：网络太慢。服务端 5 分钟收不完就断开连接，几块一起传会平分带宽，都传不完。 */
+/** 一块传了这么久还是断开：网络太慢。服务端 5 分钟收不完就断开连接，几块（不论是不是同一个文件的）一起传会平分带宽，都传不完。 */
 const SLOW_CHUNK_MS = 60_000
 /** 被频率限制时等待后重试的次数上限。 */
 const RATE_LIMIT_RETRIES = 30
@@ -288,8 +288,6 @@ export class UploadTask {
   private chunkSize = 0
   private received: boolean[] = []
   private parallel = 3
-  /** 网络太慢，这个文件一次只传一块。 */
-  private slow = false
   private ctrl?: AbortController
   private restarts = 0
   private samples: Array<{ t: number; bytes: number }> = []
@@ -350,9 +348,14 @@ export class UploadTask {
     if (this.state.phase === 'done' || this.state.phase === 'canceled') return
     this.set({ phase: 'canceled', speed: 0, eta: undefined, finishedAt: this.mgr.now() })
     this.ctrl?.abort()
-    if (this.uploadId) void this.mgr.api.cancelUpload(this.uploadId).catch(() => undefined)
+    if (this.uploadId) this.mgr.dropSession(this.uploadId)
     void this.mgr.journal?.remove(this.id)
     this.mgr.pump()
+  }
+
+  /** @internal 还用着这个服务端会话。 */
+  uses(uploadId: string): boolean {
+    return this.uploadId === uploadId && this.state.phase !== 'done' && this.state.phase !== 'canceled'
   }
 
   /** 由 UploadManager 调用：开始或接着跑。 */
@@ -456,7 +459,7 @@ export class UploadTask {
       session = await this.retry(async () => {
         const made = await this.mgr.api.createUpload(req)
         // 等响应时取消了，那时还不知道会话编号，在这里补删；只是暂停的先记下，之后取消时才删得掉
-        if (this.phase === 'canceled') void this.mgr.api.cancelUpload(made.upload_id).catch(() => undefined)
+        if (this.phase === 'canceled') this.mgr.dropSession(made.upload_id)
         else this.uploadId = made.upload_id
         return made
       }, signal)
@@ -558,7 +561,7 @@ export class UploadTask {
   }
 
   private width(): number {
-    return this.slow ? 1 : this.parallel
+    return this.mgr.slow ? 1 : this.parallel
   }
 
   /** 第 n 路传第 i 块；返回 false 表示没传成、要减少同时传的块数，这一块交给第一路。 */
@@ -569,10 +572,11 @@ export class UploadTask {
     const sha = await sha256Of(new Uint8Array(body))
     let limited = 0
     for (let attempt = 0; ; attempt++) {
-      if (signal.aborted) throw abortError()
-      const began = this.mgr.now()
+      if (n >= this.width()) return false
+      await this.mgr.enter(signal)
+      const began = this.mgr.now() // 排队等的时间不算
       try {
-        await this.mgr.api.putChunk(this.uploadId!, i, body, sha, signal)
+        await this.mgr.api.putChunk(this.uploadId!, i, body, sha, signal).finally(() => this.mgr.leave())
         this.received[i] = true
         this.addSample(body.byteLength)
         this.set({ sent: this.state.sent + body.byteLength }, false)
@@ -586,7 +590,7 @@ export class UploadTask {
           continue
         }
         if (isTransient(err)) {
-          if (this.mgr.now() - began >= SLOW_CHUNK_MS) this.slow = true
+          if (this.mgr.now() - began >= SLOW_CHUNK_MS) this.mgr.slow = true
           if (n >= this.width()) return false
         }
         const retryable = isTransient(err) || (err instanceof ApiError && err.code === CodeFileChunkHashMismatch)
@@ -718,6 +722,11 @@ export class UploadManager {
   /** 同一个 File 对象再发一次时不用重新算哈希。 */
   private readonly known = new WeakMap<object, string>()
   private policyCache?: { at: number; value: FilePolicyResponse }
+  /** @internal 网络太慢，全部上传合计一次只传一块；没有正在传的任务时恢复。 */
+  slow = false
+  /** 正在发的块数，和等着发的。 */
+  private sending = 0
+  private waiting: Array<() => void> = []
 
   constructor(options: UploadManagerOptions) {
     this.api = options.api
@@ -809,6 +818,34 @@ export class UploadManager {
     if (source.blob) this.known.set(source.blob, sha256)
   }
 
+  /** @internal 发一块之前：网络太慢时等前面的都发完。暂停、取消时不再等。 */
+  async enter(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && this.slow && this.sending > 0) {
+      await new Promise<void>((resolve) => {
+        const go = (): void => {
+          signal.removeEventListener('abort', go)
+          resolve()
+        }
+        signal.addEventListener('abort', go)
+        this.waiting.push(go)
+      })
+    }
+    if (signal.aborted) throw abortError()
+    this.sending++
+  }
+
+  /** @internal 发完一块（不论成没成）。 */
+  leave(): void {
+    this.sending--
+    for (const go of this.waiting.splice(0)) go()
+  }
+
+  /** @internal 取消后删服务端的上传会话。同一个文件往同一处发两次用的是同一个会话，别的任务还要用就不删。 */
+  dropSession(uploadId: string): void {
+    if (this.tasks.some((t) => t.uses(uploadId))) return
+    void this.api.cancelUpload(uploadId).catch(() => undefined)
+  }
+
   /** @internal 调度：空出名额就按加入顺序开始排队的任务。 */
   pump(): void {
     let active = this.tasks.filter((t) => t.active).length
@@ -819,6 +856,7 @@ export class UploadManager {
       // run 一开始就把阶段改成 hashing / uploading，占住名额
       void t.run()
     }
+    if (!active) this.slow = false
   }
 
   /** @internal */

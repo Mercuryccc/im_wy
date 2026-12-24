@@ -14,7 +14,7 @@
  * - conv_settings 多端同步置顶/免打扰/从列表移除；msg_remind 强提醒
  *   （本人已读则不弹，同一条消息 30 分钟内不重复提醒）；retention 删本地缓存。
  */
-import type { Frame, SystemContent } from '@im/protocol'
+import type { Frame, ReadMarkResponse, ReadSelf, SystemContent } from '@im/protocol'
 import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
@@ -250,10 +250,12 @@ export class SyncEngine {
   /** 收到过 card_updated 的卡片（消息 ID → 第几次推送）：晚到的查询结果不能盖掉它。 */
   private readonly cardPushes = new Map<string, number>()
   private cardTick = 0
-  /** 未读数已由服务端算到的序号（会话 → 会话对象取到时的 max_seq）：只有更新的消息才在本地加未读。 */
+  /** 未读数已由服务端算到的序号（会话对象、read.push、read.mark 响应里的 max_seq）：只有更新的消息才在本地加未读。 */
   private readonly countedTo = new Map<number, number>()
   /** 在 countedTo 之后由本地加进未读的序号：晚到的会话对象不含它们时要补回去。 */
   private readonly countedHere = new Map<number, number[]>()
+  /** 从列表移除过的空会话：没有消息时服务端记的 hidden_seq 是 0，和没移除分不开。有了消息就重新出现。 */
+  private readonly hiddenEmpty = new Set<number>()
   /** 排队执行：未读数、最后一条等是先读后写，推送、响应、对账同时到时不能交错。里面不放网络请求。 */
   private applying: Promise<void> = Promise.resolve()
   private readonly outbox: Array<OutgoingMessage & { firstAt: number; nextAt: number; attempts: number; retryTimer?: ReturnType<typeof setTimeout> }> = []
@@ -375,6 +377,7 @@ export class SyncEngine {
     this.titledHere.clear()
     this.countedTo.clear()
     this.countedHere.clear()
+    this.hiddenEmpty.clear()
     this.pendingMarks.clear()
     this.markTimers.clear()
     this.remindedWall.clear()
@@ -397,7 +400,7 @@ export class SyncEngine {
   async listConversations(): Promise<StoredConversation[]> {
     const all = await this.store.listConversations()
     return all
-      .filter((c) => !(c.hidden_seq !== undefined && c.max_seq <= c.hidden_seq))
+      .filter((c) => !(c.hidden_seq !== undefined && c.max_seq <= c.hidden_seq) && !(c.max_seq === 0 && this.hiddenEmpty.has(c.id)))
       .sort(compareConversations)
   }
 
@@ -775,7 +778,7 @@ export class SyncEngine {
           .catch(() => {})
         return
       case 'read.push':
-        void this.handleReadPush(d as unknown as { conv_id: number; self?: { read_seq: number; unread: number }; members?: MemberRead[] })
+        void this.handleReadPush(d as unknown as { conv_id: number; self?: ReadSelf; members?: MemberRead[] })
         return
       case 'event.push':
         this.handleEvent(d)
@@ -913,16 +916,21 @@ export class SyncEngine {
     })
   }
 
-  /** 服务端给的已读位置和未读数（read.push、read.mark 的响应）；已读只增不减。数的同时来的新消息可能没算进去，至少算上本地已收到的。 */
-  private putRead(convId: number, readSeq: number, count: number): Promise<void> {
+  /**
+   * 服务端给的已读位置和未读数（read.push、read.mark 的响应），未读算到 max_seq 为止：不大于它的消息之后入库不再加，
+   * 本地已经加过、比它新的留着加在上面。比用过的那份旧的不看。
+   */
+  private putRead(convId: number, res: ReadMarkResponse): Promise<void> {
     return this.exclusive(async () => {
-      const seq = Math.max(readSeq, (await this.store.getReadSeq(convId)) ?? 0)
-      const later = (this.countedHere.get(convId) ?? []).filter((n) => n > seq)
+      const read = (await this.store.getReadSeq(convId)) ?? 0
+      if (res.read_seq < read || (res.read_seq === read && res.max_seq < (this.countedTo.get(convId) ?? 0))) return
+      const later = (this.countedHere.get(convId) ?? []).filter((n) => n > res.max_seq)
+      this.countedTo.set(convId, res.max_seq)
       this.countedHere.set(convId, later)
-      const unread = Math.max(count, later.length)
-      await this.store.setReadSeq(convId, seq, unread)
+      const unread = res.unread + later.length
+      await this.store.setReadSeq(convId, res.read_seq, unread)
       if (!(await this.store.getConversation(convId))) return
-      await this.store.putConversation({ id: convId, read_seq: seq, unread })
+      await this.store.putConversation({ id: convId, read_seq: res.read_seq, unread })
       this.events.emit('conversations', undefined)
     })
   }
@@ -967,11 +975,14 @@ export class SyncEngine {
         const seen = !!direct?.received_at && !direct.unread
         // 另一端已经读到它后面的，也不再加
         const read = (await this.store.getReadSeq(conv.id)) ?? 0
-        const fresh = msg.seq > this.countedFrom(conv) && msg.seq > read && known?.seq === undefined && !seen
-        if (fresh && !mine && !isSystem && msg.recalled === undefined && !hidden) {
-          update.unread = (conv.unread ?? 0) + 1
-          this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
-          if (mentionsMe(msg, this.myId) || answersMe(msg, conv, this.myId)) update.mention_seq = msg.seq
+        const from = this.countedFrom(conv)
+        if (msg.seq > read && known?.seq === undefined && !seen && !mine && !isSystem && msg.recalled === undefined && !hidden) {
+          if (msg.seq > from) {
+            update.unread = (conv.unread ?? 0) + 1
+            this.countedHere.set(conv.id, [...(this.countedHere.get(conv.id) ?? []), msg.seq])
+          }
+          // 已读的结果只给未读数，不说有没有 @：未读已经算过的也要记
+          if (msg.seq > (conv.mention_seq ?? 0) && (mentionsMe(msg, this.myId) || answersMe(msg, conv, this.myId))) update.mention_seq = msg.seq
         }
         await this.store.putConversation(update)
         out.list()
@@ -1001,9 +1012,9 @@ export class SyncEngine {
     return seq
   }
 
-  private async handleReadPush(d: { conv_id: number; self?: { read_seq: number; unread: number }; members?: MemberRead[] }): Promise<void> {
+  private async handleReadPush(d: { conv_id: number; self?: ReadSelf; members?: MemberRead[] }): Promise<void> {
     if (d.self) {
-      await this.putRead(d.conv_id, d.self.read_seq, d.self.unread) // 多端的未读数因此同步清零
+      await this.putRead(d.conv_id, d.self) // 多端的未读数因此同步清零
     }
     if (d.members) {
       await this.store.putMemberReads(d.conv_id, d.members)
@@ -1199,6 +1210,7 @@ export class SyncEngine {
           if (mentionsMe(msg, this.myId)) update.mention_local = true
         }
         // 从列表移除过的会话来了新消息：重新出现（同服务端的规则）
+        this.hiddenEmpty.delete(conv.id)
         if (conv.hidden_seq !== undefined && conv.max_seq <= conv.hidden_seq) update.hidden_seq = undefined
         await this.store.putConversation(update)
         this.events.emit('conversations', undefined)
@@ -1426,11 +1438,8 @@ export class SyncEngine {
   /** 马上上报已读，返回有没有报成；没报成的由调用方决定要不要再报。 */
   async markReadNow(convId: number, seq: number): Promise<boolean> {
     try {
-      const res = (await this.client.wsRequest('read.mark', { conv_id: convId, read_seq: seq })) as {
-        read_seq: number
-        unread: number
-      }
-      await this.putRead(convId, res.read_seq, res.unread)
+      const res = (await this.client.wsRequest('read.mark', { conv_id: convId, read_seq: seq })) as ReadMarkResponse
+      await this.putRead(convId, res)
       return true
     } catch {
       return false
@@ -1491,8 +1500,9 @@ export class SyncEngine {
 
   // ---- 置顶/免打扰（设置本身经 REST PATCH，由 im-web-main 调；这里提供本地应用） ----
 
-  /** conv_settings 推送（多端同步）已在 handleEvent 应用；本地修改后直接调用本方法保持一致。 */
-  applyLocalConvSettings(convId: number, settings: { pinned: boolean; muted: boolean; hidden_seq: number }): void {
+  /** conv_settings 推送（多端同步）已在 handleEvent 应用；本地修改后直接调用本方法保持一致。hidden：这次是从列表移除。 */
+  applyLocalConvSettings(convId: number, settings: { pinned: boolean; muted: boolean; hidden_seq: number }, hidden = false): void {
+    if (hidden && !settings.hidden_seq) this.hiddenEmpty.add(convId)
     this.handleEvent({ kind: 'conv_settings', conv_id: convId, ...settings })
   }
 }

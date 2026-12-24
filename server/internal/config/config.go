@@ -66,6 +66,12 @@ type Config struct {
 	// 不设置时不转换 Office 文件，它们的预览状态是 unsupported，其余功能照常；服务器上必须设置，由 imctl install 生成。
 	// Gotenberg 没有登录校验、收到的是文件明文，只能放在容器内网，不能映射到宿主机。
 	GotenbergURL string
+	// HostName 是这台服务器的主机名，后台概览和 CPU 告警里显示，环境变量 IM_HOST_NAME，由 imctl install 写入；
+	// 容器里取不到宿主机的名字，不设置时为空。
+	HostName string
+	// OpsSocket 是给本机 imctl 回写集群状态、备份结果的 Unix 套接字，环境变量 IM_OPS_SOCKET，服务器上设为 /run/im/ops.sock，
+	// 由 imctl install 写入；不设置时不监听（本机开发、测试）。令牌在数据目录的 keys/ops-token 里。
+	OpsSocket string
 	// DataDir 是数据目录（技术设计「加密存储」）：keys/kek 主密钥、tmp/ 上传中的块、blobs/ 加密后的文件；
 	// 环境变量 IM_DATA_DIR，默认 /data。im-server 和 im-worker 用同一个目录；主密钥由 imctl install 生成，不存在时拒绝启动。
 	DataDir string
@@ -111,6 +117,8 @@ func FromEnv() (Config, error) {
 	c.ESPassword = os.Getenv("IM_ES_PASSWORD")
 	c.DictAddr = os.Getenv("IM_DICT_ADDR")
 	c.GotenbergURL = os.Getenv("IM_GOTENBERG_URL")
+	c.HostName = os.Getenv("IM_HOST_NAME")
+	c.OpsSocket = os.Getenv("IM_OPS_SOCKET")
 	if v := os.Getenv("IM_ES_USER"); v != "" {
 		c.ESUser = v
 	}

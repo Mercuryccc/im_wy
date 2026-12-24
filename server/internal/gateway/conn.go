@@ -224,8 +224,8 @@ func (s *Server) PushOthers(userID int64, deviceID, t string, d any) {
 	}
 }
 
-// pushAll 把帧推给全部在线终端。
-func (s *Server) pushAll(t string, d any) {
+// PushAll 把帧推给全部在线终端。
+func (s *Server) PushAll(t string, d any) {
 	data := mustJSON(protocol.Frame{T: t, D: mustJSON(d)})
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -306,7 +306,7 @@ func (s *Server) OrgChanged(context.Context) {
 		s.mu.Lock()
 		s.orgTimer = nil
 		s.mu.Unlock()
-		s.pushAll(protocol.FrameEventPush, protocol.OrgChangedEvent{Kind: protocol.EventOrgChanged})
+		s.PushAll(protocol.FrameEventPush, protocol.OrgChangedEvent{Kind: protocol.EventOrgChanged})
 	})
 }
 

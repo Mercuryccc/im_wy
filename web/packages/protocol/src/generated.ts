@@ -3624,6 +3624,10 @@ export interface AuditChainStatus {
    */
   latest_anchor?: AuditChainAnchor;
   /**
+   * AnchorUnreadable 为 true 表示锚点文件读不了、被改坏或不见了：这时没有最近一次锚定，也不知道清理到哪里。
+   */
+  anchor_unreadable: boolean;
+  /**
    * Running 是正在进行的校验，没有为 null。
    */
   running?: AuditChainVerify;
@@ -5109,6 +5113,10 @@ export interface ReadMarkResponse {
    * Unread 是更新后的未读数。
    */
   unread: number /* int64 */;
+  /**
+   * MaxSeq 是 Unread 数到的序号：不大于它的消息都已经算在 Unread 里或者已读。
+   */
+  max_seq: number /* int64 */;
 }
 /**
  * ReadPush 是 read.push 的 d：本人其他终端的已读进度，或打开中会话的成员已读变化。
@@ -5139,6 +5147,10 @@ export interface ReadSelf {
    * Unread 是本人在该会话的未读数。
    */
   unread: number /* int64 */;
+  /**
+   * MaxSeq 是 Unread 数到的序号，同 ReadMarkResponse。
+   */
+  max_seq: number /* int64 */;
 }
 /**
  * ReadMember 是某个成员的新已读位置。
@@ -8197,6 +8209,10 @@ export interface MonitorBackupStartRequest {
    * Host 是执行备份的主机名。
    */
   host: string;
+  /**
+   * StartedAt 是实际开始的时间，不带时是收到登记的时间；补发时要带。
+   */
+  started_at?: string /* RFC 3339 时间，UTC */;
 }
 /**
  * MonitorBackupReport 是 PATCH /api/v1/ops/backups/{backup_id} 的请求：imctl 回写进度和结果，只改出现的字段。
@@ -8226,6 +8242,10 @@ export interface MonitorBackupReport {
    * TotalBytes 是快照的数据总量。
    */
   total_bytes?: number /* int64 */;
+  /**
+   * FinishedAt 是实际结束的时间，和结束的 status 一起发；不带时是收到的时间。
+   */
+  finished_at?: string /* RFC 3339 时间，UTC */;
   /**
    * Verified 是校验结果。
    */

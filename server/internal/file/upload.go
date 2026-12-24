@@ -271,7 +271,7 @@ type provenBlob struct {
 
 // answer 算出挑战的正确应答：SHA-256(nonce ‖ 已有 blob 里 [offset, offset+length) 的明文)。blob 不在了时 ok 为 false。
 func (s *Service) answer(ctx context.Context, q *db.Queries, up db.UploadSession) (provenBlob, bool, error) {
-	b, err := q.GetBlobBySHA(ctx, sql.NullString{String: string(up.Sha256), Valid: true})
+	b, err := blobBySHA(ctx, q, up.Sha256)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && b.Size != up.Size {
 		return provenBlob{}, false, nil
 	} else if err != nil {
@@ -289,6 +289,16 @@ func (s *Service) answer(ctx context.Context, q *db.Queries, up db.UploadSession
 		return provenBlob{}, false, err
 	}
 	return provenBlob{id: id, answer: hex.EncodeToString(h.Sum(nil))}, true, nil
+}
+
+// blobBySHA 在事务里找已有的相同内容，准备新建引用它的文件记录。先取消回收再加共享锁：反过来要把共享锁升级，
+// 两个人同时传同一份内容时会死锁。
+func blobBySHA(ctx context.Context, q *db.Queries, sum []byte) (db.Blob, error) {
+	key := sql.NullString{String: string(sum), Valid: true}
+	if err := q.KeepBlob(ctx, key); err != nil {
+		return db.Blob{}, err
+	}
+	return q.GetBlobBySHA(ctx, key)
 }
 
 // insertFile 在事务 tx 里为上传会话在 blob 上新建文件记录，返回文件 ID；并按名称的类型安排缩略图、Office 转换和正文抽取。

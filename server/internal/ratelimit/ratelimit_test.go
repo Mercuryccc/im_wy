@@ -45,7 +45,7 @@ func router(l *ratelimit.Limiter, hold func()) http.Handler {
 
 func TestLimiter(t *testing.T) {
 	kvc, _ := kvtest.New(t)
-	h := router(ratelimit.New(kvc, nil), nil)
+	h := router(ratelimit.New(kvc.Limiter(), kvc, nil), nil)
 	if w := do(t, h, "/a", "10.0.0.1"); w.Code != http.StatusOK {
 		t.Fatalf("第 1 次 = %d", w.Code)
 	}
@@ -71,7 +71,7 @@ func TestConcurrentByIP(t *testing.T) {
 	kvc, _ := kvtest.New(t)
 	entered := make(chan struct{}, 3)
 	release := make(chan struct{})
-	h := router(ratelimit.New(kvc, nil), func() { entered <- struct{}{}; <-release })
+	h := router(ratelimit.New(kvc.Limiter(), kvc, nil), func() { entered <- struct{}{}; <-release })
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	var once sync.Once
@@ -113,7 +113,7 @@ func TestConcurrentByIP(t *testing.T) {
 func TestFailOpen(t *testing.T) {
 	down := kv.Open("127.0.0.1:1", "")
 	defer func() { _ = down.Close() }()
-	for name, l := range map[string]*ratelimit.Limiter{"nil": nil, "redis_down": ratelimit.New(down, nil)} {
+	for name, l := range map[string]*ratelimit.Limiter{"nil": nil, "redis_down": ratelimit.New(down.Limiter(), down, nil)} {
 		h := router(l, nil)
 		for i := range 3 {
 			for _, path := range []string{"/a", "/user?u=1", "/dl"} {
