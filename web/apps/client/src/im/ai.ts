@@ -137,10 +137,13 @@ export const chatModel = computed(() => {
   return picked ?? aiStatus.value?.features.find((f) => f.feature === 'chat')?.model
 })
 
-/** 群里 @AI 助手可能用到第三方公网模型：首选就是，或首选用不了时会改用。 */
-export const groupMayUsePublic = computed(() => {
-  const chat = aiStatus.value?.features.find((f) => f.feature === 'chat')
-  return !!chat && (chat.may_use_public || !!chat.model?.is_public)
-})
+/** 一项能力可能用到第三方公网模型：首选就是，或首选用不了时会改用。 */
+export function mayUsePublic(feature: string): boolean {
+  const one = aiStatus.value?.features.find((f) => f.feature === feature)
+  return !!one && (one.may_use_public || !!one.model?.is_public)
+}
+export const PUBLIC_NOTE = '内容会脱敏后发给第三方模型'
+/** 群里 @AI 助手不能选模型。 */
+export const groupMayUsePublic = computed(() => mayUsePublic('chat'))
 /** AI 助手页还可能是自己选的。 */
 export const chatMayUsePublic = computed(() => groupMayUsePublic.value || !!chatModel.value?.is_public)

@@ -18,13 +18,16 @@ import {
   type StoredConversation,
 } from '@im/core'
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
+import SummaryCard from '../ai/SummaryCard.vue'
+import WritePanel from '../ai/WritePanel.vue'
 import { stopTask } from '../ai/chats'
+import { closeSummary, hasUnread, isStarting, summarize, summaryOf } from '../ai/summary'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { blockedOffline, connected, directOn, downAt, localImageId, receiveFile, receiveImage, receivingOf, resyncing, serverDown, userReachable } from '../im/direct'
-import { aiAppId, aiProblem, aiStatus, aiTaskList, groupMayUsePublic, useAiStatus } from '../im/ai'
+import { aiAppId, aiProblem, aiStatus, aiTaskList, groupMayUsePublic, mayUsePublic, PUBLIC_NOTE, useAiStatus } from '../im/ai'
 import { toast } from '../im/notify'
 import { prefs } from '../im/prefs'
 import {
@@ -135,6 +138,17 @@ const groupAi = computed(() =>
   caps.value?.isGroup && caps.value.canSend && aiAppId.value !== undefined && (aiStatus.value || serverDown.value) ? { problem: aiProblem('chat'), mayUsePublic: groupMayUsePublic.value } : undefined,
 )
 
+/** 会话总结：看过的都算已读了，所以没有未读时换成“总结今天”。文件传输助手里没什么可总结的，从会话列表里仍能发起。 */
+const canSummarize = computed(() => !serverDown.value && !!aiStatus.value && !!caps.value?.active && conv.value?.type !== 'self')
+const summaryRange = computed(() => (hasUnread(convId.value) ? 'unread' : 'today'))
+const summary = computed(() => summaryOf(convId.value))
+
+function forwardSummary(): void {
+  const s = summary.value
+  if (!s || blockedOffline()) return
+  forwarding.value = { msgIds: [], summaryTask: s.taskId, mode: 'each', title: '转发总结', brief: `${s.title}：${s.lines[0]}` }
+}
+
 const rows = computed<RowVM[]>(() => {
   const group = conv.value?.type === 'group'
   const ctx: RowContext = {
@@ -224,10 +238,6 @@ function faceShape(c: StoredConversation | undefined): 'person' | 'square' | 'ai
 
 const notice = computed(() => (conv.value?.notice ? (conv.value.notice as ConvNotice) : undefined))
 
-function pending(label: string): void {
-  toast(`「${label}」还没有开放`)
-}
-
 // ---- 群信息栏、群设置 ----
 
 /** 1K 以下的窗口默认收起群信息栏，点标题栏上的按钮可以打开；换会话、窗口档位变化时回到默认。 */
@@ -270,7 +280,7 @@ function openSettings(tab: 'members' | 'robots' | 'settings'): void {
 
 // ---- 发送 ----
 
-const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void }>()
+const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void; closeWriting: () => void }>()
 const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
@@ -482,7 +492,7 @@ function openRecord(vm: MessageVM): void {
 
 // ---- 转发、多选 ----
 
-const forwarding = shallowRef<{ msgIds: string[]; mode: 'each' | 'merged'; title: string; brief: string }>()
+const forwarding = shallowRef<{ msgIds: string[]; summaryTask?: string; mode: 'each' | 'merged'; title: string; brief: string }>()
 
 /** 转发一条：应用、机器人发的只能包成聊天记录，注明来源。 */
 function forwardOne(vm: MessageVM): void {
@@ -532,6 +542,7 @@ watch(convId, () => {
   record.value = undefined
   forwarding.value = undefined
   selection.stop()
+  composer.value?.closeWriting()
   dragging.value = false
   dragDepth = 0
 })
@@ -609,18 +620,25 @@ function openTransferConv(id: number): void {
               :size="20"
             />
           </button>
-          <button
-            v-if="caps?.isGroup && !serverDown"
-            type="button"
-            class="btn"
-            @click="pending('总结未读')"
-          >
-            <ImIcon
-              name="spark"
-              :size="16"
-            />
-            总结未读
-          </button>
+          <template v-if="canSummarize">
+            <span
+              v-if="aiProblem('summary') || mayUsePublic('summary')"
+              class="sumn ell"
+              :title="aiProblem('summary') ?? PUBLIC_NOTE"
+            >{{ aiProblem('summary') ?? PUBLIC_NOTE }}</span>
+            <button
+              v-if="!aiProblem('summary')"
+              type="button"
+              class="btn"
+              @click="summarize(convId, summaryRange)"
+            >
+              <ImIcon
+                name="spark"
+                :size="16"
+              />
+              {{ isStarting(convId) ? '正在总结…' : summaryRange === 'unread' ? '总结未读' : '总结今天' }}
+            </button>
+          </template>
           <button
             v-if="caps?.isGroup || isApp"
             type="button"
@@ -689,6 +707,14 @@ function openTransferConv(id: number): void {
       </div>
 
       <div class="cbody">
+        <SummaryCard
+          v-if="summary"
+          :vm="summary"
+          @stop="stopTask(summary.taskId)"
+          @retry="summary.retry && summarize(convId, summary.retry.range)"
+          @forward="forwardSummary"
+          @close="closeSummary(convId)"
+        />
         <VirtualList
           :key="conv.id"
           ref="list"
@@ -774,6 +800,7 @@ function openTransferConv(id: number): void {
         :files-on="transferPanelOpen"
         :native-pick="desktop"
         :offline="serverDown ? (directOn ? 'direct' : 'queue') : undefined"
+        :writing="aiStatus || serverDown ? { problem: aiProblem('writing') } : undefined"
         :max-file-text="maxFileText"
         :stickers="stickerState"
         @send="onSend"
@@ -788,8 +815,15 @@ function openTransferConv(id: number): void {
         @delete-sticker="deleteSticker"
         @move-sticker="moveSticker"
         @need-stickers="onNeedStickers"
-        @pending="pending"
-      />
+      >
+        <template #writing="{ close, ...panel }">
+          <WritePanel
+            :conv-id="convId"
+            v-bind="panel"
+            @close="close"
+          />
+        </template>
+      </Composer>
       <div
         v-else
         v-show="!selecting"
@@ -962,6 +996,13 @@ function openTransferConv(id: number): void {
 }
 .cha .btn {
   margin-right: 8px;
+}
+.sumn {
+  max-width: 260px;
+  margin-right: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
 }
 .ntc {
   flex: 0 0 40px;

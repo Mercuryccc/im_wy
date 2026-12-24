@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { h } from 'vue'
 import type { ConvMember } from '@im/protocol'
 import type { MessageVM } from '../rows'
+import type { TextSpan } from '../../ai/writing'
 import Composer from '../Composer.vue'
 import { member, track } from '../../test/support'
 
@@ -11,6 +13,7 @@ interface ComposerProps {
   avatarOf: (userId: number) => number | undefined
   canMentionAll: boolean
   ai?: { problem?: string; mayUsePublic?: boolean }
+  writing?: { problem?: string }
   quote: MessageVM | null
   sendKey: 'enter' | 'ctrl-enter'
 }
@@ -46,6 +49,126 @@ function composingEnter(el: HTMLTextAreaElement): KeyboardEvent {
   el.dispatchEvent(event)
   return event
 }
+
+describe('AI 写作', () => {
+  type Panel = { keyboard: boolean; selected?: TextSpan; draft: string; apply: (mode: 'replace' | 'insert', result: string, target?: TextSpan) => string | undefined; close: () => void }
+  function open(value: string, from: number, to: number) {
+    let panel: Panel | undefined
+    const w = track(
+      mount(Composer, {
+        props: { members: [], nameOf: () => undefined, avatarOf: () => undefined, canMentionAll: false, quote: null, sendKey: 'enter', writing: {} },
+        slots: { writing: (p: Panel) => ((panel = p), h('i', { class: 'panel' })) },
+        attachTo: document.body,
+      }),
+    )
+    const ta = w.get('textarea')
+    const el = ta.element as HTMLTextAreaElement
+    const select = async (a: number, b: number) => {
+      el.setSelectionRange(a, b)
+      await ta.trigger('select')
+    }
+    const start = async () => {
+      await ta.setValue(value)
+      await select(from, to)
+      await ta.trigger('keydown', { key: 'j', ctrlKey: true })
+    }
+    return { w, ta, el, select, start, panel: () => panel! }
+  }
+
+  it('Ctrl + J 打开，拿到选中的文字；替换只换那一段，不发送，放进去后关掉', async () => {
+    const c = open('各位，周六发布。谢谢', 3, 8)
+    await c.start()
+    expect(c.panel()).toMatchObject({ keyboard: true, selected: { start: 3, text: '周六发布。' }, draft: '各位，周六发布。谢谢' })
+    expect(c.panel().apply('replace', '本周六发布。', c.panel().selected)).toBeUndefined()
+    await flushPromises()
+    expect([c.el.value, c.el.selectionStart, c.w.find('.panel').exists(), c.w.emitted('send')]).toEqual(['各位，本周六发布。谢谢', 9, false, undefined])
+  })
+
+  it('插入放在那段后面；没有选中的插在最后；超过字数不放，原文不动', async () => {
+    const c = open('第一句。第二句', 0, 4)
+    await c.start()
+    expect(c.panel().apply('insert', '好'.repeat(5000), c.panel().selected)).toContain('超过 5000 字')
+    expect(c.el.value).toBe('第一句。第二句')
+    c.panel().apply('insert', '改好的', c.panel().selected)
+    await flushPromises()
+    expect(c.el.value).toBe('第一句。 改好的第二句')
+    await c.ta.trigger('keydown', { key: 'j', ctrlKey: true })
+    c.panel().apply('insert', '收到')
+    await flushPromises()
+    expect(c.el.value).toBe('第一句。 改好的第二句 收到')
+  })
+
+  it('选区空了仍留着原来的；那段文字改掉了就不能替换；Esc、发送后关掉', async () => {
+    const c = open('第一句。第二句', 0, 4)
+    await c.start()
+    const target = c.panel().selected
+    await c.select(7, 7)
+    expect(c.panel().selected).toEqual(target)
+    await c.ta.setValue('全改了')
+    expect([c.panel().selected, c.panel().apply('replace', '新的', target)]).toEqual([undefined, '原来的文字已经改过，不能替换；可以点“插入”'])
+    await c.ta.trigger('keydown', { key: 'Escape' })
+    expect(c.w.find('.panel').exists()).toBe(false)
+    await c.w.get('.aiw').trigger('click')
+    expect(c.w.find('.panel').exists()).toBe(true)
+    await c.ta.trigger('keydown', { key: 'Enter' })
+    expect([c.w.find('.panel').exists(), c.w.emitted('send')?.length]).toEqual([false, 1])
+  })
+
+  it('整份草稿后来接着写了：不能替换，插入放在最后；没改过的整份换掉', async () => {
+    const c = open('好的', 0, 0)
+    await c.start()
+    const all = { start: 0, text: '好的', all: true }
+    await c.ta.setValue('好的，我下午去看看')
+    expect(c.panel().apply('replace', '收到。', all)).toBe('原来的文字已经改过，不能替换；可以点“插入”')
+    c.panel().apply('insert', '收到。', all)
+    await flushPromises()
+    expect(c.el.value).toBe('好的，我下午去看看 收到。')
+    await c.start()
+    c.panel().apply('replace', '收到。', all)
+    await flushPromises()
+    expect(c.el.value).toBe('收到。')
+  })
+
+  it('同样的文字不止一处：位置没变时换选中的那处，前面改过就不猜', async () => {
+    const c = open('甲：请确认\n乙：请确认', 8, 11)
+    await c.start()
+    const target = c.panel().selected
+    expect(target).toEqual({ start: 8, text: '请确认' })
+    await c.ta.setValue('大家好\n甲：请确认\n乙：请确认')
+    expect(c.panel().apply('replace', '请回复', target)).toContain('不能替换')
+    expect(c.el.value).toBe('大家好\n甲：请确认\n乙：请确认')
+    c.panel().apply('insert', '请回复', target)
+    await flushPromises()
+    expect(c.el.value).toBe('大家好\n甲：请确认\n乙：请确认 请回复')
+    await c.start()
+    c.panel().apply('replace', '请回复', target)
+    await flushPromises()
+    expect(c.el.value).toBe('甲：请确认\n乙：请回复')
+  })
+
+  it('选中整行带着行尾换行、行首空格：只换文字，后面仍另起一行', async () => {
+    const c = open('  一、发布\n二、值守', 0, 7)
+    await c.start()
+    expect(c.panel().selected).toEqual({ start: 2, text: '一、发布' })
+    c.panel().apply('replace', '一、周六发布', c.panel().selected)
+    await flushPromises()
+    expect(c.el.value).toBe('  一、周六发布\n二、值守')
+  })
+
+  it('面板没开时提示怎么用，开着时不提示', async () => {
+    const c = open('第一句', 0, 3)
+    expect(c.w.get('.hint').text()).toBe('选中文字后点「AI 写作」，或按 Ctrl J')
+    await c.start()
+    expect(c.w.find('.hint').exists()).toBe(false)
+  })
+
+  it('用不了时写明原因，没有按钮，快捷键也打不开', async () => {
+    const w = mountComposer({ writing: { problem: '恢复连接后可用' } })
+    expect([w.find('.aiw').exists(), w.get('.hint').text()]).toEqual([false, 'AI 写作 · 恢复连接后可用'])
+    await w.get('textarea').trigger('keydown', { key: 'j', ctrlKey: true })
+    expect(w.find('.hint kbd').exists()).toBe(false)
+  })
+})
 
 describe('输入区', () => {
   it('Enter 发送：发出 send 并清空；空白不发送；Shift+Enter 换行不发送', async () => {

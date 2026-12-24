@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VNode } from 'vue'
-import { hasText, nodesToHtml, renderNodes, safeHref, textToHtml } from '../body'
+import { draftToHtml, hasText, nodesToHtml, renderNodes, safeHref, textToHtml } from '../body'
 
 // 不依赖浏览器环境：用最小的节点结构，结构和 DOM 一样
 interface Fake {
@@ -51,6 +51,11 @@ describe('公告正文', () => {
 
 describe('编辑框和粘贴的内容', () => {
   const html = (...nodes: Fake[]) => nodesToHtml(nodes as unknown as Node[])
+
+  it('AI 起草的结果按空行分段；编辑框里的标记不带进正文', () => {
+    expect(draftToHtml('\n一、甲<乙\r\n接着\n \n二、丙\n\n\n特此通知。\n')).toBe('<p>一、甲&lt;乙<br>接着</p><p>二、丙</p><p>特此通知。</p>')
+    expect(html(el('p', {}, '前'), el('div', { class: 'aiins' }, el('p', {}, '一'), el('p', {}, '二')))).toBe('<p>前</p><p>一</p><p>二</p>')
+  })
 
   it('只留白名单里的标签和属性，文字转义', () => {
     expect(html(el('p', { class: 'MsoNormal', style: 'margin:0' }, el('span', { lang: 'EN-US' }, 'a<b & c'), el('o:p')))).toBe('<p>a&lt;b &amp; c</p>')

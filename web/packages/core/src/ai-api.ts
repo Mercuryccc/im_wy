@@ -1,11 +1,15 @@
 /** AI 助手接口（docs/api/http/ai.md），面向用户的部分。提问走 msg.send，生成过程走 ai.delta（见 ai.ts）。 */
 import type {
   AIChatUpdateRequest,
+  AIForwardRequest,
+  AIForwardResponse,
   AIModelsResponse,
   AIRegenerateRequest,
   AIStatusResponse,
+  AISummaryRequest,
   AITask,
   AITaskStarted,
+  AIWritingRequest,
   Conv,
 } from '@im/protocol'
 import type { RestClient } from './rest'
@@ -44,6 +48,21 @@ export class AiApi {
   /** 对一个提问重新生成回答：新回答追加在对话末尾，原来的保留。 */
   regenerate(req: AIRegenerateRequest): Promise<AITaskStarted> {
     return this.rest.post('/ai/chat/regenerate', req)
+  }
+
+  /** 总结一个会话；结果只推给本机。 */
+  summary(req: AISummaryRequest): Promise<AITaskStarted> {
+    return this.rest.post('/ai/summary', req)
+  }
+
+  /** 写作辅助、回复建议、公告起草；结果只推给本机。 */
+  writing(req: AIWritingRequest): Promise<AITaskStarted> {
+    return this.rest.post('/ai/writing', req)
+  }
+
+  /** 转发总结或 AI 回答：由服务端写入目标会话，保留“由 AI 生成”的标识。 */
+  forward(req: AIForwardRequest): Promise<AIForwardResponse> {
+    return this.rest.post('/ai/forward', req)
   }
 
   task(taskId: string): Promise<AITask> {

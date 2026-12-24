@@ -304,7 +304,7 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
   return out
 }
 
-function queueText(pos: number | undefined, mine: boolean): string {
+export function queueText(pos: number | undefined, mine: boolean): string {
   return !pos ? '排队中…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : `排队中，下一个就${mine ? '是你' : '到'}`
 }
 
@@ -318,6 +318,7 @@ export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: rea
   const written = new Set(messages.map((m) => m.ai?.task_id))
   const out = [...rows]
   for (const t of tasks) {
+    if (t.feature === 'summary' || t.feature === 'writing') continue // 不写入会话，另外显示
     if (written.has(t.id) || (t.msgId && byId.has(t.msgId))) continue
     const mine = !ctx.ai.group || t.replyTo?.sender_id === ctx.meId
     const live = t.state === 'error' ? 'failed' : t.state === 'queued' || t.state === 'streaming' ? t.state : 'ended'
