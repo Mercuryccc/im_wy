@@ -9,6 +9,7 @@ vi.mock('../../client', () => ({ im: { serverNow: () => Date.now() } }))
 vi.mock('../../files/links', () => ({ openLink: vi.fn() }))
 vi.mock('../../chat/ForwardDialog.vue', () => ({ default: { props: ['msgIds', 'brief'], template: '<i class="fwd">{{ msgIds.join() }} {{ brief }}</i>' } }))
 vi.mock('../../preview/state', () => ({ openSource: h.source }))
+vi.mock('../../shell/tier', async () => ({ tier: (await import('vue')).ref('base') }))
 vi.mock('../KbRange.vue', () => ({ default: { props: ['modelValue', 'total'], template: '<i class="range">{{ modelValue.join() }}/{{ total }}</i>' } }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../im/direct', async () => ({ blockedOffline: () => false, connected: (await import('vue')).ref(true) }))
@@ -37,6 +38,7 @@ const { default: AiPane } = await import('../AiPane.vue')
 const { default: AiNav } = await import('../AiNav.vue')
 const session = (await import('../../im/session')) as unknown as { activeConvId: { value: number }; aiConvs: { value: StoredConversation[] }; activeMessages: { value: StoredMessage[] } }
 const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiMode: { value: string }; kbSpaces: { value: number[] }; aiTaskList: { value: unknown[] } }
+const { tier } = (await import('../../shell/tier')) as unknown as { tier: { value: string } }
 
 useFakeLayout(800)
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   ai.aiTaskList.value = []
   ai.aiMode.value = 'chat'
   ai.kbSpaces.value = []
+  tier.value = 'base'
 })
 
 describe('AI 助手的聊天区', () => {
@@ -93,7 +96,7 @@ describe('AI 助手的聊天区', () => {
     expect(h.stopTask.mock.calls[0]![0]).toBe('t2')
   })
 
-  it('问文件库：新对话写明检索几个空间；打开以前的对话接着用它的模式和检索范围，出处点了打开预览', async () => {
+  it('问文件库：新对话写明检索几个空间；打开以前的对话接着用它的模式和检索范围，出处点了在右侧显示、打开预览', async () => {
     ai.aiMode.value = 'kb'
     const fresh = await open(0)
     expect([fresh.get('.pnh p').text(), fresh.get('.emp b').text(), fresh.get('.range').text()]).toEqual(['知识库问答 · 检索你有权限的 4 个空间', '想从文件库里找什么？', '/4'])
@@ -106,8 +109,22 @@ describe('AI 助手的聊天区', () => {
     const w = track(mount(AiPane, { attachTo: document.body }))
     await flushPromises()
     expect([ai.aiMode.value, ai.kbSpaces.value, w.get('.pnh p').text().split(' · ').at(-1)]).toEqual(['kb', [3], '检索指定的 1 个空间'])
+    // 1K 及以上默认打开，收起后点出处再打开
+    expect([w.findAll('.src').length, w.find('.src[aria-current]').exists()]).toEqual([2, false])
+    await w.get('[aria-label="收起出处"]').trigger('click')
+    expect(w.find('.srcs').exists()).toBe(false)
     await w.findAll('.cite')[1]!.trigger('click')
-    expect(h.source.mock.calls[0]![0]).toEqual(sources[1])
+    expect([w.get('.src[aria-current]').attributes('aria-label'), w.findAll('.cite').map((c) => c.attributes('aria-pressed'))]).toEqual(['出处 2', ['false', 'true']])
+    await w.get('.src[aria-current] .lnk').trigger('click')
+    expect(h.source).toHaveBeenCalledWith(sources[1])
+    // 后面又有一个没有出处的回答：不再显示上一个的
+    session.activeMessages.value = [msg('q1', 1), kb, msg('q2', 3), { ...answer, id: 'a2', seq: 4 }]
+    await flushPromises()
+    expect(w.find('.srcs').exists()).toBe(false)
+    tier.value = 'narrow'
+    session.activeMessages.value = [msg('q1', 1), kb]
+    await flushPromises()
+    expect(w.find('.srcs').exists()).toBe(false)
   })
 
   it('用不了：输入区换成原因，历史照常看，不能重新生成', async () => {
