@@ -20,6 +20,7 @@ describe('概览与运行监控', () => {
     vi.setSystemTime(now)
     on('GET /admin/monitor/overview', () => overview())
     on('GET /admin/monitor/online-history', () => ({ items: history }))
+    on('GET /admin/monitor/events', () => ({ items: [] }))
   })
   afterEach(() => void vi.useRealTimers())
 
