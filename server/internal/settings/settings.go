@@ -1,4 +1,4 @@
-// Package settings 是系统参数（docs/api/http/admin.md「登录限制与密码策略」「消息与文件设置」「通讯录可见性」）：
+// Package settings 是系统参数（docs/api/http/admin.md「登录限制与密码策略」「消息与文件设置」「通讯录可见性」，apps.md 的群机器人全局设置）：
 // 存在 MySQL 的 settings 表，每组一行 JSON。
 //
 // 每次使用都按主键读库，不在进程里缓存：im-server 和 im-worker 都从库里读，改了立即对两边生效。
@@ -23,6 +23,7 @@ const (
 	groupLogin    = "login"
 	groupMessages = "messages"
 	groupFields   = "fields"
+	groupRobots   = "robots"
 )
 
 // Messages 提供消息与文件设置，由 *Service 实现；im、file、space 用它。
@@ -87,6 +88,15 @@ func (s *Service) MessageSettings(ctx context.Context) (protocol.AdminMessageSet
 	return get(ctx, s.q.GetSetting, groupMessages, DefaultMessages())
 }
 
+// RobotSettings 是群机器人的全局设置；默认开启，所有群可用。
+func (s *Service) RobotSettings(ctx context.Context) (protocol.RobotSettings, error) {
+	return get(ctx, s.q.GetSetting, groupRobots, defaultRobots())
+}
+
+func defaultRobots() protocol.RobotSettings {
+	return protocol.RobotSettings{Enabled: true, Scope: protocol.RobotScopeAll, DeptIDs: []int64{}}
+}
+
 // MessagesUpdated 是最近一次保存消息与文件设置的时间；没有保存过时是零值。
 func (s *Service) MessagesUpdated(ctx context.Context) (time.Time, error) {
 	at, err := s.q.SettingUpdated(ctx, groupMessages)
@@ -133,6 +143,11 @@ func (s *Service) SetMessages(ctx context.Context, by int64, v protocol.AdminMes
 // SetFields 整体替换资料字段的可见范围，返回原来的值。v 须先由调用方检查。
 func (s *Service) SetFields(ctx context.Context, by int64, v protocol.AdminFieldVisibilityList) (protocol.AdminFieldVisibilityList, error) {
 	return set(ctx, s, groupFields, by, DefaultFields(), v)
+}
+
+// SetRobots 整体替换群机器人的全局设置，返回原来的值。v 须先由调用方检查。
+func (s *Service) SetRobots(ctx context.Context, by int64, v protocol.RobotSettings) (protocol.RobotSettings, error) {
+	return set(ctx, s, groupRobots, by, defaultRobots(), v)
 }
 
 // get 用 read 读出一组设置；库里没有时返回 def。

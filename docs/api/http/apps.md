@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret`、`PUT`/`DELETE /api/v1/admin/apps/{id}/icon`、`GET /api/v1/admin/apps/group-options`、`GET /api/v1/admin/apps/calls` 和 `…/calls/{call_id}/retry`（还没有单点登录和单点退出通知的记录，重发一律返回 `conflict`）、`GET`/`PUT /api/v1/admin/robots/settings`、`GET /api/v1/convs/{conv_id}/robots`、`GET /api/v1/apps/{id}/icon` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -350,6 +350,7 @@
 | `dept_ids` | number[] | `scope` 为 `depts` 时的部门，含下级部门 |
 | `depts` | object[] | 响应里给出部门的 `DeptRef` |
 
+- `scope` 为 `all` 时不保存 `dept_ids`，响应里是空数组。已经选了的部门后来被删除，不妨碍改别的设置，但这个部门的群不再允许。
 - 群属于哪个部门：部门群取对应部门，普通群取群主的主部门（见 [hooks.md](../hooks.md#全局关闭与部门限制)）。
 - 默认值：`enabled` 为 true，`scope` 为 `all`，即上线时群机器人就开启、所有群可加。
 
@@ -544,7 +545,7 @@
 | `blocked_reason` | string | 本群机器人不能添加和推送的原因：`feature_disabled`（系统管理员已全局关闭）、`robot_dept_not_allowed`（本群所在部门不允许）；可用时不出现 |
 | `max_robots` | number | 每个群最多几个机器人（10） |
 
-错误：`not_member`（不是群成员）、`not_found`（会话不存在或不是群聊）。
+错误：`not_member`（不是群成员）、`not_found`（会话不存在、不是群聊或已解散）。
 
 ### POST /api/v1/convs/{conv_id}/robots
 

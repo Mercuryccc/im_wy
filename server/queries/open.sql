@@ -36,7 +36,7 @@ WHERE id = sqlc.arg(id);
 
 -- name: OpenGroups :many
 -- 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
-SELECT c.id, c.name, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
+SELECT c.id, c.name, c.owner_id, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
 FROM conversations c WHERE c.type = 'group' AND c.id IN (sqlc.slice(ids));
 
 -- name: SetAppIcon :exec
