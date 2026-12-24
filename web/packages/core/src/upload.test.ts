@@ -18,7 +18,7 @@ async function until(mgr: UploadManager, id: string, ok: (s: UploadSnapshot) => 
   throw new Error(`等不到期望状态，当前：${JSON.stringify(mgr.get(id)!.snapshot)}`)
 }
 
-function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: UploadJournal; policyStore?: UploadManagerOptions['policyStore'] } = {}) {
+function setup(opts: { now?: () => number; hasher?: FileHasher; maxActive?: number; journal?: UploadJournal; policyStore?: UploadManagerOptions['policyStore'] } = {}) {
   const server = new FakeFileServer()
   const mgr = new UploadManager({
     api: server.api,
@@ -26,6 +26,7 @@ function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: Upload
     maxActive: opts.maxActive,
     journal: opts.journal,
     policyStore: opts.policyStore,
+    now: opts.now,
     sleep: (_ms, signal) => (signal?.aborted ? Promise.reject(new DOMException('已取消', 'AbortError')) : Promise.resolve()),
   })
   return { server, mgr }
@@ -176,6 +177,32 @@ describe('UploadManager', () => {
     expect(server.blobs.get(sha256Hex(data))).toEqual(data)
     // 中断前已经收到的块没有重传（前 3 块一定在断网前传完）
     for (const i of [0, 1, 2]) expect(server.attemptsOf(i)).toBe(1)
+  })
+
+  it('网络太慢，几块同时传都到不了时限就被服务端断开：改成一次一块，已收到的不重传，能传完', async () => {
+    let t = 0
+    const { server, mgr } = setup({ now: () => t })
+    const put = server.api.putChunk.bind(server.api)
+    let busy = 0
+    let most = 0
+    let cut = 0
+    server.api.putChunk = async (...args) => {
+      most = Math.max(most, (busy += 1))
+      await new Promise((r) => setTimeout(r, 1))
+      const crowded = args[1] >= 3 && busy > 1 // 前三块网络还好；之后同时传的平分带宽，5 分钟收不完
+      if (crowded) await new Promise((r) => setTimeout(r, 1))
+      busy -= 1
+      if (!crowded) return put(...args)
+      cut += 1
+      t += 300_000
+      throw new TypeError('Failed to fetch')
+    }
+    const data = testBytes(9 * 1024, 6)
+    const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
+    await until(mgr, task.id, (x) => x.phase === 'done')
+    expect(server.blobs.get(sha256Hex(data))).toEqual(data)
+    expect([most, server.chunkCalls()]).toEqual([3, 9])
+    expect(cut).toBeLessThanOrEqual(3)
   })
 
   it('暂停后不再发新块；继续时从断点接着传', async () => {
