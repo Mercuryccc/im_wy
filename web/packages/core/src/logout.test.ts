@@ -17,6 +17,8 @@ function fakeServer() {
     n: 0,
     /** 只有退出接口出错。 */
     failLogout: false,
+    /** 只有刷新接口出错。 */
+    failRefresh: false,
     /** 暂停某个接口的响应，返回放行函数。 */
     gate: undefined as Promise<void> | undefined,
   }
@@ -38,6 +40,7 @@ function fakeServer() {
       return Response.json(loginOkBody({ access_token: s.access, refresh_token: s.cookie }))
     }
     if (path === 'refresh') {
+      if (s.failRefresh) return err(502, 'internal')
       const token = init?.body ? (JSON.parse(String(init.body)) as { refresh_token: string }).refresh_token : s.cookie
       if (!token || token !== s.cookie) return err(401, 'unauthorized')
       issue()
@@ -156,6 +159,21 @@ describe('退出登录', () => {
     dispatchEvent(new Event('online'))
     await vi.advanceTimersByTimeAsync(0)
     expect(server.cookie).toBeUndefined()
+  })
+
+  it('补退出时刷新接口出错：不拿已经换掉的令牌退出了事，记号和提示留着，下次再补', async () => {
+    const server = fakeServer()
+    const client = await signedIn()
+    const pending: boolean[] = []
+    client.onLogoutPending((p) => pending.push(p))
+    server.failLogout = true // 刷新成功，手里的令牌已经换掉，退出却没成
+    await client.logout()
+    Object.assign(server, { failLogout: false, failRefresh: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([pending, localStorage.getItem(PENDING) !== null, server.cookie !== undefined]).toEqual([[true], true, true])
+    server.failRefresh = false
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([pending, server.access, server.cookie]).toEqual([[true, false], undefined, undefined])
   })
 
   it('还没补上就重新登录：先吊销旧会话再登录，新会话不受影响', async () => {

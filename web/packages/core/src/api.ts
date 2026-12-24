@@ -42,9 +42,9 @@ export class AuthApi {
     return this.rest.post('/refresh', req, { signal })
   }
 
-  /** token 是要吊销的那次登录的访问令牌（本机退出后 getToken 已经取不到）。 */
-  async logout(token: string, signal?: AbortSignal): Promise<void> {
-    await this.rest.post('/logout', undefined, { headers: { Authorization: `Bearer ${token}` }, signal })
+  /** token 是要吊销的那次登录的访问令牌（本机退出后 getToken 已经取不到）。退出接口总会清掉 Cookie，keepCookie：只吊销这个令牌的会话。 */
+  async logout(token: string, signal?: AbortSignal, keepCookie = false): Promise<void> {
+    await this.rest.post('/logout', undefined, { headers: { Authorization: `Bearer ${token}` }, signal, noCookie: keepCookie })
   }
 
   /** token：查这个访问令牌是谁的；不给就用现在的。 */
