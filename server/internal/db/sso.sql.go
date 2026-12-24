@@ -12,6 +12,18 @@ import (
 	"time"
 )
 
+const deleteExpiredSSOSessions = `-- name: DeleteExpiredSSOSessions :execrows
+DELETE FROM sso_sessions WHERE expires_at < ? LIMIT 5000
+`
+
+func (q *Queries) DeleteExpiredSSOSessions(ctx context.Context, expiresAt time.Time) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredSSOSessions, expiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const insertSSOKey = `-- name: InsertSSOKey :exec
 INSERT INTO sso_keys (kid, private_enc, created_at) VALUES (?, ?, ?)
 `
@@ -55,6 +67,24 @@ func (q *Queries) InsertSSOSession(ctx context.Context, arg InsertSSOSessionPara
 		arg.At,
 	)
 	return err
+}
+
+const lockDeviceSignedIn = `-- name: LockDeviceSignedIn :one
+SELECT id FROM sessions WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1 FOR SHARE
+`
+
+type LockDeviceSignedInParams struct {
+	DeviceID  string
+	UserID    int64
+	ExpiresAt time.Time
+}
+
+// 终端是不是还登录着这个账号。加共享锁：同时在让它下线时，等这边建好会话再去结束，不会漏掉。
+func (q *Queries) LockDeviceSignedIn(ctx context.Context, arg LockDeviceSignedInParams) ([]byte, error) {
+	row := q.db.QueryRowContext(ctx, lockDeviceSignedIn, arg.DeviceID, arg.UserID, arg.ExpiresAt)
+	var id []byte
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockSSOSession = `-- name: LockSSOSession :one
