@@ -53,7 +53,7 @@
 | 字段 | 转成本系统消息 |
 | --- | --- |
 | `msgtype` = `text`，`text.content` | `text` 消息，`content.text` = `text.content` |
-| `msgtype` = `markdown`，`markdown.content` | `markdown` 消息，`content.text` = `markdown.content`；`content.title` 取正文第一行去掉 Markdown 标记后的前 64 字 |
+| `msgtype` = `markdown`，`markdown.content` | `markdown` 消息，`content.text` = `markdown.content`；`content.title` 取自正文，见「标题」 |
 | `text.mentioned_list`、`text.mentioned_mobile_list` | 按工号、手机号 @ 群里的人，见「@ 群成员」；`@all` 忽略 |
 
 - 企业微信 Markdown 里的 `<font color="...">` 标签不渲染，按客户端的 Markdown 白名单显示为纯文本（白名单见 [messages.md](messages.md#markdown)）。
@@ -71,11 +71,18 @@
 | 字段 | 转成本系统消息 |
 | --- | --- |
 | `msgtype` = `text`，`text.content` | `text` 消息 |
-| `msgtype` = `markdown`，`markdown.title`、`markdown.text` | `markdown` 消息，`content.title` = `markdown.title`，`content.text` = `markdown.text` |
+| `msgtype` = `markdown`，`markdown.title`、`markdown.text` | `markdown` 消息，`content.title` 取自 `markdown.title`，见「标题」，`content.text` = `markdown.text` |
 | `at.atMobiles`、`at.atUserIds` | `text` 消息按手机号、工号 @ 群里的人，见「@ 群成员」；`markdown` 消息忽略 |
 | `at.isAtAll` | 忽略，不 @所有人 |
 
 - 钉钉的字段名是驼峰（`atMobiles`、`isAtAll`），按钉钉原样接收。
+
+### 标题
+
+企业微信和钉钉的 `markdown` 换成本系统消息时，标题最多 64 字，超出的截掉，不报错：
+
+- 钉钉：`markdown.title` 去掉首尾空白、换行变成空格；没写时同企业微信，取自正文。
+- 企业微信：正文第一个有字的行，去掉行首的 `#`、`-`、`*`、`+`（后面有空白的才算标记）和 `>`，去掉成对的 `**`、`__`、`~~`、`*` 和反引号，链接只留文字，去掉 `<font>` 标签。代码块的围栏和分隔线跳过。例如 `### **[已恢复]** 磁盘` 的标题是“[已恢复] 磁盘”，`#1024 号工单` 原样保留。
 
 ### 本系统格式
 
@@ -119,7 +126,7 @@
 ### 内容上限
 
 - 文字、Markdown 正文最多 5000 字；卡片和链接的字数上限同 [open.md](open.md#post-openv1messages)（都是可调的默认值，见 [open.md](open.md#可调的默认值)）。
-- 内容为空、超长时返回 `invalid_request`。
+- 内容为空、超长时返回 `invalid_request`，`errmsg` 里写的是所选格式的字段名，如“markdown.content（too_long）”。
 
 ## 签名
 

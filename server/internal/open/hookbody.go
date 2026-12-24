@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 
 	"im/server/internal/protocol"
 )
@@ -67,7 +66,11 @@ func parseHook(format string, raw json.RawMessage) (*hookBody, error) {
 		fields["content.image"] = "not_supported"
 	}
 	if len(fields) > 0 {
-		return nil, invalidFields(fields)
+		named := map[string]string{}
+		for f, why := range fields {
+			named[HookField(format, b.kind, f)] = why
+		}
+		return nil, invalidFields(named)
 	}
 	return b, nil
 }
@@ -115,23 +118,13 @@ func (b *hookBody) foreign(format string, req *hookRequest) (json.RawMessage, er
 		if mine != nil {
 			c.Text = *mine
 		}
-		if format == protocol.RobotFormatWeCom {
-			c.Title = firstLine(c.Text)
+		if format == protocol.RobotFormatWeCom { // 企业微信没有标题字段
+			c.Title = ""
 		}
+		c.Title = HookTitle(c.Title, c.Text)
 		return json.Marshal(c)
 	}
 	return nil, errHookType
-}
-
-// firstLine 取 Markdown 正文第一个有字的行，去掉标记，最多 64 字，作标题用。
-func firstLine(md string) string {
-	for line := range strings.Lines(md) {
-		line = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(strings.TrimLeft(strings.TrimSpace(line), "#>-*+ "))
-		if r := []rune(strings.TrimSpace(line)); len(r) > 0 {
-			return string(r[:min(len(r), titleMax)])
-		}
-	}
-	return ""
 }
 
 // mentioned 按手机号、工号找群里启用的人，先手机号后工号，去掉重复的，最多 20 个；对不上的忽略。
