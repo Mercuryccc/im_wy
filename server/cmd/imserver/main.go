@@ -214,7 +214,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, OnGroupMembers: caSvc.GroupChanged, Certs: caSvc, Settings: params})
 		imSvc.Register(gw)
 		go imSvc.RunPushes(ctx)
-		rl := ratelimit.New(kvc, slog.Default())
+		rl := ratelimit.New(kvc.Limiter(), kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)
 		orgH := org.NewHandler(orgSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID },

@@ -2,11 +2,14 @@ package file
 
 import (
 	"bytes"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"im/server/internal/protocol"
 )
 
 func TestPreview(t *testing.T) {
@@ -149,5 +152,44 @@ func TestTextPreview(t *testing.T) {
 	}
 	if w := do(t, h, "GET", url+"/content", nil, map[string]string{"X-User": "2"}); w.Code != 404 {
 		t.Errorf("不是成员 = %d", w.Code)
+	}
+}
+
+// 验收：上传的网页只能下载，不会在浏览器里打开；登录下载和票据下载一样。
+func TestWebPageOnlyDownloads(t *testing.T) {
+	e := newEnv(t)
+	e.svc.kv = memKV{}
+	h := e.router()
+	conv := e.group(t, map[int64]string{1: "active"})
+	page := []byte(`<!DOCTYPE html><script>document.title = "执行了"</script>`)
+	for name, status := range map[string]int{"页面.html": 409, "PAGE.HTM": 409, "图标.svg": 409, "page.xhtml": 409, "页面.mhtml": 409, "没有扩展名": 409, "假的.png": 200} {
+		id := e.file(t, 1, "chat", conv, page)
+		e.exec(t, "UPDATE files SET name = ? WHERE id = ?", name, id)
+		url := "/api/v1/files/" + strconv.FormatInt(id, 10)
+		var ticket protocol.FileDownloadTicketResponse
+		if w := do(t, h, "POST", url+"/download-ticket", nil, nil); json.Unmarshal(w.Body.Bytes(), &ticket) != nil || ticket.URL == "" {
+			t.Fatalf("票据 = %d %s", w.Code, w.Body)
+		}
+		for _, c := range []struct {
+			url, user, contentType string
+			status                 int
+		}{
+			{url + "/download", "1", "application/octet-stream", 200},
+			{ticket.URL, "", "application/octet-stream", 200},
+			{url + "/preview/content", "1", "image/png", status},
+		} {
+			w := do(t, h, "GET", c.url, nil, map[string]string{"X-User": c.user})
+			hd := w.Header()
+			if w.Code != c.status || hd.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(hd.Get("Content-Security-Policy"), "default-src 'none';") {
+				t.Errorf("%s %s = %d %v", name, c.url, w.Code, hd)
+			}
+			if w.Code == 200 && (hd.Get("Content-Type") != c.contentType || !strings.HasPrefix(hd.Get("Content-Disposition"), "attachment;") || !bytes.Equal(w.Body.Bytes(), page)) {
+				t.Errorf("%s %s = %v", name, c.url, hd)
+			}
+		}
+	}
+	e.svc.limiter = denyLimiter{}
+	if w := do(t, h, "POST", "/api/v1/files/1/download-ticket", nil, nil); w.Code != 429 || w.Header().Get("Retry-After") != "2" {
+		t.Errorf("申请票据超过限额 = %d %v", w.Code, w.Header())
 	}
 }

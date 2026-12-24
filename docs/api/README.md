@@ -173,7 +173,7 @@
 
 ### 频率限制
 
-超过限制时返回 429、错误码 `rate_limited`，并带 `Retry-After` 响应头（秒）；WebSocket 上没有响应头，改用 `details.retry_after`。各接口的具体限额写在各自文档里。
+超过限制时返回 429、错误码 `rate_limited`，并带 `Retry-After` 响应头（秒）；WebSocket 上没有响应头，改用 `details.retry_after`。各接口的具体限额写在各自文档里，没有写的就没有限额；没有对所有接口统一的限额。计数放在 Redis，Redis 不可用时不限制。
 
 ### 实时推送
 
@@ -387,3 +387,4 @@
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（告警通知） | http/monitor.md | 告警开始、升级为严重和恢复时，由“系统通知”给全部账号正常的系统管理员发卡片，补充实现说明；接口没有变化 |
 | 管理后台与审计 · 保留期清理、后台任务与监控告警（告警列表和规则） | http/monitor.md | `GET /api/v1/admin/alerts`、`GET /api/v1/admin/alert-rules` 接上真实数据，字段没有变化；最近事件有了告警的开始和恢复 |
 | 安全加固（访问日志和安全响应头） | README.md | 新增「安全响应头」「访问日志」两节：所有响应带 `nosniff`、`X-Frame-Options`、`Referrer-Policy` 和内容安全策略，页面不能有内联脚本和内联样式；访问日志不记查询参数的值；接口没有变化 |
+| 安全加固（频率限制核对） | README.md、http/spaces.md、http/notices.md | 逐个接口核对了限额，数值没有变化；去掉“服务端的通用限额”的说法（没有这样的限额） |
