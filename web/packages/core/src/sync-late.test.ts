@@ -8,7 +8,7 @@ import { SyncEngine } from './sync'
 const m = (conv: number, seq: number, at: number, origin = 'online'): StoredMessage =>
   ({ conv_id: conv, id: `c${conv}-${seq}`, seq, sender_kind: 'user', sender_id: 17, kind: 'text', content: { text: '' }, hlc: String(at), created_at: '', origin }) as StoredMessage
 
-function setup() {
+function setup(prefetch = false) {
   const msgs = new Map<number, StoredMessage[]>()
   const s = { state: 'online', pulls: [] as number[], syncs: 0, sent: [] as string[], hold: undefined as (() => Promise<void>) | undefined, convs: undefined as (() => unknown) | undefined, fail: undefined as ((conv: number) => boolean | Promise<boolean>) | undefined }
   const push = new Set<(f: Frame) => void>()
@@ -49,7 +49,7 @@ function setup() {
     onStateChange: (cb: (v: string) => void) => (states.add(cb), () => states.delete(cb)),
   } as unknown as ConstructorParameters<typeof SyncEngine>[0]['client']
   const store = createMemorySyncStore(compareMessageOrder)
-  const engine = new SyncEngine({ client, store, random: () => 0, fetchConversation: async (id) => snapshot(id) })
+  const engine = new SyncEngine({ client, store, random: () => 0, prefetch, fetchConversation: async (id) => snapshot(id) })
   const go = (state: string) => {
     s.state = state
     for (const cb of states) cb(state)
@@ -176,6 +176,51 @@ describe('后台拉齐最后一条是补传的会话', () => {
     s.fail = undefined
     await run(20_000)
     expect([s.pulls, await last(1)]).toEqual([[1, 1], 'c1-2'])
+  })
+})
+
+describe('对账后在后台拉齐没打开的会话（桌面端）', () => {
+  const three = (prefetch: boolean) => {
+    const o = setup(prefetch)
+    for (const [id, at] of [[1, 100], [2, 5_000], [3, 3_000]] as const) o.msgs.set(id, Array.from({ length: 250 }, (_, i) => m(id, i + 1, at + i)))
+    return o
+  }
+  const seqs = async (o: ReturnType<typeof setup>, id: number) => (await o.engine.listMessages(id)).map((x) => x.seq!)
+
+  it('第一次登录每个会话取最近 200 条，最近有消息的在前；重连后只补落下的，未读不多加', async () => {
+    const o = three(true)
+    o.engine.start()
+    await run()
+    expect(o.s.pulls).toEqual([2, 3, 1])
+    for (const id of [1, 2, 3]) expect([(await seqs(o, id))[0], (await seqs(o, id)).length]).toEqual([51, 200])
+    o.go('reconnecting')
+    for (let i = 251; i <= 253; i += 1) o.msgs.get(3)!.push(m(3, i, 9_000 + i))
+    o.s.pulls.length = 0
+    o.go('online')
+    await run()
+    expect([o.s.pulls, (await seqs(o, 3)).length, (await o.engine.getConversation(3))?.unread]).toEqual([[3], 203, 0])
+  })
+
+  it('打开着的先拉；拉的途中断线就停，重连后接着拉', async () => {
+    const o = three(true)
+    o.s.state = 'reconnecting'
+    await o.engine.openConversation(1).catch(() => {})
+    o.s.state = 'online'
+    o.s.fail = (id) => (id === 2 && o.go('reconnecting'), id === 2)
+    o.engine.start()
+    await run()
+    expect(o.s.pulls).toEqual([1, 2])
+    o.s.fail = undefined
+    o.go('online')
+    await run()
+    expect(o.s.pulls).toEqual([1, 2, 2, 3])
+  })
+
+  it('浏览器端不拉', async () => {
+    const o = three(false)
+    o.engine.start()
+    await run()
+    expect(o.s.pulls).toEqual([])
   })
 })
 

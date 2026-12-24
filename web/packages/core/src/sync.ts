@@ -40,6 +40,8 @@ export interface SyncEngineOptions {
   fetchConversation?: (convId: number) => Promise<StoredConversation>
   /** 通讯录里的姓名：群公告的修改人在事件里只有 ID。 */
   nameOf?: (userId: number) => string | undefined
+  /** 本机存消息（桌面端）：对账后把落下的会话都在后台拉齐，离线也能看、能搜；没有的只在打开会话时拉。 */
+  prefetch?: boolean
   /** 测试注入。 */
   random?: () => number
   now?: () => number
@@ -449,6 +451,12 @@ export class SyncEngine {
         // 补拉中又断线：重连后再对账、再补
         const opened = this.openedConvId
         if (opened && !late.includes(opened)) this.ensureFilled(opened).catch(() => {})
+        if (this.options.prefetch) {
+          // 已经拉齐的不会发请求；最近有消息的先拉
+          const at = (c: StoredConversation) => lastMessageOf(c)
+          const recent = [...res.items].sort((a, b) => (at(a) && at(b) ? compareMessageOrder(at(b)!, at(a)!) : Number(!!at(b)) - Number(!!at(a))))
+          for (const c of recent) if (!late.includes(c.id)) late.push(c.id)
+        }
         late.sort((a, b) => Number(b === opened) - Number(a === opened)) // 打开着的先拉
         this.stopLate()
         void this.fillLate(late, this.lateRound)
@@ -485,7 +493,7 @@ export class SyncEngine {
     this.reconcileTimer = undefined
   }
 
-  /** 服务端给的最后一条是补传的：它的时间可能比前面的都早，拉齐以后才知道哪条最晚。 */
+  /** 逐个拉齐：最后一条是补传的（时间可能比前面的都早，拉齐以后才知道哪条最晚），和桌面端落下的会话。 */
   private async fillLate(convIds: number[], round: number, tries = 0): Promise<void> {
     // 断线了就停：重连后再对账、再补
     const go = () => round === this.lateRound && this.outboxOnline()
