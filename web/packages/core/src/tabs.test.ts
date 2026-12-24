@@ -281,6 +281,25 @@ describe('同一浏览器的几个标签页', () => {
     expect(s.live.size).toBe(0)
   })
 
+  it.each(['刷新后台页', '在后台重新登录'])('在后台换了另一个账号，断网时从聊天页退出，恢复后先%s：聊天页随后仍吊销本人的，提示那时才消失', async (how) => {
+    vi.useFakeTimers()
+    const { s, tab } = browser()
+    const run = async (p: Promise<unknown>) => (await vi.advanceTimersByTimeAsync(100), p)
+    const [chat, admin] = [tab(true), tab(false)]
+    await run(chat.login('IT0021', 'x'))
+    await run(admin.login('IT0002', 'x'))
+    const pending: boolean[] = []
+    chat.onLogoutPending((p) => pending.push(p))
+    s.down = true
+    await run(chat.logout())
+    s.down = false
+    await run(how === '刷新后台页' ? tab(false).loadSession() : tab(false).login('IT0002', 'x'))
+    expect([s.live.has(9), pending]).toEqual([true, [true]])
+    const cookie = s.refresh
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect([[...s.live.keys()], pending, s.refresh]).toEqual([how === '刷新后台页' ? [] : [21], [true, false], cookie])
+  })
+
   it('在后台换了另一个账号，从后台退出：聊天页跟着退出，本人的会话也吊销，不动 Cookie', async () => {
     const { s, tab } = browser()
     const [chat, admin] = [tab(true), tab(false)]
