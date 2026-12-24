@@ -2,9 +2,7 @@ package monitor
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -116,18 +114,24 @@ func (s *Service) queueChecks(r *round, v *protocol.MonitorOverview, failing boo
 	}
 }
 
-// chainBroken 返回最近一次哈希链校验发现的第一处断裂的日志 ID，没有断裂为 0。
+// chainBroken 返回最近一次哈希链校验发现的第一处断裂的日志 ID，没有断裂为 0。没做完的不算，但查出了断裂、只是锚点没写进去的要算。
 func (s *Service) chainBroken(ctx context.Context) (int64, error) {
-	raw, err := s.q.LastAuditVerify(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	} else if err != nil {
+	runs, err := s.q.ListAuditVerifies(ctx, 20)
+	if err != nil {
 		return 0, err
 	}
-	var st struct {
-		BrokenAt int64 `json:"broken_at_id"`
+	for _, r := range runs {
+		var st struct {
+			BrokenAt int64 `json:"broken_at_id"`
+		}
+		if err := json.Unmarshal(r.Stats, &st); err != nil {
+			return 0, err
+		}
+		if st.BrokenAt != 0 || r.Status == protocol.MonitorRunSucceeded {
+			return st.BrokenAt, nil
+		}
 	}
-	return st.BrokenAt, json.Unmarshal(raw, &st)
+	return 0, nil
 }
 
 const (

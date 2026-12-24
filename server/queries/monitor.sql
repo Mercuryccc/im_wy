@@ -70,10 +70,6 @@ UPDATE alerts SET tone = ?, title = ?, detail = ?, status = ?, last_seen_at = ?,
 -- name: DeleteAlertsBefore :execrows
 DELETE FROM alerts WHERE resolved_at < ? LIMIT 5000;
 
--- name: LastAuditVerify :one
--- 最近一次做完的哈希链校验。
-SELECT stats FROM job_runs WHERE kind = 'audit_verify' AND status = 'succeeded' ORDER BY id DESC LIMIT 1;
-
 -- name: AlertsToNotify :many
 -- 还要通知的告警：开始、升级为 bad、恢复。
 SELECT * FROM alerts

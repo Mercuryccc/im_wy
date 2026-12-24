@@ -163,24 +163,28 @@ func verifyOf(r db.ListAuditVerifiesRow, first, latest int64) (*protocol.AuditCh
 	if r.FinishedAt.Valid {
 		v.FinishedAt = &r.FinishedAt.Time
 	}
-	switch r.Status {
-	case protocol.MonitorRunRunning:
+	if r.Status == protocol.MonitorRunRunning {
 		v.Status = protocol.AuditChainRunning
 		if latest >= first {
 			v.FromID, v.ToID = first, latest
 			v.Checked = (latest - first + 1) * int64(r.Progress.Int32) / 100
 		}
-	case protocol.MonitorRunFailed:
+		return v, nil
+	}
+	var res Result
+	if err := json.Unmarshal(r.Stats, &res); err != nil {
+		return nil, fmt.Errorf("运行记录 %d 的 stats：%w", r.ID, err)
+	}
+	if r.Status == protocol.MonitorRunFailed && res.Reason == "" {
 		v.Status, v.Msg = protocol.AuditChainFailed, "没能完成校验："+r.Error
-	default:
-		var res Result
-		if err := json.Unmarshal(r.Stats, &res); err != nil {
-			return nil, fmt.Errorf("运行记录 %d 的 stats：%w", r.ID, err)
-		}
-		v.Status, v.FromID, v.ToID, v.Checked, v.Msg = res.Status(), res.FromID, res.ToID, res.Checked, res.Msg()
-		if res.Reason != "" {
-			v.BrokenAtID, v.BrokenReason = &res.BrokenAt, res.Reason
-		}
+		return v, nil
+	}
+	v.Status, v.FromID, v.ToID, v.Checked, v.Msg = res.Status(), res.FromID, res.ToID, res.Checked, res.Msg()
+	if res.Reason != "" {
+		v.BrokenAtID, v.BrokenReason = &res.BrokenAt, res.Reason
+	}
+	if r.Status == protocol.MonitorRunFailed { // 已经查出断裂，只是后面锚点没写进去
+		v.Msg += "；另外，" + r.Error
 	}
 	return v, nil
 }

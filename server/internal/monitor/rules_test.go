@@ -44,7 +44,7 @@ func TestEvaluate(t *testing.T) {
 	v.Certs = []protocol.MonitorCert{cert("https", 30*day-3*time.Hour), cert("root_ca", 30*day-time.Hour), cert("device_ca", 6*day)}
 	v.Search = protocol.MonitorSearch{Health: "yellow", LagSeconds: 301}
 	v.Queues[0].OldestSeconds, v.Queues[0].Dead, v.Outbox.OldestSeconds = 601, 1, 601
-	e.exec(t, "INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('audit_verify', 'schedule', 'succeeded', ?, ?, '{\"broken_at_id\": 7}')", t0, t0)
+	e.exec(t, "INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('audit_verify', 'schedule', 'succeeded', ?, ?, '{}'), ('audit_verify', 'schedule', 'failed', ?, ?, '{\"broken_at_id\": 7}'), ('audit_verify', 'schedule', 'failed', ?, ?, '{}')", t0, t0, t0, t0, t0, t0) // 最近一次没校验成，再前一次查出断裂、锚点没写进去
 	all := []string{"audit_chain_broken  bad", "cert_expiring device_ca bad", "cert_expiring https warn", "cert_expiring root_ca warn", "cpu_high server-a warn",
 		"dead_letters im.job warn", "disk_usage /backup bad", "disk_usage /data warn", "health_check_failed rabbitmq bad", "queue_backlog im.job warn", "queue_backlog outbox warn",
 		"search_lag  warn", "search_not_green  warn"}

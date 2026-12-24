@@ -142,7 +142,7 @@
   - 起点之前不该有记录，否则 `prev_mismatch`（插进来的不接在链上，查询却会列出来）；清理中途断开时没删完的旧日志除外，它们同样要一条接一条、以清理记录收尾。`id` 必须大于 0，由数据库约束保证。
 - 校验途中正好在清理时，从新的起点重新校验，不当成断裂。
 - `anchors.log` 每行一个 JSON 对象 `{at, log_id, hash}`，只在末尾加行；清理记录另带 `pruned: true`，表示 ID 不大于 `log_id` 的日志已按保留期删除，校验从下一条接上。有一行读不懂时校验失败，不当成没有锚点。
-- 每日任务的顺序是：校验、锚定开始校验时的最新一条、写一条 `audit.chain.verify`；发现断裂时锚点照写。
+- 每日任务的顺序是：校验、锚定开始校验时的最新一条、写一条 `audit.chain.verify`；发现断裂时锚点照写。锚点写不进文件时，这条日志仍写校验结果并注明，运行记录记为失败；已经查出断裂的，校验记录和告警仍按断裂算。
 - 发现断裂：结果为 `broken`，记下第一处断裂的 `id`，触发 `audit_chain_broken` 告警（[monitor.md](monitor.md#告警)）。
 - `imctl audit verify` 在服务器上做同样的校验，当场运行、不经任务队列，服务停着也能用；断裂时退出码为 1。结果也记一条运行记录（`trigger` 为 `imctl`）和一条操作日志（`actor_role` 为 `ops`，`detail` 带 `os_user`、`host`）。
 - 校验记录存在定时任务运行记录里（[monitor.md](monitor.md#数据存放) 的 `job_runs`，`kind` 为 `audit_verify`；校验范围和结果放在 `stats`，手动发起的人放在 `operator_id`）；`latest_anchor` 取 `anchors.log` 的最后一行。
@@ -168,7 +168,7 @@
 | `id` | number | 校验记录 ID（即运行记录 ID） |
 | `trigger` | string | `schedule`、`manual`（系统管理员发起）、`imctl` |
 | `operator` | object \| null | 发起校验的系统管理员 |
-| `status` | string | `running`、`ok`、`broken`、`failed`（没能完成，如数据库不可用） |
+| `status` | string | `running`、`ok`、`broken`、`failed`（没能完成，如数据库不可用、锚点写不进文件；查出断裂后锚点才写不进去的是 `broken`，`msg` 里写明） |
 | `started_at`、`finished_at` | string | 开始和结束时间 |
 | `from_id`、`to_id` | number | 校验的范围；进行中时是现在的第一条到最新一条 |
 | `checked` | number | 已校验条数，遇到断裂就停；进行中时按进度估算 |

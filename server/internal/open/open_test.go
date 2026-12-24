@@ -20,20 +20,20 @@ var t0 = time.Date(2027, 1, 11, 1, 20, 0, 0, time.UTC)
 
 func TestLookup(t *testing.T) {
 	conn := mysqltest.New(t)
-	add := func(name, scopes, status string, icon int) int64 {
+	add := func(name, scopes, status string, icon any, version int) int64 {
 		t.Helper()
-		r, err := conn.Exec(`INSERT INTO apps (app_id, name, description, icon_version, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris,
-			status, secret_enc, secret_last4, created_by, created_at, updated_at) VALUES (?, ?, '说明', ?, ?, '{}', '[]', '[]', '[]', ?, 'x', '1a2b', 1, ?, ?)`,
-			fmt.Sprint("a", icon, status), name, icon, scopes, status, t0, t0)
+		r, err := conn.Exec(`INSERT INTO apps (app_id, name, description, icon, icon_version, scopes, visible_scope, group_ids, ip_allowlist, redirect_uris,
+			status, secret_enc, secret_last4, created_by, created_at, updated_at) VALUES (?, ?, '说明', ?, ?, ?, '{}', '[]', '[]', '[]', ?, 'x', '1a2b', 1, ?, ?)`,
+			"a_"+status, name, icon, version, scopes, status, t0, t0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		id, _ := r.LastInsertId()
 		return id
 	}
-	first := add("巡检脚本", `["sso:login","msg:send"]`, "active", 3)
-	off := add("旧系统", `[]`, "disabled", 0)
-	if first != 1001 { // 1、2、3 是自带应用，登记的应用不能用到
+	first := add("巡检脚本", `["sso:login","msg:send"]`, "active", "png", 3)
+	off := add("旧系统", `[]`, "disabled", nil, 2) // 图标删掉了，版本号留着
+	if first != 1001 {                          // 1、2、3 是自带应用，登记的应用不能用到
 		t.Errorf("第一个登记的应用是 %d", first)
 	}
 	gin.SetMode(gin.TestMode)
@@ -63,7 +63,7 @@ func TestLookup(t *testing.T) {
 	if a := got.Apps[1]; a.ID != protocol.AppIDNoticeAssistant || a.Name != "公告助手" || !a.Builtin || a.Status != "active" || a.IconURL != "" || len(a.CanDo) != 1 {
 		t.Errorf("公告助手 = %+v", a)
 	}
-	if a := got.Apps[2]; a.ID != off || a.Status != "disabled" || a.CanDo == nil || len(a.CanDo) != 0 {
+	if a := got.Apps[2]; a.ID != off || a.Status != "disabled" || a.IconURL != "" || a.CanDo == nil || len(a.CanDo) != 0 {
 		t.Errorf("停用的应用 = %+v", a)
 	}
 	for query, field := range map[string]string{"": `"app_ids":"required"`, "?app_ids=x": `"app_ids":"invalid"`,

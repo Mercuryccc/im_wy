@@ -205,9 +205,10 @@ func (h *Handler) refresh(c *gin.Context) {
 	}
 	resp, err := h.svc.Refresh(c.Request.Context(), req, c.ClientIP())
 	if req.Web {
-		if err != nil {
+		var refused *Error
+		if errors.As(err, &refused) { // 数据库出错这类不清：会话还有效，恢复后凭原来的 Cookie 接着用
 			setRefreshCookie(c, "", -1)
-		} else {
+		} else if err == nil {
 			setRefreshCookie(c, resp.RefreshToken, resp.RefreshExpiresIn)
 			resp.RefreshToken = ""
 		}

@@ -27,7 +27,7 @@ func card(t *testing.T, id MsgID, user int64, title string) AppMessage {
 
 func (e *sendEnv) pending(t *testing.T) int {
 	t.Helper()
-	n, err := e.svc.pushPending(context.Background())
+	n, err := e.svc.pushPending(context.Background(), map[int64]bool{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,6 +207,62 @@ func TestRunPushes(t *testing.T) {
 	}
 	cancel()
 	<-stopped
+}
+
+// 有人抢先用算出来的 ID 发了别的消息，卡片照样送到；真的是重试时不再发。
+func TestAppSendTakenID(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g := newGroup(t, e.svc.store, 5, 6)
+	if _, err := e.send(5, g, 1, "text", `{"text":"占住"}`); err != nil {
+		t.Fatal(err)
+	}
+	app := NewAppSender(e.svc.store, func() time.Time { return t0 })
+	m, err := app.Send(ctx, card(t, testID(1), 7, "停电通知"))
+	if err != nil || m.ID == testID(1) || m.ConvID == g || m.Kind != protocol.MsgKindCard {
+		t.Fatalf("ID 被占用时 = %+v %v", m, err)
+	}
+	if other, err := app.Send(ctx, card(t, m.ID, 8, "停电通知")); err != nil || other.ID == m.ID || other.ConvID == m.ConvID {
+		t.Errorf("ID 是发给别人的那条时 = %+v %v", other, err)
+	}
+	if again, err := app.Send(ctx, card(t, m.ID, 7, "停电通知")); err != nil || again.ID != m.ID || again.Seq != 1 {
+		t.Errorf("重试 = %+v %v", again, err)
+	}
+	if n := e.pending(t); n != 2 {
+		t.Errorf("要推送 %d 条", n)
+	}
+}
+
+// 推过以后删不掉时不能连着重推，恢复后只删除。
+func TestPushDeleteFails(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	app := NewAppSender(e.svc.store, nil)
+	for i := range pushBatch {
+		if _, err := app.Send(ctx, card(t, testID(i+1), 7, "告警")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.exec(t, "CREATE TRIGGER keep BEFORE DELETE ON message_pushes FOR EACH ROW SIGNAL SQLSTATE '45000'")
+	pushed := map[int64]bool{}
+	for range 2 {
+		if n, err := e.svc.pushPending(ctx, pushed); n != 0 || err == nil {
+			t.Fatalf("删不掉时 = %d %v", n, err)
+		}
+	}
+	if len(e.push.pushes) != pushBatch || len(pushed) != pushBatch {
+		t.Errorf("推了 %d 条，记下 %d 条", len(e.push.pushes), len(pushed))
+	}
+	rctx, cancel := context.WithTimeout(ctx, pushPoll/2) // 出错后要等，不能马上再来
+	defer cancel()
+	e.svc.RunPushes(rctx)
+	if n := len(e.push.pushes); n != 2*pushBatch {
+		t.Errorf("半秒里一共推了 %d 条", n-pushBatch)
+	}
+	e.exec(t, "DROP TRIGGER keep")
+	if n, err := e.svc.pushPending(ctx, pushed); n != pushBatch || err != nil || len(e.push.pushes) != 2*pushBatch || len(pushed) != 0 {
+		t.Errorf("恢复后 = %d %v，推了 %d 条", n, err, len(e.push.pushes))
+	}
 }
 
 func TestKeyedMsgID(t *testing.T) {

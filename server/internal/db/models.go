@@ -75,9 +75,7 @@ type App struct {
 	// 对接方
 	Contact string
 	// 128×128 的 PNG
-	Icon sql.NullString
-	// 每换一次加 1，没有图标时为 0
-	IconVersion  int32
+	Icon         sql.NullString
 	Scopes       json.RawMessage
 	VisibleScope json.RawMessage
 	// 可发消息的群
@@ -100,6 +98,8 @@ type App struct {
 	UpdatedAt          time.Time
 	DisabledAt         sql.NullTime
 	LastCalledAt       sql.NullTime
+	// 用过的最大图标版本，只增不减；有没有图标看 icon 是不是空
+	IconVersion int32
 }
 
 type AuditLog struct {
