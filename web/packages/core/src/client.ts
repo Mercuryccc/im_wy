@@ -256,6 +256,15 @@ export function createClient(options: CreateClientOptions): ImClient {
     return (deviceId = own ?? localStorage.getItem(DEVICE_ID_KEY) ?? deviceId)
   }
 
+  /** 浏览器端换到令牌后，给本账号也存一份：升级前就登录着、登录期间改了工号的人还没有。 */
+  function keepDeviceId(id: string | undefined, username: string): void {
+    try {
+      if (id) localStorage.setItem(deviceKeyOf(username), id)
+    } catch {
+      // 存储写满了：不影响换令牌
+    }
+  }
+
   async function loadDeviceId(username?: string): Promise<string | undefined> {
     if (runtime.kind === 'browser') return sharedDeviceId(username)
     deviceId ??= (await runtime.store.get(DEVICE_ID_KEY)) as string | undefined
@@ -445,7 +454,8 @@ export function createClient(options: CreateClientOptions): ImClient {
               token = (await api.refresh(undefined, abort.signal)).access_token
             } catch (e) {
               if (isWiped(e)) return wipeDevice(e.msg)
-              if (!(e instanceof ApiError) || (!token && !refreshRejected(e))) throw e
+              // 没有被明确拒绝就算这次没成：手里的令牌可能早已换掉，只退它会清掉 Cookie，剩下的会话就没法补了
+              if (!refreshRejected(e)) throw e
             }
           }
           if (!token && revokeRefresh) {
@@ -472,7 +482,11 @@ export function createClient(options: CreateClientOptions): ImClient {
   if (runtime.kind === 'browser') {
     // 别的标签页退出了登录：共用一个 Cookie，这里也退出
     globalThis.addEventListener?.('storage', (e: StorageEvent) => {
-      if (e.key === LOGOUT_PENDING_KEY && e.newValue !== null && accessToken) clearSession()
+      if (e.key !== LOGOUT_PENDING_KEY || e.newValue === null || !accessToken) return
+      const own = accessToken
+      clearSession()
+      // 这一页可能是另一个账号，那一页吊销不到。不带 Cookie：它晚到时，那边可能又登录了
+      void api.logout(own, undefined, true).catch(() => {})
     })
   }
 
@@ -514,7 +528,7 @@ export function createClient(options: CreateClientOptions): ImClient {
             if (current !== session) return // 刷新途中退出了：revokeSession 会凭 Cookie 再换一个来吊销
             if (user && user.id !== me.id) return expire()
             const at = Date.now()
-            sharedDeviceId(me.username)
+            keepDeviceId(sharedDeviceId(me.username), me.username)
             if (!user) applyMe(me)
             setTokens(res, at)
             return shareTokens(me.id, res, at)

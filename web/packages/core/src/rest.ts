@@ -41,6 +41,8 @@ export interface RequestOptions {
   /** 二进制请求体（上传头像）或需要覆盖的头。 */
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** 这一次不带 Cookie，也不接受响应里的 Cookie。 */
+  noCookie?: boolean
 }
 
 export interface RestClientOptions {
@@ -119,7 +121,7 @@ export class RestClient {
       url: this.url(path, opts?.query),
       init: {
         method,
-        credentials: this.credentials,
+        credentials: opts?.noCookie ? 'omit' : this.credentials,
         headers: {
           ...(body === undefined ? {} : raw ? opts?.headers : { 'Content-Type': 'application/json' }),
           ...(token ? { Authorization: `Bearer ${token}` } : {}),

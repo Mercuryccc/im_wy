@@ -35,7 +35,7 @@ function browser(delay: () => number = () => 0) {
     }
     if (path === '/auth/logout') {
       for (const [id, token] of s.live) if ((init?.headers as Record<string, string>).Authorization === `Bearer ${token}`) s.live.delete(id)
-      s.refresh = 'rejected' // 不管令牌是谁的，都清掉 Cookie
+      if (init?.credentials !== 'omit') s.refresh = 'rejected' // 不管令牌是谁的，都清掉 Cookie
       return new Response(null, { status: 204 })
     }
     if (path === '/auth/me' && s.me === 'down') throw new TypeError('断网')
@@ -253,6 +253,55 @@ describe('同一浏览器的几个标签页', () => {
       await vi.advanceTimersByTimeAsync(30_000)
       expect(s.live.size).toBe(0)
     }
+  })
+
+  it('在后台换了另一个账号，在聊天页退出时刷新接口返回一次 429：恢复后两个人的会话都吊销', async () => {
+    vi.useFakeTimers()
+    const { s, tab } = browser()
+    const run = async (p: Promise<unknown>) => (await vi.advanceTimersByTimeAsync(100), p)
+    const [chat, admin] = [tab(true), tab(false)]
+    await run(chat.login('IT0021', 'x'))
+    await run(admin.login('IT0002', 'x'))
+    s.refresh = 'busy'
+    await run(chat.logout())
+    s.refresh = 'ok'
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(s.live.size).toBe(0)
+  })
+
+  it('在后台换了另一个账号，从后台退出：聊天页跟着退出，本人的会话也吊销，不动 Cookie', async () => {
+    const { s, tab } = browser()
+    const [chat, admin] = [tab(true), tab(false)]
+    await chat.login('IT0021', 'x')
+    await admin.login('IT0002', 'x')
+    await admin.logout()
+    expect([...s.live.keys()]).toEqual([9])
+    s.refresh = 'ok' // 后台又登录了，聊天页的退出才到
+    dispatchEvent(Object.assign(new Event('storage'), { key: 'im.logout_pending', newValue: '1' }))
+    expect(chat.state).toBe('anonymous')
+    await settle()
+    expect([s.live.size, s.refresh]).toEqual([0, 'ok'])
+  })
+
+  it('登录期间改了工号，又在后台换过账号：用新工号登录仍沿用原来的设备 ID', async () => {
+    const { s, tab } = browser()
+    const [chat, admin] = [tab(true), tab(false)]
+    await chat.login('IT0021', 'x')
+    s.name = 'IT0099'
+    s.token = 'at_other' // 让下一次请求去换令牌
+    await chat.rest.get('/history')
+    await admin.login('IT0002', 'x')
+    await settle()
+    await chat.rest.get('/history').catch(() => {})
+    expect(chat.state).toBe('anonymous')
+    await chat.login('IT0099', 'x')
+    expect([s.sent.at(-1), s.devices]).toEqual(['dv_1', ['dv_1', 'dv_2']])
+    // 存储写不进去时照常换令牌
+    const real = localStorage
+    vi.stubGlobal('localStorage', { getItem: (k: string) => real.getItem(k), removeItem: (k: string) => real.removeItem(k), setItem: () => { throw new DOMException('满了', 'QuotaExceededError') } })
+    s.token = 'at_other'
+    await expect(chat.rest.get('/history')).resolves.toEqual({ path: '/history' })
+    vi.stubGlobal('localStorage', real)
   })
 
   it('打开页面时没问到服务器：和没有登录分开说，恢复后再试能进', async () => {
