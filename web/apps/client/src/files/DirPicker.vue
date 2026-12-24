@@ -138,6 +138,15 @@ watch(
     >
       {{ loading ? '正在读取…' : problem || (files ? '这里是空的' : '这里没有下一级文件夹') }}
     </p>
+    <!-- 共享的文件夹第一次没取到时，上面的路径是空的，没有地方可以点 -->
+    <button
+      v-if="problem && !levels.length"
+      type="button"
+      class="btn btn-sm rt"
+      @click="open(start)"
+    >
+      重试
+    </button>
   </div>
   <!-- 进下一级没取到：列表还是上一级的，说明没有进去 -->
   <span
@@ -197,6 +206,12 @@ watch(
 }
 .mvr .ell {
   flex: 1;
+}
+.rt {
+  margin: 12px auto auto;
+}
+.none:has(+ .rt) {
+  margin-bottom: 0;
 }
 .none {
   margin: auto;

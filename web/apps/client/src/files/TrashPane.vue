@@ -7,6 +7,7 @@ import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
 import { meId } from '../im/session'
 import { dialog, restoreEntry } from './actions'
+import { PAGE, takePages } from './pages'
 import { daysLeft, entryRow, fileTime } from './rows'
 import { openDir, revision } from './state'
 
@@ -23,16 +24,24 @@ const caps = computed(() => (props.space.state === 'active' ? spaceCaps(props.sp
 const title = computed(() => spaceTitle(props.space, meId.value))
 const rows = computed(() => items.value.map((t) => ({ ...t, row: entryRow(t.entry) })))
 
-async function load(more = false): Promise<void> {
+/** more 接着取下一页；否则从第一页重新取，已经翻过页的取够翻到的条数，extra 是再多取几条。 */
+async function load(more = false, extra = 0): Promise<void> {
   const mine = ++token
   try {
-    const res = await im.spaces.trash(props.space.id, { cursor: more ? cursor.value : undefined })
-    if (mine !== token) return
+    const res = more
+      ? await im.spaces.trash(props.space.id, { cursor: cursor.value })
+      : await takePages(
+          items.value.length + extra,
+          (limit, cursor) => im.spaces.trash(props.space.id, { limit, cursor }),
+          (t) => t.entry.id,
+          () => mine === token,
+        )
+    if (!res || mine !== token) return
     items.value = more ? [...items.value, ...res.items] : res.items
     cursor.value = res.next_cursor ?? ''
     status.value = 'ready'
   } catch (e) {
-    if (mine === token && more && staleCursor(e)) return load() // 从第一页重新取
+    if (mine === token && more && staleCursor(e)) return load(false, PAGE) // 从第一页重新取，连同要看的下一页
     if (mine !== token || (status.value === 'ready' && items.value.length)) return
     status.value = 'failed'
     error.value = spaceErrorText(e, '回收站没有取到')

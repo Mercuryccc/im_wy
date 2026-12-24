@@ -187,6 +187,19 @@ describe('管理机器人', () => {
     expect(api.updateRobot).toHaveBeenLastCalledWith(1101, 12, { name: '新名称', desc: '甲写的' })
   })
 
+  it('保存被拒绝、没收到结果：提示里都写明是哪个机器人', async () => {
+    const r = robot(12)
+    const bots = await open([r])
+    const save = async (e: unknown, sign: boolean) => {
+      api.updateRobot.mockRejectedValueOnce(e)
+      await bots.update(r, draftOf(r), { ...draftOf(r), desc: '新说明', sign })
+      return toast.mock.lastCall![0] as string
+    }
+    expect(await save(new ApiError(504, 'internal', '请求失败（504）'), true)).toBe('没有收到“告警机器人”的保存结果，请看看有没有保存上；签名校验如果已经启用，请重置一次它的签名密钥')
+    expect(await save(new TypeError('Failed to fetch'), false)).toBe('没有收到“告警机器人”的保存结果，请看看有没有保存上')
+    expect(await save(new ApiError(404, 'not_found', '机器人不存在'), false)).toBe('“告警机器人”没有保存：机器人不存在')
+  })
+
   it('启用签名其实上次已经成功：这次没有密钥，提醒重置，拿到后不再提醒', async () => {
     const r = robot(12)
     const bots = await open([r])

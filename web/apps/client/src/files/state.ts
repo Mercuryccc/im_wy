@@ -18,6 +18,7 @@ import {
 } from '@im/protocol'
 import { im } from '../client'
 import { book, filesPath, meId, view } from '../im/session'
+import { PAGE, takePages } from './pages'
 import { filesPathOf, parseFilesPath, type FilesRoute } from './route'
 
 export type LoadStatus = 'loading' | 'ready' | 'failed'
@@ -39,8 +40,6 @@ export interface Listing {
 
 export type SortKey = 'updated_at' | 'name' | 'size'
 
-const PAGE = 50
-const MAX_PAGE = 200
 const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '', sort: 'updated_at' }
 
 export const route = computed<FilesRoute>(() => parseFilesPath(filesPath.value))
@@ -111,7 +110,7 @@ async function loadRecent(): Promise<void> {
   const mine = token
   if (!recent.value.length) recentStatus.value = 'loading'
   try {
-    const res = await im.spaces.recent(MAX_PAGE / 4)
+    const res = await im.spaces.recent(PAGE)
     if (mine !== token) return
     recent.value = res.items
     recentStatus.value = 'ready'
@@ -125,10 +124,15 @@ async function loadDir(spaceId: number, dirId: number, quiet = false, extra = 0)
   const mine = token
   if (!quiet) listing.value = EMPTY
   const by = sort.value
-  const limit = Math.min(MAX_PAGE, Math.max(PAGE, quiet ? listing.value.items.length + extra : 0))
+  const want = quiet ? listing.value.items.length + extra : PAGE
   try {
-    const res = await im.spaces.entries(spaceId, { parent_id: dirId, sort: by, limit })
-    if (mine !== token) return
+    const res = await takePages(
+      want,
+      (limit, cursor) => im.spaces.entries(spaceId, { parent_id: dirId, sort: by, limit, cursor }),
+      (e) => e.id,
+      () => mine === token,
+    )
+    if (!res) return
     listing.value = {
       status: 'ready',
       error: '',
