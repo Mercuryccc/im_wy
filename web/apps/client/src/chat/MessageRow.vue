@@ -14,6 +14,7 @@ import ImMarkdown from '../components/ImMarkdown'
 import ImPop from '../components/ImPop.vue'
 import { copyText } from '../im/clipboard'
 import { toast } from '../im/notify'
+import AiAnswer from './AiAnswer.vue'
 import AppCard from './AppCard.vue'
 import FileCard from './FileCard.vue'
 import ImageCard from './ImageCard.vue'
@@ -38,6 +39,8 @@ const props = defineProps<{
   /** 正在多选。 */
   selecting?: boolean
   selected?: boolean
+  /** AI 助手页：回答底部放“复制”“转发”“重新生成”。 */
+  aiPage?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -68,6 +71,8 @@ const emit = defineEmits<{
   cancelUpload: [id: string]
   /** 图片、表情消息“添加到表情”。 */
   addSticker: [vm: MessageVM]
+  stopAi: [taskId: string]
+  regenerate: [ask: { msgId: string; feature: string }, taskId?: string]
 }>()
 
 const msg = computed(() => (props.vm.kind === 'message' ? props.vm : undefined))
@@ -272,6 +277,11 @@ async function copy(): Promise<void> {
           :class="{ pending: vm.state }"
           :record="vm.record"
           @open="emit('openRecord', vm)"
+        />
+        <AiAnswer
+          v-else-if="vm.ai"
+          :vm="vm.ai"
+          @open="(e, href) => emit('openLink', e, href)"
         />
         <AppCard
           v-else-if="appCard"
@@ -516,6 +526,7 @@ async function copy(): Promise<void> {
     <div
       v-else
       class="msg"
+      :class="{ aim: vm.ai }"
     >
       <ImFace
         :name="vm.senderName"
@@ -538,6 +549,7 @@ async function copy(): Promise<void> {
           >{{ vm.tag }}</span>
           <span class="num">{{ vm.time }}</span>
           <ImPop
+            v-if="!vm.ai?.live"
             :open="menuOpen"
             role="menu"
             label="消息操作"
@@ -706,6 +718,17 @@ async function copy(): Promise<void> {
           :record="vm.record"
           @open="emit('openRecord', vm)"
         />
+        <AiAnswer
+          v-else-if="vm.ai"
+          :vm="vm.ai"
+          :actions="aiPage"
+          @open="(e, href) => emit('openLink', e, href)"
+          @locate="(seq, msgId) => emit('locate', seq, msgId)"
+          @copy="copy"
+          @forward="emit('forward', vm)"
+          @stop="vm.ai.taskId && emit('stopAi', vm.ai.taskId)"
+          @regenerate="vm.ai.again && emit('regenerate', vm.ai.again, vm.ai.taskId)"
+        />
         <AppCard
           v-else-if="appCard"
           :view="appCard"
@@ -803,6 +826,13 @@ async function copy(): Promise<void> {
   display: flex;
   gap: 12px;
   max-width: 680px;
+}
+/* AI 的回答：琥珀区块比气泡宽 */
+.msg.aim {
+  max-width: 800px;
+}
+.aim .mb {
+  flex: 1;
 }
 .mb {
   min-width: 0;
