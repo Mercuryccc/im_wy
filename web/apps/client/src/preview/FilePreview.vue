@@ -2,7 +2,7 @@
 /**
  * 文件在线预览（原型 FilePreview）：盖住工作区，关掉后回到原来的位置。
  * 图片和 PDF 可以缩放；文本按纯文本显示；Office 文件由服务器转换成 PDF 再显示。
- * “问这份文件”由「AI 助手 · 知识库问答」放进 #ask 插槽。
+ * “问这份文件”由主界面放进 #tools（按钮）和 #ask（右侧面板）插槽。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { fileBadge, formatFileSize } from '@im/core'
@@ -69,7 +69,8 @@ watch(() => file.value?.id, () => {
 })
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key !== 'Escape' || sending.value) return
+  // 输入法正在组字：Esc 是取消候选词
+  if (e.key !== 'Escape' || sending.value || e.isComposing || e.keyCode === 229) return
   e.preventDefault()
   e.stopPropagation()
   closePreview()
@@ -327,6 +328,20 @@ function download(): void {
 }
 .fp .pnh {
   padding-left: 16px;
+}
+/* 窄窗口开着右侧面板时一行放不下：按钮换到第二行 */
+@media (max-width: 1439px) {
+  .fp .pnh {
+    flex: none;
+    min-height: 64px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .fp .tt {
+    min-width: 160px;
+  }
 }
 .pnh h2 {
   min-width: 0;
