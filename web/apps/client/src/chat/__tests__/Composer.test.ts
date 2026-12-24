@@ -50,7 +50,7 @@ function composingEnter(el: HTMLTextAreaElement): KeyboardEvent {
 }
 
 describe('AI 写作', () => {
-  type Panel = { keyboard: boolean; selected?: { start: number; text: string }; draft: string; apply: (mode: string, result: string, target?: { start: number; text: string }) => string | undefined; close: () => void }
+  type Panel = { keyboard: boolean; selected?: { start: number; text: string }; draft: string; apply: (mode: 'replace' | 'insert', result: string, target?: { start: number; text: string }) => string | undefined; close: () => void }
   function open(value: string, from: number, to: number) {
     let panel: Panel | undefined
     const w = track(
