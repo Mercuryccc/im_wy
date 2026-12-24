@@ -176,6 +176,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
             <NoticeEditor
               :key="editorKey(form)"
               v-model="form.body"
+              placeholder="在这里输入正文…"
             />
           </div>
           <div class="fld">
