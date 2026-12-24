@@ -33,7 +33,7 @@ const emit = defineEmits<{
   reachTop: []
   /** 视口里可见的行下标（含）变化；all 为 false 时表示只是部分可见。 */
   range: [first: number, last: number]
-  /** 是否贴在底部。 */
+  /** 是否还在跟随，或正好在最底部；不在时来了新消息要提示。 */
   bottom: [atBottom: boolean]
   /** 已经跳到 targetKey 指定的行。 */
   reached: [key: string]
@@ -41,6 +41,7 @@ const emit = defineEmits<{
 
 defineSlots<{ default(props: { item: T; index: number }): unknown }>()
 
+/** 往下滚到离底部这么近就重新跟随。 */
 const BOTTOM_SLACK = 48
 const TOP_TRIGGER = 240
 
@@ -118,9 +119,14 @@ const win = computed(() => {
   return { first, last: Math.max(first, last) }
 })
 
-function isAtBottom(): boolean {
+function isAtBottom(slack = BOTTOM_SLACK): boolean {
   const node = el.value
-  return !!node && node.scrollHeight - node.scrollTop - node.clientHeight < BOTTOM_SLACK
+  return !!node && node.scrollHeight - node.scrollTop - node.clientHeight < slack
+}
+
+/** 正好在最底部；缩放时的零头不算。 */
+function atEnd(): boolean {
+  return isAtBottom(2)
 }
 
 /** 记下现在在视口顶部的那一行及它相对视口顶的偏移，布局变化后把它放回原处。 */
@@ -140,7 +146,7 @@ function publish(): void {
   while (visFirst <= visLast && o[visFirst + 1]! <= top.value) visFirst++
   while (visLast >= visFirst && o[visLast]! >= top.value + viewH.value) visLast--
   emit('range', visFirst, visLast)
-  emit('bottom', isAtBottom())
+  emit('bottom', stick || atEnd())
 }
 
 /**
@@ -270,6 +276,8 @@ const viewportRo = new ResizeObserver(() => {
 watch(
   () => props.items,
   () => {
+    // 跳到指定的行后正好在最底部，也算在底部。等来了新内容才认：刚跳过去时下面的行高还是估的，马上跟着走会把那一行推出去
+    if (props.stickToBottom && atEnd()) stick = true
     holdPlace()
     void layout()
   },

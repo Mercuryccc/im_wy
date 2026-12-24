@@ -98,7 +98,13 @@ describe('虚拟列表', () => {
     await to(bottom, 60)
     el.scrollTop = bottom
     await wrapper.get('.vl').trigger('scroll')
-    expect(await to(bottom - 36, 61)).toBe(bottom - 36)
+    expect(await to(bottom - 3, 61)).toBe(bottom - 3)
+    // 离底部再近也没跟着走，就不能说在底部，不然新消息没有提示
+    el.scrollTop = 61 * 64 - 600 - 20
+    await wrapper.get('.vl').trigger('scroll')
+    el.scrollTop -= 3
+    await wrapper.get('.vl').trigger('scroll')
+    expect(lastEvent(wrapper, 'bottom')).toBe(false)
     expect(await to(61 * 64 - 600, 62)).toBe(62 * 64)
     // 刚滚过、scroll 事件还没到就来了新内容：不放回滚之前的地方
     el.scrollTop = 20 * 64
@@ -178,6 +184,29 @@ describe('虚拟列表', () => {
     expect(wrapper.emitted('reached')?.at(-1)).toEqual(['k30'])
     expect(renderedIds(wrapper)).toContain('30')
     expect(lastEvent(wrapper, 'bottom')).toBe(false)
+  })
+
+  it('跳到最后一行后正好在最底部：接着来的照样跟随；行高才量出来时不跟着走；跳到中间的不跟随', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    const jump = async (targetKey: string) => {
+      await wrapper.setProps({ targetKey })
+      await flushPromises()
+      return el.scrollTop
+    }
+    const at = await jump('k59')
+    resizeObservers()[0]!([{ target: wrapper.get('[data-key="k59"]').element, borderBoxSize: [{ blockSize: 90 }] }])
+    await nextFrame()
+    await flushPromises()
+    expect([el.scrollTop, lastEvent(wrapper, 'bottom')]).toEqual([at, true])
+    await wrapper.setProps({ items: items(61) })
+    await flushPromises()
+    expect(el.scrollTop).toBe(61 * 64 + 26)
+    const middle = await jump('k30')
+    await wrapper.setProps({ items: items(62) })
+    await flushPromises()
+    expect([el.scrollTop, lastEvent(wrapper, 'bottom')]).toEqual([middle, false])
   })
 
   it('行高实测到之后按实际高度重算总高度', async () => {

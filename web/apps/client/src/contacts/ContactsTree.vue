@@ -9,6 +9,7 @@ import { conversationTitle, isConvActive } from '@im/core'
 import type { OrgDept } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
+import { serverDown } from '../im/direct'
 import { aiAppId, book, bookTick, convEntries, openAiEntry, openConversation, orgFailed, orgReady, reloadOrg } from '../im/session'
 import { deptId, query } from './state'
 
@@ -234,7 +235,7 @@ async function retry(): Promise<void> {
         />
         <span class="grn">
           <b class="ell">AI 助手</b>
-          <small class="ell">提问、写作、翻译</small>
+          <small class="ell">{{ serverDown ? '恢复连接后可用' : '提问、写作、翻译' }}</small>
         </span>
         <span class="tg am">AI</span>
       </button>

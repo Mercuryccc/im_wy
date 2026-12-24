@@ -59,6 +59,9 @@ const CONVS = [
 /** 每次声明在看的会话（0 是不看了）。 */
 const watched = () => h.ws.mock.calls.filter(([t]) => t === 'conv.watch').map(([, d]) => d.conv_id)
 
+/** 发出去的提问和带的模型。 */
+const asked = () => h.ws.mock.calls.filter(([t]) => t === 'msg.send').map(([, d]) => [(d.content as { text: string }).text, d.model_id])
+
 let sendError: Error | undefined
 beforeAll(async () => {
   h.ws.mockImplementation(async (t, d) => {
@@ -161,10 +164,33 @@ describe('提问', () => {
     await settle()
     ai.pickedModel.value = undefined
     sendError = undefined
-    session.resend(3120, session.activeMessages.value.at(-1)!.id, ai.askOptions())
+    ai.aiModels.value = [{ model_id: 'a' }] as never
+    chats.resendAsk(session.activeMessages.value.at(-1)!.id)
     await settle()
-    const sent = h.ws.mock.calls.filter(([t]) => t === 'msg.send').map(([, d]) => [(d.content as { text: string }).text, d.model_id])
-    expect(sent).toEqual([['换个模型', 'gone'], ['换个模型', undefined]])
+    expect(asked()).toEqual([['换个模型', 'gone'], ['换个模型', undefined]])
+  })
+
+  it('重发时没另选模型：原来的还能选、或可选的还没取到，就仍用原来的；另选了就用选的', async () => {
+    await openConversation(3120)
+    ai.aiModels.value = [{ model_id: 'a' }, { model_id: 'inner' }] as never
+    ai.pickedModel.value = 'inner'
+    sendError = new WsRequestError('ai_queue_full', '排队的人太多')
+    await chats.ask('用内网的')
+    await settle()
+    const id = session.activeMessages.value.at(-1)!.id
+    const again = async (picked?: string) => {
+      ai.pickedModel.value = picked
+      chats.resendAsk(id)
+      await settle()
+    }
+    await again() // 重启以后没有选过
+    ai.aiModels.value = []
+    await again()
+    ai.aiModels.value = [{ model_id: 'a' }, { model_id: 'inner' }] as never
+    await again('a')
+    ai.pickedModel.value = undefined
+    ai.aiModels.value = []
+    expect(asked().map(([, m]) => m)).toEqual(['inner', 'inner', 'inner', 'a'])
   })
 
   it('新对话的第一个提问就没被接受：删除后马上从列表里消失，晚到的推送不带回来', async () => {
@@ -279,15 +305,20 @@ describe('对话列表', () => {
 })
 
 describe('翻看前面的消息时', () => {
-  it('“N 条新消息”只数别人新发的：排队、正在生成的回答和自己的不算，也不挡住后面的', async () => {
-    const row = (key: string, more = {}) => ({ kind: 'message', key, mine: false, ...more }) as RowVM
-    const rows = shallowRef<RowVM[]>([row('a')])
+  const row = (key: string, more = {}) => ({ kind: 'message', key, mine: false, ...more }) as RowVM
+  function stream(first: RowVM[]) {
+    const rows = shallowRef<RowVM[]>(first)
     const s = useStream(shallowRef(undefined), rows)
     const show = async (...list: RowVM[]) => {
       rows.value = list
       await nextTick()
       return s.unseen.value
     }
+    return { s, show }
+  }
+
+  it('“N 条新消息”只数别人新发的：排队、正在生成的回答和自己的不算，也不挡住后面的', async () => {
+    const { s, show } = stream([row('a')])
     await show(row('a'), row('b'))
     s.onBottom(false)
     const live = row('ai:t', { ai: { live: 'queued' } })
@@ -296,6 +327,24 @@ describe('翻看前面的消息时', () => {
     expect(await show(row('b'), row('c'), row('d', { mine: true }), row('e'), row('answer'))).toBe(3)
     s.onBottom(true)
     expect(await show(row('answer'), row('f'))).toBe(0)
+  })
+
+  it('回到底部看过的不再算进来', async () => {
+    const { s, show } = stream([])
+    await show(row('a'))
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'))).toBe(2)
+    s.onBottom(true)
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'), row('d'))).toBe(1)
+  })
+
+  it('起点那条被撤回：提示还在', async () => {
+    const { s, show } = stream([])
+    await show(row('a'), row('b'))
+    s.onBottom(false)
+    expect(await show(row('a'), row('b'), row('c'), row('d'))).toBe(2)
+    expect(await show(row('a'), row('b', { kind: 'system' }), row('c'), row('d'))).toBe(2)
   })
 })
 

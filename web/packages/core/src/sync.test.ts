@@ -1011,6 +1011,31 @@ describe('翻历史、重发、换账号', () => {
     await vi.waitFor(async () => expect([sent.at(-1), (await engine.store.getMessage(2, 'q'))?.local]).toMatchObject([[2, '1:a'], { status: 'failed', ask: { model_id: '1:a' } }]))
   })
 
+  it.each([['正等着响应', 50], ['等着重试', 1500]])('删掉第一次提问还没结果的新对话（%s）：后面排着的消息马上接着发', async (_, wait) => {
+    vi.useFakeTimers()
+    try {
+      const sent: unknown[] = []
+      const { engine, fake } = makeEngine((t, d) => {
+        if (t === 'sync.convs') return { items: [conv({ id: 1, max_seq: 5 }), conv({ id: 2, type: 'app', max_seq: 0 })] }
+        if (t !== 'msg.send') return { items: [], has_more: false }
+        sent.push(d!.conv_id)
+        return d!.conv_id === 2 ? new Promise(() => {}) : { seq: 6, hlc: '117942504989458435', created_at: '2027-01-11T01:58:03.200Z', content: d!.content }
+      }, { sendTimeoutMs: 1000 })
+      fake.setOnline()
+      engine.start()
+      await vi.advanceTimersByTimeAsync(10)
+      await engine.sendMessage(2, 'text', { text: '提问' }, {})
+      const id = await engine.sendMessage(1, 'text', { text: '群里的' })
+      await vi.advanceTimersByTimeAsync(wait)
+      expect(sent).toEqual([2])
+      await engine.dropEmptyConversation(2)
+      await vi.advanceTimersByTimeAsync(1000 - Math.min(wait, 1000) + 10)
+      expect([sent, (await engine.store.getMessage(1, id))?.seq]).toEqual([[2, 1], 6])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('自己发的消息响应丢失、随后被撤回，重发成功：不写回原文，撤回标记还在', async () => {
     vi.useFakeTimers()
     try {
