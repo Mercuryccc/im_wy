@@ -309,11 +309,11 @@ func TestWSReadMark(t *testing.T) {
 	a := connect(t, srv, "IT0021", protocol.PlatformWindows)
 	a2 := connect(t, srv, "IT0021", protocol.PlatformAndroid)
 	r := ok[protocol.ReadMarkResponse](t, a.request(protocol.FrameReadMark, protocol.ReadMarkRequest{ConvID: 1024, ReadSeq: 9999}))
-	if r.ReadSeq != 356 || r.Unread != 0 {
+	if r.ReadSeq != 356 || r.Unread != 0 || r.MaxSeq != 356 {
 		t.Fatalf("read.mark = %+v", r)
 	}
 	f := a2.read()
-	if p := decode[protocol.ReadPush](t, f.D); f.T != protocol.FrameReadPush || p.ConvID != 1024 || p.Self == nil || p.Self.ReadSeq != 356 {
+	if p := decode[protocol.ReadPush](t, f.D); f.T != protocol.FrameReadPush || p.ConvID != 1024 || p.Self == nil || p.Self.ReadSeq != 356 || p.Self.MaxSeq != 356 {
 		t.Fatalf("read.push = %+v", f)
 	}
 	r = ok[protocol.ReadMarkResponse](t, a.request(protocol.FrameReadMark, protocol.ReadMarkRequest{ConvID: 1024, ReadSeq: 100}))

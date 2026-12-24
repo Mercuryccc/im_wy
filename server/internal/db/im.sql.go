@@ -112,6 +112,20 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) error {
 	return err
 }
 
+const addMessagePush = `-- name: AddMessagePush :exec
+INSERT INTO message_pushes (conv_id, seq) VALUES (?, ?)
+`
+
+type AddMessagePushParams struct {
+	ConvID int64
+	Seq    int64
+}
+
+func (q *Queries) AddMessagePush(ctx context.Context, arg AddMessagePushParams) error {
+	_, err := q.db.ExecContext(ctx, addMessagePush, arg.ConvID, arg.Seq)
+	return err
+}
+
 const commonGroups = `-- name: CommonGroups :many
 SELECT c.id, c.name
 FROM conversation_members a
@@ -239,6 +253,25 @@ type DeleteExpiredForwardsParams struct {
 
 func (q *Queries) DeleteExpiredForwards(ctx context.Context, arg DeleteExpiredForwardsParams) error {
 	_, err := q.db.ExecContext(ctx, deleteExpiredForwards, arg.UserID, arg.CreatedAt)
+	return err
+}
+
+const deleteMessagePushes = `-- name: DeleteMessagePushes :exec
+DELETE FROM message_pushes WHERE id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) DeleteMessagePushes(ctx context.Context, ids []int64) error {
+	query := deleteMessagePushes
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
 }
 
@@ -1218,6 +1251,33 @@ func (q *Queries) MessagesToReindex(ctx context.Context, arg MessagesToReindexPa
 			&i.CreatedAt,
 			&i.RecalledAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const nextMessagePushes = `-- name: NextMessagePushes :many
+SELECT id, conv_id, seq FROM message_pushes ORDER BY id LIMIT ?
+`
+
+func (q *Queries) NextMessagePushes(ctx context.Context, limit int32) ([]MessagePush, error) {
+	rows, err := q.db.QueryContext(ctx, nextMessagePushes, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessagePush
+	for rows.Next() {
+		var i MessagePush
+		if err := rows.Scan(&i.ID, &i.ConvID, &i.Seq); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

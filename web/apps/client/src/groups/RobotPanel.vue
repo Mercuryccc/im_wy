@@ -40,8 +40,12 @@ function about(r: Robot): string {
   return [r.desc, ROBOT_FORMATS[r.format]].filter(Boolean).join(' · ')
 }
 
+/** 第几次打开、收起设置：返回列表再打开同一个，也是另一张表单。 */
+let opened = 0
+
 /** 打开设置时重新取一次：列表是打开抽屉时的，表单里没动过的栏目会跟着换成最新的。 */
 function edit(id: number | undefined): void {
+  opened += 1
   errors.value = {}
   editId.value = id
   if (id !== undefined) void bots.load()
@@ -62,7 +66,8 @@ async function save(draft: RobotDraft, base: RobotDraft): Promise<void> {
   const from = editing.value
   if (!from || busy.value) return
   if (!changedKeys(base, draft).length) return edit(undefined)
-  const here = () => !gone && editId.value === from.id
+  const at = opened
+  const here = () => !gone && opened === at
   const wantSign = draft.sign && !base.sign
   const got = await bots.recheck(wantSign)
   if (!got) return toast(`没有取到最新的设置，“${from.name}”这次没有保存，请稍后重试`, 'bad', 6000)
@@ -81,8 +86,10 @@ async function save(draft: RobotDraft, base: RobotDraft): Promise<void> {
     errors.value = {}
     return toast(`“${from.name}”没有保存：${why}`, 'bad', 6000)
   }
+  // 上一次其实已经启用、没收到回应：密钥没有人有，不能让人去问别人
+  if (wantSign && now.sign_enabled && keyless.value.includes(from.id)) toast(`已保存。“${from.name}”的签名校验之前已经启用，但没有拿到密钥，请重置一次它的签名密钥`, 'warn', 8000)
   // 本来要启用的，别人刚启用了：表单里写着“保存后显示签名密钥”，要说清楚
-  if (wantSign && now.sign_enabled) toast(`已保存。“${from.name}”的签名校验已经启用，没有新的密钥。可能是别人刚启用的，可以先向对方要；重置一次会让现在的密钥失效`, 'warn', 8000)
+  else if (wantSign && now.sign_enabled) toast(`已保存。“${from.name}”的签名校验已经启用，没有新的密钥。可能是别人刚启用的，可以先向对方要；重置一次会让现在的密钥失效`, 'warn', 8000)
   else if (!rest) toast('已保存', 'ok')
   if (here()) edit(undefined)
 }

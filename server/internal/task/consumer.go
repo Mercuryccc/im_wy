@@ -26,6 +26,8 @@ type Worker struct {
 	log  *slog.Logger
 	now  func() time.Time
 
+	progress progress
+
 	// afterCommit 只给测试用：任务的事务提交后、确认消息前调用，用来模拟这时进程被杀。
 	afterCommit func(t *Task)
 }
@@ -99,10 +101,14 @@ func (w *Worker) consume(ctx context.Context, q QueueConfig) error {
 
 	var stopping atomic.Bool
 	var wg sync.WaitGroup
+	var hands <-chan *hand
+	if q.batch != nil {
+		hands = w.received(q, deliveries, prefetch)
+	}
 	for range q.Concurrency {
 		wg.Go(func() {
 			if q.batch != nil {
-				w.batches(ctx, ch, q, deliveries, &stopping)
+				w.batches(ctx, ch, q, hands, &stopping)
 				return
 			}
 			for d := range deliveries {
@@ -110,7 +116,10 @@ func (w *Worker) consume(ctx context.Context, q QueueConfig) error {
 					_ = d.Nack(false, true) // 还没开始的退回队列
 					continue
 				}
+				h := w.progress.take(w.topo.Queue(q.Name), d)
+				w.progress.start(h)
 				w.process(ctx, ch, q, d)
+				w.progress.done(h)
 			}
 		})
 	}

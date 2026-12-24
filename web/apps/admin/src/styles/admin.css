@@ -32,10 +32,11 @@
 .el-form .el-input, .el-form .el-select, .el-form .el-textarea { font-size: 14px; }
 .el-form .el-input:not(.el-input--small), .el-form .el-date-editor.el-input { --el-input-height: var(--h-ipt); height: var(--h-ipt); }
 .el-form .el-select:not(.el-select--small) .el-select__wrapper { min-height: var(--h-ipt); font-size: 14px; }
-.el-input__wrapper, .el-select__wrapper, .el-textarea__inner { box-shadow: 0 0 0 1px var(--fld-ln) inset; }
-.el-input__wrapper:hover, .el-select__wrapper:hover, .el-textarea__inner:hover { box-shadow: 0 0 0 1px var(--fld-hv) inset; }
-.el-input__wrapper.is-focus, .el-select__wrapper.is-focused, .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--link) inset, var(--focus); }
+.el-input__wrapper, .el-date-editor.el-input__wrapper, .el-select__wrapper, .el-textarea__inner { box-shadow: 0 0 0 1px var(--fld-ln) inset; }
+.el-input__wrapper:hover, .el-date-editor.el-input__wrapper:hover, .el-select__wrapper:hover, .el-textarea__inner:hover { box-shadow: 0 0 0 1px var(--fld-hv) inset; }
+.el-input__wrapper.is-focus, .el-date-editor.el-input__wrapper.is-active, .el-select__wrapper.is-focused, .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--link) inset, var(--focus); }
 .el-select__selected-item:not(.is-transparent) { color: var(--ink); }
+.el-select-group__title { color: var(--ink3); }
 .el-select .el-tag { --el-tag-bg-color: var(--gs); --el-tag-text-color: var(--ink); --el-tag-border-color: transparent; font-size: 13px; }
 .el-input.is-disabled .el-input__wrapper, .el-select__wrapper.is-disabled { background: var(--fld-dis); box-shadow: 0 0 0 1px var(--fld-dis-ln) inset; }
 .el-form-item__content { column-gap: 8px; }

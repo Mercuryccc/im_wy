@@ -573,6 +573,15 @@ func (s *Store) UserConvs(ctx context.Context, userID int64) ([]ConvItem, error)
 	return out, nil
 }
 
+// Message 按序号取消息；不存在时返回 ErrNotFound。
+func (s *Store) Message(ctx context.Context, convID, seq int64) (Message, error) {
+	r, err := s.q.GetMessage(ctx, db.GetMessageParams{ConvID: convID, Seq: seq})
+	if err != nil {
+		return Message{}, notFound(err)
+	}
+	return messageFromDB(r), nil
+}
+
 // ConvItem 返回本人的一个会话；会话不存在或本人从没加入过时返回 ErrNotFound。
 func (s *Store) ConvItem(ctx context.Context, convID, userID int64) (ConvItem, error) {
 	c, err := s.Conv(ctx, convID)
@@ -585,12 +594,11 @@ func (s *Store) ConvItem(ctx context.Context, convID, userID int64) (ConvItem, e
 	}
 	it := ConvItem{Conv: c, Member: m}
 	if seq := it.VisibleMax(); seq > 0 {
-		r, err := s.q.GetMessage(ctx, db.GetMessageParams{ConvID: convID, Seq: seq})
-		if err != nil && !errors.Is(err, sql.ErrNoRows) { // 消息都过了保留期时没有
+		last, err := s.Message(ctx, convID, seq)
+		if err != nil && !errors.Is(err, ErrNotFound) { // 消息都过了保留期时没有
 			return ConvItem{}, err
 		}
 		if err == nil {
-			last := messageFromDB(r)
 			it.Last = &last
 		}
 	}

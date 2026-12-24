@@ -92,7 +92,27 @@ describe('管理机器人', () => {
     api.enableRobot.mockRejectedValue(new ApiError(504, 'internal', '请求失败（504）'))
     api.robots.mockResolvedValue({ items: [robot(12, { status: 'disabled' })], can_manage: true, max_robots: 10 })
     await bots.setEnabled(robot(12), false)
-    expect(toast.mock.lastCall![0]).toBe('没有收到结果，请看看列表里是不是已经停用')
+    expect(toast.mock.lastCall![0]).toBe('没有收到“告警机器人”的停用结果，请看看列表里是不是已经停用')
+  })
+
+  it('启用、停用、重置、删除没做成：都写明是哪个机器人，等结果时可能已经打开了别的', async () => {
+    const r = robot(12)
+    const bots = await open([r, robot(13, { name: '构建通知' })])
+    const cases = [
+      [api.enableRobot, () => bots.setEnabled(r, false), '“告警机器人”没有停用'],
+      [api.enableRobot, () => bots.setEnabled(r, true), '“告警机器人”没有启用'],
+      [api.resetRobotKey, () => bots.resetUrl(r), '“告警机器人”的地址没有重置'],
+      [api.resetRobotSecret, () => bots.resetKey(r), '“告警机器人”的签名密钥没有重置'],
+      [api.removeRobot, () => bots.remove(r), '“告警机器人”没有删除'],
+    ] as const
+    for (const [call, act, refused] of cases) {
+      call.mockRejectedValueOnce(new ApiError(404, 'not_found', '机器人不存在'))
+      await act()
+      expect(toast.mock.lastCall![0]).toBe(`${refused}：机器人不存在`)
+      call.mockRejectedValueOnce(new ApiError(504, 'internal', '请求失败（504）'))
+      await act()
+      expect(toast.mock.lastCall![0]).toMatch(/^没有收到“告警机器人”的(停用|启用|重置|删除)结果，/)
+    }
   })
 
   it('添加时启用了签名、没收到结果：说明地址和密钥都要重置，多出来的那个提醒没有拿到密钥', async () => {
@@ -185,6 +205,19 @@ describe('管理机器人', () => {
     api.updateRobot.mockResolvedValue({ robot: now })
     await bots.update(now, base, draft)
     expect(api.updateRobot).toHaveBeenLastCalledWith(1101, 12, { name: '新名称', desc: '甲写的' })
+  })
+
+  it('保存被拒绝、没收到结果：提示里都写明是哪个机器人', async () => {
+    const r = robot(12)
+    const bots = await open([r])
+    const save = async (e: unknown, sign: boolean) => {
+      api.updateRobot.mockRejectedValueOnce(e)
+      await bots.update(r, draftOf(r), { ...draftOf(r), desc: '新说明', sign })
+      return toast.mock.lastCall![0] as string
+    }
+    expect(await save(new ApiError(504, 'internal', '请求失败（504）'), true)).toBe('没有收到“告警机器人”的保存结果，请看看有没有保存上；签名校验如果已经启用，请重置一次它的签名密钥')
+    expect(await save(new TypeError('Failed to fetch'), false)).toBe('没有收到“告警机器人”的保存结果，请看看有没有保存上')
+    expect(await save(new ApiError(404, 'not_found', '机器人不存在'), false)).toBe('“告警机器人”没有保存：机器人不存在')
   })
 
   it('启用签名其实上次已经成功：这次没有密钥，提醒重置，拿到后不再提醒', async () => {

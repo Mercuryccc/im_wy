@@ -79,9 +79,11 @@ func wantCode(t *testing.T, err error, code string) map[string]any {
 
 func sha(n int) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
 
-type denyLimiter struct{}
+// denyLimiter 总是说超过了，记下按什么限的。
+type denyLimiter struct{ got string }
 
-func (denyLimiter) Allow(context.Context, string, string, kv.Limit, time.Time) (bool, time.Duration, error) {
+func (l *denyLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	l.got = fmt.Sprintf("%s %s %d 次 / %v", name, subject, lim.Count, lim.Per)
 	return false, 1500 * time.Millisecond, nil
 }
 
@@ -133,10 +135,11 @@ func TestCreateUploadChecks(t *testing.T) {
 	if p, err := e.svc.Policy(ctx); err != nil || p.MaxFileSize != 1<<20 || !p.Allows("pdf") || p.Allows("exe") {
 		t.Errorf("策略 = %+v，%v", p, err)
 	}
-	e.svc.limiter = denyLimiter{}
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
 	_, _, err = e.svc.CreateUpload(ctx, 1, req("a.txt", 1, "chat"))
-	if d := wantCode(t, err, protocol.CodeRateLimited); d["reason"] != "too_frequent" || d["retry_after"] != 2 {
-		t.Errorf("details = %v", d)
+	if d := wantCode(t, err, protocol.CodeRateLimited); d["reason"] != "too_frequent" || d["retry_after"] != 2 || deny.got != "file.upload 1 60 次 / 1m0s" {
+		t.Errorf("details = %v，%s", d, deny.got)
 	}
 }
 

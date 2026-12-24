@@ -7,6 +7,7 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -22,18 +23,28 @@ type HealthResponse struct {
 
 // NewRouter 返回 im-server 的 HTTP 处理器。
 // register 是各模块挂路由的函数，按顺序调用；同一路径只能由一个模块注册。
-func NewRouter(register ...func(*gin.Engine)) *gin.Engine {
+func NewRouter(register ...func(*gin.Engine)) *gin.Engine { return newRouter(bodyTimeout, register...) }
+
+// newEngine 返回带上每个服务都要的几层的 Engine：访问日志、崩溃处理、安全响应头、收请求体的时限。
+func newEngine(limit time.Duration) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	r.RedirectTrailingSlash = false // 它的跳转不经过下面几层
 	// 服务前面没有反向代理（技术设计「关键取舍」：不另设 Nginx），来源 IP 只取连接的对端地址，
 	// 不信任 X-Forwarded-For 等请求头，免得登录的允许网段、操作日志里的 IP 被伪造。
 	if err := r.SetTrustedProxies(nil); err != nil {
 		panic(err) // nil 不会出错
 	}
-	// 不用 gin.Logger：它会把查询串写进日志；访问日志在「安全加固」统一实现，并过滤敏感字段。
-	r.Use(gin.Recovery(), noStore, crossOrigin)
+	r.Use(accessLog, gin.CustomRecoveryWithWriter(nil, recovered), secureHeaders, BodyWithin(limit))
+	return r
+}
+
+func newRouter(limit time.Duration, register ...func(*gin.Engine)) *gin.Engine {
+	r := newEngine(limit)
+	r.Use(noStore, crossOrigin)
 
 	r.GET("/healthz", func(c *gin.Context) {
+		Quiet(c)
 		c.JSON(http.StatusOK, HealthResponse{Status: "ok", Version: version.Version})
 	})
 

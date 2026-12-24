@@ -86,6 +86,51 @@ func TestHandleBatchRegistry(t *testing.T) {
 	}
 }
 
+type acks struct{ n atomic.Int32 }
+
+func (a *acks) Ack(uint64, bool) error        { a.n.Add(1); return nil }
+func (a *acks) Nack(uint64, bool, bool) error { return nil }
+func (a *acks) Reject(uint64, bool) error     { return nil }
+
+// 前一批卡着时，后面已经取到手上的也算在进度里：没开始的单独记着等了多久。
+func TestBatchProgress(t *testing.T) {
+	t0 := time.Date(2027, 1, 11, 2, 0, 0, 0, time.UTC)
+	started, release := make(chan int, 2), make(chan struct{})
+	reg := NewRegistry()
+	reg.HandleBatch(QueueConfig{Name: kindBatch.Queue, Batch: 3, BatchWait: 10 * time.Millisecond}, func(_ context.Context, ts []*Task) ([]error, error) {
+		started <- len(ts)
+		<-release
+		return make([]error, len(ts)), nil
+	}, kindBatch)
+	w, q := NewWorker(nil, nil, testTopology("im."), reg, nil), reg.Queues()[0]
+	in, ack := make(chan amqp.Delivery, 10), &acks{}
+	send := func(at time.Duration) {
+		in <- amqp.Delivery{Acknowledger: ack, MessageId: NewID().String(), Type: kindBatch.Name, Body: []byte("1"), Timestamp: t0.Add(at)}
+	}
+	for i := range 3 {
+		send(time.Duration(i) * time.Second)
+	}
+	var stopping atomic.Bool
+	hands, done := w.received(q, in, 10), make(chan struct{})
+	go func() { defer close(done); w.batches(context.Background(), nil, q, hands, &stopping) }()
+	if n := <-started; n != 3 {
+		t.Fatalf("第一批 %d 个", n)
+	}
+	send(time.Minute)
+	send(2 * time.Minute)
+	name := w.topo.Queue(q.Name)
+	waitFor(t, 5*time.Second, "后两个也记上", func() bool { return w.progress.reports(t0)[name].Unacked == 5 })
+	if r := w.progress.reports(t0)[name]; r.Since != t0.UnixMilli() || r.Waiting != t0.Add(time.Minute).UnixMilli() || r.Picked != t0.Add(2*time.Minute).UnixMilli() {
+		t.Errorf("进度 = %+v", r)
+	}
+	close(release)
+	close(in)
+	<-done
+	if r := w.progress.reports(t0)[name]; r.Unacked != 0 || r.Since != 0 || r.Waiting != 0 || ack.n.Load() != 5 {
+		t.Errorf("做完以后 = %+v，确认了 %d 个", r, ack.n.Load())
+	}
+}
+
 // 对着真实的 RabbitMQ：成批取到，失败的单独重试，不可重试的进死信，全部确认。
 func TestConsumerBatch(t *testing.T) {
 	e := newEnv(t, kindBatch.Queue)

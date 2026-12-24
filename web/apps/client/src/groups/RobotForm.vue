@@ -103,7 +103,7 @@ function submit(): void {
       <span class="flb">兼容格式</span>
       <ImSeg
         v-model="draft.format"
-        :options="FORMATS"
+        :options="FORMATS.map((f) => ({ ...f, disabled: busy }))"
         aria-label="兼容格式"
       />
       <span class="help">选企业微信或钉钉格式，原有告警脚本只改地址就能推送。</span>

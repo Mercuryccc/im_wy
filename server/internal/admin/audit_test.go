@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"im/server/internal/auth"
@@ -16,6 +17,7 @@ import (
 
 var (
 	auditTarget = regexp.MustCompile(`^([a-z_]+:\S+)?$`)
+	seen        sync.Mutex          // 各测试同时跑，记下面两个时要锁
 	logged      = map[string]bool{} // 成功过并且写了日志的接口
 	unlogged    = map[string]bool{} // 成功过但没写日志的接口
 )
@@ -27,11 +29,13 @@ func checkAudit(t *testing.T, req *http.Request, code int, got []auth.AuditEntry
 		return
 	}
 	name := routeOf(req.Method, strings.TrimPrefix(req.URL.Path, prefix))
+	seen.Lock()
 	if len(got) > 0 {
 		logged[name] = true
 	} else {
 		unlogged[name] = true
 	}
+	seen.Unlock()
 	for _, a := range got {
 		if a.Role != protocol.AuditActorSysadmin && a.Role != protocol.AuditActorDeptAdmin || a.ActorID == 0 || a.Summary == "" ||
 			!auditTarget.MatchString(a.Target) || strings.Contains(strings.ToLower(fmt.Sprint(a.Detail)), "password:") {
@@ -61,7 +65,7 @@ var personal = []string{"GET /users", "GET /users/:user_id", "GET /locked-users"
 // 验收：每个后台写操作都有日志，查看个人信息也有，其他读取没有。整个包的测试跑完后，看每个接口成功过没有、写没写日志。
 // 什么都没改的写请求（没锁定时解锁、重复擦除）可以不写，所以写接口只要求写过。
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := m.Run()                                                      // 返回时测试都跑完了，后面读那两个 map 不用锁
 	if flag.Lookup("test.run").Value.String() == "" && len(logged) > 0 { // 只跑一部分测试或没有数据库时不查
 		for _, rt := range new(Handler).routes() {
 			name := rt.method + " " + rt.path

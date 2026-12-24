@@ -171,6 +171,8 @@ type AuditChainStatus struct {
 	PrunedBeforeID int64 `json:"pruned_before_id"`
 	// LatestAnchor 是最近一次每日锚定，没有为 null。
 	LatestAnchor *AuditChainAnchor `json:"latest_anchor"`
+	// AnchorUnreadable 为 true 表示锚点文件读不了、被改坏或不见了：这时没有最近一次锚定，也不知道清理到哪里。
+	AnchorUnreadable bool `json:"anchor_unreadable"`
 	// Running 是正在进行的校验，没有为 null。
 	Running *AuditChainVerify `json:"running"`
 	// History 是最近 30 次已结束的校验，从新到旧。

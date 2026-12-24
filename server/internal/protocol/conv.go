@@ -269,7 +269,7 @@ type SyncConvsResponse struct {
 type SyncMsgsRequest struct {
 	// ConvID 是会话 ID。
 	ConvID int64 `json:"conv_id"`
-	// AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时填 Conv.JoinedSeq。
+	// AfterSeq 是本地已有的最大序号，返回比它大的消息；本地还没有消息时取 max(Conv.MaxSeq-200, Conv.JoinedSeq)，见 ws.md 的「msg.push」。
 	AfterSeq int64 `json:"after_seq"`
 	// Limit 是本页最多条数，默认 200，最大 200。
 	Limit int `json:"limit,omitempty"`
@@ -297,6 +297,8 @@ type ReadMarkResponse struct {
 	ReadSeq int64 `json:"read_seq"`
 	// Unread 是更新后的未读数。
 	Unread int64 `json:"unread"`
+	// MaxSeq 是 Unread 数到的序号：不大于它的消息都已经算在 Unread 里或者已读。
+	MaxSeq int64 `json:"max_seq"`
 }
 
 // ReadPush 是 read.push 的 d：本人其他终端的已读进度，或打开中会话的成员已读变化。
@@ -315,6 +317,8 @@ type ReadSelf struct {
 	ReadSeq int64 `json:"read_seq"`
 	// Unread 是本人在该会话的未读数。
 	Unread int64 `json:"unread"`
+	// MaxSeq 是 Unread 数到的序号，同 ReadMarkResponse。
+	MaxSeq int64 `json:"max_seq"`
 }
 
 // ReadMember 是某个成员的新已读位置。

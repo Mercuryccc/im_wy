@@ -18,7 +18,7 @@ async function until(mgr: UploadManager, id: string, ok: (s: UploadSnapshot) => 
   throw new Error(`等不到期望状态，当前：${JSON.stringify(mgr.get(id)!.snapshot)}`)
 }
 
-function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: UploadJournal; policyStore?: UploadManagerOptions['policyStore'] } = {}) {
+function setup(opts: { now?: () => number; hasher?: FileHasher; maxActive?: number; journal?: UploadJournal; policyStore?: UploadManagerOptions['policyStore'] } = {}) {
   const server = new FakeFileServer()
   const mgr = new UploadManager({
     api: server.api,
@@ -26,6 +26,7 @@ function setup(opts: { hasher?: FileHasher; maxActive?: number; journal?: Upload
     maxActive: opts.maxActive,
     journal: opts.journal,
     policyStore: opts.policyStore,
+    now: opts.now,
     sleep: (_ms, signal) => (signal?.aborted ? Promise.reject(new DOMException('已取消', 'AbortError')) : Promise.resolve()),
   })
   return { server, mgr }
@@ -178,6 +179,32 @@ describe('UploadManager', () => {
     for (const i of [0, 1, 2]) expect(server.attemptsOf(i)).toBe(1)
   })
 
+  it('网络太慢，几块同时传都到不了时限就被服务端断开：改成一次一块，已收到的不重传，能传完', async () => {
+    let t = 0
+    const { server, mgr } = setup({ now: () => t })
+    const put = server.api.putChunk.bind(server.api)
+    let busy = 0
+    let most = 0
+    let cut = 0
+    server.api.putChunk = async (...args) => {
+      most = Math.max(most, (busy += 1))
+      await new Promise((r) => setTimeout(r, 1))
+      const crowded = args[1] >= 3 && busy > 1 // 前三块网络还好；之后同时传的平分带宽，5 分钟收不完
+      if (crowded) await new Promise((r) => setTimeout(r, 1))
+      busy -= 1
+      if (!crowded) return put(...args)
+      cut += 1
+      t += 300_000
+      throw new TypeError('Failed to fetch')
+    }
+    const data = testBytes(9 * 1024, 6)
+    const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
+    await until(mgr, task.id, (x) => x.phase === 'done')
+    expect(server.blobs.get(sha256Hex(data))).toEqual(data)
+    expect([most, server.chunkCalls()]).toEqual([3, 9])
+    expect(cut).toBeLessThanOrEqual(3)
+  })
+
   it('暂停后不再发新块；继续时从断点接着传', async () => {
     const { server, mgr } = setup()
     const data = testBytes(20 * 1024, 6)
@@ -211,6 +238,50 @@ describe('UploadManager', () => {
     await until(mgr, task.id, (x) => x.phase === 'canceled')
     await new Promise((r) => setTimeout(r, 10))
     expect(server.calls).toContain('cancel')
+    expect(server.sessions.size).toBe(0)
+  })
+
+  it('创建、秒传应答的响应在路上时取消、暂停：不再往下传，不会变成传完，也不留上传会话和记录', async () => {
+    const run = async (name: 'createUpload' | 'proof', stop: 'cancel' | 'pause') => {
+      const records = new Map<string, UploadRecord>()
+      const { server, mgr } = setup({ journal: { save: (r) => void records.set(r.taskId, r), remove: (id) => void records.delete(id) } })
+      const data = testBytes(5 * 1024, 40)
+      if (name === 'proof') server.blobs.set(sha256Hex(data), data)
+      let go = (): void => undefined
+      const wait = new Promise<void>((r) => (go = r))
+      const api = server.api as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+      const real = api[name]!
+      let asked = false
+      api[name] = async (...a) => {
+        const res = await real(...a)
+        asked = true
+        await wait
+        return res
+      }
+      const task = mgr.add(memorySource(data), { purpose: 'chat', conv_id: 2048 })
+      const phases: string[] = []
+      mgr.onChange((s) => phases.push(s.phase))
+      await vi.waitFor(() => expect(asked).toBe(true))
+      task[stop]()
+      phases.length = 0
+      go()
+      await new Promise((r) => setTimeout(r, 20))
+      return { server, mgr, task, phases, records }
+    }
+    for (const name of ['createUpload', 'proof'] as const) {
+      const { server, task, phases, records } = await run(name, 'cancel')
+      expect([task.phase, phases, server.chunkCalls(), server.sessions.size, records.size], name).toEqual(['canceled', [], 0, 0, 0])
+    }
+    for (const name of ['createUpload', 'proof'] as const) {
+      const { server, mgr, task, phases } = await run(name, 'pause')
+      expect([task.phase, phases, server.chunkCalls()], name).toEqual(['paused', [], 0])
+      task.resume()
+      await until(mgr, task.id, (x) => x.phase === 'done')
+    }
+    // 暂停以后再取消：会话也删掉
+    const { server, task } = await run('createUpload', 'pause')
+    task.cancel()
+    await new Promise((r) => setTimeout(r, 10))
     expect(server.sessions.size).toBe(0)
   })
 

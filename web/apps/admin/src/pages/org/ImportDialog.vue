@@ -64,10 +64,21 @@ const until = computed(() => (current.value?.result?.passwords_expire_at ? `${cl
 const locked = computed(() => busy.value === 'confirm' || busy.value === 'passwords')
 
 const KEY = `im-admin-import:${useAuthStore().identity?.id ?? 0}`
-const savedId = (): number => Number(localStorage.getItem(KEY))
-const keep = (id: number): void => localStorage.setItem(KEY, String(id))
-/** 只忘掉这一次的：别的标签页可能刚导入了新的文件。 */
-const forget = (id?: number): void => void (savedId() === id && localStorage.removeItem(KEY))
+/** 还没看完的导入，用逗号分开：几个标签页各导入各的，都要能找回来。 */
+const savedIds = (): number[] => (localStorage.getItem(KEY) ?? '').split(',').map(Number).filter(Boolean)
+/** 这个页面最近一次的；重新打开时先看它，没有再看别的页面留下的。 */
+let mine = 0
+const savedId = (): number | undefined => savedIds().find((id) => id === mine) ?? savedIds()[0]
+function keep(id: number): void {
+  mine = id
+  localStorage.setItem(KEY, [...new Set([...savedIds(), id])].join())
+}
+/** 只忘掉这一次的。 */
+function forget(id?: number): void {
+  const rest = savedIds().filter((x) => x !== id)
+  if (rest.length) localStorage.setItem(KEY, rest.join())
+  else localStorage.removeItem(KEY)
+}
 
 function take(v: AdminImport | undefined): void {
   const id = v?.id ?? (unknown.value || current.value?.id)
@@ -178,7 +189,10 @@ const confirm = (): Promise<void> => run('confirm', async () => {
     take(await confirmImport(id))
   } catch (e) {
     // 没通过、没有权限、别人正在导入：肯定没有开始写入；其余的可能已经在写了，以查到的状态为准
-    if (e instanceof ApiError && [400, 403, 409].includes(e.status)) throw e
+    if (e instanceof ApiError && [400, 403, 409].includes(e.status)) {
+      forget(id)
+      throw e
+    }
     await query(id)
     if (!unknown.value && status.value === 'checked') throw e
   }

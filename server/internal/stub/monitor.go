@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/monitor"
 	"im/server/internal/protocol"
 	"im/server/internal/version"
 )
@@ -395,13 +396,13 @@ func (s *Server) monitorAlertRules(c *gin.Context, _ *monitorState) {
 			recipients = append(recipients, s.userRef(u.id))
 		}
 	}
-	reply(c, http.StatusOK, protocol.MonitorAlertRuleListResponse{Items: monitorAlertRules, Recipients: recipients}, nil)
+	reply(c, http.StatusOK, protocol.MonitorAlertRuleListResponse{Items: monitor.Rules, Recipients: recipients}, nil)
 }
 
 func monitorRuleOf(kind string) *protocol.MonitorAlertRule {
-	for i := range monitorAlertRules {
-		if monitorAlertRules[i].Kind == kind {
-			return &monitorAlertRules[i]
+	for i := range monitor.Rules {
+		if monitor.Rules[i].Kind == kind {
+			return &monitor.Rules[i]
 		}
 	}
 	return nil
@@ -705,7 +706,7 @@ func (s *Server) monitorBackups(c *gin.Context, st *monitorState) {
 	}
 	reply(c, http.StatusOK, protocol.MonitorBackupListResponse{
 		Items: pg, NextCursor: next, Policy: &policy, NextRunAt: nextRun,
-		RestoreGuide: monitorRestoreGuide, Commands: monitorBackupCommands,
+		RestoreGuide: monitor.RestoreGuide, Commands: monitor.BackupCommands,
 	}, nil)
 }
 

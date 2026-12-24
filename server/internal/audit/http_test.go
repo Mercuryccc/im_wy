@@ -213,6 +213,35 @@ func (e *apiEnv) runJob(id int64) {
 }
 
 // 锚点文件被改坏：状态和历史照常返回，看得到校验失败的原因；仍能发起校验。
+// 查出了断裂、但锚点写不进文件：仍然显示断裂，操作日志照写。
+func TestBrokenWithoutAnchor(t *testing.T) {
+	e := newAPI(t)
+	e.write(3)
+	e.daily()
+	e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('audit_verify', 'schedule', 'succeeded', NOW(3), NOW(3), '{}')")
+	e.exec("UPDATE audit_log SET summary = '改过' WHERE id = 2")
+	if err := os.Chmod(string(e.c.anchors), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	r := task.NewJobRun(e.db, 2)
+	r.Trigger = protocol.MonitorTriggerSchedule
+	res, err := e.c.run(context.Background(), r)
+	if err == nil {
+		t.Skip("只读的文件也能写（用 root 运行），测不了")
+	}
+	if last := e.row(5); last.Action != "audit.chain.verify" || !strings.Contains(last.Summary, "第 2 条的内容与哈希不符") || !strings.HasSuffix(last.Summary, "锚点没有写进文件") {
+		t.Errorf("操作日志 = %+v", last)
+	}
+	stats, _ := json.Marshal(res.Stats)
+	e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, error, stats) VALUES ('audit_verify', 'schedule', 'failed', NOW(3), NOW(3), ?, ?)", err.Error(), stats)
+	var st protocol.AuditChainStatus
+	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+	if h := st.History[0]; st.State != protocol.AuditChainBroken || h.Status != protocol.AuditChainBroken || h.BrokenAtID == nil || *h.BrokenAtID != 2 ||
+		!strings.Contains(h.Msg, "可能被修改；另外，写锚点文件") {
+		t.Errorf("校验记录 = %+v", st)
+	}
+}
+
 func TestChainAPIWithBadAnchors(t *testing.T) {
 	e := newAPI(t)
 	e.write(3)
@@ -223,7 +252,7 @@ func TestChainAPIWithBadAnchors(t *testing.T) {
 	e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, error, stats) VALUES ('audit_verify', 'schedule', 'failed', NOW(3), NOW(3), '第 1 行不对', '{}')")
 	var st protocol.AuditChainStatus
 	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
-	if st.LatestID != 4 || st.LatestAnchor != nil || len(st.History) != 1 || !strings.Contains(st.History[0].Msg, "没能完成校验：第 1 行不对") {
+	if st.LatestID != 4 || st.LatestAnchor != nil || !st.AnchorUnreadable || len(st.History) != 1 || !strings.Contains(st.History[0].Msg, "没能完成校验：第 1 行不对") {
 		t.Errorf("锚点文件不对时 %+v", st)
 	}
 	var v protocol.AuditChainVerify
@@ -240,7 +269,36 @@ func TestChainAPIWithBadAnchors(t *testing.T) {
 	}
 	st = protocol.AuditChainStatus{}
 	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
-	if st.LatestAnchor != nil || st.PrunedBeforeID != 0 {
+	if st.LatestAnchor != nil || st.PrunedBeforeID != 0 || !st.AnchorUnreadable {
 		t.Errorf("锚点文件读到一半出错时 %+v", st)
+	}
+
+	// 文件不见了：每日任务没做完过的说不准，做完过的就是被删了
+	if err := os.Remove(string(e.c.anchors)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{false, true} {
+		st = protocol.AuditChainStatus{}
+		e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+		if st.AnchorUnreadable != want || st.LatestAnchor != nil {
+			t.Errorf("锚点文件不见了，想要 %v，得到 %+v", want, st)
+		}
+		e.exec("INSERT INTO job_runs (kind, `trigger`, status, started_at, finished_at, stats) VALUES ('audit_verify', 'schedule', 'succeeded', NOW(3), NOW(3), '{\"from_id\":1,\"to_id\":3,\"checked\":3}')")
+	}
+
+	// 清理过日志以后文件丢了，下一次每日任务又新建了一个：一直说不准有没有清理过
+	e.exec("DELETE FROM audit_log WHERE id <= 2")
+	e.daily()
+	st = protocol.AuditChainStatus{}
+	e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st)
+	if st.LatestAnchor == nil || st.PrunedBeforeID != 0 || !st.AnchorUnreadable {
+		t.Errorf("文件丢过又新建以后 = %+v", st)
+	}
+	if err := e.c.anchors.add(anchor{At: time.Now(), LogID: 2, Hash: zeroHash, Pruned: true}); err != nil {
+		t.Fatal(err)
+	}
+	st = protocol.AuditChainStatus{}
+	if e.call(wang, http.MethodGet, "/chain", http.StatusOK, &st); st.PrunedBeforeID != 3 || st.AnchorUnreadable {
+		t.Errorf("有清理记录时 = %+v", st)
 	}
 }

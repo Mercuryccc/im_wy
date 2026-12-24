@@ -25,13 +25,13 @@ func TestParseClockAndNextRun(t *testing.T) {
 	}
 	s := &Scheduler{loc: cst}
 	j := Job{At: "01:00"}
-	if next, ok := s.NextRun(j, at(21, 0, 30, 0)); !ok || !next.Equal(at(21, 1, 0, 0)) {
+	if next, ok := nextRun(j, at(21, 0, 30, 0)); !ok || !next.Equal(at(21, 1, 0, 0)) {
 		t.Errorf("01:00 前 = %v", next)
 	}
-	if next, _ := s.NextRun(j, at(21, 1, 0, 0)); !next.Equal(at(22, 1, 0, 0)) {
+	if next, _ := nextRun(j, at(21, 1, 0, 0)); !next.Equal(at(22, 1, 0, 0)) {
 		t.Errorf("01:00 整 = %v", next)
 	}
-	if _, ok := s.NextRun(Job{}, at(21, 0, 0, 0)); ok {
+	if _, ok := nextRun(Job{}, at(21, 0, 0, 0)); ok {
 		t.Error("不定时的任务没有下一次")
 	}
 	if due, ok := s.lastDue("01:00", at(21, 0, 30, 0)); ok || !due.Equal(at(20, 1, 0, 0)) {
@@ -108,7 +108,7 @@ func TestScheduledJobs(t *testing.T) {
 		}
 		return Result{Summary: "完成", Stats: map[string]any{"n": 3}}, nil
 	}})
-	reg.AddJob(Job{Kind: "t_off", At: "01:00", Enabled: func(context.Context) (bool, error) { return false, nil },
+	reg.AddJob(Job{Kind: "t_off", At: "01:00", Enabled: func(context.Context, time.Time) (bool, error) { return false, nil },
 		Run: func(context.Context, *JobRun) (Result, error) { return Result{}, nil }})
 	reg.AddJob(Job{Kind: "t_fail", At: "02:00", Run: func(context.Context, *JobRun) (Result, error) {
 		fail.Add(1)
@@ -218,7 +218,7 @@ func TestDailyCleanup(t *testing.T) {
 		handled time.Time
 	}{{"discarded", old(31)}, {"requeued", old(29)}, {"pending", time.Time{}}} {
 		id := NewID()
-		if err := q.InsertDeadTask(ctx, db.InsertDeadTaskParams{Queue: "q", TaskKind: "k", TaskID: id[:], Payload: []byte("{}"),
+		if _, err := q.InsertDeadTask(ctx, db.InsertDeadTaskParams{Queue: "q", TaskKind: "k", TaskID: id[:], Payload: []byte("{}"),
 			Attempts: 5, FirstFailedAt: old(60), DeadAt: old(60)}); err != nil {
 			t.Fatal(i, err)
 		}

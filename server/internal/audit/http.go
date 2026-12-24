@@ -108,12 +108,13 @@ func (s *Service) authorize(ctx context.Context, a Actor, method, path string) e
 }
 
 // ChainStatus 是哈希链的状态：最新一条、最近的锚点和校验记录。
-// 锚点文件读不了或被改坏时照常返回，不带锚点：这时校验一定失败，原因在校验记录里，不能让管理员只看到服务器出错。
+// 锚点文件读不了、被改坏或不见了时照常返回，不带锚点并注明读不到，不能让管理员只看到服务器出错。
 func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, error) {
 	all, err := s.chain.anchors.load()
 	if err != nil {
 		s.log.ErrorContext(ctx, "读不了操作日志的锚点", "event", "audit_anchor_unreadable", "err", err)
 	}
+	unreadable := err != nil
 	pruned, anchors := split(all)
 	latest, err := s.q.LastAuditLog(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -122,9 +123,15 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		return nil, err
 	}
 	resp := &protocol.AuditChainStatus{State: protocol.AuditChainUnknown, LatestID: latest.ID, LatestHash: latest.Hash,
-		History: []protocol.AuditChainVerify{}}
+		AnchorUnreadable: unreadable, History: []protocol.AuditChainVerify{}}
 	if pruned.LogID != 0 {
 		resp.PrunedBeforeID = pruned.LogID + 1
+	} else if latest.ID != 0 { // 清理总是先写清理记录再删；前面的日志没了却没有清理记录，说明文件丢过，后来又由每日任务新建了一个
+		first, err := s.q.FirstAuditLogID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		resp.AnchorUnreadable = unreadable || first > 1
 	}
 	if n := len(anchors); n > 0 {
 		a := anchors[n-1]
@@ -147,6 +154,10 @@ func (s *Service) ChainStatus(ctx context.Context) (*protocol.AuditChainStatus, 
 		case len(resp.History) < historyMax:
 			resp.History = append(resp.History, *v)
 		}
+		// 每日任务做完就有锚点，查出断裂的也一样；一条都没有，是文件被删掉了
+		if len(all) == 0 && v.Trigger == protocol.MonitorTriggerSchedule && v.Status != protocol.AuditChainFailed && v.ToID > 0 {
+			resp.AnchorUnreadable = true
+		}
 		if resp.State == protocol.AuditChainUnknown && v.Status != protocol.AuditChainFailed {
 			resp.State = v.Status
 		}
@@ -163,24 +174,28 @@ func verifyOf(r db.ListAuditVerifiesRow, first, latest int64) (*protocol.AuditCh
 	if r.FinishedAt.Valid {
 		v.FinishedAt = &r.FinishedAt.Time
 	}
-	switch r.Status {
-	case protocol.MonitorRunRunning:
+	if r.Status == protocol.MonitorRunRunning {
 		v.Status = protocol.AuditChainRunning
 		if latest >= first {
 			v.FromID, v.ToID = first, latest
 			v.Checked = (latest - first + 1) * int64(r.Progress.Int32) / 100
 		}
-	case protocol.MonitorRunFailed:
+		return v, nil
+	}
+	var res Result
+	if err := json.Unmarshal(r.Stats, &res); err != nil {
+		return nil, fmt.Errorf("运行记录 %d 的 stats：%w", r.ID, err)
+	}
+	if r.Status == protocol.MonitorRunFailed && res.Reason == "" {
 		v.Status, v.Msg = protocol.AuditChainFailed, "没能完成校验："+r.Error
-	default:
-		var res Result
-		if err := json.Unmarshal(r.Stats, &res); err != nil {
-			return nil, fmt.Errorf("运行记录 %d 的 stats：%w", r.ID, err)
-		}
-		v.Status, v.FromID, v.ToID, v.Checked, v.Msg = res.Status(), res.FromID, res.ToID, res.Checked, res.Msg()
-		if res.Reason != "" {
-			v.BrokenAtID, v.BrokenReason = &res.BrokenAt, res.Reason
-		}
+		return v, nil
+	}
+	v.Status, v.FromID, v.ToID, v.Checked, v.Msg = res.Status(), res.FromID, res.ToID, res.Checked, res.Msg()
+	if res.Reason != "" {
+		v.BrokenAtID, v.BrokenReason = &res.BrokenAt, res.Reason
+	}
+	if r.Status == protocol.MonitorRunFailed { // 已经查出断裂，只是后面锚点没写进去
+		v.Msg += "；另外，" + r.Error
 	}
 	return v, nil
 }

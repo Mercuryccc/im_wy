@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
 
@@ -57,6 +62,34 @@ func TestLoginUnknownUsername(t *testing.T) {
 		wantErr(t, e.loginRec("NOBODY", "x", "web"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
 		wantErr(t, e.loginRec("it0021", testPassword, "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
 	})
+}
+
+// Redis 停着时，不存在的工号和已有的工号输错密码，结果仍然一样；审核中的申请照样看得到。
+func TestLoginWithoutRedis(t *testing.T) {
+	m := newMemStore()
+	e := newEnv(t, m, memSeeder{m})
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 100 * time.Millisecond, MaxRetries: -1})
+	defer func() { _ = rdb.Close() }()
+	e.svc.attempts = kv.New(rdb, "").Attempts()
+	e.user("IT0021", "王强")
+	if rec := e.register(application("IT0090")); rec.Code != http.StatusCreated {
+		t.Fatalf("申请 = %d %s", rec.Code, rec.Body)
+	}
+	for i := 1; i <= 4; i++ {
+		known, unknown := e.loginRec("IT0021", "x", "web"), e.loginRec("NOBODY", "x", "web")
+		err := wantErr(t, unknown, http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+		if err.Details["remaining_attempts"] != float64(5-i) || known.Code != unknown.Code || known.Body.String() != unknown.Body.String() {
+			t.Fatalf("第 %d 次：%s，%s", i, known.Body, unknown.Body)
+		}
+	}
+	for _, name := range []string{"IT0021", "NOBODY"} {
+		wantErr(t, e.loginRec(name, "x", "web"), http.StatusForbidden, protocol.CodeAuthAccountLocked)
+	}
+	wantErr(t, e.loginRec("IT0090", "x", "web"), http.StatusUnauthorized, protocol.CodeAuthWrongPassword)
+	wantErr(t, e.loginRec("IT0090", "Regpass88", "web"), http.StatusForbidden, protocol.CodeAuthRegistrationPending)
+	if s := e.logs.String(); strings.Count(s, "失败计数用不了 Redis") != 7 { // 每次请求只连一次
+		t.Errorf("日志 = %s", s)
+	}
 }
 
 func TestLoginValidation(t *testing.T) {
@@ -361,6 +394,35 @@ func TestWebCookie(t *testing.T) {
 			t.Errorf("刷新失败应清除 Cookie：%+v", c)
 		}
 	})
+}
+
+// downStore 在 down 时每个事务都出错，像数据库断开。
+type downStore struct {
+	Store
+	down bool
+}
+
+func (s *downStore) InTx(ctx context.Context, fn func(Store) error) error {
+	if s.down {
+		return errors.New("连不上")
+	}
+	return s.Store.InTx(ctx, fn)
+}
+
+// 数据库短暂出错时不清 Cookie，恢复后凭原来的接着用。
+func TestRefreshKeepsCookieOnError(t *testing.T) {
+	m := newMemStore()
+	st := &downStore{Store: m}
+	e := newEnv(t, st, memSeeder{m})
+	e.user("IT0002", "李娜")
+	ck := findCookie(t, e.loginRec("IT0002", testPassword, "web"), refreshCookie)
+	st.down = true
+	rec := e.do("POST", "/api/v1/auth/refresh", nil, withCookie(refreshCookie, ck.Value))
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("Set-Cookie") != "" {
+		t.Errorf("出错时 = %d，Set-Cookie: %s", rec.Code, rec.Header().Get("Set-Cookie"))
+	}
+	st.down = false
+	wantStatus(t, e.do("POST", "/api/v1/auth/refresh", nil, withCookie(refreshCookie, ck.Value)), http.StatusOK)
 }
 
 func findCookie(t *testing.T, rec interface{ Result() *http.Response }, name string) *http.Cookie {

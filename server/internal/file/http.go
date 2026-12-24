@@ -51,7 +51,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/uploads", h.createUpload)
 	g.GET("/uploads/:upload_id", h.getUpload)
 	g.POST("/uploads/:upload_id/proof", h.proof)
-	g.PUT("/uploads/:upload_id/chunks/:index", h.rl.ConcurrentBy("file.chunk", chunkConcurrency, chunkHold, byUser), h.chunk)
+	g.PUT("/uploads/:upload_id/chunks/:index", httpapi.BodyWithin(httpapi.UploadTimeout), h.rl.ConcurrentBy("file.chunk", chunkConcurrency, chunkHold, byUser), h.chunk)
 	g.POST("/uploads/:upload_id/complete", h.complete)
 	g.DELETE("/uploads/:upload_id", h.cancel)
 	g.GET("/:file_id", h.info)

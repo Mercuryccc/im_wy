@@ -184,3 +184,12 @@ FROM announcements WHERE status = 'published' AND published_at < sqlc.arg(to_tim
 -- 对账：这段时间里发布的公告有没有撤回。
 SELECT id, published_at, recalled_at FROM announcements
 WHERE status = 'published' AND published_at >= sqlc.arg(from_time) AND published_at < sqlc.arg(to_time);
+
+-- name: AddNoticeCard :exec
+INSERT INTO notice_cards (ann_id, message_id) VALUES (?, ?);
+
+-- name: NoticeCards :many
+SELECT message_id FROM notice_cards WHERE ann_id = ? ORDER BY message_id;
+
+-- name: DeleteNoticeCards :exec
+DELETE FROM notice_cards WHERE ann_id = ?;

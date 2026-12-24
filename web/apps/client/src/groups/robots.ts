@@ -176,8 +176,9 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
   /**
    * 一次只做一件；出错时说明原因并重新取列表（可能被别人删了、停用了，或自己不再是管理员）。
    * unsure：结果不确定时的说明——没收到回应，或 5xx（中间的代理超时、服务端正在切换，可能已经生效）。
+   * refused：被拒绝时写在原因前面的话。等结果时可能已经打开了别的机器人，unsure 和它都要写明说的是哪个。
    */
-  async function run(work: () => Promise<void>, unsure: string, onUnsure?: () => void): Promise<boolean> {
+  async function run(work: () => Promise<void>, unsure: string, onUnsure?: () => void, refused?: string): Promise<boolean> {
     if (busy.value) return false
     busy.value = true
     errors.value = {}
@@ -191,7 +192,7 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
       if (!known) onUnsure?.()
       const fields = e instanceof ApiError ? (e.details.fields as Record<string, unknown> | undefined) : undefined
       for (const [key, at, text] of FIELD_ERRORS) if (fields?.[key]) errors.value[at] = text
-      if (!Object.keys(errors.value).length) toast(known && e.msg ? e.msg : unsure, 'bad', 6000)
+      if (!Object.keys(errors.value).length) toast(known && e.msg ? (refused ? `${refused}：${e.msg}` : e.msg) : unsure, 'bad', 6000)
       void load()
       return false
     } finally {
@@ -227,26 +228,27 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
       // 上一次其实已经启用，只是没收到回应：这一次不会再给密钥
       if (!req.sign_enabled) return toast('已保存', 'ok')
       noKey(robot.id)
-      toast('已保存。签名校验之前已经启用，没有新的密钥，请重置一次签名密钥', 'warn', 6000)
-    }, `没有收到结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次签名密钥' : ''}`, () => req.sign_enabled && noKey(robot.id))
+      toast(`已保存。“${res.robot.name}”的签名校验之前已经启用，没有新的密钥，请重置一次签名密钥`, 'warn', 6000)
+    }, `没有收到“${robot.name}”的保存结果，请看看有没有保存上${req.sign_enabled ? '；签名校验如果已经启用，请重置一次它的签名密钥' : ''}`, () => req.sign_enabled && noKey(robot.id), `“${robot.name}”没有保存`)
   }
 
   function setEnabled(robot: Robot, enabled: boolean): Promise<boolean> {
-    return run(async () => put(await im.convs.enableRobot(conv(), robot.id, enabled)), `没有收到结果，请看看列表里是不是已经${enabled ? '启用' : '停用'}`)
+    const what = enabled ? '启用' : '停用'
+    return run(async () => put(await im.convs.enableRobot(conv(), robot.id, enabled)), `没有收到“${robot.name}”的${what}结果，请看看列表里是不是已经${what}`, undefined, `“${robot.name}”没有${what}`)
   }
 
   function resetUrl(robot: Robot): Promise<boolean> {
     return run(async () => {
       awaiting.value = true
       reveal(robot.id, `“${robot.name}”的新地址`, await im.convs.resetRobotKey(conv(), robot.id))
-    }, '没有收到结果，旧地址可能已经失效，请再重置一次')
+    }, `没有收到“${robot.name}”的重置结果，旧地址可能已经失效，请再重置一次它的地址`, undefined, `“${robot.name}”的地址没有重置`)
   }
 
   function resetKey(robot: Robot): Promise<boolean> {
     return run(async () => {
       awaiting.value = true
       reveal(robot.id, `“${robot.name}”的新签名密钥`, await im.convs.resetRobotSecret(conv(), robot.id))
-    }, '没有收到结果，旧密钥可能已经失效，请再重置一次')
+    }, `没有收到“${robot.name}”的重置结果，旧密钥可能已经失效，请再重置一次它的签名密钥`, undefined, `“${robot.name}”的签名密钥没有重置`)
   }
 
   function remove(robot: Robot): Promise<boolean> {
@@ -254,7 +256,7 @@ export function useRobots(conv: () => number, me: () => number, lost?: () => voi
       await im.convs.removeRobot(conv(), robot.id)
       if (list.value) list.value = { ...list.value, items: robots.value.filter((r) => r.id !== robot.id) }
       toast(`已删除“${robot.name}”`, 'ok')
-    }, '没有收到结果，请看看列表里还有没有')
+    }, `没有收到“${robot.name}”的删除结果，请看看列表里还有没有`, undefined, `“${robot.name}”没有删除`)
   }
 
   return { list, robots, blocked, full, failed, busy, errors, secret, unsaved, keyless, unsureAdd, load, recheck, add, update, setEnabled, resetUrl, resetKey, remove }

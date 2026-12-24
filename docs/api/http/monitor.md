@@ -1,6 +1,6 @@
 # 运行监控、后台任务与备份接口
 
-**状态**：部分已实现：`/healthz`、`/readyz` 已实现（`server/internal/httpapi`、`server/internal/health`）；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
+**状态**：部分已实现：`/healthz`、`/readyz`（`server/internal/httpapi`、`server/internal/health`）、「保留期清理」（`server/internal/retention`）、blob 回收（`server/internal/file`）、「运行概览」的三个接口、「告警」、「死信」「定时任务」和「全文搜索状态」「集群」（`server/internal/monitor`）、运维接口的 `health`、`metrics`、`cluster` 已实现；其余除 `/api/v1/ops/*`（只经宿主机 Unix 套接字访问，接口桩不挂）外都已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「管理后台与审计 · 保留期清理、后台任务与监控告警」（健康与就绪、运行指标、告警、死信、定时任务、保留期清理）和「管理后台与审计 · 后台概览与集群备份页面」（集群、备份和运维回写接口）；使用方 A 的「管理后台与审计 · 后台概览与集群备份页面」，运维的「部署、运维与高可用 · imctl、离线包、备份恢复与升级」「部署、运维与高可用 · 双机高可用」。
 
 - 依据：技术设计「关键取舍」（后台任务走消息队列、死信）「消息同步 · 保留期清理」「回收与容量」「全文搜索」（对账与重建）「部署与运维」（备份与恢复、监控与告警、升级与回滚）「高可用」「安全设计 · 操作日志防篡改」，需求「数据保留」「可靠性」「管理后台规则 · 运行监控与备份」，原型 AdminOverview、AdminBackup。
 - Go 协议结构见 `server/internal/protocol/monitor.go`；开工时按本文做接口桩，再把状态改为「接口桩」。
@@ -81,7 +81,7 @@
 | `host` | object | 主节点：`name`、`cpu_percent`、`cpu_cores`、`mem_used_bytes`、`mem_total_bytes`、`disks`（`[{mount, used_bytes, total_bytes, used_percent}]`，至少有 `/data`） |
 | `mysql` | object | `status`（`ok`、`degraded`、`down`）、`used_bytes`（数据和索引总大小） |
 | `redis` | object | `status`、`used_bytes`（used\_memory）、`max_bytes`（maxmemory，2 GB） |
-| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数） |
+| `search` | object | `health`（`green`、`yellow`、`red`、`unavailable`）、`index_bytes`、`doc_count`、`lag_seconds`（索引延迟：最早一条还没写进索引的变更距今秒数，没投递的、排队的和正在写的都算，不算写失败等着重试的） |
 | `outbox` | object | `pending`（未投递到 RabbitMQ 的事件数）、`oldest_seconds` |
 | `queues` | object[] | 各任务队列：`name`、`label`、`ready`、`unacked`、`retrying`、`consumers`、`oldest_seconds`、`dead`（本队列待处理的死信数） |
 | `last_backup` | object \| null | 最近一次已结束的备份（备份对象，见「备份」） |
@@ -91,7 +91,13 @@
 | `todos` | object | 待处理：`pending_registrations`、`locked_users`、`outdated_devices`、`dead_tasks`（原型“待处理 3 项”） |
 
 - CPU、内存、磁盘由服务端读取容器内的 `/proc` 和 `/data` 的文件系统统计；容器内读到的 CPU 和内存是宿主机的数值（待确认 2）。
-- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，要用 RabbitMQ 管理接口，而仲裁队列不提供队首消息的时间，目前给 0（待确认）。
+- 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。每一项最多用 3 秒，哪一项采集失败或不回应，那一项留空或为 0，其余照常；判断告警另外计时，不受影响。服务日志里开始失败和恢复时各记一条。
+  - `cpu_percent` 是最近一分钟的，启动后头 30 秒为 0；磁盘的 `used_percent` 算法同 `df`（不算留给 root 的部分）。
+  - `host.name` 用最近一次集群状态上报里的 `reporter`；没收到过上报时取环境变量 `IM_HOST_NAME`（imctl install 写入），没有设置时为空。
+  - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
+  - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
+  - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 不含 `log_tail`，没有备份过时是 null。
+- `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
 - 模型服务指标不在本接口，页面另调 [ai.md](ai.md) 的 `GET /api/v1/admin/ai/metrics`；原型里的“AI 服务器”一行已作废（不做本地大模型）。
 - `todos.outdated_devices` 只给数量：原型待处理里的“通知升级”不提供接口，客户端升级按 [client.md](client.md) 的更新流程。
 - `GET /api/v1/ops/metrics` 返回同样的结构，供 `imctl status` 和运维脚本使用。
@@ -135,7 +141,7 @@
 
 参数 `hours`：默认 24，最大 168。响应 200：`{items: [{at, peak_users, peak_devices, messages}]}`，按时间从早到晚，每小时一项，没有数据的小时数值为 0。
 
-- 服务端每 5 分钟采样一次在线人数，按小时取峰值；样本放 Redis，保留 8 天（临时数据，丢了只影响曲线）。
+- 服务端每 5 分钟采样一次在线人数，按小时取峰值；放 Redis，保留 8 天（临时数据，丢了只影响曲线）。实现：Redis 里按天存每小时的峰值；`messages` 直接数消息表，不含 system 消息；最后一项是现在这一小时；小时按整点（UTC）分。Redis 停着时人数和终端数为 0，消息数照常。
 
 ### GET /api/v1/admin/monitor/events
 
@@ -151,8 +157,10 @@
 | 字段 | 说明 |
 | --- | --- |
 | `source` | `alert`、`backup`、`cluster`、`job`、`ops` |
-| `tone` | `ok`（原型“正常”）、`info`（“提示”）、`warn`、`bad`（“注意”） |
+| `tone` | `ok`（原型“正常”）、`info`（“提示”）、`warn`（“注意”）、`bad`（“异常”） |
 | `title`、`detail` | 中文，如“每日自动备份完成，3.4 GB，已复制到备份主机” |
+
+- 实现：定时任务的事件直接取自运行记录（`job_runs`），成功是 `ok`，部分成功 `warn`，失败 `bad`；告警的开始和恢复取自告警记录（`alerts`），恢复是 `ok`。这两种不写 `monitor_events`；那张表存集群变化、备份结束和运维操作，由 im-worker 每天删掉 30 天以前的。
 
 ## 告警
 
@@ -180,6 +188,17 @@
 - 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）；`cpu_high` 和三项 AI 告警是产品负责人确定新增的（原型 AdminOverview、[ai.md](ai.md)）。
 - AI 三项判定所需的数值由 ai 模块提供，同 [ai.md](ai.md#get-apiv1adminaimetrics) 的 `GET /api/v1/admin/ai/metrics` 和 [ai.md](ai.md#get-apiv1adminaikbstats) 的 `GET /api/v1/admin/ai/kb/stats`；没有配置任何模型时不判断这三项，未配置的能力也不判断 `ai_providers_down`。
 - MySQL 不可用时服务端无法记录告警和发通知；恢复后补记一条，实时发现依靠 Pacemaker 的切换和 imctl。
+- 实现说明（`server/internal/monitor` 的 `rules.go`、`alerts.go`）：im-server 每 30 秒采集完概览就判断一次，所以 im-worker 停着也能发现积压。
+  - Redis 里的锁有效期 90 秒；Redis 停着时不加锁，照常检查。
+  - “连续几次”记在内存里，im-server 重启后从头数；已经在告警的从表里读出来，接着算同一次。
+  - 某一项没采集到时不判断相关的规则，已经在告警的保持原样。outbox 的积压和死信只查 MySQL，RabbitMQ、Redis 停着时照常判断；这时 `search_lag` 只算还没投递的，超过 5 分钟照常告警。
+  - 同一个 `kind` + `subject` 在表里同时只有一行没恢复的（唯一键）；写表没等到结果的，下一轮先从表里重新读。
+  - 服务器证书剩 30 天时自动续期（每小时检查一次），所以 `https` 再晚 2 小时还没续上才告警。
+  - 没有配置 Elasticsearch 时不判断 `search_lag`、`search_not_green`。
+  - `audit_chain_broken` 看最近一次有结论的校验（通过，或查出了断裂）；没做成的不算，也不会让已有的告警恢复。
+  - 从没收到过集群状态的（没有装 imctl 的单机环境）不判断 `cluster_report` 和 `redundancy_lost`（待确认）。`cluster_report` 从最近一次收到上报算起，im-server 停过的从启动算起；这时不知道现在有没有冗余，`redundancy_lost` 保持原样。
+  - `backup_failed` 先看最近一次已结束的备份，不分类型；没有失败的，再看最近一次过了 2 小时的计划时间（取自上报的备份策略，只算开始上报以后的），那之后有任何一次开始并成功的备份就不告警，手动执行的也算（待确认）。
+  - AI 三项由 ai 模块接上。
 
 ### 通知
 
@@ -187,6 +206,8 @@
 - 由内置应用“系统通知”发送卡片消息（`kind` 为 `card`，见 [../messages.md](../messages.md)）到各系统管理员与“系统通知”的应用会话：标题如“磁盘 /data 已用 83%”，`status` 为告警的严重程度，按钮“查看”链接到后台概览页。
 - 同一告警（`kind` + `subject`）在恢复前不重复通知；严重程度从 `warn` 升到 `bad` 时再通知一次。
 - 每条告警同时出现在概览页的 `alerts` 和最近事件里。
+- 实现（`server/internal/monitor` 的 `notify.go`）：卡片的状态标签是“警告”“严重”“已恢复”；恢复时标题前加“已恢复：”，字段是开始时间和恢复时间。发送中途失败的，下一次检查接着发，已经收到的人不会重复收到。还没来得及通知就恢复了的，只发恢复这一次。
+- 按钮的地址是 `https://<主机名>/admin/#/overview`，主机名取服务器证书里的第一个，HTTPS 端口不是 443 时带上端口；没有启用 HTTPS 时（本机开发）不带按钮。
 - “系统通知”是本系统自带的应用，需在 [apps.md](apps.md) 里预留（不能删除、不能停用、不对外开放凭证）。
 
 ### 告警对象
@@ -223,9 +244,10 @@
 技术设计「关键取舍」：异步任务失败后按 10 秒、1 分钟、5 分钟、30 分钟重试，仍失败进入死信队列并告警。
 
 - 死信消费者（「即时通讯 · Redis 与异步任务框架」）把死信队列里的任务转存到 MySQL 的死信表 `dead_tasks`（见「数据存放」），后台从表里读，避免反复从 RabbitMQ 取。
-- 重新投递：把原任务（同一个任务 ID）发回原队列，重试次数清零；消费者按任务 ID 幂等，重复投递不会重复生效。
+- 重新投递：把原任务（同一个任务 ID）发回原队列，重试次数清零；消费者按任务 ID 幂等，重复投递不会重复生效。定时任务（`task.job`）的运行记录改回 `running` 时，一定会再运行一次。
 - 放弃：只标记，不再处理。已处理的死信记录保留 30 天。
-- 实现说明（「即时通讯 · Redis 与异步任务框架」）：死信消费者、重新投递和放弃的服务端函数在 `server/internal/task`（`dead.go`），下面三个接口仍是接口桩，由「保留期清理、后台任务与监控告警」接上。进死信时 `attempts` 为 5（1 次加 4 次重试）；任务内容不合法等不可重试的错误第一次就进死信（`attempts` 为 1）；同一条消息被取走 20 次都没处理完（消费者反复中途退出）时由 RabbitMQ 转进死信，`last_error` 说明这个原因。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」）：死信消费者、重新投递和放弃的服务端函数在 `server/internal/task`（`dead.go`），下面三个接口在 `server/internal/monitor`。进死信时 `attempts` 为 5（1 次加 4 次重试）；任务内容不合法等不可重试的错误第一次就进死信（`attempts` 为 1）；同一条消息被取走 20 次都没处理完（消费者反复中途退出）时由 RabbitMQ 转进死信，`last_error` 说明这个原因，`queue` 是工作队列，不是中间经过的延迟重试队列。`task.job` 进死信时，对应的运行记录改为 `failed`；重新投递时改回 `running`。
+- 某个队列建不了时（已有同名队列、参数不同），只有它的任务留在 outbox，每分钟再试一次，别的照常投递。
 
 ### 死信对象
 
@@ -255,7 +277,7 @@
 
 请求：`{"ids": [301, 302]}` 或 `{"queue": "im.search.index"}`（该队列全部待处理的），二选一；`ids` 最多 500 个。
 
-响应 200：`{"done": 2, "skipped": 0}`；不是 `pending` 的跳过。错误：`invalid_request`（两项都给或都没给）。
+响应 200：`{"done": 2, "skipped": 0}`；不是 `pending` 的、不存在的、原队列已经不用了的跳过。按队列处理时每 500 条一个事务，中途出错的已处理的部分有效，再点一次接着处理。错误：`invalid_request`（两项都给或都没给）。
 
 ### POST /api/v1/admin/dead-tasks/discard
 
@@ -267,13 +289,13 @@
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |
-| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`、`messages_deleted`、`files_deleted`、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted` |
+| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（AI 模块接上后才有）、`messages_cleared_before`、`files_cleared_before`（历次清理里最晚的截止时间）；没做完时另有 `unfinished` |
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |
 | `audit_verify` | 操作日志哈希链校验与每日锚定 | 每天 04:30 | `from_id`、`to_id`、`checked`，断裂时另有 `broken_at_id`、`broken_reason`（运行状态仍是 `succeeded`，断没断看这两项），见 [audit.md](audit.md#哈希链校验) |
 
-- 其他模块的定时任务（文件库回收站到期删除、未引用的上传清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
+- 其他模块的定时任务（文件库回收站到期删除、过期上传的清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
 - 时间都避开 01:00 的保留期清理和 02:00 的备份（技术设计「备份与恢复」）。
 - 实现说明（「即时通讯 · Redis 与异步任务框架」，`server/internal/task` 的 `job.go`、`scheduler.go`）：im-worker 里的调度器每 30 秒检查一次，抢到 Redis 锁的才投递；到点时写一条 `running` 的运行记录，同一事务里投递一个 `task.job` 任务（队列 `im.job`，一次只跑一个），im-worker 执行后写回结果。后台手动和 imctl 触发也是写运行记录再投递。运行记录多一列 `scheduled_for`（定时触发对应的日期），按 (kind, scheduled_for) 唯一，Redis 锁丢了也不会同一天投递两次。im-worker 停着（主备切换等）错过的定时，6 小时内恢复的补跑，超过的等下一天（待确认）。一次最长运行 6 小时；失败不重试，记为 `failed`，等下一次。
 
@@ -297,7 +319,7 @@
 
 ### GET /api/v1/admin/jobs/schedules
 
-响应 200：`{items: [{kind, label, schedule, enabled, next_run_at, last_run}]}`。`schedule` 是中文说明（如“每天 01:00”）；`enabled` 为 false 表示当前不运行（如保留期没开启）；`last_run` 是最近一次运行记录。
+响应 200：`{items: [{kind, label, schedule, enabled, next_run_at, last_run}]}`。`schedule` 是中文说明（如“每天 01:00”）；`enabled` 为 false 表示当前不运行（如保留期没开启）；`last_run` 是最近一次运行记录，含正在运行的。没有配置 Elasticsearch 时不列对账和重建。
 
 ## 保留期清理
 
@@ -305,15 +327,20 @@
 
 1. 每天 01:00，task 模块投递一个 `retention` 任务，由 im-worker 执行；消息和文件都没开启清理时不运行。
 2. 计算截止时间：运行时刻减去保留年数，取那一天的 0 点。例如 2027-01-11 运行、消息保留 3 年，`messages_before` 为 2024-01-11 00:00。
-3. 删除 `created_at` 早于 `messages_before` 的消息，每批 5000 行、每批一个事务；聊天文件记录随所在消息一起删除（[files.md](files.md)）。
+3. 删除 `created_at` 早于 `messages_before` 的消息，每批 5000 行、每批一个事务；聊天文件记录随所在消息一起删除（[files.md](files.md)），补传降级消息时另存的原始字节（`message_p2p`，里面有正文）也在同一事务里删。
 4. 删除上传时间早于 `files_before` 的聊天文件记录（消息里的文件：`purpose` 为 `chat`，以及开放接口上传后发进会话的 `open`，见 [files.md](files.md)），所在消息保留，访问文件返回 `file_gone`（`expired`）；其他用途的文件记录（文件库、公告附件、头像、表情）不动。
-5. 同步删除搜索索引里的文档；整月都已过期的月索引直接删除（技术设计「全文搜索」）。
+5. 同步删除搜索索引里的文档；整月都已过期的月索引直接删除（技术设计「全文搜索」）。放在两类都删完以后，最多用 30 分钟，Elasticsearch 不回应时不影响前两步，也不让后面的定时任务一直等。
 6. AI 公网留存记录按消息的保留期删除（技术设计「AI 助手」：公网请求和回答的留存“保留期同消息”，由 ai 模块提供删除方法）。
 7. 没有引用的 blob 由次日的 `blob_gc` 在宽限 24 小时后删除；同一份内容还被文件库等引用时 blob 不删。
 8. 写操作日志 `admin.retention.run`（`actor_role` 为 `system`），`detail` 同运行记录的 `stats`。
 9. 推送 `retention`（见下一节）给全部在线终端。
 
-- 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。
+- 中途失败：已删的不回滚，状态为 `partial` 或 `failed`，次日继续；任务按截止时间幂等，重复执行无害。没做完的几类记在 `stats` 的 `unfinished`（`messages`、`files`、`search`）里，这时也写操作日志；每批存进运行记录的 `stats` 也带着它，中途进了死信的，只有已经删完的一类算“清到了截止时间”。im-worker 中途停了、任务重新执行时接着数（数量每批都存进运行记录），运行记录和操作日志里是总数；`blob_gc` 也一样。
+- 01:00 以后保存过消息与文件设置的，当天那一次不清理（im-worker 停着时错过的会补跑，前面的任务也可能让它排队）：设置页上写的是“下一次清理”在第二天 01:00。正在清理时保存设置，剩下的不再删，第二天按新的设置来。
+- 文件记录按 `files_before` 删掉以后，在 `expired_files` 表里留下文件编号和所在的消息（不留文件名），打开时才能返回 `file_gone`；所在消息删除时一起删。
+- 搜索索引：消息和随消息删除的文件按时间范围删，上一次没删掉的这次一起删；清理中途停下或聊天文件没删完时，已经删掉的消息照样从索引里删；Elasticsearch 停着没删成、之后又关掉清理的，由每天 04:00 的对账删掉；按 `files_before` 删的文件在同一事务里安排任务（`search.forget_files`），Elasticsearch 停着时等它恢复。
+- 转发请求的结果（[convs.md](convs.md)，里面有转发的消息）过了 24 小时由每天 05:00 的清理删除，不等这个人下一次转发。
+- 只删数据库、索引和磁盘上的，备份里的随备份的保留份数过期。
 - 删除后任何接口都查不到；`sync.msgs` 翻到保留期截止处即停止（[convs.md](convs.md)）。
 - 降级补传的消息若时间点早于 `messages_before`，服务端不再写入，`sync.offline` 对这条返回 `rejected`、原因 `retention_expired`（[../offline.md](../offline.md#补传-syncoffline)）。
 
@@ -332,6 +359,7 @@
 ```
 
 - 推送时机：每次清理完成后推给全部在线终端；另外每次 WebSocket `auth` 成功后，若有任一类开启了清理，向这条连接推一次（离线的终端上线后也能删）。
+- 实现：清理在 im-worker 里做，im-server 每分钟看一次最近做完的那次，所以最多晚 1 分钟。截止时间是历次做完的清理里最晚的（保留期调长以后，新的截止时间会更早，而之前没上线的终端仍要删到原来那里），不按现在的设置另算；现在已经关掉清理的一类为 null，两类都是 null 时不推。
 - 终端收到后删除本地库里 `created_at` 早于 `messages_before` 的消息，以及本地缓存的、上传时间早于 `files_before` 的聊天文件和图片（文件库文件和公告附件的缓存不动）；为 null 的一类不动。重复收到无害。
 - Go 结构：`MonitorRetentionEvent`，kind 常量 `EventRetention`。
 
@@ -349,7 +377,8 @@
 | `reconcile_items` | object[] | 最近一次对账的逐索引结果：`index`、`mysql_count`、`es_count`、`missing`、`extra`、`action` |
 | `last_reindex` | object \| null | 最近一次重建（含正在进行的）的运行记录 |
 
-- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
+- 没有配置 Elasticsearch 时 `search.health` 是 `unavailable`，`indices` 为 `[]`。索引还没有统计数字时 `doc_count`、`bytes` 为 0。
+- 对账（「即时通讯 · 服务端搜索」）：每天按索引比较 MySQL 应有的记录数和索引里的文档数，缺的补写、多的删除，`action` 为 `repaired`；比库里最早一条消息还早的不管多少都先删掉（保留期清理留下的），计入 `extra` 和 `repaired`；撤回标记或文件正文没跟上的也按现在的内容补写，计入 `repaired`；只比 10 分钟以前的内容，并且先等建索引队列里的任务做完，还没轮到的不算缺失；等 20 分钟还没做完时这次不对账，记为 `partial`。差异不超过 100 条的总是照常补；超过 100 条并且超过 1% 时不自动重建，也不补写，只标 `reindex`，并在 `detail` 里提示在服务器上执行 `imctl search reindex`。
 - 重建只能在服务器上执行（`imctl search reindex`：建新索引、全量重建后切换别名），后台只显示进度；重建期间搜索仍用旧索引。写不进新索引的超过 1% 时不切换，记为 `failed`；不超过时照常切换，记为 `partial`。
 
 ## 集群
@@ -387,6 +416,7 @@
 | `version` | 安装的服务端版本 |
 
 - 原型的“解锁口令”输入框和“切换到 server-b”按钮不做：解锁和切换只在服务器上执行（`imctl unlock`、`imctl switchover`，技术设计「部署与运维」），网页只显示 `commands` 里的命令提示。
+- 实现（`server/internal/monitor` 的 `cluster.go`）：每次读的时候按最近一次上报计算；`stale` 按收到上报的时间算，不看 `collected_at`，两台服务器的时钟不一致也不受影响。过期时 `redundant`、`issues` 仍是最近一次上报的结果，页面要先看 `stale`。只上报一个节点时没有冗余，原因是“集群里只有一台服务器”。
 - `commands` 的内容由服务端固定生成，例如 `{"label": "查看集群状态", "command": "imctl status"}`、`{"label": "计划内主备切换", "command": "imctl switchover", "note": "服务中断约 1–2 分钟，客户端自动重连"}`、`{"label": "解锁重启后的服务器", "command": "imctl unlock"}`。
 
 ## 备份
@@ -417,10 +447,10 @@
 
 | 字段 | 说明 |
 | --- | --- |
-| `items` | 备份对象（不含 `log_tail`），按创建时间从新到旧 |
+| `items` | 备份对象（不含 `log_tail`），按开始时间从新到旧 |
 | `next_cursor` | 下一页 |
-| `policy` | 备份策略：`times`（如 `["02:00"]`）、`keep`（保留份数）、`target`（备份目标的说明）、`target_free_bytes`；imctl 还没上报过为 null |
-| `next_run_at` | 下一次自动备份时间 |
+| `policy` | 备份策略：`times`（如 `["02:00"]`）、`keep`（保留份数）、`target`（备份目标的说明）、`target_free_bytes`；取自最近一次集群状态，imctl 还没上报过为 null |
+| `next_run_at` | 下一次自动备份时间（按服务器本地时间算），imctl 还没上报过为 null |
 | `restore_guide` | 从备份恢复的步骤（Markdown），由服务端固定生成 |
 | `commands` | 运维命令提示 `{label, command, note}`，只读展示，格式同「集群」 |
 
@@ -443,6 +473,7 @@
 - **只走本机的 Unix 套接字**：im-server 额外监听 `/run/im/ops.sock`，该目录从宿主机挂载进容器；不开任何 TCP 端口，局域网里的机器无法访问。443 上访问 `/api/v1/ops/*` 返回 404。
 - **令牌**：`imctl install` 生成随机令牌，写入 `/data/keys/ops-token`（权限 0600，随 DRBD 跟着主节点走），以只读方式挂载给 im-server。请求带 `Authorization: Bearer <令牌>`；不对返回 401 `unauthorized`。
 - 令牌不写日志；换令牌用 `imctl` 重写文件后重启 im-server。
+- 实现（`server/internal/monitor` 的 `ops.go`）：环境变量 `IM_OPS_SOCKET` 设为套接字的路径，由 imctl install 写入；不设置时不监听（本机开发、Windows）。套接字文件的权限是 0600，上次留下的先删掉。令牌至少 32 个字符，首尾的空白不算。令牌文件没有或太短、监听不了时，im-server 照常启动，只写一条 ERROR 日志，运维接口不可用。
 - 本组接口不受频率限制，不写访问日志以外的日志（除下表注明的操作日志）。
 
 ### imctl 与服务端的配合
@@ -463,6 +494,8 @@
 | `components` | `[{name, status, required, latency_ms, msg}]`；`name` 为 `mysql`、`redis`、`rabbitmq`、`elasticsearch`、`data_disk`；`required` 为 true 的三项计入就绪 |
 | `checked_at` | 检查时间 |
 
+- 没有配置 Elasticsearch 时没有 `elasticsearch` 这一项，yellow 时是 `degraded`。`data_disk` 试着往数据目录里写一个文件，写不进去是 `down`，已用超过 90% 是 `degraded`。`msg` 不带连接地址和错误原文，原因到 im-server 的日志里看。
+
 ### GET /api/v1/ops/metrics
 
 响应 200：同 `GET /api/v1/admin/monitor/overview`。
@@ -481,7 +514,9 @@
 | `backup` | object | imctl 配置里的备份策略：`times`、`keep`、`target`、`target_free_bytes` |
 | `collected_at` | string | 采集时间 |
 
-响应 204。服务端保存最新一份（覆盖），计算 `redundant`、`issues`、`switchover_ready`；节点角色或状态变化时记一条最近事件（`source` 为 `cluster`）。
+响应 204。服务端保存最新一份（覆盖），计算 `redundant`、`issues`、`switchover_ready`；节点角色或状态变化时记一条最近事件（`source` 为 `cluster`），第一次上报不记。
+
+- 错误：`invalid_request`（400），`fields` 里是第一个不对的字段：`nodes` 要有 1–2 个、主机名不重复，`role`、`status` 只能取上面的值，`backup.times` 是 `HH:MM`，必须有 `reporter` 和 `collected_at`；主机名、地址、版本最多 64 个字，`drbd` 的状态最多 32 个，`backup.target` 最多 200 个。不对的上报不覆盖上一份。
 
 ```json
 {
@@ -504,17 +539,22 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `kind` | string | 是 | `scheduled`、`manual`、`pre_upgrade`、`pre_restore` |
-| `host` | string | 是 | 执行备份的主机名 |
+| `host` | string | 是 | 执行备份的主机名，最多 64 个字 |
+| `started_at` | string | 否 | 实际开始的时间，不带时是收到登记的时间；补发时要带，不能比现在晚 1 分钟以上 |
 
 响应 201：备份对象，`status` 为 `running`。错误：`invalid_request`（400，`kind` 不对或缺字段）。
 
+- 同一台主机、同一个 `started_at` 只有一条：没等到响应再登记一次，返回原来那条。imctl 登记时应当总是带上 `started_at`。
+- 登记新的一次时，更早开始、仍是 `running` 的改为 `failed`，`error` 是“没有收到结果，可能中途被打断”（待确认）。
+
 ### PATCH /api/v1/ops/backups/{backup_id}
 
-回写进度和结果，只改出现的字段：`status`（`running`、`succeeded`、`failed`）、`progress`、`phase`、`snapshot_id`、`added_bytes`、`total_bytes`、`verified`、`error`、`log_tail`（最后 100 行，覆盖旧值）。
+回写进度和结果，只改出现的字段：`status`（`running`、`succeeded`、`failed`）、`progress`、`phase`、`snapshot_id`、`added_bytes`、`total_bytes`、`verified`、`error`、`log_tail`（最后 100 行，覆盖旧值）、`finished_at`（实际结束的时间，和结束的 `status` 一起发；不带时是收到的时间）。
 
 响应 200：备份对象。
 
-- `status` 变为 `succeeded` 或 `failed` 后不能再改（409 `conflict`）。
+- `status` 变为 `succeeded` 或 `failed` 后不能再改（409 `conflict`）；补发时遇到 409，当作已经回写过。成功时 `progress` 改为 100，`error` 清空。`error` 超过 500 个字的截断，日志超过 100 行或 60 KB 的只留最后一段。
+- 错误：`invalid_request`（400）、`not_found`（404）。
 - 结束时写操作日志 `ops.backup`，记一条最近事件；失败时触发 `backup_failed` 告警。
 
 ### POST /api/v1/ops/events
@@ -528,10 +568,19 @@
 | `os_user` | string | 否 | 在服务器上执行命令的系统账号；自动事件（`failover`、`fencing`）不填 |
 | `at` | string | 是 | 发生时间（补发时用实际时间） |
 | `ok` | boolean | 是 | 是否成功 |
-| `summary` | string | 是 | 一句话，如“升级 1.0.3 → 1.0.4” |
-| `detail` | object | 否 | 补充信息：版本号、快照 ID、切换原因、清理到的日志 ID 等 |
+| `summary` | string | 是 | 一句话，如“升级 1.0.3 → 1.0.4”，最多 180 个字 |
+| `detail` | object | 否 | 补充信息：版本号、快照 ID、切换原因、清理到的日志 ID 等，JSON 不超过 4 KB |
 
-响应 204。写操作日志 `ops.<kind>`（`actor_role` 为 `ops`，`detail` 带 `host`、`os_user`、`ok`、`detail`），记一条最近事件。
+响应 204。写操作日志 `ops.<kind>`（`actor_role` 为 `ops`，`detail` 带 `host`、`os_user`、`ok`、`at`、`detail`），记一条最近事件。
+
+- 同一台主机、同一种操作、同一个 `at` 只记一次，补发时可以重复发。
+- `audit_prune` 只记最近事件：清理操作日志的那条日志由 imctl 用单独的账号自己写。
+- 失败的事件标为 `bad`；`failover`、`fencing` 成功了也标为 `warn`，说明刚出过故障。
+- 错误：`invalid_request`（400）。`at` 不能比现在晚 1 分钟以上。
+
+## 频率限制
+
+`/api/v1/admin/*` 的接口和 [admin.md](admin.md#频率限制) 的后台接口共用每人每分钟 120 次的限额，超过返回 429 `rate_limited` 和 `Retry-After`。`/healthz`、`/readyz` 和 `/api/v1/ops/*` 不受限制。
 
 ## 数据存放
 
@@ -541,11 +590,12 @@
 | --- | --- | --- | --- |
 | 死信 | MySQL 表 `dead_tasks` | id、queue、task\_kind、task\_id、payload（原任务，由任务保证不含正文）、summary、attempts、last\_error、first\_failed\_at、dead\_at、status、handled\_by、handled\_at | 已处理的 30 天 |
 | 定时任务运行记录 | MySQL 表 `job_runs` | id、kind、trigger、operator\_id（手动触发的人，可空）、scheduled\_for（定时触发对应的日期，其他为空）、status、started\_at、finished\_at、progress、summary、stats（JSON）、error | 180 天 |
-| 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度） | 180 天 |
+| 告警 | MySQL 表 `alerts` | id、kind、subject、tone、title、detail、status、fired\_at、last\_seen\_at、resolved\_at、notified\_tone（已通知到的严重程度）、nonce（算通知的消息 ID 用的随机串，不出现在接口里） | 180 天 |
 | 备份记录 | MySQL 表 `backups` | id、kind、status、host、created\_at、started\_at、finished\_at、progress、phase、snapshot\_id、added\_bytes、total\_bytes、verified、error、log\_tail | 不清理（每天一条，量很小） |
 | 集群状态 | MySQL 表 `cluster_status` | 只有一行：imctl 最近一次上报的内容（JSON）和收到时间 | 覆盖 |
 | 最近事件 | MySQL 表 `monitor_events` | id、at、source、tone、title、detail | 30 天 |
-| 在线人数样本 | Redis | 每 5 分钟一个样本 | 8 天，丢失只影响曲线 |
+| 过期的聊天文件 | MySQL 表 `expired_files` | id（原来的文件编号）、conv\_id、msg\_id、created\_at | 随所在消息删除 |
+| 在线人数样本 | Redis | 每 5 分钟采样，存每小时的峰值 | 8 天，丢失只影响曲线 |
 
 - 告警表、死信表、运行记录表的清理由 task 模块每天顺带执行，不写操作日志（只删运行数据）。实现：每天 05:00（服务器本地时间）后执行一次，每批 5000 行；task 模块自己的“已完成任务”表 `task_done`（消费者按任务 ID 去重用）保留 30 天（待确认），一起清理；告警表由「保留期清理、后台任务与监控告警」用 `Scheduler.AddCleanup` 登记。
 
