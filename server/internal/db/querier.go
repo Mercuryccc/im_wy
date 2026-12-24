@@ -20,6 +20,9 @@ type Querier interface {
 	AdminDepts(ctx context.Context, userID int64) ([]int64, error)
 	// 系统管理员管理空间：容量列表、调容量、删除整个空间（server/internal/space）。
 	AllSpaces(ctx context.Context) ([]Space, error)
+	// 应用（server/internal/open）。
+	// 给普通用户看的应用信息，不含可见范围、白名单、地址等配置。
+	AppProfiles(ctx context.Context, ids []int64) ([]AppProfilesRow, error)
 	// 校验哈希链时按 id 顺序分批读。
 	AuditLogBatch(ctx context.Context, arg AuditLogBatchParams) ([]AuditLog, error)
 	// 从新往旧读 id 及之前的，校验清理后剩下的。

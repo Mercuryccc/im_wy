@@ -41,6 +41,7 @@ import (
 	"im/server/internal/mq"
 	"im/server/internal/mysql"
 	"im/server/internal/notice"
+	"im/server/internal/open"
 	"im/server/internal/org"
 	"im/server/internal/ratelimit"
 	"im/server/internal/search"
@@ -239,6 +240,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 				return p.UserID, p.DeviceID
 			})
 		workbenchH := workbench.NewHandler(noticeSvc, authH.RequireLogin(false), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
+		openH := open.NewHandler(open.New(db), authH.RequireLogin(false))
 		caH := ca.NewHandler(caSvc, authH.RequireLogin(false), func(c *gin.Context) ca.Device {
 			p := auth.CurrentPrincipal(c)
 			return ca.Device{UserID: p.UserID, DeviceID: p.DeviceID, Platform: p.Platform, SessionID: p.SessionID}
@@ -260,7 +262,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			})
 		adminH.SetLimiter(rl)
 		modules = append(modules, ready.Register, adminH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
-			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register)
+			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register)
 	}
 	if cfg.WebDir == "" {
 		slog.Warn("没有设置 IM_WEB_DIR（网页目录），不提供聊天页和管理后台")

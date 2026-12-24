@@ -52,6 +52,42 @@ type AnnouncementRecipient struct {
 	AckedAt sql.NullTime
 }
 
+type App struct {
+	ID int64
+	// 凭证里的应用 ID
+	AppID       string
+	Name        string
+	Description string
+	// 对接方
+	Contact string
+	// 128×128 的 PNG
+	Icon sql.NullString
+	// 每换一次加 1，没有图标时为 0
+	IconVersion  int32
+	Scopes       json.RawMessage
+	VisibleScope json.RawMessage
+	// 可发消息的群
+	GroupIds     json.RawMessage
+	IpAllowlist  json.RawMessage
+	RedirectUris json.RawMessage
+	LogoutUrl    string
+	HomeUrl      string
+	// oidc、cas
+	SsoProtocol      string
+	OidcPublicClient bool
+	// active、disabled
+	Status             string
+	SecretEnc          []byte
+	SecretLast4        string
+	OldSecretEnc       sql.NullString
+	OldSecretExpiresAt sql.NullTime
+	CreatedBy          int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	DisabledAt         sql.NullTime
+	LastCalledAt       sql.NullTime
+}
+
 type AuditLog struct {
 	ID          int64
 	At          time.Time
