@@ -94,7 +94,7 @@
 
 登录。成功后用返回的访问令牌和设备 ID 建立 WebSocket 连接。
 
-请求：
+请求（`Content-Type` 必须是 `application/json`，不是时返回 `invalid_request`，`fields.content_type` 为 `must_be_json`：别的网站的页面发不出 JSON，防止跨站伪造登录）：
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |

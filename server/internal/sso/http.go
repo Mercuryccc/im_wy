@@ -33,8 +33,8 @@ func (h *Handler) Register(r *gin.Engine) {
 	for _, p := range []string{"/.well-known/openid-configuration", "/oauth2/jwks", "/oauth2/token", "/oauth2/userinfo"} {
 		x.OPTIONS(p, func(*gin.Context) {}) // 预检由 cors 回
 	}
-	r.GET("/oauth2/authorize", h.authorize)
-	r.POST("/oauth2/authorize", h.authorize)
+	r.GET("/oauth2/authorize", h.rl.ByIP(limitEntry), h.authorize)
+	r.POST("/oauth2/authorize", h.rl.ByIP(limitEntry), h.authorize)
 	r.GET("/sso/workbench", h.workbench)
 	r.GET("/api/v1/sso/requests/:req_id", h.requestInfo)
 	r.POST("/api/v1/sso/login", h.rl.ByIP(auth.LimitLogin), h.login) // 和登录聊天共用一个计数
