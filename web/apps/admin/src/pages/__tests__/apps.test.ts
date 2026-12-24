@@ -99,6 +99,7 @@ describe('修改应用', () => {
     expect(saving().disabled).toBe(true)
     await fill('部门和联系人', ' 信息技术部 张伟 ')
     await choose('可发消息的群', '监控', '监控告警群')
+    expect(sent('GET /admin/apps/group-options').at(-1)).toEqual({ q: '监控' })
     await fill('IP 白名单', '10.10.2.0/24，10.10.2.0/24\n10.10.3.7\n')
     await click('.panel button', '全部人员')
     await click('.panel button', '保存')

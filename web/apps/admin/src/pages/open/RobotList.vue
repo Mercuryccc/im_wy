@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 全部群的机器人（原型 AdminApps 的“群机器人”页签）：系统管理员只能停用和启用，添加和修改在群设置里。 */
-import type { Robot, RobotAdminItem } from '@im/protocol'
+import type { RobotAdminItem } from '@im/protocol'
 import { computed, onMounted, ref, watch } from 'vue'
 import { listRobots, switchRobot } from '../../api/open'
 import { AdminCard, AdminTable, CursorPagination, StatusTag, confirmDanger, failResult, okResult, useCursorPages, type ColumnDef } from '../../components/common'
@@ -21,17 +21,11 @@ const columns: ColumnDef[] = [
   { prop: 'status', label: '状态', width: 176, slot: true, tooltip: false },
   { prop: 'ops', label: '操作', width: 96, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
-/** 停用、启用过的机器人：换掉列表里原来的，留在这一页。 */
-const changed = ref(new Map<number, Robot>())
 const busy = ref(0)
-const { rows, page, hasNext, loading, failed, first, next, prev } = useCursorPages<RobotAdminItem>(async (cursor) => {
-  const res = await listRobots(cursor)
-  if (!cursor) changed.value.clear()
-  return res
-})
+const { rows, page, hasNext, loading, failed, first, next, prev, update } = useCursorPages<RobotAdminItem>(listRobots)
 onMounted(first)
 
-const shown = computed(() => rows.value.map((r) => ({ ...r, id: r.robot.id, robot: changed.value.get(r.robot.id) ?? r.robot })))
+const shown = computed(() => rows.value.map((r) => ({ ...r, id: r.robot.id })))
 const total = computed(() => (page.value > 1 || hasNext.value || loading.value || failed.value ? undefined : shown.value.length))
 const summary = computed(() => (total.value ? `${total.value} 个，${shown.value.filter((r) => isOn(r.robot)).length} 个启用` : ''))
 watch(total, (n) => emit('count', n))
@@ -41,7 +35,8 @@ async function toggle({ robot, conv }: RobotAdminItem): Promise<void> {
   if (!on && !(await confirmDanger(`停用“${conv.name}”里的“${robot.name}”？`, { title: '停用群机器人', detail: '立即停止推送，群主和群管理员不能自己启用；配置和推送地址保留，可以随时在这里启用。该操作会写入操作日志。', confirmText: '停用' }))) return
   busy.value = robot.id
   try {
-    changed.value.set(robot.id, await switchRobot(robot.id, on))
+    const now = await switchRobot(robot.id, on)
+    update((r) => (r.robot.id === now.id ? { ...r, robot: now } : r))
     okResult(on ? `已启用“${robot.name}”` : `已停用“${robot.name}”`)
   } catch (e) {
     failResult(e)
