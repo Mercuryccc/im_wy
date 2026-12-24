@@ -31,7 +31,7 @@ func (e *sessionEnv) api(t *testing.T, method, path, body, cookie, want string, 
 	t.Helper()
 	r := httptest.NewRequest(method, "/api/v1/sso/"+path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json; charset=utf-8")
-	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie})
+	r.AddCookie(&http.Cookie{Name: "im_sso", Value: cookie}) //nolint:gosec // 请求里带的 Cookie，没有这些属性
 	r.RemoteAddr = "10.10.3.21:40000"
 	w := httptest.NewRecorder()
 	e.h.ServeHTTP(w, r)

@@ -59,7 +59,7 @@ func (c client) exchange(t *testing.T, code, wantErr string, kv ...string) proto
 		f.Set("client_secret", c.secret)
 	}
 	for i := 0; i < len(kv); i += 2 {
-		f[kv[i]] = strings.Split(kv[i+1], "|")
+		f[kv[i]] = strings.Split(kv[i+1], "|") //nolint:gosec // 参数成对给出
 	}
 	r := httptest.NewRequest("POST", "/oauth2/token", strings.NewReader(f.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
