@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * 发布公告（原型 NoticeCompose）：左边标题、正文、附件，右边的设置见 ComposeSide.vue。
- * 原型右侧的“AI 起草”由 AI 写作助手的交付项接入。
+ * 最右边是“AI 起草”，见 ComposeAi.vue。
  */
-import { onBeforeUnmount, onMounted, ref, toRaw } from 'vue'
+import { onBeforeUnmount, onMounted, ref, shallowRef, toRaw } from 'vue'
 import { fileBadge, formatFileSize } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { fileTime } from '../files/rows'
+import { aiProblem, aiStatus } from '../im/ai'
 import { book } from '../im/session'
 import { resumeUpload } from '../im/transfers'
 import {
@@ -24,6 +25,8 @@ import {
   saveDraft,
   status,
 } from './compose'
+import type { Picked } from './body'
+import ComposeAi from './ComposeAi.vue'
 import ComposeSide from './ComposeSide.vue'
 import LibraryDialog from './LibraryDialog.vue'
 import NoticeEditor from './NoticeEditor.vue'
@@ -34,6 +37,11 @@ import { composeOptions } from './state'
 const problem = ref('')
 const dialog = ref<'' | 'library' | 'preview'>('')
 const input = ref<HTMLInputElement>()
+const editor = ref<InstanceType<typeof NoticeEditor>>()
+const picked = shallowRef<Picked>()
+const marked = ref(false)
+/** 窗口窄时“AI 起草”平时收起。 */
+const aiOpen = ref(false)
 
 /** 换了草稿就重建编辑框；存草稿后草稿 ID 变了，还是同一份内容，不重建。 */
 const ids = new WeakMap<object, number>()
@@ -88,6 +96,18 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
           class="svd num"
           role="status"
         >{{ dirty ? '有没保存的修改' : form.savedAt ? `草稿保存于 ${fileTime(form.savedAt)}` : '' }}</span>
+        <button
+          v-if="aiStatus || aiProblem('writing')"
+          type="button"
+          class="btn btn-ai ait"
+          :aria-expanded="aiOpen"
+          @click="aiOpen = !aiOpen"
+        >
+          <ImIcon
+            name="spark"
+            :size="16"
+          />AI 起草
+        </button>
         <button
           type="button"
           class="btn btn-g"
@@ -174,10 +194,22 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
           <div class="fld grow">
             <span class="fl">正文</span>
             <NoticeEditor
+              ref="editor"
               :key="editorKey(form)"
               v-model="form.body"
-              placeholder="在这里输入正文…"
+              :placeholder="aiStatus && !aiProblem('writing') ? '在右侧让 AI 起草，或直接在这里输入正文…' : '在这里输入正文…'"
+              @pick="picked = $event"
+              @marked="marked = $event"
             />
+            <p
+              v-if="marked"
+              class="aicap"
+            >
+              <ImIcon
+                name="spark"
+                :size="14"
+              />已插入 AI 起草内容（底色标出的部分），发布前请核对。
+            </p>
           </div>
           <div class="fld">
             <span class="fl">附件</span>
@@ -272,6 +304,16 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
       />
     </template>
   </main>
+  <ComposeAi
+    v-if="composeOptions && form"
+    :key="editorKey(form)"
+    :open="aiOpen"
+    :picked="picked"
+    :marked="marked"
+    :insert="(text) => editor?.insertDraft(text)"
+    :replace="(target, text) => editor?.replacePicked(target, text)"
+    @close="aiOpen = false"
+  />
 </template>
 
 <style scoped>
@@ -290,6 +332,18 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
   margin-right: 4px;
   font-size: 12px;
   color: var(--ink3);
+}
+.aicap {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--am-tx);
+}
+.ait {
+  display: none;
 }
 .nc {
   overflow: hidden;
@@ -375,9 +429,14 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
 .att small.tx-bad {
   color: var(--bad-tx);
 }
-@media (max-width: 1500px) {
+@media (max-width: 1700px) {
   .cg {
     grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+@media (max-width: 1500px) {
+  .ait {
+    display: inline-flex;
   }
 }
 </style>
