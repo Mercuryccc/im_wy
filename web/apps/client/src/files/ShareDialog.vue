@@ -70,6 +70,7 @@ async function load(): Promise<void> {
     const res = await im.spaces.shares(props.entry.space_id, props.entry.id)
     items.value = res.items.map((s) => ({ id: s.user.id, name: s.user.display_name, perm: s.perm }))
     before.value = snapshot.value
+    problem.value = ''
     status.value = 'ready'
   } catch (e) {
     status.value = 'failed'

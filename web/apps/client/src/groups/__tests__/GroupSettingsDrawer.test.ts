@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { Conv, ConvMember } from '@im/protocol'
 import { im } from '../../client'
+import { engine } from '../../im/session'
 import GroupSettingsDrawer from '../GroupSettingsDrawer.vue'
 import { member, nextFrame, track, useFakeLayout } from '../../test/support'
 
@@ -12,7 +13,7 @@ vi.mock('../../client', () => ({
     onStateChange: () => () => {},
     onRetry: () => () => {},
     onPush: () => () => {},
-    convs: { get: vi.fn(), members: vi.fn(), robots: vi.fn() },
+    convs: { get: vi.fn(), members: vi.fn(), robots: vi.fn(), settings: vi.fn() },
     apps: { lookup: vi.fn(), iconUrl: () => undefined },
   },
 }))
@@ -166,6 +167,24 @@ describe('群设置按角色显示入口', () => {
     // 消息免打扰、置顶是本人的设置，仍然可以改
     expect(wrapper.find('[aria-labelledby="gs-mute"]').exists()).toBe(true)
     expect(wrapper.find('[aria-labelledby="gs-pin"]').exists()).toBe(true)
+  })
+
+  it('抽屉开着时在别处改了免打扰、置顶：开关跟着变，点一次就能改回来，没保存的群公告还在', async () => {
+    const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [12, 'member']])
+    await settingsTab(wrapper)
+    const notice = wrapper.get<HTMLTextAreaElement>('textarea')
+    await notice.setValue('周五下午机房停电')
+    const mute = wrapper.get('[aria-labelledby="gs-mute"]')
+    const pin = wrapper.get('[aria-labelledby="gs-pin"]')
+    const state = () => [mute, pin].map((s) => s.attributes('aria-checked'))
+    expect(state()).toEqual(['false', 'false'])
+    engine.applyLocalConvSettings(3001, { pinned: true, muted: true, hidden_seq: 0 })
+    await vi.waitFor(() => expect(state()).toEqual(['true', 'true']))
+    vi.mocked(im.convs.settings).mockResolvedValue({ pinned: true, muted: false, hidden_seq: 0 })
+    await mute.trigger('click')
+    expect(im.convs.settings).toHaveBeenCalledWith(3001, { muted: false })
+    await vi.waitFor(() => expect(state()).toEqual(['false', 'true']))
+    expect(notice.element.value).toBe('周五下午机房停电')
   })
 
   it('已退出的群：不显示添加成员、移出、退群', async () => {
