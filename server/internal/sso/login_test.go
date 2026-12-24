@@ -118,6 +118,31 @@ func TestLogin(t *testing.T) {
 	}
 }
 
+// 接入系统用 id_token_hint 指定了人：换了别人登录时会话照样建立，但不签发授权码。
+func TestLoginHint(t *testing.T) {
+	e := newLoginEnv(t)
+	e.app(t, "test", false)
+	e.exec(t, "UPDATE apps SET visible_scope = '{\"all\":true}'")
+	mine, _, _ := e.open(t, login{userID: li, via: viaChat})
+	id := e.request(t, mine, "&id_token_hint="+hint(wang))
+	var info protocol.SSORequestInfo
+	if e.api(t, "GET", "requests/"+id, "", mine, "", &info); info.Status != "login_required" {
+		t.Errorf("登录请求 = %+v", info)
+	}
+	var got protocol.SSOLoginResponse
+	c := e.api(t, "POST", "login", loginBody(id, "IT0021", password), mine, "", &got)
+	if to, _ := url.Parse(got.RedirectURL); c == nil || !strings.HasPrefix(got.RedirectURL, callback+"&error=login_required") || to.Query().Get("state") != "s1" || to.Query().Get("code") != "" {
+		t.Errorf("换了别人 = %s", got.RedirectURL)
+	}
+	l := e.audits[len(e.audits)-1]
+	if l.Action != "sso.login" || l.Detail["result"] != "wrong_account" || !strings.HasSuffix(l.Summary, "不是接入系统指定的账号") || len(e.find(t, mine).apps) != 0 {
+		t.Errorf("操作日志 = %+v", l)
+	}
+	if e.api(t, "POST", "login", loginBody(e.request(t, mine, "&prompt=login&id_token_hint="+hint(li)), "IT0021", password), mine, "", &got); !strings.HasPrefix(got.RedirectURL, callback+"&code=") {
+		t.Errorf("就是这个人 = %s", got.RedirectURL)
+	}
+}
+
 func TestLoginRejected(t *testing.T) {
 	e := newLoginEnv(t)
 	app := e.app(t, "test", false)

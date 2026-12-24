@@ -512,6 +512,7 @@
 | `account_disabled` | 账号已停用 |
 | `out_of_scope` | 不在可登录范围 |
 | `app_unavailable` | 应用已停用 |
+| `wrong_account` | 不是接入系统指定的账号 |
 | `notify_retrying` | 通知失败，重试中 |
 | `notify_failed` | 通知失败 |
 | `ip_not_allowed`、`registration_pending`、`registration_rejected`、`password_change_required` | 统一登录页返回的同名错误码（[sso.md](../sso.md#操作日志)），文案同登录页 |

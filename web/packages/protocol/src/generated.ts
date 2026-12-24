@@ -12620,6 +12620,14 @@ export const SSOOAuthErrLoginRequired = "login_required"; // prompt=none 且没�
 /**
  * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
  */
+export const SSOOAuthErrRequestNotSupported = "request_not_supported"; // 带了 request 参数
+/**
+ * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
+ */
+export const SSOOAuthErrRequestURINotSupported = "request_uri_not_supported"; // 带了 request_uri 参数
+/**
+ * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
+ */
 export const SSOOAuthErrServerError = "server_error"; // 服务端内部错误
 /**
  * OAuth 2.0 / OIDC 的错误码（SSOOAuthError.Error，或跳回 redirect_uri 时的 error 参数）。
@@ -12697,6 +12705,10 @@ export const SSOResultOutOfScope = "out_of_scope"; // 不在可登录范围
  * 登录记录的结果（SSOLoginRecord.Result）。查询时的筛选值只用 success 和 failed。
  */
 export const SSOResultAppUnavailable = "app_unavailable"; // 应用已停用
+/**
+ * 登录记录的结果（SSOLoginRecord.Result）。查询时的筛选值只用 success 和 failed。
+ */
+export const SSOResultWrongAccount = "wrong_account"; // 密码对了，但不是接入系统用 id_token_hint 指定的账号
 /**
  * 登录记录的结果（SSOLoginRecord.Result）。查询时的筛选值只用 success 和 failed。
  */
@@ -12794,6 +12806,14 @@ export interface SSODiscovery {
    * BackchannelLogoutSessionSupported 为 true：退出令牌带 sid。
    */
   backchannel_logout_session_supported: boolean;
+  /**
+   * RequestParameterSupported 为 false：不支持 request 参数。
+   */
+  request_parameter_supported: boolean;
+  /**
+   * RequestURIParameterSupported 为 false：不支持 request_uri 参数（不写时按标准默认是支持）。
+   */
+  request_uri_parameter_supported: boolean;
 }
 /**
  * SSOJWKS 是 GET /oauth2/jwks 的响应：当前密钥和 24 小时内的旧密钥。
