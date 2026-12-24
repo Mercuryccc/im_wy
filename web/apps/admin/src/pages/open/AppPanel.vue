@@ -6,7 +6,7 @@
 import type { OpenApp } from '@im/protocol'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { changedByOthers, merge, type Merged } from '../../api/merge'
-import { getApp, switchApp, updateApp } from '../../api/open'
+import { getApp, rotateSecret, switchApp, updateApp } from '../../api/open'
 import { AdminCard, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { copyText } from '../../copy'
@@ -15,11 +15,12 @@ import type { DeptStore } from '../org/useDepts'
 import AppForm from './AppForm.vue'
 import AppIcon from './AppIcon.vue'
 import { isOn } from './apps'
+import IconField from './IconField.vue'
 import { FIELD_NAMES, bodyOf, draftOf, knownDepts, problems, saveErrors, tidy, type Draft, type Problems } from './draft'
 
 const props = defineProps<{ app: OpenApp; store: DeptStore }>()
 /** changed 带上改过的应用；stale 是列表旧了，要重新取。 */
-const emit = defineEmits<{ changed: [app: OpenApp]; stale: [] }>()
+const emit = defineEmits<{ changed: [app: OpenApp]; stale: []; secret: [app: OpenApp, value: string] }>()
 
 const busy = ref(false)
 const saving = ref(false)
@@ -29,7 +30,9 @@ const draft = ref(draftOf(props.app))
 const errors = ref<Problems>({})
 const compare = (latest: OpenApp): Merged<Draft> => merge(draftOf(base.value), tidy(draft.value), draftOf(latest))
 const dirty = computed(() => !!compare(base.value).patch)
-defineExpose({ dirty, saving })
+/** 正在换凭证：新的只在响应里出现一次，这时不能换到别的应用。 */
+const rotating = ref(false)
+defineExpose({ dirty, saving, rotating })
 
 /** 换成最新的：没改过的项跟着变，正在改的留着；两边都改了的用最新的并说明。 */
 function sync(latest: OpenApp): Merged<Draft> {
@@ -40,6 +43,24 @@ function sync(latest: OpenApp): Merged<Draft> {
   return merged
 }
 watch(() => props.app, sync)
+
+async function rotate(): Promise<void> {
+  const { id, name, old_secret_expires_at: old } = props.app
+  const detail = ['现在的 Secret 24 小时内还能用，之后失效。', ...(old ? [`上次换下来的旧 Secret 本来到 ${shortTime(old)} 失效，会立即失效：还在用它的系统马上就调不通。`] : [])]
+  if (!(await confirmDanger(`为“${name}”生成新的 Secret？`, { title: '轮换凭证', detail, confirmText: '轮换凭证' }))) return
+  rotating.value = true
+  try {
+    const { app_secret: value, old_secret_expires_at } = await rotateSecret(id)
+    const app = { ...props.app, secret_last4: value.slice(-4), old_secret_expires_at }
+    emit('secret', app, value)
+    emit('changed', app)
+  } catch (e) {
+    failResult(e)
+    emit('stale')
+  } finally {
+    rotating.value = false
+  }
+}
 
 async function save(): Promise<void> {
   errors.value = problems(draft.value)
@@ -120,7 +141,17 @@ async function toggle(): Promise<void> {
         <dt>Secret</dt>
         <dd>
           <code>••••••••••••{{ app.secret_last4 }}</code>
-          <slot name="secret" />
+          <el-button
+            size="small"
+            :loading="rotating"
+            :disabled="saving"
+            @click="rotate"
+          >
+            <MenuIcon
+              name="refresh"
+              :size="14"
+            />轮换凭证
+          </el-button>
         </dd>
       </dl>
       <p
@@ -140,7 +171,14 @@ async function toggle(): Promise<void> {
       :store="store"
       :errors="errors"
       :known="knownDepts(base)"
-    />
+    >
+      <template #basic>
+        <IconField
+          :app="app"
+          @changed="(icon_url) => emit('changed', { ...app, icon_url })"
+        />
+      </template>
+    </AppForm>
     <template #foot>
       <el-button
         :type="isOn(app) ? 'danger' : 'default'"
