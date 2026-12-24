@@ -211,6 +211,17 @@ func (q *Queries) ListApps(ctx context.Context, arg ListAppsParams) ([]ListAppsR
 	return items, nil
 }
 
+const lockApp = `-- name: LockApp :one
+SELECT id FROM apps WHERE id = ? FOR UPDATE
+`
+
+// 改应用之前锁住这一行。
+func (q *Queries) LockApp(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lockApp, id)
+	err := row.Scan(&id)
+	return id, err
+}
+
 const openGroups = `-- name: OpenGroups :many
 SELECT c.id, c.name, c.dept_id, EXISTS (SELECT 1 FROM conversation_members m WHERE m.conv_id = c.id AND m.status = 'active') AS live
 FROM conversations c WHERE c.type = 'group' AND c.id IN (/*SLICE:ids*/?)
@@ -260,4 +271,94 @@ func (q *Queries) OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow,
 		return nil, err
 	}
 	return items, nil
+}
+
+const rotateAppSecret = `-- name: RotateAppSecret :exec
+UPDATE apps SET old_secret_enc = secret_enc, old_secret_expires_at = ?, secret_enc = ?,
+                secret_last4 = ?, updated_at = ?
+WHERE id = ?
+`
+
+type RotateAppSecretParams struct {
+	OldExpiresAt sql.NullTime
+	SecretEnc    []byte
+	SecretLast4  string
+	UpdatedAt    time.Time
+	ID           int64
+}
+
+// 现在的凭证成为旧凭证，只留一个：更早的旧凭证随之失效。
+func (q *Queries) RotateAppSecret(ctx context.Context, arg RotateAppSecretParams) error {
+	_, err := q.db.ExecContext(ctx, rotateAppSecret,
+		arg.OldExpiresAt,
+		arg.SecretEnc,
+		arg.SecretLast4,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const setAppStatus = `-- name: SetAppStatus :exec
+UPDATE apps SET status = ?, disabled_at = ?, updated_at = ? WHERE id = ?
+`
+
+type SetAppStatusParams struct {
+	Status     string
+	DisabledAt sql.NullTime
+	UpdatedAt  time.Time
+	ID         int64
+}
+
+func (q *Queries) SetAppStatus(ctx context.Context, arg SetAppStatusParams) error {
+	_, err := q.db.ExecContext(ctx, setAppStatus,
+		arg.Status,
+		arg.DisabledAt,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const updateApp = `-- name: UpdateApp :exec
+UPDATE apps SET name = ?, description = ?, contact = ?, scopes = ?, visible_scope = ?, group_ids = ?, ip_allowlist = ?, redirect_uris = ?, logout_url = ?,
+                home_url = ?, sso_protocol = ?, oidc_public_client = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateAppParams struct {
+	Name             string
+	Description      string
+	Contact          string
+	Scopes           json.RawMessage
+	VisibleScope     json.RawMessage
+	GroupIds         json.RawMessage
+	IpAllowlist      json.RawMessage
+	RedirectUris     json.RawMessage
+	LogoutUrl        string
+	HomeUrl          string
+	SsoProtocol      string
+	OidcPublicClient bool
+	UpdatedAt        time.Time
+	ID               int64
+}
+
+func (q *Queries) UpdateApp(ctx context.Context, arg UpdateAppParams) error {
+	_, err := q.db.ExecContext(ctx, updateApp,
+		arg.Name,
+		arg.Description,
+		arg.Contact,
+		arg.Scopes,
+		arg.VisibleScope,
+		arg.GroupIds,
+		arg.IpAllowlist,
+		arg.RedirectUris,
+		arg.LogoutUrl,
+		arg.HomeUrl,
+		arg.SsoProtocol,
+		arg.OidcPublicClient,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	return err
 }

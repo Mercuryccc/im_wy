@@ -329,6 +329,8 @@ type Querier interface {
 	ListVisibilityRules(ctx context.Context) ([]ListVisibilityRulesRow, error)
 	// 这些目录项里的文件，不含回收站里的。
 	LiveFileEntries(ctx context.Context, ids []int64) ([]SpaceEntry, error)
+	// 改应用之前锁住这一行。
+	LockApp(ctx context.Context, id int64) (int64, error)
 	LockBackup(ctx context.Context, id int64) (Backup, error)
 	LockClusterStatus(ctx context.Context) (json.RawMessage, error)
 	// 锁住会话行到事务结束：改群资料和成员时先拿它，和分配序号用的是同一把锁。
@@ -507,6 +509,8 @@ type Querier interface {
 	RevokeSession(ctx context.Context, arg RevokeSessionParams) error
 	// 吊销账号全部还能用的证书，含现在没有登录的终端的；device_id 不为空时只吊销这一个终端的。
 	RevokeUserCerts(ctx context.Context, arg RevokeUserCertsParams) (int64, error)
+	// 现在的凭证成为旧凭证，只留一个：更早的旧凭证随之失效。
+	RotateAppSecret(ctx context.Context, arg RotateAppSecretParams) error
 	RotateSession(ctx context.Context, arg RotateSessionParams) error
 	// 这种定时任务正在运行（含排队等着运行）的最近一次。
 	RunningJob(ctx context.Context, kind string) (int64, error)
@@ -526,6 +530,7 @@ type Querier interface {
 	// sender_id 在这个单聊里发过消息。
 	SentInConv(ctx context.Context, arg SentInConvParams) (bool, error)
 	SetAlertNotified(ctx context.Context, arg SetAlertNotifiedParams) error
+	SetAppStatus(ctx context.Context, arg SetAppStatusParams) error
 	SetDepartmentPath(ctx context.Context, arg SetDepartmentPathParams) error
 	SetDepartmentSort(ctx context.Context, arg SetDepartmentSortParams) error
 	SetDeviceCert(ctx context.Context, arg SetDeviceCertParams) error
@@ -630,6 +635,7 @@ type Querier interface {
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error
+	UpdateApp(ctx context.Context, arg UpdateAppParams) error
 	UpdateDepartment(ctx context.Context, arg UpdateDepartmentParams) error
 	// 只改给了值的字段。
 	UpdateGroupInfo(ctx context.Context, arg UpdateGroupInfoParams) error

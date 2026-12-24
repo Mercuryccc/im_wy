@@ -2,13 +2,12 @@ package admin
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"reflect"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
@@ -57,7 +56,7 @@ func (s *Service) SetLoginSettings(ctx context.Context, a *Actor, v *protocol.Ad
 		return err
 	}
 	s.record(ctx, a, entry{action: "admin.settings.update", target: "settings:login", label: "登录限制与密码策略",
-		summary: "修改登录限制与密码策略", detail: map[string]any{"changes": diff(old, *v)}})
+		summary: "修改登录限制与密码策略", detail: map[string]any{"changes": audit.Changes(old, *v)}})
 	return nil
 }
 
@@ -71,7 +70,7 @@ func (s *Service) SetMessageSettings(ctx context.Context, a *Actor, v *protocol.
 		return err
 	}
 	s.record(ctx, a, entry{action: "admin.settings.update", target: "settings:messages", label: "消息与文件设置",
-		summary: "修改消息与文件设置", detail: map[string]any{"changes": diff(old, *v)}})
+		summary: "修改消息与文件设置", detail: map[string]any{"changes": audit.Changes(old, *v)}})
 	return nil
 }
 
@@ -122,38 +121,4 @@ func (s *Service) RetentionPreview(ctx context.Context, q protocol.AdminRetentio
 		resp.FilesBefore, resp.FileCount, resp.FileBytes = &before, n.Files, n.Bytes
 	}
 	return resp, nil
-}
-
-// diff 是日志里的 changes：{字段: [旧值, 新值]}，只列有变化的；嵌套对象的字段写成“a.b”。
-func diff(before, after any) map[string]any {
-	a, b := flatten("", before, map[string]any{}), flatten("", after, map[string]any{})
-	out := map[string]any{}
-	for k, v := range b {
-		if !reflect.DeepEqual(a[k], v) {
-			out[k] = []any{a[k], v}
-		}
-	}
-	for k, v := range a {
-		if _, ok := b[k]; !ok {
-			out[k] = []any{v, nil}
-		}
-	}
-	return out
-}
-
-// flatten 把 v 的 JSON 字段展开进 out。
-func flatten(prefix string, v any, out map[string]any) map[string]any {
-	m, ok := v.(map[string]any)
-	if !ok {
-		raw, _ := json.Marshal(v) // 都是协议结构，不会出错
-		_ = json.Unmarshal(raw, &m)
-	}
-	for k, x := range m {
-		if sub, ok := x.(map[string]any); ok {
-			flatten(prefix+k+".", sub, out)
-		} else {
-			out[prefix+k] = x
-		}
-	}
-	return out
 }

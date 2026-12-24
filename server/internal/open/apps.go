@@ -27,6 +27,8 @@ func hasServer(scopes []string) bool {
 	return slices.ContainsFunc(serverScopes, func(s string) bool { return slices.Contains(scopes, s) })
 }
 
+var errNoApp = fail(http.StatusNotFound, protocol.CodeNotFound, "应用不存在", nil)
+
 // Apps 返回全部登记过的应用，新的在前。
 func (s *Service) Apps(ctx context.Context) (*protocol.OpenAppListResponse, error) {
 	list, err := s.apps(ctx, 0)
@@ -46,7 +48,7 @@ func (s *Service) App(ctx context.Context, id int64) (*protocol.OpenApp, error) 
 		return nil, err
 	}
 	if id <= 0 || len(list) == 0 {
-		return nil, fail(http.StatusNotFound, protocol.CodeNotFound, "应用不存在", nil)
+		return nil, errNoApp
 	}
 	return &list[0], s.addNames(ctx, list)
 }

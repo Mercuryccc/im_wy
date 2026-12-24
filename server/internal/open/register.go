@@ -3,13 +3,16 @@ package open
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
+	"im/server/internal/audit"
 	"im/server/internal/auth"
 	"im/server/internal/db"
 	"im/server/internal/mysql"
@@ -17,6 +20,9 @@ import (
 )
 
 // 应用的登记和修改（docs/api/http/apps.md「系统管理员：应用」）。
+
+// oldSecretTTL 是轮换后旧凭证还能用多久。
+const oldSecretTTL = 24 * time.Hour
 
 // Create 登记应用，返回只显示这一次的凭证。
 func (s *Service) Create(ctx context.Context, who Actor, req protocol.OpenAppCreateRequest) (*protocol.OpenAppCreateResponse, error) {
@@ -39,7 +45,7 @@ func (s *Service) Create(ctx context.Context, who Actor, req protocol.OpenAppCre
 	secret := newSecret()
 	id, err := s.q.InsertApp(ctx, db.InsertAppParams{AppID: req.AppID, Name: req.Name, Description: req.Desc, Contact: req.Contact, Scopes: c.scopes, VisibleScope: c.visible,
 		GroupIds: c.groups, IpAllowlist: c.ips, RedirectUris: c.redirects, LogoutUrl: req.LogoutURL, HomeUrl: req.HomeURL, SsoProtocol: req.SSOProtocol,
-		OidcPublicClient: req.OIDCPublicClient, SecretEnc: s.seal(req.AppID, secret), SecretLast4: secret[len(secret)-4:], CreatedBy: who.UserID, CreatedAt: s.now()})
+		OidcPublicClient: req.OIDCPublicClient, SecretEnc: s.seal(req.AppID, secret), SecretLast4: last4(secret), CreatedBy: who.UserID, CreatedAt: s.now()})
 	if err != nil {
 		return nil, duplicate(err)
 	}
@@ -49,6 +55,125 @@ func (s *Service) Create(ctx context.Context, who Actor, req protocol.OpenAppCre
 		return nil, err
 	}
 	return &protocol.OpenAppCreateResponse{App: *a, AppSecret: secret}, nil
+}
+
+// Update 修改应用，只改请求里出现的字段；什么都没变时不写操作日志。
+func (s *Service) Update(ctx context.Context, who Actor, id int64, req protocol.OpenAppUpdateRequest) (*protocol.OpenApp, error) {
+	return s.change(ctx, who, id, func(t *Service, a *protocol.OpenApp) (*entry, error) {
+		old := settingsOf(a)
+		v := old
+		set(&v.Name, req.Name)
+		set(&v.Desc, req.Desc)
+		set(&v.Contact, req.Contact)
+		set(&v.Scopes, req.Scopes)
+		set(&v.GroupIDs, req.GroupIDs)
+		set(&v.IPAllowlist, req.IPAllowlist)
+		set(&v.RedirectURIs, req.RedirectURIs)
+		set(&v.LogoutURL, req.LogoutURL)
+		set(&v.HomeURL, req.HomeURL)
+		set(&v.SSOProtocol, req.SSOProtocol)
+		set(&v.OIDCPublicClient, req.OIDCPublicClient)
+		if req.VisibleScope != nil {
+			v.VisibleScope = req.VisibleScope
+		}
+		if err := t.check(ctx, &v, old, map[string]string{}); err != nil {
+			return nil, err
+		}
+		changes := audit.Changes(old, v)
+		if len(changes) == 0 {
+			return nil, nil
+		}
+		c, err := columnsOf(v)
+		if err != nil {
+			return nil, err
+		}
+		err = t.q.UpdateApp(ctx, db.UpdateAppParams{Name: v.Name, Description: v.Desc, Contact: v.Contact, Scopes: c.scopes, VisibleScope: c.visible, GroupIds: c.groups,
+			IpAllowlist: c.ips, RedirectUris: c.redirects, LogoutUrl: v.LogoutURL, HomeUrl: v.HomeURL, SsoProtocol: v.SSOProtocol, OidcPublicClient: v.OIDCPublicClient,
+			UpdatedAt: s.now(), ID: id})
+		return &entry{"open.app.update", "修改应用 " + v.Name, map[string]any{"changes": changes}}, duplicate(err)
+	})
+}
+
+// settingsOf 是 a 里能改的设置。
+func settingsOf(a *protocol.OpenApp) protocol.OpenAppCreateRequest {
+	vs := a.VisibleScope
+	return protocol.OpenAppCreateRequest{AppID: a.AppID, Name: a.Name, Desc: a.Desc, Contact: a.Contact, Scopes: a.Scopes, VisibleScope: &vs, GroupIDs: a.GroupIDs,
+		IPAllowlist: a.IPAllowlist, RedirectURIs: a.RedirectURIs, LogoutURL: a.LogoutURL, HomeURL: a.HomeURL, SSOProtocol: a.SSOProtocol, OIDCPublicClient: a.OIDCPublicClient}
+}
+
+func set[T any](dst, v *T) {
+	if v != nil {
+		*dst = *v
+	}
+}
+
+// SetEnabled 停用或重新启用应用；已经是这个状态时什么也不做。停用后配置和凭证都保留。
+func (s *Service) SetEnabled(ctx context.Context, who Actor, id int64, on bool) (*protocol.OpenApp, error) {
+	return s.change(ctx, who, id, func(t *Service, a *protocol.OpenApp) (*entry, error) {
+		now := s.now()
+		p := db.SetAppStatusParams{Status: protocol.OpenAppStatusActive, UpdatedAt: now, ID: id}
+		log := entry{"open.app.enable", "启用应用 " + a.Name, nil}
+		if !on {
+			p.Status, p.DisabledAt = protocol.OpenAppStatusDisabled, sql.NullTime{Time: now, Valid: true}
+			log = entry{"open.app.disable", "停用应用 " + a.Name, nil}
+		}
+		if a.Status == p.Status {
+			return nil, nil
+		}
+		return &log, t.q.SetAppStatus(ctx, p)
+	})
+}
+
+// Rotate 换一个新凭证，现在的 24 小时内仍能用；更早的旧凭证立即失效，只留一个。
+func (s *Service) Rotate(ctx context.Context, who Actor, id int64) (*protocol.OpenAppRotateSecretResponse, error) {
+	resp := protocol.OpenAppRotateSecretResponse{AppSecret: newSecret()}
+	_, err := s.change(ctx, who, id, func(t *Service, a *protocol.OpenApp) (*entry, error) {
+		now := s.now()
+		resp.OldSecretExpiresAt = now.Add(oldSecretTTL)
+		return &entry{"open.app.secret_rotate", "轮换应用 " + a.Name + " 的凭证", map[string]any{"old_secret_expires_at": resp.OldSecretExpiresAt}},
+			t.q.RotateAppSecret(ctx, db.RotateAppSecretParams{OldExpiresAt: sql.NullTime{Time: resp.OldSecretExpiresAt, Valid: true}, SecretEnc: s.seal(a.AppID, resp.AppSecret),
+				SecretLast4: last4(resp.AppSecret), UpdatedAt: now, ID: id})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// entry 是改应用时要写的操作日志。
+type entry struct {
+	action, summary string
+	detail          map[string]any
+}
+
+// change 在一个事务里锁住应用再执行 fn，fn 里用 t 读写；提交后写 fn 返回的操作日志（没有改动时返回 nil），返回改过的应用。
+func (s *Service) change(ctx context.Context, who Actor, id int64, fn func(t *Service, a *protocol.OpenApp) (*entry, error)) (*protocol.OpenApp, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("开始事务：%w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	t := &Service{Config: s.Config, q: s.q.WithTx(tx)}
+	if _, err := t.q.LockApp(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		return nil, errNoApp
+	} else if err != nil {
+		return nil, err
+	}
+	list, err := t.apps(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	log, err := fn(t, &list[0])
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("提交事务：%w", err)
+	}
+	if log != nil {
+		s.record(context.WithoutCancel(ctx), who, log.action, id, list[0].Name, log.summary, log.detail)
+	}
+	return s.App(ctx, id)
 }
 
 // columns 是存成 JSON 的几列。
@@ -87,6 +212,8 @@ func newSecret() string {
 	_, _ = rand.Read(b)
 	return "sk_" + base64.RawURLEncoding.EncodeToString(b)
 }
+
+func last4(secret string) string { return secret[len(secret)-4:] }
 
 // seal 用主密钥加密应用的凭证；绑定应用 ID，换到别的应用下解不开。
 func (s *Service) seal(appID, secret string) []byte {

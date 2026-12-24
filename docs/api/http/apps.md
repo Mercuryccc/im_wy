@@ -1,6 +1,6 @@
 # 应用、群机器人与统一认证管理（/api/v1/admin/apps、/api/v1/admin/robots、/api/v1/admin/sso、/api/v1/convs/{conv_id}/robots、/api/v1/apps）
 
-**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET /api/v1/admin/apps/{id}` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
+**状态**：`GET /api/v1/apps/lookup`（群机器人还没有，`robots` 是空数组）、`GET`/`POST /api/v1/admin/apps`、`GET`/`PATCH /api/v1/admin/apps/{id}`、`POST /api/v1/admin/apps/{id}/disable`、`/enable`、`/rotate-secret` 已实现（`server/internal/open`），其余是接口桩；全部接口已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「开放平台与统一认证 · 应用、凭证与开放接口」「开放平台与统一认证 · 群机器人」「开放平台与统一认证 · CAS、单点退出与签名密钥」；使用方 A 的「开放平台与统一认证 · 后台“应用与机器人”“统一认证”页面」，C 的「开放平台与统一认证 · 统一登录页与群机器人界面」「开放平台与统一认证 · 应用消息与卡片显示」，B 的「开放平台与统一认证 · 应用消息与卡片显示」。
 
 - 依据：技术设计「开放平台与第三方对接」（应用与凭证、群机器人、统一认证、工作台应用入口、安全与审计）「数据模型」（apps、app\_tokens、robots、sso\_sessions）「权限」，需求「开放平台与第三方对接」「安全 · 第三方接入」「管理后台规则」，原型 AdminApps、AdminDirSync、GroupSettings、AppMessages。
 - 第三方调用的接口见 [open.md](../open.md)，Webhook 见 [hooks.md](../hooks.md)，OIDC、CAS 和统一登录页见 [sso.md](../sso.md)。
@@ -211,7 +211,7 @@
 
 - 改权限范围、可见范围、可发消息的群、IP 白名单立即生效：已签发的令牌不变，但下一次调用按新设置校验。
 - 去掉 `sso:login` 或缩小可见范围，不影响员工已在接入系统里的登录，只影响之后的登录。
-- 操作日志记录改了哪些字段、改前和改后的值。
+- 操作日志记录改了哪些字段、改前和改后的值（`detail.changes`，格式同 [admin.md](admin.md) 的系统设置）；和原来一样时什么也不改，也不写日志。
 
 错误：同登记，另有 `not_found`（404）。
 
@@ -228,7 +228,7 @@
 
 ### POST /api/v1/admin/apps/{id}/enable
 
-重新启用。请求体无；响应 200：应用对象。之前签发的令牌不恢复，需要重新换令牌。
+重新启用。请求体无；响应 200：应用对象。已经是启用（或停用）状态时再调一次，按成功返回，不写操作日志。之前签发的令牌不恢复，需要重新换令牌。
 
 ### POST /api/v1/admin/apps/{id}/rotate-secret
 

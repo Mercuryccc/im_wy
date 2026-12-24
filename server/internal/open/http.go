@@ -47,6 +47,22 @@ func (h *Handler) Register(r *gin.Engine) {
 		return h.svc.Create(c.Request.Context(), a, req)
 	}))
 	g.GET("/:id", h.handle(http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.App(c.Request.Context(), pathID(c)) }))
+	g.PATCH("/:id", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		var req protocol.OpenAppUpdateRequest
+		if err := bindJSON(c, &req); err != nil {
+			return nil, err
+		}
+		return h.svc.Update(c.Request.Context(), a, pathID(c), req)
+	}))
+	g.POST("/:id/disable", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.SetEnabled(c.Request.Context(), a, pathID(c), false)
+	}))
+	g.POST("/:id/enable", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.SetEnabled(c.Request.Context(), a, pathID(c), true)
+	}))
+	g.POST("/:id/rotate-secret", h.handle(http.StatusOK, func(c *gin.Context, a Actor) (any, error) {
+		return h.svc.Rotate(c.Request.Context(), a, pathID(c))
+	}))
 }
 
 // handle 调用 fn，写出结果或错误。

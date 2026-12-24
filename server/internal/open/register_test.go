@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"im/server/internal/file"
 	"im/server/internal/protocol"
 )
 
@@ -80,5 +82,99 @@ func TestCreateAppInvalid(t *testing.T) {
 		if fields, _ := json.Marshal(got.Err.Details["fields"]); string(fields) != want {
 			t.Errorf("%.120s\n  得到 %s\n  应为 %s", body, fields, want)
 		}
+	}
+}
+
+func TestUpdateApp(t *testing.T) {
+	e := newEnv(t)
+	e.call(t, "POST", "", inspect, 201, nil)
+	e.call(t, "POST", "", `{"name":"上传","scopes":["file:upload"],"ip_allowlist":["10.0.0.1"]}`, 201, nil)
+	e.audits, e.now = nil, t0.Add(time.Hour)
+	var a protocol.OpenApp
+	e.call(t, "PATCH", "/1001", `{"name":"巡检","visible_scope":{"dept_ids":[3],"user_ids":[9]},"contact":""}`, 200, &a)
+	if a.Name != "巡检" || a.Desc != "机房巡检" || a.Contact != "" || len(*a.VisibleScope.Users) != 1 || !a.UpdatedAt.Equal(e.now) || !a.CreatedAt.Equal(t0) || a.GroupIDs[0] != alarm {
+		t.Errorf("改后 = %+v", a)
+	}
+	if len(e.audits) != 1 || e.audits[0].Action != "open.app.update" {
+		t.Fatalf("操作日志 = %+v", e.audits)
+	}
+	if raw, _ := json.Marshal(e.audits[0].Detail); string(raw) != `{"changes":{"contact":["信息技术部",null],"name":["巡检脚本","巡检"],"visible_scope.user_ids":[[],[9]]}}` {
+		t.Errorf("改前改后 = %s", raw)
+	}
+	e.now = t0.Add(2 * time.Hour)
+	if e.call(t, "PATCH", "/1001", `{"name":"巡检"}`, 200, &a); !a.UpdatedAt.Equal(t0.Add(time.Hour)) || len(e.audits) != 1 {
+		t.Errorf("没有变化时不改时间、不写日志：%v，%d 条", a.UpdatedAt, len(e.audits))
+	}
+
+	// 选过的部门删除、群解散以后，改别的设置照常；新选的仍要检查。
+	e.exec(t, "UPDATE conversation_members SET status = 'dissolved' WHERE conv_id = ?", alarm)
+	e.call(t, "PATCH", "/1001", `{"desc":"改说明","group_ids":[1031]}`, 200, nil)
+	for body, want := range map[string]string{
+		`{"group_ids":[1031,1032]}`:              `"group_ids":"not_found"`,
+		`{"scopes":["contact:read"]}`:            `"group_ids":"not_allowed"`,
+		`{"ip_allowlist":[]}`:                    `"ip_allowlist":"required"`,
+		`{"scopes":["msg:send","sso:login"]}`:    `"redirect_uris":"required","sso_protocol":"required"`,
+		`{"visible_scope":{"dept_ids":[3,999]}}`: `"visible_scope.dept_ids":"not_found"`,
+	} {
+		if got := e.call(t, "PATCH", "/1001", body, 400, nil); !strings.Contains(got, want) {
+			t.Errorf("%s = %s", body, got)
+		}
+	}
+	e.call(t, "PATCH", "/1001", `{"name":"上传"}`, 409, nil)
+	e.call(t, "PATCH", "/2", `{"name":"x"}`, 404, nil)
+	e.call(t, "PATCH", "/1001", `{"scopes":["contact:read"],"group_ids":[]}`, 200, &a)
+	if a.Scopes[0] != "contact:read" || a.GroupIDs == nil || len(a.GroupIDs) != 0 {
+		t.Errorf("换权限 = %+v", a)
+	}
+}
+
+func TestDisableAndRotate(t *testing.T) {
+	e := newEnv(t)
+	var got protocol.OpenAppCreateResponse
+	e.call(t, "POST", "", inspect, 201, &got)
+	e.audits, e.now = nil, t0.Add(time.Hour)
+	var a protocol.OpenApp
+	for range 2 { // 再停用一次什么也不做
+		e.call(t, "POST", "/1001/disable", "", 200, &a)
+		e.now = e.now.Add(time.Hour)
+	}
+	if a.Status != "disabled" || a.DisabledAt == nil || !a.DisabledAt.Equal(t0.Add(time.Hour)) || a.SecretLast4 != got.App.SecretLast4 {
+		t.Errorf("停用后 = %+v", a)
+	}
+	if e.call(t, "POST", "/1001/enable", "", 200, &a); a.Status != "active" || a.DisabledAt != nil {
+		t.Errorf("启用后 = %+v", a)
+	}
+	secrets := []string{got.AppSecret}
+	for i := range 2 {
+		var r protocol.OpenAppRotateSecretResponse
+		if e.call(t, "POST", "/1001/rotate-secret", "", 200, &r); !r.OldSecretExpiresAt.Equal(e.now.Add(24*time.Hour)) || r.AppSecret == secrets[i] {
+			t.Errorf("轮换 = %+v", r)
+		}
+		secrets = append(secrets, r.AppSecret)
+	}
+	var now, old []byte
+	if err := e.conn.QueryRow("SELECT secret_enc, old_secret_enc FROM apps WHERE id = 1001").Scan(&now, &old); err != nil {
+		t.Fatal(err)
+	}
+	for i, enc := range [][]byte{now, old} { // 只留一个旧的
+		if plain, err := e.svc.Sealer.(*file.KEK).Open("app_secret:"+got.App.AppID, enc); err != nil || string(plain) != secrets[2-i] {
+			t.Errorf("第 %d 个凭证 = %q %v", i, plain, err)
+		}
+	}
+	if e.call(t, "GET", "/1001", "", 200, &a); a.SecretLast4 != secrets[2][42:] || a.OldSecretExpiresAt == nil {
+		t.Errorf("轮换后 = %+v", a)
+	}
+	var actions []string
+	for _, l := range e.audits {
+		actions = append(actions, strings.TrimPrefix(l.Action, "open.app."))
+		if raw, _ := json.Marshal(l); strings.Contains(string(raw), "sk_") {
+			t.Errorf("日志里有凭证：%s", raw)
+		}
+	}
+	if fmt.Sprint(actions) != "[disable enable secret_rotate secret_rotate]" {
+		t.Errorf("操作日志 = %v", actions)
+	}
+	for _, p := range []string{"disable", "enable", "rotate-secret"} {
+		e.call(t, "POST", "/999/"+p, "", 404, nil)
 	}
 }
