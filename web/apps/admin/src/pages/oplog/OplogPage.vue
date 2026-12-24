@@ -9,6 +9,7 @@ import { AdminCard, AdminPage, AdminTable, CursorPagination, NoteBar, failResult
 import { dayTime } from '../../format'
 import { useWide } from '../../useWide'
 import PersonCell from '../org/PersonCell.vue'
+import ChainCard from './ChainCard.vue'
 import LogDetail from './LogDetail.vue'
 import LogFilter from './LogFilter.vue'
 import { NOT_PEOPLE, ROLES, blank, byActor, byTarget, filtered, onlyRecent, toQuery, type LogFilter as Filter } from './logs'
@@ -56,11 +57,12 @@ const iconOf = (r: AuditLogEntry): (typeof NOT_PEOPLE)[keyof typeof NOT_PEOPLE] 
 <template>
   <AdminPage
     title="操作日志"
-    desc="按账号、操作和时间查询谁在什么时候做过什么。"
+    desc="按账号、操作和时间查询谁在什么时候做过什么，核对日志有没有被改动过。"
   >
     <NoteBar>
       操作日志只能追加，不能修改或删除：管理员的全部修改、查看个人信息的操作和自动任务都记录在这里，不含消息正文和文件内容。你的每一次查询也会记一条。
     </NoteBar>
+    <ChainCard />
     <LogFilter
       v-model="filter"
       :loading="loading"
