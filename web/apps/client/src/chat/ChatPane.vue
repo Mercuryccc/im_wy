@@ -20,7 +20,7 @@ import {
 import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
 import SummaryCard from '../ai/SummaryCard.vue'
 import { stopTask } from '../ai/chats'
-import { closeSummary, isStarting, summarize, summaryOf } from '../ai/summary'
+import { closeSummary, hasUnread, isStarting, summarize, summaryOf } from '../ai/summary'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
 import ImFace from '../components/ImFace.vue'
@@ -51,7 +51,6 @@ import {
   activeReads,
   avatarOf,
   book,
-  convEntries,
   locateMessage,
   meId,
   names,
@@ -140,8 +139,7 @@ const groupAi = computed(() =>
 
 /** 会话总结：看过的都算已读了，所以没有未读时换成“总结今天”。文件传输助手里没什么可总结的，从会话列表里仍能发起。 */
 const canSummarize = computed(() => !serverDown.value && !!aiStatus.value && !!caps.value?.active && conv.value?.type !== 'self')
-// 未读数照会话列表：conv 是打开时取的详情，读过以后不会变
-const summaryRange = computed(() => (convEntries.value.find((e) => e.conv.id === convId.value)?.unread ? 'unread' : 'today'))
+const summaryRange = computed(() => (hasUnread(convId.value) ? 'unread' : 'today'))
 const summary = computed(() => summaryOf(convId.value))
 
 function forwardSummary(): void {
@@ -715,7 +713,7 @@ function openTransferConv(id: number): void {
           v-if="summary"
           :vm="summary"
           @stop="stopTask(summary.taskId)"
-          @retry="summarize(convId, summary.range)"
+          @retry="summary.retry && summarize(convId, summary.retry.range)"
           @forward="forwardSummary"
           @close="closeSummary(convId)"
         />
