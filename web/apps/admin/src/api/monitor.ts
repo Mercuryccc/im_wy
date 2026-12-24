@@ -1,6 +1,6 @@
 /** 运行概览、告警、死信、集群和备份的接口（docs/api/http/monitor.md），只有系统管理员能调。读接口不写操作日志，可以定时刷新。 */
 import type {
-  MonitorAlertRuleListResponse, MonitorDeadTaskActionRequest, MonitorDeadTaskActionResponse, MonitorDeadTaskListRequest, MonitorDeadTaskListResponse,
+  MonitorAlertRuleListResponse, MonitorCluster, MonitorDeadTaskActionRequest, MonitorDeadTaskActionResponse, MonitorDeadTaskListRequest, MonitorDeadTaskListResponse,
   MonitorEvent, MonitorEventListResponse, MonitorOnlineHistoryResponse, MonitorOnlinePoint, MonitorOverview,
 } from '@im/protocol'
 import { rest } from './http'
@@ -17,3 +17,6 @@ export const getAlertRules = (): Promise<MonitorAlertRuleListResponse> => rest.g
 export const listDead = (query: MonitorDeadTaskListRequest): Promise<MonitorDeadTaskListResponse> => rest.get('/admin/dead-tasks', query)
 export const requeueDead = (body: MonitorDeadTaskActionRequest): Promise<MonitorDeadTaskActionResponse> => rest.post('/admin/dead-tasks/requeue', body)
 export const discardDead = (body: MonitorDeadTaskActionRequest): Promise<MonitorDeadTaskActionResponse> => rest.post('/admin/dead-tasks/discard', body)
+
+/** 主机上的 imctl 每分钟上报一次。 */
+export const getCluster = (): Promise<MonitorCluster> => rest.get('/admin/cluster')
