@@ -334,6 +334,41 @@ func TestOfficeQueue(t *testing.T) {
 	}
 }
 
+// 给知识库补排抽取：各种文件各走各的，同一内容只排一次；转换不了的说没排上。
+func TestQueueText(t *testing.T) {
+	e := newOfficeEnv(t)
+	conv := e.svc.office
+	for _, c := range []struct {
+		name      string
+		size      int64
+		noOffice  bool
+		has, want bool
+		task      string
+	}{
+		{"a.PDF", 1, false, true, true, "file.extract_text"},
+		{"b.md", 1, false, true, true, "file.extract_text"},
+		{"c.docx", officeMaxBytes, false, true, true, "file.preview"},
+		{"d.docx", officeMaxBytes + 1, false, true, false, ""},
+		{"e.docx", 1, true, true, false, ""},
+		{"f.zip", 1, false, false, true, ""},
+	} {
+		if e.svc.office = conv; c.noOffice {
+			e.svc.office = nil
+		}
+		id := e.blobOf(t, e.file(t, 1, "chat", e.conv, []byte(c.name)))
+		e.exec(t, "DELETE FROM outbox")
+		for range 2 {
+			if got, err := e.svc.QueueText(context.Background(), id, c.name, c.size); err != nil || got != c.want || HasText(c.name) != c.has {
+				t.Errorf("%s = %v，%v", c.name, got, err)
+			}
+		}
+		var tasks string
+		if err := e.conn.QueryRow("SELECT COALESCE(GROUP_CONCAT(kind), '') FROM outbox").Scan(&tasks); err != nil || tasks != c.task {
+			t.Errorf("%s 排的任务 = %q，%v", c.name, tasks, err)
+		}
+	}
+}
+
 // 要找的名字正好分在两次写入里也找得到。
 func TestFinder(t *testing.T) {
 	for cut := range len(lockedName) + 1 {

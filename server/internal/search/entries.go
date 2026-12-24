@@ -76,50 +76,61 @@ func (s *Indexer) loadEntries(ctx context.Context, b *batch) error {
 
 // addEntries 把这些目录项里的文件加给第 i 个任务；已经彻底删除的加一条删除。
 func (s *Indexer) addEntries(ctx context.Context, b *batch, i int, ids []int64, texts *textCache) error {
+	gone, err := s.eachFile(ctx, ids, func(r db.EntriesToIndexRow) error { b.add(i, entryDocument(r, texts)); return nil })
+	for _, id := range gone {
+		b.add(i, document{family: files, id: entryKey(id), version: deleteVersion})
+	}
+	return err
+}
+
+// eachFile 把这些目录项里的文件（含目录下各级的）逐个交给 each，返回已经彻底删除的目录项。
+func (s *Indexer) eachFile(ctx context.Context, ids []int64, each func(db.EntriesToIndexRow) error) (gone []int64, err error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	rows, err := s.q.EntriesToIndex(ctx, ids)
 	if err != nil {
-		return fmt.Errorf("读要建索引的目录项：%w", err)
+		return nil, fmt.Errorf("读要建索引的目录项：%w", err)
 	}
 	found := map[int64]bool{}
 	for _, r := range rows {
 		found[r.ID] = true
 		if !r.IsDir {
-			b.add(i, entryDocument(r, texts))
+			if err := each(r); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		under := space.ChildPath(r.Path, r.ID) + "%"
 		if err := pages(func(after int64) ([]db.EntriesToIndexRow, error) {
 			got, err := s.q.EntriesUnder(ctx, db.EntriesUnderParams{SpaceID: r.SpaceID, Under: under, AfterID: after, Limit: filePage})
 			return entryRows(got), err
-		}, func(f db.EntriesToIndexRow) { b.add(i, entryDocument(f, texts)) }); err != nil {
-			return err
+		}, each); err != nil {
+			return nil, err
 		}
 	}
-	for _, id := range ids {
-		if !found[id] {
-			b.add(i, document{family: files, id: entryKey(id), version: deleteVersion})
-		}
-	}
-	return nil
+	return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return found[id] }), nil
 }
 
-// entriesOfBlob 把当前版本是 blob 的文件加给第 i 个任务。
-func (s *Indexer) entriesOfBlob(ctx context.Context, b *batch, i int, blob []byte, texts *textCache) error {
+// entriesOfBlob 把文件库里当前版本是 blob 的文件逐个交给 each。
+func (s *Indexer) entriesOfBlob(ctx context.Context, blob []byte, each func(db.EntriesToIndexRow) error) error {
 	return pages(func(after int64) ([]db.EntriesToIndexRow, error) {
 		got, err := s.q.EntriesByBlob(ctx, db.EntriesByBlobParams{BlobID: blob, AfterID: after, Limit: filePage})
 		return entryRows(got), err
-	}, func(f db.EntriesToIndexRow) { b.add(i, entryDocument(f, texts)) })
+	}, each)
 }
 
 // pages 按 ID 一页一页取完，逐条交给 each。
-func pages(next func(after int64) ([]db.EntriesToIndexRow, error), each func(db.EntriesToIndexRow)) error {
+func pages(next func(after int64) ([]db.EntriesToIndexRow, error), each func(db.EntriesToIndexRow) error) error {
 	for after := int64(0); ; {
 		rows, err := next(after)
 		if err != nil {
 			return fmt.Errorf("读要建索引的目录项：%w", err)
 		}
 		for _, r := range rows {
-			each(r)
+			if err := each(r); err != nil {
+				return err
+			}
 			after = r.ID
 		}
 		if len(rows) < filePage {
@@ -152,9 +163,7 @@ func entryDocument(r db.EntriesToIndexRow, texts *textCache) document {
 		"at": r.UpdatedAt.UnixMilli(), "recalled": r.TrashID.Valid, "name": clean(r.Name),
 	}}
 	if r.TextID.Valid {
-		d.text = func() (string, error) {
-			return texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
-		}
+		d.load = texts.field(r.TextID.String, r.TextDek.String, r.TextSize.Int64)
 	}
 	return d
 }

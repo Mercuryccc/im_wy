@@ -181,6 +181,22 @@ func (s *Service) noText(ctx context.Context, q *db.Queries, id BlobID, cause er
 	return err
 }
 
+// HasText 报告这个名称的文件能不能抽出文字：PDF、Office 文件、纯文本。
+func HasText(name string) bool {
+	ext := Ext(name)
+	return ext == "pdf" || officeExts[ext] || textExts[ext]
+}
+
+// QueueText 给还没安排过正文抽取的 blob 补排（先转换再抽取的 Office 文件是补排转换），返回排上了没有。
+func (s *Service) QueueText(ctx context.Context, blob BlobID, name string, size int64) (bool, error) {
+	if officeExts[Ext(name)] && (s.office == nil || size > officeMaxBytes) {
+		return false, nil
+	}
+	return true, s.inTxWith(ctx, func(tx *sql.Tx, _ *db.Queries) error {
+		return errors.Join(s.queueText(ctx, tx, blob, name), s.queueOffice(ctx, tx, blob, name))
+	})
+}
+
 // ReadText 读抽取好的正文：id、wrapped、size 是 text_blob_id 指向的 blob 的。
 func (s *Service) ReadText(id BlobID, wrapped []byte, size int64) (string, error) {
 	b, err := s.readBlob(id, wrapped, size, size)

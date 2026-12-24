@@ -146,7 +146,10 @@ func TestFileTaskPayload(t *testing.T) {
 	}
 }
 
-type fakeTexts struct{ reads int }
+type fakeTexts struct {
+	Texts
+	reads int
+}
 
 func (f *fakeTexts) ReadText(file.BlobID, []byte, int64) (string, error) {
 	f.reads++
@@ -159,7 +162,7 @@ func (f *fakeTexts) ReadText(file.BlobID, []byte, int64) (string, error) {
 func TestTextCache(t *testing.T) {
 	c := &textCache{texts: &fakeTexts{}}
 	for range 3 {
-		if got, err := c.get(file.BlobID{1}, nil, 1); err != nil || got != "正文\n第二页\n" {
+		if got, err := c.get(file.BlobID{1}, nil, 1); err != nil || got != "正文\f第二页\f" {
 			t.Fatalf("正文 = %q，%v", got, err)
 		}
 	}

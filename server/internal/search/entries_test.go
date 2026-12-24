@@ -99,9 +99,9 @@ func TestEntryDocuments(t *testing.T) {
 			if d.body == nil {
 				s = d.id + " 删除"
 			}
-			if d.text != nil {
-				text, err := d.text()
-				s += fmt.Sprint(" ", text, err)
+			if d.load != nil {
+				more, _, err := d.load()
+				s += fmt.Sprint(" ", more["text"], err)
 			}
 			out = append(out, s)
 		}

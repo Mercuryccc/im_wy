@@ -10,6 +10,26 @@ import (
 	"time"
 )
 
+type AiIndexJob struct {
+	// space_entries.id
+	EntryID int64
+	SpaceID int64
+	// files.id，建索引的那个版本
+	FileID int64
+	// 按哪个修订号、有没有正文算出来的，晚到的旧状态不会盖掉新的
+	Version int64
+	// pending、done、failed、skipped
+	Status string
+	// unsupported、encrypted、no_text
+	SkipReason string
+	Chunks     int32
+	Error      string
+	// 最近一次变成 pending 的时间
+	QueuedAt time.Time
+	// 状态最后变化的时间
+	UpdatedAt time.Time
+}
+
 type AiProvider struct {
 	ID   int64
 	Name string
