@@ -127,7 +127,7 @@ func (s *Service) AddSticker(ctx context.Context, userID, fileID int64) (_ *prot
 	return nil, false, errors.New("file: 刚加入的收藏表情不见了") // 同时被另一个终端删了
 }
 
-// imageSize 从图片开头的 1 MB 里读出宽高；读不出来时按格式不对处理。
+// imageSize 从图片开头的 1 MB 里读出宽高，JPEG 按 EXIF 方向转正（和缩略图、显示的方向一致）；读不出来时按格式不对处理。
 func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 	r, err := s.disk.OpenBlob(BlobID(f.BlobID), f.DekWrapped, f.Size)
 	if err != nil {
@@ -141,9 +141,13 @@ func (s *Service) imageSize(f db.GetFileRow) (int, int, error) {
 	if w, h, ok := webpSize(buf.Bytes()); ok {
 		return w, h, nil
 	}
+	turned := orientation(buf.Bytes()) >= 5
 	cfg, _, err := image.DecodeConfig(&buf)
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return 0, 0, invalid("file_id", "not_image")
+	}
+	if turned {
+		return cfg.Height, cfg.Width, nil
 	}
 	return cfg.Width, cfg.Height, nil
 }

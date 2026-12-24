@@ -57,7 +57,7 @@ func (s *Service) check(ctx context.Context, v *protocol.OpenAppCreateRequest, o
 	switch {
 	case !ok:
 		fields["ip_allowlist"] = "invalid"
-	case len(ips) > ipMax:
+	case len(v.IPAllowlist) > ipMax: // 按填的条数，和文档一致
 		fields["ip_allowlist"] = "too_many"
 	case len(ips) == 0 && hasServer(v.Scopes):
 		fields["ip_allowlist"] = "required"

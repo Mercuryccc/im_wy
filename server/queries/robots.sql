@@ -44,8 +44,7 @@ LIMIT ?;
 -- 给普通用户看的机器人信息，含已删除的；只有 user_id 所在或曾经在的群里的。
 SELECT r.id, r.conv_id, r.name, r.description, r.format, r.disabled_at, r.deleted_at
 FROM robots r JOIN conversation_members m ON m.conv_id = r.conv_id AND m.user_id = sqlc.arg(user_id)
-WHERE r.id IN (sqlc.slice(ids))
-ORDER BY r.id;
+WHERE r.id IN (sqlc.slice(ids));
 
 -- name: RobotNames :many
 -- 含已删除的，转发它以前发的消息时用。

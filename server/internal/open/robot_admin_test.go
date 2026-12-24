@@ -83,11 +83,11 @@ func TestRobotLookup(t *testing.T) {
 	get := func(user int64) []protocol.RobotProfile {
 		t.Helper()
 		var resp protocol.OpenLookupResponse
-		e.as(t, user, "GET", "/apps/lookup?robot_ids=1&robot_ids=2&robot_ids=3&robot_ids=4&robot_ids=99", "", 200, &resp)
+		e.as(t, user, "GET", "/apps/lookup?robot_ids=3&robot_ids=1&robot_ids=4&robot_ids=2&robot_ids=99", "", 200, &resp)
 		return resp.Robots
 	}
-	want := []protocol.RobotProfile{{ID: 1, ConvID: alarm, Name: "告警机器人", Desc: "巡检脚本", Format: "wecom", Status: "active"},
-		{ID: 2, ConvID: alarm, Name: "构建通知", Format: "native", Status: "disabled"}, {ID: 3, ConvID: alarm, Name: "删掉的", Format: "native", Status: "deleted"}}
+	want := []protocol.RobotProfile{{ID: 3, ConvID: alarm, Name: "删掉的", Format: "native", Status: "deleted"}, // 按传入的顺序
+		{ID: 1, ConvID: alarm, Name: "告警机器人", Desc: "巡检脚本", Format: "wecom", Status: "active"}, {ID: 2, ConvID: alarm, Name: "构建通知", Format: "native", Status: "disabled"}}
 	if got := get(li); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("群成员 = %+v", got)
 	}

@@ -3,6 +3,7 @@ package file
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	"io"
@@ -53,6 +54,13 @@ func TestAppFile(t *testing.T) {
 	}
 	if got, err := e.svc.UseApp(ctx, 1001, a.ID, true, "content.file.id"); err != nil || got.Ref != a || got.Width != 40 || got.Height != 30 {
 		t.Errorf("引用 = %+v %v", got, err)
+	}
+	turned, err := e.saveApp(t, 1001, "竖拍.jpg", bytes.NewReader(withExif(encodeImage(t, image.NewGray(image.Rect(0, 0, 40, 30)), "jpeg"), 6, binary.BigEndian)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.UseApp(ctx, 1001, turned.ID, true, ""); err != nil || got.Width != 30 || got.Height != 40 {
+		t.Errorf("竖拍的宽高 = %+v %v", got, err)
 	}
 	wantCode(t, errOf(e.svc.UseApp(ctx, 1002, a.ID, false, "")), protocol.CodeNotFound) // 别的应用上传的
 	wantCode(t, errOf(e.svc.UseApp(ctx, 1001, 999, false, "")), protocol.CodeNotFound)

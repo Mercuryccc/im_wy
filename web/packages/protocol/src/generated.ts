@@ -9659,6 +9659,10 @@ export const OpenCallEventToken = "token"; // 换访问令牌
 /**
  * 调用记录的事件（OpenCallRecord.Event）。
  */
+export const OpenCallEventSend = "send"; // 发消息，还没读到发给谁就被拒绝了
+/**
+ * 调用记录的事件（OpenCallRecord.Event）。
+ */
 export const OpenCallEventSendUser = "send_user"; // 发消息给个人
 /**
  * 调用记录的事件（OpenCallRecord.Event）。

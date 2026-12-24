@@ -39,7 +39,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	r.GET("/api/v1/apps/lookup", h.requireLogin, h.handle(http.StatusOK, h.lookup))
 	r.GET("/api/v1/apps/:id/icon", h.icon) // 不用登录：统一登录页在登录前就要显示
 	h.openAPI(r, http.MethodPost, "/auth/token", "", "open.token.issue", protocol.OpenCallEventToken, "换访问令牌", h.svc.issueToken)
-	h.openAPI(r, http.MethodPost, "/messages", protocol.OpenScopeMsgSend, "open.message.send", protocol.OpenCallEventSendUser, "发消息给个人", h.svc.send)
+	h.openAPI(r, http.MethodPost, "/messages", protocol.OpenScopeMsgSend, "open.message.send", protocol.OpenCallEventSend, "发消息", h.svc.send)
 	h.openAPI(r, http.MethodPost, "/messages/:id/recall", protocol.OpenScopeMsgSend, "open.message.recall", protocol.OpenCallEventRecall, "撤回消息", h.svc.recall)
 	h.openAPI(r, http.MethodPut, "/cards/:id", protocol.OpenScopeMsgSend, "open.card.update", protocol.OpenCallEventCardUpdate, "更新卡片", h.svc.updateCard)
 	for path, api := range map[string]struct {

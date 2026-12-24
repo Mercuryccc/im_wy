@@ -136,6 +136,9 @@ func TestDeniedLimited(t *testing.T) {
 		if want := map[string]int{"open.denied 1001:10.10.2.15": openPerSec + 10}; len(e.audits) != 2 || !maps.Equal(e.hits, want) {
 			t.Errorf("%s：写了 %d 条日志，计数 %v", code, len(e.audits), e.hits)
 		}
+		if l := e.audits[0]; l.Detail["event"] != "send" || !strings.HasPrefix(l.Summary, "发消息 · ") { // 还不知道发给谁
+			t.Errorf("%s 的日志 = %+v", code, l)
+		}
 	}
 }
 
