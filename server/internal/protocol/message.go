@@ -230,7 +230,7 @@ type ChatRecordItem struct {
 	Content json.RawMessage `json:"content" tstype:"unknown"`
 	// SentAt 是原消息的发送时间（HLC 的时间部分；在线消息与 created_at 相同）。
 	SentAt time.Time `json:"sent_at"`
-	// AI 是原消息的 AI 字段（AI 回答），保留出处；没有时不出现。
+	// AI 是原消息的 AI 字段（AI 回答），保留出处，forwarded 为 true、去掉 reply_to；没有时不出现。
 	AI *AIMessageMeta `json:"ai,omitempty"`
 }
 

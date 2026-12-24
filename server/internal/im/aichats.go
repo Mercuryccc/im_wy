@@ -28,6 +28,8 @@ type Assistant interface {
 	AskInGroup(q *Message, asker Member)
 	// StopChat 停下这个人在这个对话里没结束的任务，已经生成的不写进对话；都停下以后才返回。
 	StopChat(ctx context.Context, userID, convID int64)
+	// Summary 返回这个人的一份已经结束的会话总结：文字和它的 AI 标识。
+	Summary(ctx context.Context, userID int64, taskID string) (string, *protocol.AIMessageMeta, error)
 }
 
 const (

@@ -1382,9 +1382,7 @@ func (s *Server) convForwardOne(target *conv, sender int64, m protocol.Message) 
 			content = mustJSON(protocol.MarkdownContent{Text: t.Text})
 		}
 		kind = protocol.MsgKindMarkdown
-		a := *m.AI
-		a.Forwarded, a.ReplyTo = true, nil
-		ai = &a
+		ai = convForwardAI(m.AI)
 	}
 	nm := s.newMsg(target, sender, kind, content)
 	nm.AI = ai
@@ -1392,12 +1390,22 @@ func (s *Server) convForwardOne(target *conv, sender int64, m protocol.Message) 
 	return nm
 }
 
+// convForwardAI 是转发出去的内容带的 AI 标识。
+func convForwardAI(a *protocol.AIMessageMeta) *protocol.AIMessageMeta {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Forwarded, c.ReplyTo = true, nil
+	return &c
+}
+
 // convForwardMerged 把消息合并成一条聊天记录写入目标会话。调用方持有 mu。
 func (s *Server) convForwardMerged(target, src *conv, u *user, msgs []protocol.Message) protocol.Message {
 	items := make([]protocol.ChatRecordItem, 0, len(msgs))
 	for _, m := range msgs {
 		it := protocol.ChatRecordItem{SenderKind: m.SenderKind, SenderName: s.convSenderName(m), Kind: m.Kind,
-			SentAt: convHLCTime(m.HLC), AI: m.AI}
+			SentAt: convHLCTime(m.HLC), AI: convForwardAI(m.AI)}
 		if m.Kind == protocol.MsgKindChatRecord { // 嵌套的聊天记录只保留标题
 			var cr protocol.ChatRecordContent
 			_ = json.Unmarshal(m.Content, &cr)

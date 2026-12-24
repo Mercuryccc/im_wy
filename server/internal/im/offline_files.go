@@ -79,7 +79,7 @@ func (s *Service) offlineUse(ctx context.Context, submitter, convID int64, kind 
 // mismatch 把文件模块的业务错误（没有这个文件、无权使用、不是图片）都转成 file_mismatch。
 func mismatch(err error) error {
 	var e *Error
-	if errors.As(fileErr(err), &e) {
+	if errors.As(moduleErr(err), &e) {
 		return rejected(protocol.OfflineRejectFileMismatch)
 	}
 	return err

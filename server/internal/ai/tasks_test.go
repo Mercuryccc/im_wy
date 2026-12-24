@@ -246,6 +246,33 @@ func TestTasks(t *testing.T) {
 	e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", "internal null", nil)
 }
 
+// 能转发的只有本人已经结束的会话总结。
+func TestSummaryForForward(t *testing.T) {
+	e := newEnv(t)
+	put := func(id, task string) {
+		e.kv.text[taskKey(id)] = `{"user_id":21,"task":{"task_id":"` + id + `",` + task + `}}`
+	}
+	put("ait_1", `"feature":"summary","text":"今天的总结","ai":{"feature":"summary"}`)
+	put("ait_2", `"feature":"summary","text":""`)
+	put("ait_3", `"feature":"chat","text":"回答","ai":{"feature":"chat"}`)
+	for _, c := range []struct {
+		uid      int64
+		id, want string
+	}{{li, "ait_1", "今天的总结 summary"}, {li, "ait_2", "invalid_request"}, {li, "ait_3", "invalid_request"}, {wang, "ait_1", "not_found"}, {li, "ait_4", "not_found"}} {
+		got, meta, err := e.svc.Summary(t.Context(), c.uid, c.id)
+		if x := (*Error)(nil); errors.As(err, &x) {
+			got = x.Body.Code
+		} else if err != nil {
+			t.Fatal(err)
+		} else {
+			got += " " + meta.Feature
+		}
+		if got != c.want {
+			t.Errorf("%d 转发 %s = %q，应该是 %q", c.uid, c.id, got, c.want)
+		}
+	}
+}
+
 func TestStopTask(t *testing.T) {
 	e, conv, first, _ := newTaskEnv(t)
 	start := func(text, until string) string {

@@ -55,6 +55,7 @@ func (h *Handler) Register(r *gin.Engine) {
 	g.POST("/:conv_id/messages/:msg_id/remind", h.remind)
 	g.PATCH("/:conv_id/settings", h.settings)
 
+	r.POST("/api/v1/ai/forward", h.requireLogin, h.forwardAI)
 	a := r.Group("/api/v1/ai/chats", h.requireLogin)
 	a.GET("", h.aiChats)
 	a.POST("", h.newAIChat)
@@ -241,6 +242,15 @@ func (h *Handler) aiChats(c *gin.Context) {
 		return
 	}
 	resp, err := h.svc.AIChats(c.Request.Context(), h.userID(c), protocol.AIChatListQuery{Cursor: c.Query("cursor"), Limit: int(limit)})
+	h.reply(c, http.StatusOK, resp, err)
+}
+
+func (h *Handler) forwardAI(c *gin.Context) {
+	var req protocol.AIForwardRequest
+	if !h.bindJSON(c, &req) {
+		return
+	}
+	resp, err := h.svc.ForwardAI(c.Request.Context(), h.userID(c), req)
 	h.reply(c, http.StatusOK, resp, err)
 }
 

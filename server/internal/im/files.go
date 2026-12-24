@@ -24,8 +24,8 @@ type Files interface {
 // prepareFunc 在写消息的事务里、分配序号之后、写入之前调用，可以改写 m.Content。
 type prepareFunc func(ctx context.Context, q *db.Queries, m *Message) error
 
-// fileErr 把文件模块的业务错误原样转成 im 的错误。
-func fileErr(err error) error {
+// moduleErr 把别的模块的业务错误原样转成 im 的错误。
+func moduleErr(err error) error {
 	var fe interface {
 		HTTPStatus() int
 		ProtocolError() protocol.Error
@@ -78,7 +78,7 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 	}
 	ref, bind, err := s.files.Use(ctx, me.UserID, conv.ID, req.Kind, in.File.ID)
 	if err != nil {
-		return nil, "", nil, fileErr(err)
+		return nil, "", nil, moduleErr(err)
 	}
 	var v any
 	var at *protocol.FileRef // v 里的文件引用，写库前改成入库用的 ID
@@ -98,7 +98,7 @@ func (s *Service) fileContent(ctx context.Context, conv Conv, me Member, req pro
 	prepare := func(ctx context.Context, q *db.Queries, m *Message) error {
 		id, err := s.files.Attach(ctx, q, me.UserID, conv.ID, m.ID[:], ref.ID, bind, m.CreatedAt)
 		if err != nil {
-			return fileErr(err)
+			return moduleErr(err)
 		}
 		at.ID = id
 		m.Content, err = json.Marshal(v)
@@ -198,7 +198,7 @@ func (s *Service) copyFiles(userID int64) prepareFunc {
 		c, err := mapFiles(m.Kind, m.Content, false, func(_ string, ref *protocol.FileRef) error {
 			id, err := s.files.Attach(ctx, q, userID, m.ConvID, m.ID[:], ref.ID, false, m.CreatedAt)
 			ref.ID = id
-			return fileErr(err)
+			return moduleErr(err)
 		})
 		if err == nil {
 			m.Content = c

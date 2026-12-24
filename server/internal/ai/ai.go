@@ -122,7 +122,8 @@ type Error struct {
 
 func (e *Error) Error() string { return "ai: " + e.Body.Code }
 
-// ProtocolError 让 msg.send 把它原样回给客户端。
+// HTTPStatus 和 ProtocolError 让 im 把它原样回给客户端。
+func (e *Error) HTTPStatus() int               { return e.Status }
 func (e *Error) ProtocolError() protocol.Error { return e.Body }
 
 func fail(status int, code, msg string, details map[string]any) *Error {
