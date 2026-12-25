@@ -15,7 +15,7 @@ const task = (partial: Partial<AiTask>): AiTask => ({ id: 't1', feature: 'chat',
 
 function rows(list: StoredMessage[], tasks: AiTask[], ai: Partial<NonNullable<RowContext['ai']>> = {}, meId = 9): MessageVM[] {
   const names: Record<number, string> = { 9: '王强', 21: '李娜' }
-  const ctx: RowContext = { meId, nameOf: (id) => names[id], roleOf: () => undefined, caps: undefined, reads: [], serverNow: NOW, wallNow: NOW, originalText: () => undefined, ai: { appId: 1, group: false, canAsk: true, ...ai } }
+  const ctx: RowContext = { meId, nameOf: (id) => names[id], roleOf: () => undefined, caps: undefined, reads: [], serverNow: NOW, wallNow: NOW, originalText: () => undefined, ai: { appId: 1, group: false, canAsk: () => true, ...ai } }
   return withAiTasks(buildRows(list, ctx), list, tasks, ctx).filter((r): r is MessageVM => r.kind === 'message')
 }
 
@@ -23,8 +23,17 @@ describe('AI 的回答', () => {
   it('AI 对话里能重新生成；AI 用不了时、转发出来的不能', () => {
     const list = [msg('q1', 1), answer('a1', 2), answer('f1', 3, { reply_to: undefined, forwarded: true }, { sender_kind: 'user' })]
     expect(rows(list, []).map((r) => r.ai)).toMatchObject([undefined, { caption, again: { msgId: 'q1', feature: 'chat' }, asked: undefined }, { caption, again: undefined }])
-    expect(rows(list, [], { canAsk: false })[1]!.ai!.again).toBeUndefined()
+    expect(rows(list, [], { canAsk: (f) => f !== 'chat' })[1]!.ai!.again).toBeUndefined()
     expect(rows(list, [], { busy: new Set(['q1']) })[1]!.ai!.again).toBeUndefined() // 已经在重新生成
+  })
+
+  it('问文件库的回答：带着出处，重新生成仍在原来指定的空间里找；没生成成的也是', () => {
+    const sources = [{ no: 1, file_id: 5601, file_name: '差旅费管理办法.pdf', space_id: 1, space_name: '本单位空间', page: 3, snippet: '' }]
+    const [, a1, a2, a3] = rows([msg('q1', 1), answer('a1', 2, { feature: 'kb', kb: { space_ids: [3], space_count: 1 }, sources }), answer('a2', 3, { feature: 'kb', kb: { space_count: 4, no_answer: true }, sources: [] })], [])
+    expect(a1!.ai).toMatchObject({ sources, again: { msgId: 'q1', feature: 'kb', spaceIds: [3] } })
+    expect([a2!.ai!.sources, a2!.ai!.again, a3]).toEqual([undefined, { msgId: 'q1', feature: 'kb' }, undefined])
+    const failed = rows([msg('q1', 1)], [task({ feature: 'kb', state: 'error', spaceIds: [3] })])
+    expect(failed[1]!.ai!.again).toEqual({ msgId: 'q1', feature: 'kb', spaceIds: [3] })
   })
 
   it('群里写明回答的是哪个提问，不能重新生成；提问不在本机时只写是谁问的', () => {

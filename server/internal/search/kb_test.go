@@ -7,14 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"im/server/internal/db"
 	"im/server/internal/es"
 	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
@@ -36,8 +39,74 @@ func TestSplit(t *testing.T) {
 			t.Errorf("%s = %q", c.name, got)
 		}
 	}
+	// 表格、英文、句号后面的重叠：每段首尾的数字和单词都是完整的，不过长，也不漏
+	var table, english strings.Builder
+	for i := range 90 {
+		fmt.Fprintf(&table, "%d\n阀门\nDN%d\n%d,%03d.%02d\n", i+1, 100+i, 1+i*37, i*11, i)
+		fmt.Fprintf(&english, "The pressure shall not exceed %d.%d kPa for 120 minutes ", 100+i, i)
+	}
+	cn := strings.Repeat("甲", 370) + "预算为123456789012345678901234567890元，请照办" + strings.Repeat("乙", 40) + "。" + strings.Repeat("丙", 200)
+	for name, text := range map[string]string{"表格": table.String() + "\f", "英文": english.String(), "重叠": cn} {
+		words := map[string]bool{}
+		runs := regexp.MustCompile(`[A-Za-z0-9.,]+`)
+		for _, w := range runs.FindAllString(text, -1) {
+			words[w] = true
+		}
+		seen := map[string]bool{}
+		list := split(text, name == "表格")
+		for i, c := range list {
+			if n := utf8.RuneCountInString(c.Text); n > chunkSize || n < 200 && i < len(list)-1 {
+				t.Errorf("%s第 %d 段有 %d 个字", name, i+1, n)
+			}
+			for _, w := range runs.FindAllString(c.Text, -1) {
+				if seen[w] = true; !words[w] {
+					t.Errorf("%s第 %d 段里有残缺的 %q", name, i+1, w)
+				}
+			}
+		}
+		if len(list) < 2 || len(seen) < len(words) {
+			t.Errorf("%s切成 %d 段，%d 个词只剩 %d 个", name, len(list), len(words), len(seen))
+		}
+	}
+	english.Reset()
+	english.WriteString(strings.Repeat("word ", 90) + "end. " + strings.Repeat("next ", 60))
+	if got := split(english.String(), false); len(got) != 2 || !strings.HasSuffix(got[0].Text, "end.") {
+		t.Errorf("英文句子 = %q", got)
+	}
+	start := time.Now()
+	if n := len(split(strings.Repeat(",", 1<<20), false)); n < 2000 || time.Since(start) > 10*time.Second {
+		t.Errorf("一兆逗号切成 %d 段，用了 %s", n, time.Since(start))
+	}
 	if n := len(split(strings.Repeat("一\f", chunksMax+5), false)); n != chunksMax {
 		t.Errorf("片段 %d 个，应封顶", n)
+	}
+}
+
+func TestWholeCut(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		n    int
+		want string
+	}{
+		{"短的", 5, "短的"},
+		{"没有数字的照长度截", 4, "没有数字"},
+		{"手机13800000000", 13, "手机13800000000"},
+		{"手机13800000000，谢谢", 12, "手机"},
+		{"手机138 0000 0000", 7, "手机"},
+		{"卡号6222 0000 0000 0000 000", 12, "卡号"},
+		{"卡号6222, 0000", 7, "卡号"},
+		{"价格100    200", 7, "价格100  "},
+		{"邮箱zhang.san@example.com吧", 12, "邮箱"},
+		{"地址10.0.0.12上", 7, "地址"},
+		{"共12,000.50元", 5, "共"},
+		{"1 2 3 4 5 6 7 8 9 10", 5, ""},
+		{strings.Repeat("甲", 30) + strings.Repeat("123 ", 30), 92, strings.Repeat("甲", 30) + strings.Repeat("123 ", 15)},
+		{"A" + strings.Repeat("9", 99), 80, "A" + strings.Repeat("9", 79)},
+	} {
+		r := []rune(c.text)
+		if got := string(r[:WholeCut(r, c.n)]); got != c.want {
+			t.Errorf("%s 截到 %d 字 = %q，应为 %q", c.text, c.n, got, c.want)
+		}
 	}
 }
 
@@ -145,7 +214,7 @@ func TestKBFollowsFiles(t *testing.T) {
 	if got := e.job(t, a); got != "pending  0" {
 		t.Errorf("刚换版本 = %q", got)
 	}
-	step("新版本还没有正文，旧的先留着", a, "pending  0", first)
+	step("新版本还没有正文，旧的先删掉", a, "pending  0", "")
 	e.setText(t, v2, "每天\f")
 	second := fmt.Sprint(e.fileOf(t, a), " [{1 每天}]")
 	step("新版本", a, "done  1", second)
@@ -181,16 +250,20 @@ func TestKBSkips(t *testing.T) {
 		e.entriesChanged(t, id)
 		return id
 	}
+	const noPDF = "没有转换成 PDF：文件太大、转换失败或超时，或没有接上转换服务"
 	want := map[int64]string{
-		add("图纸.dwg", ""):                            "skipped unsupported 0",
-		add("有密码.pdf", "text_status = 'locked'"):     "skipped encrypted 0",
-		add("扫描件.pdf", "text_status = 'ready'"):      "skipped no_text 0",
-		add("坏的.pdf", "text_status = 'failed'"):      "failed  0 读不出文字：文件损坏、太大，或处理超时",
-		add("没转成.docx", "preview_status = 'failed'"): "failed  0 读不出文字：文件损坏、太大，或处理超时",
-		add("转换中.docx", "preview_status = 'queued'"): "pending  0",
-		add("没有转换服务.docx", ""):                       "failed  0 没有转换成 PDF：文件太大，或没有接上转换服务",
-		add("抽取中.md", "text_status = 'pending'"):     "pending  0",
-		add("还没排.txt", ""):                           "pending  0",
+		add("图纸.dwg", ""):                                                      "skipped unsupported 0",
+		add("有密码.pdf", "text_status = 'locked'"):                               "skipped encrypted 0",
+		add("扫描件.pdf", "text_status = 'ready'"):                                "skipped no_text 0",
+		add("坏的.pdf", "text_status = 'failed'"):                                "failed  0 读不出文字：文件损坏、太大，或处理超时",
+		add("没转成.docx", "preview_status = 'failed'"):                           "failed  0 " + noPDF,
+		add("转换超时.docx", "preview_status = 'timeout'"):                         "failed  0 " + noPDF,
+		add("转好没抽.docx", "preview_status = 'ready', preview_blob_id = id"):     "pending  0",
+		add("改了扩展名.docx", "text_status = 'failed', preview_status = 'queued'"): "pending  0",
+		add("转换中.docx", "preview_status = 'queued'"):                           "pending  0",
+		add("没有转换服务.docx", ""):                                                 "failed  0 " + noPDF,
+		add("抽取中.md", "text_status = 'pending'"):                               "pending  0",
+		add("还没排.txt", ""):                                                     "pending  0",
 	}
 	if err := e.run(t); err != nil {
 		t.Fatal(err)
@@ -200,8 +273,8 @@ func TestKBSkips(t *testing.T) {
 			t.Errorf("%d = %q，应为 %q", id, got, job)
 		}
 	}
-	if n := len(e.take(t, "file.text")); n != 1 {
-		t.Errorf("补排了 %d 个抽取任务，应只有 还没排.txt 的", n)
+	if n := len(e.take(t, "file.text")); n != 2 {
+		t.Errorf("补排了 %d 个抽取任务，应只有 转好没抽.docx 和 还没排.txt 的", n)
 	}
 	// 抽取有了结果，不管有没有文字都通知；聊天文件不进知识库
 	chat := e.blob(t, "聊天里的")
@@ -320,6 +393,82 @@ func TestKBReindex(t *testing.T) {
 	}
 }
 
+// 重建途中删除、进回收站的文件，和以前残留的，都不留状态；有的没写成、又整批重试成功的，记为已入库；进度按文件数算。
+func TestKBRebuildMeanwhile(t *testing.T) {
+	e := newKBEnv(t)
+	e.x.grace = 0
+	txt := e.blob(t, "txt")
+	e.setText(t, txt, "巡检安排")
+	ids := make([]int64, 5)
+	for i := range ids {
+		ids[i] = e.entry(t, 7, "/", "a.txt", &txt)
+	}
+	e.entriesChanged(t, ids...)
+	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", ids[4])
+	e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'ai_kb_rebuild', 'manual', 'running', NOW(3), '{}')")
+	e.es.once = []int{500, 429}
+	e.es.during = func() {
+		e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", ids[2])
+		e.exec(t, "DELETE FROM space_entries WHERE id = ?", ids[3])
+	}
+	res, err := e.in.rebuildKB(context.Background(), task.NewJobRun(e.conn, 1))
+	if err != nil || res.Partial {
+		t.Fatalf("重建 = %+v，%v", res, err)
+	}
+	for i, want := range []string{"done  1", "done  1", "", "", ""} {
+		if got := e.job(t, ids[i]); got != want {
+			t.Errorf("第 %d 个 = %q，应为 %q", i+1, got, want)
+		}
+	}
+	var pct int
+	if err := e.conn.QueryRow("SELECT progress FROM job_runs").Scan(&pct); err != nil || pct != 99 {
+		t.Errorf("进度 = %d，%v", pct, err)
+	}
+}
+
+// 对账也核对状态：任务丢了、被放弃了的按现在的样子补上；确实还在等正文的、刚排上的不动。
+func TestKBReconcileStates(t *testing.T) {
+	ctx := context.Background()
+	e := newKBEnv(t)
+	var all []int64
+	add := func(name, set, text string) int64 {
+		b := e.blob(t, name)
+		if set != "" {
+			e.exec(t, "UPDATE blobs SET "+set+" WHERE id = ?", b[:])
+		} else if text != "" {
+			e.setText(t, b, text)
+		}
+		all = append(all, e.entry(t, 7, "/", name, &b))
+		return all[len(all)-1]
+	}
+	dwg, scan, txt := add("图纸.dwg", "", ""), add("扫描件.pdf", "text_status = 'ready'", ""), add("a.txt", "", "巡检")
+	none, old, bad := add("没有状态.dwg", "", ""), add("旧版本.dwg", "", ""), add("b.txt", "", "写不进去")
+	waiting, fresh := add("转换中.docx", "preview_status = 'queued'", ""), add("刚排上.dwg", "", "")
+	e.entriesChanged(t, all...)
+	e.tasks(t) // 任务都丢了
+	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ? WHERE entry_id <> ?", noticeT0, fresh)
+	e.exec(t, "UPDATE ai_index_jobs SET status = 'done', file_id = 1 WHERE entry_id = ?", old)
+	e.exec(t, "DELETE FROM ai_index_jobs WHERE entry_id = ?", none)
+	e.es.reject = "写不进去"
+	repaired, failed, err := e.in.reconcileKB(ctx, time.Now().UTC().Add(-reconcileLag))
+	if err != nil || repaired != 5 || failed != 1 {
+		t.Errorf("改好 %d 个，%d 个没写进去，%v", repaired, failed, err)
+	}
+	for id, want := range map[int64]string{dwg: "skipped unsupported 0", scan: "skipped no_text 0", txt: "done  1", none: "skipped unsupported 0", old: "skipped unsupported 0",
+		bad: "failed  0 写入索引时出错，原因见 im-worker 的日志", waiting: "pending  0", fresh: "pending  0"} {
+		if got := e.job(t, id); got != want {
+			t.Errorf("%d = %q，应为 %q", id, got, want)
+		}
+	}
+	if e.indexed(t, txt) == "" {
+		t.Error("没有写进索引")
+	}
+	e.exec(t, "UPDATE ai_index_jobs SET status = 'pending', queued_at = ? WHERE entry_id = ?", noticeT0, dwg)
+	if e.runReconcile(t); e.job(t, dwg) != "skipped unsupported 0" {
+		t.Errorf("整个对账以后 = %q", e.job(t, dwg))
+	}
+}
+
 // 对账：应有的只有不在回收站、有正文的；缺的按目录项补，多的删掉。
 func TestKBReconcile(t *testing.T) {
 	ctx := context.Background()
@@ -344,8 +493,48 @@ func TestKBReconcile(t *testing.T) {
 	for _, d := range fixed.docs {
 		got[d.id] = d.body != nil
 	}
-	if want := map[string]bool{entryKey(a): true, entryKey(c): false, entryKey(dir + 1000): false}; !reflect.DeepEqual(got, want) {
+	if want := map[string]bool{entryKey(a): true, entryKey(b): false, entryKey(c): false, entryKey(dir + 1000): false}; !reflect.DeepEqual(got, want) {
 		t.Errorf("补写 = %v，应为 %v", got, want)
+	}
+}
+
+// 真的 Elasticsearch：缺的、多的、状态没跟上的一次对好，再对一次没有差异；换了版本还没有正文的不算多。
+func TestKBReconcileIndex(t *testing.T) {
+	e := newEnv(t)
+	txt, doc, next, dwg := e.blob(t, "txt"), e.blob(t, "docx 一"), e.blob(t, "docx 二"), e.blob(t, "dwg")
+	a, c := e.entry(t, 7, "/", "a.txt", &txt), e.entry(t, 7, "/", "c.docx", &doc)
+	e.setText(t, txt, "每周巡检")
+	e.setText(t, doc, "第一版")
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "UPDATE blobs SET preview_status = 'queued' WHERE id = ?", next[:])
+	e.exec(t, "INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, space_id, created_at) VALUES (?, 'c.docx', '', 'user', 1, 'space', 7, ?)", next[:], t0)
+	e.exec(t, "UPDATE space_entries SET rev = rev + 1, version = 2, file_id = (SELECT MAX(id) FROM files) WHERE id = ?", c)
+	e.entriesChanged(t, c)
+	if err := e.run(t); err != nil || e.job(t, c) != "pending  0" {
+		t.Fatalf("换了版本 = %v，%s", err, e.job(t, c))
+	}
+	b, d := e.entry(t, 7, "/", "b.txt", &txt), e.entry(t, 7, "/", "d.dwg", &dwg)
+	e.entriesChanged(t, b, d)
+	e.tasks(t) // 任务都丢了
+	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ?", noticeT0)
+	at := noticeT0.AddDate(0, 0, -1)
+	for i := range 2 {
+		e.x.mustWrite(t, document{family: kb, id: entryKey(int64(99990 + i)), version: 2, at: at, body: obj{"entry_id": 99990 + i, "file_id": 1, "space_id": 7, "at": at.UnixMilli(),
+			"name": "多的.txt", "chunks": []chunk{{Text: "一"}, {Text: "二"}}}})
+	}
+	e.x.refresh(t, kb)
+	index := e.x.indexName(kb, allPeriod, 0)
+	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileRepaired || it.MySQLCount != 2 || it.ESCount != 3 || it.Missing != 1 || it.Extra != 2 {
+		t.Errorf("对账 = %+v", it)
+	}
+	if e.job(t, a) != "done  1" || e.job(t, b) != "done  1" || e.job(t, c) != "pending  0" || e.job(t, d) != "skipped unsupported 0" || e.source(t, kb, entryKey(b)) == nil {
+		t.Errorf("状态 = %q %q %q %q", e.job(t, a), e.job(t, b), e.job(t, c), e.job(t, d))
+	}
+	res := e.runReconcile(t)
+	if it := item(t, res, index); it.Action != protocol.MonitorReconcileOK || it.ESCount != 2 || res.Stats["repaired"] != int64(0) {
+		t.Errorf("再对一次 = %+v，%+v", it, res)
 	}
 }
 

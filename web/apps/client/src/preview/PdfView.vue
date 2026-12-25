@@ -8,7 +8,7 @@ import ImIcon from '../components/ImIcon.vue'
 import PdfPage from './PdfPage.vue'
 import { layout, pageAt, pagesIn, type Size } from './layout'
 import { CSS_UNITS, destPage, openPdf, problemOf, type OpenedPdf, type PDFDocumentProxy } from './pdf'
-import { pdfFailed, type PdfSource } from './state'
+import { jump, pdfFailed, type PdfSource } from './state'
 
 const props = defineProps<{
   src: PdfSource
@@ -106,6 +106,12 @@ function go(i: number): void {
   if (scroller.value) scroller.value.scrollTop = Math.max(0, (pages.value.tops[i] ?? 0) - 12)
 }
 
+/** 从出处打开时翻到那一页。 */
+function land(): void {
+  if (doc.value && jump.value) go(Math.min(jump.value.page, sizes.value.length) - 1)
+}
+watch(jump, land)
+
 async function follow(dest: unknown): Promise<void> {
   const n = doc.value && (await destPage(doc.value, dest))
   if (n) go(n - 1)
@@ -135,7 +141,10 @@ onMounted(async () => {
     if (scroller.value) watcher.observe(scroller.value)
     measure()
     emit('fit', fit.value)
-    scroller.value?.focus({ preventScroll: true })
+    await nextTick() // 按窗口宽度排好以后
+    land()
+    // 焦点在返回按钮或页面上时才移过来：正在面板、弹窗里打字的不打断
+    if (!document.activeElement?.closest('input, textarea, .ask, .mdl')) scroller.value?.focus({ preventScroll: true })
   } catch (e) {
     if (!gone) pdfFailed(problemOf(e), e)
   }

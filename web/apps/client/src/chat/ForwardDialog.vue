@@ -11,13 +11,15 @@ import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
 import { avatarOf } from '../im/session'
-import { createForward, searchTargets, type ForwardTarget } from './forward'
+import { createForward, createSummaryForward, searchTargets, type ForwardTarget } from './forward'
 
 const props = defineProps<{
   convId: number
   msgIds: string[]
   mode: ConvForwardRequest['mode']
   title: string
+  /** 转发的是会话总结：任务 ID，这时没有 msgIds。 */
+  summaryTask?: string
   /** 要转发的内容，一句话。 */
   brief: string
 }>()
@@ -32,7 +34,7 @@ const problem = ref('')
 const busy = ref(false)
 /** 有没发出去的目标时，换成结果。 */
 const results = ref<Array<{ target: ForwardTarget; problem?: string }>>()
-const send = createForward(props.convId, props.mode)
+const send = props.summaryTask ? createSummaryForward(props.summaryTask) : createForward(props.convId, props.mode)
 
 const list = computed(() => searchTargets(keyword.value))
 const pickedKeys = computed(() => new Set(picked.value.map((t) => t.key)))
