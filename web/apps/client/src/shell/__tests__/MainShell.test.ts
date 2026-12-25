@@ -22,7 +22,7 @@ vi.mock('../../im/session', async (importOriginal) => {
   const { ref } = await import('vue')
   // 换会话、换页面只看外壳的反应，不真的去取消息
   const view = ref('messages')
-  return { ...actual, meId: ref(9), view, activeConvId: ref(1), activeConversation: ref({ id: 1 }), openSearch: () => (view.value = 'search'), dissolveGroup: vi.fn() }
+  return { ...actual, unlistedGroups: ref([{ id: 7, type: 'group', name: '丙群' }]), meId: ref(9), view, activeConvId: ref(1), activeConversation: ref({ id: 1 }), openSearch: () => (view.value = 'search'), dissolveGroup: vi.fn() }
 })
 
 useFakeLayout(800)
@@ -159,6 +159,11 @@ describe('群设置抽屉', () => {
     await flushPromises()
     expect([w.find('#gs-title').exists(), w.get('.mdl').text()]).toEqual([true, expect.stringContaining('还没有复制')])
   })
+})
+
+it('从列表移除了的群交给会话列表，搜索时找得到', () => {
+  view.value = 'messages'
+  expect(open().getComponent(ConversationList).props('unlistedGroups')?.map((g) => g.name)).toEqual(['丙群'])
 })
 
 it('预览文件库的文件：开着面板时标题栏不放按钮，焦点跟着换；聊天文件没有', async () => {

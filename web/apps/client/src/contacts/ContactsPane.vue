@@ -28,7 +28,6 @@ const dept = computed(() => {
   return deptId.value ? book.dept(deptId.value) : undefined
 })
 const children = computed(() => (dept.value ? book.childrenOf(dept.value.id) : []))
-const subIds = computed(() => new Set(dept.value ? book.deptAndDescendants(dept.value.id) : []))
 const leaderIds = computed(() => new Set(dept.value?.leader_ids ?? []))
 
 const filter = ref('all')
@@ -92,20 +91,24 @@ const shownDepts = computed(() => {
   return new Set(book.deptAndDescendants(shownDeptId.value))
 })
 
-/** “职务”列：在显示的部门里的职务，不在这一级就用在它下级里的（一人多部门，主部门优先）；搜索结果没有当前部门，用主部门的。 */
-function rowTitle(u: OrgContact): string {
-  if (keyword.value) return titleOf(u)
+/** 这一行按哪个归属写：在显示的部门里的，不在这一级就用在它下级里的（一人多部门，主部门优先）。 */
+function membershipShown(u: OrgContact) {
   const below = (u.depts ?? []).filter((m) => shownDepts.value.has(m.dept_id))
-  const at = membershipIn(u, shownDeptId.value) ?? below.find((m) => m.primary) ?? below[0]
+  return membershipIn(u, shownDeptId.value) ?? below.find((m) => m.primary) ?? below[0]
+}
+
+/** “职务”列；搜索结果没有当前部门，用主部门的。 */
+function rowTitle(u: OrgContact): string {
+  const at = keyword.value ? undefined : membershipShown(u)
   return at ? at.title || '' : titleOf(u)
 }
 
-/** “小组”列：部门领导 / 所在下级部门 / 部门直属；搜索结果里显示所在部门。 */
+/** “小组”列：部门领导 / 所在下级部门（和“职务”同一个归属）/ 部门直属；搜索结果里显示所在部门。 */
 function groupLabel(u: OrgContact): string {
   if (keyword.value) return primaryMembership(u) ? (book.dept(primaryMembership(u)!.dept_id)?.name ?? '') : ''
   if (leaderIds.value.has(u.id)) return '部门领导'
-  const sub = u.depts?.find((m) => m.dept_id !== deptId.value && subIds.value.has(m.dept_id))
-  return sub ? (book.dept(sub.dept_id)?.name ?? '') : '部门直属'
+  const at = membershipShown(u)
+  return at && at.dept_id !== deptId.value ? (book.dept(at.dept_id)?.name ?? '') : '部门直属'
 }
 
 function deptNames(u: OrgContact): string {
