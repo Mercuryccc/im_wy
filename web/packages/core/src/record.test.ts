@@ -33,6 +33,11 @@ describe('聊天记录', () => {
     expect(list.map((e) => e.file?.id)).toEqual([undefined, 7, 8, undefined, undefined, undefined])
   })
 
+  it('问文件库的回答带着出处', () => {
+    const sources = [{ no: 1, file_id: 5601, file_name: '差旅费管理办法.pdf', space_id: 1, space_name: '本单位空间', page: 3, snippet: '' }]
+    expect(recordEntries({ items: [item('AI 助手', 'markdown', { text: '按标准报销[1]' }, { ai: { sources } }), item('AI 助手', 'markdown', { text: '好' }, { ai: { sources: [] } })] }).map((e) => e.sources)).toEqual([sources, undefined])
+  })
+
   it('嵌套的聊天记录只显示标题；AI 回答显示正文并标明；不认识的类型说明要升级', () => {
     const [, , , nested, ai, unknown] = recordEntries(content)
     expect(nested).toMatchObject({ summary: '[聊天记录] 李娜和张伟的聊天记录', segments: [] })

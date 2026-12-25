@@ -18,6 +18,8 @@ type fakeES struct {
 	mu      sync.Mutex
 	down    bool
 	reject  string                     // 含有这段文字的文档写不进去
+	once    []int                      // 接下来几份文档的结果，用完照常
+	during  func()                     // 第一次批量写入时发生的事
 	aliases map[string]map[string]obj  // 索引 → 别名
 	docs    map[string]map[string]fdoc // 索引 → 文档 ID → 文档
 }
@@ -79,6 +81,10 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *fakeES) bulk(r *http.Request) (items []obj) {
+	if f.during != nil {
+		f.during()
+		f.during = nil
+	}
 	in := bufio.NewScanner(r.Body)
 	in.Buffer(nil, 64<<20)
 	for in.Scan() {
@@ -95,6 +101,8 @@ func (f *fakeES) bulk(r *http.Request) (items []obj) {
 				d.body = append(d.body, in.Bytes()...)
 			}
 			switch {
+			case len(f.once) > 0:
+				status, f.once = f.once[0], f.once[1:]
 			case f.docs[m.Index] == nil:
 				status = http.StatusNotFound
 			case f.docs[m.Index][m.ID].version > m.Version:

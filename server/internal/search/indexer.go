@@ -58,7 +58,7 @@ type Indexer struct {
 
 	// Auditor 写操作日志；不设时写进服务日志。
 	Auditor auth.Auditor
-	// Backlog 返回建索引队列里还没做的任务数，对账前等它做完；nil 表示不等。
+	// Backlog 返回搜索索引、知识库索引两个队列里还没做的任务数，对账前等它做完；nil 表示不等。
 	Backlog func(ctx context.Context) (int64, error)
 
 	probeMax, stepMax time.Duration

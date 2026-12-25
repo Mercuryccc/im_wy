@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
- * AI 助手页的聊天区（原型 AI 的 .aip）：头部（标题、最近时间、模型来源、更多）+ 问答 + 输入区。
+ * AI 助手页的聊天区（原型 AI 的 .aip）：头部（标题、最近时间、模型来源、更多）+ 问答 + 输入区；问文件库时右侧是出处。
  * 会话、消息从 session 拿，正在生成的回答从 im/ai.ts 拿。用不了时输入区换成原因，历史照常看。
  */
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { AISource } from '@im/protocol'
 import { aiEnded, aiModelSource, dayLabel, formatClock, messageTime, type StoredConversation, type StoredMessage } from '@im/core'
 import { im } from '../client'
 import ForwardDialog from '../chat/ForwardDialog.vue'
@@ -15,7 +16,8 @@ import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import { openLink } from '../files/links'
-import { aiAppId, aiModels, aiProblem, aiTaskList, chatMayUsePublic, chatModel, pickedModel, useAiStatus } from '../im/ai'
+import { aiAppId, aiModels, aiProblem, aiStatus, aiTaskList, chatMayUsePublic, chatModel, pickedModel, useAiStatus } from '../im/ai'
+import { aiMode, kbSpaces, openAiChat } from '../im/ai-mode'
 import { blockedOffline } from '../im/direct'
 import { prefs } from '../im/prefs'
 import {
@@ -32,20 +34,31 @@ import {
   recall,
 } from '../im/session'
 import AiComposer from './AiComposer.vue'
+import { openSource } from '../preview/state'
+import { tier } from '../shell/tier'
+import KbRange from './KbRange.vue'
 import RenameDialog from './RenameDialog.vue'
-import { ask, busyQuestions, chatFeature, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
+import { recheckSpaces } from './range'
+import SourcesPanel from './SourcesPanel.vue'
+import { ask, askedIn, broughtAsk, busyQuestions, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
 /** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
 const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
 
 useAiStatus()
-const problem = computed(() => aiProblem('chat'))
+const problem = computed(() => aiProblem(aiMode.value))
+const last = computed(() => conv.value?.last_msg as StoredMessage | undefined)
+// 打开以前的对话：接着用它最近一次的模式和检索范围，资料、消息晚到时再看一次
+const found = computed(() => askedIn(activeConvId.value, conv.value, activeMessages.value, aiTaskList.value))
+watch([activeConvId, found], () => openAiChat(activeConvId.value, found.value), { immediate: true })
 
 const wallNow = ref(Date.now())
 const clock = setInterval(() => (wallNow.value = Date.now()), 60_000)
-// 提问没被接受：多半是额度用完、模型停了，重新取一次状态
+// 提问没被接受：多半是额度用完、模型停了，或指定的空间没有权限了，重新取一次
 const offSend = engine.onSendState((s) => {
-  if (s.status === 'failed' && s.convId === activeConvId.value) refreshAfterRefusal()
+  if (s.status !== 'failed' || s.convId !== activeConvId.value) return
+  refreshAfterRefusal()
+  recheckSpaces()
 })
 onBeforeUnmount(() => {
   clearInterval(clock)
@@ -63,18 +76,37 @@ const rows = computed<RowVM[]>(() => {
     serverNow: im.serverNow(),
     wallNow: wallNow.value,
     originalText,
-    ai: { appId: aiAppId.value, group: false, canAsk: !problem.value, busy: busyQuestions() },
+    ai: { appId: aiAppId.value, group: false, canAsk: (feature) => !aiProblem(feature), busy: busyQuestions() },
   }
   return withAiTasks(buildRows(activeMessages.value, ctx), activeMessages.value, aiTaskList.value.filter((t) => t.convId === activeConvId.value), ctx)
 })
 const { list, highlightKey, unseen, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
 
 const subtitle = computed(() => {
-  const last = conv.value?.last_msg as StoredMessage | undefined
-  if (!last) return '每个对话各自带上下文，互不影响'
-  const at = messageTime(last)
-  return `${featureName(chatFeature(conv.value))} · ${dayLabel(at, wallNow.value)} ${formatClock(at)}`
+  const n = aiStatus.value?.kb_space_count
+  if (!last.value) return aiMode.value === 'kb' ? ['知识库问答', n ? `检索你有权限的 ${n} 个空间` : ''].filter(Boolean).join(' · ') : '每个对话各自带上下文，互不影响'
+  const at = messageTime(last.value)
+  const kb = aiMode.value === 'kb' && last.value.ai?.kb
+  return [featureName(aiMode.value), `${dayLabel(at, wallNow.value)} ${formatClock(at)}`, kb && `检索${kb.space_ids?.length ? '指定' : '你有权限'}的 ${kb.space_count} 个空间`].filter(Boolean).join(' · ')
 })
+
+// ---- 出处栏：默认是最近一个回答的，点了别的回答的就换成它；1K 以下的窗口点了才打开 ----
+
+const picked = shallowRef<{ key: string; sources: AISource[]; no: number }>()
+const latest = computed(() => activeMessages.value.reduce<StoredMessage | undefined>((found, m) => (m.ai && !m.recalled ? m : found), undefined))
+const sourcesOpen = ref(tier.value !== 'narrow')
+const cited = computed(() => {
+  if (!sourcesOpen.value) return undefined
+  const m = latest.value
+  return picked.value ?? (m?.ai?.sources?.length ? { key: m.id, sources: m.ai.sources, no: 0 } : undefined)
+})
+watch([activeConvId, tier], () => (sourcesOpen.value = tier.value !== 'narrow'))
+watch(() => latest.value?.id, () => (picked.value = undefined))
+
+function pickSource(source: AISource, vm: MessageVM): void {
+  picked.value = { key: vm.key, sources: vm.ai!.sources!, no: source.no }
+  sourcesOpen.value = true
+}
 
 // ---- 提问 ----
 
@@ -82,7 +114,12 @@ const text = ref('')
 const composer = ref<{ focus: () => void }>()
 const asking = ref(false)
 watch(activeConvId, () => composer.value?.focus())
-onMounted(() => composer.value?.focus())
+onMounted(() => {
+  composer.value?.focus()
+  text.value = broughtAsk.value
+  broughtAsk.value = ''
+  if (!problem.value) void send()
+})
 
 async function send(): Promise<void> {
   const question = text.value.trim()
@@ -213,6 +250,8 @@ async function confirmRemove(): Promise<void> {
             :highlight="item.key === highlightKey"
             :now="wallNow"
             ai-page
+            :source-no="cited?.key === item.key ? cited.no : undefined"
+            @source="pickSource"
             @recall="(vm) => recall(activeConvId, vm.key)"
             @reedit="(t) => (text = t)"
             @resend="(vm) => resendAsk(vm.key)"
@@ -232,8 +271,14 @@ async function confirmRemove(): Promise<void> {
           name="spark"
           :size="28"
         /></span>
-        <b>有什么可以帮你？</b>
-        <p>问任何问题，或让 AI 帮你写作、翻译。回答由 AI 生成，仅供参考。</p>
+        <template v-if="aiMode === 'kb'">
+          <b>想从文件库里找什么？</b>
+          <p>只检索你有权限查看的文件，回答附上出处。文件库里找不到依据时会直接说明。</p>
+        </template>
+        <template v-else>
+          <b>有什么可以帮你？</b>
+          <p>问任何问题，或让 AI 帮你写作、翻译。回答由 AI 生成，仅供参考。</p>
+        </template>
       </div>
       <button
         v-if="unseen"
@@ -266,10 +311,30 @@ async function confirmRemove(): Promise<void> {
       :models="aiModels"
       :current="chatModel"
       :may-use-public="chatMayUsePublic"
+      :kb="aiMode === 'kb'"
       @send="send"
       @pick="pickedModel = $event"
-    />
+    >
+      <template
+        v-if="aiMode === 'kb'"
+        #range
+      >
+        <KbRange
+          v-model="kbSpaces"
+          :total="aiStatus?.kb_space_count"
+        />
+      </template>
+    </AiComposer>
   </main>
+
+  <SourcesPanel
+    v-if="cited"
+    :key="cited.key"
+    :sources="cited.sources"
+    :current="cited.no"
+    @open="openSource"
+    @close="sourcesOpen = false"
+  />
 
   <ForwardDialog
     v-if="forwarding"

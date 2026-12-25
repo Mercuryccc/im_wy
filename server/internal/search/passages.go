@@ -47,8 +47,11 @@ func (s *Service) KBScope(ctx context.Context, userID int64, spaceIDs []int64, f
 		return s.kbFile(ctx, userID, fileID)
 	}
 	scope, err := s.spaces.SearchScope(ctx, userID, 0)
-	if err != nil || len(spaceIDs) == 0 {
-		return KBScope{Spaces: scope.Spaces}, err
+	if err != nil {
+		return KBScope{}, err
+	}
+	if len(spaceIDs) == 0 {
+		return KBScope{Spaces: scope.Spaces}, nil
 	}
 	out := KBScope{}
 	for _, id := range spaceIDs {
@@ -158,8 +161,10 @@ func kbQuery(scope KBScope, question string) obj {
 func (x *Index) passages(ctx context.Context, scope KBScope, question string) ([]Passage, error) {
 	var res struct {
 		TimedOut bool `json:"timed_out"`
-		Shards   struct{ Failed int }
-		Hits     struct {
+		Shards   struct {
+			Failed int `json:"failed"`
+		} `json:"_shards"`
+		Hits struct {
 			Hits []struct {
 				Score  float64 `json:"_score"`
 				Source struct {
@@ -208,9 +213,8 @@ func excerpt(text string, best []string) string {
 	if len(best) > 0 && strings.Contains(text, strings.TrimSpace(best[0])) {
 		s = cmp.Or(strings.TrimSpace(best[0]), text)
 	}
-	if r := []rune(s); len(r) > snippetMax-4 {
-		s = strings.TrimSpace(string(r[:snippetMax-4]))
-	}
+	r := []rune(s)
+	s = strings.TrimSpace(string(r[:WholeCut(r, snippetMax-4)]))
 	before, after, _ := strings.Cut(text, s)
 	if before != "" {
 		s = "……" + s

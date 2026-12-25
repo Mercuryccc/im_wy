@@ -2,13 +2,13 @@
 /**
  * 会话列表（二级栏，原型 ModeLight 的 .cl）：
  * 标题行 + 搜索 + 会话行（头像 44、标题、时间、置顶 / 免打扰图标、最后一条、未读数）。
- * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、群设置、从列表移除；“AI 助手”是全部 AI 对话的入口，没有这些操作。
+ * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、总结未读和今天、群设置、从列表移除；“AI 助手”是全部 AI 对话的入口，没有这些操作。
  * 搜索：按标题过滤会话；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口；
  * 关键词非空时给出“到搜索页搜聊天记录和文件”的入口。
  * 只负责显示和抛出事件，数据与动作在容器（MainShell）里接 session。
  */
 import { computed, ref } from 'vue'
-import { formatListTime, SELF_CONV_TITLE } from '@im/core'
+import { formatListTime, isConvActive, SELF_CONV_TITLE } from '@im/core'
 import type { OrgContact } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -39,6 +39,8 @@ const props = defineProps<{
     groupOnline: (convId: number) => { online: number; total: number } | undefined
     waiting: Map<number, number>
   }
+  /** 会话总结：还不知道能不能用时没有；problem 是用不了的原因，note 是用之前要说明的。 */
+  summary?: { problem?: string; note?: string }
 }>()
 
 const emit = defineEmits<{
@@ -50,6 +52,7 @@ const emit = defineEmits<{
   mute: [convId: number, muted: boolean]
   groupSettings: [convId: number]
   hide: [convId: number]
+  summarize: [convId: number, range: 'unread' | 'today']
   /** 到搜索页用这个关键词搜聊天记录和文件。 */
   searchMessages: [keyword: string]
 }>()
@@ -287,6 +290,35 @@ function closeMenu(): void {
                 :size="16"
               />{{ entry.conv.muted ? '取消消息免打扰' : '消息免打扰' }}
             </button>
+            <template v-if="summary && isConvActive(entry.conv)">
+              <hr>
+              <template v-if="!summary.problem">
+                <button
+                  v-if="entry.unread"
+                  type="button"
+                  role="menuitem"
+                  @click="emit('summarize', entry.conv.id, 'unread'); closeMenu()"
+                >
+                  <ImIcon
+                    name="spark"
+                    :size="16"
+                  />总结未读
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  @click="emit('summarize', entry.conv.id, 'today'); closeMenu()"
+                >
+                  <ImIcon
+                    name="spark"
+                    :size="16"
+                  />总结今天
+                </button>
+              </template>
+              <p v-if="summary.problem || summary.note">
+                {{ summary.problem ? `总结：${summary.problem}` : summary.note }}
+              </p>
+            </template>
             <template v-if="isGroup(entry)">
               <hr>
               <button
@@ -552,6 +584,14 @@ function closeMenu(): void {
 }
 .cv-menu {
   min-width: 200px;
+}
+.cv-menu p {
+  max-width: 200px;
+  margin: 0;
+  padding: 4px 12px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink3);
 }
 /* 搜索入口的占位标识 */
 .go {
