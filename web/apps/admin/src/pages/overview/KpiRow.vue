@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 关键指标（原型 AdminOverview 的 .kpis）。 */
+/** 关键指标（原型 AdminOverview、AdminAIUsage 的 .kpis）：一格一个数字，下面一行说明，可以带一个去别处的链接。 */
 import MenuIcon from '../../components/MenuIcon.vue'
 import type { Kpi } from './kpis'
 
@@ -9,6 +9,8 @@ defineProps<{ items: Kpi[] }>()
 <template>
   <section
     class="kpis"
+    :class="{ many: items.length > 4 }"
+    :style="{ '--n': items.length }"
     aria-label="关键指标"
   >
     <div
@@ -26,20 +28,20 @@ defineProps<{ items: Kpi[] }>()
         class="meter"
         :class="k.kind"
         role="img"
-        :aria-label="`已用 ${Math.round(k.percent)}%`"
+        :aria-label="`${Math.round(k.percent)}%`"
       >
         <i :style="{ width: `${Math.min(100, k.percent)}%` }" />
       </div>
       <span
         class="note"
         :title="k.note"
-      >{{ k.note }}</span>
+      >{{ k.note }}<template v-if="k.link"> · <router-link :to="k.link.to">{{ k.link.text }}</router-link></template></span>
     </div>
   </section>
 </template>
 
 <style scoped>
-.kpis { flex: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); overflow: hidden; background: var(--card); border: 1px solid var(--card-ln); border-radius: var(--r-card); box-shadow: var(--card-sh); }
+.kpis { flex: none; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); overflow: hidden; background: var(--card); border: 1px solid var(--card-ln); border-radius: var(--r-card); box-shadow: var(--card-sh); }
 .kpi { min-width: 0; padding: 12px 16px 16px 20px; display: flex; flex-direction: column; border-left: 1px solid var(--hl); }
 .kpi:first-child { border-left: 0; }
 .label { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; color: var(--ink2); }
@@ -51,10 +53,11 @@ defineProps<{ items: Kpi[] }>()
 .meter.warn i { background: var(--warn); }
 .meter.bad i { background: var(--bad); }
 .note { margin-top: auto; padding-top: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+a { font-weight: 500; color: var(--link); text-decoration: none; }
 /* 窄窗口里六个挤不下，分两行 */
 @media (max-width: 1439px) {
-  .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .kpi:nth-child(4) { border-left: 0; }
-  .kpi:nth-child(n + 4) { border-top: 1px solid var(--hl); }
+  .many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .many .kpi:nth-child(4) { border-left: 0; }
+  .many .kpi:nth-child(n + 4) { border-top: 1px solid var(--hl); }
 }
 </style>
