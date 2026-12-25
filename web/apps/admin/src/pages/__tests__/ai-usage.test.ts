@@ -20,6 +20,8 @@ const overview = (over: Partial<AIUsageOverview> = {}): AIUsageOverview => ({
 })
 const DAYS = [1240, 1380, 1310, 160, 100, 1520, 860].map((requests, i) => ({ date: `2025-12-${String(9 + i).padStart(2, '0')}`, requests, tokens: 0 }))
 const text = (selector: string): string[] => [...document.querySelectorAll(selector)].map((e) => e.textContent!.replace(/\s+/g, ' ').trim())
+/** 部门、能力两张图取的，不算明细表。 */
+const charts = (): unknown[] => queries('').filter((q) => (q as { limit: number }).limit === 200)
 const queries = (path: string): unknown[] => calls.filter((c) => c.path === `/admin/ai/usage${path}`).map((c) => c.data)
 
 describe('用量', () => {
@@ -37,7 +39,7 @@ describe('用量', () => {
     expect(text('.kpi')).toEqual(['本月用量1,086万 token每人每天上限 20 万去修改', `今日请求860次截至 ${clockOf(now)}`, '本月用过的人84人共 186 人 · 占 45%', '公网模型已关闭本月 0 次管控设置'])
     expect([...document.querySelectorAll('.kpi a')].map((a) => a.getAttribute('href'))).toEqual(['/ai/models', '/ai/models'])
     const range = { from: '2025-12-01', to: '2025-12-15' }
-    expect([queries('/overview'), queries(''), queries('/daily')]).toEqual([[range], [{ ...range, group_by: 'dept', limit: 200 }, { ...range, group_by: 'feature', limit: 200 }], [{ from: '2025-12-09', to: '2025-12-15' }]])
+    expect([queries('/overview'), charts(), queries('/daily')]).toEqual([[range], [{ ...range, group_by: 'dept', limit: 200 }, { ...range, group_by: 'feature', limit: 200 }], [{ from: '2025-12-09', to: '2025-12-15' }]])
     expect(text('.cards li')).toEqual(['信息技术部412', '综合办公室236', '财务部158', '人事部97', '保卫处41', '其他 2 个部门1.4', '对话助手51%8,234 次', '知识库问答30%4,833 次', '写作辅助19%3,043 次', '会话总结0%0 次'])
     expect(text('.bars em')).toEqual(['1,520', '860'])
     expect([...document.querySelectorAll<HTMLElement>('.track i')].map((e) => Math.round(Number(e.style.getPropertyValue('--share')) * 100))).toEqual([100, 57, 38, 24, 10, 0, 100, 59, 37])
@@ -63,7 +65,7 @@ describe('用量', () => {
     await settle()
     await click('.el-select-dropdown__item', '11 月')
     expect(text('.kpi')[0]).toBe('11 月用量—正在读取…')
-    expect(queries('').slice(-2)).toEqual(['dept', 'feature'].map((group_by) => ({ from: '2025-11-01', to: '2025-11-30', group_by, limit: 200 })))
+    expect(charts().slice(-2)).toEqual(['dept', 'feature'].map((group_by) => ({ from: '2025-11-01', to: '2025-11-30', group_by, limit: 200 })))
     expect(queries('/daily')).toHaveLength(1)
     document.querySelector<HTMLElement>('.month .el-select__wrapper')!.click()
     await settle()

@@ -29,12 +29,14 @@ export const putWords = (custom: string[]): Promise<AISensitiveWords> => rest.pu
 export interface UsageRange { from: string; to: string }
 export type UsageGroup = 'user' | 'dept' | 'feature' | 'model'
 export const getUsage = (range: UsageRange, signal?: AbortSignal): Promise<AIUsageOverview> => rest.get('/admin/ai/usage/overview', { ...range }, signal)
-/** 每一组一行，token 多的在前；一页放不下的接着取，全部取回来。 */
+/** 每一组一行，token 多的在前；翻页时各页固定在取第一页的那个时刻。 */
+export const pageUsage = (range: UsageRange, group_by: UsageGroup, page: { limit: number; cursor?: string }, signal?: AbortSignal): Promise<AIUsageListResponse> => rest.get('/admin/ai/usage', { ...range, group_by, ...page }, signal)
+/** 一页放不下的接着取，全部取回来。 */
 export async function listUsage(range: UsageRange, group_by: UsageGroup, signal?: AbortSignal): Promise<AIUsageRow[]> {
   const rows: AIUsageRow[] = []
   let cursor: string | undefined
   do {
-    const page: AIUsageListResponse = await rest.get('/admin/ai/usage', { ...range, group_by, limit: 200, cursor }, signal)
+    const page = await pageUsage(range, group_by, { limit: 200, cursor }, signal)
     rows.push(...page.items)
     cursor = page.next_cursor
   } while (cursor)

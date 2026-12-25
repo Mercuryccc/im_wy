@@ -6,6 +6,7 @@ import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminPage, failResult, okResult } from '../../components/common'
 import DailyCard from './DailyCard.vue'
 import DeptUsageCard from './DeptUsageCard.vue'
+import DetailCard from './DetailCard.vue'
 import FeatureUsageCard from './FeatureUsageCard.vue'
 import KnowledgeCard from './KnowledgeCard.vue'
 import LoadCard from './LoadCard.vue'
@@ -23,6 +24,8 @@ const options = computed(() => Array.from({ length: 12 }, (_, i) => {
   const m = monthOf(today.value, i)
   return { value: i, label: i ? monthName(m, today.value) : `本月（${Number(m.slice(5))} 月）` }
 }))
+
+const group = ref<UsageGroup>('user')
 
 const exporting = ref(false)
 async function save(group: UsageGroup): Promise<void> {
@@ -98,6 +101,12 @@ async function save(group: UsageGroup): Promise<void> {
       />
       <DailyCard />
     </div>
+    <DetailCard
+      :key="month"
+      v-model="group"
+      :month="month"
+      :name="name"
+    />
     <div class="pair">
       <LoadCard />
       <KnowledgeCard />

@@ -22,6 +22,7 @@ describe('概览与运行监控', () => {
     on('GET /admin/monitor/overview', () => overview())
     on('GET /admin/monitor/online-history', () => ({ items: history }))
     on('GET /admin/monitor/events', () => ({ items: [] }))
+    on('GET /admin/ai/metrics', () => ({ queue_len: 0, in_flight: 1, ttft_p95_ms: 900, fail_rate: 0, kb_backlog: 3, public_enabled: false, public_requests_today: 0, providers: [{ id: 1, name: '单位大模型平台', kind: 'intranet', status: 'ok', in_flight: 1, max_concurrency: 16, queue_len: 0, ttft_p95_ms: 900, fail_rate: 0, requests: 20 }] }))
   })
   afterEach(() => void vi.useRealTimers())
 
@@ -36,6 +37,15 @@ describe('概览与运行监控', () => {
     high.host.cpu_percent = 85.1
     expect(kpis(high).map((k) => k.kind)).toEqual([undefined, undefined, undefined, 'bad', 'warn', undefined])
     expect(usage(300, 1000)).toEqual({ value: '300', unit: '/ 1000 B' })
+  })
+
+  it('模型服务的指标另外取；没有取到时只影响这一张卡片', async () => {
+    await open(OverviewPage)
+    for (const part of ['单位大模型平台', '并发 1 / 16', '首字延迟 P950.9秒', '知识库索引积压3个文件', '今天发往公网已关闭']) expect(pageText().replace(/\s+/g, ' ')).toContain(part)
+    on('GET /admin/ai/metrics', () => { throw new Error('断网') })
+    await open(OverviewPage)
+    expect(pageText()).toContain('模型服务的指标没有取到。')
+    expect(pageText()).toContain('1,186')
   })
 
   it('在线人数图：标出峰值和现在，分清昨天和今天；方向键换一根，也能看成表格', async () => {
