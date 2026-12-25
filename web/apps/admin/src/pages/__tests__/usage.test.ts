@@ -19,6 +19,7 @@ describe('日期和数字', () => {
     expect([0, 400, 1000, 24_000, 994_000, 1_000_000, 1_234_560_000].map(wan)).toEqual(['0', '不到 0.1', '0.1', '2.4', '99.4', '100', '123,456'])
     expect([200_000, 5000, 15_000, 123_456].map(limitOf)).toEqual(['20 万', '5,000', '1.5 万', '123,456'])
     expect([6, 7].map((n) => deptBars(DEPTS.slice(0, n)).map((b) => b.name).at(-1))).toEqual(['部门 6', '其他 2 个部门'])
+    expect(deptBars(DEPTS).at(-1)!.n).toBe(30_000)
     expect(featureBars([row({ feature: 'chat', requests: 999 }), row({ feature: 'kb', requests: 1 })]).map((b) => b.value)).toEqual(['100%', '不到 1%', '0%', '0%'])
   })
 })
