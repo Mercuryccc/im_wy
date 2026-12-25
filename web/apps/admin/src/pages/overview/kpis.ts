@@ -38,7 +38,7 @@ export function kpis(v: MonitorOverview): Kpi[] {
   const mem = host.mem_total_bytes ? Math.round((host.mem_used_bytes / host.mem_total_bytes) * 100) : undefined
   const none = { value: '—', unit: '', note: '没有采集到' }
   return [
-    { icon: 'user', label: '账号', value: num(accounts.total), unit: '个', note: SOURCES.filter(([k]) => count[k]).map(([k, name]) => `${name} ${num(count[k]!)}`).join(' · ') || '还没有账号' },
+    { icon: 'user', label: '账号', value: num(accounts.total), unit: `个 · 待激活 ${num(accounts.not_activated)}`, note: SOURCES.filter(([k]) => count[k]).map(([k, name]) => `${name} ${num(count[k]!)}`).join(' · ') || '还没有账号' },
     { icon: 'pulse', label: '当前在线', value: num(online.users), unit: '人', note: `在线终端 ${num(online.devices)} 个 · 今天最多 ${num(online.peak_users_today)} 人` },
     { icon: 'chat', label: '今日消息', value: num(messages.today), unit: '条', note: `截至 ${clockOf(new Date(v.generated_at))} · 每分钟 ${Number(messages.per_minute.toFixed(1))} 条` },
     { icon: 'disk', label: '数据盘', ...(disk ? { ...usage(disk.used_bytes, disk.total_bytes), note: `已用 ${Math.round(disk.used_percent)}%`, percent: disk.used_percent, kind: diskKind(disk.used_percent) } : none) },

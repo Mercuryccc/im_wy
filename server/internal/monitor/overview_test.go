@@ -140,6 +140,9 @@ func TestOverview(t *testing.T) {
 	if e.call(t, "GET", "/monitor/overview", "", &v); v.Redis.Status != "down" || v.Accounts.Total != 5 || len(v.Queues) != 2 || v.Queues[0].Name != "im.job" || v.Queues[0].Ready != 0 || v.Queues[0].Dead != 2 || v.Outbox.Pending != 1 {
 		t.Errorf("依赖停着 = %+v", v)
 	}
+	if len(e.audit.got) != 0 {
+		t.Errorf("概览会自动刷新，读它不写操作日志：%+v", e.audit.got)
+	}
 }
 
 // Elasticsearch、RabbitMQ 和 Redis 都连着但不回应时，采集照样按时做完：别的各项照常，告警照常写表，就绪检查不受影响。

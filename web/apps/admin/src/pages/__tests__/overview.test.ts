@@ -29,9 +29,10 @@ describe('概览与运行监控', () => {
   it('六个关键指标；没有采集到主机的写“—”，不当成 0', async () => {
     await open(OverviewPage)
     const text = pageText()
-    for (const part of ['数据每 30 秒刷新 · 10:42 更新', '账号1,186个', '导入 1,172 · 新建 9 · 自助注册 5', '当前在线142人', '在线终端 156 个 · 今天最多 151 人', '今日消息3,846条', '截至 10:42 · 每分钟 12.3 条', '数据盘2.1/ 8 TB', '已用 26%', 'CPU23%', '8 核 · server-a', '内存18.4/ 32 GB', '已用 57%']) expect(text).toContain(part)
+    for (const part of ['数据每 30 秒刷新 · 10:42 更新', '账号1,186个 · 待激活 0', '导入 1,172 · 新建 9 · 自助注册 5', '当前在线142人', '在线终端 156 个 · 今天最多 151 人', '今日消息3,846条', '截至 10:42 · 每分钟 12.3 条', '数据盘2.1/ 8 TB', '已用 26%', 'CPU23%', '8 核 · server-a', '内存18.4/ 32 GB', '已用 57%']) expect(text).toContain(part)
     const none = kpis(overview({ host: { name: '', cpu_percent: 0, cpu_cores: 0, mem_used_bytes: 0, mem_total_bytes: 0, disks: [] } }))
     expect(none.slice(3).map((k) => `${k.value}${k.note}${k.percent ?? ''}`)).toEqual(['—没有采集到', '—没有采集到', '—没有采集到'])
+    expect(kpis(overview({ accounts: { ...overview().accounts, not_activated: 1003 } }))[0]!.unit).toBe('个 · 待激活 1,003')
     const high = overview()
     high.host.disks[1]!.used_percent = 90.1
     high.host.cpu_percent = 85.1
