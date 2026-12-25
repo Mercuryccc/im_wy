@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现，群里 @AI 助手已实现，转发 AI 内容已实现，会话总结和写作辅助已实现，知识库问答已实现，公网的总开关、敏感词、脱敏和留存已实现，其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现，群里 @AI 助手已实现，转发 AI 内容已实现，会话总结和写作辅助已实现，知识库问答已实现，公网的总开关、敏感词、脱敏和留存已实现，用量统计已实现（导出还没有），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -1017,7 +1017,10 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | `group_by` | string | `/usage` 和 `/usage/export` 必填 | `user`、`dept`、`feature`、`model` |
 | `cursor`、`limit` | — | 否 | 分页，只用于 `/usage` |
 
-- 部门按使用人**当前**的主部门统计。
+- 部门按使用人**当前**的主部门统计，没有主部门的归到 `{"id": 0, "name": "未分配部门"}`。
+- 请求次数是调用模型的次数：首选失败换了备选、内容太长减少以后重试的，每次都算。后台的测试连接、没有发出请求就被拒绝的（额度用完、命中敏感词等）不算。
+- `quota_hits` 每人每天最多算一次。上限是按人算的，按能力、按模型分组时填 0（待确认）。
+- 翻页时各页固定在取第一页的那个时刻，中间有新的请求也不会漏掉或重复。
 - 用量来自调用记录 ai\_usage；token 以模型返回的数为准，费用以供应商账单为准。
 
 #### GET /api/v1/admin/ai/usage/overview
@@ -1061,7 +1064,7 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 
 参数同 `/usage`（不分页），返回 Excel 文件：`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，`Content-Disposition: attachment`。写操作日志。
 
-用量接口的错误：`invalid_request`（400）日期格式不对、范围超过 366 天、`group_by` 不合法。
+用量接口的错误：`invalid_request`（400），`details.fields` 里 `from`、`to` 为 `required`、`invalid`（格式不对）、`before_from`（`to` 早于 `from`）或 `out_of_range`（超过 366 天），`group_by` 为 `invalid`，`cursor`、`limit` 同其他列表。
 
 ### 知识库索引
 

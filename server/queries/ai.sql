@@ -58,3 +58,25 @@ DELETE FROM ai_public_logs WHERE created_at < ? ORDER BY created_at LIMIT ?;
 -- name: AITokensSince :one
 -- 某人从 since 起用掉的 token，输入加输出；后台测试连接不算。
 SELECT CAST(COALESCE(SUM(tokens_in + tokens_out), 0) AS SIGNED) AS used FROM ai_usage WHERE user_id = ? AND created_at >= sqlc.arg(since) AND feature <> 'test';
+
+-- name: AIUsageGroups :many
+-- 用量按人、能力和模型分组，其他分法再合并。后台测试连接、没有发出请求的（blocked，含触达上限另记的一行）不算。
+SELECT user_id, feature, provider_id, model, is_public, COUNT(*) AS requests,
+  CAST(SUM(tokens_in) AS SIGNED) AS tokens_in, CAST(SUM(tokens_out) AS SIGNED) AS tokens_out
+FROM ai_usage
+WHERE created_at >= sqlc.arg(since) AND created_at < sqlc.arg(ending) AND feature <> 'test' AND status <> 'blocked'
+GROUP BY user_id, feature, provider_id, model, is_public;
+
+-- name: AIUsageDays :many
+-- 每天的用量；day 是从 since 起的第几天，从 0 数，since 是某天 0 点。
+SELECT CAST(TIMESTAMPDIFF(DAY, sqlc.arg(since), created_at) AS SIGNED) AS day, COUNT(*) AS requests, CAST(SUM(tokens_in + tokens_out) AS SIGNED) AS tokens
+FROM ai_usage
+WHERE created_at >= sqlc.arg(since) AND created_at < sqlc.arg(ending) AND feature <> 'test' AND status <> 'blocked'
+GROUP BY day;
+
+-- name: AIQuotaHits :many
+-- 各人有几天触达上限，since 是某天 0 点；Redis 停着时一天可能记了不止一行。
+SELECT user_id, COUNT(DISTINCT TIMESTAMPDIFF(DAY, sqlc.arg(since), created_at)) AS days
+FROM ai_usage
+WHERE created_at >= sqlc.arg(since) AND created_at < sqlc.arg(ending) AND quota_hit
+GROUP BY user_id;

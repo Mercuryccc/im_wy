@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -101,6 +102,18 @@ func (h *Handler) Register(r *gin.Engine) {
 	handle(http.MethodPost, "/public/disable", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return h.svc.DisablePublic(c.Request.Context(), who)
 	})
+	usage := func(fn func(ctx context.Context, q protocol.AIUsageQuery) (any, error)) func(c *gin.Context, _ Actor) (any, error) {
+		return func(c *gin.Context, _ Actor) (any, error) {
+			q, err := usageQuery(c)
+			if err != nil {
+				return nil, err
+			}
+			return fn(c.Request.Context(), q)
+		}
+	}
+	handle(http.MethodGet, "/usage", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.Usage(ctx, q) }))
+	handle(http.MethodGet, "/usage/overview", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.UsageOverview(ctx, q) }))
+	handle(http.MethodGet, "/usage/daily", http.StatusOK, usage(func(ctx context.Context, q protocol.AIUsageQuery) (any, error) { return h.svc.UsageDaily(ctx, q) }))
 	handle(http.MethodGet, "/sensitive-words", http.StatusOK, func(c *gin.Context, _ Actor) (any, error) { return h.svc.SensitiveWords(c.Request.Context()) })
 	handle(http.MethodPut, "/sensitive-words", http.StatusOK, func(c *gin.Context, who Actor) (any, error) {
 		return bind(c, func(req protocol.AISensitiveWordsUpdateRequest) (any, error) {
@@ -122,6 +135,13 @@ func (h *Handler) handle(status int, fn func(c *gin.Context, who Actor) (any, er
 			c.JSON(status, v)
 		}
 	}
+}
+
+func usageQuery(c *gin.Context) (q protocol.AIUsageQuery, err error) {
+	if c.ShouldBindQuery(&q) != nil {
+		err = invalidFields(map[string]string{"limit": "invalid"}) // 只有它不是文字
+	}
+	return q, err
 }
 
 // pathID 取路径里的 ID；不是数字时为 0，按不存在处理。
