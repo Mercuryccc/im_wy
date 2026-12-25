@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"im/server/internal/im"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 	"im/server/internal/settings"
 )
 
@@ -95,6 +97,7 @@ type Service struct {
 	models  *client
 	pool    *pool
 	tasks   tasks
+	finder  Finder
 }
 
 // New 返回 Service。
@@ -110,6 +113,9 @@ func New(c Config) *Service {
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Millisecond) }
+
+// SetKB 接上文件库的检索。
+func (s *Service) SetKB(f Finder) { s.finder = f }
 
 // Actor 是发起请求的人；后台接口里是系统管理员。
 type Actor struct {
@@ -133,6 +139,21 @@ func (e *Error) Error() string { return "ai: " + e.Body.Code }
 // HTTPStatus 和 ProtocolError 让 im 把它原样回给客户端。
 func (e *Error) HTTPStatus() int               { return e.Status }
 func (e *Error) ProtocolError() protocol.Error { return e.Body }
+
+// asError 取出业务错误，包括写提问和检索时别的模块返回的；不是业务错误时返回 nil。
+func asError(err error) *Error {
+	var e *Error
+	var m *im.Error
+	var f *search.Error
+	switch {
+	case errors.As(err, &e):
+	case errors.As(err, &m):
+		return &Error{m.Status, m.Body}
+	case errors.As(err, &f):
+		return &Error{f.Status, f.Body}
+	}
+	return e
+}
 
 func fail(status int, code, msg string, details map[string]any) *Error {
 	return &Error{Status: status, Body: protocol.Error{Code: code, Msg: msg, Details: details}}

@@ -78,7 +78,7 @@ func (s *Service) kbFile(ctx context.Context, userID, fileID int64) (KBScope, er
 		return KBScope{}, missing
 	}
 	if e.FileID.Int64 != fileID {
-		return KBScope{}, fail(http.StatusConflict, protocol.CodeAIKBNotIndexed, "只能就文件的最新版本提问", nil)
+		return KBScope{}, fail(http.StatusConflict, protocol.CodeAIKBNotIndexed, "只能就文件的最新版本提问", map[string]any{"status": protocol.AIKBSkipped})
 	}
 	status := cmp.Or(e.Status.String, protocol.AIKBPending)
 	if status == protocol.AIKBDone {

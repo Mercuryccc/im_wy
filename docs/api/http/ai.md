@@ -1,6 +1,6 @@
 # AI 助手接口（/api/v1/ai、/api/v1/admin/ai、ai.delta）
 
-**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现（`feature` 为 `kb` 时先返回 `invalid_request`，等知识库问答接上），群里 @AI 助手已实现，转发 AI 内容已实现，会话总结和写作辅助已实现，其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
+**状态**：后台的 AI 设置，模型提供方的列表、添加、修改、删除和测试连接，能力路由，用户的 `GET /api/v1/ai/status`、`GET /api/v1/ai/models`、任务的查询和停止、对话助手的 `ai.delta` 已实现（`server/internal/ai`），AI 对话的列表、新建、重命名、删除和在 AI 对话里用 `msg.send` 提问已实现（`server/internal/im`），重新生成已实现（`feature` 为 `kb` 时先返回 `invalid_request`，等知识库问答接上），群里 @AI 助手已实现，转发 AI 内容已实现，会话总结和写作辅助已实现，知识库问答只实现了问这个文件（带 `conv_id` 时先返回 `invalid_request`），其余是接口桩；本文的接口（含在 AI 对话里用 `msg.send` 提问、群里 @AI 助手）和 `ai.delta`、`ai_chat_updated` 已有接口桩，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「AI 助手 · ai 模块与模型接入」「AI 助手 · 对话助手服务」「AI 助手 · 会话总结与写作服务」「AI 助手 · 知识库问答服务」「AI 助手 · 公网模型通道与管控」「AI 助手 · AI 用量、监控与压测」，使用方 C 的「AI 助手 · 对话助手界面」「AI 助手 · 会话总结、写作辅助与公告起草界面」「AI 助手 · 知识库问答界面」、B 的「AI 助手 · AI 助手会话」、A 的「AI 助手 · AI 后台页面」「管理后台与审计 · 后台概览与集群备份页面」。
 
 - 依据：技术设计「AI 助手」（模型接入与路由、对话与流式输出、会话总结与写作辅助、文件与知识库问答、留存与用量、出网与可用性）「数据模型」（ai\_providers、ai\_routes、ai\_usage、ai\_public\_logs、ai\_index\_jobs）「通信协议 · 帧类型」「REST 接口分组」「监控与告警」「开发约定」，需求「AI 助手」「非功能需求 · 安全 · 无公网依赖」，原型 AI、AIWriting、Main（总结未读）、FilePreview（问这份文件）、NoticeCompose（AI 起草）、Workbench（问文件库）、Files（AI 知识库列）、Offline、Admin、AdminAIUsage、AdminOverview，手机端 MobileChats、MobileChat、MobileContacts、MobileWorkbench。
 - 结构定义在 `server/internal/protocol/ai.go`；会话对象（含 AI 对话的 `title`）见 [convs.md](convs.md)，消息结构见 [../messages.md](../messages.md)，WebSocket 帧格式见 [../ws.md](../ws.md)。
@@ -604,12 +604,13 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | 规则 | 说明 |
 | --- | --- |
 | 检索范围 | 本人能打开的空间（可读写和只读都算），即部门空间、群空间和本人的个人空间，可用 `space_ids` 缩小；别人共享给本人的文件夹不在检索范围内（[spaces.md](spaces.md)）；`file_id` 时只限该文件 |
-| 检索 | 用问题关键词在知识库索引里检索（Elasticsearch，BM25），取最相关的 8 段；送进模型前逐段复核本人对文件的权限 |
+| 检索 | 用问题关键词在知识库索引里检索（Elasticsearch，BM25），取最相关的 8 段；送进模型前逐段复核本人对文件的权限，文件换了版本的也去掉 |
 | 上下文 | 只带问题和检索到的片段，不带对话里之前的问答 |
-| 发给模型的内容 | 只有这几段片段和问题，片段标明文件名和页码，与指令分开放置；发往公网前同样脱敏、全文留存 |
+| 发给模型的内容 | 只有这几段片段和问题，片段标明文件名和页码，与指令分开放置；模型不接受这次请求（内容太长）时只带前 3 段再试一次；发往公网前同样脱敏、全文留存 |
 | 出处 | 回答正文用 `[1]`、`[2]` 标出处编号；`ai.sources` 只列回答里引用到的片段，编号是送给模型时的片段编号，所以可能不连续 |
 | 找不到依据 | 检索不到任何片段时不调用模型，直接回答“文件库里没有找到相关内容”；有片段但模型判断没有依据时，按提示词约定输出同一句话。两种情况 `ai.kb.no_answer` 都为 true，`sources` 为空 |
 | 回答格式 | Markdown |
+| 检索出错 | 发起以后才检索。这时 Elasticsearch 连不上、超时，用出错的结束帧告诉提问人（`unavailable`，“文件检索暂时不可用，请稍后再试”） |
 | 显示 | 头部“知识库问答 · 检索你有权限的 N 个空间”（`ai.kb.space_count`）；底部“由 AI 生成，仅供参考 · <模型来源>”；出处列表显示文件名、空间、页码、片段，点击“打开预览”按 `file_id` 打开，打开时照常校验权限 |
 | 问这个文件的显示 | 预览页右侧“问这份文件”面板，出处点击跳到对应页（原型 FilePreview）；面板里的问答只在本次打开期间显示 |
 
@@ -619,11 +620,12 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | --- | --- | --- | --- |
 | `invalid_request` | 400 | 问题为空或超长；带 `conv_id` 没带 `msg_id`；`conv_id` 不是本人的 AI 对话 | `fields` |
 | `not_found` | 404 | 指定的空间或文件不存在，或本人没有权限 | — |
-| `ai_kb_not_indexed` | 409 | 问这个文件时该文件不在知识库里 | `status`：`pending`、`failed`、`skipped`；`skip_reason` |
+| `ai_kb_not_indexed` | 409 | 问这个文件时该文件不在知识库里，或 `file_id` 是旧版本 | `status`：`pending`、`failed`、`skipped`；`skip_reason` |
+| `unavailable` | 503 | 服务端没有接上 Elasticsearch | — |
 | `ai_unavailable`、`ai_model_not_allowed`、`ai_quota_exceeded`、`ai_sensitive_blocked`、`ai_queue_full` | 见「错误码」 | 带 `conv_id` 时，检查不通过的提问不写入对话 | — |
 | `rate_limited` | 429 | 发起太频繁 | — |
 
-`ai_kb_not_indexed` 的提示：`pending` 为“这个文件还在进入知识库，请稍后再问”，`failed` 为“这个文件没能进入知识库，请联系管理员”，`skipped` 为“这类文件不进入知识库，无法提问”（文案草拟）。
+`ai_kb_not_indexed` 的提示：`pending` 为“这个文件还在进入知识库，请稍后再问”，`failed` 为“这个文件没能进入知识库，请联系管理员”，`skipped` 为“这类文件不进入知识库，无法提问”（文案草拟）；旧版本按 `skipped` 返回，没有 `skip_reason`，提示“只能就文件的最新版本提问”。
 
 知识库回答写入对话后的消息（`msg.push`）：
 
