@@ -32,6 +32,7 @@ type aiTask struct {
 	gone     bool // 提问已撤回：已生成的不写入，也不再返回
 	noModel  bool // 知识库没检索到片段，不调用模型，不计用量
 
+	modelID  string // 用户选的模型，没有选为空
 	ref      aiRef
 	pname    string
 	pkind    string
@@ -71,33 +72,56 @@ func aiSplit(text string) []string {
 func (s *Server) aiLaunch(t *aiTask, plan *aiPlan, prompt, answer string) protocol.AITaskStarted {
 	st := aiSt(s)
 	now := s.aiNow()
-	c := plan.cands[plan.pick]
 	t.id = "ait_" + rand.Text()
-	t.createdAt = now
-	t.ref, t.pname, t.pkind, t.model = c.ref, c.p.name, c.p.kind, plan.used()
+	t.createdAt, t.modelID = now, plan.modelID
 	t.pieces = aiSplit(answer)
 	t.tokensIn = int64(aiRunes(prompt))
-	t.meta.TaskID, t.meta.Feature, t.meta.Model = t.id, t.feature, t.model
+	t.meta.TaskID, t.meta.Feature = t.id, t.feature
 	if t.replyTo != nil {
 		r := *t.replyTo
 		t.meta.ReplyTo = &r
 	}
 	st.tasks[t.id] = t
 	st.taskStarts[t.userID] = append(st.taskStarts[t.userID], now)
-	if plan.queued {
-		t.state = protocol.AITaskQueued
-		st.queues[t.ref.pid] = append(st.queues[t.ref.pid], t)
-		t.queuePos = len(st.queues[t.ref.pid])
-	} else {
-		t.state, t.running = protocol.AITaskStreaming, true
-		st.running[t.ref.pid]++
-	}
+	s.aiPlace(t, plan)
 	time.AfterFunc(0, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.aiShow(t)
 	})
 	return protocol.AITaskStarted{TaskID: t.id, State: t.state, QueuePos: t.queuePos}
+}
+
+// aiPlace 把 t 放到选好的模型上：占一个位置，或者排到队尾。调用方持有 mu。
+func (s *Server) aiPlace(t *aiTask, plan *aiPlan) {
+	st, c := aiSt(s), plan.cands[plan.pick]
+	t.ref, t.pname, t.pkind, t.model = c.ref, c.p.name, c.p.kind, plan.used()
+	t.meta.Model = t.model
+	if plan.queued {
+		t.state = protocol.AITaskQueued
+		st.queues[t.ref.pid] = append(st.queues[t.ref.pid], t)
+		t.queuePos = len(st.queues[t.ref.pid])
+	} else {
+		t.state, t.running, t.queuePos = protocol.AITaskStreaming, true, 0
+		st.running[t.ref.pid]++
+	}
+}
+
+// aiReroute 给已经移出队列的 t 按现在的设置重新选模型，没有能用的按出错结束。调用方持有 mu。
+func (s *Server) aiReroute(t *aiTask) {
+	plan, e := s.aiRoute(s.users[t.userID], t.feature, t.modelID, "")
+	if e == nil {
+		e = s.aiAssign(plan)
+	}
+	if e != nil {
+		s.aiFinish(t, protocol.AITaskError, &e.Error)
+		return
+	}
+	s.aiPlace(t, plan)
+	if t.shown { // 还没有推过第一帧的，等着的回调会推
+		t.shown = false
+		s.aiShow(t)
+	}
 }
 
 // aiShow 推第一帧：排队帧或开始帧。调用方持有 mu。
@@ -603,13 +627,19 @@ func (s *Server) aiHandleForward(c *gin.Context) {
 	case len(req.Targets) > aiForwardMax:
 		fields["targets"] = "too_many"
 	}
+	convs, ids := map[int64]bool{}, map[string]bool{}
 	for i, tg := range req.Targets {
 		if tg.ConvID <= 0 {
 			fields[fmt.Sprintf("targets[%d].conv_id", i)] = "required"
+		} else if convs[tg.ConvID] {
+			fields[fmt.Sprintf("targets[%d].conv_id", i)] = "duplicate"
 		}
 		if !uuidV7.MatchString(tg.MsgID) {
 			fields[fmt.Sprintf("targets[%d].msg_id", i)] = "invalid"
+		} else if ids[tg.MsgID] {
+			fields[fmt.Sprintf("targets[%d].msg_id", i)] = "duplicate"
 		}
+		convs[tg.ConvID], ids[tg.MsgID] = true, true
 	}
 	if len(fields) > 0 {
 		reply(c, 0, nil, invalidRequest(fields))
@@ -650,6 +680,9 @@ func (s *Server) aiHandleForward(c *gin.Context) {
 		switch {
 		case mem == nil:
 			reply(c, 0, nil, aiNotMember())
+			return
+		case !convActive(mem):
+			reply(c, 0, nil, convNotMember(mem))
 			return
 		case cv.typ == protocol.ConvTypeApp:
 			reply(c, 0, nil, badField(fmt.Sprintf("targets[%d].conv_id", i), "app_conv"))
