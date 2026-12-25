@@ -238,7 +238,11 @@ function publicUser(u: MockUser): OrgContact {
   return rest
 }
 
-function presenceOf(id: number): { user_id: number; status: string; note?: string } {
+/** 本人手动设的状态。 */
+let manualPresence: { status: string; note?: string } | undefined
+
+function presenceOf(id: number, self = false): { user_id: number; status: string; note?: string; manual?: boolean } {
+  if (self) return { user_id: id, status: 'online', ...manualPresence, manual: !!manualPresence }
   if (id === 31) return { user_id: id, status: 'busy', note: '会议中' }
   const table = ['online', 'offline', 'away', 'online', 'offline', 'online', 'offline', 'online', 'offline', 'online']
   return { user_id: id, status: table[id % 10]! }
@@ -625,9 +629,12 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
   }
   if (path === '/api/v1/org/presence') {
     const ids = String(url.searchParams.get('user_ids') ?? '').split(',').filter(Boolean).map(Number)
-    return json({ items: ids.filter((id) => !HIDDEN_USERS.has(id)).map(presenceOf) })
+    return json({ items: ids.filter((id) => !HIDDEN_USERS.has(id)).map((id) => presenceOf(id, id === me.id)) })
   }
-  if (path === '/api/v1/org/presence/me' && method === 'PUT') return json({ user_id: me.id, status: body.status, note: body.note, manual: true })
+  if (path === '/api/v1/org/presence/me' && method === 'PUT') {
+    manualPresence = body.status === 'online' ? undefined : { status: String(body.status), note: body.note as string | undefined }
+    return json(presenceOf(me.id, true))
+  }
   if (path === '/api/v1/org/presence/idle') return new Response(null, { status: 204 })
   // 搜索（search.md）：只搜本人参与的会话里的文字消息，不区分大小写，片段里用标记标出第一处命中；
   // 按时间从近到远，游标是偏移量。不模拟：结果过多、服务不可用、频率限制、数量上限。

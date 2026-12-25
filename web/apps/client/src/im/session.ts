@@ -45,7 +45,7 @@ import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
 import { prefs, quietNow } from './prefs'
-import { presence } from './presence'
+import { presence, putPresence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
 import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfers } from './transfers'
@@ -1063,13 +1063,14 @@ export async function changePassword(oldPassword: string, newPassword: string): 
   }
 }
 
-/** 设置本人状态：busy、away，或 online（清除手动状态、恢复自动）。 */
-export async function setMyPresence(req: OrgSetPresenceRequest): Promise<void> {
+/** 设置本人状态：busy、away，或 online（清除手动状态、恢复自动）。返回有没有设成功。 */
+export async function setMyPresence(req: OrgSetPresenceRequest): Promise<boolean> {
   try {
-    const res = await im.org.setPresence(req)
-    presence.set(res.user_id, res)
+    putPresence(await im.org.setPresence(req))
+    return true
   } catch (e) {
     toastError(e, '状态没有设置')
+    return false
   }
 }
 
