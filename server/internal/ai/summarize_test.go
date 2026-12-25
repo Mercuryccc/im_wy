@@ -225,8 +225,8 @@ func TestSummarizeSlow(t *testing.T) {
 		}
 		e.idle(t)
 		var v protocol.AITask
-		if e.call(t, boss, "GET", task, "", 200, &v); v.AI.Model.Name != model || v.AI.Model.Fallback != fallback {
-			t.Errorf("%s，用的模型 = %+v", what, v.AI.Model)
+		if e.call(t, boss, "GET", task, "", 200, &v); v.State != protocol.AITaskDone || v.AI.Model.Name != model || v.AI.Model.Fallback != fallback {
+			t.Errorf("%s = %s，用的模型 = %+v", what, v.State, v.AI.Model)
 		}
 	}
 	e.at(t, e.first, newModel(t, func(w http.ResponseWriter, r *http.Request) {
@@ -238,10 +238,15 @@ func TestSummarizeSlow(t *testing.T) {
 
 	stuck := newModel(t, hang)
 	e.at(t, e.first, stuck, "")
-	e.at(t, e.second, newModel(t, says("好")), "")
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(650 * time.Millisecond)
+		says("好")(w, r)
+	}
+	e.at(t, e.second, newModel(t, slow), "") // 首选试过了，后面几次等备选时不用再留时间
+	e.svc.longest = 4 * time.Second
 	begin := time.Now()
 	check("首选卡住", "old", true)
-	if d := time.Since(begin); d > 3*time.Second || len(stuck.got) != 1 {
+	if d := time.Since(begin); d > 5*time.Second || len(stuck.got) != 1 {
 		t.Errorf("首选卡住：用了 %v，找了首选 %d 次", d, len(stuck.got))
 	}
 	var list protocol.AIProviderListResponse
@@ -250,15 +255,13 @@ func TestSummarizeSlow(t *testing.T) {
 	}
 
 	// 只有一个能用的：等到剩下的时间用完。
-	slow := func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(800 * time.Millisecond)
-		says("好")(w, r)
-	}
+	e.svc.longest = 2500 * time.Millisecond
 	e.at(t, e.first, newModel(t, slow), "")
 	e.setRoute(t, "summary", ref{e.first, "big"}.id(), "", "")
 	check("只有一个，每次都慢", "big", false)
 	e.setRoute(t, "summary", ref{e.first, "big"}.id(), ref{e.second, "old"}.id(), "")
 	e.at(t, e.first, stuck, "")
+	e.svc.longest = 3 * time.Second
 
 	// 换了备选也写不完：合起来到了时限就结束，不从头计时。
 	e.at(t, e.second, newModel(t, starts("半句")), "")
@@ -312,7 +315,7 @@ func TestSummarizeMany(t *testing.T) {
 		s    string
 		n    int
 		want string
-	}{{"一二\n三四\n五六", 7, "一二\n三四"}, {"一二\n三四\n五六", 5, "一二\n三四"}, {"一二\n三四", 5, "一二\n三四"}, {"一\n二三四五六七", 6, "一\n二三四五"}} {
+	}{{"一二\n三四\n五六", 7, "一二\n三四"}, {"一二\n三四\n五六", 5, "一二\n三四"}, {"一二三\n四\n五", 5, "一二三\n四"}, {"一二\n三四", 5, "一二\n三四"}, {"一\n二三四五六七", 6, "一\n二三四五"}} {
 		if got := clipLines(x.s, x.n); got != x.want {
 			t.Errorf("%q 截到 %d 字 = %q", x.s, x.n, got)
 		}
@@ -393,11 +396,11 @@ func TestSummarizeGone(t *testing.T) {
 	e.idle(t)
 }
 
-// 各段都写得很长：合并时截短，模型还嫌长就再短一些。
+// 各段都写得很长：合并时在换行处截短，模型还嫌长就再短一些。
 func TestSummarizeLongParts(t *testing.T) {
 	e := newSummaryEnv(t)
 	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
-	long := strings.Repeat("长", 12000)
+	long := strings.Repeat(strings.Repeat("长", 97)+"\n", 123)
 	model := newModel(t, says(long), says(long), status4(http.StatusBadRequest, ""), says("好"))
 	e.at(t, e.first, model, "")
 	e.summarize(t, boss, "unread", 200)
@@ -406,8 +409,14 @@ func TestSummarizeLongParts(t *testing.T) {
 	<-model.got
 	<-model.got
 	for _, want := range []int{recentMax, recentMax / 4} {
-		if n := len([]rune((<-model.got).Messages[1].Content)); n < want || n > want+50 {
+		got := (<-model.got).Messages[1].Content
+		if n := len([]rune(got)); n < want-200 || n > want+50 {
 			t.Errorf("合并带了 %d 字，应该是 %d", n, want)
+		}
+		for _, l := range strings.Split(got, "\n") {
+			if n := strings.Count(l, "长"); n != 0 && n != 97 {
+				t.Errorf("合并 %d 字时有半行：%d 字", want, n)
+			}
 		}
 	}
 }
