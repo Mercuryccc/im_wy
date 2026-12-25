@@ -162,7 +162,7 @@ func (e *env) chat(t *testing.T, uid int64) int64 {
 // ask 以李想的身份在 conv 里提问。
 func (e *env) ask(t *testing.T, conv int64, text string) error {
 	t.Helper()
-	begin, err := e.svc.Ask(t.Context(), li, "")
+	begin, err := e.svc.Ask(t.Context(), li, "", text)
 	if err != nil {
 		return err
 	}
@@ -356,7 +356,7 @@ func TestAskRefused(t *testing.T) {
 	e.at(t, first, newModel(t, hang), "")
 	refused := func(what, want string) {
 		t.Helper()
-		_, err := e.svc.Ask(t.Context(), li, "")
+		_, err := e.svc.Ask(t.Context(), li, "", "")
 		var x *Error
 		if !errors.As(err, &x) || fmt.Sprintf("%s %v", x.Body.Code, x.Body.Details) != want {
 			t.Errorf("%s = %v，应为 %s", what, err, want)
@@ -367,7 +367,7 @@ func TestAskRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	begin, err := e.svc.Ask(t.Context(), li, "") // 正在写入的也占着名额
+	begin, err := e.svc.Ask(t.Context(), li, "", "") // 正在写入的也占着名额
 	if err != nil {
 		t.Fatal(err)
 	}

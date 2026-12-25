@@ -24,8 +24,8 @@ import (
 
 // Assistant 回答 AI 对话里的提问和群里 @AI 助手的提问，由 ai.Service 实现。
 type Assistant interface {
-	// Ask 检查这个人现在能不能提问，能就占住一个任务的名额。提问写好以后调 begin 开始回答；没有写成时传 nil，让出名额。
-	Ask(ctx context.Context, userID int64, modelID string) (begin func(q *Message), err error)
+	// Ask 检查这个人现在能不能问 text，能就占住一个任务的名额。提问写好以后调 begin 开始回答；没有写成时传 nil，让出名额。
+	Ask(ctx context.Context, userID int64, modelID, text string) (begin func(q *Message), err error)
 	// AskInGroup 开始回答群里已经写好的提问 q，asker 是提问人在群里的身份。马上返回；不能回答时只告诉提问人。
 	AskInGroup(q *Message, asker Member)
 	// StopChat 停下这个人在这个对话里没结束的任务，已经生成的不写进对话；都停下以后才返回。
@@ -77,7 +77,7 @@ func (s *Service) AskChat(ctx context.Context, from gateway.Identity, convID int
 	}
 	var asked *Message
 	_, err = s.send(ctx, from, protocol.MsgSendRequest{ID: id.String(), ConvID: convID, Kind: protocol.MsgKindText, Content: content}, nil,
-		func(ctx context.Context) (func(*Message), error) {
+		func(ctx context.Context, _ string) (func(*Message), error) {
 			begin, err := ask(ctx)
 			return func(m *Message) { asked = m; begin(m) }, err
 		})

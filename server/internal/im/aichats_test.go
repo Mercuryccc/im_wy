@@ -252,7 +252,7 @@ func (a *fakeAssistant) add(format string, v ...any) {
 	a.list = append(a.list, fmt.Sprintf(format, v...))
 }
 
-func (a *fakeAssistant) Ask(_ context.Context, uid int64, modelID string) (func(*Message), error) {
+func (a *fakeAssistant) Ask(_ context.Context, uid int64, modelID, _ string) (func(*Message), error) {
 	if a.err != nil {
 		return nil, a.err
 	}
@@ -366,7 +366,7 @@ func TestAskInChat(t *testing.T) {
 
 	// 知识库问答由 AI 模块带着自己的检查写提问：重发不再问，别人的对话、群都不行。
 	ask := func(uid, conv int64, n int) string {
-		q, again, err := e.svc.AskChat(ctx, gateway.Identity{UserID: uid, DeviceID: "dv_1"}, conv, testID(n), "查文件", func(ctx context.Context) (func(*Message), error) { return ai.Ask(ctx, uid, "库") })
+		q, again, err := e.svc.AskChat(ctx, gateway.Identity{UserID: uid, DeviceID: "dv_1"}, conv, testID(n), "查文件", func(ctx context.Context) (func(*Message), error) { return ai.Ask(ctx, uid, "库", "") })
 		return fmt.Sprintf("%d %s %t %v %s", q.Seq, q.ContentText, again, err, ai.take())
 	}
 	ai.hook = nil

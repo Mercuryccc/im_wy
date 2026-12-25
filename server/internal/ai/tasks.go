@@ -104,9 +104,9 @@ type kept struct {
 	Task   protocol.AITask `json:"task"`
 }
 
-// Ask 检查 uid 现在能不能在 AI 对话里提问，能就占住一个任务的名额。提问写好以后调返回的函数开始回答；没有写成时传 nil，让出名额。
-func (s *Service) Ask(ctx context.Context, uid int64, modelID string) (func(q *im.Message), error) {
-	if err := s.reserve(ctx, uid, protocol.AIFeatureChat, modelID); err != nil {
+// Ask 检查 uid 现在能不能在 AI 对话里问 text，能就占住一个任务的名额。提问写好以后调返回的函数开始回答；没有写成时传 nil，让出名额。
+func (s *Service) Ask(ctx context.Context, uid int64, modelID, text string) (func(q *im.Message), error) {
+	if err := s.reserve(ctx, uid, protocol.AIFeatureChat, modelID, text); err != nil {
 		return nil, err
 	}
 	return func(q *im.Message) {
@@ -118,9 +118,9 @@ func (s *Service) Ask(ctx context.Context, uid int64, modelID string) (func(q *i
 	}, nil
 }
 
-// reserve 检查能不能再发起一个任务，能就占住一个名额，结束或不用了要 free。
-func (s *Service) reserve(ctx context.Context, uid int64, feature, modelID string) error {
-	if err := s.Check(ctx, uid, feature, modelID); err != nil {
+// reserve 检查能不能再发起一个任务，能就占住一个名额，结束或不用了要 free。text 是用户写的内容。
+func (s *Service) reserve(ctx context.Context, uid int64, feature, modelID, text string) error {
+	if err := s.Check(ctx, uid, feature, modelID, text); err != nil {
 		return err
 	}
 	s.tasks.mu.Lock()

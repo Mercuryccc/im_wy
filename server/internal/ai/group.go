@@ -32,7 +32,7 @@ func (s *Service) AskInGroup(q *im.Message, asker im.Member) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), briefMax)
 		defer cancel()
-		err := guard(func() error { return s.reserve(ctx, asker.UserID, protocol.AIFeatureChat, "") })
+		err := guard(func() error { return s.reserve(ctx, asker.UserID, protocol.AIFeatureChat, "", q.ContentText) })
 		if err == nil {
 			s.launch(q, Call{UserID: asker.UserID, Feature: protocol.AIFeatureChat}, &asker)
 			return

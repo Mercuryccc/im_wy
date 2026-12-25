@@ -98,11 +98,11 @@ func TestRun(t *testing.T) {
 		t.Errorf("停止不算失败，位置要让出来：%+v", l)
 	}
 
-	if err := e.svc.Check(t.Context(), li, "chat", ""); err != nil {
+	if err := e.svc.Check(t.Context(), li, "chat", "", ""); err != nil {
 		t.Errorf("可以发起 = %v", err)
 	}
 	var x *Error
-	if err := e.svc.Check(t.Context(), li, "kb", ""); !errors.As(err, &x) || x.Body.Code != protocol.CodeAIUnavailable {
+	if err := e.svc.Check(t.Context(), li, "kb", "", ""); !errors.As(err, &x) || x.Body.Code != protocol.CodeAIUnavailable {
 		t.Errorf("没有配置的能力 = %v", err)
 	}
 }

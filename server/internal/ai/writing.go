@@ -85,7 +85,7 @@ func (s *Service) Write(ctx context.Context, who Actor, req protocol.AIWritingRe
 		return s.reply(ctx, t, call, ask, req.Text, own)
 	}
 	call.Messages = []Message{{"system", ask}, {"user", strings.TrimSpace(quote("原文", req.Text) + own)}}
-	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID); err != nil {
+	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID, req.Text+"\n"+own); err != nil {
 		return nil, err
 	}
 	return s.start(t, call, func(ctx context.Context) error { return s.Run(ctx, call, t.sink()) }), nil
@@ -107,7 +107,7 @@ func (s *Service) reply(ctx context.Context, t *task, call Call, ask, draft, own
 	}
 	none := fail(http.StatusBadRequest, protocol.CodeAINoContent, "会话里还没有可参考的消息", nil)
 	sp := im.Span{ConvID: t.v.ConvID, From: m.JoinedSeq, Before: math.MaxInt64}
-	if err := s.reserveFor(ctx, call, &sp, none); err != nil {
+	if err := s.reserveFor(ctx, call, draft+"\n"+own, &sp, none); err != nil {
 		return nil, err
 	}
 	call.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
@@ -127,9 +127,9 @@ func (s *Service) reply(ctx context.Context, t *task, call Call, ask, draft, own
 	return s.start(t, call, func(ctx context.Context) error { return s.Run(ctx, call, t.sink()) }), nil
 }
 
-// reserveFor 占好名额，把 sp 收到现在为止：以后来的不算。里面没有消息时让出名额，返回 none。
-func (s *Service) reserveFor(ctx context.Context, call Call, sp *im.Span, none *Error) error {
-	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID); err != nil {
+// reserveFor 占好名额，把 sp 收到现在为止：以后来的不算。里面没有消息时让出名额，返回 none。text 是用户写的内容。
+func (s *Service) reserveFor(ctx context.Context, call Call, text string, sp *im.Span, none *Error) error {
+	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID, text); err != nil {
 		return err
 	}
 	last, err := s.Chats.Lines(ctx, *sp, 1)

@@ -86,6 +86,9 @@ type Settings interface {
 	AIChange(ctx context.Context) (*settings.Change, error)
 	AIPublic(ctx context.Context, q *db.Queries) (settings.AIPublic, error)
 	AIPublicChange(ctx context.Context) (*settings.Change, error)
+	AIWords(ctx context.Context, q *db.Queries) (settings.AIWords, error)
+	SetAIWords(ctx context.Context, by int64, v settings.AIWords) (old settings.AIWords, err error)
+	AIWordsChange(ctx context.Context) (*settings.Change, error)
 }
 
 // Service 是 AI 助手的业务。
