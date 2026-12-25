@@ -278,6 +278,7 @@ type Querier interface {
 	GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
+	HasExpiredAIPublicLogs(ctx context.Context, createdAt time.Time) (bool, error)
 	// 各状态的文件数。回收站里的、刚换掉的版本不算（正等着删除或更新）。
 	IndexJobCounts(ctx context.Context) ([]IndexJobCountsRow, error)
 	// 这些文件当前版本的状态。

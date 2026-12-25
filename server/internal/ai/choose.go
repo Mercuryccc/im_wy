@@ -2,12 +2,14 @@ package ai
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
 	"im/server/internal/db"
+	"im/server/internal/im"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -19,8 +21,9 @@ type catalog struct {
 	snap      *org.Snapshot
 	settings  protocol.AISettingsUpdateRequest
 	public    bool     // 公网总开关
-	words     []string // 公网敏感词，换成小写和半角；总开关关着时不取
+	words     []string // 公网敏感词，换成小写和半角
 	sensitive bool     // 这次的内容命中了敏感词，不能用公网模型
+	withKB    bool     // 这次的内容里有知识库的问答，知识库也对本人开放公网才能用公网模型
 	providers map[int64]*provider
 	routes    map[string]route
 }
@@ -59,14 +62,13 @@ func (s *Service) catalog(ctx context.Context) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.public = pub.Enabled; c.public {
-		custom, err := s.Settings.AIWords(ctx, s.q)
-		if err != nil {
-			return nil, err
-		}
-		for _, w := range append(custom.Custom, builtinWords...) {
-			c.words = append(c.words, foldWord(w))
-		}
+	c.public = pub.Enabled
+	custom, err := s.Settings.AIWords(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range append(custom.Custom, builtinWords...) { // 总开关关着也取：这时做的摘要，开了以后还会用
+		c.words = append(c.words, foldWord(w))
 	}
 	list, err := s.q.AIProviders(ctx)
 	if err != nil {
@@ -98,6 +100,13 @@ func (c *catalog) publicOpen(uid int64, r route) bool {
 		return false
 	}
 	return r.scope == protocol.AIPublicScopeAll || slices.ContainsFunc(c.snap.DeptsOf(uid), func(id int64) bool { return slices.Contains(r.depts, id) })
+}
+
+// kbInside 报告 uid 的对话是不是可能用公网模型，而知识库没有对他开放公网：这时对话里不能带知识库的问答。
+func (c *catalog) kbInside(uid int64, modelID string) bool {
+	r := c.routes[protocol.AIFeatureChat]
+	return c.publicOpen(uid, r) && !c.publicOpen(uid, c.routes[protocol.AIFeatureKB]) &&
+		slices.ContainsFunc([]ref{parseRef(modelID), r.primary, r.fallback}, func(m ref) bool { p := c.provider(m); return p != nil && p.isPublic() })
 }
 
 // offered 判断模型能不能让 uid 选：提供方启用，公网的还要对本人开放。
@@ -149,7 +158,7 @@ func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]
 		case p == nil || slices.Contains(all[:i], m):
 		case !p.facts.Enabled || p.down:
 			reason = protocol.AIReasonProviderDown
-		case p.isPublic() && !c.publicOpen(uid, r):
+		case p.isPublic() && (!c.publicOpen(uid, r) || c.withKB && !c.publicOpen(uid, c.routes[protocol.AIFeatureKB])):
 			if reason == protocol.AIReasonNotConfigured {
 				reason = protocol.AIReasonNotAllowed
 			}
@@ -172,10 +181,10 @@ var builtinWords = []string{}
 
 func foldWord(s string) string {
 	plain, _ := narrow(s)
-	return strings.ToLower(plain)
+	return strings.ToLower(string(plain[1 : len(plain)-1]))
 }
 
-// hit 报告内容有没有命中敏感词：不分大小写、全角半角，含有就算。
+// hit 报告内容有没有命中敏感词：不分大小写、全角半角，不管中间夹没夹零宽字符，含有就算。
 func (c *catalog) hit(s string) bool {
 	if len(c.words) == 0 {
 		return false
@@ -184,7 +193,27 @@ func (c *catalog) hit(s string) bool {
 	return slices.ContainsFunc(c.words, func(w string) bool { return strings.Contains(s, w) })
 }
 
-// hitIn 看要发给模型的内容。系统的说明是固定的，不看。
+// wordsKey 认得出词表有没有改过。
+func (c *catalog) wordsKey() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(c.words, "\n"))))
+}
+
+// tainted 报告 AI 的回答是不是按有敏感词的内容写的：当时因此改用了内网模型，或者引用的片段里有。回答里不一定还有那个词。a 可以为空。
+func (c *catalog) tainted(a *protocol.AIMessageMeta) bool {
+	return a != nil && (a.Model.SensitiveRerouted || slices.ContainsFunc(a.Sources, func(x protocol.AISource) bool { return c.hit(x.FileName + "\n" + x.Snippet) }))
+}
+
+// look 看要带上的 lines 里有没有这样的回答，有就记在 tr 里。
+func (s *Service) look(ctx context.Context, lines []im.Line, tr *trail) error {
+	if !slices.ContainsFunc(lines, func(l im.Line) bool { return l.AI != nil }) {
+		return nil
+	}
+	c, err := s.catalog(ctx)
+	tr.hit = tr.hit || err == nil && slices.ContainsFunc(lines, func(l im.Line) bool { return c.tainted(l.AI) })
+	return err
+}
+
+// hitIn 看要发给模型的内容。系统的说明是固定的，不看，所以里面不能放用户写的内容，名字也不行。
 func (c *catalog) hitIn(msgs []Message) bool {
 	return slices.ContainsFunc(msgs, func(m Message) bool { return m.Role != "system" && c.hit(m.Content) })
 }

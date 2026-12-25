@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"im/server/internal/auth"
@@ -102,6 +103,7 @@ type Service struct {
 	pool    *pool
 	tasks   tasks
 	outside outside
+	words   sync.Mutex // 改敏感词表和开启公网时拿着：词表空着时不能开
 	finder  Finder
 	asks    Questions
 }

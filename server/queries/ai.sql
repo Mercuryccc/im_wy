@@ -48,6 +48,9 @@ INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, 
 -- name: FinishAIPublicLog :exec
 UPDATE ai_public_logs SET response = ? WHERE usage_id = ?;
 
+-- name: HasExpiredAIPublicLogs :one
+SELECT EXISTS (SELECT 1 FROM ai_public_logs WHERE ai_public_logs.created_at < ?) AS found;
+
 -- name: DeleteAIPublicLogs :execrows
 -- 保留期清理用，从最早的删起。
 DELETE FROM ai_public_logs WHERE created_at < ? ORDER BY created_at LIMIT ?;

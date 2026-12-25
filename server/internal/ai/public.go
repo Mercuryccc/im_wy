@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -20,10 +22,11 @@ import (
 
 // ask 把 msgs 发给 to，每收到一段就调 show，模型在思考时文字为空。用量和耗时记在 u 里。
 // 发往公网的先脱敏、留存，回答里的占位符换回来再给 show；留存写不上就不发，这时 u.id 为 0，返回的不是 *callError。
-// 公网关着时不发，返回 errPublicOff；发出以后关闭的立即断开。
+// 公网关着、还没有连上就关闭的不发，返回 errPublicOff；连上以后关闭的立即断开。
 func (s *Service) ask(ctx context.Context, to endpoint, msgs []Message, u *usage, show func(text string)) error {
 	var back *restorer
 	var said strings.Builder
+	var connected atomic.Bool
 	if to.public {
 		var m *masker
 		msgs, m = mask(msgs)
@@ -31,16 +34,18 @@ func (s *Service) ask(ctx context.Context, to endpoint, msgs []Message, u *usage
 		var leave func()
 		ctx, leave = s.outside.join(ctx)
 		defer leave()
-		if pub, err := s.Settings.AIPublic(ctx, s.q); err != nil { // 登记以后再看开关：在这以后关闭的都断得开
-			return err
-		} else if !pub.Enabled {
+		pub, err := s.Settings.AIPublic(ctx, s.q) // 登记以后再看开关：在这以后关闭的都断得开
+		if cutOff(ctx) || err == nil && !pub.Enabled {
 			return errPublicOff
+		} else if err != nil {
+			return err
 		}
-		if err := s.keep(ctx, u, msgs); errors.Is(context.Cause(ctx), errPublicOff) && u.id == 0 {
+		if err := s.keep(ctx, u, msgs); cutOff(ctx) {
 			return errPublicOff
 		} else if err != nil {
 			return fmt.Errorf("留存发往公网的内容：%w", err)
 		}
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	}
 	begin := time.Now()
 	var err error
@@ -58,13 +63,19 @@ func (s *Service) ask(ctx context.Context, to endpoint, msgs []Message, u *usage
 		show(back.rest())
 	}
 	u.latency = time.Since(begin)
-	if err != nil && errors.Is(context.Cause(ctx), errPublicOff) {
+	if err != nil && cutOff(ctx) {
+		if !connected.Load() {
+			return errPublicOff
+		}
 		return fail(http.StatusServiceUnavailable, protocol.CodeAIUnavailable, "公网大模型已关闭，生成中断。", map[string]any{"reason": protocol.AIReasonNotAllowed})
 	}
 	return err
 }
 
 var errPublicOff = errors.New("公网大模型已关闭")
+
+// cutOff 报告 ctx 的公网请求是不是因为关闭总开关断开的。
+func cutOff(ctx context.Context) bool { return errors.Is(context.Cause(ctx), errPublicOff) }
 
 // outside 是进行中的公网请求。
 type outside struct {
@@ -108,15 +119,24 @@ func (s *Service) EnablePublic(ctx context.Context, who Actor, req protocol.AIPu
 	if utf8.RuneCountInString(no) > approvalMax {
 		return nil, invalidFields(map[string]string{"approval_no": "too_long"})
 	}
+	s.words.Lock()
+	defer s.words.Unlock()
+	custom, err := s.Settings.AIWords(ctx, s.q)
+	if err != nil {
+		return nil, err
+	}
 	missing := []string{}
-	if no == "" {
+	if foldWord(no) == "" { // 只有零宽字符的也是没有填
 		missing = append(missing, "approval_no")
 	}
 	if !req.Acknowledged {
 		missing = append(missing, "acknowledged")
 	}
+	if len(builtinWords)+len(custom.Custom) == 0 {
+		missing = append(missing, "sensitive_words")
+	}
 	if len(missing) > 0 {
-		return nil, fail(http.StatusBadRequest, protocol.CodeAIPublicConfirmRequired, "开启公网大模型须填写批准文号并确认", map[string]any{"missing": missing})
+		return nil, fail(http.StatusBadRequest, protocol.CodeAIPublicConfirmRequired, "开启公网大模型须填写批准文号、设好敏感词表并确认", map[string]any{"missing": missing})
 	}
 	return s.switchPublic(ctx, who, settings.AIPublic{Enabled: true, ApprovalNo: no}, "ai.public.enable", "开启公网大模型")
 }

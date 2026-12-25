@@ -1371,21 +1371,10 @@ func (s *Server) convForwardContent(target *conv, uploader int64, kind string, c
 	return content // markdown、card 照原样
 }
 
-// convForwardOne 逐条转发一条消息到目标会话；AI 回答转成 markdown，ai 标为转发、去掉 reply_to。调用方持有 mu。
+// convForwardOne 逐条转发一条消息到目标会话，类型照旧（AI 的回答是 markdown，转发来的会话总结是 text）；ai 标为转发、去掉 reply_to。调用方持有 mu。
 func (s *Server) convForwardOne(target *conv, sender int64, m protocol.Message) protocol.Message {
-	kind, content := m.Kind, s.convForwardContent(target, sender, m.Kind, m.Content)
-	var ai *protocol.AIMessageMeta
-	if m.AI != nil {
-		if m.Kind == protocol.MsgKindText {
-			var t protocol.TextContent
-			_ = json.Unmarshal(m.Content, &t)
-			content = mustJSON(protocol.MarkdownContent{Text: t.Text})
-		}
-		kind = protocol.MsgKindMarkdown
-		ai = convForwardAI(m.AI)
-	}
-	nm := s.newMsg(target, sender, kind, content)
-	nm.AI = ai
+	nm := s.newMsg(target, sender, m.Kind, s.convForwardContent(target, sender, m.Kind, m.Content))
+	nm.AI = convForwardAI(m.AI)
 	s.appendMsg(target, nm, nil, nil)
 	return nm
 }
