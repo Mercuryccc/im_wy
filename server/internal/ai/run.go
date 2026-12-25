@@ -25,7 +25,29 @@ type Call struct {
 	// Prompt 在轮到以后才拼内容，有它就不看 Messages。模型不接受时再用 short 拼一次，少带一些。
 	Prompt func(ctx context.Context, short bool) ([]Message, error)
 	Limit  time.Duration // 最多生成这么久，0 是 generateMax
+	half   bool          // 等首个片段最多用掉一半的时限，给备选留出时间
 	withKB bool          // 内容里有知识库的问答
+	trail  *trail        // 分几次生成的一件事才有
+}
+
+// trail 是一件事分几次生成时前面几次的情况，后面几次接着用。
+type trail struct {
+	chosen bool                   // 用户选的模型已经确认过可选
+	failed []ref                  // 没有输出就失败了的，后面几次放到最后再试
+	spent  time.Duration          // 生成一共用掉的时间，不含排队
+	used   []protocol.AIModelUsed // 生成了内容的模型
+}
+
+// mark 是用 used 接着生成时给用户看的来源：有一次用过公网的就标那个公网模型，有一次没用上首选就算备选。
+func (t *trail) mark(used protocol.AIModelUsed) protocol.AIModelUsed {
+	for _, u := range t.used {
+		fallback, rerouted := used.Fallback || u.Fallback, used.SensitiveRerouted || u.SensitiveRerouted
+		if u.IsPublic && !used.IsPublic {
+			used = u
+		}
+		used.Fallback, used.SensitiveRerouted = fallback, rerouted && !used.IsPublic
+	}
+	return used
 }
 
 // Sink 接收生成的进展，几个函数依次调用。
@@ -73,7 +95,10 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	var failed []ref
 	var refused []Message // 模型没有接受的内容
 	sensitive := false    // 拼好的内容命中了敏感词
-	for again := false; ; again = true {
+	split := call.trail != nil
+	call.trail = cmp.Or(call.trail, &trail{})
+	tr := call.trail
+	for again := tr.chosen; ; again = true {
 		c, err := s.catalog(ctx)
 		if err != nil {
 			return err
@@ -86,6 +111,8 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		if list = slices.DeleteFunc(list, func(x candidate) bool { return slices.Contains(failed, x.ref) }); len(list) == 0 {
 			return unavailable(protocol.AIReasonProviderDown)
 		}
+		tr.chosen = true
+		slices.SortStableFunc(list, func(a, b candidate) int { return tr.order(a) - tr.order(b) })
 		waited := false
 		x, err := s.seat(ctx, c, list, func(pos int) { waited = true; out.Queued(pos) })
 		if errors.Is(err, errGone) {
@@ -123,7 +150,16 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 			sensitive = true
 			continue
 		}
+		begin := time.Now()
 		started, err := s.generate(ctx, c, x, call, out)
+		spent := time.Since(begin)
+		if tr.spent += spent; split { // 几次合起来有时限，换模型以前用掉的也算
+			call.Limit = max(cmp.Or(call.Limit, s.longest)-spent, 1)
+		}
+		if err == nil {
+			tr.used = append(tr.used, x.used())
+			return nil
+		}
 		var e *callError
 		switch {
 		case errors.Is(err, errPublicOff): // 还没有发出去，重新选
@@ -140,8 +176,15 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		case !e.next:
 			return errRefused
 		}
-		failed = append(failed, x.ref)
+		failed, tr.failed = append(failed, x.ref), append(tr.failed, x.ref)
 	}
+}
+
+func (t *trail) order(x candidate) int {
+	if slices.Contains(t.failed, x.ref) {
+		return 1
+	}
+	return 0
 }
 
 var errRefused = interrupted("模型没有接受这次请求，内容可能太长了")
@@ -170,12 +213,16 @@ func (s *Service) seat(ctx context.Context, c *catalog, list []candidate, queued
 // generate 用占好的位置调一次模型，完了让出位置、记下结果。started 表示已经输出过文字。
 func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Call, out Sink) (started bool, err error) {
 	defer s.pool.release(x.provider)
-	run, cancel := context.WithTimeout(ctx, cmp.Or(call.Limit, s.longest))
+	limit := cmp.Or(call.Limit, s.longest)
+	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)
+	if call.half {
+		to.timeout = min(to.timeout, limit/2)
+	}
 	if err == nil {
-		out.Start(x.used())
+		out.Start(call.trail.mark(x.used()))
 		err = s.ask(run, to, call.Messages, &row, func(text string) {
 			if text == "" {
 				return

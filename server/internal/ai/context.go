@@ -238,18 +238,13 @@ func (s *Service) summary(ctx context.Context, q *im.Message, noKB bool) (summar
 	return v, nil
 }
 
-// aside 生成一段不给人看的内容，返回它和生成用了多久。
-func (t *task) aside(ctx context.Context, call Call) (text string, used time.Duration, err error) {
+// aside 生成一段不给人看的内容。用的模型和时间记在 call.trail 里。
+func (t *task) aside(ctx context.Context, call Call) (string, error) {
 	var out strings.Builder
-	var begin time.Time
-	err = t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {
-		begin = time.Now()
+	err := t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {
 		t.queued(0) // 不再排队了。这段时间没有别的帧，让界面显示在等、能停止
 	}, Text: func(v string) { out.WriteString(v) }})
-	if !begin.IsZero() {
-		used = time.Since(begin)
-	}
-	return strings.TrimSpace(out.String()), used, err
+	return strings.TrimSpace(out.String()), err
 }
 
 var errFoldPause = errors.New("刚才没有做成，过几分钟再试")
@@ -268,9 +263,10 @@ func (t *task) fold(ctx context.Context, answer *Call, conv int64, old summary, 
 	parts = append(parts, foldParts(older)...)
 	call := *answer
 	call.Messages = []Message{{"system", foldSystem}, {"user", "<对话>\n" + strings.Join(parts, "\n\n") + "\n</对话>"}}
-	call.Limit = t.s.longest / 5
-	text, used, err := t.aside(ctx, call)
-	answer.Limit = t.s.longest - min(used, call.Limit)
+	call.Limit, call.trail = t.s.longest/5, &trail{}
+	text, err := t.aside(ctx, call)
+	answer.Limit = t.s.longest - min(call.trail.spent, call.Limit)
+	answer.trail = &trail{chosen: call.trail.chosen, used: call.trail.used} // 摘要时没有接上的，回答时照样先试
 	if err != nil {
 		if ctx.Err() == nil {
 			if kerr := t.s.KV.Set(ctx, pause, "1", foldPause); kerr != nil {
