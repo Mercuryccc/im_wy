@@ -48,6 +48,8 @@ type WSAuthResponse struct {
 	PingInterval int `json:"ping_interval"`
 	// IdleTimeout 是服务端断开空闲连接的时间，秒，当前为 60。
 	IdleTimeout int `json:"idle_timeout"`
+	// RecallWindow 是发送者撤回自己消息的时限，秒；后台改了以后推 msg_settings。服务端一时取不到时不返回。
+	RecallWindow int `json:"recall_window,omitempty"`
 }
 
 // event.push 的 kind（本文件负责的部分），全部 kind 见 docs/api/ws.md「event.push 类型总表」。
@@ -56,6 +58,7 @@ const (
 	EventKicked       = "kicked"        // 强制下线，随后以关闭码 4003 断开
 	EventConvSettings = "conv_settings" // 本人在某个终端改了会话的置顶、免打扰，或把会话从列表移除
 	EventMsgRemind    = "msg_remind"    // 消息发送者提醒本人查看一条还没读的消息
+	EventMsgSettings  = "msg_settings"  // 管理员改了撤回时限
 )
 
 // 强制下线的原因（WSKickedEvent.Reason）。
@@ -347,6 +350,14 @@ type ConvSettingsEvent struct {
 	Muted bool `json:"muted"`
 	// HiddenSeq 是修改后的“从列表移除”序号，0 表示没有移除；会话的 max_seq 不大于它时从列表里去掉。
 	HiddenSeq int64 `json:"hidden_seq"`
+}
+
+// MsgSettingsEvent 是 event.push 里 kind 为 msg_settings 的 d：管理员改了撤回时限，推给全部在线终端。
+type MsgSettingsEvent struct {
+	// Kind 固定为 "msg_settings"。
+	Kind string `json:"kind"`
+	// RecallWindow 是现在的撤回时限，秒，和 auth 响应里的一样。
+	RecallWindow int `json:"recall_window"`
 }
 
 // MsgRemindEvent 是 event.push 里 kind 为 msg_remind 的 d：消息发送者提醒本人查看一条还没读的消息。

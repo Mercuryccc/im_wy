@@ -438,14 +438,14 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST …/forward` | 有逐条转发（`each`）和合并转发（`merged`）两种模式，同一个请求 `id` 24 小时内只执行一次，内容不同返回 409。有不能转发的消息返回 400，`details.msg_ids` 列出它们；消息不在本会话或看不到返回 404。<br>每个目标单独检查，失败原因放在这个目标的 `err` 里（`not_member`、`conv_muted`、`peer_disabled`，应用会话返回 `forbidden`）。<br>图片、文件、表情为目标会话新建文件记录；类型照旧（AI 回答是 markdown，转发来的会话总结是 text），`ai.forwarded` 为 true；合并转发生成一条 `chat_record`，标题按 messages.md。每人每分钟 20 次，超过返回 429 |
 | `GET …/reads`、`GET …/files`、`GET /api/v1/convs/common-groups` | reads 返回在会话中成员的已读位置；files 返回 file 消息，按时间倒序，用通用的 cursor 分页；common-groups 只算双方都在群里的群聊 |
 | `msg.send`（补充） | 先统一检查能不能发：已退出、被移出、群已解散的返回 `not_member`，普通应用的会话返回 `forbidden`。<br>文字消息的 @ 和引用只认在会话中的成员；`mention_apps` 只能在群里 @AI 助手（应用 ID 1），否则 `invalid_request`。<br>`image`、`file`、`sticker` 要求文件存在、本人有权引用，图片按扩展名判断是不是 JPG、PNG、GIF、WebP、BMP，表情不超过 1 MB；入库时补全文件名、大小和类型。本会话里还没被消息引用的聊天文件直接用，其他情况为本会话新建文件记录（表情总是新建）。<br>AI 对话只能发文字（`fields.kind` 为 `ai_text_only`），写入后开始回答，见「AI 助手」 |
-| `msg.recall` | 本人在 2 分钟内可以撤回自己的消息，超时返回 `recall_expired`，`details.limit_seconds` 为 120；群主、群管理员随时能撤回本群任何人的消息。已撤回的再撤回，返回原来的撤回信息。撤回后生成 `recall` 事件，推给在会话中的成员，撤回人自己的终端在响应之后收到；`content` 和 `ai` 都不再返回，消息里的文件不能再引用 |
+| `msg.recall` | 本人在撤回时限内（默认 2 分钟，后台可以改）可以撤回自己的消息，超时返回 `recall_expired`，`details.limit_seconds` 为当前时限；群主、群管理员随时能撤回本群任何人的消息。已撤回的再撤回，返回原来的撤回信息。撤回后生成 `recall` 事件，推给在会话中的成员，撤回人自己的终端在响应之后收到；`content` 和 `ai` 都不再返回，消息里的文件不能再引用 |
 | `conv.watch` | `conv_id` 必填，缺少时返回 `invalid_request`。每个连接只记一个会话，0 表示不再看。打开了这个会话的连接，在别人 `read.mark` 时立即收到 `read.push` 的 `members` |
 | 推送顺序 | 处理一个请求期间推给本连接的帧，在这个请求的 `res` 之后发出 |
 
 ### 不模拟的部分
 
 - 通讯录可见性：除停用的人外都算看得到；单聊双方互相看不到时返回 `forbidden` 这条也不模拟。
-- 群人数上限（500）和撤回时限（2 分钟）用默认值，不读后台设置。
+- 群人数上限（500）用默认值，不读后台设置。撤回时限读后台设置，改了以后推 `msg_settings`。
 - `read.push` 的 `members` 不按 2 秒合并，变了就推。
 - 部门群的自动建群、加人移人、跟着部门改名由后台模块在调整组织时做，见「管理后台与操作日志」；新建部门时建的部门群没有 `group_created`，部门改名时部门群跟着改名，但不生成 `group_renamed`。
 - 存档。
@@ -552,7 +552,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/apps/{id}/icon` | 不需要登录。返回 PNG，带 `Cache-Control: public, max-age=86400`；没有图标或是自带应用时 `not_found` |
 | `POST /open/v1/auth/token` | 每次签发新的 `oat_` 令牌（2 小时）；本应用之前的令牌最多再用 5 分钟。检查顺序：凭证 → 停用 → IP 白名单 → 至少一项服务端权限 → 每秒 50 次 |
 | `POST /open/v1/messages` | 失败统一为平铺的 `{code, msg, request_id}`，每个响应都带 `X-Request-Id`；JSON 请求体最大 64 KB。`request_id` 24 小时内幂等：重复请求返回 200 和 `duplicate: true`。<br>发给个人时，消息进这个人和这个应用的应用会话（第一次时新建）。发给群时群必须在 `group_ids` 里，否则 `receiver_not_allowed`；同一接收方每分钟最多 20 条（`receiver_rate_limited` 带 `Retry-After`）。<br>消息以 `sender_kind: app` 写进会话并推 `msg.push`。引用的文件必须是本应用上传的，否则 `not_found`；每条消息各建一条文件记录，消息里的 `file.id` 与 `file_id` 不同 |
-| `POST /open/v1/messages/{message_id}/recall` | 只能撤回本应用发的消息，2 分钟内有效，超时 `recall_expired`。消息标记为 `recalled{by_kind: app}`、内容清空，同时追加撤回的系统事件（`actor_kind: app`）并推 `msg.push`；重复撤回返回同样的结果 |
+| `POST /open/v1/messages/{message_id}/recall` | 只能撤回本应用发的消息，撤回时限内有效（默认 2 分钟），超时 `recall_expired`。消息标记为 `recalled{by_kind: app}`、内容清空，同时追加撤回的系统事件（`actor_kind: app`）并推 `msg.push`；重复撤回返回同样的结果 |
 | `PUT /open/v1/cards/{message_id}`、`card_updated` | 不限时间，整体替换卡片内容。不是卡片返回 `invalid_request`，已撤回返回 `message_recalled`。成功后给会话全部成员的在线终端推 `card_updated` |
 | `GET /open/v1/contacts/departments`、`users`、`users/{user_id}`，`POST /open/v1/contacts/users/resolve` | 只返回可见范围内、启用状态的部门和人员；`dept_id` 不在范围内、人员不存在、已停用或不在范围内都返回 `not_found`；支持 `recursive` 和游标分页。resolve 支持工号、手机号（去掉空格、`-`、开头的 `+86`）和邮箱（按后台录入的，不分大小写），不在范围内的为 null |
 | `POST /open/v1/files` | multipart 的 `file` 字段，可用 `name` 覆盖文件名，最大 100 MB（`file_too_large`），文件为空时 `invalid_request`。按 `purpose: open` 存进文件表，返回 201 |
@@ -575,7 +575,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 - secret、签名密钥以明文存在内存，不用主密钥加密；签名密钥不持久化，重启后 kid 和公钥都会变。
 - issuer、Webhook 地址、`open_url` 按请求的 Host 拼；没有 TLS 时是 `http://`。
 - 频率限制只在内存里计数；凭证不对、令牌无效的开放接口请求不计入每秒 50 次。统一登录页没有单独的频率限制，只有共用的密码锁定；登录 IP 段限制不检查。
-- 管理员的文件类型和单文件上限不检查；撤回时限固定 2 分钟；`purpose: open` 文件的过期清理不做。
+- 管理员的文件类型和单文件上限不检查；撤回时限和后台设置一致；`purpose: open` 文件的过期清理不做。
 - “人员隐藏”可见性规则不检查。
 - 浏览器端登录聊天不建立 `im_sso` 会话；退出聊天、终端被下线、改密、停用账号都不结束单点登录会话。只有统一登录页和 `/sso/workbench` 会建立会话。
 - `/oauth2/authorize` 不认 `id_token_hint`，所以不会因为换了别人登录而跳回 `login_required`；没有打开授权入口的频率限制。
@@ -793,7 +793,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 ### 不模拟的部分
 
 - 不解析上传的 Excel：校验报告固定是上面那份模拟名单；`bad_header`、`too_many_rows`、“部门”表（`dept_rows`、`new_depts` 恒为 0）和 `failed` 状态都不会出现。
-- 系统设置只存不用：登录、上传、撤回、建群等其他模块不读它。只影响本模块的初始密码长度和是否要求改密。
+- 系统设置除撤回时限外只存不用：登录、上传、建群等其他模块不读它。只影响本模块的初始密码长度和是否要求改密。
 - 强制下线：不结束单点登录会话；降级证书不按 `device_removed` 吊销（降级模块补查时记为 `logged_out`）。
 - 终端的客户端版本为空，`outdated` 恒为 false；`last_seen_at` 在线时为当前时间，离线时为 null。
 - 锁定账号列表里的 `ip` 为空。
