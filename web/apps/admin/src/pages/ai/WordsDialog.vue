@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 公网敏感词表：内置的只能看，补充的一行一个，保存时整份替换。 */
+/** 公网敏感词表：内置的只能看，补充的一行一个，写在一行里的自动分开；保存时整份替换。 */
 import type { AISensitiveWords } from '@im/protocol'
 import { computed, ref, shallowRef } from 'vue'
 import { getWords, putWords } from '../../api/ai'
@@ -8,23 +8,24 @@ import { changedByOthers } from '../../api/merge'
 import { confirmDanger, failResult, okResult } from '../../components/common'
 import { shortTime } from '../../format'
 import EditDialog from './EditDialog.vue'
-import { lines } from './providers'
-import { WORDS_MAX, mergeWords, without, wordsProblem } from './public'
+import { WORDS_MAX, mergeWords, splitWords, without, wordsProblem } from './public'
 
-const emit = defineEmits<{ saved: [words: AISensitiveWords] }>()
+/** 刚取到的、刚保存的词表：取消了也给卡片，免得两处不一样。 */
+const emit = defineEmits<{ latest: [words: AISensitiveWords] }>()
 
 const REASONS = { too_many: `最多 ${WORDS_MAX} 个`, too_long: '有的词太长', empty: '有一行只有看不见的字符，请删掉', public_enabled: '公网大模型开着，不能清空词表；要清空先关闭公网' }
 const dialog = ref<{ show: () => Promise<void> }>()
 const base = shallowRef<AISensitiveWords>()
 const text = ref('')
 const error = ref('')
-const mine = computed(() => lines(text.value))
+const mine = computed(() => splitWords(text.value))
 defineExpose({ show: () => dialog.value?.show() })
 
 function fill(latest: AISensitiveWords, custom = latest.custom): void {
   base.value = latest
   text.value = custom.join('\n')
   error.value = ''
+  emit('latest', latest)
 }
 
 /** 删掉的词以后就不拦了，先确认；确认框开着时别人改过，换成最新的再核对。 */
@@ -51,11 +52,12 @@ async function save(): Promise<boolean> {
   const next = mergeWords(base.value!.custom, mine.value, latest.custom)
   const removed = without(latest.custom, next)
   if (removed.length || next.length > latest.custom.length) {
-    if (!(await confirmed(removed, latest))) return false
+    // 只是分成了几个、改短了的，含有它的内容照样拦，不用确认
+    if (!(await confirmed(removed.filter((w) => !next.some((n) => w.includes(n))), latest))) return false
     latest = await putWords(next)
     okResult(`公网敏感词已保存，补充的有 ${latest.custom.length} 个`)
   }
-  emit('saved', latest)
+  emit('latest', latest)
   return true
 }
 function fail(e: unknown): void {
@@ -85,12 +87,15 @@ function fail(e: unknown): void {
       >{{ w }}</span>
     </div>
     <h3>补充的词<small>{{ mine.length }} 个，最多 {{ WORDS_MAX }} 个</small></h3>
+    <p class="tip how">
+      一行一个，用逗号、顿号、分号隔开的也会分成几个；“1,000”这样数字中间的逗号不分。
+    </p>
     <el-input
       v-model="text"
       type="textarea"
       :rows="10"
       resize="none"
-      placeholder="一行一个，每个不超过 32 个字"
+      placeholder="每个不超过 32 个字"
       aria-label="补充的词"
     />
     <p
@@ -116,4 +121,5 @@ small, .tip { font-size: 12px; line-height: 18px; font-weight: 400; color: var(-
 .words span { padding: 0 6px; border-radius: var(--r-sm); background: var(--tg); color: var(--tg-tx); font-size: 12px; line-height: 20px; }
 .bad { margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--bad-tx); }
 .tip { margin-top: 8px; }
+.how { margin: 0 0 8px; }
 </style>

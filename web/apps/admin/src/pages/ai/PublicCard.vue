@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 公网大模型（原型 AdminAIModels 左下）：总开关的状态、脱敏规则、敏感词表和出网代理。 */
-import type { AIProvider, AIPublicSwitch, AISensitiveWords, AISettings } from '@im/protocol'
-import { computed, onMounted, ref, shallowRef } from 'vue'
+import type { AIProvider, AISensitiveWords, AISettings } from '@im/protocol'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { disablePublic, getSettings, getWords } from '../../api/ai'
 import { AdminCard, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
@@ -9,10 +9,10 @@ import FootNote from '../open/FootNote.vue'
 import EnableDialog from './EnableDialog.vue'
 import ProxyDialog from './ProxyDialog.vue'
 import WordsDialog from './WordsDialog.vue'
-import { changeOf, stateOf } from './public'
+import { changeOf, stateOf, unsure } from './public'
 
 const props = defineProps<{ providers: AIProvider[] }>()
-/** 总开关、出网代理变了，提供方的状态和设置也跟着变。 */
+/** 重新取过设置，或者改了总开关、出网代理：提供方和能力路由也要重新取，同一页说的才一样。 */
 const emit = defineEmits<{ change: [] }>()
 
 const settings = shallowRef<AISettings>()
@@ -36,13 +36,25 @@ async function load(): Promise<void> {
 onMounted(load)
 
 const proxied = computed(() => props.providers.filter((p) => p.use_proxy).map((p) => p.name).join('、'))
-function saved(latest: AISettings): void {
+function adopt(latest: AISettings): void {
   settings.value = latest
   emit('change')
 }
-const turned = (state: AIPublicSwitch): void => saved({ ...settings.value!, public: state })
+/**
+ * 总开关关着时，启用的公网提供方都是“公网已关闭”。和卡片对不上，说明别人刚开关过：重新取，
+ * 取到以前不写状态，不能把开着的说成“已关闭”。
+ */
+watch(() => props.providers, (rows) => {
+  const p = rows.find((r) => r.kind === 'public' && r.enabled)
+  if (!p || !settings.value || (p.status === 'public_off') !== settings.value.public.enabled) return
+  settings.value = undefined
+  void load()
+})
 
-/** 关闭要尽快生效，确认以后不再核对；别人已经关了的，接口什么都不做。 */
+/**
+ * 关闭要尽快生效，确认以后不再核对；别人已经关了的，接口什么都不做。
+ * 没有收到结果时重新取现在的状态；连状态也取不到，卡片留着“已开启”和关闭按钮，可以马上再点一次。
+ */
 async function close(): Promise<void> {
   const asked = confirmDanger('关闭公网大模型？', {
     title: '关闭公网大模型',
@@ -51,11 +63,17 @@ async function close(): Promise<void> {
   })
   if (!(await asked)) return
   closing.value = true
+  const was = settings.value!
   try {
-    turned(await disablePublic())
+    adopt({ ...was, public: await disablePublic() })
     okResult('公网大模型已关闭')
   } catch (e) {
-    failResult(e)
+    if (!unsure(e)) return failResult(e)
+    const latest = await getSettings().catch(() => undefined)
+    if (latest) adopt(latest)
+    if (!latest) failResult('没有收到结果，也没有取到现在的状态，请再关闭一次')
+    else if (latest.public.enabled) failResult('没有关闭成功，重新取到的状态还是已开启，请再关闭一次')
+    else okResult('公网大模型已关闭')
   } finally {
     closing.value = false
   }
@@ -165,15 +183,17 @@ async function close(): Promise<void> {
     </template>
     <EnableDialog
       ref="enableDialog"
-      @saved="turned"
+      @latest="adopt"
+      @words="(latest) => (words = latest)"
+      @lost="settings = undefined"
     />
     <WordsDialog
       ref="wordsDialog"
-      @saved="(latest) => (words = latest)"
+      @latest="(latest) => (words = latest)"
     />
     <ProxyDialog
       ref="proxyDialog"
-      @saved="saved"
+      @latest="adopt"
     />
   </AdminCard>
 </template>

@@ -48,6 +48,33 @@ describe('敏感词表', () => {
     expect(count()).toContain('内置 2 个，补充 3 个')
   })
 
+  it('写在一行里的按逗号、顿号、分号、制表符分开；数字中间的逗号、词里的空格不分', async () => {
+    list = words({ custom: [] })
+    await open(PublicCard, { providers: [] })
+    await show()
+    expect(pageText()).toContain('一行一个，用逗号、顿号、分号隔开的也会分成几个；“1,000”这样数字中间的逗号不分')
+    await type('示例甲、示例乙，示例丙\t示例丁;示例戊；示例己', '1,000 万,示例 庚,2', '3,号', '、')
+    expect(pageText()).toContain('补充的词11 个')
+    await save()
+    const custom = ['示例甲', '示例乙', '示例丙', '示例丁', '示例戊', '示例己', '1,000 万', '示例 庚', '2', '3', '号']
+    expect([sent(PUT), box()]).toEqual([[{ custom }], ''])
+    await closed()
+    expect(count()).toContain('补充 11 个')
+  })
+
+  it('以前连成一个词存下来的，打开后保存就分开；含有它的内容照样拦，不用确认删除', async () => {
+    list = words({ custom: ['示例甲、示例乙', '内部编号'] })
+    await open(PublicCard, { providers: [] })
+    await show()
+    await save()
+    expect([sent(PUT), box()]).toEqual([[{ custom: ['内部编号', '示例甲', '示例乙'] }], ''])
+    await closed()
+    await show()
+    await type('示例甲', '示例乙')
+    await save()
+    expect(box()).toContain('删除 1 个敏感词？“内部编号”保存以后')
+  })
+
   it('没有改动的不提交；内置的是空的写明由谁提供', async () => {
     await open(PublicCard, { providers: [] })
     await show()
