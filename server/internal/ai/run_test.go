@@ -30,8 +30,10 @@ func (e *env) run(ctx context.Context, modelID string, on func(event string)) st
 	}
 	err := e.svc.Run(ctx, Call{UserID: li, Feature: "chat", ModelID: modelID, Messages: []Message{{"user", "问题"}}}, Sink{
 		Queued: func(pos int) { add(fmt.Sprintf("排%d", pos)) },
-		Start:  func(m protocol.AIModelUsed) { add("用" + m.Name + map[bool]string{true: "(备)"}[m.Fallback]) },
-		Text:   add,
+		Start: func(m protocol.AIModelUsed, _ taint) {
+			add("用" + m.Name + map[bool]string{true: "(备)"}[m.Fallback])
+		},
+		Text: add,
 	})
 	var x *Error
 	switch {

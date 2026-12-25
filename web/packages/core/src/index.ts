@@ -199,6 +199,7 @@ export {
   type MessageSendStatus,
   type SendStateChange,
   type RemindEvent,
+  type OutgoingMessage,
 } from './sync'
 export { DirectEngine, type DirectOptions } from './p2p/direct'
 export { TEXT_MAX } from './p2p/message'

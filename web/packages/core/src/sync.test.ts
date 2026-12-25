@@ -785,6 +785,40 @@ describe('发送队列', () => {
     }
   })
 
+  it('问文件库的提问走单独的接口：响应丢了用同一个 ID 重发；没被接受马上标失败，重发还问文件库', async () => {
+    const { ApiError } = await import('./rest')
+    const asked: unknown[] = []
+    const results: Array<() => unknown> = [
+      () => { throw new TypeError('断网') },
+      () => ({ seq: 3, hlc: '117942505439232100', created_at: 'x', content: { text: '怎么报销' } }),
+      () => { throw new ApiError(404, 'not_found', '指定的空间不存在') },
+      () => ({ seq: 4, hlc: '117942505439232200', created_at: 'x', content: { text: '再问' } }),
+    ]
+    const ai: StoredConversation = { id: 3120, type: 'app', peer_app_id: 1, title: '差旅', max_seq: 2, read_seq: 2 }
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [ai] } : {}), {
+      askKb: async (m) => {
+        asked.push([m.msgId, m.ask])
+        return results.shift()!() as never
+      },
+    })
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    vi.useFakeTimers()
+    const ask = { kb: { space_ids: [3] } }
+    const id = await engine.sendMessage(3120, 'text', { text: '怎么报销' }, ask)
+    await vi.advanceTimersByTimeAsync(12_000)
+    vi.useRealTimers()
+    await vi.waitFor(async () => expect(await engine.store.getMessage(3120, id)).toMatchObject({ seq: 3, local: undefined }))
+    expect(asked).toEqual([[id, ask], [id, ask]])
+    const next = await engine.sendMessage(3120, 'text', { text: '再问' }, ask)
+    await vi.waitFor(async () => expect((await engine.store.getMessage(3120, next))?.local).toMatchObject({ status: 'failed', error: '指定的空间不存在', ask }))
+    engine.resend(3120, next)
+    await vi.waitFor(async () => expect((await engine.store.getMessage(3120, next))?.seq).toBe(4))
+    expect(asked.slice(2)).toEqual([[next, ask], [next, ask]])
+    expect(fake.wsRequest.mock.calls.filter(([t]) => t === 'msg.send')).toEqual([])
+  })
+
   it('入队后会话列表立刻显示“我：…”，不等服务端确认', async () => {
     let resolveSend: (v: unknown) => void = () => {}
     const { engine } = await onlineEngine((t) => (t === 'msg.send' ? new Promise((r) => (resolveSend = r)) : {}), [seededConv])

@@ -55,7 +55,7 @@ func (s *Server) aiHandleSummary(c *gin.Context) {
 	case protocol.AISummaryToday:
 		start := aiDayStart(s.aiNow())
 		for _, m := range aiVisible(cv, mem, 0, all) {
-			if !m.CreatedAt.Before(start) {
+			if !aiSentAt(m).Before(start) {
 				msgs = append(msgs, m)
 			}
 		}
@@ -68,6 +68,7 @@ func (s *Server) aiHandleSummary(c *gin.Context) {
 	if truncated {
 		msgs = msgs[len(msgs)-aiSummaryMax:]
 	}
+	slices.SortStableFunc(msgs, func(a, b protocol.Message) int { return aiSentAt(a).Compare(aiSentAt(b)) })
 	prompt := s.aiContext(msgs)
 	plan, e := s.aiPrepare(u, protocol.AIFeatureSummary, req.ModelID, prompt)
 	if e != nil {
@@ -413,6 +414,11 @@ func (s *Server) aiSpaceName(id int64) string {
 		}
 	}
 	return ""
+}
+
+// aiInDeptSpace 报告是不是部门空间；个人空间、群空间里的文件名不给系统管理员看。
+func (s *Server) aiInDeptSpace(id int64) bool {
+	return slices.ContainsFunc(aiSt(s).spaces, func(sp aiSpace) bool { return sp.id == id && sp.deptID != 0 })
 }
 
 // aiKBNotIndexed 是问这个文件时文件不在知识库里的错误。

@@ -60,13 +60,33 @@ func TestSensitiveWords(t *testing.T) {
 		t.Errorf("操作日志 = %q", got)
 	}
 	for body, reason := range map[string]string{
-		`{}`:                        "required",
-		`{"custom":["  "]}`:         "empty",
-		`{"custom":["词","\u200b"]}`: "empty",
+		`{}`:                           "required",
+		`{"custom":["  "]}`:            "empty",
+		`{"custom":["词","\u200b"]}`:    "empty",
+		`{"custom":["\u200b \u200b"]}`: "empty",
 		`{"custom":["` + strings.Repeat("长", 33) + `"]}`:           "too_long",
 		`{"custom":[` + strings.Repeat(`"词",`, wordsMax) + `"词"]}`: "too_many",
 	} {
 		e.api(t, "PUT", "/sensitive-words", body, `invalid_request {"fields":{"custom":"`+reason+`"}}`, nil)
+	}
+}
+
+// 词和内容按同一种写法比；以前存进去的空白词不起作用，不能什么都命中。
+func TestFoldWord(t *testing.T) {
+	for _, c := range []struct {
+		word, text string
+		want       bool
+	}{
+		{"\ufeff 机密", "这是机密", true},
+		{"\u200b \u200b", "今天 吃什么", false},
+		{"Project-X", "看 PROJECT–X 的进度", true},
+		{"example。com", "example.com", true},
+	} {
+		c0 := &catalog{}
+		c0.addWords([]string{c.word})
+		if got := c0.hit(c.text); got != c.want {
+			t.Errorf("词 %q，内容 %q = %v", c.word, c.text, got)
+		}
 	}
 }
 
@@ -88,9 +108,9 @@ func TestSensitive(t *testing.T) {
 		call := Call{UserID: li, Feature: feature, Messages: []Message{{"system", "说明里的代号不算"}, {"user", text}}}
 		if later {
 			msgs := call.Messages
-			call.Messages, call.Prompt = nil, func(context.Context, bool) ([]Message, error) { return msgs, nil }
+			call.Messages, call.Prompt = nil, func(context.Context, *pick) ([]Message, error) { return msgs, nil }
 		}
-		err := e.svc.Run(t.Context(), call, Sink{Text: func(s string) { out = append(out, s) }, Queued: func(int) { out = append(out, "排队") }, Start: func(m protocol.AIModelUsed) {
+		err := e.svc.Run(t.Context(), call, Sink{Text: func(s string) { out = append(out, s) }, Queued: func(int) { out = append(out, "排队") }, Start: func(m protocol.AIModelUsed, _ taint) {
 			out = append(out, m.Name+map[bool]string{true: "*"}[m.Fallback]+map[bool]string{true: "!"}[m.SensitiveRerouted])
 		}})
 		var x *Error
@@ -186,7 +206,7 @@ func TestPublicRequest(t *testing.T) {
 	ask := []Message{{"system", "说明"}, {"user", "打 " + phone + "，写信到 a@example.com"}, {"assistant", "好"}, {"user", "再打 " + phone}}
 	run := func(ctx context.Context) string {
 		var out []string
-		err := e.svc.Run(ctx, Call{UserID: li, Feature: "chat", Messages: ask}, Sink{Start: func(m protocol.AIModelUsed) { out = append(out, m.Name) }, Text: func(s string) {
+		err := e.svc.Run(ctx, Call{UserID: li, Feature: "chat", Messages: ask}, Sink{Start: func(m protocol.AIModelUsed, _ taint) { out = append(out, m.Name) }, Text: func(s string) {
 			out = append(out, s)
 			if strings.Contains(s, "半句") {
 				ctx.Value(stopKey{}).(context.CancelFunc)()
@@ -303,7 +323,7 @@ func TestPublicSwitch(t *testing.T) {
 	e.words(t, `"代号"`)
 	for body, want := range map[string]string{
 		`{"approval_no":"1 号","acknowledged":false}`:                            `ai_public_confirm_required {"missing":["acknowledged"]}`,
-		`{"approval_no":" \u200b","acknowledged":true}`:                         `ai_public_confirm_required {"missing":["approval_no"]}`,
+		`{"approval_no":" \u200b \u200b","acknowledged":true}`:                  `ai_public_confirm_required {"missing":["approval_no"]}`,
 		`{"approval_no":"` + strings.Repeat("长", 65) + `","acknowledged":true}`: `invalid_request {"fields":{"approval_no":"too_long"}}`,
 	} {
 		e.api(t, "POST", "/public/enable", body, want, nil)
@@ -395,10 +415,10 @@ func TestPublicCut(t *testing.T) {
 		t.Helper()
 		enable()
 		text, once := "", sync.OnceFunc(at) // 重新选模型以后会再拼一次
-		err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Prompt: func(context.Context, bool) ([]Message, error) {
+		err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Prompt: func(context.Context, *pick) ([]Message, error) {
 			once()
 			return []Message{{"user", "问题"}}, nil
-		}}, Sink{Start: func(m protocol.AIModelUsed) { text += m.Name + " " }, Text: func(s string) { text += s }})
+		}}, Sink{Start: func(m protocol.AIModelUsed, _ taint) { text += m.Name + " " }, Text: func(s string) { text += s }})
 		if err != nil || text != "chat big 内" || len(outside.got) != 0 || len(e.publicLogs(t)) != kept {
 			t.Errorf("%s = %q，%v，发往公网 %d 次", what, text, err, len(outside.got))
 		}

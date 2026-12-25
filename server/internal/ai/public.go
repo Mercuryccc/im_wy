@@ -126,7 +126,7 @@ func (s *Service) EnablePublic(ctx context.Context, who Actor, req protocol.AIPu
 		return nil, err
 	}
 	missing := []string{}
-	if foldWord(no) == "" { // 只有零宽字符的也是没有填
+	if foldWord(no) == "" { // 只有零宽字符和空白的也是没有填
 		missing = append(missing, "approval_no")
 	}
 	if !req.Acknowledged {

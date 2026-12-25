@@ -61,9 +61,9 @@ type chunk struct {
 }
 
 const (
-	chunkSize    = 500 // 每段大约这么多字
-	chunkSlack   = 100 // 最后这么多字里有句子结尾的，在那里断开
-	chunkOverlap = 50
+	chunkSize    = 500   // 每段大约这么多字
+	chunkSlack   = 100   // 最后这么多字里有句子结尾的，在那里断开
+	chunkOverlap = 50    // 相邻两段大约重叠这么多字
 	chunksMax    = 10000 // Elasticsearch 一份文档里 nested 的默认上限
 	kbBatch      = 20
 )
@@ -83,7 +83,7 @@ func split(text string, sheet bool) []chunk {
 			if n == len(r) {
 				break
 			}
-			r = r[n-chunkOverlap:]
+			r = r[WholeCut(r, n-chunkOverlap):]
 		}
 	}
 	return out
@@ -94,11 +94,56 @@ func cutAt(r []rune) int {
 		return len(r)
 	}
 	for n := chunkSize; n > chunkSize-chunkSlack; n-- {
-		if strings.ContainsRune("。！？；\n", r[n-1]) {
+		if strings.ContainsRune("。！？；\n", r[n-1]) || r[n-1] == '.' && unicode.IsSpace(r[n]) {
 			return n
 		}
 	}
-	return chunkSize
+	return WholeCut(r, chunkSize)
+}
+
+// runMax 是号码、邮箱、单词的长度上限，更长的一串按长度切断。
+const runMax = 60
+
+// WholeCut 是把 r 截到不超过 n 个字的位置，不切断数字、号码、邮箱、地址和单词：切断的金额是错的，切断的号码脱敏时认不出来。
+func WholeCut(r []rune, n int) int {
+	if n >= len(r) {
+		return len(r)
+	}
+	for level := range 3 { // 依次放宽：连分开写的号码也不切断；满是数字的表格做不到，就只不切断一个数，千分位也算；再做不到就只不切断一串字母数字
+		for i := n; i >= 0 && i > n-runMax; i-- {
+			if i == 0 || !joined(r, i, level) {
+				return i
+			}
+		}
+	}
+	return n
+}
+
+// joined 报告从 r[i] 前面切开会不会切断一串。level 是 0 时，隔着一两个空白、逗号的两个数字也算一串，如 138 0000 0000、12,000；
+// 是 1 时只多认千分位的逗号；是 2 时都不认，免得“100,200,300,…”这样整行都像千分位的切在数字中间。
+func joined(r []rune, i, level int) bool {
+	a, b := i-1, i
+	if level == 0 {
+		gap := func(c rune) bool { return c == ',' || unicode.IsSpace(c) }
+		for a > max(0, i-3) && gap(r[a]) {
+			a--
+		}
+		for b < min(len(r)-1, i+2) && gap(r[b]) {
+			b++
+		}
+		if b-a > 1 {
+			return b-a <= 3 && unicode.IsDigit(r[a]) && unicode.IsDigit(r[b])
+		}
+	}
+	digit := func(k int) bool { return k >= 0 && k < len(r) && unicode.IsDigit(r[k]) }
+	in := func(k int) bool {
+		c := r[k]
+		if level == 1 && c == ',' && digit(k-1) && digit(k+1) && digit(k+2) && digit(k+3) && !digit(k+4) {
+			return true
+		}
+		return unicode.IsDigit(c) || c < unicode.MaxASCII && unicode.IsLetter(c) || strings.ContainsRune(".@-_+%:", c)
+	}
+	return in(a) && in(b)
 }
 
 // squeeze 合并一页里的空白。PDF 每换一行、换一次字体都有一个换行：挨着中文的去掉，免得把词断开；表格的格子之间也只有换行，换成空格。
@@ -161,13 +206,11 @@ func (s *Indexer) addKB(ctx context.Context, b *batch, i int, ids []int64, texts
 	return err
 }
 
+// addKBFile 加一个文件。正文还没抽取好的，上一个版本的片段也删掉；抽取好以后会再来一次。
 func (s *Indexer) addKBFile(ctx context.Context, b *batch, i int, r db.EntriesToIndexRow, texts *textCache) error {
 	d, job, err := s.kbDocument(ctx, r, texts)
 	if err != nil {
 		return err
-	}
-	if job != nil && job.Status == protocol.AIKBPending { // 正文抽取好以后会再来一次；上一个版本的片段先留着，检索时不会用
-		return s.saveKB(ctx, r.ID, job, nil)
 	}
 	d.after = func(ctx context.Context, err error) error { return s.saveKB(ctx, r.ID, job, err) }
 	b.add(i, d)
@@ -206,18 +249,18 @@ func (s *Indexer) kbMissing(ctx context.Context, r db.EntriesToIndexRow, job *db
 		skip(protocol.AIKBSkipEncrypted)
 	case r.TextStatus.String == file.TextReady:
 		skip(protocol.AIKBSkipNoText)
-	case r.TextStatus.String == file.TextFailed, preview == protocol.FilePreviewStatusFailed:
-		fail("读不出文字：文件损坏、太大，或处理超时")
 	case r.TextStatus.String == file.TextPending, preview == protocol.FilePreviewStatusQueued, preview == protocol.FilePreviewStatusConverting:
 		job.Status = protocol.AIKBPending
+	case r.TextStatus.String == file.TextFailed:
+		fail("读不出文字：文件损坏、太大，或处理超时")
 	default:
 		job.Status = protocol.AIKBPending
-		queued, err := s.texts.QueueText(ctx, file.BlobID([]byte(r.BlobID.String)), r.Name, r.BlobSize.Int64)
+		coming, err := s.texts.QueueText(ctx, file.BlobID([]byte(r.BlobID.String)), r.Name)
 		if err != nil {
 			return err
 		}
-		if !queued {
-			fail("没有转换成 PDF：文件太大，或没有接上转换服务")
+		if !coming {
+			fail("没有转换成 PDF：文件太大、转换失败或超时，或没有接上转换服务")
 		}
 	}
 	return nil
@@ -242,7 +285,7 @@ func (s *Indexer) saveKB(ctx context.Context, entry int64, job *db.SaveIndexJobP
 }
 
 // allKB 读全部文件。没有正文的当场记下状态；有正文的加到 jobs，等新索引换上去以后再记。
-func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([]document, bool, error) {
+func (s *Indexer) allKB(p *progress, jobs *[]*db.SaveIndexJobParams) func(context.Context) ([]document, bool, error) {
 	var after int64
 	return func(ctx context.Context) ([]document, bool, error) {
 		rows, err := s.q.EntriesToReindex(ctx, db.EntriesToReindexParams{AfterID: after, Limit: filePage})
@@ -250,6 +293,7 @@ func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([
 			return nil, false, err
 		}
 		after = rows[len(rows)-1].ID
+		p.add(len(rows))
 		texts := &textCache{texts: s.texts}
 		var docs []document
 		for _, r := range rows {
@@ -261,8 +305,8 @@ func (s *Indexer) allKB(jobs *[]*db.SaveIndexJobParams) func(context.Context) ([
 				return nil, false, err
 			}
 			if d.body != nil {
-				d.after = func(_ context.Context, err error) error {
-					if err != nil && !errors.Is(err, es.ErrUnavailable) {
+				d.after = func(_ context.Context, err error) error { // 整批重试时会再来，按最后一次的结果记
+					if job.Status, job.Error = protocol.AIKBDone, ""; err != nil && !errors.Is(err, es.ErrUnavailable) {
 						job.Status, job.Chunks, job.Error = protocol.AIKBFailed, 0, "重建时没写进索引，原因见 im-worker 的日志"
 					}
 					return nil

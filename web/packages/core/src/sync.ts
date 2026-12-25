@@ -19,6 +19,7 @@ import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
 import { answersMe } from './present'
+import { ApiError } from './rest'
 import { WsRequestError } from './ws'
 import type {
   AskOptions,
@@ -42,6 +43,8 @@ export interface SyncEngineOptions {
   fetchConversation?: (convId: number) => Promise<StoredConversation>
   /** 通讯录里的姓名：群公告的修改人在事件里只有 ID。 */
   nameOf?: (userId: number) => string | undefined
+  /** 问文件库的提问走这个接口发，返回写进对话的那条提问；同一个消息 ID 重发只写一次。 */
+  askKb?: (msg: OutgoingMessage) => Promise<Pick<StoredMessage, 'seq' | 'hlc' | 'created_at' | 'content'>>
   /** 本机存消息（桌面端）：对账后把落下的会话都在后台拉齐，离线也能看、能搜；没有的只在打开会话时拉。 */
   prefetch?: boolean
   /** 测试注入。 */
@@ -1327,8 +1330,9 @@ export class SyncEngine {
         return
       }
       try {
+        const kb = item.ask?.kb && this.options.askKb
         const res = (await Promise.race([
-          this.client.wsRequest('msg.send', {
+          kb ? kb(item) : this.client.wsRequest('msg.send', {
             id: item.msgId,
             conv_id: item.convId,
             kind: item.kind,
@@ -1380,6 +1384,7 @@ export class SyncEngine {
         this.flushOutbox()
       } catch (e) {
         if (gen !== this.gen) return
+        if (e instanceof ApiError && item.ask) return finish('failed', e.msg)
         if (e instanceof WsRequestError) {
           // 能发消息的应用会话只有 AI 对话；旧版本存下的提问没有 ask，按会话认
           const isAsk = !!item.ask || (await this.store.getConversation(item.convId))?.type === 'app'

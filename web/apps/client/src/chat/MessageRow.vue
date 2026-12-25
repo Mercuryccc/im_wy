@@ -22,7 +22,8 @@ import ReadList from './ReadList.vue'
 import RecordCard from './RecordCard.vue'
 import StickerThumb from './StickerThumb.vue'
 import UploadCard from './UploadCard.vue'
-import type { MessageVM, RowVM } from './rows'
+import type { AISource } from '@im/protocol'
+import type { AskAgain, MessageVM, RowVM } from './rows'
 
 const REMIND_LIMIT_MS = 3 * 86_400_000
 
@@ -41,6 +42,8 @@ const props = defineProps<{
   selected?: boolean
   /** AI 助手页：回答底部放“复制”“转发”“重新生成”，不能多选。 */
   aiPage?: boolean
+  /** AI 助手页：右侧正在看这个回答的哪个出处。 */
+  sourceNo?: number
 }>()
 
 const emit = defineEmits<{
@@ -72,7 +75,9 @@ const emit = defineEmits<{
   /** 图片、表情消息“添加到表情”。 */
   addSticker: [vm: MessageVM]
   stopAi: [taskId: string]
-  regenerate: [ask: { msgId: string; feature: string }, taskId?: string]
+  regenerate: [ask: AskAgain, taskId?: string]
+  /** 点了知识库回答的出处。 */
+  source: [source: AISource, vm: MessageVM]
 }>()
 
 const msg = computed(() => (props.vm.kind === 'message' ? props.vm : undefined))
@@ -282,6 +287,7 @@ async function copy(): Promise<void> {
           v-else-if="vm.ai"
           :vm="vm.ai"
           @open="(e, href) => emit('openLink', e, href)"
+          @source="(s) => emit('source', s, vm as MessageVM)"
         />
         <AppCard
           v-else-if="appCard"
@@ -723,7 +729,9 @@ async function copy(): Promise<void> {
           v-else-if="vm.ai"
           :vm="vm.ai"
           :actions="aiPage"
+          :source-no="sourceNo"
           @open="(e, href) => emit('openLink', e, href)"
+          @source="(s) => emit('source', s, vm as MessageVM)"
           @locate="(seq, msgId) => emit('locate', seq, msgId)"
           @copy="copy"
           @forward="emit('forward', vm)"

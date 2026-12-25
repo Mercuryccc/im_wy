@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, shallowRef, watch, type DefineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import VirtualList from '../VirtualList.vue'
@@ -209,6 +209,59 @@ describe('虚拟列表', () => {
     expect([el.scrollTop, lastEvent(wrapper, 'bottom')]).toEqual([middle, false])
   })
 
+  it('跳到倒数第几条后，换一份内容相同的、下面的行才量出更高：要找的那条不动；用户滚过就不再管它', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    const grow = async (key: string, blockSize: number) => {
+      resizeObservers()[0]!([{ target: wrapper.get(`[data-key="${key}"]`).element, borderBoxSize: [{ blockSize }] }])
+      await nextFrame()
+      await flushPromises()
+      return el.scrollTop
+    }
+    await wrapper.setProps({ targetKey: 'k55' })
+    await flushPromises()
+    const at = 55 * 64 - 180
+    expect(el.scrollTop).toBe(at)
+    await wrapper.setProps({ items: items(60) }) // 成员、已读回来了
+    await flushPromises()
+    expect(await grow('k57', 900)).toBe(at)
+    expect(await grow('k54', 100)).toBe(at + 36) // 上面的变高了，跟着往下
+    el.scrollTop = 52 * 64
+    await wrapper.get('.vl').trigger('scroll')
+    expect(await grow('k57', 1000)).toBe(52 * 64)
+  })
+
+  it('跳到最后一行，量出更高以后再来一条：仍跟随', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    await wrapper.setProps({ targetKey: 'k59' })
+    await flushPromises()
+    await wrapper.setProps({ items: items(60) })
+    resizeObservers()[0]!([{ target: wrapper.get('[data-key="k59"]').element, borderBoxSize: [{ blockSize: 300 }] }])
+    await nextFrame()
+    await flushPromises()
+    await wrapper.setProps({ items: items(61) })
+    await flushPromises()
+    expect((wrapper.get('.vl').element as HTMLElement).scrollTop).toBe(60 * 64 + 300)
+  })
+
+  it('跳到最后一行，它变高了、还没重新布局时又来一条：也跟随', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    await wrapper.setProps({ targetKey: 'k59' })
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    const pad = el.scrollHeight
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => pad + 600 }) // 这一行伸到外面
+    await wrapper.setProps({ items: items(61) })
+    delete (el as unknown as Record<string, unknown>).scrollHeight
+    resizeObservers()[0]!([{ target: wrapper.get('[data-key="k59"]').element, borderBoxSize: [{ blockSize: 664 }] }])
+    await nextFrame()
+    await flushPromises()
+    expect(el.scrollTop).toBe(60 * 64 + 664)
+  })
+
   it('行高实测到之后按实际高度重算总高度', async () => {
     const wrapper = mountList()
     await flushPromises()
@@ -242,6 +295,26 @@ describe('虚拟列表', () => {
     await wrapper.setProps({ items: items(61) })
     await flushPromises()
     expect(el.scrollTop).toBe(20 * 64)
+  })
+
+  it('上方的卡片一缩一伸：变高时位置被浏览器往上收，下一帧之前又变矮了，仍贴底', async () => {
+    const wrapper = mountList()
+    await flushPromises()
+    const el = wrapper.get('.vl').element as HTMLElement
+    const [, resized] = resizeObservers()
+    const height = (h: number) => {
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(h)
+      el.scrollTop = Math.min(el.scrollTop, 60 * 64 - h)
+      resized!([])
+    }
+    height(600)
+    await nextFrame()
+    height(700)
+    height(500)
+    await nextFrame()
+    await flushPromises()
+    expect(el.scrollTop).toBe(60 * 64)
+    expect(lastEvent(wrapper, 'bottom')).toBe(true)
   })
 
   it('卸载时不再回头按行下标取数据，清单和行一起换掉也不报错', async () => {

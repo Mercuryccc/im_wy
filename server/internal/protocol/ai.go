@@ -132,7 +132,7 @@ const (
 	CodeAIQueueFull             = "ai_queue_full"              // 503 排队人数已满
 	CodeAINoContent             = "ai_no_content"              // 400 没有可总结或可参考的消息
 	CodeAIKBNotIndexed          = "ai_kb_not_indexed"          // 409 问这个文件时，该文件不在知识库里
-	CodeAIPublicConfirmRequired = "ai_public_confirm_required" // 400 开启公网缺少二次确认或批准文号
+	CodeAIPublicConfirmRequired = "ai_public_confirm_required" // 400 开启公网缺少二次确认或批准文号，或敏感词表全空
 	CodeAIPublicDisabled        = "ai_public_disabled"         // 409 公网总开关关闭时不能测试公网提供方
 	CodeAIProviderInUse         = "ai_provider_in_use"         // 409 提供方或其模型还被能力路由（首选、备选或用户可选）引用
 )
@@ -168,6 +168,10 @@ type AIMessageMeta struct {
 	Summary *AISummaryMeta `json:"summary,omitempty"`
 	// Forwarded 为 true 表示这是用户转发的 AI 内容，发送者是转发人。
 	Forwarded bool `json:"forwarded,omitempty"`
+	// Sensitive 为 true 表示写的时候内容里有公网敏感词，不管当时用的是哪个模型。服务端据此不把它再发往公网，界面不用显示。
+	Sensitive bool `json:"sensitive,omitempty"`
+	// FromKB 为 true 表示写的时候带着知识库写的回答（feature 不是 kb）。服务端据此判断能不能发往公网，界面不用显示。
+	FromKB bool `json:"from_kb,omitempty"`
 }
 
 // AIModelUsed 是一次生成实际使用的模型，界面按它标明模型来源。
@@ -904,7 +908,7 @@ type AIKBJobQuery struct {
 type AIKBJob struct {
 	// FileID 是文件 ID。
 	FileID int64 `json:"file_id"`
-	// FileName 是文件名。
+	// FileName 是文件名；个人空间、群空间里的文件为空，系统管理员看不到。
 	FileName string `json:"file_name"`
 	// Space 是所在空间。
 	Space AISpaceRef `json:"space"`
