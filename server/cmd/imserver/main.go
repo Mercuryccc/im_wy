@@ -61,10 +61,7 @@ import (
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "extract-pdf" { // 不记日志：错误里可能带着文件内容
-		if file.ExtractPDF(os.Stdin, os.Stdout) != nil {
-			os.Exit(1)
-		}
-		return
+		os.Exit(file.ExtractPDF(os.Stdin, os.Stdout))
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if err := run(os.Args[1:]); err != nil {

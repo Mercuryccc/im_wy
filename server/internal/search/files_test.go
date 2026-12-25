@@ -34,7 +34,7 @@ func (e *env) setText(t *testing.T, blob file.BlobID, text string) {
 	t.Helper()
 	id := e.blob(t, text)
 	e.exec(t, "UPDATE blobs SET text_status = 'ready', text_blob_id = ? WHERE id = ?", id[:], blob[:])
-	if err := TextReady(context.Background(), db.New(e.conn), blob); err != nil {
+	if err := TextReady(context.Background(), db.New(e.conn), blob, true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -153,13 +153,13 @@ func (f *fakeTexts) ReadText(file.BlobID, []byte, int64) (string, error) {
 	if f.reads > 1 {
 		return "", errors.New("只该读一次")
 	}
-	return "正\uE000文", nil
+	return "正\uE000文\f第二页\f", nil
 }
 
 func TestTextCache(t *testing.T) {
 	c := &textCache{texts: &fakeTexts{}}
 	for range 3 {
-		if got, err := c.get(file.BlobID{1}, nil, 1); err != nil || got != "正文" {
+		if got, err := c.get(file.BlobID{1}, nil, 1); err != nil || got != "正文\n第二页\n" {
 			t.Fatalf("正文 = %q，%v", got, err)
 		}
 	}
