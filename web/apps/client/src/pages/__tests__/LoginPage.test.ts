@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type ImClient, type ImState } from '@im/core'
 import LoginPage from '../LoginPage.vue'
+import { ssoEntryOf } from '../sso'
 
 /** 登录页用到的那一部分连接层。 */
 function fakeClient(over: { login?: () => Promise<never>; latest?: unknown } & Partial<ImClient> = {}): ImClient {
@@ -101,6 +102,16 @@ describe('登录页', () => {
     expect(chat).not.toHaveBeenCalled()
     expect(w.text()).toContain('密码错误，还可尝试 4 次')
     expect(w.get('button[type=submit]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  it('应用已停用：从工作台、接入系统带着错误码跳来时只有说明，不请求接口', async () => {
+    const request = vi.fn()
+    const w = mount(LoginPage, { props: { client: { ...fakeClient(), sso: { request } } as unknown as ImClient, sso: ssoEntryOf({ pathname: '/login', search: '?sso_error=app_unavailable' }) } })
+    await flushPromises()
+    expect(w.get('h2').text()).toBe('无法登录')
+    expect(w.get('[data-test=sso-problem]').text()).toBe('该系统已停用单点登录，请联系信息技术部门。')
+    expect([w.find('form').exists(), request.mock.calls]).toEqual([false, []])
     w.unmount()
   })
 
