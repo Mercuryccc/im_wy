@@ -5,9 +5,10 @@ import { computed, ref, watch } from 'vue'
 import { getKBStats, listKBJobs, rebuildKB, retryKB } from '../../api/ai'
 import MenuIcon from '../../components/MenuIcon.vue'
 import WaitNote from '../../components/WaitNote.vue'
-import { AdminCard, AdminTable, CursorPagination, StatusTag, confirmDanger, failResult, okResult, useCursorPages, type ColumnDef } from '../../components/common'
+import { AdminCard, AdminTable, CursorPagination, NoteBar, StatusTag, confirmDanger, failResult, okResult, useCursorPages, type ColumnDef } from '../../components/common'
 import { fullTime, shortTime } from '../../format'
 import { usePolling } from '../../usePolling'
+import MoreLink from '../open/MoreLink.vue'
 import { num } from '../overview/kpis'
 import { KB_STATES, resultOf } from './knowledge'
 
@@ -29,6 +30,10 @@ const { data, failed, load } = usePolling(async (signal) => {
 /** 换了条件，新的还没有取到。 */
 const waiting = computed(() => data.value?.status !== status.value)
 const stats = computed(() => data.value?.stats)
+/** 服务端没有接搜索服务：没有知识库，数和列表都是以前留下的。 */
+const off = computed(() => stats.value?.available === false)
+/** 最近一次全量重建没有完成。 */
+const broken = computed(() => stats.value?.rebuild_status === 'failed')
 watch(status, () => void load())
 
 const { rows, page, hasNext, loading, first, next, prev } = useCursorPages<AIKBJob>(async (cursor) => (cursor ? listKBJobs({ ...query(), cursor }) : data.value!.jobs))
@@ -40,7 +45,7 @@ watch([data, page], ([now], [old]) => {
 const sub = computed(() => {
   if (!stats.value) return ''
   const { rebuilding, rebuild_started_at: at } = stats.value
-  return [rebuilding ? `正在全量重建，${shortTime(at)} 开始` : at && `上次全量重建 ${shortTime(at)}`, failed.value && '最新的没有取到'].filter(Boolean).join(' · ')
+  return [!off.value && !broken.value && (rebuilding ? `正在全量重建，${shortTime(at)} 开始` : at && `上次全量重建 ${shortTime(at)}`), failed.value && '最新的没有取到'].filter(Boolean).join(' · ')
 })
 
 const busy = ref(false)
@@ -53,6 +58,7 @@ async function run(work: () => Promise<number>, done: (n: number) => string): Pr
     failResult(e)
   } finally {
     await load()
+    await first() // 翻到后面的也从头看新的
     busy.value = false
   }
 }
@@ -72,7 +78,10 @@ async function rebuild(): Promise<void> {
     title="知识库索引"
     :sub="sub"
   >
-    <template #head>
+    <template
+      v-if="!off"
+      #head
+    >
       <el-select
         v-model="status"
         class="status"
@@ -102,7 +111,19 @@ async function rebuild(): Promise<void> {
         全量重建…
       </el-button>
     </template>
-    <dl v-if="stats">
+    <NoteBar
+      v-if="broken && !off"
+      kind="warn"
+      class="broken"
+    >
+      {{ shortTime(stats!.rebuild_started_at) }} 的全量重建没有完成，可以再点一次。原因见概览页的最近事件。
+      <template #extra>
+        <MoreLink to="/overview">
+          去看
+        </MoreLink>
+      </template>
+    </NoteBar>
+    <dl v-if="stats && !off">
       <div><dt>已入库</dt><dd><b>{{ num(stats.done) }}</b> 个文件</dd></div>
       <div :title="stats.oldest_pending_at ? `最早的一个从 ${fullTime(stats.oldest_pending_at)} 开始等` : ''">
         <dt>解析中</dt><dd><b>{{ num(stats.pending) }}</b> 个</dd>
@@ -110,8 +131,14 @@ async function rebuild(): Promise<void> {
       <div><dt>失败</dt><dd><b>{{ num(stats.failed) }}</b> 个</dd></div>
       <div><dt>跳过</dt><dd><b>{{ num(stats.skipped) }}</b> 个</dd></div>
     </dl>
+    <p
+      v-if="off"
+      class="off"
+    >
+      没有接上搜索服务，知识库不可用
+    </p>
     <WaitNote
-      v-if="waiting"
+      v-else-if="waiting"
       what="知识库索引"
       :failed="failed"
       @retry="load"
@@ -122,7 +149,7 @@ async function rebuild(): Promise<void> {
       :rows="rows"
       row-key="file_id"
       :loading="loading"
-      :empty-text="status === 'all' ? '文件库里还没有文件' : '没有这样的文件'"
+      :empty-text="status === 'all' ? '还没有文件进入知识库索引；文件库里已经有文件的，点“全量重建…”放进来' : '没有这样的文件'"
     >
       <template #cell-updated_at="{ row }">
         <span :title="fullTime(row.updated_at)">{{ shortTime(row.updated_at) }}</span>
@@ -144,7 +171,7 @@ async function rebuild(): Promise<void> {
       </template>
     </AdminTable>
     <template
-      v-if="!waiting"
+      v-if="!waiting && !off"
       #foot
     >
       <CursorPagination
@@ -162,6 +189,8 @@ async function rebuild(): Promise<void> {
 
 <style scoped>
 .status { width: 120px; }
+.broken { margin: 16px 20px; }
+.off { min-height: 304px; margin: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 20px; color: var(--ink2); }
 dl { margin: 0; display: grid; grid-template-columns: 1.6fr repeat(3, minmax(0, 1fr)); border-bottom: 1px solid var(--hl); font-size: 13px; line-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 dl > div { min-width: 0; padding: 12px 20px; border-left: 1px solid var(--hl); display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 dl > div:first-child { border-left: 0; }

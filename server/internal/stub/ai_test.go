@@ -1370,7 +1370,7 @@ func TestAIAdminKBAndMetrics(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if stats.Failed != 0 || stats.Done != 7 || stats.Rebuilding || stats.RebuildStartedAt == nil {
+	if stats.Failed != 0 || stats.Done != 7 || stats.Rebuilding || stats.RebuildStartedAt == nil || stats.RebuildStatus != protocol.MonitorRunSucceeded || !stats.Available {
 		t.Fatalf("after retry and rebuild = %+v", stats)
 	}
 

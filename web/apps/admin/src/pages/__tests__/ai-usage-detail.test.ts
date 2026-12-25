@@ -1,10 +1,12 @@
 /** 用量与知识库 · 用量明细：按人员、部门、能力、模型。 */
 import { ApiError } from '@im/core'
 import type { AIUsageRow } from '@im/protocol'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import type { UsageGroup } from '../../api/ai'
+import { clockOf } from '../../format'
 import DetailCard from '../ai/DetailCard.vue'
+import { detailOf } from '../ai/usage'
 import { publicModel } from './ai-data'
 import { click, open, pageText, reset, settle, shows } from './fake'
 import { on, sent } from './fake-client'
@@ -22,7 +24,7 @@ const ROWS: Record<string, AIUsageRow[]> = {
 const text = (selector: string): string[] => [...document.querySelectorAll(selector)].map((e) => e.textContent!.replace(/\s+/g, ' ').trim())
 const page = defineComponent(() => {
   const group = ref<UsageGroup>('user')
-  return () => h(DetailCard, { month: '2025-11', name: '11 月', modelValue: group.value, 'onUpdate:modelValue': (g: UsageGroup) => (group.value = g) })
+  return () => h(DetailCard, { month: '2025-11', name: '11 月', deptName: (d: { name: string }) => d.name, modelValue: group.value, 'onUpdate:modelValue': (g: UsageGroup) => (group.value = g) })
 })
 
 describe('用量明细', () => {
@@ -54,6 +56,47 @@ describe('用量明细', () => {
     answer({ items: ROWS.dept })
     await settle()
     expect([text('tbody td')[0], pageText().includes('第 1 页')]).toEqual(['未分配部门', true])
+  })
+
+  describe('一直开着', () => {
+    const start = new Date('2025-12-15T02:30:00Z')
+    beforeEach(() => void vi.useFakeTimers({ now: start, toFake: ['setInterval', 'clearInterval', 'Date'] }))
+    afterEach(() => void vi.useRealTimers())
+    async function later(): Promise<Date> {
+      vi.advanceTimersByTime(5 * 60_000)
+      await settle()
+      return new Date()
+    }
+
+    it('第一页每 5 分钟换成新的，写明截至几点；翻到后面的不动，回到第一页再换', async () => {
+      let n = 1
+      on(PATH, (q: { cursor?: string }) => ({ items: [row({ user: { id: 9, display_name: '王强' }, requests: q.cursor ? 1000 + n : n })], next_cursor: q.cursor ? undefined : 'c1' }))
+      const count = (): string => text('tbody td')[2]!
+      await open(page)
+      expect([count(), text('small')]).toEqual(['1', [`11 月 · token 多的在前 · 截至 ${clockOf(start)}`]])
+      n = 2
+      const second = await later()
+      expect([count(), text('small')]).toEqual(['2', [`11 月 · token 多的在前 · 截至 ${clockOf(second)}`]])
+      await click('button', '下一页')
+      n = 3
+      const third = await later()
+      expect([count(), text('small')[0], pageText().includes('第 2 页')]).toEqual(['1,002', `11 月 · token 多的在前 · 截至 ${clockOf(second)}`, true])
+      await click('button', '上一页')
+      expect([count(), text('small')[0]]).toEqual(['3', `11 月 · token 多的在前 · 截至 ${clockOf(third)}`])
+      on(PATH, () => {
+        throw new ApiError(503, 'unavailable', '服务暂时不可用')
+      })
+      await later()
+      expect([count(), text('small')[0]]).toEqual(['3', `11 月 · token 多的在前 · 截至 ${clockOf(third)} · 最新的没有取到`])
+      // 换了分法没有取到：不拿原来的充数
+      await click('button', '部门')
+      expect([pageText().includes('用量明细没有取到。'), text('tbody tr'), text('small')]).toEqual([true, [], ['11 月 · token 多的在前']])
+    })
+  })
+
+  it('同名的部门各是各的一行', () => {
+    const ids = [51, 52].map((id) => detailOf(row({ dept: { id, name: '综合组' } }), 'dept', (d) => d.name).id)
+    expect(new Set(ids).size).toBe(2)
   })
 
   it('没有取到可以重试；没有人用过的写明', async () => {

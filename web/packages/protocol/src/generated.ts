@@ -3128,6 +3128,10 @@ export interface AISpaceRef {
  */
 export interface AIKBStats {
   /**
+   * Available 为 false 表示服务端没有接 Elasticsearch，知识库不可用；这时其他字段是以前留下的，没有意义。
+   */
+  available: boolean;
+  /**
    * Done 是已入库的文件数。
    */
   done: number /* int64 */;
@@ -3159,6 +3163,10 @@ export interface AIKBStats {
    * RebuildStartedAt 是正在进行或最近一次全量重建的开始时间；从没重建过为 null。
    */
   rebuild_started_at?: string /* RFC 3339 时间，UTC */;
+  /**
+   * RebuildStatus 是这次重建的状态：running、succeeded、partial、failed；从没重建过时不返回。
+   */
+  rebuild_status?: string;
 }
 /**
  * AIKBJobQuery 是 GET /api/v1/admin/ai/kb/jobs 的查询参数。
@@ -3314,6 +3322,10 @@ export interface AIProviderMetrics {
    * Status 是状态：ok、down、disabled、not_configured、public_off。
    */
   status: string;
+  /**
+   * Failing 为 true 表示连续失败以后还没有成功过；暂停调用一分钟后 Status 会变回 ok，这时它仍为 true。
+   */
+  failing: boolean;
   /**
    * InFlight 是进行中的请求数。
    */

@@ -82,7 +82,7 @@ func TestKBAdminJobs(t *testing.T) {
 
 	var st protocol.AIKBStats
 	if fail := call("GET", "/stats", "", &st); fail != "" || st.Done != 2 || st.Pending != 2 || st.Failed != 1 || st.Skipped != 1 || st.Chunks != 7 ||
-		st.OldestPendingAt == nil || !st.OldestPendingAt.Equal(at(1)) || st.Rebuilding || st.RebuildStartedAt != nil {
+		st.OldestPendingAt == nil || !st.OldestPendingAt.Equal(at(1)) || st.Rebuilding || st.RebuildStartedAt != nil || !st.Available || st.RebuildStatus != "" {
 		t.Errorf("统计 = %s %+v", fail, st)
 	}
 
@@ -219,7 +219,7 @@ func TestKBAdminRebuild(t *testing.T) {
 		t.Errorf("正在重建时 = %s", fail)
 	}
 	var st protocol.AIKBStats
-	if call("GET", "/stats", "", &st); !st.Rebuilding || st.RebuildStartedAt == nil {
+	if call("GET", "/stats", "", &st); !st.Rebuilding || st.RebuildStartedAt == nil || st.RebuildStatus != "running" {
 		t.Errorf("正在重建的统计 = %+v", st)
 	}
 	var kind, trigger string
@@ -236,6 +236,10 @@ func TestKBAdminRebuild(t *testing.T) {
 	if call("GET", "/stats", "", &st); st.Rebuilding || st.RebuildStartedAt == nil || st.Done != 1 {
 		t.Errorf("重建完的统计 = %+v", st)
 	}
+	e.exec(t, "UPDATE job_runs SET status = 'failed'")
+	if call("GET", "/stats", "", &st); st.Rebuilding || st.RebuildStatus != "failed" {
+		t.Errorf("没有完成的统计 = %+v", st)
+	}
 	if want := []string{"ai.kb.rebuild 9 发起知识库全量重建，共 1 个文件"}; !slices.Equal(*log, want) {
 		t.Errorf("操作日志 = %q", *log)
 	}
@@ -244,5 +248,8 @@ func TestKBAdminRebuild(t *testing.T) {
 	k := &KBAdmin{DB: e.conn, Registry: task.NewRegistry(), Auditor: log}
 	if err := k.ready(); err == nil {
 		t.Error("没接搜索服务时应不能重试、重建")
+	}
+	if v, err := k.stats(t.Context()); err != nil || v.Available {
+		t.Errorf("没接搜索服务时的统计 = %+v，%v", v, err)
 	}
 }

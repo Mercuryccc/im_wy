@@ -955,7 +955,12 @@ func aiXLSX(rows [][]any) ([]byte, error) {
 
 func (s *Server) aiHandleKBStats(c *gin.Context) {
 	st := aiSt(s)
-	v := protocol.AIKBStats{Rebuilding: st.rebuilding, RebuildStartedAt: st.rebuildAt}
+	v := protocol.AIKBStats{Available: true, Rebuilding: st.rebuilding, RebuildStartedAt: st.rebuildAt}
+	if v.Rebuilding {
+		v.RebuildStatus = protocol.MonitorRunRunning
+	} else if v.RebuildStartedAt != nil {
+		v.RebuildStatus = protocol.MonitorRunSucceeded
+	}
 	for _, d := range st.docs {
 		switch d.status {
 		case protocol.AIKBDone:
@@ -1087,7 +1092,7 @@ func (s *Server) aiHandleMetrics(c *gin.Context) {
 	var total int64
 	for _, p := range st.providers {
 		base := aiBaseMetrics[p.id]
-		m := protocol.AIProviderMetrics{ID: p.id, Name: p.name, Kind: p.kind, Status: st.status(p),
+		m := protocol.AIProviderMetrics{ID: p.id, Name: p.name, Kind: p.kind, Status: st.status(p), Failing: st.status(p) == protocol.AIProviderStatusDown,
 			InFlight: st.running[p.id], MaxConcurrency: p.maxConc, QueueLen: len(st.queues[p.id]),
 			TTFTP95MS: base.ttft, FailRate: base.fail, Requests: base.requests}
 		for _, t := range st.tasks {

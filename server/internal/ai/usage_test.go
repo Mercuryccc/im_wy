@@ -111,13 +111,22 @@ func TestUsageErrors(t *testing.T) {
 
 func TestUsageExport(t *testing.T) {
 	e := newEnv(t)
+	snap, err := e.svc.Org.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]string{32: "信息技术部/开发组", 3: "信息技术部", 1: "本单位", 0: "未分配部门"} {
+		if got := deptPath(snap, deptRef(snap, id)); got != want {
+			t.Errorf("部门 %d = %q，应为 %q", id, got, want)
+		}
+	}
 	pub := e.provider(t, "Vendor", "public", "chat")
 	e.used(t, "01-08 12:00:00.000", li, "kb", pub, "chat", 20, "ok")
 	e.used(t, "01-08 12:00:00.000", li, "kb", 0, "", 0, "blocked+")
 	e.logs()
 	for by, want := range map[string]string{
-		"user":    "人员 [姓名 工号 部门 请求次数 输入 token 输出 token token 合计 发往公网的请求 触达上限人次] [李想 IT0021 开发组 1 20 1 21 1 1]",
-		"dept":    "部门 [部门 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数 触达上限人次] [开发组 1 20 1 21 1 1 1]",
+		"user":    "人员 [姓名 工号 部门 请求次数 输入 token 输出 token token 合计 发往公网的请求 触达上限人次] [李想 IT0021 信息技术部/开发组 1 20 1 21 1 1]",
+		"dept":    "部门 [部门 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数 触达上限人次] [信息技术部/开发组 1 20 1 21 1 1 1]",
 		"feature": "能力 [能力 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数] [知识库问答 1 20 1 21 1 1]",
 		"model":   "模型 [提供方 类型 模型 请求次数 输入 token 输出 token token 合计 发往公网的请求 使用人数] [Vendor 公网 chat 1 20 1 21 1 1]",
 	} {

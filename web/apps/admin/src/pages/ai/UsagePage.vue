@@ -1,29 +1,37 @@
 <script setup lang="ts">
 /** 用量与知识库（原型 AdminAIUsage；接口 docs/api/http/ai.md「用量」「知识库索引」「模型服务指标」）。只有系统管理员能看；看不到提问和回答的内容，也没有公网 AI 记录的查询页。 */
-import { computed, ref } from 'vue'
+import type { DeptRef } from '@im/protocol'
+import { computed, onMounted, ref } from 'vue'
 import { exportUsage, type UsageGroup } from '../../api/ai'
 import MenuIcon from '../../components/MenuIcon.vue'
 import { AdminPage, failResult, okResult } from '../../components/common'
+import { useDepts } from '../org/useDepts'
 import DailyCard from './DailyCard.vue'
 import DeptUsageCard from './DeptUsageCard.vue'
 import DetailCard from './DetailCard.vue'
 import FeatureUsageCard from './FeatureUsageCard.vue'
 import KnowledgeCard from './KnowledgeCard.vue'
 import LoadCard from './LoadCard.vue'
+import { deptOf } from './routes'
 import UsageKpis from './UsageKpis.vue'
 import { beijingDay, monthName, monthOf, rangeOf, useToday } from './usage'
 
 const GROUPS: [UsageGroup, string][] = [['dept', '按部门'], ['user', '按人员'], ['feature', '按能力'], ['model', '按模型']]
 
 const today = useToday()
-/** 往前数几个月：选着“本月”时，过了月底自动换到新的一个月。 */
-const ago = ref(0)
-const month = computed(() => monthOf(today.value, ago.value))
+/** 选着“本月”的，过了月底自动换到新的一个月；选了具体哪个月的不变。 */
+const picked = ref('now')
+const month = computed(() => (picked.value === 'now' ? monthOf(today.value, 0) : picked.value))
 const name = computed(() => monthName(month.value, today.value))
-const options = computed(() => Array.from({ length: 12 }, (_, i) => {
-  const m = monthOf(today.value, i)
-  return { value: i, label: i ? monthName(m, today.value) : `本月（${Number(m.slice(5))} 月）` }
-}))
+const options = computed(() => {
+  const past = Array.from({ length: 11 }, (_, i) => monthOf(today.value, i + 1))
+  if (!past.includes(month.value) && picked.value !== 'now') past.push(month.value) // 选着最早的一个月过了月底
+  return [{ value: 'now', label: `本月（${Number(today.value.slice(5, 7))} 月）` }, ...past.map((m) => ({ value: m, label: monthName(m, today.value) }))]
+})
+/** 不同上级下可以有同名的部门，写全路径。 */
+const depts = useDepts()
+onMounted(depts.load)
+const deptName = (d: DeptRef): string => deptOf(depts, [d], d.id)
 
 const group = ref<UsageGroup>('user')
 
@@ -49,7 +57,7 @@ async function save(group: UsageGroup): Promise<void> {
     <template #actions>
       <span class="label">统计周期</span>
       <el-select
-        v-model="ago"
+        v-model="picked"
         class="month"
         aria-label="统计周期"
       >
@@ -93,6 +101,7 @@ async function save(group: UsageGroup): Promise<void> {
         :key="month"
         :month="month"
         :name="name"
+        :dept-name="deptName"
       />
       <FeatureUsageCard
         :key="month"
@@ -106,6 +115,7 @@ async function save(group: UsageGroup): Promise<void> {
       v-model="group"
       :month="month"
       :name="name"
+      :dept-name="deptName"
     />
     <div class="pair">
       <LoadCard />

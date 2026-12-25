@@ -4,10 +4,15 @@ import type { AIUsageOverview, AIUsageRow } from '@im/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clockOf } from '../../format'
 import UsagePage from '../ai/UsagePage.vue'
-import { click, menuItem, open, pageText, reset, settle, shows } from './fake'
+import { DEPTS as TREE, click, menuItem, open, pageText, reset, settle, shows } from './fake'
 import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
+/** 下载换成取文件名：登记的响应就是文件名。 */
+vi.mock('../../api/http', async (original) => {
+  const real = await original<typeof import('../../api/http')>()
+  return { ...real, download: (method: 'GET' | 'POST', path: string) => real.rest.request(method, path) }
+})
 
 /** 北京时间 12 月 15 日 10:30；页面上的钟点按本机时区写。 */
 const now = new Date('2025-12-15T02:30:00Z')
@@ -23,6 +28,11 @@ const text = (selector: string): string[] => [...document.querySelectorAll(selec
 /** 部门、能力两张图取的，不算明细表。 */
 const charts = (): unknown[] => queries('').filter((q) => (q as { limit: number }).limit === 200)
 const queries = (path: string): unknown[] => calls.filter((c) => c.path === `/admin/ai/usage${path}`).map((c) => c.data)
+async function openMonths(): Promise<HTMLElement[]> {
+  document.querySelector<HTMLElement>('.month .el-select__wrapper')!.click()
+  await settle()
+  return [...document.querySelectorAll<HTMLElement>('.el-select-dropdown__item')].filter((e) => e.textContent!.includes('月'))
+}
 
 describe('用量', () => {
   beforeEach(() => {
@@ -38,6 +48,7 @@ describe('用量', () => {
     await open(UsagePage)
     expect(text('.kpi')).toEqual(['本月用量1,086万 token每人每天上限 20 万去修改', `今日请求860次截至 ${clockOf(now)}`, '本月用过的人84人共 186 人 · 占 45%', '公网模型已关闭本月 0 次管控设置'])
     expect([...document.querySelectorAll('.kpi a')].map((a) => a.getAttribute('href'))).toEqual(['/ai/models', '/ai/models'])
+    expect([...document.querySelectorAll<HTMLElement>('.kpi .meter i')].map((e) => Math.round(parseFloat(e.style.width)))).toEqual([45])
     const range = { from: '2025-12-01', to: '2025-12-15' }
     expect([queries('/overview'), charts(), queries('/daily')]).toEqual([[range], [{ ...range, group_by: 'dept', limit: 200 }, { ...range, group_by: 'feature', limit: 200 }], [{ from: '2025-12-09', to: '2025-12-15' }]])
     expect(text('.cards li')).toEqual(['信息技术部412', '综合办公室236', '财务部158', '人事部97', '保卫处41', '其他 2 个部门1.4', '对话助手51%8,234 次', '知识库问答30%4,833 次', '写作辅助19%3,043 次', '会话总结0%0 次'])
@@ -45,7 +56,7 @@ describe('用量', () => {
     expect([...document.querySelectorAll<HTMLElement>('.track i')].map((e) => Math.round(Number(e.style.getPropertyValue('--share')) * 100))).toEqual([100, 57, 38, 24, 10, 0, 100, 59, 37])
     expect([...document.querySelectorAll<HTMLElement>('.bars i')].map((e) => e.style.height).slice(-2)).toEqual(['76%', '43%'])
     expect(text('.axis-x span')).toEqual(['9 日', '10 日', '11 日', '12 日', '13 日', '14 日', '今天'])
-    for (const part of ['本月请求次数，共 16,110 次', `今天截至 ${clockOf(now)}`, '本月有 3 人次用到每日上限，用完后当天不能再用 AI', '7 天一共 6,570 次', '12 月 14 日请求 1,520 次', '今天到现在请求 860 次']) expect(pageText()).toContain(part)
+    for (const part of ['本月请求次数，共 16,110 次', `今天截至 ${clockOf(now)}`, '本月有 3 人次用到每日上限，用完后当天不能再用 AI', '按使用人现在的主部门算，不含下级部门。', '7 天一共 6,570 次', '12 月 14 日请求 1,520 次', '今天到现在请求 860 次']) expect(pageText()).toContain(part)
   })
 
   it('部门的表格列出全部，一页放不下的接着取', async () => {
@@ -61,14 +72,13 @@ describe('用量', () => {
     await open(UsagePage)
     let late = (_: unknown): void => undefined
     on('GET /admin/ai/usage/overview', (q: { from: string }) => (q.from === '2025-11-01' ? new Promise((ok) => (late = ok)) : overview({ tokens: 3000, users_total: 0, public_enabled: true, public_requests: 12 })))
-    document.querySelector<HTMLElement>('.month .el-select__wrapper')!.click()
-    await settle()
+    expect(await openMonths()).toHaveLength(12)
     await click('.el-select-dropdown__item', '11 月')
     expect(text('.kpi')[0]).toBe('11 月用量—正在读取…')
+    expect(queries('').at(-1)).toEqual({ from: '2025-11-01', to: '2025-11-30', group_by: 'user', limit: 10 }) // 明细也换
     expect(charts().slice(-2)).toEqual(['dept', 'feature'].map((group_by) => ({ from: '2025-11-01', to: '2025-11-30', group_by, limit: 200 })))
     expect(queries('/daily')).toHaveLength(1)
-    document.querySelector<HTMLElement>('.month .el-select__wrapper')!.click()
-    await settle()
+    await openMonths()
     await click('.el-select-dropdown__item', '10 月')
     late(overview({ tokens: 99_990_000 }))
     await settle()
@@ -123,22 +133,67 @@ describe('用量', () => {
     expect(queries('/overview').at(-1)).toEqual({ from: '2026-01-01', to: '2026-01-01' })
   })
 
+  it.each([['11 月', '2025-11-01', '2025-11-30', 1], ['1 月', '2025-01-01', '2025-01-31', 11]])('选着 %s 的，过了月底不变，导出也是；最早的一个月也还在', async (name, from, to, at) => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ now: new Date('2025-12-31T15:59:50Z'), toFake: ['setInterval', 'clearInterval', 'Date'] })
+    await open(UsagePage)
+    const item = (await openMonths())[at]!
+    expect(item.textContent!.trim()).toBe(name)
+    item.click()
+    await settle()
+    const before = queries('/overview').length
+    vi.advanceTimersByTime(30_000)
+    await settle()
+    expect([queries('/overview').length, queries('/overview').at(-1), text('.month')]).toEqual([before, { from, to }, [`2025 年 ${name}`]])
+    ;(await menuItem('导出', '按部门')).click()
+    await settle()
+    expect(calls.at(-1)!.path).toBe(`/admin/ai/usage/export?from=${from}&to=${to}&group_by=dept`)
+    const labels = (await openMonths()).map((e) => e.textContent!.trim())
+    expect([labels.slice(0, 2), labels.filter((l) => l === `2025 年 ${name}`).length]).toEqual([['本月（1 月）', '2025 年 12 月'], 1])
+  })
+
+  it('不同上级下的同名部门分得清；部门树没有取到时写接口给的名称', async () => {
+    const same = [dept(51, '综合组', 5000, { user: { id: 21, display_name: '李想' } }), dept(52, '综合组', 4000, { user: { id: 22, display_name: '王强' } }), dept(33, '网络与安全组', 3000)]
+    on('GET /admin/ai/usage', (q: { group_by: string }) => ({ items: q.group_by === 'feature' ? [] : same }))
+    on('GET /admin/depts', () => ({ items: [...TREE, { ...TREE[3]!, id: 51, parent_id: 3, name: '综合组' }, { ...TREE[3]!, id: 52, parent_id: 4, name: '综合组' }] }))
+    const seen = async (): Promise<unknown[]> => {
+      const bars = [...document.querySelectorAll<HTMLElement>('.cards li')].slice(0, 3)
+      const names = bars.map((e) => e.querySelector('.name')!.textContent!.trim())
+      const titles = bars.map((e) => e.title.split('：')[0])
+      const people = text('tbody tr td:nth-child(2)')
+      await click('button', '表格')
+      const table = text('.cards tbody tr td:first-child')
+      await click('button', '部门')
+      return [names, titles, people, table, text('tbody tr td:first-child').slice(3)]
+    }
+    await open(UsagePage)
+    const full = ['信息技术部 / 综合组', '综合办公室 / 综合组', '信息技术部 / 网络与安全组']
+    expect(await seen()).toEqual([['综合组（信息技术部）', '综合组（综合办公室）', '网络与安全组'], full, full, full, full])
+    on('GET /admin/depts', () => {
+      throw new ApiError(503, 'unavailable', '服务暂时不可用')
+    })
+    await open(UsagePage)
+    const plain = ['综合组', '综合组', '网络与安全组']
+    expect(await seen()).toEqual([plain, plain, plain, plain, plain])
+  })
+
   it('导出：选按什么分，范围和页面上的一样，双击只导一次；没有导出的写明原因', async () => {
     const path = 'GET /admin/ai/usage/export?from=2025-11-01&to=2025-11-30&group_by=user'
     on(path, () => {
       throw new ApiError(503, 'unavailable', '服务暂时不可用')
     })
     await open(UsagePage)
-    document.querySelector<HTMLElement>('.month .el-select__wrapper')!.click()
-    await settle()
+    await openMonths()
     await click('.el-select-dropdown__item', '11 月')
     const item = await menuItem('导出', '按人员')
     item.click()
     item.click()
     await shows('服务暂时不可用')
     expect(sent(path)).toHaveLength(1)
-    // 没有导出的可以再来一次
+    // 没有导出的可以再来一次；导出了的写明文件名
+    on(path, () => 'usage.xlsx')
     ;(await menuItem('导出', '按人员')).click()
-    await vi.waitFor(() => expect(sent(path)).toHaveLength(2))
+    await shows('已导出 usage.xlsx')
+    expect(sent(path)).toHaveLength(2)
   })
 })

@@ -7,7 +7,7 @@ import { usePolling } from '../../usePolling'
 import FootNote from '../open/FootNote.vue'
 import MoreLink from '../open/MoreLink.vue'
 import { num } from '../overview/kpis'
-import { noteOf, overall, stateOf, totals, usable } from './metrics'
+import { noteOf, overall, stateOf, stuck, totals, usable } from './metrics'
 import { KINDS } from './providers'
 
 /** 概览页上占一整行，提供方横着排，合计多两项。 */
@@ -60,6 +60,10 @@ const { data, failed, load } = usePolling(getMetrics, 30_000)
           <span class="line"><b :title="p.name">{{ p.name }}</b><i>{{ KINDS.find((k) => k.key === p.kind)?.label ?? p.kind }}</i><StatusTag
             v-if="p.status !== 'ok'"
             v-bind="stateOf(p)"
+          /><StatusTag
+            v-else-if="stuck(p)"
+            kind="warn"
+            text="还没有恢复"
           /><span v-else>并发 {{ num(p.in_flight) }} / {{ num(p.max_concurrency) }}</span></span>
           <template v-if="usable(p)">
             <span
@@ -68,6 +72,7 @@ const { data, failed, load } = usePolling(getMetrics, 30_000)
               :aria-label="`并发用了 ${p.in_flight} 个，最多 ${p.max_concurrency} 个`"
             ><i :style="{ width: `${Math.min(100, (p.in_flight / (p.max_concurrency || 1)) * 100)}%` }" /></span>
             <small>{{ noteOf(p) }}</small>
+            <small v-if="stuck(p)">连续失败，等下一次请求再试；也可以去<router-link to="/ai/models">测试连接</router-link></small>
           </template>
         </li>
       </ul>
@@ -98,6 +103,7 @@ li { display: flex; flex-direction: column; gap: 6px; }
 .meter { height: 6px; border-radius: 3px; background: var(--gs); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--bl); }
 small { font-size: 12px; line-height: 18px; color: var(--ink3); }
+small a { color: var(--link); text-decoration: none; }
 dl { flex: none; margin: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid var(--hl); border-radius: var(--r-ctl); background: var(--th); }
 dl > div { min-width: 0; padding: 10px 14px; border-left: 1px solid var(--hl); }
 dl > div:first-child { border-left: 0; }

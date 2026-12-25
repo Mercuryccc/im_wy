@@ -1,5 +1,5 @@
 /** 用量页：按月统计的日期范围、月份怎么写、token 怎么写。日期都按北京时间，和接口一样。 */
-import type { AIUsageRow } from '@im/protocol'
+import type { AIUsageRow, DeptRef } from '@im/protocol'
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import type { UsageGroup, UsageRange } from '../../api/ai'
 import { num } from '../overview/kpis'
@@ -49,15 +49,25 @@ export interface BarRow { key: string; name: string; n: number; value: string; n
 const TOP = 5
 const sum = (rows: AIUsageRow[], k: 'tokens' | 'requests' | 'quota_hits'): number => rows.reduce((all, r) => all + r[k], 0)
 export const hitsOf = (rows: AIUsageRow[]): number => sum(rows, 'quota_hits')
+/** 部门怎么写：信息技术部 / 综合组。 */
+export type DeptName = (d: DeptRef) => string
+/** 图上名称那一列窄，只写部门自己；有同名的加上级，还分不清的写全。 */
+function shortNames(paths: string[]): string[] {
+  const parts = paths.map((p) => p.split(' / '))
+  const tries = [parts.map((p) => p.at(-1)!), parts.map((p) => (p.length > 1 ? `${p.at(-1)}（${p.at(-2)}）` : p[0]!))]
+  return paths.map((path, i) => tries.find((names) => names.indexOf(names[i]!) === names.lastIndexOf(names[i]!))?.[i] ?? path)
+}
 /** 用得最多的 5 个部门，其他的合成一行；一共 6 个就都列出来。 */
-export function deptBars(rows: AIUsageRow[]): BarRow[] {
+export function deptBars(rows: AIUsageRow[], deptName: DeptName): BarRow[] {
+  const paths = rows.map((r) => deptName(r.dept!))
+  const names = shortNames(paths)
   const top = rows.length > TOP + 1 ? rows.slice(0, TOP) : rows
   const others = rows.slice(top.length)
-  const bar = (key: string, name: string, list: AIUsageRow[]): BarRow => {
+  const bar = (key: string, name: string, list: AIUsageRow[], full = name): BarRow => {
     const n = sum(list, 'tokens')
-    return { key, name, n, value: wan(n), title: `${name}：${num(n)} token，请求 ${num(sum(list, 'requests'))} 次` }
+    return { key, name, n, value: wan(n), title: `${full}：${num(n)} token，请求 ${num(sum(list, 'requests'))} 次` }
   }
-  return [...top.map((r) => bar(String(r.dept!.id), r.dept!.name, [r])), ...(others.length ? [{ ...bar('rest', `其他 ${others.length} 个部门`, others), rest: true }] : [])]
+  return [...top.map((r, i) => bar(String(r.dept!.id), names[i]!, [r], paths[i])), ...(others.length ? [{ ...bar('rest', `其他 ${others.length} 个部门`, others), rest: true }] : [])]
 }
 /** 四项能力都列，没用过的是 0；请求多的在前。 */
 export function featureBars(rows: AIUsageRow[]): BarRow[] {
@@ -73,11 +83,11 @@ export const requestsOf = (rows: AIUsageRow[]): number => sum(rows, 'requests')
 const COUNTS = ['requests', 'tokens_in', 'tokens_out', 'tokens', 'public_requests', 'users', 'quota_hits'] as const
 /** 用量明细的一行，数都写好了；more 是人员的部门、模型的提供方。 */
 export type DetailRow = Record<(typeof COUNTS)[number] | 'name' | 'more', string> & { id: string; group: UsageGroup }
-export function detailOf(r: AIUsageRow, group: UsageGroup): DetailRow {
+export function detailOf(r: AIUsageRow, group: UsageGroup, deptName: DeptName): DetailRow {
   const { user, dept, model, feature = '' } = r
   const [id, name, more = ''] = {
-    user: [user?.id, user?.display_name, dept?.name],
-    dept: [dept?.id, dept?.name],
+    user: [user?.id, user?.display_name, dept && deptName(dept)],
+    dept: [dept?.id, dept && deptName(dept)],
     feature: [feature, FEATURES[feature] ?? feature],
     model: [model?.model_id, model?.model, `${model?.provider_name} · ${model?.provider_kind === 'public' ? '公网' : '内网'}`],
   }[group] as [unknown, string, string?]
