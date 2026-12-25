@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -41,7 +42,8 @@ type KBAdmin struct {
 	Sysadmin []gin.HandlerFunc
 	User     func(*gin.Context) auth.Principal
 
-	mu sync.Mutex // 两个人同时点重建时只建一次
+	mu         sync.Mutex // 两个人同时点重建时只建一次
+	retryBatch int        // 重试时一个事务里几个文件，0 是 kbRetryBatch
 }
 
 // Register 挂上路由，传给 httpapi.NewRouter。
@@ -147,6 +149,9 @@ func (k *KBAdmin) jobs(c *gin.Context) (any, error) {
 	}
 	names, err := k.Names(ctx, ids)
 	for _, r := range rows {
+		if r.Kind != protocol.SpaceKindDept { // 系统管理员也看不到个人空间、群空间里有哪些文件（spaces.md）
+			r.Name = ""
+		}
 		out.Items = append(out.Items, protocol.AIKBJob{FileID: r.FileID, FileName: r.Name, Space: protocol.AISpaceRef{ID: r.SpaceID, Name: names[r.SpaceID]},
 			Status: r.Status, SkipReason: r.SkipReason, Chunks: int(r.Chunks), Error: r.Error, UpdatedAt: r.UpdatedAt.UTC()})
 	}
@@ -175,17 +180,17 @@ func (k *KBAdmin) retry(c *gin.Context) (any, error) {
 		}
 	}
 	var queued int64
-	for part := range slices.Chunk(ids, kbRetryBatch) {
-		n, err := k.requeue(ctx, part)
-		if err != nil {
-			return nil, err
+	for part := range slices.Chunk(ids, cmp.Or(k.retryBatch, kbRetryBatch)) {
+		var n int64
+		if n, err = k.requeue(ctx, part); err != nil {
+			break
 		}
 		queued += n
 	}
-	if queued > 0 {
+	if queued > 0 { // 中途出错时，前面几批已经生效，照样记日志
 		k.record(c, "ai.kb.retry", fmt.Sprintf("重试知识库里失败的 %d 个文件", queued), queued)
 	}
-	return protocol.AIKBQueuedResponse{Queued: queued}, nil
+	return protocol.AIKBQueuedResponse{Queued: queued}, err
 }
 
 func (k *KBAdmin) requeue(ctx context.Context, entries []int64) (int64, error) {

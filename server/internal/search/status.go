@@ -47,6 +47,14 @@ func (x *Index) Status(ctx context.Context) (protocol.MonitorSearch, []protocol.
 			it := protocol.MonitorSearchIndex{Name: r.Index, Alias: x.alias(f), Health: r.Health}
 			it.DocCount, _ = strconv.ParseInt(r.Docs, 10, 64)
 			it.Bytes, _ = strconv.ParseInt(r.Bytes, 10, 64)
+			if f == kb { // 上面的数把片段也算成了文档，要的是文件数
+				it.DocCount, err = x.size(ctx, r.Index)
+				if errors.Is(err, es.ErrUnavailable) {
+					return protocol.MonitorSearch{Health: protocol.MonitorESUnavailable}, []protocol.MonitorSearchIndex{}, nil
+				} else if err != nil {
+					return st, list, err
+				}
+			}
 			st.DocCount, st.IndexBytes = st.DocCount+it.DocCount, st.IndexBytes+it.Bytes
 			list = append(list, it)
 		}

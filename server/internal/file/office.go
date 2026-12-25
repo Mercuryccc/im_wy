@@ -122,7 +122,7 @@ func waiting(status string) bool {
 	return status == protocol.FilePreviewStatusQueued || status == protocol.FilePreviewStatusConverting
 }
 
-// finishOffice 在任务的事务里记下结果；转好的再安排抽取正文，没转成的（原因是 cause）也就没有正文。期间已被别的任务处理了时返回 false。
+// finishOffice 在任务的事务里记下结果；转好的再安排抽取正文，没转成的（原因是 cause）也就没有正文，以前按别的扩展名没抽出来的再通知一次。期间已被别的任务处理了时返回 false。
 func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, cause error, out BlobID, wrapped []byte, size int64, begin func() (*sql.Tx, error)) (bool, error) {
 	tx, err := begin()
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *Service) finishOffice(ctx context.Context, id BlobID, status string, ca
 		if err := q.SetPreview(ctx, set); err != nil {
 			return true, err
 		}
-		if text, err := q.LockText(ctx, id[:]); err != nil || text != TextNone {
+		if text, err := q.LockText(ctx, id[:]); err != nil || text != TextNone && text != TextFailed {
 			return true, err
 		}
 		return true, s.noText(ctx, q, id, cause)
@@ -165,11 +165,6 @@ func (s *Service) officePDF(ctx context.Context, id BlobID, wrapped []byte, size
 	if ext, err = officeExt(ext, r.Reader, size); err != nil {
 		return out, nil, 0, err
 	}
-	if yes, err := locked(ext, r.Reader, size); err != nil {
-		return out, nil, 0, err
-	} else if yes {
-		return out, nil, 0, errLocked
-	}
 	err = s.office.Convert(ctx, ext, size, func(w io.Writer) error {
 		_, err := r.Copy(w, 0, size)
 		return err
@@ -177,6 +172,13 @@ func (s *Service) officePDF(ctx context.Context, id BlobID, wrapped []byte, size
 		out, outWrapped, outSize, err = s.disk.PutBlobFrom(pdf)
 		return err
 	})
+	if errors.Is(err, gotenberg.ErrDocument) { // 转不了才看是不是有密码：Excel 的“保护工作簿”也会加密，但不用密码就能打开
+		if yes, lerr := locked(ext, r.Reader, size); lerr != nil {
+			err = lerr
+		} else if yes {
+			err = errLocked
+		}
+	}
 	return out, outWrapped, outSize, err
 }
 
