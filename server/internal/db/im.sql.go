@@ -939,6 +939,49 @@ func (q *Queries) MessageDays(ctx context.Context, arg MessageDaysParams) ([]Mes
 	return items, nil
 }
 
+const messageRecalls = `-- name: MessageRecalls :many
+SELECT id, recalled_at FROM messages WHERE id IN (/*SLICE:ids*/?)
+`
+
+type MessageRecallsRow struct {
+	ID         []byte
+	RecalledAt sql.NullTime
+}
+
+// 这些 ID 里还在的，和各自的撤回时间；过了保留期删掉的不在里面。
+func (q *Queries) MessageRecalls(ctx context.Context, ids [][]byte) ([]MessageRecallsRow, error) {
+	query := messageRecalls
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MessageRecallsRow
+	for rows.Next() {
+		var i MessageRecallsRow
+		if err := rows.Scan(&i.ID, &i.RecalledAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const messageStates = `-- name: MessageStates :many
 SELECT id, created_at, recalled_at
 FROM messages
@@ -1701,44 +1744,6 @@ func (q *Queries) SummaryFresh(ctx context.Context, arg SummaryFreshParams) (sql
 	var fresh sql.NullBool
 	err := row.Scan(&fresh)
 	return fresh, err
-}
-
-const unrecalledMessages = `-- name: UnrecalledMessages :many
-SELECT id FROM messages WHERE id IN (/*SLICE:ids*/?) AND recalled_at IS NULL
-`
-
-// 这些 ID 里还在、没有撤回的。
-func (q *Queries) UnrecalledMessages(ctx context.Context, ids [][]byte) ([][]byte, error) {
-	query := unrecalledMessages
-	var queryParams []interface{}
-	if len(ids) > 0 {
-		for _, v := range ids {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items [][]byte
-	for rows.Next() {
-		var id []byte
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const updateGroupInfo = `-- name: UpdateGroupInfo :exec
