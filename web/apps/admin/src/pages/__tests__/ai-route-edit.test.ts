@@ -24,7 +24,7 @@ async function flip(): Promise<void> {
   await settle()
 }
 async function pick(option: string): Promise<void> {
-  if (![...document.querySelectorAll('.el-select-dropdown__item')].some((o) => visible(o) && o.textContent!.includes('（首选，总是可以选）'))) byText('input', '用户可选的模型').closest<HTMLElement>('.el-select__wrapper')!.click()
+  if (![...document.querySelectorAll('.el-select-dropdown__item')].some((o) => visible(o) && o.textContent!.includes('（首选，不勾也能选）'))) byText('input', '用户可选的模型').closest<HTMLElement>('.el-select__wrapper')!.click()
   await settle()
   await click('.el-select-dropdown__item', option)
 }
@@ -60,19 +60,19 @@ beforeEach(() => {
 })
 
 describe('用户可选的模型', () => {
-  it('首选不用勾；公网的照样能勾，不用确认；保存后列表跟着变', async () => {
+  it('首选不勾也能选，勾了照样保存；公网的不用确认；保存后列表跟着变', async () => {
     await open(ModelsPage)
     await edit()
     expect(document.querySelector('.el-drawer .seg')).toBeNull()
     await pick('qwen-32b')
-    expect(byText('.el-select-dropdown__item', 'qwen-72b（首选，总是可以选）').classList.contains('is-disabled')).toBe(true)
+    await pick('qwen-72b（首选，不勾也能选）')
     await pick('deepseek-chat')
-    expect(tags()).toEqual(['qwen-32b（单位大模型平台）', 'deepseek-chat（DeepSeek）'])
+    expect(tags()).toEqual(['qwen-32b（单位大模型平台）', 'qwen-72b（单位大模型平台）', 'deepseek-chat（DeepSeek）'])
     await save()
-    expect(sent(PUT)).toEqual([{ ...KEPT, selectable_models: [{ provider_id: 1, model: 'qwen-32b' }, { provider_id: 3, model: 'deepseek-chat' }], allow_public: false, public_scope: 'depts', public_dept_ids: [] }])
+    expect(sent(PUT)).toEqual([{ ...KEPT, selectable_models: [{ provider_id: 1, model: 'qwen-32b' }, { provider_id: 1, model: 'qwen-72b' }, { provider_id: 3, model: 'deepseek-chat' }], allow_public: false, public_scope: 'depts', public_dept_ids: [] }])
     await shows('“对话助手”已保存')
     await closed()
-    expect(squash(document.querySelector('.routes tbody tr')!.textContent)).toContain('qwen-32b、deepseek-chat')
+    expect(squash(document.querySelector('.routes tbody tr')!.textContent)).toContain('qwen-32b（单位大模型平台）、qwen-72b（单位大模型平台）、deepseek-chat（DeepSeek）')
   })
 
   it('最多 10 个', async () => {
@@ -165,6 +165,46 @@ describe('公网开放范围', () => {
     expect(box()).toContain('开放给：还没有选部门，先不对任何人开放')
   })
 
+  it('从全员改成指定部门是收紧：写明只剩下哪些部门、其他人不能再用', async () => {
+    items[0] = route('chat', { allow_public: true, public_scope: 'all', public_depts: IT })
+    await open(ModelsPage)
+    await edit()
+    await click('.el-drawer button', '指定部门')
+    await pickDept('综合办公室')
+    await save()
+    expect(box()).toMatch(/^缩小开放范围“对话助手”只对选中的部门开放公网模型？只开放给：信息技术部、综合办公室（含下级部门）现在对全员开放，保存后其他人不能再用公网模型。/)
+    expect(box()).not.toContain('新开放')
+    await click('.el-message-box button', '保存')
+    expect(sent(PUT).at(-1)).toMatchObject({ public_scope: 'depts', public_dept_ids: [3, 4], confirm_public: true })
+    await closed()
+  })
+
+  it('原来存的是全员、公网关着的，重新打开时写明开放给全员', async () => {
+    items[0] = route('chat', { public_scope: 'all', public_depts: IT })
+    await open(ModelsPage)
+    await edit()
+    await flip()
+    await save()
+    expect(box()).toContain('开放给：全员')
+    // 重新打开时只改成指定部门，不是收紧
+    await click('.el-message-box button', '取消')
+    await click('.el-drawer button', '指定部门')
+    await save()
+    expect(box()).toContain('？开放给：信息技术部（含下级部门）')
+  })
+
+  it('同名的部门写上级，分得出是哪一个', async () => {
+    on('GET /admin/depts', () => ({ items: [...DEPTS, { ...DEPTS[3]!, id: 41, parent_id: 3, name: '综合组' }, { ...DEPTS[3]!, id: 42, parent_id: 4, name: '综合组' }] }))
+    items[0] = route('chat', { allow_public: true })
+    await open(ModelsPage)
+    await edit()
+    await click('input', '开放的部门')
+    document.querySelector<HTMLElement>('.el-tree-node[data-key="42"] .el-tree-node__content')!.click()
+    await settle()
+    await save()
+    expect(box()).toContain('新开放给：综合办公室 / 综合组（含下级部门）')
+  })
+
   it('部门去掉又选回来，只是先后不同的不提交', async () => {
     items[0] = route('chat', { allow_public: true, public_depts: [...IT, { id: 4, name: '综合办公室' }] })
     await open(ModelsPage)
@@ -201,6 +241,43 @@ describe('别人也在改', () => {
     await save()
     await shows('“对话助手”刚被别人改过：“用户可选的模型”已换成最新的，你在这一项的修改没有保留，请核对后重新修改')
     expect(tags()).toEqual(['deepseek-chat（DeepSeek）'])
+  })
+
+  it('选着的部门被删除时更新时间不变，也要停下来说明，不能当成没有改动', async () => {
+    const both = [...IT, { id: 4, name: '综合办公室' }]
+    items[0] = route('chat', { allow_public: true, public_depts: both })
+    await open(ModelsPage)
+    await edit()
+    await pickDept('信息技术部')
+    items[0] = route('chat', { allow_public: true, public_depts: IT })
+    await save()
+    await shows('“对话助手”刚被别人改过：“开放的部门”已换成最新的，你在这一项的修改没有保留，请核对后重新修改')
+    expect([drawer(), tags(), sent(PUT)]).toEqual([true, ['信息技术部'], []])
+    // 同时改了模型的，模型还在
+    items[0] = route('chat', { allow_public: true, public_depts: both, updated_at: LATER })
+    await save()
+    await pickDept('信息技术部')
+    await pick('qwen-32b')
+    items[0] = route('chat', { allow_public: true, public_depts: IT, updated_at: LATER })
+    await save()
+    await shows('其他修改还在，请核对后再保存')
+    expect([tags(), sent(PUT)]).toEqual([['qwen-32b（单位大模型平台）', '信息技术部'], []])
+    await save()
+    expect(sent(PUT)).toEqual([expect.objectContaining({ public_dept_ids: [3], selectable_models: [{ provider_id: 1, model: 'qwen-32b' }] })])
+  })
+
+  it('别人刚加的模型写得出名称，去掉了还能选回来', async () => {
+    await open(ModelsPage)
+    const fresh = [model('big-x', { provider_id: 5, provider_name: '备用平台' }), model('new-m')]
+    items[0] = route('chat', { selectable_models: fresh, updated_at: LATER })
+    await edit()
+    expect(tags()).toEqual(['big-x（备用平台）', 'new-m（单位大模型平台）'])
+    await pick('big-x')
+    expect(tags()).toEqual(['new-m（单位大模型平台）'])
+    const titles = [...document.querySelectorAll('.el-select-group__title')].filter(visible).map((t) => squash(t.textContent))
+    expect(titles).toEqual(['单位大模型平台（内网平台）', 'DeepSeek（第三方公网）', '备用平台（内网平台）'])
+    await click('.el-select-dropdown__item', 'big-x')
+    expect(tags()).toEqual(['new-m（单位大模型平台）', 'big-x（备用平台）'])
   })
 
   it('确认框开着时别人改过，点了“开放”也不提交', async () => {
@@ -268,8 +345,17 @@ describe('没有取到、没有保存成功', () => {
     await shows('部门列表没有取到，要选部门请关上重新打开')
     expect(tags()).toEqual(['信息技术部'])
     await pick('qwen-32b')
+    await click('.el-drawer button', '全员')
     await save()
-    expect(sent(PUT)).toEqual([expect.objectContaining({ public_dept_ids: [3] })])
+    await click('.el-message-box button', '开放')
+    await closed()
+    expect(sent(PUT).at(-1)).toMatchObject({ public_dept_ids: [3] })
+    // 确认框里也写得出名称
+    items[0] = route('chat', { public_depts: IT, updated_at: LATER })
+    await edit()
+    await flip()
+    await save()
+    expect(box()).toContain('？开放给：信息技术部（含下级部门）')
   })
 
   it('接口说哪一项不对就写在哪一项下面，别的用提示条说；保存时不能关', async () => {
@@ -301,10 +387,29 @@ describe('没有取到、没有保存成功', () => {
     let done!: (v: unknown) => void
     on(PUT, () => new Promise((ok) => (done = ok)))
     await save()
+    expect((byText('.el-drawer button', '取消') as HTMLButtonElement).disabled).toBe(true)
     ;[...document.querySelectorAll<HTMLElement>('.el-drawer__close-btn')].filter(visible).at(-1)!.click()
     await settle()
     expect([drawer(), document.querySelector('.el-drawer .el-form')!.hasAttribute('inert')]).toEqual([true, true])
     done(items[0])
     await closed()
+  })
+
+  it('只有部门不对时写在下面，不再弹提示；关上重开，上次的说明没有了', async () => {
+    on(PUT, () => {
+      throw new ApiError(400, 'invalid_request', '参数不对', { fields: { public_dept_ids: 'not_found' } })
+    })
+    items[0] = route('chat', { allow_public: true, public_depts: IT })
+    await open(ModelsPage)
+    await edit()
+    await pick('qwen-32b')
+    await save()
+    await shows('有的部门刚被删除，请关上重新打开')
+    expect(document.querySelectorAll('.el-message')).toHaveLength(0)
+    await click('.el-drawer button', '取消')
+    await closed()
+    await edit()
+    await new Promise((r) => setTimeout(r, 150)) // 错误说明晚 100 毫秒才显示
+    expect(document.querySelector('.el-drawer .el-form-item__error')).toBeNull()
   })
 })

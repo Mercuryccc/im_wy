@@ -27,6 +27,7 @@ beforeEach(() => {
   items = [provider(), publicProvider()]
   on(`GET ${LIST}`, () => ({ items }))
   on('GET /admin/ai/routes', () => ({ items: [] }))
+  on('GET /admin/depts', () => ({ items: [] }))
   for (const id of [1, 3]) on(`PATCH ${LIST}/${id}`, (req: AIProviderUpdateRequest) => ({ ...items.find((p) => p.id === id)!, ...req }))
 })
 
