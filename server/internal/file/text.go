@@ -85,7 +85,7 @@ func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name s
 	return s.enqueueText(ctx, tx, blob, textJob{PDF: isPDF})
 }
 
-// enqueueText 给还没安排过正文抽取的 blob 写任务。
+// enqueueText 给还没安排过正文抽取的、以前按不对的扩展名处理而没抽出来的 blob 写任务。
 func (s *Service) enqueueText(ctx context.Context, tx *sql.Tx, blob BlobID, job textJob) error {
 	n, err := s.q.WithTx(tx).MarkTextPending(ctx, blob[:])
 	if err != nil || n == 0 {
@@ -187,14 +187,30 @@ func HasText(name string) bool {
 	return ext == "pdf" || officeExts[ext] || textExts[ext]
 }
 
-// QueueText 给还没安排过正文抽取的 blob 补排（先转换再抽取的 Office 文件是补排转换），返回排上了没有。
-func (s *Service) QueueText(ctx context.Context, blob BlobID, name string, size int64) (bool, error) {
-	if officeExts[Ext(name)] && (s.office == nil || size > officeMaxBytes) {
-		return false, nil
-	}
-	return true, s.inTxWith(ctx, func(tx *sql.Tx, _ *db.Queries) error {
-		return errors.Join(s.queueText(ctx, tx, blob, name), s.queueOffice(ctx, tx, blob, name))
+// QueueText 给还没安排过正文抽取的 blob 补排（Office 文件先排转换，转好了的从转出来的 PDF 抽取），返回以后会不会有结果：
+// 没有可排的、Office 文件以前转换失败或超时的返回 false。
+func (s *Service) QueueText(ctx context.Context, blob BlobID, name string) (coming bool, err error) {
+	err = s.inTxWith(ctx, func(tx *sql.Tx, q *db.Queries) error {
+		b, err := q.GetBlob(ctx, blob[:])
+		if err != nil {
+			return err
+		}
+		switch {
+		case !officeExts[Ext(name)]:
+			err = s.queueText(ctx, tx, blob, name)
+		case b.PreviewBlobID.Valid:
+			err = s.enqueueText(ctx, tx, blob, textJob{PDF: true, Preview: true})
+		default:
+			err = s.queueOffice(ctx, tx, blob, name)
+		}
+		if err != nil {
+			return err
+		}
+		b, err = q.GetBlob(ctx, blob[:]) // 没排上的，可能是别处已经排了，也可能是排不了
+		coming = b.TextStatus != TextNone && b.TextStatus != TextFailed || waiting(b.PreviewStatus.String)
+		return err
 	})
+	return coming, err
 }
 
 // ReadText 读抽取好的正文：id、wrapped、size 是 text_blob_id 指向的 blob 的。
@@ -284,7 +300,9 @@ func ExtractPDF(in io.Reader, out io.Writer) int {
 	switch err := extractPDF(in, out); {
 	case err == nil:
 		return 0
-	case errors.Is(err, pdf.ErrInvalidPassword), strings.HasPrefix(err.Error(), "unsupported PDF: encryption"): // 后一种是这个库不会解的加密
+	case errors.Is(err, pdf.ErrInvalidPassword),
+		strings.HasPrefix(err.Error(), "unsupported PDF: encryption"),           // 这个库不会解的加密
+		strings.HasPrefix(err.Error(), "malformed PDF: 256-bit encryption key"): // AES-256 也不会解，它先看的是密钥长度
 		return exitLocked
 	}
 	return 1

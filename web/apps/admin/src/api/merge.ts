@@ -16,7 +16,7 @@ export interface Merged<T> {
   clash: Array<keyof T>
 }
 
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 export function merge<T extends object>(base: T, mine: T, latest: T): Merged<T> {
   const next = { ...latest }

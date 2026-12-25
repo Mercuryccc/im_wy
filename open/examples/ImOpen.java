@@ -34,7 +34,7 @@ public class ImOpen {
     private String token;
 
     ImOpen(String url, Path ca) throws Exception {
-        base = url + "/open/v1";
+        base = url.replaceAll("/+$", "") + "/open/v1";
         KeyStore trusted = KeyStore.getInstance(KeyStore.getDefaultType());
         trusted.load(null, null);
         try (InputStream in = Files.newInputStream(ca)) {
@@ -78,8 +78,9 @@ public class ImOpen {
 
     /** 调一个接口，返回响应体；429 和 503 按 Retry-After 等一会儿再试。 */
     private String call(String method, String path, String type, byte[] body) throws Exception {
+        Duration limit = path.equals("/files") ? Duration.ofMinutes(5) : Duration.ofSeconds(60); // 传文件和服务器的时限一样
         for (int i = 1; ; i++) {
-            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(60))
+            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(base + path)).timeout(limit)
                 .header("Content-Type", type).method(method, BodyPublishers.ofByteArray(body));
             if (token != null) {
                 req.header("Authorization", "Bearer " + token);

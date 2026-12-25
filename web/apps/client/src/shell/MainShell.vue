@@ -4,9 +4,12 @@
  * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；AI 助手；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AiNav from '../ai/AiNav.vue'
 import AiPane from '../ai/AiPane.vue'
+import { askable, askOpen } from '../ai/file-ask'
+import FileAsk from '../ai/FileAsk.vue'
+import { summarize } from '../ai/summary'
 import ChatPane from '../chat/ChatPane.vue'
 import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -18,6 +21,7 @@ import FilesView from '../files/FilesView.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
 import { APP_VERSION } from '../client'
+import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE } from '../im/ai'
 import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
@@ -77,6 +81,12 @@ const settingsFor = ref<{ convId: number; tab?: 'members' | 'robots' | 'settings
 const drawer = ref<InstanceType<typeof GroupSettingsDrawer>>()
 const confirmingLogout = ref(false)
 
+/** 面板开着时标题栏不放按钮：焦点跟着换过去，收起时换回来。 */
+function showAsk(open: boolean): void {
+  askOpen.value = open
+  void nextTick(() => document.getElementById(open ? 'file-ask' : 'ask-file')?.focus())
+}
+
 /** 会话列表的搜索框里列出通讯录命中的人（给出“发消息”入口）。 */
 function searchContacts(q: string) {
   void bookTick.value
@@ -116,7 +126,9 @@ watch([view, activeConvId], () => drawer.value?.close())
         :avatar-of="avatarOf"
         :search-contacts="searchContacts"
         :offline="serverDown ? { online: reachCount.total, groupOnline, waiting } : undefined"
+        :summary="aiStatus || serverDown ? { problem: aiProblem('summary'), note: mayUsePublic('summary') ? PUBLIC_NOTE : undefined } : undefined"
         @select="$event.conv.id ? openConversation($event.conv.id) : openAiEntry()"
+        @summarize="(id, range) => summarize(id, range, () => openConversation(id))"
         @open-direct="openDirect"
         @open-self="openSelfConv"
         @create-group="createGroup"
@@ -173,7 +185,34 @@ watch([view, activeConvId], () => drawer.value?.close())
         <NoticesView v-else-if="view === 'notices'" />
         <SettingsPane v-else />
 
-        <FilePreview v-if="previewing" />
+        <FilePreview v-if="previewing">
+          <template
+            v-if="askable && !askOpen"
+            #tools
+          >
+            <button
+              id="ask-file"
+              type="button"
+              class="btn btn-ai"
+              @click="showAsk(true)"
+            >
+              <ImIcon
+                name="spark"
+                :size="16"
+              />问这份文件
+            </button>
+          </template>
+          <template
+            v-if="askable && askOpen"
+            #ask
+          >
+            <FileAsk
+              :key="previewing.file.id"
+              :file-id="previewing.file.id"
+              @close="showAsk(false)"
+            />
+          </template>
+        </FilePreview>
 
         <!-- 遮罩不盖会话列表，开着时能再点别的群：换群要整个重建，否则界面还是原来的群、操作却落到新的群 -->
         <GroupSettingsDrawer

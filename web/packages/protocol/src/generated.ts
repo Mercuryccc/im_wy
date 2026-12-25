@@ -3177,7 +3177,7 @@ export interface AIKBJob {
    */
   file_id: number /* int64 */;
   /**
-   * FileName 是文件名。
+   * FileName 是文件名；个人空间、群空间里的文件为空，系统管理员看不到。
    */
   file_name: string;
   /**

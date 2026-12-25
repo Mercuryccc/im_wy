@@ -1,5 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import { resizeObservers, useFakeLayout } from '../../test/support'
 
 vi.mock('../../files/SendDialog.vue', () => ({ default: { render: () => null } }))
 vi.mock('../../im/transfers', () => ({ downloadFile: vi.fn() }))
@@ -13,8 +15,10 @@ vi.mock('../state', async () => {
     reload: vi.fn(),
   }
 })
-const { reload } = await import('../state')
+const { reload, state } = await import('../state')
 const { default: FilePreview } = await import('../FilePreview.vue')
+
+useFakeLayout(596)
 
 it('页面旧了：说明原因，点了才刷新，不给重试', async () => {
   const refresh = vi.fn()
@@ -28,4 +32,29 @@ it('页面旧了：说明原因，点了才刷新，不给重试', async () => {
   expect(reload).not.toHaveBeenCalled()
   w.unmount()
   vi.unstubAllGlobals()
+})
+
+it('图片适应窗口：右侧面板打开、收起后按新的大小重算；自己缩放过的不变', async () => {
+  let room = 900
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => room)
+  state.value = { at: 'image', url: 'blob:x' }
+  const w = mount(FilePreview)
+  const img = w.get('img')
+  Object.defineProperties(img.element, { naturalWidth: { value: 1600 }, naturalHeight: { value: 900 } })
+  await img.trigger('load')
+  const resize = async (to: number) => {
+    room = to
+    resizeObservers().at(-1)!([])
+    await nextTick()
+  }
+  const shown = () => [w.get('.zl').text(), img.element.style.width]
+  expect(shown()).toEqual(['53%', '848px'])
+  await resize(540)
+  expect(shown()).toEqual(['30%', '480px'])
+  await w.get('[aria-label="放大"]').trigger('click')
+  await resize(900)
+  expect(shown()[0]).toBe('50%')
+  await w.get('.zl').trigger('click')
+  expect(shown()).toEqual(['53%', '848px'])
+  w.unmount()
 })

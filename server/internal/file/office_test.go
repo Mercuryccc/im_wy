@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -240,17 +241,25 @@ func TestOfficeFailures(t *testing.T) {
 	}
 	text(blob, TextFailed)
 
-	// 加了密码的 docx 是 OLE 文件，不用发给 Gotenberg；扩展名写错的旧格式照常转换。
-	sent := len(e.names)
-	id, blob = e.upload(t, "有密码.docx", slices.Concat([]byte(oleMagic), make([]byte, 100<<10), lockedName))
-	if err := e.convertOnce(blob, "docx", 0); err != nil || reason(id) != "failed convert_failed" || len(e.names) != sent {
-		t.Errorf("有密码 = %v, %s, 发了 %d 次", err, reason(id), len(e.names)-sent)
+	// 加了密码的 docx 是 OLE 文件；扩展名写错的旧格式也是，没有密码。
+	secret := slices.Concat([]byte(oleMagic), make([]byte, 100<<10), lockedName)
+	e.handle = respond(400, []byte("password-protected"))
+	id, blob = e.upload(t, "有密码.docx", secret)
+	if err := e.convertOnce(blob, "docx", 0); err != nil || reason(id) != "failed convert_failed" {
+		t.Errorf("有密码 = %v, %s", err, reason(id))
 	}
 	text(blob, TextLocked)
+	id, blob = e.upload(t, "坏的旧格式.docx", []byte(oleMagic+"坏的"))
+	if err := e.convertOnce(blob, "docx", 0); err != nil || reason(id) != "failed convert_failed" {
+		t.Errorf("坏的旧格式 = %v, %s", err, reason(id))
+	}
+	text(blob, TextFailed)
 	e.handle = respond(200, makePDF("ok"))
-	id, blob = e.upload(t, "其实是旧格式.docx", []byte(oleMagic+"旧格式"))
-	if err := e.convertOnce(blob, "docx", 0); err != nil || reason(id) != "ready " || e.tasks("file.extract_text") != 1 {
-		t.Errorf("旧格式 = %v, %s", err, reason(id))
+	for i, data := range [][]byte{[]byte(oleMagic + "旧格式"), append(secret, "不用密码就能打开"...)} {
+		id, blob = e.upload(t, fmt.Sprint("能转换", i, ".xlsx"), data)
+		if err := e.convertOnce(blob, "xlsx", 0); err != nil || reason(id) != "ready " || e.tasks("file.extract_text") != i+1 {
+			t.Errorf("能转换的第 %d 个 = %v, %s", i+1, err, reason(id))
+		}
 	}
 
 	id, blob = e.upload(t, "很慢.doc", []byte("很慢"))
@@ -260,7 +269,7 @@ func TestOfficeFailures(t *testing.T) {
 		t.Errorf("超时 = %v, %s", err, reason(id))
 	}
 	text(blob, TextFailed)
-	if n := e.tasks("file.extract_text"); n != 1 {
+	if n := e.tasks("file.extract_text"); n != 2 {
 		t.Errorf("失败的不抽取正文，任务 %d 个", n)
 	}
 
@@ -339,26 +348,34 @@ func TestQueueText(t *testing.T) {
 	e := newOfficeEnv(t)
 	conv := e.svc.office
 	for _, c := range []struct {
-		name      string
-		size      int64
+		name, set string
 		noOffice  bool
 		has, want bool
 		task      string
 	}{
-		{"a.PDF", 1, false, true, true, "file.extract_text"},
-		{"b.md", 1, false, true, true, "file.extract_text"},
-		{"c.docx", officeMaxBytes, false, true, true, "file.preview"},
-		{"d.docx", officeMaxBytes + 1, false, true, false, ""},
-		{"e.docx", 1, true, true, false, ""},
-		{"f.zip", 1, false, false, true, ""},
+		{"a.PDF", "", false, true, true, "file.extract_text"},
+		{"b.md", "", false, true, true, "file.extract_text"},
+		{"c.docx", fmt.Sprint("size = ", officeMaxBytes), false, true, true, "file.preview"},
+		{"d.docx", fmt.Sprint("size = ", officeMaxBytes+1), false, true, false, ""},
+		{"e.docx", "", true, true, false, ""},
+		{"f.zip", "", false, false, false, ""},
+		{"g.docx", "preview_status = 'failed'", false, true, false, ""},
+		{"h.docx", "preview_status = 'timeout'", false, true, false, ""},
+		{"i.docx", "preview_status = 'converting'", false, true, true, ""},
+		{"j.docx", "preview_status = 'ready', preview_blob_id = id", true, true, true, "file.extract_text"},
+		{"k.pdf", "text_status = 'failed'", false, true, false, ""},
+		{"l.txt", "text_status = 'ready'", false, true, true, ""},
 	} {
 		if e.svc.office = conv; c.noOffice {
 			e.svc.office = nil
 		}
 		id := e.blobOf(t, e.file(t, 1, "chat", e.conv, []byte(c.name)))
+		if c.set != "" {
+			e.exec(t, "UPDATE blobs SET "+c.set+" WHERE id = ?", id[:])
+		}
 		e.exec(t, "DELETE FROM outbox")
 		for range 2 {
-			if got, err := e.svc.QueueText(context.Background(), id, c.name, c.size); err != nil || got != c.want || HasText(c.name) != c.has {
+			if got, err := e.svc.QueueText(context.Background(), id, c.name); err != nil || got != c.want || HasText(c.name) != c.has {
 				t.Errorf("%s = %v，%v", c.name, got, err)
 			}
 		}
@@ -370,6 +387,69 @@ func TestQueueText(t *testing.T) {
 }
 
 // 要找的名字正好分在两次写入里也找得到。
+// 扩展名写错的，改对以后要能抽出正文：当成 Office 没转成的，改成文本、PDF；当成 PDF 没抽出来的，改成 Office。
+func TestRenameRetriesText(t *testing.T) {
+	e := newOfficeEnv(t)
+	ctx := context.Background()
+	told := 0
+	e.svc.onText = func(context.Context, *db.Queries, BlobID, bool) error { told++; return nil }
+	rename := func(id int64, name string) {
+		t.Helper()
+		if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+			tx, err := begin()
+			if err != nil {
+				return err
+			}
+			return e.svc.RenameSpaceFile(ctx, tx, id, name)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func(blob BlobID) (text, preview string) {
+		_ = e.conn.QueryRow("SELECT text_status, COALESCE(preview_status, '') FROM blobs WHERE id = ?", blob[:]).Scan(&text, &preview)
+		return text, preview
+	}
+	real := e.svc.office
+	for i, c := range []struct {
+		conv Converter
+		name string
+	}{{failConverter{gotenberg.ErrDocument}, "数据.csv"}, {failConverter{gotenberg.ErrTimeout}, "报告.pdf"}} {
+		e.svc.office = c.conv
+		id, blob := e.upload(t, "数据.xls", []byte(c.name))
+		if err := e.convertOnce(blob, "xls", 0); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			rename(id, c.name)
+		}
+		if text, _ := status(blob); text != TextPending || e.tasks("file.extract_text") != i+1 {
+			t.Errorf("改名为 %s = %s，任务 %d 个", c.name, text, e.tasks("file.extract_text"))
+		}
+	}
+
+	e.exec(t, "DELETE FROM outbox")
+	for i, handle := range []http.HandlerFunc{respond(200, makePDF("ok")), respond(400, nil)} {
+		e.svc.office, e.handle, told = real, handle, 0
+		id, blob := e.upload(t, "其实是文档.pdf", []byte{'P', 'K', byte(i)})
+		e.exec(t, "UPDATE blobs SET text_status = 'failed' WHERE id = ?", blob[:])
+		e.exec(t, "DELETE FROM outbox")
+		rename(id, "还是.pdf")
+		if text, _ := status(blob); text != TextFailed || e.tasks("file.extract_text") != 0 {
+			t.Errorf("类型没变的不再抽取 = %s", text)
+		}
+		rename(id, "其实是文档.docx")
+		if err := e.convertOnce(blob, "docx", 0); err != nil {
+			t.Fatal(err)
+		}
+		text, preview := status(blob)
+		if i == 0 && (text != TextPending || preview != "ready" || e.tasks("file.extract_text") != 1) {
+			t.Errorf("改成 docx 转好以后 = %s %s", text, preview)
+		} else if i == 1 && (text != TextFailed || preview != "failed" || told != 1) {
+			t.Errorf("改成 docx 还是没转成 = %s %s，通知 %d 次", text, preview, told)
+		}
+	}
+}
+
 func TestFinder(t *testing.T) {
 	for cut := range len(lockedName) + 1 {
 		f := finder{want: lockedName}
