@@ -1,0 +1,220 @@
+<script setup lang="ts">
+/** 编辑一项能力：用户可选的模型、公网开放范围。首选和备选在表格里换。 */
+import { ApiError } from '@im/core'
+import type { AIRoute } from '@im/protocol'
+import { ref, shallowRef } from 'vue'
+import { listRoutes, putRoute } from '../../api/ai'
+import { fieldErrors, reasonOf } from '../../api/http'
+import { changedByOthers, merge, type Merged } from '../../api/merge'
+import { SegButtons, confirmDanger, failResult, okResult } from '../../components/common'
+import DeptPicker from '../org/DeptPicker.vue'
+import SettingRow from '../org/SettingRow.vue'
+import { useDepts } from '../org/useDepts'
+import { FEATURES } from './providers'
+import { DRAFT_NAMES, bodyOf, draftOf, tidy, type ModelGroup, type Opening, type RouteDraft } from './routes'
+
+defineProps<{ groups: ModelGroup[] }>()
+const emit = defineEmits<{ saved: [] }>()
+
+const SELECTABLE_MAX = 10
+/** 模型不存在的，首选、备选和可选的都这样说。 */
+const REASONS = { not_found: '有的模型已经被去掉了，请刷新页面后重新选', 'public_dept_ids.not_found': '有的部门刚被删除，请关上重新打开' }
+const SCOPES = [{ key: 'depts', label: '指定部门' }, { key: 'all', label: '全员' }]
+const store = useDepts()
+const visible = ref(false)
+const loading = ref(false)
+const saving = ref(false)
+const base = shallowRef<AIRoute>()
+const draft = ref<RouteDraft>()
+const errors = ref<Record<string, string>>({})
+
+const latestOf = async (feature: string): Promise<AIRoute> => (await listRoutes()).find((r) => r.feature === feature)!
+function fill(r: AIRoute): void {
+  base.value = r
+  draft.value = draftOf(r)
+}
+
+/** 每打开、关上一次加一：晚到的结果对不上就不要了。 */
+let opened = 0
+/** 先用列表里的打开并锁着，取到最新的才能改。 */
+async function show(r: AIRoute): Promise<void> {
+  const seq = ++opened
+  fill(r)
+  errors.value = {}
+  visible.value = loading.value = true
+  try {
+    const [latest] = await Promise.all([latestOf(r.feature), store.load()])
+    if (seq !== opened) return
+    fill(latest)
+    if (store.error.value) failResult('部门列表没有取到，要选部门请关上重新打开')
+  } catch (e) {
+    if (seq !== opened) return
+    visible.value = false
+    failResult(e)
+  } finally {
+    if (seq === opened) loading.value = false
+  }
+}
+defineExpose({ show })
+
+/** 换成最新的，自己改过的留着。接口整份替换，所以别人改了什么都不能接着提交：说明一下，返回 undefined。 */
+async function sync(): Promise<Merged<RouteDraft> | undefined> {
+  const [old, mine] = [base.value!, draft.value!]
+  const latest = await latestOf(old.feature)
+  const merged = merge(draftOf(old), tidy(mine, draftOf(old)), draftOf(latest))
+  base.value = latest
+  if (latest.updated_at === old.updated_at) return merged
+  draft.value = merged.next
+  failResult(changedByOthers(`“${FEATURES[old.feature]}”`, merged, (k) => DRAFT_NAMES[k]))
+}
+
+/** 确认新开放公网：给谁开放、会发出去什么。 */
+function confirmOpening(next: RouteDraft, { allow_public, scope_all, added_dept_ids }: Opening): Promise<boolean> {
+  const ids = allow_public ? next.public_dept_ids : added_dept_ids
+  const names = ids.map((id) => store.byId.value.get(id)?.name ?? base.value!.public_depts.find((d) => d.id === id)?.name ?? `部门 ${id}`)
+  const who = scope_all || next.public_scope === 'all' ? '全员' : names.length ? `${names.join('、')}（含下级部门）` : '还没有选部门，先不对任何人开放'
+  return confirmDanger(`“${FEATURES[base.value!.feature]}”开放使用公网模型？`, {
+    title: '开放公网模型',
+    detail: [`${allow_public || scope_all ? '开放给' : '新开放给'}：${who}`, '这些人的问题，和一起带上的消息、文件片段，脱敏后会发往公网模型，发出的内容全文留存；命中敏感词的不发。', '公网大模型没有开启时先不生效，开启后马上生效。'],
+    confirmText: '开放',
+  })
+}
+
+/** 要不要确认由接口判断：先不带确认提交，接口说新开放了什么，确认后再核对一次、带上确认重发。 */
+async function submit(next: RouteDraft): Promise<boolean> {
+  const { feature } = base.value!
+  try {
+    await putRoute(feature, bodyOf(next))
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== 'ai_public_confirm_required') throw e
+    if (!(await confirmOpening(next, e.details as unknown as Opening)) || !(await sync())) return false
+    await putRoute(feature, { ...bodyOf(next), confirm_public: true })
+  }
+  okResult(`“${FEATURES[feature]}”已保存`)
+  return true
+}
+
+/** 双击的第二下不算（见按钮），道理同 ProviderDrawer。 */
+async function save(): Promise<void> {
+  errors.value = {}
+  saving.value = true
+  try {
+    const merged = await sync()
+    if (!merged || (merged.patch && !(await submit(merged.next)))) return
+    visible.value = false
+    emit('saved')
+  } catch (e) {
+    errors.value = fieldErrors(e, REASONS)
+    if (!errors.value.selectable_models && !errors.value.public_dept_ids) failResult(reasonOf(e, REASONS))
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<template>
+  <el-drawer
+    v-model="visible"
+    :title="`编辑“${FEATURES[base?.feature ?? '']}”`"
+    :close-on-click-modal="false"
+    :before-close="(done: () => void) => saving || done()"
+    destroy-on-close
+    @close="opened++"
+  >
+    <el-form
+      v-if="draft"
+      v-loading="loading"
+      label-position="top"
+      :inert="loading || saving || undefined"
+      @submit.prevent
+    >
+      <el-form-item
+        :label="DRAFT_NAMES.selectable"
+        :error="errors.selectable_models"
+      >
+        <el-select
+          v-model="draft.selectable"
+          multiple
+          filterable
+          :multiple-limit="SELECTABLE_MAX"
+          placeholder="不能选，都用首选模型"
+          :aria-label="DRAFT_NAMES.selectable"
+          no-data-text="还没有可以选的模型"
+        >
+          <el-option-group
+            v-for="g in groups"
+            :key="g.label"
+            :label="g.label"
+          >
+            <el-option
+              v-for="o in g.options"
+              :key="o.value"
+              :value="o.value"
+              :label="o.full"
+              :disabled="o.value === draft.primary"
+            >
+              {{ o.label }}{{ o.value === draft.primary ? '（首选，总是可以选）' : '' }}
+            </el-option>
+          </el-option-group>
+        </el-select>
+        <span class="help">提问的人可以在首选和这几个里选，最多 {{ SELECTABLE_MAX }} 个，按勾选的先后列出。公网的模型只有开放了公网的人看得到。</span>
+      </el-form-item>
+      <SettingRow
+        class="sw"
+        :title="DRAFT_NAMES.allow_public"
+        desc="关着时，这项能力只用内网平台的模型。"
+      >
+        <el-switch
+          v-model="draft.allow_public"
+          :aria-label="DRAFT_NAMES.allow_public"
+        />
+      </SettingRow>
+      <el-form-item
+        v-if="draft.allow_public"
+        class="scope"
+        :label="DRAFT_NAMES.public_scope"
+        :error="errors.public_dept_ids"
+      >
+        <SegButtons
+          v-model="draft.public_scope"
+          :options="SCOPES"
+          :label="DRAFT_NAMES.public_scope"
+        />
+        <template v-if="draft.public_scope !== 'all'">
+          <DeptPicker
+            v-model="draft.public_dept_ids"
+            class="depts"
+            :store="store"
+            :known="base?.public_depts"
+            multiple
+            placeholder="选择部门，含下级部门"
+            :label="DRAFT_NAMES.public_dept_ids"
+          />
+          <span class="help">选中的部门和它们的下级部门可以用公网模型；没有选部门时，不对任何人开放。</span>
+        </template>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button
+        :disabled="saving"
+        @click="visible = false"
+      >
+        取消
+      </el-button>
+      <el-button
+        type="primary"
+        :loading="saving"
+        :disabled="loading"
+        @click="(e: MouseEvent) => e.detail > 1 || save()"
+      >
+        保存
+      </el-button>
+    </template>
+  </el-drawer>
+</template>
+
+<style scoped>
+.help { width: 100%; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+.sw { margin-bottom: 16px; padding-right: 0; padding-left: 0; }
+.depts { margin-top: 12px; }
+</style>
