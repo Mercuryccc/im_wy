@@ -1,0 +1,245 @@
+package ai
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"im/server/internal/gateway"
+	"im/server/internal/im"
+	"im/server/internal/protocol"
+	"im/server/internal/search"
+)
+
+// newSensitiveEnv 四项能力都首选公网、备选内网，敏感词是“代号”。outside、inside 是两边的模型。
+func newSensitiveEnv(t *testing.T) (e *groupEnv, outside, inside *fakeModel, route func(primary, fallback string)) {
+	t.Helper()
+	e = newGroupEnv(t)
+	outside, inside = newModel(t, says("外")), newModel(t, says("内"))
+	pub := e.vendor(t, outside)
+	e.at(t, e.first, inside, "")
+	e.svc.SetKB(&fakeFinder{found: []search.Passage{{Entry: 1, FileID: 11, SpaceID: 7, File: "差旅.pdf", Space: "财务", Text: "住宿费分档。", Snippet: "住宿费分档。"}}}, e.talk)
+	names := map[string]string{"外": ref{pub, "chat"}.id(), "内": ref{e.first, "big"}.id()}
+	route = func(primary, fallback string) {
+		t.Helper()
+		for _, f := range []string{"chat", "kb", "summary", "writing"} {
+			e.setRoute(t, f, names[primary], names[fallback], `,"public_scope":"all"`)
+		}
+	}
+	route("外", "内")
+	e.setPublic(t, true)
+	e.words(t, `"代号"`)
+	return e, outside, inside, route
+}
+
+func (e *groupEnv) send(t *testing.T, conv int64, text string) string {
+	t.Helper()
+	content, _ := json.Marshal(protocol.TextContent{Text: text})
+	_, err := e.talk.Send(t.Context(), gateway.Identity{UserID: li, DeviceID: "dv_1"},
+		protocol.MsgSendRequest{ID: im.NewMsgID(time.Now()).String(), ConvID: conv, Kind: protocol.MsgKindText, Content: content}, nil)
+	if x := asError(err); x != nil {
+		return x.Body.Code
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return ""
+}
+
+// 每个入口都先看用户写的内容：有内网模型的马上用它，不去公网模型那里排队；没有的当场拒绝，提问不写入对话。
+func TestSensitiveEntries(t *testing.T) {
+	e, outside, inside, route := newSensitiveEnv(t)
+	conv := e.chat(t, li)
+	old := e.rows(t, conv, "以前问的代号", "答1:")[1].String()
+	e.add(t, "user", boss, "text", "几点开会", "")
+	post := func(path, body string) func(want any) {
+		return func(want any) { e.call(t, li, "POST", "/api/v1/ai/"+path, body, want, nil) }
+	}
+	entries := map[string]func(want any){
+		"对话": func(want any) {
+			if got := e.send(t, conv, "代号是什么"); want == 200 && got != "" || want != 200 && got != protocol.CodeAISensitiveBlocked {
+				t.Errorf("对话 = %q", got)
+			}
+		},
+		"群里": func(want any) {
+			e.say(t, li, `{"text":"@AI 助手 代号","mention_apps":[1]}`)
+			if want != 200 {
+				e.frames.until(t, "21 不能回答 ai_sensitive_blocked")
+			}
+		},
+		"知识库": func(want any) {
+			post("kb/ask", fmt.Sprintf(`{"conv_id":%d,"msg_id":%q,"question":"代号"}`, conv, im.NewMsgID(time.Now())))(want)
+		},
+		"问文件":      post("kb/ask", `{"file_id":11,"question":"代号"}`),
+		"润色":       post("writing", `{"scene":"chat","action":"polish","text":"代号"}`),
+		"润色的要求":    post("writing", `{"scene":"chat","action":"polish","text":"开会","instruction":"提到代号"}`),
+		"回复的草稿":    post("writing", fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d,"text":"代号"}`, e.conv)),
+		"回复的要求":    post("writing", fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d,"instruction":"提到代号"}`, e.conv)),
+		"重新生成":     post("chat/regenerate", `{"msg_id":"`+old+`"}`),
+		"按知识库重新生成": post("chat/regenerate", `{"msg_id":"`+old+`","feature":"kb"}`),
+	}
+	pub := e.provider(t, "Busy", "public", "chat") // 公网的正忙，要排队
+	e.exec(t, "UPDATE ai_providers SET max_concurrency = 1, base_url = ? WHERE id = ?", outside.URL, pub)
+	for _, f := range []string{"chat", "kb", "summary", "writing"} {
+		e.setRoute(t, f, ref{pub, "chat"}.id(), ref{e.first, "big"}.id(), `,"public_scope":"all"`)
+	}
+	e.svc.pool.take(pub, 1)
+	for name, ask := range entries {
+		ask(200)
+		if got := e.frames.until(t, "done"); strings.Contains(got, "排") {
+			t.Errorf("%s，推送 = %q", name, got)
+		}
+		e.idle(t)
+		if len(inside.got) != 1 {
+			t.Errorf("%s，内网收到 %d 次", name, len(inside.got))
+		} else {
+			<-inside.got
+		}
+	}
+
+	route("外", "")
+	before := e.last(t, conv)
+	for _, ask := range entries {
+		ask("ai_sensitive_blocked null")
+	}
+	e.idle(t)
+	if after := e.last(t, conv); after != before || len(outside.got) != 0 {
+		t.Errorf("对话里多了 %q，公网收到 %d 次", after, len(outside.got))
+	}
+	// 写回复的人的名字也算。
+	route("外", "内")
+	e.words(t, `"周敏"`)
+	e.exec(t, "UPDATE messages SET sender_id = ? WHERE conv_id = ?", li, e.conv)
+	e.write(t, boss, fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d}`, e.conv), 200)
+	e.frames.until(t, "done")
+	if len(inside.got) != 1 || len(outside.got) != 0 {
+		t.Errorf("名字里有：内网 %d 次，公网 %d 次", len(inside.got), len(outside.got))
+	}
+	e.idle(t)
+}
+
+// 按有敏感词的内容写成的摘要，里面没有那个词也不发往公网。
+func TestSensitiveSummary(t *testing.T) {
+	e, outside, inside, route := newSensitiveEnv(t)
+	e.tenRounds(t)
+	ask := func(conv int64, q, want string) {
+		t.Helper()
+		in, out := len(inside.got), len(outside.got)
+		if got := e.send(t, conv, q); got != "" {
+			t.Fatal(got)
+		}
+		e.frames.until(t, "消息 app")
+		e.idle(t)
+		if got := fmt.Sprintf("内%d外%d", len(inside.got)-in, len(outside.got)-out); got != want {
+			t.Errorf("%s = %s，应该是 %s", q, got, want)
+		}
+	}
+	rounds := func(first string) int64 {
+		t.Helper()
+		conv := e.chat(t, li)
+		e.rows(t, conv, append([]string{first, "答1:"}, turns(15)[2:]...)...)
+		return conv
+	}
+	conv := rounds("代号甲的报价三百万")
+	ask(conv, "做摘要的这次", "内2外0")
+	ask(conv, "接着用摘要", "内1外0")
+	// 后来没有内网模型了：不带摘要，还能接着问。
+	route("内", "外")
+	conv = rounds("代号甲的报价三百万")
+	ask(conv, "首选是内网", "内2外0")
+	route("外", "")
+	ask(conv, "只有公网", "内0外1")
+	for len(outside.got) > 0 {
+		if r := <-outside.got; strings.Contains(fmt.Sprint(r.Messages), "摘要，只供参考") {
+			t.Errorf("摘要发往了公网 %q", r.Messages)
+		}
+	}
+	route("外", "内")
+
+	// 公网关着时做的，开了以后也一样；引用的内容、提问截短以后看不到的也算。
+	e.setPublic(t, false)
+	conv = rounds(strings.Repeat("长", foldInput) + "代号")
+	ask(conv, "关着时做摘要", "内2外0")
+	e.setPublic(t, true)
+	ask(conv, "开了以后", "内1外0")
+
+	// 做完摘要以后才加的词：重新做。
+	conv = rounds("甲方报价三百万")
+	ask(conv, "还没有这个词", "内0外2")
+	ask(conv, "接着用", "内0外1")
+	e.words(t, `"代号","甲方"`)
+	ask(conv, "加了词", "内2外0")
+}
+
+// 分段总结里有一段命中，后面各段和合并都不用公网；合并时内网出错也不换成公网。
+func TestSensitiveParts(t *testing.T) {
+	e, outside, inside, route := newSensitiveEnv(t)
+	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条%s", i, map[bool]string{true: "代号"}[i == 6]) })
+	task := e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, " unread ")
+	e.idle(t)
+	var v protocol.AITask
+	if e.call(t, boss, "GET", task, "", 200, &v); len(inside.got) != 3 || len(outside.got) != 0 || !v.AI.Model.SensitiveRerouted || v.AI.Model.IsPublic {
+		t.Errorf("内网 %d 次，公网 %d 次，%+v", len(inside.got), len(outside.got), v.AI.Model)
+	}
+	route("内", "外")
+	e.at(t, e.first, newModel(t, says("一"), says("二"), status4(http.StatusInternalServerError, "")), "")
+	e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, "error 0 ai_unavailable")
+	e.idle(t)
+	if len(outside.got) != 0 {
+		t.Errorf("合并时换成了公网：%d 次", len(outside.got))
+	}
+}
+
+// 内网模型按敏感内容写的回答，里面没有那个词，也不随上下文发往公网。
+func TestSensitiveAnswers(t *testing.T) {
+	e, outside, inside, _ := newSensitiveEnv(t)
+	check := func(what string, asked func(), done string, want string) {
+		t.Helper()
+		in, out := len(inside.got), len(outside.got)
+		asked()
+		e.frames.until(t, done)
+		e.idle(t)
+		if got := fmt.Sprintf("内%d外%d", len(inside.got)-in, len(outside.got)-out); got != want {
+			t.Errorf("%s = %s，应该是 %s", what, got, want)
+		}
+	}
+	chat := func(want string, list ...string) {
+		t.Helper()
+		conv := e.chat(t, li)
+		e.rows(t, conv, list...)
+		check(strings.Join(list, " "), func() { e.send(t, conv, "换算成美元") }, "消息 app", want)
+	}
+	chat("内0外1", "报价多少", "答1:三百万")
+	chat("内1外0", "报价多少", "密1:三百万")
+	chat("内1外0", "报价多少", "密1:三百万", "引2:", "答1:又问了一遍") // 引用的
+	chat("内0外1", "报价多少", "密1:三百万", "答1:又问了一遍")        // 只看最新的回答
+	chat("内0外1", "报价多少", "库1:三百万")
+	e.tenRounds(t)
+	chat("内2外0", append([]string{"报价多少", "密1:三百万"}, turns(15)[2:]...)...) // 并进了摘要
+	e.words(t, `"代号","摘录"`)
+	chat("内1外0", "报价多少", "库1:三百万") // 出处里有
+
+	// 群里：下一次提问、总结、回复建议都带着它。
+	e.words(t, `"代号"`)
+	group := func(want string) {
+		t.Helper()
+		check("群里提问", func() { e.say(t, li, `{"text":"@AI 助手 换算","mention_apps":[1]}`) }, "消息 app", want)
+		check("总结", func() { e.summarize(t, wang, "today", 200) }, " today ", want)
+		check("回复建议", func() {
+			e.write(t, li, fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d}`, e.conv), 200)
+		}, "done", want)
+	}
+	e.add(t, "user", boss, "text", "一", "")
+	e.add(t, "user", boss, "text", "二", "")
+	group("内0外1")
+	answer := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderApp, SenderID: protocol.AppIDAIAssistant, Kind: protocol.MsgKindMarkdown,
+		Content: []byte(`{"text":"三百万"}`), ContentText: "三百万", Origin: protocol.MsgOriginOnline, AI: &protocol.AIMessageMeta{Feature: "chat", Model: protocol.AIModelUsed{SensitiveRerouted: true}}}
+	if _, _, err := e.chats.Append(t.Context(), answer, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
+		t.Fatal(err)
+	}
+	group("内1外0")
+}

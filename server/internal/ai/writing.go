@@ -28,7 +28,7 @@ var writes = map[string]string{
 	protocol.AIWriteShorten:   "把<原文>缩短，只留要点。",
 	protocol.AIWriteExpand:    "把<原文>写得更完整具体，不要加原文没有的事实、数字和时间。",
 	protocol.AIWriteTranslate: "把<原文>翻译成",
-	protocol.AIWriteReply:     "接着<聊天记录>最后的内容写一条回复，语气像同事之间说话，简短。拿不准的事不要替人答应。有<草稿>时按它的意思写完整。写回复的人是",
+	protocol.AIWriteReply:     "接着<聊天记录>最后的内容写一条回复，语气像同事之间说话，简短。拿不准的事不要替人答应。有<草稿>时按它的意思写完整。",
 	protocol.AIWriteDraft:     "按要求起草一份公告的正文。没有给出的时间、地点和人名不要编，写成“××”。",
 }
 
@@ -85,7 +85,8 @@ func (s *Service) Write(ctx context.Context, who Actor, req protocol.AIWritingRe
 		return s.reply(ctx, t, call, ask, req.Text, own)
 	}
 	call.Messages = []Message{{"system", ask}, {"user", strings.TrimSpace(quote("原文", req.Text) + own)}}
-	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID, req.Text+"\n"+own); err != nil {
+	call.Text = req.Text + "\n" + own
+	if err := s.reserve(ctx, call); err != nil {
 		return nil, err
 	}
 	return s.start(t, call, func(ctx context.Context) error { return s.Run(ctx, call, t.sink()) }), nil
@@ -107,7 +108,8 @@ func (s *Service) reply(ctx context.Context, t *task, call Call, ask, draft, own
 	}
 	none := fail(http.StatusBadRequest, protocol.CodeAINoContent, "会话里还没有可参考的消息", nil)
 	sp := im.Span{ConvID: t.v.ConvID, From: m.JoinedSeq, Before: math.MaxInt64}
-	if err := s.reserveFor(ctx, call, draft+"\n"+own, &sp, none); err != nil {
+	call.Text, call.trail = draft+"\n"+own, &trail{}
+	if err := s.reserveFor(ctx, call, &sp, none); err != nil {
 		return nil, err
 	}
 	call.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
@@ -121,15 +123,19 @@ func (s *Service) reply(ctx context.Context, t *task, call Call, ask, draft, own
 		if err != nil {
 			return nil, err
 		}
-		return []Message{{"system", ask + unmark(oneLine(people[call.UserID].Name)) + "。<聊天记录>里" + lineRules},
-			{"user", strings.TrimSpace("<聊天记录>\n" + fit(lines, s.now(), carry(short)) + "</聊天记录>\n" + quote("草稿", draft) + own)}}, nil
+		if err := s.look(ctx, lines, call.trail); err != nil {
+			return nil, err
+		}
+		me := "写回复的人是" + unmark(oneLine(people[call.UserID].Name)) + "。\n" // 不放进系统说明：那里不看敏感词
+		return []Message{{"system", ask + "<聊天记录>里" + lineRules},
+			{"user", strings.TrimSpace("<聊天记录>\n" + fit(lines, s.now(), carry(short)) + "</聊天记录>\n" + me + quote("草稿", draft) + own)}}, nil
 	}
 	return s.start(t, call, func(ctx context.Context) error { return s.Run(ctx, call, t.sink()) }), nil
 }
 
-// reserveFor 占好名额，把 sp 收到现在为止：以后来的不算。里面没有消息时让出名额，返回 none。text 是用户写的内容。
-func (s *Service) reserveFor(ctx context.Context, call Call, text string, sp *im.Span, none *Error) error {
-	if err := s.reserve(ctx, call.UserID, call.Feature, call.ModelID, text); err != nil {
+// reserveFor 占好名额，把 sp 收到现在为止：以后来的不算。里面没有消息时让出名额，返回 none。
+func (s *Service) reserveFor(ctx context.Context, call Call, sp *im.Span, none *Error) error {
+	if err := s.reserve(ctx, call); err != nil {
 		return err
 	}
 	last, err := s.Chats.Lines(ctx, *sp, 1)

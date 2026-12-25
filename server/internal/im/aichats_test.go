@@ -241,7 +241,7 @@ func TestAIChatHTTP(t *testing.T) {
 	}
 }
 
-// fakeAssistant 是假的 AI：记下每次调用，如“问 1 m”“答 1:问题”“让出”“停 1 5”。
+// fakeAssistant 是假的 AI：记下每次调用，如“问 1 m:问题”“答 1:问题”“让出”“停 1 5”。
 type fakeAssistant struct {
 	err  error
 	hook func()
@@ -252,11 +252,11 @@ func (a *fakeAssistant) add(format string, v ...any) {
 	a.list = append(a.list, fmt.Sprintf(format, v...))
 }
 
-func (a *fakeAssistant) Ask(_ context.Context, uid int64, modelID, _ string) (func(*Message), error) {
+func (a *fakeAssistant) Ask(_ context.Context, uid int64, modelID, text string) (func(*Message), error) {
 	if a.err != nil {
 		return nil, a.err
 	}
-	a.add("问 %d %s", uid, modelID)
+	a.add("问 %d %s:%s", uid, modelID, text)
 	if a.hook != nil {
 		a.hook()
 	}
@@ -331,7 +331,7 @@ func TestAskInChat(t *testing.T) {
 		}
 	}
 	want := "住宿费 " + strings.Repeat("差旅", 8)
-	if got := ai.take(); !strings.HasPrefix(got, "问 1 1:big，答 1:") || strings.Count(got, "，") != 1 || title() != want+"/1" {
+	if got := ai.take(); !strings.HasPrefix(got, "问 1 1:big: 住宿费\n"+long+"，答 1:") || strings.Count(got, "，") != 1 || title() != want+"/1" {
 		t.Errorf("提问 = %q %q", got, title())
 	}
 	if p := e.push.pushes; len(p) != 2 || p[0].t != protocol.FrameMsgPush || p[1].d != (protocol.AIChatUpdatedEvent{Kind: protocol.EventAIChatUpdated, ConvID: id, Title: want}) {
@@ -360,7 +360,7 @@ func TestAskInChat(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if r, err := e.send(1, other, 4, "text", `{"text":"问题"}`); err != nil || r.Seq != 2 || ai.take() != "问 1 ，让出" {
+	if r, err := e.send(1, other, 4, "text", `{"text":"问题"}`); err != nil || r.Seq != 2 || ai.take() != "问 1 :问题，让出" {
 		t.Errorf("同时重发 = %+v %v", r, err)
 	}
 
@@ -370,7 +370,7 @@ func TestAskInChat(t *testing.T) {
 		return fmt.Sprintf("%d %s %t %v %s", q.Seq, q.ContentText, again, err, ai.take())
 	}
 	ai.hook = nil
-	for want, got := range map[string]string{"3 查文件 false <nil> 问 1 库，答 3:查文件": ask(1, other, 5), "0  false im: not found ": ask(2, other, 6), "0  false im: conflict ": ask(1, id, 4)} {
+	for want, got := range map[string]string{"3 查文件 false <nil> 问 1 库:，答 3:查文件": ask(1, other, 5), "0  false im: not found ": ask(2, other, 6), "0  false im: conflict ": ask(1, id, 4)} {
 		if got != want {
 			t.Errorf("知识库问答 = %q，应为 %q", got, want)
 		}
