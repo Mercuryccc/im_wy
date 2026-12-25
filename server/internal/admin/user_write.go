@@ -25,7 +25,7 @@ func (h *Handler) createUser(c *gin.Context, a *Actor) (int, any, error) {
 // CreateUser 新建人员，返回一次性的初始密码；库里只存哈希。
 func (s *Service) CreateUser(ctx context.Context, a *Actor, req protocol.AdminUserCreateRequest) (*protocol.AdminUserCreateResponse, error) {
 	n := newUser{name: strings.TrimSpace(req.DisplayName), no: strings.TrimSpace(req.EmployeeNo), phone: req.Phone,
-		email: normEmail(req.Email), joinedOn: req.JoinedOn, source: protocol.AdminSourceManual}
+		email: normEmail(req.Email), joinedOn: req.JoinedOn, office: strings.TrimSpace(req.Office), source: protocol.AdminSourceManual}
 	check := func(a *Actor) (err error) {
 		fields := map[string]string{}
 		checkText(fields, "display_name", n.name)
@@ -33,6 +33,7 @@ func (s *Service) CreateUser(ctx context.Context, a *Actor, req protocol.AdminUs
 		checkPhone(fields, n.phone)
 		checkEmail(fields, n.email)
 		checkDate(fields, "joined_on", n.joinedOn)
+		checkOffice(fields, n.office)
 		var why string
 		if n.depts, why = checkDepts(a.snap, req.Depts, 0); why != "" {
 			fields["depts"] = why

@@ -128,6 +128,10 @@ export interface AdminUser {
    */
   joined_on?: string;
   /**
+   * Office 是办公室，可空。
+   */
+  office?: string;
+  /**
    * Depts 是所属部门、职务和排序，主部门在最前。
    */
   depts: OrgMembership[];
@@ -248,6 +252,10 @@ export interface AdminUserCreateRequest {
    */
   joined_on?: string;
   /**
+   * Office 是办公室，最多 64 字，可空。
+   */
+  office?: string;
+  /**
    * Depts 是所属部门，至少一个，有且只有一个 primary；主部门的职务必填。
    */
   depts: OrgMembership[];
@@ -289,6 +297,10 @@ export interface AdminUserUpdateRequest {
    * JoinedOn 是入职日期；传空字符串表示清空。
    */
   joined_on?: string;
+  /**
+   * Office 是办公室，最多 64 字；传空字符串表示清空。
+   */
+  office?: string;
   /**
    * Depts 出现时整体替换所属部门。部门管理员也传完整列表：管理范围外的条目必须原样保留，
    * 范围内的条目可以增删改，改后主部门仍须在管理范围内。用指针区分没传和空列表（空列表返回 invalid_request）。

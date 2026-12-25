@@ -71,9 +71,9 @@ func TestImportUpload(t *testing.T) {
 	}
 	path := fmt.Sprint("/import/", v.ID)
 	name, rows := e.download(t, root, "GET", path+"/issues", nil, "人员")
-	if name != "导入问题清单.xlsx" || !slices.Equal(rows, []string{"姓名|工号|手机号|部门|职务|邮箱|入职日期|问题|处理",
-		"乙|T0009|13900000002|后勤处|厨师|||工号 T0009 已存在（运维组 · 王强）|不导入",
-		"丙|N0003|13700000009|食堂|厨师||2026-12-01|手机号 13700000009 与已有人员或文件里的其他行相同；部门“食堂”不存在，可先新建部门|已跳过（需确认）"}) {
+	if name != "导入问题清单.xlsx" || !slices.Equal(rows, []string{"姓名|工号|手机号|部门|职务|邮箱|入职日期|办公室|问题|处理",
+		"乙|T0009|13900000002|后勤处|厨师||||工号 T0009 已存在（运维组 · 王强）|不导入",
+		"丙|N0003|13700000009|食堂|厨师||2026-12-01||手机号 13700000009 与已有人员或文件里的其他行相同；部门“食堂”不存在，可先新建部门|已跳过（需确认）"}) {
 		t.Errorf("问题清单 %s\n%s", name, strings.Join(rows, "\n"))
 	}
 	if _, rows = e.download(t, root, "GET", path+"/issues", nil, "部门"); len(rows) != 2 || !strings.HasPrefix(rows[1], "没有的部门/食堂||上级部门") {

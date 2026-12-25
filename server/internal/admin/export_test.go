@@ -53,7 +53,7 @@ func TestExportUsers(t *testing.T) {
 func TestImportTemplate(t *testing.T) {
 	e := newEnv(t)
 	name, rows := e.download(t, root, "GET", "/import/template", nil, "人员")
-	if name != "人员导入模板.xlsx" || len(rows) != 2 || rows[0] != "姓名|工号|手机号|部门|职务|邮箱|入职日期" || !strings.HasPrefix(rows[1], "示例") {
+	if name != "人员导入模板.xlsx" || len(rows) != 2 || rows[0] != "姓名|工号|手机号|部门|职务|邮箱|入职日期|办公室" || !strings.HasPrefix(rows[1], "示例") {
 		t.Errorf("模板 = %s %q", name, rows)
 	}
 	if _, rows = e.download(t, root, "GET", "/import/template", nil, "部门"); len(rows) != 2 || rows[0] != "部门路径|部门编号" {

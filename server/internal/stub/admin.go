@@ -372,6 +372,7 @@ func (s *Server) adminUserView(u *user) protocol.AdminUser {
 		Phone:       u.phone,
 		Email:       m.email,
 		JoinedOn:    m.joinedOn,
+		Office:      u.office,
 		Depts:       append([]protocol.OrgMembership{}, u.depts...),
 		Roles:       append([]protocol.AuthRole{}, u.roles...),
 		State:       s.adminUserState(u),

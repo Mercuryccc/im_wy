@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 新建、编辑人员的抽屉（原型 AdminUsers）。
- * 部门管理员：不能改工号；管理范围外的部门条目原样保留；主部门不在范围内的人只能改本部门的职务；不能改系统管理员。
+ * 部门管理员：不能改工号；管理范围外的部门条目原样保留；主部门不在范围内的人只能改本部门的职务和排序；不能改系统管理员。
  * 打开时、保存前都取最新资料，只提交改过的字段；别人刚改了同一项时不提交（见 api/merge.ts）。
  * 禁用、重置密码不和“保存”混在一起：由页面单独确认后立即执行，抽屉里的信息随后更新。
  */
@@ -17,7 +17,7 @@ import DeptPicker from './DeptPicker.vue'
 import { USER_SOURCES, userState } from './labels'
 import { adminDepts, labelOf } from './limits'
 import PersonCell from './PersonCell.vue'
-import { FIELD_NAMES, changes, createBody, mainDept, rebase, saveErrors, toForm, userRules } from './userForm'
+import { FIELD_NAMES, changes, createBody, mainDept, parseSort, rebase, saveErrors, sortRule, toForm, userRules } from './userForm'
 import type { DeptStore } from './useDepts'
 
 const props = defineProps<{ store: DeptStore }>()
@@ -171,7 +171,7 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
       系统管理员的账号只能由系统管理员修改。
     </NoteBar>
     <NoteBar v-else-if="!canProfile">
-      此人的主部门不在你的管理范围内，只能修改在你所管部门的职务。
+      此人的主部门不在你的管理范围内，只能修改在你所管部门的职务和排序。
     </NoteBar>
 
     <AdminForm
@@ -249,6 +249,18 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
           />
         </el-form-item>
         <el-form-item
+          label="在主部门的排序"
+          prop="sort"
+        >
+          <el-input
+            :model-value="main?.sort || ''"
+            placeholder="不填排在最后"
+            maxlength="7"
+            :disabled="!main || !canTitle(main.dept_id)"
+            @update:model-value="(v: string) => main && (main.sort = parseSort(v))"
+          />
+        </el-form-item>
+        <el-form-item
           label="入职日期"
           prop="joined_on"
         >
@@ -257,6 +269,17 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
             value-format="YYYY-MM-DD"
             placeholder="选择日期"
             style="width: 100%"
+            :disabled="!canProfile"
+          />
+        </el-form-item>
+        <el-form-item
+          label="办公室"
+          prop="office"
+        >
+          <el-input
+            v-model="form.office"
+            placeholder="例如 三楼 306"
+            maxlength="64"
             :disabled="!canProfile"
           />
         </el-form-item>
@@ -317,20 +340,36 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
           :exclude="form.depts.map((d) => d.dept_id)"
           @update:model-value="addDept"
         />
-        <span class="help">一人可属于多个部门；主部门决定通讯录里的默认位置。</span>
+        <span class="help">一人可属于多个部门；主部门决定通讯录里的默认位置。同一部门里排序小的在前。</span>
       </el-form-item>
-      <el-form-item
+      <div
         v-for="d in others"
         :key="d.dept_id"
-        :label="`在「${store.path(d.dept_id)}」的职务`"
+        class="other"
       >
-        <el-input
-          v-model="d.title"
-          placeholder="可不填"
-          maxlength="32"
-          :disabled="!canTitle(d.dept_id)"
-        />
-      </el-form-item>
+        <el-form-item :label="`在「${store.path(d.dept_id)}」的职务`">
+          <el-input
+            v-model="d.title"
+            placeholder="可不填"
+            maxlength="32"
+            :disabled="!canTitle(d.dept_id)"
+          />
+        </el-form-item>
+        <el-form-item
+          label="排序"
+          :prop="`depts.${form.depts.indexOf(d)}.sort`"
+          :rules="sortRule(() => d)"
+        >
+          <el-input
+            :model-value="d.sort || ''"
+            placeholder="不填排在最后"
+            :aria-label="`在「${store.path(d.dept_id)}」的排序`"
+            maxlength="7"
+            :disabled="!canTitle(d.dept_id)"
+            @update:model-value="(v: string) => (d.sort = parseSort(v))"
+          />
+        </el-form-item>
+      </div>
     </AdminForm>
 
     <template v-if="user">
@@ -381,6 +420,7 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
 .who { margin-bottom: 20px; padding: 12px 16px; border-radius: var(--r-card); background: var(--th); box-shadow: inset 0 0 0 1px var(--hl); display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
 .note-bar { margin-bottom: 20px; }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+.other { display: grid; grid-template-columns: minmax(0, 1fr) 136px; column-gap: 16px; align-items: end; }
 .chips { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .chip { height: 32px; padding: 0 4px 0 12px; border: 1px solid var(--btn-ln); border-radius: var(--r-ctl); background: var(--btn); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--ink); }
 .tag { height: 18px; padding: 0 6px; border-radius: var(--r-sm); background: var(--tg); color: var(--tg-tx); font-size: 11px; line-height: 18px; font-weight: 500; }

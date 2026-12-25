@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	nameMax  = 32 // 姓名、职务、部门名称、禁用原因的最大字数
-	emailMax = 128
+	nameMax   = 32 // 姓名、职务、部门名称、禁用原因的最大字数
+	emailMax  = 128
+	officeMax = 64
 )
 
 var (
@@ -66,6 +67,13 @@ func checkEmail(fields map[string]string, v string) {
 		fields["email"] = "too_long"
 	case !emailRe.MatchString(v):
 		fields["email"] = "invalid"
+	}
+}
+
+// checkOffice 检查办公室；空表示不填。
+func checkOffice(fields map[string]string, v string) {
+	if utf8.RuneCountInString(v) > officeMax {
+		fields["office"] = "too_long"
 	}
 }
 

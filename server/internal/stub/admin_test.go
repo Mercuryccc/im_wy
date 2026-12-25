@@ -254,11 +254,11 @@ func TestAdminCreateAndUpdateUser(t *testing.T) {
 			t.Fatalf("fields = %v", e.Details)
 		}
 	}
-	req := protocol.AdminUserCreateRequest{DisplayName: "孙悦", EmployeeNo: "IT0050", Phone: "13900000050", Email: "SunYue@corp.local",
+	req := protocol.AdminUserCreateRequest{DisplayName: "孙悦", EmployeeNo: "IT0050", Phone: "13900000050", Email: "SunYue@corp.local", Office: " 三楼 306 ",
 		Depts: []protocol.OrgMembership{{DeptID: 32, Title: "运维工程师", Primary: true}}}
 	created := adminWant[protocol.AdminUserCreateResponse](t, adminDo(t, srv, sys, http.MethodPost, users, req), http.StatusCreated)
 	nu := created.User
-	if nu.State != protocol.AdminUserStateNotActivated || nu.Source != protocol.AdminSourceManual || nu.Email != "sunyue@corp.local" ||
+	if nu.State != protocol.AdminUserStateNotActivated || nu.Source != protocol.AdminSourceManual || nu.Email != "sunyue@corp.local" || nu.Office != "三楼 306" ||
 		len(created.InitialPassword) < 12 || nu.Depts[0].Sort != 2 || nu.LastLoginAt != nil {
 		t.Fatalf("created = %+v", created)
 	}
@@ -292,10 +292,12 @@ func TestAdminCreateAndUpdateUser(t *testing.T) {
 		t.Fatalf("admin.user.create = %+v", c)
 	}
 
-	name := "张伟伟"
+	name, office := "张伟伟", strings.Repeat("楼", 65)
+	apiErr(t, adminDo(t, srv, sys, http.MethodPatch, users+"/17", protocol.AdminUserUpdateRequest{Office: &office}), http.StatusBadRequest, protocol.CodeInvalidRequest)
+	office = "二楼 201"
 	u := adminWant[protocol.AdminUser](t, adminDo(t, srv, sys, http.MethodPatch, users+"/17",
-		protocol.AdminUserUpdateRequest{DisplayName: &name}), http.StatusOK)
-	if u.DisplayName != name {
+		protocol.AdminUserUpdateRequest{DisplayName: &name, Office: &office}), http.StatusOK)
+	if u.DisplayName != name || u.Office != office {
 		t.Fatalf("patched = %+v", u)
 	}
 	up := adminLogs(s, "admin.user.update")

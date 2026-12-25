@@ -42,7 +42,7 @@ func (e *env) imported(t *testing.T, id int64) *protocol.AdminImport {
 
 func TestImportWrite(t *testing.T) {
 	e := newEnv(t)
-	id := e.checked(t, []string{"甲|N0001|13900000001|后勤处/车队、财务部|司机|A@example.invalid|2026-12-01", "乙|N0002|13900000002|信息技术部/运维组|工程师||",
+	id := e.checked(t, []string{"甲|N0001|13900000001|后勤处/车队、财务部|司机|A@example.invalid|2026-12-01", "乙|N0002|13900000002|信息技术部/运维组|工程师|||三楼 306",
 		"丙|N0003|13900000003|财务部|会计||", "丁|T0009|13900000004|财务部|会计||", "戊|N0005|13900000005|食堂|厨师||"}, []string{"后勤处|D-02", "后勤处/车队|", "财务部|"})
 	path := fmt.Sprint("/import/", id)
 	var v protocol.AdminImport
@@ -72,7 +72,7 @@ func TestImportWrite(t *testing.T) {
 	if l := r.Result.LateIssues; r.Result.SkippedRows != 3 || len(l) != 1 || l[0].Row != 4 || l[0].Name != "丙" || !strings.HasPrefix(l[0].Msg, "工号 n0003 已存在（") {
 		t.Errorf("写入时才跳过的 = %+v", r.Result)
 	}
-	if w, err := e.svc.ImportIssues(t.Context(), &Actor{UserID: root}, id); err != nil || len(w.sheets[0].Rows) != 4 || w.sheets[0].Rows[1][0] != "丙" || w.sheets[0].Rows[1][8] != "不导入" {
+	if w, err := e.svc.ImportIssues(t.Context(), &Actor{UserID: root}, id); err != nil || len(w.sheets[0].Rows) != 4 || w.sheets[0].Rows[1][0] != "丙" || w.sheets[0].Rows[1][9] != "不导入" {
 		t.Errorf("问题清单 = %+v %v", w, err)
 	}
 
@@ -80,7 +80,7 @@ func TestImportWrite(t *testing.T) {
 	want(t, "人员", e.call(t, root, "GET", "/users?source=import", nil, &list), "200")
 	var got []string
 	for _, u := range list.Items {
-		s := fmt.Sprint(u.EmployeeNo, u.DisplayName, " ", u.Phone, " ", u.Email, " ", u.JoinedOn, " ", u.State)
+		s := fmt.Sprint(u.EmployeeNo, u.DisplayName, " ", u.Phone, " ", u.Email, " ", u.JoinedOn, " ", u.Office, " ", u.State)
 		for _, m := range u.Depts {
 			s += fmt.Sprintf(" %s/%s/%v/%d", e.row(t, fmt.Sprint("SELECT CONCAT(path, name) FROM departments WHERE id = ", m.DeptID)), m.Title, m.Primary, m.Sort)
 		}
@@ -89,8 +89,8 @@ func TestImportWrite(t *testing.T) {
 	slices.Sort(got)
 	hq := e.row(t, "SELECT id FROM departments WHERE name = '后勤处'")
 	team := e.row(t, "SELECT id FROM departments WHERE name = '车队'")
-	if w := []string{"N0001甲 13900000001 a@example.invalid 2026-12-01 not_activated /1/" + hq + "/" + team + "/车队/司机/true/1 /财务部//false/2",
-		"N0002乙 13900000002   not_activated /运维组/工程师/true/2"}; !slices.Equal(got, w) {
+	if w := []string{"N0001甲 13900000001 a@example.invalid 2026-12-01  not_activated /1/" + hq + "/" + team + "/车队/司机/true/1 /财务部//false/2",
+		"N0002乙 13900000002   三楼 306 not_activated /运维组/工程师/true/2"}; !slices.Equal(got, w) {
 		t.Errorf("新人员\n%s，应为\n%s", strings.Join(got, "\n"), strings.Join(w, "\n"))
 	}
 	if s := e.row(t, "SELECT CONCAT(code, source, sort) FROM departments WHERE name = '后勤处'"); s != "D-02import10" {

@@ -69,6 +69,34 @@ describe('人员与部门页面', () => {
     expect(sent('PATCH /admin/users/17')).toEqual([{ depts: [{ dept_id: 4, title: '联络员', primary: true, sort: 2 }] }])
   })
 
+  it('办公室和每个部门的排序：排序只收数字，清空时排在最后，太大的不提交', async () => {
+    const [own, extra] = [{ dept_id: 33, title: '网络工程师', primary: true, sort: 7 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }]
+    people(user({ depts: [own, extra], office: '三楼 307' }))
+    on('PATCH /admin/users/17', (body) => user(body as object))
+    await open(UsersPage)
+    await click('button', '编辑')
+    const other = '在「综合办公室」的排序'
+    expect([input('例如 三楼 306').value, input('不填排在最后').value]).toEqual(['三楼 307', '7'])
+    await fill('例如 三楼 306', ' 二楼 201 ')
+    await fill(other, '3a0')
+    expect(byText('input', other)).toMatchObject({ value: '30' })
+    await fill(other, '1000001')
+    await click('button', '保存')
+    await shows('排序是 1 到 1000000 的整数')
+    expect(sent('PATCH /admin/users/17')).toEqual([])
+    await fill(other, '1000000')
+    input('不填排在最后').value = ''
+    input('不填排在最后').dispatchEvent(new Event('input', { bubbles: true }))
+    on('PATCH /admin/users/17', () => {
+      throw new ApiError(400, 'invalid_request', '参数不对', { fields: { depts: 'sort_out_of_range', office: 'too_long' } })
+    })
+    await click('button', '保存')
+    expect(sent('PATCH /admin/users/17')).toEqual([{ office: '二楼 201', depts: [{ ...own, sort: 0 }, { ...extra, sort: 1000000 }] }])
+    await shows('办公室最多 64 字')
+    const item = (label: string): string => [...document.querySelectorAll('.el-drawer .el-form-item')].find((i) => i.querySelector('label')?.textContent === label)!.textContent!
+    expect(item('在主部门的排序')).toContain('排序是 1 到 1000000 的整数')
+  })
+
   it('打开时先取最新资料；保存前发现同一项又被改过就不提交，换成最新的', async () => {
     const [own, extra] = [{ dept_id: 33, title: '网络工程师', primary: true, sort: 1 }, { dept_id: 4, title: '联络员', primary: false, sort: 2 }]
     people(user())
@@ -81,7 +109,7 @@ describe('人员与部门页面', () => {
     await fill('例如 运维工程师', '高级工程师')
     on('GET /admin/users/17', () => user({ depts: [own] }))
     await click('button', '保存')
-    await shows('此人的资料刚被别人改过：“所属部门和职务”已换成最新的，你在这一项的修改没有保留；其他修改还在，请核对后再保存')
+    await shows('此人的资料刚被别人改过：“所属部门、职务和排序”已换成最新的，你在这一项的修改没有保留；其他修改还在，请核对后再保存')
     expect(sent('PATCH /admin/users/17')).toEqual([])
     expect([input('例如 运维工程师').value, input('请输入姓名').value]).toEqual(['网络工程师', '张伟伟'])
     await fill('例如 运维工程师', '高级工程师')
@@ -159,5 +187,8 @@ describe('人员与部门页面', () => {
     expect([input('请输入姓名').disabled, input('例如 运维工程师').disabled]).toEqual([true, true])
     const title = [...document.querySelectorAll<HTMLInputElement>('.el-drawer input')].find((i) => i.value === '顾问')!
     expect(title.disabled).toBe(false)
+    const sorts = [...document.querySelectorAll<HTMLInputElement>('.el-drawer input')].filter((i) => i.placeholder === '不填排在最后')
+    expect(sorts.map((i) => i.disabled)).toEqual([true, false])
+    expect(input('例如 三楼 306').disabled).toBe(true)
   })
 })

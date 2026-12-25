@@ -46,12 +46,12 @@ func (e *env) login(t *testing.T, no, password string) string {
 func TestCreateUser(t *testing.T) {
 	e := newEnv(t)
 	req := protocol.AdminUserCreateRequest{DisplayName: " 唐亮 ", EmployeeNo: "IT0041", Phone: "15100009024", Email: "Tang@Example.com",
-		JoinedOn: "2026-12-14", Depts: []protocol.OrgMembership{mem(4, "", false, 7), mem(32, "机房值班员", true, 0)}}
+		JoinedOn: "2026-12-14", Office: " 三楼 306 ", Depts: []protocol.OrgMembership{mem(4, "", false, 7), mem(32, "机房值班员", true, 0)}}
 	var resp protocol.AdminUserCreateResponse
 	want(t, "新建", e.call(t, root, "POST", "/users", req, &resp), "201")
 	u := resp.User
 	if u.DisplayName != "唐亮" || u.Username != "IT0041" || u.EmployeeNo != "IT0041" || u.Email != "tang@example.com" ||
-		u.JoinedOn != "2026-12-14" || u.State != "not_activated" || u.Source != "manual" ||
+		u.JoinedOn != "2026-12-14" || u.Office != "三楼 306" || u.State != "not_activated" || u.Source != "manual" ||
 		fmt.Sprint(u.Depts) != "[{32 机房值班员 true 2} {4  false 7}]" || len(resp.InitialPassword) != 12 {
 		t.Errorf("新建的人 = %+v", resp)
 	}
@@ -82,8 +82,8 @@ func TestCreateUser(t *testing.T) {
 		want string
 	}{
 		{"字段都不对", root, func(r *protocol.AdminUserCreateRequest) {
-			*r = protocol.AdminUserCreateRequest{EmployeeNo: "A 1", Phone: "123", Email: "x", JoinedOn: "2026-02-30"}
-		}, `400 invalid_request {"fields":{"depts":"required","display_name":"required","email":"invalid","employee_no":"invalid","joined_on":"invalid","phone":"invalid"}}`},
+			*r = protocol.AdminUserCreateRequest{EmployeeNo: "A 1", Phone: "123", Email: "x", JoinedOn: "2026-02-30", Office: strings.Repeat("楼", 65)}
+		}, `400 invalid_request {"fields":{"depts":"required","display_name":"required","email":"invalid","employee_no":"invalid","joined_on":"invalid","office":"too_long","phone":"invalid"}}`},
 		{"两个主部门", root, func(r *protocol.AdminUserCreateRequest) {
 			r.Depts = []protocol.OrgMembership{mem(3, "a", true, 0), mem(4, "b", true, 0)}
 		}, `400 invalid_request {"fields":{"depts":"primary_count"}}`},

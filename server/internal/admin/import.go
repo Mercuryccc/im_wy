@@ -29,6 +29,8 @@ const (
 	sheetDepts = "部门"
 	// 以它开头的行是模板里的示例，不导入。
 	examplePrefix = "示例"
+	// 「人员」表的最后一列，后来加的：以前下载的模板没有它，照样能导入。
+	officeColumn = "办公室"
 
 	importFileMax = 10 << 20
 	importTTL     = 30 * time.Minute // 校验结果、初始密码清单的有效期
@@ -36,14 +38,14 @@ const (
 
 // 两个工作表的表头。
 var (
-	userColumns = []string{"姓名", "工号", "手机号", "部门", "职务", "邮箱", "入职日期"}
+	userColumns = []string{"姓名", "工号", "手机号", "部门", "职务", "邮箱", "入职日期", officeColumn}
 	deptColumns = []string{"部门路径", "部门编号"}
 )
 
 func (h *Handler) importTemplate(*gin.Context, *Actor) (int, any, error) {
 	return http.StatusOK, &workbook{"人员导入模板.xlsx", []xlsx.Sheet{
 		{Name: sheetUsers, Dates: []int{6}, Rows: [][]string{userColumns,
-			{examplePrefix + "：张三", "IT0100", "13800000100", "信息技术部/运维组、综合办公室", "运维工程师", "zhangsan@example.com", "2026-12-01"}}},
+			{examplePrefix + "：张三", "IT0100", "13800000100", "信息技术部/运维组、综合办公室", "运维工程师", "zhangsan@example.com", "2026-12-01", "三楼 306"}}},
 		{Name: sheetDepts, Rows: [][]string{deptColumns, {examplePrefix + "：信息技术部/运维组", "D-010201"}}},
 	}}, nil
 }
@@ -200,6 +202,9 @@ func (s *Service) ImportIssues(ctx context.Context, a *Actor, id int64) (*workbo
 			copy(line, r.Cells)
 			if unreadable(r, 1) != "" { // 第 2 列是工号或部门编号，写成读到的数值再上传就通过了
 				line[1] = refillMark
+			}
+			if unreadableOffice(r) != "" {
+				line[officeCol] = refillMark
 			}
 			out = append(out, append(line, strings.Join(msgs, "；"), action))
 			count++
