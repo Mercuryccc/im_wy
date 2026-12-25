@@ -513,11 +513,11 @@
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 接口不变。脱敏：两张 4 位一组的卡号中间隔着四位数的、8 加 8 位的卡号前面有 8 位日期或工号的，不再剩下后面一截；域名是 IP 的邮箱后面跟着“。”和英文时，英文不再并进去；补写一种认不出来的。`ai_providers_down` 的恢复条件写准：没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算 |
 | AI 助手 | http/ai.md、stub.md | `GET /api/v1/ai/tasks/{task_id}` 和 `.../stop` 的响应增加 `space_ids`：在 AI 对话里问文件库时指定的空间，没答成的也有，供重新生成时沿用。`[]` 是没有指定（全部有权限的空间），不出现是不知道或不是在对话里问文件库 |
 | AI 助手 | http/ai.md、stub.md | `PUT /api/v1/admin/ai/routes/{feature}` 的 `selectable_models` 里和首选相同的原来会去掉，现在照样保存、照样返回；列给用户的不变，仍然只列一次。临时把首选换成用户可选的模型，换回来以后还在 |
+| 组织架构 | http/admin.md | 人员对象、新建和修改人员增加可选的 `office`（办公室，最多 64 字）；导入模板的「人员」表最后加一列选填的“办公室”，以前下载的模板没有这一列也能导入 |
 | 即时通讯 | messages.md、http/convs.md、http/org.md | 接口不变。被引用的消息撤回后，引用里的 `summary` 为空，原来只写了没有做到，现在推送、补拉、历史、按 ID 取、`last_msg`、搜索结果都清掉；过了保留期删掉的也一样；写明客户端收到 `recall` 时把本机引用的摘要也清掉。`GET /api/v1/convs/common-groups` 写明 `user_id` 可以传本人，返回本人在的全部群，含从列表移除的；“我的群组”从 `sync.convs` 和它一起取 |
 | AI 助手 | http/ai.md | 接口不变。写明敏感词按原样保存和匹配，管理后台保存前去掉词两头的引号；增加一条待确认 |
 | AI 助手 | http/ai.md | 接口不变。写明 AI 设置立即生效、调低每日上限时今天就起作用，以及同时修改、没有收到结果时管理后台怎么处理 |
 | AI 助手 | http/ai.md | `GET /api/v1/admin/ai/kb/stats` 增加 `available`（服务端有没有接 Elasticsearch）和 `rebuild_status`（最近一次全量重建的结果）；`GET /api/v1/admin/ai/metrics` 的 `providers[]` 增加 `failing`（连续失败以后还没有成功过，`status` 变回 `ok` 时仍为 true）；用量导出的部门写成“信息技术部/运维组” |
 | 即时通讯 | ws.md | 接口不变。`msg_remind`：桌面端和浏览器端照样弹出，响不响改为看本人的提示音开关和免打扰时段，原来写的是桌面端一定响铃 |
 | 即时通讯 | messages.md | 引用增加 `expired`：被引用的消息过了保留期、已经删掉时为 `true`，这时 `summary` 仍为空，客户端显示“原消息已过保留期”，不再显示成“该消息已撤回”。只由服务端填 |
-| 组织架构 | http/admin.md | 人员对象、新建和修改人员增加可选的 `office`（办公室，最多 64 字）；导入模板的「人员」表最后加一列选填的“办公室”，以前下载的模板没有这一列也能导入 |
 | 工作台、客户端版本与下载 | http/workbench.md、http/client.md | 接口不变。真实服务端上工作台的 AI 助手原来固定为不可用，现在和 `GET /api/v1/ai/status` 一致；发布清单里最低版本高于最新版本时 im-server 拒绝启动。各文档的「状态」按现在的实现改过，写明部门群还没有做 |
