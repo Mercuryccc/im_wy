@@ -86,6 +86,7 @@ type Settings interface {
 	AIChange(ctx context.Context) (*settings.Change, error)
 	AIPublic(ctx context.Context, q *db.Queries) (settings.AIPublic, error)
 	AIPublicChange(ctx context.Context) (*settings.Change, error)
+	SwitchAIPublic(ctx context.Context, by int64, v settings.AIPublic) (now settings.AIPublic, changed bool, err error)
 	AIWords(ctx context.Context, q *db.Queries) (settings.AIWords, error)
 	SetAIWords(ctx context.Context, by int64, v settings.AIWords) (old settings.AIWords, err error)
 	AIWordsChange(ctx context.Context) (*settings.Change, error)
@@ -100,6 +101,7 @@ type Service struct {
 	models  *client
 	pool    *pool
 	tasks   tasks
+	outside outside
 	finder  Finder
 	asks    Questions
 }

@@ -171,7 +171,7 @@ func (e *env) publicLogs(t *testing.T) []string {
 // 发往公网的是脱敏以后的，留存的和发出的一样；用户看到的换回了原来的内容。内网模型收到原文，不留存。
 func TestPublicRequest(t *testing.T) {
 	e := newEnv(t)
-	outside := newModel(t, says("请打[手", "机号", "1]，", "抄送[邮箱1]"), starts("半句[手机号1]"), status4(500, ""), hang)
+	outside := newModel(t, says("请打[手", "机号", "1]，", "抄送[邮箱1]", "，见["), starts("半句[手机号1]"), status4(500, ""), hang)
 	inside := newModel(t, says("内"))
 	pub, in := e.vendor(t, outside), e.provider(t, "Platform", "intranet", "big")
 	e.at(t, in, inside, "")
@@ -191,14 +191,14 @@ func TestPublicRequest(t *testing.T) {
 	}
 	const masked = "说明|打 [手机号1]，写信到 [邮箱1]|好|再打 [手机号1]|"
 
-	if got := run(t.Context()); got != "chat 请打 "+phone+"， 抄送a@example.com <nil>" {
+	if got := run(t.Context()); got != "chat 请打 "+phone+"， 抄送a@example.com ，见 [ <nil>" {
 		t.Errorf("看到的 = %q", got)
 	}
 	r := <-outside.got
 	if got := r.Messages[0].Content + r.Messages[1].Content + r.Messages[3].Content; got != "说明"+maskNote+"打 [手机号1]，写信到 [邮箱1]再打 [手机号1]" {
 		t.Errorf("发出的 = %q", got)
 	}
-	if got := e.publicLogs(t); !slices.Equal(got, []string{"21 chat ok 30+12：" + masked + " → 请打[手机号1]，抄送[邮箱1]"}) {
+	if got := e.publicLogs(t); !slices.Equal(got, []string{"21 chat ok 30+12：" + masked + " → 请打[手机号1]，抄送[邮箱1]，见["}) {
 		t.Errorf("留存 = %q", got)
 	}
 	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:chat 30+12 ok", pub)}) { // 只有一行
@@ -257,5 +257,130 @@ func TestPublicTest(t *testing.T) {
 	e.api(t, "POST", fmt.Sprintf("/providers/%d/test", pub), "", 200, &v)
 	if got := e.publicLogs(t); !v.OK || !slices.Equal(got, []string{"9 test ok 2+2：你好| → 你好"}) {
 		t.Errorf("测试 = %+v，留存 = %q", v, got)
+	}
+}
+
+// 没有找到片段时不调用模型，标的也是本来会用的：问题命中敏感词时是内网的。
+func TestSensitiveNoPassages(t *testing.T) {
+	e := newKBEnv(t)
+	pub := e.vendor(t, newModel(t, says("外")))
+	e.setRoute(t, "kb", ref{pub, "chat"}.id(), ref{e.first, "big"}.id(), `,"public_scope":"all"`)
+	e.setPublic(t, true)
+	e.words(t, `"代号"`)
+	e.find.found = nil
+	for question, want := range map[string]string{"代号是什么": "big", "油费": "chat"} {
+		v := e.post(t, `{"file_id":11,"question":"`+question+`"}`, 200)
+		e.frames.until(t, "done")
+		e.idle(t)
+		var k protocol.AITask
+		if e.call(t, li, "GET", "/api/v1/ai/tasks/"+v.TaskID, "", 200, &k); k.Text != kbNone || k.AI == nil || k.AI.Model.Name != want {
+			t.Errorf("%s = %q %+v", question, k.Text, k.AI)
+		}
+	}
+}
+
+func TestPublicSwitch(t *testing.T) {
+	e := newEnv(t)
+	change := func(path, body string) string {
+		t.Helper()
+		var v protocol.AIPublicSwitch
+		if e.api(t, "POST", "/public/"+path, body, 200, &v); v.ChangedBy == nil || v.ChangedAt == nil {
+			t.Fatalf("没有写是谁改的：%+v", v)
+		}
+		return fmt.Sprintf("%t %s %d", v.Enabled, v.ApprovalNo, v.ChangedBy.ID)
+	}
+	for body, want := range map[string]string{
+		`{}`: `ai_public_confirm_required {"missing":["approval_no","acknowledged"]}`,
+		`{"approval_no":"1 号","acknowledged":false}`:                            `ai_public_confirm_required {"missing":["acknowledged"]}`,
+		`{"approval_no":" ","acknowledged":true}`:                               `ai_public_confirm_required {"missing":["approval_no"]}`,
+		`{"approval_no":"` + strings.Repeat("长", 65) + `","acknowledged":true}`: `invalid_request {"fields":{"approval_no":"too_long"}}`,
+	} {
+		e.api(t, "POST", "/public/enable", body, want, nil)
+	}
+	if got := change("enable", `{"approval_no":" 1 号 ","acknowledged":true}`); got != fmt.Sprintf("true 1 号 %d", boss) {
+		t.Errorf("开启 = %q", got)
+	}
+	if got := change("enable", `{"approval_no":"2 号","acknowledged":true}`); got != fmt.Sprintf("true 1 号 %d", boss) {
+		t.Errorf("再开一次 = %q", got)
+	}
+	for range 2 {
+		if got := change("disable", ""); got != fmt.Sprintf("false 1 号 %d", boss) {
+			t.Errorf("关闭 = %q", got)
+		}
+	}
+	change("enable", `{"approval_no":"2 号","acknowledged":true}`)
+	want := []string{`ai.public.enable settings:ai_public {"approval_no":"1 号"}`, `ai.public.disable settings:ai_public {"approval_no":"1 号"}`, `ai.public.enable settings:ai_public {"approval_no":"2 号"}`}
+	if got := e.logs(); !slices.Equal(got, want) {
+		t.Errorf("操作日志 = %q", got)
+	}
+	var v protocol.AISettings
+	if e.api(t, "GET", "/settings", "", 200, &v); !v.Public.Enabled || v.Public.ApprovalNo != "2 号" {
+		t.Errorf("设置里的总开关 = %+v", v.Public)
+	}
+}
+
+// 关闭以后进行中的断开、已经生成的留着；排队的、正要发出的改用内网模型，不再发往公网。
+func TestPublicCut(t *testing.T) {
+	e := newEnv(t)
+	outside, inside := newModel(t, starts("半句"), hang), newModel(t, says("内"))
+	pub, in := e.vendor(t, outside), e.provider(t, "Platform", "intranet", "big")
+	e.exec(t, "UPDATE ai_providers SET max_concurrency = 1 WHERE id = ?", pub)
+	e.at(t, in, inside, "")
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), ref{in, "big"}.id(), `,"public_scope":"all"`)
+	enable := func() {
+		e.api(t, "POST", "/public/enable", `{"approval_no":"1 号","acknowledged":true}`, 200, nil)
+	}
+	enable()
+	disable := func() { e.api(t, "POST", "/public/disable", "", 200, nil) }
+
+	written, waiting, results := make(chan bool), make(chan bool), make(chan string, 2)
+	go func() {
+		results <- e.run(t.Context(), "", func(event string) {
+			if event == "半句" {
+				written <- true
+			}
+		})
+	}()
+	<-written
+	go func() {
+		results <- e.run(t.Context(), "", func(event string) {
+			if event == "排1" {
+				waiting <- true
+			}
+		})
+	}()
+	<-waiting
+	disable()
+	got := []string{<-results, <-results}
+	slices.Sort(got)
+	if want := []string{"排1 用big(备) 内 完", "用chat 半句 ai_unavailable 公网大模型已关闭，生成中断。"}; !slices.Equal(got, want) || len(outside.got) != 1 {
+		t.Errorf("进行中和排队的 = %q，发往公网 %d 次", got, len(outside.got))
+	}
+	if got := e.publicLogs(t); len(got) != 1 || !strings.HasPrefix(got[0], "21 chat error ") || !strings.HasSuffix(got[0], " → 半句") {
+		t.Errorf("留存 = %q", got)
+	}
+
+	// 选好了模型、正在拼内容的时候关闭。
+	enable()
+	<-outside.got
+	<-inside.got
+	text := ""
+	err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Prompt: func(context.Context, bool) ([]Message, error) {
+		disable()
+		return []Message{{"user", "问题"}}, nil
+	}}, Sink{Start: func(m protocol.AIModelUsed) { text += m.Name + " " }, Text: func(s string) { text += s }})
+	if err != nil || text != "chat big 内" || len(outside.got) != 0 || len(e.publicLogs(t)) != 0 {
+		t.Errorf("正要发出时 = %q，%v，发往公网 %d 次", text, err, len(outside.got))
+	}
+
+	// 正在测试连接的也断开。
+	enable()
+	go func() {
+		<-outside.got
+		disable()
+	}()
+	var v protocol.AIProviderTestResponse
+	if e.api(t, "POST", fmt.Sprintf("/providers/%d/test", pub), "", 200, &v); v.OK || v.Err == nil || v.Err.Msg != "公网大模型已关闭，生成中断。" {
+		t.Errorf("测试连接 = %+v %+v", v, v.Err)
 	}
 }

@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -428,8 +429,9 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 	if err != nil {
 		return nil, err
 	}
+	off := fail(http.StatusConflict, protocol.CodeAIPublicDisabled, "公网大模型总开关关闭，不能测试公网提供方", nil)
 	if p.Kind == protocol.AIProviderPublic && !pub.Enabled {
-		return nil, fail(http.StatusConflict, protocol.CodeAIPublicDisabled, "公网大模型总开关关闭，不能测试公网提供方", nil)
+		return nil, off
 	}
 	st, err := s.Settings.AISettings(ctx, s.q)
 	if err != nil {
@@ -449,7 +451,9 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 			resp.OK = true
 			cancel()
 		})
-		if to.public && row.id == 0 { // 没有发出去
+		if errors.Is(err, errPublicOff) {
+			return nil, off
+		} else if to.public && row.id == 0 { // 没有发出去
 			return nil, err
 		}
 	}
@@ -465,8 +469,12 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 	case ctx.Err() != nil:
 		row.status, detail["error"] = usageStopped, "测试中断"
 	default:
-		resp.Err = &protocol.Error{Code: protocol.CodeUnavailable, Msg: err.Error()}
-		detail["error"] = err.Error()
+		msg := err.Error()
+		if e := asError(err); e != nil { // 测试的时候关闭了公网
+			msg = e.Body.Msg
+		}
+		resp.Err = &protocol.Error{Code: protocol.CodeUnavailable, Msg: msg}
+		detail["error"] = msg
 	}
 	s.record(ctx, row)
 	s.recordProvider(ctx, who, "ai.provider.test", "测试", id, p.Name, detail)

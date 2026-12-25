@@ -125,6 +125,8 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		started, err := s.generate(ctx, c, x, call, out)
 		var e *callError
 		switch {
+		case errors.Is(err, errPublicOff): // 还没有发出去，重新选
+			continue
 		case !errors.As(err, &e):
 			return err
 		case e == errTooLong: //nolint:errorlint // 就是上面这一个

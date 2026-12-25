@@ -136,6 +136,20 @@ func (s *Service) AIPublic(ctx context.Context, q *db.Queries) (AIPublic, error)
 	return get(ctx, q.GetSetting, groupAIPublic, AIPublic{})
 }
 
+// SwitchAIPublic 开启或关闭公网大模型，返回现在的状态和有没有变：已经是这样时什么也不改。关闭时留着原来的批准文号。
+func (s *Service) SwitchAIPublic(ctx context.Context, by int64, v AIPublic) (now AIPublic, changed bool, err error) {
+	_, err = update(ctx, s, groupAIPublic, by, AIPublic{}, func(old AIPublic) (AIPublic, bool) {
+		if now = old; old.Enabled == v.Enabled {
+			return old, false
+		}
+		if now.Enabled, changed = v.Enabled, true; v.Enabled {
+			now.ApprovalNo = v.ApprovalNo
+		}
+		return now, true
+	})
+	return now, changed, err
+}
+
 // AIWords 是管理员补充的公网敏感词。
 type AIWords struct {
 	Custom []string `json:"custom"`
@@ -257,10 +271,11 @@ func get[T any](ctx context.Context, read func(context.Context, string) (json.Ra
 }
 
 func set[T any](ctx context.Context, s *Service, name string, by int64, def, v T) (old T, err error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return old, err
-	}
+	return update(ctx, s, name, by, def, func(T) (T, bool) { return v, true })
+}
+
+// update 锁住一组设置，按原来的值算出新的；next 返回 false 时不改。
+func update[T any](ctx context.Context, s *Service, name string, by int64, def T, next func(old T) (T, bool)) (old T, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return old, fmt.Errorf("开始事务：%w", err)
@@ -268,6 +283,14 @@ func set[T any](ctx context.Context, s *Service, name string, by int64, def, v T
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 	if old, err = get(ctx, q.LockSetting, name, def); err != nil {
+		return old, err
+	}
+	v, ok := next(old)
+	if !ok {
+		return old, nil
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
 		return old, err
 	}
 	if err := q.PutSetting(ctx, db.PutSettingParams{Name: name, Value: raw, UpdatedBy: by, UpdatedAt: s.now().UTC().Truncate(time.Millisecond)}); err != nil {
