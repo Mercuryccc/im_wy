@@ -72,6 +72,27 @@ WHERE e.trash_id IS NULL AND (sqlc.arg(status) = '' OR j.status = sqlc.arg(statu
 ORDER BY j.updated_at DESC, j.entry_id DESC
 LIMIT ?;
 
+-- name: FailedIndexJobs :many
+SELECT j.entry_id, j.file_id FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE j.status = 'failed' AND e.trash_id IS NULL
+ORDER BY j.entry_id;
+
+-- name: RetryBlobTexts :exec
+-- 重试以前把没转成、没抽出来的退回到还没安排过；知识库任务看到时会补排。
+UPDATE blobs b
+JOIN files f ON f.blob_id = b.id
+JOIN ai_index_jobs j ON j.file_id = f.id
+SET b.text_status = 'none', b.preview_status = IF(b.preview_status = 'failed', NULL, b.preview_status)
+WHERE j.entry_id IN (sqlc.slice(ids)) AND j.status = 'failed' AND (b.text_status = 'failed' OR b.text_status = 'none' AND b.preview_status = 'failed');
+
+-- name: RetryIndexJobs :execrows
+UPDATE ai_index_jobs SET status = 'pending', error = '', queued_at = sqlc.arg(now), updated_at = sqlc.arg(now)
+WHERE entry_id IN (sqlc.slice(ids)) AND status = 'failed';
+
+-- name: KBFileCount :one
+SELECT COUNT(*) FROM space_entries WHERE is_dir = FALSE AND trash_id IS NULL;
+
 -- name: LastKBRebuild :one
 -- 最近一次重建知识库；imctl search reindex 也重建它。
 SELECT status, started_at FROM job_runs WHERE kind IN ('ai_kb_rebuild', 'search_reindex') ORDER BY id DESC LIMIT 1;

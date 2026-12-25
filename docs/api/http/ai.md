@@ -1092,15 +1092,17 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 
 #### POST /api/v1/admin/ai/kb/jobs/retry
 
-重试失败的文件（原型“重试失败的文件”）。请求（`AIKBRetryRequest`）：`file_ids` 指定文件，不填表示全部失败的文件；不是 `failed` 的文件忽略。
+重试失败的文件（原型“重试失败的文件”）。请求（`AIKBRetryRequest`）：`file_ids` 指定文件，不填（或没有请求体）表示全部失败的文件；不是 `failed` 的文件忽略。没转成 PDF、没抽出文字的从那一步重来，写入索引出错的直接重写。
 
 响应 200：`{"queued": 3}`，重新加入索引队列的文件数。
 
 #### POST /api/v1/admin/ai/kb/rebuild
 
-全量重建知识库索引：建新索引、全部文件重新入队，完成后切换，期间旧索引照常提供检索（与 `imctl search reindex` 同一流程）。无请求体。
+全量重建知识库索引：建新索引、重新写入全部文件，完成后切换，期间旧索引照常提供检索（与 `imctl search reindex` 同一流程，只是不动别的索引）。无请求体。由 im-worker 作为定时任务 `ai_kb_rebuild` 执行，进度和结果在后台的任务运行记录里。
 
-响应 200：`{"queued": 2531}`。正在重建时返回 409 `conflict`。
+响应 200：`{"queued": 2531}`，要处理的文件数。正在重建时（含正在执行或等着执行的 `imctl search reindex`）返回 409 `conflict`。
+
+重试和重建在服务端没有接 Elasticsearch 时返回 503 `unavailable`。
 
 ### 模型服务指标
 

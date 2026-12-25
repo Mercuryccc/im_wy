@@ -7592,6 +7592,10 @@ export const MonitorJobSearchReindex = "search_reindex"; // 搜索索引重建�
  */
 export const MonitorJobAuditVerify = "audit_verify"; // 操作日志哈希链校验与每日锚定
 /**
+ * 本模块负责的定时任务类型（MonitorJobRun.Kind）；其他模块的定时任务各自登记，见 monitor.md。
+ */
+export const MonitorJobAIKBRebuild = "ai_kb_rebuild"; // AI 知识库全量重建，后台手动发起
+/**
  * 任务的触发方式（MonitorJobRun.Trigger）。
  */
 export const MonitorTriggerSchedule = "schedule"; // 定时

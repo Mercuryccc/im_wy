@@ -56,6 +56,19 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 	return res, nil
 }
 
+// rebuildKB 是定时任务 ai_kb_rebuild：不定时，由后台发起，只重建知识库。
+func (s *Indexer) rebuildKB(ctx context.Context, r *task.JobRun) (task.Result, error) {
+	b, indexed, failed, err := s.rebuild(ctx, kb, &progress{set: func(int) {}})
+	if err != nil {
+		return task.Result{}, err
+	}
+	res := task.Result{Summary: fmt.Sprintf("重建了 %d 个文件", indexed), Partial: failed > 0, Stats: map[string]any{"new_index": b.pattern(), "docs_indexed": indexed}}
+	if failed > 0 {
+		res.Summary += fmt.Sprintf("，另有 %d 个没写进去，原因见 im-worker 的日志", failed)
+	}
+	return res, nil
+}
+
 // progress 按读过的消息条数算进度；文件、公告比消息少得多，不单独算。
 type progress struct {
 	set         func(pct int)

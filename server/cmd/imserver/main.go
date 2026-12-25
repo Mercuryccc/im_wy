@@ -331,7 +331,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		monitorH := monitor.NewHandler(monitorSvc,
 			adminH.SysadminOnly(), func(c *gin.Context) int64 { return auth.CurrentPrincipal(c).UserID })
-		kbH := &search.KBAdmin{DB: db, Names: spaceSvc.Names, Sysadmin: adminH.SysadminOnly()}
+		kbH := &search.KBAdmin{DB: db, Registry: reg, Names: spaceSvc.Names, Auditor: auditLog, Sysadmin: adminH.SysadminOnly(), User: auth.CurrentPrincipal}
 		modules = append(modules, kbH.Register, ready.Register, adminH.Register, monitorH.Register, auditH.Register, authH.Register, orgH.Register, clientH.Register, gw.Register, imH.Register,
 			fileH.Register, searchH.Register, spaceH.Register, noticeH.Register, caH.Register, workbenchH.Register, openH.Register, ssoH.Register, aiH.Register)
 	}

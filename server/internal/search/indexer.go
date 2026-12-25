@@ -78,6 +78,7 @@ func (s *Indexer) RegisterTasks(reg *task.Registry) {
 	reg.HandleBatch(task.QueueConfig{Name: QueueKB, Label: "AI 知识库索引", Batch: kbBatch}, s.handleKB, KindKB)
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReconcile, Label: "搜索索引对账", At: reconcileAt, Run: s.reconcile})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobSearchReindex, Label: "搜索索引重建", Run: s.reindex})
+	reg.AddJob(task.Job{Kind: protocol.MonitorJobAIKBRebuild, Label: "AI 知识库重建", Run: s.rebuildKB})
 }
 
 // batch 是一批任务和它们要写的文档；owner[i] 是 docs[i] 属于第几个任务。
