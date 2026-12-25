@@ -904,7 +904,7 @@ type AIKBJobQuery struct {
 type AIKBJob struct {
 	// FileID 是文件 ID。
 	FileID int64 `json:"file_id"`
-	// FileName 是文件名。
+	// FileName 是文件名；个人空间、群空间里的文件为空，系统管理员看不到。
 	FileName string `json:"file_name"`
 	// Space 是所在空间。
 	Space AISpaceRef `json:"space"`

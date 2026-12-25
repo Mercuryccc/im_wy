@@ -5,12 +5,15 @@
  */
 import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
+import AiSources from './AiSources.vue'
+import type { AISource } from '@im/protocol'
 import type { AiVM } from './rows'
 
 defineProps<{
   vm: AiVM
   /** AI 助手页：底部放“复制”“转发”；聊天里在消息菜单里。 */
   actions?: boolean
+  sourceNo?: number
 }>()
 const emit = defineEmits<{
   open: [e: MouseEvent, href: string]
@@ -18,6 +21,7 @@ const emit = defineEmits<{
   copy: []
   forward: []
   regenerate: []
+  source: [source: AISource]
   stop: []
 }>()
 </script>
@@ -41,7 +45,15 @@ const emit = defineEmits<{
       v-if="vm.text"
       :class="{ live: vm.live === 'streaming' }"
       :text="vm.text"
+      :cites="vm.sources?.map((s) => s.no)"
       @open="(e, href) => emit('open', e, href)"
+      @cite="(no) => emit('source', vm.sources!.find((s) => s.no === no)!)"
+    />
+    <AiSources
+      v-if="vm.sources"
+      :sources="vm.sources"
+      :current="sourceNo"
+      @open="emit('source', $event)"
     />
     <p
       v-if="vm.problem"
@@ -85,7 +97,10 @@ const emit = defineEmits<{
           />停止生成
         </button>
       </template>
-      <template v-else>
+      <span
+        v-else
+        class="ops"
+      >
         <template v-if="actions && !vm.live">
           <button
             type="button"
@@ -119,7 +134,7 @@ const emit = defineEmits<{
             :size="14"
           />重新生成
         </button>
-      </template>
+      </span>
     </div>
   </section>
 </template>
@@ -198,6 +213,11 @@ const emit = defineEmits<{
   font-size: 12px;
   line-height: 18px;
   color: var(--ink3);
+}
+.ops {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
 }
 .aib .btn-g {
   border-color: transparent;

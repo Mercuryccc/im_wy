@@ -12,7 +12,8 @@ import { revealFile } from '../desktop/download'
 import SaveDialog from '../files/SaveDialog.vue'
 import { openLink } from '../files/links'
 import { downloadFile, isDownloaded, savedPathOf } from '../im/transfers'
-import { openPreview, target as previewing } from '../preview/state'
+import { openPreview, openSource, target as previewing } from '../preview/state'
+import AiSources from './AiSources.vue'
 import AppCard from './AppCard.vue'
 import FileCard from './FileCard.vue'
 import ImageCard from './ImageCard.vue'
@@ -147,7 +148,9 @@ onBeforeUnmount(() => {
               v-else-if="e.app?.kind === 'markdown'"
               class="tx"
               :text="e.app.text"
+              :cites="e.sources?.map((s) => s.no)"
               @open="openLink"
+              @cite="(no) => openSource(e.sources!.find((s) => s.no === no)!)"
             />
             <AppCard
               v-else-if="e.app"
@@ -182,6 +185,11 @@ onBeforeUnmount(() => {
             >
               {{ e.summary }}
             </p>
+            <AiSources
+              v-if="e.sources"
+              :sources="e.sources"
+              @open="openSource"
+            />
             <span
               v-if="e.ai"
               class="help"
