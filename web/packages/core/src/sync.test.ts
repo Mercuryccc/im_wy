@@ -1025,6 +1025,25 @@ describe('撤回', () => {
     expect(after?.recalled?.by).toBe(9)
   })
 
+  it.each([[true], [false]])('引用它的回复也去掉摘要，会话的最后一条一起；原消息在本机：%s；引用别的不动', async (here) => {
+    const { engine, fake } = await startOpened()
+    const max = (await engine.store.getLocalMaxSeq(1024))!
+    const reply = (n: number, id: string) => msg({ conv_id: 1024, seq: max + n, id: `r${n}`, content: { text: '收到', quote: { msg_id: id, seq: 1, sender_id: 21, summary: '测试库密码' } } as never })
+    if (here) await engine.store.putMessage(msg({ conv_id: 1024, seq: 1, id: 'old', content: { text: '测试库密码' }, created_at: '2020-01-01T00:00:00.000Z' }))
+    const push = (m: StoredMessage) => fake.push({ t: 'msg.push', d: m as unknown as Record<string, unknown> })
+    push(reply(1, 'other'))
+    push(reply(2, 'old'))
+    push(msg({ conv_id: 1024, seq: max + 3, id: 'rc', hlc: '1', kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', actor_id: 21, msg_id: 'old' } }))
+    await vi.waitFor(async () => expect(await engine.store.getMessage(1024, 'rc')).toBeDefined())
+    await engine.store.pruneMessagesBefore?.('2021-01-01T00:00:00.000Z')
+    // 撤回之前取的一页晚到，也不写回去
+    await engine.putHistory([{ ...reply(2, 'old'), id: 'late', seq: 2 }])
+    const quote = (m: StoredMessage | undefined) => (m?.content as { quote: unknown }).quote
+    const gone = { msg_id: 'old', seq: 1, sender_id: 21, summary: '' }
+    expect([quote(await engine.store.getMessage(1024, 'r2')), quote(await engine.store.getMessage(1024, 'late')), quote((await engine.getConversation(1024))?.last_msg as StoredMessage)]).toEqual([gone, gone, gone])
+    expect(quote(await engine.store.getMessage(1024, 'r1'))).toMatchObject({ summary: '测试库密码' })
+  })
+
   it('收到群管理员撤回别人的 recall 事件：原消息标记为撤回，撤回人是 actor_id', async () => {
     const { engine, fake } = await startOpened()
     const targetId = `0193f2c4-0400-7000-8000-${String(354).padStart(12, '0')}`
@@ -1096,6 +1115,56 @@ describe('未读的消息被撤回，未读数跟着减', () => {
     expect([await some.push(recall(3, 'x1')), some.gets]).toEqual([1, [7]])
     const none = await chat({}, false)
     expect([await none.push(recall(3, 'x1')), none.gets]).toEqual([0, []])
+  })
+})
+
+describe('没拉过消息的会话：未读的被撤回', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 5))
+  /** 浏览器端不预先拉消息。服务端按真实规则应答：补拉给序号更大的，撤回了的只有标记没有内容，未读只算没撤回的。 */
+  async function browser(messages: number, read = 0) {
+    const all: StoredMessage[] = []
+    const gets: number[] = []
+    const add = (over: Partial<StoredMessage> = {}) => (all.push(msg({ conv_id: 7, seq: all.length + 1, id: `m${all.length + 1}`, ...over })), all.at(-1)!)
+    const recall = (id: string) => {
+      const at = all.findIndex((x) => x.id === id)
+      all[at] = { ...all[at]!, content: undefined, recalled: { by_kind: 'user', by: 17, at: '' } }
+      return add({ kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', actor_kind: 'user', actor_id: 17, msg_id: id, msg_sender_id: 17 } })
+    }
+    const unread = () => all.filter((x) => x.seq! > read && x.kind !== 'system' && !x.recalled).length
+    const object = () => conv({ id: 7, type: 'direct', max_seq: all.length, read_seq: read, unread: unread(), last_msg: all.at(-1) })
+    for (let i = 0; i < messages; i++) add()
+    const e = makeEngine((t, d) => (t === 'sync.convs' ? { items: [object()] } : t === 'sync.msgs' ? { items: all.filter((x) => x.seq! > (d!.after_seq as number)).slice(0, 200), has_more: false } : {}), {
+      fetchConversation: async (id) => (gets.push(id), object()),
+    })
+    e.fake.setOnline()
+    e.engine.start()
+    await e.engine.reconcile()
+    /** 推一条，返回本机和服务端的未读数。 */
+    const push = async (x: StoredMessage) => {
+      e.fake.push({ t: 'msg.push', d: x as unknown as Record<string, unknown> })
+      await settle()
+      return [(await e.engine.getConversation(7))?.unread, unread()]
+    }
+    return { add, recall, push, gets, engine: e.engine }
+  }
+
+  it('没点开过，服务端给的未读里的一条被撤回：减 1，不用重取会话', async () => {
+    const { recall, push, gets } = await browser(2)
+    expect([await push(recall('m2')), gets]).toEqual([[1, 1], []])
+  })
+
+  it('断线期间来的一条，重连后被撤回：减成 0，再来一条是 1', async () => {
+    const { add, recall, push, engine } = await browser(1, 1)
+    add()
+    await engine.reconcile()
+    expect([await push(recall('m2')), await push(add())]).toEqual([[0, 0], [1, 1]])
+  })
+
+  it('来了又撤回的两条推送都丢了，由后一条补拉带回来：没有加过，也不减', async () => {
+    const { add, recall, push } = await browser(1)
+    add()
+    recall('m2')
+    expect(await push(add())).toEqual([2, 2])
   })
 })
 
