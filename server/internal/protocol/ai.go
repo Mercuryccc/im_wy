@@ -877,6 +877,8 @@ type AISpaceRef struct {
 
 // AIKBStats 是 GET /api/v1/admin/ai/kb/stats 的响应：知识库索引的整体状态。
 type AIKBStats struct {
+	// Available 为 false 表示服务端没有接 Elasticsearch，知识库不可用；这时其他字段是以前留下的，没有意义。
+	Available bool `json:"available"`
 	// Done 是已入库的文件数。
 	Done int64 `json:"done"`
 	// Pending 是排队和解析中的文件数（积压）。
@@ -893,6 +895,8 @@ type AIKBStats struct {
 	Rebuilding bool `json:"rebuilding"`
 	// RebuildStartedAt 是正在进行或最近一次全量重建的开始时间；从没重建过为 null。
 	RebuildStartedAt *time.Time `json:"rebuild_started_at"`
+	// RebuildStatus 是这次重建的状态：running、succeeded、partial、failed；从没重建过时不返回。
+	RebuildStatus string `json:"rebuild_status,omitempty"`
 }
 
 // AIKBJobQuery 是 GET /api/v1/admin/ai/kb/jobs 的查询参数。
@@ -981,6 +985,8 @@ type AIProviderMetrics struct {
 	Kind string `json:"kind"`
 	// Status 是状态：ok、down、disabled、not_configured、public_off。
 	Status string `json:"status"`
+	// Failing 为 true 表示连续失败以后还没有成功过；暂停调用一分钟后 Status 会变回 ok，这时它仍为 true。
+	Failing bool `json:"failing"`
 	// InFlight 是进行中的请求数。
 	InFlight int `json:"in_flight"`
 	// MaxConcurrency 是并发上限。

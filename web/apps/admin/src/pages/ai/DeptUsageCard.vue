@@ -8,13 +8,13 @@ import { usePolling } from '../../usePolling'
 import FootNote from '../open/FootNote.vue'
 import { num } from '../overview/kpis'
 import BarList from './BarList.vue'
-import { beijingDay, deptBars, hitsOf, rangeOf, wan } from './usage'
+import { beijingDay, deptBars, hitsOf, rangeOf, wan, type DeptName } from './usage'
 
-const props = defineProps<{ month: string; name: string }>()
+const props = defineProps<{ month: string; name: string; deptName: DeptName }>()
 
 const VIEWS = [{ key: 'chart', label: '图表', icon: 'bars' }, { key: 'table', label: '表格', icon: 'grid' }] as const
 const COLUMNS: ColumnDef[] = [
-  { prop: 'dept', label: '部门', minWidth: 104 },
+  { prop: 'dept', label: '部门', minWidth: 144 },
   { prop: 'tokens', label: '万 token', minWidth: 88, align: 'right' },
   { prop: 'requests', label: '请求次数', minWidth: 88, align: 'right' },
   { prop: 'users', label: '人数', minWidth: 72, align: 'right' },
@@ -22,7 +22,7 @@ const COLUMNS: ColumnDef[] = [
 ]
 const view = ref<'chart' | 'table'>('chart')
 const { data, failed, load } = usePolling((signal) => listUsage(rangeOf(props.month, beijingDay()), 'dept', signal), 5 * 60_000)
-const rows = computed(() => (data.value ?? []).map((r) => ({ id: r.dept!.id, dept: r.dept!.name, tokens: wan(r.tokens), requests: num(r.requests), users: num(r.users ?? 0), hits: num(r.quota_hits) })))
+const rows = computed(() => (data.value ?? []).map((r) => ({ id: r.dept!.id, dept: props.deptName(r.dept!), tokens: wan(r.tokens), requests: num(r.requests), users: num(r.users ?? 0), hits: num(r.quota_hits) })))
 const hits = computed(() => hitsOf(data.value ?? []))
 </script>
 
@@ -52,7 +52,7 @@ const hits = computed(() => hitsOf(data.value ?? []))
     </p>
     <BarList
       v-else-if="view === 'chart'"
-      :rows="deptBars(data)"
+      :rows="deptBars(data, deptName)"
       :room="72"
     />
     <div
@@ -71,7 +71,7 @@ const hits = computed(() => hitsOf(data.value ?? []))
       v-if="data"
       #foot
     >
-      <FootNote>{{ hits ? `${name}有 ${num(hits)} 人次用到每日上限，用完后当天不能再用 AI。` : `${name}没有人用到每日上限。` }}</FootNote>
+      <FootNote>按使用人现在的主部门算，不含下级部门。{{ hits ? `${name}有 ${num(hits)} 人次用到每日上限，用完后当天不能再用 AI。` : `${name}没有人用到每日上限。` }}</FootNote>
     </template>
   </AdminCard>
 </template>

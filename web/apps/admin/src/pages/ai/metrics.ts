@@ -9,10 +9,14 @@ import { percent } from './usage'
 export const seconds = (ms: number): string => (ms ? String(Math.max(0.1, Number((ms / 1000).toFixed(1)))) : '—')
 export const failRate = (rate: number): string => percent(rate, 1)
 
+/** 连续失败以后暂停一分钟，状态就变回 ok；试成功以前不能算正常，告警也还没有恢复。 */
+export const stuck = (p: AIProviderMetrics): boolean => p.status === 'ok' && p.failing
 /** 几个提供方合起来的状态：有一个不可用就算异常；停用的、公网没开的不算。 */
 export function overall({ providers }: AIMetrics): State {
   const down = providers.filter((p) => p.status === 'down').length
   if (down) return { kind: 'bad', text: `${down} 个不可用` }
+  const trying = providers.filter(stuck).length
+  if (trying) return { kind: 'warn', text: `${trying} 个还没有恢复` }
   if (providers.some((p) => p.status === 'ok')) return { kind: 'ok', text: '正常' }
   return { kind: 'neutral', text: providers.length ? '没有启用的' : '没有配置' }
 }

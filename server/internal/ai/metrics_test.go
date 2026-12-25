@@ -75,10 +75,25 @@ func TestMetrics(t *testing.T) {
 	if got, want := fmt.Sprintf("%d %d %d %.4f %d %t %d", v.QueueLen, v.InFlight, v.TTFTP95MS, v.FailRate, v.KBBacklog, v.PublicEnabled, v.PublicRequestsToday), "3 2 2000 0.1852 3 false 3"; got != want {
 		t.Errorf("合计 = %s，应为 %s", got, want)
 	}
-	if got, want := fmt.Sprintf("%+v", v.Providers), fmt.Sprintf("[{ID:%d Name:Platform Kind:intranet Status:ok InFlight:2 MaxConcurrency:2 QueueLen:3 TTFTP95MS:1900 FailRate:0.16 Requests:25} "+
-		"{ID:%d Name:Vendor Kind:public Status:public_off InFlight:0 MaxConcurrency:2 QueueLen:0 TTFTP95MS:9000 FailRate:1 Requests:1}]", in, pub); got != want {
+	if got, want := fmt.Sprintf("%+v", v.Providers), fmt.Sprintf("[{ID:%d Name:Platform Kind:intranet Status:ok Failing:false InFlight:2 MaxConcurrency:2 QueueLen:3 TTFTP95MS:1900 FailRate:0.16 Requests:25} "+
+		"{ID:%d Name:Vendor Kind:public Status:public_off Failing:false InFlight:0 MaxConcurrency:2 QueueLen:0 TTFTP95MS:9000 FailRate:1 Requests:1}]", in, pub); got != want {
 		t.Errorf("各提供方 = %s\n应为 %s", got, want)
 	}
+	state := func(what, want string) {
+		t.Helper()
+		e.api(t, "GET", "/metrics", "", 200, &v)
+		if got := fmt.Sprint(v.Providers[0].Status, " ", v.Providers[0].Failing); got != want {
+			t.Errorf("%s = %s，应为 %s", what, got, want)
+		}
+	}
+	for range downAfter {
+		e.svc.pool.report(in, faulty("返回 500"))
+	}
+	state("连续失败", "down true")
+	e.now = t0.Add(downFor + time.Second)
+	state("到了再试的时候，还没有成功过", "ok true")
+	e.svc.pool.report(in, nil)
+	state("试成功了", "ok false")
 	e.call(t, li, "GET", "/api/v1/admin/ai/metrics", "", 403, nil)
 }
 

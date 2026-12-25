@@ -72,7 +72,7 @@ func (k *KBAdmin) stats(ctx context.Context) (*protocol.AIKBStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &protocol.AIKBStats{}
+	out := &protocol.AIKBStats{Available: k.ready() == nil}
 	for _, r := range rows {
 		switch r.Status {
 		case protocol.AIKBDone:
@@ -89,7 +89,7 @@ func (k *KBAdmin) stats(ctx context.Context) (*protocol.AIKBStats, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
-	out.Rebuilding, out.RebuildStartedAt = last.Status == protocol.MonitorRunRunning, &last.StartedAt
+	out.Rebuilding, out.RebuildStartedAt, out.RebuildStatus = last.Status == protocol.MonitorRunRunning, &last.StartedAt, last.Status
 	return out, err
 }
 
