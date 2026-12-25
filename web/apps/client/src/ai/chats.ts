@@ -108,8 +108,8 @@ export async function ask(text: string): Promise<boolean> {
   const [epoch, was, asked] = [engine.epoch, convId, { mode: aiMode.value, spaces: kbSpaces.value }]
   const spaceIds = await usableSpaces(options.kb?.space_ids)
   if (!spaceIds || epoch !== engine.epoch) return false
-  if (spaceIds.length) {
-    options.kb = { space_ids: spaceIds }
+  if (options.kb) {
+    options.kb = spaceIds.length ? { space_ids: spaceIds } : {}
     asked.spaces = spaceIds
   }
   if (!convId) {

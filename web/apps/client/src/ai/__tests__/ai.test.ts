@@ -232,6 +232,30 @@ describe('提问', () => {
       await settle()
       expect(spaces()).toEqual(picked ? [undefined, undefined] : [])
     }
+    // 只管选了以后的下一次提问；换到别的对话不带着
+    mode.resetAiModes()
+    mode.openAiChat(3120)
+    mode.aiMode.value = 'kb'
+    mode.kbSpaces.value = []
+    expect(mode.pickedAll.value).toBe(true)
+    for (const other of [0, 3121]) {
+      mode.openAiChat(other)
+      mode.aiMode.value = 'kb'
+      expect(mode.pickedAll.value).toBe(false)
+    }
+    mode.openAiChat(3120)
+    expect(mode.pickedAll.value).toBe(true)
+    await chats.ask('年假几天')
+    await settle()
+    expect(mode.pickedAll.value).toBe(false)
+    vi.clearAllMocks()
+    mode.kbSpaces.value = [15]
+    // 点了发送、正在核对权限时改选“全部”：照新选的问
+    const late = chats.ask('年假几天')
+    mode.kbSpaces.value = []
+    await late
+    await settle()
+    expect([spaces(), mode.kbSpaces.value]).toEqual([[undefined], []])
     vi.clearAllMocks()
     mode.kbSpaces.value = [15]
     // 空间列表取不到：照原样带上，由接口判断
@@ -808,6 +832,9 @@ describe('可用状态', () => {
     expect(ai.pickedOption('kb')).toBeUndefined()
     ai.pickedModel.value = 'k'
     expect([ai.pickedOption('kb')?.name, ai.pickedOption('chat')]).toEqual(['k', undefined])
+    mode.aiMode.value = 'chat'
+    expect([ai.pickedOption('kb')?.name, ai.pickedOption('chat')]).toEqual(['k', undefined])
+    mode.aiMode.value = 'kb'
     ai.pickedModel.value = undefined
     mode.aiMode.value = 'chat'
   })

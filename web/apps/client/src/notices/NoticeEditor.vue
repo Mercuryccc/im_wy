@@ -43,14 +43,27 @@ const LISTS = [
   { cmd: 'insertOrderedList', label: '编号列表', icon: 'list-ol' },
 ] as const
 
+/** 上一次输入的种类，和输入后光标在哪：同一处连续按退格（或 Delete）才是一步撤销。 */
+let lastInput = ''
+let typedAt: { node: Node | null; offset: number } | undefined
+
+/** 接下来的改动另算一步撤销。 */
+function nextStep(): void {
+  lastInput = ''
+  for (const at of draftBoxes()) tracker.moved(at)
+}
+
 function run(cmd: string, value?: string): void {
   box.value?.focus()
+  nextStep()
   document.execCommand(cmd, false, value)
   changed()
 }
 
-function changed(): void {
+function changed(e?: Event): void {
   if (!box.value) return
+  const sel = document.getSelection()
+  typedAt = sel ? { node: sel.anchorNode, offset: sel.anchorOffset } : undefined
   const boxes = draftBoxes()
   const target = placing && (placing.into ?? boxes.find((b) => !placing!.before.includes(b)))
   let drafted: Drafted | undefined
@@ -66,6 +79,7 @@ function changed(): void {
   model.value = nodesToHtml(nodes)
   empty.value = !hasText(model.value) && !box.value.querySelector('li, table, hr')
   emit('drafted', drafted)
+  if ((e as InputEvent | undefined)?.inputType?.startsWith('history')) nextStep()
   refreshState()
 }
 
@@ -83,6 +97,7 @@ function blankLine(): HTMLElement {
 /** 工具栏跟着光标显示当前格式。 */
 function refreshState(): void {
   const sel = document.getSelection()
+  if (!sel?.isCollapsed || sel.anchorNode !== typedAt?.node || sel.anchorOffset !== typedAt.offset) nextStep()
   if (!box.value || !sel?.anchorNode || !box.value.contains(sel.anchorNode)) return
   caret = sel.getRangeAt(0).cloneRange()
   const text = sel.toString().trim()
@@ -219,7 +234,11 @@ function leaveDraft(): void {
 }
 
 function beforeInput(e: Event): void {
-  if ((e as InputEvent).inputType.startsWith('insert')) leaveDraft()
+  const type = (e as InputEvent).inputType
+  // Ctrl+退格每按一次都另算一步，光标又没有换
+  if (type !== lastInput || !/^deleteContent(Backward|Forward)$/.test(type)) nextStep()
+  lastInput = type
+  if (type.startsWith('insert')) leaveDraft()
 }
 
 function insert(data: DataTransfer | null): void {

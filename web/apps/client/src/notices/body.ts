@@ -162,11 +162,15 @@ export function draftTracker() {
       s.now = known.has(html) ? known.get(html) : was && hasText(html) ? { source: was.source, edited: true } : undefined
       // 撤销回到起草内容：离开的是自己写的，重做时要认得
       if (!was && s.now && hasText(s.last)) known.set(s.last, undefined)
-      // 按住退格删光是一步撤销，直接回到开始删的时候，所以开始变短时也记一次
-      if (was && (!s.now || (shorter && !s.shrinking))) known.set(s.last, was)
+      // 按住退格删光是一步撤销，直接回到开始删的时候，所以只在开始变短时记。途中的不记：最后剩一个字的，会和自己写的第一个字认混
+      if (was && !s.shrinking && (!s.now || shorter)) known.set(s.last, was)
       s.shrinking = shorter
       s.last = html
       return s.now
+    },
+    /** 接下来的改动另算一步撤销：换了光标、撤销过、换了一种改法。 */
+    moved(box: object = only): void {
+      stateOf(box).shrinking = false
     },
   }
 }

@@ -80,6 +80,19 @@ describe('正文里是哪一稿起草内容', () => {
     expect(t.see(one)).toEqual({ source: '甲', edited: false })
   })
 
+  it('逐字删光后自己写的第一个字和那一稿相同：不算；换了光标再删光，撤销回来的仍算', () => {
+    const t = draftTracker()
+    const p = (s: string) => `<p>${s || '<br>'}</p>`
+    t.put(p('一、甲'), '一、甲')
+    for (const s of ['一、', '一', '']) t.see(p(s))
+    expect([t.see(p('一')), t.see(p('一、我自己写的'))]).toEqual([undefined, undefined])
+    expect(t.see(p('一、甲'))).toEqual({ source: '一、甲', edited: false })
+    t.see(p('一、'))
+    t.moved()
+    for (const s of ['一', '']) t.see(p(s))
+    expect(t.see(p('一、'))).toEqual({ source: '一、甲', edited: true })
+  })
+
   it('有几个框时各记各的', () => {
     const t = draftTracker()
     const [a, b] = [{}, {}]
