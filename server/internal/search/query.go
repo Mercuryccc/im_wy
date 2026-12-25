@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"im/server/internal/es"
@@ -22,6 +23,8 @@ const (
 	queryTimeout = 2 * time.Second // 超过时提示缩小范围
 	// Elasticsearch 只在取文档时检查 queryTimeout，可能晚一点才返回；再等这么久仍没响应就不等了。
 	replyTimeout = queryTimeout + time.Second
+	shardTries   = 5 // 分片还没就绪时一共查几次
+	shardWait    = 300 * time.Millisecond
 )
 
 var (
@@ -91,6 +94,39 @@ func (r *request) body(after []json.RawMessage) obj {
 	return b
 }
 
+// result 是搜索响应里各种查询都要看的部分，H 是 hits 的内容。
+type result[H any] struct {
+	TimedOut bool `json:"timed_out"`
+	Shards   struct {
+		Failed int `json:"failed"`
+	} `json:"_shards"`
+	Hits H `json:"hits"`
+}
+
+// ask 在一类索引里查。没有超时而有分片没查成时，结果不完整，返回 es.ErrUnavailable。
+//
+// 新索引一建就在别名里，它的分片要过一小会儿才能查（第一次部署、每月的第一条）：这时整个失败，或者只缺它的分片，隔一会儿再查。
+func ask[H any](ctx context.Context, x *Index, f *family, body obj) (result[H], error) {
+	for try := 1; ; try++ {
+		var res result[H]
+		// ignore_unavailable：一份都还没有时没有索引，按没有结果处理
+		err := x.es.Do(ctx, http.MethodPost, "/"+x.alias(f)+"/_search?ignore_unavailable=true", body, &res)
+		var se *es.StatusError
+		starting := errors.As(err, &se) && se.Status == http.StatusServiceUnavailable && strings.HasPrefix(se.Type, "search_phase_execution_exception")
+		if err == nil && !res.TimedOut && res.Shards.Failed > 0 {
+			starting, err = true, fmt.Errorf("%w：%d 个分片查询失败", es.ErrUnavailable, res.Shards.Failed)
+		}
+		if !starting || try == shardTries {
+			return res, err
+		}
+		select {
+		case <-ctx.Done():
+			return res, err
+		case <-time.After(shardWait):
+		}
+	}
+}
+
 // search 查一页。超时返回 errTooBroad，一直没响应返回 errNoReply，游标不对返回 errBadCursor，搜索服务不可用返回 es.ErrUnavailable。
 func (x *Index) search(ctx context.Context, r request) (page, error) {
 	digest := r.digest()
@@ -102,23 +138,15 @@ func (x *Index) search(ctx context.Context, r request) (page, error) {
 		return page{}, err
 	}
 	after := cur.After
-	var res struct {
-		TimedOut bool `json:"timed_out"`
-		Shards   struct {
-			Failed int `json:"failed"`
-		} `json:"_shards"`
-		Hits struct {
-			Total struct {
-				Value    int64  `json:"value"`
-				Relation string `json:"relation"`
-			} `json:"total"`
-			Hits []hit `json:"hits"`
-		} `json:"hits"`
-	}
 	ctx, cancel := context.WithTimeout(ctx, replyTimeout)
 	defer cancel()
-	// ignore_unavailable：一条消息都还没有时没有索引，按没有结果处理
-	err = x.es.Do(ctx, http.MethodPost, "/"+x.alias(r.family)+"/_search?ignore_unavailable=true", r.body(after), &res)
+	res, err := ask[struct {
+		Total struct {
+			Value    int64  `json:"value"`
+			Relation string `json:"relation"`
+		} `json:"total"`
+		Hits []hit `json:"hits"`
+	}](ctx, x, r.family, r.body(after))
 	switch {
 	case err != nil && ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return page{}, errNoReply
@@ -128,8 +156,6 @@ func (x *Index) search(ctx context.Context, r request) (page, error) {
 		return page{}, err
 	case res.TimedOut:
 		return page{}, errTooBroad
-	case res.Shards.Failed > 0: // 结果不完整，不当作完整的返回
-		return page{}, fmt.Errorf("%w：%d 个分片查询失败", es.ErrUnavailable, res.Shards.Failed)
 	}
 	p := page{hits: res.Hits.Hits, total: res.Hits.Total.Value, more: res.Hits.Total.Relation == "gte"}
 	if len(p.hits) > r.limit {

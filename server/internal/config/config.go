@@ -18,7 +18,7 @@ type Config struct {
 	// 设了 HTTPSAddr 时，这个地址只提供根证书下载（/ca），其余请求跳转到 HTTPS，服务器上设为 ":80"。
 	HTTPAddr string
 	// HTTPSAddr 是 HTTPS 监听地址，环境变量 IM_HTTPS_ADDR，服务器上设为 ":443"；证书由 imctl ca init 生成在数据目录里，
-	// 没有时拒绝启动。不设置时（本机开发、测试）全部接口用 HTTP 提供在 HTTPAddr 上。
+	// 没有时拒绝启动。不设置时（本机开发、测试）全部接口用 HTTP 提供在 HTTPAddr 上，启动时在日志里警告。
 	HTTPSAddr string
 	// P2PPlatforms 是参与降级直连的终端类型（docs/api/offline.md），环境变量 IM_P2P_PLATFORMS，用逗号分隔，默认只有 windows；
 	// 手机端的降级直连验证通过后加上 android、harmony。
