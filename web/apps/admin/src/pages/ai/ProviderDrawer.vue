@@ -1,16 +1,17 @@
 <script setup lang="ts">
-/** 添加、编辑模型提供方。保存前再取一次最新的，只提交改过的项（见 api/merge.ts）。 */
+/** 添加、编辑模型提供方。打开时、保存前、确认以后都取最新的，只提交改过的项（见 api/merge.ts）。 */
 import type { AIProvider, AIProviderCreateRequest } from '@im/protocol'
 import { ref, shallowRef } from 'vue'
 import { createProvider, listProviders, updateProvider } from '../../api/ai'
-import { changedByOthers, merge } from '../../api/merge'
+import { changedByOthers, merge, type Merged } from '../../api/merge'
 import { SegButtons, UnitInput, failResult, okResult } from '../../components/common'
 import SettingRow from '../org/SettingRow.vue'
-import { FIELD_NAMES, KINDS, bodyOf, confirmSwitch, draftOf, missing, saveErrors, tidy, type Draft, type Problems } from './providers'
+import { FIELD_NAMES, GONE, KINDS, bodyOf, confirmSwitch, draftOf, missing, saveErrors, tidy, type Draft, type Problems } from './providers'
 
 const emit = defineEmits<{ saved: [] }>()
 
 const visible = ref(false)
+const loading = ref(false)
 const saving = ref(false)
 /** 正在编辑的那一个；添加时没有。 */
 const base = shallowRef<AIProvider>()
@@ -19,14 +20,41 @@ const key = ref('')
 const clearKey = ref(false)
 const errors = ref<Problems>({})
 
-function show(p?: AIProvider): void {
-  base.value = p
-  draft.value = draftOf(p)
+/** 每打开、关上一次加一：晚到的结果对不上就不要了。 */
+let opened = 0
+/** 先用列表里的打开，再换成最新的：列表可能是很久以前取的。 */
+async function show(p?: AIProvider): Promise<void> {
+  const seq = ++opened
+  fill(p)
   forgetKey()
   errors.value = {}
   visible.value = true
+  loading.value = !!p
+  if (!p) return
+  try {
+    const latest = (await listProviders()).find((r) => r.id === p.id)
+    if (seq !== opened) return
+    if (latest) fill(latest)
+    else gone()
+  } catch (e) {
+    if (seq !== opened) return
+    visible.value = false
+    failResult(e)
+  } finally {
+    if (seq === opened) loading.value = false
+  }
 }
 defineExpose({ show })
+
+function fill(p?: AIProvider): void {
+  base.value = p
+  draft.value = draftOf(p)
+}
+function gone(): void {
+  failResult(GONE)
+  visible.value = false
+  emit('saved')
+}
 
 function forgetKey(): void {
   key.value = ''
@@ -45,24 +73,34 @@ async function create(d: Draft): Promise<boolean> {
   return true
 }
 
-async function update(old: AIProvider, d: Draft): Promise<boolean> {
+/** 填的新密钥；勾了清除是空字符串，没有要改的是 undefined。 */
+const newKey = (): string | undefined => (clearKey.value ? '' : key.value.trim() || undefined)
+
+/**
+ * 换成最新的，自己改过的留着。别人改了同一项时说明一下，不能接着提交，返回 undefined；strict 时别人改了什么都不能提交。
+ * 密钥是配着原来的地址填的，别人改过就清掉重填，免得配到别人刚换的地址上。
+ */
+async function sync(old: AIProvider, mine: Draft, strict: boolean): Promise<Merged<Draft> | undefined> {
   const latest = (await listProviders()).find((p) => p.id === old.id)
-  if (!latest) {
-    failResult('这个提供方已经被别人删除')
-    return true
-  }
-  const { next, patch, clash } = merge(draftOf(old), d, draftOf(latest))
+  if (!latest) return void gone()
+  const merged = merge(draftOf(old), mine, draftOf(latest))
   base.value = latest
-  draft.value = next
-  if (clash.length) {
-    failResult(changedByOthers('这个提供方', { patch, clash }, (k) => FIELD_NAMES[k]))
-    return false
-  }
-  if (patch?.enabled !== undefined && !(await confirmSwitch(next, patch.enabled))) return false
-  const api_key = clearKey.value ? '' : key.value.trim() || undefined
-  if (!patch && api_key === undefined) return true
-  await updateProvider(old.id, { ...bodyOf(patch ?? {}), ...(api_key !== undefined && { api_key }) })
-  okResult(`“${next.name}”已保存`)
+  draft.value = merged.next
+  if (!merged.clash.length && !(strict && latest.updated_at !== old.updated_at)) return merged
+  const lost = newKey() !== undefined
+  if (lost) forgetKey()
+  failResult(changedByOthers('这个提供方', merged, (k) => FIELD_NAMES[k]) + (lost ? '。密钥没有保存，请核对接口地址后重新填写' : ''))
+}
+
+async function update(old: AIProvider, d: Draft): Promise<boolean> {
+  let merged = await sync(old, d, newKey() !== undefined)
+  const enabled = merged?.patch?.enabled
+  if (merged && enabled !== undefined) merged = (await confirmSwitch(merged.next, enabled)) ? await sync(base.value!, merged.next, true) : undefined
+  if (!merged) return false
+  const api_key = newKey()
+  if (!merged.patch && api_key === undefined) return true
+  await updateProvider(old.id, { ...bodyOf(merged.patch ?? {}), ...(api_key !== undefined && { api_key }) })
+  okResult(`“${merged.next.name}”已保存`)
   return true
 }
 
@@ -91,11 +129,13 @@ async function save(): Promise<void> {
     :close-on-click-modal="false"
     :before-close="(done: () => void) => saving || done()"
     destroy-on-close
+    @close="opened++"
     @closed="forgetKey"
   >
     <el-form
+      v-loading="loading"
       label-position="top"
-      :inert="saving || undefined"
+      :inert="loading || saving || undefined"
       @submit.prevent
     >
       <el-form-item
@@ -158,6 +198,7 @@ async function save(): Promise<void> {
         />
       </el-form-item>
       <el-form-item
+        class="long"
         label="可用模型"
         required
         :error="errors.models"
@@ -230,6 +271,7 @@ async function save(): Promise<void> {
       <el-button
         type="primary"
         :loading="saving"
+        :disabled="loading"
         @click="save"
       >
         {{ base ? '保存' : '添加' }}
@@ -240,6 +282,8 @@ async function save(): Promise<void> {
 
 <style scoped>
 .help { width: 100%; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+/* 说明长的会折行：让它占位置，不压住下面的 */
+.long :deep(.el-form-item__error) { position: static; width: 100%; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .sw { padding-right: 0; padding-left: 0; }
 </style>

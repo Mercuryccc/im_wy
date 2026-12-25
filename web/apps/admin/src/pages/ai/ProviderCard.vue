@@ -6,7 +6,7 @@ import { deleteProvider, listProviders, testProvider, updateProvider } from '../
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import ProviderDrawer from './ProviderDrawer.vue'
-import { confirmSwitch, noteOf, stateOf, usedBy } from './providers'
+import { GONE, confirmSwitch, noteOf, stateOf, usedBy } from './providers'
 
 const columns: ColumnDef[] = [
   { prop: 'name', label: '名称', width: 220, slot: true },
@@ -44,10 +44,20 @@ async function withLatest(id: number, work: (p: AIProvider) => unknown): Promise
     rows.value = await listProviders()
     const p = rows.value.find((r) => r.id === id)
     if (p) await work(p)
-    else failResult('这个提供方已经被别人删除')
+    else failResult(GONE)
   } catch (e) {
     failResult(e)
   }
+}
+
+/** 确认框开着时别人可能改了它：确认以后再取一次，和确认的那一份不一样就不做。 */
+async function confirmed(p: AIProvider, asked: Promise<boolean>, what: string): Promise<boolean> {
+  if (!(await asked)) return false
+  rows.value = await listProviders()
+  const now = rows.value.find((r) => r.id === p.id)
+  if (now?.updated_at === p.updated_at) return true
+  failResult(now ? `“${now.name}”刚被别人改过，请核对后再${what}` : GONE)
+  return false
 }
 
 async function test(p: AIProvider): Promise<void> {
@@ -62,16 +72,19 @@ async function test(p: AIProvider): Promise<void> {
   }
 }
 
-async function toggle(p: AIProvider): Promise<void> {
-  const enabled = !p.enabled
-  if (!(await confirmSwitch(p, enabled))) return
+/** 点的是启用就只启用，点的是停用就只停用：最新的已经是这样了，说一声就行。 */
+async function turn(p: AIProvider, enabled: boolean): Promise<void> {
+  const what = enabled ? '启用' : '停用'
+  if (p.enabled === enabled) return okResult(`“${p.name}”本来就已${what}，列表换成了最新的`)
+  if (!(await confirmed(p, confirmSwitch(p, enabled), what))) return
   const saved = await updateProvider(p.id, { enabled })
   rows.value = rows.value.map((r) => (r.id === p.id ? saved : r))
-  okResult(`“${p.name}”已${enabled ? '启用' : '停用'}`)
+  okResult(`“${p.name}”已${what}`)
 }
 
 async function remove(p: AIProvider): Promise<void> {
-  if (!(await confirmDanger(`删除“${p.name}”？`, { title: '删除提供方', detail: '接口地址和密钥一起删除，不能恢复；用量统计里还有它。', confirmText: '删除' }))) return
+  const asked = confirmDanger(`删除“${p.name}”？`, { title: '删除提供方', detail: '接口地址和密钥一起删除，不能恢复；用量统计里还有它。', confirmText: '删除' })
+  if (!(await confirmed(p, asked, '删除'))) return
   try {
     await deleteProvider(p.id)
   } catch (e) {
@@ -80,7 +93,7 @@ async function remove(p: AIProvider): Promise<void> {
   rows.value = rows.value.filter((r) => r.id !== p.id)
   okResult(`“${p.name}”已删除`)
 }
-const ACTIONS = { test, toggle, remove }
+const ACTIONS = { test, enable: (p: AIProvider) => turn(p, true), disable: (p: AIProvider) => turn(p, false), remove }
 </script>
 
 <template>
@@ -145,7 +158,7 @@ const ACTIONS = { test, toggle, remove }
           type="primary"
           size="small"
           :aria-label="`编辑 ${row.name}`"
-          @click="withLatest(row.id, (p) => drawer?.show(p))"
+          @click="drawer?.show(row)"
         >
           编辑
         </el-button>
@@ -175,7 +188,7 @@ const ACTIONS = { test, toggle, remove }
                   :size="16"
                 />测试连接
               </el-dropdown-item>
-              <el-dropdown-item command="toggle">
+              <el-dropdown-item :command="row.enabled ? 'disable' : 'enable'">
                 <MenuIcon
                   :name="row.enabled ? 'lock' : 'check'"
                   :size="16"

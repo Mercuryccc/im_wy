@@ -18,9 +18,11 @@ const STATES: Record<string, { kind: 'ok' | 'bad' | 'neutral'; text: string }> =
 }
 export const stateOf = (p: AIProvider): (typeof STATES)[string] => STATES[p.status] ?? { kind: 'neutral', text: p.status }
 
-/** 接口地址下面的小字：连不上时写原因，经代理的注明。 */
+/** 接口地址下面的小字：经代理的注明；失败过的写原因和时间。后来连通了接口也还带着上次的原因，所以不是“不可用”时写成“最近一次失败”。 */
 export const noteOf = (p: AIProvider): string =>
-  [p.use_proxy && '经单位出网代理', p.status === 'down' && p.last_error && `${p.last_error} · ${shortTime(p.last_error_at)}`].filter(Boolean).join(' · ')
+  [p.use_proxy && '经单位出网代理', p.last_error && `${p.status === 'down' ? '' : '最近一次失败：'}${p.last_error} · ${shortTime(p.last_error_at)}`].filter(Boolean).join(' · ')
+
+export const GONE = '这个提供方已经被别人删除'
 
 /** 编辑的内容：和接口同名，模型一行一个。密钥只写不读，另外放。 */
 export interface Draft {
