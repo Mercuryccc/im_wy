@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SearchBucket } from '@im/core'
-import { bucketNotice, degradedNotice, filesNotice, idleNotice } from '../notice'
+import { bucketNotice, degradedNotice, filesNotice, idleNotice, noticeHitsNotice } from '../notice'
 
 function bucket(partial: Partial<SearchBucket<unknown>> = {}): SearchBucket<unknown> {
   return {
@@ -20,6 +20,25 @@ function bucket(partial: Partial<SearchBucket<unknown>> = {}): SearchBucket<unkn
     ...partial,
   }
 }
+
+describe('公告的提示', () => {
+  const of = (patch: Partial<SearchBucket<unknown>>, offline = false, byName = false) => noticeHitsNotice(bucket(patch), '评审', offline, byName)
+
+  it('有结果不提示，断开了也照样列；没有结果、结果过多不提会话和发送人', () => {
+    expect(of({ items: [{}] })).toBeUndefined()
+    expect(of({ items: [{}] }, true)).toBeUndefined()
+    expect(of({})).toMatchObject({ kind: 'empty', title: '没有找到公告' })
+    expect(of({ status: 'too-broad', suggest: ['conv_id', 'time'] })?.text).toBe('可以缩短时间范围，或者换个更具体的关键词')
+  })
+
+  it('没有连上服务器时不管搜到哪一步都说明；其余状态同别的几类', () => {
+    expect(of({ status: 'loading' }, true)?.title).toBe('连不上服务器，现在不能搜公告')
+    expect(of({ status: 'idle' })?.kind).toBe('loading')
+    expect(of({ status: 'rate-limited' })?.title).toBe('搜索过于频繁')
+    expect(of({ status: 'failed', error: '服务器开小差了' })?.title).toBe('服务器开小差了')
+    expect(of({ items: [{}] }, false, true)?.title).toBe('选了发送人时不搜公告')
+  })
+})
 
 describe('某一类结果的提示', () => {
   it('有结果就不提示；搜到了但是空的，按类别说', () => {

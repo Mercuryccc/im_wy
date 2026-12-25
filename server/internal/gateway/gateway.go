@@ -91,6 +91,8 @@ type Config struct {
 	AuthTimeout time.Duration
 	IdleTimeout time.Duration
 	OrgWindow   time.Duration // org_changed 的合并窗口
+	// RecallWindow 返回现在的撤回时限（秒），放进 auth 响应；不设时响应里没有这一项。
+	RecallWindow func(ctx context.Context) (int, error)
 }
 
 type handler struct {
@@ -109,6 +111,9 @@ type Server struct {
 	orgWindow   time.Duration
 	handlers    map[string]handler
 
+	recallWindow func(ctx context.Context) (int, error)
+	recallMu     sync.RWMutex // 读撤回时限到登记连接之间持有读锁：这期间改了的，等登记完再推，新连接不会漏掉
+
 	mu       sync.Mutex
 	devices  map[string]*Conn         // 设备 ID → 连接；每个设备只保持一条
 	users    map[int64]map[*Conn]bool // 用户 ID → 该用户的连接
@@ -122,7 +127,7 @@ type Server struct {
 func New(cfg Config) *Server {
 	s := &Server{auth: cfg.Auth, presence: cfg.Presence, log: cfg.Log, now: cfg.Now,
 		authTimeout: cfg.AuthTimeout, idleTimeout: cfg.IdleTimeout, orgWindow: cfg.OrgWindow,
-		handlers: map[string]handler{}, devices: map[string]*Conn{}, users: map[int64]map[*Conn]bool{},
+		recallWindow: cfg.RecallWindow, handlers: map[string]handler{}, devices: map[string]*Conn{}, users: map[int64]map[*Conn]bool{},
 		watchers: map[int64]map[*Conn]bool{}}
 	if s.log == nil {
 		s.log = slog.Default()
@@ -259,6 +264,8 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 	timer.Stop()
 
 	c := newConn(s, ws, id)
+	s.recallMu.RLock()
+	recall := s.currentRecall(ctx)
 	s.mu.Lock()
 	if old := s.devices[id.DeviceID]; old != nil {
 		old.closeAfterLocked(protocol.WSCloseReplaced, "replaced")
@@ -274,8 +281,10 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 		ServerTime:   s.now().UTC().Truncate(time.Millisecond),
 		PingInterval: int(PingInterval / time.Second),
 		IdleTimeout:  int(s.idleTimeout / time.Second),
+		RecallWindow: recall,
 	}))
 	s.mu.Unlock()
+	s.recallMu.RUnlock()
 	s.log.InfoContext(ctx, "WebSocket 已认证", "user_id", id.UserID, "device_id", id.DeviceID, "ip", peer.IP)
 	if s.presence != nil {
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authCheckLimit)
@@ -285,6 +294,31 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 		cancel()
 	}
 	return c
+}
+
+// currentRecall 读现在的撤回时限；读不到时返回 0，不影响连接。
+func (s *Server) currentRecall(ctx context.Context) int {
+	if s.recallWindow == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, authCheckLimit)
+	defer cancel()
+	v, err := s.recallWindow(ctx)
+	if err != nil {
+		s.log.WarnContext(ctx, "读不到撤回时限", "err", err)
+		return 0
+	}
+	return v
+}
+
+// RecallWindowChanged 在后台改了撤回时限并提交以后，把现在的值推给全部在线终端。
+// 值在这里重新读：两个人同时改时，最后推的一定是最后存的。
+func (s *Server) RecallWindowChanged(ctx context.Context) {
+	s.recallMu.Lock()
+	defer s.recallMu.Unlock()
+	if v := s.currentRecall(context.WithoutCancel(ctx)); v > 0 {
+		s.PushAll(protocol.FrameEventPush, protocol.MsgSettingsEvent{Kind: protocol.EventMsgSettings, RecallWindow: v})
+	}
 }
 
 // detach 在连接结束时从连接表移除；已被新连接替换的不再通知下线。

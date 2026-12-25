@@ -48,6 +48,7 @@ export { RECORD_PREVIEW_LINES, recordEntries, recordView, type RecordEntry, type
 export { SpaceApi } from './space-api'
 export { NoticeApi } from './notice-api'
 export { AppApi } from './app-api'
+export { DeviceApi } from './device-api'
 export { SsoApi } from './sso-api'
 export { WorkbenchApi } from './workbench-api'
 export {

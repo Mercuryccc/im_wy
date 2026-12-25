@@ -102,6 +102,8 @@ func (e *env) Close(id string, code int, reason string) {
 	e.frames = append(e.frames, fmt.Sprint(id, " ", code, " ", reason))
 }
 
+func (e *env) RecallWindowChanged(context.Context) { e.frames = append(e.frames, "recall_window") }
+
 func (e *env) Outdated(platform, version string) bool {
 	return platform == "windows" && version == "1.0.3"
 }

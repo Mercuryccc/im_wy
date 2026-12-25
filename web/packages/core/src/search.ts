@@ -2,14 +2,15 @@
  * 搜索（搜索界面交付项）：关键词规则、高亮片段、时间范围换算，以及带节流和过期丢弃的搜索调度。
  * 规则同 docs/api/http/search.md；界面只管给出条件、收快照，桌面端接入本地库检索时也复用这里的调度。
  *
- * - 全局搜索一轮并发 3 个请求：消息、聊天文件（scope=chat）、文件库文件（scope=space）；
+ * - 全局搜索一轮并发 4 个请求：消息、聊天文件（scope=chat）、文件库文件（scope=space）、公告；
+ *   公告接口没有会话、发送人两个条件，选了其中一个就不查公告；
  *   联系人和群不经服务端，由界面在通讯录和会话列表里找；
- * - 频率限制是每人每秒 5 次（三个接口合计），所以连续输入时先等停顿、两轮之间留间隔；
+ * - 频率限制是每人每秒 5 次（几个接口合计），所以连续输入时先等停顿、两轮之间留间隔；
  * - 条件变了之后，旧一轮迟到的结果一律丢弃；
  * - 桌面端先查本地库（只有消息一类），本机结果先显示，服务端结果回来后整体替换；服务端不可用、连不上或
  *   过于频繁时留着本机结果并标出 fallback（「本地加密库、登录态与本地搜索」）。
  */
-import type { SearchFileHit, SearchFilesQuery, SearchMessageHit, SearchMessagesQuery } from '@im/protocol'
+import type { SearchFileHit, SearchFilesQuery, SearchMessageHit, SearchMessagesQuery, SearchNoticeHit, SearchNoticesQuery } from '@im/protocol'
 import type { LocalSearchPage, LocalSearchQuery } from './desktop-store'
 import { formatClock, formatListTime, formatMessageTime } from './present'
 import { ApiError } from './rest'
@@ -194,7 +195,7 @@ export function searchGroups(keyword: string, conversations: StoredConversation[
 
 // ---- 调度 ----
 
-export type SearchKind = 'messages' | 'files' | 'spaces'
+export type SearchKind = 'messages' | 'files' | 'spaces' | 'notices'
 
 /**
  * 一类结果的状态：
@@ -240,12 +241,14 @@ export interface SearchSnapshot {
   messages: SearchBucket<SearchMessageHit>
   files: SearchBucket<SearchFileHit>
   spaces: SearchBucket<SearchFileHit>
+  /** 公告；选了会话或发送人时不查，停在 idle。 */
+  notices: SearchBucket<SearchNoticeHit>
 }
 
 export interface SearchRunnerOptions {
   /** 停止输入多久后发出请求。 */
   debounceMs?: number
-  /** 两轮搜索起点的最短间隔：一轮并发 3 个请求，频率限制是每人每秒 5 次。 */
+  /** 两轮搜索起点的最短间隔：一轮并发 4 个请求，频率限制是每人每秒 5 次。 */
   minIntervalMs?: number
   /** 被频率限制拒绝后隔多久重试一次。 */
   retryDelayMs?: number
@@ -288,6 +291,7 @@ function emptySnapshot(keyword: string, status: SearchStatus): SearchSnapshot {
     messages: { ...emptyBucket<SearchMessageHit>(), status },
     files: { ...emptyBucket<SearchFileHit>(), status },
     spaces: { ...emptyBucket<SearchFileHit>(), status },
+    notices: { ...emptyBucket<SearchNoticeHit>(), status },
   }
 }
 
@@ -322,6 +326,7 @@ function failure(e: unknown): Pick<SearchBucket<never>, 'status' | 'suggest' | '
 export interface SearchSource {
   messages(query: SearchMessagesQuery, signal?: AbortSignal): Promise<SearchPage>
   files(query: SearchFilesQuery, signal?: AbortSignal): Promise<SearchPage>
+  notices(query: SearchNoticesQuery, signal?: AbortSignal): Promise<SearchPage>
 }
 
 /** 一页结果里的条目；响应结构不对（items 不是数组，比如网关回了别的东西）时返回 undefined，按失败处理。 */
@@ -353,7 +358,7 @@ export class SearchRunner {
   private lastStart = Number.NEGATIVE_INFINITY
   private timer: ReturnType<typeof setTimeout> | undefined
   private controller: AbortController | undefined
-  private readonly moreTokens: Record<SearchKind, number> = { messages: 0, files: 0, spaces: 0 }
+  private readonly moreTokens: Record<SearchKind, number> = { messages: 0, files: 0, spaces: 0, notices: 0 }
 
   /** api 一般是 im.search；桌面端要先查本地库时换成自己的实现，形状同 SearchSource。 */
   constructor(api: SearchSource, options: SearchRunnerOptions = {}) {
@@ -451,7 +456,9 @@ export class SearchRunner {
     this.controller = controller
     const seq = ++this.seq
     this.lastStart = Date.now()
+    const withNotices = !criteria.convId && !criteria.senderId
     this.snapshotValue = emptySnapshot(normalizeKeyword(criteria.keyword), 'loading')
+    if (!withNotices) this.snapshotValue.notices.status = 'idle'
     this.emit()
     const signal = controller.signal
     const scoped = { conv_id: criteria.convId, sender_id: criteria.senderId }
@@ -460,6 +467,7 @@ export class SearchRunner {
       this.fill('messages', seq, () => this.api.messages({ ...this.query(criteria), ...scoped, limit: this.pageSize }, signal), true, local),
       this.fill('files', seq, () => this.api.files({ ...this.query(criteria), ...scoped, scope: 'chat', limit: this.pageSize }, signal)),
       this.fill('spaces', seq, () => this.api.files({ ...this.query(criteria), scope: 'space', limit: this.pageSize }, signal)),
+      withNotices && this.fill('notices', seq, () => this.api.notices({ ...this.query(criteria), limit: this.pageSize }, signal)),
     ])
   }
 
@@ -473,6 +481,7 @@ export class SearchRunner {
     const scoped = { conv_id: criteria.convId, sender_id: criteria.senderId }
     const limit = this.pageSize
     if (kind === 'messages') return this.api.messages({ ...query, ...scoped, limit }, signal)
+    if (kind === 'notices') return this.api.notices({ ...query, limit }, signal)
     return this.api.files({ ...query, ...(kind === 'files' ? scoped : {}), scope: kind === 'files' ? 'chat' : 'space', limit }, signal)
   }
 

@@ -28,6 +28,7 @@ import { NoticeApi } from './notice-api'
 import { AppApi } from './app-api'
 import { SsoApi } from './sso-api'
 import { WorkbenchApi } from './workbench-api'
+import { DeviceApi } from './device-api'
 import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
 import { WsTransport, type KickedInfo, type UpgradeInfo, type WsStatus } from './ws'
@@ -174,6 +175,8 @@ export interface ImClient {
   readonly ai: AiApi
   /** 通讯录、个人资料与在线状态（org.md）。 */
   readonly org: OrgApi
+  /** 本人的登录设备（个人设置）。 */
+  readonly devices: DeviceApi
   /** 搜索消息、文件、公告（search.md）。 */
   readonly search: SearchApi
   /** 文件上传、下载、缩略图与预览、收藏表情（files.md、stickers.md）。 */
@@ -720,6 +723,7 @@ export function createClient(options: CreateClientOptions): ImClient {
     convs: new ConvApi(rest),
     ai: new AiApi(rest),
     org: new OrgApi(rest),
+    devices: new DeviceApi(rest),
     search: new SearchApi(rest),
     files: new FileApi(rest),
     spaces: new SpaceApi(rest),

@@ -48,6 +48,8 @@ type Gateway interface {
 	OnlineDevices() []gateway.Identity
 	PushDevices(deviceIDs []string, t string, d any)
 	Close(deviceID string, code int, reason string)
+	// RecallWindowChanged 在撤回时限改了并提交以后，把现在的值推给全部在线终端。
+	RecallWindowChanged(ctx context.Context)
 }
 
 // Versions 判断终端版本是否低于现在发布的版本，由 client.Release 实现。
