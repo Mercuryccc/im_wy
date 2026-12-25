@@ -129,6 +129,7 @@ type Querier interface {
 	DeleteForwardsBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
 	DeleteIndexJob(ctx context.Context, entryID int64) error
+	DeleteIndexJobs(ctx context.Context, ids []int64) error
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteMessageFiles(ctx context.Context, ids []sql.NullString) (int64, error)
 	DeleteMessagePushes(ctx context.Context, ids []int64) error
@@ -263,6 +264,8 @@ type Querier interface {
 	GetUpload(ctx context.Context, id []byte) (UploadSession, error)
 	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserByUsername(ctx context.Context, username string) (GetUserByUsernameRow, error)
+	// 已经彻底删除、在回收站里的文件留下的状态。先查出来再删，不锁文件库。
+	GoneIndexJobs(ctx context.Context) ([]int64, error)
 	// 按群名找没有解散的群，部门群的部门也要还在。
 	GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
@@ -458,7 +461,8 @@ type Querier interface {
 	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
-	// 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
+	// blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。扩展名改对以后要再抽取一次：以前当成 Office 文件没转成的，
+	// 和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
 	MarkTextPending(ctx context.Context, id []byte) (int64, error)
 	// 名称是能生成缩略图的图片、blob 还没安排过缩略图时改为 pending（同一内容只生成一次）。
 	MarkThumbPending(ctx context.Context, id []byte) (int64, error)
@@ -739,6 +743,8 @@ type Querier interface {
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	// 有到期没清理的项的空间。
 	SpacesWithTrash(ctx context.Context, cutoff sql.NullTime) ([]int64, error)
+	// 对账：before 以前就有、状态却没跟上的文件：没有状态，状态是以前版本的，before 以前就开始排队、到现在还没有结果的。
+	StaleIndexJobs(ctx context.Context, arg StaleIndexJobsParams) ([]int64, error)
 	StartImport(ctx context.Context, arg StartImportParams) error
 	StartJobRun(ctx context.Context, arg StartJobRunParams) error
 	StickerExists(ctx context.Context, id int64) (bool, error)

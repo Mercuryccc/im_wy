@@ -2,12 +2,12 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { track } from '../../test/support'
 
-const h = vi.hoisted(() => ({ download: vi.fn(), preview: vi.fn(), openLink: vi.fn() }))
+const h = vi.hoisted(() => ({ download: vi.fn(), preview: vi.fn(), source: vi.fn(), openLink: vi.fn() }))
 
 vi.mock('../../im/transfers', () => ({ downloadFile: h.download, isDownloaded: () => false, savedPathOf: () => undefined }))
 vi.mock('../../im/images', () => ({ imageEntry: () => ({ status: 'ready', url: 'blob:x' }), loadImage: vi.fn() }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
-vi.mock('../../preview/state', async () => ({ openPreview: h.preview, target: (await import('vue')).shallowRef() }))
+vi.mock('../../preview/state', async () => ({ openPreview: h.preview, openSource: h.source, target: (await import('vue')).shallowRef() }))
 vi.mock('../../files/links', () => ({ openLink: h.openLink }))
 vi.mock('../../files/SaveDialog.vue', () => ({ default: { template: '<i class="saving" />' } }))
 vi.mock('../../desktop/download', () => ({ revealFile: vi.fn() }))
@@ -51,6 +51,14 @@ describe('聊天记录', () => {
     expect(rows[4]!.text()).toContain('由 AI 生成，仅供参考')
     expect(rows[4]!.get('strong').text()).toBe('400')
     expect(rows[5]!.get('.acf').text()).toContain('来自 审批')
+  })
+
+  it('问文件库的回答：出处能点开', async () => {
+    const source = { no: 1, file_id: 5601, file_name: '差旅费管理办法.pdf', space_id: 1, space_name: '本单位空间', page: 3, snippet: '' }
+    const w = track(mount(RecordDialog, { props: { title: '', content: { items: [item('AI 助手', 'markdown', { text: '按标准[1]' }, { ai: { sources: [source] } })] }, conv }, attachTo: document.body }))
+    await w.get('.md .cno').trigger('click')
+    await w.get('.cite').trigger('click')
+    expect(h.source.mock.calls).toEqual([[source], [source]])
   })
 
   it('文件能预览、下载、存入文件库；图片能看大图，Esc 先关大图再关聊天记录', async () => {

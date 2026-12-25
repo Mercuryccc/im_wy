@@ -1,6 +1,6 @@
 /**
- * 初始密码只给一次：请求还没返回，或密码还没确认保存时，离开页面前先问；关闭、刷新标签页用浏览器自带的提醒。
- * 登录已经失效的不问，直接去登录页：人员资料和密码不能留在屏幕上，密码可以再重置一次。
+ * 初始密码、应用凭证只给一次：请求还没返回，或密码还没确认保存时，离开页面前先问；关闭、刷新标签页用浏览器自带的提醒。
+ * 登录已经失效的不问，直接去登录页：人员资料和密码不能留在屏幕上，密码可以再重置一次，凭证可以再换一次。
  */
 import { onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
@@ -13,8 +13,8 @@ const position = (): number | undefined => (history.state as { position?: number
 /** 恢复一步地址要留的时间，毫秒。 */
 const STEP = 100
 
-/** unsaved 返回 true 时要问。在页面组件的 setup 里调用。 */
-export function guardPasswords(unsaved: () => boolean): void {
+/** unsaved 返回 true 时要问。在页面组件的 setup 里调用；不是初始密码的，传 what（没有保存的是什么）和 again（离开以后怎么办）。 */
+export function guardPasswords(unsaved: () => boolean, what = '初始密码', again = '要再重置一次密码才行'): void {
   const auth = useAuthStore()
   const here = position()
   /** 正在问的这一次，和拦下了几次换页。遮罩拦不住浏览器后退：问的时候又后退，都等同一个框的回答。 */
@@ -22,7 +22,7 @@ export function guardPasswords(unsaved: () => boolean): void {
 
   onBeforeRouteLeave(async () => {
     if (!unsaved() || !auth.isLoggedIn) return true
-    asking ??= { answer: confirmDanger('初始密码还没有保存，离开这个页面？', { title: '离开页面', detail: '离开后无法再看到，要再重置一次密码才行。', confirmText: '离开', leaving: true }), times: 0 }
+    asking ??= { answer: confirmDanger(`${what}还没有保存，离开这个页面？`, { title: '离开页面', detail: `离开后无法再看到，${again}。`, confirmText: '离开', leaving: true }), times: 0 }
     const all = asking
     const nth = all.times++
     const yes = await all.answer

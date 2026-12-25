@@ -86,13 +86,16 @@ export function openDir(spaceId: number, dirId = 0): void {
 let token = 0
 let detailToken = 0
 
-export async function loadSpaces(): Promise<void> {
+/** 取到了返回 true；没取到时原来的不动。 */
+export async function loadSpaces(): Promise<boolean> {
   if (!spaces.value.length) spacesStatus.value = 'loading'
   try {
     spaces.value = (await im.spaces.list()).items
     spacesStatus.value = 'ready'
+    return true
   } catch {
     if (!spaces.value.length) spacesStatus.value = 'failed'
+    return false
   }
 }
 

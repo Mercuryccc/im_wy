@@ -315,7 +315,7 @@ func TestQuestionRecalled(t *testing.T) {
 	}
 	// AI 对话里也一样。
 	chat := e.chat(t, li)
-	if err := e.env.ask(t, chat, "问题"); err != nil {
+	if err := e.ask(t, chat, "问题"); err != nil {
 		t.Fatal(err)
 	}
 	e.frames.until(t, "片段1")

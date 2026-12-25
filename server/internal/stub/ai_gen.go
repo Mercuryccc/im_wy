@@ -415,6 +415,11 @@ func (s *Server) aiSpaceName(id int64) string {
 	return ""
 }
 
+// aiInDeptSpace 报告是不是部门空间；个人空间、群空间里的文件名不给系统管理员看。
+func (s *Server) aiInDeptSpace(id int64) bool {
+	return slices.ContainsFunc(aiSt(s).spaces, func(sp aiSpace) bool { return sp.id == id && sp.deptID != 0 })
+}
+
 // aiKBNotIndexed 是问这个文件时文件不在知识库里的错误。
 func aiKBNotIndexed(d *aiDoc) *apiError {
 	msg := map[string]string{

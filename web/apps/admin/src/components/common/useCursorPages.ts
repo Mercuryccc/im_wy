@@ -22,6 +22,8 @@ export interface CursorPages<Row> {
   first: () => Promise<void>
   next: () => Promise<void>
   prev: () => void
+  /** 改了某一行以后换掉它，留在这一页：给每一行，返回新的或者原样返回。 */
+  update: (change: (row: Row) => Row) => void
 }
 
 /**
@@ -77,5 +79,6 @@ export function useCursorPages<Row>(fetch: (cursor?: string) => Promise<CursorPa
     prev: () => {
       if (!loading.value && page.value > 1) page.value--
     },
+    update: (change) => void (pages.value = pages.value.map((p) => ({ ...p, items: p.items.map(change) }))),
   }
 }
