@@ -60,7 +60,7 @@ func (p *pick) take(in taint) bool {
 
 // lines 去掉 list 里不带的。
 func (p *pick) lines(list []im.Line) []im.Line {
-	return slices.DeleteFunc(list, func(l im.Line) bool { return !p.take(p.c.taint(l.AI)) })
+	return slices.DeleteFunc(list, func(l im.Line) bool { return !p.take(p.c.taint(l.AI, l.Text)) })
 }
 
 // trail 是一件事做到现在的情况；分几次生成的，后面几次接着用。

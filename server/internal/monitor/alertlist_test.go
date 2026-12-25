@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,11 @@ func TestAlertRulesAndEvents(t *testing.T) {
 	var rules protocol.MonitorAlertRuleListResponse
 	if code := e.call(t, "GET", "/alert-rules", "", &rules); code != 200 || len(rules.Items) != 14 || len(rules.Recipients) != 1 || rules.Recipients[0].DisplayName != "王强" {
 		t.Errorf("规则 = %d %+v", code, rules)
+	}
+	for _, r := range rules.Items {
+		if r.Kind == protocol.MonitorAlertAIProvidersDown && !strings.Contains(r.Condition, "或者内网模型不可用、只有开放了公网的部门还能用（") {
+			t.Errorf("AI 模型不可用的条件 = %q", r.Condition)
+		}
 	}
 	var ev protocol.MonitorEventListResponse
 	if e.call(t, "GET", "/monitor/events", "", &ev); len(ev.Items) != 2 || ev.Items[0].Title != "已恢复：磁盘 /data 已用 83%" || ev.Items[0].Tone != "ok" || ev.Items[1].Source != "alert" || !ev.Items[1].At.Equal(t0.Add(-time.Hour)) {

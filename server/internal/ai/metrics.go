@@ -136,43 +136,35 @@ type Watch struct {
 // WatchedFeature 是一项能力的首选和备选现在能不能用。
 type WatchedFeature struct {
 	Feature, Label string
-	Down           bool // 没有对全单位都能用的，至少一个是停用了或者连续失败
-	Unknown        bool // 启动或改了提供方以后还没有成功过，不知道能不能用
+	Down           bool // 至少有一部分人用不了，因为提供方停用了或者连续失败
+	Unknown        bool // 没有坏，但是启动或改了提供方以后还没有成功过，不知道能不能用
 }
 
 // 首选和备选里看最好的那个。
 const (
-	watchNone   = iota // 没有要看的：没有配置，没有对任何人开放，或者只有一部分人能用而且好着
-	watchPartly        // 只有一部分人能用，还没有成功过
+	watchNone = iota // 没有要看的：没有配置，或者是没有开放的公网模型
 	watchDown
 	watchUnsure // 还没有成功过
 	watchGood
 )
 
-func (s *Service) watched(c *catalog, r route, m ref) int {
-	p := c.provider(m)
-	if p == nil {
-		return watchNone
+// watched 看 r 的首选和备选现在怎么样；open 是公网模型有没有对要看的人开放。
+func (s *Service) watched(c *catalog, r route, open bool) int {
+	best := watchNone
+	for _, m := range []ref{r.primary, r.fallback} {
+		p := c.provider(m)
+		if p == nil || p.isPublic() && !open {
+			continue
+		}
+		state := watchUnsure
+		if broken, worked := s.pool.proven(p.ID); broken || !p.facts.Enabled {
+			state = watchDown
+		} else if worked {
+			state = watchGood
+		}
+		best = max(best, state)
 	}
-	some, all := true, true
-	if p.isPublic() {
-		some, all = c.opened(r)
-	}
-	switch broken, worked := s.pool.proven(p.ID); {
-	case !p.facts.Enabled:
-		return watchDown
-	case !some:
-		return watchNone
-	case broken:
-		return watchDown
-	case !all && worked:
-		return watchNone
-	case !all:
-		return watchPartly
-	case worked:
-		return watchGood
-	}
-	return watchUnsure
+	return best
 }
 
 // Watch 由运行监控定期取来判断告警。
@@ -189,8 +181,10 @@ func (s *Service) Watch(ctx context.Context) (*Watch, error) {
 	for _, f := range features {
 		r := c.routes[f]
 		if c.provider(r.primary) != nil || c.provider(r.fallback) != nil {
-			best := max(s.watched(c, r, r.primary), s.watched(c, r, r.fallback))
-			w.Features = append(w.Features, WatchedFeature{f, featureNames[f], best == watchDown, best == watchPartly || best == watchUnsure})
+			some, all := c.opened(r) // 只对一部分人开放时，他们和别人分开看
+			a, b := s.watched(c, r, some), s.watched(c, r, all)
+			down := a == watchDown || b == watchDown
+			w.Features = append(w.Features, WatchedFeature{f, featureNames[f], down, !down && (a == watchUnsure || b == watchUnsure)})
 		}
 	}
 	_, w.Oldest, err = s.backlog(ctx)

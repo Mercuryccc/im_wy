@@ -45,7 +45,7 @@ func (s *Service) aiChecks(ctx context.Context, r *round, now time.Time) {
 			continue
 		}
 		r.checks = append(r.checks, check{kind: protocol.MonitorAlertAIProvidersDown, subject: f.Feature, tone: toneOf(false, f.Down),
-			title: "AI 的“" + f.Label + "”用不了", detail: "首选和备选模型都不可用，或者只有开放了公网的部门还能用；聊天不受影响。请在“AI 模型与路由”查看提供方是不是停用了，并测试连接，连接成功后自动恢复"})
+			title: "AI 的“" + f.Label + "”用不了", detail: "首选和备选模型都不可用，或者内网模型不可用、只有开放了公网的部门还能用；聊天不受影响。请在“AI 模型与路由”查看提供方是不是停用了，并测试连接，连接成功后自动恢复"})
 	}
 	if s.Index != nil && !w.Oldest.IsZero() {
 		wait := now.Sub(w.Oldest)

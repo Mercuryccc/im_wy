@@ -107,7 +107,7 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, p *pick) ([]Messa
 		l, err := t.s.Chats.Line(ctx, q.ConvID, id)
 		if err != nil {
 			return nil, err
-		} else if l != nil && p.take(p.c.taint(l.AI)) {
+		} else if l != nil && p.take(p.c.taint(l.AI, l.Text)) {
 			quote = "<引用>\n" + material(*l, q.CreatedAt, lineMaxText) + "</引用>\n"
 		}
 	}
@@ -118,7 +118,7 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, p *pick) ([]Messa
 		n := left - utf8.RuneCountInString(s)
 		if n < 0 {
 			break
-		} else if p.take(p.c.taint(l.AI)) {
+		} else if p.take(p.c.taint(l.AI, l.Text)) {
 			list, left = append(list, s), n
 		}
 	}

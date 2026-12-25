@@ -381,6 +381,11 @@ func TestAISummaryAndForward(t *testing.T) {
 		ds, _ := aiUntil(t, c, aiOK[protocol.AITaskStarted](t, sum(1024, "today"), http.StatusOK).TaskID)
 		return ds[len(ds)-1].Result
 	}
+	aiLate(s, s.convs[1024], 98, 14*time.Hour, "昨晚直连时说的")
+	ds, _ = aiUntil(t, c, aiOK[protocol.AITaskStarted](t, sum(1024, "unread"), http.StatusOK).TaskID)
+	if got := ds[len(ds)-1].Result.Text; !strings.Contains(got, "共有 4 条消息") || strings.Contains(got, "昨晚直连时说的") { // 只列最近发出的 3 条
+		t.Errorf("补传的没有排在前面：%q", got)
+	}
 	before := today()
 	s.mu.Lock()
 	cv := s.convs[1024]
@@ -488,8 +493,18 @@ func TestAISummaryAndForward(t *testing.T) {
 	}
 }
 
+// aiLate 在 cv 里补传一条以前直连时发的文字消息，before 是多久以前发的。
+func aiLate(s *Server, cv *conv, n int, before time.Duration, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := cv.msgs[len(cv.msgs)-1]
+	m.Seq, m.ID, m.Origin, m.HLC = m.Seq+1, msgID(n), protocol.MsgOriginP2P, strconv.FormatInt(m.CreatedAt.Add(-before).UnixMilli()<<16, 10)
+	m.Kind, m.Content = protocol.MsgKindText, mustJSON(protocol.TextContent{Text: text})
+	cv.msgs = append(cv.msgs, m)
+}
+
 func TestAIWriting(t *testing.T) {
-	_, srv := aiServer(t)
+	s, srv := aiServer(t)
 	l := login(t, srv, "IT0021", protocol.PlatformWindows)
 	c := authed(t, srv, l)
 	tok := l.AccessToken
@@ -507,6 +522,11 @@ func TestAIWriting(t *testing.T) {
 	ds, _ = aiUntil(t, c, r.TaskID)
 	if ds[0].ConvID != 1024 || !strings.Contains(ds[len(ds)-1].Result.Text, "明天上午十点评审") {
 		t.Fatalf("reply = %+v", ds)
+	}
+	aiLate(s, s.convs[1024], 98, 14*time.Hour, "昨晚说的") // 补传的旧消息不是最后一条
+	r = aiOK[protocol.AITaskStarted](t, write(tok, protocol.AIWritingRequest{Scene: "chat", Action: "reply", ConvID: 1024}), http.StatusOK)
+	if ds, _ = aiUntil(t, c, r.TaskID); !strings.Contains(ds[len(ds)-1].Result.Text, "明天上午十点评审") {
+		t.Errorf("补传以后 reply = %q", ds[len(ds)-1].Result.Text)
 	}
 
 	ln := login(t, srv, "IT0002", protocol.PlatformWeb).AccessToken // 部门管理员能发布公告
@@ -722,18 +742,19 @@ func TestAIMsgSendHooks(t *testing.T) {
 	if aiMentionAppsErr(s.convs[2048], []int64{1}) != "not_group" || aiMentionAppsErr(s.convs[1024], []int64{5}) != "not_found" {
 		t.Fatal("mention_apps check")
 	}
+	aiLate(s, s.convs[1024], 97, 365*24*time.Hour, "机密文件怎么归档") // 补传的旧消息不在最近发出的 20 条里
 	if e := send(1024, 4, protocol.MsgKindText, protocol.TextContent{Text: "@AI 助手 上周定的发布窗口是哪天？", MentionApps: []int64{1}}, ""); e != nil {
 		t.Fatal(e)
 	}
 	aiNext(t, cz, protocol.FrameMsgPush)
 	f = aiNext(t, cz, protocol.FrameAIDelta)
 	start := decode[protocol.AIDelta](t, f.D)
-	if start.ConvID != 1024 || start.ReplyTo == nil || start.ReplyTo.SenderID != 9 || start.ReplyTo.Seq != 357 {
+	if start.ConvID != 1024 || start.ReplyTo == nil || start.ReplyTo.SenderID != 9 || start.ReplyTo.Seq != 358 {
 		t.Fatalf("group start = %+v", start)
 	}
 	aiUntil(t, cz, start.TaskID)
 	ans = decode[protocol.Message](t, aiNext(t, cz, protocol.FrameMsgPush).D)
-	if ans.Seq != 358 || ans.AI == nil || ans.AI.ContextMsgCount != 20 || ans.AI.ReplyTo.SenderID != 9 {
+	if ans.Seq != 359 || ans.AI == nil || ans.AI.Sensitive || ans.AI.ContextMsgCount != 20 || ans.AI.ReplyTo.SenderID != 9 {
 		t.Fatalf("group answer = %+v", ans.AI)
 	}
 	aiNext(t, c, protocol.FrameMsgPush)
@@ -743,7 +764,7 @@ func TestAIMsgSendHooks(t *testing.T) {
 	zt := login(t, srv, "IT0012", protocol.PlatformWeb).AccessToken
 	aiOK[protocol.AITask](t, aiDo(t, srv, zt, http.MethodGet, "/api/v1/ai/tasks/"+start.TaskID, nil), http.StatusOK)
 	for _, v := range ok[protocol.SyncConvsResponse](t, c.request(protocol.FrameSyncConvs, struct{}{})).Items {
-		if v.ID == 1024 && v.MentionSeq != 358 {
+		if v.ID == 1024 && v.MentionSeq != 359 {
 			t.Fatalf("mention_seq = %d", v.MentionSeq)
 		}
 	}
@@ -757,7 +778,7 @@ func TestAIMsgSendHooks(t *testing.T) {
 	}
 	aiNext(t, c, protocol.FrameMsgPush)
 	d := decode[protocol.AIDelta](t, aiNext(t, c, protocol.FrameAIDelta).D)
-	if d.State != "error" || d.Err == nil || d.Err.Code != protocol.CodeAIQuotaExceeded || d.ReplyTo.Seq != 359 {
+	if d.State != "error" || d.Err == nil || d.Err.Code != protocol.CodeAIQuotaExceeded || d.ReplyTo.Seq != 360 {
 		t.Fatalf("error frame = %+v", d)
 	}
 	aiNext(t, cz, protocol.FrameMsgPush)
