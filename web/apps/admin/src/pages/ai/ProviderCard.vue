@@ -42,6 +42,8 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load)
+/** 出网代理清空了，提供方的设置也跟着变。 */
+defineExpose({ reload: load })
 
 /** 列表可能是很久以前取的：先取最新的再做，已经被删掉的说一声。 */
 async function withLatest(id: number, work: (p: AIProvider) => unknown): Promise<void> {

@@ -1,5 +1,5 @@
 /** AI 后台的接口（docs/api/http/ai.md「后台」），只有系统管理员能调。 */
-import type { AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest } from '@im/protocol'
+import type { AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest } from '@im/protocol'
 import { rest } from './http'
 
 export const listProviders = async (): Promise<AIProvider[]> => (await rest.get<AIProviderListResponse>('/admin/ai/providers')).items
@@ -14,3 +14,9 @@ export const testProvider = (id: number): Promise<AIProviderTestResponse> => res
 export const listRoutes = async (): Promise<AIRoute[]> => (await rest.get<AIRouteListResponse>('/admin/ai/routes')).items
 /** 整份替换；新开放了公网而没有带 confirm_public 时返回 ai_public_confirm_required。 */
 export const putRoute = (feature: string, req: AIRouteUpdateRequest): Promise<AIRoute> => rest.put(`/admin/ai/routes/${feature}`, req)
+
+/** 额度、排队、上下文、出网代理，还有公网总开关的状态；整份替换，总开关不在这里改。 */
+export const getSettings = (): Promise<AISettings> => rest.get('/admin/ai/settings')
+export const putSettings = (req: AISettingsUpdateRequest): Promise<AISettings> => rest.put('/admin/ai/settings', req)
+/** 命中就不发往公网的词。 */
+export const getWords = (): Promise<AISensitiveWords> => rest.get('/admin/ai/sensitive-words')

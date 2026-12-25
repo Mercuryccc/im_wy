@@ -3,7 +3,7 @@ import { ApiError } from '@im/core'
 import type { AIProvider, AIRoute, AIRouteUpdateRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ModelsPage from '../ai/ModelsPage.vue'
-import { FOUR, LATER, model, nil, provider, publicModel, publicProvider, route } from './ai-data'
+import { FOUR, LATER, model, nil, onPublic, provider, publicModel, publicProvider, route } from './ai-data'
 import { DEPTS, byText, click, fill, menuItem, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
@@ -34,6 +34,7 @@ const put = (feature: string, req: AIRouteUpdateRequest): AIRoute => {
 }
 beforeEach(() => {
   reset()
+  onPublic()
   providers = [provider(), publicProvider()]
   items = FOUR.map((f) => route(f))
   on('GET /admin/ai/providers', () => ({ items: providers }))

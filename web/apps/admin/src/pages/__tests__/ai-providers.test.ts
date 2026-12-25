@@ -3,7 +3,7 @@ import { ApiError } from '@im/core'
 import type { AIProvider, AIProviderUpdateRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ModelsPage from '../ai/ModelsPage.vue'
-import { LATER, provider, publicProvider } from './ai-data'
+import { LATER, onPublic, provider, publicProvider } from './ai-data'
 import { click, menuItem, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
@@ -21,6 +21,7 @@ async function act(name: string, item: string): Promise<void> {
 let items: AIProvider[]
 beforeEach(() => {
   reset()
+  onPublic()
   items = [provider(), publicProvider()]
   on(`GET ${LIST}`, () => ({ items }))
   on('GET /admin/ai/routes', () => ({ items: [] }))
