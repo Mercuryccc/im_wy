@@ -197,6 +197,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 和 server 任务用同一个镜像、同一个版本；在后台构建和启动，和下面的编译、装依赖同时进行。这里不提供扩展词典，所以不带它的地址
+      - name: 启动 Elasticsearch（后台）
+        run: |
+          version=$(sed -n 's/^ES_VERSION=//p' deploy/dev.env.example)
+          nohup sh -c "docker build -q --build-arg ES_VERSION=$version -t im-elasticsearch deploy/elasticsearch \
+            && docker run -d --name im-itest-es -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+              -e cluster.routing.allocation.disk.threshold_enabled=false -e 'ES_JAVA_OPTS=-Xms512m -Xmx512m' im-elasticsearch" \
+            > "$RUNNER_TEMP/es-start.log" 2>&1 &
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -220,6 +229,11 @@ jobs:
         working-directory: web
         run: pnpm install --frozen-lockfile
 
+      - name: 等 Elasticsearch 就绪
+        run: |
+          curl -fsS --retry 90 --retry-delay 2 --retry-all-errors "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s" \
+            || { cat "$RUNNER_TEMP/es-start.log"; docker logs --tail 50 im-itest-es; exit 1; }
+
       - name: 联调测试
         working-directory: web
         env:
@@ -229,6 +243,7 @@ jobs:
           IM_ITEST_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
           IM_ITEST_REDIS_ADDR: 127.0.0.1:6379
           IM_ITEST_RABBITMQ_URL: amqp://im:ci-rabbit@127.0.0.1:5672/
+          IM_ITEST_ES_URL: http://127.0.0.1:9200
           IM_ITEST_LOG_DIR: ${{ runner.temp }}/imserver-logs
         run: pnpm test:integration
 

@@ -1,5 +1,6 @@
 /**
- * 联调测试的环境（vitest globalSetup）：建临时数据库 → imctl ca init → imserver migrate → 写测试账号 → 起 serve 和 worker。
+ * 联调测试的环境（vitest globalSetup）：建临时数据库 → imctl ca init → imserver migrate → 写测试账号 → 起 serve 和 worker，
+ * 再起一个没有接 Elasticsearch 的 serve，库和 Redis 是同一份，只用来测搜索服务不可用时的情形。
  * 少一项配置、连不上服务或服务起不来都直接报错，不跳过。跑法见 vitest.integration.config.ts。
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -15,6 +16,8 @@ declare module 'vitest' {
   interface ProvidedContext {
     /** imserver 的监听端口（127.0.0.1）。 */
     serverPort: number
+    /** 没有接搜索服务的那个 imserver 的端口。 */
+    plainPort: number
     /** 全部测试账号的口令。 */
     password: string
   }
@@ -55,6 +58,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   writeFileSync(path.join(dataDir, 'keys', 'kek'), randomBytes(32).toString('base64'), { mode: 0o600 })
 
   const port = await freePort()
+  const plainPort = await freePort()
   const serverEnv = {
     ...process.env,
     IM_STUBS: '',
@@ -63,11 +67,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
     IM_MYSQL_DSN: `${env('IM_ITEST_MYSQL_DSN')}${db}`,
     IM_REDIS_ADDR: env('IM_ITEST_REDIS_ADDR'),
     IM_RABBITMQ_URL: env('IM_ITEST_RABBITMQ_URL'),
+    IM_ES_URL: env('IM_ITEST_ES_URL'),
   }
   const children: ChildProcess[] = []
-  const start = (cmd: string): ChildProcess => {
-    const log = openSync(path.join(logDir, `${cmd}.log`), 'w')
-    const child = spawn(bin, [cmd], { env: serverEnv, stdio: ['ignore', log, log] })
+  const start = (cmd: string, name = cmd, more = {}): ChildProcess => {
+    const log = openSync(path.join(logDir, `${name}.log`), 'w')
+    const child = spawn(bin, [cmd], { env: { ...serverEnv, ...more }, stdio: ['ignore', log, log] })
     child.once('error', () => undefined) // 起不来时 exitCode 仍为 null，由下面的就绪检查报错
     children.push(child)
     return child
@@ -101,18 +106,21 @@ export default async function setup(project: TestProject): Promise<() => Promise
     const password = randomPassword()
     mysql(seedSQL(password), db)
 
-    const serve = start('serve')
-    const worker = start('worker')
+    const all = {
+      serve: start('serve'),
+      worker: start('worker'),
+      'serve-plain': start('serve', 'serve-plain', { IM_HTTP_ADDR: `127.0.0.1:${plainPort}`, IM_ES_URL: '' }),
+    }
+    const ready = (p: number): Promise<boolean> => fetch(`http://127.0.0.1:${p}/readyz`).then((r) => r.ok, () => false)
     const deadline = Date.now() + 30_000
     for (;;) {
-      if (serve.exitCode !== null) throw new Error(`imserver serve 退出了（${serve.exitCode}），日志在 ${logDir}`)
-      if (worker.exitCode !== null) throw new Error(`imserver worker 退出了（${worker.exitCode}），日志在 ${logDir}`)
-      const ready = await fetch(`http://127.0.0.1:${port}/readyz`).then((r) => r.ok, () => false)
-      if (ready) break
+      for (const [name, c] of Object.entries(all)) if (c.exitCode !== null) throw new Error(`imserver ${name} 退出了（${c.exitCode}），日志在 ${logDir}`)
+      if ((await ready(port)) && (await ready(plainPort))) break
       if (Date.now() > deadline) throw new Error(`imserver 30 秒内没有就绪，日志在 ${logDir}`)
       await new Promise((r) => setTimeout(r, 200))
     }
     project.provide('serverPort', port)
+    project.provide('plainPort', plainPort)
     project.provide('password', password)
   } catch (e) {
     await stop()

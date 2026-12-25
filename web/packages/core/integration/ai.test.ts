@@ -4,11 +4,12 @@
  * 后台用管理后台自己的接口方法，只把它的 rest 换成甲（系统管理员）这个终端的。
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { FrameAIDelta, FrameMsgPush, type AIDelta, type AIProvider, type AIStatusResponse } from '@im/protocol'
+import { FrameAIDelta, FrameMsgPush, type AIDelta, type AIProvider, type AIStatusResponse, type Space, type SpaceEntry } from '@im/protocol'
 import * as admin from '../../../apps/admin/src/api/ai'
-import { aiCaption, aiEnded, AiTasks, type AiTask, type RestClient, type StoredMessage } from '../src/index'
-import { FakeModel, USAGE } from './fake-model'
+import { aiCaption, aiEnded, AiTasks, uuid7, type AiTask, type RestClient, type StoredMessage } from '../src/index'
+import { FakeModel, USAGE, type Turn } from './fake-model'
 import { ACCOUNTS, failure, Terminal, until } from './harness'
+import { addFile, groupSpace, ownSpace } from './library'
 
 const http = vi.hoisted(() => ({ rest: undefined as unknown }))
 vi.mock('../../../apps/admin/src/api/http', () => ({
@@ -49,6 +50,12 @@ function watch(t: Terminal): void {
   t.client.onStateChange((state) => {
     if (state === 'online') list.resync()
   })
+  t.askKb = async ({ msgId, convId, content }) => {
+    const res = await t.client.ai.askKb({ question: (content as { text: string }).text, conv_id: convId, msg_id: msgId })
+    const { seq, sender_id } = res.question!
+    list.track(res, { feature: 'kb', convId, replyTo: { msg_id: msgId, seq, sender_id } })
+    return res.question!
+  }
 }
 
 beforeAll(async () => {
@@ -57,7 +64,7 @@ beforeAll(async () => {
   yi = await (await Terminal.browser()).ready('yi')
   yiApp = await (await Terminal.desktop()).ready('yi')
   bing = await (await Terminal.browser()).ready('bing')
-  for (const t of [yi, yiApp, bing]) watch(t)
+  for (const t of [jia, yi, yiApp, bing]) watch(t)
   tasks.get(yi)!.onQuota((pct) => quotas.push(pct))
 
   http.rest = jia.client.rest
@@ -399,5 +406,75 @@ describe('总结、写作和群里提问', () => {
       expect(aiCaption(answer.ai!)).toMatch(/^参考了本群最近 1 条消息 · /)
     }
     expect(model.waiting).toEqual([]) // 只有 @ 的那一条去问了模型
+  })
+})
+
+describe('知识库问答', () => {
+  /** 乙的群空间里的，甲也看得到；乙、丙各自个人空间里的。三份都和问题有关。 */
+  const FILES = { shared: '联调住宿标准.txt', yi: '乙的报销备忘.txt', bing: '丙的报销笔记.txt' }
+  const QUESTION = '出差住宿费每晚多少钱？'
+  let shared: SpaceEntry
+  let private_: SpaceEntry
+  let space: Space
+
+  beforeAll(async () => {
+    await admin.putRoute('kb', { primary: { provider_id: main.id, model: MAIN }, allow_public: false })
+    space = (await groupSpace(yi, '联调问答群', [ACCOUNTS.jia.id])).space
+    shared = await addFile(yi, space.id, FILES.shared, '出差住宿费每晚不超过三百八十元，超出的部分自己承担。')
+    private_ = await addFile(yi, (await ownSpace(yi)).id, FILES.yi, '我上次出差住宿费每晚花了四百二十元，还没报销。')
+    const other = await addFile(bing, (await ownSpace(bing)).id, FILES.bing, '出差住宿费每晚多少钱要去问行政。')
+    for (const [t, e] of [[yi, shared], [yi, private_], [bing, other]] as const) {
+      await until(`${e.name} 进入知识库`, async () => (await t.client.spaces.entry(e.space_id, e.id)).kb_status === 'done', 20_000)
+    }
+    // 写进索引以后最多再过 1 秒才查得到；这里直接刷新，不靠等时间
+    const refreshed = await fetch(`${process.env.IM_ITEST_ES_URL}/im-kb/_refresh`, { method: 'POST' })
+    expect(refreshed.status).toBe(200)
+  })
+
+  /** 在新的 AI 对话里问文件库，返回发给模型的材料里有哪几份文件，和回答落成的消息。回答引用材料里的全部片段。 */
+  async function askLibrary(t: Terminal): Promise<{ turn: Turn; files: string[]; answer: StoredMessage }> {
+    const conv = await newChat(t)
+    const question = await t.engine.sendMessage(conv, 'text', { text: QUESTION }, { kb: {} })
+    const turn = await model.turn(MAIN)
+    const files = [...turn.prompt.matchAll(/^\[(\d+)\] (.+)$/gm)].map((m) => m[2]!)
+    turn.say(`见材料。${files.map((_, i) => `[${i + 1}]`).join('')}`)
+    turn.finish()
+    return { turn, files, answer: await answered(conv, question, t) }
+  }
+
+  it('回答带出处：材料来自本人能打开的全部空间，出处的文件、空间和摘录对得上', async () => {
+    const { turn, files, answer } = await askLibrary(yi)
+    expect([...files].sort()).toEqual([FILES.shared, FILES.yi].sort())
+    expect(turn.prompt).toContain('不超过三百八十元')
+    expect(turn.prompt).toContain(QUESTION)
+    expect(answer).toMatchObject({ sender_kind: 'app', content: { text: '见材料。[1][2]' }, ai: { feature: 'kb', finish: 'done' } })
+    expect(answer.ai!.kb!.no_answer ?? false).toBe(false)
+    expect(answer.ai!.sources!.map((s) => s.file_name)).toEqual(files)
+    const source = answer.ai!.sources!.find((s) => s.file_id === shared.file!.id)
+    expect(source).toMatchObject({ file_name: FILES.shared, space_id: space.id, space_name: space.name })
+    expect(source!.snippet).toContain('三百八十元')
+  })
+
+  it('没有权限的人问同样的问题：发给模型的材料和出处里都没有那份文件；个人空间的连系统管理员也问不到', async () => {
+    const ofBing = await askLibrary(bing)
+    expect(ofBing.files).toEqual([FILES.bing])
+    const ofJia = await askLibrary(jia)
+    expect(ofJia.files).toEqual([FILES.shared])
+    for (const [{ turn, answer }, hidden] of [
+      [ofBing, [FILES.shared, '三百八十', FILES.yi, '四百二十']],
+      [ofJia, [FILES.yi, '四百二十', FILES.bing, '去问行政']],
+    ] as const) {
+      const all = JSON.stringify([turn.messages, answer])
+      for (const word of hidden) expect(all).not.toContain(word)
+    }
+
+    // 指名问那个空间、那个文件也不行，不会去问模型
+    for (const req of [{ file_id: shared.file!.id }, { file_id: private_.file!.id }]) {
+      expect(await failure(bing.client.ai.askKb({ question: QUESTION, ...req }))).toMatchObject({ status: 404, code: 'not_found' })
+    }
+    const conv = await newChat(bing)
+    const named = { question: QUESTION, conv_id: conv, msg_id: uuid7(), space_ids: [space.id] }
+    expect(await failure(bing.client.ai.askKb(named))).toMatchObject({ status: 404, code: 'not_found' })
+    expect(model.waiting).toEqual([])
   })
 })

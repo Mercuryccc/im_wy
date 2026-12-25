@@ -4,7 +4,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { afterAll, inject } from 'vitest'
-import { createClient, createRuntime, SyncEngine, type ImClient, type KickedInfo, type Runtime, type StoredMessage } from '../src/index'
+import { createClient, createRuntime, SyncEngine, type ImClient, type KickedInfo, type Runtime, type StoredMessage, type SyncEngineOptions } from '../src/index'
 import { ACCOUNTS, type AccountKey } from './accounts'
 import { Link } from './link'
 
@@ -92,6 +92,10 @@ export class Terminal {
   readonly engine: SyncEngine
   readonly requests: Array<{ method: string; path: string; status: number }> = []
   readonly kicked: KickedInfo[] = []
+  /** 收到的事件（event.push），按先后。 */
+  readonly events: Array<{ kind: string } & Record<string, unknown>> = []
+  /** 问文件库的提问怎么发，由用例接上（应用里是 web/apps/client/src/im/ai.ts 的 askKb）。 */
+  askKb?: SyncEngineOptions['askKb']
   expired = 0
 
   private constructor(
@@ -107,14 +111,17 @@ export class Terminal {
         wsUrl: () => `ws://127.0.0.1:${link.port}/ws`,
       }),
     )
-    this.engine = new SyncEngine({ client: this.client, fetchConversation: (id) => this.client.convs.get(id) })
+    this.engine = new SyncEngine({ client: this.client, fetchConversation: (id) => this.client.convs.get(id), askKb: (msg) => this.askKb!(msg) })
+    this.client.onPush((f) => {
+      if (f.t === 'event.push') this.events.push(f.d as { kind: string })
+    })
     this.client.onKicked((info) => this.kicked.push(info))
     this.client.onSessionExpired(() => (this.expired += 1))
     opened.add(this)
   }
 
-  static async browser(profile = new Profile()): Promise<Terminal> {
-    return new Terminal(await Link.open(inject('serverPort')), profile, { ...createRuntime(), kind: 'browser' })
+  static async browser(profile = new Profile(), port = inject('serverPort')): Promise<Terminal> {
+    return new Terminal(await Link.open(port), profile, { ...createRuntime(), kind: 'browser' })
   }
 
   /** 桌面端：刷新令牌在 store 里。传入另一个终端的 store 就是重启程序。 */

@@ -9,6 +9,7 @@
 //   IM_ITEST_MYSQL_CONTAINER   MySQL 容器的名字或 ID，建库和写测试账号用
 //   IM_ITEST_REDIS_ADDR        Redis 地址
 //   IM_ITEST_RABBITMQ_URL      RabbitMQ 地址
+//   IM_ITEST_ES_URL            Elasticsearch 地址，镜像用 deploy/elasticsearch（带中文分词）；索引名是固定的，要用一个空的
 //   IM_ITEST_LOG_DIR           可选，服务端日志放在哪
 import { defineConfig } from 'vitest/config'
 
