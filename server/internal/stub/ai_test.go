@@ -1144,6 +1144,11 @@ func TestAIAdminKBAndMetrics(t *testing.T) {
 	if len(jobs.Items) != 2 || jobs.NextCursor == "" || jobs.Items[0].FileID != 5606 {
 		t.Fatalf("space jobs = %+v", jobs)
 	}
+	for _, j := range aiOK[protocol.AIKBJobListResponse](t, get("/api/v1/admin/ai/kb/jobs"), http.StatusOK).Items {
+		if (j.FileName == "") != (j.Space.ID == 12 || j.Space.ID > 33) {
+			t.Errorf("个人空间、群空间里的文件才不给文件名：%+v", j)
+		}
+	}
 	apiErr(t, get("/api/v1/admin/ai/kb/jobs?status=x"), http.StatusBadRequest, protocol.CodeInvalidRequest)
 
 	q := aiOK[protocol.AIKBQueuedResponse](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/admin/ai/kb/jobs/retry", nil), http.StatusOK)
