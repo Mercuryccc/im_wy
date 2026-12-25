@@ -9,7 +9,7 @@ vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
   return {
-    aiAppId: ref(1), book: { childrenOf: () => [], dept: () => undefined }, bookTick: ref(0), myGroups: h.groups, orgReady: ref(false), orgFailed: ref(false),
+    aiAppId: ref(1), book: { childrenOf: () => [], dept: () => undefined }, bookTick: ref(0), meId: ref(9), myGroups: h.groups, orgReady: ref(false), orgFailed: ref(false),
     openAiEntry: h.openAi, openConversation: h.open, reloadOrg: vi.fn(),
   }
 })

@@ -27,6 +27,7 @@ const form = reactive({ name: '', dept_id: undefined as number | undefined, titl
 type Field = keyof typeof form
 const errors = ref<Partial<Record<Field, string>>>({})
 const departments = ref<AuthRegisterDept[]>([])
+const deptsFailed = ref(false)
 /** 已经提交过的申请；没有就是新申请。 */
 const registration = ref<AuthRegistration>()
 /** 申请时设置的密码，查进度、改申请都要用；只在内存里。 */
@@ -37,8 +38,17 @@ const rules = computed(() => passwordRules(policy.value, form.password, form.use
 const rejected = computed(() => (registration.value ? registration.value.status === 'rejected' : !!props.rejectReason))
 const rejectReason = computed(() => registration.value?.reject_reason ?? props.rejectReason ?? '未说明原因')
 
+async function loadDepartments(): Promise<void> {
+  deptsFailed.value = false
+  try {
+    departments.value = (await api.registerDepartments()).items
+  } catch {
+    deptsFailed.value = true
+  }
+}
+
 onMounted(() => {
-  void api.registerDepartments().then((res) => (departments.value = res.items)).catch(() => {})
+  void loadDepartments()
   void api.passwordPolicy().then((p) => (policy.value = p)).catch(() => {})
   if (props.initialUsername && applyPassword) void restore()
 })
@@ -292,7 +302,27 @@ const status = computed(() => {
               :size="16"
             />
           </span>
-          <FieldError :text="errors.dept_id" />
+          <span
+            v-if="deptsFailed"
+            class="help errt"
+            role="alert"
+          >
+            <ImIcon
+              name="info"
+              :size="14"
+            />部门列表没有取到
+            <button
+              type="button"
+              class="lk"
+              @click="loadDepartments"
+            >
+              重试
+            </button>
+          </span>
+          <FieldError
+            v-else
+            :text="errors.dept_id"
+          />
         </div>
         <div class="fld">
           <label

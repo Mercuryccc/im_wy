@@ -196,6 +196,11 @@ function toneClass(id: number): string {
   line-height: 20px;
   color: var(--ink);
 }
+/* 不能再提醒时名单照样要看得清 */
+.ur:has(input:disabled) {
+  color: var(--ink);
+  cursor: default;
+}
 .ur + .ur {
   border-top: 1px solid var(--hl);
 }

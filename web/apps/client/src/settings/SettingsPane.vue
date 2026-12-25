@@ -214,6 +214,7 @@ onMounted(() => {
 const passwordReady = computed(() => !!oldPassword.value && !!newPassword.value && newPassword.value === confirmPassword.value)
 
 async function submitPassword(): Promise<void> {
+  if (passwordBusy.value) return
   if (newPassword.value !== confirmPassword.value) {
     toast('两次输入的新密码不一样', 'bad')
     return
@@ -520,7 +521,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
                   type="password"
                   autocomplete="new-password"
                   aria-label="确认新密码"
-                  @keydown.enter="passwordReady && submitPassword()"
+                  @keydown.enter="!$event.repeat && passwordReady && submitPassword()"
                 >
               </span>
             </div>

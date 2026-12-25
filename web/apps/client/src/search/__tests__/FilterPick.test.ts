@@ -40,6 +40,9 @@ describe('筛选用的可查找下拉', () => {
     expect(wrapper.find('button.ipt').attributes('aria-expanded')).toBe('false')
     await wrapper.setProps({ modelValue: 1030 })
     expect(wrapper.find('button.ipt').text()).toBe('项目周会')
+    // 选中的不在选项里：不能写成“全部”
+    await wrapper.setProps({ modelValue: 5555, selectedText: '安静的群' })
+    expect(wrapper.find('button.ipt').text()).toBe('安静的群')
   })
 
   it('点开是选项列表，第一项是“全部”；选一项就抛出 ID 并关掉', async () => {

@@ -872,20 +872,21 @@ function notifyMessage(msg: StoredMessage, conv: StoredConversation | undefined,
   const strong = (mention && prefs.notify.mentionAlways) || groupNotice
   if (!strong && (conv?.muted || dnd)) return
   if (!looking()) systemNotify.current.attention?.()
-  if (!strong && !prefs.notify.popup) return
-  const title = conv ? conversationTitle(conv) : '新消息'
-  const who = senderLabel(msg, nameOf)
-  const group = conv?.type !== 'direct'
-  const body = groupNotice
-    ? systemMessageText(content as SystemContent, { meId: state.meId, nameOf })
-    : group
-      ? `${who}：${messageSummary(msg)}`
-      : messageSummary(msg)
-  notify(
-    { convId: msg.conv_id, seq: msg.seq, msgId: msg.id, title, body, strong },
-    { key: msg.id, avatarName: title, group, reply: !group && msg.kind !== 'system' },
-  )
-  if (prefs.notify.sound && !dnd) beep()
+  if (strong || prefs.notify.popup) {
+    const title = conv ? conversationTitle(conv) : '新消息'
+    const who = senderLabel(msg, nameOf)
+    const group = conv?.type !== 'direct'
+    const body = groupNotice
+      ? systemMessageText(content as SystemContent, { meId: state.meId, nameOf })
+      : group
+        ? `${who}：${messageSummary(msg)}`
+        : messageSummary(msg)
+    notify(
+      { convId: msg.conv_id, seq: msg.seq, msgId: msg.id, title, body, strong },
+      { key: msg.id, avatarName: title, group, reply: !group && msg.kind !== 'system' },
+    )
+  }
+  if (prefs.notify.sound && !dnd) beep() // 不看弹窗开关：可以只响不弹
 }
 
 function notify(notice: Omit<MessageNotice, 'id'>, extra: Pick<SystemNotice, 'key' | 'avatarName' | 'group' | 'reply'>): void {

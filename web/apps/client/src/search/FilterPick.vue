@@ -22,6 +22,8 @@ const props = withDefaults(
     /** 选中的 ID；undefined 或 0 表示“全部”。 */
     modelValue?: number
     allText: string
+    /** 选中的不在选项里时写什么；不给就写“全部”。 */
+    selectedText?: string
     /** 按搜索框里的词给出选项；没有搜索框时给全部。 */
     source: (query: string) => PickOption[]
     /** 显示搜索框（选项多，或要从通讯录里找人）。 */
@@ -31,7 +33,7 @@ const props = withDefaults(
     emptyHint?: string
     disabled?: boolean
   }>(),
-  { modelValue: undefined, searchable: false, searchPlaceholder: '搜索', emptyHint: undefined, disabled: false },
+  { modelValue: undefined, selectedText: undefined, searchable: false, searchPlaceholder: '搜索', emptyHint: undefined, disabled: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [id: number | undefined] }>()
 
@@ -57,7 +59,7 @@ const activeDescendant = computed(() => {
   return row ? `${listId}-${row.id}` : undefined
 })
 const selectedLabel = computed(() =>
-  picked.value?.id === selectedId.value ? picked.value.label : (rows.value.find((o) => o.id === selectedId.value)?.label ?? props.allText),
+  picked.value?.id === selectedId.value ? picked.value.label : (rows.value.find((o) => o.id === selectedId.value)?.label ?? props.selectedText ?? props.allText),
 )
 
 watch(
