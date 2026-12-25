@@ -24,7 +24,7 @@ async function flip(): Promise<void> {
   await settle()
 }
 async function pick(option: string): Promise<void> {
-  if (![...document.querySelectorAll('.el-select-dropdown__item')].some((o) => visible(o) && o.textContent!.includes('（首选，总是可以选）'))) byText('input', '用户可选的模型').closest<HTMLElement>('.el-select__wrapper')!.click()
+  if (![...document.querySelectorAll('.el-select-dropdown__item')].some((o) => visible(o) && o.textContent!.includes('（首选，不勾也能选）'))) byText('input', '用户可选的模型').closest<HTMLElement>('.el-select__wrapper')!.click()
   await settle()
   await click('.el-select-dropdown__item', option)
 }
@@ -60,19 +60,19 @@ beforeEach(() => {
 })
 
 describe('用户可选的模型', () => {
-  it('首选不用勾；公网的照样能勾，不用确认；保存后列表跟着变', async () => {
+  it('首选不勾也能选，勾了照样保存；公网的不用确认；保存后列表跟着变', async () => {
     await open(ModelsPage)
     await edit()
     expect(document.querySelector('.el-drawer .seg')).toBeNull()
     await pick('qwen-32b')
-    expect(byText('.el-select-dropdown__item', 'qwen-72b（首选，总是可以选）').classList.contains('is-disabled')).toBe(true)
+    await pick('qwen-72b（首选，不勾也能选）')
     await pick('deepseek-chat')
-    expect(tags()).toEqual(['qwen-32b（单位大模型平台）', 'deepseek-chat（DeepSeek）'])
+    expect(tags()).toEqual(['qwen-32b（单位大模型平台）', 'qwen-72b（单位大模型平台）', 'deepseek-chat（DeepSeek）'])
     await save()
-    expect(sent(PUT)).toEqual([{ ...KEPT, selectable_models: [{ provider_id: 1, model: 'qwen-32b' }, { provider_id: 3, model: 'deepseek-chat' }], allow_public: false, public_scope: 'depts', public_dept_ids: [] }])
+    expect(sent(PUT)).toEqual([{ ...KEPT, selectable_models: [{ provider_id: 1, model: 'qwen-32b' }, { provider_id: 1, model: 'qwen-72b' }, { provider_id: 3, model: 'deepseek-chat' }], allow_public: false, public_scope: 'depts', public_dept_ids: [] }])
     await shows('“对话助手”已保存')
     await closed()
-    expect(squash(document.querySelector('.routes tbody tr')!.textContent)).toContain('qwen-32b、deepseek-chat')
+    expect(squash(document.querySelector('.routes tbody tr')!.textContent)).toContain('qwen-32b（单位大模型平台）、qwen-72b（单位大模型平台）、deepseek-chat（DeepSeek）')
   })
 
   it('最多 10 个', async () => {

@@ -8,7 +8,7 @@ import { AdminCard, AdminTable, failResult, okResult, type ColumnDef } from '../
 import MenuIcon from '../../components/MenuIcon.vue'
 import RouteDrawer from './RouteDrawer.vue'
 import { FEATURES } from './providers'
-import { NONE, bodyOf, draftOf, groupsOf, sourceOf } from './routes'
+import { NONE, bodyOf, draftOf, fullOf, groupsOf, sourceOf } from './routes'
 
 const props = defineProps<{ providers: AIProvider[] }>()
 
@@ -46,6 +46,16 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load)
+/** 提供方说还有能力在用时重新取，让人看得到是哪一项；正在保存的不取，免得旧的盖掉刚存的。 */
+defineExpose({ reload: () => void (saving.value || load()) })
+
+const otherOf = (key: Which['key']): Which['key'] => (key === 'primary' ? 'fallback' : 'primary')
+/** 选项后面的说明：首选和备选不能是同一个，选了另一格正在用的就对调；没有备选时没有可以换过去的，不能选。 */
+function noteOf(row: AIRoute, key: Which['key'], id: string): { text: string; off: boolean } {
+  const [mine, other] = [row[key], draftOf(row)[otherOf(key)]]
+  if (other !== id) return { text: '', off: false }
+  return mine ? { text: `（和${key === 'primary' ? '备选' : '首选'}对调）`, off: false } : { text: '（已是首选）', off: true }
+}
 
 /** 换首选或备选。接口整份替换，所以先取最新的，只换这一项；和表格里的不是同一份，说明别人刚改过，不提交。 */
 async function pick(row: AIRoute, { key, label }: Which, id: string): Promise<void> {
@@ -55,9 +65,12 @@ async function pick(row: AIRoute, { key, label }: Which, id: string): Promise<vo
     rows.value = await listRoutes()
     const now = rows.value.find((r) => r.feature === row.feature)!
     if (now.updated_at !== row.updated_at) return failResult(`“${name}”刚被别人改过，已换成最新的，请核对后再选`)
-    const saved = await putRoute(row.feature, bodyOf({ ...draftOf(now), [key]: id }))
+    const old = draftOf(now)
+    const swap = old[otherOf(key)] === id
+    const saved = await putRoute(row.feature, bodyOf({ ...old, ...(swap && { [otherOf(key)]: old[key] }), [key]: id }))
     rows.value = rows.value.map((r) => (r.feature === row.feature ? saved : r))
-    okResult(saved[key] ? `“${name}”的${label}换成了 ${saved[key].model}（${saved[key].provider_name}）` : `“${name}”不用备选模型了`)
+    if (swap) okResult(`“${name}”的首选和备选对调了：首选 ${fullOf(saved.primary!)}，备选 ${fullOf(saved.fallback!)}`)
+    else okResult(saved[key] ? `“${name}”的${label}换成了 ${fullOf(saved[key])}` : `“${name}”不用备选模型了`)
   } catch (e) {
     failResult(reasonOf(e, { not_found: '模型已经被去掉了，请刷新页面后重新选' }))
   } finally {
@@ -119,14 +132,15 @@ const scopeOf = (r: AIRoute): string => {
             :key="g.label"
             :label="g.label"
           >
-            <!-- 首选和备选不能是同一个 -->
             <el-option
               v-for="o in g.options"
               :key="o.value"
               :value="o.value"
               :label="o.label"
-              :disabled="MODELS.some((x) => x.key !== m.key && draftOf(row)[x.key] === o.value)"
-            />
+              :disabled="noteOf(row, m.key, o.value).off"
+            >
+              {{ o.label }}{{ noteOf(row, m.key, o.value).text }}
+            </el-option>
           </el-option-group>
         </el-select>
         <template v-if="row[m.key]">
@@ -139,7 +153,7 @@ const scopeOf = (r: AIRoute): string => {
         </template>
       </template>
       <template #cell-selectable_models="{ row }">
-        <span class="dim">{{ row.selectable_models.map((m) => m.model).join('、') || '不能选' }}</span>
+        <span class="dim">{{ row.selectable_models.map(fullOf).join('、') || '不能选' }}</span>
       </template>
       <template #cell-allow_public="{ row }">
         <span :class="{ dim: !row.allow_public }">{{ row.allow_public ? '允许' : '关闭' }}</span>

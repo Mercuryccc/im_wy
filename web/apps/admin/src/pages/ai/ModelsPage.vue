@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /** 模型与路由（原型 Admin），只有系统管理员能进。 */
 import type { AIProvider } from '@im/protocol'
-import { shallowRef } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { AdminPage } from '../../components/common'
 import ProviderCard from './ProviderCard.vue'
 import RouteCard from './RouteCard.vue'
 
 const providers = shallowRef<AIProvider[]>([])
+const routes = ref<InstanceType<typeof RouteCard>>()
 </script>
 
 <template>
@@ -14,7 +15,13 @@ const providers = shallowRef<AIProvider[]>([])
     title="模型与路由"
     desc="所有模型都通过 OpenAI 兼容接口接入；每项能力指定首选和备选模型，首选不可用时自动切换。"
   >
-    <ProviderCard @change="(rows) => (providers = rows)" />
-    <RouteCard :providers="providers" />
+    <ProviderCard
+      @change="(rows) => (providers = rows)"
+      @used="routes?.reload()"
+    />
+    <RouteCard
+      ref="routes"
+      :providers="providers"
+    />
   </AdminPage>
 </template>

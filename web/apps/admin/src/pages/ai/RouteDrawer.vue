@@ -151,9 +151,8 @@ async function save(): Promise<void> {
               :key="o.value"
               :value="o.value"
               :label="o.full"
-              :disabled="o.value === draft.primary"
             >
-              {{ o.label }}{{ o.value === draft.primary ? '（首选，总是可以选）' : '' }}
+              {{ o.label }}{{ o.value === draft.primary ? '（首选，不勾也能选）' : '' }}
             </el-option>
           </el-option-group>
         </el-select>

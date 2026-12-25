@@ -6,9 +6,10 @@ import { createProvider, listProviders, updateProvider } from '../../api/ai'
 import { changedByOthers, merge, type Merged } from '../../api/merge'
 import { SegButtons, UnitInput, failResult, okResult } from '../../components/common'
 import SettingRow from '../org/SettingRow.vue'
-import { FIELD_NAMES, GONE, KINDS, bodyOf, confirmSwitch, draftOf, missing, saveErrors, tidy, type Draft, type Problems } from './providers'
+import { FIELD_NAMES, GONE, KINDS, bodyOf, confirmSwitch, draftOf, missing, saveErrors, tidy, usedBy, type Draft, type Problems } from './providers'
 
-const emit = defineEmits<{ saved: [] }>()
+/** used：没有保存成功，因为去掉的模型还有能力在用。 */
+const emit = defineEmits<{ saved: []; used: [] }>()
 
 const visible = ref(false)
 const loading = ref(false)
@@ -116,6 +117,7 @@ async function save(): Promise<void> {
     emit('saved')
   } catch (e) {
     errors.value = saveErrors(e)
+    if (usedBy(e)) emit('used')
     if (!Object.keys(errors.value).length) failResult(e)
   } finally {
     saving.value = false

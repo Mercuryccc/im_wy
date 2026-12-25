@@ -9,7 +9,8 @@ import ProviderDrawer from './ProviderDrawer.vue'
 import { GONE, confirmSwitch, noteOf, stateOf, usedBy } from './providers'
 
 /** 列表换了就告诉页面：能力路由要从这里选模型。 */
-const emit = defineEmits<{ change: [rows: AIProvider[]] }>()
+/** used：没有做成，因为还有能力在用它。 */
+const emit = defineEmits<{ change: [rows: AIProvider[]]; used: [] }>()
 
 const columns: ColumnDef[] = [
   { prop: 'name', label: '名称', width: 220, slot: true },
@@ -92,6 +93,7 @@ async function remove(p: AIProvider): Promise<void> {
   try {
     await deleteProvider(p.id)
   } catch (e) {
+    if (usedBy(e)) emit('used')
     return failResult(usedBy(e) ? `“${p.name}”还在给${usedBy(e)}用，先在“能力路由”里换掉` : e)
   }
   rows.value = rows.value.filter((r) => r.id !== p.id)
@@ -215,6 +217,7 @@ const ACTIONS = { test, enable: (p: AIProvider) => turn(p, true), disable: (p: A
     <ProviderDrawer
       ref="drawer"
       @saved="load"
+      @used="emit('used')"
     />
   </AdminCard>
 </template>
