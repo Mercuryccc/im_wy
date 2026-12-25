@@ -1,33 +1,35 @@
 /**
- * 搜索联调。jia、yi、bing 连的服务端接着 Elasticsearch；plain 连的是另一个没有接搜索服务的 imserver，库是同一份。
+ * 搜索联调。服务端接着 Elasticsearch；最后一组另起一个没有接搜索服务的 imserver。
  * 每条用例用自己独有的词，搜不到就是真的搜不到；“范围外的人搜不到”都在有权限的人已经搜到以后再断言，不会因为索引还没建好而通过。
  */
+import type { ChildProcess } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import type { SearchFilesResponse, SearchMessagesResponse } from '@im/protocol'
 import { splitHighlight, uuid7 } from '../src/index'
 import { ACCOUNTS, DEPTS, failure, Terminal, until } from './harness'
 import { addFile, groupSpace, ownSpace, search, searched } from './library'
+import { freePort, start, stop, waitReady } from './server'
 
 let jia: Terminal
 let yi: Terminal
 let bing: Terminal
-/** 乙，连着没有接搜索服务的服务端。 */
-let plain: Terminal
 beforeAll(async () => {
   jia = await (await Terminal.browser()).ready('jia')
   yi = await (await Terminal.desktop()).ready('yi')
   bing = await (await Terminal.browser()).ready('bing')
-  plain = await (await Terminal.browser(undefined, inject('plainPort'))).ready('yi')
 })
 afterAll(async () => {
-  for (const t of [jia, yi, bing, plain]) await t?.close()
+  for (const t of [jia, yi, bing]) await t?.close()
 })
 
 const texts = (r: SearchMessagesResponse): unknown[] => r.items.map((x) => (x.message.content as { text: string }).text)
 const hits = (s: string): string[] => splitHighlight(s).flatMap((p) => (p.hit ? [p.text] : []))
 
+const both = ['麒麟项目改到周四', '麒麟项目周三评审']
+/** 搜消息的群，最后一组还要用。 */
+let conv: number
+
 describe('会话内搜消息', () => {
-  let conv: number
   let gone: string
   beforeAll(async () => {
     conv = (await jia.client.convs.createGroup({ name: '联调搜索群', user_ids: [ACCOUNTS.yi.id] })).id
@@ -36,7 +38,6 @@ describe('会话内搜消息', () => {
     await yi.received(conv, gone)
     await jia.received(conv, gone)
   })
-  const both = ['麒麟项目改到周四', '麒麟项目周三评审']
 
   it('接着 Elasticsearch：新的在前，命中的字标出来；撤回后搜不到；后来入群的人搜不到入群以前的，群外的人不能搜', async () => {
     const run = () => yi.client.search.messages({ q: '麒麟项目', conv_id: conv })
@@ -55,14 +56,6 @@ describe('会话内搜消息', () => {
     const late = await searched('搜到入群以后的', () => bing.client.search.messages({ q: '麒麟项目' }), (r) => r.items.length > 0) // 全局搜索，同样只有入群以后的
     expect(texts(late)).toEqual(['麒麟项目欢迎新人'])
     expect(late.degraded ?? false).toBe(false)
-  })
-
-  it('没有接搜索服务：退回 MySQL，结果和标记的写法一样，并说明是退回的', async () => {
-    const res = await search(() => plain.client.search.messages({ q: '麒麟项目', conv_id: conv }))
-    expect(res.degraded).toBe(true)
-    expect(res.scanned).toBeGreaterThanOrEqual(4)
-    expect(texts(res)).toEqual(['麒麟项目欢迎新人', ...both]) // 撤回的同样没有
-    for (const x of res.items) expect(hits(x.highlight).join('')).toBe('麒麟项目')
   })
 })
 
@@ -120,8 +113,32 @@ describe('搜文件和公告', () => {
     await until('卡片撤回', async () => (await cards(yi)) === 0 && (await cards(jia)) === 0)
     await notices.removeDraft(draft.id)
   })
+})
 
-  it('没有接搜索服务：文件、公告、不限会话的消息和知识库都说暂不可用，收发消息照常', async () => {
+describe('没有接搜索服务', () => {
+  let server: ChildProcess
+  let plain: Terminal // 乙
+  // 另起一个 imserver，库和 Redis 是同一份。它会抢走要推送的应用消息，所以只在这一组开着，这一组也不等应用消息
+  beforeAll(async () => {
+    const port = await freePort()
+    server = start('serve', 'serve-plain', { ...inject('serverEnv'), IM_HTTP_ADDR: `127.0.0.1:${port}`, IM_ES_URL: '' })
+    await waitReady(port, { 'serve-plain': server })
+    plain = await (await Terminal.browser(undefined, port)).ready('yi')
+  })
+  afterAll(async () => {
+    await plain?.close()
+    await stop(server)
+  })
+
+  it('会话内搜消息：退回 MySQL，结果和标记的写法一样，并说明是退回的', async () => {
+    const res = await search(() => plain.client.search.messages({ q: '麒麟项目', conv_id: conv }))
+    expect(res.degraded).toBe(true)
+    expect(res.scanned).toBeGreaterThanOrEqual(4)
+    expect(texts(res)).toEqual(['麒麟项目欢迎新人', ...both]) // 撤回的同样没有
+    for (const x of res.items) expect(hits(x.highlight).join('')).toBe('麒麟项目')
+  })
+
+  it('文件、公告、不限会话的消息和知识库都说暂不可用，收发消息照常', async () => {
     const { search: s, ai } = plain.client
     const file = await addFile(plain, (await ownSpace(plain)).id, '没有索引.txt', '照样能存')
     const calls: Array<() => Promise<unknown>> = [
