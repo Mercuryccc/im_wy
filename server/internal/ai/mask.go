@@ -40,18 +40,18 @@ const (
 // 分组写的手机号和过得了校验的卡号在身份证号前面，免得旁边的工号、邮编、日期和它们的第一组凑成身份证号；
 // 卡号末尾不足 4 位的一定要隔着，不然会吃掉后面号码的开头；组数有上限，不然很长的数字串很慢。
 var maskRules = []maskRule{
-	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:(?:\.` + word + `)*\.[A-Za-z]{2,}|(?:[.。]` + word + `)*[.。][A-Za-z]{2,}|(?:\.` + word + `)+))`), nil},
+	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:(?:\.` + word + `)*\.[A-Za-z]{2,}|(?:\.\d{1,3}){3}\b|(?:[.。]` + word + `)*[.。][A-Za-z]{2,}|(?:\.` + word + `)+))`), nil},
 	{protocol.AIRedactIntranetIP, "内网IP", number(`\d{1,3}(?:[.。]\d{1,3}){3}`), isIntranet},
 	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f](` + hex4 + `(?::` + hex4 + `){0,6}::|(?:` + hex4 + `)?(?:::?` + hex4 + `){1,7})[^0-9A-Fa-f]`), isIntranet},
-	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d|\(1[3-9]\d\))_\d{4}~\d{4}`), nil},
-	{protocol.AIRedactBankCard, "银行卡号", number(`\d{3}~\d{3}~\d{4}~\d{2}~\d{2}~\d{4}(?:_\d{4}){3,7}(?:_\d{1,3})?`), func(v string) bool { return isID(v[:18]) && isCard(v[14:]) }}, // 分不清身份证号和卡号从哪里断开的，一起换掉
-	{protocol.AIRedactBankCard, "银行卡号", number(`[3-6]\d{3}(?:_\d{4}){3,7}(?:_\d{1,3})?`), isCard},
+	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d_|\(1[3-9]\d\)~)\d{4}~\d{4}`), nil},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{3}~\d{3}~\d{4}~\d{2}~\d{2}~\d{4}(?:_\d{4}){3,99}(?:_\d{1,3})?`), func(v string) bool { return isID(v[:18]) && isCard(v[14:]) }}, // 分不清身份证号和卡号从哪里断开的，一起换掉
+	{protocol.AIRedactBankCard, "银行卡号", number(`[3-6]\d{3}(?:_\d{4}){3,99}(?:_\d{1,3})?`), isCard},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d(?:~\d){16}~[\dXx]`), isID},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return v[0] != '0' && birthday("060102", v[6:12]) }},
 	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}|0\(1[3-9]\d\)~\d{4}~\d{4}|01[3-9]\d{9}`), nil},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{16,}`), notDates},
-	{protocol.AIRedactBankCard, "银行卡号", number(`\d{6}_\d{10,13}|\d{8}_\d{8}(?:~\d{1,3})?`), notDates},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{6}_\d{10,13}`), notDates},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
 	{protocol.AIRedactPhone, "手机号", number(area + `1[3-9]\d(?:~\d){8}`), nil},
 }

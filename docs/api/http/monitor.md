@@ -182,7 +182,7 @@
 | `redundancy_lost` | imctl 上报：备机不是 running、DRBD 没连上或任一边不是 UpToDate、仲裁不可达 | — | `bad` | 恢复冗余 |
 | `cpu_high` | 主节点 CPU 使用率（`host.cpu_percent`）超过 85%，持续 5 分钟 | 主机名，如 `server-a` | `warn` | 连续 2 次检查不超过 85% |
 | `ai_queue_backlog` | AI 排队超过 20 人（排队的请求数 `queue_len`），持续 5 分钟 | — | `warn` | 连续 2 次检查不超过 20 |
-| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用，或者内网模型不可用、只有开放了公网的部门还能用（其他人提问会返回 `ai_unavailable`，`reason` 为 `provider_down`） | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一全单位能用的模型恢复可用，或者不再开放公网、没有要用的模型了 |
+| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用，或者内网模型不可用、只有开放了公网的部门还能用（其他人提问会返回 `ai_unavailable`，`reason` 为 `provider_down`） | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一全单位能用的模型恢复可用（没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算），或者不再开放公网、没有要用的模型了 |
 | `ai_kb_backlog` | 知识库索引积压超过 10 分钟：积压里最早一个文件入队超过 10 分钟（`oldest_pending_at`） | — | `warn` | 降到 10 分钟以下 |
 
 - 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）；`cpu_high` 和三项 AI 告警是产品负责人确定新增的（原型 AdminOverview、[ai.md](ai.md)）。

@@ -12,6 +12,7 @@ import { homePath } from './menus'
 import DemoPage from './pages/DemoPage.vue'
 import LoginPage from './pages/LoginPage.vue'
 import PlaceholderPage from './pages/PlaceholderPage.vue'
+import ModelsPage from './pages/ai/ModelsPage.vue'
 import BackupPage from './pages/ops/BackupPage.vue'
 import OverviewPage from './pages/overview/OverviewPage.vue'
 import OplogPage from './pages/oplog/OplogPage.vue'
@@ -47,7 +48,7 @@ export function createAdminRouter(): Router {
           { path: 'ops/backup', component: BackupPage, meta: { title: '集群与备份', deliverable: 'admin-web-overview', roles: ['sysadmin'] } },
           { path: 'open/apps', component: AppsPage, meta: { title: '应用与机器人', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'open/sso', component: SsoPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
-          { path: 'ai/models', component: PlaceholderPage, meta: { title: '模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
+          { path: 'ai/models', component: ModelsPage, meta: { title: '模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
           { path: 'ai/usage', component: PlaceholderPage, meta: { title: '用量与知识库', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
           // —— 示例页：C 交付，用全部公共组件 ——
           { path: 'demo', component: DemoPage, meta: { title: '示例页：公共组件用法', roles: ['sysadmin', 'dept_admin'] } },
