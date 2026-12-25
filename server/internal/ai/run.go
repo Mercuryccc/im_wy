@@ -186,7 +186,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		once := call
 		once.half = call.half && slices.ContainsFunc(list, func(y candidate) bool {
-			return y.ref != x.ref && !slices.Contains(tr.failed, y.ref) && !(y.p.isPublic() && c.barred(call.UserID))
+			return y.ref != x.ref && !slices.Contains(tr.failed, y.ref) && (!y.p.isPublic() || !c.barred(call.UserID))
 		})
 		begin := time.Now()
 		started, err := s.generate(ctx, c, x, once, out)

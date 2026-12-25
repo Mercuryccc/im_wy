@@ -455,6 +455,64 @@ func TestKBNotPublic(t *testing.T) {
 	}
 }
 
+// 对话的摘要有两份：平常的一份，跳过了知识库问答的另存一份。
+func TestSummaryCopies(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	e.tenRounds(t)
+	inside, outside := newModel(t, says("概要")), newModel(t, says("概要"))
+	pub := e.vendor(t, outside)
+	e.at(t, first, inside, "")
+	private := ref{first, "big"}.id()
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), private, `,"public_scope":"all"`)
+	e.setRoute(t, "kb", private, "", `,"allow_public":false`)
+	more := func(n int, answer string) { // 再写 n 轮，第一轮的回答是 answer
+		t.Helper()
+		var seq int
+		if err := e.conn.QueryRow("SELECT max_seq FROM conversations WHERE id = ?", conv).Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		var list []string
+		for range n {
+			list = append(list, "问", fmt.Sprintf("%s%d:", answer, seq+1))
+			seq, answer = seq+2, "答"
+		}
+		e.rows(t, conv, list...)
+	}
+	ask := func(what string, public bool, want string) (main string) {
+		t.Helper()
+		e.setPublic(t, public)
+		in, out := len(inside.got), len(outside.got)
+		if err := e.ask(t, conv, what); err != nil {
+			t.Fatal(err)
+		}
+		e.frames.until(t, "消息")
+		e.idle(t)
+		if got := fmt.Sprintf("内%d外%d", len(inside.got)-in, len(outside.got)-out); got != want {
+			t.Errorf("%s：%s，应为 %s", what, got, want)
+		}
+		return e.kv.text[summaryKey(conv, false)]
+	}
+	more(16, "答")
+	main := ask("先摘要再回答", false, "内2外0")
+	ask("平常的那份里没有知识库，照用", true, "内0外1")
+	more(16, "库")
+	if got := ask("跳过了知识库，另存", true, "内0外2"); got != main {
+		t.Errorf("改了平常的那份：%s", got)
+	}
+	ask("另存的更新，用它", true, "内0外1")
+	more(8, "答")
+	if got := ask("接着另存的往下并", true, "内0外2"); got != main {
+		t.Errorf("往下并时改了平常的那份：%s", got)
+	}
+	if got := ask("平常的那份补上知识库的", false, "内2外0"); !strings.Contains(got, `"kb":true`) {
+		t.Errorf("补上以后 = %s", got)
+	}
+	more(8, "答")
+	if got := ask("再往下并", false, "内2外0"); !strings.Contains(got, `"kb":true`) {
+		t.Errorf("再往下并以后 = %s", got)
+	}
+}
+
 // 摘要最多用五分之一的时间，回答用剩下的；排到了、正在摘要时不再带排队的位置。
 func TestSummaryTime(t *testing.T) {
 	e, conv, first, _ := newTaskEnv(t)
