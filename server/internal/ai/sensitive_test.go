@@ -146,8 +146,6 @@ func TestSensitiveSummary(t *testing.T) {
 	conv := rounds("代号甲的报价三百万")
 	ask(conv, "做摘要的这次", "内2外0")
 	ask(conv, "接着用摘要", "内1外0")
-	e.rows(t, conv, slices.Repeat([]string{"后来又问", "再问"}, 13)...) // 又攒了十几轮，里面都没有：并着原来的摘要重做，还算命中
-	ask(conv, "重做摘要", "内2外0")
 	ask(rounds(strings.Repeat("长", foldInput)+"代号"), "词在截掉的那一段里", "内2外0")
 	// 后来没有内网模型了：不带摘要，还能接着问。
 	route("内", "外")
@@ -155,6 +153,9 @@ func TestSensitiveSummary(t *testing.T) {
 	ask(conv, "首选是内网", "内2外0")
 	route("外", "")
 	ask(conv, "只有公网", "内0外1")
+	route("外", "内")
+	e.rows(t, conv, slices.Repeat([]string{"后来又问", "再问"}, 13)...) // 又攒了十几轮，里面都没有：并着原来的摘要重做，还算命中
+	ask(conv, "重做摘要", "内2外0")
 	for len(outside.got) > 0 {
 		if r := <-outside.got; strings.Contains(fmt.Sprint(r.Messages), "摘要，只供参考") {
 			t.Errorf("摘要发往了公网 %q", r.Messages)

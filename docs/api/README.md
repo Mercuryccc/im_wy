@@ -500,3 +500,4 @@
 | AI 助手 | http/ai.md、stub.md | `POST /api/v1/ai/forward` 的 `targets` 里会话、消息 ID 重复时返回 `duplicate`；补传的消息按发出的时间总结；写明摘要怎么分字数、什么时候不带知识库的问答。字段没有变 |
 | AI 助手 | http/ai.md | 会话总结分段时不再平分时限，模型嫌太长时拆成两半；写明一个任务调用几次模型时怎么标来源。字段没有变 |
 | AI 助手 | http/ai.md | 按有敏感词的内容写成的摘要、分段总结和回答也不发往公网；用户写的内容已经命中时不去公网模型那里排队；回复建议里本人的名字也看敏感词。接口没有变 |
+| AI 助手 | http/ai.md、stub.md | 敏感词表全空时不能开启公网：`ai_public_confirm_required` 的 `missing` 增加 `sensitive_words`；公网开着时不能清空词表，`fields.custom` 为 `public_enabled`；写明 `custom` 必须出现；写清关闭公网时排队的和还没有连上的怎么重新选模型。接口桩一致 |
