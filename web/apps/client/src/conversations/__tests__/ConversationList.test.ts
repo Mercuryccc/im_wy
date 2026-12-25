@@ -160,6 +160,13 @@ describe('会话列表', () => {
     expect(wrapper.emitted('searchMessages')?.[0]).toEqual(['李'])
   })
 
+  it('搜到自己：写“文件传输助手”，不写“发消息”', async () => {
+    const wrapper = mountList([group], () => [contact({ id: 9, display_name: '王强' }), contact({ id: 21, display_name: '李娜' })])
+    await wrapper.setProps({ meId: 9 })
+    await wrapper.get('input[type="search"]').setValue('王')
+    expect(wrapper.findAll('.hit .lk').slice(0, 2).map((e) => e.text())).toEqual(['文件传输助手', '发消息'])
+  })
+
   it('还没有文件传输助手的会话时，搜索给出“打开”入口', async () => {
     const wrapper = mountList([group])
     await wrapper.get('input[type="search"]').setValue('文件')

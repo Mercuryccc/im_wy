@@ -129,17 +129,6 @@ function emitter<E extends Record<string, unknown>>() {
 
 type Listener<T> = (value: T) => void
 
-/** 发送队列里不能自动重试的错误码（其他码按 5 秒/超时规则重试）。 */
-const NON_RETRYABLE_SEND_CODES = new Set([
-  'invalid_request',
-  'not_found',
-  'not_member',
-  'forbidden',
-  'conv_muted',
-  'peer_disabled',
-  'conflict',
-])
-
 /** 还缺文件的降级消息隔多久重取一次；都没有就等下次上线或打开会话。 */
 const FILE_RETRY_MS = [5_000, 15_000, 60_000, 300_000, 900_000]
 const FILES_KEY = 'files.missing'
@@ -156,6 +145,8 @@ const PRUNE_RECONCILE_MS = [1_000, 9_000] as const
 const FRESH_RECONCILE_MS = 60_000
 /** 对账没成功、连接还在时隔多久再对账，一直试到成功：对账不成，整个客户端都是旧的，排队的消息也不发。 */
 const RECONCILE_RETRY_MS = [5_000, 10_000, 20_000, 40_000, 60_000]
+/** 未读的消息被撤回、本机没有原消息：在这么久以内随机挑个时间重取会话，大群里不能一起来。 */
+const RECOUNT_SPREAD_MS = 3_000
 /** 最多记这么多条，多了丢掉最早的。 */
 const MAX_MISSING = 200
 
@@ -257,10 +248,13 @@ export class SyncEngine {
   private readonly countedTo = new Map<number, number>()
   /** 在 countedTo 之后由本地加进未读的序号：晚到的会话对象不含它们时要补回去。 */
   private readonly countedHere = new Map<number, number[]>()
+  /** 等着重取未读数的会话。 */
+  private readonly recounting = new Set<number>()
   /** 从列表移除过的空会话：没有消息时服务端记的 hidden_seq 是 0，和没移除分不开。有了消息就重新出现。 */
   private readonly hiddenEmpty = new Set<number>()
   /** 排队执行：未读数、最后一条等是先读后写，推送、响应、对账同时到时不能交错。里面不放网络请求。 */
   private applying: Promise<void> = Promise.resolve()
+  /** firstAt：第一次真正发出的时间，断线时排着队的不算。 */
   private readonly outbox: Array<OutgoingMessage & { firstAt: number; nextAt: number; attempts: number; retryTimer?: ReturnType<typeof setTimeout> }> = []
   private direct: DirectSender | undefined
   private flushing = false
@@ -380,6 +374,7 @@ export class SyncEngine {
     this.titledHere.clear()
     this.countedTo.clear()
     this.countedHere.clear()
+    this.recounting.clear()
     this.hiddenEmpty.clear()
     this.pendingMarks.clear()
     this.markTimers.clear()
@@ -940,11 +935,13 @@ export class SyncEngine {
 
   private async storeMessage(msg: StoredMessage, out = this.notify): Promise<void> {
     const gen = this.gen // 读的途中退出登录了：清空以后不能再写进去
+    let recalled: { orig: StoredMessage | undefined } | undefined
     // system 的 recall：把原消息替换为撤回提示（撤回人是事件里的 actor，system 消息的 sender_id 恒为 0）
     if (msg.kind === 'system') {
       const content = msg.content as SystemContent | undefined
       if (content?.event === 'recall' && content.msg_id) {
         const orig = await this.markRecalled(msg.conv_id, content.msg_id, { by_kind: content.actor_kind, by: content.actor_id ?? 0, at: msg.created_at ?? '' }, out)
+        recalled = { orig }
         if (orig) this.countedHere.set(msg.conv_id, (this.countedHere.get(msg.conv_id) ?? []).filter((n) => n !== orig.seq))
       }
     }
@@ -987,11 +984,31 @@ export class SyncEngine {
           // 已读的结果只给未读数，不说有没有 @：未读已经算过的也要记
           if (msg.seq > (conv.mention_seq ?? 0) && (mentionsMe(msg, this.myId) || answersMe(msg, conv, this.myId))) update.mention_seq = msg.seq
         }
+        // 未读的一条被撤回了：未读数里也去掉。这条撤回已经在服务端给的未读数里的，那边扣过了
+        if (recalled && conv.unread && msg.seq > from && known?.seq === undefined) {
+          const { orig } = recalled
+          if (!orig) this.recountSoon(conv.id) // 本机没有原消息，不知道读没读过
+          else if (!orig.recalled && (orig.seq ?? 0) > read && orig.sender_kind !== 'system' && !(orig.sender_kind === 'user' && orig.sender_id === this.myId)) {
+            update.unread = conv.unread - 1
+          }
+        }
         await this.store.putConversation(update)
         out.list()
       }
     }
     out.msgs(msg.conv_id)
+  }
+
+  /** 过一会重取会话，用服务端算的未读数；已经等着的不再排。 */
+  private recountSoon(convId: number): void {
+    if (this.recounting.has(convId)) return
+    const gen = this.gen
+    this.recounting.add(convId)
+    setTimeout(() => {
+      if (gen !== this.gen) return
+      this.recounting.delete(convId)
+      void this.refetchConversation(convId)
+    }, RECOUNT_SPREAD_MS * (this.options.random ?? Math.random)())
   }
 
   /** 又被加回群里：能看到的起点变了，重取会话。没取到就等下次对账。 */
@@ -1147,7 +1164,7 @@ export class SyncEngine {
     this.events.emit('messages', convId)
     const item: OutgoingMessage = { msgId: id, convId, kind, content, hlc, ...(ask && { ask }) }
     if (this.direct?.active() && (await this.direct.send(item))) return id
-    this.outbox.push({ ...item, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
+    this.outbox.push({ ...item, firstAt: 0, nextAt: this.wallNow(), attempts: 0 })
     this.flushOutbox()
     return id
   }
@@ -1272,7 +1289,7 @@ export class SyncEngine {
       const asking = ask ?? msg.local?.ask
       const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, ...(asking && { ask: asking }) }
       if (this.direct?.active() && (await this.direct.send(item))) return
-      this.outbox.unshift({ ...item, firstAt: this.wallNow(), nextAt: this.wallNow(), attempts: 0 })
+      this.outbox.unshift({ ...item, firstAt: 0, nextAt: this.wallNow(), attempts: 0 })
       await this.store.putMessage({ ...msg, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } })
       this.events.emit('messages', convId)
       this.flushOutbox()
@@ -1329,6 +1346,7 @@ export class SyncEngine {
         setTimeout(() => this.flushOutbox(), delay)
         return
       }
+      if (!item.attempts) item.firstAt = this.wallNow()
       try {
         const kb = item.ask?.kb && this.options.askKb
         const res = (await Promise.race([
@@ -1398,14 +1416,10 @@ export class SyncEngine {
             retryLater(wait, false)
             return
           }
-          if (NON_RETRYABLE_SEND_CODES.has(e.code)) {
-            finish('failed', e.message)
-            return
-          }
-          retryLater(5000, false)
+          finish('failed', e.message) // 服务端明确拒绝或出错了：不自动重发，不挡着后面的（ws.md「发送」）
           return
         }
-        // 超时/连接中断：5 秒后同 id 重发；2 分钟仍没成功标失败
+        // 超时/连接中断：5 秒后同 id 重发；从第一次发出算满 2 分钟仍没成功标失败
         retryLater(5000, this.wallNow() - item.firstAt >= (this.options.sendGiveUpMs ?? 120_000))
       }
     })()

@@ -1,7 +1,7 @@
 /** 消息行：由 buildRows 算好的显示数据挂真的 MessageRow，看显示什么、能做什么。 */
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { conversationCaps, type StoredMessage } from '@im/core'
+import { conversationCaps, encodeHlc, type StoredMessage } from '@im/core'
 import { dismissToast, toasts } from '../../im/notify'
 import { conv, track } from '../../test/support'
 import MessageRow from '../MessageRow.vue'
@@ -98,6 +98,26 @@ describe('消息行', () => {
     await menu(open(row([msg({ sender_id: 9, created_at: ago(3_600_000) })])))
     await vi.advanceTimersByTimeAsync(5000)
     expect([items().map((b) => b.textContent!.trim()), toasts.value]).toEqual([['引用回复', '转发', '多选', '复制'], []])
+  })
+
+  it('发送中打开菜单，发出去以后补上“撤回”和剩余时间', async () => {
+    vi.useFakeTimers({ now: NOW })
+    const w = open(row([msg({ sender_id: 9, seq: undefined, created_at: undefined, hlc: encodeHlc({ millis: NOW, counter: 0 }), local: { status: 'sending' } })]))
+    await menu(w)
+    expect(item('撤回')).toBeUndefined()
+    await w.setProps({ vm: row([msg({ sender_id: 9, created_at: ago(0) })]) })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(item('撤回')!.textContent).toContain('剩 1 分 59 秒')
+  })
+
+  it('直连时 10 分钟前发的，开着菜单时补传完：本来就没有倒计时，不收起、不提示', async () => {
+    vi.useFakeTimers({ now: NOW })
+    const old = { sender_id: 9, hlc: encodeHlc({ millis: NOW - 600_000, counter: 0 }), origin: 'p2p' } as const
+    const w = open(row([msg({ ...old, seq: undefined, created_at: undefined, p2p: { state: 'pending' } })]))
+    await menu(w)
+    await w.setProps({ vm: row([msg({ ...old, created_at: ago(0), p2p: { state: 'archived' } })]) })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect([items().length > 0, item('撤回'), toasts.value]).toEqual([true, undefined, []])
   })
 
   it('群主、群管理员撤回自己的也没有时限：不写剩余时间，到 2 分钟也不收起', async () => {
