@@ -1,6 +1,6 @@
 # 文件接口（/api/v1/files）
 
-**状态**：部分已实现：上传的 7 个接口（`GET /api/v1/files/policy`、`POST /api/v1/files/uploads`、`GET`/`DELETE /api/v1/files/uploads/{upload_id}`、`POST …/proof`、`PUT …/chunks/{index}`、`POST …/complete`），以及 `GET /api/v1/files/{file_id}` 和它下面的下载、下载票据、缩略图、预览状态、预览内容，都有了真实实现，见「实现说明」。缩略图、Office 转换和正文抽取由 im-worker 做，桩里的行为见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览是「公告与文件库 · 公告、文件库与 Office 预览」加上的），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
+**状态**：已实现（`server/internal/file`，见「实现说明」），缩略图、Office 转换和正文抽取由 im-worker 做；接口桩（`IM_STUBS=on`）仍保留，桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「文件与截图 · 文件上传、加密存储与下载」（Office 转换和文本预览是「公告与文件库 · 公告、文件库与 Office 预览」加上的），使用方 C 的「文件与截图 · 文件与图片消息」「文件与截图 · 截图、标注与桌面端文件集成」「公告与文件库 · 公告、文件库与预览界面」「工程与技术验证 · 验证：浏览器端大文件上传」，B 的「文件与截图 · 文件、图片与拍照」「公告与文件库 · 公告与文件库」。
 
 - 依据：技术设计「文件服务与 Office 预览」（上传流程、加密存储、下载与权限、缩略图与预览、Office 转换、回收与容量）「数据模型」（blobs、files、upload\_sessions）「安全设计 · 页面安全」，需求「即时通讯」（大文件）「共享文件库」「性能与容量」「管理后台规则 · 文件管控」「数据保留」，原型 FileTransfer、Screenshot、FilePreview、Files。
 - 结构定义在 `server/internal/protocol/file.go`。

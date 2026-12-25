@@ -289,7 +289,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		}
 		ssoSvc := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Sessions: sessions, Apps: openSvc, Org: orgSvc, Accounts: authSvc, KV: kvc, Auditor: auditLog})
 		go ssoSvc.Warm(ctx)
-		workbenchH := workbench.NewHandler(workbench.Config{Notices: noticeSvc, Systems: openSvc, Settings: params, Codes: ssoSvc, Auditor: auditLog,
+		workbenchH := workbench.NewHandler(workbench.Config{Notices: noticeSvc, Systems: openSvc, Settings: params, Codes: ssoSvc, AI: aiSvc, Auditor: auditLog,
 			Login: authH.RequireLogin(false), User: auth.CurrentPrincipal})
 		workbenchH.SetLimiter(rl)
 		ssoH := sso.NewHandler(ssoSvc)

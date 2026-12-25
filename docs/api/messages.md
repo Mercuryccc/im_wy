@@ -1,6 +1,6 @@
 # 消息结构
 
-**状态**：接口桩；用户经 `msg.send` 发的 text、image、file、sticker，转发生成的消息和 chat_record，撤回、群成员和群资料变化生成的 system 消息已有接口桩（应用、群机器人、AI 助手发的 markdown、link、card 由各自模块的接口桩生成），桩里的行为和不模拟的部分见 [stub.md](stub.md)。结构定义在 `server/internal/protocol/message.go`。
+**状态**：已实现：用户的消息在 `server/internal/im`，应用和群机器人的在 `server/internal/open`，公告助手和 AI 助手的在 `server/internal/notice`、`server/internal/ai`；接口桩（`IM_STUBS=on`）仍保留，桩里的行为和不模拟的部分见 [stub.md](stub.md)。结构定义在 `server/internal/protocol/message.go`。
 
 - 本文定义一条消息的结构和各消息类型的内容，所有用到消息的地方都按本文：
   - WebSocket 的 `msg.send`、`msg.push`、`sync.msgs`、`sync.offline`（[ws.md](ws.md)、[offline.md](offline.md)）；
