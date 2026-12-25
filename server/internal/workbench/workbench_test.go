@@ -28,7 +28,8 @@ type fake struct {
 	unread  map[int64]int
 	systems map[int64][]protocol.OpenApp
 	on      bool
-	down    string // 哪个模块出错
+	ai      map[int64]string // 每个人用不了 AI 的原因，没有的能用
+	down    string           // 哪个模块出错
 	issued  []sso.WorkbenchCode
 	audits  []auth.AuditEntry
 }
@@ -45,6 +46,10 @@ func (f *fake) Unread(_ context.Context, userID int64) (int, error) {
 }
 
 func (f *fake) WorkbenchLogin(context.Context) (bool, error) { return f.on, f.err("settings") }
+
+func (f *fake) Status(_ context.Context, userID int64) (*protocol.AIStatusResponse, error) {
+	return &protocol.AIStatusResponse{Available: f.ai[userID] == "", Msg: f.ai[userID]}, f.err("ai")
+}
 
 func (f *fake) OnWorkbench(_ context.Context, userID, appID int64) (out []protocol.OpenApp, err error) {
 	for _, a := range f.systems[userID] {
@@ -71,7 +76,7 @@ func (f *fake) call(method, path string, user int64) *httptest.ResponseRecorder 
 			c.Abort()
 		}
 	}
-	h := NewHandler(Config{Notices: f, Systems: f, Settings: f, Codes: f, Auditor: f, Login: login,
+	h := NewHandler(Config{Notices: f, Systems: f, Settings: f, Codes: f, AI: f, Auditor: f, Login: login,
 		User: func(*gin.Context) auth.Principal { return auth.Principal{UserID: f.user, DeviceID: "d1"} }})
 	r := httptest.NewRequest(method, "/api/v1/workbench/apps"+path, nil)
 	r.RemoteAddr = "10.10.3.21:40000"
@@ -81,7 +86,7 @@ func (f *fake) call(method, path string, user int64) *httptest.ResponseRecorder 
 }
 
 func newFake() *fake {
-	return &fake{unread: map[int64]int{9: 2}, on: true, systems: map[int64][]protocol.OpenApp{9: {
+	return &fake{unread: map[int64]int{9: 2}, on: true, ai: map[int64]string{17: "还没有开放"}, systems: map[int64][]protocol.OpenApp{9: {
 		{ID: 5, Name: "单点登录测试系统", Desc: "测试", IconURL: "/api/v1/apps/5/icon?v=1", HomeURL: "https://test.example.local/"},
 		{ID: 7, Name: "报表", HomeURL: "https://report.example.local/"},
 	}}}
@@ -89,11 +94,11 @@ func newFake() *fake {
 
 func TestApps(t *testing.T) {
 	f := newFake()
-	builtin := func(badge int) []protocol.WorkbenchApp {
+	builtin := func(badge int, ai string) []protocol.WorkbenchApp {
 		return []protocol.WorkbenchApp{
 			{Kind: "builtin", Key: "notices", Name: "公告", Desc: "单位和部门公告", Available: true, Badge: badge},
 			{Kind: "builtin", Key: "spaces", Name: "文件库", Desc: "部门和群的文件空间", Available: true},
-			{Kind: "builtin", Key: "ai", Name: "AI 助手", Desc: "问答、写作和文件库问答", UnavailableMsg: "AI 助手暂不可用"},
+			{Kind: "builtin", Key: "ai", Name: "AI 助手", Desc: "问答、写作和文件库问答", Available: ai == "", UnavailableMsg: ai},
 		}
 	}
 	systems := []protocol.WorkbenchApp{
@@ -104,7 +109,7 @@ func TestApps(t *testing.T) {
 		user int64
 		on   bool
 		want []protocol.WorkbenchApp
-	}{{9, true, append(builtin(2), systems...)}, {9, false, append(builtin(2), systems...)}, {17, true, builtin(0)}} {
+	}{{9, true, append(builtin(2, ""), systems...)}, {9, false, append(builtin(2, ""), systems...)}, {17, true, builtin(0, "还没有开放")}} {
 		f.on = x.on
 		var got protocol.WorkbenchAppsResponse
 		if w := f.call("GET", "", x.user); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
@@ -121,6 +126,12 @@ func TestApps(t *testing.T) {
 		if w := f.call("GET", "", 9); w.Code != http.StatusInternalServerError {
 			t.Errorf("%s 出错 = %d %s", f.down, w.Code, w.Body)
 		}
+	}
+	f.down = "ai" // 只有 AI 那一格不能用，别的照常
+	var got protocol.WorkbenchAppsResponse
+	want := append(builtin(2, "AI 助手暂不可用，请稍后再试"), systems...)
+	if w := f.call("GET", "", 9); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got.Items, want) {
+		t.Errorf("AI 出错 = %d %+v", w.Code, got)
 	}
 }
 
