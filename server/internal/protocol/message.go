@@ -102,6 +102,8 @@ type MsgQuote struct {
 	// Summary 是被引用消息的摘要：文字取前 50 字，其余类型同会话列表的摘要，例如“[图片]”“[文件] 文件名”“[表情]”。
 	// 被引用的消息撤回后，客户端显示“该消息已撤回”，不再显示摘要。
 	Summary string `json:"summary,omitempty"`
+	// Expired 为 true 表示被引用的消息过了保留期、已经删掉，这时 summary 为空，客户端显示“原消息已过保留期”。只由服务端填，发送时填了不算。
+	Expired bool `json:"expired,omitempty"`
 }
 
 // TextContent 是 text 消息的内容。表情是文字里的 Unicode 字符；图片表情用 sticker 消息。

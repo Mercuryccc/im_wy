@@ -125,7 +125,7 @@ func TestRecall(t *testing.T) {
 	}
 }
 
-// quotesOf 把消息里的引用写成“序号 被引用的序号 类型 摘要”；消息 ID 和发送者也要在。
+// quotesOf 把消息里的引用写成“序号 被引用的序号 类型 摘要”，过了保留期的后面写“过期”；消息 ID 和发送者也要在。
 func quotesOf(t *testing.T, items []protocol.Message) (out []string) {
 	t.Helper()
 	for _, m := range items {
@@ -136,7 +136,11 @@ func quotesOf(t *testing.T, items []protocol.Message) (out []string) {
 		if c.Quote.SenderID != 1 || c.Quote.MsgID != testID(int(c.Quote.Seq)).String() {
 			t.Errorf("引用 = %+v", c.Quote)
 		}
-		out = append(out, fmt.Sprintf("%d %d %s %q", m.Seq, c.Quote.Seq, c.Quote.Kind, c.Quote.Summary))
+		line := fmt.Sprintf("%d %d %s %q", m.Seq, c.Quote.Seq, c.Quote.Kind, c.Quote.Summary)
+		if c.Quote.Expired {
+			line += " 过期"
+		}
+		out = append(out, line)
 	}
 	return out
 }
@@ -147,7 +151,7 @@ func TestRecalledQuote(t *testing.T) {
 	ctx := context.Background()
 	g := newGroup(t, e.svc.store, 1, 2)
 	quote := func(n int) string { return `"quote":{"msg_id":"` + testID(n).String() + `"}}` }
-	for i, c := range []string{`{"text":"测试库密码"}`, `{"text":"照常"}`, `{"text":"到期"}`, `{"text":"收到","mentions":[1],` + quote(1), `{"text":"好",` + quote(2), `{"text":"旧",` + quote(3)} {
+	for i, c := range []string{`{"text":"测试库密码"}`, `{"text":"照常"}`, `{"text":"到期"}`, `{"text":"收到","mentions":[1],` + quote(1), `{"text":"好",` + strings.Replace(quote(2), "}}", `,"expired":true}}`, 1), `{"text":"旧",` + quote(3)} {
 		if _, err := e.send(int64(1+i/3), g, i+1, "text", c); err != nil {
 			t.Fatal(err)
 		}
@@ -175,14 +179,15 @@ func TestRecalledQuote(t *testing.T) {
 			t.Errorf("会话的最后一条 = %q", got)
 		}
 	}
+	// 第 5 条发送时自己填了 expired，不算。
 	all(`4 1 text "测试库密码"`, `5 2 text "照常"`, `6 3 text "到期"`, `7 1 text "测试库密码"`)
 	if _, err := e.svc.Recall(ctx, 1, protocol.MsgRecallRequest{ConvID: g, MsgID: testID(1).String()}); err != nil {
 		t.Fatal(err)
 	}
-	e.exec(t, "DELETE FROM messages WHERE id = ?", idBytes(3)) // 过了保留期，分不出以前有没有撤回过
+	e.exec(t, "DELETE FROM messages WHERE id = ?", idBytes(3)) // 过了保留期
 	e.exec(t, "DELETE FROM messages WHERE seq = 8")            // 撤回事件，让最后一条还是第 7 条
 	e.exec(t, "UPDATE conversations SET max_seq = 7 WHERE id = ?", g)
-	all(`4 1 text ""`, `5 2 text "照常"`, `6 3 text ""`, `7 1 text ""`)
+	all(`4 1 text ""`, `5 2 text "照常"`, `6 3 text "" 过期`, `7 1 text ""`)
 	got, _ := e.svc.MessagesByID(ctx, 1, g, []MsgID{testID(4), testID(7)})
 	var text protocol.TextContent
 	var img protocol.ImageContent

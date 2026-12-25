@@ -6415,6 +6415,10 @@ export interface MsgQuote {
    * 被引用的消息撤回后，客户端显示“该消息已撤回”，不再显示摘要。
    */
   summary?: string;
+  /**
+   * Expired 为 true 表示被引用的消息过了保留期、已经删掉，这时 summary 为空，客户端显示“原消息已过保留期”。只由服务端填，发送时填了不算。
+   */
+  expired?: boolean;
 }
 /**
  * TextContent 是 text 消息的内容。表情是文字里的 Unicode 字符；图片表情用 sticker 消息。

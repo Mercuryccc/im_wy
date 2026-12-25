@@ -489,6 +489,8 @@ type Querier interface {
 	MessageCounts(ctx context.Context, arg MessageCountsParams) (MessageCountsRow, error)
 	// 对账：每天（UTC）应当进搜索索引的消息数和其中撤回的条数。
 	MessageDays(ctx context.Context, arg MessageDaysParams) ([]MessageDaysRow, error)
+	// 这些 ID 里还在的，和各自的撤回时间；过了保留期删掉的不在里面。
+	MessageRecalls(ctx context.Context, ids [][]byte) ([]MessageRecallsRow, error)
 	// 对账：这段时间里应当进搜索索引的消息和有没有撤回。
 	MessageStates(ctx context.Context, arg MessageStatesParams) ([]MessageStatesRow, error)
 	// 序号在 (after_seq, upto] 里的消息，按序号升序，最多 n 条。
@@ -779,8 +781,6 @@ type Querier interface {
 	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
 	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
-	// 这些 ID 里还在、没有撤回的。
-	UnrecalledMessages(ctx context.Context, ids [][]byte) ([][]byte, error)
 	UpdateAIProvider(ctx context.Context, arg UpdateAIProviderParams) error
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error
