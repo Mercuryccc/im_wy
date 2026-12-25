@@ -168,6 +168,33 @@ describe('AI 任务', () => {
     expect(tasks.list()).toMatchObject([{ state: 'error', spaceIds: [3], replyTo: ask }])
   })
 
+  it('不知道指定了哪些空间的取一次任务，取过就不再取；查不到、服务端也不知道的没有，没取到的抛错', async () => {
+    const lost = (id: string) => tasks.push(frame({ task_id: id, feature: 'kb', reply_to: ask, state: 'error', err: { code: 'ai_unavailable', msg: '出错' } as AIDelta['err'] }))
+    const back = (d: Partial<AITask>) => api.task.mockResolvedValueOnce(taskOf({ feature: 'kb', msg_id: undefined, state: 'error', ...d }))
+    lost('t1')
+    back({ space_ids: [3, 15] })
+    expect([await tasks.spacesOf('t1'), await tasks.spacesOf('t1'), api.task.mock.calls.length]).toEqual([[3, 15], [3, 15], 1])
+    expect(tasks.get('t1')).toMatchObject({ state: 'error', err: { msg: '出错' }, spaceIds: [3, 15] })
+    lost('t2')
+    back({ task_id: 't2', space_ids: [] })
+    expect(await tasks.spacesOf('t2')).toEqual([]) // 没有指定
+    lost('t3')
+    back({ task_id: 't3' })
+    expect(await tasks.spacesOf('t3')).toBeUndefined()
+    api.task.mockRejectedValueOnce(new ApiError(404, 'not_found', '任务不存在'))
+    expect(await tasks.spacesOf('t3')).toBeUndefined()
+    api.task.mockRejectedValueOnce(new Error('断网'))
+    await expect(tasks.spacesOf('t3')).rejects.toThrow('断网')
+    expect(await tasks.spacesOf('没有这个任务')).toBeUndefined()
+  })
+
+  it('刷新后取全部文字时，指定的空间也补上', async () => {
+    api.task.mockResolvedValue(taskOf({ feature: 'kb', chunk_no: 5, text: '前五段', space_ids: [3] }))
+    tasks.push(frame({ feature: 'kb', chunk_no: 5, text: '五' }))
+    await flush()
+    expect(tasks.get('t1')!.spaceIds).toEqual([3])
+  })
+
   it('重发的提问返回原来的任务：已经结束的不登记，等正式消息；出错的取一次写明原因；没有编号的不管', async () => {
     const from = { feature: 'kb', convId: 3120, replyTo: ask }
     for (const [task_id, state] of [['t1', 'done'], ['t1', 'stopped'], ['', 'done'], ['', 'queued'], ['', 'error']] as const) tasks.track({ task_id, state }, from)

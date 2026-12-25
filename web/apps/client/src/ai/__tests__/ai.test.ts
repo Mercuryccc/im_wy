@@ -274,6 +274,7 @@ describe('提问', () => {
     mode.kbSpaces.value = [3]
     h.emit('onPush', { t: 'ai.delta', d: { task_id: 'old', feature: 'kb', conv_id: 3120, state: 'error', chunk_no: 0, err: { code: 'internal', msg: '出错' } } })
     h.ai.regenerate.mockResolvedValueOnce({ task_id: 'new', state: 'queued', queue_pos: 1 })
+    h.ai.task.mockRejectedValueOnce(new ApiError(404, 'not_found', '任务不存在'))
     await chats.regenerate({ msgId: 'q', feature: 'kb' }, 'old')
     expect(h.ai.regenerate.mock.lastCall![0].space_ids).toEqual([3])
     // 本机发起的、当时没指定：还是全部
@@ -384,6 +385,55 @@ describe('提问', () => {
     await first
     expect([...chats.busyQuestions()]).toEqual(['q'])
     expect([toasted(), h.ai.status.mock.calls.length, h.ai.models.mock.calls.length]).toEqual([['AI 服务暂时不可用'], 1, 1])
+  })
+})
+
+describe('刷新以前问文件库没答成：重新生成', () => {
+  const again = async (id: string, back: object | Error) => {
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: id, feature: 'kb', conv_id: 3120, state: 'error', chunk_no: 0, reply_to: { msg_id: 'old', seq: 1, sender_id: 9 }, err: { code: 'ai_unavailable', msg: '出错' } } })
+    if (back instanceof Error) h.ai.task.mockRejectedValue(back)
+    else h.ai.task.mockResolvedValue({ task_id: id, feature: 'kb', conv_id: 3120, state: 'error', chunk_no: 0, text: '', created_at: '', ...back })
+    h.ai.regenerate.mockResolvedValue({ task_id: `${id}-2`, state: 'queued' })
+    await chats.regenerate({ msgId: 'old', feature: 'kb' }, id)
+    await settle()
+    const sent = h.ai.regenerate.mock.calls.map(([req]) => req.space_ids)
+    ai.aiTasks.clear()
+    vi.clearAllMocks()
+    return sent
+  }
+
+  it('照任务里指定的空间；没有权限的去掉；没有指定的是全部；都不知道才用现在选的', async () => {
+    await openConversation(3120)
+    mode.resetAiModes()
+    mode.openAiChat(3120)
+    mode.aiMode.value = 'kb'
+    h.spaces.list.mockResolvedValue({ items: [{ id: 3 }, { id: 4 }] })
+    mode.kbSpaces.value = [4]
+    expect(await again('lost1', { space_ids: [3, 15] })).toEqual([[3]])
+    expect(await again('lost2', { space_ids: [] })).toEqual([undefined])
+    expect(await again('lost3', {})).toEqual([[4]])
+    expect(await again('lost4', new ApiError(404, 'not_found', '任务不存在'))).toEqual([[4]])
+    // 没取到：不猜，说明没能重新生成
+    for (const t of [...toasts.value]) dismissToast(t.id)
+    expect(await again('lost5', new TypeError('断网'))).toEqual([])
+    expect(toasted()).toEqual(['没能重新生成，请再试一次'])
+    // 原来指定的都没有权限了，又没有另选：说明原因
+    mode.resetAiModes()
+    mode.openAiChat(3120)
+    mode.aiMode.value = 'kb'
+    for (const t of [...toasts.value]) dismissToast(t.id)
+    expect(await again('lost6', { space_ids: [15] })).toEqual([])
+    expect(toasted()).toEqual(['原来指定的空间已经没有权限，请选好检索范围再问一次'])
+    // 等的时候换到了选过“全部”的对话：那边选的不算
+    mode.openAiChat(3121)
+    mode.aiMode.value = 'kb'
+    mode.kbSpaces.value = []
+    mode.openAiChat(3120)
+    const waiting = again('lost7', { space_ids: [15] })
+    await openConversation(3121)
+    mode.openAiChat(3121)
+    expect(mode.pickedAll.value).toBe(true)
+    expect(await waiting).toEqual([])
   })
 })
 

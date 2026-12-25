@@ -17,7 +17,7 @@ export interface AiTask {
   readonly action?: string
   readonly convId?: number
   readonly replyTo?: AIReplyTo
-  /** 问文件库时指定的空间，空的是全部有权限的；不是本机发起的、刷新以前发起的不知道，没有。 */
+  /** 问文件库时指定的空间，空的是全部有权限的；没有的是还不知道：不是本机发起的、刷新以前发起的，取一次任务才有。 */
   readonly spaceIds?: number[]
   /** 回答写入会话后的消息 ID；不写入会话的任务、还在排队的没有。 */
   readonly msgId?: string
@@ -173,6 +173,24 @@ export class AiTasks {
     this.changed()
   }
 
+  /** 问文件库时指定的空间；ai.delta 里没有，不知道的取一次。没有返回的：任务已经查不到，或服务端也不知道。没取到时抛错。 */
+  async spacesOf(id: string): Promise<number[] | undefined> {
+    const e = this.entries.get(id)
+    if (!e || e.task.spaceIds) return e?.task.spaceIds
+    const gen = this.gen
+    try {
+      const res = await this.api.task(id)
+      if (gen === this.gen && this.entries.get(id) === e) {
+        this.merge(e, res)
+        this.changed()
+      }
+      return res.space_ids
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'not_found') return undefined
+      throw err
+    }
+  }
+
   /** 不再需要的任务（关掉总结、换了一次写作）。 */
   drop(id: string): void {
     if (this.entries.delete(id)) this.changed()
@@ -277,6 +295,7 @@ export class AiTasks {
       replyTo: res.reply_to ?? e.task.replyTo,
       msgId: res.msg_id ?? e.task.msgId,
       model: res.model ?? e.task.model,
+      spaceIds: e.task.spaceIds ?? res.space_ids,
       // 已经在生成的不退回排队
       ...(!ended && (state !== 'queued' || e.task.state === 'queued') && { state, queuePos: res.queue_pos }),
       ...(!ended && res.err && { err: { code: res.err.code, msg: res.err.msg } }),
