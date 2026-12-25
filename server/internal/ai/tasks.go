@@ -80,6 +80,7 @@ type task struct {
 	v     protocol.AITask // GET 返回的就是它
 	buf   string          // 还没推的文字
 	timer *time.Timer
+	in    taint
 	drop  bool // 对话删除了，已经生成的不写进去
 	gone  bool // 提问撤回了，已经生成的不推、不写、不留
 
@@ -183,10 +184,7 @@ func guard(fn func() error) (err error) {
 // run 拼好要发的内容再生成。
 func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 	if t.asker != nil {
-		call.trail = &trail{}
-		call.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
-			return t.groupPrompt(ctx, q, short, call.trail)
-		}
+		call.Prompt = func(ctx context.Context, p *pick) ([]Message, error) { return t.groupPrompt(ctx, q, p) }
 	} else {
 		call, err = t.chatPrompt(ctx, q, call)
 	}
@@ -211,9 +209,10 @@ func (t *task) queued(pos int) {
 }
 
 // started 在交给一个模型时调；它没有输出就失败、换了一个时再调一次。
-func (t *task) started(used protocol.AIModelUsed) {
+func (t *task) started(used protocol.AIModelUsed, in taint) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.in = in
 	t.v.State, t.v.QueuePos, t.v.Model = protocol.AITaskStreaming, 0, &used
 	if t.v.ReplyTo != nil {
 		t.v.MsgID = im.NewMsgID(t.s.now()).String()
@@ -287,7 +286,7 @@ func (t *task) finish(err error, stopped bool) {
 	}
 	if t.v.Model != nil && !t.gone {
 		t.v.AI = &protocol.AIMessageMeta{TaskID: t.v.TaskID, Feature: t.v.Feature, Model: *t.v.Model, Finish: t.v.State, ReplyTo: t.v.ReplyTo,
-			ContextMsgCount: t.lines, Summary: t.sum}
+			ContextMsgCount: t.lines, Summary: t.sum, Sensitive: t.in.hit, FromKB: t.in.kb}
 		t.cite()
 	}
 	d := t.delta()

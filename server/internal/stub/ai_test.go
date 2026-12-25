@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -374,8 +375,26 @@ func TestAISummaryAndForward(t *testing.T) {
 		t.Fatalf("summary = %+v", ds[len(ds)-1])
 	}
 	aiPong(t, c2)
-	r2 := aiOK[protocol.AITaskStarted](t, sum(1024, "today"), http.StatusOK)
-	aiUntil(t, c, r2.TaskID)
+	// 今天的：昨天直连时发、今天才补传的不算。
+	today := func() *protocol.AITaskResult {
+		t.Helper()
+		ds, _ := aiUntil(t, c, aiOK[protocol.AITaskStarted](t, sum(1024, "today"), http.StatusOK).TaskID)
+		return ds[len(ds)-1].Result
+	}
+	before := today()
+	s.mu.Lock()
+	cv := s.convs[1024]
+	late := cv.msgs[len(cv.msgs)-1]
+	late.Seq, late.ID, late.Origin, late.HLC = late.Seq+1, msgID(99), protocol.MsgOriginP2P, strconv.FormatInt(late.CreatedAt.Add(-26*time.Hour).UnixMilli()<<16, 10)
+	late.Content = mustJSON(protocol.TextContent{Text: "昨天直连时说的"})
+	cv.msgs = append(cv.msgs, late)
+	s.mu.Unlock()
+	if after := today(); after.AI.Summary.MsgCount != before.AI.Summary.MsgCount || strings.Contains(after.Text, "昨天直连时说的") {
+		t.Errorf("今天的带了昨天发的：%d 条变成 %d 条，%q", before.AI.Summary.MsgCount, after.AI.Summary.MsgCount, after.Text)
+	}
+	s.mu.Lock()
+	cv.msgs = cv.msgs[:len(cv.msgs)-1]
+	s.mu.Unlock()
 
 	apiErr(t, sum(2048, "unread"), http.StatusBadRequest, protocol.CodeAINoContent)
 	apiErr(t, sum(2050, "unread"), http.StatusForbidden, protocol.CodeNotMember)
@@ -823,8 +842,11 @@ func TestAIRecallAndLeave(t *testing.T) {
 	apiErr(t, aiDo(t, srv, zl.AccessToken, http.MethodGet, "/api/v1/ai/tasks/"+x.id, nil), http.StatusNotFound, protocol.CodeNotFound)
 	convNoContent(t, convDo(t, srv, l.AccessToken, http.MethodPost, "/1101/dissolve", nil))
 	finish(x)
-	if m := convLast(t, srv, l.AccessToken, 1101, 1); m[0].SenderKind != protocol.SenderSystem {
-		t.Fatalf("解散以后还写了 %+v", m[0])
+	// 接口只给到解散为止，后面写的看不到，所以直接看会话。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ms := s.convs[1101].msgs; ms[len(ms)-1].SenderKind != protocol.SenderSystem {
+		t.Fatalf("解散以后还写了 %+v", ms[len(ms)-1])
 	}
 }
 
@@ -895,6 +917,13 @@ func TestAIPublicSwitchAndSensitive(t *testing.T) {
 	if d := ask(2, "这份机密文件怎么归档"); d.Model.IsPublic || !d.Model.SensitiveRerouted || !d.Model.Fallback {
 		t.Fatalf("rerouted = %+v", d.Model)
 	}
+	s.mu.Lock()
+	for _, m := range s.convs[chat.ID].msgs {
+		if m.AI != nil && m.AI.Sensitive != m.AI.Model.SensitiveRerouted {
+			t.Errorf("第 %d 条的标记 = %+v", m.Seq, m.AI)
+		}
+	}
+	s.mu.Unlock()
 
 	// 只配了公网模型时命中敏感词：拒绝。
 	aiOK[protocol.AIRoute](t, aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/routes/chat", protocol.AIRouteUpdateRequest{
@@ -965,6 +994,11 @@ func TestAIPublicDisable(t *testing.T) {
 		if got != want[d.ConvID] {
 			t.Errorf("会话 %d = %s，应为 %s", d.ConvID, got, want[d.ConvID])
 		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := aiSt(s).usage; len(u) == 0 || u[len(u)-1].in != 0 || u[len(u)-1].out != 0 { // 还没有写出来就断了，只记请求次数
+		t.Errorf("用量 = %+v", u[max(0, len(u)-1):])
 	}
 }
 
@@ -1276,6 +1310,11 @@ func TestAIAdminKBAndMetrics(t *testing.T) {
 	jobs = aiOK[protocol.AIKBJobListResponse](t, get("/api/v1/admin/ai/kb/jobs?space_id=3&limit=2"), http.StatusOK)
 	if len(jobs.Items) != 2 || jobs.NextCursor == "" || jobs.Items[0].FileID != 5606 {
 		t.Fatalf("space jobs = %+v", jobs)
+	}
+	for _, j := range aiOK[protocol.AIKBJobListResponse](t, get("/api/v1/admin/ai/kb/jobs"), http.StatusOK).Items {
+		if (j.FileName == "") != (j.Space.ID == 12 || j.Space.ID > 33) {
+			t.Errorf("个人空间、群空间里的文件才不给文件名：%+v", j)
+		}
 	}
 	apiErr(t, get("/api/v1/admin/ai/kb/jobs?status=x"), http.StatusBadRequest, protocol.CodeInvalidRequest)
 

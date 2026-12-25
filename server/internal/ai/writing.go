@@ -45,7 +45,7 @@ func writeFields(req protocol.AIWritingRequest) map[string]string {
 	notice, draft := req.Scene == protocol.AIWriteSceneNotice, req.Action == protocol.AIWriteDraft
 	set("scene", !notice && req.Scene != protocol.AIWriteSceneChat, "invalid")
 	set("action", writes[req.Action] == "", "invalid")
-	set("action", fields["scene"] == "" && (notice != draft) && !(notice && req.Action == protocol.AIWritePolish), "scene_mismatch")
+	set("action", fields["scene"] == "" && notice != draft && (!notice || req.Action != protocol.AIWritePolish), "scene_mismatch")
 	set("text", draft && req.Text != "", "not_allowed")
 	set("text", !draft && writes[req.Action] != "" && req.Action != protocol.AIWriteReply && strings.TrimSpace(req.Text) == "", "required")
 	set("text", utf8.RuneCountInString(req.Text) > writeTextMax, "too_long")
@@ -108,27 +108,24 @@ func (s *Service) reply(ctx context.Context, t *task, call Call, ask, draft, own
 	}
 	none := fail(http.StatusBadRequest, protocol.CodeAINoContent, "会话里还没有可参考的消息", nil)
 	sp := im.Span{ConvID: t.v.ConvID, From: m.JoinedSeq, Before: math.MaxInt64}
-	call.Text, call.trail = draft+"\n"+own, &trail{}
+	call.Text = draft + "\n" + own
 	if err := s.reserveFor(ctx, call, &sp, none); err != nil {
 		return nil, err
 	}
-	call.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
-		lines, err := s.Chats.Lines(ctx, sp, replyLines)
+	call.Prompt = func(ctx context.Context, p *pick) ([]Message, error) {
+		lines, err := s.recent(ctx, sp, replyLines)
 		if err != nil {
 			return nil, err
-		} else if len(lines) == 0 {
+		} else if lines = p.lines(lines); len(lines) == 0 {
 			return nil, none
 		}
 		people, err := s.Chats.Directory.Users(ctx, []int64{call.UserID})
 		if err != nil {
 			return nil, err
 		}
-		if err := s.look(ctx, lines, call.trail); err != nil {
-			return nil, err
-		}
 		me := "写回复的人是" + unmark(oneLine(people[call.UserID].Name)) + "。\n" // 不放进系统说明：那里不看敏感词
 		return []Message{{"system", ask + "<聊天记录>里" + lineRules},
-			{"user", strings.TrimSpace("<聊天记录>\n" + fit(lines, s.now(), carry(short)) + "</聊天记录>\n" + me + quote("草稿", draft) + own)}}, nil
+			{"user", strings.TrimSpace("<聊天记录>\n" + fit(lines, s.now(), carry(p.short)) + "</聊天记录>\n" + me + quote("草稿", draft) + own)}}, nil
 	}
 	return s.start(t, call, func(ctx context.Context) error { return s.Run(ctx, call, t.sink()) }), nil
 }

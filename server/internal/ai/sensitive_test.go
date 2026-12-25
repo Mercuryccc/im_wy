@@ -189,6 +189,16 @@ func TestSensitiveParts(t *testing.T) {
 	if e.call(t, boss, "GET", task, "", 200, &v); len(inside.got) != 3 || len(outside.got) != 0 || !v.AI.Model.SensitiveRerouted || v.AI.Model.IsPublic {
 		t.Errorf("内网 %d 次，公网 %d 次，%+v", len(inside.got), len(outside.got), v.AI.Model)
 	}
+	// 命中的在后面一段：前一段用过公网，结果标公网，也记着是按敏感内容写的。
+	e.exec(t, "UPDATE messages SET content_text = '改了' WHERE conv_id = ? AND content_text LIKE '%代号%'", e.conv)
+	e.exec(t, "UPDATE messages SET content_text = '代号' WHERE conv_id = ? AND seq = (SELECT s FROM (SELECT MAX(seq) AS s FROM messages WHERE conv_id = ?) x)", e.conv, e.conv)
+	task = e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, " unread ")
+	e.idle(t)
+	if e.call(t, boss, "GET", task, "", 200, &v); len(outside.got) != 1 || !v.AI.Model.IsPublic || !v.AI.Sensitive {
+		t.Errorf("在后面一段：公网 %d 次，%+v", len(outside.got), v.AI)
+	}
+	<-outside.got
 	route("内", "外")
 	e.at(t, e.first, newModel(t, says("一"), says("二"), status4(http.StatusInternalServerError, "")), "")
 	e.summarize(t, boss, "unread", 200)
@@ -241,10 +251,185 @@ func TestSensitiveAnswers(t *testing.T) {
 	e.add(t, "user", boss, "text", "一", "")
 	e.add(t, "user", boss, "text", "二", "")
 	group("内0外1")
-	answer := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderApp, SenderID: protocol.AppIDAIAssistant, Kind: protocol.MsgKindMarkdown,
-		Content: []byte(`{"text":"三百万"}`), ContentText: "三百万", Origin: protocol.MsgOriginOnline, AI: &protocol.AIMessageMeta{Feature: "chat", Model: protocol.AIModelUsed{SensitiveRerouted: true}}}
-	if _, _, err := e.chats.Append(t.Context(), answer, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
+	e.written(t, "三百万", &protocol.AIMessageMeta{Feature: "chat", Model: protocol.AIModelUsed{SensitiveRerouted: true}})
+	group("内1外0")
+}
+
+// written 在群里放一条 AI 写的内容。
+func (e *groupEnv) written(t *testing.T, text string, meta *protocol.AIMessageMeta) {
+	t.Helper()
+	content, _ := json.Marshal(protocol.MarkdownContent{Text: text})
+	m := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderApp, SenderID: protocol.AppIDAIAssistant, Kind: protocol.MsgKindMarkdown,
+		Content: content, ContentText: text, Origin: protocol.MsgOriginOnline, AI: meta}
+	if _, _, err := e.chats.Append(t.Context(), m, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
 		t.Fatal(err)
 	}
-	group("内1外0")
+}
+
+// asks 依次在群里提问、总结、要回复建议，返回两边的模型各收到几次、公网收到的全部内容。
+func (e *groupEnv) asks(t *testing.T, outside, inside *fakeModel) (count, public string) {
+	t.Helper()
+	for _, f := range []struct {
+		ask  func()
+		done string
+	}{
+		{func() { e.say(t, li, `{"text":"@AI 助手 换算","mention_apps":[1]}`) }, "消息 app"},
+		{func() { e.summarize(t, wang, "today", 200) }, " today "},
+		{func() {
+			e.write(t, li, fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d}`, e.conv), 200)
+		}, "done"},
+	} {
+		in, out := len(inside.got), len(outside.got)
+		f.ask()
+		e.frames.until(t, f.done)
+		e.idle(t)
+		count += fmt.Sprintf("内%d外%d ", len(inside.got)-in, len(outside.got)-out)
+	}
+	for len(outside.got) > 0 {
+		public += sent(t, outside)
+	}
+	return count, public
+}
+
+// 写的时候内容命中过，不管当时为什么用内网模型，以后带上它都不发往公网。
+func TestSensitiveMark(t *testing.T) {
+	e, outside, inside, route := newSensitiveEnv(t)
+	var pub int64
+	if err := e.conn.QueryRow("SELECT id FROM ai_providers WHERE kind = 'public'").Scan(&pub); err != nil {
+		t.Fatal(err)
+	}
+	in, out := ref{e.first, "big"}.id(), ref{pub, "chat"}.id()
+	next := func(name string, ask func(), done string) {
+		t.Helper()
+		was := len(outside.got)
+		ask()
+		e.frames.until(t, done)
+		e.idle(t)
+		if len(outside.got) != was {
+			t.Errorf("%s：发往了公网 %q", name, sent(t, outside))
+		}
+	}
+	// 知识库首选内网，摘录里没有这个词，回答也没有写编号。
+	e.setRoute(t, "kb", in, out, `,"public_scope":"all"`)
+	e.svc.SetKB(&fakeFinder{found: []search.Passage{{Entry: 1, FileID: 11, SpaceID: 7, File: "报价.pdf", Space: "财务", Text: "报价三百万，代号甲。", Snippet: "报价三百万"}}}, e.talk)
+	conv := e.chat(t, li)
+	next("知识库", func() {
+		e.call(t, li, "POST", "/api/v1/ai/kb/ask", fmt.Sprintf(`{"conv_id":%d,"msg_id":%q,"question":"报价多少"}`, conv, im.NewMsgID(time.Now())), 200, nil)
+	}, "消息 app")
+	next("接着问", func() { e.send(t, conv, "换算成美元") }, "消息 app")
+
+	// 总结首选内网、没有对本人开放、总开关关着时写的，转发到群里以后。
+	e.add(t, "user", li, "text", "代号甲报价三百万", "")
+	written := func(name string) {
+		t.Helper()
+		var v protocol.AITask
+		task := ""
+		next(name, func() { task = e.summarize(t, boss, "today", 200) }, " today ")
+		e.call(t, boss, "GET", task, "", 200, &v)
+		if v.AI == nil || !v.AI.Sensitive || v.AI.Model.SensitiveRerouted {
+			t.Errorf("%s = %+v", name, v.AI)
+		}
+	}
+	e.setRoute(t, "summary", in, out, `,"public_scope":"all"`)
+	written("首选内网")
+	e.setRoute(t, "summary", out, in, `,"allow_public":false`)
+	written("没有对本人开放")
+	route("外", "内")
+	e.setPublic(t, false)
+	written("总开关关着")
+	e.setPublic(t, true)
+	e.exec(t, "DELETE FROM messages WHERE conv_id = ?", e.conv)
+	e.add(t, "user", li, "text", "几点开会", "")
+	if got, _ := e.asks(t, outside, inside); got != "内0外1 内0外1 内0外1 " {
+		t.Errorf("没有的 = %s", got)
+	}
+	e.written(t, "报价三百万", &protocol.AIMessageMeta{Feature: "summary", Forwarded: true, Sensitive: true})
+	if got, _ := e.asks(t, outside, inside); got != "内1外0 内1外0 内1外0 " {
+		t.Errorf("转发来的 = %s", got)
+	}
+}
+
+// 没有能用的内网模型时，有标记的不带，照常回答；用户写的里面有词的还是拒绝。
+func TestMarkedDropped(t *testing.T) {
+	e, outside, inside, route := newSensitiveEnv(t)
+	inner := func() { e.setRoute(t, "kb", ref{e.first, "big"}.id(), "", `,"allow_public":false`) }
+	inner()
+	e.add(t, "user", li, "text", "王强进群以前", "")
+	e.add(t, "user", li, "text", "也是", "")
+	e.add(t, "user", li, "text", "几点开会", "")
+	e.written(t, "三百万", &protocol.AIMessageMeta{Feature: "chat", Sensitive: true})
+	e.written(t, "内部办法", &protocol.AIMessageMeta{Feature: "kb"})
+	e.written(t, "办法的表格", &protocol.AIMessageMeta{Feature: "chat", FromKB: true})
+	if got, _ := e.asks(t, outside, inside); got != "内1外0 内1外0 内1外0 " {
+		t.Errorf("有内网模型 = %s", got)
+	}
+	check := func(name, count string) {
+		t.Helper()
+		got, public := e.asks(t, outside, inside)
+		if got != count || strings.Contains(public, "三百万") || strings.Contains(public, "办法") || !strings.Contains(public, "几点开会") {
+			t.Errorf("%s = %s，公网收到 %q", name, got, public)
+		}
+	}
+	chat := func(want string, quote int, list ...string) {
+		t.Helper()
+		conv := e.chat(t, li)
+		c := protocol.TextContent{Text: "换算成美元"}
+		if ids := e.rows(t, conv, list...); quote > 0 {
+			c.Quote = &protocol.MsgQuote{MsgID: ids[quote].String()}
+		}
+		content, _ := json.Marshal(c)
+		if _, err := e.talk.Send(t.Context(), gateway.Identity{UserID: li, DeviceID: "dv_1"},
+			protocol.MsgSendRequest{ID: im.NewMsgID(time.Now()).String(), ConvID: conv, Kind: protocol.MsgKindText, Content: content}, nil); err != nil {
+			t.Fatal(err)
+		}
+		e.frames.until(t, map[bool]string{true: "ai_sensitive_blocked", false: "消息 app"}[want == ""])
+		e.idle(t)
+		if want == "" {
+			return
+		}
+		if got := sent(t, outside); got != want {
+			t.Errorf("%q = %q", list, got)
+		}
+	}
+	e.exec(t, "UPDATE ai_providers SET enabled = FALSE WHERE id = ?", e.first)
+	check("内网的停用了", "内0外1 内0外1 内0外1 ")
+	chat(">几点开会<答3:九点>换算成美元", 0, "报价多少", "密1:三百万", "几点开会", "答3:九点", "引2:", "答5:三百万")
+	chat(">换算成美元", 2, "报价多少", "密1:三百万")
+	chat("", 0, "问代号", "答1:三百万")
+	e.setRoute(t, "kb", ref{e.first, "big"}.id(), "", `,"public_scope":"all"`) // 知识库开放了：只去掉有敏感标记的
+	chat(">年假几天<库1:五天>换算成美元", 0, "年假几天", "库1:五天", "报价多少", "密3:三百万")
+	e.exec(t, "UPDATE ai_providers SET enabled = TRUE WHERE id = ?", e.first)
+	route("外", "内")
+	inner()
+	broken := newModel(t, status4(http.StatusInternalServerError, ""))
+	e.at(t, e.first, broken, "")
+	check("内网的出错", "内0外1 内0外1 内0外1 ")
+	if len(broken.got) == 0 {
+		t.Error("没有先试内网模型")
+	}
+}
+
+// 知识库没有对本人开放公网时，知识库写的、带着它写的只给内网模型；开放了照常。
+func TestKBMarkInGroup(t *testing.T) {
+	e, outside, inside, _ := newSensitiveEnv(t)
+	in := ref{e.first, "big"}.id()
+	e.add(t, "user", li, "text", "王强进群以前", "")
+	e.add(t, "user", li, "text", "也是", "")
+	for _, meta := range []*protocol.AIMessageMeta{{Feature: "kb"}, {Feature: "chat", FromKB: true}} {
+		e.exec(t, "DELETE FROM messages WHERE conv_id = ?", e.conv)
+		e.written(t, "内部办法", meta)
+		e.setRoute(t, "kb", in, "", `,"allow_public":false`)
+		if got, _ := e.asks(t, outside, inside); got != "内1外0 内1外0 内1外0 " {
+			t.Errorf("%+v = %s", meta, got)
+		}
+		e.setRoute(t, "kb", in, "", `,"public_scope":"all"`)
+		if got, public := e.asks(t, outside, inside); got != "内0外1 内0外1 内0外1 " || strings.Count(public, "内部办法") != 3 {
+			t.Errorf("开放了，%+v = %s，%q", meta, got, public)
+		}
+	}
+	e.setRoute(t, "kb", in, "", `,"allow_public":false`)
+	e.exec(t, "UPDATE ai_providers SET enabled = FALSE WHERE id = ?", e.first)
+	if got, public := e.asks(t, outside, inside); got != "内0外1 内0外1 内0外1 " || strings.Contains(public, "内部办法") {
+		t.Errorf("没有内网模型 = %s，%q", got, public)
+	}
 }

@@ -17,6 +17,7 @@ import (
 	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
+	"im/server/internal/space"
 )
 
 // brief 是错误的“状态码 错误码 状态”，不是业务错误时为原文。
@@ -26,6 +27,27 @@ func brief(err error) string {
 		return fmt.Sprint(err)
 	}
 	return strings.TrimSpace(fmt.Sprint(e.Status, " ", e.Body.Code, " ", e.Body.Details["status"], " ", e.Body.Details["skip_reason"]))
+}
+
+// oneBlind 是有一个人看不到任何文件的文件库；broken 时查不了。
+type oneBlind struct {
+	fakeFound
+	blind  int64
+	broken bool
+}
+
+func (f oneBlind) SearchScope(ctx context.Context, userID, spaceID int64) (*space.Scope, error) {
+	if f.broken {
+		return nil, errors.New("数据库断开了")
+	}
+	return f.fakeFound.SearchScope(ctx, userID, spaceID)
+}
+
+func (f oneBlind) SearchResults(ctx context.Context, userID, spaceID int64, ids []int64) (map[int64]space.Found, error) {
+	if userID == f.blind {
+		return nil, nil
+	}
+	return f.fakeFound.SearchResults(ctx, userID, spaceID, ids)
 }
 
 func TestKBScope(t *testing.T) {
@@ -83,6 +105,32 @@ func TestKBScope(t *testing.T) {
 	}
 	if got, err := s.KBScope(ctx, 2, nil, done); brief(err) != "404 not_found <nil> <nil>" {
 		t.Errorf("看不到的文件 = %+v，%v", got, err)
+	}
+	// 1 号看不到这些文件时，不管是什么状态都说不存在，不露出状态；3 号只有共享给他的文件夹，单独问其中的文件可以
+	scopes := fakeSpaces{1: {Spaces: []int64{7}}, 3: {Folders: []int64{3}}}
+	s.SetSpaces(oneBlind{fakeFound: fakeFound{scopes, db.New(e.conn)}, blind: 1})
+	for _, id := range []int64{done, pending, failed, skipped, fresh, old} {
+		if got, err := s.KBScope(ctx, 1, nil, id); brief(err) != "404 not_found <nil> <nil>" || got.Entry != 0 {
+			t.Errorf("没有权限的文件 %d = %+v，%v", id, got, err)
+		}
+	}
+	if got, err := s.KBScope(ctx, 3, nil, 0); err != nil || len(got.Spaces) != 0 {
+		t.Errorf("共享的文件夹不算在全部空间里 = %+v，%v", got, err)
+	}
+	if got, err := s.KBScope(ctx, 3, nil, done); err != nil || got.Entry != entry {
+		t.Errorf("单独问共享文件夹里的文件 = %+v，%v", got, err)
+	}
+	one := []Passage{{Entry: entry, FileID: done}}
+	for user, want := range map[int64]int{1: 0, 3: 1} {
+		if left, err := s.StillVisible(ctx, user, KBScope{Entry: entry}, one); err != nil || len(left) != want {
+			t.Errorf("%d 号复核后剩 %d 段，%v；权限收回了的要去掉", user, len(left), err)
+		}
+	}
+	s.SetSpaces(oneBlind{broken: true})
+	for _, ids := range [][]int64{nil, {7}} {
+		if _, err := s.KBScope(ctx, 1, ids, 0); err == nil || brief(err) != "数据库断开了" {
+			t.Errorf("查不了权限时 = %v", err)
+		}
 	}
 	if got, err := s.Passages(ctx, 2, KBScope{}, "巡检"); err != nil || got != nil {
 		t.Errorf("没有空间时不用查：%v，%v", got, err)
@@ -159,6 +207,10 @@ func TestPassages(t *testing.T) {
 	answer["timed_out"] = true
 	if _, err := s.Passages(ctx, 1, scope, "巡检"); brief(err) != "503 "+protocol.CodeUnavailable+" <nil> <nil>" {
 		t.Errorf("没查完时 = %v", err)
+	}
+	answer["timed_out"], answer["_shards"] = false, obj{"total": 2, "failed": 1}
+	if _, err := s.Passages(ctx, 1, scope, "巡检"); brief(err) != "503 "+protocol.CodeUnavailable+" <nil> <nil>" {
+		t.Errorf("有分片失败时 = %v", err)
 	}
 }
 

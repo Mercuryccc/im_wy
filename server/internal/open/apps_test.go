@@ -137,7 +137,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.svc = New(Config{DB: e.conn, Org: orgCache{org.NewCache(org.NewMySQLStore(e.conn))}, Sealer: kek, Auditor: e, KV: e, Limiter: e,
-		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Pusher: e, Files: file.New(file.Config{DB: e.conn, Disk: disk, Now: func() time.Time { return e.now }}), Settings: settings.New(e.conn), Now: func() time.Time { return e.now }})
+		Sender: im.NewAppSender(im.NewStore(e.conn), func() time.Time { return e.now }), Pusher: e, Files: file.New(file.Config{DB: e.conn, Disk: disk, Settings: settings.New(e.conn), Now: func() time.Time { return e.now }}), Settings: settings.New(e.conn), Now: func() time.Time { return e.now }})
 	gin.SetMode(gin.TestMode)
 	sysadmin := func(c *gin.Context) {
 		if c.GetHeader("X-User") != "" {

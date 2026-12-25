@@ -455,9 +455,12 @@
 | 审查修正（开放平台与统一认证的复核，三） | open.md、http/apps.md | 还没读到发给谁就被拒绝的发消息记为新的 `send` 事件，不再当成“发给个人”；图片宽高按 EXIF 方向转正；IP 白名单按填的条数算上限；登记和轮换凭证在提交前读好应用，不会提交了却看不到凭证 |
 | 审查修正（开放平台与统一认证的复核，四） | sso.md、http/apps.md、http/auth.md、http/audit.md、http/workbench.md、stub.md | 授权入口按单点登录会话每分钟限 30 次，被拒绝的登录 1 分钟合并一条；带 `request`、`request_uri` 时返回标准的错误码，发现文档写明不支持；支持 `id_token_hint`，换了别人登录时结果记 `wrong_account`；`state`、`nonce` 放宽到 2048 字节，太长时错误里也带回 `state`；写明员工要用签发方的地址打开聊天才免密；工作台登录码的规则和操作日志的接入情况按实际补齐 |
 | 审查修正（概览、清理、对账和开放平台的复核，五） | http/audit.md、http/monitor.md、open.md、README.md | 哈希链状态：`anchor_unreadable` 分清是锚点文件读不到，还是前面的日志不在了；最近 30 次校验都没有做成时，`history` 末尾另加最近一次有结论的，`state` 不再变成 `unknown`。搜索对账每一步都有时限。开放接口上传文件的请求体时限是 5 分钟 |
+| 审查修正（应用与机器人、统一认证页面的复核） | http/apps.md | 换图标时写明 `Content-Type` 不对返回 `fields.content_type` 为 `invalid`，图片解不开返回 `fields.body` 为 `invalid_image`；接口没有变 |
 | 审查修正（接口桩的统一认证，六） | stub.md | 接口桩补上 sso.md 的规则：跨源响应头、参数和 `code_challenge` 的长度、没申请 PKCE 却带了原文、会话结束后的授权码、停用应用的访问令牌、回跳地址去掉以后的登录请求；跳回时原样保留回跳地址的查询参数 |
 | 审查修正（CAS、单点退出和统一认证设置的复核） | sso.md、http/apps.md、http/admin.md、stub.md | 停用账号时照样发退出通知；CAS 票据只含字母、数字和 `-`，校验接口支持 `format=JSON`；一张票据发送失败时其余的照样发，退出通知按登录时用的协议发；经 `/cas/logout` 退出的记录带上协议；保存统一认证设置时开关为 null 和没给一样；接口桩跟上这些规则 |
 | 开放平台 | [open.md](open.md) | 新增 OpenAPI 3 描述 `open/openapi.yaml`，由协议结构和本文的表格生成；换令牌补上请求体超过 64 KB 时返回 `payload_too_large`（一直如此，原来漏写）。接口没有变 |
+| 审查修正（开放平台验收） | [open.md](open.md) | 上传文件：没有权限、超过上限时收完请求体（最多 101 MB）再返回错误，客户端看得到错误码；建议大文件带 `Expect: 100-continue`。更新卡片、换 user_id 的错误表补上 `payload_too_large`（一直如此，原来漏写） |
+| 审查修正（开放平台验收） | [open.md](open.md) | 上传文件：HTTP/2 被拒绝时马上返回错误，不用传完；写明请求体超过 101 MB、带了 `Expect` 却不等 100 时会断在半路。接口没有变 |
 | 开放平台 | [open.md](open.md) | 新增 Python、curl、Java 和群机器人的示例 `open/examples/`。接口没有变 |
 | AI 助手 | http/ai.md | 后台的 AI 设置（额度、排队、上下文、出网代理）已实现；补充 `proxy_url` 的写法 |
 | AI 助手 | http/ai.md | 模型提供方的表和列表已实现；接口没有变 |
@@ -487,6 +490,8 @@
 | AI 助手 | http/ai.md、http/monitor.md | 后台重试失败文件和知识库全量重建已实现：写明从哪一步重试、没接 Elasticsearch 时返回 `unavailable`；新增任务类型 `ai_kb_rebuild`。字段没有变 |
 | AI 助手 | http/ai.md | 知识库问答的问这个文件已实现：写明检索出错怎么告诉提问人、旧版本不能问；新增错误 `unavailable`。字段没有变 |
 | AI 助手 | http/ai.md | 知识库问答写进 AI 对话、按知识库模式重新生成已实现：写明重发时返回什么；新增错误 `conflict`。字段没有变 |
+| AI 助手 | http/ai.md、http/files.md | 知识库的切片和发给模型前的截短不再切断数字、号码、邮箱和地址；转换超时的文件可以重试；扩展名改对以后再抽取一次正文；AES-256 加密的 PDF 记为有密码；“保护工作簿”的 Excel 照常转换。字段没有变 |
+| AI 助手 | http/ai.md、http/monitor.md | 后台知识库文件列表里个人空间、群空间的 `file_name` 为空；知识库回答里 `[1,2]`、`【1】` 等写法结束时统一改成 `[1][2]`；全量重建有进度；对账也核对知识库各文件的状态；知识库索引的 `doc_count` 按文件数算。字段没有变 |
 | AI 助手 | http/ai.md | 写明公网脱敏认得出哪些写法。接口没有变 |
 | AI 助手 | http/ai.md | 实现公网敏感词表的两个接口；写明看哪些内容、什么时候告诉用户。接口没有变 |
 | AI 助手 | http/ai.md、http/monitor.md | 发往公网的请求接上脱敏和留存：新表 `ai_public_logs`（迁移 000068），保留期清理时一起删，`stats` 有了 `ai_logs_deleted`；写明先留存再发出。接口没有变 |
@@ -496,6 +501,9 @@
 | AI 助手 | http/ai.md | 会话总结分段时不再平分时限，模型嫌太长时拆成两半；写明一个任务调用几次模型时怎么标来源。字段没有变 |
 | AI 助手 | http/ai.md | 按有敏感词的内容写成的摘要、分段总结和回答也不发往公网；用户写的内容已经命中时不去公网模型那里排队；回复建议里本人的名字也看敏感词。接口没有变 |
 | AI 助手 | http/ai.md、stub.md | 敏感词表全空时不能开启公网：`ai_public_confirm_required` 的 `missing` 增加 `sensitive_words`；公网开着时不能清空词表，`fields.custom` 为 `public_enabled`；写明 `custom` 必须出现；写清关闭公网时排队的和还没有连上的怎么重新选模型。接口桩一致 |
+| AI 助手、运维监控 | http/ai.md、http/monitor.md | 写清脱敏认得出和认不出的分组；知识库回答里代码中的方括号不当编号；知识库先核对各文件的状态再对账，补完还差很多的才提示重建；只有知识库索引坏了时搜索状态照常返回。字段没有变 |
+| AI 助手 | http/ai.md、stub.md | `Message.ai` 增加 `sensitive`、`from_kb`：写的时候内容里有敏感词、带着知识库内容的，以后都不自动发往公网，界面不用显示。群里提问、会话总结、回复建议也按这条规则；没有能用的内网模型时不带它们，照常回答，不再返回 `ai_sensitive_blocked` |
+| AI 助手 | http/ai.md、stub.md | 接口不变。补传的消息：群里提问、回复建议按发出的先后取最近几条，会话总结先排好再分段。会话总结：首选一时出错时后面各段仍先用它；只在还有备选时才提前不等首个片段，也不算提供方的失败；段数多时每段的时限和字数按段数分；只有一段时停止或中断，`msg_count` 是实际带上的条数 |
 | AI 助手 | http/ai.md | 实现用量统计；写明请求次数怎么算、没有主部门的归到哪里、翻页固定在第一页的时刻和错误的字段说明。接口没有变 |
 | AI 助手 | http/ai.md、http/monitor.md | 实现用量导出，写明文件名和列。保留期清理时一起删调用记录，`stats` 有了 `ai_usage_deleted`。接口没有变 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 实现模型服务指标和三条 AI 告警；写明首字延迟、失败率按哪些调用算，`ai_providers_down` 到成功一次才算恢复。接口没有变 |

@@ -95,7 +95,7 @@ func (s *Server) aiLaunch(t *aiTask, plan *aiPlan, prompt, answer string) protoc
 func (s *Server) aiPlace(t *aiTask, plan *aiPlan) {
 	st, c := aiSt(s), plan.cands[plan.pick]
 	t.ref, t.pkind, t.model = c.ref, c.p.kind, plan.used()
-	t.meta.Model = t.model
+	t.meta.Model, t.meta.Sensitive = t.model, plan.hit
 	if plan.queued {
 		t.state = protocol.AITaskQueued
 		st.queues[t.ref.pid] = append(st.queues[t.ref.pid], t)
@@ -231,6 +231,9 @@ func (s *Server) aiFinish(t *aiTask, state string, e *protocol.Error) {
 		s.aiRequeue(t.ref.pid)
 	}
 	if wasRunning && !t.noModel {
+		if e != nil && t.text == "" { // 什么都没有写出来就断了，只记请求次数
+			t.tokensIn = 0
+		}
 		st.usage = append(st.usage, aiUsage{date: aiDay(now), userID: t.userID, feature: t.feature, ref: t.ref,
 			pkind: t.pkind, in: t.tokensIn, out: int64(aiRunes(t.text))})
 		if q := s.aiQuota(t.userID); q.Used >= q.DailyLimit {
@@ -417,11 +420,19 @@ func aiVisible(cv *conv, mem *member, from, to int64) []protocol.Message {
 	return out
 }
 
+// aiSentAt 是消息发出的时间：降级时发的，入库时间是补传的时间，发出的时间在 HLC 里。
+func aiSentAt(m protocol.Message) time.Time {
+	if m.Origin == protocol.MsgOriginP2P {
+		return convHLCTime(m.HLC)
+	}
+	return m.CreatedAt
+}
+
 // aiContext 把消息拼成带发送人和时间的上下文（只用来计 token 和判断敏感词）。
 func (s *Server) aiContext(msgs []protocol.Message) string {
 	var b strings.Builder
 	for _, m := range msgs {
-		fmt.Fprintf(&b, "[%s %s] %s\n", s.aiSenderName(m), m.CreatedAt.In(aiCST).Format("01-02 15:04"), aiMsgText(m))
+		fmt.Fprintf(&b, "[%s %s] %s\n", s.aiSenderName(m), aiSentAt(m).In(aiCST).Format("01-02 15:04"), aiMsgText(m))
 	}
 	return b.String()
 }

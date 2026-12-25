@@ -106,7 +106,8 @@ func TestExtract(t *testing.T) {
 		t.Errorf("PDF = %q, %v", got, err)
 	}
 	zeros := strings.Repeat("00", 32)
-	for _, r := range []string{"/V 1 /R 2", "/V 2 /R 3 /Length 128", "/V 2 /R 6 /Length 128"} {
+	for _, r := range []string{"/V 1 /R 2", "/V 2 /R 3 /Length 128", "/V 2 /R 6 /Length 128", "/V 5 /R 6 /Length 256", "/V 5 /R 5",
+		"/V 4 /R 4 /Length 128 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF"} {
 		did, dw, ds := put(buildPDF(fmt.Sprintf("/ID [<00> <00>] /Encrypt << /Filter /Standard %s /P -4 /O <%s> /U <%s> >>", r, zeros, zeros), "Secret"))
 		if got, err := s.pdfText(ctx, did, dw, ds); !errors.Is(err, errLocked) {
 			t.Errorf("有密码的 PDF（%s）= %q, %v", r, got, err)

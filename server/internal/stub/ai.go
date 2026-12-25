@@ -411,6 +411,7 @@ type aiPlan struct {
 	pick     int // 实际使用 cands[pick]
 	queued   bool
 	queuePos int
+	hit      bool // 内容命中敏感词
 }
 
 // used 是实际使用的模型，结构同消息的 ai.model。
@@ -515,7 +516,7 @@ func (s *Server) aiRoute(u *user, feature, modelID, content string) (*aiPlan, *a
 		return nil, aiUnavailable(protocol.AIReasonNotConfigured)
 	}
 	sensitive := content != "" && s.aiSensitive(content)
-	plan := &aiPlan{modelID: modelID, sensIdx: -1}
+	plan := &aiPlan{modelID: modelID, sensIdx: -1, hit: sensitive}
 	var down, scope bool
 	for i, ref := range raw {
 		p := st.provider(ref.pid)

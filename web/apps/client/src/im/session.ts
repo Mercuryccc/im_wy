@@ -37,7 +37,7 @@ import {
 } from '@im/core'
 import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
-import { aiAppId, keepAiApp, resumeAi, startAi, stopAi } from './ai'
+import { aiAppId, askKb, keepAiApp, resumeAi, startAi, stopAi } from './ai'
 import { appSender, clearApps, keepApps, refreshApps } from './apps'
 import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
@@ -50,7 +50,7 @@ import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfe
 
 export type View = 'messages' | 'ai' | 'contacts' | 'workbench' | 'files' | 'notices' | 'settings' | 'search'
 
-export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id), nameOf: (id) => nameOf(id), prefetch: !!desktopStore })
+export const engine = new SyncEngine({ client: im, store: desktopStore, fetchConversation: (id) => im.convs.get(id), nameOf: (id) => nameOf(id), askKb, prefetch: !!desktopStore })
 // 上传完成的文件、图片经发送队列发出（transfers.ts）
 messageSender.send = (convId, kind, content) => engine.sendMessage(convId, kind, content)
 const POLICY_KEY = 'files.policy'
