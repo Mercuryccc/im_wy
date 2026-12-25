@@ -29,6 +29,10 @@ export const bodyOf = ({ primary, fallback, selectable, ...rest }: RouteDraft): 
   ...rest, primary: refOf(primary), fallback: fallback === NONE ? undefined : refOf(fallback), selectable_models: selectable.map(refOf),
 })
 
+/** 提问的人能选模型的能力。客户端的总结和写作现在没有选模型的地方，勾了不起作用。 */
+export const canPick = (feature?: string): boolean => feature === 'chat' || feature === 'kb'
+export const NO_PICK = '现在只有对话助手和知识库问答能由提问的人选模型'
+
 export const DRAFT_NAMES: Record<keyof RouteDraft, string> = {
   primary: '首选模型', fallback: '备选模型', selectable: '用户可选的模型', allow_public: '允许公网模型', public_scope: '开放范围', public_dept_ids: '开放的部门',
 }

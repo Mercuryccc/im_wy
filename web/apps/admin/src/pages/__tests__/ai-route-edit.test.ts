@@ -86,6 +86,28 @@ describe('用户可选的模型', () => {
     expect(byText('.el-select-dropdown__item', 'k').classList.contains('is-disabled')).toBe(true)
   })
 
+  it('总结和写作不能由提问的人选：没有勾过的不显示，勾过的只能去掉', async () => {
+    const WRITING = `PUT ${ROUTES}/writing`
+    items[2] = route('writing', { selectable_models: [model('qwen-32b'), publicModel] })
+    on(WRITING, () => (items[2] = route('writing', { updated_at: LATER })))
+    await open(ModelsPage)
+    await edit('会话总结')
+    await shows('现在只有对话助手和知识库问答能由提问的人选模型，这项能力都用首选模型')
+    expect(() => byText('input', '用户可选的模型')).toThrow()
+    await click('.el-drawer button', '取消')
+    await closed()
+    await edit('写作辅助')
+    await shows('这里勾的不起作用，可以去掉')
+    byText('input', '用户可选的模型').closest<HTMLElement>('.el-select__wrapper')!.click()
+    await settle()
+    expect(byText('.el-select-dropdown__item', 'qwen-72b').classList.contains('is-disabled')).toBe(true)
+    await click('.el-select-dropdown__item', 'qwen-32b')
+    await click('.el-select-dropdown__item', 'deepseek-chat')
+    expect(byText('input', '用户可选的模型')).toBeTruthy() // 去完了也不会马上消失
+    await save()
+    expect(sent(WRITING)).toEqual([{ ...KEPT, selectable_models: [], allow_public: false, public_scope: 'depts', public_dept_ids: [] }])
+  })
+
   it('没有改动时不提交；没有首选的不能编辑', async () => {
     items[3] = route('kb', { primary: nil, fallback: nil })
     await open(ModelsPage)
