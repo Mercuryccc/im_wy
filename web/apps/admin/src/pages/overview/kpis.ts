@@ -3,11 +3,13 @@ import type { MonitorDisk, MonitorOverview } from '@im/protocol'
 import { clockOf } from '../../format'
 
 export interface Kpi {
-  icon: 'user' | 'pulse' | 'chat' | 'disk' | 'cpu' | 'ram'
+  icon: 'user' | 'pulse' | 'chat' | 'disk' | 'cpu' | 'ram' | 'bars' | 'users' | 'globe'
   label: string
   value: string
   unit: string
   note: string
+  /** 接在说明后面，去修改的地方。 */
+  link?: { text: string; to: string }
   /** 用了百分之几，没有就不画进度条。 */
   percent?: number
   kind?: 'warn' | 'bad'
