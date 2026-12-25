@@ -39,6 +39,7 @@ import { im } from '../client'
 import { desktopStore } from '../desktop/local-store'
 import { aiAppId, askKb, keepAiApp, resumeAi, startAi, stopAi } from './ai'
 import { appSender, clearApps, keepApps, refreshApps } from './apps'
+import { clearDrafts } from '../chat/drafts'
 import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
@@ -89,8 +90,8 @@ export const filesPath = ref('')
 export const noticesPath = ref('')
 /** 当前会话的成员（含角色）与已读快照；单聊、群聊在会话中时才有。 */
 const meta = reactive<{ members: ConvMember[]; reads: ConvMemberRead[]; hasMore: boolean }>({ members: [], reads: [], hasMore: true })
-/** 本人发的文字消息原文：撤回后“重新编辑”用，只在本机内存里保留。 */
-const ownTexts = new Map<string, string>()
+/** 本人发的文字消息原文，连同 @ 和引用：撤回后“重新编辑”用，只在本机内存里保留。 */
+const ownTexts = new Map<string, TextContent>()
 /** 通讯录里取不到、但会话里出现过的人（单聊对方、群成员、被隐藏的同群的人）。 */
 const extraNames = new Map<number, string>()
 /** 虚拟列表要滚到的消息（提醒未读、引用回复跳转）。 */
@@ -226,6 +227,8 @@ const offs: Array<() => void> = []
 let openToken = 0
 /** 正在取通讯录的是第几次登录（engine.epoch）；没有在取是 undefined。 */
 let orgLoading: number | undefined
+/** 正在取的时候又要取：取完再取一次。 */
+let orgAgain = false
 let orgTimer: ReturnType<typeof setTimeout> | undefined
 const seenSystemSeq = new Map<number, number>()
 
@@ -323,7 +326,8 @@ export function stop(): void {
   if (orgTimer) clearTimeout(orgTimer)
   idleChecker = undefined
   orgTimer = undefined
-  orgLoaded = false
+  orgAgain = false
+  clearDrafts()
   idleReported = false
   stopDirect()
   stopAi()
@@ -363,7 +367,6 @@ function onClientState(s: ImState): void {
   else if (s === 'anonymous') stop()
 }
 
-let orgLoaded = false
 function onOnline(): void {
   void engine.reconcile().then(() => void refreshConversations())
   // 断网时停下的上传接着传
@@ -375,10 +378,8 @@ function onOnline(): void {
   // 断线期间 conv.watch 失效：只在有聊天区的页面才重新声明，不把正在看通讯录或设置的人带回来
   if (chatting(view.value) && activeConvId.value) void activate(activeConvId.value)
   if (!adminLoaded) loadAdmin()
-  if (!orgLoaded) {
-    orgLoaded = true
-    void loadOrg()
-  }
+  // 断线期间的组织变更不会补推：每次连上都按上次的版本同步一次
+  void loadOrg()
 }
 
 /** 打开着的会话是单独取的一份：置顶、免打扰、从列表移除跟着本地库变，别的终端改了也一样。 */
@@ -425,8 +426,12 @@ export async function refreshConversation(convId: number): Promise<void> {
 
 async function loadOrg(): Promise<void> {
   const epoch = engine.epoch
-  if (orgLoading === epoch) return
+  if (orgLoading === epoch) {
+    orgAgain = true
+    return
+  }
   orgLoading = epoch
+  orgAgain = false
   try {
     const before = book.version
     const res = await im.org.sync(before)
@@ -440,10 +445,14 @@ async function loadOrg(): Promise<void> {
     state.orgReady = true
     state.orgFailed = false
   } catch {
-    if (epoch === engine.epoch) state.orgFailed = true
+    // 已经有的照样显示，不换成“还没有取到”
+    if (epoch === engine.epoch) state.orgFailed = book.version === undefined
   } finally {
     state.bookTick++
-    if (orgLoading === epoch) orgLoading = undefined
+    if (orgLoading === epoch) {
+      orgLoading = undefined
+      if (orgAgain) void loadOrg()
+    }
   }
 }
 
@@ -755,8 +764,8 @@ function mergeReads(push: MemberRead[]): void {
 function rememberOwnTexts(list: StoredMessage[]): void {
   for (const m of list) {
     if (m.kind !== 'text' || m.recalled || m.sender_kind !== 'user' || m.sender_id !== state.meId) continue
-    const text = (m.content as TextContent | undefined)?.text
-    if (text !== undefined && !ownTexts.has(m.id)) rememberOwnText(m.id, text)
+    const content = m.content as TextContent | undefined
+    if (content?.text !== undefined && !ownTexts.has(m.id)) rememberOwnText(m.id, content)
   }
 }
 
@@ -1008,12 +1017,17 @@ export async function createGroup(name: string | undefined, userIds: number[]): 
 }
 
 export function originalText(msgId: string): string | undefined {
+  return ownTexts.get(msgId)?.text
+}
+
+/** 撤回以前的内容：文字、@ 到的人、引用的那条。 */
+export function originalContent(msgId: string): TextContent | undefined {
   return ownTexts.get(msgId)
 }
 
-export function rememberOwnText(msgId: string, text: string): void {
+export function rememberOwnText(msgId: string, content: TextContent): void {
   if (ownTexts.size > 2000) ownTexts.delete(ownTexts.keys().next().value as string)
-  ownTexts.set(msgId, text)
+  ownTexts.set(msgId, content)
 }
 
 /** 发文字消息：经发送队列（断线排队、超时重发、失败可手动重发）。 */
@@ -1021,18 +1035,21 @@ export async function sendText(text: string, opts: { mentions?: number[]; mentio
   const convId = activeConvId.value
   if (!convId) return
   const content: TextContent = { text }
-  if (opts.mentions?.length) content.mentions = [...new Set(opts.mentions)]
-  if (opts.mentionAll) content.mention_all = true
-  if (opts.mentionAi && aiAppId.value && activeConversation.value?.type === 'group') content.mention_apps = [aiAppId.value]
+  // 只有群里能 @，别的会话带了服务端会拒绝
+  if (activeConversation.value?.type === 'group') {
+    if (opts.mentions?.length) content.mentions = [...new Set(opts.mentions)]
+    if (opts.mentionAll) content.mention_all = true
+    if (opts.mentionAi && aiAppId.value) content.mention_apps = [aiAppId.value]
+  }
   if (opts.quote?.id) content.quote = { msg_id: opts.quote.id }
   const id = await engine.sendMessage(convId, 'text', content)
-  rememberOwnText(id, text)
+  rememberOwnText(id, content)
 }
 
 /** 给某个会话发文字（右下角提醒里的快速回复）：不用先打开这个会话。 */
 export async function sendTextTo(convId: number, text: string): Promise<void> {
   const id = await engine.sendMessage(convId, 'text', { text })
-  rememberOwnText(id, text)
+  rememberOwnText(id, { text })
 }
 
 export function resend(convId: number, msgId: string, ask?: AskOptions): void {

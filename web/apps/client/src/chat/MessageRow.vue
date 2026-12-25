@@ -49,7 +49,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   quote: [vm: MessageVM]
   recall: [vm: MessageVM]
-  reedit: [text: string]
+  reedit: [text: string, msgId: string]
   resend: [vm: MessageVM]
   remind: [vm: MessageVM]
   locate: [seq: number | undefined, msgId: string]
@@ -210,7 +210,7 @@ async function copy(): Promise<void> {
         v-if="vm.canReedit"
         type="button"
         class="btn btn-t btn-sm"
-        @click="emit('reedit', vm.originalText)"
+        @click="emit('reedit', vm.originalText, vm.key)"
       >
         重新编辑
       </button>

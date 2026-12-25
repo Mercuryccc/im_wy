@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ApiError } from '@im/core'
 import type { OrgContact, OrgSyncResponse } from '@im/protocol'
 import { im } from '../../client'
-import { book, openDirect, sendFilesTo, view } from '../../im/session'
+import { toasts } from '../../im/notify'
+import { book, openDirect, reloadOrg, sendFilesTo, view } from '../../im/session'
 import ContactsPane from '../ContactsPane.vue'
 import { deptId, query, selectedUserId } from '../state'
 import { contact, track } from '../../test/support'
@@ -21,7 +23,7 @@ vi.mock('../../client', () => ({
 vi.mock('../../im/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../im/session')>()
   const { ref } = await import('vue')
-  return { ...actual, meId: ref(9), openDirect: vi.fn(), sendFilesTo: vi.fn() }
+  return { ...actual, meId: ref(9), openDirect: vi.fn(), sendFilesTo: vi.fn(), reloadOrg: vi.fn() }
 })
 
 // tygo 把可空的 parent_id 生成为可选 number，服务端对顶级部门实际输出 null
@@ -154,6 +156,25 @@ describe('通讯录', () => {
     await pick(wrapper, '赵磊')
     expect(wrapper.get('.info.pf h3').text()).toBe('赵磊')
     expect(kv(wrapper).工号).toBe('IT0012')
+  })
+
+  it('已经看不到这个人（被隐藏、隔离、停用）：收起资料卡并说明，重新同步，不留着旧资料', async () => {
+    vi.mocked(im.org.user).mockRejectedValue(new ApiError(404, 'not_found', '用户不存在'))
+    const wrapper = mountPane()
+    await flushPromises()
+    await pick(wrapper, '赵磊')
+    expect([wrapper.find('.info.pf h3').exists(), toasts.value.at(-1)?.text, vi.mocked(reloadOrg).mock.calls.length]).toEqual([false, '现在看不到这个人的资料了', 1])
+  })
+
+  it('按小组筛选：连同下级部门的人，和按钮上的人数一样', async () => {
+    deptId.value = 1
+    const wrapper = mountPane()
+    await flushPromises()
+    const seg = wrapper.findAll('.pane button').find((b) => b.text().startsWith('信息技术部'))!
+    expect(seg.text().replace(/\s+/g, '')).toBe('信息技术部3')
+    await seg.trigger('click')
+    expect(rows(wrapper).map((r) => r.get('b').text())).toEqual(['赵磊', '李娜', '王强'])
+    expect(wrapper.get('.tfo').text()).toContain('共 3 人')
   })
 
   it('点到自己：显示“我的资料”，没有发消息；点了去个人设置', async () => {

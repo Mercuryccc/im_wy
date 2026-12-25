@@ -7,7 +7,7 @@
  * 不在本人可见范围、只在同一个会话里的人（limited）只有姓名，不提供发消息。
  */
 import { computed, ref, shallowRef, watch } from 'vue'
-import { primaryMembership } from '@im/core'
+import { ApiError, primaryMembership } from '@im/core'
 import type { OrgContact } from '@im/protocol'
 import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
@@ -15,7 +15,8 @@ import ImIcon from '../components/ImIcon.vue'
 import ImSeg from '../components/ImSeg.vue'
 import { presenceOf, presenceText, presenceTone, usePresence } from '../im/presence'
 import { serverDown } from '../im/direct'
-import { avatarOf, book, bookTick, meId, openDeptGroup, openDirect, orgFailed, view, sendFilesTo } from '../im/session'
+import { toast } from '../im/notify'
+import { avatarOf, book, bookTick, meId, openDeptGroup, openDirect, orgFailed, reloadOrg, view, sendFilesTo } from '../im/session'
 import { deptId, query, selectedUserId } from './state'
 
 const HIDDEN = '按单位规定不公开'
@@ -56,7 +57,7 @@ const rows = computed(() => {
   if (!dept.value) return []
   let list = book.membersOf(dept.value.id)
   if (filter.value === 'leaders') list = list.filter((u) => leaderIds.value.has(u.id))
-  else if (filter.value !== 'all') list = list.filter((u) => u.depts?.some((m) => m.dept_id === Number(filter.value)))
+  else if (filter.value !== 'all') list = book.membersOf(Number(filter.value)) // 和按钮上的人数一样，含下级
   const byPinyin = (a: OrgContact, b: OrgContact) => (a.pinyin ?? '').localeCompare(b.pinyin ?? '') || a.id - b.id
   if (sort.value === 'pinyin') return [...list].sort(byPinyin)
   if (sort.value === 'online') {
@@ -131,13 +132,17 @@ watch(
       return
     }
     profile.value = book.user(id)
-    // 打开资料卡时取最新值；看不到（404）就沿用通讯录里的
+    // 打开资料卡时取最新值；没取到就沿用通讯录里的，看不到了（被隐藏、隔离、停用）就收起，不再留着旧的
     try {
       const fresh = await im.org.user(id)
       if (selectedUserId.value !== id) return
       profile.value = fresh
-    } catch {
-      /* 沿用本地资料 */
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'not_found' && selectedUserId.value === id) {
+        selectedUserId.value = undefined
+        toast('现在看不到这个人的资料了', 'warn')
+        void reloadOrg()
+      }
     }
     if (selectedUserId.value !== id) return
     try {

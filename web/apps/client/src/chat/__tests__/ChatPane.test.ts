@@ -6,7 +6,7 @@ import type { FileInfo } from '@im/protocol'
 import { conv, member, nextFrame, track, useFakeLayout } from '../../test/support'
 
 const h = vi.hoisted(() => ({
-  sendText: vi.fn(async () => {}), recall: vi.fn(), resend: vi.fn(), remind: vi.fn(), locate: vi.fn(),
+  content: vi.fn((): unknown => undefined), sendText: vi.fn(async () => {}), recall: vi.fn(), resend: vi.fn(), remind: vi.fn(), locate: vi.fn(),
   files: { policy: vi.fn(), createUpload: vi.fn(), getUpload: vi.fn(), putChunk: vi.fn(async (..._: unknown[]) => {}), complete: vi.fn(), cancelUpload: vi.fn(async () => {}) },
 }))
 vi.mock('../../client', () => ({
@@ -23,7 +23,7 @@ vi.mock('../../im/session', async (actual) => {
     ...(await actual<typeof import('../../im/session')>()),
     activeConversation, activeCaps: computed(() => activeConversation.value && conversationCaps(activeConversation.value, 9)),
     activeMessages: shallowRef<StoredMessage[]>([]), activeMembers: ref([]), activeReads: ref([]), hasOlder: ref(false), meId: ref(9),
-    names: ref({ nameOf: (id: number) => ({ 9: '王强', 21: '李娜' })[id], roleOf: () => undefined }), avatarOf: () => undefined, originalText: () => undefined,
+    names: ref({ nameOf: (id: number) => ({ 9: '王强', 21: '李娜' })[id], roleOf: () => undefined }), avatarOf: () => undefined, originalText: () => (h.content() as { text: string } | undefined)?.text, originalContent: h.content,
     sendText: h.sendText, recall: h.recall, resend: h.resend, remindUnread: h.remind, locateMessage: h.locate,
   }
 })
@@ -36,6 +36,7 @@ const session = (await import('../../im/session')) as unknown as {
   activeReads: { value: unknown[] }
   engine: { markRead: (convId: number, seq: number) => void }
 }
+const { clearDrafts } = await import('../drafts')
 const transfers = await import('../../im/transfers')
 const { dismissToast, toasts } = await import('../../im/notify')
 
@@ -179,6 +180,67 @@ describe('消息列表', () => {
     await w.get('.chat-pane').trigger('drop', { dataTransfer: drop([new File(['x'], 'a.txt')]) })
     await nextFrame()
     expect(transfers.uploadSnapshots.value).toEqual([])
+  })
+})
+
+describe('草稿', () => {
+  const box = (w: Pick<Wrapper, 'get'>) => w.get('textarea').element as HTMLTextAreaElement
+  const go = async (more: Partial<StoredConversation>) => {
+    session.activeConversation.value = group(more)
+    await nextFrame()
+  }
+  /** 从 @ 面板选一个。 */
+  const at = async (w: Wrapper, name: string) => {
+    box(w).value = '@'
+    box(w).setSelectionRange(1, 1)
+    await w.get('textarea').trigger('input')
+    await w.findAll('.at-panel [role="option"]').find((o) => o.text().includes(name))!.trigger('click')
+    await w.get('textarea').setValue(`${box(w).value}名单先别外传`)
+  }
+
+  beforeEach(() => clearDrafts())
+
+  it('只属于写它的会话：换会话、去不能发言的会话、离开页面再回来都还在，@ 照样算；发出后就没有', async () => {
+    let w = await open(upTo(2), { role: 'admin' })
+    await at(w, '所有人')
+    await go({ id: 7, type: 'direct', peer_user: { id: 21, display_name: '李娜' } as never })
+    expect(box(w).value).toBe('')
+    await w.get('textarea').setValue('单独说')
+    await go({ id: 8, readonly_reason: 'conv_muted' })
+    expect(w.find('textarea').exists()).toBe(false)
+    await go({ id: 7 })
+    expect(box(w).value).toBe('单独说')
+    w.unmount()
+    w = await open(upTo(2), { role: 'admin' })
+    expect(box(w).value).toBe('@所有人 名单先别外传')
+    await w.get('textarea').trigger('keydown', { key: 'Enter' })
+    expect(h.sendText).toHaveBeenLastCalledWith('@所有人 名单先别外传', expect.objectContaining({ mentionAll: true }))
+    await go({ id: 7 })
+    await go({ role: 'admin' })
+    expect(box(w).value).toBe('')
+  })
+
+  it('退出登录就清空，输入区随后卸下时也不再存', async () => {
+    const w = await open(upTo(2))
+    await w.get('textarea').setValue('写了一半')
+    clearDrafts()
+    w.unmount()
+    expect(box(await open(upTo(2))).value).toBe('')
+  })
+
+  it('重新编辑带引用的：引用条放回来；原消息也撤回了就不放', async () => {
+    const recalled = { ...msg(2, 9), content: undefined, recalled: { by: 9, at: new Date().toISOString() } }
+    const quote = { msg_id: 'm1' }
+    h.content.mockReturnValue({ text: '收到', quote })
+    for (const gone of [false, true]) {
+      const w = await open([gone ? { ...msg(1), content: undefined, recalled: { by: 21, at: '' } } : msg(1), recalled])
+      button('重新编辑')!.click()
+      await flushPromises()
+      expect(box(w).value).toBe('收到')
+      await w.get('textarea').trigger('keydown', { key: 'Enter' })
+      expect(h.sendText).toHaveBeenLastCalledWith('收到', expect.objectContaining({ quote: gone ? undefined : expect.objectContaining({ id: 'm1' }) }))
+      w.unmount()
+    }
   })
 })
 

@@ -212,6 +212,12 @@ describe('直连消息', () => {
     expect(cut({ refused: [{ ...ack(21), code: 'not_contact' }] })).toBe('对方没有接收')
   })
 
+  it('撤回后能重新编辑；不能发言时没有', () => {
+    const gone = [msg('m1', 1, MINUTE, { sender_id: 9, content: undefined, recalled: { by: 9, at: '' } })]
+    const can = (caps?: Partial<RowContext['caps']>) => buildRows(gone, ctx({ originalText: () => '九点', caps: caps as RowContext['caps'] })).map((r) => r.kind === 'system' && r.canReedit).at(-1)
+    expect([can({ canSend: true }), can({ canSend: false }), can()]).toEqual([true, false, true]) // AI 对话没有 caps
+  })
+
   it('还没存档的消息不能撤回，也没有已读人数', () => {
     const [row] = take(messages([own({ acks: [ack(21)] })], { convType: 'direct', reads: [{ user_id: 21, read_seq: 9, joined_seq: 0 }], direct: { convType: 'direct', connected: false, on: true, since: 0 } }), 1)
     expect(row.canRecall).toBe(false)
