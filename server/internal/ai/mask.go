@@ -1,12 +1,14 @@
 package ai
 
 import (
-	"fmt"
+	"cmp"
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"im/server/internal/protocol"
@@ -15,42 +17,67 @@ import (
 // 公网脱敏（docs/api/http/ai.md「公网：出网、脱敏、敏感词与留存」）：发往公网以前把手机号等换成占位符，回答里的占位符再换回来。
 // 宁可多换：换错了的在回答里会换回来，漏掉的就发出去了。
 
-// maskRule 是一条脱敏规则，find 的匹配再经 ok 确认。
+// maskRule 是一条脱敏规则：find 的第 1 组是要换掉的，值再经 ok 确认。
 type maskRule struct {
 	kind, name string // name 用在占位符里
 	find       *regexp.Regexp
-	ok         func(s string) bool
-	edge       string // 前后紧挨着这些字符的不算，它是更长的一串里的一截
+	ok         func(v string) bool
 }
 
-const digits, hexes = "0123456789", "0123456789abcdefABCDEF:"
+// number 找两边都不是数字的号码，body 里的 ~ 处可以隔着最多 3 个空格或横线。尾巴不合适时正则自己会退回短一点的写法。
+func number(body string) *regexp.Regexp {
+	return regexp.MustCompile(`[^0-9](` + strings.ReplaceAll(body, "~", `[ \-]{0,3}`) + `)[^0-9]`)
+}
 
-// maskRules 按先后匹配，前面已经匹配的后面不再看。
+const (
+	word = `[A-Za-z0-9_](?:[A-Za-z0-9_\-]*[A-Za-z0-9_])?` // 邮箱域名的一段
+	hex4 = `[0-9A-Fa-f]{1,4}`
+	area = `(?:\+?(?:00)?86~|0)?`
+)
+
+// maskRules 按先后匹配，换掉的后面不再看，先后有讲究：手机号先按常见的分组找，免得把卡号的一截凑进去；银行卡以后再找分组不常见的手机号。
 var maskRules = []maskRule{
-	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+`), nil, ""},
-	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`\d{1,3}(?:\.\d{1,3}){3}`), isIntranet, digits},
-	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}`), isIntranet, hexes},
-	{protocol.AIRedactIDCard, "身份证号", regexp.MustCompile(`\d{6}[ \-]?\d{8}[ \-]?\d{3}[\dXx]`), func(s string) bool { return birthday("20060102", s[6:14]) }, digits},
-	{protocol.AIRedactIDCard, "身份证号", regexp.MustCompile(`\d{15}`), func(s string) bool { return birthday("060102", s[6:12]) }, digits},
-	{protocol.AIRedactPhone, "手机号", regexp.MustCompile(`(?:\+?86[ \-]?)?1[3-9]\d[ \-]?\d{4}[ \-]?\d{4}`), nil, digits},
-	{protocol.AIRedactBankCard, "银行卡号", regexp.MustCompile(`\d{16,19}|\d{4}(?:[ \-]\d{4}){3}(?:[ \-]?\d{1,3})?`), nil, digits},
+	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:\.` + word + `)+)`), nil},
+	{protocol.AIRedactIntranetIP, "内网IP", number(`\d{1,3}(?:\.\d{1,3}){3}`), isIntranet},
+	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f]((?:` + hex4 + `)?(?:::?` + hex4 + `){1,7}|` + hex4 + `(?::` + hex4 + `){0,6}::)[^0-9A-Fa-f]`), isIntranet},
+	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
+	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return birthday("060102", v[6:12]) }},
+	{protocol.AIRedactPhone, "手机号", number(area + `(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}`), nil},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
+	{protocol.AIRedactPhone, "手机号", number(area + `1[3-9]\d(?:~\d){8}`), nil},
 }
 
-func isIntranet(s string) bool {
-	ip, err := netip.ParseAddr(s)
+// isIntranet 报告是不是私有地址或本机地址。IPv4 每段前面的 0 不算，192.168.001.010 就是 192.168.1.10。
+func isIntranet(v string) bool {
+	if !strings.Contains(v, ":") {
+		part := strings.Split(v, ".")
+		for i, x := range part {
+			part[i] = cmp.Or(strings.TrimLeft(x, "0"), "0")
+		}
+		v = strings.Join(part, ".")
+	}
+	ip, err := netip.ParseAddr(v)
 	return err == nil && intranetIP(ip)
 }
 
-func birthday(layout, s string) bool {
-	_, err := time.Parse(layout, s)
+func birthday(layout, v string) bool {
+	_, err := time.Parse(layout, v)
 	return err == nil
 }
 
+// isDate 只认 19、20 开头的：别的年份多半是卡号里的一截。
+func isDate(v string) bool {
+	return (v[:2] == "19" || v[:2] == "20") && birthday("20060102", v)
+}
+
+// notDates 不把 20270111-20270112 这样的起止日期当成卡号。
+func notDates(v string) bool { return len(v) != 16 || !isDate(v[:8]) || !isDate(v[8:]) }
+
 // masker 记着一次请求里换掉的值：同一个值用同一个占位符。
 type masker struct {
-	all   string            // 要发的全部内容，免得占位符和里面本来有的文字一样
-	names map[string]string // 去掉空格和横线的原值 → 占位符
-	marks map[string]string // 占位符 → 原值
+	taken map[string]bool   // 要发的内容里本来就有的占位符，不能用
+	names map[string]string // 种类和原值（号码去掉空格和横线）→ 占位符
+	marks map[string]string // 占位符 → 原来的写法
 	count map[string]int
 }
 
@@ -59,9 +86,11 @@ const maskNote = "\n内容里 [手机号1]、[邮箱1] 这样的是占位符，�
 
 // mask 返回脱敏以后的 msgs 和用来换回来的 masker。
 func mask(msgs []Message) ([]Message, *masker) {
-	m := &masker{names: map[string]string{}, marks: map[string]string{}, count: map[string]int{}}
+	m := &masker{taken: map[string]bool{}, names: map[string]string{}, marks: map[string]string{}, count: map[string]int{}}
 	for _, x := range msgs {
-		m.all += x.Content + "\n"
+		for _, v := range marker.FindAllStringSubmatch(x.Content, -1) {
+			m.taken[mark(v[1], v[2])] = true
+		}
 	}
 	out := slices.Clone(msgs)
 	for i := range out {
@@ -75,30 +104,40 @@ func mask(msgs []Message) ([]Message, *masker) {
 
 func (m *masker) hide(s string) string {
 	plain, at := narrow(s)
-	type span struct{ from, to, rule int }
+	type span struct {
+		from, to int
+		name, v  string
+	}
 	var found []span
-	for i, r := range maskRules {
-		for _, loc := range r.find.FindAllStringIndex(plain, -1) {
-			from, to := loc[0], loc[1]
-			switch v := bare(plain[from:to]); {
-			case from > 0 && strings.IndexByte(r.edge, plain[from-1]) >= 0, to < len(plain) && strings.IndexByte(r.edge, plain[to]) >= 0:
-			case r.ok != nil && !r.ok(v):
-			case slices.ContainsFunc(found, func(x span) bool { return from < x.to && x.from < to }):
-			default:
-				found = append(found, span{from, to, i})
+	for _, r := range maskRules {
+		for i := 0; i < len(plain); {
+			loc := r.find.FindSubmatchIndex(plain[i:])
+			if loc == nil {
+				break
 			}
+			from, to := i+loc[2], i+loc[3]
+			v := string(plain[from:to])
+			if r.kind != protocol.AIRedactEmail && r.kind != protocol.AIRedactIntranetIP { // 邮箱里的横线是地址的一部分
+				v = bare(v)
+			}
+			if r.ok != nil && !r.ok(v) {
+				i = max(from, i+1) // 从下一个字重新找：真正的号码可能就从这一段中间开始
+				continue
+			}
+			if r.kind == protocol.AIRedactPhone {
+				v = v[len(v)-11:] // 带不带 86 都是同一个号码
+			}
+			found = append(found, span{from, to, r.name, v})
+			clear(plain[from:to]) // 后面的规则看不到
+			i = to
 		}
 	}
 	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
 	var b strings.Builder
 	last := 0
 	for _, x := range found {
-		rule, v := maskRules[x.rule], bare(plain[x.from:x.to])
-		if rule.kind == protocol.AIRedactPhone {
-			v = v[len(v)-11:] // 带不带 86 都是同一个号码
-		}
 		b.WriteString(s[last:at[x.from]])
-		b.WriteString(m.name(rule.name, v, s[at[x.from]:at[x.to]]))
+		b.WriteString(m.name(x.name, x.v, s[at[x.from]:at[x.to]]))
 		last = at[x.to]
 	}
 	return b.String() + s[last:]
@@ -106,42 +145,56 @@ func (m *masker) hide(s string) string {
 
 // name 是 value 的占位符，original 是它原来的写法。
 func (m *masker) name(kind, value, original string) string {
-	if v := m.names[value]; v != "" {
-		return v
-	}
-	for {
+	key := kind + value
+	for m.names[key] == "" {
 		m.count[kind]++
-		v := fmt.Sprintf("[%s%d]", kind, m.count[kind])
-		if !strings.Contains(m.all, v) {
-			m.names[value], m.marks[v] = v, original
-			return v
+		if v := mark(kind, strconv.Itoa(m.count[kind])); !m.taken[v] {
+			m.names[key], m.marks[v] = v, original
 		}
 	}
+	return m.names[key]
 }
 
-func bare(s string) string { return strings.NewReplacer(" ", "", "-", "").Replace(s) }
+func bare(s string) string { return strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(s) }
 
-// narrow 把全角的数字、字母和符号换成半角的来匹配；at 是换过的每个字节在 s 里的位置。
-func narrow(s string) (string, []int) {
-	out, at := make([]byte, 0, len(s)), make([]int, 0, len(s)+1)
+// narrow 把 s 换成便于匹配的样子：全角的数字、字母和符号换成半角，各种空白和横线统一，去掉零宽字符，两头各加一个空格。
+// at 是换过的每个字节在 s 里的位置。
+func narrow(s string) (plain []byte, at []int) {
+	plain, at = append(make([]byte, 0, len(s)+2), ' '), append(make([]int, 0, len(s)+3), 0)
 	for i, r := range s {
-		if r >= '！' && r <= '～' {
+		switch {
+		case r >= '！' && r <= '～':
 			r -= '！' - '!'
-		} else if r == '　' || r == '\u00a0' {
+		case r == '。':
+			r = '.'
+		case r == '\n' || r == '\r': // 换行不当成号码里的空格
+		case unicode.IsSpace(r):
 			r = ' '
+		case unicode.Is(unicode.Pd, r) || r == '\u2212':
+			r = '-'
+		case unicode.Is(unicode.Cf, r):
+			continue
 		}
-		n := len(out)
-		out = utf8.AppendRune(out, r)
-		for range len(out) - n {
+		n := len(plain)
+		plain = utf8.AppendRune(plain, r)
+		for range len(plain) - n {
 			at = append(at, i)
 		}
 	}
-	return string(out), append(at, len(s))
+	return append(plain, ' '), append(at, len(s), len(s))
 }
 
-const markMax = 40 // 占位符最多这么多字节
+// marker 是占位符。模型可能换一种括号，加上空格或 Markdown 的反斜杠；opening 是输出末尾还没到齐的占位符。
+var (
+	marker  = regexp.MustCompile(`\\?[\[［【]\s*(手机号|身份证号|银行卡号|邮箱|内网IP)\s*([0-9０-９]+)\s*\\?[\]］】]`)
+	opening = regexp.MustCompile(`\\?(?:[\[［【][^\[［【\]］】]{0,16})?$`)
+)
 
-var marker = regexp.MustCompile(`\[(手机号|身份证号|银行卡号|邮箱|内网IP)\s*(\d+)\]`)
+// mark 是 marker 认出的种类和编号统一的写法。
+func mark(kind, n string) string {
+	plain, _ := narrow(n)
+	return "[" + kind + strings.TrimSpace(string(plain)) + "]"
+}
 
 // restorer 把模型一段一段的输出里的占位符换回来。占位符可能拆在两段里，没到齐的先留着。
 type restorer struct {
@@ -152,10 +205,7 @@ type restorer struct {
 // write 收下一段输出，返回现在能给用户看的。
 func (r *restorer) write(text string) string {
 	s := r.held + text
-	cut := len(s)
-	if i := strings.LastIndexByte(s, '['); i >= 0 && len(s)-i < markMax && !strings.Contains(s[i:], "]") {
-		cut = i
-	}
+	cut := opening.FindStringIndex(s)[0]
 	r.held = s[cut:]
 	return r.show(s[:cut])
 }
@@ -169,7 +219,8 @@ func (r *restorer) rest() string {
 
 func (r *restorer) show(s string) string {
 	return marker.ReplaceAllStringFunc(s, func(v string) string {
-		if original, ok := r.marks[strings.Join(strings.Fields(v), "")]; ok {
+		x := marker.FindStringSubmatch(v)
+		if original, ok := r.marks[mark(x[1], x[2])]; ok {
 			return original
 		}
 		return v

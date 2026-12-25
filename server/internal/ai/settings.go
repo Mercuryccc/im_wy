@@ -132,7 +132,7 @@ func (s *Service) SetSensitiveWords(ctx context.Context, who Actor, custom []str
 	words := []string{}
 	for _, w := range custom {
 		switch w = strings.TrimSpace(w); {
-		case w == "":
+		case foldWord(w) == "": // 只有零宽字符的也是空的，留着就什么都命中
 			return nil, invalidFields(map[string]string{"custom": "empty"})
 		case utf8.RuneCountInString(w) > wordMax:
 			return nil, invalidFields(map[string]string{"custom": "too_long"})
