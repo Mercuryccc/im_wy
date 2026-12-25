@@ -6,6 +6,7 @@ import { getSettings, getWords } from '../../api/ai'
 import { AdminCard, StatusTag, failResult } from '../../components/common'
 import FootNote from '../open/FootNote.vue'
 import ProxyDialog from './ProxyDialog.vue'
+import WordsDialog from './WordsDialog.vue'
 import { changeOf, stateOf } from './public'
 
 const props = defineProps<{ providers: AIProvider[] }>()
@@ -15,6 +16,7 @@ const emit = defineEmits<{ change: [] }>()
 const settings = shallowRef<AISettings>()
 const words = shallowRef<AISensitiveWords>()
 const loading = ref(false)
+const wordsDialog = ref<InstanceType<typeof WordsDialog>>()
 const proxyDialog = ref<InstanceType<typeof ProxyDialog>>()
 
 async function load(): Promise<void> {
@@ -81,6 +83,14 @@ function saved(latest: AISettings): void {
             v-else
             class="warn"
           >还没有敏感词，不能开启公网大模型</span>
+          <el-button
+            link
+            type="primary"
+            size="small"
+            @click="wordsDialog?.show()"
+          >
+            查看和补充
+          </el-button>
         </dd>
         <dt>出网代理</dt>
         <dd>
@@ -108,6 +118,10 @@ function saved(latest: AISettings): void {
     >
       <FootNote>{{ settings.public.enabled ? '关闭后马上停止向公网发送，已开放公网的能力改用内网平台的模型' : '现在所有 AI 请求只用内网平台的模型' }}</FootNote>
     </template>
+    <WordsDialog
+      ref="wordsDialog"
+      @saved="(latest) => (words = latest)"
+    />
     <ProxyDialog
       ref="proxyDialog"
       @saved="saved"

@@ -18,5 +18,6 @@ export const putRoute = (feature: string, req: AIRouteUpdateRequest): Promise<AI
 /** 额度、排队、上下文、出网代理，还有公网总开关的状态；整份替换，总开关不在这里改。 */
 export const getSettings = (): Promise<AISettings> => rest.get('/admin/ai/settings')
 export const putSettings = (req: AISettingsUpdateRequest): Promise<AISettings> => rest.put('/admin/ai/settings', req)
-/** 命中就不发往公网的词。 */
+/** 命中就不发往公网的词；补充的整份替换。 */
 export const getWords = (): Promise<AISensitiveWords> => rest.get('/admin/ai/sensitive-words')
+export const putWords = (custom: string[]): Promise<AISensitiveWords> => rest.put('/admin/ai/sensitive-words', { custom })

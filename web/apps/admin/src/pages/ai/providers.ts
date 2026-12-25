@@ -43,7 +43,8 @@ export const draftOf = (p?: AIProvider): Draft => ({
   name: p?.name ?? '', kind: p?.kind ?? 'intranet', base_url: p?.base_url ?? '', models: (p?.models ?? []).join('\n'),
   max_concurrency: p?.max_concurrency ?? 8, timeout_s: p?.timeout_s ?? 30, use_proxy: p?.use_proxy ?? false, enabled: p?.enabled ?? true,
 })
-const lines = (text: string): string[] => [...new Set(text.split('\n').map((s) => s.trim()).filter(Boolean))]
+/** 一行一个的输入框：去掉空行和重复的。 */
+export const lines = (text: string): string[] => [...new Set(text.split('\n').map((s) => s.trim()).filter(Boolean))]
 /** 整理成要比较、要提交的样子；只有公网的能经代理。 */
 export const tidy = (d: Draft): Draft => ({ ...d, name: d.name.trim(), base_url: d.base_url.trim(), models: lines(d.models).join('\n'), use_proxy: d.kind === 'public' && d.use_proxy })
 /** 换成接口的写法，只有传进来的几项。 */
