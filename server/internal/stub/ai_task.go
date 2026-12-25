@@ -344,6 +344,10 @@ func (s *Server) aiTaskView(t *aiTask) protocol.AITask {
 	v := protocol.AITask{TaskID: t.id, Feature: t.feature, Action: t.action, ConvID: t.convID, ReplyTo: t.replyTo,
 		MsgID: t.msgID, State: t.state, QueuePos: t.queuePos, ChunkNo: t.chunkNo, Text: t.text, Err: t.err,
 		CreatedAt: t.createdAt, FinishedAt: t.finishedAt}
+	if t.meta.KB != nil && t.writes {
+		spaces := append([]int64{}, t.meta.KB.SpaceIDs...) // 没有指定的是空列表
+		v.SpaceIDs = &spaces
+	}
 	if t.started {
 		m := t.model
 		v.Model = &m
