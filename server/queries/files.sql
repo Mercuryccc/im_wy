@@ -99,8 +99,10 @@ SELECT preview_status FROM blobs WHERE id = ? FOR UPDATE;
 UPDATE blobs SET preview_status = ?, preview_blob_id = ? WHERE id = ?;
 
 -- name: MarkTextPending :execrows
--- 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
-UPDATE blobs SET text_status = 'pending' WHERE id = ? AND text_status = 'none';
+-- blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。扩展名改对以后要再抽取一次：以前当成 Office 文件没转成的，
+-- 和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
+UPDATE blobs SET text_status = 'pending' WHERE id = ?
+  AND (text_status = 'none' OR text_status = 'failed' AND text_blob_id IS NULL AND preview_status IN ('ready', 'failed', 'timeout'));
 
 -- name: LockText :one
 SELECT text_status FROM blobs WHERE id = ? FOR UPDATE;

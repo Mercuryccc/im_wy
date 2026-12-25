@@ -645,14 +645,14 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 每个缩略图像素取它覆盖的原图区域里最多 4 × 4 个点求平均，JPEG 质量 85，存成派生 blob（没有 `sha256`）。
   - 读写磁盘、数据库出错时由任务框架分级重试，仍失败进死信，这时 `thumb_status` 停在 `pending`，在后台重新投递后再生成。
 - 正文抽取任务（im-worker 的队列 `file.text`，同时处理 1 个，每个最长 2 分钟），给「服务端搜索」检索文件内容，客户端看不到：
-  - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件在转成 PDF 时安排，从转换出来的 PDF 里抽取；没转成的不抽取，`text_status` 记为 `failed`，有密码的记为 `locked`。
+  - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件在转成 PDF 时安排，从转换出来的 PDF 里抽取；没转成的不抽取，`text_status` 记为 `failed`，有密码的记为 `locked`。扩展名写错而 `failed` 的，改对以后（或用正确的名称再传一次）再抽取一次：以前当成 Office 文件没转成的，和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
   - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件，只有空白也算）时也是 `ready`，`text_blob_id` 为空。PDF 每一页的文字后面有一个换页符（U+000C），AI 知识库按它算页码；搜索时当作换行。
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
-  - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；加了密码（子进程的退出码是 3）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
+  - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程内存软上限 512 MB，30 秒没完成就杀掉；文件太大、格式不对、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；加了密码（子进程的退出码是 3，含解析库不会解的 AES-256）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
 - Office 转换任务（im-worker 的队列 `file.preview`，一次处理 1 个），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
   - Gotenberg 的地址由环境变量 `IM_GOTENBERG_URL` 指定，im-server 和 im-worker 要设成一样；不设时 Office 文件的预览状态是 `unsupported`（`type_unsupported`），也不排任务。
   - 建文件记录时，名称是 Office 文档、不超过 100 MB（104,857,600 字节）的，blob 的 `preview_status` 从空改为 `queued`，在同一事务里写任务；没排过的显示 `queued`，请求 `/preview` 或 `/preview/content` 时补排，只取文件信息时不补排。
-  - `docx`、`xlsx`、`pptx` 加了密码的（实际是 OLE 文件，里面有 `EncryptedPackage`）不发给 Gotenberg，直接记为 `failed`；旧格式加了密码认不出来，由 Gotenberg 报错。
+  - `docx`、`xlsx`、`pptx` 加了密码的实际是 OLE 文件，里面有 `EncryptedPackage`。也照常发给 Gotenberg，它说转不了时才按这个认定有密码（正文抽取记为 `locked`）：Excel“保护工作簿”存出来的也是这样，但不用密码就能打开。旧格式加了密码认不出来。
   - 边解密边发给 Gotenberg，得到的 PDF 边收边加密存成派生 blob，记在 `preview_blob_id`，明文不落盘；发过去的文件名统一是 `document.<扩展名>`，不带原文件名。
   - Gotenberg 不认 WPS 的 `et`、`dps`，会把 `wps` 当成微软 Works 的文档；这三种按文件头换成对应的扩展名：OLE 格式换成 `doc`、`xls`、`ppt`，ZIP 格式换成 `docx`、`xlsx`、`pptx`。
   - Gotenberg 8 里的 LibreOffice 一次只转一个，第 2 个的等待时间会算进它自己的 120 秒，所以同时只转 1 个（在技术设计“同时最多 2 个”之内）。120 秒含发送文件的时间，由 Gotenberg 的启动参数 `--api-timeout=120s` 控制，它的默认值只有 30 秒，部署时必须改。

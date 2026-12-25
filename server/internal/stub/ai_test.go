@@ -794,8 +794,11 @@ func TestAIRecallAndLeave(t *testing.T) {
 	apiErr(t, aiDo(t, srv, zl.AccessToken, http.MethodGet, "/api/v1/ai/tasks/"+x.id, nil), http.StatusNotFound, protocol.CodeNotFound)
 	convNoContent(t, convDo(t, srv, l.AccessToken, http.MethodPost, "/1101/dissolve", nil))
 	finish(x)
-	if m := convLast(t, srv, l.AccessToken, 1101, 1); m[0].SenderKind != protocol.SenderSystem {
-		t.Fatalf("解散以后还写了 %+v", m[0])
+	// 接口只给到解散为止，后面写的看不到，所以直接看会话。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ms := s.convs[1101].msgs; ms[len(ms)-1].SenderKind != protocol.SenderSystem {
+		t.Fatalf("解散以后还写了 %+v", ms[len(ms)-1])
 	}
 }
 
@@ -1140,6 +1143,11 @@ func TestAIAdminKBAndMetrics(t *testing.T) {
 	jobs = aiOK[protocol.AIKBJobListResponse](t, get("/api/v1/admin/ai/kb/jobs?space_id=3&limit=2"), http.StatusOK)
 	if len(jobs.Items) != 2 || jobs.NextCursor == "" || jobs.Items[0].FileID != 5606 {
 		t.Fatalf("space jobs = %+v", jobs)
+	}
+	for _, j := range aiOK[protocol.AIKBJobListResponse](t, get("/api/v1/admin/ai/kb/jobs"), http.StatusOK).Items {
+		if (j.FileName == "") != (j.Space.ID == 12 || j.Space.ID > 33) {
+			t.Errorf("个人空间、群空间里的文件才不给文件名：%+v", j)
+		}
 	}
 	apiErr(t, get("/api/v1/admin/ai/kb/jobs?status=x"), http.StatusBadRequest, protocol.CodeInvalidRequest)
 

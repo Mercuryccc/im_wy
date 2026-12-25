@@ -938,6 +938,9 @@ func (s *Server) aiHandleKBJobs(c *gin.Context) {
 		}
 		j := protocol.AIKBJob{FileID: d.fileID, FileName: d.name, Space: protocol.AISpaceRef{ID: d.spaceID,
 			Name: s.aiSpaceName(d.spaceID)}, Status: d.status, SkipReason: d.skipReason, UpdatedAt: d.updatedAt}
+		if !s.aiInDeptSpace(d.spaceID) {
+			j.FileName = ""
+		}
 		if d.status == protocol.AIKBDone {
 			j.Chunks = len(d.paras)
 		}

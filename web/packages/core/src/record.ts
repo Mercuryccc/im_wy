@@ -2,7 +2,7 @@
  * 聊天记录消息（messages.md「chat_record」）的显示数据：标题、气泡里的前几条、点开后的全部条目。
  * 条目是转发时的快照：姓名用 sender_name，不按通讯录重新取；嵌套的聊天记录只有标题，不能再点开。
  */
-import type { ChatRecordContent, ChatRecordItem } from '@im/protocol'
+import type { AISource, ChatRecordContent, ChatRecordItem } from '@im/protocol'
 import { appView, type AppView } from './app-content'
 import { messageFile, type MessageFile } from './media'
 import { UNKNOWN_USER_NAME, messageSummary, splitText, type TextSegment } from './present'
@@ -25,6 +25,8 @@ export interface RecordEntry {
   file?: MessageFile
   /** AI 的回答：要带“由 AI 生成，仅供参考”。 */
   ai: boolean
+  /** 问文件库的回答：出处。 */
+  sources?: AISource[]
 }
 
 export interface RecordView {
@@ -69,6 +71,7 @@ export function recordEntries(content: unknown): RecordEntry[] {
       ...(file ? { file } : {}),
       ...(app ? { app } : {}),
       ai: it.ai !== undefined,
+      ...(it.ai?.sources?.length ? { sources: it.ai.sources } : {}),
     }
   })
 }

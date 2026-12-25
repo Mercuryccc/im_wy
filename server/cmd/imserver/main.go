@@ -587,7 +587,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	topo := task.DefaultTopology()
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {
-			return task.Backlog(ctx, mqc, db, topo, search.QueueIndex)
+			return task.Backlog(ctx, mqc, db, topo, search.QueueIndex, search.QueueKB)
 		}
 	}
 	pub := task.NewPublisher(db, mqc, topo, log)
