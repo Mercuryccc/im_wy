@@ -429,10 +429,13 @@ describe('刷新以前问文件库没答成：重新生成', () => {
     mode.aiMode.value = 'kb'
     mode.kbSpaces.value = []
     mode.openAiChat(3120)
+    let release = (_: unknown): void => undefined
+    h.spaces.list.mockReturnValueOnce(new Promise((r) => (release = r)))
     const waiting = again('lost7', { space_ids: [15] })
     await openConversation(3121)
     mode.openAiChat(3121)
     expect(mode.pickedAll.value).toBe(true)
+    release({ items: [{ id: 3 }, { id: 4 }] })
     expect(await waiting).toEqual([])
   })
 })
