@@ -170,22 +170,20 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	run, cancel := context.WithTimeout(ctx, cmp.Or(call.Limit, s.longest))
 	defer cancel()
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
-	begin := time.Now()
 	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)
 	if err == nil {
 		out.Start(x.used())
-		row.tokens, err = s.models.stream(run, to, call.Messages, func(text string) {
-			if row.ttft == 0 {
-				row.ttft = time.Since(begin)
-			}
+		err = s.ask(run, to, call.Messages, &row, func(text string) {
 			if text == "" {
 				return
 			}
 			started = true
 			out.Text(text)
 		})
+		if to.public && row.id == 0 { // 没有发出去
+			return false, err
+		}
 	}
-	row.latency = time.Since(begin)
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:

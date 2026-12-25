@@ -160,7 +160,14 @@ func TestRun(t *testing.T) {
 		keep = append(keep, e.file(t, p, nil, filesCut.AddDate(-3, 0, 0)))
 	}
 
+	for i, at := range []time.Time{cut.AddDate(-1, 0, 0), cut.Add(-time.Hour), cut.Add(-time.Millisecond), cut, e.due} {
+		e.exec(t, "INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, '{}', '', ?)", i+1, at.UTC())
+	}
+
 	res := e.clean(t)
+	if got := e.list(t, "SELECT usage_id FROM ai_public_logs ORDER BY usage_id"); !slices.Equal(got, []int64{4, 5}) {
+		t.Errorf("留下的 AI 公网留存 = %v", got)
+	}
 	if got := e.list(t, "SELECT seq FROM messages"); !slices.Equal(got, []int64{7}) {
 		t.Errorf("留下的消息 = %v", got)
 	}
@@ -176,7 +183,7 @@ func TestRun(t *testing.T) {
 	if !slices.Equal(e.gone, []int64{old, unsent}) || len(e.index.before) != 1 || !e.index.before[0].Equal(cut) {
 		t.Errorf("清索引 = %v，%v", e.gone, e.index.before)
 	}
-	want := `{"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_cleared_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
+	want := `{"ai_logs_deleted":3,"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_cleared_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
 		cut.UTC().Format(timeStyle) + `","messages_cleared_before":"` + cut.UTC().Format(timeStyle) + `","messages_deleted":6,"search_docs_deleted":9}`
 	if got, _ := json.Marshal(res.Stats); string(got) != want || res.Partial || res.Summary != "删除消息 6 条、聊天文件 7 个" {
 		t.Errorf("结果 = %s，%+v", got, res)
@@ -328,7 +335,7 @@ func TestResume(t *testing.T) {
 
 // 没做完就进了死信的，运行记录里是中途存的那份：只有删完的一类算数，终端不跟着没删完的一类删。
 func TestDeadHalfway(t *testing.T) {
-	for reads, want := range map[int]string{2: "", 4: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，和消息删完、聊天文件删到一半
+	for reads, want := range map[int]string{2: "", 4: "", 5: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，消息删完、没删 AI 公网留存，和聊天文件删到一半
 		e := newEnv(t)
 		e.c.batch = 2
 		e.keep(t, 3, 3)

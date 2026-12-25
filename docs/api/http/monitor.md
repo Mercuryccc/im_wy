@@ -289,7 +289,7 @@
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |
-| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（AI 模块接上后才有）、`messages_cleared_before`、`files_cleared_before`（历次清理里最晚的截止时间）；没做完时另有 `unfinished` |
+| `retention` | 保留期清理 | 每天 01:00（服务器本地时间，下同） | `messages_before`、`files_before`（没开启的一类不出现）、`messages_deleted`、`files_deleted`（两类合计）、`search_docs_deleted`、`indices_dropped`、`ai_logs_deleted`（删掉的 AI 公网留存条数）、`messages_cleared_before`、`files_cleared_before`（历次清理里最晚的截止时间）；没做完时另有 `unfinished` |
 | `blob_gc` | 回收没有引用的 blob | 每天 03:30 | `blobs_deleted`、`bytes_freed` |
 | `search_reconcile` | 搜索索引对账 | 每天 04:00 | `indices_checked`、`missing`、`extra`、`repaired`、`reindex_needed`（需要重建的索引个数），另有 `items`，即 `GET /api/v1/admin/search/status` 的 `reconcile_items` |
 | `search_reindex` | 搜索索引重建 | 不定时，由 `imctl search reindex` 触发 | `new_index`、`docs_indexed`（`new_index` 是各类新索引的名字，月份写成 `*`，如 `im-msg-*-r1,im-file-all-r1`） |
@@ -331,7 +331,7 @@
 3. 删除 `created_at` 早于 `messages_before` 的消息，每批 5000 行、每批一个事务；聊天文件记录随所在消息一起删除（[files.md](files.md)），补传降级消息时另存的原始字节（`message_p2p`，里面有正文）也在同一事务里删。
 4. 删除上传时间早于 `files_before` 的聊天文件记录（消息里的文件：`purpose` 为 `chat`，以及开放接口上传后发进会话的 `open`，见 [files.md](files.md)），所在消息保留，访问文件返回 `file_gone`（`expired`）；其他用途的文件记录（文件库、公告附件、头像、表情）不动。
 5. 同步删除搜索索引里的文档；整月都已过期的月索引直接删除（技术设计「全文搜索」）。放在两类都删完以后，最多用 30 分钟，Elasticsearch 不回应时不影响前两步，也不让后面的定时任务一直等。
-6. AI 公网留存记录按消息的保留期删除（技术设计「AI 助手」：公网请求和回答的留存“保留期同消息”，由 ai 模块提供删除方法）。
+6. AI 公网留存记录（`ai_public_logs`）按消息的保留期删除（技术设计「AI 助手」：公网请求和回答的留存“保留期同消息”），接在消息后面，每批 500 行；没删完时算消息这一类没有做完。
 7. 没有引用的 blob 由次日的 `blob_gc` 在宽限 24 小时后删除；同一份内容还被文件库等引用时 blob 不删。
 8. 写操作日志 `admin.retention.run`（`actor_role` 为 `system`），`detail` 同运行记录的 `stats`。
 9. 推送 `retention`（见下一节）给全部在线终端。

@@ -442,26 +442,25 @@ func (s *Service) TestProvider(ctx context.Context, who Actor, id int64) (*proto
 	resp := &protocol.AIProviderTestResponse{Model: f.Models[0]}
 	call, cancel := context.WithCancel(ctx)
 	defer cancel()
-	start := time.Now()
-	var used tokens
+	row := usage{uid: who.UserID, feature: featureTest, model: ref{id, resp.Model}, public: p.Kind == protocol.AIProviderPublic, status: usageError}
 	to, err := s.endpoint(ctx, p, resp.Model, st.ProxyURL)
 	if err == nil {
-		used, err = s.models.stream(call, to, []Message{{Role: "user", Content: "你好"}}, func(string) {
-			if !resp.OK {
-				resp.OK, resp.LatencyMS = true, int(time.Since(start).Milliseconds())
-				cancel()
-			}
+		err = s.ask(call, to, []Message{{Role: "user", Content: "你好"}}, &row, func(string) {
+			resp.OK = true
+			cancel()
 		})
+		if to.public && row.id == 0 { // 没有发出去
+			return nil, err
+		}
 	}
-	latency := time.Since(start)
 	if resp.OK {
 		err = nil // 收到片段后是自己断开的
 	}
 	s.pool.report(id, err)
-	detail, row := map[string]any{"model": resp.Model, "ok": resp.OK}, usage{uid: who.UserID, feature: featureTest, model: ref{id, resp.Model}, public: to.public, tokens: used, status: usageError, latency: latency}
+	detail := map[string]any{"model": resp.Model, "ok": resp.OK}
 	switch {
 	case resp.OK:
-		row.status, row.ttft = usageOK, time.Duration(resp.LatencyMS)*time.Millisecond
+		row.status, resp.LatencyMS = usageOK, int(row.ttft.Milliseconds())
 		detail["latency_ms"] = resp.LatencyMS
 	case ctx.Err() != nil:
 		row.status, detail["error"] = usageStopped, "测试中断"

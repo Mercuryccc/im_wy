@@ -128,6 +128,66 @@ func (q *Queries) DeleteAIProvider(ctx context.Context, id int64) error {
 	return err
 }
 
+const deleteAIPublicLogs = `-- name: DeleteAIPublicLogs :execrows
+DELETE FROM ai_public_logs WHERE created_at < ? ORDER BY created_at LIMIT ?
+`
+
+type DeleteAIPublicLogsParams struct {
+	CreatedAt time.Time
+	Limit     int32
+}
+
+// 保留期清理用，从最早的删起。
+func (q *Queries) DeleteAIPublicLogs(ctx context.Context, arg DeleteAIPublicLogsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAIPublicLogs, arg.CreatedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const finishAIPublicLog = `-- name: FinishAIPublicLog :exec
+UPDATE ai_public_logs SET response = ? WHERE usage_id = ?
+`
+
+type FinishAIPublicLogParams struct {
+	Response string
+	UsageID  int64
+}
+
+func (q *Queries) FinishAIPublicLog(ctx context.Context, arg FinishAIPublicLogParams) error {
+	_, err := q.db.ExecContext(ctx, finishAIPublicLog, arg.Response, arg.UsageID)
+	return err
+}
+
+const finishAIUsage = `-- name: FinishAIUsage :exec
+UPDATE ai_usage SET tokens_in = ?, tokens_out = ?, status = ?, ttft_ms = ?, latency_ms = ?, created_at = ? WHERE id = ?
+`
+
+type FinishAIUsageParams struct {
+	TokensIn  int64
+	TokensOut int64
+	Status    string
+	TtftMs    int32
+	LatencyMs int32
+	CreatedAt time.Time
+	ID        int64
+}
+
+// 公网的调用在发出以前就记了，结束时补上结果。
+func (q *Queries) FinishAIUsage(ctx context.Context, arg FinishAIUsageParams) error {
+	_, err := q.db.ExecContext(ctx, finishAIUsage,
+		arg.TokensIn,
+		arg.TokensOut,
+		arg.Status,
+		arg.TtftMs,
+		arg.LatencyMs,
+		arg.CreatedAt,
+		arg.ID,
+	)
+	return err
+}
+
 const insertAIProvider = `-- name: InsertAIProvider :execlastid
 INSERT INTO ai_providers (name, kind, base_url, models, max_concurrency, timeout_s, use_proxy, enabled, created_at, updated_at, updated_by)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -166,7 +226,22 @@ func (q *Queries) InsertAIProvider(ctx context.Context, arg InsertAIProviderPara
 	return result.LastInsertId()
 }
 
-const insertAIUsage = `-- name: InsertAIUsage :exec
+const insertAIPublicLog = `-- name: InsertAIPublicLog :exec
+INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, ?, '', ?)
+`
+
+type InsertAIPublicLogParams struct {
+	UsageID   int64
+	Request   json.RawMessage
+	CreatedAt time.Time
+}
+
+func (q *Queries) InsertAIPublicLog(ctx context.Context, arg InsertAIPublicLogParams) error {
+	_, err := q.db.ExecContext(ctx, insertAIPublicLog, arg.UsageID, arg.Request, arg.CreatedAt)
+	return err
+}
+
+const insertAIUsage = `-- name: InsertAIUsage :execlastid
 INSERT INTO ai_usage (user_id, feature, provider_id, model, tokens_in, tokens_out, is_public, status, quota_hit, ttft_ms, latency_ms, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
@@ -186,8 +261,8 @@ type InsertAIUsageParams struct {
 	CreatedAt  time.Time
 }
 
-func (q *Queries) InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) error {
-	_, err := q.db.ExecContext(ctx, insertAIUsage,
+func (q *Queries) InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, insertAIUsage,
 		arg.UserID,
 		arg.Feature,
 		arg.ProviderID,
@@ -201,7 +276,10 @@ func (q *Queries) InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) er
 		arg.LatencyMs,
 		arg.CreatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
 }
 
 const lockAIProviders = `-- name: LockAIProviders :many
