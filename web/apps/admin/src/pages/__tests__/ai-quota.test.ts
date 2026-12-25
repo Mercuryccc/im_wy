@@ -122,23 +122,21 @@ describe('和公网大模型在同一页', () => {
     on('GET /admin/depts', () => ({ items: DEPTS }))
   })
 
-  it('保存配额时发现代理、总开关刚被别人改过，公网卡片、提供方也跟着变', async () => {
+  it('保存配额时发现代理、总开关刚被别人改过，公网卡片、提供方也跟着变；没有提交的也一样', async () => {
+    const providers = (): string => document.querySelector('.providers')!.textContent!
     await open(ModelsPage)
     await fill(LIMIT, '300000')
-    now = { ...now, proxy_url: 'http://new.example.local:3128', public: { enabled: true, approval_no: '文号', changed_by: { id: 8, display_name: '李敏' }, changed_at: '2026-12-20T02:00:00Z' } }
+    now = { ...now, proxy_url: 'http://new.example.local:3128' }
     await click('.quota button', '保存')
     await shows('配额已保存')
-    expect(card()).toContain('http://new.example.local:3128')
-    expect(card()).toContain('关闭公网大模型')
-    expect(document.querySelector('.providers')!.textContent).not.toContain('公网已关闭')
+    expect([card(), providers()]).toEqual([expect.stringContaining('http://new.example.local:3128'), expect.stringContaining('公网已关闭')])
 
-    // 别人刚改了同一项、没有提交的，也一样
     await fill(LIMIT, '400000')
-    now = { ...now, daily_token_limit: 500000, public: { ...now.public, enabled: false } }
+    now = { ...now, daily_token_limit: 500000, public: { enabled: true, approval_no: '文号', changed_by: { id: 8, display_name: '李敏' }, changed_at: '2026-12-20T02:00:00Z' } }
     await click('.quota button', '保存')
     await shows('配额刚被别人改过')
-    expect([sent(PUT).length, card()]).toEqual([1, expect.stringContaining('开启公网大模型…')])
-    expect(document.querySelector('.providers')!.textContent).toContain('公网已关闭')
+    expect(sent(PUT)).toHaveLength(1)
+    expect([card(), providers()]).toEqual([expect.stringContaining('关闭公网大模型'), expect.not.stringContaining('公网已关闭')])
   })
 
   it('没有变时不用重新取提供方和能力路由；公网卡片没有取到时照样写没有取到', async () => {
