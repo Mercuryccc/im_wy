@@ -9,13 +9,13 @@ import type { MessageVM, RowVM } from './rows'
 
 export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<RowVM[]>) {
   const list = ref<{ scrollToBottom: () => void; atTop: () => boolean }>()
+  /** 刚跳到的那一行，亮一会。 */
   const highlightKey = ref<string | undefined>()
+  let dimmer: ReturnType<typeof setTimeout> | undefined
   const atBottom = ref(true)
   const unseen = ref(0)
   /** 屏幕上是第几行到第几行。 */
   const visible = ref<[number, number]>([0, -1])
-
-  watch(locateTarget, (t) => (highlightKey.value = t?.key))
 
   /** 离开底部时最后一条正式消息。没写成消息的 AI 回答、上传卡片一直排在末尾，不算。 */
   let mark: string | undefined
@@ -58,9 +58,9 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
     onReachTop,
     onReached(key: string): void {
       locateTarget.value = undefined
-      setTimeout(() => {
-        if (highlightKey.value === key) highlightKey.value = undefined
-      }, 2200)
+      highlightKey.value = key
+      clearTimeout(dimmer)
+      dimmer = setTimeout(() => (highlightKey.value = undefined), 2200)
     },
     onBottom(value: boolean): void {
       atBottom.value = value

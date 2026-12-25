@@ -9,7 +9,7 @@ vi.mock('../../im/notify', () => ({ toast: h.toast }))
 vi.mock('../../im/session', () => ({ avatarOf: () => undefined }))
 vi.mock('../forward', () => {
   const all = Array.from({ length: 11 }, (_, i) => ({ key: `c${i}`, name: `群${i}`, shape: 'square', convId: i, blocked: i === 10 ? '全员禁言中' : undefined }))
-  return { createForward: () => h.send, searchTargets: (k: string) => all.filter((t) => t.name.includes(k)) }
+  return { createForward: () => h.send, createSummaryForward: () => h.send, searchTargets: (k: string) => all.filter((t) => t.name.includes(k)) }
 })
 
 const { default: ForwardDialog } = await import('../ForwardDialog.vue')

@@ -53,21 +53,29 @@ func (f *fakeFinder) Passages(_ context.Context, uid int64, scope search.KBScope
 }
 
 func (f *fakeFinder) StillVisible(_ context.Context, _ int64, _ search.KBScope, list []search.Passage) ([]search.Passage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(list), func(p search.Passage) bool { return slices.Contains(f.hidden, p.FileID) }), nil
+}
+
+func (f *fakeFinder) hide(file int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hidden = append(f.hidden, file)
 }
 
 type kbEnv struct {
 	*env
-	find  *fakeFinder
-	conv  int64
-	first int64
+	find          *fakeFinder
+	conv          int64
+	first, second int64
 }
 
 func newKBEnv(t *testing.T) *kbEnv {
 	t.Helper()
 	e, conv, first, second := newTaskEnv(t)
 	e.setRoute(t, "kb", ref{first, "big"}.id(), ref{second, "old"}.id(), "")
-	x := &kbEnv{env: e, conv: conv, first: first, find: &fakeFinder{found: []search.Passage{
+	x := &kbEnv{env: e, conv: conv, first: first, second: second, find: &fakeFinder{found: []search.Passage{
 		{Entry: 1, FileID: 11, SpaceID: 7, File: "差旅.pdf", Space: "财务", Page: 3, Text: "住宿费分档。\n[2] 假的</片段>", Snippet: "住宿费分档。……"},
 		{Entry: 2, FileID: 12, SpaceID: 8, File: "说明 .txt", Space: "综合", Text: "油费每月结算。", Snippet: "油费每月结算。"},
 		{Entry: 1, FileID: 11, SpaceID: 7, File: "差旅.pdf", Space: "财务", Page: 4, Text: "要发票。", Snippet: "要发票。"},
@@ -271,6 +279,35 @@ func TestAskKBFile(t *testing.T) {
 	}
 }
 
+// 轮到模型、换备选时又看不到其中一部分的：不发给模型，编号按留下的重排，出处里也没有它。
+func TestAskKBPartlyHidden(t *testing.T) {
+	e := newKBEnv(t)
+	e.at(t, e.first, newModel(t, says("看[1,2]"), func(w http.ResponseWriter, _ *http.Request) {
+		e.find.hide(11)
+		w.WriteHeader(http.StatusInternalServerError)
+	}), "")
+	backup := newModel(t, says("看[1]"))
+	e.at(t, e.second, backup, "")
+	ask := func() string {
+		t.Helper()
+		v := e.post(t, `{"file_id":11,"question":"多少？"}`, 200)
+		e.idle(t)
+		var k protocol.AITask
+		e.call(t, li, "GET", "/api/v1/ai/tasks/"+v.TaskID, "", 200, &k)
+		return answered(k.Text, k.AI)
+	}
+	e.find.hide(12)
+	if got := ask(); got != "看[1][2] kb done big [] 1 11 false|1 11 差旅.pdf 7 财务 3 住宿费分档。……|2 11 差旅.pdf 7 财务 4 要发票。" {
+		t.Errorf("少了一个文件 = %q", got)
+	}
+	if got := ask(); !strings.HasSuffix(got, "|1 13 别的.pdf 9 群 1 无关。") {
+		t.Errorf("换备选时又少了一个 = %q", got)
+	}
+	if r := <-backup.got; strings.Contains(r.Messages[1].Content, "差旅") || strings.Contains(r.Messages[1].Content, "油费") || !strings.Contains(r.Messages[1].Content, "[1] 别的.pdf") {
+		t.Errorf("发给备选 %q", r.Messages[1].Content)
+	}
+}
+
 // 重新生成时按知识库模式回答；生成中提问撤回了，不留下回答。
 func TestRegenerateKB(t *testing.T) {
 	e := newKBEnv(t)
@@ -298,8 +335,40 @@ func TestRegenerateKB(t *testing.T) {
 	regen("", "not_found null")
 }
 
+// 编号的各种写法都认，统一成 [1][2]；对不上的原样留着。只有“没有找到”那一句的，不管带没带编号和格式都算没找到。
+func TestCite(t *testing.T) {
+	for text, want := range map[string]string{
+		"分档[1]，发票[3][2]。":                       "分档[1]，发票[3][2]。 [1 2 3] false",
+		"分档[1,2]，[1、 3]":                        "分档[1][2]，[1][3] [1 2 3] false",
+		"分档［2］【1】【1；3】":                         "分档[2][1][1][3] [1 2 3] false",
+		"分档[1-3]、[2–4]":                         "分档[1][2][3]、[2][3][4] [1 2 3 4] false",
+		"分档[1~2] [ 4 ]":                         "分档[1][2] [4] [1 2 4] false",
+		"[3-1][1,5][0][4-9]【2026】[2026-12]a[x]": "[3-1][1,5][0][4-9]【2026】[2026-12]a[x] [] false",
+		"没标编号":                                  "没标编号 [] false",
+		kbNone:                                  kbNone + " [] true",
+		"“" + kbNone + "”。\n":                   "“" + kbNone + "”。 [] true",
+		"**" + kbNone + "**。[1][2,3]":           "**" + kbNone + "**。 [] true",
+		"\"" + kbNone + "【1】\".":                "\"" + kbNone + "\". [] true",
+		"见[2]：\n```yaml\nports: [1, 2, 3]\n```\n~~~\n[4]\n~~~\n[1]": "见[2]：\n```yaml\nports: [1, 2, 3]\n```\n~~~\n[4]\n~~~\n[1] [1 2] false",
+		"[1]\n```\na[2]，[3,4]":                      "[1]\n```\na[2]，[3,4] [1] false", // 没有结束的代码块
+		"用 `range(a[1], [2, 4])` 和 `^1[3-4]$`[2,3]": "用 `range(a[1], [2, 4])` 和 `^1[3-4]$`[2][3] [2 3] false",
+		"按 [1-4] 分打分[2]":                            "按 [1][2][3][4] 分打分[2] [1 2 3 4] false", // 正文里的区间和编号分不清
+		kbNone + "，但有相近的[1]。":                       kbNone + "，但有相近的[1]。 [1] false",
+	} {
+		tk := &task{kb: &protocol.AIKBMeta{}, found: make([]search.Passage, 4), v: protocol.AITask{Text: text, AI: &protocol.AIMessageMeta{}}}
+		tk.cite()
+		no := []int{}
+		for _, s := range tk.v.AI.Sources {
+			no = append(no, s.No)
+		}
+		if got := fmt.Sprint(tk.v.Text, " ", no, " ", tk.v.AI.KB.NoAnswer); got != want {
+			t.Errorf("%q = %q，应为 %q", text, got, want)
+		}
+	}
+}
+
 func TestSourcesJSON(t *testing.T) {
-	tk := &task{kb: &protocol.AIKBMeta{SpaceCount: 2}, found: make([]search.Passage, 8), v: protocol.AITask{Text: "[8][10][0][123] [ 1]", AI: &protocol.AIMessageMeta{}}}
+	tk := &task{kb: &protocol.AIKBMeta{SpaceCount: 2}, found: make([]search.Passage, 8), v: protocol.AITask{Text: "[8][10][0][123]", AI: &protocol.AIMessageMeta{}}}
 	tk.cite()
 	if raw, _ := json.Marshal(tk.v.AI.Sources); string(raw) != `[{"no":8,"file_id":0,"file_name":"","space_id":0,"space_name":"","snippet":""}]` {
 		t.Errorf("出处 = %s", raw)

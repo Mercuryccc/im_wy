@@ -23,6 +23,13 @@ describe('Markdown 显示', () => {
     expect(nodes.find((n) => n.type === 'ol')!.props).toEqual({ start: 3 })
   })
 
+  it('出处编号：只有回答里引用了的才成编号，代码里的和别的方括号照原样', () => {
+    const { nodes, text } = walk(renderMarkdown('按标准报销。[1][3]\n- **凭票**[2]\n`a[1]` [9]', [1, 3, 2]))
+    expect(nodes.filter((n) => n.type === 'button').map((n) => [n.children, n.props!['data-cite'], n.props!['aria-label']])).toEqual([['1', '1', '出处 1'], ['3', '3', '出处 3'], ['2', '2', '出处 2']])
+    expect(text).toContain('[9]')
+    expect(walk(renderMarkdown('见 [1]')).text).toBe('见 [1]')
+  })
+
   it('脚本、事件属性、危险地址都只是文字：没有别的元素和属性，原文字还在', () => {
     const evil = [
       '<script>alert(1)</script>',

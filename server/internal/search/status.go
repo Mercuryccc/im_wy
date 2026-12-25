@@ -47,6 +47,11 @@ func (x *Index) Status(ctx context.Context) (protocol.MonitorSearch, []protocol.
 			it := protocol.MonitorSearchIndex{Name: r.Index, Alias: x.alias(f), Health: r.Health}
 			it.DocCount, _ = strconv.ParseInt(r.Docs, 10, 64)
 			it.Bytes, _ = strconv.ParseInt(r.Bytes, 10, 64)
+			if f == kb { // 上面的数把片段也算成了文档，要的是文件数
+				if it.DocCount, err = x.size(ctx, r.Index); err != nil {
+					it.DocCount = 0 // 主分片不可用、太忙或刚被重建换掉：数不出来，别的照常
+				}
+			}
 			st.DocCount, st.IndexBytes = st.DocCount+it.DocCount, st.IndexBytes+it.Bytes
 			list = append(list, it)
 		}

@@ -27,6 +27,24 @@ ON DUPLICATE KEY UPDATE
 -- name: DeleteIndexJob :exec
 DELETE FROM ai_index_jobs WHERE entry_id = ?;
 
+-- name: GoneIndexJobs :many
+-- 已经彻底删除、在回收站里的文件留下的状态。先查出来再删，不锁文件库。
+SELECT j.entry_id FROM ai_index_jobs j
+LEFT JOIN space_entries e ON e.id = j.entry_id
+WHERE e.id IS NULL OR e.trash_id IS NOT NULL;
+
+-- name: DeleteIndexJobs :exec
+DELETE FROM ai_index_jobs WHERE entry_id IN (sqlc.slice(ids));
+
+-- name: StaleIndexJobs :many
+-- 对账：before 以前就有、状态却没跟上的文件：没有状态，状态是以前版本的，before 以前就开始排队、到现在还没有结果的。
+SELECT e.id FROM space_entries e
+LEFT JOIN ai_index_jobs j ON j.entry_id = e.id
+WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND e.updated_at < sqlc.arg(before) AND e.id > sqlc.arg(after_id)
+  AND (j.entry_id IS NULL OR j.file_id <> e.file_id OR j.status = 'pending' AND j.queued_at < sqlc.arg(before))
+ORDER BY e.id
+LIMIT ?;
+
 -- name: BlobInSpaces :one
 -- 这个 blob 是不是文件库里的文件（聊天文件不进知识库）。
 SELECT EXISTS (SELECT 1 FROM files WHERE files.blob_id = ? AND files.purpose = 'space') AS found;
@@ -64,9 +82,10 @@ GROUP BY j.status;
 
 -- name: PageIndexJobs :many
 -- 从新到旧；status 为空、space_id 为 0 表示全部。
-SELECT j.entry_id, j.space_id, j.file_id, j.status, j.skip_reason, j.chunks, j.error, j.updated_at, e.name
+SELECT j.entry_id, j.space_id, j.file_id, j.status, j.skip_reason, j.chunks, j.error, j.updated_at, e.name, s.kind
 FROM ai_index_jobs j
 JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+JOIN spaces s ON s.id = j.space_id
 WHERE e.trash_id IS NULL AND (sqlc.arg(status) = '' OR j.status = sqlc.arg(status)) AND (sqlc.arg(space_id) = 0 OR j.space_id = sqlc.arg(space_id))
   AND (j.updated_at < sqlc.arg(cursor_at) OR (j.updated_at = sqlc.arg(cursor_at) AND j.entry_id < sqlc.arg(cursor_id)))
 ORDER BY j.updated_at DESC, j.entry_id DESC
@@ -83,8 +102,9 @@ ORDER BY j.entry_id;
 UPDATE blobs b
 JOIN files f ON f.blob_id = b.id
 JOIN ai_index_jobs j ON j.file_id = f.id
-SET b.text_status = 'none', b.preview_status = IF(b.preview_status = 'failed', NULL, b.preview_status)
-WHERE j.entry_id IN (sqlc.slice(ids)) AND j.status = 'failed' AND (b.text_status = 'failed' OR b.text_status = 'none' AND b.preview_status = 'failed');
+SET b.text_status = 'none', b.preview_status = IF(b.preview_status IN ('failed', 'timeout'), NULL, b.preview_status)
+WHERE j.entry_id IN (sqlc.slice(ids)) AND j.status = 'failed'
+  AND (b.text_status = 'failed' OR b.text_status = 'none' AND b.preview_status IN ('failed', 'timeout'));
 
 -- name: RetryIndexJobs :execrows
 UPDATE ai_index_jobs SET status = 'pending', error = '', queued_at = sqlc.arg(now), updated_at = sqlc.arg(now)

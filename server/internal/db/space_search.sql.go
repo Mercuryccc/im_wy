@@ -14,7 +14,7 @@ import (
 
 const entriesByBlob = `-- name: EntriesByBlob :many
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM files bf
 JOIN space_file_versions v ON v.file_id = bf.id
 JOIN space_entries e ON e.id = v.entry_id AND e.file_id = bf.id
@@ -42,7 +42,6 @@ type EntriesByBlobRow struct {
 	TrashID       sql.NullInt64
 	Rev           int64
 	BlobID        sql.NullString
-	BlobSize      sql.NullInt64
 	TextStatus    sql.NullString
 	PreviewStatus sql.NullString
 	TextID        sql.NullString
@@ -71,7 +70,6 @@ func (q *Queries) EntriesByBlob(ctx context.Context, arg EntriesByBlobParams) ([
 			&i.TrashID,
 			&i.Rev,
 			&i.BlobID,
-			&i.BlobSize,
 			&i.TextStatus,
 			&i.PreviewStatus,
 			&i.TextID,
@@ -94,7 +92,7 @@ func (q *Queries) EntriesByBlob(ctx context.Context, arg EntriesByBlobParams) ([
 const entriesToIndex = `-- name: EntriesToIndex :many
 
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
 LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
@@ -113,7 +111,6 @@ type EntriesToIndexRow struct {
 	TrashID       sql.NullInt64
 	Rev           int64
 	BlobID        sql.NullString
-	BlobSize      sql.NullInt64
 	TextStatus    sql.NullString
 	PreviewStatus sql.NullString
 	TextID        sql.NullString
@@ -153,7 +150,6 @@ func (q *Queries) EntriesToIndex(ctx context.Context, ids []int64) ([]EntriesToI
 			&i.TrashID,
 			&i.Rev,
 			&i.BlobID,
-			&i.BlobSize,
 			&i.TextStatus,
 			&i.PreviewStatus,
 			&i.TextID,
@@ -175,7 +171,7 @@ func (q *Queries) EntriesToIndex(ctx context.Context, ids []int64) ([]EntriesToI
 
 const entriesToReindex = `-- name: EntriesToReindex :many
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
 LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
@@ -201,7 +197,6 @@ type EntriesToReindexRow struct {
 	TrashID       sql.NullInt64
 	Rev           int64
 	BlobID        sql.NullString
-	BlobSize      sql.NullInt64
 	TextStatus    sql.NullString
 	PreviewStatus sql.NullString
 	TextID        sql.NullString
@@ -230,7 +225,6 @@ func (q *Queries) EntriesToReindex(ctx context.Context, arg EntriesToReindexPara
 			&i.TrashID,
 			&i.Rev,
 			&i.BlobID,
-			&i.BlobSize,
 			&i.TextStatus,
 			&i.PreviewStatus,
 			&i.TextID,
@@ -252,7 +246,7 @@ func (q *Queries) EntriesToReindex(ctx context.Context, arg EntriesToReindexPara
 
 const entriesUnder = `-- name: EntriesUnder :many
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
 LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
@@ -280,7 +274,6 @@ type EntriesUnderRow struct {
 	TrashID       sql.NullInt64
 	Rev           int64
 	BlobID        sql.NullString
-	BlobSize      sql.NullInt64
 	TextStatus    sql.NullString
 	PreviewStatus sql.NullString
 	TextID        sql.NullString
@@ -314,7 +307,6 @@ func (q *Queries) EntriesUnder(ctx context.Context, arg EntriesUnderParams) ([]E
 			&i.TrashID,
 			&i.Rev,
 			&i.BlobID,
-			&i.BlobSize,
 			&i.TextStatus,
 			&i.PreviewStatus,
 			&i.TextID,

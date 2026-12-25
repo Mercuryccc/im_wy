@@ -42,7 +42,8 @@ type endpoint struct {
 	baseURL, key, model string
 	proxy               string // 出网代理，空为直连
 	public              bool
-	timeout             time.Duration // 等首个片段的时间
+	timeout             time.Duration // 等首个片段的时间，等满了算提供方的一次失败
+	early               time.Duration // 等到这时就先换备选，不算失败；0 是不提前
 }
 
 // tokens 是一次请求的用量。
@@ -134,7 +135,10 @@ func (d delta) thinking() string {
 // gaveUp 是模型服务自己中途停下时给的 finish_reason：回答不完整，按失败处理。
 var gaveUp = []string{"insufficient_system_resource", "error", "abort"}
 
-var errFirstTimeout = errors.New("首个片段超时")
+var (
+	errFirstTimeout = errors.New("首个片段超时")
+	errFirstEarly   = errors.New("没等满就换备选") // 还没到 timeout_s
+)
 
 // stream 发一次请求，每收到一段文字就调 text；模型在思考时文字为空。返回用量，失败时也返回：模型给了的照用；
 // 没有给的，输出过内容（含思考过程）按字数估算，什么都没输出的不计。用户停止的只要请求发出去了就计输入，不然反复发起再停止可以绕过额度；关闭公网断开的不是用户停止。
@@ -159,7 +163,11 @@ func (c *client) stream(ctx context.Context, to endpoint, msgs []Message, text f
 		}
 		return used
 	}
-	first := time.AfterFunc(to.timeout, func() { cancel(errFirstTimeout) })
+	wait, late := to.timeout, errFirstTimeout
+	if to.early > 0 && to.early < wait {
+		wait, late = to.early, errFirstEarly
+	}
+	first := time.AfterFunc(wait, func() { cancel(late) })
 	defer first.Stop()
 	req, err := http.NewRequestWithContext(call, http.MethodPost, strings.TrimRight(to.baseURL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
@@ -245,6 +253,8 @@ func broken(ctx, call context.Context, err error, what string) error {
 	}
 	if errors.Is(context.Cause(call), errFirstTimeout) {
 		return faulty("等待首个片段超时")
+	} else if errors.Is(context.Cause(call), errFirstEarly) { // 是这边等不及，不算它的失败
+		return &callError{reason: "时间不够，没有等到首个片段就换了备选", next: true}
 	}
 	if errors.Is(err, bufio.ErrTooLong) {
 		return faulty("返回的内容不是 OpenAI 兼容的格式")
