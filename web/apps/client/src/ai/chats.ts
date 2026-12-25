@@ -128,7 +128,7 @@ export async function ask(text: string): Promise<boolean> {
   }
   keepAsked(was, convId, asked)
   const id = await engine.sendMessage(convId, 'text', { text }, options)
-  rememberOwnText(id, text)
+  rememberOwnText(id, { text })
   return true
 }
 

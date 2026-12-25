@@ -306,7 +306,7 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
   })
   const out = rows.map((row): RowVM => {
     if (row.kind === 'date') return { kind: 'date', key: row.key, label: row.label }
-    if (row.kind === 'system') return { kind: 'system', key: row.key, text: row.text, canReedit: row.canReedit, originalText: row.originalText }
+    if (row.kind === 'system') return { kind: 'system', key: row.key, text: row.text, canReedit: row.canReedit && ctx.caps?.canSend !== false, originalText: row.originalText }
     return messageVM(row.msg, byId, ctx)
   })
   const since = ctx.direct?.since

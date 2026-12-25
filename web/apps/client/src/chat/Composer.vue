@@ -6,6 +6,7 @@
  * - 群里输入 @ 弹出成员选择，选中后插入“@姓名 ”并记下被 @ 的人（以 mentions 为准，messages.md）；
  *   “所有人”只有群主和群管理员能选；AI 助手不是群成员，用得了时排在最后，用不了时写明原因；
  * - 引用回复：消息菜单里点“引用回复”后显示引用条，发送时带上；
+ * - 没发的草稿按会话存着（chat/drafts.ts）：聊天区给每个会话一个新的输入区，不会带到别的会话去；
  * - 发送方式在个人设置里切换：Enter 发送（Shift + Enter 换行）或 Ctrl + Enter 发送（Enter 换行）；
  *   输入法组字过程中的回车不发送；
  * - 发送文件：点“发送文件”选文件（可多选）；粘贴截图或文件时先确认（剪贴板里有文字时照常粘贴文字）；
@@ -15,11 +16,12 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { AI_NAME, TEXT_MAX } from '@im/core'
-import type { ConvMember, Sticker } from '@im/protocol'
+import type { ConvMember, Sticker, TextContent } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
 import type { TextSpan } from '../ai/writing'
+import { useDraft } from './drafts'
 import EmojiPanel from './EmojiPanel.vue'
 import type { MessageVM } from './rows'
 
@@ -34,6 +36,8 @@ interface Candidate {
 }
 
 const props = defineProps<{
+  /** 草稿属于哪个会话；换会话时换一个新的输入区，不要只改这个。 */
+  convId: number
   /** 可以 @ 的成员（群聊）；单聊、应用会话为空。 */
   members: ConvMember[]
   nameOf: (id: number) => string | undefined
@@ -82,10 +86,11 @@ const emit = defineEmits<{
 
 const ta = ref<HTMLTextAreaElement>()
 const picker$ = ref<HTMLInputElement>()
-const text = ref('')
-const mentions = ref<number[]>([])
-const mentionAll = ref(false)
-const mentionAi = ref(false)
+const { draft, save: saveDraft } = useDraft(props.convId)
+const text = ref(draft?.text ?? '')
+const mentions = ref<number[]>(draft?.mentions ?? [])
+const mentionAll = ref(!!draft?.mentionAll)
+const mentionAi = ref(!!draft?.mentionAi)
 const emojiOpen = ref(false)
 /** 表情面板上次停在哪一页，下次打开还在那一页。 */
 const emojiTab = ref<'emoji' | 'sticker'>('emoji')
@@ -341,14 +346,23 @@ function send(): void {
   nextTick(autoGrow)
 }
 
-function setText(value: string): void {
-  text.value = value
+/** 撤回后重新编辑：连同里面的 @ 放回来；正在写的留着，接在它后面。放不下时返回原因。 */
+function reedit(content: TextContent): string | undefined {
+  const own = text.value.trim() ? text.value.replace(/\n?$/, '\n') : ''
+  const next = own + content.text
+  if (next.length > TEXT_MAX) return `放进输入框会超过 ${TEXT_MAX} 字，请先发出或删掉正在写的内容`
+  text.value = next
+  // 已经不在群里的人不再 @；名单还没取到时不知道，先留着
+  const here = (id: number) => !props.members.length || props.members.some((m) => m.user.id === id && !m.disabled)
+  mentions.value = [...new Set([...mentions.value, ...(content.mentions ?? []).filter(here)])]
+  if (content.mention_all && props.canMentionAll) mentionAll.value = true
   syncMentions()
-  // 撤回后重新编辑：里面的“@AI 助手”照样算提问
-  if (props.ai && !props.ai.problem && value.includes(`@${AI_NAME}`)) mentionAi.value = true
+  // 里面的“@AI 助手”照样算提问
+  if (props.ai && !props.ai.problem && content.text.includes(`@${AI_NAME}`)) mentionAi.value = true
   nextTick(() => {
     autoGrow()
     ta.value?.focus()
+    ta.value?.setSelectionRange(next.length, next.length)
   })
 }
 
@@ -400,9 +414,12 @@ onMounted(() => {
   autoGrow()
 })
 
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointer, true))
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointer, true)
+  saveDraft({ text: text.value, mentions: [...mentions.value], mentionAll: mentionAll.value, mentionAi: mentionAi.value })
+})
 
-defineExpose({ setText, focus: () => ta.value?.focus(), pickFiles, closeWriting })
+defineExpose({ reedit, focus: () => ta.value?.focus(), pickFiles, closeWriting })
 </script>
 
 <template>

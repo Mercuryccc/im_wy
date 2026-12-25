@@ -1,13 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { h } from 'vue'
-import type { ConvMember } from '@im/protocol'
+import type { ConvMember, TextContent } from '@im/protocol'
 import type { MessageVM } from '../rows'
 import type { TextSpan } from '../../ai/writing'
 import Composer from '../Composer.vue'
+import { clearDrafts } from '../drafts'
 import { member, track } from '../../test/support'
 
 interface ComposerProps {
+  convId: number
   members: ConvMember[]
   nameOf: (id: number) => string | undefined
   avatarOf: (userId: number) => number | undefined
@@ -23,7 +25,7 @@ const names: Record<number, string> = { 9: '王强', 21: '李娜', 31: '刘洋' 
 function mountComposer(props: Partial<ComposerProps> = {}) {
   return track(
     mount(Composer, {
-      props: { members: [member(21, '李娜'), member(31, '刘洋'), member(9, '王强')], nameOf: (id) => names[id], avatarOf: () => undefined, canMentionAll: false, quote: null, sendKey: 'enter', ...props },
+      props: { convId: 1, members: [member(21, '李娜'), member(31, '刘洋'), member(9, '王强')], nameOf: (id) => names[id], avatarOf: () => undefined, canMentionAll: false, quote: null, sendKey: 'enter', ...props },
       attachTo: document.body,
     }),
   )
@@ -36,6 +38,8 @@ function textarea(wrapper: ReturnType<typeof mountComposer>): HTMLTextAreaElemen
 function sent(wrapper: ReturnType<typeof mountComposer>): Array<[string, { mentions: number[]; mentionAll: boolean; mentionAi: boolean }]> {
   return (wrapper.emitted('send') ?? []) as Array<[string, { mentions: number[]; mentionAll: boolean; mentionAi: boolean }]>
 }
+
+const reedit = (wrapper: ReturnType<typeof mountComposer>, content: TextContent) => (wrapper.vm as unknown as { reedit: (c: TextContent) => string | undefined }).reedit(content)
 
 /** 候选项的文字：人员项是“头像首字 姓名”，“所有人”项带一句说明。 */
 function options(wrapper: ReturnType<typeof mountComposer>): string[] {
@@ -50,13 +54,15 @@ function composingEnter(el: HTMLTextAreaElement): KeyboardEvent {
   return event
 }
 
+beforeEach(clearDrafts)
+
 describe('AI 写作', () => {
   type Panel = { keyboard: boolean; selected?: TextSpan; draft: string; apply: (mode: 'replace' | 'insert', result: string, target?: TextSpan) => string | undefined; close: () => void }
   function open(value: string, from: number, to: number) {
     let panel: Panel | undefined
     const w = track(
       mount(Composer, {
-        props: { members: [], nameOf: () => undefined, avatarOf: () => undefined, canMentionAll: false, quote: null, sendKey: 'enter', writing: {} },
+        props: { convId: 1, members: [], nameOf: () => undefined, avatarOf: () => undefined, canMentionAll: false, quote: null, sendKey: 'enter', writing: {} },
         slots: { writing: (p: Panel) => ((panel = p), h('i', { class: 'panel' })) },
         attachTo: document.body,
       }),
@@ -302,7 +308,7 @@ describe('输入区', () => {
   it('@AI 助手：重新编辑的照样算提问；换到没有 AI 助手的会话就不带；可能用公网模型时提示', async () => {
     const wrapper = mountComposer({ ai: { mayUsePublic: true } })
     const edit = async () => {
-      ;(wrapper.vm as unknown as { setText: (t: string) => void }).setText('@AI 助手 发布窗口是哪天')
+      reedit(wrapper, { text: '@AI 助手 发布窗口是哪天' })
       await flushPromises()
     }
     await edit()
@@ -313,6 +319,32 @@ describe('输入区', () => {
     expect(wrapper.find('.ai-pub').exists()).toBe(false)
     await wrapper.get('.btn-p').trigger('click')
     expect(wrapper.emitted('send')!.map((e) => (e[1] as { mentionAi: boolean }).mentionAi)).toEqual([true, false])
+  })
+
+  it('重新编辑：@ 的人和所有人照样提醒；文字删掉的、不在群里的不带；不能 @所有人 的不带', async () => {
+    const first = { text: '@所有人 @李娜 @刘洋 @张伟 九点开会', mentions: [21, 31, 17], mention_all: true }
+    for (const [canMentionAll, text, want] of [
+      [true, first.text, { mentions: [21, 31], mentionAll: true }],
+      [true, '@李娜 十点开会', { mentions: [21], mentionAll: false }],
+      [false, first.text, { mentions: [21, 31], mentionAll: false }],
+    ] as const) {
+      const wrapper = mountComposer({ canMentionAll })
+      expect(reedit(wrapper, first)).toBeUndefined()
+      await wrapper.get('textarea').setValue(text)
+      await wrapper.get('.btn-p').trigger('click')
+      expect(sent(wrapper)).toEqual([[text, { ...want, mentionAi: false }]])
+    }
+  })
+
+  it('重新编辑时正在写的留着，接在后面，两段里的 @ 都算；放不下时不动', async () => {
+    const wrapper = mountComposer()
+    reedit(wrapper, { text: '@李娜 看一下', mentions: [21] })
+    expect(reedit(wrapper, { text: '@刘洋 也看一下', mentions: [31] })).toBeUndefined()
+    await flushPromises()
+    expect(textarea(wrapper).value).toBe('@李娜 看一下\n@刘洋 也看一下')
+    expect(reedit(wrapper, { text: '字'.repeat(4990) })).toContain('超过 5000 字')
+    await wrapper.get('.btn-p').trigger('click')
+    expect(sent(wrapper)).toEqual([['@李娜 看一下\n@刘洋 也看一下', { mentions: [21, 31], mentionAll: false, mentionAi: false }]])
   })
 
   it('“所有人”只有群主和群管理员能选', async () => {

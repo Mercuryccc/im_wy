@@ -17,7 +17,7 @@ import {
   type MessageFile,
   type StoredConversation,
 } from '@im/core'
-import { ConvForwardMaxMsgs, type ConvNotice } from '@im/protocol'
+import { ConvForwardMaxMsgs, type ConvNotice, type TextContent } from '@im/protocol'
 import SummaryCard from '../ai/SummaryCard.vue'
 import WritePanel from '../ai/WritePanel.vue'
 import { stopTask } from '../ai/chats'
@@ -58,6 +58,7 @@ import {
   openConversation,
   openSearch,
   pickFilesIn,
+  originalContent,
   originalText,
   recall,
   refreshCards,
@@ -281,7 +282,7 @@ function openSettings(tab: 'members' | 'robots' | 'settings'): void {
 
 // ---- 发送 ----
 
-const composer = ref<{ setText: (text: string) => void; focus: () => void; pickFiles: () => void; closeWriting: () => void }>()
+const composer = ref<{ reedit: (content: TextContent) => string | undefined; focus: () => void; pickFiles: () => void; closeWriting: () => void }>()
 const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
@@ -300,8 +301,13 @@ function startQuote(vm: MessageVM): void {
   composer.value?.focus()
 }
 
-function reedit(text: string): void {
-  composer.value?.setText(text)
+function reedit(_text: string, msgId: string): void {
+  const content = originalContent(msgId)
+  if (!content || !composer.value) return
+  const problem = composer.value.reedit(content)
+  if (problem) return void toast(problem, 'warn')
+  // 原来引用的也放回来；已经另外选了引用的不换
+  quoteMsg.value ??= activeMessages.value.find((m) => m.id === content.quote?.msg_id && !m.recalled)
 }
 
 // ---- 文件：选择、粘贴、拖放、下载、看大图 ----
@@ -791,7 +797,9 @@ function openTransferConv(id: number): void {
       <Composer
         v-if="canSend"
         v-show="!selecting"
+        :key="convId"
         ref="composer"
+        :conv-id="convId"
         :members="caps?.isGroup ? activeMembers : []"
         :name-of="names.nameOf"
         :avatar-of="avatarOf"

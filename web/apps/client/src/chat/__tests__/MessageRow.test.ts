@@ -126,7 +126,7 @@ describe('消息行', () => {
     const mine = open(row([msg({ sender_id: 9, content: undefined, recalled: { by: 9, at: ago(0) } })]))
     expect(mine.get('.sys span').text()).toContain('你撤回了一条消息')
     await mine.get('button').trigger('click')
-    expect(mine.emitted('reedit')).toEqual([['原来写的']])
+    expect(mine.emitted('reedit')).toEqual([['原来写的', 'm1']])
     const other = open(row([msg({ content: undefined, recalled: { by: 21, at: ago(0) } })]))
     expect([other.text(), other.find('button').exists()]).toEqual(['李娜撤回了一条消息', false])
   })
