@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest'
 import type { AdminUser, OpenAppCreateResponse } from '@im/protocol'
 import * as open from '../../../apps/admin/src/api/open'
 import * as org from '../../../apps/admin/src/api/org'
+import * as settings from '../../../apps/admin/src/api/settings'
 import { OrgBook, type RestClient } from '../src/index'
 import { randomPassword } from './accounts'
 import { ACCOUNTS, DEPTS, failure, Terminal, until } from './harness'
@@ -257,5 +258,29 @@ describe('群机器人', () => {
     // 被拒绝的一条都没进群
     const texts = (await bing.messages(group.id)).filter((m) => m.sender_kind === 'robot').map((m) => (m.content as { text: string }).text)
     expect(texts).toEqual(['磁盘使用率超过 90%', '换了地址'])
+  })
+})
+
+describe('撤回时限', () => {
+  it('后台改了：在线的终端马上收到新值，之后登录的一开始就是新值', async () => {
+    const minutes = (t: Terminal) => {
+      const seen: number[] = []
+      t.client.onRecallWindow((ms) => seen.push(ms / 60_000))
+      return seen
+    }
+    const online = [minutes(yi), minutes(bing)]
+    const { settings: before } = await settings.getMessages()
+    expect(online).toEqual([[before.recall_window / 60], [before.recall_window / 60]])
+    await settings.putMessages({ ...before, recall_window: 5400 })
+    const later = await Terminal.browser() // 同类终端只能登录一台：原来的丙会下线，所以这一组放在最后
+    try {
+      for (const seen of online) await until('收到新的撤回时限', () => seen.at(-1) === 90)
+      await later.ready('bing')
+      expect(minutes(later)).toEqual([90])
+    } finally {
+      await later.close()
+      await settings.putMessages(before)
+    }
+    await until('收到改回去的', () => online[0]!.at(-1) === before.recall_window / 60)
   })
 })

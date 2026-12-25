@@ -32,6 +32,7 @@ import {
   names,
   originalText,
   recall,
+  recallWindowMs,
 } from '../im/session'
 import AiComposer from './AiComposer.vue'
 import { openSource } from '../preview/state'
@@ -75,6 +76,7 @@ const rows = computed<RowVM[]>(() => {
     reads: [],
     serverNow: im.serverNow() - Date.now() + wallNow.value, // 和 wallNow 同一时刻的
     wallNow: wallNow.value,
+    recallWindowMs: recallWindowMs.value,
     originalText,
     ai: { appId: aiAppId.value, group: false, canAsk: (feature) => !aiProblem(feature), busy: busyQuestions() },
   }

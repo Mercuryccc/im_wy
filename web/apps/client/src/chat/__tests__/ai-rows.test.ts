@@ -15,7 +15,7 @@ const task = (partial: Partial<AiTask>): AiTask => ({ id: 't1', feature: 'chat',
 
 function rows(list: StoredMessage[], tasks: AiTask[], ai: Partial<NonNullable<RowContext['ai']>> = {}, meId = 9): MessageVM[] {
   const names: Record<number, string> = { 9: '王强', 21: '李娜' }
-  const ctx: RowContext = { meId, nameOf: (id) => names[id], roleOf: () => undefined, caps: undefined, reads: [], serverNow: NOW, wallNow: NOW, originalText: () => undefined, ai: { appId: 1, group: false, canAsk: () => true, ...ai } }
+  const ctx: RowContext = { meId, nameOf: (id) => names[id], roleOf: () => undefined, caps: undefined, reads: [], serverNow: NOW, wallNow: NOW, recallWindowMs: 120_000, originalText: () => undefined, ai: { appId: 1, group: false, canAsk: () => true, ...ai } }
   return withAiTasks(buildRows(list, ctx), list, tasks, ctx).filter((r): r is MessageVM => r.kind === 'message')
 }
 

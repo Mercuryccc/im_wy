@@ -32,6 +32,7 @@ function ctx(partial: Partial<RowContext> = {}): RowContext {
     caps: undefined,
     reads: [],
     serverNow: NOW,
+    recallWindowMs: RECALL_WINDOW_MS,
     wallNow: NOW,
     originalText: () => undefined,
     ...partial,
@@ -131,6 +132,9 @@ describe('消息行的显示数据', () => {
     expect(freshRow.recallDeadline).toBe(NOW + RECALL_WINDOW_MS - MINUTE)
     expect(staleRow.canRecall).toBe(false)
     expect(sendingRow.canRecall).toBe(false)
+    // 后台调长、调短
+    const can = (recallWindowMs: number) => take(messages([fresh, stale], { recallWindowMs }), 2).map((r) => r.canRecall)
+    expect([can(5 * MINUTE), can(MINUTE / 2)]).toEqual([[true, true], [false, false]])
 
     const owner = conversationCaps({ id: 7, type: 'group', owner_id: 9, max_seq: 3 }, 9)
     const [otherRow] = take(messages([msg('m1', 1, 10 * MINUTE)], { caps: owner }), 1)

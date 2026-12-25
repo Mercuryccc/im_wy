@@ -51,6 +51,8 @@ const HIDDEN_USERS = /*#__PURE__*/ new Set([54, 55])
 /** 接口桩：张伟不在线时自动回复。 */
 const AUTO_REPLY_PEER = 17
 const AI_APP_ID = 1
+/** 撤回时限（秒）。 */
+const RECALL_SECONDS = 120
 
 const users = /*#__PURE__*/ new Map<number, MockUser>()
 const convs = /*#__PURE__*/ new Map<number, MockConv>()
@@ -436,7 +438,7 @@ export class MockSocket {
         const user = typeof d.token === 'string' ? tokenOwner.get(d.token) : undefined
         if (!user) return this.reply(frame.id!, false, undefined, { code: 'unauthorized', msg: '令牌无效', details: {} })
         this.userId = user.id
-        return this.reply(frame.id!, true, { user_id: user.id, server_time: new Date().toISOString(), ping_interval: 25, idle_timeout: 60 })
+        return this.reply(frame.id!, true, { user_id: user.id, server_time: new Date().toISOString(), ping_interval: 25, idle_timeout: 60, recall_window: RECALL_SECONDS })
       }
       const me = users.get(this.userId)
       if (!me) return fail({ code: 'unauthorized', msg: '未认证' })
@@ -501,7 +503,7 @@ export class MockSocket {
           const role = roleOf(conv, me.id)
           const own = msg.sender_kind === 'user' && msg.sender_id === me.id
           if (!own && role === 'member') return fail({ code: 'forbidden', msg: '不是你发的，你也不是群主或群管理员' })
-          if (own && Date.now() - Date.parse(msg.created_at) > 120_000) return fail({ code: 'recall_expired', msg: '已超过 2 分钟，不能撤回', details: { limit_seconds: 120 } })
+          if (own && Date.now() - Date.parse(msg.created_at) > RECALL_SECONDS * 1000) return fail({ code: 'recall_expired', msg: `已超过 ${RECALL_SECONDS / 60} 分钟，不能撤回`, details: { limit_seconds: RECALL_SECONDS } })
           const list = messages.get(conv.id)!
           list[list.indexOf(msg)] = { ...msg, content: undefined, recalled: { by: me.id, at: new Date().toISOString() } }
           systemMessage(conv, { event: 'recall', actor_kind: 'user', actor_id: me.id, msg_id: msg.id, msg_sender_kind: msg.sender_kind, msg_sender_id: msg.sender_id })

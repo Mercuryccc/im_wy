@@ -54,6 +54,7 @@ import {
   book,
   locateMessage,
   meId,
+  recallWindowMs,
   names,
   openConversation,
   openSearch,
@@ -161,6 +162,7 @@ const rows = computed<RowVM[]>(() => {
     reads: activeReads.value,
     serverNow: im.serverNow() - Date.now() + wallNow.value, // 和 wallNow 同一时刻的
     wallNow: wallNow.value,
+    recallWindowMs: recallWindowMs.value,
     originalText,
     direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
