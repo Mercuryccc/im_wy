@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { OrgContact, SearchFileHit, SearchMessageHit } from '@im/protocol'
+import type { OrgContact, SearchFileHit, SearchMessageHit, SearchNoticeHit } from '@im/protocol'
 import { customTimeRange, formatResultTime, presetTimeRange, type SearchBucket, type SearchSnapshot, type SearchStatus, type StoredMessage } from '@im/core'
 import { contact, track } from '../../test/support'
 
@@ -25,6 +25,7 @@ const fake = vi.hoisted(() => ({
   openDirect: vi.fn(async () => {}),
   openConversation: vi.fn(async () => {}),
   goFiles: vi.fn(),
+  goNotices: vi.fn(),
   openPreview: vi.fn(),
   downloadFile: vi.fn(async () => true),
 }))
@@ -53,6 +54,7 @@ vi.mock('../../im/session', async () => {
     avatarOf: () => undefined,
     book: { search: fake.bookSearch, dept: () => undefined },
     bookTick: computed(() => 0),
+    connection: ref('online'),
     convEntries: computed(() => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 }))),
     unlistedGroups: computed(() => fake.unlisted),
     convDisplay: (entry: { conv: { name?: string; peer_user?: { display_name: string } } }) => ({
@@ -74,10 +76,12 @@ vi.mock('../../im/session', async () => {
 })
 
 vi.mock('../../files/state', () => ({ go: fake.goFiles }))
+vi.mock('../../notices/route', () => ({ go: fake.goNotices }))
 vi.mock('../../im/transfers', () => ({ downloadFile: fake.downloadFile }))
 vi.mock('../../preview/state', () => ({ openPreview: fake.openPreview }))
 
-import { searchConvId, searchKeyword } from '../../im/session'
+import { connection, searchConvId, searchKeyword } from '../../im/session'
+import FilterPick from '../FilterPick.vue'
 import SearchPane from '../SearchPane.vue'
 
 const S = '\uE000'
@@ -107,7 +111,7 @@ function bucket<T>(items: T[] = [], partial: Partial<SearchBucket<T>> = {}): Sea
 }
 
 function snap(partial: Partial<SearchSnapshot> = {}, keyword = KW): SearchSnapshot {
-  return { keyword, messages: bucket<SearchMessageHit>(), files: bucket<SearchFileHit>(), spaces: bucket<SearchFileHit>(), ...partial }
+  return { keyword, messages: bucket<SearchMessageHit>(), files: bucket<SearchFileHit>(), spaces: bucket<SearchFileHit>(), notices: bucket<SearchNoticeHit>(), ...partial }
 }
 
 function emit(snapshot: SearchSnapshot): void {
@@ -162,6 +166,7 @@ beforeEach(() => {
   fake.searcher.current = snap({}, '')
   searchKeyword.value = ''
   searchConvId.value = 0
+  connection.value = 'online'
   fake.convs.splice(0, fake.convs.length, groupConv, directConv, { id: 1030, type: 'group', name: '项目周会', max_seq: 20 })
   fake.contacts.splice(0, fake.contacts.length, contact({ id: 21, display_name: '李娜' }), contact({ id: 17, display_name: '张伟' }))
   fake.bookSearch.mockImplementation((q: string) => fake.contacts.filter((c) => c.display_name.includes(q)))
@@ -169,9 +174,10 @@ beforeEach(() => {
 })
 
 describe('搜索页', () => {
-  it('没有关键词时说明搜什么；会话内搜索写明在哪个会话里，也没有联系人页签', async () => {
+  it('没有关键词时说明搜什么；会话内搜索写明在哪个会话里，也没有联系人、公告页签', async () => {
     const wrapper = mountPane()
     expect(wrapper.find('.sqb').text()).toContain('搜索聊天记录和文件')
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件', '联系人', '公告'])
     searchConvId.value = 1024
     await nextTick()
     expect(wrapper.find('.sqb').text()).toContain('在「信息技术部」里搜索')
@@ -194,7 +200,7 @@ describe('搜索页', () => {
     searchKeyword.value = '字'.repeat(101)
     const wrapper = mountPane()
     expect(wrapper.find('.sqb').text()).toContain('关键词最多 100 个字')
-    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件', '联系人'])
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件', '联系人', '公告'])
     expect(wrapper.find('.info.ctx').exists()).toBe(false)
     expect(wrapper.find('.sqi').classes()).toContain('is-err')
   })
@@ -218,7 +224,7 @@ describe('搜索页', () => {
     expect(rows[0]!.attributes('aria-selected')).toBe('true')
     expect(rows[1]!.attributes('aria-selected')).toBe('false')
     expect(wrapper.find('.sqe').text()).toBe('共 2 条消息 · 按时间从近到远 · 点一条在右侧看前后的聊天')
-    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息2', '文件0', '联系人0'])
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息2', '文件0', '联系人0', '公告0'])
 
     expect(fake.loadMessageContext).toHaveBeenCalledWith(1024, 356)
     const ctx = wrapper.find('.info.ctx')
@@ -328,7 +334,7 @@ describe('搜索页', () => {
       }),
     )
     await flushPromises()
-    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息0', '文件2', '联系人0'])
+    expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息0', '文件2', '联系人0', '公告0'])
     await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
 
     expect(wrapper.findAll('.sq-gl').map((h) => h.text())).toEqual(['聊天文件', '文件库文件'])
@@ -380,6 +386,64 @@ describe('搜索页', () => {
     searchKeyword.value = '王强'
     await nextTick()
     expect(wrapper.find('[aria-label="联系人"] .lk').text()).toBe('文件传输助手') // 自己
+  })
+
+  const noticeHit = (id: number, patch: Partial<SearchNoticeHit> = {}): SearchNoticeHit => ({
+    notice_id: id,
+    title: '评审安排',
+    title_highlight: `${S}评审${E}安排`,
+    body_highlights: [`周五下午${S}评审${E}方案`],
+    publisher_id: 21,
+    published_at: new Date(AT).toISOString(),
+    important: false,
+    ...patch,
+  })
+  const noticeTab = async () => {
+    const wrapper = mountPane()
+    await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
+    return wrapper
+  }
+
+  it('公告页签：标题和正文高亮、重要标记、发布人和时间、数量；点一条打开公告详情；能加载更多', async () => {
+    searchKeyword.value = KW
+    const wrapper = await noticeTab()
+    emit(snap({ notices: bucket([noticeHit(88, { important: true }), noticeHit(87, { publisher_id: 404, body_highlights: undefined })], { total: 60, nextCursor: 'c2' }) }))
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]')[3]!.text()).toBe('公告60')
+    expect(wrapper.find('.sqn').text()).toBe('只搜索发给你的和你发布的公告')
+    const rows = wrapper.findAll('.nhr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.findAll('mark').map((m) => m.text())).toEqual(['评审', '评审'])
+    expect(rows[0]!.text()).toContain('重要公告')
+    expect(rows[0]!.text()).toContain('周五下午评审方案')
+    expect(rows[0]!.find('small').text()).toBe(`李娜 · ${AT_TEXT}`)
+    // 看不到发布人的名字时只写时间
+    expect(rows[1]!.text()).not.toContain('重要公告')
+    expect(rows[1]!.find('small').text()).toBe(AT_TEXT)
+    await rows[1]!.trigger('click')
+    expect(fake.goNotices).toHaveBeenCalledWith({ at: 'detail', id: 87 })
+    await wrapper.find('.sq-more').trigger('click')
+    expect(fake.searcher.loadMore).toHaveBeenCalledWith('notices')
+  })
+
+  it('公告搜不了时说清楚：服务不可用、连不上服务器、选了发送人', async () => {
+    searchKeyword.value = KW
+    const wrapper = await noticeTab()
+    const text = () => wrapper.find('.sqb').text()
+    emit(snap({ notices: bucket<SearchNoticeHit>([], { status: 'unavailable' }) }))
+    await flushPromises()
+    expect(text()).toContain('搜索服务暂不可用')
+    expect(text()).toContain('现在不能搜公告')
+    expect(text()).not.toContain('会话内搜索')
+    connection.value = 'reconnecting'
+    emit(snap({ notices: bucket<SearchNoticeHit>([], { status: 'failed', error: '搜索没有完成，请稍后再试' }) }))
+    await flushPromises()
+    expect(text()).toContain('连不上服务器，现在不能搜公告')
+    connection.value = 'online'
+    wrapper.findAllComponents(FilterPick)[1]!.vm.$emit('update:modelValue', 21)
+    await flushPromises()
+    expect(text()).toContain('选了发送人时不搜公告')
+    expect(wrapper.find('.nhr').exists()).toBe(false)
   })
 
   it('筛选里的“会话”选一个会话：搜索限定到它，并记到 session 的会话范围里', async () => {
@@ -434,7 +498,7 @@ describe('搜索页', () => {
     expect(wrapper.findAll('.flt button.ipt').map((b) => b.text())).toEqual(['这个会话', '全部'])
   })
 
-  it('停在“联系人”时限定会话：换到“消息”，不留着全部联系人；停在“文件”的不动', async () => {
+  it('停在“联系人”“公告”时限定会话：换到“消息”，不留着全部联系人；停在“文件”的不动', async () => {
     searchKeyword.value = '李'
     const wrapper = mountPane()
     const tabs = () => wrapper.findAll('[role="tab"]').map((t) => [t.text().slice(0, 2), t.attributes('aria-selected'), t.attributes('tabindex')])
@@ -448,6 +512,8 @@ describe('搜索页', () => {
     await choose(2)
     expect(tabs()).toEqual([['消息', 'true', '0'], ['文件', 'false', '-1']])
     expect(wrapper.find('[aria-label="联系人"]').exists()).toBe(false)
+    await choose(3)
+    expect(tabs()).toEqual([['消息', 'true', '0'], ['文件', 'false', '-1']])
     await choose(1)
     expect(tabs()).toEqual([['消息', 'false', '-1'], ['文件', 'true', '0']])
   })

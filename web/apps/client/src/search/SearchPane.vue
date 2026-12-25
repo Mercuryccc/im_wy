@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * 搜索页（原型 Search 的主区 + 右侧上下文）：关键词、筛选（会话、发送人、时间）、三类结果的页签和数量。
+ * 搜索页（原型 Search 的主区 + 右侧上下文）：关键词、筛选（会话、发送人、时间）、各类结果的页签和数量。
  * 消息结果点一条在右侧看前后的聊天，“定位到聊天”跳到聊天区里的原消息并高亮。
  * 这是接 session 的容器：关键词和会话范围在 session（随地址栏 #/search?q=… 保留），结果从 searcher 的快照来；
- * 联系人和群不经服务端，直接在通讯录和会话列表里找。可查找的下拉、右侧上下文、提示各是一个子组件。
+ * 联系人和群不经服务端，直接在通讯录和会话列表里找；公告只在搜全部会话时有（原型没有画这个页签）。可查找的下拉、右侧上下文、提示各是一个子组件。
  * 时间、发送人只在这次搜索里有效。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
@@ -17,6 +17,7 @@ import {
   formatFileSize,
   formatResultTime,
   formatTotal,
+  isConnected,
   isConvActive,
   keywordProblem,
   markKeyword,
@@ -51,6 +52,7 @@ import {
   avatarOf,
   book,
   bookTick,
+  connection,
   convDisplay,
   convEntries,
   unlistedGroups,
@@ -69,11 +71,12 @@ import {
 } from '../im/session'
 import FilterPick, { type PickOption } from './FilterPick.vue'
 import HighlightText from './HighlightText.vue'
+import NoticeHits from './NoticeHits.vue'
 import SearchContext, { type ContextMessage, type ContextOther } from './SearchContext.vue'
 import SearchNotice from './SearchNotice.vue'
-import { bucketNotice, degradedNotice, filesNotice, idleNotice, type Notice } from './notice'
+import { bucketNotice, degradedNotice, filesNotice, idleNotice, noticeHitsNotice, type Notice } from './notice'
 
-type Tab = 'messages' | 'files' | 'people'
+type Tab = 'messages' | 'files' | 'people' | 'notices'
 type Preset = SearchTimePreset | 'custom'
 /** 上下文里的一条：接口的消息对象或本地库里的消息对象，用到的字段相同。 */
 type AnyMessage = SearchMessageHit['message'] | StoredMessage
@@ -254,6 +257,9 @@ const contacts = computed(() => {
 })
 const groups = computed(() => (searchable.value ? searchGroups(keyword.value, [...convEntries.value.map((e) => e.conv), ...unlistedGroups.value]) : []))
 const peopleCount = computed(() => (searchable.value ? String(contacts.value.length + groups.value.length) : ''))
+
+const noticesCount = computed(() => (searchable.value ? formatTotal(snapshot.value.notices.total, snapshot.value.notices.totalCapped) : ''))
+const rangeNote = computed(() => (tab.value === 'notices' ? '只搜索发给你的和你发布的公告' : '只搜索你参与的会话，包括换新设备前的历史记录'))
 
 // ---- 消息结果 ----
 
@@ -509,8 +515,8 @@ const fileGroups = computed<FileGroup[]>(() => {
 
 // ---- 结果区显示什么 ----
 
-const tabs = computed<Tab[]>(() => (scoped.value ? ['messages', 'files'] : ['messages', 'files', 'people']))
-// 限定了会话就没有“联系人”页签：停在那里的换到“消息”
+const tabs = computed<Tab[]>(() => (scoped.value ? ['messages', 'files'] : ['messages', 'files', 'people', 'notices']))
+// 限定了会话就没有“联系人”“公告”页签：停在那里的换到“消息”
 watch(tabs, (list) => {
   if (!list.includes(tab.value)) tab.value = 'messages'
 })
@@ -521,6 +527,7 @@ const notice = computed<Notice | undefined>(() => {
   if (idle) return idle
   if (tab.value === 'messages') return bucketNotice(snapshot.value.messages, keyword.value, scoped.value, 'messages')
   if (tab.value === 'files') return filesNotice(snapshot.value.files, scoped.value ? undefined : snapshot.value.spaces, keyword.value, scoped.value)
+  if (tab.value === 'notices') return noticeHitsNotice(snapshot.value.notices, keyword.value, !isConnected(connection.value), !!senderId.value)
   return contacts.value.length + groups.value.length
     ? undefined
     : { kind: 'empty', title: '没有找到联系人', text: `没有姓名、拼音、工号或群名包含“${keyword.value}”的联系人。` }
@@ -696,13 +703,13 @@ function clearKeyword(): void {
       <span class="fill" />
       <span
         class="sqn"
-        title="只搜索你参与的会话，包括换新设备前的历史记录"
+        :title="rangeNote"
       >
         <ImIcon
           name="info"
           :size="14"
         />
-        只搜索你参与的会话，包括换新设备前的历史记录
+        {{ rangeNote }}
       </span>
     </div>
     <p
@@ -762,6 +769,21 @@ function clearKeyword(): void {
           v-if="peopleCount"
           class="bdg mt num"
         >{{ peopleCount }}</span>
+      </button>
+      <button
+        v-if="!scoped"
+        :id="tabId('notices')"
+        type="button"
+        role="tab"
+        :aria-selected="tab === 'notices'"
+        :tabindex="tab === 'notices' ? 0 : -1"
+        :aria-controls="panelId"
+        @click="tab = 'notices'"
+      >
+        公告<span
+          v-if="noticesCount"
+          class="bdg mt num"
+        >{{ noticesCount }}</span>
       </button>
     </nav>
 
@@ -928,6 +950,33 @@ function clearKeyword(): void {
               {{ group.notice?.title }}
             </p>
           </template>
+        </template>
+      </template>
+
+      <!-- 公告 -->
+      <template v-else-if="tab === 'notices'">
+        <SearchNotice
+          v-if="notice"
+          :notice="notice"
+          icon="notice-horn"
+        />
+        <template v-else>
+          <NoticeHits
+            :hits="snapshot.notices.items"
+            :now="wallNow"
+          />
+          <p class="sqe">
+            共 {{ noticesCount }} 条公告 · 按发布时间从近到远 · 点一条看全文
+          </p>
+          <button
+            v-if="snapshot.notices.nextCursor"
+            type="button"
+            class="btn btn-sm sq-more"
+            :disabled="snapshot.notices.loadingMore"
+            @click="searcher.loadMore('notices')"
+          >
+            {{ moreLabel(snapshot.notices) }}
+          </button>
         </template>
       </template>
 

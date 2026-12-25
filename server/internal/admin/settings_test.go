@@ -2,6 +2,7 @@ package admin
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,6 +57,14 @@ func TestMessageSettings(t *testing.T) {
 	var resp protocol.AdminMessageSettingsResponse
 	want(t, "保存", e.call(t, root, "PUT", "/settings/messages", v, nil), "200")
 	e.wantLogs(t, "保存", "admin.settings.update settings:messages")
+	if len(e.frames) != 0 {
+		t.Errorf("没有改撤回时限也通知了：%v", e.frames)
+	}
+	v.RecallWindow = 300
+	want(t, "改撤回时限", e.call(t, root, "PUT", "/settings/messages", v, nil), "200")
+	if !slices.Equal(e.frames, []string{"recall_window"}) {
+		t.Errorf("改撤回时限的通知 = %v", e.frames)
+	}
 	want(t, "读", e.call(t, root, "GET", "/settings/messages", nil, &resp), "200")
 	if resp.Settings.GroupMaxMembers != 1000 || resp.Defaults.GroupMaxMembers != 500 {
 		t.Errorf("读到 %+v", resp)

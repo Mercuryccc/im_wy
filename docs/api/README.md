@@ -520,4 +520,5 @@
 | AI 助手 | http/ai.md | `GET /api/v1/admin/ai/kb/stats` 增加 `available`（服务端有没有接 Elasticsearch）和 `rebuild_status`（最近一次全量重建的结果）；`GET /api/v1/admin/ai/metrics` 的 `providers[]` 增加 `failing`（连续失败以后还没有成功过，`status` 变回 `ok` 时仍为 true）；用量导出的部门写成“信息技术部/运维组” |
 | 即时通讯 | ws.md | 接口不变。`msg_remind`：桌面端和浏览器端照样弹出，响不响改为看本人的提示音开关和免打扰时段，原来写的是桌面端一定响铃 |
 | 即时通讯 | messages.md | 引用增加 `expired`：被引用的消息过了保留期、已经删掉时为 `true`，这时 `summary` 仍为空，客户端显示“原消息已过保留期”，不再显示成“该消息已撤回”。只由服务端填 |
+| 即时通讯 | ws.md、stub.md | `auth` 响应增加可选的 `recall_window`（撤回时限，秒），新增 `event.push` 的 `msg_settings`：管理员改了撤回时限时推给全部在线终端。客户端按它算撤回的剩余时间，不再写死 2 分钟；接口桩的撤回时限改为读后台设置 |
 | 工作台、客户端版本与下载 | http/workbench.md、http/client.md | 接口不变。真实服务端上工作台的 AI 助手原来固定为不可用，现在和 `GET /api/v1/ai/status` 一致；发布清单里最低版本高于最新版本时 im-server 拒绝启动。各文档的「状态」按现在的实现改过，写明部门群还没有做 |

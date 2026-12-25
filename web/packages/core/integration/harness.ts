@@ -140,8 +140,9 @@ export class Terminal {
     return res
   }
 
-  login(who: AccountKey, password = inject('password')): Promise<'ok' | 'must-change-password'> {
-    return current.run(this.profile, () => this.client.login(ACCOUNTS[who].username, password))
+  /** 固定的测试账号写名字；用例里新建的人员写工号。 */
+  login(who: AccountKey | { no: string }, password = inject('password')): Promise<'ok' | 'must-change-password'> {
+    return current.run(this.profile, () => this.client.login(typeof who === 'string' ? ACCOUNTS[who].username : who.no, password))
   }
 
   loadSession(): ReturnType<ImClient['loadSession']> {
@@ -157,8 +158,8 @@ export class Terminal {
   }
 
   /** 登录、连上、开始同步。 */
-  async ready(who: AccountKey): Promise<this> {
-    await this.login(who)
+  async ready(who: AccountKey | { no: string }, password?: string): Promise<this> {
+    await this.login(who, password)
     this.engine.start()
     await this.online()
     await this.engine.reconcile()

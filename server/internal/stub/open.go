@@ -36,7 +36,6 @@ const (
 	openBodyMax        = 64 << 10        // JSON 请求体上限
 	openFileMax        = 100 << 20       // 上传文件上限（管理员的单文件上限接口桩不模拟）
 	openIdemTTL        = 24 * time.Hour  // 发消息幂等键的保存时间
-	openRecallWindow   = 2 * time.Minute // 撤回时限：系统设置的默认值
 	openAppRate        = 50              // 每个应用每秒请求数
 	openReceiverRate   = 20              // 同一接收方每分钟收到同一应用的消息条数
 	openTextMax        = 5000
@@ -586,9 +585,9 @@ func (s *Server) openRecall(c *gin.Context) {
 		x.ok(http.StatusOK, protocol.OpenRecallResponse{MessageID: m.ID, RecalledAt: m.Recalled.At})
 		return
 	}
-	if x.now.Sub(m.CreatedAt) > openRecallWindow {
+	if window := s.recallWindow(); x.now.Sub(m.CreatedAt) > window {
 		x.fail(fail(http.StatusForbidden, protocol.CodeRecallExpired,
-			fmt.Sprintf("已超过 %d 分钟，不能撤回", int(openRecallWindow/time.Minute)), nil))
+			fmt.Sprintf("已超过 %d 分钟，不能撤回", int(window/time.Minute)), nil))
 		return
 	}
 	id := m.ID
