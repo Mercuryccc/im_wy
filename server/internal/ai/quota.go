@@ -127,6 +127,9 @@ func (s *Service) record(ctx context.Context, u usage) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	now := s.now()
+	if u.status != usageBlocked { // 当场就失败的也不能是 0：发往公网的耗时为 0 表示还没有结束，见 RecentAICalls
+		u.latency = max(u.latency, time.Millisecond)
+	}
 	var err error
 	if u.id != 0 {
 		err = s.kept(ctx, u, now)

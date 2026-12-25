@@ -724,6 +724,13 @@ func (s *Server) aiUsageRows(q protocol.AIUsageQuery) []protocol.AIUsageRow {
 		}
 		return ref.id()
 	}
+	dept := func(uid int64) *protocol.DeptRef {
+		d := s.deptRef(primaryDept(s.users[uid]))
+		if d.ID == 0 {
+			d.Name = "未分配部门"
+		}
+		return &d
+	}
 	get := func(r aiUsage) *agg {
 		k := keyOf(r.userID, r.feature, r.ref)
 		g := groups[k]
@@ -731,16 +738,20 @@ func (s *Server) aiUsageRows(q protocol.AIUsageQuery) []protocol.AIUsageRow {
 			g = &agg{users: map[int64]bool{}}
 			switch q.GroupBy {
 			case protocol.AIUsageByUser:
-				ur, dr := s.userRef(r.userID), s.deptRef(primaryDept(s.users[r.userID]))
-				g.row.User, g.row.Dept = &ur, &dr
+				ur := s.userRef(r.userID)
+				g.row.User, g.row.Dept = &ur, dept(r.userID)
 			case protocol.AIUsageByDept:
-				dr := s.deptRef(primaryDept(s.users[r.userID]))
-				g.row.Dept = &dr
+				g.row.Dept = dept(r.userID)
 			case protocol.AIUsageByFeature:
 				g.row.Feature = r.feature
 			default:
-				m := protocol.AIModelRef{ProviderID: r.ref.pid, Model: r.ref.model, ProviderName: r.pname,
+				m := protocol.AIModelRef{ProviderID: r.ref.pid, Model: r.ref.model,
 					ProviderKind: r.pkind, ModelID: r.ref.id()}
+				if p := st.provider(r.ref.pid); p != nil {
+					m.ProviderName = p.name
+				} else {
+					m.ProviderName = fmt.Sprintf("已删除的提供方（%d）", r.ref.pid)
+				}
 				g.row.Model = &m
 			}
 			groups[k] = g
@@ -830,30 +841,56 @@ func (s *Server) aiHandleUsageExport(c *gin.Context) {
 		reply(c, 0, nil, e)
 		return
 	}
-	head := map[string]string{protocol.AIUsageByUser: "人员", protocol.AIUsageByDept: "部门",
-		protocol.AIUsageByFeature: "能力", protocol.AIUsageByModel: "模型"}[q.GroupBy]
-	rows := [][]any{{head, "部门", "请求次数", "输入 token", "输出 token", "token 合计", "人数", "公网请求", "触达上限人次"}}
+	// 列和真服务的 ExportUsage 一样
+	name, head := "模型", []any{"提供方", "类型", "模型"}
+	switch q.GroupBy {
+	case protocol.AIUsageByUser:
+		name, head = "人员", []any{"姓名", "工号", "部门"}
+	case protocol.AIUsageByDept:
+		name, head = "部门", []any{"部门"}
+	case protocol.AIUsageByFeature:
+		name, head = "能力", []any{"能力"}
+	}
+	head = append(head, "请求次数", "输入 token", "输出 token", "token 合计", "发往公网的请求")
+	if q.GroupBy != protocol.AIUsageByUser {
+		head = append(head, "使用人数")
+	}
+	byPerson := q.GroupBy == protocol.AIUsageByUser || q.GroupBy == protocol.AIUsageByDept
+	if byPerson {
+		head = append(head, "触达上限人次")
+	}
+	rows := [][]any{head}
 	for _, r := range s.aiUsageRows(q) {
-		name, dept := "", ""
+		var line []any
 		switch {
 		case r.User != nil:
-			name, dept = r.User.DisplayName, r.Dept.Name
+			line = []any{r.User.DisplayName, s.users[r.User.ID].username, r.Dept.Name}
 		case r.Dept != nil:
-			name = r.Dept.Name
+			line = []any{r.Dept.Name}
 		case r.Model != nil:
-			name = r.Model.ProviderName + " · " + r.Model.Model
+			kind := "内网"
+			if r.Model.ProviderKind == protocol.AIProviderPublic {
+				kind = "公网"
+			}
+			line = []any{r.Model.ProviderName, kind, r.Model.Model}
 		default:
-			name = aiFeatureNames[r.Feature]
+			line = []any{aiFeatureNames[r.Feature]}
 		}
-		rows = append(rows, []any{name, dept, r.Requests, r.TokensIn, r.TokensOut, r.Tokens, int64(r.Users),
-			r.PublicRequests, int64(r.QuotaHits)})
+		line = append(line, r.Requests, r.TokensIn, r.TokensOut, r.Tokens, r.PublicRequests)
+		if q.GroupBy != protocol.AIUsageByUser {
+			line = append(line, int64(r.Users))
+		}
+		if byPerson {
+			line = append(line, int64(r.QuotaHits))
+		}
+		rows = append(rows, line)
 	}
 	data, err := aiXLSX(rows)
 	if err != nil {
 		reply(c, 0, nil, fail(http.StatusInternalServerError, protocol.CodeInternal, "导出失败", nil))
 		return
 	}
-	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="ai-usage-%s-%s.xlsx"`, q.From, q.To))
+	c.Header("Content-Disposition", fileDisposition(fmt.Sprintf("AI用量-按%s-%s-%s.xlsx", name, q.From, q.To)))
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data)
 }
 

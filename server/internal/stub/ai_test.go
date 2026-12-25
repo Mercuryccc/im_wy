@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"im/server/internal/protocol"
+	"im/server/internal/xlsx"
 )
 
 // aiServer 起一个接口桩：ai.delta 不等间隔，知识库重试和重建 10 毫秒后完成。
@@ -1189,7 +1191,7 @@ func TestAIAdminSettingsAndWords(t *testing.T) {
 }
 
 func TestAIAdminUsage(t *testing.T) {
-	_, srv := aiServer(t)
+	s, srv := aiServer(t)
 	tok := login(t, srv, "IT0021", protocol.PlatformWindows).AccessToken
 	now := time.Now().In(aiCST)
 	from, to := now.AddDate(0, 0, -29).Format(time.DateOnly), now.Format(time.DateOnly)
@@ -1227,16 +1229,34 @@ func TestAIAdminUsage(t *testing.T) {
 		t.Fatalf("daily = %+v", daily)
 	}
 
-	r := get("/api/v1/admin/ai/usage/export?group_by=feature&" + rng)
-	if r.status != http.StatusOK || !strings.HasPrefix(string(r.body), "PK") {
-		t.Fatalf("export = %d", r.status)
-	}
-	zr, err := aiUnzip(r.body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sheet := zr["xl/worksheets/sheet1.xml"]; !strings.Contains(sheet, "对话助手") || !strings.Contains(sheet, "<v>") {
-		t.Fatalf("sheet = %s", sheet)
+	// 导出的文件名和列同真服务（ai.ExportUsage）。王强没有部门，用过的提供方删掉了一家。
+	s.mu.Lock()
+	s.users[9].depts = nil
+	st := aiSt(s)
+	st.usage = append(st.usage, aiUsage{date: to, userID: 9, feature: protocol.AIFeatureKB, ref: aiRef{98, "old"}, pkind: protocol.AIProviderPublic, in: 99_000_000, out: 1})
+	s.mu.Unlock()
+	for by, want := range map[string]string{
+		"user":    "人员 姓名|工号|部门|请求次数|输入 token|输出 token|token 合计|发往公网的请求|触达上限人次 王强|IT0021|未分配部门|",
+		"dept":    "部门 部门|请求次数|输入 token|输出 token|token 合计|发往公网的请求|使用人数|触达上限人次 未分配部门|",
+		"feature": "能力 能力|请求次数|输入 token|输出 token|token 合计|发往公网的请求|使用人数 知识库问答|",
+		"model":   "模型 提供方|类型|模型|请求次数|输入 token|输出 token|token 合计|发往公网的请求|使用人数 已删除的提供方（98）|公网|old|1|99000000|1|99000001|1|1",
+	} {
+		r := fileRaw(t, srv, http.MethodGet, "/api/v1/admin/ai/usage/export?group_by="+by+"&"+rng, tok, nil, nil)
+		b, err := xlsx.Open(r.body)
+		if err != nil {
+			t.Fatal(r.status, err)
+		}
+		rows, err := b.Rows("AI 用量", 100)
+		if err != nil || len(rows) < 2 {
+			t.Fatal(rows, err)
+		}
+		name, _, _ := strings.Cut(want, " ")
+		if got := name + " " + strings.Join(rows[0].Cells, "|") + " " + strings.Join(rows[1].Cells, "|"); !strings.HasPrefix(got, want) || len(rows[0].Cells) != len(rows[1].Cells) {
+			t.Errorf("%s = %s\n应为 %s", by, got, want)
+		}
+		if got := r.header.Get("Content-Disposition"); !strings.HasSuffix(got, url.PathEscape("AI用量-按"+name+"-"+from+"-"+to+".xlsx")) {
+			t.Errorf("%s 的文件名 = %s", by, got)
+		}
 	}
 }
 

@@ -40,8 +40,12 @@ func (s *Service) aiChecks(ctx context.Context, r *round, now time.Time) {
 	r.checks = append(r.checks, check{kind: protocol.MonitorAlertAIQueueBacklog, tone: toneOf(w.QueueLen > aiQueueMax, false), fire: aiQueueChecks, clear: 2,
 		title: fmt.Sprintf("AI 有 %d 人在排队", w.QueueLen), detail: "已经持续 5 分钟以上；请查看模型服务是不是变慢了，或者在“AI 模型与路由”调大并发上限、增加备选模型"})
 	for _, f := range w.Features {
+		if f.Unknown { // 刚启动或改了提供方，成功一次才算恢复
+			r.skip[alertKey{protocol.MonitorAlertAIProvidersDown, f.Feature}] = true
+			continue
+		}
 		r.checks = append(r.checks, check{kind: protocol.MonitorAlertAIProvidersDown, subject: f.Feature, tone: toneOf(false, f.Down),
-			title: "AI 的“" + f.Label + "”用不了", detail: "首选和备选模型都不可用，聊天不受影响；请在“AI 模型与路由”查看提供方的状态并测试连接，连接成功后自动恢复"})
+			title: "AI 的“" + f.Label + "”用不了", detail: "首选和备选模型都不可用，或者只有开放了公网的部门还能用；聊天不受影响。请在“AI 模型与路由”查看提供方是不是停用了，并测试连接，连接成功后自动恢复"})
 	}
 	if s.Index != nil && !w.Oldest.IsZero() {
 		wait := now.Sub(w.Oldest)

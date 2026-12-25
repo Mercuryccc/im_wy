@@ -102,6 +102,20 @@ func (c *catalog) publicOpen(uid int64, r route) bool {
 	return r.scope == protocol.AIPublicScopeAll || slices.ContainsFunc(c.snap.DeptsOf(uid), func(id int64) bool { return slices.Contains(r.depts, id) })
 }
 
+// opened 报告公网模型在一项能力下有没有对谁开放，和是不是对全单位开放：选了根部门也算全单位。
+func (c *catalog) opened(r route) (some, all bool) {
+	if !c.public || !r.allowPublic || r.scope == protocol.AIPublicScopeAll {
+		some = c.public && r.allowPublic
+		return some, some
+	}
+	for _, id := range r.depts {
+		if d, ok := c.snap.Dept(id); ok && c.snap.Live(id) {
+			some, all = true, all || d.ParentID == 0
+		}
+	}
+	return some, all
+}
+
 // kbInside 报告 uid 的对话是不是可能用公网模型，而知识库没有对他开放公网：这时对话里不能带知识库的问答。
 func (c *catalog) kbInside(uid int64, modelID string) bool {
 	r := c.routes[protocol.AIFeatureChat]

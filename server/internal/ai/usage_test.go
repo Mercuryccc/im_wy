@@ -28,6 +28,7 @@ func (e *env) used(t *testing.T, at string, uid int64, feature string, provider 
 func TestUsage(t *testing.T) {
 	e := newEnv(t) // 现在是 1 月 11 日 9:20
 	const out = int64(77)
+	const gone = "已删除的提供方（99）"
 	e.exec(t, "INSERT INTO users (id, username, display_name, password_hash, source, status, created_at, updated_at) VALUES (?, 'IT0077', '赵一', '', 'manual', 'disabled', ?, ?)", out, t0, t0)
 	pub, in := e.provider(t, "Vendor", "public", "chat"), e.provider(t, "Platform", "intranet", "big")
 	e.used(t, "01-07 23:59:59.999", li, "chat", in, "big", 1000, "ok") // 不在范围里
@@ -35,6 +36,7 @@ func TestUsage(t *testing.T) {
 	e.used(t, "01-08 12:00:00.000", li, "kb", pub, "chat", 20, "error")
 	e.used(t, "01-10 23:59:59.999", wang, "chat", in, "big", 30, "stopped")
 	e.used(t, "01-11 09:20:00.000", out, "summary", 99, "old", 5, "ok") // 提供方已经删了
+	e.used(t, "01-11 09:20:00.000", out, "summary", 99, "Old", 4, "ok") // 模型名分大小写
 	e.used(t, "01-08 08:00:00.000", li, "test", in, "big", 500, "ok")
 	e.used(t, "01-08 08:00:00.000", boss, "chat", 0, "", 0, "blocked")
 	for _, at := range []string{"01-08 13:00:00.000", "01-08 23:59:59.000", "01-09 00:00:00.000"} { // 第一天记了两行
@@ -59,15 +61,15 @@ func TestUsage(t *testing.T) {
 		}
 	}
 	model := func(id int64, name, provider, kind string) string {
-		return strings.ReplaceAll(fmt.Sprintf(`[{"provider_id":%d,"model":%q,"provider_name":%q,"provider_kind":%q,"model_id":"%d:%s"}]`, id, name, provider, kind, id, name), `"provider_name":"",`, "")
+		return fmt.Sprintf(`[{"provider_id":%d,"model":%q,"provider_name":%q,"provider_kind":%q,"model_id":"%d:%s"}]`, id, name, provider, kind, id, name)
 	}
 	for q, want := range map[string][]string{
 		"group_by=user&limit=2": {`[{"id":21,"display_name":"李想"},{"id":32,"name":"开发组"}] 2次 30+2=32 0人 公网1 上限2`, `[{"id":35,"display_name":"王强"},{"id":4,"name":"综合办公室"}] 1次 30+1=31 0人 公网0 上限0`, "|",
-			`[{"id":77,"display_name":"赵一"},{"id":0,"name":"未分配部门"}] 1次 5+1=6 0人 公网0 上限0`},
-		"group_by=dept":    {`[{"id":32,"name":"开发组"}] 2次 30+2=32 1人 公网1 上限2`, `[{"id":4,"name":"综合办公室"}] 1次 30+1=31 1人 公网0 上限0`, `[{"id":0,"name":"未分配部门"}] 1次 5+1=6 1人 公网0 上限0`},
-		"group_by=feature": {`["chat"] 2次 40+2=42 2人 公网0 上限0`, `["kb"] 1次 20+1=21 1人 公网1 上限0`, `["summary"] 1次 5+1=6 1人 公网0 上限0`},
+			`[{"id":77,"display_name":"赵一"},{"id":0,"name":"未分配部门"}] 2次 9+2=11 0人 公网0 上限0`},
+		"group_by=dept":    {`[{"id":32,"name":"开发组"}] 2次 30+2=32 1人 公网1 上限2`, `[{"id":4,"name":"综合办公室"}] 1次 30+1=31 1人 公网0 上限0`, `[{"id":0,"name":"未分配部门"}] 2次 9+2=11 1人 公网0 上限0`},
+		"group_by=feature": {`["chat"] 2次 40+2=42 2人 公网0 上限0`, `["kb"] 1次 20+1=21 1人 公网1 上限0`, `["summary"] 2次 9+2=11 1人 公网0 上限0`},
 		"group_by=model&limit=3": {model(in, "big", "Platform", "intranet") + " 2次 40+2=42 2人 公网0 上限0", model(pub, "chat", "Vendor", "public") + " 1次 20+1=21 1人 公网1 上限0",
-			model(99, "old", "", "intranet") + " 1次 5+1=6 1人 公网0 上限0"},
+			model(99, "old", gone, "intranet") + " 1次 5+1=6 1人 公网0 上限0", "|", model(99, "Old", gone, "intranet") + " 1次 4+1=5 1人 公网0 上限0"},
 	} {
 		if got := list(q); !slices.Equal(got, want) {
 			t.Errorf("%s =\n%s\n应为\n%s", q, strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -77,13 +79,13 @@ func TestUsage(t *testing.T) {
 	e.now = t0.Add(500 * time.Millisecond)
 	var v protocol.AIUsageOverview
 	e.api(t, "GET", "/usage/overview?from=2027-01-08&to=2027-01-31", "", 200, &v)
-	want := protocol.AIUsageOverview{From: "2027-01-08", To: "2027-01-31", Tokens: 69, Requests: 4, UsersUsed: 3, UsersTotal: 3, PublicRequests: 1, QuotaHits: 2, DailyTokenLimit: 200000, TodayRequests: 1, AsOf: e.now}
+	want := protocol.AIUsageOverview{From: "2027-01-08", To: "2027-01-31", Tokens: 74, Requests: 5, UsersUsed: 3, UsersTotal: 3, PublicRequests: 1, QuotaHits: 2, DailyTokenLimit: 200000, TodayRequests: 2, AsOf: e.now}
 	if v != want {
 		t.Errorf("总数 = %+v", v)
 	}
 	var d protocol.AIUsageDailyResponse
 	e.api(t, "GET", "/usage/daily?from=2027-01-07&to=2027-01-12", "", 200, &d)
-	if got, want := fmt.Sprint(d.Items), "[{2027-01-07 1 1001} {2027-01-08 2 32} {2027-01-09 0 0} {2027-01-10 1 31} {2027-01-11 1 6} {2027-01-12 0 0}]"; got != want {
+	if got, want := fmt.Sprint(d.Items), "[{2027-01-07 1 1001} {2027-01-08 2 32} {2027-01-09 0 0} {2027-01-10 1 31} {2027-01-11 2 11} {2027-01-12 0 0}]"; got != want {
 		t.Errorf("每天 = %s", got)
 	}
 }

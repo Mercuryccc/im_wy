@@ -21,10 +21,11 @@ type pool struct {
 // lane 是一个提供方的情况。
 type lane struct {
 	health
-	fails int // 连续失败的次数
-	busy  int // 进行中的请求
-	limit int // 并发上限
-	queue []waiter
+	fails  int  // 连续失败的次数
+	worked bool // 启动或改了提供方以后成功过
+	busy   int  // 进行中的请求
+	limit  int  // 并发上限
+	queue  []waiter
 }
 
 // health 是一个提供方最近好不好用。
@@ -61,7 +62,7 @@ func (p *pool) report(id int64, err error) {
 	var e *callError
 	switch {
 	case err == nil:
-		l.fails, l.downUntil = 0, time.Time{}
+		l.fails, l.downUntil, l.worked = 0, time.Time{}, true
 	case errors.As(err, &e) && e.fault:
 		l.lastErr, l.lastErrAt = e.reason, p.now()
 		if l.fails++; l.fails >= downAfter {

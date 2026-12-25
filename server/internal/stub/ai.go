@@ -204,7 +204,6 @@ type aiUsage struct {
 	userID  int64
 	feature string
 	ref     aiRef
-	pname   string
 	pkind   string
 	in, out int64
 }
@@ -272,7 +271,7 @@ func (st *aiState) seedUsage(now time.Time) {
 	add := func(date string, uid int64, feature string, model string, in, out int64) {
 		p := st.provider(1)
 		st.usage = append(st.usage, aiUsage{date: date, userID: uid, feature: feature, ref: aiRef{1, model},
-			pname: p.name, pkind: p.kind, in: in, out: out})
+			pkind: p.kind, in: in, out: out})
 	}
 	users := []int64{9, 21, 12, 17, 19, 41, 51}
 	for k := 29; k >= 1; k-- {
