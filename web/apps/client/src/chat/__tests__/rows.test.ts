@@ -63,6 +63,11 @@ describe('引用', () => {
     expect(last([quoting({ msg_id: 'm1' })])?.text).not.toBe('该消息已撤回')
   })
 
+  it('原消息过了保留期：不说成撤回，本机还留着原消息也一样', () => {
+    const reply = quoting({ msg_id: 'm1', seq: 1, sender_kind: 'user', sender_id: 21, kind: 'text', expired: true })
+    for (const list of [[reply], [msg('m1', 1, MINUTE), reply]]) expect(last(list)).toEqual({ who: '李娜', text: '原消息已过保留期', seq: 1, msgId: 'm1' })
+  })
+
   it('还没发出去：人名看本机的原消息，自己的写“我”', () => {
     const who = (over: Partial<StoredMessage>) => last([msg('m1', 1, MINUTE, over), quoting({ msg_id: 'm1' })])
     expect(who({})).toMatchObject({ who: '李娜', text: '你好' })
