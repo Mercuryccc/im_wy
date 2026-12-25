@@ -223,9 +223,9 @@ func (c *catalog) wordsKey() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(c.words, "\n"))))
 }
 
-// taint 是 AI 写的一段内容是按什么写的，它自己不一定还有那个词。引用的片段里后来加进词表的也算。a 可以为空。
-func (c *catalog) taint(a *protocol.AIMessageMeta) taint {
-	return taint{kb: fromKB(a), hit: a != nil && (a.Sensitive || a.Model.SensitiveRerouted ||
+// taint 是 AI 写的一段内容是按什么写的，它自己不一定还有那个词。它自己有的、引用的片段里后来加进词表的也算。a 为空是人写的，不看。
+func (c *catalog) taint(a *protocol.AIMessageMeta, text string) taint {
+	return taint{kb: fromKB(a), hit: a != nil && (a.Sensitive || a.Model.SensitiveRerouted || c.hit(text) ||
 		slices.ContainsFunc(a.Sources, func(x protocol.AISource) bool { return c.hit(x.FileName + "\n" + x.Snippet) }))}
 }
 

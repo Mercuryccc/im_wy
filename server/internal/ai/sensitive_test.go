@@ -269,8 +269,14 @@ func (e *groupEnv) written(t *testing.T, text string, meta *protocol.AIMessageMe
 
 // 群里引用了有标记的，它已经不在最近 20 条里：同样只给内网模型，没有内网模型时不带引用。
 func TestMarkedQuote(t *testing.T) {
+	t.Run("有标记", func(t *testing.T) { markedQuote(t, "三百万", true) })
+	t.Run("正文里有词", func(t *testing.T) { markedQuote(t, "代号，三百万", false) })
+}
+
+func markedQuote(t *testing.T, text string, marked bool) {
+	t.Helper()
 	e, outside, inside, _ := newSensitiveEnv(t)
-	id := e.written(t, "三百万", &protocol.AIMessageMeta{Feature: "chat", Sensitive: true})
+	id := e.written(t, text, &protocol.AIMessageMeta{Feature: "chat", Sensitive: marked})
 	for range groupLines {
 		e.add(t, "user", li, "text", "几点开会", "")
 	}
@@ -402,6 +408,7 @@ func TestMarkedDropped(t *testing.T) {
 	e.add(t, "user", li, "text", "也是", "")
 	e.add(t, "user", li, "text", "几点开会", "")
 	e.written(t, "三百万", &protocol.AIMessageMeta{Feature: "chat", Sensitive: true})
+	e.written(t, "起一个代号，三百万", &protocol.AIMessageMeta{Feature: "chat"}) // 自己写出来的，没有标记
 	e.written(t, "内部办法", &protocol.AIMessageMeta{Feature: "kb"})
 	e.written(t, "办法的表格", &protocol.AIMessageMeta{Feature: "chat", FromKB: true})
 	if got, _ := e.asks(t, outside, inside); got != "内1外0 内1外0 内1外0 " {
@@ -439,6 +446,8 @@ func TestMarkedDropped(t *testing.T) {
 	check("内网的停用了", "内0外1 内0外1 内0外1 ")
 	chat(">几点开会<答3:九点>换算成美元", 0, "报价多少", "密1:三百万", "几点开会", "答3:九点", "引2:", "答5:三百万")
 	chat(">换算成美元", 2, "报价多少", "密1:三百万")
+	chat(">几点开会<答3:九点>换算成美元", 0, "怎么管理项目", "答1:起一个代号", "几点开会", "答3:九点")
+	chat(">换算成美元", 2, "怎么管理项目", "答1:起一个代号")
 	chat("", 0, "问代号", "答1:三百万")
 	e.setRoute(t, "kb", ref{e.first, "big"}.id(), "", `,"public_scope":"all"`) // 知识库开放了：只去掉有敏感标记的
 	chat(">年假几天<库1:五天>换算成美元", 0, "年假几天", "库1:五天", "报价多少", "密3:三百万")

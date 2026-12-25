@@ -322,6 +322,62 @@ func TestSummarizeMany(t *testing.T) {
 	}
 }
 
+// 前面的消息短、后面的长，写了几段才又拆：前面写好的几段合并时也不丢要点。模型写多了、只收得下很少的，也做得完。
+func TestSummarizeUneven(t *testing.T) {
+	words := regexp.MustCompile(`不超过 (\d+) 字`)
+	for _, x := range []struct {
+		name               string
+		first, second      int // 前一半、后一半的消息每条几个字
+		limit, times       int // 模型一次最多收多少字，写要求的几倍
+		parts, least, most int // 分几段；合并时带多少字
+		whole              bool
+	}{
+		{"前短后长", 16, 31, 8600, 1, 12, 5900, 6800, true},
+		{"模型写多了", 16, 16, 8600, 4, 8, 2200, 2700, false},
+		{"合并的放不下", 1, 6, 4900, 1, 12, 3200, 3800, false},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			e := newSummaryEnv(t)
+			e.bulk(t, 2000, func(i int) string {
+				return strings.Repeat("字", map[bool]int{true: x.first, false: x.second}[i <= 1000])
+			})
+			var model *fakeModel
+			parts, joined := 0, ""
+			model = newModel(t, func(w http.ResponseWriter, r *http.Request) {
+				m := (<-model.got).Messages
+				if len([]rune(m[1].Content)) > x.limit {
+					status4(http.StatusBadRequest, "")(w, r)
+					return
+				}
+				ask := words.FindStringSubmatch(m[0].Content)
+				if ask == nil {
+					joined = m[1].Content
+					says("好")(w, r)
+					return
+				}
+				parts++
+				n, _ := strconv.Atoi(ask[1])
+				last := fmt.Sprintf("\n要点%d。", parts)
+				says(strings.Repeat(strings.Repeat("长", 39)+"\n", n*x.times/40-1)+last)(w, r)
+			})
+			e.at(t, e.first, model, "")
+			e.summarize(t, boss, "unread", 200)
+			if got := e.frames.until(t, " unread "); !strings.HasSuffix(got, " 2000 false") || !strings.Contains(got, " done ") || parts != x.parts {
+				t.Fatalf("分了 %d 段，%q", parts, got)
+			}
+			e.idle(t)
+			if n := len([]rune(joined)); n < x.least || n > x.most {
+				t.Errorf("合并时带了 %d 字", n)
+			}
+			for i := range parts {
+				if x.whole && !strings.Contains(joined, fmt.Sprintf("\n要点%d。", i+1)) {
+					t.Errorf("第 %d 段的最后一个要点没有了", i+1)
+				}
+			}
+		})
+	}
+}
+
 // 首选只是一时出错，后面几段仍先用它，不全部发给公网备选。
 func TestSummarizeBlip(t *testing.T) {
 	e := newSummaryEnv(t)

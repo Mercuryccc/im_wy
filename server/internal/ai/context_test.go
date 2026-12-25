@@ -455,17 +455,19 @@ func TestKBNotPublic(t *testing.T) {
 	}
 }
 
-// 对话的摘要有两份：平常的一份，跳过了知识库问答的另存一份。
-func TestSummaryCopies(t *testing.T) {
+// newCopiesEnv 里 AI 对话首选公网、备选内网，知识库没有开放公网。more 再写 n 轮，第一轮的回答是 answer；
+// ask 问一句，核对两边各发了几次，返回平常的那份摘要。
+func newCopiesEnv(t *testing.T) (e *env, conv int64, inside, outside *fakeModel, more func(int, string) []im.MsgID, ask func(string, bool, string) string) {
+	t.Helper()
 	e, conv, first, _ := newTaskEnv(t)
 	e.tenRounds(t)
-	inside, outside := newModel(t, says("概要")), newModel(t, says("概要"))
+	inside, outside = newModel(t, says("内概要")), newModel(t, says("外概要"))
 	pub := e.vendor(t, outside)
 	e.at(t, first, inside, "")
 	private := ref{first, "big"}.id()
 	e.setRoute(t, "chat", ref{pub, "chat"}.id(), private, `,"public_scope":"all"`)
 	e.setRoute(t, "kb", private, "", `,"allow_public":false`)
-	more := func(n int, answer string) { // 再写 n 轮，第一轮的回答是 answer
+	more = func(n int, answer string) []im.MsgID {
 		t.Helper()
 		var seq int
 		if err := e.conn.QueryRow("SELECT max_seq FROM conversations WHERE id = ?", conv).Scan(&seq); err != nil {
@@ -476,9 +478,9 @@ func TestSummaryCopies(t *testing.T) {
 			list = append(list, "问", fmt.Sprintf("%s%d:", answer, seq+1))
 			seq, answer = seq+2, "答"
 		}
-		e.rows(t, conv, list...)
+		return e.rows(t, conv, list...)
 	}
-	ask := func(what string, public bool, want string) (main string) {
+	ask = func(what string, public bool, want string) string {
 		t.Helper()
 		e.setPublic(t, public)
 		in, out := len(inside.got), len(outside.got)
@@ -492,6 +494,12 @@ func TestSummaryCopies(t *testing.T) {
 		}
 		return e.kv.text[summaryKey(conv, false)]
 	}
+	return e, conv, inside, outside, more, ask
+}
+
+// 对话的摘要有两份：平常的一份，跳过了知识库问答的另存一份。
+func TestSummaryCopies(t *testing.T) {
+	_, _, _, _, more, ask := newCopiesEnv(t)
 	more(16, "答")
 	main := ask("先摘要再回答", false, "内2外0")
 	ask("平常的那份里没有知识库，照用", true, "内0外1")
@@ -510,6 +518,88 @@ func TestSummaryCopies(t *testing.T) {
 	more(8, "答")
 	if got := ask("再往下并", false, "内2外0"); !strings.Contains(got, `"kb":true`) {
 		t.Errorf("再往下并以后 = %s", got)
+	}
+}
+
+// 用公网模型聊了很久再换回内网：平常的那份没有或者太旧，更早的内容从另存的那份接上。
+func TestSummaryJoin(t *testing.T) {
+	last := func(m *fakeModel, n int) (got string) { // 最近 n 次收到的
+		for len(m.got) > n {
+			<-m.got
+		}
+		for len(m.got) > 0 {
+			got += sent(t, m)
+		}
+		return got
+	}
+	t.Run("跳过的知识库问答还读得到", func(t *testing.T) {
+		_, _, inside, outside, more, ask := newCopiesEnv(t)
+		more(60, "库")
+		ask("公网", true, "内0外2")
+		more(20, "答")
+		more(50, "库") // 163 是知识库的问答
+		ask("接着聊", true, "内0外2")
+		main := ask("换回内网", false, "内2外0") // 只多了一轮，为了知识库的这一轮也要摘要
+		if got := last(inside, 2); !strings.HasPrefix(got, "><对话>/更早的摘要：外概要//用户：问/AI：库163:/</对话>>") || !strings.Contains(got, "只供参考）/内概要/") || strings.Count(got, "答") != 10 {
+			t.Errorf("换回内网 = %q", got)
+		}
+		if !strings.Contains(main, `"kb":true`) {
+			t.Errorf("平常的那份 = %s", main)
+		}
+		if got := ask("平常的那份接上了，照用", false, "内1外0"); got != main {
+			t.Errorf("又改了平常的那份：%s", got)
+		}
+		ask("再用公网", true, "内0外1")
+		if got := last(outside, 1); !strings.Contains(got, "只供参考）/外概要/") || strings.Contains(got, "库") {
+			t.Errorf("再用公网 = %q", got)
+		}
+	})
+	t.Run("没有要补的", func(t *testing.T) {
+		_, _, inside, _, more, ask := newCopiesEnv(t)
+		more(60, "库")
+		ask("公网", true, "内0外2")
+		more(110, "答")
+		ask("接着聊", true, "内0外2")
+		if main := ask("换回内网", false, "内1外0"); main != "" || !strings.Contains(last(inside, 1), "只供参考）/外概要/") {
+			t.Errorf("没有用另存的，平常的那份 = %q", main)
+		}
+		more(5, "答")
+		if main := ask("攒够了", false, "内2外0"); !strings.Contains(last(inside, 2), "更早的摘要：外概要//") || !strings.Contains(main, `"first":3,`) {
+			t.Errorf("没有接着另存的，平常的那份 = %q", main)
+		}
+	})
+	t.Run("平常的那份停在前面", func(t *testing.T) {
+		_, _, inside, _, more, ask := newCopiesEnv(t)
+		more(16, "答")
+		ask("内网", false, "内2外0")
+		more(90, "答")
+		more(20, "库")
+		ask("公网", true, "内0外2")
+		if main := ask("换回内网", false, "内2外0"); !strings.Contains(last(inside, 2), "更早的摘要：内概要//外概要//用户：问/AI：库") || !strings.Contains(main, `"first":1,`) {
+			t.Errorf("没有接上，平常的那份 = %q", main)
+		}
+	})
+}
+
+// 重新生成较早的提问，不改另存的那份摘要。
+func TestRegenerateCopies(t *testing.T) {
+	for name, before := range map[string]int{"平常的那份没有": 0, "平常的那份停在前面": 16} {
+		t.Run(name, func(t *testing.T) {
+			e, conv, _, _, more, ask := newCopiesEnv(t)
+			if before > 0 {
+				more(before, "答")
+				ask("内网", false, "内2外0")
+			}
+			ids := more(60, "库")
+			main := ask("公网", true, "内0外2")
+			saved := e.kv.text[summaryKey(conv, true)]
+			e.call(t, li, "POST", "/api/v1/ai/chat/regenerate", fmt.Sprintf(`{"msg_id":%q}`, ids[73]), 200, nil)
+			e.frames.until(t, "消息")
+			e.idle(t)
+			if got := e.kv.text[summaryKey(conv, true)]; saved == "" || got != saved || e.kv.text[summaryKey(conv, false)] != main || (main == "") != (before == 0) {
+				t.Errorf("另存的从 %s 变成 %s，平常的 %q", saved, got, main)
+			}
+		})
 	}
 }
 

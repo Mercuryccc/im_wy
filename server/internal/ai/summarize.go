@@ -85,9 +85,10 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 	bySent(lines) // 先排好再分段：合并时后面几段的以后面的为准
 	todo := cut([][]im.Line{lines}, (len(lines)+partLines-1)/partLines)
 	most, texts := recentMax, []string{}
+	asked, took := 0, 0 // 写好的各段要求写的字数，写多了的不算；模型接受过的最长的一段
 	call.trail = &trail{}
 	for len(todo) > 0 {
-		own, count, mine := sp, 0, map[int64]bool{} // 这一段的序号不一定连着
+		own, count, size, mine := sp, 0, 0, map[int64]bool{} // 这一段的序号不一定连着
 		own.From, own.Before = math.MaxInt64, 0
 		for _, l := range todo[0] {
 			mine[l.Seq], own.From, own.Before = true, min(own.From, l.Seq-1), max(own.Before, l.Seq+1)
@@ -105,9 +106,10 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 			if p.short && len(now) > 1 && most > recentMax/4 {
 				return nil, errHalve
 			}
-			count = len(now) // 换模型时会再来一次
 			bySent(now)
-			return []Message{{"system", fmt.Sprintf(sumSystem, words)}, {"user", "<聊天记录>\n" + fit(now, s.now(), most) + "</聊天记录>"}}, nil
+			text := fit(now, s.now(), most)
+			count, size = len(now), utf8.RuneCountInString(text) // 换模型时会再来一次
+			return []Message{{"system", fmt.Sprintf(sumSystem, words)}, {"user", "<聊天记录>\n" + text + "</聊天记录>"}}, nil
 		}
 		text, single := "", len(todo) == 1 && len(texts) == 0 // 只有一段，直接给人看
 		if single {
@@ -130,7 +132,7 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 			return err
 		default:
 			t.sum.MsgCount += count
-			texts = append(texts, text)
+			texts, asked, took = append(texts, text), asked+min(words, utf8.RuneCountInString(text)), max(took, size)
 		}
 		todo = todo[1:]
 		if single {
@@ -142,8 +144,10 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 	}
 	call.Limit, call.half = max(s.longest-call.trail.spent, 1), true
 	call.Prompt = func(_ context.Context, p *pick) ([]Message, error) {
-		total, sizes := most, make([]int, len(texts))
-		if p.short {
+		total, sizes := max(most, asked), make([]int, len(texts)) // 写了几段才又拆的，前面几段写得长一些，也要放得下
+		if p.short && asked > most {
+			total = min(most, took*3/4)
+		} else if p.short {
 			total /= 4
 		}
 		for i, text := range texts {

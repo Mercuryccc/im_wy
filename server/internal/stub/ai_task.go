@@ -428,6 +428,11 @@ func aiSentAt(m protocol.Message) time.Time {
 	return m.CreatedAt
 }
 
+// aiBySent 按发出的先后排。
+func aiBySent(msgs []protocol.Message) {
+	slices.SortStableFunc(msgs, func(a, b protocol.Message) int { return aiSentAt(a).Compare(aiSentAt(b)) })
+}
+
 // aiContext 把消息拼成带发送人和时间的上下文（只用来计 token 和判断敏感词）。
 func (s *Server) aiContext(msgs []protocol.Message) string {
 	var b strings.Builder
@@ -538,6 +543,7 @@ func aiMentionAppsErr(cv *conv, apps []int64) string {
 func (s *Server) aiAskInGroup(u *user, cv *conv, q protocol.Message, question string) {
 	mem := cv.members[u.id]
 	ctx := aiVisible(cv, mem, 0, q.Seq)
+	aiBySent(ctx)
 	if len(ctx) > aiGroupContext {
 		ctx = ctx[len(ctx)-aiGroupContext:]
 	}

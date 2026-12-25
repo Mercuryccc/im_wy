@@ -74,7 +74,9 @@ func (r round) ask() string {
 func (r round) size() int { return utf8.RuneCountInString(r.ask()) + utf8.RuneCountInString(r.answer) }
 
 // taintRound 看这一轮的回答和引用的回答。
-func (c *catalog) taintRound(r round) taint { return c.taint(r.ai).and(c.taint(r.quote.ai)) }
+func (c *catalog) taintRound(r round) taint {
+	return c.taint(r.ai, r.answer).and(c.taint(r.quote.ai, r.quote.text))
+}
 
 // newest 取最近的几轮：最多 n 轮、合计最多 limit 字，至少一轮。
 func newest(list []round, n, limit int) []round {
@@ -99,6 +101,7 @@ type summary struct {
 	Words string    `json:"words"` // 当时的敏感词表
 	later bool      // 存着的摘要到了这个提问以后，这次不能用，也不能盖掉
 	apart bool      // 跳过了知识库的问答，另外存一份：以后只用内网模型时还要带上它们
+	after int64     // 这以后的提问要再看一遍。比 Upto 小时是两份接起来的：中间的只缺知识库的问答
 }
 
 func summaryKey(conv int64, apart bool) string {
@@ -125,16 +128,27 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 	if err != nil {
 		return call, err
 	}
-	sum, err := s.summary(ctx, q, c.wordsKey(), noKB)
-	list, this := rounds(msgs, quoted, sum.Upto), round{quote: quoted[quoteOf(*q)], question: q.ContentText}
+	first := int64(0) // 更早的还有，但是读不到了
+	if len(msgs) == loadMax {
+		first = msgs[0].Seq
+	}
+	sum, err := s.summary(ctx, q, c.wordsKey(), noKB, first)
+	list, this := rounds(msgs, quoted, sum.after), round{quote: quoted[quoteOf(*q)], question: q.ContentText}
+	list = slices.DeleteFunc(list, func(r round) bool { return r.seq <= sum.Upto && !r.kb() })
+	missed := 0 // 前面几轮是摘要里缺的，这次就并进去，以后可能读不到
+	for missed < len(list) && list[missed].seq <= sum.Upto {
+		missed++
+	}
 	skipped := int64(math.MaxInt64) // 最早跳过的一轮
 	if i := slices.IndexFunc(list, round.kb); noKB && i >= 0 {
 		skipped = list[i].seq
 		list = slices.DeleteFunc(list, round.kb)
 	}
 	recent := newest(list, set.ContextRounds+foldRounds-1, recentMax)
-	if len(recent) < len(list) { // 放不下的并进摘要
-		recent = newest(list, set.ContextRounds, recentMax)
+	if len(recent) < len(list) || missed > 0 { // 放不下的并进摘要
+		if len(recent) < len(list) {
+			recent = newest(list, set.ContextRounds, recentMax)
+		}
 		kept, total := recent, 0
 		for _, r := range recent {
 			total += r.size()
@@ -142,10 +156,10 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 		if len(recent) < set.ContextRounds || total > recentMax*3/4 { // 字数满了或快满了就多并几轮，免得以后每次提问都要摘要
 			kept = newest(list, set.ContextRounds, recentMax/2)
 		}
-		if older := list[:len(list)-len(kept)]; err == nil {
+		if older := list[:max(missed, len(list)-len(kept))]; err == nil {
 			sum.apart = sum.apart || skipped < older[len(older)-1].seq
 			if sum, err = t.fold(ctx, c, &call, q.ConvID, sum, older, at); err == nil {
-				recent = kept
+				recent = list[len(older):]
 			}
 		}
 	}
@@ -245,14 +259,22 @@ func (s *Service) quoted(ctx context.Context, conv int64, msgs []im.Message, noK
 }
 
 // summary 取这个对话存着的摘要。noKB 时里面不能有知识库的问答：平常的那份里有，或者跳过了知识库另存的那份更新时，用另存的。
-func (s *Service) summary(ctx context.Context, q *im.Message, words string, noKB bool) (summary, error) {
+// 不是 noKB 时用平常的那份；它太旧，和读得到的最早一条 first 接不上时，把另存的那份接在后面。
+func (s *Service) summary(ctx context.Context, q *im.Message, words string, noKB bool, first int64) (summary, error) {
 	v, err := s.stored(ctx, summaryKey(q.ConvID, false), q, words)
-	if err != nil || !noKB {
+	if err != nil || !noKB && (v.later || first <= v.Upto+2) {
 		return v, err
 	}
 	other, err := s.stored(ctx, summaryKey(q.ConvID, true), q, words)
-	if other.apart = true; v.KB || other.Upto > v.Upto {
+	switch {
+	case noKB && (v.KB || other.Upto > v.Upto):
+		other.apart = true
 		return other, err
+	case noKB: // 另存的到了这个提问以后，也不能盖掉
+		v.later = v.later || other.later
+	case other.Upto > v.Upto:
+		v.Text, v.First, v.Upto = strings.TrimSpace(v.Text+"\n\n"+other.Text), min(cmp.Or(v.First, other.First), other.First), other.Upto
+		v.Hit = v.Hit || other.Hit
 	}
 	return v, err
 }
@@ -273,6 +295,7 @@ func (s *Service) stored(ctx context.Context, key string, q *im.Message, words s
 	if err != nil || !fresh.Bool {
 		return summary{}, err
 	}
+	v.after = v.Upto
 	return v, nil
 }
 
@@ -293,7 +316,7 @@ func (t *task) fold(ctx context.Context, c *catalog, answer *Call, conv int64, o
 	if _, on, err := t.s.KV.Get(ctx, pause); on || err != nil {
 		return old, cmp.Or(err, errFoldPause)
 	}
-	next := summary{First: cmp.Or(old.First, older[0].seq), Upto: older[len(older)-1].seq, At: at, KB: old.KB || slices.ContainsFunc(older, round.kb), Hit: old.Hit, Words: c.wordsKey()}
+	next := summary{First: min(cmp.Or(old.First, older[0].seq), older[0].seq), Upto: max(old.Upto, older[len(older)-1].seq), At: at, KB: old.KB || slices.ContainsFunc(older, round.kb), Hit: old.Hit, Words: c.wordsKey()}
 	next.Hit = next.Hit || slices.ContainsFunc(older, func(r round) bool { // 看截短以前的全文
 		return c.taintRound(r).hit || c.hit(r.ask()) || c.hit(r.answer)
 	})

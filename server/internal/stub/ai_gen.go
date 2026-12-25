@@ -68,7 +68,7 @@ func (s *Server) aiHandleSummary(c *gin.Context) {
 	if truncated {
 		msgs = msgs[len(msgs)-aiSummaryMax:]
 	}
-	slices.SortStableFunc(msgs, func(a, b protocol.Message) int { return aiSentAt(a).Compare(aiSentAt(b)) })
+	aiBySent(msgs)
 	prompt := s.aiContext(msgs)
 	plan, e := s.aiPrepare(u, protocol.AIFeatureSummary, req.ModelID, prompt)
 	if e != nil {
@@ -179,6 +179,7 @@ func (s *Server) aiHandleWriting(c *gin.Context) {
 			reply(c, 0, nil, fail(http.StatusBadRequest, protocol.CodeAINoContent, "会话里还没有可参考的消息", nil))
 			return
 		}
+		aiBySent(msgs)
 		msgs = msgs[max(0, len(msgs)-aiReplyContext):]
 		convID, ctx, last = cv.id, s.aiContext(msgs), aiMsgText(msgs[len(msgs)-1])
 	}

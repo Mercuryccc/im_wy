@@ -508,3 +508,4 @@
 | AI 助手 | http/ai.md、http/monitor.md | 实现用量导出，写明文件名和列。保留期清理时一起删调用记录，`stats` 有了 `ai_usage_deleted`。接口没有变 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 实现模型服务指标和三条 AI 告警；写明首字延迟、失败率按哪些调用算，`ai_providers_down` 到成功一次才算恢复。接口没有变 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md、stub.md | 公网提供方密钥解不开的不算请求次数；模型名分大小写；删掉的提供方写成“已删除的提供方（ID）”；桩的用量导出按真服务出列和文件名。`ai_providers_down`：只对部分部门开放的公网模型不算还能用，关掉公网就恢复，刚启动时保持原样。接口没有变 |
+| AI 助手、管理后台与审计 | http/ai.md、http/monitor.md、stub.md | 接口不变。没有能用的内网模型时，正文里有敏感词的 AI 回答和有标记的一样不带，照常回答；换回内网模型时更早的内容从另存的摘要接上。`ai_providers_down` 的条件写准：没有配内网模型的，公网首选和备选坏了一家不告警，`GET /api/v1/admin/alert-rules` 的 `condition` 跟着改。接口桩的群里提问、回复建议按发出的先后取最近几条 |

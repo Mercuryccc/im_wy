@@ -31,7 +31,7 @@ var Rules = []protocol.MonitorAlertRule{
 	{Kind: protocol.MonitorAlertCPUHigh, Label: "CPU 使用率高", Condition: "主节点 CPU 使用率（host.cpu_percent）超过 85%，持续 5 分钟", Tone: protocol.ToneWarn},
 	{Kind: protocol.MonitorAlertAIQueueBacklog, Label: "AI 排队过长", Condition: "AI 排队超过 20 人（排队的请求数 queue_len），持续 5 分钟", Tone: protocol.ToneWarn},
 	{Kind: protocol.MonitorAlertAIProvidersDown, Label: "AI 模型不可用",
-		Condition: "已配置模型的某项 AI 能力，首选和备选模型都不可用（提问会返回 ai_unavailable，reason 为 provider_down）", Tone: protocol.ToneBad},
+		Condition: "已配置模型的某项 AI 能力，首选和备选模型都不可用，或者内网模型不可用、只有开放了公网的部门还能用（其他人提问会返回 ai_unavailable，reason 为 provider_down）", Tone: protocol.ToneBad},
 	{Kind: protocol.MonitorAlertAIKBBacklog, Label: "知识库索引积压",
 		Condition: "知识库索引积压超过 10 分钟：积压里最早一个文件入队超过 10 分钟（oldest_pending_at）", Tone: protocol.ToneWarn},
 }
