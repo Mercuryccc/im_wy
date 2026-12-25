@@ -314,13 +314,14 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
   return out
 }
 
+/** 没有位置的：轮到了，正在读前面的对话、分段总结。 */
 export function queueText(pos: number | undefined, mine: boolean): string {
-  return !pos ? '排队中…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : `排队中，下一个就${mine ? '是你' : '到'}`
+  return !pos ? '正在准备…' : pos > 1 ? `排队中，前面还有 ${pos - 1} 人` : `排队中，下一个就${mine ? '是你' : '到'}`
 }
 
 /**
  * 把还没写成消息的回答接进来：正在排队、生成的在末尾，没生成成的放在提问下面。
- * 正式消息到了（ID 就是任务的 msgId）就由它代替；一个字没生成就停下的、别人在群里没问成的不显示。
+ * 正式消息到了（ID 就是任务的 msgId）就由它代替；一个字没生成就停下的、别人在群里没问成的、提问撤回了的不显示。
  */
 export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: readonly AiTask[], ctx: RowContext): RowVM[] {
   if (!ctx.ai || !tasks.length) return rows
@@ -330,6 +331,7 @@ export function withAiTasks(rows: RowVM[], messages: StoredMessage[], tasks: rea
   for (const t of tasks) {
     if (t.feature === 'summary' || t.feature === 'writing') continue // 不写入会话，另外显示
     if (written.has(t.id) || (t.msgId && byId.has(t.msgId))) continue
+    if (t.replyTo && byId.get(t.replyTo.msg_id)?.recalled) continue // 断线时撤回的，补齐消息后才知道
     const mine = !ctx.ai.group || t.replyTo?.sender_id === ctx.meId
     const live = t.state === 'error' ? 'failed' : t.state === 'queued' || t.state === 'streaming' ? t.state : 'ended'
     if (live === 'failed' ? !mine : live === 'ended' && !t.text) continue

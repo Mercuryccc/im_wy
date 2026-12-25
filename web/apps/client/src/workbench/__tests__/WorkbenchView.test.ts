@@ -6,8 +6,8 @@ vi.mock('../../ai/chats', () => ({ askFiles: h.askFiles }))
 vi.mock('../../im/notify', () => ({ toast: h.toast }))
 vi.mock('../../im/ai', async () => {
   const { ref, shallowRef } = await import('vue')
-  const [problem, isPublic] = [ref<string>(), ref(false)]
-  return { problem, isPublic, aiProblem: () => problem.value, aiStatus: shallowRef(), mayUsePublic: () => isPublic.value, PUBLIC_NOTE: '内容会脱敏后发给第三方模型', useAiStatus: () => undefined }
+  const [problem, isPublic, picked] = [ref<string>(), ref(false), shallowRef()]
+  return { problem, isPublic, picked, pickedOption: (mode: string) => (mode === 'kb' ? picked.value : undefined), aiProblem: () => problem.value, aiStatus: shallowRef(), mayUsePublic: () => isPublic.value, PUBLIC_NOTE: '内容会脱敏后发给第三方模型', useAiStatus: () => undefined }
 })
 vi.mock('../AppsCard.vue', () => ({ default: { render: () => null } }))
 vi.mock('../../notices/route', () => ({ go: h.goNotices }))
@@ -30,7 +30,7 @@ vi.mock('../../im/session', async () => {
 type Ref<T> = { value: T }
 const { composeOptions } = (await import('../../notices/state')) as unknown as { composeOptions: Ref<unknown> }
 const state = (await import('../state')) as unknown as { notices: Ref<unknown>; files: Ref<unknown> }
-const ai = (await import('../../im/ai')) as unknown as { problem: Ref<string | undefined>; isPublic: Ref<boolean>; aiStatus: Ref<unknown> }
+const ai = (await import('../../im/ai')) as unknown as { problem: Ref<string | undefined>; isPublic: Ref<boolean>; picked: Ref<unknown>; aiStatus: Ref<unknown> }
 const { greeting, todayText } = await import('../greeting')
 const { default: WorkbenchView } = await import('../WorkbenchView.vue')
 
@@ -42,7 +42,7 @@ const GB = 1024 ** 3
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 11, 15, 9, 0) })
   vi.clearAllMocks()
-  composeOptions.value = ai.problem.value = undefined
+  composeOptions.value = ai.problem.value = ai.picked.value = undefined
   ai.isPublic.value = false
   ai.aiStatus.value = { features: [{ feature: 'kb', available: true, model: { name: 'qwen', provider: '单位大模型平台', is_public: false } }] }
   state.notices.value = { status: 'ready', data: { items: [notice(88, { important: true, read_at: null }), notice(87)], unread: 1 } }
@@ -77,6 +77,13 @@ describe('工作台页', () => {
     ai.isPublic.value = true
     await w.vm.$nextTick()
     expect(w.get('.ask .help').text()).toBe('内容会脱敏后发给第三方模型')
+  })
+
+  it('在 AI 助手页选过别的模型：写的是选的那个，和提问用的一致', async () => {
+    const w = mount(WorkbenchView)
+    ai.picked.value = { model_id: '3:deepseek', name: 'deepseek', provider: '', is_public: true }
+    await w.vm.$nextTick()
+    expect(w.get('.askt .tg').text()).toBe('公网 · deepseek')
   })
 
   it('用不了时写明原因，不放输入框和示例问题', () => {

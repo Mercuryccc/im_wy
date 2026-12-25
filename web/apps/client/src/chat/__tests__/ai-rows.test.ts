@@ -51,6 +51,8 @@ describe('还没写成消息的回答', () => {
     const queued = rows(list, [task({ state: 'queued', queuePos: 3 })]).at(-1)!
     expect(queued.ai).toMatchObject({ live: 'queued', status: '排队中，前面还有 2 人', canStop: true, taskId: 't1' })
     expect(rows(list, [task({ state: 'queued', queuePos: 1 })]).at(-1)!.ai!.status).toBe('排队中，下一个就是你')
+    // 轮到了，先把前面的对话压成摘要、长会话分段总结：没有排队位置
+    expect(rows(list, [task({ state: 'queued', queuePos: undefined })]).at(-1)!.ai).toMatchObject({ status: '正在准备…', canStop: true })
     const live = rows(list, [task({ text: '生成', msgId: 'a1' })]).at(-1)!
     expect(live).toMatchObject({ key: 'a1', seq: undefined, forward: 'none', copy: '', canRecall: false, ai: { live: 'streaming', text: '生成', status: '正在生成…', again: undefined } })
     // 生成完、正式消息还没到：先留着
@@ -68,6 +70,13 @@ describe('还没写成消息的回答', () => {
     expect(out.map((r) => r.key)).toEqual(['q1', 'ai:t1', 'm2'])
     expect(out[1]!.ai).toMatchObject({ live: 'failed', problem: 'AI 服务暂时不可用', again: { msgId: 'q1' }, canStop: false })
     expect(rows(list, [task({ state: 'stopped' })])).toHaveLength(2)
+  })
+
+  it('提问撤回了：排队、生成到一半、没生成成的都不显示，AI 对话和群里一样', () => {
+    const gone = [msg('q1', 1, { content: undefined, recalled: { by: 9, at: '' } }), msg('m2', 2)]
+    for (const group of [false, true]) {
+      for (const state of ['queued', 'streaming', 'done', 'stopped', 'error'] as const) expect(rows(gone, [task({ state, text: '一半' })], { group }).map((r) => r.key)).toEqual(['m2'])
+    }
   })
 
   it('群里别人的提问：看得到正在生成，不能停止；没问成的不显示', () => {

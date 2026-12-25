@@ -168,6 +168,30 @@ describe('AI 任务', () => {
     expect(tasks.list()).toMatchObject([{ state: 'error', spaceIds: [3], replyTo: ask }])
   })
 
+  it('重发的提问返回原来的任务：已经结束的不登记，等正式消息；出错的取一次写明原因；没有编号的不管', async () => {
+    const from = { feature: 'kb', convId: 3120, replyTo: ask }
+    for (const [task_id, state] of [['t1', 'done'], ['t1', 'stopped'], ['', 'done']] as const) tasks.track({ task_id, state }, from)
+    expect(tasks.list()).toEqual([])
+    tasks.track({ task_id: 't2', state: 'queued', queue_pos: 1 }, from)
+    expect(tasks.get('t2')!.spaceIds).toEqual([]) // 没指定就是全部，和不知道分开
+    api.task.mockResolvedValue(taskOf({ task_id: 't1', feature: 'kb', msg_id: undefined, state: 'error', err: { code: 'ai_unavailable', msg: '出错' } as AITask['err'] }))
+    tasks.track({ task_id: 't1', state: 'error' }, from)
+    await flush()
+    expect(tasks.get('t1')).toMatchObject({ state: 'error', err: { msg: '出错' } })
+  })
+
+  it('提问撤回了：生成到一半的收掉，后面的片段、结束帧、晚到的接口响应都不再放回来；别的提问不受影响', () => {
+    start()
+    tasks.push(frame({ chunk_no: 1, text: '不该留的' }))
+    tasks.push(frame({ task_id: 't2', state: 'queued', queue_pos: 1, reply_to: { ...ask, msg_id: 'q2' } }))
+    tasks.dropAsked('q1')
+    tasks.push(frame({ chunk_no: 2, text: '还有' }))
+    tasks.push(frame({ state: 'error', reply_to: ask }))
+    tasks.track({ task_id: 't1', state: 'streaming' }, { feature: 'chat', replyTo: ask })
+    expect(tasks.list().map((t) => t.id)).toEqual(['t2'])
+    expect(api.task).not.toHaveBeenCalled()
+  })
+
   it('没见过的任务：结束了的不管，出错的要显示；换账号后不再写进来', async () => {
     tasks.push(frame({ state: 'done', chunk_no: 3 }))
     expect(tasks.list()).toEqual([])
@@ -194,6 +218,8 @@ describe('AI 回答的说明', () => {
     expect(aiCaption({ finish: 'done', context_msg_count: 20, model })).toBe('参考了本群最近 20 条消息 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     expect(aiCaption({ finish: 'stopped', model })).toBe('已停止生成 · 由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     expect(aiCaption({ finish: 'error' })).toBe('生成中断 · 由 AI 生成，仅供参考')
+    // 转发到别处的，“本群”就不对了
+    expect(aiCaption({ finish: 'done', context_msg_count: 20, forwarded: true, model })).toBe('由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct')
     const kb = { finish: 'done', model }
     const base = '由 AI 生成，仅供参考 · 内网平台 · qwen2.5-72b-instruct'
     expect(aiCaption({ ...kb, kb: { space_count: 4 } })).toBe(`${base} · 检索范围：你有权限的 4 个空间`)

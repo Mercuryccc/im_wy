@@ -692,7 +692,7 @@ export class SyncEngine {
   /** 要入库的这份是撤回之前取的：去掉原文，标上撤回。 */
   private withoutRecalled(known: StoredMessage | undefined, msg: StoredMessage): StoredMessage {
     const recalled = known?.recalled ?? this.recalledAhead.get(msg.id)
-    return recalled && !msg.recalled ? { ...msg, content: undefined, recalled } : msg
+    return recalled && !msg.recalled ? { ...msg, content: undefined, ai: undefined, recalled } : msg
   }
 
   /**
@@ -708,11 +708,11 @@ export class SyncEngine {
   /** 原消息换成撤回提示；它正好是会话的最后一条时一起换，列表和本地库里都不留原文。在 exclusive 里调用。 */
   private async markRecalled(convId: number, msgId: string, recalled: StoredMessage['recalled'], out = this.notify): Promise<StoredMessage | undefined> {
     const orig = await this.store.getMessage(convId, msgId)
-    if (orig) await this.store.putMessage({ ...orig, content: undefined, recalled })
+    if (orig) await this.store.putMessage({ ...orig, content: undefined, ai: undefined, recalled })
     else this.recalledAhead.set(msgId, recalled)
     const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
     if (last?.id === msgId) {
-      await this.store.putConversation({ id: convId, last_msg: { ...last, content: undefined, recalled } })
+      await this.store.putConversation({ id: convId, last_msg: { ...last, content: undefined, ai: undefined, recalled } })
       out.list()
     }
     if (orig) out.msgs(convId)
