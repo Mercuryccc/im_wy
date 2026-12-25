@@ -173,20 +173,23 @@ func TestWatch(t *testing.T) {
 
 	// 只对一部分人开放的公网模型：别人用不了，不能算这项能力还能用。
 	e.svc.pool.report(pub, nil)
-	for scope, state := range map[string]string{`"all"`: "好", `"depts","public_dept_ids":[1]`: "好", `"depts","public_dept_ids":[3]`: "停", `"depts","public_dept_ids":[]`: "停", `"depts","public_dept_ids":[4]`: "停"} {
-		if strings.Contains(scope, "4") {
-			e.exec(t, "UPDATE departments SET deleted_at = NULL WHERE id = 4")
-		}
+	for scope, state := range map[string]string{`"all"`: "好", `"depts","public_dept_ids":[1]`: "好", `"depts","public_dept_ids":[3]`: "停", `"depts","public_dept_ids":[]`: "停"} {
 		e.setRoute(t, "chat", ref{in, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":`+scope)
-		if strings.Contains(scope, "4") {
-			e.exec(t, "UPDATE departments SET deleted_at = ? WHERE id = 4", t0)
-		}
 		want("开放范围 "+scope, "排1 对话助手"+state+" 知识库问答好 积压2m0s")
 	}
 	e.setRoute(t, "chat", ref{pub, "chat"}.id(), "", `,"public_scope":"depts","public_dept_ids":[3]`)
 	want("只有公网，只对一个部门开放", "排1 对话助手好 知识库问答好 积压2m0s")
 	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", pub), `{"max_concurrency":3}`, 200, nil)
 	want("改了提供方，还没有成功过", "排0 对话助手好？ 知识库问答好 积压2m0s")
+	e.setPublic(t, false)
+	want("只对一个部门开放，关掉公网总开关", "排0 对话助手好 知识库问答好 积压2m0s")
+	e.setPublic(t, true)
+	e.setRoute(t, "chat", ref{in, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":"depts","public_dept_ids":[3]`)
+	want("首选停用了，备选只对一个部门开放、还没有成功过", "排0 对话助手停 知识库问答好 积压2m0s")
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), "", `,"public_scope":"depts","public_dept_ids":[3]`)
+	e.exec(t, "UPDATE departments SET deleted_at = ? WHERE id = 3", t0)
+	e.exec(t, "INSERT INTO org_state (id, seq, full_seq) VALUES (1, 1, 1) ON DUPLICATE KEY UPDATE seq = seq + 1")
+	want("开放的部门都删掉了", "排0 对话助手好 知识库问答好 积压2m0s")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
