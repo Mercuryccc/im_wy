@@ -302,6 +302,12 @@ func TestLongChat(t *testing.T) {
 	e.rows(t, conv, strings.Repeat("字", 3500), "答11:"+strings.Repeat("字", 3500))
 	ask(conv, "丑", "14032 （这是本对话更早内容的摘要，只供参考）/概要//")
 
+	// 轮数够了，但是快满了：也多并几轮。
+	e.tenRounds(t)
+	conv = e.chat(t, li)
+	e.rows(t, conv, long(15, 800, 800)...)
+	ask(conv, "寅", "14490 <对话>/用户：问1字字字字字字字字字字字字字字，9625 （这是本对话更早内容的摘要，只供参考）/概要//")
+
 	// 一轮自己就太长：回答截短。
 	conv = e.chat(t, li)
 	e.rows(t, conv, long(1, 1000, 21000)...)
@@ -330,7 +336,7 @@ func TestFoldParts(t *testing.T) {
 		rounds []round
 		whole  bool // 一个字都不用截
 	}{
-		"长提问后面都很短":  {append([]round{{question: word(5000, "完")}}, many(9, round{question: "短完", answer: "好"})...), true},
+		"长提问后面都很短":  {append([]round{{question: word(17000, "完")}}, many(9, round{question: "短完", answer: "好"})...), true},
 		"轮数很多":      {append([]round{{question: word(800, "完")}}, many(99, round{question: word(80, "完"), answer: word(80, "")})...), true},
 		"提问短，回答都很长": {many(10, round{question: word(300, "完"), answer: word(4000, "")}), false},
 		"引用都很长":     {many(10, round{quote: "开头" + word(2000, "不带"), question: word(1000, "完"), answer: word(4000, "")}), false},
