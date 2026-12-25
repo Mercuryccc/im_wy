@@ -149,6 +149,9 @@ func (r *Release) load(raw []byte, log *slog.Logger) error {
 		if !validVersion(m.Web.Version) || !validVersion(m.Web.MinVersion) {
 			return fmt.Errorf("发布清单里浏览器端的版本号不对：%q、%q", m.Web.Version, m.Web.MinVersion)
 		}
+		if compareVersions(m.Web.MinVersion, m.Web.Version) > 0 {
+			return fmt.Errorf("发布清单里浏览器端的最低版本 %s 高于最新版本 %s，会让所有人都连不上", m.Web.MinVersion, m.Web.Version)
+		}
 		r.releases[protocol.PlatformWeb] = release{version: m.Web.Version, minVersion: m.Web.MinVersion}
 	}
 	for _, p := range m.Packages {
@@ -162,6 +165,9 @@ func (r *Release) load(raw []byte, log *slog.Logger) error {
 		}
 		if !validVersion(p.Version) || !validVersion(p.MinVersion) {
 			return fmt.Errorf("发布清单里 %s 的版本号不对：%q、%q", p.Platform, p.Version, p.MinVersion)
+		}
+		if compareVersions(p.MinVersion, p.Version) > 0 {
+			return fmt.Errorf("发布清单里 %s 的最低版本 %s 高于最新版本 %s，会让所有人都连不上", p.Platform, p.MinVersion, p.Version)
 		}
 		rel := release{version: p.Version, minVersion: p.MinVersion}
 		if pk, ok := r.loadPackage(p, log); ok {

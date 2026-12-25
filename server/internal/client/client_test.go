@@ -242,17 +242,25 @@ func TestLoadErrors(t *testing.T) {
 		t.Fatalf("目录里没有清单：%v, %v", r, err)
 	}
 	for name, m := range map[string]any{
-		"格式不对":   "not an object",
-		"终端类型不对": manifest{Packages: []manifestPackage{{Platform: "web", Version: "1.0.0", MinVersion: "1.0.0"}}},
-		"版本号不对":  manifest{Packages: []manifestPackage{{Platform: "android", Version: "1.0", MinVersion: "1.0.0"}}},
-		"重复":     manifest{Packages: []manifestPackage{{Platform: "android", Version: "1.0.0", MinVersion: "1.0.0"}, {Platform: "android", Version: "1.0.0", MinVersion: "1.0.0"}}},
-		"浏览器端版本": manifest{Web: &manifestVersion{Version: "1.0.0"}},
+		"格式不对":      "not an object",
+		"终端类型不对":    manifest{Packages: []manifestPackage{{Platform: "web", Version: "1.0.0", MinVersion: "1.0.0"}}},
+		"版本号不对":     manifest{Packages: []manifestPackage{{Platform: "android", Version: "1.0", MinVersion: "1.0.0"}}},
+		"重复":        manifest{Packages: []manifestPackage{{Platform: "android", Version: "1.0.0", MinVersion: "1.0.0"}, {Platform: "android", Version: "1.0.0", MinVersion: "1.0.0"}}},
+		"浏览器端版本":    manifest{Web: &manifestVersion{Version: "1.0.0"}},
+		"最低版本比最新的高": manifest{Packages: []manifestPackage{{Platform: "android", Version: "1.9.0", MinVersion: "1.10.0"}}},
+		"浏览器端最低版本比最新的高": manifest{Web: &manifestVersion{Version: "1.0.0", MinVersion: "1.0.1"}},
 	} {
 		f := newFixture(t)
 		f.manifest(t, m)
 		if _, err := Load(f.dir, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 			t.Errorf("%s：应返回错误", name)
 		}
+	}
+	f := newFixture(t)
+	f.manifest(t, manifest{Web: &manifestVersion{Version: "1.0.4", MinVersion: "1.0.4"},
+		Packages: []manifestPackage{{Platform: "android", Version: "1.10.0", MinVersion: "1.10.0"}}})
+	if r, err := Load(f.dir, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil || r.Close() != nil {
+		t.Errorf("只能用最新版本：%v", err)
 	}
 }
 

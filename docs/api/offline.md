@@ -1,6 +1,6 @@
 # 降级模式的服务端接口（/api/v1/ca、p2p.peers、sync.offline）
 
-**状态**：部分已实现：`GET /api/v1/ca/certs`、`POST /api/v1/ca/device-cert`、`GET /api/v1/ca/crl`、`/ca`、根证书文件和推送 `ca_crl`、`ca_renew`、`p2p.peers` 有了真实实现（`server/internal/ca`，见「实现说明」），`sync.offline` 有了真实实现（`server/internal/im`）；全部接口（`/api/v1/ca` 三个接口、`/ca` 页面与根证书文件、`ca_crl`、`ca_renew`、`p2p.peers`、`sync.offline`）已有接口桩，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「降级模式 · 证书、地址表与补传」，使用方 C 的「降级模式 · 直连插件、降级状态机与恢复合并」，B 的「降级模式 · 降级模式」；证书格式和签名格式也供「工程与技术验证 · 验证：降级直连」「工程与技术验证 · 验证：手机端降级直连」使用。根证书下载页（端口 80 的 `/ca`）的页面内容由 C 的「部署、运维与高可用 · 安装包、自动更新与下载页」提供，服务端只管路由。
+**状态**：已实现：`/api/v1/ca` 的三个接口、`/ca`、根证书文件和推送 `ca_crl`、`ca_renew`、`p2p.peers` 在 `server/internal/ca`（见「实现说明」），`sync.offline` 在 `server/internal/im`。接口桩（`IM_STUBS=on`）仍保留，桩里的行为和不模拟的部分见 [stub.md](stub.md)。提供方 A 的「降级模式 · 证书、地址表与补传」，使用方 C 的「降级模式 · 直连插件、降级状态机与恢复合并」，B 的「降级模式 · 降级模式」；证书格式和签名格式也供「工程与技术验证 · 验证：降级直连」「工程与技术验证 · 验证：手机端降级直连」使用。根证书下载页（端口 80 的 `/ca`）的页面内容由 C 的「部署、运维与高可用 · 安装包、自动更新与下载页」提供，服务端只管路由。
 
 - 依据：技术设计「降级模式」（在线时的准备、发现与连接、直连收发、恢复补传）「安全设计 · 证书体系」「消息同步 · 显示顺序（HLC）」「部署与运维 · 网络与端口」「部署与运维 · 客户端分发」，需求「降级模式」「两种运行模式」「安全」，原型 Offline、MobileOffline。
 - 结构定义在 `server/internal/protocol/offline.go`。
