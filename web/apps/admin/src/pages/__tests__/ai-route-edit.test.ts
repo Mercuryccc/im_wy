@@ -3,7 +3,7 @@ import { ApiError } from '@im/core'
 import type { AIRoute, AIRouteUpdateRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ModelsPage from '../ai/ModelsPage.vue'
-import { FOUR, LATER, model, nil, provider, publicModel, publicProvider, route } from './ai-data'
+import { FOUR, LATER, model, nil, onPublic, provider, publicModel, publicProvider, route } from './ai-data'
 import { DEPTS, byText, click, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
@@ -52,6 +52,7 @@ const IT = [{ id: 3, name: '信息技术部' }]
 
 beforeEach(() => {
   reset()
+  onPublic()
   items = FOUR.map((f) => route(f))
   on('GET /admin/ai/providers', () => ({ items: [provider(), publicProvider()] }))
   on('GET /admin/depts', () => ({ items: DEPTS }))
