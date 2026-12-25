@@ -40,6 +40,27 @@ describe('注册页', () => {
     w.unmount()
   })
 
+  it('部门列表没有取到：说明原因，点“重试”再取，填好的留着，选好后能提交', async () => {
+    const { api, client } = fakeClient()
+    const items = [{ id: 3, name: '信息技术部' }]
+    api.registerDepartments = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue({ items })
+    api.register.mockResolvedValue({ ...reg, status: 'pending' })
+    const w = mount(RegisterPage, { props: { client } })
+    await flushPromises()
+    for (const [id, v] of [['name', '吴涛'], ['username', 'IT0040'], ['phone', '13800000000'], ['password', 'Abcd1234']]) await w.get(`#rf-${id}`).setValue(v)
+    await w.get('form').trigger('submit')
+    expect(w.findAll('.errt').map((e) => e.text().replace(/\s+/g, ''))).toEqual(['部门列表没有取到重试'])
+    expect(api.register).not.toHaveBeenCalled()
+    await w.get('.errt button').trigger('click')
+    await flushPromises()
+    expect(w.findAll('#rf-dept option').map((o) => o.text())).toEqual(['请选择部门', '信息技术部'])
+    await w.get('#rf-dept').setValue(3)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ name: '吴涛', dept_id: 3 }))
+    w.unmount()
+  })
+
   it('被退回后重新申请：填好上次的内容，密码不填沿用原来的，走修改接口', async () => {
     const { api, client } = fakeClient()
     const w = mount(RegisterPage, { props: { client, initialUsername: 'IT0040', initialPassword: 'x', rejectReason: '工号不一致' } })

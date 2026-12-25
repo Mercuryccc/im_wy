@@ -425,6 +425,33 @@ describe('搜索页', () => {
     expect(wrapper.findAll('[role="option"] .cn').map((n) => n.text())).toEqual(['会话', '信息技术部'])
   })
 
+  it('在不在会话列表里的会话里搜：去取它的资料，“会话”筛选不写“全部会话”', async () => {
+    searchConvId.value = 5555
+    searchKeyword.value = KW
+    const wrapper = mountPane()
+    await flushPromises()
+    expect(fake.ensureConversation).toHaveBeenCalledExactlyOnceWith(5555)
+    expect(wrapper.findAll('.flt button.ipt').map((b) => b.text())).toEqual(['这个会话', '全部'])
+  })
+
+  it('停在“联系人”时限定会话：换到“消息”，不留着全部联系人；停在“文件”的不动', async () => {
+    searchKeyword.value = '李'
+    const wrapper = mountPane()
+    const tabs = () => wrapper.findAll('[role="tab"]').map((t) => [t.text().slice(0, 2), t.attributes('aria-selected'), t.attributes('tabindex')])
+    const choose = async (tab: number) => {
+      searchConvId.value = 0
+      await nextTick()
+      await wrapper.findAll('[role="tab"]')[tab]!.trigger('click')
+      searchConvId.value = 1024
+      await nextTick()
+    }
+    await choose(2)
+    expect(tabs()).toEqual([['消息', 'true', '0'], ['文件', 'false', '-1']])
+    expect(wrapper.find('[aria-label="联系人"]').exists()).toBe(false)
+    await choose(1)
+    expect(tabs()).toEqual([['消息', 'false', '-1'], ['文件', 'true', '0']])
+  })
+
   it('打开搜索页时结果已经在（回到搜索页）：不在会话列表里的会话也去取资料', async () => {
     searchKeyword.value = KW
     fake.searcher.current = snap({ messages: bucket([hit({ conv_id: 9900, seq: 5, sender_id: 21 })]) })

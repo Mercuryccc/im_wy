@@ -185,6 +185,8 @@ function run(): void {
   })
 }
 
+// 会话可能不在会话列表里（从列表移除了的）：取一次资料，才写得出名字
+watch(searchConvId, (id) => id && void ensureConversation(id), { immediate: true })
 // 换了会话，原来选的发送人就不适用了
 watch(searchConvId, () => (senderId.value = undefined))
 watch([searchKeyword, searchConvId, senderId, timePreset, customFrom, customTo], run, { immediate: true })
@@ -508,6 +510,10 @@ const fileGroups = computed<FileGroup[]>(() => {
 // ---- 结果区显示什么 ----
 
 const tabs = computed<Tab[]>(() => (scoped.value ? ['messages', 'files'] : ['messages', 'files', 'people']))
+// 限定了会话就没有“联系人”页签：停在那里的换到“消息”
+watch(tabs, (list) => {
+  if (!list.includes(tab.value)) tab.value = 'messages'
+})
 
 const notice = computed<Notice | undefined>(() => {
   if (rangeInvalid.value) return { kind: 'warn', title: '时间范围不对', text: '日期不对，或者起始日期晚于截止日期' }
@@ -624,6 +630,7 @@ function clearKeyword(): void {
           :model-value="searchConvId || undefined"
           label="会话"
           all-text="全部会话"
+          :selected-text="scoped ? scopedTitle : undefined"
           :source="convSource"
           :searchable="convSearchable"
           search-placeholder="搜索会话"

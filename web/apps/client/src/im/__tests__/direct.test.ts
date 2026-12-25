@@ -53,6 +53,7 @@ const session = await import('../session')
 const direct = await import('../direct')
 const { dismissToast, toasts } = await import('../notify')
 const { systemNotify } = await import('../system-notify')
+const { prefs } = await import('../prefs')
 const { directSender, sendFiles, transferPanelOpen, uploads } = await import('../transfers')
 
 const clearToasts = () => [...toasts.value].forEach((t) => dismissToast(t.id))
@@ -548,6 +549,36 @@ describe('提醒、在线状态、和自己的会话', () => {
     push(25, { sender_id: 404 })
     await settle()
     expect(seen()).toEqual([['张伟', '在吗', false, true], ['张伟', '在吗', false, true], ['新消息', '某同事：在吗', true, false]])
+  })
+
+  it('弹窗、提示音各看各的开关；会话免打扰都没有，免打扰时段里 @我的弹但不响', async () => {
+    let rang = 0
+    const node = { connect: (x: unknown) => x, start: () => undefined, stop: () => undefined, frequency: {}, gain: { setValueAtTime: () => undefined, exponentialRampToValueAtTime: () => undefined } }
+    vi.stubGlobal('AudioContext', class {
+      currentTime = 0
+      destination = node
+      createGain = () => node
+      createOscillator = () => (rang++, node)
+    })
+    const old = { ...prefs.notify, dndUntil: prefs.dndUntil }
+    await session.engine.putConversation({ ...chat, id: 27 } as never)
+    await session.engine.putConversation({ ...quiet, id: 28, hidden_seq: 0 } as never)
+    h.own.convs = { get: () => new Promise(() => undefined) }
+    let seq = 2
+    const got = async (popup: boolean, sound: boolean, conv_id = 27, content: object = { text: '在吗' }) => {
+      Object.assign(prefs.notify, { popup, sound })
+      rang = h.notices.length = 0
+      seq++
+      push(conv_id, { id: `s${seq}`, seq, content } as never)
+      await settle()
+      return [h.notices.length, rang > 0]
+    }
+    expect([await got(true, true), await got(false, true), await got(true, false), await got(false, false)]).toEqual([[1, true], [0, true], [1, false], [0, false]])
+    expect(await got(true, true, 28)).toEqual([0, false])
+    prefs.dndUntil = Date.now() + 60_000
+    expect([await got(true, true), await got(true, true, 28, { text: '@林晓', mentions: [9] })]).toEqual([[0, false], [1, false]])
+    prefs.dndUntil = old.dndUntil
+    Object.assign(prefs.notify, { popup: old.popup, sound: old.sound })
   })
 
   it('等资料时退出登录：不提醒', async () => {
