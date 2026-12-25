@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -81,8 +82,15 @@ func run(ctx context.Context, args []string) error {
 		speed := fs.Int("speed", 40, "每秒几个字")
 		chars := fs.Int("chars", 300, "一共几个字")
 		_ = fs.Parse(args[1:])
+		if *speed < 1 || *chars < 1 {
+			return errors.New("-speed 和 -chars 至少是 1")
+		}
 		srv := &http.Server{Addr: *listen, Handler: aiModel(*first, *speed, *chars), ReadHeaderTimeout: 10 * time.Second}
-		return srv.ListenAndServe()
+		defer context.AfterFunc(ctx, func() { _ = srv.Close() })() // 停止信号只取消 ctx，不关就一直不退出
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
 	case "timing":
 		api := fs.String("api", "127.0.0.1:18081=http://127.0.0.1:18080", "监听地址=imserver 地址")
 		es := fs.String("es", "127.0.0.1:19200=http://127.0.0.1:9200", "监听地址=Elasticsearch 地址")

@@ -102,9 +102,9 @@ func aiReport(to io.Writer, n int, shots []aiShot, failed []error) error {
 	return nil
 }
 
-// aiOne 生成一次，看着它写完。
+// aiOne 生成一次，看着它写完；没看到结束就走的，让服务端停下。
 func aiOne(ctx context.Context, base, token string) (aiShot, error) {
-	call := func(method, path string, body, out any) error {
+	call := func(ctx context.Context, method, path string, body, out any) error {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return err
@@ -136,9 +136,17 @@ func aiOne(ctx context.Context, base, token string) (aiShot, error) {
 		Text  string          `json:"text"`
 		Err   json.RawMessage `json:"err"`
 	}
-	if err := call(http.MethodPost, "/writing", obj{"scene": "chat", "action": "expand", "text": "放假七天，各部门排好值班，离开前关好水电和门窗。", "instruction": "写成约 300 字的通知"}, &t); err != nil {
+	if err := call(ctx, http.MethodPost, "/writing", obj{"scene": "chat", "action": "expand", "text": "放假七天，各部门排好值班，离开前关好水电和门窗。", "instruction": "写成约 300 字的通知"}, &t); err != nil {
 		return aiShot{}, err
 	}
+	defer func() {
+		if t.State != "queued" && t.State != "streaming" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) // 不停下它会接着写，占着模型服务的并发，马上重跑的首字会偏大
+		defer cancel()
+		_ = call(ctx, http.MethodPost, "/tasks/"+t.ID+"/stop", nil, &t)
+	}()
 	var s aiShot
 	var seen time.Time // 看见第一个字的时刻
 	early := 0         // 那时已经有几个字
@@ -148,7 +156,7 @@ func aiOne(ctx context.Context, base, token string) (aiShot, error) {
 			return s, ctx.Err()
 		case <-time.After(aiPoll):
 		}
-		if err := call(http.MethodGet, path, nil, &t); err != nil {
+		if err := call(ctx, http.MethodGet, path, nil, &t); err != nil {
 			return s, err
 		}
 		now, chars := time.Now(), utf8.RuneCountInString(t.Text)
@@ -178,17 +186,20 @@ func aiModel(first time.Duration, speed, chars int) http.Handler {
 		_ = out.Flush()
 		const every = 100 * time.Millisecond
 		begin := time.Now().Add(first)
-		for sent := 0; sent < chars; {
+		for i, sent := 1, 0; sent < chars; i++ {
 			select {
 			case <-r.Context().Done():
 				return
 			case <-time.After(time.Until(begin)):
 			}
-			n := min(max(speed/10, 1), chars-sent)
+			begin = begin.Add(every)
+			n := min((speed*i+9)/10, chars) - sent // 到这一次一共该出几个字，减去已经出的
+			if n == 0 {
+				continue
+			}
 			_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"%s\"}}]}\n\n", strings.Repeat("字", n))
 			_ = out.Flush()
 			sent += n
-			begin = begin.Add(every)
 		}
 		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":%d}}\n\ndata: [DONE]\n\n", chars)
 	})

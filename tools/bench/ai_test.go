@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,9 +18,16 @@ import (
 // 假的 im-server：第二次看时出字，第五次看时写完；另一个人的一直排队以后出错。
 func TestAILoad(t *testing.T) {
 	var mu sync.Mutex
-	looks := map[string]int{}
+	looks, stops := map[string]int{}, []string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if strings.HasSuffix(r.URL.Path, "/stop") {
+			mu.Lock()
+			stops = append(stops, r.URL.Path)
+			mu.Unlock()
+			_, _ = fmt.Fprint(w, `{"state":"stopped"}`)
+			return
+		}
 		if r.Method == http.MethodPost {
 			_, _ = fmt.Fprintf(w, `{"task_id":"ait_%s","state":"queued"}`, who)
 			return
@@ -45,6 +54,12 @@ func TestAILoad(t *testing.T) {
 	}
 	if _, err := aiOne(t.Context(), srv.URL, "c"); err == nil || !strings.Contains(err.Error(), "ai_unavailable") {
 		t.Errorf("出错的 = %v", err)
+	}
+	// 中断时停掉没写完的，已经结束的不管。
+	ctx, cancel := context.WithTimeout(t.Context(), 2*aiPoll+aiPoll/2)
+	defer cancel()
+	if _, err := aiOne(ctx, srv.URL, "f"); !errors.Is(err, context.DeadlineExceeded) || !slices.Equal(stops, []string{"/api/v1/ai/tasks/ait_f/stop"}) {
+		t.Errorf("中断 = %v，停掉了 %q", err, stops)
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "devices.json"), []byte(`[{"user":1,"token":"d"},{"user":1,"token":"e"}]`), 0o600); err != nil {
@@ -94,5 +109,31 @@ func TestAIModel(t *testing.T) {
 	aiModel(200*time.Millisecond, 40, 10).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}")))
 	if s := w.Body.String(); strings.Count(s, "字") != 10 || strings.Count(s, "data:") != 6 || !strings.HasSuffix(s, "data: [DONE]\n\n") || time.Since(begin) < 400*time.Millisecond {
 		t.Errorf("用了 %s：%s", time.Since(begin), s)
+	}
+	for _, speed := range []int{5, 15, 19} { // 不是 10 的倍数也按这个速度出：出完要 1 秒，头一批不用等
+		begin := time.Now()
+		aiModel(0, speed, speed).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}")))
+		if d := time.Since(begin); d < 750*time.Millisecond || d > 1300*time.Millisecond {
+			t.Errorf("每秒 %d 个字，出 %d 个用了 %s", speed, speed, d)
+		}
+	}
+}
+
+// 收到停止信号要退出：server.sh 等着它。
+func TestAIModelStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"ai-model", "-listen", "127.0.0.1:0"}) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(time.Second):
+		t.Error("没有退出")
+	}
+	if err := run(t.Context(), []string{"ai-model", "-speed", "0"}); err == nil {
+		t.Error("速度为 0 应该报错")
 	}
 }
