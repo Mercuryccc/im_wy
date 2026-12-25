@@ -131,7 +131,7 @@ func (s *Service) startedKB(ctx context.Context, q *im.Message) (*protocol.AITas
 
 // prepareKB 定下检索范围，检查能不能问，能就占住一个名额。fileID 不为 0 时只问这个文件。
 func (s *Service) prepareKB(ctx context.Context, uid int64, question string, spaceIDs []int64, fileID int64, modelID string) (*kbCall, error) {
-	k := &kbCall{Call: Call{UserID: uid, Feature: protocol.AIFeatureKB, ModelID: modelID}, question: strings.TrimSpace(question)}
+	k := &kbCall{Call: Call{UserID: uid, Feature: protocol.AIFeatureKB, ModelID: modelID, Text: question}, question: strings.TrimSpace(question)}
 	var err error
 	if k.scope, err = s.finder.KBScope(ctx, uid, spaceIDs, fileID); err != nil {
 		return nil, err
@@ -142,7 +142,7 @@ func (s *Service) prepareKB(ctx context.Context, uid int64, question string, spa
 	} else if len(spaceIDs) > 0 {
 		k.meta.SpaceIDs = k.scope.Spaces
 	}
-	return k, s.reserve(ctx, uid, k.Feature, modelID, question)
+	return k, s.reserve(ctx, k.Call)
 }
 
 // launchKB 开始回答 k，名额已经占好。q 是写进对话的提问，问一个文件时没有。
@@ -202,7 +202,7 @@ func (t *task) noPassages(ctx context.Context, k *kbCall) error {
 	if err != nil {
 		return err
 	}
-	c.sensitive = c.hit(k.question)
+	c.sensitive = c.hit(k.Text)
 	list, err := c.candidates(k.UserID, k.Feature, k.ModelID, true)
 	if err != nil {
 		return err

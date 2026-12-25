@@ -42,15 +42,35 @@ const foldSystem = "把<对话>里的内容摘要成一段话，供以后继续�
 
 // round 是一轮：一个提问和它最新的回答，没有回答时为空。
 type round struct {
-	seq                     int64
-	quote, question, answer string // quote 是提问引用的内容
-	kb                      bool   // 回答是按知识库写的
+	seq              int64
+	quote            quotation // 提问引用的消息
+	question, answer string
+	ai               *protocol.AIMessageMeta // 回答的标识
+}
+
+// quotation 是提问引用的一条消息；ai 是它的标识，不是 AI 写的没有。
+type quotation struct {
+	text string
+	ai   *protocol.AIMessageMeta
+}
+
+func fromKB(a *protocol.AIMessageMeta) bool { return a != nil && a.Feature == protocol.AIFeatureKB }
+
+func (r round) kb() bool { return fromKB(r.ai) || fromKB(r.quote.ai) }
+
+// ask 是提问的文字，前面带上它引用的内容。
+func (r round) ask() string {
+	if r.quote.text != "" {
+		return "（引用本对话里的一条消息）\n<引用>\n" + r.quote.text + "\n</引用>\n" + r.question
+	}
+	return r.question
 }
 
 // size 是这一轮的字数。
-func (r round) size() int {
-	return utf8.RuneCountInString(withQuote(r.quote, r.question)) + utf8.RuneCountInString(r.answer)
-}
+func (r round) size() int { return utf8.RuneCountInString(r.ask()) + utf8.RuneCountInString(r.answer) }
+
+// taintedRound 看这一轮的回答和引用的回答。
+func (c *catalog) taintedRound(r round) bool { return c.tainted(r.ai) || c.tainted(r.quote.ai) }
 
 // newest 取最近的几轮：最多 n 轮、合计最多 limit 字，至少一轮。
 func newest(list []round, n, limit int) []round {
@@ -70,7 +90,9 @@ type summary struct {
 	First int64     `json:"first"`
 	Upto  int64     `json:"upto"`
 	At    time.Time `json:"at"`
-	KB    bool      `json:"kb"` // 里面可能有知识库的问答
+	KB    bool      `json:"kb"`    // 里面可能有知识库的问答
+	Hit   bool      `json:"hit"`   // 是按有敏感词的内容写的
+	Words string    `json:"words"` // 当时的敏感词表
 	later bool      // 存着的摘要到了这个提问以后，这次不能用，也不能盖掉
 }
 
@@ -92,17 +114,16 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 	if err != nil {
 		return call, err
 	}
-	quoted, kbQuoted, err := s.quoted(ctx, q.ConvID, append(msgs, *q), noKB)
+	quoted, err := s.quoted(ctx, q.ConvID, append(msgs, *q), noKB)
 	if err != nil {
 		return call, err
 	}
-	sum, err := s.summary(ctx, q, noKB)
-	list := rounds(msgs, quoted, sum.Upto)
-	isKB := func(r round) bool { return r.kb }
+	sum, err := s.summary(ctx, q, c.wordsKey(), noKB)
+	list, this := rounds(msgs, quoted, sum.Upto), round{quote: quoted[quoteOf(*q)], question: q.ContentText}
 	if noKB {
-		list = slices.DeleteFunc(list, isKB)
+		list = slices.DeleteFunc(list, round.kb)
 	}
-	call.withKB = sum.KB || kbQuoted || slices.ContainsFunc(list, isKB)
+	call.withKB = sum.KB || slices.ContainsFunc(append(list, this), round.kb)
 	recent := newest(list, set.ContextRounds+foldRounds-1, recentMax)
 	if len(recent) < len(list) { // 放不下的并进摘要
 		recent = newest(list, set.ContextRounds, recentMax)
@@ -114,7 +135,7 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 			kept = newest(list, set.ContextRounds, recentMax/2)
 		}
 		if err == nil {
-			if sum, err = t.fold(ctx, &call, q.ConvID, sum, list[:len(list)-len(kept)], at); err == nil {
+			if sum, err = t.fold(ctx, c, &call, q.ConvID, sum, list[:len(list)-len(kept)], at); err == nil {
 				recent = kept
 			}
 		}
@@ -125,7 +146,16 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 		s.Log.WarnContext(ctx, "没有更早内容的摘要，这次不带", "conv_id", q.ConvID, "err", err)
 	}
 
-	question := withQuote(quoted[quoteOf(*q)], q.ContentText)
+	call.trail = cmp.Or(call.trail, &trail{})
+	call.trail.hit = slices.ContainsFunc(append(recent, this), c.taintedRound)
+	if sum.Hit {
+		c.sensitive = true
+		if _, err := c.candidates(call.UserID, call.Feature, call.ModelID, true); err != nil && asError(err).Body.Code == protocol.CodeAISensitiveBlocked {
+			sum = summary{} // 没有内网模型可用：不带摘要，不然这个对话再也问不了
+		}
+		call.trail.hit = call.trail.hit || sum.Hit
+	}
+	question := this.ask()
 	call.Messages = prompt(sum.Text, recent, question)
 	if sum.Text != "" || len(recent) > 0 {
 		full := call.Messages
@@ -153,16 +183,15 @@ func prompt(sum string, recent []round, question string) []Message {
 		add("user", "（这是本对话更早内容的摘要，只供参考）\n"+sum)
 	}
 	for _, r := range recent {
-		ask := withQuote(r.quote, r.question)
-		add("user", ask)
-		add("assistant", clip(r.answer, recentMax-utf8.RuneCountInString(ask))) // 只有一轮时它自己可能就太长
+		add("user", r.ask())
+		add("assistant", clip(r.answer, recentMax-utf8.RuneCountInString(r.ask()))) // 只有一轮时它自己可能就太长
 	}
 	add("user", question)
 	return out
 }
 
 // rounds 把消息排成一轮一轮的，只要序号大于 after 的提问；撤回了的提问连同回答都不要。
-func rounds(msgs []im.Message, quoted map[string]string, after int64) []round {
+func rounds(msgs []im.Message, quoted map[string]quotation, after int64) []round {
 	var out []round
 	at := map[int64]int{}
 	for _, m := range msgs {
@@ -173,19 +202,11 @@ func rounds(msgs []im.Message, quoted map[string]string, after int64) []round {
 			out = append(out, round{seq: m.Seq, quote: quoted[quoteOf(m)], question: m.ContentText})
 		case m.AI != nil && m.AI.ReplyTo != nil:
 			if i, ok := at[m.AI.ReplyTo.Seq]; ok {
-				out[i].answer, out[i].kb = m.ContentText, m.AI.Feature == protocol.AIFeatureKB
+				out[i].answer, out[i].ai = m.ContentText, m.AI
 			}
 		}
 	}
 	return out
-}
-
-// withQuote 是提问的文字，前面带上它引用的内容。
-func withQuote(quote, question string) string {
-	if quote != "" {
-		return "（引用本对话里的一条消息）\n<引用>\n" + quote + "\n</引用>\n" + question
-	}
-	return question
 }
 
 // quoteOf 是提问引用的消息的 ID，没有引用时为空。
@@ -197,8 +218,8 @@ func quoteOf(m im.Message) string {
 	return c.Quote.MsgID
 }
 
-// quoted 取 msgs 引用的消息的文字，按消息 ID 放。撤回了的、过了保留期的不在里面；noKB 时知识库的回答也不要，不然 kb 报告有没有。
-func (s *Service) quoted(ctx context.Context, conv int64, msgs []im.Message, noKB bool) (out map[string]string, kb bool, err error) {
+// quoted 取 msgs 引用的消息，按消息 ID 放。撤回了的、过了保留期的不在里面；noKB 时知识库的回答也不要。
+func (s *Service) quoted(ctx context.Context, conv int64, msgs []im.Message, noKB bool) (map[string]quotation, error) {
 	var ids []im.MsgID
 	for _, m := range msgs {
 		if id, ok := im.ParseMsgID(quoteOf(m)); ok {
@@ -206,21 +227,17 @@ func (s *Service) quoted(ctx context.Context, conv int64, msgs []im.Message, noK
 		}
 	}
 	list, err := s.Chats.MessagesByIDs(ctx, conv, ids)
-	out = map[string]string{}
+	out := map[string]quotation{}
 	for _, m := range list {
-		if m.AI != nil && m.AI.Feature == protocol.AIFeatureKB {
-			if noKB {
-				continue
-			}
-			kb = true
+		if !noKB || !fromKB(m.AI) {
+			out[m.ID.String()] = quotation{clip(im.PlainText(m), quoteMax), m.AI}
 		}
-		out[m.ID.String()] = clip(im.PlainText(m), quoteMax)
 	}
-	return out, kb, err
+	return out, err
 }
 
-// summary 取这个对话存着的摘要；没有、用到的消息后来撤回了或过了保留期的返回零值，noKB 时里面有知识库问答的也不用。
-func (s *Service) summary(ctx context.Context, q *im.Message, noKB bool) (summary, error) {
+// summary 取这个对话存着的摘要；没有、用到的消息后来撤回了或过了保留期、敏感词表改过（words 是现在的）的返回零值，noKB 时里面有知识库问答的也不用。
+func (s *Service) summary(ctx context.Context, q *im.Message, words string, noKB bool) (summary, error) {
 	raw, ok, err := s.KV.Get(ctx, summaryKey(q.ConvID))
 	var v summary
 	if err != nil || !ok || json.Unmarshal([]byte(raw), &v) != nil {
@@ -228,7 +245,7 @@ func (s *Service) summary(ctx context.Context, q *im.Message, noKB bool) (summar
 	}
 	if v.Upto >= q.Seq {
 		return summary{later: true}, nil
-	} else if v.KB && noKB {
+	} else if v.KB && noKB || v.Words != words {
 		return summary{}, nil
 	}
 	fresh, err := s.q.SummaryFresh(ctx, db.SummaryFreshParams{ConvID: q.ConvID, FirstSeq: v.First, Upto: v.Upto, Since: sql.NullTime{Time: v.At.Add(-recallMargin), Valid: true}})
@@ -250,12 +267,15 @@ func (t *task) aside(ctx context.Context, call Call) (string, error) {
 var errFoldPause = errors.New("刚才没有做成，过几分钟再试")
 
 // fold 把 older 并进摘要 old，存起来。at 是读消息的时间。没有做成时返回 old。摘要用掉的时间从 answer 的时限里扣。
-func (t *task) fold(ctx context.Context, answer *Call, conv int64, old summary, older []round, at time.Time) (summary, error) {
+func (t *task) fold(ctx context.Context, c *catalog, answer *Call, conv int64, old summary, older []round, at time.Time) (summary, error) {
 	pause := summaryKey(conv) + ":pause"
 	if _, on, err := t.s.KV.Get(ctx, pause); on || err != nil {
 		return old, cmp.Or(err, errFoldPause)
 	}
-	next := summary{First: cmp.Or(old.First, older[0].seq), Upto: older[len(older)-1].seq, At: at, KB: answer.withKB}
+	next := summary{First: cmp.Or(old.First, older[0].seq), Upto: older[len(older)-1].seq, At: at, KB: answer.withKB, Hit: old.Hit, Words: c.wordsKey()}
+	next.Hit = next.Hit || slices.ContainsFunc(older, func(r round) bool { // 看截短以前的全文
+		return c.taintedRound(r) || c.hit(r.ask()) || c.hit(r.answer)
+	})
 	var parts []string
 	if old.Text != "" {
 		parts = append(parts, "更早的摘要："+old.Text)
@@ -263,7 +283,7 @@ func (t *task) fold(ctx context.Context, answer *Call, conv int64, old summary, 
 	parts = append(parts, foldParts(older)...)
 	call := *answer
 	call.Messages = []Message{{"system", foldSystem}, {"user", "<对话>\n" + strings.Join(parts, "\n\n") + "\n</对话>"}}
-	call.Limit, call.trail = t.s.longest/5, &trail{}
+	call.Limit, call.trail = t.s.longest/5, &trail{hit: next.Hit}
 	text, err := t.aside(ctx, call)
 	answer.Limit = t.s.longest - min(call.trail.spent, call.Limit)
 	answer.trail = &trail{chosen: call.trail.chosen, used: call.trail.used} // 摘要时没有接上的，回答时照样先试
@@ -291,8 +311,8 @@ func foldParts(older []round) []string {
 	parts, asks, answers := make([]string, len(older)), make([]int, len(older)), make([]int, len(older))
 	left, answered := foldInput, 0
 	for i, r := range older {
-		if parts[i] = "用户："; r.quote != "" {
-			parts[i] += "（引用：" + clip(oneLine(r.quote), min(foldQuote, foldInput/4/len(older))) + "）"
+		if parts[i] = "用户："; r.quote.text != "" {
+			parts[i] += "（引用：" + clip(oneLine(r.quote.text), min(foldQuote, foldInput/4/len(older))) + "）"
 		}
 		asks[i], answers[i] = utf8.RuneCountInString(r.question), utf8.RuneCountInString(r.answer)
 		left -= utf8.RuneCountInString(parts[i]) + len("\nAI\n\n") + 1
@@ -353,10 +373,11 @@ func (s *Service) Regenerate(ctx context.Context, uid int64, req protocol.AIRege
 			}
 			return s.launchKB(&task{}, &q, k), nil
 		}
-		if err := s.reserve(ctx, uid, protocol.AIFeatureChat, req.ModelID, q.ContentText); err != nil {
+		call := Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID, Text: q.ContentText}
+		if err := s.reserve(ctx, call); err != nil {
 			return nil, err
 		}
-		return s.launch(&q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: req.ModelID}, nil), nil
+		return s.launch(&q, call, nil), nil
 	}
 }
 

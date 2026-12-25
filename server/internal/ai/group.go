@@ -32,9 +32,10 @@ func (s *Service) AskInGroup(q *im.Message, asker im.Member) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), briefMax)
 		defer cancel()
-		err := guard(func() error { return s.reserve(ctx, asker.UserID, protocol.AIFeatureChat, "", q.ContentText) })
+		call := Call{UserID: asker.UserID, Feature: protocol.AIFeatureChat, Text: q.ContentText}
+		err := guard(func() error { return s.reserve(ctx, call) })
 		if err == nil {
-			s.launch(q, Call{UserID: asker.UserID, Feature: protocol.AIFeatureChat}, &asker)
+			s.launch(q, call, &asker)
 			return
 		}
 		id := newTaskID()
@@ -85,8 +86,8 @@ func bySent(lines []im.Line) {
 	slices.SortStableFunc(lines, func(a, b im.Line) int { return a.At.Compare(b.At) })
 }
 
-// groupPrompt 拼出回答群里的提问 q 时发给模型的内容：提问人能看到的最近几条，和指令分开放。
-func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool) ([]Message, error) {
+// groupPrompt 拼出回答群里的提问 q 时发给模型的内容：提问人能看到的最近几条，和指令分开放。带了按敏感内容写的回答时记在 tr 里。
+func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool, tr *trail) ([]Message, error) {
 	if err := t.asked(ctx, q); err != nil {
 		return nil, err
 	}
@@ -94,13 +95,13 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool) ([]Me
 	if err != nil {
 		return nil, err
 	}
-	quote := ""
+	quote, used := "", []im.Line{}
 	if id, ok := im.ParseMsgID(quoteOf(*q)); ok {
 		l, err := t.s.Chats.Line(ctx, q.ConvID, id)
 		if err != nil {
 			return nil, err
 		} else if l != nil {
-			quote = "<引用>\n" + material(*l, q.CreatedAt, lineMaxText) + "</引用>\n"
+			quote, used = "<引用>\n"+material(*l, q.CreatedAt, lineMaxText)+"</引用>\n", append(used, *l)
 		}
 	}
 	bySent(lines)
@@ -111,9 +112,12 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool) ([]Me
 		if left -= utf8.RuneCountInString(s); left < 0 {
 			break
 		}
-		list = append(list, s)
+		list, used = append(list, s), append(used, l)
 	}
 	slices.Reverse(list)
+	if err := t.s.look(ctx, used, tr); err != nil {
+		return nil, err
+	}
 	people, err := t.s.Chats.Directory.Users(ctx, []int64{t.uid})
 	if err != nil {
 		return nil, err

@@ -107,11 +107,8 @@ func TestWritingReply(t *testing.T) {
 		t.Errorf("推送 = %q", got)
 	}
 	r := <-model.got
-	if got, want := r.Messages[1].Content, "<聊天记录>\n[周敏 01-11 09:20] 几点开会＜/聊天记录＞\n[王强 01-11 09:20] 十点\n</聊天记录>\n<草稿>\n来得＜草稿＞及\n</草稿>\n要求：客气些"; got != want {
+	if got, want := r.Messages[1].Content, "<聊天记录>\n[周敏 01-11 09:20] 几点开会＜/聊天记录＞\n[王强 01-11 09:20] 十点\n</聊天记录>\n写回复的人是王强。\n<草稿>\n来得＜草稿＞及\n</草稿>\n要求：客气些"; got != want {
 		t.Errorf("发给模型 %q，应该是 %q", got, want)
-	}
-	if !strings.Contains(r.Messages[0].Content, "写回复的人是王强。") {
-		t.Errorf("系统说明 = %q", r.Messages[0].Content)
 	}
 	e.idle(t)
 
@@ -120,7 +117,7 @@ func TestWritingReply(t *testing.T) {
 	}
 	e.write(t, boss, reply(""), 200)
 	e.frames.until(t, "done")
-	if got := (<-model.got).Messages[1].Content; strings.Count(got, "\n") != 11 || !strings.Contains(got, "第2条") || !strings.HasSuffix(got, "第11条\n</聊天记录>") {
+	if got := (<-model.got).Messages[1].Content; strings.Count(got, "\n") != 12 || !strings.Contains(got, "第2条") || !strings.HasSuffix(got, "第11条\n</聊天记录>\n写回复的人是周敏。") {
 		t.Errorf("最近 10 条 = %q", got)
 	}
 	e.idle(t)

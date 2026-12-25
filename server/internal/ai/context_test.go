@@ -24,12 +24,14 @@ func (e *env) rows(t *testing.T, conv int64, list ...string) []im.MsgID {
 		m := im.Message{ConvID: conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderUser, SenderID: li, Kind: protocol.MsgKindText, ContentText: s, Origin: protocol.MsgOriginOnline}
 		c := protocol.TextContent{Text: s}
 		var n int
-		feature := protocol.AIFeatureChat
+		meta := &protocol.AIMessageMeta{Feature: protocol.AIFeatureChat}
 		if strings.HasPrefix(s, "库") { // 库1: 是知识库对序号 1 的回答
-			feature = protocol.AIFeatureKB
+			meta.Feature, meta.Sources = protocol.AIFeatureKB, []protocol.AISource{{No: 1, FileName: "办法.pdf", Snippet: "摘录"}}
 		}
-		if _, err := fmt.Sscanf(strings.Replace(s, "库", "答", 1), "答%d:", &n); err == nil {
-			m.SenderKind, m.SenderID, m.Kind, m.AI = protocol.SenderApp, protocol.AppIDAIAssistant, protocol.MsgKindMarkdown, &protocol.AIMessageMeta{Feature: feature, ReplyTo: &protocol.AIReplyTo{Seq: int64(n)}}
+		meta.Model.SensitiveRerouted = strings.HasPrefix(s, "密") // 密1: 是命中敏感词、改用内网模型写的
+		if _, err := fmt.Sscanf(strings.TrimLeft(s, "答库密"), "%d:", &n); err == nil {
+			meta.ReplyTo = &protocol.AIReplyTo{Seq: int64(n)}
+			m.SenderKind, m.SenderID, m.Kind, m.AI = protocol.SenderApp, protocol.AppIDAIAssistant, protocol.MsgKindMarkdown, meta
 		} else if _, err := fmt.Sscanf(s, "引%d:", &n); err == nil {
 			c.Quote = &protocol.MsgQuote{MsgID: ids[n].String(), Summary: "摘"}
 		}
@@ -350,8 +352,8 @@ func TestFoldParts(t *testing.T) {
 		"长提问后面都很短":  {append([]round{{question: word(17000, "完")}}, many(9, round{question: "短完", answer: "好"})...), true},
 		"轮数很多":      {append([]round{{question: word(800, "完")}}, many(99, round{question: word(80, "完"), answer: word(80, "")})...), true},
 		"提问短，回答都很长": {many(10, round{question: word(300, "完"), answer: word(4000, "")}), false},
-		"引用都很长":     {many(10, round{quote: "开头" + word(2000, "不带"), question: word(1000, "完"), answer: word(4000, "")}), false},
-		"轮数很多，都引用了": {many(180, round{quote: "开头" + word(2000, "不带"), question: word(50, "完"), answer: word(500, "")}), false},
+		"引用都很长":     {many(10, round{quote: quotation{text: "开头" + word(2000, "不带")}, question: word(1000, "完"), answer: word(4000, "")}), false},
+		"轮数很多，都引用了": {many(180, round{quote: quotation{text: "开头" + word(2000, "不带")}, question: word(50, "完"), answer: word(500, "")}), false},
 	} {
 		n := 0
 		for i, p := range foldParts(tt.rounds) {
@@ -359,7 +361,7 @@ func TestFoldParts(t *testing.T) {
 			ask, answer, _ := strings.Cut(p, "\nAI：")
 			n += len([]rune(p)) + 2
 			if !strings.HasSuffix(ask, r.question) || r.answer != "" && answer == "" || tt.whole && answer != r.answer ||
-				strings.Contains(p, "不带") || r.quote != "" && !strings.HasPrefix(p, "用户：（引用：开头字") {
+				strings.Contains(p, "不带") || r.quote.text != "" && !strings.HasPrefix(p, "用户：（引用：开头字") {
 				t.Errorf("%s，第 %d 轮 = %s", name, i, clip(p, 60))
 			}
 		}

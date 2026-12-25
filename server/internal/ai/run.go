@@ -21,17 +21,19 @@ type Call struct {
 	UserID   int64
 	Feature  string
 	ModelID  string // 用户选的模型，没有选为空
+	Text     string // 用户写的内容：里面有敏感词的，一开始就不去公网模型那里排队
 	Messages []Message
 	// Prompt 在轮到以后才拼内容，有它就不看 Messages。模型不接受时再用 short 拼一次，少带一些。
 	Prompt func(ctx context.Context, short bool) ([]Message, error)
 	Limit  time.Duration // 最多生成这么久，0 是 generateMax
 	half   bool          // 等首个片段最多用掉一半的时限，给备选留出时间
 	withKB bool          // 内容里有知识库的问答
-	trail  *trail        // 分几次生成的一件事才有
+	trail  *trail
 }
 
-// trail 是一件事分几次生成时前面几次的情况，后面几次接着用。
+// trail 是一件事做到现在的情况；分几次生成的，后面几次接着用。
 type trail struct {
+	hit    bool                   // 内容里有敏感词，或是按有敏感词的内容写出来的：从这以后都不用公网模型
 	chosen bool                   // 用户选的模型已经确认过可选
 	failed []ref                  // 没有输出就失败了的，后面几次放到最后再试
 	spent  time.Duration          // 生成一共用掉的时间，不含排队
@@ -94,8 +96,6 @@ func queueFull() *Error {
 func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	var failed []ref
 	var refused []Message // 模型没有接受的内容
-	sensitive := false    // 拼好的内容命中了敏感词
-	split := call.trail != nil
 	call.trail = cmp.Or(call.trail, &trail{})
 	tr := call.trail
 	for again := tr.chosen; ; again = true {
@@ -103,7 +103,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		if err != nil {
 			return err
 		}
-		c.sensitive, c.withKB = sensitive || c.hitIn(call.Messages), call.withKB
+		c.see(call)
 		list, err := c.candidates(call.UserID, call.Feature, call.ModelID, again)
 		if err != nil {
 			return s.blocked(ctx, call.UserID, call.Feature, err)
@@ -122,7 +122,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		if waited { // 排队时设置可能改了：公网关了、换了地址或密钥
 			if c, err = s.catalog(ctx); err == nil {
-				c.sensitive, c.withKB = sensitive || c.hitIn(call.Messages), call.withKB
+				c.see(call)
 				list, err = c.candidates(call.UserID, call.Feature, call.ModelID, true)
 			}
 			i := slices.IndexFunc(list, func(y candidate) bool { return y.ref == x.ref })
@@ -145,17 +145,15 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 				return err
 			}
 		}
-		if x.p.isPublic() && c.hitIn(call.Messages) { // 轮到才拼好的内容里有
+		if tr.hit = tr.hit || c.hitIn(call.Messages); tr.hit && x.p.isPublic() { // 轮到才拼好的内容里有
 			s.pool.release(x.provider)
-			sensitive = true
 			continue
 		}
 		begin := time.Now()
 		started, err := s.generate(ctx, c, x, call, out)
 		spent := time.Since(begin)
-		if tr.spent += spent; split { // 几次合起来有时限，换模型以前用掉的也算
-			call.Limit = max(cmp.Or(call.Limit, s.longest)-spent, 1)
-		}
+		tr.spent += spent
+		call.Limit = max(cmp.Or(call.Limit, s.longest)-spent, 1) // 换模型以前用掉的也算
 		if err == nil {
 			tr.used = append(tr.used, x.used())
 			return nil
@@ -178,6 +176,11 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		failed, tr.failed = append(failed, x.ref), append(tr.failed, x.ref)
 	}
+}
+
+// see 记下 call 的内容能不能给公网模型。
+func (c *catalog) see(call Call) {
+	c.sensitive, c.withKB = call.trail.hit || c.hit(call.Text) || c.hitIn(call.Messages), call.withKB
 }
 
 func (t *trail) order(x candidate) int {

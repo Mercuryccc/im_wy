@@ -23,6 +23,7 @@ type Line struct {
 	Name string    // 发送人
 	At   time.Time // 发出的时间：降级时发的、后来才补传的按当时算，所以不一定和 Seq 一个顺序
 	Text string
+	AI   *protocol.AIMessageMeta // AI 写的才有
 }
 
 // Span 是会话里的一段：序号在 (From, Before) 里的消息。
@@ -75,7 +76,7 @@ func (r Reader) lines(ctx context.Context, msgs []Message) ([]Line, error) {
 	}
 	out := make([]Line, len(msgs))
 	for i, m := range msgs {
-		out[i] = Line{Seq: m.Seq, Kind: m.SenderKind, Name: names.of(m), At: sentAt(m), Text: PlainText(m)}
+		out[i] = Line{Seq: m.Seq, Kind: m.SenderKind, Name: names.of(m), At: sentAt(m), Text: PlainText(m), AI: m.AI}
 	}
 	return out, nil
 }
