@@ -196,6 +196,17 @@ func TestSummary(t *testing.T) {
 	if got := sent(t, model); strings.Contains(got, "摘要") || strings.Count(got, ">") != 11 {
 		t.Errorf("没有摘要 %q", got)
 	}
+	// 摘要时首选没有接上、换了备选：回答照样先用首选，来源标备选。
+	delete(e.kv.text, summaryKey(conv)+":pause")
+	e.at(t, second, newModel(t, says("备选写的")), "")
+	fail = true
+	ask("丁二")
+	sent(t, model)
+	if got := sent(t, model); !strings.HasPrefix(got, ">（这是本对话更早内容的摘要，只供参考）/备选写的") {
+		t.Errorf("摘要时换了备选 %q", got)
+	}
+	e.at(t, second, newModel(t, status4(500, "")), "")
+	e.kv.text = map[string]string{summaryKey(conv) + ":pause": "1"}
 	// 几分钟内不再试，过了再试。
 	ask("辰")
 	if got := sent(t, model); strings.Contains(got, "摘要") || strings.Count(got, ">") != 11 || !strings.HasSuffix(got, ">辰") {

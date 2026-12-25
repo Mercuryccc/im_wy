@@ -223,6 +223,33 @@ func TestSummarizeSlow(t *testing.T) {
 	if e.api(t, "GET", "/providers", "", 200, &list); !strings.Contains(list.Items[0].LastError, "首个片段超时") {
 		t.Errorf("没有算首选失败：%+v", list.Items[0])
 	}
+
+	// 换了备选也写不完：合起来到了时限就结束，不从头计时。
+	e.at(t, e.second, newModel(t, starts("半句")), "")
+	begin = time.Now()
+	e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, "error 0 ai_unavailable")
+	if d := time.Since(begin); d < 2*time.Second || d > 3*time.Second {
+		t.Errorf("都写不完：用了 %v", d)
+	}
+	e.idle(t)
+}
+
+// 排队时有一段全撤回了：只总结剩下的那一段，不用合并。
+func TestSummarizeGone(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	model := newModel(t, says("好"))
+	e.at(t, e.first, model, `,"max_concurrency":1`)
+	e.svc.pool.take(e.first, 1)
+	e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, "排1")
+	e.exec(t, "UPDATE messages SET recalled_at = ?, recalled_by = 1, recalled_by_kind = 'user' WHERE conv_id = ? AND seq <= 500", t0, e.conv)
+	e.svc.pool.release(e.first)
+	if got := e.frames.until(t, " unread "); !strings.HasSuffix(got, " 500 false") || len(model.got) != 1 {
+		t.Errorf("推送 = %q，调用了 %d 次", got, len(model.got))
+	}
+	e.idle(t)
 }
 
 // 各段都写得很长：合并时截短，模型还嫌长就再短一些。
@@ -287,7 +314,7 @@ func TestSummarizeSource(t *testing.T) {
 		protocol.MsgSendRequest{ID: im.NewMsgID(time.Now()).String(), ConvID: conv, Kind: protocol.MsgKindText, Content: json.RawMessage(`{"text":"甲"}`)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	e.frames.until(t, "消息")
+	e.frames.until(t, "消息 app")
 	if got := source("/api/v1/ai/tasks/" + e.frames.last); got != "内 chat true true 2" {
 		t.Errorf("摘要用了公网 = %q", got)
 	}
