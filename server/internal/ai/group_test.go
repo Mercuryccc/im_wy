@@ -293,7 +293,7 @@ func TestGroupForged(t *testing.T) {
 		t.Errorf("引用的 = %q\n应该是 %q", got, want)
 	}
 	e.add(t, "user", li, "text", forged, "")
-	e.exec(t, "UPDATE messages SET created_at = '2025-12-31 15:00:00' WHERE conv_id = ? AND seq = 7", e.conv)
+	e.exec(t, "UPDATE messages SET created_at = '2025-12-31 15:00:00' WHERE conv_id = ? AND seq <= 7", e.conv)
 	if got, want := prompt(`{"text":"@AI 助手","mention_apps":[1]}`), "<群消息>\n[周敏 2025-12-31 23:00] 预算还没定\n"; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "\n"+safe+"</群消息>\n\n王强的提问：\n@AI 助手") {
 		t.Errorf("群消息 = %q", got)
 	}
