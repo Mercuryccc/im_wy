@@ -20,10 +20,15 @@ const downloadPage = !isDesktop() && /^\/download\/?$/.test(location.pathname)
 const view = ref<'main' | 'login' | 'register'>('login')
 const registerPrefill = ref<{ username?: string; password?: string; rejectReason?: string }>({})
 const sso = isDesktop() ? undefined : ssoEntryOf(location)
-/** 登录页上方的提示：被强制下线（在别处登录、管理员操作等），本设备被管理员远程擦除，或退出时连不上服务器，回到登录页时说明。 */
+/** 登录页上方的提示：被强制下线（在别处登录、管理员操作等），断线期间登录失效，本设备被管理员远程擦除，或退出时连不上服务器，回到登录页时说明。 */
 const loginNotice = ref<string>()
 im.onWiped((msg) => (loginNotice.value = msg))
 im.onKicked(({ msg }) => (loginNotice.value = msg || '你已被下线，请重新登录'))
+/** 进过主界面。没登录过的人打开页面，恢复会话被拒也会通知失效，那时不提示。 */
+let entered = false
+im.onSessionExpired(() => {
+  if (entered) loginNotice.value = '登录已失效，请重新登录'
+})
 const LOGOUT_PENDING_TEXT = '已在本机退出登录。现在连不上服务器，恢复连接后会自动让服务器上的这次登录失效。'
 im.onLogoutPending((pending) => {
   if (pending) loginNotice.value = LOGOUT_PENDING_TEXT
@@ -43,6 +48,7 @@ const activeView = computed(() => {
 })
 
 watch(signedIn, (ok, was) => {
+  entered = ok
   if (ok) {
     loginNotice.value = undefined
     start()
