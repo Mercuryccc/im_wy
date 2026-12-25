@@ -68,7 +68,7 @@ const tone = computed(() => (pct.value === undefined || pct.value < 80 ? '' : pc
           type="button"
           class="cli hrw"
           :aria-current="item.conv.id === activeConvId ? 'true' : undefined"
-          @click="openConversation(item.conv.id, 'ai')"
+          @click="$event.detail > 1 || openConversation(item.conv.id, 'ai')"
         >
           <ImIcon
             :name="item.feature === 'kb' ? 'book' : 'chat'"

@@ -89,6 +89,9 @@ export function featureName(feature: 'chat' | 'kb' | undefined): string {
 /** 从工作台带过来的问题，AI 助手页打开后直接问。 */
 export const broughtAsk = shallowRef('')
 
+/** 没问成、人已经离开 AI 助手页的问题：下次打开时填回输入框，不自动问。epoch 是谁登录时的，换了账号不给。 */
+export const leftAsk = shallowRef<{ question: string; epoch: number }>()
+
 /** 工作台“问文件库”：新建对话，在全部有权限的空间里找。 */
 export function askFiles(question: string): void {
   newAiChat()

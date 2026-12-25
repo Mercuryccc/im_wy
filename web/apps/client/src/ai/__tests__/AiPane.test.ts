@@ -29,16 +29,16 @@ vi.mock('../../im/session', async () => {
   return {
     activeConvId, aiConvs, activeConversation: computed(() => aiConvs.value.find((c) => c.id === activeConvId.value)), activeMessages: shallowRef<StoredMessage[]>([]),
     meId: ref(9), names: ref({ nameOf: () => '王强', roleOf: () => undefined }), avatarOf: () => undefined, originalText: () => undefined,
-    engine: { onSendState: () => () => undefined, markRead: vi.fn() }, hasOlder: ref(false), loadOlder: vi.fn(), locateTarget: ref(), locateMessage: vi.fn(), recall: vi.fn(), resend: vi.fn(),
+    engine: { epoch: 1, onSendState: () => () => undefined, markRead: vi.fn() }, hasOlder: ref(false), loadOlder: vi.fn(), locateTarget: ref(), locateMessage: vi.fn(), recall: vi.fn(), resend: vi.fn(),
     newAiChat: h.create, openConversation: h.open,
   }
 })
 vi.mock('../chats', async (actual) => ({ ...(await actual<typeof import('../chats')>()), ask: h.ask, regenerate: h.regenerate, removeChat: h.removeChat, stopTask: h.stopTask }))
 
 const { default: AiPane } = await import('../AiPane.vue')
-const { broughtAsk } = await import('../chats')
+const { broughtAsk, leftAsk } = await import('../chats')
 const { default: AiNav } = await import('../AiNav.vue')
-const session = (await import('../../im/session')) as unknown as { activeConvId: { value: number }; aiConvs: { value: StoredConversation[] }; activeMessages: { value: StoredMessage[] } }
+const session = (await import('../../im/session')) as unknown as { activeConvId: { value: number }; aiConvs: { value: StoredConversation[] }; activeMessages: { value: StoredMessage[] }; engine: { epoch: number } }
 const ai = (await import('../../im/ai')) as unknown as { problem: { value?: string }; aiTaskList: { value: unknown[] } }
 const { aiMode, kbSpaces, resetAiModes } = await import('../../im/ai-mode')
 const { tier } = (await import('../../shell/tier')) as unknown as { tier: { value: string } }
@@ -102,6 +102,34 @@ describe('AI 助手的聊天区', () => {
     ai.problem.value = undefined
     await flushPromises()
     expect(w.get('textarea').element.value).toBe('机房巡检？')
+  })
+
+  it('新对话建得慢：问题先留在输入框里；这时离开又没建成的，回来填回输入框，不自动问；换了账号的不给', async () => {
+    let done!: (ok: boolean) => void
+    h.ask.mockImplementation(() => new Promise<boolean>((r) => (done = r)))
+    broughtAsk.value = '年假怎么请？'
+    const w = await open(0)
+    expect(w.get('textarea').element.value).toBe('年假怎么请？')
+    await click(w, '发送') // 等的时候再点不会再问
+    w.unmount()
+    done(false)
+    await flushPromises()
+    const back = await open(0)
+    expect([back.get('textarea').element.value, leftAsk.value, h.ask.mock.calls.length]).toEqual(['年假怎么请？', undefined, 1])
+    // 先回来、后失败的也填回
+    await click(back, '发送')
+    back.unmount()
+    const again = await open(0)
+    done(false)
+    await flushPromises()
+    expect(again.get('textarea').element.value).toBe('年假怎么请？')
+    await click(again, '发送')
+    again.unmount()
+    session.engine.epoch = 2
+    done(false)
+    await flushPromises()
+    expect([leftAsk.value, (await open(0)).get('textarea').element.value]).toEqual([undefined, ''])
+    h.ask.mockReset()
   })
 
   it('回答能转发、重新生成；正在生成的能停止', async () => {
@@ -196,6 +224,9 @@ it('对话列表：分组、未读、今日额度；新对话', async () => {
   expect([w.get('.grp').text(), w.get('.hrw b').text(), w.get('.hrw .bdg').text(), w.get('.qv').text()]).toEqual(['今天', '报销', '1', '已用 12%'])
   await w.get('.hrw').trigger('click')
   expect(h.open).toHaveBeenCalledWith(3120, 'ai')
+  // 在工作台双击示例问题，第二下会落到这里
+  w.get('.hrw').element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+  expect(h.open).toHaveBeenCalledTimes(1)
   await w.get('.clt button').trigger('click')
   expect(h.create).toHaveBeenCalledTimes(1)
   await w.findAll('.sgf button')[1]!.trigger('click')

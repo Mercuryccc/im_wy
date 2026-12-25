@@ -32,9 +32,9 @@ export function dismissToast(id: number): void {
   toastList.value = toastList.value.filter((t) => t.id !== id)
 }
 
-/** 把失败的请求变成一句话提示：服务端给了 msg 就用它。 */
+/** 把失败的请求变成一句话提示：服务端给了 msg 就用它；网络不通时浏览器给的是英文的 TypeError，不用。 */
 export function toastError(e: unknown, fallback = '操作失败，请重试'): void {
-  const msg = e instanceof Error && e.message ? e.message : fallback
+  const msg = e instanceof Error && !(e instanceof TypeError) && e.message ? e.message : fallback
   toast(msg, 'bad', 4000)
 }
 

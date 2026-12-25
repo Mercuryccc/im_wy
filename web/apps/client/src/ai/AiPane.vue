@@ -40,7 +40,7 @@ import KbRange from './KbRange.vue'
 import RenameDialog from './RenameDialog.vue'
 import { recheckSpaces } from './range'
 import SourcesPanel from './SourcesPanel.vue'
-import { ask, askedIn, broughtAsk, busyQuestions, chatTitle, featureName, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
+import { ask, askedIn, broughtAsk, busyQuestions, chatTitle, featureName, leftAsk, refreshAfterRefusal, regenerate, removeChat, resendAsk, stopTask } from './chats'
 
 /** 列表里的那份随时更新（改名、自动取的标题、最后一条）；刚打开、从列表移除的只有单独取的那份。 */
 const conv = computed(() => aiConvs.value.find((c) => c.id === activeConvId.value) ?? activeConversation.value)
@@ -113,22 +113,41 @@ function pickSource(source: AISource, vm: MessageVM): void {
 const text = ref('')
 const composer = ref<{ focus: () => void }>()
 const asking = ref(false)
+let left = false
+onBeforeUnmount(() => (left = true))
 watch(activeConvId, () => composer.value?.focus())
 onMounted(() => {
   composer.value?.focus()
   text.value = broughtAsk.value
   broughtAsk.value = ''
   if (!problem.value) void send()
+  takeLeft()
 })
+// 离开又回来以后才知道没问成
+watch(leftAsk, takeLeft)
+
+function takeLeft(): void {
+  if (text.value || leftAsk.value?.epoch !== engine.epoch) return
+  text.value = leftAsk.value.question
+  leftAsk.value = undefined
+}
 
 async function send(): Promise<void> {
   const question = text.value.trim()
   if (!question || asking.value) return
+  const [epoch, fresh] = [engine.epoch, !activeConvId.value]
   asking.value = true
-  text.value = ''
+  // 新对话要先建好，慢的时候问题还没显示在上面，先留在输入框里
+  if (!fresh) text.value = ''
   const ok = await ask(question)
   asking.value = false
-  if (!ok && !text.value) text.value = question
+  if (left) {
+    if (!ok && epoch === engine.epoch) leftAsk.value = { question, epoch }
+    return
+  }
+  const same = text.value.trim() === question
+  if (ok && fresh && same) text.value = ''
+  if (!ok && (same || !text.value)) text.value = question
   scrollBottom()
 }
 

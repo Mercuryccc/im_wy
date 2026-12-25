@@ -33,6 +33,7 @@ export const pickedModel = computed({
 })
 /** 某种模式选了哪个模型。 */
 export const pickOf = (mode: string): string | undefined => picks.value[mode as AiMode]
+export const pickedOption = (mode: AiMode): AIModelOption | undefined => modelsOf.value[mode]?.find((m) => m.model_id === picks.value[mode])
 
 let statusAt = 0
 let modelsAt = 0

@@ -11,7 +11,7 @@ import { QUESTION_MAX, warnPasteOver } from '../ai/question'
 import ImIcon from '../components/ImIcon.vue'
 import { fileTime, recentRow } from '../files/rows'
 import { go as goFiles } from '../files/state'
-import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE, useAiStatus } from '../im/ai'
+import { aiProblem, aiStatus, mayUsePublic, pickedOption, PUBLIC_NOTE, useAiStatus } from '../im/ai'
 import { book, bookTick, me, meProfile } from '../im/session'
 import { go as goNotices } from '../notices/route'
 import { composeOptions } from '../notices/state'
@@ -39,7 +39,8 @@ const recent = computed(() => files.value.data.recent.map((item) => ({ ...recent
 const SAMPLES = ['出差报销需要哪些材料？', '年假怎么请？', '机房巡检的流程是什么？']
 useAiStatus(false)
 const problem = computed(() => aiProblem('kb'))
-const model = computed(() => aiStatus.value?.features.find((f) => f.feature === 'kb')?.model)
+// 在 AI 助手页选过别的模型的，从这里提问也用它
+const model = computed(() => pickedOption('kb') ?? aiStatus.value?.features.find((f) => f.feature === 'kb')?.model)
 const question = ref('')
 
 function submit(): void {
