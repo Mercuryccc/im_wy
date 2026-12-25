@@ -230,8 +230,8 @@ func kbPrompt(question string, list []search.Passage) []Message {
 // citeMark 是一组编号。要求模型写成 [1][2]，但它也会写成 [1,2]、[1-3]、【1】。
 var (
 	citeMark = regexp.MustCompile(`[\[［【]\s*\d{1,2}(?:[\s,，、;；~～–—-]+\d{1,2})*\s*[\]］】]`)
-	// citeOrCode 先认出代码块和行内代码：里面的 [1, 2] 是代码，不是编号
-	citeOrCode = regexp.MustCompile("(?s)```.*?(?:```|$)|~~~.*?(?:~~~|$)|`[^`\n]+`|" + citeMark.String())
+	// citeOrCode 先认出代码块和行内代码：里面的 [1, 2] 是代码，不是编号。没有结束的只认行首的，前面可以有空白、引用的 > 和列表符号
+	citeOrCode = regexp.MustCompile("(?s)(?m:^[ \t>]*(?:[-*+]|\\d{1,2}[.)])?[ \t]*)(?:```.*?(?:```|$)|~~~.*?(?:~~~|$))|```.*?```|`[^`\n]+`|" + citeMark.String())
 	citeNo     = regexp.MustCompile(`(\d{1,2})(?:\s*[~～–—-]\s*(\d{1,2}))?`)
 )
 
@@ -239,7 +239,7 @@ var (
 func citations(text string, n int) (string, []int) {
 	var used []int
 	text = citeOrCode.ReplaceAllStringFunc(text, func(s string) string {
-		if s[0] == '`' || s[0] == '~' {
+		if strings.IndexAny(s, "[［【") != 0 { // 代码
 			return s
 		}
 		var list []int
