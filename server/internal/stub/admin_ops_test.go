@@ -271,10 +271,14 @@ func TestAdminSettings(t *testing.T) {
 	if ms.Settings.RecallWindow != 120 || ms.Settings.Extensions == nil || ms.Defaults.FileRetention.KeepYears != 5 {
 		t.Fatalf("message settings = %+v", ms)
 	}
+	ws := authed(t, srv, login(t, srv, "IT0021", protocol.PlatformAndroid))
 	m := ms.Settings
 	m.RecallWindow, m.TypeRule, m.Extensions = 300, protocol.AdminTypeRuleWhitelist, []string{"pdf", "docx"}
 	if got := adminWant[protocol.AdminMessageSettingsResponse](t, adminDo(t, srv, sys, http.MethodPut, msgPath, m), http.StatusOK); got.Settings.RecallWindow != 300 {
 		t.Fatalf("put messages = %+v", got)
+	}
+	if f := ws.read(); f.T != protocol.FrameEventPush || string(f.D) != `{"kind":"msg_settings","recall_window":300}` {
+		t.Fatalf("撤回时限的推送 = %s %s", f.T, f.D)
 	}
 	m.RecallWindow, m.Extensions, m.AuditLogKeepMonths = 90, []string{}, 3
 	f = adminFields(t, apiErr(t, adminDo(t, srv, sys, http.MethodPut, msgPath, m), http.StatusBadRequest, protocol.CodeInvalidRequest))

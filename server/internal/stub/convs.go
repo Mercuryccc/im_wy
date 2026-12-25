@@ -25,13 +25,12 @@ import (
 )
 
 const (
-	convGroupMaxMembers  = 500             // 群人数上限 group_max_members 的默认值；接口桩不读后台设置
-	convRecallWindow     = 2 * time.Minute // 撤回时限 recall_window 的默认值；接口桩不读后台设置
-	convHistoryLimit     = 50              // 历史消息默认每页条数
-	convHistoryMaxIDs    = 50              // 历史消息按 ID 取时最多几个
-	convForwardKeep      = 24 * time.Hour  // 转发请求 ID 的幂等时间
-	convRecordTitleMax   = 64              // 聊天记录标题最多几个字
-	convForwardPerMinute = 20              // 转发每人每分钟最多几次
+	convGroupMaxMembers  = 500            // 群人数上限 group_max_members 的默认值；接口桩不读后台设置
+	convHistoryLimit     = 50             // 历史消息默认每页条数
+	convHistoryMaxIDs    = 50             // 历史消息按 ID 取时最多几个
+	convForwardKeep      = 24 * time.Hour // 转发请求 ID 的幂等时间
+	convRecordTitleMax   = 64             // 聊天记录标题最多几个字
+	convForwardPerMinute = 20             // 转发每人每分钟最多几次
 )
 
 // 本系统自带应用的应用 ID，见 protocol 的 AppID 开头的常量和 docs/api/http/apps.md。
@@ -1489,13 +1488,14 @@ func convRecallFrame(s *Server, conn *wsConn, raw json.RawMessage) (any, *apiErr
 	}
 	own := msg.SenderKind == protocol.SenderUser && msg.SenderID == conn.userID
 	manager := c.typ == protocol.ConvTypeGroup && mem.role != protocol.ConvRoleMember
+	window := s.recallWindow()
 	switch {
 	case !own && !manager:
 		return nil, forbidden("只能撤回自己发的消息")
-	case !manager && s.now().Sub(convHLCTime(msg.HLC)) > convRecallWindow:
+	case !manager && s.now().Sub(convHLCTime(msg.HLC)) > window:
 		return nil, fail(http.StatusForbidden, protocol.CodeRecallExpired,
-			fmt.Sprintf("已超过 %d 分钟，不能撤回", int(convRecallWindow/time.Minute)),
-			map[string]any{"limit_seconds": int(convRecallWindow / time.Second)})
+			fmt.Sprintf("已超过 %d 分钟，不能撤回", int(window/time.Minute)),
+			map[string]any{"limit_seconds": int(window / time.Second)})
 	}
 	st := convMod(s)
 	for _, id := range convMsgFileIDs(msg.Kind, msg.Content) {

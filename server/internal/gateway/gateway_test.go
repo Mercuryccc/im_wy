@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -414,6 +415,64 @@ func TestOrgChangedIsCoalesced(t *testing.T) {
 	c.write(`{"t":"ping"}`) // 只推了一次：下一帧就是 pong
 	if f, data, _ := c.read(time.Second); f.T != protocol.FramePong {
 		t.Errorf("got %s, want pong", data)
+	}
+}
+
+// auth 响应带撤回时限，改了以后推给在线的终端；正在登录的终端不会漏掉改动，读不到时照样能连上。
+func TestRecallWindow(t *testing.T) {
+	var window atomic.Int64
+	window.Store(120)
+	entered, hold := make(chan struct{}), make(chan struct{})
+	var slow atomic.Bool
+	s, url := newTestServer(t, Config{RecallWindow: func(context.Context) (int, error) {
+		v := int(window.Load())
+		if slow.CompareAndSwap(true, false) {
+			close(entered)
+			<-hold
+		}
+		if v == 0 {
+			return 0, errors.New("数据库连不上")
+		}
+		return v, nil
+	}})
+	pushed := func(c *wsClient, want string) {
+		t.Helper()
+		if f, data, _ := c.read(5 * time.Second); f.T != protocol.FrameEventPush || string(f.D) != `{"kind":"msg_settings","recall_window":`+want+`}` {
+			t.Errorf("推送 = %s，应为 %s", data, want)
+		}
+	}
+	c1, d := login(t, url, "u1", "d1")
+	if d.RecallWindow != 120 {
+		t.Errorf("auth 响应的撤回时限 = %d", d.RecallWindow)
+	}
+
+	slow.Store(true)
+	c2 := dial(t, url)
+	c2.write(`{"t":"auth","id":1,"d":{"token":"u2","device_id":"d2","client_version":"1.0.0"}}`)
+	<-entered // d2 已经读到 120，还没有登记
+	window.Store(300)
+	done := make(chan struct{})
+	go func() { s.RecallWindowChanged(context.Background()); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	close(hold)
+	if r := c2.res(); !r.OK || !strings.Contains(string(r.D), `"recall_window":120`) {
+		t.Errorf("d2 的 auth 响应 = %+v %s", r, r.D)
+	}
+	pushed(c2, "300")
+	pushed(c1, "300")
+	<-done
+
+	window.Store(0)
+	s.RecallWindowChanged(context.Background())
+	c3, d := login(t, url, "u3", "d3")
+	if d.RecallWindow != 0 {
+		t.Errorf("读不到时 = %d", d.RecallWindow)
+	}
+	for _, c := range []*wsClient{c1, c3} { // 读不到时不推
+		c.write(`{"t":"ping"}`)
+		if f, data, _ := c.read(5 * time.Second); f.T != protocol.FramePong {
+			t.Errorf("got %s, want pong", data)
+		}
 	}
 }
 

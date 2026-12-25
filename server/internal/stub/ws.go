@@ -232,6 +232,7 @@ func (s *Server) attach(ws *websocket.Conn, id int64, req protocol.WSAuthRequest
 		ServerTime:   s.now().UTC().Truncate(time.Millisecond),
 		PingInterval: pingInterval,
 		IdleTimeout:  int(s.idleTimeout / time.Second),
+		RecallWindow: s.adminDB().messages.RecallWindow,
 	}))
 	s.offlineAttach(conn, req)
 	return conn, nil
