@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clockOf } from '../../format'
 import UsagePage from '../ai/UsagePage.vue'
 import { click, menuItem, open, pageText, reset, settle, shows } from './fake'
-import { calls, on } from './fake-client'
+import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -40,6 +40,7 @@ describe('用量', () => {
     expect([queries('/overview'), queries(''), queries('/daily')]).toEqual([[range], [{ ...range, group_by: 'dept', limit: 200 }, { ...range, group_by: 'feature', limit: 200 }], [{ from: '2025-12-09', to: '2025-12-15' }]])
     expect(text('.cards li')).toEqual(['信息技术部412', '综合办公室236', '财务部158', '人事部97', '保卫处41', '其他 2 个部门1.4', '对话助手51%8,234 次', '知识库问答30%4,833 次', '写作辅助19%3,043 次', '会话总结0%0 次'])
     expect(text('.bars em')).toEqual(['1,520', '860'])
+    expect([...document.querySelectorAll<HTMLElement>('.bars i')].map((e) => e.style.height).slice(-2)).toEqual(['76%', '43%'])
     expect(text('.axis-x span')).toEqual(['9 日', '10 日', '11 日', '12 日', '13 日', '14 日', '今天'])
     for (const part of ['本月请求次数，共 16,110 次', `今天截至 ${clockOf(now)}`, '本月有 3 人次用到每日上限，用完后当天不能再用 AI', '7 天一共 6,570 次', '12 月 14 日请求 1,520 次', '今天到现在请求 860 次']) expect(pageText()).toContain(part)
   })
@@ -83,10 +84,22 @@ describe('用量', () => {
     on('GET /admin/ai/usage/daily', () => ({ items: DAYS }))
     await click('.cards button', '重试')
     expect(document.querySelectorAll('.bars button')).toHaveLength(7)
-    on('GET /admin/ai/usage', down)
+    on('GET /admin/ai/usage/overview', () => overview({ users_used: 190 }))
+    await click('button', '重试')
+    expect(text('.kpi')[2]).toBe('本月用过的人190人共 186 人 · 占 100%')
+    for (const path of ['', '/overview', '/daily']) on(`GET /admin/ai/usage${path}`, down)
     document.dispatchEvent(new Event('visibilitychange'))
-    await shows('本月 · 单位：万 token · 最新的没有取到')
+    for (const part of [`最新的数字没有取到，下面是 ${clockOf(now)} 的。`, '本月 · 单位：万 token · 最新的没有取到', '共 16,110 次 · 最新的没有取到', `今天截至 ${clockOf(now)} · 最新的没有取到`]) await shows(part)
     expect(text('.cards li')).toHaveLength(10)
+
+    await open(UsagePage)
+    on('GET /admin/ai/usage', (q: { group_by: string }) => ({ items: q.group_by === 'dept' ? DEPTS : FEATURE_ROWS }))
+    for (const what of ['各部门用量', '各能力占比']) {
+      const card = [...document.querySelectorAll('.cards > *')].find((e) => e.textContent!.includes(`${what}没有取到。`))!
+      card.querySelector<HTMLElement>('p button')!.click()
+      await settle()
+      expect(card.querySelectorAll('li').length).toBeGreaterThan(0)
+    }
   })
 
   it('这个月还没有人用过：部门写明没有，不画空的条', async () => {
@@ -107,12 +120,19 @@ describe('用量', () => {
     expect(queries('/overview').at(-1)).toEqual({ from: '2026-01-01', to: '2026-01-01' })
   })
 
-  it('导出：选按什么分，范围和页面上的一样；没有导出的写明原因', async () => {
-    on('GET /admin/ai/usage/export?from=2025-12-01&to=2025-12-15&group_by=user', () => {
-      throw new ApiError(400, 'invalid_request', '日期范围不对')
+  it('导出：选按什么分，范围和页面上的一样，双击只导一次；没有导出的写明原因', async () => {
+    const path = 'GET /admin/ai/usage/export?from=2025-11-01&to=2025-11-30&group_by=user'
+    on(path, () => {
+      throw new ApiError(503, 'unavailable', '服务暂时不可用')
     })
     await open(UsagePage)
-    ;(await menuItem('导出', '按人员')).click()
-    await shows('日期范围不对')
+    document.querySelector<HTMLElement>('.month .el-select__wrapper')!.click()
+    await settle()
+    await click('.el-select-dropdown__item', '11 月')
+    const item = await menuItem('导出', '按人员')
+    item.click()
+    item.click()
+    await shows('服务暂时不可用')
+    expect(sent(path)).toHaveLength(1)
   })
 })

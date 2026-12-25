@@ -22,8 +22,8 @@ const list = computed<Column[]>(() => (data.value?.days ?? []).map((d) => {
   const isToday = d.date === data.value!.today
   return { key: d.date, n: d.requests, tick: isToday ? '今天' : `${day} 日`, say: `${isToday ? '今天到现在' : `${m} 月 ${day} 日`}请求 ${num(d.requests)} 次` }
 }))
-/** 最多的那天，一样多的取最近的；都没有时是 -1。 */
-const peak = computed(() => list.value.reduce((best, c, i) => (c.n && c.n >= (list.value[best]?.n ?? 0) ? i : best), -1))
+/** 最多的那天，一样多的取最近的。 */
+const peak = computed(() => list.value.reduce((best, c, i) => (c.n >= list.value[best]!.n ? i : best), 0))
 const sub = computed(() => (data.value ? `今天截至 ${clockOf(new Date(at.value!))}${failed.value ? ' · 最新的没有取到' : ''}` : ''))
 </script>
 
