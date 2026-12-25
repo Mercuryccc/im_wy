@@ -1,5 +1,5 @@
 /** AI 后台的接口（docs/api/http/ai.md「后台」），只有系统管理员能调。 */
-import type { AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest } from '@im/protocol'
+import type { AIPublicEnableRequest, AIPublicSwitch, AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest } from '@im/protocol'
 import { rest } from './http'
 
 export const listProviders = async (): Promise<AIProvider[]> => (await rest.get<AIProviderListResponse>('/admin/ai/providers')).items
@@ -18,6 +18,9 @@ export const putRoute = (feature: string, req: AIRouteUpdateRequest): Promise<AI
 /** 额度、排队、上下文、出网代理，还有公网总开关的状态；整份替换，总开关不在这里改。 */
 export const getSettings = (): Promise<AISettings> => rest.get('/admin/ai/settings')
 export const putSettings = (req: AISettingsUpdateRequest): Promise<AISettings> => rest.put('/admin/ai/settings', req)
+/** 已经开着时什么都不做，返回现在的状态；缺文号、确认或敏感词时返回 ai_public_confirm_required。 */
+export const enablePublic = (req: AIPublicEnableRequest): Promise<AIPublicSwitch> => rest.post('/admin/ai/public/enable', req)
+export const disablePublic = (): Promise<AIPublicSwitch> => rest.post('/admin/ai/public/disable')
 /** 命中就不发往公网的词；补充的整份替换。 */
 export const getWords = (): Promise<AISensitiveWords> => rest.get('/admin/ai/sensitive-words')
 export const putWords = (custom: string[]): Promise<AISensitiveWords> => rest.put('/admin/ai/sensitive-words', { custom })

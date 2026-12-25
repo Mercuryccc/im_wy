@@ -1,21 +1,25 @@
 <script setup lang="ts">
 /** 公网大模型（原型 AdminAIModels 左下）：总开关的状态、脱敏规则、敏感词表和出网代理。 */
-import type { AIProvider, AISensitiveWords, AISettings } from '@im/protocol'
+import type { AIProvider, AIPublicSwitch, AISensitiveWords, AISettings } from '@im/protocol'
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { getSettings, getWords } from '../../api/ai'
-import { AdminCard, StatusTag, failResult } from '../../components/common'
+import { disablePublic, getSettings, getWords } from '../../api/ai'
+import { AdminCard, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
+import MenuIcon from '../../components/MenuIcon.vue'
 import FootNote from '../open/FootNote.vue'
+import EnableDialog from './EnableDialog.vue'
 import ProxyDialog from './ProxyDialog.vue'
 import WordsDialog from './WordsDialog.vue'
 import { changeOf, stateOf } from './public'
 
 const props = defineProps<{ providers: AIProvider[] }>()
-/** 清空出网代理时，提供方的设置也跟着变。 */
+/** 总开关、出网代理变了，提供方的状态和设置也跟着变。 */
 const emit = defineEmits<{ change: [] }>()
 
 const settings = shallowRef<AISettings>()
 const words = shallowRef<AISensitiveWords>()
 const loading = ref(false)
+const closing = ref(false)
+const enableDialog = ref<InstanceType<typeof EnableDialog>>()
 const wordsDialog = ref<InstanceType<typeof WordsDialog>>()
 const proxyDialog = ref<InstanceType<typeof ProxyDialog>>()
 
@@ -35,6 +39,26 @@ const proxied = computed(() => props.providers.filter((p) => p.use_proxy).map((p
 function saved(latest: AISettings): void {
   settings.value = latest
   emit('change')
+}
+const turned = (state: AIPublicSwitch): void => saved({ ...settings.value!, public: state })
+
+/** 关闭要尽快生效，确认以后不再核对；别人已经关了的，接口什么都不做。 */
+async function close(): Promise<void> {
+  const asked = confirmDanger('关闭公网大模型？', {
+    title: '关闭公网大模型',
+    detail: ['马上停止向公网发送；正在用公网模型写的回答会中断，已经写出来的保留。', '已开放公网的能力改用内网平台的模型，没有内网模型的变为不可用。能力路由里的设置还在，下次开启后恢复生效。'],
+    confirmText: '关闭',
+  })
+  if (!(await asked)) return
+  closing.value = true
+  try {
+    turned(await disablePublic())
+    okResult('公网大模型已关闭')
+  } catch (e) {
+    failResult(e)
+  } finally {
+    closing.value = false
+  }
 }
 </script>
 
@@ -117,7 +141,32 @@ function saved(latest: AISettings): void {
       #foot
     >
       <FootNote>{{ settings.public.enabled ? '关闭后马上停止向公网发送，已开放公网的能力改用内网平台的模型' : '现在所有 AI 请求只用内网平台的模型' }}</FootNote>
+      <el-button
+        v-if="settings.public.enabled"
+        type="danger"
+        plain
+        :loading="closing"
+        @click="close"
+      >
+        <MenuIcon
+          name="lock"
+          :size="14"
+        />关闭公网大模型
+      </el-button>
+      <el-button
+        v-else
+        @click="enableDialog?.show()"
+      >
+        <MenuIcon
+          name="unlock"
+          :size="14"
+        />开启公网大模型…
+      </el-button>
     </template>
+    <EnableDialog
+      ref="enableDialog"
+      @saved="turned"
+    />
     <WordsDialog
       ref="wordsDialog"
       @saved="(latest) => (words = latest)"
