@@ -219,7 +219,7 @@ func (c *Cleaner) run(ctx context.Context, r *task.JobRun) (task.Result, error) 
 		}
 	}
 	if p.empty() {
-		if prev.Messages+prev.Files == 0 {
+		if prev.Messages+prev.Files+prev.AILogs+prev.AIUsage == 0 {
 			return task.Result{Summary: "没有开启，或者设置刚改过，这次没有清理"}, nil
 		}
 		p.messages, p.files, p.stopped = prev.MessagesBefore, prev.FilesBefore, true
@@ -385,14 +385,14 @@ func (c *Cleaner) messages(ctx context.Context, p plan, sum *tally) error {
 
 // ai 分批删除发往公网模型的留存和 AI 的调用记录，期限和消息一样。
 func (c *Cleaner) ai(ctx context.Context, p plan, sum *tally) error {
-	if err := c.aiRows(ctx, p, sum, min(c.batch, logBatch), func(q *db.Queries, limit int32, now *tally) (int64, error) {
+	if err := c.aiRows(ctx, p, sum, min(c.batch, logBatch), c.q.HasExpiredAIPublicLogs, func(q *db.Queries, limit int32, now *tally) (int64, error) {
 		n, err := q.DeleteAIPublicLogs(ctx, db.DeleteAIPublicLogsParams{CreatedAt: p.messages, Limit: limit})
 		now.AILogs += n
 		return n, err
 	}); err != nil {
 		return fmt.Errorf("AI 公网留存：%w", err)
 	}
-	if err := c.aiRows(ctx, p, sum, c.batch, func(q *db.Queries, limit int32, now *tally) (int64, error) {
+	if err := c.aiRows(ctx, p, sum, c.batch, c.q.HasExpiredAIUsage, func(q *db.Queries, limit int32, now *tally) (int64, error) {
 		n, err := q.DeleteAIUsage(ctx, db.DeleteAIUsageParams{CreatedAt: p.messages, Limit: limit})
 		now.AIUsage += n
 		return n, err
@@ -402,9 +402,13 @@ func (c *Cleaner) ai(ctx context.Context, p plan, sum *tally) error {
 	return nil
 }
 
-// aiRows 每次用 del 删 size 行，直到删完。
-func (c *Cleaner) aiRows(ctx context.Context, p plan, sum *tally, size int, del func(q *db.Queries, limit int32, now *tally) (int64, error)) error {
+// aiRows 每次用 del 删 size 行，直到 due 说没有到期的了。
+func (c *Cleaner) aiRows(ctx context.Context, p plan, sum *tally, size int, due func(context.Context, time.Time) (bool, error),
+	del func(q *db.Queries, limit int32, now *tally) (int64, error)) error {
 	for {
+		if found, err := due(ctx, p.messages); err != nil || !found { // 没有要删的就不管设置改没改：消息已经删完了
+			return err
+		}
 		if err := c.unchanged(ctx, p); err != nil {
 			return err
 		}

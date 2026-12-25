@@ -106,7 +106,8 @@ type kept struct {
 
 // Ask 检查 uid 现在能不能在 AI 对话里问 text，能就占住一个任务的名额。提问写好以后调返回的函数开始回答；没有写成时传 nil，让出名额。
 func (s *Service) Ask(ctx context.Context, uid int64, modelID, text string) (func(q *im.Message), error) {
-	if err := s.reserve(ctx, uid, protocol.AIFeatureChat, modelID, text); err != nil {
+	call := Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: modelID, Text: text}
+	if err := s.reserve(ctx, call); err != nil {
 		return nil, err
 	}
 	return func(q *im.Message) {
@@ -114,13 +115,14 @@ func (s *Service) Ask(ctx context.Context, uid int64, modelID, text string) (fun
 			s.tasks.free(uid)
 			return
 		}
-		s.launch(q, Call{UserID: uid, Feature: protocol.AIFeatureChat, ModelID: modelID}, nil)
+		s.launch(q, call, nil)
 	}, nil
 }
 
-// reserve 检查能不能再发起一个任务，能就占住一个名额，结束或不用了要 free。text 是用户写的内容。
-func (s *Service) reserve(ctx context.Context, uid int64, feature, modelID, text string) error {
-	if err := s.Check(ctx, uid, feature, modelID, text); err != nil {
+// reserve 检查能不能再发起一个任务，能就占住一个名额，结束或不用了要 free。
+func (s *Service) reserve(ctx context.Context, call Call) error {
+	uid := call.UserID
+	if err := s.Check(ctx, uid, call.Feature, call.ModelID, call.Text); err != nil {
 		return err
 	}
 	s.tasks.mu.Lock()
@@ -181,7 +183,10 @@ func guard(fn func() error) (err error) {
 // run 拼好要发的内容再生成。
 func (t *task) run(ctx context.Context, q *im.Message, call Call) (err error) {
 	if t.asker != nil {
-		call.Prompt = func(ctx context.Context, short bool) ([]Message, error) { return t.groupPrompt(ctx, q, short) }
+		call.trail = &trail{}
+		call.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
+			return t.groupPrompt(ctx, q, short, call.trail)
+		}
 	} else {
 		call, err = t.chatPrompt(ctx, q, call)
 	}

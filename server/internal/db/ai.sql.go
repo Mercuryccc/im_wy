@@ -346,6 +346,28 @@ func (q *Queries) FinishAIUsage(ctx context.Context, arg FinishAIUsageParams) er
 	return err
 }
 
+const hasExpiredAIPublicLogs = `-- name: HasExpiredAIPublicLogs :one
+SELECT EXISTS (SELECT 1 FROM ai_public_logs WHERE ai_public_logs.created_at < ?) AS found
+`
+
+func (q *Queries) HasExpiredAIPublicLogs(ctx context.Context, createdAt time.Time) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasExpiredAIPublicLogs, createdAt)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
+const hasExpiredAIUsage = `-- name: HasExpiredAIUsage :one
+SELECT EXISTS (SELECT 1 FROM ai_usage WHERE ai_usage.created_at < ?) AS found
+`
+
+func (q *Queries) HasExpiredAIUsage(ctx context.Context, createdAt time.Time) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasExpiredAIUsage, createdAt)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
 const insertAIProvider = `-- name: InsertAIProvider :execlastid
 INSERT INTO ai_providers (name, kind, base_url, models, max_concurrency, timeout_s, use_proxy, enabled, created_at, updated_at, updated_by)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -289,7 +289,8 @@ func (s *Service) ExportUsage(ctx context.Context, who Actor, q protocol.AIUsage
 	if err != nil {
 		return "", nil, err
 	}
-	name, head := "", []string{}
+	var name string
+	var head []string
 	switch q.GroupBy {
 	case protocol.AIUsageByUser:
 		name, head = "人员", []string{"姓名", "工号", "部门"}
