@@ -1,15 +1,17 @@
-/** 模型与路由 · 公网大模型卡片：显示什么，出网代理。 */
+/** 模型与路由 · 公网大模型卡片：显示什么，出网代理，总开关的开启和关闭。 */
 import { ApiError } from '@im/core'
-import type { AISettings, AISettingsUpdateRequest } from '@im/protocol'
+import type { AIPublicEnableRequest, AIPublicSwitch, AIRoute, AISettings, AISettingsUpdateRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ModelsPage from '../ai/ModelsPage.vue'
 import PublicCard from '../ai/PublicCard.vue'
-import { FOUR, onPublic, provider, publicProvider, route, settings, words } from './ai-data'
+import { FOUR, onPublic, provider, publicModel, publicProvider, route, settings, words } from './ai-data'
 import { DEPTS, byText, click, fill, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
+const ENABLE = 'POST /admin/ai/public/enable'
+const DISABLE = 'POST /admin/ai/public/disable'
 const PUT = 'PUT /admin/ai/settings'
 const WORDS = 'GET /admin/ai/sensitive-words'
 const squash = (s?: string | null): string => (s ?? '').replace(/\s+/g, ' ').trim()
@@ -17,17 +19,30 @@ const rows = (): string[] => [...document.querySelectorAll('.public dt')].map((t
 const box = (): string => squash([...document.querySelectorAll('.el-message-box')].filter(visible).at(-1)?.textContent)
 const dialog = (): string => squash([...document.querySelectorAll('.el-dialog')].filter(visible).at(-1)?.textContent)
 const closed = (): Promise<void> => vi.waitFor(() => expect(dialog()).toBe(''))
+const tag = (): string => squash(document.querySelector('.public .status-tag')?.textContent)
+const sure = (): HTMLButtonElement => byText('.el-dialog button', '确认开启') as HTMLButtonElement
+const ask = (): Promise<void> => click('.public button', '开启公网大模型…')
+async function know(): Promise<void> {
+  document.querySelector<HTMLElement>('.el-dialog .el-checkbox input')!.click()
+  await settle()
+}
 const by = { id: 9, display_name: '王强' }
+const at = '2026-12-20T02:00:00Z'
 
 let now: AISettings
+let items: AIRoute[]
+const turn = (state: AIPublicSwitch): AIPublicSwitch => (now = { ...now, public: state }).public
 beforeEach(() => {
   reset()
   onPublic()
   now = settings()
+  items = FOUR.map((f) => route(f))
   on('GET /admin/ai/settings', () => now)
-  on('GET /admin/ai/routes', () => ({ items: FOUR.map((f) => route(f)) }))
-  on('GET /admin/ai/providers', () => ({ items: [provider(), publicProvider({ use_proxy: !!now.proxy_url })] }))
+  on('GET /admin/ai/routes', () => ({ items }))
+  on('GET /admin/ai/providers', () => ({ items: [provider(), publicProvider({ status: now.public.enabled ? 'ok' : 'public_off', use_proxy: !!now.proxy_url })] }))
   on('GET /admin/depts', () => ({ items: DEPTS }))
+  on(ENABLE, ({ approval_no }: AIPublicEnableRequest) => turn(now.public.enabled ? now.public : { enabled: true, approval_no, changed_by: by, changed_at: at }))
+  on(DISABLE, () => turn({ ...now.public, enabled: false, changed_by: by, changed_at: at }))
   on(PUT, (req: AISettingsUpdateRequest) => (now = { ...now, ...req }))
 })
 
@@ -202,5 +217,136 @@ describe('弹窗的打开和保存', () => {
     done(settings({ proxy_url: 'http://proxy.example:3128' }))
     await closed()
     expect(sent(PUT)).toHaveLength(1)
+  })
+})
+
+describe('开启', () => {
+  it('要填文号、要勾选；开启后提供方和路由表的说明跟着变', async () => {
+    items[0] = route('chat', { fallback: publicModel, allow_public: true, public_depts: [{ id: 32, name: '运维组' }] })
+    items[1] = route('summary', { allow_public: true })
+    items[2] = route('writing', { allow_public: true, public_scope: 'all' })
+    items[3] = route('kb', { public_scope: 'all' })
+    await open(ModelsPage)
+    expect(pageText()).toContain('公网大模型没开，用不上')
+    await ask()
+    expect(dialog()).toContain('这些能力已经开放公网，开启后马上生效： 对话助手：信息技术部 / 运维组（含下级部门）写作辅助：全员保密部门批准文号')
+    expect(dialog()).not.toMatch(/会话总结|知识库问答/) // 没有选部门的、没有允许公网的不列
+    expect(sure().disabled).toBe(true)
+    await know()
+    await click('.el-dialog button', '确认开启')
+    await shows('请填写批准文号')
+    expect(sent(ENABLE)).toEqual([])
+    await fill('保密部门批准文号', ' 保密〔2027〕3 号 ')
+    await click('.el-dialog button', '确认开启')
+    expect(sent(ENABLE)).toEqual([{ approval_no: '保密〔2027〕3 号', acknowledged: true }])
+    await closed()
+    expect([tag(), box()]).toEqual(['已开启，按能力和部门开放', ''])
+    expect(pageText()).toContain('批准文号 保密〔2027〕3 号 · 王强')
+    expect(pageText()).not.toContain('公网大模型没开，用不上')
+    expect(squash([...document.querySelectorAll('.el-message')].at(-1)?.textContent)).toBe('公网大模型已开启')
+  })
+
+  it('还没有能力开放公网时，说明还要逐项开放；重开时上次填的没有了', async () => {
+    await open(PublicCard, { providers: [] })
+    await ask()
+    expect(dialog()).toContain('开启只是总开关；还要在“能力路由”里按能力和部门逐项开放')
+    await know()
+    await fill('保密部门批准文号', '旧的')
+    await click('.el-dialog button', '取消')
+    await closed()
+    await ask()
+    expect([sure().disabled, (byText('input', '保密部门批准文号') as HTMLInputElement).value]).toEqual([true, ''])
+    await know()
+    await fill('保密部门批准文号', '新的')
+    await click('.el-dialog button', '确认开启')
+    await shows('公网大模型已开启，请到“能力路由”里按能力和部门开放')
+  })
+
+  it('填的时候能力路由变了，先换成最新的再确认', async () => {
+    await open(PublicCard, { providers: [] })
+    await ask()
+    await know()
+    await fill('保密部门批准文号', '文号')
+    items[3] = route('kb', { allow_public: true, public_scope: 'all' })
+    await click('.el-dialog button', '确认开启')
+    await shows('能力路由刚被别人改过，开启后马上生效的已换成最新的，请核对后再开启')
+    expect([dialog(), sent(ENABLE)]).toEqual([expect.stringContaining('知识库问答：全员'), []])
+    await click('.el-dialog button', '确认开启')
+    expect(sent(ENABLE)).toHaveLength(1)
+  })
+
+  it('没有敏感词时不能开启；填的时候被别人清空了也说明', async () => {
+    on(WORDS, () => words({ custom: [] }))
+    await open(PublicCard, { providers: [] })
+    await ask()
+    await know()
+    expect([dialog(), sure().disabled]).toEqual([expect.stringContaining('敏感词表还是空的，不能开启'), true])
+    await click('.el-dialog button', '取消')
+    await closed()
+    on(WORDS, () => words({ builtin: ['示例'], custom: [] }))
+    await ask()
+    await know()
+    await fill('保密部门批准文号', '文号')
+    on(ENABLE, () => {
+      throw new ApiError(400, 'ai_public_confirm_required', '缺少内容', { missing: ['sensitive_words'] })
+    })
+    await click('.el-dialog button', '确认开启')
+    expect([dialog(), sure().disabled]).toEqual([expect.stringContaining('敏感词表还是空的，不能开启'), true])
+    expect(document.querySelectorAll('.el-message')).toHaveLength(0)
+  })
+
+  it('接口说文号不对的写在下面，别的用提示条说', async () => {
+    await open(PublicCard, { providers: [] })
+    await ask()
+    await know()
+    await fill('保密部门批准文号', '文号')
+    let error = new ApiError(400, 'ai_public_confirm_required', '缺少内容', { missing: ['approval_no'] })
+    on(ENABLE, () => {
+      throw error
+    })
+    await click('.el-dialog button', '确认开启')
+    await shows('请填写批准文号')
+    error = new ApiError(400, 'invalid_request', '参数不对', { fields: { approval_no: 'too_long' } })
+    await click('.el-dialog button', '确认开启')
+    await shows('最多 64 个字')
+    expect(document.querySelectorAll('.el-message')).toHaveLength(0)
+    error = new ApiError(503, 'unavailable', '服务暂时不可用')
+    await click('.el-dialog button', '确认开启')
+    await shows('服务暂时不可用')
+    expect([tag(), !!dialog()]).toEqual(['已关闭', true])
+  })
+
+  it('别人已经开启的，写明用的是别人填的文号', async () => {
+    await open(PublicCard, { providers: [] })
+    await ask()
+    await know()
+    await fill('保密部门批准文号', '我的文号')
+    turn({ enabled: true, approval_no: '别人的文号', changed_by: { id: 8, display_name: '李敏' }, changed_at: at })
+    await click('.el-dialog button', '确认开启')
+    expect(box()).toMatch(/^公网大模型已经开着李敏已经开启，批准文号是 别人的文号，你填的没有用上。要换批准文号，先关闭再开启。/)
+    expect(tag()).toBe('已开启，按能力和部门开放')
+  })
+})
+
+describe('关闭', () => {
+  it('先确认，写明会怎样；关了以后提供方跟着变', async () => {
+    turn({ enabled: true, approval_no: '文号', changed_by: by, changed_at: at })
+    await open(ModelsPage)
+    await click('.public button', '关闭公网大模型')
+    expect(box()).toMatch(/^关闭公网大模型关闭公网大模型？马上停止向公网发送；正在用公网模型写的回答会中断.*没有内网模型的变为不可用/)
+    await click('.el-message-box button', '取消')
+    expect([sent(DISABLE), tag()]).toEqual([[], '已开启，按能力和部门开放'])
+    on(DISABLE, () => {
+      throw new ApiError(503, 'unavailable', '服务暂时不可用')
+    })
+    await click('.public button', '关闭公网大模型')
+    await click('.el-message-box button', '关闭')
+    await shows('服务暂时不可用')
+    expect(tag()).toBe('已开启，按能力和部门开放')
+    on(DISABLE, () => turn({ ...now.public, enabled: false }))
+    await click('.public button', '关闭公网大模型')
+    await click('.el-message-box button', '关闭')
+    await shows('公网大模型已关闭')
+    expect([tag(), document.querySelector('.providers')!.textContent]).toEqual(['已关闭', expect.stringContaining('公网已关闭')])
   })
 })

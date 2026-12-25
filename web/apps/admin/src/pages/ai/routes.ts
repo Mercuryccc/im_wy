@@ -72,6 +72,9 @@ export const modelsOf = (r: AIRoute): Array<AIModelRef | null | undefined> => [r
 /** 部门写上级，不同上级下可以有同名的；部门树里没有的（没有取到、刚被删除）写 known 里的名称。 */
 export const deptOf = (store: DeptStore, known: DeptRef[], id: number): string =>
   store.byId.value.has(id) ? store.path(id) : known.find((d) => d.id === id)?.name ?? `部门 ${id}`
+/** 允许公网时对谁开放；没有选部门的是空字符串，谁也用不了。 */
+export const openTo = (store: DeptStore, r: AIRoute): string =>
+  r.public_scope === 'all' ? '全员' : r.public_depts.map((d) => deptOf(store, r.public_depts, d.id)).join('、')
 
 /** 模型下面的小字：是哪个提供方的；选了也用不上的、现在不可用的（过一会儿会再试）写原因，warn 为 true。 */
 export function sourceOf(m: AIModelRef, route: AIRoute, providers: AIProvider[]): { text: string; warn: boolean } {
