@@ -7,7 +7,7 @@
  * 文件：选择、粘贴（先确认）、拖放到聊天区发送；没传完的文件在消息流末尾显示上传卡片，
  * 右侧可以展开传输列表（和群信息栏二选一）；图片点开看大图。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   conversationTitle,
   formatFileSize,
@@ -543,6 +543,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onSelectKey))
 const saving = shallowRef<MessageFile>()
 
 watch(convId, () => {
+  // 输入区按会话重建：光标原来在输入框里的（例如点系统提醒换过来），换完还放在新的里面
+  if (document.activeElement?.id === 'composer') void nextTick(() => composer.value?.focus())
   closePasted()
   saving.value = undefined
   viewer.value = null
@@ -751,7 +753,7 @@ function openTransferConv(id: number): void {
               @reedit="reedit"
               @resend="(vm) => resend(convId, vm.key)"
               @stop-ai="stopTask"
-              @remind="(vm) => remindUnread(vm.key, vm.read?.unread)"
+              @remind="(vm, ids) => remindUnread(vm.key, ids ?? vm.read?.unread)"
               @locate="(seq, msgId) => locateMessage(convId, seq, msgId)"
               @preview="onPreview"
               @store="(vm) => blockedOffline() || (saving = vm.file)"

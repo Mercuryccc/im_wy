@@ -230,6 +230,9 @@ let orgLoading: number | undefined
 /** 正在取的时候又要取：取完再取一次。 */
 let orgAgain = false
 let orgTimer: ReturnType<typeof setTimeout> | undefined
+/** 没取到而连接还在：没有别的会再触发，隔这么久自己再取（同会话的对账）。 */
+const ORG_RETRY_MS = [5_000, 10_000, 20_000, 40_000, 60_000]
+let orgTries = 0
 const seenSystemSeq = new Map<number, number>()
 
 /** 登录成功或恢复会话后调用一次；重复调用无效。登出时 stop()。 */
@@ -323,9 +326,8 @@ export function stop(): void {
   clearImages()
   clearApps()
   if (idleChecker) clearInterval(idleChecker)
-  if (orgTimer) clearTimeout(orgTimer)
+  stopOrgTimer()
   idleChecker = undefined
-  orgTimer = undefined
   orgAgain = false
   clearDrafts()
   idleReported = false
@@ -365,6 +367,7 @@ function onClientState(s: ImState): void {
   // 恢复后先是 resyncing 再到 online，只算上线一次
   if (connected && !was) onOnline()
   else if (s === 'anonymous') stop()
+  else if (!connected) stopOrgTimer() // 重新连上时会再同步
 }
 
 function onOnline(): void {
@@ -427,6 +430,12 @@ export async function refreshConversation(convId: number): Promise<void> {
 
 // ---- 通讯录 ----
 
+function stopOrgTimer(): void {
+  if (orgTimer) clearTimeout(orgTimer)
+  orgTimer = undefined
+  orgTries = 0
+}
+
 async function loadOrg(): Promise<void> {
   const epoch = engine.epoch
   if (orgLoading === epoch) {
@@ -435,6 +444,8 @@ async function loadOrg(): Promise<void> {
   }
   orgLoading = epoch
   orgAgain = false
+  if (orgTimer) clearTimeout(orgTimer)
+  orgTimer = undefined
   try {
     const before = book.version
     const res = await im.org.sync(before)
@@ -447,9 +458,16 @@ async function loadOrg(): Promise<void> {
     if (desktopStore && book.version !== before) void engine.store.putMeta(ORG_BOOK_KEY, book.dump())
     state.orgReady = true
     state.orgFailed = false
+    orgTries = 0
   } catch {
-    // 已经有的照样显示，不换成“还没有取到”
-    if (epoch === engine.epoch) state.orgFailed = book.version === undefined
+    if (epoch === engine.epoch) {
+      // 已经有的照样显示，不换成“还没有取到”
+      state.orgFailed = book.version === undefined
+      if (connected && !orgAgain && !orgTimer) {
+        const wait = ORG_RETRY_MS[Math.min(orgTries++, ORG_RETRY_MS.length - 1)]! * (1 + Math.random() / 2)
+        orgTimer = setTimeout(() => void loadOrg(), wait)
+      }
+    }
   } finally {
     state.bookTick++
     if (orgLoading === epoch) {

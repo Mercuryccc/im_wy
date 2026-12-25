@@ -160,9 +160,10 @@ const extension = ref('')
 
 watch(
   me,
-  (m) => {
-    signature.value = m?.signature ?? ''
-    extension.value = m?.extension ?? ''
+  (m, was) => {
+    // 别人的资料变了、自己换了头像也会换新对象：改了还没保存的不动
+    if (signature.value === (was?.signature ?? '')) signature.value = m?.signature ?? ''
+    if (extension.value === (was?.extension ?? '')) extension.value = m?.extension ?? ''
   },
   { immediate: true },
 )
@@ -187,7 +188,7 @@ async function save(): Promise<void> {
     toast('分机只能是数字和连字符，最多 16 个字符', 'bad')
     return
   }
-  await saveProfile({ signature: signature.value.trim(), extension: ext })
+  if (await saveProfile({ signature: signature.value.trim(), extension: ext })) resetProfile() // 首尾空格没有存，框里也去掉
 }
 
 function resetProfile(): void {
