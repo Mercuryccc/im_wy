@@ -437,6 +437,29 @@ describe('刷新以前问文件库没答成：重新生成', () => {
     expect(mode.pickedAll.value).toBe(true)
     release({ items: [{ id: 3 }, { id: 4 }] })
     expect(await waiting).toEqual([])
+    // 那边选的是具体空间，也不算
+    mode.kbSpaces.value = [4]
+    await openConversation(3120)
+    mode.openAiChat(3120)
+    h.spaces.list.mockReturnValueOnce(new Promise((r) => (release = r)))
+    const next = again('lost8', { space_ids: [15] })
+    await openConversation(3121)
+    mode.openAiChat(3121)
+    expect(mode.kbSpaces.value).toEqual([4])
+    release({ items: [{ id: 3 }, { id: 4 }] })
+    expect(await next).toEqual([])
+  })
+
+  it('不知道原来指定的空间：用点按钮那一刻的范围，查任务时再换的不算', async () => {
+    await openConversation(3120)
+    mode.resetAiModes()
+    mode.openAiChat(3120)
+    mode.aiMode.value = 'kb'
+    h.spaces.list.mockResolvedValue({ items: [{ id: 3 }, { id: 4 }] })
+    mode.kbSpaces.value = [3]
+    const waiting = again('lost9', {})
+    mode.kbSpaces.value = [4]
+    expect(await waiting).toEqual([[3]])
   })
 })
 

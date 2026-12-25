@@ -93,6 +93,18 @@ describe('正文里是哪一稿起草内容', () => {
     expect(t.see(p('一、'))).toEqual({ source: '一、甲', edited: true })
   })
 
+  it('几段的稿子逐字删光后，自己写的第一段和它相同，再按回车：不算', () => {
+    const t = draftTracker()
+    const p = (...s: string[]) => s.map((x) => `<p>${x || '<br>'}</p>`).join('')
+    t.put(p('各部门：', '乙'), '甲')
+    for (const left of [p('各部门：', ''), p('各部门：'), p('各'), p('')]) t.see(left)
+    expect([t.see(p('各部门：')), t.see(p('各部门：', '')), t.see(p('各部门：', '明天停电'))]).toEqual([undefined, undefined, undefined])
+    // 段内换行的，删掉换行时占位的一起去掉
+    t.put('<p>各部门：<br>乙</p>', '丙')
+    for (const left of ['<p>各部门：<br><br></p>', p('各部门：'), p('各'), p('')]) t.see(left)
+    expect(t.see(p('各部门：'))).toBeUndefined()
+  })
+
   it('有几个框时各记各的', () => {
     const t = draftTracker()
     const [a, b] = [{}, {}]

@@ -6,7 +6,7 @@ import type { FileInfo } from '@im/protocol'
 import { conv, member, nextFrame, track, useFakeLayout } from '../../test/support'
 
 const h = vi.hoisted(() => ({
-  sendText: vi.fn(async () => {}), recall: vi.fn(), remind: vi.fn(), locate: vi.fn(),
+  sendText: vi.fn(async () => {}), recall: vi.fn(), resend: vi.fn(), remind: vi.fn(), locate: vi.fn(),
   files: { policy: vi.fn(), createUpload: vi.fn(), getUpload: vi.fn(), putChunk: vi.fn(async (..._: unknown[]) => {}), complete: vi.fn(), cancelUpload: vi.fn(async () => {}) },
 }))
 vi.mock('../../client', () => ({
@@ -24,7 +24,7 @@ vi.mock('../../im/session', async (actual) => {
     activeConversation, activeCaps: computed(() => activeConversation.value && conversationCaps(activeConversation.value, 9)),
     activeMessages: shallowRef<StoredMessage[]>([]), activeMembers: ref([]), activeReads: ref([]), hasOlder: ref(false), meId: ref(9),
     names: ref({ nameOf: (id: number) => ({ 9: '王强', 21: '李娜' })[id], roleOf: () => undefined }), avatarOf: () => undefined, originalText: () => undefined,
-    sendText: h.sendText, recall: h.recall, remindUnread: h.remind, locateMessage: h.locate,
+    sendText: h.sendText, recall: h.recall, resend: h.resend, remindUnread: h.remind, locateMessage: h.locate,
   }
 })
 
@@ -33,6 +33,7 @@ const session = (await import('../../im/session')) as unknown as {
   activeConversation: { value: StoredConversation }
   activeMessages: { value: StoredMessage[] }
   activeMembers: { value: unknown[] }
+  activeReads: { value: unknown[] }
   engine: { markRead: (convId: number, seq: number) => void }
 }
 const transfers = await import('../../im/transfers')
@@ -115,10 +116,46 @@ describe('消息列表', () => {
     await nextFrame()
     expect(w.get('.new-msgs').text()).toBe('2 条新消息')
     expect(shown(w)).not.toContain('第 43 条')
+    expect(Math.max(...markRead.mock.calls.map((c) => c[1] as number))).toBe(40) // 没看到的不报已读
     await w.get('.new-msgs').trigger('click')
     await nextFrame()
     await settle(w)
     expect([shown(w).at(-1), w.find('.new-msgs').exists()]).toEqual(['第 43 条', false])
+  })
+
+  it('撤回、重发、提醒未读、点引用：交给会话去做', async () => {
+    const quote = { msg_id: 'm1', seq: 1, sender_kind: 'user', sender_id: 21, kind: 'text', summary: '第 1 条' }
+    const list = [msg(1), { ...msg(2, 9), content: { text: '收到', quote } }, { ...msg(3, 9), seq: undefined, local: { status: 'failed' as const, error: '没有网络' } }]
+    session.activeReads.value = [{ user_id: 21, read_seq: 1, joined_seq: 0 }]
+    const w = await open(list)
+    await w.findAll('.stream [aria-label="消息操作"]')[1]!.trigger('click')
+    Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((b) => b.textContent!.trim().startsWith('撤回'))!.click()
+    await w.get('.stream .stt button').trigger('click')
+    await w.get('.stream button.rd').trigger('click')
+    document.querySelector<HTMLElement>('.im-pop .rmd')!.click()
+    await w.get('.stream .qt').trigger('click')
+    session.activeReads.value = []
+    expect([h.recall, h.resend, h.remind, h.locate].map((f) => f.mock.calls)).toEqual([[[2048, 'm2']], [[2048, 'm3']], [['m2', [21]]], [[2048, 1, 'm1']]])
+  })
+
+  it('撤回还剩多久：中途来了新消息也照实算，不提前收起', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      const w = await open([msg(1, 9)])
+      await vi.advanceTimersByTimeAsync(2000)
+      const mine = msg(2, 9)
+      session.activeMessages.value = [msg(1, 9), mine]
+      await nextFrame()
+      await w.findAll('.stream [aria-label="消息操作"]')[1]!.trigger('click')
+      // 上一次整分更新过去 39 秒了
+      await vi.advanceTimersByTimeAsync(97_000)
+      session.activeMessages.value = [msg(1, 9), mine, msg(3)]
+      await nextFrame()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(document.querySelector('.im-pop')?.textContent).toContain('剩 22 秒')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('引用一条再发送：带上引用的那条，发出后引用条收起', async () => {

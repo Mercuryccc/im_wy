@@ -156,8 +156,9 @@ const rows = computed<RowVM[]>(() => {
     nameOf: names.value.nameOf,
     roleOf: names.value.roleOf,
     caps: caps.value,
+    convType: conv.value?.type,
     reads: activeReads.value,
-    serverNow: im.serverNow(),
+    serverNow: im.serverNow() - Date.now() + wallNow.value, // 和 wallNow 同一时刻的
     wallNow: wallNow.value,
     originalText,
     direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,

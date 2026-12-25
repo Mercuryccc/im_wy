@@ -741,12 +741,12 @@ async function onEngineMessages(convId: number): Promise<void> {
   }
 }
 
-/** read.push 里的成员已读位置并进快照（只增不减；joined_seq 沿用打开会话时取到的）。 */
+/** read.push 里的成员已读位置并进快照（只增不减；joined_seq 沿用打开会话时取到的）。本机存下的不会删，名单里没有的是退出了的人。 */
 function mergeReads(push: MemberRead[]): void {
   const byId = new Map(meta.reads.map((r) => [r.user_id, r]))
   for (const r of push) {
     const prev = byId.get(r.user_id)
-    byId.set(r.user_id, { user_id: r.user_id, read_seq: Math.max(r.read_seq, prev?.read_seq ?? 0), joined_seq: prev?.joined_seq ?? 0 })
+    if (prev) byId.set(r.user_id, { ...prev, read_seq: Math.max(r.read_seq, prev.read_seq) })
   }
   meta.reads = [...byId.values()]
   state.metaTick++

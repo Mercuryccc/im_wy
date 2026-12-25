@@ -73,7 +73,7 @@ const rows = computed<RowVM[]>(() => {
     roleOf: () => undefined,
     caps: undefined,
     reads: [],
-    serverNow: im.serverNow(),
+    serverNow: im.serverNow() - Date.now() + wallNow.value, // 和 wallNow 同一时刻的
     wallNow: wallNow.value,
     originalText,
     ai: { appId: aiAppId.value, group: false, canAsk: (feature) => !aiProblem(feature), busy: busyQuestions() },
