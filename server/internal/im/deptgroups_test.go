@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"im/server/internal/org"
@@ -306,6 +308,59 @@ func TestDeptGroupVisibility(t *testing.T) {
 	wantCode(t, err, protocol.CodeNotFound)
 	if _, _, err := e.svc.Direct(ctx, 22, 21); err != nil {
 		t.Errorf("看得到的人发起单聊 = %v", err)
+	}
+}
+
+// 开着全员禁言的部门群没有了群管理员：禁言不变，谁都不能发言也不能关；任命新的部门管理员以后由他关。
+func TestDeptGroupMutedWithoutAdmin(t *testing.T) {
+	e := newDeptEnv(t)
+	ctx := context.Background()
+	e.sync(t)
+	g, on, off := e.conv(t, 3), true, false
+	if _, err := e.svc.UpdateGroup(ctx, 21, g, protocol.ConvUpdateRequest{MuteAll: &on}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "UPDATE users SET status = 'disabled' WHERE id = 21")
+	e.exec(t, "DELETE FROM user_roles WHERE user_id = 21")
+	e.changed(t)
+	e.sync(t)
+	_, err := e.send(22, g, 1, "text", `{"text":"有人吗"}`)
+	wantCode(t, err, protocol.CodeConvMuted)
+	_, err = e.svc.UpdateGroup(ctx, 22, g, protocol.ConvUpdateRequest{MuteAll: &off})
+	wantCode(t, err, protocol.CodeForbidden)
+
+	e.admin(t, 3, 22)
+	wantLines(t, "任命以后", e.sync(t), []string{"3#4 admins_added [22] → [11 12 22 51]"})
+	if _, err := e.svc.UpdateGroup(ctx, 22, g, protocol.ConvUpdateRequest{MuteAll: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.send(11, g, 2, "text", `{"text":"能说话了"}`); err != nil {
+		t.Error(err)
+	}
+}
+
+// 出错以后等 1 秒再试，接连出错时加倍，最多隔 1 分钟；对账期间组织数据又变了的，总是 1 秒。
+func TestDeptGroupsRetry(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want []int
+	}{{errors.New("数据库断了"), []int{1, 2, 4, 8, 16, 32, 60, 60}}, {errDeptsStale, []int{1, 1, 1}}} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			var got []int
+			last := time.Now()
+			svc := New(Config{Log: slog.New(slog.DiscardHandler), Org: func(context.Context) (*org.Snapshot, error) {
+				got = append(got, int(time.Since(last).Seconds()))
+				if last = time.Now(); len(got) > len(c.want) {
+					cancel()
+				}
+				return nil, c.err
+			}})
+			svc.RunDeptGroups(ctx)
+			if !slices.Equal(got[1:], c.want) {
+				t.Errorf("%v：隔了 %v 秒，应为 %v", c.err, got[1:], c.want)
+			}
+		})
 	}
 }
 

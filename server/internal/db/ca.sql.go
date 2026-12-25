@@ -140,7 +140,7 @@ const listGroupMembers = `-- name: ListGroupMembers :many
 SELECT m.conv_id, m.user_id
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
-WHERE c.type = 'group' AND m.status = 'active'
+WHERE c.type = 'group' AND c.dept_id IS NULL AND m.status = 'active'
 ORDER BY m.conv_id, m.user_id
 `
 
@@ -149,7 +149,7 @@ type ListGroupMembersRow struct {
 	UserID int64
 }
 
-// 全部群的在会话中的成员。
+// 全部普通群的在会话中的成员。部门群不算：根部门的群里是全单位的人，按同群下发会把隐藏、隔离的人的地址发给所有人。
 func (q *Queries) ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error) {
 	rows, err := q.db.QueryContext(ctx, listGroupMembers)
 	if err != nil {
@@ -177,7 +177,7 @@ const listMembersOfGroups = `-- name: ListMembersOfGroups :many
 SELECT m.conv_id, m.user_id
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
-WHERE c.type = 'group' AND m.status = 'active' AND m.conv_id IN (/*SLICE:conv_ids*/?)
+WHERE c.type = 'group' AND c.dept_id IS NULL AND m.status = 'active' AND m.conv_id IN (/*SLICE:conv_ids*/?)
 ORDER BY m.conv_id, m.user_id
 `
 

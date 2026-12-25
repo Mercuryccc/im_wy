@@ -124,8 +124,14 @@ func TestPeers(t *testing.T) {
 	e.connect(d1b, "192.0.2.12")
 	e.want("又上报了", "d1: +d1b", "d1b: =d1", "d2: +d1b", "d5: +d1b")
 
-	// 与看不到的人同群后互相列出，移出后删掉。
+	// 与看不到的人同群后互相列出，移出后删掉。只同在部门群的不算。
 	e.exec("INSERT INTO conversations (id, type, created_at, updated_at) VALUES (7, 'group', ?, ?), (8, 'direct', ?, ?)", e.now, e.now, e.now, e.now)
+	e.exec("INSERT INTO conversations (id, type, dept_id, created_at, updated_at) VALUES (9, 'group', 1, ?, ?)", e.now, e.now)
+	e.exec("INSERT INTO conversation_members (conv_id, user_id, joined_at) VALUES (9, 1, ?), (9, 2, ?), (9, 5, ?)", e.now, e.now, e.now)
+	e.svc.GroupChanged(9)
+	e.want("同在部门群")
+	e.svc.peers.loadedAt = time.Time{} // 重启后、隔一段时间会重新读全部的群
+	e.want("同在部门群，重新读过")
 	e.exec("INSERT INTO conversation_members (conv_id, user_id, joined_at) VALUES (7, 2, ?), (7, 5, ?), (8, 1, ?), (8, 5, ?)", e.now, e.now, e.now, e.now)
 	e.svc.GroupChanged(7)
 	e.svc.GroupChanged(8) // 单聊不算

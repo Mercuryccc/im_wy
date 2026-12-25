@@ -75,7 +75,7 @@ func (s *Service) RunDeptGroups(ctx context.Context) {
 		return
 	}
 	retry := deptRetry
-	for {
+	for ctx.Err() == nil {
 		wait := s.depts.wait()
 		if wait == 0 {
 			err := s.syncDeptGroups(ctx)
