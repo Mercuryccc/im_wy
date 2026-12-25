@@ -364,6 +364,21 @@ func TestAskInChat(t *testing.T) {
 		t.Errorf("同时重发 = %+v %v", r, err)
 	}
 
+	// 知识库问答由 AI 模块带着自己的检查写提问：重发不再问，别人的对话、群都不行。
+	ask := func(uid, conv int64, n int) string {
+		q, again, err := e.svc.AskChat(ctx, gateway.Identity{UserID: uid, DeviceID: "dv_1"}, conv, testID(n), "查文件", func(ctx context.Context) (func(*Message), error) { return ai.Ask(ctx, uid, "库") })
+		return fmt.Sprintf("%d %s %t %v %s", q.Seq, q.ContentText, again, err, ai.take())
+	}
+	ai.hook = nil
+	for want, got := range map[string]string{"3 查文件 false <nil> 问 1 库，答 3:查文件": ask(1, other, 5), "0  false im: not found ": ask(2, other, 6), "0  false im: conflict ": ask(1, id, 4)} {
+		if got != want {
+			t.Errorf("知识库问答 = %q，应为 %q", got, want)
+		}
+	}
+	if got := ask(1, other, 5); got != "3 查文件 true <nil> " {
+		t.Errorf("重发 = %q", got)
+	}
+
 	// 删除时先停下没结束的回答。
 	if err := e.svc.DeleteAIChat(ctx, 1, id); err != nil || ai.take() != fmt.Sprintf("停 1 %d", id) {
 		t.Errorf("删除 = %v", err)

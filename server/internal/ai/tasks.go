@@ -156,7 +156,7 @@ func (s *Service) launch(q *im.Message, call Call, asker *im.Member) *protocol.A
 func (s *Service) start(t *task, call Call, run func(context.Context) error) *protocol.AITaskStarted {
 	ctx, cancel := context.WithCancel(context.Background()) // 提问的人断线了也继续
 	t.s, t.uid, t.stop, t.done = s, call.UserID, cancel, make(chan struct{})
-	t.v.TaskID, t.v.Feature, t.v.State, t.v.CreatedAt = newTaskID(), call.Feature, protocol.AITaskQueued, s.now()
+	t.v.TaskID, t.v.Feature, t.v.State, t.v.CreatedAt = cmp.Or(t.v.TaskID, newTaskID()), call.Feature, protocol.AITaskQueued, s.now()
 	s.tasks.mu.Lock()
 	s.tasks.live[t.v.TaskID] = t
 	s.tasks.mu.Unlock()
