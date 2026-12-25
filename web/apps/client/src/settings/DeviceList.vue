@@ -21,6 +21,7 @@ async function load(): Promise<void> {
   failed.value = false
   try {
     data.value = await im.devices.list()
+    gone.value = new Set() // 设备 ID 不变：下线后又登录了的，重新取到时按登录着的显示
   } catch {
     failed.value = true
   }

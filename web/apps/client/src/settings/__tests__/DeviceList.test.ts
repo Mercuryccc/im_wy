@@ -76,6 +76,19 @@ it('没有下线成功：照旧显示，能再试；它已经自己退出了就�
   expect(rows()).toEqual([expect.stringContaining('当前设备'), '浏览器未登录', '手机 App未登录'])
 })
 
+it('下线了的又登录上来：重新取到后按登录着的显示，还能再下线', async () => {
+  h.list.mockResolvedValue(reply([mine, edge, phone]))
+  const { rows, click } = await open()
+  await click('下线', '.dev')
+  await click('下线', '.mdl')
+  expect(rows()[1]).toContain('已下线')
+  h.logout.mockRejectedValueOnce(new ApiError(404, 'not_found', '设备不存在或已经下线'))
+  h.list.mockResolvedValue(reply([mine, { ...edge, online: true }]))
+  await click('下线', '.dev')
+  await click('下线', '.mdl')
+  expect(rows()[1]).toMatch(/在线下线$/)
+})
+
 it('下线其他全部：确认一次，除本机外都写明已下线；请求没回来时再点不重复发', async () => {
   h.list.mockResolvedValue(reply([mine, edge, phone]))
   const { rows, click } = await open()

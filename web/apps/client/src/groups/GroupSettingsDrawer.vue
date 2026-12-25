@@ -45,6 +45,7 @@ import {
   transferOwner,
 } from '../im/session'
 import VirtualList from '../chat/VirtualList.vue'
+import { togglePerson } from '../contacts/card'
 import { openGroupSpace, useGroupSpace } from '../files/group'
 import MemberPicker from './MemberPicker.vue'
 import RobotPanel from './RobotPanel.vue'
@@ -452,28 +453,35 @@ async function confirmDissolve(): Promise<void> {
         >
           <template #default="{ item }">
             <div class="mr">
-              <ImFace
-                :name="item.user.display_name"
-                :size="36"
-                :user="{ id: item.user.id, avatar_ver: avatarOf(item.user.id) }"
-              />
-              <span class="mn">
-                <span class="mnt">
-                  <b>{{ item.user.display_name }}<template v-if="isMe(item.user.id)">（我）</template></b>
-                  <span
-                    v-if="item.role === 'owner'"
-                    class="tg"
-                  ><ImIcon
-                    name="crown"
-                    :size="12"
-                  />群主</span>
-                  <span
-                    v-else-if="item.role === 'admin'"
-                    class="tg"
-                  >群管理员</span>
+              <component
+                :is="isMe(item.user.id) ? 'span' : 'button'"
+                :type="isMe(item.user.id) ? undefined : 'button'"
+                class="mp"
+                @click="isMe(item.user.id) || togglePerson(item.user.id, item.user.display_name, $event.currentTarget as HTMLElement)"
+              >
+                <ImFace
+                  :name="item.user.display_name"
+                  :size="36"
+                  :user="{ id: item.user.id, avatar_ver: avatarOf(item.user.id) }"
+                />
+                <span class="mn">
+                  <span class="mnt">
+                    <b>{{ item.user.display_name }}<template v-if="isMe(item.user.id)">（我）</template></b>
+                    <span
+                      v-if="item.role === 'owner'"
+                      class="tg"
+                    ><ImIcon
+                      name="crown"
+                      :size="12"
+                    />群主</span>
+                    <span
+                      v-else-if="item.role === 'admin'"
+                      class="tg"
+                    >群管理员</span>
+                  </span>
+                  <small>{{ jobTitle(item) }}</small>
                 </span>
-                <small>{{ jobTitle(item) }}</small>
-              </span>
+              </component>
               <span
                 v-if="canSetAdmin(item) || canUnsetAdmin(item) || canRemove(item)"
                 class="ma"
@@ -916,6 +924,20 @@ async function confirmDissolve(): Promise<void> {
   align-items: center;
   gap: 12px;
   border-bottom: 1px solid var(--hl);
+}
+/* 点头像、姓名弹出小资料卡；本人的不能点 */
+.mp {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
 }
 .mn {
   flex: 1;

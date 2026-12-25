@@ -149,6 +149,19 @@ describe('通讯录', () => {
     expect(sendFilesTo).toHaveBeenCalledWith(21)
   })
 
+  it('资料卡在姓名下面写个性签名；没填、只有姓名的人不写', async () => {
+    const wrapper = mountPane()
+    await flushPromises()
+    const sig = async (more: Partial<OrgContact>) => {
+      vi.mocked(im.org.user).mockResolvedValue({ ...LI, ...more })
+      selectedUserId.value = undefined
+      await flushPromises()
+      await pick(wrapper, '李娜')
+      return wrapper.find('.hero .sig').exists() && wrapper.get('.hero .sig').text()
+    }
+    expect([await sig({ signature: '周五在机房' }), await sig({ signature: ' ' }), await sig({ signature: '周五在机房', limited: true })]).toEqual(['周五在机房', false, false])
+  })
+
   it('取不到最新资料时沿用通讯录里的', async () => {
     vi.mocked(im.org.user).mockRejectedValue(new Error('404'))
     const wrapper = mountPane()

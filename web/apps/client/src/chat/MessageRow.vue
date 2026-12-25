@@ -47,6 +47,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  /** 点了别人的头像：弹出小资料卡。 */
+  person: [userId: number, name: string, anchor: HTMLElement]
   quote: [vm: MessageVM]
   recall: [vm: MessageVM]
   reedit: [text: string, msgId: string]
@@ -544,12 +546,25 @@ async function copy(): Promise<void> {
       class="msg"
       :class="{ aim: vm.ai }"
     >
+      <button
+        v-if="vm.senderKind === 'user' && vm.senderId !== undefined"
+        type="button"
+        class="fcb"
+        :aria-label="`查看 ${vm.senderName} 的资料`"
+        @click="emit('person', vm.senderId, vm.senderName, $event.currentTarget as HTMLElement)"
+      >
+        <ImFace
+          :name="vm.senderName"
+          :size="36"
+          :user="{ id: vm.senderId, avatar_ver: avatarOf(vm.senderId) }"
+        />
+      </button>
       <ImFace
+        v-else
         :name="vm.senderName"
-        :shape="vm.senderKind === 'user' ? 'person' : vm.tag === 'AI' ? 'ai' : 'square'"
+        :shape="vm.tag === 'AI' ? 'ai' : 'square'"
         :icon="vm.icon"
         :size="36"
-        :user="vm.senderKind === 'user' && vm.senderId !== undefined ? { id: vm.senderId, avatar_ver: avatarOf(vm.senderId) } : undefined"
       />
       <div class="mb">
         <span class="who">
@@ -847,6 +862,16 @@ async function copy(): Promise<void> {
   max-width: 680px;
 }
 /* AI 的回答：琥珀区块比气泡宽 */
+.fcb {
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  font: inherit;
+}
 .msg.aim {
   max-width: 800px;
 }

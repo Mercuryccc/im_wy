@@ -98,6 +98,7 @@ import GroupInfoPanel from './GroupInfoPanel.vue'
 import GroupRobots from './GroupRobots.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
+import { togglePerson } from '../contacts/card'
 import RecordDialog from './RecordDialog.vue'
 import SelectBar from './SelectBar.vue'
 import TransferPanel from './TransferPanel.vue'
@@ -748,6 +749,7 @@ function openTransferConv(id: number): void {
               :file-state="fileStateOf(item)"
               :selecting="selecting"
               :selected="selecting && selectedKeys.has(item.key)"
+              @person="togglePerson"
               @quote="startQuote"
               @recall="(vm) => recall(convId, vm.key)"
               @reedit="reedit"
@@ -931,8 +933,10 @@ function openTransferConv(id: number): void {
       :conv="conv"
       :caps="caps"
       :members="activeMembers"
+      :me-id="meId"
       :name-of="names.nameOf"
       :avatar-of="avatarOf"
+      @person="(user, anchor) => togglePerson(user.id, user.display_name, anchor)"
       @close="showInfo = false"
       @edit-notice="openSettings('settings')"
       @manage="openSettings('members')"
