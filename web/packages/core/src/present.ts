@@ -212,8 +212,23 @@ function actorName(id: number | undefined, ctx: SystemTextContext): string {
   return id === ctx.meId ? '你' : ctx.nameOf(id) || UNKNOWN_USER_NAME
 }
 
-function names(ids: number[] | undefined, ctx: SystemTextContext): string {
-  return (ids ?? []).map((id) => actorName(id, ctx)).join('、')
+/**
+ * 被操作的人，本人在其中时“你”在最前。不超过 10 人全部列出，更多时写“张伟、李娜、王强等 1000 人”。
+ * 两人以上查不到姓名时只列查得到的，一个都查不到就只写人数，不连写“某同事”。
+ */
+function targetNames(ids: number[], ctx: SystemTextContext): string {
+  const all = ids.length <= 10
+  const known: string[] = ids.includes(ctx.meId) ? ['你'] : []
+  for (const id of ids) {
+    if (!all && known.length === 3) break
+    const name = id !== ctx.meId && ctx.nameOf(id)
+    if (name) known.push(name)
+  }
+  if (all && known.length >= ids.length - 1) {
+    return [...(ids.includes(ctx.meId) ? ['你'] : []), ...ids.filter((id) => id !== ctx.meId).map((id) => actorName(id, ctx))].join('、')
+  }
+  if (known.length === 1 && known[0] === '你') return `你和另外 ${ids.length - 1} 人`
+  return known.length ? `${known.join('、')}等 ${ids.length} 人` : `${ids.length} 人`
 }
 
 /** 除 system·recall 之外的系统事件文字；recall 事件不单独成行，见 recallText。 */
@@ -221,19 +236,16 @@ export function systemMessageText(content: SystemContent, ctx: SystemTextContext
   const actor = actorName(content.actor_id, ctx)
   const targets = content.user_ids ?? []
   const meTargeted = targets.includes(ctx.meId)
-  const you = (others: string) => (meTargeted ? ['你', ...targets.filter((id) => id !== ctx.meId).map((id) => actorName(id, ctx))].join('、') : others)
+  const list = targetNames(targets, ctx)
   switch (content.event) {
     case 'group_created':
       if (!actor) return '部门群已建立'
       return meTargeted ? `${actor}邀请你加入了群聊` : `${actor}创建了群聊`
-    case 'members_added': {
-      const list = you(names(targets, ctx))
+    case 'members_added':
       return !actor ? `${list}加入了部门群` : `${actor}邀请${list}加入了群聊`
-    }
-    case 'member_removed': {
-      if (!actor) return meTargeted ? '你已不在本部门，已离开部门群' : `${names(targets, ctx)}已离开部门群`
-      return `${actor}将${you(names(targets, ctx))}移出了群聊`
-    }
+    case 'member_removed':
+      if (!actor) return meTargeted ? '你已不在本部门，已离开部门群' : `${list}已离开部门群`
+      return `${actor}将${list}移出了群聊`
     case 'member_left':
       return `${actor}退出了群聊`
     case 'group_renamed':
@@ -243,18 +255,12 @@ export function systemMessageText(content: SystemContent, ctx: SystemTextContext
       return `${actor}修改了群公告`
     case 'group_mute_all':
       return content.mute_all ? `${actor}开启了全员禁言，只有群主和群管理员可以发言` : `${actor}关闭了全员禁言`
-    case 'owner_transferred': {
-      const list = you(names(targets, ctx))
+    case 'owner_transferred':
       return actor ? `${actor}将群主转让给${list}` : `原群主账号已停用，群主已转给${list}`
-    }
-    case 'admins_added': {
-      const list = you(names(targets, ctx))
+    case 'admins_added':
       return !actor ? `${list}成为部门管理员，已设为群管理员` : `${actor}将${list}设为群管理员`
-    }
-    case 'admins_removed': {
-      const list = you(names(targets, ctx))
+    case 'admins_removed':
       return !actor ? `${list}不再是部门管理员，已取消群管理员` : `${actor}取消了${list}的群管理员`
-    }
     case 'group_dissolved':
       return actor ? `${actor}已解散该群` : '部门已删除，部门群已解散'
     default:

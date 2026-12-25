@@ -112,7 +112,7 @@ describe('人员与部门页面', () => {
     await click('button', '编辑')
     await click('button', '移除 综合办公室')
     await click('button', '保存')
-    await shows('张伟（IT0012）不再是「综合办公室」的部门管理员')
+    await shows('张伟（IT0012）不再是「综合办公室」的部门管理员。「综合办公室」的部门群将没有群管理员')
     await click('.el-message-box button', '取消')
     expect(sent('PATCH /admin/users/17')).toEqual([])
     await click('button', '保存')

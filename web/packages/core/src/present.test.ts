@@ -151,6 +151,32 @@ describe('system 提示行', () => {
     expect(s({ event: 'members_added', actor_id: 99, user_ids: [98] })).toBe('某同事邀请某同事加入了群聊')
   })
 
+  it('人多时只列前三个和总人数，“你”在最前；查不到姓名的不连写“某同事”', () => {
+    const range = (n: number, from = 101) => Array.from({ length: n }, (_, i) => from + i)
+    const text = (event: string, user_ids: number[], actor_id = 0, known = (id: number) => id < 9000) =>
+      systemMessageText({ event, actor_id, user_ids } as never, { meId: 9, nameOf: (id) => (id === 21 ? '李娜' : known(id) ? `甲${id}` : undefined) })
+    const added = (ids: number[], known?: (id: number) => boolean) => text('members_added', ids, 0, known)
+
+    expect(added(range(10))).toBe(`${range(10).map((id) => `甲${id}`).join('、')}加入了部门群`)
+    expect(added([...range(9), 9])).toBe(`你、${range(9).map((id) => `甲${id}`).join('、')}加入了部门群`)
+    expect(added(range(11))).toBe('甲101、甲102、甲103等 11 人加入了部门群')
+    expect(added(range(1000))).toBe('甲101、甲102、甲103等 1000 人加入了部门群')
+    expect(added([...range(999), 9])).toBe('你、甲101、甲102等 1000 人加入了部门群')
+
+    expect(text('members_added', range(12), 21)).toBe('李娜邀请甲101、甲102、甲103等 12 人加入了群聊')
+    expect(text('member_removed', range(200))).toBe('甲101、甲102、甲103等 200 人已离开部门群')
+    expect(text('member_removed', [...range(200), 9])).toBe('你已不在本部门，已离开部门群')
+    expect(text('member_removed', [...range(11), 9], 21)).toBe('李娜将你、甲101、甲102等 12 人移出了群聊')
+    expect(text('admins_added', range(11))).toBe('甲101、甲102、甲103等 11 人成为部门管理员，已设为群管理员')
+    expect(text('admins_removed', range(11), 21)).toBe('李娜取消了甲101、甲102、甲103等 11 人的群管理员')
+
+    const nobody = () => false
+    expect([added(range(1000), nobody), added(range(2), nobody)]).toEqual(['1000 人加入了部门群', '2 人加入了部门群'])
+    expect([added([...range(999), 9], nobody), added([9, 101, 102], nobody)]).toEqual(['你和另外 999 人加入了部门群', '你和另外 2 人加入了部门群'])
+    expect(added(range(1000), (id) => id > 1000)).toBe('甲1001、甲1002、甲1003等 1000 人加入了部门群') // 前面的查不到，往后找
+    expect([added(range(3), (id) => id !== 102), added(range(3), (id) => id === 102)]).toEqual(['甲101、某同事、甲103加入了部门群', '甲102等 3 人加入了部门群'])
+  })
+
   it('撤回提示：本人、群管理员撤回别人的消息', () => {
     expect(recallText({ sender_id: 9, sender_kind: 'user', recalled: { by: 9, at: '' } }, group)).toBe('你撤回了一条消息')
     expect(recallText({ sender_id: 21, sender_kind: 'user', recalled: { by: 21, at: '' } }, group)).toBe('李娜撤回了一条消息')

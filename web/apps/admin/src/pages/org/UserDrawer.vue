@@ -15,7 +15,7 @@ import { AdminForm, NoteBar, StatusTag, confirmDanger, failResult, okResult } fr
 import { fullTime, shortTime } from '../../format'
 import DeptPicker from './DeptPicker.vue'
 import { USER_SOURCES, userState } from './labels'
-import { adminDepts, labelOf } from './limits'
+import { adminDepts, labelOf, unmanagedNote } from './limits'
 import PersonCell from './PersonCell.vue'
 import { FIELD_NAMES, changes, createBody, mainDept, rebase, saveErrors, toForm, userRules } from './userForm'
 import type { DeptStore } from './useDepts'
@@ -102,7 +102,7 @@ async function confirmLeave(u: AdminUser): Promise<boolean> {
   const lost = adminDepts(u).filter((id) => !form.depts.some((d) => d.dept_id === id))
   if (!lost.length) return true
   const self = u.id === auth.identity?.id && !auth.isSysadmin
-  return confirmDanger(`移出后，${labelOf(u)}不再是「${lost.map(props.store.path).join('」「')}」的部门管理员。`, {
+  return confirmDanger(`移出后，${labelOf(u)}不再是「${lost.map(props.store.path).join('」「')}」的部门管理员。${unmanagedNote(props.store, [u], lost)}`, {
     title: '同时撤销管理角色',
     detail: self ? '这是你自己的账号：保存后你立即不能再管理这个部门，要由系统管理员重新任命。' : '以后移回来也不会自动恢复，要重新任命。',
     confirmText: '移出并保存',
