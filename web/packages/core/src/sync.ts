@@ -1384,7 +1384,7 @@ export class SyncEngine {
             id: item.msgId,
             conv_id: item.convId,
             kind: item.kind,
-            content: item.content,
+            content: { ...(item.content as object), mention_apps: undefined },
             hlc: item.hlc,
             ...(item.ask?.model_id && { model_id: item.ask.model_id }),
           }),

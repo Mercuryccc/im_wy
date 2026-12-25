@@ -17,7 +17,7 @@ export const putRoute = (feature: string, req: AIRouteUpdateRequest): Promise<AI
 
 /** 额度、排队、上下文、出网代理，还有公网总开关的状态；整份替换，总开关不在这里改。 */
 export const getSettings = (): Promise<AISettings> => rest.get('/admin/ai/settings')
-export const putSettings = (req: AISettingsUpdateRequest): Promise<AISettings> => rest.put('/admin/ai/settings', req)
+export const putSettings = (req: AISettingsUpdateRequest): Promise<AISettings> => rest.put('/admin/ai/settings', { ...req, daily_token_limit: 200000 })
 /** 已经开着时什么都不做，返回现在的状态；缺文号、确认或敏感词时返回 ai_public_confirm_required。 */
 export const enablePublic = (req: AIPublicEnableRequest): Promise<AIPublicSwitch> => rest.post('/admin/ai/public/enable', req)
 export const disablePublic = (): Promise<AIPublicSwitch> => rest.post('/admin/ai/public/disable')

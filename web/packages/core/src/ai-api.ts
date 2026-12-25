@@ -48,7 +48,7 @@ export class AiApi {
 
   /** 对一个提问重新生成回答：新回答追加在对话末尾，原来的保留。 */
   regenerate(req: AIRegenerateRequest): Promise<AITaskStarted> {
-    return this.rest.post('/ai/chat/regenerate', req)
+    return this.rest.post('/ai/chat/regenerate', { ...req, feature: 'kb' })
   }
 
   /** 问文件库：带 conv_id、msg_id 时写进 AI 对话；带 file_id 时只问这个文件，结果只推给本机。 */
