@@ -1061,12 +1061,14 @@ export async function changePassword(oldPassword: string, newPassword: string): 
   }
 }
 
-/** 设置本人状态：busy、away，或 online（清除手动状态、恢复自动）。 */
-export async function setMyPresence(req: OrgSetPresenceRequest): Promise<void> {
+/** 设置本人状态：busy、away，或 online（清除手动状态、恢复自动）。返回有没有设成功。 */
+export async function setMyPresence(req: OrgSetPresenceRequest): Promise<boolean> {
   try {
     putPresence(await im.org.setPresence(req))
+    return true
   } catch (e) {
     toastError(e, '状态没有设置')
+    return false
   }
 }
 

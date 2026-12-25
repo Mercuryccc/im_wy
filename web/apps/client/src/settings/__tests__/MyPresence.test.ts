@@ -80,6 +80,23 @@ it('没有设成功：回到原来的状态；没回来时再点不重复发', a
   expect(picked()).toEqual(['在线'])
 })
 
+it('说明没有存上：刚写的留着，可以再点一次“保存”；换状态没成功也不清掉', async () => {
+  stored = { user_id: 9, status: 'busy', note: '会议中', manual: true }
+  const { w, choose, note } = await open()
+  await note().setValue('会议中，三点回来')
+  vi.mocked(im.org.setPresence).mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(note().element.value).toBe('会议中，三点回来')
+  await choose('离开')
+  expect(note().element.value).toBe('会议中，三点回来')
+  expect(w.find('[type="submit"]').exists()).toBe(true)
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(w.text()).toContain('别人看到的是“忙碌 · 会议中，三点回来”')
+  expect(w.find('[type="submit"]').exists()).toBe(false)
+})
+
 it('设置前发出的查询晚回来：不盖掉刚设的', async () => {
   let late = (_: OrgPresence[]): void => undefined
   vi.mocked(im.org.presence).mockReturnValueOnce(new Promise((r) => (late = r)))

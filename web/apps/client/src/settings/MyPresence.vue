@@ -39,9 +39,9 @@ const desc = computed(() => {
 async function send(req: OrgSetPresenceRequest): Promise<void> {
   if (setting.value) return
   setting.value = req.status
-  await setMyPresence(req)
+  const ok = await setMyPresence(req)
   setting.value = ''
-  note.value = saved.value
+  if (ok) note.value = saved.value // 没有设成功时留着刚写的，可以再点一次
 }
 
 function choose(status: string): void {
