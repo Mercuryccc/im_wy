@@ -27,6 +27,7 @@ import {
   recallText,
   readonlyText,
   searchGroups,
+  SELF_CONV_TITLE,
   senderLabel,
   splitHighlight,
   systemMessageText,
@@ -960,7 +961,7 @@ function clearKeyword(): void {
                   </span>
                   <span class="cr"><span class="cp ell">{{ contactLine(c) }}</span></span>
                 </span>
-                <span class="lk">发消息</span>
+                <span class="lk">{{ c.id === meId ? SELF_CONV_TITLE : '发消息' }}</span>
               </button>
             </div>
           </div>

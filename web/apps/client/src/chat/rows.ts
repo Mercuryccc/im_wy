@@ -204,13 +204,16 @@ function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | '
 function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM | undefined {
   if (!quote?.msg_id) return undefined
   const target = byId.get(quote.msg_id)
-  const recalled = !!target?.recalled
+  // 服务端补全过的引用带着序号，这时没有摘要就是原消息撤回了，不管它在不在本机
+  const recalled = !!target?.recalled || (quote.seq !== undefined && !quote.summary)
+  // 还没发出去的只有消息 ID：发送者看本机的原消息
+  const from = quote.sender_id === undefined && target ? target : quote
   const who =
-    quote.sender_kind === 'app' || quote.sender_kind === 'robot'
-      ? senderLabel({ sender_kind: quote.sender_kind, sender_id: quote.sender_id }, ctx.nameOf)
-      : quote.sender_id === ctx.meId
+    from.sender_kind === 'app' || from.sender_kind === 'robot'
+      ? senderLabel({ sender_kind: from.sender_kind, sender_id: from.sender_id }, ctx.nameOf)
+      : from.sender_id === ctx.meId
         ? '我'
-        : (ctx.nameOf(quote.sender_id ?? 0) ?? UNKNOWN_USER_NAME)
+        : (ctx.nameOf(from.sender_id ?? 0) ?? UNKNOWN_USER_NAME)
   // 被引用的消息撤回后只显示提示，不再显示摘要（messages.md）
   const text = recalled
     ? '该消息已撤回'
@@ -286,7 +289,8 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     peerRead: ctx.convType === 'direct' && reads && reads.read.length + reads.unread.length ? reads.read.length > 0 : undefined,
     state: msg.local?.status,
     error: msg.local?.error,
-    canQuote: senderKind !== 'system' && !!ctx.caps?.canSend,
+    // 服务端没有的消息引用了也发不出去；还在发的排在前面，会先到
+    canQuote: senderKind !== 'system' && msg.local?.status !== 'failed' && msg.p2p?.state !== 'rejected' && !!ctx.caps?.canSend,
     forward: forwardWay(msg),
     canRecall: canRecall && msg.seq !== undefined,
     recallDeadline,

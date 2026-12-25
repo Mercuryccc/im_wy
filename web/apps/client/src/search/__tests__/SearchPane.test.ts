@@ -365,6 +365,11 @@ describe('搜索页', () => {
     expect(wrapper.find('[aria-label="联系人"]').text()).toContain('发消息')
     await wrapper.find('[aria-label="联系人"] button').trigger('click')
     expect(fake.openDirect).toHaveBeenCalledWith(21)
+
+    fake.contacts.push(contact({ id: 9, display_name: '王强' }))
+    searchKeyword.value = '王强'
+    await nextTick()
+    expect(wrapper.find('[aria-label="联系人"] .lk').text()).toBe('文件传输助手') // 自己
   })
 
   it('筛选里的“会话”选一个会话：搜索限定到它，并记到 session 的会话范围里', async () => {

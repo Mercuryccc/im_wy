@@ -30,7 +30,7 @@ const h = vi.hoisted(() => {
     own.state = s
     emit('onStateChange', s)
   }
-  return { im, own, calls, emit, setState, shown: [] as string[] }
+  return { im, own, calls, emit, setState, shown: [] as string[], notices: [] as Array<{ title: string; body: string; group: boolean; reply: boolean }> }
 })
 vi.mock('../../client', () => ({ im: h.im, APP_VERSION: '0', MOCK_ENABLED: false }))
 vi.mock('@im/ui', () => ({ avatarColorVar: () => '', avatarInitial: () => '' }))
@@ -62,7 +62,7 @@ const message = (id: string, extra: Partial<StoredMessage> = {}): StoredMessage 
   ({ id, conv_id: 7, seq: 3, hlc: '118000000000000000', sender_id: 17, sender_kind: 'user', kind: 'text', content: { text: '在吗' }, origin: 'p2p', created_at: '2026-12-24T01:00:00Z', ...extra }) as StoredMessage
 
 beforeAll(async () => {
-  systemNotify.current = { available: () => true, show: (n: { key: string }) => !!h.shown.push(n.key) } as never
+  systemNotify.current = { available: () => true, show: (n: (typeof h.notices)[number] & { key: string }) => !!h.shown.push(n.key) && !!h.notices.push(n) } as never
   await session.engine.store.putConversation({ id: 7, type: 'direct', max_seq: 2, peer_user: { id: 17, display_name: '张伟' } } as never)
   await session.engine.store.putConversation({ id: 8, type: 'group', name: '机房', max_seq: 2, status: 'active' } as never)
   session.start()
@@ -70,6 +70,7 @@ beforeAll(async () => {
 })
 beforeEach(() => {
   h.shown.length = 0
+  h.notices.length = 0
   h.calls.length = 0
 })
 afterAll(async () => {
@@ -431,7 +432,7 @@ describe('降级直连的界面接线', () => {
         return v
       }
       h.own.convs = { settings: late({ pinned: true, muted: true, hidden_seq: 9 }), update: late({}), get: async () => mine }
-      h.own.org = { updateMe: late({ id: 9, display_name: '林晓' }), uploadAvatar: late({ avatar_ver: 777 }) }
+      h.own.org = { idle: async () => undefined, updateMe: late({ id: 9, display_name: '林晓' }), uploadAvatar: late({ avatar_ver: 777 }) }
       const { me } = session.book
       clearToasts()
       const all = [session.setPinned(13, true), session.hideConversation(13), session.renameGroup(13, '改名'), session.saveProfile({}), session.uploadMyAvatar(new Blob(['x']))]
@@ -512,5 +513,86 @@ describe('降级直连的界面接线', () => {
     await reopen()
     expect(marks).toHaveLength(1)
     page.visibilityState = 'hidden'
+  })
+})
+
+describe('提醒、在线状态、和自己的会话', () => {
+  const quiet = { type: 'group', name: '值班', status: 'active', muted: true, max_seq: 2, hidden_seq: 2, joined_seq: 0, read_seq: 2, unread: 0 }
+  const chat = { type: 'direct', status: 'active', peer_user: { id: 17, display_name: '张伟' }, max_seq: 2, joined_seq: 0, read_seq: 2, unread: 0 }
+  const push = (conv_id: number, over: Partial<StoredMessage> = {}) => h.emit('onPush', { t: 'msg.push', d: message(`n${conv_id}`, { conv_id, origin: 'online', ...over }) })
+  const seen = () => h.notices.map((n) => [n.title, n.body, n.group, n.reply])
+  beforeEach(() => {
+    h.setState('online')
+    page.visibilityState = 'hidden'
+    h.own.wsRequest = async (t: string) => (t === 'sync.msgs' ? { items: [], has_more: false } : {})
+    h.own.org = { idle: async () => undefined }
+  })
+  afterAll(() => void delete h.own.org)
+
+  it('免打扰又从列表移除的群：普通消息不提醒，@本人的照样提醒，标题是群名', async () => {
+    for (const id of [21, 22]) await session.engine.putConversation({ ...quiet, id } as never)
+    h.own.convs = { get: () => new Promise(() => undefined) }
+    push(21)
+    push(22, { sender_id: 404, content: { text: '@林晓 在吗', mentions: [9] } })
+    await settle()
+    expect(seen()).toEqual([['值班', '某同事：@林晓 在吗', true, false]])
+  })
+
+  it('移除过的、第一次发来的单聊：标题是对方姓名，能快速回复；取不到资料才写“新消息”', async () => {
+    await session.engine.putConversation({ ...chat, id: 23, hidden_seq: 2 } as never)
+    h.own.convs = { get: async (id: number) => (id === 24 ? { ...chat, id } : Promise.reject(new Error('超时'))) }
+    push(23)
+    await settle()
+    push(24)
+    await settle()
+    push(25, { sender_id: 404 })
+    await settle()
+    expect(seen()).toEqual([['张伟', '在吗', false, true], ['张伟', '在吗', false, true], ['新消息', '某同事：在吗', true, false]])
+  })
+
+  it('等资料时退出登录：不提醒', async () => {
+    let done = (_: unknown): void => undefined
+    h.own.convs = { get: () => new Promise((r) => (done = r)) }
+    push(26)
+    await settle()
+    session.stop()
+    done({ ...chat, id: 26 })
+    await settle()
+    expect(seen()).toEqual([])
+    session.start()
+    await settle()
+  })
+
+  it('人离开时断线又连上：再报一次空闲；断线时离开的连上后补报；人在就不报', async () => {
+    const idle = vi.fn(async (_: { idle: boolean }) => undefined)
+    h.own.org = { idle }
+    const show = (state: string) => ((page.visibilityState = state), page.change())
+    const reconnect = () => ['reconnecting', 'resyncing', 'online'].forEach(h.setState)
+    const reported = () => idle.mock.calls.splice(0).map(([v]) => v.idle)
+    show('visible')
+    show('hidden')
+    reported()
+    reconnect()
+    expect(reported()).toEqual([true])
+    show('visible')
+    expect(reported()).toEqual([false])
+    reconnect()
+    expect(reported()).toEqual([])
+    h.setState('reconnecting')
+    show('hidden')
+    expect(reported()).toEqual([])
+    h.setState('resyncing')
+    h.setState('online')
+    expect(reported()).toEqual([true])
+    await settle()
+  })
+
+  it('搜到自己点开：打开文件传输助手，不去建和自己的单聊', async () => {
+    const direct = vi.fn(async () => Promise.reject(new Error('请求参数不对')))
+    const self = { id: 27, type: 'self', status: 'active', max_seq: 0, joined_seq: 0, read_seq: 0, unread: 0 }
+    h.own.convs = { direct, selfConv: async () => self, get: async () => self, members: async () => ({ items: [] }), reads: async () => ({ items: [] }), history: async () => ({ items: [], has_more: false }) }
+    clearToasts()
+    await session.openDirect(9)
+    expect([direct.mock.calls.length, session.activeConvId.value, toasts.value.length]).toEqual([0, 27, 0])
   })
 })

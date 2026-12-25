@@ -31,6 +31,8 @@ const props = defineProps<{
   display: (entry: ConvEntry) => ConvDisplay
   /** 头像版本：取不到（看不到这个人）返回 undefined。 */
   avatarOf: (userId: number) => number | undefined
+  /** 本人的 ID：搜到自己时打开的是文件传输助手。 */
+  meId?: number
   /** 通讯录检索（姓名、拼音、工号、分机），用于搜索框下面的人。 */
   searchContacts: (query: string) => OrgContact[]
   /** 服务器不可达（降级）时给出：局域网在线人数、群里连得上的人数、单聊里对方还没收到的条数。 */
@@ -369,7 +371,7 @@ function closeMenu(): void {
             </span>
             <span class="cr"><span class="cp ell">{{ c.username }}</span></span>
           </span>
-          <span class="lk">发消息</span>
+          <span class="lk">{{ c.id === meId ? SELF_CONV_TITLE : '发消息' }}</span>
         </button>
       </div>
 

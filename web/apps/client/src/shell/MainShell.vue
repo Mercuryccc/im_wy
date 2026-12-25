@@ -50,6 +50,7 @@ import {
   convDisplay,
   convEntries,
   hideConversation,
+  meId,
   openAiEntry,
   openConversation,
   openDirect,
@@ -124,6 +125,7 @@ watch([view, activeConvId], () => drawer.value?.close())
         :active-id="activeConvId"
         :display="convDisplay"
         :avatar-of="avatarOf"
+        :me-id="meId"
         :search-contacts="searchContacts"
         :offline="serverDown ? { online: reachCount.total, groupOnline, waiting } : undefined"
         :summary="aiStatus || serverDown ? { problem: aiProblem('summary'), note: mayUsePublic('summary') ? PUBLIC_NOTE : undefined } : undefined"

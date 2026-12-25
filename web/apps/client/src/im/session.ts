@@ -369,6 +369,9 @@ function onClientState(s: ImState): void {
 
 function onOnline(): void {
   void engine.reconcile().then(() => void refreshConversations())
+  // 服务端在重新连上时把空闲清掉了：人还没回来的要再报一次
+  idleReported = false
+  checkIdle()
   // 断网时停下的上传接着传
   networkRestored()
   // 断线期间可能错过了 stickers_changed：下次打开表情面板时重新取
@@ -656,6 +659,7 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
 
 /** 从通讯录发起单聊：先取或建会话，加入列表后打开。 */
 export async function openDirect(userId: number): Promise<void> {
+  if (userId === state.meId) return openSelfConv() // 搜到自己：和自己的会话是文件传输助手
   if (serverDown.value) return openLocal((c) => c.peer_user?.id === userId, '还没有和对方聊过，服务器恢复后才能发起')
   const [epoch, since] = [engine.epoch, engine.settingsMark]
   try {
@@ -801,7 +805,24 @@ function considerNotice(msg: StoredMessage): void {
   const content = (msg.content ?? {}) as { mentions?: number[]; mention_all?: boolean; event?: string }
   const groupNotice = msg.kind === 'system' && content.event === 'group_notice'
   if (msg.kind === 'system' && !groupNotice) return
-  const conv = state.conversations.find((c) => c.id === msg.conv_id)
+  withConv(msg.conv_id, (conv) => notifyMessage(msg, conv, content, groupNotice))
+}
+
+/**
+ * 提醒要用的会话资料：在列表里的马上用；从列表移除了的在本机库里，本机没有的（第一次发来单聊）向服务端取，
+ * 都取不到时是 undefined。等的途中退出登录了就不提醒。
+ */
+function withConv(convId: number, then: (conv: StoredConversation | undefined) => void): void {
+  const listed = state.conversations.find((c) => c.id === convId)
+  if (listed) return then(listed)
+  const epoch = engine.epoch
+  void (async () => {
+    const conv = (await engine.store.getConversation(convId)) ?? (serverDown.value ? undefined : await im.convs.get(convId).catch(() => undefined))
+    if (epoch === engine.epoch) then(conv)
+  })()
+}
+
+function notifyMessage(msg: StoredMessage, conv: StoredConversation | undefined, content: { mentions?: number[]; mention_all?: boolean }, groupNotice: boolean): void {
   const mention = (msg.kind === 'text' && (content.mention_all === true || !!content.mentions?.includes(state.meId))) || answersMe(msg, conv, state.meId)
   const dnd = quietNow()
   const strong = (mention && prefs.notify.mentionAlways) || groupNotice
@@ -818,7 +839,7 @@ function considerNotice(msg: StoredMessage): void {
       : messageSummary(msg)
   notify(
     { convId: msg.conv_id, seq: msg.seq, msgId: msg.id, title, body, strong },
-    { key: msg.id, avatarName: group ? title : who, group, reply: !group && msg.kind !== 'system' },
+    { key: msg.id, avatarName: title, group, reply: !group && msg.kind !== 'system' },
   )
   if (prefs.notify.sound && !dnd) beep()
 }
@@ -830,14 +851,15 @@ function notify(notice: Omit<MessageNotice, 'id'>, extra: Pick<SystemNotice, 'ke
 }
 
 function onRemind(evt: RemindEvent): void {
-  const conv = state.conversations.find((c) => c.id === evt.convId)
-  const title = conv ? conversationTitle(conv) : '提醒'
-  if (!looking()) systemNotify.current.attention?.()
-  notify(
-    { convId: evt.convId, seq: evt.seq, msgId: evt.msgId, title, body: `${evt.sender.display_name} 提醒你查看：${evt.summary}`, strong: true },
-    { key: `remind:${evt.msgId}`, avatarName: evt.sender.display_name, group: false, reply: false },
-  )
-  beep()
+  withConv(evt.convId, (conv) => {
+    const title = conv ? conversationTitle(conv) : '提醒'
+    if (!looking()) systemNotify.current.attention?.()
+    notify(
+      { convId: evt.convId, seq: evt.seq, msgId: evt.msgId, title, body: `${evt.sender.display_name} 提醒你查看：${evt.summary}`, strong: true },
+      { key: `remind:${evt.msgId}`, avatarName: evt.sender.display_name, group: false, reply: false },
+    )
+    beep()
+  })
 }
 
 // ---- 会话操作 ----
@@ -1245,7 +1267,7 @@ let idleReported = false
 let lastThrottle = 0
 
 function setIdle(idle: boolean): void {
-  if (idle === idleReported || im.state !== 'online') return
+  if (idle === idleReported || !isConnected(im.state)) return
   idleReported = idle
   void im.org.idle({ idle }).catch(() => {})
 }
@@ -1260,7 +1282,7 @@ function activityListener(): void {
 }
 
 function checkIdle(): void {
-  if (Date.now() - lastActive >= IDLE_MS) setIdle(true)
+  if (document.visibilityState === 'hidden' || Date.now() - lastActive >= IDLE_MS) setIdle(true)
 }
 
 /** 页面隐藏：不再看任何会话（conv.watch 0）并补报已读；回到前台重新声明。 */

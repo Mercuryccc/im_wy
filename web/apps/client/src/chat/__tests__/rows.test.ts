@@ -52,6 +52,30 @@ function take(list: MessageVM[], count: number): MessageVM[] {
   return Array.from({ length: count }, (_, i) => list[i]!)
 }
 
+describe('引用', () => {
+  const quoting = (quote: object, kind = 'text') => msg('q', 9, 0, { kind, content: { text: '回复', quote } as never })
+  const last = (list: StoredMessage[]) => messages(list).at(-1)!.quote
+
+  it('原消息不在本机、服务端没有给摘要：写已撤回；还没发出去的只有消息 ID，不算', () => {
+    for (const kind of ['text', 'image']) expect(last([quoting({ msg_id: 'm1', seq: 1, sender_kind: 'user', sender_id: 21, kind })])).toEqual({ who: '李娜', text: '该消息已撤回', seq: 1, msgId: 'm1' })
+    expect(last([quoting({ msg_id: 'm1', seq: 1, sender_kind: 'user', sender_id: 21, kind: 'text', summary: '你好' })])?.text).toBe('你好')
+    expect(last([quoting({ msg_id: 'm1' })])).toMatchObject({ who: '某同事', seq: undefined })
+    expect(last([quoting({ msg_id: 'm1' })])?.text).not.toBe('该消息已撤回')
+  })
+
+  it('还没发出去：人名看本机的原消息，自己的写“我”', () => {
+    const who = (over: Partial<StoredMessage>) => last([msg('m1', 1, MINUTE, over), quoting({ msg_id: 'm1' })])
+    expect(who({})).toMatchObject({ who: '李娜', text: '你好' })
+    expect([who({ sender_id: 9 })?.who, who({ sender_kind: 'app', sender_id: 21 })?.who]).toEqual(['我', '应用'])
+  })
+
+  it('发送失败、未能存档的不能引用；还在发的、等补传的可以', () => {
+    const caps = conversationCaps({ id: 7, type: 'direct', max_seq: 0, status: 'active' }, 9)
+    const can = (over: Partial<StoredMessage>) => messages([msg('m1', 1, 0, { seq: undefined, sender_id: 9, ...over })], { caps })[0]!.canQuote
+    expect([can({ local: { status: 'failed' } }), can({ local: { status: 'sending' } }), can({ p2p: { state: 'rejected' } }), can({ p2p: { state: 'pending' } })]).toEqual([false, true, false, true])
+  })
+})
+
 describe('消息行的显示数据', () => {
   it('别人的消息带姓名和群管理员标签；自己的消息带已读统计', () => {
     const reads: ConvMemberRead[] = [

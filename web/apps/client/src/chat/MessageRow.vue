@@ -120,11 +120,11 @@ watch(menuOpen, (open) => {
   timer = undefined
   if (!open) return
   syncLeft()
-  if (leftMs.value <= 0) return // 没有时限，或早就过了：菜单里没有倒计时，不用管
   timer = setInterval(() => {
+    const counting = leftMs.value > 0
     syncLeft()
-    // 开着的时候到了时限：收起菜单
-    if (leftMs.value <= 0 && msg.value?.recallDeadline !== undefined) {
+    // 开着的时候到了时限：收起菜单。原来就没有倒计时的（没有时限，或早就过了）不管
+    if (counting && leftMs.value <= 0 && msg.value?.recallDeadline !== undefined) {
       menuOpen.value = false
       toast('超过 2 分钟，不能再撤回', 'warn')
     }
