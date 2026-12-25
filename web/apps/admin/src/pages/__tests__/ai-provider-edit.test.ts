@@ -92,7 +92,7 @@ describe('添加', () => {
     await click('.el-drawer button', '添加')
     for (const text of ['不是内网地址；公网的服务要按“第三方公网”添加', '还没有填写出网代理', '只能是英文字母、数字和符号']) await shows(text)
     await click('.el-drawer button', '添加')
-    await shows('已经有同名的提供方')
+    await vi.waitFor(() => expect([...document.querySelectorAll('.el-form-item__error')].map((e) => squash(e.textContent))).toEqual(['已经有同名的提供方']))
     expect(drawer()).toBe(true)
   })
 })

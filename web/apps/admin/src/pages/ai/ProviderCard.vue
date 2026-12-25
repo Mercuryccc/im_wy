@@ -11,11 +11,11 @@ import { confirmSwitch, noteOf, stateOf, usedBy } from './providers'
 const columns: ColumnDef[] = [
   { prop: 'name', label: '名称', width: 220, slot: true },
   { prop: 'kind', label: '类型', width: 112, slot: true, tooltip: false },
-  { prop: 'base_url', label: '接口地址', minWidth: 220, slot: true },
-  { prop: 'models', label: '可用模型', minWidth: 180, slot: true },
+  { prop: 'base_url', label: '接口地址', minWidth: 200, slot: true },
+  { prop: 'models', label: '可用模型', minWidth: 168, slot: true },
   { prop: 'max_concurrency', label: '并发上限', width: 104, align: 'right' },
   { prop: 'status', label: '状态', width: 136, slot: true, tooltip: false },
-  { prop: 'ops', label: '操作', width: 136, align: 'right', fixed: 'right', slot: true, tooltip: false },
+  { prop: 'ops', label: '操作', width: 120, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
 
 const rows = ref<AIProvider[]>([])
