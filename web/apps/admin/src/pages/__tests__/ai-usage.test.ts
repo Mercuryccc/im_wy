@@ -40,6 +40,7 @@ describe('用量', () => {
     expect([queries('/overview'), queries(''), queries('/daily')]).toEqual([[range], [{ ...range, group_by: 'dept', limit: 200 }, { ...range, group_by: 'feature', limit: 200 }], [{ from: '2025-12-09', to: '2025-12-15' }]])
     expect(text('.cards li')).toEqual(['信息技术部412', '综合办公室236', '财务部158', '人事部97', '保卫处41', '其他 2 个部门1.4', '对话助手51%8,234 次', '知识库问答30%4,833 次', '写作辅助19%3,043 次', '会话总结0%0 次'])
     expect(text('.bars em')).toEqual(['1,520', '860'])
+    expect([...document.querySelectorAll<HTMLElement>('.track i')].map((e) => Math.round(Number(/[\d.]+/.exec(e.style.width))))).toEqual([100, 57, 38, 24, 10, 0, 100, 59, 37])
     expect([...document.querySelectorAll<HTMLElement>('.bars i')].map((e) => e.style.height).slice(-2)).toEqual(['76%', '43%'])
     expect(text('.axis-x span')).toEqual(['9 日', '10 日', '11 日', '12 日', '13 日', '14 日', '今天'])
     for (const part of ['本月请求次数，共 16,110 次', `今天截至 ${clockOf(now)}`, '本月有 3 人次用到每日上限，用完后当天不能再用 AI', '7 天一共 6,570 次', '12 月 14 日请求 1,520 次', '今天到现在请求 860 次']) expect(pageText()).toContain(part)
@@ -134,5 +135,8 @@ describe('用量', () => {
     item.click()
     await shows('服务暂时不可用')
     expect(sent(path)).toHaveLength(1)
+    // 没有导出的可以再来一次
+    ;(await menuItem('导出', '按人员')).click()
+    await vi.waitFor(() => expect(sent(path)).toHaveLength(2))
   })
 })
