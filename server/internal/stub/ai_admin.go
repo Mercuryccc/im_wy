@@ -524,18 +524,21 @@ func (s *Server) aiHandlePublicEnable(c *gin.Context) {
 		return
 	}
 	missing := []string{}
-	if no == "" {
+	if aiFold(no) == "" {
 		missing = append(missing, "approval_no")
 	}
 	if !req.Acknowledged {
 		missing = append(missing, "acknowledged")
 	}
+	st := aiSt(s)
+	if len(st.builtin)+len(st.custom) == 0 {
+		missing = append(missing, "sensitive_words")
+	}
 	if len(missing) > 0 {
-		reply(c, 0, nil, fail(http.StatusBadRequest, protocol.CodeAIPublicConfirmRequired, "开启公网大模型须填写批准文号并确认",
+		reply(c, 0, nil, fail(http.StatusBadRequest, protocol.CodeAIPublicConfirmRequired, "开启公网大模型须填写批准文号、设好敏感词表并确认",
 			map[string]any{"missing": missing}))
 		return
 	}
-	st := aiSt(s)
 	if !st.public.Enabled {
 		now := s.aiNow()
 		ref := s.userRef(s.curUser(c).id)
@@ -544,18 +547,28 @@ func (s *Server) aiHandlePublicEnable(c *gin.Context) {
 	reply(c, http.StatusOK, st.public, nil)
 }
 
-// aiHandlePublicDisable 关闭总开关：进行中和排队的公网任务立即按出错结束，已生成的部分保留。
+// aiHandlePublicDisable 关闭总开关：进行中的公网任务立即按出错结束，已生成的部分保留；排队的重新选模型。
 func (s *Server) aiHandlePublicDisable(c *gin.Context) {
 	st := aiSt(s)
 	if st.public.Enabled {
 		now := s.aiNow()
 		ref := s.userRef(s.curUser(c).id)
 		st.public.Enabled, st.public.ChangedBy, st.public.ChangedAt = false, &ref, &now
+		var queued []*aiTask
+		for _, p := range st.providers { // 先移出来，不然进行中的一结束，排队的就开始了
+			if p.kind == protocol.AIProviderPublic {
+				queued = append(queued, st.queues[p.id]...)
+				st.queues[p.id] = nil
+			}
+		}
 		for _, t := range st.tasks {
-			if t.finishedAt == nil && t.pkind == protocol.AIProviderPublic {
+			if t.running && t.pkind == protocol.AIProviderPublic {
 				s.aiFinish(t, protocol.AITaskError, &protocol.Error{Code: protocol.CodeAIUnavailable,
 					Msg: "公网大模型已关闭，生成中断。", Details: map[string]any{"reason": protocol.AIReasonNotAllowed}})
 			}
+		}
+		for _, t := range queued {
+			s.aiReroute(t)
 		}
 	}
 	reply(c, http.StatusOK, st.public, nil)
@@ -575,7 +588,7 @@ func (s *Server) aiHandleWordsGet(c *gin.Context) {
 
 func (s *Server) aiHandleWordsUpdate(c *gin.Context) {
 	var req protocol.AISensitiveWordsUpdateRequest
-	if !bindJSON(c, &req) {
+	if !aiBind(c, &req, "custom") {
 		return
 	}
 	if len(req.Custom) > aiWordsMax {
@@ -585,7 +598,7 @@ func (s *Server) aiHandleWordsUpdate(c *gin.Context) {
 	words := []string{}
 	for _, w := range aiTrimAll(req.Custom) {
 		switch {
-		case w == "":
+		case aiFold(w) == "":
 			reply(c, 0, nil, badField("custom", "empty"))
 			return
 		case aiRunes(w) > aiWordMax:
@@ -596,6 +609,10 @@ func (s *Server) aiHandleWordsUpdate(c *gin.Context) {
 		}
 	}
 	st := aiSt(s)
+	if st.public.Enabled && len(st.builtin)+len(words) == 0 {
+		reply(c, 0, nil, badField("custom", "public_enabled"))
+		return
+	}
 	now := s.aiNow()
 	ref := s.userRef(s.curUser(c).id)
 	st.custom, st.wordsAt, st.wordsBy = words, &now, &ref
