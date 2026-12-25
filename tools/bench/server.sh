@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；1 万个任务排队时的消息延迟；
+# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；50 人同时用 AI（模型服务是假的）；1 万个任务排队时的消息延迟；
 # 杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建 100 万条消息的搜索索引，再经搜索接口查询。
 # 用法：bash tools/bench/server.sh <数据目录>。需要 Linux、Docker、make、Go；会清空本机 deploy/compose.dev.yml 起的 MySQL、
 # Redis、RabbitMQ、Elasticsearch 里的数据，所以只在 CI 或专门的测试机上运行，要先设 IM_BENCH_WIPE=1 表示知道。
@@ -21,7 +21,7 @@ now() { date +%s%3N; }
 mysql_run() { compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --default-character-set=utf8mb4 -N im'; }
 
 cleanup() {
-  kill "${serve_pid:-}" "${worker_pid:-}" "${timing_pid:-}" 2>/dev/null || true
+  kill "${serve_pid:-}" "${worker_pid:-}" "${timing_pid:-}" "${model_pid:-}" 2>/dev/null || true
   wait 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -141,9 +141,22 @@ restart_serve KILL
 wait "$k6_pid" || { tail -c 3000 "$dir/restart.log"; exit 1; }
 report -restarts "$dir/restarts" "$dir/restart.log"
 
+scalar() { mysql_run <<< "$1"; }
+
+echo
+echo "### 50 人同时用 AI：假的模型服务 1 秒出第一个字、每秒 40 字，多出来的是我方花的时间"
+echo
+"$dir/bench" ai-model -listen 127.0.0.1:18090 -first 1s -speed 40 2> "$dir/model.log" &
+model_pid=$!
+scalar "INSERT INTO ai_providers (id, name, kind, base_url, models, max_concurrency, timeout_s, enabled, created_at, updated_at, updated_by)
+    VALUES (1, 'bench', 'intranet', 'http://127.0.0.1:18090/v1', JSON_ARRAY('fake'), 50, 30, TRUE, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), 1);
+  INSERT INTO ai_routes (feature, primary_model, selectable_models, allow_public, public_scope, public_dept_ids, updated_at, updated_by)
+    VALUES ('writing', '1:fake', JSON_ARRAY(), FALSE, 'depts', JSON_ARRAY(), UTC_TIMESTAMP(3), 1)"
+"$dir/bench" ai -url "http://$ADDR" -n 50 -rounds 3 "$dir" || failed=1
+kill "$model_pid" && { wait "$model_pid" 2>/dev/null || true; }
+
 # ---- 异步任务：缩略图 ----
 
-scalar() { mysql_run <<< "$1"; }
 pending() { scalar "SELECT COUNT(*) FROM blobs WHERE thumb_status = 'pending'"; }
 start_worker() {
   "$dir/imserver" worker >> "$dir/worker.log" 2>&1 &
