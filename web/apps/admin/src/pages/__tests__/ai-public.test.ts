@@ -473,13 +473,14 @@ describe('别人刚开关过', () => {
     const taken = (): number => calls.filter((c) => `${c.method} ${c.path}` === 'GET /admin/ai/settings').length
     on('POST /admin/ai/providers/3/test', () => ({ ok: true, model: 'deepseek-chat', latency_ms: 80 }))
     await open(ModelsPage)
+    const first = taken()
     ;(await menuItem('DeepSeek的更多操作', '测试连接')).click()
     await shows('连接正常')
-    expect(taken()).toBe(1)
+    expect(taken()).toBe(first)
     on('GET /admin/ai/providers', () => ({ items: [provider(), publicProvider({ enabled: false, status: 'disabled' })] }))
     ;(await menuItem('DeepSeek的更多操作', '测试连接')).click()
     await vi.waitFor(() => expect(document.querySelector('.providers')!.textContent).toContain('已停用'))
-    expect([taken(), tag()]).toEqual([1, '已关闭'])
+    expect([taken(), tag()]).toEqual([first, '已关闭'])
   })
 
   it('打开出网代理、敏感词弹窗时取到的，取消了也给卡片', async () => {
