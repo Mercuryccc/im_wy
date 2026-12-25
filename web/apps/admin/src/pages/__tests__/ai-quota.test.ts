@@ -129,7 +129,7 @@ describe('配额', () => {
   })
 
   it('没有收到结果、也没有存成的：修改还在，可以再保存；再取也取不到时要重新加载', async () => {
-    let lost = (): void => undefined
+    let lost = (): unknown => undefined
     on(PUT, () => {
       lost()
       throw new ApiError(502, 'unknown', '请求失败（502）')
@@ -139,6 +139,13 @@ describe('配额', () => {
     await click('.quota button', '保存')
     await shows('没有保存成功，你的修改还在，请再保存一次')
     expect([input().value, save().disabled, pageText().includes('配额已保存')]).toEqual(['1000', false, false])
+
+    // 别人正好也改了同一项：换成最新的
+    lost = () => (now = { ...now, daily_token_limit: 5000 })
+    await click('.quota button', '保存')
+    await shows('“每人每日 token 上限”已换成最新的')
+    expect([input().value, save().disabled]).toEqual(['5000', true])
+    await fill(LIMIT, '1000')
 
     lost = () => on(GET, () => {
       throw new TypeError('Failed to fetch')
