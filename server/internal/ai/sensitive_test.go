@@ -427,4 +427,9 @@ func TestKBMarkInGroup(t *testing.T) {
 			t.Errorf("开放了，%+v = %s，%q", meta, got, public)
 		}
 	}
+	e.setRoute(t, "kb", in, "", `,"allow_public":false`)
+	e.exec(t, "UPDATE ai_providers SET enabled = FALSE WHERE id = ?", e.first)
+	if got, public := e.asks(t, outside, inside); got != "内0外1 内0外1 内0外1 " || strings.Contains(public, "内部办法") {
+		t.Errorf("没有内网模型 = %s，%q", got, public)
+	}
 }
