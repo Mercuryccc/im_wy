@@ -3,6 +3,7 @@
 import type { AIProvider, AISensitiveWords, AISettings } from '@im/protocol'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { disablePublic, getSettings, getWords } from '../../api/ai'
+import { same } from '../../api/merge'
 import { AdminCard, StatusTag, confirmDanger, failResult, okResult } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import FootNote from '../open/FootNote.vue'
@@ -45,6 +46,12 @@ function adopt(latest: AISettings): void {
   settings.value = latest
   emit('change')
 }
+/** 同一页的配额取到了更新的设置：总开关、出网代理和卡片上的不一样就换掉。卡片还没有取到时不管。 */
+function sync(latest: AISettings): void {
+  const was = settings.value
+  if (was && !same([was.public, was.proxy_url], [latest.public, latest.proxy_url])) adopt(latest)
+}
+defineExpose({ sync })
 /**
  * 总开关关着时，启用的公网提供方都是“公网已关闭”。和卡片对不上，说明别人刚开关过：重新取，
  * 取到以前不写状态，不能把开着的说成“已关闭”。
