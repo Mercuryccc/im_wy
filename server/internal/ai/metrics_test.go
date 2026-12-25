@@ -14,9 +14,10 @@ func (e *env) indexing(t *testing.T, n int) {
 	t.Helper()
 	for i := 1; i <= n+2; i++ {
 		status, trash, wait := "pending", any(nil), i
-		if i == n+1 {
+		switch i {
+		case n + 1:
 			status, wait = "done", 1000
-		} else if i == n+2 {
+		case n + 2:
 			trash, wait = 5, 1000
 		}
 		e.exec(t, "INSERT INTO space_entries (id, space_id, parent_id, path, is_dir, name, file_id, updated_by, updated_at, trash_id) VALUES (?, 1, 0, '/', FALSE, 'a', ?, 9, ?, ?)", i, i, t0, trash)
