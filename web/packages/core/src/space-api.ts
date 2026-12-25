@@ -70,7 +70,7 @@ export class SpaceApi {
 
   /** 把已上传的文件、聊天文件或别的空间的文件登记到目录；同名文件成为新版本。 */
   addFile(spaceId: number, req: SpaceAddFileRequest): Promise<SpaceEntry> {
-    return this.rest.post(`/spaces/${spaceId}/files`, req)
+    return this.rest.post(`/spaces/${spaceId}/files`, { ...req, parent_id: 0 })
   }
 
   rename(spaceId: number, entryId: number, name: string): Promise<SpaceEntry> {
@@ -127,6 +127,6 @@ export class SpaceApi {
   }
 
   setMemberPerm(spaceId: number, userId: number, perm: 'readonly' | 'readwrite'): Promise<SpaceMember> {
-    return this.rest.patch(`/spaces/${spaceId}/members/${userId}`, { perm })
+    return this.rest.patch(`/spaces/${spaceId}/members/${userId}`, { perm: perm && 'readwrite' })
   }
 }

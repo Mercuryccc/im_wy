@@ -27,18 +27,25 @@ const base = shallowRef<AISettings>()
 const no = ref('')
 const known = ref(false)
 const noWords = ref(false)
-/** 已经开放公网的能力，一项一行。live 有能用的公网模型，一开启就生效；idle 还没有，有了才生效。 */
+/** 已经开放公网的能力，一项一行。live 一开启就有内容发往公网；idle 还没有能用的公网模型，有了才生效。 */
 const opened = ref<{ live: string[]; idle: string[] }>({ live: [], idle: [] })
 const error = ref('')
 defineExpose({ show: () => dialog.value?.show() })
 
-/** 停用的提供方用不上；“不可用”的过一会儿会再试，算能用。 */
+/**
+ * 停用的提供方用不上；“不可用”的过一会儿会再试，算能用。
+ * 知识库问答允许公网以后，它的回答可以作为上文随别的能力发出去，不看它自己有没有公网模型：别的能力一生效，它也算马上生效。
+ */
 function openedOf(routes: AIRoute[], providers: AIProvider[]): typeof opened.value {
   const usable = new Set(providers.filter((p) => p.kind === 'public' && p.enabled).map((p) => p.id))
-  const list = (live: boolean): string[] => routes
-    .filter((r) => r.allow_public && openTo(store, r) && modelsOf(r).some((m) => m && usable.has(m.provider_id)) === live)
-    .map((r) => `${FEATURES[r.feature]}：${openTo(store, r)}${r.public_scope === 'all' ? '' : '（含下级部门）'}`)
-  return { live: list(true), idle: list(false) }
+  const open = routes.filter((r) => r.allow_public && openTo(store, r))
+  const ready = (r: AIRoute): boolean => modelsOf(r).some((m) => m && usable.has(m.provider_id))
+  const along = (r: AIRoute): boolean => r.feature === 'kb' && !ready(r) && open.some(ready)
+  const line = (r: AIRoute): string => `${FEATURES[r.feature]}：${openTo(store, r)}${r.public_scope === 'all' ? '' : '（含下级部门）'}`
+  return {
+    live: [...open.filter(ready).map(line), ...open.filter(along).map((r) => `${line(r)}。它自己还没有能用的公网模型，但它的回答会随上面的能力一起发往公网`)],
+    idle: open.filter((r) => !ready(r) && !along(r)).map(line),
+  }
 }
 
 type Latest = [AIRoute[], AIProvider[], AISettings, AISensitiveWords, void]

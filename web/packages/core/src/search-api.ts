@@ -21,7 +21,7 @@ export class SearchApi {
 
   /** 搜消息：全局搜索，或带 conv_id 做会话内搜索（搜索服务不可用时服务端退回 MySQL，响应里 degraded 为 true）。 */
   messages(query: SearchMessagesQuery, signal?: AbortSignal): Promise<SearchMessagesResponse> {
-    return this.rest.get('/search/messages', query, signal)
+    return this.rest.get('/search/messages', { ...query, conv_id: undefined }, signal)
   }
 
   /** 搜文件名和文件正文：scope 为 chat（聊天文件）或 space（文件库文件），两类分开展示所以分两次查。 */

@@ -140,6 +140,7 @@ export class AiTasks {
       ...(d.msg_id && { msgId: d.msg_id }),
       ...(d.model && { model: d.model }),
       ...(d.err && { err: { code: d.err.code, msg: d.err.msg } }),
+      ...(d.result && { result: d.result, text: d.result.text }),
     })
     if (d.state === 'streaming' && d.text) {
       if (d.chunk_no > e.chunkNo) e.ahead.set(d.chunk_no, d.text)
@@ -154,7 +155,7 @@ export class AiTasks {
 
   /** 重连后：还没结束的都重新取一次。 */
   resync(): void {
-    for (const e of [] as Entry[]) {
+    for (const e of [...this.entries.values()]) {
       clearTimeout(e.timer)
       e.timer = undefined
       e.tries = 0
@@ -165,7 +166,7 @@ export class AiTasks {
   /** 停止生成；没停成时抛错。 */
   async stop(id: string): Promise<void> {
     const gen = this.gen
-    const res = await this.api.task(id)
+    const res = await this.api.stop(id)
     const e = this.entries.get(id)
     if (gen !== this.gen || !e) return
     this.merge(e, res)
@@ -199,7 +200,8 @@ export class AiTasks {
   dropAsked(msgId: string): void {
     for (const { task } of [...this.entries.values()]) {
       if (task.replyTo?.msg_id !== msgId) continue
-      void task.id
+      this.recalled.add(task.id)
+      this.drop(task.id)
     }
   }
 
@@ -322,7 +324,7 @@ export class AiTasks {
 
 /** 模型来源：“内网平台 · <模型名>”“公网 · <模型名>”，没用上首选、因敏感词改用内网模型的注明。 */
 export function aiModelSource(model: AIModelUsed): string {
-  return `${model.is_public ? '公网' : '内网平台'} · ${model.name}${model.sensitive_rerouted ? '（内容含敏感信息，已改用内网模型）' : ''}`
+  return `${model.is_public ? '公网' : '内网平台'} · ${model.name}${model.fallback ? '（备选）' : ''}${model.sensitive_rerouted ? '（内容含敏感信息，已改用内网模型）' : ''}`
 }
 
 /** 回答底部的一行：没生成完的说明、参考了什么、“由 AI 生成，仅供参考”、模型来源、检索了哪里。文件库里没找到依据时没有用到模型。 */
