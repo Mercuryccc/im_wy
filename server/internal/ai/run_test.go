@@ -82,6 +82,18 @@ func TestRun(t *testing.T) {
 	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:big 0+0 error", first), fmt.Sprintf("21 chat %d:old 30+12 ok", second)}) {
 		t.Errorf("密钥解不开，调用记录 = %q", got)
 	}
+	// 首选是公网的：什么都没有发往公网，只留备选那一条，提供方照样算失败。
+	pub := e.provider(t, "Vendor", "public", "chat")
+	e.exec(t, "UPDATE ai_providers SET api_key_enc = X'00' WHERE id = ?", pub)
+	e.setPublic(t, true)
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), ref{second, "old"}.id(), `,"public_scope":"all"`)
+	if got := e.run(t.Context(), "", nil); got != "用old(备) 好 完" {
+		t.Errorf("公网的密钥解不开 = %q", got)
+	}
+	if got := e.usage(t); !slices.Equal(got, []string{fmt.Sprintf("21 chat %d:old 30+12 ok", second)}) || e.svc.pool.lane(pub).fails != 1 {
+		t.Errorf("公网的密钥解不开，调用记录 = %q", got)
+	}
+	e.setRoute(t, "chat", ref{first, "big"}.id(), ref{second, "old"}.id(), "")
 
 	// 用户停止：已经输出的留着，用量按输出的估算。
 	ctx, cancel := context.WithCancel(t.Context())

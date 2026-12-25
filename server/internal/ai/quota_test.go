@@ -54,6 +54,10 @@ func TestQuota(t *testing.T) {
 	if err := e.svc.checkQuota(ctx, wang, limit, "chat"); err != nil { // 各人算各人的
 		t.Errorf("别人 = %v", err)
 	}
+	var ms int
+	if err := e.conn.QueryRow("SELECT latency_ms FROM ai_usage WHERE status = 'blocked'").Scan(&ms); err != nil || ms != 0 {
+		t.Errorf("被拒绝的没有调用模型，耗时 = %d %v", ms, err)
+	}
 	if got, want := e.usage(t), []string{"21 chat 3:m 990+20 ok", "21 writing 0: 0+0 blocked 上限"}; !slices.Equal(got, want) { // 每人每天只记一次触达上限
 		t.Errorf("调用记录 = %q", got)
 	}

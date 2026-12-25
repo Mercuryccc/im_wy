@@ -110,7 +110,7 @@ func (p *pool) changed(id int64, limit int, gone bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	l := p.lane(id)
-	l.health, l.fails, l.limit = health{}, 0, limit
+	l.health, l.fails, l.worked, l.limit = health{}, 0, false, limit
 	if gone {
 		l.dismiss()
 	}

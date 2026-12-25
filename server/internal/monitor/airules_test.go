@@ -63,6 +63,10 @@ func TestAIAlerts(t *testing.T) {
 	want("排队还不到 5 分钟", 1, kb, chat)
 	want("排队还不到 5 分钟", 8, kb, chat)
 	want("持续了 5 分钟", 1, kb, chat, queue)
+	f.w.Features[0].Down, f.w.Features[0].Unknown, f.w.Features[1].Unknown = false, true, true
+	want("刚重启，不知道能不能用：在告警的保持，没有的不报", 3, kb, chat, queue)
+	f.w.Features[0].Unknown, f.w.Features[1].Unknown = false, false
+	f.w.Features[0].Down = true
 	f.err = errors.New("查不到")
 	want("不知道的保持原样", 3, kb, chat, queue)
 	f.err, f.w.QueueLen, f.w.Features[0].Down, f.w.Oldest = nil, 20, false, time.Time{}
@@ -71,7 +75,7 @@ func TestAIAlerts(t *testing.T) {
 
 	got, _ := e.cards(t, 9)
 	slices.Sort(got)
-	list := []string{"严重 AI 的“对话助手”用不了", "已恢复 已恢复：AI 有 21 人在排队", "已恢复 已恢复：AI 的“对话助手”用不了", "已恢复 已恢复：知识库索引积压 14 分钟", "警告 AI 有 21 人在排队", "警告 知识库索引积压 10 分钟"}
+	list := []string{"严重 AI 的“对话助手”用不了", "已恢复 已恢复：AI 有 21 人在排队", "已恢复 已恢复：AI 的“对话助手”用不了", "已恢复 已恢复：知识库索引积压 16 分钟", "警告 AI 有 21 人在排队", "警告 知识库索引积压 10 分钟"}
 	if !slices.Equal(got, list) {
 		t.Errorf("通知 = %q", got)
 	}

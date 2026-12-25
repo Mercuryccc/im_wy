@@ -291,6 +291,9 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 		s.Log.WarnContext(ctx, "调用模型没有成功", "provider_id", x.provider, "model", x.model, "feature", call.Feature, "started", started, "err", err)
 	}
 	s.pool.report(x.provider, err)
+	if row.public && row.id == 0 { // 密钥解不开，什么都没有发往公网，不算一次请求
+		return started, err
+	}
 	s.record(ctx, row)
 	if row.tokens != (tokens{}) {
 		note, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // 数据库卡住时不能一直占着位置

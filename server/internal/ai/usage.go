@@ -183,6 +183,9 @@ func (s *Service) usageRows(ctx context.Context, q protocol.AIUsageQuery, at tim
 		default:
 			r.Model = modelRef(k.model, list)
 			r.Model.ProviderKind = kinds[k.model] // 提供方删掉以后也知道
+			if r.Model.ProviderName == "" {
+				r.Model.ProviderName = fmt.Sprintf("已删除的提供方（%d）", k.model.provider) // 几家用过同名模型时分得清
+			}
 		}
 		if q.GroupBy != protocol.AIUsageByUser {
 			r.Users = len(users[k])
@@ -318,8 +321,11 @@ func (s *Service) ExportUsage(ctx context.Context, who Actor, q protocol.AIUsage
 		var line []string
 		switch q.GroupBy {
 		case protocol.AIUsageByUser:
-			u, _ := snap.User(r.User.ID)
-			line = []string{r.User.DisplayName, u.Username, r.Dept.Name}
+			number := ""
+			if u, ok := snap.User(r.User.ID); ok {
+				number = u.Username
+			}
+			line = []string{r.User.DisplayName, number, r.Dept.Name}
 		case protocol.AIUsageByDept:
 			line = []string{r.Dept.Name}
 		case protocol.AIUsageByFeature:

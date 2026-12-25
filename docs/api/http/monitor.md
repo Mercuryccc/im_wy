@@ -182,7 +182,7 @@
 | `redundancy_lost` | imctl 上报：备机不是 running、DRBD 没连上或任一边不是 UpToDate、仲裁不可达 | — | `bad` | 恢复冗余 |
 | `cpu_high` | 主节点 CPU 使用率（`host.cpu_percent`）超过 85%，持续 5 分钟 | 主机名，如 `server-a` | `warn` | 连续 2 次检查不超过 85% |
 | `ai_queue_backlog` | AI 排队超过 20 人（排队的请求数 `queue_len`），持续 5 分钟 | — | `warn` | 连续 2 次检查不超过 20 |
-| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用（提问会返回 `ai_unavailable`，`reason` 为 `provider_down`） | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一模型恢复可用 |
+| `ai_providers_down` | 已配置模型的某项 AI 能力，首选和备选模型都不可用，或者只有开放了公网的部门还能用（其他人提问会返回 `ai_unavailable`，`reason` 为 `provider_down`） | 能力：`chat`、`summary`、`writing`、`kb` | `bad` | 该能力有任一全单位能用的模型恢复可用，或者不再开放公网、没有要用的模型了 |
 | `ai_kb_backlog` | 知识库索引积压超过 10 分钟：积压里最早一个文件入队超过 10 分钟（`oldest_pending_at`） | — | `warn` | 降到 10 分钟以下 |
 
 - 前九项来自技术设计「监控与告警」；`redundancy_lost` 来自「部署、运维与高可用 · 双机高可用」（“备机离线时后台立即告警”）；`cpu_high` 和三项 AI 告警是产品负责人确定新增的（原型 AdminOverview、[ai.md](ai.md)）。
@@ -198,7 +198,7 @@
   - `audit_chain_broken` 看最近一次有结论的校验（通过，或查出了断裂）；没做成的不算，也不会让已有的告警恢复。
   - 从没收到过集群状态的（没有装 imctl 的单机环境）不判断 `cluster_report` 和 `redundancy_lost`（待确认）。`cluster_report` 从最近一次收到上报算起；im-server 启动后头 3 分钟还没收到上报的不判断，已经在告警的保持原样，收到新的上报才算恢复。收不到上报时不知道现在有没有冗余，`redundancy_lost` 保持原样。
   - `backup_failed` 先看最近一次已结束的备份，不分类型；没有失败的，再看最近一次过了 2 小时的计划时间（取自上报的备份策略；每个钟点从它第一次出现在上报里算起，改计划以前的不算漏做；im-server 启动后头 5 分钟不判断，等 imctl 补发恢复以前的记录），那之后有任何一次开始并成功的备份就不告警，手动执行的也算（待确认）。
-  - AI 三项（`airules.go`）取自 ai 模块：`ai_providers_down` 在提供方连续失败以后、成功一次以前一直算不可用，见 [ai.md](ai.md#告警)。没有配置 Elasticsearch 时不判断 `ai_kb_backlog`。
+  - AI 三项（`airules.go`）取自 ai 模块：`ai_providers_down` 在提供方连续失败以后、成功一次以前一直算不可用；成功没成功过记在内存里，im-server 重启、主备切换或改了提供方以后，到成功一次以前不判断，已经在告警的保持原样，见 [ai.md](ai.md#告警)。没有配置 Elasticsearch 时不判断 `ai_kb_backlog`。
 
 ### 通知
 

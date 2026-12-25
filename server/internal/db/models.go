@@ -85,7 +85,6 @@ type AiUsage struct {
 	Feature string
 	// 没有发出请求就被拒绝的为 0
 	ProviderID int64
-	Model      string
 	TokensIn   int64
 	TokensOut  int64
 	IsPublic   bool
@@ -97,6 +96,7 @@ type AiUsage struct {
 	TtftMs    int32
 	LatencyMs int32
 	CreatedAt time.Time
+	Model     string
 }
 
 type Alert struct {

@@ -34,7 +34,6 @@ type aiTask struct {
 
 	modelID  string // 用户选的模型，没有选为空
 	ref      aiRef
-	pname    string
 	pkind    string
 	model    protocol.AIModelUsed
 	state    string
@@ -95,7 +94,7 @@ func (s *Server) aiLaunch(t *aiTask, plan *aiPlan, prompt, answer string) protoc
 // aiPlace 把 t 放到选好的模型上：占一个位置，或者排到队尾。调用方持有 mu。
 func (s *Server) aiPlace(t *aiTask, plan *aiPlan) {
 	st, c := aiSt(s), plan.cands[plan.pick]
-	t.ref, t.pname, t.pkind, t.model = c.ref, c.p.name, c.p.kind, plan.used()
+	t.ref, t.pkind, t.model = c.ref, c.p.kind, plan.used()
 	t.meta.Model, t.meta.Sensitive = t.model, plan.hit
 	if plan.queued {
 		t.state = protocol.AITaskQueued
@@ -236,7 +235,7 @@ func (s *Server) aiFinish(t *aiTask, state string, e *protocol.Error) {
 			t.tokensIn = 0
 		}
 		st.usage = append(st.usage, aiUsage{date: aiDay(now), userID: t.userID, feature: t.feature, ref: t.ref,
-			pname: t.pname, pkind: t.pkind, in: t.tokensIn, out: int64(aiRunes(t.text))})
+			pkind: t.pkind, in: t.tokensIn, out: int64(aiRunes(t.text))})
 		if q := s.aiQuota(t.userID); q.Used >= q.DailyLimit {
 			st.hits[aiHitKey{aiDay(now), t.userID}] = true
 		}

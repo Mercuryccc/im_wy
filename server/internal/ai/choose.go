@@ -98,6 +98,20 @@ func (c *catalog) publicOpen(uid int64, r route) bool {
 	return r.scope == protocol.AIPublicScopeAll || slices.ContainsFunc(c.snap.DeptsOf(uid), func(id int64) bool { return slices.Contains(r.depts, id) })
 }
 
+// opened 报告公网模型在一项能力下有没有对谁开放，和是不是对全单位开放：选了根部门也算全单位。
+func (c *catalog) opened(r route) (some, all bool) {
+	if !c.public || !r.allowPublic || r.scope == protocol.AIPublicScopeAll {
+		some = c.public && r.allowPublic
+		return some, some
+	}
+	for _, id := range r.depts {
+		if d, ok := c.snap.Dept(id); ok && c.snap.Live(id) {
+			some, all = true, all || d.ParentID == 0
+		}
+	}
+	return some, all
+}
+
 // kbOpen 报告知识库的内容能不能替 uid 发往公网。
 func (c *catalog) kbOpen(uid int64) bool { return c.publicOpen(uid, c.routes[protocol.AIFeatureKB]) }
 

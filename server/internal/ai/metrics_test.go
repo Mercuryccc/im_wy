@@ -3,6 +3,9 @@ package ai
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +82,30 @@ func TestMetrics(t *testing.T) {
 	e.call(t, li, "GET", "/api/v1/admin/ai/metrics", "", 403, nil)
 }
 
+// 连接当场被拒的，用时不到 1 毫秒，也要算进失败率。
+func TestMetricsRefused(t *testing.T) {
+	e := newEnv(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	pub := e.vendor(t, newModel(t))
+	e.exec(t, "UPDATE ai_providers SET base_url = ? WHERE id = ?", gone.URL, pub)
+	gone.Close()
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), "", `,"public_scope":"all"`)
+	e.setPublic(t, true)
+	for range 2 {
+		if got := e.run(t.Context(), "", nil); !strings.HasPrefix(got, "用chat ai_unavailable") {
+			t.Fatalf("连接被拒 = %q", got)
+		}
+	}
+	var v protocol.AIMetrics
+	if e.api(t, "GET", "/metrics", "", 200, &v); v.Providers[0].Requests != 2 || v.Providers[0].FailRate != 1 {
+		t.Errorf("连接被拒 = %+v", v.Providers)
+	}
+	e.svc.record(t.Context(), usage{uid: li, feature: "chat", model: ref{pub, "chat"}, public: true, status: usageError}) // 多快都一样
+	if e.api(t, "GET", "/metrics", "", 200, &v); v.Providers[0].Requests != 3 {
+		t.Errorf("耗时不到 1 毫秒 = %+v", v.Providers)
+	}
+}
+
 func TestWatch(t *testing.T) {
 	e := newEnv(t)
 	watch := func() string {
@@ -89,7 +116,11 @@ func TestWatch(t *testing.T) {
 		}
 		s := fmt.Sprintf("排%d", w.QueueLen)
 		for _, f := range w.Features {
-			s += " " + f.Label + map[bool]string{true: "停", false: "好"}[f.Down]
+			state := map[bool]string{true: "停", false: "好"}[f.Down]
+			if f.Unknown {
+				state += "？"
+			}
+			s += " " + f.Label + state
 		}
 		if !w.Oldest.IsZero() {
 			s += fmt.Sprintf(" 积压%s", t0.Sub(w.Oldest))
@@ -107,19 +138,21 @@ func TestWatch(t *testing.T) {
 	e.setRoute(t, "chat", ref{in, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":"all"`)
 	e.setRoute(t, "kb", ref{pub, "chat"}.id(), "", `,"public_scope":"all"`)
 	e.indexing(t, 2)
-	want("公网关着", "排0 对话助手好 知识库问答好 积压2m0s") // 知识库是没有开放，不是坏了
+	want("刚启动，公网关着", "排0 对话助手好？ 知识库问答好 积压2m0s") // 知识库是没有开放，不是坏了
 	breaks := func(id int64) {
 		for range downAfter {
 			e.svc.pool.report(id, faulty("返回 500"))
 		}
 	}
 	e.svc.pool.report(in, faulty("返回 500"))
-	want("失败一次", "排0 对话助手好 知识库问答好 积压2m0s")
+	want("失败一次", "排0 对话助手好？ 知识库问答好 积压2m0s")
 	breaks(in)
 	want("首选坏了、公网关着", "排0 对话助手停 知识库问答好 积压2m0s")
 	e.now = t0.Add(downFor + time.Second)
 	want("到了再试的时候，还没有成功过", "排0 对话助手停 知识库问答好 积压2m0s")
 	e.setPublic(t, true)
+	want("还不知道备选能不能用", "排0 对话助手好？ 知识库问答好？ 积压2m0s")
+	e.svc.pool.report(pub, nil)
 	want("备选能用", "排0 对话助手好 知识库问答好 积压2m0s")
 	breaks(pub)
 	want("都坏了", "排0 对话助手停 知识库问答停 积压2m0s")
@@ -130,6 +163,33 @@ func TestWatch(t *testing.T) {
 	want("有人排队", "排3 对话助手好 知识库问答停 积压2m0s")
 	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", in), `{"enabled":false}`, 200, nil)
 	want("首选停用了", "排1 对话助手停 知识库问答停 积压2m0s")
+
+	// 公网坏了以后不再开放，不算坏了。
+	e.setPublic(t, false)
+	want("关掉公网总开关", "排1 对话助手停 知识库问答好 积压2m0s")
+	e.setPublic(t, true)
+	e.api(t, "PUT", "/routes/kb", fmt.Sprintf(`{"primary":{"provider_id":%d,"model":"chat"},"selectable_models":[],"allow_public":false}`, pub), 200, nil)
+	want("知识库不再开放公网", "排1 对话助手停 知识库问答好 积压2m0s")
+
+	// 只对一部分人开放的公网模型：别人用不了，不能算这项能力还能用。
+	e.svc.pool.report(pub, nil)
+	for scope, state := range map[string]string{`"all"`: "好", `"depts","public_dept_ids":[1]`: "好", `"depts","public_dept_ids":[3]`: "停", `"depts","public_dept_ids":[]`: "停"} {
+		e.setRoute(t, "chat", ref{in, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":`+scope)
+		want("开放范围 "+scope, "排1 对话助手"+state+" 知识库问答好 积压2m0s")
+	}
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), "", `,"public_scope":"depts","public_dept_ids":[3]`)
+	want("只有公网，只对一个部门开放", "排1 对话助手好 知识库问答好 积压2m0s")
+	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", pub), `{"max_concurrency":3}`, 200, nil)
+	want("改了提供方，还没有成功过", "排0 对话助手好？ 知识库问答好 积压2m0s")
+	e.setPublic(t, false)
+	want("只对一个部门开放，关掉公网总开关", "排0 对话助手好 知识库问答好 积压2m0s")
+	e.setPublic(t, true)
+	e.setRoute(t, "chat", ref{in, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":"depts","public_dept_ids":[3]`)
+	want("首选停用了，备选只对一个部门开放、还没有成功过", "排0 对话助手停 知识库问答好 积压2m0s")
+	e.setRoute(t, "chat", ref{pub, "chat"}.id(), "", `,"public_scope":"depts","public_dept_ids":[3]`)
+	e.exec(t, "UPDATE departments SET deleted_at = ? WHERE id = 3", t0)
+	e.exec(t, "INSERT INTO org_state (id, seq, full_seq) VALUES (1, 1, 1) ON DUPLICATE KEY UPDATE seq = seq + 1")
+	want("开放的部门都删掉了", "排0 对话助手好 知识库问答好 积压2m0s")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

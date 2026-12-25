@@ -22,11 +22,13 @@ func (p *pool) load(id int64) (busy, queued int) {
 	return l.busy, len(l.queue)
 }
 
-// broken 报告提供方连续失败以后还没有成功过。暂停一会儿后会再试，试成功以前 down 也可能是 false。
-func (p *pool) broken(id int64) bool {
+// proven 报告提供方是不是连续失败以后还没有成功过（broken），和启动或改了提供方以后成功过没有。
+// 暂停一会儿后会再试，试成功以前 down 也可能是 false。
+func (p *pool) proven(id int64) (broken, worked bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.lane(id).fails >= downAfter
+	l := p.lane(id)
+	return l.fails >= downAfter, l.worked
 }
 
 // recent 是最近一批调用的首字延迟和失败数。
@@ -134,7 +136,43 @@ type Watch struct {
 // WatchedFeature 是一项能力的首选和备选现在能不能用。
 type WatchedFeature struct {
 	Feature, Label string
-	Down           bool // 都不能用，至少一个是停用了或者连续失败
+	Down           bool // 没有对全单位都能用的，至少一个是停用了或者连续失败
+	Unknown        bool // 启动或改了提供方以后还没有成功过，不知道能不能用
+}
+
+// 首选和备选里看最好的那个。
+const (
+	watchNone   = iota // 没有要看的：没有配置，没有对任何人开放，或者只有一部分人能用而且好着
+	watchPartly        // 只有一部分人能用，还没有成功过
+	watchDown
+	watchUnsure // 还没有成功过
+	watchGood
+)
+
+func (s *Service) watched(c *catalog, r route, m ref) int {
+	p := c.provider(m)
+	if p == nil {
+		return watchNone
+	}
+	some, all := true, true
+	if p.isPublic() {
+		some, all = c.opened(r)
+	}
+	switch broken, worked := s.pool.proven(p.ID); {
+	case !p.facts.Enabled:
+		return watchDown
+	case !some:
+		return watchNone
+	case broken:
+		return watchDown
+	case !all && worked:
+		return watchNone
+	case !all:
+		return watchPartly
+	case worked:
+		return watchGood
+	}
+	return watchUnsure
 }
 
 // Watch 由运行监控定期取来判断告警。
@@ -149,18 +187,10 @@ func (s *Service) Watch(ctx context.Context) (*Watch, error) {
 		w.QueueLen += n
 	}
 	for _, f := range features {
-		r, usable, down := c.routes[f], false, false
-		for _, m := range []ref{r.primary, r.fallback} {
-			switch p := c.provider(m); {
-			case p == nil:
-			case !p.facts.Enabled || s.pool.broken(p.ID):
-				down = true
-			case !p.isPublic() || c.public && r.allowPublic:
-				usable = true
-			}
-		}
+		r := c.routes[f]
 		if c.provider(r.primary) != nil || c.provider(r.fallback) != nil {
-			w.Features = append(w.Features, WatchedFeature{f, featureNames[f], down && !usable})
+			best := max(s.watched(c, r, r.primary), s.watched(c, r, r.fallback))
+			w.Features = append(w.Features, WatchedFeature{f, featureNames[f], best == watchDown, best == watchPartly || best == watchUnsure})
 		}
 	}
 	_, w.Oldest, err = s.backlog(ctx)
