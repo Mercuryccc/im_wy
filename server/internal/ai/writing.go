@@ -113,7 +113,7 @@ func (s *Service) reply(ctx context.Context, t *task, call Call, ask, draft, own
 		return nil, err
 	}
 	call.Prompt = func(ctx context.Context, p *pick) ([]Message, error) {
-		lines, err := s.Chats.Lines(ctx, sp, replyLines)
+		lines, err := s.recent(ctx, sp, replyLines)
 		if err != nil {
 			return nil, err
 		} else if lines = p.lines(lines); len(lines) == 0 {

@@ -55,7 +55,7 @@ func (s *Server) aiHandleSummary(c *gin.Context) {
 	case protocol.AISummaryToday:
 		start := aiDayStart(s.aiNow())
 		for _, m := range aiVisible(cv, mem, 0, all) {
-			if !m.CreatedAt.Before(start) {
+			if !aiSentAt(m).Before(start) {
 				msgs = append(msgs, m)
 			}
 		}
@@ -68,6 +68,7 @@ func (s *Server) aiHandleSummary(c *gin.Context) {
 	if truncated {
 		msgs = msgs[len(msgs)-aiSummaryMax:]
 	}
+	slices.SortStableFunc(msgs, func(a, b protocol.Message) int { return aiSentAt(a).Compare(aiSentAt(b)) })
 	prompt := s.aiContext(msgs)
 	plan, e := s.aiPrepare(u, protocol.AIFeatureSummary, req.ModelID, prompt)
 	if e != nil {

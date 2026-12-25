@@ -396,6 +396,8 @@ func TestMarkedDropped(t *testing.T) {
 	chat(">几点开会<答3:九点>换算成美元", 0, "报价多少", "密1:三百万", "几点开会", "答3:九点", "引2:", "答5:三百万")
 	chat(">换算成美元", 2, "报价多少", "密1:三百万")
 	chat("", 0, "问代号", "答1:三百万")
+	e.setRoute(t, "kb", ref{e.first, "big"}.id(), "", `,"public_scope":"all"`) // 知识库开放了：只去掉有敏感标记的
+	chat(">年假几天<库1:五天>换算成美元", 0, "年假几天", "库1:五天", "报价多少", "密3:三百万")
 	e.exec(t, "UPDATE ai_providers SET enabled = TRUE WHERE id = ?", e.first)
 	route("外", "内")
 	inner()
