@@ -135,6 +135,8 @@ export interface Drafted {
  * 框里删光了就不算起草内容了，之后再写的是自己的；撤销回来才又算。
  */
 export function draftTracker() {
+  /** 段落删空时会补一个占位的换行，比长短时不算它。 */
+  const size = (html: string) => html.replace(/<br>(?=<\/)/g, '').length
   /** 没有值的是换成了自己写的。 */
   const known = new Map<string, Drafted | undefined>()
   const boxes = new WeakMap<object, { last: string; now?: Drafted; shrinking: boolean }>()
@@ -158,7 +160,7 @@ export function draftTracker() {
     see(html: string, box: object = only): Drafted | undefined {
       const s = stateOf(box)
       if (html === s.last) return s.now
-      const [was, shorter] = [s.now, html.length < s.last.length]
+      const [was, shorter] = [s.now, size(html) < size(s.last)]
       s.now = known.has(html) ? known.get(html) : was && hasText(html) ? { source: was.source, edited: true } : undefined
       // 撤销回到起草内容：离开的是自己写的，重做时要认得
       if (!was && s.now && hasText(s.last)) known.set(s.last, undefined)
