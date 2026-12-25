@@ -381,6 +381,11 @@ func TestAISummaryAndForward(t *testing.T) {
 		ds, _ := aiUntil(t, c, aiOK[protocol.AITaskStarted](t, sum(1024, "today"), http.StatusOK).TaskID)
 		return ds[len(ds)-1].Result
 	}
+	aiLate(s, s.convs[1024], 98, 14*time.Hour, "昨晚直连时说的")
+	ds, _ = aiUntil(t, c, aiOK[protocol.AITaskStarted](t, sum(1024, "unread"), http.StatusOK).TaskID)
+	if got := ds[len(ds)-1].Result.Text; !strings.Contains(got, "共有 4 条消息") || strings.Contains(got, "昨晚直连时说的") { // 只列最近发出的 3 条
+		t.Errorf("补传的没有排在前面：%q", got)
+	}
 	before := today()
 	s.mu.Lock()
 	cv := s.convs[1024]

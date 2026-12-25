@@ -499,7 +499,7 @@ func newCopiesEnv(t *testing.T) (e *env, conv int64, inside, outside *fakeModel,
 
 // 对话的摘要有两份：平常的一份，跳过了知识库问答的另存一份。
 func TestSummaryCopies(t *testing.T) {
-	_, _, _, _, more, ask := newCopiesEnv(t)
+	_, _, inside, _, more, ask := newCopiesEnv(t)
 	more(16, "答")
 	main := ask("先摘要再回答", false, "内2外0")
 	ask("平常的那份里没有知识库，照用", true, "内0外1")
@@ -512,8 +512,14 @@ func TestSummaryCopies(t *testing.T) {
 	if got := ask("接着另存的往下并", true, "内0外2"); got != main {
 		t.Errorf("往下并时改了平常的那份：%s", got)
 	}
+	for len(inside.got) > 0 {
+		<-inside.got
+	}
 	if got := ask("平常的那份补上知识库的", false, "内2外0"); !strings.Contains(got, `"kb":true`) {
 		t.Errorf("补上以后 = %s", got)
+	}
+	if got := sent(t, inside); !strings.HasPrefix(got, "><对话>/更早的摘要：内概要//用户：问/AI：答") { // 还读得到的看原文
+		t.Errorf("补上时用了另存的 = %q", got)
 	}
 	more(8, "答")
 	if got := ask("再往下并", false, "内2外0"); !strings.Contains(got, `"kb":true`) {
@@ -568,9 +574,19 @@ func TestSummaryJoin(t *testing.T) {
 			t.Errorf("没有接着另存的，平常的那份 = %q", main)
 		}
 	})
+	t.Run("都读得到", func(t *testing.T) {
+		e, conv, inside, _, more, ask := newCopiesEnv(t)
+		more(16, "库")
+		ask("公网", true, "内0外2")
+		e.exec(t, "DELETE FROM messages WHERE conv_id = ? AND seq < 3", conv) // 过了保留期
+		more(6, "答")
+		if ask("换回内网", false, "内2外0"); strings.Contains(last(inside, 2), "更早的摘要") {
+			t.Error("还读得到原文，却用了另存的")
+		}
+	})
 	t.Run("平常的那份停在前面", func(t *testing.T) {
 		_, _, inside, _, more, ask := newCopiesEnv(t)
-		more(16, "答")
+		more(16, "库")
 		ask("内网", false, "内2外0")
 		more(90, "答")
 		more(20, "库")

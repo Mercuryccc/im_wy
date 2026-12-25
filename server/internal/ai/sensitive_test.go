@@ -460,6 +460,10 @@ func TestMarkedDropped(t *testing.T) {
 	if len(broken.got) == 0 {
 		t.Error("没有先试内网模型")
 	}
+	e.add(t, "user", li, "text", "代号几点开会", "") // 人写的不能去掉，仍然拒绝
+	e.say(t, li, `{"text":"@AI 助手 换算","mention_apps":[1]}`)
+	e.frames.until(t, "ai_sensitive_blocked")
+	e.idle(t)
 }
 
 // 知识库没有对本人开放公网时，知识库写的、带着它写的只给内网模型；开放了照常。
