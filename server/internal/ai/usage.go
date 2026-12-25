@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -209,6 +210,20 @@ func deptRef(snap *org.Snapshot, id int64) *protocol.DeptRef {
 	return &protocol.DeptRef{Name: noDeptName}
 }
 
+// deptPath 从上级写起，不含根部门，如“信息技术部/运维组”，和人员导入的写法一样：不同上级下可以有同名的部门。
+func deptPath(snap *org.Snapshot, d *protocol.DeptRef) string {
+	ids := snap.Ancestors(d.ID)
+	if len(ids) < 2 { // 根部门自己，或“未分配部门”
+		return d.Name
+	}
+	var names []string
+	for _, id := range slices.Backward(ids[:len(ids)-1]) {
+		up, _ := snap.Dept(id)
+		names = append(names, up.Name)
+	}
+	return strings.Join(names, "/")
+}
+
 // UsageOverview 是一段时间的总数。
 func (s *Service) UsageOverview(ctx context.Context, q protocol.AIUsageQuery) (*protocol.AIUsageOverview, error) {
 	bad, now := map[string]string{}, s.now()
@@ -325,9 +340,9 @@ func (s *Service) ExportUsage(ctx context.Context, who Actor, q protocol.AIUsage
 			if u, ok := snap.User(r.User.ID); ok {
 				number = u.Username
 			}
-			line = []string{r.User.DisplayName, number, r.Dept.Name}
+			line = []string{r.User.DisplayName, number, deptPath(snap, r.Dept)}
 		case protocol.AIUsageByDept:
-			line = []string{r.Dept.Name}
+			line = []string{deptPath(snap, r.Dept)}
 		case protocol.AIUsageByFeature:
 			line = []string{cmp.Or(featureNames[r.Feature], r.Feature)}
 		default:

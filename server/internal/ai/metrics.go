@@ -107,6 +107,7 @@ func (s *Service) Metrics(ctx context.Context) (*protocol.AIMetrics, error) {
 		_, down := s.pool.health(p.ID)
 		m := protocol.AIProviderMetrics{ID: p.ID, Name: p.Name, Kind: p.Kind, Status: status(&p, pub.Enabled, down), MaxConcurrency: int(p.MaxConcurrency),
 			TTFTP95MS: r.p95(), FailRate: r.failRate(), Requests: r.calls}
+		m.Failing, _ = s.pool.proven(p.ID)
 		m.InFlight, m.QueueLen = s.pool.load(p.ID)
 		v.InFlight += m.InFlight
 		v.QueueLen += m.QueueLen

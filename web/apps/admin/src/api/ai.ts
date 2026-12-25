@@ -1,5 +1,5 @@
 /** AI 后台的接口（docs/api/http/ai.md「后台」），只有系统管理员能调。 */
-import type { AIPublicEnableRequest, AIPublicSwitch, AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest, AIUsageDailyResponse, AIUsageDay, AIUsageListResponse, AIUsageOverview, AIUsageRow } from '@im/protocol'
+import type { AIKBJobListResponse, AIKBJobQuery, AIKBQueuedResponse, AIKBStats, AIMetrics, AIPublicEnableRequest, AIPublicSwitch, AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest, AIUsageDailyResponse, AIUsageDay, AIUsageListResponse, AIUsageOverview, AIUsageRow } from '@im/protocol'
 import { download, rest } from './http'
 
 export const listProviders = async (): Promise<AIProvider[]> => (await rest.get<AIProviderListResponse>('/admin/ai/providers')).items
@@ -29,12 +29,14 @@ export const putWords = (custom: string[]): Promise<AISensitiveWords> => rest.pu
 export interface UsageRange { from: string; to: string }
 export type UsageGroup = 'user' | 'dept' | 'feature' | 'model'
 export const getUsage = (range: UsageRange, signal?: AbortSignal): Promise<AIUsageOverview> => rest.get('/admin/ai/usage/overview', { ...range }, signal)
-/** 每一组一行，token 多的在前；一页放不下的接着取，全部取回来。 */
+/** 每一组一行，token 多的在前；翻页时各页固定在取第一页的那个时刻。 */
+export const pageUsage = (range: UsageRange, group_by: UsageGroup, page: { limit: number; cursor?: string }, signal?: AbortSignal): Promise<AIUsageListResponse> => rest.get('/admin/ai/usage', { ...range, group_by, ...page }, signal)
+/** 一页放不下的接着取，全部取回来。 */
 export async function listUsage(range: UsageRange, group_by: UsageGroup, signal?: AbortSignal): Promise<AIUsageRow[]> {
   const rows: AIUsageRow[] = []
   let cursor: string | undefined
   do {
-    const page: AIUsageListResponse = await rest.get('/admin/ai/usage', { ...range, group_by, limit: 200, cursor }, signal)
+    const page = await pageUsage(range, group_by, { limit: 200, cursor }, signal)
     rows.push(...page.items)
     cursor = page.next_cursor
   } while (cursor)
@@ -44,3 +46,13 @@ export async function listUsage(range: UsageRange, group_by: UsageGroup, signal?
 export const listUsageDays = async (range: UsageRange, signal?: AbortSignal): Promise<AIUsageDay[]> => (await rest.get<AIUsageDailyResponse>('/admin/ai/usage/daily', { ...range }, signal)).items
 /** 存成 Excel，返回文件名；写操作日志。 */
 export const exportUsage = (range: UsageRange, group: UsageGroup): Promise<string> => download('GET', `/admin/ai/usage/export?${new URLSearchParams({ ...range, group_by: group })}`)
+
+/** 各提供方现在的并发、排队，和最近 15 分钟的首字延迟、失败率。 */
+export const getMetrics = (signal?: AbortSignal): Promise<AIMetrics> => rest.get('/admin/ai/metrics', undefined, signal)
+export const getKBStats = (signal?: AbortSignal): Promise<AIKBStats> => rest.get('/admin/ai/kb/stats', undefined, signal)
+/** 状态最近变过的在前；个人空间、群空间里的文件没有文件名。 */
+export const listKBJobs = (query: AIKBJobQuery, signal?: AbortSignal): Promise<AIKBJobListResponse> => rest.get('/admin/ai/kb/jobs', { ...query }, signal)
+/** 全部失败的文件重新排队，返回有几个。 */
+export const retryKB = async (): Promise<number> => (await rest.post<AIKBQueuedResponse>('/admin/ai/kb/jobs/retry')).queued
+/** 全量重建，返回要处理几个文件；正在重建时返回 conflict。 */
+export const rebuildKB = async (): Promise<number> => (await rest.post<AIKBQueuedResponse>('/admin/ai/kb/rebuild')).queued
