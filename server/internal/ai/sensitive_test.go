@@ -318,6 +318,23 @@ func (e *groupEnv) asks(t *testing.T, outside, inside *fakeModel) (count, public
 	return count, public
 }
 
+// 内容命中了，公网备选用不上：等内网首选时不给它留时间。
+func TestSensitiveWait(t *testing.T) {
+	e, outside, _, route := newSensitiveEnv(t)
+	route("内", "外")
+	e.bulk(t, 600, func(i int) string { return fmt.Sprintf("第%d条，代号甲", i) })
+	e.svc.longest = 2500 * time.Millisecond
+	e.at(t, e.first, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(1200 * time.Millisecond) // 过了第一段时限的一半
+		says("内")(w, r)
+	}, says("内")), "")
+	e.summarize(t, boss, "unread", 200)
+	if got := e.frames.until(t, " unread "); !strings.Contains(got, " done unread ") || len(outside.got) != 0 {
+		t.Errorf("公网 %d 次，%q", len(outside.got), got)
+	}
+	e.idle(t)
+}
+
 // 写的时候内容命中过，不管当时为什么用内网模型，以后带上它都不发往公网。
 func TestSensitiveMark(t *testing.T) {
 	e, outside, inside, route := newSensitiveEnv(t)
