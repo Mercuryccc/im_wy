@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"im/server/internal/gateway"
@@ -168,7 +170,7 @@ func (t *task) answerKB(ctx context.Context, q *im.Message, k *kbCall) error {
 		err = errNoPassages
 	}
 	if err == nil {
-		k.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
+		k.Prompt = func(ctx context.Context, p *pick) ([]Message, error) {
 			if err := still(ctx); err != nil {
 				return nil, err
 			}
@@ -178,7 +180,7 @@ func (t *task) answerKB(ctx context.Context, q *im.Message, k *kbCall) error {
 			} else if len(list) == 0 {
 				return nil, errNoPassages
 			}
-			if short {
+			if p.short {
 				list = list[:min(len(list), kbShort)]
 			}
 			t.mu.Lock()
@@ -200,12 +202,12 @@ func (t *task) noPassages(ctx context.Context, k *kbCall) error {
 	if err != nil {
 		return err
 	}
-	c.sensitive = c.hit(k.Text)
+	c.in.hit = c.hit(k.Text)
 	list, err := c.candidates(k.UserID, k.Feature, k.ModelID, true)
 	if err != nil {
 		return err
 	}
-	t.started(list[0].used())
+	t.started(list[0].used(), taint{})
 	t.wrote(kbNone)
 	return nil
 }
@@ -225,24 +227,62 @@ func kbPrompt(question string, list []search.Passage) []Message {
 	return []Message{{"system", kbSystem}, {"user", b.String()}}
 }
 
-var cited = regexp.MustCompile(`\[(\d{1,2})\]`)
+// citeMark 是一组编号。要求模型写成 [1][2]，但它也会写成 [1,2]、[1-3]、【1】。
+var (
+	citeMark = regexp.MustCompile(`[\[［【]\s*\d{1,2}(?:[\s,，、;；~～–—-]+\d{1,2})*\s*[\]］】]`)
+	// citeOrCode 先认出代码块和行内代码：里面的 [1, 2] 是代码，不是编号
+	citeOrCode = regexp.MustCompile("(?s)```.*?(?:```|$)|~~~.*?(?:~~~|$)|`[^`\n]+`|" + citeMark.String())
+	citeNo     = regexp.MustCompile(`(\d{1,2})(?:\s*[~～–—-]\s*(\d{1,2}))?`)
+)
 
-// cite 在结束时给知识库回答标上检索范围和引用到的出处。调用方持有 mu。
+// citations 把回答里的编号统一写成 [1][2]，返回改过的回答和用到的编号。一共 n 个片段，有编号对不上的那一组和代码里的原样留着。
+func citations(text string, n int) (string, []int) {
+	var used []int
+	text = citeOrCode.ReplaceAllStringFunc(text, func(s string) string {
+		if s[0] == '`' || s[0] == '~' {
+			return s
+		}
+		var list []int
+		out := ""
+		for _, m := range citeNo.FindAllStringSubmatch(s, -1) {
+			from, _ := strconv.Atoi(m[1])
+			to, _ := strconv.Atoi(cmp.Or(m[2], m[1]))
+			if from < 1 || to < from || to > n {
+				return s
+			}
+			for ; from <= to; from++ {
+				list, out = append(list, from), out+fmt.Sprintf("[%d]", from)
+			}
+		}
+		used = append(used, list...)
+		return out
+	})
+	return text, used
+}
+
+// isNone 报告回答是不是只有“没有找到”那一句，不管它带没带编号、引号和加粗。
+func isNone(text string) bool {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || strings.ContainsRune("*_“”‘’\"'。.", r) {
+			return -1
+		}
+		return r
+	}, citeMark.ReplaceAllString(text, "")) == kbNone
+}
+
+// cite 在结束时给知识库回答标上检索范围和引用到的出处，把正文里的编号改成统一的写法。调用方持有 mu。
 func (t *task) cite() {
 	if t.kb == nil {
 		return
 	}
 	kb := *t.kb
 	t.v.AI.KB = &kb
-	if strings.Trim(t.v.Text, "“”。. \n") == kbNone {
-		kb.NoAnswer = true
+	if isNone(t.v.Text) {
+		kb.NoAnswer, t.v.Text = true, strings.TrimSpace(citeMark.ReplaceAllString(t.v.Text, ""))
 		return
 	}
 	var used []int
-	for _, m := range cited.FindAllStringSubmatch(t.v.Text, -1) {
-		n, _ := strconv.Atoi(m[1])
-		used = append(used, n)
-	}
+	t.v.Text, used = citations(t.v.Text, len(t.found))
 	for i, p := range t.found {
 		if slices.Contains(used, i+1) {
 			t.v.AI.Sources = append(t.v.AI.Sources, protocol.AISource{No: i + 1, FileID: p.FileID, FileName: p.File, SpaceID: p.SpaceID, SpaceName: p.Space, Page: p.Page, Snippet: p.Snippet})

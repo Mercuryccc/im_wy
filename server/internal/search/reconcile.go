@@ -5,18 +5,21 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"im/server/internal/auth"
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
 
 // 每日对账（docs/api/http/monitor.md「全文搜索状态」）：逐个索引比较 MySQL 应有的和索引里的。先按天比数量，
 // 数量不同的那几天才逐条比；缺的、旧的补写，多的删除。差得太多（超过 100 条并且超过 1%）时不动它，只提示重建。
+// 知识库还要核对各文件的状态：任务丢了、被放弃了的，没有文字的文件会一直停在“解析中”，索引里却看不出来。
 // 比库里最早一条消息还早的先一起删掉：保留期清理当时没能从索引里删（Elasticsearch 停着），之后清理又关掉了的，只有这里能补。
 
 const (
@@ -95,8 +98,12 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	if err != nil {
 		return task.Result{}, err
 	}
+	fixed, bad, err := s.reconcileKB(ctx, cutoff) // 在比较之前：刚补上的不能又算成差得太多，要人去重建
+	if err != nil {
+		return task.Result{}, fmt.Errorf("核对知识库各文件的状态：%w", err)
+	}
 	var items []protocol.MonitorReconcileItem
-	missing, extra, repaired, failed := int64(0), left, left, int64(0)
+	missing, extra, repaired, failed := int64(0), left, left+fixed, bad
 	reindex := 0
 	for _, f := range []*family{messages, files, notices, kb} { // 人员索引每天整份重写，不用对
 		l, err := within(ctx, s.stepMax, func(ctx context.Context) (layout, error) { return s.x.layout(ctx, f) })
@@ -304,6 +311,50 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 		}
 	}
 	return missing, extra, ok, failed, flush()
+}
+
+// reconcileKB 把状态没跟上的文件按现在的样子再写一次，返回改好的和没写进去的个数；确实还在等正文的不算。写过的刷新出来，后面好比较。
+func (s *Indexer) reconcileKB(ctx context.Context, cutoff time.Time) (repaired, failed int64, err error) {
+	for after := int64(0); ; {
+		ids, err := s.q.StaleIndexJobs(ctx, db.StaleIndexJobsParams{Before: cutoff, AfterID: after, Limit: filePage})
+		if err != nil {
+			return repaired, failed, err
+		}
+		if len(ids) == 0 {
+			if after > 0 {
+				_, err = within(ctx, s.stepMax, func(ctx context.Context) (any, error) {
+					return nil, s.x.es.Do(ctx, http.MethodPost, "/"+s.x.alias(kb)+"/_refresh?ignore_unavailable=true", nil, nil)
+				})
+			}
+			return repaired, failed, err
+		}
+		after = ids[len(ids)-1]
+		b := &batch{}
+		if err := s.addKB(ctx, b, 0, ids, &textCache{texts: s.texts}); err != nil {
+			return repaired, failed, err
+		}
+		errs, err := within(ctx, s.stepMax, func(ctx context.Context) ([]error, error) { return s.x.write(ctx, b.docs) })
+		if err != nil {
+			return repaired, failed, err
+		}
+		bad := map[string]bool{}
+		for i, err := range errs {
+			if err != nil {
+				bad[b.docs[i].id] = true
+				s.log.WarnContext(ctx, "对账时没修好", "index", kb.name, "id", b.docs[i].id, "err", err)
+			}
+		}
+		rows, err := s.q.IndexStates(ctx, ids)
+		if err != nil {
+			return repaired, failed, err
+		}
+		for _, r := range rows {
+			if r.Status != protocol.AIKBPending && !bad[entryKey(r.EntryID)] {
+				repaired++
+			}
+		}
+		failed += int64(len(bad))
+	}
 }
 
 func (s *Indexer) loadBroken(ctx context.Context, f *family, b *batch, byKey map[string][]int, keys [][]byte) error {

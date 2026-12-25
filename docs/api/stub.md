@@ -377,7 +377,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `DELETE /api/v1/ai/chats/{conv_id}` | 记 `hidden_seq` 为当前最大序号，停止本人在该对话里未结束的任务（不写回答），推 `conv_settings`，返回 204；重复删除也是 204。还没有消息的对话只去掉重命名的标题（推 `ai_chat_updated`，`title` 为空），下次新建时仍返回它 |
 | 在 AI 对话里提问（`msg.send`）、群里 @AI 助手 | 发前检查不通过时不写入提问；第一个提问自动取前 20 字作标题，换行和连续的空格先合并成一个空格；群里带入最近 20 条消息、提醒提问人；不能回答时只给提问人的终端推一帧 `error`。提问撤回了就停止、不写回答。AI 对话里只能发文字，否则 `invalid_request`（`fields.kind` 为 `ai_text_only`） |
 | `POST /api/v1/ai/chat/regenerate` | 提问须是本人 AI 对话里本人发的、未撤回的文字，否则 `not_found`；可按 chat 或 kb 模式回答；新回答追加为新消息，`ai.reply_to` 指向原提问 |
-| `POST /api/v1/ai/summary` | 不是会话成员，或已经离开的，返回 `not_member`。`unread` 指本人已读位置之后、别人发的、本人能看到的消息；`today` 从北京时间当天 0 点起算。没有消息返回 `ai_no_content`。最多取最近 2000 条。结果只推给发起终端，是模板文字：条数、参与人和最后 3 条消息 |
+| `POST /api/v1/ai/summary` | 不是会话成员，或已经离开的，返回 `not_member`。`unread` 指本人已读位置之后、别人发的、本人能看到的消息；`today` 从北京时间当天 0 点起算，降级期间发的按当时发出的时间算，也按它排。没有消息返回 `ai_no_content`。最多取最近 2000 条。结果只推给发起终端，是模板文字：条数、参与人和最后 3 条消息 |
 | `POST /api/v1/ai/writing` | 校验 `scene` 与 `action` 的搭配，以及 `text`、`instruction`、`target_lang`。`notice` 场景须系统管理员或部门管理员，否则 `forbidden`。`reply` 取会话最近 10 条，没有时 `ai_no_content`。结果按动作套模板，只推给发起终端 |
 | `POST /api/v1/ai/kb/ask` | 对话模式：写入提问（重发同一 `msg_id` 返回同一个任务），自动取标题，回答写入对话。文件模式：结果只推给发起终端。<br>检索用关键词（汉字按两字一组，英文和数字按词）匹配示例段落，最多取 8 段，引用最相关的 3 段并给出处（文件、空间、页码、片段）。没有匹配时回答“文件库里没有找到相关内容”，`no_answer` 为 true，不计用量。<br>不是本人能检索的文件或空间返回 `not_found`；文件状态不是 done 返回 409 `ai_kb_not_indexed`（带 `status`、`skip_reason`） |
 | `GET /api/v1/ai/tasks/{task_id}`、`.../stop` | 只有发起人能查、能停；群里的任务，能看到提问的成员也能查。任务结束 1 小时后返回 `not_found`。停止排队中的任务直接结束；生成中的按已生成的部分结束；已结束的返回当前状态。提问或回答撤回以后没有 `text` 和 `ai` |
@@ -386,14 +386,14 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 路由、额度和频率 | 按文档「路由与切换」选模型：候选依次是所选模型、首选、备选；去掉停用的、down 的、不满足公网条件的、命中敏感词的公网模型（不区分大小写、全角半角，零宽字符不算）。全部被去掉时按 `ai_sensitive_blocked`、`provider_down`、`not_allowed`、`not_configured` 的顺序报错。<br>每个提供方按 `max_concurrency` 运行，超出时按 `on_overload` 排队或切到下一个候选；每个提供方最多排 100 个，满了返回 `ai_queue_full`（`retry_after` 30）。<br>额度按今天的调用记录算，用完返回 429 `ai_quota_exceeded`。每人同时最多 3 个未结束的任务、每分钟最多发起 20 次，超出返回 429 `rate_limited`，带 `Retry-After`。token 按提示词和回答的字数估算 |
 | 后台 · 提供方 | 只有系统管理员能调后台接口，其他人 `forbidden`。<br>校验名称（1 到 32 字、不重名，重名返回 `conflict`）、`kind`、`base_url`（公网须 https；内网平台直接写公网 IP 返回 `public_address`）、`api_key`（不足 12 个字符时掩码只有 `••••`）、`models`、`max_concurrency`（1 到 256）、`timeout_s`（5 到 120，默认 30）、`use_proxy`（只用于公网，且要先填出网代理）。PATCH 只改出现的字段，`api_key` 传空字符串表示清除；地址的协议、主机名或端口变了而没带 `api_key` 时，返回 `fields.api_key` 为 `required`。<br>去掉被路由引用的模型、删除被引用的提供方都返回 `ai_provider_in_use`（带 `features`）。测试连接：公网总开关关闭时测公网提供方返回 `ai_public_disabled`；down 的返回 `ok` 为 false |
 | 后台 · 路由 | 固定返回 4 项。PUT 时首选必填且模型须存在；备选不能和首选相同；用户可选最多 10 个、不能重复，和首选相同的忽略；部门须存在，已经选了的部门后来被删除的保存时去掉；`allow_public` 必须出现。新开放公网（`allow_public` 由关变开、范围改成全员、增加部门）但没带 `confirm_public` 时返回 `ai_public_confirm_required`（带 `allow_public`、`scope_all`、`added_dept_ids`）。改动立即影响用户侧的 status、models 和路由 |
-| 后台 · 设置、总开关、敏感词 | PUT settings 立即影响额度和上下文轮数，`proxy_url` 必须出现（空字符串表示不用代理）、只写协议、主机名和端口；清空出网代理时所有提供方的 `use_proxy` 改为 false。开启总开关缺批准文号、`acknowledged` 或敏感词表全空时返回 `ai_public_confirm_required`（带 `missing`）；已开启时不做任何事。关闭总开关时进行中的公网任务按出错结束，已生成的部分保留；排队的重新选模型，自己选了公网模型的返回 `ai_model_not_allowed`。补充敏感词 `custom` 必须出现，空数组表示清空（公网开着又没有内置词时不能清空）；去掉首尾空白后去重，最多 1000 个，每个 1 到 32 字 |
+| 后台 · 设置、总开关、敏感词 | PUT settings 立即影响额度和上下文轮数，`proxy_url` 必须出现（空字符串表示不用代理）、只写协议、主机名和端口；清空出网代理时所有提供方的 `use_proxy` 改为 false。开启总开关缺批准文号、`acknowledged` 或敏感词表全空时返回 `ai_public_confirm_required`（带 `missing`）；已开启时不做任何事。关闭总开关时进行中的公网任务按出错结束，已生成的部分保留，还没有写出文字的只记请求次数、不记 token；排队的重新选模型，自己选了公网模型的返回 `ai_model_not_allowed`。补充敏感词 `custom` 必须出现，空数组表示清空（公网开着又没有内置词时不能清空）；去掉首尾空白后去重，最多 1000 个，每个 1 到 32 字 |
 | 后台 · 用量 | `from`、`to` 必填，格式 YYYY-MM-DD，`to` 不早于 `from`，相隔不超过 366 天；`/usage` 和 export 的 `group_by` 必填。按人、部门（当前主部门）、能力、模型汇总，按 token 从多到少排序；没有请求的日子也列出。export 生成只有一张表的 xlsx |
-| 后台 · 知识库、指标 | stats 和 jobs 按示例文件统计；jobs 可按 `status`、`space_id` 筛选，按 `updated_at` 倒序分页。retry 把失败文件改为 pending，5 秒后改为 done。rebuild 期间再调返回 409 `conflict`，5 秒后结束。metrics 里排队数、进行中数是真实值，首字延迟和失败率是示例值，`kb_backlog` 和 `public_requests_today` 按实际数据算 |
+| 后台 · 知识库、指标 | stats 和 jobs 按示例文件统计；jobs 可按 `status`、`space_id` 筛选，按 `updated_at` 倒序分页，个人空间、群空间里的文件不给文件名。retry 把失败文件改为 pending，5 秒后改为 done。rebuild 期间再调返回 409 `conflict`，5 秒后结束。metrics 里排队数、进行中数是真实值，首字延迟和失败率是示例值，`kb_backlog` 和 `public_requests_today` 按实际数据算 |
 
 ### 不模拟的部分
 
 - 不调用任何模型；token 按字数估算。
-- 不做脱敏、公网留存，也不走出网代理；敏感词只影响路由，不拦截聊天。
+- 不做脱敏、公网留存，也不走出网代理；敏感词只影响路由，不拦截聊天。写的时候命中了的 `ai.sensitive` 为 true，但以后带上它不影响选模型；`ai.from_kb` 不出现。内置词表固定有三个词，所以触发不了“敏感词表全空”（开启公网时 `missing` 里的 `sensitive_words`、清空词表时的 `public_enabled`）。
 - 不检测提供方故障（down 只来自示例数据）；不做“失败后自动改用下一个候选”；不做首个片段超时和 5 分钟生成上限。
 - 排队位置帧不按 1 秒节流；一次总结不分段。
 - 上下文轮数只体现在 status 里；更早的对话不做摘要。
