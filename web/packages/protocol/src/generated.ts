@@ -2143,6 +2143,11 @@ export interface AITask {
    */
   reply_to?: AIReplyTo;
   /**
+   * SpaceIDs 是在 AI 对话里问文件库时指定的空间，没答成时也有；空列表表示没有指定，检索的是本人有权限的全部空间。
+   * 不出现表示不是在对话里问文件库，或者不知道。
+   */
+  space_ids?: number /* int64 */[];
+  /**
    * MsgID 是正式消息的 ID，只有回答要写入会话的任务才有。
    */
   msg_id?: string;

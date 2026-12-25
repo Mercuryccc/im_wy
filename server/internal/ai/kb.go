@@ -148,7 +148,8 @@ func (s *Service) prepareKB(ctx context.Context, uid int64, question string, spa
 // launchKB 开始回答 k，名额已经占好。q 是写进对话的提问，问一个文件时没有。
 func (s *Service) launchKB(t *task, q *im.Message, k *kbCall) *protocol.AITaskStarted {
 	if t.kb = &k.meta; q != nil {
-		t.v.ConvID, t.v.ReplyTo = q.ConvID, replyTo(q)
+		spaces := append([]int64{}, k.meta.SpaceIDs...) // 没有指定的是空列表，不是 null
+		t.v.ConvID, t.v.ReplyTo, t.v.SpaceIDs = q.ConvID, replyTo(q), &spaces
 	}
 	return s.start(t, k.Call, func(ctx context.Context) error { return t.answerKB(ctx, q, k) })
 }
