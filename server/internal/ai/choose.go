@@ -21,6 +21,7 @@ type catalog struct {
 	public    bool     // 公网总开关
 	words     []string // 公网敏感词，换成小写和半角；总开关关着时不取
 	sensitive bool     // 这次的内容命中了敏感词，不能用公网模型
+	withKB    bool     // 这次的内容里有知识库的问答，知识库也对本人开放公网才能用公网模型
 	providers map[int64]*provider
 	routes    map[string]route
 }
@@ -100,6 +101,13 @@ func (c *catalog) publicOpen(uid int64, r route) bool {
 	return r.scope == protocol.AIPublicScopeAll || slices.ContainsFunc(c.snap.DeptsOf(uid), func(id int64) bool { return slices.Contains(r.depts, id) })
 }
 
+// kbInside 报告 uid 的对话是不是可能用公网模型，而知识库没有对他开放公网：这时对话里不能带知识库的问答。
+func (c *catalog) kbInside(uid int64, modelID string) bool {
+	r := c.routes[protocol.AIFeatureChat]
+	return c.publicOpen(uid, r) && !c.publicOpen(uid, c.routes[protocol.AIFeatureKB]) &&
+		slices.ContainsFunc([]ref{parseRef(modelID), r.primary, r.fallback}, func(m ref) bool { p := c.provider(m); return p != nil && p.isPublic() })
+}
+
 // offered 判断模型能不能让 uid 选：提供方启用，公网的还要对本人开放。
 func (c *catalog) offered(uid int64, r route, m ref) *provider {
 	if p := c.provider(m); p != nil && p.facts.Enabled && (!p.isPublic() || c.publicOpen(uid, r)) {
@@ -149,7 +157,7 @@ func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]
 		case p == nil || slices.Contains(all[:i], m):
 		case !p.facts.Enabled || p.down:
 			reason = protocol.AIReasonProviderDown
-		case p.isPublic() && !c.publicOpen(uid, r):
+		case p.isPublic() && (!c.publicOpen(uid, r) || c.withKB && !c.publicOpen(uid, c.routes[protocol.AIFeatureKB])):
 			if reason == protocol.AIReasonNotConfigured {
 				reason = protocol.AIReasonNotAllowed
 			}

@@ -99,15 +99,32 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("今天的 = %q，应该是 %q", got, want)
 	}
 
+	// 降级时昨天傍晚发的，今天才补传：不算今天的；带上时按发出的时间标，排在前面。
+	late := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: "user", SenderID: boss, Kind: "text", Content: []byte(`{"text":"补传的"}`), ContentText: "补传的",
+		HLC: time.Date(2027, 1, 10, 10, 5, 0, 0, time.UTC).UnixMilli() << 16, Origin: protocol.MsgOriginP2P}
+	if _, _, err := e.chats.Append(t.Context(), late, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
+		t.Fatal(err)
+	}
+	e.summarize(t, wang, "today", 200)
+	e.frames.until(t, "today")
+	if got := (<-model.got).Messages[1].Content; strings.Contains(got, "补传的") {
+		t.Errorf("今天的带了昨天发的 %q", got)
+	}
+	e.summarize(t, wang, "unread", 200)
+	e.frames.until(t, "unread")
+	if got := (<-model.got).Messages[1].Content; !strings.HasPrefix(got, "<聊天记录>\n[周敏 01-10 18:05] 补传的\n[李想 01-10 23:59]") {
+		t.Errorf("补传的 = %q", got)
+	}
+
 	// 不能总结的。
-	e.exec(t, "UPDATE conversation_members SET read_seq = 9 WHERE conv_id = ? AND user_id = ?", e.conv, wang)
+	e.exec(t, "UPDATE conversation_members SET read_seq = 11 WHERE conv_id = ? AND user_id = ?", e.conv, wang)
 	e.summarize(t, wang, "unread", "ai_no_content null")
 	e.now = e.now.Add(24 * time.Hour)
 	e.summarize(t, wang, "today", "ai_no_content null")
 	e.summarize(t, wang, "week", `invalid_request {"fields":{"range":"invalid"}}`)
 	e.call(t, wang, "POST", "/api/v1/ai/summary", `{"range":"today"}`, `invalid_request {"fields":{"conv_id":"required"}}`, nil)
 	e.summarize(t, 99, "unread", "not_member null")
-	e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 10 WHERE conv_id = ? AND user_id = ?", e.conv, li)
+	e.exec(t, "UPDATE conversation_members SET status = 'left', left_seq = 11 WHERE conv_id = ? AND user_id = ?", e.conv, li)
 	e.summarize(t, li, "unread", "not_member null")
 	e.idle(t)
 }

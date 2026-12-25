@@ -19,16 +19,16 @@ type Reader struct {
 // Line 是给 AI 看的一条消息。
 type Line struct {
 	Seq  int64
-	Kind string // 发送者类型
-	Name string // 发送人
-	At   time.Time
+	Kind string    // 发送者类型
+	Name string    // 发送人
+	At   time.Time // 发出的时间：降级时发的、后来才补传的按当时算，所以不一定和 Seq 一个顺序
 	Text string
 }
 
 // Span 是会话里的一段：序号在 (From, Before) 里的消息。
 type Span struct {
 	ConvID, From, Before int64
-	Since                time.Time // 只要这以后的
+	Since                time.Time // 只要这以后发出的
 	Except               int64     // 不要这个人发的
 }
 
@@ -41,10 +41,9 @@ func (r Reader) Lines(ctx context.Context, sp Span, n int) ([]Line, error) {
 			return out, err
 		}
 		sp.Before = msgs[0].Seq
-		early := func(m Message) bool { return m.CreatedAt.Before(sp.Since) }
-		end := len(msgs) < page || !slices.ContainsFunc(msgs, func(m Message) bool { return !early(m) })
+		end := len(msgs) < page || !slices.ContainsFunc(msgs, func(m Message) bool { return !m.CreatedAt.Before(sp.Since) }) // 入库时间跟着序号走，不早于发出的时间
 		msgs = slices.DeleteFunc(msgs, func(m Message) bool {
-			return PlainText(m) == "" || early(m) || m.SenderKind == protocol.SenderUser && m.SenderID == sp.Except
+			return PlainText(m) == "" || sentAt(m).Before(sp.Since) || m.SenderKind == protocol.SenderUser && m.SenderID == sp.Except
 		})
 		lines, err := r.lines(ctx, msgs[max(0, len(msgs)+len(out)-n):])
 		if err != nil {
@@ -76,9 +75,17 @@ func (r Reader) lines(ctx context.Context, msgs []Message) ([]Line, error) {
 	}
 	out := make([]Line, len(msgs))
 	for i, m := range msgs {
-		out[i] = Line{Seq: m.Seq, Kind: m.SenderKind, Name: names.of(m), At: m.CreatedAt, Text: PlainText(m)}
+		out[i] = Line{Seq: m.Seq, Kind: m.SenderKind, Name: names.of(m), At: sentAt(m), Text: PlainText(m)}
 	}
 	return out, nil
+}
+
+// sentAt 是消息发出的时间。降级时发的，入库时间是补传的时间，发出的时间在 HLC 里。
+func sentAt(m Message) time.Time {
+	if m.Origin == protocol.MsgOriginP2P {
+		return time.UnixMilli(m.HLC >> 16)
+	}
+	return m.CreatedAt
 }
 
 // PlainText 是消息里能带给 AI 的文字：图片和文件只有“[图片]”“[文件] 文件名”，链接是标题，卡片是标题和字段；系统事件和已撤回的为空。

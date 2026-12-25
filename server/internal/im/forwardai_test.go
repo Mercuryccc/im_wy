@@ -113,10 +113,12 @@ func TestForwardAI(t *testing.T) {
 		"not_member null ": {to(g, 31), to(off, 32)},
 		"conv_muted null":  {to(g, 31), to(muted, 32)},
 		"conflict null":    {to(g, 31), to(direct.ID, 21)},
-		`invalid_request {"targets[1].conv_id":"app_conv"}`: {to(g, 31), to(chat, 32)},
-		`invalid_request {"targets[1].conv_id":"required"}`: {to(g, 31), "0:32"},
-		`invalid_request {"targets":"required"}`:            {},
-		`invalid_request {"targets":"too_many"}`:            strings.Split(strings.Repeat(to(g, 31)+",", 9)+to(g, 31), ","),
+		`invalid_request {"targets[1].conv_id":"app_conv"}`:  {to(g, 31), to(chat, 32)},
+		`invalid_request {"targets[1].conv_id":"required"}`:  {to(g, 31), "0:32"},
+		`invalid_request {"targets[1].conv_id":"duplicate"}`: {to(g, 31), to(g, 32)},
+		`invalid_request {"targets[2].msg_id":"duplicate"}`:  {to(g, 31), to(direct.ID, 32), to(muted, 31)},
+		`invalid_request {"targets":"required"}`:             {},
+		`invalid_request {"targets":"too_many"}`:             strings.Split(strings.Repeat(to(g, 31)+",", 9)+to(g, 31), ","),
 	} {
 		if _, got := fwd(1, answer, targets...); got != strings.TrimSpace(want) || len(e.push.pushes) != 0 {
 			t.Errorf("%v = %s，应该是 %s，推送 %d", targets, got, want, len(e.push.pushes))

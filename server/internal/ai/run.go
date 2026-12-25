@@ -25,6 +25,7 @@ type Call struct {
 	// Prompt 在轮到以后才拼内容，有它就不看 Messages。模型不接受时再用 short 拼一次，少带一些。
 	Prompt func(ctx context.Context, short bool) ([]Message, error)
 	Limit  time.Duration // 最多生成这么久，0 是 generateMax
+	withKB bool          // 内容里有知识库的问答
 }
 
 // Sink 接收生成的进展，几个函数依次调用。
@@ -77,7 +78,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		if err != nil {
 			return err
 		}
-		c.sensitive = sensitive || c.hitIn(call.Messages)
+		c.sensitive, c.withKB = sensitive || c.hitIn(call.Messages), call.withKB
 		list, err := c.candidates(call.UserID, call.Feature, call.ModelID, again)
 		if err != nil {
 			return s.blocked(ctx, call.UserID, call.Feature, err)
@@ -94,7 +95,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		if waited { // 排队时设置可能改了：公网关了、换了地址或密钥
 			if c, err = s.catalog(ctx); err == nil {
-				c.sensitive = sensitive || c.hitIn(call.Messages)
+				c.sensitive, c.withKB = sensitive || c.hitIn(call.Messages), call.withKB
 				list, err = c.candidates(call.UserID, call.Feature, call.ModelID, true)
 			}
 			i := slices.IndexFunc(list, func(y candidate) bool { return y.ref == x.ref })
