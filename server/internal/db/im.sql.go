@@ -275,6 +275,77 @@ func (q *Queries) DeleteMessagePushes(ctx context.Context, ids []int64) error {
 	return err
 }
 
+const deptGroupConvs = `-- name: DeptGroupConvs :many
+SELECT id, dept_id, name FROM conversations WHERE dept_id IS NOT NULL
+`
+
+type DeptGroupConvsRow struct {
+	ID     int64
+	DeptID sql.NullInt64
+	Name   string
+}
+
+// 全部部门群，含部门已经删除的。
+func (q *Queries) DeptGroupConvs(ctx context.Context) ([]DeptGroupConvsRow, error) {
+	rows, err := q.db.QueryContext(ctx, deptGroupConvs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeptGroupConvsRow
+	for rows.Next() {
+		var i DeptGroupConvsRow
+		if err := rows.Scan(&i.ID, &i.DeptID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deptGroupMembers = `-- name: DeptGroupMembers :many
+SELECT m.conv_id, m.user_id, m.role
+FROM conversations c
+JOIN conversation_members m ON m.conv_id = c.id
+WHERE c.dept_id IS NOT NULL AND m.status = 'active'
+`
+
+type DeptGroupMembersRow struct {
+	ConvID int64
+	UserID int64
+	Role   string
+}
+
+// 全部部门群里在会话中的成员。
+func (q *Queries) DeptGroupMembers(ctx context.Context) ([]DeptGroupMembersRow, error) {
+	rows, err := q.db.QueryContext(ctx, deptGroupMembers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeptGroupMembersRow
+	for rows.Next() {
+		var i DeptGroupMembersRow
+		if err := rows.Scan(&i.ConvID, &i.UserID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deptGroups = `-- name: DeptGroups :many
 SELECT c.dept_id, c.id
 FROM conversation_members m

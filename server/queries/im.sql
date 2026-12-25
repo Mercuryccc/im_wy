@@ -162,6 +162,17 @@ FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
 WHERE m.user_id = ? AND m.status = 'active' AND c.dept_id IS NOT NULL;
 
+-- name: DeptGroupConvs :many
+-- 全部部门群，含部门已经删除的。
+SELECT id, dept_id, name FROM conversations WHERE dept_id IS NOT NULL;
+
+-- name: DeptGroupMembers :many
+-- 全部部门群里在会话中的成员。
+SELECT m.conv_id, m.user_id, m.role
+FROM conversations c
+JOIN conversation_members m ON m.conv_id = c.id
+WHERE c.dept_id IS NOT NULL AND m.status = 'active';
+
 -- name: MarkRead :execrows
 -- 已读序号只增不减。
 UPDATE conversation_members

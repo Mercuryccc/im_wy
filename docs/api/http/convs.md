@@ -1,6 +1,6 @@
 # 会话与群管理接口（/api/v1/convs）
 
-**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET`/`POST /api/v1/convs/{conv_id}/members`、`DELETE /api/v1/convs/{conv_id}/members/{user_id}`、`PUT`/`DELETE /api/v1/convs/{conv_id}/admins/{user_id}`、`POST /api/v1/convs/{conv_id}/transfer-owner`、`POST /api/v1/convs/{conv_id}/leave`、`POST /api/v1/convs/{conv_id}/dissolve`、`GET /api/v1/convs/{conv_id}/messages`、`POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind`、`GET /api/v1/convs/{conv_id}/reads`、`GET /api/v1/convs/{conv_id}/files`、`POST /api/v1/convs/{conv_id}/forward`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），账号停用时的群主转让作为内部服务已实现，等停用账号的真实接口调用；其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
+**状态**：部分已实现：`POST /api/v1/convs/direct`、`POST /api/v1/convs/groups`、`POST /api/v1/convs/self`、`GET /api/v1/convs/common-groups`、`GET`/`PATCH /api/v1/convs/{conv_id}`、`GET`/`POST /api/v1/convs/{conv_id}/members`、`DELETE /api/v1/convs/{conv_id}/members/{user_id}`、`PUT`/`DELETE /api/v1/convs/{conv_id}/admins/{user_id}`、`POST /api/v1/convs/{conv_id}/transfer-owner`、`POST /api/v1/convs/{conv_id}/leave`、`POST /api/v1/convs/{conv_id}/dissolve`、`GET /api/v1/convs/{conv_id}/messages`、`POST /api/v1/convs/{conv_id}/messages/{msg_id}/remind`、`GET /api/v1/convs/{conv_id}/reads`、`GET /api/v1/convs/{conv_id}/files`、`POST /api/v1/convs/{conv_id}/forward`、`PATCH /api/v1/convs/{conv_id}/settings` 已实现（`server/internal/im`，见「实现说明」），账号停用时的群主转让作为内部服务已实现，由停用账号的接口调用；部门群由服务端自动维护，已实现；其余接口在真实服务上还没有。全部接口已有接口桩（账号停用时的群主转让是内部服务，桩里也有，由停用账号的接口调用），桩里的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「即时通讯 · 网关、会话与消息写入」（单聊、建群、会话详情）、「即时通讯 · 同步、已读、撤回与群管理」（其余接口，含文件传输助手、全员禁言、解散、从列表移除、提醒未读、转发）和「账号、组织与登录 · 组织、通讯录与可见性」（部门群的建立和自动调整），使用方 C 的「即时通讯 · 主界面、通讯录、会话列表与文本聊天」「即时通讯 · 同步引擎、发送队列与消息状态」、B 的「即时通讯 · 聊天、同步与本地库」；「管理后台与审计 · 管理后台接口」停用账号时触发本文的群主自动转让。
 
 - 依据：技术设计「数据模型」（conversations、conversation\_members）「数据模型 · 关键设计」「消息同步」「通信协议 · REST 接口分组」，需求「即时通讯」「通讯录可见性规则」「组织架构」「性能与容量」，原型 GroupCreate、GroupSettings、ChatActions、Main、Contacts、AppMessages、MobileChats、MobileChat。
 - 结构定义在 `server/internal/protocol/conv.go`。实时部分（发消息、推送、同步、已读、撤回、会话设置的多端同步、提醒未读的推送）在 [../ws.md](../ws.md)；消息结构和 system 事件在 [../messages.md](../messages.md)。
@@ -241,11 +241,11 @@
 | 群管理员 | 该部门的部门管理员（任命在该部门的；部门管理员都是该部门的直属成员，不再是直属成员时角色自动撤销，见 [admin.md](admin.md)），任命变化时自动调整并生成 `admins_added`、`admins_removed`（`actor_id` 为 0）；上级部门的部门管理员不自动成为下级部门群的群管理员；不能手动设、取消 |
 | 成员不能做的 | 退出、拉人、移人 |
 | 群管理员能做的 | 改群公告、开关全员禁言、@所有人、撤回任何人的消息、添加群机器人，和普通群的群管理员一样 |
-| 解散 | 不能手动解散；部门删除后按“已解散”处理：生成 `group_dissolved`（`actor_id` 为 0），全部成员的状态改为 `dissolved` |
+| 解散 | 不能手动解散；部门删除后按“已解散”处理：生成 `group_dissolved`（`actor_id` 为 0），全部成员的状态改为 `dissolved`。部门要先移走全部人员才能删，所以删除时群里通常已经没有人，这时不再生成 `group_dissolved`（没有人看得到），以前的成员状态是 `removed` |
 | 群文件 | 就是该部门的部门空间，不另开群空间：对部门群调 `POST /api/v1/spaces` 返回 409 `conflict`，`details.space_id` 为部门空间的 ID，客户端据此打开部门空间（[spaces.md](spaces.md#post-apiv1spaces)） |
 | 本人设置 | 置顶、免打扰、从列表移除照常可用 |
 
-- 部门群由「账号、组织与登录 · 组织、通讯录与可见性」维护：组织变化（含「管理后台与审计 · 管理后台接口」的人员、部门操作）提交后，异步调整部门群的成员、群名和群管理员，一般几秒内生效；建群、加减成员和生成 system 事件用本模块的内部服务。
+- 部门群由「账号、组织与登录 · 组织、通讯录与可见性」维护：组织变化（含「管理后台与审计 · 管理后台接口」的人员、部门操作）提交后，异步调整部门群的成员、群名和群管理员，一般几秒内生效；建群、加减成员和生成 system 事件用本模块的内部服务（见「实现说明」）。
 - 部门群的自动调整不另写操作日志，记在引起它的后台操作的日志里（[admin.md](admin.md)）。
 
 ## POST /api/v1/convs/direct
@@ -862,6 +862,12 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 - `POST …/transfer-owner`：`fields.user_id` 依次为 `required`（缺少或不是正整数）、`self`、`disabled`（不存在或已停用）、`not_member`。
 - `POST …/leave`：并发退群、被移出后再退，返回 204，不再生成事件。
 - `POST …/dissolve`：群机器人每次推送时看群的当前状态，解散后立即返回 `not_found`；群空间的状态按群的当前状态算，解散后立即生效（[spaces.md](spaces.md#实现说明)）。
+- 「部门群」（`server/internal/im/deptgroups.go`）：
+  - 在 im-server 里对账：拿现在的组织数据（部门、账号状态、所属部门、部门管理员）和全部部门群比，有差别的群各用一个事务改好。启动时和每分钟各对一次，补上漏掉的通知、出错没有做完的，和 `imctl` 建的部门。
+  - 已有的库升级以后，第一次启动时给全部部门补建，不用执行命令；中途停下来，下次启动接着建没建的。有的群出错时继续做其他群，过一会儿再试出错的，错误写在服务日志里。
+  - 每个群的事务先锁会话行，再核对组织变更序号，和算的时候不一样就放弃，重新读组织数据再算。事务里不锁人员和部门的行，后台可以同时修改。
+  - 几种变化一起发生时，事件依次是改名、移出、加入、取消群管理员、设群管理员。刚离开的人收不到后面几条，刚加入的人收不到前面几条。
+  - `group_created`、`members_added`、`member_removed` 的 `user_ids` 列出全部人，全单位的群会很长（3000 人约 20 KB），客户端显示姓名时自己截短；新部门还没有人时也建群，这时 `group_created` 没有 `user_ids`。
 - 账号停用时的群主转让：内部服务 `im.Service.TransferOwnedGroups`，返回转让了的群和新群主，供停用操作写日志；每个群各用一个事务，在停用账号提交之后调用（见「待确认」2）。
 - `POST …/messages/{msg_id}/remind`：
   - 请求体可以不带；`msg_id` 不是 UUIDv7 时回 `not_found`；
@@ -890,3 +896,4 @@ GET /api/v1/convs/1031/messages?msg_ids=0193f2d0-1b2c-7a8e-9c4d-5e6f7a8b9c0d,019
 
 1. **已有单聊的 `POST /api/v1/convs/direct`**：「错误」表没说已有单聊时是否也判断对方停用、看不到。现在和接口桩一样直接返回已有的单聊，让用户从资料卡也能打开和已离职同事的聊天记录（只读）；也可以改为一律按表回 `not_found`，那样只能从会话列表打开。
 2. **账号停用和群主转让是否同一事务**：「账号停用时的群主转让」写的是在停用账号的同一事务里触发。现在的内部服务在停用提交之后逐个群转让，每个群一个事务，和加人、移人一样锁住会话行；某个群失败时已转让的不回退，再停用一次会接着转让仍由该账号担任群主的群（[admin.md](admin.md#post-apiv1adminusersuser_iddisable)）。手动转让时锁住对方的账号状态，对方正在被停用的，等停用结束后拒绝，不会把群主转给停用的人。如果必须同一事务，需要「管理后台与审计 · 管理后台接口」把事务交给本模块。
+3. **全单位的部门群没有人管**：根部门没有任命部门管理员时，全单位的部门群就没有群管理员，谁都能发言，也没有人能开全员禁言、撤回别人的消息、改群公告。现在按上面的规则照做；想有人管，给根部门任命部门管理员即可（要是直属根部门的人）。也可以改为新建时就开全员禁言。

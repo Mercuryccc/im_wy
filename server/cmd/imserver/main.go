@@ -219,9 +219,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		aiSvc := ai.New(ai.Config{DB: db, Org: orgSvc, Sealer: disk.KEK(), Root: root, Settings: params, Auditor: auditLog, Spaces: spaceSvc, KV: kvc,
 			Limiter: kvc.Limiter(), Sender: im.NewAppSender(imStore, nil), Chats: im.Reader{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Apps: openSvc}, Pusher: gw, Notices: noticeSvc})
 		imSvc := im.New(im.Config{Store: imStore, Directory: im.OrgDirectory{Org: orgSvc}, Pusher: gw,
-			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, AI: aiSvc, OnGroupMembers: func(id int64) { caSvc.GroupChanged(id); aiSvc.GroupChanged(id) }, Certs: caSvc, Settings: params})
+			Limiter: kvc.Limiter(), Files: fileSvc, Apps: openSvc, Spaces: spaceSvc, AI: aiSvc, OnGroupMembers: func(id int64) { caSvc.GroupChanged(id); aiSvc.GroupChanged(id) }, Certs: caSvc, Settings: params,
+			Org: orgSvc.Snapshot, OnDeptGroups: gw.OrgChanged})
 		imSvc.Register(gw)
 		go imSvc.RunPushes(ctx)
+		go imSvc.RunDeptGroups(ctx)
 		rl := ratelimit.New(kvc.Limiter(), kvc, slog.Default())
 		authH := auth.NewHandler(authSvc)
 		authH.SetLimiter(rl)
