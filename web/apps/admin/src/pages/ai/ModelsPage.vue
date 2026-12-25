@@ -1,0 +1,14 @@
+<script setup lang="ts">
+/** 模型与路由（原型 Admin），只有系统管理员能进。 */
+import { AdminPage } from '../../components/common'
+import ProviderCard from './ProviderCard.vue'
+</script>
+
+<template>
+  <AdminPage
+    title="模型与路由"
+    desc="所有模型都通过 OpenAI 兼容接口接入；每项能力指定首选和备选模型，首选不可用时自动切换。"
+  >
+    <ProviderCard />
+  </AdminPage>
+</template>
