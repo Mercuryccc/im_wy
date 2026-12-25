@@ -10,6 +10,10 @@ import RouteCard from './RouteCard.vue'
 const providers = shallowRef<AIProvider[]>([])
 const card = ref<InstanceType<typeof ProviderCard>>()
 const routes = ref<InstanceType<typeof RouteCard>>()
+function refresh(): void {
+  void card.value?.reload()
+  routes.value?.reload()
+}
 </script>
 
 <template>
@@ -28,7 +32,7 @@ const routes = ref<InstanceType<typeof RouteCard>>()
     />
     <PublicCard
       :providers="providers"
-      @change="card?.reload()"
+      @change="refresh"
     />
   </AdminPage>
 </template>

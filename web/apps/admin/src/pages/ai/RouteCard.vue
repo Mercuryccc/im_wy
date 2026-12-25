@@ -48,7 +48,7 @@ async function load(): Promise<void> {
   }
 }
 onMounted(() => Promise.all([load(), depts.load()]))
-/** 提供方说还有能力在用时重新取，让人看得到是哪一项；正在保存的不取，免得旧的盖掉刚存的。 */
+/** 提供方说还有能力在用、公网总开关变了时重新取，让人看得到最新的；正在保存的不取，免得旧的盖掉刚存的。 */
 defineExpose({ reload: () => void (saving.value || load()) })
 
 const otherOf = (key: Which['key']): Which['key'] => (key === 'primary' ? 'fallback' : 'primary')

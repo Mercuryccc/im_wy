@@ -1,4 +1,5 @@
 /** 公网大模型：总开关的状态怎么写，敏感词怎么整理、怎么和别人刚改的合并。 */
+import { ApiError } from '@im/core'
 import type { AIPublicSwitch } from '@im/protocol'
 import { shortTime } from '../../format'
 
@@ -11,6 +12,12 @@ export function changeOf({ enabled, approval_no, changed_by, changed_at }: AIPub
   return `${enabled ? '' : '上次的'}批准文号 ${approval_no || '—'} · ${changed_by?.display_name ?? ''} ${shortTime(changed_at)} ${enabled ? '开启' : '关闭'}`
 }
 
+/** 开启、关闭出错时，结果是不是不确定：4xx 是接口明确拒绝的；没有收到回应的、服务端出错的，开关可能已经变了。 */
+export const unsure = (e: unknown): boolean => !(e instanceof ApiError) || e.status >= 500
+
+/** 一行一个；写在一行里的按逗号、顿号、分号、制表符分开，数字中间的半角逗号不分（“1,000”）。词里可以有空格。 */
+export const splitWords = (text: string): string[] =>
+  [...new Set((text.match(/(?:\d,(?=\d)|[^\n\t,，、;；])+/g) ?? []).map((s) => s.trim()).filter(Boolean))]
 export const WORDS_MAX = 1000
 const WORD_MAX = 32
 /** 没有整理好的先指出来：太多、哪一个太长。 */

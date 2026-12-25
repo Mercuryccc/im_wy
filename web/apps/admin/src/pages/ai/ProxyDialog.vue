@@ -8,7 +8,8 @@ import { changedByOthers } from '../../api/merge'
 import { confirmDanger, failResult, okResult } from '../../components/common'
 import EditDialog from './EditDialog.vue'
 
-const emit = defineEmits<{ saved: [settings: AISettings] }>()
+/** 刚取到的、刚保存的设置：取消了也给卡片，免得两处不一样。 */
+const emit = defineEmits<{ latest: [settings: AISettings] }>()
 
 const REASONS = { 'proxy_url.invalid': '要以 http:// 或 https:// 开头，只写主机和端口，不能带用户名和口令' }
 const dialog = ref<{ show: () => Promise<void> }>()
@@ -17,9 +18,10 @@ const error = ref('')
 let base = ''
 defineExpose({ show: () => dialog.value?.show() })
 
-function fill({ proxy_url }: AISettings): void {
-  base = url.value = proxy_url
+function fill(latest: AISettings): void {
+  base = url.value = latest.proxy_url
   error.value = ''
+  emit('latest', latest)
 }
 
 /** 最新的设置；代理地址刚被别人改过的，换成最新的、说明一下，返回 undefined。 */
@@ -52,7 +54,7 @@ async function save(): Promise<boolean> {
     latest = await putSettings({ daily_token_limit, on_overload, context_rounds, proxy_url: next })
     okResult(next ? '出网代理已保存' : '出网代理已清空')
   }
-  if (latest) emit('saved', latest)
+  if (latest) emit('latest', latest)
   return !!latest
 }
 function fail(e: unknown): void {
