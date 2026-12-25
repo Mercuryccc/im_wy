@@ -41,7 +41,7 @@ export function wan(n: number): string {
 }
 /** 每人每天的上限：20 万；不是整千的写全。 */
 export const limitOf = (n: number): string => (n >= 10_000 && n % 1000 === 0 ? `${num(n / 10_000)} 万` : num(n))
-const percent = (part: number, all: number): string => (part > 0 && part / all < 0.005 ? '不到 1%' : `${Math.round((part / all) * 100)}%`)
+export const percent = (part: number, all: number): string => (part > 0 && part / all < 0.005 ? '不到 1%' : `${Math.round((part / all) * 100)}%`)
 
 /** 横条图的一行。 */
 export interface BarRow { key: string; name: string; n: number; value: string; note?: string; title: string; spark?: boolean; rest?: boolean }
