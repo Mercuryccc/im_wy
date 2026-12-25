@@ -54,6 +54,7 @@ describe('注册页', () => {
     await w.get('.errt button').trigger('click')
     await flushPromises()
     expect(w.findAll('#rf-dept option').map((o) => o.text())).toEqual(['请选择部门', '信息技术部'])
+    expect(w.text()).not.toContain('没有取到')
     await w.get('#rf-dept').setValue(3)
     await w.get('form').trigger('submit')
     await flushPromises()

@@ -184,16 +184,27 @@ describe('通讯录', () => {
     const wrapper = mountPane()
     await flushPromises()
     const titles = () => rows(wrapper).map((r) => cells(r).slice(0, 2))
+    const team = (name: string) => cells(rows(wrapper).find((r) => cells(r)[0] === name)!).slice(1, 3)
+    const pickTeam = (name: string) => wrapper.findAll('.pane button').find((b) => b.text().startsWith(name))!.trigger('click')
     expect(wrapper.get('.pnh p').text()).toContain('运维组组长 赵磊')
     expect(titles()).toEqual([['赵磊', '运维组组长'], ['王强我', '系统管理员']])
     deptId.value = 3
     await flushPromises()
     expect(titles()[0]).toEqual(['赵磊', '部门主任'])
-    await wrapper.findAll('.pane button').find((b) => b.text().startsWith('运维组'))!.trigger('click')
+    await pickTeam('运维组')
     expect(titles()[0]).toEqual(['赵磊', '运维组组长'])
+    // “小组”和“职务”写同一个归属：选了哪个小组就都是它的
+    const li = { ...ZHAO, id: 77, display_name: '钱进', depts: [{ dept_id: 3, title: '副主任', primary: true, sort: 9 }, { dept_id: 32, title: '技术顾问', sort: 9 }] }
+    book.apply({ ...FULL, mode: 'delta', users: [li], depts: [] })
+    ;(bookTick as unknown as { value: number }).value++
+    await flushPromises()
+    expect(team('钱进')).toEqual(['技术顾问', '运维组'])
+    await pickTeam('全部')
+    expect(team('钱进')).toEqual(['副主任', '部门直属'])
     deptId.value = 1
     await flushPromises()
     expect(titles()).toContainEqual(['赵磊', '部门主任'])
+    expect(team('钱进')).toEqual(['副主任', '信息技术部'])
     deptId.value = 32
     query.value = '赵磊'
     await flushPromises()

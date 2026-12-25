@@ -59,6 +59,7 @@ import {
   setMuted,
   setPinned,
   settingsSection,
+  unlistedGroups,
   view,
 } from '../im/session'
 
@@ -122,6 +123,7 @@ watch([view, activeConvId], () => drawer.value?.close())
       <ConversationList
         v-if="view === 'messages' || view === 'search'"
         :entries="convEntries"
+        :unlisted-groups="unlistedGroups"
         :active-id="activeConvId"
         :display="convDisplay"
         :avatar-of="avatarOf"
