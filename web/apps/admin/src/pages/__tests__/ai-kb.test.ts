@@ -40,6 +40,9 @@ describe('模型服务', () => {
     on('GET /admin/ai/metrics', () => metrics([one({ ...idle, ttft_p95_ms: 20 })], { ...idle, queue_len: 0 }))
     await open(LoadCard)
     expect([text('.card-head .status-tag'), text('.load li small'), text('dd')]).toEqual([['正常'], ['最近 15 分钟没有请求'], ['0', '—', '—']])
+    on('GET /admin/ai/metrics', () => metrics([one({ ttft_p95_ms: 20 })], { ttft_p95_ms: 20 }))
+    await again()
+    expect([text('.load li small')[0], text('dd')[1]]).toEqual([expect.stringContaining('首字 0.1 秒'), '0.1秒'])
     on('GET /admin/ai/metrics', () => metrics([one({ status: 'disabled' })]))
     await again()
     expect(text('.card-head .status-tag')).toEqual(['没有启用的'])
@@ -100,6 +103,9 @@ describe('知识库索引', () => {
     await click('button', '下一页')
     await pick('失败')
     expect([names(), pageText().includes('第 1 页'), sent('GET /admin/ai/kb/jobs').at(-1)]).toEqual([['文件 3.docx'], true, { status: 'failed', limit: 10 }])
+    await click('button', '下一页')
+    expect(sent('GET /admin/ai/kb/jobs').at(-1)).toEqual({ status: 'failed', limit: 10, cursor: 'c1' })
+    await click('button', '上一页')
     jobs = []
     await again()
     expect(pageText()).toContain('没有这样的文件')
@@ -107,7 +113,7 @@ describe('知识库索引', () => {
     expect(pageText()).toContain('文件库里还没有文件')
   })
 
-  it('换了条件没有取到：不拿原来的列表充数，可以重试', async () => {
+  it('换了条件没有取到：不拿原来的列表充数，可以重试；条件没变的留着原来的，写明没有取到', async () => {
     await open(KnowledgeCard)
     on('GET /admin/ai/kb/stats', down)
     await pick('失败')
@@ -116,6 +122,9 @@ describe('知识库索引', () => {
     on('GET /admin/ai/kb/stats', () => stats)
     await click('button', '重试')
     expect(names()).toEqual(['文件 3.docx'])
+    on('GET /admin/ai/kb/stats', down)
+    await again()
+    expect([pageText().includes('最新的没有取到'), names()]).toEqual([true, ['文件 3.docx']])
   })
 
   it('重试失败的文件：说明有几个，马上换成新的；没有失败的就没有这个按钮', async () => {
@@ -130,6 +139,11 @@ describe('知识库索引', () => {
     button.click()
     await shows('2 个文件重新排队了')
     expect([sent(RETRY).length, text('dl > div')[2], text('tbody tr td:nth-child(4)')[2], pageText().includes('重试失败的文件')]).toEqual([1, '失败0 个', '解析中', false])
+    stats = { ...stats, failed: 1 }
+    await again()
+    on(RETRY, () => ({ queued: 0 }))
+    await click('button', '重试失败的文件')
+    await shows('现在没有失败的文件')
   })
 
   it('全量重建要确认；正在重建时写明、没有这个按钮；没有做成的写原因，也重新取', async () => {

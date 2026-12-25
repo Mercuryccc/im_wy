@@ -115,7 +115,7 @@ async function save(group: UsageGroup): Promise<void> {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cards > :last-child { grid-column: 1 / -1; }
 }
-@media (max-width: 1279px) {
+@media (max-width: 1359px) {
   .pair { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
