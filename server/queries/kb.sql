@@ -83,8 +83,9 @@ ORDER BY j.entry_id;
 UPDATE blobs b
 JOIN files f ON f.blob_id = b.id
 JOIN ai_index_jobs j ON j.file_id = f.id
-SET b.text_status = 'none', b.preview_status = IF(b.preview_status = 'failed', NULL, b.preview_status)
-WHERE j.entry_id IN (sqlc.slice(ids)) AND j.status = 'failed' AND (b.text_status = 'failed' OR b.text_status = 'none' AND b.preview_status = 'failed');
+SET b.text_status = 'none', b.preview_status = IF(b.preview_status IN ('failed', 'timeout'), NULL, b.preview_status)
+WHERE j.entry_id IN (sqlc.slice(ids)) AND j.status = 'failed'
+  AND (b.text_status = 'failed' OR b.text_status = 'none' AND b.preview_status IN ('failed', 'timeout'));
 
 -- name: RetryIndexJobs :execrows
 UPDATE ai_index_jobs SET status = 'pending', error = '', queued_at = sqlc.arg(now), updated_at = sqlc.arg(now)

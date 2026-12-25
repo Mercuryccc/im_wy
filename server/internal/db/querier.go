@@ -458,7 +458,8 @@ type Querier interface {
 	MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedParams) (int64, error)
 	// 已读序号只增不减。
 	MarkRead(ctx context.Context, arg MarkReadParams) (int64, error)
-	// 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
+	// blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。扩展名改对以后要再抽取一次：以前当成 Office 文件没转成的，
+	// 和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
 	MarkTextPending(ctx context.Context, id []byte) (int64, error)
 	// 名称是能生成缩略图的图片、blob 还没安排过缩略图时改为 pending（同一内容只生成一次）。
 	MarkThumbPending(ctx context.Context, id []byte) (int64, error)

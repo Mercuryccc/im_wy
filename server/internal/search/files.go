@@ -49,7 +49,7 @@ func TextReady(ctx context.Context, q *db.Queries, blob file.BlobID, found bool)
 // Texts 读抽取好的正文（file.Service 实现）。
 type Texts interface {
 	ReadText(id file.BlobID, wrapped []byte, size int64) (string, error)
-	QueueText(ctx context.Context, id file.BlobID, name string, size int64) (bool, error)
+	QueueText(ctx context.Context, id file.BlobID, name string) (bool, error)
 }
 
 const (

@@ -61,9 +61,9 @@ type chunk struct {
 }
 
 const (
-	chunkSize    = 500 // 每段大约这么多字
-	chunkSlack   = 100 // 最后这么多字里有句子结尾的，在那里断开
-	chunkOverlap = 50
+	chunkSize    = 500   // 每段大约这么多字
+	chunkSlack   = 100   // 最后这么多字里有句子结尾的，在那里断开
+	chunkOverlap = 50    // 相邻两段大约重叠这么多字
 	chunksMax    = 10000 // Elasticsearch 一份文档里 nested 的默认上限
 	kbBatch      = 20
 )
@@ -83,7 +83,7 @@ func split(text string, sheet bool) []chunk {
 			if n == len(r) {
 				break
 			}
-			r = r[n-chunkOverlap:]
+			r = r[WholeCut(r, n-chunkOverlap):]
 		}
 	}
 	return out
@@ -94,11 +94,50 @@ func cutAt(r []rune) int {
 		return len(r)
 	}
 	for n := chunkSize; n > chunkSize-chunkSlack; n-- {
-		if strings.ContainsRune("。！？；\n", r[n-1]) {
+		if strings.ContainsRune("。！？；\n", r[n-1]) || r[n-1] == '.' && unicode.IsSpace(r[n]) {
 			return n
 		}
 	}
-	return chunkSize
+	return WholeCut(r, chunkSize)
+}
+
+// runMax 是号码、邮箱、单词的长度上限，更长的一串按长度切断。
+const runMax = 60
+
+// WholeCut 是把 r 截到不超过 n 个字的位置，不切断数字、号码、邮箱、地址和单词：切断的金额是错的，切断的号码脱敏时认不出来。
+func WholeCut(r []rune, n int) int {
+	if n >= len(r) {
+		return len(r)
+	}
+	for _, spaced := range []bool{true, false} { // 满是数字的表格，做不到连分开写的号码也不切断，退一步只不切断一个数
+		for i := n; i >= 0 && i > n-runMax; i-- {
+			if i == 0 || !joined(r, i, spaced) {
+				return i
+			}
+		}
+	}
+	return n
+}
+
+// joined 报告从 r[i] 前面切开会不会切断一串。spaced 时，隔着一两个空白、逗号的两个数字也算一串，如 138 0000 0000、12,000。
+func joined(r []rune, i int, spaced bool) bool {
+	a, b := i-1, i
+	if spaced {
+		gap := func(c rune) bool { return c == ',' || unicode.IsSpace(c) }
+		for a > max(0, i-3) && gap(r[a]) {
+			a--
+		}
+		for b < min(len(r)-1, i+2) && gap(r[b]) {
+			b++
+		}
+		if b-a > 1 {
+			return b-a <= 3 && unicode.IsDigit(r[a]) && unicode.IsDigit(r[b])
+		}
+	}
+	in := func(c rune) bool {
+		return unicode.IsDigit(c) || c < unicode.MaxASCII && unicode.IsLetter(c) || strings.ContainsRune(".@-_+%:", c)
+	}
+	return in(r[a]) && in(r[b])
 }
 
 // squeeze 合并一页里的空白。PDF 每换一行、换一次字体都有一个换行：挨着中文的去掉，免得把词断开；表格的格子之间也只有换行，换成空格。
@@ -206,18 +245,18 @@ func (s *Indexer) kbMissing(ctx context.Context, r db.EntriesToIndexRow, job *db
 		skip(protocol.AIKBSkipEncrypted)
 	case r.TextStatus.String == file.TextReady:
 		skip(protocol.AIKBSkipNoText)
-	case r.TextStatus.String == file.TextFailed, preview == protocol.FilePreviewStatusFailed:
-		fail("读不出文字：文件损坏、太大，或处理超时")
 	case r.TextStatus.String == file.TextPending, preview == protocol.FilePreviewStatusQueued, preview == protocol.FilePreviewStatusConverting:
 		job.Status = protocol.AIKBPending
+	case r.TextStatus.String == file.TextFailed:
+		fail("读不出文字：文件损坏、太大，或处理超时")
 	default:
 		job.Status = protocol.AIKBPending
-		queued, err := s.texts.QueueText(ctx, file.BlobID([]byte(r.BlobID.String)), r.Name, r.BlobSize.Int64)
+		coming, err := s.texts.QueueText(ctx, file.BlobID([]byte(r.BlobID.String)), r.Name)
 		if err != nil {
 			return err
 		}
-		if !queued {
-			fail("没有转换成 PDF：文件太大，或没有接上转换服务")
+		if !coming {
+			fail("没有转换成 PDF：文件太大、转换失败或超时，或没有接上转换服务")
 		}
 	}
 	return nil

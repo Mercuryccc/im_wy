@@ -490,3 +490,4 @@
 | AI 助手 | http/ai.md、http/monitor.md | 后台重试失败文件和知识库全量重建已实现：写明从哪一步重试、没接 Elasticsearch 时返回 `unavailable`；新增任务类型 `ai_kb_rebuild`。字段没有变 |
 | AI 助手 | http/ai.md | 知识库问答的问这个文件已实现：写明检索出错怎么告诉提问人、旧版本不能问；新增错误 `unavailable`。字段没有变 |
 | AI 助手 | http/ai.md | 知识库问答写进 AI 对话、按知识库模式重新生成已实现：写明重发时返回什么；新增错误 `conflict`。字段没有变 |
+| AI 助手 | http/ai.md、http/files.md | 知识库的切片和发给模型前的截短不再切断数字、号码、邮箱和地址；转换超时的文件可以重试；扩展名改对以后再抽取一次正文；AES-256 加密的 PDF 记为有密码；“保护工作簿”的 Excel 照常转换。字段没有变 |
