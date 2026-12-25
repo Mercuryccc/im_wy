@@ -39,6 +39,7 @@ describe('配额', () => {
     expect(quota()).toContain('上限用完后，当天不能再用 AI')
     expect([input().value, chosen('超出并发时'), chosen('会话上下文保留'), save().disabled]).toEqual(['200000', '排队，并在界面显示排队位置', '最近 20 轮，更早的先摘要', true])
     await fill(LIMIT, '300000')
+    expect([quota().includes('保存后马上生效'), quota().includes('备选也满了')]).toEqual([false, false])
     await pick('超出并发时', '切换到备选模型')
     expect(quota()).toContain('备选也满了时仍然排队')
     await pick('会话上下文保留', '最近 10 轮，更早的先摘要')
@@ -130,6 +131,14 @@ describe('和公网大模型在同一页', () => {
     expect(card()).toContain('http://new.example.local:3128')
     expect(card()).toContain('关闭公网大模型')
     expect(document.querySelector('.providers')!.textContent).not.toContain('公网已关闭')
+
+    // 别人刚改了同一项、没有提交的，也一样
+    await fill(LIMIT, '400000')
+    now = { ...now, daily_token_limit: 500000, public: { ...now.public, enabled: false } }
+    await click('.quota button', '保存')
+    await shows('配额刚被别人改过')
+    expect([sent(PUT).length, card()]).toEqual([1, expect.stringContaining('开启公网大模型…')])
+    expect(document.querySelector('.providers')!.textContent).toContain('公网已关闭')
   })
 
   it('没有变时不用重新取提供方和能力路由；公网卡片没有取到时照样写没有取到', async () => {
