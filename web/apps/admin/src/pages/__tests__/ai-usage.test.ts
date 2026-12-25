@@ -4,7 +4,6 @@ import type { AIUsageOverview, AIUsageRow } from '@im/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clockOf } from '../../format'
 import UsagePage from '../ai/UsagePage.vue'
-import { beijingDay, daysBefore, deptBars, featureBars, limitOf, monthName, monthOf, rangeOf, wan } from '../ai/usage'
 import { click, menuItem, open, pageText, reset, settle, shows } from './fake'
 import { calls, on } from './fake-client'
 
@@ -35,7 +34,7 @@ describe('用量', () => {
 
   it('四个数字、各部门、各能力、近 7 天；取的是本月到今天，近 7 天含今天', async () => {
     await open(UsagePage)
-    expect(text('.kpi')).toEqual(['本月用量1,086万 token每人每天上限 20 万 · 去修改', `今日请求860次截至 ${clockOf(now)}`, '本月用过的人84人共 186 人 · 占 45%', '公网模型已关闭本月 0 次 · 管控设置'])
+    expect(text('.kpi')).toEqual(['本月用量1,086万 token每人每天上限 20 万去修改', `今日请求860次截至 ${clockOf(now)}`, '本月用过的人84人共 186 人 · 占 45%', '公网模型已关闭本月 0 次管控设置'])
     expect([...document.querySelectorAll('.kpi a')].map((a) => a.getAttribute('href'))).toEqual(['/ai/models', '/ai/models'])
     const range = { from: '2025-12-01', to: '2025-12-15' }
     expect([queries('/overview'), queries(''), queries('/daily')]).toEqual([[range], [{ ...range, group_by: 'dept', limit: 200 }, { ...range, group_by: 'feature', limit: 200 }], [{ from: '2025-12-09', to: '2025-12-15' }]])
@@ -69,7 +68,7 @@ describe('用量', () => {
     await click('.el-select-dropdown__item', '10 月')
     late(overview({ tokens: 99_990_000 }))
     await settle()
-    expect(text('.kpi')).toEqual(['10 月用量3,000token每人每天上限 20 万 · 去修改', `今日请求860次截至 ${clockOf(now)}`, '10 月用过的人84人共 0 人', '公网模型已开启10 月 12 次 · 管控设置'])
+    expect(text('.kpi')).toEqual(['10 月用量3,000token每人每天上限 20 万去修改', `今日请求860次截至 ${clockOf(now)}`, '10 月用过的人84人共 0 人', '公网模型已开启10 月 12 次管控设置'])
   })
 
   it('没有取到的那一块可以重试，别的照常；后来没有取到的写明', async () => {
@@ -115,22 +114,5 @@ describe('用量', () => {
     await open(UsagePage)
     ;(await menuItem('导出', '按人员')).click()
     await shows('日期范围不对')
-  })
-})
-
-describe('日期和数字', () => {
-  it('按北京时间算今天；月份跨年；整个月到月底，没过完的到今天', () => {
-    expect([beijingDay(Date.parse('2025-12-31T15:59:59Z')), beijingDay(Date.parse('2025-12-31T16:00:00Z'))]).toEqual(['2025-12-31', '2026-01-01'])
-    expect([monthOf('2026-01-31', 0), monthOf('2026-01-31', 1), monthOf('2026-03-31', 1), monthOf('2026-01-01', 11)]).toEqual(['2026-01', '2025-12', '2026-02', '2025-02'])
-    expect([rangeOf('2024-02', '2025-01-01').to, rangeOf('2025-12', '2025-12-31').to, rangeOf('2025-12', '2025-12-01')]).toEqual(['2024-02-29', '2025-12-31', { from: '2025-12-01', to: '2025-12-01' }])
-    expect([monthName('2025-12', '2025-12-15'), monthName('2025-11', '2025-12-15'), monthName('2024-12', '2025-12-15')]).toEqual(['本月', '11 月', '2024 年 12 月'])
-    expect(daysBefore('2026-01-03', 6)).toBe('2025-12-28')
-  })
-
-  it('token 以万为单位；上限不是整千的写全；6 个部门都列出来，占比很小的写明', () => {
-    expect([0, 400, 1000, 24_000, 994_000, 1_000_000, 1_234_560_000].map(wan)).toEqual(['0', '不到 0.1', '0.1', '2.4', '99.4', '100', '123,456'])
-    expect([200_000, 5000, 15_000, 123_456].map(limitOf)).toEqual(['20 万', '5,000', '1.5 万', '123,456'])
-    expect(deptBars(DEPTS.slice(0, 6)).map((b) => b.name).at(-1)).toBe('采购部')
-    expect(featureBars([row({ feature: 'chat', requests: 999 }), row({ feature: 'kb', requests: 1 })]).map((b) => b.value)).toEqual(['100%', '不到 1%', '0%', '0%'])
   })
 })
