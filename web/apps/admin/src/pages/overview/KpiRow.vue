@@ -35,7 +35,10 @@ defineProps<{ items: Kpi[] }>()
       <span
         class="note"
         :title="k.note"
-      >{{ k.note }}<template v-if="k.link"> · <router-link :to="k.link.to">{{ k.link.text }}</router-link></template></span>
+      ><span>{{ k.note }}</span><router-link
+        v-if="k.link"
+        :to="k.link.to"
+      >{{ k.link.text }}</router-link></span>
     </div>
   </section>
 </template>
@@ -52,8 +55,10 @@ defineProps<{ items: Kpi[] }>()
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--bl); }
 .meter.warn i { background: var(--warn); }
 .meter.bad i { background: var(--bad); }
-.note { margin-top: auto; padding-top: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-a { font-weight: 500; color: var(--link); text-decoration: none; }
+.note { margin-top: auto; padding-top: 8px; display: flex; font-size: 12px; line-height: 18px; color: var(--ink3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+a { flex: none; font-weight: 500; color: var(--link); text-decoration: none; }
+a::before { content: ' · '; white-space: pre; color: var(--ink3); }
 /* 窄窗口里六个挤不下，分两行 */
 @media (max-width: 1439px) {
   .many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
