@@ -712,6 +712,7 @@ func (s *Server) noticeRecallCards(n *noticeRec, at time.Time) {
 		m := &c.msgs[ref.seq-1]
 		m.Recalled = &protocol.MsgRecalled{ByKind: protocol.SenderApp, By: noticeAppID, At: at}
 		m.Content = nil
+		convHideQuotes(c, m.ID)
 		ev := mustJSON(protocol.SystemContent{Event: protocol.SysEventRecall, ActorKind: protocol.SenderApp, ActorID: noticeAppID,
 			MsgID: m.ID, MsgSenderID: noticeAppID, MsgSenderKind: protocol.SenderApp})
 		sys := s.newMsg(c, 0, protocol.MsgKindSystem, ev)

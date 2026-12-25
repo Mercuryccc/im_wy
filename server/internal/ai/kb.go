@@ -108,8 +108,11 @@ func (s *Service) AskKB(ctx context.Context, who Actor, req protocol.AIKBAskRequ
 	if err != nil {
 		return nil, err
 	}
-	view := q.View()
-	started.Question = &view
+	views, err := s.Chats.Views(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	started.Question = &views[0]
 	return started, nil
 }
 

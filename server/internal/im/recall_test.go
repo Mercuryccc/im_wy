@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +122,89 @@ func TestRecall(t *testing.T) {
 	e.set(t, func(v *protocol.AdminMessageSettings) { v.RecallWindow = 300 }) // 后台把时限改成 5 分钟，立即生效
 	if _, err := e.svc.Recall(ctx, 2, protocol.MsgRecallRequest{ConvID: d.ID, MsgID: testID(10).String()}); err != nil {
 		t.Errorf("direct recall = %v", err)
+	}
+}
+
+// quotesOf 把消息里的引用写成“序号 被引用的序号 类型 摘要”；消息 ID 和发送者也要在。
+func quotesOf(t *testing.T, items []protocol.Message) (out []string) {
+	t.Helper()
+	for _, m := range items {
+		var c struct{ Quote *protocol.MsgQuote }
+		if _ = json.Unmarshal(m.Content, &c); c.Quote == nil {
+			continue
+		}
+		if c.Quote.SenderID != 1 || c.Quote.MsgID != testID(int(c.Quote.Seq)).String() {
+			t.Errorf("引用 = %+v", c.Quote)
+		}
+		out = append(out, fmt.Sprintf("%d %d %s %q", m.Seq, c.Quote.Seq, c.Quote.Kind, c.Quote.Summary))
+	}
+	return out
+}
+
+// 消息撤回以后，引用它的消息里不再带它的摘要，从哪里取都一样。
+func TestRecalledQuote(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g := newGroup(t, e.svc.store, 1, 2)
+	quote := func(n int) string { return `"quote":{"msg_id":"` + testID(n).String() + `"}}` }
+	for i, c := range []string{`{"text":"测试库密码"}`, `{"text":"照常"}`, `{"text":"到期"}`, `{"text":"收到","mentions":[1],` + quote(1), `{"text":"好",` + quote(2), `{"text":"旧",` + quote(3)} {
+		if _, err := e.send(int64(1+i/3), g, i+1, "text", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at)
+		SELECT conv_id, 7, ?, 'user', 2, 'image', JSON_OBJECT('file', JSON_OBJECT('id', 9007199254740993), 'width', 3, 'quote', content->'$.quote'), '', hlc, created_at
+		FROM messages WHERE id = ?`, idBytes(7), idBytes(4))
+	e.exec(t, "UPDATE conversations SET max_seq = 7 WHERE id = ?", g)
+	all := func(want ...string) {
+		t.Helper()
+		conv, err := e.svc.Conv(ctx, 1, g)
+		list, err1 := e.svc.SyncConvs(ctx, 1)
+		sync, err2 := e.svc.SyncMsgs(ctx, 1, protocol.SyncMsgsRequest{ConvID: g})
+		hist, err3 := e.svc.History(ctx, 1, g, 0, 0)
+		byID, err4 := e.svc.MessagesByID(ctx, 1, g, []MsgID{testID(4), testID(5), testID(6), testID(7)})
+		if err := errors.Join(err, err1, err2, err3, err4); err != nil {
+			t.Fatal(err)
+		}
+		for name, items := range map[string][]protocol.Message{"补拉": sync.Items, "历史": hist.Items, "按 ID 取": byID.Items} {
+			if got := quotesOf(t, items); !slices.Equal(got, want) {
+				t.Errorf("%s = %q", name, got)
+			}
+		}
+		if got := quotesOf(t, []protocol.Message{*conv.LastMsg, *list.Items[0].LastMsg}); !slices.Equal(got, []string{want[3], want[3]}) {
+			t.Errorf("会话的最后一条 = %q", got)
+		}
+	}
+	all(`4 1 text "测试库密码"`, `5 2 text "照常"`, `6 3 text "到期"`, `7 1 text "测试库密码"`)
+	if _, err := e.svc.Recall(ctx, 1, protocol.MsgRecallRequest{ConvID: g, MsgID: testID(1).String()}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, "DELETE FROM messages WHERE id = ?", idBytes(3)) // 过了保留期，分不出以前有没有撤回过
+	e.exec(t, "DELETE FROM messages WHERE seq = 8")            // 撤回事件，让最后一条还是第 7 条
+	e.exec(t, "UPDATE conversations SET max_seq = 7 WHERE id = ?", g)
+	all(`4 1 text ""`, `5 2 text "照常"`, `6 3 text ""`, `7 1 text ""`)
+	got, _ := e.svc.MessagesByID(ctx, 1, g, []MsgID{testID(4), testID(7)})
+	var text protocol.TextContent
+	var img protocol.ImageContent
+	if err := errors.Join(json.Unmarshal(got.Items[0].Content, &text), json.Unmarshal(got.Items[1].Content, &img)); err != nil ||
+		text.Text != "收到" || !slices.Equal(text.Mentions, []int64{1}) || img.File.ID != 9007199254740993 || img.Width != 3 {
+		t.Errorf("别的字段 = %+v %+v %v", text, img, err)
+	}
+
+	// 补全引用以后、写进去以前撤回的：写进去的、推送的都不带。
+	late := textMsg(g, 2, testID(9))
+	late.Content = json.RawMessage(`{"text":"晚了",` + strings.Replace(quote(1), "}}", `,"seq":1,"sender_id":1,"kind":"text","summary":"测试库密码"}}`, 1))
+	m, _, err := e.svc.store.Append(ctx, late, nil, nil)
+	if q := quotesOf(t, []protocol.Message{messageView(m)}); err != nil || !slices.Equal(q, []string{`8 1 text ""`}) {
+		t.Errorf("刚撤回的 = %q %v", q, err)
+	}
+	// 用同一个 ID 重发，得到的还是第一次的结果。
+	if r, err := e.send(2, g, 4, "text", `{"text":"x"}`); err != nil || !strings.Contains(string(r.Content), "测试库密码") {
+		t.Errorf("重发 = %s %v", r.Content, err)
+	}
+	// 没有引用的不查库。
+	c := json.RawMessage(`{"text":"\"quote\""}`)
+	if err := hideQuotes(ctx, nil, &c); err != nil {
+		t.Error(err)
 	}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // 按序号补齐和向上翻历史（docs/api/ws.md「sync.msgs」，docs/api/http/convs.md「GET /api/v1/convs/{conv_id}/messages」）。
-// 都只返回本人可见范围 (joined_seq, left_seq] 里的消息；已撤回的不带内容。
+// 都只返回本人可见范围 (joined_seq, left_seq] 里的消息；已撤回的不带内容，引用它的不带摘要。
 
 const (
 	syncPageMax    = 200 // sync.msgs 每页最多 200 条
@@ -75,7 +75,8 @@ func (s *Service) SyncMsgs(ctx context.Context, userID int64, req protocol.SyncM
 	if more {
 		msgs = msgs[:n]
 	}
-	return &protocol.SyncMsgsResponse{Items: messageViews(msgs), HasMore: more}, nil
+	views, err := s.store.Views(ctx, msgs...)
+	return &protocol.SyncMsgsResponse{Items: views, HasMore: more}, err
 }
 
 // History 返回 before 之前、本人能看到的最近 limit 条，按序号升序；before 为 0 时从最新一条开始。
@@ -99,7 +100,8 @@ func (s *Service) History(ctx context.Context, userID, convID, before int64, lim
 	if more {
 		msgs = msgs[1:] // 多取的一条是最早的
 	}
-	return &protocol.ConvHistoryResponse{Items: messageViews(msgs), HasMore: more}, nil
+	views, err := s.store.Views(ctx, msgs...)
+	return &protocol.ConvHistoryResponse{Items: views, HasMore: more}, err
 }
 
 // MessagesByID 按 ID 取本会话里本人能看到的消息，按序号升序；不在本会话或看不到的略过。
@@ -113,14 +115,6 @@ func (s *Service) MessagesByID(ctx context.Context, userID, convID int64, ids []
 		return nil, err
 	}
 	msgs = slices.DeleteFunc(msgs, func(m Message) bool { return !visible(me, m.Seq) })
-	return &protocol.ConvHistoryResponse{Items: messageViews(msgs), HasMore: false}, nil
-}
-
-// messageViews 把消息转成消息对象；没有消息时是空数组，不是 null。
-func messageViews(msgs []Message) []protocol.Message {
-	out := make([]protocol.Message, len(msgs))
-	for i, m := range msgs {
-		out[i] = messageView(m)
-	}
-	return out
+	views, err := s.store.Views(ctx, msgs...)
+	return &protocol.ConvHistoryResponse{Items: views, HasMore: false}, err
 }

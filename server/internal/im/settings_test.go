@@ -125,6 +125,17 @@ func TestSelfConvAndCommonGroups(t *testing.T) {
 	if err != nil || !slices.Equal(r.Items, []protocol.ConvBrief{{ID: b, Name: "A group", MemberCount: 3}, {ID: a, Name: "B group", MemberCount: 2}}) {
 		t.Errorf("common = %+v %v", r, err)
 	}
+	// 传本人的 ID 是本人在的全部群，从列表移除的也在，退出的不在。
+	if _, err := e.send(1, a, 2, "text", `{"text":"hi"}`); err != nil {
+		t.Fatal(err)
+	}
+	hide := true
+	if _, err := e.svc.SetSettings(ctx, 2, a, protocol.ConvSettingsRequest{Hidden: &hide}); err != nil || slices.Contains(listed(t, e, 2), a) {
+		t.Fatalf("从列表移除 = %v", err)
+	}
+	if mine, err := e.svc.CommonGroups(ctx, 2, 2); err != nil || !slices.Equal(mine.Items, r.Items) {
+		t.Errorf("本人的群 = %+v %v", mine, err)
+	}
 	if r, err := e.svc.CommonGroups(ctx, 1, 404); err != nil || r.Items == nil || len(r.Items) != 0 {
 		t.Errorf("none = %#v %v", r, err)
 	}

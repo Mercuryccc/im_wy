@@ -594,6 +594,7 @@ func (s *Server) openRecall(c *gin.Context) {
 	id := m.ID
 	m.Recalled = &protocol.MsgRecalled{ByKind: protocol.SenderApp, By: a.info.ID, At: x.now}
 	m.Content = nil
+	convHideQuotes(cv, id)
 	sys := s.newMsg(cv, 0, protocol.MsgKindSystem, mustJSON(protocol.SystemContent{Event: protocol.SysEventRecall,
 		ActorKind: protocol.SenderApp, ActorID: a.info.ID, MsgID: id, MsgSenderID: a.info.ID, MsgSenderKind: protocol.SenderApp}))
 	sys.SenderKind = protocol.SenderSystem

@@ -93,6 +93,10 @@ FROM messages
 WHERE conv_id = sqlc.arg(conv_id) AND id IN (sqlc.slice(ids))
 ORDER BY seq;
 
+-- name: UnrecalledMessages :many
+-- 这些 ID 里还在、没有撤回的。
+SELECT id FROM messages WHERE id IN (sqlc.slice(ids)) AND recalled_at IS NULL;
+
 -- name: UserConvs :many
 -- 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
 SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,

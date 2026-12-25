@@ -725,6 +725,9 @@ func appendMsg(ctx context.Context, q *db.Queries, m *Message, mentions []int64,
 			return err
 		}
 	}
+	if err := hideQuotes(ctx, q, &m.Content); err != nil { // 补全引用以后、拿到会话行锁以前刚撤回的
+		return err
+	}
 	var ai []byte
 	if m.AI != nil {
 		if ai, err = json.Marshal(m.AI); err != nil {
