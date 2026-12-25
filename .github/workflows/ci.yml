@@ -250,7 +250,10 @@ jobs:
       # 服务端日志不含令牌、口令和消息内容
       - name: 失败时显示服务端日志
         if: failure()
-        run: tail -n 200 "$RUNNER_TEMP"/imserver-logs/*.log
+        run: |
+          tail -n 200 "$RUNNER_TEMP"/imserver-logs/*.log
+          echo '==> 全部警告和错误'
+          grep -E '"level":"(WARN|ERROR)"' "$RUNNER_TEMP"/imserver-logs/*.log || true
 
   desktop:
     runs-on: windows-latest
