@@ -24,9 +24,9 @@ type maskRule struct {
 	ok         func(v string) bool
 }
 
-// number 找两边都不是数字的号码，body 里的 ~ 处可以隔着最多 3 个空格、横线或破折号（narrow 里换成 \x01）。尾巴不合适时正则自己会退回短一点的写法。
+// number 找两边都不是数字的号码，body 里的 ~ 处可以隔着最多 3 个空格、横线或破折号（narrow 里换成 \x01），_ 处一定要隔着。尾巴不合适时正则自己会退回短一点的写法。
 func number(body string) *regexp.Regexp {
-	return regexp.MustCompile(`[^0-9](` + strings.ReplaceAll(body, "~", `[ \-\x01]{0,3}`) + `)[^0-9]`)
+	return regexp.MustCompile(`[^0-9](` + strings.NewReplacer("~", `[ \-\x01]{0,3}`, "_", `[ \-\x01]{1,3}`).Replace(body) + `)[^0-9]`)
 }
 
 const (
@@ -37,15 +37,21 @@ const (
 
 // maskRules 按先后匹配，换掉的后面不再看，先后有讲究：手机号先按常见的分组找，免得把卡号的一截凑进去，前面多一个 0 的
 // 只认连写和带括号的，“6250 0144 4317 8193”是卡号；连写的卡号先换，免得旁边 4 位的金额、年份算进去；银行卡以后再找分组不常见的手机号。
+// 分组写的手机号和过得了校验的卡号在身份证号前面，免得旁边的工号、邮编、日期和它们的第一组凑成身份证号；
+// 卡号末尾不足 4 位的一定要隔着，不然会吃掉后面号码的开头；组数有上限，不然很长的数字串很慢。
 var maskRules = []maskRule{
-	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:(?:\.` + word + `)*\.[A-Za-z]{2,}|(?:。` + word + `)*。[A-Za-z]{2,}|(?:\.` + word + `)+))`), nil},
+	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:(?:\.` + word + `)*\.[A-Za-z]{2,}|(?:[.。]` + word + `)*[.。][A-Za-z]{2,}|(?:\.` + word + `)+))`), nil},
 	{protocol.AIRedactIntranetIP, "内网IP", number(`\d{1,3}(?:[.。]\d{1,3}){3}`), isIntranet},
 	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f](` + hex4 + `(?::` + hex4 + `){0,6}::|(?:` + hex4 + `)?(?:::?` + hex4 + `){1,7})[^0-9A-Fa-f]`), isIntranet},
+	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d|\(1[3-9]\d\))_\d{4}~\d{4}`), nil},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{3}~\d{3}~\d{4}~\d{2}~\d{2}~\d{4}(?:_\d{4}){3,7}(?:_\d{1,3})?`), func(v string) bool { return isID(v[:18]) && isCard(v[14:]) }}, // 分不清身份证号和卡号从哪里断开的，一起换掉
+	{protocol.AIRedactBankCard, "银行卡号", number(`[3-6]\d{3}(?:_\d{4}){3,7}(?:_\d{1,3})?`), isCard},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d(?:~\d){16}~[\dXx]`), isID},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return v[0] != '0' && birthday("060102", v[6:12]) }},
 	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}|0\(1[3-9]\d\)~\d{4}~\d{4}|01[3-9]\d{9}`), nil},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{16,}`), notDates},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{6}_\d{10,13}|\d{8}_\d{8}(?:~\d{1,3})?`), notDates},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
 	{protocol.AIRedactPhone, "手机号", number(area + `1[3-9]\d(?:~\d){8}`), nil},
 }
@@ -75,6 +81,21 @@ func isID(v string) bool {
 		sum += int(v[i]-'0') * w
 	}
 	return isDate(v[6:14]) && v[17] == "10X98765432"[sum%11]
+}
+
+// isCard 报告 4 位一组的开头过不过得了银行卡的校验：正好 16 位，或者连末尾不足 4 位的一共 17 到 19 位。
+func isCard(v string) bool { return luhn(v[:16]) || len(v) < 20 && luhn(v) }
+
+func luhn(v string) bool {
+	sum := 0
+	for i := range len(v) {
+		d := int(v[len(v)-1-i] - '0')
+		if i%2 == 1 {
+			d = d*2/10 + d*2%10
+		}
+		sum += d
+	}
+	return sum%10 == 0
 }
 
 // isDate 只认 19、20 开头的：别的年份多半是卡号里的一截。
@@ -239,6 +260,9 @@ func (r *restorer) show(s string) string {
 	return marker.ReplaceAllStringFunc(s, func(v string) string {
 		x := marker.FindStringSubmatch(v)
 		if original, ok := r.marks[mark(x[1], x[2])]; ok {
+			if v[0] == '\\' && !strings.Contains(v[1:], `\`) { // 不是成对的 \[ \]：反斜杠是原文里的，如 \\192.168.1.10\share
+				return `\` + original
+			}
 			return original
 		}
 		return v

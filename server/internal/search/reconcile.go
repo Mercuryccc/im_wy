@@ -98,14 +98,17 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	if err != nil {
 		return task.Result{}, err
 	}
-	fixed, bad, err := s.reconcileKB(ctx, cutoff) // 在比较之前：刚补上的不能又算成差得太多，要人去重建
-	if err != nil {
-		return task.Result{}, fmt.Errorf("核对知识库各文件的状态：%w", err)
-	}
 	var items []protocol.MonitorReconcileItem
-	missing, extra, repaired, failed := int64(0), left, left+fixed, bad
+	missing, extra, repaired, failed := int64(0), left, left, int64(0)
 	reindex := 0
 	for _, f := range []*family{messages, files, notices, kb} { // 人员索引每天整份重写，不用对
+		if f == kb { // 比较以前先核对各文件的状态：刚补上的不能又算成差得太多，要人去重建。轮到它才做，出错时别的已经对完
+			fixed, bad, err := s.reconcileKB(ctx, cutoff)
+			if err != nil {
+				return task.Result{}, fmt.Errorf("核对知识库各文件的状态：%w", err)
+			}
+			repaired, failed = repaired+fixed, failed+bad
+		}
 		l, err := within(ctx, s.stepMax, func(ctx context.Context) (layout, error) { return s.x.layout(ctx, f) })
 		if err != nil {
 			return task.Result{}, err

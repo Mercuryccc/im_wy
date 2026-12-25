@@ -2,8 +2,10 @@ package ai
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +88,21 @@ func TestMask(t *testing.T) {
 		"张三 6222020000000000 5000\n张三 6222020000000000 3000":         "张三 [银行卡号1] 5000\n张三 [银行卡号1] 3000",
 		"李四 6222020000000000 2027-01-11 转账，工号 1001 6222020000000000": "李四 [银行卡号1] 2027-01-11 转账，工号 1001 [银行卡号1]",
 		"008613801011111，13801011111":                                "[手机号1]，[手机号1]",
+		// 旁边的工号、邮编、日期不和号码的第一组凑成身份证号
+		"100231 2027-01-11 6222 0200 0000 0000 125": "100231 2027-01-11 [银行卡号1]",
+		"12 1002 2027-01-11 6222 0200 0000 0007":    "12 1002 2027-01-11 [银行卡号1]",
+		"100206 2027-01-11 3 138 0000 1111":         "100206 2027-01-11 3 [手机号1]",
+		"440301 510620 138-0000-1111":               "440301 510620 [手机号1]",
+		"0138 0000 1111 622202 0000000000123":       "[手机号1] [银行卡号1]",
+		"6222 0200 0000 0007 136 1440 8776":         "[银行卡号1] [手机号1]",
+		"110105 1990 0307 0021 6222 0200 0000 0007": "[身份证号1] [银行卡号1]",
+		"110105 19900307 3357 6222 0200 0000 0007":  "[银行卡号1]", // 分不清从哪里断开的一起换掉
+		"6222 0200 0000 0007 110105199003070021":    "[银行卡号1] [身份证号1]",
+		"6222 0200 0000 0007 110105 19900307 0021":  "[银行卡号1] [身份证号1]",
+		"13010519900 3070029":                       "[身份证号1]", // 开头 11 位连着写的不当成手机号
+		// 域名里的点全角半角混着写
+		"lisi@vip。163.com，lisi@vip.163。com，lisi@mail。example.com.cn": "[邮箱1]，[邮箱1]，[邮箱2]",
+		`net use Z: \\192.168.1.10\share`:                            `net use Z: \\[内网IP1]\share`,
 		"11010519900307002X，核对 11010519900307002x":                   "[身份证号1]，核对 [身份证号1]",
 		"110 105 1990 0307 0025，110 105 1990 0307 0021":              "[身份证号1]，110 105 1990 0307 0021", // 别的分组要校验码对得上
 	} {
@@ -100,6 +117,9 @@ func TestMask(t *testing.T) {
 		if back != in {
 			t.Errorf("%q 换回来是 %q", in, back)
 		}
+	}
+	if got := mustMask(strings.Repeat("4392 ", 40000) + strings.Repeat("a@b。1.c", 20000)); strings.Contains(got, "4392 4392 4392 4392") {
+		t.Error("很长的卡号没有换掉")
 	}
 	for i := range 10000 {
 		in := fmt.Sprintf("分机 %04d 13800001111", i)
@@ -161,11 +181,54 @@ func TestMaskRows(t *testing.T) {
 	}
 }
 
+// 格子里有工号、邮编、日期，号码分组写：不能只换掉开头的一截。
+func TestMaskGroupedRows(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // 测试数据
+	num := func(n int) string {
+		return fmt.Sprintf("%0*d", n, rnd.IntN(int(math.Pow10(n))))
+	}
+	for _, kind := range []string{"2 4 D C", "3 3 D C", "1 5 D C", "6 D C", "6 D 1 P", "6 6 P", "C P", "P C", "I C", "C I", "I 4 4 4", "I P"} {
+		for range 1000 {
+			var cells, left []string
+			for _, x := range strings.Fields(kind) {
+				day := fmt.Sprintf("%02d-%02d", 1+rnd.IntN(12), 1+rnd.IntN(28))
+				switch x {
+				case "D":
+					cells = append(cells, "20"+num(2)+"-"+day)
+				case "P":
+					tail := num(4) + " " + num(4)
+					cells, left = append(cells, "13"+num(1)+" "+tail), append(left, tail)
+				case "C":
+					card := "6222" + num(12)
+					for !luhn(card) {
+						card = "6222" + num(12)
+					}
+					tail := card[4:8] + " " + card[8:12] + " " + card[12:]
+					cells, left = append(cells, card[:4]+" "+tail), append(left, tail)
+				case "I":
+					tail := "19" + num(2) + strings.ReplaceAll(day, "-", "") + num(3) + "X"
+					cells, left = append(cells, "110105"+tail), append(left, tail)
+				default:
+					n, _ := strconv.Atoi(x)
+					cells = append(cells, num(n))
+				}
+			}
+			row := strings.Join(cells, " ")
+			out := mustMask(row)
+			for _, v := range left {
+				if strings.Contains(out, v) {
+					t.Fatalf("%s：%s → %s", kind, row, out)
+				}
+			}
+		}
+	}
+}
+
 // 流里的占位符不管在哪里断开，换回来的都一样，而且从来不露出一半。
 func TestRestoreStream(t *testing.T) {
 	_, m := mask([]Message{{"user", "13812345678 a@b.com"}})
-	text := "请打[手机号1]或写信到[邮箱 1]，也写成\\[手机号1\\]、【邮箱1】、［手机号1］、[ 手机号１ ]，见 [1][2]；[手机号9]没有，数组[" + strings.Repeat("长", 20) + "，最后[手机"
-	want := "请打13812345678或写信到a@b.com，也写成13812345678、a@b.com、13812345678、13812345678，见 [1][2]；[手机号9]没有，数组[" + strings.Repeat("长", 20) + "，最后[手机"
+	text := "\\\\[邮箱1]\\共享，请打[手机号1]或写信到[邮箱 1]，也写成\\[手机号1\\]、【邮箱1】、［手机号1］、[ 手机号１ ]，见 [1][2]；[手机号9]没有，数组[" + strings.Repeat("长", 20) + "，最后[手机"
+	want := "\\\\a@b.com\\共享，请打13812345678或写信到a@b.com，也写成13812345678、a@b.com、13812345678、13812345678，见 [1][2]；[手机号9]没有，数组[" + strings.Repeat("长", 20) + "，最后[手机"
 	runes := []rune(text)
 	for size := 1; size <= len(runes); size++ {
 		r := &restorer{masker: m}

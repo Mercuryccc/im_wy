@@ -16,6 +16,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/es"
 	"im/server/internal/file"
+	"im/server/internal/im"
 	"im/server/internal/mysql/mysqltest"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
@@ -506,6 +507,26 @@ func TestKBReconcileMany(t *testing.T) {
 	check("再对一次", protocol.MonitorReconcileOK, 0)
 	e.es.docs["im-kb-all"], e.es.fresh = map[string]fdoc{}, nil
 	check("索引丢了", protocol.MonitorReconcileReindex, 0)
+}
+
+// 知识库的索引出错：对账报错，但是别的已经对完了。
+func TestKBReconcileDown(t *testing.T) {
+	e := newKBEnv(t)
+	e.store = im.NewStore(e.conn)
+	m := e.send(t, e.group(t, 1), 1, protocol.MsgKindText, "评审")
+	e.exec(t, "UPDATE messages SET created_at = ?", noticeT0)
+	b := e.blob(t, "巡检")
+	e.entry(t, 7, "/", "a.txt", &b)
+	e.setText(t, b, "每周巡检")
+	e.tasks(t) // 任务都丢了
+	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ?", noticeT0)
+	e.es.refuse = "/im-kb/_refresh"
+	if _, err := e.in.reconcile(t.Context(), &task.JobRun{}); err == nil || !strings.Contains(err.Error(), "核对知识库各文件的状态") {
+		t.Errorf("对账 = %v", err)
+	}
+	if got := e.es.live(e.x.alias(messages)); got[m.ID.String()] == "" {
+		t.Errorf("消息没有补上：%v", got)
+	}
 }
 
 // 对账：应有的只有不在回收站、有正文的；缺的按目录项补，多的删掉。
