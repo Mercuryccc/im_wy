@@ -38,7 +38,8 @@ const (
 // maskRules 按先后匹配，换掉的后面不再看，先后有讲究：手机号先按常见的分组找，免得把卡号的一截凑进去，前面多一个 0 的
 // 只认连写和带括号的，“6250 0144 4317 8193”是卡号；连写的卡号先换，免得旁边 4 位的金额、年份算进去；银行卡以后再找分组不常见的手机号。
 // 分组写的手机号和过得了校验的卡号在身份证号前面，免得旁边的工号、邮编、日期和它们的第一组凑成身份证号；
-// 卡号末尾不足 4 位的一定要隔着，不然会吃掉后面号码的开头；组数有上限，不然很长的数字串很慢。
+// 卡号末尾不足 4 位的一定要隔着，不然会吃掉后面号码的开头；8 位一组的先于 4 位一组的找，道理一样：后面写成 5 加 6 位的手机号，
+// 前 4 位会被当成又一组。组数有上限，不然很长的数字串很慢。
 var maskRules = []maskRule{
 	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:(?:\.` + word + `)*\.[A-Za-z]{2,}|(?:\.\d{1,3}){3}\b|(?:[.。]` + word + `)*[.。][A-Za-z]{2,}|(?:\.` + word + `)+))`), nil},
 	{protocol.AIRedactIntranetIP, "内网IP", number(`\d{1,3}(?:[.。]\d{1,3}){3}`), isIntranet},
@@ -51,7 +52,7 @@ var maskRules = []maskRule{
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return v[0] != '0' && birthday("060102", v[6:12]) }},
 	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}|0\(1[3-9]\d\)~\d{4}~\d{4}|01[3-9]\d{9}`), nil},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{16,}`), notDates},
-	{protocol.AIRedactBankCard, "银行卡号", number(`\d{6}_\d{10,13}`), notDates},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{6}_\d{10,13}|\d{8}(?:_\d{8}){1,49}(?:_\d{1,3})?`), notDates},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
 	{protocol.AIRedactPhone, "手机号", number(area + `1[3-9]\d(?:~\d){8}`), nil},
 }

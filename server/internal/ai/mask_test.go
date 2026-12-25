@@ -100,6 +100,9 @@ func TestMask(t *testing.T) {
 		"110105 19900307 3357 6222 0200 0000 0007 5000 6222 0200 0000 0015": "[银行卡号1]",
 		"张三 6222 0200 0000 0007 5000 6222 0200 0000 0015 3000":              "张三 [银行卡号1]",
 		"20270111 62220200 00000007，(138)3316 3422 6222 0200 0000 0007":     "[银行卡号1]，[手机号1] [银行卡号2]",
+		"62220200 00000007 13800 001111":                                    "[银行卡号1] [手机号1]",
+		"62220200-00000007 5000 1380 000 1111":                              "[银行卡号1] 5000 [手机号1]",
+		"10020301 20270111 138000 01111，20270111-20270112":                  "[银行卡号1] [手机号1]，20270111-20270112",
 		"6222 0200 0000 0007 110105199003070021":                            "[银行卡号1] [身份证号1]",
 		"6222 0200 0000 0007 110105 19900307 0021":                          "[银行卡号1] [身份证号1]",
 		"13010519900 3070029":                                               "[身份证号1]", // 开头 11 位连着写的不当成手机号
@@ -193,7 +196,7 @@ func TestMaskGroupedRows(t *testing.T) {
 	num := func(n int) string {
 		return fmt.Sprintf("%0*d", n, rnd.IntN(int(math.Pow10(n))))
 	}
-	for _, kind := range []string{"2 4 D C", "3 3 D C", "1 5 D C", "6 D C", "6 D 1 P", "6 6 P", "C P", "P C", "I C", "C I", "I 4 4 4", "I P", "C 4 C", "C 4 4 C", "C 4 4 4 C", "C 4 C 4 C 4", "8 E", "Y E", "8 E 4", "B C"} {
+	for _, kind := range []string{"2 4 D C", "3 3 D C", "1 5 D C", "6 D C", "6 D 1 P", "6 6 P", "C P", "P C", "I C", "C I", "I 4 4 4", "I P", "C 4 C", "C 4 4 C", "C 4 4 4 C", "C 4 C 4 C 4", "8 E", "Y E", "8 E 4", "E Q", "8 E Q", "E 4 Q", "B C"} {
 		for range 1000 {
 			var cells, left []string
 			for _, x := range strings.Fields(kind) {
@@ -206,6 +209,9 @@ func TestMaskGroupedRows(t *testing.T) {
 				case "P":
 					tail := num(4) + " " + num(4)
 					cells, left = append(cells, "13"+num(1)+" "+tail), append(left, tail)
+				case "Q":
+					tail := num(6)
+					cells, left = append(cells, "13"+num(3)+" "+tail), append(left, tail)
 				case "B":
 					head := "(13" + num(1) + ")" + num(4)
 					cells, left = append(cells, head+" "+num(4)), append(left, head)
