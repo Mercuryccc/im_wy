@@ -256,13 +256,40 @@ func TestSensitiveAnswers(t *testing.T) {
 }
 
 // written 在群里放一条 AI 写的内容。
-func (e *groupEnv) written(t *testing.T, text string, meta *protocol.AIMessageMeta) {
+func (e *groupEnv) written(t *testing.T, text string, meta *protocol.AIMessageMeta) im.MsgID {
 	t.Helper()
 	content, _ := json.Marshal(protocol.MarkdownContent{Text: text})
 	m := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderApp, SenderID: protocol.AppIDAIAssistant, Kind: protocol.MsgKindMarkdown,
 		Content: content, ContentText: text, Origin: protocol.MsgOriginOnline, AI: meta}
 	if _, _, err := e.chats.Append(t.Context(), m, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
 		t.Fatal(err)
+	}
+	return m.ID
+}
+
+// 群里引用了有标记的，它已经不在最近 20 条里：同样只给内网模型，没有内网模型时不带引用。
+func TestMarkedQuote(t *testing.T) {
+	e, outside, inside, _ := newSensitiveEnv(t)
+	id := e.written(t, "三百万", &protocol.AIMessageMeta{Feature: "chat", Sensitive: true})
+	for range groupLines {
+		e.add(t, "user", li, "text", "几点开会", "")
+	}
+	ask := func() string {
+		t.Helper()
+		e.say(t, li, `{"text":"@AI 助手 换算","mention_apps":[1],"quote":{"msg_id":"`+id.String()+`"}}`)
+		e.frames.until(t, "消息 app")
+		e.idle(t)
+		return fmt.Sprintf("内%d外%d", len(inside.got), len(outside.got))
+	}
+	if got := ask(); got != "内1外0" {
+		t.Errorf("引用的 = %s", got)
+	}
+	e.exec(t, "UPDATE ai_providers SET enabled = FALSE WHERE id = ?", e.first)
+	if got := ask(); got != "内1外1" {
+		t.Fatalf("没有内网模型 = %s", got)
+	}
+	if got := sent(t, outside); strings.Contains(got, "三百万") || strings.Contains(got, "<引用>") {
+		t.Errorf("发往公网 = %q", got)
 	}
 }
 
