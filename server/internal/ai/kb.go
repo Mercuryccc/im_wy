@@ -170,7 +170,7 @@ func (t *task) answerKB(ctx context.Context, q *im.Message, k *kbCall) error {
 		err = errNoPassages
 	}
 	if err == nil {
-		k.Prompt = func(ctx context.Context, short bool) ([]Message, error) {
+		k.Prompt = func(ctx context.Context, p *pick) ([]Message, error) {
 			if err := still(ctx); err != nil {
 				return nil, err
 			}
@@ -180,7 +180,7 @@ func (t *task) answerKB(ctx context.Context, q *im.Message, k *kbCall) error {
 			} else if len(list) == 0 {
 				return nil, errNoPassages
 			}
-			if short {
+			if p.short {
 				list = list[:min(len(list), kbShort)]
 			}
 			t.mu.Lock()
@@ -202,12 +202,12 @@ func (t *task) noPassages(ctx context.Context, k *kbCall) error {
 	if err != nil {
 		return err
 	}
-	c.sensitive = c.hit(k.Text)
+	c.in.hit = c.hit(k.Text)
 	list, err := c.candidates(k.UserID, k.Feature, k.ModelID, true)
 	if err != nil {
 		return err
 	}
-	t.started(list[0].used())
+	t.started(list[0].used(), taint{})
 	t.wrote(kbNone)
 	return nil
 }

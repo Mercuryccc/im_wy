@@ -115,6 +115,7 @@ func TestWholeCut(t *testing.T) {
 		{"1 2 3 4 5 6 7 8 9 10", 5, ""},
 		{strings.Repeat("甲", 30) + strings.Repeat("123 ", 30), 92, strings.Repeat("甲", 30) + strings.Repeat("123 ", 15)},
 		{strings.Repeat("1,853,670.58 ", 30), 203, strings.Repeat("1,853,670.58 ", 15)},
+		{strings.Repeat("1234,306,100,", 12), 113, strings.Repeat("1234,306,100,", 8)},
 		{"A" + strings.Repeat("9", 99), 80, "A" + strings.Repeat("9", 79)},
 	} {
 		r := []rune(c.text)

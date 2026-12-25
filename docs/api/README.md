@@ -502,3 +502,4 @@
 | AI 助手 | http/ai.md | 按有敏感词的内容写成的摘要、分段总结和回答也不发往公网；用户写的内容已经命中时不去公网模型那里排队；回复建议里本人的名字也看敏感词。接口没有变 |
 | AI 助手 | http/ai.md、stub.md | 敏感词表全空时不能开启公网：`ai_public_confirm_required` 的 `missing` 增加 `sensitive_words`；公网开着时不能清空词表，`fields.custom` 为 `public_enabled`；写明 `custom` 必须出现；写清关闭公网时排队的和还没有连上的怎么重新选模型。接口桩一致 |
 | AI 助手、运维监控 | http/ai.md、http/monitor.md | 写清脱敏认得出和认不出的分组；知识库回答里代码中的方括号不当编号；知识库先核对各文件的状态再对账，补完还差很多的才提示重建；只有知识库索引坏了时搜索状态照常返回。字段没有变 |
+| AI 助手 | http/ai.md、stub.md | `Message.ai` 增加 `sensitive`、`from_kb`：写的时候内容里有敏感词、带着知识库内容的，以后都不自动发往公网，界面不用显示。群里提问、会话总结、回复建议也按这条规则；没有能用的内网模型时不带它们，照常回答，不再返回 `ai_sensitive_blocked` |
