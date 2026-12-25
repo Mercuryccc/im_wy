@@ -58,7 +58,7 @@ describe('消息行的显示数据', () => {
       { user_id: 21, read_seq: 0, joined_seq: 0 },
       { user_id: 31, read_seq: 2, joined_seq: 0 },
     ]
-    const [other, mine] = take(messages([msg('m1', 1, 2 * MINUTE), msg('m2', 2, MINUTE, { sender_id: 9 })], { reads }), 2)
+    const [other, mine] = take(messages([msg('m1', 1, 2 * MINUTE), msg('m2', 2, MINUTE, { sender_id: 9 })], { reads, convType: 'group' }), 2)
     expect(other.mine).toBe(false)
     expect(other.senderName).toBe('李娜')
     expect(other.roleTag).toBe('群管理员')
@@ -213,9 +213,9 @@ describe('直连消息', () => {
   })
 
   it('还没存档的消息不能撤回，也没有已读人数', () => {
-    const [row] = take(messages([own({ acks: [ack(21)] })], { direct: { convType: 'direct', connected: false, on: true, since: 0 } }), 1)
+    const [row] = take(messages([own({ acks: [ack(21)] })], { convType: 'direct', reads: [{ user_id: 21, read_seq: 9, joined_seq: 0 }], direct: { convType: 'direct', connected: false, on: true, since: 0 } }), 1)
     expect(row.canRecall).toBe(false)
-    expect(row.read).toBeUndefined()
+    expect([row.read, row.peerRead]).toEqual([undefined, undefined])
   })
 
   it('对方直连发来的文件可以接收；收到本机的图片换成本机 ID', () => {

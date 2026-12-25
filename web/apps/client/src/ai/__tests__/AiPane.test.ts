@@ -73,6 +73,24 @@ beforeEach(() => {
 })
 
 describe('AI 助手的聊天区', () => {
+  it('撤回提问还剩多久：中途来了回答也照实算，不提前收起', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      const w = await open(3120)
+      const mine = msg('q1', 1)
+      session.activeMessages.value = [mine]
+      await flushPromises()
+      await w.get('[aria-label="消息操作"]').trigger('click')
+      await vi.advanceTimersByTimeAsync(98_000)
+      session.activeMessages.value = [mine, answer]
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(document.querySelector('.im-pop')?.textContent).toContain('剩 21 秒')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('新对话：直接提问；没发出去的问题留在输入框里', async () => {
     const w = await open(0)
     expect([w.get('h2').text(), w.get('.mbdg').text(), w.find('[aria-label="更多"]').exists()]).toEqual(['新对话', '内网平台 · qwen', false])

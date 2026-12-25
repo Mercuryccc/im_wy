@@ -75,15 +75,17 @@ export interface MessageVM {
   /** 聊天记录消息：标题和前几条。 */
   record: RecordView | undefined
   quote: QuoteVM | undefined
-  /** 本人发的消息：应读的人里已读、未读的用户 ID。 */
+  /** 群聊里本人发的消息：应读的人里已读、未读的用户 ID。 */
   read: { read: number[]; unread: number[] } | undefined
+  /** 单聊里本人发的消息：对方读过没有。文件传输助手没有已读。 */
+  peerRead?: boolean
   state: 'sending' | 'failed' | undefined
   error: string | undefined
   canQuote: boolean
   /** 能不能转发：any 逐条、合并都行，merged 只能合并成聊天记录，none 不能。 */
   forward: ForwardWay
   canRecall: boolean
-  /** 本人消息的撤回时限（本机墙钟）；群主、群管理员撤回他人的消息没有时限。 */
+  /** 本人消息的撤回时限（本机墙钟）；群主、群管理员撤回群里的消息没有时限，自己的也一样。 */
   recallDeadline: number | undefined
   /** 直连消息的投递情况（代替已读人数）；已存档的没有。 */
   direct?: DeliveryVM
@@ -141,6 +143,8 @@ export interface RowContext {
   nameOf: (id: number) => string | undefined
   roleOf: (id: number) => string | undefined
   caps: ConvCaps | undefined
+  /** 群聊显示已读人数，单聊只写已读、未读，其他会话都没有。 */
+  convType?: string
   reads: ConvMemberRead[]
   /** 服务器当前时间与本机墙钟（同一时刻取的），用来估算撤回时限。 */
   serverNow: number
@@ -244,9 +248,10 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
   // 应用、机器人的 ID 和用户的 ID 各自编号，会重复
   const role = senderKind === 'user' ? ctx.roleOf(msg.sender_id ?? 0) : undefined
   const createdAt = messageTime(msg)
+  const anyTime = (ctx.caps?.canRecallAny ?? false) && senderKind !== 'system' && !msg.local
   const recallDeadline =
-    mine && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
-  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : (ctx.caps?.canRecallAny ?? false) && senderKind !== 'system'
+    mine && !anyTime && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
+  const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : anyTime
   const reads =
     mine && msg.seq !== undefined && ctx.reads.length && !msg.local
       ? readStats(msg.seq, ctx.meId, ctx.reads)
@@ -277,7 +282,8 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     ai: aiVM(msg, isText ? content.text : app?.kind === 'markdown' ? app.text : messageSummary(msg), byId, ctx),
     record: recordView(msg.kind, msg.content),
     quote: quoteVM(content.quote, byId, ctx),
-    read: reads,
+    read: ctx.convType === 'group' ? reads : undefined,
+    peerRead: ctx.convType === 'direct' && reads && reads.read.length + reads.unread.length ? reads.read.length > 0 : undefined,
     state: msg.local?.status,
     error: msg.local?.error,
     canQuote: senderKind !== 'system' && !!ctx.caps?.canSend,

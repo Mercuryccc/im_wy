@@ -14,14 +14,14 @@ const ago = (ms: number) => new Date(NOW - ms).toISOString()
 const msg = (over: Partial<StoredMessage> = {}): StoredMessage =>
   ({ id: 'm1', conv_id: 2048, seq: 12, kind: 'text', content: { text: '你好' }, sender_kind: 'user', sender_id: 21, hlc: '1', created_at: ago(30_000), ...over })
 
-const context = (role = 'member'): RowContext => ({
-  meId: 9, nameOf: (id) => NAMES[id], roleOf: (id) => (id === 12 ? 'admin' : undefined), caps: conversationCaps(conv({ id: 2048, role, status: 'active' }), 9),
+const context = (role = 'member', convType = 'group'): RowContext => ({
+  meId: 9, convType, nameOf: (id) => NAMES[id], roleOf: (id) => (id === 12 ? 'admin' : undefined), caps: conversationCaps(conv({ id: 2048, type: convType, role, owner_id: role === 'owner' ? 9 : 21, status: 'active' }), 9),
   reads: [9, 12, 17, 21].map((user_id) => ({ user_id, read_seq: user_id === 21 ? 12 : 3, joined_seq: 0 })),
   serverNow: NOW, wallNow: NOW, originalText: () => '原来写的',
 })
 
 /** 最后一行（前面是日期分隔条、被引用的消息）。 */
-const row = (messages: StoredMessage[], role?: string): RowVM => buildRows(messages, context(role)).at(-1)!
+const row = (messages: StoredMessage[], role?: string, more: Partial<RowContext> = {}): RowVM => buildRows(messages, { ...context(role, more.convType), ...more }).at(-1)!
 const open = (vm: RowVM, more: object = {}) =>
   track(mount(MessageRow, { props: { vm, avatarOf: () => undefined, nameOf: (id: number) => NAMES[id], highlight: false, now: NOW, ...more }, attachTo: document.body }))
 type Wrapper = ReturnType<typeof open>
@@ -63,6 +63,15 @@ describe('消息行', () => {
     expect([w.emitted('remind')?.length, panel()]).toEqual([1, null])
   })
 
+  it('单聊里本人的：只写已读、未读，没有名单；文件传输助手里没有', () => {
+    const text = (convType: string, read_seq = 0, user_id = 21) => {
+      const w = open(row([msg({ sender_id: 9 })], undefined, { convType, reads: [{ user_id: 9, read_seq: 12, joined_seq: 0 }, { user_id, read_seq, joined_seq: 0 }] }))
+      return w.find('.rd').exists() && [w.get('.rd').text(), w.find('button.rd').exists()]
+    }
+    expect([text('direct', 11), text('direct', 12), text('self', 12, 9)]).toEqual([['未读', false], ['已读', false], false])
+    expect(open(row([msg({ sender_id: 9 })], undefined, { convType: 'direct', reads: [] })).find('.rd').exists()).toBe(false) // 还没取到
+  })
+
   it('发出超过 3 天的不能再提醒', async () => {
     const day = 86_400_000
     for (const [age, off] of [[3 * day - 1000, false], [3 * day + 1000, true]] as const) {
@@ -84,7 +93,25 @@ describe('消息行', () => {
     expect([panel(), toasts.value.at(-1)?.text, w.emitted('recall')]).toEqual([null, '超过 2 分钟，不能再撤回', undefined])
   })
 
-  it('群管理员撤回别人的：没有时限；本人的过了 2 分钟也不能', async () => {
+  it('自己发的早就过了 2 分钟：菜单里没有撤回，一直开着也不收起、不提示', async () => {
+    vi.useFakeTimers({ now: NOW })
+    await menu(open(row([msg({ sender_id: 9, created_at: ago(3_600_000) })])))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([items().map((b) => b.textContent!.trim()), toasts.value]).toEqual([['引用回复', '转发', '多选', '复制'], []])
+  })
+
+  it('群主、群管理员撤回自己的也没有时限：不写剩余时间，到 2 分钟也不收起', async () => {
+    vi.useFakeTimers({ now: NOW })
+    for (const role of ['admin', 'owner']) for (const age of [118_000, 3_600_000]) {
+      const w = open(row([msg({ sender_id: 9, created_at: ago(age) })], role))
+      await menu(w)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect([item('撤回')?.textContent!.trim(), toasts.value], `${role} ${age}`).toEqual(['撤回', []])
+      w.unmount()
+    }
+  })
+
+  it('群管理员撤回别人的：没有时限；普通成员自己的过了 2 分钟就不能', async () => {
     const w = open(row([msg({ created_at: ago(3_600_000) })], 'admin'))
     await menu(w)
     expect(item('撤回')!.textContent!.trim()).toBe('撤回')

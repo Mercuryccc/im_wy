@@ -120,9 +120,10 @@ watch(menuOpen, (open) => {
   timer = undefined
   if (!open) return
   syncLeft()
+  if (leftMs.value <= 0) return // 没有时限，或早就过了：菜单里没有倒计时，不用管
   timer = setInterval(() => {
     syncLeft()
-    // 时限到了：不是“随时可撤回”的情况就收起菜单
+    // 开着的时候到了时限：收起菜单
     if (leftMs.value <= 0 && msg.value?.recallDeadline !== undefined) {
       menuOpen.value = false
       toast('超过 2 分钟，不能再撤回', 'warn')
@@ -496,6 +497,14 @@ async function copy(): Promise<void> {
           :name="vm.direct.tone === 'ok' ? 'check-circle' : vm.direct.tone === 'bad' ? 'warn' : 'clock'"
           :size="14"
         />{{ vm.direct.text }}</span>
+        <span
+          v-if="vm.peerRead !== undefined && !vm.direct"
+          class="rd dlv"
+        ><ImIcon
+          v-if="vm.peerRead"
+          name="check-read"
+          :size="14"
+        />{{ vm.peerRead ? '已读' : '未读' }}</span>
         <ImPop
           v-if="vm.read"
           :open="readsOpen"

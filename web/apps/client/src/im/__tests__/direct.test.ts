@@ -455,6 +455,28 @@ describe('降级直连的界面接线', () => {
     delete h.own.org
   })
 
+  it('退群的人不再算进已读、未读：以前收到过他的已读位置，之后再来消息也不算', async () => {
+    const at = (user_id: number, read_seq: number) => ({ user_id, read_seq, joined_seq: 0 })
+    let reads = [at(9, 3), at(12, 2), at(17, 2)]
+    const left = message('left', { conv_id: 12, seq: 4, kind: 'system', sender_kind: 'system', content: { event: 'member_left' } })
+    const conv = { id: 12, type: 'group', name: '值班', status: 'active', max_seq: 3, joined_seq: 0, read_seq: 3, unread: 0 }
+    h.own.wsRequest = async (t: string) => (t === 'sync.msgs' ? { items: [], has_more: false } : {})
+    h.own.convs = { get: async () => conv, history: async () => ({ items: [], has_more: false }), members: async () => ({ items: reads.map((r) => ({ user: { id: r.user_id, display_name: '某人' }, role: 'member' })) }), reads: async () => ({ items: reads }) }
+    await session.engine.putConversation(conv as never)
+    await session.openConversation(12)
+    await settle()
+    const now = () => session.activeReads.value.map((r) => [r.user_id, r.read_seq])
+    h.emit('onPush', { t: 'read.push', d: { conv_id: 12, members: [{ user_id: 17, read_seq: 3 }] } })
+    await vi.waitFor(() => expect(now()).toEqual([[9, 3], [12, 2], [17, 3]]))
+    reads = reads.slice(0, 2)
+    h.emit('onPush', { t: 'msg.push', d: left })
+    await vi.waitFor(() => expect(now()).toEqual([[9, 3], [12, 2]]))
+    h.emit('onPush', { t: 'msg.push', d: message('next', { conv_id: 12, seq: 5, sender_id: 12 }) })
+    h.emit('onPush', { t: 'read.push', d: { conv_id: 12, members: [{ user_id: 12, read_seq: 5 }] } })
+    await vi.waitFor(() => expect(now()).toContainEqual([12, 5]))
+    expect(now()).toEqual([[9, 3], [12, 5]])
+  })
+
   it('@本人的消息过了保留期，只剩系统提示：打开后按最大序号报一次已读；往前还有普通消息、或没取到时不报', async () => {
     page.visibilityState = 'visible'
     const joined = message('sys', { conv_id: 11, seq: 6, kind: 'system', sender_kind: 'system', content: { event: 'member_joined' } })
