@@ -53,3 +53,25 @@ WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND b.text_blob_id IS NOT NULL
 SELECT j.entry_id, j.status FROM ai_index_jobs j
 JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
 WHERE j.entry_id IN (sqlc.slice(ids));
+
+-- name: IndexJobCounts :many
+-- 各状态的文件数。回收站里的、刚换掉的版本不算（正等着删除或更新）。
+SELECT j.status, COUNT(*) AS n, CAST(SUM(j.chunks) AS SIGNED) AS chunks, CAST(MIN(j.queued_at) AS DATETIME(3)) AS oldest
+FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE e.trash_id IS NULL
+GROUP BY j.status;
+
+-- name: PageIndexJobs :many
+-- 从新到旧；status 为空、space_id 为 0 表示全部。
+SELECT j.entry_id, j.space_id, j.file_id, j.status, j.skip_reason, j.chunks, j.error, j.updated_at, e.name
+FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE e.trash_id IS NULL AND (sqlc.arg(status) = '' OR j.status = sqlc.arg(status)) AND (sqlc.arg(space_id) = 0 OR j.space_id = sqlc.arg(space_id))
+  AND (j.updated_at < sqlc.arg(cursor_at) OR (j.updated_at = sqlc.arg(cursor_at) AND j.entry_id < sqlc.arg(cursor_id)))
+ORDER BY j.updated_at DESC, j.entry_id DESC
+LIMIT ?;
+
+-- name: LastKBRebuild :one
+-- 最近一次重建知识库；imctl search reindex 也重建它。
+SELECT status, started_at FROM job_runs WHERE kind IN ('ai_kb_rebuild', 'search_reindex') ORDER BY id DESC LIMIT 1;

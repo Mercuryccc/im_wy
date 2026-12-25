@@ -58,3 +58,6 @@ INSERT IGNORE INTO space_acl (space_id, user_id, perm, created_at) VALUES (?, ?,
 
 -- name: ClearSpaceReadonly :exec
 DELETE FROM space_acl WHERE space_id = ? AND user_id = ?;
+
+-- name: SpacesByID :many
+SELECT id, kind, owner_ref, quota_bytes, used_bytes, created_at FROM spaces WHERE id IN (sqlc.slice(ids));

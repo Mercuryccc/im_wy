@@ -266,6 +266,8 @@ type Querier interface {
 	GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
+	// 各状态的文件数。回收站里的、刚换掉的版本不算（正等着删除或更新）。
+	IndexJobCounts(ctx context.Context) ([]IndexJobCountsRow, error)
 	// 这些文件当前版本的状态。
 	IndexStates(ctx context.Context, ids []int64) ([]IndexStatesRow, error)
 	InsertAIProvider(ctx context.Context, arg InsertAIProviderParams) (int64, error)
@@ -330,6 +332,8 @@ type Querier interface {
 	LastBackup(ctx context.Context) (Backup, error)
 	// 每种定时任务最近的一次运行，含正在运行的。
 	LastJobRuns(ctx context.Context) ([]JobRun, error)
+	// 最近一次重建知识库；imctl search reindex 也重建它。
+	LastKBRebuild(ctx context.Context) (LastKBRebuildRow, error)
 	// 本人在各会话里能看到的最后一条消息：在会话中时是会话的最后一条，离开了是 left_seq 那条。
 	LastMessages(ctx context.Context, userID int64) ([]Message, error)
 	// 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
@@ -538,6 +542,8 @@ type Querier interface {
 	// 运行监控接口的查询（docs/api/http/monitor.md）。
 	// 从新到旧；queue 为空表示全部队列。
 	PageDeadTasks(ctx context.Context, arg PageDeadTasksParams) ([]PageDeadTasksRow, error)
+	// 从新到旧；status 为空、space_id 为 0 表示全部。
+	PageIndexJobs(ctx context.Context, arg PageIndexJobsParams) ([]PageIndexJobsRow, error)
 	// 从新到旧；kind、status 为空表示全部。
 	PageJobRuns(ctx context.Context, arg PageJobRunsParams) ([]JobRun, error)
 	PublishedNotices(ctx context.Context, arg PublishedNoticesParams) ([]PublishedNoticesRow, error)
@@ -722,6 +728,7 @@ type Querier interface {
 	// 回收站里这些项的全部文件、全部版本的大小。
 	SpaceTrashSize(ctx context.Context, trashIds []sql.NullInt64) (SpaceTrashSizeRow, error)
 	SpaceVersions(ctx context.Context, entryID int64) ([]SpaceVersionsRow, error)
+	SpacesByID(ctx context.Context, ids []int64) ([]Space, error)
 	SpacesByOwner(ctx context.Context, arg SpacesByOwnerParams) ([]Space, error)
 	// 有到期没清理的项的空间。
 	SpacesWithTrash(ctx context.Context, cutoff sql.NullTime) ([]int64, error)

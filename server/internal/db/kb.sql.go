@@ -32,6 +32,50 @@ func (q *Queries) DeleteIndexJob(ctx context.Context, entryID int64) error {
 	return err
 }
 
+const indexJobCounts = `-- name: IndexJobCounts :many
+SELECT j.status, COUNT(*) AS n, CAST(SUM(j.chunks) AS SIGNED) AS chunks, CAST(MIN(j.queued_at) AS DATETIME(3)) AS oldest
+FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE e.trash_id IS NULL
+GROUP BY j.status
+`
+
+type IndexJobCountsRow struct {
+	Status string
+	N      int64
+	Chunks int64
+	Oldest time.Time
+}
+
+// 各状态的文件数。回收站里的、刚换掉的版本不算（正等着删除或更新）。
+func (q *Queries) IndexJobCounts(ctx context.Context) ([]IndexJobCountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, indexJobCounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IndexJobCountsRow
+	for rows.Next() {
+		var i IndexJobCountsRow
+		if err := rows.Scan(
+			&i.Status,
+			&i.N,
+			&i.Chunks,
+			&i.Oldest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const indexStates = `-- name: IndexStates :many
 SELECT j.entry_id, j.status FROM ai_index_jobs j
 JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
@@ -145,6 +189,96 @@ func (q *Queries) KBStates(ctx context.Context, arg KBStatesParams) ([]KBStatesR
 	for rows.Next() {
 		var i KBStatesRow
 		if err := rows.Scan(&i.ID, &i.UpdatedAt, &i.Rev); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lastKBRebuild = `-- name: LastKBRebuild :one
+SELECT status, started_at FROM job_runs WHERE kind IN ('ai_kb_rebuild', 'search_reindex') ORDER BY id DESC LIMIT 1
+`
+
+type LastKBRebuildRow struct {
+	Status    string
+	StartedAt time.Time
+}
+
+// 最近一次重建知识库；imctl search reindex 也重建它。
+func (q *Queries) LastKBRebuild(ctx context.Context) (LastKBRebuildRow, error) {
+	row := q.db.QueryRowContext(ctx, lastKBRebuild)
+	var i LastKBRebuildRow
+	err := row.Scan(&i.Status, &i.StartedAt)
+	return i, err
+}
+
+const pageIndexJobs = `-- name: PageIndexJobs :many
+SELECT j.entry_id, j.space_id, j.file_id, j.status, j.skip_reason, j.chunks, j.error, j.updated_at, e.name
+FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE e.trash_id IS NULL AND (? = '' OR j.status = ?) AND (? = 0 OR j.space_id = ?)
+  AND (j.updated_at < ? OR (j.updated_at = ? AND j.entry_id < ?))
+ORDER BY j.updated_at DESC, j.entry_id DESC
+LIMIT ?
+`
+
+type PageIndexJobsParams struct {
+	Status   string
+	SpaceID  int64
+	CursorAt time.Time
+	CursorID int64
+	Limit    int32
+}
+
+type PageIndexJobsRow struct {
+	EntryID    int64
+	SpaceID    int64
+	FileID     int64
+	Status     string
+	SkipReason string
+	Chunks     int32
+	Error      string
+	UpdatedAt  time.Time
+	Name       string
+}
+
+// 从新到旧；status 为空、space_id 为 0 表示全部。
+func (q *Queries) PageIndexJobs(ctx context.Context, arg PageIndexJobsParams) ([]PageIndexJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, pageIndexJobs,
+		arg.Status,
+		arg.Status,
+		arg.SpaceID,
+		arg.SpaceID,
+		arg.CursorAt,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PageIndexJobsRow
+	for rows.Next() {
+		var i PageIndexJobsRow
+		if err := rows.Scan(
+			&i.EntryID,
+			&i.SpaceID,
+			&i.FileID,
+			&i.Status,
+			&i.SkipReason,
+			&i.Chunks,
+			&i.Error,
+			&i.UpdatedAt,
+			&i.Name,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
