@@ -1,7 +1,7 @@
 <script setup lang="ts">
-/** 带单位的整数输入框（原型的 .ipu）：填了范围外的数，离开输入框时改成最近的可用值，清空时改成最小值。 */
+/** 带单位的整数输入框（原型的 .ipu）：填了范围外的数，离开输入框时改成最近的可用值，清空时改成 cleared，默认是最小值。 */
 const value = defineModel<number>({ required: true })
-defineProps<{ min: number; max: number; unit: string; label: string; prefix?: string }>()
+withDefaults(defineProps<{ min: number; max: number; unit: string; label: string; prefix?: string; cleared?: number | 'min' }>(), { prefix: '', cleared: 'min' })
 </script>
 
 <template>
@@ -12,7 +12,7 @@ defineProps<{ min: number; max: number; unit: string; label: string; prefix?: st
     :max="max"
     :precision="0"
     :controls="false"
-    value-on-clear="min"
+    :value-on-clear="cleared"
     :aria-label="label"
   >
     <template

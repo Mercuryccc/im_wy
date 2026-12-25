@@ -44,5 +44,5 @@ function refresh(): void {
 </template>
 
 <style scoped>
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) clamp(420px, 34%, 560px); gap: 24px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) clamp(440px, 34%, 560px); gap: 24px; }
 </style>

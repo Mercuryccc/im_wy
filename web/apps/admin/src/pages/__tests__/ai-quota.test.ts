@@ -59,6 +59,29 @@ describe('配额', () => {
     expect([quota().includes('保存后马上生效'), save().disabled]).toEqual([false, true])
   })
 
+  it('清空以后不能保存，离开输入框时还原，不会变成 1；填 0 的改成 1，提醒马上生效', async () => {
+    await open(QuotaCard)
+    input().value = ''
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect([save().disabled, quota().includes('保存后马上生效')]).toEqual([true, false])
+    // 按下“保存”时输入框先失去焦点
+    for (const type of ['change', 'blur']) input().dispatchEvent(new Event(type, { bubbles: true }))
+    await click('.quota button', '保存')
+    expect([input().value, save().disabled, sent(PUT)]).toEqual(['200000', true, []])
+
+    // 改了别的，也不能带着空的上限一起提交
+    await pick('会话上下文保留', '最近 10 轮，更早的先摘要')
+    input().value = ''
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+    expect(save().disabled).toBe(true)
+    await fill(LIMIT, '9000000')
+    expect(input().value).toBe('9000000')
+    await fill(LIMIT, '0')
+    expect([input().value, quota()]).toEqual(['1', expect.stringContaining('保存后马上生效')])
+  })
+
   it('没有取到时可以重新加载', async () => {
     on(GET, () => {
       throw new ApiError(503, 'unavailable', '服务暂时不可用')
@@ -88,6 +111,45 @@ describe('配额', () => {
     expect([input().value, chosen('超出并发时')]).toEqual(['500000', '切换到备选模型'])
     await click('.quota button', '保存')
     expect(sent(PUT).at(-1)).toEqual({ daily_token_limit: 500000, on_overload: 'fallback', context_rounds: 10, proxy_url: '' })
+  })
+
+  it.each([['504', new ApiError(504, 'unknown', '请求失败（504）')], ['断网', new TypeError('Failed to fetch')]])('没有收到保存的结果（%s）时重新取：已经存好的算保存成功，改回原来的数还能再保存', async (_, error) => {
+    on(PUT, (req: AISettingsUpdateRequest) => {
+      now = { ...now, ...req }
+      throw error
+    })
+    await open(QuotaCard)
+    await fill(LIMIT, '1000')
+    await click('.quota button', '保存')
+    await shows('配额已保存')
+    expect([input().value, save().disabled]).toEqual(['1000', true])
+    await fill(LIMIT, '200000')
+    await click('.quota button', '保存')
+    expect([now.daily_token_limit, pageText().includes('刚被别人改过')]).toEqual([200000, false])
+  })
+
+  it('没有收到结果、也没有存成的：修改还在，可以再保存；再取也取不到时要重新加载', async () => {
+    let lost = (): void => undefined
+    on(PUT, () => {
+      lost()
+      throw new ApiError(502, 'unknown', '请求失败（502）')
+    })
+    await open(QuotaCard)
+    await fill(LIMIT, '1000')
+    await click('.quota button', '保存')
+    await shows('没有保存成功，你的修改还在，请再保存一次')
+    expect([input().value, save().disabled, pageText().includes('配额已保存')]).toEqual(['1000', false, false])
+
+    lost = () => on(GET, () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await click('.quota button', '保存')
+    await shows('没有收到结果，配额可能已经保存，请重新加载后核对')
+    expect(quota()).toContain('配额没有取到')
+    now = { ...now, daily_token_limit: 1000 }
+    on(GET, () => now)
+    await click('.quota button', '重新加载')
+    expect([input().value, save().disabled]).toEqual(['1000', true])
   })
 
   it('别人刚改成一样的，不用再提交', async () => {
