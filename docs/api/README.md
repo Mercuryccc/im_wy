@@ -509,6 +509,7 @@
 | AI 助手 | http/ai.md、http/monitor.md | 实现用量导出，写明文件名和列。保留期清理时一起删调用记录，`stats` 有了 `ai_usage_deleted`。接口没有变 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 实现模型服务指标和三条 AI 告警；写明首字延迟、失败率按哪些调用算，`ai_providers_down` 到成功一次才算恢复。接口没有变 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md、stub.md | 公网提供方密钥解不开的不算请求次数；模型名分大小写；删掉的提供方写成“已删除的提供方（ID）”；桩的用量导出按真服务出列和文件名。`ai_providers_down`：只对部分部门开放的公网模型不算还能用，关掉公网就恢复，刚启动时保持原样。接口没有变 |
+| 客户端版本与下载 | http/client.md | 接口不变。发布清单和下载页的示例补上开放接口描述和示例压缩包（`open/examples/` 打成一个 zip） |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md、stub.md | 接口不变。没有能用的内网模型时，正文里有敏感词的 AI 回答和有标记的一样不带，照常回答；换回内网模型时更早的内容从另存的摘要接上。`ai_providers_down` 的条件写准：没有配内网模型的，公网首选和备选坏了一家不告警，`GET /api/v1/admin/alert-rules` 的 `condition` 跟着改。接口桩的群里提问、回复建议按发出的先后取最近几条 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 接口不变。脱敏：两张 4 位一组的卡号中间隔着四位数的、8 加 8 位的卡号前面有 8 位日期或工号的，不再剩下后面一截；域名是 IP 的邮箱后面跟着“。”和英文时，英文不再并进去；补写一种认不出来的。`ai_providers_down` 的恢复条件写准：没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算 |
 | AI 助手 | http/ai.md、stub.md | `GET /api/v1/ai/tasks/{task_id}` 和 `.../stop` 的响应增加 `space_ids`：在 AI 对话里问文件库时指定的空间，没答成的也有，供重新生成时沿用。`[]` 是没有指定（全部有权限的空间），不出现是不知道或不是在对话里问文件库 |
