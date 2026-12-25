@@ -158,7 +158,11 @@ func serve(ctx context.Context, cfg config.Config) error {
 		// 网关和账号互相依赖：账号踢人、断开要经网关，网关认证要经账号，所以 login 的 Sessions 后填。
 		presences := kvc.Presences(0)
 		login := &gateway.Login{Versions: rel, Presences: presences}
-		gw = gateway.New(gateway.Config{Auth: login, Presence: login})
+		params := settings.New(db) // 后台的系统参数
+		gw = gateway.New(gateway.Config{Auth: login, Presence: login, RecallWindow: func(ctx context.Context) (int, error) {
+			v, err := params.MessageSettings(ctx)
+			return v.RecallWindow, err
+		}})
 		imStore := im.NewStore(db)
 		var index *search.Index
 		if cfg.ESURL != "" {
@@ -167,7 +171,6 @@ func serve(ctx context.Context, cfg config.Config) error {
 		} else {
 			slog.Warn("没有设置 IM_ES_URL（Elasticsearch 地址），搜索功能关闭")
 		}
-		params := settings.New(db) // 后台的系统参数
 		disk, err := file.OpenDisk(cfg.DataDir)
 		if err != nil {
 			return err
