@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -277,7 +278,7 @@ func TestAIKBAskInChat(t *testing.T) {
 	}
 
 	task := aiOK[protocol.AITask](t, aiDo(t, srv, tok, http.MethodGet, "/api/v1/ai/tasks/"+r.TaskID, nil), http.StatusOK)
-	if task.State != "done" || task.Text != content.Text || task.FinishedAt == nil || task.AI == nil || task.Model == nil {
+	if task.State != "done" || task.Text != content.Text || task.FinishedAt == nil || task.AI == nil || task.Model == nil || task.SpaceIDs == nil || len(*task.SpaceIDs) != 0 {
 		t.Fatalf("task = %+v", task)
 	}
 	ln := login(t, srv, "IT0002", protocol.PlatformWeb).AccessToken
@@ -325,6 +326,9 @@ func TestAIKBAskFile(t *testing.T) {
 	if res == nil || res.AI.KB == nil || res.AI.KB.FileID != 5604 || len(res.AI.Sources) != 2 || res.AI.Sources[0].Page != 2 ||
 		!strings.Contains(res.Text, "18℃") || res.Text != aiJoin(ds) || ds[0].ConvID != 0 || ds[0].MsgID != "" {
 		t.Fatalf("result = %+v", res)
+	}
+	if v := aiOK[protocol.AITask](t, aiDo(t, srv, tok, http.MethodGet, "/api/v1/ai/tasks/"+r.TaskID, nil), http.StatusOK); v.SpaceIDs != nil {
+		t.Errorf("问一个文件的检索范围 = %v", *v.SpaceIDs)
 	}
 	aiPong(t, c2) // 只推给发起请求的终端
 
@@ -646,6 +650,13 @@ func TestAIRegenerate(t *testing.T) {
 	if ds[0].Feature != "chat" || ds[0].Model.Name != "qwen2.5-7b-instruct" || ds[0].Model.Fallback || ds[0].ReplyTo.MsgID != q.MsgID {
 		t.Fatalf("regenerate = %+v", ds[0])
 	}
+	task := func() protocol.AITask {
+		t.Helper()
+		return aiOK[protocol.AITask](t, aiDo(t, srv, tok, http.MethodGet, "/api/v1/ai/tasks/"+r.TaskID, nil), http.StatusOK)
+	}
+	if v := task(); v.SpaceIDs != nil {
+		t.Errorf("对话模式的检索范围 = %v", *v.SpaceIDs)
+	}
 	ans := decode[protocol.Message](t, aiNext(t, c, protocol.FrameMsgPush).D)
 	if ans.Seq != 3 || ans.AI.ReplyTo.Seq != 1 || ans.AI.Feature != "chat" {
 		t.Fatalf("answer = %+v", ans)
@@ -655,6 +666,9 @@ func TestAIRegenerate(t *testing.T) {
 	ans = decode[protocol.Message](t, aiNext(t, c, protocol.FrameMsgPush).D)
 	if ds[0].Feature != "kb" || ans.AI.KB == nil || len(ans.AI.KB.SpaceIDs) != 1 || ans.AI.KB.SpaceCount != 1 || ans.AI.Sources[0].FileID != 5603 {
 		t.Fatalf("kb answer = %+v", ans.AI)
+	}
+	if v := task(); v.SpaceIDs == nil || !slices.Equal(*v.SpaceIDs, []int64{3}) {
+		t.Errorf("任务的检索范围 = %+v", v)
 	}
 
 	apiErr(t, regen(tok, protocol.AIRegenerateRequest{MsgID: first[0].MsgID}), http.StatusNotFound, protocol.CodeNotFound) // 回答不是提问

@@ -310,6 +310,9 @@ type AITask struct {
 	ConvID int64 `json:"conv_id,omitempty"`
 	// ReplyTo 是对应的提问消息。
 	ReplyTo *AIReplyTo `json:"reply_to,omitempty"`
+	// SpaceIDs 是在 AI 对话里问文件库时指定的空间，没答成时也有；空列表表示没有指定，检索的是本人有权限的全部空间。
+	// 不出现表示不是在对话里问文件库，或者不知道。
+	SpaceIDs *[]int64 `json:"space_ids,omitempty"`
 	// MsgID 是正式消息的 ID，只有回答要写入会话的任务才有。
 	MsgID string `json:"msg_id,omitempty"`
 	// State 是任务状态。
