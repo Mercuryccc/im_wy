@@ -686,7 +686,7 @@ type AIRouteUpdateRequest struct {
 	Primary AIModelRef `json:"primary"`
 	// Fallback 是备选模型，可为 null。
 	Fallback *AIModelRef `json:"fallback"`
-	// SelectableModels 是用户可选的模型，最多 10 个，不能重复；和首选相同的忽略；不填为空。
+	// SelectableModels 是用户可选的模型，最多 10 个，不能重复；可以和首选相同，照样保存，列给用户时只列一次；不填为空。
 	SelectableModels []AIModelRef `json:"selectable_models,omitempty"`
 	// AllowPublic 是否允许公网模型。
 	AllowPublic bool `json:"allow_public"`

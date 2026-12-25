@@ -512,3 +512,4 @@
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md、stub.md | 接口不变。没有能用的内网模型时，正文里有敏感词的 AI 回答和有标记的一样不带，照常回答；换回内网模型时更早的内容从另存的摘要接上。`ai_providers_down` 的条件写准：没有配内网模型的，公网首选和备选坏了一家不告警，`GET /api/v1/admin/alert-rules` 的 `condition` 跟着改。接口桩的群里提问、回复建议按发出的先后取最近几条 |
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 接口不变。脱敏：两张 4 位一组的卡号中间隔着四位数的、8 加 8 位的卡号前面有 8 位日期或工号的，不再剩下后面一截；域名是 IP 的邮箱后面跟着“。”和英文时，英文不再并进去；补写一种认不出来的。`ai_providers_down` 的恢复条件写准：没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算 |
 | AI 助手 | http/ai.md、stub.md | `GET /api/v1/ai/tasks/{task_id}` 和 `.../stop` 的响应增加 `space_ids`：在 AI 对话里问文件库时指定的空间，没答成的也有，供重新生成时沿用。`[]` 是没有指定（全部有权限的空间），不出现是不知道或不是在对话里问文件库 |
+| AI 助手 | http/ai.md、stub.md | `PUT /api/v1/admin/ai/routes/{feature}` 的 `selectable_models` 里和首选相同的原来会去掉，现在照样保存、照样返回；列给用户的不变，仍然只列一次。临时把首选换成用户可选的模型，换回来以后还在 |

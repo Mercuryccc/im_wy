@@ -200,15 +200,12 @@ func newRoute(req protocol.AIRouteUpdateRequest, old route, list []db.AiProvider
 	if len(req.SelectableModels) > selectableMax {
 		bad["selectable_models"] = "too_many"
 	} else {
-		var seen []ref
 		for _, m := range req.SelectableModels {
 			x := model("selectable_models", m)
-			if x != (ref{}) && slices.Contains(seen, x) {
+			if x != (ref{}) && slices.Contains(v.selectable, x) {
 				bad["selectable_models"] = "duplicate"
 			}
-			if seen = append(seen, x); x != v.primary { // 首选总是可选
-				v.selectable = append(v.selectable, x)
-			}
+			v.selectable = append(v.selectable, x) // 和首选相同的也留着：临时换首选，换回来以后还在
 		}
 	}
 	switch v.scope {

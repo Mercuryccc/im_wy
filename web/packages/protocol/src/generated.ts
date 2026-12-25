@@ -2794,7 +2794,7 @@ export interface AIRouteUpdateRequest {
    */
   fallback?: AIModelRef;
   /**
-   * SelectableModels 是用户可选的模型，最多 10 个，不能重复；和首选相同的忽略；不填为空。
+   * SelectableModels 是用户可选的模型，最多 10 个，不能重复；可以和首选相同，照样保存，列给用户时只列一次；不填为空。
    */
   selectable_models?: AIModelRef[];
   /**
