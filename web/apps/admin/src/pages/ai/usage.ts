@@ -1,7 +1,7 @@
 /** 用量页：按月统计的日期范围、月份怎么写、token 怎么写。日期都按北京时间，和接口一样。 */
 import type { AIUsageRow } from '@im/protocol'
 import { onBeforeUnmount, ref, type Ref } from 'vue'
-import type { UsageRange } from '../../api/ai'
+import type { UsageGroup, UsageRange } from '../../api/ai'
 import { num } from '../overview/kpis'
 import { FEATURES } from './providers'
 
@@ -69,3 +69,17 @@ export function featureBars(rows: AIUsageRow[]): BarRow[] {
   }).sort((a, b) => b.n - a.n)
 }
 export const requestsOf = (rows: AIUsageRow[]): number => sum(rows, 'requests')
+
+const COUNTS = ['requests', 'tokens_in', 'tokens_out', 'tokens', 'public_requests', 'users', 'quota_hits'] as const
+/** 用量明细的一行，数都写好了；more 是人员的部门、模型的提供方。 */
+export type DetailRow = Record<(typeof COUNTS)[number] | 'name' | 'more', string> & { id: string; group: UsageGroup }
+export function detailOf(r: AIUsageRow, group: UsageGroup): DetailRow {
+  const { user, dept, model, feature = '' } = r
+  const [id, name, more = ''] = {
+    user: [user?.id, user?.display_name, dept?.name],
+    dept: [dept?.id, dept?.name],
+    feature: [feature, FEATURES[feature] ?? feature],
+    model: [model?.model_id, model?.model, `${model?.provider_name} · ${model?.provider_kind === 'public' ? '公网' : '内网'}`],
+  }[group] as [unknown, string, string?]
+  return { id: `${group}:${id}`, group, name, more, ...(Object.fromEntries(COUNTS.map((k) => [k, num(r[k] ?? 0)])) as Record<(typeof COUNTS)[number], string>) }
+}
