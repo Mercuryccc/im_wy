@@ -1,32 +1,33 @@
 <script setup lang="ts">
 /** 编辑一项能力：用户可选的模型、公网开放范围。首选和备选在表格里换。 */
 import { ApiError } from '@im/core'
-import type { AIRoute } from '@im/protocol'
-import { ref, shallowRef } from 'vue'
+import type { AIProvider, AIRoute } from '@im/protocol'
+import { computed, ref, shallowRef } from 'vue'
 import { listRoutes, putRoute } from '../../api/ai'
 import { fieldErrors, reasonOf } from '../../api/http'
 import { changedByOthers, merge, type Merged } from '../../api/merge'
 import { SegButtons, confirmDanger, failResult, okResult } from '../../components/common'
 import DeptPicker from '../org/DeptPicker.vue'
 import SettingRow from '../org/SettingRow.vue'
-import { useDepts } from '../org/useDepts'
+import type { DeptStore } from '../org/useDepts'
 import { FEATURES } from './providers'
-import { DRAFT_NAMES, bodyOf, draftOf, tidy, type ModelGroup, type Opening, type RouteDraft } from './routes'
+import { DRAFT_NAMES, bodyOf, deptOf, draftOf, groupsOf, modelsOf, tidy, type Opening, type RouteDraft } from './routes'
 
-defineProps<{ groups: ModelGroup[] }>()
+const props = defineProps<{ providers: AIProvider[]; store: DeptStore }>()
 const emit = defineEmits<{ saved: [] }>()
 
 const SELECTABLE_MAX = 10
 /** 模型不存在的，首选、备选和可选的都这样说。 */
 const REASONS = { not_found: '有的模型已经被去掉了，请刷新页面后重新选', 'public_dept_ids.not_found': '有的部门刚被删除，请关上重新打开' }
 const SCOPES = [{ key: 'depts', label: '指定部门' }, { key: 'all', label: '全员' }]
-const store = useDepts()
 const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const base = shallowRef<AIRoute>()
 const draft = ref<RouteDraft>()
 const errors = ref<Record<string, string>>({})
+/** 抽屉里取的比表格新，别人刚加的模型也要写得出名称；从 base 来，去掉的还能选回来。 */
+const groups = computed(() => groupsOf(props.providers, base.value ? modelsOf(base.value) : []))
 
 const latestOf = async (feature: string): Promise<AIRoute> => (await listRoutes()).find((r) => r.feature === feature)!
 function fill(r: AIRoute): void {
@@ -43,10 +44,10 @@ async function show(r: AIRoute): Promise<void> {
   errors.value = {}
   visible.value = loading.value = true
   try {
-    const [latest] = await Promise.all([latestOf(r.feature), store.load()])
+    const [latest] = await Promise.all([latestOf(r.feature), props.store.load()])
     if (seq !== opened) return
     fill(latest)
-    if (store.error.value) failResult('部门列表没有取到，要选部门请关上重新打开')
+    if (props.store.error.value) failResult('部门列表没有取到，要选部门请关上重新打开')
   } catch (e) {
     if (seq !== opened) return
     visible.value = false
@@ -57,23 +58,34 @@ async function show(r: AIRoute): Promise<void> {
 }
 defineExpose({ show })
 
-/** 换成最新的，自己改过的留着。接口整份替换，所以别人改了什么都不能接着提交：说明一下，返回 undefined。 */
+/**
+ * 换成最新的，自己改过的留着。接口整份替换，所以别人改了什么都不能接着提交：说明一下，返回 undefined。
+ * 选着的部门被删除时 updated_at 不变，只是不再列出，所以还要看 clash，不然自己对部门的修改会悄悄丢掉。
+ */
 async function sync(): Promise<Merged<RouteDraft> | undefined> {
   const [old, mine] = [base.value!, draft.value!]
   const latest = await latestOf(old.feature)
   const merged = merge(draftOf(old), tidy(mine, draftOf(old)), draftOf(latest))
   base.value = latest
-  if (latest.updated_at === old.updated_at) return merged
+  if (latest.updated_at === old.updated_at && !merged.clash.length) return merged
   draft.value = merged.next
   failResult(changedByOthers(`“${FEATURES[old.feature]}”`, merged, (k) => DRAFT_NAMES[k]))
 }
 
-/** 确认新开放公网：给谁开放、会发出去什么。 */
+/** 确认新开放公网：给谁开放、会发出去什么。从全员改成指定部门，接口也算增加了部门，其实是收紧，要写清楚只剩下谁。 */
 function confirmOpening(next: RouteDraft, { allow_public, scope_all, added_dept_ids }: Opening): Promise<boolean> {
-  const ids = allow_public ? next.public_dept_ids : added_dept_ids
-  const names = ids.map((id) => store.byId.value.get(id)?.name ?? base.value!.public_depts.find((d) => d.id === id)?.name ?? `部门 ${id}`)
+  const { feature, allow_public: was, public_scope, public_depts } = base.value!
+  const narrower = was && public_scope === 'all' && next.public_scope !== 'all'
+  const names = (allow_public || narrower ? next.public_dept_ids : added_dept_ids).map((id) => deptOf(props.store, public_depts, id))
+  if (narrower) {
+    return confirmDanger(`“${FEATURES[feature]}”只对选中的部门开放公网模型？`, {
+      title: '缩小开放范围',
+      detail: [`只开放给：${names.join('、')}（含下级部门）`, '现在对全员开放，保存后其他人不能再用公网模型。'],
+      confirmText: '保存',
+    })
+  }
   const who = scope_all || next.public_scope === 'all' ? '全员' : names.length ? `${names.join('、')}（含下级部门）` : '还没有选部门，先不对任何人开放'
-  return confirmDanger(`“${FEATURES[base.value!.feature]}”开放使用公网模型？`, {
+  return confirmDanger(`“${FEATURES[feature]}”开放使用公网模型？`, {
     title: '开放公网模型',
     detail: [`${allow_public || scope_all ? '开放给' : '新开放给'}：${who}`, '这些人的问题，和一起带上的消息、文件片段，脱敏后会发往公网模型，发出的内容全文留存；命中敏感词的不发。', '公网大模型没有开启时先不生效，开启后马上生效。'],
     confirmText: '开放',

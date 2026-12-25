@@ -4,7 +4,7 @@ import type { AIProvider, AIRoute, AIRouteUpdateRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ModelsPage from '../ai/ModelsPage.vue'
 import { FOUR, LATER, model, nil, provider, publicModel, publicProvider, route } from './ai-data'
-import { byText, click, fill, menuItem, open, pageText, reset, settle, shows, visible } from './fake'
+import { DEPTS, byText, click, fill, menuItem, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
@@ -38,6 +38,7 @@ beforeEach(() => {
   items = FOUR.map((f) => route(f))
   on('GET /admin/ai/providers', () => ({ items: providers }))
   on(`GET ${ROUTES}`, () => ({ items }))
+  on('GET /admin/depts', () => ({ items: DEPTS }))
   for (const f of FOUR) on(`PUT ${ROUTES}/${f}`, (req: AIRouteUpdateRequest) => put(f, req))
 })
 
@@ -72,7 +73,7 @@ describe('列表', () => {
     expect(document.querySelector('.routes small.warn')).toBeNull()
     select('对话助手 首选模型').click()
     await settle()
-    expect(options()).toEqual(['DeepSeek（第三方公网）', 'deepseek-chat', '其他', 'qwen-32b（和备选对调）'])
+    expect(options()).toEqual(['DeepSeek（第三方公网）', 'deepseek-chat', '单位大模型平台（内网平台）', 'qwen-32b（和备选对调）'])
   })
 
   it('没有对任何部门开放的、现在不可用的也写明；同名的模型看得出是哪个提供方的', async () => {
@@ -88,6 +89,17 @@ describe('列表', () => {
       '会话总结|deepseek-chatDeepSeek · 第三方公网|—|不能选|允许|信息技术部',
     ])
     expect(document.querySelectorAll('.routes small.warn')).toHaveLength(2)
+  })
+
+  it('开放范围写部门的上级；部门没有取到时写名称', async () => {
+    items[0] = route('chat', { allow_public: true, public_depts: [{ id: 32, name: '运维组' }, { id: 77, name: '新部门' }] })
+    await open(ModelsPage)
+    expect(cells()[0]).toContain('|允许|信息技术部 / 运维组、新部门')
+    on('GET /admin/depts', () => {
+      throw new ApiError(500, 'internal', '服务器内部错误')
+    })
+    await open(ModelsPage)
+    expect(cells()[0]).toContain('|允许|运维组、新部门')
   })
 
   it('没有取到时说清楚', async () => {
@@ -170,6 +182,7 @@ describe('换模型', () => {
     await open(ModelsPage)
     await pick('对话助手 首选模型', 'deepseek-chat')
     expect(['对话助手 首选模型', '会话总结 备选模型', '知识库问答 首选模型'].map(off)).toEqual([true, true, true])
+    expect((byText('button', '编辑 会话总结') as HTMLButtonElement).disabled).toBe(true)
     fail(new ApiError(400, 'invalid_request', '参数不对', { fields: { primary: 'not_found' } }))
     await shows('模型已经被去掉了，请刷新页面后重新选')
     expect(cells()[0]).toContain('对话助手|qwen-72b单位大模型平台')
