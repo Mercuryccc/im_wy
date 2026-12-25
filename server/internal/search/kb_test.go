@@ -501,7 +501,7 @@ func TestKBReconcile(t *testing.T) {
 // 真的 Elasticsearch：缺的、多的、状态没跟上的一次对好，再对一次没有差异；换了版本还没有正文的不算多。
 func TestKBReconcileIndex(t *testing.T) {
 	e := newEnv(t)
-	txt, doc, next := e.blob(t, "txt"), e.blob(t, "第一版"), e.blob(t, "第二版")
+	txt, doc, next, dwg := e.blob(t, "txt"), e.blob(t, "docx 一"), e.blob(t, "docx 二"), e.blob(t, "dwg")
 	a, c := e.entry(t, 7, "/", "a.txt", &txt), e.entry(t, 7, "/", "c.docx", &doc)
 	e.setText(t, txt, "每周巡检")
 	e.setText(t, doc, "第一版")
@@ -515,7 +515,7 @@ func TestKBReconcileIndex(t *testing.T) {
 	if err := e.run(t); err != nil || e.job(t, c) != "pending  0" {
 		t.Fatalf("换了版本 = %v，%s", err, e.job(t, c))
 	}
-	b, d := e.entry(t, 7, "/", "b.txt", &txt), e.entry(t, 7, "/", "d.dwg", &doc)
+	b, d := e.entry(t, 7, "/", "b.txt", &txt), e.entry(t, 7, "/", "d.dwg", &dwg)
 	e.entriesChanged(t, b, d)
 	e.tasks(t) // 任务都丢了
 	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ?", noticeT0)
