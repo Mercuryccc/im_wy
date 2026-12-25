@@ -13,8 +13,10 @@ const h = vi.hoisted(() => {
     user: { id: 9 } as object | undefined,
     onStateChange: listen('state'),
     onKicked: listen('kicked'),
+    onSessionExpired: listen('expired'),
     onWiped: listen('wiped'),
     onLogoutPending: listen('pending'),
+    loadSession: async () => undefined,
     rest: { resolveUrl: (p: string) => p, get: async () => ({ package: null }) },
   }
   return { emit, im, start: vi.fn() }
@@ -49,5 +51,36 @@ it('被强制下线：回到登录页，写明原因；重新登录后不再留�
   await flushPromises()
   expect([w.find('#lg-acc').exists(), w.find('[data-test=login-note]').exists()]).toEqual([true, false])
   expect(await kick('')).toBe('你已被下线，请重新登录')
+  w.unmount()
+})
+
+it('登录失效（断线时被下线、别处改了密码）：写明要重新登录；没登录过的、自己退出后的不提示', async () => {
+  const { default: App } = await import('../App.vue')
+  const go = (user?: object) => {
+    Object.assign(h.im, { state: user ? 'online' : 'anonymous', user })
+    h.emit('state', h.im.state)
+  }
+  const note = async () => {
+    await flushPromises()
+    const el = w.find('[data-test=login-note]')
+    return el.exists() ? el.text() : undefined
+  }
+  go()
+  const w = mount(App)
+  h.emit('expired')
+  expect(await note()).toBeUndefined()
+  go({ id: 9 })
+  await flushPromises()
+  /** 连接层先清掉登录态，马上通知失效。 */
+  go()
+  h.emit('expired')
+  expect(await note()).toBe('登录已失效，请重新登录')
+  go({ id: 9 })
+  await flushPromises()
+  expect(w.find('#lg-acc').exists()).toBe(false)
+  go()
+  expect(await note()).toBeUndefined()
+  h.emit('expired')
+  expect(await note()).toBeUndefined()
   w.unmount()
 })
