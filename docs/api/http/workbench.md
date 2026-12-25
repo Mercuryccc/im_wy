@@ -1,6 +1,6 @@
 # 工作台接口（/api/v1/workbench）
 
-**状态**：已实现（`server/internal/workbench`，见「实现说明」），只有 AI 助手一项等 ai 模块；接口桩的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「工作台 · 工作台应用列表与免密打开」，使用方 C 的「工作台 · 工作台页」、B 的「工作台 · 工作台页」；登录码的消费由 A 的「开放平台与统一认证 · OIDC 身份提供」「CAS、单点退出与签名密钥」实现（[../sso.md](../sso.md)）。
+**状态**：已实现（`server/internal/workbench`，见「实现说明」）；接口桩的行为和不模拟的部分见 [stub.md](../stub.md)。提供方 A 的「工作台 · 工作台应用列表与免密打开」，使用方 C 的「工作台 · 工作台页」、B 的「工作台 · 工作台页」；登录码的消费由 A 的「开放平台与统一认证 · OIDC 身份提供」「CAS、单点退出与签名密钥」实现（[../sso.md](../sso.md)）。
 
 - 依据：技术设计「工作台应用入口」「统一认证」「应用与凭证」「数据模型」（apps、sso\_sessions；一次性码存 Redis），需求「开放平台与第三方对接 · 工作台应用」「统一认证」，原型 Workbench、MobileWorkbench、AdminDirSync（“从工作台免密打开”开关）、AdminApps（停用应用后工作台入口隐藏）。
 - 结构定义在 `server/internal/protocol/workbench.go`。
@@ -53,8 +53,8 @@
 | `desc` | string | 一句话说明，如“单位和部门公告”“部门和群的文件空间”；接入系统可缺省 |
 | `icon_url` | string | 只有 `sso` 有：图标地址，本服务器上的路径，不带令牌就能加载（可直接放进 `img`），由 [apps.md](apps.md) 提供，示例里的路径只是示意；缺省时客户端显示名称首字 |
 | `home_url` | string | 只有 `sso` 有：接入系统首页 |
-| `available` | boolean | 当前能否使用；AI 助手在内网模型平台和公网模型都不可用时为 false（由 ai 模块给出，见 [ai.md](ai.md)，本文只透传） |
-| `unavailable_msg` | string | `available` 为 false 时显示的说明，如“AI 助手暂不可用” |
+| `available` | boolean | 当前能否使用；AI 助手和 `GET /api/v1/ai/status` 的 `available` 一样（见 [ai.md](ai.md)）：没有配置模型、没有对本人所在部门开放、模型服务都不可用、本人今天的额度用完时为 false |
+| `unavailable_msg` | string | `available` 为 false 时显示的说明，AI 助手的和 `GET /api/v1/ai/status` 的 `msg` 一样 |
 | `badge` | number | 角标数字，缺省为 0；V1 只有公告有，等于我的未读公告数 |
 
 ```json
@@ -173,7 +173,7 @@
 - `open_url` 的主机名是统一认证的签发方（[../sso.md](../sso.md)），和客户端连服务器用的地址可能不同：单点登录的 Cookie 要落在接入系统跳来的那个主机名下。
 - 换码的响应带 `Cache-Control: no-store`。
 - 系统内置管理员没有部门，只有可登录范围是全部人员的系统才出现在它的工作台上。
-- AI 助手还没有实现，`available` 为 false、`unavailable_msg` 为“AI 助手暂不可用”；做好后由 ai 模块给出。
+- 取不到 AI 助手的状态时，其他功能和接入系统照常返回，AI 助手的 `available` 为 false、`unavailable_msg` 为“AI 助手暂不可用，请稍后再试”，记服务日志。
 - 公告的角标与 `GET /api/v1/notices` 的 `unread_count` 相同。
 
 ## 待确认

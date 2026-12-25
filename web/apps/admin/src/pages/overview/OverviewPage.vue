@@ -1,10 +1,11 @@
 <script setup lang="ts">
-/** 概览与运行监控（原型 AdminOverview；接口 docs/api/http/monitor.md「运行概览」）。只有系统管理员能看；不显示聊天内容。 */
+/** 概览与运行监控（原型 AdminOverview；接口 docs/api/http/monitor.md「运行概览」、ai.md「模型服务指标」）。只有系统管理员能看；不显示聊天内容。 */
 import { computed, ref } from 'vue'
 import { getOverview } from '../../api/monitor'
 import { AdminPage, NoteBar } from '../../components/common'
 import { shortTime } from '../../format'
 import { usePolling } from '../../usePolling'
+import LoadCard from '../ai/LoadCard.vue'
 import AlertCard from './AlertCard.vue'
 import ClusterCard from './ClusterCard.vue'
 import DeadDialog from './DeadDialog.vue'
@@ -74,6 +75,7 @@ const dead = ref(false)
         />
         <ServiceCard :overview="overview" />
       </div>
+      <LoadCard home />
       <DeadDialog
         v-model="dead"
         :labels="labels"

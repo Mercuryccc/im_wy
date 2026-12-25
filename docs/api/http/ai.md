@@ -1071,7 +1071,7 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 
 参数同 `/usage`（不分页），返回 Excel 文件：`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，`Content-Disposition: attachment`，文件名如 `AI用量-按部门-2027-01-01-2027-01-31.xlsx`。写操作日志。
 
-- 只有一张表“AI 用量”，列和 `/usage` 的字段对应；按人时另有工号，按模型时分成提供方、类型（内网、公网）、模型三列。次数和 token 是数字，可以直接求和。
+- 只有一张表“AI 用量”，列和 `/usage` 的字段对应；部门从上级写起，如“信息技术部/运维组”，不含根部门，每行都不含下级部门的用量；按人时另有工号，按模型时分成提供方、类型（内网、公网）、模型三列。次数和 token 是数字，可以直接求和。
 
 用量接口的错误：`invalid_request`（400），`details.fields` 里 `from`、`to` 为 `required`、`invalid`（格式不对）、`before_from`（`to` 早于 `from`）或 `out_of_range`（超过 366 天），`group_by` 为 `invalid`，`cursor`、`limit` 同其他列表。
 
@@ -1083,6 +1083,7 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
+| `available` | boolean | 知识库能不能用；false 表示服务端没有接 Elasticsearch，其他字段是以前留下的，界面只写明不可用 |
 | `done` | number | 已入库的文件数，界面显示“已入库 2,318 个文件” |
 | `pending` | number | 排队和解析中的文件数（积压） |
 | `failed` | number | 失败的文件数 |
@@ -1091,8 +1092,10 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | `oldest_pending_at` | string \| null | 积压里最早一个文件的入队时间 |
 | `rebuilding` | boolean | 是否正在全量重建 |
 | `rebuild_started_at` | string \| null | 正在进行或最近一次全量重建的开始时间，含 `imctl search reindex`；从没重建过为 null |
+| `rebuild_status` | string | 这次重建的状态：`running`、`succeeded`、`partial`（有文件没写进索引，算在 `failed` 里；`imctl search reindex` 也可能是别的索引没写全）、`failed`（没有完成，不会自动再来）；从没重建过时不返回 |
 
 - 回收站里的文件不算在内，列表里也没有。
+- 全是 0、列表为空只说明还没有文件进入索引，不说明文件库是空的：已有文件的环境更新到有知识库的版本，要重建一次，或者等每天的对账补上。
 
 #### GET /api/v1/admin/ai/kb/jobs
 
@@ -1121,7 +1124,7 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 
 #### POST /api/v1/admin/ai/kb/rebuild
 
-全量重建知识库索引：建新索引、重新写入全部文件，完成后切换，期间旧索引照常提供检索（与 `imctl search reindex` 同一流程，只是不动别的索引）。无请求体。由 im-worker 作为定时任务 `ai_kb_rebuild` 执行，进度（按文件数算）和结果在后台的任务运行记录里。
+全量重建知识库索引：建新索引、重新写入全部文件，完成后切换，期间旧索引照常提供检索（与 `imctl search reindex` 同一流程，只是不动别的索引）。无请求体。由 im-worker 作为定时任务 `ai_kb_rebuild` 执行，进度（按文件数算）和结果在后台的任务运行记录里；管理后台没有这个页面，失败时概览页的“最近事件”里有一条，带原因，`/stats` 的 `rebuild_status` 为 `failed`。
 
 响应 200：`{"queued": 2531}`，要处理的文件数。正在重建时（含正在执行或等着执行的 `imctl search reindex`）返回 409 `conflict`。
 
@@ -1146,7 +1149,7 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | `kb_backlog` | number | 知识库索引积压的文件数 |
 | `public_enabled` | boolean | 公网总开关是否开启 |
 | `public_requests_today` | number | 今天发往公网的请求次数（技术设计：第三方公网模型的调用量单独统计，在后台首页显示） |
-| `providers[]` | object[] | 各提供方：`id`、`name`、`kind`、`status`、`in_flight`、`max_concurrency`、`queue_len`、`ttft_p95_ms`、`fail_rate`、`requests`（窗口内） |
+| `providers[]` | object[] | 各提供方：`id`、`name`、`kind`、`status`、`failing`（连续失败以后还没有成功过）、`in_flight`、`max_concurrency`、`queue_len`、`ttft_p95_ms`、`fail_rate`、`requests`（窗口内） |
 
 - 首字延迟和失败率按 15 分钟里已经结束的调用算，进行中的不算；首字延迟只看收到了片段的，P95 取从小到大排在 95% 的那一次。失败率是出错的次数除以全部次数，用户停止的不算出错。连接当场被拒的也算一次出错，耗时至少记 1 毫秒。后台的测试连接、公网提供方密钥解不开的不算（后者看 `status`：连续 3 次后为 `down`）。
 - 合计里含刚删掉的提供方最近的调用，`providers[]` 只列现有的。

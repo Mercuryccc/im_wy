@@ -24,6 +24,7 @@ type Config struct {
 	Systems  Systems
 	Settings Settings
 	Codes    Codes
+	AI       AI
 	Auditor  auth.Auditor
 	Login    gin.HandlerFunc                   // 登录校验
 	User     func(*gin.Context) auth.Principal // 从请求上下文取当前用户和终端
@@ -48,6 +49,11 @@ type Settings interface {
 // Codes 签发一次性登录码，由 sso.Service 实现。
 type Codes interface {
 	IssueWorkbenchCode(r *http.Request, v sso.WorkbenchCode) (code, openURL string, err error)
+}
+
+// AI 给出 AI 助手对这个人能不能用，由 ai.Service 实现。
+type AI interface {
+	Status(ctx context.Context, userID int64) (*protocol.AIStatusResponse, error)
 }
 
 // limitCode 是每人每分钟最多换 10 次登录码。
@@ -94,7 +100,12 @@ func (h *Handler) apps(c *gin.Context) {
 	notices := builtin(protocol.WorkbenchBuiltinNotices, "公告", "单位和部门公告")
 	notices.Badge = unread
 	ai := builtin(protocol.WorkbenchBuiltinAI, "AI 助手", "问答、写作和文件库问答")
-	ai.Available, ai.UnavailableMsg = false, "AI 助手暂不可用" // ai 模块还没有实现
+	if st, err := h.AI.Status(ctx, user); err != nil { // AI 出错不影响别的功能
+		slog.ErrorContext(ctx, "取 AI 助手的状态失败", "err", err)
+		ai.Available, ai.UnavailableMsg = false, "AI 助手暂不可用，请稍后再试"
+	} else {
+		ai.Available, ai.UnavailableMsg = st.Available, st.Msg
+	}
 	items := []protocol.WorkbenchApp{notices, builtin(protocol.WorkbenchBuiltinSpaces, "文件库", "部门和群的文件空间"), ai}
 	for _, a := range systems {
 		items = append(items, protocol.WorkbenchApp{Kind: protocol.WorkbenchKindSSO, AppID: a.ID, Name: a.Name, Desc: a.Desc, IconURL: a.IconURL, HomeURL: a.HomeURL, Available: true})
