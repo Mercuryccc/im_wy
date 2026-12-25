@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 模型服务（原型 AdminAIUsage 的“AI 服务器”，改成各提供方的指标）：现在用了几个并发、排队多少，最近 15 分钟快不快、失败多不多。 */
+/** 模型服务（原型 AdminAIUsage 的“AI 服务器”，改成各提供方的指标）：现在用了几个并发、排队多少，最近 15 分钟快不快、失败多不多。用量页和概览页共用。 */
 import { getMetrics } from '../../api/ai'
 import WaitNote from '../../components/WaitNote.vue'
 import { AdminCard, StatusTag } from '../../components/common'
@@ -7,8 +7,11 @@ import { usePolling } from '../../usePolling'
 import FootNote from '../open/FootNote.vue'
 import MoreLink from '../open/MoreLink.vue'
 import { num } from '../overview/kpis'
-import { failRate, noteOf, overall, seconds, stateOf, usable } from './metrics'
+import { noteOf, overall, stateOf, totals, usable } from './metrics'
 import { KINDS } from './providers'
+
+/** 概览页上占一整行，提供方横着排，合计多两项。 */
+defineProps<{ home?: boolean }>()
 
 const { data, failed, load } = usePolling(getMetrics, 30_000)
 </script>
@@ -23,7 +26,12 @@ const { data, failed, load } = usePolling(getMetrics, 30_000)
       v-if="data"
       #head
     >
-      <StatusTag v-bind="overall(data)" />
+      <StatusTag v-bind="overall(data)" /><MoreLink
+        v-if="home"
+        to="/ai/usage"
+      >
+        用量与知识库
+      </MoreLink>
     </template>
     <WaitNote
       v-if="!data"
@@ -34,6 +42,7 @@ const { data, failed, load } = usePolling(getMetrics, 30_000)
     <div
       v-else
       class="body"
+      :class="{ home }"
     >
       <p
         v-if="!data.providers.length"
@@ -63,14 +72,11 @@ const { data, failed, load } = usePolling(getMetrics, 30_000)
         </li>
       </ul>
       <dl>
-        <div>
-          <dt>排队请求</dt><dd>{{ num(data.queue_len) }}</dd>
-        </div>
-        <div>
-          <dt>首字延迟 P95</dt><dd>{{ seconds(data.ttft_p95_ms) }}<small v-if="data.ttft_p95_ms">秒</small></dd>
-        </div>
-        <div>
-          <dt>失败率</dt><dd>{{ data.providers.some((p) => p.requests) ? failRate(data.fail_rate) : '—' }}</dd>
+        <div
+          v-for="t in totals(data, home)"
+          :key="t.label"
+        >
+          <dt>{{ t.label }}</dt><dd>{{ t.value }}<small v-if="t.unit">{{ t.unit }}</small></dd>
         </div>
       </dl>
     </div>
@@ -92,10 +98,12 @@ li { display: flex; flex-direction: column; gap: 6px; }
 .meter { height: 6px; border-radius: 3px; background: var(--gs); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--bl); }
 small { font-size: 12px; line-height: 18px; color: var(--ink3); }
-dl { flex: none; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--hl); border-radius: var(--r-ctl); background: var(--th); }
+dl { flex: none; margin: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border: 1px solid var(--hl); border-radius: var(--r-ctl); background: var(--th); }
 dl > div { min-width: 0; padding: 10px 14px; border-left: 1px solid var(--hl); }
 dl > div:first-child { border-left: 0; }
 dt { font-size: 12px; line-height: 18px; color: var(--ink2); white-space: nowrap; }
 dd { margin: 2px 0 0; font-size: 18px; line-height: 26px; font-weight: 700; }
 dd small { margin-left: 4px; font-weight: 400; }
+.home { min-height: 0; }
+.home ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px 32px; }
 </style>

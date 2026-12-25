@@ -22,5 +22,15 @@ export function noteOf(p: AIProviderMetrics): string {
   const recent = p.requests ? `最近 15 分钟 ${num(p.requests)} 次 · 失败 ${failRate(p.fail_rate)}${p.ttft_p95_ms ? ` · 首字 ${seconds(p.ttft_p95_ms)} 秒` : ''}` : '最近 15 分钟没有请求'
   return `${p.queue_len ? `排队 ${num(p.queue_len)} 个 · ` : ''}${recent}`
 }
+/** 卡片下面的合计；概览页多两项：索引积压、今天发往公网几次。 */
+export function totals(m: AIMetrics, home?: boolean): { label: string; value: string; unit?: string }[] {
+  const off = !m.public_enabled && !m.public_requests_today
+  return [
+    { label: '排队请求', value: num(m.queue_len) },
+    { label: '首字延迟 P95', value: seconds(m.ttft_p95_ms), unit: m.ttft_p95_ms ? '秒' : '' },
+    { label: '失败率', value: m.providers.some((p) => p.requests) ? failRate(m.fail_rate) : '—' },
+    ...(home ? [{ label: '知识库索引积压', value: num(m.kb_backlog), unit: '个文件' }, { label: '今天发往公网', value: off ? '已关闭' : num(m.public_requests_today), unit: off ? '' : '次' }] : []),
+  ]
+}
 export const usable = (p: AIProviderMetrics): boolean => p.status === 'ok' || p.status === 'down'
 export { stateOf }

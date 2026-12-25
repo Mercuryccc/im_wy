@@ -2,6 +2,7 @@
 import { ApiError } from '@im/core'
 import type { AIKBJob, AIKBJobQuery, AIKBStats, AIMetrics, AIProviderMetrics } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import { shortTime } from '../../format'
 import KnowledgeCard from '../ai/KnowledgeCard.vue'
 import LoadCard from '../ai/LoadCard.vue'
@@ -49,6 +50,19 @@ describe('模型服务', () => {
     on('GET /admin/ai/metrics', () => metrics([], idle))
     await again()
     expect([text('.card-head .status-tag'), document.querySelector('.none a')!.getAttribute('href')]).toEqual([['没有配置'], '/ai/models'])
+  })
+
+  it('概览页上多两项：索引积压、今天发往公网几次；公网关着时写明，关以前发过的照写', async () => {
+    const home = defineComponent(() => () => h(LoadCard, { home: true }))
+    on('GET /admin/ai/metrics', () => metrics([one()], { kb_backlog: 1204 }))
+    await open(home)
+    expect([text('dl > div').slice(3), document.querySelector('.card-head a')!.getAttribute('href')]).toEqual([['知识库索引积压1,204个文件', '今天发往公网已关闭'], '/ai/usage'])
+    on('GET /admin/ai/metrics', () => metrics([one()], { public_requests_today: 6 }))
+    await again()
+    expect(text('dl > div').at(-1)).toBe('今天发往公网6次')
+    on('GET /admin/ai/metrics', () => metrics([one()], { public_enabled: true }))
+    await again()
+    expect(text('dl > div').at(-1)).toBe('今天发往公网0次')
   })
 
   it('没有取到时可以重试；后来没有取到的写明，留着原来的', async () => {
