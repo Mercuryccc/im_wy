@@ -1,6 +1,6 @@
 /** AI 后台的接口（docs/api/http/ai.md「后台」），只有系统管理员能调。 */
-import type { AIPublicEnableRequest, AIPublicSwitch, AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest } from '@im/protocol'
-import { rest } from './http'
+import type { AIPublicEnableRequest, AIPublicSwitch, AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest, AISensitiveWords, AISettings, AISettingsUpdateRequest, AIUsageDailyResponse, AIUsageDay, AIUsageListResponse, AIUsageOverview, AIUsageRow } from '@im/protocol'
+import { download, rest } from './http'
 
 export const listProviders = async (): Promise<AIProvider[]> => (await rest.get<AIProviderListResponse>('/admin/ai/providers')).items
 export const createProvider = (req: AIProviderCreateRequest): Promise<AIProvider> => rest.post('/admin/ai/providers', req)
@@ -24,3 +24,23 @@ export const disablePublic = (): Promise<AIPublicSwitch> => rest.post('/admin/ai
 /** 命中就不发往公网的词；补充的整份替换。 */
 export const getWords = (): Promise<AISensitiveWords> => rest.get('/admin/ai/sensitive-words')
 export const putWords = (custom: string[]): Promise<AISensitiveWords> => rest.put('/admin/ai/sensitive-words', { custom })
+
+/** 统计的日期，含头含尾，北京时间，如 2027-01-01。 */
+export interface UsageRange { from: string; to: string }
+export type UsageGroup = 'user' | 'dept' | 'feature' | 'model'
+export const getUsage = (range: UsageRange, signal?: AbortSignal): Promise<AIUsageOverview> => rest.get('/admin/ai/usage/overview', { ...range }, signal)
+/** 每一组一行，token 多的在前；一页放不下的接着取，全部取回来。 */
+export async function listUsage(range: UsageRange, group_by: UsageGroup, signal?: AbortSignal): Promise<AIUsageRow[]> {
+  const rows: AIUsageRow[] = []
+  let cursor: string | undefined
+  do {
+    const page: AIUsageListResponse = await rest.get('/admin/ai/usage', { ...range, group_by, limit: 200, cursor }, signal)
+    rows.push(...page.items)
+    cursor = page.next_cursor
+  } while (cursor)
+  return rows
+}
+/** 每天一项，从早到晚，没有请求的也有。 */
+export const listUsageDays = async (range: UsageRange, signal?: AbortSignal): Promise<AIUsageDay[]> => (await rest.get<AIUsageDailyResponse>('/admin/ai/usage/daily', { ...range }, signal)).items
+/** 存成 Excel，返回文件名；写操作日志。 */
+export const exportUsage = (range: UsageRange, group: UsageGroup): Promise<string> => download('GET', `/admin/ai/usage/export?${new URLSearchParams({ ...range, group_by: group })}`)
