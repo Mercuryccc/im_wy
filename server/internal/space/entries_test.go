@@ -56,9 +56,17 @@ func TestEntries(t *testing.T) {
 		}
 	}
 
+	// b.docx 当前版本已入库；a.txt 的状态是换版本以前的；C.txt 还没排进队列
+	e.exec(t, `INSERT INTO ai_index_jobs (entry_id, space_id, file_id, version, status, queued_at, updated_at)
+		SELECT id, space_id, IF(id = ?, file_id, 1), 1, 'done', ?, ? FROM space_entries WHERE id = ? OR name = 'a.txt'`, big, t0, t0, big)
 	var resp protocol.SpaceEntriesResponse
 	e.call(t, wang, "GET", fmt.Sprintf("/%d/entries?sort=name", sp), "", 200, &resp)
 	d, f := resp.Items[1], resp.Items[3]
+	for i, want := range []string{"", "", "", protocol.SpaceKBDone, ""} {
+		if resp.Items[i].KBStatus != want {
+			t.Errorf("%s 的知识库状态 = %q", resp.Items[i].Name, resp.Items[i].KBStatus)
+		}
+	}
 	if resp.DirCount != 2 || resp.FileCount != 3 || resp.MyPerm != "readwrite" || len(resp.Path) != 0 ||
 		d.DirCount != 1 || d.FileCount != 1 || d.File != nil || d.UpdatedBy.DisplayName != "李娜" ||
 		f.File == nil || f.File.ID != 7500 || f.File.Size != 500 || f.File.Name != "b.docx" || !strings.Contains(f.File.Mime, "wordprocessingml") || f.Version != 1 {
@@ -75,7 +83,7 @@ func TestEntries(t *testing.T) {
 		t.Errorf("详情 = %+v", one)
 	}
 	e.call(t, wang, "GET", fmt.Sprintf("/%d/entries/%d", sp, big), "", 200, &one)
-	if one.Path == nil || len(*one.Path) != 0 {
+	if one.Path == nil || len(*one.Path) != 0 || one.KBStatus != protocol.SpaceKBDone {
 		t.Errorf("根目录下的 path 应为空数组：%+v", one.Path)
 	}
 

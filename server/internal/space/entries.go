@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,7 +23,7 @@ const (
 // views 是目录项对象（不带 path、my_perm、link）。
 func views(ctx context.Context, q *db.Queries, snap *org.Snapshot, sp *space, userID int64, rows []db.SpaceEntry) ([]protocol.SpaceEntry, error) {
 	out := make([]protocol.SpaceEntry, len(rows))
-	dirs := map[int64]*protocol.SpaceEntry{}
+	dirs, files := map[int64]*protocol.SpaceEntry{}, map[int64]*protocol.SpaceEntry{}
 	var ids []int64
 	for i, r := range rows {
 		out[i] = protocol.SpaceEntry{ID: r.ID, SpaceID: r.SpaceID, ParentID: r.ParentID, Kind: protocol.SpaceEntryDir, Name: r.Name,
@@ -34,6 +35,16 @@ func views(ctx context.Context, q *db.Queries, snap *org.Snapshot, sp *space, us
 		}
 		out[i].Kind, out[i].Version = protocol.SpaceEntryFile, int(r.Version)
 		out[i].File = &protocol.FileRef{ID: r.FileID.Int64, Name: r.Name, Size: r.Size, Mime: file.MimeOf(r.Name)}
+		files[r.ID] = &out[i]
+	}
+	if len(files) > 0 {
+		states, err := q.IndexStates(ctx, slices.Collect(maps.Keys(files)))
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range states {
+			files[j.EntryID].KBStatus = j.Status
+		}
 	}
 	if len(ids) == 0 {
 		return out, nil

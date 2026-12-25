@@ -9,10 +9,13 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/es"
 	"im/server/internal/file"
 	"im/server/internal/mysql/mysqltest"
+	"im/server/internal/task"
 )
 
 func TestSplit(t *testing.T) {
@@ -219,5 +222,158 @@ func TestKBSkips(t *testing.T) {
 	e.take(t, QueueIndex)
 	if err := TextReady(context.Background(), db.New(e.conn), blob, false); err != nil || len(e.take(t, QueueIndex)) != 0 || len(e.take(t, QueueKB)) != 1 {
 		t.Errorf("没有文字时应只更新知识库：%v", err)
+	}
+}
+
+func TestKBFailures(t *testing.T) {
+	ctx := context.Background()
+	e := newKBEnv(t)
+	good, bad := e.blob(t, "好的"), e.blob(t, "坏的")
+	a, b := e.entry(t, 7, "/", "好的.txt", &good), e.entry(t, 7, "/", "坏的.txt", &bad)
+	e.entriesChanged(t, a, b)
+	e.setText(t, good, "照常")
+	e.setText(t, bad, "写不进去")
+	e.es.down = true
+	tasks := e.take(t, QueueKB)
+	if _, err := e.in.handleKB(ctx, tasks); !errors.Is(err, es.ErrUnavailable) || e.job(t, a) != "pending  0" {
+		t.Errorf("Elasticsearch 停着时 = %v，%s", err, e.job(t, a))
+	}
+	e.es.down, e.es.reject = false, "写不进去"
+	errs, err := e.in.handleKB(ctx, tasks)
+	if err != nil || errs[0] == nil || errs[1] != nil || errs[2] == nil {
+		t.Errorf("结果 = %v，%v；只有带坏文件的两个任务失败", errs, err)
+	}
+	if e.job(t, a) != "done  1" || e.job(t, b) != "failed  0 写入索引时出错，原因见 im-worker 的日志" {
+		t.Errorf("状态 = %q、%q", e.job(t, a), e.job(t, b))
+	}
+
+	// 晚到的旧状态不会盖掉新的；同一状态再写一次，时间不变
+	q := db.New(e.conn)
+	at := func() (queued, updated time.Time) {
+		if err := e.conn.QueryRow("SELECT queued_at, updated_at FROM ai_index_jobs WHERE entry_id = ?", a).Scan(&queued, &updated); err != nil {
+			t.Fatal(err)
+		}
+		return queued, updated
+	}
+	queued, updated := at()
+	row := db.SaveIndexJobParams{EntryID: a, SpaceID: 7, FileID: e.fileOf(t, a), Version: 1, Status: "pending", QueuedAt: t0, UpdatedAt: t0}
+	if err := q.SaveIndexJob(ctx, row); err != nil || e.job(t, a) != "done  1" {
+		t.Errorf("旧状态盖掉了新的：%s，%v", e.job(t, a), err)
+	}
+	row.Version, row.Status, row.Chunks = 2, "done", 3
+	if err := q.SaveIndexJob(ctx, row); err != nil || e.job(t, a) != "done  3" {
+		t.Errorf("再写一次 = %s，%v", e.job(t, a), err)
+	}
+	if q2, u2 := at(); !q2.Equal(queued) || !u2.Equal(updated) {
+		t.Errorf("时间变了：%v %v → %v %v", queued, updated, q2, u2)
+	}
+	row.Status = "pending"
+	if err := q.SaveIndexJob(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if q2, u2 := at(); !q2.Equal(t0) || !u2.Equal(t0) {
+		t.Errorf("重新排队的时间 = %v %v", q2, u2)
+	}
+
+	for _, payload := range []string{`{}`, `{"blob":"xyz"}`, `{"blob":"0a"}`} {
+		errs, err := e.in.handleKB(ctx, []*task.Task{{Kind: KindKB.Name, Payload: json.RawMessage(payload)}})
+		if err != nil || errs[0] == nil {
+			t.Errorf("%s = %v，%v；应记为失败", payload, errs, err)
+		}
+	}
+	for payload, want := range map[string]string{`{"blob":"0a"}`: "blob 0a", `{"entries":[5]}`: "目录项 5", `{"entries":[5,6]}`: "2 个目录项"} {
+		if got := KindKB.Summary([]byte(payload)); got != want {
+			t.Errorf("任务说明 %s = %q", payload, got)
+		}
+	}
+}
+
+// 重建：片段和状态都补齐，新索引换上去；没有正文的也记下状态。
+func TestKBReindex(t *testing.T) {
+	e := newKBEnv(t)
+	txt, none := e.blob(t, "txt"), e.blob(t, "dwg")
+	a, b := e.entry(t, 7, "/", "a.txt", &txt), e.entry(t, 7, "/", "b.dwg", &none)
+	bad := e.blob(t, "坏的")
+	var last int64
+	for range 120 { // 失败的不到 1% 才切换
+		last = e.entry(t, 7, "/", "c.txt", &txt)
+	}
+	c := e.entry(t, 7, "/", "坏的.txt", &bad)
+	e.setText(t, txt, "巡检安排")
+	e.setText(t, bad, "写不进去")
+	e.es.reject = "写不进去"
+	gone := e.entry(t, 7, "/", "删了.txt", &txt)
+	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", gone)
+	e.tasks(t) // 任务都丢了
+	if res, err := e.runReindex(t); err != nil || !res.Partial {
+		t.Fatalf("重建 = %+v，%v", res, err)
+	}
+	doc := fmt.Sprint(e.fileOf(t, last), " [{0 巡检安排}]")
+	if got := e.indexed(t, last); got != doc || e.job(t, last) != "done  1" || e.job(t, a) != "done  1" {
+		t.Errorf("重建后 = %q，%q", got, e.job(t, last))
+	}
+	if e.job(t, b) != "skipped unsupported 0" || e.job(t, c) != "failed  0 重建时没写进索引，原因见 im-worker 的日志" || e.job(t, gone) != "" || e.indexed(t, gone) != "" {
+		t.Errorf("其余 = %q，%q，%q", e.job(t, b), e.job(t, c), e.job(t, gone))
+	}
+	if l := e.layout(t, kb); l.live[allPeriod] != "im-kb-all-r1" || len(l.building) != 0 {
+		t.Errorf("重建后的索引 = %+v", l)
+	}
+}
+
+// 对账：应有的只有不在回收站、有正文的；缺的按目录项补，多的删掉。
+func TestKBReconcile(t *testing.T) {
+	ctx := context.Background()
+	e := newKBEnv(t)
+	dir, a, b, c := e.tree(t)
+	e.tasks(t)
+	e.exec(t, "UPDATE space_entries SET trash_id = id, rev = 3 WHERE id = ?", c)
+	days, err := e.in.wantDays(ctx, kb, time.Time{}, noticeT0)
+	if err != nil || !reflect.DeepEqual(days, map[string]tally{"2026-01-10": {total: 1}}) {
+		t.Errorf("每天应有 %v，%v", days, err)
+	}
+	states, err := e.in.wantStates(ctx, kb, time.Time{}, noticeT0)
+	if err != nil || len(states) != 1 || states[entryKey(a)].version != 2 {
+		t.Errorf("应有的版本 %v，%v", states, err)
+	}
+	fixed := &batch{errs: make([]error, 1)}
+	keys := [][]byte{[]byte(entryKey(a)), []byte(entryKey(b)), []byte(entryKey(c)), []byte(entryKey(dir + 1000))}
+	if err := e.in.loadBroken(ctx, kb, fixed, map[string][]int{}, keys); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, d := range fixed.docs {
+		got[d.id] = d.body != nil
+	}
+	if want := map[string]bool{entryKey(a): true, entryKey(c): false, entryKey(dir + 1000): false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("补写 = %v，应为 %v", got, want)
+	}
+}
+
+// 真的 Elasticsearch：映射和分词能用，内容按文件一份。
+func TestKBElasticsearch(t *testing.T) {
+	e := newEnv(t)
+	pdf := e.blob(t, "pdf")
+	a := e.entry(t, 7, "/", "锅炉房巡检.pdf", &pdf)
+	e.setText(t, pdf, "每周巡检一次。\f第二页\f")
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	e.x.refresh(t, kb)
+	d := e.source(t, kb, entryKey(a))
+	if d == nil || d["file_id"] != float64(e.fileOf(t, a)) || len(d["chunks"].([]any)) != 2 {
+		t.Errorf("文档 = %v", d)
+	}
+	var res struct {
+		Tokens []struct{ Token string }
+	}
+	if err := e.x.es.Do(context.Background(), "POST", "/"+e.x.indexName(kb, allPeriod, 0)+"/_analyze", obj{"analyzer": "kb", "text": "锅炉房是怎么巡检的"}, &res); err != nil {
+		t.Fatal(err)
+	}
+	var words []string
+	for _, w := range res.Tokens {
+		words = append(words, w.Token)
+	}
+	if s := strings.Join(words, " "); !strings.Contains(s, "锅炉") || !strings.Contains(s, "巡检") || strings.Contains(" "+s+" ", " 怎么 ") || strings.Contains(" "+s+" ", " 的 ") {
+		t.Errorf("分词 = %s", s)
 	}
 }

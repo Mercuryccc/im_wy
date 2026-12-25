@@ -30,3 +30,26 @@ DELETE FROM ai_index_jobs WHERE entry_id = ?;
 -- name: BlobInSpaces :one
 -- 这个 blob 是不是文件库里的文件（聊天文件不进知识库）。
 SELECT EXISTS (SELECT 1 FROM files WHERE files.blob_id = ? AND files.purpose = 'space') AS found;
+
+-- name: KBDays :many
+-- 对账：每天（UTC，按最后修改时间）应当进知识库的文件数，不含回收站里的。
+SELECT DATE(e.updated_at) AS day, COUNT(*) AS total
+FROM space_entries e
+JOIN files f ON f.id = e.file_id
+JOIN blobs b ON b.id = f.blob_id
+WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND b.text_blob_id IS NOT NULL AND e.updated_at < sqlc.arg(to_time)
+GROUP BY day;
+
+-- name: KBStates :many
+SELECT e.id, e.updated_at, e.rev
+FROM space_entries e
+JOIN files f ON f.id = e.file_id
+JOIN blobs b ON b.id = f.blob_id
+WHERE e.is_dir = FALSE AND e.trash_id IS NULL AND b.text_blob_id IS NOT NULL
+  AND e.updated_at >= sqlc.arg(from_time) AND e.updated_at < sqlc.arg(to_time);
+
+-- name: IndexStates :many
+-- 这些文件当前版本的状态。
+SELECT j.entry_id, j.status FROM ai_index_jobs j
+JOIN space_entries e ON e.id = j.entry_id AND e.file_id = j.file_id
+WHERE j.entry_id IN (sqlc.slice(ids));

@@ -266,6 +266,8 @@ type Querier interface {
 	GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]GroupOptionsRow, error)
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
+	// 这些文件当前版本的状态。
+	IndexStates(ctx context.Context, ids []int64) ([]IndexStatesRow, error)
 	InsertAIProvider(ctx context.Context, arg InsertAIProviderParams) (int64, error)
 	InsertAIUsage(ctx context.Context, arg InsertAIUsageParams) error
 	InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) (int64, error)
@@ -314,6 +316,9 @@ type Querier interface {
 	// 加入群：新成员插入；以前退出或被移出的按新成员处理，角色回到普通成员，可见范围从这次加入算起。
 	// read_seq 至少记到 joined_seq：加入前的消息本来就看不到，也清掉上一段成员期间留下的 @ 提醒。
 	JoinMember(ctx context.Context, arg JoinMemberParams) error
+	// 对账：每天（UTC，按最后修改时间）应当进知识库的文件数，不含回收站里的。
+	KBDays(ctx context.Context, toTime time.Time) ([]KBDaysRow, error)
+	KBStates(ctx context.Context, arg KBStatesParams) ([]KBStatesRow, error)
 	// 又要引用这份内容：等着回收的不再等，以后没有人引用时重新算满 24 小时。
 	KeepBlob(ctx context.Context, sha256 sql.NullString) error
 	// 所在消息还在的，留下编号：再打开时才能回“已过保留期”。
