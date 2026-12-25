@@ -1,0 +1,139 @@
+package ai
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"im/server/internal/protocol"
+)
+
+// indexing 放进 n 个还没进知识库的文件，第 i 个等了 i 分钟；另有一个已经进去的和一个在回收站里的，等得更久。
+func (e *env) indexing(t *testing.T, n int) {
+	t.Helper()
+	for i := 1; i <= n+2; i++ {
+		status, trash, wait := "pending", any(nil), i
+		switch i {
+		case n + 1:
+			status, wait = "done", 1000
+		case n + 2:
+			trash, wait = 5, 1000
+		}
+		e.exec(t, "INSERT INTO space_entries (id, space_id, parent_id, path, is_dir, name, file_id, updated_by, updated_at, trash_id) VALUES (?, 1, 0, '/', FALSE, 'a', ?, 9, ?, ?)", i, i, t0, trash)
+		e.exec(t, "INSERT INTO ai_index_jobs (entry_id, space_id, file_id, version, status, queued_at, updated_at) VALUES (?, 1, ?, 1, ?, ?, ?)", i, i, status, t0.Add(-time.Duration(wait)*time.Minute), t0)
+	}
+}
+
+// busy 占满提供方 id 的位置，再让 n 个人排队，测试结束时都不等了。
+func (e *env) busy(t *testing.T, id int64, limit, n int) {
+	t.Helper()
+	for range limit {
+		if !e.svc.pool.take(id, limit) {
+			t.Fatal("没有占到位置")
+		}
+	}
+	queued := make(chan bool)
+	for range n {
+		go func() { _ = e.svc.pool.wait(t.Context(), id, limit, func(int) { queued <- true }) }()
+		<-queued
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	e := newEnv(t)
+	var v protocol.AIMetrics
+	if e.api(t, "GET", "/metrics", "", 200, &v); v.Providers == nil || v.WindowS != 900 || !v.At.Equal(t0) || v.TTFTP95MS != 0 || v.FailRate != 0 {
+		t.Errorf("什么都没有 = %+v", v)
+	}
+	in, pub := e.provider(t, "Platform", "intranet", "big"), e.provider(t, "Vendor", "public", "chat")
+	call := func(before time.Duration, provider int64, feature, status string, ttft, latency int) {
+		e.exec(t, "INSERT INTO ai_usage (user_id, feature, provider_id, model, tokens_in, tokens_out, is_public, status, ttft_ms, latency_ms, created_at) VALUES (21, ?, ?, 'm', 1, 1, ?, ?, ?, ?, ?)",
+			feature, provider, provider == pub, status, ttft, latency, t0.Add(-before))
+	}
+	for i := range 20 {
+		call(time.Minute, in, "chat", "ok", 2000-100*i, 5000)
+	}
+	call(15*time.Minute, in, "chat", "stopped", 0, 10)
+	for range 4 {
+		call(time.Second, in, "kb", "error", 0, 10)
+	}
+	call(time.Second, pub, "chat", "error", 9000, 9000)
+	call(time.Second, pub, "chat", "error", 0, 0)                              // 还没有结束
+	call(time.Second, pub, "test", "error", 0, 10)                             // 测试连接
+	call(time.Second, 0, "chat", "blocked", 0, 0)                              // 没有发出去
+	call(15*time.Minute+time.Millisecond, pub, "chat", "error", 8000, 10)      // 太早了
+	call(9*time.Hour+20*time.Minute+time.Millisecond, pub, "chat", "ok", 1, 1) // 昨天的
+	call(time.Second, 99, "chat", "ok", 10, 10)                                // 提供方刚删掉
+	e.indexing(t, 3)
+	e.busy(t, in, 2, 3)
+
+	e.api(t, "GET", "/metrics", "", 200, &v)
+	if got, want := fmt.Sprintf("%d %d %d %.4f %d %t %d", v.QueueLen, v.InFlight, v.TTFTP95MS, v.FailRate, v.KBBacklog, v.PublicEnabled, v.PublicRequestsToday), "3 2 2000 0.1852 3 false 3"; got != want {
+		t.Errorf("合计 = %s，应为 %s", got, want)
+	}
+	if got, want := fmt.Sprintf("%+v", v.Providers), fmt.Sprintf("[{ID:%d Name:Platform Kind:intranet Status:ok InFlight:2 MaxConcurrency:2 QueueLen:3 TTFTP95MS:1900 FailRate:0.16 Requests:25} "+
+		"{ID:%d Name:Vendor Kind:public Status:public_off InFlight:0 MaxConcurrency:2 QueueLen:0 TTFTP95MS:9000 FailRate:1 Requests:1}]", in, pub); got != want {
+		t.Errorf("各提供方 = %s\n应为 %s", got, want)
+	}
+	e.call(t, li, "GET", "/api/v1/admin/ai/metrics", "", 403, nil)
+}
+
+func TestWatch(t *testing.T) {
+	e := newEnv(t)
+	watch := func() string {
+		t.Helper()
+		w, err := e.svc.Watch(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := fmt.Sprintf("排%d", w.QueueLen)
+		for _, f := range w.Features {
+			s += " " + f.Label + map[bool]string{true: "停", false: "好"}[f.Down]
+		}
+		if !w.Oldest.IsZero() {
+			s += fmt.Sprintf(" 积压%s", t0.Sub(w.Oldest))
+		}
+		return s
+	}
+	want := func(what, want string) {
+		t.Helper()
+		if got := watch(); got != want {
+			t.Errorf("%s = %q，应为 %q", what, got, want)
+		}
+	}
+	in, pub := e.provider(t, "Platform", "intranet", "big"), e.provider(t, "Vendor", "public", "chat")
+	want("还没有配置路由", "排0")
+	e.setRoute(t, "chat", ref{in, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":"all"`)
+	e.setRoute(t, "kb", ref{pub, "chat"}.id(), "", `,"public_scope":"all"`)
+	e.indexing(t, 2)
+	want("公网关着", "排0 对话助手好 知识库问答好 积压2m0s") // 知识库是没有开放，不是坏了
+	breaks := func(id int64) {
+		for range downAfter {
+			e.svc.pool.report(id, faulty("返回 500"))
+		}
+	}
+	e.svc.pool.report(in, faulty("返回 500"))
+	want("失败一次", "排0 对话助手好 知识库问答好 积压2m0s")
+	breaks(in)
+	want("首选坏了、公网关着", "排0 对话助手停 知识库问答好 积压2m0s")
+	e.now = t0.Add(downFor + time.Second)
+	want("到了再试的时候，还没有成功过", "排0 对话助手停 知识库问答好 积压2m0s")
+	e.setPublic(t, true)
+	want("备选能用", "排0 对话助手好 知识库问答好 积压2m0s")
+	breaks(pub)
+	want("都坏了", "排0 对话助手停 知识库问答停 积压2m0s")
+	e.svc.pool.report(in, nil)
+	want("首选成功了一次", "排0 对话助手好 知识库问答停 积压2m0s")
+	e.busy(t, in, 2, 2)
+	e.busy(t, pub, 2, 1)
+	want("有人排队", "排3 对话助手好 知识库问答停 积压2m0s")
+	e.api(t, "PATCH", fmt.Sprintf("/providers/%d", in), `{"enabled":false}`, 200, nil)
+	want("首选停用了", "排1 对话助手停 知识库问答停 积压2m0s")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := e.svc.Watch(ctx); err == nil {
+		t.Error("读不到时要返回错误")
+	}
+}

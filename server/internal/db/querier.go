@@ -585,6 +585,8 @@ type Querier interface {
 	ReadonlySpaces(ctx context.Context, userID int64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
 	RecallMessage(ctx context.Context, arg RecallMessageParams) (int64, error)
+	// 已经结束的调用，后台测试连接不算。发往公网的在发出以前先记一行，还没有结束的 latency_ms 为 0。
+	RecentAICalls(ctx context.Context, since time.Time) ([]RecentAICallsRow, error)
 	// 空间里最近修改的 n 个文件，不含回收站里的。
 	RecentInSpace(ctx context.Context, arg RecentInSpaceParams) ([]SpaceEntry, error)
 	// 最近结束的几次保留期清理，从新到旧。
