@@ -77,6 +77,7 @@ export const ICONS = {
   leave: { body: '<path d="M14 4.5h4A1.5 1.5 0 0 1 19.5 6v12a1.5 1.5 0 0 1-1.5 1.5h-4M10 16l-4-4 4-4M6 12h9"/>', sw: 1.75 },
   trash: { body: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>', sw: 1.75 },
   desktop: { body: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>' },
+  phone: { body: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>' },
   globe: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.5 2.5 14.5 0 17M12 3.5c-2.5 2.5-2.5 14.5 0 17"/>' },
   // ---- 状态与提示 ----
   info: { body: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>' },
