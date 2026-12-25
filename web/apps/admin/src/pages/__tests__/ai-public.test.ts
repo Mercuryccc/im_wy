@@ -330,6 +330,12 @@ describe('开启', () => {
     await ask()
     expect(dialog()).toContain('但还没有能用的公网模型，有了以后马上生效： 知识库问答：全员保密部门')
     expect(dialog()).not.toContain('开启后马上生效')
+    await click('.el-dialog button', '取消')
+    await closed()
+    // 自己有公网模型的照常列，不用另外说明
+    items[3] = route('kb', { fallback: publicModel, allow_public: true, public_scope: 'all' })
+    await ask()
+    expect(dialog()).toContain('开启后马上生效： 知识库问答：全员保密部门')
   })
 
   it('没有敏感词时不能开启；填的时候被别人清空了也说明', async () => {
