@@ -270,7 +270,7 @@ func (s *Service) summary(ctx context.Context, q *im.Message, words string, noKB
 	case noKB && (v.KB || other.Upto > v.Upto):
 		other.apart = true
 		return other, err
-	case noKB: // 另存的到了这个提问以后，也不能盖掉
+	case noKB, other.later: // 另存的到了这个提问以后，也不能盖掉；平常的那份这次也不存，不然缺了更早的，以后不再去接另存的
 		v.later = v.later || other.later
 	case other.Upto > v.Upto:
 		v.Text, v.First, v.Upto = strings.TrimSpace(v.Text+"\n\n"+other.Text), min(cmp.Or(v.First, other.First), other.First), other.Upto

@@ -595,6 +595,50 @@ func TestSummaryJoin(t *testing.T) {
 			t.Errorf("没有接上，平常的那份 = %q", main)
 		}
 	})
+	t.Run("先重新生成较早的提问", func(t *testing.T) {
+		e, conv, inside, _, more, ask := newCopiesEnv(t)
+		more(60, "库")
+		ask("公网", true, "内0外2")
+		ids := more(60, "答")
+		ask("接着聊", true, "内0外2")
+		e.setPublic(t, false)
+		e.call(t, li, "POST", "/api/v1/ai/chat/regenerate", fmt.Sprintf(`{"msg_id":%q}`, ids[89]), 200, nil) // 前面有 200 条以上
+		e.frames.until(t, "消息")
+		e.idle(t)
+		if got := e.kv.text[summaryKey(conv, false)]; got != "" {
+			t.Errorf("存下了缺更早内容的 = %s", got)
+		}
+		more(20, "答")
+		if ask("换回内网", false, "内2外0"); !strings.Contains(last(inside, 2), "更早的摘要：外概要//") {
+			t.Error("更早的内容丢了")
+		}
+	})
+	t.Run("跳过的在另存的开头以前", func(t *testing.T) {
+		_, _, _, _, more, ask := newCopiesEnv(t)
+		more(40, "答")
+		more(1, "库")
+		more(1, "库") // 81、83 是知识库的问答，提问前最近 200 条从 81 开始
+		more(98, "答")
+		ask("公网", true, "内0外2")
+		if main := ask("换回内网", false, "内2外0"); !strings.Contains(main, `"first":83,`) {
+			t.Errorf("平常的那份 = %s", main)
+		}
+	})
+	t.Run("另存的是按敏感内容写的", func(t *testing.T) {
+		e, conv, inside, _, more, ask := newCopiesEnv(t)
+		e.words(t, `"代号"`)
+		more(1, "代号")
+		more(60, "库")
+		ask("公网", true, "内2外0")
+		more(110, "答")
+		ask("接着聊", true, "内2外0")
+		// 这一轮的回答也有标记，撤回了才只剩摘要里的；开放以后改用平常的那份，它还没有。
+		e.recall(t, conv, 345)
+		e.exec(t, "UPDATE ai_routes SET allow_public = TRUE, public_scope = 'all' WHERE feature = 'kb'")
+		if ask("开放知识库", true, "内1外0"); !strings.Contains(last(inside, 1), "只供参考）/内概要/") {
+			t.Error("没有接上另存的")
+		}
+	})
 }
 
 // 重新生成较早的提问，不改另存的那份摘要。
