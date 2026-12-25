@@ -85,7 +85,7 @@ describe('用量', () => {
     await click('.cards button', '重试')
     expect(document.querySelectorAll('.bars button')).toHaveLength(7)
     on('GET /admin/ai/usage/overview', () => overview({ users_used: 190 }))
-    await click('button', '重试')
+    await click('.note-bar button', '重试')
     expect(text('.kpi')[2]).toBe('本月用过的人190人共 186 人 · 占 100%')
     for (const path of ['', '/overview', '/daily']) on(`GET /admin/ai/usage${path}`, down)
     document.dispatchEvent(new Event('visibilitychange'))
