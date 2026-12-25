@@ -106,7 +106,7 @@ export async function ask(text: string): Promise<boolean> {
   const options = askOptions()
   let convId = activeConvId.value
   const [epoch, was, asked] = [engine.epoch, convId, { mode: aiMode.value, spaces: kbSpaces.value }]
-  const spaceIds = await usableSpaces(options.kb?.space_ids)
+  const spaceIds = await usableSpaces(convId, options.kb?.space_ids)
   if (!spaceIds || epoch !== engine.epoch) return false
   if (options.kb) {
     options.kb = spaceIds.length ? { space_ids: spaceIds } : {}
@@ -132,12 +132,13 @@ export async function ask(text: string): Promise<boolean> {
   return true
 }
 
-/** 去掉已经没有权限的空间；指定过、一个都不剩的用现在选的，没有另选时说明原因，返回没有，不改成在全部空间里找。 */
-async function usableSpaces(ids: number[] = []): Promise<number[] | undefined> {
+/** 去掉已经没有权限的空间；指定过、一个都不剩的用现在选的，没有另选时说明原因，返回没有，不改成在全部空间里找。等的时候换到了别的对话，那边选的不算。 */
+async function usableSpaces(convId: number, ids: number[] = []): Promise<number[] | undefined> {
   const left = await allowedSpaces(ids)
   if (left.length || !ids.length) return left
-  const picked = aiMode.value === 'kb' && kbSpaces.value.length ? await allowedSpaces(kbSpaces.value) : []
-  if (picked.length || pickedAll.value) return picked
+  const here = () => activeConvId.value === convId
+  const picked = here() && aiMode.value === 'kb' && kbSpaces.value.length ? await allowedSpaces(kbSpaces.value) : []
+  if (picked.length || (here() && pickedAll.value)) return picked
   toast(NO_SPACE_LEFT, 'warn', 4000)
   return undefined
 }
@@ -146,7 +147,7 @@ async function usableSpaces(ids: number[] = []): Promise<number[] | undefined> {
 export async function resendAsk(msgId: string): Promise<void> {
   const [epoch, convId] = [engine.epoch, activeConvId.value]
   const options = askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask ?? {})
-  const spaceIds = await usableSpaces(options.kb?.space_ids)
+  const spaceIds = await usableSpaces(convId, options.kb?.space_ids)
   if (spaceIds && epoch === engine.epoch) resend(convId, msgId, options.kb ? { ...options, kb: spaceIds.length ? { space_ids: spaceIds } : {} } : options)
 }
 
@@ -170,11 +171,12 @@ export async function regenerate(again: AskAgain, failedTask?: string): Promise<
   regenerating.value = new Set([...regenerating.value, again.msgId])
   const [epoch, convId, question] = [engine.epoch, activeConvId.value, activeMessages.value.find((m) => m.id === again.msgId)]
   const model = pickOf(again.feature)
-  // 刷新以前发起的，不知道指定了哪些空间：用对话现在的检索范围
-  const unknown = again.feature === 'kb' && !!failedTask && !aiTasks.get(failedTask)?.spaceIds
-  const wanted = unknown ? kbSpaces.value : again.spaceIds
+  const current = kbSpaces.value
   try {
-    const spaceIds = wanted?.length ? await usableSpaces(wanted) : []
+    // 没答成的，提问时指定的空间在任务里；任务已经查不到、服务端也不知道的，用对话现在的检索范围
+    const wanted = again.feature === 'kb' && failedTask ? ((await aiTasks.spacesOf(failedTask)) ?? current) : again.spaceIds
+    if (epoch !== engine.epoch) return
+    const spaceIds = wanted?.length ? await usableSpaces(convId, wanted) : []
     if (!spaceIds || epoch !== engine.epoch) return
     const started = await im.ai.regenerate({
       msg_id: again.msgId,
