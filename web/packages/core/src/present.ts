@@ -112,16 +112,21 @@ export function conversationPreview(
 ): string {
   const last = conv.last_msg as StoredMessage | undefined
   if (!last) return ''
+  // 能撤回别人消息的只有群主和群管理员；列表里没有成员名单，不用查
+  const recalledText = (msg: Pick<StoredMessage, 'recalled' | 'sender_id' | 'sender_kind'>) => recallText(msg, { ...ctx, roleOf: () => 'admin' })
   if (last.sender_kind === 'system') {
     const c = (last.content ?? {}) as SystemContent
-    if (c.event === 'recall') return '撤回了一条消息'
+    if (c.event === 'recall') {
+      return recalledText({ recalled: { by_kind: c.actor_kind, by: c.actor_id ?? 0, at: '' }, sender_kind: c.msg_sender_kind ?? 'user', sender_id: c.msg_sender_id })
+    }
     return systemMessageText(c, { meId: ctx.meId, nameOf: ctx.nameOf })
   }
+  if (last.recalled) return recalledText(last)
   // 知识库的回答写出处，比正文开头有用（ai.md「入口」）
-  const source = last.recalled || conv.type !== 'app' ? undefined : last.ai?.sources?.[0]
+  const source = conv.type !== 'app' ? undefined : last.ai?.sources?.[0]
   if (source) return `出处：${source.file_name}${source.page ? ` 第 ${source.page} 页` : ''}`
   const summary = messageSummary(last)
-  if (conv.type !== 'group' || last.recalled) return summary
+  if (conv.type !== 'group') return summary
   const sender = last.sender_kind === 'user' ? (last.sender_id === ctx.meId ? '我' : senderLabel(last, ctx.nameOf)) : senderLabel(last, ctx.nameOf)
   return `${sender}：${summary}`
 }

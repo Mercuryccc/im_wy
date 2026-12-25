@@ -78,6 +78,17 @@ describe('会话标题与摘要', () => {
     expect(senderLabel({ sender_kind: 'user', sender_id: 404 }, ctx.nameOf)).toBe('某同事')
   })
 
+  it('最后一件事是撤回：写明是谁撤回的，和消息流里的提示一样', () => {
+    const event = (c: object, type = 'group') => conversationPreview({ type, max_seq: 2, last_msg: { ...text({ event: 'recall', msg_id: 'm1', ...c }), kind: 'system', sender_kind: 'system', sender_id: 0 } } as StoredConversation, ctx)
+    const by = (actor_id: number, msg_sender_id: number, more = {}) => ({ actor_kind: 'user', actor_id, msg_sender_id, ...more })
+    expect([event(by(21, 21)), event(by(9, 9)), event(by(12, 21)), event(by(12, 9)), event(by(17, 17), 'direct')]).toEqual(
+      ['李娜撤回了一条消息', '你撤回了一条消息', '赵磊（群管理员）撤回了李娜的一条消息', '赵磊（群管理员）撤回了你的一条消息', '张伟撤回了一条消息'])
+    expect([event(by(12, 21, { msg_sender_kind: 'robot' })), event(by(3, 3, { actor_kind: 'app', msg_sender_kind: 'app' }))]).toEqual(['赵磊（群管理员）撤回了机器人的一条消息', '应用撤回了一条消息'])
+    // 最后一条就是被撤回的那条：也一样，不带“某某：”
+    const last = (recalled: object, type = 'group') => conversationPreview({ type, max_seq: 1, last_msg: text({}, { content: undefined, recalled: recalled as never }) } as StoredConversation, ctx)
+    expect([last({ by: 21, at: '' }), last({ by: 12, at: '' }), last({ by: 21, at: '' }, 'direct')]).toEqual(['李娜撤回了一条消息', '赵磊（群管理员）撤回了李娜的一条消息', '李娜撤回了一条消息'])
+  })
+
   it('消息时间优先取写库时间，没有时取 HLC 的高 48 位', () => {
     expect(messageTime(text({ text: 'a' }))).toBe(Date.parse('2027-01-11T02:42:12.345Z'))
     expect(messageTime({ hlc: String(1799430000000 * 65536 + 7) })).toBe(1799430000000)

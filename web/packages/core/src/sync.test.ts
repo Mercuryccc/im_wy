@@ -897,6 +897,50 @@ describe('发送队列', () => {
     }
   })
 
+  it('服务端返回内部错误：马上标失败、写明原因，后面的照常发；手动重发仍用同一个 ID', async () => {
+    const sent: unknown[] = []
+    let broken = true
+    const { engine } = await onlineEngine((t, d) => {
+      if (t !== 'msg.send') return {}
+      sent.push([d!.conv_id, d!.id])
+      if (d!.conv_id === 1024 && broken) throw new WsRequestError('internal', '服务器出错了，请稍后再试')
+      return { seq: 301, hlc: '117942505439232200', created_at: 'x', content: d!.content }
+    }, [seededConv, { ...seededConv, id: 2101 }])
+    const id = await engine.sendMessage(1024, 'text', { text: '甲' })
+    const other = await engine.sendMessage(2101, 'text', { text: '乙' })
+    await vi.waitFor(async () => expect((await engine.store.getMessage(2101, other))?.seq).toBe(301))
+    expect([sent, (await engine.store.getMessage(1024, id))?.local]).toMatchObject([[[1024, id], [2101, other]], { status: 'failed', error: '服务器出错了，请稍后再试' }])
+    broken = false
+    engine.resend(1024, id)
+    await vi.waitFor(async () => expect((await engine.store.getMessage(1024, id))?.seq).toBe(301))
+    expect(sent.at(-1)).toEqual([1024, id])
+  })
+
+  it('断线 5 分钟期间排的消息：从上线后第一次发出时算起，一次没有响应不标失败', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const { engine, fake } = await onlineEngine((t, d) => {
+        if (t !== 'msg.send') return {}
+        return ++calls === 1 ? new Promise(() => {}) : { seq: 301, hlc: '117942505439232200', created_at: 'x', content: d!.content }
+      }, [seededConv])
+      const states: string[] = []
+      engine.onSendState((s) => states.push(s.status))
+      fake.state = 'reconnecting'
+      await engine.sendMessage(1024, 'text', { text: '断线时写的' })
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(calls).toBe(0)
+      fake.setOnline()
+      await engine.reconcile()
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect([calls, states]).toEqual([1, []])
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect([calls, states]).toEqual([2, ['sent']])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('5 秒无响应同 id 重发；超时 2 分钟标失败', async () => {
     vi.useFakeTimers()
     try {
@@ -1001,6 +1045,57 @@ describe('撤回', () => {
       expect(recalled?.recalled?.by).toBe(21)
       expect(recalled?.content).toBeUndefined()
     })
+  })
+})
+
+describe('未读的消息被撤回，未读数跟着减', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 5))
+  const m = (seq: number, over: Partial<StoredMessage> = {}) => msg({ conv_id: 7, seq, id: `m${seq}`, ...over })
+  const recall = (seq: number, id: string) => m(seq, { kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', actor_kind: 'user', actor_id: 17, msg_id: id, msg_sender_id: 17 } })
+  /** 单聊 7 到第 2 条；here：第 2 条在不在本机，upTo：本机拉到第几条。返回推一条、看未读数、取过几次会话对象。 */
+  async function chat(over: Partial<StoredConversation> = {}, here = true, upTo = over.max_seq ?? 2) {
+    const gets: number[] = []
+    const base = conv({ id: 7, type: 'direct', max_seq: 2, read_seq: 2, ...over })
+    const e = makeEngine((t) => (t === 'sync.convs' ? { items: [base] } : t === 'sync.msgs' ? { items: [], has_more: false } : {}), {
+      fetchConversation: async (id) => (gets.push(id), { ...base, max_seq: 5, unread: 1 }),
+    })
+    e.fake.setOnline()
+    e.engine.start()
+    await e.engine.reconcile()
+    if (here) await e.engine.store.putMessage(m(2))
+    await e.engine.store.setLocalMaxSeq(7, upTo)
+    const push = async (x: StoredMessage) => {
+      e.fake.push({ t: 'msg.push', d: x as unknown as Record<string, unknown> })
+      await settle()
+      return (await e.engine.getConversation(7))?.unread
+    }
+    return { push, gets, store: e.engine.store }
+  }
+
+  it('来一条撤一条，回到原来的数；同一条撤回又来一次只减一次', async () => {
+    const { push, gets } = await chat()
+    expect([await push(m(3)), await push(recall(4, 'm3')), await push(m(5)), await push(m(6)), await push(recall(7, 'm5')), await push(recall(7, 'm5')), await push(recall(8, 'm5'))]).toEqual([1, 0, 1, 2, 1, 1, 1])
+    expect(gets).toEqual([])
+  })
+
+  it('原来就算在服务端给的未读里的也减；读过的、本人的、系统消息不减', async () => {
+    const { push, store } = await chat({ read_seq: 1, unread: 1 })
+    expect(await push(recall(3, 'm2'))).toBe(0)
+    const more = await chat({ unread: 0 })
+    expect([await more.push(m(3)), await more.push(recall(4, 'm2')), await more.push(m(5, { sender_id: 9 })), await more.push(recall(6, 'm5')), await more.push(m(7, { sender_kind: 'system', sender_id: 0, kind: 'system', content: { event: 'group_notice' } })), await more.push(recall(8, 'm7'))]).toEqual([1, 1, 1, 1, 1, 1])
+    expect((await store.getMessage(7, 'm2'))?.recalled?.by).toBe(17)
+  })
+
+  it('这条撤回服务端给的未读数里已经扣过：不再减', async () => {
+    const { push, gets } = await chat({ max_seq: 4, read_seq: 1, unread: 1 }, true, 3)
+    expect([await push(recall(4, 'm2')), await push(m(5)), gets]).toEqual([1, 2, []])
+  })
+
+  it('本机没有原消息：有未读时重取一次会话，没有未读时不请求', async () => {
+    const some = await chat({ read_seq: 0, unread: 2 }, false)
+    expect([await some.push(recall(3, 'x1')), some.gets]).toEqual([1, [7]])
+    const none = await chat({}, false)
+    expect([await none.push(recall(3, 'x1')), none.gets]).toEqual([0, []])
   })
 })
 
