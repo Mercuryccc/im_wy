@@ -3,7 +3,7 @@ import { ApiError } from '@im/core'
 import type { AIProvider, AIProviderCreateRequest, AIProviderUpdateRequest } from '@im/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ModelsPage from '../ai/ModelsPage.vue'
-import { provider, publicProvider } from './ai-data'
+import { LATER, provider, publicProvider } from './ai-data'
 import { byText, click, fill, open, pageText, reset, settle, shows, visible } from './fake'
 import { on, sent } from './fake-client'
 
@@ -14,6 +14,11 @@ const squash = (s?: string | null): string => (s ?? '').replace(/\s+/g, ' ').tri
 const box = (): string => squash([...document.querySelectorAll('.el-message-box')].filter(visible).at(-1)?.textContent)
 const drawer = (): boolean => [...document.querySelectorAll('.el-drawer')].some(visible)
 const value = (label: string): string => (byText('input', label) as HTMLInputElement).value
+const NAME = '例如：单位大模型平台'
+const URL = '例如：https://模型平台的地址/v1'
+const typed = (placeholder: string): string => document.querySelector<HTMLInputElement>(`.el-drawer input[placeholder="${placeholder}"]`)!.value
+const checkbox = (): HTMLElement | null => document.querySelector<HTMLElement>('.el-drawer .el-checkbox')
+const form = (): HTMLElement => document.querySelector<HTMLElement>('.el-drawer form')!
 const textarea = (): HTMLTextAreaElement => document.querySelector<HTMLTextAreaElement>('.el-drawer textarea:not([aria-hidden])')!
 
 let items: AIProvider[]
@@ -32,8 +37,8 @@ describe('添加', () => {
     await click('.el-drawer button', '添加')
     for (const text of ['请填写名称', '请填写接口地址', '请填写可用模型']) await shows(text)
     expect(sent(`POST ${LIST}`)).toHaveLength(0)
-    await fill('例如：单位大模型平台', ' 新平台 ')
-    await fill('例如：https://模型平台的地址/v1', 'http://new.example/v1')
+    await fill(NAME, ' 新平台 ')
+    await fill(URL, 'http://new.example/v1')
     await fill('每行一个模型名', 'a\n\n b \na')
     await click('.el-drawer button', '添加')
     expect(sent(`POST ${LIST}`)).toEqual([{ name: '新平台', kind: 'intranet', base_url: 'http://new.example/v1', models: ['a', 'b'], max_concurrency: 8, timeout_s: 30, use_proxy: false, enabled: true }])
@@ -45,8 +50,8 @@ describe('添加', () => {
     on(`POST ${LIST}`, (req: AIProviderCreateRequest) => publicProvider(req))
     await open(ModelsPage)
     await click('button', '添加提供方')
-    await fill('例如：单位大模型平台', '公网甲')
-    await fill('例如：https://模型平台的地址/v1', 'https://a.example/v1')
+    await fill(NAME, '公网甲')
+    await fill(URL, 'https://a.example/v1')
     await fill('每行一个模型名', 'm')
     await fill('密钥', ' sk-1 ')
     await click('.el-drawer button', '第三方公网')
@@ -68,8 +73,8 @@ describe('添加', () => {
     byText('input', '经单位出网代理').click()
     await settle()
     await click('.el-drawer button', '内网平台')
-    await fill('例如：单位大模型平台', '乙')
-    await fill('例如：https://模型平台的地址/v1', 'http://b.example/v1')
+    await fill(NAME, '乙')
+    await fill(URL, 'http://b.example/v1')
     await fill('每行一个模型名', 'm')
     await click('.el-drawer button', '添加')
     expect(sent(`POST ${LIST}`)[1]).toMatchObject({ kind: 'intranet', use_proxy: false, enabled: true })
@@ -85,8 +90,8 @@ describe('添加', () => {
     })
     await open(ModelsPage)
     await click('button', '添加提供方')
-    await fill('例如：单位大模型平台', '甲')
-    await fill('例如：https://模型平台的地址/v1', 'https://8.8.8.8/v1')
+    await fill(NAME, '甲')
+    await fill(URL, 'https://8.8.8.8/v1')
     await fill('每行一个模型名', 'm')
     await click('.el-drawer button', '第三方公网')
     await click('.el-drawer button', '添加')
@@ -133,7 +138,7 @@ describe('编辑', () => {
     })
     await open(ModelsPage)
     await click('button', '编辑 单位大模型平台')
-    await fill('例如：https://模型平台的地址/v1', 'https://other.example/v1')
+    await fill(URL, 'https://other.example/v1')
     await click('.el-drawer button', '保存')
     await shows('地址变了，要重新填写密钥')
     document.querySelector<HTMLElement>('.el-drawer .el-checkbox')!.click()
@@ -158,6 +163,113 @@ describe('编辑', () => {
     await click('.el-message-box button', '停用')
     expect(sent(`PATCH ${LIST}/1`)).toEqual([{ models: ['qwen-32b'], enabled: false }])
     await shows('去掉的模型还在给“对话助手”“知识库问答”用')
+  })
+
+  it('别人改过以后，填的密钥、勾的清除都不提交，要重新填', async () => {
+    const lost = '密钥没有保存，请核对接口地址后重新填写'
+    await open(ModelsPage)
+    await click('button', '编辑 单位大模型平台')
+    await fill('密钥', 'sk-old-platform')
+    items = [provider({ base_url: 'https://new.example/v1', updated_at: LATER }), items[1]!]
+    await click('.el-drawer button', '保存')
+    await shows(`已换成最新的，请核对。${lost}`)
+    expect([typed(URL), value('密钥')]).toEqual(['https://new.example/v1', ''])
+    // 两边都换了地址
+    await fill(URL, 'https://mine.example/v1')
+    await fill('密钥', 'sk-mine')
+    items = [provider({ base_url: 'https://newer.example/v1', updated_at: '2026-12-20T04:00:00Z' }), items[1]!]
+    await click('.el-drawer button', '保存')
+    await shows(`“接口地址”已换成最新的，你在这一项的修改没有保留，请核对后重新修改。${lost}`)
+    expect([typed(URL), value('密钥')]).toEqual(['https://newer.example/v1', ''])
+    // 勾了清除，而别人已经去掉了密钥
+    checkbox()!.click()
+    await settle()
+    items = [provider({ api_key_set: false, api_key_masked: '', updated_at: '2026-12-20T05:00:00Z' }), items[1]!]
+    await click('.el-drawer button', '保存')
+    expect(checkbox()).toBeNull()
+    expect((byText('input', '密钥') as HTMLInputElement).disabled).toBe(false)
+    expect(sent(`PATCH ${LIST}/1`)).toHaveLength(0)
+    await fill('密钥', ' sk-new ')
+    await click('.el-drawer button', '保存')
+    expect(sent(`PATCH ${LIST}/1`)).toEqual([{ api_key: 'sk-new' }])
+  })
+
+  it('确认启停时别人改过，就不提交', async () => {
+    items = [items[0]!, publicProvider({ enabled: false, status: 'disabled' })]
+    await open(ModelsPage)
+    await click('button', '编辑 DeepSeek')
+    byText('input', '启用').click()
+    await click('.el-drawer button', '保存')
+    expect(box()).toContain('接口地址：https://public.example/v1')
+    items = [items[0]!, { ...items[1]!, base_url: 'https://changed.example/v1', updated_at: LATER }]
+    await click('.el-message-box button', '启用')
+    await shows('这个提供方刚被别人改过，已换成最新的，你的修改都还在，请核对后再保存')
+    expect(sent(`PATCH ${LIST}/3`)).toHaveLength(0)
+    expect([typed(URL), byText('input', '启用').getAttribute('aria-checked')]).toEqual(['https://changed.example/v1', 'true'])
+    await click('.el-drawer button', '保存')
+    expect(box()).toContain('接口地址：https://changed.example/v1')
+    await click('.el-message-box button', '启用')
+    expect(sent(`PATCH ${LIST}/3`)).toEqual([{ enabled: true }])
+  })
+
+  it('打开时先锁着，晚到的结果不换掉后来打开的', async () => {
+    const waits: Array<{ ok: () => void; fail: () => void }> = []
+    const down = new ApiError(500, 'internal', '服务器内部错误')
+    await open(ModelsPage)
+    on(`GET ${LIST}`, () => new Promise((r, reject) => waits.push({ ok: () => r({ items }), fail: () => reject(down) })))
+    const edit = async (name: string): Promise<void> => click('button', `编辑 ${name}`)
+    const cancel = async (): Promise<void> => click('.el-drawer button', '取消')
+    await edit('单位大模型平台')
+    expect([drawer(), form().hasAttribute('inert'), !!form().querySelector('.el-loading-mask'), (byText('.el-drawer button', '保存') as HTMLButtonElement).disabled]).toEqual([true, true, true, true])
+    await cancel()
+    await edit('DeepSeek')
+    items = [provider({ name: '晚到的' }), publicProvider({ name: 'DeepSeek 2' })]
+    waits[0]!.ok()
+    await settle()
+    expect([typed(NAME), form().hasAttribute('inert')]).toEqual(['DeepSeek', true])
+    waits[1]!.ok()
+    await settle()
+    expect([typed(NAME), form().hasAttribute('inert')]).toEqual(['DeepSeek 2', false])
+    await cancel()
+    for (const name of ['单位大模型平台', '单位大模型平台', 'DeepSeek']) {
+      await edit(name)
+      await cancel()
+    }
+    waits[4]!.fail() // 已经关上了
+    await settle()
+    await click('button', '添加提供方')
+    await fill(NAME, '新平台')
+    await fill('密钥', 'sk-new')
+    waits[2]!.ok()
+    items = []
+    waits[3]!.ok()
+    await settle()
+    expect([drawer(), typed(NAME), value('密钥')]).toEqual([true, '新平台', 'sk-new'])
+    expect(pageText()).not.toMatch(/已经被别人删除|服务器内部错误/)
+    await cancel()
+    await edit('DeepSeek')
+    waits[5]!.fail()
+    await shows('服务器内部错误')
+    expect(drawer()).toBe(false)
+  })
+
+  it('保存时锁着、不能关；没有保存成功的写明原因；先填密钥又勾清除的按清除', async () => {
+    let fail!: (e: unknown) => void
+    on(`PATCH ${LIST}/1`, () => new Promise((_, reject) => (fail = reject)))
+    await open(ModelsPage)
+    await click('button', '编辑 单位大模型平台')
+    expect(byText('input', '密钥').getAttribute('type')).toBe('password')
+    await fill('密钥', 'sk-1')
+    checkbox()!.click()
+    await settle()
+    await click('.el-drawer button', '保存')
+    expect(sent(`PATCH ${LIST}/1`)).toEqual([{ api_key: '' }])
+    document.querySelector<HTMLElement>('.el-drawer__close-btn')!.click()
+    await settle()
+    expect([drawer(), form().hasAttribute('inert')]).toEqual([true, true])
+    fail(new ApiError(500, 'internal', '服务器内部错误'))
+    await shows('服务器内部错误')
+    expect([drawer(), form().hasAttribute('inert')]).toEqual([true, false])
   })
 
   it('打开时已经被别人删掉的说一声', async () => {
