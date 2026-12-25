@@ -175,6 +175,90 @@ describe('换稿、改写和撤销', () => {
     expect([e.drafted(), e.marked()]).toEqual([{ source: '一、甲', edited: false }, 1])
   })
 
+  describe('退格', () => {
+    const start = (source: string) => {
+      const e = open()
+      e.vm.insertDraft(source)
+      const box = e.ed.querySelector('.aiins')!
+      const caret = (offset: number) => {
+        document.getSelection()!.collapse(box.firstElementChild!.firstChild ?? box.firstElementChild, offset)
+        document.dispatchEvent(new Event('selectionchange'))
+      }
+      /** 浏览器改完一次以后的样子；光标留在改的地方。 */
+      const to = (inputType: string, text: string) => {
+        const fire = (type: string) => e.ed.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { inputType }))
+        // 撤销、重做不一定有 beforeinput
+        if (!inputType.startsWith('history')) fire('beforeinput')
+        box.innerHTML = `<p>${text || '<br>'}</p>`
+        document.getSelection()!.collapse(box.firstElementChild!.firstChild, text.length)
+        fire('input')
+        document.dispatchEvent(new Event('selectionchange'))
+      }
+      caret(source.length)
+      return { ...e, caret, back: (...texts: string[]) => texts.forEach((t) => to('deleteContentBackward', t)), to, state: () => [e.drafted()?.source, e.marked()] }
+    }
+    const yes = ['一二三四', 1]
+    const no = [undefined, 0]
+
+    it('删两个字、换光标再逐字删光：撤销一次、两次、重做，都仍是起草内容', () => {
+      const e = start('一二三四')
+      e.back('一二三', '一二')
+      e.caret(0)
+      e.caret(2)
+      e.back('一', '')
+      expect(e.state()).toEqual(no)
+      e.to('historyUndo', '一二')
+      expect(e.state()).toEqual(yes)
+      e.to('historyUndo', '一二三四')
+      expect(e.state()).toEqual(yes)
+      e.to('historyRedo', '一二')
+      expect(e.state()).toEqual(yes)
+      e.to('historyRedo', '')
+      expect(e.state()).toEqual(no)
+    })
+
+    it('加过字、撤销一次，再逐字删光、撤销：仍是起草内容', () => {
+      const e = start('一二三四')
+      e.to('insertText', '一二三四五')
+      e.caret(0)
+      e.caret(5)
+      e.to('insertText', '一二三四五六')
+      e.to('historyUndo', '一二三四五')
+      e.back('一二三四', '一二三', '一二', '一', '')
+      e.to('historyUndo', '一二三四五')
+      expect(e.state()).toEqual(yes)
+    })
+
+    it('分两处删字、撤销、重做以后接着逐字删光：撤销仍是起草内容', () => {
+      const e = start('一二三四')
+      e.back('一二三')
+      e.caret(0)
+      e.caret(3)
+      e.back('一二')
+      e.to('historyUndo', '一二三')
+      e.to('historyRedo', '一二')
+      e.back('一', '')
+      e.to('historyUndo', '一二')
+      expect(e.state()).toEqual(yes)
+    })
+
+    it('Ctrl+退格每次都是一步：逐词删光后撤销一次，仍是起草内容', () => {
+      const e = start('一二三四')
+      for (const t of ['一二', '']) e.to('deleteWordBackward', t)
+      e.to('historyUndo', '一二')
+      expect(e.state()).toEqual(yes)
+    })
+
+    it('逐字删光后自己写，第一个字正好相同：不算起草内容，再插一稿时留着', () => {
+      const e = start('一二三四')
+      e.back('一二三', '一二', '一', '')
+      for (const t of ['一', '一、我自己写的']) e.to('insertText', t)
+      expect(e.state()).toEqual(no)
+      e.vm.insertDraft('一、乙')
+      expect(e.body()).toBe('<p>一、我自己写的</p><p>一、乙</p>')
+    })
+  })
+
   it('有两稿时换稿换后面那一稿', () => {
     const e = open()
     e.vm.insertDraft('一、甲')
