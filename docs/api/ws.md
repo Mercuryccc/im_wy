@@ -99,6 +99,7 @@
 | `server_time` | string | 服务端当前时间，客户端据此估计时钟偏差 |
 | `ping_interval` | number | 心跳间隔，秒，当前为 25 |
 | `idle_timeout` | number | 服务端断开空闲连接的时间，秒，当前为 60 |
+| `recall_window` | number | 可选，发送者撤回自己消息的时限，秒，默认 120。在线期间改了推 [msg\_settings](#msg_settings)。服务端一时取不到时不返回，客户端沿用上次的，没有就按 120 |
 
 失败的错误码：
 
@@ -115,7 +116,7 @@
 
 ```json
 {"t": "auth", "id": 1, "d": {"token": "at_…", "device_id": "dv_…", "client_version": "1.0.0", "lan_addrs": ["10.1.20.37"], "p2p_port": 47100}}
-{"t": "res", "id": 1, "ok": true, "d": {"user_id": 9, "server_time": "2027-01-11T09:30:12.345Z", "ping_interval": 25, "idle_timeout": 60}}
+{"t": "res", "id": 1, "ok": true, "d": {"user_id": 9, "server_time": "2027-01-11T09:30:12.345Z", "ping_interval": 25, "idle_timeout": 60, "recall_window": 120}}
 {"t": "res", "id": 1, "ok": false, "err": {"code": "client_upgrade_required", "msg": "当前版本过低，请升级到 1.0.4 后使用", "details": {"min_version": "1.0.2", "latest_version": "1.0.4", "download_url": "https://im.local/api/v1/client/files/im-desktop_1.0.4_x64.msi"}}}
 ```
 
@@ -386,7 +387,8 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 客户端规则：
 
 - 撤回成功后，本人看到“你撤回了一条消息”，文字消息旁显示“重新编辑”；原文只在本机内存里保留，不从服务端取（[messages.md](messages.md#system)）。
-- 菜单里的“撤回 剩 1 分 20 秒”按服务端时钟估算：用 `auth` 返回的 `server_time` 校正本机时钟偏差（原型 ChatActions）。
+- 菜单里的“撤回 剩 1 分 20 秒”按服务端时钟估算：用 `auth` 返回的 `server_time` 校正本机时钟偏差（原型 ChatActions）；时限用 `auth` 返回的 `recall_window`，收到 [msg\_settings](#msg_settings) 时换成新值。
+- 收到 `recall_expired` 时，本机的时限改用 `details.limit_seconds`。
 
 ```json
 {"t": "msg.recall", "id": 51, "d": {"conv_id": 1024, "msg_id": "0193f2c4-7a1e-7c3b-9f00-2b6c1d4e5f60"}}
@@ -411,6 +413,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | `kicked` | 强制下线，随后以 4003 断开 | IM（`WSKickedEvent`）；由「账号、组织与登录 · 账号、登录与终端」和「管理后台与审计 · 管理后台接口」触发 | 本文「kicked」 |
 | `conv_settings` | 置顶、免打扰、从列表移除的多端同步 | IM（`ConvSettingsEvent`） | 本文「conv\_settings」 |
 | `msg_remind` | 消息发送者单独提醒本人查看一条还没读的消息 | IM（`MsgRemindEvent`） | 本文「msg\_remind」 |
+| `msg_settings` | 管理员改了撤回时限 | IM（`MsgSettingsEvent`） | 本文「msg\_settings」 |
 | `stickers_changed` | 本人的收藏表情有变化，客户端重新取列表 | IM（`StickersChangedEvent`，在 sticker.go） | [http/stickers.md](http/stickers.md#stickers_changed) |
 | `device_wipe` | 远程擦除本终端的本地数据，随后以 4003 断开 | 后台（`AdminDeviceWipeEvent`） | [http/admin.md](http/admin.md#device_wipe) |
 | `retention` | 保留期清理后通知终端删除早于截止时间的本地缓存（`files_before` 只针对聊天文件，文件库、公告附件、头像、表情不受影响）；`auth` 成功后只要开启了清理也推一次 | 后台（`MonitorRetentionEvent`） | [http/monitor.md](http/monitor.md#retention) |
@@ -493,6 +496,22 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 {"t": "event.push", "d": {"kind": "msg_remind", "conv_id": 1024, "msg_id": "0193f2c4-7a1e-7c3b-9f00-2b6c1d4e5f60", "seq": 356, "sender": {"id": 21, "display_name": "李娜"}, "summary": "明天上午十点评审，地点三楼 301，记得带电脑。"}}
 ```
 
+### msg\_settings
+
+服务端 → 客户端，系统管理员在后台改了撤回时限（[http/admin.md](http/admin.md) 消息与文件设置的 `recall_window`）后，推送给全部在线终端。只改了别的设置时不推。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `kind` | string | 固定为 `"msg_settings"` |
+| `recall_window` | number | 现在的撤回时限，秒，60–86400 且为 60 的整数倍 |
+
+- 客户端直接用推送的值覆盖 `auth` 响应里的，对已经发出的消息也按新值算；重复收到无害。
+- 离线的终端在下次 `auth` 时拿到新值。
+
+```json
+{"t": "event.push", "d": {"kind": "msg_settings", "recall_window": 300}}
+```
+
 ## 实现说明
 
 - 连接表在 im-server 进程内（技术设计「实时推送不经过队列」，单活）；按用户推送时只推给本进程上的连接。
@@ -524,7 +543,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
   - 合并中的变化只在进程内存里，服务重启时丢失，客户端重新打开会话时调 `GET …/reads` 重取。
 - `conv.watch`：`conv_id` 为负数时回 `invalid_request`（`fields.conv_id` 为 `invalid`）。
 - `msg.recall`：
-  - 撤回时限取后台消息与文件设置的 `recall_window`（默认 2 分钟），改了立即生效，已发出的消息也按新值算；
+  - 撤回时限取后台消息与文件设置的 `recall_window`（默认 2 分钟），改了立即生效，已发出的消息也按新值算；正在登录的终端不会漏掉改动：`auth` 响应里是旧值时，随后一定收到 `msg_settings`；
   - 依次检查：参数（`msg_id` 不是 UUIDv7 时 `fields.msg_id` 为 `invalid`，是 `system` 消息时为 `system`）→ 在会话中 → 消息在本会话、在本人可见范围内 → 是本人发的，或者在群里是群主、群管理员 → 已撤回过就返回原来的 `recalled` → 时限；所以本人超时后重试已撤回的消息仍成功，别人重试仍是 `forbidden`；
   - 恰好等于时限还能撤回，超过才回 `recall_expired`；
   - 原消息标为已撤回和追加 `recall` 事件在同一事务里，并发撤回同一条只追加一个事件；

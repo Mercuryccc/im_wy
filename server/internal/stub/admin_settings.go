@@ -151,6 +151,11 @@ func (s *Server) adminGetMessageSettings(_ *adminReq) (int, any, *apiError) {
 	return http.StatusOK, protocol.AdminMessageSettingsResponse{Settings: s.adminDB().messages, Defaults: adminMessageDefaults()}, nil
 }
 
+// recallWindow 是后台设的撤回时限。
+func (s *Server) recallWindow() time.Duration {
+	return time.Duration(s.adminDB().messages.RecallWindow) * time.Second
+}
+
 func (s *Server) adminPutMessageSettings(r *adminReq) (int, any, *apiError) {
 	var req protocol.AdminMessageSettings
 	if e := adminBody(r.c, &req); e != nil {
@@ -209,6 +214,11 @@ func (s *Server) adminPutMessageSettings(r *adminReq) (int, any, *apiError) {
 	st.messages = req
 	s.adminLog(r, "admin.settings.update", "settings:messages", "消息与文件设置", "修改消息与文件设置",
 		map[string]any{"changes": changes})
+	if changes["recall_window"] != nil {
+		for _, c := range s.conns {
+			c.push(protocol.Frame{T: protocol.FrameEventPush, D: mustJSON(protocol.MsgSettingsEvent{Kind: protocol.EventMsgSettings, RecallWindow: req.RecallWindow})})
+		}
+	}
 	return http.StatusOK, protocol.AdminMessageSettingsResponse{Settings: st.messages, Defaults: adminMessageDefaults()}, nil
 }
 

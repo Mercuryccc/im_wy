@@ -71,6 +71,9 @@ func (s *Service) SetMessageSettings(ctx context.Context, a *Actor, v *protocol.
 	}
 	s.record(ctx, a, entry{action: "admin.settings.update", target: "settings:messages", label: "消息与文件设置",
 		summary: "修改消息与文件设置", detail: map[string]any{"changes": audit.Changes(old, *v)}})
+	if old.RecallWindow != v.RecallWindow {
+		s.gateway.RecallWindowChanged(ctx)
+	}
 	return nil
 }
 
