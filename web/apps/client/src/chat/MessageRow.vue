@@ -861,7 +861,6 @@ async function copy(): Promise<void> {
   gap: 12px;
   max-width: 680px;
 }
-/* AI 的回答：琥珀区块比气泡宽 */
 .fcb {
   flex: none;
   align-self: flex-start;
@@ -872,6 +871,7 @@ async function copy(): Promise<void> {
   background: none;
   font: inherit;
 }
+/* AI 的回答：琥珀区块比气泡宽 */
 .msg.aim {
   max-width: 800px;
 }
