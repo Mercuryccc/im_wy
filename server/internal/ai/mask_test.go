@@ -75,6 +75,7 @@ func TestMask(t *testing.T) {
 		"lisi@example.com。110105 19900307 0021":                                              "[邮箱1]。[身份证号1]",
 		"lisi@example.com——6222 0200 0000 0000":                                              "[邮箱1]——[银行卡号1]",
 		"电话 138 0000 1111。lisi@example.com":                                                  "电话 [手机号1]。[邮箱1]",
+		"电话 138 0000 1111——lisi@example.com":                                                 "电话 [手机号1]——[邮箱1]",
 		"身份证 110105 19900307 0021。lisi@example.com，请写信到 a@example.com。VPN 的问题找他":             "身份证 [身份证号1]。[邮箱1]，请写信到 [邮箱2]。VPN 的问题找他",
 		"a@example.com。2027年1月以前回复，a@example.com。b@example.com，a@example.com——b@example.com": "[邮箱1]。2027年1月以前回复，[邮箱1]。[邮箱2]，[邮箱1]——[邮箱2]",
 		"zhangsan@mail。163。com。138 0000 1111，lisi@example.com-138 0000 1111":                 "[邮箱1]。[手机号1]，[邮箱2]-[手机号1]",
