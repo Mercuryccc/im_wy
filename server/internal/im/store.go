@@ -447,6 +447,11 @@ func (t *GroupTx) SetRole(userIDs []int64, role string) error {
 	return t.q.SetMemberRole(t.ctx, db.SetMemberRoleParams{Role: role, ConvID: t.Conv.ID, UserIds: userIDs})
 }
 
+// Rename 改群名。
+func (t *GroupTx) Rename(name string, at time.Time) error {
+	return t.q.UpdateGroupInfo(t.ctx, db.UpdateGroupInfoParams{Name: nullStr(name), UpdatedAt: at, ID: t.Conv.ID})
+}
+
 // SetOwner 记下会话的新群主；成员的角色由调用方用 SetRole 一起改。
 func (t *GroupTx) SetOwner(userID int64, at time.Time) error {
 	return t.q.SetOwner(t.ctx, db.SetOwnerParams{OwnerID: nullInt(userID), UpdatedAt: at, ID: t.Conv.ID})

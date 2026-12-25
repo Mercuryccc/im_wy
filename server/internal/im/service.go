@@ -92,6 +92,10 @@ type Config struct {
 	AI Assistant
 	// OnGroupMembers 不为 nil 时，在建群、解散和群成员变化提交后调用（降级模式的地址表按同群成员算范围）。
 	OnGroupMembers func(convID int64)
+	// Org 是现在的组织数据，RunDeptGroups 按它维护部门群；不设时不管部门群。
+	Org func(ctx context.Context) (*org.Snapshot, error)
+	// OnDeptGroups 不为 nil 时，在有人进出部门群以后调用一次（他看到的部门的 group_conv_id 变了）。
+	OnDeptGroups func(ctx context.Context)
 	// Certs 是设备证书；不设时不接受补传降级消息。
 	Certs Certs
 	// Settings 是后台的消息与文件设置：群成员上限、撤回时限、消息保留期限；不设时用默认值。
@@ -111,6 +115,8 @@ type Service struct {
 	spaces       Spaces
 	ai           Assistant
 	groupMembers func(convID int64)
+	org          func(ctx context.Context) (*org.Snapshot, error)
+	onDeptGroups func(ctx context.Context)
 	certs        Certs
 	syncing      sync.Map // 正在处理 sync.offline 的连接
 
@@ -124,6 +130,7 @@ type Service struct {
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{store: cfg.Store, dir: cfg.Directory, pusher: cfg.Pusher, limiter: cfg.Limiter, files: cfg.Files, apps: cfg.Apps, spaces: cfg.Spaces, ai: cfg.AI,
+		org: cfg.Org, onDeptGroups: cfg.OnDeptGroups,
 		settings: cfg.Settings, certs: cfg.Certs, now: cfg.Now, log: cfg.Log}
 	if s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())
