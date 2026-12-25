@@ -29,7 +29,8 @@ func (e *env) rows(t *testing.T, conv int64, list ...string) []im.MsgID {
 			meta.Feature, meta.Sources = protocol.AIFeatureKB, []protocol.AISource{{No: 1, FileName: "办法.pdf", Snippet: "摘录"}}
 		}
 		meta.Model.SensitiveRerouted = strings.HasPrefix(s, "密") // 密1: 是命中敏感词、改用内网模型写的
-		if _, err := fmt.Sscanf(strings.TrimLeft(s, "答库密"), "%d:", &n); err == nil {
+		meta.FromKB = strings.HasPrefix(s, "整")                  // 整1: 是带着知识库的内容写的
+		if _, err := fmt.Sscanf(strings.TrimLeft(s, "答库密整"), "%d:", &n); err == nil {
 			meta.ReplyTo = &protocol.AIReplyTo{Seq: int64(n)}
 			m.SenderKind, m.SenderID, m.Kind, m.AI = protocol.SenderApp, protocol.AppIDAIAssistant, protocol.MsgKindMarkdown, meta
 		} else if _, err := fmt.Sscanf(s, "引%d:", &n); err == nil {
@@ -199,7 +200,7 @@ func TestSummary(t *testing.T) {
 		t.Errorf("没有摘要 %q", got)
 	}
 	// 摘要时首选没有接上、换了备选：回答照样先用首选，来源标备选。
-	delete(e.kv.text, summaryKey(conv)+":pause")
+	delete(e.kv.text, summaryKey(conv, false)+":pause")
 	e.at(t, second, newModel(t, says("备选写的")), "")
 	fail = true
 	ask("丁二")
@@ -208,13 +209,13 @@ func TestSummary(t *testing.T) {
 		t.Errorf("摘要时换了备选 %q", got)
 	}
 	e.at(t, second, newModel(t, status4(500, "")), "")
-	e.kv.text = map[string]string{summaryKey(conv) + ":pause": "1"}
+	e.kv.text = map[string]string{summaryKey(conv, false) + ":pause": "1"}
 	// 几分钟内不再试，过了再试。
 	ask("辰")
 	if got := sent(t, model); strings.Contains(got, "摘要") || strings.Count(got, ">") != 11 || !strings.HasSuffix(got, ">辰") {
 		t.Errorf("刚失败过 %q", got)
 	}
-	delete(e.kv.text, summaryKey(conv)+":pause")
+	delete(e.kv.text, summaryKey(conv, false)+":pause")
 	// 用到的第一条过了保留期、清理掉了：重做。
 	ask("子")
 	sent(t, model)
@@ -401,7 +402,7 @@ func TestKBNotPublic(t *testing.T) {
 		e.frames.until(t, "消息")
 		e.idle(t)
 	}
-	e.rows(t, conv, append([]string{"问1", "库1:内部办法", "引2:", "答3:"}, turns(15)[4:]...)...)
+	e.rows(t, conv, append([]string{"问1", "库1:内部办法", "引2:", "答3:"}, turns(16)[4:]...)...)
 
 	// 公网总开关关着：只会用内网模型，照样带；摘要里也有。
 	ask("甲")
@@ -413,27 +414,42 @@ func TestKBNotPublic(t *testing.T) {
 	// 开了：存着的摘要里有，不用它，重做的里面没有；引用的也不带。
 	e.setPublic(t, true)
 	ask("乙")
-	if got := sent(t, outside); !strings.HasPrefix(got, "><对话>/用户：引2:/AI：答3:/") || strings.Contains(got, "问1/") || strings.Contains(got, "内部办法") {
+	if got := sent(t, outside); !strings.HasPrefix(got, "><对话>/用户：引2:/AI：答3:/") || strings.Contains(got, "问1/") || strings.Contains(got, "内部办法") || strings.Contains(got, "甲") {
 		t.Errorf("公网的摘要 = %q", got)
 	}
-	if got := sent(t, outside); strings.Contains(got, "内部办法") {
+	if got := sent(t, outside); strings.Contains(got, "内部办法") || strings.Contains(got, "甲") { // 问甲时带着知识库的问答
 		t.Errorf("发往公网 = %q", got)
 	}
-	e.rows(t, conv, "问x", "库35:内部办法", "引2:")
+	// 两份摘要分开存：轮流用两边的模型，都不用再摘要；用内网模型时还带着知识库的。
+	e.setPublic(t, false)
+	ask("内")
+	if got := sent(t, inside); !strings.Contains(got, "只供参考") || len(inside.got) != 0 {
+		t.Errorf("又用内网模型 = %q", got)
+	}
+	if v := e.kv.text[summaryKey(conv, false)]; !strings.Contains(v, `"kb":true`) {
+		t.Errorf("平常的那份 = %s", v)
+	}
+	e.setPublic(t, true)
+	ask("外")
+	if got := sent(t, outside); !strings.Contains(got, "只供参考") || len(outside.got) != 0 || strings.Contains(got, ">内/") {
+		t.Errorf("又用公网模型 = %q", got)
+	}
+	e.rows(t, conv, "整理成表格", "整41:内部办法的表", "问x", "库43:内部办法", "引2:")
 	ask("丙")
-	if got := sent(t, outside); strings.Contains(got, "内部办法") || strings.Contains(got, "问x") || !strings.HasSuffix(got, ">引2://丙") {
+	if got := sent(t, outside); strings.Contains(got, "内部办法") || strings.Contains(got, "问x") || strings.Contains(got, "表格") || !strings.HasSuffix(got, ">引2://丙") {
 		t.Errorf("新的知识库问答也发往公网 = %q", got)
 	}
 
-	// 知识库也对本人开放：照常带。
+	// 知识库也对本人开放：照常带，用的是平常的那份摘要，它落后了，先补上。
 	e.setRoute(t, "kb", private, "", `,"public_scope":"all"`)
 	ask("丁")
-	if got := sent(t, outside); !strings.Contains(got, ">问x<库35:内部办法>（引用") {
+	sent(t, outside)
+	if got := sent(t, outside); !strings.Contains(got, ">问x<库43:内部办法>（引用") {
 		t.Errorf("都开放了 = %q", got)
 	}
 	// 拼好以后、发出以前才收回的：改用内网模型。
 	e.setRoute(t, "kb", private, "", `,"public_scope":"depts","public_dept_ids":[4]`)
-	err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Messages: []Message{{"user", "问"}}, withKB: true}, Sink{Queued: func(int) {}, Start: func(protocol.AIModelUsed) {}, Text: func(string) {}})
+	err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Messages: []Message{{"user", "问"}}, in: taint{kb: true}}, Sink{Queued: func(int) {}, Start: func(protocol.AIModelUsed, taint) {}, Text: func(string) {}})
 	if err != nil || len(outside.got) != 0 || sent(t, inside) != ">问" {
 		t.Errorf("才收回的：%v，发往公网 %d 次", err, len(outside.got))
 	}
@@ -488,12 +504,12 @@ func TestRegenerate(t *testing.T) {
 	}
 	sent(t, model) // 摘要
 	sent(t, model)
-	saved := e.kv.text[summaryKey(conv)]
+	saved := e.kv.text[summaryKey(conv, false)]
 	// 较早的提问：只带它之前的内容；存着的摘要在它以后，不用也不改。
 	regen(li, msg(5), 200)
 	e.idle(t)
-	if got := sent(t, model); got != ">问1<答1:>问3<答3:>问5" || saved == "" || e.kv.text[summaryKey(conv)] != saved {
-		t.Errorf("较早的提问，发出 %q，存着 %q", got, e.kv.text[summaryKey(conv)])
+	if got := sent(t, model); got != ">问1<答1:>问3<答3:>问5" || saved == "" || e.kv.text[summaryKey(conv, false)] != saved {
+		t.Errorf("较早的提问，发出 %q，存着 %q", got, e.kv.text[summaryKey(conv, false)])
 	}
 	e.recall(t, conv, 7)
 	regen(li, msg(7), "not_found null")

@@ -1836,7 +1836,7 @@ export const CodeAIKBNotIndexed = "ai_kb_not_indexed"; // 409 问这个文件时
 /**
  * AI 模块的错误码，HTTP 状态和含义见 docs/api/http/ai.md「错误码」。
  */
-export const CodeAIPublicConfirmRequired = "ai_public_confirm_required"; // 400 开启公网缺少二次确认或批准文号
+export const CodeAIPublicConfirmRequired = "ai_public_confirm_required"; // 400 开启公网缺少二次确认或批准文号，或敏感词表全空
 /**
  * AI 模块的错误码，HTTP 状态和含义见 docs/api/http/ai.md「错误码」。
  */
@@ -1895,6 +1895,14 @@ export interface AIMessageMeta {
    * Forwarded 为 true 表示这是用户转发的 AI 内容，发送者是转发人。
    */
   forwarded?: boolean;
+  /**
+   * Sensitive 为 true 表示写的时候内容里有公网敏感词，不管当时用的是哪个模型。服务端据此不把它再发往公网，界面不用显示。
+   */
+  sensitive?: boolean;
+  /**
+   * FromKB 为 true 表示写的时候带着知识库写的回答（feature 不是 kb）。服务端据此判断能不能发往公网，界面不用显示。
+   */
+  from_kb?: boolean;
 }
 /**
  * AIModelUsed 是一次生成实际使用的模型，界面按它标明模型来源。

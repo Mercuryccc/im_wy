@@ -87,19 +87,16 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 	for len(todo) > 0 {
 		part, own, count := todo[0], sp, 0
 		own.From, own.Before = part[0].Seq-1, part[len(part)-1].Seq+1
-		call.Prompt = func(ctx context.Context, short bool) ([]Message, error) { // 轮到了再取一次，排队期间撤回的不要
+		call.Prompt = func(ctx context.Context, p *pick) ([]Message, error) { // 轮到了再取一次，排队期间撤回的不要
 			now, err := s.Chats.Lines(ctx, own, len(part))
-			if err == nil && len(now) == 0 {
+			if now = p.lines(now); err == nil && len(now) == 0 {
 				err = errNothing
 			}
 			if err != nil {
 				return nil, err
 			}
-			if short && len(now) > 1 && most > recentMax/4 {
+			if p.short && len(now) > 1 && most > recentMax/4 {
 				return nil, errHalve
-			}
-			if err := s.look(ctx, now, call.trail); err != nil {
-				return nil, err
 			}
 			count = len(now) // 换模型时会再来一次
 			bySent(now)
@@ -134,9 +131,9 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 		return errNothing
 	}
 	call.Limit, call.half = max(s.longest-call.trail.spent, 1), true
-	call.Prompt = func(_ context.Context, short bool) ([]Message, error) {
+	call.Prompt = func(_ context.Context, p *pick) ([]Message, error) {
 		size := most / len(texts)
-		if short {
+		if p.short {
 			size /= 4
 		}
 		var parts []string

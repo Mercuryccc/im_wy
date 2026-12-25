@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"im/server/internal/db"
-	"im/server/internal/im"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 )
@@ -22,8 +21,7 @@ type catalog struct {
 	settings  protocol.AISettingsUpdateRequest
 	public    bool     // 公网总开关
 	words     []string // 公网敏感词，换成小写和半角
-	sensitive bool     // 这次的内容命中了敏感词，不能用公网模型
-	withKB    bool     // 这次的内容里有知识库的问答，知识库也对本人开放公网才能用公网模型
+	in        taint    // 这次的内容里有什么
 	providers map[int64]*provider
 	routes    map[string]route
 }
@@ -100,10 +98,16 @@ func (c *catalog) publicOpen(uid int64, r route) bool {
 	return r.scope == protocol.AIPublicScopeAll || slices.ContainsFunc(c.snap.DeptsOf(uid), func(id int64) bool { return slices.Contains(r.depts, id) })
 }
 
+// kbOpen 报告知识库的内容能不能替 uid 发往公网。
+func (c *catalog) kbOpen(uid int64) bool { return c.publicOpen(uid, c.routes[protocol.AIFeatureKB]) }
+
+// barred 报告这次的内容能不能替 uid 发往公网，true 是不能。
+func (c *catalog) barred(uid int64) bool { return c.in.hit || c.in.kb && !c.kbOpen(uid) }
+
 // kbInside 报告 uid 的对话是不是可能用公网模型，而知识库没有对他开放公网：这时对话里不能带知识库的问答。
 func (c *catalog) kbInside(uid int64, modelID string) bool {
 	r := c.routes[protocol.AIFeatureChat]
-	return c.publicOpen(uid, r) && !c.publicOpen(uid, c.routes[protocol.AIFeatureKB]) &&
+	return c.publicOpen(uid, r) && !c.kbOpen(uid) &&
 		slices.ContainsFunc([]ref{parseRef(modelID), r.primary, r.fallback}, func(m ref) bool { p := c.provider(m); return p != nil && p.isPublic() })
 }
 
@@ -156,11 +160,11 @@ func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]
 		case p == nil || slices.Contains(all[:i], m):
 		case !p.facts.Enabled || p.down:
 			reason = protocol.AIReasonProviderDown
-		case p.isPublic() && (!c.publicOpen(uid, r) || c.withKB && !c.publicOpen(uid, c.routes[protocol.AIFeatureKB])):
+		case p.isPublic() && (!c.publicOpen(uid, r) || c.in.kb && !c.kbOpen(uid)):
 			if reason == protocol.AIReasonNotConfigured {
 				reason = protocol.AIReasonNotAllowed
 			}
-		case p.isPublic() && c.sensitive:
+		case p.isPublic() && c.in.hit:
 			blocked = true
 		default:
 			out = append(out, candidate{m, p, i, blocked})
@@ -205,19 +209,10 @@ func (c *catalog) wordsKey() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(c.words, "\n"))))
 }
 
-// tainted 报告 AI 的回答是不是按有敏感词的内容写的：当时因此改用了内网模型，或者引用的片段里有。回答里不一定还有那个词。a 可以为空。
-func (c *catalog) tainted(a *protocol.AIMessageMeta) bool {
-	return a != nil && (a.Model.SensitiveRerouted || slices.ContainsFunc(a.Sources, func(x protocol.AISource) bool { return c.hit(x.FileName + "\n" + x.Snippet) }))
-}
-
-// look 看要带上的 lines 里有没有这样的回答，有就记在 tr 里。
-func (s *Service) look(ctx context.Context, lines []im.Line, tr *trail) error {
-	if !slices.ContainsFunc(lines, func(l im.Line) bool { return l.AI != nil }) {
-		return nil
-	}
-	c, err := s.catalog(ctx)
-	tr.hit = tr.hit || err == nil && slices.ContainsFunc(lines, func(l im.Line) bool { return c.tainted(l.AI) })
-	return err
+// taint 是 AI 写的一段内容是按什么写的，它自己不一定还有那个词。引用的片段里后来加进词表的也算。a 可以为空。
+func (c *catalog) taint(a *protocol.AIMessageMeta) taint {
+	return taint{kb: fromKB(a), hit: a != nil && (a.Sensitive || a.Model.SensitiveRerouted ||
+		slices.ContainsFunc(a.Sources, func(x protocol.AISource) bool { return c.hit(x.FileName + "\n" + x.Snippet) }))}
 }
 
 // hitIn 看要发给模型的内容。系统的说明是固定的，不看，所以里面不能放用户写的内容，名字也不行。

@@ -96,7 +96,7 @@ func (s *Server) aiLaunch(t *aiTask, plan *aiPlan, prompt, answer string) protoc
 func (s *Server) aiPlace(t *aiTask, plan *aiPlan) {
 	st, c := aiSt(s), plan.cands[plan.pick]
 	t.ref, t.pname, t.pkind, t.model = c.ref, c.p.name, c.p.kind, plan.used()
-	t.meta.Model = t.model
+	t.meta.Model, t.meta.Sensitive = t.model, plan.hit
 	if plan.queued {
 		t.state = protocol.AITaskQueued
 		st.queues[t.ref.pid] = append(st.queues[t.ref.pid], t)

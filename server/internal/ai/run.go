@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"im/server/internal/im"
 	"im/server/internal/protocol"
 )
 
@@ -23,17 +24,48 @@ type Call struct {
 	ModelID  string // 用户选的模型，没有选为空
 	Text     string // 用户写的内容：里面有敏感词的，一开始就不去公网模型那里排队
 	Messages []Message
-	// Prompt 在轮到以后才拼内容，有它就不看 Messages。模型不接受时再用 short 拼一次，少带一些。
-	Prompt func(ctx context.Context, short bool) ([]Message, error)
+	// Prompt 在轮到以后才按 p 拼内容，有它就不看 Messages。模型不接受、没有能用的内网模型时会再拼一次，少带一些。
+	Prompt func(ctx context.Context, p *pick) ([]Message, error)
 	Limit  time.Duration // 最多生成这么久，0 是 generateMax
 	half   bool          // 等首个片段最多用掉一半的时限，给备选留出时间
-	withKB bool          // 内容里有知识库的问答
+	in     taint         // Messages 里带上的 AI 写的内容
 	trail  *trail
+}
+
+// taint 是内容里有什么，决定能不能发往公网。
+type taint struct {
+	hit bool // 有敏感词，或是按有敏感词的内容写出来的
+	kb  bool // 有知识库写的，或是带着知识库的内容写出来的
+}
+
+func (a taint) and(b taint) taint { return taint{a.hit || b.hit, a.kb || b.kb} }
+
+// pick 决定一次带哪些内容。
+type pick struct {
+	c     *catalog
+	uid   int64
+	short bool  // 模型嫌上一次的太长：少带一些
+	clean bool  // 没有能用的内网模型：不能发往公网的都不带
+	in    taint // 带上了的里面有什么
+}
+
+// take 报告一条 AI 写的内容带不带，in 是它里面有什么。
+func (p *pick) take(in taint) bool {
+	if p.clean && (in.hit || in.kb && !p.c.kbOpen(p.uid)) {
+		return false
+	}
+	p.in = p.in.and(in)
+	return true
+}
+
+// lines 去掉 list 里不带的。
+func (p *pick) lines(list []im.Line) []im.Line {
+	return slices.DeleteFunc(list, func(l im.Line) bool { return !p.take(p.c.taint(l.AI)) })
 }
 
 // trail 是一件事做到现在的情况；分几次生成的，后面几次接着用。
 type trail struct {
-	hit    bool                   // 内容里有敏感词，或是按有敏感词的内容写出来的：从这以后都不用公网模型
+	taint                         // 前面几次的内容里有的：结果是按它们写的，后面几次也算
 	chosen bool                   // 用户选的模型已经确认过可选
 	failed []ref                  // 没有输出就失败了的，后面几次放到最后再试
 	spent  time.Duration          // 生成一共用掉的时间，不含排队
@@ -54,8 +86,8 @@ func (t *trail) mark(used protocol.AIModelUsed) protocol.AIModelUsed {
 
 // Sink 接收生成的进展，几个函数依次调用。
 type Sink struct {
-	Queued func(pos int)                   // 排队的位置，1 表示下一个
-	Start  func(used protocol.AIModelUsed) // 交给一个模型时调；它没有输出就失败、换了一个时再调一次
+	Queued func(pos int)                             // 排队的位置，1 表示下一个
+	Start  func(used protocol.AIModelUsed, in taint) // 交给一个模型时调，in 是写到现在的内容里有什么；它没有输出就失败、换了一个时再调一次
 	Text   func(text string)
 }
 
@@ -65,7 +97,7 @@ func (s *Service) Check(ctx context.Context, uid int64, feature, modelID, text s
 	if err != nil {
 		return err
 	}
-	c.sensitive = c.hit(text)
+	c.in.hit = c.hit(text)
 	list, err := c.candidates(uid, feature, modelID, false)
 	if err != nil {
 		return s.blocked(ctx, uid, feature, err)
@@ -96,6 +128,7 @@ func queueFull() *Error {
 func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	var failed []ref
 	var refused []Message // 模型没有接受的内容
+	clean := false        // 不带不能发往公网的
 	call.trail = cmp.Or(call.trail, &trail{})
 	tr := call.trail
 	for again := tr.chosen; ; again = true {
@@ -105,11 +138,14 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		}
 		c.see(call)
 		list, err := c.candidates(call.UserID, call.Feature, call.ModelID, again)
-		if err != nil {
-			return s.blocked(ctx, call.UserID, call.Feature, err)
+		if list = slices.DeleteFunc(list, func(x candidate) bool { return slices.Contains(failed, x.ref) }); err == nil && len(list) == 0 {
+			err = unavailable(protocol.AIReasonProviderDown)
 		}
-		if list = slices.DeleteFunc(list, func(x candidate) bool { return slices.Contains(failed, x.ref) }); len(list) == 0 {
-			return unavailable(protocol.AIReasonProviderDown)
+		if err != nil && !clean && call.Prompt != nil && call.in != (taint{}) && asError(err).Body.Code != protocol.CodeAIModelNotAllowed { // 带着它们只能用内网模型，又没有能用的
+			clean, call.Messages, call.in = true, nil, taint{}
+			continue
+		} else if err != nil {
+			return s.blocked(ctx, call.UserID, call.Feature, err)
 		}
 		tr.chosen = true
 		slices.SortStableFunc(list, func(a, b candidate) int { return tr.order(a) - tr.order(b) })
@@ -126,17 +162,16 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 				list, err = c.candidates(call.UserID, call.Feature, call.ModelID, true)
 			}
 			i := slices.IndexFunc(list, func(y candidate) bool { return y.ref == x.ref })
-			if err != nil || i < 0 {
+			if err != nil || i < 0 { // 回到上面再看一次
 				s.pool.release(x.provider)
-				if err != nil {
-					return s.blocked(ctx, call.UserID, call.Feature, err)
-				}
 				continue
 			}
 			x = list[i]
 		}
 		if call.Prompt != nil {
-			err := guard(func() (err error) { call.Messages, err = call.Prompt(ctx, refused != nil); return err })
+			p := &pick{c: c, uid: call.UserID, short: refused != nil, clean: clean}
+			err := guard(func() (err error) { call.Messages, err = call.Prompt(ctx, p); return err })
+			call.in = p.in
 			if err == nil && slices.Equal(call.Messages, refused) {
 				err = errRefused
 			}
@@ -145,7 +180,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 				return err
 			}
 		}
-		if tr.hit = tr.hit || c.hitIn(call.Messages); tr.hit && x.p.isPublic() { // 轮到才拼好的内容里有
+		if c.see(call); x.p.isPublic() && c.barred(call.UserID) { // 轮到才拼好的内容里有
 			s.pool.release(x.provider)
 			continue
 		}
@@ -155,7 +190,7 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		tr.spent += spent
 		call.Limit = max(cmp.Or(call.Limit, s.longest)-spent, 1) // 换模型以前用掉的也算
 		if err == nil {
-			tr.used = append(tr.used, x.used())
+			tr.used, tr.taint = append(tr.used, x.used()), c.in
 			return nil
 		}
 		var e *callError
@@ -178,9 +213,10 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 	}
 }
 
-// see 记下 call 的内容能不能给公网模型。
+// see 记下 call 的内容里有什么。
 func (c *catalog) see(call Call) {
-	c.sensitive, c.withKB = call.trail.hit || c.hit(call.Text) || c.hitIn(call.Messages), call.withKB
+	c.in = call.trail.and(call.in)
+	c.in.hit = c.in.hit || c.hit(call.Text) || c.hitIn(call.Messages)
 }
 
 func (t *trail) order(x candidate) int {
@@ -225,7 +261,7 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 		to.timeout = min(to.timeout, limit/2)
 	}
 	if err == nil {
-		out.Start(call.trail.mark(x.used()))
+		out.Start(call.trail.mark(x.used()), c.in)
 		err = s.ask(run, to, call.Messages, &row, func(text string) {
 			if text == "" {
 				return

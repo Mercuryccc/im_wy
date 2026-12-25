@@ -896,6 +896,13 @@ func TestAIPublicSwitchAndSensitive(t *testing.T) {
 	if d := ask(2, "这份机密文件怎么归档"); d.Model.IsPublic || !d.Model.SensitiveRerouted || !d.Model.Fallback {
 		t.Fatalf("rerouted = %+v", d.Model)
 	}
+	s.mu.Lock()
+	for _, m := range s.convs[chat.ID].msgs {
+		if m.AI != nil && m.AI.Sensitive != m.AI.Model.SensitiveRerouted {
+			t.Errorf("第 %d 条的标记 = %+v", m.Seq, m.AI)
+		}
+	}
+	s.mu.Unlock()
 
 	// 只配了公网模型时命中敏感词：拒绝。
 	aiOK[protocol.AIRoute](t, aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/routes/chat", protocol.AIRouteUpdateRequest{

@@ -86,8 +86,8 @@ func bySent(lines []im.Line) {
 	slices.SortStableFunc(lines, func(a, b im.Line) int { return a.At.Compare(b.At) })
 }
 
-// groupPrompt 拼出回答群里的提问 q 时发给模型的内容：提问人能看到的最近几条，和指令分开放。带了按敏感内容写的回答时记在 tr 里。
-func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool, tr *trail) ([]Message, error) {
+// groupPrompt 拼出回答群里的提问 q 时发给模型的内容：提问人能看到的最近几条，和指令分开放。AI 写的带不带由 p 定。
+func (t *task) groupPrompt(ctx context.Context, q *im.Message, p *pick) ([]Message, error) {
 	if err := t.asked(ctx, q); err != nil {
 		return nil, err
 	}
@@ -95,29 +95,28 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool, tr *t
 	if err != nil {
 		return nil, err
 	}
-	quote, used := "", []im.Line{}
+	quote := ""
 	if id, ok := im.ParseMsgID(quoteOf(*q)); ok {
 		l, err := t.s.Chats.Line(ctx, q.ConvID, id)
 		if err != nil {
 			return nil, err
-		} else if l != nil {
-			quote, used = "<引用>\n"+material(*l, q.CreatedAt, lineMaxText)+"</引用>\n", append(used, *l)
+		} else if l != nil && p.take(p.c.taint(l.AI)) {
+			quote = "<引用>\n" + material(*l, q.CreatedAt, lineMaxText) + "</引用>\n"
 		}
 	}
 	bySent(lines)
-	left := carry(short) - utf8.RuneCountInString(quote) // 和 AI 对话一样有总数，太长的不带更早的
+	left := carry(p.short) - utf8.RuneCountInString(quote) // 和 AI 对话一样有总数，太长的不带更早的
 	var list []string
 	for _, l := range slices.Backward(lines) {
 		s := material(l, q.CreatedAt, lineMaxText)
-		if left -= utf8.RuneCountInString(s); left < 0 {
+		n := left - utf8.RuneCountInString(s)
+		if n < 0 {
 			break
+		} else if p.take(p.c.taint(l.AI)) {
+			list, left = append(list, s), n
 		}
-		list, used = append(list, s), append(used, l)
 	}
 	slices.Reverse(list)
-	if err := t.s.look(ctx, used, tr); err != nil {
-		return nil, err
-	}
 	people, err := t.s.Chats.Directory.Users(ctx, []int64{t.uid})
 	if err != nil {
 		return nil, err
