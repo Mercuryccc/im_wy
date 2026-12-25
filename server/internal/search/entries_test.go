@@ -204,6 +204,14 @@ func (f fakeFound) SearchResults(ctx context.Context, _, _ int64, ids []int64) (
 	return out, err
 }
 
+func (f fakeSpaces) Names(_ context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	for _, id := range ids {
+		out[id] = fmt.Sprint("空间", id)
+	}
+	return out, nil
+}
+
 func (f fakeSpaces) SearchResults(context.Context, int64, int64, []int64) (map[int64]space.Found, error) {
 	return nil, nil
 }

@@ -209,6 +209,7 @@ func splitKeys(keys [][]byte) (msgs [][]byte, entries []int64) {
 type Spaces interface {
 	SearchScope(ctx context.Context, userID, spaceID int64) (*space.Scope, error)
 	SearchResults(ctx context.Context, userID, spaceID int64, ids []int64) (map[int64]space.Found, error)
+	Names(ctx context.Context, ids []int64) (map[int64]string, error)
 }
 
 // SetSpaces 接上文件库；不设时搜不了文件库的文件。

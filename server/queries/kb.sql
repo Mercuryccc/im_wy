@@ -96,3 +96,12 @@ SELECT COUNT(*) FROM space_entries WHERE is_dir = FALSE AND trash_id IS NULL;
 -- name: LastKBRebuild :one
 -- 最近一次重建知识库；imctl search reindex 也重建它。
 SELECT status, started_at FROM job_runs WHERE kind IN ('ai_kb_rebuild', 'search_reindex') ORDER BY id DESC LIMIT 1;
+
+-- name: KBFile :one
+-- 文件记录所在的目录项、它现在的版本，和这个文件的知识库状态（还没排进队列时为空）。
+SELECT e.id, e.file_id, j.status, j.skip_reason
+FROM space_file_versions v
+JOIN space_entries e ON e.id = v.entry_id
+LEFT JOIN ai_index_jobs j ON j.entry_id = e.id AND j.file_id = v.file_id
+WHERE v.file_id = ? AND e.trash_id IS NULL
+LIMIT 1;
