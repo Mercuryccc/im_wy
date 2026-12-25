@@ -29,7 +29,7 @@ func TestRoutes(t *testing.T) {
 	var r protocol.AIRoute
 	e.api(t, "PUT", "/routes/chat", body(`,"public_dept_ids":[3,3],"confirm_public":true`), 200, &r)
 	if r.Primary == nil || r.Primary.ModelID != fmt.Sprintf("%d:big", in) || r.Primary.ProviderName != "Platform" || r.Fallback == nil || r.Fallback.ProviderKind != "public" ||
-		len(r.SelectableModels) != 2 || r.SelectableModels[0].Model != "small" || !r.AllowPublic || r.PublicScope != "depts" || !slices.Equal(r.PublicDepts, []protocol.DeptRef{{ID: 3, Name: "信息技术部"}}) ||
+		len(r.SelectableModels) != 3 || r.SelectableModels[0].Model != "big" || !r.AllowPublic || r.PublicScope != "depts" || !slices.Equal(r.PublicDepts, []protocol.DeptRef{{ID: 3, Name: "信息技术部"}}) ||
 		r.UpdatedBy == nil || r.UpdatedBy.DisplayName != "周敏" {
 		t.Errorf("保存的路由 = %+v", r)
 	}
@@ -72,6 +72,13 @@ func TestRoutes(t *testing.T) {
 	e.api(t, "PUT", "/routes/chat", `{"primary":`+m(in, "small")+`,"allow_public":false,"public_dept_ids":[3,4]}`, 200, &r)
 	if r.Primary.Model != "small" || len(r.PublicDepts) != 1 {
 		t.Errorf("只换首选 = %+v", r)
+	}
+	// 首选临时换成用户可选的，再换回来，勾选的还在。
+	for _, primary := range []string{"big", "small", "big"} {
+		e.api(t, "PUT", "/routes/writing", `{"primary":`+m(in, primary)+`,"selectable_models":[`+m(in, "small")+`],"allow_public":false}`, 200, nil)
+		if e.api(t, "GET", "/routes", "", 200, &list); len(list.Items[2].SelectableModels) != 1 || list.Items[2].SelectableModels[0].Model != "small" {
+			t.Errorf("首选是 %s 时可选的 = %+v", primary, list.Items[2].SelectableModels)
+		}
 	}
 	e.api(t, "PUT", "/routes/chat", `{"primary":`+m(in, "small")+`,"allow_public":false,"public_dept_ids":[3,4]}`, `invalid_request {"fields":{"public_dept_ids":"not_found"}}`, nil)
 	e.api(t, "PUT", "/routes/embedding", `{"allow_public":false}`, `invalid_request {"fields":{"feature":"invalid"}}`, nil)

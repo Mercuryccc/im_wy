@@ -1181,7 +1181,7 @@ func TestAIAdminRoutes(t *testing.T) {
 	}
 	r := aiOK[protocol.AIRoute](t, put("summary", protocol.AIRouteUpdateRequest{Primary: q72, PublicDeptIDs: []int64{7},
 		SelectableModels: []protocol.AIModelRef{q72, {ProviderID: 1, Model: "qwen2.5-7b-instruct"}}, ConfirmPublic: true}), http.StatusOK)
-	if r.Fallback != nil || len(r.SelectableModels) != 1 || r.UpdatedBy == nil || r.PublicScope != "depts" {
+	if r.Fallback != nil || len(r.SelectableModels) != 2 || r.UpdatedBy == nil || r.PublicScope != "depts" {
 		t.Fatalf("route = %+v", r)
 	}
 	for name, tc := range map[string]struct {

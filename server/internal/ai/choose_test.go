@@ -77,7 +77,7 @@ func TestCandidates(t *testing.T) {
 	check("没有配置", e.pick(t, li, "chat", ""), "ai_unavailable not_configured")
 	in, pub, spare := e.provider(t, "Platform", "intranet", "big", "small"), e.provider(t, "Vendor", "public", "chat"), e.provider(t, "Spare", "intranet", "old")
 	id := func(p int64, m string) string { return ref{p, m}.id() }
-	e.setRoute(t, "chat", id(in, "big"), id(spare, "old"), `,"public_dept_ids":[3]`, id(pub, "chat"), id(in, "small"))
+	e.setRoute(t, "chat", id(in, "big"), id(spare, "old"), `,"public_dept_ids":[3]`, id(pub, "chat"), id(in, "big"), id(in, "small")) // 可选里有首选的，只列一次
 	e.setRoute(t, "kb", id(pub, "chat"), "", `,"public_dept_ids":[3]`)
 	e.setRoute(t, "summary", id(pub, "chat"), id(in, "small"), `,"public_scope":"all"`)
 

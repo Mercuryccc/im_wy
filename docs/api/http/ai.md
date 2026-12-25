@@ -902,7 +902,7 @@ AI 对话和群里一样：提问在排队或生成途中被撤回（本人撤�
 | --- | --- | --- | --- |
 | `primary` | object | 是 | `provider_id`、`model`；模型必须在该提供方的 `models` 里 |
 | `fallback` | object \| null | 否 | 备选模型，不能与首选相同 |
-| `selectable_models` | object[] | 否 | 用户可选的模型（`provider_id`、`model`），最多 10 个，不能重复；和首选相同的忽略（首选总是可选，作为默认）；不填为空 |
+| `selectable_models` | object[] | 否 | 用户可选的模型（`provider_id`、`model`），最多 10 个，不能重复；可以和首选相同，照样保存，列给用户时只列一次（首选总是可选，作为默认），这样临时换首选不会丢掉勾选；不填为空 |
 | `allow_public` | boolean | 是 | 是否允许公网模型 |
 | `public_scope` | string | 否 | `all` 或 `depts`，默认 `depts` |
 | `public_dept_ids` | number[] | 否 | 开放公网的部门 ID |

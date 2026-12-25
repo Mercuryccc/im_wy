@@ -406,7 +406,7 @@ func (s *Server) aiHandleRouteUpdate(c *gin.Context) {
 			return x.ProviderID == m.ProviderID && x.Model == m.Model
 		}):
 			fields["selectable_models"] = "duplicate"
-		case ref != primary:
+		default: // 和首选相同的也留着
 			selectable = append(selectable, ref)
 		}
 	}
