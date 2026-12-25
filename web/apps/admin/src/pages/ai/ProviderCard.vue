@@ -1,26 +1,28 @@
 <script setup lang="ts">
-/** 模型提供方：列表、测试连接、启停、删除。原型只画了“编辑”，这几项放在“…”菜单里。 */
+/** 模型提供方：列表、添加、编辑、测试连接、启停、删除。原型只画了“编辑”，其余放在“…”菜单里。 */
 import type { AIProvider } from '@im/protocol'
 import { onMounted, ref } from 'vue'
 import { deleteProvider, listProviders, testProvider, updateProvider } from '../../api/ai'
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
+import ProviderDrawer from './ProviderDrawer.vue'
 import { confirmSwitch, noteOf, stateOf, usedBy } from './providers'
 
 const columns: ColumnDef[] = [
   { prop: 'name', label: '名称', width: 220, slot: true },
   { prop: 'kind', label: '类型', width: 112, slot: true, tooltip: false },
-  { prop: 'base_url', label: '接口地址', minWidth: 220, slot: true },
-  { prop: 'models', label: '可用模型', minWidth: 180, slot: true },
+  { prop: 'base_url', label: '接口地址', minWidth: 200, slot: true },
+  { prop: 'models', label: '可用模型', minWidth: 168, slot: true },
   { prop: 'max_concurrency', label: '并发上限', width: 104, align: 'right' },
   { prop: 'status', label: '状态', width: 136, slot: true, tooltip: false },
-  { prop: 'ops', label: '操作', width: 96, align: 'right', fixed: 'right', slot: true, tooltip: false },
+  { prop: 'ops', label: '操作', width: 120, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
 
 const rows = ref<AIProvider[]>([])
 const loading = ref(false)
 const failed = ref(false)
 const testing = ref(0)
+const drawer = ref<InstanceType<typeof ProviderDrawer>>()
 
 async function load(): Promise<void> {
   loading.value = true
@@ -87,6 +89,17 @@ const ACTIONS = { test, toggle, remove }
     title="模型提供方"
     :sub="rows.length ? `${rows.length} 个 · 都走 OpenAI 兼容接口` : ''"
   >
+    <template #head>
+      <el-button
+        size="small"
+        @click="drawer?.show()"
+      >
+        <MenuIcon
+          name="plus"
+          :size="14"
+        />添加提供方
+      </el-button>
+    </template>
     <AdminTable
       :columns="columns"
       :rows="rows"
@@ -127,6 +140,15 @@ const ACTIONS = { test, toggle, remove }
         />
       </template>
       <template #cell-ops="{ row }">
+        <el-button
+          link
+          type="primary"
+          size="small"
+          :aria-label="`编辑 ${row.name}`"
+          @click="withLatest(row.id, (p) => drawer?.show(p))"
+        >
+          编辑
+        </el-button>
         <el-dropdown
           trigger="click"
           placement="bottom-end"
@@ -173,6 +195,10 @@ const ACTIONS = { test, toggle, remove }
         </el-dropdown>
       </template>
     </AdminTable>
+    <ProviderDrawer
+      ref="drawer"
+      @saved="load"
+    />
   </AdminCard>
 </template>
 
