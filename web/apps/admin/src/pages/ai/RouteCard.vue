@@ -9,7 +9,7 @@ import MenuIcon from '../../components/MenuIcon.vue'
 import { useDepts } from '../org/useDepts'
 import RouteDrawer from './RouteDrawer.vue'
 import { FEATURES } from './providers'
-import { NONE, bodyOf, deptOf, draftOf, fullOf, groupsOf, modelsOf, sourceOf } from './routes'
+import { NONE, bodyOf, draftOf, fullOf, groupsOf, modelsOf, openTo, sourceOf } from './routes'
 
 const props = defineProps<{ providers: AIProvider[] }>()
 const depts = useDepts()
@@ -48,7 +48,7 @@ async function load(): Promise<void> {
   }
 }
 onMounted(() => Promise.all([load(), depts.load()]))
-/** 提供方说还有能力在用时重新取，让人看得到是哪一项；正在保存的不取，免得旧的盖掉刚存的。 */
+/** 提供方说还有能力在用、公网总开关变了时重新取，让人看得到最新的；正在保存的不取，免得旧的盖掉刚存的。 */
 defineExpose({ reload: () => void (saving.value || load()) })
 
 const otherOf = (key: Which['key']): Which['key'] => (key === 'primary' ? 'fallback' : 'primary')
@@ -80,10 +80,7 @@ async function pick(row: AIRoute, { key, label }: Which, id: string): Promise<vo
   }
 }
 
-const scopeOf = (r: AIRoute): string => {
-  if (!r.allow_public) return '—'
-  return r.public_scope === 'all' ? '全员' : r.public_depts.map((d) => deptOf(depts, r.public_depts, d.id)).join('、') || '没有选部门'
-}
+const scopeOf = (r: AIRoute): string => (r.allow_public ? openTo(depts, r) || '没有选部门' : '—')
 </script>
 
 <template>

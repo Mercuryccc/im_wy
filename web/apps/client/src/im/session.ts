@@ -903,7 +903,7 @@ function onRemind(evt: RemindEvent): void {
       { convId: evt.convId, seq: evt.seq, msgId: evt.msgId, title, body: `${evt.sender.display_name} 提醒你查看：${evt.summary}`, strong: true },
       { key: `remind:${evt.msgId}`, avatarName: evt.sender.display_name, group: false, reply: false },
     )
-    beep()
+    if (prefs.notify.sound && !quietNow()) beep() // 和 @我、群公告一样：一定弹，响不响看本人的设置
   })
 }
 

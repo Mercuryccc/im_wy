@@ -160,6 +160,21 @@ describe('会话列表', () => {
     expect(wrapper.emitted('searchMessages')?.[0]).toEqual(['李'])
   })
 
+  it('从列表移除了的群：平时不显示，搜群名找得到，点了打开；不出现“没有匹配的会话”', async () => {
+    const hidden = { id: 3009, type: 'group', name: 'Alpha 联调群', member_count: 6, max_seq: 0 } as StoredConversation
+    const wrapper = mountList([group])
+    await wrapper.setProps({ unlistedGroups: [hidden] })
+    expect(wrapper.findAll('.ci')).toHaveLength(1)
+    await wrapper.get('input[type="search"]').setValue('alpha')
+    const row = wrapper.findAll('.ci.hit')[0]!
+    expect([row.get('.cn').text(), row.get('.cp').text(), row.get('.lk').text()]).toEqual(['Alpha 联调群', '6 人', '打开'])
+    expect(wrapper.find('.cl-empty').exists()).toBe(false)
+    await row.get('.ci-main').trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[{ kind: 'conv', conv: hidden, unread: 0 }]])
+    await wrapper.get('input[type="search"]').setValue('不存在')
+    expect(wrapper.find('.cl-empty').exists()).toBe(true)
+  })
+
   it('搜到自己：写“文件传输助手”，不写“发消息”', async () => {
     const wrapper = mountList([group], () => [contact({ id: 9, display_name: '王强' }), contact({ id: 21, display_name: '李娜' })])
     await wrapper.setProps({ meId: 9 })

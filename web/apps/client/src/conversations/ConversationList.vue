@@ -3,12 +3,12 @@
  * 会话列表（二级栏，原型 ModeLight 的 .cl）：
  * 标题行 + 搜索 + 会话行（头像 44、标题、时间、置顶 / 免打扰图标、最后一条、未读数）。
  * 行上的操作在悬停出现的「···」菜单里：置顶、免打扰、总结未读和今天、群设置、从列表移除；“AI 助手”是全部 AI 对话的入口，没有这些操作。
- * 搜索：按标题过滤会话；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口；
+ * 搜索：按标题过滤会话，从列表移除了的群也找得到；命中通讯录的人给出“发消息”的入口；还没有文件传输助手的会话时给出入口；
  * 关键词非空时给出“到搜索页搜聊天记录和文件”的入口。
  * 只负责显示和抛出事件，数据与动作在容器（MainShell）里接 session。
  */
 import { computed, ref } from 'vue'
-import { formatListTime, isConvActive, SELF_CONV_TITLE } from '@im/core'
+import { conversationTitle, formatListTime, isConvActive, SELF_CONV_TITLE, type StoredConversation } from '@im/core'
 import type { OrgContact } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
@@ -26,6 +26,8 @@ export interface ConvDisplay {
 
 const props = defineProps<{
   entries: ConvEntry[]
+  /** 本人在的、从列表移除了的群：只在搜索时列出来。 */
+  unlistedGroups?: StoredConversation[]
   activeId: number
   /** 一行会话的展示数据（标题、摘要、时间、是否有人 @ 我）。 */
   display: (entry: ConvEntry) => ConvDisplay
@@ -67,6 +69,11 @@ const keyword = computed(() => query.value.trim())
 const filtered = computed(() => {
   const q = keyword.value.toLowerCase()
   return q ? props.entries.filter((e) => props.display(e).title.toLowerCase().includes(q)) : props.entries
+})
+
+const groupHits = computed(() => {
+  const q = keyword.value.toLowerCase()
+  return q ? (props.unlistedGroups ?? []).filter((g) => conversationTitle(g).toLowerCase().includes(q)) : []
 })
 
 const contactHits = computed(() => (keyword.value ? props.searchContacts(keyword.value).slice(0, 5) : []))
@@ -350,6 +357,30 @@ function closeMenu(): void {
       </div>
 
       <div
+        v-for="g in groupHits"
+        :key="`g${g.id}`"
+        role="listitem"
+        class="ci hit"
+      >
+        <button
+          type="button"
+          class="ci-main"
+          @click="emit('select', { kind: 'conv', conv: g, unread: 0 })"
+        >
+          <ImFace
+            :name="conversationTitle(g)"
+            shape="square"
+            :size="44"
+          />
+          <span class="cb">
+            <span class="cr"><span class="cnw"><span class="cn ell">{{ conversationTitle(g) }}</span></span></span>
+            <span class="cr"><span class="cp ell num">{{ g.member_count ?? 0 }} 人</span></span>
+          </span>
+          <span class="lk">打开</span>
+        </button>
+      </div>
+
+      <div
         v-for="c in contactHits"
         :key="`c${c.id}`"
         role="listitem"
@@ -428,7 +459,7 @@ function closeMenu(): void {
       </div>
 
       <div
-        v-if="!filtered.length && !contactHits.length && !selfHit"
+        v-if="!filtered.length && !groupHits.length && !contactHits.length && !selfHit"
         class="emp cl-empty"
       >
         <span class="empi"><ImIcon

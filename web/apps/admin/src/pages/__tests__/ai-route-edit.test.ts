@@ -180,6 +180,50 @@ describe('公网开放范围', () => {
     await closed()
   })
 
+  it('从上级改成它的下级部门是收紧；新开放的只列原来不包含的；本来就包含的写明没有变化', async () => {
+    const start = async (...depts: typeof IT): Promise<void> => {
+      items[0] = route('chat', { allow_public: true, public_depts: depts })
+      await edit()
+    }
+    const cancel = async (): Promise<void> => {
+      await click('.el-message-box button', '取消')
+      await click('.el-drawer button', '取消')
+      await closed()
+    }
+    await open(ModelsPage)
+    await start(...IT)
+    await pickDept('信息技术部')
+    await click('.el-tree-node__content', '运维组')
+    await save()
+    expect(box()).toMatch(/^缩小开放范围“对话助手”只对选中的部门开放公网模型？只开放给：信息技术部 \/ 运维组（含下级部门）现在对信息技术部（含下级部门）开放，保存后其他人不能再用公网模型。/)
+    // 再加上原来不包含的：只有它是新开放的
+    await click('.el-message-box button', '取消')
+    await pickDept('综合办公室')
+    await save()
+    expect(box()).toContain('？新开放给：综合办公室（含下级部门）')
+    await cancel()
+    // 信息技术部还在，再选它的下级：谁能用没有变化
+    await start(...IT)
+    await pickDept('运维组')
+    await save()
+    expect(box()).toMatch(/^调整开放范围调整“对话助手”开放公网模型的部门？开放给：信息技术部、信息技术部 \/ 运维组（含下级部门）新选的部门本来就包含在内，保存后谁能用没有变化。/)
+    expect(box()).not.toContain('其他人')
+    await cancel()
+    // 从下级改成上级、改成平级的是新开放
+    await start({ id: 32, name: '运维组' })
+    await pickDept('运维组')
+    await click('.el-tree-node__content', '网络与安全组')
+    await save()
+    expect(box()).toContain('？新开放给：信息技术部 / 网络与安全组（含下级部门）')
+    await click('.el-message-box button', '取消')
+    await pickDept('信息技术部')
+    await save()
+    expect(box()).toContain('？新开放给：信息技术部 / 网络与安全组、信息技术部（含下级部门）')
+    await click('.el-message-box button', '开放')
+    expect(sent(PUT).at(-1)).toMatchObject({ public_dept_ids: [33, 3], confirm_public: true })
+    await closed()
+  })
+
   it('原来存的是全员、公网关着的，重新打开时写明开放给全员', async () => {
     items[0] = route('chat', { public_scope: 'all', public_depts: IT })
     await open(ModelsPage)
