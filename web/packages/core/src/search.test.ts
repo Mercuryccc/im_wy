@@ -173,7 +173,7 @@ describe('SearchApi', () => {
 // ---- 调度 ----
 
 interface Call {
-  kind: 'messages' | 'files' | 'spaces'
+  kind: 'messages' | 'files' | 'spaces' | 'notices'
   query: Record<string, unknown>
   signal: AbortSignal | undefined
 }
@@ -197,6 +197,7 @@ function fakeSearch() {
     api: {
       messages: (query: Record<string, unknown>, signal?: AbortSignal) => run('messages', query, signal),
       files: (query: Record<string, unknown> & { scope: string }, signal?: AbortSignal) => run(query.scope === 'chat' ? 'files' : 'spaces', query, signal),
+      notices: (query: Record<string, unknown>, signal?: AbortSignal) => run('notices', query, signal),
     },
   }
 }
@@ -243,7 +244,7 @@ describe('SearchRunner', () => {
 
   const criteria = (patch: Partial<SearchCriteria> = {}): SearchCriteria => ({ keyword: '评审', from: '2026-12-15T00:00:00.000Z', ...patch })
 
-  it('停顿 300 毫秒后才发请求：一轮并发消息、聊天文件、文件库文件三个查询', async () => {
+  it('停顿 300 毫秒后才发请求：选了会话或发送人时是消息、聊天文件、文件库文件三个查询，不查公告', async () => {
     const fake = fakeSearch()
     const r = runner(fake)
     r.search(criteria({ convId: 1024, senderId: 21 }))
@@ -258,6 +259,27 @@ describe('SearchRunner', () => {
     expect(fake.calls[2]!.query).toEqual({ q: '评审', from: '2026-12-15T00:00:00.000Z', to: undefined, scope: 'space', limit: 50 })
     expect(snapshots[0]?.messages.status).toBe('loading')
     expect(fake.calls.every((c) => c.signal)).toBe(true)
+    expect(snapshots[0]?.notices.status).toBe('idle')
+    r.search(criteria({ senderId: 21 }))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(fake.calls.slice(3).map((c) => c.kind)).toEqual(['messages', 'files', 'spaces'])
+    expect(r.current.notices.status).toBe('idle')
+  })
+
+  it('搜全部会话时一起查公告：只带关键词和时间；翻页带游标，接在后面', async () => {
+    const fake = fakeSearch()
+    let page = 0
+    fake.on((call) => Promise.resolve(call.kind !== 'notices' ? { items: [], total: 0 } : ++page === 1 ? { items: [{ notice_id: 88 }], total: 2, next_cursor: 'n2' } : { items: [{ notice_id: 87 }], total: 2 }))
+    const r = runner(fake)
+    r.search(criteria())
+    await vi.advanceTimersByTimeAsync(300)
+    expect(fake.calls.map((c) => c.kind)).toEqual(['messages', 'files', 'spaces', 'notices'])
+    expect(fake.calls[3]!.query).toEqual({ q: '评审', from: '2026-12-15T00:00:00.000Z', to: undefined, limit: 50 })
+    expect(r.current.notices).toMatchObject({ status: 'ready', total: 2, nextCursor: 'n2' })
+    await r.loadMore('notices')
+    expect(fake.calls[4]).toMatchObject({ kind: 'notices', query: { q: '评审', cursor: 'n2', limit: 50 } })
+    expect(r.current.notices.items.map((n) => n.notice_id)).toEqual([88, 87])
+    expect(r.current.notices.nextCursor).toBeUndefined()
   })
 
   it('结果回来后每一类各有自己的状态、条数和下一页游标', async () => {
@@ -281,15 +303,15 @@ describe('SearchRunner', () => {
     const r = runner(fake)
     r.search(criteria({ keyword: '评' }))
     await vi.advanceTimersByTimeAsync(300) // 第一轮发出
-    expect(fake.calls).toHaveLength(3)
+    expect(fake.calls).toHaveLength(4)
     r.search(criteria({ keyword: '评审' })) // 200 毫秒后又改了
     await vi.advanceTimersByTimeAsync(200)
     r.search(criteria({ keyword: '评审意见' }))
     await vi.advanceTimersByTimeAsync(300) // 停顿够了，但离上一轮才 500 毫秒
-    expect(fake.calls).toHaveLength(3)
+    expect(fake.calls).toHaveLength(4)
     await vi.advanceTimersByTimeAsync(700) // 满 1.2 秒
-    expect(fake.calls).toHaveLength(6)
-    expect(fake.calls.slice(3).every((c) => c.query.q === '评审意见')).toBe(true)
+    expect(fake.calls).toHaveLength(8)
+    expect(fake.calls.slice(4).every((c) => c.query.q === '评审意见')).toBe(true)
   })
 
   it('关键词为空或超长时不发请求，回到空状态', async () => {
@@ -308,7 +330,7 @@ describe('SearchRunner', () => {
     const fake = fakeSearch()
     const first = deferred<unknown>()
     let round = 0
-    fake.on(() => (++round <= 3 ? first.promise : Promise.resolve({ items: [hit(2, '新')], total: 1 })) as Promise<unknown>)
+    fake.on(() => (++round <= 4 ? first.promise : Promise.resolve({ items: [hit(2, '新')], total: 1 })) as Promise<unknown>)
     const r = runner(fake)
     r.search(criteria({ keyword: '旧' }))
     await vi.advanceTimersByTimeAsync(300)
@@ -413,7 +435,7 @@ describe('SearchRunner', () => {
     expect(r.current.messages).toMatchObject({ total: 3, totalCapped: true, nextCursor: undefined, loadingMore: false })
     await r.loadMore('messages')
     await r.loadMore('files')
-    expect(fake.calls).toHaveLength(4)
+    expect(fake.calls).toHaveLength(5)
   })
 
   it('加载更多失败：留在当前结果上给出提示，再点一次重试', async () => {
@@ -444,7 +466,7 @@ describe('SearchRunner', () => {
     r.search(criteria({ keyword: '第二次' })) // 还在等间隔
     r.cancel()
     await vi.advanceTimersByTimeAsync(3000)
-    expect(fake.calls).toHaveLength(3)
+    expect(fake.calls).toHaveLength(4)
     expect(r.current.keyword).toBe('第一次')
     // 每次通知都是新的快照对象，界面的浅层监听才看得到变化
     expect(new Set(snapshots).size).toBe(snapshots.length)

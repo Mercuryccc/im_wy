@@ -24,6 +24,28 @@ const EMPTY: Record<'messages' | 'files' | 'spaces', (keyword: string) => Notice
   spaces: (k) => ({ kind: 'empty', title: '没有找到文件库文件', text: `没有找到文件名或正文包含“${k}”的文件库文件` }),
 }
 
+/**
+ * 公告的提示。公告只在服务端搜，搜索服务不可用时没有退路，桌面端本机也没有存，所以这几种情况单独说清楚；
+ * 其余和别的几类一样。byName 是筛选里选了发送人：接口没有这个条件，不查公告。
+ */
+export function noticeHitsNotice(bucket: SearchBucket<unknown>, keyword: string, offline: boolean, byName: boolean): Notice | undefined {
+  if (byName) return { kind: 'info', title: '选了发送人时不搜公告', text: '把“发送人”改回“全部”再看' }
+  if (offline && bucket.status !== 'ready') return { kind: 'bad', title: '连不上服务器，现在不能搜公告', text: '公告只在服务器上搜，恢复连接后再试' }
+  switch (bucket.status) {
+    // 刚清掉发送人、下一轮还没发出
+    case 'idle':
+      return LOADING
+    case 'unavailable':
+      return { kind: 'bad', title: '搜索服务暂不可用', text: '现在不能搜公告，可以到工作台的公告栏里翻看' }
+    case 'too-broad':
+      return { kind: 'warn', title: '结果过多，请缩小范围', text: '可以缩短时间范围，或者换个更具体的关键词' }
+    case 'ready':
+      return bucket.items.length ? undefined : { kind: 'empty', title: '没有找到公告', text: `没有找到标题或正文包含“${keyword}”的公告，换个关键词，或者放宽时间` }
+    default:
+      return bucketNotice(bucket, keyword, false, 'messages')
+  }
+}
+
 function suggestText(suggest: string[]): string {
   const parts = suggest.map((s) => SUGGESTIONS[s]).filter(Boolean)
   return parts.length ? `可以${parts.join('、')}` : '可以限定会话、发送人或时间'
@@ -90,10 +112,11 @@ export function filesNotice(
 }
 
 /** 还没开始搜：关键词为空，或者超过了 100 个字。可以搜时返回 undefined。 */
-export function idleNotice(keyword: string, scoped: boolean, convTitle: string, tab: 'messages' | 'files' | 'people'): Notice | undefined {
+export function idleNotice(keyword: string, scoped: boolean, convTitle: string, tab: 'messages' | 'files' | 'people' | 'notices'): Notice | undefined {
   const trimmed = keyword.trim()
   if (!trimmed) {
     if (tab === 'people') return { kind: 'empty', title: '搜索联系人和群', text: '输入姓名、拼音、工号或群名' }
+    if (tab === 'notices') return { kind: 'empty', title: '搜索公告', text: '输入标题或正文里的字，可以按时间筛选' }
     return {
       kind: 'empty',
       title: scoped ? `在「${convTitle}」里搜索` : '搜索聊天记录和文件',
