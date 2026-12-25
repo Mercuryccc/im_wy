@@ -311,6 +311,21 @@ describe('开启', () => {
     await shows('公网大模型已开启；已开放的能力还没有能用的公网模型，请到“能力路由”里选')
   })
 
+  it('知识库问答自己没有公网模型，别的能力有：写明它的回答会一起发往公网；别的都没有时才算没生效', async () => {
+    items[3] = route('kb', { allow_public: true, public_scope: 'all' })
+    items[0] = route('chat', { fallback: publicModel, allow_public: true, public_scope: 'all' })
+    await open(PublicCard, { providers: [] })
+    await ask()
+    expect(dialog()).toContain('开启后马上生效： 对话助手：全员知识库问答：全员。它自己还没有能用的公网模型，但它的回答会随上面的能力一起发往公网')
+    expect(dialog()).not.toContain('有了以后马上生效')
+    await click('.el-dialog button', '取消')
+    await closed()
+    items[0] = route('chat', { fallback: publicModel })
+    await ask()
+    expect(dialog()).toContain('但还没有能用的公网模型，有了以后马上生效： 知识库问答：全员保密部门')
+    expect(dialog()).not.toContain('开启后马上生效')
+  })
+
   it('没有敏感词时不能开启；填的时候被别人清空了也说明', async () => {
     on(WORDS, () => words({ custom: [] }))
     await open(PublicCard, { providers: [] })
@@ -388,7 +403,9 @@ describe('开启', () => {
     on('GET /admin/ai/settings', () => now)
     await click('.el-dialog button', '取消')
     await click('.public button', '重新加载')
-    expect(tag()).toBe(ON)
+    // 提供方和能力路由也重新取，同一页说的一样
+    await vi.waitFor(() => expect(line('对话助手')).toContain('DeepSeek · 第三方公网'))
+    expect([tag(), document.querySelector('.providers')!.textContent]).toEqual([ON, expect.not.stringContaining('公网已关闭')])
   })
 
   it('别人已经开启的，写明用的是别人填的文号', async () => {

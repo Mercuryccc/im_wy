@@ -514,4 +514,5 @@
 | AI 助手 | http/ai.md、stub.md | `GET /api/v1/ai/tasks/{task_id}` 和 `.../stop` 的响应增加 `space_ids`：在 AI 对话里问文件库时指定的空间，没答成的也有，供重新生成时沿用。`[]` 是没有指定（全部有权限的空间），不出现是不知道或不是在对话里问文件库 |
 | AI 助手 | http/ai.md、stub.md | `PUT /api/v1/admin/ai/routes/{feature}` 的 `selectable_models` 里和首选相同的原来会去掉，现在照样保存、照样返回；列给用户的不变，仍然只列一次。临时把首选换成用户可选的模型，换回来以后还在 |
 | 即时通讯 | messages.md、http/convs.md、http/org.md | 接口不变。被引用的消息撤回后，引用里的 `summary` 为空，原来只写了没有做到，现在推送、补拉、历史、按 ID 取、`last_msg`、搜索结果都清掉；过了保留期删掉的也一样；写明客户端收到 `recall` 时把本机引用的摘要也清掉。`GET /api/v1/convs/common-groups` 写明 `user_id` 可以传本人，返回本人在的全部群，含从列表移除的；“我的群组”从 `sync.convs` 和它一起取 |
+| AI 助手 | http/ai.md | 接口不变。写明敏感词按原样保存和匹配，管理后台保存前去掉词两头的引号；增加一条待确认 |
 | 即时通讯 | ws.md | 接口不变。`msg_remind`：桌面端和浏览器端照样弹出，响不响改为看本人的提示音开关和免打扰时段，原来写的是桌面端一定响铃 |

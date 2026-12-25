@@ -52,7 +52,7 @@ describe('敏感词表', () => {
     list = words({ custom: [] })
     await open(PublicCard, { providers: [] })
     await show()
-    expect(pageText()).toContain('一行一个，用逗号、顿号、分号隔开的也会分成几个；“1,000”这样数字中间的逗号不分')
+    expect(pageText()).toContain('一行一个，用逗号、顿号、分号隔开的也会分成几个；“1,000”这样数字中间的逗号不分。词两边的引号会去掉。')
     await type('示例甲、示例乙，示例丙\t示例丁;示例戊；示例己', '1,000 万,示例 庚,2', '3,号', '、')
     expect(pageText()).toContain('补充的词11 个')
     await save()
@@ -60,6 +60,16 @@ describe('敏感词表', () => {
     expect([sent(PUT), box()]).toEqual([[{ custom }], ''])
     await closed()
     expect(count()).toContain('补充 11 个')
+  })
+
+  it('词两头的引号去掉，只有一头有的也去掉，中间的不动；以前带着引号存的，打开后保存就去掉，不用确认删除', async () => {
+    list = words({ custom: ['“旧代号”'] })
+    await open(PublicCard, { providers: [] })
+    await show()
+    await type('“旧代号”', '“示例甲”、“示例乙”', '"示例丙', '示例丁"', '「示例戊」；『 示例己 』', '＂示例庚＂', '示例“辛”号', '“”', '《示例壬》')
+    expect(pageText()).toContain('补充的词10 个')
+    await save()
+    expect([sent(PUT), box()]).toEqual([[{ custom: ['旧代号', '示例甲', '示例乙', '示例丙', '示例丁', '示例戊', '示例己', '示例庚', '示例“辛”号', '《示例壬》'] }], ''])
   })
 
   it('以前连成一个词存下来的，打开后保存就分开；含有它的内容照样拦，不用确认删除', async () => {
