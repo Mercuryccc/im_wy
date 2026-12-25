@@ -29,7 +29,7 @@ beforeAll(async () => {
   bing = await (await Terminal.browser()).ready('bing')
   http.rest = jia.client.rest
   book.apply(await yi.client.org.sync())
-  yi.engine.onOrgChanged(() => undefined)
+  yi.engine.onOrgChanged(async () => book.apply(await yi.client.org.sync(book.version)))
 })
 afterAll(async () => {
   for (const t of [jia, yi, bing]) await t?.close()
