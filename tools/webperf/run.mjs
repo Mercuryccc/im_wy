@@ -58,16 +58,24 @@ async function login(username) {
   ws.onmessage = (m) => {
     const frame = JSON.parse(m.data)
     if (frame.t !== 'res') return
-    waiting.get(frame.id)?.(frame)
+    const w = waiting.get(frame.id)
     waiting.delete(frame.id)
+    if (frame.ok) w?.ok(frame.d)
+    else w?.fail(new Error(`${w.t} 没有成功：${js(frame.err)}`))
   }
+  ws.onclose = (e) => {
+    for (const w of waiting.values()) w.fail(new Error(`${w.t} 没有收到响应，连接断开了（${e.code}）`))
+    waiting.clear()
+  }
+  // 有一条没成功就停下：少了消息，量到的数就对不上表里写的条数
   const request = (t, d) =>
-    new Promise((ok) => {
-      waiting.set(++last, ok)
+    new Promise((ok, fail) => {
+      if (ws.readyState !== WebSocket.OPEN) return fail(new Error(`${t} 发不出去，连接已经断开`))
+      waiting.set(++last, { t, ok, fail })
       ws.send(js({ t, id: last, d }))
     })
   await request('auth', { token, device_id: session.device_id ?? session.device?.id, client_version: '1.0.0' })
-  setInterval(() => void request('ping', {}), 25_000).unref()
+  setInterval(() => void request('ping', {}).catch(() => undefined), 25_000).unref() // 断开了由下一次发消息报错
   const send = (convId, text) => request('msg.send', { id: uuid7(), conv_id: convId, kind: 'text', content: { text } })
   return { api, send }
 }
@@ -75,10 +83,12 @@ async function login(username) {
 /** 建两个群：一个人多，一个消息多。 */
 async function seed(me, other) {
   const ids = [17, 21]
-  const run = Date.now() % 1e7
+  // 手机号和接口桩的示例同一段（1380000 开头，2000 以前留给示例）；按现有人数往后排，重复跑也不撞号
+  let no = 2000 + (await me.api('GET', '/admin/users?page=1&page_size=1')).total
+  if (no + num('members') > 10_000) throw new Error('接口桩里的人太多，虚构的手机号用完了，重启一下接口桩')
   while (ids.length < num('members') - 1) {
-    const no = run + ids.length
-    const { user } = await me.api('POST', '/admin/users', { display_name: `测试${String(ids.length).padStart(4, '0')}`, employee_no: `T${no}`, phone: `139${String(no).padStart(8, '0')}`, depts: [{ dept_id: DEPT, title: '测试', primary: true }] })
+    no++
+    const { user } = await me.api('POST', '/admin/users', { display_name: `测试${String(ids.length).padStart(4, '0')}`, employee_no: `T${no}`, phone: `1380000${no}`, depts: [{ dept_id: DEPT, title: '测试', primary: true }] })
     ids.push(user.id)
   }
   const crowd = await me.api('POST', '/convs/groups', { name: '人多的群', user_ids: ids })
@@ -269,6 +279,12 @@ const growth = (what, a, b) => `${what && `${what}：`}JS 堆 ${mb(a.heap)} → 
 
 // ---- 开始 ----
 
+// 会用系统管理员的账号建几百个人、发上万条消息，所以只许连本机
+const host = URL.canParse(opt.server) ? new URL(opt.server).hostname : ''
+if (!['localhost', '127.0.0.1'].includes(host)) {
+  console.error(`只能连本机的接口桩（localhost 或 127.0.0.1），不能连 ${opt.server}`)
+  process.exit(2)
+}
 if (!opt.password) {
   console.error('没有给示例账号的密码：用 --password 或环境变量 IM_STUB_PASSWORD，见 docs/api/stub.md')
   process.exit(2)
