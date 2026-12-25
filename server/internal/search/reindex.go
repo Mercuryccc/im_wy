@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,10 +35,15 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 		return task.Result{}, err
 	}
 	p.total = total
+	quiet := &progress{set: func(int) {}}
 	var names []string
 	var indexed, failed int64
 	for _, f := range families {
-		b, n, bad, err := s.rebuild(ctx, f, p)
+		step := quiet
+		if f == messages {
+			step = p
+		}
+		b, n, bad, err := s.rebuild(ctx, f, step)
 		if err != nil {
 			s.Auditor.Record(ctx, auth.AuditEntry{Action: "search.reindex.run", Role: protocol.AuditActorOps, Summary: "重建失败",
 				Detail: map[string]any{"run_id": r.ID, "result": protocol.MonitorRunFailed}})
@@ -58,7 +64,11 @@ func (s *Indexer) reindex(ctx context.Context, r *task.JobRun) (task.Result, err
 
 // rebuildKB 是定时任务 ai_kb_rebuild：不定时，由后台发起，只重建知识库。
 func (s *Indexer) rebuildKB(ctx context.Context, r *task.JobRun) (task.Result, error) {
-	b, indexed, failed, err := s.rebuild(ctx, kb, &progress{set: func(int) {}})
+	total, err := s.q.KBFileCount(ctx)
+	if err != nil {
+		return task.Result{}, err
+	}
+	b, indexed, failed, err := s.rebuild(ctx, kb, &progress{total: total, set: func(pct int) { _ = r.SetProgress(ctx, pct) }})
 	if err != nil {
 		return task.Result{}, err
 	}
@@ -69,7 +79,7 @@ func (s *Indexer) rebuildKB(ctx context.Context, r *task.JobRun) (task.Result, e
 	return res, nil
 }
 
-// progress 按读过的消息条数算进度；文件、公告比消息少得多，不单独算。
+// progress 按读过的条数算进度：重建全部索引时只数消息，文件、公告比它少得多；只重建知识库时数文件。
 type progress struct {
 	set         func(pct int)
 	total, done int64
@@ -110,7 +120,7 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 	case people:
 		next = s.allPeople()
 	case kb:
-		next = s.allKB(&jobs)
+		next = s.allKB(p, &jobs)
 	}
 	indexed, failed, err = s.fill(ctx, b, next)
 	if err != nil {
@@ -131,6 +141,11 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 			return b, indexed, failed, err
 		}
 	}
+	if f == kb {
+		if err := s.dropGoneJobs(ctx); err != nil {
+			return b, indexed, failed, err
+		}
+	}
 	select { // 等正在用旧索引的查询做完
 	case <-time.After(s.x.grace):
 	case <-ctx.Done():
@@ -139,6 +154,20 @@ func (s *Indexer) rebuild(ctx context.Context, f *family, p *progress) (b *build
 		s.log.WarnContext(ctx, "没删掉换下来的旧索引，下次重建时再删", "err", err)
 	}
 	return b, indexed, failed, nil
+}
+
+// dropGoneJobs 删掉已经不在文件库里的文件的状态：重建途中删除、进回收站的，状态是按之前读到的样子记的。
+func (s *Indexer) dropGoneJobs(ctx context.Context) error {
+	ids, err := s.q.GoneIndexJobs(ctx)
+	if err != nil {
+		return err
+	}
+	for part := range slices.Chunk(ids, reindexPage) {
+		if err := s.q.DeleteIndexJobs(ctx, part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fill 把 next 一批批给出的文档写进新索引，直到它给出空的。

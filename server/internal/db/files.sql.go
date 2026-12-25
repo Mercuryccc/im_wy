@@ -1161,10 +1161,12 @@ func (q *Queries) MarkPreviewQueued(ctx context.Context, arg MarkPreviewQueuedPa
 }
 
 const markTextPending = `-- name: MarkTextPending :execrows
-UPDATE blobs SET text_status = 'pending' WHERE id = ? AND text_status = 'none'
+UPDATE blobs SET text_status = 'pending' WHERE id = ?
+  AND (text_status = 'none' OR text_status = 'failed' AND text_blob_id IS NULL AND preview_status IN ('ready', 'failed', 'timeout'))
 `
 
-// 名称是 PDF 或纯文本、blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。
+// blob 还没安排过正文抽取时改为 pending（同一内容只抽取一次）。扩展名改对以后要再抽取一次：以前当成 Office 文件没转成的，
+// 和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
 func (q *Queries) MarkTextPending(ctx context.Context, id []byte) (int64, error) {
 	result, err := q.db.ExecContext(ctx, markTextPending, id)
 	if err != nil {

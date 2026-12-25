@@ -2,6 +2,8 @@ package ai
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,29 @@ func (e *groupEnv) summarize(t *testing.T, uid int64, scope string, want any) st
 	var v protocol.AITaskStarted
 	e.call(t, uid, "POST", "/api/v1/ai/summary", fmt.Sprintf(`{"conv_id":%d,"range":%q}`, e.conv, scope), want, &v)
 	return "/api/v1/ai/tasks/" + v.TaskID
+}
+
+// 消息太多要截短时，不留下半截号码：脱敏在这以后，认不出来就发到公网去了。
+func TestFitWholeNumbers(t *testing.T) {
+	var lines []im.Line
+	for i := range 500 {
+		lines = append(lines, im.Line{Name: "周敏", At: t0, Text: strings.Repeat("字", i%30) + "电话13800000000，卡号6222 0000 0000 0000 000，邮箱zhang.san@example.com"})
+	}
+	runs := regexp.MustCompile(`[0-9@.a-z][0-9@.a-z ]{3,}`)
+	for _, limit := range []int{20000, 12000, 5000} {
+		text, whole := fit(lines, t0, limit), 0
+		for _, s := range strings.Split(text, "\n") {
+			_, s, _ = strings.Cut(s, "] ")
+			for _, w := range runs.FindAllString(s, -1) {
+				if whole++; !slices.Contains([]string{"13800000000", "6222 0000 0000 0000 000", "zhang.san@example.com"}, w) {
+					t.Fatalf("%d 字时剩下半截的 %q", limit, w)
+				}
+			}
+		}
+		if n := strings.Count(text, "\n"); n != 500 || limit == 20000 && whole == 0 {
+			t.Errorf("%d 字时有 %d 条、%d 个号码", limit, n, whole)
+		}
+	}
 }
 
 // 只带本人能看到的；结果只给发起的终端，不写进群。

@@ -24,6 +24,12 @@ async function send(method: string, path: string, data?: unknown): Promise<unkno
   return handler(data as never)
 }
 
+/** 查询参数只能是一层，值是文字、数字、开关或它们的数组：多包一层时，真的连接层会发出“[object Object]”。 */
+function flat(query?: unknown): unknown {
+  for (const [k, v] of Object.entries(query ?? {})) if (typeof v === 'object' && v !== null && !Array.isArray(v)) throw new Error(`查询参数 ${k} 不能是对象`)
+  return query
+}
+
 let onState: ((state: string) => void) | undefined
 /** 会话失效：同连接层，状态马上变成未登录并通知（要先用 watchSession 接上）。 */
 export function signOut(): void {
@@ -37,11 +43,11 @@ export const fakeClient = {
   onWiped: () => () => undefined,
   logout: (): void => void calls.push({ method: 'LOGOUT', path: '' }),
   rest: {
-    get: (path: string, query?: unknown) => send('GET', path, query),
+    get: (path: string, query?: unknown) => send('GET', path, flat(query)),
     post: (path: string, body?: unknown) => send('POST', path, body),
     patch: (path: string, body?: unknown) => send('PATCH', path, body),
     put: (path: string, body?: unknown) => send('PUT', path, body),
-    delete: (path: string, query?: unknown) => send('DELETE', path, query),
+    delete: (path: string, query?: unknown) => send('DELETE', path, flat(query)),
     request: (method: string, path: string, opts?: { body?: unknown }) => send(method, path, opts?.body),
   },
 }

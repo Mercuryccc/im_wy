@@ -14,6 +14,9 @@ import LogDetail from './LogDetail.vue'
 import LogFilter from './LogFilter.vue'
 import { NOT_PEOPLE, ROLES, blank, byActor, byTarget, filtered, onlyRecent, toQuery, type LogFilter as Filter } from './logs'
 
+/** 从别的页面过来时先选好的操作，例如统一认证页的“sso.”（整个模块）。 */
+const props = defineProps<{ action?: string }>()
+
 const columns: ColumnDef[] = [
   { prop: 'at', label: '时间', width: 160, slot: true },
   { prop: 'actor_name', label: '账号', width: 184, slot: true },
@@ -25,7 +28,7 @@ const columns: ColumnDef[] = [
 ]
 const wide = useWide()
 /** 正在填的条件；used 是点“查询”那一刻的，翻页时按它查。 */
-const filter = ref(blank())
+const filter = ref({ ...blank(), action: props.action ?? '' })
 const detail = ref<InstanceType<typeof LogDetail>>()
 const used = ref<AuditLogQuery>({})
 const { rows, page, hasNext, loading, failed, first, next, prev } = useCursorPages<AuditLogEntry>(
