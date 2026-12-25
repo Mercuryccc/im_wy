@@ -14,6 +14,7 @@ import type { ConvBrief, ConvMember, ConvMemberRead, FilePolicyResponse, Frame, 
 import {
   ApiError,
   OrgBook,
+  RECALL_WINDOW_MS,
   SearchRunner,
   SyncEngine,
   conversationCaps,
@@ -284,6 +285,7 @@ export function start(): void {
   offs.push(
     im.onStateChange(onClientState),
     im.onPush(onPush),
+    im.onRecallWindow((ms) => (recallWindowMs.value = ms)),
     engine.onConversations(() => void refreshConversations()),
     engine.onMessages((convId) => void onEngineMessages(convId)),
     engine.onRemind(onRemind),
@@ -1131,6 +1133,9 @@ export async function sendTextTo(convId: number, text: string): Promise<void> {
 export function resend(convId: number, msgId: string, ask?: AskOptions): void {
   engine.resend(convId, msgId, ask)
 }
+
+/** 撤回时限（毫秒）：后台能改，连上时和改了以后由服务端告诉。 */
+export const recallWindowMs = ref(RECALL_WINDOW_MS)
 
 export async function recall(convId: number, msgId: string): Promise<void> {
   if (blockedOffline()) return

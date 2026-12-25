@@ -17,7 +17,7 @@ const msg = (over: Partial<StoredMessage> = {}): StoredMessage =>
 const context = (role = 'member', convType = 'group'): RowContext => ({
   meId: 9, convType, nameOf: (id) => NAMES[id], roleOf: (id) => (id === 12 ? 'admin' : undefined), caps: conversationCaps(conv({ id: 2048, type: convType, role, owner_id: role === 'owner' ? 9 : 21, status: 'active' }), 9),
   reads: [9, 12, 17, 21].map((user_id) => ({ user_id, read_seq: user_id === 21 ? 12 : 3, joined_seq: 0 })),
-  serverNow: NOW, wallNow: NOW, originalText: () => '原来写的',
+  serverNow: NOW, wallNow: NOW, recallWindowMs: 120_000, originalText: () => '原来写的',
 })
 
 /** 最后一行（前面是日期分隔条、被引用的消息）。 */
@@ -91,6 +91,22 @@ describe('消息行', () => {
     expect(item('撤回')!.textContent).toContain('剩 59 秒')
     await vi.advanceTimersByTimeAsync(60_000)
     expect([panel(), toasts.value.at(-1)?.text, w.emitted('recall')]).toEqual([null, '超过 2 分钟，不能再撤回', undefined])
+  })
+
+  it('后台改了时限：剩余时间、说明和到时的提示都按新的', async () => {
+    vi.useFakeTimers({ now: NOW })
+    const at = (recallWindowMs: number, age = 3_600_000) => row([msg({ sender_id: 9, created_at: ago(age) })], undefined, { recallWindowMs })
+    const w = open(at(86_400_000))
+    await menu(w)
+    expect(item('撤回')!.textContent).toContain('剩 23 小时 0 分')
+    expect(panel()!.textContent).toContain('发出 24 小时内可撤回')
+    await w.setProps({ vm: at(5_400_000) }) // 开着菜单时改的
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(item('撤回')!.textContent).toContain('剩 29 分 59 秒')
+    expect(panel()!.textContent).toContain('发出 1 小时 30 分钟内可撤回')
+    await w.setProps({ vm: at(300_000) })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([panel(), toasts.value.at(-1)?.text]).toEqual([null, '超过 5 分钟，不能再撤回'])
   })
 
   it('自己发的早就过了 2 分钟：菜单里没有撤回，一直开着也不收起、不提示', async () => {

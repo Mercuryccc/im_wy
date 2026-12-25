@@ -11,8 +11,15 @@ export const UNKNOWN_MSG_TEXT = '[暂不支持的消息，请升级客户端]'
 export const SELF_CONV_TITLE = '文件传输助手'
 export const UNKNOWN_USER_NAME = '某同事'
 
-/** 撤回时限的默认值（2 分钟）；实际时限由系统设置 recall_window 决定，超时以服务端返回为准。 */
+/** 撤回时限的默认值（2 分钟）：还没取到服务端的时用它（ImClient.onRecallWindow）。 */
 export const RECALL_WINDOW_MS = 120_000
+
+/** 撤回时限的说法：“2 分钟”“1 小时”“1 小时 30 分钟”（后台按整分钟设，最长 24 小时）。 */
+export function recallWindowText(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60]
+  return [h && `${h} 小时`, (m || !h) && `${m} 分钟`].filter(Boolean).join(' ')
+}
 
 // ---- 会话与消息的标题、摘要 ----
 

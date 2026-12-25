@@ -30,7 +30,7 @@ function message(mine: boolean, href: string): VueWrapper {
   const vm = {
     kind: 'message', key: 'm1', seq: 1, mine, senderId: 21, senderKind: 'user', senderName: '李娜', roleTag: '', tag: '', time: '10:00',
     text: href, segments: [{ type: 'link', text: href, href }], summary: '', file: undefined, quote: undefined, read: undefined,
-    state: undefined, error: undefined, canQuote: false, canRecall: false, recallDeadline: undefined, createdAt: 0,
+    state: undefined, error: undefined, canQuote: false, canRecall: false, recallDeadline: undefined, recallWindowMs: 120_000, createdAt: 0,
   } as const
   const props = { vm, avatarOf: () => undefined, nameOf: () => undefined, highlight: false, now: 0, onOpenLink: openLink }
   return mount(MessageRow, { props: props as never })

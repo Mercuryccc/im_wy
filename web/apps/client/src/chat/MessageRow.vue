@@ -2,12 +2,12 @@
 /**
  * 消息流里的一行：日期分隔线、系统提示（含“你撤回了一条消息 · 重新编辑”）、消息。
  * 消息分他人的（头像 + 姓名 / 角色 / 时间 + 气泡）和本人的（蓝色气泡 + 左侧一列：操作“…”、已读人数）。
- * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人 2 分钟内的消息或群主 / 群管理员显示。
+ * 操作菜单和已读名单是浮层；撤回项带剩余时间，只对本人在撤回时限内的消息或群主 / 群管理员显示。
  * 图片、文件、聊天记录、应用发的卡片和链接用卡片显示，Markdown 在气泡里显示；表情消息按原图显示（不带气泡，动图照常播放），图片和表情的菜单里有“添加到表情”。
  * 只显示和抛出事件，数据来自 chat/rows.ts 的显示数据。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { STICKER_BOX, fitImage, type DirectReceiving } from '@im/core'
+import { STICKER_BOX, fitImage, recallWindowText, type DirectReceiving } from '@im/core'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
@@ -126,7 +126,7 @@ watch(menuOpen, (open) => {
     // 开着的时候到了时限：收起菜单。原来就没有倒计时的（没有时限，或早就过了）不管
     if (counting && leftMs.value <= 0 && msg.value?.recallDeadline !== undefined) {
       menuOpen.value = false
-      toast('超过 2 分钟，不能再撤回', 'warn')
+      toast(`超过 ${recallWindowText(msg.value.recallWindowMs)}，不能再撤回`, 'warn')
     }
   }, 1000)
 })
@@ -140,6 +140,7 @@ const showRecall = computed(() => !!msg.value?.canRecall && (msg.value.recallDea
 const leftLabel = computed(() => {
   if (leftMs.value <= 0 || msg.value?.recallDeadline === undefined) return ''
   const total = Math.ceil(leftMs.value / 1000)
+  if (total >= 3600) return `剩 ${Math.floor(total / 3600)} 小时 ${Math.floor((total % 3600) / 60)} 分`
   const minutes = Math.floor(total / 60)
   const seconds = total % 60
   return minutes > 0 ? `剩 ${minutes} 分 ${seconds} 秒` : `剩 ${seconds} 秒`
@@ -485,7 +486,7 @@ async function copy(): Promise<void> {
               >{{ leftLabel }}</span>
             </button>
             <p class="mnote">
-              发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
+              发出 {{ recallWindowText(vm.recallWindowMs) }}内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
             </p>
           </div>
         </ImPop>
@@ -682,7 +683,7 @@ async function copy(): Promise<void> {
                 >{{ leftLabel }}</span>
               </button>
               <p class="mnote">
-                发出 2 分钟内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
+                发出 {{ recallWindowText(vm.recallWindowMs) }}内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
               </p>
             </div>
           </ImPop>
