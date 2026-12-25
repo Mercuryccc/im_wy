@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,24 +108,20 @@ func (s *Service) view(ctx context.Context, viewerID int64) (*View, error) {
 	return v, nil
 }
 
-// deptViews 把部门转成响应里的对象，并给 viewer 是成员的部门群带上 group_conv_id。
-func (s *Service) deptViews(ctx context.Context, v *View, ds []*Dept) ([]protocol.OrgDept, error) {
-	groups, err := s.convs.DeptGroups(ctx, v.Viewer.ID)
-	if err != nil {
-		return nil, err
-	}
+// deptViews 把部门转成响应里的对象，并带上 group_conv_id；groups 是 viewer 是成员的部门群。
+func deptViews(v *View, ds []*Dept, groups map[int64]int64) []protocol.OrgDept {
 	out := make([]protocol.OrgDept, 0, len(ds))
 	for _, d := range ds {
 		od := v.Dept(d)
 		od.GroupConvID = groups[d.ID]
 		out = append(out, od)
 	}
-	return out, nil
+	return out
 }
 
 // ---- 同步 ----
 
-// version 是通讯录同步的版本：变更序号、全量序号、viewer 的摘要（本人所属部门和字段可见范围）、签发时间。
+// version 是通讯录同步的版本：变更序号、全量序号、viewer 的摘要（见 viewerDigest）、签发时间。
 type version struct {
 	seq, full int64
 	digest    string
@@ -148,8 +146,9 @@ func parseVersion(s string) (version, bool) {
 	return version{seq: seq, full: full, digest: p[3], at: at}, true
 }
 
-// viewerDigest 是 viewer 的所属部门和字段可见范围的摘要：变了就要全量同步（docs/api/http/org.md）。
-func viewerDigest(viewer *User, scopes FieldScopes) string {
+// viewerDigest 是 viewer 的所属部门、所在的部门群和字段可见范围的摘要：变了就要全量同步（docs/api/http/org.md）。
+// 部门群在组织数据改完以后才跟着调整，那时变更序号不再变，要靠它让客户端拿到新的 group_conv_id。
+func viewerDigest(viewer *User, scopes FieldScopes, groups map[int64]int64) string {
 	ids := make([]int64, 0, len(viewer.Depts))
 	for _, m := range viewer.Depts {
 		ids = append(ids, m.DeptID)
@@ -159,6 +158,9 @@ func viewerDigest(viewer *User, scopes FieldScopes) string {
 	for _, id := range ids {
 		h.Write(strconv.AppendInt(nil, id, 10))
 		h.Write([]byte{','})
+	}
+	for _, id := range slices.Sorted(maps.Keys(groups)) {
+		_, _ = fmt.Fprintf(h, "%d:%d,", id, groups[id])
 	}
 	h.Write(scopes.digest())
 	return hex.EncodeToString(h.Sum(nil))[:12]
@@ -174,9 +176,13 @@ func (s *Service) Sync(ctx context.Context, viewerID int64, since string) (*prot
 	if err != nil {
 		return nil, err
 	}
+	groups, err := s.convs.DeptGroups(ctx, viewerID)
+	if err != nil {
+		return nil, err
+	}
 	snap := v.s
 	now := s.now()
-	cur := version{seq: snap.State.Seq, full: snap.State.FullSeq, digest: viewerDigest(v.Viewer, scopes), at: now.Unix()}
+	cur := version{seq: snap.State.Seq, full: snap.State.FullSeq, digest: viewerDigest(v.Viewer, scopes, groups), at: now.Unix()}
 	resp := &protocol.OrgSyncResponse{Depts: []protocol.OrgDept{}, Users: []protocol.OrgContact{},
 		RemovedDeptIDs: []int64{}, RemovedUserIDs: []int64{}}
 
@@ -221,9 +227,7 @@ func (s *Service) Sync(ctx context.Context, viewerID int64, since string) (*prot
 			resp.Users = append(resp.Users, v.Contact(u, scopes))
 		}
 	}
-	if resp.Depts, err = s.deptViews(ctx, v, ds); err != nil {
-		return nil, err
-	}
+	resp.Depts = deptViews(v, ds, groups)
 	return resp, nil
 }
 
@@ -235,10 +239,11 @@ func (s *Service) Depts(ctx context.Context, viewerID int64) (*protocol.OrgDeptL
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.deptViews(ctx, v, v.Depts())
+	groups, err := s.convs.DeptGroups(ctx, viewerID)
 	if err != nil {
 		return nil, err
 	}
+	items := deptViews(v, v.Depts(), groups)
 	for i := range items {
 		items[i].MemberCount = v.MemberCount(items[i].ID)
 	}

@@ -187,6 +187,12 @@ func TestSyncDelta(t *testing.T) {
 	if r := must(e.svc.Sync(ctx, 40, v40)); r.Mode != protocol.OrgSyncModeFull {
 		t.Errorf("本人部门变了 mode = %s", r.Mode)
 	}
+	// 部门群是随后才调整好的，变更序号没变：也要全量，带上新的 group_conv_id。
+	v40 = must(e.svc.Sync(ctx, 40, "")).Version
+	e.svc.convs.(fakeConvs).groups[40] = map[int64]int64{2: 3002}
+	if r := must(e.svc.Sync(ctx, 40, v40)); r.Mode != protocol.OrgSyncModeFull || !slices.ContainsFunc(r.Depts, func(d protocol.OrgDept) bool { return d.GroupConvID == 3002 }) {
+		t.Errorf("部门群变了 = %+v", r)
+	}
 	// 可见性规则变了（全量序号）：全量。
 	v21 = must(e.svc.Sync(ctx, 21, "")).Version
 	e.store.change(func(d *Data) { d.State = State{Seq: 14, FullSeq: 14}; d.Rules = nil })

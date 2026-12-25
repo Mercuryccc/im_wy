@@ -61,6 +61,10 @@ type Versions interface {
 type Groups interface {
 	// TransferOwnedGroups 在账号停用后转让他担任群主的群，返回转让了的群和没有其他可用成员、没有转让的群。
 	TransferOwnedGroups(ctx context.Context, userID int64) (done []im.OwnerTransfer, left []int64, err error)
+	// DeptsChanged 在部门、人员或部门管理员的变化提交后通知部门群跟着调整，不等结果。
+	DeptsChanged()
+	// HoldDepts 让部门群等到调用 release 以后再调整：逐人提交的批量操作在每个群里只写一条事件。
+	HoldDepts() (release func())
 }
 
 // Spaces 是文件库提供的操作，由 space.Service 实现。
