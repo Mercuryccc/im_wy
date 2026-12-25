@@ -8,7 +8,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
 import { toast } from '../im/notify'
-import { cleanHtml, draftToHtml, draftTracker, hasText, nodesToHtml, safeHref, textToHtml, type Drafted, type Picked } from './body'
+import { cleanHtml, draftToHtml, draftTracker, escapeText, hasText, nodesToHtml, safeHref, textToHtml, type Drafted, type Picked } from './body'
 import './body.css'
 
 const model = defineModel<string>({ required: true })
@@ -30,8 +30,8 @@ let saved: Range | undefined
 /** 光标最后在哪：点右边的“AI 起草”时焦点已经不在这里。 */
 let caret: Range | undefined
 const tracker = draftTracker()
-/** 正在放进来的一稿。 */
-let placing: string | undefined
+/** 正在放进来的一稿；into 是放进原来的哪个框，没有就是新的一框。 */
+let placing: { source: string; into?: HTMLElement; before: HTMLElement[] } | undefined
 
 const FORMATS = [
   { cmd: 'bold', label: '加粗', key: 'Ctrl+B', tag: 'b', text: 'B' },
@@ -51,21 +51,27 @@ function run(cmd: string, value?: string): void {
 
 function changed(): void {
   if (!box.value) return
-  const at = draftBox()
-  const inner = at && nodesToHtml(at.childNodes)
-  const drafted = placing === undefined ? tracker.see(inner) : tracker.put(inner ?? '', placing)
-  at?.classList.toggle('aiins', !!drafted)
+  const boxes = draftBoxes()
+  const target = placing && (placing.into ?? boxes.find((b) => !placing!.before.includes(b)))
+  let drafted: Drafted | undefined
+  for (const at of boxes) {
+    const inner = nodesToHtml(at.childNodes)
+    const one = at === target ? tracker.put(inner, placing!.source, at) : tracker.see(inner, at)
+    at.classList.toggle('aiins', !!one)
+    drafted = one ?? drafted
+  }
   const nodes = Array.from(box.value.childNodes)
   // 起草内容后面留给接着写的空段落，没写就不算进正文
-  if (at && nodes.at(-2) === at && isBlank(nodes.at(-1)!)) nodes.pop()
+  if (boxes.includes(nodes.at(-2) as HTMLElement) && isBlank(nodes.at(-1)!)) nodes.pop()
   model.value = nodesToHtml(nodes)
   empty.value = !hasText(model.value) && !box.value.querySelector('li, table, hr')
   emit('drafted', drafted)
   refreshState()
 }
 
-/** 放起草内容的框；data-ai 一直在，底色（.aiins）只在里面还是起草内容时有。 */
-const draftBox = () => box.value?.querySelector<HTMLElement>('[data-ai]') ?? undefined
+/** 放起草内容的框；data-ai 一直在，底色（.aiins）只在里面还是起草内容时有。留着前一稿另外插入时不止一个，换稿换最后一个。 */
+const draftBoxes = () => Array.from(box.value?.querySelectorAll<HTMLElement>('[data-ai]') ?? [])
+const draftBox = () => draftBoxes().filter((b) => b.classList.contains('aiins')).at(-1) ?? draftBoxes().at(-1)
 const isBlank = (node: Node) => node.nodeName === 'P' && !node.textContent
 
 function blankLine(): HTMLElement {
@@ -109,22 +115,22 @@ function tighten(range: Range): Range | undefined {
   return out
 }
 
-const INLINE = 'b, strong, i, em, u, s, a'
+const MARKS = 'b, strong, i, em, u, s'
+const INLINE = `${MARKS}, a`
 /** 只在一个列表项、标题、单元格里，或在同一个列表里选几项时不算：替换后还在。 */
 const BLOCK = 'ul, ol, h2, h3, h4, blockquote, table, tr, th, td, hr'
 
+const elementOf = (node: Node) => (node instanceof Element ? node : node.parentElement)
+
 function styled(range: Range): boolean {
-  const at = range.commonAncestorContainer
-  return !!range.cloneContents().querySelector(`${INLINE}, ${BLOCK}`) || !!(at instanceof Element ? at : at.parentElement)?.closest(INLINE)
+  return !!range.cloneContents().querySelector(`${INLINE}, ${BLOCK}`) || !!elementOf(range.commonAncestorContainer)?.closest(INLINE)
 }
 
 /** 放进 AI 起草的内容：已经有一稿时换掉它，没有时放在光标所在那一段的后面；apart 是留着前一稿，放在它后面。 */
 function insertDraft(text: string, apart = false): void {
   if (!box.value) return
   box.value.focus()
-  placing = text
-  place(draftToHtml(text), apart)
-  placing = undefined
+  place(text, apart)
   // 光标放到底色外面，接着写的字是自己的
   const mine = draftBox()
   if (!mine) return
@@ -135,8 +141,15 @@ function insertDraft(text: string, apart = false): void {
   mine.scrollIntoView({ block: 'nearest' })
 }
 
-function place(html: string, apart: boolean): void {
+function place(source: string, apart: boolean): void {
   if (!box.value) return
+  const html = draftToHtml(source)
+  // 只算最后放进去的这一步：前面退出列表时，框里还是前一稿
+  const put = (value: string, into?: HTMLElement) => {
+    placing = { source, into, before: draftBoxes() }
+    run('insertHTML', value)
+    placing = undefined
+  }
   const range = document.createRange()
   const old = draftBox()
   if (old && !apart && (old.classList.contains('aiins') || !old.textContent)) {
@@ -149,10 +162,10 @@ function place(html: string, apart: boolean): void {
       range.selectNodeContents(old)
       select(range)
     }
-    return run('insertHTML', html)
+    return put(html, old)
   }
-  old?.removeAttribute('data-ai')
-  old?.classList.remove('aiins')
+  // 里面已经是自己写的字，以后不用再认
+  if (old && !old.classList.contains('aiins')) old.removeAttribute('data-ai')
   let at: Node | null | undefined = apart ? old : caret && box.value.contains(caret.endContainer) ? caret.endContainer : box.value.lastChild
   while (at && at.parentNode !== box.value) at = at.parentNode
   let line = at ?? box.value.lastChild
@@ -164,7 +177,7 @@ function place(html: string, apart: boolean): void {
   }
   range.setStart(line, 0)
   select(range)
-  run('insertHTML', `<div class="aiins" data-ai>${html}</div>`)
+  put(`<div class="aiins" data-ai>${html}</div>`)
 }
 
 /** 用润色的结果换掉选中的那段；那段已经改过时不换，返回原因。 */
@@ -172,10 +185,43 @@ function replacePicked(target: Picked, text: string): string | undefined {
   if (!box.value?.contains(target.range.commonAncestorContainer) || target.range.toString() !== target.raw) return '这段文字已经改过，请重新选中再润色'
   box.value.focus()
   select(target.range)
-  // 直接打字会沿用开头那个字的加粗、链接，先去掉
-  if (target.styled) for (const cmd of ['unlink', 'removeFormat']) run(cmd)
-  run('insertText', text.replace(/\s*\n\s*/g, '\n'))
+  const next = text.trim().replace(/\s*\n\s*/g, '\n')
+  const at = elementOf(target.range.commonAncestorContainer)
+  const part = target.range.cloneContents()
+  const has = (what: string) => !!part.querySelector(what) || !!at?.closest(what)
+  // 直接打字会沿用开头那个字的加粗、链接，所以有格式的用 insertHTML。一条命令撤销一次就回到原样；
+  // 跨着列表、小标题的，或列表里的链接，insertHTML 会放错地方，只好先去掉格式再打字
+  if (!has(INLINE)) run('insertText', next)
+  else if (!has(BLOCK)) run('insertHTML', textToHtml(next))
+  else if (!next.includes('\n') && !part.querySelector(BLOCK) && !at?.closest('a')) run('insertHTML', escapeText(next))
+  else {
+    if (has('a')) run('unlink')
+    if (has(MARKS)) run('removeFormat')
+    run('insertText', next)
+  }
   return undefined
+}
+
+/** 要打字、粘贴了，选区盖住了框里的全部文字：和先删光再写一样，新写的是自己的。 */
+function leaveDraft(): void {
+  const sel = document.getSelection()
+  const range = sel?.rangeCount ? sel.getRangeAt(0) : undefined
+  if (!range || range.collapsed) return
+  for (const at of draftBoxes()) {
+    if (!range.intersectsNode(at)) continue
+    const [head, tail] = [document.createRange(), document.createRange()]
+    head.selectNodeContents(at)
+    tail.selectNodeContents(at)
+    if (range.compareBoundaryPoints(Range.START_TO_START, head) > 0) head.setEnd(range.startContainer, range.startOffset)
+    else head.collapse(true)
+    if (range.compareBoundaryPoints(Range.END_TO_END, tail) < 0) tail.setStart(range.endContainer, range.endOffset)
+    else tail.collapse(false)
+    if (!`${head}${tail}`.trim()) tracker.see('', at)
+  }
+}
+
+function beforeInput(e: Event): void {
+  if ((e as InputEvent).inputType.startsWith('insert')) leaveDraft()
 }
 
 function insert(data: DataTransfer | null): void {
@@ -183,6 +229,7 @@ function insert(data: DataTransfer | null): void {
   const html = data.getData('text/html')
   const text = data.getData('text/plain')
   const clean = html ? cleanHtml(html) : ''
+  leaveDraft()
   if (hasText(clean)) run('insertHTML', clean)
   else if (text) run('insertHTML', textToHtml(text))
   else if (data.files.length) toast('正文里不能放图片和文件，请用下面的“添加附件”', 'warn', 4000)
@@ -366,6 +413,7 @@ defineExpose({ insertDraft, replacePicked })
         aria-multiline="true"
         aria-label="正文"
         spellcheck="false"
+        @beforeinput="beforeInput"
         @input="changed"
         @paste.prevent="insert($event.clipboardData)"
         @drop.prevent="onDrop"

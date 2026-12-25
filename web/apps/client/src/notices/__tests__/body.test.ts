@@ -30,7 +30,7 @@ describe('正文里是哪一稿起草内容', () => {
 
   it('自己改过的认得出来；换稿后撤销，认回前一稿，改过的也一样', () => {
     const t = draftTracker()
-    expect(t.see()).toBeUndefined()
+    expect(t.see('')).toBeUndefined()
     expect(t.put(one, '甲')).toEqual({ source: '甲', edited: false })
     const mine = '<p>各部门：</p>' + one
     expect(t.see(mine)).toEqual({ source: '甲', edited: true })
@@ -54,7 +54,27 @@ describe('正文里是哪一稿起草内容', () => {
     expect(t.see('<p>自己写的</p>')).toBeUndefined()
     expect(t.see('<p><br></p>')).toBeUndefined()
     expect(t.see(one + '<p>补充</p>')).toEqual({ source: '甲', edited: true })
-    expect(t.see()).toBeUndefined() // 整个框撤销掉
+  })
+
+  it('改过以后逐字删光，一步撤销回来仍算；自己另写的，撤销再重做不算', () => {
+    const t = draftTracker()
+    t.put(one, '甲')
+    const mine = '<p>各部门：一、甲</p>'
+    t.see(mine)
+    for (const left of ['各部门：一、', '各部门', '各', '<br>']) t.see(`<p>${left}</p>`)
+    t.see('<p>自己写的</p>')
+    t.see('<p><br></p>')
+    expect(t.see('<p>自己写的</p>')).toBeUndefined()
+    t.see('<p><br></p>')
+    expect(t.see(mine)).toEqual({ source: '甲', edited: true })
+  })
+
+  it('有几个框时各记各的', () => {
+    const t = draftTracker()
+    const [a, b] = [{}, {}]
+    t.put(one, '甲', a)
+    t.put(two, '乙', b)
+    expect([t.see('', a), t.see(two, b), t.see('<p>自己写的</p>', a), t.see(two + '<p>补充</p>', b)]).toEqual([undefined, { source: '乙', edited: false }, undefined, { source: '乙', edited: true }])
   })
 })
 

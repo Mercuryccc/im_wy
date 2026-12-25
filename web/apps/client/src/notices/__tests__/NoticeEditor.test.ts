@@ -66,14 +66,19 @@ describe('放进 AI 起草的内容', () => {
     expect(e.body()).toBe('<p>一、乙</p><p>综合办公室</p>')
   })
 
-  it('底色里的自己改过：能认出来；另外插入时前一稿连同改过的都留着，不再算起草内容', () => {
+  it('底色里的自己改过：能认出来；另外插入时前一稿连同改过的都留着，两稿都有底色；撤销后又能换掉前一稿', () => {
     const e = open()
     e.vm.insertDraft('一、甲')
     e.ed.querySelector('.aiins')!.prepend(Object.assign(document.createElement('p'), { textContent: '各部门：' }))
     e.input()
     expect(e.drafted()).toEqual({ source: '一、甲', edited: true })
     e.vm.insertDraft('一、乙', true)
-    expect([e.body(), e.marked(), e.drafted()]).toEqual(['<p>各部门：</p><p>一、甲</p><p>一、乙</p>', 1, { source: '一、乙', edited: false }])
+    expect([e.body(), e.marked(), e.drafted()]).toEqual(['<p>各部门：</p><p>一、甲</p><p>一、乙</p>', 2, { source: '一、乙', edited: false }])
+    e.ed.querySelectorAll('.aiins')[1]!.remove()
+    e.input()
+    expect([e.marked(), e.drafted()]).toEqual([1, { source: '一、甲', edited: true }])
+    e.vm.insertDraft('一、丙')
+    expect([e.body(), e.drafted()?.source]).toEqual(['<p>一、丙</p>', '一、丙'])
   })
 
   it('删光了：底色和提示都去掉，自己接着写也不算；还能再放进来', () => {
@@ -93,8 +98,58 @@ describe('放进 AI 起草的内容', () => {
   })
 })
 
+describe('换稿、改写和撤销', () => {
+  it('前一稿开头是列表：退出列表那一步仍算前一稿，换完才算新的', () => {
+    const e = open()
+    e.vm.insertDraft('交值班表')
+    e.ed.querySelector('.aiins')!.innerHTML = '<ol><li>交值班表</li></ol>'
+    e.input()
+    const seen: Array<string | undefined> = []
+    Object.assign(document, {
+      execCommand: (cmd: string, _: boolean, value?: string) => {
+        if (cmd !== 'outdent') return exec(cmd, _, value)
+        e.ed.querySelector('.aiins')!.innerHTML = '<p>交值班表</p>'
+        e.input()
+        seen.push(e.drafted()?.source)
+        return true
+      },
+    })
+    e.vm.insertDraft('第二稿')
+    expect([seen, e.drafted()?.source]).toEqual([['交值班表'], '第二稿'])
+    e.ed.querySelector('.aiins')!.innerHTML = '<p>交值班表</p>' // 撤销一次
+    e.input()
+    expect(e.drafted()?.source).toBe('交值班表')
+  })
+
+  it('选中底色里的全部文字打字、粘贴：不算起草内容；只改一部分的仍算，撤销回来又算', () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    const box = e.ed.querySelector('.aiins')!
+    const all = () => e.pick(box, 0, box, box.childNodes.length)
+    const type = (text: string) => {
+      e.ed.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: text, bubbles: true }))
+      box.innerHTML = `<p>${text}</p>`
+      e.input()
+    }
+    const words = box.firstChild!.firstChild!
+    e.pick(words, 2, words, 3)
+    type('一、乙')
+    expect(e.drafted()).toEqual({ source: '一、甲', edited: true })
+    all()
+    type('我自己写的')
+    expect([e.drafted(), e.marked()]).toEqual([undefined, 0])
+    box.innerHTML = '<p>一、乙</p>'
+    e.input()
+    expect([e.drafted(), e.marked()]).toEqual([{ source: '一、甲', edited: true }, 1])
+    all()
+    const paste = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: (type: string) => (type === 'text/plain' ? '自己写的通知' : ''), files: [] } })
+    e.ed.dispatchEvent(paste)
+    expect([e.body(), e.drafted(), e.marked()]).toEqual(['<p>自己写的通知</p>', undefined, 0])
+  })
+})
+
 describe('换掉选中的文字', () => {
-  it('选中的带加粗、链接：先去掉再放进去；没有格式的直接换', async () => {
+  it('选中的带加粗、链接：不沿用格式，一条命令换掉，撤销一次就回到原样；没有格式的直接换', async () => {
     const e = open('<p><b>一、安排</b>：报名单</p><p>第二段</p>')
     await flushPromises()
     const [first, second] = Array.from(e.ed.children) as [Element, Element]
@@ -102,12 +157,33 @@ describe('换掉选中的文字', () => {
     expect([bold.text, bold.styled]).toEqual(['一、安排：报名单', true])
     ran.length = 0
     e.vm.replacePicked(bold, '新的')
-    expect(ran).toEqual(['unlink', 'removeFormat', 'insertText'])
-    expect(e.ed.children).toHaveLength(2)
+    expect(ran).toEqual(['insertHTML'])
+    expect(e.ed.lastElementChild!.textContent).toBe('第二段')
     const plain = e.pick(second.firstChild!, 0, second.firstChild!, 3)
     ran.length = 0
     e.vm.replacePicked(plain, '新的')
     expect([plain.styled, ran]).toEqual([false, ['insertText']])
+  })
+
+  it('列表里的：一行的也是一条命令；多行的只去掉真有的格式，再打字', async () => {
+    const e = open('<ol><li><b>交表</b></li><li>见<a href="http://a.b">附件</a></li></ol>')
+    await flushPromises()
+    const [a, b] = Array.from<Element>(e.ed.querySelectorAll('li')) as [Element, Element]
+    const link = b.lastChild!.firstChild!
+    const picked = [e.pick(link, 0, link, 2), e.pick(a.firstChild!.firstChild!, 0, a.firstChild!.firstChild!, 2)]
+    ran.length = 0
+    e.vm.replacePicked(picked[0]!, '制度')
+    expect(ran).toEqual(['unlink', 'insertText'])
+    ran.length = 0
+    e.vm.replacePicked(picked[1]!, '交值班表')
+    expect(ran).toEqual(['insertHTML'])
+    const other = open('<ol><li><b>交表</b></li></ol>')
+    await flushPromises()
+    const bold = other.ed.querySelector('b')!.firstChild!
+    const target = other.pick(bold, 0, bold, 2)
+    ran.length = 0
+    other.vm.replacePicked(target, '交表\n值班')
+    expect(ran).toEqual(['removeFormat', 'insertText'])
   })
 
   it('跨着列表、小标题、表格的说明格式不保留；在一个里面选的不用', async () => {

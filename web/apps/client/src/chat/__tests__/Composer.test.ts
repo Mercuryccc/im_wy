@@ -166,10 +166,22 @@ describe('AI 写作', () => {
     }
   })
 
+  it('选中时只有一处，后来前面加了同样的一行：分不清，不替换；只剩一处的照样找得到', async () => {
+    const c = open('王工：请确认巡检时间', 3, 10)
+    await c.start()
+    const target = c.panel().selected
+    await c.ta.setValue('李工：请确认巡检时间\n王工：请确认巡检时间')
+    expect(c.panel().apply('replace', '新的', target)).toContain('不能替换')
+    await c.ta.setValue('大家好\n王工：请确认巡检时间')
+    c.panel().apply('replace', '新的', target)
+    await flushPromises()
+    expect(c.el.value).toBe('大家好\n王工：新的')
+  })
+
   it('选中整行带着行尾换行、行首空格：只换文字，后面仍另起一行', async () => {
     const c = open('  一、发布\n二、值守', 0, 7)
     await c.start()
-    expect(c.panel().selected).toEqual({ start: 2, text: '一、发布' })
+    expect(c.panel().selected).toMatchObject({ start: 2, text: '一、发布' })
     c.panel().apply('replace', '一、周六发布', c.panel().selected)
     await flushPromises()
     expect(c.el.value).toBe('  一、周六发布\n二、值守')

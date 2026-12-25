@@ -67,7 +67,7 @@ export function renderBody(html: string): VNodeChild[] {
 const RENAMED: Record<string, string> = { h1: 'h2', h5: 'h4', h6: 'h4', div: 'p', strike: 's', del: 's' }
 const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li blockquote table thead tbody tr th td hr'.split(' '))
 
-const escapeText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export const escapeText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escapeAttr = (s: string): string => escapeText(s).replace(/"/g, '&quot;')
 
 export function nodesToHtml(nodes: ArrayLike<Node>, depth = 0): string {
@@ -131,31 +131,39 @@ export interface Drafted {
 }
 
 /**
- * 认出底色框里现在是哪一稿，按框里的 HTML 认，撤销、重做以后也认得。
+ * 认出底色框里现在是哪一稿，按框里的 HTML 认，撤销、重做以后也认得。留着前一稿另外插入时有几个框，各记各的。
  * 框里删光了就不算起草内容了，之后再写的是自己的；撤销回来才又算。
  */
 export function draftTracker() {
   const known = new Map<string, Drafted>()
-  let last = ''
-  let now: Drafted | undefined
+  const boxes = new WeakMap<object, { last: string; now?: Drafted; shrinking: boolean }>()
+  const only = {}
+  const stateOf = (box: object) => {
+    const state = boxes.get(box) ?? { last: '', shrinking: false }
+    boxes.set(box, state)
+    return state
+  }
   return {
     /** 刚放进来一稿。 */
-    put(html: string, source: string): Drafted {
-      if (now) known.set(last, now)
-      now = { source, edited: false }
+    put(html: string, source: string, box: object = only): Drafted {
+      const s = stateOf(box)
+      if (s.now) known.set(s.last, s.now)
+      const now = { source, edited: false }
       known.set(html, now)
-      last = html
+      boxes.set(box, { last: html, now, shrinking: false })
       return now
     },
-    /** 正文变了；没有底色框时不传。 */
-    see(html?: string): Drafted | undefined {
-      if (html === undefined) return undefined
-      if (html === last) return now
-      const was = now
-      now = known.get(html) ?? (was && hasText(html) ? { source: was.source, edited: true } : undefined)
-      if (was && !now) known.set(last, was)
-      last = html
-      return now
+    /** 框里的内容变了。 */
+    see(html: string, box: object = only): Drafted | undefined {
+      const s = stateOf(box)
+      if (html === s.last) return s.now
+      const [was, shorter] = [s.now, html.length < s.last.length]
+      s.now = known.get(html) ?? (was && hasText(html) ? { source: was.source, edited: true } : undefined)
+      // 按住退格删光是一步撤销，直接回到开始删的时候，所以开始变短时也记一次
+      if (was && (!s.now || (shorter && !s.shrinking))) known.set(s.last, was)
+      s.shrinking = shorter
+      s.last = html
+      return s.now
     },
   }
 }
