@@ -6,7 +6,7 @@ import ModelsPage from '../ai/ModelsPage.vue'
 import PublicCard from '../ai/PublicCard.vue'
 import { FOUR, onPublic, provider, publicModel, publicProvider, route, settings, words } from './ai-data'
 import { DEPTS, byText, click, fill, menuItem, open, pageText, reset, settle, shows, visible } from './fake'
-import { on, sent } from './fake-client'
+import { calls, on, sent } from './fake-client'
 
 vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client')).fakeClient }))
 
@@ -31,6 +31,8 @@ const at = '2026-12-20T02:00:00Z'
 const ON = '已开启，按能力和部门开放'
 /** 公网卡片上的按钮。 */
 const buttons = (): string[] => [...document.querySelectorAll('.public button')].filter((b) => !b.closest('.el-dialog')).map((b) => squash(b.textContent))
+/** 等提示条出来：卡片的标题和状态连起来也是“公网大模型已关闭”，不能在整页里找。 */
+const toast = (text: string): Promise<void> => vi.waitFor(() => expect([...document.querySelectorAll('.el-message')].map((m) => squash(m.textContent))).toContain(text))
 /** 能力路由里的一行。 */
 const line = (name: string): string => squash([...document.querySelectorAll('.routes .el-table__body tr')].find((r) => r.textContent!.includes(name))?.textContent)
 const other = (enabled: boolean, changed_at: string): AIPublicSwitch => ({ enabled, approval_no: '别人的文号', changed_by: { id: 8, display_name: '李敏' }, changed_at })
@@ -305,6 +307,10 @@ describe('开启', () => {
     await click('.el-dialog button', '确认开启')
     await shows('能力路由或提供方刚被别人改过')
     expect([dialog(), sent(ENABLE)]).toEqual([expect.stringContaining('开启后马上生效： 会话总结：综合办公室（含下级部门）这些能力已经开放公网，但还没有能用的公网模型，有了以后马上生效： 对话助手：全员'), []])
+    // 只有还没生效的那一组变了，也要重新核对
+    items[2] = route('writing', { allow_public: true, public_scope: 'all' })
+    await click('.el-dialog button', '确认开启')
+    expect([dialog(), sent(ENABLE)]).toEqual([expect.stringContaining('对话助手：全员写作辅助：全员'), []])
     enabled = false
     await click('.el-dialog button', '确认开启')
     await click('.el-dialog button', '确认开启')
@@ -463,6 +469,19 @@ describe('别人刚开关过', () => {
     expect(tag()).toBe('')
   })
 
+  it('提供方列表和卡片对得上时不用重新取；停用的公网提供方看不出总开关，也不用', async () => {
+    const taken = (): number => calls.filter((c) => `${c.method} ${c.path}` === 'GET /admin/ai/settings').length
+    on('POST /admin/ai/providers/3/test', () => ({ ok: true, model: 'deepseek-chat', latency_ms: 80 }))
+    await open(ModelsPage)
+    ;(await menuItem('DeepSeek的更多操作', '测试连接')).click()
+    await shows('连接正常')
+    expect(taken()).toBe(1)
+    on('GET /admin/ai/providers', () => ({ items: [provider(), publicProvider({ enabled: false, status: 'disabled' })] }))
+    ;(await menuItem('DeepSeek的更多操作', '测试连接')).click()
+    await vi.waitFor(() => expect(document.querySelector('.providers')!.textContent).toContain('已停用'))
+    expect([taken(), tag()]).toEqual([1, '已关闭'])
+  })
+
   it('打开出网代理、敏感词弹窗时取到的，取消了也给卡片', async () => {
     await open(ModelsPage)
     now = { ...now, public: other(true, at), proxy_url: 'http://b.example:1' }
@@ -489,7 +508,7 @@ describe('关闭', () => {
     on(DISABLE, () => turn({ ...now.public, enabled: false }))
     await click('.public button', '关闭公网大模型')
     await click('.el-message-box button', '关闭')
-    await shows('公网大模型已关闭')
+    await toast('公网大模型已关闭')
     expect([tag(), document.querySelector('.providers')!.textContent]).toEqual(['已关闭', expect.stringContaining('公网已关闭')])
   })
 
@@ -518,7 +537,7 @@ describe('关闭', () => {
       throw new TypeError('Failed to fetch')
     })
     await shut()
-    await shows('公网大模型已关闭')
+    await toast('公网大模型已关闭')
     expect([tag(), document.querySelector('.providers')!.textContent]).toEqual(['已关闭', expect.stringContaining('公网已关闭')])
   })
 })
