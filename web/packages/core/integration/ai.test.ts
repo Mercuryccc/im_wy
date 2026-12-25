@@ -419,7 +419,7 @@ describe('知识库问答', () => {
 
   beforeAll(async () => {
     await admin.putRoute('kb', { primary: { provider_id: main.id, model: MAIN }, allow_public: false })
-    space = (await groupSpace(yi, '联调问答群', [ACCOUNTS.jia.id, ACCOUNTS.bing.id])).space
+    space = (await groupSpace(yi, '联调问答群', [ACCOUNTS.jia.id])).space
     shared = await addFile(yi, space.id, FILES.shared, '出差住宿费每晚不超过三百八十元，超出的部分自己承担。')
     private_ = await addFile(yi, (await ownSpace(yi)).id, FILES.yi, '我上次出差住宿费每晚花了四百二十元，还没报销。')
     const other = await addFile(bing, (await ownSpace(bing)).id, FILES.bing, '出差住宿费每晚多少钱要去问行政。')

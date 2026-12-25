@@ -48,7 +48,7 @@ export class NoticeApi {
 
   /** 重要公告点“我已阅读”，同时记为已读。 */
   ack(noticeId: number): Promise<NoticeReadResponse> {
-    return this.rest.post(`/notices/${noticeId}/read`)
+    return this.rest.post(`/notices/${noticeId}/ack`)
   }
 
   stats(noticeId: number): Promise<NoticeStats> {

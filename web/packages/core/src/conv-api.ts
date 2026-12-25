@@ -97,7 +97,7 @@ export class ConvApi {
 
   /** 换一个 Webhook 地址，旧的立即失效。 */
   resetRobotKey(convId: number, robotId: number): Promise<RobotCredentials> {
-    return this.rest.post(`/convs/${convId}/robots/${robotId}/reset-key`)
+    return this.rest.post(`/convs/${convId}/robots/${robotId}/reset-sign-secret`)
   }
 
   /** 换一个签名密钥，旧的立即失效；只在启用了签名时能调。 */

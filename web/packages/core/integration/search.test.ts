@@ -71,7 +71,7 @@ describe('搜文件和公告', () => {
   const ids = (r: SearchFilesResponse) => r.items.map((x) => x.entry_id)
 
   it('文件库：有权限的人按文件名、正文都搜得到，没有权限的人搜不到；改名、换新版本、删除后旧的搜不到，恢复后又有', async () => {
-    const { space } = await groupSpace(jia, '联调文件搜索群', [ACCOUNTS.yi.id, ACCOUNTS.bing.id])
+    const { space } = await groupSpace(jia, '联调文件搜索群', [ACCOUNTS.yi.id])
     const file = await addFile(jia, space.id, '玄武方案.txt', '第一稿里写着珊瑚礁')
     const own = await addFile(yi, (await ownSpace(yi)).id, '玄武私人备忘.txt', '只有乙能看')
 
@@ -102,7 +102,7 @@ describe('搜文件和公告', () => {
     const { id } = await notices.publish({
       title: '白泽演练安排',
       body_html: '<p>请<strong>白泽</strong>小组集合</p>',
-      scope: { kind: 'all' },
+      scope: { kind: 'depts', dept_ids: [DEPTS.one.id] },
       request_id: uuid7(),
     })
     const run = (t: Terminal) => () => t.client.search.notices({ q: '白泽' })

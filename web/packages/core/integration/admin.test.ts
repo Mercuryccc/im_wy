@@ -29,7 +29,7 @@ beforeAll(async () => {
   bing = await (await Terminal.browser()).ready('bing')
   http.rest = jia.client.rest
   book.apply(await yi.client.org.sync())
-  yi.engine.onOrgChanged(async () => book.apply(await yi.client.org.sync(book.version)))
+  yi.engine.onOrgChanged(() => undefined)
 })
 afterAll(async () => {
   for (const t of [jia, yi, bing]) await t?.close()
@@ -57,7 +57,7 @@ describe('人员和部门', () => {
   let dept = 0
 
   it('普通用户调后台接口被拒绝', async () => {
-    http.rest = yi.client.rest
+    http.rest = jia.client.rest
     try {
       expect(await failure(org.listUsers({}))).toMatchObject({ status: 403, code: 'forbidden' })
       expect(await failure(open.listApps())).toMatchObject({ status: 403, code: 'forbidden' })

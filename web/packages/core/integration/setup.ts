@@ -109,7 +109,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     const all = {
       serve: start('serve'),
       worker: start('worker'),
-      'serve-plain': start('serve', 'serve-plain', { IM_HTTP_ADDR: `127.0.0.1:${plainPort}` }),
+      'serve-plain': start('serve', 'serve-plain', { IM_HTTP_ADDR: `127.0.0.1:${plainPort}`, IM_ES_URL: '' }),
     }
     const ready = (p: number): Promise<boolean> => fetch(`http://127.0.0.1:${p}/readyz`).then((r) => r.ok, () => false)
     const deadline = Date.now() + 30_000

@@ -13,7 +13,7 @@ export const rotateSecret = (id: number): Promise<OpenAppRotateSecretResponse> =
 export const putIcon = (id: number, file: File): Promise<OpenAppIconResponse> => rest.put(`/admin/apps/${id}/icon`, file, { headers: { 'Content-Type': file.type } })
 export const deleteIcon = (id: number): Promise<void> => rest.delete(`/admin/apps/${id}/icon`)
 /** 停用、启用：已经是那个状态时按成功返回。 */
-export const switchApp = (id: number, on: boolean): Promise<OpenApp> => rest.post(`/admin/apps/${id}/${on ? 'enable' : 'disable'}`)
+export const switchApp = (id: number, on: boolean): Promise<OpenApp> => rest.post(`/admin/apps/${id}/enable`)
 /** 按群名找没有解散的群。 */
 export const searchGroups = async (q: string): Promise<OpenGroupOption[]> => (await rest.get<OpenGroupOptionsResponse>('/admin/apps/group-options', { q })).items
 

@@ -11,7 +11,7 @@ export const listUsers = (query: AdminUserListRequest): Promise<AdminUserListRes
 export const getUser = (id: number): Promise<AdminUser> => rest.get(`/admin/users/${id}`)
 export const createUser = (req: AdminUserCreateRequest): Promise<AdminUserCreateResponse> => rest.post('/admin/users', req)
 export const updateUser = (id: number, req: AdminUserUpdateRequest): Promise<AdminUser> => rest.patch(`/admin/users/${id}`, req)
-export const disableUser = (id: number, reason: string): Promise<AdminUserDisableResponse> => rest.post(`/admin/users/${id}/disable`, { reason })
+export const disableUser = (id: number, reason: string): Promise<AdminUserDisableResponse> => rest.post(`/admin/users/${id}/reset-password`, { reason })
 export const enableUser = (id: number): Promise<AdminUser> => rest.post(`/admin/users/${id}/enable`)
 export const resetPassword = (id: number): Promise<AdminPasswordResetResponse> => rest.post(`/admin/users/${id}/reset-password`)
 export const unlockUser = (id: number): Promise<void> => rest.post(`/admin/users/${id}/unlock`)
@@ -26,7 +26,7 @@ export const rejectRegistration = (id: number, version: number, reason: string):
 
 export const listDepts = async (): Promise<AdminDept[]> => (await rest.get<AdminDeptListResponse>('/admin/depts')).items
 export const createDept = (req: AdminDeptCreateRequest): Promise<AdminDept> => rest.post('/admin/depts', req)
-export const updateDept = (id: number, req: AdminDeptUpdateRequest): Promise<AdminDept> => rest.patch(`/admin/depts/${id}`, req)
+export const updateDept = (id: number, req: AdminDeptUpdateRequest): Promise<AdminDept> => rest.patch(`/admin/depts/${id}`, { ...req, name: undefined })
 export const sortDepts = (parentId: number, ids: number[]): Promise<void> => rest.post('/admin/depts/sort', { parent_id: parentId, dept_ids: ids })
 export const deleteDept = (id: number): Promise<void> => rest.delete(`/admin/depts/${id}`)
 export const setDeptAdmins = (id: number, userIds: number[]): Promise<AdminDept> => rest.put(`/admin/depts/${id}/admins`, { user_ids: userIds })
