@@ -147,8 +147,10 @@ type document struct {
 	id      string
 	version int64
 	body    any // nil 表示删除
-	// text 在写之前才调用，返回要补进 body（此时是 obj）的文件正文，写完就不再占着内存；可空。
-	text func() (string, error)
+	// load 在写之前才调用，返回要补进 body（此时是 obj）的内容和它的字节数，写完就不再占着内存；可空。
+	load func() (obj, int, error)
+	// after 在写完以后调用，err 是写这份文档的结果；它返回的错误也算这份文档的。可空。
+	after func(ctx context.Context, err error) error
 }
 
 // write 批量写入，返回和 docs 一一对应的结果。重建期间同时写进新索引；还没有的月份在这里建索引。
@@ -179,10 +181,20 @@ func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.
 	var ops []es.Op
 	var owner []int // ops[i] 属于第几份文档
 	var size int    // ops 里正文的字节数
+	done := func(i int, err error) {
+		if errs[i] = err; docs[i].after != nil {
+			errs[i] = errors.Join(err, docs[i].after(ctx, err))
+		}
+	}
 	flush := func() error {
 		res, err := x.es.Bulk(ctx, ops)
-		for i, err := range res {
-			errs[owner[i]] = errors.Join(errs[owner[i]], err)
+		for i := 0; i < len(res); { // 同一份文档写进几个索引的，是挨着的
+			n := i + 1
+			for n < len(res) && owner[n] == owner[i] {
+				n++
+			}
+			done(owner[i], errors.Join(res[i:n]...))
+			i = n
 		}
 		ops, owner, size = nil, nil, 0
 		return err
@@ -193,15 +205,15 @@ func (x *Index) bulk(ctx context.Context, docs []document, targets func(context.
 			return nil, err
 		}
 		body := d.body
-		if d.text != nil {
-			t, err := d.text()
+		if d.load != nil {
+			more, n, err := d.load()
 			if err != nil {
-				errs[i] = err
+				done(i, err)
 				continue
 			}
 			full := maps.Clone(d.body.(obj))
-			full["text"] = t
-			body, size = full, size+len(t)*len(names)
+			maps.Copy(full, more)
+			body, size = full, size+n*len(names)
 		}
 		for _, name := range names {
 			ops = append(ops, es.Op{Index: name, ID: d.id, Version: d.version, Doc: body})

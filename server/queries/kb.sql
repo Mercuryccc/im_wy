@@ -1,0 +1,32 @@
+-- AI 知识库的索引状态（internal/search/kb.go）。
+
+-- name: QueueIndexJobs :exec
+-- 改文件库的事务里：这些目录项里新建的文件、换了版本的文件记为排队中，其余不变。
+INSERT INTO ai_index_jobs (entry_id, space_id, file_id, version, status, queued_at, updated_at)
+SELECT e.id, e.space_id, e.file_id, 2 * e.rev + 1, 'pending', CAST(sqlc.arg(now) AS DATETIME(3)), CAST(sqlc.arg(now) AS DATETIME(3)) FROM space_entries e
+WHERE e.id IN (sqlc.slice(ids)) AND e.is_dir = FALSE AND e.trash_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM ai_index_jobs j WHERE j.entry_id = e.id AND j.file_id = e.file_id)
+ON DUPLICATE KEY UPDATE space_id = VALUES(space_id), file_id = VALUES(file_id), version = VALUES(version), status = 'pending', skip_reason = '',
+  chunks = 0, error = '', queued_at = VALUES(queued_at), updated_at = VALUES(updated_at);
+
+-- name: SaveIndexJob :exec
+-- 比已有的旧的不写。updated_at、queued_at 要在 status 之前算，它们看的是原来的状态。
+INSERT INTO ai_index_jobs (entry_id, space_id, file_id, version, status, skip_reason, chunks, error, queued_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+  queued_at = IF(VALUES(version) >= version AND VALUES(status) = 'pending' AND status <> 'pending', VALUES(queued_at), queued_at),
+  updated_at = IF(VALUES(version) >= version AND (VALUES(status) <> status OR VALUES(file_id) <> file_id), VALUES(updated_at), updated_at),
+  space_id = IF(VALUES(version) >= version, VALUES(space_id), space_id),
+  file_id = IF(VALUES(version) >= version, VALUES(file_id), file_id),
+  status = IF(VALUES(version) >= version, VALUES(status), status),
+  skip_reason = IF(VALUES(version) >= version, VALUES(skip_reason), skip_reason),
+  chunks = IF(VALUES(version) >= version, VALUES(chunks), chunks),
+  error = IF(VALUES(version) >= version, VALUES(error), error),
+  version = GREATEST(version, VALUES(version));
+
+-- name: DeleteIndexJob :exec
+DELETE FROM ai_index_jobs WHERE entry_id = ?;
+
+-- name: BlobInSpaces :one
+-- 这个 blob 是不是文件库里的文件（聊天文件不进知识库）。
+SELECT EXISTS (SELECT 1 FROM files WHERE files.blob_id = ? AND files.purpose = 'space') AS found;

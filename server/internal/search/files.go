@@ -91,7 +91,7 @@ func (s *Indexer) loadFiles(ctx context.Context, b *batch, msgTasks map[string][
 				break
 			}
 		}
-		if err := s.entriesOfBlob(ctx, b, i, blob, texts); err != nil {
+		if err := s.entriesOfBlob(ctx, blob, func(r db.EntriesToIndexRow) error { b.add(i, entryDocument(r, texts)); return nil }); err != nil {
 			return err
 		}
 	}
@@ -117,9 +117,7 @@ func fileDocument(r db.FilesToIndexByBlobRow, texts *textCache) document {
 	d := document{family: files, at: r.CreatedAt, id: strconv.FormatInt(r.ID, 10), body: body,
 		version: fileVersion(r.RecalledAt.Valid, r.TextID.Valid)}
 	if r.TextID.Valid {
-		d.text = func() (string, error) {
-			return texts.get(file.BlobID([]byte(r.TextID.String)), []byte(r.TextDek.String), r.TextSize.Int64)
-		}
+		d.load = texts.field(r.TextID.String, r.TextDek.String, r.TextSize.Int64)
 	}
 	return d
 }
@@ -131,6 +129,14 @@ type textCache struct {
 	text  string
 }
 
+// field 是补进文档的 text 字段：整份正文，不分页。
+func (c *textCache) field(id, wrapped string, size int64) func() (obj, int, error) {
+	return func() (obj, int, error) {
+		t, err := c.get(file.BlobID([]byte(id)), []byte(wrapped), size)
+		return obj{"text": strings.ReplaceAll(t, string(file.PageEnd), "\n")}, len(t), err
+	}
+}
+
 func (c *textCache) get(id file.BlobID, wrapped []byte, size int64) (string, error) {
 	if c.id == id {
 		return c.text, nil
@@ -139,6 +145,6 @@ func (c *textCache) get(id file.BlobID, wrapped []byte, size int64) (string, err
 	if err != nil {
 		return "", fmt.Errorf("读抽取好的正文：%w", err)
 	}
-	c.id, c.text = id, clean(strings.ReplaceAll(t, string(file.PageEnd), "\n"))
+	c.id, c.text = id, clean(t)
 	return c.text, nil
 }

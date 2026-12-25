@@ -3,7 +3,7 @@
 -- name: EntriesToIndex :many
 -- 这些目录项（目录和文件）和文件当前版本的正文；彻底删除了的没有。
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
 LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
@@ -13,7 +13,7 @@ WHERE e.id IN (sqlc.slice(ids));
 -- name: EntriesUnder :many
 -- 目录下各级的文件，路径符合 under。按 ID 升序，从 after_id 之后取 n 条。
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
 LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id
@@ -25,7 +25,7 @@ LIMIT ?;
 -- name: EntriesByBlob :many
 -- 当前版本是这个 blob 的文件：正文抽取好以后更新索引。
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM files bf
 JOIN space_file_versions v ON v.file_id = bf.id
 JOIN space_entries e ON e.id = v.entry_id AND e.file_id = bf.id
@@ -38,7 +38,7 @@ LIMIT ?;
 -- name: EntriesToReindex :many
 -- 重建索引时按 ID 顺序读全部文件，从 after_id 之后取 n 条。
 SELECT e.id, e.is_dir, e.space_id, e.path, e.name, e.file_id, e.updated_at, e.trash_id, e.rev,
-       t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
+       b.id AS blob_id, b.size AS blob_size, b.text_status, b.preview_status, t.id AS text_id, t.dek_wrapped AS text_dek, t.size AS text_size
 FROM space_entries e
 LEFT JOIN files f ON f.id = e.file_id
 LEFT JOIN blobs b ON b.id = f.blob_id

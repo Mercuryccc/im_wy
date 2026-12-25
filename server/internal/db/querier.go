@@ -53,6 +53,8 @@ type Querier interface {
 	// 公告（server/internal/notice）。
 	// 把本人还没发布的公告附件绑定到公告 ann_id；已经属于别的公告时不改（影响 0 行）。
 	BindNoticeFile(ctx context.Context, arg BindNoticeFileParams) (int64, error)
+	// 这个 blob 是不是文件库里的文件（聊天文件不进知识库）。
+	BlobInSpaces(ctx context.Context, blobID []byte) (bool, error)
 	BlobUsed(ctx context.Context, blobID []byte) (bool, error)
 	BlobsSize(ctx context.Context, ids [][]byte) (int64, error)
 	BumpCRL(ctx context.Context, updatedAt time.Time) error
@@ -126,6 +128,7 @@ type Querier interface {
 	// 转发请求的结果只用来认出 24 小时内的重试。
 	DeleteForwardsBefore(ctx context.Context, createdAt time.Time) (int64, error)
 	DeleteHandledDeadTasksBefore(ctx context.Context, handledAt sql.NullTime) (int64, error)
+	DeleteIndexJob(ctx context.Context, entryID int64) error
 	DeleteJobRunsBefore(ctx context.Context, startedAt time.Time) (int64, error)
 	DeleteMessageFiles(ctx context.Context, ids []sql.NullString) (int64, error)
 	DeleteMessagePushes(ctx context.Context, ids []int64) error
@@ -540,6 +543,9 @@ type Querier interface {
 	PutSetting(ctx context.Context, arg PutSettingParams) error
 	// 新增共享，或改已有共享的权限；改权限不改共享时间。
 	PutSpaceShare(ctx context.Context, arg PutSpaceShareParams) error
+	// AI 知识库的索引状态（internal/search/kb.go）。
+	// 改文件库的事务里：这些目录项里新建的文件、换了版本的文件记为排队中，其余不变。
+	QueueIndexJobs(ctx context.Context, arg QueueIndexJobsParams) error
 	// 本人被设为只读的空间。
 	ReadonlySpaces(ctx context.Context, userID int64) ([]int64, error)
 	// 标为已撤回；已经撤回过的不变（影响 0 行）。
@@ -593,6 +599,8 @@ type Querier interface {
 	SSOUser(ctx context.Context, id int64) (SSOUserRow, error)
 	SaveBackup(ctx context.Context, arg SaveBackupParams) error
 	SaveClusterStatus(ctx context.Context, arg SaveClusterStatusParams) error
+	// 比已有的旧的不写。updated_at、queued_at 要在 status 之前算，它们看的是原来的状态。
+	SaveIndexJob(ctx context.Context, arg SaveIndexJobParams) error
 	// 本人当前所在的会话，能搜到其中序号大于 joined_seq 的消息。
 	SearchScope(ctx context.Context, userID int64) ([]SearchScopeRow, error)
 	// 复核文件搜索的结果：这些 ID 里本人现在仍能搜到的聊天文件（仍在会话里、入群之后的、消息没撤回）。
