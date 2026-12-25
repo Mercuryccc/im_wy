@@ -43,7 +43,7 @@ var maskRules = []maskRule{
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return birthday("060102", v[6:12]) }},
 	{protocol.AIRedactPhone, "手机号", number(area + `(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}`), nil},
-	{protocol.AIRedactBankCard, "银行卡号", number(`\d{16,}|\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
 	{protocol.AIRedactPhone, "手机号", number(area + `1[3-9]\d(?:~\d){8}`), nil},
 }
 
