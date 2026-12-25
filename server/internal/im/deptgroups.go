@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"im/server/internal/db"
@@ -20,10 +21,53 @@ import (
 const (
 	deptPoll  = time.Minute // 没有通知时多久对一次账，补上漏掉的通知和别的程序改的（imctl）
 	deptRetry = time.Second // 出错后多久再试，连续出错时加倍，最多隔 deptPoll
+	deptHold  = time.Minute // 后台的批量操作最多让对账等多久
 )
 
 // errDeptsStale 是对账期间组织数据又变了：手里的已经是旧的，要重新读。
 var errDeptsStale = errors.New("im: 对账期间组织数据又变了")
+
+// deptGate 决定什么时候对账。
+type deptGate struct {
+	kick  chan struct{}
+	mu    sync.Mutex
+	holds int
+	since time.Time // holds 从 0 变成 1 的时间
+}
+
+// wait 返回还要等批量操作多久，不用等时为 0。
+func (g *deptGate) wait() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.holds == 0 {
+		return 0
+	}
+	return max(0, deptHold-time.Since(g.since))
+}
+
+// DeptsChanged 在部门、人员或部门管理员的变化提交以后调用：尽快对账，不等结果。
+func (s *Service) DeptsChanged() {
+	select {
+	case s.depts.kick <- struct{}{}:
+	default:
+	}
+}
+
+// HoldDepts 让对账等到调用 release 以后：后台的批量操作逐人提交，做完再对账，每个群里只写一条事件。
+func (s *Service) HoldDepts() (release func()) {
+	g := &s.depts
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.holds++; g.holds == 1 {
+		g.since = time.Now()
+	}
+	return func() {
+		g.mu.Lock()
+		g.holds--
+		g.mu.Unlock()
+		s.DeptsChanged()
+	}
+}
 
 // RunDeptGroups 在 im-server 里一直运行到 ctx 结束，让部门群和组织数据保持一致。
 func (s *Service) RunDeptGroups(ctx context.Context) {
@@ -32,19 +76,23 @@ func (s *Service) RunDeptGroups(ctx context.Context) {
 	}
 	retry := deptRetry
 	for {
-		wait, err := deptPoll, s.syncDeptGroups(ctx)
-		switch {
-		case err == nil:
-			retry = deptRetry
-		case errors.Is(err, errDeptsStale):
-			wait = deptRetry
-		case ctx.Err() == nil:
-			s.log.ErrorContext(ctx, "更新部门群失败，稍后再试", "err", err)
-			wait, retry = retry, min(retry*2, deptPoll)
+		wait := s.depts.wait()
+		if wait == 0 {
+			err := s.syncDeptGroups(ctx)
+			switch {
+			case err == nil:
+				wait, retry = deptPoll, deptRetry
+			case errors.Is(err, errDeptsStale):
+				wait = deptRetry
+			case ctx.Err() == nil:
+				s.log.ErrorContext(ctx, "更新部门群失败，稍后再试", "err", err)
+				wait, retry = retry, min(retry*2, deptPoll)
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.depts.kick:
 		case <-time.After(wait):
 		}
 	}
@@ -98,6 +146,9 @@ func (s *Service) syncDeptGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if s.depts.wait() > 0 { // 刚开始的批量操作可能已经提交了几个人
+		return errDeptsStale
+	}
 	groups, err := s.store.deptGroups(ctx)
 	if err != nil {
 		return err
@@ -119,6 +170,11 @@ func (s *Service) syncDeptGroups(ctx context.Context) error {
 			jobs = append(jobs, job{id, func() (bool, error) { return s.createDeptGroup(ctx, d, want, admins[id]) }})
 		case !diffDept(g.name, g.members, d.Name, want, admins[id]).empty():
 			jobs = append(jobs, job{id, func() (bool, error) { return s.adjustDeptGroup(ctx, g.convID, snap.State.Seq, d, want) }})
+		}
+	}
+	for id, g := range groups {
+		if d, ok := snap.Dept(id); ok && d.Deleted && len(g.members) > 0 {
+			jobs = append(jobs, job{id, func() (bool, error) { return s.dissolveDeptGroup(ctx, g.convID) }})
 		}
 	}
 	var errs []error
@@ -286,4 +342,22 @@ func (s *Service) adjustDeptGroup(ctx context.Context, convID, seq int64, d *org
 		s.groupMembers(convID)
 	}
 	return moved, nil
+}
+
+// dissolveDeptGroup 在部门删除后解散它的群。
+func (s *Service) dissolveDeptGroup(ctx context.Context, convID int64) (moved bool, err error) {
+	var all []int64
+	msgs, err := s.store.InGroupTx(ctx, convID, s.stamp, func(t *GroupTx) error {
+		members, err := t.Members()
+		if err != nil || len(members) == 0 {
+			return err
+		}
+		all, err = dissolve(t, s.now(), 0, members)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	s.pushEvents(ctx, convID, msgs, all...)
+	return len(all) > 0, nil
 }
