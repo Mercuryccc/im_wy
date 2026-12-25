@@ -95,7 +95,8 @@ describe('人员和部门', () => {
     // 没有人的部门同事看不到，所以先留一个兼任，核对改名和新的归属
     const main = { dept_id: DEPTS.two.id, title: '测试组长', primary: true, sort: 0 }
     const both = await org.updateUser(geng.id, { depts: [{ dept_id: dept, title: '测试员', primary: false, sort: 0 }, main] })
-    expect(both.depts).toMatchObject([{ dept_id: DEPTS.two.id, title: '测试组长', primary: true }, { dept_id: dept, primary: false }])
+    expect(both.depts).toMatchObject([{ dept_id: DEPTS.two.id, title: '测试组长', primary: true }, { dept_id: dept }])
+    expect(both.depts[1]!.primary ?? false).toBe(false) // 不是主部门时响应里没有这个字段
     await seen('部门改名、人调到测试二部', () => book.dept(dept)?.name === '联调四部' && names(DEPTS.two.id).includes(NAME))
     expect(names(DEPTS.two.id)).toEqual([ACCOUNTS.bing.name, ACCOUNTS.locked.name, NAME]) // 没填排序的排在最后
     expect(names(dept)).toEqual([NAME])
