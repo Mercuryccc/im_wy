@@ -478,8 +478,8 @@
 | AI 助手 | http/ai.md、ws.md、messages.md | 群里 @AI 助手已实现：`content.mention_apps` 不再返回 `unsupported`，补上它的错误；写明每条消息最多带 2000 字、途中离开和群解散时怎么办、任务太多和太频繁时怎么告诉提问人。字段没有变 |
 | AI 助手 | http/ai.md、http/convs.md、http/apps.md、messages.md | `POST /api/v1/ai/forward` 已实现（会话总结等总结服务接上），补上各字段的错误、`forbidden` 和 `conflict`；会话里的逐条、合并转发可以带 AI 助手的回答，聊天记录条目的 `ai` 改为和逐条转发一样（`forwarded` 为 true、没有 `reply_to`）；群里 @AI 助手带入的消息合计最多 2 万字；`GET /api/v1/apps/lookup` 里 AI 助手有了能做什么、不能做什么。字段没有变 |
 | AI 助手 | http/ai.md | 提问撤回以后停止生成、不写回答，AI 对话和群里一样；提问或回答撤回以后，任务接口不再返回 `text` 和 `ai`；出错的结束帧也带 `reply_to`；群里带入的引用标明发送人和时间，应用和群机器人发的另外标明，引用算在合计 2 万字里；`POST /api/v1/ai/chat/regenerate` 太频繁时带 `Retry-After` 响应头。字段没有变 |
-| AI 助手 | http/ai.md、http/apps.md | `POST /api/v1/ai/summary` 已实现：写明每段的字数、分段期间的帧、发起以后来的和排队期间撤回的不算、已经离开的不能总结；没交给模型就结束的任务，结束帧里没有 `result`；带给模型的卡片加上字段；AI 助手的应用信息加上总结。字段没有变 |
-| AI 助手 | http/ai.md、http/apps.md | `POST /api/v1/ai/writing` 已实现：写明各字段的错误、回复建议带哪些消息；AI 助手的应用信息加上写作。字段没有变 |
+| AI 助手 | http/ai.md | `POST /api/v1/ai/summary` 已实现：写明每段的字数、分段期间的帧、发起以后来的和排队期间撤回的不算、已经离开的不能总结；没交给模型就结束的任务，结束帧里没有 `result`；带给模型的卡片加上字段；AI 助手的应用信息加上总结。字段没有变 |
+| AI 助手 | http/ai.md | `POST /api/v1/ai/writing` 已实现：写明各字段的错误、回复建议带哪些消息；AI 助手的应用信息加上写作。字段没有变 |
 | 文件 | http/files.md | 抽取的正文每页后面有换页符；有密码的文件 `text_status` 记为 `locked`；没转成 PDF 的 Office 文件记为 `failed`（以前停在 `none`）。都是服务端内部的状态，接口没有变 |
 | AI 助手 | http/ai.md、http/monitor.md、http/search.md | 知识库索引的建法：文件放进文件库、换版本、进出回收站、彻底删除后跟着更新；新增队列 `ai.kb_index` 和索引 `im-kb`。接口没有变 |
 | 文件库 | http/spaces.md、http/search.md | 目录项和详情开始返回 `kb_status`；每日对账也检查 AI 知识库的索引。字段没有变 |
@@ -492,3 +492,4 @@
 | AI 助手 | http/ai.md、http/monitor.md | 发往公网的请求接上脱敏和留存：新表 `ai_public_logs`（迁移 000068），保留期清理时一起删，`stats` 有了 `ai_logs_deleted`；写明先留存再发出。接口没有变 |
 | AI 助手 | http/ai.md | 实现开启、关闭公网总开关；写明关闭时排队和还没有发出的重新选模型。接口没有变 |
 | AI 助手 | http/ai.md、http/monitor.md | 公网脱敏认得出更多写法（旁边有别的数字、各种分组和分隔、0086、IPv6 的 `::1` 等），不同的邮箱用不同的占位符，模型换了括号的占位符也换得回来；敏感词不能只有零宽字符。字段没有变 |
+| AI 助手 | http/ai.md、stub.md | `POST /api/v1/ai/forward` 的 `targets` 里会话、消息 ID 重复时返回 `duplicate`；补传的消息按发出的时间总结；写明摘要怎么分字数、什么时候不带知识库的问答。字段没有变 |

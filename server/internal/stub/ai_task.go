@@ -603,13 +603,19 @@ func (s *Server) aiHandleForward(c *gin.Context) {
 	case len(req.Targets) > aiForwardMax:
 		fields["targets"] = "too_many"
 	}
+	convs, ids := map[int64]bool{}, map[string]bool{}
 	for i, tg := range req.Targets {
 		if tg.ConvID <= 0 {
 			fields[fmt.Sprintf("targets[%d].conv_id", i)] = "required"
+		} else if convs[tg.ConvID] {
+			fields[fmt.Sprintf("targets[%d].conv_id", i)] = "duplicate"
 		}
 		if !uuidV7.MatchString(tg.MsgID) {
 			fields[fmt.Sprintf("targets[%d].msg_id", i)] = "invalid"
+		} else if ids[tg.MsgID] {
+			fields[fmt.Sprintf("targets[%d].msg_id", i)] = "duplicate"
 		}
+		convs[tg.ConvID], ids[tg.MsgID] = true, true
 	}
 	if len(fields) > 0 {
 		reply(c, 0, nil, invalidRequest(fields))
@@ -650,6 +656,9 @@ func (s *Server) aiHandleForward(c *gin.Context) {
 		switch {
 		case mem == nil:
 			reply(c, 0, nil, aiNotMember())
+			return
+		case !convActive(mem):
+			reply(c, 0, nil, convNotMember(mem))
 			return
 		case cv.typ == protocol.ConvTypeApp:
 			reply(c, 0, nil, badField(fmt.Sprintf("targets[%d].conv_id", i), "app_conv"))

@@ -1,9 +1,12 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,8 +24,12 @@ func (e *env) rows(t *testing.T, conv int64, list ...string) []im.MsgID {
 		m := im.Message{ConvID: conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderUser, SenderID: li, Kind: protocol.MsgKindText, ContentText: s, Origin: protocol.MsgOriginOnline}
 		c := protocol.TextContent{Text: s}
 		var n int
-		if _, err := fmt.Sscanf(s, "答%d:", &n); err == nil {
-			m.SenderKind, m.SenderID, m.Kind, m.AI = protocol.SenderApp, protocol.AppIDAIAssistant, protocol.MsgKindMarkdown, &protocol.AIMessageMeta{ReplyTo: &protocol.AIReplyTo{Seq: int64(n)}}
+		feature := protocol.AIFeatureChat
+		if strings.HasPrefix(s, "库") { // 库1: 是知识库对序号 1 的回答
+			feature = protocol.AIFeatureKB
+		}
+		if _, err := fmt.Sscanf(strings.Replace(s, "库", "答", 1), "答%d:", &n); err == nil {
+			m.SenderKind, m.SenderID, m.Kind, m.AI = protocol.SenderApp, protocol.AppIDAIAssistant, protocol.MsgKindMarkdown, &protocol.AIMessageMeta{Feature: feature, ReplyTo: &protocol.AIReplyTo{Seq: int64(n)}}
 		} else if _, err := fmt.Sscanf(s, "引%d:", &n); err == nil {
 			c.Quote = &protocol.MsgQuote{MsgID: ids[n].String(), Summary: "摘"}
 		}
@@ -88,6 +95,17 @@ func TestContext(t *testing.T) {
 		t.Errorf("上下文 = %q", got)
 	}
 	e.idle(t)
+
+	// 提问写进去以后、拼内容以前就撤回了：不调用模型。
+	e.recall(t, conv, 12)
+	q, err := e.chats.Message(t.Context(), conv, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &task{s: e.svc, stop: func() {}}
+	if _, err := x.chatPrompt(t.Context(), &q, Call{UserID: li}); !errors.Is(err, context.Canceled) || !x.gone {
+		t.Errorf("提问撤回了 = %v", err)
+	}
 }
 
 func TestSummary(t *testing.T) {
@@ -268,7 +286,7 @@ func TestLongChat(t *testing.T) {
 
 	// 每轮 4500 字：放得下四轮。快满了，所以并掉前六轮、留两轮，免得下一次又要摘要。
 	e.rows(t, conv, long(8, 500, 4000)...)
-	ask(conv, "甲", "20028 <对话>/用户：问1字字字字字字字字字字字字字字，9025 （这是本对话更早内容的摘要，只供参考）/概要//")
+	ask(conv, "甲", "20009 <对话>/用户：问1字字字字字字字字字字字字字字，9025 （这是本对话更早内容的摘要，只供参考）/概要//")
 	for _, s := range turns(6) { // 每一轮都有内容，长的截短
 		if !strings.Contains(folded, "："+s) {
 			t.Errorf("摘要的内容里没有%s", s)
@@ -277,11 +295,18 @@ func TestLongChat(t *testing.T) {
 	e.rows(t, conv, strings.Repeat("字", 5000), "答19:"+strings.Repeat("字", 4000))
 	ask(conv, "乙", "18032 （这是本对话更早内容的摘要，只供参考）/概要//")
 
+	// 每轮 7000 字：满了就多并几轮，接着的一问不用再摘要。
+	conv = e.chat(t, li)
+	e.rows(t, conv, long(4, 3500, 3500)...)
+	ask(conv, "子", "20009 <对话>/用户：问1字字字字字字字字字字字字字字，7025 （这是本对话更早内容的摘要，只供参考）/概要//")
+	e.rows(t, conv, strings.Repeat("字", 3500), "答11:"+strings.Repeat("字", 3500))
+	ask(conv, "丑", "14032 （这是本对话更早内容的摘要，只供参考）/概要//")
+
 	// 一轮自己就太长：回答截短。
 	conv = e.chat(t, li)
 	e.rows(t, conv, long(1, 1000, 21000)...)
 	ask(conv, "丙", "20001 问1字字字字字字字字字字字字字字字字字字字字字字")
-	// 模型收不下：只带最近一轮再试；还是收不下就请用户新开对话。
+	// 模型收不下：只带最近一轮再试；下次提问还是先全带上；只带一轮也收不下就请用户新开对话。
 	conv = e.chat(t, li)
 	e.rows(t, conv, long(5, 50, 1500)...)
 	limit = 3000
@@ -289,6 +314,110 @@ func TestLongChat(t *testing.T) {
 	limit = 100
 	e.frames.until(t, "done")
 	ask(conv, "戊", "7754 问1字字字字字字字字字字字字字字字字字字字字字字，4 丁概要戊")
+	limit = 3
+	ask(conv, "己", "7757 问1字字字字字字字字字字字字字字字字字字字字字字，4 戊概要己")
+	var v protocol.AITask
+	if e.call(t, li, "GET", "/api/v1/ai/tasks/"+e.frames.last, "", 200, &v); v.Err == nil || !strings.HasSuffix(v.Err.Msg, "请新开一个对话") {
+		t.Errorf("还是收不下 = %+v", v.Err)
+	}
+}
+
+// 摘要的材料先保用户写的话，放不下时从最长的截短；引用的内容只带开头。
+func TestFoldParts(t *testing.T) {
+	word := func(n int, tail string) string { return strings.Repeat("字", n) + tail }
+	many := func(n int, r round) []round { return slices.Repeat([]round{r}, n) }
+	for name, tt := range map[string]struct {
+		rounds []round
+		whole  bool // 一个字都不用截
+	}{
+		"长提问后面都很短":  {append([]round{{question: word(5000, "完")}}, many(9, round{question: "短完", answer: "好"})...), true},
+		"轮数很多":      {append([]round{{question: word(800, "完")}}, many(99, round{question: word(80, "完"), answer: word(80, "")})...), true},
+		"提问短，回答都很长": {many(10, round{question: word(300, "完"), answer: word(4000, "")}), false},
+		"引用都很长":     {many(10, round{quote: "开头" + word(2000, "不带"), question: word(1000, "完"), answer: word(4000, "")}), false},
+		"轮数很多，都引用了": {many(180, round{quote: "开头" + word(2000, "不带"), question: word(50, "完"), answer: word(500, "")}), false},
+	} {
+		n := 0
+		for i, p := range foldParts(tt.rounds) {
+			r := tt.rounds[i]
+			ask, answer, _ := strings.Cut(p, "\nAI：")
+			n += len([]rune(p)) + 2
+			if !strings.HasSuffix(ask, r.question) || r.answer != "" && answer == "" || tt.whole && answer != r.answer ||
+				strings.Contains(p, "不带") || r.quote != "" && !strings.HasPrefix(p, "用户：（引用：开头字") {
+				t.Errorf("%s，第 %d 轮 = %s", name, i, clip(p, 60))
+			}
+		}
+		if n > foldInput || !tt.whole && n < foldInput*9/10 {
+			t.Errorf("%s，合计 %d 字", name, n)
+		}
+	}
+	// 提问自己就放不下：都截短，每一轮的提问和回答都有内容。
+	n := 0
+	for i, p := range foldParts(append(many(9, round{question: word(4000, ""), answer: word(4000, "")}), round{question: "短完", answer: "好"})) {
+		ask, answer, _ := strings.Cut(p, "\nAI：")
+		if n += len([]rune(p)) + 2; i < 9 && (len([]rune(ask)) < 1500 || len([]rune(answer)) < 500) || i == 9 && p != "用户：短完\nAI：好" {
+			t.Errorf("第 %d 轮：提问 %d 字，回答 %d 字", i, len([]rune(ask)), len([]rune(answer)))
+		}
+	}
+	if n > foldInput {
+		t.Errorf("都很长时合计 %d 字", n)
+	}
+}
+
+// 知识库没有对本人开放公网：对话可能用公网模型时，不带知识库的问答，引用的、摘要里的也不带。
+func TestKBNotPublic(t *testing.T) {
+	e, conv, first, _ := newTaskEnv(t)
+	e.tenRounds(t)
+	outside := newModel(t, says("概要"))
+	pub := e.vendor(t, outside)
+	inside := newModel(t, says("概要"))
+	e.at(t, first, inside, "")
+	public, private := ref{pub, "chat"}.id(), ref{first, "big"}.id()
+	e.setRoute(t, "chat", public, private, `,"public_scope":"all"`)
+	e.setRoute(t, "kb", private, "", `,"public_scope":"depts","public_dept_ids":[4]`)
+	ask := func(q string) {
+		t.Helper()
+		if err := e.ask(t, conv, q); err != nil {
+			t.Fatal(err)
+		}
+		e.frames.until(t, "消息")
+		e.idle(t)
+	}
+	e.rows(t, conv, append([]string{"问1", "库1:内部办法", "引2:", "答3:"}, turns(15)[4:]...)...)
+
+	// 公网总开关关着：只会用内网模型，照样带；摘要里也有。
+	ask("甲")
+	if got := sent(t, inside); !strings.Contains(got, "问1/AI：库1:内部办法") || !strings.Contains(got, "（引用：库1:内部办法）引2:") {
+		t.Errorf("内网的摘要 = %q", got)
+	}
+	sent(t, inside)
+
+	// 开了：存着的摘要里有，不用它，重做的里面没有；引用的也不带。
+	e.setPublic(t, true)
+	ask("乙")
+	if got := sent(t, outside); !strings.HasPrefix(got, "><对话>/用户：引2:/AI：答3:/") || strings.Contains(got, "问1/") || strings.Contains(got, "内部办法") {
+		t.Errorf("公网的摘要 = %q", got)
+	}
+	if got := sent(t, outside); strings.Contains(got, "内部办法") {
+		t.Errorf("发往公网 = %q", got)
+	}
+	e.rows(t, conv, "问x", "库35:内部办法", "引2:")
+	ask("丙")
+	if got := sent(t, outside); strings.Contains(got, "内部办法") || strings.Contains(got, "问x") || !strings.HasSuffix(got, ">引2://丙") {
+		t.Errorf("新的知识库问答也发往公网 = %q", got)
+	}
+
+	// 知识库也对本人开放：照常带。
+	e.setRoute(t, "kb", private, "", `,"public_scope":"all"`)
+	ask("丁")
+	if got := sent(t, outside); !strings.Contains(got, ">问x<库35:内部办法>（引用") {
+		t.Errorf("都开放了 = %q", got)
+	}
+	// 拼好以后、发出以前才收回的：改用内网模型。
+	e.setRoute(t, "kb", private, "", `,"public_scope":"depts","public_dept_ids":[4]`)
+	err := e.svc.Run(t.Context(), Call{UserID: li, Feature: "chat", Messages: []Message{{"user", "问"}}, withKB: true}, Sink{Queued: func(int) {}, Start: func(protocol.AIModelUsed) {}, Text: func(string) {}})
+	if err != nil || len(outside.got) != 0 || sent(t, inside) != ">问" {
+		t.Errorf("才收回的：%v，发往公网 %d 次", err, len(outside.got))
+	}
 }
 
 // 摘要最多用五分之一的时间，回答用剩下的；排到了、正在摘要时不再带排队的位置。

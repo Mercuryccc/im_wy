@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"im/server/internal/protocol"
@@ -30,6 +31,12 @@ func (s *Service) ForwardAI(ctx context.Context, userID int64, req protocol.AIFo
 		var ok bool
 		if ids[i], ok = ParseMsgID(t.MsgID); !ok {
 			return nil, invalid(fmt.Sprintf("targets[%d].msg_id", i), "invalid")
+		}
+		if slices.Contains(ids[:i], ids[i]) { // 写到一半才发现就晚了：前面的已经发出去
+			return nil, invalid(fmt.Sprintf("targets[%d].msg_id", i), "duplicate")
+		}
+		if slices.ContainsFunc(req.Targets[:i], func(x protocol.AIForwardTarget) bool { return x.ConvID == t.ConvID }) {
+			return nil, invalid(fmt.Sprintf("targets[%d].conv_id", i), "duplicate")
 		}
 	}
 	if err := s.rateLimit(ctx, "ai.forward", strconv.FormatInt(userID, 10), limitForward, "转发得太快了，请稍后再试"); err != nil {

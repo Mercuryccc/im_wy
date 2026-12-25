@@ -424,6 +424,33 @@ func TestAISummaryAndForward(t *testing.T) {
 		apiErr(t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/ai/forward", tc.req), tc.status, tc.code)
 	}
 
+	many := func(targets ...protocol.AIForwardTarget) map[string]any {
+		t.Helper()
+		e := apiErr(t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/ai/forward", protocol.AIForwardRequest{TaskID: r.TaskID, Targets: targets}), 400, protocol.CodeInvalidRequest)
+		return e.Details["fields"].(map[string]any)
+	}
+	if f := many(protocol.AIForwardTarget{ConvID: 1101, MsgID: msgID(8)}, protocol.AIForwardTarget{ConvID: 2048, MsgID: msgID(8)}, protocol.AIForwardTarget{ConvID: 1101, MsgID: msgID(9)}); len(f) != 2 || f["targets[1].msg_id"] != "duplicate" || f["targets[2].conv_id"] != "duplicate" {
+		t.Errorf("目标重复 = %v", f)
+	}
+	s.mu.Lock()
+	s.convs[1101].members[9].status = protocol.ConvStatusLeft
+	s.mu.Unlock()
+	apiErr(t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/ai/forward", protocol.AIForwardRequest{TaskID: r.TaskID, Targets: target(1101, 8)}), http.StatusForbidden, protocol.CodeNotMember)
+	s.mu.Lock()
+	s.convs[1101].members[9].status = ""
+	s.mu.Unlock()
+	// 转发出来的总结再逐条转发，还是 text。
+	each := aiOK[protocol.ConvForwardResponse](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/convs/1101/forward",
+		protocol.ConvForwardRequest{ID: msgID(30), MsgIDs: []string{msgID(1)}, Mode: "each", TargetConvIDs: []int64{2048}}), http.StatusOK)
+	if len(each.Items) != 1 || each.Items[0].Err != nil {
+		t.Fatalf("逐条转发 = %+v", each)
+	}
+	s.mu.Lock()
+	if last := s.convs[2048].msgs[len(s.convs[2048].msgs)-1]; last.Kind != protocol.MsgKindText || last.AI == nil || !last.AI.Forwarded || !strings.Contains(string(last.Content), "明天上午十点评审") {
+		t.Errorf("总结再逐条转发 = %+v", last)
+	}
+	s.mu.Unlock()
+
 	// 转发 AI 回答：markdown，内容同原消息。
 	kb := aiOK[protocol.AITaskStarted](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/ai/kb/ask", aiKBInChat(chat.ID, 20, "值班表什么时候报")), http.StatusOK)
 	ds, _ = aiUntil(t, c, kb.TaskID)

@@ -94,6 +94,7 @@ func (t *task) summarize(ctx context.Context, call Call, sp im.Span) error {
 			}
 			t.sum.MsgCount += len(now) - count // 换模型时会再来一次
 			count = len(now)
+			bySent(now)
 			return []Message{{"system", sumSystem}, {"user", "<聊天记录>\n" + fit(now, s.now(), carry(short)) + "</聊天记录>"}}, nil
 		}
 		if n == 1 {

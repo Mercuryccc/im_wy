@@ -80,6 +80,11 @@ func material(l im.Line, now time.Time, size int) string {
 	return unmark("[" + name + " " + at.Format(layout) + "] " + marks.Replace(clip(l.Text, size)) + "\n")
 }
 
+// bySent 按发出的先后排：降级时发的消息后来才补传，序号在后面。
+func bySent(lines []im.Line) {
+	slices.SortStableFunc(lines, func(a, b im.Line) int { return a.At.Compare(b.At) })
+}
+
 // groupPrompt 拼出回答群里的提问 q 时发给模型的内容：提问人能看到的最近几条，和指令分开放。
 func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool) ([]Message, error) {
 	if err := t.asked(ctx, q); err != nil {
@@ -98,6 +103,7 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, short bool) ([]Me
 			quote = "<引用>\n" + material(*l, q.CreatedAt, lineMaxText) + "</引用>\n"
 		}
 	}
+	bySent(lines)
 	left := carry(short) - utf8.RuneCountInString(quote) // 和 AI 对话一样有总数，太长的不带更早的
 	var list []string
 	for _, l := range slices.Backward(lines) {
