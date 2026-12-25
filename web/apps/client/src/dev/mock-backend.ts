@@ -4,7 +4,7 @@
  * 用途：本机没有 Go、起不了 `make stub` 时也能把界面跑起来看效果、和原型比对。
  * 行为照 docs/api/stub.md 与 http/convs.md、http/org.md 的草案，数据在内存里：
  * 登录与令牌、WebSocket（auth、ping、sync.convs、sync.msgs、msg.send、msg.push、read.mark、conv.watch）、
- * 会话与群管理、通讯录同步、在线状态、搜索消息（search.md；文件搜索总是空）、
+ * 会话与群管理、通讯录同步、在线状态、搜索消息和公告（search.md；文件搜索总是空）、
  * 文件上传下载与图片缩略图、收藏表情（mock-files.ts）、上传头像。
  * AI 助手的对话（回答是固定的示例，见 answerByAi）、会话总结和写作辅助；这里没有文件库，问文件库都答没有找到。
  * 不模拟：限流、system 消息的完整推送范围、AI 的知识库、卡片更新、公告（只能打开发布页）。
@@ -16,6 +16,7 @@ import { APPROVAL_CARD, DEPT_GROUP_MEMBERS, GROUP_NOTICE, TODO_CARD, sampleText,
 import { MOCK_DEPTS, mockUsers } from './mock-data'
 import type { MockUser } from './mock-data'
 import { fillFileContent, handleFileRequest, handleStickerRequest } from './mock-files'
+import { handleNoticeRequest } from './mock-notices'
 
 type Frame = { t: string; id?: number; d?: unknown; ok?: boolean; err?: { code: string; msg: string; details?: Record<string, unknown> } }
 
@@ -581,6 +582,8 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     return json({ apps: ids('app_ids').map(app), robots: ids('robot_ids').map((id) => ({ id, conv_id: 1103, name: '告警机器人', desc: '巡检脚本', format: 'wecom', status: 'active' })) })
   }
   if (path === '/api/v1/notices/compose-options' && me.roles.includes('sysadmin')) return json({ can_publish_all: true, scope_depts: [], publish_depts: [], all_user_count: 186 })
+  const noticeRes = handleNoticeRequest(url, method, me.id)
+  if (noticeRes) return noticeRes
   const aiRes = handleAiRequest(path, method, init, me)
   if (aiRes) return aiRes
   const fileRes = await handleFileRequest(path, method, init, me)
