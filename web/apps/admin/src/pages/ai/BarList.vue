@@ -9,7 +9,7 @@ const max = computed(() => Math.max(1, ...props.rows.map((r) => r.n)))
 </script>
 
 <template>
-  <ul>
+  <ul :style="{ '--room': `${room}px` }">
     <li
       v-for="r in rows"
       :key="r.key"
@@ -24,7 +24,7 @@ const max = computed(() => Math.max(1, ...props.rows.map((r) => r.n)))
         <i
           v-if="r.n"
           :class="{ rest: r.rest }"
-          :style="{ width: `calc((100% - ${room}px) * ${r.n / max})` }"
+          :style="{ '--share': r.n / max }"
         /><b>{{ r.value }}</b><small v-if="r.note">{{ r.note }}</small>
       </span>
     </li>
@@ -39,7 +39,7 @@ li:hover { background: var(--hv); }
 .name svg { flex: none; color: var(--am); }
 .name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .track { min-width: 0; display: flex; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
-i { flex: none; min-width: 2px; height: 20px; margin-right: 8px; border-radius: 0 4px 4px 0; background: var(--ink3); }
+i { flex: none; width: calc((100% - var(--room)) * var(--share)); min-width: 2px; height: 20px; margin-right: 8px; border-radius: 0 4px 4px 0; background: var(--ink3); }
 i.rest { opacity: .6; }
 b { font-weight: 500; }
 small { margin-left: 8px; font-size: 12px; color: var(--ink3); }
