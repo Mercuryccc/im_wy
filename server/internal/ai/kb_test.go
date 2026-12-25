@@ -335,6 +335,49 @@ func TestRegenerateKB(t *testing.T) {
 	regen("", "not_found null")
 }
 
+// 任务里有提问时的检索范围，没答成的也有：没有指定的是空列表，不是在对话里问文件库的没有这一项。只有本人查得到。
+func TestTaskSpaces(t *testing.T) {
+	e := newKBEnv(t)
+	e.at(t, e.first, newModel(t, starts("一半"), says("好")), "")
+	spaces := func(method, path string) string {
+		t.Helper()
+		var v map[string]json.RawMessage
+		e.call(t, li, method, "/api/v1/ai/tasks/"+path, "", 200, &v)
+		return string(v["state"]) + string(v["space_ids"])
+	}
+	ask := func(more string) string {
+		t.Helper()
+		return e.post(t, fmt.Sprintf(`{"conv_id":%d,"msg_id":%q,"question":"问"%s}`, e.conv, im.NewMsgID(time.Now()), more), 200).TaskID
+	}
+	id := ask(`,"space_ids":[8,8]`)
+	e.frames.until(t, "一半")
+	if got := spaces("GET", id) + spaces("POST", id+"/stop"); got != `"streaming"[8]"stopped"[8]` {
+		t.Errorf("正在生成、停止 = %s", got)
+	}
+	e.idle(t)
+	e.call(t, wang, "GET", "/api/v1/ai/tasks/"+id, "", "not_found null", nil)
+
+	file := e.post(t, `{"file_id":11,"question":"问"}`, 200).TaskID
+	e.idle(t)
+	e.find.err = errors.New("连不上")
+	all, some := ask(""), ask(`,"space_ids":[9,7]`)
+	e.idle(t)
+	if got := spaces("GET", file) + spaces("GET", all) + spaces("GET", some); got != `"done""error"[]"error"[9,7]` {
+		t.Errorf("问一个文件、没答成的 = %s", got)
+	}
+
+	again := func(feature string) string {
+		t.Helper()
+		var v protocol.AITaskStarted
+		e.call(t, li, "POST", "/api/v1/ai/chat/regenerate", fmt.Sprintf(`{"msg_id":%q,"feature":%q,"space_ids":[7]}`, strings.TrimPrefix(all, "ait_"), feature), 200, &v)
+		e.idle(t)
+		return spaces("GET", v.TaskID)
+	}
+	if got := again("kb") + again("chat"); got != `"error"[7]"done"` {
+		t.Errorf("重新生成 = %s", got)
+	}
+}
+
 // 编号的各种写法都认，统一成 [1][2]；对不上的原样留着。只有“没有找到”那一句的，不管带没带编号和格式都算没找到。
 func TestCite(t *testing.T) {
 	for text, want := range map[string]string{
