@@ -104,6 +104,7 @@ async function update(old: AIProvider, d: Draft): Promise<boolean> {
   return true
 }
 
+/** 双击的第二下不算（见按钮）：第一下可能刚说了“别人改过，请核对”，紧跟着就提交等于没有核对。 */
 async function save(): Promise<void> {
   const d = tidy(draft.value)
   errors.value = missing(d)
@@ -272,7 +273,7 @@ async function save(): Promise<void> {
         type="primary"
         :loading="saving"
         :disabled="loading"
-        @click="save"
+        @click="(e: MouseEvent) => e.detail > 1 || save()"
       >
         {{ base ? '保存' : '添加' }}
       </el-button>

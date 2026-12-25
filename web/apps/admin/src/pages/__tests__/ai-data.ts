@@ -1,5 +1,5 @@
 /** AI 后台页面测试用的示例数据。 */
-import type { AIProvider } from '@im/protocol'
+import type { AIModelRef, AIProvider, AIRoute } from '@im/protocol'
 
 export const provider = (over: Partial<AIProvider> = {}): AIProvider => ({
   id: 1, name: '单位大模型平台', kind: 'intranet', base_url: 'https://llm.example/v1', api_key_set: true, api_key_masked: '••••3f9a', models: ['qwen-72b', 'qwen-32b'],
@@ -9,3 +9,12 @@ export const provider = (over: Partial<AIProvider> = {}): AIProvider => ({
 export const LATER = '2026-12-20T03:00:00Z'
 export const publicProvider = (over: Partial<AIProvider> = {}): AIProvider =>
   provider({ id: 3, name: 'DeepSeek', kind: 'public', base_url: 'https://public.example/v1', models: ['deepseek-chat'], max_concurrency: 8, use_proxy: true, status: 'public_off', ...over })
+
+export const model = (name: string, over: Partial<AIModelRef> = {}): AIModelRef => ({ provider_id: 1, model: name, provider_name: '单位大模型平台', provider_kind: 'intranet', model_id: `1:${name}`, ...over })
+export const publicModel = model('deepseek-chat', { provider_id: 3, provider_name: 'DeepSeek', provider_kind: 'public', model_id: '3:deepseek-chat' })
+export const route = (feature: string, over: Partial<AIRoute> = {}): AIRoute => ({
+  feature, primary: model('qwen-72b'), fallback: model('qwen-32b'), selectable_models: [], allow_public: false, public_scope: 'depts', public_depts: [], updated_at: '2026-12-20T02:00:00Z', ...over,
+})
+/** 接口返回的是 null，生成的类型写成了 undefined。 */
+export const nil = null as unknown as undefined
+export const FOUR = ['chat', 'summary', 'writing', 'kb']

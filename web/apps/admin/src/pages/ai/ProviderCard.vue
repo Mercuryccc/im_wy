@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /** 模型提供方：列表、添加、编辑、测试连接、启停、删除。原型只画了“编辑”，其余放在“…”菜单里。 */
 import type { AIProvider } from '@im/protocol'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { deleteProvider, listProviders, testProvider, updateProvider } from '../../api/ai'
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import ProviderDrawer from './ProviderDrawer.vue'
 import { GONE, confirmSwitch, noteOf, stateOf, usedBy } from './providers'
+
+/** 列表换了就告诉页面：能力路由要从这里选模型。 */
+const emit = defineEmits<{ change: [rows: AIProvider[]] }>()
 
 const columns: ColumnDef[] = [
   { prop: 'name', label: '名称', width: 220, slot: true },
@@ -19,6 +22,7 @@ const columns: ColumnDef[] = [
 ]
 
 const rows = ref<AIProvider[]>([])
+watch(rows, (v) => emit('change', v))
 const loading = ref(false)
 const failed = ref(false)
 const testing = ref(0)
