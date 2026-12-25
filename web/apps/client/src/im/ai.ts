@@ -4,7 +4,7 @@
  */
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { AiTasks, type AiTask, type AskOptions, type OutgoingMessage } from '@im/core'
-import { FrameAIDelta, type AIDelta, type AIModelOption, type AIStatusResponse, type Message } from '@im/protocol'
+import { FrameAIDelta, FrameMsgPush, type AIDelta, type AIModelOption, type AIStatusResponse, type Message } from '@im/protocol'
 import { im } from '../client'
 import { aiMode, kbSpaces, resetAiModes, type AiMode } from './ai-mode'
 import { connected, serverDown } from './direct'
@@ -46,6 +46,9 @@ export function startAi(isAiConv: (convId: number) => boolean): void {
   offs = [
     im.onPush((frame) => {
       if (frame.t === FrameAIDelta) aiTasks.push(frame.d as AIDelta)
+      if (frame.t !== FrameMsgPush) return
+      const { kind, content } = frame.d as { kind?: string; content?: { event?: string; msg_id?: string } }
+      if (kind === 'system' && content?.event === 'recall' && content.msg_id) aiTasks.dropAsked(content.msg_id)
     }),
     aiTasks.onChange(() => (aiTaskList.value = aiTasks.list())),
     aiTasks.onQuota((pct, task) => {

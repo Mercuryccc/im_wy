@@ -209,6 +209,17 @@ describe('提问', () => {
     expect(await chats.ask('再问')).toBe(false) // 问题留在输入框里
     await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [15] })
     expect([spaces(), mode.kbSpaces.value, new Set(toasted())]).toEqual([[], [15], new Set(['原来指定的空间已经没有权限，请选好检索范围再问一次'])])
+    // 照提示另选了范围：重发、重新生成用现在选的
+    mode.kbSpaces.value = [3]
+    await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [15] })
+    session.engine.resend(3120, id, { kb: { space_ids: [15] } })
+    await settle()
+    vi.clearAllMocks()
+    await chats.resendAsk(id)
+    await settle()
+    expect(spaces()).toEqual([[3]])
+    vi.clearAllMocks()
+    mode.kbSpaces.value = [15]
     // 空间列表取不到：照原样带上，由接口判断
     h.spaces.list.mockRejectedValue(new Error('断网'))
     await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [15] })
@@ -217,6 +228,34 @@ describe('提问', () => {
     mode.aiMode.value = 'chat'
     h.ai.askKb.mockReset()
     h.ai.regenerate.mockReset()
+  })
+
+  it('刷新以前发起的没答成：不知道指定了哪些空间，重新生成用对话现在的范围', async () => {
+    await openConversation(3120)
+    mode.aiMode.value = 'kb'
+    mode.kbSpaces.value = [3]
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: 'old', feature: 'kb', conv_id: 3120, state: 'error', chunk_no: 0, err: { code: 'internal', msg: '出错' } } })
+    h.ai.regenerate.mockResolvedValueOnce({ task_id: 'new', state: 'queued', queue_pos: 1 })
+    await chats.regenerate({ msgId: 'q', feature: 'kb' }, 'old')
+    expect(h.ai.regenerate.mock.lastCall![0].space_ids).toEqual([3])
+    // 本机发起的、当时没指定：还是全部
+    ai.aiTasks.clear()
+    ai.aiTasks.track({ task_id: 'n2', state: 'queued' }, { feature: 'kb', convId: 3120 })
+    h.ai.regenerate.mockResolvedValueOnce({ task_id: 'n3', state: 'queued', queue_pos: 1 })
+    await chats.regenerate({ msgId: 'q', feature: 'kb' }, 'n2')
+    expect(h.ai.regenerate.mock.lastCall![0].space_ids).toBeUndefined()
+    ai.aiTasks.clear()
+    mode.kbSpaces.value = []
+    mode.aiMode.value = 'chat'
+  })
+
+  it('收到撤回提问的事件：正在生成的收掉', async () => {
+    const reply_to = { msg_id: 'asked', seq: 1, sender_id: 9 }
+    h.emit('onPush', { t: 'ai.delta', d: { task_id: 'r1', feature: 'chat', conv_id: 8, state: 'streaming', chunk_no: 0, reply_to } })
+    expect(ai.aiTaskList.value).toHaveLength(1)
+    h.emit('onPush', { t: 'msg.push', d: { id: 'rc', conv_id: 999, seq: 1, kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', msg_id: 'asked' } } })
+    expect(ai.aiTaskList.value).toEqual([])
+    await settle()
   })
 
   it('没被接受：马上标失败，写明原因', async () => {
@@ -323,6 +362,11 @@ describe('模式和检索范围按对话记', () => {
     expect(chats.askedIn(5, undefined, [a, q], [])).toEqual(kb(3)) // 最后一条是还没有回答的提问
     expect(chats.askedIn(5, undefined, [a, q], [kbTask])).toEqual(kb(15))
     expect([chats.askedIn(5, undefined, [a, failed({ kb: {} })], []), chats.askedIn(5, undefined, [a, failed({})], [])]).toEqual([kb(), chat])
+    // 刷新后、别的电脑上发起的：任务里没有空间，不当成全部，接着往前找
+    const unknown = { ...(kbTask as object), spaceIds: undefined } as never
+    expect([chats.askedIn(5, undefined, [a, q], [unknown]), chats.askedIn(5, conv(5, { last_msg: a }), [], [unknown])]).toEqual([kb(3), kb(3)])
+    const talk = { ...a, id: 'a0', ai: { feature: 'chat' } as never }
+    expect([chats.askedIn(5, undefined, [a, talk, q], [unknown]), chats.askedIn(5, undefined, [talk, q], [unknown])]).toEqual([kb(3), kb()])
     const other = { ...a, conv_id: 6 }
     expect(chats.askedIn(5, undefined, [q, other], [])).toBeUndefined()
     expect(chats.askedIn(5, conv(5, { last_msg: a }), [other], [])).toEqual(kb(3))

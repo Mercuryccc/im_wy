@@ -970,9 +970,14 @@ describe('撤回', () => {
     await engine.openConversation(1024)
     const list = await engine.store.listMessages(1024)
     const target = list.at(-1)!
+    const withAi = { ...target, ai: { task_id: 't', feature: 'kb', sources: [{ snippet: '摘录' }] } as never }
+    await engine.store.putMessage(withAi)
+    await engine.store.putConversation({ id: 1024, last_msg: withAi })
     await engine.recallMessage(1024, target.id)
     const after = await engine.store.getMessage(1024, target.id)
     expect(after?.content).toBeUndefined()
+    // 出处里有文件的摘录，和原文一起清
+    expect([after?.ai, ((await engine.store.getConversation(1024))?.last_msg as StoredMessage).ai]).toEqual([undefined, undefined])
     expect(after?.recalled?.by).toBe(9)
   })
 
@@ -1003,12 +1008,12 @@ describe('翻历史、重发、换账号', () => {
   it('翻历史的请求在路上时那一页里的一条被撤回：不写入原文，标上撤回', async () => {
     const { engine, fake } = await startOpened()
     const max = (await engine.store.getLocalMaxSeq(1024))!
-    const page = [msg({ conv_id: 1024, seq: 1, id: 'h1', content: { text: '撤回之前的原文' } }), msg({ conv_id: 1024, seq: 2, id: 'h2' })]
+    const page = [msg({ conv_id: 1024, seq: 1, id: 'h1', content: { text: '撤回之前的原文' }, ai: { task_id: 't', feature: 'kb', sources: [{ snippet: '摘录' }] } as never }), msg({ conv_id: 1024, seq: 2, id: 'h2' })]
     fake.push({ t: 'msg.push', d: msg({ conv_id: 1024, seq: max + 1, id: 'rc', kind: 'system', sender_kind: 'system', sender_id: 0, content: { event: 'recall', actor_id: 21, msg_id: 'h1' } }) as unknown as Record<string, unknown> })
     await vi.waitFor(async () => expect(await engine.store.getMessage(1024, 'rc')).toBeDefined())
     await engine.putHistory(page)
     const got = await engine.store.getMessage(1024, 'h1')
-    expect([got?.content, got?.recalled?.by, (await engine.store.getMessage(1024, 'h2'))?.recalled]).toEqual([undefined, 21, undefined])
+    expect([got?.content, got?.ai, got?.recalled?.by, (await engine.store.getMessage(1024, 'h2'))?.recalled]).toEqual([undefined, undefined, 21, undefined])
   })
 
   it('翻历史取回的一页写到一半退出：写进去的和本机原有的相连', async () => {

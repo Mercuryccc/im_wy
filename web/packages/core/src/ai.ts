@@ -17,7 +17,7 @@ export interface AiTask {
   readonly action?: string
   readonly convId?: number
   readonly replyTo?: AIReplyTo
-  /** 问文件库时指定的空间；没指定、不是本机发起的没有。 */
+  /** 问文件库时指定的空间，空的是全部有权限的；不是本机发起的、刷新以前发起的不知道，没有。 */
   readonly spaceIds?: number[]
   /** 回答写入会话后的消息 ID；不写入会话的任务、还在排队的没有。 */
   readonly msgId?: string
@@ -67,6 +67,8 @@ export function aiEnded(task: Pick<AiTask, 'state'>): boolean {
 export class AiTasks {
   private readonly api: Pick<AiApi, 'task' | 'stop'>
   private readonly entries = new Map<string, Entry>()
+  /** 提问撤回了的任务：后面的帧不再理。 */
+  private readonly recalled = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private readonly quotaListeners = new Set<(pct: number, task: QuotaTask) => void>()
   /** 现在连不连得上服务器：连不上时不取，等重连后的 resync。 */
@@ -100,15 +102,20 @@ export class AiTasks {
     return () => this.quotaListeners.delete(cb)
   }
 
-  /** 刚经接口发起的任务：第一帧到之前就显示出来。 */
-  track(started: AITaskStarted, info: Pick<AiTask, 'feature' | 'action' | 'convId' | 'replyTo' | 'spaceIds'>): void {
+  /** 刚经接口发起的任务：第一帧到之前就显示出来。重发的提问返回的是原来的任务，可能已经结束。 */
+  track(started: AITaskStarted, from: Pick<AiTask, 'feature' | 'action' | 'convId' | 'replyTo' | 'spaceIds'>): void {
+    const info = from.feature === 'kb' ? { ...from, spaceIds: from.spaceIds ?? [] } : from
+    if (this.recalled.has(started.task_id)) return
     const e = this.entries.get(started.task_id)
     if (e) {
       // 帧先到了：里面没有指定的空间，补上，没生成成时重新生成要用
       if (info.spaceIds) this.patch(e, { spaceIds: info.spaceIds })
       return this.changed()
     }
-    this.add({ ...info, id: started.task_id, state: started.state === 'streaming' ? 'streaming' : 'queued', queuePos: started.queue_pos, text: '' })
+    // 已经答完、停下的等正式消息；过了保留时间的没有编号
+    if (!started.task_id || started.state === 'done' || started.state === 'stopped') return
+    const added = this.add({ ...info, id: started.task_id, state: started.state === 'streaming' ? 'streaming' : 'queued', queuePos: started.queue_pos, text: '' })
+    if (started.state === 'error') void this.refetch(added) // 原因要取一次才知道
     this.changed()
   }
 
@@ -119,6 +126,7 @@ export class AiTasks {
       const task = { feature: d.feature, convId: d.conv_id, replyTo: d.reply_to ?? e?.task.replyTo }
       for (const cb of [...this.quotaListeners]) cb(d.quota_used_pct, task)
     }
+    if (this.recalled.has(d.task_id)) return
     if (!e) {
       // 没见过又已经结束了：正式消息会来，只有出错的要说明，不写入会话的要结果
       if ((d.state === 'done' || d.state === 'stopped') && !d.result) return
@@ -170,8 +178,18 @@ export class AiTasks {
     if (this.entries.delete(id)) this.changed()
   }
 
+  /** 提问撤回了：任务会停下，不会再有正式消息，生成到一半的收掉。 */
+  dropAsked(msgId: string): void {
+    for (const { task } of [...this.entries.values()]) {
+      if (task.replyTo?.msg_id !== msgId) continue
+      this.recalled.add(task.id)
+      this.drop(task.id)
+    }
+  }
+
   clear(): void {
     this.gen += 1
+    this.recalled.clear()
     for (const e of this.entries.values()) clearTimeout(e.timer)
     this.entries.clear()
     this.changed()
@@ -296,7 +314,8 @@ export function aiCaption(meta: Pick<AIMessageMeta, 'finish' | 'context_msg_coun
   const spaces = meta.kb && !meta.kb.file_id && !meta.forwarded ? `检索范围：${meta.kb.space_ids?.length ? '指定' : '你有权限'}的 ${meta.kb.space_count} 个空间` : ''
   return [
     meta.finish === 'stopped' ? '已停止生成' : meta.finish === 'error' ? '生成中断' : '',
-    meta.context_msg_count ? `参考了本群最近 ${meta.context_msg_count} 条消息` : '',
+    // 转发出去的不写：“本群”是原来的群
+    meta.context_msg_count && !meta.forwarded ? `参考了本群最近 ${meta.context_msg_count} 条消息` : '',
     '由 AI 生成，仅供参考',
     meta.model?.name ? aiModelSource(meta.model) : '',
     spaces,
