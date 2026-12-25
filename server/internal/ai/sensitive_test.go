@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,17 @@ func TestSensitiveEntries(t *testing.T) {
 	e, outside, inside, route := newSensitiveEnv(t)
 	conv := e.chat(t, li)
 	old := e.rows(t, conv, "以前问的代号", "答1:")[1].String()
-	e.add(t, "user", boss, "text", "几点开会", "")
+	e.add(t, "user", li, "text", "几点开会", "")
+	// 写回复的人的名字也算。
+	e.words(t, `"周敏"`)
+	e.write(t, boss, fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d}`, e.conv), 200)
+	e.frames.until(t, "done")
+	e.idle(t)
+	if len(inside.got) != 1 || len(outside.got) != 0 {
+		t.Fatalf("名字里有：内网 %d 次，公网 %d 次", len(inside.got), len(outside.got))
+	}
+	<-inside.got
+	e.words(t, `"代号"`)
 	post := func(path, body string) func(want any) {
 		return func(want any) { e.call(t, li, "POST", "/api/v1/ai/"+path, body, want, nil) }
 	}
@@ -108,16 +119,6 @@ func TestSensitiveEntries(t *testing.T) {
 	if after := e.last(t, conv); after != before || len(outside.got) != 0 {
 		t.Errorf("对话里多了 %q，公网收到 %d 次", after, len(outside.got))
 	}
-	// 写回复的人的名字也算。
-	route("外", "内")
-	e.words(t, `"周敏"`)
-	e.exec(t, "UPDATE messages SET sender_id = ? WHERE conv_id = ?", li, e.conv)
-	e.write(t, boss, fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d}`, e.conv), 200)
-	e.frames.until(t, "done")
-	if len(inside.got) != 1 || len(outside.got) != 0 {
-		t.Errorf("名字里有：内网 %d 次，公网 %d 次", len(inside.got), len(outside.got))
-	}
-	e.idle(t)
 }
 
 // 按有敏感词的内容写成的摘要，里面没有那个词也不发往公网。
@@ -145,6 +146,9 @@ func TestSensitiveSummary(t *testing.T) {
 	conv := rounds("代号甲的报价三百万")
 	ask(conv, "做摘要的这次", "内2外0")
 	ask(conv, "接着用摘要", "内1外0")
+	e.rows(t, conv, slices.Repeat([]string{"后来又问", "再问"}, 13)...) // 又攒了十几轮，里面都没有：并着原来的摘要重做，还算命中
+	ask(conv, "重做摘要", "内2外0")
+	ask(rounds(strings.Repeat("长", foldInput)+"代号"), "词在截掉的那一段里", "内2外0")
 	// 后来没有内网模型了：不带摘要，还能接着问。
 	route("内", "外")
 	conv = rounds("代号甲的报价三百万")
@@ -158,7 +162,7 @@ func TestSensitiveSummary(t *testing.T) {
 	}
 	route("外", "内")
 
-	// 公网关着时做的，开了以后也一样；引用的内容、提问截短以后看不到的也算。
+	// 公网关着时做的，开了以后也一样；提问截短以后看不到的也算。
 	e.setPublic(t, false)
 	conv = rounds(strings.Repeat("长", foldInput) + "代号")
 	ask(conv, "关着时做摘要", "内2外0")
