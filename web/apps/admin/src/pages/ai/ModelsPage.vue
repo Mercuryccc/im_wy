@@ -5,11 +5,13 @@ import { ref, shallowRef } from 'vue'
 import { AdminPage } from '../../components/common'
 import ProviderCard from './ProviderCard.vue'
 import PublicCard from './PublicCard.vue'
+import QuotaCard from './QuotaCard.vue'
 import RouteCard from './RouteCard.vue'
 
 const providers = shallowRef<AIProvider[]>([])
 const card = ref<InstanceType<typeof ProviderCard>>()
 const routes = ref<InstanceType<typeof RouteCard>>()
+const pub = ref<InstanceType<typeof PublicCard>>()
 function refresh(): void {
   void card.value?.reload()
   routes.value?.reload()
@@ -30,9 +32,17 @@ function refresh(): void {
       ref="routes"
       :providers="providers"
     />
-    <PublicCard
-      :providers="providers"
-      @change="refresh"
-    />
+    <div class="pair">
+      <PublicCard
+        ref="pub"
+        :providers="providers"
+        @change="refresh"
+      />
+      <QuotaCard @latest="(latest) => pub?.sync(latest)" />
+    </div>
   </AdminPage>
 </template>
+
+<style scoped>
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) clamp(420px, 34%, 560px); gap: 24px; }
+</style>
