@@ -214,10 +214,12 @@ function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, 
       : from.sender_id === ctx.meId
         ? '我'
         : (ctx.nameOf(from.sender_id ?? 0) ?? UNKNOWN_USER_NAME)
-  // 被引用的消息撤回后只显示提示，不再显示摘要（messages.md）
-  const text = recalled
-    ? '该消息已撤回'
-    : (quote.summary ?? messageSummary(target ?? { kind: quote.kind ?? '', content: undefined, sender_kind: quote.sender_kind }))
+  // 被引用的消息过了保留期（只有服务端知道）、撤回后只显示提示，不再显示摘要（messages.md）
+  const text = quote.expired
+    ? '原消息已过保留期'
+    : recalled
+      ? '该消息已撤回'
+      : (quote.summary ?? messageSummary(target ?? { kind: quote.kind ?? '', content: undefined, sender_kind: quote.sender_kind }))
   return { who, text, seq: quote.seq, msgId: quote.msg_id }
 }
 
