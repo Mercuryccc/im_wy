@@ -10,7 +10,7 @@
  * - 空闲上报（org.md）：页面不可见或 10 分钟没有操作算空闲，只在变化时上报。
  */
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import type { ConvMember, ConvMemberRead, FilePolicyResponse, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
+import type { ConvBrief, ConvMember, ConvMemberRead, FilePolicyResponse, Frame, OrgSetPresenceRequest, OrgUpdateMeRequest, SystemContent, TextContent } from '@im/protocol'
 import {
   ApiError,
   OrgBook,
@@ -168,6 +168,30 @@ export const convEntries = computed<ConvEntry[]>(() => {
   list.splice(at < 0 ? list.length : at, 0, entry)
   return list
 })
+
+/** 本人在的群里，从列表移除了、会话列表里没有的：通讯录和搜索里仍要找得到（convs.md「从列表移除」）。 */
+const groupBriefs = shallowRef<ConvBrief[]>([])
+export const unlistedGroups = computed<StoredConversation[]>(() => {
+  void state.bookTick
+  const listed = new Set(state.conversations.map((c) => c.id))
+  return groupBriefs.value
+    .filter((g) => !listed.has(g.id))
+    .map((g) => ({ id: g.id, type: 'group', name: g.name, member_count: g.member_count, dept_id: book.deptOfGroup(g.id)?.id, status: 'active', max_seq: 0 }))
+})
+/** 本人在的全部群：会话列表里的在前。 */
+export const myGroups = computed(() => [...state.conversations.filter((c) => c.type === 'group' && isConvActive(c)), ...unlistedGroups.value])
+
+/** 取本人在的全部群；没取到就先用上次的。 */
+async function loadMyGroups(): Promise<void> {
+  if (!connected || !state.meId) return
+  const epoch = engine.epoch
+  try {
+    const res = await im.convs.commonGroups({ user_id: state.meId })
+    if (epoch === engine.epoch) groupBriefs.value = res.items
+  } catch {
+    /* 会话列表里的群照样有 */
+  }
+}
 
 export const totalUnread = computed(() => convEntries.value.reduce((sum, e) => sum + e.unread, 0))
 export const meId = computed(() => state.meId)
@@ -327,6 +351,7 @@ export function stop(): void {
   clearApps()
   if (idleChecker) clearInterval(idleChecker)
   stopOrgTimer()
+  groupBriefs.value = []
   idleChecker = undefined
   orgAgain = false
   clearDrafts()
@@ -386,6 +411,7 @@ function onOnline(): void {
   if (!adminLoaded) loadAdmin()
   // 断线期间的组织变更不会补推：每次连上都按上次的版本同步一次
   void loadOrg()
+  void loadMyGroups()
 }
 
 /** 打开着的会话是单独取的一份：置顶、免打扰、从列表移除跟着本地库变，别的终端改了也一样。 */
@@ -914,6 +940,7 @@ export async function setMuted(convId: number, muted: boolean): Promise<void> {
 export async function hideConversation(convId: number): Promise<void> {
   try {
     await patchSettings(convId, { hidden: true })
+    void loadMyGroups()
   } catch (e) {
     toastError(e, '移除失败')
   }
@@ -932,9 +959,17 @@ async function mutateConversation(convId: number, run: () => Promise<unknown>, f
     return true
   } catch (e) {
     if (epoch !== engine.epoch) return false
-    toastError(e, fallback)
+    if (!groupFull(e)) toastError(e, fallback)
     return false
   }
+}
+
+/** 超过群人数上限：上限由后台设置，说出是多少。 */
+function groupFull(e: unknown): boolean {
+  const max = e instanceof ApiError && e.code === 'group_full' ? e.details?.max_members : undefined
+  if (typeof max !== 'number') return false
+  toast(`单个群最多 ${max} 人`, 'bad', 4000)
+  return true
 }
 
 export function renameGroup(convId: number, name: string): Promise<boolean> {
@@ -1051,7 +1086,7 @@ export async function createGroup(name: string | undefined, userIds: number[]): 
     await openConversation(conv.id)
     return conv
   } catch (e) {
-    toastError(e, '建群失败')
+    if (!groupFull(e)) toastError(e, '建群失败')
     return undefined
   }
 }
@@ -1369,6 +1404,9 @@ function writeHash(): void {
   knownHash = hash
 }
 
+watch(view, (v) => {
+  if (v === 'contacts' || v === 'search') void loadMyGroups()
+})
 watch([view, activeConvId, settingsSection, filesPath, noticesPath, searchConvId, searchKeyword], writeHash)
 window.addEventListener('hashchange', readHash)
 view.value = 'messages'

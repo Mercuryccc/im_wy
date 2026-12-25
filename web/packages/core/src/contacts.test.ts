@@ -42,6 +42,16 @@ describe('OrgBook', () => {
     expect(book.leaders(3).map((u) => u.display_name)).toEqual(['赵磊', '李娜'])
   })
 
+  it('兼任的人按在这个部门的排序排，不因为主部门在别处就靠后；按群找到部门', () => {
+    const book = new OrgBook()
+    book.apply({ ...FULL, users: [
+      user({ id: 50, display_name: '戊', depts: [{ dept_id: 32, title: '会计', primary: true, sort: 9 }] }),
+      user({ id: 51, display_name: '丁', depts: [{ dept_id: 3, title: '副主任', primary: true, sort: 1 }, { dept_id: 32, title: '主任', sort: 1 }] }),
+    ] })
+    expect(book.membersOf(32).map((u) => u.display_name)).toEqual(['丁', '戊'])
+    expect([book.deptOfGroup(3032)?.name, book.deptOfGroup(99)]).toEqual(['运维组', undefined])
+  })
+
   it('部门树、路径与下级', () => {
     const book = new OrgBook()
     book.apply(FULL)

@@ -53,6 +53,7 @@ import {
   bookTick,
   convDisplay,
   convEntries,
+  unlistedGroups,
   conversationOf,
   conversationPeople,
   ensureConversation,
@@ -249,7 +250,7 @@ const contacts = computed(() => {
   void bookTick.value
   return searchable.value ? book.search(keyword.value, 50) : []
 })
-const groups = computed(() => (searchable.value ? searchGroups(keyword.value, convEntries.value.map((e) => e.conv)) : []))
+const groups = computed(() => (searchable.value ? searchGroups(keyword.value, [...convEntries.value.map((e) => e.conv), ...unlistedGroups.value]) : []))
 const peopleCount = computed(() => (searchable.value ? String(contacts.value.length + groups.value.length) : ''))
 
 // ---- 消息结果 ----

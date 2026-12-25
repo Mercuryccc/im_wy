@@ -14,7 +14,7 @@
  * - conv_settings 多端同步置顶/免打扰/从列表移除；msg_remind 强提醒
  *   （本人已读则不弹，同一条消息 30 分钟内不重复提醒）；retention 删本地缓存。
  */
-import type { Frame, ReadMarkResponse, ReadSelf, SystemContent } from '@im/protocol'
+import type { Frame, MsgQuote, ReadMarkResponse, ReadSelf, SystemContent } from '@im/protocol'
 import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
@@ -189,6 +189,17 @@ function lacksFile(msg: StoredMessage): boolean {
 }
 
 /** 直连未读少了 n 条以后会话上要改的；减到 0 时 @ 标记一起清掉。 */
+function quoteOf(msg: StoredMessage): MsgQuote | undefined {
+  return (msg.content as { quote?: MsgQuote } | undefined)?.quote
+}
+
+/** 引用的那条撤回了：摘要是它的原文，去掉；序号和发送者留着。没引用它的原样返回。 */
+function withoutSummary(msg: StoredMessage, msgId: string): StoredMessage {
+  const quote = quoteOf(msg)
+  if (quote?.msg_id !== msgId || !quote.summary) return msg
+  return { ...msg, content: { ...(msg.content as object), quote: { ...quote, summary: '' } } }
+}
+
 function lessLocalUnread(conv: StoredConversation, n: number): Pick<StoredConversation, 'unread_local' | 'mention_local'> {
   const left = Math.max(0, (conv.unread_local ?? 0) - n)
   return left ? { unread_local: left } : { unread_local: 0, mention_local: undefined }
@@ -225,7 +236,7 @@ export class SyncEngine {
   private reconcileTimer?: ReturnType<typeof setTimeout>
   /** 最近一次对账是什么时候开始的（本机时间）。 */
   private reconciledAt = 0
-  /** 本次登录期间撤回、而本机当时没有原消息的（消息 ID → 撤回标记）：之后才取回来的那份可能还带着原文。 */
+  /** 本次登录期间撤回的（消息 ID → 撤回标记）：撤回之前取、之后才到的那份，或引用它的，可能还带着原文。 */
   private readonly recalledAhead = new Map<string, StoredMessage['recalled']>()
   /** 收到过的个人设置（会话 → 内容和第几次）：请求发出之后又改过的，晚到的会话对象不能改回去。 */
   private readonly settingsHere = new Map<number, { tick: number; pinned: boolean; muted: boolean; hidden_seq?: number }>()
@@ -687,7 +698,9 @@ export class SyncEngine {
   /** 要入库的这份是撤回之前取的：去掉原文，标上撤回。 */
   private withoutRecalled(known: StoredMessage | undefined, msg: StoredMessage): StoredMessage {
     const recalled = known?.recalled ?? this.recalledAhead.get(msg.id)
-    return recalled && !msg.recalled ? { ...msg, content: undefined, ai: undefined, recalled } : msg
+    if (recalled && !msg.recalled) return { ...msg, content: undefined, ai: undefined, recalled }
+    const quoted = quoteOf(msg)?.msg_id
+    return quoted && this.recalledAhead.has(quoted) ? withoutSummary(msg, quoted) : msg
   }
 
   /**
@@ -700,17 +713,32 @@ export class SyncEngine {
     return { ...next, ...(known.local ? { local: undefined } : {}), ...(known.p2p ? { p2p: archivedP2P(known.p2p, next) } : {}) }
   }
 
-  /** 原消息换成撤回提示；它正好是会话的最后一条时一起换，列表和本地库里都不留原文。在 exclusive 里调用。 */
+  /**
+   * 原消息换成撤回提示，引用它的回复去掉摘要（不管原消息在不在本机）；会话的最后一条一起换，列表和本地库里
+   * 都不留原文。在 exclusive 里调用。
+   */
   private async markRecalled(convId: number, msgId: string, recalled: StoredMessage['recalled'], out = this.notify): Promise<StoredMessage | undefined> {
+    const gen = this.gen
+    this.recalledAhead.set(msgId, recalled)
     const orig = await this.store.getMessage(convId, msgId)
+    if (gen !== this.gen) return undefined
     if (orig) await this.store.putMessage({ ...orig, content: undefined, ai: undefined, recalled })
-    else this.recalledAhead.set(msgId, recalled)
+    let changed = !!orig
+    for (const m of await this.store.listMessages(convId)) {
+      if (gen !== this.gen) return undefined
+      const next = withoutSummary(m, msgId)
+      if (next === m) continue
+      await this.store.putMessage(next)
+      changed = true
+    }
     const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
-    if (last?.id === msgId) {
-      await this.store.putConversation({ id: convId, last_msg: { ...last, content: undefined, ai: undefined, recalled } })
+    if (gen !== this.gen) return undefined
+    const lastNow = last?.id === msgId ? { ...last, content: undefined, ai: undefined, recalled } : last && withoutSummary(last, msgId)
+    if (lastNow !== last) {
+      await this.store.putConversation({ id: convId, last_msg: lastNow })
       out.list()
     }
-    if (orig) out.msgs(convId)
+    if (changed) out.msgs(convId)
     return orig
   }
 
@@ -935,14 +963,15 @@ export class SyncEngine {
 
   private async storeMessage(msg: StoredMessage, out = this.notify): Promise<void> {
     const gen = this.gen // 读的途中退出登录了：清空以后不能再写进去
-    let recalled: { orig: StoredMessage | undefined } | undefined
+    let recalled: { orig: StoredMessage | undefined; here: boolean } | undefined
     // system 的 recall：把原消息替换为撤回提示（撤回人是事件里的 actor，system 消息的 sender_id 恒为 0）
     if (msg.kind === 'system') {
       const content = msg.content as SystemContent | undefined
       if (content?.event === 'recall' && content.msg_id) {
         const orig = await this.markRecalled(msg.conv_id, content.msg_id, { by_kind: content.actor_kind, by: content.actor_id ?? 0, at: msg.created_at ?? '' }, out)
-        recalled = { orig }
-        if (orig) this.countedHere.set(msg.conv_id, (this.countedHere.get(msg.conv_id) ?? []).filter((n) => n !== orig.seq))
+        const here = this.countedHere.get(msg.conv_id) ?? []
+        recalled = { orig, here: orig?.seq !== undefined && here.includes(orig.seq) }
+        if (orig) this.countedHere.set(msg.conv_id, here.filter((n) => n !== orig.seq))
       }
     }
     const known = await this.store.getMessage(msg.conv_id, msg.id)
@@ -986,9 +1015,10 @@ export class SyncEngine {
         }
         // 未读的一条被撤回了：未读数里也去掉。这条撤回已经在服务端给的未读数里的，那边扣过了
         if (recalled && conv.unread && msg.seq > from && known?.seq === undefined) {
-          const { orig } = recalled
+          const { orig, here } = recalled
           if (!orig) this.recountSoon(conv.id) // 本机没有原消息，不知道读没读过
-          else if (!orig.recalled && (orig.seq ?? 0) > read && orig.sender_kind !== 'system' && !(orig.sender_kind === 'user' && orig.sender_id === this.myId)) {
+          // 看它有没有算进未读，不看它有没有撤回标记：补拉带回来的已经标着撤回，断档里来了又撤回的则没有加过
+          else if ((here || (orig.seq ?? 0) <= from) && (orig.seq ?? 0) > read && orig.sender_kind !== 'system' && !(orig.sender_kind === 'user' && orig.sender_id === this.myId)) {
             update.unread = conv.unread - 1
           }
         }

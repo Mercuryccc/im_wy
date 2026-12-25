@@ -38,7 +38,6 @@ interface PickerProps {
   groupContacts: OrgContact[] | undefined
   groupLoading: boolean
   exclude: number[]
-  memberCount?: number
 }
 
 function makeBook(): OrgBook {
@@ -127,11 +126,15 @@ describe('选人', () => {
     expect(updates(wrapper)).toEqual([[12]])
   })
 
-  it('到了群人数上限就不能再选（上限 500，含已在群里的人）', async () => {
-    const wrapper = mountPicker({ mode: 'add', memberCount: 499, modelValue: [12] })
-    expect(wrapper.get('.gcr .gch').text()).toContain('已达上限')
-    await row(wrapper, '李娜').trigger('click')
-    expect(updates(wrapper)).toHaveLength(0)
+  it('群人数上限由后台设置：已经选了 500 人、群里已有 500 人时照样能选，由服务端判断', async () => {
+    const many = Array.from({ length: 500 }, (_, i) => 1000 + i)
+    for (const props of [{ modelValue: many }, { mode: 'add', exclude: many }] as const) {
+      const wrapper = mountPicker(props as never)
+      expect(wrapper.get('.gcr .gch').text()).not.toContain('上限')
+      await row(wrapper, '李娜').trigger('click')
+      expect(updates(wrapper).at(-1)).toContain(21)
+      wrapper.unmount()
+    }
   })
 
   it('搜索按姓名、拼音匹配；停用的和看不到的人不出现', async () => {

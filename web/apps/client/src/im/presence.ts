@@ -83,8 +83,8 @@ export function usePresence(ids: Ref<number[]> | (() => number[])): void {
     watchers.add(get)
     sync()
   })
-  // 名单变了（换了部门、通讯录取到）就重查
-  watch(get, () => void refresh())
+  // 人变了（换了部门、通讯录取到）就重查；只是先后变了不查，不然按在线状态排序的名单会查个不停
+  watch(() => [...new Set(get())].sort((a, b) => a - b).join(), () => void refresh())
   onUnmounted(() => {
     watchers.delete(get)
     sync()
