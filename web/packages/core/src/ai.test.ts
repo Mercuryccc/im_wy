@@ -170,7 +170,7 @@ describe('AI 任务', () => {
 
   it('重发的提问返回原来的任务：已经结束的不登记，等正式消息；出错的取一次写明原因；没有编号的不管', async () => {
     const from = { feature: 'kb', convId: 3120, replyTo: ask }
-    for (const [task_id, state] of [['t1', 'done'], ['t1', 'stopped'], ['', 'done']] as const) tasks.track({ task_id, state }, from)
+    for (const [task_id, state] of [['t1', 'done'], ['t1', 'stopped'], ['', 'done'], ['', 'queued'], ['', 'error']] as const) tasks.track({ task_id, state }, from)
     expect(tasks.list()).toEqual([])
     tasks.track({ task_id: 't2', state: 'queued', queue_pos: 1 }, from)
     expect(tasks.get('t2')!.spaceIds).toEqual([]) // 没指定就是全部，和不知道分开
@@ -190,6 +190,9 @@ describe('AI 任务', () => {
     tasks.track({ task_id: 't1', state: 'streaming' }, { feature: 'chat', replyTo: ask })
     expect(tasks.list().map((t) => t.id)).toEqual(['t2'])
     expect(api.task).not.toHaveBeenCalled()
+    tasks.clear() // 换了账号，从头记
+    start()
+    expect(tasks.list().map((t) => t.id)).toEqual(['t1'])
   })
 
   it('没见过的任务：结束了的不管，出错的要显示；换账号后不再写进来', async () => {

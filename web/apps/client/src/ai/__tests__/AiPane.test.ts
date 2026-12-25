@@ -129,6 +129,10 @@ describe('AI 助手的聊天区', () => {
     done(false)
     await flushPromises()
     expect([leftAsk.value, (await open(0)).get('textarea').element.value]).toEqual([undefined, ''])
+    leftAsk.value = { question: '上一个人的', epoch: 1 }
+    expect((await open(0)).get('textarea').element.value).toBe('')
+    leftAsk.value = undefined
+    session.engine.epoch = 1
     h.ask.mockReset()
   })
 

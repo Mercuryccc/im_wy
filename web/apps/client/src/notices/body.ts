@@ -135,7 +135,8 @@ export interface Drafted {
  * 框里删光了就不算起草内容了，之后再写的是自己的；撤销回来才又算。
  */
 export function draftTracker() {
-  const known = new Map<string, Drafted>()
+  /** 没有值的是换成了自己写的。 */
+  const known = new Map<string, Drafted | undefined>()
   const boxes = new WeakMap<object, { last: string; now?: Drafted; shrinking: boolean }>()
   const only = {}
   const stateOf = (box: object) => {
@@ -158,7 +159,9 @@ export function draftTracker() {
       const s = stateOf(box)
       if (html === s.last) return s.now
       const [was, shorter] = [s.now, html.length < s.last.length]
-      s.now = known.get(html) ?? (was && hasText(html) ? { source: was.source, edited: true } : undefined)
+      s.now = known.has(html) ? known.get(html) : was && hasText(html) ? { source: was.source, edited: true } : undefined
+      // 撤销回到起草内容：离开的是自己写的，重做时要认得
+      if (!was && s.now && hasText(s.last)) known.set(s.last, undefined)
       // 按住退格删光是一步撤销，直接回到开始删的时候，所以开始变短时也记一次
       if (was && (!s.now || (shorter && !s.shrinking))) known.set(s.last, was)
       s.shrinking = shorter

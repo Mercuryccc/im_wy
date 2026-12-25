@@ -4,7 +4,7 @@ import { ApiError, aiEnded, formatClock, formatListTime, messageTime, type AiTas
 import { im } from '../client'
 import type { AskAgain } from '../chat/rows'
 import { aiTaskList, aiTasks, askOptions, pickOf, refreshAi, refreshModels } from '../im/ai'
-import { aiMode, kbSpaces, keepAsked, openAiChat, type AskSetting } from '../im/ai-mode'
+import { aiMode, kbSpaces, keepAsked, openAiChat, pickedAll, type AskSetting } from '../im/ai-mode'
 import { blockedOffline } from '../im/direct'
 import { toast, toastError } from '../im/notify'
 import { activeConvId, activeMessages, engine, newAiChat, openConversation, rememberOwnText, resend, view } from '../im/session'
@@ -137,7 +137,7 @@ async function usableSpaces(ids: number[] = []): Promise<number[] | undefined> {
   const left = await allowedSpaces(ids)
   if (left.length || !ids.length) return left
   const picked = aiMode.value === 'kb' && kbSpaces.value.length ? await allowedSpaces(kbSpaces.value) : []
-  if (picked.length) return picked
+  if (picked.length || pickedAll.value) return picked
   toast(NO_SPACE_LEFT, 'warn', 4000)
   return undefined
 }
@@ -147,7 +147,7 @@ export async function resendAsk(msgId: string): Promise<void> {
   const [epoch, convId] = [engine.epoch, activeConvId.value]
   const options = askOptions(activeMessages.value.find((m) => m.id === msgId)?.local?.ask ?? {})
   const spaceIds = await usableSpaces(options.kb?.space_ids)
-  if (spaceIds && epoch === engine.epoch) resend(convId, msgId, spaceIds.length ? { ...options, kb: { space_ids: spaceIds } } : options)
+  if (spaceIds && epoch === engine.epoch) resend(convId, msgId, options.kb ? { ...options, kb: spaceIds.length ? { space_ids: spaceIds } : {} } : options)
 }
 
 /** 发起时说用不了、模型不能选了：状态和可选的模型重新取。 */

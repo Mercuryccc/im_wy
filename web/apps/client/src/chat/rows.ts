@@ -229,7 +229,7 @@ function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>
     text,
     caption: aiCaption(meta),
     canStop: false,
-    again: to && ctx.ai?.canAsk(meta.feature) && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature, ...(meta.kb?.space_ids?.length && { spaceIds: meta.kb.space_ids }) } : undefined,
+    again: to && !byId.get(to.msg_id)?.recalled && ctx.ai?.canAsk(meta.feature) && !ctx.ai.group && !ctx.ai.busy?.has(to.msg_id) ? { msgId: to.msg_id, feature: meta.feature, ...(meta.kb?.space_ids?.length && { spaceIds: meta.kb.space_ids }) } : undefined,
     asked: to && ctx.ai?.group ? askedVM(to, byId, ctx) : undefined,
     ...(meta.sources?.length && { sources: meta.sources }),
   }

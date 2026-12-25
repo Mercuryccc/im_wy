@@ -146,6 +146,42 @@ describe('换稿、改写和撤销', () => {
     e.ed.dispatchEvent(paste)
     expect([e.body(), e.drafted(), e.marked()]).toEqual(['<p>自己写的通知</p>', undefined, 0])
   })
+
+  it('选中全部再粘贴图片、文件：什么也没放进去，仍是起草内容', () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    const box = e.ed.querySelector('.aiins')!
+    e.pick(box, 0, box, box.childNodes.length)
+    e.ed.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => '', files: [{}] } }))
+    box.innerHTML = '<p>一、甲。</p>'
+    e.input()
+    expect([e.drafted(), e.marked()]).toEqual([{ source: '一、甲', edited: true }, 1])
+  })
+
+  it('换成自己写的以后又插入一稿，撤销两次回到第一稿：底色回来', () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    const box = e.ed.querySelector('.aiins')!
+    const set = (html: string) => {
+      box.innerHTML = html
+      e.input()
+    }
+    set('')
+    set('<p>我自己写的</p>')
+    e.vm.insertDraft('一、乙')
+    expect([e.body(), e.marked()]).toEqual(['<p>我自己写的</p><p>一、乙</p>', 1])
+    e.ed.querySelector('.aiins')!.remove()
+    set('<p>一、甲</p>')
+    expect([e.drafted(), e.marked()]).toEqual([{ source: '一、甲', edited: false }, 1])
+  })
+
+  it('有两稿时换稿换后面那一稿', () => {
+    const e = open()
+    e.vm.insertDraft('一、甲')
+    e.vm.insertDraft('一、乙', true)
+    e.vm.insertDraft('一、丙')
+    expect([e.body(), e.marked()]).toEqual(['<p>一、甲</p><p>一、丙</p>', 2])
+  })
 })
 
 describe('换掉选中的文字', () => {
@@ -184,6 +220,14 @@ describe('换掉选中的文字', () => {
     ran.length = 0
     other.vm.replacePicked(target, '交表\n值班')
     expect(ran).toEqual(['removeFormat', 'insertText'])
+    // 结果里的尖括号按文字放进去
+    for (const html of ['<ol><li><b>交表</b></li></ol>', '<p><b>交表</b></p>']) {
+      const w = open(html)
+      await flushPromises()
+      const word = w.ed.querySelector('b')!.firstChild!
+      w.vm.replacePicked(w.pick(word, 0, word, 2), '<i>A&B</i>')
+      expect([w.ed.textContent, w.ed.querySelector('i')]).toEqual(['<i>A&B</i>', null])
+    }
   })
 
   it('跨着列表、小标题、表格的说明格式不保留；在一个里面选的不用', async () => {
