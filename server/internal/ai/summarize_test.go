@@ -47,6 +47,9 @@ func TestFitWholeNumbers(t *testing.T) {
 				}
 			}
 		}
+		if left := regexp.MustCompile(`\d(?: ?\d){6,}`).FindString(mustMask(text)); left != "" {
+			t.Errorf("%d 字时脱敏以后还有 %q", limit, left)
+		}
 		if n := strings.Count(text, "\n"); n != 500 || limit == 20000 && whole == 0 {
 			t.Errorf("%d 字时有 %d 条、%d 个号码", limit, n, whole)
 		}

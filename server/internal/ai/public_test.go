@@ -60,13 +60,33 @@ func TestSensitiveWords(t *testing.T) {
 		t.Errorf("操作日志 = %q", got)
 	}
 	for body, reason := range map[string]string{
-		`{}`:                        "required",
-		`{"custom":["  "]}`:         "empty",
-		`{"custom":["词","\u200b"]}`: "empty",
+		`{}`:                           "required",
+		`{"custom":["  "]}`:            "empty",
+		`{"custom":["词","\u200b"]}`:    "empty",
+		`{"custom":["\u200b \u200b"]}`: "empty",
 		`{"custom":["` + strings.Repeat("长", 33) + `"]}`:           "too_long",
 		`{"custom":[` + strings.Repeat(`"词",`, wordsMax) + `"词"]}`: "too_many",
 	} {
 		e.api(t, "PUT", "/sensitive-words", body, `invalid_request {"fields":{"custom":"`+reason+`"}}`, nil)
+	}
+}
+
+// 词和内容按同一种写法比；以前存进去的空白词不起作用，不能什么都命中。
+func TestFoldWord(t *testing.T) {
+	for _, c := range []struct {
+		word, text string
+		want       bool
+	}{
+		{"\ufeff 机密", "这是机密", true},
+		{"\u200b \u200b", "今天 吃什么", false},
+		{"Project-X", "看 PROJECT–X 的进度", true},
+		{"example。com", "example.com", true},
+	} {
+		c0 := &catalog{}
+		c0.addWords([]string{c.word})
+		if got := c0.hit(c.text); got != c.want {
+			t.Errorf("词 %q，内容 %q = %v", c.word, c.text, got)
+		}
 	}
 }
 
@@ -303,7 +323,7 @@ func TestPublicSwitch(t *testing.T) {
 	e.words(t, `"代号"`)
 	for body, want := range map[string]string{
 		`{"approval_no":"1 号","acknowledged":false}`:                            `ai_public_confirm_required {"missing":["acknowledged"]}`,
-		`{"approval_no":" \u200b","acknowledged":true}`:                         `ai_public_confirm_required {"missing":["approval_no"]}`,
+		`{"approval_no":" \u200b \u200b","acknowledged":true}`:                  `ai_public_confirm_required {"missing":["approval_no"]}`,
 		`{"approval_no":"` + strings.Repeat("长", 65) + `","acknowledged":true}`: `invalid_request {"fields":{"approval_no":"too_long"}}`,
 	} {
 		e.api(t, "POST", "/public/enable", body, want, nil)

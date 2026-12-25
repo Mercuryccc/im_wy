@@ -40,20 +40,27 @@ func TestSplit(t *testing.T) {
 		}
 	}
 	// 表格、英文、句号后面的重叠：每段首尾的数字和单词都是完整的，不过长，也不漏
-	var table, english strings.Builder
+	var table, wide, money, english strings.Builder
 	for i := range 90 {
 		fmt.Fprintf(&table, "%d\n阀门\nDN%d\n%d,%03d.%02d\n", i+1, 100+i, 1+i*37, i*11, i)
 		fmt.Fprintf(&english, "The pressure shall not exceed %d.%d kPa for 120 minutes ", 100+i, i)
 	}
+	for i := range 40 { // 部门加 12 个月金额；分页以后没有行名、整页都是金额
+		fmt.Fprintf(&wide, "第%d部\n", i+1)
+		for j := range 12 {
+			fmt.Fprintf(&wide, "%d,%03d,%03d.%02d\n", 1+i%9, (i*37+j*211)%1000, (i*101+j*13)%1000, (i+j)%100)
+			fmt.Fprintf(&money, "%d,%03d.%02d\n", 10+i, (i*59+j*83)%1000, (i*7+j)%100)
+		}
+	}
 	cn := strings.Repeat("甲", 370) + "预算为123456789012345678901234567890元，请照办" + strings.Repeat("乙", 40) + "。" + strings.Repeat("丙", 200)
-	for name, text := range map[string]string{"表格": table.String() + "\f", "英文": english.String(), "重叠": cn} {
+	for name, text := range map[string]string{"表格": table.String() + "\f", "表格，每行 12 个金额": wide.String() + "\f", "表格，全是金额": money.String() + "\f", "英文": english.String(), "重叠": cn} {
 		words := map[string]bool{}
 		runs := regexp.MustCompile(`[A-Za-z0-9.,]+`)
 		for _, w := range runs.FindAllString(text, -1) {
 			words[w] = true
 		}
 		seen := map[string]bool{}
-		list := split(text, name == "表格")
+		list := split(text, strings.HasPrefix(name, "表格"))
 		for i, c := range list {
 			if n := utf8.RuneCountInString(c.Text); n > chunkSize || n < 200 && i < len(list)-1 {
 				t.Errorf("%s第 %d 段有 %d 个字", name, i+1, n)
@@ -66,6 +73,12 @@ func TestSplit(t *testing.T) {
 		}
 		if len(list) < 2 || len(seen) < len(words) {
 			t.Errorf("%s切成 %d 段，%d 个词只剩 %d 个", name, len(list), len(words), len(seen))
+		}
+	}
+	csv := strings.Repeat("100,200,300,", 100) // 整行都像千分位的，切在逗号旁边
+	for i, c := range split(csv, false) {
+		if s := strings.Trim(c.Text, ","); len(s)%4 != 3 || !strings.Contains(csv, ","+s[:3]+",") && i > 0 {
+			t.Errorf("CSV 第 %d 段 = %q", i+1, c.Text)
 		}
 	}
 	english.Reset()
@@ -101,6 +114,7 @@ func TestWholeCut(t *testing.T) {
 		{"共12,000.50元", 5, "共"},
 		{"1 2 3 4 5 6 7 8 9 10", 5, ""},
 		{strings.Repeat("甲", 30) + strings.Repeat("123 ", 30), 92, strings.Repeat("甲", 30) + strings.Repeat("123 ", 15)},
+		{strings.Repeat("1,853,670.58 ", 30), 203, strings.Repeat("1,853,670.58 ", 15)},
 		{"A" + strings.Repeat("9", 99), 80, "A" + strings.Repeat("9", 79)},
 	} {
 		r := []rune(c.text)
@@ -469,6 +483,30 @@ func TestKBReconcileStates(t *testing.T) {
 	}
 }
 
+// 差得再多，状态没跟上的也先补好，不会又提示重建；状态是好的、索引里却没有的才提示。
+func TestKBReconcileMany(t *testing.T) {
+	e := newKBEnv(t)
+	b := e.blob(t, "巡检")
+	for i := range 150 {
+		e.entry(t, 7, "/", fmt.Sprintf("%d.txt", i), &b)
+	}
+	e.setText(t, b, "每周巡检")
+	e.tasks(t) // 任务都丢了
+	e.exec(t, "UPDATE ai_index_jobs SET queued_at = ?", noticeT0)
+	e.exec(t, "DELETE FROM ai_index_jobs WHERE entry_id % 2 = 0")
+	check := func(name, action string, repaired int64) {
+		t.Helper()
+		res := e.runReconcile(t)
+		if it := item(t, res, "im-kb-all"); it.Action != action || it.MySQLCount != 150 || res.Stats["repaired"] != repaired {
+			t.Errorf("%s = %+v，%+v", name, it, res)
+		}
+	}
+	check("任务丢了", protocol.MonitorReconcileOK, 150)
+	check("再对一次", protocol.MonitorReconcileOK, 0)
+	e.es.docs["im-kb-all"], e.es.fresh = map[string]fdoc{}, nil
+	check("索引丢了", protocol.MonitorReconcileReindex, 0)
+}
+
 // 对账：应有的只有不在回收站、有正文的；缺的按目录项补，多的删掉。
 func TestKBReconcile(t *testing.T) {
 	ctx := context.Background()
@@ -526,7 +564,7 @@ func TestKBReconcileIndex(t *testing.T) {
 	}
 	e.x.refresh(t, kb)
 	index := e.x.indexName(kb, allPeriod, 0)
-	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileRepaired || it.MySQLCount != 2 || it.ESCount != 3 || it.Missing != 1 || it.Extra != 2 {
+	if it := item(t, e.runReconcile(t), index); it.Action != protocol.MonitorReconcileRepaired || it.MySQLCount != 2 || it.ESCount != 4 || it.Missing != 0 || it.Extra != 2 { // b.txt 比较以前就补好了
 		t.Errorf("对账 = %+v", it)
 	}
 	if e.job(t, a) != "done  1" || e.job(t, b) != "done  1" || e.job(t, c) != "pending  0" || e.job(t, d) != "skipped unsupported 0" || e.source(t, kb, entryKey(b)) == nil {

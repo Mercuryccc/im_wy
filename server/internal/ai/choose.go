@@ -67,9 +67,7 @@ func (s *Service) catalog(ctx context.Context) (*catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, w := range append(custom.Custom, builtinWords...) { // 总开关关着也取：这时做的摘要，开了以后还会用
-		c.words = append(c.words, foldWord(w))
-	}
+	c.addWords(append(custom.Custom, builtinWords...)) // 总开关关着也取：这时做的摘要，开了以后还会用
 	list, err := s.q.AIProviders(ctx)
 	if err != nil {
 		return nil, err
@@ -179,9 +177,18 @@ func (c *catalog) candidates(uid int64, feature, modelID string, again bool) ([]
 // builtinWords 是随系统发布的公网敏感词，由保密部门提供；还没有提供，先空着。
 var builtinWords = []string{}
 
+func (c *catalog) addWords(words []string) {
+	for _, w := range words {
+		if w = foldWord(w); w != "" { // 以前存进去的可能只有零宽字符和空白
+			c.words = append(c.words, w)
+		}
+	}
+}
+
+// foldWord 把词和内容换成便于比较的样子，两头的空白去掉；narrow 里分开的横线和破折号、句号和点在这里算一样。
 func foldWord(s string) string {
 	plain, _ := narrow(s)
-	return strings.ToLower(string(plain[1 : len(plain)-1]))
+	return strings.TrimSpace(strings.NewReplacer("\x01", "-", "。", ".").Replace(strings.ToLower(string(plain))))
 }
 
 // hit 报告内容有没有命中敏感词：不分大小写、全角半角，不管中间夹没夹零宽字符，含有就算。

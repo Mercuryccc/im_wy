@@ -349,7 +349,11 @@ func TestCite(t *testing.T) {
 		"“" + kbNone + "”。\n":                   "“" + kbNone + "”。 [] true",
 		"**" + kbNone + "**。[1][2,3]":           "**" + kbNone + "**。 [] true",
 		"\"" + kbNone + "【1】\".":                "\"" + kbNone + "\". [] true",
-		kbNone + "，但有相近的[1]。":                   kbNone + "，但有相近的[1]。 [1] false",
+		"见[2]：\n```yaml\nports: [1, 2, 3]\n```\n~~~\n[4]\n~~~\n[1]": "见[2]：\n```yaml\nports: [1, 2, 3]\n```\n~~~\n[4]\n~~~\n[1] [1 2] false",
+		"[1]\n```\na[2]，[3,4]":                      "[1]\n```\na[2]，[3,4] [1] false", // 没有结束的代码块
+		"用 `range(a[1], [2, 4])` 和 `^1[3-4]$`[2,3]": "用 `range(a[1], [2, 4])` 和 `^1[3-4]$`[2][3] [2 3] false",
+		"按 [1-4] 分打分[2]":                            "按 [1][2][3][4] 分打分[2] [1 2 3 4] false", // 正文里的区间和编号分不清
+		kbNone + "，但有相近的[1]。":                       kbNone + "，但有相近的[1]。 [1] false",
 	} {
 		tk := &task{kb: &protocol.AIKBMeta{}, found: make([]search.Passage, 4), v: protocol.AITask{Text: text, AI: &protocol.AIMessageMeta{}}}
 		tk.cite()

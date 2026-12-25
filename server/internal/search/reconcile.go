@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,8 +98,12 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 	if err != nil {
 		return task.Result{}, err
 	}
+	fixed, bad, err := s.reconcileKB(ctx, cutoff) // 在比较之前：刚补上的不能又算成差得太多，要人去重建
+	if err != nil {
+		return task.Result{}, fmt.Errorf("核对知识库各文件的状态：%w", err)
+	}
 	var items []protocol.MonitorReconcileItem
-	missing, extra, repaired, failed := int64(0), left, left, int64(0)
+	missing, extra, repaired, failed := int64(0), left, left+fixed, bad
 	reindex := 0
 	for _, f := range []*family{messages, files, notices, kb} { // 人员索引每天整份重写，不用对
 		l, err := within(ctx, s.stepMax, func(ctx context.Context) (layout, error) { return s.x.layout(ctx, f) })
@@ -121,11 +126,6 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 			}
 		}
 	}
-	fixed, bad, err := s.reconcileKB(ctx, cutoff)
-	if err != nil {
-		return task.Result{}, fmt.Errorf("核对知识库各文件的状态：%w", err)
-	}
-	repaired, failed = repaired+fixed, failed+bad
 	res := task.Result{Partial: failed > 0, Stats: map[string]any{"indices_checked": len(items), "missing": missing, "extra": extra,
 		"repaired": repaired, "reindex_needed": reindex, "items": items},
 		Summary: fmt.Sprintf("检查 %d 个索引，缺 %d 条、多 %d 条，修复 %d 条", len(items), missing, extra, repaired)}
@@ -313,11 +313,19 @@ func (s *Indexer) repairDay(ctx context.Context, f *family, name string, from, t
 	return missing, extra, ok, failed, flush()
 }
 
-// reconcileKB 把状态没跟上的文件按现在的样子再写一次，返回改好的和没写进去的个数；确实还在等正文的不算。
+// reconcileKB 把状态没跟上的文件按现在的样子再写一次，返回改好的和没写进去的个数；确实还在等正文的不算。写过的刷新出来，后面好比较。
 func (s *Indexer) reconcileKB(ctx context.Context, cutoff time.Time) (repaired, failed int64, err error) {
 	for after := int64(0); ; {
 		ids, err := s.q.StaleIndexJobs(ctx, db.StaleIndexJobsParams{Before: cutoff, AfterID: after, Limit: filePage})
-		if err != nil || len(ids) == 0 {
+		if err != nil {
+			return repaired, failed, err
+		}
+		if len(ids) == 0 {
+			if after > 0 {
+				_, err = within(ctx, s.stepMax, func(ctx context.Context) (any, error) {
+					return nil, s.x.es.Do(ctx, http.MethodPost, "/"+s.x.alias(kb)+"/_refresh?ignore_unavailable=true", nil, nil)
+				})
+			}
 			return repaired, failed, err
 		}
 		after = ids[len(ids)-1]
