@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,7 +81,7 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("推送 = %q，应该是 %q", got, want)
 	}
 	r := <-model.got
-	if got, want := r.Messages[1].Content, "<聊天记录>\n[李想 01-10 23:59] [文件] 方案.pdf\n"+card; r.Messages[0].Content != sumSystem || got != want {
+	if got, want := r.Messages[1].Content, "<聊天记录>\n[李想 01-10 23:59] [文件] 方案.pdf\n"+card; r.Messages[0].Content != fmt.Sprintf(sumSystem, 800) || got != want {
 		t.Errorf("发给模型 %q，应该是 %q", got, want)
 	}
 	e.idle(t)
@@ -106,11 +107,7 @@ func TestSummarize(t *testing.T) {
 	}
 
 	// 降级时昨天傍晚发的，今天才补传：不算今天的；带上时按发出的时间标，排在前面。
-	late := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: "user", SenderID: boss, Kind: "text", Content: []byte(`{"text":"补传的"}`), ContentText: "补传的",
-		HLC: time.Date(2027, 1, 10, 10, 5, 0, 0, time.UTC).UnixMilli() << 16, Origin: protocol.MsgOriginP2P}
-	if _, _, err := e.chats.Append(t.Context(), late, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
-		t.Fatal(err)
-	}
+	e.late(t, "补传的", time.Date(2027, 1, 10, 10, 5, 0, 0, time.UTC))
 	e.summarize(t, wang, "today", 200)
 	e.frames.until(t, "today")
 	if got := (<-model.got).Messages[1].Content; strings.Contains(got, "补传的") {
@@ -228,8 +225,8 @@ func TestSummarizeSlow(t *testing.T) {
 		}
 		e.idle(t)
 		var v protocol.AITask
-		if e.call(t, boss, "GET", task, "", 200, &v); v.AI.Model.Name != model || v.AI.Model.Fallback != fallback {
-			t.Errorf("%s，用的模型 = %+v", what, v.AI.Model)
+		if e.call(t, boss, "GET", task, "", 200, &v); v.State != protocol.AITaskDone || v.AI.Model.Name != model || v.AI.Model.Fallback != fallback {
+			t.Errorf("%s = %s，用的模型 = %+v", what, v.State, v.AI.Model)
 		}
 	}
 	e.at(t, e.first, newModel(t, func(w http.ResponseWriter, r *http.Request) {
@@ -241,16 +238,30 @@ func TestSummarizeSlow(t *testing.T) {
 
 	stuck := newModel(t, hang)
 	e.at(t, e.first, stuck, "")
-	e.at(t, e.second, newModel(t, says("好")), "")
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(650 * time.Millisecond)
+		says("好")(w, r)
+	}
+	e.at(t, e.second, newModel(t, slow), "") // 首选试过了，后面几次等备选时不用再留时间
+	e.svc.longest = 4 * time.Second
 	begin := time.Now()
 	check("首选卡住", "old", true)
-	if d := time.Since(begin); d > 3*time.Second || len(stuck.got) != 1 {
+	if d := time.Since(begin); d > 5*time.Second || len(stuck.got) != 1 {
 		t.Errorf("首选卡住：用了 %v，找了首选 %d 次", d, len(stuck.got))
 	}
 	var list protocol.AIProviderListResponse
-	if e.api(t, "GET", "/providers", "", 200, &list); !strings.Contains(list.Items[0].LastError, "首个片段超时") {
-		t.Errorf("没有算首选失败：%+v", list.Items[0])
+	if e.api(t, "GET", "/providers", "", 200, &list); list.Items[0].LastError != "" { // 没有等满 timeout_s
+		t.Errorf("算了首选失败：%+v", list.Items[0])
 	}
+
+	// 只有一个能用的：等到剩下的时间用完。
+	e.svc.longest = 2500 * time.Millisecond
+	e.at(t, e.first, newModel(t, slow), "")
+	e.setRoute(t, "summary", ref{e.first, "big"}.id(), "", "")
+	check("只有一个，每次都慢", "big", false)
+	e.setRoute(t, "summary", ref{e.first, "big"}.id(), ref{e.second, "old"}.id(), "")
+	e.at(t, e.first, stuck, "")
+	e.svc.longest = 3 * time.Second
 
 	// 换了备选也写不完：合起来到了时限就结束，不从头计时。
 	e.at(t, e.second, newModel(t, starts("半句")), "")
@@ -261,6 +272,111 @@ func TestSummarizeSlow(t *testing.T) {
 		t.Errorf("都写不完：用了 %v", d)
 	}
 	e.idle(t)
+}
+
+// 拆成十几段：一段比平均的慢也做得完，各段写到要求的字数，合并时最后一个要点都在。
+func TestSummarizeMany(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 2000, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	e.svc.longest = 4 * time.Second
+	words := regexp.MustCompile(`不超过 (\d+) 字`)
+	var model *fakeModel
+	parts, joined := 0, ""
+	model = newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		m := (<-model.got).Messages
+		x := words.FindStringSubmatch(m[0].Content)
+		if x != nil && len([]rune(m[1].Content)) > 5100 {
+			status4(http.StatusBadRequest, "")(w, r)
+			return
+		} else if x == nil {
+			joined = m[1].Content
+			says("好")(w, r)
+			return
+		}
+		if parts++; parts == 1 {
+			time.Sleep(time.Second)
+		}
+		n, _ := strconv.Atoi(x[1])
+		last := fmt.Sprintf("\n要点%d。", parts)
+		says(strings.Repeat("长", n-len([]rune(last)))+last)(w, r)
+	})
+	e.at(t, e.first, model, "")
+	e.summarize(t, boss, "unread", 200)
+	if got := e.frames.until(t, " unread "); !strings.HasSuffix(got, " 2000 false") || parts != 16 {
+		t.Fatalf("分了 %d 段，%q", parts, got)
+	}
+	e.idle(t)
+	for i := range parts {
+		if !strings.Contains(joined, fmt.Sprintf("要点%d。", i+1)) {
+			t.Errorf("第 %d 段的最后一个要点没有了", i+1)
+		}
+	}
+	for _, x := range []struct {
+		s    string
+		n    int
+		want string
+	}{{"一二\n三四\n五六", 7, "一二\n三四"}, {"一二\n三四\n五六", 5, "一二\n三四"}, {"一二三\n四\n五", 5, "一二三\n四"}, {"一二\n三四", 5, "一二\n三四"}, {"一\n二三四五六七", 6, "一\n二三四五"}} {
+		if got := clipLines(x.s, x.n); got != x.want {
+			t.Errorf("%q 截到 %d 字 = %q", x.s, x.n, got)
+		}
+	}
+}
+
+// 首选只是一时出错，后面几段仍先用它，不全部发给公网备选。
+func TestSummarizeBlip(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	inside, outside := newModel(t, status4(http.StatusInternalServerError, ""), says("内")), newModel(t, says("外"))
+	pub := e.vendor(t, outside)
+	e.at(t, e.first, inside, "")
+	e.setRoute(t, "summary", ref{e.first, "big"}.id(), ref{pub, "chat"}.id(), `,"public_scope":"all"`)
+	e.setPublic(t, true)
+	e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, " unread ")
+	e.idle(t)
+	if len(inside.got) != 3 || len(outside.got) != 1 {
+		t.Errorf("内网 %d 次，公网 %d 次", len(inside.got), len(outside.got))
+	}
+}
+
+// 只有一段，写到一半停止、断开：条数是发给模型的。
+func TestSummarizeCut(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 48, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	e.at(t, e.first, newModel(t, starts("半句"), func(w http.ResponseWriter, _ *http.Request) {
+		send(w, `{"choices":[{"index":0,"delta":{"content":"半句"}}]}`)
+	}), "")
+	for _, state := range []string{"stopped", "error"} {
+		task := e.summarize(t, boss, "unread", 200)
+		if state == "stopped" {
+			e.frames.until(t, "半句")
+			e.call(t, boss, "POST", task+"/stop", "", 200, nil)
+		}
+		if got := e.frames.until(t, " unread "); !strings.Contains(got, state) || !strings.HasSuffix(got, " 48 false") {
+			t.Errorf("%s = %q", state, got)
+		}
+		e.idle(t)
+	}
+}
+
+// 补传的旧消息排到前面的段里，每条只带一次：合并时后面改了的以后面的为准。
+func TestSummarizeLateParts(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 599, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	e.late(t, "明天上午评审", t0.Add(-15*time.Hour))
+	model := newModel(t, says("好"))
+	e.at(t, e.first, model, "")
+	e.exec(t, "UPDATE conversation_members SET joined_seq = 0 WHERE conv_id = ? AND user_id = ?", e.conv, wang)
+	e.summarize(t, wang, "unread", 200)
+	if got := e.frames.until(t, " unread "); !strings.HasSuffix(got, " 600 false") {
+		t.Errorf("条数 = %q", got)
+	}
+	e.idle(t)
+	one, two := (<-model.got).Messages[1].Content, (<-model.got).Messages[1].Content
+	if !strings.HasPrefix(one, "<聊天记录>\n[周敏 01-10 18:20] 明天上午评审\n[李想 01-11 09:20] 第1条\n") || strings.Contains(two, "明天") ||
+		strings.Count(one, "\n") != 301 || strings.Count(two, "\n") != 301 {
+		t.Errorf("第一段 = %.80q，第二段 = %.80q", one, two)
+	}
 }
 
 // 排队时有一段全撤回了：只总结剩下的那一段，不用合并。
@@ -280,11 +396,11 @@ func TestSummarizeGone(t *testing.T) {
 	e.idle(t)
 }
 
-// 各段都写得很长：合并时截短，模型还嫌长就再短一些。
+// 各段都写得很长：合并时在换行处截短，模型还嫌长就再短一些。
 func TestSummarizeLongParts(t *testing.T) {
 	e := newSummaryEnv(t)
 	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
-	long := strings.Repeat("长", 12000)
+	long := strings.Repeat(strings.Repeat("长", 97)+"\n", 123)
 	model := newModel(t, says(long), says(long), status4(http.StatusBadRequest, ""), says("好"))
 	e.at(t, e.first, model, "")
 	e.summarize(t, boss, "unread", 200)
@@ -293,8 +409,14 @@ func TestSummarizeLongParts(t *testing.T) {
 	<-model.got
 	<-model.got
 	for _, want := range []int{recentMax, recentMax / 4} {
-		if n := len([]rune((<-model.got).Messages[1].Content)); n < want || n > want+50 {
+		got := (<-model.got).Messages[1].Content
+		if n := len([]rune(got)); n < want-200 || n > want+50 {
 			t.Errorf("合并带了 %d 字，应该是 %d", n, want)
+		}
+		for _, l := range strings.Split(got, "\n") {
+			if n := strings.Count(l, "长"); n != 0 && n != 97 {
+				t.Errorf("合并 %d 字时有半行：%d 字", want, n)
+			}
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -372,8 +373,26 @@ func TestAISummaryAndForward(t *testing.T) {
 		t.Fatalf("summary = %+v", ds[len(ds)-1])
 	}
 	aiPong(t, c2)
-	r2 := aiOK[protocol.AITaskStarted](t, sum(1024, "today"), http.StatusOK)
-	aiUntil(t, c, r2.TaskID)
+	// 今天的：昨天直连时发、今天才补传的不算。
+	today := func() *protocol.AITaskResult {
+		t.Helper()
+		ds, _ := aiUntil(t, c, aiOK[protocol.AITaskStarted](t, sum(1024, "today"), http.StatusOK).TaskID)
+		return ds[len(ds)-1].Result
+	}
+	before := today()
+	s.mu.Lock()
+	cv := s.convs[1024]
+	late := cv.msgs[len(cv.msgs)-1]
+	late.Seq, late.ID, late.Origin, late.HLC = late.Seq+1, msgID(99), protocol.MsgOriginP2P, strconv.FormatInt(late.CreatedAt.Add(-26*time.Hour).UnixMilli()<<16, 10)
+	late.Content = mustJSON(protocol.TextContent{Text: "昨天直连时说的"})
+	cv.msgs = append(cv.msgs, late)
+	s.mu.Unlock()
+	if after := today(); after.AI.Summary.MsgCount != before.AI.Summary.MsgCount || strings.Contains(after.Text, "昨天直连时说的") {
+		t.Errorf("今天的带了昨天发的：%d 条变成 %d 条，%q", before.AI.Summary.MsgCount, after.AI.Summary.MsgCount, after.Text)
+	}
+	s.mu.Lock()
+	cv.msgs = cv.msgs[:len(cv.msgs)-1]
+	s.mu.Unlock()
 
 	apiErr(t, sum(2048, "unread"), http.StatusBadRequest, protocol.CodeAINoContent)
 	apiErr(t, sum(2050, "unread"), http.StatusForbidden, protocol.CodeNotMember)
@@ -973,6 +992,11 @@ func TestAIPublicDisable(t *testing.T) {
 		if got != want[d.ConvID] {
 			t.Errorf("会话 %d = %s，应为 %s", d.ConvID, got, want[d.ConvID])
 		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := aiSt(s).usage; len(u) == 0 || u[len(u)-1].in != 0 || u[len(u)-1].out != 0 { // 还没有写出来就断了，只记请求次数
+		t.Errorf("用量 = %+v", u[max(0, len(u)-1):])
 	}
 }
 

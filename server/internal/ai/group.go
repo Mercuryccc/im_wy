@@ -86,12 +86,19 @@ func bySent(lines []im.Line) {
 	slices.SortStableFunc(lines, func(a, b im.Line) int { return a.At.Compare(b.At) })
 }
 
+// recent 返回 sp 里最近发出的 n 条，按发出的先后排。刚补传了一批时，它们的序号都在后面，所以多看一些再取。
+func (s *Service) recent(ctx context.Context, sp im.Span, n int) ([]im.Line, error) {
+	lines, err := s.Chats.Lines(ctx, sp, 200)
+	bySent(lines)
+	return lines[max(0, len(lines)-n):], err
+}
+
 // groupPrompt 拼出回答群里的提问 q 时发给模型的内容：提问人能看到的最近几条，和指令分开放。AI 写的带不带由 p 定。
 func (t *task) groupPrompt(ctx context.Context, q *im.Message, p *pick) ([]Message, error) {
 	if err := t.asked(ctx, q); err != nil {
 		return nil, err
 	}
-	lines, err := t.s.Chats.Lines(ctx, im.Span{ConvID: q.ConvID, From: t.asker.JoinedSeq, Before: q.Seq}, groupLines)
+	lines, err := t.s.recent(ctx, im.Span{ConvID: q.ConvID, From: t.asker.JoinedSeq, Before: q.Seq}, groupLines)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +111,6 @@ func (t *task) groupPrompt(ctx context.Context, q *im.Message, p *pick) ([]Messa
 			quote = "<引用>\n" + material(*l, q.CreatedAt, lineMaxText) + "</引用>\n"
 		}
 	}
-	bySent(lines)
 	left := carry(p.short) - utf8.RuneCountInString(quote) // 和 AI 对话一样有总数，太长的不带更早的
 	var list []string
 	for _, l := range slices.Backward(lines) {

@@ -27,7 +27,7 @@ type Call struct {
 	// Prompt 在轮到以后才按 p 拼内容，有它就不看 Messages。模型不接受、没有能用的内网模型时会再拼一次，少带一些。
 	Prompt func(ctx context.Context, p *pick) ([]Message, error)
 	Limit  time.Duration // 最多生成这么久，0 是 generateMax
-	half   bool          // 等首个片段最多用掉一半的时限，给备选留出时间
+	half   bool          // 还有备选时，等首个片段最多用掉一半的时限
 	in     taint         // Messages 里带上的 AI 写的内容
 	trail  *trail
 }
@@ -67,7 +67,7 @@ func (p *pick) lines(list []im.Line) []im.Line {
 type trail struct {
 	taint                         // 前面几次的内容里有的：结果是按它们写的，后面几次也算
 	chosen bool                   // 用户选的模型已经确认过可选
-	failed []ref                  // 没有输出就失败了的，后面几次放到最后再试
+	failed []ref                  // 白等了一阵、没有输出就失败了的，后面几次放到最后再试
 	spent  time.Duration          // 生成一共用掉的时间，不含排队
 	used   []protocol.AIModelUsed // 生成了内容的模型
 }
@@ -184,8 +184,12 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 			s.pool.release(x.provider)
 			continue
 		}
+		once := call
+		once.half = call.half && slices.ContainsFunc(list, func(y candidate) bool {
+			return y.ref != x.ref && !slices.Contains(tr.failed, y.ref) && (!y.p.isPublic() || !c.barred(call.UserID))
+		})
 		begin := time.Now()
-		started, err := s.generate(ctx, c, x, call, out)
+		started, err := s.generate(ctx, c, x, once, out)
 		spent := time.Since(begin)
 		tr.spent += spent
 		call.Limit = max(cmp.Or(call.Limit, s.longest)-spent, 1) // 换模型以前用掉的也算
@@ -209,7 +213,9 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 		case !e.next:
 			return errRefused
 		}
-		failed, tr.failed = append(failed, x.ref), append(tr.failed, x.ref)
+		if failed = append(failed, x.ref); spent >= s.longest/60 { // 马上返回的错误不费时间，下一次仍先试它
+			tr.failed = append(tr.failed, x.ref)
+		}
 	}
 }
 
@@ -258,7 +264,7 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	row := usage{uid: call.UserID, feature: call.Feature, model: x.ref, public: x.p.isPublic(), status: usageOK}
 	to, err := s.endpoint(ctx, &x.p.AiProvider, x.model, c.settings.ProxyURL)
 	if call.half {
-		to.timeout = min(to.timeout, limit/2)
+		to.early = limit / 2
 	}
 	if err == nil {
 		out.Start(call.trail.mark(x.used()), c.in)

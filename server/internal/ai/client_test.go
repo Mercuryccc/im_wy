@@ -183,6 +183,11 @@ func TestStreamConnection(t *testing.T) {
 	if got := reason(t.Context(), endpoint{baseURL: gone.URL}); got != "连接失败" {
 		t.Errorf("连不上 = %s", got)
 	}
+	// 为了换备选提前不等了：不算提供方的失败。
+	stuck, e := newModel(t, hang), (*callError)(nil)
+	if _, err := c.stream(t.Context(), endpoint{baseURL: stuck.URL, timeout: 5 * time.Second, early: 100 * time.Millisecond}, msgs, func(string) {}); !errors.As(err, &e) || !e.next || e.fault {
+		t.Errorf("提前不等了 = %+v", err)
+	}
 	// 内网提供方只连内网地址，公网地址在建立连接以前就停下。
 	if got := reason(t.Context(), endpoint{baseURL: "http://8.8.8.8/v1"}); got != "不是内网地址，请登记为第三方公网" {
 		t.Errorf("公网地址当成内网 = %s", got)
