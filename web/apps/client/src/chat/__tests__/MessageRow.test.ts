@@ -49,6 +49,14 @@ describe('消息行', () => {
     expect(items().map((b) => b.textContent!.trim())).toEqual(['引用回复', '转发', '多选', '复制'])
   })
 
+  it('点别人的头像弹出资料卡；本人的、应用和 AI 的没有', async () => {
+    const w = open(row([msg()]))
+    const face = w.get('[aria-label="查看 李娜 的资料"]')
+    await face.trigger('click')
+    expect(w.emitted('person')).toEqual([[21, '李娜', face.element]])
+    for (const other of [msg({ sender_id: 9 }), msg({ sender_kind: 'app', sender_id: 3 })]) expect(open(row([other])).find('.fcb').exists()).toBe(false)
+  })
+
   it('本人的：已读人数，点开是名单；提醒后名单收起；和菜单不同时打开', async () => {
     const w = open(row([msg({ sender_id: 9 })]))
     expect(w.get('.rd').text()).toBe('1 人已读')
