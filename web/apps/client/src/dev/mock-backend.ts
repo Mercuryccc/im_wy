@@ -521,6 +521,9 @@ function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
+/** 在“登录设备”里下线了的。 */
+const loggedOut = new Set<string>()
+
 async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input), location.origin)
   const method = (init?.method ?? 'GET').toUpperCase()
@@ -561,6 +564,17 @@ async function handleFetch(input: RequestInfo | URL, init?: RequestInit): Promis
     return json({ id: me.id, username: me.username, display_name: me.display_name, must_change_password: false, roles: me.roles.map((role) => ({ role })) })
   }
   if (!me) return fail(401, 'unauthorized', '未登录')
+  if (path === '/api/v1/auth/devices') {
+    const items = [
+      { id: `dv_mock_${me.id}`, platform: 'web', name: 'Edge', ip: '10.10.3.21', logged_in_at: at(8, 31).toISOString(), online: true, current: true },
+      { id: 'dv_mock_pc', platform: 'windows', name: 'IT-WQ-PC', ip: '10.10.5.17', logged_in_at: at(16, 2, 1).toISOString(), online: false, current: false },
+    ]
+    return json({ items: items.filter((d) => !loggedOut.has(d.id)), limits: ['windows', 'web', 'mobile'].map((c) => ({ class: c, max: 1 })), on_exceed: 'kick_oldest' })
+  }
+  if (path === '/api/v1/auth/logout-others' || /^\/api\/v1\/auth\/devices\/[^/]+\/logout$/.test(path)) {
+    loggedOut.add('dv_mock_pc')
+    return new Response(null, { status: 204 })
+  }
   if (path === '/api/v1/apps/lookup') {
     const ids = (key: string) => url.searchParams.getAll(key).map(Number)
     const app = (id: number) => ({ id, name: ['AI 助手', '公告助手', '系统通知', '', '审批助手', '考勤助手', '待办助手'][id - 1] ?? '应用', desc: '示例应用', builtin: id < 4, can_do: ['给你发通知和卡片消息'], cannot_do: ['看不到你和别人的聊天', '收不到你的回复'], status: 'active' })

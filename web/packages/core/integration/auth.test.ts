@@ -134,3 +134,36 @@ describe('桌面端：刷新令牌在响应体里', () => {
     expect(await (await Terminal.desktop(app.runtime.store)).loadSession()).toBe('anonymous')
   })
 })
+
+it('登录设备：列出自己的终端和上限；让另一台下线，对方说明原因、不能恢复登录；下线其他全部只留本机', async () => {
+  const web = await Terminal.browser()
+  await web.login('bing')
+  await web.online()
+  const app = await Terminal.desktop()
+  await app.login('bing')
+  await app.online()
+  const { items, limits, on_exceed } = await web.client.devices.list()
+  expect(items).toMatchObject([
+    { platform: 'web', current: true, online: true },
+    { platform: 'windows', current: false, online: true },
+  ])
+  expect(limits).toEqual([{ class: 'windows', max: 1 }, { class: 'web', max: 1 }, { class: 'mobile', max: 1 }])
+  expect(on_exceed).toBe('kick_oldest')
+
+  expect(await failure(web.client.devices.logout(items[0]!.id))).toMatchObject({ status: 400, code: 'invalid_request' })
+  const saved = await app.runtime.store.get('im.refresh')
+  await web.client.devices.logout(items[1]!.id)
+  await until('桌面端下线', () => app.kicked.length > 0)
+  expect(app.kicked).toEqual([expect.objectContaining({ code: 'self_logout' })])
+  await app.runtime.store.set('im.refresh', saved)
+  expect(await (await Terminal.desktop(app.runtime.store)).loadSession()).toBe('anonymous')
+  expect(await failure(web.client.devices.logout(items[1]!.id))).toMatchObject({ status: 404, code: 'not_found' })
+
+  const next = await Terminal.desktop()
+  await next.login('bing')
+  await next.online()
+  await web.client.devices.logoutOthers()
+  await until('其他全部下线', () => next.kicked.length > 0)
+  expect((await web.client.devices.list()).items.map((d) => d.platform)).toEqual(['web'])
+  expect(web.client.state).toBe('online')
+})
