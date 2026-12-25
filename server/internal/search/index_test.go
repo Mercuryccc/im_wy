@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -107,6 +108,38 @@ func TestWriteAndMatch(t *testing.T) {
 	if err := x.es.Do(context.Background(), http.MethodGet, "/"+l.live["2027.01"]+"/_settings", nil, &st); err != nil ||
 		st[l.live["2027.01"]].Settings.Index.Refresh != "1s" {
 		t.Errorf("设置 = %+v，%v", st, err)
+	}
+}
+
+// 一边建新月份的索引一边搜：分片还没就绪的那一小会儿不报“暂不可用”，已有的月份照样搜得到。
+func TestSearchWhileCreating(t *testing.T) {
+	x := newIndex(t)
+	jan := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
+	x.mustWrite(t, msgDoc("1", jan, "第一条"))
+	x.refresh(t, messages)
+	done := make(chan error, 1)
+	go func() {
+		var docs []document
+		for i := 1; i <= 6; i++ {
+			docs = append(docs, msgDoc(fmt.Sprint("new", i), jan.AddDate(0, i, 0), "别的月份"))
+		}
+		errs, err := x.write(context.Background(), docs)
+		done <- errors.Join(append(errs, err)...)
+	}()
+	r := request{condition: condition{q: "第一条", limit: 5}, family: messages, must: []obj{matchText("第一条", "text")}}
+	for n := 0; ; n++ {
+		if p, err := x.search(context.Background(), r); err != nil || len(p.hits) != 1 {
+			t.Errorf("第 %d 次搜到 %d 条，%v", n, len(p.hits), err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+			t.Logf("建 6 个索引期间搜了 %d 次", n)
+			return
+		default:
+		}
 	}
 }
 

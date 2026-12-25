@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +59,7 @@ func TestSearchFailures(t *testing.T) {
 		want  error
 	}{
 		{"超时", r, say(200, `{"timed_out":true,"hits":{"hits":[]}}`), errTooBroad},
+		{"超时，也有分片没查成", r, say(200, `{"timed_out":true,"_shards":{"failed":1},"hits":{"hits":[]}}`), errTooBroad},
 		{"有分片失败", r, say(200, `{"_shards":{"failed":1},"hits":{"hits":[]}}`), es.ErrUnavailable},
 		{"太忙", r, say(429, `{}`), es.ErrUnavailable},
 		{"游标里的排序值不对", withCursor, say(400, `{"error":{"type":"parse_exception"}}`), errBadCursor},
@@ -77,5 +80,51 @@ func TestSearchFailures(t *testing.T) {
 	}
 	if cur, err := decodeCursor(p.next, r.digest()); err != nil || len(cur.After) != 2 || string(cur.After[0]) != "5" {
 		t.Errorf("下一页从 %+v 开始，%v；应从这一页最后一条之后", cur, err)
+	}
+}
+
+// 索引刚建好、分片还没就绪：整个失败、只缺新索引的分片，都隔一会儿再查；一直不好就报不可用。停着、太忙的不等。
+func TestShardsStarting(t *testing.T) {
+	const starting = `{"error":{"type":"search_phase_execution_exception","root_cause":[{"type":"no_shard_available_action_exception"}]}}`
+	const some, all = `{"_shards":{"failed":1},"hits":{"total":{"value":1},"hits":[{"_id":"1"}]}}`, `{"_shards":{"failed":0},"hits":{"total":{"value":1},"hits":[{"_id":"2"}]}}`
+	type reply struct {
+		status int
+		body   string
+	}
+	for _, c := range []struct {
+		name  string
+		reply []reply // 用完后一直是最后一个
+		tries int
+		want  string
+	}{
+		{"整个失败两次", []reply{{503, starting}, {503, `{"error":{"type":"search_phase_execution_exception","root_cause":[]}}`}, {200, all}}, 3, "2"},
+		{"缺一个分片", []reply{{200, some}, {200, all}}, 2, "2"},
+		{"一直缺", []reply{{200, some}}, shardTries, "不可用"},
+		{"一直失败", []reply{{503, starting}}, shardTries, "不可用"},
+		{"停着", []reply{{503, ""}}, 1, "不可用"},
+		{"太忙", []reply{{429, `{"error":{"type":"search_phase_execution_exception"}}`}}, 1, "不可用"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var tries atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				r := c.reply[min(int(tries.Add(1)), len(c.reply))-1]
+				w.WriteHeader(r.status)
+				_, _ = io.WriteString(w, r.body)
+			}))
+			defer srv.Close()
+			x := NewIndex(es.New(srv.URL, "", ""), "")
+			p, err := x.search(t.Context(), request{condition: condition{q: "a", limit: 5}, family: messages})
+			got := ""
+			for _, h := range p.hits {
+				got += h.ID
+			}
+			if errors.Is(err, es.ErrUnavailable) {
+				got += "不可用"
+			}
+			if got != c.want || int(tries.Load()) != c.tries {
+				t.Errorf("得到 %q（%v），查了 %d 次；应为 %q，%d 次", got, err, tries.Load(), c.want, c.tries)
+			}
+		})
 	}
 }

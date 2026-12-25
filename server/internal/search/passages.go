@@ -159,40 +159,32 @@ func kbQuery(scope KBScope, question string) obj {
 }
 
 func (x *Index) passages(ctx context.Context, scope KBScope, question string) ([]Passage, error) {
-	var res struct {
-		TimedOut bool `json:"timed_out"`
-		Shards   struct {
-			Failed int `json:"failed"`
-		} `json:"_shards"`
-		Hits struct {
-			Hits []struct {
-				Score  float64 `json:"_score"`
-				Source struct {
-					Entry  int64 `json:"entry_id"`
-					FileID int64 `json:"file_id"`
-				} `json:"_source"`
-				Inner struct {
-					Chunks struct {
-						Hits struct {
-							Max  float64 `json:"max_score"`
-							Hits []struct {
-								Score     float64 `json:"_score"`
-								Source    chunk   `json:"_source"`
-								Highlight map[string][]string
-							}
-						}
-					}
-				} `json:"inner_hits"`
-			}
-		}
-	}
 	ctx, cancel := context.WithTimeout(ctx, replyTimeout)
 	defer cancel()
-	// ignore_unavailable：一个文件都还没有时没有索引，按没有结果处理
-	err := x.es.Do(ctx, http.MethodPost, "/"+x.alias(kb)+"/_search?ignore_unavailable=true", kbQuery(scope, question), &res)
+	res, err := ask[struct {
+		Hits []struct {
+			Score  float64 `json:"_score"`
+			Source struct {
+				Entry  int64 `json:"entry_id"`
+				FileID int64 `json:"file_id"`
+			} `json:"_source"`
+			Inner struct {
+				Chunks struct {
+					Hits struct {
+						Max  float64 `json:"max_score"`
+						Hits []struct {
+							Score     float64 `json:"_score"`
+							Source    chunk   `json:"_source"`
+							Highlight map[string][]string
+						}
+					}
+				}
+			} `json:"inner_hits"`
+		}
+	}](ctx, x, kb, kbQuery(scope, question))
 	if err != nil {
 		return nil, err
-	} else if res.TimedOut || res.Shards.Failed > 0 {
+	} else if res.TimedOut {
 		return nil, fmt.Errorf("%w：没有查完", es.ErrUnavailable)
 	}
 	var out []Passage
