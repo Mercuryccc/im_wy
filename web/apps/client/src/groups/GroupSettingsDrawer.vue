@@ -257,13 +257,16 @@ const noticeSaving = ref(false)
 const leaving = ref(false)
 const dissolving = ref(false)
 
-watch(conv, (c) => {
-  nameDraft.value = c?.name ?? ''
-  noticeDraft.value = (c?.notice as { text?: string } | undefined)?.text ?? ''
+const noticeOf = (c: StoredConversation | undefined) => (c?.notice as { text?: string } | undefined)?.text ?? ''
+// 保存一项会整个换掉 conv：没改过的、刚保存好的跟着换，另一项写了一半的留着
+watch(conv, (c, was) => {
+  const next = (draft: string, old: string, now: string) => (draft === old || draft.trim() === now.trim() ? now : draft)
+  nameDraft.value = next(nameDraft.value, was?.name ?? '', c?.name ?? '')
+  noticeDraft.value = next(noticeDraft.value, noticeOf(was), noticeOf(c))
 })
 
 const nameChanged = computed(() => nameDraft.value.trim() !== (conv.value?.name ?? '') && nameDraft.value.trim().length > 0)
-const noticeText = computed(() => (conv.value?.notice as { text?: string } | undefined)?.text ?? '')
+const noticeText = computed(() => noticeOf(conv.value))
 const noticeChanged = computed(() => noticeDraft.value !== noticeText.value)
 
 async function saveName(): Promise<void> {

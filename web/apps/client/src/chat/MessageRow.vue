@@ -51,7 +51,7 @@ const emit = defineEmits<{
   recall: [vm: MessageVM]
   reedit: [text: string, msgId: string]
   resend: [vm: MessageVM]
-  remind: [vm: MessageVM]
+  remind: [vm: MessageVM, userIds?: number[]]
   locate: [seq: number | undefined, msgId: string]
   preview: [vm: MessageVM]
   /** 存入文件库。 */
@@ -532,7 +532,7 @@ async function copy(): Promise<void> {
             :name-of="nameOf"
             :avatar-of="avatarOf"
             :can-remind="canRemind"
-            @remind="readsOpen = false; emit('remind', vm)"
+            @remind="(ids) => { readsOpen = false; emit('remind', vm as MessageVM, ids) }"
             @close="readsOpen = false"
           />
         </ImPop>

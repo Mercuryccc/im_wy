@@ -347,6 +347,35 @@ describe('输入区', () => {
     expect(sent(wrapper)).toEqual([['@李娜 看一下\n@刘洋 也看一下', { mentions: [21, 31], mentionAll: false, mentionAi: false }]])
   })
 
+  it('连点两次重新编辑只放一份，前面写着别的也一样；只是末尾的字相同的照常接上', async () => {
+    const wrapper = mountComposer()
+    const edit = async (text: string) => {
+      reedit(wrapper, { text, mentions: [21] })
+      await flushPromises()
+      return textarea(wrapper).value
+    }
+    expect([await edit('@李娜 九点开会'), await edit('@李娜 九点开会')]).toEqual(['@李娜 九点开会', '@李娜 九点开会'])
+    await wrapper.get('textarea').setValue('另一段')
+    expect([await edit('@李娜 九点开会'), await edit('@李娜 九点开会')]).toEqual(['另一段\n@李娜 九点开会', '另一段\n@李娜 九点开会'])
+    await wrapper.get('.btn-p').trigger('click')
+    expect(sent(wrapper)[0]![1].mentions).toEqual([21])
+    await wrapper.get('textarea').setValue('你好')
+    expect(await edit('好')).toBe('你好\n好')
+  })
+
+  it('写着的时候 @ 的人退群、本人不再是群管理员：发出时不带；名单还没取到时照旧带', async () => {
+    const wrapper = mountComposer({ canMentionAll: true })
+    const text = '@所有人 @李娜 @刘洋 看一下'
+    const out = async (props: Partial<ComposerProps>) => {
+      reedit(wrapper, { text, mentions: [21, 31], mention_all: true })
+      await wrapper.setProps(props)
+      await wrapper.get('.btn-p').trigger('click')
+      return sent(wrapper).at(-1)
+    }
+    expect(await out({ members: [] })).toEqual([text, { mentions: [21, 31], mentionAll: true, mentionAi: false }])
+    expect(await out({ members: [member(31, '刘洋')], canMentionAll: false })).toEqual([text, { mentions: [31], mentionAll: false, mentionAi: false }])
+  })
+
   it('“所有人”只有群主和群管理员能选', async () => {
     const admin = mountComposer({ canMentionAll: true })
     const ta = admin.get('textarea')

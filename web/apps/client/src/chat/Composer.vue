@@ -334,10 +334,16 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
+/** 还在群里、能 @ 的人；名单还没取到时不知道，先当成在。 */
+function here(id: number): boolean {
+  return !props.members.length || props.members.some((m) => m.user.id === id && !m.disabled)
+}
+
 function send(): void {
   const body = text.value.trim()
   if (!body) return
-  emit('send', body, { mentions: [...mentions.value], mentionAll: mentionAll.value, mentionAi: mentionAi.value && !!props.ai })
+  // 写到一半有人退群、本人不再是群管理员：带着原来的 @ 服务端会拒绝
+  emit('send', body, { mentions: mentions.value.filter(here), mentionAll: mentionAll.value && props.canMentionAll, mentionAi: mentionAi.value && !!props.ai })
   text.value = ''
   mentions.value = []
   mentionAll.value = mentionAi.value = false
@@ -348,12 +354,12 @@ function send(): void {
 
 /** 撤回后重新编辑：连同里面的 @ 放回来；正在写的留着，接在它后面。放不下时返回原因。 */
 function reedit(content: TextContent): string | undefined {
+  const now = text.value.trimEnd()
+  const already = now === content.text || now.endsWith('\n' + content.text) // 上次点的还原样在里面：不再接一遍
   const own = text.value.trim() ? text.value.replace(/\n?$/, '\n') : ''
-  const next = own + content.text
+  const next = already ? text.value : own + content.text
   if (next.length > TEXT_MAX) return `放进输入框会超过 ${TEXT_MAX} 字，请先发出或删掉正在写的内容`
   text.value = next
-  // 已经不在群里的人不再 @；名单还没取到时不知道，先留着
-  const here = (id: number) => !props.members.length || props.members.some((m) => m.user.id === id && !m.disabled)
   mentions.value = [...new Set([...mentions.value, ...(content.mentions ?? []).filter(here)])]
   if (content.mention_all && props.canMentionAll) mentionAll.value = true
   syncMentions()

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 已读名单（原型 ChatActions 的 .rdp）：已读 / 未读两段；已读是 4 列头像格，
- * 未读带在线状态，可以“单独提醒未读的人”（convs.md：3 天内的消息、30 分钟一次）。
+ * 未读带在线状态，可以“单独提醒未读的人”，勾了几个就只提醒这几个（convs.md：3 天内的消息、30 分钟一次）。
  */
 import { computed, ref } from 'vue'
 import ImFace from '../components/ImFace.vue'
@@ -18,7 +18,7 @@ const props = defineProps<{
   canRemind: boolean
 }>()
 
-const emit = defineEmits<{ remind: []; close: [] }>()
+const emit = defineEmits<{ remind: [userIds?: number[]]; close: [] }>()
 
 const tab = ref<'read' | 'unread'>(props.unread.length ? 'unread' : 'read')
 
@@ -26,6 +26,10 @@ const options = computed(() => [
   { value: 'read', label: '已读', count: props.read.length },
   { value: 'unread', label: '未读', count: props.unread.length },
 ])
+
+const chosen = ref<number[]>([])
+/** 勾选的人；名单开着时读过了的不再算，都读过了就回到“提醒全部未读的人”，由用户再点。 */
+const picked = computed(() => props.unread.filter((id) => chosen.value.includes(id)))
 
 usePresence(() => props.unread)
 
@@ -85,11 +89,17 @@ function toneClass(id: number): string {
       role="tabpanel"
       :aria-label="`未读 ${unread.length} 人`"
     >
-      <span
+      <label
         v-for="id in unread"
         :key="id"
-        class="ur"
+        class="ck ur"
       >
+        <input
+          v-model="chosen"
+          type="checkbox"
+          :value="id"
+          :disabled="!canRemind"
+        ><i />
         <ImFace
           :name="nameOf(id) ?? '某同事'"
           :size="28"
@@ -97,7 +107,7 @@ function toneClass(id: number): string {
         />
         <span>{{ nameOf(id) ?? '某同事' }}</span>
         <small :class="toneClass(id)">{{ presenceText(id) }}</small>
-      </span>
+      </label>
       <span
         v-if="!unread.length"
         class="ur"
@@ -115,13 +125,13 @@ function toneClass(id: number): string {
         class="btn btn-sm rmd"
         :disabled="!unread.length || !canRemind"
         :title="canRemind ? undefined : '发出超过 3 天的消息不能再提醒'"
-        @click="emit('remind')"
+        @click="picked.length ? emit('remind', picked) : emit('remind')"
       >
         <ImIcon
           name="remind"
           :size="14"
         />
-        单独提醒未读的人
+        {{ picked.length ? `提醒选中的 ${picked.length} 人` : '单独提醒未读的人' }}
       </button>
       <p class="rnote">
         30 分钟内同一条消息只提醒一次

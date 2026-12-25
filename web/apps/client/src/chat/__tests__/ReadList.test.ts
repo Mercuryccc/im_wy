@@ -55,6 +55,26 @@ describe('已读名单', () => {
     expect(w.get('.rmd').attributes('title')).toContain('3 天')
   })
 
+  it('勾了几个就只提醒这几个；勾的人读过了就不算，都读过了回到提醒全部；超过 3 天不能勾', async () => {
+    const w = mountList([], [17, 12, 21])
+    const tick = (i: number) => w.findAll('.ur input')[i]!.setValue(true)
+    const button = () => w.get('.rmd').text()
+    expect(button()).toBe('单独提醒未读的人')
+    await tick(0)
+    await tick(2)
+    expect(button()).toBe('提醒选中的 2 人')
+    await w.get('.rmd').trigger('click')
+    await w.setProps({ read: [17], unread: [12, 21] })
+    expect(button()).toBe('提醒选中的 1 人')
+    await w.get('.rmd').trigger('click')
+    await w.setProps({ read: [17, 21], unread: [12] })
+    expect(button()).toBe('单独提醒未读的人')
+    await w.get('.rmd').trigger('click')
+    expect(w.emitted('remind')).toEqual([[[17, 21]], [[21]], []])
+    await w.setProps({ canRemind: false })
+    expect(w.get('.ur input').attributes('disabled')).toBeDefined()
+  })
+
   it('名单开着时有人读了：人从未读移到已读', async () => {
     const w = mountList([21], [17, 12])
     await w.setProps({ read: [21, 17], unread: [12] })

@@ -127,12 +127,14 @@ describe('消息列表', () => {
   it('撤回、重发、提醒未读、点引用：交给会话去做', async () => {
     const quote = { msg_id: 'm1', seq: 1, sender_kind: 'user', sender_id: 21, kind: 'text', summary: '第 1 条' }
     const list = [msg(1), { ...msg(2, 9), content: { text: '收到', quote } }, { ...msg(3, 9), seq: undefined, local: { status: 'failed' as const, error: '没有网络' } }]
-    session.activeReads.value = [{ user_id: 21, read_seq: 1, joined_seq: 0 }]
+    session.activeReads.value = [21, 31].map((user_id) => ({ user_id, read_seq: 1, joined_seq: 0 }))
     const w = await open(list)
     await w.findAll('.stream [aria-label="消息操作"]')[1]!.trigger('click')
     Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((b) => b.textContent!.trim().startsWith('撤回'))!.click()
     await w.get('.stream .stt button').trigger('click')
     await w.get('.stream button.rd').trigger('click')
+    document.querySelector<HTMLElement>('.im-pop .ur input')!.click()
+    await flushPromises()
     document.querySelector<HTMLElement>('.im-pop .rmd')!.click()
     await w.get('.stream .qt').trigger('click')
     session.activeReads.value = []
@@ -218,6 +220,20 @@ describe('草稿', () => {
     await go({ id: 7 })
     await go({ role: 'admin' })
     expect(box(w).value).toBe('')
+  })
+
+  it('光标在输入框里时换会话：还在新的输入框里；不在时不抢；换到不能发言的也没事', async () => {
+    const w = await open(upTo(2))
+    box(w).focus()
+    const old = box(w)
+    await go({ id: 7 })
+    expect([document.activeElement === box(w), box(w) === old]).toEqual([true, false])
+    box(w).blur()
+    await go({ id: 9 })
+    expect(document.activeElement).toBe(document.body)
+    box(w).focus()
+    await go({ id: 8, readonly_reason: 'conv_muted' })
+    expect([w.find('textarea').exists(), document.activeElement]).toEqual([false, document.body])
   })
 
   it('退出登录就清空，输入区随后卸下时也不再存', async () => {

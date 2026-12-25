@@ -13,7 +13,7 @@ vi.mock('../../client', () => ({
     onStateChange: () => () => {},
     onRetry: () => () => {},
     onPush: () => () => {},
-    convs: { get: vi.fn(), members: vi.fn(), robots: vi.fn(), settings: vi.fn() },
+    convs: { get: vi.fn(), members: vi.fn(), robots: vi.fn(), settings: vi.fn(), update: vi.fn() },
     apps: { lookup: vi.fn(), iconUrl: () => undefined },
   },
 }))
@@ -185,6 +185,38 @@ describe('群设置按角色显示入口', () => {
     expect(im.convs.settings).toHaveBeenCalledWith(3001, { muted: false })
     await vi.waitFor(() => expect(state()).toEqual(['false', 'true']))
     expect(notice.element.value).toBe('周五下午机房停电')
+  })
+
+  it('保存一项、开关全员禁言：另外写了一半的留着；没改过的跟着变；公告保存后去掉首尾空格', async () => {
+    const wrapper = await open({ owner_id: ME, notice: { text: '旧公告' } as never }, [[ME, 'owner'], [12, 'member']])
+    await settingsTab(wrapper)
+    let server = await im.convs.get(3001)
+    vi.mocked(im.convs.update).mockImplementation(async (_, req) => {
+      server = { ...server, ...req, notice: req.notice === undefined ? server.notice : { text: req.notice } } as never
+      vi.mocked(im.convs.get).mockResolvedValue(server)
+      return server
+    })
+    const name = wrapper.get<HTMLInputElement>('input[maxlength="30"]')
+    const notice = wrapper.get<HTMLTextAreaElement>('textarea')
+    const now = () => [name.element.value, notice.element.value]
+    const click = async (text: string) => {
+      await wrapper.findAll('button').find((b) => b.text().trim() === text)!.trigger('click')
+      await flushPromises()
+    }
+    await notice.setValue(' 周五下午机房停电 ')
+    await name.setValue('新群名')
+    await click('保存')
+    expect(now()).toEqual(['新群名', ' 周五下午机房停电 '])
+    await name.setValue('又想改')
+    await wrapper.get('[aria-labelledby="gs-mute-all"]').trigger('click')
+    await flushPromises()
+    expect([server.mute_all, ...now()]).toEqual([true, '又想改', ' 周五下午机房停电 '])
+    await click('保存公告')
+    expect(now()).toEqual(['又想改', '周五下午机房停电'])
+    // 没改过的：别处改的公告随下一次刷新换上
+    server = { ...server, notice: { text: '别处改的' } } as never
+    await click('保存')
+    expect(now()).toEqual(['又想改', '别处改的'])
   })
 
   it('已退出的群：不显示添加成员、移出、退群', async () => {
