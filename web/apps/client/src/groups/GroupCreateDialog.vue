@@ -4,12 +4,12 @@
  * 选人、群名称在这里，建群走 session.createGroup（建群人是群主），成功后关掉并打开新群。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { conversationTitle, isConvActive } from '@im/core'
+import { conversationTitle } from '@im/core'
 import type { OrgContact } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
 import { toastError } from '../im/notify'
-import { avatarOf, book, convEntries, createGroup, meId } from '../im/session'
+import { avatarOf, book, convEntries, createGroup, meId, myGroups } from '../im/session'
 import MemberPicker from './MemberPicker.vue'
 
 const emit = defineEmits<{ close: [] }>()
@@ -21,11 +21,7 @@ const groupContacts = ref<OrgContact[] | undefined>()
 const groupLoading = ref(false)
 let loadedGroup = 0
 
-const myGroups = computed(() =>
-  convEntries.value
-    .filter((e) => e.kind === 'conv' && e.conv.type === 'group' && isConvActive(e.conv))
-    .map((e) => ({ id: e.conv.id, name: conversationTitle(e.conv) })),
-)
+const groupChoices = computed(() => myGroups.value.map((g) => ({ id: g.id, name: conversationTitle(g) })))
 const recentIds = computed(() =>
   convEntries.value
     .filter((e) => e.kind === 'conv' && e.conv.type === 'direct' && e.conv.peer_user)
@@ -108,7 +104,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         :book="book"
         :avatar-of="avatarOf"
         :recent-ids="recentIds"
-        :groups="myGroups"
+        :groups="groupChoices"
         :group-contacts="groupContacts"
         :group-loading="groupLoading"
         :exclude="[]"
@@ -133,7 +129,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
           <ImIcon
             name="info"
             :size="16"
-          />建群后你是群主，可以设置群管理员；单个群最多 500 人。
+          />建群后你是群主，可以设置群管理员。
         </span>
         <span class="fill" />
         <button

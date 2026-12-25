@@ -387,7 +387,6 @@ async function confirmDissolve(): Promise<void> {
           :group-contacts="undefined"
           :group-loading="false"
           :exclude="members.map((m) => m.user.id)"
-          :member-count="members.length"
         />
       </div>
       <div class="drf">

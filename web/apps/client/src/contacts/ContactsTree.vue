@@ -5,12 +5,12 @@
  * 只能看到管理员允许看的部门（org.md 的可见性规则），所以树里不会有断开的枝。
  */
 import { computed, ref, watch } from 'vue'
-import { conversationTitle, isConvActive } from '@im/core'
+import { conversationTitle } from '@im/core'
 import type { OrgDept } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import { serverDown } from '../im/direct'
-import { aiAppId, book, bookTick, convEntries, openAiEntry, openConversation, orgFailed, orgReady, reloadOrg } from '../im/session'
+import { aiAppId, book, bookTick, myGroups, openAiEntry, openConversation, orgFailed, orgReady, reloadOrg } from '../im/session'
 import { deptId, query } from './state'
 
 const emit = defineEmits<{ createGroup: [] }>()
@@ -59,11 +59,7 @@ const total = computed(() => {
   return rootId() ? book.memberCount(rootId()) : 0
 })
 
-const myGroups = computed(() =>
-  convEntries.value
-    .filter((e) => e.kind === 'conv' && e.conv.type === 'group' && isConvActive(e.conv))
-    .map((e) => ({ id: e.conv.id, title: conversationTitle(e.conv), count: e.conv.member_count ?? 0, dept: e.conv.dept_id !== undefined })),
-)
+const groupRows = computed(() => myGroups.value.map((g) => ({ id: g.id, title: conversationTitle(g), count: g.member_count ?? 0, dept: g.dept_id !== undefined })))
 
 function count(dept: OrgDept): number {
   return dept.member_count || book.memberCount(dept.id)
@@ -195,11 +191,11 @@ async function retry(): Promise<void> {
 
       <span class="lb cvl">我的群组</span>
       <div
-        v-if="myGroups.length"
+        v-if="groupRows.length"
         class="gl"
       >
         <button
-          v-for="g in myGroups"
+          v-for="g in groupRows"
           :key="g.id"
           type="button"
           class="cli gr"

@@ -7,7 +7,7 @@
  * 不在本人可见范围、只在同一个会话里的人（limited）只有姓名，不提供发消息。
  */
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ApiError, primaryMembership } from '@im/core'
+import { ApiError, membershipIn, primaryMembership } from '@im/core'
 import type { OrgContact } from '@im/protocol'
 import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
@@ -75,7 +75,7 @@ const headerLine = computed(() => {
   const d = dept.value
   if (!d) return ''
   const head = book.leaders(d.id)[0]
-  const headText = head ? `${primaryMembership(head)?.title || '部门负责人'} ${head.display_name}` : ''
+  const headText = head ? `${membershipIn(head, d.id)?.title || '部门负责人'} ${head.display_name}` : ''
   const subs = children.value.map((c) => c.name)
   const parts = [headText, subs.length ? `含${subs.join('、')}` : '']
   return parts.filter(Boolean).join(' · ')
@@ -83,6 +83,21 @@ const headerLine = computed(() => {
 
 function titleOf(u: OrgContact): string {
   return primaryMembership(u)?.title || ''
+}
+
+/** 成员表里显示的部门：选了小组就是那个小组。 */
+const shownDeptId = computed(() => Number(filter.value) || deptId.value)
+const shownDepts = computed(() => {
+  void bookTick.value
+  return new Set(book.deptAndDescendants(shownDeptId.value))
+})
+
+/** “职务”列：在显示的部门里的职务，不在这一级就用在它下级里的（一人多部门，主部门优先）；搜索结果没有当前部门，用主部门的。 */
+function rowTitle(u: OrgContact): string {
+  if (keyword.value) return titleOf(u)
+  const below = (u.depts ?? []).filter((m) => shownDepts.value.has(m.dept_id))
+  const at = membershipIn(u, shownDeptId.value) ?? below.find((m) => m.primary) ?? below[0]
+  return at ? at.title || '' : titleOf(u)
 }
 
 /** “小组”列：部门领导 / 所在下级部门 / 部门直属；搜索结果里显示所在部门。 */
@@ -154,6 +169,14 @@ watch(
   },
   { immediate: true },
 )
+
+// 资料卡开着时通讯录同步了：不公开的字段、停用跟着变；看不到这个人了就收起
+watch(bookTick, () => {
+  if (!selectedUserId.value) return
+  const now = book.user(selectedUserId.value)
+  if (now) profile.value = now
+  else selectedUserId.value = undefined
+})
 
 const isMe = computed(() => selectedUserId.value === meId.value)
 const canMessage = computed(() => !!profile.value && !profile.value.limited && !profile.value.disabled && !isMe.value)
@@ -325,8 +348,8 @@ const orgMissing = orgFailed
                       </span>
                     </button>
                   </td>
-                  <td :title="titleOf(u)">
-                    {{ titleOf(u) || '—' }}
+                  <td :title="rowTitle(u)">
+                    {{ rowTitle(u) || '—' }}
                   </td>
                   <td class="c-ink2">
                     {{ groupLabel(u) || '—' }}

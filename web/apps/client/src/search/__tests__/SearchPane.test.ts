@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => ({
   },
   /** 会话列表里的会话。 */
   convs: [] as Array<{ id: number; type: string; name?: string; peer_user?: { id: number; display_name: string }; max_seq: number }>,
+  unlisted: [] as Array<{ id: number; type: string; name?: string; member_count?: number; status?: string; max_seq: number }>,
   contacts: [] as OrgContact[],
   bookSearch: vi.fn(),
   loadMessageContext: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
@@ -53,6 +54,7 @@ vi.mock('../../im/session', async () => {
     book: { search: fake.bookSearch, dept: () => undefined },
     bookTick: computed(() => 0),
     convEntries: computed(() => fake.convs.map((conv) => ({ kind: 'conv' as const, conv, unread: 0 }))),
+    unlistedGroups: computed(() => fake.unlisted),
     convDisplay: (entry: { conv: { name?: string; peer_user?: { display_name: string } } }) => ({
       title: entry.conv.name ?? entry.conv.peer_user?.display_name ?? '',
       preview: '',
@@ -358,6 +360,14 @@ describe('搜索页', () => {
     expect(wrapper.find('[aria-label="群聊"]').text()).toContain('0 人 · 群聊')
     await wrapper.find('[aria-label="群聊"] button').trigger('click')
     expect(fake.openConversation).toHaveBeenCalledWith(1030)
+
+    // 从列表移除了的群也搜得到
+    fake.unlisted.push({ id: 1099, type: 'group', name: '安静的群', member_count: 3, status: 'active', max_seq: 0 })
+    searchKeyword.value = '安静'
+    await nextTick()
+    expect(wrapper.find('[aria-label="群聊"]').text()).toContain('3 人 · 群聊')
+    await wrapper.find('[aria-label="群聊"] button').trigger('click')
+    expect(fake.openConversation).toHaveBeenLastCalledWith(1099)
 
     searchKeyword.value = '李'
     await nextTick()

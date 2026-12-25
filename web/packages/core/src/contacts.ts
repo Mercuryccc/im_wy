@@ -86,6 +86,12 @@ export class OrgBook {
     return this.depts.get(id)
   }
 
+  /** 这个群是哪个部门的部门群；不是部门群、或部门对你不可见时没有。 */
+  deptOfGroup(convId: number): OrgDept | undefined {
+    for (const dept of this.depts.values()) if (dept.group_conv_id === convId) return dept
+    return undefined
+  }
+
   user(id: number): OrgContact | undefined {
     return this.users.get(id)
   }
@@ -141,7 +147,6 @@ export class OrgBook {
       .sort(
         (a, b) =>
           Number(b.direct) - Number(a.direct) ||
-          Number(!!b.membership.primary) - Number(!!a.membership.primary) ||
           a.membership.sort - b.membership.sort ||
           compareText(a.user.pinyin, b.user.pinyin) ||
           a.user.id - b.user.id,

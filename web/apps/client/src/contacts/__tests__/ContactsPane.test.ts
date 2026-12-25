@@ -4,7 +4,7 @@ import { ApiError } from '@im/core'
 import type { OrgContact, OrgSyncResponse } from '@im/protocol'
 import { im } from '../../client'
 import { toasts } from '../../im/notify'
-import { book, openDirect, reloadOrg, sendFilesTo, view } from '../../im/session'
+import { book, bookTick, openDirect, reloadOrg, sendFilesTo, view } from '../../im/session'
 import ContactsPane from '../ContactsPane.vue'
 import { deptId, query, selectedUserId } from '../state'
 import { contact, track } from '../../test/support'
@@ -23,7 +23,7 @@ vi.mock('../../client', () => ({
 vi.mock('../../im/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../im/session')>()
   const { ref } = await import('vue')
-  return { ...actual, meId: ref(9), openDirect: vi.fn(), sendFilesTo: vi.fn(), reloadOrg: vi.fn() }
+  return { ...actual, bookTick: ref(0), meId: ref(9), openDirect: vi.fn(), sendFilesTo: vi.fn(), reloadOrg: vi.fn() }
 })
 
 // tygo 把可空的 parent_id 生成为可选 number，服务端对顶级部门实际输出 null
@@ -175,6 +175,70 @@ describe('通讯录', () => {
     await seg.trigger('click')
     expect(rows(wrapper).map((r) => r.get('b').text())).toEqual(['赵磊', '李娜', '王强'])
     expect(wrapper.get('.tfo').text()).toContain('共 3 人')
+  })
+
+  it('兼任的人：表头和职务列写在这个部门的职务，看上级部门时写下级里的；搜索结果写主部门的', async () => {
+    const both = { ...ZHAO, depts: [...ZHAO.depts!, { dept_id: 32, title: '运维组组长', sort: 0 }] }
+    book.apply({ ...FULL, mode: 'delta', users: [both], depts: [{ id: 32, parent_id: 3, name: '运维组', sort: 2, leader_ids: [12] }] })
+    deptId.value = 32
+    const wrapper = mountPane()
+    await flushPromises()
+    const titles = () => rows(wrapper).map((r) => cells(r).slice(0, 2))
+    expect(wrapper.get('.pnh p').text()).toContain('运维组组长 赵磊')
+    expect(titles()).toEqual([['赵磊', '运维组组长'], ['王强我', '系统管理员']])
+    deptId.value = 3
+    await flushPromises()
+    expect(titles()[0]).toEqual(['赵磊', '部门主任'])
+    await wrapper.findAll('.pane button').find((b) => b.text().startsWith('运维组'))!.trigger('click')
+    expect(titles()[0]).toEqual(['赵磊', '运维组组长'])
+    deptId.value = 1
+    await flushPromises()
+    expect(titles()).toContainEqual(['赵磊', '部门主任'])
+    deptId.value = 32
+    query.value = '赵磊'
+    await flushPromises()
+    expect(titles()).toEqual([['赵磊', '部门主任']])
+  })
+
+  it('资料卡开着时通讯录同步：不公开的字段、停用跟着变，看不到这个人了就收起', async () => {
+    book.apply({ ...FULL, mode: 'delta', users: [{ ...ZHAO, phone: '139' }] })
+    const wrapper = mountPane()
+    await flushPromises()
+    await pick(wrapper, '赵磊')
+    const sync = async (more: Partial<OrgSyncResponse>) => {
+      book.apply({ mode: 'delta', version: 'v', depts: [], users: [], removed_dept_ids: [], removed_user_ids: [], ...more })
+      ;(bookTick as unknown as { value: number }).value++
+      await flushPromises()
+    }
+    expect(kv(wrapper).手机).toBe('139')
+    await sync({ users: [{ ...ZHAO, restricted: ['phone'] }] })
+    expect([kv(wrapper).手机, wrapper.findAll('.hact .btn').length]).toEqual([HIDDEN, 2])
+    await sync({ users: [{ ...ZHAO, disabled: true }] })
+    expect([wrapper.get('.info.pf h3 .tg').text(), wrapper.findAll('.hact .btn').length]).toEqual(['已停用', 0])
+    await sync({ removed_user_ids: [12] })
+    expect([wrapper.find('.info.pf h3').exists(), selectedUserId.value]).toEqual([false, undefined])
+  })
+
+  it('按“在线的排前面”：排好就不再查在线状态；换了部门再查一次，满 60 秒再查一次', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountPane()
+      const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+      const asked = () => vi.mocked(im.org.presence).mock.calls.length
+      await wait(100)
+      const before = asked()
+      await wrapper.get('select').setValue('online')
+      await wait(2_000)
+      expect([asked(), rows(wrapper)[0]!.get('b').text()]).toEqual([before, '王强'])
+      deptId.value = 32
+      await wait(1_000)
+      expect(asked()).toBe(before + 1)
+      await wait(60_000)
+      expect(asked()).toBe(before + 2)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('点到自己：显示“我的资料”，没有发消息；点了去个人设置', async () => {

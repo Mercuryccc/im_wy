@@ -12,8 +12,6 @@ import type { OrgContact, OrgDept } from '@im/protocol'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 
-const GROUP_MAX = 500
-
 const props = defineProps<{
   mode: 'create' | 'add'
   meId: number
@@ -29,8 +27,6 @@ const props = defineProps<{
   groupLoading: boolean
   /** 已在群里的人（add 模式）。 */
   exclude: number[]
-  /** 群里现有的人数（add 模式，用来限制总人数）。 */
-  memberCount?: number
 }>()
 
 const model = defineModel<number[]>({ required: true })
@@ -50,8 +46,6 @@ function rootDeptId(): number {
 const selected = computed(() => new Set(model.value))
 const excludedSet = computed(() => new Set(props.exclude))
 const keyword = computed(() => query.value.trim())
-/** 还能选几个人：群人数上限默认 500（系统设置 group_max_members），超出后由服务端拒绝。 */
-const maxSelect = computed(() => (props.mode === 'create' ? GROUP_MAX - 1 : GROUP_MAX - (props.memberCount ?? 1)))
 
 interface Row {
   contact: OrgContact
@@ -142,10 +136,7 @@ function toggle(id: number): void {
   if (excludedSet.value.has(id) && props.mode === 'add') return
   const set = new Set(model.value)
   if (set.has(id)) set.delete(id)
-  else {
-    if (set.size >= maxSelect.value) return
-    set.add(id)
-  }
+  else set.add(id) // 群人数上限由后台设置，超了由服务端拒绝
   model.value = [...set]
 }
 
@@ -326,10 +317,6 @@ function titleOfSelected(id: number): string {
       <div class="gch">
         <b>已选</b>
         <span class="num">{{ model.length + (mode === 'create' ? 1 : 0) }} 人</span>
-        <span
-          v-if="maxSelect <= model.length"
-          class="gcs"
-        >已达上限</span>
       </div>
       <div
         class="chl"
