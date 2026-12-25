@@ -26,19 +26,37 @@ export const bodyOf = ({ primary, fallback, selectable, ...rest }: RouteDraft): 
   ...rest, primary: refOf(primary), fallback: fallback === NONE ? undefined : refOf(fallback), selectable_models: selectable.map(refOf),
 })
 
+export const DRAFT_NAMES: Record<keyof RouteDraft, string> = {
+  primary: '首选模型', fallback: '备选模型', selectable: '用户可选的模型', allow_public: '允许公网模型', public_scope: '开放范围', public_dept_ids: '开放的部门',
+}
+/** 整理成要比较、要提交的样子：看不见的几项照原来的，下次打开还在；部门只是先后不同的不算修改。 */
+export function tidy(d: RouteDraft, old: RouteDraft): RouteDraft {
+  const [a, b] = [d.public_dept_ids, old.public_dept_ids]
+  const kept = !d.allow_public || d.public_scope === 'all' || (a.length === b.length && a.every((id) => b.includes(id)))
+  return { ...d, public_scope: d.allow_public ? d.public_scope : old.public_scope, public_dept_ids: kept ? b : a }
+}
+/** 接口说这次会新开放什么（ai_public_confirm_required 的 details）。 */
+export interface Opening {
+  allow_public: boolean
+  scope_all: boolean
+  added_dept_ids: number[]
+}
+
 export interface ModelGroup {
   label: string
-  options: Array<{ value: string; label: string }>
+  /** full 带提供方：几个提供方有同名的模型时，单看名称分不出来。 */
+  options: Array<{ value: string; label: string; full: string }>
 }
 const KIND: Record<string, string> = Object.fromEntries(KINDS.map((k) => [k.key, k.label]))
 
 /** 按提供方分组的全部模型；used 是现在用着的，列表里没有它们时（提供方没有取到）补在最后，不然只能显示成 ID。 */
 export function groupsOf(providers: AIProvider[], used: AIModelRef[]): ModelGroup[] {
+  const option = (m: AIModelRef): ModelGroup['options'][number] => ({ value: idOf(m), label: m.model, full: `${m.model}（${m.provider_name}）` })
   const groups = providers.map((p) => ({
     label: `${p.name}（${KIND[p.kind]}${p.enabled ? '' : '，已停用'}）`,
-    options: p.models.map((model) => ({ value: idOf({ provider_id: p.id, model }), label: model })),
+    options: p.models.map((model) => option({ provider_id: p.id, provider_name: p.name, model })),
   }))
-  const rest = new Map(used.map((m) => [idOf(m), { value: idOf(m), label: m.model }]))
+  const rest = new Map(used.map((m) => [idOf(m), option(m)]))
   for (const o of groups.flatMap((g) => g.options)) rest.delete(o.value)
   return rest.size ? [...groups, { label: '其他', options: [...rest.values()] }] : groups
 }

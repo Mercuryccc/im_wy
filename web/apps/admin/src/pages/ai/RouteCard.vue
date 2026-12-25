@@ -1,23 +1,25 @@
 <script setup lang="ts">
-/** 能力路由：四项能力的首选和备选模型在表格里直接选，选了马上生效。 */
+/** 能力路由：四项能力的首选和备选模型在表格里直接选，选了马上生效；用户可选的模型和公网开放范围点“编辑”改。 */
 import type { AIModelRef, AIProvider, AIRoute } from '@im/protocol'
 import { computed, onMounted, ref } from 'vue'
 import { listRoutes, putRoute } from '../../api/ai'
 import { reasonOf } from '../../api/http'
 import { AdminCard, AdminTable, failResult, okResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
+import RouteDrawer from './RouteDrawer.vue'
 import { FEATURES } from './providers'
 import { NONE, bodyOf, draftOf, groupsOf, sourceOf } from './routes'
 
 const props = defineProps<{ providers: AIProvider[] }>()
 
 const columns: ColumnDef[] = [
-  { prop: 'feature', label: '能力', width: 152, slot: true, tooltip: false },
-  { prop: 'primary', label: '首选模型', minWidth: 240, slot: true, tooltip: false },
-  { prop: 'fallback', label: '备选模型', minWidth: 240, slot: true, tooltip: false },
-  { prop: 'selectable_models', label: '用户可选', minWidth: 144, slot: true },
-  { prop: 'allow_public', label: '允许公网', width: 104, slot: true, tooltip: false },
-  { prop: 'public_scope', label: '开放范围', width: 144, slot: true },
+  { prop: 'feature', label: '能力', width: 136, slot: true, tooltip: false },
+  { prop: 'primary', label: '首选模型', minWidth: 224, slot: true, tooltip: false },
+  { prop: 'fallback', label: '备选模型', minWidth: 224, slot: true, tooltip: false },
+  { prop: 'selectable_models', label: '用户可选', minWidth: 128, slot: true },
+  { prop: 'allow_public', label: '允许公网', width: 96, slot: true, tooltip: false },
+  { prop: 'public_scope', label: '开放范围', width: 128, slot: true },
+  { prop: 'ops', label: '操作', width: 80, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ]
 const MODELS = [{ key: 'primary', label: '首选模型' }, { key: 'fallback', label: '备选模型' }] as const
 type Which = (typeof MODELS)[number]
@@ -27,6 +29,7 @@ const loading = ref(false)
 const failed = ref(false)
 /** 正在保存的能力：一次只改一处，保存完再改别的。 */
 const saving = ref('')
+const drawer = ref<InstanceType<typeof RouteDrawer>>()
 
 const groups = computed(() => groupsOf(props.providers, rows.value.flatMap((r) => [r.primary, r.fallback, ...r.selectable_models]).filter((m): m is AIModelRef => !!m)))
 
@@ -144,7 +147,25 @@ const scopeOf = (r: AIRoute): string => {
       <template #cell-public_scope="{ row }">
         <span class="dim">{{ scopeOf(row) }}</span>
       </template>
+      <template #cell-ops="{ row }">
+        <el-button
+          link
+          type="primary"
+          size="small"
+          :aria-label="`编辑 ${FEATURES[row.feature]}`"
+          :disabled="!!saving || !row.primary"
+          :title="row.primary ? undefined : '先选首选模型'"
+          @click="drawer?.show(row)"
+        >
+          编辑
+        </el-button>
+      </template>
     </AdminTable>
+    <RouteDrawer
+      ref="drawer"
+      :groups="groups"
+      @saved="load"
+    />
   </AdminCard>
 </template>
 
@@ -154,7 +175,7 @@ const scopeOf = (r: AIRoute): string => {
 .cap { display: flex; align-items: center; gap: 8px; color: var(--am); }
 .cap b { font-weight: 500; color: var(--ink); }
 .dim { color: var(--ink2); }
-.routes :deep(.el-select) { max-width: 320px; }
+.routes :deep(.el-table .el-select) { max-width: 320px; }
 small { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--ink3); }
 small.warn { color: var(--warn-tx); }
 </style>
