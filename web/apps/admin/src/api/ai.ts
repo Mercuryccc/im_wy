@@ -1,5 +1,5 @@
 /** AI 后台的接口（docs/api/http/ai.md「后台」），只有系统管理员能调。 */
-import type { AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest } from '@im/protocol'
+import type { AIProvider, AIProviderCreateRequest, AIProviderListResponse, AIProviderTestResponse, AIProviderUpdateRequest, AIRoute, AIRouteListResponse, AIRouteUpdateRequest } from '@im/protocol'
 import { rest } from './http'
 
 export const listProviders = async (): Promise<AIProvider[]> => (await rest.get<AIProviderListResponse>('/admin/ai/providers')).items
@@ -9,3 +9,8 @@ export const updateProvider = (id: number, req: AIProviderUpdateRequest): Promis
 export const deleteProvider = (id: number): Promise<void> => rest.delete(`/admin/ai/providers/${id}`)
 /** 用第一个模型发一次最小的请求；连不上也是 200，看 ok。 */
 export const testProvider = (id: number): Promise<AIProviderTestResponse> => rest.post(`/admin/ai/providers/${id}/test`)
+
+/** 四项能力的路由，固定按对话助手、会话总结、写作辅助、知识库问答的顺序。 */
+export const listRoutes = async (): Promise<AIRoute[]> => (await rest.get<AIRouteListResponse>('/admin/ai/routes')).items
+/** 整份替换；新开放了公网而没有带 confirm_public 时返回 ai_public_confirm_required。 */
+export const putRoute = (feature: string, req: AIRouteUpdateRequest): Promise<AIRoute> => rest.put(`/admin/ai/routes/${feature}`, req)

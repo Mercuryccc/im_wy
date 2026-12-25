@@ -26,6 +26,7 @@ beforeEach(() => {
   reset()
   items = [provider(), publicProvider()]
   on(`GET ${LIST}`, () => ({ items }))
+  on('GET /admin/ai/routes', () => ({ items: [] }))
   for (const id of [1, 3]) on(`PATCH ${LIST}/${id}`, (req: AIProviderUpdateRequest) => ({ ...items.find((p) => p.id === id)!, ...req }))
 })
 
@@ -127,6 +128,23 @@ describe('编辑', () => {
     expect(pageText()).toContain('“并发上限”已换成最新的')
     expect([value('并发上限'), value('首字超时')]).toEqual(['10', '45'])
     await click('.el-drawer button', '保存')
+    expect(sent(`PATCH ${LIST}/1`)).toEqual([{ timeout_s: 45 }])
+  })
+
+  it('双击保存只算一下：第一下说了别人改过，第二下不会紧跟着提交', async () => {
+    await open(ModelsPage)
+    await click('button', '编辑 单位大模型平台')
+    await fill('并发上限', '20')
+    await fill('首字超时', '45')
+    items = [provider({ max_concurrency: 10 }), items[1]!]
+    const press = async (detail: number): Promise<void> => {
+      byText('.el-drawer button', '保存').dispatchEvent(new MouseEvent('click', { detail, bubbles: true }))
+      await settle()
+    }
+    await press(1)
+    await press(2)
+    expect(sent(`PATCH ${LIST}/1`)).toHaveLength(0)
+    await press(1)
     expect(sent(`PATCH ${LIST}/1`)).toEqual([{ timeout_s: 45 }])
   })
 
