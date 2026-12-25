@@ -412,8 +412,12 @@ describe('开启', () => {
     await submit()
     await shows('没有收到结果，公网大模型可能已经开启，请重新加载后看现在的状态')
     expect([tag(), !!dialog(), buttons()]).toEqual(['', true, ['重新加载']])
-    on('GET /admin/ai/settings', () => now)
     await click('.el-dialog button', '取消')
+    const before = calls.length
+    await click('.public button', '重新加载')
+    // 还是取不到：不用重新取提供方和能力路由
+    expect([tag(), calls.slice(before).map((c) => c.path)]).toEqual(['', ['/admin/ai/settings', '/admin/ai/sensitive-words']])
+    on('GET /admin/ai/settings', () => now)
     await click('.public button', '重新加载')
     // 提供方和能力路由也重新取，同一页说的一样
     await vi.waitFor(() => expect(line('对话助手')).toContain('DeepSeek · 第三方公网'))
