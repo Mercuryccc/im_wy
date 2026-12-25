@@ -11,7 +11,7 @@ import DeptPicker from '../org/DeptPicker.vue'
 import SettingRow from '../org/SettingRow.vue'
 import type { DeptStore } from '../org/useDepts'
 import { FEATURES } from './providers'
-import { DRAFT_NAMES, bodyOf, deptOf, draftOf, groupsOf, modelsOf, tidy, type Opening, type RouteDraft } from './routes'
+import { DRAFT_NAMES, bodyOf, deptOf, draftOf, groupsOf, modelsOf, tidy, within, type Opening, type RouteDraft } from './routes'
 
 const props = defineProps<{ providers: AIProvider[]; store: DeptStore }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -72,20 +72,26 @@ async function sync(): Promise<Merged<RouteDraft> | undefined> {
   failResult(changedByOthers(`“${FEATURES[old.feature]}”`, merged, (k) => DRAFT_NAMES[k]))
 }
 
-/** 确认新开放公网：给谁开放、会发出去什么。从全员改成指定部门，接口也算增加了部门，其实是收紧，要写清楚只剩下谁。 */
+/**
+ * 确认新开放公网：给谁开放、会发出去什么。接口按部门的 ID 比，所以从全员改成指定部门、从上级改成下级部门也要确认；
+ * 其实谁都没有新开放，要写清楚是收紧还是没有变化。
+ */
 function confirmOpening(next: RouteDraft, { allow_public, scope_all, added_dept_ids }: Opening): Promise<boolean> {
   const { feature, allow_public: was, public_scope, public_depts } = base.value!
-  const narrower = was && public_scope === 'all' && next.public_scope !== 'all'
-  const names = (allow_public || narrower ? next.public_dept_ids : added_dept_ids).map((id) => deptOf(props.store, public_depts, id))
-  if (narrower) {
-    return confirmDanger(`“${FEATURES[feature]}”只对选中的部门开放公网模型？`, {
-      title: '缩小开放范围',
-      detail: [`只开放给：${names.join('、')}（含下级部门）`, '现在对全员开放，保存后其他人不能再用公网模型。'],
+  const [name, all, old, picked] = [`“${FEATURES[feature]}”`, public_scope === 'all', public_depts.map((d) => d.id), next.public_dept_ids]
+  const depts = (ids: number[]): string => `${ids.map((id) => deptOf(props.store, public_depts, id)).join('、')}（含下级部门）`
+  const fresh = all ? [] : added_dept_ids.filter((id) => !within(props.store, id, old))
+  if (was && next.public_scope !== 'all' && !fresh.length) {
+    const same = !all && old.every((id) => within(props.store, id, picked))
+    return confirmDanger(same ? `调整${name}开放公网模型的部门？` : `${name}只对选中的部门开放公网模型？`, {
+      title: same ? '调整开放范围' : '缩小开放范围',
+      detail: [`${same ? '' : '只'}开放给：${depts(picked)}`, same ? '新选的部门本来就包含在内，保存后谁能用没有变化。' : `现在对${all ? '全员' : depts(old)}开放，保存后其他人不能再用公网模型。`],
       confirmText: '保存',
     })
   }
-  const who = scope_all || next.public_scope === 'all' ? '全员' : names.length ? `${names.join('、')}（含下级部门）` : '还没有选部门，先不对任何人开放'
-  return confirmDanger(`“${FEATURES[feature]}”开放使用公网模型？`, {
+  const opening = allow_public ? picked : fresh
+  const who = scope_all || next.public_scope === 'all' ? '全员' : opening.length ? depts(opening) : '还没有选部门，先不对任何人开放'
+  return confirmDanger(`${name}开放使用公网模型？`, {
     title: '开放公网模型',
     detail: [`${allow_public || scope_all ? '开放给' : '新开放给'}：${who}`, '这些人的问题，和一起带上的消息、文件片段，脱敏后会发往公网模型，发出的内容全文留存；命中敏感词的不发。', '公网大模型没有开启时先不生效，开启后马上生效。'],
     confirmText: '开放',
