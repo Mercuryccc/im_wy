@@ -88,7 +88,7 @@ function fail(e: unknown): void {
     </div>
     <h3>补充的词<small>{{ mine.length }} 个，最多 {{ WORDS_MAX }} 个</small></h3>
     <p class="tip how">
-      一行一个，用逗号、顿号、分号隔开的也会分成几个；“1,000”这样数字中间的逗号不分。
+      一行一个，用逗号、顿号、分号隔开的也会分成几个；“1,000”这样数字中间的逗号不分。词两边的引号会去掉。
     </p>
     <el-input
       v-model="text"

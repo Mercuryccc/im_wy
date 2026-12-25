@@ -34,6 +34,11 @@ async function load(): Promise<void> {
   }
 }
 onMounted(load)
+/** 点“重新加载”：期间公网可能已经开关过，提供方和能力路由也一起重新取。 */
+async function reload(): Promise<void> {
+  await load()
+  if (settings.value) emit('change')
+}
 
 const proxied = computed(() => props.providers.filter((p) => p.use_proxy).map((p) => p.name).join('、'))
 function adopt(latest: AISettings): void {
@@ -99,7 +104,7 @@ async function close(): Promise<void> {
     >
       <template v-if="!loading">
         公网大模型的设置没有取到
-        <el-button @click="load">
+        <el-button @click="reload">
           重新加载
         </el-button>
       </template>
