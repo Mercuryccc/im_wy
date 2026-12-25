@@ -1,8 +1,7 @@
 /**
- * 后台路由（后台框架交付项）：登录页 + 框架布局 + 各业务页面占位。
+ * 后台路由（后台框架交付项）：登录页 + 框架布局 + 各业务页面。
  *
- * A 的业务页面交付时：把对应占位路由的 component 换成业务页面组件，
- * meta.title / meta.deliverable 保持不变（页面标题依赖它们；菜单和面包屑的名称在 menus.ts）。
+ * meta.title 是页面标题，meta.deliverable 是哪个交付项做的；菜单和面包屑的名称在 menus.ts，菜单里没有的页面，面包屑用 meta.title。
  * 守卫：未登录（无后台角色）→ /login；第一次加载就停在 /login、而登录还有效 → 首页。
  */
 import { createRouter, createWebHashHistory, type Router } from 'vue-router'
@@ -11,8 +10,8 @@ import AdminLayout from './layouts/AdminLayout.vue'
 import { homePath } from './menus'
 import DemoPage from './pages/DemoPage.vue'
 import LoginPage from './pages/LoginPage.vue'
-import PlaceholderPage from './pages/PlaceholderPage.vue'
 import ModelsPage from './pages/ai/ModelsPage.vue'
+import UsagePage from './pages/ai/UsagePage.vue'
 import BackupPage from './pages/ops/BackupPage.vue'
 import OverviewPage from './pages/overview/OverviewPage.vue'
 import OplogPage from './pages/oplog/OplogPage.vue'
@@ -49,7 +48,7 @@ export function createAdminRouter(): Router {
           { path: 'open/apps', component: AppsPage, meta: { title: '应用与机器人', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'open/sso', component: SsoPage, meta: { title: '统一认证', deliverable: 'open-web-admin', roles: ['sysadmin'] } },
           { path: 'ai/models', component: ModelsPage, meta: { title: '模型与路由', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
-          { path: 'ai/usage', component: PlaceholderPage, meta: { title: '用量与知识库', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
+          { path: 'ai/usage', component: UsagePage, meta: { title: '用量与知识库', deliverable: 'ai-web-admin', roles: ['sysadmin'] } },
           // —— 示例页：C 交付，用全部公共组件 ——
           { path: 'demo', component: DemoPage, meta: { title: '示例页：公共组件用法', roles: ['sysadmin', 'dept_admin'] } },
           { path: ':pathMatch(.*)*', redirect: home },
