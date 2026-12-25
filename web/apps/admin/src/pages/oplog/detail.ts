@@ -6,7 +6,7 @@ import { ROLES } from './logs'
 const LABELS: Record<string, string> = {
   // 人员、部门、注册、导入
   user_id: '用户编号', user_ids: '用户编号', username: '工号', old_username: '原来的工号', employee_no: '工号', name: '名称', display_name: '姓名', phone: '手机号', email: '邮箱',
-  joined_on: '入职日期', role: '角色', sort: '排序', dept_id: '部门编号', dept_ids: '部门编号', depts: '所属部门', dept: '部门', parent_id: '上级编号', code: '代码', leader_ids: '负责人编号', reason: '原因', error: '错误',
+  joined_on: '入职日期', office: '办公室', role: '角色', sort: '排序', dept_id: '部门编号', dept_ids: '部门编号', depts: '所属部门', dept: '部门', parent_id: '上级编号', code: '代码', leader_ids: '负责人编号', reason: '原因', error: '错误',
   revoked_devices: '下线的终端数', revoked_roles: '撤销的管理角色', transferred: '转让的群', untransferred: '没能转让的群', removed_shares: '删除的共享数', incomplete: '没有做完',
   file_name: '文件名', user_rows: '人员行数', ok_rows: '可导入行数', error_rows: '错误行数', confirm_rows: '要确认的行数', created_depts: '新建部门数', created_users: '新建人员数', skipped_rows: '跳过行数',
   // 终端和登录

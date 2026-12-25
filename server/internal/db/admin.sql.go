@@ -294,9 +294,9 @@ func (q *Queries) GetRunningImport(ctx context.Context) (int64, error) {
 }
 
 const insertAdminUser = `-- name: InsertAdminUser :execlastid
-INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
+INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, office, status, source,
                    must_change_password, org_seq, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)
 `
 
 type InsertAdminUserParams struct {
@@ -308,6 +308,7 @@ type InsertAdminUserParams struct {
 	Phone              string
 	Email              sql.NullString
 	JoinedOn           sql.NullTime
+	Office             string
 	Source             string
 	MustChangePassword bool
 	OrgSeq             int64
@@ -325,6 +326,7 @@ func (q *Queries) InsertAdminUser(ctx context.Context, arg InsertAdminUserParams
 		arg.Phone,
 		arg.Email,
 		arg.JoinedOn,
+		arg.Office,
 		arg.Source,
 		arg.MustChangePassword,
 		arg.OrgSeq,
@@ -551,7 +553,7 @@ func (q *Queries) ListAdminDevices(ctx context.Context, expiresAt time.Time) ([]
 }
 
 const listAdminUsers = `-- name: ListAdminUsers :many
-SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
+SELECT id, username, display_name, employee_no, phone, email, joined_on, office, status, failed_count, locked_until,
        locked_at, failed_ip, disabled_reason, disabled_at, source, last_login_at, created_at
 FROM users
 WHERE ? = 0 OR id = ?
@@ -570,6 +572,7 @@ type ListAdminUsersRow struct {
 	Phone          string
 	Email          sql.NullString
 	JoinedOn       sql.NullTime
+	Office         string
 	Status         string
 	FailedCount    int32
 	LockedUntil    sql.NullTime
@@ -600,6 +603,7 @@ func (q *Queries) ListAdminUsers(ctx context.Context, arg ListAdminUsersParams) 
 			&i.Phone,
 			&i.Email,
 			&i.JoinedOn,
+			&i.Office,
 			&i.Status,
 			&i.FailedCount,
 			&i.LockedUntil,
@@ -1031,7 +1035,7 @@ func (q *Queries) UnlockUser(ctx context.Context, arg UnlockUserParams) error {
 
 const updateAdminUser = `-- name: UpdateAdminUser :exec
 UPDATE users
-SET username = ?, employee_no = ?, display_name = ?, pinyin = ?, phone = ?, email = ?, joined_on = ?, org_seq = ?, updated_at = ?
+SET username = ?, employee_no = ?, display_name = ?, pinyin = ?, phone = ?, email = ?, joined_on = ?, office = ?, org_seq = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -1043,6 +1047,7 @@ type UpdateAdminUserParams struct {
 	Phone       string
 	Email       sql.NullString
 	JoinedOn    sql.NullTime
+	Office      string
 	OrgSeq      int64
 	UpdatedAt   time.Time
 	ID          int64
@@ -1057,6 +1062,7 @@ func (q *Queries) UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams
 		arg.Phone,
 		arg.Email,
 		arg.JoinedOn,
+		arg.Office,
 		arg.OrgSeq,
 		arg.UpdatedAt,
 		arg.ID,

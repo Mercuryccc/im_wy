@@ -44,6 +44,16 @@ func unreadable(r xlsx.Row, col int) string {
 	return ""
 }
 
+const officeCol = 7 // 办公室在「人员」表的位置，从 0 数
+
+// unreadableOffice 检查办公室：像“3-06”这样的会被 Excel 当成日期，不能按读到的值导入。没填的不管。
+func unreadableOffice(r xlsx.Row) string {
+	if r.Cell(officeCol) == "" {
+		return ""
+	}
+	return unreadable(r, officeCol)
+}
+
 // importData 是上传的两个工作表里的数据行，不含表头和示例；存在 user_imports.data，确认写入时再校验一遍。
 type importData struct {
 	Users []xlsx.Row `json:"users"`
@@ -78,6 +88,9 @@ func parseImport(raw []byte) (*importData, error) {
 		}
 		if len(rows) == 0 && t.sheet == sheetDepts {
 			continue
+		}
+		if t.sheet == sheetUsers && len(rows) > 0 && rows[0].Cell(officeCol) != officeColumn {
+			t.header = t.header[:officeCol]
 		}
 		for i, name := range t.header {
 			if len(rows) == 0 || rows[0].Cell(i) != name {
@@ -261,6 +274,7 @@ var importFields = []struct{ field, column, tooLong, invalid string }{
 	{"title", "职务", "职务超过 32 字", ""},
 	{"email", "邮箱", "邮箱超过 128 字", "邮箱格式不对"},
 	{"joined_on", "入职日期", "", "入职日期格式不对，应为 Excel 日期或 YYYY-MM-DD"},
+	{"office", officeColumn, "办公室超过 64 字", ""},
 }
 
 func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*person, pending []string, known map[string]bool) {
@@ -283,7 +297,7 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 			break
 		}
 		u := importUser{row: r.N, title: r.Cell(4), newUser: newUser{name: r.Cell(0), no: r.Cell(1), phone: r.Cell(2),
-			email: normEmail(r.Cell(5)), joinedOn: r.Cell(6), source: protocol.AdminSourceImport}}
+			email: normEmail(r.Cell(5)), joinedOn: r.Cell(6), office: r.Cell(officeCol), source: protocol.AdminSourceImport}}
 		n, bad := len(p.issues), false
 		add := func(column, level, code, msg string) {
 			p.issues = append(p.issues, protocol.AdminImportIssue{Sheet: protocol.AdminSheetUsers, Row: r.N, Name: quote(u.name), Column: column, Level: level, Code: code, Msg: msg})
@@ -296,6 +310,7 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 		checkText(fields, "title", u.title)
 		checkEmail(fields, u.email)
 		checkDate(fields, "joined_on", u.joinedOn)
+		checkOffice(fields, u.office)
 		if r.Cell(3) == "" {
 			fields["depts"] = "required"
 		}
@@ -312,6 +327,9 @@ func (p *importPlan) checkUsers(rows []xlsx.Row, snap *org.Snapshot, all []*pers
 			case "invalid":
 				add(f.column, protocol.AdminIssueError, protocol.AdminIssueInvalid, f.invalid)
 			}
+		}
+		if why := unreadableOffice(r); why != "" {
+			add(officeColumn, protocol.AdminIssueError, protocol.AdminIssueInvalid, why)
 		}
 		no := strings.ToLower(u.no)
 		switch {

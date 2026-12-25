@@ -74,6 +74,10 @@ func (x *change) apply(p *person, req protocol.AdminUserUpdateRequest) (next *pe
 		given, n.JoinedOn = append(given, "joined_on"), nullDate(*req.JoinedOn)
 		checkDate(fields, "joined_on", *req.JoinedOn)
 	}
+	if req.Office != nil {
+		given, n.Office = append(given, "office"), strings.TrimSpace(*req.Office)
+		checkOffice(fields, n.Office)
+	}
 	if req.Depts != nil {
 		given = append(given, "depts")
 		var why string
@@ -152,6 +156,7 @@ func (x *change) saveUser(ctx context.Context, p, next *person, summary string) 
 	set("phone", p.Phone, next.Phone, p.Phone != next.Phone)
 	set("email", p.Email.String, next.Email.String, p.Email != next.Email)
 	set("joined_on", p.joinedOn(), next.joinedOn(), p.joinedOn() != next.joinedOn())
+	set("office", p.Office, next.Office, p.Office != next.Office)
 	moved := !slices.Equal(p.depts, next.depts)
 	set("depts", p.depts, next.depts, moved)
 	if p.Username != next.Username {
@@ -174,7 +179,7 @@ func (x *change) saveUser(ctx context.Context, p, next *person, summary string) 
 		pinyin, _ := org.Pinyin(next.DisplayName)
 		if err := x.q.UpdateAdminUser(ctx, db.UpdateAdminUserParams{Username: next.Username, EmployeeNo: next.EmployeeNo,
 			DisplayName: next.DisplayName, Pinyin: pinyin, Phone: next.Phone, Email: next.Email, JoinedOn: next.JoinedOn,
-			OrgSeq: seq, UpdatedAt: x.now, ID: p.ID}); err != nil {
+			Office: next.Office, OrgSeq: seq, UpdatedAt: x.now, ID: p.ID}); err != nil {
 			return duplicate(err)
 		}
 	}

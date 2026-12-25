@@ -12,7 +12,7 @@ WHERE f.purpose IN ('chat', 'open') AND f.created_at < ?;
 
 -- name: ListAdminUsers :many
 -- 人员的后台字段；user_id 为 0 时列出全部人员（规模几百到几千，筛选和分页在内存里做）。
-SELECT id, username, display_name, employee_no, phone, email, joined_on, status, failed_count, locked_until,
+SELECT id, username, display_name, employee_no, phone, email, joined_on, office, status, failed_count, locked_until,
        locked_at, failed_ip, disabled_reason, disabled_at, source, last_login_at, created_at
 FROM users
 WHERE sqlc.arg(user_id) = 0 OR id = sqlc.arg(user_id)
@@ -24,13 +24,13 @@ FROM user_roles
 ORDER BY role DESC, user_id, dept_id;
 
 -- name: InsertAdminUser :execlastid
-INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, status, source,
+INSERT INTO users (username, employee_no, display_name, pinyin, password_hash, phone, email, joined_on, office, status, source,
                    must_change_password, org_seq, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?);
 
 -- name: UpdateAdminUser :exec
 UPDATE users
-SET username = ?, employee_no = ?, display_name = ?, pinyin = ?, phone = ?, email = ?, joined_on = ?, org_seq = ?, updated_at = ?
+SET username = ?, employee_no = ?, display_name = ?, pinyin = ?, phone = ?, email = ?, joined_on = ?, office = ?, org_seq = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: DeleteUserDepartments :exec

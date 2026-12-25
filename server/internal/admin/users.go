@@ -123,8 +123,8 @@ func (p *person) joinedOn() string {
 
 func (p *person) view(now time.Time) protocol.AdminUser {
 	v := protocol.AdminUser{ID: p.ID, DisplayName: p.DisplayName, Username: p.Username, EmployeeNo: p.EmployeeNo, Phone: p.Phone,
-		Email: p.Email.String, JoinedOn: p.joinedOn(), Depts: p.depts, Roles: p.roles, State: p.state(now), Source: p.Source,
-		Builtin: p.builtin(), LastLoginAt: timePtr(p.LastLoginAt), CreatedAt: p.CreatedAt}
+		Email: p.Email.String, JoinedOn: p.joinedOn(), Office: p.Office, Depts: p.depts, Roles: p.roles, State: p.state(now),
+		Source: p.Source, Builtin: p.builtin(), LastLoginAt: timePtr(p.LastLoginAt), CreatedAt: p.CreatedAt}
 	switch v.State {
 	case protocol.AdminUserStateDisabled:
 		v.DisabledReason, v.DisabledAt = p.DisabledReason.String, timePtr(p.DisabledAt)
