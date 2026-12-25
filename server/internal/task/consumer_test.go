@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	amqp "github.com/rabbitmq/amqp091-go"
+
 	"im/server/internal/db"
 	"im/server/internal/mq"
 	"im/server/internal/mq/mqtest"
@@ -234,6 +236,18 @@ func TestRetryDeadAndRequeue(t *testing.T) {
 	if n, err := Backlog(context.Background(), e.conn, e.db, e.topo, kindCount.Queue); err != nil || n != 0 {
 		t.Errorf("都做完后的积压 = %d %v", n, err)
 	}
+	other := e.topo.RetryQueue("other", 0)
+	if _, err := ch.QueueDeclare(other, true, false, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = ch.QueueDelete(other, false, false, false) }()
+	if err := ch.PublishWithContext(context.Background(), "", other, false, false, amqp.Publishing{Body: []byte("1")}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, "第二个队列有任务时也算积压", func() bool {
+		n, err := Backlog(context.Background(), e.conn, e.db, e.topo, kindCount.Queue, "other")
+		return err == nil && n == 1
+	})
 	stats, err := QueueStats(context.Background(), e.conn, e.db, e.topo, reg.Queues())
 	if err != nil || len(stats) != 1 || stats[0].Dead != 1 || stats[0].Consumers != 1 || stats[0].Name != e.topo.Queue(kindCount.Queue) {
 		t.Errorf("队列统计 = %+v %v", stats, err)

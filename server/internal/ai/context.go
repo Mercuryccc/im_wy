@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"im/server/internal/db"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
+	"im/server/internal/search"
 )
 
 // AI 对话的上下文（docs/api/http/ai.md「在 AI 对话里提问」）：最近几轮原样带入，更早的摘要成一段。
@@ -53,7 +55,10 @@ type quotation struct {
 	ai   *protocol.AIMessageMeta
 }
 
-func fromKB(a *protocol.AIMessageMeta) bool { return a != nil && a.Feature == protocol.AIFeatureKB }
+// fromKB 报告一段内容是不是知识库写的，或者带着知识库的内容写的。
+func fromKB(a *protocol.AIMessageMeta) bool {
+	return a != nil && (a.Feature == protocol.AIFeatureKB || a.FromKB)
+}
 
 func (r round) kb() bool { return fromKB(r.ai) || fromKB(r.quote.ai) }
 
@@ -68,8 +73,8 @@ func (r round) ask() string {
 // size 是这一轮的字数。
 func (r round) size() int { return utf8.RuneCountInString(r.ask()) + utf8.RuneCountInString(r.answer) }
 
-// taintedRound 看这一轮的回答和引用的回答。
-func (c *catalog) taintedRound(r round) bool { return c.tainted(r.ai) || c.tainted(r.quote.ai) }
+// taintRound 看这一轮的回答和引用的回答。
+func (c *catalog) taintRound(r round) taint { return c.taint(r.ai).and(c.taint(r.quote.ai)) }
 
 // newest 取最近的几轮：最多 n 轮、合计最多 limit 字，至少一轮。
 func newest(list []round, n, limit int) []round {
@@ -93,9 +98,12 @@ type summary struct {
 	Hit   bool      `json:"hit"`   // 是按有敏感词的内容写的
 	Words string    `json:"words"` // 当时的敏感词表
 	later bool      // 存着的摘要到了这个提问以后，这次不能用，也不能盖掉
+	apart bool      // 跳过了知识库的问答，另外存一份：以后只用内网模型时还要带上它们
 }
 
-func summaryKey(conv int64) string { return "ai_summary:" + strconv.FormatInt(conv, 10) }
+func summaryKey(conv int64, apart bool) string {
+	return "ai_summary:" + strconv.FormatInt(conv, 10) + map[bool]string{true: ":nokb"}[apart]
+}
 
 // chatPrompt 在 call 里填好回答 q 时发给模型的内容。更早的攒多了先摘要，所以可能要多等一次生成。
 func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, error) {
@@ -119,10 +127,11 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 	}
 	sum, err := s.summary(ctx, q, c.wordsKey(), noKB)
 	list, this := rounds(msgs, quoted, sum.Upto), round{quote: quoted[quoteOf(*q)], question: q.ContentText}
-	if noKB {
+	skipped := int64(math.MaxInt64) // 最早跳过的一轮
+	if i := slices.IndexFunc(list, round.kb); noKB && i >= 0 {
+		skipped = list[i].seq
 		list = slices.DeleteFunc(list, round.kb)
 	}
-	call.withKB = sum.KB || slices.ContainsFunc(append(list, this), round.kb)
 	recent := newest(list, set.ContextRounds+foldRounds-1, recentMax)
 	if len(recent) < len(list) { // 放不下的并进摘要
 		recent = newest(list, set.ContextRounds, recentMax)
@@ -133,8 +142,9 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 		if len(recent) < set.ContextRounds || total > recentMax*3/4 { // 字数满了或快满了就多并几轮，免得以后每次提问都要摘要
 			kept = newest(list, set.ContextRounds, recentMax/2)
 		}
-		if err == nil {
-			if sum, err = t.fold(ctx, c, &call, q.ConvID, sum, list[:len(list)-len(kept)], at); err == nil {
+		if older := list[:len(list)-len(kept)]; err == nil {
+			sum.apart = sum.apart || skipped < older[len(older)-1].seq
+			if sum, err = t.fold(ctx, c, &call, q.ConvID, sum, older, at); err == nil {
 				recent = kept
 			}
 		}
@@ -145,25 +155,24 @@ func (t *task) chatPrompt(ctx context.Context, q *im.Message, call Call) (Call, 
 		s.Log.WarnContext(ctx, "没有更早内容的摘要，这次不带", "conv_id", q.ConvID, "err", err)
 	}
 
-	call.trail = cmp.Or(call.trail, &trail{})
-	call.trail.hit = slices.ContainsFunc(append(recent, this), c.taintedRound)
-	if sum.Hit {
-		c.sensitive = true
-		if _, err := c.candidates(call.UserID, call.Feature, call.ModelID, true); err != nil && asError(err).Body.Code == protocol.CodeAISensitiveBlocked {
-			sum = summary{} // 没有内网模型可用：不带摘要，不然这个对话再也问不了
+	build := func(_ context.Context, p *pick) ([]Message, error) {
+		text, list, this := sum.Text, recent, this
+		if text != "" && !p.take(taint{sum.Hit, sum.KB}) {
+			text = ""
 		}
-		call.trail.hit = call.trail.hit || sum.Hit
+		if p.short {
+			list = newest(list, 1, recentMax)
+		}
+		list = slices.DeleteFunc(slices.Clone(list), func(r round) bool { return !p.take(p.c.taintRound(r)) })
+		if !p.take(p.c.taintRound(this)) {
+			this.quote = quotation{}
+		}
+		return prompt(text, list, this.ask()), nil
 	}
-	question := this.ask()
-	call.Messages = prompt(sum.Text, recent, question)
-	if sum.Text != "" || len(recent) > 0 {
-		full := call.Messages
-		call.Prompt = func(_ context.Context, short bool) ([]Message, error) {
-			if short {
-				return prompt(sum.Text, newest(recent, 1, recentMax), question), nil
-			}
-			return full, nil
-		}
+	p := &pick{c: c, uid: call.UserID}
+	call.Messages, _ = build(ctx, p) // 先拼好：有不能发往公网的，一开始就不去公网模型那里排队
+	if call.in = p.in; sum.Text != "" || len(recent) > 0 || this.quote.text != "" {
+		call.Prompt = build
 	}
 	return call, nil
 }
@@ -235,16 +244,29 @@ func (s *Service) quoted(ctx context.Context, conv int64, msgs []im.Message, noK
 	return out, err
 }
 
-// summary 取这个对话存着的摘要；没有、用到的消息后来撤回了或过了保留期、敏感词表改过（words 是现在的）的返回零值，noKB 时里面有知识库问答的也不用。
+// summary 取这个对话存着的摘要。noKB 时里面不能有知识库的问答：平常的那份里有，或者跳过了知识库另存的那份更新时，用另存的。
 func (s *Service) summary(ctx context.Context, q *im.Message, words string, noKB bool) (summary, error) {
-	raw, ok, err := s.KV.Get(ctx, summaryKey(q.ConvID))
+	v, err := s.stored(ctx, summaryKey(q.ConvID, false), q, words)
+	if err != nil || !noKB {
+		return v, err
+	}
+	other, err := s.stored(ctx, summaryKey(q.ConvID, true), q, words)
+	if other.apart = true; v.KB || other.Upto > v.Upto {
+		return other, err
+	}
+	return v, err
+}
+
+// stored 取存在 key 里的摘要；没有、用到的消息后来撤回了或过了保留期、敏感词表改过（words 是现在的）的返回零值。
+func (s *Service) stored(ctx context.Context, key string, q *im.Message, words string) (summary, error) {
+	raw, ok, err := s.KV.Get(ctx, key)
 	var v summary
 	if err != nil || !ok || json.Unmarshal([]byte(raw), &v) != nil {
 		return summary{}, err
 	}
 	if v.Upto >= q.Seq {
 		return summary{later: true}, nil
-	} else if v.KB && noKB || v.Words != words {
+	} else if v.Words != words {
 		return summary{}, nil
 	}
 	fresh, err := s.q.SummaryFresh(ctx, db.SummaryFreshParams{ConvID: q.ConvID, FirstSeq: v.First, Upto: v.Upto, Since: sql.NullTime{Time: v.At.Add(-recallMargin), Valid: true}})
@@ -257,7 +279,7 @@ func (s *Service) summary(ctx context.Context, q *im.Message, words string, noKB
 // aside 生成一段不给人看的内容。用的模型和时间记在 call.trail 里。
 func (t *task) aside(ctx context.Context, call Call) (string, error) {
 	var out strings.Builder
-	err := t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed) {
+	err := t.s.Run(ctx, call, Sink{Queued: t.queued, Start: func(protocol.AIModelUsed, taint) {
 		t.queued(0) // 不再排队了。这段时间没有别的帧，让界面显示在等、能停止
 	}, Text: func(v string) { out.WriteString(v) }})
 	return strings.TrimSpace(out.String()), err
@@ -267,13 +289,13 @@ var errFoldPause = errors.New("刚才没有做成，过几分钟再试")
 
 // fold 把 older 并进摘要 old，存起来。at 是读消息的时间。没有做成时返回 old。摘要用掉的时间从 answer 的时限里扣。
 func (t *task) fold(ctx context.Context, c *catalog, answer *Call, conv int64, old summary, older []round, at time.Time) (summary, error) {
-	pause := summaryKey(conv) + ":pause"
+	pause := summaryKey(conv, false) + ":pause"
 	if _, on, err := t.s.KV.Get(ctx, pause); on || err != nil {
 		return old, cmp.Or(err, errFoldPause)
 	}
-	next := summary{First: cmp.Or(old.First, older[0].seq), Upto: older[len(older)-1].seq, At: at, KB: answer.withKB, Hit: old.Hit, Words: c.wordsKey()}
+	next := summary{First: cmp.Or(old.First, older[0].seq), Upto: older[len(older)-1].seq, At: at, KB: old.KB || slices.ContainsFunc(older, round.kb), Hit: old.Hit, Words: c.wordsKey()}
 	next.Hit = next.Hit || slices.ContainsFunc(older, func(r round) bool { // 看截短以前的全文
-		return c.taintedRound(r) || c.hit(r.ask()) || c.hit(r.answer)
+		return c.taintRound(r).hit || c.hit(r.ask()) || c.hit(r.answer)
 	})
 	var parts []string
 	if old.Text != "" {
@@ -282,7 +304,7 @@ func (t *task) fold(ctx context.Context, c *catalog, answer *Call, conv int64, o
 	parts = append(parts, foldParts(older)...)
 	call := *answer
 	call.Messages = []Message{{"system", foldSystem}, {"user", "<对话>\n" + strings.Join(parts, "\n\n") + "\n</对话>"}}
-	call.Limit, call.trail = t.s.longest/5, &trail{hit: next.Hit}
+	call.Limit, call.trail = t.s.longest/5, &trail{taint: taint{next.Hit, next.KB}}
 	text, err := t.aside(ctx, call)
 	answer.Limit = t.s.longest - min(call.trail.spent, call.Limit)
 	answer.trail = &trail{chosen: call.trail.chosen, used: call.trail.used} // 摘要时没有接上的，回答时照样先试
@@ -299,7 +321,7 @@ func (t *task) fold(ctx context.Context, c *catalog, answer *Call, conv int64, o
 		return next, nil
 	}
 	raw, err := json.Marshal(next)
-	if err = cmp.Or(err, t.s.KV.Set(ctx, summaryKey(conv), string(raw), summaryKeep)); err != nil {
+	if err = cmp.Or(err, t.s.KV.Set(ctx, summaryKey(conv, old.apart), string(raw), summaryKeep)); err != nil {
 		t.s.Log.WarnContext(ctx, "没有存下对话的摘要，下次重做", "conv_id", conv, "err", err)
 	}
 	return next, nil
@@ -343,11 +365,10 @@ func allot(sizes []int, total int) []int {
 	return out
 }
 
+// clip 把 s 截到不超过 n 个字，不切断号码：发往公网前的脱敏在这以后，切断了认不出来。
 func clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
+	r := []rune(s)
+	return string(r[:search.WholeCut(r, n)])
 }
 
 // Regenerate 重新回答自己在 AI 对话里的一个提问：对话模式的上下文是它之前的内容，知识库模式重新检索。

@@ -46,6 +46,41 @@ func (e *groupEnv) add(t *testing.T, sender string, id int64, kind, text, conten
 	return m.ID
 }
 
+// late 是周敏降级时在 at 发的、现在才补传的消息，序号在最后。
+func (e *groupEnv) late(t *testing.T, text string, at time.Time) {
+	t.Helper()
+	raw, _ := json.Marshal(protocol.TextContent{Text: text})
+	m := im.Message{ConvID: e.conv, ID: im.NewMsgID(time.Now()), SenderKind: protocol.SenderUser, SenderID: boss, Kind: protocol.MsgKindText, Content: raw, ContentText: text,
+		HLC: at.UnixMilli() << 16, Origin: protocol.MsgOriginP2P}
+	if _, _, err := e.chats.Append(t.Context(), m, nil, func(m *im.Message) { m.CreatedAt = t0 }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 群里提问、回复建议带的是最近发出的几条，按发出的先后排：补传的序号在后面，也不挤掉今天说的。
+func TestLateLines(t *testing.T) {
+	e := newGroupEnv(t)
+	model := newModel(t, says("好"))
+	e.at(t, e.first, model, "")
+	e.setRoute(t, "writing", ref{e.first, "big"}.id(), "", "")
+	e.add(t, "user", li, "text", "评审改到后天", "")
+	for i := range 25 {
+		e.late(t, fmt.Sprintf("昨晚第%d条", i), t0.Add(time.Duration(i-100)*time.Minute))
+	}
+	check := func(what string, n int) {
+		t.Helper()
+		got := (<-model.got).Messages[1].Content
+		e.idle(t)
+		if strings.Count(got, "昨晚第") != n || strings.Index(got, "昨晚第24条") > strings.Index(got, "评审改到后天") {
+			t.Errorf("%s = %q", what, got)
+		}
+	}
+	e.write(t, li, fmt.Sprintf(`{"scene":"chat","action":"reply","conv_id":%d}`, e.conv), 200)
+	check("回复建议", replyLines-1)
+	e.say(t, li, `{"text":"@AI 助手 哪天","mention_apps":[1]}`)
+	check("群里提问", groupLines-1)
+}
+
 // say 以 uid 的身份在群里发文字，返回消息 ID。
 func (e *groupEnv) say(t *testing.T, uid int64, content string) string {
 	t.Helper()
@@ -315,7 +350,7 @@ func TestQuestionRecalled(t *testing.T) {
 	}
 	// AI 对话里也一样。
 	chat := e.chat(t, li)
-	if err := e.env.ask(t, chat, "问题"); err != nil {
+	if err := e.ask(t, chat, "问题"); err != nil {
 		t.Fatal(err)
 	}
 	e.frames.until(t, "片段1")
