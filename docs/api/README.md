@@ -484,3 +484,4 @@
 | AI 助手 | http/ai.md、http/apps.md | `POST /api/v1/ai/summary` 已实现：写明每段的字数、分段期间的帧、发起以后来的和排队期间撤回的不算、已经离开的不能总结；没交给模型就结束的任务，结束帧里没有 `result`；带给模型的卡片加上字段；AI 助手的应用信息加上总结。字段没有变 |
 | AI 助手 | http/ai.md、http/apps.md | `POST /api/v1/ai/writing` 已实现：写明各字段的错误、回复建议带哪些消息；AI 助手的应用信息加上写作。字段没有变 |
 | 文件 | http/files.md | 抽取的正文每页后面有换页符；有密码的文件 `text_status` 记为 `locked`；没转成 PDF 的 Office 文件记为 `failed`（以前停在 `none`）。都是服务端内部的状态，接口没有变 |
+| AI 助手 | http/ai.md、http/monitor.md、http/search.md | 知识库索引的建法：文件放进文件库、换版本、进出回收站、彻底删除后跟着更新；新增队列 `ai.kb_index` 和索引 `im-kb`。接口没有变 |

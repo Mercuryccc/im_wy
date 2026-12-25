@@ -35,7 +35,7 @@ var (
 	people = &family{name: "im-user", fields: []string{"name", "depts"}, mappings: properties(obj{
 		"id": long, "username": keyword, "name": text(""), "pinyin": keyword, "initials": keyword, "depts": text(""), "dept_ids": long,
 	})}
-	families = []*family{messages, files, notices, people}
+	families = []*family{messages, files, notices, people, kb}
 )
 
 var (
@@ -65,7 +65,11 @@ func settings(refresh string) obj {
 		"number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": refresh,
 		"analysis": obj{
 			"tokenizer": obj{"gram": obj{"type": "ngram", "min_gram": 1, "max_gram": 2, "token_chars": []string{"letter", "digit"}}},
-			"analyzer":  obj{"gram": obj{"type": "custom", "tokenizer": "gram", "filter": []string{"lowercase"}}},
+			"filter":    obj{"kb_stop": obj{"type": "stop", "stopwords": kbStop}},
+			"analyzer": obj{
+				"gram": obj{"type": "custom", "tokenizer": "gram", "filter": []string{"lowercase"}},
+				"kb":   obj{"type": "custom", "tokenizer": "ik_max_word", "filter": []string{"lowercase", "kb_stop"}},
+			},
 		},
 	}
 }

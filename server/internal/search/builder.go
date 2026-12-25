@@ -109,7 +109,7 @@ var warmWords = strings.Fields("的 我 是 不 好 在 有 了 会 修 我们 �
 
 // warm 逐个索引查一遍常用词；刚建完的索引头一批查询会慢（docs/verification「搜索、异步任务与并发」）。失败不影响切换。
 func (b *builder) warm(ctx context.Context) {
-	if b.f.timeField == "" {
+	if b.f.timeField == "" || len(b.f.fields) == 0 {
 		return
 	}
 	for _, name := range slices.Sorted(maps.Values(b.names)) {
