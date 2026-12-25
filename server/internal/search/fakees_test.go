@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"im/server/internal/es"
 )
@@ -22,6 +23,7 @@ type fakeES struct {
 	during  func()                     // 第一次批量写入时发生的事
 	aliases map[string]map[string]obj  // 索引 → 别名
 	docs    map[string]map[string]fdoc // 索引 → 文档 ID → 文档
+	fresh   map[string]int             // 刷新时知识库每天有几份文档，比较时看到的是这个
 }
 
 type fdoc struct {
@@ -68,6 +70,20 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out = list
+	case name == "im-kb/_refresh":
+		f.fresh = map[string]int{}
+		for _, d := range f.docs["im-kb-all"] {
+			var v struct{ At int64 }
+			if json.Unmarshal(d.body, &v) == nil {
+				f.fresh[time.UnixMilli(v.At).UTC().Format(time.DateOnly)]++
+			}
+		}
+	case name == "im-kb-all/_search":
+		days := []obj{}
+		for day, n := range f.fresh {
+			days = append(days, obj{"key_as_string": day, "doc_count": n})
+		}
+		out = obj{"aggregations": obj{"days": obj{"buckets": days}}}
 	case strings.Contains(name, "/"): // 模板、设置、刷新、搜索
 	case r.Method == http.MethodPut:
 		var req struct{ Aliases map[string]obj }

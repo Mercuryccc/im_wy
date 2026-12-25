@@ -230,13 +230,18 @@ func kbPrompt(question string, list []search.Passage) []Message {
 // citeMark 是一组编号。要求模型写成 [1][2]，但它也会写成 [1,2]、[1-3]、【1】。
 var (
 	citeMark = regexp.MustCompile(`[\[［【]\s*\d{1,2}(?:[\s,，、;；~～–—-]+\d{1,2})*\s*[\]］】]`)
-	citeNo   = regexp.MustCompile(`(\d{1,2})(?:\s*[~～–—-]\s*(\d{1,2}))?`)
+	// citeOrCode 先认出代码块和行内代码：里面的 [1, 2] 是代码，不是编号
+	citeOrCode = regexp.MustCompile("(?s)```.*?(?:```|$)|~~~.*?(?:~~~|$)|`[^`\n]+`|" + citeMark.String())
+	citeNo     = regexp.MustCompile(`(\d{1,2})(?:\s*[~～–—-]\s*(\d{1,2}))?`)
 )
 
-// citations 把回答里的编号统一写成 [1][2]，返回改过的回答和用到的编号。一共 n 个片段，有编号对不上的那一组原样留着。
+// citations 把回答里的编号统一写成 [1][2]，返回改过的回答和用到的编号。一共 n 个片段，有编号对不上的那一组和代码里的原样留着。
 func citations(text string, n int) (string, []int) {
 	var used []int
-	text = citeMark.ReplaceAllStringFunc(text, func(s string) string {
+	text = citeOrCode.ReplaceAllStringFunc(text, func(s string) string {
+		if s[0] == '`' || s[0] == '~' {
+			return s
+		}
 		var list []int
 		out := ""
 		for _, m := range citeNo.FindAllStringSubmatch(s, -1) {

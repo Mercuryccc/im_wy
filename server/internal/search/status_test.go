@@ -14,12 +14,14 @@ import (
 
 // 只列本系统的索引，合计文档数和大小，知识库按文件数算；连不上时是 unavailable，不报错。
 func TestStatusFake(t *testing.T) {
+	health, count := "yellow", http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/_cluster/health") {
-			_, _ = w.Write([]byte(`{"status":"yellow"}`))
+			_, _ = w.Write([]byte(`{"status":"` + health + `"}`))
 			return
 		}
 		if r.URL.Path == "/im-kb-all/_count" {
+			w.WriteHeader(count)
 			_, _ = w.Write([]byte(`{"count":2}`))
 			return
 		}
@@ -31,6 +33,13 @@ func TestStatusFake(t *testing.T) {
 	if err != nil || st != (protocol.MonitorSearch{Health: "yellow", DocCount: 7, IndexBytes: 36}) || len(list) != 4 ||
 		list[0] != (protocol.MonitorSearchIndex{Name: "im-file-all", Alias: "im-file", Health: "yellow", DocCount: 2, Bytes: 5}) || list[1].DocCount != 2 || list[2].Name != "im-msg-2027.01-r1" {
 		t.Errorf("= %+v %+v %v", st, list, err)
+	}
+	// 只有知识库的索引坏了，或者刚好在重建后换掉：数不出文件数，别的照常
+	health = "red"
+	for _, count = range []int{http.StatusServiceUnavailable, http.StatusNotFound} {
+		if st, list, err = x.Status(context.Background()); err != nil || st != (protocol.MonitorSearch{Health: "red", DocCount: 5, IndexBytes: 36}) || len(list) != 4 || list[1].Name != "im-kb-all" || list[1].DocCount != 0 {
+			t.Errorf("数不出来 %d = %+v %+v %v", count, st, list, err)
+		}
 	}
 	srv.Close()
 	if st, list, err = x.Status(context.Background()); err != nil || st.Health != protocol.MonitorESUnavailable || len(list) != 0 {

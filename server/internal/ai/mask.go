@@ -24,9 +24,9 @@ type maskRule struct {
 	ok         func(v string) bool
 }
 
-// number 找两边都不是数字的号码，body 里的 ~ 处可以隔着最多 3 个空格或横线。尾巴不合适时正则自己会退回短一点的写法。
+// number 找两边都不是数字的号码，body 里的 ~ 处可以隔着最多 3 个空格、横线或破折号（narrow 里换成 \x01）。尾巴不合适时正则自己会退回短一点的写法。
 func number(body string) *regexp.Regexp {
-	return regexp.MustCompile(`[^0-9](` + strings.ReplaceAll(body, "~", `[ \-]{0,3}`) + `)[^0-9]`)
+	return regexp.MustCompile(`[^0-9](` + strings.ReplaceAll(body, "~", `[ \-\x01]{0,3}`) + `)[^0-9]`)
 }
 
 const (
@@ -35,14 +35,17 @@ const (
 	area = `(?:\+?(?:00)?86~|0)?`
 )
 
-// maskRules 按先后匹配，换掉的后面不再看，先后有讲究：手机号先按常见的分组找，免得把卡号的一截凑进去；银行卡以后再找分组不常见的手机号。
+// maskRules 按先后匹配，换掉的后面不再看，先后有讲究：手机号先按常见的分组找，免得把卡号的一截凑进去，前面多一个 0 的
+// 只认连写和带括号的，“6250 0144 4317 8193”是卡号；连写的卡号先换，免得旁边 4 位的金额、年份算进去；银行卡以后再找分组不常见的手机号。
 var maskRules = []maskRule{
-	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:\.` + word + `)+)`), nil},
-	{protocol.AIRedactIntranetIP, "内网IP", number(`\d{1,3}(?:\.\d{1,3}){3}`), isIntranet},
-	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f]((?:` + hex4 + `)?(?:::?` + hex4 + `){1,7}|` + hex4 + `(?::` + hex4 + `){0,6}::)[^0-9A-Fa-f]`), isIntranet},
+	{protocol.AIRedactEmail, "邮箱", regexp.MustCompile(`([A-Za-z0-9_][A-Za-z0-9._%+\-]*@` + word + `(?:(?:\.` + word + `)*\.[A-Za-z]{2,}|(?:。` + word + `)*。[A-Za-z]{2,}|(?:\.` + word + `)+))`), nil},
+	{protocol.AIRedactIntranetIP, "内网IP", number(`\d{1,3}(?:[.。]\d{1,3}){3}`), isIntranet},
+	{protocol.AIRedactIntranetIP, "内网IP", regexp.MustCompile(`[^0-9A-Fa-f](` + hex4 + `(?::` + hex4 + `){0,6}::|(?:` + hex4 + `)?(?:::?` + hex4 + `){1,7})[^0-9A-Fa-f]`), isIntranet},
+	{protocol.AIRedactIDCard, "身份证号", number(`\d(?:~\d){16}~[\dXx]`), isID},
 	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{4}~\d{2}~\d{2}~\d{3}~[\dXx]`), func(v string) bool { return isDate(v[6:14]) }},
-	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return birthday("060102", v[6:12]) }},
-	{protocol.AIRedactPhone, "手机号", number(area + `(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}`), nil},
+	{protocol.AIRedactIDCard, "身份证号", number(`\d{6}~\d{6}~\d{3}`), func(v string) bool { return v[0] != '0' && birthday("060102", v[6:12]) }},
+	{protocol.AIRedactPhone, "手机号", number(`(?:\+?(?:00)?86~)?(?:1[3-9]\d|\(1[3-9]\d\))~\d{4}~\d{4}|0\(1[3-9]\d\)~\d{4}~\d{4}|01[3-9]\d{9}`), nil},
+	{protocol.AIRedactBankCard, "银行卡号", number(`\d{16,}`), notDates},
 	{protocol.AIRedactBankCard, "银行卡号", number(`\d{4}(?:~\d{4}){3,}(?:~\d{1,3})?|\d{6}~\d{10,13}|\d{8}~\d{8}(?:~\d{1,3})?`), notDates},
 	{protocol.AIRedactPhone, "手机号", number(area + `1[3-9]\d(?:~\d){8}`), nil},
 }
@@ -63,6 +66,15 @@ func isIntranet(v string) bool {
 func birthday(layout, v string) bool {
 	_, err := time.Parse(layout, v)
 	return err == nil
+}
+
+// isID 报告是不是校验码也对的 18 位身份证号。随便怎么分组都认，所以要严一些。
+func isID(v string) bool {
+	sum := 0
+	for i, w := range []int{7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2} {
+		sum += int(v[i]-'0') * w
+	}
+	return isDate(v[6:14]) && v[17] == "10X98765432"[sum%11]
 }
 
 // isDate 只认 19、20 开头的：别的年份多半是卡号里的一截。
@@ -117,7 +129,9 @@ func (m *masker) hide(s string) string {
 			}
 			from, to := i+loc[2], i+loc[3]
 			v := string(plain[from:to])
-			if r.kind != protocol.AIRedactEmail && r.kind != protocol.AIRedactIntranetIP { // 邮箱里的横线是地址的一部分
+			if r.kind == protocol.AIRedactEmail || r.kind == protocol.AIRedactIntranetIP { // 邮箱里的横线是地址的一部分
+				v = strings.ReplaceAll(v, "。", ".")
+			} else {
 				v = bare(v)
 			}
 			if r.ok != nil && !r.ok(v) {
@@ -155,9 +169,13 @@ func (m *masker) name(kind, value, original string) string {
 	return m.names[key]
 }
 
-func bare(s string) string { return strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(s) }
+// bare 去掉号码里的间隔；身份证号末尾的 x 和 X 是同一个。
+func bare(s string) string {
+	return strings.NewReplacer(" ", "", "-", "", "\x01", "", "(", "", ")", "", "x", "X").Replace(s)
+}
 
-// narrow 把 s 换成便于匹配的样子：全角的数字、字母和符号换成半角，各种空白和横线统一，去掉零宽字符，两头各加一个空格。
+// narrow 把 s 换成便于匹配的样子：全角的数字、字母和符号换成半角，各种空白统一，横线换成 -，破折号换成 \x01，去掉零宽字符，两头各加一个空格。
+// 破折号和横线分开、句号不当成点：都能隔开号码，但不是邮箱的一部分，邮箱不能连到后面的号码上。
 // at 是换过的每个字节在 s 里的位置。
 func narrow(s string) (plain []byte, at []int) {
 	plain, at = append(make([]byte, 0, len(s)+2), ' '), append(make([]int, 0, len(s)+3), 0)
@@ -165,13 +183,13 @@ func narrow(s string) (plain []byte, at []int) {
 		switch {
 		case r >= '！' && r <= '～':
 			r -= '！' - '!'
-		case r == '。':
-			r = '.'
 		case r == '\n' || r == '\r': // 换行不当成号码里的空格
 		case unicode.IsSpace(r):
 			r = ' '
-		case unicode.Is(unicode.Pd, r) || r == '\u2212':
+		case r == '-' || r == '\u2010' || r == '\u2011' || r == '\u2212':
 			r = '-'
+		case unicode.Is(unicode.Pd, r):
+			r = '\x01'
 		case unicode.Is(unicode.Cf, r):
 			continue
 		}
