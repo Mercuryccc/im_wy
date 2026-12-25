@@ -69,6 +69,17 @@ describe('正文里是哪一稿起草内容', () => {
     expect(t.see(mine)).toEqual({ source: '甲', edited: true })
   })
 
+  it('换成自己写的，撤销再重做：仍是自己写的', () => {
+    const t = draftTracker()
+    t.put(one, '甲')
+    const own = '<p>我自己写的</p>'
+    t.see('') // 全选后打字：先当成删光
+    expect(t.see(own)).toBeUndefined()
+    expect(t.see(one)).toEqual({ source: '甲', edited: false })
+    expect(t.see(own)).toBeUndefined()
+    expect(t.see(one)).toEqual({ source: '甲', edited: false })
+  })
+
   it('有几个框时各记各的', () => {
     const t = draftTracker()
     const [a, b] = [{}, {}]

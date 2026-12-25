@@ -218,6 +218,20 @@ describe('提问', () => {
     await chats.resendAsk(id)
     await settle()
     expect(spaces()).toEqual([[3]])
+    // 选“全部有权限的空间”也是另选；只是一直没选的不算，不悄悄放宽
+    for (const picked of [true, false]) {
+      vi.clearAllMocks()
+      mode.resetAiModes()
+      mode.aiMode.value = 'kb'
+      if (picked) mode.kbSpaces.value = []
+      session.engine.resend(3120, id, { kb: { space_ids: [15] } })
+      await settle()
+      vi.clearAllMocks()
+      await chats.resendAsk(id)
+      await chats.regenerate({ msgId: 'old', feature: 'kb', spaceIds: [15] })
+      await settle()
+      expect(spaces()).toEqual(picked ? [undefined, undefined] : [])
+    }
     vi.clearAllMocks()
     mode.kbSpaces.value = [15]
     // 空间列表取不到：照原样带上，由接口判断
@@ -790,6 +804,11 @@ describe('可用状态', () => {
     await ai.refreshModels(true)
     mode.aiMode.value = 'kb'
     expect(ai.aiModels.value.map((m) => m.model_id)).toEqual(['k'])
+    // 工作台写的是知识库选的那个；没选时没有
+    expect(ai.pickedOption('kb')).toBeUndefined()
+    ai.pickedModel.value = 'k'
+    expect([ai.pickedOption('kb')?.name, ai.pickedOption('chat')]).toEqual(['k', undefined])
+    ai.pickedModel.value = undefined
     mode.aiMode.value = 'chat'
   })
 })

@@ -164,8 +164,6 @@ function place(source: string, apart: boolean): void {
     }
     return put(html, old)
   }
-  // 里面已经是自己写的字，以后不用再认
-  if (old && !old.classList.contains('aiins')) old.removeAttribute('data-ai')
   let at: Node | null | undefined = apart ? old : caret && box.value.contains(caret.endContainer) ? caret.endContainer : box.value.lastChild
   while (at && at.parentNode !== box.value) at = at.parentNode
   let line = at ?? box.value.lastChild
@@ -229,10 +227,11 @@ function insert(data: DataTransfer | null): void {
   const html = data.getData('text/html')
   const text = data.getData('text/plain')
   const clean = html ? cleanHtml(html) : ''
-  leaveDraft()
-  if (hasText(clean)) run('insertHTML', clean)
-  else if (text) run('insertHTML', textToHtml(text))
-  else if (data.files.length) toast('正文里不能放图片和文件，请用下面的“添加附件”', 'warn', 4000)
+  const put = hasText(clean) ? clean : text ? textToHtml(text) : ''
+  if (put) {
+    leaveDraft()
+    run('insertHTML', put)
+  } else if (data.files.length) toast('正文里不能放图片和文件，请用下面的“添加附件”', 'warn', 4000)
 }
 
 function onDrop(e: DragEvent): void {

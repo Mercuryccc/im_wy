@@ -13,12 +13,12 @@ export interface AskSetting {
 }
 
 const NONE: AskSetting = { mode: 'chat', spaces: [] }
-/** own：自己改过、问过的。 */
-const settings = shallowRef<ReadonlyMap<number, AskSetting & { own?: boolean }>>(new Map())
+/** own：自己改过、问过的；ranged：自己选了检索范围，还没用它问过。 */
+const settings = shallowRef<ReadonlyMap<number, AskSetting & { own?: boolean; ranged?: boolean }>>(new Map())
 const current = shallowRef(0)
-const setting = computed(() => settings.value.get(current.value) ?? NONE)
+const setting = computed((): AskSetting & { ranged?: boolean } => settings.value.get(current.value) ?? NONE)
 
-function put(id: number, s: AskSetting, own: boolean, drop?: number): void {
+function put(id: number, s: AskSetting & { ranged?: boolean }, own: boolean, drop?: number): void {
   const next = new Map(settings.value)
   if (drop !== undefined) next.delete(drop)
   settings.value = next.set(id, { ...s, own })
@@ -30,8 +30,10 @@ export const aiMode = computed({
 })
 export const kbSpaces = computed({
   get: () => setting.value.spaces,
-  set: (spaces) => put(current.value, { ...setting.value, spaces }, true),
+  set: (spaces) => put(current.value, { ...setting.value, spaces, ranged: true }, true),
 })
+/** 自己选了“全部有权限的空间”，和一直没选分开。 */
+export const pickedAll = computed(() => setting.value.mode === 'kb' && !!setting.value.ranged && !setting.value.spaces.length)
 
 /** 开着哪个对话；found 是以前用的，资料、消息晚到时会再来一次。新对话接着用刚才的模式，从全部空间开始。 */
 export function openAiChat(id: number, found?: AskSetting): void {

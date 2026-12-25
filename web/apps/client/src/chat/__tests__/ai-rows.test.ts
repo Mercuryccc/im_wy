@@ -79,6 +79,11 @@ describe('还没写成消息的回答', () => {
     }
   })
 
+  it('答完以后撤回了提问：回答还在，不能再重新生成', () => {
+    const gone = [msg('q1', 1, { content: undefined, recalled: { by: 9, at: '' } }), answer('a1', 2), answer('a2', 3, { feature: 'kb', kb: { space_ids: [3], space_count: 1 } })]
+    expect(rows(gone, []).map((r) => [r.key, r.ai?.again])).toEqual([['a1', undefined], ['a2', undefined]])
+  })
+
   it('群里别人的提问：看得到正在生成，不能停止；没问成的不显示', () => {
     expect(rows(list, [task({ text: '生成' })], { group: true }, 21).at(-1)!.ai).toMatchObject({ live: 'streaming', canStop: false, asked: { who: '王强' } })
     expect(rows(list, [task({ state: 'queued', queuePos: 1 })], { group: true }, 21).at(-1)!.ai!.status).toBe('排队中，下一个就到')
