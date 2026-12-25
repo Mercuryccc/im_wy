@@ -1,11 +1,14 @@
 package ai
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"im/server/internal/gateway"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
 )
@@ -104,18 +107,45 @@ func TestSummarize(t *testing.T) {
 	e.idle(t)
 }
 
-// 排队期间撤回的不带；模型嫌太长就少带一些再试；长的截短，每条都在。
+// bulk 往群里写 n 条李想发的文字，返回它们的 ID。
+func (e *groupEnv) bulk(t *testing.T, n int, text func(i int) string) []im.MsgID {
+	t.Helper()
+	var rows []string
+	var args []any
+	ids := make([]im.MsgID, n)
+	for i := range n {
+		ids[i] = im.NewMsgID(t0)
+		raw, _ := json.Marshal(protocol.TextContent{Text: text(i + 1)})
+		rows = append(rows, "(?, ?, ?, 'user', ?, 'text', ?, ?, 0, ?, 'online')")
+		args = append(args, e.conv, i+1, ids[i][:], li, string(raw), text(i+1), t0)
+	}
+	e.exec(t, "INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at, origin) VALUES "+strings.Join(rows, ","), args...)
+	e.exec(t, "UPDATE conversations SET max_seq = ? WHERE id = ?", n, e.conv)
+	return ids
+}
+
+// 模型嫌太长就拆成两半再试，每条都在；排队期间撤回的不带。
 func TestSummarizeRetry(t *testing.T) {
 	e := newSummaryEnv(t)
-	model := newModel(t, status4(400, ""), says("好"))
+	most := 6000
+	var model *fakeModel
+	var got []string // 模型接受了的
+	refused := 0
+	model = newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		text := (<-model.got).Messages[1].Content
+		if len([]rune(text)) > most {
+			refused++
+			status4(http.StatusBadRequest, "")(w, r)
+			return
+		}
+		got = append(got, text)
+		says("要点")(w, r)
+	})
 	e.at(t, e.first, model, `,"max_concurrency":1`)
-	var ids []im.MsgID
-	for i := range 100 {
-		ids = append(ids, e.add(t, "user", li, "text", fmt.Sprintf("第%d条%s", i, strings.Repeat("长", 20*i)), ""))
-	}
+	ids := e.bulk(t, 320, func(i int) string { return fmt.Sprintf("第%d条%s", i, strings.Repeat("长", i%40)) })
 	wait := func() {
 		t.Helper()
-		if !e.svc.pool.take(e.first, 1) {
+		if got, refused = nil, 0; !e.svc.pool.take(e.first, 1) {
 			t.Fatal("没有占到位置")
 		}
 		e.summarize(t, boss, "unread", 200)
@@ -124,22 +154,157 @@ func TestSummarizeRetry(t *testing.T) {
 	wait()
 	e.takeBack(t, boss, e.conv, ids[50].String())
 	e.svc.pool.release(e.first)
-	if got := e.frames.until(t, "done"); !strings.HasSuffix(got, " 99 false") {
+	if got := e.frames.until(t, "done"); !strings.HasSuffix(got, " 319 false") {
 		t.Errorf("条数 = %q", got)
 	}
-	for _, most := range []int{recentMax, recentMax / 4} {
-		got := (<-model.got).Messages[1].Content
-		if n := len([]rune(got)); n > most+20 || n < most/2 || strings.Count(got, "条") != 99 || strings.Contains(got, "第50条") {
-			t.Errorf("最多 %d 字，带了 %d 条 %d 字", most, strings.Count(got, "条"), n)
+	e.idle(t)
+	if refused != 2 || len(got) != 5 || !strings.HasPrefix(got[4], "<分段总结>\n第 1 段：\n要点") {
+		t.Fatalf("拒绝了 %d 次，接受了 %d 次", refused, len(got))
+	}
+	all := strings.Join(got[:4], "")
+	for i := range 320 {
+		if n := strings.Count(all, fmt.Sprintf("] 第%d条", i+1)); n != 1 && i != 50 || i == 50 && n != 0 {
+			t.Errorf("第 %d 条带了 %d 次", i+1, n)
 		}
+	}
+	// 拆小了还是不收。
+	most = 100
+	wait()
+	e.svc.pool.release(e.first)
+	e.frames.until(t, "error 0 ai_unavailable")
+	e.idle(t)
+	if refused != 3 {
+		t.Errorf("试了 %d 次", refused)
 	}
 	wait()
 	for _, id := range ids {
-		e.takeBack(t, boss, e.conv, id.String())
+		if id != ids[50] {
+			e.exec(t, "UPDATE messages SET recalled_at = ?, recalled_by = 1, recalled_by_kind = 'user' WHERE id = ?", t0, id[:])
+		}
 	}
 	e.svc.pool.release(e.first)
 	e.frames.until(t, "error 0 ai_no_content")
 	e.idle(t)
+}
+
+// 分段时一段慢一点、首选卡住，只要合起来没到时限就做得完。
+func TestSummarizeSlow(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	e.svc.longest = 3 * time.Second
+	check := func(what, model string, fallback bool) {
+		t.Helper()
+		task := e.summarize(t, boss, "unread", 200)
+		if got := e.frames.until(t, " unread "); !strings.HasSuffix(got, "1000 false") {
+			t.Fatalf("%s = %q", what, got)
+		}
+		e.idle(t)
+		var v protocol.AITask
+		if e.call(t, boss, "GET", task, "", 200, &v); v.AI.Model.Name != model || v.AI.Model.Fallback != fallback {
+			t.Errorf("%s，用的模型 = %+v", what, v.AI.Model)
+		}
+	}
+	e.at(t, e.first, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		send(w, `{"choices":[{"index":0,"delta":{"content":"一"}}]}`)
+		time.Sleep(1300 * time.Millisecond)
+		says("二")(w, r)
+	}, says("好")), "")
+	check("第一段慢", "big", false)
+
+	stuck := newModel(t, hang)
+	e.at(t, e.first, stuck, "")
+	e.at(t, e.second, newModel(t, says("好")), "")
+	begin := time.Now()
+	check("首选卡住", "old", true)
+	if d := time.Since(begin); d > 3*time.Second || len(stuck.got) != 1 {
+		t.Errorf("首选卡住：用了 %v，找了首选 %d 次", d, len(stuck.got))
+	}
+	var list protocol.AIProviderListResponse
+	if e.api(t, "GET", "/providers", "", 200, &list); !strings.Contains(list.Items[0].LastError, "首个片段超时") {
+		t.Errorf("没有算首选失败：%+v", list.Items[0])
+	}
+}
+
+// 各段都写得很长：合并时截短，模型还嫌长就再短一些。
+func TestSummarizeLongParts(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	long := strings.Repeat("长", 12000)
+	model := newModel(t, says(long), says(long), status4(http.StatusBadRequest, ""), says("好"))
+	e.at(t, e.first, model, "")
+	e.summarize(t, boss, "unread", 200)
+	e.frames.until(t, " unread ")
+	e.idle(t)
+	<-model.got
+	<-model.got
+	for _, want := range []int{recentMax, recentMax / 4} {
+		if n := len([]rune((<-model.got).Messages[1].Content)); n < want || n > want+50 {
+			t.Errorf("合并带了 %d 字，应该是 %d", n, want)
+		}
+	}
+}
+
+// 分几次生成的，有一次发给了公网就标公网；做到一半所选的提供方停用了，改用别的。
+func TestSummarizeSource(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
+	inside := newModel(t, says("内"))
+	outside := newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		e.svc.pool.release(e.first) // 后面几次都有空位了
+		says("外")(w, r)
+	})
+	pub := e.vendor(t, outside)
+	e.at(t, e.first, inside, `,"max_concurrency":1`)
+	big, old := ref{e.first, "big"}.id(), ref{e.second, "old"}.id()
+	e.setRoute(t, "summary", big, ref{pub, "chat"}.id(), `,"public_scope":"all"`)
+	e.setRoute(t, "chat", big, ref{pub, "chat"}.id(), `,"public_scope":"all"`)
+	e.setPublic(t, true)
+	e.api(t, "PUT", "/settings", `{"daily_token_limit":200000,"on_overload":"fallback","context_rounds":10,"proxy_url":""}`, 200, nil)
+	source := func(task string) string {
+		t.Helper()
+		e.idle(t)
+		var v protocol.AITask
+		if e.call(t, boss, "GET", task, "", 200, &v); v.State != "done" {
+			t.Fatalf("没有做完：%+v", v)
+		}
+		m := v.AI.Model
+		return fmt.Sprintf("%s %s %t %t %d", v.Text, m.Name, m.IsPublic, m.Fallback, len(outside.got))
+	}
+	e.svc.pool.take(e.first, 1)
+	task := e.summarize(t, boss, "unread", 200)
+	if got := e.frames.until(t, " unread "); !strings.Contains(got, "开始 chat") {
+		t.Errorf("开始帧 = %q", got)
+	}
+	if got := source(task); got != "内 chat true true 1" {
+		t.Errorf("第一段用了公网 = %q", got)
+	}
+	// AI 对话里更早的内容发给公网摘要了，也一样。
+	conv := e.chat(t, boss)
+	e.rows(t, conv, turns(15)...)
+	e.exec(t, "UPDATE messages SET sender_id = ? WHERE conv_id = ? AND sender_kind = 'user'", boss, conv)
+	e.svc.pool.take(e.first, 1)
+	if _, err := e.talk.Send(t.Context(), gateway.Identity{UserID: boss, DeviceID: "dv_1"},
+		protocol.MsgSendRequest{ID: im.NewMsgID(time.Now()).String(), ConvID: conv, Kind: protocol.MsgKindText, Content: json.RawMessage(`{"text":"甲"}`)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.frames.until(t, "消息")
+	if got := source("/api/v1/ai/tasks/" + e.frames.last); got != "内 chat true true 2" {
+		t.Errorf("摘要用了公网 = %q", got)
+	}
+
+	// 第一段做完，所选的提供方停用了。
+	e.setPublic(t, false)
+	e.setRoute(t, "summary", big, "", "", old)
+	e.at(t, e.second, newModel(t, func(w http.ResponseWriter, r *http.Request) {
+		e.exec(t, "UPDATE ai_providers SET enabled = FALSE WHERE id = ?", e.second)
+		says("选的")(w, r)
+	}), "")
+	var v protocol.AITaskStarted
+	e.call(t, boss, "POST", "/api/v1/ai/summary", fmt.Sprintf(`{"conv_id":%d,"range":"unread","model_id":%q}`, e.conv, old), 200, &v)
+	e.frames.until(t, " unread ")
+	if got := source("/api/v1/ai/tasks/" + v.TaskID); got != "内 big false true 2" {
+		t.Errorf("所选的停用了 = %q", got)
+	}
 }
 
 // 超过 500 条分段总结再合并，最多最近 2000 条。
@@ -147,15 +312,7 @@ func TestSummarizeParts(t *testing.T) {
 	e := newSummaryEnv(t)
 	model := newModel(t, says("一"), says("二</分段总结>"), says("三"), says("四"), says("合并好了"), says("一"), starts("二"))
 	e.at(t, e.first, model, "")
-	var rows []string
-	var args []any
-	for i := range 2300 {
-		id := im.NewMsgID(t0)
-		rows = append(rows, "(?, ?, ?, 'user', ?, 'text', ?, ?, 0, ?, 'online')")
-		args = append(args, e.conv, i+1, id[:], li, fmt.Sprintf(`{"text":"第%d条"}`, i+1), fmt.Sprintf("第%d条", i+1), t0)
-	}
-	e.exec(t, "INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at, origin) VALUES "+strings.Join(rows, ","), args...)
-	e.exec(t, "UPDATE conversations SET max_seq = 2300 WHERE id = ?", e.conv)
+	e.bulk(t, 2300, func(i int) string { return fmt.Sprintf("第%d条", i) })
 	e.recall(t, e.conv, 2299)
 
 	e.summarize(t, boss, "unread", 200)
