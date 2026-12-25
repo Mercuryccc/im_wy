@@ -162,11 +162,14 @@ func TestRun(t *testing.T) {
 
 	for i, at := range []time.Time{cut.AddDate(-1, 0, 0), cut.Add(-time.Hour), cut.Add(-time.Millisecond), cut, e.due} {
 		e.exec(t, "INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, '{}', '', ?)", i+1, at.UTC())
+		e.usage(t, at)
 	}
 
 	res := e.clean(t)
-	if got := e.list(t, "SELECT usage_id FROM ai_public_logs ORDER BY usage_id"); !slices.Equal(got, []int64{4, 5}) {
-		t.Errorf("留下的 AI 公网留存 = %v", got)
+	for _, q := range []string{"SELECT usage_id FROM ai_public_logs ORDER BY usage_id", "SELECT id FROM ai_usage ORDER BY id"} {
+		if got := e.list(t, q); !slices.Equal(got, []int64{4, 5}) {
+			t.Errorf("%s = %v", q, got)
+		}
 	}
 	if got := e.list(t, "SELECT seq FROM messages"); !slices.Equal(got, []int64{7}) {
 		t.Errorf("留下的消息 = %v", got)
@@ -183,7 +186,7 @@ func TestRun(t *testing.T) {
 	if !slices.Equal(e.gone, []int64{old, unsent}) || len(e.index.before) != 1 || !e.index.before[0].Equal(cut) {
 		t.Errorf("清索引 = %v，%v", e.gone, e.index.before)
 	}
-	want := `{"ai_logs_deleted":3,"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_cleared_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
+	want := `{"ai_logs_deleted":3,"ai_usage_deleted":3,"files_before":"` + filesCut.UTC().Format(timeStyle) + `","files_cleared_before":"` + filesCut.UTC().Format(timeStyle) + `","files_deleted":7,"indices_dropped":1,"messages_before":"` +
 		cut.UTC().Format(timeStyle) + `","messages_cleared_before":"` + cut.UTC().Format(timeStyle) + `","messages_deleted":6,"search_docs_deleted":9}`
 	if got, _ := json.Marshal(res.Stats); string(got) != want || res.Partial || res.Summary != "删除消息 6 条、聊天文件 7 个" {
 		t.Errorf("结果 = %s，%+v", got, res)
@@ -333,19 +336,26 @@ func TestResume(t *testing.T) {
 	}
 }
 
-// 消息和 AI 公网留存都删完了，停在聊天文件，重新执行前又改了设置：消息这一类照样算清完了。只删过留存的也接着数，留下记录。
+func (e *env) usage(t *testing.T, at time.Time) {
+	t.Helper()
+	e.exec(t, "INSERT INTO ai_usage (user_id, feature, provider_id, model, tokens_in, tokens_out, is_public, status, ttft_ms, latency_ms, created_at) VALUES (1, 'chat', 1, 'm', 1, 1, TRUE, 'ok', 1, 1, ?)", at.UTC())
+}
+
+// 消息、AI 公网留存和调用记录都删完了，停在聊天文件，重新执行前又改了设置：消息这一类照样算清完了。只删过留存或调用记录的也接着数，留下记录。
 func TestResumeAfterLogs(t *testing.T) {
 	for _, c := range []struct {
 		name         string
-		msgs, logs   int
+		msgs         int
+		logs, usage  int
 		reads        int
 		left         []string
 		deleted, log int64
 		cleared      bool
 	}{
-		{"停在聊天文件", 1, 1, 4, []string{unfinishedFiles}, 1, 0, true}, // 算计划、消息、留存、第一批文件各读一次
-		{"没有留存", 1, 0, 3, []string{unfinishedFiles}, 1, 0, true},
-		{"只删过留存", 0, 3, 2, []string{unfinishedMessages, unfinishedFiles}, 0, 1, false},
+		{"停在聊天文件", 1, 1, 1, 5, []string{unfinishedFiles}, 1, 0, true}, // 算计划、消息、留存、调用记录、第一批文件各读一次
+		{"没有留存和调用记录", 1, 0, 0, 3, []string{unfinishedFiles}, 1, 0, true},
+		{"只删过留存", 0, 3, 0, 2, []string{unfinishedMessages, unfinishedFiles}, 0, 1, false},
+		{"只删过调用记录", 0, 0, 3, 2, []string{unfinishedMessages, unfinishedFiles}, 0, 1, false},
 	} {
 		e := newEnv(t)
 		e.c.batch = 2
@@ -356,6 +366,9 @@ func TestResumeAfterLogs(t *testing.T) {
 			}
 			if i < c.logs {
 				e.exec(t, "INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (?, '{}', '', ?)", i+1, e.due.AddDate(-4, 0, i).UTC())
+			}
+			if i < c.usage {
+				e.usage(t, e.due.AddDate(-4, 0, i))
 			}
 			e.file(t, "chat", nil, e.due.AddDate(-4, 0, i))
 		}
@@ -372,7 +385,7 @@ func TestResumeAfterLogs(t *testing.T) {
 		}
 		res := e.clean(t)
 		if left, _ := res.Stats[statUnfinished].([]string); !slices.Equal(left, c.left) || !res.Partial || res.Stats["messages_deleted"] != c.deleted ||
-			e.list(t, "SELECT COUNT(*) FROM ai_public_logs")[0] != c.log || (res.Stats[statMessagesCleared] != nil) != c.cleared || len(e.log.got) != 1 {
+			e.list(t, "SELECT (SELECT COUNT(*) FROM ai_public_logs) + (SELECT COUNT(*) FROM ai_usage)")[0] != c.log || (res.Stats[statMessagesCleared] != nil) != c.cleared || len(e.log.got) != 1 {
 			t.Errorf("%s：%+v，日志 %+v", c.name, res, e.log.got)
 		}
 	}
@@ -380,7 +393,7 @@ func TestResumeAfterLogs(t *testing.T) {
 
 // 没做完就进了死信的，运行记录里是中途存的那份：只有删完的一类算数，终端不跟着没删完的一类删。
 func TestDeadHalfway(t *testing.T) {
-	for reads, want := range map[int]string{2: "", 3: "", 5: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，消息删完、没删 AI 公网留存，和聊天文件删到一半
+	for reads, want := range map[int]string{2: "", 4: "", 5: "", 6: "messages"} { // 算计划一次，每批之前一次：删到一半的消息，消息删完、没删 AI 公网留存或调用记录，和聊天文件删到一半
 		e := newEnv(t)
 		e.c.batch = 2
 		e.keep(t, 3, 3)
@@ -389,6 +402,7 @@ func TestDeadHalfway(t *testing.T) {
 			e.file(t, "chat", nil, e.due.AddDate(-4, 0, i))
 		}
 		e.exec(t, "INSERT INTO ai_public_logs (usage_id, request, response, created_at) VALUES (1, '{}', '', ?)", e.due.AddDate(-4, 0, 0).UTC())
+		e.usage(t, e.due.AddDate(-4, 0, 0))
 		e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'retention', 'schedule', 'running', ?, '{}')", e.due.UTC())
 		e.c.Settings = &stopping{Settings: e.set, n: reads}
 		func() {

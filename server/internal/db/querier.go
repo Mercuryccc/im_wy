@@ -116,6 +116,8 @@ type Querier interface {
 	DeleteAIProvider(ctx context.Context, id int64) error
 	// 保留期清理用，从最早的删起。
 	DeleteAIPublicLogs(ctx context.Context, arg DeleteAIPublicLogsParams) (int64, error)
+	// 保留期清理用，从最早的删起。
+	DeleteAIUsage(ctx context.Context, arg DeleteAIUsageParams) (int64, error)
 	DeleteAlertsBefore(ctx context.Context, resolvedAt sql.NullTime) (int64, error)
 	// 删除应用在 before 之前过期的令牌；before 取最晚的到期时间就是全部。
 	DeleteAppTokens(ctx context.Context, arg DeleteAppTokensParams) error
@@ -282,6 +284,7 @@ type Querier interface {
 	// 本人在其中的群，和本人是成员时解散了的群。
 	GroupsOfUser(ctx context.Context, userID int64) ([]int64, error)
 	HasExpiredAIPublicLogs(ctx context.Context, createdAt time.Time) (bool, error)
+	HasExpiredAIUsage(ctx context.Context, createdAt time.Time) (bool, error)
 	// 各状态的文件数。回收站里的、刚换掉的版本不算（正等着删除或更新）。
 	IndexJobCounts(ctx context.Context) ([]IndexJobCountsRow, error)
 	// 这些文件当前版本的状态。

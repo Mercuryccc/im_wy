@@ -286,6 +286,24 @@ func (q *Queries) DeleteAIPublicLogs(ctx context.Context, arg DeleteAIPublicLogs
 	return result.RowsAffected()
 }
 
+const deleteAIUsage = `-- name: DeleteAIUsage :execrows
+DELETE FROM ai_usage WHERE created_at < ? ORDER BY created_at LIMIT ?
+`
+
+type DeleteAIUsageParams struct {
+	CreatedAt time.Time
+	Limit     int32
+}
+
+// 保留期清理用，从最早的删起。
+func (q *Queries) DeleteAIUsage(ctx context.Context, arg DeleteAIUsageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAIUsage, arg.CreatedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const finishAIPublicLog = `-- name: FinishAIPublicLog :exec
 UPDATE ai_public_logs SET response = ? WHERE usage_id = ?
 `
@@ -334,6 +352,17 @@ SELECT EXISTS (SELECT 1 FROM ai_public_logs WHERE ai_public_logs.created_at < ?)
 
 func (q *Queries) HasExpiredAIPublicLogs(ctx context.Context, createdAt time.Time) (bool, error) {
 	row := q.db.QueryRowContext(ctx, hasExpiredAIPublicLogs, createdAt)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
+const hasExpiredAIUsage = `-- name: HasExpiredAIUsage :one
+SELECT EXISTS (SELECT 1 FROM ai_usage WHERE ai_usage.created_at < ?) AS found
+`
+
+func (q *Queries) HasExpiredAIUsage(ctx context.Context, createdAt time.Time) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasExpiredAIUsage, createdAt)
 	var found bool
 	err := row.Scan(&found)
 	return found, err

@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"im/server/internal/db"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
+	"im/server/internal/xlsx"
 )
 
 // 用量统计（docs/api/http/ai.md「用量」）。
@@ -272,4 +275,75 @@ func (s *Service) UsageDaily(ctx context.Context, q protocol.AIUsageQuery) (*pro
 		v.Items[r.Day].Requests, v.Items[r.Day].Tokens = r.Requests, r.Tokens
 	}
 	return v, nil
+}
+
+var featureNames = map[string]string{protocol.AIFeatureChat: "对话助手", protocol.AIFeatureSummary: "会话总结", protocol.AIFeatureWriting: "写作辅助", protocol.AIFeatureKB: "知识库问答"}
+
+// ExportUsage 把 Usage 的全部行做成 Excel，返回文件名和内容。
+func (s *Service) ExportUsage(ctx context.Context, who Actor, q protocol.AIUsageQuery) (string, []byte, error) {
+	rows, err := s.usageRows(ctx, q, s.now(), map[string]string{})
+	if err != nil {
+		return "", nil, err
+	}
+	snap, err := s.Org.Snapshot(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	var name string
+	var head []string
+	switch q.GroupBy {
+	case protocol.AIUsageByUser:
+		name, head = "人员", []string{"姓名", "工号", "部门"}
+	case protocol.AIUsageByDept:
+		name, head = "部门", []string{"部门"}
+	case protocol.AIUsageByFeature:
+		name, head = "能力", []string{"能力"}
+	default:
+		name, head = "模型", []string{"提供方", "类型", "模型"}
+	}
+	texts := len(head)
+	head = append(head, "请求次数", "输入 token", "输出 token", "token 合计", "发往公网的请求")
+	if q.GroupBy != protocol.AIUsageByUser {
+		head = append(head, "使用人数")
+	}
+	byPerson := q.GroupBy == protocol.AIUsageByUser || q.GroupBy == protocol.AIUsageByDept
+	if byPerson {
+		head = append(head, "触达上限人次")
+	}
+	sheet := xlsx.Sheet{Name: "AI 用量", Rows: [][]string{head}}
+	for i := texts; i < len(head); i++ {
+		sheet.Numbers = append(sheet.Numbers, i)
+	}
+	for _, r := range rows {
+		var line []string
+		switch q.GroupBy {
+		case protocol.AIUsageByUser:
+			u, _ := snap.User(r.User.ID)
+			line = []string{r.User.DisplayName, u.Username, r.Dept.Name}
+		case protocol.AIUsageByDept:
+			line = []string{r.Dept.Name}
+		case protocol.AIUsageByFeature:
+			line = []string{cmp.Or(featureNames[r.Feature], r.Feature)}
+		default:
+			kind := "内网"
+			if r.Model.ProviderKind == protocol.AIProviderPublic {
+				kind = "公网"
+			}
+			line = []string{r.Model.ProviderName, kind, r.Model.Model}
+		}
+		numbers := []int64{r.Requests, r.TokensIn, r.TokensOut, r.Tokens, r.PublicRequests}
+		if q.GroupBy != protocol.AIUsageByUser {
+			numbers = append(numbers, int64(r.Users))
+		}
+		if byPerson {
+			numbers = append(numbers, int64(r.QuotaHits))
+		}
+		for _, n := range numbers {
+			line = append(line, strconv.FormatInt(n, 10))
+		}
+		sheet.Rows = append(sheet.Rows, line)
+	}
+	s.Auditor.Record(context.WithoutCancel(ctx), who.entry("ai.usage.export", "", "", fmt.Sprintf("导出 AI 用量：%s 至 %s，按%s", q.From, q.To, name),
+		map[string]any{"from": q.From, "to": q.To, "group_by": q.GroupBy}))
+	return fmt.Sprintf("AI用量-按%s-%s-%s.xlsx", name, q.From, q.To), xlsx.Write(sheet), nil
 }
