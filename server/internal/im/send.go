@@ -359,10 +359,10 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// View 是消息对象，给别的模块（服务端搜索）返回消息用。
+// View 是消息对象，给 AI 推送它写的回答用；可能带引用的用 Store.Views。
 func (m Message) View() protocol.Message { return messageView(m) }
 
-// messageView 是消息对象（docs/api/messages.md「消息对象」）；已撤回的不带内容。
+// messageView 是消息对象（docs/api/messages.md「消息对象」）；已撤回的不带内容。只直接用于刚写好的和不带引用的，从库里取出来返回的用 Store.Views。
 func messageView(m Message) protocol.Message {
 	v := protocol.Message{ConvID: m.ConvID, Seq: m.Seq, ID: m.ID.String(), SenderKind: m.SenderKind, SenderID: m.SenderID,
 		Kind: m.Kind, Content: m.Content, HLC: strconv.FormatInt(m.HLC, 10), CreatedAt: m.CreatedAt, Origin: m.Origin, AI: m.AI}

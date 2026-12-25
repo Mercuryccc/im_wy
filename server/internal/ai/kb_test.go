@@ -165,6 +165,10 @@ func TestAskKBInChat(t *testing.T) {
 	if got := again(); got != "false done 1" || len(model.got) != 0 {
 		t.Errorf("很久以后重发 = %s", got)
 	}
+	e.exec(t, `UPDATE messages SET content = '{"text":"x","quote":{"msg_id":"x","summary":"撤回了的"}}' WHERE seq = 1 AND conv_id = ?`, e.conv)
+	if q := e.post(t, body, 200).Question; strings.Contains(string(q.Content), "撤回了的") {
+		t.Errorf("引用 = %s", q.Content)
+	}
 	e.call(t, li, "POST", "/api/v1/ai/kb/ask", strings.Replace(body, fmt.Sprint(e.conv), fmt.Sprint(e.chat(t, li)), 1), "conflict null", nil)
 
 	// 模型说没有找到；没有标编号的没有出处。

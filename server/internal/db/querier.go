@@ -779,6 +779,8 @@ type Querier interface {
 	TrashSpaceSubtree(ctx context.Context, arg TrashSpaceSubtreeParams) error
 	UnlockUser(ctx context.Context, arg UnlockUserParams) error
 	UnreadRecipients(ctx context.Context, annID int64) ([]int64, error)
+	// 这些 ID 里还在、没有撤回的。
+	UnrecalledMessages(ctx context.Context, ids [][]byte) ([][]byte, error)
 	UpdateAIProvider(ctx context.Context, arg UpdateAIProviderParams) error
 	UpdateAdminUser(ctx context.Context, arg UpdateAdminUserParams) error
 	UpdateAlert(ctx context.Context, arg UpdateAlertParams) error

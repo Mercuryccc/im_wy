@@ -513,3 +513,4 @@
 | AI 助手、管理后台与审计 | http/ai.md、http/monitor.md | 接口不变。脱敏：两张 4 位一组的卡号中间隔着四位数的、8 加 8 位的卡号前面有 8 位日期或工号的，不再剩下后面一截；域名是 IP 的邮箱后面跟着“。”和英文时，英文不再并进去；补写一种认不出来的。`ai_providers_down` 的恢复条件写准：没有配内网模型、公网只开放给部分部门的，这些部门能用的恢复一个就算 |
 | AI 助手 | http/ai.md、stub.md | `GET /api/v1/ai/tasks/{task_id}` 和 `.../stop` 的响应增加 `space_ids`：在 AI 对话里问文件库时指定的空间，没答成的也有，供重新生成时沿用。`[]` 是没有指定（全部有权限的空间），不出现是不知道或不是在对话里问文件库 |
 | AI 助手 | http/ai.md、stub.md | `PUT /api/v1/admin/ai/routes/{feature}` 的 `selectable_models` 里和首选相同的原来会去掉，现在照样保存、照样返回；列给用户的不变，仍然只列一次。临时把首选换成用户可选的模型，换回来以后还在 |
+| 即时通讯 | messages.md、http/convs.md、http/org.md | 接口不变。被引用的消息撤回后，引用里的 `summary` 为空，原来只写了没有做到，现在推送、补拉、历史、按 ID 取、`last_msg`、搜索结果都清掉；过了保留期删掉的也一样；写明客户端收到 `recall` 时把本机引用的摘要也清掉。`GET /api/v1/convs/common-groups` 写明 `user_id` 可以传本人，返回本人在的全部群，含从列表移除的；“我的群组”从 `sync.convs` 和它一起取 |

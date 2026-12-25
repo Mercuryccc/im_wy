@@ -32,6 +32,7 @@ func TestDegradedSearch(t *testing.T) {
 	e.send(t, a, 1, protocol.MsgKindText, "无关的话 100% _")
 	e.recall(t, second) // 另写一条 system 消息，序号 5
 	e.send(t, a, 2, protocol.MsgKindFile, "评审意见.docx")
+	e.quote(t, third, second)
 
 	res, fail := e.search(t, 1, "q=评审"+conv)
 	if fail != "" || !res.Degraded || res.Scanned != 6 || res.Total != 3 || res.TotalCapped {
@@ -45,6 +46,7 @@ func TestDegradedSearch(t *testing.T) {
 	wantSeqs(t, "按发送人", e.found(t, 1, "q=评审&sender_id=1"+conv), 3, 1)
 	wantSeqs(t, "按时间", e.found(t, 1, "q=评审&to="+url.QueryEscape(third.CreatedAt.Format(time.RFC3339Nano))+conv), 1)
 	wantSeqs(t, "相关度排序被忽略", e.found(t, 1, "q=评审&sort=relevance"+conv), 6, 3, 1)
+	noSummary(t, res.Items[1])
 	if h := show(res.Items[2].Highlight); h != "第一次 Review [评审]" {
 		t.Errorf("片段 = %s", h)
 	}
@@ -80,6 +82,43 @@ func TestDegradedSearch(t *testing.T) {
 	}
 	e.x = nil // 没有设置 Elasticsearch 时会话内搜索也能用
 	wantSeqs(t, "没有设置 Elasticsearch", e.found(t, 1, "q=评审"+conv), 6, 3, 1)
+}
+
+// quote 让消息 m 引用 q，摘要是 q 的正文。
+func (e *env) quote(t *testing.T, m, q im.Message) {
+	t.Helper()
+	e.exec(t, "UPDATE messages SET content = JSON_SET(content, '$.quote', JSON_OBJECT('msg_id', ?, 'seq', ?, 'summary', ?)) WHERE id = ?",
+		q.ID.String(), q.Seq, q.ContentText, m.ID[:])
+}
+
+// noSummary 检查 it 引用的消息撤回以后，摘要没有了，别的还在。
+func noSummary(t *testing.T, it protocol.SearchMessageHit) {
+	t.Helper()
+	var c protocol.TextContent
+	if err := json.Unmarshal(it.Message.Content, &c); err != nil || c.Text == "" || c.Quote == nil || c.Quote.Seq != 2 || c.Quote.Summary != "" {
+		t.Errorf("引用 = %+v %v", c.Quote, err)
+	}
+}
+
+// 从 Elasticsearch 搜到的，引用的消息撤回了也不带摘要。
+func TestSearchRecalledQuote(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1, 2)
+	first, second := e.send(t, a, 1, protocol.MsgKindText, "评审一"), e.send(t, a, 2, protocol.MsgKindText, "评审二")
+	e.quote(t, first, second)
+	e.recall(t, second)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"hits":{"total":{"value":2,"relation":"eq"},"hits":[{"_id":%q,"sort":[2]},{"_id":%q,"sort":[1]}]}}`, second.ID, first.ID)
+	}))
+	defer srv.Close()
+	e.x = NewIndex(es.New(srv.URL, "", ""), "")
+	res, fail := e.search(t, 1, "q=评审")
+	if fail != "" || len(res.Items) != 1 || res.Items[0].Message.Seq != 1 || res.Items[0].Highlight != "评审一" && show(res.Items[0].Highlight) != "[评审]一" {
+		t.Fatalf("搜到 %+v，%s", res, fail)
+	}
+	noSummary(t, res.Items[0])
 }
 
 func cursorOf(r request, after ...string) string {

@@ -248,6 +248,19 @@ func (s *Server) convQuote(c *conv, mem *member, msgID string) *protocol.MsgQuot
 	return &protocol.MsgQuote{MsgID: q.ID, Seq: q.Seq, SenderKind: q.SenderKind, SenderID: q.SenderID, Kind: q.Kind, Summary: summary(q)}
 }
 
+// convHideQuotes 清掉会话里引用消息 id 的摘要：这条消息撤回了。调用方持有 mu。
+func convHideQuotes(c *conv, id string) {
+	for i := range c.msgs {
+		var v map[string]json.RawMessage
+		var q protocol.MsgQuote
+		if m := &c.msgs[i]; json.Unmarshal(m.Content, &v) == nil && json.Unmarshal(v["quote"], &q) == nil && q.MsgID == id {
+			q.Summary = ""
+			v["quote"] = mustJSON(q)
+			m.Content = mustJSON(v)
+		}
+	}
+}
+
 // convSystem 在会话里追加一条 system 消息，推给在会话中的成员的全部终端（含操作人）。调用方持有 mu。
 func (s *Server) convSystem(c *conv, sc protocol.SystemContent) protocol.Message {
 	msg := s.newMsg(c, 0, protocol.MsgKindSystem, mustJSON(sc))
@@ -1489,6 +1502,7 @@ func convRecallFrame(s *Server, conn *wsConn, raw json.RawMessage) (any, *apiErr
 		st.goneFiles[id] = ref // 消息里的文件不能再下载、再引用
 	}
 	msg.Recalled, msg.Content, msg.AI = &protocol.MsgRecalled{By: conn.userID, At: s.convNow()}, nil, nil // 出处里有文件的摘录
+	convHideQuotes(c, msg.ID)
 	ev := protocol.SystemContent{Event: protocol.SysEventRecall, ActorID: conn.userID, MsgID: msg.ID, MsgSenderID: msg.SenderID}
 	if msg.SenderKind != protocol.SenderUser {
 		ev.MsgSenderKind = msg.SenderKind // 群主、群管理员撤回应用、机器人或 AI 助手的消息

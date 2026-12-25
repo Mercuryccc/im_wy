@@ -643,6 +643,10 @@ func TestConvReadsFilesCommonGroups(t *testing.T) {
 	if len(gs) != 3 || gs[0].ID != 1024 || gs[1].ID != 1102 || gs[2].ID != 1101 || gs[0].MemberCount != 4 {
 		t.Fatalf("common groups = %+v", gs)
 	}
+	convDo(t, srv, zw, http.MethodPatch, "/1101/settings", map[string]any{"hidden": true})
+	if mine := convOK[protocol.ConvCommonGroupsResponse](t, call(t, srv, http.MethodGet, "/api/v1/convs/common-groups?user_id=17", zw, "", nil), http.StatusOK).Items; len(mine) != 3 || mine[2].ID != 1101 {
+		t.Fatalf("本人的群 = %+v", mine) // 从列表移除的也在
+	}
 	apiErr(t, call(t, srv, http.MethodGet, "/api/v1/convs/common-groups", zw, "", nil), http.StatusBadRequest, protocol.CodeInvalidRequest)
 }
 
@@ -710,8 +714,11 @@ func TestConvRecall(t *testing.T) {
 	}
 
 	ok[protocol.MsgSendResponse](t, wq.request(protocol.FrameMsgSend, textReq(2048, 1, protocol.TextContent{Text: "发错了"})))
-	if f := zw.read(); f.T != protocol.FrameMsgPush {
-		t.Fatalf("push = %+v", f)
+	ok[protocol.MsgSendResponse](t, wq.request(protocol.FrameMsgSend, textReq(2048, 9, protocol.TextContent{Text: "看这条", Quote: &protocol.MsgQuote{MsgID: msgID(1)}})))
+	for range 2 {
+		if f := zw.read(); f.T != protocol.FrameMsgPush {
+			t.Fatalf("push = %+v", f)
+		}
 	}
 	r := ok[protocol.MsgRecallResponse](t, recall(wq, 2048, msgID(1)))
 	if r.Recalled.By != 9 || r.Recalled.At.IsZero() {
@@ -727,9 +734,12 @@ func TestConvRecall(t *testing.T) {
 	if again := ok[protocol.MsgRecallResponse](t, recall(wq, 2048, msgID(1))); !again.Recalled.At.Equal(r.Recalled.At) {
 		t.Fatalf("recall again = %+v", again)
 	}
-	h := convLast(t, srv, login(t, srv, "IT0021", protocol.PlatformAndroid).AccessToken, 2048, 2)
-	if h[0].Recalled == nil || h[0].Content != nil || h[1].Seq != 90 {
+	h := convLast(t, srv, login(t, srv, "IT0021", protocol.PlatformAndroid).AccessToken, 2048, 3)
+	if h[0].Recalled == nil || h[0].Content != nil || h[2].Seq != 91 {
 		t.Fatalf("history = %+v", h)
+	}
+	if c := decode[protocol.TextContent](t, h[1].Content); c.Text != "看这条" || c.Quote.Seq != 89 || c.Quote.Summary != "" {
+		t.Fatalf("引用 = %+v %+v", c, c.Quote)
 	}
 
 	// 群管理员随时能撤回别人的消息（第 355 条是张伟发的）。
@@ -749,7 +759,7 @@ func TestConvRecall(t *testing.T) {
 	}{
 		{"别人的消息", recall(zw, 2048, convSeedID(2048, 87)), protocol.CodeForbidden},
 		{"超过 2 分钟", recall(wq, 2048, convSeedID(2048, 87)), protocol.CodeRecallExpired},
-		{"system 消息", recall(wq, 2048, h[1].ID), protocol.CodeInvalidRequest},
+		{"system 消息", recall(wq, 2048, h[2].ID), protocol.CodeInvalidRequest},
 		{"缺字段", recall(wq, 0, ""), protocol.CodeInvalidRequest},
 		{"不是成员", recall(wq, 2050, convSeedID(2050, 1)), protocol.CodeNotFound},
 		{"消息不在本会话", recall(wq, 2048, convSeedID(2049, 1)), protocol.CodeNotFound},

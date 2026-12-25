@@ -34,6 +34,7 @@ func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int
 		return true
 	}
 	more := false
+	var found []im.Message
 	for next := int64(math.MaxInt64); resp.Scanned < scanMax; {
 		msgs, err := s.store.MessagesBefore(ctx, convID, joined, next, scanBatch)
 		if err != nil {
@@ -50,7 +51,8 @@ func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int
 			case len(resp.Items) == c.limit:
 				more = true
 			default:
-				resp.Items = append(resp.Items, protocol.SearchMessageHit{Message: m.View(), Highlight: snippet(m.ContentText, c.q)})
+				found = append(found, m)
+				resp.Items = append(resp.Items, protocol.SearchMessageHit{Highlight: snippet(m.ContentText, c.q)})
 			}
 		}
 		resp.Scanned += len(msgs)
@@ -60,9 +62,9 @@ func (s *Service) scan(ctx context.Context, convID, joined, senderID, before int
 		next = msgs[0].Seq
 	}
 	if more {
-		resp.NextCursor = cursor{Digest: digest, Seq: resp.Items[len(resp.Items)-1].Message.Seq}.encode()
+		resp.NextCursor = cursor{Digest: digest, Seq: found[len(found)-1].Seq}.encode()
 	}
-	return resp, nil
+	return resp, s.show(ctx, resp.Items, found)
 }
 
 // resume 返回退回 MySQL 时从哪个序号之前接着翻，0 是从头。上一页还是 Elasticsearch 给的时，按时间排序的能换算过来；

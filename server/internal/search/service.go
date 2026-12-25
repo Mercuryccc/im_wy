@@ -164,21 +164,32 @@ func (s *Service) Messages(ctx context.Context, userID, convID, senderID int64, 
 	if err != nil {
 		return nil, err
 	}
+	var found []im.Message
 	for _, h := range p.hits {
 		id, _ := im.ParseMsgID(h.ID)
 		m, ok := msgs[id]
 		if !ok { // 索引还没跟上：刚撤回、刚退群或已被清理
 			continue
 		}
-		item := protocol.SearchMessageHit{Message: m.View()}
+		var item protocol.SearchMessageHit
 		if fs := h.fragments("text", c.q); len(fs) > 0 {
 			item.Highlight = fs[0]
 		} else {
 			item.Highlight = snippet(m.ContentText, c.q)
 		}
+		found = append(found, m)
 		resp.Items = append(resp.Items, item)
 	}
-	return resp, nil
+	return resp, s.show(ctx, resp.Items, found)
+}
+
+// show 把 items 的消息填成 msgs，两个一一对应。
+func (s *Service) show(ctx context.Context, items []protocol.SearchMessageHit, msgs []im.Message) error {
+	views, err := s.store.Views(ctx, msgs...)
+	for i, v := range views {
+		items[i].Message = v
+	}
+	return err
 }
 
 // Files 搜本人能看到的聊天文件：文件名或正文里有关键词；多个词可以分别出现在文件名和正文里。没有 MySQL 退路。

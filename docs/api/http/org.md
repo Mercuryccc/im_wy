@@ -7,7 +7,7 @@
 - 本文的规则已经确认；可调的默认值见文末。实现时遇到的文档没写的情况列在文末「待确认」。
 - 不在本文：
   - 后台维护人员、部门、可见性规则：[admin.md](admin.md)；
-  - “我的群组”：WebSocket 的 `sync.convs`（[ws.md](../ws.md)）和 [convs.md](convs.md)；资料卡上的“共同群组”也由 [convs.md](convs.md) 提供；
+  - “我的群组”：WebSocket 的 `sync.convs`（[ws.md](../ws.md)），加上 [convs.md](convs.md#get-apiv1convscommon-groups) 的 `GET /api/v1/convs/common-groups`（`user_id` 传本人），后者有从列表移除的群；资料卡上的“共同群组”也由 [convs.md](convs.md) 提供；
   - 部门群的成员、设置和消息：[convs.md](convs.md)（本文只在部门对象上给出部门群的会话 ID）；
   - 通讯录里的“AI 助手”等内置应用入口：[ai.md](ai.md)；
   - 管理后台（含操作日志页面）按人筛选用的服务端人员检索：[search.md](search.md)、[admin.md](admin.md)、[audit.md](audit.md)；
