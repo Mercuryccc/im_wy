@@ -18,6 +18,7 @@ type fakeES struct {
 	*httptest.Server
 	mu      sync.Mutex
 	down    bool
+	refuse  string                     // 这个地址返回 503
 	reject  string                     // 含有这段文字的文档写不进去
 	once    []int                      // 接下来几份文档的结果，用完照常
 	during  func()                     // 第一次批量写入时发生的事
@@ -41,7 +42,7 @@ func newFakeES(t *testing.T) (*fakeES, *Index) {
 func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.down {
+	if f.down || f.refuse != "" && r.URL.Path == f.refuse {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
