@@ -16,7 +16,7 @@ const STATES: Record<string, { kind: 'ok' | 'bad' | 'neutral'; text: string }> =
   not_configured: { kind: 'neutral', text: '未配置' },
   public_off: { kind: 'neutral', text: '公网已关闭' },
 }
-export const stateOf = (p: AIProvider): (typeof STATES)[string] => STATES[p.status] ?? { kind: 'neutral', text: p.status }
+export const stateOf = (p: Pick<AIProvider, 'status'>): (typeof STATES)[string] => STATES[p.status] ?? { kind: 'neutral', text: p.status }
 
 /** 接口地址下面的小字：经代理的注明；失败过的写原因和时间。后来连通了接口也还带着上次的原因，所以不是“不可用”时写成“最近一次失败”。 */
 export const noteOf = (p: AIProvider): string =>
