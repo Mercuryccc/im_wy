@@ -124,7 +124,7 @@ func (s *Service) SensitiveWords(ctx context.Context) (*protocol.AISensitiveWord
 	return v, nil
 }
 
-// SetSensitiveWords 整体替换补充的敏感词，立即生效。
+// SetSensitiveWords 整体替换补充的敏感词，立即生效。公网开着时不能清空整个词表。
 func (s *Service) SetSensitiveWords(ctx context.Context, who Actor, custom []string) (*protocol.AISensitiveWords, error) {
 	if len(custom) > wordsMax {
 		return nil, invalidFields(map[string]string{"custom": "too_many"})
@@ -138,6 +138,15 @@ func (s *Service) SetSensitiveWords(ctx context.Context, who Actor, custom []str
 			return nil, invalidFields(map[string]string{"custom": "too_long"})
 		case !slices.Contains(words, w):
 			words = append(words, w)
+		}
+	}
+	s.words.Lock()
+	defer s.words.Unlock()
+	if len(builtinWords)+len(words) == 0 {
+		if pub, err := s.Settings.AIPublic(ctx, s.q); err != nil {
+			return nil, err
+		} else if pub.Enabled {
+			return nil, invalidFields(map[string]string{"custom": "public_enabled"})
 		}
 	}
 	old, err := s.Settings.SetAIWords(ctx, who.UserID, settings.AIWords{Custom: words})

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -405,6 +406,7 @@ type aiCand struct {
 
 // aiPlan 是一次调用选出的模型和排队情况。
 type aiPlan struct {
+	modelID  string // 用户选的，没有选为空
 	cands    []aiCand
 	sensIdx  int // 因敏感词被去掉的第一个公网候选的位置；没有时为 -1
 	pick     int // 实际使用 cands[pick]
@@ -514,7 +516,7 @@ func (s *Server) aiRoute(u *user, feature, modelID, content string) (*aiPlan, *a
 		return nil, aiUnavailable(protocol.AIReasonNotConfigured)
 	}
 	sensitive := content != "" && s.aiSensitive(content)
-	plan := &aiPlan{sensIdx: -1}
+	plan := &aiPlan{modelID: modelID, sensIdx: -1}
 	var down, scope bool
 	for i, ref := range raw {
 		p := st.provider(ref.pid)
@@ -546,12 +548,27 @@ func (s *Server) aiRoute(u *user, feature, modelID, content string) (*aiPlan, *a
 	return plan, nil
 }
 
-// aiSensitive 判断内容是否命中敏感词（不区分大小写，按子串）。
+// aiFold 换成小写和半角，去掉零宽字符，用来比较敏感词。
+func aiFold(s string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		switch {
+		case r >= '！' && r <= '～':
+			return r - '！' + '!'
+		case r == '　':
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, s))
+}
+
+// aiSensitive 判断内容是否命中敏感词（不区分大小写、全角半角，按子串）。
 func (s *Server) aiSensitive(content string) bool {
 	st := aiSt(s)
-	lower := strings.ToLower(content)
+	content = aiFold(content)
 	for _, w := range append(slices.Clone(st.builtin), st.custom...) {
-		if w != "" && strings.Contains(lower, strings.ToLower(w)) {
+		if strings.Contains(content, aiFold(w)) {
 			return true
 		}
 	}

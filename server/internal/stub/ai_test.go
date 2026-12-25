@@ -916,6 +916,95 @@ func TestAIPublicSwitchAndSensitive(t *testing.T) {
 		ModelID: "3:deepseek-chat"}), http.StatusForbidden, protocol.CodeAIModelNotAllowed)
 }
 
+// 关闭总开关：进行中的按出错结束；排队的重新选模型，自己选了公网模型的不替他换。
+func TestAIPublicDisable(t *testing.T) {
+	s, srv := aiServer(t, aiSlow)
+	l := login(t, srv, "IT0021", protocol.PlatformWindows)
+	c, tok := authed(t, srv, l), l.AccessToken
+	one := 1
+	aiOK[protocol.AIProvider](t, aiDo(t, srv, tok, http.MethodPatch, "/api/v1/admin/ai/providers/3", protocol.AIProviderUpdateRequest{MaxConcurrency: &one}), http.StatusOK)
+	aiOK[protocol.AIPublicSwitch](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/admin/ai/public/enable", protocol.AIPublicEnableRequest{ApprovalNo: "1 号", Acknowledged: true}), http.StatusOK)
+	aiOK[protocol.AIRoute](t, aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/routes/chat", protocol.AIRouteUpdateRequest{Primary: protocol.AIModelRef{ProviderID: 3, Model: "deepseek-chat"},
+		Fallback: &protocol.AIModelRef{ProviderID: 1, Model: "qwen2.5-72b-instruct"}, AllowPublic: true, PublicDeptIDs: []int64{3}, ConfirmPublic: true}), http.StatusOK)
+	want := map[int64]string{}
+	for i, x := range []struct{ model, want string }{{"", "ai_unavailable"}, {"", "qwen2.5-72b-instruct"}, {"3:deepseek-chat", "ai_model_not_allowed"}} {
+		chat := aiNewChat(t, srv, tok)
+		want[chat.ID] = x.want
+		s.mu.Lock()
+		cv := s.convs[chat.ID]
+		msg := s.newMsg(cv, 9, "text", mustJSON(protocol.TextContent{Text: "写周报"}))
+		msg.ID = msgID(i + 1)
+		s.appendMsg(cv, msg, nil, nil)
+		s.aiOnMsgSent(cv, msg, x.model)
+		s.mu.Unlock()
+	}
+	frames := func(what string) (ds []protocol.AIDelta) {
+		t.Helper()
+		for len(ds) < 3 {
+			if f := c.read(); f.T == protocol.FrameAIDelta {
+				d := decode[protocol.AIDelta](t, f.D)
+				if d.ReplyTo == nil {
+					t.Errorf("%s没有带 reply_to：%+v", what, d)
+				}
+				ds = append(ds, d)
+			}
+		}
+		return ds
+	}
+	frames("第一帧")
+	aiOK[protocol.AIPublicSwitch](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/admin/ai/public/disable", nil), http.StatusOK)
+	for _, d := range frames("关闭以后") {
+		got := d.State
+		if d.Err != nil {
+			got = d.Err.Code
+		} else if d.Model != nil {
+			got = d.Model.Name
+		}
+		if got != want[d.ConvID] {
+			t.Errorf("会话 %d = %s，应为 %s", d.ConvID, got, want[d.ConvID])
+		}
+	}
+}
+
+func TestAISensitiveWords(t *testing.T) {
+	s, srv := aiServer(t)
+	tok := login(t, srv, "IT0021", protocol.PlatformWindows).AccessToken
+	put := func(body string) result {
+		return aiDo(t, srv, tok, http.MethodPut, "/api/v1/admin/ai/sensitive-words", json.RawMessage(body))
+	}
+	enable := func() result {
+		return aiDo(t, srv, tok, http.MethodPost, "/api/v1/admin/ai/public/enable", protocol.AIPublicEnableRequest{ApprovalNo: "1 号", Acknowledged: true})
+	}
+	reason := func(r result, code, key string) string {
+		t.Helper()
+		return fmt.Sprint(apiErr(t, r, http.StatusBadRequest, code).Details[key])
+	}
+	aiOK[protocol.AISensitiveWords](t, put(`{"custom":["Project-X"]}`), http.StatusOK)
+	for body, want := range map[string]string{`{}`: "map[custom:required]", `{"custom":null}`: "map[custom:required]", `{"custom":["\u200b"]}`: "map[custom:empty]"} {
+		if got := reason(put(body), protocol.CodeInvalidRequest, "fields"); got != want {
+			t.Errorf("%s = %s", body, got)
+		}
+	}
+	s.mu.Lock()
+	for text, want := range map[string]bool{"PROJECT-x": true, "ｐｒｏｊｅｃｔ－ｘ": true, "Pro\u200bject-X": true, "Project X": false} {
+		if s.aiSensitive(text) != want {
+			t.Errorf("%q 命中不对", text)
+		}
+	}
+	aiSt(s).builtin = nil
+	s.mu.Unlock()
+	// 词表全空时不能开启，开着时不能清空。
+	aiOK[protocol.AIPublicSwitch](t, enable(), http.StatusOK)
+	if got := reason(put(`{"custom":[]}`), protocol.CodeInvalidRequest, "fields"); got != "map[custom:public_enabled]" {
+		t.Errorf("开着时清空 = %s", got)
+	}
+	aiOK[protocol.AIPublicSwitch](t, aiDo(t, srv, tok, http.MethodPost, "/api/v1/admin/ai/public/disable", nil), http.StatusOK)
+	aiOK[protocol.AISensitiveWords](t, put(`{"custom":[]}`), http.StatusOK)
+	if got := reason(enable(), protocol.CodeAIPublicConfirmRequired, "missing"); got != "[sensitive_words]" {
+		t.Errorf("词表空着时开启 = %s", got)
+	}
+}
+
 // ---- 后台 ----
 
 func TestAIAdminProviders(t *testing.T) {
