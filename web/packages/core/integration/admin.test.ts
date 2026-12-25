@@ -92,11 +92,17 @@ describe('人员和部门', () => {
   it('修改部门：改名、把人调走，同事的通讯录跟着变；还有人的部门删不掉，空了才能删', async () => {
     await org.updateDept(dept, { name: '联调四部' })
     expect(await failure(org.deleteDept(dept))).toMatchObject({ status: 409, code: 'dept_not_empty', details: { members: 1 } })
-    const moved = await org.updateUser(geng.id, { depts: [{ dept_id: DEPTS.two.id, title: '测试组长', primary: true, sort: 0 }] })
-    expect(moved.depts).toMatchObject([{ dept_id: DEPTS.two.id, title: '测试组长', primary: true }])
-    await seen('部门改名、人调走', () => book.dept(dept)?.name === '联调四部' && names(dept).length === 0)
+    // 没有人的部门同事看不到，所以先留一个兼任，核对改名和新的归属
+    const main = { dept_id: DEPTS.two.id, title: '测试组长', primary: true, sort: 0 }
+    const both = await org.updateUser(geng.id, { depts: [{ dept_id: dept, title: '测试员', primary: false, sort: 0 }, main] })
+    expect(both.depts).toMatchObject([{ dept_id: DEPTS.two.id, title: '测试组长', primary: true }, { dept_id: dept, primary: false }])
+    await seen('部门改名、人调到测试二部', () => book.dept(dept)?.name === '联调四部' && names(DEPTS.two.id).includes(NAME))
     expect(names(DEPTS.two.id)).toEqual([ACCOUNTS.bing.name, ACCOUNTS.locked.name, NAME]) // 没填排序的排在最后
+    expect(names(dept)).toEqual([NAME])
+
+    await org.updateUser(geng.id, { depts: [main] })
     await org.deleteDept(dept) // 同事那边在下一条用例里核对
+    expect((await org.listDepts()).map((d) => d.id).sort()).toEqual([DEPTS.root.id, DEPTS.one.id, DEPTS.two.id])
   })
 
   it('停用人员：两个终端都立刻下线并说明原因，不能再登录、不能恢复登录；同事看到已停用，单聊不能再发；恢复后原密码能登录', async () => {
@@ -107,7 +113,7 @@ describe('人员和部门', () => {
     for (const t of [web, app]) await t.received(conv, hello)
     const cookies = web.profile.copy() // 下线时客户端会清掉登录信息：留一份，验证令牌在服务端也失效了
 
-    expect(await failure(org.disableUser(ACCOUNTS.jia.id, ''))).toMatchObject({ status: 409, code: 'self_operation' })
+    expect(await failure(org.disableUser(ACCOUNTS.jia.id, ''))).toMatchObject({ status: 409, code: 'last_sysadmin' }) // 唯一的系统管理员，包括自己
     expect((await org.disableUser(geng.id, '离职')).user).toMatchObject({ id: geng.id, state: 'disabled', disabled_reason: '离职' })
     for (const t of [web, app]) {
       await until('被强制下线', () => t.kicked.length > 0)
@@ -155,7 +161,7 @@ describe('应用', () => {
     expect(await failure(open.createApp(req))).toMatchObject({ status: 409, code: 'conflict' })
 
     const auth = (secret: string) => post('/open/v1/auth/token', { app_id: app.app_id, app_secret: secret })
-    expect(await auth(`${app_secret}x`)).toMatchObject({ status: 401, body: { err: { code: 'invalid_credentials' } } })
+    expect(await auth(`${app_secret}x`)).toMatchObject({ status: 401, body: { code: 'invalid_credentials' } })
     const token = String((await auth(app_secret)).body.access_token)
     const send = (request_id: string, type: string, id: number, kind: string, content: unknown, by = token) =>
       post('/open/v1/messages', { request_id, to: { type, id }, kind, content }, by)
@@ -172,14 +178,14 @@ describe('应用', () => {
     expect((await bing.received(group.id, String(two.body.message_id))).content).toMatchObject({ title: card.title, status: card.status, fields: card.fields })
     expect((await bing.client.apps.lookup([app.id], [])).apps).toMatchObject([{ id: app.id, name: '联调巡检', status: 'active' }])
     // 丙在选定的群里，但不在可见范围内
-    expect(await send('itest-3', 'user', ACCOUNTS.bing.id, 'text', { text: '发不到' })).toMatchObject({ status: 403, body: { err: { code: 'receiver_not_allowed' } } })
+    expect(await send('itest-3', 'user', ACCOUNTS.bing.id, 'text', { text: '发不到' })).toMatchObject({ status: 403, body: { code: 'receiver_not_allowed' } })
 
     expect((await open.updateApp(app.id, { group_ids: [] })).groups).toEqual([])
-    expect(await send('itest-4', 'group', group.id, 'text', { text: '群去掉了' })).toMatchObject({ status: 403, body: { err: { code: 'receiver_not_allowed' } } })
+    expect(await send('itest-4', 'group', group.id, 'text', { text: '群去掉了' })).toMatchObject({ status: 403, body: { code: 'receiver_not_allowed' } })
 
     expect((await open.switchApp(app.id, false)).status).toBe('disabled')
-    expect(await send('itest-5', 'user', ACCOUNTS.yi.id, 'text', { text: '停用了' })).toMatchObject({ status: 403, body: { err: { code: 'app_disabled' } } })
-    expect(await auth(app_secret)).toMatchObject({ status: 403, body: { err: { code: 'app_disabled' } } })
+    expect(await send('itest-5', 'user', ACCOUNTS.yi.id, 'text', { text: '停用了' })).toMatchObject({ status: 403, body: { code: 'app_disabled' } })
+    expect(await auth(app_secret)).toMatchObject({ status: 403, body: { code: 'app_disabled' } })
     expect((await yi.client.apps.lookup([app.id], [])).apps[0]?.status).toBe('disabled')
   })
 })
