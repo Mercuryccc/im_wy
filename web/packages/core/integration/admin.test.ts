@@ -105,6 +105,7 @@ describe('人员和部门', () => {
     const { id: conv } = await yi.client.convs.direct({ user_id: geng.id })
     const hello = await yi.sendText(conv, '停用之前')
     for (const t of [web, app]) await t.received(conv, hello)
+    const cookies = web.profile.copy() // 下线时客户端会清掉登录信息：留一份，验证令牌在服务端也失效了
 
     expect(await failure(org.disableUser(ACCOUNTS.jia.id, ''))).toMatchObject({ status: 409, code: 'self_operation' })
     expect((await org.disableUser(geng.id, '离职')).user).toMatchObject({ id: geng.id, state: 'disabled', disabled_reason: '离职' })
@@ -116,8 +117,7 @@ describe('人员和部门', () => {
     }
     const again = await Terminal.browser()
     expect(await failure(again.login({ no: NO }, password))).toMatchObject({ status: 403, code: 'account_disabled' })
-    const restarted = await Terminal.desktop(app.runtime.store)
-    expect(await restarted.loadSession()).not.toBe('ok')
+    expect(await (await Terminal.browser(cookies)).loadSession()).toBe('anonymous')
 
     await seen('已停用', () => book.user(geng.id)?.disabled)
     expect(book.childrenOf(DEPTS.root.id).map((d) => d.id)).toEqual([DEPTS.one.id, DEPTS.two.id]) // 上一条删除的部门也没有了
