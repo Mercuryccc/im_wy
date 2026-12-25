@@ -23,7 +23,7 @@ IM_STUB_PASSWORD=… node tools/webperf/run.mjs --browser chrome --idle 30 --hid
 | --- | --- | --- |
 | `--server` | `http://localhost:8080` | 接口桩的地址；要用 localhost，登录用的 Cookie 才保存得下来 |
 | `--browser` | `edge` | `edge`、`chrome`，或浏览器程序的完整路径（要是 Chromium 内核） |
-| `--members` | 500 | 人多的群有几个人 |
+| `--members` | 500 | 人多的群有几个人；接口桩的群上限固定是 500，再多建不成 |
 | `--messages` | 10000 | 消息多的群有几条 |
 | `--switches` | 200 | 两个会话来回切换几次 |
 | `--rounds` | 30 | 各个页面轮流打开几遍 |
