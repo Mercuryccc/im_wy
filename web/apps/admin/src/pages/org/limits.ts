@@ -28,6 +28,19 @@ export function useLimits(store: DeptStore): Blocked {
 /** 此人是哪些部门的部门管理员；离开部门时，这个部门的角色随之撤销。 */
 export const adminDepts = (u: AdminUser): number[] => u.roles.flatMap((r) => (r.dept ? [r.dept.id] : []))
 
+/**
+ * 这些人不再管理这些部门以后，哪些部门一个部门管理员都不剩：部门群跟着没有群管理员，先提醒。都有人管时返回空串。
+ * 管理范围外的部门看不到还有谁在管，不提。
+ */
+export function unmanagedNote(store: DeptStore, leaving: AdminUser[], deptIds: number[]): string {
+  const left = [...new Set(deptIds)].filter((id) => {
+    const dept = store.byId.value.get(id)
+    return dept?.managed && dept.admins.every((a) => leaving.some((u) => u.id === a.id))
+  })
+  return left.length ? noAdminNote(`「${left.map(store.path).join('」「')}」`) : ''
+}
+export const noAdminNote = (dept: string): string => `${dept}的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。`
+
 /** 禁用、重置密码会让终端全部下线，下线的终端不在“登录与终端管控”里，再也不能清除本地数据：动手前先提醒。只有系统管理员能清除。 */
 export const wipeFirst = (sysadmin: boolean, next: '禁用' | '重置'): string =>
   `下线的终端不再出现在“登录与终端管控”里，不能再清除本地数据。电脑或手机丢失、要收回设备的，请先${sysadmin ? '到那里' : '联系系统管理员'}清除本地数据，再${next}。`

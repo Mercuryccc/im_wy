@@ -163,6 +163,46 @@ describe('人员的账号操作', () => {
     expect(sent('POST /admin/users/batch')).toEqual([{ action: 'move_dept', user_ids: [2], from_dept_id: 3, to_dept_id: 4 }])
   })
 
+  it('部门的最后一位部门管理员被禁用、调走、撤销角色：说明部门群将没有群管理员；还有别人在管就不说', async () => {
+    const NOTE = '「信息技术部」的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。'
+    const admin = { role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }
+    const depts = (...ids: number[]) => on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: ids.map((id) => ({ id, display_name: '某人' })) } : d)) }))
+    const cancel = () => inDialog('取消')
+    people({ ...li, roles: [admin] })
+    for (const [ids, said] of [[[2], true], [[2, 17], false]] as const) {
+      depts(...ids)
+      await open(UsersPage)
+      const check = () => expect(pageText().includes(NOTE)).toBe(said)
+      await pick('李娜', '禁用账号')
+      check()
+      await cancel()
+      await click('.dept', '信息技术部6')
+      await pickAll()
+      await click('.card-head button', '调整部门')
+      check()
+      await cancel()
+      await pick('李娜', '设置角色')
+      expect(pageText()).not.toContain('将没有群管理员')
+      await click('.el-dialog .el-checkbox', '部门管理员 · 信息技术部')
+      check()
+      await cancel()
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('一次禁用部门的全部部门管理员：也要说明；不管部门的人不说', async () => {
+    const admin = { role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }
+    on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: [{ id: 2, display_name: '李娜' }, { id: 17, display_name: '张伟' }] } : d)) }))
+    people({ ...li, roles: [admin] }, user({ roles: [admin] }))
+    await open(UsersPage)
+    await pick('李娜', '禁用账号')
+    expect(pageText()).not.toContain('将没有群管理员')
+    await inDialog('取消')
+    await pickAll()
+    await click('.card-head button', '禁用账号')
+    await shows('「信息技术部」的部门群将没有群管理员')
+  })
+
   it('调整部门：说明会失去部门管理员角色的人；原部门和新部门不能相同；400 说明原因', async () => {
     people({ ...li, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] })
     on('POST /admin/users/batch', () => {

@@ -7,8 +7,9 @@ import { fieldErrors } from '../../api/http'
 import { changedByOthers, merge } from '../../api/merge'
 import { createDept, deleteDept, setDeptAdmins, sortDepts, updateDept } from '../../api/org'
 import MenuIcon from '../../components/MenuIcon.vue'
-import { AdminForm, confirmDanger, failResult, okResult } from '../../components/common'
+import { AdminForm, NoteBar, confirmDanger, failResult, okResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
+import { noAdminNote } from './limits'
 import MemberPicker from './MemberPicker.vue'
 import type { DeptNode, DeptStore } from './useDepts'
 
@@ -269,6 +270,13 @@ defineExpose({ showAdmins: () => show('admins') })
           <p class="help">
             只能选本部门的直属人员，不选表示不设。部门管理员能维护本部门及下级部门的人员、审核注册申请，也是本部门群的群管理员。
           </p>
+          <NoteBar
+            v-if="target?.admins.length && !form.admin_ids.length"
+            kind="warn"
+            class="more"
+          >
+            {{ noAdminNote('本部门') }}
+          </NoteBar>
         </template>
         <template v-else>
           <el-form-item
@@ -343,5 +351,6 @@ defineExpose({ showAdmins: () => show('admins') })
 .dept-actions { display: flex; align-items: center; }
 .icon { width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-ctl-sm); background: none; color: var(--ink2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .icon:hover { background: var(--hv); }
+.more { margin-top: 12px; }
 .help { margin: 6px 0 0; font-size: 12px; line-height: 18px; color: var(--ink3); }
 </style>
