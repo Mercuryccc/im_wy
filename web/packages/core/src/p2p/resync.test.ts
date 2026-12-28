@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { encodeHlc } from '../hlc'
 import { WsRequestError } from '../ws'
-import { toStored } from './message'
+import { decodeRaw, toStored } from './message'
 import { FakeServer, Terminal } from './test-terminal'
 
 const DIRECT = 1
@@ -241,6 +241,42 @@ describe('恢复后的补传', () => {
     expect(wang.state).toBe('resyncing')
     await run(300)
     expect([wang.state, server.list(DIRECT).length]).toEqual(['online', 1])
+  })
+
+  it('有个发送者的额度用完：别人的照样存档；引用了他的等他的先存；额度恢复后全部存完，引用还在', async () => {
+    const { server, all, wang, zhang, chen } = await office()
+    for (const t of all) t.down()
+    const quoted = await zhang.sync.sendMessage(GROUP, 'text', text('张一'))
+    await run(100)
+    for (const words of ['张二', '张三']) await zhang.sync.sendMessage(GROUP, 'text', text(words))
+    await run(100)
+    for (let i = 0; i < 20; i++) await wang.sync.sendMessage(DIRECT, 'text', text(`我的 ${i}`))
+    await wang.sync.sendMessage(GROUP, 'text', { ...text('引用'), quote: { msg_id: quoted, sender_id: 17, kind: 'text', summary: '张一' } })
+    await chen.sync.sendMessage(GROUP, 'text', text('陈一'))
+    await run(300)
+    // 张的额度被他自己占着：到 until 才放开。同真实服务端：排在前面的已经入库，到他那条整帧返回
+    const until = Date.now() + 60_000
+    const handle = server.handle.bind(server)
+    let refused = 0
+    server.handle = (u, t, d) => {
+      if (t !== 'sync.offline') return handle(u, t, d)
+      const at = d.items.findIndex((x) => decodeRaw(x.raw)?.sender_id === 17)
+      if (at < 0 || Date.now() >= until) return handle(u, t, d)
+      refused += 1
+      if (at) handle(u, t, { ...d, items: d.items.slice(0, at) })
+      return Promise.reject(new WsRequestError('rate_limited', '', { retry_after: 5, sender_id: 17 }))
+    }
+    wang.back()
+    await run(2_000)
+    expect([server.list(DIRECT).length, server.list(GROUP).map((m) => (m.content as { text: string }).text)]).toEqual([20, ['陈一']])
+    await run(10_000)
+    expect(refused).toBeLessThan(5)
+    await run(55_000)
+    expect(wang.state).toBe('online')
+    expect(await wang.store.listPending()).toEqual([])
+    const group = server.list(GROUP).map((m) => (m.content as { text: string }).text)
+    expect(group).toEqual(['陈一', '张一', '张二', '张三', '引用'])
+    expect((server.list(GROUP).at(-1)!.content as { quote?: { msg_id: string } }).quote?.msg_id).toBe(quoted)
   })
 
   it('文件先上传再补传；file_mismatch 时不带文件再交一次；进度把文件也算进去', async () => {

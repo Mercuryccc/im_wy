@@ -55,6 +55,18 @@ export interface ResyncOptions {
   onChange: () => void
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const quotedBy = (m: StoredMessage): string | undefined => (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+
+/** 被限过的发送者的消息放到最后；引用了它们的跟在后面，服务端才找得到被引用的。 */
+function limitedLast(todo: StoredMessage[], limited: Map<number, number>): StoredMessage[] {
+  if (!limited.size) return todo
+  const late = new Set<string>()
+  for (const m of todo) if (limited.has(m.sender_id) || late.has(quotedBy(m) ?? '')) late.add(m.id)
+  return [...todo.filter((m) => !late.has(m.id)), ...todo.filter((m) => late.has(m.id))]
+}
+
 /** 这一次补传不再继续（断线、退出登录、服务端不收）。 */
 class Stopped extends Error {}
 
@@ -137,6 +149,8 @@ export class Resync {
     const postponed = new Set<string>()
     const noFile = new Set<string>()
     const files = new Map<string, number | undefined>()
+    /** 额度用完的发送者 → 等到什么时候。等过的留在表里，以后都排在最后，不耽误别人的。 */
+    const limited = new Map<number, number>()
     for (;;) {
       const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(m.id))
       this.check(round)
@@ -150,14 +164,15 @@ export class Resync {
       const involved = new Map<string, StoredMessage>()
       // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息；别人已经交过、有了序号的不用等）：等没有别的可交了再传文件
       const held = new Set<string>()
-      for (const m of todo) {
-        const quoted = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+      const now = Date.now()
+      for (const m of limitedLast(todo, limited)) {
+        const quoted = quotedBy(m)
         if (quoted && postponed.has(quoted)) {
           postponed.add(m.id)
           finished.add(m.id)
           continue
         }
-        if ((m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
+        if ((limited.get(m.sender_id) ?? 0) > now || (m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
           if (m.seq === undefined) held.add(m.id)
           continue
         }
@@ -170,12 +185,26 @@ export class Resync {
       }
 
       if (!batch.length) {
-        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, finished, postponed)
+        const upload = todo.filter((m) => m.p2p?.path && !files.has(m.id))
+        if (upload.length) await this.uploadSome(round, upload, files, finished, postponed)
+        else {
+          // 只剩要等的发送者的，和引用了它们的
+          await sleep(Math.min(...[...limited.values()].filter((t) => t > now)) - now)
+          this.check(round)
+        }
         continue
       }
       const ids = [...involved.keys()]
+      const response = await this.submit(round, batch, limited)
+      if (!response) {
+        // 排在前面的可能已经入库：拉回来就不用再交
+        for (const id of new Set([...involved.values()].map((m) => m.conv_id))) await this.pull(round, id)
+        const pending = new Set((await sync.store.listPending()).map((m) => m.id))
+        for (const id of ids) if (!pending.has(id)) finished.add(id)
+        continue
+      }
       // 解析不了的条目 id 是空的，按位置对应
-      const results = (await this.submit(round, batch)).results.map((r, i) => (r.id ? r : { ...r, id: ids[i] ?? '' }))
+      const results = response.results.map((r, i) => (r.id ? r : { ...r, id: ids[i] ?? '' }))
       const settled: OfflineSyncResult[] = []
       for (const r of results) {
         if (!involved.has(r.id)) continue
@@ -220,17 +249,23 @@ export class Resync {
     this.opts.onChange()
   }
 
-  private async submit(round: number, items: OfflineSyncItem[]): Promise<OfflineSyncResponse> {
+  /** 某个发送者的额度用完时记进 limited，返回 undefined：先交别人的。 */
+  private async submit(round: number, items: OfflineSyncItem[], limited: Map<number, number>): Promise<OfflineSyncResponse | undefined> {
     for (let failed = 0; ; ) {
       try {
         return (await this.opts.client.wsRequest('sync.offline', { items })) as OfflineSyncResponse
       } catch (e) {
         this.check(round)
         const { code = '', details } = e instanceof WsRequestError ? e : {}
-        const limited = code === CodeRateLimited
-        if (code === CodeInvalidRequest || code === CodeCAP2PNotAllowed || (!limited && ++failed > MAX_RETRIES)) throw e
-        const wait = limited ? Number(details?.retry_after) * 1000 || LIMITED_MS : RETRY_MS
-        await new Promise((resolve) => setTimeout(resolve, wait))
+        const tooFast = code === CodeRateLimited
+        if (code === CodeInvalidRequest || code === CodeCAP2PNotAllowed || (!tooFast && ++failed > MAX_RETRIES)) throw e
+        const wait = tooFast ? Number(details?.retry_after) * 1000 || LIMITED_MS : RETRY_MS
+        const sender = tooFast ? Number(details?.sender_id) : 0
+        if (sender) {
+          limited.set(sender, Date.now() + wait)
+          return undefined
+        }
+        await sleep(wait)
         this.check(round)
       }
     }
