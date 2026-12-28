@@ -41,15 +41,16 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
     seenAll()
   })
 
-  const reachTop = useOlder({
+  const onReachTop = useOlder({
     source: () => ({ convId: conv.value?.id ?? 0, online: connected.value }),
     hasOlder: () => hasOlder.value,
     load: loadOlder,
     atTop: () => list.value?.atTop() ?? false,
+    short: () => list.value?.short() ?? false,
     failed: () => toast('更早的消息没有取到，过一会自动再试', 'bad'),
   })
   /** 清理缓存后可能只留下最后一两条，不满一屏时滚不动：自己往前取。 */
-  const onShort = () => pageReady.value && reachTop(true)
+  const onShort = () => pageReady.value && onReachTop()
   watch(pageReady, async () => {
     await nextTick() // 最近一页刚拉到，等列表按它排好
     if (list.value?.short()) onShort()
@@ -61,7 +62,7 @@ export function useStream(conv: Ref<StoredConversation | undefined>, rows: Ref<R
     unseen,
     visible,
     targetKey: computed(() => locateTarget.value?.key),
-    onReachTop: () => reachTop(),
+    onReachTop,
     onShort,
     onReached(key: string): void {
       locateTarget.value = undefined
