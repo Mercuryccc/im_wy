@@ -336,7 +336,7 @@ func TestSlowLane(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return e.svc.queueBlob(ctx, tx, id, name, who)
+			return e.svc.queueBlob(ctx, e.svc.q.WithTx(tx), id, name, e.svc.laneOf(ctx, who))
 		}); err != nil {
 			t.Fatal(err)
 		}
