@@ -20,6 +20,7 @@ import (
 	"golang.org/x/image/bmp"
 
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
 // withExif 在 JPEG 的 SOI 后面插一个带方向标签的 EXIF 段。
@@ -246,10 +247,20 @@ func TestHeavyThumbs(t *testing.T) {
 	if _, err := s.renderThumb(ctx, heavy); errors.As(err, new(badImage)) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("名额占着 = %v，应为普通错误", err)
 	}
+	stop := make(chan struct{})
+	close(stop)
+	if _, err := s.renderThumb(task.WithStop(context.Background(), stop), heavy); !errors.Is(err, task.ErrStopped) {
+		t.Errorf("等的时候要停 = %v", err)
+	}
 	if _, err := s.renderThumb(context.Background(), light); err != nil {
 		t.Errorf("小图 = %v", err)
 	}
 	<-s.thumbSlot
+	for range 20 { // 名额空着也不再开始新的
+		if _, err := s.renderThumb(task.WithStop(context.Background(), stop), heavy); !errors.Is(err, task.ErrStopped) {
+			t.Fatalf("名额空着、要停 = %v", err)
+		}
+	}
 	if _, err := s.renderThumb(context.Background(), heavy); err != nil || len(s.thumbSlot) != 0 {
 		t.Errorf("放出名额以后 = %v，还占着 %d 个", err, len(s.thumbSlot))
 	}

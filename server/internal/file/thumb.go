@@ -179,12 +179,19 @@ func (s *Service) renderThumb(ctx context.Context, data []byte) (_ []byte, err e
 	if err != nil {
 		return nil, err
 	}
-	if mem > thumbHeavy {
+	if mem > thumbHeavy { // 等的时候看着 im-worker 是不是要停
 		select {
 		case s.thumbSlot <- struct{}{}:
 			defer func() { <-s.thumbSlot }()
+		case <-task.Stopping(ctx):
+			return nil, task.ErrStopped
 		case <-ctx.Done(): // 等不到，由任务重试
 			return nil, ctx.Err()
+		}
+		select { // 两个同时有时上面是随便选的
+		case <-task.Stopping(ctx):
+			return nil, task.ErrStopped
+		default:
 		}
 	}
 	img, err := decodeImage(ctx, data, s.thumbLimit)
