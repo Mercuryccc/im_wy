@@ -3,7 +3,9 @@ package open
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -17,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"im/server/internal/file"
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
 )
@@ -209,4 +213,32 @@ func (c *counted) Read(p []byte) (int, error) {
 	n, err := c.Reader.Read(p)
 	c.n.Add(int64(n))
 	return n, err
+}
+
+// leaving 是收文件时调用方断开了的 Files。
+type leaving struct {
+	Files
+	cancel context.CancelFunc
+}
+
+func (l leaving) Receive(context.Context, io.Reader) (*file.Received, error) {
+	l.cancel()
+	return nil, errors.New("存到一半被取消")
+}
+
+// 处理到一半调用方断开：调用记录里的状态是 499，不是 500。
+func TestCallClientGone(t *testing.T) {
+	e := newEnv(t)
+	_, token := e.register(t, uploader)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.svc.Files, e.audits = leaving{e.svc.Files, cancel}, nil
+	r := httptest.NewRequest("POST", "/open/v1/files", strings.NewReader("--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\na\r\n--x--\r\n")).WithContext(ctx)
+	r.RemoteAddr = "10.10.2.15:4000"
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	e.h.ServeHTTP(httptest.NewRecorder(), r)
+	if len(e.audits) != 1 || e.audits[0].Detail["http_status"] != httpapi.StatusClientGone || e.audits[0].Detail["result"] != protocol.OpenCallResultFailed {
+		t.Errorf("调用记录 = %+v", e.audits)
+	}
 }

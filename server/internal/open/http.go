@@ -209,6 +209,9 @@ func writeError(c *gin.Context, err error) {
 		httpapi.WriteError(c, e.Status, e.Body)
 		return
 	}
+	if httpapi.ClientGone(c, err) {
+		return
+	}
 	slog.ErrorContext(c.Request.Context(), "open request failed", "path", c.FullPath(), "err", err)
 	httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
 }

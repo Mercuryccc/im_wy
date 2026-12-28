@@ -113,7 +113,9 @@ func (x *call) failure(err error) (int, string, protocol.OpenError) {
 	}
 	if errors.As(err, &other) {
 		e = &Error{Status: other.HTTPStatus(), Body: other.ProtocolError()}
-	} else if !errors.As(err, &e) {
+	} else if !errors.As(err, &e) && httpapi.ClientGone(x.Context, err) {
+		e = fail(httpapi.StatusClientGone, protocol.CodeInternal, "调用方已经断开", nil)
+	} else if e == nil {
 		slog.ErrorContext(x.ctx, "open api failed", "path", x.FullPath(), "request_id", x.id, "err", err)
 		e = fail(http.StatusInternalServerError, protocol.CodeInternal, "服务器出错了，请稍后再试", nil)
 	}

@@ -257,6 +257,7 @@ func (s *Service) write(c *gin.Context, status int, body any, err error) {
 	switch {
 	case errors.As(err, &e):
 		httpapi.WriteError(c, e.Status, e.Body)
+	case err != nil && httpapi.ClientGone(c, err): // 已经断开，不用再写响应
 	case err != nil:
 		s.Log.ErrorContext(c.Request.Context(), "monitor request failed", "path", c.FullPath(), "err", err)
 		httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})

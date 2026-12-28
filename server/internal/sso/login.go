@@ -31,6 +31,9 @@ func invalidFields(fields map[string]string) *auth.Error {
 func (h *Handler) fail(c *gin.Context, err error) {
 	var e *auth.Error
 	if !errors.As(err, &e) {
+		if httpapi.ClientGone(c, err) {
+			return
+		}
 		h.svc.Log.ErrorContext(c.Request.Context(), "统一登录出错", "path", c.FullPath(), "err", err)
 		e = fail(http.StatusInternalServerError, protocol.CodeInternal, "服务器出错了，请稍后再试", nil)
 	}
