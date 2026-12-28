@@ -23,10 +23,21 @@ var (
 func byUser(id int64) string { return strconv.FormatInt(id, 10) }
 func byApp(id int64) string  { return "app:" + strconv.FormatInt(id, 10) }
 
-// lane 判断新排的任务要不要进慢队列，缩略图另外算。真的要排的时候才调用，调用一次算一个。
-type lane struct{ derived, thumb func() bool }
+// 只数个数挡不住很慢的 Office 文件（一个最多转 120 秒）：同一个人 officeWindow 里转换用掉的时间合计超过 officeShare 以后，
+// 新排的和快队列里还没转的都进慢队列。
+const (
+	officeShare  = 5 * time.Minute
+	officeWindow = 20 * time.Minute
+)
 
-var allSlow = lane{always(true), always(true)}
+// lane 判断新排的任务要不要进慢队列，缩略图另外算，Office 转换还要看用掉的时间。真的要排的时候才调用，调用一次算一个。
+// who 是算在谁头上，成批补排的为空。
+type lane struct {
+	who                    string
+	derived, office, thumb func() bool
+}
+
+var allSlow = lane{"", always(true), always(true), always(true)}
 
 // laneOf 按 who（byUser、byApp）已经排了多少来定；Redis 出错时走快队列。
 func (s *Service) laneOf(ctx context.Context, who string) lane {
@@ -36,7 +47,36 @@ func (s *Service) laneOf(ctx context.Context, who string) lane {
 			return errors.As(s.rateLimit(ctx, name, who, lim, ""), &e)
 		}
 	}
-	return lane{derived: over("file.derived", limitDerived), thumb: over("file.thumbs", limitThumbs)}
+	derived := over("file.derived", limitDerived)
+	return lane{who, derived, func() bool { return derived() || s.officeOver(ctx, who) }, over("file.thumbs", limitThumbs)}
+}
+
+func officeUsedKey(who string) string { return "file.office_used:" + who }
+
+// officeOver 报告 who 最近转换用掉的时间超了没有；who 为空的不算，Redis 出错时当作没超。
+func (s *Service) officeOver(ctx context.Context, who string) bool {
+	if s.kv == nil || who == "" {
+		return false
+	}
+	v, _, err := s.kv.Get(ctx, officeUsedKey(who))
+	if err != nil {
+		s.log.WarnContext(ctx, "读不到转换用掉的时间，当作没超", "err", err)
+		return false
+	}
+	ms, _ := strconv.ParseInt(v, 10, 64)
+	return time.Duration(ms)*time.Millisecond > officeShare
+}
+
+// addOfficeUsed 记下 who 又用了多久，转没转成都算。
+func (s *Service) addOfficeUsed(ctx context.Context, who string, d time.Duration) {
+	if s.kv == nil || who == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.kv.AddWithin(ctx, officeUsedKey(who), d.Milliseconds(), officeWindow); err != nil {
+		s.log.WarnContext(ctx, "转换用掉的时间没有记下", "err", err)
+	}
 }
 
 func always(slow bool) func() bool { return func() bool { return slow } }
@@ -59,7 +99,7 @@ func (s *Service) queueBlob(ctx context.Context, q *db.Queries, blob BlobID, nam
 	if err := s.queueThumb(ctx, q, blob, name, slow.thumb); err != nil {
 		return err
 	}
-	if err := s.queueOffice(ctx, q, blob, name, slow.derived); err != nil {
+	if err := s.queueOffice(ctx, q, blob, name, slow); err != nil {
 		return err
 	}
 	return s.queueText(ctx, q, blob, name, slow.derived)

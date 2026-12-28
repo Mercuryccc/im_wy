@@ -35,6 +35,8 @@ type KV interface {
 	PutOnce(ctx context.Context, kind, code, value string, ttl time.Duration) error
 	TakeOnce(ctx context.Context, kind, code string) (string, bool, error)
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+	Get(ctx context.Context, key string) (value string, ok bool, err error)
+	AddWithin(ctx context.Context, key string, delta int64, ttl time.Duration) error
 }
 
 // Auditor 写操作日志（docs/api/http/audit.md），由操作日志模块实现；不设时写进服务日志。

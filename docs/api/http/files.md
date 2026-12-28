@@ -646,17 +646,17 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - im-worker 的内存软上限由环境变量 `IM_WORKER_MEMORY_MB` 指定，单位 MB，默认 4096：接近它时多回收，不是硬限制。容器的内存上限要比它多留出抽 PDF 正文的子进程用的（最多同时两个，每个约 1.5 GB），默认值下是 8 GB。一张 8192 × 8192、4 个分量的渐进式 JPEG 约占 1.5 GB，另两张同时在解的各不超过 500 MB；这几个数是按八分之一像素的图实测后推算的，要在目标服务器上按原尺寸 3 张同时跑一次核对。
   - 每个缩略图像素取它覆盖的原图区域里最多 4 × 4 个点求平均，JPEG 质量 85，存成派生 blob（没有 `sha256`）。
   - 读写磁盘、数据库出错时由任务框架分级重试，仍失败进死信，这时 `thumb_status` 停在 `pending`，在后台重新投递后再生成。
-- 快慢两条队列：缩略图、正文抽取、Office 转换各有两条，处理方法相同。同一个人 10 分钟里引起的抽取、转换任务合计超过 20 个（之后每 30 秒放出 1 个），超出的进慢队列 `file.text_slow`、`file.preview_slow`；缩略图另外算，超过 60 张（之后每 10 秒放出 1 张）的进 `file.thumbnail_slow`。别人新传的仍走快队列，不用等他的。
+- 快慢两条队列：缩略图、正文抽取、Office 转换各有两条，处理方法相同。同一个人 10 分钟里引起的抽取、转换任务合计超过 20 个（之后每 30 秒放出 1 个），超出的进慢队列 `file.text_slow`、`file.preview_slow`；缩略图另外算，超过 60 张（之后每 10 秒放出 1 张）的进 `file.thumbnail_slow`。Office 转换还按用掉的时间限：同一个人 20 分钟里转换用时合计超过 5 分钟以后（转没转成都算），新排的和快队列里还没转的都进 `file.preview_slow`，状态仍是 `queued`。别人新传的仍走快队列，不用等他的；Office 文件最多多等他正在转的那几个（合计 5 分钟多）和慢队列轮到的一个。
   - 算在谁头上：上传的人，把文件存进文件库、改名、恢复旧版本的人，第一次请求预览而补排的人；应用上传的按应用计。内容已经排过的不计。
   - 知识库给老文件补排的、补传时按签名里的文件名补排的一律进慢队列。慢队列里转好的 Office 文件，正文也在慢队列里抽取。
-  - 计数在 Redis，Redis 出错时都走快队列。
+  - 计数和用掉的时间在 Redis，Redis 出错时都走快队列。
 - 正文抽取任务（im-worker 的队列 `file.text`、`file.text_slow`，各同时处理 1 个，每个最长 2 分钟），给「服务端搜索」检索文件内容，客户端看不到：
   - 建文件记录时，名称是 PDF 或「预览」表里的文本与代码类型的，blob 的 `text_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只抽取一次。Office 文件在转成 PDF 时安排，从转换出来的 PDF 里抽取；没转成的不抽取，`text_status` 记为 `failed`，有密码的记为 `locked`。扩展名写错而 `failed` 的，改对以后（或用正确的名称再传一次）再抽取一次：以前当成 Office 文件没转成的，和以前当成 PDF、文本没抽出来、现在转成了 PDF 的。
   - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件，只有空白也算）时也是 `ready`，`text_blob_id` 为空。PDF 每一页的文字后面有一个换页符（U+000C），AI 知识库按它算页码；搜索时当作换行。
   - 名称是文本、内容不是的：开头是 `%PDF-` 的按 PDF 抽取；开头是 ZIP 或 OLE 文件头的不当文本解，已经转成 PDF 的从那里抽取，否则记为 `failed`，以后转好了再抽取。
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
   - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程在用的堆内存超过 768 MB 时自己退出（切片扩容时新旧两份同时在，实际峰值会高一些，按每个 1.5 GB 留），10 秒没完成就杀掉；页树从头到尾只走一遍，页数多不会越走越慢。文件太大、格式不对、占用内存太多、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；只是超时的，进慢队列再试一次，给 30 秒，还超时才记 `failed`。用部首编码写的字（如“⼯资”）换成样子一样的正常汉字再存，以前抽好的不重抽；加了密码（子进程的退出码是 3，含解析库不会解的 AES-256）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
-- Office 转换任务（im-worker 的队列 `file.preview`、`file.preview_slow`，合起来一次只转 1 个，每个最长 6 分钟，含等另一条队列正在转的那一个；等的时候仍是 `queued`），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
+- Office 转换任务（im-worker 的队列 `file.preview`、`file.preview_slow`，合起来一次只转 1 个，每个最长 6 分钟，含等另一条队列正在转的那一个；等的时候仍是 `queued`，im-worker 要停时还在等的退回队列），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
   - Gotenberg 的地址由环境变量 `IM_GOTENBERG_URL` 指定，im-server 和 im-worker 要设成一样；不设时 Office 文件的预览状态是 `unsupported`（`type_unsupported`），也不排任务。
   - 建文件记录时，名称是 Office 文档、不超过 100 MB（104,857,600 字节）的，blob 的 `preview_status` 从空改为 `queued`，在同一事务里写任务；没排过的显示 `queued`，请求 `/preview` 或 `/preview/content` 时补排，只取文件信息时不补排。
   - `docx`、`xlsx`、`pptx` 加了密码的实际是 OLE 文件，里面有 `EncryptedPackage`。也照常发给 Gotenberg，它说转不了时才按这个认定有密码（正文抽取记为 `locked`）：Excel“保护工作簿”存出来的也是这样，但不用密码就能打开。旧格式加了密码认不出来。

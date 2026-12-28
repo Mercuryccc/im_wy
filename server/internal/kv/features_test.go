@@ -242,6 +242,29 @@ func TestWindow(t *testing.T) {
 	}
 }
 
+func TestAddWithin(t *testing.T) {
+	c, rdb := kvtest.New(t)
+	ctx := t.Context()
+	if err := c.AddWithin(ctx, "used", 1, 0); err == nil {
+		t.Error("没有过期时间应报错")
+	}
+	if err := c.AddWithin(ctx, "used", 5, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := rdb.PExpire(ctx, c.Key("used"), time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddWithin(ctx, "used", 7, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := c.Get(ctx, "used"); v != "12" || err != nil {
+		t.Errorf("计数 = %q %v", v, err)
+	}
+	if ttl := rdb.PTTL(ctx, c.Key("used")).Val(); ttl <= 0 || ttl > time.Minute {
+		t.Errorf("过期时间 = %s，再加时不应延长", ttl)
+	}
+}
+
 func TestAddExisting(t *testing.T) {
 	c, rdb := kvtest.New(t)
 	ctx := t.Context()

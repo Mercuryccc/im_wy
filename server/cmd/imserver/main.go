@@ -579,7 +579,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	log := slog.Default()
 	params := settings.New(db)
 	auditLog := audit.New(db, log)
-	fileCfg := file.Config{DB: db, Disk: disk, Auditor: auditLog, Office: office(cfg), Settings: params}
+	fileCfg := file.Config{DB: db, Disk: disk, Auditor: auditLog, KV: kvc, Office: office(cfg), Settings: params}
 	if cfg.ESURL != "" {
 		fileCfg.OnText = search.TextReady
 	}
