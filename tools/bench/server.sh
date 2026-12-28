@@ -128,6 +128,9 @@ k6_run() {
     "$K6_IMAGE" run --quiet --log-format raw /chat.js > "$2.out" 2> "$2"
 }
 
+# mixed.sh 只要上面这些函数
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
 prepare
 ulimit -n 65536
 start_serve

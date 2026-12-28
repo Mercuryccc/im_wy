@@ -63,6 +63,18 @@ IM_BENCH_WIPE=1 ES_HEAP=4g bash tools/bench/server.sh /tmp/im-bench 10000000 250
 - 这一段在 k6 和 imserver、imserver 和 Elasticsearch 之间各放一个计时的转发（`timing.go`），连同各进程的 CPU 占用一起报告，用来分清慢在压测端、imserver 还是 Elasticsearch。另外列出这段时间里最花时间的 MySQL 语句（用时和扫描行数）、复核搜索结果的执行计划、MySQL 读盘的页数，以及 Elasticsearch 的合并和 GC 用时。
 - k6 和服务端在同一台机器上，互相抢 CPU，结果偏保守；没有经过真实的网络。
 
+## 混合压测
+
+```bash
+IM_BENCH_WIPE=1 bash tools/bench/mixed.sh /tmp/im-mixed 600    # 秒数；同样会清空开发环境的数据
+```
+
+`server.sh` 是一项一项压，这里全部混在一起：1000 个终端每秒发 50 条消息，半数终端开着 500 人的群、每 10 秒来一条通知、收到就上报已读；每秒 5 次搜索（100 万条消息的索引）；每秒传一份 512 KB 的文件，由会话里的另一个人下载并核对内容；40 个人用写作辅助，写完歇 10 秒再来（模型服务是假的）；同时传图片和文本文件，让 im-worker 一直有缩略图、抽正文、建索引的活。
+
+- 打印各项的 P50、P95、P99、最长和出错次数，核对推送一条不少、没有掉线、异步任务最后都做完。
+- 每 10 秒记一次 im-server 和 im-worker 的内存、协程数、打开的文件，MySQL 连接，Redis 键，队列积压。协程数靠编译时加进去的 `imserver_stats.go.txt`，产品里没有这个口子。
+- 没有带上 Office 转换（在 `server.sh` 里单独压）。
+
 ## 压测真实的模型服务
 
 验收指标是 50 并发时首字 ≤ 3 秒、输出 ≥ 15 字/秒，只有对着单位的内网平台或供应商才能得出。
