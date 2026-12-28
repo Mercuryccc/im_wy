@@ -40,6 +40,8 @@ type Accounts interface {
 	ForceLogout(ctx context.Context, q *db.Queries, userID int64, deviceID, reason string) (*auth.ForcedLogout, error)
 	// ForceLogoutDevice 让一个终端下线，在线时收到 kicked 后断开；没有有效的登录时返回 false。
 	ForceLogoutDevice(ctx context.Context, deviceID, reason string) (bool, error)
+	// KickOnline 断开登录已经失效、长连接却还在的终端，返回有没有断开。
+	KickOnline(deviceID, reason string) bool
 }
 
 // Gateway 是长连接上的操作，由 gateway.Server 实现。

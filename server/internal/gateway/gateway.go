@@ -245,20 +245,8 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 	if json.Unmarshal(f.D, &req) != nil || len(req.DeviceID) > maxDeviceID {
 		req = protocol.WSAuthRequest{} // 令牌为空，按 unauthorized 处理；不拿超长的值去查库、写日志
 	}
-	actx, cancel := context.WithTimeout(ctx, authCheckLimit)
-	id, err := s.auth.Authenticate(actx, req, peer)
-	cancel()
-	if err != nil {
-		var ae *AuthError
-		if !errors.As(err, &ae) {
-			s.log.ErrorContext(ctx, "WebSocket 认证出错", "ip", peer.IP, "err", err)
-			ae = &AuthError{Err: internalError(), Close: protocol.WSCloseInternalError}
-		}
-		s.log.InfoContext(ctx, "WebSocket 认证失败", "ip", peer.IP, "device_id", req.DeviceID, "code", ae.Err.Code)
-		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-		_ = ws.Write(wctx, websocket.MessageText, mustJSON(protocol.Response{T: protocol.FrameRes, ID: f.ID, Err: &ae.Err}))
-		cancel()
-		_ = ws.Close(websocket.StatusCode(ae.Close), ae.Err.Code)
+	id, ok := s.verify(ctx, ws, f.ID, req, peer)
+	if !ok {
 		return nil
 	}
 	timer.Stop()
@@ -285,6 +273,12 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 	}))
 	s.mu.Unlock()
 	s.recallMu.RUnlock()
+	// 登记以后再查一次：上次校验以后、登记以前被下线的，Kick 找不到这条连接。下线都是先吊销会话再 Kick，
+	// 所以在登记以前 Kick 的，这里一定查得到已经吊销。这时写循环、读循环都还没有开始，排好的 auth 响应没有写出。
+	if _, ok := s.verify(ctx, ws, f.ID, req, peer); !ok {
+		s.detach(c)
+		return nil
+	}
 	s.log.InfoContext(ctx, "WebSocket 已认证", "user_id", id.UserID, "device_id", id.DeviceID, "ip", peer.IP)
 	if s.presence != nil {
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authCheckLimit)
@@ -294,6 +288,27 @@ func (s *Server) authenticate(ctx context.Context, ws *websocket.Conn, peer Peer
 		cancel()
 	}
 	return c
+}
+
+// verify 校验 auth 帧；不通过时回错误响应、断开连接，返回 false。
+func (s *Server) verify(ctx context.Context, ws *websocket.Conn, frameID int64, req protocol.WSAuthRequest, peer Peer) (Identity, bool) {
+	actx, cancel := context.WithTimeout(ctx, authCheckLimit)
+	id, err := s.auth.Authenticate(actx, req, peer)
+	cancel()
+	if err == nil {
+		return id, true
+	}
+	var ae *AuthError
+	if !errors.As(err, &ae) {
+		s.log.ErrorContext(ctx, "WebSocket 认证出错", "ip", peer.IP, "err", err)
+		ae = &AuthError{Err: internalError(), Close: protocol.WSCloseInternalError}
+	}
+	s.log.InfoContext(ctx, "WebSocket 认证失败", "ip", peer.IP, "device_id", req.DeviceID, "code", ae.Err.Code)
+	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	_ = ws.Write(wctx, websocket.MessageText, mustJSON(protocol.Response{T: protocol.FrameRes, ID: frameID, Err: &ae.Err}))
+	cancel()
+	_ = ws.Close(websocket.StatusCode(ae.Close), ae.Err.Code)
+	return Identity{}, false
 }
 
 // currentRecall 读现在的撤回时限；读不到时返回 0，不影响连接。

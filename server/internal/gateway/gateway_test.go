@@ -71,7 +71,9 @@ func (f failure) ProtocolError() protocol.Error { return f.e }
 
 func newTestServer(t *testing.T, cfg Config) (*Server, string) {
 	t.Helper()
-	cfg.Auth = fakeAuth{}
+	if cfg.Auth == nil {
+		cfg.Auth = fakeAuth{}
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -400,6 +402,71 @@ func TestKickAndClose(t *testing.T) {
 	s.Close("d2", protocol.WSCloseUnauthenticated, "password_changed")
 	c.closed(protocol.WSCloseUnauthenticated)
 	s.Kick("nobody", protocol.WSKickAdmin, "") // 不在线：什么也不做
+}
+
+// revocable 是能吊销的 fakeAuth。
+type revocable struct {
+	fakeAuth
+	revoked atomic.Bool
+	db      atomic.Bool // 数据库断开
+}
+
+func (a *revocable) Authenticate(ctx context.Context, req protocol.WSAuthRequest, peer Peer) (Identity, error) {
+	if a.db.Load() {
+		req.Token = "boom"
+	} else if a.revoked.Load() {
+		req.Token = ""
+	}
+	return a.fakeAuth.Authenticate(ctx, req, peer)
+}
+
+// 校验完令牌、还没有登记进连接表时被下线：Kick 找不到这条连接，登记以后要查出会话已经吊销，不能留下来。
+func TestKickBeforeRegister(t *testing.T) {
+	for name, tc := range map[string]struct {
+		old   bool // 同一个终端原来就有一条连接
+		db    bool // 再查时数据库断开
+		code  string
+		close int
+	}{
+		"新连接":   {code: protocol.CodeUnauthorized, close: protocol.WSCloseUnauthenticated},
+		"替换旧连接": {old: true, code: protocol.CodeUnauthorized, close: protocol.WSCloseUnauthenticated},
+		"查不了":   {db: true, code: protocol.CodeInternal, close: protocol.WSCloseInternalError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, p := &revocable{}, &fakePresence{}
+			var slow atomic.Bool
+			entered, hold := make(chan struct{}), make(chan struct{})
+			s, url := newTestServer(t, Config{Auth: a, Presence: p, RecallWindow: func(context.Context) (int, error) {
+				if slow.CompareAndSwap(true, false) {
+					close(entered)
+					<-hold
+				}
+				return 120, nil
+			}})
+			if tc.old {
+				login(t, url, "u1", "d1")
+			}
+			slow.Store(true)
+			c := dial(t, url)
+			c.write(`{"t":"auth","id":1,"d":{"token":"u1","device_id":"d1","client_version":"1.0.0"}}`)
+			<-entered // 令牌已经通过，还没有登记
+			a.revoked.Store(true)
+			a.db.Store(tc.db)
+			if !tc.old { // 原来有连接时不调 Kick：看登记时替换掉它以后，在线状态有没有清掉
+				s.Kick("d1", protocol.WSKickAdmin, "已被管理员强制下线")
+			}
+			close(hold)
+			if r := c.res(); r.OK || r.Err == nil || r.Err.Code != tc.code {
+				t.Errorf("auth 响应 = %+v %s", r, r.D)
+			}
+			c.closed(websocket.StatusCode(tc.close))
+			waitFor(t, func() bool { return !s.Online("d1") })
+			if n := s.Push([]int64{1}, "test.pushed", 1, nil); n != 0 {
+				t.Errorf("还能推给 %d 人", n)
+			}
+			waitFor(t, func() bool { ev := p.list(); return len(ev) > 0 && ev[len(ev)-1] == "off d1" })
+		})
+	}
 }
 
 func TestOrgChangedIsCoalesced(t *testing.T) {
