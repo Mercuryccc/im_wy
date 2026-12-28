@@ -3,21 +3,27 @@
  * 下完核对大小和 SHA-256，对得上才改成用户选的名字。
  *
  * - 断开后从临时文件已有的长度接着下：带登录令牌、Range 和 If-Range。文件变了服务端返回整个文件，这时从头下；
- * - 登录过期由 RestClient 刷新后重试；网络问题按 1、2、4 秒重试，仍不行就停在“网络中断”，
- *   连接恢复（networkRestored）或手动继续时接着下；
+ * - 桌面端的 RestClient 不管刷新令牌（会话自己按时换），正好换着的时候是 401：和网络问题、服务器出错一样按 1、2、4 秒重试，
+ *   每次用当时的令牌；仍不行就停在“网络中断”，连接恢复（networkRestored）或手动继续时接着下；
+ * - 一个位置始终只有一个任务，两个任务不会写同一个临时文件；
  * - 同时最多 2 个，其余排队：WebView 对一台服务器只开 6 个连接，要给别的请求留着。
  */
 import type { FileApi } from './file-api'
-import { ApiError } from './rest'
+import { ApiError, IncompleteError } from './rest'
 import { CHUNK_RETRY_DELAYS, defaultSleep, isTransient } from './upload'
 
 /** 临时文件的读写（桌面端由 Rust 实现，desktop/src-tauri/src/plugins/partial.rs）。 */
 export interface DownloadSink {
+  /** 认出这个位置上现在是哪一份文件，没有文件时为 null。 */
+  target(path: string): Promise<string | null>
   /** 建好或接着用临时文件，返回已经写下多少字节。 */
   open(path: string, sha256: string, size: number): Promise<number>
   write(path: string, sha256: string, offset: number, data: ArrayBuffer): Promise<void>
-  /** 核对后改名；内容对不上时删掉临时文件，返回 false。 */
-  finish(path: string, sha256: string, size: number): Promise<boolean>
+  /**
+   * 核对后改名，返回实际保存的路径：位置上的文件不是 replace（选位置时 target 的结果）那一份时，换个名字保存。
+   * 内容对不上时删掉临时文件，返回 null。
+   */
+  finish(path: string, sha256: string, size: number, replace: string | null): Promise<string | null>
   discard(path: string, sha256: string): Promise<void>
 }
 
@@ -27,7 +33,7 @@ export interface DownloadSnapshot {
   id: string
   fileId: number
   name: string
-  /** 保存到哪里。 */
+  /** 保存到哪里；下完后是实际保存的路径，可能换过名字。 */
   path: string
   size: number
   /** 已写进临时文件的字节数。 */
@@ -35,7 +41,7 @@ export interface DownloadSnapshot {
   /** 最近几秒的速度，字节 / 秒；没有样本时为 0。 */
   speed: number
   phase: DownloadPhase
-  /** 失败的原因：ApiError、写文件出错等。 */
+  /** 中断、失败的原因：ApiError、写文件出错等。 */
   error?: unknown
   createdAt: number
   finishedAt?: number
@@ -57,8 +63,10 @@ const MAX_RESTARTS = 2
 /** 被频率限制时等待后重试的次数上限。 */
 const RATE_LIMIT_RETRIES = 30
 const SPEED_WINDOW_MS = 5000
+/** 同一处连着几轮（每轮已重试 3 次）都是服务器出错或收不全，就不再当作中断。 */
+const MAX_STUCK = 3
 
-/** 内容对不上：message 直接给用户看。 */
+/** 内容对不上、一直取不到：message 直接给用户看。 */
 export class DownloadMismatch extends Error {}
 
 interface Task {
@@ -66,15 +74,28 @@ interface Task {
   abort: AbortController
   /** 临时文件属于哪份内容；还没建时没有。 */
   opened?: string
+  /** 选位置时那里是哪一份文件：下完时只有它能被换掉。 */
+  replace: Promise<string | null>
+  /** 连着几轮停在 at 这一处，都是服务器出错或收不全。 */
+  stuck: { at: number; times: number }
   /** 正在跑：取消时由它自己收尾，免得删了临时文件又被写出来。 */
   running: boolean
   samples: Array<{ t: number; at: number }>
 }
 
-const UNFINISHED: ReadonlySet<DownloadPhase> = new Set(['queued', 'running', 'checking', 'interrupted'])
+/** 中断的原因：连得上服务器、但它出错的，不说成网络问题。 */
+export function interruptReason(s: DownloadSnapshot): '网络中断' | '服务器出错' {
+  return s.error instanceof ApiError && s.error.status >= 500 ? '服务器出错' : '网络中断'
+}
+
+/** 令牌正在换，或者连不上服务器没换成。登录真没了的话，会话停止时会整个清掉。 */
+const isExpired = (e: unknown): boolean => e instanceof ApiError && e.status === 401
+const samePath = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 export class DownloadManager {
   private readonly tasks = new Map<string, Task>()
+  /** 已经取消、还没收尾的：在删临时文件，或者退出登录时正在核对。 */
+  private readonly leaving = new Set<Task>()
   private readonly listeners = new Set<(s: DownloadSnapshot) => void>()
   private readonly api: DownloadManagerOptions['api']
   private readonly sink: DownloadSink
@@ -99,17 +120,26 @@ export class DownloadManager {
     return () => this.listeners.delete(cb)
   }
 
-  /** 正在往这个位置下载（Windows 的路径不分大小写）：两个任务不能写同一个文件。 */
-  busy(path: string): boolean {
-    return [...this.tasks.values()].some((t) => UNFINISHED.has(t.snap.phase) && t.snap.path.toLowerCase() === path.toLowerCase())
+  /** 占着这个位置的任务（Windows 的路径不分大小写）；取消了还没收尾的也算，phase 是 canceled。失败的不算。 */
+  holder(path: string): DownloadSnapshot | undefined {
+    return [...this.tasks.values(), ...this.leaving].find((t) => t.snap.phase !== 'failed' && samePath(t.snap.path, path))?.snap
   }
 
+  /** 位置要先用 holder 看过没有被占着。那里失败过的旧任务由这个接替：内容一样时接着它的临时文件下。 */
   add(file: { id: number; name: string; size: number }, path: string): DownloadSnapshot {
     const id = `dl${++this.seq}`
     const snap: DownloadSnapshot = {
       id, fileId: file.id, name: file.name, path, size: file.size, received: 0, speed: 0, phase: 'queued', createdAt: this.now(),
     }
-    const task: Task = { snap, abort: new AbortController(), running: false, samples: [] }
+    const old = [...this.tasks.values()].find((t) => samePath(t.snap.path, path))
+    const task: Task = {
+      snap, abort: new AbortController(), running: false, samples: [], stuck: { at: 0, times: 0 },
+      opened: old?.opened, replace: this.sink.target(path).catch(() => null),
+    }
+    if (old) {
+      old.opened = undefined
+      this.drop(old)
+    }
     this.tasks.set(id, task)
     this.set(task, {})
     this.pump()
@@ -144,7 +174,8 @@ export class DownloadManager {
     this.tasks.delete(t.snap.id)
     this.set(t, { phase: 'canceled' })
     t.abort.abort()
-    if (!t.running) void this.discard(t)
+    this.leaving.add(t)
+    if (!t.running) void this.discard(t).finally(() => this.leaving.delete(t))
   }
 
   private async discard(t: Task): Promise<void> {
@@ -167,6 +198,7 @@ export class DownloadManager {
       void this.run(t).finally(() => {
         this.active--
         t.running = false
+        this.leaving.delete(t)
         this.pump()
       })
     }
@@ -176,22 +208,33 @@ export class DownloadManager {
     this.set(t, { phase: 'running' })
     t.samples = []
     try {
-      await this.fetchAll(t)
+      const path = await this.fetchAll(t)
       // 改名以后才取消（退出登录）的：文件已经在那里了，记录不再显示
       if (t.abort.signal.aborted) return
       this.tasks.delete(t.snap.id)
-      this.set(t, { phase: 'done', speed: 0, finishedAt: this.now() })
+      this.set(t, { phase: 'done', path, speed: 0, finishedAt: this.now() })
     } catch (e) {
       if (t.abort.signal.aborted) return this.discard(t)
-      // 令牌没换成（连不上服务器）时是 401：登录真没了的话，会话停止时会整个清掉
-      if (isTransient(e) || (e instanceof ApiError && e.status === 401)) return this.set(t, { phase: 'interrupted', speed: 0 })
+      if (isTransient(e) || isExpired(e)) {
+        if (!this.isStuck(t, e)) return this.set(t, { phase: 'interrupted', speed: 0, error: e })
+        e = new DownloadMismatch('几次都没有取到完整的内容，文件可能已损坏，请联系管理员')
+      }
       // 撤回、过期、没有权限的再也下不到；其余（磁盘满、频率限制）留着临时文件，重试时接着下
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) await this.discard(t)
       if (!t.abort.signal.aborted) this.set(t, { phase: 'failed', speed: 0, error: e, finishedAt: this.now() })
     }
   }
 
-  private async fetchAll(t: Task): Promise<void> {
+  /** 停在同一处的轮数；够了就清零，用户再点重试时重新数。 */
+  private isStuck(t: Task, e: unknown): boolean {
+    const server = e instanceof IncompleteError || (e instanceof ApiError && e.status >= 500)
+    const at = t.snap.received
+    const times = server ? (t.stuck.at === at ? t.stuck.times : 0) + 1 : 0
+    t.stuck = { at, times: times % MAX_STUCK }
+    return times >= MAX_STUCK
+  }
+
+  private async fetchAll(t: Task): Promise<string> {
     const { signal } = t.abort
     const { fileId, path } = t.snap
     for (let restarts = 0; ; restarts++) {
@@ -220,10 +263,12 @@ export class DownloadManager {
       }
       if (!changed) {
         this.set(t, { phase: 'checking', speed: 0 })
-        if (await this.sink.finish(path, sha256, size)) return
+        const saved = await this.sink.finish(path, sha256, size, await t.replace)
+        if (saved) return saved
         signal.throwIfAborted()
       }
       await this.discard(t)
+      signal.throwIfAborted()
       if (restarts >= MAX_RESTARTS) {
         throw new DownloadMismatch(changed ? '文件一直在变动，请稍后重试' : '下载的内容和服务器上的不一致，请重试')
       }
@@ -251,7 +296,7 @@ export class DownloadManager {
           await this.sleep(1000, signal)
           continue
         }
-        if (!isTransient(e) || attempt >= CHUNK_RETRY_DELAYS.length) throw e
+        if (!(isTransient(e) || isExpired(e)) || attempt >= CHUNK_RETRY_DELAYS.length) throw e
         await this.sleep(CHUNK_RETRY_DELAYS[attempt++]!, signal)
       }
     }

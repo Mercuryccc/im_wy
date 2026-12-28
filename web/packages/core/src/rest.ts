@@ -187,7 +187,7 @@ export class RestClient {
 
   /**
    * 断点续传：内容还是 etag 那一份时取 [begin, end)；变了返回 undefined（服务端会发来整个文件，不读它）。
-   * 没收全的按网络中断报 TypeError，和 fetch 断网一样。
+   * 没收全的报 IncompleteError，和 fetch 断网一样按网络中断处理。
    */
   async part(path: string, begin: number, end: number, etag: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
     const res = await this.send('GET', path, { signal }, (init) => {
@@ -199,11 +199,16 @@ export class RestClient {
       await res.body?.cancel()
       return undefined
     }
-    const data = await res.arrayBuffer()
-    if (data.byteLength !== end - begin) throw new TypeError('没有收全')
+    const data = await res.arrayBuffer().catch((e: unknown) => {
+      if (signal?.aborted) throw e
+    })
+    if (data?.byteLength !== end - begin) throw new IncompleteError('没有收全')
     return data
   }
 }
+
+/** 服务端答应给的内容没有收全：连接断在中间，或者服务端读文件出错（两种分不出来）。 */
+export class IncompleteError extends TypeError {}
 
 /** 一段二进制内容。 */
 export interface BytesPart {

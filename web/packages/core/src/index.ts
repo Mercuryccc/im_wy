@@ -113,6 +113,7 @@ export {
 export {
   DownloadManager,
   DownloadMismatch,
+  interruptReason,
   type DownloadManagerOptions,
   type DownloadPhase,
   type DownloadSink,
