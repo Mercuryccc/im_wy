@@ -41,3 +41,32 @@ func TestChatReport(t *testing.T) {
 		t.Errorf("重连 = %d %d", n, last)
 	}
 }
+
+// 上报没有确认、有人没等到全部已读、没打开的终端收到了成员已读，都算不达标。
+func TestReadReport(t *testing.T) {
+	run := func(change func([]chatDevice)) bool {
+		devices := make([]chatDevice, 10)
+		for i := range devices {
+			devices[i].Read = &readDevice{Open: i > 0, Sample: i == 1}
+			if i > 0 {
+				*devices[i].Read = readDevice{Open: true, Sample: i == 1, Marks: 2, Mark: []int64{5, 9}, Reads: 2, Bytes: 2000}
+			}
+		}
+		devices[0].Read.Notices, devices[1].Read.Full = 2, []int64{2010, 2100}
+		change(devices)
+		return readReport(devices)
+	}
+	if !run(func([]chatDevice) {}) || !readReport(make([]chatDevice, 3)) {
+		t.Error("一次不少、或没有测已读时应达标")
+	}
+	for what, change := range map[string]func([]chatDevice){
+		"少一次确认":     func(d []chatDevice) { d[3].Read.Mark = d[3].Read.Mark[:1] },
+		"没等到全部已读":   func(d []chatDevice) { d[1].Read.Full = d[1].Read.Full[:1] },
+		"没打开的收到了":   func(d []chatDevice) { d[0].Read.Reads = 1 },
+		"一条通知也没发出去": func(d []chatDevice) { d[0].Read.Notices, d[1].Read.Full = 0, nil },
+	} {
+		if run(change) {
+			t.Errorf("%s时应报不达标", what)
+		}
+	}
+}

@@ -21,6 +21,59 @@ type chatDevice struct {
 	Down     []int64        `json:"down"` // 断开的时刻
 	Up       []int64        `json:"up"`   // 每次认证成功的时刻
 	Errors   map[string]int `json:"errors"`
+	Read     *readDevice    `json:"read"`
+}
+
+// readDevice 是“大群里同时上报已读”那几次多出来的数据，字段的意思见 chat.js。
+type readDevice struct {
+	Open    bool    `json:"open"`
+	Sample  bool    `json:"sample"`
+	Notices int     `json:"notices"`
+	Marks   int     `json:"marks"`
+	Mark    []int64 `json:"mark"`
+	Reads   int     `json:"reads"`
+	Bytes   int64   `json:"bytes"`
+	Full    []int64 `json:"full"`
+}
+
+// readReport 汇总已读：上报一次不少，抽查的终端每条通知都等到了全部已读，没打开会话的一次成员已读也没收到。
+// 用时没有定过标准，只列出来。
+func readReport(devices []chatDevice) bool {
+	var mark, full []int64
+	var open, sample, notices, marks, reads, leaked int
+	var bytes int64
+	for _, d := range devices {
+		r := d.Read
+		if r == nil {
+			return true
+		}
+		notices += r.Notices
+		marks += r.Marks
+		mark, full = append(mark, r.Mark...), append(full, r.Full...)
+		if r.Sample {
+			sample++
+		}
+		if r.Open {
+			open++
+			reads += r.Reads
+			bytes += r.Bytes
+		} else {
+			leaked += r.Reads
+		}
+	}
+	line := func(label string, v []int64) {
+		d := millis(v)
+		fmt.Printf("- %s：P50 %d 毫秒，P95 %d 毫秒，P99 %d 毫秒，最长 %d 毫秒\n", label, quantile(d, .5).Milliseconds(),
+			quantile(d, .95).Milliseconds(), quantile(d, .99).Milliseconds(), quantile(d, 1).Milliseconds())
+	}
+	fmt.Printf("- %d 个终端打开着这个群，来了 %d 条通知；上报已读 %d 次，确认 %d 次\n", open, notices, marks, len(mark))
+	line("上报已读到收到确认", mark)
+	line(fmt.Sprintf("通知发出到看见全部已读（抽查 %d 个终端，应有 %d 次，实际 %d 次；服务端每 2 秒合并推一次）", sample, notices*sample, len(full)), full)
+	fmt.Printf("- 成员已读推送 %d 次，平均每次 %.1f KB；没打开这个群的 %d 个终端收到 %d 次（应为 0）\n",
+		reads, float64(bytes)/1e3/float64(max(1, reads)), len(devices)-open, leaked)
+	ok := notices > 0 && marks > 0 && len(mark) == marks && len(full) == notices*sample && leaked == 0
+	fmt.Printf("- 已读一次不少，只推给打开着的终端：%s\n", verdict(ok))
+	return ok
 }
 
 // restart 是一次重启：停掉旧进程、启动新进程、新进程就绪的时刻。
@@ -144,6 +197,7 @@ func chatReport(k6Log, restartLog string) error {
 		fmt.Printf("- 重启（%s）：停机 %.1f 秒后就绪；%d 个终端重新连上，最后一个在启动后 %.1f 秒、停掉后 %.1f 秒（启动后 10 秒内全部重连：%s）\n",
 			r.how, sec(r.ready-r.killed), n, sec(last-r.start), sec(last-r.killed), verdict(back))
 	}
+	ok = readReport(devices) && ok
 	if len(restarts) == 0 && (sum.Pushed != sum.Expected || sum.Acked != sum.Sent || len(sum.Errors) > 0) {
 		return fmt.Errorf("有消息没送到或出错")
 	}
