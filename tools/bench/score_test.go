@@ -13,26 +13,26 @@ func TestJudge(t *testing.T) {
 	const good, bad = "达标", "**不达标**"
 	for _, c := range []struct {
 		name, right, speed string
-		scores, syncs      [2]int // 压测前后的分数、每秒刷盘次数，比分数线高多少
+		scores, disk       [2]int // 压测前后的分数、最慢的一次刷盘，比线好多少
 		want               string // “合起来”后面的
 		ok                 bool
 	}{
-		{"都好", good, good, [2]int{100, 100}, [2]int{100, 100}, "达标", true},
-		{"慢了", good, bad, [2]int{100, 100}, [2]int{100, 100}, "**不达标**", false},
-		{"丢了", bad, good, [2]int{100, 100}, [2]int{100, 100}, "**不达标**", false},
-		{"机器太慢，用时正常", good, good, [2]int{-100, 100}, [2]int{100, 100}, "**机器太慢，快慢没有判定**；没有丢消息，没有出错", true},
-		{"机器太慢，用时也慢", good, bad, [2]int{100, -100}, [2]int{100, 100}, "**机器太慢，快慢没有判定**；没有丢消息，没有出错", true},
-		{"磁盘太慢", good, bad, [2]int{100, 100}, [2]int{100, -1}, "**机器太慢，快慢没有判定**；没有丢消息，没有出错", true},
-		{"机器太慢，丢了", bad, good, [2]int{-100, -100}, [2]int{100, 100}, "**不达标**；**机器太慢，别的快慢没有判定**", false},
-		{"机器太慢，到了 3 秒", good, "**不达标，到了 3 秒**", [2]int{-100, -100}, [2]int{100, 100}, "**不达标**；**机器太慢，别的快慢没有判定**", false},
+		{"都好", good, good, [2]int{100, 100}, [2]int{50, 50}, "达标", true},
+		{"慢了", good, bad, [2]int{100, 100}, [2]int{50, 50}, "**不达标**", false},
+		{"丢了", bad, good, [2]int{100, 100}, [2]int{50, 50}, "**不达标**", false},
+		{"机器太慢，用时正常", good, good, [2]int{-100, 100}, [2]int{50, 50}, "**机器太慢，快慢没有判定**；没有丢消息，没有出错", true},
+		{"机器太慢，用时也慢", good, bad, [2]int{100, -100}, [2]int{50, 50}, "**机器太慢，快慢没有判定**；没有丢消息，没有出错", true},
+		{"磁盘太慢", good, bad, [2]int{100, 100}, [2]int{50, -1}, "**机器太慢，快慢没有判定**；没有丢消息，没有出错", true},
+		{"机器太慢，丢了", bad, good, [2]int{-100, -100}, [2]int{50, 50}, "**不达标**；**机器太慢，别的快慢没有判定**", false},
+		{"机器太慢，到了 3 秒", good, "**不达标，到了 3 秒**", [2]int{-100, -100}, [2]int{50, 50}, "**不达标**；**机器太慢，别的快慢没有判定**", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			scores, result := filepath.Join(dir, "score"), filepath.Join(dir, "k6.md")
 			lines := `{"Model":"别的","Cores":4,"Score":1}` + "\n" // 更早的一次，不看
 			for i, d := range c.scores {
-				lines += fmt.Sprintf(`{"Model":"某型号","Cores":4,"Score":%d,"Syncs":%d,"Stolen":%d,"Total":%d,"Waited":%d,"At":%d}`+"\n",
-					minScore+d, minSyncs+c.syncs[i], 10+20*i, 1000*(i+1), 7+50*i, 1000*(i+1))
+				lines += fmt.Sprintf(`{"Model":"某型号","Cores":4,"Score":%d,"Slow":%d,"Stolen":%d,"Total":%d,"Waited":%d,"At":%d}`+"\n",
+					minScore+d, maxSync-c.disk[i], 10+20*i, 1000*(i+1), 7+50*i, 1000*(i+1))
 			}
 			text := "| 消息 | P95 < 1 秒：" + c.speed + " |\n\n- 没丢、没有出错：" + c.right + "\n- 快慢合起来：" + c.speed + "\n"
 			for path, s := range map[string]string{scores: lines, result: text} {
@@ -51,7 +51,7 @@ func TestJudge(t *testing.T) {
 				}
 			}
 			speed := c.speed
-			if min(c.scores[0], c.scores[1], c.syncs[0], c.syncs[1]) < 0 && !strings.Contains(speed, "，") {
+			if min(c.scores[0], c.scores[1], c.disk[0], c.disk[1]) < 0 && !strings.Contains(speed, "，") {
 				speed = "没有判定"
 			}
 			if n := strings.Count(got, "："+speed+" |\n") + strings.Count(got, "- 快慢合起来："+speed+"\n"); n != 2 {

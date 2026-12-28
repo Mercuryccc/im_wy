@@ -18,14 +18,15 @@ import (
 )
 
 // CI 每次分到的机器快慢能差一倍，压测端、服务端和数据库又在同一台上抢 CPU：同样的强度，慢的机器上用时能差四五倍。
-// 压测前后各用一段固定的计算和刷盘给机器打分，分数不够的，快慢不作判定。不看压测时的 CPU 占用：服务端自己变慢，占用也会高。
+// 压测前后各用一段固定的计算和刷盘给机器打分，太慢的，快慢不作判定。不看压测时的 CPU 占用：服务端自己变慢，占用也会高。
 
-// minScore 是分数线。CI 上打过 20 台：386 到 443 分的 9 台（AMD 7763、Intel 8370C、较慢的 AMD 9V74），466 到 762 分的 11 台。
-// 476 分的 Intel 8573C 上，混合压测时 CPU 平均 55%，P95 都不到 0.3 秒，还看得出服务端的快慢，所以线定在它下面的空档里。
-const minScore = 450
+// minScore 是分数线。CI 上带着打分压过 20 份混合压测，按两次里低的那次排：AMD 7763 有 5 份，359 到 375 分，上报已读的 P95 是
+// 0.6 到 0.9 秒，离 1 秒太近；接着是 Intel 8573C 的 3 份，413 到 425 分，0.4 到 0.5 秒，还看得出服务端的快慢；其余 12 份都在 433 分以上。
+const minScore = 400
 
-// minSyncs 是每秒刷盘次数的线。
-const minSyncs = 0
+// maxSync 是最慢的一次刷盘，毫秒。16 份量过的里，12 份在 41 毫秒以内；另外 4 份 240 到 432 毫秒，都是 AMD 9V74：分数有 477 到 516，
+// 磁盘却时不时停一下，混合压测的三份里有两份上报已读的 P95 接近 0.9 秒。每秒刷几次分不出来：最快的一档里也有只刷 4600 次的。
+const maxSync = 100
 
 // scoreRow 是打分用的数据，和服务端平常做的差不多：编解码 JSON、排序、查表、分配内存。
 type scoreRow struct {
@@ -194,7 +195,7 @@ func judge(scores, path string, to io.Writer) error {
 	if err != nil {
 		return err
 	}
-	slow := min(m[0].Score, m[1].Score) < minScore || min(m[0].Syncs, m[1].Syncs) < minSyncs
+	slow := min(m[0].Score, m[1].Score) < minScore || max(m[0].Slow, m[1].Slow) > maxSync
 	unsure := strings.NewReplacer("**不达标，", "**不达标，", "**不达标**", "没有判定", "达标", "没有判定") // 第一对是不换的
 	var out strings.Builder
 	right, speed := false, false
@@ -217,8 +218,8 @@ func judge(scores, path string, to io.Writer) error {
 		}
 		return fmt.Sprintf("%.1f%%", float64(to-from)*100/float64(end-begin))
 	}
-	_, _ = fmt.Fprintf(to, "%s- 机器：%s，%d 核；压测前、后各打 %.0f、%.0f 分，每秒刷盘 %.0f、%.0f 次，最慢的一次 %.0f 毫秒；低于 %d 分或 %d 次的不判定快慢\n",
-		text, m[1].Model, m[1].Cores, m[0].Score, m[1].Score, m[0].Syncs, m[1].Syncs, max(m[0].Slow, m[1].Slow), minScore, minSyncs)
+	_, _ = fmt.Fprintf(to, "%s- 机器：%s，%d 核；压测前、后各打 %.0f、%.0f 分，每秒刷盘 %.0f、%.0f 次，最慢的一次 %.0f 毫秒；低于 %d 分，或者最慢的一次超过 %d 毫秒，不判定快慢\n",
+		text, m[1].Model, m[1].Cores, m[0].Score, m[1].Score, m[0].Syncs, m[1].Syncs, max(m[0].Slow, m[1].Slow), minScore, maxSync)
 	_, _ = fmt.Fprintf(to, "- 压测期间：被别的虚拟机抢走的 CPU %s，有进程在等磁盘的时间 %s\n",
 		share(m[0].Stolen, m[1].Stolen, m[0].Total, m[1].Total), share(m[0].Waited, m[1].Waited, m[0].At, m[1].At))
 	if !right || !speed {
