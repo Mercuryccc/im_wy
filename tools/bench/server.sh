@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；50 人同时用 AI（模型服务是假的）；1 万个缩略图任务、
-# 几百份 Office 文档排队时的消息延迟；杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建搜索索引和知识库，再经搜索接口查询。
+# 大量 Office 文档排队时的消息延迟；杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建搜索索引和知识库，再经搜索接口查询。
 # 用法：bash tools/bench/server.sh <数据目录> [重建和搜索用的消息条数，默认 1000000] [文件库里的文本文件份数，默认 2500]。
 # 环境变量 ES_HEAP 是 Elasticsearch 的堆，默认 1g；1000 万条时用 4g。需要 Linux、Docker、make、Go；会清空本机
 # deploy/compose.dev.yml 起的 MySQL、Redis、RabbitMQ、Elasticsearch 里的数据，所以只在 CI 或专门的测试机上运行，
@@ -240,9 +240,9 @@ on_disk=$(find "$dir/data/blobs" -type f | wc -l)
 echo "- 磁盘上的文件 $on_disk 个，数据库里登记 $((ready + thumbs)) 个；多出来的是写完文件、提交前被杀留下的，没有记录引用"
 
 echo
-echo "### 几百份 Office 文档排队转换时的消息延迟，60 秒"
+echo "### 大量 Office 文档排队转换时的消息延迟，60 秒"
 echo
-documents=300 # 每份约 8000 字；一次只转一份，60 秒转不完
+documents=2000 # 每份约 8000 字，一次只转一份；CI 上 300 份不到 60 秒就转完了，要多到转不完
 unconverted() { scalar "SELECT COUNT(*) FROM blobs WHERE preview_status IN ('queued', 'converting')"; }
 stop_worker TERM
 stop_serve
@@ -259,7 +259,7 @@ left=$(unconverted)
 broken=$(scalar "SELECT COUNT(*) FROM blobs WHERE preview_status IN ('failed', 'timeout')")
 echo "- 压测期间转好 $((documents - left - broken)) 份，还有 $left 份在排队，转换失败 $broken 份"
 if ((broken > 0 || left == 0 || left == documents)); then
-  echo "没有一直在转换，这一步没有测到" >&2
+  echo "- **没有测到**：要一直在转、压测结束时还没转完，也没有失败的；已经转完的请加大份数"
   exit 1
 fi
 # 剩下的不转了，免得占着后面几步的 CPU

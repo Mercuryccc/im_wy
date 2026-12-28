@@ -65,7 +65,7 @@ jobs:
         if: always()
         run: bash tools/bench/annotate.sh "$RUNNER_TEMP/result.md"
 
-  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务和几百份 Office 文档排队，任务不丢不重，重建索引和搜索
+  # 用真实的 imserver：1000 个终端的消息延迟、重启后重连，1 万个任务和 2000 份 Office 文档排队，任务不丢不重，重建索引和搜索
   server:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || 60 }}
