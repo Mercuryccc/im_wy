@@ -21,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	_ "time/tzdata" // 镜像里没有时区数据时，TZ=Asia/Shanghai 照样生效
 
 	"github.com/gin-gonic/gin"
 
@@ -90,13 +91,26 @@ func run(args []string) error {
 
 	switch cmd {
 	case "serve":
+		logSettings(cfg, time.Now(), true)
 		return serve(ctx, cfg)
 	case "worker":
+		logSettings(cfg, time.Now(), false)
 		return worker(ctx, cfg)
 	case "migrate":
 		return migrateDB(ctx, cfg)
 	default:
 		return fmt.Errorf("未知子命令 %q，可用：serve、worker、migrate、version", cmd)
+	}
+}
+
+// logSettings 在启动时把两样写进日志：漏设了服务照常能用，不提醒很难发现。
+func logSettings(cfg config.Config, now time.Time, server bool) {
+	zone, offset := now.Zone()
+	if slog.Info("服务器时区", "zone", zone, "utc_offset", now.Format("-07:00"), "now", now.Format(time.DateTime)); offset == 0 {
+		slog.Warn("时区是 UTC：定时清理、保留期和“今日”都按它算，在中国会落在上班时间。请给 im-server 和 im-worker 设上 TZ=Asia/Shanghai，和宿主机一致")
+	}
+	if server && cfg.HTTPSAddr == "" && !cfg.Stubs {
+		slog.Warn("没有设置 IM_HTTPS_ADDR：登录、消息和文件全部走明文 HTTP，网络上的人能看到。只能用于本机开发，服务器上要设为 :443", "addr", cfg.HTTPAddr)
 	}
 }
 
