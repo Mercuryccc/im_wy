@@ -33,6 +33,9 @@ const WORDS = ['我们', '今天', '可以', '我', '会', '电', '我们 会议
 
 const trend = (name) => new Trend(name, true)
 const took = { ack: trend('ack'), push: trend('push'), mark: trend('mark'), search: trend('search'), fresh: trend('fresh'), upload: trend('upload'), download: trend('download'), first: trend('ai_first') }
+// 挂几个小时时另外比一比开头和最后各一成时间里的延迟，看有没有越来越慢
+const LONG = SECONDS >= 3600
+const ends = LONG ? { head: trend('push_head'), tail: trend('push_tail'), searchHead: trend('search_head'), searchTail: trend('search_tail') } : null
 const speed = new Trend('ai_speed')
 const count = Object.fromEntries(['sent', 'acked', 'expected', 'pushed', 'dropped', 'broad'].map((n) => [n, new Counter(n)]))
 const KINDS = { conn: '连接', msg: '消息', mark: '上报已读', search: '搜索', fresh: '新消息没搜到', upload: '上传', download: '下载', ai: 'AI' }
@@ -72,6 +75,11 @@ export default function () {
   const must = (res, status) => {
     if (res.status !== status) throw new Error(`${res.request.method} 返回 ${res.status || res.error}：${String(res.body).slice(0, 200)}`)
     return res
+  }
+  const compare = (head, tail, ms) => {
+    const left = (until - Date.now()) / 1000
+    if (LONG && left > SECONDS * 0.9) ends[head].add(ms)
+    if (LONG && left < SECONDS * 0.1) ends[tail].add(ms)
   }
   // 做一件事，出错只记下来，不影响别的
   const run = (kind, work) => work().catch((e) => fail(kind, e.message || e))
@@ -151,7 +159,11 @@ export default function () {
 
   const onMessage = (m, now) => {
     count.pushed.add(1)
-    if (m.kind === 'text') took.push.add(now - Number(m.content.text.split('|')[0]))
+    if (m.kind === 'text') {
+      const ms = now - Number(m.content.text.split('|')[0])
+      took.push.add(ms)
+      compare('head', 'tail', ms)
+    }
     if (m.kind === 'file' && first) {
       const [, to, sum] = m.content.file.name.split(/[ .]/) // “压测 收件人 校验和.bin”
       if (Number(to) === me.user) run('download', () => download(m.content.file, sum))
@@ -159,19 +171,17 @@ export default function () {
     if (m.conv_id === watching) mark(m.seq)
   }
 
-  // 开着的会话来了消息就上报，最多 1 秒一次，和客户端一样
+  // 开着的会话来了消息，等 1 秒再上报，期间又来的合成一次，和客户端一样（web/packages/core/src/sync.ts 的 markRead）
   let top = 0
   let marking = false
-  let lastMark = 0
   const mark = (seq) => {
     top = Math.max(top, seq)
     if (marking) return
     marking = true
     setTimeout(() => {
       marking = false
-      lastMark = Date.now()
       if (online) request('read.mark', { conv_id: watching, read_seq: top })
-    }, Math.max(0, lastMark + 1000 - Date.now()))
+    }, 1000)
   }
 
   // ---- 搜索 ----
@@ -185,7 +195,9 @@ export default function () {
   const search = async () => {
     const files = Math.random() < 0.2
     const conv = !files && Math.random() < 0.25 && me.convs.length > 0 ? pick(me.convs).id : 0
-    took.search.add((await find(pick(WORDS), conv, files)).timings.duration)
+    const ms = (await find(pick(WORDS), conv, files)).timings.duration
+    took.search.add(ms)
+    compare('searchHead', 'searchTail', ms)
   }
   // 第一个终端隔一阵发一条带特别的词的消息，看多久搜得到。每人每秒最多搜 5 次
   let probing = false
@@ -315,6 +327,8 @@ export function handleSummary(data) {
     row(`上传 ${FILE_KB} KB，三个请求合计`, 'upload'),
     row(`下载 ${FILE_KB} KB`, 'download'),
     ...(AI_USERS > 0 ? [row('AI 出第一个字', 'ai_first', 3000)] : []),
+    ...(LONG ? [row('对方收到，开头一成时间', 'push_head'), row('对方收到，最后一成时间', 'push_tail', 1000)] : []),
+    ...(LONG && SEARCH_EVERY > 0 ? [row('搜索，开头一成时间', 'search_head'), row('搜索，最后一成时间', 'search_tail', 1000)] : []),
   ]
   const errors = Object.keys(KINDS).map((k) => [KINDS[k], n(`failed_${k}`)])
   const all = n('acked') === n('sent') && n('pushed') === n('expected')
