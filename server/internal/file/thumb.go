@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"io"
 	"slices"
 	"time"
 
@@ -39,7 +40,9 @@ const (
 	thumbEdge      = 400
 	thumbQuality   = 85
 	thumbMaxBytes  = 64 << 20
-	thumbMaxPixels = 64 << 20 // 约 6700 万像素，手机的 5000 万像素照片也在内
+	thumbMaxPixels = 64 << 20         // 约 6700 万像素，手机的 5000 万像素照片也在内
+	thumbMaxScans  = 100              // 渐进式 JPEG 的扫描次数，常见的编码器不超过几十次
+	thumbDecode    = 20 * time.Second // 解码一张图的时限，正常的大图几秒就解完
 )
 
 var thumbExts = []string{"jpg", "jpeg", "png", "gif", "webp", "bmp"}
@@ -84,7 +87,7 @@ func (s *Service) queueThumb(ctx context.Context, tx *sql.Tx, blob BlobID, name 
 	return err
 }
 
-// badImage 是图片本身的问题（读不出、太大），重试也不会好，缩略图记为 failed。
+// badImage 是图片本身的问题（读不出、太大、解码太慢），重试也不会好，缩略图记为 failed。
 type badImage struct{ error }
 
 // thumbnail 为 blob 生成缩略图。begin 取任务的事务（由任务框架提交）。blob 已删除或已处理过时什么都不做。
@@ -95,7 +98,7 @@ func (s *Service) thumbnail(ctx context.Context, id BlobID, begin func() (*sql.T
 	} else if err != nil {
 		return err
 	}
-	jpg, err := s.makeThumb(id, b.DekWrapped, b.Size)
+	jpg, err := s.makeThumb(ctx, id, b.DekWrapped, b.Size)
 	var bad badImage
 	if err != nil && !errors.As(err, &bad) {
 		return err
@@ -128,7 +131,7 @@ func (s *Service) thumbnail(ctx context.Context, id BlobID, begin func() (*sql.T
 }
 
 // makeThumb 解密原图并生成 JPEG 缩略图。
-func (s *Service) makeThumb(id BlobID, wrapped []byte, size int64) ([]byte, error) {
+func (s *Service) makeThumb(ctx context.Context, id BlobID, wrapped []byte, size int64) ([]byte, error) {
 	if size > thumbMaxBytes {
 		return nil, badImage{fmt.Errorf("原图 %d 字节，超过 %d", size, thumbMaxBytes)}
 	}
@@ -143,22 +146,118 @@ func (s *Service) makeThumb(id BlobID, wrapped []byte, size int64) ([]byte, erro
 		return nil, err
 	}
 	data := buf.Bytes()
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	img, err := decodeImage(ctx, data, s.thumbLimit)
 	if err != nil {
-		return nil, badImage{err}
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > thumbMaxPixels {
-		return nil, badImage{fmt.Errorf("原图 %d×%d 像素，超过上限", cfg.Width, cfg.Height)}
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, badImage{err}
+		return nil, err
 	}
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, orient(scaleDown(img, thumbEdge), orientation(data)), &jpeg.Options{Quality: thumbQuality}); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+// decodeImage 在 limit 以内解码图片。图片不行、解得太慢时返回 badImage；ctx 自己到期时返回普通错误，任务会重试。
+func decodeImage(ctx context.Context, data []byte, limit time.Duration) (image.Image, error) {
+	tooBig := func(w, h int) error {
+		if w <= 0 || h <= 0 || int64(w)*int64(h) > thumbMaxPixels {
+			return badImage{fmt.Errorf("原图 %d×%d 像素，超过上限", w, h)}
+		}
+		return nil
+	}
+	if n := jpegScans(data); n > thumbMaxScans {
+		return nil, badImage{fmt.Errorf("JPEG 扫描 %d 次以上，超过上限", n)}
+	}
+	for _, d := range webpFrames(data) { // 解码器按帧的宽高分配内存，DecodeConfig 给的却是画布的
+		if err := tooBig(d.X, d.Y); err != nil {
+			return nil, err
+		}
+	}
+	dctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cfg, _, err := image.DecodeConfig(ctxReader{dctx, bytes.NewReader(data)})
+	if err == nil {
+		if err := tooBig(cfg.Width, cfg.Height); err != nil {
+			return nil, err
+		}
+		var img image.Image
+		if img, _, err = image.Decode(ctxReader{dctx, bytes.NewReader(data)}); err == nil {
+			return img, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return nil, badImage{err}
+}
+
+// ctxReader 在 ctx 到期以后不再读出内容，让解码器停下来（解码器自己不看 ctx，每次读几 KB）。
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r ctxReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+// jpegScans 数 JPEG 主图里有几次扫描（SOS 段），超过 thumbMaxScans 就不再往下数；不是 JPEG 时为 0。
+// 段按长度跳过、到 EOI 为止：EXIF 里的小图、动态照片附在后面的视频里都可能有同样的两个字节。
+func jpegScans(data []byte) (n int) {
+	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
+		return 0
+	}
+	for p := 2; n <= thumbMaxScans; {
+		k := bytes.IndexByte(data[p:], 0xff)
+		if k < 0 || p+k+1 >= len(data) {
+			break
+		}
+		p += k + 1
+		switch m := data[p]; {
+		case m == 0xff: // 填充，下一个字节再看
+			continue
+		case m == 0xd9: // EOI
+			return n
+		case m == 0, m == 1, m >= 0xd0 && m <= 0xd8: // 图像数据里的 0xff、没有长度的标记
+			p++
+			continue
+		case m == 0xda:
+			n++
+		}
+		if p+3 > len(data) {
+			break
+		}
+		if p += 1 + int(binary.BigEndian.Uint16(data[p+1:])); p > len(data) {
+			break
+		}
+	}
+	return n
+}
+
+// webpFrames 读出 WebP 里每一帧自己写的宽高；不是 WebP 时为空。
+func webpFrames(data []byte) (out []image.Point) {
+	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return nil
+	}
+	for p := 12; p+8 <= len(data); {
+		kind, n := string(data[p:p+4]), int64(binary.LittleEndian.Uint32(data[p+4:]))
+		b := data[p+8:]
+		switch {
+		case kind == "VP8 " && len(b) >= 10: // 3 字节帧头、3 字节起始码，宽高各 14 位
+			out = append(out, image.Pt(int(binary.LittleEndian.Uint16(b[6:])&0x3fff), int(binary.LittleEndian.Uint16(b[8:])&0x3fff)))
+		case kind == "VP8L" && len(b) >= 5: // 1 字节签名，宽高减 1 各 14 位
+			v := binary.LittleEndian.Uint32(b[1:])
+			out = append(out, image.Pt(int(v&0x3fff)+1, int(v>>14&0x3fff)+1))
+		}
+		if n += n & 1; n > int64(len(b)) {
+			break
+		}
+		p += 8 + int(n)
+	}
+	return out
 }
 
 // scaleDown 把 src 缩到最长边不超过 edge（不放大），透明处按白底合成。每个目标像素取它覆盖的源区域里
