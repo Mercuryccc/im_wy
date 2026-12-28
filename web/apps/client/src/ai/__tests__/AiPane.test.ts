@@ -231,7 +231,7 @@ describe('AI 助手的聊天区', () => {
     await w.get('[aria-label="更多"]').trigger('click')
     ;[...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((b) => b.textContent!.includes('删除'))!.click()
     await flushPromises()
-    expect(w.get('.mdl').text()).toContain('「报销」会从你的对话列表里移除，不能恢复。')
+    expect(w.get('.mdl').text()).toContain('“报销”会从你的对话列表里移除，不能恢复。')
     h.removeChat.mockResolvedValue(true)
     await w.get('.mdl .btn-dp').trigger('click')
     await flushPromises()

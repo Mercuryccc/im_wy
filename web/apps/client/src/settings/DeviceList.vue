@@ -138,7 +138,7 @@ async function confirm(): Promise<void> {
   <ImDialog
     v-if="asking"
     :title="asking === 'others' ? '下线其他所有设备' : '让这台设备下线'"
-    :body="asking === 'others' ? '除本机外，你登录着的设备都会退出登录，再用时要重新输入密码。' : `「${deviceName(asking)}」会退出登录，再用时要重新输入密码。`"
+    :body="asking === 'others' ? '除本机外，你登录着的设备都会退出登录，再用时要重新输入密码。' : `“${deviceName(asking)}”会退出登录，再用时要重新输入密码。`"
     confirm-text="下线"
     danger
     :busy="busy"

@@ -62,6 +62,17 @@ it('图片适应窗口：右侧面板打开、收起后按新的大小重算；�
   w.unmount()
 })
 
+it('文件已经看不到了：说明原因，不给点了也没用的下载和发到会话', async () => {
+  const buttons = (at: string) => {
+    state.value = { at, reason: '无权访问，或文件已删除' } as never
+    const w = mount(FilePreview)
+    const shown = ['下载', '发到会话'].filter((t) => w.findAll('.btn').some((b) => b.text() === t))
+    w.unmount()
+    return shown
+  }
+  expect([buttons('none'), buttons('gone')]).toEqual([['下载', '发到会话'], []])
+})
+
 it('从出处打开：空间列表晚到，标题下面的“某某的个人空间”换成“我的文件”', async () => {
   target.value = { file: { id: 2, name: '报销说明.pdf' }, space: { id: 40, name: '王强的个人空间' }, library: true }
   const w = mount(FilePreview)

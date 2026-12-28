@@ -180,7 +180,7 @@ describe('搜索页', () => {
     expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件', '联系人', '公告'])
     searchConvId.value = 1024
     await nextTick()
-    expect(wrapper.find('.sqb').text()).toContain('在「信息技术部」里搜索')
+    expect(wrapper.find('.sqb').text()).toContain('在“信息技术部”里搜索')
     expect(wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['消息', '文件'])
     // 关键词为空也交给调度器：由它把结果清掉（它不会发请求，见 @im/core 的 search.test.ts）
     expect(fake.searcher.search).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '', convId: 1024 }))

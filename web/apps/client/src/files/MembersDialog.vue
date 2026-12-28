@@ -78,7 +78,7 @@ onMounted(() => void load())
   <ImDialog
     title="成员权限"
     confirm-text="完成"
-    cancel-text="关闭"
+    cancel-text=""
     @cancel="closeDialog"
     @confirm="closeDialog"
   >

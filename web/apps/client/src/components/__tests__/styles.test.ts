@@ -14,6 +14,16 @@ it('菜单自己的类名（class="menu xx"）不和公共样式里的撞名：�
   expect(names.filter((n) => new RegExp(`(^|[,}\\s])(button)?\\.${n}(?![\\w-])`, 'm').test(css))).toEqual([])
 })
 
+it('界面上的文字用“”，不用「」：注释里引用文档标题的不算', () => {
+  const bad = (readdirSync(src, { recursive: true }) as string[])
+    .filter((f) => /\.(vue|ts)$/.test(f) && !f.includes('__tests__'))
+    .flatMap((f) => {
+      const code = readFileSync(path.join(src, f), 'utf8').replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|(^|\s)\/\/.*/g, '')
+      return /[「」]/.test(code) ? [f] : []
+    })
+  expect(bad).toEqual([])
+})
+
 it('组件里的样式不盖掉公共样式的选中状态：scoped 的 .ri、button.cli 比 .ri[aria-current] 优先', () => {
   const css = ['base', 'frame'].map((f) => readFileSync(path.join(src, `styles/${f}.css`), 'utf8')).join('\n')
   const states = new Set([...css.matchAll(/\.([\w-]+)\[aria-(?:current|selected|pressed|checked)/g)].map((m) => m[1]!))

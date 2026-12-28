@@ -68,7 +68,7 @@ export async function sendToConv(file: FileRef, conv: StoredConversation): Promi
   closeDialog()
   try {
     await messageSender.send?.(conv.id, 'file', { file: { id: file.id, name: file.name, size: file.size, mime: file.mime } })
-    toast(`已发到「${conversationTitle(conv)}」`, 'ok')
+    toast(`已发到“${conversationTitle(conv)}”`, 'ok')
   } catch (e) {
     toast(spaceErrorText(e, '没有发出去，请重试'), 'bad', 4000)
   }

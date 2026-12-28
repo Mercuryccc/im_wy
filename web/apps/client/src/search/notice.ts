@@ -119,7 +119,7 @@ export function idleNotice(keyword: string, scoped: boolean, convTitle: string, 
     if (tab === 'notices') return { kind: 'empty', title: '搜索公告', text: '输入标题或正文里的字，可以按时间筛选' }
     return {
       kind: 'empty',
-      title: scoped ? `在「${convTitle}」里搜索` : '搜索聊天记录和文件',
+      title: scoped ? `在“${convTitle}”里搜索` : '搜索聊天记录和文件',
       text: scoped ? '输入关键词，可以按发送人和时间筛选' : '输入关键词，可以按会话、发送人和时间筛选',
     }
   }
