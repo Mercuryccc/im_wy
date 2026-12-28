@@ -22,11 +22,11 @@ var failReasons = map[string]string{
 	protocol.CodeAuthRegistrationRejected: "注册申请被退回",
 }
 
-// record 写一条本人操作的日志：对象是账号 u，摘要是“姓名 做了什么”。
+// record 写一条本人操作的日志：对象是账号 u，摘要是“某某做了什么”。
 func (s *Service) record(ctx context.Context, action string, u User, ip, what string, detail map[string]any) {
 	e := AuditEntry{Action: action, ActorID: u.ID, Target: "user:" + strconv.FormatInt(u.ID, 10), IP: ip, Summary: what, Detail: detail}
 	if u.DisplayName != "" {
-		e.TargetLabel, e.Summary = u.DisplayName+"（"+u.Username+"）", u.DisplayName+" "+what
+		e.TargetLabel, e.Summary = u.DisplayName+"（"+u.Username+"）", u.DisplayName+what
 	}
 	s.audit.Record(ctx, e)
 }

@@ -39,7 +39,7 @@ func (s *Service) UpdateUser(ctx context.Context, a *Actor, userID int64, req pr
 		if err := x.mayUpdate(p, next, given); err != nil {
 			return err
 		}
-		return x.saveUser(ctx, p, next, "修改 "+next.label()+" 的资料")
+		return x.saveUser(ctx, p, next, "修改"+next.label()+"的资料")
 	})
 	if err != nil {
 		return nil, err

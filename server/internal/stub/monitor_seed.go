@@ -106,12 +106,12 @@ func (st *monitorState) seedCluster(now time.Time) {
 	}
 	st.addEvent(reboot, protocol.MonitorEventCluster, protocol.ToneWarn, "备机 server-b 重启，等待解锁",
 		"因系统更新重启；在 server-b 上执行 imctl unlock 解锁")
-	st.addAlert(protocol.MonitorAlertRedundancyLost, "", protocol.ToneBad, "失去冗余：备机 server-b 等待解锁",
-		"在 server-b 上执行 imctl unlock；解锁并同步完成前不能做计划内切换", reboot.Add(time.Minute), reboot.Add(28*time.Minute))
+	st.addAlert(protocol.MonitorAlertRedundancyLost, "", protocol.ToneBad, "失去冗余，主机再出故障时服务会中断",
+		"备机 server-b 等待解锁", reboot.Add(time.Minute), reboot.Add(28*time.Minute))
 	st.addEvent(reboot.Add(25*time.Minute), protocol.MonitorEventOps, protocol.ToneInfo, "server-b 已解锁",
 		"在 server-b 上执行 imctl unlock（系统账号 opsadmin）")
 	st.addEvent(reboot.Add(27*time.Minute), protocol.MonitorEventCluster, protocol.ToneOK, "备机 server-b 同步完成，恢复冗余",
-		"DRBD 已连接，两边都是 UpToDate")
+		"两台服务器的数据已经同步完")
 }
 
 // seedBackups：最近 10 天每天 02:00 的自动备份（3 天前那次因空间不足失败），以及 6 天前升级前的备份。
@@ -130,7 +130,7 @@ func (st *monitorState) seedBackups(now time.Time) {
 		if failed {
 			b.Status, b.Progress, b.Phase, b.Error = protocol.MonitorBackupFailed, 47, "写入文件", "备份目标空间不足"
 			failedAt = fin
-			st.addEvent(fin, protocol.MonitorEventBackup, protocol.ToneBad, title+"失败", "备份目标空间不足；清理备份主机的空间后在服务器上执行 imctl backup")
+			st.addEvent(fin, protocol.MonitorEventBackup, protocol.ToneBad, title+"失败", "备份目标空间不足")
 		} else {
 			total += added
 			b.Status, b.Progress, b.AddedBytes, b.TotalBytes, b.Verified = protocol.MonitorBackupSucceeded, 100, added, total, true
@@ -138,8 +138,8 @@ func (st *monitorState) seedBackups(now time.Time) {
 			st.addEvent(fin, protocol.MonitorEventBackup, protocol.ToneOK, title+"完成",
 				"新增 "+monitorBytes(added)+"，已校验，已复制到"+target)
 			if !failedAt.IsZero() {
-				st.addAlert(protocol.MonitorAlertBackupFailed, "", protocol.ToneBad, "自动备份失败：备份目标空间不足",
-					"清理备份主机的空间或更换备份目标后，在服务器上执行 imctl backup；下一次备份成功后自动恢复", failedAt, fin)
+				st.addAlert(protocol.MonitorAlertBackupFailed, "", protocol.ToneBad, "每日自动备份失败",
+					"备份目标空间不足。处理后在主机上执行 imctl backup；下一次备份成功后自动恢复", failedAt, fin)
 				failedAt = time.Time{}
 			}
 		}
@@ -300,10 +300,10 @@ func (st *monitorState) seedDead(s *Server, now time.Time) {
 	add(301, "im.search.index", "search.index_message", "消息 1024:342", esBusy, now.Add(-3*time.Hour-12*time.Minute))
 	add(302, "im.search.index", "search.index_message", "消息 1101:11", esBusy, now.Add(-3*time.Hour-11*time.Minute))
 
-	detail := "在后台“死信”里查看失败原因，修复后重新投递或放弃"
+	const detail = "重试用完仍然失败；请在概览页查看原因，再重新投递或放弃"
 	for _, t := range st.dead {
 		if t.Status != protocol.MonitorDeadPending {
-			st.addAlert(protocol.MonitorAlertDeadLetters, t.Queue, protocol.ToneWarn, monitorDeadTitle(t.Queue), detail, t.DeadAt, *t.HandledAt)
+			st.addAlert(protocol.MonitorAlertDeadLetters, t.Queue, protocol.ToneWarn, monitorDeadTitle(t.Queue, 1), detail, t.DeadAt, *t.HandledAt)
 		}
 	}
 	for _, q := range monitorQueues {
@@ -314,18 +314,18 @@ func (st *monitorState) seedDead(s *Server, now time.Time) {
 			}
 		}
 		if !first.IsZero() {
-			st.addAlert(protocol.MonitorAlertDeadLetters, q.Name, protocol.ToneWarn, monitorDeadTitle(q.Name), detail, first, time.Time{})
+			st.addAlert(protocol.MonitorAlertDeadLetters, q.Name, protocol.ToneWarn, monitorDeadTitle(q.Name, st.pendingDead(q.Name)), detail, first, time.Time{})
 		}
 	}
 }
 
-func monitorDeadTitle(queue string) string {
+func monitorDeadTitle(queue string, n int64) string {
 	for _, q := range monitorQueues {
 		if q.Name == queue {
-			return q.Label + "队列有待处理的死信"
+			queue = q.Label
 		}
 	}
-	return "队列 " + queue + " 有待处理的死信"
+	return fmt.Sprintf("“%s”有 %d 个任务失败", queue, n)
 }
 
 // seedCerts：三张证书都还早到期。

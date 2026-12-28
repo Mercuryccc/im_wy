@@ -186,7 +186,7 @@ func TestAdminDevices(t *testing.T) {
 	c.expectClose(protocol.WSCloseKicked)
 	apiErr(t, call(t, srv, http.MethodGet, "/api/v1/auth/me", win.AccessToken, "", nil), http.StatusUnauthorized, protocol.CodeUnauthorized)
 	apiErr(t, adminDo(t, srv, sys, http.MethodPost, devices+"/"+win.DeviceID+"/kick", nil), http.StatusNotFound, protocol.CodeNotFound)
-	if k := adminLogs(s, "admin.device.kick"); len(k) != 2 || k[1].Target != "device:"+win.DeviceID || k[1].Summary != "张伟 的 Windows 终端" {
+	if k := adminLogs(s, "admin.device.kick"); len(k) != 2 || k[1].Target != "device:"+win.DeviceID || k[1].Summary != "张伟的 Windows 终端" {
 		t.Fatalf("admin.device.kick = %+v", k)
 	}
 

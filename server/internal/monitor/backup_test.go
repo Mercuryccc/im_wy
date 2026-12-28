@@ -132,7 +132,7 @@ func TestBackupList(t *testing.T) {
 	var got []int64
 	for cursor, pages := "", 0; pages < 3; pages++ {
 		var l protocol.MonitorBackupListResponse
-		if code := e.call(t, "GET", "/backups?limit=2&cursor="+cursor, "", &l); code != 200 || l.Policy != nil || l.NextRunAt != nil || len(l.Commands) != 4 || !strings.Contains(l.RestoreGuide, "imctl restore") {
+		if code := e.call(t, "GET", "/backups?limit=2&cursor="+cursor, "", &l); code != 200 || l.Policy != nil || l.NextRunAt != nil || len(l.Commands) != 4 || !strings.Contains(l.RestoreGuide, "复制这条命令") || l.Commands[1].Command != "imctl restore <快照 ID>" {
 			t.Fatalf("列表 = %d %+v", code, l)
 		}
 		for _, b := range l.Items {

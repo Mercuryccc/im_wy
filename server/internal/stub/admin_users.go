@@ -199,7 +199,7 @@ func (s *Server) adminGetUser(r *adminReq) (int, any, *apiError) {
 	if e != nil {
 		return 0, nil, e
 	}
-	s.adminLog(r, "admin.user.view", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "查看 "+adminUserLabel(u)+" 的资料", nil)
+	s.adminLog(r, "admin.user.view", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "查看"+adminUserLabel(u)+"的资料", nil)
 	return http.StatusOK, s.adminUserView(u), nil
 }
 
@@ -432,7 +432,7 @@ func (s *Server) adminUpdateUser(r *adminReq) (int, any, *apiError) {
 	if len(revoked) > 0 {
 		detail["revoked_roles"] = revoked
 	}
-	s.adminLog(r, "admin.user.update", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "修改 "+adminUserLabel(u)+" 的资料", detail)
+	s.adminLog(r, "admin.user.update", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "修改"+adminUserLabel(u)+"的资料", detail)
 	return http.StatusOK, s.adminUserView(u), nil
 }
 
@@ -489,7 +489,7 @@ func (s *Server) adminDisable(r *adminReq, u *user, reason string) (*protocol.Ad
 	target := fmt.Sprintf("user:%d", u.id)
 	s.adminLog(r, "admin.user.disable", target, adminUserLabel(u), summary, map[string]any{"reason": reason, "revoked_devices": devices, "revoked_roles": revoked})
 	if len(transferred)+len(untransferred) > 0 {
-		s.adminLog(r, "admin.user.disable_cleanup", target, adminUserLabel(u), fmt.Sprintf("禁用账号 %s 后转让群主 %d 个群，删除文件夹共享 0 个", adminUserLabel(u), len(transferred)),
+		s.adminLog(r, "admin.user.disable_cleanup", target, adminUserLabel(u), fmt.Sprintf("禁用账号 %s后转让群主 %d 个群，删除文件夹共享 0 个", adminUserLabel(u), len(transferred)),
 			map[string]any{"transferred": transferred, "untransferred": untransferred, "removed_shares": 0}) // 接口桩不删共享
 	}
 	return &protocol.AdminUserDisableResponse{User: s.adminUserView(u), TransferredGroups: len(transferred),
@@ -554,7 +554,7 @@ func (s *Server) adminResetPw(r *adminReq, u *user) (*protocol.AdminPasswordRese
 	delete(s.failures, u.username)
 	devices := s.adminRevokeAll(u, protocol.WSKickAdmin, "管理员已将你的账号下线，请重新登录")
 	s.adminLog(r, "admin.user.reset_password", fmt.Sprintf("user:%d", u.id), adminUserLabel(u),
-		"重置 "+adminUserLabel(u)+" 的密码", map[string]any{"revoked_devices": devices})
+		"重置"+adminUserLabel(u)+"的密码", map[string]any{"revoked_devices": devices})
 	return &protocol.AdminPasswordResetResponse{InitialPassword: pw, MustChangePassword: u.mustChange}, nil
 }
 
@@ -579,7 +579,7 @@ func (s *Server) adminUnlockUser(r *adminReq) (int, any, *apiError) {
 		return http.StatusNoContent, nil, nil // 没有锁定：不写日志
 	}
 	delete(s.failures, u.username)
-	s.adminLog(r, "admin.user.unlock", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "解除 "+adminUserLabel(u)+" 的锁定", nil)
+	s.adminLog(r, "admin.user.unlock", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "解除"+adminUserLabel(u)+"的锁定", nil)
 	return http.StatusNoContent, nil, nil
 }
 
@@ -610,7 +610,7 @@ func (s *Server) adminMoveDept(r *adminReq, u *user, from, to int64) (bool, *api
 		detail["revoked_roles"] = revoked
 	}
 	s.adminLog(r, "admin.user.update", fmt.Sprintf("user:%d", u.id), adminUserLabel(u),
-		fmt.Sprintf("把 %s 从%s调到%s", adminUserLabel(u), s.deptRef(from).Name, s.deptRef(to).Name), detail)
+		fmt.Sprintf("把%s从%s调到%s", adminUserLabel(u), s.deptRef(from).Name, s.deptRef(to).Name), detail)
 	return true, nil
 }
 
@@ -892,7 +892,7 @@ func (s *Server) adminSetRoles(r *adminReq) (int, any, *apiError) {
 	before := u.roles
 	u.roles = roles
 	s.adminSyncGroups(u)
-	s.adminLog(r, "admin.role.update", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "设置 "+adminUserLabel(u)+" 的管理角色",
+	s.adminLog(r, "admin.role.update", fmt.Sprintf("user:%d", u.id), adminUserLabel(u), "设置"+adminUserLabel(u)+"的管理角色",
 		map[string]any{"before": before, "after": roles})
 	return http.StatusOK, s.adminUserView(u), nil
 }

@@ -9,7 +9,7 @@ vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client
 
 const isolation: AdminVisibilityRule = { id: 1, kind: 'dept_isolation', enabled: true, depts: [{ id: 3, name: '信息技术部' }, { id: 4, name: '综合办公室' }], updated_at: '2026-12-20T01:12:00Z' }
 const hiding: AdminVisibilityRule = {
-  id: 2, kind: 'user_hidden', enabled: false, hidden_users: [{ id: 12, display_name: '赵磊' }], visible_depts: [{ id: 3, name: '信息技术部' }], visible_users: [{ id: 41, display_name: '周敏' }], updated_at: '2026-12-20T01:12:00Z',
+  id: 2, kind: 'user_hidden', enabled: false, hidden_users: [{ id: 12, display_name: '赵磊', dept_name: '信息技术部', title: '部门主任' }], visible_depts: [{ id: 3, name: '信息技术部' }], visible_users: [{ id: 41, display_name: '周敏', dept_name: '综合办公室', title: '' }], updated_at: '2026-12-20T01:12:00Z',
 }
 const fields = (over: Partial<AdminFieldVisibilityList> = {}): AdminFieldVisibilityList => ({
   items: [{ field: 'phone', scope: 'same_dept' }, { field: 'extension', scope: 'all' }, { field: 'office', scope: 'all' }],

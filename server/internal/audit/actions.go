@@ -31,7 +31,7 @@ var groups = []struct {
 		"visibility_rule.create", "新建可见性规则", "visibility_rule.update", "修改可见性规则", "visibility_rule.delete", "删除可见性规则",
 		"field_visibility.update", "设置资料字段可见范围",
 		"device.query", "查看终端", "device.kick", "强制下线", "device.wipe", "远程擦除", "settings.update", "修改系统设置",
-		"dead_task.requeue", "重新投递死信", "dead_task.discard", "放弃死信", "retention.run", "保留期清理", "blob_gc.run", "回收无引用文件",
+		"dead_task.requeue", "重新投递失败的后台任务", "dead_task.discard", "放弃失败的后台任务", "retention.run", "保留期清理", "blob_gc.run", "回收无引用文件",
 		"denied", "后台接口拒绝访问"}},
 	{"audit.", []string{"denied", "操作日志接口拒绝访问", "log.query", "查询操作日志", "chain.verify", "校验哈希链"}},
 	{"search.", []string{"reconcile.run", "搜索索引对账修复", "reindex.run", "重建搜索索引"}},

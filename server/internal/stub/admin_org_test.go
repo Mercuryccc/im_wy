@@ -28,7 +28,7 @@ func TestAdminDepts(t *testing.T) {
 	all := list(sys)
 	it := all[3]
 	if len(all) != 6 || it.Code != "D-0102" || it.MemberCount != 4 || it.TotalCount != 6 || len(it.Leaders) != 2 ||
-		len(it.Admins) != 1 || it.Admins[0].ID != 21 || *it.ParentID != 1 || all[1].ParentID != nil {
+		len(it.Admins) != 1 || it.Admins[0] != (protocol.AdminUserRef{ID: 21, DisplayName: "李娜", DeptName: "信息技术部", Title: "部门副主任"}) || *it.ParentID != 1 || all[1].ParentID != nil {
 		t.Fatalf("depts = %+v", all)
 	}
 	mine := list(dept)
@@ -240,7 +240,7 @@ func TestAdminVisibility(t *testing.T) {
 	}
 
 	res := adminWant[protocol.AdminVisibilityRuleListResponse](t, adminDo(t, srv, sys, http.MethodGet, rules, nil), http.StatusOK)
-	if len(res.Items) != 1 || res.Items[0].ID != 501 || res.Items[0].HiddenUsers[0].ID != 12 || len(res.Items[0].VisibleUsers) != 1 {
+	if len(res.Items) != 1 || res.Items[0].ID != 501 || res.Items[0].HiddenUsers[0] != (protocol.AdminUserRef{ID: 12, DisplayName: "赵磊", DeptName: "信息技术部", Title: "部门主任"}) || len(res.Items[0].VisibleUsers) != 1 {
 		t.Fatalf("rules = %+v", res)
 	}
 	for body, field := range map[string]string{

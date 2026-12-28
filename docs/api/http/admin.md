@@ -423,7 +423,7 @@
 | `code` | string | 部门编号，如 `D-0102`，没有时缺省 |
 | `sort` | number | 同级排序，小的在前 |
 | `leaders` | object[] | 部门领导 `{id, display_name}`，第一个是部门负责人（原型“部门负责人 赵磊”）；同 [org.md](org.md) 的 `leader_ids` |
-| `admins` | object[] | 部门管理员 `{id, display_name}` |
+| `admins` | object[] | 部门管理员 `{id, display_name, dept_name, title}`：`dept_name` 是主部门名称，`title` 是在主部门的职务，没有时是空字符串 |
 | `member_count` | number | 直属本部门、账号未禁用的人数 |
 | `total_count` | number | 本部门及全部下级部门里账号未禁用的人数，一人多部门只算一次（也是部门群的人数） |
 
@@ -690,9 +690,9 @@
 | `kind` | string | `dept_isolation`（部门隔离）或 `user_hidden`（人员隐藏） |
 | `enabled` | boolean | 是否生效 |
 | `depts` | object[] | `dept_isolation`：互相隔离的两个部门 `{id, name}`，各含下级部门；双方互相看不到人和部门、不能发起单聊 |
-| `hidden_users` | object[] | `user_hidden`：被隐藏的人 `{id, display_name}` |
+| `hidden_users` | object[] | `user_hidden`：被隐藏的人 `{id, display_name, dept_name, title}`，后两项同部门对象的 `admins` |
 | `visible_depts` | object[] | `user_hidden`：能看到他们的部门（含下级部门） |
-| `visible_users` | object[] | `user_hidden`：另外能看到他们的人 |
+| `visible_users` | object[] | `user_hidden`：另外能看到他们的人，字段同 `hidden_users` |
 | `updated_at` | string | 最后修改时间 |
 
 - 被隐藏的人自己看别人不受影响。

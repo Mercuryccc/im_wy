@@ -41,18 +41,11 @@ func ruleView(snap *org.Snapshot, r org.Rule) protocol.AdminVisibilityRule {
 		}
 		return out
 	}
-	users := func(ids []int64) []protocol.UserRef {
-		out := []protocol.UserRef{}
-		for _, id := range ids {
-			out = append(out, userRef(snap, id))
-		}
-		return out
-	}
 	v := protocol.AdminVisibilityRule{ID: r.ID, Kind: r.Kind, Enabled: r.Enabled, UpdatedAt: r.UpdatedAt}
 	if r.Kind == org.RuleDeptIsolation {
 		v.Depts = depts(r.DeptIDs)
 	} else {
-		v.HiddenUsers, v.VisibleDepts, v.VisibleUsers = users(r.HiddenUserIDs), depts(r.VisibleDeptIDs), users(r.VisibleUserIDs)
+		v.HiddenUsers, v.VisibleDepts, v.VisibleUsers = adminRefs(snap, r.HiddenUserIDs), depts(r.VisibleDeptIDs), adminRefs(snap, r.VisibleUserIDs)
 	}
 	return v
 }
@@ -63,6 +56,25 @@ func userRef(snap *org.Snapshot, id int64) protocol.UserRef {
 		ref.DisplayName = u.DisplayName
 	}
 	return ref
+}
+
+// adminRefs 是带主部门和职务的人员引用，顺序同 ids；快照里没有的只有 id。
+func adminRefs(snap *org.Snapshot, ids []int64) []protocol.AdminUserRef {
+	out := []protocol.AdminUserRef{}
+	for _, id := range ids {
+		ref := protocol.AdminUserRef{ID: id}
+		if u, ok := snap.User(id); ok {
+			ref.DisplayName = u.DisplayName
+			if len(u.Depts) > 0 { // 主部门在前
+				ref.Title = u.Depts[0].Title
+				if d, ok := snap.Dept(u.Depts[0].DeptID); ok {
+					ref.DeptName = d.Name
+				}
+			}
+		}
+		out = append(out, ref)
+	}
+	return out
 }
 
 // uniq 去掉重复的 ID，保留顺序。

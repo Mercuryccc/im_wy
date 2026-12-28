@@ -39,7 +39,7 @@ func deptViews(ctx context.Context, q *db.Queries, snap *org.Snapshot) ([]protoc
 	}
 	admins := map[int64][]int64{}
 	for _, r := range roles {
-		if r.Role == protocol.AuthRoleDeptAdmin {
+		if _, ok := snap.User(r.UserID); ok && r.Role == protocol.AuthRoleDeptAdmin {
 			admins[r.DeptID] = append(admins[r.DeptID], r.UserID)
 		}
 	}
@@ -57,7 +57,7 @@ func deptViews(ctx context.Context, q *db.Queries, snap *org.Snapshot) ([]protoc
 	for _, id := range snap.LiveDepts() {
 		d, _ := snap.Dept(id)
 		v := briefDept(d)
-		v.Code, v.Leaders, v.Admins, v.MemberCount, v.TotalCount = codes[id], refs(d.LeaderIDs), refs(admins[id]), direct[id], total[id]
+		v.Code, v.Leaders, v.Admins, v.MemberCount, v.TotalCount = codes[id], refs(d.LeaderIDs), adminRefs(snap, admins[id]), direct[id], total[id]
 		out = append(out, v)
 	}
 	parent := func(d protocol.AdminDept) int64 {
@@ -72,7 +72,7 @@ func deptViews(ctx context.Context, q *db.Queries, snap *org.Snapshot) ([]protoc
 
 // briefDept 只有 id、parent_id、name、sort：给部门管理员看的所管部门的上级。
 func briefDept(d *org.Dept) protocol.AdminDept {
-	v := protocol.AdminDept{ID: d.ID, Name: d.Name, Sort: d.Sort, Leaders: []protocol.UserRef{}, Admins: []protocol.UserRef{}}
+	v := protocol.AdminDept{ID: d.ID, Name: d.Name, Sort: d.Sort, Leaders: []protocol.UserRef{}, Admins: []protocol.AdminUserRef{}}
 	if d.ParentID != 0 {
 		v.ParentID = &d.ParentID
 	}
