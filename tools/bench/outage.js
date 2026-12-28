@@ -213,18 +213,17 @@ export async function probe() {
 }
 
 export async function chat() {
-  const me = devices[exec.scenario.iterationInTest]
+  const index = exec.scenario.iterationInTest
+  const me = devices[index] // 一人两个终端，挨着放
   const until = Date.now() + SECONDS * 1000
-  const out = { chat: true, events: [], sent: [], acked: [], expected: 0, pushed: 0, again: [], holes: [], twice: [], late: 0, down: [] }
+  const out = { chat: true, user: me.user, nth: (index % 2) + 1, events: [], sent: [], acked: [], expected: 0, pushed: 0, again: [], holes: [], twice: [], late: 0, down: [] }
   let conn = null
 
-  // 每个会话收到的最大序号，和跳过去的那些。自己发的不会推送，从回执里记。断线以后漏掉的由客户端重新对账补上，
-  // 这里不补，重连后从收到的第一条重新算起
-  let tops = new Map()
-  let missed = false
+  // 每个会话收到的最大序号，和跳过去的那些。自己发的不会推送，从回执里记。本来就不该断线，断线时漏掉的也照样算漏
+  const tops = new Map()
   const holes = new Map() // “会话 序号” → 发现的时刻
   const note = (conv, seq, pushed) => {
-    const top = tops.has(conv) ? tops.get(conv) : missed ? seq - 1 : TOP
+    const top = tops.get(conv) ?? TOP
     for (let s = top + 1; s < seq; s++) holes.set(`${conv} ${s}`, Date.now())
     if (seq > top) tops.set(conv, seq)
     else if (holes.delete(`${conv} ${seq}`)) out.late += pushed ? 1 : 0
@@ -241,8 +240,6 @@ export async function chat() {
         conn = null
         if (Date.now() >= until) return
         out.down.push(Date.now())
-        tops = new Map()
-        missed = true
         again(0)
       })
     } catch {
@@ -262,7 +259,7 @@ export async function chat() {
       if (got) {
         out.acked.push(d.id)
         note(c.id, got.seq, false)
-        // 写进数据库的时间比这一次发出的早：上一次其实成了，只是没收到响应，服务端不再推送
+        // 写进数据库的时间比这一次发出的早：上一次其实成了，只是没收到响应。那一次推送过没有，汇总时看别的终端收到没有
         if (Date.parse(got.created_at) < at) out.again.push([c.id, got.seq, c.expect])
         else out.expected += c.expect
         return
@@ -279,6 +276,7 @@ export async function chat() {
     await sleep(1000)
   }
   conn?.close()
+  out.tops = Object.fromEntries(tops)
   out.holes = [...holes].map(([k, at]) => [...k.split(' ').map(Number), at])
   console.log(JSON.stringify(out))
 }

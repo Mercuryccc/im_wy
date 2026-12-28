@@ -52,8 +52,8 @@ func fineOutage(cuts string) *outageCase {
 	c.replace("申请下载票据", 11, 41, "HTTP 500")
 	c.replace("就绪检查", 11, 43, "HTTP 503")
 	c.chats = []terminal{
-		{Chat: true, Sent: []string{oneID, twoID}, Acked: []string{oneID, twoID}, Expected: 4},
-		{Chat: true, Pushed: 4},
+		{Chat: true, User: 7, Nth: 1, Sent: []string{oneID, twoID}, Acked: []string{oneID, twoID}, Expected: 4, Tops: map[int64]int64{12: 102}},
+		{Chat: true, User: 7, Nth: 2, Pushed: 4, Tops: map[int64]int64{12: 102}},
 	}
 	return c
 }
@@ -75,7 +75,7 @@ func (c *outageCase) run(t *testing.T) (string, error) {
 		}
 	}
 	var out strings.Builder
-	err := reportOutage(filepath.Join(dir, "log"), filepath.Join(dir, "cuts"), filepath.Join(dir, "ids"), 2, &out)
+	err := reportOutage(filepath.Join(dir, "log"), filepath.Join(dir, "cuts"), filepath.Join(dir, "ids"), len(c.chats), &out)
 	return out.String(), err
 }
 
@@ -134,9 +134,9 @@ func TestOutageReport(t *testing.T) {
 		"多了":   {func(c *outageCase) { c.ids = append(c.ids, "别的") }, "数据库里多出 1 条没有发过的消息"},
 		"推送少了": {func(c *outageCase) { c.chats[1].Pushed = 3 }, "推送的次数对不上：应收到 4 次，实际 3 次"},
 		"推送缺了一条": {func(c *outageCase) { c.chats[1].Pushed, c.chats[1].Holes = 3, [][3]int64{{12, 101, 22300}} },
-			"没有收到的推送有 1 个，前几个：第 2 个终端，会话 12 序号 101，停 Redis 后 12.3 秒发现"},
+			"没有收到的推送有 1 个，前几个：用户 7 的第 2 个终端，会话 12 序号 101，停 Redis 后 12.3 秒发现"},
 		"推送重复": {func(c *outageCase) { c.chats[1].Twice = [][3]int64{{12, 101, 5000}} },
-			"重复收到的推送有 1 个，前几个：第 2 个终端，会话 12 序号 101，停服务之前"},
+			"重复收到的推送有 1 个，前几个：用户 7 的第 2 个终端，会话 12 序号 101，停服务之前"},
 	} {
 		o := fineOutage(redisCut)
 		c.change(o)
@@ -146,27 +146,49 @@ func TestOutageReport(t *testing.T) {
 	}
 }
 
-// 停 MySQL 时什么都不能用是应当的；已经写进数据库、响应没收到的，重发时不再推送，不算少。
+// 停 MySQL 时什么都不能用是应当的，断线不是。重发只拿到第一次结果的消息，第一次推送过没有，看别的终端收到没有。
 func TestOutageMySQL(t *testing.T) {
-	fine := func() *outageCase {
-		c := fineOutage(mysqlCut)
-		for _, name := range functions[:4] {
-			c.replace(name, 11, 41, "internal")
+	for name, c := range map[string]struct {
+		change func(*outageCase)
+		want   string // 没有不达标时报告里要有的
+		bad    []string
+	}{
+		"没来得及推送": {func(c *outageCase) {
+			c.chats[0].Again = [][3]int64{{12, 101, 2}}
+			c.chats[1].Pushed, c.chats[1].Holes = 2, [][3]int64{{12, 101, 50000}}
+		}, "另有 1 条已经写进数据库", nil},
+		"没来得及推送，后面也没有新的": {func(c *outageCase) {
+			c.chats[0].Again = [][3]int64{{12, 102, 2}}
+			c.chats[1].Pushed, c.chats[1].Tops = 2, map[int64]int64{12: 101}
+		}, "另有 1 条已经写进数据库", nil},
+		"推送过，只是响应晚了": {func(c *outageCase) { c.chats[0].Again = [][3]int64{{12, 101, 2}} }, "应收到推送 4 次，实际 4 次", nil},
+		"推送过，有一个终端漏了": {func(c *outageCase) {
+			c.chats[0].Again = [][3]int64{{12, 101, 2}}
+			c.chats[1].Pushed = 2
+			c.chats = append(c.chats, terminal{Chat: true, User: 8, Nth: 1, Pushed: 1, Tops: map[int64]int64{12: 102}, Holes: [][3]int64{{12, 101, 50000}}})
+		}, "", []string{"没有收到的推送有 1 个，前几个：用户 8 的第 1 个终端，会话 12 序号 101", "推送的次数对不上：应收到 4 次，实际 3 次"}},
+		"断线": {func(c *outageCase) { c.chats[1].Down, c.chats[0].Expected = []int64{15000}, 4 }, "",
+			[]string{"停 MySQL 时不该断线，有 1 个终端断了 1 次"}},
+		"就绪检查一直是好的": {func(c *outageCase) { c.replace("就绪检查", 0, 90, ""); c.chats[0].Expected = 4 }, "",
+			[]string{"停 MySQL 时“就绪检查”应当返回“HTTP 503”，没有出现"}},
+	} {
+		o := fineOutage(mysqlCut)
+		for _, f := range functions[:4] {
+			o.replace(f, 11, 41, "internal")
 		}
-		c.chats[0].Expected, c.chats[0].Again = 2, [][3]int64{{12, 101, 2}}
-		c.chats[1].Pushed, c.chats[1].Holes, c.chats[1].Down = 2, [][3]int64{{12, 101, 50000}}, []int64{15000}
-		return c
-	}
-	got, err := fine().run(t)
-	if err != nil || !strings.Contains(got, "另有 1 条已经写进数据库") || !strings.Contains(got, "这段时间有 1 个终端断线") {
-		t.Errorf("都符合要求却报了：%v\n%s", err, got)
-	}
-	after, never := fine(), fine()
-	after.chats[1].Down = []int64{60000}
-	never.replace("就绪检查", 0, 90, "")
-	for want, c := range map[string]*outageCase{"停 MySQL 时不该断线，有 1 个终端断了 1 次": after, "停 MySQL 时“就绪检查”应当返回“HTTP 503”，没有出现": never} {
-		if got, err := c.run(t); err == nil || strings.Count(got, "- **") != 1 || !strings.Contains(got, want) {
-			t.Errorf("没有报出 %q：%v\n%s", want, err, got)
+		o.chats[0].Expected = 2 // 另外 2 次是重发才拿到结果的那一条
+		c.change(o)
+		got, err := o.run(t)
+		if (err != nil) != (c.bad != nil) || strings.Count(got, "- **") != len(c.bad) || !strings.Contains(got, c.want) {
+			t.Errorf("%s：%v\n%s", name, err, got)
+		}
+		if c.bad == nil && strings.Contains(c.want, "应收到") && strings.Contains(got, "另有") {
+			t.Errorf("%s：推送过的不该算成没推送：\n%s", name, got)
+		}
+		for _, want := range c.bad {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s：没有报出 %q：\n%s", name, want, got)
+			}
 		}
 	}
 	if _, err := readCuts(filepath.Join(t.TempDir(), "没有")); err == nil {

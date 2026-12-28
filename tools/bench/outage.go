@@ -44,16 +44,28 @@ type try struct {
 // terminal 是一个聊天终端的记录；试别的功能的只有 Events。
 type terminal struct {
 	Chat   bool     `json:"chat"`
+	User   int      `json:"user"`
+	Nth    int      `json:"nth"`    // 这个人的第几个终端
 	Events [][4]any `json:"events"` // 功能、开始的时刻、用了几毫秒、没成的原因
 	Sent   []string `json:"sent"`   // 消息 ID
 	Acked  []string `json:"acked"`
 	// Expected 是应收到推送的次数，不含 Again；Pushed 是收到的。
 	Expected, Pushed int
-	Again            [][3]int64 `json:"again"` // 重发只拿到第一次的结果，服务端不再推送：会话、序号、本来应收到推送的连接数
-	Holes            [][3]int64 `json:"holes"` // 序号跳过去了、后来也没补上的：会话、序号、发现的时刻
-	Twice            [][3]int64 `json:"twice"` // 收到两次的：会话、序号、时刻
-	Late             int        `json:"late"`  // 比后面的晚到的
-	Down             []int64    `json:"down"`  // 断线的时刻
+	Again            [][3]int64      `json:"again"` // 重发只拿到第一次的结果：会话、序号、应收到推送的连接数
+	Tops             map[int64]int64 `json:"tops"`  // 各会话收到的最大序号
+	Holes            [][3]int64      `json:"holes"` // 序号跳过去了、后来也没补上的：会话、序号、发现的时刻
+	Twice            [][3]int64      `json:"twice"` // 收到两次的：会话、序号、时刻
+	Late             int             `json:"late"`  // 比后面的晚到的
+	Down             []int64         `json:"down"`  // 断线的时刻
+}
+
+func (t *terminal) String() string {
+	return fmt.Sprintf("用户 %d 的第 %d 个终端", t.User, t.Nth)
+}
+
+// got 看一条消息这个终端收到了没有；自己发的也算。
+func (t *terminal) got(conv, seq int64) bool {
+	return t.Tops[conv] >= seq && !slices.ContainsFunc(t.Holes, func(h [3]int64) bool { return h[0] == conv && h[1] == seq })
 }
 
 type outageReport struct {
@@ -165,11 +177,7 @@ func (r *outageReport) cut(c cut) {
 	}
 	lines, times := r.down(func(at int64) bool { return at >= c.stopped && at < c.to })
 	r.print("这段时间有 %d 个终端断线，共 %d 次。\n\n", lines, times)
-	from := c.stopped
-	if c.all {
-		from = c.up
-	}
-	if lines, times = r.down(func(at int64) bool { return at >= from && at < c.to }); times > 0 {
+	if times > 0 {
 		r.fail("停 %s 时不该断线，有 %d 个终端断了 %d 次", c.name, lines, times)
 	}
 	r.print("| 功能 | 停着时试了几次 | 没成（含降级） | P95（停之前） | 停着时没成的原因 | 恢复后没成的 | 服务能用后多久全好 |\n| --- | --- | --- | --- | --- | --- | --- |\n")
@@ -312,9 +320,9 @@ func (r *outageReport) messages(stored []string) {
 	for _, id := range stored {
 		in[id] = true
 	}
-	again := map[[2]int64]bool{}
+	never := map[[2]int64]bool{} // 第一次写进了数据库、没来得及推送的，重发时服务端也不再推送
 	var unsure, lost, holes, twice []string
-	sent, acked, expected, pushed, late, spare := 0, 0, 0, 0, 0, 0
+	sent, acked, expected, pushed, late := 0, 0, 0, 0, 0
 	for _, t := range r.chats {
 		sent, acked, expected, pushed, late = sent+len(t.Sent), acked+len(t.Acked), expected+t.Expected, pushed+t.Pushed, late+t.Late
 		for _, id := range t.Sent {
@@ -328,24 +336,29 @@ func (r *outageReport) messages(stored []string) {
 			}
 		}
 		for _, a := range t.Again {
-			again[[2]int64{a[0], a[1]}] = true
-			spare += int(a[2])
+			conv, seq := a[0], a[1]
+			// 别的终端有一个收到，就是推送过，只是响应晚了：照样一次不能少
+			if slices.ContainsFunc(r.chats, func(o terminal) bool { return (o.User != t.User || o.Nth != t.Nth) && o.got(conv, seq) }) {
+				expected += int(a[2])
+			} else {
+				never[[2]int64{conv, seq}] = true
+			}
 		}
 	}
-	for i, t := range r.chats {
+	for _, t := range r.chats {
 		for _, h := range t.Holes {
-			if !again[[2]int64{h[0], h[1]}] {
-				holes = append(holes, fmt.Sprintf("第 %d 个终端，会话 %d 序号 %d，%s发现", i+1, h[0], h[1], r.when(h[2])))
+			if !never[[2]int64{h[0], h[1]}] {
+				holes = append(holes, fmt.Sprintf("%s，会话 %d 序号 %d，%s发现", &t, h[0], h[1], r.when(h[2])))
 			}
 		}
 		for _, h := range t.Twice {
-			twice = append(twice, fmt.Sprintf("第 %d 个终端，会话 %d 序号 %d，%s", i+1, h[0], h[1], r.when(h[2])))
+			twice = append(twice, fmt.Sprintf("%s，会话 %d 序号 %d，%s", &t, h[0], h[1], r.when(h[2])))
 		}
 	}
 	r.print("\n- 发出 %d 条消息，最后都确认的 %d 条；数据库里 %d 条\n", sent, acked, len(stored))
 	r.print("- 按成员应收到推送 %d 次，实际 %d 次；比后面的晚到的 %d 次（客户端会等前面的，不算错）\n", expected, pushed, late)
-	if len(again) > 0 {
-		r.print("- 另有 %d 条已经写进数据库、但响应没收到，重发只拿到第一次的结果，服务端不再推送：不计入应收到的，客户端收到下一条或重新对账时补上\n", len(again))
+	if len(never) > 0 {
+		r.print("- 另有 %d 条已经写进数据库、但没来得及推送和响应，重发只拿到第一次的结果，服务端也不再推送：不计入应收到的，客户端收到下一条或重新对账时补上\n", len(never))
 	}
 	r.examples("到最后也没有确认的消息", unsure)
 	r.examples("确认过、数据库里却没有的消息", lost)
@@ -354,8 +367,7 @@ func (r *outageReport) messages(stored []string) {
 	if len(stored) > acked+len(unsure) {
 		r.fail("数据库里多出 %d 条没有发过的消息", len(stored)-acked-len(unsure))
 	}
-	// 只拿到第一次结果的那几条，第一次可能已经推送过
-	if pushed < expected || pushed > expected+spare {
+	if pushed != expected {
 		r.fail("推送的次数对不上：应收到 %d 次，实际 %d 次", expected, pushed)
 	}
 }
