@@ -865,8 +865,8 @@ function clearKeyword(): void {
         <SearchNotice
           v-if="notice"
           :notice="notice"
-          @retry="run"
           icon="files"
+          @retry="run"
         />
         <template v-else>
           <template
@@ -948,8 +948,8 @@ function clearKeyword(): void {
             <SearchNotice
               v-else-if="group.notice && group.notice.kind !== 'empty'"
               :notice="group.notice"
-              @retry="run"
               icon="files"
+              @retry="run"
             />
             <p
               v-else
@@ -966,8 +966,8 @@ function clearKeyword(): void {
         <SearchNotice
           v-if="notice"
           :notice="notice"
-          @retry="run"
           icon="notice-horn"
+          @retry="run"
         />
         <template v-else>
           <NoticeHits
@@ -994,8 +994,8 @@ function clearKeyword(): void {
         <SearchNotice
           v-if="notice"
           :notice="notice"
-          @retry="run"
           icon="contacts"
+          @retry="run"
         />
         <template v-else>
           <div
