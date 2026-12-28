@@ -140,6 +140,7 @@ pub fn run() {
             plugins::download::save_dialog,
             plugins::download::pick_folder,
             plugins::download::reveal_path,
+            plugins::partial::download_target,
             plugins::partial::download_open,
             plugins::partial::download_write,
             plugins::partial::download_finish,
