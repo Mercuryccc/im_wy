@@ -374,7 +374,7 @@
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| `q` | string | 必填，至少 1 个字符 |
+| `q` | string | 必填，1 到 100 字，超过时 `fields.q` 为 `too_long`。空格分开的词都要符合，不重复的前 10 个以后的不看 |
 | `limit` | number | 默认 20，最大 50 |
 
 响应 200：`{items: [{user: {id, display_name}, username, depts: [{id, name}], state}]}`，按相关度排列。

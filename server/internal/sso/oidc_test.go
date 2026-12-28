@@ -2,6 +2,7 @@ package sso
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -142,6 +143,50 @@ func TestParkedSize(t *testing.T) {
 	}
 	if to := open("\x01"); to.Query().Get("error") != "invalid_request" || len(e.kv) != 1 { // 控制字符写成 JSON 放大 6 倍
 		t.Errorf("太大时 = %.200s，存了 %d 条", to, len(e.kv))
+	}
+}
+
+// 各参数都到上限、全部写成 %XX 的授权地址照样收得到，HTTP/1.1 和 HTTP/2 都是；大得多的在读请求头时就拒绝。
+func TestLongestAuthorize(t *testing.T) {
+	var got int
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = httpapi.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = len(r.URL.Query()) }))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	params := []string{}
+	for _, k := range authorizeParams {
+		n := 100
+		switch k {
+		case "state", "nonce", "redirect_uri": // 登记的回调地址最长 2048 字节
+			n = stateMax
+		case "scope", "prompt", "login_hint", "id_token_hint":
+			n = paramMax
+		}
+		params = append(params, k+"="+strings.Repeat("%3C", n))
+	}
+	longest := strings.Join(params, "&")
+	h1 := srv.Client().Transport.(*http.Transport).Clone()
+	h1.ForceAttemptHTTP2, h1.TLSNextProto = false, map[string]func(string, *tls.Conn) http.RoundTripper{}
+	h1.TLSClientConfig.NextProtos = nil
+	for proto, client := range map[string]*http.Client{"HTTP/2.0": srv.Client(), "HTTP/1.1": {Transport: h1}} {
+		for query, want := range map[string]int{longest: http.StatusOK, longest + strings.Repeat("&x=1", 30<<10): http.StatusRequestHeaderFieldsTooLarge} {
+			req, _ := http.NewRequest(http.MethodGet, srv.URL+"/oauth2/authorize?"+query, nil)
+			req.Header.Set("User-Agent", strings.Repeat("a", 300))
+			req.Header.Add("Cookie", "im_sso="+strings.Repeat("a", 43))
+			got = 0
+			resp, err := client.Do(req)
+			if err != nil {
+				if want == http.StatusOK {
+					t.Errorf("%s，%d 字节 = %.200s", proto, len(query), err)
+				}
+				continue // 对方不等读完就断开，或者客户端先按对方给的上限不发
+			}
+			_ = resp.Body.Close()
+			if resp.Proto != proto || resp.StatusCode != want || want == http.StatusOK && got != len(authorizeParams) {
+				t.Errorf("%s，%d 字节 = %s %d，收到 %d 个参数", proto, len(query), resp.Proto, resp.StatusCode, got)
+			}
+		}
 	}
 }
 

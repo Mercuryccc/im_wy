@@ -20,12 +20,14 @@ const (
 const (
 	headerTimeout = 10 * time.Second
 	idleTimeout   = 2 * time.Minute
+	// headerMax 是请求行和请求头合起来的上限，默认的 1 MB 太宽。最长的是登录授权地址：各参数都到上限、全部写成 %XX 时约 68 KB。
+	headerMax = 96 << 10
 )
 
 // NewServer 返回带时限的 http.Server，地址和 TLS 由调用方填。`OPTIONS *` 也交给 h：net/http 自带的处理不经过我们的中间件，
 // 只发一半请求体时会一直等。
 func NewServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout, DisableGeneralOptionsHandler: true}
+	return &http.Server{Handler: h, ReadHeaderTimeout: headerTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: headerMax, DisableGeneralOptionsHandler: true}
 }
 
 // BodyWithin 让请求体要在 limit 之内收完，到时间断开；用在路由上可以改掉默认的 bodyTimeout。

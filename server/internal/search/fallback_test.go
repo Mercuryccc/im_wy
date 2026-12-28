@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -225,6 +226,37 @@ func TestScanCursor(t *testing.T) {
 	step("本人的上一个还没有完", 0, "rate_limitedmap[retry_after:2]", 0)
 	leave()
 	step("完了", 1, "", 0)
+}
+
+// 只有消息索引不能用时，别的索引搜得到也不影响会话内搜索接着翻页。
+func TestScanCursorOtherIndex(t *testing.T) {
+	conn := mysqltest.New(t)
+	e := &env{conn: conn, store: im.NewStore(conn)}
+	a := e.group(t, 1)
+	e.send(t, a, 1, protocol.MsgKindText, "评审一")
+	e.send(t, a, 1, protocol.MsgKindText, "评审二")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		failed := 0
+		if strings.HasPrefix(r.URL.Path, "/"+messages.name) {
+			failed = 1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"_shards":{"failed":%d},"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`, failed)
+	}))
+	defer srv.Close()
+	s := NewService(conn, NewIndex(es.New(srv.URL, "", ""), ""), e.store, nil)
+	c := condition{q: "评审", sort: protocol.SearchSortTime, limit: 1}
+	first, err := s.Messages(t.Context(), 1, a, 0, c)
+	if err != nil || len(first.Items) != 1 || first.NextCursor == "" {
+		t.Fatalf("首页 = %+v %v", first, err)
+	}
+	if _, err := s.Files(t.Context(), 1, a, 0, c); err != nil {
+		t.Fatalf("搜文件 = %v", err)
+	}
+	c.cursor = first.NextCursor
+	if next, err := s.Messages(t.Context(), 1, a, 0, c); err != nil || len(next.Items) != 1 || next.Items[0].Message.ID == first.Items[0].Message.ID {
+		t.Errorf("下一页 = %+v %v", next, err)
+	}
 }
 
 // 每人一个、一共 4 个；满了等着，有人结束就轮到。
