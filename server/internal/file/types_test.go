@@ -20,6 +20,10 @@ func TestNameProblem(t *testing.T) {
 		strings.Repeat("文", 256):  "too_long",
 		string([]byte{0xff, 'a'}): "invalid_char",
 	}
+	for _, r := range "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" { // 改变文字方向的，会让扩展名显示在别处
+		cases["工资表"+string(r)+"xcod.exe"] = "invalid_char"
+	}
+	cases["👨\u200d👩\u200d👧 合影.jpg"] = "" // 表情里的连接符不算
 	for name, want := range cases {
 		if got := NameProblem(name); got != want {
 			t.Errorf("NameProblem(%q) = %q，应为 %q", name, got, want)

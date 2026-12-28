@@ -329,7 +329,7 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `name` | string | 文件名 |
+| `name` | string | 文件名，规则同 [files.md](http/files.md) 的「文件名规则」，不合规的整条消息不收 |
 | `size` | number | 字节数 |
 | `mime` | string | MIME 类型 |
 | `sha256` | string | 整个文件的 SHA-256，小写十六进制；恢复后上传文件、把文件绑定到消息都靠它 |

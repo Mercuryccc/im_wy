@@ -653,7 +653,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 接口 | 接口桩的行为 |
 | --- | --- |
 | `GET /api/v1/files/policy` | 返回上面的默认值 |
-| `POST /api/v1/files/uploads` | 依次校验 name（1～255 字，不含 `/ \ : * ? " < > \|` 和控制字符）、size ≥ 1、sha256（64 位小写十六进制）、purpose（只收 chat、space、notice、sticker，其他返回 invalid_request）及各用途的必填项。再查大小（413 file_too_large）、类型（400 file_type_not_allowed，details 有 ext、type_rule）和目标：chat 时会话不存在 404、不是成员 403 not_member；space 时目录不存在 404、只读 403 space_readonly、容量不足 409 space_quota_exceeded；notice 只允许系统管理员和部门管理员，否则 403 forbidden。同一人、同一内容、同一用途和目标的未完成会话直接取回（200，文件名改为本次的）。已有相同 sha256 和大小的文件时进入 `challenge`，否则 `uploading`，201 |
+| `POST /api/v1/files/uploads` | 依次校验 name（1～255 字，不含 `/ \ : * ? " < > \|`、控制字符和改变文字方向的字符）、size ≥ 1、sha256（64 位小写十六进制）、purpose（只收 chat、space、notice、sticker，其他返回 invalid_request）及各用途的必填项。再查大小（413 file_too_large）、类型（400 file_type_not_allowed，details 有 ext、type_rule）和目标：chat 时会话不存在 404、不是成员 403 not_member；space 时目录不存在 404、只读 403 space_readonly、容量不足 409 space_quota_exceeded；notice 只允许系统管理员和部门管理员，否则 403 forbidden。同一人、同一内容、同一用途和目标的未完成会话直接取回（200，文件名改为本次的）。已有相同 sha256 和大小的文件时进入 `challenge`，否则 `uploading`，201 |
 | `GET /api/v1/files/uploads/{upload_id}` | 返回会话，`received` 是 Base64 位图（高位在前）。别人的或不存在 404，过期 410 file_upload_expired |
 | `POST /api/v1/files/uploads/{upload_id}/proof` | 真实校验 SHA-256(nonce ‖ 内容[offset, offset+length))。答对后按当前策略和目标再查一次，建文件记录并 completed。答错 400 file_upload_proof_failed，转为 uploading。不在 challenge 状态 409 conflict（details.status） |
 | `PUT /api/v1/files/uploads/{upload_id}/chunks/{index}` | 请求体是二进制。校验 index 范围、`X-Chunk-SHA256`、长度（超过分块大小 413 payload_too_large；长度不对 400，fields.body 为 wrong_length）、哈希（400 chunk_hash_mismatch）。已收到的块不覆盖。在 challenge 状态上传分块会取消挑战。会话已完成 409 conflict |
