@@ -6,7 +6,7 @@ import { im } from '../../client'
 import ConversationList from '../../conversations/ConversationList.vue'
 import { aiStatus } from '../../im/ai'
 import { activeConvId, dissolveGroup, view } from '../../im/session'
-import { transferPanelReachable } from '../../im/transfers'
+import { imageViewerOpen, transferPanelReachable } from '../../im/transfers'
 import { closePreview, openPreview } from '../../preview/state'
 import MainShell from '../MainShell.vue'
 import { member, track, useFakeLayout } from '../../test/support'
@@ -189,7 +189,7 @@ it('预览文件库的文件：开着面板时标题栏不放按钮，焦点跟�
   aiStatus.value = undefined
 })
 
-it('传输列表看不看得到：只有消息页打开着会话、没有预览盖着时', async () => {
+it('传输列表看不看得到：只有消息页打开着会话、没有预览、大图盖着时', async () => {
   view.value = 'messages'
   open()
   const seen = [transferPanelReachable.value]
@@ -197,10 +197,14 @@ it('传输列表看不看得到：只有消息页打开着会话、没有预览�
   await nextTick()
   seen.push(transferPanelReachable.value)
   closePreview()
+  imageViewerOpen.value = true
+  await nextTick()
+  seen.push(transferPanelReachable.value)
+  imageViewerOpen.value = false
   view.value = 'files'
   await nextTick()
   seen.push(transferPanelReachable.value)
   view.value = 'messages'
   await nextTick()
-  expect([...seen, transferPanelReachable.value]).toEqual([true, false, false, true])
+  expect([...seen, transferPanelReachable.value]).toEqual([true, false, false, false, true])
 })

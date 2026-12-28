@@ -467,8 +467,10 @@ async function onDownload(vm: MessageVM): Promise<void> {
   const msg = vm.localFile?.canReceive ? activeMessages.value.find((m) => m.id === vm.key) : undefined
   if (msg && vm.file) {
     if (msg.kind === 'image' && (await receiveImage(msg))) return
-    const path = msg.p2p?.saving ?? (await pickSavePath(vm.file.name))
-    if (path && !savePathTaken(path)) await receiveFile(msg, path)
+    // 接着收上次没收完的：位置早就选好了，没有地方可以换；和下载撞上时后存的那个会换名
+    const saving = msg.p2p?.saving
+    const path = saving ?? (await pickSavePath(vm.file.name))
+    if (path && (saving || !savePathTaken(path))) await receiveFile(msg, path)
     return
   }
   if (blockedOffline()) return
