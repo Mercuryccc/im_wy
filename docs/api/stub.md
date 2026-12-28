@@ -107,7 +107,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `msg.send` | 校验 `id`（UUIDv7）、`kind` 和内容：<br>- 文字不能为空，最多 5000 字；<br>- @ 的人必须在会话里；<br>- @所有人只能在群聊里用，普通成员用返回 `forbidden`；<br>- 引用的消息必须在本会话、本人看得到。<br>文字消息的引用由服务端补全 `seq`、发送者、类型和摘要。<br>图片、文件、表情的检查和补全、退群后发消息、AI 对话见「会话与群管理、消息」。<br>同一发送者在同一会话重复发同一 `id`，返回第一次的结果，不再推送；别人或别的会话用过的 `id` 返回 `conflict`。<br>全员禁言的群里普通成员返回 `conv_muted` |
 | `msg.push` | 推给会话成员的全部在线终端，不推给发出这条消息的连接。<br>单聊对方不在线时，接口桩过 1 秒以对方身份回一条“（接口桩自动回复）收到：……”，只开一个客户端也能收到 `msg.push` |
 | `sync.convs` | 返回本人的会话，按置顶优先、最后一条消息时间倒序。<br>`unread`、`mention_seq`、`readonly_reason`、`status` 按当前数据计算；已退出、被移出、群已解散的会话见「会话与群管理、消息」 |
-| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled` |
+| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled`。不按字节截断，也不限频 |
 | `read.mark` | 只增不减，超过最大序号按最大序号记；有变化时用 `read.push`（`self`）通知本人的其他终端 |
 | 其他帧类型 | 回 `invalid_request` |
 

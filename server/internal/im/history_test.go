@@ -23,6 +23,71 @@ func seqsOf(items []protocol.Message) []int64 {
 	return out
 }
 
+// 一页编码后超过 1 MB 就截断，剩下的下一页取；一条也要返回。限频按人计。
+func TestPageBytes(t *testing.T) {
+	e := newSendEnv(t)
+	ctx := context.Background()
+	g := newGroup(t, e.svc.store, 1, 2)
+	const n = 60
+	long := strings.Repeat("<", 5000) // 编码后每个 6 字节，一条约 30 KB
+	for i := 1; i <= n; i++ {
+		if _, err := e.send(1, g, i, "text", `{"text":"`+long+`"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := func(v any, items int) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil || items == 0 || len(b) > pageBytes+200 {
+			t.Errorf("一页 %d 条，%d 字节，%v", items, len(b), err)
+		}
+	}
+	var got []int64
+	for after, more := int64(0), true; more; {
+		r, err := e.svc.SyncMsgs(ctx, 2, protocol.SyncMsgsRequest{ConvID: g, AfterSeq: after})
+		if err != nil {
+			t.Fatal(err)
+		}
+		size(r, len(r.Items))
+		got, more = append(got, seqsOf(r.Items)...), r.HasMore
+		after = got[len(got)-1]
+	}
+	if len(got) != n || got[0] != 1 || got[n-1] != n {
+		t.Errorf("补齐到 %v", got)
+	}
+	got = nil
+	for before, more := int64(0), true; more; {
+		r, err := e.svc.History(ctx, 2, g, before, historyMax)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size(r, len(r.Items))
+		got, more = append(seqsOf(r.Items), got...), r.HasMore
+		before = got[0]
+	}
+	if len(got) != n || got[0] != 1 || got[n-1] != n {
+		t.Errorf("往前翻到 %v", got)
+	}
+
+	huge := protocol.Message{Content: json.RawMessage(`"` + strings.Repeat("x", pageBytes) + `"`)}
+	if k, err := fitPage(3, func(int) protocol.Message { return huge }); k != 1 || err != nil {
+		t.Errorf("一条就超过时返回 %d 条，%v", k, err)
+	}
+
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
+	_, err := e.svc.SyncMsgs(ctx, 2, protocol.SyncMsgsRequest{ConvID: g})
+	wantCode(t, err, protocol.CodeRateLimited)
+	if deny.got != "sync.msgs 2 2000 次 / 1m0s" {
+		t.Errorf("限频 = %s", deny.got)
+	}
+	_, err = e.svc.SyncConvs(ctx, 2)
+	wantCode(t, err, protocol.CodeRateLimited)
+	if deny.got != "sync.convs 2 120 次 / 1m0s" {
+		t.Errorf("限频 = %s", deny.got)
+	}
+}
+
 func TestSyncMsgsAndHistory(t *testing.T) {
 	e := newSendEnv(t)
 	ctx := context.Background()

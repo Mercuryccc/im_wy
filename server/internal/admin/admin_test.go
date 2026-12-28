@@ -93,13 +93,9 @@ func (e *env) Online(id string) bool {
 }
 func (e *env) OnlineDevices() []gateway.Identity { return e.online }
 
-func (e *env) PushDevices(ids []string, t string, d any) {
-	raw, _ := json.Marshal(d)
-	e.frames = append(e.frames, fmt.Sprint(ids, t, string(raw)))
-}
-
-func (e *env) Close(id string, code int, reason string) {
-	e.frames = append(e.frames, fmt.Sprint(id, " ", code, " ", reason))
+func (e *env) CloseWith(id string, event any, code int, reason string) {
+	raw, _ := json.Marshal(event)
+	e.frames = append(e.frames, fmt.Sprint(id, " ", string(raw), " ", code, " ", reason))
 }
 
 func (e *env) RecallWindowChanged(context.Context) { e.frames = append(e.frames, "recall_window") }
