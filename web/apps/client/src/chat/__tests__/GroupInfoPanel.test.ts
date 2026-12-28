@@ -11,7 +11,7 @@ function mountPanel(partial: Partial<StoredConversation>, members: ConvMember[] 
   const c = conv({ id: 3001, name: '项目周会', owner_id: ME, ...partial })
   return track(
     mount(GroupInfoPanel, {
-      props: { conv: c, caps: conversationCaps(c, ME), members, nameOf: () => undefined, avatarOf: () => undefined },
+      props: { conv: c, caps: conversationCaps(c, ME), members, meId: ME, nameOf: () => undefined, avatarOf: () => undefined },
     }),
   )
 }
@@ -28,6 +28,15 @@ describe('群信息栏', () => {
     expect(members.text()).toContain('成员2')
     expect(members.text()).toContain('管理')
     expect(members.findAll('.mm .ell').map((m) => m.text())).toEqual(['王强', '李娜'])
+  })
+
+  it('点别的成员弹出资料卡；本人的不能点', async () => {
+    const wrapper = mountPanel({})
+    const [me, li] = wrapper.findAll('.mm')
+    await me!.trigger('click')
+    expect([me!.element.tagName, wrapper.emitted('person')]).toEqual(['SPAN', undefined])
+    await li!.trigger('click')
+    expect(wrapper.emitted('person')).toEqual([[{ id: 21, display_name: '李娜' }, li!.element]])
   })
 
   it('已解散的群：不显示人数、成员和管理入口', () => {

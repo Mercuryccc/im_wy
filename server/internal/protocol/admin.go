@@ -68,6 +68,8 @@ type AdminUser struct {
 	Email string `json:"email,omitempty"`
 	// JoinedOn 是入职日期，格式 YYYY-MM-DD，可空。
 	JoinedOn string `json:"joined_on,omitempty"`
+	// Office 是办公室，可空。
+	Office string `json:"office,omitempty"`
 	// Depts 是所属部门、职务和排序，主部门在最前。
 	Depts []OrgMembership `json:"depts"`
 	// Roles 是管理角色；普通用户为空列表。
@@ -133,6 +135,8 @@ type AdminUserCreateRequest struct {
 	Email string `json:"email,omitempty"`
 	// JoinedOn 是入职日期，YYYY-MM-DD，可空。
 	JoinedOn string `json:"joined_on,omitempty"`
+	// Office 是办公室，最多 64 字，可空。
+	Office string `json:"office,omitempty"`
 	// Depts 是所属部门，至少一个，有且只有一个 primary；主部门的职务必填。
 	Depts []OrgMembership `json:"depts"`
 }
@@ -157,6 +161,8 @@ type AdminUserUpdateRequest struct {
 	Email *string `json:"email,omitempty"`
 	// JoinedOn 是入职日期；传空字符串表示清空。
 	JoinedOn *string `json:"joined_on,omitempty"`
+	// Office 是办公室，最多 64 字；传空字符串表示清空。
+	Office *string `json:"office,omitempty"`
 	// Depts 出现时整体替换所属部门。部门管理员也传完整列表：管理范围外的条目必须原样保留，
 	// 范围内的条目可以增删改，改后主部门仍须在管理范围内。用指针区分没传和空列表（空列表返回 invalid_request）。
 	Depts *[]OrgMembership `json:"depts,omitempty"`

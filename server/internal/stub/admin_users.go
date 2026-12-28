@@ -205,6 +205,12 @@ func (s *Server) adminGetUser(r *adminReq) (int, any, *apiError) {
 
 // ---- 新建与修改 ----
 
+func adminCheckOffice(fields map[string]any, v string) {
+	if utf8.RuneCountInString(v) > 64 {
+		fields["office"] = "too_long"
+	}
+}
+
 func (s *Server) adminCreateUser(r *adminReq) (int, any, *apiError) {
 	var req protocol.AdminUserCreateRequest
 	if e := adminBody(r.c, &req); e != nil {
@@ -218,6 +224,8 @@ func (s *Server) adminCreateUser(r *adminReq) (int, any, *apiError) {
 	adminCheckPhone(fields, req.Phone)
 	adminCheckEmail(fields, email)
 	adminCheckDate(fields, "joined_on", req.JoinedOn)
+	office := strings.TrimSpace(req.Office)
+	adminCheckOffice(fields, office)
 	depts, why := s.adminCheckDepts(req.Depts, 0)
 	if why != "" {
 		fields["depts"] = why
@@ -244,7 +252,7 @@ func (s *Server) adminCreateUser(r *adminReq) (int, any, *apiError) {
 	pw := s.adminNewPassword()
 	u := &user{
 		id: s.newID(), username: no, name: name, password: pw, mustChange: st.login.Password.ForceChangeAfterReset,
-		roles: []protocol.AuthRole{}, depts: depts, phone: req.Phone, createdAt: s.now().UTC().Truncate(time.Millisecond),
+		roles: []protocol.AuthRole{}, depts: depts, phone: req.Phone, office: office, createdAt: s.now().UTC().Truncate(time.Millisecond),
 	}
 	s.users[u.id], s.byName[no] = u, u
 	st.meta[u.id] = &adminUserMeta{source: protocol.AdminSourceManual, email: email, joinedOn: req.JoinedOn}
@@ -339,6 +347,12 @@ func (s *Server) adminUpdateUser(r *adminReq) (int, any, *apiError) {
 		adminCheckDate(fields, "joined_on", *req.JoinedOn)
 		given = append(given, "joined_on")
 	}
+	var office string
+	if req.Office != nil {
+		office = strings.TrimSpace(*req.Office)
+		adminCheckOffice(fields, office)
+		given = append(given, "office")
+	}
 	var depts []protocol.OrgMembership
 	if req.Depts != nil {
 		var why string
@@ -401,6 +415,9 @@ func (s *Server) adminUpdateUser(r *adminReq) (int, any, *apiError) {
 	}
 	if req.JoinedOn != nil && *req.JoinedOn != m.joinedOn {
 		changes["joined_on"], m.joinedOn = []any{m.joinedOn, *req.JoinedOn}, *req.JoinedOn
+	}
+	if req.Office != nil && office != u.office {
+		changes["office"], u.office = []any{u.office, office}, office
 	}
 	revoked := []protocol.AuthRole{}
 	if req.Depts != nil && !slices.Equal(depts, u.depts) {

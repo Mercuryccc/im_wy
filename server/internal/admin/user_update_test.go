@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"im/server/internal/org"
@@ -29,10 +30,10 @@ func TestUpdateUser(t *testing.T) {
 		req  req
 		want string
 	}{
-		{"改资料", root, wang, req{DisplayName: ptr("王强强"), Phone: ptr("13900000001"), Email: ptr("W@example.com"), JoinedOn: ptr("2020-01-02")}, "200"},
+		{"改资料", root, wang, req{DisplayName: ptr("王强强"), Phone: ptr("13900000001"), Email: ptr("W@example.com"), JoinedOn: ptr("2020-01-02"), Office: ptr("三楼 301")}, "200"},
 		{"清空邮箱和入职日期", root, wang, req{Email: ptr(""), JoinedOn: ptr("")}, "200"},
-		{"格式不对", root, wang, req{DisplayName: ptr(""), Phone: ptr("1"), Depts: depts()},
-			`400 invalid_request {"fields":{"depts":"required","display_name":"required","phone":"invalid"}}`},
+		{"格式不对", root, wang, req{DisplayName: ptr(""), Phone: ptr("1"), Office: ptr(strings.Repeat("楼", 65)), Depts: depts()},
+			`400 invalid_request {"fields":{"depts":"required","display_name":"required","office":"too_long","phone":"invalid"}}`},
 		{"手机号重复", root, wang, req{Phone: ptr("13700000017")}, `409 conflict {"field":"phone","user_id":17}`},
 		{"工号重复", root, wang, req{EmployeeNo: ptr("t0017")}, "409 username_taken"},
 		{"改工号", root, wang, req{EmployeeNo: ptr("t0009")}, "200"},
@@ -42,6 +43,8 @@ func TestUpdateUser(t *testing.T) {
 
 		// 部门管理员 li 管信息技术部（3）和运维组（32）。
 		{"范围内改资料", li, wang, req{DisplayName: ptr("王强"), Email: ptr("wang@example.com")}, "200"},
+		{"范围内改办公室", li, wang, req{Office: ptr(" " + strings.Repeat("楼", 64))}, "200"},
+		{"兼职人员的办公室", li, qian, req{Office: ptr("x")}, `403 forbidden {"fields":["office"]}`},
 		{"范围内调部门", li, wang, req{Depts: depts(mem(3, "工程师", true, 1))}, "200"},
 		{"改工号", li, wang, req{EmployeeNo: ptr("X1"), Phone: ptr("13900000002")}, `403 forbidden {"fields":["employee_no"]}`},
 		{"把人调出范围", li, wang, req{Depts: depts(mem(4, "会计", true, 1))}, `403 forbidden {"fields":["depts"]}`},
@@ -79,9 +82,20 @@ func TestUpdateUser(t *testing.T) {
 		"t0009 t0009 王强 wangqiang 13900000001 wang@example.com" {
 		t.Errorf("王强 = %s", got)
 	}
+	// 改办公室：日志里有前后的值，通讯录跟着更新。
+	e.logs()
+	var u protocol.AdminUser
+	was, pushed := e.row(t, "SELECT org_seq FROM users WHERE id = ?", wang), e.orgN
+	want(t, "清空办公室", e.call(t, root, "PATCH", fmt.Sprint("/users/", wang), req{Office: ptr("")}, &u), "200")
+	if raw, _ := json.Marshal(e.audits[0].Detail); u.Office != "" || string(raw) != `{"changes":{"office":["`+strings.Repeat("楼", 64)+`",""]}}` {
+		t.Errorf("办公室 = %q，日志 = %s", u.Office, raw)
+	}
+	if e.row(t, "SELECT org_seq FROM users WHERE id = ?", wang) == was || e.orgN != pushed+1 {
+		t.Error("改了办公室没有更新通讯录")
+	}
 	// 没有变化时不取号、不推送。
 	seq, n := e.row(t, "SELECT seq FROM org_state"), e.orgN
-	want(t, "没有变化", e.call(t, root, "PATCH", fmt.Sprint("/users/", wang), req{DisplayName: ptr("王强")}, nil), "200")
+	want(t, "没有变化", e.call(t, root, "PATCH", fmt.Sprint("/users/", wang), req{DisplayName: ptr("王强"), Office: ptr("")}, nil), "200")
 	if e.row(t, "SELECT seq FROM org_state") != seq || e.orgN != n {
 		t.Error("没有变化也取了号或推送了")
 	}

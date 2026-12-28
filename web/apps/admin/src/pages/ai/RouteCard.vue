@@ -9,7 +9,7 @@ import MenuIcon from '../../components/MenuIcon.vue'
 import { useDepts } from '../org/useDepts'
 import RouteDrawer from './RouteDrawer.vue'
 import { FEATURES } from './providers'
-import { NONE, bodyOf, draftOf, fullOf, groupsOf, modelsOf, openTo, sourceOf } from './routes'
+import { NONE, NO_PICK, bodyOf, canPick, draftOf, fullOf, groupsOf, modelsOf, openTo, sourceOf } from './routes'
 
 const props = defineProps<{ providers: AIProvider[] }>()
 const depts = useDepts()
@@ -152,7 +152,10 @@ const scopeOf = (r: AIRoute): string => (r.allow_public ? openTo(depts, r) || '�
         </template>
       </template>
       <template #cell-selectable_models="{ row }">
-        <span class="dim">{{ row.selectable_models.map(fullOf).join('、') || '不能选' }}</span>
+        <span
+          class="dim"
+          :title="canPick(row.feature) ? undefined : NO_PICK"
+        >{{ row.selectable_models.map(fullOf).join('、') || (canPick(row.feature) ? '不能选' : '—') }}{{ !canPick(row.feature) && row.selectable_models.length ? '（不起作用）' : '' }}</span>
       </template>
       <template #cell-allow_public="{ row }">
         <span :class="{ dim: !row.allow_public }">{{ row.allow_public ? '允许' : '关闭' }}</span>

@@ -37,6 +37,7 @@ import { toast } from '../im/notify'
 import { serverHost } from '../pages/server'
 import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection, uploadMyAvatar } from '../im/session'
 import DeviceList from './DeviceList.vue'
+import MyPresence from './MyPresence.vue'
 import type { SettingsSection } from './SettingsNav.vue'
 import ThemeMini from './ThemeMini.vue'
 
@@ -46,7 +47,7 @@ const section = computed({
 })
 
 const META: Record<SettingsSection, { title: string; desc: string }> = {
-  profile: { title: '个人资料', desc: '头像、签名和分机；姓名、部门与职务由管理员维护' },
+  profile: { title: '个人资料', desc: '头像、在线状态、签名和分机；姓名、部门与职务由管理员维护' },
   password: { title: '修改密码', desc: '用于登录本系统的密码' },
   devices: { title: '登录设备', desc: '本机、浏览器和其他终端的登录情况' },
   appear: { title: '外观', desc: '跟随系统、浅色、深色' },
@@ -389,6 +390,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
               @change="onAvatarPicked"
             >
           </section>
+          <MyPresence v-if="me" />
           <h3 class="lb sgl">
             基本信息
           </h3>

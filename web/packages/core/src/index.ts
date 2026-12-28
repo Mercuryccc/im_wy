@@ -142,6 +142,7 @@ export {
   SELF_CONV_TITLE,
   UNKNOWN_USER_NAME,
   RECALL_WINDOW_MS,
+  recallWindowText,
   conversationTitle,
   appNames,
   messageSummary,

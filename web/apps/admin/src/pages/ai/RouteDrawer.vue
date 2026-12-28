@@ -11,7 +11,7 @@ import DeptPicker from '../org/DeptPicker.vue'
 import SettingRow from '../org/SettingRow.vue'
 import type { DeptStore } from '../org/useDepts'
 import { FEATURES } from './providers'
-import { DRAFT_NAMES, bodyOf, deptOf, draftOf, groupsOf, modelsOf, tidy, within, type Opening, type RouteDraft } from './routes'
+import { DRAFT_NAMES, NO_PICK, bodyOf, canPick, deptOf, draftOf, groupsOf, modelsOf, tidy, within, type Opening, type RouteDraft } from './routes'
 
 const props = defineProps<{ providers: AIProvider[]; store: DeptStore }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -26,6 +26,9 @@ const saving = ref(false)
 const base = shallowRef<AIRoute>()
 const draft = ref<RouteDraft>()
 const errors = ref<Record<string, string>>({})
+/** 不能选的能力，以前勾过的还要列出来，不然没有地方去掉，提供方那边也就去不掉这个模型。 */
+const pickable = computed(() => canPick(base.value?.feature))
+const showPicks = computed(() => pickable.value || !!base.value?.selectable_models.length)
 /** 抽屉里取的比表格新，别人刚加的模型也要写得出名称；从 base 来，去掉的还能选回来。 */
 const groups = computed(() => groupsOf(props.providers, base.value ? modelsOf(base.value) : []))
 
@@ -146,7 +149,14 @@ async function save(): Promise<void> {
       :inert="loading || saving || undefined"
       @submit.prevent
     >
+      <p
+        v-if="!showPicks"
+        class="help none"
+      >
+        {{ NO_PICK }}，这项能力都用首选模型，不可用时换备选。
+      </p>
       <el-form-item
+        v-else
         :label="DRAFT_NAMES.selectable"
         :error="errors.selectable_models"
       >
@@ -169,12 +179,20 @@ async function save(): Promise<void> {
               :key="o.value"
               :value="o.value"
               :label="o.full"
+              :disabled="!pickable && !draft.selectable.includes(o.value)"
             >
-              {{ o.label }}{{ o.value === draft.primary ? '（首选，不勾也能选）' : '' }}
+              {{ o.label }}{{ pickable && o.value === draft.primary ? '（首选，不勾也能选）' : '' }}
             </el-option>
           </el-option-group>
         </el-select>
-        <span class="help">提问的人可以在首选和这几个里选，最多 {{ SELECTABLE_MAX }} 个，按勾选的先后列出。公网的模型只有开放了公网的人看得到。</span>
+        <span
+          v-if="!pickable"
+          class="help"
+        >{{ NO_PICK }}，这里勾的不起作用，可以去掉。</span>
+        <span
+          v-else
+          class="help"
+        >提问的人可以在首选和这几个里选，最多 {{ SELECTABLE_MAX }} 个，按勾选的先后列出。公网的模型只有开放了公网的人看得到。</span>
       </el-form-item>
       <SettingRow
         class="sw"
@@ -232,6 +250,7 @@ async function save(): Promise<void> {
 
 <style scoped>
 .help { width: 100%; margin-top: 4px; font-size: 12px; line-height: 18px; color: var(--ink3); }
+.none { margin: 0 0 16px; }
 .sw { margin-bottom: 16px; padding-right: 0; padding-left: 0; }
 .depts { margin-top: 12px; }
 </style>

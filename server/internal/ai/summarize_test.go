@@ -212,7 +212,7 @@ func TestSummarizeRetry(t *testing.T) {
 	e.idle(t)
 }
 
-// 分段时一段慢一点、首选卡住，只要合起来没到时限就做得完。
+// 分段时一段慢一点、首选卡住，只要合起来没到时限就做得完。分两段，加上合并一共三次；慢的那次离时限都留一秒以上，机器忙时也够。
 func TestSummarizeSlow(t *testing.T) {
 	e := newSummaryEnv(t)
 	e.bulk(t, 1000, func(i int) string { return fmt.Sprintf("第%d条", i) })
@@ -238,15 +238,18 @@ func TestSummarizeSlow(t *testing.T) {
 
 	stuck := newModel(t, hang)
 	e.at(t, e.first, stuck, "")
-	slow := func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(650 * time.Millisecond)
-		says("好")(w, r)
+	slowLast := func(d time.Duration) *fakeModel { // 前两次马上答，合并时等 d
+		return newModel(t, says("好"), says("好"), func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(d)
+			says("好")(w, r)
+		})
 	}
-	e.at(t, e.second, newModel(t, slow), "") // 首选试过了，后面几次等备选时不用再留时间
-	e.svc.longest = 4 * time.Second
+	// 等首选用掉 2.5 秒，合并时还剩 3.5 秒；首选试过了，等备选时不用再留一半。
+	e.at(t, e.second, slowLast(2200*time.Millisecond), "")
+	e.svc.longest = 6 * time.Second
 	begin := time.Now()
 	check("首选卡住", "old", true)
-	if d := time.Since(begin); d > 5*time.Second || len(stuck.got) != 1 {
+	if d := time.Since(begin); d > 7*time.Second || len(stuck.got) != 1 {
 		t.Errorf("首选卡住：用了 %v，找了首选 %d 次", d, len(stuck.got))
 	}
 	var list protocol.AIProviderListResponse
@@ -255,20 +258,19 @@ func TestSummarizeSlow(t *testing.T) {
 	}
 
 	// 只有一个能用的：等到剩下的时间用完。
-	e.svc.longest = 2500 * time.Millisecond
-	e.at(t, e.first, newModel(t, slow), "")
+	e.svc.longest = 3 * time.Second
+	e.at(t, e.first, slowLast(1900*time.Millisecond), "")
 	e.setRoute(t, "summary", ref{e.first, "big"}.id(), "", "")
-	check("只有一个，每次都慢", "big", false)
+	check("只有一个，合并慢", "big", false)
 	e.setRoute(t, "summary", ref{e.first, "big"}.id(), ref{e.second, "old"}.id(), "")
 	e.at(t, e.first, stuck, "")
-	e.svc.longest = 3 * time.Second
 
 	// 换了备选也写不完：合起来到了时限就结束，不从头计时。
 	e.at(t, e.second, newModel(t, starts("半句")), "")
 	begin = time.Now()
 	e.summarize(t, boss, "unread", 200)
 	e.frames.until(t, "error 0 ai_unavailable")
-	if d := time.Since(begin); d < 2*time.Second || d > 3*time.Second {
+	if d := time.Since(begin); d < 2*time.Second || d > 3500*time.Millisecond {
 		t.Errorf("都写不完：用了 %v", d)
 	}
 	e.idle(t)

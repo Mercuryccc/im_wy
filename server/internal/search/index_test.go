@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -38,6 +39,23 @@ func TestIndexNames(t *testing.T) {
 func TestClean(t *testing.T) {
 	if got := clean("a\uE000b\uE001c"); got != "abc" {
 		t.Errorf("clean = %q", got)
+	}
+}
+
+// 新索引的分片能查了才放进别名；一直没就绪时算搜索服务不可用，任务留着，下次接着放进去。
+func TestCreateWaits(t *testing.T) {
+	f, x := newFakeES(t)
+	f.slow = 1
+	docs := []document{msgDoc("1", time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC), "第一条")}
+	if _, err := x.write(t.Context(), docs); !errors.Is(err, es.ErrUnavailable) {
+		t.Errorf("分片没就绪时 = %v", err)
+	}
+	if l, err := x.layout(t.Context(), messages); err != nil || len(l.live) != 0 || len(l.orphans) != 1 {
+		t.Errorf("分片没就绪时的索引 = %+v %v，不该在别名里", l, err)
+	}
+	x.mustWrite(t, docs...)
+	if got := f.live("im-msg"); len(got) != 1 {
+		t.Errorf("就绪以后搜得到 %v", got)
 	}
 }
 
@@ -107,6 +125,36 @@ func TestWriteAndMatch(t *testing.T) {
 	if err := x.es.Do(context.Background(), http.MethodGet, "/"+l.live["2027.01"]+"/_settings", nil, &st); err != nil ||
 		st[l.live["2027.01"]].Settings.Index.Refresh != "1s" {
 		t.Errorf("设置 = %+v，%v", st, err)
+	}
+}
+
+// 一边建新月份的索引一边搜：不会因为新索引的分片还没就绪而报“暂不可用”，已有的月份照样搜得到。
+func TestSearchWhileCreating(t *testing.T) {
+	x := newIndex(t)
+	jan := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
+	x.mustWrite(t, msgDoc("1", jan, "第一条"))
+	x.refresh(t, messages)
+	r := request{condition: condition{q: "第一条", limit: 5}, family: messages, must: []obj{matchText("第一条", "text")}, highlight: obj{"text": obj{}}}
+	for i := 1; i <= 6; i++ { // 每次只新建一个月的，和实际一样；上一个建好、搜完再建下一个
+		done := make(chan error, 1)
+		go func() {
+			errs, err := x.write(context.Background(), []document{msgDoc(fmt.Sprint("new", i), jan.AddDate(0, i, 0), "别的月份")})
+			done <- errors.Join(append(errs, err)...)
+		}()
+		for n, busy := 1, true; busy; n++ {
+			start := time.Now()
+			if p, err := x.search(context.Background(), r); err != nil || len(p.hits) != 1 {
+				took := time.Since(start)
+				t.Fatalf("建第 %d 个时第 %d 次用 %v 搜到 %d 条，%v；写入的结果 %v", i, n, took, len(p.hits), err, <-done) // 等它写完再停
+			}
+			select {
+			case err := <-done:
+				if busy = false; err != nil {
+					t.Error(err)
+				}
+			default:
+			}
+		}
 	}
 }
 

@@ -20,7 +20,7 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
   {
     title: '账号',
     items: [
-      { key: 'profile', label: '个人资料', hint: '头像、签名、分机', icon: 'user' },
+      { key: 'profile', label: '个人资料', hint: '头像、在线状态、签名、分机', icon: 'user' },
       { key: 'password', label: '修改密码', hint: '定期更换登录密码', icon: 'lock' },
       { key: 'devices', label: '登录设备', hint: '本机、浏览器、手机', icon: 'devices' },
     ],

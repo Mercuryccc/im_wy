@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import type { Conv, ConvMember } from '@im/protocol'
 import { im } from '../../client'
 import { engine } from '../../im/session'
+import { card } from '../../contacts/card'
 import GroupSettingsDrawer from '../GroupSettingsDrawer.vue'
 import { member, nextFrame, track, useFakeLayout } from '../../test/support'
 
@@ -67,7 +68,7 @@ function memberRow(wrapper: Wrapper, name: string) {
 }
 
 function buttonsOf(row: ReturnType<typeof memberRow> | undefined): string[] {
-  return row?.findAll('button').map((b) => b.text().trim()) ?? []
+  return row?.findAll('button.btn').map((b) => b.text().trim()) ?? []
 }
 
 async function settingsTab(wrapper: Wrapper): Promise<void> {
@@ -89,6 +90,16 @@ beforeEach(() => {
 })
 
 describe('群设置按角色显示入口', () => {
+  it('点别人的头像、姓名弹出资料卡；本人的不能点', async () => {
+    const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [21, 'member']])
+    await memberRow(wrapper, '王强')!.get('.mp').trigger('click')
+    expect(card.value).toBeUndefined()
+    const li = memberRow(wrapper, '李娜')!.get('button.mp')
+    await li.trigger('click')
+    expect(card.value).toEqual({ id: 21, name: '李娜', anchor: li.element })
+    card.value = undefined
+  })
+
   it('群主：设管理员、移出成员、转让群主、改名、群公告、全员禁言、解散；退出群聊不可用', async () => {
     const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [21, 'admin'], [12, 'member'], [31, 'member']])
     expect(wrapper.get('.drh .num').text()).toContain('你是群主')

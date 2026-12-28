@@ -17,6 +17,7 @@
  *   删除本机全部本地数据（options.onWipe）和设备 ID，回登录页，不再重连。
  */
 import type { AuthLoginResponse, AuthMeResponse, AuthRole, AuthUser, AuthPasswordPolicy, AuthRefreshResponse, Frame, WSAuthResponse } from '@im/protocol'
+import { CodeRecallExpired, EventMsgSettings } from '@im/protocol'
 import { AuthApi, type FetchLike } from './api'
 import { AiApi } from './ai-api'
 import { ConvApi } from './conv-api'
@@ -31,7 +32,8 @@ import { WorkbenchApi } from './workbench-api'
 import { DeviceApi } from './device-api'
 import { SpaceApi } from './space-api'
 import { createRuntime, type Runtime } from './runtime'
-import { WsTransport, type KickedInfo, type UpgradeInfo, type WsStatus } from './ws'
+import { RECALL_WINDOW_MS } from './present'
+import { WsRequestError, WsTransport, type KickedInfo, type UpgradeInfo, type WsStatus } from './ws'
 
 /** 客户端顶层状态（im.state）；转移规则见 docs/design/降级状态机.md。 */
 export type ImState =
@@ -200,6 +202,8 @@ export interface ImClient {
   onPush(cb: Listener<Frame>): () => void
   /** 按服务端时钟校正过的当前时间（毫秒）：auth 的 server_time 与本机的偏差；撤回剩余时间用它估算。 */
   serverNow(): number
+  /** 撤回时限（毫秒，ws.md）：登记时先给一次现在的，后台改了再给。 */
+  onRecallWindow(cb: Listener<number>): () => void
   /** 补发到期的心跳、执行到期的重连：页面隐藏后定时器被节流时，由桌面端 Rust 定时调用。 */
   keepalive(): void
 }
@@ -224,6 +228,14 @@ export function createClient(options: CreateClientOptions): ImClient {
   let session = 0
   /** 本机时间减服务端时间（毫秒）；auth 成功后更新。 */
   let serverOffsetMs = 0
+  let recallWindowMs = RECALL_WINDOW_MS
+  const recallWindowEvents = emitter<number>()
+  /** auth 响应、msg_settings、recall_expired 里的时限（秒）；没给就沿用原来的。 */
+  function setRecallWindow(seconds: unknown): void {
+    if (typeof seconds !== 'number' || !(seconds > 0) || seconds * 1000 === recallWindowMs) return
+    recallWindowMs = seconds * 1000
+    recallWindowEvents.emit(recallWindowMs)
+  }
   const roles: AuthRole[] = []
 
   const getToken = (): string | undefined => accessToken
@@ -625,8 +637,9 @@ export function createClient(options: CreateClientOptions): ImClient {
     heartbeatSec: options.wsHeartbeatSec,
     random: options.random,
     onPush: (frame) => {
-      const d = frame.d as { kind?: string; msg?: string } | undefined
+      const d = frame.d as { kind?: string; msg?: string; recall_window?: number } | undefined
       if (frame.t === 'event.push' && d?.kind === 'device_wipe') void wipeDevice(d.msg)
+      if (frame.t === 'event.push' && d?.kind === EventMsgSettings) setRecallWindow(d.recall_window)
       pushEvents.emit(frame)
     },
     onWiped: (msg) => void wipeDevice(msg),
@@ -636,9 +649,11 @@ export function createClient(options: CreateClientOptions): ImClient {
       onKickedEvent.emit(info)
     },
     onReady: (d) => {
-      const serverTime = (d as Partial<WSAuthResponse> | undefined)?.server_time
+      const auth = d as Partial<WSAuthResponse> | undefined
+      const serverTime = auth?.server_time
       const parsed = serverTime ? Date.parse(serverTime) : Number.NaN
       if (!Number.isNaN(parsed)) serverOffsetMs = Date.now() - parsed
+      setRecallWindow(auth?.recall_window)
     },
     onAuthFailed: async () => {
       // 被拒说明令牌过期或已吊销：刷新一次（浏览器端凭 Cookie），拿到新令牌再连；刷新失败 doRefresh 回登录页
@@ -822,10 +837,18 @@ export function createClient(options: CreateClientOptions): ImClient {
 
     passwordPolicy: () => api.passwordPolicy(),
 
-    wsRequest: (t, d) => transport.request(t, d),
+    wsRequest: (t, d) =>
+      transport.request(t, d).catch((e: unknown) => {
+        if (e instanceof WsRequestError && e.code === CodeRecallExpired) setRecallWindow(e.details?.limit_seconds)
+        throw e
+      }),
     onPush: (cb) => pushEvents.on(cb),
 
     serverNow: () => Date.now() - serverOffsetMs,
+    onRecallWindow: (cb) => {
+      cb(recallWindowMs)
+      return recallWindowEvents.on(cb)
+    },
     keepalive: () => transport.keepalive(),
   }
 

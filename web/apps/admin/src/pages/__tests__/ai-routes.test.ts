@@ -49,14 +49,14 @@ describe('列表', () => {
     items = [
       route('chat', { primary: publicModel, selectable_models: [model('qwen-72b'), publicModel], allow_public: true, public_depts: [{ id: 3, name: '信息技术部' }, { id: 4, name: '综合办公室' }] }),
       route('summary', { fallback: publicModel, public_scope: 'all' }),
-      route('writing', { primary: model('old', { provider_id: 4 }), fallback: nil, allow_public: true, public_scope: 'all' }),
+      route('writing', { primary: model('old', { provider_id: 4 }), fallback: nil, selectable_models: [model('qwen-32b')], allow_public: true, public_scope: 'all' }),
       route('kb', { primary: nil, fallback: nil, allow_public: true }),
     ]
     await open(ModelsPage)
     expect(cells()).toEqual([
       '对话助手|deepseek-chatDeepSeek · 公网大模型没开，用不上|qwen-32b单位大模型平台 · 内网平台|qwen-72b（单位大模型平台）、deepseek-chat（DeepSeek）|允许|信息技术部、综合办公室',
-      '会话总结|qwen-72b单位大模型平台 · 内网平台|deepseek-chatDeepSeek · 没有允许公网，用不上|不能选|关闭|—',
-      '写作辅助|old旧平台 · 已停用，用不上|—|不能选|允许|全员',
+      '会话总结|qwen-72b单位大模型平台 · 内网平台|deepseek-chatDeepSeek · 没有允许公网，用不上|—|关闭|—',
+      '写作辅助|old旧平台 · 已停用，用不上|—|qwen-32b（单位大模型平台）（不起作用）|允许|全员',
       '知识库问答|未配置|—|不能选|允许|没有选部门',
     ])
     expect([off('知识库问答 首选模型'), off('知识库问答 备选模型')]).toEqual([false, true])
@@ -87,7 +87,7 @@ describe('列表', () => {
     await open(ModelsPage)
     expect(cells()).toEqual([
       '对话助手|deepseek-chatDeepSeek · 没有对部门开放，用不上|qwen-32b单位大模型平台 · 现在不可用|qwen-72b（单位大模型平台）、qwen-72b（DeepSeek）|允许|没有选部门',
-      '会话总结|deepseek-chatDeepSeek · 第三方公网|—|不能选|允许|信息技术部',
+      '会话总结|deepseek-chatDeepSeek · 第三方公网|—|—|允许|信息技术部',
     ])
     expect(document.querySelectorAll('.routes small.warn')).toHaveLength(2)
   })
@@ -172,7 +172,7 @@ describe('换模型', () => {
     await pick('写作辅助 首选模型', 'deepseek-chat')
     expect(sent(`PUT ${ROUTES}/writing`)).toHaveLength(0)
     await shows('“写作辅助”刚被别人改过，已换成最新的，请核对后再选')
-    expect(cells()[2]).toBe('写作辅助|qwen-72b单位大模型平台 · 内网平台|qwen-32b单位大模型平台 · 内网平台|不能选|允许|没有选部门')
+    expect(cells()[2]).toBe('写作辅助|qwen-72b单位大模型平台 · 内网平台|qwen-32b单位大模型平台 · 内网平台|—|允许|没有选部门')
     await pick('写作辅助 首选模型', 'deepseek-chat')
     expect(sent(`PUT ${ROUTES}/writing`)).toEqual([expect.objectContaining({ allow_public: true })])
   })

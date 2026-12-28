@@ -15,6 +15,7 @@ import ImDialog from '../components/ImDialog.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ContactsPane from '../contacts/ContactsPane.vue'
 import ContactsTree from '../contacts/ContactsTree.vue'
+import PersonCard from '../contacts/PersonCard.vue'
 import ConversationList from '../conversations/ConversationList.vue'
 import FilesNav from '../files/FilesNav.vue'
 import FilesView from '../files/FilesView.vue'
@@ -249,6 +250,7 @@ watch([view, activeConvId], () => drawer.value?.close())
         :more="unacked.length - 1"
       />
     </div>
+    <PersonCard />
     <FeedbackHost />
   </div>
 </template>
