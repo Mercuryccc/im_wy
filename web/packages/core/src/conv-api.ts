@@ -19,6 +19,7 @@ import type {
   ConvSettingsRequest,
   ConvTransferOwnerRequest,
   ConvUpdateRequest,
+  Message,
   MsgRemindRequest,
   MsgRemindResponse,
   Robot,
@@ -137,6 +138,20 @@ export class ConvApi {
   /** 历史消息向上翻页，或按消息 ID 取（msg_ids 由 RestClient 用逗号连接）。 */
   history(convId: number, query: ConvHistoryQuery = {}): Promise<ConvHistoryResponse> {
     return this.rest.get(`/convs/${convId}/messages`, { ...query, msg_ids: query.msg_ids })
+  }
+
+  /** 按消息 ID 取，一次最多 50 个；一页太大没给全（has_more）时用剩下的接着取。看不到的、已经没有的不在结果里。 */
+  async messagesByIds(convId: number, ids: string[]): Promise<Message[]> {
+    const got: Message[] = []
+    for (let left = ids; left.length; ) {
+      const { items, has_more } = await this.history(convId, { msg_ids: left })
+      got.push(...items)
+      const here = new Set(items.map((m) => m.id))
+      const rest = left.filter((id) => !here.has(id))
+      if (!has_more || rest.length === left.length) break // 一条新的都没有：不再取，免得一直循环
+      left = rest
+    }
+    return got
   }
 
   /** 单独提醒还没读这条消息的人（发送者本人、3 天内的消息、30 分钟一次）。 */

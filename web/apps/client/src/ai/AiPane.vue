@@ -88,7 +88,9 @@ const subtitle = computed(() => {
   const n = aiStatus.value?.kb_space_count
   if (!last.value) return aiMode.value === 'kb' ? ['知识库问答', n ? `检索你有权限的 ${n} 个空间` : ''].filter(Boolean).join(' · ') : '每个对话各自带上下文，互不影响'
   const at = messageTime(last.value)
-  const kb = aiMode.value === 'kb' && last.value.ai?.kb
+  // 会话上的最后一条只有摘要要用的内容，检索范围看消息本身
+  const full = activeMessages.value.find((m) => m.id === last.value!.id) ?? last.value
+  const kb = aiMode.value === 'kb' && full.ai?.kb
   return [featureName(aiMode.value), `${dayLabel(at, wallNow.value)} ${formatClock(at)}`, kb && `检索${kb.space_ids?.length ? '指定' : '你有权限'}的 ${kb.space_count} 个空间`].filter(Boolean).join(' · ')
 })
 
