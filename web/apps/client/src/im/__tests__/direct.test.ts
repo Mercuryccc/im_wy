@@ -322,6 +322,105 @@ describe('降级直连的界面接线', () => {
       expect([await session.loadOlder(), mins()]).toEqual([true, 2451])
     })
 
+    it('最近一页拉到了才算好：没取到时不算，再点一次取到就算', async () => {
+      const ready = session.pageReady
+      let go = (): void => undefined
+      hold = new Promise((r) => (go = r))
+      const opened = session.openConversation(12)
+      await settle()
+      expect(ready.value).toBe(false)
+      go()
+      await opened
+      expect(ready.value).toBe(true)
+
+      await session.engine.store.clear()
+      await session.engine.store.putConversation(conv as never)
+      await session.openConversation(10)
+      hold = Promise.reject(new Error('服务器忙'))
+      await session.openConversation(12)
+      expect([ready.value, texts()]).toEqual([false, [expect.stringContaining('没有取到，再点一次这个会话重试')]])
+      hold = undefined
+      await session.openConversation(12)
+      expect(ready.value).toBe(true)
+    })
+
+    it('最新的本来就在本机、不用拉的：重新打开也算好了', async () => {
+      await session.openConversation(12)
+      await session.openConversation(10)
+      await settle()
+      let pulls = 0
+      const ws = h.own.wsRequest as (t: string, d: unknown) => Promise<unknown>
+      h.own.wsRequest = (t: string, d: unknown) => ((pulls += t === 'sync.msgs' ? 1 : 0), ws(t, d))
+      const opened = session.openConversation(12)
+      expect(session.pageReady.value).toBe(false)
+      await opened
+      expect([session.pageReady.value, pulls]).toEqual([true, 0])
+    })
+
+    it('切到别的会话以后，前一个会话晚到的结果不算', async () => {
+      let go12 = (): void => undefined
+      let go13 = (): void => undefined
+      const wait12 = new Promise<void>((r) => (go12 = r))
+      const wait13 = new Promise<void>((r) => (go13 = r))
+      const pull = h.own.wsRequest as (t: string, d: { conv_id: number }) => Promise<unknown>
+      h.own.wsRequest = async (t: string, d: { conv_id: number }) => {
+        if (t === 'sync.msgs') await (d.conv_id === 12 ? wait12 : wait13)
+        return pull(t, d)
+      }
+      await session.engine.store.putConversation({ ...conv, id: 13, max_seq: 2 } as never)
+      const first = session.openConversation(12)
+      await settle()
+      const second = session.openConversation(13)
+      await settle()
+      go12()
+      await first
+      await settle()
+      expect([session.activeConvId.value, session.pageReady.value]).toEqual([13, false])
+      go13()
+      await second
+      expect(session.pageReady.value).toBe(true)
+    })
+
+    it('打开时没取到、后来由后台补上的：也算拉到了；没补齐、断线时不算', async () => {
+      hold = Promise.reject(new Error('服务器忙'))
+      await session.openConversation(12)
+      expect(session.pageReady.value).toBe(false)
+      hold = undefined
+      const { store } = session.engine
+      const arrive = async (seq: number) => {
+        await store.putMessage(all[seq - 1]!)
+        await store.setLocalMaxSeq(12, seq)
+        ;(session.engine as unknown as { events: { emit: (t: string, v: number) => void } }).events.emit('messages', 12)
+        await settle()
+      }
+      await arrive(total - 1)
+      expect(session.pageReady.value).toBe(false)
+      h.own.state = 'reconnecting'
+      await arrive(total)
+      expect(session.pageReady.value).toBe(false)
+      h.own.state = 'online'
+      await arrive(total)
+      expect(session.pageReady.value).toBe(true)
+      await session.openConversation(12) // 已经好了：再点不重新拉，也不再提示
+      expect(texts()).toEqual(['消息没有取到，再点一次这个会话重试'])
+    })
+
+    it('打开时没取到，跳转时补上了：也算拉到了', async () => {
+      hold = Promise.reject(new Error('服务器忙'))
+      await session.openConversation(12)
+      await session.locateMessage(12, undefined)
+      expect(session.pageReady.value).toBe(false)
+      const pull = h.own.wsRequest as (t: string, d: unknown) => Promise<unknown>
+      let left = 1 // 点跳转时重新打开的那次也没取到
+      h.own.wsRequest = async (t: string, d: unknown) => {
+        if (t === 'sync.msgs' && left-- > 0) throw new Error('服务器忙')
+        return pull(t, d)
+      }
+      hold = undefined
+      await session.locateMessage(12, total, `n${total}`)
+      expect([session.locateTarget.value?.key, session.pageReady.value]).toEqual([`n${total}`, true])
+    })
+
     /** 清理前后都要对账。 */
     const syncable = () => {
       const pull = h.own.wsRequest as (t: string, d: unknown) => Promise<unknown>
