@@ -4963,6 +4963,8 @@ export interface Conv {
   max_seq: number /* int64 */;
   /**
    * LastMsg 是本人能看到的最后一条消息（seq 等于 MaxSeq），用于会话列表的摘要；没有时不出现。
+   * 不是完整的消息，不能当作消息存下来：文字和 Markdown 只有前 200 字，聊天记录、卡片、链接只有标题，
+   * 没有引用和 @，AI 的出处只有第一个。
    */
   last_msg?: Message;
   /**

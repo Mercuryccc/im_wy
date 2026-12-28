@@ -217,7 +217,7 @@ const convSource = (query: string): PickOption[] => {
     .map((e) => ({
       id: e.conv.id,
       label: convDisplay(e).title,
-      hint: e.kind === 'ai' ? 'AI 助手' : e.conv.type === 'group' ? `${e.conv.member_count ?? 0} 人` : '',
+      hint: e.kind === 'ai' ? 'AI 助手' : e.conv.type !== 'group' ? '' : isConvActive(e.conv) ? `${e.conv.member_count ?? 0} 人` : readonlyText(e.conv.readonly_reason) || '群聊',
     }))
 }
 

@@ -79,7 +79,7 @@ func (s *Service) Conv(ctx context.Context, userID, convID int64) (*protocol.Con
 	return &views[0], nil
 }
 
-// convViews 把会话转成会话对象：群的成员数、单聊对方的姓名和停用状态、最后一条引用的消息有没有撤回各查一次，未读数逐个会话数。
+// convViews 把会话转成会话对象：群的成员数、单聊对方的姓名和停用状态各查一次，未读数逐个会话数。
 func (s *Service) convViews(ctx context.Context, userID int64, items []ConvItem) ([]protocol.Conv, error) {
 	var groups, peers []int64
 	for _, it := range items {
@@ -101,16 +101,6 @@ func (s *Service) convViews(ctx context.Context, userID int64, items []ConvItem)
 	if err != nil {
 		return nil, err
 	}
-	var last []Message
-	for _, it := range items {
-		if it.Last != nil {
-			last = append(last, *it.Last)
-		}
-	}
-	views, err := s.store.Views(ctx, last...)
-	if err != nil {
-		return nil, err
-	}
 	out := make([]protocol.Conv, 0, len(items))
 	for _, it := range items {
 		v, err := s.convView(ctx, it, counts, people)
@@ -118,7 +108,7 @@ func (s *Service) convViews(ctx context.Context, userID int64, items []ConvItem)
 			return nil, err
 		}
 		if it.Last != nil {
-			v.LastMsg, views = &views[0], views[1:]
+			v.LastMsg = protocol.LastMsgOf(messageView(*it.Last))
 		}
 		out = append(out, v)
 	}

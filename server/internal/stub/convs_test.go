@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -480,6 +481,24 @@ func TestConvRemind(t *testing.T) {
 	e := apiErr(t, convDo(t, srv, ln, http.MethodPost, path(convSeedID(1024, 354)), nil), http.StatusForbidden, protocol.CodeConvRemindExpired)
 	if !strings.Contains(convDetails(e), `"limit_seconds":259200`) {
 		t.Fatalf("details = %v", e.Details)
+	}
+}
+
+func TestConvForwardTooLarge(t *testing.T) {
+	msg := func(kind string, n int) protocol.Message {
+		return protocol.Message{Kind: kind, Content: mustJSON(protocol.TextContent{Text: strings.Repeat("<", n)})} // 编码后每个 6 字节
+	}
+	for _, tc := range []struct {
+		mode, kind string
+		n, each    int
+		want       bool
+	}{
+		{"merged", "text", 8, 5000, false}, {"merged", "text", 9, 5000, true}, {"merged", "chat_record", 9, 5000, false},
+		{"each", "text", 34, 5000, false}, {"each", "text", 35, 5000, true},
+	} {
+		if got := convForwardTooLarge(slices.Repeat([]protocol.Message{msg(tc.kind, tc.each)}, tc.n), tc.mode); got != tc.want {
+			t.Errorf("%s %d 条 %s = %v", tc.mode, tc.n, tc.kind, got)
+		}
 	}
 }
 

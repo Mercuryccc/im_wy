@@ -22,7 +22,12 @@ import (
 //
 // 不管 DSN 里怎么写，每条连接都统一成技术设计「数据模型 · MySQL 约定」的设置：
 // 时间按 UTC 读写、utf8mb4、事务隔离级别 READ COMMITTED。这样服务器配置漏了某一项也不会出错。
-func Open(ctx context.Context, dsn string) (*sql.DB, error) {
+func Open(ctx context.Context, dsn string) (*sql.DB, error) { return open(ctx, dsn, 50) }
+
+// OpenProbe 打开只有一条连接的连接池，给就绪检查用：业务的连接都在忙时，检查不用跟着排队，不会被当成数据库坏了。
+func OpenProbe(ctx context.Context, dsn string) (*sql.DB, error) { return open(ctx, dsn, 1) }
+
+func open(ctx context.Context, dsn string, conns int) (*sql.DB, error) {
 	cfg, err := drv.ParseDSN(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("MySQL 地址格式不对：%w", err)
@@ -40,8 +45,8 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 		return nil, fmt.Errorf("MySQL 地址格式不对：%w", err)
 	}
 	db := sql.OpenDB(connector)
-	db.SetMaxOpenConns(50)
-	db.SetMaxIdleConns(10)
+	db.SetMaxOpenConns(conns)
+	db.SetMaxIdleConns(min(conns, 10))
 	db.SetConnMaxLifetime(30 * time.Minute)
 
 	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

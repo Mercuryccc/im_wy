@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"im/server/internal/im"
 	"im/server/internal/protocol"
@@ -14,8 +15,14 @@ import (
 
 const generateMax = 5 * time.Minute // 一次生成最多这么久，不含排队
 
-// errTooLong 是生成满了时限：不算提供方的失败，也不换模型。
-var errTooLong = &callError{reason: "生成超过时限"}
+// answerMax 是一次最多要这么多字：写成消息以后编码不超过 256 KB（messages.md「大小上限」），正常的回答到不了。
+const answerMax = 30000
+
+// errTooLong 是生成满了时限，errTooMuch 是写得太长：不算提供方的失败，也不换模型。
+var (
+	errTooLong = &callError{reason: "生成超过时限"}
+	errTooMuch = &callError{reason: "回答超过字数上限"}
+)
 
 // Call 是一次生成。
 type Call struct {
@@ -205,6 +212,8 @@ func (s *Service) Run(ctx context.Context, call Call, out Sink) error {
 			return err
 		case e == errTooLong: //nolint:errorlint // 就是上面这一个
 			return interrupted("生成时间太长，已经中断，请重试")
+		case e == errTooMuch: //nolint:errorlint // 同上
+			return interrupted("回答太长，已经中断，请分几次问")
 		case started:
 			return interrupted("生成中断，请重试")
 		case !e.next && call.Prompt != nil && refused == nil:
@@ -266,13 +275,18 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 	if call.half {
 		to.early = limit / 2
 	}
+	left := answerMax
 	if err == nil {
 		out.Start(call.trail.mark(x.used()), c.in)
 		err = s.ask(run, to, call.Messages, &row, func(text string) {
-			if text == "" {
+			if text == "" || left < 0 {
 				return
 			}
 			started = true
+			if left -= utf8.RuneCountInString(text); left < 0 {
+				text = clip(text, left+utf8.RuneCountInString(text))
+				cancel()
+			}
 			out.Text(text)
 		})
 		if to.public && row.id == 0 { // 没有发出去
@@ -280,11 +294,13 @@ func (s *Service) generate(ctx context.Context, c *catalog, x candidate, call Ca
 		}
 	}
 	switch {
-	case err == nil:
-	case ctx.Err() != nil:
+	case ctx.Err() != nil && err != nil:
 		row.status, err = usageStopped, ctx.Err()
+	case err == nil && left >= 0:
 	default:
-		if run.Err() != nil {
+		if left < 0 {
+			err = errTooMuch
+		} else if run.Err() != nil {
 			err = errTooLong
 		}
 		row.status = usageError

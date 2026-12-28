@@ -2,11 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +84,88 @@ func TestBodyDeadline(t *testing.T) {
 		_ = resp.Body.Close()
 		if string(got) != "<nil> <nil>" {
 			t.Errorf("%s 处理得比时限久 = %q", method, got)
+		}
+	}
+}
+
+// 对方一直不读的 JSON 响应到时间写出错、断开；别的响应不受影响，同一个连接后面的请求也不受影响。
+func TestJSONDeadline(t *testing.T) {
+	const limit = 300 * time.Millisecond
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(jsonWithin(limit))
+	left := make(chan error, 1)
+	big := strings.Repeat("x", 32<<20) // 比本机 TCP 缓冲大得多
+	r.GET("/json", func(c *gin.Context) {
+		c.JSON(http.StatusOK, big)
+		var err error
+		for i := 0; i < 64 && err == nil; i++ { // Windows 会把一次写的内容整个收下，再写才等
+			_, err = c.Writer.WriteString(big[:1<<20])
+		}
+		left <- err
+	})
+	r.GET("/file", func(c *gin.Context) {
+		c.Header("Content-Type", "application/octet-stream")
+		_, err := io.WriteString(c.Writer, big)
+		left <- err
+	})
+	r.GET("/small", func(c *gin.Context) { c.JSON(http.StatusOK, "x") })
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = NewServer(r)
+	srv.Start()
+	t.Cleanup(srv.Close) // 在下面的连接都关掉以后
+	dial := func(path string) net.Conn {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_, _ = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: x\r\n\r\n", path)
+		return conn
+	}
+	stuck := dial("/json")
+	select {
+	case err := <-left:
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("到时间以后 = %v", err)
+		}
+		_ = stuck.SetReadDeadline(time.Now().Add(10 * time.Second))
+		if _, err := io.Copy(io.Discard, stuck); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Error("到时间以后没有断开")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("对方不读，JSON 响应一直写不完")
+	}
+	conn := dial("/file")
+	select {
+	case err := <-left:
+		t.Fatalf("下载也有了写期限：%v", err)
+	case <-time.After(3 * limit):
+	}
+	go func() { _, _ = io.Copy(io.Discard, conn) }()
+	select {
+	case err := <-left:
+		if err != nil {
+			t.Errorf("接着读的下载 = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("下载没有完成")
+	}
+
+	c := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}}
+	defer c.CloseIdleConnections()
+	for _, path := range []string{"/small", "/file"} { // 先发过 JSON 的连接，再慢慢下载
+		resp, err := c.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path == "/file" {
+			time.Sleep(2 * limit)
+		}
+		n, err := io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || path == "/file" && n != int64(len(big)) {
+			t.Errorf("%s = %d 字节 %v", path, n, err)
 		}
 	}
 }

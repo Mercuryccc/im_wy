@@ -3,7 +3,7 @@
  * 同名文件成为新版本；目录里有同名文件夹时登记不了，给出服务端建议的名称。
  */
 import { computed, reactive } from 'vue'
-import { ApiError, blobSource, spaceErrorText, type UploadSnapshot } from '@im/core'
+import { ApiError, blobSource, plainName, spaceErrorText, type UploadSnapshot } from '@im/core'
 import type { SpaceAddFileRequest } from '@im/protocol'
 import { im } from '../client'
 import { toast } from '../im/notify'
@@ -50,7 +50,7 @@ export async function uploadTo(spaceId: number, parentId: number, files: File[])
   for (const file of files) {
     const problem = await uploads.check(file)
     if (problem) {
-      toast(files.length > 1 ? `${file.name}：${problem}` : problem, 'warn', 4000)
+      toast(files.length > 1 ? `${plainName(file.name)}：${problem}` : problem, 'warn', 4000)
       continue
     }
     const meta: SpaceUploadMeta = { spaceId, parentId }
@@ -71,7 +71,7 @@ export async function fileUpload(id: string, name?: string): Promise<void> {
   try {
     const entry = await im.spaces.addFile(meta.spaceId, req)
     filings.set(id, { state: 'done', problem: '', suggested: '' })
-    toast((entry.version ?? 1) > 1 ? `${entry.name} 已更新为第 ${entry.version} 版` : `${entry.name} 已上传`, 'ok')
+    toast((entry.version ?? 1) > 1 ? `${plainName(entry.name)} 已更新为第 ${entry.version} 版` : `${plainName(entry.name)} 已上传`, 'ok')
     refresh()
   } catch (e) {
     const suggested = e instanceof ApiError && e.code === 'space_name_exists' ? String(e.details.suggested_name ?? '') : ''

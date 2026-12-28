@@ -2,6 +2,8 @@ package mysql_test
 
 import (
 	"context"
+	"database/sql"
+	"os"
 	"testing"
 
 	"im/server/internal/mysql"
@@ -21,6 +23,24 @@ func TestLatestVersion(t *testing.T) {
 func TestOpenRejectsBadDSN(t *testing.T) {
 	if _, err := mysql.Open(context.Background(), "not a dsn"); err == nil {
 		t.Error("Open(bad dsn) error = nil, want error")
+	}
+}
+
+// 就绪检查用的连接池只有一条连接，和业务的分开。
+func TestOpenProbe(t *testing.T) {
+	dsn := os.Getenv("IM_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("没有设置 IM_TEST_MYSQL_DSN")
+	}
+	for want, open := range map[int]func(context.Context, string) (*sql.DB, error){50: mysql.Open, 1: mysql.OpenProbe} {
+		db, err := open(t.Context(), dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := db.Stats().MaxOpenConnections; got != want {
+			t.Errorf("最多 %d 条连接，应为 %d", got, want)
+		}
+		_ = db.Close()
 	}
 }
 

@@ -189,3 +189,46 @@ func TestForward(t *testing.T) {
 		t.Errorf("转发的限额 = %s", deny.got)
 	}
 }
+
+// 转发的内容编码后太大时整个请求拒绝，一条都不写、不推；没超过的照常。
+func TestForwardTooLarge(t *testing.T) {
+	e := newSendEnv(t)
+	g := newGroup(t, e.svc.store, 1, 2)
+	long := `{"text":"` + strings.Repeat("<", 5000) + `"}` // 编码后每个 6 字节，一条约 30 KB
+	var ids []string
+	for i := range 40 {
+		if _, err := e.send(1, g, i+1, "text", long); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, testID(i+1).String())
+	}
+	e.push.pushes = nil
+	last := int64(40)
+	for i, tc := range []struct {
+		mode string
+		n    int
+		ok   bool
+	}{{"merged", 8, true}, {"merged", 9, false}, {"each", 34, true}, {"each", 35, false}} {
+		r, err := e.svc.Forward(context.Background(), 1, g, protocol.ConvForwardRequest{ID: testID(100 + i).String(), MsgIDs: ids[:tc.n], Mode: tc.mode, TargetConvIDs: []int64{g}})
+		var max int64
+		if err := e.conn.QueryRow("SELECT MAX(seq) FROM messages WHERE conv_id = ?", g).Scan(&max); err != nil {
+			t.Fatal(err)
+		}
+		if tc.ok {
+			if err != nil || r.Items[0].Err != nil || max == last {
+				t.Errorf("%s %d 条 = %v，应该能转发", tc.mode, tc.n, err)
+			}
+			for _, p := range e.push.pushes {
+				if b, _ := json.Marshal(p.msg); len(b) > messageBytes+1000 {
+					t.Errorf("%s 写进去的一条有 %d 字节", tc.mode, len(b))
+				}
+			}
+			e.push.pushes, last = nil, max
+			continue
+		}
+		var fe *Error
+		if !errors.As(err, &fe) || fe.Status != http.StatusBadRequest || jsonString(fe.Body.Details) != `{"fields":{"msg_ids":"too_large"}}` || max != last || len(e.push.pushes) != 0 {
+			t.Errorf("%s %d 条 = %v，写了 %d 条，推了 %d 条", tc.mode, tc.n, err, max-last, len(e.push.pushes))
+		}
+	}
+}

@@ -69,6 +69,24 @@ func TestPageBytes(t *testing.T) {
 		t.Errorf("往前翻到 %v", got)
 	}
 
+	// 按 ID 取也一样，剩下的按剩下的 ID 接着取。
+	var ids []MsgID
+	for i := 1; i <= n; i++ {
+		ids = append(ids, testID(i))
+	}
+	got = nil
+	for more := true; more; {
+		r, err := e.svc.MessagesByID(ctx, 2, g, ids[len(got):])
+		if err != nil {
+			t.Fatal(err)
+		}
+		size(r, len(r.Items))
+		got, more = append(got, seqsOf(r.Items)...), r.HasMore
+	}
+	if len(got) != n || got[0] != 1 || got[n-1] != n {
+		t.Errorf("按 ID 取到 %v", got)
+	}
+
 	huge := protocol.Message{Content: json.RawMessage(`"` + strings.Repeat("x", pageBytes) + `"`)}
 	if k, err := fitPage(3, func(int) protocol.Message { return huge }); k != 1 || err != nil {
 		t.Errorf("一条就超过时返回 %d 条，%v", k, err)
@@ -85,6 +103,48 @@ func TestPageBytes(t *testing.T) {
 	wantCode(t, err, protocol.CodeRateLimited)
 	if deny.got != "sync.convs 2 120 次 / 1m0s" {
 		t.Errorf("限频 = %s", deny.got)
+	}
+	router := gin.New()
+	NewHandler(e.svc, func(*gin.Context) {}, func(*gin.Context) int64 { return 2 }).Register(router)
+	for _, query := range []string{"", "?msg_ids=" + testID(1).String()} { // 两种合计
+		deny.got = ""
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/convs/"+strconv.FormatInt(g, 10)+"/messages"+query, nil))
+		if w.Code != http.StatusTooManyRequests || deny.got != "conv.history 2 600 次 / 1m0s" {
+			t.Errorf("历史%s = %d，限频 = %s", query, w.Code, deny.got)
+		}
+	}
+}
+
+// 从库里分批取：内容够 1 MB 就不再取；多取的一条只用来看后面还有没有。
+func TestReadPage(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		have, each, n   int
+		items, readMost int
+		more            bool
+	}{
+		{"小消息取满一页", 500, 100, 200, 200, 201, true},
+		{"正好取完", 200, 100, 200, 200, 200, false},
+		{"正好取完一批", 50, 100, 200, 50, 50, false},
+		{"没有消息", 0, 100, 200, 0, 0, false},
+		{"大消息只取一批", 500, 200 << 10, 200, 49, 50, true},
+		{"大消息刚好一批", 50, 200 << 10, 200, 49, 50, true},
+		{"一条", 500, 2 << 20, 1, 1, 2, true},
+	} {
+		content, read := json.RawMessage(strings.Repeat("x", tc.each)), 0
+		out, more, err := readPage(tc.n, func(last *Message, n int) (batch []Message, _ error) {
+			if (last == nil) != (read == 0) || last != nil && last.Seq != int64(read) {
+				t.Errorf("%s：读了 %d 条以后从 %v 接着取", tc.name, read, last)
+			}
+			for ; len(batch) < n && read < tc.have; read++ {
+				batch = append(batch, Message{Seq: int64(read + 1), Content: content})
+			}
+			return batch, nil
+		})
+		if err != nil || len(out) != tc.items || more != tc.more || read != tc.readMost {
+			t.Errorf("%s = %d 条，还有 %v，读了 %d 条，%v", tc.name, len(out), more, read, err)
+		}
 	}
 }
 

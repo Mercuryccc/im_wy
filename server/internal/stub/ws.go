@@ -618,8 +618,7 @@ func (s *Server) convView(c *conv, userID int64) protocol.Conv {
 		v.ReadonlyReason = protocol.ConvReadonlyDissolved
 	}
 	if maxSeq > 0 {
-		last := c.msgs[maxSeq-1]
-		v.LastMsg = &last
+		v.LastMsg = protocol.LastMsgOf(c.msgs[maxSeq-1])
 	}
 	return v
 }

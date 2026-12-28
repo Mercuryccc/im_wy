@@ -31,6 +31,7 @@ func TestCalls(t *testing.T) {
 		(1000, ?, 'app', 77, 'open.token.issue', '', '', '前天的', '{"app_name":"早先的名字","event":"token","result":"success"}', '', '', ''),
 		(1001, ?, 'app', 77, 'open.token.issue', '', '', '太早的', '{}', '', '', ''), (1002, ?, 'app', 77, 'open.token.issue', '', '', '坏了的', 'x', '', '', '')`,
 		e.now.AddDate(0, 0, -2), e.now.AddDate(0, 0, -91), e.now.AddDate(0, 0, -3))
+	e.now = time.Now().UTC().Truncate(time.Millisecond) // 只查到现在：电脑忙时，上面几步要好几秒
 
 	list := func(query string) (out protocol.OpenCallsResponse) {
 		t.Helper()
