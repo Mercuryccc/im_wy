@@ -40,7 +40,7 @@ cd desktop/src-tauri && cargo run --no-default-features
 ## 待确认
 
 1. `identifier`（现为 `cn.imwy.desktop`）和 `productName`（现为 IMWorkbench）：以技术设计「桌面端要点」为准，该文档暂未入库。
-2. 窗口标题「IM 工作台」和图标为占位；文案照原型（Desktop 界面），正式图标和品牌色以设计规范第 2 版为准。
+2. 窗口标题「IM 工作台」为占位；文案照原型（Desktop 界面）。图标用网页端同一个标志（`web/apps/client/src/assets/logo.svg`），`icons/` 里各尺寸都由它直接按大小画出来，不是大图缩小；`icon.ico` 带 16、20、24、32、40、48、64、256，换标志时要一起重新导出。
 
 ## 连接哪台服务器
 
