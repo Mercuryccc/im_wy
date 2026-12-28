@@ -604,6 +604,8 @@ type Querier interface {
 	// 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
 	RemovedStickerFiles(ctx context.Context, boundAt sql.NullTime) ([]int64, error)
 	RenameFile(ctx context.Context, arg RenameFileParams) error
+	// 改消息 msg_id 里的文件名：补传的降级消息用签名里的文件名，不用上传时的。
+	RenameMsgFile(ctx context.Context, arg RenameMsgFileParams) error
 	RenameSpaceEntry(ctx context.Context, arg RenameSpaceEntryParams) error
 	RenameUpload(ctx context.Context, arg RenameUploadParams) error
 	// 同一个人再次登录时沿用；device_id 为空时不改记在哪个终端下。

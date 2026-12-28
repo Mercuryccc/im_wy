@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/file"
 	"im/server/internal/gateway"
 	"im/server/internal/protocol"
 )
@@ -110,6 +111,28 @@ func TestOfflineFiles(t *testing.T) {
 	if r := e.sync(t, 2, with(m, e.upload(t, 2, conv, "清单.pdf", "内容")))[0]; r.FileAttached || e.ref(t, 2).ID != late {
 		t.Errorf("已经有文件了 = %+v %+v", r, e.ref(t, 2))
 	}
+	// 搜索和下载用的文件名也是签名里的；同一个文件再用一次时改的是新建的那条，原来的不动。
+	names := func(n int) (s string) {
+		_ = e.conn.QueryRow("SELECT GROUP_CONCAT(id = ?, name, ' ', mime) FROM files WHERE msg_id = ?", up, idBytes(n)).Scan(&s)
+		return s
+	}
+	if r := e.sync(t, 2, with(fileMsg(2, conv, 6, "副本.pdf", "照片", 0), up))[0]; !r.FileAttached || names(6) != "0副本.pdf application/pdf" || names(1) != "1现场.png image/png" {
+		t.Errorf("文件记录 = %q、%q，%+v", names(1), names(6), r)
+	}
+	renamed := e.upload(t, 3, conv, "随便写的.txt", "补的")
+	e.sync(t, 2, with(fileMsg(2, conv, 7, "原名.docx", "补的", 0), 0))
+	if r := e.sync(t, 3, with(fileMsg(2, conv, 7, "原名.docx", "补的", 0), renamed))[0]; !r.FileAttached || names(7) != "0原名.docx "+file.MimeOf("a.docx") {
+		t.Errorf("补绑的文件记录 = %q，%+v", names(7), r)
+	}
+	// 签名里的文件名也要符合文件策略，图片消息要是图片。
+	e.set(t, func(v *protocol.AdminMessageSettings) { v.Extensions = []string{"exe"} })
+	tool := e.upload(t, 2, conv, "工具.txt", "程序")
+	photo := e.upload(t, 2, conv, "a.png", "图")
+	rs := e.sync(t, 2, with(fileMsg(2, conv, 8, "工具.exe", "程序", 0), tool), with(fileMsg(2, conv, 8, "图.txt", "图", 640), photo),
+		with(fileMsg(2, conv, 8, "工具.exe", "程序", 0), 0), with(fileMsg(2, conv, 8, "工具.exe", "程序", 0), tool))
+	if mm := protocol.OfflineRejectFileMismatch; rs[0].Reason != mm || rs[1].Reason != mm || rs[2].Result != protocol.OfflineResultCreated || rs[3].FileAttached {
+		t.Errorf("不允许的类型 = %+v", rs)
+	}
 	// 现在能按正常权限下载：绑定到了这条消息。
 	if _, _, err := e.svc.files.Use(context.Background(), 1, conv, protocol.MsgKindFile, late); err != nil {
 		t.Errorf("别的成员用不了补上的文件：%v", err)
@@ -183,18 +206,35 @@ func TestOfflineOrder(t *testing.T) {
 
 func TestOfflineMembership(t *testing.T) {
 	e := newOfflineEnv(t)
-	conv := newGroup(t, e.svc.store, 1, 2, 3)
+	conv := newGroup(t, e.svc.store, 1, 2, 3, 4)
 	e.now = t0.Add(30 * time.Minute)
-	if err := e.svc.RemoveMember(context.Background(), 1, conv, 2); err != nil {
-		t.Fatal(err)
+	for _, uid := range []int64{2, 4} {
+		if err := e.svc.RemoveMember(context.Background(), 1, conv, uid); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e.now = t0.Add(time.Hour)
-	// 被移出之前发的能补传（自己也能提交），之后发的不行；提交者按消息的时间点判断。
-	rs := e.sync(t, 2, e.sign(t, text(2, conv, 1, t0.Add(29*time.Minute), "移出前")), e.sign(t, text(2, conv, 2, t0.Add(31*time.Minute), "移出后")),
-		e.sign(t, text(3, conv, 3, t0.Add(29*time.Minute), "移出前收到")), e.sign(t, text(3, conv, 4, t0.Add(31*time.Minute), "移出后")))
-	for i, want := range []string{"", protocol.OfflineRejectNotMember, "", protocol.OfflineRejectSubmitterNotMember} {
-		if rs[i].Reason != want {
-			t.Errorf("第 %d 条 = %+v，应该是 %q", i+1, rs[i], want)
+	before, after := t0.Add(29*time.Minute), t0.Add(31*time.Minute)
+	notMember, submitter := protocol.OfflineRejectNotMember, protocol.OfflineRejectSubmitterNotMember
+	for _, c := range []struct {
+		name   string
+		by     int64 // 提交者
+		sender int64
+		at     time.Time
+		want   string
+	}{
+		{"已离开的人自己交移出前的", 2, 2, before, notMember},
+		{"已离开的人自己交移出后的", 2, 2, after, notMember},
+		{"仍在群里的人代交已离开的人移出前的", 3, 2, before, ""},
+		{"仍在群里的人代交已离开的人移出后的", 3, 2, after, notMember},
+		{"也离开了的人代交已离开的人的", 4, 2, before, submitter},
+		{"已离开的人交移出前收到的", 2, 3, before, ""},
+		{"已离开的人交移出后的", 2, 3, after, submitter},
+		{"自己交自己的", 3, 3, after, ""},
+	} {
+		n := e.count(t, conv) + 100
+		if r := e.sync(t, c.by, e.sign(t, text(c.sender, conv, n, c.at, "x")))[0]; r.Reason != c.want {
+			t.Errorf("%s = %+v，应该是 %q", c.name, r, c.want)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"im/server/internal/file"
 	"im/server/internal/protocol"
+	"im/server/internal/settings"
 )
 
 // addFile 登记一条文件记录（blob 只有元数据，发消息用不到内容）。
@@ -36,7 +37,7 @@ func (e *sendEnv) withFiles(t *testing.T) *file.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := file.New(file.Config{DB: e.conn, Disk: disk})
+	fs := file.New(file.Config{DB: e.conn, Disk: disk, Settings: settings.New(e.conn)})
 	e.svc.files = fs
 	return fs
 }

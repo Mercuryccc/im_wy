@@ -42,9 +42,9 @@ func (s *Service) Use(ctx context.Context, userID, convID int64, kind string, id
 	return ref, bind, nil
 }
 
-// UseUploaded 校验补传降级消息时带的文件：必须是 userID 为会话 convID 上传的聊天文件，SHA-256 和大小与消息签名里的一致，
-// 并且能用在 kind 消息里。返回的 bind 同 Use。
-func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind string, id int64, sha256 string, size int64) (bool, error) {
+// UseUploaded 校验补传降级消息时带的文件：必须是 userID 为会话 convID 上传的聊天文件，SHA-256 和大小与签名里的描述 d 一致，
+// 能用在 kind 消息里；以后用的是签名里的文件名，所以它也要符合现在的文件策略。返回的 bind 同 Use。
+func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind string, id int64, d protocol.OfflineFileDesc) (bool, error) {
 	_, bind, err := s.Use(ctx, userID, convID, kind, id)
 	if err != nil {
 		return false, err
@@ -56,10 +56,22 @@ func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind st
 		return false, err
 	}
 	if f.UploaderKind != protocol.SenderUser || f.UploaderID != userID || f.Purpose != protocol.FilePurposeChat || f.ConvID.Int64 != convID ||
-		f.Size != size || hex.EncodeToString([]byte(f.Sha256.String)) != sha256 {
+		f.Size != d.Size || hex.EncodeToString([]byte(f.Sha256.String)) != d.SHA256 {
+		return false, errFileNotFound()
+	}
+	p, err := s.Policy(ctx)
+	if err != nil {
+		return false, err
+	}
+	if ext := Ext(d.Name); !p.Allows(ext) || kind == protocol.MsgKindImage && !imageExts[ext] {
 		return false, errFileNotFound()
 	}
 	return bind, nil
+}
+
+// Rename 在写消息的事务 q 里把消息 msgID 的文件 id 改名（类型跟着文件名定），搜索和下载用的就是这个名称。
+func (s *Service) Rename(ctx context.Context, q *db.Queries, id int64, msgID []byte, name string) error {
+	return q.RenameMsgFile(ctx, db.RenameMsgFileParams{Name: name, Mime: MimeOf(name), ID: id, MsgID: sql.NullString{String: string(msgID), Valid: true}})
 }
 
 func stickerExt(ext string) bool { return slices.Contains(stickerExts, ext) }
