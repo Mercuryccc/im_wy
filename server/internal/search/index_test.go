@@ -134,7 +134,7 @@ func TestSearchWhileCreating(t *testing.T) {
 	jan := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
 	x.mustWrite(t, msgDoc("1", jan, "第一条"))
 	x.refresh(t, messages)
-	r := request{condition: condition{q: "第一条", limit: 5}, family: messages, must: []obj{matchText("第一条", "text")}}
+	r := request{condition: condition{q: "第一条", limit: 5}, family: messages, must: []obj{matchText("第一条", "text")}, highlight: obj{"text": obj{}}}
 	for i := 1; i <= 6; i++ { // 每次只新建一个月的，和实际一样；上一个建好、搜完再建下一个
 		done := make(chan error, 1)
 		go func() {
@@ -144,7 +144,8 @@ func TestSearchWhileCreating(t *testing.T) {
 		for n, busy := 1, true; busy; n++ {
 			start := time.Now()
 			if p, err := x.search(context.Background(), r); err != nil || len(p.hits) != 1 {
-				t.Errorf("建第 %d 个时第 %d 次用 %v 搜到 %d 条，%v", i, n, time.Since(start), len(p.hits), err)
+				<-done
+				t.Fatalf("建第 %d 个时第 %d 次用 %v 搜到 %d 条，%v", i, n, time.Since(start), len(p.hits), err)
 			}
 			select {
 			case err := <-done:
