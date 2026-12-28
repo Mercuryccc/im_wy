@@ -313,7 +313,7 @@
 | `error_code` | string | 失败时的错误码，如 `app_disabled`；单点登录和退出通知为「最近登录」的 `result`，如 `out_of_scope`、`notify_failed`；成功时不出现 |
 | `ip` | string | 来源 IP（单点退出通知为空） |
 | `request_id` | string | 开放接口的请求编号（`X-Request-Id`），没有时不出现 |
-| `http_status` | number | 返回的 HTTP 状态，或退出通知收到的状态；没有时不出现 |
+| `http_status` | number | 返回的 HTTP 状态，或退出通知收到的状态；没有时不出现。处理到一半调用方断开、因此没做成的是 499；文件传到一半断开的仍是 400（`unreadable`） |
 | `latency_ms` | number | 耗时，毫秒 |
 
 | event | 含义 |

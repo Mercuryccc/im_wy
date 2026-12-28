@@ -2,6 +2,7 @@ package file
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -167,9 +168,9 @@ func (h *Handler) serve(c *gin.Context, name string, b blobRef, contentType stri
 		hd.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+n-1, b.size))
 	}
 	c.Status(status)
-	if _, err := r.Copy(c.Writer, start, n); err != nil {
+	if _, err := r.Copy(c.Writer, start, n); err != nil && (errors.Is(err, ErrCorrupt) || !httpapi.ClientGone(c, err)) {
 		// 已经开始输出，没法再回错误：少于 Content-Length 的响应体会让客户端发现下载不完整。
-		// 解密失败（ErrCorrupt）说明磁盘上的文件被改动或损坏，要查。
+		// 解密失败（ErrCorrupt）说明磁盘上的文件被改动或损坏，要查，客户端断没断开都记。
 		h.log.ErrorContext(c.Request.Context(), "输出文件中断", "blob", b.id.String(), "err", err)
 	}
 }

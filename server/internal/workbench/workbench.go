@@ -152,6 +152,9 @@ func (h *Handler) loginCode(c *gin.Context) {
 }
 
 func internal(c *gin.Context, what string, err error) {
+	if httpapi.ClientGone(c, err) {
+		return
+	}
 	slog.ErrorContext(c.Request.Context(), what, "err", err)
 	httpapi.WriteError(c, http.StatusInternalServerError, protocol.Error{Code: protocol.CodeInternal, Msg: "服务器出错了，请稍后再试"})
 }

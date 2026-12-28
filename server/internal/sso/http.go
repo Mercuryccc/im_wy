@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"im/server/internal/auth"
+	"im/server/internal/httpapi"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
 )
@@ -82,12 +83,18 @@ func (h *Handler) jwks(c *gin.Context) {
 
 // pageError 是浏览器跳转途中、还不能跳回接入系统时的内部错误，原因只写日志。
 func (h *Handler) pageError(c *gin.Context, err error) {
+	if httpapi.ClientGone(c, err) {
+		return
+	}
 	h.svc.Log.ErrorContext(c.Request.Context(), "统一认证出错", "path", c.FullPath(), "err", err)
 	c.String(http.StatusInternalServerError, "服务器内部错误，请稍后再试")
 }
 
 // oauthError 按 OAuth 的格式回内部错误（docs/api/sso.md「OIDC、CAS 的错误格式」），原因只写日志。
 func (h *Handler) oauthError(c *gin.Context, err error) {
+	if httpapi.ClientGone(c, err) {
+		return
+	}
 	h.svc.Log.ErrorContext(c.Request.Context(), "统一认证出错", "path", c.FullPath(), "err", err)
 	c.JSON(http.StatusInternalServerError, protocol.SSOOAuthError{Error: protocol.SSOOAuthErrServerError, ErrorDescription: "服务器内部错误，请稍后再试"})
 }
