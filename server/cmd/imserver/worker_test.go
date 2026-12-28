@@ -62,8 +62,7 @@ func TestWorkerLogsHaveNoSecrets(t *testing.T) {
 	topology.Prefix = prefix
 	t.Cleanup(func() {
 		if ch, err := conn.Channel(context.Background()); err == nil {
-			reg := tasks(new(file.Service), new(space.Service), new(admin.Service), new(audit.Chain), new(notice.Cards), new(retention.Cleaner), new(sso.Service), new(search.Indexer))
-			for _, q := range reg.Queues() {
+			for _, q := range allTasks().Queues() {
 				_ = topology.DeleteQueues(ch, q.Name)
 			}
 			_, _ = ch.QueueDelete(topology.DeadQueue(), false, false, false)
@@ -71,6 +70,7 @@ func TestWorkerLogsHaveNoSecrets(t *testing.T) {
 		}
 		topology = old
 	})
+	skipJobs(a)
 	stopServer, stopWorker := a.start(serve), a.start(worker)
 	defer stopServer()
 	defer stopWorker()
@@ -153,6 +153,23 @@ func TestWorkerLogsHaveNoSecrets(t *testing.T) {
 	stopWorker()
 	stopServer()
 	a.check(want...)
+}
+
+func allTasks() *task.Registry {
+	return tasks(new(file.Service), new(space.Service), new(admin.Service), new(audit.Chain), new(notice.Cards), new(retention.Cleaner), new(sso.Service), new(search.Indexer))
+}
+
+// skipJobs 把前后几天的定时任务都记成做过了：im-worker 启动时会补跑 6 小时内错过的，用例的结果不能随运行的时刻变。
+func skipJobs(e *logEnv) {
+	e.t.Helper()
+	for _, j := range allTasks().Jobs() {
+		for day := -1; day <= 1; day++ {
+			if _, err := e.conn.Exec("INSERT INTO job_runs (kind, `trigger`, scheduled_for, status, started_at, finished_at, stats) VALUES (?, 'schedule', ?, 'succeeded', NOW(3), NOW(3), '{}')",
+				j.Kind, time.Now().AddDate(0, 0, day).Format(time.DateOnly)); err != nil {
+				e.t.Fatal(err)
+			}
+		}
+	}
 }
 
 // importForm 是导入一个人的表单。
