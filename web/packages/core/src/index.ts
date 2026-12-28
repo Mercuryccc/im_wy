@@ -110,6 +110,14 @@ export {
   type UploadTarget,
 } from './upload'
 export {
+  DownloadManager,
+  DownloadMismatch,
+  type DownloadManagerOptions,
+  type DownloadPhase,
+  type DownloadSink,
+  type DownloadSnapshot,
+} from './download'
+export {
   SearchRunner,
   SEARCH_MAX_KEYWORD,
   SEARCH_TOTAL_CAP,
