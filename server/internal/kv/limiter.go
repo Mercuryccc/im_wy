@@ -24,7 +24,7 @@ type Limiter struct{ c *Client }
 // Limiter 返回令牌桶限流。
 func (c *Client) Limiter() *Limiter { return &Limiter{c: c} }
 
-// bucketScript：KEYS[1] 桶；ARGV：现在（毫秒）、容量、补满容量所需的毫秒数、本次消耗、过期时间（毫秒）。
+// bucketScript：KEYS[1] 桶；ARGV：现在（毫秒）、容量、补满容量所需的毫秒数、本次消耗（负数是还回去，不超过容量）、过期时间（毫秒）。
 // 返回 {是否放行, 还要等多少毫秒}。补充速度用“容量/毫秒数”两个整数算，不传小数：
 // 传小数的速率再取倒数会有浮点误差（例如每小时 1 次算出 3600000.0000001 毫秒，向上取整后多 1 秒）。
 var bucketScript = redis.NewScript(`
@@ -46,7 +46,7 @@ end
 local ok = 0
 local wait = 0
 if tokens >= cost then
-  tokens = tokens - cost
+  tokens = math.min(burst, tokens - cost)
   ok = 1
 else
   wait = math.ceil((cost - tokens) * per / burst)
@@ -58,12 +58,22 @@ return {ok, wait}
 
 // Allow 从 name 的 subject（用户、设备、IP 等）的桶里取一个令牌。不放行时 retryAfter 是要等的时间（至少 1 秒）。
 func (l *Limiter) Allow(ctx context.Context, name, subject string, lim Limit, now time.Time) (ok bool, retryAfter time.Duration, err error) {
+	return l.take(ctx, name, subject, lim, now, 1)
+}
+
+// Refund 把 Allow 取走的一个令牌还回去：取了以后发现这次不该算。
+func (l *Limiter) Refund(ctx context.Context, name, subject string, lim Limit, now time.Time) error {
+	_, _, err := l.take(ctx, name, subject, lim, now, -1)
+	return err
+}
+
+func (l *Limiter) take(ctx context.Context, name, subject string, lim Limit, now time.Time, cost int) (ok bool, retryAfter time.Duration, err error) {
 	if lim.Count <= 0 || lim.Per < time.Millisecond {
 		return false, 0, fmt.Errorf("kv: 限额 %s 不合法：%+v", name, lim)
 	}
 	ttl := lim.Per + time.Second // 桶补满后就和新桶一样，可以过期
 	res, err := bucketScript.Run(ctx, l.c.rdb, []string{l.c.Key("rl:" + name + ":" + subject)},
-		now.UnixMilli(), lim.Count, lim.Per.Milliseconds(), 1, ttl.Milliseconds()).Int64Slice()
+		now.UnixMilli(), lim.Count, lim.Per.Milliseconds(), cost, ttl.Milliseconds()).Int64Slice()
 	if err != nil {
 		return false, 0, err
 	}

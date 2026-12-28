@@ -306,6 +306,7 @@ type ConversationMember struct {
 	HiddenSeq  int64
 	LeftSeq    sql.NullInt64
 	LeftAt     sql.NullTime
+	LeftName   sql.NullString
 }
 
 type DeadTask struct {

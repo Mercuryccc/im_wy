@@ -129,6 +129,7 @@ type member struct {
 	hiddenSeq  int64     // 从列表移除时记下的序号，0 表示没有移除
 	joinedAt   time.Time // 最近一次入会的时间；为零时按会话创建时间算（示例成员）
 	leftAt     time.Time // 最近一次退出、被移出、群解散的时间
+	leftName   string    // 离开时的群名
 }
 
 type msgRef struct {
