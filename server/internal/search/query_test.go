@@ -94,13 +94,13 @@ func TestShardsStarting(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		reply []reply // 用完后一直是最后一个
-		tries int
+		tries int     // 0 表示一直查到时限
 		want  string
 	}{
 		{"整个失败两次", []reply{{503, starting}, {503, `{"error":{"type":"search_phase_execution_exception","root_cause":[]}}`}, {200, all}}, 3, "2"},
 		{"缺一个分片", []reply{{200, some}, {200, all}}, 2, "2"},
-		{"一直缺", []reply{{200, some}}, shardTries, "不可用"},
-		{"一直失败", []reply{{503, starting}}, shardTries, "不可用"},
+		{"一直缺", []reply{{200, some}}, 0, "不可用"},
+		{"一直失败", []reply{{503, starting}}, 0, "不可用"},
 		{"停着", []reply{{503, ""}}, 1, "不可用"},
 		{"太忙", []reply{{429, `{"error":{"type":"search_phase_execution_exception"}}`}}, 1, "不可用"},
 	} {
@@ -114,6 +114,7 @@ func TestShardsStarting(t *testing.T) {
 			}))
 			defer srv.Close()
 			x := NewIndex(es.New(srv.URL, "", ""), "")
+			start := time.Now()
 			p, err := x.search(t.Context(), request{condition: condition{q: "a", limit: 5}, family: messages})
 			got := ""
 			for _, h := range p.hits {
@@ -122,8 +123,12 @@ func TestShardsStarting(t *testing.T) {
 			if errors.Is(err, es.ErrUnavailable) {
 				got += "不可用"
 			}
-			if got != c.want || int(tries.Load()) != c.tries {
+			took := time.Since(start)
+			if got != c.want || c.tries != 0 && int(tries.Load()) != c.tries {
 				t.Errorf("得到 %q（%v），查了 %d 次；应为 %q，%d 次", got, err, tries.Load(), c.want, c.tries)
+			}
+			if c.tries == 0 && (took < shardMax-2*shardWait || took > queryTimeout+time.Second) {
+				t.Errorf("等了 %v 才放弃，应在 %v 左右", took, shardMax)
 			}
 		})
 	}

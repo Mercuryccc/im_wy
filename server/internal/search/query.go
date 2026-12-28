@@ -23,8 +23,9 @@ const (
 	queryTimeout = 2 * time.Second // 超过时提示缩小范围
 	// Elasticsearch 只在取文档时检查 queryTimeout，可能晚一点才返回；再等这么久仍没响应就不等了。
 	replyTimeout = queryTimeout + time.Second
-	shardTries   = 5 // 分片还没就绪时一共查几次
-	shardWait    = 300 * time.Millisecond
+	// 分片还没就绪时每隔 shardWait 再查一次，从第一次查起满 shardMax 就不再查。
+	shardWait = 200 * time.Millisecond
+	shardMax  = 1800 * time.Millisecond
 )
 
 var (
@@ -107,7 +108,7 @@ type result[H any] struct {
 //
 // 新索引一建就在别名里，它的分片要过一小会儿才能查（第一次部署、每月的第一条）：这时整个失败，或者只缺它的分片，隔一会儿再查。
 func ask[H any](ctx context.Context, x *Index, f *family, body obj) (result[H], error) {
-	for try := 1; ; try++ {
+	for start := time.Now(); ; {
 		var res result[H]
 		// ignore_unavailable：一份都还没有时没有索引，按没有结果处理
 		err := x.es.Do(ctx, http.MethodPost, "/"+x.alias(f)+"/_search?ignore_unavailable=true", body, &res)
@@ -116,7 +117,7 @@ func ask[H any](ctx context.Context, x *Index, f *family, body obj) (result[H], 
 		if err == nil && !res.TimedOut && res.Shards.Failed > 0 {
 			starting, err = true, fmt.Errorf("%w：%d 个分片查询失败", es.ErrUnavailable, res.Shards.Failed)
 		}
-		if !starting || try == shardTries {
+		if !starting || time.Since(start) > shardMax-shardWait {
 			return res, err
 		}
 		select {

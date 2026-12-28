@@ -117,28 +117,25 @@ func TestSearchWhileCreating(t *testing.T) {
 	jan := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)
 	x.mustWrite(t, msgDoc("1", jan, "第一条"))
 	x.refresh(t, messages)
-	done := make(chan error, 1)
-	go func() {
-		var docs []document
-		for i := 1; i <= 6; i++ {
-			docs = append(docs, msgDoc(fmt.Sprint("new", i), jan.AddDate(0, i, 0), "别的月份"))
-		}
-		errs, err := x.write(context.Background(), docs)
-		done <- errors.Join(append(errs, err)...)
-	}()
 	r := request{condition: condition{q: "第一条", limit: 5}, family: messages, must: []obj{matchText("第一条", "text")}}
-	for n := 0; ; n++ {
-		if p, err := x.search(context.Background(), r); err != nil || len(p.hits) != 1 {
-			t.Errorf("第 %d 次搜到 %d 条，%v", n, len(p.hits), err)
-		}
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Error(err)
+	for i := 1; i <= 6; i++ { // 每次只新建一个月的，和实际一样；上一个建好、搜完再建下一个
+		done := make(chan error, 1)
+		go func() {
+			errs, err := x.write(context.Background(), []document{msgDoc(fmt.Sprint("new", i), jan.AddDate(0, i, 0), "别的月份")})
+			done <- errors.Join(append(errs, err)...)
+		}()
+		for n, busy := 1, true; busy; n++ {
+			start := time.Now()
+			if p, err := x.search(context.Background(), r); err != nil || len(p.hits) != 1 {
+				t.Errorf("建第 %d 个时第 %d 次用 %v 搜到 %d 条，%v", i, n, time.Since(start), len(p.hits), err)
 			}
-			t.Logf("建 6 个索引期间搜了 %d 次", n)
-			return
-		default:
+			select {
+			case err := <-done:
+				if busy = false; err != nil {
+					t.Error(err)
+				}
+			default:
+			}
 		}
 	}
 }
