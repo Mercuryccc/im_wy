@@ -125,8 +125,8 @@ export class Terminal {
   }
 
   /** 桌面端：刷新令牌在 store 里。传入另一个终端的 store 就是重启程序。 */
-  static async desktop(store = createRuntime().store): Promise<Terminal> {
-    return new Terminal(await Link.open(inject('serverPort')), new Profile(), { ...createRuntime(), kind: 'tauri', store })
+  static async desktop(store = createRuntime().store, port = inject('serverPort')): Promise<Terminal> {
+    return new Terminal(await Link.open(port), new Profile(), { ...createRuntime(), kind: 'tauri', store })
   }
 
   readonly fetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
