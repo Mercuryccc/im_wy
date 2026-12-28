@@ -285,9 +285,9 @@ fn clear_synced_drops_only_what_the_server_still_has() {
     let usage = db::usage(&conn).unwrap();
     assert_eq!((&usage["waiting"], &usage["unsent"], &usage["refused"]), (&json!(1), &json!(2), &json!(1)));
 
-    assert_eq!(db::clear_synced(&conn).unwrap(), 4, "三条带序号的和一条已存档的");
+    assert_eq!(db::clear_synced(&conn).unwrap(), 3, "只有三条带序号的");
     let after = db::list_messages(&conn, 1).unwrap();
-    assert_eq!(ids(&after), ["sending", "failed", "waiting", "refused", "unknown"]);
+    assert_eq!(ids(&after), ["sending", "failed", "waiting", "refused", "unknown", "archived"]);
     assert!(after.iter().all(|m| before.contains(m)), "留下的内容原样不动");
     assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None, "下次从最近一页重新拉");
     assert_eq!(db::get_read_seq(&conn, 1).unwrap(), Some(8));
@@ -323,6 +323,42 @@ fn clear_synced_never_leaves_a_hole_in_the_middle() {
     assert_eq!(left(&conn, 4), ["s5"]);
     let max = |id| db::get_local_max_seq(&conn, id).unwrap();
     assert_eq!((max(1), max(2), max(3), max(4)), (Some(9), Some(9), None, Some(5)));
+}
+
+#[test]
+fn clear_synced_keeps_what_was_archived_after_leaving() {
+    let conn = open("clear-left");
+    // 离群以后才补传的：服务端存下了，序号在本人能看的范围之外，取不回来
+    conv(&conn, 1, 0);
+    db::put_conversation(&conn, &json!({ "id": 1, "status": "removed", "left_seq": 9 })).unwrap();
+    // 离群后又被拉回来，也一样；这个会话里没有以前的消息，别的照清
+    conv(&conn, 2, 5);
+    for id in [1, 2] {
+        put(&conn, id, 8, "s8", json!({}));
+        put(&conn, id, 0, "late", json!({ "origin": "p2p", "p2p": { "state": "archived" } }));
+    }
+    assert_eq!(db::clear_synced(&conn).unwrap(), 2);
+    assert_eq!((left(&conn, 1), left(&conn, 2)), (vec!["late".to_string()], vec!["late".to_string()]));
+}
+
+/// 磁盘写不下时前面的会话已经清掉的要算数：每个会话一个事务。
+#[test]
+fn clear_synced_commits_conversation_by_conversation() {
+    let conn = open("clear-partly");
+    for id in 1..=3 {
+        conv(&conn, id, 0);
+        put(&conn, id, 9, "s9", json!({}));
+    }
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER disk_full BEFORE DELETE ON messages WHEN old.conv_id = 2 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    )
+    .unwrap();
+    assert!(db::clear_synced(&conn).unwrap_err().contains("disk full"));
+    assert_eq!((left(&conn, 1).len(), left(&conn, 2).len(), left(&conn, 3).len()), (0, 1, 1));
+    let max = |id| db::get_local_max_seq(&conn, id).unwrap();
+    assert_eq!((max(1), max(2), max(3)), (None, Some(9), Some(9)));
+    conn.execute_batch("DROP TRIGGER temp.disk_full;").unwrap();
+    assert_eq!(db::clear_synced(&conn).unwrap(), 2, "再清一次接着清");
 }
 
 #[test]
