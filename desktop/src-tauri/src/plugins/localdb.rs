@@ -240,6 +240,60 @@ pub fn prune_messages_before(conn: &Connection, cutoff: &str) -> Result<usize, S
     conn.execute("DELETE FROM messages WHERE created_ms < ?1", [ms]).map_err(db_err)
 }
 
+/// 清理时必须留下的消息：服务端没有，或者有也取不回来，删了就再也没有了。
+/// 依次是：发送中和发送失败的；还没补传、服务端拒绝存档的直连消息；服务端还缺文件的；没有序号又不能确定已存档的；
+/// 重新进群之前那一段的（服务端不再给看）；会话对象不在本机、判断不了是不是那一段的。
+const MUST_KEEP: &str = "(m.pending = 1
+  OR coalesce(json_extract(m.data, '$.p2p.state') IN ('pending', 'rejected'), 0)
+  OR coalesce(json_extract(m.data, '$.content.file.id') = 0, 0)
+  OR (json_extract(m.data, '$.seq') IS NULL AND coalesce(json_extract(m.data, '$.p2p.state') <> 'archived', 1))
+  OR c.id IS NULL
+  OR coalesce(json_extract(m.data, '$.seq') <= json_extract(c.data, '$.joined_seq'), 0))";
+
+/// 设置页「本地数据」：本地库的大小（字节，含还没并进主文件的），和清理时会留下的几类各有几条。
+pub fn usage(conn: &Connection) -> Result<Value, String> {
+    let int = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(db_err);
+    Ok(json!({
+        "bytes": int("PRAGMA page_count")? * int("PRAGMA page_size")?,
+        "waiting": int("SELECT count(*) FROM messages WHERE json_extract(data, '$.p2p.state') = 'pending'")?,
+        "unsent": int("SELECT count(*) FROM messages WHERE pending = 1")?,
+        "refused": int("SELECT count(*) FROM messages WHERE json_extract(data, '$.p2p.state') = 'rejected'")?,
+    }))
+}
+
+/// 清理聊天记录缓存：只删服务端还取得回来的，返回删了几条。会话、已读位置、联系人和地址表都不动。
+///
+/// 一个会话里带序号的消息要一直连着：往前翻是从本机最小的序号接着取的，中间缺一段就再也没有人去取。
+/// 所以要留的消息带序号时，比它新的一起留下；都删掉了的会话去掉本地最大序号，下次从最近一页重新拉。
+pub fn clear_synced(conn: &Connection) -> Result<usize, String> {
+    let tx = conn.unchecked_transaction().map_err(db_err)?;
+    let removed = tx
+        .execute(
+            &format!(
+                "WITH kept AS MATERIALIZED (
+                   SELECT m.conv_id, m.id, json_extract(m.data, '$.seq') AS seq
+                   FROM messages m LEFT JOIN convs c ON c.id = m.conv_id WHERE {MUST_KEEP}),
+                 floors AS MATERIALIZED (SELECT conv_id, min(seq) AS seq FROM kept GROUP BY conv_id)
+                 DELETE FROM messages WHERE (conv_id, id) NOT IN (SELECT conv_id, id FROM kept)
+                   AND coalesce(json_extract(data, '$.seq') < (SELECT seq FROM floors f WHERE f.conv_id = messages.conv_id), 1)"
+            ),
+            [],
+        )
+        .map_err(db_err)?;
+    tx.execute(
+        "UPDATE conv_state SET local_max_seq = NULL WHERE conv_id NOT IN
+           (SELECT conv_id FROM messages WHERE json_extract(data, '$.seq') IS NOT NULL)",
+        [],
+    )
+    .map_err(db_err)?;
+    tx.commit().map_err(db_err)?;
+    // 把空出来的地方还给磁盘。磁盘快满时会做不成：消息已经删了，空的地方以后接着用，不算失败
+    if let Err(e) = conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
+        eprintln!("本地库没有缩小：{e}");
+    }
+    Ok(removed)
+}
+
 fn fail_unsent(conn: &Connection, now_ms: i64) -> Result<(), String> {
     let rows: Vec<(i64, String, String)> = {
         let mut stmt = conn

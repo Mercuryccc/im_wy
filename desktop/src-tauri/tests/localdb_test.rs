@@ -242,3 +242,108 @@ fn pending_p2p_messages_and_meta() {
     db::put_meta(&conn, "crl", None).unwrap();
     assert_eq!(db::get_meta(&conn, "crl").unwrap(), None);
 }
+
+// ---- 清理聊天记录缓存 ----
+
+/// 会话 conv 里序号为 seq 的一条，extra 里的字段另外加上；seq 为 0 表示还没有序号。
+fn put(conn: &Connection, conv: i64, seq: i64, id: &str, extra: Value) {
+    let mut m = msg(conv, id, &(1000 + seq).to_string(), Some("2026-12-12T06:00:00Z"), id);
+    if seq > 0 {
+        m["seq"] = json!(seq);
+    }
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    db::put_message(conn, &m).unwrap();
+}
+
+fn conv(conn: &Connection, id: i64, joined: i64) {
+    db::put_conversation(conn, &json!({ "id": id, "type": "group", "max_seq": 9, "joined_seq": joined })).unwrap();
+    db::set_local_max_seq(conn, id, 9).unwrap();
+}
+
+fn left(conn: &Connection, conv: i64) -> Vec<String> {
+    db::list_messages(conn, conv).unwrap().iter().map(|m| m["id"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn clear_synced_drops_only_what_the_server_still_has() {
+    let conn = open("clear-synced");
+    conv(&conn, 1, 0);
+    for seq in 7..=9 {
+        put(&conn, 1, seq, &format!("s{seq}"), json!({}));
+    }
+    // 没有序号：排在后面的这几条一条都不能少
+    put(&conn, 1, 0, "sending", json!({ "local": { "status": "sending" }, "hlc": "2001" }));
+    put(&conn, 1, 0, "failed", json!({ "local": { "status": "failed" }, "hlc": "2002" }));
+    put(&conn, 1, 0, "waiting", json!({ "p2p": { "state": "pending", "raw": "r", "sig": "s" }, "hlc": "2003" }));
+    put(&conn, 1, 0, "refused", json!({ "p2p": { "state": "rejected", "reason": "bad_sig" }, "hlc": "2004" }));
+    put(&conn, 1, 0, "unknown", json!({ "hlc": "2005" }));
+    put(&conn, 1, 0, "archived", json!({ "p2p": { "state": "archived" }, "hlc": "2006" }));
+    db::set_read_seq(&conn, 1, 8, Some(1)).unwrap();
+    let before = db::list_messages(&conn, 1).unwrap();
+    let usage = db::usage(&conn).unwrap();
+    assert_eq!((&usage["waiting"], &usage["unsent"], &usage["refused"]), (&json!(1), &json!(2), &json!(1)));
+
+    assert_eq!(db::clear_synced(&conn).unwrap(), 4, "三条带序号的和一条已存档的");
+    let after = db::list_messages(&conn, 1).unwrap();
+    assert_eq!(ids(&after), ["sending", "failed", "waiting", "refused", "unknown"]);
+    assert!(after.iter().all(|m| before.contains(m)), "留下的内容原样不动");
+    assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None, "下次从最近一页重新拉");
+    assert_eq!(db::get_read_seq(&conn, 1).unwrap(), Some(8));
+    assert!(db::get_conversation(&conn, 1).unwrap().is_some());
+    assert_eq!(db::clear_synced(&conn).unwrap(), 0, "再清一次没有可删的");
+}
+
+#[test]
+fn clear_synced_never_leaves_a_hole_in_the_middle() {
+    let conn = open("clear-hole");
+    // 5 号的文件只在本机有：它和比它新的留下，前面的删掉，本地最大序号不动
+    conv(&conn, 1, 0);
+    for seq in 3..=9 {
+        let extra = if seq == 5 { json!({ "kind": "file", "origin": "p2p", "content": { "file": { "id": 0, "name": "图纸.pdf" } } }) } else { json!({}) };
+        put(&conn, 1, seq, &format!("s{seq}"), extra);
+    }
+    // 重新进过群：4 号以前的服务端不再给看
+    conv(&conn, 2, 4);
+    for seq in 3..=6 {
+        put(&conn, 2, seq, &format!("s{seq}"), json!({}));
+    }
+    // 文件已经在服务端的照删
+    conv(&conn, 3, 4);
+    put(&conn, 3, 5, "s5", json!({ "content": { "file": { "id": 88 } } }));
+    // 会话对象不在本机：判断不了
+    put(&conn, 4, 5, "s5", json!({}));
+    db::set_local_max_seq(&conn, 4, 5).unwrap();
+
+    assert_eq!(db::clear_synced(&conn).unwrap(), 3);
+    assert_eq!(left(&conn, 1), ["s5", "s6", "s7", "s8", "s9"]);
+    assert_eq!(left(&conn, 2), ["s3", "s4", "s5", "s6"]);
+    assert_eq!(left(&conn, 3), Vec::<String>::new());
+    assert_eq!(left(&conn, 4), ["s5"]);
+    let max = |id| db::get_local_max_seq(&conn, id).unwrap();
+    assert_eq!((max(1), max(2), max(3), max(4)), (Some(9), Some(9), None, Some(5)));
+}
+
+#[test]
+fn clear_synced_gives_the_space_back() {
+    let path = temp_db("clear-space");
+    let conn = db::open(&path, &KEY, 0).unwrap();
+    conv(&conn, 1, 0);
+    let long = "长".repeat(2000);
+    for seq in 1..=300 {
+        put(&conn, 1, seq, &format!("s{seq}"), json!({ "content": { "text": long } }));
+    }
+    put(&conn, 1, 0, "waiting", json!({ "p2p": { "state": "pending" } }));
+    let bytes = |c: &Connection| db::usage(c).unwrap()["bytes"].as_u64().unwrap();
+    let disk = || ["local.db", "local.db-wal"].iter().map(|f| std::fs::metadata(path.with_file_name(f)).map_or(0, |m| m.len())).sum::<u64>();
+    let was = bytes(&conn);
+    assert!(was > 1_800_000 && disk() >= was);
+    db::clear_synced(&conn).unwrap();
+    assert!(bytes(&conn) < 200_000);
+    assert_eq!(disk(), bytes(&conn), "文件真的变小了，日志也收掉了");
+    drop(conn);
+    // 压缩过的库重开还读得出，留下的还在
+    let conn = db::open(&path, &KEY, 0).unwrap();
+    assert_eq!(left(&conn, 1), ["waiting"]);
+}

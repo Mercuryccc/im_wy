@@ -36,6 +36,8 @@ fn call_dispatches_sync_store_ops() {
     assert_eq!(call("getMeta", json!({ "key": "crl" })).unwrap(), Value::Null);
     call("putMessage", json!({ "msg": { "conv_id": 3, "id": "m2", "hlc": "8", "p2p": { "state": "pending" } } })).unwrap();
     assert_eq!(call("listPending", json!({})).unwrap()[0]["id"], "m2");
+    assert_eq!(call("usage", json!({})).unwrap()["waiting"], 1);
+    assert_eq!(call("clearSynced", json!({})).unwrap(), json!(0));
     call("removeMessage", json!({ "convId": 3, "msgId": "m2" })).unwrap();
     assert_eq!(call("listPending", json!({})).unwrap(), json!([]));
     assert!(call("dropTable", json!({})).unwrap_err().contains("不认识"));

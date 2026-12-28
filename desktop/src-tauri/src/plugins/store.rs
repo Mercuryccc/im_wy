@@ -246,6 +246,8 @@ pub fn call(conn: &Connection, op: &str, args: &Value) -> Result<Value, String> 
         "removeMessage" => done(localdb::remove_message(conn, int("convId")?, text("msgId")?)),
         "listPending" => many(localdb::list_pending(conn)),
         "pruneMessagesBefore" => Ok(json!(localdb::prune_messages_before(conn, text("cutoff")?)?)),
+        "usage" => localdb::usage(conn),
+        "clearSynced" => Ok(json!(localdb::clear_synced(conn)?)),
         "getLocalMaxSeq" => Ok(json!(localdb::get_local_max_seq(conn, int("convId")?)?)),
         "setLocalMaxSeq" => done(localdb::set_local_max_seq(conn, int("convId")?, int("seq")?)),
         "getReadSeq" => Ok(json!(localdb::get_read_seq(conn, int("convId")?)?)),

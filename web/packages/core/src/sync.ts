@@ -250,6 +250,8 @@ export class SyncEngine {
   private readonly profiledTo = new Map<number, number>()
   /** 拉取中的会话（防止重复补拉）：后来的等同一次的结果，那次失败它也失败。断线后不再算数。 */
   private readonly filling = new Map<number, Promise<void>>()
+  /** 清理过几次聊天记录缓存：清理之前就在取的那一页不能再写进来，它和清理后重新拉的中间会缺一段。 */
+  private clears = 0
   /** 缺口期间提前到达的消息。 */
   private readonly early = new Map<number, StoredMessage[]>()
   /** 收到过 card_updated 的卡片（消息 ID → 第几次推送）：晚到的查询结果不能盖掉它。 */
@@ -569,10 +571,12 @@ export class SyncEngine {
   /**
    * 向上翻历史取回的一页入库：不动会话的未读和最后一条。
    * 从新到旧写：写到一半退出时，写进去的仍和本机原有的相连，下次从最早一条接着往前取，中间不会缺一段。
+   * since 是发请求之前的 clearedMark。
    */
-  putHistory(items: StoredMessage[]): Promise<void> {
+  putHistory(items: StoredMessage[], since = this.clears): Promise<void> {
     const gen = this.gen
     return this.exclusive(async () => {
+      if (since !== this.clears) return
       for (const msg of [...items].reverse()) {
         const known = await this.store.getMessage(msg.conv_id, msg.id)
         if (gen !== this.gen) return
@@ -580,6 +584,31 @@ export class SyncEngine {
         if (known?.p2p?.saving || known?.p2p?.stale) this.direct?.archived?.(known)
       }
     })
+  }
+
+  /** 取历史之前记下，取到后传给 putHistory。 */
+  get clearedMark(): number {
+    return this.clears
+  }
+
+  /**
+   * 清理本机的聊天记录缓存（桌面端）：只删服务端还取得回来的，没发出去的、待补传的都留着。
+   * 清完重新对账，按平常的规则拉最近一页；正在拉的作废。返回删了几条，本机没有库时是 undefined。
+   */
+  async clearSynced(): Promise<number | undefined> {
+    let removed: number | undefined
+    try {
+      await this.exclusive(async () => {
+        this.clears += 1
+        this.early.clear()
+        this.filling.clear()
+        this.stopLate()
+        removed = await this.store.clearSynced?.()
+      })
+    } finally {
+      if (this.started && this.outboxOnline()) void this.reconcile() // 没清成也要：正在拉的已经作废了
+    }
+    return removed
   }
 
   /** 关闭会话/窗口隐藏：conv.watch 0 + 补报未上报的已读。 */
@@ -647,7 +676,7 @@ export class SyncEngine {
   }
 
   private async pullMessages(convId: number, afterSeq: number): Promise<void> {
-    const gen = this.gen
+    const [gen, clears] = [this.gen, this.clears]
     let after = afterSeq
     for (;;) {
       const res = (await this.client.wsRequest('sync.msgs', {
@@ -658,19 +687,23 @@ export class SyncEngine {
       await this.batch(async (out) => {
         for (const msg of res.items) {
           if (gen !== this.gen) return
-          await this.applyMessage(msg, out)
+          await this.exclusive(async () => {
+            if (clears === this.clears) await this.storeMessage(msg, out)
+          })
         }
-        if (gen !== this.gen) return // 写到一半退出登录：没写进去的不能算收到
         const last = res.items.at(-1)
-        if (last?.seq !== undefined) {
+        // 写到一半退出登录、清理了缓存：没写进去的不能算收到
+        await this.exclusive(async () => {
+          if (clears !== this.clears || last?.seq === undefined) return
           after = last.seq
           await this.store.setLocalMaxSeq(convId, after)
-        }
+        })
+        if (gen !== this.gen || clears !== this.clears) return
         if (res.has_more) return
         await this.settleLast(convId, out)
         out.msgs(convId)
       })
-      if (!res.has_more || gen !== this.gen) return
+      if (!res.has_more || gen !== this.gen || clears !== this.clears) return
     }
   }
 

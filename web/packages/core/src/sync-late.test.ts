@@ -744,3 +744,114 @@ describe('本地库写得慢时断线重连', () => {
     }
   })
 })
+
+describe('清理聊天记录缓存', () => {
+  /** 一个会话 size 条；本机的清理同桌面端：带序号的全删，没有序号的留下。先登录、拉完最近一页。 */
+  async function logged(size: number) {
+    const o = setup(true)
+    o.msgs.set(1, Array.from({ length: size }, (_, i) => m(1, i + 1, 100 + i)))
+    const max = new Map<number, number>()
+    Object.assign(o.store, {
+      getLocalMaxSeq: async (id: number) => max.get(id),
+      setLocalMaxSeq: async (id: number, seq: number) => void max.set(id, Math.max(seq, max.get(id) ?? 0)),
+      clearSynced: async () => {
+        const gone = (await o.store.listMessages(1)).filter((x) => x.seq !== undefined)
+        for (const x of gone) await o.store.removeMessage(1, x.id)
+        max.clear()
+        return gone.length
+      },
+    })
+    o.engine.start()
+    await run()
+    const seqs = async () => (await o.engine.listMessages(1)).map((x) => x.seq)
+    return { ...o, seqs }
+  }
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+
+  it('清完重新对账，拉回最近一页；断线时清的，连上以后再拉', async () => {
+    const { s, engine, go, seqs } = await logged(500)
+    expect(await seqs()).toEqual(range(301, 500))
+    expect(await engine.clearSynced()).toBe(200)
+    await run()
+    expect([await seqs(), s.pulls, s.syncs]).toEqual([range(301, 500), [1, 1], 2])
+    go('reconnecting')
+    await engine.clearSynced()
+    await run()
+    expect([await seqs(), s.pulls.length]).toEqual([[], 2])
+    go('online')
+    await run()
+    expect(await seqs()).toEqual(range(301, 500))
+  })
+
+  it('正在补拉时清理：那一页作废，不会和重新拉的最近一页中间缺一段', async () => {
+    const { s, msgs, engine, go, seqs } = await logged(20)
+    go('reconnecting')
+    msgs.get(1)!.push(...Array.from({ length: 480 }, (_, i) => m(1, 21 + i, 200 + i)))
+    let release!: () => void
+    s.fail = () => new Promise((r) => (release = () => r(false)))
+    go('online')
+    await run() // 从 21 号开始的那一页还在路上
+    s.fail = undefined
+    await engine.clearSynced()
+    release()
+    await run()
+    expect(await seqs()).toEqual(range(301, 500))
+  })
+
+  it('没清成：报错，作废的那一页照样补回来', async () => {
+    const { store, engine, msgs, go, seqs } = await logged(20)
+    go('reconnecting')
+    msgs.get(1)!.push(m(1, 21, 200))
+    store.clearSynced = () => Promise.reject(new Error('本地库读写失败'))
+    go('online')
+    await expect(engine.clearSynced()).rejects.toThrow('本地库读写失败')
+    await run()
+    expect(await seqs()).toEqual(range(1, 21))
+  })
+
+  it('一页写到一半时清理：后半页不再写', async () => {
+    const { store, msgs, engine, go, seqs } = await logged(20)
+    go('reconnecting')
+    msgs.get(1)!.push(...Array.from({ length: 480 }, (_, i) => m(1, 21 + i, 200 + i)))
+    const put = store.putMessage
+    let cleared: Promise<unknown> | undefined
+    store.putMessage = async (msg) => {
+      if (msg.seq === 60) cleared ??= engine.clearSynced()
+      return put(msg)
+    }
+    go('online')
+    await run()
+    await cleared
+    await run()
+    expect(await seqs()).toEqual(range(301, 500))
+  })
+
+  it('翻历史途中清理：取回来的那一页不写', async () => {
+    const { engine, seqs } = await logged(500)
+    const since = engine.clearedMark
+    await engine.clearSynced()
+    await engine.putHistory(range(251, 300).map((i) => m(1, i, 99 + i)), since)
+    await run()
+    expect(await seqs()).toEqual(range(301, 500))
+    await engine.putHistory(range(251, 300).map((i) => m(1, i, 99 + i)))
+    expect(await seqs()).toEqual(range(251, 500))
+  })
+
+  it('发送中的留着：清完照常发出去，只有一条', async () => {
+    const { s, engine, seqs } = await logged(30)
+    let release!: () => void
+    s.hold = () => new Promise((r) => (release = r))
+    const id = await engine.sendMessage(1, 'text', { text: '清理时正在发' })
+    await engine.clearSynced()
+    expect((await engine.listMessages(1)).map((x) => [x.id, x.local?.status])).toEqual([[id, 'sending']])
+    release()
+    await run()
+    expect([s.sent, await seqs()]).toEqual([[id], range(1, 31)])
+    expect((await engine.listMessages(1)).at(-1)).toMatchObject({ id, seq: 31, local: undefined })
+  })
+
+  it('本机没有库（浏览器端）时没有可清的', async () => {
+    const { engine } = setup()
+    expect(await engine.clearSynced()).toBeUndefined()
+  })
+})
