@@ -149,4 +149,8 @@ small { font-size: 12px; line-height: 18px; color: var(--ink3); }
 .switch { padding: 16px 20px; border-top: 1px solid var(--hl); display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .switch b, .switch small { display: block; }
 .switch b { font-size: 14px; line-height: 22px; font-weight: 500; }
+/* 窄窗口：中间让出来，主机名不折行 */
+@media (max-width: 1439px) {
+  .topo { grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); }
+}
 </style>
