@@ -222,7 +222,8 @@ export class DownloadManager {
       if (t.abort.signal.aborted) return this.discard(t)
       if (isTransient(e) || isExpired(e)) {
         if (!this.isStuck(t, e)) return this.set(t, { phase: 'interrupted', speed: 0, error: e })
-        e = new DownloadMismatch('几次都没有取到完整的内容，文件可能已损坏，请联系管理员')
+        const error = new DownloadMismatch('几次都没有取到完整的内容，文件可能已损坏，请联系管理员')
+        return this.set(t, { phase: 'failed', speed: 0, error, finishedAt: this.now() })
       }
       // 撤回、过期、没有权限的再也下不到；其余（磁盘满、频率限制）留着临时文件，重试时接着下
       if (e instanceof ApiError && (e.status === 404 || e.status === 410)) await this.discard(t)
