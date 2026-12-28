@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"im/server/internal/db"
@@ -78,6 +80,7 @@ type batch struct {
 	owner [][]int
 	at    map[string]int // 文档在 docs 里的位置
 	rest  []rest
+	cut   map[int]bool // 只做了一段的任务
 }
 
 // rest 是没做完、要重新排队的一段，属于 owners 这些任务。
@@ -113,7 +116,52 @@ func merge(a, b []int) []int {
 }
 
 func (b *batch) later(kind task.Kind, payload any, owners []int) {
+	if b.cut == nil {
+		b.cut = map[int]bool{}
+	}
+	for _, o := range owners {
+		b.cut[o] = true
+	}
 	b.rest = append(b.rest, rest{kind, payload, owners})
+}
+
+// settle 把写每份文档的结果记给它的任务。只做了一段的任务不因为里面的文件重来（那样剩下的又要排一遍），写不进去的文件自己排一个任务重试。
+func (b *batch) settle(errs []error) {
+	again := map[*family]*rest{}
+	ids := map[*family][]int64{}
+	for i, err := range errs {
+		if err == nil {
+			continue
+		}
+		key, entry := strings.CutPrefix(b.docs[i].id, entryPrefix)
+		var handed []int
+		for _, o := range b.owner[i] {
+			if entry && b.cut[o] {
+				handed = append(handed, o)
+				continue
+			}
+			b.errs[o] = errors.Join(b.errs[o], err)
+		}
+		if len(handed) == 0 {
+			continue
+		}
+		f := b.docs[i].family
+		if again[f] == nil {
+			again[f] = &rest{}
+		}
+		again[f].owners = merge(again[f].owners, handed)
+		id, _ := strconv.ParseInt(key, 10, 64)
+		ids[f] = append(ids[f], id)
+	}
+	for f, r := range again {
+		kind := KindEntry
+		if f == kb {
+			kind = KindKB
+		}
+		for part := range slices.Chunk(ids[f], entryBatch) {
+			b.later(kind, entryJob{Entries: part}, r.owners)
+		}
+	}
 }
 
 // finish 写好一批文档，给没做完的排好后续任务，返回各任务的结果。
@@ -123,16 +171,17 @@ func (s *Indexer) finish(ctx context.Context, b *batch) ([]error, error) {
 	}
 	errs, err := s.x.write(ctx, b.docs)
 	if err := errors.Join(append(errs, err)...); errors.Is(err, es.ErrUnavailable) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) { // 是这一批太多、太慢，还是它一直不回应
+			if _, err := within(context.WithoutCancel(ctx), s.probeMax, s.probe); err == nil {
+				return nil, fmt.Errorf("%d 份文档没有在时限内写完：%w", len(b.docs), context.DeadlineExceeded)
+			}
+		}
 		return nil, task.Hold(err) // Elasticsearch 停了或太忙：整批等它恢复，不进死信
 	}
 	if err != nil {
 		return nil, err
 	}
-	for i, err := range errs {
-		for _, o := range b.owner[i] {
-			b.errs[o] = errors.Join(b.errs[o], err)
-		}
-	}
+	b.settle(errs)
 	for _, r := range b.rest { // 写好这一段以后才排，不然每重试一次就多排一个
 		if !slices.ContainsFunc(r.owners, func(o int) bool { return b.errs[o] == nil }) {
 			continue // 任务还会再来

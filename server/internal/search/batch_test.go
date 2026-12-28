@@ -1,16 +1,22 @@
 package search
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"im/server/internal/db"
+	"im/server/internal/es"
 	"im/server/internal/im"
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
 // folder 在空间 7 里建一个目录，里面有 n 个文件；返回目录和里面的文件。
@@ -142,6 +148,39 @@ func TestBatchSegments(t *testing.T) {
 	}
 }
 
+// 分段做的目录里有写不进去的文件：它自己排一个任务重试，其余的照常做完，不会每失败一次就把剩下的再排一遍。
+func TestBatchBadFile(t *testing.T) {
+	for _, queue := range []string{QueueIndex, QueueKB} {
+		e := newKBEnv(t)
+		e.in.quota.files, e.es.reject = 10, "甲-2.txt"
+		dir, files := e.folder(t, "甲", 25)
+		e.entriesChanged(t, dir)
+		handle := e.in.handle
+		if queue == QueueKB {
+			handle = e.in.handleKB
+		}
+		if errs, err := handle(t.Context(), e.take(t, queue)); err != nil || errs[0] != nil {
+			t.Fatalf("分段的任务 = %v，%v", errs, err)
+		}
+		tasks := e.take(t, queue)
+		if len(tasks) != 2 {
+			t.Fatalf("排了 %d 个后续任务，应为剩下的和坏文件", len(tasks))
+		}
+		errs, err := handle(t.Context(), tasks)
+		if err != nil || errs[0] != nil || errs[1] == nil {
+			t.Errorf("后续任务 = %v，%v；应只有坏文件失败", errs, err)
+		}
+		if want := fmt.Sprintf(`{"entries": [%d]}`, files[2]); string(tasks[1].Payload) != want {
+			t.Errorf("坏文件的任务 = %s，应为 %s", tasks[1].Payload, want)
+		}
+		if n := e.drain(t, queue); n != 1 {
+			t.Errorf("最后一段做了 %d 批", n)
+		}
+		e.es.writes[entryKey(files[2])]--
+		e.once(t, queue, files)
+	}
+}
+
 // 同一内容存了很多份、发了很多次：正文抽取好以后也一段一段做。
 func TestBatchBlob(t *testing.T) {
 	e := newKBEnv(t)
@@ -183,6 +222,32 @@ func TestBatchBlob(t *testing.T) {
 	}
 	if errs, err := e.in.handle(t.Context(), e.take(t, QueueIndex)); err != nil || errs[0] == nil || len(e.take(t, QueueIndex)) != 0 {
 		t.Errorf("写不进去时 = %v，%v", errs, err)
+	}
+}
+
+// 自己的时限到了按失败重试；Elasticsearch 一直不回应的照旧留着等。
+func TestBatchDeadline(t *testing.T) {
+	e := newKBEnv(t)
+	dir, _ := e.folder(t, "甲", 3)
+	e.entriesChanged(t, dir)
+	tasks := e.take(t, QueueIndex)
+	e.handle(t, tasks) // 建好模板和索引
+	e.es.lag = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := e.in.handle(ctx, tasks); !errors.Is(err, context.DeadlineExceeded) || task.IsHold(err) {
+		t.Errorf("写得慢 = %v", err)
+	}
+
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	defer srv.Close()
+	defer close(stop)
+	e.in.x, e.in.probeMax = NewIndex(es.New(srv.URL, "", ""), ""), 50*time.Millisecond
+	ctx, cancel = context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := e.in.handle(ctx, tasks); !task.IsHold(err) {
+		t.Errorf("不回应 = %v，应为 Hold", err)
 	}
 }
 

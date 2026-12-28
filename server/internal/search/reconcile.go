@@ -36,6 +36,14 @@ const (
 	stepMax  = 5 * time.Minute // 之后每一步（比一个索引的数量、比一天、写一批）
 )
 
+// probe 看 Elasticsearch 回不回应。
+func (s *Indexer) probe(ctx context.Context) (layout, error) {
+	if err := s.x.ensureTemplates(ctx); err != nil { // 建好以后不再发请求，所以还要看一次索引
+		return layout{}, err
+	}
+	return s.x.layout(ctx, messages)
+}
+
 // within 给一步限时。
 func within[T any](ctx context.Context, d time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, d)
@@ -88,12 +96,7 @@ func (s *Indexer) reconcile(ctx context.Context, _ *task.JobRun) (task.Result, e
 		return task.Result{Partial: true, Summary: "建索引的任务积压太多，这次没有对账，做完后下次再对",
 			Stats: map[string]any{"indices_checked": 0, "missing": 0, "extra": 0, "repaired": 0, "reindex_needed": 0, "items": []protocol.MonitorReconcileItem{}}}, nil
 	}
-	if _, err := within(ctx, s.probeMax, func(ctx context.Context) (layout, error) {
-		if err := s.x.ensureTemplates(ctx); err != nil { // 建好以后不再发请求，所以还要看一次索引
-			return layout{}, err
-		}
-		return s.x.layout(ctx, messages)
-	}); err != nil {
+	if _, err := within(ctx, s.probeMax, s.probe); err != nil {
 		return task.Result{}, err
 	}
 	left, err := within(ctx, PurgeTimeout, s.purgeLeft)
