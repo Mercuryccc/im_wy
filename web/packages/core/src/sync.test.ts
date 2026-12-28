@@ -829,6 +829,36 @@ describe('发送队列', () => {
     resolveSend({ seq: 357, hlc: '117942505439232100', created_at: 'x', content: { text: '排队中' } })
   })
 
+  it('最后一条没发出去：会话上的那一份跟着标失败，重发时改回发送中，发出后去掉；删掉失败的换回前一条', async () => {
+    const { WsRequestError } = await import('./ws')
+    const before = msg({ conv_id: 1024, seq: 356, id: 'before' })
+    let answer: () => unknown = () => { throw new WsRequestError('muted', '群里开了全员禁言') }
+    const { engine } = await onlineEngine((t) => (t === 'msg.send' ? answer() : t === 'sync.msgs' ? { items: [before], has_more: false } : {}), [{ ...seededConv, last_msg: before }])
+    await engine.openConversation(1024)
+    const lists = vi.fn()
+    engine.onConversations(lists)
+    const last = async () => {
+      const m = (await engine.getConversation(1024))?.last_msg as StoredMessage
+      return [m.id, m.local?.status]
+    }
+    const id = await engine.sendMessage(1024, 'text', { text: '在吗' })
+    await vi.waitFor(async () => expect(await last()).toEqual([id, 'failed']))
+    const told = lists.mock.calls.length
+    let done!: (v: unknown) => void
+    answer = () => new Promise((r) => (done = r))
+    engine.resend(1024, id)
+    await vi.waitFor(async () => expect(await last()).toEqual([id, 'sending']))
+    expect(lists.mock.calls.length).toBeGreaterThan(told)
+    await vi.waitFor(() => expect(done).toBeDefined())
+    done({ seq: 357, hlc: '117942505439232100', created_at: 'x', content: { text: '在吗' } })
+    await vi.waitFor(async () => expect(await last()).toEqual([id, undefined]))
+    answer = () => { throw new WsRequestError('muted', '群里开了全员禁言') }
+    const next = await engine.sendMessage(1024, 'text', { text: '再问' })
+    await vi.waitFor(async () => expect(await last()).toEqual([next, 'failed']))
+    await engine.dropMessage(1024, next)
+    expect(await last()).toEqual([id, undefined])
+  })
+
   it('断网时排队，上线对账后按顺序重发且不重复', async () => {
     const sends: Array<{ id: string }> = []
     const { engine, fake } = makeEngine((t, d) => {

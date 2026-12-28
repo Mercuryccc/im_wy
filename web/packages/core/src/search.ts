@@ -101,7 +101,8 @@ export function markKeyword(text: string, keyword: string): HighlightPart[] {
 
 /**
  * 本地结果的高亮片段：同服务端的格式（search.md「命中片段与高亮」），约 100 字，从第一个命中前 20 字（不超过五分之一）开始；
- * 命中处用 U+E000、U+E001 标出。按字符（码点）截，不截断表情。
+ * 命中处用 U+E000、U+E001 标出，
+ * 前后截掉了的加“…”。按字符（码点）截，不截断表情。
  */
 export function localHighlight(text: string, keyword: string, max = 100): string {
   const parts = markKeyword(text, keyword).map((p) => ({ chars: [...p.text], hit: p.hit }))
@@ -120,7 +121,7 @@ export function localHighlight(text: string, keyword: string, max = 100): string
     if (piece) out += p.hit ? HIGHLIGHT_START + piece + HIGHLIGHT_END : piece
     at += p.chars.length
   }
-  return out
+  return (start > 0 ? '…' : '') + out + (start + max < length ? '…' : '')
 }
 
 function escapeRegExp(s: string): string {

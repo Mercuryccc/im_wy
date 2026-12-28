@@ -111,6 +111,9 @@ describe('群设置按角色显示入口', () => {
     expect(buttonsOf(memberRow(wrapper, '赵磊'))).toEqual(['设为管理员', '移出'])
     expect(buttonsOf(memberRow(wrapper, '王强'))).toEqual([])
     expect(texts(wrapper, '.note .btn')).toContain('转让群主…')
+    // 移出前写明后果
+    await memberRow(wrapper, '赵磊').findAll('button').find((b) => b.text() === '移出')!.trigger('click')
+    expect(document.body.textContent).toContain('把“赵磊”移出群聊后，对方不能再在群里发消息，也看不到之后的消息；以后重新加入，也不能再从服务器取回移出前的聊天记录。')
 
     await settingsTab(wrapper)
     expect(texts(wrapper, '.flb')).toEqual(['群名称', '群公告'])

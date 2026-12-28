@@ -1321,6 +1321,11 @@ export class SyncEngine {
       await this.store.putMessage(next)
       if (msg.p2p?.unread && !next.p2p?.unread) await this.takeLocalUnread(convId, 1)
       this.events.emit('messages', convId)
+      // 会话的最后一条就是它：发送中、发送失败跟着变，会话列表要显示
+      const last = (await this.store.getConversation(convId))?.last_msg as StoredMessage | undefined
+      if (last?.id !== msgId || last.local?.status === next.local?.status) return
+      await this.store.putConversation({ id: convId, last_msg: { ...last, local: next.local } })
+      this.events.emit('conversations', undefined)
     })
   }
 
@@ -1413,8 +1418,7 @@ export class SyncEngine {
       const item: OutgoingMessage = { msgId, convId, kind: msg.kind, content: msg.content, hlc: msg.hlc, ...(asking && { ask: asking }) }
       if (this.direct?.active() && (await this.direct.send(item))) return
       this.outbox.unshift({ ...item, firstAt: 0, nextAt: this.wallNow(), attempts: 0 })
-      await this.store.putMessage({ ...msg, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } })
-      this.events.emit('messages', convId)
+      await this.patchMessage(convId, msgId, (m) => ({ ...m, local: { status: 'sending', ...(item.ask && { ask: item.ask }) } }))
       this.flushOutbox()
     })()
   }
