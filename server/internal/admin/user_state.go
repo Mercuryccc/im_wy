@@ -126,8 +126,15 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 	if err != nil {
 		return nil, err
 	}
+	kicked := 0
 	if !again {
 		out.Done(true)
+	} else {
+		for _, d := range s.gateway.OnlineDevices() { // 禁用的账号没有有效的登录，还连着的都是上次没有断开的
+			if d.UserID == p.ID && s.accounts.KickOnline(d.DeviceID, protocol.WSKickAccountDisabled) {
+				kicked++
+			}
+		}
 	}
 
 	// 账号已经停用，下面的步骤失败时不让请求失败，标明没有做完；再禁用一次会接着做。没删掉的共享在停用期间也不起作用。
@@ -140,12 +147,16 @@ func (s *Service) DisableUser(ctx context.Context, a *Actor, userID int64, reaso
 	if incomplete {
 		s.log.ErrorContext(ctx, "停用账号后的处理没有做完", "user_id", p.ID, "groups_err", groupErr, "shares_err", shareErr)
 	}
-	if again && len(transferred) == 0 && shares == 0 && !incomplete {
+	if again && kicked == 0 && len(transferred) == 0 && shares == 0 && !incomplete {
 		return nil, conflict("账号已经是禁用状态")
 	}
-	if incomplete || len(transferred) > 0 || len(left) > 0 || shares > 0 {
+	if incomplete || kicked > 0 || len(transferred) > 0 || len(left) > 0 || shares > 0 {
 		summary := fmt.Sprintf("禁用账号 %s后转让群主 %d 个群，删除文件夹共享 %d 个", p.label(), len(transferred), shares)
 		detail := map[string]any{"transferred": transfers(transferred), "untransferred": append([]int64{}, left...), "removed_shares": shares}
+		if kicked > 0 {
+			summary += fmt.Sprintf("，断开还连着的终端 %d 个", kicked)
+			detail["kicked_devices"] = kicked
+		}
 		if incomplete {
 			summary += "，没有做完"
 			detail["incomplete"] = true

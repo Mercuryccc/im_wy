@@ -11,16 +11,24 @@ import (
 	"im/server/internal/protocol"
 )
 
-// Conn 是一条已认证的连接。出站帧都经 out 队列由 writeLoop 按顺序写出。
+// Conn 是一条已认证的连接。出站帧由 writeLoop 写出：先是 auth 响应，再按顺序写 out 队列。
 type Conn struct {
 	s       *Server
 	ws      *websocket.Conn
 	id      Identity
+	cancel  context.CancelFunc // 强行断开：正在进行的读写都停下
+	hello   []byte             // auth 响应；不排进 out，马上结束连接时也写出
 	out     chan outFrame
+	stop    chan struct{}       // 关闭后不再写 out 里的帧，只写 last
 	ordered chan protocol.Frame // 等待按顺序处理的请求帧
 	sem     chan struct{}       // 并发处理的请求帧名额
-	closing bool                // 已安排关闭，不再排新帧；由 Server.mu 保护
-	watch   int64               // 用 conv.watch 打开的会话，0 表示没有；由 Server.mu 保护
+
+	// 以下由 Server.mu 保护。
+	queued  int64    // out 里的帧和正在写的一帧共多少字节
+	closing bool     // 已安排关闭：不再排新帧，也不再处理收到的请求
+	ended   bool     // stop 已关闭
+	last    outFrame // stop 关闭以后写的最后一帧，关闭以前写好
+	watch   int64    // 用 conv.watch 打开的会话，0 表示没有
 }
 
 type outFrame struct {
@@ -29,8 +37,8 @@ type outFrame struct {
 	reason string
 }
 
-func newConn(s *Server, ws *websocket.Conn, id Identity) *Conn {
-	return &Conn{s: s, ws: ws, id: id, out: make(chan outFrame, outQueue),
+func newConn(s *Server, ws *websocket.Conn, id Identity, cancel context.CancelFunc) *Conn {
+	return &Conn{s: s, ws: ws, id: id, cancel: cancel, out: make(chan outFrame, outQueue), stop: make(chan struct{}),
 		ordered: make(chan protocol.Frame, orderedQueue), sem: make(chan struct{}, maxInflight)}
 }
 
@@ -44,53 +52,105 @@ func (c *Conn) send(data []byte) {
 	c.s.mu.Unlock()
 }
 
-// pushLocked 把帧排进写队列；队列满说明客户端读得太慢，断开。调用方持有 Server.mu。
+// pushLocked 把帧排进写队列；帧数满了，或者排着的已经超过 maxQueued 字节，说明客户端读得太慢，断开。
+// 队列没超过时，单独一帧再大也放得进去。调用方持有 Server.mu。
 func (c *Conn) pushLocked(data []byte) {
 	if c.closing {
 		return
 	}
-	select {
-	case c.out <- outFrame{data: data}:
-	default:
-		c.closing = true
-		c.s.log.Warn("WebSocket 写队列已满，断开", "user_id", c.id.UserID, "device_id", c.id.DeviceID)
-		go func() { _ = c.ws.Close(websocket.StatusInternalError, "send queue full") }()
+	if c.queued <= maxQueued {
+		select {
+		case c.out <- outFrame{data: data}:
+			c.queued += int64(len(data))
+			return
+		default:
+		}
 	}
+	c.s.log.Warn("WebSocket 写队列已满，断开", "user_id", c.id.UserID, "device_id", c.id.DeviceID, "frames", len(c.out), "bytes", c.queued)
+	c.endLocked(nil, websocket.StatusInternalError, "send queue full")
 }
 
-// closeAfterLocked 在已排队的帧写完后以 code 关闭连接。调用方持有 Server.mu。
+// closeAfterLocked 在已排队的帧写完后以 code 关闭连接，最多再等 closeGrace。调用方持有 Server.mu。
 func (c *Conn) closeAfterLocked(code websocket.StatusCode, reason string) {
 	if c.closing {
 		return
 	}
-	c.closing = true
 	select {
 	case c.out <- outFrame{code: code, reason: reason}:
+		c.closing = true
+		time.AfterFunc(c.s.grace, c.cancel)
 	default:
-		go func() { _ = c.ws.Close(code, reason) }()
+		c.endLocked(nil, code, reason)
 	}
 }
 
+// endLocked 马上结束连接：还没写的帧都丢掉（客户端重连后自己同步），写完正在写的一帧，再写 data（可以没有），
+// 以 code 关闭；closeGrace 以后还没有关好就强行断开。调用方持有 Server.mu。
+func (c *Conn) endLocked(data []byte, code websocket.StatusCode, reason string) {
+	if c.ended {
+		return
+	}
+	c.closing, c.ended = true, true
+	c.last = outFrame{data: data, code: code, reason: reason}
+	close(c.stop)
+	for more := true; more; {
+		select {
+		case <-c.out:
+		default:
+			more = false
+		}
+	}
+	time.AfterFunc(c.s.grace, c.cancel)
+}
+
+// leaving 报告连接是不是已经安排关闭。
+func (c *Conn) leaving() bool {
+	c.s.mu.Lock()
+	defer c.s.mu.Unlock()
+	return c.closing
+}
+
 func (c *Conn) writeLoop(ctx context.Context) {
-	for {
+	ok := c.write(ctx, c.hello)
+	for ok {
+		select {
+		case <-c.stop: // 先看 stop：两个都有时下面的 select 是随机挑的
+			c.finish(ctx, c.last)
+			return
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.stop:
 		case f := <-c.out:
-			if f.data != nil {
-				wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-				err := c.ws.Write(wctx, websocket.MessageText, f.data)
-				cancel()
-				if err != nil {
-					_ = c.ws.CloseNow()
-					return
-				}
-			}
 			if f.code != 0 {
-				_ = c.ws.Close(f.code, f.reason)
+				c.finish(ctx, f)
 				return
 			}
+			ok = c.write(ctx, f.data)
+			c.s.mu.Lock()
+			c.queued -= int64(len(f.data))
+			c.s.mu.Unlock()
 		}
+	}
+}
+
+// write 写一帧；写不出去时断开，返回 false。
+func (c *Conn) write(ctx context.Context, data []byte) bool {
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	if err := c.ws.Write(ctx, websocket.MessageText, data); err != nil {
+		_ = c.ws.CloseNow()
+		return false
+	}
+	return true
+}
+
+// finish 写最后一帧（可以没有内容），然后关闭连接。
+func (c *Conn) finish(ctx context.Context, f outFrame) {
+	if f.data == nil || c.write(ctx, f.data) {
+		_ = c.ws.Close(f.code, f.reason)
 	}
 }
 
@@ -136,7 +196,11 @@ func (c *Conn) orderedLoop(ctx context.Context) {
 }
 
 // handle 调处理函数并回响应。处理不随连接断开取消：已写库的消息仍要推给其他成员。
+// 排队期间已经下线的不再处理。
 func (c *Conn) handle(ctx context.Context, fn Handler, f protocol.Frame) {
+	if c.leaving() {
+		return
+	}
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestTimeout)
 	defer cancel()
 	d, err := c.safeCall(hctx, fn, f.D)
@@ -262,22 +326,26 @@ func (s *Server) PushDevices(deviceIDs []string, t string, d any) {
 
 // Kick 推送 kicked 后以 4003 断开该终端的连接；终端不在线时什么也不做。实现 auth.Notifier。
 func (s *Server) Kick(deviceID, reason, msg string) {
-	data := mustJSON(protocol.Frame{T: protocol.FrameEventPush,
-		D: mustJSON(protocol.WSKickedEvent{Kind: protocol.EventKicked, Reason: reason, Msg: msg})})
+	s.CloseWith(deviceID, protocol.WSKickedEvent{Kind: protocol.EventKicked, Reason: reason, Msg: msg}, protocol.WSCloseKicked, "kicked")
+}
+
+// CloseWith 推送内容为 event 的 event.push，随后以 code 断开该终端的连接；终端不在线时什么也不做。
+// 还没写给它的帧都丢掉，之后收到的请求也不再处理：对方读得慢时不能拖着不下线。
+func (s *Server) CloseWith(deviceID string, event any, code int, reason string) {
+	data := mustJSON(protocol.Frame{T: protocol.FrameEventPush, D: mustJSON(event)})
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c := s.devices[deviceID]; c != nil {
-		c.pushLocked(data)
-		c.closeAfterLocked(protocol.WSCloseKicked, "kicked")
+		c.endLocked(data, websocket.StatusCode(code), reason)
 	}
 }
 
-// Close 断开该终端的连接，不推送 kicked。实现 auth.Notifier。
+// Close 断开该终端的连接，不推送 kicked；没写完的帧同 CloseWith。实现 auth.Notifier。
 func (s *Server) Close(deviceID string, code int, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c := s.devices[deviceID]; c != nil {
-		c.closeAfterLocked(websocket.StatusCode(code), reason)
+		c.endLocked(nil, websocket.StatusCode(code), reason)
 	}
 }
 
@@ -285,7 +353,7 @@ func (s *Server) Close(deviceID string, code int, reason string) {
 func (s *Server) closeConn(c *Conn, code websocket.StatusCode, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c.closeAfterLocked(code, reason)
+	c.endLocked(nil, code, reason)
 }
 
 // Online 返回该终端现在是否有连接。实现 auth.Notifier。

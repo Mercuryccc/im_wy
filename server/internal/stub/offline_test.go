@@ -302,6 +302,7 @@ func TestOfflineSync(t *testing.T) {
 		offlineSign(t, lKey, lnMsg(10, revokedAt.Add(-time.Minute))),
 		mismatch, fileItem,
 		offlineSign(t, wKey, wq(13, 2048, protocol.MsgKindText, mention, now)),
+		offlineSign(t, lKey, lnMsg(1, revokedAt.Add(-time.Minute))), // ID 已被王强在另一个会话里用了
 	}
 	res = ok[protocol.OfflineSyncResponse](t, c.request(protocol.FrameSyncOffline, protocol.OfflineSyncRequest{Items: items}))
 	var got []string
@@ -309,7 +310,7 @@ func TestOfflineSync(t *testing.T) {
 		got = append(got, r.Result+":"+r.Reason)
 	}
 	want := "[created: exists: rejected:bad_format rejected:bad_signature rejected:cert_unknown rejected:not_member rejected:invalid_content " +
-		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content]"
+		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content rejected:id_conflict]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("results = %v", got)
 	}

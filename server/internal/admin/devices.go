@@ -135,7 +135,7 @@ func (s *Service) KickDevice(ctx context.Context, a *Actor, id string) error {
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !ok && !s.accounts.KickOnline(id, protocol.WSKickDeviceRemoved) {
 		return notFound("终端不存在或登录已失效")
 	}
 	s.record(ctx, a, entry{action: "admin.device.kick", target: "device:" + id, label: p.label(), summary: "强制下线 " + deviceSummary(p.DisplayName, d.Platform),
@@ -183,8 +183,7 @@ func (s *Service) WipeDevice(ctx context.Context, a *Actor, id string) (state st
 	done()
 	online := s.gateway.Online(id)
 	if online {
-		s.gateway.PushDevices([]string{id}, protocol.FrameEventPush, protocol.AdminDeviceWipeEvent{Kind: protocol.EventDeviceWipe, DeviceID: id, Msg: wipeMsg})
-		s.gateway.Close(id, protocol.WSCloseKicked, "wiped")
+		s.gateway.CloseWith(id, protocol.AdminDeviceWipeEvent{Kind: protocol.EventDeviceWipe, DeviceID: id, Msg: wipeMsg}, protocol.WSCloseKicked, "wiped")
 		state = protocol.AdminWipeDelivered
 		now := s.now()
 		if err := s.q.SetWipeDelivered(ctx, db.SetWipeDeliveredParams{WipeDeliveredAt: nullTime(now), UpdatedAt: now, ID: id}); err != nil {

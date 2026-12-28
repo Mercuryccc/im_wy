@@ -75,13 +75,14 @@ type Service struct {
 
 	pdfCmd     []string // 抽 PDF 正文的子进程，见 text.go
 	pdfTimeout time.Duration
+	thumbLimit time.Duration
 	log        *slog.Logger
 }
 
 // New 返回 Service。
 func New(cfg Config) *Service {
 	s := &Service{db: cfg.DB, q: db.New(cfg.DB), disk: cfg.Disk, limiter: cfg.Limiter, kv: cfg.KV, auditor: cfg.Auditor, pusher: cfg.Pusher,
-		onText: cfg.OnText, office: cfg.Office, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout}
+		onText: cfg.OnText, office: cfg.Office, now: cfg.Now, log: cfg.Log, pdfCmd: defaultPDFCmd(), pdfTimeout: pdfTimeout, thumbLimit: thumbDecode}
 	if s.settings = cfg.Settings; s.settings == nil {
 		s.settings = settings.Static(settings.DefaultMessages())
 	}

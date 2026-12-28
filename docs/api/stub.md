@@ -107,7 +107,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `msg.send` | 校验 `id`（UUIDv7）、`kind` 和内容：<br>- 文字不能为空，最多 5000 字；<br>- @ 的人必须在会话里；<br>- @所有人只能在群聊里用，普通成员用返回 `forbidden`；<br>- 引用的消息必须在本会话、本人看得到。<br>文字消息的引用由服务端补全 `seq`、发送者、类型和摘要。<br>图片、文件、表情的检查和补全、退群后发消息、AI 对话见「会话与群管理、消息」。<br>同一发送者在同一会话重复发同一 `id`，返回第一次的结果，不再推送；别人或别的会话用过的 `id` 返回 `conflict`。<br>全员禁言的群里普通成员返回 `conv_muted` |
 | `msg.push` | 推给会话成员的全部在线终端，不推给发出这条消息的连接。<br>单聊对方不在线时，接口桩过 1 秒以对方身份回一条“（接口桩自动回复）收到：……”，只开一个客户端也能收到 `msg.push` |
 | `sync.convs` | 返回本人的会话，按置顶优先、最后一条消息时间倒序。<br>`unread`、`mention_seq`、`readonly_reason`、`status` 按当前数据计算；已退出、被移出、群已解散的会话见「会话与群管理、消息」 |
-| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled` |
+| `sync.msgs` | 按 `after_seq` 和 `limit`（默认 200，最大 200）返回，带 `has_more`；撤回的消息不带 `content`，带 `recalled`。不按字节截断，也不限频 |
 | `read.mark` | 只增不减，超过最大序号按最大序号记；有变化时用 `read.push`（`self`）通知本人的其他终端 |
 | 其他帧类型 | 回 `invalid_request` |
 
@@ -472,7 +472,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `POST /api/v1/ca/device-cert` | 只给 Windows 终端用，其他平台返回 403 `p2p_not_allowed`，`details.platform` 为终端类型。证书请求解析失败、公钥不是 P-256、或自签名无效，返回 400 `invalid_csr`。<br>用设备 CA 签发真实证书：CN=<user_id>/<device_id>，SAN 是 `urn:im:user:…`、`urn:im:device:…`，有效期 7 天，`not_before` 提前 5 分钟，`renew_after` 为 24 小时后，序列号是 32 位十六进制。每个终端每小时 10 次，超过返回 429。签发后用 `p2p.peers` 增量推给其他参与的终端 |
 | `GET /api/v1/ca/crl`、`ca_crl` | 列表只含没过期（含 3 天宽限）的已吊销证书。每次有新吊销，`crl_number` 加 1，向在线的参与终端推 `ca_crl`，并用 `p2p.peers` 的 `removed` 删掉这个终端 |
 | `p2p.peers`、`ca_renew` | Windows 终端都算参与：认证后先推 `ca_crl`，再推全量地址表（不含自己这台，每帧最多 500 个）；这次没有上报能用的 `lan_addrs` 时不出现在别人的地址表里（地址的取舍和真实服务相同）；地址有变化时给其他终端推增量；本机证书 24 小时内到期时推 `ca_renew`（`expiring`）。地址表的范围是所有人的终端，端口默认 47100 |
-| `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送 |
+| `sync.offline` | 按 offline.md 的步骤逐条判断，结果有 `bad_format`、`exists`（缺文件时顺便补上）、`cert_unknown`、`bad_signature`（真的用 ECDSA 验签）、`cert_expired`、`cert_revoked`、`conv_not_found`、`not_member`、`submitter_not_member`、`invalid_content`、`file_mismatch`、`id_conflict`。入库时保留发送端的 HLC，`origin` 记为 `p2p`，按正常流程推送 |
 
 ### 不模拟的部分
 

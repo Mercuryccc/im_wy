@@ -263,6 +263,7 @@ const (
 	OfflineRejectSubmitterNotMember = "submitter_not_member" // 提交者既不是发送者也不是会话成员
 	OfflineRejectInvalidContent     = "invalid_content"      // 内容不符合 msg.send 的规则（含全员禁言时普通成员发言）；整条拒绝
 	OfflineRejectFileMismatch       = "file_mismatch"        // file_id 不存在或与文件描述不一致
+	OfflineRejectIDConflict         = "id_conflict"          // 消息 ID 已被别人的消息或别的会话占用
 )
 
 // OfflineSyncResponse 是 sync.offline 成功响应的 d。

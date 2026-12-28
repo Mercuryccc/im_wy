@@ -402,6 +402,16 @@ func (s *Service) ForceLogoutDevice(ctx context.Context, deviceID, reason string
 	return len(list) > 0, nil
 }
 
+// KickOnline 断开登录已经失效、长连接却还在的终端，返回有没有断开：上次下线已经提交，但没有断开成
+// （例如提交时数据库连接断了，不知道成没成功）。供管理后台再次强制下线、再次禁用账号时补做。
+func (s *Service) KickOnline(deviceID, reason string) bool {
+	if !s.notifier.Online(deviceID) {
+		return false
+	}
+	s.notifier.Kick(deviceID, reason, kickMsg(reason, ""))
+	return true
+}
+
 // deviceClass 返回终端类型所属的类别；类型不合法时为空。安卓和鸿蒙同属“手机”。
 func deviceClass(platform string) string {
 	switch platform {
