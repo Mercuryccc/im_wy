@@ -59,6 +59,16 @@ describe('集群与备份 · 备份', () => {
     expect(cells()).toHaveLength(2)
   })
 
+  it('只有还留着的几份写怎么恢复：更早的快照已经删了，翻到后面接着数，失败的不算', async () => {
+    list = { ...list, items: [backup(9), backup(8, { status: 'failed' }), backup(7)], policy: { ...list.policy!, keep: 3 } }
+    on('GET /admin/backups', ({ cursor }: { cursor?: string }) => (cursor ? { ...list, items: [backup(6), backup(5)], next_cursor: undefined } : list))
+    await open(BackupPage)
+    const last = () => cells().map((c) => c.at(-1))
+    expect(last()).toEqual(['怎么恢复 查看日志', '查看日志', '怎么恢复 查看日志'])
+    await click('button', '下一页')
+    expect(last()).toEqual(['怎么恢复 查看日志', '已过保留份数 查看日志'])
+  })
+
   it('查看日志：打开时才取；取不到时写明', async () => {
     await open(BackupPage)
     document.querySelectorAll<HTMLElement>('tbody tr')[2]!.querySelector<HTMLElement>('button')!.click()

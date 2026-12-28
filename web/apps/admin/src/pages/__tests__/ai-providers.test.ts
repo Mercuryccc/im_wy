@@ -39,7 +39,7 @@ describe('列表', () => {
     expect(squash(document.querySelector('.providers h2')!.textContent)).toBe('模型提供方4 个 · 都走 OpenAI 兼容接口')
     expect(cells()).toEqual([
       '单位大模型平台|内网平台|https://llm.example/v1|qwen-72b、qwen-32b|32|正常',
-      'DeepSeek|公网|https://public.example/v1经单位出网代理|deepseek-chat|8|公网已关闭',
+      'DeepSeek|第三方公网|https://public.example/v1经单位出网代理|deepseek-chat|8|公网已关闭',
       '备用平台|内网平台|http://bak.example/v1返回 503 · 今天 00:05|m|4|不可用',
       '旧平台|内网平台|https://llm.example/v1|qwen-72b、qwen-32b|32|已停用',
     ])
@@ -57,7 +57,7 @@ describe('列表', () => {
     await act('单位大模型平台', '测试连接')
     expect(cells()).toEqual([
       '单位大模型平台|内网平台|https://llm.example/v1最近一次失败：返回 401（invalid_api_key） · 今天 00:05|qwen-72b、qwen-32b|32|正常',
-      'DeepSeek|公网|https://public.example/v1经单位出网代理 · 最近一次失败：返回 401（invalid_api_key） · 今天 00:05|deepseek-chat|8|已停用',
+      'DeepSeek|第三方公网|https://public.example/v1经单位出网代理 · 最近一次失败：返回 401（invalid_api_key） · 今天 00:05|deepseek-chat|8|已停用',
     ])
   })
 

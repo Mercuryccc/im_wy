@@ -32,7 +32,7 @@ async function load(): Promise<void> {
 onMounted(load)
 
 const all = ref(false)
-const summary = computed(() => `今天 · ${props.today.logins} 次${props.today.rejected ? `，${props.today.rejected} 次没有成功` : ''}`)
+const summary = computed(() => `今天登录 ${props.today.logins} 次${props.today.rejected ? `，${props.today.rejected} 次未成功` : ''}`)
 const empty = computed(() => (loading.value ? '' : failed.value ? '登录记录没有取到' : '今天还没有人单点登录'))
 </script>
 

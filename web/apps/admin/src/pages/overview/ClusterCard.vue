@@ -4,6 +4,7 @@ import type { MonitorCluster } from '@im/protocol'
 import { computed } from 'vue'
 import { AdminCard, StatusTag } from '../../components/common'
 import { ROLES, nodeState, quorumState, syncState, uptime, type State } from '../ops/nodes'
+import MoreLink from '../open/MoreLink.vue'
 import RowList, { type Row } from './RowList.vue'
 
 const props = defineProps<{ cluster: MonitorCluster }>()
@@ -30,12 +31,9 @@ const list = computed<(Row & { state: State })[]>(() => {
     :sub="sub"
   >
     <template #head>
-      <router-link
-        to="/ops/backup"
-        class="more"
-      >
+      <MoreLink to="/ops/backup">
         集群与备份
-      </router-link>
+      </MoreLink>
     </template>
     <p
       v-if="!cluster.reported"
@@ -55,5 +53,4 @@ const list = computed<(Row & { state: State })[]>(() => {
 
 <style scoped>
 .empty { margin: 0; padding: 32px 20px; font-size: 13px; line-height: 20px; color: var(--ink3); text-align: center; }
-.more { padding: 0 8px; font-size: 13px; line-height: 28px; font-weight: 500; color: var(--link); text-decoration: none; }
 </style>

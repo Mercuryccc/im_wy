@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import { getOverview } from '../../api/monitor'
 import { AdminPage, NoteBar } from '../../components/common'
+import MenuIcon from '../../components/MenuIcon.vue'
 import { shortTime } from '../../format'
 import { usePolling } from '../../usePolling'
 import LoadCard from '../ai/LoadCard.vue'
@@ -29,7 +30,10 @@ const dead = ref(false)
     desc="服务器、存储和在线情况一览。管理后台里看不到聊天内容。"
   >
     <template #actions>
-      <span class="updated">数据每 30 秒刷新{{ overview ? ` · ${updated} 更新` : '' }}</span>
+      <span class="updated"><MenuIcon
+        name="refresh"
+        :size="14"
+      />数据每 30 秒刷新{{ overview ? ` · ${updated} 更新` : '' }}</span>
     </template>
     <NoteBar
       v-if="failed"
@@ -86,7 +90,7 @@ const dead = ref(false)
 </template>
 
 <style scoped>
-.updated { font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.updated { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .wait { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 24px; }
 @media (max-width: 1679px) {

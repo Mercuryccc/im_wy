@@ -132,7 +132,8 @@ describe('通讯录可见性规则', () => {
     await inRow('人员隐藏', '编辑')
     expect(byText('input', '要隐藏的人员').closest('.el-select__wrapper')!.textContent).toContain('李娜')
     expect(pageText()).toContain('编辑规则')
-    expect((byText('.seg button', '部门隔离') as HTMLButtonElement).disabled).toBe(true)
+    expect(document.querySelector('.fixed-kind')?.textContent).toBe('人员隐藏')
+    expect(() => byText('.seg button', '部门隔离')).toThrow()
     await dept('可见的部门', '综合办公室')
     await click('button', '保存规则')
     expect(sent('PATCH /admin/visibility/rules/2')).toEqual([{ visible_dept_ids: [3, 4] }])
@@ -227,7 +228,7 @@ describe('通讯录可见性规则', () => {
     const [rules, patch] = [wait('GET /admin/visibility/rules'), wait('PATCH /admin/visibility/rules/2')]
     expect(locked()).toBe(false)
     await click('button', '保存规则')
-    expect([locked(), (byText('.seg button', '人员隐藏') as HTMLButtonElement).disabled]).toEqual([true, true])
+    expect(locked()).toBe(true)
     rules({ items: [isolation, hiding] })
     await settle()
     expect([locked(), sent('PATCH /admin/visibility/rules/2').length]).toEqual([true, 1])

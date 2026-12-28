@@ -24,7 +24,11 @@ const rules = ref(false)
     :sub="sub"
   >
     <template #head>
-      <el-button @click="rules = true">
+      <el-button
+        link
+        type="primary"
+        @click="rules = true"
+      >
         <MenuIcon
           name="bell"
           :size="16"

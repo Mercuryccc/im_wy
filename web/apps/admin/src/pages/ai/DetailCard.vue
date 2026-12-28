@@ -89,7 +89,7 @@ const sub = computed(() => {
         @prev="prev"
         @next="next"
       >
-        部门按使用人现在的主部门算，不含下级部门；没有请求的不列。
+        {{ group === 'user' || group === 'dept' ? '部门按使用人现在的主部门算，不含下级部门；' : '' }}没有请求的不列。
       </CursorPagination>
     </template>
   </AdminCard>

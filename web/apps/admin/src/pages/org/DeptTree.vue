@@ -162,7 +162,7 @@ header h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; }
 /* 树不撑高整行：右边表格多高它就多高，自己滚动 */
 .dept-list { flex: 1 1 0; min-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .dept { flex: none; width: 100%; height: 36px; padding: 0 8px; border: 0; border-radius: var(--r-ctl-sm); background: none; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; line-height: 22px; color: var(--ink); text-align: left; cursor: pointer; }
-.dept:hover:enabled { background: var(--hv); }
+.dept:hover:enabled:not([aria-selected='true']) { background: var(--hv); }
 .dept:disabled { color: var(--ink3); cursor: default; }
 .dept[aria-selected='true'] { background: var(--bl-bg); color: var(--link); font-weight: 500; }
 .chev { flex: none; width: 16px; height: 16px; display: flex; color: var(--ink3); }

@@ -164,7 +164,7 @@ describe('人员的账号操作', () => {
   })
 
   it('部门的最后一位部门管理员被禁用、调走、撤销角色：说明部门群将没有群管理员；还有别人在管就不说', async () => {
-    const NOTE = '「信息技术部」的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。'
+    const NOTE = '“信息技术部”的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。'
     const admin = { role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }
     const depts = (...ids: number[]) => on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: ids.map((id) => ({ id, display_name: '某人' })) } : d)) }))
     const cancel = () => inDialog('取消')
@@ -200,7 +200,7 @@ describe('人员的账号操作', () => {
     await inDialog('取消')
     await pickAll()
     await click('.card-head button', '禁用账号')
-    await shows('「信息技术部」的部门群将没有群管理员')
+    await shows('“信息技术部”的部门群将没有群管理员')
   })
 
   it('调整部门：说明会失去部门管理员角色的人；原部门和新部门不能相同；400 说明原因', async () => {
@@ -212,12 +212,12 @@ describe('人员的账号操作', () => {
     await click('.dept', '信息技术部6')
     await pickAll()
     await click('.card-head button', '调整部门')
-    await shows('调走后，李娜不再是「信息技术部」的部门管理员')
+    await shows('调走后，李娜不再是“信息技术部”的部门管理员')
     await choose('选择新部门', '综合办公室')
     document.querySelector<HTMLElement>('.el-dialog [aria-label="原部门"]')!.click()
     await settle()
     await click('.el-select-dropdown__item', '综合办公室（1 人）')
-    expect(pageText()).not.toContain('不再是「信息技术部」')
+    expect(pageText()).not.toContain('不再是“信息技术部”')
     expect((byText('.el-dialog button', '调整部门') as HTMLButtonElement).disabled).toBe(true)
     await choose('选择新部门', '信息技术部')
     await inDialog('调整部门')
@@ -234,7 +234,7 @@ describe('人员的账号操作', () => {
     people(...rows.map((u) => (u.id === 2 ? { ...li, roles: [{ role: 'dept_admin', dept: { id: 3, name: '信息技术部' } }] } : u)))
     await inDialog('调整部门')
     await shows('有人的部门或角色刚被别人改过')
-    await shows('调走后，李娜不再是「信息技术部」的部门管理员')
+    await shows('调走后，李娜不再是“信息技术部”的部门管理员')
     expect(sent('POST /admin/users/batch')).toEqual([])
     on('POST /admin/users/batch', () => {
       throw new ApiError(400, 'invalid_request', '请求参数不对', { fields: { to_dept_id: 'not_found' } })

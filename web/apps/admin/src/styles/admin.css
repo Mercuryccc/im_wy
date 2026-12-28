@@ -23,7 +23,7 @@
 .el-button--small > span { gap: 6px; }
 .el-button.is-link, .el-button.is-text { height: var(--h-sm); padding: 0 8px; border-radius: var(--r-ctl-sm); font-size: 12px; font-weight: 500; box-shadow: none; }
 .el-button.is-link:hover, .el-button.is-text:hover { background: var(--hv); }
-.el-button.is-link.is-disabled, .el-button.is-link.is-disabled:hover { background: none; border-color: transparent; }
+.el-button.is-link.is-disabled, .el-button.is-link.is-disabled:hover { background: none; border-color: transparent; color: var(--ink4); }
 
 /* 输入框、下拉：工具条 32 高，表单和弹窗里 36 高 */
 .el-input, .el-select, .el-textarea, .el-date-editor { --el-input-border-radius: var(--r-ctl); --el-border-radius-base: var(--r-ctl); font-size: 13px; }
@@ -37,13 +37,15 @@
 .el-input__wrapper.is-focus, .el-date-editor.el-input__wrapper.is-active, .el-select__wrapper.is-focused, .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--link) inset, var(--focus); }
 .el-select__selected-item:not(.is-transparent) { color: var(--ink); }
 .el-select-group__title { color: var(--ink3); }
-.el-select .el-tag { --el-tag-bg-color: var(--gs); --el-tag-text-color: var(--ink); --el-tag-border-color: transparent; font-size: 13px; }
+.el-select .el-tag { --el-tag-bg-color: var(--tg); --el-tag-text-color: var(--ink); --el-tag-border-color: transparent; font-size: 13px; }
 /* 已选项的 × 看着是 14，能点的范围撑到 28 */
 .el-select .el-tag .el-tag__close { position: relative; }
 .el-select .el-tag .el-tag__close::after { content: ''; position: absolute; inset: -7px; }
 
 /* 日期面板：文字用能读的蓝（主色在深色底上太暗），翻月按钮不小于 28 */
-.el-picker-panel.el-date-picker, .el-picker-panel.el-date-range-picker { --el-datepicker-hover-text-color: var(--link); }
+.el-picker-panel.el-date-picker, .el-picker-panel.el-date-range-picker { --el-datepicker-hover-text-color: var(--link); --el-datepicker-off-text-color: var(--ink4); }
+.el-picker__popper .el-picker-panel { border-radius: var(--r-menu); overflow: hidden; }
+.el-picker-panel__shortcut { font-family: inherit; }
 .el-picker-panel :is(.el-date-table, .el-month-table, .el-year-table) td.today:not(.current, .start-date, .end-date) .el-date-table-cell__text { color: var(--link); }
 /* 不能选的日子只把字调淡，深色下不留一块黑底 */
 .el-date-table td.disabled .el-date-table-cell { background: none; }
@@ -87,7 +89,10 @@
 .el-overlay { background-color: var(--scrim); }
 
 /* 下拉菜单和轻提示 */
-.el-dropdown__popper.el-popper, .el-select__popper.el-popper { border-radius: var(--r-menu); border-color: var(--ovl-ln); box-shadow: var(--pop-sh); }
+.el-dropdown__popper.el-popper, .el-select__popper.el-popper, .el-picker__popper.el-popper { border-radius: var(--r-menu); border-color: var(--ovl-ln); box-shadow: var(--pop-sh); }
+/* 选中的一项：按钮蓝在深色弹层上看不清，用能读的蓝；停着鼠标的底色和菜单一样 */
+.el-select__popper .el-select-dropdown__item.is-selected { color: var(--link); }
+.el-select__popper .el-select-dropdown__item.is-hovering { background: var(--hv); }
 .el-dropdown-menu { padding: 4px; border-radius: var(--r-menu); }
 .el-dropdown-menu__item { min-width: 160px; height: 36px; padding: 0 12px; border-radius: var(--r-ctl-sm); gap: 8px; font-size: 13px; color: var(--ink); }
 .el-dropdown-menu__item:not(.is-disabled):hover, .el-dropdown-menu__item:not(.is-disabled):focus { background: var(--hv); color: var(--ink); }

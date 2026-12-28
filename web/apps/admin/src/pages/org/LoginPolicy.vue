@@ -103,7 +103,7 @@ function restore(): void {
   if (!defaults.value) return
   form.value = { ...defaults.value }
   errors.value = {}
-  okResult('已填入默认设置，保存后生效')
+  okResult(dirty.value ? '已填入默认设置，保存后生效' : '现在就是默认设置')
 }
 </script>
 

@@ -19,9 +19,19 @@ const columns = computed<ColumnDef[]>(() => [
   { prop: 'kind', label: '类型', width: 96, slot: true },
   ...(narrow.value ? [] : [{ prop: 'added_bytes', label: '新增数据', width: 112, align: 'right' as const, slot: true }]),
   { prop: 'status', label: '状态', minWidth: narrow.value ? 140 : 200, slot: true, tooltip: false },
-  { prop: 'actions', label: '操作', width: 176, align: 'right', fixed: 'right', slot: true, tooltip: false },
+  { prop: 'actions', label: '操作', width: 200, align: 'right', fixed: 'right', slot: true, tooltip: false },
 ])
-const { rows, page, hasNext, loading, first, next, prev } = useCursorPages<MonitorBackup>(async (cursor) => (cursor ? listBackups(cursor) : props.first))
+/** 服务器上只留最近几份成功的，更早的快照已经删了，照着恢复会失败。记录不清理，所以按顺序数：每一页的游标前面有几份成功的。 */
+const before = new Map<string, number>()
+async function fetchPage(cursor?: string) {
+  const res = cursor ? await listBackups(cursor) : props.first
+  let n = cursor ? (before.get(cursor) ?? 0) : 0
+  const keep = props.first.policy?.keep ?? Infinity
+  const items = res.items.map((b) => ({ ...b, kept: b.status === 'succeeded' && ++n <= keep }))
+  if (res.next_cursor) before.set(res.next_cursor, n)
+  return { items, next_cursor: res.next_cursor }
+}
+const { rows, page, hasNext, loading, first, next, prev } = useCursorPages<MonitorBackup & { kept: boolean }>(fetchPage)
 // 翻到后面时不动，回到第一页再换成新的
 watch([() => props.first, page], () => {
   if (page.value === 1 && !loading.value) void first()
@@ -69,13 +79,17 @@ const restore = ref<MonitorBackup>()
       </template>
       <template #cell-actions="{ row }">
         <el-button
-          v-if="row.status === 'succeeded'"
+          v-if="row.kept"
           link
           type="primary"
           @click="restore = row"
         >
           怎么恢复
         </el-button>
+        <span
+          v-else-if="row.status === 'succeeded'"
+          class="gone"
+        >已过保留份数</span>
         <el-button
           link
           type="primary"
@@ -108,6 +122,7 @@ const restore = ref<MonitorBackup>()
 <style scoped>
 .state { min-width: 0; display: flex; align-items: center; gap: 12px; }
 .state small { min-width: 0; font-size: 13px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gone { padding: 0 8px; white-space: nowrap; font-size: 12px; color: var(--ink3); }
 .meter { flex: none; width: 120px; height: 6px; border-radius: 3px; background: var(--gs); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--bl); }
 .pages { flex: 1; }

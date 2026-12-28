@@ -64,7 +64,7 @@ async function ask(message: string, options: ConfirmOptions): Promise<boolean> {
   const lines = [detail ?? ''].flat()
   try {
     if (typeInput) {
-      await ElMessageBox.prompt(content([message, ...lines, `请输入「${typeInput}」以确认`]), title, {
+      await ElMessageBox.prompt(content([message, ...lines, `请输入“${typeInput}”以确认`]), title, {
         ...common,
         inputValidator: (value: string | null) => tidy(value ?? '') === tidy(typeInput) || '输入不一致',
       })

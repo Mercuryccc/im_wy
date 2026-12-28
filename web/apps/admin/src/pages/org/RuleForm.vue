@@ -149,9 +149,15 @@ function cancel(): void {
     padded
   >
     <template #head>
+      <!-- 建好的规则不能换类型 -->
+      <span
+        v-if="rule"
+        class="fixed-kind"
+      >{{ RULE_KINDS.find((k) => k.key === kind)!.label }}</span>
       <SegButtons
+        v-else
         :model-value="kind"
-        :options="RULE_KINDS.map((k) => ({ ...k, disabled: saving || (!!rule && k.key !== kind) }))"
+        :options="RULE_KINDS.map((k) => ({ ...k, disabled: saving }))"
         label="规则类型"
         @update:model-value="(k: RuleKind) => (kind = k, errors = {})"
       />
@@ -266,6 +272,7 @@ function cancel(): void {
 </template>
 
 <style scoped>
+.fixed-kind { font-size: 13px; line-height: 20px; color: var(--ink2); }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 20px; }
 .swap { margin-top: 36px; color: var(--ink3); }
 .scope { width: 100%; display: grid; gap: 8px; }
