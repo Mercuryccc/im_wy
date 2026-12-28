@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"im/server/internal/auth"
+	"im/server/internal/db"
 	"im/server/internal/protocol"
 )
 
@@ -241,5 +242,44 @@ func TestParseRange(t *testing.T) {
 		if start != c.start || n != c.n || partial != c.partial || ok != c.valid {
 			t.Errorf("parseRange(%q, %q) = %d %d %v %v", c.rng, c.ifRange, start, n, partial, ok)
 		}
+	}
+}
+
+// downKV 是连不上的 Redis。
+type downKV struct{ memKV }
+
+func (downKV) SetNX(context.Context, string, string, time.Duration) (bool, error) {
+	return false, errors.New("连不上 Redis")
+}
+
+// 桌面端下载每 8 MB 发一个请求，Redis 停着时也不能每次都记。
+func TestAuditWithoutRedis(t *testing.T) {
+	now, audit := t0, &recAuditor{}
+	s := &Service{kv: downKV{}, auditor: audit, now: func() time.Time { return now }}
+	record := func(action, device string, file int64) {
+		s.audit(context.Background(), action, 1, device, "192.0.2.1", db.GetFileRow{ID: file, Name: "安装包.zip"}, false)
+	}
+	want := func(n int, why string) {
+		t.Helper()
+		if len(audit.got) != n {
+			t.Fatalf("%s：记了 %d 条，应为 %d 条", why, len(audit.got), n)
+		}
+	}
+	for range 512 {
+		record(auditDownload, "dev-1", 7)
+	}
+	want(1, "同一终端下载同一文件")
+	record(auditDownload, "dev-2", 7)
+	record(auditDownload, "dev-1", 8)
+	record(auditPreview, "dev-1", 7)
+	want(4, "别的终端、别的文件、预览各记各的")
+	now = now.Add(auditMergeTTL - time.Second)
+	record(auditDownload, "dev-1", 7)
+	want(4, "还没到 10 分钟")
+	now = now.Add(time.Second)
+	record(auditDownload, "dev-1", 7)
+	want(5, "过了 10 分钟")
+	if len(s.audited.until) != 1 {
+		t.Errorf("到期的没有清掉：%v", s.audited.until)
 	}
 }

@@ -12,6 +12,7 @@ import {
   uuid7,
   type DirectLink,
   type DirectReceiving,
+  type MembersAsk,
   type ReachCount,
   type StoredMessage,
   type SyncEngine,
@@ -212,9 +213,14 @@ export function viewDirect(convId: number): void {
   if (document.visibilityState === 'visible') void engine.value?.view(convId)
 }
 
+/** 群成员：取之前调用一次，回来时交给 rememberMembers，晚回来的旧名单不会盖掉新的。maxSeq 是这时会话的 max_seq。 */
+export function askMembers(maxSeq?: number): MembersAsk | undefined {
+  return engine.value?.trust.askMembers(maxSeq)
+}
+
 /** 群成员：取到最新的就存一份，降级时用存下的。 */
-export function rememberMembers(convId: number, res: ConvMembersResponse): void {
-  void engine.value?.trust.putMembers(convId, res)
+export function rememberMembers(convId: number, res: ConvMembersResponse, ask?: MembersAsk): void {
+  void engine.value?.trust.putMembers(convId, res, ask)
 }
 
 export async function cachedMembers(convId: number): Promise<ConvMembersResponse | undefined> {

@@ -150,6 +150,7 @@ watch(() => props.current, show, { flush: 'post' })
   overflow-wrap: anywhere;
 }
 .lnk {
+  position: relative;
   align-self: flex-start;
   padding: 0;
   border: 0;
@@ -162,6 +163,11 @@ watch(() => props.current, show, { flush: 'post' })
   line-height: 20px;
   font-weight: 500;
   color: var(--link);
+}
+.lnk::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
 }
 .note {
   flex: none;

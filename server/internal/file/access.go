@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"im/server/internal/auth"
@@ -170,12 +171,42 @@ func (s *Service) UseTicket(ctx context.Context, ticket string, fileID int64) (u
 	return v.UserID, v.DeviceID, nil
 }
 
+// auditedKeys 是 Redis 不可用时记过操作日志的键，和什么时候到期。
+type auditedKeys struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+// first 报告 key 在 auditMergeTTL 内是不是第一次，顺手清掉到期的。
+func (a *auditedKeys) first(key string, now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, t := range a.until {
+		if !now.Before(t) {
+			delete(a.until, k)
+		}
+	}
+	if _, ok := a.until[key]; ok {
+		return false
+	}
+	if a.until == nil {
+		a.until = map[string]time.Time{}
+	}
+	a.until[key] = now.Add(auditMergeTTL)
+	return true
+}
+
 // audit 记下载、预览的操作日志：同一终端对同一文件 10 分钟内的后续请求（Range 续传、PDF.js 区间请求）只记一条。
-// Redis 不可用时照记。不记文件内容、票据和令牌。
+// Redis 不可用时在本进程的内存里合并：桌面端下载每 8 MB 发一个请求，照记的话一个 4 GB 的文件要记 512 条。
+// 不记文件内容、票据和令牌。
 func (s *Service) audit(ctx context.Context, action string, userID int64, deviceID, ip string, f db.GetFileRow, byTicket bool) {
 	if s.kv != nil {
 		key := fmt.Sprintf("%s%s:%s:%d", auditMergeKey, action, deviceID, f.ID)
-		if first, err := s.kv.SetNX(ctx, key, "1", auditMergeTTL); err == nil && !first {
+		first, err := s.kv.SetNX(ctx, key, "1", auditMergeTTL)
+		if err != nil {
+			first = s.audited.first(key, s.now())
+		}
+		if !first {
 			return
 		}
 	}

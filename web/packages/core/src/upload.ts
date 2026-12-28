@@ -255,7 +255,7 @@ export function uploadErrorText(err: unknown): string {
   return err instanceof Error && err.message ? err.message : '上传失败'
 }
 
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(abortError())

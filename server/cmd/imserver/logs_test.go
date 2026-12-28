@@ -239,6 +239,24 @@ func (e *logEnv) upload(req protocol.UploadCreateRequest, data []byte) int64 {
 	return up.File.ID
 }
 
+// secretForms 是一个密钥在日志里可能的几种写法：原文、转义过的、令牌去掉前缀的。前缀最长的是 oat_、sat_；
+// 后面的“_”是随机内容里的，从那里截断只剩一两个字母，会和别的日志对上。
+func secretForms(s string) []string {
+	forms := []string{s, strings.Trim(fmt.Sprintf("%+q", s), `"`)}
+	if i := strings.Index(s, "_"); i >= 0 && i < 4 {
+		forms = append(forms, s[i+1:])
+	}
+	return forms
+}
+
+func TestSecretForms(t *testing.T) {
+	for s, want := range map[string]string{"oat_Zm9v": "Zm9v", "rt_a_b": "a_b", "Zm9vYmFyYmF6_Y": "Zm9vYmFyYmF6_Y", "Zm9v": "Zm9v"} {
+		if forms := secretForms(s); forms[len(forms)-1] != want {
+			t.Errorf("%s 的最后一种写法是 %q，应为 %q", s, forms[len(forms)-1], want)
+		}
+	}
+}
+
 // check 检查日志：有 want 里的每一个，没有一个 secrets。
 func (e *logEnv) check(want ...string) {
 	e.t.Helper()
@@ -252,7 +270,7 @@ func (e *logEnv) check(want ...string) {
 		if s == "" {
 			e.t.Error("有一个密钥没有取到")
 		}
-		for _, form := range []string{s, strings.Trim(fmt.Sprintf("%+q", s), `"`), s[strings.Index(s, "_")+1:]} { // 原文、转义过的、令牌去掉前缀
+		for _, form := range secretForms(s) {
 			if i := strings.Index(got, form); form != "" && i >= 0 {
 				e.t.Errorf("日志里有 %q：…%s", s, got[max(0, i-200):min(len(got), i+80)])
 			}

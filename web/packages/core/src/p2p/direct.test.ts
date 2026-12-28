@@ -10,12 +10,13 @@ const SELF = 3
 const run = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 
 /** 王强（9，两台终端）、张伟（17）、陈晨（21）；单聊 9–17，三人的群，王强的文件传输助手。 */
-async function office() {
+async function office(prefetch = false) {
   const server = new FakeServer([
     { id: DIRECT, type: 'direct', members: [{ id: 9 }, { id: 17 }] },
     { id: GROUP, type: 'group', members: [{ id: 9, role: 'owner' }, { id: 17 }, { id: 21 }] },
     { id: SELF, type: 'self', members: [{ id: 9 }] },
   ])
+  server.prefetch = prefetch
   const [wang, wang2, zhang, chen] = [new Terminal(server, 9), new Terminal(server, 9, 'dv_9b'), new Terminal(server, 17), new Terminal(server, 21)]
   const all = [wang, wang2, zhang, chen]
   for (const t of all) await t.login()
@@ -32,6 +33,75 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('降级时的发送', () => {
+  it('在线时新进的群，没打开过、没重连过就断网：照样能发能收', async () => {
+    const { server, all, wang, zhang, chen } = await office()
+    server.convs.push({ id: 4, type: 'group', members: [{ id: 9, role: 'owner' }, { id: 17 }] })
+    server.add({ conv_id: 4, id: uuid7(), sender_kind: 'system', kind: 'system', content: { action: 'group_created' }, hlc: hlcAt(Date.now()), origin: 'online' } as never)
+    await run()
+    for (const t of all) t.down()
+    await wang.sync.sendMessage(4, 'text', text('新群里说一句'))
+    await run(300)
+    await zhang.sync.sendMessage(4, 'text', text('收到'))
+    await run(300)
+    for (const t of [wang, zhang]) expect((await t.texts(4)).filter(Boolean)).toEqual(['新群里说一句', '收到'])
+    expect((await chen.texts(4)).filter(Boolean)).toEqual([])
+  })
+
+  /** 群 5：王强和张伟。陈晨不在里面。 */
+  async function pair() {
+    const all = await office(true)
+    all.server.convs.push({ id: 5, type: 'group', members: [{ id: 9, role: 'owner' }, { id: 17 }] })
+    const five = all.server.convs.at(-1)!
+    all.server.event(5, 'group_created', [])
+    await run()
+    return { ...all, five }
+  }
+
+  it('被移出后群里换过人，又被拉回来，没打开过就断网：新来的人发的收得到', async () => {
+    const { server, all, wang, zhang, chen, five } = await pair()
+    five.members = [{ id: 17, role: 'owner' }]
+    server.event(5, 'member_removed', [9], [9])
+    await run()
+    expect((await wang.sync.getConversation(5))?.status).toBe('removed')
+    five.members = [{ id: 17, role: 'owner' }, { id: 21 }]
+    server.event(5, 'members_added', [21])
+    five.members.push({ id: 9 })
+    server.event(5, 'members_added', [9])
+    await run()
+    for (const t of all) t.down()
+    await chen.sync.sendMessage(5, 'text', text('我是新来的'))
+    await run(300)
+    for (const t of [wang, zhang]) expect((await t.last(5)).content).toEqual(text('我是新来的'))
+  })
+
+  it('断线期间一进一出，人数没变：重新上线后换成新名单', async () => {
+    const { server, all, wang, chen, five } = await pair()
+    wang.set('reconnecting')
+    five.members = [{ id: 9, role: 'owner' }, { id: 21 }]
+    server.event(5, 'member_removed', [17])
+    server.event(5, 'members_added', [21])
+    wang.back()
+    await run()
+    for (const t of all) t.down()
+    await chen.sync.sendMessage(5, 'text', text('我是新来的'))
+    await run(300)
+    expect((await wang.last(5)).content).toEqual(text('我是新来的'))
+  })
+
+  it('第一次登录有很多群：每个群只取一次名单，每 10 个歇 5 秒', async () => {
+    const server = new FakeServer(Array.from({ length: 35 }, (_, i) => ({ id: i + 1, type: 'group', members: [{ id: 9 }, { id: 17 }] })))
+    server.prefetch = true
+    for (const { id } of server.convs) for (const e of ['members_added', 'admins_added', 'admins_removed']) server.event(id, e, [17])
+    const wang = new Terminal(server, 9)
+    const members = vi.spyOn(wang.client.convs, 'members')
+    await wang.login()
+    for (const n of [10, 20, 30, 35, 35]) {
+      await run(n === 10 ? 4900 : 5000)
+      expect(members).toHaveBeenCalledTimes(n)
+    }
+    expect(new Set(members.mock.calls.map(([id]) => id)).size).toBe(35)
+  })
+
   it('单聊：发给对方和自己的其他终端，对方写进本地才算送达', async () => {
     const { all, wang, wang2, zhang, chen } = await office()
     for (const t of all) t.down()

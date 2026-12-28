@@ -4,7 +4,9 @@ import { track } from '../../test/support'
 
 const h = vi.hoisted(() => ({ download: vi.fn(), preview: vi.fn(), source: vi.fn(), openLink: vi.fn() }))
 
-vi.mock('../../im/transfers', () => ({ downloadFile: h.download, isDownloaded: () => false, savedPathOf: () => undefined }))
+vi.mock('../../im/transfers', async () => ({
+  downloadFile: h.download, isDownloaded: () => false, isInterrupted: () => false, savedPathOf: () => undefined, imageViewerOpen: (await import('vue')).ref(false),
+}))
 vi.mock('../../im/images', () => ({ imageEntry: () => ({ status: 'ready', url: 'blob:x' }), loadImage: vi.fn() }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../preview/state', async () => ({ openPreview: h.preview, openSource: h.source, target: (await import('vue')).shallowRef() }))
@@ -14,6 +16,7 @@ vi.mock('../../desktop/download', () => ({ revealFile: vi.fn() }))
 
 const { default: RecordCard } = await import('../RecordCard.vue')
 const { default: RecordDialog } = await import('../RecordDialog.vue')
+const { imageViewerOpen } = await import('../../im/transfers')
 
 const item = (sender_name: string, kind: string, content: unknown, more = {}) => ({ sender_kind: 'user', sender_name, kind, content, sent_at: '2026-12-15T02:42:00Z', ...more })
 const content = {
@@ -72,9 +75,11 @@ describe('聊天记录', () => {
 
     await w.findAll('li')[1]!.get('button').trigger('click')
     expect(document.querySelector('.iv')).not.toBeNull()
+    expect(imageViewerOpen.value).toBe(true) // 传输列表被盖住了
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await w.vm.$nextTick()
     expect(document.querySelector('.iv')).toBeNull()
+    expect(imageViewerOpen.value).toBe(false)
     expect(w.emitted('close')).toBeUndefined()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(w.emitted('close')).toHaveLength(1)

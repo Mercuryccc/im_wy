@@ -170,7 +170,7 @@ export interface SyncStore {
   usage?(): Promise<LocalUsage | undefined>
   /**
    * 清理聊天记录缓存：只删服务端还取得回来的消息，返回删了几条。删完的会话 getLocalMaxSeq 是 undefined；
-   * 留下的带序号的消息中间不缺。要经 SyncEngine.clearSynced 调，不要直接调。
+   * 留下的带序号的消息中间不缺；已经离开的会话不清。要经 SyncEngine.clearSynced 调，不要直接调。
    */
   clearSynced?(): Promise<number | undefined>
   /** 清空（浏览器端退出登录时）。 */
