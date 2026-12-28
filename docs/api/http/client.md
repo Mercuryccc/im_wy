@@ -172,7 +172,7 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
 | `subject` | string | 证书主题 |
 | `not_after` | string | 到期时间（根证书 10 年有效） |
 
-- `docs` 放「开放平台与统一认证 · 开放平台与统一认证验收」产出的接入文档：OpenAPI 描述、Java、Python、curl 示例和接入指南（含根证书导入说明），见 [open.md](../open.md)。文件随离线包分发，经 `GET /api/v1/client/files/{file_name}` 下载。
+- `docs` 放「开放平台与统一认证 · 开放平台与统一认证验收」产出的接入文档：OpenAPI 描述、Java、Python、curl 示例和接入指南（含根证书导入说明），见 [open.md](../open.md)。示例打成一个压缩包，免得每个文件名都要带版本号（Java 的类名必须和文件名一致，改不了）。文件随离线包分发，经 `GET /api/v1/client/files/{file_name}` 下载。
 
 示例：
 
@@ -195,7 +195,8 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
   },
   "docs": [
     {"title": "开放接口接入指南", "desc": "含根证书导入说明", "url": "https://im.local/api/v1/client/files/open-guide-1.0.4.pdf"},
-    {"title": "开放接口描述（OpenAPI 3）", "url": "https://im.local/api/v1/client/files/openapi-1.0.4.yaml"}
+    {"title": "开放接口描述（OpenAPI 3）", "url": "https://im.local/api/v1/client/files/openapi-1.0.4.yaml"},
+    {"title": "开放接口示例", "desc": "Java、Python、curl", "url": "https://im.local/api/v1/client/files/open-examples-1.0.4.zip"}
   ]
 }
 ```
@@ -259,7 +260,7 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
 
 - 位置：离线包里的 `clients/release.json` 和同目录的安装包、签名文件、文档；`imctl upgrade` 把整个目录复制到服务器上的客户端目录（具体路径见待确认 3），服务端启动时读取。im-server 用环境变量 `IM_CLIENT_DIR` 指向这个目录。
 - 文件名（`file_name`、`sig_file`）只能用字母、数字和 `.`、`_`、`-`，以字母或数字开头，最多 128 个字符；不合格的文件不提供下载。文件只从客户端目录里读，经链接也读不到目录外的文件。
-- 写入方：`make release`。桌面端安装包和签名由「部署、运维与高可用 · 安装包、自动更新与下载页」产出；手机端安装包由「界面适配与客户端质量 · 适配、发布与兼容性」交给它；接入文档由「开放平台与统一认证 · 开放平台与统一认证验收」产出。
+- 写入方：`make release`。桌面端安装包和签名由「部署、运维与高可用 · 安装包、自动更新与下载页」产出；手机端安装包由「界面适配与客户端质量 · 适配、发布与兼容性」交给它；接入文档由「开放平台与统一认证 · 开放平台与统一认证验收」产出：描述是仓库的 `open/openapi.yaml`，示例是 `open/examples/` 整个目录打成的压缩包。
 
 ```json
 {
@@ -274,7 +275,9 @@ GET /api/v1/client/tauri/windows/x86_64/1.0.3
   ],
   "web": {"version": "1.0.4", "min_version": "1.0.2"},
   "docs": [
-    {"title": "开放接口接入指南", "desc": "含根证书导入说明", "file_name": "open-guide-1.0.4.pdf"}
+    {"title": "开放接口接入指南", "desc": "含根证书导入说明", "file_name": "open-guide-1.0.4.pdf"},
+    {"title": "开放接口描述（OpenAPI 3）", "file_name": "openapi-1.0.4.yaml"},
+    {"title": "开放接口示例", "desc": "Java、Python、curl", "file_name": "open-examples-1.0.4.zip"}
   ]
 }
 ```

@@ -12,7 +12,7 @@ import { batchUsers, disableUser, enableUser, getUser, resetPassword, setRoles, 
 import { ApiError } from '@im/core'
 import { NoteBar, confirmDanger, failResult, okResult, showResult } from '../../components/common'
 import DeptPicker from './DeptPicker.vue'
-import { adminDepts, labelOf, namesOf, wipeFirst, type Blocked, type UserAction } from './limits'
+import { adminDepts, labelOf, namesOf, unmanagedNote, wipeFirst, type Blocked, type UserAction } from './limits'
 import type { PasswordRow } from './PasswordDialog.vue'
 import type { DeptStore } from './useDepts'
 
@@ -50,6 +50,11 @@ watch(() => props.store.byId.value, dropGone)
 const stay = computed(() => (mode.value === 'move' && !auth.isSysadmin ? users.value.filter((u) => u.id === auth.identity?.id && adminDepts(u).includes(form.from ?? 0)) : []))
 const moving = computed(() => users.value.filter((u) => u.depts.some((d) => d.dept_id === form.from) && !stay.value.includes(u)))
 const losing = computed(() => moving.value.filter((u) => adminDepts(u).includes(form.from ?? 0)))
+/** 做完以后哪些部门没有部门管理员了。 */
+const unmanaged = computed(() => {
+  if (mode.value === 'move') return unmanagedNote(props.store, losing.value, losing.value.length ? [form.from ?? 0] : [])
+  return unmanagedNote(props.store, users.value, users.value.flatMap(adminDepts).filter((id) => mode.value === 'disable' || !form.admins.includes(id)))
+})
 const passed = computed(() => [...skipped.value, ...stay.value.map((u) => `${u.display_name}（自己，调走后会失去管理权限）`)])
 
 const idsOf = (list: AdminUser[]): number[] => list.map((u) => u.id)
@@ -270,6 +275,13 @@ defineExpose({ start, resetting })
       >
         {{ wipeFirst(auth.isSysadmin, '禁用') }}
       </NoteBar>
+      <NoteBar
+        v-if="unmanaged"
+        kind="warn"
+        class="more"
+      >
+        {{ unmanaged }}
+      </NoteBar>
       <label class="field">原因（选填）<el-input
         v-model="form.reason"
         placeholder="例如 离职"
@@ -305,7 +317,7 @@ defineExpose({ start, resetting })
         kind="warn"
         class="more"
       >
-        调走后，{{ namesOf(losing) }}不再是「{{ store.path(form.from!) }}」的部门管理员，需要时在新部门重新任命。
+        调走后，{{ namesOf(losing) }}不再是「{{ store.path(form.from!) }}」的部门管理员，需要时在新部门重新任命。{{ unmanaged }}
       </NoteBar>
     </template>
     <template v-else-if="mode === 'roles'">
@@ -333,6 +345,13 @@ defineExpose({ start, resetting })
       <p class="help indent">
         能维护这个部门及下级部门的人员、审核注册申请、向部门发公告。只能管本人直接所在的部门。
       </p>
+      <NoteBar
+        v-if="unmanaged"
+        kind="warn"
+        class="more"
+      >
+        {{ unmanaged }}
+      </NoteBar>
     </template>
     <p
       v-if="passed.length && mode !== 'roles'"

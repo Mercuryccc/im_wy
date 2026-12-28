@@ -15,6 +15,8 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/ledongthuc/pdf"
+
 	"im/server/internal/gotenberg"
 )
 
@@ -78,10 +80,16 @@ func rels(name string, targets ...string) part {
 }
 
 func sampleDocx(t *testing.T) []byte {
+	return docx(t, `<w:p><w:r><w:t>`+sampleText+`</w:t></w:r></w:p>`)
+}
+
+// docx 是正文为 body 的 Word 文档。
+func docx(t *testing.T, body string) []byte {
+	t.Helper()
 	const w = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
 	return ooxml(t, rels("_rels/.rels", "officeDocument word/document.xml"),
 		part{"word/document.xml", "wordprocessingml.document.main",
-			`<w:document ` + w + `><w:body><w:p><w:r><w:t>` + sampleText + `</w:t></w:r></w:p></w:body></w:document>`})
+			`<w:document ` + w + `><w:body>` + body + `</w:body></w:document>`})
 }
 
 func sampleXlsx(t *testing.T) []byte {
@@ -144,8 +152,8 @@ func TestOfficeSamples(t *testing.T) {
 	}
 }
 
-// 验收：Word、Excel、PowerPoint 和 WPS 扩展名的文档经真实的 Gotenberg 转成 PDF，中文正文能抽取出来；坏文档记为失败。
-func TestGotenbergConvert(t *testing.T) {
+func realGotenberg(t *testing.T) *gotenberg.Client {
+	t.Helper()
 	url := os.Getenv("IM_TEST_GOTENBERG_URL")
 	if url == "" {
 		if os.Getenv("IM_TEST_GOTENBERG_REQUIRED") != "" {
@@ -153,8 +161,56 @@ func TestGotenbergConvert(t *testing.T) {
 		}
 		t.Skip("没有设置 IM_TEST_GOTENBERG_URL，跳过 Gotenberg 集成测试")
 	}
+	return gotenberg.New(url)
+}
+
+// 指定了宋体、微软雅黑等字体的文档，转出的 PDF 用的是 deploy/gotenberg/fonts.conf 里对应的字体。
+func TestGotenbergFonts(t *testing.T) {
+	client := realGotenberg(t)
+	const serif, sans = "NotoSerifCJK", "NotoSansCJK"
+	fonts := []struct{ name, want string }{{"宋体", serif}, {"SimSun", serif}, {"仿宋_GB2312", serif}, {"楷体", serif}, {"方正小标宋简体", serif},
+		{"微软雅黑", sans}, {"Microsoft YaHei", sans}, {"黑体", sans}, {"等线", sans}}
+	chars := []rune("甲乙丙丁戊己庚辛壬") // 每种字体写一个不同的字，在 PDF 里看这个字用的什么字体
+	body := ""
+	for i, f := range fonts {
+		body += `<w:p><w:r><w:rPr><w:rFonts w:ascii="` + f.name + `" w:eastAsia="` + f.name + `" w:hAnsi="` + f.name + `"/></w:rPr><w:t>` + string(chars[i]) + `</w:t></w:r></w:p>`
+	}
+	doc := docx(t, body)
+	var out bytes.Buffer
+	if err := client.Convert(t.Context(), "docx", int64(len(doc)), func(w io.Writer) error {
+		_, err := w.Write(doc)
+		return err
+	}, func(r io.Reader) error {
+		_, err := io.Copy(&out, r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := pdf.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]string{}
+	for i := 1; i <= r.NumPage(); i++ {
+		for _, c := range r.Page(i).Content().Text {
+			used[c.S] = c.Font
+		}
+	}
+	for i, f := range fonts {
+		if got := used[string(chars[i])]; !strings.HasPrefix(got, f.want) {
+			t.Errorf("%s 换成了 %q，应为 %s", f.name, got, f.want)
+		}
+	}
+	if t.Failed() {
+		t.Logf("PDF 里的字和字体：%v", used)
+	}
+}
+
+// 验收：Word、Excel、PowerPoint 和 WPS 扩展名的文档经真实的 Gotenberg 转成 PDF，中文正文能抽取出来；坏文档记为失败。
+func TestGotenbergConvert(t *testing.T) {
+	client := realGotenberg(t)
 	e := newOfficeEnv(t)
-	e.svc.office = gotenberg.New(url)
+	e.svc.office = client
 	ctx := context.Background()
 	for _, c := range []struct {
 		name string

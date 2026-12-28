@@ -13,14 +13,12 @@ import { im } from '../client'
 import ImFace from '../components/ImFace.vue'
 import ImIcon from '../components/ImIcon.vue'
 import ImSeg from '../components/ImSeg.vue'
-import { presenceOf, presenceText, presenceTone, usePresence } from '../im/presence'
+import { presenceOf, usePresence } from '../im/presence'
 import { serverDown } from '../im/direct'
 import { toast } from '../im/notify'
 import { avatarOf, book, bookTick, meId, openDeptGroup, openDirect, orgFailed, reloadOrg, view, sendFilesTo } from '../im/session'
+import { deptNames, field, HIDDEN, signatureOf, statusText, statusTone, titleOf } from './person'
 import { deptId, query, selectedUserId } from './state'
-
-const HIDDEN = '按单位规定不公开'
-type Field = 'phone' | 'extension' | 'office'
 
 const keyword = computed(() => query.value.trim())
 const dept = computed(() => {
@@ -80,10 +78,6 @@ const headerLine = computed(() => {
   return parts.filter(Boolean).join(' · ')
 })
 
-function titleOf(u: OrgContact): string {
-  return primaryMembership(u)?.title || ''
-}
-
 /** 成员表里显示的部门：选了小组就是那个小组。 */
 const shownDeptId = computed(() => Number(filter.value) || deptId.value)
 const shownDepts = computed(() => {
@@ -109,27 +103,6 @@ function groupLabel(u: OrgContact): string {
   if (leaderIds.value.has(u.id)) return '部门领导'
   const at = membershipShown(u)
   return at && at.dept_id !== deptId.value ? (book.dept(at.dept_id)?.name ?? '') : '部门直属'
-}
-
-function deptNames(u: OrgContact): string {
-  return (u.depts ?? [])
-    .map((m) => book.dept(m.dept_id)?.name)
-    .filter(Boolean)
-    .join('、')
-}
-
-function statusText(u: OrgContact): string {
-  if (u.disabled) return '已停用'
-  return presenceText(u.id) || '—'
-}
-
-function statusTone(u: OrgContact): string {
-  return u.disabled ? 's-neu' : presenceTone(u.id)
-}
-
-function field(u: OrgContact, key: Field): string {
-  if (u.limited || u.restricted?.includes(key)) return HIDDEN
-  return u[key] || '—'
 }
 
 // ---- 资料栏 ----
@@ -425,6 +398,12 @@ const orgMissing = orgFailed
             class="stx"
             :class="statusTone(profile)"
           ><i />{{ statusText(profile) }}</span>
+          <p
+            v-if="signatureOf(profile)"
+            class="sig"
+          >
+            {{ signatureOf(profile) }}
+          </p>
         </div>
         <div class="hact">
           <button
@@ -706,6 +685,13 @@ const orgMissing = orgFailed
   font-size: 12px;
   line-height: 18px;
   color: var(--ink2);
+}
+.sig {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink2);
+  overflow-wrap: anywhere;
 }
 .hero .stx i {
   width: 6px;

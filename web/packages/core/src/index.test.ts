@@ -44,6 +44,25 @@ describe('登录与连接', () => {
     expect(Math.abs(client.serverNow() - (localNow - 60_000))).toBeLessThan(2000)
   })
 
+  it('撤回时限：先按 2 分钟；登录、后台改了、撤回被拒时换成服务端给的，没给就沿用', async () => {
+    vi.stubGlobal('fetch', mockFetch({ '/api/v1/auth/login': loginOkBody() }))
+    const client = createClient({ clientVersion: '0.1.0', socketFactory: mockSocketFactory })
+    const seen: number[] = []
+    client.onRecallWindow((ms) => seen.push(ms / 1000))
+    await client.login('IT0021', 'Test1234')
+    const socket = MockSocket.instances.at(-1)!
+    socket.open()
+    socket.receive({ t: 'res', id: socket.sent[0]!.id, ok: true, d: { recall_window: 300 } })
+    socket.receive({ t: 'event.push', d: { kind: 'msg_settings', recall_window: 600 } })
+    socket.receive({ t: 'event.push', d: { kind: 'msg_settings' } })
+    const refused = client.wsRequest('msg.recall', { conv_id: 1, msg_id: 'm1' })
+    socket.receive({ t: 'res', id: socket.sent.at(-1)!.id, ok: false, err: { code: 'recall_expired', msg: '已超过 1 分钟，不能撤回', details: { limit_seconds: 60 } } })
+    await expect(refused).rejects.toMatchObject({ code: 'recall_expired', message: '已超过 1 分钟，不能撤回' })
+    expect(seen).toEqual([120, 300, 600, 60])
+    client.onRecallWindow((ms) => seen.push(ms / 1000)) // 后登记的也马上拿到现在的
+    expect(seen.at(-1)).toBe(60)
+  })
+
   it('桌面端配置了服务器地址：接口和长连接都连它，不带 Cookie', async () => {
     const urls: string[] = []
     const credentials: unknown[] = []

@@ -3,6 +3,7 @@
  * 浮层（原型 .menu / .pop 的表面）：贴着触发元素弹出，点外面或按 Esc 关闭。
  * 内容由插槽给出（菜单、已读名单、@ 成员选择、表情面板），尺寸随内容，样式在 styles/base.css。
  * 位置按触发元素实时计算，页面滚动和窗口变化时跟随。
+ * 几处共用一个浮层时用 anchor 传触发元素，不放 trigger 插槽；它从页面上没了就关闭。
  */
 import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
@@ -15,8 +16,10 @@ const props = withDefaults(
     label?: string
     /** 打开后把焦点交给面板里的第一个控件（菜单用）；输入时弹出的选择面板不要抢焦点。 */
     focusOnOpen?: boolean
+    /** 触发元素在别的组件里。 */
+    anchor?: HTMLElement
   }>(),
-  { placement: 'top-end', role: 'dialog', label: undefined, focusOnOpen: false },
+  { placement: 'top-end', role: 'dialog', label: undefined, focusOnOpen: false, anchor: undefined },
 )
 const emit = defineEmits<{ close: [] }>()
 
@@ -25,28 +28,31 @@ const panel = ref<HTMLElement>()
 const style = reactive({ top: '0px', left: '0px' })
 
 function position(): void {
-  const t = trigger.value?.getBoundingClientRect()
+  if (props.open && props.anchor && !props.anchor.isConnected) return emit('close')
+  const t = (props.anchor ?? trigger.value)?.getBoundingClientRect()
   const p = panel.value
   if (!t || !p) return
   const pw = p.offsetWidth
   const ph = p.offsetHeight
   let top = props.placement.startsWith('top') ? t.top - ph - 8 : t.bottom + 8
   const left = Math.max(8, Math.min(props.placement.endsWith('end') ? t.right - pw : t.left, window.innerWidth - pw - 8))
-  // 上下都不够时贴到另一侧；仍放不下就贴视口边
+  // 这一侧放不下就换到另一侧；两侧都放不下就贴视口边
   if (top < 8) top = t.bottom + 8
-  if (top + ph > window.innerHeight - 8) top = Math.max(8, window.innerHeight - ph - 8)
+  if (top + ph > window.innerHeight - 8) top = t.top - ph - 8 >= 8 ? t.top - ph - 8 : Math.max(8, window.innerHeight - ph - 8)
   style.top = `${Math.round(top)}px`
   style.left = `${Math.round(left)}px`
 }
 
 function onPointerDown(e: Event): void {
   const target = e.target as Node
-  if (trigger.value?.contains(target) || panel.value?.contains(target)) return
+  if ((props.anchor ?? trigger.value)?.contains(target) || panel.value?.contains(target)) return
   emit('close')
 }
 
 function onKey(e: Event): void {
-  if ((e as KeyboardEvent).key === 'Escape') emit('close')
+  if ((e as KeyboardEvent).key !== 'Escape') return
+  if (props.anchor) e.stopPropagation() // 只收起浮层，下面的抽屉不跟着关
+  emit('close')
 }
 
 function listen(on: boolean): void {
@@ -58,8 +64,8 @@ function listen(on: boolean): void {
 }
 
 watch(
-  () => props.open,
-  async (open) => {
+  () => [props.open, props.anchor] as const,
+  async ([open]) => {
     listen(open)
     if (!open) return
     await nextTick()
@@ -69,10 +75,12 @@ watch(
 )
 
 onBeforeUnmount(() => listen(false))
+defineExpose({ position })
 </script>
 
 <template>
   <div
+    v-if="$slots.trigger"
     ref="trigger"
     class="im-pop-trigger"
   >

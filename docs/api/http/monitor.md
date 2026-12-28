@@ -94,7 +94,7 @@
 - 实现说明（`server/internal/monitor` 的 `overview.go`、`host.go`）：im-server 每 30 秒采集一次。每一项最多用 3 秒，哪一项采集失败或不回应，那一项留空或为 0，其余照常；判断告警另外计时，不受影响。服务日志里开始失败和恢复时各记一条。
   - `cpu_percent` 是最近一分钟的，启动后头 30 秒为 0；磁盘的 `used_percent` 算法同 `df`（不算留给 root 的部分）。
   - `host.name` 用最近一次集群状态上报里的 `reporter`，数据库不可用、读不出上报时沿用上一次的；没收到过上报时取环境变量 `IM_HOST_NAME`（imctl install 写入），没有设置时为空。
-  - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致；`by_source` 只列有账号的来源。
+  - `not_activated` 不含正锁定的账号，和后台人员列表的“待激活”一致，概览页写在账号数后面（原型没有画）；账号激活率按 1 − `not_activated` ÷ `total` 算；`by_source` 只列有账号的来源。
   - `mysql.used_bytes` 取 MySQL 自己的统计，默认每天更新一次。
   - `cluster` 同 `GET /api/v1/admin/cluster`，每 30 秒从表里读一次；`last_backup` 不含 `log_tail`，没有备份过时是 null。
 - `queues` 的 `ready`、`consumers`、`retrying`、`dead` 由 `server/internal/task` 的 `QueueStats` 统计；`unacked`、`oldest_seconds` 用 AMQP 拿不到，由 `task.Meter` 推算：im-worker 每 5 秒在 Redis 里记下手上的任务数、最近取走的任务是什么时候产生的、手上还没开始的里最早的是什么时候产生的（成批处理的队列会先取一些在手上，`unacked` 也算上它们），看队列时再记下它空着的时间；队列先进先出，还在等的任务一定比这两个时间都晚，误差不超过两次查看的间隔（30 秒）。Redis 里的记录丢了就从那时重新算起。一个任务做了 30 分钟以上时 RabbitMQ 会断开通道、把它退回队列，这时退回的就是 im-worker 手上的，不算在 `ready` 和等待时间里。RabbitMQ 连着但不回应时，几秒后按统计不了处理。看队列用单独一条只查看、不发布的连接：RabbitMQ 的内存或磁盘不足时只停读发布消息的连接。已经不用、但还有待处理死信的队列也列出来，`label` 是队列名，其余为 0。不用 RabbitMQ 管理接口。
@@ -285,7 +285,7 @@
 
 ## 定时任务
 
-服务端的定时任务由 task 模块统一调度（Redis 加锁，主备切换后在新主机上继续），每次运行写一条运行记录（`job_runs`，见「数据存放」）。各模块的任务各自登记 `kind`，本文负责的如下：
+服务端的定时任务由 task 模块统一调度（Redis 加锁，主备切换后在新主机上继续），时间按容器的时区算：im-server、im-worker 都要设 `TZ=Asia/Shanghai`，和宿主机一致，启动时把时区写进日志，是 UTC 时警告。每次运行写一条运行记录（`job_runs`，见「数据存放」）。各模块的任务各自登记 `kind`，本文负责的如下：
 
 | kind | 名称 | 计划 | `stats` 的键 |
 | --- | --- | --- | --- |

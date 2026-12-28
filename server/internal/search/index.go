@@ -78,7 +78,7 @@ type layout struct {
 	building map[string]string // 重建中，还不能查
 	buildRev int               // 重建中的索引的 rev，没有在重建时为 0
 	maxRev   int
-	orphans  []string // 哪个别名都不在的，是中断的重建留下的
+	orphans  []string // 哪个别名都不在的：换下来的、中断的重建留下的，或刚建、分片还没就绪的
 }
 
 func (x *Index) layout(ctx context.Context, f *family) (layout, error) {
@@ -123,16 +123,25 @@ func (x *Index) ensureTemplates(ctx context.Context) error {
 	return nil
 }
 
-// create 建一个带别名的索引；别的进程同时建好了也算成功。body 是模板之外的设置。
+// create 建一个索引，等分片能查了再放进别名：先进别名的话，那一小会儿里搜索会缺分片，报“暂不可用”。
+// 别的进程同时在建也算成功；上次建好、没来得及放进别名的，这次放进去。body 是模板之外的设置。
 func (x *Index) create(ctx context.Context, name, alias string, body obj) error {
-	req := obj{"aliases": obj{alias: obj{}}}
-	for k, v := range body {
-		req[k] = v
+	if body == nil {
+		body = obj{}
 	}
-	err := x.es.Do(ctx, http.MethodPut, "/"+name, req, nil)
+	err := x.es.Do(ctx, http.MethodPut, "/"+name, body, nil)
 	var se *es.StatusError
 	if errors.As(err, &se) && se.Type == "resource_already_exists_exception" {
-		return nil
+		err = nil
+	}
+	if err == nil {
+		err = x.es.Do(ctx, http.MethodGet, "/_cluster/health/"+name+"?wait_for_status=yellow&timeout=30s", nil, nil)
+		if es.IsStatus(err, http.StatusRequestTimeout) {
+			err = fmt.Errorf("%w：分片一直没有就绪", es.ErrUnavailable)
+		}
+	}
+	if err == nil {
+		err = x.es.Do(ctx, http.MethodPost, "/_aliases", obj{"actions": []obj{{"add": obj{"index": name, "alias": alias}}}}, nil)
 	}
 	if err != nil {
 		return fmt.Errorf("建索引 %s：%w", name, err)

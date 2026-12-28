@@ -19,7 +19,7 @@ const { default: SettingsPane } = await import('../SettingsPane.vue')
 
 const mine = (signature: string, extension: string) => (meProfile.value = contact({ id: 9, display_name: '王强', signature, extension }))
 async function open() {
-  const w = track(mount(SettingsPane, { attachTo: document.body }))
+  const w = track(mount(SettingsPane, { attachTo: document.body, global: { stubs: { MyPresence: true } } }))
   await flushPromises()
   const input = (label: string) => w.get<HTMLInputElement>(`input[aria-label="${label}"]`)
   const values = () => [input('个性签名').element.value, input('分机').element.value]
@@ -66,7 +66,7 @@ it('首尾带空格保存：存下去掉空格的，“保存”随后消失；�
 
 it('改密码：结果回来前连按回车只提交一次；按住不放的不算，松开再按才再提交', async () => {
   settingsSection.value = 'password'
-  const w = track(mount(SettingsPane, { attachTo: document.body }))
+  const w = track(mount(SettingsPane, { attachTo: document.body, global: { stubs: { MyPresence: true } } }))
   const boxes = w.findAll('input[type="password"]')
   for (const [i, v] of ['旧的', 'New-1234', 'New-1234'].entries()) await boxes[i]!.setValue(v)
   let done = (_: boolean): void => undefined

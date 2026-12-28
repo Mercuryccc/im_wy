@@ -60,7 +60,8 @@ func TestImportCheckUsers(t *testing.T) {
 		"己|N0003|13900000001|后勤处、|后勤||",
 		"庚|N0004|13900000005|本单位/财务部|会计||",
 		"辛|N0005|13900000006|、|会计||",
-		"壬|N0006|13900000007|信息技术部 / 运维组、|工程师||2026-12-01|多出来的列不管", // 可以导入
+		"壬|N0006|13900000007|信息技术部 / 运维组、|工程师||2026-12-01| 三楼 306 |多出来的列不管", // 可以导入
+		"癸|N0007|13900000008|财务部|会计|||" + strings.Repeat("楼", 65),
 	}, nil)
 	var got []string
 	for _, i := range p.issues {
@@ -79,11 +80,12 @@ func TestImportCheckUsers(t *testing.T) {
 		"users 11 己 手机号 confirm phone_exists：手机号 13900000001 与已有人员或文件里的其他行相同", "users 11 己 部门 confirm dept_not_found：部门“后勤处”不存在，可先新建部门",
 		"users 12 庚 部门 confirm dept_not_found：部门“本单位/财务部”不存在，可先新建部门",
 		"users 13 辛 部门 error invalid：部门格式不对，多个部门用“、”分隔",
+		"users 15 癸 办公室 error too_long：办公室超过 64 字",
 	}
 	if g, w := strings.Join(got, "\n"), strings.Join(want, "\n"); g != w {
 		t.Errorf("问题 =\n%s\n应为\n%s", g, w)
 	}
-	if len(p.users) != 2 || p.errorRows != 6 || p.users[0].row != 3 || fmt.Sprint(p.users[0].depts) != "[信息技术部/运维组 财务部]" ||
+	if len(p.users) != 2 || p.errorRows != 7 || p.users[1].office != "三楼 306" || p.users[0].row != 3 || fmt.Sprint(p.users[0].depts) != "[信息技术部/运维组 财务部]" ||
 		p.users[0].email != "a@example.invalid" || p.users[0].joinedOn != "2026-12-01" || p.users[1].no != "N0006" {
 		t.Errorf("可以导入 %+v，错误 %d 行", p.users, p.errorRows)
 	}
@@ -175,12 +177,12 @@ func TestImportIssuesBounded(t *testing.T) {
 func TestImportOddNumbers(t *testing.T) {
 	e := newEnv(t)
 	d, err := parseImport(importFile([]string{"甲|12|13900000001|财务部|会计||", "乙|13|13900000002|财务部|会计||",
-		"丙|2026-03-12|13900000003|财务部|会计||2026-12-01"}, []string{"后勤处|12"}))
+		"丙|2026-03-12|13900000003|财务部|会计||2026-12-01", "丁|14|13900000004|财务部|会计|||2026-03-06"}, []string{"后勤处|12"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Users[0].Odd, d.Users[1].Odd, d.Users[2].Dates, d.Depts[0].Odd = []int{1}, []int{2}, []int{1, 6}, []int{1} // 手机号带分隔的格式不影响
-	raw, err := json.Marshal(d)                                                                                  // 存进数据库再校验时还在
+	d.Users[0].Odd, d.Users[1].Odd, d.Users[2].Dates, d.Depts[0].Odd, d.Users[3].Dates = []int{1}, []int{2, 7}, []int{1, 6}, []int{1}, []int{7} // 手机号带分隔的格式不影响
+	raw, err := json.Marshal(d)                                                                                                                 // 存进数据库再校验时还在
 	if err == nil {
 		err = json.Unmarshal(raw, &d)
 	}
@@ -192,8 +194,8 @@ func TestImportOddNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.users) != 1 || p.users[0].no != "13" || len(p.issues) != 3 || p.issues[0].Column != "工号" || p.issues[0].Code != "invalid" ||
-		!strings.Contains(p.issues[1].Msg, "读到的是 2026-03-12") || p.issues[2].Column != "部门编号" {
+	if len(p.users) != 1 || p.users[0].no != "13" || len(p.issues) != 4 || p.issues[0].Column != "工号" || p.issues[0].Code != "invalid" ||
+		!strings.Contains(p.issues[1].Msg, "读到的是 2026-03-12") || p.issues[2].Column != "办公室" || p.issues[3].Column != "部门编号" {
 		t.Errorf("%+v %+v", p.users, p.issues)
 	}
 	// 问题清单里这几格不写读到的数值，没有改就再上传，仍然报错。
@@ -207,11 +209,20 @@ func TestImportOddNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d, err = parseImport(xlsx.Write(w.sheets...)); err != nil || len(d.Users) != 2 || len(d.Depts) != 1 {
+	if d, err = parseImport(xlsx.Write(w.sheets...)); err != nil || len(d.Users) != 3 || len(d.Depts) != 1 {
 		t.Fatalf("问题清单 = %+v %v", d, err)
 	}
-	if p, err = d.check(t.Context(), e.svc.q, snap); err != nil || len(p.users) != 0 || len(p.issues) != 3 || p.issues[0].Msg != "还没有重新填写" || p.issues[2].Msg != "还没有重新填写" {
+	if p, err = d.check(t.Context(), e.svc.q, snap); err != nil || len(p.users) != 0 || len(p.issues) != 4 || p.issues[0].Msg != "还没有重新填写" || p.issues[2].Msg != "还没有重新填写" || p.issues[3].Msg != "还没有重新填写" {
 		t.Errorf("原样上传问题清单 = %+v %v", p, err)
+	}
+}
+
+// 以前下载的模板没有“办公室”这一列，照样能导入，第 8 列当作多出来的不管。
+func TestImportOldTemplate(t *testing.T) {
+	d, err := parseImport(xlsx.Write(xlsx.Sheet{Name: "人员", Rows: [][]string{append(slices.Clone(userColumns[:7]), "备注"),
+		{"甲", "N0001", "13900000001", "财务部", "会计", "", "", "不是办公室"}}}))
+	if err != nil || len(d.Users) != 1 || d.Users[0].Cell(4) != "会计" || d.Users[0].Cell(officeCol) != "" {
+		t.Errorf("%+v %v", d, err)
 	}
 }
 

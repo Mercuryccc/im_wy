@@ -17,7 +17,7 @@ const msg = (over: Partial<StoredMessage> = {}): StoredMessage =>
 const context = (role = 'member', convType = 'group'): RowContext => ({
   meId: 9, convType, nameOf: (id) => NAMES[id], roleOf: (id) => (id === 12 ? 'admin' : undefined), caps: conversationCaps(conv({ id: 2048, type: convType, role, owner_id: role === 'owner' ? 9 : 21, status: 'active' }), 9),
   reads: [9, 12, 17, 21].map((user_id) => ({ user_id, read_seq: user_id === 21 ? 12 : 3, joined_seq: 0 })),
-  serverNow: NOW, wallNow: NOW, originalText: () => '原来写的',
+  serverNow: NOW, wallNow: NOW, recallWindowMs: 120_000, originalText: () => '原来写的',
 })
 
 /** 最后一行（前面是日期分隔条、被引用的消息）。 */
@@ -47,6 +47,14 @@ describe('消息行', () => {
     expect(w.find('.rd').exists()).toBe(false)
     await menu(w)
     expect(items().map((b) => b.textContent!.trim())).toEqual(['引用回复', '转发', '多选', '复制'])
+  })
+
+  it('点别人的头像弹出资料卡；本人的、应用和 AI 的没有', async () => {
+    const w = open(row([msg()]))
+    const face = w.get('[aria-label="查看 李娜 的资料"]')
+    await face.trigger('click')
+    expect(w.emitted('person')).toEqual([[21, '李娜', face.element]])
+    for (const other of [msg({ sender_id: 9 }), msg({ sender_kind: 'app', sender_id: 3 })]) expect(open(row([other])).find('.fcb').exists()).toBe(false)
   })
 
   it('本人的：已读人数，点开是名单；提醒后名单收起；和菜单不同时打开', async () => {
@@ -91,6 +99,22 @@ describe('消息行', () => {
     expect(item('撤回')!.textContent).toContain('剩 59 秒')
     await vi.advanceTimersByTimeAsync(60_000)
     expect([panel(), toasts.value.at(-1)?.text, w.emitted('recall')]).toEqual([null, '超过 2 分钟，不能再撤回', undefined])
+  })
+
+  it('后台改了时限：剩余时间、说明和到时的提示都按新的', async () => {
+    vi.useFakeTimers({ now: NOW })
+    const at = (recallWindowMs: number, age = 3_600_000) => row([msg({ sender_id: 9, created_at: ago(age) })], undefined, { recallWindowMs })
+    const w = open(at(86_400_000))
+    await menu(w)
+    expect(item('撤回')!.textContent).toContain('剩 23 小时 0 分')
+    expect(panel()!.textContent).toContain('发出 24 小时内可撤回')
+    await w.setProps({ vm: at(5_400_000) }) // 开着菜单时改的
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(item('撤回')!.textContent).toContain('剩 29 分 59 秒')
+    expect(panel()!.textContent).toContain('发出 1 小时 30 分钟内可撤回')
+    await w.setProps({ vm: at(300_000) })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect([panel(), toasts.value.at(-1)?.text]).toEqual([null, '超过 5 分钟，不能再撤回'])
   })
 
   it('自己发的早就过了 2 分钟：菜单里没有撤回，一直开着也不收起、不提示', async () => {

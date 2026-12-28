@@ -20,6 +20,9 @@ func TestAdminImport(t *testing.T) {
 	if r.status != http.StatusOK || h.Get("Content-Type") != adminXLSXMime || !strings.Contains(adminSheetXML(t, r.body, 2), "部门路径") {
 		t.Fatalf("template: %d %v", r.status, h)
 	}
+	if !strings.Contains(adminSheetXML(t, r.body, 1), "办公室") {
+		t.Fatal("模板里没有办公室")
+	}
 	dept := adminToken(t, srv, "IT0002")
 	apiErr(t, adminDo(t, srv, dept, http.MethodGet, imp+"/template", nil), http.StatusForbidden, protocol.CodeForbidden)
 

@@ -49,7 +49,7 @@ export function mockUsers(): MockUser[] {
   // 54、55 不在通讯录可见范围内（被隐藏的人）：只在群里能看到姓名
   usersCache = [
     u(9, '王强', 'wangqiang', 'wq', [m(32, '系统管理员', 1)], { phone: '13800001024', extension: '8021', office: '三楼 306', signature: '值班电话 8021，紧急情况直接打', avatar_ver: 2, roles: ['sysadmin'] }),
-    u(12, '赵磊', 'zhaolei', 'zl', [m(3, '部门主任', 1)], { extension: '8001', office: '三楼 310', restricted: ['phone'] }),
+    u(12, '赵磊', 'zhaolei', 'zl', [m(3, '部门主任', 1)], { extension: '8001', office: '三楼 310', restricted: ['phone'], signature: '周一至周四在三楼 310，周五在机房' }),
     u(21, '李娜', 'lina', 'ln', [m(3, '部门副主任', 2), m(4, '部门副主任', 5, false)], { extension: '8002', office: '三楼 309', restricted: ['phone'], roles: ['dept_admin'] }),
     u(17, '张伟', 'zhangwei', 'zw', [m(31, '网络工程师', 1)], { phone: '13700008812', extension: '8012', office: '三楼 305' }),
     u(15, '陈晨', 'chenchen', 'cc', [m(31, '安全工程师', 2)], { phone: '13500007763', extension: '8015', office: '三楼 305' }),

@@ -15,6 +15,7 @@ const props = defineProps<{
   conv: StoredConversation
   caps: ConvCaps
   members: ConvMember[]
+  meId: number
   nameOf: (id: number) => string | undefined
   avatarOf: (userId: number) => number | undefined
 }>()
@@ -23,6 +24,8 @@ const emit = defineEmits<{
   close: []
   editNotice: []
   manage: []
+  /** 点了一个成员（本人除外）：弹出小资料卡。 */
+  person: [user: ConvMember['user'], anchor: HTMLElement]
   'update:muted': [muted: boolean]
   'update:pinned': [pinned: boolean]
 }>()
@@ -122,11 +125,14 @@ const rest = computed(() => Math.max(0, props.members.length - gridLimit.value))
           v-else
           class="mem"
         >
-          <span
+          <component
+            :is="m.user.id === meId ? 'span' : 'button'"
             v-for="m in shown"
             :key="m.user.id"
+            :type="m.user.id === meId ? undefined : 'button'"
             class="mm"
             :title="m.user.display_name"
+            @click="m.user.id !== meId && emit('person', m.user, $event.currentTarget as HTMLElement)"
           >
             <ImFace
               :name="m.user.display_name"
@@ -134,7 +140,7 @@ const rest = computed(() => Math.max(0, props.members.length - gridLimit.value))
               :user="{ id: m.user.id, avatar_ver: avatarOf(m.user.id) }"
             />
             <span class="ell">{{ m.user.display_name }}</span>
-          </span>
+          </component>
           <button
             v-if="rest"
             type="button"
