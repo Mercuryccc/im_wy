@@ -1,13 +1,14 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, inject, it, vi } from 'vitest'
 import type { OfflineSyncResponse, OfflineSyncResult } from '@im/protocol'
 import { DirectEngine, type StoredMessage } from '../src/index'
 import type { AccountKey } from './accounts'
 import { CertLink } from './direct-link'
 import { ACCOUNTS, Terminal, until } from './harness'
+import { freePort, start, stop, waitReady } from './server'
 
 /** 能直连的桌面端：接法和应用相同（web/apps/client/src/im/direct.ts），先报局域网地址再登录，同步引擎启动后马上启动直连。 */
-async function desktop(who: AccountKey, ip: string): Promise<{ t: Terminal; direct: DirectEngine }> {
-  const t = await Terminal.desktop()
+async function desktop(who: AccountKey, ip: string, port?: number): Promise<{ t: Terminal; direct: DirectEngine }> {
+  const t = await Terminal.desktop(undefined, port)
   const link = new CertLink(ip)
   t.client.setLan(await link.bind())
   await t.login(who)
@@ -102,6 +103,69 @@ it('降级补传：两端断网后直连收发，恢复后各自补传同一批�
     expect(await t.engine.store.listPending()).toEqual([])
   }
   // 服务端存着的也是这几条
+  const { items } = await bing.client.convs.history(conv, { limit: 50 })
+  expect(items.map((m) => m.id).sort()).toEqual((await bing.messages(conv)).map((m) => m.id).sort())
+})
+
+it('停掉服务端再启动：30 秒后进入降级，直连收发；恢复后各自补传，每条只留一份，顺序、未读数都对', { timeout: 150_000 }, async () => {
+  // 另起一个服务端，三台终端都连它；停的、再启动的都是它
+  const port = await freePort()
+  const boot = async (name: string): Promise<() => Promise<void>> => {
+    const child = start('serve', name, { ...inject('serverEnv'), IM_HTTP_ADDR: `127.0.0.1:${port}` })
+    opened.push(() => stop(child))
+    await waitReady(port, { [name]: child })
+    return () => stop(child)
+  }
+  const shutdown = await boot('serve-outage')
+  const jia = await desktop('jia', '10.9.0.1', port)
+  const yi = await desktop('yi', '10.9.0.2', port)
+  const bing = await (await Terminal.browser(undefined, port)).ready('bing')
+  opened.push(() => bing.close())
+  const everyone = [jia.t, yi.t, bing]
+  const conv = (await jia.t.client.convs.createGroup({ name: '停机演练群', user_ids: [ACCOUNTS.yi.id, ACCOUNTS.bing.id] })).id
+  for (const t of everyone) await until('群出现在列表里', () => t.engine.getConversation(conv))
+  // 谁都没有打开群：成员名单由直连自己取
+  for (const [me, other] of [[jia, yi], [yi, jia]] as const) {
+    await until('有证书、对方的地址和成员名单', async () => me.direct.trust.ready && me.direct.trust.peers.has(other.t.client.deviceId!) && (await me.direct.trust.membersOf(conv))?.items.length === 3, 20_000)
+  }
+  const before = await jia.t.sendText(conv, '停机前')
+  for (const t of everyone) await t.received(conv, before)
+
+  const stopped = Date.now()
+  await shutdown()
+  const early = await jia.t.sendText(conv, '刚停时发的') // 还没有降级，先排着
+  for (const { t, direct } of [jia, yi]) await until('进入降级，能直连', () => t.client.state === 'degraded' && direct.active(), 45_000)
+  expect(Date.now() - stopped).toBeGreaterThan(29_000)
+  const got = (t: Terminal, id: string): Promise<StoredMessage> => until(`有消息 ${id}`, async () => (await t.messages(conv)).find((m) => m.id === id))
+  expect(await got(yi.t, early)).toMatchObject({ sender_id: ACCOUNTS.jia.id, origin: 'p2p', p2p: { state: 'pending' } })
+  const offline = [early]
+  for (const [from, to, text] of [[yi, jia, '乙一'], [jia, yi, '甲一'], [jia, yi, '甲二'], [yi, jia, '乙二']] as const) {
+    offline.push(await from.t.sendText(conv, text))
+    await got(to.t, offline.at(-1)!)
+  }
+  const unread = async (t: Terminal): Promise<number> => {
+    const c = await t.engine.getConversation(conv)
+    return (c?.unread ?? 0) + (c?.unread_local ?? 0)
+  }
+  expect([await unread(jia.t), await unread(yi.t), await unread(bing)]).toEqual([2, 4, 1]) // 建群的系统消息不算未读
+
+  await boot('serve-outage-again')
+  for (const t of everyone) await until('重新连上', () => t.client.state === 'online', 60_000)
+  const after = await jia.t.sendText(conv, '恢复后')
+  const order = [before, ...offline, after]
+  for (const t of everyone) {
+    await until('收齐', async () => (await t.messages(conv)).filter((m) => m.seq && !m.local).length >= 8, 20_000)
+    const list = await t.messages(conv)
+    expect(list.map((m) => m.seq).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]) // 第 1 条是建群
+    expect(list.slice(1).map((m) => m.id)).toEqual(order)
+    expect(list.filter((m) => m.origin === 'p2p').map((m) => m.id)).toEqual(offline)
+    expect(await t.engine.store.listPending()).toEqual([])
+  }
+  // 未读数：本机算的和服务端一致
+  for (const [t, n] of [[jia.t, 2], [yi.t, 5], [bing, 7]] as const) {
+    await until(`未读 ${n} 条`, async () => (await unread(t)) === n)
+    expect((await t.client.convs.get(conv)).unread).toBe(n)
+  }
   const { items } = await bing.client.convs.history(conv, { limit: 50 })
   expect(items.map((m) => m.id).sort()).toEqual((await bing.messages(conv)).map((m) => m.id).sort())
 })
