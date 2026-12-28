@@ -36,7 +36,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(plugins::files::HashJobs::default())
         .manage(plugins::journal::JournalLock::default())
-        .manage(plugins::download::PendingDownloads::default())
         .manage(plugins::capture::CaptureState::default())
         .manage(plugins::store::LocalStore::default())
         .manage(plugins::p2p::commands::P2p::default())
@@ -44,7 +43,7 @@ pub fn run() {
         .manage(plugins::notify::NotifyState::default())
         .manage(plugins::fit::FitState::default())
         .setup(move |app| {
-            // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
+            // 主窗口在这里建（配置里 create: false），才能先按屏幕定大小、再注入服务器地址
             let main = app
                 .config()
                 .app
@@ -57,7 +56,6 @@ pub fn run() {
                 // 先按屏幕调好大小再显示，免得闪一下
                 .visible(false)
                 .initialization_script(plugins::server::init_script(server.as_deref()))
-                .on_download(plugins::download::on_download)
                 .build()?;
             if let Err(e) = plugins::fit::apply(&main) {
                 log::warn!("按屏幕调整窗口大小失败：{e}");
@@ -136,7 +134,6 @@ pub fn run() {
             plugins::journal::upload_journal_save,
             plugins::journal::upload_journal_remove,
             plugins::download::default_save_dir,
-            plugins::download::download_expect,
             plugins::download::save_dialog,
             plugins::download::pick_folder,
             plugins::download::reveal_path,
