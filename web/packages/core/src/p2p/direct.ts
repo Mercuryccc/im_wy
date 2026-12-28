@@ -103,7 +103,7 @@ export class DirectEngine implements DirectSender {
     this.now = opts.now ?? (() => Date.now())
     this.reach = new Reach(this.now)
     this.trust = new Trust({ link: opts.link, store: opts.sync.store, rest: opts.client.rest, convs: opts.client.convs, now: this.now, onChange: () => this.changed() })
-    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, saveViewed: () => this.saveViewed(), upload: opts.upload, onRejected: (m) => void this.files.rejected(m.conv_id, m.id), onChange: () => this.changed() })
+    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, saveViewed: () => this.saveViewed(), upload: opts.upload, sign: (m) => this.resign(m), onRejected: (m) => void this.files.rejected(m.conv_id, m.id), onChange: () => this.changed() })
     this.files = new DirectFiles({
       link: opts.link,
       sync: opts.sync,
@@ -217,6 +217,10 @@ export class DirectEngine implements DirectSender {
 
   archived(msg: StoredMessage): void {
     this.files.archived(msg)
+  }
+
+  moved(from: string, msg: StoredMessage): void {
+    this.files.moved(from, msg)
   }
 
   /** 端口监听的结果有变化；降级中才接上网线的，把排队的消息改走直连。 */
@@ -343,12 +347,25 @@ export class DirectEngine implements DirectSender {
     return true
   }
 
+  /** 换了编号、或引用的那条换了编号：按原来的内容和时间重新签名。续期沿用同一把密钥，证书序列号照旧；换过设备编号的签不了。 */
+  private async resign(msg: StoredMessage): Promise<{ raw: string; sig: string } | undefined> {
+    const { cert } = this.trust
+    const old = decodeRaw(msg.p2p?.raw)
+    if (!cert) throw new Error('还没有直连证书')
+    if (old?.device_id !== cert.device_id) return undefined
+    const content = old.content as { quote?: { msg_id: string } }
+    const quoteId = (msg.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+    const raw = encodeRaw({ ...old, id: msg.id, content: content.quote && quoteId ? { ...content, quote: { msg_id: quoteId } } : content })
+    return raw ? { raw, sig: await this.link.sign(raw) } : undefined
+  }
+
   /** 放进发件箱：单聊发给对方和本人的其他终端，群聊发给全体成员的终端；确认过、拒收过的不再发。 */
   private async enqueue(msg: StoredMessage, resumed = false): Promise<Outgoing | undefined> {
     const { raw, sig, acks = [], refused = [] } = msg.p2p ?? {}
     const conv = await this.sync.getConversation(msg.conv_id)
-    // 重新登录换过设备编号的：对方按身份不符拒收，等补传
-    if (resumed && decodeRaw(raw)?.device_id !== this.trust.cert?.device_id) return undefined
+    // 重新登录换过设备编号的：对方按身份不符拒收，等补传。换了编号还没重新签名的也等
+    const signed = resumed ? decodeRaw(raw) : undefined
+    if (resumed && (signed?.device_id !== this.trust.cert?.device_id || signed?.id !== msg.id)) return undefined
     if (!raw || !sig || !conv || this.outbox.some((o) => o.id === msg.id)) return undefined
     const group = conv.type === 'group'
     // 群聊只在发出时投递一次：重启后、再次进入降级时不重发

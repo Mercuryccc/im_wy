@@ -4,7 +4,7 @@
  * 名单整体保存（spaces.md）；只能选通讯录里看得到的在职人员，最多 100 人。
  */
 import { computed, onMounted, ref } from 'vue'
-import { ApiError, primaryMembership, spaceErrorText } from '@im/core'
+import { ApiError, plainName, primaryMembership, spaceErrorText } from '@im/core'
 import type { OrgContact, SpaceEntry } from '@im/protocol'
 import { im } from '../client'
 import ImDialog from '../components/ImDialog.vue'
@@ -106,7 +106,7 @@ onMounted(load)
 
 <template>
   <ImDialog
-    :title="`共享“${entry.name}”`"
+    :title="`共享“${plainName(entry.name)}”`"
     confirm-text="保存"
     :disabled="status !== 'ready' || !changed"
     :busy="busy"

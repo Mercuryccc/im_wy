@@ -191,7 +191,7 @@ export function toStored(
 }
 
 /** 文件还没有服务端的 ID：file.id 为 0，多留一个 sha256。 */
-function localContent(msg: OfflineSignedMessage, quoted: StoredMessage | undefined): unknown {
+export function localContent(msg: OfflineSignedMessage, quoted: StoredMessage | undefined): unknown {
   const c = { ...(msg.content as Record<string, unknown>) }
   if (msg.kind !== 'text') c.file = { id: 0, ...(c.file as OfflineFileDesc) }
   const quote = c.quote as { msg_id: string } | undefined

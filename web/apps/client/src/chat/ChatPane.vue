@@ -290,7 +290,7 @@ function openSettings(tab: 'members' | 'robots' | 'settings'): void {
 // ---- 发送 ----
 
 const composer = ref<{ reedit: (content: TextContent) => string | undefined; focus: () => void; pickFiles: () => void; closeWriting: () => void }>()
-const { quoted: quoteMsg, take: takeQuote } = useQuote(convId)
+const { quoted: quoteMsg, take: takeQuote } = useQuote(convId, activeMessages)
 const quoteVm = computed<MessageVM | null>(() => {
   const msg = quoteMsg.value
   if (!msg) return null

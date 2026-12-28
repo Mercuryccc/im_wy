@@ -9,7 +9,9 @@ import {
   CodeInvalidRequest,
   CodeRateLimited,
   OfflineRejectFileMismatch,
+  OfflineRejectIDConflict,
   OfflineRejectRetentionExpired,
+  OfflineResultExists,
   OfflineResultRejected,
   type OfflineSyncItem,
   type OfflineSyncResponse,
@@ -19,6 +21,7 @@ import { isConnected, type ImClient } from '../client'
 import type { StoredMessage } from '../store-adapter'
 import type { SyncEngine } from '../sync'
 import { WsRequestError } from '../ws'
+import { decodeRaw } from './message'
 
 /** 一批最多几条、最多多少字节（服务端一帧上限 1 MB，留出余量）。 */
 export const BATCH_ITEMS = 100
@@ -52,6 +55,8 @@ export interface ResyncOptions {
   saveViewed: () => Promise<void>
   /** 上传这条消息的文件，返回 file_id；本机没有完整内容、或服务端不收这个文件时返回 undefined。断网时抛错。 */
   upload?: (msg: StoredMessage) => Promise<number | undefined>
+  /** 换过编号的（p2p.resign）按原来的内容和时间重新签名；换过设备编号、签不了的返回 undefined。 */
+  sign?: (msg: StoredMessage) => Promise<{ raw: string; sig: string } | undefined>
   /** 服务端不给存档（过了保留期的直接删掉，不算）。 */
   onRejected?: (msg: StoredMessage) => void
   onChange: () => void
@@ -143,6 +148,19 @@ export class Resync {
       const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(m.id))
       this.check(round)
       if (!todo.length) return
+      const renewed = todo.filter((m) => m.p2p?.resign)
+      if (renewed.length) {
+        for (const m of renewed) {
+          // 换编号以前传过的文件不用再传；那时没传上去的，这一次还是不交
+          const { was = '' } = m.p2p!
+          if (files.has(was)) files.set(m.id, files.get(was))
+          if (noFile.has(was)) noFile.add(m.id)
+          if (postponed.has(was)) postponed.add(m.id)
+          if (postponed.has(m.id) || !(await this.resign(m))) finished.add(m.id)
+          this.check(round)
+        }
+        continue
+      }
       const left = todo.filter((m) => m.p2p?.path && !files.has(m.id)).length
       this.progress = { messages: finished.size + todo.length, files: files.size + left, done: finished.size + files.size }
       this.opts.onChange()
@@ -242,6 +260,22 @@ export class Resync {
     this.check(round)
   }
 
+  /** 重新签名，返回这一次还能不能交。签不了的：换了编号的标成未能存档，只是换了引用的按原来的交。 */
+  private async resign(msg: StoredMessage): Promise<boolean> {
+    let signed: { raw: string; sig: string } | undefined
+    try {
+      signed = await this.opts.sign?.(msg)
+    } catch (e) {
+      console.warn('换了编号的直连消息签名失败，过一会再试', e)
+      return false
+    }
+    const lost = !signed && decodeRaw(msg.p2p?.raw)?.id !== msg.id
+    await this.opts.sync.patchMessage(msg.conv_id, msg.id, (m) =>
+      m.p2p ? { ...m, p2p: { ...m.p2p, ...signed, resign: undefined, ...(lost ? { state: 'rejected', reason: OfflineRejectIDConflict } : {}) } } : undefined,
+    )
+    return !lost
+  }
+
   private async settle(msg: StoredMessage, r: OfflineSyncResult, fileId: number | undefined): Promise<void> {
     const { sync } = this.opts
     // 给别人先补传的消息补上了文件：服务端不会再推送，在这里换成真正的文件 ID
@@ -249,7 +283,12 @@ export class Resync {
       const c = content as { file?: { id: number } }
       return r.file_attached && fileId && c?.file ? { ...c, file: { ...c.file, id: fileId } } : content
     }
-    if (r.result !== OfflineResultRejected) {
+    // 不是同一条：编号被别的会话的消息占着
+    const elsewhere = r.result === OfflineResultExists && r.conv_id !== undefined && r.conv_id !== msg.conv_id
+    if (elsewhere || r.reason === OfflineRejectIDConflict) {
+      await sync.idTaken(msg.conv_id, msg.id)
+      this.opts.onRejected?.(msg)
+    } else if (r.result !== OfflineResultRejected) {
       // 补拉时一般已经换成服务端的内容。没拉到的（序号在本机最近一页之前）只标已存档，不写序号：
       // 往前翻从本机最小的序号取，单独写上一个小的，它到最近一页之间的就永远取不回来。翻到那一页时由历史带上
       await sync.patchMessage(msg.conv_id, msg.id, (m) =>

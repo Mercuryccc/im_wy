@@ -180,6 +180,7 @@ const REJECT_TEXT: Record<string, string> = {
   cert_unknown: '这台电脑的直连证书无效',
   cert_expired: '这台电脑的直连证书已过期',
   cert_revoked: '这台电脑的直连证书已被吊销',
+  id_conflict: '消息编号被占用',
 }
 
 /** 本人直连消息的投递文字（docs/design/降级状态机.md §5）。 */
