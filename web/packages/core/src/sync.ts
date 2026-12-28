@@ -713,7 +713,7 @@ export class SyncEngine {
   }
 
   /** clears：读 afterSeq 之前的 this.clears；之后清理过就不再往里写。 */
-  private async pullMessages(convId: number, afterSeq: number, clears = this.clears): Promise<void> {
+  private async pullMessages(convId: number, afterSeq: number, clears: number): Promise<void> {
     const gen = this.gen
     let after = afterSeq
     for (;;) {
@@ -1347,8 +1347,9 @@ export class SyncEngine {
   /** 从本地最大序号补拉一个会话（补传后取回服务端的内容和别人补传的消息）。 */
   async catchUp(convId: number): Promise<void> {
     await this.keepListed(convId) // 只在直连时聊过的单聊，对账时服务端还没有它
+    const clears = this.clears
     const after = (await this.store.getLocalMaxSeq(convId)) ?? (await this.startSeq(convId, await this.store.getConversation(convId)))
-    await this.pullMessages(convId, after)
+    await this.pullMessages(convId, after, clears)
   }
 
   /** 从本地删掉一条消息；正好是会话的最后一条时换成前一条。 */
