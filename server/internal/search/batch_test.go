@@ -89,6 +89,13 @@ func TestBatchDedupe(t *testing.T) {
 				t.Fatalf("%s 第 %d 个任务没有记下失败：%v", queue, i, err)
 			}
 		}
+		if queue == QueueIndex { // 这些任务还会再来，写进去了的也先补上正文：坏文件一直写不进去时不连累它们
+			e.take(t, QueueText)
+			_, _ = handle(t.Context(), tasks)
+			if fill := e.take(t, QueueText); len(fill) != 1 || KindFile.Summary(fill[0].Payload) != "29 个文件" {
+				t.Errorf("补正文的任务有 %d 个", len(fill))
+			}
+		}
 		e.es.reject = "甲-5.txt"
 		if errs, err := handle(t.Context(), tasks); err != nil || errs[0] == nil || errs[50] != nil {
 			t.Errorf("和坏文件无关的任务 = %v，%v", errs, err)
