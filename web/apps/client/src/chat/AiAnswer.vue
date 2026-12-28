@@ -147,6 +147,7 @@ const emit = defineEmits<{
   color: var(--ink);
 }
 .ask {
+  position: relative;
   display: flex;
   gap: 8px;
   width: 100%;
@@ -158,6 +159,12 @@ const emit = defineEmits<{
   line-height: 20px;
   color: var(--ink3);
   text-align: left;
+}
+/* 看着是一行 20 高，能点的范围撑到 28 */
+.ask::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
 }
 .ask b {
   flex: none;
