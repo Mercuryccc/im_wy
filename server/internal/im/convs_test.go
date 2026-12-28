@@ -181,6 +181,7 @@ func TestLastMsgIsBrief(t *testing.T) {
 		{"card", `{"title":"告警","fields":[{"label":"主机","value":"a"}]}`, `{"title":"告警"}`},
 		{"image", `{"file":` + file + `,"width":1,"height":2,` + quote + `}`, `{"file":` + file + `,"width":1,"height":2}`},
 		{"system", `{"event":"group_dissolved"}`, `{"event":"group_dissolved"}`},
+		{"system", `{"event":"group_notice","actor_id":1,"text":"` + strings.Repeat("<", 1000) + `"}`, `{"event":"group_notice","actor_id":1}`},
 	} {
 		g := newGroup(t, e.svc.store, 1, 2)
 		e.exec(t, `INSERT INTO messages (conv_id, seq, id, sender_kind, sender_id, kind, content, content_text, hlc, created_at, origin)
@@ -206,7 +207,7 @@ func TestLastMsgIsBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(jsonString(r)); len(r.Items) != 207 || n > pageBytes {
+	if n := len(jsonString(r)); len(r.Items) != 208 || n > pageBytes {
 		t.Errorf("%d 个会话，%d 字节", len(r.Items), n)
 	}
 }

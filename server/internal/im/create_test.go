@@ -137,6 +137,14 @@ func TestCreateGroup(t *testing.T) {
 	e.set(t, func(v *protocol.AdminMessageSettings) { v.GroupMaxMembers = 3 })
 	_, err = e.svc.CreateGroup(ctx, 1, protocol.ConvCreateGroupRequest{UserIDs: []int64{2, 3, 4}})
 	wantCode(t, err, protocol.CodeConvGroupFull)
+	deny := &denyLimiter{}
+	e.svc.limiter = deny
+	_, err = e.svc.CreateGroup(ctx, 1, protocol.ConvCreateGroupRequest{UserIDs: []int64{1}})
+	wantCode(t, err, protocol.CodeInvalidRequest)
+	if _, err = e.svc.CreateGroup(ctx, 1, protocol.ConvCreateGroupRequest{UserIDs: []int64{2}}); deny.got != "conv.create 1 20 次 / 1m0s" {
+		t.Errorf("限频 = %s", deny.got)
+	}
+	wantCode(t, err, protocol.CodeRateLimited)
 }
 
 func TestCreateHTTP(t *testing.T) {

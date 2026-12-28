@@ -63,6 +63,8 @@ type Querier interface {
 	BlobInSpaces(ctx context.Context, blobID []byte) (bool, error)
 	BlobUsed(ctx context.Context, blobID []byte) (bool, error)
 	BlobsSize(ctx context.Context, ids [][]byte) (int64, error)
+	// 和 MessagesByIDs 一样，只是聊天记录只有标题。
+	BriefMessagesByIDs(ctx context.Context, arg BriefMessagesByIDsParams) ([]BriefMessagesByIDsRow, error)
 	BumpCRL(ctx context.Context, updatedAt time.Time) error
 	// 清空出网代理时，原来经代理的改为直连。
 	ClearAIProxy(ctx context.Context) error
@@ -600,6 +602,7 @@ type Querier interface {
 	RecentRetentions(ctx context.Context, limit int32) ([]RecentRetentionsRow, error)
 	// 目录（路径以 under 开头）里最近修改的 n 个文件。
 	RecentUnder(ctx context.Context, arg RecentUnderParams) ([]SpaceEntry, error)
+	RecordBytes(ctx context.Context, arg RecordBytesParams) (int64, error)
 	// 从草稿里去掉的附件，没发布的改回没用掉，之后按无人引用清理。
 	ReleaseNoticeFiles(ctx context.Context, ids []int64) error
 	// 移出了收藏的表情图片：文件记录还在，收藏里已经没有了。
@@ -778,6 +781,8 @@ type Querier interface {
 	// 摘要用到的提问（序号从 first_seq 到 upto）还能不能用：第一个还在（没过保留期），since 以后没有撤回过。
 	SummaryFresh(ctx context.Context, arg SummaryFreshParams) (sql.NullBool, error)
 	TaskDone(ctx context.Context, taskID []byte) (int64, error)
+	// 和 MessagesBefore 一样，只是 content 只留取文字要用的：图片、文件、卡片的内容，聊天记录的标题；其余的看 content_text。
+	TextsBefore(ctx context.Context, arg TextsBeforeParams) ([]TextsBeforeRow, error)
 	TouchApp(ctx context.Context, arg TouchAppParams) error
 	TouchDepartments(ctx context.Context, arg TouchDepartmentsParams) error
 	// 推送成功：记下时间和这一天的条数（SET 按顺序执行，先用旧的日期算条数）。

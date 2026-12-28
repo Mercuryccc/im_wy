@@ -37,6 +37,10 @@ func (f *frames) Allow(context.Context, string, string, kv.Limit, time.Time) (bo
 	return !f.deny, 1500 * time.Millisecond, nil
 }
 
+func (f *frames) AllowN(ctx context.Context, name, subject string, lim kv.Limit, _ int, now time.Time) (bool, time.Duration, error) {
+	return f.Allow(ctx, name, subject, lim, now)
+}
+
 func (*frames) Refund(context.Context, string, string, kv.Limit, time.Time) error { return nil }
 
 func (f *frames) Push(to []int64, _ string, d any, _ *gateway.Conn) int {

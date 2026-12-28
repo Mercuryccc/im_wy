@@ -159,10 +159,15 @@ func (s *Service) checkRate(ctx context.Context, userID int64) error {
 
 // rateLimit 按令牌桶限频，超出时回 rate_limited 和 retry_after；Redis 出错时放行（计数是可丢失的数据）。
 func (s *Service) rateLimit(ctx context.Context, name, subject string, lim kv.Limit, msg string) error {
+	return s.rateLimitN(ctx, name, subject, lim, 1, msg)
+}
+
+// rateLimitN 和 rateLimit 一样，一次算 n 个。
+func (s *Service) rateLimitN(ctx context.Context, name, subject string, lim kv.Limit, n int, msg string) error {
 	if s.limiter == nil {
 		return nil
 	}
-	ok, wait, err := s.limiter.Allow(ctx, name, subject, lim, s.now())
+	ok, wait, err := s.limiter.AllowN(ctx, name, subject, lim, n, s.now())
 	if err != nil {
 		s.log.WarnContext(ctx, "限频出错，放行", "name", name, "err", err)
 		return nil

@@ -171,7 +171,7 @@ type Conv struct {
 	MaxSeq int64 `json:"max_seq"`
 	// LastMsg 是本人能看到的最后一条消息（seq 等于 MaxSeq），用于会话列表的摘要；没有时不出现。
 	// 不是完整的消息，不能当作消息存下来：文字和 Markdown 只有前 200 字，聊天记录、卡片、链接只有标题，
-	// 没有引用和 @，AI 的出处只有第一个。
+	// 改群公告的系统消息没有公告（在 Notice 里），没有引用和 @，AI 的出处只有第一个。
 	LastMsg *Message `json:"last_msg,omitempty"`
 	// Role 是本人的角色：owner、admin、member。
 	Role string `json:"role"`
@@ -589,6 +589,7 @@ func LastMsgOf(m Message) *Message {
 	}
 	var img ImageContent
 	var file FileContent
+	var sys SystemContent
 	var keep any
 	switch {
 	case m.Content == nil: // 已撤回
@@ -598,6 +599,8 @@ func LastMsgOf(m Message) *Message {
 		keep = MarkdownContent{Title: c.Title, Text: firstRunes(c.Text, lastMsgText)}
 	case (m.Kind == MsgKindChatRecord || m.Kind == MsgKindCard || m.Kind == MsgKindLink) && json.Unmarshal(m.Content, &c) == nil:
 		keep = map[string]string{"title": c.Title}
+	case m.Kind == MsgKindSystem && json.Unmarshal(m.Content, &sys) == nil && sys.Event == SysEventGroupNotice:
+		sys.Text, keep = "", &sys // 公告全文在会话的 Notice 里
 	case m.Kind == MsgKindImage && json.Unmarshal(m.Content, &img) == nil:
 		img.Quote, keep = nil, &img
 	case m.Kind == MsgKindFile && json.Unmarshal(m.Content, &file) == nil:

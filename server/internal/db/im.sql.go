@@ -126,6 +126,92 @@ func (q *Queries) AddMessagePush(ctx context.Context, arg AddMessagePushParams) 
 	return err
 }
 
+const briefMessagesByIDs = `-- name: BriefMessagesByIDs :many
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind,
+       CAST(IF(kind = 'chat_record', JSON_OBJECT('title', JSON_EXTRACT(content, '$.title')), content) AS JSON) AS content,
+       LEFT(content_text, IF(kind = 'chat_record', 0, 65535)) AS content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind, ai
+FROM messages
+WHERE conv_id = ? AND id IN (/*SLICE:ids*/?)
+ORDER BY seq
+`
+
+type BriefMessagesByIDsParams struct {
+	ConvID int64
+	Ids    [][]byte
+}
+
+type BriefMessagesByIDsRow struct {
+	ConvID         int64
+	Seq            int64
+	ID             []byte
+	SenderKind     string
+	SenderID       int64
+	SenderDeviceID sql.NullString
+	Kind           string
+	Content        json.RawMessage
+	ContentText    string
+	Hlc            int64
+	CreatedAt      time.Time
+	Origin         string
+	RecalledAt     sql.NullTime
+	RecalledBy     sql.NullInt64
+	RecalledByKind sql.NullString
+	Ai             sql.NullString
+}
+
+// 和 MessagesByIDs 一样，只是聊天记录只有标题。
+func (q *Queries) BriefMessagesByIDs(ctx context.Context, arg BriefMessagesByIDsParams) ([]BriefMessagesByIDsRow, error) {
+	query := briefMessagesByIDs
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ConvID)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BriefMessagesByIDsRow
+	for rows.Next() {
+		var i BriefMessagesByIDsRow
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+			&i.Ai,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const commonGroups = `-- name: CommonGroups :many
 SELECT c.id, c.name
 FROM conversation_members a
@@ -1549,6 +1635,39 @@ func (q *Queries) RecallMessage(ctx context.Context, arg RecallMessageParams) (i
 	return result.RowsAffected()
 }
 
+const recordBytes = `-- name: RecordBytes :one
+SELECT CAST(COALESCE(SUM(LENGTH(content)), 0) AS SIGNED)
+FROM messages
+WHERE conv_id = ? AND seq > ? AND seq <= ? AND id IN (/*SLICE:ids*/?) AND kind = 'chat_record'
+`
+
+type RecordBytesParams struct {
+	ConvID  int64
+	FromSeq int64
+	UptoSeq int64
+	Ids     [][]byte
+}
+
+func (q *Queries) RecordBytes(ctx context.Context, arg RecordBytesParams) (int64, error) {
+	query := recordBytes
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ConvID)
+	queryParams = append(queryParams, arg.FromSeq)
+	queryParams = append(queryParams, arg.UptoSeq)
+	if len(arg.Ids) > 0 {
+		for _, v := range arg.Ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(arg.Ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const searchScope = `-- name: SearchScope :many
 SELECT conv_id, joined_seq FROM conversation_members WHERE user_id = ? AND status = 'active'
 `
@@ -1840,6 +1959,90 @@ func (q *Queries) SummaryFresh(ctx context.Context, arg SummaryFreshParams) (sql
 	var fresh sql.NullBool
 	err := row.Scan(&fresh)
 	return fresh, err
+}
+
+const textsBefore = `-- name: TextsBefore :many
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind,
+       CAST(CASE WHEN kind = 'chat_record' THEN JSON_OBJECT('title', JSON_EXTRACT(content, '$.title'))
+                 WHEN kind IN ('image', 'file', 'card') THEN content ELSE JSON_OBJECT() END AS JSON) AS content,
+       LEFT(content_text, IF(kind = 'chat_record', 0, 65535)) AS content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind, ai
+FROM messages
+WHERE conv_id = ? AND seq > ? AND seq < ?
+ORDER BY seq DESC
+LIMIT ?
+`
+
+type TextsBeforeParams struct {
+	ConvID    int64
+	FromSeq   int64
+	BeforeSeq int64
+	Limit     int32
+}
+
+type TextsBeforeRow struct {
+	ConvID         int64
+	Seq            int64
+	ID             []byte
+	SenderKind     string
+	SenderID       int64
+	SenderDeviceID sql.NullString
+	Kind           string
+	Content        json.RawMessage
+	ContentText    string
+	Hlc            int64
+	CreatedAt      time.Time
+	Origin         string
+	RecalledAt     sql.NullTime
+	RecalledBy     sql.NullInt64
+	RecalledByKind sql.NullString
+	Ai             sql.NullString
+}
+
+// 和 MessagesBefore 一样，只是 content 只留取文字要用的：图片、文件、卡片的内容，聊天记录的标题；其余的看 content_text。
+func (q *Queries) TextsBefore(ctx context.Context, arg TextsBeforeParams) ([]TextsBeforeRow, error) {
+	rows, err := q.db.QueryContext(ctx, textsBefore,
+		arg.ConvID,
+		arg.FromSeq,
+		arg.BeforeSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TextsBeforeRow
+	for rows.Next() {
+		var i TextsBeforeRow
+		if err := rows.Scan(
+			&i.ConvID,
+			&i.Seq,
+			&i.ID,
+			&i.SenderKind,
+			&i.SenderID,
+			&i.SenderDeviceID,
+			&i.Kind,
+			&i.Content,
+			&i.ContentText,
+			&i.Hlc,
+			&i.CreatedAt,
+			&i.Origin,
+			&i.RecalledAt,
+			&i.RecalledBy,
+			&i.RecalledByKind,
+			&i.Ai,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateGroupInfo = `-- name: UpdateGroupInfo :exec

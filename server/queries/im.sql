@@ -93,6 +93,33 @@ FROM messages
 WHERE conv_id = sqlc.arg(conv_id) AND id IN (sqlc.slice(ids))
 ORDER BY seq;
 
+-- name: TextsBefore :many
+-- 和 MessagesBefore 一样，只是 content 只留取文字要用的：图片、文件、卡片的内容，聊天记录的标题；其余的看 content_text。
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind,
+       CAST(CASE WHEN kind = 'chat_record' THEN JSON_OBJECT('title', JSON_EXTRACT(content, '$.title'))
+                 WHEN kind IN ('image', 'file', 'card') THEN content ELSE JSON_OBJECT() END AS JSON) AS content,
+       LEFT(content_text, IF(kind = 'chat_record', 0, 65535)) AS content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind, ai
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(from_seq) AND seq < sqlc.arg(before_seq)
+ORDER BY seq DESC
+LIMIT ?;
+
+-- name: BriefMessagesByIDs :many
+-- 和 MessagesByIDs 一样，只是聊天记录只有标题。
+SELECT conv_id, seq, id, sender_kind, sender_id, sender_device_id, kind,
+       CAST(IF(kind = 'chat_record', JSON_OBJECT('title', JSON_EXTRACT(content, '$.title')), content) AS JSON) AS content,
+       LEFT(content_text, IF(kind = 'chat_record', 0, 65535)) AS content_text, hlc, created_at, origin,
+       recalled_at, recalled_by, recalled_by_kind, ai
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND id IN (sqlc.slice(ids))
+ORDER BY seq;
+
+-- name: RecordBytes :one
+SELECT CAST(COALESCE(SUM(LENGTH(content)), 0) AS SIGNED)
+FROM messages
+WHERE conv_id = sqlc.arg(conv_id) AND seq > sqlc.arg(from_seq) AND seq <= sqlc.arg(upto_seq) AND id IN (sqlc.slice(ids)) AND kind = 'chat_record';
+
 -- name: MessageRecalls :many
 -- 这些 ID 里还在的，和各自的撤回时间；过了保留期删掉的不在里面。
 SELECT id, recalled_at FROM messages WHERE id IN (sqlc.slice(ids));

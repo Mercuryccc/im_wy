@@ -270,6 +270,10 @@ func (l *countLimiter) Allow(_ context.Context, name, subject string, lim kv.Lim
 	return l.left >= 0, 3 * time.Second, nil
 }
 
+func (l *countLimiter) AllowN(ctx context.Context, name, subject string, lim kv.Limit, _ int, now time.Time) (bool, time.Duration, error) {
+	return l.Allow(ctx, name, subject, lim, now)
+}
+
 func (l *countLimiter) Refund(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) error {
 	l.got = append(l.got, fmt.Sprintf("还 %s %s %d/%v", name, subject, lim.Count, lim.Per))
 	l.left++

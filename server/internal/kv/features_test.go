@@ -154,6 +154,16 @@ func TestLimiter(t *testing.T) {
 			t.Errorf("满的桶还过以后第 %d 次 = %v", i+1, ok)
 		}
 	}
+	// 一次取几个：不够时一个都不取。
+	if ok, _, _ := l.AllowN(ctx, "bytes", "12", lim, 2, t0); !ok {
+		t.Error("取 2 个应放行")
+	}
+	if ok, wait, _ := l.AllowN(ctx, "bytes", "12", lim, 3, t0); ok || wait != 40*time.Second {
+		t.Errorf("还剩 1 个时取 3 个 = %v %v", ok, wait)
+	}
+	if ok, _, _ := l.AllowN(ctx, "bytes", "12", lim, 1, t0); !ok {
+		t.Error("没放行的不该扣")
+	}
 	// 至少等 1 秒；桶带过期时间。
 	fast := kv.Limit{Count: 1000, Per: time.Second}
 	for range 1000 {

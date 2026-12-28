@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 )
 
@@ -57,6 +59,8 @@ func (s *Service) createDirect(ctx context.Context, me, peerID int64, key string
 	return id, err == nil, err
 }
 
+var limitCreate = kv.Limit{Count: 20, Per: time.Minute} // 每人每分钟建 20 个群
+
 // CreateGroup 建群：建群人是群主，生成 group_created 并推送给全部初始成员。
 func (s *Service) CreateGroup(ctx context.Context, me int64, req protocol.ConvCreateGroupRequest) (*protocol.Conv, error) {
 	ids := make([]int64, 0, len(req.UserIDs))
@@ -75,6 +79,9 @@ func (s *Service) CreateGroup(ctx context.Context, me int64, req protocol.ConvCr
 	}
 	if len(fields) > 0 {
 		return nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "请求参数不对", map[string]any{"fields": fields})
+	}
+	if err := s.rateLimit(ctx, "conv.create", strconv.FormatInt(me, 10), limitCreate, "建群太快了，请稍后再试"); err != nil {
+		return nil, err
 	}
 	st, err := s.settings.MessageSettings(ctx)
 	if err != nil {
