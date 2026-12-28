@@ -1,9 +1,10 @@
 /** 测试用的一套终端和服务端：FakeServer 按 docs/api 处理用到的几种请求，terminal() 组装出一台桌面端。 */
 import type { ConvMember, Frame, OfflineSyncItem, OfflineSyncResult } from '@im/protocol'
 import type { ImClient, ImState } from '../client'
-import { compareMessageOrder, HlcClock, parseHlc } from '../hlc'
+import { compareMessageOrder, encodeHlc, HlcClock, parseHlc } from '../hlc'
 import { createMemorySyncStore, type StoredConversation, type StoredMessage, type SyncStore } from '../store-adapter'
 import { SyncEngine } from '../sync'
+import { uuid7 } from '../uuid7'
 import { DirectEngine } from './direct'
 import { decodeRaw } from './message'
 import { FakeLink, FakeNet } from './test-link'
@@ -32,6 +33,8 @@ export class FakeServer {
   readonly reads: Array<{ user: number; conv_id: number; read_seq: number }> = []
   /** 每一批 sync.offline 的条数。 */
   readonly batches: number[] = []
+  /** 同正式的桌面端：对账后在后台拉齐各个会话。要看没拉齐时怎样的用例不开。 */
+  prefetch = false
   /** 有没有回应；为 false 时请求一直挂着（断开时才失败）。 */
   answers = true
   /** 续期签发的证书从什么时候起有效：序列号 → 毫秒；没有记的不查。 */
@@ -59,6 +62,18 @@ export class FakeServer {
       ...(c.type === 'group' ? { name: `群${c.id}`, member_count: c.members.length } : {}),
       ...(list.length ? { last_msg: list.at(-1) } : {}),
     }
+  }
+
+  /** 成员变化的系统消息；改名单由调用的人先做，被移出的人自己也收得到这一条。 */
+  event(convId: number, event: string, userIds: number[], also: number[] = []): void {
+    const members = this.convs.find((c) => c.id === convId)!.members
+    const gone = also.map((id) => ({ id }))
+    members.push(...gone)
+    this.add({
+      conv_id: convId, id: uuid7(), sender_kind: 'system', sender_id: 0, kind: 'system', origin: 'online',
+      content: { event, actor_id: 0, user_ids: userIds }, hlc: encodeHlc({ millis: Date.now(), counter: 0 }),
+    } as unknown as StoredMessage)
+    members.splice(members.length - gone.length)
   }
 
   /** 入库并推给在线的成员。 */
@@ -162,7 +177,7 @@ export class Terminal {
         })
       },
     } as unknown as ImClient
-    this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId }), fetchConversation: async (id) => server.conv(server.convs.find((c) => c.id === id)!, userId) })
+    this.sync = new SyncEngine({ client: this.client, store: this.store, hlc: new HlcClock({ node: deviceId }), prefetch: server.prefetch, fetchConversation: async (id) => server.conv(server.convs.find((c) => c.id === id)!, userId) })
     this.direct = new DirectEngine({ client: this.client, sync: this.sync, link: this.link, isContact: (id) => this.contacts.has(id), random: () => 0 })
     server.terminals.push(this)
   }

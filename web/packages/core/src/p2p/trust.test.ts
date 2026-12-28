@@ -149,6 +149,9 @@ describe('群成员名单', () => {
     vi.setSystemTime(NOW + 25 * HOUR)
     await trust.fillMembers(convs)
     expect(members).toHaveBeenCalledTimes(3)
+    vi.setSystemTime(NOW) // 电脑时钟往回调：存下的时刻比现在晚
+    await trust.fillMembers(convs)
+    expect((await trust.membersOf(1))?.at).toBe(NOW)
     trust.stop()
   })
 
@@ -168,7 +171,7 @@ describe('群成员名单', () => {
     await vi.advanceTimersByTimeAsync(4900)
     expect(asked()).toHaveLength(10)
     await store.putMeta('p2p.members.99', { at: Date.now() - 1000, items: [{ id: 9, role: 'member', name: '' }] }) // 上次在群里时存的
-    trust.wantMembers(99)
+    trust.wantMembers(99, 1)
     await vi.advanceTimersByTimeAsync(100)
     expect(asked()).toHaveLength(20)
     expect(asked()).toContain(99)
@@ -192,45 +195,88 @@ describe('群成员名单', () => {
     trust.stop()
   })
 
-  it('没取到的排到最后再试一次；成员变化时没取到，也会再取', async () => {
+  it('没取到的排到最后再试一次；还不行就等下次上线，人数没变也要取', async () => {
     const { trust, members, asked } = await online(groups(1, 3))
     members.mockRejectedValueOnce(new Error('忙'))
     await trust.fillMembers(groups(1, 3))
     expect(asked()).toEqual([1, 2, 3, 1])
     members.mockClear()
     members.mockRejectedValue(new Error('忙'))
-    await vi.advanceTimersByTimeAsync(10)
-    await trust.refreshMembers(groups(1, 1)[0]!)
+    trust.wantMembers(1, 1)
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(asked()).toEqual([1, 1, 1])
+    expect(asked()).toEqual([1, 1])
     expect((await trust.membersOf(1))?.items).toHaveLength(1)
+    trust.setOnline(false)
+    trust.setOnline(true)
+    members.mockResolvedValue({ items: [] })
+    await trust.fillMembers(groups(1, 3))
+    expect(asked()).toEqual([1, 1, 1])
     trust.stop()
   })
 
-  it.each([['先', [0, 1]], ['后', [1, 0]]])('成员变化前后各取了一次，变化前发出的%s回来：留下后发出的那份', async (_, order) => {
-    const { trust, members, asked } = await online(groups(1, 1))
-    const replies: Array<(v: { items: Array<{ user: { id: number; display_name: string }; role: string }> }) => void> = []
-    members.mockImplementation(() => new Promise((r) => replies.push(r)))
-    const both = [trust.refreshMembers(groups(1, 1)[0]!), trust.refreshMembers(groups(1, 1)[0]!)]
-    for (const i of order) {
-      await vi.advanceTimersByTimeAsync(10)
-      replies[i]!({ items: [{ user: { id: [9, 17][i]!, display_name: '' }, role: 'member' }] })
-    }
-    await Promise.all(both)
-    expect((await trust.membersOf(1))?.items.map((m) => m.id)).toEqual([17])
-    expect(asked()).toHaveLength(2)
-    trust.stop()
-  })
-
-  it('进群之前发出的请求晚回来：名单里没有自己，仍要再取', async () => {
-    const { trust, members, asked } = await online(groups(1, 1))
-    const before = trust.askMembers()
-    trust.wantMembers(1)
-    await trust.putMembers(1, { items: [{ user: { id: 9, display_name: '' }, role: 'member' }] } as never, before)
-    members.mockResolvedValue({ items: [{ user: { id: 17, display_name: '' }, role: 'member' }] })
+  it('没上线时知道成员变了：先记着，上线后取', async () => {
+    const { trust, asked } = await online(groups(1, 2))
+    await trust.fillMembers(groups(1, 2))
+    trust.setOnline(false)
+    trust.wantMembers(2, 1)
     await vi.advanceTimersByTimeAsync(10)
-    expect(asked()).toEqual([1])
-    expect((await trust.membersOf(1))?.items.map((m) => m.id)).toEqual([17])
+    expect(asked()).toEqual([1, 2])
+    trust.setOnline(true)
+    await trust.fillMembers(groups(1, 2))
+    expect(asked()).toEqual([1, 2, 2])
+    trust.stop()
+  })
+
+  /** 甲：打开群时取的，成员变化之前发出；乙：知道成员变了以后排队取的。乙的响应由用例给。 */
+  async function twice() {
+    const all = await online(groups(1, 1))
+    const list = (id: number) => ({ items: [{ user: { id, display_name: '' }, role: 'member' }] })
+    const waiting: Array<{ ok(id: number): void; fail(): void }> = []
+    all.members.mockImplementation(() => new Promise((resolve, reject) => waiting.push({ ok: (id) => resolve(list(id)), fail: () => reject(new Error('忙')) })))
+    const { trust, store } = all
+    const open = (seq = 0) => {
+      const ask = trust.askMembers(seq)
+      return (id: number) => trust.putMembers(1, list(id) as never, ask)
+    }
+    const first = open()
+    await store.putConversation({ id: 1, max_seq: 1 })
+    trust.wantMembers(1, 1)
+    await vi.advanceTimersByTimeAsync(10)
+    const ids = async () => (await trust.membersOf(1))?.items.map((m) => m.id)
+    return { ...all, first, open, waiting, ids }
+  }
+
+  it.each(['先发先回、后发后回', '后发先回、先发后回'])('成员变化前后各取了一次，%s：留下后发出的', async (order) => {
+    const { trust, first, waiting, ids, asked } = await twice()
+    if (order.startsWith('先')) await first(9)
+    waiting[0]!.ok(17)
+    await vi.advanceTimersByTimeAsync(10)
+    if (order.startsWith('后')) await first(9)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect([await ids(), asked()]).toEqual([[17], [1]])
+    trust.stop()
+  })
+
+  it.each(['失败之前', '失败之后'])('后发出的失败了，先发出的在它%s才回来：仍会重取', async (when) => {
+    const { trust, first, waiting, ids } = await twice()
+    vi.setSystemTime(NOW + 1000) // 写进来的时刻比成员变化晚，也不能当作新的
+    if (when === '失败之前') await first(9)
+    waiting[0]!.fail()
+    await vi.advanceTimersByTimeAsync(0)
+    if (when === '失败之后') await first(9)
+    await vi.advanceTimersByTimeAsync(10)
+    waiting[1]!.ok(17)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await ids()).toEqual([17])
+    trust.stop()
+  })
+
+  it('打开群时取到了更新的，先发出的后回来：不盖掉', async () => {
+    const { trust, open, waiting, ids } = await twice()
+    await open(2)(21)
+    waiting[0]!.ok(17)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await ids()).toEqual([21])
     trust.stop()
   })
 })

@@ -685,7 +685,7 @@ async function loadConversationMeta(convId: number, token: number): Promise<void
   }
   try {
     if (serverDown.value) throw new Error('服务器连接中断') // 不等请求超时，直接用存下的
-    const ask = askMembers()
+    const ask = askMembers(current?.max_seq)
     const [members, reads] = await Promise.all([im.convs.members(convId), im.convs.reads(convId)])
     if (token !== openToken) return
     meta.members = members.items

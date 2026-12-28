@@ -213,9 +213,9 @@ export function viewDirect(convId: number): void {
   if (document.visibilityState === 'visible') void engine.value?.view(convId)
 }
 
-/** 群成员：取之前调用一次，回来时交给 rememberMembers，晚回来的旧名单不会盖掉新的。 */
-export function askMembers(): MembersAsk | undefined {
-  return engine.value?.trust.askMembers()
+/** 群成员：取之前调用一次，回来时交给 rememberMembers，晚回来的旧名单不会盖掉新的。maxSeq 是这时会话的 max_seq。 */
+export function askMembers(maxSeq?: number): MembersAsk | undefined {
+  return engine.value?.trust.askMembers(maxSeq)
 }
 
 /** 群成员：取到最新的就存一份，降级时用存下的。 */
