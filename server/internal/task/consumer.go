@@ -41,8 +41,9 @@ func NewWorker(sqlDB *sql.DB, conn *mq.Conn, topo Topology, reg *Registry, log *
 }
 
 // Run 消费全部登记的队列和死信队列，直到 ctx 结束。ctx 结束后不再取新任务，正在处理的任务做完（或到各自的超时）
-// 再返回；已取到但还没开始的任务退回队列。RabbitMQ 断开时自动重连。
+// 再返回；已取到但还没开始的任务退回队列，只是在等的见 Stopping。RabbitMQ 断开时自动重连。
 func (w *Worker) Run(ctx context.Context) {
+	ctx = WithStop(ctx, ctx.Done())
 	var wg sync.WaitGroup
 	for _, q := range w.reg.Queues() {
 		wg.Go(func() { w.loop(ctx, "队列 "+w.topo.Queue(q.Name), func() error { return w.consume(ctx, q) }) })
@@ -149,6 +150,11 @@ func (w *Worker) process(ctx context.Context, ch *amqp.Channel, q QueueConfig, d
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), q.Timeout)
 	defer cancel()
 	err = w.run(hctx, t)
+	if errors.Is(err, ErrStopped) && ctx.Err() != nil {
+		w.log.Info("im-worker 正在停止，没做完的任务退回队列", "queue", w.topo.Queue(q.Name), "kind", d.Type, "task_id", d.MessageId)
+		_ = d.Nack(false, true)
+		return
+	}
 	if err != nil {
 		w.fail(ctx, ch, q, d, err)
 		return

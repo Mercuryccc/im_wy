@@ -185,6 +185,11 @@ func TestDrained(t *testing.T) {
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
 	s.Backlog = func(context.Context) (int64, error) { return 1, nil }
+	stop := make(chan struct{})
+	close(stop)
+	if ok, err := s.drained(task.WithStop(ctx, stop), time.Hour); ok || !errors.Is(err, task.ErrStopped) {
+		t.Errorf("im-worker 要停时 = %v %v，应马上返回", ok, err)
+	}
 	if ok, err := s.drained(stopped, time.Hour); ok || err == nil {
 		t.Errorf("停止时 = %v，%v", ok, err)
 	}

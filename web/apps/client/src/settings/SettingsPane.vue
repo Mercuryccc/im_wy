@@ -5,7 +5,7 @@
  * 更换头像：选一张图片，居中裁成正方形、缩成 256 × 256，确认后上传（org.md）。
  * 桌面端的通用设置：文件默认保存位置（下载时“另存为”的起始文件夹）；全局快捷键（截图、显示或隐藏主窗口，
  * 点按钮后按下新的组合键）。这两项属于「截图、标注与桌面端文件集成」。
- * 登录设备在 DeviceList.vue。只留位置的：本地数据。
+ * 登录设备在 DeviceList.vue，本地数据在 LocalData.vue。
  * 外观、通知、发送方式只影响本机的个人设置（org.md），不跨终端同步。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -37,6 +37,7 @@ import { toast } from '../im/notify'
 import { serverHost } from '../pages/server'
 import { avatarOf, book, bookTick, changePassword, connection, connectionLabel, meProfile, saveProfile, settingsSection, uploadMyAvatar } from '../im/session'
 import DeviceList from './DeviceList.vue'
+import LocalData from './LocalData.vue'
 import MyPresence from './MyPresence.vue'
 import type { SettingsSection } from './SettingsNav.vue'
 import ThemeMini from './ThemeMini.vue'
@@ -878,6 +879,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
           </div>
         </template>
 
+        <LocalData v-else-if="section === 'local' && desktop" />
         <div
           v-else-if="section === 'local'"
           class="note"
@@ -886,7 +888,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
             name="info"
             :size="16"
           />
-          <span>浏览器端不把消息和文件存进本地存储，没有需要清理的缓存；桌面端的本地数据管理还没有开放。</span>
+          <span>浏览器端不把消息和文件存进本地存储，没有需要清理的缓存。</span>
         </div>
 
         <template v-else-if="section === 'about'">

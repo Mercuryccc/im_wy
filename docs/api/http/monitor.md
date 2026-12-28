@@ -298,7 +298,7 @@
 
 - 其他模块的定时任务（文件库回收站到期删除、过期上传的清理、单点登录会话清理、知识库对账等）用各自文档里的 `kind`，也出现在本节两个接口里。
 - 时间都避开 01:00 的保留期清理和 02:00 的备份（技术设计「备份与恢复」）。
-- 实现说明（「即时通讯 · Redis 与异步任务框架」，`server/internal/task` 的 `job.go`、`scheduler.go`）：im-worker 里的调度器每 30 秒检查一次，抢到 Redis 锁的才投递；到点时写一条 `running` 的运行记录，同一事务里投递一个 `task.job` 任务（队列 `im.job`，一次只跑一个），im-worker 执行后写回结果。后台手动和 imctl 触发也是写运行记录再投递。运行记录多一列 `scheduled_for`（定时触发对应的日期），按 (kind, scheduled_for) 唯一，Redis 锁丢了也不会同一天投递两次。im-worker 停着（主备切换等）错过的定时，6 小时内恢复的补跑，超过的等下一天（待确认）。一次最长运行 6 小时；失败不重试，记为 `failed`，等下一次。
+- 实现说明（「即时通讯 · Redis 与异步任务框架」，`server/internal/task` 的 `job.go`、`scheduler.go`）：im-worker 里的调度器每 30 秒检查一次，抢到 Redis 锁的才投递；到点时写一条 `running` 的运行记录，同一事务里投递一个 `task.job` 任务（队列 `im.job`，一次只跑一个），im-worker 执行后写回结果。后台手动和 imctl 触发也是写运行记录再投递。运行记录多一列 `scheduled_for`（定时触发对应的日期），按 (kind, scheduled_for) 唯一，Redis 锁丢了也不会同一天投递两次。im-worker 停着（主备切换等）错过的定时，6 小时内恢复的补跑，超过的等下一天（待确认）。一次最长运行 6 小时；失败不重试，记为 `failed`，等下一次。停 im-worker 时，正在做的要等它做完；只是在等的（对账等建索引的队列做完，重建等 Elasticsearch 恢复）马上停下、不算失败，运行记录还是 `running`，下次启动后从头再执行，和 im-worker 被杀时一样。
 
 ### 运行记录对象
 
