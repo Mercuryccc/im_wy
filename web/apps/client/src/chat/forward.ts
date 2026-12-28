@@ -4,7 +4,7 @@
  */
 import { computed } from 'vue'
 import { ApiError, conversationCaps, conversationTitle, forwardError, forwardTargetError, readonlyText, uuid7 } from '@im/core'
-import type { ConvForwardRequest } from '@im/protocol'
+import type { ConvForwardRequest, OrgContact } from '@im/protocol'
 import { im } from '../client'
 import { book, bookTick, convEntries, meId } from '../im/session'
 
@@ -39,6 +39,9 @@ export const convTargets = computed<ForwardTarget[]>(() =>
   }),
 )
 
+/** 联系人所在的部门：重名时靠它分清是谁。 */
+const deptsOf = (u: OrgContact | undefined): string | undefined => u?.depts?.map((d) => book.dept(d.dept_id)?.name).filter(Boolean).join('、')
+
 /** 搜索：会话按名称（单聊也认拼音、工号），再加上还没有会话的联系人。 */
 export function searchTargets(keyword: string): ForwardTarget[] {
   void bookTick.value
@@ -49,7 +52,7 @@ export function searchTargets(keyword: string): ForwardTarget[] {
   const convs = convTargets.value.filter((t) => t.name.toLowerCase().includes(k) || (t.userId !== undefined && hit.has(t.userId)))
   const known = new Set(convTargets.value.map((t) => t.userId))
   return [
-    ...convs,
+    ...convs.map((t) => (t.userId === undefined ? t : { ...t, sub: deptsOf(book.user(t.userId)) })),
     ...people
       .filter((u) => !known.has(u.id))
       .map((u) => ({
@@ -57,7 +60,7 @@ export function searchTargets(keyword: string): ForwardTarget[] {
         name: u.display_name,
         shape: 'person' as const,
         userId: u.id,
-        sub: u.depts?.map((d) => book.dept(d.dept_id)?.name).filter(Boolean).join('、'),
+        sub: deptsOf(u),
       })),
   ]
 }

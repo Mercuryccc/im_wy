@@ -11,6 +11,7 @@ import { openPreview } from '../preview/state'
 import NoticeBody from './NoticeBody'
 import NoticePopup from './NoticePopup.vue'
 import { go } from './route'
+import { toWorkbench } from './to-workbench'
 import { ack, composeOptions, detail, loadDetail } from './state'
 
 const notice = computed(() => detail.value?.notice)
@@ -51,6 +52,12 @@ function download(a: NoticeAttachment): void {
         <h2>公告详情</h2>
         <p class="crb">
           <button
+            type="button"
+            class="cl0"
+            @click="toWorkbench"
+          >
+            工作台
+          </button> / <button
             type="button"
             class="cl0"
             @click="go({ at: 'list', tab: notice?.published_by_me ? 'published' : 'all' })"

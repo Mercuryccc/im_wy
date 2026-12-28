@@ -322,6 +322,6 @@ func (h *Handler) getUser(c *gin.Context, a *Actor) (int, any, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	h.svc.record(ctx, a, entry{action: "admin.user.view", target: p.target(), label: p.label(), summary: "查看 " + p.label() + " 的资料"})
+	h.svc.record(ctx, a, entry{action: "admin.user.view", target: p.target(), label: p.label(), summary: "查看" + p.label() + "的资料"})
 	return http.StatusOK, p.view(h.svc.now()), nil
 }

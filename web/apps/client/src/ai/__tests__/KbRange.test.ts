@@ -32,6 +32,23 @@ async function open(picked: number[]) {
 const items = () => [...document.querySelectorAll<HTMLElement>('.rmenu [role^=menuitem]')]
 const label = (w: Awaited<ReturnType<typeof open>>) => w.get('.chip').text()
 
+it('空间取到、菜单变高以后重新摆位置，不伸出窗口底部', async () => {
+  // 菜单高度随空间数变；按钮在窗口底部，菜单往上弹
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => 100 + files.spaces.value.length * 50)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 700, bottom: 732, left: 20, right: 200 } as DOMRect)
+  let done = (): void => undefined
+  h.load.mockReturnValueOnce(new Promise<boolean>((r) => (done = () => { files.spaces.value = list; files.spacesStatus.value = 'ready'; r(true) })))
+  const w = await open([])
+  await w.get('.chip').trigger('click')
+  await flushPromises()
+  const top = () => document.querySelector<HTMLElement>('.im-pop')!.style.top
+  expect(top()).toBe('592px')
+  done()
+  await flushPromises()
+  expect(top()).toBe('492px')
+  vi.restoreAllMocks()
+})
+
 it('默认是全部有权限的空间；能只选几个，再点全部就清掉', async () => {
   const w = await open([])
   expect([label(w), h.load.mock.calls.length]).toEqual(['检索范围：全部有权限的空间（4 个）', 0])

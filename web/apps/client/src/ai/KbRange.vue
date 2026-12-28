@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 问文件库的检索范围（原型 AI 输入区的“检索范围”）：默认是全部有权限的空间，可以只选几个。 */
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { spaceTitle } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import ImPop from '../components/ImPop.vue'
@@ -39,6 +39,10 @@ watch([spaces, fresh], () => {
   if (fresh.value && left.length && left.length < picked.value.length) picked.value = left
 })
 
+// 取到以后菜单变高，要重新摆位置，不然底下伸出窗口、盖住按钮
+const pop = useTemplateRef('pop')
+watch([spaces, spacesStatus, lost], () => pop.value?.position(), { flush: 'post' })
+
 function toggle(id: number): void {
   picked.value = picked.value.includes(id) ? picked.value.filter((x) => x !== id) : [...known(picked.value), id]
 }
@@ -46,6 +50,7 @@ function toggle(id: number): void {
 
 <template>
   <ImPop
+    ref="pop"
     :open="open"
     placement="top-start"
     role="menu"

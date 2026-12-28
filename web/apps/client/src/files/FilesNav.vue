@@ -81,7 +81,7 @@ function isReadonly(space: Space): boolean {
           @click="openDir(personal.id)"
         >
           <ImIcon
-            name="files"
+            name="user"
             :size="18"
           /><span class="ell">我的文件</span><small>个人空间</small>
         </button>

@@ -253,7 +253,7 @@ func (s *Sessions) ended(ctx context.Context, list []*session, v auth.SSOEnd) {
 	ctx = context.WithoutCancel(ctx)
 	for _, sess := range list {
 		e := auth.AuditEntry{Action: "sso.logout", ActorID: sess.userID, IP: v.IP, Target: "user:" + strconv.FormatInt(sess.userID, 10),
-			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束 " + sess.name + " 的单点登录会话：" + endLabels[v.Reason],
+			TargetLabel: sess.name + "（" + sess.username + "）", Summary: "结束" + sess.name + "的单点登录会话：" + endLabels[v.Reason],
 			Detail: map[string]any{"reason": v.Reason, "result": protocol.SSOResultSuccess, "username": sess.username, "apps": len(sess.apps)}}
 		if v.AppID != 0 {
 			e.Detail["app_id"], e.Detail["protocol"] = v.AppID, v.Protocol

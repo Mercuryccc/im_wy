@@ -482,7 +482,12 @@ func (s *Server) monitorDeadAction(to string) func(*gin.Context, *monitorState) 
 			}
 		}
 		for _, a := range st.alerts {
-			if a.Kind == protocol.MonitorAlertDeadLetters && a.Status == protocol.MonitorAlertFiring && st.pendingDead(a.Subject) == 0 {
+			if a.Kind != protocol.MonitorAlertDeadLetters || a.Status != protocol.MonitorAlertFiring {
+				continue
+			}
+			if n := st.pendingDead(a.Subject); n > 0 {
+				a.Title = monitorDeadTitle(a.Subject, n)
+			} else {
 				st.resolveAlert(a, now)
 			}
 		}

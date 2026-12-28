@@ -43,7 +43,7 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
   },
 ]
 
-defineProps<{ section: SettingsSection; version: string; connectionLabel: string }>()
+defineProps<{ section: SettingsSection; version: string; connectionLabel: string; /** 连着的服务器；没连上时不写。 */ server?: string }>()
 const emit = defineEmits<{ select: [section: SettingsSection]; logout: [] }>()
 
 const query = ref('')
@@ -123,7 +123,7 @@ const groups = computed(() => {
         />
         退出登录
       </button>
-      <span class="num">版本 {{ version }} · {{ connectionLabel }}</span>
+      <span class="num">版本 {{ version }} · {{ connectionLabel }}{{ server ? ` ${server}` : '' }}</span>
     </div>
   </section>
 </template>
@@ -146,9 +146,7 @@ const groups = computed(() => {
 }
 button.cli {
   width: 100%;
-  background: none;
   text-align: left;
-  font: inherit;
 }
 .cli.sc {
   height: 60px;

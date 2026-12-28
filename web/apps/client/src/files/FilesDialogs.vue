@@ -47,7 +47,7 @@ const confirm = computed<Confirm | undefined>(() => {
     case 'empty-trash':
       return {
         title: '清空回收站',
-        text: `${spaceTitle(d.space, meId.value)}回收站里的全部内容会从服务器上删掉，不能恢复。`,
+        text: `“${spaceTitle(d.space, meId.value)}”的回收站里的全部内容会从服务器上删掉，不能恢复。`,
         action: '全部删除',
         danger: true,
         run: () => emptyTrash(d.space),

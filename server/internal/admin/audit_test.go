@@ -22,7 +22,7 @@ var (
 	unlogged    = map[string]bool{} // 成功过但没写日志的接口
 )
 
-// checkAudit 检查本包测试发出的每个请求：写了的操作日志身份、对象和摘要齐全，里面没有密码。
+// checkAudit 检查本包测试发出的每个请求：写了的操作日志身份、对象和摘要齐全，里面没有密码；摘要里的姓名和前后的字之间没有空格。
 func checkAudit(t *testing.T, req *http.Request, code int, got []auth.AuditEntry) {
 	t.Helper()
 	if code >= 400 {
@@ -43,6 +43,9 @@ func checkAudit(t *testing.T, req *http.Request, code int, got []auth.AuditEntry
 		if a.Role != protocol.AuditActorSysadmin && a.Role != protocol.AuditActorDeptAdmin || a.ActorID == 0 || a.Summary == "" ||
 			!auditTarget.MatchString(a.Target) || strings.Contains(strings.ToLower(fmt.Sprint(a.Detail)), "password:") {
 			t.Errorf("%s 的操作日志不完整：%+v", name, a)
+		}
+		if strings.Contains(a.Summary, "） ") || strings.Contains(a.Summary, " 的") || strings.Contains(a.Summary, " 下级") {
+			t.Errorf("%s 的摘要多了空格：%q", name, a.Summary)
 		}
 	}
 }

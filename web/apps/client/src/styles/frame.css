@@ -28,14 +28,17 @@
 .wbody{flex:1;min-height:0;display:flex}
 /* 导航栏 72：当前页 = 浮起胶囊（浅色白底蓝字，深色 #1C1C1F 亮蓝字） */
 .rail{flex:0 0 72px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 0 16px}
-.ri{position:relative;width:56px;height:56px;border-radius:var(--r-nav);color:var(--ink2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;line-height:16px}
+.ri{position:relative;width:56px;height:56px;border-radius:var(--r-nav);background:none;color:var(--ink2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;line-height:16px}
 .ri[aria-current]{background:var(--pill);color:var(--on-pill);font-weight:500;box-shadow:var(--pill-sh)}
 .ri .bdg{position:absolute;top:-4px;right:-4px;box-shadow:0 0 0 2px var(--frame)}
 .rail .fill{flex:1}
 .conn{display:flex;align-items:center;gap:8px;color:var(--ink3);font-size:12px;line-height:16px;margin:4px 0 8px;max-width:64px}
 .conn i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-ring)}
 .me{position:relative}
-.me::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--frame)}
+/* 头像 36，在入口正中：状态点按中心定位，入口变矮时也压在头像右下角 */
+.me::after{content:"";position:absolute;right:calc(50% - 19px);bottom:calc(50% - 19px);width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--frame)}
+.me[aria-current]::after{box-shadow:0 0 0 2px var(--pill)}
+.me.dot-neu::after{background:var(--neu)}.me.dot-warn::after{background:var(--warn)}.me.dot-bad::after{background:var(--bad)}
 /* 二级栏（可选）：会话列表、通讯录树、文件夹等，340（2K 400），在外框上，不在 sheet 里 */
 .cl{flex:0 0 340px;min-width:0;min-height:0;display:flex;flex-direction:column;padding:0 8px}
 .t2k .cl{flex-basis:400px}

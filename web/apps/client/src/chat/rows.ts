@@ -135,7 +135,7 @@ export interface UploadRowVM {
 
 export type RowVM =
   | { kind: 'date'; key: string; label: string }
-  | { kind: 'system'; key: string; text: string; canReedit: boolean; originalText: string; icon?: 'direct' }
+  | { kind: 'system'; key: string; text: string; canReedit: boolean; originalText: string; icon?: 'warn' }
   | MessageVM
   | UploadRowVM
 
@@ -324,7 +324,7 @@ export function buildRows(messages: StoredMessage[], ctx: RowContext): RowVM[] {
     // “服务器连接中断，已切换到局域网直连”：放在切换之后的第一条消息前面
     const i = out.findIndex((r) => r.kind === 'message' && r.createdAt > since)
     out.splice(i < 0 ? out.length : i, 0, {
-      kind: 'system', key: `direct:${since}`, text: `${formatMessageTime(since, ctx.wallNow)} 服务器连接中断，已切换到局域网直连`, canReedit: false, originalText: '', icon: 'direct',
+      kind: 'system', key: `direct:${since}`, text: `${formatMessageTime(since, ctx.wallNow)} 服务器连接中断，已切换到局域网直连`, canReedit: false, originalText: '', icon: 'warn',
     })
   }
   return out

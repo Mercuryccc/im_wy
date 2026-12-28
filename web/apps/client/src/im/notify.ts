@@ -21,10 +21,10 @@ let nextId = 1
 
 export const toasts = readonly(toastList)
 
-/** 轻提示；kind 默认 info（中性），ok 带对勾。 */
+/** 轻提示；kind 默认 info（中性），ok 带对勾。同一句话还在显示时换成新的，不叠出几条一样的。 */
 export function toast(text: string, kind: ToastKind = 'info', ms = 3000): void {
   const id = nextId++
-  toastList.value = [...toastList.value.slice(-2), { id, text, kind }]
+  toastList.value = [...toastList.value.filter((t) => t.text !== text).slice(-2), { id, text, kind }]
   setTimeout(() => dismissToast(id), ms)
 }
 

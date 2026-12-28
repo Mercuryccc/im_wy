@@ -11,6 +11,7 @@ import ImIcon from '../components/ImIcon.vue'
 import { onExternalClick } from '../desktop/external'
 import { directOn, needsServer, serverDown } from '../im/direct'
 import { toast } from '../im/notify'
+import { presenceOf, usePresence } from '../im/presence'
 import { unreadCount } from '../notices/state'
 import { avatarOf, canOpenAdmin, connection, connectionLabel, me, openAiEntry, totalUnread, view } from '../im/session'
 
@@ -50,6 +51,16 @@ const connTone = computed(() => {
     default:
       return 'is-off'
   }
+})
+
+usePresence(() => (me.value ? [me.value.id] : []))
+/** 头像上的状态点：连着时是本人自己设的状态（自动判断的离开、没查到都算在线，和个人设置一致），直连时照常是绿的，其余是灰的。 */
+const dotTone = computed(() => {
+  if (connTone.value === 'is-direct') return ''
+  if (connTone.value !== 'is-online') return 'dot-neu'
+  const mine = me.value && presenceOf(me.value.id)
+  const status = mine?.manual && mine.status
+  return status === 'busy' ? 'dot-bad' : status === 'away' ? 'dot-warn' : ''
 })
 
 function badgeText(n: number): string {
@@ -157,6 +168,7 @@ function onItem(item: RailItem): void {
     <button
       type="button"
       class="ri me"
+      :class="dotTone"
       :aria-current="view === 'settings' ? 'page' : undefined"
       aria-label="个人设置"
       title="个人设置"
@@ -174,10 +186,7 @@ function onItem(item: RailItem): void {
 <style scoped>
 .ri {
   border: 0;
-  background: none;
-  font: inherit;
   cursor: pointer;
-  color: inherit;
 }
 .ri[aria-disabled='true'] {
   opacity: 0.45;

@@ -110,6 +110,13 @@ describe('会话列表', () => {
     expect(rows[2]!.find('.tg').text()).toBe('AI')
   })
 
+  it('降级时 AI 助手用不了：标签不再是琥珀色', async () => {
+    const wrapper = mountList([ai])
+    expect(wrapper.get('.tg').classes()).toContain('am')
+    await wrapper.setProps({ offline: { online: 1, groupOnline: () => undefined, waiting: new Map() } })
+    expect([wrapper.get('.ci').classes().includes('off'), wrapper.get('.tg').classes().includes('am')]).toEqual([true, false])
+  })
+
   it('“AI 助手”入口没有会话操作：置顶、免打扰、从列表移除都不能作用到某个对话上', async () => {
     const wrapper = mountList([{ ...ai, conv: { ...ai.conv, pinned: true, muted: true } }])
     const row = wrapper.get('[role="listitem"]')

@@ -158,6 +158,6 @@ func (s *Service) moveDept(ctx context.Context, a *Actor, userID, from, to int64
 		case in(to) >= 0:
 			return conflict("此人已在目标部门")
 		}
-		return x.saveUser(ctx, p, &next, fmt.Sprintf("把 %s 从%s调到%s", p.label(), src.Name, dst.Name))
+		return x.saveUser(ctx, p, &next, fmt.Sprintf("把%s从%s调到%s", p.label(), src.Name, dst.Name))
 	})
 }

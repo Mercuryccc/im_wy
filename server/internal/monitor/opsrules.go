@@ -32,7 +32,7 @@ func (s *Service) opsChecks(ctx context.Context, r *round, v *protocol.MonitorOv
 			r.skip[alertKey{protocol.MonitorAlertHealthCheckFailed, clusterReport}] = true
 		} else {
 			r.checks = append(r.checks, check{kind: protocol.MonitorAlertHealthCheckFailed, subject: clusterReport, tone: toneOf(false, silent), clear: 2,
-				title: "收不到集群状态", detail: "超过 3 分钟没有收到 imctl 的上报，不知道现在有没有冗余；请在主节点上执行 imctl status，查看定时上报是否在运行"})
+				title: "收不到集群状态", detail: "超过 3 分钟没有收到 imctl 的上报，不知道现在有没有冗余；请在主机上执行 imctl status，查看定时上报是否在运行"})
 		}
 		if silent {
 			r.skipAll(protocol.MonitorAlertRedundancyLost)
@@ -45,7 +45,7 @@ func (s *Service) opsChecks(ctx context.Context, r *round, v *protocol.MonitorOv
 		return
 	}
 	c := check{kind: protocol.MonitorAlertBackupFailed, tone: protocol.ToneBad}
-	const fix = "处理后在主节点上执行 imctl backup；下一次备份成功后自动恢复"
+	const fix = "处理后在主机上执行 imctl backup；下一次备份成功后自动恢复"
 	if b := v.LastBackup; b != nil && b.Status == protocol.MonitorBackupFailed {
 		c.title, c.detail = backupKinds[b.Kind]+"失败", cut500(b.Error+"。"+fix)
 		r.checks = append(r.checks, c)
@@ -63,7 +63,7 @@ func (s *Service) opsChecks(ctx context.Context, r *round, v *protocol.MonitorOv
 	if s.note(ctx, "备份的告警", err); err != nil {
 		r.skipAll(protocol.MonitorAlertBackupFailed)
 	} else if !ok {
-		c.title, c.detail = "计划在 "+due.Format("01-02 15:04")+" 的备份没有完成", "过了 2 小时还没有成功的备份；请在主节点上查看 imctl 的日志。"+fix
+		c.title, c.detail = "计划在 "+due.Format("01-02 15:04")+" 的备份没有完成", "过了 2 小时还没有成功的备份；请在主机上查看 imctl 的日志。"+fix
 		r.checks = append(r.checks, c)
 	}
 }

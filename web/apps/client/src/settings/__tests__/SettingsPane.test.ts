@@ -82,3 +82,11 @@ it('改密码：结果回来前连按回车只提交一次；按住不放的不�
   expect(h.password).toHaveBeenCalledTimes(2)
   settingsSection.value = 'profile'
 })
+
+it('快捷键：在浏览器里两个全局快捷键都写明桌面端提供', async () => {
+  settingsSection.value = 'keys'
+  const w = track(mount(SettingsPane, { global: { stubs: { MyPresence: true } } }))
+  await flushPromises()
+  expect(w.findAll('.prow .pl small').slice(0, 2).map((s) => s.text())).toEqual(['框选后可标注，直接发到当前会话 · 桌面端提供', '桌面端提供'])
+  settingsSection.value = 'profile'
+})

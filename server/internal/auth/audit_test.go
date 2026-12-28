@@ -48,7 +48,7 @@ func TestAuditEntries(t *testing.T) {
 				t.Errorf("%s：\n%s\n应为\n%s", step, strings.Join(got, "\n"), strings.Join(lines, "\n"))
 			}
 		}
-		me := fmt.Sprintf("|user:%d|孙悦（IT0031）|孙悦 ", id)
+		me := fmt.Sprintf("|user:%d|孙悦（IT0031）|孙悦", id)
 
 		e.login("IT0031", "windows", "")
 		want("登录", "auth.login"+me+"在 Windows 终端登录")

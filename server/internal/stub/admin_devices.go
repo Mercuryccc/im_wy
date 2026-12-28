@@ -39,13 +39,13 @@ var adminPlatformLabels = map[string]string{
 	protocol.PlatformAndroid: "安卓", protocol.PlatformHarmony: "鸿蒙",
 }
 
-// adminDeviceSummary 是日志里的终端说明，例如“孙悦 的浏览器终端”。
+// adminDeviceSummary 是日志里的终端说明，例如“孙悦的浏览器终端”。
 func (s *Server) adminDeviceSummary(userID int64, platform string) string {
 	name := s.userRef(userID).DisplayName
 	if platform == protocol.PlatformWindows {
-		return name + " 的 Windows 终端"
+		return name + "的 Windows 终端"
 	}
-	return name + " 的" + adminPlatformLabels[platform] + "终端"
+	return name + "的" + adminPlatformLabels[platform] + "终端"
 }
 
 func (s *Server) adminDeviceView(r *adminReq, id string, userID int64, platform string, loggedIn time.Time, wipe string) protocol.AdminDevice {

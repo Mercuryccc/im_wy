@@ -48,6 +48,11 @@ describe('群信息栏', () => {
     expect(members.find('button').exists()).toBe(false)
   })
 
+  it('没有公告：能改的、不能改的、已经不在群里的说法不同', () => {
+    const text = (c: Partial<StoredConversation>) => mountPanel(c).get('.ip').text()
+    expect([text({}), text({ owner_id: 12, role: 'member' }), text({ status: 'dissolved' })]).toEqual(['还没有群公告', '群主和群管理员可以设置群公告', '没有群公告'])
+  })
+
   it('被移出的群：没有“查看全部”，只有群公告、本人的免打扰和置顶', () => {
     const wrapper = mountPanel({ owner_id: 12, role: 'member', status: 'removed' })
     const { members } = sections(wrapper)

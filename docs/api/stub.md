@@ -228,7 +228,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 
 | 示例数据 | 内容 |
 | --- | --- |
-| 集群 | VIP 10.10.1.100。server-a（10.10.1.11）是主节点，运行中，7/7 个容器。server-b（10.10.1.12）是备节点，运行中，最近一次在 06:12 因系统更新重启，25 分钟后解锁。仲裁机 qdevice（10.10.1.13）可达。DRBD 为 Connected，两边 UpToDate；有冗余，可以做计划内切换 |
+| 集群 | VIP 10.10.1.100。server-a（10.10.1.11）是主机，运行中，7/7 个容器。server-b（10.10.1.12）是备机，运行中，最近一次在 06:12 因系统更新重启，25 分钟后解锁。仲裁机 qdevice（10.10.1.13）可达。DRBD 为 Connected，两边 UpToDate；有冗余，可以做计划内切换 |
 | 备份策略 | 每天 02:00，保留 7 份，备份主机 10.10.1.50，剩余约 3 TB |
 | 备份 78～88 | 最近 10 天每天 02:00 的自动备份，88 是最新一次。3 天前那次失败（备份目标空间不足）。6 天前 20:30 有一次升级前备份，随后记了“升级 1.0.2 → 1.0.3” |
 | 死信 | 301、302：`im.search.index`，待处理。303：`im.file.preview`，待处理。304：`im.ai.kb_index`，王强已放弃。305：`im.search.index`，王强已重新投递 |
@@ -248,7 +248,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | `GET /api/v1/admin/alerts` | 按 `status`、`kind` 筛选，取值不对返回 `invalid_request`；正在告警的在前，然后按开始时间从新到旧，游标分页。正在告警的 `last_seen_at` 取最近一个 30 秒整点 |
 | `GET /api/v1/admin/alert-rules` | 固定的 14 条规则，`condition` 照抄文档；`disk_usage`、`cert_expiring`、`search_not_green` 的 `tone` 为 `warn`，带 `bad_condition`；`recipients` 是账号正常的系统管理员（实算） |
 | `GET /api/v1/admin/dead-tasks` | `status` 默认 `pending`，可按 `queue` 筛选，游标分页；`pending_by_queue` 按队列名排序 |
-| `POST /api/v1/admin/dead-tasks/requeue`、`discard` | `ids`（最多 500 个）和 `queue` 二选一，否则返回 `invalid_request`。把待处理的死信改为 `requeued` 或 `discarded`，记下处理人和时间；不是待处理的、不存在的 ID 计入 `skipped`。某个队列的死信全部处理完时，它的 `dead_letters` 告警立即恢复，并记一条最近事件 |
+| `POST /api/v1/admin/dead-tasks/requeue`、`discard` | `ids`（最多 500 个）和 `queue` 二选一，否则返回 `invalid_request`。把待处理的死信改为 `requeued` 或 `discarded`，记下处理人和时间；不是待处理的、不存在的 ID 计入 `skipped`。某个队列的死信只处理了一部分时，告警标题里的个数跟着变；全部处理完时，它的 `dead_letters` 告警立即恢复，并记一条最近事件 |
 | `GET /api/v1/admin/jobs` | 按 `kind`（不校验取值）和 `status` 筛选，新的在前，游标分页 |
 | `GET /api/v1/admin/jobs/schedules` | 本模块的 5 个任务。`retention` 总是未开启，`next_run_at`、`last_run` 为 null；`search_reindex` 为开启，`next_run_at` 为 null；其余三个的 `next_run_at` 是下一个本地计划时间 |
 | `GET /api/v1/admin/search/status` | `search` 由各索引汇总；`reconcile_items` 与最近一次对账的 `stats` 一致 |

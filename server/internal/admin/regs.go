@@ -197,7 +197,7 @@ func (h *Handler) approveReg(c *gin.Context, a *Actor) (int, any, error) {
 		if err != nil {
 			return p, err
 		}
-		x.log(entry{action: "admin.registration.approve", target: r.target(), label: r.label(), summary: "通过 " + r.label() + " 的注册申请",
+		x.log(entry{action: "admin.registration.approve", target: r.target(), label: r.label(), summary: "通过" + r.label() + "的注册申请",
 			detail: map[string]any{"username": r.Username, "name": r.DisplayName, "dept_id": r.DeptID, "user_id": id}})
 		return db.ReviewRegistrationParams{Status: protocol.AuthRegStatusApproved, UserID: nullID(id)}, nil
 	})
@@ -214,7 +214,7 @@ func (h *Handler) rejectReg(c *gin.Context, a *Actor) (int, any, error) {
 		return 0, nil, invalid("reason", "too_long")
 	}
 	v, err := h.svc.review(c.Request.Context(), a, pathID(c, "reg_id"), req.Version, func(x *change, r *registration) (db.ReviewRegistrationParams, error) {
-		x.log(entry{action: "admin.registration.reject", target: r.target(), label: r.label(), summary: "退回 " + r.label() + " 的注册申请",
+		x.log(entry{action: "admin.registration.reject", target: r.target(), label: r.label(), summary: "退回" + r.label() + "的注册申请",
 			detail: map[string]any{"username": r.Username, "name": r.DisplayName, "dept_id": r.DeptID, "reason": reason}})
 		return db.ReviewRegistrationParams{Status: protocol.AuthRegStatusRejected, RejectReason: nullString(reason)}, nil
 	})

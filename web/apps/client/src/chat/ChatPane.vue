@@ -647,7 +647,7 @@ function openTransferConv(id: number): void {
             <button
               v-if="!aiProblem('summary')"
               type="button"
-              class="btn"
+              class="btn btn-ai"
               @click="summarize(convId, summaryRange)"
             >
               <ImIcon

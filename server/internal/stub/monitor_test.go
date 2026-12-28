@@ -240,7 +240,7 @@ func TestMonitorAlertsAndRules(t *testing.T) {
 		t.Fatalf("rules = %+v", rules)
 	}
 	twoLevel := map[string]string{protocol.MonitorAlertDiskUsage: "超过 90%", protocol.MonitorAlertCertExpiring: "7 天内到期",
-		protocol.MonitorAlertSearchNotGreen: "red 或连不上"}
+		protocol.MonitorAlertSearchNotGreen: "有主分片不可用或连不上"}
 	for _, r := range rules.Items {
 		if r.Label == "" || r.Condition == "" || (r.Tone != protocol.ToneWarn && r.Tone != protocol.ToneBad) ||
 			r.BadCondition != twoLevel[r.Kind] || (r.BadCondition != "" && r.Tone != protocol.ToneWarn) {
@@ -289,8 +289,9 @@ func TestMonitorDeadTasks(t *testing.T) {
 		t.Fatalf("requeued = %+v", requeued)
 	}
 	// 搜索索引队列还有一条待处理，告警还在。
-	if n := len(monitorGet[protocol.MonitorAlertListResponse](t, srv, tok, "/api/v1/admin/alerts?status=firing").Items); n != 2 {
-		t.Fatalf("firing = %d, want 2", n)
+	left := monitorGet[protocol.MonitorAlertListResponse](t, srv, tok, "/api/v1/admin/alerts?status=firing").Items
+	if len(left) != 2 || !slices.ContainsFunc(left, func(a protocol.MonitorAlert) bool { return a.Title == "“搜索索引”有 1 个任务失败" }) {
+		t.Fatalf("firing = %+v", left)
 	}
 
 	r = act("discard", protocol.MonitorDeadTaskActionRequest{Queue: "im.search.index"})
@@ -302,7 +303,7 @@ func TestMonitorDeadTasks(t *testing.T) {
 		t.Fatalf("firing after discard = %+v", firing)
 	}
 	ev := monitorGet[protocol.MonitorEventListResponse](t, srv, tok, "/api/v1/admin/monitor/events?limit=1").Items
-	if len(ev) != 1 || ev[0].Source != protocol.MonitorEventAlert || ev[0].Tone != protocol.ToneOK || !strings.HasPrefix(ev[0].Title, "已恢复：搜索索引") {
+	if len(ev) != 1 || ev[0].Source != protocol.MonitorEventAlert || ev[0].Tone != protocol.ToneOK || !strings.HasPrefix(ev[0].Title, "已恢复：“搜索索引”") {
 		t.Fatalf("latest event = %+v", ev)
 	}
 	ov := monitorGet[protocol.MonitorOverview](t, srv, tok, "/api/v1/admin/monitor/overview")
@@ -442,7 +443,7 @@ func TestMonitorBackups(t *testing.T) {
 	if n := l.NextRunAt; n == nil || !n.After(s.now()) || n.Sub(s.now()) > 24*time.Hour || n.In(monitorZone).Hour() != 2 {
 		t.Fatalf("next_run_at = %v", n)
 	}
-	if !strings.Contains(l.RestoreGuide, "imctl restore <snapshot_id>") || len(l.Commands) != 4 {
+	if !strings.Contains(l.RestoreGuide, "imctl search reindex") || len(l.Commands) != 4 {
 		t.Fatalf("guide/commands = %q %+v", l.RestoreGuide, l.Commands)
 	}
 

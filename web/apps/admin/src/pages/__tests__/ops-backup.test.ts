@@ -12,7 +12,7 @@ vi.mock('../../client', async () => ({ adminClient: (await import('./fake-client
 const backup = (id: number, over: Partial<MonitorBackup> = {}): MonitorBackup => ({
   id, kind: 'scheduled', status: 'succeeded', host: 'server-a', created_at: ago(7.7), started_at: ago(7.7), finished_at: ago(7.5), progress: 100, snapshot_id: `snap${id}`, added_bytes: 3.2 * 1024 ** 3, total_bytes: 2 * 1024 ** 4, verified: true, ...over,
 })
-const GUIDE = '## 从备份恢复\n\n恢复只能在主节点上执行。\n\n1. 执行 `imctl restore <snapshot_id>`，按提示输入恢复密钥。\n2. 重建搜索索引。\n\n注意：会丢失 <b>快照之后</b> 的数据。'
+const GUIDE = '## 从备份恢复\n\n恢复只能在主机上执行。\n\n1. 复制上面的命令。\n2. 登录主机，粘贴执行，按提示输入恢复密钥。\n3. 执行 `imctl search reindex` 重建搜索索引。\n\n注意：会丢失 <b>快照之后</b> 的数据。'
 const cells = (): string[][] => [...document.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent!.replace(/\s+/g, ' ').trim()))
 /** 打开着的弹窗里的文字。 */
 const dialog = (): string => [...document.querySelectorAll<HTMLElement>('.el-dialog')].filter(visible).map((e) => e.textContent!.replace(/\s+/g, ' ').trim()).join('')
@@ -91,8 +91,8 @@ describe('集群与备份 · 备份', () => {
     await open(BackupPage)
     await click('button', '怎么恢复')
     byText('button', '复制 imctl restore snap8')
-    for (const part of ['今天 03:00 的备份自动 · 新增 3.2 GB · 已校验', '恢复只能在主节点上执行。', '会丢失 <b>快照之后</b> 的数据', '命令提示找不到快照时，换一份更新的']) expect(dialog()).toContain(part)
-    expect([...document.querySelectorAll('.el-dialog p.li')].map((e) => e.textContent)).toEqual(['执行 imctl restore <snapshot_id>，按提示输入恢复密钥。', '重建搜索索引。'])
+    for (const part of ['今天 03:00 的备份自动 · 新增 3.2 GB · 已校验', '恢复只能在主机上执行。', '会丢失 <b>快照之后</b> 的数据', '命令提示找不到快照时，换一份更新的']) expect(dialog()).toContain(part)
+    expect([...document.querySelectorAll('.el-dialog p.li')].map((e) => e.textContent)).toEqual(['复制上面的命令。', '登录主机，粘贴执行，按提示输入恢复密钥。', '执行 imctl search reindex 重建搜索索引。'])
     expect(parseGuide('### 小标题\n按 `a` 做').map((b) => [b.kind, b.parts.length])).toEqual([['h', 1], ['p', 3]])
   })
 

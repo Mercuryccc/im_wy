@@ -54,7 +54,7 @@
 | `action_label` | string | 动作的中文名，如“强制下线” |
 | `target` | string | 操作对象 `<类型>:<ID>`，如 `user:12`；没有时缺省 |
 | `target_label` | string | 对象的中文说明，如“孙悦（IT0031）” |
-| `summary` | string | 一句话摘要，如“孙悦 的浏览器终端”（原型“对象”列） |
+| `summary` | string | 一句话摘要，如“强制下线 孙悦的浏览器终端”（原型“对象”列）。句子里的姓名、部门前后不加空格，如“查看孙悦（IT0031）的资料”；以前写入的不改 |
 | `detail` | object | 详细信息，键随动作不同，见各模块文档 |
 | `ip` | string | 来源 IP；`system`、`ops` 缺省 |
 
@@ -101,7 +101,7 @@
   "items": [
     {"id": 120388, "at": "2026-12-15T01:12:00.000Z", "actor_role": "sysadmin", "actor_id": 9, "actor_name": "王强",
      "action": "admin.device.kick", "action_label": "强制下线",
-     "target": "device:dv_7PzK…", "target_label": "孙悦（IT0031）", "summary": "孙悦 的浏览器终端",
+     "target": "device:dv_7PzK…", "target_label": "孙悦（IT0031）", "summary": "强制下线 孙悦的浏览器终端",
      "detail": {"user_id": 31, "platform": "web"},
      "ip": "10.10.20.21"},
     {"id": 120301, "at": "2026-12-14T18:05:00.000Z", "actor_role": "system", "actor_id": 0, "actor_name": "系统",
@@ -232,7 +232,7 @@
 | `admin.field_visibility.update` | 设置资料字段可见范围 | [admin.md](admin.md) |
 | `admin.device.query`、`kick`、`wipe` | 查看终端、强制下线、远程擦除 | [admin.md](admin.md) |
 | `admin.settings.update` | 修改系统设置 | [admin.md](admin.md) |
-| `admin.dead_task.requeue`、`discard` | 重新投递死信、放弃死信 | [monitor.md](monitor.md) |
+| `admin.dead_task.requeue`、`discard` | 重新投递失败的后台任务、放弃失败的后台任务 | [monitor.md](monitor.md) |
 | `admin.retention.run`、`admin.blob_gc.run` | 保留期清理、回收无引用文件 | [monitor.md](monitor.md) |
 | `admin.denied`、`audit.denied` | 后台接口、操作日志接口拒绝访问 | 本文 |
 | `audit.log.query` | 查询操作日志 | 本文 |

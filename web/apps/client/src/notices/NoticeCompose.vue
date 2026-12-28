@@ -32,6 +32,7 @@ import LibraryDialog from './LibraryDialog.vue'
 import NoticeEditor from './NoticeEditor.vue'
 import NoticePreview from './NoticePreview.vue'
 import { go, route } from './route'
+import { toWorkbench } from './to-workbench'
 import { composeOptions } from './state'
 
 const problem = ref('')
@@ -80,6 +81,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
         <h2>发布公告</h2>
         <p>
           <button
+            type="button"
+            class="cl0"
+            @click="toWorkbench"
+          >
+            工作台
+          </button> / <button
             type="button"
             class="cl0"
             @click="go({ at: 'list', tab: 'all' })"

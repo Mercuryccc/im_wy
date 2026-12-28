@@ -58,10 +58,10 @@ func (s *Server) adminRuleView(rl *adminRule) protocol.AdminVisibilityRule {
 		}
 		return out
 	}
-	users := func(ids []int64) []protocol.UserRef {
-		out := []protocol.UserRef{}
+	users := func(ids []int64) []protocol.AdminUserRef {
+		out := []protocol.AdminUserRef{}
 		for _, id := range ids {
-			out = append(out, s.userRef(id))
+			out = append(out, s.adminUserRef(id))
 		}
 		return out
 	}

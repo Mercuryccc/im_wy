@@ -222,6 +222,7 @@ async function retry(): Promise<void> {
         v-if="aiAppId !== undefined"
         type="button"
         class="cli gr ai"
+        :class="{ off: serverDown }"
         @click="openAiEntry"
       >
         <ImFace
@@ -233,7 +234,10 @@ async function retry(): Promise<void> {
           <b class="ell">AI 助手</b>
           <small class="ell">{{ serverDown ? '恢复连接后可用' : '提问、写作、翻译' }}</small>
         </span>
-        <span class="tg am">AI</span>
+        <span
+          class="tg"
+          :class="{ am: !serverDown }"
+        >AI</span>
       </button>
       <p class="cvn">
         <ImIcon
@@ -333,6 +337,11 @@ async function retry(): Promise<void> {
   width: 100%;
   background: none;
   text-align: left;
+}
+.ai.off :deep(.im-face.is-ai) {
+  background: var(--gs);
+  color: var(--ink3);
+  box-shadow: none;
 }
 .cli.gr:hover {
   background: var(--hv);

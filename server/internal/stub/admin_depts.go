@@ -13,10 +13,24 @@ import (
 	"im/server/internal/protocol"
 )
 
+// adminUserRef 是带主部门和职务的人员引用。
+func (s *Server) adminUserRef(id int64) protocol.AdminUserRef {
+	ref := protocol.AdminUserRef{ID: id}
+	if u := s.users[id]; u != nil {
+		ref.DisplayName = u.name
+		for _, m := range u.depts {
+			if m.Primary {
+				ref.DeptName, ref.Title = s.deptRef(m.DeptID).Name, m.Title
+			}
+		}
+	}
+	return ref
+}
+
 // adminDeptView 是后台看到的部门对象。
 func (s *Server) adminDeptView(d *dept) protocol.AdminDept {
 	v := protocol.AdminDept{ID: d.id, Name: d.name, Code: s.adminDB().codes[d.id], Sort: d.sort,
-		Leaders: []protocol.UserRef{}, Admins: []protocol.UserRef{}}
+		Leaders: []protocol.UserRef{}, Admins: []protocol.AdminUserRef{}}
 	if d.parentID != 0 {
 		p := d.parentID
 		v.ParentID = &p
@@ -29,7 +43,7 @@ func (s *Server) adminDeptView(d *dept) protocol.AdminDept {
 		if slices.ContainsFunc(u.roles, func(r protocol.AuthRole) bool {
 			return r.Role == protocol.AuthRoleDeptAdmin && r.Dept != nil && r.Dept.ID == d.id
 		}) {
-			v.Admins = append(v.Admins, s.userRef(u.id))
+			v.Admins = append(v.Admins, s.adminUserRef(u.id))
 		}
 		if u.disabled {
 			continue
@@ -131,7 +145,7 @@ func (s *Server) adminListDepts(r *adminReq) (int, any, *apiError) {
 		case r.inScope(d.id):
 			items = append(items, s.adminDeptView(d))
 		case ancestors[d.id]: // 所管部门的上级只给 id、parent_id、name、sort
-			v := protocol.AdminDept{ID: d.id, Name: d.name, Sort: d.sort, Leaders: []protocol.UserRef{}, Admins: []protocol.UserRef{}}
+			v := protocol.AdminDept{ID: d.id, Name: d.name, Sort: d.sort, Leaders: []protocol.UserRef{}, Admins: []protocol.AdminUserRef{}}
 			if d.parentID != 0 {
 				p := d.parentID
 				v.ParentID = &p
@@ -311,7 +325,7 @@ func (s *Server) adminSortDepts(r *adminReq) (int, any, *apiError) {
 		s.depts[id].sort = i + 1
 	}
 	s.orgPushChanged()
-	s.adminLog(r, "admin.dept.sort", fmt.Sprintf("dept:%d", p.id), p.name, "调整 "+p.name+" 下级部门的顺序",
+	s.adminLog(r, "admin.dept.sort", fmt.Sprintf("dept:%d", p.id), p.name, "调整"+p.name+"下级部门的顺序",
 		map[string]any{"dept_ids": req.DeptIDs})
 	return http.StatusNoContent, nil, nil
 }
@@ -407,7 +421,7 @@ func (s *Server) adminSetDeptAdmins(r *adminReq) (int, any, *apiError) {
 		}
 		s.adminSyncGroups(u)
 	}
-	s.adminLog(r, "admin.dept.set_admins", fmt.Sprintf("dept:%d", d.id), d.name, "设置 "+d.name+" 的部门管理员",
+	s.adminLog(r, "admin.dept.set_admins", fmt.Sprintf("dept:%d", d.id), d.name, "设置"+d.name+"的部门管理员",
 		map[string]any{"before": before, "after": ids})
 	return http.StatusOK, s.adminDeptView(d), nil
 }

@@ -122,10 +122,12 @@ defineExpose({ done, stay: () => (leaving.value = false) })
 }
 .whk {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 .whk .ipt {
   flex: 1;
+  text-overflow: ellipsis;
   min-width: 0;
   font-size: 13px;
   color: var(--ink2);

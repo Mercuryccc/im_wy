@@ -100,7 +100,7 @@ func (h *Handler) setRoles(c *gin.Context, a *Actor) (int, any, error) {
 				return fail(http.StatusConflict, protocol.CodeAdminSelfOperation, "不能撤销自己的系统管理员角色", nil)
 			}
 		}
-		x.log(entry{action: "admin.role.update", target: p.target(), label: p.label(), summary: "设置 " + p.label() + " 的管理角色",
+		x.log(entry{action: "admin.role.update", target: p.target(), label: p.label(), summary: "设置" + p.label() + "的管理角色",
 			detail: map[string]any{"before": p.roles, "after": roles}})
 		return x.saveRoles(ctx, p, roles)
 	})

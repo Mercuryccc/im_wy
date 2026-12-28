@@ -10,6 +10,7 @@ import { fileTime } from '../files/rows'
 import { toast } from '../im/notify'
 import { dropDraft } from './compose'
 import { go } from './route'
+import { summaryText } from './summary'
 
 const items = shallowRef<NoticeDraftSummary[]>()
 const error = ref('')
@@ -87,7 +88,7 @@ onMounted(load)
           v-if="d.scope_kind"
           class="tg"
         >{{ noticeScopeLabel(d.scope_kind) }}</span></span>
-        <span class="ell ds">{{ d.summary || '（还没有正文）' }}</span>
+        <span class="ell ds">{{ summaryText(d.summary) || '（还没有正文）' }}</span>
         <small class="num">保存于 {{ fileTime(d.updated_at) }}<template v-if="d.attachment_count"> · 附件 {{ d.attachment_count }} 个</template></small>
       </button>
       <button

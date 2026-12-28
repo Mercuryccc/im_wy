@@ -82,6 +82,14 @@ describe('登录页', () => {
     w.unmount()
   })
 
+  it('接入系统的名称以英文开头：和前面的中文隔开', async () => {
+    const sso = { request: async () => ({ status: 'login_required', app: { id: 5, name: 'CAS 测试客户端' }, protocol: 'cas' }), iconUrl: () => undefined }
+    const w = mount(LoginPage, { props: { client: { ...fakeClient({}), sso } as unknown as ImClient, sso: { reqId: 'sr_1' } } })
+    await flushPromises()
+    expect(w.get('button[type=submit]').text()).toBe('登录并返回 CAS 测试客户端')
+    w.unmount()
+  })
+
   it('从接入系统跳来：登录只交给统一认证接口，不登录聊天；密码不对留在表单里', async () => {
     const chat = vi.fn()
     const sso = {

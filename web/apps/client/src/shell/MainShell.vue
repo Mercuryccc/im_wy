@@ -21,11 +21,12 @@ import FilesNav from '../files/FilesNav.vue'
 import FilesView from '../files/FilesView.vue'
 import GroupCreateDialog from '../groups/GroupCreateDialog.vue'
 import GroupSettingsDrawer from '../groups/GroupSettingsDrawer.vue'
-import { APP_VERSION } from '../client'
+import { APP_VERSION, im } from '../client'
 import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE } from '../im/ai'
 import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
 import { imageViewerOpen, transferPanelReachable } from '../im/transfers'
+import { serverHost } from '../pages/server'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
@@ -48,6 +49,7 @@ import {
   book,
   bookTick,
   closeSearch,
+  connection,
   connectionLabel,
   convDisplay,
   convEntries,
@@ -158,6 +160,7 @@ watchEffect(() => {
         :section="settingsSection as SettingsSection"
         :version="APP_VERSION"
         :connection-label="connectionLabel"
+        :server="connection === 'online' ? serverHost(im) : ''"
         @select="settingsSection = $event"
         @logout="confirmingLogout = true"
       />
@@ -261,6 +264,7 @@ watchEffect(() => {
 
 <style scoped>
 .pane-empty {
+  flex: 1;
   align-items: center;
   justify-content: center;
 }

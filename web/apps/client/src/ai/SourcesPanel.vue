@@ -4,6 +4,7 @@ import { onMounted, ref, watch } from 'vue'
 import { fileBadge } from '@im/core'
 import type { AISource } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
+import { needSpaces, spaceName } from '../files/space-names'
 
 const props = defineProps<{
   sources: AISource[]
@@ -15,6 +16,9 @@ const emit = defineEmits<{ open: [source: AISource]; close: [] }>()
 const body = ref<HTMLElement>()
 const show = () => body.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 onMounted(show)
+// 本人的个人空间写“我的文件”，要知道是哪一个
+onMounted(needSpaces)
+const nameOf = (s: AISource) => spaceName(s.space_id, s.space_name)
 watch(() => props.current, show, { flush: 'post' })
 </script>
 
@@ -63,8 +67,8 @@ watch(() => props.current, show, { flush: 'post' })
             >{{ s.file_name }}</b>
             <small
               class="ell num"
-              :title="s.space_name"
-            >{{ s.space_name }}{{ s.page ? ` · 第 ${s.page} 页` : '' }}</small>
+              :title="nameOf(s)"
+            >{{ nameOf(s) }}{{ s.page ? ` · 第 ${s.page} 页` : '' }}</small>
           </span>
         </div>
         <p class="exc">

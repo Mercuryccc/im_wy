@@ -136,6 +136,8 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .srch{height:36px;padding:0 12px;border-radius:var(--r-ctl);border:1px solid var(--inp-ln);background:var(--inp);box-shadow:var(--btn-sh);display:flex;align-items:center;gap:8px;color:var(--ink3)}
 .srch input{flex:1;min-width:0;padding:0;border:0;background:none;font-size:13px;color:var(--ink);outline:none}
 .srch input::placeholder{color:var(--ink3)}
+/* 搜索框的清除：浏览器自带的是蓝色、白色粗叉，换成和图标一样的细叉 */
+input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;flex:none;width:14px;height:14px;margin:0 0 0 4px;cursor:pointer;background:linear-gradient(45deg,transparent calc(50% - .7px),var(--ink3) calc(50% - .7px) calc(50% + .7px),transparent calc(50% + .7px)) center/10px 10px no-repeat,linear-gradient(-45deg,transparent calc(50% - .7px),var(--ink3) calc(50% - .7px) calc(50% + .7px),transparent calc(50% + .7px)) center/10px 10px no-repeat}
 /* 下拉：<span class="sel"><sc-raw-select class="ipt">…</sc-raw-select><svg 16 chevron/></span> */
 .sel{position:relative;display:inline-flex;align-items:center;min-width:0}
 .sel>select,.sel>button{appearance:none;-webkit-appearance:none;padding-right:32px;text-align:left;cursor:pointer}
@@ -181,7 +183,7 @@ textarea.ipt,.ta{height:auto;min-height:88px;padding:8px 12px;resize:vertical}
 .tbl td{height:52px;padding:0 16px;border-bottom:1px solid var(--hl);vertical-align:middle}
 .tbl tbody tr:last-child td{border-bottom:0}
 .tbl tbody tr:hover td,.tbl tr.hv td{background:var(--row-hv)}
-.tbl tr[aria-selected=true] td{background:var(--row-sel)}
+.tbl tr[aria-selected=true] td,.tbl tbody tr[aria-selected=true]:hover td{background:var(--row-sel)}
 .tbl .r{text-align:right}.tbl .c{text-align:center}
 .tbl .w-ck{width:48px;padding-right:0}
 .tbl small{display:block;font-size:12px;line-height:18px;color:var(--ink3)}

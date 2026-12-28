@@ -12,6 +12,7 @@ withDefaults(
     title: string
     body?: string
     confirmText?: string
+    /** 空字符串：只看一眼的弹窗，不要取消按钮。 */
     cancelText?: string
     danger?: boolean
     /** 确认按钮不可点（表单没填完、正在提交）。 */
@@ -80,6 +81,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey, true))
       </div>
       <div class="mdf">
         <button
+          v-if="cancelText"
           type="button"
           class="btn"
           :disabled="busy"
