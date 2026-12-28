@@ -214,6 +214,7 @@ func (s *Service) checkOfflineSig(ctx context.Context, raw []byte, b64 string, m
 }
 
 // offlineConv 核对会话能补传，发送者和提交者在时间点 at 上是成员；返回会话、发送者现在的身份和在会话中的成员。
+// 时间点是发送者自己写的，所以发送者已经离开时，只收仍在会话里的人代交的：这样的消息当时确实有人收到。
 func (s *Service) offlineConv(ctx context.Context, m protocol.OfflineSignedMessage, submitter int64, at time.Time) (Conv, Member, []int64, error) {
 	notFound := rejected(protocol.OfflineRejectConvNotFound)
 	conv, err := s.store.Conv(ctx, m.ConvID)
@@ -240,12 +241,19 @@ func (s *Service) offlineConv(ctx context.Context, m protocol.OfflineSignedMessa
 	if !ok {
 		return conv, sender, nil, rejected(protocol.OfflineRejectNotMember)
 	}
-	if submitter != m.SenderID {
-		if _, ok, err := s.memberAt(ctx, conv.ID, submitter, at); err != nil {
-			return conv, sender, nil, err
-		} else if !ok {
-			return conv, sender, nil, rejected(protocol.OfflineRejectSubmitterNotMember)
+	left := sender.Status != protocol.ConvStatusActive
+	if submitter == m.SenderID {
+		if left {
+			return conv, sender, nil, rejected(protocol.OfflineRejectNotMember)
 		}
+		return conv, sender, members, nil
+	}
+	by, ok, err := s.memberAt(ctx, conv.ID, submitter, at)
+	if err != nil {
+		return conv, sender, nil, err
+	}
+	if !ok || left && by.Status != protocol.ConvStatusActive {
+		return conv, sender, nil, rejected(protocol.OfflineRejectSubmitterNotMember)
 	}
 	return conv, sender, members, nil
 }

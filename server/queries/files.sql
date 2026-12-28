@@ -125,6 +125,10 @@ UPDATE blobs SET thumb_status = ?, thumb_blob_id = ? WHERE id = ?;
 UPDATE files SET msg_id = ?, bound_at = ?
 WHERE id = ? AND conv_id = ? AND purpose = 'chat' AND msg_id IS NULL;
 
+-- name: RenameMsgFile :exec
+-- 改消息 msg_id 里的文件名：补传的降级消息用签名里的文件名，不用上传时的。
+UPDATE files SET name = ?, mime = ? WHERE id = ? AND msg_id = ?;
+
 -- name: CopyFile :execresult
 -- 为会话新建一条属于消息 msg_id 的聊天文件记录，引用同一个 blob（转发、发表情、再发一次、应用发文件）。
 INSERT INTO files (blob_id, name, mime, uploader_kind, uploader_id, purpose, conv_id, msg_id, bound_at, created_at)
