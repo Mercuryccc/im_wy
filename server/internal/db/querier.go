@@ -178,6 +178,10 @@ type Querier interface {
 	DeleteVisibilityRule(ctx context.Context, id int64) error
 	// 这些部门的部门管理员。
 	DeptAdmins(ctx context.Context, deptIds []int64) ([]int64, error)
+	// 全部部门群，含部门已经删除的。
+	DeptGroupConvs(ctx context.Context) ([]DeptGroupConvsRow, error)
+	// 全部部门群里在会话中的成员。
+	DeptGroupMembers(ctx context.Context) ([]DeptGroupMembersRow, error)
 	// userID 在其中的部门群：部门 ID 和会话 ID。
 	DeptGroups(ctx context.Context, userID int64) ([]DeptGroupsRow, error)
 	DeviceVersions(ctx context.Context, ids []string) ([]DeviceVersionsRow, error)
@@ -389,7 +393,7 @@ type Querier interface {
 	ListDeptCodes(ctx context.Context) ([]ListDeptCodesRow, error)
 	// 写入完成（或失败）、还没有通知在线终端和写日志的导入。
 	ListFinishedImports(ctx context.Context) ([]ListFinishedImportsRow, error)
-	// 全部群的在会话中的成员。
+	// 全部普通群的在会话中的成员。部门群不算：根部门的群里是全单位的人，按同群下发会把隐藏、隔离的人的地址发给所有人。
 	ListGroupMembers(ctx context.Context) ([]ListGroupMembersRow, error)
 	ListMembersOfGroups(ctx context.Context, convIds []int64) ([]ListMembersOfGroupsRow, error)
 	ListOrgUsers(ctx context.Context) ([]ListOrgUsersRow, error)

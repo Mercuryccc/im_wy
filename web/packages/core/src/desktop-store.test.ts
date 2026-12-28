@@ -58,6 +58,19 @@ describe('桌面端存储适配', () => {
     expect(calls).toEqual([])
   })
 
+  it('大小和清理经 Rust；库打不开改用内存时没有', async () => {
+    const usage = { bytes: 4096, waiting: 1, unsent: 0, refused: 0 }
+    const { calls, invoke } = fakeInvoke((cmd, args) => (cmd !== 'local_db_call' ? null : args?.op === 'usage' ? usage : 7))
+    const store = createDesktopSyncStore(invoke)
+    expect(await store.usage!()).toBeUndefined() // 没登录
+    await store.open(17)
+    expect([await store.usage!(), await store.clearSynced!()]).toEqual([usage, 7])
+    expect(calls.slice(1).map(([, args]) => args)).toEqual([{ op: 'usage', args: {} }, { op: 'clearSynced', args: {} }])
+    const broken = createDesktopSyncStore((() => Promise.reject(new Error('打不开'))) as Invoke)
+    await broken.open(17)
+    expect([await broken.usage!(), await broken.clearSynced!()]).toEqual([undefined, undefined])
+  })
+
   it('打开、关闭、擦除按调用顺序到 Rust', async () => {
     const { calls, invoke } = fakeInvoke()
     const store = createDesktopSyncStore(invoke)

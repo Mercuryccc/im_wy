@@ -118,6 +118,18 @@ export interface StoredContact {
 /** 地址表缓存的一项（offline.md「地址表」）；降级直连用，按 device_id 区分。 */
 export type StoredPeer = P2PPeer
 
+/** 设置页「本地数据」：后三项只存在本机，清理时留下。 */
+export interface LocalUsage {
+  /** 本地库的大小（字节）。 */
+  bytes: number
+  /** 还没补传的直连消息。 */
+  waiting: number
+  /** 发送中和发送失败的。 */
+  unsent: number
+  /** 服务端拒绝存档的直连消息。 */
+  refused: number
+}
+
 export interface SyncStore {
   // 会话
   putConversation(conv: ConversationPatch): Promise<void>
@@ -154,6 +166,13 @@ export interface SyncStore {
   // 零散的缓存（吊销列表、群成员名单等降级要用的快照）：整个值覆盖，undefined 表示删掉
   getMeta(key: string): Promise<unknown>
   putMeta(key: string, value: unknown): Promise<void>
+  /** 桌面端本地库占了多少、有哪些清理时会留下；浏览器端没有，库打不开、这次登录改用内存时是 undefined。 */
+  usage?(): Promise<LocalUsage | undefined>
+  /**
+   * 清理聊天记录缓存：只删服务端还取得回来的消息，返回删了几条。删完的会话 getLocalMaxSeq 是 undefined；
+   * 留下的带序号的消息中间不缺。要经 SyncEngine.clearSynced 调，不要直接调。
+   */
+  clearSynced?(): Promise<number | undefined>
   /** 清空（浏览器端退出登录时）。 */
   clear(): Promise<void>
   /** 持久化的实现（桌面端）退出登录时只关库、不清空；有这个方法时引擎 stop() 调它而不调 clear()。 */

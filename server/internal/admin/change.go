@@ -69,6 +69,7 @@ func (s *Service) change(ctx context.Context, actor *Actor, n need, fn func(x *c
 	if x.seq != 0 {
 		s.notifier.OrgChanged(ctx)
 	}
+	s.groups.DeptsChanged() // 只改角色时不取序号，群管理员也要跟着变
 	for _, c := range x.spaces {
 		s.spaces.DeptsChanged(ctx, c.depts, c.users)
 	}

@@ -245,7 +245,7 @@ func contains(sorted []int, i int) bool {
 	return ok
 }
 
-// visible 是 v 的地址表里有没有位置 i 的终端：本人的其他终端、看得到的联系人的、同在一个群的人的。
+// visible 是 v 的地址表里有没有位置 i 的终端：本人的其他终端、看得到的联系人的、同在一个普通群的人的（部门群不算）。
 func (p *peers) visible(v *viewer, i int) bool {
 	r := p.refs[i]
 	if p.rows[i] == nil || r.device == v.device || !p.snap.Active(r.user) || !p.snap.Active(v.user) {

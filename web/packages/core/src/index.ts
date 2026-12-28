@@ -219,4 +219,4 @@ export {
   type DirectTarget,
   type InstallCert,
 } from './p2p/link'
-export type { P2PState } from './store-adapter'
+export type { LocalUsage, P2PState } from './store-adapter'

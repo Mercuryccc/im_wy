@@ -9,7 +9,7 @@
  */
 import { compareMessageOrder } from './hlc'
 import type { Store } from './runtime'
-import { createMemorySyncStore, type SyncStore } from './store-adapter'
+import { createMemorySyncStore, type LocalUsage, type SyncStore } from './store-adapter'
 
 export type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 
@@ -79,6 +79,8 @@ export function createDesktopSyncStore(invoke: Invoke, onOpenFailed?: (e: unknow
     listPeers: () => call('listPeers'),
     getMeta: async (key) => (await call<unknown>('getMeta', { key })) ?? undefined,
     putMeta: (key, value) => call('putMeta', { key, value: value ?? null }),
+    usage: () => call('usage'),
+    clearSynced: () => call('clearSynced'),
     clear: () => call('clear'),
     searchMessages: (query) => call('searchMessages', { ...query }),
   }
@@ -158,6 +160,8 @@ export function createDesktopSyncStore(invoke: Invoke, onOpenFailed?: (e: unknow
     listPeers: () => use([], (s) => s.listPeers()),
     getMeta: (key) => use<unknown>(undefined, (s) => s.getMeta(key)),
     putMeta: (key, value) => use(undefined, (s) => s.putMeta(key, value)),
+    usage: () => use<LocalUsage | undefined>(undefined, async (s) => s.usage?.()),
+    clearSynced: () => use<number | undefined>(undefined, async (s) => s.clearSynced?.()),
     clear: () => use(undefined, (s) => s.clear()),
   }
   return store

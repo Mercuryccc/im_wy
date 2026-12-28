@@ -189,7 +189,7 @@ func (s *Service) checkConv(ctx context.Context, conv Conv, me Member) error {
 		return fail(http.StatusForbidden, protocol.CodeForbidden, "这个会话不能回复", nil)
 	case protocol.ConvTypeGroup:
 		if conv.MuteAll && me.Role == protocol.ConvRoleMember {
-			return fail(http.StatusForbidden, protocol.CodeConvMuted, "群主已开启全员禁言", nil)
+			return fail(http.StatusForbidden, protocol.CodeConvMuted, "全员禁言中，只有群主和群管理员可以发言", nil)
 		}
 	case protocol.ConvTypeDirect:
 		peer := directPeer(conv.DirectKey, me.UserID)
