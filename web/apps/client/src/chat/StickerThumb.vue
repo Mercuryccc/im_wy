@@ -1,16 +1,20 @@
 <script setup lang="ts">
 /**
  * 表情图片：表情面板里用缩略图，表情消息里用原图（动图照常播放，stickers.md）。
- * 带令牌取回后转成 blob 地址（im/images.ts）；取不到时显示占位。
+ * 带令牌取回后转成 blob 地址（im/images.ts）；取不到时显示占位。原图的边长太大时也先占位，点了才显示。
  */
-import { computed, watchEffect } from 'vue'
+import { computed, ref, watch, watchEffect } from 'vue'
 import ImIcon from '../components/ImIcon.vue'
-import { imageEntry, loadImage } from '../im/images'
+import { imageEntry, loadImage, stickerTooLarge } from '../im/images'
 
 const props = withDefaults(defineProps<{ fileId: number; original?: boolean; alt?: string }>(), { original: false, alt: '表情' })
 
 const kind = computed(() => (props.original ? 'original' : 'thumb'))
 const entry = computed(() => (props.fileId ? imageEntry(kind.value, props.fileId) : undefined))
+
+const shown = ref(false)
+watch(() => props.fileId, () => (shown.value = false))
+const large = computed(() => props.original && !shown.value && entry.value?.status === 'ready' && stickerTooLarge(entry.value))
 
 watchEffect(() => {
   if (props.fileId && !entry.value) loadImage(kind.value, props.fileId)
@@ -18,8 +22,19 @@ watchEffect(() => {
 </script>
 
 <template>
+  <button
+    v-if="large"
+    type="button"
+    class="stk-ph big"
+    @click="shown = true"
+  >
+    <ImIcon
+      name="emoji"
+      :size="20"
+    />图片太大，点击显示
+  </button>
   <img
-    v-if="entry?.status === 'ready' && entry.url"
+    v-else-if="entry?.status === 'ready' && entry.url"
     class="stk-img"
     :src="entry.url"
     :alt="alt"
@@ -51,5 +66,15 @@ watchEffect(() => {
   align-items: center;
   justify-content: center;
   color: var(--ink3);
+}
+.big {
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctl-sm);
+  background: var(--gs);
+  font-size: 12px;
+  cursor: pointer;
 }
 </style>

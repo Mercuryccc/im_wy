@@ -10,6 +10,7 @@
 import { reactive } from 'vue'
 import { ApiError } from '@im/core'
 import { im } from '../client'
+import { LOCAL_MAX_PIXELS, STICKER_MAX_EDGE, readImageSize, type ImageSize } from './image-size'
 
 export type ImageStatus = 'loading' | 'ready' | 'pending' | 'failed' | 'gone' | 'missing'
 
@@ -18,6 +19,8 @@ export interface ImageEntry {
   url?: string
   /** 本机文件生成的地址：缓存满了也不丢。 */
   local?: boolean
+  /** 别人发来的原图：从文件头读出的宽高，读不出来为 undefined。 */
+  size?: ImageSize
 }
 
 /** 直连收发、服务器上还没有的图片：给本机路径编一个负数 ID，和服务端的文件 ID 一起用。 */
@@ -60,6 +63,16 @@ export const imageFetchers = {
 /** 缓存里的状态（响应式）；没取过为 undefined。 */
 export function imageEntry(kind: Kind, fileId: number): ImageEntry | undefined {
   return caches[kind].get(fileId)
+}
+
+/** 取回的表情原图边长超过上限（或读不出宽高）：先不放进页面，点了才显示。不看消息里的宽高，那是发送的人填的。 */
+export function stickerTooLarge(entry: ImageEntry): boolean {
+  return !entry.local && (!entry.size || Math.max(entry.size.width, entry.size.height) > STICKER_MAX_EDGE)
+}
+
+/** 直连收到的图片用原文件当缩略图：太大的也不直接显示。 */
+export function localTooLarge(fileId: number, entry: ImageEntry): boolean {
+  return fileId < 0 && (!entry.size || entry.size.width * entry.size.height > LOCAL_MAX_PIXELS)
 }
 
 /** 开始取图；取过的（在取、取到、取不到）不重复取，force 用于“重试”。 */
@@ -123,10 +136,11 @@ async function fetchOne(kind: Kind, fileId: number, key: string): Promise<void> 
   const cache = caches[kind]
   try {
     const blob = await (fileId < 0 ? readLocal(fileId) : imageFetchers[kind](fileId))
+    const size = kind === 'original' || fileId < 0 ? await readImageSize(blob) : undefined
     if (gen !== generation) return
     tries.delete(key)
     drop(kind, fileId)
-    cache.set(fileId, { status: 'ready', url: URL.createObjectURL(blob) })
+    cache.set(fileId, { status: 'ready', url: URL.createObjectURL(blob), size })
     trim(kind)
   } catch (e) {
     if (gen !== generation) return

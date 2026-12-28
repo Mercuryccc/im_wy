@@ -6,7 +6,7 @@
 import { computed, watchEffect } from 'vue'
 import { fitImage, type DirectReceiving, type MessageFile } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
-import { imageEntry, loadImage } from '../im/images'
+import { imageEntry, loadImage, localTooLarge } from '../im/images'
 
 const props = defineProps<{
   file: MessageFile
@@ -22,6 +22,9 @@ watchEffect(() => {
   // 缓存满了被丢掉后再显示时重新取
   if (props.file.id && !entry.value) loadImage('thumb', props.file.id)
 })
+
+/** 点开看大图照常。 */
+const large = computed(() => entry.value?.status === 'ready' && localTooLarge(props.file.id, entry.value))
 
 const note = computed(() => {
   if (!props.file.id) {
@@ -40,7 +43,7 @@ const note = computed(() => {
     case 'missing':
       return '图片不存在或没有权限'
     case 'ready':
-      return ''
+      return large.value ? '图片太大，点击查看' : ''
     default:
       return '图片加载中…'
   }
@@ -63,7 +66,7 @@ const canOpen = computed(() => !!props.file.id && entry.value?.status !== 'gone'
       @click="emit('open')"
     >
       <img
-        v-if="entry?.status === 'ready' && entry.url"
+        v-if="entry?.status === 'ready' && entry.url && !large"
         :src="entry.url"
         :alt="file.name || '图片'"
         draggable="false"
