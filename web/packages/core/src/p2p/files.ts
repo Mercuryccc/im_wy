@@ -135,10 +135,10 @@ export class DirectFiles {
     const key = keyOf(msg.conv_id, msg.id)
     const old = this.jobs.get(key)
     if (old && old.state !== 'failed') {
-      // 还在排队的自动图片，用户点了就按用户点的排，马上再试
+      // 还在等的，用户点了就按用户点的排，马上再试；次数也清掉，不然每点一次下回自动再试就隔得更久
       if (!auto) {
         old.auto = false
-        if (old.state === 'waiting') old.rest = 0
+        if (old.state === 'waiting') old.rest = old.tries = 0
         this.pump()
       }
       return true

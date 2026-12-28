@@ -349,6 +349,33 @@ describe('取文件的先后', () => {
   })
 })
 
+describe('收不成时连着点接收', () => {
+  it.each(['busy', '断开'])('%s：每点一次只多试一次，对方恢复后 30 秒内自动收到', async (how) => {
+    const { wang, zhang } = await office(async () => 'D:\\图.png')
+    const { link, direct } = zhang
+    const fetchFile = link.fetchFile
+    let tried = 0
+    link.fetchFile = async () => {
+      tried++
+      throw how === 'busy' ? new DirectError('busy') : new Error('连接断开')
+    }
+    const hello = setInterval(() => wang.link.hello(link), 20_000)
+    await wang.direct.sendFile(DIRECT, 'image', { file: { ...file, name: '图.png', mime: 'image/png' }, width: 4, height: 3 })
+    await run(300)
+    const msg = await zhang.last(DIRECT)
+    for (let i = 0; i < 5; i++) {
+      await run(1000)
+      await direct.files.fetchImage(msg)
+    }
+    await run()
+    expect(tried).toBe(6)
+    link.fetchFile = fetchFile
+    await run(30_000)
+    clearInterval(hello)
+    expect(link.disk.get('D:\\图.png')).toBe(DATA)
+  })
+})
+
 describe('自动收图片的上限', () => {
   const MB = 1024 * 1024
   const inboxPath = async (msg: StoredMessage) => `D:\\收件\\${msg.id}-${msg.conv_id}.png`
