@@ -750,10 +750,12 @@ describe('会话总结', () => {
     h.ai.summary.mockReturnValueOnce(new Promise((r) => (started = r)))
     const asking = summarize(8, 'unread', show)
     await summarize(8, 'today', show) // 还在发起
+    expect(toasted()).toEqual(['正在总结未读消息，完成后再试'])
+    dismissToast(toasts.value[0]!.id)
     started({ task_id: 's1', state: 'streaming' })
     await asking
     await summarize(8, 'today', show) // 正在生成
-    expect(toasted()).toEqual(['正在总结未读消息，完成后再试', '正在总结未读消息，完成后再试'])
+    expect(toasted()).toEqual(['正在总结未读消息，完成后再试'])
     expect([h.ai.summary.mock.calls.length, show.mock.calls.length, h.ai.stop.mock.calls.length, summaryOf(8)?.range]).toEqual([1, 1, 0, 'unread'])
     push({ state: 'done', chunk_no: 0, result: result('明天评审') })
     h.ai.summary.mockResolvedValueOnce({ task_id: 's2', state: 'streaming' })

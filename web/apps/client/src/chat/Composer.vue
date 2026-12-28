@@ -107,9 +107,8 @@ const canSend = computed(() => !!text.value.trim())
 const placeholder = computed(() =>
   props.offline
     ? props.offline === 'direct' ? '直连发送中，对方在线即时送达' : '服务器连接中断，发出的消息会在恢复后送达'
-    : props.sendKey === 'enter'
-    ? '输入消息，Enter 发送，Shift + Enter 换行，@ 提及成员'
-    : '输入消息，Ctrl + Enter 发送，Enter 换行，@ 提及成员',
+    : (props.sendKey === 'enter' ? '输入消息，Enter 发送，Shift + Enter 换行' : '输入消息，Ctrl + Enter 发送，Enter 换行') +
+      (props.members.length ? '，@ 提及成员' : ''),
 )
 
 const candidates = computed<Candidate[]>(() => candidatesFor(picker.value?.query ?? ''))
@@ -445,7 +444,7 @@ defineExpose({ reedit, focus: () => ta.value?.focus(), pickFiles, closeWriting }
         class="qbar"
       >
         <ImIcon
-          name="quote"
+          name="reply"
           :size="16"
         />
         <span class="ell"><b>回复 {{ quote.senderName }}：</b>{{ quote.text.length > 60 ? `${quote.text.slice(0, 60)}…` : quote.text }}</span>
@@ -605,7 +604,7 @@ defineExpose({ reedit, focus: () => ta.value?.focus(), pickFiles, closeWriting }
           @click="pickFiles"
         >
           <ImIcon
-            name="send-file"
+            name="file"
             :size="20"
           />
         </button>
@@ -651,7 +650,7 @@ defineExpose({ reedit, focus: () => ta.value?.focus(), pickFiles, closeWriting }
           >选中文字后点「AI 写作」，或按 <kbd>Ctrl J</kbd></span>
           <button
             type="button"
-            class="btn btn-soft aiw"
+            class="btn btn-ai btn-soft aiw"
             :aria-expanded="!!writingOn"
             title="AI 写作（Ctrl + J）"
             @mousedown.prevent
@@ -784,6 +783,8 @@ defineExpose({ reedit, focus: () => ta.value?.focus(), pickFiles, closeWriting }
   margin-right: 0;
 }
 .at-sign {
+  position: relative;
+  top: -2px;
   font-size: 17px;
   line-height: 1;
   font-weight: 500;

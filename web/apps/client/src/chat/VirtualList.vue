@@ -50,6 +50,8 @@ const TOP_TRIGGER = 240
 const el = ref<HTMLElement>()
 const top = ref(0)
 const viewH = ref(0)
+/** 滚动条占的宽度：行的右内边距减掉它，自己的消息才和输入框对齐。 */
+const barW = ref(0)
 /** 前缀和：offsets[i] 是第 i 行的顶，最后一项是总高度。 */
 const offsets = ref<number[]>([0])
 
@@ -290,10 +292,15 @@ function relayout(): void {
   })
 }
 
+function measureView(node: HTMLElement): void {
+  viewH.value = node.clientHeight
+  barW.value = Math.max(0, node.offsetWidth - node.clientWidth)
+}
+
 const viewportRo = new ResizeObserver(() => {
   if (!el.value) return
   readScroll() // 变高时浏览器会把位置往上收，等下一帧又变矮了再看，就像是用户往上翻了
-  viewH.value = el.value.clientHeight
+  measureView(el.value)
   relayout()
 })
 
@@ -333,7 +340,7 @@ function scrollToBottom(): void {
 
 onMounted(() => {
   if (!el.value) return
-  viewH.value = el.value.clientHeight
+  measureView(el.value)
   viewportRo.observe(el.value)
   void layout()
 })
@@ -353,6 +360,7 @@ defineExpose({ scrollToBottom, short, atBottom: () => stick, atTop: () => !!el.v
   <div
     ref="el"
     class="vl"
+    :style="{ '--sbw': `${barW}px` }"
     @scroll.passive="onScroll"
   >
     <div

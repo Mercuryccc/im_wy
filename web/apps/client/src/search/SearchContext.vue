@@ -168,7 +168,7 @@ const lines = computed<Line[]>(() => {
       <section class="card sec cxo">
         <div class="sech">
           <span class="lb">这个会话里的其他结果</span>
-          <span class="t-cap c-ink3 num">{{ others.length }}</span>
+          <span class="t-cap c-ink3 num">{{ others.length }} 条</span>
         </div>
         <button
           v-for="other in others"

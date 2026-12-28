@@ -214,7 +214,7 @@ function closeMenu(): void {
                 <span
                   v-if="tag(entry)"
                   class="tg"
-                  :class="{ am: tag(entry) === 'AI' }"
+                  :class="{ am: tag(entry) === 'AI' && !offline }"
                 >{{ tag(entry) }}</span>
                 <ImIcon
                   v-if="entry.kind === 'conv' && entry.conv.muted"
@@ -481,6 +481,12 @@ function closeMenu(): void {
 }
 .cp.q {
   color: var(--info-tx);
+}
+/* 降级时用不了的 AI 助手：琥珀只给能用的 */
+.ci.off :deep(.im-face.is-ai) {
+  background: var(--gs);
+  color: var(--ink3);
+  box-shadow: none;
 }
 .ci.off .cn {
   color: var(--ink3);

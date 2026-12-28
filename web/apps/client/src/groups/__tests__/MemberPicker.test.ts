@@ -153,12 +153,29 @@ describe('选人', () => {
     await source(wrapper, '最近联系人').trigger('click')
     expect(rowNames(wrapper)).toEqual(['李娜', '赵磊'])
 
-    // 群按钮带 title（左侧部门树里也有同名节点）
+    // 群收在“我的群组”里，点开才列出来；群按钮带 title（左侧部门树里也有同名节点）
+    expect(wrapper.find('.gcl button[title]').exists()).toBe(false)
+    await source(wrapper, '我的群组').trigger('click')
     await source(wrapper, '信息技术部').trigger('click')
     expect(wrapper.emitted('loadGroup')?.[0]).toEqual([3003])
     expect(wrapper.get('.gcm .gch').text()).toContain('信息技术部')
     // 容器取回群成员后传进来，列表换成这个群的人
     await wrapper.setProps({ groupContacts: [book.user(12)!, book.user(19)!] })
     expect(rowNames(wrapper)).toEqual(['赵磊'])
+  })
+
+  it('标题的人数算上本人，和左侧部门的人数一致；本人不在的部门、最近联系人不算', async () => {
+    const wrapper = mountPicker({ recentIds: [21] })
+    const count = () => wrapper.get('.gcm .gch .num').text()
+    expect(count()).toBe('3 人')
+    await source(wrapper, '最近联系人').trigger('click')
+    expect(count()).toBe('1 人')
+    expect(mountPicker({ mode: 'add' }).get('.gcm .gch .num').text()).toBe('3 人')
+  })
+
+  it('没有群、没有最近联系人：不给点进去是空的入口', () => {
+    expect(mountPicker().text()).not.toContain('也可以从')
+    const some = mountPicker({ groups: [{ id: 3003, name: '甲群' }] }).text()
+    expect([some.includes('我的群组'), some.includes('最近联系人')]).toEqual([true, false])
   })
 })

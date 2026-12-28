@@ -9,8 +9,9 @@ import type { OrgContact } from '@im/protocol'
 import { im } from '../client'
 import ImIcon from '../components/ImIcon.vue'
 import { toastError } from '../im/notify'
-import { avatarOf, book, convEntries, createGroup, meId, myGroups } from '../im/session'
+import { avatarOf, book, createGroup, meId, myGroups } from '../im/session'
 import MemberPicker from './MemberPicker.vue'
+import { recentIds } from './recent'
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -22,11 +23,6 @@ const groupLoading = ref(false)
 let loadedGroup = 0
 
 const groupChoices = computed(() => myGroups.value.map((g) => ({ id: g.id, name: conversationTitle(g) })))
-const recentIds = computed(() =>
-  convEntries.value
-    .filter((e) => e.kind === 'conv' && e.conv.type === 'direct' && e.conv.peer_user)
-    .map((e) => e.conv.peer_user!.id),
-)
 
 const myName = computed(() => book.me?.display_name ?? '我')
 /** 不填群名时服务端用建群人和前两位成员的姓名（convs.md），这里只是提示。 */

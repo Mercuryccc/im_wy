@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({ forward: vi.fn(), direct: vi.fn(), search: vi.fn()
 vi.mock('../../client', () => ({ im: { convs: { forward: h.forward, direct: h.direct }, ai: { forward: h.ai } } }))
 vi.mock('../../im/session', async () => {
   const { ref } = await import('vue')
-  return { book: { search: h.search, dept: (id: number) => ({ name: `部门${id}` }) }, bookTick: ref(0), convEntries: ref([]), meId: ref(9) }
+  return { book: { search: h.search, user: (id: number) => ({ id, depts: [{ dept_id: 5 }] }), dept: (id: number) => ({ name: `部门${id}` }) }, bookTick: ref(0), convEntries: ref([]), meId: ref(9) }
 })
 
 const session = (await import('../../im/session')) as unknown as { convEntries: { value: unknown[] } }
@@ -57,10 +57,10 @@ describe('能选哪些目标', () => {
     ])
   })
 
-  it('搜索：单聊也认拼音；没有会话的联系人接在后面，本人、停用的和已有单聊的不重复列', () => {
+  it('搜索：单聊也认拼音，和联系人一样写部门；没有会话的联系人接在后面，本人、停用的和已有单聊的不重复列', () => {
     const user = (id: number, display_name: string, more = {}) => ({ id, display_name, depts: [{ dept_id: 3 }], ...more })
     h.search.mockReturnValue([user(12, '张伟'), user(30, '张敏'), user(9, '王强'), user(31, '张停', { disabled: true })])
-    expect(searchTargets(' zhang ').map((t) => [t.key, t.sub])).toEqual([['c2', undefined], ['u30', '部门3']])
+    expect(searchTargets(' zhang ').map((t) => [t.key, t.sub])).toEqual([['c2', '部门5'], ['u30', '部门3']])
     expect(searchTargets('群1').map((t) => t.key)).toContain('c1')
     expect(searchTargets('')).toBe(convTargets.value)
   })

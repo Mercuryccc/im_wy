@@ -146,9 +146,7 @@ const groups = computed(() => {
 }
 button.cli {
   width: 100%;
-  background: none;
   text-align: left;
-  font: inherit;
 }
 .cli.sc {
   height: 60px;

@@ -139,6 +139,12 @@ onBeforeUnmount(() => {
 
 const showRecall = computed(() => !!msg.value?.canRecall && (msg.value.recallDeadline === undefined || leftMs.value > 0))
 
+/** 菜单里至少有一项才给“…”。 */
+const hasMenu = computed(() => {
+  const m = msg.value
+  return !!m && (m.canQuote || m.forward !== 'none' || !!m.copy || canAddSticker.value || (card.value?.id ?? 0) > 0 || m.canRecall || m.recallDeadline !== undefined)
+})
+
 const leftLabel = computed(() => {
   if (leftMs.value <= 0 || msg.value?.recallDeadline === undefined) return ''
   const total = Math.ceil(leftMs.value / 1000)
@@ -373,6 +379,7 @@ async function copy(): Promise<void> {
       </div>
       <div class="mside">
         <ImPop
+          v-if="hasMenu"
           :open="menuOpen"
           role="menu"
           label="消息操作"
@@ -472,25 +479,27 @@ async function copy(): Promise<void> {
                 :size="16"
               />复制
             </button>
-            <hr>
-            <button
-              v-if="showRecall"
-              type="button"
-              class="dg"
-              role="menuitem"
-              @click="menuOpen = false; emit('recall', vm)"
-            >
-              <ImIcon
-                name="recall"
-                :size="16"
-              />撤回<span
-                v-if="leftLabel"
-                class="kd num"
-              >{{ leftLabel }}</span>
-            </button>
-            <p class="mnote">
-              发出 {{ recallWindowText(vm.recallWindowMs) }}内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
-            </p>
+            <template v-if="showRecall || msg?.recallDeadline !== undefined">
+              <hr>
+              <button
+                v-if="showRecall"
+                type="button"
+                class="dg"
+                role="menuitem"
+                @click="menuOpen = false; emit('recall', vm)"
+              >
+                <ImIcon
+                  name="recall"
+                  :size="16"
+                />撤回<span
+                  v-if="leftLabel"
+                  class="kd num"
+                >{{ leftLabel }}</span>
+              </button>
+              <p class="mnote">
+                发出 {{ recallWindowText(vm.recallWindowMs) }}内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
+              </p>
+            </template>
           </div>
         </ImPop>
         <span
@@ -582,7 +591,7 @@ async function copy(): Promise<void> {
           >{{ vm.tag }}</span>
           <span class="num">{{ vm.time }}</span>
           <ImPop
-            v-if="!vm.ai?.live"
+            v-if="!vm.ai?.live && hasMenu"
             :open="menuOpen"
             role="menu"
             label="消息操作"
@@ -682,25 +691,27 @@ async function copy(): Promise<void> {
                   :size="16"
                 />复制
               </button>
-              <hr>
-              <button
-                v-if="showRecall"
-                type="button"
-                class="dg"
-                role="menuitem"
-                @click="menuOpen = false; emit('recall', vm)"
-              >
-                <ImIcon
-                  name="recall"
-                  :size="16"
-                />撤回<span
-                  v-if="leftLabel"
-                  class="kd num"
-                >{{ leftLabel }}</span>
-              </button>
-              <p class="mnote">
-                发出 {{ recallWindowText(vm.recallWindowMs) }}内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
-              </p>
+              <template v-if="showRecall || msg?.recallDeadline !== undefined">
+                <hr>
+                <button
+                  v-if="showRecall"
+                  type="button"
+                  class="dg"
+                  role="menuitem"
+                  @click="menuOpen = false; emit('recall', vm)"
+                >
+                  <ImIcon
+                    name="recall"
+                    :size="16"
+                  />撤回<span
+                    v-if="leftLabel"
+                    class="kd num"
+                  >{{ leftLabel }}</span>
+                </button>
+                <p class="mnote">
+                  发出 {{ recallWindowText(vm.recallWindowMs) }}内可撤回。群主和群管理员可随时撤回群内任何人的消息，原内容保留在服务器。
+                </p>
+              </template>
             </div>
           </ImPop>
         </span>
@@ -825,7 +836,7 @@ async function copy(): Promise<void> {
 
 <style scoped>
 .row {
-  padding: 0 24px 16px;
+  padding: 0 calc(24px - var(--sbw, 0px)) 16px 24px;
   border-radius: var(--r-card);
 }
 .row.hl {
@@ -1040,6 +1051,13 @@ async function copy(): Promise<void> {
   font-size: 12px;
   line-height: 18px;
   color: var(--ink2);
+}
+.sys.dgs svg {
+  flex: none;
+  color: var(--warn);
+}
+.stt.tx-bad {
+  color: var(--bad-tx);
 }
 .at {
   color: var(--link);

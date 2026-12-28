@@ -271,7 +271,7 @@ describe('直连消息', () => {
     const list = [msg('m1', 1, 10 * MINUTE), msg('m2', 2, MINUTE)]
     const rows = buildRows(list, ctx({ direct: { convType: 'group', connected: false, on: true, since: NOW - 5 * MINUTE } }))
     const at = rows.findIndex((r) => r.kind === 'system')
-    expect(rows[at]).toMatchObject({ icon: 'direct' })
+    expect(rows[at]).toMatchObject({ icon: 'warn' })
     expect((rows[at] as { text: string }).text).toContain('服务器连接中断，已切换到局域网直连')
     expect(rows[at - 1]).toMatchObject({ key: 'm1' })
     expect(rows[at + 1]).toMatchObject({ key: 'm2' })

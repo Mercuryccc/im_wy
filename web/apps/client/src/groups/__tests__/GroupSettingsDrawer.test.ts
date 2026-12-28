@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { Conv, ConvMember } from '@im/protocol'
 import { im } from '../../client'
-import { engine } from '../../im/session'
+import { convEntries as entries, engine } from '../../im/session'
 import { card } from '../../contacts/card'
 import GroupSettingsDrawer from '../GroupSettingsDrawer.vue'
+import MemberPicker from '../MemberPicker.vue'
 import { member, nextFrame, track, useFakeLayout } from '../../test/support'
 
 // 群设置自己取群资料和成员：把连接层换成桩；本人固定是王强（9）
@@ -21,12 +22,13 @@ vi.mock('../../client', () => ({
 vi.mock('../../im/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../im/session')>()
   const { ref } = await import('vue')
-  return { ...actual, meId: ref(9) }
+  return { ...actual, meId: ref(9), convEntries: ref([]) }
 })
 
 useFakeLayout(800)
 
 const ME = 9
+const convEntries = entries as unknown as { value: unknown[] }
 
 /** membersFail：模拟服务端对非成员的响应（取成员列表返回 403）。 */
 async function open(conv: Partial<Conv>, roles: Array<[number, string]>, membersFail = false): Promise<ReturnType<typeof mountDrawer>> {
@@ -100,7 +102,7 @@ describe('群设置按角色显示入口', () => {
     card.value = undefined
   })
 
-  it('群主：设管理员、移出成员、转让群主、改名、群公告、全员禁言、解散；退出群聊不可用', async () => {
+  it('群主：设管理员、移出成员、转让群主、改名、群公告、全员禁言、解散；要先转让，没有退出群聊', async () => {
     const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [21, 'admin'], [12, 'member'], [31, 'member']])
     expect(wrapper.get('.drh .num').text()).toContain('你是群主')
     expect(texts(wrapper, '.gsr .btn')).toContain('添加成员')
@@ -113,10 +115,17 @@ describe('群设置按角色显示入口', () => {
     await settingsTab(wrapper)
     expect(texts(wrapper, '.flb')).toEqual(['群名称', '群公告'])
     expect(wrapper.get('#gs-mute-all').text()).toBe('全员禁言')
-    const leave = wrapper.findAll('.dz .btn').find((b) => b.text().includes('退出群聊'))
-    expect(leave?.attributes('disabled')).toBeDefined()
-    expect(leave?.attributes('title')).toContain('先转让群主')
-    expect(texts(wrapper, '.dz .btn')).toContain('解散群聊')
+    expect(texts(wrapper, '.dz .btn')).toEqual(['解散群聊'])
+    expect(wrapper.get('.dzn').text()).toContain('群主要先转让群主才能退出')
+  })
+
+  it('添加成员：标题写明在做什么，能从最近联系人里选', async () => {
+    convEntries.value = [{ kind: 'conv', unread: 0, conv: { id: 5, type: 'direct', max_seq: 0, peer_user: { id: 21, display_name: '李娜' } } }]
+    const wrapper = await open({ owner_id: ME }, [[ME, 'owner'], [12, 'member']])
+    expect(wrapper.get('#gs-title').text()).toBe('群设置 · 项目周会')
+    await wrapper.findAll('.gsr .btn').find((b) => b.text() === '添加成员')!.trigger('click')
+    expect(wrapper.get('#gs-title').text()).toBe('添加成员 · 项目周会')
+    expect(wrapper.getComponent(MemberPicker).props('recentIds')).toEqual([21])
   })
 
   it('群管理员：能移出普通成员、改名、群公告、全员禁言、退群；不能设管理员、转让或解散', async () => {

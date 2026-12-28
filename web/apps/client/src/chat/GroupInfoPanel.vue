@@ -84,7 +84,7 @@ const rest = computed(() => Math.max(0, props.members.length - gridLimit.value))
           v-else
           class="ip c-ink3"
         >
-          {{ caps.canEditNotice ? '还没有群公告' : '群主和群管理员可以设置群公告' }}
+          {{ !caps.active ? '没有群公告' : caps.canEditNotice ? '还没有群公告' : '群主和群管理员可以设置群公告' }}
         </p>
         <span
           v-if="notice"
@@ -203,6 +203,7 @@ const rest = computed(() => Math.max(0, props.members.length - gridLimit.value))
 }
 /* 说明文字不保留模板里的空白，否则第一行会缩进一格 */
 .ip.c-ink3 {
+  color: var(--ink3);
   white-space: normal;
 }
 .by {
