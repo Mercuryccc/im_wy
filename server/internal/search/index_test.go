@@ -144,8 +144,8 @@ func TestSearchWhileCreating(t *testing.T) {
 		for n, busy := 1, true; busy; n++ {
 			start := time.Now()
 			if p, err := x.search(context.Background(), r); err != nil || len(p.hits) != 1 {
-				<-done
-				t.Fatalf("建第 %d 个时第 %d 次用 %v 搜到 %d 条，%v", i, n, time.Since(start), len(p.hits), err)
+				took := time.Since(start)
+				t.Fatalf("建第 %d 个时第 %d 次用 %v 搜到 %d 条，%v；写入的结果 %v", i, n, took, len(p.hits), err, <-done) // 等它写完再停
 			}
 			select {
 			case err := <-done:
