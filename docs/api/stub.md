@@ -605,7 +605,7 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 项 | 值 |
 | --- | --- |
 | 单文件上限 | 4294967296（4 GB）；收藏表情 1 MB |
-| 类型规则 | `blacklist`，`extensions` 为 `[]`；表情只收 gif、png、jpg、jpeg、webp |
+| 类型规则 | `blacklist`，`extensions` 为 `[]`；表情只收 gif、png、jpg、jpeg、webp，宽、高不超过 2048；GIF 第一帧比画布大的接口桩看不出来 |
 | 分块 | 8388608 字节（8 MB），并发 3 |
 | 上传会话 | 7 天过期 |
 | 下载票据 | 一次性，5 分钟 |

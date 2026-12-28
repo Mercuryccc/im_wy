@@ -39,7 +39,7 @@ var tags = regexp.MustCompile(`<[^>]*>`)
 
 // cleanBody 按白名单净化正文，返回净化后的 HTML 和它的纯文本（去掉标签、合并空白）。
 func cleanBody(in string) (body, plain string) {
-	body = strings.TrimSpace(bodyPolicy.Sanitize(in))
+	body = limitTables(strings.TrimSpace(bodyPolicy.Sanitize(in)))
 	return body, plainText(body, "")
 }
 
