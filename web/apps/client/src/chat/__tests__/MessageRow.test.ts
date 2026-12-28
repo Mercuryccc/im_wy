@@ -124,6 +124,21 @@ describe('消息行', () => {
     expect([items().map((b) => b.textContent!.trim()), toasts.value]).toEqual([['引用回复', '转发', '多选', '复制'], []])
   })
 
+  it('别人的消息不能撤回：菜单里没有撤回的说明，也没有多余的分隔线；自己的过了时限仍写明为什么没有', async () => {
+    await menu(open(row([msg()])))
+    expect([panel()!.querySelector('.mnote'), panel()!.querySelector('hr')]).toEqual([null, null])
+    document.body.innerHTML = ''
+    await menu(open(row([msg({ sender_id: 9, created_at: ago(3_600_000) })])))
+    expect([item('撤回'), panel()!.querySelector('.mnote')?.textContent?.includes('内可撤回')]).toEqual([undefined, true])
+    // 说明自己有上边线，没有撤回时不再画一条
+    expect(panel()!.querySelector('hr')).toBeNull()
+  })
+
+  it('一项操作都没有的消息不给“…”', () => {
+    const vm = { ...row([msg()]), canQuote: false, forward: 'none', copy: '' } as RowVM
+    expect(open(vm).find('[aria-label="消息操作"]').exists()).toBe(false)
+  })
+
   it('发送中打开菜单，发出去以后补上“撤回”和剩余时间', async () => {
     vi.useFakeTimers({ now: NOW })
     const w = open(row([msg({ sender_id: 9, seq: undefined, created_at: undefined, hlc: encodeHlc({ millis: NOW, counter: 0 }), local: { status: 'sending' } })]))

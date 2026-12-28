@@ -212,7 +212,8 @@ describe('输入区', () => {
   it('Enter 发送：发出 send 并清空；空白不发送；Shift+Enter 换行不发送', async () => {
     const wrapper = mountComposer()
     const ta = wrapper.get('textarea')
-    expect(ta.attributes('placeholder')).toContain('Enter 发送，Shift + Enter 换行')
+    expect(ta.attributes('placeholder')).toBe('输入消息，Enter 发送，Shift + Enter 换行，@ 提及成员')
+    expect(mountComposer({ members: [] }).get('textarea').attributes('placeholder')).toBe('输入消息，Enter 发送，Shift + Enter 换行') // 单聊没有可提及的人
     await ta.setValue('   ')
     await ta.trigger('keydown', { key: 'Enter' })
     expect(sent(wrapper)).toHaveLength(0)

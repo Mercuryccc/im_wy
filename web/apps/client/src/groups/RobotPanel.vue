@@ -174,7 +174,7 @@ defineExpose({
             name="warn"
             :size="16"
           />
-          <span>{{ blocked }}，现在不能修改设置。</span>
+          <span>{{ blocked }}，现在不能修改“{{ editing.name }}”的设置。</span>
         </div>
         <section
           v-else

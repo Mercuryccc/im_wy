@@ -493,6 +493,7 @@ const orgMissing = orgFailed
 
 <style scoped>
 .pane-empty {
+  flex: 1;
   align-items: center;
   justify-content: center;
 }

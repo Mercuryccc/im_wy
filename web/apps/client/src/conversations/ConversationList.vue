@@ -214,7 +214,7 @@ function closeMenu(): void {
                 <span
                   v-if="tag(entry)"
                   class="tg"
-                  :class="{ am: tag(entry) === 'AI' }"
+                  :class="{ am: tag(entry) === 'AI' && !offline }"
                 >{{ tag(entry) }}</span>
                 <ImIcon
                   v-if="entry.kind === 'conv' && entry.conv.muted"
@@ -482,6 +482,12 @@ function closeMenu(): void {
 .cp.q {
   color: var(--info-tx);
 }
+/* 降级时用不了的 AI 助手：琥珀只给能用的 */
+.ci.off :deep(.im-face.is-ai) {
+  background: var(--gs);
+  color: var(--ink3);
+  box-shadow: none;
+}
 .ci.off .cn {
   color: var(--ink3);
 }
@@ -537,11 +543,10 @@ function closeMenu(): void {
   color: inherit;
   border-radius: inherit;
 }
-.ci-main:hover {
+/* 底色画在整行上，右端的“…”也在里面；它的菜单开着时留着，看得出是哪个会话 */
+.ci:not([aria-current]):hover,
+.ci:not([aria-current]):has(.mo[aria-expanded='true']) {
   background: var(--hv);
-}
-.ci[aria-current] .ci-main:hover {
-  background: none;
 }
 .cb {
   flex: 1;

@@ -233,7 +233,7 @@ describe('搜索页', () => {
     expect(ctx.find('.bub.hit mark').text()).toBe('评审')
     expect(ctx.findAll('.mine')).toHaveLength(1)
     // 另一个会话的结果不算“这个会话里的其他结果”
-    expect(ctx.find('.cxo .sech').text()).toBe('这个会话里的其他结果0')
+    expect(ctx.find('.cxo .sech').text()).toBe('这个会话里的其他结果0 条')
   })
 
   it('点另一条：选中并换成它的上下文；“其他结果”能切回去；“定位到聊天”跳到聊天区的那条消息', async () => {

@@ -37,6 +37,8 @@ const emit = defineEmits<{ loadGroup: [groupId: number] }>()
 const source = ref<string>('org')
 const deptId = ref<number>(rootDeptId())
 const query = ref('')
+/** “我的群组”展开着：列出每个群，点一个从它的成员里选。 */
+const groupsOpen = ref(false)
 const expanded = ref<Set<number>>(new Set(props.book.childrenOf(null).map((d) => d.id)))
 
 function rootDeptId(): number {
@@ -78,6 +80,14 @@ const rows = computed<Row[]>(() => {
   return pack(props.book.membersOf(deptId.value))
 })
 
+/** 标题上的人数：发起群聊时本人单独在最上面，属于这个部门或群的也算上，和左侧的数一致。 */
+const total = computed(() => {
+  const withMe =
+    props.mode === 'create' && !keyword.value && !!props.book.me &&
+    (source.value.startsWith('g') ? !!props.groupContacts : source.value === 'org' && props.book.membersOf(deptId.value).some((u) => u.id === props.meId))
+  return rows.value.length + (withMe ? 1 : 0)
+})
+
 /** 左侧的部门树（只列展开的节点）。 */
 const tree = computed(() => {
   const out: Array<{ dept: OrgDept; level: number }> = []
@@ -93,6 +103,13 @@ const tree = computed(() => {
 
 const currentDept = computed(() => props.book.dept(deptId.value))
 const currentGroup = computed(() => props.groups.find((g) => `g${g.id}` === source.value))
+
+/** 中间一栏的标题：现在列的是哪里的人。 */
+const heading = computed(() => {
+  if (keyword.value) return '搜索结果'
+  if (source.value === 'recent') return '最近联系人'
+  return currentGroup.value?.name ?? currentDept.value?.name ?? '组织架构'
+})
 
 /** 部门（含下级）的人数：接口给的 member_count，没有时按通讯录簿数。 */
 function deptCount(dept: OrgDept): number {
@@ -196,31 +213,44 @@ function titleOfSelected(id: number): string {
         </button>
       </div>
       <div
-        v-if="!keyword"
+        v-if="!keyword && (groups.length || recentIds.length)"
         class="gct"
       >
         <span class="lb">也可以从</span>
+        <template v-if="groups.length">
+          <button
+            type="button"
+            class="org"
+            :aria-expanded="groupsOpen"
+            @click="groupsOpen = !groupsOpen"
+          >
+            <ImIcon
+              name="contacts"
+              :size="16"
+            />
+            <span class="ell">我的群组</span>
+            <ImIcon
+              class="oa"
+              :name="groupsOpen ? 'chevron-down' : 'chevron-right'"
+              :size="14"
+            />
+          </button>
+          <template v-if="groupsOpen">
+            <button
+              v-for="g in groups"
+              :key="g.id"
+              type="button"
+              class="org sub"
+              :aria-current="source === `g${g.id}` ? 'true' : undefined"
+              :title="g.name"
+              @click="pickSource(`g${g.id}`)"
+            >
+              <span class="ell">{{ g.name }}</span>
+            </button>
+          </template>
+        </template>
         <button
-          v-for="g in groups"
-          :key="g.id"
-          type="button"
-          class="org"
-          :aria-current="source === `g${g.id}` ? 'true' : undefined"
-          :title="g.name"
-          @click="pickSource(`g${g.id}`)"
-        >
-          <ImIcon
-            name="user"
-            :size="16"
-          />
-          <span class="ell">{{ g.name }}</span>
-          <ImIcon
-            class="oa"
-            name="chevron-right"
-            :size="14"
-          />
-        </button>
-        <button
+          v-if="recentIds.length"
           type="button"
           class="org"
           :aria-current="source === 'recent' ? 'true' : undefined"
@@ -231,21 +261,26 @@ function titleOfSelected(id: number): string {
             :size="16"
           />
           <span class="ell">最近联系人</span>
+          <ImIcon
+            class="oa"
+            name="chevron-right"
+            :size="14"
+          />
         </button>
       </div>
     </div>
 
     <div class="gcm">
       <div class="gch">
-        <b>{{ keyword ? '搜索结果' : currentGroup?.name ?? currentDept?.name ?? '组织架构' }}</b>
-        <span class="num">{{ rows.length }} 人</span>
+        <b>{{ heading }}</b>
+        <span class="num">{{ total }} 人</span>
         <span class="fill" />
         <span class="gcs">点击姓名选择</span>
       </div>
       <div
         class="pkl"
         role="group"
-        :aria-label="`${currentDept?.name ?? '人员'}列表`"
+        :aria-label="`${heading}列表`"
       >
         <div
           v-if="mode === 'create' && !keyword && book.me"
@@ -414,7 +449,10 @@ function titleOfSelected(id: number): string {
 .org:hover {
   background: var(--row-hv);
 }
-.org > :first-child {
+.org.sub {
+  padding-left: 30px;
+}
+.org > :first-child:not(.ell) {
   flex: none;
   color: var(--ink3);
 }
@@ -569,7 +607,7 @@ function titleOfSelected(id: number): string {
   content-visibility: auto;
   contain-intrinsic-size: 46px;
 }
-button.pk:hover {
+button.pk:not([aria-checked='true']):hover {
   background: var(--row-hv);
 }
 .pk[aria-checked='true'] {

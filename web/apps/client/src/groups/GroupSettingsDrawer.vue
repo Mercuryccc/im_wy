@@ -48,6 +48,7 @@ import VirtualList from '../chat/VirtualList.vue'
 import { togglePerson } from '../contacts/card'
 import { openGroupSpace, useGroupSpace } from '../files/group'
 import MemberPicker from './MemberPicker.vue'
+import { recentIds } from './recent'
 import RobotPanel from './RobotPanel.vue'
 
 type Tab = 'members' | 'robots' | 'settings'
@@ -329,7 +330,7 @@ async function confirmDissolve(): Promise<void> {
       />
       <div class="gtt">
         <h2 id="gs-title">
-          群设置 · {{ conversationTitle(conv) }}
+          {{ adding ? '添加成员' : '群设置' }} · {{ conversationTitle(conv) }}
         </h2>
         <p class="num">
           {{ headLine }}
@@ -376,14 +377,14 @@ async function confirmDissolve(): Promise<void> {
 
     <!-- 给群添加成员：选人（已在群里的不能选） -->
     <template v-if="adding">
-      <div class="drb is-flex">
+      <div class="drb is-flex adding">
         <MemberPicker
           v-model="toAdd"
           mode="add"
           :me-id="meId"
           :book="book"
           :avatar-of="avatarOf"
-          :recent-ids="[]"
+          :recent-ids="recentIds"
           :groups="[]"
           :group-contacts="undefined"
           :group-loading="false"
@@ -674,15 +675,13 @@ async function confirmDissolve(): Promise<void> {
         </section>
 
         <div
-          v-if="caps.active && (caps.canLeave || caps.isOwner || caps.canDissolve)"
+          v-if="caps.canLeave || caps.canDissolve"
           class="dz"
         >
           <button
-            v-if="caps.canLeave || caps.isOwner"
+            v-if="caps.canLeave"
             type="button"
             class="btn"
-            :disabled="caps.isOwner"
-            :title="caps.isOwner ? '群主需要先转让群主才能退出' : undefined"
             @click="leaving = true"
           >
             <ImIcon
@@ -705,7 +704,7 @@ async function confirmDissolve(): Promise<void> {
           </button>
         </div>
         <p
-          v-if="caps.active && (caps.canLeave || caps.isOwner || caps.canDissolve)"
+          v-if="caps.canLeave || caps.canDissolve"
           class="help dzn"
         >
           群主要先转让群主才能退出；解散后聊天记录仍按保留期限存档。
@@ -882,6 +881,9 @@ async function confirmDissolve(): Promise<void> {
   overflow: hidden;
   padding: 20px 0 16px;
 }
+.drb.is-flex.adding {
+  padding: 0;
+}
 /* 成员页里列表通到抽屉两边，其余内容留出左右边距 */
 .is-flex > .gsp > :not(.ml) {
   margin-left: 24px;
@@ -901,6 +903,7 @@ async function confirmDissolve(): Promise<void> {
 /* 成员 */
 .gsr {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex: none;
 }
@@ -1037,10 +1040,6 @@ async function confirmDissolve(): Promise<void> {
 .dz {
   display: flex;
   gap: 8px;
-}
-.dz .btn[disabled] {
-  color: var(--ink4);
-  cursor: not-allowed;
 }
 .dzn {
   margin: -8px 0 0;

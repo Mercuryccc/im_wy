@@ -82,7 +82,7 @@ describe('搜索结果右侧的消息上下文', () => {
 
   it('这个会话里的其他结果：片段、发送人和时间；点一条切过去', async () => {
     const wrapper = mountContext()
-    expect(wrapper.find('.cxo .sech').text()).toBe('这个会话里的其他结果2')
+    expect(wrapper.find('.cxo .sech').text()).toBe('这个会话里的其他结果2 条')
     const others = wrapper.findAll('.sm1')
     expect(others[0]!.text()).toBe('接口设计评审通过周婷 · 12 月 8 日')
     expect(others[0]!.find('mark').text()).toBe('评审')
@@ -92,7 +92,7 @@ describe('搜索结果右侧的消息上下文', () => {
 
   it('没有其他结果', () => {
     const wrapper = mountContext({ others: [] })
-    expect(wrapper.find('.cxo .sech').text()).toBe('这个会话里的其他结果0')
+    expect(wrapper.find('.cxo .sech').text()).toBe('这个会话里的其他结果0 条')
     expect(wrapper.find('.cxz').text()).toBe('没有其他结果。')
   })
 })
