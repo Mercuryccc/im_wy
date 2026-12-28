@@ -544,6 +544,7 @@
 | 实时通信 · 连接、同步，即时通讯 · 历史 | ws.md、http/convs.md、stub.md | 字段不变。`sync.msgs` 和历史消息一页编码后最多约 1 MB，条数可能不到 `limit`，以 `has_more` 为准；`sync.msgs`、`sync.convs` 按人限频，超出返回 `rate_limited`；每条连接排着的帧超过 16 MB 也以 1011 断开；被下线、被替换的连接丢掉还没写出的帧，收到的请求不再处理，最多 5 秒断开 |
 | 即时通讯 · 转发、历史，实时通信 · 同步，AI 助手 | messages.md、ws.md、http/convs.md、http/ai.md、stub.md | 字段不变。会话的 `last_msg` 只带摘要（文字前 200 字，聊天记录、卡片、链接只有标题，没有引用），不能当作消息存下来。合并成的一条超过 256 KB、逐条转发合计超过 1 MB 时返回 `invalid_request`，`fields.msg_ids` 为 `too_large`。按 ID 取消息也按约 1 MB 截断，`has_more` 可能为 true，要用剩下的 ID 接着取。历史消息每人每分钟 600 次，超出返回 `rate_limited`。AI 一次最多生成 30000 字 |
 | 全部接口 | README.md | 接口不变。JSON 响应从开始发送算起要在 1 分钟内收完，否则断开；下载、导出和 WebSocket 不受影响 |
+| 全部接口、文件 · 下载 | http/files.md | 接口不变。HTTP/2 连接上有内容要发、对方超过 1 分钟一个字节都不收时断开整条连接，下载按 `Range` 续传 |
 | 公告与文件库 · 文件库，即时通讯 · 群管理，运行监控 | http/spaces.md、http/convs.md、http/monitor.md | 字段不变。文件库的写接口、改群的接口每人同时最多 6 个，超过返回 429 `rate_limited`。`/readyz` 查 MySQL 用单独的一条连接 |
 | 搜索 · 消息搜索 | http/search.md | 字段不变。会话内搜索退回 MySQL 时：每人同时 1 次、合计 4 次，等 2 秒轮不到返回 `rate_limited`；5 秒没扫完返回 `search_too_broad`。退回 MySQL 时的游标在搜索服务恢复以后返回 `invalid_request`，要从首页重新搜 |
 | 降级模式 · 补传 | offline.md、ws.md、stub.md | `sync.offline` 新入库的消息按签名里的发送者限频：持续每秒 20 条，突发 1000 条，超出时整帧返回 `rate_limited` 和 `retry_after`。客户端按 `retry_after` 等，不计入失败次数；`details.sender_id` 是超出的那个发送者，别人的消息先交，不用等他 |
