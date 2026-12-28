@@ -9,6 +9,9 @@ import type { StoredConversation, StoredMessage } from './store-adapter'
 /** 事件会改到的资料。会话对象比已经用过的事件还旧时，这些以本机的为准。 */
 export const PROFILE_FIELDS = ['name', 'owner_id', 'member_count', 'notice', 'mute_all', 'role', 'status', 'joined_seq', 'left_seq', 'readonly_reason'] as const
 
+/** 群里有谁、各是什么角色变了：本机存的成员名单要重新取。 */
+export const MEMBER_EVENTS: ReadonlySet<string | undefined> = new Set(['members_added', 'member_removed', 'member_left', 'owner_transferred', 'admins_added', 'admins_removed'])
+
 /** 返回有变化的字段；和会话资料无关的事件（撤回、建群等）返回 undefined。 */
 export function systemEventPatch(conv: StoredConversation, msg: StoredMessage, myId: number, nameOf?: (id: number) => string | undefined): Partial<StoredConversation> | undefined {
   const c = msg.content as SystemContent | undefined

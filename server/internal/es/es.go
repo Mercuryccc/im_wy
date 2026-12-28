@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// ErrUnavailable 是 Elasticsearch 连不上、没按时响应或太忙；稍后可以重试。
+// ErrUnavailable 是 Elasticsearch 连不上、没按时响应、太忙或不认口令；稍后可以重试。
 var ErrUnavailable = errors.New("elasticsearch 不可用")
 
 // StatusError 是 Elasticsearch 返回的失败响应。
@@ -27,16 +27,20 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
+	if e.Status == http.StatusUnauthorized {
+		return fmt.Sprintf("elasticsearch 返回 401 %s：口令不对，或者刚启动", e.Type)
+	}
 	return fmt.Sprintf("elasticsearch 返回 %d %s", e.Status, e.Type)
 }
 
-// Is 让忙和网关错误（429、502、503、504）算作 ErrUnavailable。
+// Is 让忙和网关错误（429、502、503、504）算作 ErrUnavailable。401 也算：刚启动时存用户的索引还没恢复，对的口令也不认，
+// 和口令配错了分不出来，配错的写在日志里。
 func (e *StatusError) Is(target error) bool {
 	if target != ErrUnavailable {
 		return false
 	}
 	switch e.Status {
-	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	case http.StatusUnauthorized, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	}
 	return false

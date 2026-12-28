@@ -85,7 +85,8 @@ describe('桌面端下载', () => {
     expect(tauri.called('download_finish')).toEqual([{ ...head, size: file.size, replace: '原来那份' }])
     finish(other)
     await vi.waitFor(() => expect(savedPathOf(42)).toBe(other)) // “打开所在文件夹”用实际保存的位置
-    expect(downloadRecords.value).toMatchObject([{ fileId: 42, job: { phase: 'done', received: file.size } }])
+    expect(toasts.value.at(-1)?.text).toBe('原来的位置已有别的文件，已存成“机房改造方案 (2).zip”')
+    expect(downloadRecords.value).toMatchObject([{ fileId: 42, name: '机房改造方案 (2).zip', job: { phase: 'done', received: file.size } }])
   })
 
   it('网络断开后停下，恢复后从写下的地方接着下，用户不用再选位置', async () => {
@@ -164,6 +165,32 @@ describe('桌面端下载', () => {
     await downloadFile(file)
     await vi.advanceTimersByTimeAsync(8000)
     expect(toasts.value.at(-1)?.text).toBe('机房改造方案.zip：服务器出错，下载已暂停，可以在传输列表里继续')
+  })
+
+  it('停在同一处，原因变了再提示一次；又点同一个文件接着下的也重新提示，换掉那里现在的文件', async () => {
+    vi.useFakeTimers()
+    dismissAll()
+    const stop = async (e: Error, again: () => unknown) => {
+      api.downloadPart.mockRejectedValue(e)
+      await again()
+      await vi.advanceTimersByTimeAsync(8000)
+      const told = toasts.value.map((t) => t.text.split('：')[1]!.split('，')[0])
+      dismissAll()
+      return told
+    }
+    const resume = () => resumeDownload(downloadRecords.value[0]!.key)
+    const offline = new TypeError('Failed to fetch')
+    expect(await stop(offline, () => downloadFile(file))).toEqual(['网络中断'])
+    expect(await stop(new ApiError(503, 'internal', ''), resume)).toEqual(['服务器出错'])
+    expect(await stop(new ApiError(401, 'unauthorized', ''), resume)).toEqual([])
+    tauri.handlers.download_target = () => '同意换掉的'
+    transferPanelReachable.value = true
+    expect(await stop(new ApiError(401, 'unauthorized', ''), () => downloadFile(file))).toEqual(['服务器出错'])
+    transferPanelReachable.value = false
+    api.downloadPart.mockImplementation(async (_id, begin, end) => new ArrayBuffer(end - begin))
+    resume()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(tauri.called('download_finish')).toMatchObject([{ replace: '同意换掉的' }])
   })
 
   it('开始后展开传输列表；在别的页面看不到它，说一声在哪里', async () => {

@@ -25,7 +25,7 @@ import { APP_VERSION } from '../client'
 import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE } from '../im/ai'
 import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
-import { transferPanelReachable } from '../im/transfers'
+import { imageViewerOpen, transferPanelReachable } from '../im/transfers'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
@@ -110,7 +110,7 @@ function openGroupSettings(convId: number, tab?: 'members' | 'robots' | 'setting
 // 遮罩不盖会话列表和导航栏：换会话、换页面时一起关
 watch([view, activeConvId], () => drawer.value?.close())
 watchEffect(() => {
-  transferPanelReachable.value = view.value === 'messages' && !!activeConversation.value && !previewing.value
+  transferPanelReachable.value = view.value === 'messages' && !!activeConversation.value && !previewing.value && !imageViewerOpen.value
 })
 </script>
 
