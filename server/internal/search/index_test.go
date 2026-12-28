@@ -61,6 +61,21 @@ func TestCreateWaits(t *testing.T) {
 
 // 下面对着真实的 Elasticsearch。
 
+// 等不到时 Elasticsearch 返回 200 加 timed_out，不能当成等到了。
+func TestWaitHealthTimeout(t *testing.T) {
+	x := newIndex(t)
+	missing := "/" + x.prefix + "missing?wait_for_active_shards=1&timeout=1s"
+	var h struct {
+		TimedOut bool `json:"timed_out"`
+	}
+	if err := x.es.Do(t.Context(), http.MethodGet, "/_cluster/health"+missing, nil, &h); err != nil || !h.TimedOut {
+		t.Errorf("等不存在的索引 = %+v %v，应为 200 加 timed_out", h, err)
+	}
+	if err := x.waitHealth(t.Context(), missing); !errors.Is(err, es.ErrUnavailable) {
+		t.Errorf("等不到时 = %v，应算不可用", err)
+	}
+}
+
 func newIndex(t *testing.T) *Index {
 	t.Helper()
 	c, prefix := estest.New(t)

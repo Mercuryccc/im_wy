@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"im/server/internal/es"
 	"im/server/internal/protocol"
@@ -69,6 +70,66 @@ func TestBuilder(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSeqs(t, "删掉旧索引后", e.found(t, 1, "q=评审"), m4.Seq, m1.Seq, old.Seq)
+}
+
+// rebuild 从头重建一次消息索引，docs 代替从 MySQL 读到的；换上以后删掉旧的。
+func (x *Index) rebuild(t *testing.T, docs []document, swap func(*builder)) {
+	t.Helper()
+	ctx := t.Context()
+	b := &builder{x: x, f: messages}
+	if err := b.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.bulk(ctx, docs, b.target); err != nil {
+		t.Fatal(err)
+	}
+	swap(b)
+	if err := x.drop(ctx, b.old); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 重建切换时正好有人在建新月份的索引，会留下一个“重建中”的别名。以后写旧月份、再重建一次，旧月份的内容都还在。
+func TestRebuildLeftoverAlias(t *testing.T) {
+	swap := func(b *builder) {
+		if err := b.swap(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, again := range []bool{false, true} { // again：另一个写入者按切换前看到的样子，又给在用的索引加了一次别名
+		f, x := newFakeES(t)
+		jan, feb := time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+		docs := []document{msgDoc("1", jan, "一月的"), msgDoc("2", feb, "二月的第一条"), msgDoc("3", jan, "一月的又一条")}
+		x.mustWrite(t, docs[0])
+		x.rebuild(t, docs[:1], func(b *builder) {
+			f.waiting = func(index string) {
+				if index == "im-msg-2027.02-r1" {
+					swap(b)
+				}
+			}
+			x.mustWrite(t, docs[1])
+			f.waiting = nil
+		})
+		if l, err := x.layout(t.Context(), messages); err != nil || l.building["2027.02"] == "" || l.live["2027.01"] != "im-msg-2027.01-r1" {
+			t.Fatalf("切换后的索引 = %+v %v，应留下二月的“重建中”", l, err)
+		}
+		x.mustWrite(t, docs[2])
+		if _, ok := f.aliases["im-msg-2027.01-r1"]["im-msg-building"]; ok {
+			t.Error("在用的索引又成了“重建中”")
+		}
+		if again {
+			if err := x.create(t.Context(), "im-msg-2027.01-r1", "im-msg-building", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		x.rebuild(t, docs, swap)
+		if got := f.live("im-msg"); len(got) != 3 {
+			t.Errorf("又加了一次 %v：再重建后剩 %v，应有 3 条", again, got)
+		}
+		if l, err := x.layout(t.Context(), messages); err != nil || len(l.building) != 0 || l.live["2027.01"] != "im-msg-2027.01-r2" {
+			t.Errorf("又加了一次 %v：再重建后的索引 = %+v %v", again, l, err)
+		}
+	}
 }
 
 func TestRetry(t *testing.T) {

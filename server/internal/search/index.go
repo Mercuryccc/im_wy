@@ -135,10 +135,8 @@ func (x *Index) create(ctx context.Context, name, alias string, body obj) error 
 		err = nil
 	}
 	if err == nil {
-		err = x.es.Do(ctx, http.MethodGet, "/_cluster/health/"+name+"?wait_for_status=yellow&timeout=30s", nil, nil)
-		if es.IsStatus(err, http.StatusRequestTimeout) {
-			err = fmt.Errorf("%w：分片一直没有就绪", es.ErrUnavailable)
-		}
+		// 不等 yellow：主分片还在初始化的新索引已经算 yellow，这时还不能查
+		err = x.waitHealth(ctx, "/"+name+"?wait_for_active_shards=1&timeout=30s")
 	}
 	if err == nil {
 		err = x.es.Do(ctx, http.MethodPost, "/_aliases", obj{"actions": []obj{{"add": obj{"index": name, "alias": alias}}}}, nil)
@@ -147,6 +145,19 @@ func (x *Index) create(ctx context.Context, name, alias string, body obj) error 
 		return fmt.Errorf("建索引 %s：%w", name, err)
 	}
 	return nil
+}
+
+// waitHealth 等集群健康接口的条件满足，target 是索引名和条件；等不到时算不可用。
+// Elasticsearch 8.0 起等不到也返回 200，要看 timed_out；更早的版本返回 408。
+func (x *Index) waitHealth(ctx context.Context, target string) error {
+	var h struct {
+		TimedOut bool `json:"timed_out"`
+	}
+	err := x.es.Do(ctx, http.MethodGet, "/_cluster/health"+target, nil, &h)
+	if h.TimedOut || es.IsStatus(err, http.StatusRequestTimeout) {
+		return fmt.Errorf("%w：分片一直没有就绪", es.ErrUnavailable)
+	}
+	return err
 }
 
 // document 是要写进索引的一份文档。
@@ -247,9 +258,9 @@ func (x *Index) targets(ctx context.Context, f *family, l layout, period string)
 		l.live[period] = name
 	}
 	names := []string{l.live[period]}
-	if l.buildRev > 0 {
+	// 名字和在用的一样，说明这个月已经换好、“重建中”是上次留下来的：再放进去的话，下次重建会把它当成新的换回来，再连同真正的新索引一起删掉
+	if name := x.indexName(f, period, l.buildRev); l.buildRev > 0 && name != l.live[period] {
 		if l.building[period] == "" { // 重建期间跨了月
-			name := x.indexName(f, period, l.buildRev)
 			if err := x.create(ctx, name, x.building(f), nil); err != nil {
 				return nil, err
 			}

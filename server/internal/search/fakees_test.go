@@ -20,6 +20,7 @@ type fakeES struct {
 	down    bool
 	refuse  string                     // 这个地址返回 503
 	slow    int                        // 新索引的分片接下来几次都等不到就绪
+	waiting func(index string)         // 等索引就绪时先做的事
 	reject  string                     // 含有这段文字的文档写不进去
 	once    []int                      // 接下来几份文档的结果，用完照常
 	during  func()                     // 第一次批量写入时发生的事
@@ -41,6 +42,9 @@ func newFakeES(t *testing.T) (*fakeES, *Index) {
 }
 
 func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if index, ok := strings.CutPrefix(r.URL.Path, "/_cluster/health/"); ok && f.waiting != nil {
+		f.waiting(index)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.down || f.refuse != "" && r.URL.Path == f.refuse {
@@ -88,7 +92,7 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = obj{"aggregations": obj{"days": obj{"buckets": days}}}
 	case strings.HasPrefix(name, "_cluster/health/") && f.slow > 0:
 		f.slow--
-		w.WriteHeader(http.StatusRequestTimeout)
+		out = obj{"status": "red", "timed_out": true}
 	case strings.Contains(name, "/"): // 模板、设置、刷新、搜索
 	case r.Method == http.MethodPut && f.docs[name] != nil:
 		w.WriteHeader(http.StatusBadRequest)

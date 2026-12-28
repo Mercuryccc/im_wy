@@ -26,7 +26,7 @@ docker rm -f "$name" > /dev/null 2>&1 || true # 数据在卷里，删容器不�
 docker run -d --name "$name" -p 127.0.0.1:9201:9200 -v "$name:/usr/share/elasticsearch/data" --ulimit nofile=65536:65536 \
   -e discovery.type=single-node -e xpack.security.enabled=false -e "ES_JAVA_OPTS=-Xms$heap -Xmx$heap" "$image" > /dev/null
 for _ in $(seq 120); do
-  curl -fsS "$IM_BENCH_ES_URL/_cluster/health?wait_for_status=yellow&timeout=5s" > /dev/null 2>&1 && break
+  curl -fsS "$IM_BENCH_ES_URL/_cluster/health?wait_for_status=yellow&timeout=5s" 2> /dev/null | grep -q '"timed_out":false' && break # 等不到也返回 200
   sleep 2
 done
 curl -fsS "$IM_BENCH_ES_URL/_cluster/health" > /dev/null || { docker logs --tail 50 "$name" >&2; exit 1; }
