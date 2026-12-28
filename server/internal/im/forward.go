@@ -81,6 +81,7 @@ func (s *Service) Forward(ctx context.Context, userID, convID int64, req protoco
 	if len(bad) > 0 {
 		return nil, fail(http.StatusBadRequest, protocol.CodeInvalidRequest, "有消息不能转发", map[string]any{"msg_ids": bad})
 	}
+	conv.Name = nameSeen(conv, me)
 	tmpl, err := s.forwardContents(ctx, conv, me.UserID, msgs, req.Mode)
 	if err != nil {
 		return nil, err

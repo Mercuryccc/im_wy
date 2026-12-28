@@ -211,8 +211,8 @@ func (s *Server) attach(ws *websocket.Conn, id int64, req protocol.WSAuthRequest
 		e = unauthorized()
 	}
 	if e != nil {
-		if w := s.adminCheckWiped(req.DeviceID); w != nil && req.Token != "" { // 离线时被远程擦除，上线才生效
-			return nil, w
+		if w := s.adminDB().wiped[req.DeviceID]; w != nil && w.access == req.Token { // 令牌是这台终端的，而它离线时被远程擦除，上线才生效
+			return nil, s.adminCheckWiped(req.DeviceID)
 		}
 		return nil, e
 	}
@@ -586,7 +586,10 @@ func (s *Server) convView(c *conv, userID int64) protocol.Conv {
 	}
 	switch c.typ {
 	case protocol.ConvTypeGroup:
-		v.Name, v.DeptID, v.OwnerID, v.Notice, v.MuteAll = c.name, c.deptID, c.ownerID, c.notice, c.muteAll
+		if v.Name, v.DeptID = convNameSeen(c, mem), c.deptID; !convActive(mem) { // 离开以后换群主、禁言、人数和公告都看不到
+			break
+		}
+		v.OwnerID, v.Notice, v.MuteAll = c.ownerID, c.notice, c.muteAll
 		v.MemberCount = len(convActiveIDs(c))
 		if c.muteAll && mem.role == protocol.ConvRoleMember {
 			v.ReadonlyReason = protocol.ConvReadonlyMuted

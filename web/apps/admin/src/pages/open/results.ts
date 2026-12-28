@@ -21,7 +21,7 @@ const REASONS: Record<string, string> = {
   internal: '服务器内部错误',
   wrong_password: '密码错误',
   account_locked: '账号已锁定',
-  account_disabled: '账号已停用',
+  account_disabled: '账号已禁用',
   out_of_scope: '不在可登录范围',
   wrong_account: '不是接入系统指定的账号',
   registration_pending: '注册申请还没有审核',
