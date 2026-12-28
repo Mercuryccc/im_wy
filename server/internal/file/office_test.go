@@ -13,10 +13,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"im/server/internal/db"
 	"im/server/internal/gotenberg"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
+	"im/server/internal/task"
 )
 
 // officeEnv 是接了假 Gotenberg 的环境：handle 决定它怎么回应，names 记下收到的文件名。
@@ -91,7 +94,7 @@ func (e *env) inTask(fn func(begin func() (*sql.Tx, error)) error) error {
 
 func (e *env) convertOnce(id BlobID, ext string, attempts int) error {
 	return e.inTask(func(begin func() (*sql.Tx, error)) error {
-		return e.svc.convertOffice(context.Background(), id, ext, attempts, begin)
+		return e.svc.convertOffice(context.Background(), id, ext, attempts, false, begin)
 	})
 }
 
@@ -294,6 +297,141 @@ func (f failConverter) Convert(context.Context, string, int64, func(io.Writer) e
 	return f.err
 }
 
+// bucket 按限额给每个对象计数，不补充。
+type bucket map[string]int
+
+func (b bucket) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	b[name+" "+subject]++
+	return b[name+" "+subject] <= lim.Count, time.Minute, nil
+}
+
+// 同一个人 10 分钟里排得太多时进慢队列，别人的仍走快队列；内容已经排过的不计。从慢队列转出来的 PDF，正文也在慢队列里抽取。
+func TestSlowLane(t *testing.T) {
+	e := newOfficeEnv(t)
+	ctx := context.Background()
+	used := bucket{}
+	e.svc.limiter = used
+	lanes := func() string {
+		return fmt.Sprint(e.tasks("file.extract_text"), e.tasks("file.extract_text_slow"), e.tasks("file.preview"), e.tasks("file.preview_slow"))
+	}
+	for i := range limitDerived.Count - 1 {
+		e.upload(t, fmt.Sprintf("%d.txt", i), fmt.Append(nil, "正文", i))
+	}
+	e.upload(t, "再传一次.txt", []byte("正文0"))
+	e.upload(t, "照片.png", []byte("不抽取"))
+	e.upload(t, "第二十个.docx", []byte("PK\x03\x04 1"))
+	if got := lanes(); got != "19 0 1 0" || used["file.derived 1"] != limitDerived.Count {
+		t.Fatalf("没超出时 = %s，计数 %v", got, used)
+	}
+	e.upload(t, "超出的.txt", []byte("超出"))
+	_, slow := e.upload(t, "超出的.docx", []byte("PK\x03\x04 2"))
+	if got := lanes(); got != "19 1 1 1" {
+		t.Errorf("超出以后 = %s", got)
+	}
+	queue := func(name, who string) {
+		t.Helper()
+		id := e.blobOf(t, e.file(t, 1, "chat", e.conv, []byte(name+who)))
+		if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+			tx, err := begin()
+			if err != nil {
+				return err
+			}
+			return e.svc.queueBlob(ctx, e.svc.q.WithTx(tx), id, name, e.svc.laneOf(ctx, who))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue("别人的.txt", byUser(2))
+	queue("应用的.docx", byApp(1))
+	if got := lanes(); got != "20 1 2 1" {
+		t.Errorf("别人的 = %s", got)
+	}
+	e.handle = respond(200, makePDF("slow"))
+	if err := e.inTask(func(begin func() (*sql.Tx, error)) error {
+		return e.svc.convertOffice(ctx, slow, "docx", 0, true, begin)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := lanes(); got != "20 2 2 1" {
+		t.Errorf("慢队列转好以后 = %s", got)
+	}
+	// 预览时补排的算在请求的人头上。
+	office := e.svc.office
+	e.svc.office = nil
+	old, _ := e.upload(t, "以前上传的.pptx", []byte("PK\x03\x04 3"))
+	e.svc.office = office
+	delete(used, "file.derived 1")
+	if _, err := e.svc.Preview(ctx, 1, old); err != nil || lanes() != "20 2 3 1" || used["file.derived 1"] != 1 {
+		t.Errorf("预览时补排 = %s，%v，计数 %v", lanes(), err, used)
+	}
+	reg := task.NewRegistry()
+	e.svc.RegisterTasks(reg)
+	for _, k := range []task.Kind{KindExtractTextSlow, KindPreviewSlow} {
+		if s := k.Summary([]byte(`{"blob":"ab"}`)); s != "blob ab" || k.Name == KindExtractText.Name || k.Name == KindPreview.Name {
+			t.Errorf("任务 %s 的说明 = %q", k.Name, s)
+		}
+	}
+}
+
+// holdConverter 转换时停住，直到 release。
+type holdConverter struct {
+	began, release chan struct{}
+}
+
+func (h holdConverter) Convert(ctx context.Context, _ string, _ int64, _ func(io.Writer) error, read func(io.Reader) error) error {
+	select {
+	case h.began <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-h.release:
+		return read(strings.NewReader("%PDF"))
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// 快慢两条队列合起来一次也只转一个：后一个在轮到以前仍是排队中，任务到期就放弃等待。
+func TestOfficeOneAtATime(t *testing.T) {
+	e := newOfficeEnv(t)
+	hold := holdConverter{make(chan struct{}), make(chan struct{})}
+	e.svc.office = hold
+	_, a := e.upload(t, "a.docx", []byte("PK\x03\x04 a"))
+	_, b := e.upload(t, "b.docx", []byte("PK\x03\x04 b"))
+	status := func(id BlobID) (s string) {
+		_ = e.conn.QueryRow("SELECT preview_status FROM blobs WHERE id = ?", id[:]).Scan(&s)
+		return s
+	}
+	done := make(chan error, 2)
+	run := func(ctx context.Context, id BlobID, slow bool) {
+		done <- e.inTask(func(begin func() (*sql.Tx, error)) error { return e.svc.convertOffice(ctx, id, "docx", 0, slow, begin) })
+	}
+	go run(context.Background(), a, true)
+	<-hold.began
+	short, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	run(short, b, false)
+	if err := <-done; !errors.Is(err, context.DeadlineExceeded) || status(a) != "converting" || status(b) != "queued" {
+		t.Errorf("等到期 = %v，%s %s", err, status(a), status(b))
+	}
+	go run(context.Background(), b, false)
+	select {
+	case <-hold.began:
+		t.Fatal("同时转了两个")
+	case <-time.After(200 * time.Millisecond):
+	}
+	hold.release <- struct{}{}
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	<-hold.began
+	hold.release <- struct{}{}
+	if err := <-done; err != nil || status(a) != "ready" || status(b) != "ready" {
+		t.Errorf("都转完 = %v，%s %s", err, status(a), status(b))
+	}
+}
+
 // 没排过的首次请求预览时补排一次；超过 100 MB 的不转换；没接 Gotenberg 时不能预览。
 func TestOfficeQueue(t *testing.T) {
 	e := newOfficeEnv(t)
@@ -353,16 +491,16 @@ func TestQueueText(t *testing.T) {
 		has, want bool
 		task      string
 	}{
-		{"a.PDF", "", false, true, true, "file.extract_text"},
-		{"b.md", "", false, true, true, "file.extract_text"},
-		{"c.docx", fmt.Sprint("size = ", officeMaxBytes), false, true, true, "file.preview"},
+		{"a.PDF", "", false, true, true, "file.extract_text_slow"},
+		{"b.md", "", false, true, true, "file.extract_text_slow"},
+		{"c.docx", fmt.Sprint("size = ", officeMaxBytes), false, true, true, "file.preview_slow"},
 		{"d.docx", fmt.Sprint("size = ", officeMaxBytes+1), false, true, false, ""},
 		{"e.docx", "", true, true, false, ""},
 		{"f.zip", "", false, false, false, ""},
 		{"g.docx", "preview_status = 'failed'", false, true, false, ""},
 		{"h.docx", "preview_status = 'timeout'", false, true, false, ""},
 		{"i.docx", "preview_status = 'converting'", false, true, true, ""},
-		{"j.docx", "preview_status = 'ready', preview_blob_id = id", true, true, true, "file.extract_text"},
+		{"j.docx", "preview_status = 'ready', preview_blob_id = id", true, true, true, "file.extract_text_slow"},
 		{"k.pdf", "text_status = 'failed'", false, true, false, ""},
 		{"l.txt", "text_status = 'ready'", false, true, true, ""},
 	} {
@@ -400,7 +538,7 @@ func TestRenameRetriesText(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return e.svc.RenameSpaceFile(ctx, tx, id, name)
+			return e.svc.RenameSpaceFile(ctx, tx, id, 1, name)
 		}); err != nil {
 			t.Fatal(err)
 		}

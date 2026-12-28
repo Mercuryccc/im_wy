@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"im/server/internal/gateway"
@@ -21,6 +22,9 @@ func (s *Service) handleSyncConvs(ctx context.Context, c *gateway.Conn, _ json.R
 // SyncConvs 返回本人的会话，按置顶优先、最后一条消息时间倒序。含已离开的群；不含还没有消息的单聊、应用会话和
 // 文件传输助手，也不含从列表移除后没有新消息的会话。
 func (s *Service) SyncConvs(ctx context.Context, userID int64) (*protocol.SyncConvsResponse, error) {
+	if err := s.rateLimit(ctx, "sync.convs", strconv.FormatInt(userID, 10), limitSyncConvs, "请求得太快了，请稍后再试"); err != nil {
+		return nil, err
+	}
 	items, err := s.store.UserConvs(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -121,6 +125,14 @@ func (s *Service) convViews(ctx context.Context, userID int64, items []ConvItem)
 	return out, nil
 }
 
+// nameSeen 是成员看到的群名：离开以后一直是离开时的。
+func nameSeen(c Conv, m Member) string {
+	if m.Status != protocol.ConvStatusActive {
+		return cmp.Or(m.LeftName, c.Name)
+	}
+	return c.Name
+}
+
 func (s *Service) convView(ctx context.Context, it ConvItem, counts map[int64]int, people map[int64]Person) (protocol.Conv, error) {
 	c, m := it.Conv, it.Member
 	v := protocol.Conv{ID: c.ID, Type: c.Type, CreatedAt: c.CreatedAt, MaxSeq: it.VisibleMax(), Role: m.Role,
@@ -128,11 +140,15 @@ func (s *Service) convView(ctx context.Context, it ConvItem, counts map[int64]in
 		Pinned: m.Pinned, Muted: m.Muted, HiddenSeq: m.HiddenSeq, MemberCount: 1}
 	switch c.Type {
 	case protocol.ConvTypeGroup:
-		v.Name, v.OwnerID, v.DeptID, v.MuteAll, v.MemberCount = c.Name, c.OwnerID, c.DeptID, c.MuteAll, counts[c.ID]
-		if m.Status == protocol.ConvStatusActive && c.MuteAll && m.Role == protocol.ConvRoleMember {
+		v.Name, v.DeptID, v.MemberCount = nameSeen(c, m), c.DeptID, 0
+		if m.Status != protocol.ConvStatusActive { // 离开以后换群主、禁言、人数和公告都看不到
+			break
+		}
+		v.OwnerID, v.MuteAll, v.MemberCount = c.OwnerID, c.MuteAll, counts[c.ID]
+		if c.MuteAll && m.Role == protocol.ConvRoleMember {
 			v.ReadonlyReason = protocol.ConvReadonlyMuted
 		}
-		if m.Status == protocol.ConvStatusActive && c.NoticeText != "" && c.NoticeAt != nil { // 离开后不再看到新公告
+		if c.NoticeText != "" && c.NoticeAt != nil {
 			v.Notice = &protocol.ConvNotice{Text: c.NoticeText, UpdatedAt: *c.NoticeAt,
 				UpdatedBy: protocol.UserRef{ID: c.NoticeBy, DisplayName: people[c.NoticeBy].Name}}
 		}

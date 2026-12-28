@@ -97,6 +97,13 @@ func TestKickDevice(t *testing.T) {
 		t.Errorf("日志 = %+v", a)
 	}
 	want(t, "已经下线", e.call(t, root, "POST", "/devices/dv_w1/kick", nil, nil), "404 not_found")
+
+	// 登录已经失效、长连接还在的，再点一次能断开。
+	e.connect(wang, "dv_w1")
+	want(t, "连接还在", e.call(t, root, "POST", "/devices/dv_w1/kick", nil, nil), "204")
+	if !slices.Equal(e.kicks, []string{"dv_w1 device_removed", "dv_w1 device_removed"}) || e.Online("dv_w1") {
+		t.Errorf("踢下线 = %q", e.kicks)
+	}
 }
 
 func TestWipeDevice(t *testing.T) {
@@ -118,14 +125,14 @@ func TestWipeDevice(t *testing.T) {
 
 	want(t, "在线", wipe("dv_w1"), "202")
 	if resp.Wipe != "delivered" || len(e.kicks) != 0 || !slices.Equal(e.frames, []string{
-		`[dv_w1]event.push{"kind":"device_wipe","device_id":"dv_w1","msg":"管理员已清除本机的聊天数据，请重新登录"}`, "dv_w1 4003 wiped"}) {
+		`dv_w1 {"kind":"device_wipe","device_id":"dv_w1","msg":"管理员已清除本机的聊天数据，请重新登录"} 4003 wiped`}) {
 		t.Errorf("在线终端：%s，踢下线 %q，推送 %q", resp.Wipe, e.kicks, e.frames)
 	}
 	if s := e.row(t, "SELECT CONCAT(revoke_reason, ' ', revoked_at IS NOT NULL) FROM sessions WHERE device_id = 'dv_w1'"); s != "device_wiped 1" {
 		t.Errorf("会话 = %s", s)
 	}
 	want(t, "离线", wipe("dv_w2"), "202")
-	if resp.Wipe != "pending" || len(e.frames) != 2 {
+	if resp.Wipe != "pending" || len(e.frames) != 1 {
 		t.Errorf("离线终端：%s，推送 %q", resp.Wipe, e.frames)
 	}
 	if a := e.audits; len(a) != 2 || a[0].Summary != "远程擦除 王强的 Windows 终端" || a[0].Detail["online"] != true || a[1].Detail["online"] != false {
@@ -133,7 +140,7 @@ func TestWipeDevice(t *testing.T) {
 	}
 	e.logs()
 	want(t, "重复下达", wipe("dv_w1"), "202")
-	if resp.Wipe != "delivered" || len(e.frames) != 2 {
+	if resp.Wipe != "delivered" || len(e.frames) != 1 {
 		t.Errorf("重复下达：%s，推送 %q", resp.Wipe, e.frames)
 	}
 	e.wantLogs(t, "重复下达")
@@ -152,8 +159,13 @@ func TestWipeDevice(t *testing.T) {
 	if got := state(); got != "dv_w1 false delivered, dv_web false , dv_w2 false pending" {
 		t.Errorf("列表 = %s", got)
 	}
-	_, err := e.auth.AuthenticateDevice(t.Context(), "imat_x", "dv_w2")
-	if err == nil || !strings.Contains(err.Error(), "device_wiped") {
+	if _, err := e.auth.AuthenticateDevice(t.Context(), "at_x", "dv_w2"); err == nil || !strings.Contains(err.Error(), "unauthorized") || !strings.HasSuffix(state(), "dv_w2 false pending") {
+		t.Errorf("拿别的令牌建连 = %v，%s", err, state())
+	}
+	own := "at_dv_w2"
+	h := sha256.Sum256([]byte(own))
+	e.exec(t, "UPDATE sessions SET access_hash = ? WHERE device_id = 'dv_w2'", h[:])
+	if _, err := e.auth.AuthenticateDevice(t.Context(), own, "dv_w2"); err == nil || !strings.Contains(err.Error(), "device_wiped") {
 		t.Errorf("擦除后建连 = %v", err)
 	}
 	if got := state(); !strings.HasSuffix(got, "dv_w2 false delivered") {

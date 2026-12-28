@@ -17,6 +17,7 @@ import (
 	"im/server/internal/ca"
 	"im/server/internal/db"
 	"im/server/internal/gateway"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 	"im/server/internal/settings"
 	"im/server/internal/signedmsg"
@@ -27,6 +28,10 @@ import (
 const (
 	offlineMaxItems = 100
 )
+
+// limitOffline 是补传入库的限额：持续每秒 20 条，和 msg.send 一样；突发 1000 条，留给恢复时集中补传。
+// 按签名里的发送者计，谁交的都算他的，所以替别人补传的人不受影响。
+var limitOffline = kv.Limit{Count: 1000, Per: 50 * time.Second}
 
 // Certs 是设备证书模块（*ca.Service）。
 type Certs interface {
@@ -88,7 +93,7 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		return err
 	}
 	if old, err := s.store.MessageByID(ctx, id); err == nil {
-		return s.offlineExists(ctx, old, submitter, it.FileID, r)
+		return s.offlineExists(ctx, old, m, submitter, it.FileID, r)
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
@@ -122,6 +127,9 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	if err != nil {
 		return err
 	}
+	if err := s.limitOfflineSender(ctx, m.SenderID); err != nil {
+		return err
+	}
 	msg.prepare = func(ctx context.Context, q *db.Queries, x *Message) error {
 		if attach != nil {
 			if err := attach(ctx, q, x); err != nil {
@@ -135,14 +143,17 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		x.HLC = s.clock.clamp(hlc, now)
 		x.CreatedAt = now.UTC().Truncate(time.Millisecond)
 	})
+	if err != nil || dup { // 没有新入库的不算
+		s.refundOfflineSender(ctx, m.SenderID)
+	}
 	if errors.Is(err, ErrNotFound) {
 		return rejected(protocol.OfflineRejectConvNotFound)
 	}
 	if err != nil {
 		return err
 	}
-	if dup { // 另一方同时补传了同一条
-		return s.offlineExists(ctx, stored, submitter, it.FileID, r)
+	if dup { // 另一方同时补传了同一条，或者这个 ID 刚被占用
+		return s.offlineExists(ctx, stored, m, submitter, it.FileID, r)
 	}
 	s.pusher.Push(members, protocol.FrameMsgPush, messageView(stored), nil)
 	r.Result, r.Seq, r.HLC = protocol.OfflineResultCreated, stored.Seq, strconv.FormatInt(stored.HLC, 10)
@@ -150,8 +161,33 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	return nil
 }
 
-// offlineExists 是消息 ID 已经有了的结果，不比较内容；已有的消息还缺文件时顺便补上。
-func (s *Service) offlineExists(ctx context.Context, old Message, submitter, fileID int64, r *protocol.OfflineSyncResult) (err error) {
+// limitOfflineSender 给发送者算上一条新入库的。超出时 details 带上 sender_id：终端先交别人的，不用陪着等。
+// 在写库以前算，免得拿着会话行锁等 Redis。
+func (s *Service) limitOfflineSender(ctx context.Context, sender int64) error {
+	err := s.rateLimit(ctx, "sync.offline", strconv.FormatInt(sender, 10), limitOffline, "补传得太快了，请稍后再试")
+	var e *Error
+	if errors.As(err, &e) {
+		e.Body.Details["sender_id"] = sender
+	}
+	return err
+}
+
+// refundOfflineSender 还回算上的一条：几台终端同时补传同一条时都算过，只有一台入库。还不回去只是早一点被限，不影响这一条的结果。
+func (s *Service) refundOfflineSender(ctx context.Context, sender int64) {
+	if s.limiter == nil {
+		return
+	}
+	if err := s.limiter.Refund(context.WithoutCancel(ctx), "sync.offline", strconv.FormatInt(sender, 10), limitOffline, s.now()); err != nil {
+		s.log.WarnContext(ctx, "补传的限额没有还回去", "sender_id", sender, "err", err)
+	}
+}
+
+// offlineExists 是消息 ID 已经有了的结果：同一个人在同一个会话里的才算同一条，否则返回 id_conflict，让终端留着原文，
+// 也不把已有的那条在哪里告诉提交者。不比较内容：在线发过、没收到应答又转直连的会不一样。已有的消息还缺文件时顺便补上。
+func (s *Service) offlineExists(ctx context.Context, old Message, m protocol.OfflineSignedMessage, submitter, fileID int64, r *protocol.OfflineSyncResult) (err error) {
+	if old.SenderKind != protocol.SenderUser || old.SenderID != m.SenderID || old.ConvID != m.ConvID {
+		return rejected(protocol.OfflineRejectIDConflict)
+	}
 	r.Result, r.ConvID, r.Seq, r.HLC = protocol.OfflineResultExists, old.ConvID, old.Seq, strconv.FormatInt(old.HLC, 10)
 	r.FileAttached, err = s.offlineAttach(ctx, old, submitter, fileID)
 	return err
@@ -210,6 +246,7 @@ func (s *Service) checkOfflineSig(ctx context.Context, raw []byte, b64 string, m
 }
 
 // offlineConv 核对会话能补传，发送者和提交者在时间点 at 上是成员；返回会话、发送者现在的身份和在会话中的成员。
+// 时间点是发送者自己写的，所以发送者已经离开时，只收仍在会话里的人代交的：这样的消息当时确实有人收到。
 func (s *Service) offlineConv(ctx context.Context, m protocol.OfflineSignedMessage, submitter int64, at time.Time) (Conv, Member, []int64, error) {
 	notFound := rejected(protocol.OfflineRejectConvNotFound)
 	conv, err := s.store.Conv(ctx, m.ConvID)
@@ -236,12 +273,19 @@ func (s *Service) offlineConv(ctx context.Context, m protocol.OfflineSignedMessa
 	if !ok {
 		return conv, sender, nil, rejected(protocol.OfflineRejectNotMember)
 	}
-	if submitter != m.SenderID {
-		if _, ok, err := s.memberAt(ctx, conv.ID, submitter, at); err != nil {
-			return conv, sender, nil, err
-		} else if !ok {
-			return conv, sender, nil, rejected(protocol.OfflineRejectSubmitterNotMember)
+	left := sender.Status != protocol.ConvStatusActive
+	if submitter == m.SenderID {
+		if left {
+			return conv, sender, nil, rejected(protocol.OfflineRejectNotMember)
 		}
+		return conv, sender, members, nil
+	}
+	by, ok, err := s.memberAt(ctx, conv.ID, submitter, at)
+	if err != nil {
+		return conv, sender, nil, err
+	}
+	if !ok || left && by.Status != protocol.ConvStatusActive {
+		return conv, sender, nil, rejected(protocol.OfflineRejectSubmitterNotMember)
 	}
 	return conv, sender, members, nil
 }

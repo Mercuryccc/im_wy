@@ -167,7 +167,7 @@ func fileSum(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// fileNameProblem 按文件名规则检查：1～maxLen 个字符，不含 / \ : * ? " < > | 和控制字符；合规时返回空。
+// fileNameProblem 按文件名规则检查：1～maxLen 个字符，不含 / \ : * ? " < > |、控制字符和改变文字方向的字符；合规时返回空。
 func fileNameProblem(name string, maxLen int) string {
 	switch {
 	case name == "":
@@ -178,7 +178,7 @@ func fileNameProblem(name string, maxLen int) string {
 		return "invalid_char"
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
 			return "invalid_char"
 		}
 	}

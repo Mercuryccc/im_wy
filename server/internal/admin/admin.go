@@ -40,14 +40,16 @@ type Accounts interface {
 	ForceLogout(ctx context.Context, q *db.Queries, userID int64, deviceID, reason string) (*auth.ForcedLogout, error)
 	// ForceLogoutDevice 让一个终端下线，在线时收到 kicked 后断开；没有有效的登录时返回 false。
 	ForceLogoutDevice(ctx context.Context, deviceID, reason string) (bool, error)
+	// KickOnline 断开登录已经失效、长连接却还在的终端，返回有没有断开。
+	KickOnline(deviceID, reason string) bool
 }
 
 // Gateway 是长连接上的操作，由 gateway.Server 实现。
 type Gateway interface {
 	Online(deviceID string) bool
 	OnlineDevices() []gateway.Identity
-	PushDevices(deviceIDs []string, t string, d any)
-	Close(deviceID string, code int, reason string)
+	// CloseWith 推送内容为 event 的 event.push，随后以 code 断开该终端。
+	CloseWith(deviceID string, event any, code int, reason string)
 	// RecallWindowChanged 在撤回时限改了并提交以后，把现在的值推给全部在线终端。
 	RecallWindowChanged(ctx context.Context)
 }

@@ -93,13 +93,9 @@ func (e *env) Online(id string) bool {
 }
 func (e *env) OnlineDevices() []gateway.Identity { return e.online }
 
-func (e *env) PushDevices(ids []string, t string, d any) {
-	raw, _ := json.Marshal(d)
-	e.frames = append(e.frames, fmt.Sprint(ids, t, string(raw)))
-}
-
-func (e *env) Close(id string, code int, reason string) {
-	e.frames = append(e.frames, fmt.Sprint(id, " ", code, " ", reason))
+func (e *env) CloseWith(id string, event any, code int, reason string) {
+	raw, _ := json.Marshal(event)
+	e.frames = append(e.frames, fmt.Sprint(id, " ", string(raw), " ", code, " ", reason))
 }
 
 func (e *env) RecallWindowChanged(context.Context) { e.frames = append(e.frames, "recall_window") }
@@ -112,12 +108,13 @@ type kicker struct{ e *env }
 
 func (k kicker) Kick(deviceID, reason, _ string) {
 	k.e.kicks = append(k.e.kicks, deviceID+" "+reason)
+	k.e.online = slices.DeleteFunc(k.e.online, func(d gateway.Identity) bool { return d.DeviceID == deviceID })
 	if k.e.onKick != nil {
 		k.e.onKick()
 	}
 }
 func (kicker) Close(string, int, string) {}
-func (kicker) Online(string) bool        { return false }
+func (k kicker) Online(id string) bool   { return k.e.Online(id) }
 
 func (e *env) Set(_ context.Context, key, _ string, _ time.Duration) error {
 	e.kv[key] = true

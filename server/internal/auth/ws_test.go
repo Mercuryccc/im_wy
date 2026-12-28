@@ -47,6 +47,17 @@ func TestAuthenticateDevice(t *testing.T) {
 		}
 
 		e.seed.setWipe(t, a.DeviceID)
+		// 只知道设备 ID 的不算送达。
+		for _, token := range []string{"", "x", "at_nope", b.AccessToken} {
+			_, err = e.svc.AuthenticateDevice(ctx, token, a.DeviceID)
+			wantCode(t, err, protocol.CodeUnauthorized)
+		}
+		_, err = e.svc.AuthenticateDevice(ctx, a.AccessToken, b.DeviceID)
+		wantCode(t, err, protocol.CodeUnauthorized)
+		if at, ok := e.seed.wipeDelivered(t, a.DeviceID); ok {
+			t.Errorf("别的令牌建连以后算成送达了：%s", at)
+		}
+		e.revoke(a.RefreshToken) // 下达擦除时会话已经吊销
 		_, err = e.svc.AuthenticateDevice(ctx, a.AccessToken, a.DeviceID)
 		wantCode(t, err, protocol.CodeAdminDeviceWiped)
 		if _, ok := e.seed.wipeDelivered(t, a.DeviceID); !ok {

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -17,7 +18,9 @@ import (
 	"time"
 
 	"im/server/internal/ca"
+	"im/server/internal/db"
 	"im/server/internal/gateway"
+	"im/server/internal/kv"
 	"im/server/internal/protocol"
 	"im/server/internal/signedmsg"
 )
@@ -252,6 +255,131 @@ func TestOfflineDedupe(t *testing.T) {
 	}
 	if rs := []string{<-got, <-got}; !slices.Contains(rs, protocol.OfflineResultCreated) || !slices.Contains(rs, protocol.OfflineResultExists) || e.count(t, conv) != 2 {
 		t.Errorf("同时补传 = %v，共 %d 条", rs, e.count(t, conv))
+	}
+}
+
+// countLimiter 每个对象放行 left 次。
+type countLimiter struct {
+	left int
+	got  []string
+}
+
+func (l *countLimiter) Allow(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) (bool, time.Duration, error) {
+	l.got = append(l.got, fmt.Sprintf("%s %s %d/%v", name, subject, lim.Count, lim.Per))
+	l.left--
+	return l.left >= 0, 3 * time.Second, nil
+}
+
+func (l *countLimiter) Refund(_ context.Context, name, subject string, lim kv.Limit, _ time.Time) error {
+	l.got = append(l.got, fmt.Sprintf("还 %s %s %d/%v", name, subject, lim.Count, lim.Per))
+	l.left++
+	return nil
+}
+
+// 新入库的按签名里的发送者限频，已存在的、被拒绝的不计；超出时整帧返回 rate_limited，已入库的留着，重传时算已存在。
+func TestOfflineRateLimit(t *testing.T) {
+	e := newOfflineEnv(t)
+	conv := newGroup(t, e.svc.store, 1, 2, 3)
+	at := t0.Add(30 * time.Minute)
+	one, two := e.sign(t, text(2, conv, 1, at, "一")), e.sign(t, text(1, conv, 2, at, "二"))
+	three := e.sign(t, text(2, conv, 3, at, "三"))
+	bad := e.sign(t, text(4, conv, 4, at, "不是成员"))
+	lim := &countLimiter{left: 2}
+	e.svc.limiter = lim
+	from := gateway.Identity{UserID: 3, DeviceID: "dv_3", Platform: protocol.PlatformWindows}
+	batch := protocol.OfflineSyncRequest{Items: []protocol.OfflineSyncItem{one, bad, one, two, three}}
+	_, err := e.svc.SyncOffline(context.Background(), from, batch)
+	var me *Error
+	if !errors.As(err, &me) || me.Status != 429 || me.Body.Code != protocol.CodeRateLimited || me.Body.Details["retry_after"] != 3 || me.Body.Details["sender_id"] != int64(2) {
+		t.Fatalf("超出限额 = %v", err)
+	}
+	if n := e.count(t, conv); n != 2 || !slices.Equal(lim.got, []string{"sync.offline 2 1000/50s", "sync.offline 1 1000/50s", "sync.offline 2 1000/50s"}) {
+		t.Errorf("入库 %d 条，计数 %q", n, lim.got)
+	}
+	*lim = countLimiter{left: 1}
+	r, err := e.svc.SyncOffline(context.Background(), from, batch)
+	if err != nil || r.Results[0].Result != protocol.OfflineResultExists || r.Results[3].Result != protocol.OfflineResultExists ||
+		r.Results[4].Result != protocol.OfflineResultCreated || len(lim.got) != 1 {
+		t.Errorf("重传 = %+v %v，计数 %q", r, err, lim.got)
+	}
+}
+
+// 几台终端同时补传同一条：都查到还没有、都算了一次，只有入库的那台算数，别的还回去；写库出错的也还。
+func TestOfflineRefund(t *testing.T) {
+	e := newOfflineEnv(t)
+	conv := newGroup(t, e.svc.store, 1, 2, 3)
+	it := e.sign(t, text(2, conv, 1, t0.Add(30*time.Minute), "一"))
+	lim := &countLimiter{left: 9}
+	e.svc.limiter = lim
+	certs := e.svc.certs
+	e.svc.certs = takenCerts{e.certs, func() {
+		e.svc.certs = certs
+		if r := e.sync(t, 3, it)[0]; r.Result != protocol.OfflineResultCreated {
+			t.Errorf("先到的 = %+v", r)
+		}
+	}}
+	took := "sync.offline 2 1000/50s"
+	if r := e.sync(t, 1, it)[0]; r.Result != protocol.OfflineResultExists || lim.left != 8 || !slices.Equal(lim.got, []string{took, took, "还 " + took}) {
+		t.Errorf("后到的 = %+v，还剩 %d，%q", r, lim.left, lim.got)
+	}
+	e.svc.store.OnChange = func(context.Context, *db.Queries, Message) error { return errors.New("写库出错") }
+	it = e.sign(t, text(2, conv, 2, t0.Add(30*time.Minute), "二"))
+	from := gateway.Identity{UserID: 1, DeviceID: "dv_1", Platform: protocol.PlatformWindows}
+	if _, err := e.svc.SyncOffline(context.Background(), from, protocol.OfflineSyncRequest{Items: []protocol.OfflineSyncItem{it}}); err == nil || lim.left != 8 {
+		t.Errorf("写库出错 = %v，还剩 %d", err, lim.left)
+	}
+}
+
+// takenCerts 在取证书时先跑一遍 before：模拟查完消息 ID 以后、入库以前，这个 ID 被别人占用。
+type takenCerts struct {
+	fakeCerts
+	before func()
+}
+
+func (c takenCerts) Cert(ctx context.Context, serial string) (*ca.Cert, error) {
+	c.before()
+	return c.fakeCerts.Cert(ctx, serial)
+}
+
+// 消息 ID 被别的会话、别的人占用时返回 id_conflict，不说已有的那条在哪里；同一个人在同一个会话里在线发过的算已存在。
+func TestOfflineIDConflict(t *testing.T) {
+	e := newOfflineEnv(t)
+	conv, other := newGroup(t, e.svc.store, 1, 2, 3), newGroup(t, e.svc.store, 2, 3)
+	at := t0.Add(30 * time.Minute)
+	put := func(uid, conv int64, n int) {
+		t.Helper()
+		if _, err := e.send(uid, conv, n, protocol.MsgKindText, `{"text":"占用"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(3, other, 1)
+	put(3, conv, 2)
+	put(2, other, 3)
+	put(2, conv, 4)
+	put(2, conv, 5)
+	e.exec(t, "UPDATE messages SET sender_kind = 'app' WHERE id = ?", idBytes(5))
+	conflict := func(name string, uid int64, r protocol.OfflineSyncResult, n int) {
+		t.Helper()
+		want := protocol.OfflineSyncResult{ID: testID(n).String(), Result: protocol.OfflineResultRejected, ConvID: conv, Reason: protocol.OfflineRejectIDConflict}
+		if r != want {
+			t.Errorf("%s，%d 提交 = %+v", name, uid, r)
+		}
+	}
+	for n, name := range map[int]string{1: "别人在别的会话", 2: "别人在同一个会话", 3: "本人在别的会话", 5: "应用发的"} {
+		for _, uid := range []int64{2, 1} {
+			conflict(name, uid, e.sync(t, uid, e.sign(t, text(2, conv, n, at, "原文")))[0], n)
+		}
+	}
+	if r := e.sync(t, 1, e.sign(t, text(2, conv, 4, at, "原文")))[0]; r.Result != protocol.OfflineResultExists || r.Seq != 2 || r.ConvID != conv {
+		t.Errorf("在线发过的 = %+v", r)
+	}
+	// 查的时候还没有、入库时才撞上的也一样。
+	for n, where := range map[int]int64{6: other, 7: conv} {
+		e.svc.certs = takenCerts{e.certs, func() { put(3, where, n) }}
+		conflict("入库时撞上", 2, e.sync(t, 2, e.sign(t, text(2, conv, n, at, "原文")))[0], n)
+	}
+	if n := e.count(t, conv); n != 4 {
+		t.Errorf("会话里 %d 条，应为 4 条", n)
 	}
 }
 

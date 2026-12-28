@@ -10,6 +10,7 @@ import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
 import { revealFile } from '../desktop/download'
 import SaveDialog from '../files/SaveDialog.vue'
+import { isAppLink } from '../files/app-link'
 import { openLink } from '../files/links'
 import { downloadFile, isDownloaded, isInterrupted, savedPathOf } from '../im/transfers'
 import { openPreview, openSource, target as previewing } from '../preview/state'
@@ -150,6 +151,7 @@ onBeforeUnmount(() => {
               class="tx"
               :text="e.app.text"
               :cites="e.sources?.map((s) => s.no)"
+              :linkable="e.ai ? isAppLink : undefined"
               @open="openLink"
               @cite="(no) => openSource(e.sources!.find((s) => s.no === no)!)"
             />
@@ -168,7 +170,7 @@ onBeforeUnmount(() => {
                 :key="k"
               >
                 <a
-                  v-if="seg.type === 'link'"
+                  v-if="seg.type === 'link' && (!e.ai || isAppLink(seg.href))"
                   :href="seg.href"
                   target="_blank"
                   rel="noopener noreferrer"

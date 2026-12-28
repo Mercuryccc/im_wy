@@ -475,7 +475,10 @@ const orgMissing = orgFailed
           <div class="sech">
             <span class="lb">共同群组</span>
           </div>
-          <p class="gtx">
+          <p
+            class="gtx"
+            :class="{ none: !commonGroups.length }"
+          >
             {{ commonGroups.length ? commonGroups.join('、') : (isMe ? '—' : '还没有共同的群') }}
           </p>
         </section>
@@ -734,6 +737,9 @@ const orgMissing = orgFailed
   font-size: 13px;
   line-height: 22px;
   color: var(--ink);
+}
+.gtx.none {
+  color: var(--ink3);
 }
 .pfn {
   margin: auto 0 0;

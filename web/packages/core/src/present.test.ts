@@ -21,6 +21,7 @@ import {
   formatFileSize,
   fileBadge,
 } from './present'
+import { trimUrl } from './markdown'
 import type { StoredConversation, StoredMessage } from './store-adapter'
 
 const names: Record<number, string> = { 9: '王强', 21: '李娜', 12: '赵磊', 17: '张伟', 31: '刘洋' }
@@ -258,6 +259,61 @@ describe('正文切分', () => {
     expect(splitText('@AI 助手 哪天发布', names)[0]).toMatchObject({ type: 'mention', text: '@AI 助手', ai: true })
     const answer = { sender_kind: 'app', ai: { reply_to: { msg_id: 'q', seq: 1, sender_id: 9 } } } as unknown as StoredMessage
     expect([answersMe(answer, { type: 'group' }, 9), answersMe(answer, { type: 'group' }, 17), answersMe(answer, { type: 'app' }, 9)]).toEqual([true, false, false])
+  })
+
+  it('没有正文：没有片段', () => {
+    for (const text of ['', undefined as unknown as string]) expect(splitText(text, [{ name: '王强', userId: 9 }])).toEqual([])
+  })
+
+  it('5000 字全是 @、被 @ 的有 500 人：很快切完', () => {
+    const people = Array.from({ length: 500 }, (_, i) => ({ name: `王${String.fromCharCode(0x4e00 + i)}`, userId: i + 1 }))
+    const start = performance.now()
+    expect(splitText('@王一'.repeat(1666), people)).toHaveLength(1666)
+    expect(splitText('@'.repeat(5000), people)).toHaveLength(1)
+    expect(splitText('https://'.repeat(625), people)).toHaveLength(1)
+    expect(performance.now() - start).toBeLessThan(200)
+  })
+
+  it('随机的正文和名字：和逐个名字从头找的写法结果一样', () => {
+    /** 原来的写法：每切一段，拿每个名字把剩下的从头找一遍，取最靠前的。 */
+    const slow = (text: string, mentions: Parameters<typeof splitText>[1] = []) => {
+      const named = mentions.filter((m) => !m.all && m.name).sort((a, b) => b.name.length - a.name.length)
+      if (mentions.some((m) => m.all)) named.push({ name: '所有人', all: true })
+      const out: Array<Record<string, unknown>> = []
+      for (let rest = text; rest; ) {
+        let best: { index: number; length: number; mention?: (typeof named)[number] } | undefined
+        for (const mention of named) {
+          const index = rest.indexOf(`@${mention.name}`)
+          if (index >= 0 && (!best || index < best.index)) best = { index, length: mention.name.length + 1, mention }
+        }
+        const link = /https?:\/\/[^\s<>"'`，。；！？、（）【】《》“”]+/.exec(rest)
+        if (link && (!best || link.index < best.index)) best = { index: link.index, length: link[0].length }
+        if (!best) {
+          out.push({ type: 'text', text: rest })
+          break
+        }
+        const { index, length, mention } = best
+        if (index) out.push({ type: 'text', text: rest.slice(0, index) })
+        const hit = rest.slice(index, index + length)
+        if (mention) out.push({ type: 'mention', text: hit, userId: mention.userId, all: mention.all, ai: mention.ai })
+        else {
+          const url = trimUrl(hit, '。，、；：！？）】》”’,.;:!?]')
+          out.push({ type: 'link', text: url, href: url })
+          if (url !== hit) out.push({ type: 'text', text: hit.slice(url.length) })
+        }
+        rest = rest.slice(index + length)
+      }
+      return out
+    }
+    let seed = 7
+    const pick = <T>(list: readonly T[]): T => list[(seed = (seed * 48271) % 2147483647) % list.length]!
+    const PARTS = ['@', '王', '强', '王强', '王强强', '所有人', '所', 'AI 助手', ' ', '，', '.', ')', '(', 'h', 'http', 'https://', 'http://', 'a.b/c', '😀', '\n', '@王强', '@所有人', '[', '$&'] as const
+    const NAMES = ['王', '王强', '王强强', '强', '所', '所有人', '所有人甲', 'AI 助手', '[', '$&', '😀', '', 'https://a', '王强 '] as const
+    for (let n = 0; n < 5_000; n++) {
+      const text = Array.from({ length: pick([0, 1, 5, 20, 40]) }, () => pick(PARTS)).join('')
+      const names = Array.from({ length: pick([0, 1, 3, 8]) }, (_, i) => (pick([0, 0, 0, 1]) ? { name: '所有人', all: true } : { name: pick(NAMES), userId: i + 1 }))
+      expect(splitText(text, names), JSON.stringify([text, names])).toEqual(slow(text, names))
+    }
   })
 
   it('mentionNames 以 mentions 为准，取不到姓名的人不生成', () => {

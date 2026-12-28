@@ -35,7 +35,7 @@ const columns = computed<ColumnDef[]>(() => {
   const extra = (cols: ColumnDef[]): ColumnDef[] => (wide.value ? cols : [])
   return [
     { prop: 'display_name', label: '姓名', width: 168, slot: true },
-    { prop: 'employee_no', label: '工号', width: 104, slot: true },
+    { prop: 'employee_no', label: '工号', width: 144, slot: true },
     { prop: 'depts', label: '部门', minWidth: 160, slot: true },
     { prop: 'title', label: '职务', width: 132, slot: true },
     ...extra([
