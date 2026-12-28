@@ -167,7 +167,8 @@ func (r *outageReport) cut(c cut) {
 	}
 }
 
-// function 汇总一种功能在这一段里的情况。停着时算到服务自己能用为止，含停掉那一刻正在做的。
+// function 汇总一种功能在这一段里的情况。停着时算到服务自己能用为止，含停掉那一刻正在做的；
+// 停下一个服务时还没做完的算下一段：AI 写作要好几秒，做到一半 Redis 停了，不能算成 MySQL 没恢复。
 func (r *outageReport) function(c cut, name string) {
 	want, may := c.may[name]
 	var before, took []time.Duration
@@ -179,7 +180,7 @@ func (r *outageReport) function(c cut, name string) {
 		if t.to < r.cuts[0].stopped && t.why == "" {
 			before = append(before, used)
 		}
-		if t.to < c.stopped || t.from >= c.to {
+		if t.to < c.stopped || t.to >= c.to {
 			continue
 		}
 		if t.from >= last.from {

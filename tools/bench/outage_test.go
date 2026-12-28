@@ -78,7 +78,10 @@ func (c *outageCase) run(t *testing.T) (string, error) {
 }
 
 func TestOutageReport(t *testing.T) {
-	got, err := fineOutage(redisCut).run(t)
+	fine := fineOutage(redisCut)
+	// 第 85 秒开始，做到一半停了下一个服务：算下一段的
+	fine.probes.Events = append(fine.probes.Events, [4]any{"AI写作", int64(85000), 6000, "HTTP 500"})
+	got, err := fine.run(t)
 	if err != nil {
 		t.Errorf("都符合要求却报了：%v\n%s", err, got)
 	}
