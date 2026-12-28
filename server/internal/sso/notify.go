@@ -1,6 +1,7 @@
 package sso
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -27,19 +28,35 @@ import (
 // 单点退出通知（docs/api/sso.md「单点退出」）：结束会话时在同一个事务里给每个登录过的系统投一个任务，im-worker 逐个发送。
 
 const (
-	noticeTimeout  = 15 * time.Second // 一次请求从连接到收到响应最多等多久
+	noticeTimeout  = 5 * time.Second  // 一次请求从连接到收到响应最多等多久
+	noticeTotal    = 30 * time.Second // 一条通知的全部请求（CAS 每张票据一个）最多用多久
 	connectTimeout = 5 * time.Second
 	logoutTokenTTL = 2 * time.Minute
 	logoutEvent    = "http://schemas.openid.net/event/backchannel-logout"
 	noticeTarget   = "sso_notice:" // 操作日志的 target，后面是任务 ID：同一条通知的几次尝试相同
 )
 
-// KindNotify 是发一条退出通知的任务。
-var KindNotify = task.Kind{Name: "sso.logout_notify", Queue: "sso.logout", Summary: func(payload []byte) string {
+// 发退出通知的任务按应用分在几条队列里，每条同时发 2 个：某个系统响应很慢时，只影响和它同一条的。
+const noticeQueues = 4
+
+var noticeKinds = func() (out [noticeQueues]task.Kind) {
+	for i := range out {
+		out[i] = task.Kind{Name: "sso.logout_notify", Queue: "sso.logout", Summary: noticeSummary}
+		if i > 0 {
+			out[i].Name, out[i].Queue = fmt.Sprintf("%s_%d", out[i].Name, i+1), fmt.Sprintf("%s_%d", out[i].Queue, i+1)
+		}
+	}
+	return out
+}()
+
+// NoticeKind 是给应用 appID 发退出通知的任务。
+func NoticeKind(appID int64) task.Kind { return noticeKinds[appID%noticeQueues] }
+
+func noticeSummary(payload []byte) string {
 	var n notice
 	_ = json.Unmarshal(payload, &n)
 	return fmt.Sprintf("应用 %d，单点登录会话 %s", n.AppID, n.SessionID)
-}}
+}
 
 // notice 是任务的内容。票据不放在里面，发送时再从会话里取：任务失败后内容会留在死信里。
 type notice struct {
@@ -65,7 +82,7 @@ func (s *Sessions) revoke(ctx context.Context, q *db.Queries, sess *session, at 
 		return err
 	}
 	for _, id := range ids {
-		if _, err := task.EnqueueTo(ctx, q, KindNotify, notice{SessionID: sess.sid(), AppID: id, UserID: sess.userID}, at); err != nil {
+		if _, err := task.EnqueueTo(ctx, q, NoticeKind(id), notice{SessionID: sess.sid(), AppID: id, UserID: sess.userID}, at); err != nil {
 			return err
 		}
 	}
@@ -160,6 +177,8 @@ func usedProtocol(appID int64, to db.SSONoticeRow) (proto string, tickets []stri
 // send 向应用登记的退出地址发通知：OIDC 发一个退出令牌，CAS 每张票据发一个请求。
 // 返回对方的 HTTP 状态，没收到响应时为 0；几张票据里有没成功的，返回最后一次没成功的。
 func (s *Service) send(ctx context.Context, n notice, to db.SSONoticeRow, proto string, tickets []string) (status int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.noticeTotal, noticeTotal))
+	defer cancel()
 	now := s.now()
 	switch {
 	case to.LogoutUrl == "":
@@ -185,8 +204,8 @@ func (s *Service) send(ctx context.Context, n notice, to db.SSONoticeRow, proto 
 			return 0, task.Permanent(err)
 		}
 		got, err := s.post(ctx, to.LogoutUrl, "logoutRequest", string(body))
-		if got == 0 { // 连不上，其余的也发不出去
-			return 0, err
+		if got == 0 || got >= 500 { // 连不上、对方出故障：其余的也发不成，等重试
+			return got, err
 		}
 		if err != nil {
 			status, failed = got, err
@@ -220,7 +239,13 @@ func (s *Service) post(ctx context.Context, to, name, value string) (int, error)
 
 // RegisterTasks 登记退出通知和清理会话的任务，由 im-worker 执行。
 func (s *Service) RegisterTasks(reg *task.Registry) {
-	reg.AddQueue(task.QueueConfig{Name: KindNotify.Queue, Label: "单点退出通知", Concurrency: 8, Timeout: 5 * time.Minute})
-	reg.Handle(KindNotify, s.notify)
+	for i, k := range noticeKinds {
+		label := "单点退出通知"
+		if i > 0 {
+			label += fmt.Sprintf("（%d）", i+1)
+		}
+		reg.AddQueue(task.QueueConfig{Name: k.Queue, Label: label, Concurrency: 2, Timeout: time.Minute})
+		reg.Handle(k, s.notify)
+	}
 	NewCleaner(s.DB, s.Auditor).RegisterTasks(reg)
 }
