@@ -364,7 +364,7 @@ search_round() {
     "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" > "$dir/search.md" || true
   kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
   stop_serve || true
-  stop_worker TERM
+  stop_worker TERM || true
   "$dir/bench" score "$dir/score"
   "$dir/bench" judge "$dir/score" "$dir/search.md" | tee -a "$dir/judged.md" || { tail -c 3000 "$dir/search.log" >&2; failed=1; }
   echo
