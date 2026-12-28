@@ -458,6 +458,37 @@ describe('SearchRunner', () => {
     expect(r.current.messages.items.map((h) => h.message.seq)).toEqual([2, 1])
   })
 
+  it('翻页的 cursor 失效：点一次就换成新的首页，再点取第二页；重新取也失败时不留着坏的 cursor', async () => {
+    const fake = fakeSearch()
+    let down = false
+    fake.on((call) => {
+      const { cursor } = call.query as { cursor?: string }
+      if (call.kind !== 'messages') return Promise.resolve({ items: [], total: 0 })
+      if (cursor === 'scan') return Promise.reject(new ApiError(400, 'invalid_request', '参数不对', { fields: { cursor: 'invalid' } }))
+      if (down) return Promise.reject(new ApiError(503, 'unavailable', ''))
+      if (cursor === 'es') return Promise.resolve({ items: [hit(1, 'a')], total: 3 })
+      if (fake.calls.filter((c) => c.kind === 'messages').length === 1) return Promise.resolve({ items: [hit(3, 'c')], total: 1, degraded: true, scanned: 5000, next_cursor: 'scan' })
+      return Promise.resolve({ items: [hit(3, 'c'), hit(2, 'b')], total: 3, next_cursor: 'es' })
+    })
+    const r = runner(fake)
+    r.search(criteria({ convId: 7 }))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(r.current.messages).toMatchObject({ degraded: true, nextCursor: 'scan' })
+    await r.loadMore('messages')
+    expect(fake.calls.at(-1)?.query).toMatchObject({ q: '评审', conv_id: 7, cursor: undefined })
+    expect(r.current.messages).toMatchObject({ status: 'ready', total: 3, degraded: false, scanned: undefined, nextCursor: 'es', loadingMore: false, moreError: undefined })
+    expect(r.current.messages.items.map((h) => h.message.seq)).toEqual([3, 2])
+    await r.loadMore('messages')
+    expect(r.current.messages.items.map((h) => h.message.seq)).toEqual([3, 2, 1])
+
+    fake.calls.length = 0
+    r.search(criteria({ convId: 7 }))
+    await vi.advanceTimersByTimeAsync(1200)
+    down = true
+    await r.loadMore('messages')
+    expect(r.current.messages).toMatchObject({ status: 'unavailable', items: [], nextCursor: undefined, loadingMore: false })
+  })
+
   it('cancel：不再发还没发出的那一轮，在途请求作废，当前结果保留', async () => {
     const fake = fakeSearch()
     const r = runner(fake)

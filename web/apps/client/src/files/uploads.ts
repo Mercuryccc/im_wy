@@ -60,22 +60,50 @@ export async function uploadTo(spaceId: number, parentId: number, files: File[])
   return added
 }
 
-/** 登记到目录；name 用于换个名称再试。 */
+/** 同时最多登记几个：服务端限制每人同时的写请求，一次传很多小文件时不能一起发。 */
+const MAX_FILING = 2
+/** 被限制时隔 1 秒再试，最多这么多次（同 @im/core 的上传）。 */
+const RATE_LIMIT_RETRIES = 30
+let filingNow = 0
+const queue: Array<() => void> = []
+
+/** 登记到目录，排队进行；name 用于换个名称再试。 */
 export async function fileUpload(id: string, name?: string): Promise<void> {
-  const s = uploadSnapshots.value.find((x) => x.id === id)
+  const find = () => uploadSnapshots.value.find((x) => x.id === id)
+  const s = find()
   const meta = s && metaOf(s)
   if (!s?.file || !meta || filings.get(id)?.state === 'busy' || filings.get(id)?.state === 'done') return
   filings.set(id, { state: 'busy', problem: '', suggested: '' })
   const req: SpaceAddFileRequest = { parent_id: meta.parentId, file_id: s.file.id }
   if (name) req.name = name
+  if (filingNow < MAX_FILING) filingNow++
+  else await new Promise<void>((resolve) => queue.push(resolve)) // 前一个登记完，名额直接给它
   try {
-    const entry = await im.spaces.addFile(meta.spaceId, req)
-    filings.set(id, { state: 'done', problem: '', suggested: '' })
-    toast((entry.version ?? 1) > 1 ? `${plainName(entry.name)} 已更新为第 ${entry.version} 版` : `${plainName(entry.name)} 已上传`, 'ok')
-    refresh()
-  } catch (e) {
-    const suggested = e instanceof ApiError && e.code === 'space_name_exists' ? String(e.details.suggested_name ?? '') : ''
-    filings.set(id, { state: 'failed', problem: suggested ? '这里已经有同名的文件夹' : spaceErrorText(e, '没有存进文件库'), suggested })
+    for (let limited = 0; ; limited++) {
+      // 等的时候取消了，或者退出了登录
+      if (!find() || filings.get(id)?.state !== 'busy') return
+      try {
+        const entry = await im.spaces.addFile(meta.spaceId, req)
+        if (!find()) return
+        filings.set(id, { state: 'done', problem: '', suggested: '' })
+        toast((entry.version ?? 1) > 1 ? `${plainName(entry.name)} 已更新为第 ${entry.version} 版` : `${plainName(entry.name)} 已上传`, 'ok')
+        refresh()
+        return
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'rate_limited' && limited < RATE_LIMIT_RETRIES) {
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          continue
+        }
+        if (!find() || filings.get(id)?.state !== 'busy') return
+        const suggested = e instanceof ApiError && e.code === 'space_name_exists' ? String(e.details.suggested_name ?? '') : ''
+        filings.set(id, { state: 'failed', problem: suggested ? '这里已经有同名的文件夹' : spaceErrorText(e, '没有存进文件库'), suggested })
+        return
+      }
+    }
+  } finally {
+    const next = queue.shift()
+    if (next) next()
+    else filingNow--
   }
 }
 
