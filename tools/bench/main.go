@@ -26,7 +26,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model|resources，参数见 README.md")
+		return fmt.Errorf("用法：bench load|search|report|reset|seed|chat-report|upload|messages-sql|timing|ai|ai-model|resources|outage-report，参数见 README.md")
 	}
 	e := newES()
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
@@ -106,6 +106,13 @@ func run(ctx context.Context, args []string) error {
 		restarts := fs.String("restarts", "", "server.sh 记下的重启时刻")
 		_ = fs.Parse(args[1:])
 		return chatReport(fs.Arg(0), *restarts)
+	case "outage-report":
+		stored := fs.Int("stored", 0, "这段时间数据库里多出来的消息条数")
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 2 {
+			return errors.New("用法：bench outage-report -stored <条数> <k6 的输出> <停和恢复的时刻>")
+		}
+		return outageReport(fs.Arg(0), fs.Arg(1), *stored, os.Stdout)
 	case "resources":
 		if len(args) != 2 {
 			return errors.New("用法：bench resources <mixed.sh 记下的用量>")
