@@ -830,15 +830,20 @@ export class SyncEngine {
     }, delay)
   }
 
-  /** 按序号重取缺文件的消息；补上了的换掉内容，被删掉的不再找。 */
+  /**
+   * 按序号重取缺文件的消息；补上了的换掉内容，被删掉的不再找。
+   * 本机已经没有的（清理掉了）也不再找：单独写回来的话，它和重新拉的最近一页中间会缺一段。
+   */
   private async refetchFiles(convId?: number): Promise<void> {
     const gen = this.gen
+    const since = this.clears
     for (const [id, m] of [...this.missing]) {
       if (convId !== undefined && m.convId !== convId) continue
       try {
         const res = (await this.client.wsRequest('sync.msgs', { conv_id: m.convId, after_seq: m.seq - 1, limit: 1 })) as { items: StoredMessage[] }
-        if (gen !== this.gen) return
-        const msg = res.items.find((x) => x.id === id)
+        const here = await this.store.getMessage(m.convId, id)
+        if (gen !== this.gen || !this.stillSince(since)) return
+        const msg = here && res.items.find((x) => x.id === id)
         if (!msg) await this.setMissing(id, undefined)
         else if (!lacksFile(msg)) await this.applyMessage(msg)
       } catch {

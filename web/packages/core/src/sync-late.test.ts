@@ -799,6 +799,25 @@ describe('清理聊天记录缓存', () => {
     expect(await seqs()).toEqual(range(301, 500))
   })
 
+  it('缺文件的消息清掉以后补上了文件：不单独写回来，中间不缺一段', async () => {
+    const o = await logged(20)
+    const { s, msgs, engine, go, arrive, seqs } = o
+    arrive({ ...m(1, 21, 121, 'p2p'), kind: 'file', content: { file: { id: 0, name: '方案.zip', size: 1 } } } as StoredMessage)
+    await run()
+    // 正在重取时清理；之后又来了 300 条，最近一页里没有它
+    go('reconnecting')
+    msgs.get(1)!.push(...Array.from({ length: 300 }, (_, i) => m(1, 22 + i, 200 + i)))
+    msgs.get(1)![20] = { ...m(1, 21, 121, 'p2p'), kind: 'file', content: { file: { id: 7, name: '方案.zip', size: 1 } } } as StoredMessage
+    s.fail = () => new Promise((r) => setTimeout(r, 500, false))
+    go('online')
+    void engine.clearSynced()
+    await run(3000)
+    s.fail = undefined
+    await run(900_000)
+    expect(await seqs()).toEqual(range(122, 321))
+    expect(await o.store.getMeta('files.missing')).toBeUndefined()
+  })
+
   it('没清成：报错，作废的那一页照样补回来', async () => {
     const { store, engine, msgs, go, seqs } = await logged(20)
     go('reconnecting')
