@@ -132,16 +132,33 @@ func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin
 	} else if err != nil {
 		return err
 	}
+	var cause error
+	if !job.PDF { // 扩展名写错的：PDF 照样按 PDF 抽，Office 文件等转成 PDF 再抽，都不能当文本解
+		head, err := s.readBlob(id, b.DekWrapped, b.Size, 5)
+		if err != nil {
+			return err
+		}
+		if string(head) == "%PDF-" {
+			job.PDF = true
+		} else if h := string(head[:min(4, len(head))]); h == zipMagic || h == oleMagic {
+			if job.PDF, job.Preview = true, true; !b.PreviewBlobID.Valid {
+				cause = badText{errors.New("不是文本")}
+			}
+		}
+	}
 	src := b
-	if job.Preview {
+	if job.Preview && cause == nil {
 		if src, err = s.q.GetBlob(ctx, []byte(b.PreviewBlobID.String)); err != nil {
 			return err
 		}
 	}
 	var text []byte
-	if job.PDF {
+	switch {
+	case cause != nil:
+		err = cause
+	case job.PDF:
 		text, err = s.pdfText(ctx, BlobID(src.ID), src.DekWrapped, src.Size)
-	} else {
+	default:
 		text, err = s.plainText(BlobID(src.ID), src.DekWrapped, src.Size)
 		text = bytes.ReplaceAll(text, []byte{PageEnd}, []byte("\n")) // 文本没有页
 	}

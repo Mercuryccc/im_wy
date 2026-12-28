@@ -29,20 +29,25 @@ import (
 // WebP、BMP 用 golang.org/x/image 解码；动图 WebP 它解不了，记为 failed。
 
 // KindThumbnail 是生成缩略图的任务。
-var KindThumbnail = task.Kind{Name: "file.thumbnail", Queue: "file.thumbnail", Summary: func(p []byte) string {
+var KindThumbnail = task.Kind{Name: "file.thumbnail", Queue: "file.thumbnail", Summary: thumbSummary}
+
+// KindThumbnailSlow 同 KindThumbnail，排在慢队列里（derive.go）。
+var KindThumbnailSlow = task.Kind{Name: "file.thumbnail_slow", Queue: "file.thumbnail_slow", Summary: thumbSummary}
+
+func thumbSummary(p []byte) string {
 	var job thumbJob
 	_ = json.Unmarshal(p, &job)
 	return "blob " + job.Blob
-}}
+}
 
 // 缩略图的限制。原图太大、像素太多时不生成（记为 failed），免得解码占满内存。
 const (
 	thumbEdge      = 400
 	thumbQuality   = 85
 	thumbMaxBytes  = 64 << 20
-	thumbMaxPixels = 64 << 20         // 约 6700 万像素，手机的 5000 万像素照片也在内
-	thumbMaxScans  = 100              // 渐进式 JPEG 的扫描次数，常见的编码器不超过几十次
-	thumbDecode    = 20 * time.Second // 解码一张图的时限，正常的大图几秒就解完
+	thumbMaxPixels = 64 << 20            // 约 6700 万像素，手机的 5000 万像素照片也在内
+	thumbMaxWork   = 20 * thumbMaxPixels // 渐进式 JPEG 的扫描次数 × 像素：每次扫描都要走一遍整张图
+	thumbDecode    = 20 * time.Second    // 解码一张图的时限，正常的大图几秒就解完
 )
 
 var thumbExts = []string{"jpg", "jpeg", "png", "gif", "webp", "bmp"}
@@ -56,6 +61,7 @@ func (s *Service) RegisterTasks(reg *task.Registry) {
 	reg.AddJob(task.Job{Kind: jobUploads, Label: "清理过期的上传", At: uploadsAt, Run: s.cleanUploads})
 	reg.AddJob(task.Job{Kind: protocol.MonitorJobBlobGC, Label: "回收没有引用的文件", At: gcAt, Run: s.collect})
 	reg.AddQueue(task.QueueConfig{Name: KindThumbnail.Queue, Label: "缩略图", Concurrency: 2, Timeout: 2 * time.Minute})
+	reg.AddQueue(task.QueueConfig{Name: KindThumbnailSlow.Queue, Label: "缩略图（大批）", Concurrency: 1, Timeout: 2 * time.Minute})
 	reg.AddQueue(task.QueueConfig{Name: KindExtractText.Queue, Label: "正文抽取", Concurrency: 1, Timeout: 2 * time.Minute})
 	reg.AddQueue(task.QueueConfig{Name: KindExtractTextSlow.Queue, Label: "正文抽取（大批）", Concurrency: 1, Timeout: 2 * time.Minute})
 	// 技术设计写的是同时最多 2 个；Gotenberg 里的 LibreOffice 一次只转一个，第 2 个的等待时间会算进它的 120 秒，所以两条队列
@@ -66,21 +72,24 @@ func (s *Service) RegisterTasks(reg *task.Registry) {
 	reg.Handle(KindPreviewSlow, func(ctx context.Context, t *task.Task) error { return s.handleOffice(ctx, t, true) })
 	reg.Handle(KindExtractText, s.handleText)
 	reg.Handle(KindExtractTextSlow, s.handleText)
-	reg.Handle(KindThumbnail, func(ctx context.Context, t *task.Task) error {
-		var job thumbJob
-		if err := t.Decode(&job); err != nil {
-			return err
-		}
-		id, err := hex.DecodeString(job.Blob)
-		if err != nil || len(id) != len(BlobID{}) {
-			return task.Permanent(fmt.Errorf("file: 缩略图任务的 blob ID 不对：%q", job.Blob))
-		}
-		return s.thumbnail(ctx, BlobID(id), func() (*sql.Tx, error) { return t.Tx(ctx) })
-	})
+	reg.Handle(KindThumbnail, s.handleThumb)
+	reg.Handle(KindThumbnailSlow, s.handleThumb)
 }
 
-// queueThumb 在事务 tx 里给 blob 安排缩略图：名称是能生成缩略图的图片、blob 还是 none 时改为 pending 并写任务。
-func (s *Service) queueThumb(ctx context.Context, q *db.Queries, blob BlobID, name string) error {
+func (s *Service) handleThumb(ctx context.Context, t *task.Task) error {
+	var job thumbJob
+	if err := t.Decode(&job); err != nil {
+		return err
+	}
+	id, err := hex.DecodeString(job.Blob)
+	if err != nil || len(id) != len(BlobID{}) {
+		return task.Permanent(fmt.Errorf("file: 缩略图任务的 blob ID 不对：%q", job.Blob))
+	}
+	return s.thumbnail(ctx, BlobID(id), func() (*sql.Tx, error) { return t.Tx(ctx) })
+}
+
+// queueThumb 在事务 q 里给 blob 安排缩略图：名称是能生成缩略图的图片、blob 还是 none 时改为 pending 并写任务，slow 决定进哪条队列。
+func (s *Service) queueThumb(ctx context.Context, q *db.Queries, blob BlobID, name string, slow func() bool) error {
 	if !slices.Contains(thumbExts, Ext(name)) {
 		return nil
 	}
@@ -88,7 +97,11 @@ func (s *Service) queueThumb(ctx context.Context, q *db.Queries, blob BlobID, na
 	if err != nil || n == 0 {
 		return err
 	}
-	_, err = task.EnqueueTo(ctx, q, KindThumbnail, thumbJob{Blob: hex.EncodeToString(blob[:])}, s.now())
+	kind := KindThumbnail
+	if slow() {
+		kind = KindThumbnailSlow
+	}
+	_, err = task.EnqueueTo(ctx, q, kind, thumbJob{Blob: hex.EncodeToString(blob[:])}, s.now())
 	return err
 }
 
@@ -150,8 +163,17 @@ func (s *Service) makeThumb(ctx context.Context, id BlobID, wrapped []byte, size
 	if err = errors.Join(err, r.Close()); err != nil {
 		return nil, err
 	}
-	data := buf.Bytes()
-	img, err := decodeImage(ctx, data, s.thumbLimit)
+	return renderThumb(ctx, buf.Bytes(), s.thumbLimit)
+}
+
+// renderThumb 把原图 data 变成 JPEG 缩略图。特制的图能让解码库越界，这时也算图片的问题。
+func renderThumb(ctx context.Context, data []byte, limit time.Duration) (_ []byte, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = badImage{fmt.Errorf("解码出错：%v", p)}
+		}
+	}()
+	img, err := decodeImage(ctx, data, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +192,15 @@ func decodeImage(ctx context.Context, data []byte, limit time.Duration) (image.I
 		}
 		return nil
 	}
-	if n := jpegScans(data); n > thumbMaxScans {
-		return nil, badImage{fmt.Errorf("JPEG 扫描 %d 次以上，超过上限", n)}
+	scans := JPEGScans(data)
+	if scans > MaxJPEGScans {
+		return nil, badImage{fmt.Errorf("JPEG 扫描 %d 次以上，超过上限", scans)}
 	}
-	for _, d := range webpFrames(data) { // 解码器按帧的宽高分配内存，DecodeConfig 给的却是画布的
+	frames, clash := webpFrames(data)
+	if clash {
+		return nil, badImage{errors.New("WebP 的画布和帧大小不同")}
+	}
+	for _, d := range frames { // 解码器按帧的宽高分配内存，DecodeConfig 给的却是画布的
 		if err := tooBig(d.X, d.Y); err != nil {
 			return nil, err
 		}
@@ -184,6 +211,9 @@ func decodeImage(ctx context.Context, data []byte, limit time.Duration) (image.I
 	if err == nil {
 		if err := tooBig(cfg.Width, cfg.Height); err != nil {
 			return nil, err
+		}
+		if int64(scans)*int64(cfg.Width)*int64(cfg.Height) > thumbMaxWork {
+			return nil, badImage{fmt.Errorf("JPEG 的 %d×%d 像素扫描 %d 次，超过上限", cfg.Width, cfg.Height, scans)}
 		}
 		var img image.Image
 		if img, _, err = image.Decode(ctxReader{dctx, bytes.NewReader(data)}); err == nil {
@@ -209,13 +239,16 @@ func (r ctxReader) Read(p []byte) (int, error) {
 	return r.r.Read(p)
 }
 
-// jpegScans 数 JPEG 主图里有几次扫描（SOS 段），超过 thumbMaxScans 就不再往下数；不是 JPEG 时为 0。
+// MaxJPEGScans 是渐进式 JPEG 最多几次扫描，常见的编码器不超过几十次。
+const MaxJPEGScans = 100
+
+// JPEGScans 数 JPEG 主图里有几次扫描（SOS 段），超过 MaxJPEGScans 就不再往下数；不是 JPEG 时为 0。
 // 段按长度跳过、到 EOI 为止：EXIF 里的小图、动态照片附在后面的视频里都可能有同样的两个字节。
-func jpegScans(data []byte) (n int) {
+func JPEGScans(data []byte) (n int) {
 	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
 		return 0
 	}
-	for p := 2; n <= thumbMaxScans; {
+	for p := 2; n <= MaxJPEGScans; {
 		k := bytes.IndexByte(data[p:], 0xff)
 		if k < 0 || p+k+1 >= len(data) {
 			break
@@ -242,17 +275,22 @@ func jpegScans(data []byte) (n int) {
 	return n
 }
 
-// webpFrames 读出 WebP 里每一帧自己写的宽高；不是 WebP 时为空。
-func webpFrames(data []byte) (out []image.Point) {
+// webpFrames 读出 WebP 里每一帧自己写的宽高；不是 WebP 时为空。clash 是标明有透明、有损的帧和画布大小不同：
+// 解码器按画布分配透明层、按帧返回图像，取像素时会越界。
+func webpFrames(data []byte) (out []image.Point, clash bool) {
 	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
-		return nil
+		return nil, false
 	}
+	var canvas image.Point // 没有透明时为 0
 	for p := 12; p+8 <= len(data); {
 		kind, n := string(data[p:p+4]), int64(binary.LittleEndian.Uint32(data[p+4:]))
 		b := data[p+8:]
 		switch {
+		case kind == "VP8X" && len(b) >= 10 && b[0]&0x10 != 0: // 1 字节标志、3 字节保留，画布的宽高减 1 各 3 字节
+			canvas = image.Pt(int(b[4])|int(b[5])<<8|int(b[6])<<16, int(b[7])|int(b[8])<<8|int(b[9])<<16).Add(image.Pt(1, 1))
 		case kind == "VP8 " && len(b) >= 10: // 3 字节帧头、3 字节起始码，宽高各 14 位
-			out = append(out, image.Pt(int(binary.LittleEndian.Uint16(b[6:])&0x3fff), int(binary.LittleEndian.Uint16(b[8:])&0x3fff)))
+			frame := image.Pt(int(binary.LittleEndian.Uint16(b[6:])&0x3fff), int(binary.LittleEndian.Uint16(b[8:])&0x3fff))
+			out, clash = append(out, frame), clash || canvas.X > 0 && canvas != frame
 		case kind == "VP8L" && len(b) >= 5: // 1 字节签名，宽高减 1 各 14 位
 			v := binary.LittleEndian.Uint32(b[1:])
 			out = append(out, image.Pt(int(v&0x3fff)+1, int(v>>14&0x3fff)+1))
@@ -262,7 +300,7 @@ func webpFrames(data []byte) (out []image.Point) {
 		}
 		p += 8 + int(n)
 	}
-	return out
+	return out, clash
 }
 
 // scaleDown 把 src 缩到最长边不超过 edge（不放大），透明处按白底合成。每个目标像素取它覆盖的源区域里

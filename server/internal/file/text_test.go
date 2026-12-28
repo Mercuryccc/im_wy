@@ -277,4 +277,38 @@ func TestExtractTextTask(t *testing.T) {
 	if want := []bool{true, true, false, false, false}; !slices.Equal(told, want) {
 		t.Errorf("通知 = %v，应为 %v", told, want)
 	}
+
+	// 扩展名写成 .txt 的 PDF 照样按 PDF 抽取；Office 文件不当文本解，转成 PDF 以后从那里抽取。
+	read := func(blob []byte) string {
+		t.Helper()
+		if err := e.conn.QueryRow("SELECT t.id, t.dek_wrapped, t.size FROM blobs b JOIN blobs t ON t.id = b.text_blob_id WHERE b.id = ?", blob).Scan(&text, &wrapped, &size); err != nil {
+			t.Fatal(err)
+		}
+		got, err := e.svc.ReadText(BlobID([]byte(text.String)), wrapped, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(got)
+	}
+	told = nil
+	wrong := upload("其实是 PDF.txt", makePDF("Duty roster"))
+	if run(wrong, false); read(wrong) != "Duty roster" {
+		t.Errorf("写成 .txt 的 PDF = %q", read(wrong))
+	}
+	for i, magic := range []string{zipMagic, oleMagic} {
+		office := upload(fmt.Sprintf("其实是 Office %d.txt", i), []byte(magic+" 不是文本"))
+		run(office, false)
+		if st, text := status(office); st != TextFailed || text.Valid {
+			t.Errorf("写成 .txt 的 Office 文件 = %s %v", st, text.Valid)
+		}
+		if _, err := e.conn.Exec("UPDATE blobs SET text_status = 'pending', preview_status = 'ready', preview_blob_id = ? WHERE id = ?", wrong, office); err != nil {
+			t.Fatal(err)
+		}
+		if run(office, false); read(office) != "Duty roster" {
+			t.Errorf("先转好的 Office 文件 = %q", read(office))
+		}
+	}
+	if !slices.Equal(told, []bool{true, false, true, false, true}) {
+		t.Errorf("通知 = %v", told)
+	}
 }

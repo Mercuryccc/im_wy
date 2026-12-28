@@ -11,6 +11,8 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,17 +109,27 @@ func progressive(w, h, scans int) []byte {
 	return append(b, 0xff, 0xd9)
 }
 
+// webpChunk 是 WebP 里的一块，长度要是偶数。
+func webpChunk(kind string, d []byte) []byte {
+	return append(binary.LittleEndian.AppendUint32([]byte(kind), uint32(len(d))), d...) //nolint:gosec // 几 KB
+}
+
+// alphaWebP 是 32×24 的有损 WebP，带没有压缩的透明层；画布写 w×h，透明层按画布的大小。
+func alphaWebP(w, h byte) []byte {
+	frame, _ := base64.StdEncoding.DecodeString("EAMAnQEqIAAYAD/N4utuP7cxKigIA/A5iWUAzuwWpxQAAP6uDs9vgSVqzCA58AAA")
+	alpha := make([]byte, 2+int(w)*int(h)) // 1 字节的头，末尾多 1 字节凑成偶数
+	return webpChunk("RIFF", slices.Concat([]byte("WEBP"), webpChunk("VP8X", []byte{0x10, 0, 0, 0, w - 1, 0, 0, h - 1, 0, 0}),
+		webpChunk("ALPH", alpha), webpChunk("VP8 ", frame)))
+}
+
 // bigFrameWebP 的画布写 16×16，里面的帧写 w×h。
 func bigFrameWebP(kind string, w, h uint32) []byte {
-	chunk := func(kind string, d []byte) []byte {
-		return append(binary.LittleEndian.AppendUint32([]byte(kind), uint32(len(d))), d...) //nolint:gosec // 几十字节
-	}
 	frame := binary.LittleEndian.AppendUint32([]byte{0x2f}, w-1|(h-1)<<14)
 	if kind == "VP8 " {
 		frame = binary.LittleEndian.AppendUint32([]byte{0x10, 0, 0, 0x9d, 0x01, 0x2a}, w|h<<16)
 	}
-	body := append([]byte("WEBP"), chunk("VP8X", []byte{0, 0, 0, 0, 15, 0, 0, 15, 0, 0})...)
-	return chunk("RIFF", append(body, chunk(kind, append(frame, make([]byte, 21)...))...))
+	body := append([]byte("WEBP"), webpChunk("VP8X", []byte{0, 0, 0, 0, 15, 0, 0, 15, 0, 0})...)
+	return webpChunk("RIFF", append(body, webpChunk(kind, append(frame, make([]byte, 21)...))...))
 }
 
 // 扫描次数只数主图的：EXIF 里的小图、图像数据里转义过的 0xff、EOI 后面附的内容都不算。
@@ -133,31 +145,36 @@ func TestImageHeaders(t *testing.T) {
 		{"主图", pic, 3},
 		{"EXIF 里的和附在后面的", append(append(app, pic[2:]...), sos...), 3},
 		{"转义、重启标记和填充", []byte{0xff, 0xd8, 0xff, 0xda, 0, 2, 0xff, 0, 0xda, 0xff, 0xd0, 0xda, 0xff, 0xff, 0xff, 0xda, 0, 2}, 2},
-		{"数到上限就停", append([]byte{0xff, 0xd8}, bytes.Repeat([]byte{0xff, 0xda, 0, 2}, 1000)...), thumbMaxScans + 1},
+		{"数到上限就停", append([]byte{0xff, 0xd8}, bytes.Repeat([]byte{0xff, 0xda, 0, 2}, 1000)...), MaxJPEGScans + 1},
 		{"不是 JPEG", sos, 0},
 	} {
-		if n := jpegScans(c.data); n != c.want {
+		if n := JPEGScans(c.data); n != c.want {
 			t.Errorf("%s：%d 次，应为 %d 次", c.name, n, c.want)
 		}
 	}
 	for i := range pic { // 截断在哪里都不出错
-		jpegScans(pic[:i])
+		JPEGScans(pic[:i])
 	}
 	web := bigFrameWebP("VP8 ", 300, 200)
-	if f := webpFrames(web); len(f) != 1 || f[0] != image.Pt(300, 200) {
-		t.Errorf("WebP 的帧 = %v", f)
+	if f, clash := webpFrames(web); len(f) != 1 || f[0] != image.Pt(300, 200) || clash {
+		t.Errorf("WebP 的帧 = %v %v", f, clash)
 	}
-	if f := webpFrames(tinyWebP); len(f) != 1 || f[0] != image.Pt(1, 1) {
+	if f, _ := webpFrames(tinyWebP); len(f) != 1 || f[0] != image.Pt(1, 1) {
 		t.Errorf("无损 WebP 的帧 = %v", f)
 	}
 	for i := range web {
 		webpFrames(web[:i])
 	}
+	for size, want := range map[byte]bool{24: false, 23: true, 25: true} {
+		if f, clash := webpFrames(alphaWebP(32, size)); len(f) != 1 || clash != want {
+			t.Errorf("带透明层，画布 32×%d = %v %v", size, f, clash)
+		}
+	}
 }
 
 // 解得太慢的图按时停下来，算图片的问题；任务自己到期的照旧返回普通错误，由任务重试。
 func TestDecodeLimit(t *testing.T) {
-	slow := progressive(8000, 8000, thumbMaxScans)
+	slow := progressive(8000, 8000, 20)
 	start := time.Now()
 	_, err := decodeImage(context.Background(), slow, 50*time.Millisecond)
 	var bad badImage
@@ -177,6 +194,8 @@ func TestDecodeLimit(t *testing.T) {
 // 不连数据库：从加密存储读出原图生成缩略图。
 func TestMakeThumb(t *testing.T) {
 	s := New(Config{Disk: testDisk(t)})
+	image.RegisterFormat("boom", "BOOM", func(io.Reader) (image.Image, error) { panic("越界") },
+		func(io.Reader) (image.Config, error) { return image.Config{Width: 1, Height: 1}, nil })
 	for _, c := range []struct {
 		name   string
 		data   []byte
@@ -187,7 +206,14 @@ func TestMakeThumb(t *testing.T) {
 		{"转正", withExif(encodeImage(t, image.NewGray(image.Rect(0, 0, 800, 400)), "jpeg"), 6, binary.BigEndian), 200, 400, false},
 		{"BMP", encodeImage(t, image.NewGray(image.Rect(0, 0, 300, 900)), "bmp"), 133, 400, false},
 		{"WebP", tinyWebP, 1, 1, false},
+		{"带透明的 WebP", alphaWebP(32, 24), 32, 24, false},
+		{"带透明的 WebP，画布比帧小", alphaWebP(16, 16), 0, 0, true},
+		{"带透明的 WebP，画布比帧大", alphaWebP(64, 48), 0, 0, true},
+		{"解码库越界", []byte("BOOM"), 0, 0, true},
 		{"渐进式", progressive(800, 600, 60), 400, 300, false},
+		{"小图扫描 100 次", progressive(640, 480, 100), 400, 300, false},
+		{"大图扫描 20 次", progressive(8192, 8192, 20), 400, 400, false},
+		{"大图扫描 21 次", progressive(8192, 8192, 21), 0, 0, true},
 		{"扫描次数太多", progressive(8, 8, 400), 0, 0, true},
 		{"像素太多", progressive(20000, 20000, 1), 0, 0, true},
 		{"像素太多，WebP 的画布小", bigFrameWebP("VP8L", 16384, 16384), 0, 0, true},
@@ -314,7 +340,7 @@ func TestThumbnailTask(t *testing.T) {
 
 	// 解得太慢的也记为 failed，任务算做完，不再重试。
 	e.svc.thumbLimit = 50 * time.Millisecond
-	for name, data := range map[string][]byte{"扫描太多.jpg": progressive(64, 64, 400), "太慢.jpg": progressive(8000, 8000, thumbMaxScans)} {
+	for name, data := range map[string][]byte{"扫描太多.jpg": progressive(64, 64, 400), "太慢.jpg": progressive(8000, 8000, 20)} {
 		f := upload(name, data)
 		run(f)
 		if status(f) != protocol.FileThumbFailed {
