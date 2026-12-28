@@ -477,4 +477,24 @@ describe('知识库问答', () => {
     expect(await failure(bing.client.ai.askKb(named))).toMatchObject({ status: 404, code: 'not_found' })
     expect(model.waiting).toEqual([])
   })
+
+  it('删除文件后再问：发给模型的材料、回答和出处里都没有它；没有别的材料时说没有找到，不去问模型', async () => {
+    expect((await askLibrary(yi)).files).toContain(FILES.shared) // 删除前还引用着
+    await yi.client.spaces.remove(space.id, shared.id)
+
+    const { turn, files, answer } = await askLibrary(yi)
+    expect(files).toEqual([FILES.yi])
+    expect(answer.ai!.sources!.map((s) => s.file_name)).toEqual([FILES.yi])
+    const all = JSON.stringify([turn.messages, answer])
+    for (const word of [FILES.shared, '三百八十']) expect(all).not.toContain(word)
+
+    // 甲能打开的只有这一份
+    const conv = await newChat(jia)
+    const question = await jia.engine.sendMessage(conv, 'text', { text: QUESTION }, { kb: {} })
+    const none = await answered(conv, question, jia)
+    expect(none).toMatchObject({ content: { text: '文件库里没有找到相关内容' }, ai: { feature: 'kb', kb: { no_answer: true } } })
+    expect(none.ai!.sources ?? []).toEqual([])
+    expect(await failure(yi.client.ai.askKb({ question: QUESTION, file_id: shared.file!.id }))).toMatchObject({ status: 404, code: 'not_found' })
+    expect(model.waiting).toEqual([])
+  })
 })
