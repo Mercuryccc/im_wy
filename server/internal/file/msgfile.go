@@ -69,9 +69,13 @@ func (s *Service) UseUploaded(ctx context.Context, userID, convID int64, kind st
 	return bind, nil
 }
 
-// Rename 在写消息的事务 q 里把消息 msgID 的文件 id 改名（类型跟着文件名定），搜索和下载用的就是这个名称。
+// Rename 在写消息的事务 q 里把消息 msgID 的文件 id 改名（类型跟着文件名定），搜索和下载用的就是这个名称；
+// 按新的类型补排缩略图、转换和正文抽取。都进慢队列：调用方拿着会话的行锁，不为了选队列等 Redis，而且只有上传时换了扩展名的才会真的排上。
 func (s *Service) Rename(ctx context.Context, q *db.Queries, id int64, msgID []byte, name string) error {
-	return q.RenameMsgFile(ctx, db.RenameMsgFileParams{Name: name, Mime: MimeOf(name), ID: id, MsgID: sql.NullString{String: string(msgID), Valid: true}})
+	if err := q.RenameMsgFile(ctx, db.RenameMsgFileParams{Name: name, Mime: MimeOf(name), ID: id, MsgID: sql.NullString{String: string(msgID), Valid: true}}); err != nil {
+		return err
+	}
+	return s.queueDerived(ctx, q, id, name, always(true))
 }
 
 func stickerExt(ext string) bool { return slices.Contains(stickerExts, ext) }

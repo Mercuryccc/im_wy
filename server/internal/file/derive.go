@@ -2,11 +2,11 @@ package file
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strconv"
 	"time"
 
+	"im/server/internal/db"
 	"im/server/internal/kv"
 )
 
@@ -30,9 +30,9 @@ func (s *Service) laneOf(ctx context.Context, who string) func() bool {
 
 func always(slow bool) func() bool { return func() bool { return slow } }
 
-// queueDerived 按名称的类型排缩略图、Office 转换和正文抽取，这份内容已经排过的不重复；who 是引起这次处理的人。
-func (s *Service) queueDerived(ctx context.Context, tx *sql.Tx, id int64, name, who string) error {
-	raw, err := s.q.WithTx(tx).FileBlobID(ctx, id)
+// queueDerived 在事务 q 里按名称的类型排缩略图、Office 转换和正文抽取，这份内容已经排过的不重复；slow 决定进哪条队列。
+func (s *Service) queueDerived(ctx context.Context, q *db.Queries, id int64, name string, slow func() bool) error {
+	raw, err := q.FileBlobID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -40,16 +40,16 @@ func (s *Service) queueDerived(ctx context.Context, tx *sql.Tx, id int64, name, 
 	if err != nil {
 		return err
 	}
-	return s.queueBlob(ctx, tx, blob, name, who)
+	return s.queueBlob(ctx, q, blob, name, slow)
 }
 
-// queueBlob 按名称的类型给 blob 排缩略图、Office 转换和正文抽取。
-func (s *Service) queueBlob(ctx context.Context, tx *sql.Tx, blob BlobID, name, who string) error {
-	if err := s.queueThumb(ctx, tx, blob, name); err != nil {
+// queueBlob 在事务 q 里按名称的类型给 blob 排缩略图、Office 转换和正文抽取。
+func (s *Service) queueBlob(ctx context.Context, q *db.Queries, blob BlobID, name string, slow func() bool) error {
+	if err := s.queueThumb(ctx, q, blob, name); err != nil {
 		return err
 	}
-	if err := s.queueOffice(ctx, tx, blob, name, s.laneOf(ctx, who)); err != nil {
+	if err := s.queueOffice(ctx, q, blob, name, slow); err != nil {
 		return err
 	}
-	return s.queueText(ctx, tx, blob, name, s.laneOf(ctx, who))
+	return s.queueText(ctx, q, blob, name, slow)
 }

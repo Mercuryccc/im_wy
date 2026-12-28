@@ -124,6 +124,22 @@ func TestOfflineFiles(t *testing.T) {
 	if r := e.sync(t, 3, with(fileMsg(2, conv, 7, "原名.docx", "补的", 0), renamed))[0]; !r.FileAttached || names(7) != "0原名.docx "+file.MimeOf("a.docx") {
 		t.Errorf("补绑的文件记录 = %q，%+v", names(7), r)
 	}
+	// 上传时换了扩展名的，改回签名里的名称以后按新的类型补排，都进慢队列。
+	pdf := e.upload(t, 2, conv, "随便写的.md5", "PDF 的内容")
+	photos := e.upload(t, 2, conv, "随便写的.md5", "图片的内容")
+	e.sync(t, 2, with(fileMsg(2, conv, 9, "原名.pdf", "PDF 的内容", 0), pdf), with(fileMsg(2, conv, 10, "原图.png", "图片的内容", 0), photos))
+	derived := func(id int64) (s string) {
+		if err := e.conn.QueryRow(`SELECT CONCAT_WS(' ', b.thumb_status, b.text_status, IFNULL(b.preview_status, '-'),
+			(SELECT GROUP_CONCAT(o.kind) FROM outbox o WHERE o.payload LIKE CONCAT('%', LOWER(HEX(b.id)), '%')))
+			FROM files f JOIN blobs b ON b.id = f.blob_id WHERE f.id = ?`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if a, b, c := derived(renamed), derived(pdf), derived(photos); a != "none none queued file.preview_slow" ||
+		b != "none pending - file.extract_text_slow" || c != "pending none - file.thumbnail" {
+		t.Errorf("补排 = %q %q %q", a, b, c)
+	}
 	// 签名里的文件名也要符合文件策略，图片消息要是图片。
 	e.set(t, func(v *protocol.AdminMessageSettings) { v.Extensions = []string{"exe"} })
 	tool := e.upload(t, 2, conv, "工具.txt", "程序")

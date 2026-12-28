@@ -80,15 +80,15 @@ func (s *Service) RegisterTasks(reg *task.Registry) {
 }
 
 // queueThumb 在事务 tx 里给 blob 安排缩略图：名称是能生成缩略图的图片、blob 还是 none 时改为 pending 并写任务。
-func (s *Service) queueThumb(ctx context.Context, tx *sql.Tx, blob BlobID, name string) error {
+func (s *Service) queueThumb(ctx context.Context, q *db.Queries, blob BlobID, name string) error {
 	if !slices.Contains(thumbExts, Ext(name)) {
 		return nil
 	}
-	n, err := s.q.WithTx(tx).MarkThumbPending(ctx, blob[:])
+	n, err := q.MarkThumbPending(ctx, blob[:])
 	if err != nil || n == 0 {
 		return err
 	}
-	_, err = task.Enqueue(ctx, tx, KindThumbnail, thumbJob{Blob: hex.EncodeToString(blob[:])}, s.now())
+	_, err = task.EnqueueTo(ctx, q, KindThumbnail, thumbJob{Blob: hex.EncodeToString(blob[:])}, s.now())
 	return err
 }
 
