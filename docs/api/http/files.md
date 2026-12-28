@@ -655,7 +655,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 取前 1 MB 文字（UTF-8，截在完整字符处），加密存成派生 blob，记在 `text_blob_id`，`text_status` 为 `ready`；没有文字（如扫描件，只有空白也算）时也是 `ready`，`text_blob_id` 为空。PDF 每一页的文字后面有一个换页符（U+000C），AI 知识库按它算页码；搜索时当作换行。
   - 名称是文本、内容不是的：开头是 `%PDF-` 的按 PDF 抽取；开头是 ZIP 或 OLE 文件头的不当文本解，已经转成 PDF 的从那里抽取，否则记为 `failed`，以后转好了再抽取。
   - 纯文本：是合法 UTF-8 时照用，否则按 GB18030 解码（`golang.org/x/text`）。
-  - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程在用的堆内存超过 768 MB 时自己退出（切片扩容时新旧两份同时在，实际峰值会高一些，按每个 1.5 GB 留），10 秒没完成就杀掉；文件太大、格式不对、占用内存太多、超时、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；加了密码（子进程的退出码是 3，含解析库不会解的 AES-256）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
+  - PDF：用 `github.com/ledongthuc/pdf`（个人维护，锁定在 v0.0.0-20261209143936-5d80f2d4399e）解析。解析放在子进程里（`imserver extract-pdf`）：只处理 64 MB 以内的文件，子进程在用的堆内存超过 768 MB 时自己退出（切片扩容时新旧两份同时在，实际峰值会高一些，按每个 1.5 GB 留），10 秒没完成就杀掉；页树从头到尾只走一遍，页数多不会越走越慢。文件太大、格式不对、占用内存太多、子进程崩溃都记为 `failed`，不重试，不影响 im-worker；只是超时的，进慢队列再试一次，给 30 秒，还超时才记 `failed`。用部首编码写的字（如“⼯资”）换成样子一样的正常汉字再存，以前抽好的不重抽；加了密码（子进程的退出码是 3，含解析库不会解的 AES-256）记为 `locked`。子进程的错误输出不收，免得文件内容进日志。
 - Office 转换任务（im-worker 的队列 `file.preview`、`file.preview_slow`，合起来一次只转 1 个，每个最长 6 分钟，含等另一条队列正在转的那一个；等的时候仍是 `queued`），经 Gotenberg 的 `/forms/libreoffice/convert`（`server/internal/gotenberg`）：
   - Gotenberg 的地址由环境变量 `IM_GOTENBERG_URL` 指定，im-server 和 im-worker 要设成一样；不设时 Office 文件的预览状态是 `unsupported`（`type_unsupported`），也不排任务。
   - 建文件记录时，名称是 Office 文档、不超过 100 MB（104,857,600 字节）的，blob 的 `preview_status` 从空改为 `queued`，在同一事务里写任务；没排过的显示 `queued`，请求 `/preview` 或 `/preview/content` 时补排，只取文件信息时不补排。

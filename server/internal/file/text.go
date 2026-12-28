@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"im/server/internal/db"
+	"im/server/internal/hanzi"
 	"im/server/internal/protocol"
 	"im/server/internal/task"
 )
@@ -30,7 +32,8 @@ import (
 // 加密存成派生 blob，记在 blobs.text_blob_id。Office 文件在转成 PDF 后（见 office.go）从那份 PDF 里抽取。
 //
 // PDF 用 github.com/ledongthuc/pdf 解析。它是个人维护的库，解析放在子进程里（本程序的 extract-pdf 子命令）：
-// 只给它 64 MB 以内的文件，占用内存太多就自己退出，10 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败。
+// 只给它 64 MB 以内的文件，占用内存太多就自己退出，10 秒没完成就杀掉，崩溃也只影响子进程；这些情况都只记为抽取失败，
+// 只有超时的在慢队列里再试一次，给 30 秒：页数很多，或者当时服务器忙。
 //
 // PDF 每页的文字后面有一个换页符 PageEnd，AI 知识库按它算页码；纯文本文件没有页。
 
@@ -64,13 +67,19 @@ const exitLocked = 3
 // exitMemory 是 extract-pdf 子命令占用内存超过 pdfHeapMax 时的退出码。
 const exitMemory = 4
 
-var errLocked = errors.New("文件有密码")
+var (
+	errLocked  = errors.New("文件有密码")
+	errPDFLate = errors.New("解析超时")
+)
 
 const (
 	textMax     = 1 << 20 // 只取前 1 MB 文字
 	pdfMaxBytes = 64 << 20
 	pdfMemLimit = 512 << 20 // 子进程的内存软上限：接近时垃圾回收更勤快，拦不住确实在用的
 	pdfTimeout  = 10 * time.Second
+	pdfAgain    = 3       // 再试的那一次给几倍的时间
+	pdfDepth    = 64      // 页树最多看几层
+	pdfNodes    = 100_000 // 页树最多看几个节点：指回上层的不会没完
 )
 
 // pdfHeapMax 是子进程在用的堆内存上限，超过就退出。切片扩容时新旧两份同时在，实际峰值会高出不少。用例里改小。
@@ -81,6 +90,7 @@ type textJob struct {
 	PDF  bool   `json:"pdf"`  // 按 PDF 解析；否则按纯文本
 	// Preview 表示从 Office 文件转换出来的 PDF（blobs.preview_blob_id）里抽取，不是从 blob 本身。
 	Preview bool `json:"preview,omitempty"`
+	Again   bool `json:"again,omitempty"` // 上次解析 PDF 超时了，这是再试的一次
 }
 
 // badText 是文件本身的问题（格式不对、太大、解析超时或崩溃），重试也不会好，记为 failed。
@@ -157,7 +167,11 @@ func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin
 	case cause != nil:
 		err = cause
 	case job.PDF:
-		text, err = s.pdfText(ctx, BlobID(src.ID), src.DekWrapped, src.Size)
+		limit := s.pdfTimeout
+		if job.Again {
+			limit *= pdfAgain
+		}
+		text, err = s.pdfText(ctx, BlobID(src.ID), src.DekWrapped, src.Size, limit)
 	default:
 		text, err = s.plainText(BlobID(src.ID), src.DekWrapped, src.Size)
 		text = bytes.ReplaceAll(text, []byte{PageEnd}, []byte("\n")) // 文本没有页
@@ -175,6 +189,11 @@ func (s *Service) extractText(ctx context.Context, id BlobID, job textJob, begin
 		return err // 期间被别的任务处理了
 	}
 	switch {
+	case errors.Is(bad.error, errPDFLate) && !job.Again:
+		s.log.InfoContext(ctx, "extract text again", "blob", hex.EncodeToString(id[:]), "err", bad.error)
+		job.Blob, job.Again = hex.EncodeToString(id[:]), true
+		_, err := task.EnqueueTo(ctx, q, KindExtractTextSlow, job, s.now())
+		return err
 	case bad.error != nil:
 		s.log.WarnContext(ctx, "extract text failed", "blob", hex.EncodeToString(id[:]), "err", bad.error)
 		return s.noText(ctx, q, id, bad.error)
@@ -299,8 +318,8 @@ func cutUTF8(b []byte, n int) []byte {
 	return b
 }
 
-// pdfText 在子进程里抽 PDF 的正文。
-func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size int64) ([]byte, error) {
+// pdfText 在子进程里抽 PDF 的正文，最多 limit 这么久。
+func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size int64, limit time.Duration) ([]byte, error) {
 	if size > pdfMaxBytes {
 		return nil, badText{fmt.Errorf("PDF 有 %d 字节，超过 %d", size, pdfMaxBytes)}
 	}
@@ -308,7 +327,7 @@ func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size i
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.pdfTimeout)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.pdfCmd[0], s.pdfCmd[1:]...) //nolint:gosec // 命令是本程序自己
 	cmd.Stdin = bytes.NewReader(data)
@@ -318,7 +337,7 @@ func (s *Service) pdfText(ctx context.Context, id BlobID, wrapped []byte, size i
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError
 		if ctx.Err() != nil && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-			err = fmt.Errorf("超过 %s 没完成：%w", s.pdfTimeout, err)
+			err = fmt.Errorf("%w，超过 %s 没完成：%w", errPDFLate, limit, err)
 		} else if errors.As(err, &exit) && exit.ExitCode() == exitLocked {
 			err = errLocked
 		} else if exit != nil && exit.ExitCode() == exitMemory {
@@ -366,16 +385,43 @@ func extractPDF(in io.Reader, out io.Writer) (err error) {
 		return err
 	}
 	var b strings.Builder
-	for i := 1; i <= r.NumPage() && b.Len() < textMax; i++ {
-		t, err := r.Page(i).GetPlainText(nil)
+	for p := range pages(r.Trailer().Key("Root").Key("Pages")) {
+		t, err := p.GetPlainText(nil)
 		if err != nil {
 			return err
 		}
 		b.WriteString(strings.ReplaceAll(t, string(PageEnd), " "))
 		b.WriteRune(PageEnd)
+		if b.Len() >= textMax {
+			break
+		}
 	}
-	_, err = out.Write(cutUTF8([]byte(b.String()), textMax))
+	_, err = out.Write(cutUTF8([]byte(hanzi.Unradical(b.String())), textMax))
 	return err
+}
+
+// pages 按顺序给出页树 root 里的每一页。库的 Reader.Page(i) 每次都从第一页数起，每数一页解析一次页对象，几百页的就要十几秒。
+// 和库一样，类型不是 Pages、Page 的跳过。
+func pages(root pdf.Value) iter.Seq[pdf.Page] {
+	left := pdfNodes
+	var walk func(v pdf.Value, depth int, yield func(pdf.Page) bool) bool
+	walk = func(v pdf.Value, depth int, yield func(pdf.Page) bool) bool {
+		if v.Key("Type").Name() != "Pages" || depth == pdfDepth {
+			return true
+		}
+		kids := v.Key("Kids")
+		for i := range kids.Len() {
+			if left--; left < 0 {
+				return false
+			}
+			kid := kids.Index(i)
+			if kid.Key("Type").Name() == "Page" && !yield(pdf.Page{V: kid}) || !walk(kid, depth+1, yield) {
+				return false
+			}
+		}
+		return true
+	}
+	return func(yield func(pdf.Page) bool) { walk(root, 0, yield) }
 }
 
 // watchHeap 每 20 毫秒看一次在用的堆内存，超过 pdfHeapMax 就结束进程：解析库对没有结尾的字符串、数组不设上限。
