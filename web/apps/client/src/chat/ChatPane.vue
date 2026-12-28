@@ -70,15 +70,19 @@ import {
   setPinned,
 } from '../im/session'
 import {
+  cancelDownload,
   cancelUpload,
   downloadFile,
   downloadRecords,
   hasTransfers,
   isDownloaded,
+  isInterrupted,
   pastedName,
   pauseUpload,
+  resumeDownload,
   resumeUpload,
   savedPathOf,
+  savePathTaken,
   sendFiles,
   transferPanelOpen,
   uploadSnapshots,
@@ -183,7 +187,7 @@ function fileStateOf(row: RowVM) {
   if (row.kind !== 'message' || !row.file) return undefined
   return {
     direct: row.localFile && { ...row.localFile, receiving: receivingOf(row.key) },
-    instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), saved: !!savedPathOf(row.file.id) }
+    instant: row.mine && wasInstant(row.key), downloaded: isDownloaded(row.file.id), interrupted: isInterrupted(row.file.id), saved: !!savedPathOf(row.file.id) }
 }
 
 // ---- 滚动、定位、已读 ----
@@ -464,7 +468,7 @@ async function onDownload(vm: MessageVM): Promise<void> {
   if (msg && vm.file) {
     if (msg.kind === 'image' && (await receiveImage(msg))) return
     const path = msg.p2p?.saving ?? (await pickSavePath(vm.file.name))
-    if (path) await receiveFile(msg, path)
+    if (path && !savePathTaken(path)) await receiveFile(msg, path)
     return
   }
   if (blockedOffline()) return
@@ -914,6 +918,8 @@ function openTransferConv(id: number): void {
       :downloads="downloadRecords"
       @close="transferPanelOpen = false"
       @open="openTransferConv"
+      @resume="resumeDownload"
+      @cancel="cancelDownload"
     />
     <DirectPanel
       v-else-if="aside === 'direct'"

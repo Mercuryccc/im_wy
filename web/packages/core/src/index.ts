@@ -39,9 +39,10 @@ export {
   formatSpeed,
   isImageFile,
   messageFile,
+  downloadView,
   uploadView,
 } from './media'
-export type { MessageFile, UploadView } from './media'
+export type { DownloadView, MessageFile, UploadView } from './media'
 export { FileApi } from './file-api'
 export { forwardWay, forwardTargetError, forwardError, type ForwardWay } from './forward'
 export { RECORD_PREVIEW_LINES, recordEntries, recordView, type RecordEntry, type RecordView } from './record'
@@ -109,6 +110,15 @@ export {
   type UploadSnapshot,
   type UploadTarget,
 } from './upload'
+export {
+  DownloadManager,
+  DownloadMismatch,
+  interruptReason,
+  type DownloadManagerOptions,
+  type DownloadPhase,
+  type DownloadSink,
+  type DownloadSnapshot,
+} from './download'
 export {
   SearchRunner,
   SEARCH_MAX_KEYWORD,

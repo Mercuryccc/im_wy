@@ -713,7 +713,7 @@ export class SyncEngine {
   }
 
   /** clears：读 afterSeq 之前的 this.clears；之后清理过就不再往里写。 */
-  private async pullMessages(convId: number, afterSeq: number, clears = this.clears): Promise<void> {
+  private async pullMessages(convId: number, afterSeq: number, clears: number): Promise<void> {
     const gen = this.gen
     let after = afterSeq
     for (;;) {
@@ -830,15 +830,20 @@ export class SyncEngine {
     }, delay)
   }
 
-  /** 按序号重取缺文件的消息；补上了的换掉内容，被删掉的不再找。 */
+  /**
+   * 按序号重取缺文件的消息；补上了的换掉内容，被删掉的不再找。
+   * 本机已经没有的（清理掉了）也不再找：单独写回来的话，它和重新拉的最近一页中间会缺一段。
+   */
   private async refetchFiles(convId?: number): Promise<void> {
     const gen = this.gen
+    const since = this.clears
     for (const [id, m] of [...this.missing]) {
       if (convId !== undefined && m.convId !== convId) continue
       try {
         const res = (await this.client.wsRequest('sync.msgs', { conv_id: m.convId, after_seq: m.seq - 1, limit: 1 })) as { items: StoredMessage[] }
-        if (gen !== this.gen) return
-        const msg = res.items.find((x) => x.id === id)
+        const here = await this.store.getMessage(m.convId, id)
+        if (gen !== this.gen || !this.stillSince(since)) return
+        const msg = here && res.items.find((x) => x.id === id)
         if (!msg) await this.setMissing(id, undefined)
         else if (!lacksFile(msg)) await this.applyMessage(msg)
       } catch {
@@ -1347,8 +1352,9 @@ export class SyncEngine {
   /** 从本地最大序号补拉一个会话（补传后取回服务端的内容和别人补传的消息）。 */
   async catchUp(convId: number): Promise<void> {
     await this.keepListed(convId) // 只在直连时聊过的单聊，对账时服务端还没有它
+    const clears = this.clears
     const after = (await this.store.getLocalMaxSeq(convId)) ?? (await this.startSeq(convId, await this.store.getConversation(convId)))
-    await this.pullMessages(convId, after)
+    await this.pullMessages(convId, after, clears)
   }
 
   /** 从本地删掉一条消息；正好是会话的最后一条时换成前一条。 */

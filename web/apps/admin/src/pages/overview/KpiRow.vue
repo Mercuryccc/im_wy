@@ -57,7 +57,9 @@ defineProps<{ items: Kpi[] }>()
 .meter.bad i { background: var(--bad); }
 .note { margin-top: auto; padding-top: 8px; display: flex; font-size: 12px; line-height: 18px; color: var(--ink3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-a { flex: none; font-weight: 500; color: var(--link); text-decoration: none; }
+/* 能点的范围撑到 28 高 */
+a { position: relative; flex: none; font-weight: 500; color: var(--link); text-decoration: none; }
+a::after { content: ''; position: absolute; inset: -5px 0; }
 a::before { content: ' · '; white-space: pre; color: var(--ink3); }
 /* 窄窗口里六个挤不下，分两行 */
 @media (max-width: 1439px) {

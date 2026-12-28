@@ -311,7 +311,7 @@ defineExpose({ pendingCount })
 .tip { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink3); }
 .retry { padding-bottom: 24px; text-align: center; }
 .soft { color: var(--ink2); }
-.link { font-size: 13px; color: var(--link); text-decoration: none; }
+.link { padding: 0 8px; font-size: 13px; line-height: 28px; font-weight: 500; color: var(--link); text-decoration: none; }
 .field { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; color: var(--ink2); }
 .help { margin: 6px 0 0; font-size: 12px; line-height: 18px; color: var(--ink3); }
 </style>

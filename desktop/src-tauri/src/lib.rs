@@ -4,6 +4,7 @@
 //! 「验证：Tauri 桌面能力」原型：托盘（关闭到托盘）、截图、SQLCipher 本地库、签名更新；
 //! 「直连插件、降级状态机与恢复合并」：服务器不可达时桌面端之间直接收发（p2p）。
 //! 「截图、标注与桌面端文件集成」：按本机路径上传、重启后续传（files、journal），下载时选择保存位置（download），
+//! 中断后接着下（partial），
 //! 截图与遮罩窗口（capture），全局快捷键（hotkey）。
 //! 「托盘常驻、通知与开机自启」：托盘与托盘菜单（tray、popup），右下角提醒、任务栏闪烁和未读角标（notify），
 //! 开机自启（autostart）。
@@ -35,7 +36,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(plugins::files::HashJobs::default())
         .manage(plugins::journal::JournalLock::default())
-        .manage(plugins::download::PendingDownloads::default())
         .manage(plugins::capture::CaptureState::default())
         .manage(plugins::store::LocalStore::default())
         .manage(plugins::p2p::commands::P2p::default())
@@ -43,7 +43,7 @@ pub fn run() {
         .manage(plugins::notify::NotifyState::default())
         .manage(plugins::fit::FitState::default())
         .setup(move |app| {
-            // 主窗口在这里建（配置里 create: false），才能接上下载回调：下载写到用户选好的位置
+            // 主窗口在这里建（配置里 create: false），才能先按屏幕定大小、再注入服务器地址
             let main = app
                 .config()
                 .app
@@ -56,7 +56,6 @@ pub fn run() {
                 // 先按屏幕调好大小再显示，免得闪一下
                 .visible(false)
                 .initialization_script(plugins::server::init_script(server.as_deref()))
-                .on_download(plugins::download::on_download)
                 .build()?;
             if let Err(e) = plugins::fit::apply(&main) {
                 log::warn!("按屏幕调整窗口大小失败：{e}");
@@ -135,10 +134,14 @@ pub fn run() {
             plugins::journal::upload_journal_save,
             plugins::journal::upload_journal_remove,
             plugins::download::default_save_dir,
-            plugins::download::download_expect,
             plugins::download::save_dialog,
             plugins::download::pick_folder,
             plugins::download::reveal_path,
+            plugins::partial::download_target,
+            plugins::partial::download_open,
+            plugins::partial::download_write,
+            plugins::partial::download_finish,
+            plugins::partial::download_discard,
             plugins::external::open_external,
             plugins::p2p::commands::p2p_bind,
             plugins::p2p::commands::p2p_open,

@@ -422,12 +422,12 @@ defineExpose({ show, refresh, creating: computed(() => saving.value && !user.val
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
 .other { display: grid; grid-template-columns: minmax(0, 1fr) 136px; column-gap: 16px; align-items: end; }
 .chips { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.chip { height: 32px; padding: 0 4px 0 12px; border: 1px solid var(--btn-ln); border-radius: var(--r-ctl); background: var(--btn); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--ink); }
+.chip { height: 32px; padding: 0 2px 0 12px; border: 1px solid var(--btn-ln); border-radius: var(--r-ctl); background: var(--btn); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--ink); }
 .tag { height: 18px; padding: 0 6px; border-radius: var(--r-sm); background: var(--tg); color: var(--tg-tx); font-size: 11px; line-height: 18px; font-weight: 500; }
 .chip button { border: 0; border-radius: var(--r-sm); background: none; font: inherit; cursor: pointer; }
 .chip button:hover { background: var(--hv); }
 .set-main { height: 24px; padding: 0 6px; font-size: 12px; color: var(--link); }
-.remove { width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--ink3); }
+.remove { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--ink3); }
 .picker { margin-top: 8px; }
 .help { margin: 4px 0 0; font-size: 12px; line-height: 18px; color: var(--ink3); }
 hr { height: 1px; margin: 4px 0 20px; border: 0; background: var(--hl); }

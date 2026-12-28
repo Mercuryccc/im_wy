@@ -62,6 +62,7 @@ type Service struct {
 	disk    *Disk
 	limiter Limiter
 	kv      KV
+	audited auditedKeys
 	auditor Auditor
 	pusher  Pusher
 	spaces  Spaces

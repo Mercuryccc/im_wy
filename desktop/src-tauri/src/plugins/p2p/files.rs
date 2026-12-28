@@ -13,7 +13,7 @@ use super::conn::{Fail, Reply};
 use super::der::CertInfo;
 use super::node::{Node, Target};
 use super::vault::{Part, Vault};
-use crate::plugins::files::{hash_file, hash_from, read_at, read_range};
+use crate::plugins::files::{hash_file, hash_from, numbered, read_at, read_range};
 
 pub const CHUNK: u64 = 512 * 1024;
 
@@ -87,9 +87,7 @@ fn free_path(path: &Path, part: &Path) -> PathBuf {
     if newest(path).is_none_or(|t| t <= start) {
         return path.into();
     }
-    let part_name = |s: Option<&std::ffi::OsStr>| s.unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, ext) = (part_name(path.file_stem()), path.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy())));
-    (2..).map(|n| path.with_file_name(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or_else(|| path.into())
+    numbered(path)
 }
 
 impl Node {

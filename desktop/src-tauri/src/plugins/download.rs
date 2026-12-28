@@ -1,65 +1,14 @@
 //! 桌面端下载（「文件与截图 · 截图、标注与桌面端文件集成」）：下载时选择保存位置。
 //!
-//! 流程：前端用 save_dialog 让用户选好保存位置 → 申请一次性下载票据 → download_expect 登记“票据 → 保存路径”
-//! → 用票据地址触发 WebView 下载。主窗口的 on_download 按票据把文件写到选好的路径（不弹 WebView2 自己的下载条），
-//! 下载结束发 download://finished 事件，前端据此显示“已下载到本机 · 打开所在文件夹”。
-//! 下载由 WebView2 完成（大文件不经过前端内存），没有进度（见合并请求的待确认）。
+//! 前端用 save_dialog 让用户选好保存位置，再由下载引擎取内容、写临时文件（partial.rs），
+//! 下完显示“已下载到本机 · 打开所在文件夹”。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-use serde::Serialize;
-use tauri::webview::DownloadEvent;
-use tauri::{AppHandle, Emitter, Manager, Runtime, Url, Webview};
+use tauri::{AppHandle, Manager};
 
-pub const FINISHED_EVENT: &str = "download://finished";
 /// 默认保存位置：系统“下载”文件夹下的这个子文件夹（原型写的是 D:\IM 文件，不是每台机器都有 D 盘）。
 const DEFAULT_FOLDER: &str = "IM 文件";
-
-/// 等待开始的下载：票据 → 用户选的保存路径。
-#[derive(Default)]
-pub struct PendingDownloads(Mutex<HashMap<String, PathBuf>>);
-
-#[derive(Clone, Serialize)]
-pub struct Finished {
-    /// 与 download_expect 时相同的键（票据），前端靠它对上是哪次下载
-    pub key: String,
-    pub path: Option<String>,
-    pub success: bool,
-}
-
-/// 下载地址里的一次性票据；没有票据时用整个地址。
-pub fn key_of(url: &Url) -> String {
-    url.query_pairs()
-        .find(|(k, _)| k == "ticket")
-        .map(|(_, v)| v.into_owned())
-        .unwrap_or_else(|| url.as_str().to_owned())
-}
-
-/// 主窗口的下载回调：登记过的下载写到选好的路径；其他下载（不经过“下载”按钮的）照 WebView 默认位置保存。
-pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool {
-    match event {
-        DownloadEvent::Requested { url, destination } => {
-            let state = webview.state::<PendingDownloads>();
-            let picked = state.0.lock().ok().and_then(|mut m| m.remove(&key_of(&url)));
-            if let Some(path) = picked {
-                *destination = path;
-            }
-            true
-        }
-        DownloadEvent::Finished { url, path, success } => {
-            let payload = Finished {
-                key: key_of(&url),
-                path: path.map(|p| p.to_string_lossy().into_owned()),
-                success,
-            };
-            let _ = webview.emit(FINISHED_EVENT, payload);
-            true
-        }
-        _ => true,
-    }
-}
 
 pub fn default_dir(downloads: &Path) -> PathBuf {
     downloads.join(DEFAULT_FOLDER)
@@ -72,18 +21,6 @@ pub fn default_save_dir(app: AppHandle) -> Result<String, String> {
         .download_dir()
         .map_err(|e| format!("找不到“下载”文件夹：{e}"))?;
     Ok(default_dir(&downloads).to_string_lossy().into_owned())
-}
-
-/// 登记一次下载：之后 WebView 下载这个地址时写到 path。
-#[tauri::command]
-pub fn download_expect(state: tauri::State<'_, PendingDownloads>, url: String, path: String) -> Result<(), String> {
-    let url = Url::parse(&url).map_err(|e| format!("下载地址不对：{e}"))?;
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(key_of(&url), PathBuf::from(path));
-    Ok(())
 }
 
 /// “另存为”对话框：起始位置是 dir（不存在时先建好），文件名预填 name。取消时返回 None。
@@ -213,14 +150,6 @@ mod dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn key_is_ticket_when_present() {
-        let url = Url::parse("https://im.example:8443/api/v1/files/42/download?ticket=dt_abc%2B1").unwrap();
-        assert_eq!(key_of(&url), "dt_abc+1");
-        let plain = Url::parse("https://im.example/a.txt").unwrap();
-        assert_eq!(key_of(&plain), "https://im.example/a.txt");
-    }
 
     #[test]
     fn default_dir_is_under_downloads() {

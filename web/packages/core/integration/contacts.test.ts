@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { OrgBook } from '../src/index'
-import { ACCOUNTS, DEPTS, Terminal, until } from './harness'
+import { ACCOUNTS, DEPTS, failure, Terminal, until } from './harness'
 
 it('通讯录：全量取回部门和人员；有人改了签名，在线的人收到通知，只取回变化的部分', async () => {
   const jia = await (await Terminal.browser()).ready('jia')
@@ -36,4 +36,52 @@ it('通讯录：全量取回部门和人员；有人改了签名，在线的人�
   book.apply(delta)
   expect(book.user(ACCOUNTS.yi.id)?.signature).toBe('联调测试签名')
   expect(book.membersOf(DEPTS.one.id)).toHaveLength(3)
+})
+
+/** 64 × 64 的纯色 PNG，两张深浅不同。 */
+const PNGS = ['3MQREAAAwCIIPZP5ch9ttBANKjCAQCgUAgEAgEAoFAIPgeDNlXwC7W4CWY', '3MQREAAAwCIPsnM5Yh9ttBANKjCAQCgUAgEAgEAoFAIPgeDAQKgLWRjkNP'].map((data) =>
+  Buffer.from(`iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAAAAACPAi4CAAAAKklEQVR42u${data}AAAAAElFTkSuQmCC`, 'base64'),
+) as [Buffer<ArrayBuffer>, Buffer<ArrayBuffer>]
+
+it('头像：上传后别人在通讯录和会话里都取得到；换了取到新的，删掉后没有', async () => {
+  const jia = await (await Terminal.browser()).ready('jia')
+  const yi = await (await Terminal.browser()).ready('yi')
+  const upload = (png: Buffer<ArrayBuffer>) => yi.client.org.uploadAvatar(new Blob([png], { type: 'image/png' }))
+  const book = new OrgBook()
+  book.apply(await jia.client.org.sync())
+  /** 甲按通讯录里的版本取乙的头像（web/apps/client/src/im/avatar.ts）。 */
+  const picture = async (id: number): Promise<Buffer> => {
+    const blob = await jia.client.org.avatar(id, book.user(id)?.avatar_ver)
+    expect(blob.type).toBe('image/png')
+    return Buffer.from(await blob.arrayBuffer())
+  }
+
+  let changed = 0
+  jia.engine.onOrgChanged(() => (changed += 1))
+  const { avatar_ver } = await upload(PNGS[0])
+  expect(avatar_ver).toBeGreaterThan(0)
+  await until('通讯录有变化的通知', () => changed > 0, 20_000)
+  book.apply(await jia.client.org.sync(book.version))
+  expect(book.membersOf(DEPTS.one.id).find((u) => u.id === ACCOUNTS.yi.id)?.avatar_ver).toBe(avatar_ver)
+  expect((await picture(ACCOUNTS.yi.id)).equals(PNGS[0])).toBe(true)
+
+  // 会话里：单聊的对方、消息的发送者都是按人取同一份
+  const conv = await jia.client.convs.direct({ user_id: ACCOUNTS.yi.id })
+  await jia.engine.putConversation(conv)
+  await jia.engine.openConversation(conv.id)
+  const msg = await jia.received(conv.id, await yi.sendText(conv.id, '换了头像'))
+  const peer = (await jia.engine.listConversations()).find((c) => c.id === conv.id)?.peer_user
+  expect([peer?.id, msg.sender_id]).toEqual([ACCOUNTS.yi.id, ACCOUNTS.yi.id])
+  expect((await picture(peer!.id)).equals(PNGS[0])).toBe(true)
+
+  const next = await upload(PNGS[1])
+  expect(next.avatar_ver).toBeGreaterThan(avatar_ver)
+  book.apply(await jia.client.org.sync(book.version))
+  expect(book.user(ACCOUNTS.yi.id)?.avatar_ver).toBe(next.avatar_ver)
+  expect((await picture(ACCOUNTS.yi.id)).equals(PNGS[1])).toBe(true)
+
+  await yi.client.org.deleteAvatar()
+  book.apply(await jia.client.org.sync(book.version))
+  expect(book.user(ACCOUNTS.yi.id)?.avatar_ver ?? 0).toBe(0)
+  expect(await failure(jia.client.org.avatar(ACCOUNTS.yi.id))).toMatchObject({ status: 404, code: 'not_found' })
 })

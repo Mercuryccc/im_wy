@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import type { DownloadSnapshot } from './download'
 import { RestClient } from './rest'
-import { STICKER_BOX, downloadListText, fitImage, formatEta, formatSpeed, isImageFile, messageFile, stickerProblem, uploadView } from './media'
+import { STICKER_BOX, downloadListText, downloadView, fitImage, formatEta, formatSpeed, isImageFile, messageFile, stickerProblem, uploadView } from './media'
+import { ApiError } from './rest'
 import type { UploadSnapshot } from './upload'
 
 const GB = 1024 ** 3
@@ -92,6 +94,23 @@ describe('速度与剩余时间', () => {
     expect(formatEta(3600 + 19 * 60 + 5)).toBe('约剩 1 小时 20 分')
     expect(formatEta(undefined)).toBe('')
     expect(formatEta(Infinity)).toBe('')
+  })
+})
+
+describe('downloadView', () => {
+  const view = (s: Partial<DownloadSnapshot>) =>
+    downloadView({ id: 'dl1', fileId: 7, name: 'a.zip', path: 'D:\\a.zip', size: 100 * MB, received: 58 * MB, speed: 0, phase: 'running', createdAt: 0, ...s }, () => '磁盘空间不够')
+
+  it('各个阶段的文字和能做的操作', () => {
+    expect(view({ speed: 46 * MB })).toMatchObject({ percent: 58, text: '58% · 46 MB/s', group: 'active', canCancel: true })
+    expect(view({}).resumeLabel).toBeUndefined()
+    expect(view({ phase: 'queued' }).text).toBe('等待下载')
+    expect(view({ phase: 'checking' })).toMatchObject({ percent: 100, text: '正在核对文件', canCancel: false })
+    expect(view({ phase: 'interrupted' })).toMatchObject({ tone: 's-warn', text: '网络中断，已暂停在 58%', warn: true, resumeLabel: '继续' })
+    expect(view({ phase: 'interrupted', error: new ApiError(500, 'internal', '') }).text).toBe('服务器出错，已暂停在 58%')
+    expect(view({ phase: 'failed', error: 'x' })).toMatchObject({ tone: 's-bad', text: '磁盘空间不够', warn: true, resumeLabel: '重试', canCancel: true })
+    expect(view({ phase: 'done', finishedAt: new Date(2027, 0, 11, 9, 41).getTime() })).toMatchObject({ text: '已接收 · 100 MB · 09:41', group: 'done', canCancel: false })
+    expect(view({ phase: 'canceled' }).group).toBe('hidden')
   })
 })
 

@@ -281,13 +281,15 @@ pub fn usage(conn: &Connection) -> Result<Value, String> {
 /// 一个会话里带序号的消息要一直连着：往前翻是从本机最小的序号接着取的，中间缺一段就再也没有人去取。
 /// 所以要留的消息带序号时，比它新的一起留下；都删掉了的会话去掉本地最大序号，下次从最近一页重新拉。
 ///
-/// 每个会话一个事务：删掉的页要先写进日志，加密库的日志和删掉的一样大，一次删完时磁盘快满就一条也清不掉。
-/// 中途失败时，前面的会话已经清掉了，照样算数。
+/// 已经离开的会话不清：以后又被拉回来时，服务端只给看重新加入以后的，以前的删了就取不回来。
+///
+/// 分批删，每批一个事务：删掉的页要先写进日志，加密库的日志和删掉的一样大，一次删完时磁盘快满就一条也清不掉。
+/// 某个会话删到一半失败时，已经删掉的照样算数，接着清后面的，最后返回第一个错误。
 pub fn clear_synced(conn: &Connection) -> Result<usize, String> {
     let convs: Vec<(i64, i64)> = {
         // 会话对象不在本机的（从列表移除过）不清：不知道服务端从哪里开始给看
         let mut stmt = conn
-            .prepare("SELECT id, coalesce(json_extract(data, '$.joined_seq'), 0) FROM convs ORDER BY id")
+            .prepare("SELECT id, coalesce(json_extract(data, '$.joined_seq'), 0) FROM convs WHERE active = 1 ORDER BY id")
             .map_err(db_err)?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)?
@@ -295,41 +297,62 @@ pub fn clear_synced(conn: &Connection) -> Result<usize, String> {
     let mut removed = 0;
     let mut result = Ok(());
     for (conv_id, joined) in convs {
-        match clear_conversation(conn, conv_id, joined) {
-            Ok(n) => removed += n,
-            Err(e) => {
-                result = Err(e);
-                break;
-            }
-        }
+        result = result.and(clear_conversation(conn, conv_id, joined, &mut removed));
     }
-    // 把空出来的地方还给磁盘。磁盘快满时会做不成：消息已经删了，空的地方以后接着用，不算失败
-    if let Err(e) = conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);") {
-        eprintln!("本地库没有缩小：{e}");
+    // 把空出来的地方还给磁盘。磁盘快满时会做不成：消息已经删了，空的地方以后接着用，不算失败。
+    // 两句分开：库缩不小时也要把日志收掉，不然它停在写满时的大小，反而占着剩下的地方
+    for sql in ["VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"] {
+        if let Err(e) = conn.execute_batch(sql) {
+            eprintln!("本地库没有缩小：{e}");
+        }
     }
     result.map(|_| removed)
 }
 
-fn clear_conversation(conn: &Connection, conv_id: i64, joined: i64) -> Result<usize, String> {
-    let tx = conn.unchecked_transaction().map_err(db_err)?;
-    let floor: Option<i64> = tx
+/// 一批删多少条。
+const CLEAR_BATCH: usize = 2000;
+
+/// 从最早的往后删：中途停下时，剩下的仍然连到最新一条，中间不缺。
+fn clear_conversation(conn: &Connection, conv_id: i64, joined: i64, removed: &mut usize) -> Result<(), String> {
+    let floor: Option<i64> = conn
         .query_row(
             &format!("SELECT min(json_extract(data, '$.seq')) FROM messages WHERE conv_id = ?1 AND {MUST_KEEP}"),
             [conv_id, joined],
             |r| r.get(0),
         )
         .map_err(db_err)?;
-    let removed = tx
-        .execute(
-            "DELETE FROM messages WHERE conv_id = ?1 AND json_extract(data, '$.seq') < ?2",
-            [conv_id, floor.unwrap_or(i64::MAX)],
-        )
-        .map_err(db_err)?;
-    if floor.is_none() {
-        tx.execute("UPDATE conv_state SET local_max_seq = NULL WHERE conv_id = ?1", [conv_id]).map_err(db_err)?;
+    let gone: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM messages WHERE conv_id = ?1 AND json_extract(data, '$.seq') < ?2 ORDER BY json_extract(data, '$.seq')")
+            .map_err(db_err)?;
+        let rows = stmt.query_map([conv_id, floor.unwrap_or(i64::MAX)], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)?
+    };
+    // 全部删完才去掉最大序号：剩着一半时去掉的话，会从最近一页重新拉，和剩下的中间缺一段。
+    // 和最后一批一起提交：删空了、序号还在时程序被杀的话，会当作已经是最新的，断网时什么都看不到
+    let forget = |conn: &Connection| match floor {
+        Some(_) => Ok(0),
+        None => conn.execute("UPDATE conv_state SET local_max_seq = NULL WHERE conv_id = ?1", [conv_id]),
+    };
+    let mut batches = gone.chunks(CLEAR_BATCH).peekable();
+    if batches.peek().is_none() {
+        forget(conn).map_err(db_err)?;
     }
-    tx.commit().map_err(db_err)?;
-    Ok(removed)
+    while let Some(batch) = batches.next() {
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        {
+            let mut stmt = tx.prepare("DELETE FROM messages WHERE conv_id = ?1 AND id = ?2").map_err(db_err)?;
+            for id in batch {
+                stmt.execute(params![conv_id, id]).map_err(db_err)?;
+            }
+        }
+        if batches.peek().is_none() {
+            forget(&tx).map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        *removed += batch.len();
+    }
+    Ok(())
 }
 
 fn fail_unsent(conn: &Connection, now_ms: i64) -> Result<(), String> {

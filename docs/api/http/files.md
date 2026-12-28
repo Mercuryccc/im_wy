@@ -638,7 +638,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - `Content-Disposition` 的 `filename` 把非 ASCII 字符、`"` 和 `\` 换成下划线。
   - 同时带了 `ticket` 和 `Authorization` 时按票据处理。
 - `POST …/download-ticket`：票据记下签发人的用户和终端，存在 Redis（键是票据的 SHA-256，不存原文）；Redis 不可用时回 500。
-- 操作日志：10 分钟内的合并靠 Redis 记一个键，Redis 不可用时每次都记。
+- 操作日志：10 分钟内的合并靠 Redis 记一个键；Redis 不可用时改在 im-server 的内存里合并，刚断开、刚恢复、im-server 重启时可能多记一条。
 - 缩略图任务（im-worker 的队列 `file.thumbnail`，同时处理 2 个，每个最长 2 分钟）：
   - 建文件记录时（完成上传、秒传答对），名称是 JPG、PNG、GIF、WebP、BMP 的，blob 的 `thumb_status` 从 `none` 改为 `pending`，在同一事务里写任务；同一内容只生成一次，先以别的名称传过的内容，以图片名称再传时才安排。
   - 解密原图后先读图片头：原图超过 64 MB 或超过 64 × 2²⁰（约 6700 万）像素、读不出来的记为 `failed`，不重试。GIF 取第一帧；JPEG 按 EXIF 的方向转正。WebP、BMP 用 `golang.org/x/image` 解码，它解不了动图 WebP，这类记为 `failed`（原图仍可用 `/preview/content` 显示）。

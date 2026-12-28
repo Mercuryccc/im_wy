@@ -131,7 +131,7 @@ const ACTIONS = { test, enable: (p: AIProvider) => turn(p, true), disable: (p: A
         <span class="who"><i><MenuIcon
           :name="row.kind === 'public' ? 'globe' : 'server'"
           :size="16"
-        /></i><b>{{ row.name }}</b></span>
+        /></i><b :title="row.name">{{ row.name }}</b></span>
       </template>
       <template #cell-kind="{ row }">
         <StatusTag
