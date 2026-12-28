@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"im/server/internal/es"
+	"im/server/internal/task"
 )
 
 const swapGrace = replyTimeout + 2*time.Second // 切换后过这么久再删旧索引
 
-// retry 在 Elasticsearch 不可用时隔一会儿再试，一共约 5 分钟；别的错误直接返回。
+// retry 在 Elasticsearch 不可用时隔一会儿再试，一共约 5 分钟；别的错误直接返回。im-worker 要停时不再等。
 func retry(ctx context.Context, fn func() error) error {
 	wait := time.Second
 	for {
@@ -29,6 +30,8 @@ func retry(ctx context.Context, fn func() error) error {
 			wait *= 2
 		case <-ctx.Done():
 			return context.Cause(ctx)
+		case <-task.Stopping(ctx):
+			return task.ErrStopped
 		}
 	}
 }

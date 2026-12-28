@@ -164,15 +164,20 @@ func newLogEnv(t *testing.T, key string, reply func(w http.ResponseWriter, r *ht
 	return e
 }
 
-// start 在后台运行 run，返回停下它的函数。
+// start 在后台运行 run，返回停下它的函数；1 分钟还没停下就算失败，不等到整个测试超时。
 func (e *logEnv) start(run func(context.Context, config.Config) error) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, e.cfg) }()
 	return sync.OnceFunc(func() {
 		cancel()
-		if err := <-done; err != nil {
-			e.t.Errorf("停止服务：%v", err)
+		select {
+		case err := <-done:
+			if err != nil {
+				e.t.Errorf("停止服务：%v", err)
+			}
+		case <-time.After(time.Minute):
+			e.t.Errorf("服务 1 分钟还没停下，日志 %s", e.logs)
 		}
 	})
 }

@@ -56,6 +56,18 @@ describe('虚拟列表', () => {
     expect((wrapper.get('.vl-pad').element as HTMLElement).style.height).toBe(`${10_000 * 64}px`)
   })
 
+  it('不满一屏时说一声，每次重新排都说；满了就不说', async () => {
+    const wrapper = mountList({ items: items(3) })
+    await flushPromises()
+    expect(wrapper.emitted('short')).toHaveLength(1)
+    await wrapper.setProps({ items: items(9) }) // 576 像素，视口 600
+    await flushPromises()
+    expect(wrapper.emitted('short')).toHaveLength(2)
+    await wrapper.setProps({ items: items(10) })
+    await flushPromises()
+    expect(wrapper.emitted('short')).toHaveLength(2)
+  })
+
   it('聊天流打开时贴在底部；向上翻后不再跟随，滚回底部又跟随', async () => {
     const wrapper = mountList()
     await flushPromises()

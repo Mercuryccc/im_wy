@@ -188,7 +188,7 @@ function fileStateOf(row: RowVM) {
 
 // ---- 滚动、定位、已读 ----
 
-const { list, highlightKey, unseen, visible, targetKey, onReachTop, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
+const { list, highlightKey, unseen, visible, targetKey, onReachTop, onShort, onReached, onBottom, onRange, scrollBottom } = useStream(conv, rows)
 
 // 屏幕上的卡片：打开会话、滚动到时重新取一次最新内容
 useFreshCards(() => ({
@@ -737,6 +737,7 @@ function openTransferConv(id: number): void {
           :floating="(row) => row.kind === 'date'"
           class="stream"
           @reach-top="onReachTop"
+          @short="onShort"
           @range="onRange"
           @bottom="onBottom"
           @reached="onReached"

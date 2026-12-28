@@ -61,3 +61,14 @@ fn popup_is_placed_inside_the_work_area() {
     assert_eq!(grow(work, 4), Rect { x: -4, y: -4, w: 1928, h: 1040 });
     assert_eq!(grow(work, -4), Rect { x: 4, y: 4, w: 1912, h: 1024 });
 }
+
+/// Windows 按系统缩放从程序图标里挑尺寸：托盘和标题栏 16–32，任务栏 32–64，资源管理器大图标到 256。
+/// 缺了就拿别的尺寸缩放，会发虚。
+#[test]
+fn app_icon_has_every_size_windows_asks_for() {
+    let ico = include_bytes!("../icons/icon.ico");
+    let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+    let sizes: Vec<(u8, u8)> = (0..count).map(|i| (ico[6 + 16 * i], ico[7 + 16 * i])).collect();
+    // 目录里 0 表示 256
+    assert_eq!(sizes, [16, 20, 24, 32, 40, 48, 64, 0].map(|n| (n, n)));
+}
