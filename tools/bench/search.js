@@ -7,7 +7,7 @@ import { Counter, Trend } from 'k6/metrics'
 import { WebSocket } from 'k6/websockets'
 
 const devices = new SharedArray('devices', () => JSON.parse(open('/data/devices.json')))
-const API = `http://${__ENV.ADDR}/api/v1/search/messages`
+const API = `http://${__ENV.ADDR}/api/v1/search/`
 const PROBES = 20 // 抽查的新消息条数
 
 const kinds = {
@@ -16,6 +16,7 @@ const kinds = {
   两个词: () => ['我们 会议', '今天 服务器', '我们 数据库'],
   词: () => ['投影仪', '年度工作会议', '防火墙', '发票', '机房'],
   会话内: () => ['会议', '我们', '合同'],
+  文件正文: () => ['会议', '投影仪', '我们 合同'],
 }
 const names = Object.keys(kinds)
 const took = names.map((_, i) => new Trend(`took_${i}`, true)) // 指标名只能用英文
@@ -42,8 +43,8 @@ export const options = {
 }
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
-const get = (token, q, conv) =>
-  http.get(`${API}?q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` } })
+const get = (token, q, conv, path = 'messages?') =>
+  http.get(`${API}${path}q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` } })
 
 export function search() {
   const began = Date.now()
@@ -52,7 +53,7 @@ export function search() {
   // 先 slice 就是每次查询解析全部 1000 个终端，CPU 会被压测脚本自己占满。
   const me = devices[2 + Math.floor(Math.random() * (devices.length - 2))]
   const inConv = names[i] === '会话内' && me.convs.length > 0
-  const res = get(me.token, pick(kinds[names[i]]()), inConv ? pick(me.convs).id : 0)
+  const res = get(me.token, pick(kinds[names[i]]()), inConv ? pick(me.convs).id : 0, names[i] === '文件正文' ? 'files?scope=space&' : undefined)
   if (res.status === 422) tooBroad.add(1) // “结果过多，请缩小范围”，用时照样算
   else if (res.status !== 200 || (inConv && res.json('degraded'))) return failed.add(1)
   took[i].add(res.timings.duration)

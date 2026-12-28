@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；50 人同时用 AI（模型服务是假的）；1 万个任务排队时的消息延迟；
-# 杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建 100 万条消息的搜索索引，再经搜索接口查询。
-# 用法：bash tools/bench/server.sh <数据目录>。需要 Linux、Docker、make、Go；会清空本机 deploy/compose.dev.yml 起的 MySQL、
-# Redis、RabbitMQ、Elasticsearch 里的数据，所以只在 CI 或专门的测试机上运行，要先设 IM_BENCH_WIPE=1 表示知道。
+# 用真实的 imserver 压测：1000 个终端的消息延迟、服务端重启后的重连；50 人同时用 AI（模型服务是假的）；1 万个缩略图任务、
+# 几百份 Office 文档排队时的消息延迟；杀掉 worker、重启 RabbitMQ 后任务不丢不重；全量重建搜索索引和知识库，再经搜索接口查询。
+# 用法：bash tools/bench/server.sh <数据目录> [重建和搜索用的消息条数，默认 1000000] [文件库里的文本文件份数，默认 2500]。
+# 环境变量 ES_HEAP 是 Elasticsearch 的堆，默认 1g；1000 万条时用 4g。需要 Linux、Docker、make、Go；会清空本机
+# deploy/compose.dev.yml 起的 MySQL、Redis、RabbitMQ、Elasticsearch 里的数据，所以只在 CI 或专门的测试机上运行，
+# 要先设 IM_BENCH_WIPE=1 表示知道。
 set -euo pipefail
 
 K6_IMAGE=grafana/k6:2.4.0
@@ -10,7 +12,8 @@ ADDR=127.0.0.1:18080
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 bench=$root/tools/bench
 [[ ${IM_BENCH_WIPE:-} == 1 ]] || { echo "会清空开发环境的数据，确认后加上 IM_BENCH_WIPE=1 再运行" >&2; exit 1; }
-[[ $# == 1 ]] || { echo "用法：server.sh <数据目录>" >&2; exit 1; }
+messages=${2:-1000000} files=${3:-2500}
+[[ $# -ge 1 && $# -le 3 && $messages =~ ^[1-9][0-9]*$ && $files =~ ^[1-9][0-9]*$ ]] || { echo "用法：server.sh <数据目录> [消息条数] [文件份数]" >&2; exit 1; }
 mkdir -p "$1"
 dir=$(cd "$1" && pwd)
 
@@ -52,6 +55,11 @@ prepare() {
 start_serve() {
   "$dir/imserver" serve >> "$dir/serve.log" 2>&1 &
   serve_pid=$!
+}
+
+stop_serve() {
+  kill "$serve_pid"
+  wait "$serve_pid" 2>/dev/null || true
 }
 
 wait_ready() {
@@ -232,10 +240,52 @@ on_disk=$(find "$dir/data/blobs" -type f | wc -l)
 echo "- 磁盘上的文件 $on_disk 个，数据库里登记 $((ready + thumbs)) 个；多出来的是写完文件、提交前被杀留下的，没有记录引用"
 
 echo
+echo "### 几百份 Office 文档排队转换时的消息延迟，60 秒"
+echo
+documents=300 # 每份约 8000 字；一次只转一份，60 秒转不完
+unconverted() { scalar "SELECT COUNT(*) FROM blobs WHERE preview_status IN ('queued', 'converting')"; }
+stop_worker TERM
+stop_serve
+compose up -d --build --wait gotenberg >&2
+curl -fsS -o /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/health
+export IM_GOTENBERG_URL=http://127.0.0.1:3000
+start_serve
+wait_ready
+"$dir/bench" upload -kind docx -n "$documents" "$dir"
+start_worker
+k6_run 60 "$dir/office.log" || { tail -c 3000 "$dir/office.log"; exit 1; }
+report "$dir/office.log"
+left=$(unconverted)
+broken=$(scalar "SELECT COUNT(*) FROM blobs WHERE preview_status IN ('failed', 'timeout')")
+echo "- 压测期间转好 $((documents - left - broken)) 份，还有 $left 份在排队，转换失败 $broken 份"
+if ((broken > 0 || left == 0 || left == documents)); then
+  echo "没有一直在转换，这一步没有测到" >&2
+  exit 1
+fi
+# 剩下的不转了，免得占着后面几步的 CPU
+stop_worker TERM
+compose exec -T rabbitmq rabbitmqctl -q purge_queue im.file.preview >&2
+compose stop gotenberg
+
+echo
+echo "### 往文件库存文本文件，抽取正文"
+echo
+start_worker
+"$dir/bench" upload -kind text -n "$files" "$dir"
+begin=$(now)
+for _ in $(seq 900); do
+  [[ $(scalar "SELECT COUNT(*) FROM blobs WHERE text_status = 'pending'") == 0 ]] && break
+  sleep 2
+done
+texts=$(scalar "SELECT COUNT(*) FROM files f JOIN blobs b ON b.id = f.blob_id WHERE f.name LIKE '%.txt' AND b.text_status = 'ready'")
+echo "- 传完后又过 $((($(now) - begin) / 1000)) 秒，抽好 $texts 份"
+((texts == files)) || { echo "- **不达标**：应有 $files 份"; failed=1; }
+
+echo
 echo "### 全量重建时从 MySQL 读消息"
 echo
 scalar "TRUNCATE TABLE messages" # 压测发的消息会和下面的序号冲突
-"$dir/bench" messages-sql -n 1000000 | mysql_run
+"$dir/bench" messages-sql -n "$messages" | mysql_run
 scalar "ANALYZE TABLE messages" > /dev/null # 统计信息在后台更新，不知道什么时候完成；先更新好，执行计划才和长期运行时一样
 begin=$(now)
 rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recalled_at, content_text FROM messages ORDER BY conv_id, seq" | wc -l)
@@ -244,9 +294,9 @@ echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin)
 echo
 echo "### 全量重建搜索索引，再经接口搜索，60 秒"
 echo
-kill "$serve_pid" && { wait "$serve_pid" 2>/dev/null || true; }
+stop_serve
 stop_worker TERM
-scalar "UPDATE conversations SET max_seq = 1000000" # 接着造的消息往后编号
+scalar "UPDATE conversations SET max_seq = $messages" # 接着造的消息往后编号
 compose up -d --build --wait elasticsearch >&2
 (cd "$root/server" && go build -o "$dir/imctl" ./cmd/imctl)
 IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
@@ -261,6 +311,11 @@ wait_ready
 begin=$(now)
 "$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
 echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
+# 知识库里一份文件是一份文档
+indexed() { compose exec -T elasticsearch sh -c 'curl -fsS -u "elastic:$ELASTIC_PASSWORD" "http://127.0.0.1:9200/$1/_count"' sh "$1" | jq .count; }
+kb=$(indexed im-kb)
+echo "- 索引里有消息 $(indexed im-msg) 条、文件 $(indexed im-file) 份、知识库 $kb 份"
+((kb >= files)) || { echo "- **不达标**：知识库应至少有 $files 份"; failed=1; }
 echo
 scalar "TRUNCATE TABLE mysql.slow_log"
 read -r -d '' reads0 merge0 gc0 < <(search_usage) || true

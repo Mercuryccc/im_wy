@@ -43,15 +43,20 @@ CI 里的 `.github/workflows/bench.yml` 在 `tools/bench` 改动时和每天夜�
 
 ```bash
 IM_BENCH_WIPE=1 bash tools/bench/server.sh /tmp/im-bench    # 会清空 deploy/compose.dev.yml 起的依赖服务里的数据
+IM_BENCH_WIPE=1 ES_HEAP=4g bash tools/bench/server.sh /tmp/im-bench 10000000 25000    # 重建和搜索用 1000 万条消息、2.5 万份文件
 ```
+
+在 Actions 页面手动运行 bench 时，`server` 一栏填同样的规模，默认就是第二条。每次运行的结果除了写进摘要，还按段写成注释（`annotate.sh`），不登录也看得到。
 
 - 起 MySQL、Redis、RabbitMQ，编译并运行真实的 `imserver serve`，写入 500 个虚构账号、各两个已登录的终端。
 - k6（固定版本的镜像）运行 `chat.js`：1000 个终端同时在线，平均每秒 50 条消息，量“发出到收到确认”“发出到对方收到”，并核对推送一条不少。
 - 运行中先正常停止、再直接杀掉 imserver，各重启一次，量最后一个终端重新连上的时间。
 - 50 人同时用 AI 的写作辅助：假的模型服务固定 1 秒出第一个字、每秒 40 字，量到的首字比 1 秒多出来的就是 im-server 花的时间（含每 100 毫秒看一次的误差）。
-- 异步任务用真实的缩略图任务，不用 Office 转换（要另外起转换服务，一次只转一个，量的是它而不是队列）：先停着 im-worker 上传 1 万张图片，再启动它，同时量消息延迟；处理到一半杀掉 im-worker 两次、重启 RabbitMQ 一次，最后核对每张图片正好有一份缩略图。
-- 写入 100 万条消息，量从 MySQL 读出来的速度；再起 Elasticsearch，用 `imctl search reindex` 全量重建，量用时。
-- k6 运行 `search.js`：经真实的搜索接口每秒查 20 次，量各种查询的用时；同时逐条发新消息，量发出到搜得到的时间（经 outbox、RabbitMQ、im-worker 的完整链路）。
+- 异步任务用真实的缩略图任务：先停着 im-worker 上传 1 万张图片，再启动它，同时量消息延迟；处理到一半杀掉 im-worker 两次、重启 RabbitMQ 一次，最后核对每张图片正好有一份缩略图。
+- 起 Gotenberg，往文件库存 300 份各约 8000 字的 Word 文档，im-worker 一份接一份转成 PDF，同时量消息延迟；压测期间一直在转、没有转完才算测到。没转的随后从队列里清掉，免得占着后面几步的 CPU。
+- 往文件库存文本文件（默认 2500 份，正文 500 到 20000 字），抽取正文；它们进搜索索引和知识库。
+- 写入消息（默认 100 万条），量从 MySQL 读出来的速度；再起 Elasticsearch，用 `imctl search reindex` 全量重建消息、文件和知识库，量用时，核对知识库里一份不少。
+- k6 运行 `search.js`：经真实的搜索接口每秒查 20 次，量各种查询（含文件正文）的用时；同时逐条发新消息，量发出到搜得到的时间（经 outbox、RabbitMQ、im-worker 的完整链路）。
 - 这一段在 k6 和 imserver、imserver 和 Elasticsearch 之间各放一个计时的转发（`timing.go`），连同各进程的 CPU 占用一起报告，用来分清慢在压测端、imserver 还是 Elasticsearch。另外列出这段时间里最花时间的 MySQL 语句（用时和扫描行数）、复核搜索结果的执行计划、MySQL 读盘的页数，以及 Elasticsearch 的合并和 GC 用时。
 - k6 和服务端在同一台机器上，互相抢 CPU，结果偏保守；没有经过真实的网络。
 

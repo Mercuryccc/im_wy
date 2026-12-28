@@ -61,11 +61,12 @@ func run(ctx context.Context, args []string) error {
 		return seed(args[1])
 	case "upload":
 		url := fs.String("url", "http://127.0.0.1:18080", "im-server 地址")
-		n := fs.Int("n", 100, "张数")
+		kind := fs.String("kind", "image", "image 图片，docx、text 存进文件库的 Word 文档、文本文件")
+		n := fs.Int("n", 100, "份数")
 		width := fs.Int("width", 1200, "图片宽度，高是它的四分之三")
-		every := fs.Duration("every", 0, "逐张上传时的间隔；0 为 16 路并发")
+		every := fs.Duration("every", 0, "逐份上传时的间隔；0 为 16 路并发")
 		_ = fs.Parse(args[1:])
-		return upload(ctx, *url, fs.Arg(0), *n, *width, *every)
+		return upload(ctx, *url, fs.Arg(0), *kind, *n, *width, *every)
 	case "messages-sql":
 		n := fs.Int64("n", 1_000_000, "条数")
 		_ = fs.Parse(args[1:])
