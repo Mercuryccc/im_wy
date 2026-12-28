@@ -69,6 +69,7 @@ const rows = computed(() => {
         :model-value="[]"
         label="预览的人员"
         placeholder="输入姓名或工号，选一个人"
+        single
         @update:model-value="(v) => show(v.at(-1))"
       />
       <div

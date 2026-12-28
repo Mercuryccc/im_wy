@@ -88,18 +88,18 @@ type badText struct{ error }
 
 func (e badText) Unwrap() error { return e.error }
 
-// queueText 在事务 tx 里给 blob 安排正文抽取：名称是 PDF 或纯文本、blob 还是 none 时改为 pending 并写任务。
-func (s *Service) queueText(ctx context.Context, tx *sql.Tx, blob BlobID, name string, slow func() bool) error {
+// queueText 在事务 q 里给 blob 安排正文抽取：名称是 PDF 或纯文本、blob 还是 none 时改为 pending 并写任务。
+func (s *Service) queueText(ctx context.Context, q *db.Queries, blob BlobID, name string, slow func() bool) error {
 	isPDF := Ext(name) == "pdf"
 	if !isPDF && !textExts[Ext(name)] {
 		return nil
 	}
-	return s.enqueueText(ctx, tx, blob, textJob{PDF: isPDF}, slow)
+	return s.enqueueText(ctx, q, blob, textJob{PDF: isPDF}, slow)
 }
 
 // enqueueText 给还没安排过正文抽取的、以前按不对的扩展名处理而没抽出来的 blob 写任务，slow 决定进哪条队列。
-func (s *Service) enqueueText(ctx context.Context, tx *sql.Tx, blob BlobID, job textJob, slow func() bool) error {
-	n, err := s.q.WithTx(tx).MarkTextPending(ctx, blob[:])
+func (s *Service) enqueueText(ctx context.Context, q *db.Queries, blob BlobID, job textJob, slow func() bool) error {
+	n, err := q.MarkTextPending(ctx, blob[:])
 	if err != nil || n == 0 {
 		return err
 	}
@@ -108,7 +108,7 @@ func (s *Service) enqueueText(ctx context.Context, tx *sql.Tx, blob BlobID, job 
 	if slow() {
 		kind = KindExtractTextSlow
 	}
-	_, err = task.Enqueue(ctx, tx, kind, job, s.now())
+	_, err = task.EnqueueTo(ctx, q, kind, job, s.now())
 	return err
 }
 
@@ -206,18 +206,18 @@ func HasText(name string) bool {
 // QueueText 给还没安排过正文抽取的 blob 补排（Office 文件先排转换，转好了的从转出来的 PDF 抽取），返回以后会不会有结果：
 // 没有可排的、Office 文件以前转换失败或超时的返回 false。知识库成批调用，都进慢队列。
 func (s *Service) QueueText(ctx context.Context, blob BlobID, name string) (coming bool, err error) {
-	err = s.inTxWith(ctx, func(tx *sql.Tx, q *db.Queries) error {
+	err = s.inTxWith(ctx, func(_ *sql.Tx, q *db.Queries) error {
 		b, err := q.GetBlob(ctx, blob[:])
 		if err != nil {
 			return err
 		}
 		switch {
 		case !officeExts[Ext(name)]:
-			err = s.queueText(ctx, tx, blob, name, always(true))
+			err = s.queueText(ctx, q, blob, name, always(true))
 		case b.PreviewBlobID.Valid:
-			err = s.enqueueText(ctx, tx, blob, textJob{PDF: true, Preview: true}, always(true))
+			err = s.enqueueText(ctx, q, blob, textJob{PDF: true, Preview: true}, always(true))
 		default:
-			err = s.queueOffice(ctx, tx, blob, name, always(true))
+			err = s.queueOffice(ctx, q, blob, name, always(true))
 		}
 		if err != nil {
 			return err

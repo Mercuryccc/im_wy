@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -608,7 +609,7 @@ func (s *Server) offlineSyncOne(submitter int64, it protocol.OfflineSyncItem) pr
 	if sm.Kind != protocol.MsgKindText {
 		ref := protocol.FileRef{Name: body.desc.Name, Size: body.desc.Size, Mime: body.desc.Mime} // 还没补传文件时 id 为 0
 		if it.FileID > 0 {
-			f := s.offlineFile(submitter, c, body.desc, it.FileID)
+			f := s.offlineFile(submitter, c, sm.Kind, body.desc, it.FileID)
 			if f == nil {
 				return reject(protocol.OfflineRejectFileMismatch)
 			}
@@ -712,14 +713,19 @@ func offlineDescOK(d protocol.OfflineFileDesc) bool {
 	return d.Name != "" && d.Size > 0 && offlineSHA256.MatchString(d.SHA256)
 }
 
-// offlineFile 找补传时绑定的文件：必须由提交者上传、用途为 chat、属于同一会话，SHA-256 和大小与文件描述一致。调用方持有 mu。
-func (s *Server) offlineFile(submitter int64, c *conv, desc protocol.OfflineFileDesc, fileID int64) *fileRec {
+// offlineFile 找补传时绑定的文件：必须由提交者上传、用途为 chat、属于同一会话，SHA-256 和大小与文件描述一致；
+// 图片消息上传时和签名里的文件名都要是图片。调用方持有 mu。
+func (s *Server) offlineFile(submitter int64, c *conv, kind string, desc protocol.OfflineFileDesc, fileID int64) *fileRec {
 	f := s.files[fileID]
 	if f == nil || f.info.UploaderKind != protocol.SenderUser || f.info.UploaderID != submitter || f.info.Purpose != protocol.FilePurposeChat ||
 		f.info.ConvID != c.id || f.info.SHA256 != desc.SHA256 || f.info.Size != desc.Size {
 		return nil
 	}
 	if _, gone := convMod(s).goneFiles[fileID]; gone || s.fileCheckFile(protocol.FilePurposeChat, desc.Name, desc.Size) != nil {
+		return nil
+	}
+	image := func(name string) bool { return convImageExts[strings.ToLower(path.Ext(name))] }
+	if kind == protocol.MsgKindImage && (!image(f.info.Name) || !image(desc.Name)) {
 		return nil
 	}
 	return f
@@ -747,7 +753,7 @@ func (s *Server) offlineAttachFile(submitter int64, m *protocol.Message, fileID 
 	if json.Unmarshal(m.Content, &cur) != nil || cur.File.ID != 0 {
 		return false
 	}
-	f := s.offlineFile(submitter, c, desc, fileID)
+	f := s.offlineFile(submitter, c, m.Kind, desc, fileID)
 	if f == nil {
 		return false
 	}

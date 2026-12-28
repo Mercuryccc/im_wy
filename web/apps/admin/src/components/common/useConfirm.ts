@@ -17,6 +17,8 @@ export interface ConfirmOptions {
   confirmText?: string
   /** 需要用户输入这段文字才能确认（高危操作，如“从列表移除”以上的）；空白多几个少几个都算一致。 */
   typeInput?: string
+  /** 确认按钮用红色，默认是；不会破坏什么的（恢复账号）传 false。 */
+  danger?: boolean
   /** 离开页面前的询问要传：浏览器后退时地址已经变了，默认会把刚弹出的确认框关掉。 */
   leaving?: boolean
 }
@@ -59,8 +61,8 @@ export async function confirmDanger(message: string, options: ConfirmOptions = {
 }
 
 async function ask(message: string, options: ConfirmOptions): Promise<boolean> {
-  const { title = '危险操作', detail, confirmText = '确认执行', typeInput, leaving = false } = options
-  const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: 'el-button--danger', closeOnClickModal: false, closeOnHashChange: !leaving }
+  const { title = '危险操作', detail, confirmText = '确认执行', typeInput, danger = true, leaving = false } = options
+  const common = { confirmButtonText: confirmText, cancelButtonText: '取消', confirmButtonClass: danger ? 'el-button--danger' : 'el-button--primary', closeOnClickModal: false, closeOnHashChange: !leaving }
   const lines = [detail ?? ''].flat()
   try {
     if (typeInput) {
