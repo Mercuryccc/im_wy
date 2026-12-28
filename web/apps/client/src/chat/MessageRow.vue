@@ -480,7 +480,7 @@ async function copy(): Promise<void> {
               />复制
             </button>
             <template v-if="showRecall || msg?.recallDeadline !== undefined">
-              <hr>
+              <hr v-if="showRecall">
               <button
                 v-if="showRecall"
                 type="button"
@@ -692,7 +692,7 @@ async function copy(): Promise<void> {
                 />复制
               </button>
               <template v-if="showRecall || msg?.recallDeadline !== undefined">
-                <hr>
+                <hr v-if="showRecall">
                 <button
                   v-if="showRecall"
                   type="button"

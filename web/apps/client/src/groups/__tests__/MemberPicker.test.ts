@@ -152,6 +152,7 @@ describe('选人', () => {
     const wrapper = mountPicker({ book, recentIds: [21, 40, 12], groups: [{ id: 3003, name: '信息技术部' }] })
     await source(wrapper, '最近联系人').trigger('click')
     expect(rowNames(wrapper)).toEqual(['李娜', '赵磊'])
+    expect([wrapper.get('.gcm .gch b').text(), wrapper.get('.pkl').attributes('aria-label')]).toEqual(['最近联系人', '最近联系人列表'])
 
     // 群收在“我的群组”里，点开才列出来；群按钮带 title（左侧部门树里也有同名节点）
     expect(wrapper.find('.gcl button[title]').exists()).toBe(false)

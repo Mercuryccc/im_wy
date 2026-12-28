@@ -20,6 +20,7 @@ const name = ref('')
 const busy = ref(false)
 const groupContacts = ref<OrgContact[] | undefined>()
 const groupLoading = ref(false)
+/** 取到了的，或者正在取的群。 */
 let loadedGroup = 0
 
 const groupChoices = computed(() => myGroups.value.map((g) => ({ id: g.id, name: conversationTitle(g) })))
@@ -30,19 +31,26 @@ const defaultName = computed(() =>
   [myName.value, ...selected.value.slice(0, 2).map((id) => book.userName(id) ?? '某同事')].join('、'),
 )
 
+/** 换群时先清掉上一个群的人；只认最后点的那个群的应答，没有取到的再点会重取。 */
+let latest = 0
 async function loadGroup(groupId: number): Promise<void> {
-  if (loadedGroup === groupId && groupContacts.value) return
+  if (loadedGroup === groupId) return
+  const seq = ++latest
   loadedGroup = groupId
+  groupContacts.value = undefined
   groupLoading.value = true
   try {
     const res = await im.convs.members(groupId)
+    if (seq !== latest) return
     // 停用的、通讯录里看不到的人由选人组件过滤
     groupContacts.value = res.items.map((m) => book.user(m.user.id)).filter((u): u is OrgContact => !!u)
   } catch (e) {
+    if (seq !== latest) return
+    loadedGroup = 0
     groupContacts.value = []
     toastError(e, '取不到这个群的成员')
   } finally {
-    groupLoading.value = false
+    if (seq === latest) groupLoading.value = false
   }
 }
 

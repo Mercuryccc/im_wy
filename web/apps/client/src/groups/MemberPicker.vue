@@ -104,6 +104,13 @@ const tree = computed(() => {
 const currentDept = computed(() => props.book.dept(deptId.value))
 const currentGroup = computed(() => props.groups.find((g) => `g${g.id}` === source.value))
 
+/** 中间一栏的标题：现在列的是哪里的人。 */
+const heading = computed(() => {
+  if (keyword.value) return '搜索结果'
+  if (source.value === 'recent') return '最近联系人'
+  return currentGroup.value?.name ?? currentDept.value?.name ?? '组织架构'
+})
+
 /** 部门（含下级）的人数：接口给的 member_count，没有时按通讯录簿数。 */
 function deptCount(dept: OrgDept): number {
   return dept.member_count || props.book.memberCount(dept.id)
@@ -265,7 +272,7 @@ function titleOfSelected(id: number): string {
 
     <div class="gcm">
       <div class="gch">
-        <b>{{ keyword ? '搜索结果' : currentGroup?.name ?? currentDept?.name ?? '组织架构' }}</b>
+        <b>{{ heading }}</b>
         <span class="num">{{ total }} 人</span>
         <span class="fill" />
         <span class="gcs">点击姓名选择</span>
@@ -273,7 +280,7 @@ function titleOfSelected(id: number): string {
       <div
         class="pkl"
         role="group"
-        :aria-label="`${currentDept?.name ?? '人员'}列表`"
+        :aria-label="`${heading}列表`"
       >
         <div
           v-if="mode === 'create' && !keyword && book.me"
