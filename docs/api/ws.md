@@ -107,7 +107,7 @@
 | --- | --- | --- | --- | --- |
 | `unauthorized` | 令牌无效、过期、已被吊销，或与 `device_id` 不符 | — | 4001 | 刷新令牌后重连；刷新失败回登录页 |
 | `password_change_required` | 账号必须先修改密码 | — | 4001 | 进入改密页（[http/auth.md](http/auth.md)），改完再连 |
-| `device_wiped` | 本终端已被管理员远程擦除（离线时下达、上线才生效） | `device_id` | 4003 | 清除本机全部本地数据，回登录页，不重连；见 [http/admin.md](http/admin.md) |
+| `device_wiped` | 本终端已被管理员远程擦除（离线时下达、上线才生效）。令牌要是这台终端的，已被吊销、过期的也算；访问令牌已经换过的先得到 `unauthorized`，刷新令牌时再得到 `device_wiped` | `device_id` | 4003 | 清除本机全部本地数据，回登录页，不重连；见 [http/admin.md](http/admin.md) |
 | `client_upgrade_required` | 客户端版本低于本终端类型的最低版本 | `min_version` 最低版本；`latest_version` 最新版本；`download_url` 最新安装包地址，浏览器端没有 | 4010 | 不再自动重连，按终端类型升级：桌面端立即用更新器升级，浏览器端刷新页面，手机端提示下载安装；详见 [http/client.md](http/client.md)「最低版本」 |
 
 - 错误码常量 `CodeClientUpgradeRequired` 和 details 结构在 `client.go`（账号起草）。

@@ -97,12 +97,12 @@ make stub    # 即 cd server && IM_STUBS=on go run ./cmd/imserver serve
 | 接口 | 接口桩的行为 |
 | --- | --- |
 | `POST /api/v1/auth/login` | 校验工号和密码。<br>连续输错 5 次锁定 15 分钟：前 4 次返回 `wrong_password` 和剩余次数，第 5 次起返回 `account_locked`。工号不存在时同样计数，结果相同。<br>每类终端（`windows`、`web`、`mobile`）上限 1 个：同类新登录挤掉旧的，旧终端收到 `kicked`（`same_platform_login`）后以 4003 断开。<br>`device.id` 属于同一账号、同一终端类型时沿用。<br>停用的账号先校验密码，再返回 `account_disabled`；带着已被远程擦除的 `device.id` 登录返回 `device_wiped`。<br>浏览器端的刷新令牌放在 Cookie `im_rt` 里，不在响应体里 |
-| `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>终端已被远程擦除时返回 `device_wiped` |
+| `POST /api/v1/auth/refresh` | 刷新令牌一次性使用，换发新的，有效期从本次刷新起算 30 天。<br>刷新后旧的访问令牌也立即失效。<br>已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话，并以 4001 断开它的连接。<br>令牌是这台终端的，而它已被远程擦除时返回 `device_wiped` |
 | `POST /api/v1/auth/logout` | 吊销本终端的令牌，以关闭码 1000 断开本终端的 WebSocket，清除 `im_rt`；总是返回 204 |
 | `GET /api/v1/auth/me` | 返回当前用户和角色；必须先改密的账号也能调 |
 | `POST /api/v1/auth/password` | 按默认规则校验新密码：8 位以上、含大小写字母、含数字、不能与工号相同（不区分大小写）。<br>当前密码输错计入登录的失败次数。<br>成功后清除 `must_change_password`；本账号的其他终端收到 `kicked`（`password_changed`）后以 4003 断开 |
 | `GET /api/v1/auth/password-policy` | 固定返回默认规则：`{"min_length": 8, "rules": ["upper_lower", "digit", "not_username"]}` |
-| `/ws` 连接 | `auth` 必须是第一帧，10 秒内不到、或先发了别的帧，以 4001 断开。<br>令牌无效或与 `device_id` 不符时回 `unauthorized` 后以 4001 断开；`client_version` 必填。<br>60 秒没收到任何帧以 4008 断开；帧超过 1 MB 以 1009 断开；不是 JSON 或缺少 `t` 以 4000 断开。<br>终端在离线时被远程擦除的，回 `device_wiped` 后以 4003 断开。<br>同一设备建立新连接时，旧连接以 4009 断开 |
+| `/ws` 连接 | `auth` 必须是第一帧，10 秒内不到、或先发了别的帧，以 4001 断开。<br>令牌无效或与 `device_id` 不符时回 `unauthorized` 后以 4001 断开；`client_version` 必填。<br>60 秒没收到任何帧以 4008 断开；帧超过 1 MB 以 1009 断开；不是 JSON 或缺少 `t` 以 4000 断开。<br>令牌是这台终端的，而它在离线时被远程擦除的，回 `device_wiped` 后以 4003 断开。<br>同一设备建立新连接时，旧连接以 4009 断开 |
 | `ping` | 回 `pong` |
 | `msg.send` | 校验 `id`（UUIDv7）、`kind` 和内容：<br>- 文字不能为空，最多 5000 字；<br>- @ 的人必须在会话里；<br>- @所有人只能在群聊里用，普通成员用返回 `forbidden`；<br>- 引用的消息必须在本会话、本人看得到。<br>文字消息的引用由服务端补全 `seq`、发送者、类型和摘要。<br>图片、文件、表情的检查和补全、退群后发消息、AI 对话见「会话与群管理、消息」。<br>同一发送者在同一会话重复发同一 `id`，返回第一次的结果，不再推送；别人或别的会话用过的 `id` 返回 `conflict`。<br>全员禁言的群里普通成员返回 `conv_muted` |
 | `msg.push` | 推给会话成员的全部在线终端，不推给发出这条消息的连接。<br>单聊对方不在线时，接口桩过 1 秒以对方身份回一条“（接口桩自动回复）收到：……”，只开一个客户端也能收到 `msg.push` |

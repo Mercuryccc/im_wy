@@ -211,8 +211,8 @@ func (s *Server) attach(ws *websocket.Conn, id int64, req protocol.WSAuthRequest
 		e = unauthorized()
 	}
 	if e != nil {
-		if w := s.adminCheckWiped(req.DeviceID); w != nil && req.Token != "" { // 离线时被远程擦除，上线才生效
-			return nil, w
+		if w := s.adminDB().wiped[req.DeviceID]; w != nil && w.access == req.Token { // 令牌是这台终端的，而它离线时被远程擦除，上线才生效
+			return nil, s.adminCheckWiped(req.DeviceID)
 		}
 		return nil, e
 	}

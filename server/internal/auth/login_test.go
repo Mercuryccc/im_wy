@@ -269,6 +269,22 @@ func TestWipedDevice(t *testing.T) {
 		}
 		other := e.login("IT0002", "windows", "")
 		e.seed.setWipe(t, other.DeviceID)
+		// 只知道设备 ID、令牌不是这台终端的，不算送达：乱写的、格式对但没有这个会话的、别的终端的。
+		mine := e.login("IT0002", "android", "")
+		for name, token := range map[string]string{"乱写的": "x", "没有的会话": other.RefreshToken[:4] + "A" + mine.RefreshToken[5:], "别的终端的": mine.RefreshToken} {
+			rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: token, DeviceID: other.DeviceID})
+			wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+			if at, ok := e.seed.wipeDelivered(t, other.DeviceID); ok {
+				t.Errorf("%s令牌刷新以后算成送达了：%s", name, at)
+			}
+		}
+		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: other.RefreshToken, DeviceID: mine.DeviceID})
+		wantErr(t, rec, http.StatusUnauthorized, protocol.CodeUnauthorized)
+		if _, ok := e.seed.wipeDelivered(t, other.DeviceID); ok {
+			t.Error("设备 ID 对不上也算成送达了")
+		}
+		// 下达擦除时会话已经吊销，它自己的令牌照样得到 device_wiped。
+		e.revoke(other.RefreshToken)
 		rec = e.do("POST", "/api/v1/auth/refresh", protocol.AuthRefreshRequest{RefreshToken: other.RefreshToken, DeviceID: other.DeviceID})
 		wantErr(t, rec, http.StatusForbidden, protocol.CodeAdminDeviceWiped)
 		if _, ok := e.seed.wipeDelivered(t, other.DeviceID); !ok {
