@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -79,6 +79,13 @@ pub fn read_at(mut f: impl Read + Seek, start: u64, end: u64) -> Result<Vec<u8>,
 }
 
 /// 流式计算整文件 SHA-256（小写十六进制，与前端 @im/core 的结果相同）。
+/// 位置上已经有别的文件时换的名字：“周报 (2).docx”，从 2 往后找没有用过的。
+pub fn numbered(path: &Path) -> PathBuf {
+    let text = |s: Option<&std::ffi::OsStr>| s.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ext) = (text(path.file_stem()), path.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy())));
+    (2..).map(|n| path.with_file_name(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or_else(|| path.into())
+}
+
 pub fn hash_file(path: &Path, cancel: &AtomicBool, progress: impl FnMut(u64)) -> Result<String, String> {
     hash_from(File::open(path).map_err(|e| format!("打不开文件：{e}"))?, cancel, progress)
 }
