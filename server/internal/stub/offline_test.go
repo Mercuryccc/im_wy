@@ -187,8 +187,7 @@ func TestOfflineCRLAndPeers(t *testing.T) {
 		t.Fatalf("logout = %d", r.status)
 	}
 	crl = convOK[protocol.CACRLResponse](t, call(t, srv, http.MethodGet, "/api/v1/ca/crl", wl.AccessToken, "", nil), http.StatusOK)
-	if crl.CRLNumber != 2 || len(crl.Revoked) != 1 || crl.Revoked[0].Serial != zc.Serial || crl.Revoked[0].UserID != 17 ||
-		crl.Revoked[0].Reason != protocol.CARevokeLoggedOut {
+	if crl.CRLNumber != 2 || len(crl.Revoked) != 1 || crl.Revoked[0].Serial != zc.Serial {
 		t.Fatalf("crl after logout = %+v", crl)
 	}
 	if ev := decode[protocol.CACRLEvent](t, a.read().D); ev.CRLNumber != 2 || len(ev.Revoked) != 1 {
@@ -289,6 +288,8 @@ func TestOfflineSync(t *testing.T) {
 		return protocol.OfflineSignedMessage{ID: offlineMsgID(n), ConvID: 2049, SenderID: 21, DeviceID: ll.DeviceID, CertSerial: lc.Serial,
 			Kind: protocol.MsgKindText, Content: mustJSON(text("李娜降级时发的")), HLC: offlineHLC(at)}
 	}
+	turned := desc
+	turned.Name = "工资表\u202excod.docx" // 改变文字方向的字符
 	mismatch := offlineSign(t, wKey, wq(11, 1101, protocol.MsgKindFile, map[string]any{"file": desc}, now))
 	mismatch.FileID = 5203
 	fileItem := offlineSign(t, wKey, wq(12, 1101, protocol.MsgKindFile, map[string]any{"file": desc}, now))
@@ -303,6 +304,7 @@ func TestOfflineSync(t *testing.T) {
 		mismatch, fileItem,
 		offlineSign(t, wKey, wq(13, 2048, protocol.MsgKindText, mention, now)),
 		offlineSign(t, lKey, lnMsg(1, revokedAt.Add(-time.Minute))), // ID 已被王强在另一个会话里用了
+		offlineSign(t, wKey, wq(14, 1101, protocol.MsgKindFile, map[string]any{"file": turned}, now)),
 	}
 	res = ok[protocol.OfflineSyncResponse](t, c.request(protocol.FrameSyncOffline, protocol.OfflineSyncRequest{Items: items}))
 	var got []string
@@ -310,7 +312,7 @@ func TestOfflineSync(t *testing.T) {
 		got = append(got, r.Result+":"+r.Reason)
 	}
 	want := "[created: exists: rejected:bad_format rejected:bad_signature rejected:cert_unknown rejected:not_member rejected:invalid_content " +
-		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content rejected:id_conflict]"
+		"rejected:conv_not_found rejected:cert_expired rejected:cert_revoked created: rejected:file_mismatch created: rejected:invalid_content rejected:id_conflict rejected:invalid_content]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("results = %v", got)
 	}

@@ -311,22 +311,16 @@ func (s *Server) offlineCRL(c *gin.Context) {
 	reply(c, http.StatusOK, protocol.CACRLResponse{CRLNumber: st.crlNumber, UpdatedAt: st.crlUpdated, Revoked: s.offlineRevoked()}, nil)
 }
 
-// offlineRevoked 是吊销列表：只含还没过期（含 3 天宽限）的证书，按吊销时间排序。调用方持有 mu。
+// offlineRevoked 是吊销列表：只含还没过期（含 3 天宽限）的证书，只给序列号。调用方持有 mu。
 func (s *Server) offlineRevoked() []protocol.CARevokedCert {
 	now := s.now()
 	list := []protocol.CARevokedCert{}
 	for _, ct := range offlineMod(s).certs {
 		if !ct.revokedAt.IsZero() && !now.After(ct.notAfter.Add(offlineGrace)) {
-			list = append(list, protocol.CARevokedCert{Serial: ct.serial, UserID: ct.userID, DeviceID: ct.deviceID,
-				RevokedAt: ct.revokedAt, Reason: ct.reason})
+			list = append(list, protocol.CARevokedCert{Serial: ct.serial})
 		}
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].RevokedAt.Equal(list[j].RevokedAt) {
-			return list[i].RevokedAt.Before(list[j].RevokedAt)
-		}
-		return list[i].Serial < list[j].Serial
-	})
+	sort.Slice(list, func(i, j int) bool { return list[i].Serial < list[j].Serial })
 	return list
 }
 
@@ -710,7 +704,7 @@ func (s *Server) offlineContent(c *conv, sm protocol.OfflineSignedMessage) *offl
 }
 
 func offlineDescOK(d protocol.OfflineFileDesc) bool {
-	return d.Name != "" && d.Size > 0 && offlineSHA256.MatchString(d.SHA256)
+	return fileNameProblem(d.Name, fileNameMax) == "" && d.Size > 0 && offlineSHA256.MatchString(d.SHA256)
 }
 
 // offlineFile 找补传时绑定的文件：必须由提交者上传、用途为 chat、属于同一会话，SHA-256 和大小与文件描述一致；
