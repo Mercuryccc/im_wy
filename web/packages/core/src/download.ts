@@ -72,6 +72,8 @@ export class DownloadMismatch extends Error {}
 interface Task {
   snap: DownloadSnapshot
   abort: AbortController
+  /** 取消时失败：不等还没回来的请求，收尾完马上让出位置。 */
+  canceled: Promise<never>
   /** 临时文件属于哪份内容；还没建时没有。 */
   opened?: string
   /** 选位置时那里是哪一份文件：下完时只有它能被换掉。 */
@@ -132,8 +134,11 @@ export class DownloadManager {
       id, fileId: file.id, name: file.name, path, size: file.size, received: 0, speed: 0, phase: 'queued', createdAt: this.now(),
     }
     const old = [...this.tasks.values()].find((t) => samePath(t.snap.path, path))
+    const abort = new AbortController()
+    const canceled = new Promise<never>((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason as Error)))
+    canceled.catch(() => undefined)
     const task: Task = {
-      snap, abort: new AbortController(), running: false, samples: [], stuck: { at: 0, times: 0 },
+      snap, abort, canceled, running: false, samples: [], stuck: { at: 0, times: 0 },
       opened: old?.opened, replace: this.sink.target(path).catch(() => null),
     }
     if (old) {
@@ -238,7 +243,7 @@ export class DownloadManager {
     const { signal } = t.abort
     const { fileId, path } = t.snap
     for (let restarts = 0; ; restarts++) {
-      const { sha256, size } = await this.retry(() => this.api.info(fileId), signal)
+      const { sha256, size } = await this.retry(t, () => this.api.info(fileId))
       if (t.opened && t.opened !== sha256) await this.discard(t)
       signal.throwIfAborted()
       t.opened = sha256
@@ -250,7 +255,7 @@ export class DownloadManager {
       while (at < size) {
         const end = Math.min(at + this.segment, size)
         const from = at
-        const data = await this.retry(() => this.api.downloadPart(fileId, from, end, sha256, signal), signal)
+        const data = await this.retry(t, () => this.api.downloadPart(fileId, from, end, sha256, signal))
         signal.throwIfAborted()
         if (!data) {
           changed = true
@@ -284,12 +289,13 @@ export class DownloadManager {
     this.set(t, { received: at, speed: now > first.t ? ((at - first.at) * 1000) / (now - first.t) : 0 })
   }
 
-  private async retry<T>(fn: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  private async retry<T>(t: Task, fn: () => Promise<T>): Promise<T> {
+    const { signal } = t.abort
     let limited = 0
     for (let attempt = 0; ; ) {
       signal.throwIfAborted()
       try {
-        return await fn()
+        return await Promise.race([fn(), t.canceled])
       } catch (e) {
         if (e instanceof ApiError && e.status === 429 && limited < RATE_LIMIT_RETRIES) {
           limited++

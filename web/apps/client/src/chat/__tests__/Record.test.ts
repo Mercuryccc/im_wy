@@ -4,7 +4,7 @@ import { track } from '../../test/support'
 
 const h = vi.hoisted(() => ({ download: vi.fn(), preview: vi.fn(), source: vi.fn(), openLink: vi.fn() }))
 
-vi.mock('../../im/transfers', () => ({ downloadFile: h.download, isDownloaded: () => false, savedPathOf: () => undefined }))
+vi.mock('../../im/transfers', () => ({ downloadFile: h.download, isDownloaded: () => false, isInterrupted: () => false, savedPathOf: () => undefined }))
 vi.mock('../../im/images', () => ({ imageEntry: () => ({ status: 'ready', url: 'blob:x' }), loadImage: vi.fn() }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
 vi.mock('../../preview/state', async () => ({ openPreview: h.preview, openSource: h.source, target: (await import('vue')).shallowRef() }))

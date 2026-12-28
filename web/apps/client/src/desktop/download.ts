@@ -21,9 +21,10 @@ export function writeBody(head: { path: string; sha256: string; offset: number }
 }
 
 const sink: DownloadSink = {
+  target: (path) => invoke<string | null>('download_target', { path }),
   open: (path, sha256, size) => invoke<number>('download_open', { path, sha256, size }),
   write: (path, sha256, offset, data) => invoke<void>('download_write', writeBody({ path, sha256, offset }, data)),
-  finish: (path, sha256, size) => invoke<boolean>('download_finish', { path, sha256, size }),
+  finish: (path, sha256, size, replace) => invoke<string | null>('download_finish', { path, sha256, size, replace }),
   discard: (path, sha256) => invoke<void>('download_discard', { path, sha256 }),
 }
 
@@ -40,9 +41,11 @@ export async function saveDir(): Promise<string> {
   return prefs.saveDir || defaultSaveDir()
 }
 
-/** 选保存位置（下载、直连收文件）；取消时返回 undefined。 */
+/** 选保存位置（下载、直连收文件）；取消时返回 undefined，对话框开着时退出登录、换了人的也不算。 */
 export async function pickSavePath(name: string): Promise<string | undefined> {
-  return (await invoke<string | null>('save_dialog', { name, dir: await saveDir() })) ?? undefined
+  const who = im.user?.id
+  const path = await invoke<string | null>('save_dialog', { name, dir: await saveDir() })
+  return im.user?.id === who ? (path ?? undefined) : undefined
 }
 
 /** 打开所在文件夹并选中文件；文件已被移动或删除时提示。 */

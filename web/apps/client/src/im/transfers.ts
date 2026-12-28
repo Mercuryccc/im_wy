@@ -17,6 +17,7 @@ import {
   UploadManager,
   blobSource,
   defaultFileHasher,
+  interruptReason,
   isImageFile,
   uploadView,
   type DownloadManager,
@@ -107,6 +108,8 @@ const uploadList = shallowRef<UploadSnapshot[]>([])
 const downloadList = shallowRef<DownloadRecord[]>([])
 /** 传输列表（聊天区右侧）是否展开。 */
 export const transferPanelOpen = ref(false)
+/** 传输列表展开时看不看得到（MainShell 填）：它在聊天区右侧，别的页面、没打开会话、预览盖着时看不到。 */
+export const transferPanelReachable = ref(false)
 /** 本次打开页面后下载过的文件 ID（卡片显示“已开始下载”）。 */
 const downloaded = ref(new Set<number>())
 /** 桌面端：本次运行中下载到本机的文件 ID → 保存路径（卡片显示“已下载到本机 · 打开所在文件夹”）。 */
@@ -126,6 +129,11 @@ export const activeTransferCount = computed(() => uploadList.value.filter((s) =>
 
 export function isDownloaded(fileId: number): boolean {
   return downloaded.value.has(fileId)
+}
+
+/** 桌面端：下载停在“中断”，还没下完。 */
+export function isInterrupted(fileId: number): boolean {
+  return downloadList.value.some((d) => d.fileId === fileId && d.job?.phase === 'interrupted')
 }
 
 /** 桌面端下载到本机的位置；没下载过或下载失败时为 undefined。 */
@@ -285,6 +293,19 @@ export function fileErrorText(e: unknown, fallback = '下载失败，请重试')
 
 let downloadSeq = 0
 
+/** 桌面端：选好的位置正有别的文件在下载时提示换一个，返回 true。直连收文件也要先问。 */
+export function savePathTaken(path: string): boolean {
+  if (!desktopHooks.downloads?.holder(path)) return false
+  toast('这个位置正有文件在下载，请换一个文件名', 'warn', 4000)
+  return true
+}
+
+/** 桌面端：下载的进度、“继续”“取消”都在传输列表里，开始后展开它；现在看不到的说一声在哪里。 */
+function showDownload(text: string): void {
+  transferPanelOpen.value = true
+  if (!transferPanelReachable.value) toast(`${text}，进度在会话右侧的传输列表里`)
+}
+
 /** 下载文件：桌面端选择保存位置；浏览器端申请一次性票据后交给浏览器下载。 */
 export async function downloadFile(file: { id: number; name: string; size: number }): Promise<boolean> {
   if (file.id <= 0) {
@@ -296,11 +317,16 @@ export async function downloadFile(file: { id: number; name: string; size: numbe
     if (downloads && pickSave) {
       const path = await pickSave(file.name)
       if (!path) return false
-      if (downloads.busy(path)) {
-        toast('这个位置正有文件在下载，请换一个文件名', 'warn', 4000)
-        return false
+      // 同一个文件又选了同一个位置：中断的接着下，不用换名
+      const same = downloads.holder(path)
+      if (same?.fileId === file.id && same.phase !== 'canceled') {
+        downloads.resume(same.id)
+        showDownload('这个文件正在下载')
+        return true
       }
+      if (savePathTaken(path)) return false
       downloads.add(file, path)
+      showDownload('已开始下载')
       return true
     }
     const ticket = await im.files.downloadTicket(file.id)
@@ -322,8 +348,16 @@ function putDownload(rec: DownloadRecord): void {
   downloaded.value = new Set(downloaded.value).add(rec.fileId)
 }
 
-/** 桌面端：下载有变化。下完记下保存位置；失败时提示原因、卡片回到“未下载”，可以在传输列表里重试。 */
+/** 提示过中断的下载和当时下到哪里：没有新进展的不再弹。 */
+const toldInterrupt = new Map<string, number>()
+
+/** 桌面端：下载有变化。下完记下保存位置；中断、失败时提示原因，失败的卡片回到“未下载”，可以在传输列表里重试。 */
 export function downloadChanged(s: DownloadSnapshot): void {
+  if (s.phase === 'interrupted' && toldInterrupt.get(s.id) !== s.received) {
+    toldInterrupt.set(s.id, s.received)
+    const reason = interruptReason(s)
+    toast(`${s.name}：${reason}，${reason === '网络中断' ? '恢复后自动继续' : '下载已暂停，可以在传输列表里继续'}`, 'warn', 4000)
+  }
   if (s.phase !== 'canceled') putDownload({ key: s.id, fileId: s.fileId, name: s.name, size: s.size, at: s.finishedAt ?? s.createdAt, job: s })
   else downloadList.value = downloadList.value.filter((d) => d.key !== s.id)
   if (s.phase === 'done') savedPaths.value = new Map(savedPaths.value).set(s.fileId, s.path)
@@ -366,5 +400,6 @@ export function resetTransfers(): void {
   instantMsgs.value = new Set()
   delivered.clear()
   localImages.clear()
+  toldInterrupt.clear()
   transferPanelOpen.value = false
 }

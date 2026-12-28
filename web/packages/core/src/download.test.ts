@@ -388,6 +388,13 @@ describe('下载', () => {
     await vi.waitFor(() => expect(m2.holder(PATH)).toBeUndefined())
   })
 
+  it('请求一直没有回来时取消：不等它，位置马上让出来', async () => {
+    const { server, m } = setup()
+    server.api.info = () => new Promise(() => undefined)
+    m.cancel(m.add(FILE, PATH).id)
+    await vi.waitFor(() => expect(m.holder(PATH)).toBeUndefined())
+  })
+
   it('核对不上、正在删临时文件时取消：记录不再出现', async () => {
     const { disk, m, seen, until } = setup()
     disk.corrupt = true

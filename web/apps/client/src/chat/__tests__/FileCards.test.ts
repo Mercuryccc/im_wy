@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { DownloadSnapshot, MessageFile, UploadSnapshot } from '@im/core'
 import FileCard from '../FileCard.vue'
@@ -87,7 +87,11 @@ describe('文件消息卡片', () => {
   it('点过下载显示“已开始下载”；本人秒传发出的只显示秒传完成，没有操作', async () => {
     const wrapper = track(mount(FileCard, { props: { ...base, downloaded: true } }))
     expect(wrapper.get('.xff .ok').text()).toBe('已开始下载')
-    await wrapper.setProps({ mine: true, instant: true, downloaded: false })
+    // 桌面端断开了：不能打着勾说已开始
+    await wrapper.setProps({ interrupted: true })
+    expect(wrapper.get('.xff').text()).toContain('下载已中断')
+    expect(wrapper.find('.xff .ok').exists()).toBe(false)
+    await wrapper.setProps({ mine: true, instant: true, downloaded: false, interrupted: false })
     expect(wrapper.get('.xff .ok').text()).toBe('秒传完成（服务器已有相同文件）')
     expect(buttons(wrapper)).toEqual([])
   })
@@ -166,6 +170,14 @@ describe('传输列表', () => {
     expect(wrapper.get('.lb').text()).toBe('已完成1')
     expect(wrapper.get('.tq small').text()).toMatch(/^已接收 · 100 MB · \d\d:\d\d$/)
     expect(buttons(wrapper)).toHaveLength(1)
+  })
+
+  it('桌面端说明没下完就退出的怎么接着下；浏览器端没有这一条', () => {
+    const tips = () => track(mount(TransferPanel, { props: { uploads: [], downloads: [] } })).get('.tips').text()
+    expect(tips()).not.toContain('退出程序')
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    expect(tips()).toContain('没下完就退出程序的下载，重新点下载、选原来的位置，会接着下。')
+    vi.unstubAllGlobals()
   })
 
   it('网络中断的项文字用警示色；没有记录时给出说明', async () => {
