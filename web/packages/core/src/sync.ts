@@ -869,8 +869,8 @@ export class SyncEngine {
     return loading
   }
 
-  /** 收到过的有变动：换成 msg，或去掉 id。 */
-  private async noteReceived(convId: number, id: string, msg?: StoredMessage): Promise<void> {
+  /** 收到过的有变动：换成 msg，或去掉 id。save 为 false 时由调用的人最后 saveTaken。 */
+  private async noteReceived(convId: number, id: string, msg?: StoredMessage, save = true): Promise<void> {
     const gen = this.gen
     const all = await this.receivedAll()
     if (gen !== this.gen) return
@@ -879,7 +879,13 @@ export class SyncEngine {
     known.delete(id)
     if (msg) known.set(msg.id, receivedKey(msg))
     all.set(convId, known)
-    if (!before?.taken && !(msg && receivedKey(msg).taken)) return
+    if (save && (before?.taken || known.get(msg?.id ?? '')?.taken)) await this.saveTaken()
+  }
+
+  private async saveTaken(): Promise<void> {
+    const gen = this.gen
+    const all = await this.receivedAll()
+    if (gen !== this.gen) return
     const taken = [...all].flatMap(([conv, keys]) => [...keys].filter(([, k]) => k.taken).map(([key]) => [conv, key]))
     await this.store.putMeta(TAKEN_KEY, taken.slice(-MAX_RENUMBERED))
   }
@@ -889,7 +895,8 @@ export class SyncEngine {
     if (msg.origin !== 'p2p' || msg.seq === undefined) return undefined
     const received = (await this.receivedAll()).get(msg.conv_id) ?? new Map<string, ReceivedKey>()
     for (const [id, m] of received) {
-      if (m.sender !== msg.sender_id || (m.hlc !== msg.hlc && !m.taken)) continue
+      // 先比时间再查库：被占用的可能留着很多条
+      if (m.sender !== msg.sender_id || !sameTime(m.hlc, msg, m.taken)) continue
       const known = await this.store.getMessage(msg.conv_id, id)
       if (!known?.p2p || known.seq !== undefined || known.p2p.state === 'archived') {
         received.delete(id)
@@ -929,16 +936,19 @@ export class SyncEngine {
     out.msgs(old.conv_id)
   }
 
-  /** 编号被占用的直连消息，发送者换了编号的那条已经在本机：并过去，返回 true。 */
-  private async joinTwin(old: StoredMessage, out: Notify): Promise<boolean> {
+  /** 编号被占用的直连消息，发送者换了编号的那条已经在本机：并过去，返回 true。list 是这个会话的全部消息，并过去的在里面标上，不会再并一条。 */
+  private async joinTwin(old: StoredMessage, list: StoredMessage[], out: Notify): Promise<boolean> {
     if (!old.p2p?.received_at) return false
     const gen = this.gen
     const direct = await this.unrecalled(old)
     const sent = sentHlc(old)
-    const list = (await this.store.listMessages(old.conv_id)).filter((m) => m.id !== old.id && (!m.p2p || m.p2p.was === old.id))
-    const twin = list.find((m) => sameMessage(direct, sent, m, false)) ?? list.find((m) => sameMessage(direct, sent, m, true))
+    const find = (loose: boolean) => list.findIndex((m) => m.id !== old.id && (!m.p2p || m.p2p.was === old.id) && sameMessage(direct, sent, m, loose))
+    const exact = find(false)
+    const at = exact < 0 ? find(true) : exact
+    const twin = list[at]
     if (!twin || gen !== this.gen) return false
-    await this.store.putMessage({ ...twin, p2p: twinP2P(old) })
+    list[at] = { ...twin, p2p: twinP2P(old) }
+    await this.store.putMessage(list[at])
     if (gen !== this.gen) return true
     if (old.p2p.unread) {
       const conv = await this.store.getConversation(old.conv_id)
@@ -985,8 +995,8 @@ export class SyncEngine {
     const gen = this.gen
     const { conv_id, id } = msg
     const mine = this.canRenumber(msg)
-    if (await this.joinTwin(msg, out)) return
     const list = await this.store.listMessages(conv_id)
+    if (gen !== this.gen || (await this.joinTwin(msg, list, out))) return
     const revived = await this.unrecalled(msg)
     if (gen !== this.gen) return
     let next = list.find((m) => m.p2p?.was === id)
@@ -1024,20 +1034,39 @@ export class SyncEngine {
     out.msgs(conv_id)
   }
 
-  /** 补传时服务端说编号被占用：自己发的换一个编号，等着再补传一次；别人发来的、换过一次的留着原文和签名，标成未能存档。 */
-  idTaken(convId: number, msgId: string): Promise<void> {
+  /** 补传时服务端说这几条的编号被占用：自己发的换一个编号，等着再补传一次；别人发来的、换过一次的留着原文和签名，标成未能存档。 */
+  idTaken(convId: number, msgIds: string[]): Promise<void> {
     return this.exclusive(async () => {
       const gen = this.gen
-      const msg = await this.store.getMessage(convId, msgId)
-      if (gen !== this.gen || msg?.p2p?.state !== 'pending') return
-      if (this.canRenumber(msg)) return this.moveDirect(msg, this.notify)
-      if ((await this.joinTwin(msg, this.notify)) || gen !== this.gen) return
-      const kept = await this.unrecalled(msg)
-      if (gen !== this.gen) return
-      const left: StoredMessage = { ...kept, p2p: { ...msg.p2p, state: 'rejected', reason: OfflineRejectIDConflict } }
-      await this.store.putMessage(left)
-      if (left.p2p!.received_at) await this.noteReceived(convId, msgId, left)
-      this.notify.msgs(convId)
+      let list: StoredMessage[] | undefined // 整个会话只读一遍
+      let noted = false
+      try {
+        for (const id of msgIds) {
+          const msg = await this.store.getMessage(convId, id)
+          if (gen !== this.gen) return
+          if (msg?.p2p?.state !== 'pending') continue
+          if (this.canRenumber(msg)) {
+            await this.moveDirect(msg, this.notify)
+            if (gen !== this.gen) return
+            continue
+          }
+          list ??= await this.store.listMessages(convId)
+          const joined = gen === this.gen && (await this.joinTwin(msg, list, this.notify))
+          if (gen !== this.gen) return
+          if (joined) continue
+          const kept = await this.unrecalled(msg)
+          if (gen !== this.gen) return
+          const left: StoredMessage = { ...kept, p2p: { ...msg.p2p, state: 'rejected', reason: OfflineRejectIDConflict } }
+          await this.store.putMessage(left)
+          noted = true
+          if (left.p2p!.received_at) await this.noteReceived(convId, id, left, false)
+        }
+      } finally {
+        if (noted && gen === this.gen) {
+          await this.saveTaken()
+          this.notify.msgs(convId)
+        }
+      }
     })
   }
 
