@@ -11,7 +11,6 @@ import {
   OfflineRejectFileMismatch,
   OfflineRejectIDConflict,
   OfflineRejectRetentionExpired,
-  OfflineResultExists,
   OfflineResultRejected,
   type OfflineSyncItem,
   type OfflineSyncResponse,
@@ -61,6 +60,9 @@ export interface ResyncOptions {
   onRejected?: (msg: StoredMessage) => void
   onChange: () => void
 }
+
+/** 编号是发送的终端自己起的，不同会话里可能一样：都按“会话 + 编号”记。 */
+const keyOf = (m: StoredMessage, id = m.id): string => `${m.conv_id}:${id}`
 
 /** 这一次补传不再继续（断线、退出登录、服务端不收）。 */
 class Stopped extends Error {}
@@ -145,75 +147,72 @@ export class Resync {
     const noFile = new Set<string>()
     const files = new Map<string, number | undefined>()
     for (;;) {
-      const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(m.id))
+      const todo = (await sync.store.listPending()).filter((m) => m.p2p?.raw && m.p2p.sig && !finished.has(keyOf(m)))
       this.check(round)
       if (!todo.length) return
       const renewed = todo.filter((m) => m.p2p?.resign)
       if (renewed.length) {
         for (const m of renewed) {
           // 换编号以前传过的文件不用再传；那时没传上去的，这一次还是不交
-          const { was = '' } = m.p2p!
-          if (files.has(was)) files.set(m.id, files.get(was))
-          if (noFile.has(was)) noFile.add(m.id)
-          if (postponed.has(was)) postponed.add(m.id)
-          if (postponed.has(m.id) || !(await this.resign(m))) finished.add(m.id)
+          const [key, was] = [keyOf(m), keyOf(m, m.p2p!.was ?? '')]
+          if (files.has(was)) files.set(key, files.get(was))
+          if (noFile.has(was)) noFile.add(key)
+          if (postponed.has(was)) postponed.add(key)
+          if (postponed.has(key) || !(await this.resign(m))) finished.add(key)
           this.check(round)
         }
         continue
       }
-      const left = todo.filter((m) => m.p2p?.path && !files.has(m.id)).length
+      const left = todo.filter((m) => m.p2p?.path && !files.has(keyOf(m))).length
       this.progress = { messages: finished.size + todo.length, files: files.size + left, done: finished.size + files.size }
       this.opts.onChange()
 
       const batch: OfflineSyncItem[] = []
       let bytes = 0
-      const involved = new Map<string, StoredMessage>()
+      /** 和 batch 的顺序一样：结果按位置对应。 */
+      const sent: StoredMessage[] = []
       // 要先传文件的，和引用了它们的（先交的话服务端找不到被引用的消息；别人已经交过、有了序号的不用等）：等没有别的可交了再传文件
       const held = new Set<string>()
       for (const m of todo) {
-        const quoted = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+        const key = keyOf(m)
+        const quote = (m.content as { quote?: { msg_id: string } } | undefined)?.quote?.msg_id
+        const quoted = quote && keyOf(m, quote)
         if (quoted && postponed.has(quoted)) {
-          postponed.add(m.id)
-          finished.add(m.id)
+          postponed.add(key)
+          finished.add(key)
           continue
         }
-        if ((m.p2p?.path && !files.has(m.id)) || (quoted && held.has(quoted))) {
-          if (m.seq === undefined) held.add(m.id)
+        if ((m.p2p?.path && !files.has(key)) || (quoted && held.has(quoted))) {
+          if (m.seq === undefined) held.add(key)
           continue
         }
         const size = m.p2p!.raw!.length + m.p2p!.sig!.length + 64
         if (batch.length === BATCH_ITEMS || (batch.length && bytes + size > BATCH_BYTES)) break
-        const fileId = noFile.has(m.id) ? undefined : files.get(m.id)
+        const fileId = noFile.has(key) ? undefined : files.get(key)
         batch.push({ raw: m.p2p!.raw!, sig: m.p2p!.sig!, ...(fileId ? { file_id: fileId } : {}) })
         bytes += size
-        involved.set(m.id, m)
+        sent.push(m)
       }
 
       if (!batch.length) {
-        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(m.id)), files, finished, postponed)
+        await this.uploadSome(round, todo.filter((m) => m.p2p?.path && !files.has(keyOf(m))), files, finished, postponed)
         continue
       }
-      const ids = [...involved.keys()]
-      // 解析不了的条目 id 是空的，按位置对应
-      const results = (await this.submit(round, batch)).results.map((r, i) => (r.id ? r : { ...r, id: ids[i] ?? '' }))
-      const settled: OfflineSyncResult[] = []
-      for (const r of results) {
-        if (!involved.has(r.id)) continue
-        if (r.result === OfflineResultRejected && r.reason === OfflineRejectFileMismatch && !noFile.has(r.id)) {
-          noFile.add(r.id) // 文件对不上：不带文件再交一次，至少把消息存下来
+      const { results } = await this.submit(round, batch)
+      const settled: Array<[StoredMessage, OfflineSyncResult]> = []
+      for (const [i, m] of sent.entries()) {
+        const [r, key] = [results[i], keyOf(m)]
+        if (r?.result === OfflineResultRejected && r.reason === OfflineRejectFileMismatch && !noFile.has(key)) {
+          noFile.add(key) // 文件对不上：不带文件再交一次，至少把消息存下来
           continue
         }
-        finished.add(r.id)
-        settled.push(r)
+        finished.add(key)
+        if (!r) continue // 响应里漏了的条目不再重试，免得一直循环
+        settled.push([m, r])
         this.step()
       }
-      // 响应里漏了的条目不再重试，免得一直循环
-      const answered = new Set(results.map((r) => r.id))
-      for (const id of ids) if (!answered.has(id)) finished.add(id)
-      for (const id of new Set([...involved.values()].map((m) => m.conv_id))) {
-        if (settled.some((r) => r.result !== OfflineResultRejected && involved.get(r.id)?.conv_id === id)) await this.pull(round, id)
-      }
-      for (const r of settled) await this.settle(involved.get(r.id)!, r, files.get(r.id))
+      for (const id of new Set(settled.filter(([, r]) => r.result !== OfflineResultRejected).map(([m]) => m.conv_id))) await this.pull(round, id)
+      for (const [m, r] of settled) await this.settle(m, r, files.get(keyOf(m)))
       await this.reportRead()
     }
   }
@@ -224,11 +223,11 @@ export class Resync {
     for (const m of todo) {
       const fileId = await Promise.resolve(this.opts.upload?.(m)).catch((e: unknown) => (console.warn('补传文件没有传完，过一会再试', e), null))
       this.check(round)
-      files.set(m.id, fileId ?? undefined)
+      files.set(keyOf(m), fileId ?? undefined)
       this.step()
       if (fileId === null) {
-        finished.add(m.id)
-        if (m.seq === undefined) postponed.add(m.id)
+        finished.add(keyOf(m))
+        if (m.seq === undefined) postponed.add(keyOf(m))
         this.step()
       }
       if (Date.now() >= until) return
@@ -284,7 +283,7 @@ export class Resync {
       return r.file_attached && fileId && c?.file ? { ...c, file: { ...c.file, id: fileId } } : content
     }
     // 不是同一条：编号被别的会话的消息占着
-    const elsewhere = r.result === OfflineResultExists && r.conv_id !== undefined && r.conv_id !== msg.conv_id
+    const elsewhere = r.result !== OfflineResultRejected && r.conv_id !== undefined && r.conv_id !== msg.conv_id
     if (elsewhere || r.reason === OfflineRejectIDConflict) {
       await sync.idTaken(msg.conv_id, msg.id)
       this.opts.onRejected?.(msg)

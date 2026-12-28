@@ -340,6 +340,23 @@ describe('消息编号被占用', () => {
     expect(await wang.store.listPending()).toEqual([])
   })
 
+  it('同一批里两个会话有相同的编号：结果各归各的，被占用的那条换编号重新补传', async () => {
+    const { server, wang, zhang, chen } = await office()
+    for (const t of [wang, zhang, chen]) t.down()
+    const id = await wang.sync.sendMessage(GROUP, 'text', text('周五前交付'))
+    await run(300)
+    await zhang.direct.send({ msgId: id, convId: DIRECT, kind: 'text', content: text('单聊里的'), hlc: encodeHlc({ millis: Date.now() - 60_000, counter: 0 }) })
+    await run(300)
+    expect((await wang.store.listPending()).map((m) => [m.conv_id, m.id])).toEqual([[DIRECT, id], [GROUP, id]])
+    wang.back()
+    await run(2_000)
+    expect(server.batches).toEqual([2, 1])
+    expect(server.list(DIRECT)).toMatchObject([{ id, sender_id: 17, content: text('单聊里的') }])
+    expect(server.list(GROUP)).toMatchObject([{ sender_id: 9, content: text('周五前交付') }])
+    expect(await wang.sync.listMessages(GROUP)).toMatchObject([{ id: server.list(GROUP)[0]!.id, seq: 1, p2p: { state: 'archived', was: id } }])
+    expect(await wang.sync.listMessages(DIRECT)).toMatchObject([{ id, seq: 1, p2p: { state: 'archived' } }])
+  })
+
   it('重新签名的原文：只换编号和引用，签名对得上新的原文', async () => {
     const { server, wang, zhang, chen } = await office()
     for (const t of [wang, zhang, chen]) t.down()
