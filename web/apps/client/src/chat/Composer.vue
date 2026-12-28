@@ -647,7 +647,7 @@ defineExpose({ reedit, focus: () => ta.value?.focus(), pickFiles, closeWriting }
           <span
             v-if="!writingOn && !filesOn"
             class="hint ell"
-          >选中文字后点「AI 写作」，或按 <kbd>Ctrl J</kbd></span>
+          >选中文字后点“AI 写作”，或按 <kbd>Ctrl J</kbd></span>
           <button
             type="button"
             class="btn btn-ai btn-soft aiw"

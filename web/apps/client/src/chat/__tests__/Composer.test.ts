@@ -195,7 +195,7 @@ describe('AI 写作', () => {
 
   it('面板没开时提示怎么用，开着时不提示', async () => {
     const c = open('第一句', 0, 3)
-    expect(c.w.get('.hint').text()).toBe('选中文字后点「AI 写作」，或按 Ctrl J')
+    expect(c.w.get('.hint').text()).toBe('选中文字后点“AI 写作”，或按 Ctrl J')
     await c.start()
     expect(c.w.find('.hint').exists()).toBe(false)
   })

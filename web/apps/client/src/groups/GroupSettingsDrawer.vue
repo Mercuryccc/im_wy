@@ -777,7 +777,7 @@ async function confirmDissolve(): Promise<void> {
     <ImDialog
       v-if="dissolving"
       title="解散群聊"
-      :body="`解散「${conversationTitle(conv)}」后所有成员都退出，聊天记录仍按保留期限存档。这一操作不能撤销。`"
+      :body="`解散“${conversationTitle(conv)}”后所有成员都退出，聊天记录仍按保留期限存档。这一操作不能撤销。`"
       confirm-text="解散"
       danger
       @confirm="confirmDissolve"

@@ -86,7 +86,7 @@ describe('群设置抽屉', () => {
 
     await button(w, '[role="tab"]', '设置').trigger('click')
     await button(w, '.dz .btn', '解散群聊').trigger('click')
-    expect(w.get('.mdl').text()).toContain('解散「乙群」')
+    expect(w.get('.mdl').text()).toContain('解散“乙群”')
     await button(w, '.mdf .btn', '解散').trigger('click')
     await flushPromises()
     expect(vi.mocked(dissolveGroup).mock.calls).toEqual([[2]])

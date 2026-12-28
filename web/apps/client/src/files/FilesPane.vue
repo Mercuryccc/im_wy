@@ -91,9 +91,12 @@ const rows = computed<FileRow[]>(() => {
   return listing.value.items.map(entryRow)
 })
 
+/** 最后一列是所在位置：最近、搜索结果。 */
+const places = computed(() => searching.value || route.value.at === 'recent')
+
 const heads = computed<[string, string, string, string]>(() => {
   if (!searching.value && route.value.at === 'shared') return ['共享人', '共享时间', '权限', '内容']
-  return ['修改人', '修改时间', '大小', searching.value || route.value.at === 'recent' ? '位置' : 'AI 知识库']
+  return ['修改人', '修改时间', '大小', places.value ? '位置' : 'AI 知识库']
 })
 
 const status = computed(() => {
@@ -339,6 +342,7 @@ function loadNext(): void {
         v-else
         :rows="rows"
         :heads="heads"
+        :places="places"
         :selected="detail?.entryId"
         @enter="openDir($event.spaceId, $event.entryId)"
         @pick="pick"

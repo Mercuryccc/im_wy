@@ -61,7 +61,7 @@ const META: Record<SettingsSection, { title: string; desc: string }> = {
 const meta = computed(() => META[section.value])
 
 function pending(label: string): void {
-  toast(`「${label}」还没有开放`)
+  toast(`“${label}”还没有开放`)
 }
 
 // ---- 通用（桌面端） ----
@@ -263,7 +263,7 @@ const browserNotify = computed(() => {
     case 'unsupported':
       return { note: '当前浏览器不支持通知，窗口在后台时只在页面里提醒', label: '不支持', tone: 's-neu' }
     default:
-      return { note: '窗口在后台时用浏览器通知提醒；点「允许」后浏览器会询问一次', label: '', tone: '' }
+      return { note: '窗口在后台时用浏览器通知提醒；点“允许”后浏览器会询问一次', label: '', tone: '' }
   }
 })
 
@@ -600,7 +600,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
               name="info"
               :size="16"
             />
-            <span>标题栏右上角的月亮 / 太阳按钮也能随时切换；点过之后就不再跟随系统，想恢复可以在这里重新选「跟随系统」。只影响本台电脑。</span>
+            <span>标题栏右上角的月亮 / 太阳按钮也能随时切换；点过之后就不再跟随系统，想恢复可以在这里重新选“跟随系统”。只影响本台电脑。</span>
           </div>
         </template>
 
