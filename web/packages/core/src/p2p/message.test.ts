@@ -30,7 +30,7 @@ describe('签名对象', () => {
       undefined, 12, '不是 base64', enc('{'), enc('[]'), enc('null'), toBase64(new Uint8Array([0xff, 0xfe])),
       enc({ ...ok, v: 2 }), enc({ ...ok, id: 'x' }), enc({ ...ok, conv_id: '2048' }), enc({ ...ok, conv_id: -1 }), enc({ ...ok, sender_id: 1.5 }),
       enc({ ...ok, hlc: '-5' }), enc({ ...ok, hlc: '1e9' }), enc({ ...ok, hlc: '9223372036854775808' }),
-      enc({ ...ok, kind: 'sticker' }), enc({ ...ok, content: { text: '' } }), enc({ ...ok, content: { text: 'a', mentions: ['9'] } }), enc({ ...ok, content: { text: 'a', quote: 'x' } }),
+      enc({ ...ok, kind: 'sticker' }), enc({ ...ok, content: { text: '' } }), enc({ ...ok, content: { text: 'a', mentions: ['9'] } }), enc({ ...ok, content: { text: 'a', mentions: [9, 9] } }), enc({ ...ok, content: { text: 'a', quote: 'x' } }),
       enc({ ...ok, kind: 'image', content: { file } }), enc({ ...ok, kind: 'file', content: { file: { ...file, sha256: 'xx' } } }),
       // 文件名会用来存盘：带路径、带盘符的不收
       ...['..\\a.exe', '../a', 'C:a.txt', ''].map((name) => enc({ ...ok, kind: 'file', content: { file: { ...file, name } } })),
@@ -63,6 +63,7 @@ describe('签名对象', () => {
   it('要签名的内容：引用只留 msg_id，文件只留描述；没有校验值的（已上传到服务器的文件）不能直连发', () => {
     const quote = { msg_id: base.id, seq: 3, summary: '好的' }
     expect(signedContent('text', { text: 'a', mentions: [], mention_all: false, quote })).toEqual({ text: 'a', quote: { msg_id: base.id } })
+    expect(signedContent('text', { text: 'a', mentions: [9, 21, 9] })).toEqual({ text: 'a', mentions: [9, 21] })
     expect(signedContent('image', { file: { id: 0, ...file }, width: 4, height: 3 })).toEqual({ file, width: 4, height: 3 })
     expect(signedContent('file', { file: { id: 88, name: 'a.zip', size: 1, mime: '' } })).toBeUndefined()
     expect(signedContent('sticker', { file: { id: 1 } })).toBeUndefined()
@@ -96,6 +97,13 @@ describe('谁能在哪个会话里发什么', () => {
     expect(sendProblem(33, 'text', text, ctx(group))).toBe('not_member')
     expect(sendProblem(21, 'text', text, ctx(group, { meId: 40 }))).toBe('not_member')
     expect(sendProblem(21, 'text', text, ctx(group, { members: undefined }))).toBe('not_member')
+  })
+
+  it('单聊、文件传输助手里不能 @ 人，@ 自己和对方也不行', () => {
+    const self: StoredConversation = { id: 3, type: 'self', max_seq: 0 }
+    for (const id of [9, 17]) expect(sendProblem(17, 'text', { text: 'a', mentions: [id] }, ctx(direct))).toBe('not_allowed')
+    expect(sendProblem(9, 'text', { text: 'a', mentions: [9] }, ctx(self))).toBe('not_allowed')
+    expect(sendProblem(17, 'text', { text: 'a', mentions: [] }, ctx(direct))).toBeUndefined()
   })
 
   it('文件传输助手只收自己的；没有的会话、已退出的群、应用会话不收', () => {

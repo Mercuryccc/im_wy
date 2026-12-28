@@ -51,6 +51,7 @@ export function forwardError(e: unknown): { problem: string; msgIds: string[] } 
   if ((e.code === 'invalid_request' || e.code === 'not_found') && Array.isArray(ids) && ids.length) {
     return { problem: `有 ${ids.length} 条消息不能转发，一条都没有发出`, msgIds: ids.map(String) }
   }
+  if ((e.details.fields as Record<string, string> | undefined)?.msg_ids === 'too_large') return { problem: '内容太多，请分几次转发', msgIds: [] }
   if (e.code === 'rate_limited') {
     const wait = Number(e.details.retry_after)
     return { problem: wait > 0 ? `转发太频繁，请 ${Math.ceil(wait)} 秒后再试` : '转发太频繁，请稍后再试', msgIds: [] }
