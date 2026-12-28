@@ -564,6 +564,8 @@ type Querier interface {
 	OldestOutboxByQueue(ctx context.Context) ([]OldestOutboxByQueueRow, error)
 	// 按 ID 查群的名称和还有没有人：解散后没有在群里的人。
 	OpenGroups(ctx context.Context, ids []int64) ([]OpenGroupsRow, error)
+	// ids 是这个人的全部收藏，按新顺序以逗号分隔。
+	OrderStickers(ctx context.Context, arg OrderStickersParams) error
 	// 本人担任群主、还没解散的群。
 	OwnedGroups(ctx context.Context, ownerID sql.NullInt64) ([]int64, error)
 	// 正在告警的在前，然后按开始时间从新到旧；kind、status 为空表示全部。past 为 1 表示正在告警的已经列完。
@@ -704,7 +706,6 @@ type Querier interface {
 	SetSpaceEntryFile(ctx context.Context, arg SetSpaceEntryFileParams) error
 	SetSpaceQuota(ctx context.Context, arg SetSpaceQuotaParams) error
 	SetSpaceReadonly(ctx context.Context, arg SetSpaceReadonlyParams) error
-	SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error
 	SetText(ctx context.Context, arg SetTextParams) error
 	SetThumb(ctx context.Context, arg SetThumbParams) error
 	// 秒传应答过（不论对错）或直接传块后挑战作废，challenge_* 清空。

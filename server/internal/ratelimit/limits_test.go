@@ -22,6 +22,8 @@ import (
 	"im/server/internal/im"
 	"im/server/internal/kv"
 	"im/server/internal/monitor"
+	"im/server/internal/notice"
+	"im/server/internal/open"
 	"im/server/internal/org"
 	"im/server/internal/protocol"
 	"im/server/internal/ratelimit"
@@ -93,12 +95,14 @@ func TestDocumentedLimits(t *testing.T) {
 	clientH := client.NewHandler(nil, nil)
 	imH := im.NewHandler(im.New(im.Config{}), login, user)
 	spaceH := space.NewHandler(space.New(space.Config{}), login, user)
+	noticeH := notice.NewHandler(notice.New(notice.Config{}), login, who, func(*http.Request) string { return "" })
+	openH := open.NewHandler(open.New(open.Config{}), login, nil, user)
 	workbenchH := workbench.NewHandler(workbench.Config{Settings: passwordless{}, Login: login, User: auth.CurrentPrincipal})
 	var register []func(*gin.Engine)
 	for _, h := range []interface {
 		SetLimiter(*ratelimit.Limiter)
 		Register(*gin.Engine)
-	}{authH, orgH, adminH, auditH, fileH, searchH, imH, spaceH, caH, clientH, sso.NewHandler(sso.New(sso.Config{})), workbenchH} {
+	}{authH, orgH, adminH, auditH, fileH, searchH, imH, spaceH, noticeH, openH, caH, clientH, sso.NewHandler(sso.New(sso.Config{})), workbenchH} {
 		h.SetLimiter(rl)
 		register = append(register, h.Register)
 	}
@@ -138,6 +142,11 @@ func TestDocumentedLimits(t *testing.T) {
 		{"GET /admin/monitor/overview", "", "120 次 / 1m0s 按 " + me},
 		{"GET /audit/logs", "", "60 次 / 1m0s 按 " + me},
 		{"PUT /files/uploads/up_1/chunks/0", "", "同时 6 个 按 " + me},
+		{"POST /files/uploads", "", "同时 6 个 按 " + me},
+		{"DELETE /files/uploads/up_1", "", "同时 6 个 按 " + me},
+		{"POST /stickers", "", "同时 6 个 按 " + me},
+		{"DELETE /stickers/1", "", "同时 6 个 按 " + me},
+		{"PUT /stickers/order", "", "同时 6 个 按 " + me},
 		{"POST /spaces/1/dirs", "", "同时 6 个 按 " + me},
 		{"PATCH /spaces/1/entries/2", "", "同时 6 个 按 " + me},
 		{"DELETE /spaces/1/trash", "", "同时 6 个 按 " + me},
@@ -149,6 +158,24 @@ func TestDocumentedLimits(t *testing.T) {
 		{"POST /convs/1/transfer-owner", "", "同时 6 个 按 " + me},
 		{"POST /convs/1/leave", "", "同时 6 个 按 " + me},
 		{"POST /convs/1/dissolve", "", "同时 6 个 按 " + me},
+		{"POST /convs/groups", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/forward", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/messages/x/remind", "", "同时 6 个 按 " + me},
+		{"PATCH /convs/1/settings", "", "同时 6 个 按 " + me},
+		{"POST /ai/forward", "", "同时 6 个 按 " + me},
+		{"POST /ai/chats", "", "同时 6 个 按 " + me},
+		{"PATCH /ai/chats/1", "", "同时 6 个 按 " + me},
+		{"DELETE /ai/chats/1", "", "同时 6 个 按 " + me},
+		{"POST /notices", "", "同时 6 个 按 " + me},
+		{"POST /notices/1/remind", "", "同时 6 个 按 " + me},
+		{"POST /notices/1/recall", "", "同时 6 个 按 " + me},
+		{"POST /notices/1/read", "", "同时 6 个 按 " + me},
+		{"POST /notices/1/ack", "", "同时 6 个 按 " + me},
+		{"POST /notices/drafts", "", "同时 6 个 按 " + me},
+		{"PUT /notices/drafts/1", "", "同时 6 个 按 " + me},
+		{"DELETE /notices/drafts/1", "", "同时 6 个 按 " + me},
+		{"POST /convs/1/robots", "", "30 次 / 1m0s 按 " + me},
+		{"DELETE /convs/1/robots/2", "", "同时 6 个 按 " + me},
 		{"GET /search/messages?q=x", "", "5 次 / 1s 按 " + me},
 		{"POST /ca/device-cert", "", "10 次 / 1h0m0s 按 dv_1"},
 		{"POST /workbench/apps/5/login-code", "", "10 次 / 1m0s 按 " + me},
@@ -163,7 +190,7 @@ func TestDocumentedLimits(t *testing.T) {
 	} {
 		counts.got, counts.pass = "", 0
 		method, path, _ := strings.Cut(c.path, " ")
-		if path == "/admin/users/export" || path == "/admin/import" { // 先过每分钟 120 次的那一条
+		if path == "/admin/users/export" || path == "/admin/import" || path == "/convs/1/robots/2" { // 先过每分钟多少次的那一条
 			counts.pass = 1
 		}
 		prefix := "/api/v1"

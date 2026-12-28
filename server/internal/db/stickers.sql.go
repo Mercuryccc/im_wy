@@ -141,18 +141,18 @@ func (q *Queries) LockStickers(ctx context.Context, userID int64) ([]LockSticker
 	return items, nil
 }
 
-const setStickerPosition = `-- name: SetStickerPosition :exec
-UPDATE user_stickers SET position = ? WHERE id = ? AND user_id = ?
+const orderStickers = `-- name: OrderStickers :exec
+UPDATE user_stickers SET position = FIND_IN_SET(id, ?) - 1 WHERE user_id = ?
 `
 
-type SetStickerPositionParams struct {
-	Position int64
-	ID       int64
-	UserID   int64
+type OrderStickersParams struct {
+	Ids    string
+	UserID int64
 }
 
-func (q *Queries) SetStickerPosition(ctx context.Context, arg SetStickerPositionParams) error {
-	_, err := q.db.ExecContext(ctx, setStickerPosition, arg.Position, arg.ID, arg.UserID)
+// ids 是这个人的全部收藏，按新顺序以逗号分隔。
+func (q *Queries) OrderStickers(ctx context.Context, arg OrderStickersParams) error {
+	_, err := q.db.ExecContext(ctx, orderStickers, arg.Ids, arg.UserID)
 	return err
 }
 
