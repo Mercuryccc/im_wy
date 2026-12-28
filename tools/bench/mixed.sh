@@ -77,6 +77,7 @@ drain() {
 
 # start_all：清空、造数、建索引，起 im-server、im-worker 和假的模型服务
 start_all() {
+  echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)" # CI 每次分到的快慢能差一倍
   docker pull -q "$K6_IMAGE" >&2 # 拉不下来就早点失败，也不算进压测的时间
   prepare
   ulimit -n 65536
