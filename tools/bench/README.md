@@ -57,6 +57,7 @@ IM_BENCH_WIPE=1 ES_HEAP=4g bash tools/bench/server.sh /tmp/im-bench 10000000 250
 - 起 Gotenberg，往文件库存 2000 份各约 8000 字的 Word 文档，im-worker 一份接一份转成 PDF，同时量消息延迟；压测期间一直在转、没有转完才算测到。没转的随后从队列里清掉，免得占着后面几步的 CPU。
 - 往文件库存文本文件（默认 2500 份，正文 500 到 20000 字），抽取正文；它们进搜索索引和知识库。
 - 写入消息（默认 100 万条），量从 MySQL 读出来的速度；再起 Elasticsearch，用 `imctl search reindex` 全量重建消息、文件和知识库，量用时，核对知识库里一份不少。
+- 上面的重建和搜索做两轮，第二轮用同一个已经跑热的 Elasticsearch。搜索的用时按每 5 秒一段列出来，同一行有整机 CPU 和被别的虚拟机抢走的比例：只有第一轮开头慢，是 Elasticsearch 刚启动；两轮开头都慢，是新索引没热；跟着抢走的比例变，是机器的问题。
 - k6 运行 `search.js`：经真实的搜索接口每秒查 20 次，量各种查询（含文件正文）的用时；同时逐条发新消息，量发出到搜得到的时间（经 outbox、RabbitMQ、im-worker 的完整链路）。
 - 这一段在 k6 和 imserver、imserver 和 Elasticsearch 之间各放一个计时的转发（`timing.go`），连同各进程的 CPU 占用一起报告，用来分清慢在压测端、imserver 还是 Elasticsearch。另外列出这段时间里最花时间的 MySQL 语句（用时和扫描行数）、复核搜索结果的执行计划、MySQL 读盘的页数，以及 Elasticsearch 的合并和 GC 用时。
 - k6 和服务端在同一台机器上，互相抢 CPU，结果偏保守；没有经过真实的网络。

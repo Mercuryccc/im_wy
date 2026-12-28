@@ -33,7 +33,7 @@ curl -fsS "$IM_BENCH_ES_URL/_cluster/health" > /dev/null || { docker logs --tail
 
 echo "## 搜索：$messages 条消息、$files 份文件"
 echo
-echo "机器：$(nproc) 核，内存 $(free -g | awk '/^Mem:/ { print $2 }') GB，数据盘剩余 $(df -h --output=avail "$(docker info -f '{{.DockerRootDir}}')" | tail -1 | tr -d ' ')；Elasticsearch $version，堆 $heap"
+echo "机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)，$(nproc) 核，内存 $(free -g | awk '/^Mem:/ { print $2 }') GB，数据盘剩余 $(df -h --output=avail "$(docker info -f '{{.DockerRootDir}}')" | tail -1 | tr -d ' ')；Elasticsearch $version，堆 $heap"
 echo
 "$bench" load -messages "$messages" -files "$files" -min-gram "$gram" >&2
 "$bench" report

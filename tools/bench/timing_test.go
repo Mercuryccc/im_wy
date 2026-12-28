@@ -74,9 +74,20 @@ func TestTimingBySlot(t *testing.T) {
 	}{{12 * time.Second, 30}, {0, 1500}, {4900 * time.Millisecond, 900}, {13 * time.Second, 40}} { // 不按先后记下
 		m.add(&m.es, first.Add(s.after), s.took*time.Millisecond)
 	}
+	for i, stat := range []string{"cpu  100 0 0 900 0 0 0 0 0 0\ncpu0 1 2", "cpu  400 0 50 1000 100 25 25 400 0 0\n", "不是 Linux"} {
+		if l, ok := parseLoad(stat, first.Add(time.Duration(i)*slot)); ok {
+			m.loads = append(m.loads, l)
+		}
+	}
 	var b strings.Builder
 	m.print(&b)
-	if want := "每 5 秒一个（刚重建完有没有特别慢）：1500、-、40 毫秒"; !strings.Contains(b.String(), want) {
-		t.Errorf("没有 %q：\n%s", want, b.String())
+	for _, want := range []string{
+		"| 第 0 秒起 | 2 | 1500 毫秒 | 1500 毫秒 | 1500 毫秒 | 40% | 40% |\n", // 这一段一共 1000：忙 400，被抢走 400
+		"| 第 5 秒起 | 0 | 0 毫秒 | 0 毫秒 | 0 毫秒 | - | - |\n",
+		"| 第 10 秒起 | 2 | 40 毫秒 | 40 毫秒 | 40 毫秒 | - | - |\n",
+	} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("没有 %q：\n%s", want, b.String())
+		}
 	}
 }
