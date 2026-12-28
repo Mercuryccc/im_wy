@@ -55,6 +55,12 @@ export interface TrustOptions {
   onChange?: () => void
 }
 
+/** 一次取名单的请求：第几个发出的，什么时候。发出越晚的，内容越新，和谁先回来无关。 */
+export interface MembersAsk {
+  no: number
+  at: number
+}
+
 const isActiveGroup = (conv: StoredConversation): boolean => conv.type === 'group' && (conv.status === undefined || conv.status === 'active')
 
 export class Trust {
@@ -63,7 +69,10 @@ export class Trust {
   cert: DirectCert | undefined
   private crl: Crl | undefined
   private readonly members = new Map<number, CachedMembers>()
-  /** 等着取名单的群：会话 → 什么时候以后取的才算数。没有名单的排在前面。 */
+  private asks = 0
+  /** 现在的名单是第几个请求取来的；从本地库读出来的没有。 */
+  private readonly newest = new Map<number, number>()
+  /** 等着取名单的群：会话 → 第几个请求以后取的才算数。没有名单的排在前面。 */
   private missing = new Map<number, number>()
   private readonly stale = new Map<number, number>()
   private filling: Promise<void> | undefined
@@ -214,9 +223,16 @@ export class Trust {
     return list
   }
 
-  /** 取到最新的成员（打开群时也会取）就记下来。 */
-  async putMembers(convId: number, res: ConvMembersResponse): Promise<void> {
-    const list: CachedMembers = { at: this.now(), items: res.items.map((m) => ({ id: m.user.id, role: m.role, name: m.user.display_name })) }
+  /** 发请求之前调用，回来时交给 putMembers。 */
+  askMembers(): MembersAsk {
+    return { no: ++this.asks, at: this.now() }
+  }
+
+  /** 取到成员（打开群时也会取）就记下来；已经有更晚发出的请求取来的，不盖掉。 */
+  async putMembers(convId: number, res: ConvMembersResponse, ask = this.askMembers()): Promise<void> {
+    if ((this.newest.get(convId) ?? 0) > ask.no) return
+    this.newest.set(convId, ask.no)
+    const list: CachedMembers = { at: ask.at, items: res.items.map((m) => ({ id: m.user.id, role: m.role, name: m.user.display_name })) }
     this.members.set(convId, list)
     await this.opts.store.putMeta(membersKey(convId), list)
   }
@@ -231,7 +247,7 @@ export class Trust {
   wantMembers(convId: number): void {
     if (!this.online || this.stopped) return
     this.missing.delete(convId)
-    this.missing = new Map([[convId, this.now()], ...this.missing])
+    this.missing = new Map([[convId, this.asks], ...this.missing])
     void this.fill()
   }
 
@@ -286,15 +302,14 @@ export class Trust {
   /** 轮到一个群：排队时打开过、来过成员变化的，名单已经是新的，不再请求。返回请求过没有。 */
   private async checkMembers(convId: number, since: number): Promise<boolean> {
     const [conv, cached] = [await this.opts.store.getConversation(convId), await this.membersOf(convId)]
-    if (!conv || !isActiveGroup(conv) || (cached && cached.at >= since && this.isFresh(conv, cached))) return false
+    const fetched = (this.newest.get(convId) ?? 0) > since
+    if (!conv || !isActiveGroup(conv) || (fetched && cached && this.isFresh(conv, cached))) return false
     await this.fetchMembers(convId)
     return true
   }
 
   private async fetchMembers(convId: number): Promise<void> {
-    const asked = this.now()
-    const res = await this.opts.convs.members(convId)
-    // 等的时候别处取到了更新的，不用这份旧的盖掉
-    if (((await this.membersOf(convId))?.at ?? 0) <= asked) await this.putMembers(convId, res)
+    const ask = this.askMembers()
+    await this.putMembers(convId, await this.opts.convs.members(convId), ask)
   }
 }

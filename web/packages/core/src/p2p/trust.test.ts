@@ -207,17 +207,29 @@ describe('群成员名单', () => {
     trust.stop()
   })
 
-  it('同时取了两次，先发出的后回来：不盖掉新的', async () => {
-    const { trust, members } = await online(groups(1, 1))
-    const reply = (id: number) => ({ items: [{ user: { id, display_name: '' }, role: 'member' }] })
-    let late: (v: ReturnType<typeof reply>) => void = () => {}
-    members.mockReturnValueOnce(new Promise((r) => (late = r)))
-    const first = trust.refreshMembers(groups(1, 1)[0]!)
+  it.each([['先', [0, 1]], ['后', [1, 0]]])('成员变化前后各取了一次，变化前发出的%s回来：留下后发出的那份', async (_, order) => {
+    const { trust, members, asked } = await online(groups(1, 1))
+    const replies: Array<(v: { items: Array<{ user: { id: number; display_name: string }; role: string }> }) => void> = []
+    members.mockImplementation(() => new Promise((r) => replies.push(r)))
+    const both = [trust.refreshMembers(groups(1, 1)[0]!), trust.refreshMembers(groups(1, 1)[0]!)]
+    for (const i of order) {
+      await vi.advanceTimersByTimeAsync(10)
+      replies[i]!({ items: [{ user: { id: [9, 17][i]!, display_name: '' }, role: 'member' }] })
+    }
+    await Promise.all(both)
+    expect((await trust.membersOf(1))?.items.map((m) => m.id)).toEqual([17])
+    expect(asked()).toHaveLength(2)
+    trust.stop()
+  })
+
+  it('进群之前发出的请求晚回来：名单里没有自己，仍要再取', async () => {
+    const { trust, members, asked } = await online(groups(1, 1))
+    const before = trust.askMembers()
+    trust.wantMembers(1)
+    await trust.putMembers(1, { items: [{ user: { id: 9, display_name: '' }, role: 'member' }] } as never, before)
+    members.mockResolvedValue({ items: [{ user: { id: 17, display_name: '' }, role: 'member' }] })
     await vi.advanceTimersByTimeAsync(10)
-    members.mockResolvedValueOnce(reply(17))
-    await trust.refreshMembers(groups(1, 1)[0]!)
-    late(reply(9))
-    await first
+    expect(asked()).toEqual([1])
     expect((await trust.membersOf(1))?.items.map((m) => m.id)).toEqual([17])
     trust.stop()
   })
