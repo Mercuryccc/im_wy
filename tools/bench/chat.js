@@ -2,7 +2,7 @@
 // 加随机抖动重连（和 web/packages/core/src/ws.ts 相同）。由 server.sh 运行。
 //
 // 设了 READ_CONV 时另外模拟“大群里同时上报已读”：每 10 个终端有 9 个打开着这个会话，第 10 个终端每 3 秒往里发一条，
-// 打开着的收到就上报已读（最多 1 秒一次，和客户端一样）；没打开的不上报，也不应收到成员已读的变化。
+// 打开着的收到后等 1 秒再上报已读，这 1 秒里又来的合成一次（和 web/packages/core/src/sync.ts 相同）；没打开的不上报，也不应收到成员已读的变化。
 //
 // 每个终端结束时把原始数据打印成一行 JSON，由 bench chat-report 汇总：k6 自带的汇总按终端分不开，也比不出重连的先后。
 import { SharedArray } from 'k6/data'
@@ -38,8 +38,8 @@ export default function () {
   const me = devices[index - 1]
   const out = { device: me.device, sent: 0, acked: 0, expected: 0, pushed: 0, ack: [], push: [], down: [], up: [], errors: {} }
   // notices 是发了几条通知，marks、mark 是上报次数和各次用时，reads、bytes 是收到的成员已读推送；
-  // sample 是抽查的 20 个终端，每条通知都看它发出后多久“全部已读”，记在 full。1000 个终端都算的话，压测脚本自己就把 CPU 占满了。
-  const read = { open: opens(index), sample: opens(index) && index % 50 === 1, notices: 0, marks: 0, mark: [], reads: 0, bytes: 0, full: [] }
+  // sample 是抽查的 20 个终端（单双号各一半，一个人的两种终端都有），每条通知都看它发出后多久“全部已读”，记在 full。1000 个终端都算的话，压测脚本自己就把 CPU 占满了。
+  const read = { open: opens(index), sample: opens(index) && [1, 26].includes(index % 100), notices: 0, marks: 0, mark: [], reads: 0, bytes: 0, full: [] }
   if (READ_CONV) out.read = read
   const fail = (what) => (out.errors[what] = (out.errors[what] || 0) + 1)
   const until = Date.now() + SECONDS * 1000
@@ -70,17 +70,15 @@ export default function () {
 
   let top = 0 // READ_CONV 里看到的最大序号
   let marking = false
-  let lastMark = 0
   const mark = (seq) => {
     top = Math.max(top, seq)
     if (marking) return
     marking = true
     setTimeout(() => {
       marking = false
-      lastMark = Date.now()
       read.marks++
       request('read.mark', { conv_id: READ_CONV, read_seq: top }, { seq: top })
-    }, Math.max(0, lastMark + 1000 - Date.now()))
+    }, 1000)
   }
 
   const seqs = new Map() // 其他人 → 已读到的序号
