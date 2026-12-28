@@ -278,7 +278,7 @@ const orgMissing = orgFailed
                     scope="col"
                     class="w-g"
                   >
-                    小组
+                    {{ keyword ? '部门' : '小组' }}
                   </th>
                   <th
                     scope="col"
@@ -473,7 +473,7 @@ const orgMissing = orgFailed
           class="card sec"
         >
           <div class="sech">
-            <span class="lb">共同群组</span>
+            <span class="lb">{{ isMe ? '我的群组' : '共同群组' }}</span>
           </div>
           <p
             class="gtx"
@@ -482,7 +482,10 @@ const orgMissing = orgFailed
             {{ commonGroups.length ? commonGroups.join('、') : (isMe ? '—' : '还没有共同的群') }}
           </p>
         </section>
-        <p class="pfn">
+        <p
+          v-if="!isMe"
+          class="pfn"
+        >
           <ImIcon
             name="lock"
             :size="14"

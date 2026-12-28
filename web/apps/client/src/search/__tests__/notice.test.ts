@@ -67,16 +67,18 @@ describe('某一类结果的提示', () => {
       kind: 'bad',
       title: '搜索服务暂不可用',
       text: '会话内搜索仍然可用：在上方把“会话”限定到一个会话再搜',
+      retry: true,
     })
     expect(bucketNotice(bucket({ status: 'unavailable' }), '评审', true, 'messages')).toEqual({
       kind: 'bad',
       title: '搜索服务暂不可用',
       text: '',
+      retry: true,
     })
   })
 
   it('过于频繁、不是会话成员、其他失败', () => {
-    expect(bucketNotice(bucket({ status: 'rate-limited' }), '评审', false, 'messages')?.title).toBe('搜索过于频繁')
+    expect(bucketNotice(bucket({ status: 'rate-limited' }), '评审', false, 'messages')).toEqual({ kind: 'warn', title: '搜索过于频繁', text: '稍等一下再搜', retry: true })
     expect(bucketNotice(bucket({ status: 'not-member' }), '评审', true, 'messages')).toEqual({
       kind: 'info',
       title: '只能搜索你参与的会话',
@@ -86,6 +88,7 @@ describe('某一类结果的提示', () => {
       kind: 'bad',
       title: '网络开小差了',
       text: '',
+      retry: true,
     })
     expect(bucketNotice(bucket({ status: 'failed' }), '评审', false, 'messages')?.title).toBe('搜索没有完成，请稍后再试')
   })
