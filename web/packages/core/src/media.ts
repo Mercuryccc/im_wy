@@ -4,6 +4,7 @@
  * 以及收藏表情能收哪些图片、表情消息显示多大。
  */
 import { StickerMaxBytes } from '@im/protocol'
+import type { DownloadSnapshot } from './download'
 import { formatClock, formatFileSize } from './present'
 import { fileExtension, type UploadSnapshot } from './upload'
 
@@ -199,6 +200,40 @@ export function uploadView(s: UploadSnapshot): UploadView {
     }
     default:
       return { ...base, canCancel: false, group: 'hidden' }
+  }
+}
+
+/** 桌面端的下载在传输列表里要显示的东西，和上传的写法一致。 */
+export interface DownloadView {
+  percent: number
+  tone: UploadView['tone']
+  text: string
+  warn: boolean
+  group: 'active' | 'done' | 'hidden'
+  /** 能接着下：“继续”或“重试”。 */
+  resumeLabel?: string
+  canCancel: boolean
+}
+
+/** errorText 把失败的原因写成给用户看的话。 */
+export function downloadView(s: DownloadSnapshot, errorText: (e: unknown) => string): DownloadView {
+  const percent = percentOf(s.received, s.size)
+  const base: DownloadView = { percent, tone: '', text: '', warn: false, group: 'active', canCancel: true }
+  switch (s.phase) {
+    case 'queued':
+      return { ...base, tone: 's-neu', text: '等待下载' }
+    case 'running':
+      return { ...base, text: [`${percent}%`, s.speed > 0 ? formatSpeed(s.speed) : ''].filter(Boolean).join(' · ') }
+    case 'checking':
+      return { ...base, percent: 100, text: '正在核对文件', canCancel: false }
+    case 'interrupted':
+      return { ...base, tone: 's-warn', text: `网络中断，已暂停在 ${percent}%`, warn: true, resumeLabel: '继续' }
+    case 'failed':
+      return { ...base, tone: 's-bad', text: errorText(s.error), warn: true, resumeLabel: '重试' }
+    case 'done':
+      return { ...base, percent: 100, text: downloadListText(s.size, s.finishedAt ?? s.createdAt, '已接收'), group: 'done', canCancel: false }
+    default:
+      return { ...base, group: 'hidden', canCancel: false }
   }
 }
 

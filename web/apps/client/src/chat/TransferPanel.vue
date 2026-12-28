@@ -1,19 +1,13 @@
 <script setup lang="ts">
 /**
  * 传输列表（原型 FileTransfer 右侧的 aside.info）：进行中（含暂停、网络中断、失败）、已完成（上传与本次打开页面后的下载），
- * 最后一张卡片说明断点续传。进行中的上传点一下打开它所在的会话（那里的上传卡片可以暂停、继续、取消）。
+ * 最后一张卡片说明断点续传。进行中的上传点一下打开它所在的会话（那里的上传卡片可以暂停、继续、取消）；
+ * 桌面端的下载没有别的地方可以操作，“继续”“重试”“取消”放在这里。
  */
 import { computed } from 'vue'
-import { downloadListText, fileBadge, uploadView, type UploadSnapshot } from '@im/core'
+import { downloadListText, downloadView, fileBadge, uploadView, type UploadSnapshot } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
-import type { DownloadRecord } from '../im/transfers'
-
-/** 下载记录的状态字：开始后都是“已开始下载”（没有进度）；桌面端下载到本机后是“已接收”（原型 FileTransfer）。 */
-const DOWNLOAD_LABEL: Record<NonNullable<DownloadRecord['state']>, string> = {
-  saving: '已开始下载',
-  saved: '已接收',
-  failed: '下载失败',
-}
+import { fileErrorText, type DownloadRecord } from '../im/transfers'
 
 const props = defineProps<{
   uploads: UploadSnapshot[]
@@ -23,6 +17,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   open: [convId: number]
+  resume: [key: string]
+  cancel: [key: string]
 }>()
 
 interface Item {
@@ -35,10 +31,21 @@ interface Item {
   tone?: string
   convId?: number
   at: number
+  /** 下载：能做的操作。 */
+  ops?: { resume?: string; cancel: boolean }
 }
 
-const active = computed<Item[]>(() =>
-  props.uploads
+const downs = computed(() =>
+  props.downloads.map((d) => {
+    const v = d.job && downloadView(d.job, fileErrorText)
+    const item: Item = { key: d.key, name: d.name, badge: fileBadge(d.name), text: v?.text ?? downloadListText(d.size, d.at), warn: !!v?.warn, percent: v?.percent, tone: v?.tone, at: d.at }
+    if (v) item.ops = { resume: v.resumeLabel, cancel: v.canCancel }
+    return { item, active: v?.group === 'active' }
+  }),
+)
+
+const active = computed<Item[]>(() => [
+  ...props.uploads
     .map((s) => ({ s, v: uploadView(s) }))
     .filter(({ v }) => v.group === 'active')
     .map(({ s, v }) => ({
@@ -52,7 +59,8 @@ const active = computed<Item[]>(() =>
       convId: (s.meta as { convId?: number } | undefined)?.convId,
       at: s.createdAt,
     })),
-)
+  ...downs.value.filter((d) => d.active).map((d) => d.item),
+])
 
 const done = computed<Item[]>(() => {
   const ups = props.uploads
@@ -66,15 +74,7 @@ const done = computed<Item[]>(() => {
       convId: (s.meta as { convId?: number } | undefined)?.convId,
       at: s.finishedAt ?? s.createdAt,
     }))
-  const downs = props.downloads.map((d) => ({
-    key: d.key,
-    name: d.name,
-    badge: fileBadge(d.name),
-    text: downloadListText(d.size, d.at, d.state ? DOWNLOAD_LABEL[d.state] : undefined),
-    warn: false,
-    at: d.at,
-  }))
-  return [...ups, ...downs].sort((a, b) => b.at - a.at)
+  return [...ups, ...downs.value.filter((d) => !d.active).map((d) => d.item)].sort((a, b) => b.at - a.at)
 })
 </script>
 
@@ -107,10 +107,11 @@ const done = computed<Item[]>(() => {
           <span class="lb">进行中<span class="num">{{ active.length }}</span></span>
         </div>
         <div class="tql">
-          <button
+          <component
+            :is="it.ops ? 'div' : 'button'"
             v-for="it in active"
             :key="it.key"
-            type="button"
+            :type="it.ops ? undefined : 'button'"
             class="tq"
             :title="it.convId ? '打开所在的会话' : undefined"
             @click="it.convId && emit('open', it.convId)"
@@ -131,8 +132,27 @@ const done = computed<Item[]>(() => {
                 class="num"
                 :class="{ 'tx-warn': it.warn }"
               >{{ it.text }}</small>
+              <span
+                v-if="it.ops && (it.ops.resume || it.ops.cancel)"
+                class="ops"
+              >
+                <button
+                  v-if="it.ops.resume"
+                  type="button"
+                  class="btn btn-t btn-sm"
+                  :aria-label="`${it.ops.resume}下载 ${it.name}`"
+                  @click="emit('resume', it.key)"
+                >{{ it.ops.resume }}</button>
+                <button
+                  v-if="it.ops.cancel"
+                  type="button"
+                  class="btn btn-t btn-sm"
+                  :aria-label="`取消下载 ${it.name}`"
+                  @click="emit('cancel', it.key)"
+                >取消</button>
+              </span>
             </span>
-          </button>
+          </component>
         </div>
       </section>
 
@@ -242,6 +262,11 @@ button.tq:hover b {
 }
 .tqb small.tx-warn {
   color: var(--warn-tx);
+}
+.ops {
+  display: flex;
+  gap: 4px;
+  margin-left: -8px;
 }
 .tips {
   margin: 0;

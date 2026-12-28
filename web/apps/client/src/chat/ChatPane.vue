@@ -70,6 +70,7 @@ import {
   setPinned,
 } from '../im/session'
 import {
+  cancelDownload,
   cancelUpload,
   downloadFile,
   downloadRecords,
@@ -77,6 +78,7 @@ import {
   isDownloaded,
   pastedName,
   pauseUpload,
+  resumeDownload,
   resumeUpload,
   savedPathOf,
   sendFiles,
@@ -914,6 +916,8 @@ function openTransferConv(id: number): void {
       :downloads="downloadRecords"
       @close="transferPanelOpen = false"
       @open="openTransferConv"
+      @resume="resumeDownload"
+      @cancel="cancelDownload"
     />
     <DirectPanel
       v-else-if="aside === 'direct'"
