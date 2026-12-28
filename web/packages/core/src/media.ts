@@ -5,6 +5,7 @@
  */
 import { StickerMaxBytes } from '@im/protocol'
 import { interruptReason, type DownloadSnapshot } from './download'
+import { plainName } from './file-name'
 import { formatClock, formatFileSize } from './present'
 import { fileExtension, type UploadSnapshot } from './upload'
 
@@ -57,7 +58,7 @@ export function messageFile(kind: string, content: unknown): MessageFile | undef
   const out: MessageFile = {
     kind,
     id: f.id,
-    name: typeof f.name === 'string' ? f.name : '',
+    name: typeof f.name === 'string' ? plainName(f.name) : '',
     size: typeof f.size === 'number' ? f.size : 0,
   }
   if (typeof f.mime === 'string') out.mime = f.mime

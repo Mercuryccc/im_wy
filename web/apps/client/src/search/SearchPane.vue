@@ -23,6 +23,7 @@ import {
   markKeyword,
   messageSummary,
   messageTime,
+  plainName,
   presetTimeRange,
   primaryMembership,
   recallText,
@@ -476,7 +477,7 @@ function fileRow(hit: SearchFileHit, kind: 'chat' | 'space'): FileRowVM {
     .join(' · ')
   return {
     key: `${kind}:${hit.file.id}:${hit.msg_id ?? hit.entry_id ?? ''}`,
-    name: splitHighlight(hit.name_highlight),
+    name: splitHighlight(plainName(hit.name_highlight)),
     badge: fileBadge(hit.file.name, hit.file.mime),
     info,
     meta: [info, formatFileSize(hit.file.size)].filter(Boolean).join(' · '),

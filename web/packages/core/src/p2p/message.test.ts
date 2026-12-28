@@ -36,7 +36,12 @@ describe('签名对象', () => {
       ...['..\\a.exe', '../a', 'C:a.txt', ''].map((name) => enc({ ...ok, kind: 'file', content: { file: { ...file, name } } })),
     ]
     for (const raw of bad) expect(decodeRaw(raw)).toBeUndefined()
-    expect(decodeRaw(enc({ ...ok, kind: 'file', content: { file } }))).toBeDefined()
+    // 控制字符和改变显示方向的不收，规则同 files.md；表情里的 U+200D 照收
+    for (const code of [0x00, 0x0a, 0x7f, 0x9f, 0x61c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069]) {
+      const name = `工资表${String.fromCodePoint(code)}xcod.exe`
+      expect([code, decodeRaw(enc({ ...ok, kind: 'file', content: { file: { ...file, name } } }))]).toEqual([code, undefined])
+    }
+    for (const name of [file.name, '全家👨\u200d👩\u200d👧.png']) expect(decodeRaw(enc({ ...ok, kind: 'file', content: { file: { ...file, name } } }))).toBeDefined()
   })
 
   it('服务端可能读出不一样内容的不收：多余的键、重复的键（不分大小写）、不是普通整数的数字、BOM', () => {

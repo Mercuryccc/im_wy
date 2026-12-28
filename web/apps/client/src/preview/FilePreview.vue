@@ -5,7 +5,7 @@
  * “问这份文件”由主界面放进 #tools（按钮）和 #ask（右侧面板）插槽。
  */
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fileBadge, formatFileSize } from '@im/core'
+import { fileBadge, formatFileSize, plainName } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import SendDialog from '../files/SendDialog.vue'
 import { spaceName } from '../files/space-names'
@@ -28,7 +28,7 @@ function refresh(): void {
 const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
 
 const file = computed(() => target.value?.file)
-const name = computed(() => file.value?.name ?? '文件')
+const name = computed(() => plainName(file.value?.name ?? '文件'))
 const badge = computed(() => fileBadge(file.value?.name, file.value?.mime))
 const where = computed(() => (target.value?.space ? spaceName(target.value.space.id, target.value.space.name) : target.value?.info))
 const line = computed(() => [where.value, file.value?.size === undefined ? '' : formatFileSize(file.value.size)].filter(Boolean).join(' · '))

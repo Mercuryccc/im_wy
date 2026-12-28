@@ -106,6 +106,17 @@ it('直连接着收上次没收完的文件：位置早就选好了，那里正�
   expect(toasts.value.map((t) => t.text)).toEqual(['对方恢复连接后会上传这个文件，到时再下载']) // 没有直连引擎时的回答：走到接收这一步了
 })
 
+it('文件名里改变显示方向的控制符：卡片上、交给浏览器保存时都去掉', async () => {
+  const w = await open([{ ...msg(1), kind: 'file', content: { file: { id: 7, name: '工资表\u202excod.exe', size: 9 } } }])
+  expect(w.get('.fc').attributes('aria-label')).toBe('文件 工资表xcod.exe')
+  let saved = ''
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementationOnce(function (this: HTMLAnchorElement) {
+    saved = this.download
+  })
+  transfers.saveUrl('/x', '工资表\u202excod.exe')
+  expect(saved).toBe('工资表xcod.exe')
+})
+
 it('直连发来的文件类型、大小不合规定：点接收只说明，不选位置也不收', async () => {
   const files = [{ id: 0, name: '工具.exe', size: 9 }, { id: 0, name: '大文件.zip', size: 1001 }]
   for (const file of files) {

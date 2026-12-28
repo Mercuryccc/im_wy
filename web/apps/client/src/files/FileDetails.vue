@@ -4,7 +4,7 @@
  * 大小、最后修改、版本、位置、AI 知识库。
  */
 import { computed, watchEffect } from 'vue'
-import { fileBadge, formatFileSize, kbView, previewKind, spaceTitle } from '@im/core'
+import { fileBadge, formatFileSize, kbView, plainName, previewKind, spaceTitle } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { imageEntry, loadImage } from '../im/images'
 import { meId } from '../im/session'
@@ -89,7 +89,7 @@ const place = computed(() => {
           :class="badge.cls || 'oth'"
           aria-hidden="true"
         >{{ badge.label }}</span>
-        <span class="fht"><b>{{ entry.name }}</b><small class="num">{{ version }} · {{ size }}</small></span>
+        <span class="fht"><b>{{ plainName(entry.name) }}</b><small class="num">{{ version }} · {{ size }}</small></span>
       </div>
 
       <div

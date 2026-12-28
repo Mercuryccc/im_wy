@@ -4,6 +4,7 @@
  * 规则出自 docs/api/messages.md、http/convs.md、ws.md；不依赖 Vue。
  */
 import type { ConvMemberRead, SystemContent, TextContent } from '@im/protocol'
+import { plainName } from './file-name'
 import { trimUrl } from './markdown'
 import type { StoredConversation, StoredMessage } from './store-adapter'
 
@@ -53,7 +54,7 @@ export function messageSummary(msg: Pick<StoredMessage, 'kind' | 'content' | 're
     case 'image':
       return '[图片]'
     case 'file':
-      return `[文件] ${String(c.file && typeof c.file === 'object' ? ((c.file as { name?: string }).name ?? '') : '')}`.trim()
+      return `[文件] ${String(c.file && typeof c.file === 'object' ? plainName((c.file as { name?: string }).name ?? '') : '')}`.trim()
     case 'sticker':
       return '[表情]'
     case 'markdown':
