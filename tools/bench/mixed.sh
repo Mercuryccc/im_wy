@@ -134,6 +134,9 @@ wait "$notes_pid" || { cat "$dir/notes.log"; failed=1; }
 drain 90
 kill "$sampler_pid" 2>/dev/null || true
 quiet_sample
+# 停掉再打分：服务端自己占着的 CPU，不能算成机器慢
+stop_serve || true
+kill "$worker_pid" && wait "$worker_pid" || true
 "$dir/bench" score "$dir/score"
 "$dir/bench" judge "$dir/score" "$dir/mixed.md" | tee "$dir/judged.md" || { head -c 3000 "$dir/mixed.log" >&2; failed=1; }
 echo "- 压完又过 $took 秒，异步任务还剩 $left 个，处理失败和死信 $broken 个：$([[ $left == 0 && $broken == 0 ]] && echo 达标 || echo '**不达标**')"

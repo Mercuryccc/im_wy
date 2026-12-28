@@ -37,8 +37,9 @@ export const options = {
 }
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
+// 时间到了以后 k6 只再等 30 秒，卡住的查询要在那之前超时，算进失败；中途被掐掉的哪里都不计
 const get = (token, q, conv, path = 'messages?') =>
-  http.get(`${API}${path}q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` } })
+  http.get(`${API}${path}q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, timeout: '20s' })
 
 export function search() {
   const began = Date.now()

@@ -37,7 +37,7 @@ const took = { ack: trend('ack'), push: trend('push'), mark: trend('mark'), sear
 const LONG = SECONDS >= 3600
 const ends = LONG ? { head: trend('push_head'), tail: trend('push_tail'), searchHead: trend('search_head'), searchTail: trend('search_tail') } : null
 const speed = new Trend('ai_speed')
-const count = Object.fromEntries(['sent', 'acked', 'expected', 'pushed', 'dropped', 'broad'].map((n) => [n, new Counter(n)]))
+const count = Object.fromEntries(['sent', 'acked', 'expected', 'pushed', 'dropped', 'broad', 'degraded'].map((n) => [n, new Counter(n)]))
 const KINDS = { conn: '连接', msg: '消息', mark: '上报已读', search: '搜索', fresh: '新消息没搜到', upload: '上传', download: '下载', ai: 'AI' }
 const failed = Object.fromEntries(Object.keys(KINDS).map((k) => [k, new Counter(`failed_${k}`)]))
 
@@ -189,7 +189,7 @@ export default function () {
   const find = async (q, conv, files) => {
     const res = await api('GET', `/search/${files ? 'files?scope=space&' : 'messages?'}q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`)
     if (res.status === 422) count.broad.add(1) // “结果过多，请缩小范围”，用时照样算
-    else if (must(res, 200).json('degraded')) throw new Error('降级了，没有用到索引')
+    else if (must(res, 200).json('degraded')) count.degraded.add(1) // 3 秒没等到 Elasticsearch，退回 MySQL：结果照样给出，是慢，不是出错
     return res
   }
   const search = async () => {
@@ -208,8 +208,9 @@ export default function () {
     const id = talk(conv.id, conv.expect, `新消息 ${word}`)
     while (Date.now() - at < 15000) {
       await new Promise((ok) => setTimeout(ok, 300))
-      const items = (await find(word, conv.id, false)).json('items') || []
-      if (items.some((x) => x.message.id === id)) return took.fresh.add(Date.now() - at)
+      const res = await find(word, conv.id, false)
+      if (res.json('degraded')) continue // 是在 MySQL 里找到的，索引里不一定有
+      if ((res.json('items') || []).some((x) => x.message.id === id)) return took.fresh.add(Date.now() - at)
     }
     fail('fresh', '15 秒还没搜到')
   }
@@ -347,6 +348,7 @@ export function handleSummary(data) {
       '',
       `- 发出 ${n('sent')} 条、确认 ${n('acked')} 条；应收到推送 ${n('expected')} 次，实际 ${n('pushed')} 次；中途掉线 ${n('dropped')} 次`,
       `- 出错：${errors.map(([k, x]) => `${k} ${x}`).join('，')}；搜索“结果过多” ${n('broad')} 次`,
+      ...(SEARCH_EVERY > 0 ? [`- 会话内搜索没等到 Elasticsearch、退回 MySQL ${n('degraded')} 次；应为 0：${grade(n('degraded') === 0)}`] : []),
       ...(AI_USERS > 0 ? [`- AI 输出速度：95% 的不低于每秒 ${Math.round(slow)} 字；≥ 15 字：${grade(slow >= 15, '不到 15 字')}`] : []),
       `- 没丢、没有出错、没有掉线：${clean ? '达标' : '**不达标**'}`,
       `- 快慢合起来：${speed}\n`,

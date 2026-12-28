@@ -337,15 +337,15 @@ compose up -d --build --wait elasticsearch >&2
 IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
 export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
 log_statements
-start_worker
 # 知识库里一份文件是一份文档
 indexed() { compose exec -T elasticsearch sh -c 'curl -fsS -u "elastic:$ELASTIC_PASSWORD" "http://127.0.0.1:9200/$1/_count"' sh "$1" | jq .count; }
 # search_round：全量重建，再搜 60 秒。k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，
-# 见 timing.go。im-worker 和重建不经过它。
+# 见 timing.go。im-worker 和重建不经过它。打分时 im-server、im-worker 都停着：它们自己占着的 CPU，不能算成机器慢。
 search_round() {
   local begin kb reads0 merge0 gc0 reads merge gc top_pid
   "$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
   timing_pid=$!
+  start_worker
   IM_ES_URL=http://127.0.0.1:19200 start_serve
   wait_ready
   begin=$(now)
@@ -363,6 +363,8 @@ search_round() {
   docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
     "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" > "$dir/search.md" || true
   kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+  stop_serve || true
+  stop_worker TERM
   "$dir/bench" score "$dir/score"
   "$dir/bench" judge "$dir/score" "$dir/search.md" | tee -a "$dir/judged.md" || { tail -c 3000 "$dir/search.log" >&2; failed=1; }
   echo
@@ -374,7 +376,6 @@ search_round() {
   echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
   wait "$top_pid" || true
   echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
-  stop_serve
 }
 
 "$dir/bench" score "$dir/score"
