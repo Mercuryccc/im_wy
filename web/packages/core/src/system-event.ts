@@ -29,7 +29,8 @@ export function systemEventPatch(conv: StoredConversation, msg: StoredMessage, m
       break
     case 'members_added':
       count(users.length)
-      // 被移出后又加回来：加入之前的看不到，从哪里起要重取会话才知道
+      // 加入之前的看不到，从这条事件起（convs.md「可见范围」）。重取会话可能取不到，不能等它：清理缓存时按这个留下以前的
+      if (me) patch.joined_seq = Math.max(conv.joined_seq ?? 0, msg.seq! - 1)
       if (me && conv.status && conv.status !== 'active') Object.assign(patch, { status: 'active', role: 'member', left_seq: undefined })
       break
     case 'member_removed':
