@@ -127,20 +127,27 @@ func (b *builder) warm(ctx context.Context) {
 }
 
 // swap 把新索引换到查询用的别名上，每次一个请求、全部同时生效。换的时候正好跨月、又多出一个新索引时再换一次。
+// 只换这一次建的：以前的重建留下来的也可能还挂着“重建中”的别名，换过去会盖掉新的。
 func (b *builder) swap(ctx context.Context) error {
 	for {
 		l, err := b.x.layout(ctx, b.f)
-		if err != nil || len(l.building) == 0 {
+		if err != nil {
 			return err
 		}
 		var actions []obj
 		for period, name := range l.building {
+			if _, rev, _ := b.x.parseName(b.f, name); rev != b.rev {
+				continue
+			}
 			actions = append(actions, obj{"add": obj{"index": name, "alias": b.x.alias(b.f)}},
 				obj{"remove": obj{"index": name, "alias": b.x.building(b.f)}})
 			if prev := l.live[period]; prev != "" {
 				actions = append(actions, obj{"remove": obj{"index": prev, "alias": b.x.alias(b.f)}})
 				b.old = append(b.old, prev)
 			}
+		}
+		if len(actions) == 0 {
+			return nil
 		}
 		if err := b.x.es.Do(ctx, http.MethodPost, "/_aliases", obj{"actions": actions}, nil); err != nil {
 			return err
