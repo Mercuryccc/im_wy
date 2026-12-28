@@ -322,7 +322,7 @@ rows=$(scalar "SELECT conv_id, seq, HEX(id), sender_id, kind, created_at, recall
 echo "- 一条连接按主键顺序读出 $rows 条，用时 $((($(now) - begin) / 1000)) 秒"
 
 echo
-echo "### 全量重建搜索索引，再经接口搜索，60 秒"
+echo "### 全量重建搜索索引，再经接口搜索，60 秒（Elasticsearch 刚启动）"
 echo
 stop_serve
 stop_worker TERM
@@ -333,40 +333,54 @@ IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
 export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
 log_statements
 start_worker
-# k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，见 timing.go。im-worker 和重建不经过它。
-"$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
-timing_pid=$!
-IM_ES_URL=http://127.0.0.1:19200 start_serve
-wait_ready
-begin=$(now)
-"$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
-echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
 # 知识库里一份文件是一份文档
 indexed() { compose exec -T elasticsearch sh -c 'curl -fsS -u "elastic:$ELASTIC_PASSWORD" "http://127.0.0.1:9200/$1/_count"' sh "$1" | jq .count; }
-kb=$(indexed im-kb)
-echo "- 索引里有消息 $(indexed im-msg) 条、文件 $(indexed im-file) 份、知识库 $kb 份"
-((kb >= files)) || { echo "- **不达标**：知识库应至少有 $files 份"; failed=1; }
+# search_round：全量重建，再搜 60 秒。k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，
+# 见 timing.go。im-worker 和重建不经过它。
+search_round() {
+  local begin kb reads0 merge0 gc0 reads merge gc top_pid
+  "$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
+  timing_pid=$!
+  IM_ES_URL=http://127.0.0.1:19200 start_serve
+  wait_ready
+  begin=$(now)
+  "$dir/imctl" search reindex > "$dir/reindex.log" || { tail -n 20 "$dir/reindex.log"; exit 1; }
+  echo "- 重建用时 $((($(now) - begin) / 1000)) 秒"
+  kb=$(indexed im-kb)
+  echo "- 索引里有消息 $(indexed im-msg) 条、文件 $(indexed im-file) 份、知识库 $kb 份"
+  ((kb >= files)) || { echo "- **不达标**：知识库应至少有 $files 份"; failed=1; }
+  echo
+  scalar "TRUNCATE TABLE mysql.slow_log"
+  read -r -d '' reads0 merge0 gc0 < <(search_usage) || true
+  # 压测进行到一半时各进程的 CPU，取 20 秒平均；100% 是一个核
+  (sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
+  top_pid=$!
+  docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
+    "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
+  if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
+    tail -c 3000 "$dir/search.log" >&2
+    failed=1
+  fi
+  kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+  echo
+  cat "$dir/timing.md"
+  echo
+  mysql_report
+  echo
+  read -r -d '' reads merge gc < <(search_usage) || true
+  echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
+  wait "$top_pid" || true
+  echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
+  stop_serve
+}
+
+echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)"
+search_round
 echo
-scalar "TRUNCATE TABLE mysql.slow_log"
-read -r -d '' reads0 merge0 gc0 < <(search_usage) || true
-# 压测进行到一半时各进程的 CPU，取 20 秒平均；100% 是一个核
-(sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
-top_pid=$!
-docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
-  "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
-if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
-  tail -c 3000 "$dir/search.log" >&2
-  failed=1
-fi
-kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+# 同一个 Elasticsearch 再来一次：只有第一次慢，是它自己刚启动；两次开头都慢，是新索引没热
+echo "### 再重建一次，再经接口搜索，60 秒（Elasticsearch 已经跑过上一段）"
 echo
-cat "$dir/timing.md"
-echo
-mysql_report
-echo
-read -r -d '' reads merge gc < <(search_usage) || true
-echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
-wait "$top_pid" || true
-echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
+log_statements # 上一段汇总时关掉了
+search_round
 
 exit "$failed"
