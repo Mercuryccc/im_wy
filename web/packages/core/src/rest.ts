@@ -184,6 +184,25 @@ export class RestClient {
     const total = /\/(\d+)$/.exec(res.headers.get('Content-Range') ?? '')?.[1]
     return { data, total: total ? Number(total) : undefined, whole: false }
   }
+
+  /**
+   * 断点续传：内容还是 etag 那一份时取 [begin, end)；变了返回 undefined（服务端会发来整个文件，不读它）。
+   * 没收全的按网络中断报 TypeError，和 fetch 断网一样。
+   */
+  async part(path: string, begin: number, end: number, etag: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
+    const res = await this.send('GET', path, { signal }, (init) => {
+      const headers = { ...(init.headers as Record<string, string>), Range: `bytes=${begin}-${end - 1}`, 'If-Range': etag }
+      return { ...init, headers, cache: 'no-store' }
+    })
+    if (!res.ok && res.status !== 416) throw errorOf(res.status, await res.text())
+    if (res.status !== 206) { // 200 是内容变了，416 是变短了
+      await res.body?.cancel()
+      return undefined
+    }
+    const data = await res.arrayBuffer()
+    if (data.byteLength !== end - begin) throw new TypeError('没有收全')
+    return data
+  }
 }
 
 /** 一段二进制内容。 */

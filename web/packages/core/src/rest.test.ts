@@ -77,6 +77,39 @@ describe('RestClient', () => {
     await expect(rest.range('/x', 2, 6)).rejects.toMatchObject({ code: 'file_gone', status: 410 })
   })
 
+  it('断点续传取一段：带令牌、Range 和 If-Range；内容变了返回空且不读整个文件，没收全按断网报错', async () => {
+    const seen: Array<[string, RequestInit]> = []
+    let canceled = 0
+    const whole = () => new Response(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1)), cancel: () => void canceled++ }))
+    const answers = [
+      Response.json({ err: { code: 'unauthorized', msg: '' } }, { status: 401 }),
+      new Response('cdef', { status: 206 }),
+      whole(),
+      Response.json({ err: { code: 'range_not_satisfiable', msg: '' } }, { status: 416 }),
+      new Response('cd', { status: 206 }),
+      Response.json({ err: { code: 'file_gone', msg: '文件已撤回' } }, { status: 410 }),
+    ]
+    let token = 'at_old'
+    const rest = new RestClient({
+      fetcher: async (url, init) => {
+        seen.push([String(url), init!])
+        return answers.shift()!
+      },
+      getToken: () => token,
+      onUnauthorized: async () => !!(token = 'at_new'),
+    })
+    const part = () => new FileApi(rest).downloadPart(7, 2, 6, 'abc')
+    expect(new TextDecoder().decode(await part())).toBe('cdef') // 登录过期：刷新后接着取同一段
+    expect(seen[1]![0]).toBe('/api/v1/files/7/download')
+    expect(seen[1]![1].headers).toEqual({ Authorization: 'Bearer at_new', Range: 'bytes=2-5', 'If-Range': '"abc"' })
+    expect(seen[1]![1].cache).toBe('no-store')
+    expect(await part()).toBeUndefined()
+    expect(canceled).toBe(1)
+    expect(await part()).toBeUndefined()
+    await expect(part()).rejects.toBeInstanceOf(TypeError)
+    await expect(part()).rejects.toMatchObject({ code: 'file_gone', status: 410 })
+  })
+
   it('JSON 请求体带 Content-Type，二进制请求体（头像）用调用方给的类型；204 返回 undefined', async () => {
     const noContent = () => new Response(null, { status: 204 })
     const { calls, fetcher } = recorder({
