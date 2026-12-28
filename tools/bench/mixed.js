@@ -171,19 +171,17 @@ export default function () {
     if (m.conv_id === watching) mark(m.seq)
   }
 
-  // 开着的会话来了消息就上报，最多 1 秒一次，和客户端一样
+  // 开着的会话来了消息，等 1 秒再上报，期间又来的合成一次，和客户端一样（web/packages/core/src/sync.ts 的 markRead）
   let top = 0
   let marking = false
-  let lastMark = 0
   const mark = (seq) => {
     top = Math.max(top, seq)
     if (marking) return
     marking = true
     setTimeout(() => {
       marking = false
-      lastMark = Date.now()
       if (online) request('read.mark', { conv_id: watching, read_seq: top })
-    }, Math.max(0, lastMark + 1000 - Date.now()))
+    }, 1000)
   }
 
   // ---- 搜索 ----
@@ -329,8 +327,8 @@ export function handleSummary(data) {
     row(`上传 ${FILE_KB} KB，三个请求合计`, 'upload'),
     row(`下载 ${FILE_KB} KB`, 'download'),
     ...(AI_USERS > 0 ? [row('AI 出第一个字', 'ai_first', 3000)] : []),
-    ...(LONG ? [row('对方收到，开头一成时间', 'push_head'), row('对方收到，最后一成时间', 'push_tail')] : []),
-    ...(LONG && SEARCH_EVERY > 0 ? [row('搜索，开头一成时间', 'search_head'), row('搜索，最后一成时间', 'search_tail')] : []),
+    ...(LONG ? [row('对方收到，开头一成时间', 'push_head'), row('对方收到，最后一成时间', 'push_tail', 1000)] : []),
+    ...(LONG && SEARCH_EVERY > 0 ? [row('搜索，开头一成时间', 'search_head'), row('搜索，最后一成时间', 'search_tail', 1000)] : []),
   ]
   const errors = Object.keys(KINDS).map((k) => [KINDS[k], n(`failed_${k}`)])
   const all = n('acked') === n('sent') && n('pushed') === n('expected')
