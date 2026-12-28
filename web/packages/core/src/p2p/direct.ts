@@ -220,7 +220,23 @@ export class DirectEngine implements DirectSender {
   }
 
   moved(from: string, msg: StoredMessage): void {
+    // 原来的编号以后是别人那条的：看过的不能算到那一条上
+    if (this.viewed.get(msg.conv_id)?.delete(from)) void this.saveViewed()
     this.files.moved(from, msg)
+  }
+
+  merged(old: StoredMessage, msg: StoredMessage): void {
+    this.files.merged(old, msg)
+    if (msg.sender_id === this.meId) return
+    const seen = this.viewed.get(msg.conv_id) ?? new Set<string>()
+    seen.delete(old.id)
+    if (!old.p2p?.unread) {
+      seen.add(msg.id)
+      this.viewed.set(msg.conv_id, seen)
+    }
+    void this.saveViewed()
+    // 补传中的由补传来报；这时 msg 还没写进本机，排在它后面
+    if (!this.resync.pending) void this.sync.hadDirect(msg).then(() => this.resync.reportRead())
   }
 
   /** 端口监听的结果有变化；降级中才接上网线的，把排队的消息改走直连。 */

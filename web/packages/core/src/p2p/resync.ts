@@ -27,6 +27,8 @@ export const BATCH_ITEMS = 100
 export const BATCH_BYTES = 900 * 1024
 /** 被限流又没说要等多久时、超时或服务端出错后，隔多久重发这一批。 */
 const LIMITED_MS = 1_000
+/** 只剩额度用完的发送者时至少隔这么久再交：每次都要把待补传的整份读一遍。 */
+const LIMITED_WAIT_MS = 5_000
 const RETRY_MS = 5_000
 /** 同一批连着失败这么多次就先结束，下次上线再补；被限流不算失败，按服务端说的时间等。 */
 const MAX_RETRIES = 5
@@ -215,18 +217,24 @@ export class Resync {
         const upload = todo.filter((m) => m.p2p?.path && !files.has(keyOf(m)))
         if (upload.length) await this.uploadSome(round, upload, files, finished, postponed)
         else {
-          // 只剩要等的发送者的，和引用了它们的
-          await sleep(Math.min(...[...limited.values()].filter((t) => t > now)) - now)
+          // 只剩要等的发送者的，和引用了它们的。没有本人的就先回到在线，剩下的在后台补；本人的还没存完要看得到
+          if (!limited.has(sync.myId) || !todo.some((m) => m.sender_id === sync.myId)) {
+            this.progress = undefined
+            this.opts.onChange()
+            this.opts.client.resyncDone()
+          }
+          await sleep(Math.max(LIMITED_WAIT_MS, Math.min(...[...limited.values()].filter((t) => t > now)) - now))
           this.check(round)
         }
         continue
       }
       const response = await this.submit(round, batch, limited)
       if (!response) {
-        // 排在前面的可能已经入库：拉回来就不用再交
+        // 排在前面的可能已经入库：拉回来就不用再交，看过的马上报已读，不等被限的
         for (const id of new Set(sent.map((m) => m.conv_id))) await this.pull(round, id)
-        const pending = new Set((await sync.store.listPending()).map((m) => keyOf(m)))
-        for (const m of sent) if (!pending.has(keyOf(m))) finished.add(keyOf(m))
+        const before = finished.size
+        for (const m of sent) if ((await sync.store.getMessage(m.conv_id, m.id))?.p2p?.state !== 'pending') finished.add(keyOf(m))
+        if (finished.size > before) await this.reportRead()
         continue
       }
       const settled: Array<[StoredMessage, OfflineSyncResult]> = []
@@ -355,8 +363,8 @@ export class Resync {
       let upTo = read
       for (let m = bySeq.get(read + 1); m && (seen.has(m.id) || m.sender_kind === 'system' || m.sender_id === sync.myId); m = bySeq.get(upTo + 1)) upTo += 1
       if (upTo > read && !(await sync.markReadNow(convId, upTo))) continue
-      // 还有没补成的、看过的里有还没取回序号的：等它们有了序号再往后报
-      if (!left.has(convId) && !list.some((m) => m.seq === undefined && seen.has(m.id))) {
+      // 还有没补成的、看过的里有还没取回序号的：等它们有了序号再往后报。不给存档的不会有序号，不等
+      if (!left.has(convId) && !list.some((m) => m.seq === undefined && m.p2p?.state !== 'rejected' && seen.has(m.id))) {
         viewed.delete(convId)
         await this.opts.saveViewed()
       }
