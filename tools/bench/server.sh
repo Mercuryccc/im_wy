@@ -32,6 +32,8 @@ trap cleanup EXIT
 # 实测没达标时记下来，后面的照样测完，最后再以失败退出
 failed=0
 report() { "$dir/bench" chat-report "$@" || failed=1; }
+# too_slow <bench judge 的输出……>：机器太慢时，在结果最后再写一遍
+too_slow() { ! grep -q '机器太慢' "$@" || printf '\n**机器太慢，快慢没有判定**\n'; }
 
 prepare() {
   make -s -C "$root" deploy/dev.env
@@ -335,15 +337,15 @@ compose up -d --build --wait elasticsearch >&2
 IM_ES_PASSWORD=$(value ELASTIC_PASSWORD)
 export IM_ES_PASSWORD IM_ES_URL=http://127.0.0.1:9200
 log_statements
-start_worker
 # 知识库里一份文件是一份文档
 indexed() { compose exec -T elasticsearch sh -c 'curl -fsS -u "elastic:$ELASTIC_PASSWORD" "http://127.0.0.1:9200/$1/_count"' sh "$1" | jq .count; }
 # search_round：全量重建，再搜 60 秒。k6 → 转发 → imserver → 转发 → Elasticsearch：记下搜索在服务端各处的用时，
-# 见 timing.go。im-worker 和重建不经过它。
+# 见 timing.go。im-worker 和重建不经过它。打分时 im-server、im-worker 都停着：它们自己占着的 CPU，不能算成机器慢。
 search_round() {
   local begin kb reads0 merge0 gc0 reads merge gc top_pid
   "$dir/bench" timing -api "127.0.0.1:18081=http://$ADDR" -es "127.0.0.1:19200=$IM_ES_URL" "$dir/timing.md" 2> "$dir/timing.log" &
   timing_pid=$!
+  start_worker
   IM_ES_URL=http://127.0.0.1:19200 start_serve
   wait_ready
   begin=$(now)
@@ -359,12 +361,12 @@ search_round() {
   (sleep 20 && LC_ALL=C top -b -d 20 -n 2 -w 200) > "$dir/top.log" &
   top_pid=$!
   docker run --rm --network host -v "$bench/search.js:/search.js:ro" -v "$dir:/data:ro" -e ADDR=127.0.0.1:18081 \
-    "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" | tee "$dir/search.md" || true
-  if grep -q '不达标' "$dir/search.md" || ! grep -q '达标' "$dir/search.md"; then
-    tail -c 3000 "$dir/search.log" >&2
-    failed=1
-  fi
+    "$K6_IMAGE" run --quiet /search.js 2> "$dir/search.log" > "$dir/search.md" || true
   kill "$timing_pid" && wait "$timing_pid" || { cat "$dir/timing.log" >&2; failed=1; }
+  stop_serve || true
+  stop_worker TERM || true
+  "$dir/bench" score "$dir/score"
+  "$dir/bench" judge "$dir/score" "$dir/search.md" | tee -a "$dir/judged.md" || { tail -c 3000 "$dir/search.log" >&2; failed=1; }
   echo
   cat "$dir/timing.md"
   echo
@@ -374,10 +376,9 @@ search_round() {
   echo "- 压测期间 MySQL 从磁盘读 $((reads - reads0)) 页；Elasticsearch 合并用时 $(((merge - merge0) / 1000)) 秒，GC $((gc - gc0)) 毫秒"
   wait "$top_pid" || true
   echo "- 压测中途各进程的 CPU（$(nproc) 核，一个核是 100%）：$(awk '/^top -/ { n++; k = 0 } n == 2 && $1 ~ /^[0-9]+$/ && k++ < 8 { printf "%s%s %s%%", (k > 1 ? "，" : ""), $12, $9 }' "$dir/top.log")"
-  stop_serve
 }
 
-echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)"
+"$dir/bench" score "$dir/score"
 search_round
 echo
 # 同一个 Elasticsearch 再来一次：只有第一次慢，是它自己刚启动；两次开头都慢，是新索引没热
@@ -386,4 +387,5 @@ echo
 log_statements # 上一段汇总时关掉了
 search_round
 
+too_slow "$dir/judged.md"
 exit "$failed"

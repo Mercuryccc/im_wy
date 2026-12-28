@@ -91,6 +91,8 @@ chmod 644 "$dir/extra.json"
 docs=$(indexed)
 
 echo "### 压测中逐个停掉依赖服务，各停 30 秒"
+echo
+echo "- 机器：$(sed -n '/^model name/{s/.*: //p;q}' /proc/cpuinfo)" # CI 每次分到的快慢能差一倍
 : > "$dir/cuts"
 down= # 没起来的那个服务
 began=$(now)

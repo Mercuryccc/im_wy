@@ -25,6 +25,7 @@ const whole = new Trend('whole', true) // 一次查询从开始到结束，含�
 const fresh = new Trend('fresh', true)
 const tooBroad = new Counter('too_broad')
 const failed = new Counter('search_failed')
+const degraded = new Counter('degraded') // 会话内搜索 3 秒没等到 Elasticsearch，退回 MySQL：结果照样给出，是慢，不是出错
 const lost = new Counter('fresh_lost')
 
 export const options = {
@@ -33,18 +34,12 @@ export const options = {
     fresh: { executor: 'per-vu-iterations', exec: 'probe', vus: 1, iterations: PROBES, maxDuration: '3m' },
   },
   summaryTrendStats: ['count', 'med', 'p(95)', 'p(99)', 'max'],
-  thresholds: {
-    ...Object.fromEntries(names.map((_, i) => [`took_${i}`, ['p(95)<1000']])),
-    fresh: ['max<5000'],
-    search_failed: ['count==0'],
-    fresh_lost: ['count==0'],
-    dropped_iterations: ['count==0'],
-  },
 }
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
+// 时间到了以后 k6 只再等 30 秒，卡住的查询要在那之前超时，算进失败；中途被掐掉的哪里都不计
 const get = (token, q, conv, path = 'messages?') =>
-  http.get(`${API}${path}q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` } })
+  http.get(`${API}${path}q=${encodeURIComponent(q)}${conv ? `&conv_id=${conv}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, timeout: '20s' })
 
 export function search() {
   const began = Date.now()
@@ -55,7 +50,8 @@ export function search() {
   const inConv = names[i] === '会话内' && me.convs.length > 0
   const res = get(me.token, pick(kinds[names[i]]()), inConv ? pick(me.convs).id : 0, names[i] === '文件正文' ? 'files?scope=space&' : undefined)
   if (res.status === 422) tooBroad.add(1) // “结果过多，请缩小范围”，用时照样算
-  else if (res.status !== 200 || (inConv && res.json('degraded'))) return failed.add(1)
+  else if (res.status !== 200) return failed.add(1)
+  else if (inConv && res.json('degraded')) degraded.add(1)
   took[i].add(res.timings.duration)
   httpAll.add(res.timings.duration)
   whole.add(Date.now() - began)
@@ -105,7 +101,14 @@ export function handleSummary(data) {
   const value = (m) => (data.metrics[m] ? data.metrics[m].values : { count: 0 })
   const ms = (v) => (v === undefined ? '—' : `${Math.round(v)} 毫秒`)
   const row = (name, v) => `| ${name} | ${v.count || 0} | ${ms(v.med)} | ${ms(v['p(95)'])} | ${ms(v['p(99)'])} | ${ms(v.max)} |`
-  const ok = value('fresh').count === PROBES && Object.values(data.metrics).every((m) => Object.values(m.thresholds || {}).every((x) => x.ok))
+  const none = (...counters) => counters.every((m) => value(m).count === 0)
+  const clean = value('fresh').count === PROBES && none('search_failed', 'fresh_lost')
+  // 写法和 mixed.js 一样：机器太慢时由 bench judge 换成“没有判定”，写了原因的照样不达标，见 score.go
+  const slowest = Math.max(...names.map((_, i) => value(`took_${i}`)['p(95)']))
+  const why = !(slowest >= 0) ? '没有测到' : slowest >= 3000 ? '到了 3 秒' : value('fresh')['p(95)'] >= 5000 ? '新消息的 P95 到了 5 秒' : ''
+  // 没发出去的，是前面的查询都没做完，压测端排不下了
+  const fast = slowest < 1000 && value('fresh').max < 5000 && none('degraded', 'dropped_iterations')
+  const speed = why ? `**不达标，${why}**` : fast ? '达标' : '**不达标**'
   return {
     stdout: [
       '| 查询 | 次数 | P50 | P95 | P99 | 最长 |\n| --- | --- | --- | --- | --- | --- |',
@@ -114,9 +117,9 @@ export function handleSummary(data) {
       row('全部查询，加上压测脚本自己的用时', value('whole')),
       row('新消息发出到搜得到', value('fresh')),
       '',
-      `“结果过多” ${value('too_broad').count} 次，失败 ${value('search_failed').count} 次，没搜到的新消息 ${value('fresh_lost').count} 条，没发出去的查询 ${value('dropped_iterations').count} 次`,
-      '',
-      `每一种查询 P95 < 1 秒，新消息 5 秒内搜到：${ok ? '达标' : '**不达标**'}\n`,
+      `- “结果过多” ${value('too_broad').count} 次，会话内退回 MySQL ${value('degraded').count} 次，没发出去的查询 ${value('dropped_iterations').count} 次；失败 ${value('search_failed').count} 次，没搜到的新消息 ${value('fresh_lost').count} 条`,
+      `- 没丢、没有出错：${clean ? '达标' : '**不达标**'}`,
+      `- 快慢（每一种查询 P95 < 1 秒，没有退回 MySQL 和没发出去的，新消息 5 秒内搜到）：${speed}\n`,
     ].join('\n'),
   }
 }
