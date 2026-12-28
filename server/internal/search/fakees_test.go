@@ -27,6 +27,7 @@ type fakeES struct {
 	aliases map[string]map[string]obj  // 索引 → 别名
 	docs    map[string]map[string]fdoc // 索引 → 文档 ID → 文档
 	writes  map[string]int             // 每份文档写了几次
+	lag     time.Duration              // 每次批量写入要这么久
 	fresh   map[string]int             // 刷新时知识库每天有几份文档，比较时看到的是这个
 }
 
@@ -112,6 +113,7 @@ func (f *fakeES) bulk(r *http.Request) (items []obj) {
 		f.during()
 		f.during = nil
 	}
+	time.Sleep(f.lag)
 	in := bufio.NewScanner(r.Body)
 	in.Buffer(nil, 64<<20)
 	for in.Scan() {
