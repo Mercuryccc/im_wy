@@ -8,7 +8,6 @@ import type { AISource, FileRef } from '@im/protocol'
 import { im } from '../client'
 import { isDesktop } from '../desktop/bridge'
 import { serverUrl } from '../desktop/external'
-import { spaceName } from '../files/space-names'
 import { activeConvId, filesPath, meId, noticesPath, view } from '../im/session'
 import { ScriptMissing } from './script'
 
@@ -16,6 +15,8 @@ export interface PreviewTarget {
   file: FileRef
   /** 标题下面的一行：在哪里、谁什么时候改的。 */
   info?: string
+  /** 出处所在的空间：显示时才定怎么写，空间列表晚到也跟着变。 */
+  space?: { id: number; name: string }
   /** “第 3 版”；聊天文件没有。 */
   version?: string
   /** 打开后翻到第几页，从 1 数。 */
@@ -172,7 +173,7 @@ export function openPreview(next: PreviewTarget): void {
 
 /** 打开知识库回答的出处，翻到那一页。出处里没有大小和类型，另外取；没有权限的由预览说明。 */
 export function openSource(s: AISource): void {
-  const next: PreviewTarget = { file: { id: s.file_id, name: s.file_name }, info: spaceName(s.space_id, s.space_name), page: s.page, library: true }
+  const next: PreviewTarget = { file: { id: s.file_id, name: s.file_name }, space: { id: s.space_id, name: s.space_name }, page: s.page, library: true }
   openPreview(next)
   im.files.info(s.file_id).then(
     ({ id, name, size, mime }) => {

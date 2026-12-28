@@ -9,7 +9,7 @@ vi.mock('../../im/transfers', async () => ({
 }))
 vi.mock('../../im/images', () => ({ imageEntry: () => ({ status: 'ready', url: 'blob:x' }), loadImage: vi.fn() }))
 vi.mock('../../im/avatar', () => ({ avatarUrl: () => undefined }))
-vi.mock('../../files/space-names', () => ({ spaceName: (_: number, name: string) => name }))
+vi.mock('../../files/space-names', () => ({ needSpaces: () => undefined, spaceName: (_: number, name: string) => name }))
 vi.mock('../../preview/state', async () => ({ openPreview: h.preview, openSource: h.source, target: (await import('vue')).shallowRef() }))
 vi.mock('../../files/links', () => ({ openLink: h.openLink }))
 vi.mock('../../files/SaveDialog.vue', () => ({ default: { template: '<i class="saving" />' } }))

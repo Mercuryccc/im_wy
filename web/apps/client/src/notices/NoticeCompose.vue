@@ -8,7 +8,7 @@ import { fileBadge, formatFileSize } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { fileTime } from '../files/rows'
 import { aiProblem, aiStatus } from '../im/ai'
-import { book, view } from '../im/session'
+import { book } from '../im/session'
 import { resumeUpload } from '../im/transfers'
 import {
   FILES_MAX,
@@ -32,6 +32,7 @@ import LibraryDialog from './LibraryDialog.vue'
 import NoticeEditor from './NoticeEditor.vue'
 import NoticePreview from './NoticePreview.vue'
 import { go, route } from './route'
+import { toWorkbench } from './to-workbench'
 import { composeOptions } from './state'
 
 const problem = ref('')
@@ -82,7 +83,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
           <button
             type="button"
             class="cl0"
-            @click="view = 'workbench'"
+            @click="toWorkbench"
           >
             工作台
           </button> / <button

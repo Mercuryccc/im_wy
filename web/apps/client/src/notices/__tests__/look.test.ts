@@ -3,11 +3,15 @@ import { mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { track } from '../../test/support'
 
-vi.mock('../../im/session', async () => ({ view: (await import('vue')).ref('notices') }))
+vi.mock('../../im/session', async () => {
+  const { ref } = await import('vue')
+  return { view: ref('notices'), noticesPath: ref('88') }
+})
+const h = vi.hoisted(() => ({ down: false, blocked: vi.fn() }))
+vi.mock('../../im/direct', () => ({ needsServer: (name: string) => `${name}需要服务器，恢复后可用`, blockedOffline: (text: string) => (h.blocked(text), h.down) }))
 vi.mock('../../files/links', () => ({ openLink: vi.fn() }))
 vi.mock('../../im/transfers', () => ({ downloadFile: vi.fn() }))
 vi.mock('../../preview/state', () => ({ openPreview: vi.fn() }))
-vi.mock('../route', () => ({ go: vi.fn() }))
 vi.mock('../state', async () => {
   const { shallowRef } = await import('vue')
   return { ack: vi.fn(), composeOptions: shallowRef(), loadDetail: vi.fn(), detail: shallowRef({ status: 'loading' }) }
@@ -28,9 +32,13 @@ it('发布前预览只有一个关闭按钮', async () => {
   expect(w.emitted('close')).toHaveLength(1)
 })
 
-it('公告详情的路径从工作台开始，点了回工作台', async () => {
+it('公告详情的路径从工作台开始，点了回工作台；服务器连不上时说明原因，不跳过去', async () => {
   const w = track(mount(NoticeDetail))
   expect(w.get('.crb').text().replace(/\s+/g, ' ')).toBe('工作台 / 公告 / 公告详情')
+  h.down = true
+  await w.get('.crb button').trigger('click')
+  expect([view.value, h.blocked.mock.lastCall]).toEqual(['notices', ['工作台需要服务器，恢复后可用']])
+  h.down = false
   await w.get('.crb button').trigger('click')
   expect(view.value).toBe('workbench')
 })

@@ -6,12 +6,12 @@ import type { NoticeAttachment } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
 import { fileTime } from '../files/rows'
-import { view } from '../im/session'
 import { downloadFile } from '../im/transfers'
 import { openPreview } from '../preview/state'
 import NoticeBody from './NoticeBody'
 import NoticePopup from './NoticePopup.vue'
 import { go } from './route'
+import { toWorkbench } from './to-workbench'
 import { ack, composeOptions, detail, loadDetail } from './state'
 
 const notice = computed(() => detail.value?.notice)
@@ -54,7 +54,7 @@ function download(a: NoticeAttachment): void {
           <button
             type="button"
             class="cl0"
-            @click="view = 'workbench'"
+            @click="toWorkbench"
           >
             工作台
           </button> / <button

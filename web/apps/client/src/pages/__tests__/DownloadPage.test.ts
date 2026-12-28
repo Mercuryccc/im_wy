@@ -24,6 +24,7 @@ describe('下载页', () => {
     expect(w.find('[data-test=pkg-android]').exists()).toBe(false)
     expect(w.get('a[download="root.crt"]').attributes('href')).toBe(root_ca.cert_url)
     expect(w.text()).toContain(root_ca.sha256_fingerprint)
+    expect(w.findAll('.fp code wbr')).toHaveLength(2)
     expect([w.text().includes('内网根证书'), w.text().includes('CN=')]).toEqual([true, false])
     expect(w.text()).not.toContain('接入文档')
     w.unmount()

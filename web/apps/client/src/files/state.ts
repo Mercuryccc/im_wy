@@ -19,10 +19,10 @@ import {
 import { im } from '../client'
 import { book, filesPath, meId, view } from '../im/session'
 import { PAGE, takePages } from './pages'
-import { spaces } from './space-names'
+import { loadSpaces, spaces, spacesStatus, type LoadStatus } from './space-names'
 import { filesPathOf, parseFilesPath, type FilesRoute } from './route'
 
-export type LoadStatus = 'loading' | 'ready' | 'failed'
+export type { LoadStatus }
 
 export interface Listing {
   status: LoadStatus
@@ -44,8 +44,7 @@ export type SortKey = 'updated_at' | 'name' | 'size'
 const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '', sort: 'updated_at' }
 
 export const route = computed<FilesRoute>(() => parseFilesPath(filesPath.value))
-export { spaces }
-export const spacesStatus = ref<LoadStatus>('loading')
+export { loadSpaces, spaces, spacesStatus }
 export const shared = shallowRef<SpaceSharedItem[]>([])
 export const sharedStatus = ref<LoadStatus>('loading')
 export const recent = shallowRef<SpaceRecentItem[]>([])
@@ -86,19 +85,6 @@ export function openDir(spaceId: number, dirId = 0): void {
 /** 每次换位置递增；回来得晚的结果对不上就丢掉。 */
 let token = 0
 let detailToken = 0
-
-/** 取到了返回 true；没取到时原来的不动。 */
-export async function loadSpaces(): Promise<boolean> {
-  if (!spaces.value.length) spacesStatus.value = 'loading'
-  try {
-    spaces.value = (await im.spaces.list()).items
-    spacesStatus.value = 'ready'
-    return true
-  } catch {
-    if (!spaces.value.length) spacesStatus.value = 'failed'
-    return false
-  }
-}
 
 export async function loadShared(): Promise<void> {
   if (!shared.value.length) sharedStatus.value = 'loading'

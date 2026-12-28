@@ -191,7 +191,11 @@ async function copy(text: string): Promise<void> {
                   :size="14"
                 />{{ copied ? '已复制' : '复制' }}
               </button>
-              <code>{{ data.root_ca.sha256_fingerprint }}</code>
+              <!-- 一行放不下时在冒号后面换行，不把一个字节拆开 -->
+              <code><template
+                v-for="(b, i) in data.root_ca.sha256_fingerprint.split(':')"
+                :key="i"
+              ><template v-if="i">:<wbr></template>{{ b }}</template></code>
               <span class="c-ink3">导入前和信息技术部门公布的指纹核对，不一致时不要导入。</span>
             </div>
             <ol class="how">
@@ -255,6 +259,7 @@ code { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; font-si
 .ca { display: flex; flex-direction: column; gap: 16px; }
 .fp { padding: 12px; border-radius: var(--r-ctl); background: var(--gs); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: 12px; line-height: 18px; }
 .fp code, .fp .c-ink3 { flex: 0 0 100%; }
+.fp code { overflow-wrap: normal; }
 .how { gap: 6px; font-size: 13px; line-height: 20px; color: var(--ink2); counter-reset: n; }
 .how li { display: flex; gap: 8px; }
 .how li::before { counter-increment: n; content: counter(n) '.'; flex: none; color: var(--ink3); }

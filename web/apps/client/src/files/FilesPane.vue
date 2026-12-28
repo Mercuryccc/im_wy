@@ -32,6 +32,7 @@ import {
   sharedStatus,
   sort,
   type SortKey,
+  spaces,
 } from './state'
 import { spaceName } from './space-names'
 import { spaceUploads, uploadTo } from './uploads'
@@ -77,8 +78,14 @@ function onPicked(): void {
 
 const trail = computed(() => crumbs(listing.value.path))
 
+/** 搜索结果里只有空间的编号，名称从列表里找；没有的是别人共享的。 */
+function listedName(id: number): string | undefined {
+  const space = spaces.value.find((s) => s.id === id)
+  return space && spaceTitle(space, meId.value)
+}
+
 const rows = computed<FileRow[]>(() => {
-  if (searching.value) return result.value.items.map((h) => hitRow(h, names.value.nameOf, (id) => spaceName(id, '共享给我')))
+  if (searching.value) return result.value.items.map((h) => hitRow(h, names.value.nameOf, listedName))
   if (route.value.at === 'recent') return recent.value.map((r) => recentRow({ ...r, space_name: spaceName(r.entry.space_id, r.space_name) }))
   if (route.value.at === 'shared') return shared.value.map(sharedRow)
   return listing.value.items.map(entryRow)

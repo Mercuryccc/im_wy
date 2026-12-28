@@ -4,8 +4,7 @@ import { onMounted, ref, watch } from 'vue'
 import { fileBadge } from '@im/core'
 import type { AISource } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
-import { spaceName, spaces } from '../files/space-names'
-import { loadSpaces } from '../files/state'
+import { needSpaces, spaceName } from '../files/space-names'
 
 const props = defineProps<{
   sources: AISource[]
@@ -18,7 +17,7 @@ const body = ref<HTMLElement>()
 const show = () => body.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
 onMounted(show)
 // 本人的个人空间写“我的文件”，要知道是哪一个
-onMounted(() => !spaces.value.length && void loadSpaces())
+onMounted(needSpaces)
 const nameOf = (s: AISource) => spaceName(s.space_id, s.space_name)
 watch(() => props.current, show, { flush: 'post' })
 </script>
