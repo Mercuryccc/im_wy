@@ -700,6 +700,17 @@ describe('event.push', () => {
     expect((await last()).content).toBeUndefined()
   })
 
+  it('会话上的最后一条不写进消息库：打开后从服务端拉完整的', async () => {
+    const full = msg({ conv_id: 1024, seq: 1, id: 'long', content: { text: '字'.repeat(300) } })
+    const { engine, fake } = makeEngine((t) => (t === 'sync.convs' ? { items: [{ id: 1024, type: 'group', max_seq: 1, joined_seq: 0, read_seq: 0, last_msg: { ...full, content: { text: '字'.repeat(200) } } }] } : t === 'sync.msgs' ? { items: [full], has_more: false } : {}))
+    fake.setOnline()
+    engine.start()
+    await engine.reconcile()
+    expect(await engine.listMessages(1024)).toEqual([])
+    await engine.openConversation(1024)
+    await vi.waitFor(async () => expect((await engine.listMessages(1024)).map((m) => m.content)).toEqual([full.content]))
+  })
+
   it('stickers_changed：通知应用层重新取收藏表情，重复收到也只是再取一次', async () => {
     const { engine, fake } = await startOpened()
     let n = 0

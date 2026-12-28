@@ -37,6 +37,7 @@ export interface StoredConversation {
   muted?: boolean
   hidden_seq?: number
   readonly_reason?: string
+  /** 服务端给的只有摘要要用的内容，不是完整的消息：不能写进消息库、不能打开。 */
   last_msg?: unknown
   notice?: unknown
   mute_all?: boolean
@@ -98,6 +99,10 @@ export interface P2PState {
   saving?: string
   /** 写不进去、收了一半的位置：换了位置就删掉那里没收完的部分，还存到那里就接着收。 */
   stale?: string
+  /** 编号被别人的消息占用，换过一次：原来的编号。 */
+  was?: string
+  /** 自己发的：换了编号、或引用的那条换了编号，raw 和 sig 还是原来的，补传前要重新签名。 */
+  resign?: true
 }
 
 /** 成员已读位置（read.push 的 members / REST 已读名单快照）。 */

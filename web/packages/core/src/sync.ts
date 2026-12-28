@@ -14,10 +14,11 @@
  * - conv_settings 多端同步置顶/免打扰/从列表移除；msg_remind 强提醒
  *   （本人已读则不弹，同一条消息 30 分钟内不重复提醒）；retention 删本地缓存。
  */
-import type { Frame, MsgQuote, ReadMarkResponse, ReadSelf, SystemContent } from '@im/protocol'
+import { OfflineRejectIDConflict, type Frame, type MsgQuote, type ReadMarkResponse, type ReadSelf, type SystemContent } from '@im/protocol'
 import { compareMessageOrder, HlcClock } from './hlc'
 import { uuid7 } from './uuid7'
 import { isConnected, type ImClient } from './client'
+import { decodeRaw, localContent } from './p2p/message'
 import { answersMe } from './present'
 import { ApiError } from './rest'
 import { WsRequestError } from './ws'
@@ -90,6 +91,8 @@ export interface DirectSender {
   send(msg: OutgoingMessage): Promise<boolean>
   /** 收了一半文件的直连消息已经存档；msg 是存档前的。 */
   archived?(msg: StoredMessage): void
+  /** 直连消息的编号从 from 换成了 msg.id。 */
+  moved?(from: string, msg: StoredMessage): void
 }
 
 /** 本地数据变了以后往外发的两种通知。 */
@@ -199,6 +202,12 @@ function withoutSummary(msg: StoredMessage, msgId: string): StoredMessage {
   const quote = quoteOf(msg)
   if (quote?.msg_id !== msgId || !quote.summary) return msg
   return { ...msg, content: { ...(msg.content as object), quote: { ...quote, summary: '' } } }
+}
+
+/** 引用的那条从 from 换成了 to；没引用它的原样返回。 */
+function requote<T>(content: T, from: string, to: string): T {
+  const quote = (content as { quote?: MsgQuote } | undefined)?.quote
+  return quote?.msg_id === from ? { ...content, quote: { ...quote, msg_id: to } } : content
 }
 
 function lessLocalUnread(conv: StoredConversation, n: number): Pick<StoredConversation, 'unread_local' | 'mention_local'> {
@@ -599,7 +608,7 @@ export class SyncEngine {
     return this.exclusive(async () => {
       if (since !== this.clears) return
       for (const msg of [...items].reverse()) {
-        const known = await this.store.getMessage(msg.conv_id, msg.id)
+        const known = await this.knownFor(msg)
         if (gen !== this.gen) return
         await this.store.putMessage(this.merged(known, msg))
         if (known?.p2p?.saving || known?.p2p?.stale) this.direct?.archived?.(known)
@@ -781,6 +790,86 @@ export class SyncEngine {
     if (recalled && !msg.recalled) return { ...msg, content: undefined, ai: undefined, recalled }
     const quoted = quoteOf(msg)?.msg_id
     return quoted && this.recalledAhead.has(quoted) ? withoutSummary(msg, quoted) : msg
+  }
+
+  /**
+   * 服务端给的一条，本机原有的是哪条。编号相同、发送者却不同的不是同一条：本机那条是还没存档的直连消息，不能盖掉，
+   * 先挪到新的编号上。在 exclusive 里调用。
+   */
+  private async knownFor(msg: StoredMessage, out = this.notify): Promise<StoredMessage | undefined> {
+    const gen = this.gen
+    const known = await this.store.getMessage(msg.conv_id, msg.id)
+    if (!known?.p2p || known.p2p.state === 'archived' || known.seq !== undefined || msg.seq === undefined) return known
+    if (gen !== this.gen || (msg.sender_kind === known.sender_kind && msg.sender_id === known.sender_id)) return known
+    await this.moveDirect(known, out)
+    return undefined
+  }
+
+  /** 本机发出的、还没换过编号：可以换一个编号再补传一次。本人在别的终端发的，由那台终端换。 */
+  private canRenumber(msg: StoredMessage): boolean {
+    return msg.sender_id === this.myId && !!msg.p2p && !msg.p2p.received_at && !msg.p2p.was && msg.p2p.state === 'pending'
+  }
+
+  /** 撤回的是占了编号的那条，不是这一条：按签名的原文还原。 */
+  private async unrecalled(msg: StoredMessage): Promise<StoredMessage> {
+    const signed = msg.recalled && decodeRaw(msg.p2p?.raw)
+    if (!signed) return msg
+    const quoteId = (signed.content as { quote?: { msg_id: string } }).quote?.msg_id
+    const quoted = quoteId ? await this.store.getMessage(msg.conv_id, quoteId) : undefined
+    return { ...msg, recalled: undefined, content: localContent(signed, quoted) }
+  }
+
+  /**
+   * 没存档的直连消息换到新的编号上：自己发的等着重新签名再补传，引用它的一起换；别人发来的留着原文，标成未能存档。
+   * 先写新的再删旧的，中间退出了下次接着换，不会多出一条。在 exclusive 里调用。
+   */
+  private async moveDirect(msg: StoredMessage, out: Notify): Promise<void> {
+    const gen = this.gen
+    const { conv_id, id } = msg
+    const mine = this.canRenumber(msg)
+    const list = await this.store.listMessages(conv_id)
+    const revived = await this.unrecalled(msg)
+    if (gen !== this.gen) return
+    let next = list.find((m) => m.p2p?.was === id)
+    if (!next) {
+      next = { ...revived, id: uuid7(), p2p: { ...msg.p2p!, was: id, ...(mine ? { resign: true } : { state: 'rejected', reason: OfflineRejectIDConflict }) } }
+      await this.store.putMessage(next)
+    }
+    const to = next.id
+    if (mine) {
+      for (const m of list) {
+        if (gen !== this.gen) return
+        const content = m.seq === undefined && m.id !== id ? requote(m.content, id, to) : m.content
+        if (content === m.content) continue
+        const own = m.p2p?.state === 'pending' && m.sender_id === this.myId && !m.p2p.received_at
+        await this.store.putMessage({ ...m, content, ...(own ? { p2p: { ...m.p2p!, resign: true } } : {}) })
+      }
+      for (const o of this.outbox) if (o.convId === conv_id) o.content = requote(o.content, id, to)
+    }
+    if (gen !== this.gen) return
+    await this.store.removeMessage(conv_id, id)
+    this.direct?.moved?.(id, next)
+    const last = (await this.store.getConversation(conv_id))?.last_msg as StoredMessage | undefined
+    if (gen !== this.gen) return
+    if (last?.id === id && last.seq === undefined) {
+      await this.store.putConversation({ id: conv_id, last_msg: { ...next, p2p: { state: next.p2p!.state } } })
+      out.list()
+    }
+    out.msgs(conv_id)
+  }
+
+  /** 补传时服务端说编号被占用：自己发的换一个编号，等着再补传一次；别人发来的、换过一次的留着原文和签名，标成未能存档。 */
+  idTaken(convId: number, msgId: string): Promise<void> {
+    return this.exclusive(async () => {
+      const gen = this.gen
+      const msg = await this.store.getMessage(convId, msgId)
+      if (gen !== this.gen || msg?.p2p?.state !== 'pending') return
+      if (this.canRenumber(msg)) return this.moveDirect(msg, this.notify)
+      const kept = await this.unrecalled(msg)
+      if (gen !== this.gen) return
+      await this.store.putMessage({ ...kept, p2p: { ...msg.p2p, state: 'rejected', reason: OfflineRejectIDConflict } })
+      this.notify.msgs(convId)
+    })
   }
 
   /**
@@ -1064,7 +1153,7 @@ export class SyncEngine {
         if (orig) this.countedHere.set(msg.conv_id, here.filter((n) => n !== orig.seq))
       }
     }
-    const known = await this.store.getMessage(msg.conv_id, msg.id)
+    const known = await this.knownFor(msg, out)
     if (gen !== this.gen) return
     msg = this.merged(known, msg)
     await this.store.putMessage(msg)

@@ -34,7 +34,7 @@ const place = computed(() => {
   const space = spaces.value.find((s) => s.id === e.space_id)
   const owner = shared.value.find((x) => x.space_id === e.space_id)?.owner.display_name
   const root = space ? spaceTitle(space, meId.value) : owner ? `${owner} 共享的文件夹` : '共享给我'
-  return [root, ...(e.path ?? []).map((p) => p.name)].join(' / ')
+  return [root, ...(e.path ?? []).map((p) => plainName(p.name))].join(' / ')
 })
 </script>
 

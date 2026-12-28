@@ -385,4 +385,43 @@ describe('自动收图片的上限', () => {
       expect(zhang.link.disk.size).toBe(0)
     }
   })
+
+  it('只是消息编号被占用：自动收下的图片留着，正在收的收完也留着', async () => {
+    const removed: string[] = []
+    const { server, wang, zhang } = await office(inboxPath, { room: async () => ({ used: 0, free: 100 * 1024 * MB }), remove: async (path) => (removed.push(path), true) })
+    const fetchFile = zhang.link.fetchFile
+    await wang.direct.sendFile(DIRECT, 'image', image())
+    await run(300)
+    zhang.link.fetchFile = async (...args) => {
+      await new Promise((r) => setTimeout(r, 1_000))
+      return fetchFile.apply(zhang.link, args)
+    }
+    await wang.direct.sendFile(DIRECT, 'image', image())
+    await run(300)
+    const [done, running] = await zhang.sync.listMessages(DIRECT)
+    // 后一条的编号在同一个会话里被占用：本机这条换到新的编号上
+    server.add({ conv_id: DIRECT, id: running!.id, sender_kind: 'user', sender_id: 17, kind: 'text', content: { text: '占编号的' }, hlc: running!.hlc, origin: 'online' })
+    server.judge = () => ({ reason: 'id_conflict' })
+    zhang.back()
+    await run(3_000)
+    const mine = (await zhang.sync.listMessages(DIRECT)).filter((m) => m.kind === 'image')
+    expect(mine.map((m) => [m.p2p?.state, m.p2p?.reason, m.p2p?.path])).toEqual([done!, running!].map((m) => ['rejected', 'id_conflict', `D:\\收件\\${m.id}.png`]))
+    expect(mine.every((m) => m.p2p?.raw && !zhang.direct.files.receiving(m.id))).toBe(true)
+    expect([removed, saved(zhang).length]).toEqual([[], 2])
+  })
+
+  it('发送方换了消息编号：还在降级的人用原来的编号照样取得到文件', async () => {
+    const { server, wang, zhang } = await office()
+    ;(wang.direct.resync as unknown as { opts: { upload: unknown } }).opts.upload = async () => 88
+    const id = (await wang.direct.sendFile(DIRECT, 'file', { file }))!
+    await run(300)
+    server.add({ conv_id: 3, id, sender_kind: 'user', sender_id: 21, kind: 'text', content: { text: '占编号的' }, hlc: (await wang.last(DIRECT)).hlc, origin: 'online' })
+    wang.back()
+    await run(3_000)
+    expect(server.list(DIRECT)).toMatchObject([{ content: { file: { id: 88 } } }])
+    expect(server.list(DIRECT)[0]!.id).not.toBe(id)
+    await zhang.direct.files.fetch(await zhang.last(DIRECT), 'D:\\收.zip')
+    await run()
+    expect(zhang.link.disk.get('D:\\收.zip')).toBe(DATA)
+  })
 })
