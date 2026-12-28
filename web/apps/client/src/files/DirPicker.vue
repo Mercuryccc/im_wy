@@ -112,11 +112,14 @@ watch(
       :disabled="d.id === self"
       @click="d.kind === 'dir' ? open(d.id) : emit('pick', d, path)"
     >
-      <ImIcon
+      <!-- 和文件排在一起时占一样宽，名称才对得齐 -->
+      <span
         v-if="d.kind === 'dir'"
+        :class="{ 'ft fd': files }"
+      ><ImIcon
         name="folder"
         :size="18"
-      />
+      /></span>
       <span
         v-else
         class="ft"
@@ -203,6 +206,13 @@ watch(
 }
 .mvr svg {
   color: var(--ink3);
+}
+.mvr .fd {
+  background: var(--gs);
+}
+.mvr > span:not(.ell) {
+  flex: none;
+  display: flex;
 }
 .mvr .ell {
   flex: 1;

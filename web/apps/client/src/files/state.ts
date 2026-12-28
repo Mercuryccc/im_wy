@@ -19,6 +19,7 @@ import {
 import { im } from '../client'
 import { book, filesPath, meId, view } from '../im/session'
 import { PAGE, takePages } from './pages'
+import { spaces } from './space-names'
 import { filesPathOf, parseFilesPath, type FilesRoute } from './route'
 
 export type LoadStatus = 'loading' | 'ready' | 'failed'
@@ -43,7 +44,7 @@ export type SortKey = 'updated_at' | 'name' | 'size'
 const EMPTY: Listing = { status: 'loading', error: '', items: [], path: [], dirCount: 0, fileCount: 0, perm: '', cursor: '', sort: 'updated_at' }
 
 export const route = computed<FilesRoute>(() => parseFilesPath(filesPath.value))
-export const spaces = shallowRef<Space[]>([])
+export { spaces }
 export const spacesStatus = ref<LoadStatus>('loading')
 export const shared = shallowRef<SpaceSharedItem[]>([])
 export const sharedStatus = ref<LoadStatus>('loading')

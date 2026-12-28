@@ -20,7 +20,7 @@ const STEPS = [
   { title: '用工号登录', text: '没有账号的先在登录页自助注册，审核通过后登录' },
 ]
 const IMPORT = ['双击下载好的 root.crt，点“安装证书”。', '选“本地计算机”，点“下一步”，系统询问时点“是”。', '选“将所有的证书都放入下列存储”，点“浏览”，选“受信任的根证书颁发机构”。', '点“下一步”“完成”，关掉浏览器重新打开。']
-const ICONS: Record<string, IconName> = { windows: 'desktop', android: 'devices', harmony: 'devices' }
+const ICONS: Record<string, IconName> = { windows: 'desktop', android: 'phone', harmony: 'phone' }
 
 const data = ref<ClientDownloadsResponse>()
 const error = ref('')
@@ -42,6 +42,12 @@ const certUrl = computed(() => {
   const url = data.value?.root_ca?.cert_url
   if (!url) return ''
   return location.protocol === 'https:' ? new URL(new URL(url, location.href).pathname, location.href).href : url
+})
+
+/** 主体里只有名称对用的人有意义：“CN=内网根证书”写成“内网根证书”。 */
+const subject = computed(() => {
+  const all = data.value?.root_ca.subject ?? ''
+  return /(?:^|,)CN=([^,]+)/.exec(all)?.[1] ?? all
 })
 
 const day = (iso: string): string => {
@@ -161,7 +167,7 @@ async function copy(text: string): Promise<void> {
               <span class="ic"><ImIcon name="shield-check" /></span>
               <div class="tx">
                 <b>内网根证书</b>
-                <span>{{ data.root_ca.subject }}</span>
+                <span>{{ subject }}</span>
                 <span class="num">{{ day(data.root_ca.not_after) }}到期</span>
               </div>
               <a
@@ -244,7 +250,7 @@ h3 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 700; }
 .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .tx b { font-size: 14px; line-height: 22px; font-weight: 500; color: var(--ink); }
 .tx > * { overflow-wrap: anywhere; }
-code { font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+code { font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .sum { font-size: 12px; line-height: 18px; }
 .ca { display: flex; flex-direction: column; gap: 16px; }
 .fp { padding: 12px; border-radius: var(--r-ctl); background: var(--gs); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: 12px; line-height: 18px; }

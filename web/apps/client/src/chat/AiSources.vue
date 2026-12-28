@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 知识库回答的出处（原型 AI 的 .cts）：编号、文件名、页码，点了由外面打开预览，打开时照常校验权限。 */
 import type { AISource } from '@im/protocol'
+import { spaceName } from '../files/space-names'
 
 defineProps<{ sources: AISource[]; current?: number }>()
 const emit = defineEmits<{ open: [source: AISource] }>()
@@ -15,7 +16,7 @@ const emit = defineEmits<{ open: [source: AISource] }>()
       type="button"
       class="btn btn-sm cite"
       :aria-pressed="current === undefined ? undefined : s.no === current"
-      :title="`${s.space_name}\n${s.snippet}`"
+      :title="`${spaceName(s.space_id, s.space_name)}\n${s.snippet}`"
       @click="emit('open', s)"
     >
       <span class="cno num">{{ s.no }}</span><span class="ell num">{{ s.file_name }}</span><span

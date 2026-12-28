@@ -8,7 +8,7 @@ import { fileBadge, formatFileSize } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { fileTime } from '../files/rows'
 import { aiProblem, aiStatus } from '../im/ai'
-import { book } from '../im/session'
+import { book, view } from '../im/session'
 import { resumeUpload } from '../im/transfers'
 import {
   FILES_MAX,
@@ -80,6 +80,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onLeave))
         <h2>发布公告</h2>
         <p>
           <button
+            type="button"
+            class="cl0"
+            @click="view = 'workbench'"
+          >
+            工作台
+          </button> / <button
             type="button"
             class="cl0"
             @click="go({ at: 'list', tab: 'all' })"

@@ -16,6 +16,7 @@ const session = (await import('../../im/session')) as unknown as { filesPath: { 
 vi.stubGlobal('fetch', h.ready)
 const { ScriptMissing } = await import('../script')
 const { FIRST_BYTES, POLL_MS, closePreview, jump, openPreview, openSource, pdfFailed, reasonText, reload, state, target } = await import('../state')
+const { spaces } = await import('../../files/space-names')
 const file = (name = 'a.docx') => ({ file: { id: 6001, name, size: 10 } })
 const settle = () => vi.advanceTimersByTimeAsync(0)
 /** jsdom 的 Blob 没有 text() 和 arrayBuffer()，浏览器都有：补上，内容一样。 */
@@ -44,7 +45,10 @@ describe('在线预览', () => {
     info({ id: 5601, name: '差旅费管理办法.pdf', size: 900, mime: 'application/pdf', sha256: '' })
     await settle()
     expect(target.value!.file).toEqual({ id: 5601, name: '差旅费管理办法.pdf', size: 900, mime: 'application/pdf' })
+    // 本人的个人空间写“我的文件”
+    spaces.value = [{ id: 1, kind: 'personal', name: '王强的个人空间', owner: { id: 9 } }] as never
     openSource({ ...source, page: undefined })
+    expect(target.value!.info).toBe('我的文件')
     openPreview(file())
     info({ id: 5601, name: 'x', size: 1, mime: '' })
     await settle()

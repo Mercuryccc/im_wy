@@ -13,8 +13,8 @@ const emit = defineEmits<{ close: [] }>()
   <ImDialog
     title="预览"
     size="xl"
-    confirm-text="知道了"
-    cancel-text="关闭"
+    confirm-text="关闭"
+    cancel-text=""
     @cancel="emit('close')"
     @confirm="emit('close')"
   >
@@ -48,12 +48,14 @@ const emit = defineEmits<{ close: [] }>()
 }
 .tags {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 h1 {
   margin: 12px 0 8px;
   font-size: 24px;
   line-height: 34px;
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 .meta {

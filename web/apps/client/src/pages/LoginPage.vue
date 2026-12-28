@@ -53,7 +53,7 @@ const problem = computed(() => from?.problem.value)
 const reading = computed(() => !!from && !problem.value && !system.value)
 const iconFailed = ref(false)
 const icon = computed(() => (system.value && !iconFailed.value ? props.client.sso.iconUrl(system.value) : undefined))
-const loginText = computed(() => (system.value ? `登录并返回${system.value.name}` : '登录'))
+const loginText = computed(() => (system.value ? `登录并返回${/^[a-z\d]/i.test(system.value.name) ? ' ' : ''}${system.value.name}` : '登录'))
 const title = computed(() => (changeMode.value ? '修改密码' : (problem.value?.title ?? '登录')))
 
 async function loadSso(): Promise<void> {

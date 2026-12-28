@@ -6,6 +6,7 @@ import type { NoticeAttachment } from '@im/protocol'
 import ImIcon from '../components/ImIcon.vue'
 import ImSwitch from '../components/ImSwitch.vue'
 import { fileTime } from '../files/rows'
+import { view } from '../im/session'
 import { downloadFile } from '../im/transfers'
 import { openPreview } from '../preview/state'
 import NoticeBody from './NoticeBody'
@@ -51,6 +52,12 @@ function download(a: NoticeAttachment): void {
         <h2>公告详情</h2>
         <p class="crb">
           <button
+            type="button"
+            class="cl0"
+            @click="view = 'workbench'"
+          >
+            工作台
+          </button> / <button
             type="button"
             class="cl0"
             @click="go({ at: 'list', tab: notice?.published_by_me ? 'published' : 'all' })"

@@ -11,6 +11,7 @@ import { fileTime } from '../files/rows'
 import NoticeDrafts from './NoticeDrafts.vue'
 import { go, type NoticeTab } from './route'
 import { composeOptions, loadingMore, loadPublished, loadReceived, published, received, unreadCount } from './state'
+import { summaryText } from './summary'
 
 const props = defineProps<{ tab: NoticeTab }>()
 
@@ -169,7 +170,7 @@ function reload(more = false): void {
                 ><i />重要公告</span>
                 <span class="tg">{{ noticeScopeLabel(n.scope_kind) }}</span>
               </span>
-              <span class="ns ell">{{ n.summary }}</span>
+              <span class="ns ell">{{ summaryText(n.summary) }}</span>
               <small class="num">{{ n.publish_dept.name }} · {{ n.publisher.display_name }} · {{ fileTime(n.published_at) }}<template v-if="n.attachment_count"> · 附件 {{ n.attachment_count }} 个</template></small>
             </span>
             <span

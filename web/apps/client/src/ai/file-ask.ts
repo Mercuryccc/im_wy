@@ -3,7 +3,7 @@
  * 问答只留在面板里，关掉就没有了，没答完的一起停下。每个问题单独回答，不带前面的问答。
  */
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { ApiError, aiCaption, aiEnded, type AiTask } from '@im/core'
+import { ApiError, aiCaption, aiEnded, previewKind, type AiTask } from '@im/core'
 import type { AISource } from '@im/protocol'
 import { im } from '../client'
 import { queueText } from '../chat/rows'
@@ -17,8 +17,10 @@ import { QUESTION_MAX } from './question'
 
 /** 面板开着没有：1K 及以上默认打开，窄窗口点了才打开。 */
 export const askOpen = ref(false)
+/** 有文字的才进知识库：PDF、Office、纯文本；图片、压缩包、音视频问了一定被拒。 */
+const hasText = computed(() => !['none', 'image'].includes(previewKind(target.value?.file.name ?? '')))
 /** 文件库里的、能打开的文件才能问。 */
-export const askable = computed(() => !!target.value?.library && state.value.at !== 'gone' && (!!aiStatus.value || !!aiProblem('kb')))
+export const askable = computed(() => !!target.value?.library && hasText.value && state.value.at !== 'gone' && (!!aiStatus.value || !!aiProblem('kb')))
 watch(
   () => target.value?.file.id,
   (id) => (askOpen.value = !!id && tier.value !== 'narrow'),

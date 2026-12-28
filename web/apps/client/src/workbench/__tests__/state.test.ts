@@ -108,6 +108,14 @@ describe('工作台的数据', () => {
     expect(state.notices.value.data.items).toEqual([])
   })
 
+  it('本人的个人空间写“我的文件”，和文件库里一样；别人共享来的照原来的名称', async () => {
+    h.spaces.mockResolvedValue({ items: [space(1, 'personal', { owner: { id: 9 } }), space(3, 'group')] })
+    h.recent.mockResolvedValue({ items: [{ space_name: '王强的个人空间', entry: { space_id: 1 } }, { space_name: '李娜的个人空间', entry: { space_id: 7 } }] })
+    await enter()
+    const { spaces, recent } = state.files.value.data
+    expect([spaces.map((s) => s.name), recent.map((r) => r.space_name)]).toEqual([['我的文件', '空间3'], ['我的文件', '李娜的个人空间']])
+  })
+
   it('有公告变化时只刷新公告栏；不在工作台时不取', async () => {
     await enter()
     for (const kind of ['notice_new', 'notice_recalled', 'notice_state', 'space_updated']) push(kind)
