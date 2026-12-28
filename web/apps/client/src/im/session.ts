@@ -1159,10 +1159,11 @@ export async function loadOlder(): Promise<boolean> {
     return true
   }
   const here = () => epoch === engine.epoch && activeConvId.value === convId
+  const since = engine.clearedMark
   try {
     const res = await im.convs.history(convId, { before_seq: before, limit: 50 })
-    if (epoch !== engine.epoch) return false
-    await engine.putHistory(res.items as StoredMessage[])
+    if (epoch !== engine.epoch || since !== engine.clearedMark) return false
+    await engine.putHistory(res.items as StoredMessage[], since)
     const list = await engine.listMessages(convId)
     if (!here()) return false
     meta.hasMore = res.has_more
@@ -1171,6 +1172,15 @@ export async function loadOlder(): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** 清理本机的聊天记录缓存（桌面端设置）。打开着的会话跟着变，原来翻到头了的也能重新往前翻。返回删了几条。 */
+export async function clearMessageCache(): Promise<number | undefined> {
+  const removed = await engine.clearSynced()
+  meta.hasMore = true
+  state.metaTick++
+  if (activeConvId.value) await onEngineMessages(activeConvId.value)
+  return removed
 }
 
 export async function remindUnread(msgId: string, userIds?: number[]): Promise<void> {
@@ -1236,10 +1246,11 @@ async function loadUntil(convId: number, seq: number, here: () => boolean): Prom
   for (let page = 0; page < 10; page++) {
     const before = oldestSeq(activeMessages.value)
     if (before === undefined || before <= seq) return 'end'
+    const since = engine.clearedMark
     try {
       const res = await im.convs.history(convId, { before_seq: before, limit: 200 })
       if (epoch !== engine.epoch || !res.items.length) return 'end'
-      await engine.putHistory(res.items as StoredMessage[])
+      await engine.putHistory(res.items as StoredMessage[], since)
       const list = await engine.listMessages(convId)
       if (!here()) return 'end'
       activeMessages.value = list

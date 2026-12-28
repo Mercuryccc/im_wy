@@ -322,6 +322,37 @@ describe('降级直连的界面接线', () => {
       expect([await session.loadOlder(), mins()]).toEqual([true, 2451])
     })
 
+    it('翻到头以后清理缓存：换成重新拉的最近一页，还能往前翻；翻历史途中清理的，取回的那一页不要', async () => {
+      const store = session.engine.store
+      const max = vi.spyOn(store, 'getLocalMaxSeq')
+      store.clearSynced = async () => {
+        const list = await store.listMessages(12)
+        for (const m of list) await store.removeMessage(12, m.id)
+        max.mockResolvedValue(undefined) // 桌面端清完就没有了
+        return list.length
+      }
+      try {
+        await session.openConversation(12)
+        const convs = h.own.convs as { history: (id: number, q: object) => Promise<{ items: unknown[]; has_more: boolean }> }
+        const history = convs.history
+        convs.history = async (id, q) => ({ ...(await history(id, q)), has_more: false })
+        await session.loadOlder()
+        expect([session.hasOlder.value, mins()]).toEqual([false, 2451])
+        let go = (): void => undefined
+        const wait = new Promise<void>((r) => (go = r))
+        convs.history = async (id, q) => (await wait, history(id, q))
+        await session.clearMessageCache()
+        const older = session.loadOlder()
+        await settle() // 请求已经发出去了
+        await session.clearMessageCache()
+        go()
+        expect([await older, session.hasOlder.value, session.activeMessages.value]).toEqual([false, true, []])
+      } finally {
+        delete store.clearSynced
+        max.mockRestore()
+      }
+    })
+
     it('对账还没成功时，跳到断线期间来的消息：先补拉再跳；没取到时说没有取到', async () => {
       const known = { ...conv, max_seq: 2690 }
       ;(h.own.convs as Record<string, unknown>).get = async () => known
