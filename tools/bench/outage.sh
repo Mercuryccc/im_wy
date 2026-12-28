@@ -79,7 +79,7 @@ echo "### 压测中逐个停掉依赖服务，各停 30 秒"
 : > "$dir/cuts"
 down= # 没起来的那个服务
 docker run --rm --network host --ulimit nofile=65536:65536 -v "$bench/outage.js:/outage.js:ro" -v "$dir:/data:ro" \
-  -e ADDR="$ADDR" -e SECONDS="$((40 + 4 * SLOT + 30))" -e LOGIN=bench-login "$K6_IMAGE" run --quiet --log-format raw /outage.js > "$dir/outage.out" 2> "$dir/outage.log" &
+  -e ADDR="$ADDR" -e SECONDS="$((40 + 4 * SLOT + 30))" -e TOP="$messages" -e LOGIN=bench-login "$K6_IMAGE" run --quiet --log-format raw /outage.js > "$dir/outage.out" 2> "$dir/outage.log" &
 k6_pid=$!
 sleep 40
 outage mysql MySQL "全部/发消息=internal/就绪检查=HTTP 503"
@@ -88,10 +88,11 @@ outage rabbitmq RabbitMQ "就绪检查=HTTP 503"
 outage elasticsearch Elasticsearch "全局搜索=HTTP 503/会话内搜索=降级，退回 MySQL"
 wait "$k6_pid" || { grep -v '^{' "$dir/outage.log" | tail -c 3000 >&2; failed=1; }
 [[ $down != MySQL ]] || { echo "- **MySQL 没有起来**，后面的核对不了"; exit 1; }
-stored=$(scalar "SELECT COUNT(*) FROM messages WHERE seq > $messages")
-"$dir/bench" outage-report -stored "$stored" -terminals "$(jq length "$dir/devices.json")" "$dir/outage.log" "$dir/cuts" || { failed=1; excerpt >&2; }
+scalar "SELECT BIN_TO_UUID(id) FROM messages WHERE seq > $messages" > "$dir/stored"
+"$dir/bench" outage-report -terminals "$(jq length "$dir/devices.json")" "$dir/outage.log" "$dir/cuts" "$dir/stored" || { failed=1; excerpt >&2; }
 
 drain 400 # 失败的任务隔 10 秒、1 分钟、5 分钟重试，停得久的可能要等到第三次
+stored=$(wc -l < "$dir/stored")
 for _ in $(seq 30); do
   added=$(($(indexed || echo 0) - docs))
   [[ $added == "$stored" ]] && break

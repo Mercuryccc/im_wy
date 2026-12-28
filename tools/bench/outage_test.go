@@ -15,12 +15,14 @@ type outageCase struct {
 	cuts   string
 	chats  []terminal
 	probes terminal
-	stored int
+	ids    []string
 }
 
 const (
 	redisCut = "Redis\t申请下载票据=HTTP 500/就绪检查=HTTP 503\t10000\t40000\t41000\t90000\n"
 	mysqlCut = "MySQL\t全部/就绪检查=HTTP 503\t10000\t40000\t41000\t90000\n"
+	oneID    = "00000000-3e80-7000-8000-000000000001" // 第 16 秒发出
+	twoID    = "00000000-3e80-7000-8000-000000000002"
 )
 
 // at 把一种功能从第 from 秒到第 to 秒每秒试一次，各用 20 毫秒，都因为 why 没成；空的是成了。
@@ -43,14 +45,14 @@ func (c *outageCase) replace(name string, from, to int64, why string) {
 }
 
 func fineOutage(cuts string) *outageCase {
-	c := &outageCase{cuts: cuts, stored: 2}
+	c := &outageCase{cuts: cuts, ids: []string{oneID, twoID}}
 	for _, name := range functions {
 		c.at(name, 1, 90, "")
 	}
 	c.replace("申请下载票据", 11, 41, "HTTP 500")
 	c.replace("就绪检查", 11, 43, "HTTP 503")
 	c.chats = []terminal{
-		{Chat: true, Sent: 2, Acked: 2, Expected: 4},
+		{Chat: true, Sent: []string{oneID, twoID}, Acked: []string{oneID, twoID}, Expected: 4},
 		{Chat: true, Pushed: 4},
 	}
 	return c
@@ -67,13 +69,13 @@ func (c *outageCase) run(t *testing.T) (string, error) {
 		log += string(b) + "\n"
 	}
 	dir := t.TempDir()
-	for name, data := range map[string]string{"log": log, "cuts": c.cuts} {
+	for name, data := range map[string]string{"log": log, "cuts": c.cuts, "ids": strings.Join(c.ids, "\n")} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var out strings.Builder
-	err := reportOutage(filepath.Join(dir, "log"), filepath.Join(dir, "cuts"), c.stored, 2, &out)
+	err := reportOutage(filepath.Join(dir, "log"), filepath.Join(dir, "cuts"), filepath.Join(dir, "ids"), 2, &out)
 	return out.String(), err
 }
 
@@ -87,7 +89,7 @@ func TestOutageReport(t *testing.T) {
 		"| 申请下载票据 | 31 | 30 | 0.02 秒（0.02 秒） | HTTP 500 ×30，第 1.0–30.0 秒 |  | 0.0 秒 |",
 		"| 就绪检查 | 31 | 30 | 0.02 秒（0.02 秒） | HTTP 503 ×30，第 1.0–30.0 秒 | HTTP 503 ×2，第 0.0–1.0 秒 | 1.0 秒 |",
 		"| 登录 | 31 | 0 | 0.02 秒（0.02 秒） |  |  | 不受影响 |",
-		"发出 2 条消息，最后都确认的 2 条；数据库里 2 条；按成员应收到推送 4 次，实际 4 次",
+		"发出 2 条消息，最后都确认的 2 条；数据库里 2 条", "应收到推送 4 次，实际 4 次",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("没有 %q：\n%s", want, got)
@@ -123,8 +125,15 @@ func TestOutageReport(t *testing.T) {
 		"断线":      {func(c *outageCase) { c.chats[1].Down = []int64{15000, 16000} }, "停 Redis 时不该断线，有 1 个终端断了 2 次"},
 		"没停的时候断线": {func(c *outageCase) { c.chats[0].Down, c.chats[1].Down = []int64{2000}, []int64{95000} }, "没停服务的时候有 2 个终端断线，共 2 次"},
 		"终端少了":    {func(c *outageCase) { c.chats[1].Chat = false; c.chats[0].Pushed = 4 }, "只有 1 个终端留下记录，应当有 2 个"},
-		"没确认":     {func(c *outageCase) { c.chats[0].Acked = 1 }, "有 1 条消息到最后也没有确认"},
-		"丢了":      {func(c *outageCase) { c.stored = 1 }, "丢了或者存重了"},
+		"没确认": {func(c *outageCase) { c.chats[0].Acked = []string{oneID} },
+			"到最后也没有确认的消息有 1 个，前几个：" + twoID + "（停 Redis 后 6.0 秒发出）"},
+		"丢了":   {func(c *outageCase) { c.ids = []string{twoID} }, "确认过、数据库里却没有的消息有 1 个，前几个：" + oneID},
+		"多了":   {func(c *outageCase) { c.ids = append(c.ids, "别的") }, "数据库里多出 1 条没有发过的消息"},
+		"推送少了": {func(c *outageCase) { c.chats[1].Pushed = 3 }, "推送的次数对不上：应收到 4 次，实际 3 次"},
+		"推送缺了一条": {func(c *outageCase) { c.chats[1].Pushed, c.chats[1].Holes = 3, [][3]int64{{12, 101, 22300}} },
+			"没有收到的推送有 1 个，前几个：第 2 个终端，会话 12 序号 101，停 Redis 后 12.3 秒发现"},
+		"推送重复": {func(c *outageCase) { c.chats[1].Twice = [][3]int64{{12, 101, 5000}} },
+			"重复收到的推送有 1 个，前几个：第 2 个终端，会话 12 序号 101，停服务之前"},
 	} {
 		o := fineOutage(redisCut)
 		c.change(o)
@@ -134,18 +143,19 @@ func TestOutageReport(t *testing.T) {
 	}
 }
 
-// 停 MySQL 时什么都不能用是应当的，恢复以后要好。
+// 停 MySQL 时什么都不能用是应当的；已经写进数据库、响应没收到的，重发时不再推送，不算少。
 func TestOutageMySQL(t *testing.T) {
 	fine := func() *outageCase {
 		c := fineOutage(mysqlCut)
 		for _, name := range functions[:4] {
 			c.replace(name, 11, 41, "internal")
 		}
-		c.chats[1].Down = []int64{15000}
+		c.chats[0].Expected, c.chats[0].Again = 2, [][3]int64{{12, 101, 2}}
+		c.chats[1].Pushed, c.chats[1].Holes, c.chats[1].Down = 2, [][3]int64{{12, 101, 50000}}, []int64{15000}
 		return c
 	}
 	got, err := fine().run(t)
-	if err != nil || !strings.Contains(got, "这段时间有 1 个终端断线") {
+	if err != nil || !strings.Contains(got, "另有 1 条已经写进数据库") || !strings.Contains(got, "这段时间有 1 个终端断线") {
 		t.Errorf("都符合要求却报了：%v\n%s", err, got)
 	}
 	after, never := fine(), fine()

@@ -107,13 +107,12 @@ func run(ctx context.Context, args []string) error {
 		_ = fs.Parse(args[1:])
 		return chatReport(fs.Arg(0), *restarts)
 	case "outage-report":
-		stored := fs.Int("stored", 0, "这段时间数据库里多出来的消息条数")
 		terminals := fs.Int("terminals", 0, "应有多少个聊天终端")
 		_ = fs.Parse(args[1:])
-		if fs.NArg() != 2 {
-			return errors.New("用法：bench outage-report -stored <条数> -terminals <个数> <k6 的输出> <停和恢复的时刻>")
+		if fs.NArg() != 3 {
+			return errors.New("用法：bench outage-report -terminals <个数> <k6 的输出> <停和恢复的时刻> <数据库里多出来的消息 ID>")
 		}
-		return reportOutage(fs.Arg(0), fs.Arg(1), *stored, *terminals, os.Stdout)
+		return reportOutage(fs.Arg(0), fs.Arg(1), fs.Arg(2), *terminals, os.Stdout)
 	case "resources":
 		if len(args) != 2 {
 			return errors.New("用法：bench resources <mixed.sh 记下的用量>")

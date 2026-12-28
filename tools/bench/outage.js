@@ -11,6 +11,7 @@ const devices = new SharedArray('devices', () => JSON.parse(open('/data/devices.
 const extra = new SharedArray('extra', () => JSON.parse(open('/data/extra.json'))) // 试新建连接等用的另外几个终端，一种功能一个
 const SECONDS = Number(__ENV.SECONDS)
 const SEND_EVERY = Number(__ENV.SEND_EVERY || 40)
+const TOP = Number(__ENV.TOP) // 造数时每个会话的最大序号
 const QUIET = 15 // 最后几秒不再发新的
 const BACKOFF = [1, 2, 3, 5, 5] // 和 web/packages/core/src/ws.ts 一样
 const PNG = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
@@ -214,14 +215,34 @@ export async function probe() {
 export async function chat() {
   const me = devices[exec.scenario.iterationInTest]
   const until = Date.now() + SECONDS * 1000
-  const out = { chat: true, events: [], sent: 0, acked: 0, expected: 0, pushed: 0, down: [] }
+  const out = { chat: true, events: [], sent: [], acked: [], expected: 0, pushed: 0, again: [], holes: [], twice: [], late: 0, down: [] }
   let conn = null
+
+  // 每个会话收到的最大序号，和跳过去的那些。自己发的不会推送，从回执里记。断线以后漏掉的由客户端重新对账补上，
+  // 这里不补，重连后从收到的第一条重新算起
+  let tops = new Map()
+  let missed = false
+  const holes = new Map() // “会话 序号” → 发现的时刻
+  const note = (conv, seq, pushed) => {
+    const top = tops.has(conv) ? tops.get(conv) : missed ? seq - 1 : TOP
+    for (let s = top + 1; s < seq; s++) holes.set(`${conv} ${s}`, Date.now())
+    if (seq > top) tops.set(conv, seq)
+    else if (holes.delete(`${conv} ${seq}`)) out.late += pushed ? 1 : 0
+    else if (pushed) out.twice.push([conv, seq, Date.now()])
+  }
+  const onPush = (f) => {
+    if (f.t !== 'msg.push') return
+    if (f.d.sender_kind === 'user') out.pushed++
+    note(f.d.conv_id, f.d.seq, true)
+  }
   const connect = async (tries) => {
     try {
-      conn = await link(me, (f) => f.t === 'msg.push' && f.d.sender_kind === 'user' && out.pushed++, () => {
+      conn = await link(me, onPush, () => {
         conn = null
         if (Date.now() >= until) return
         out.down.push(Date.now())
+        tops = new Map()
+        missed = true
         again(0)
       })
     } catch {
@@ -234,11 +255,16 @@ export async function chat() {
   const say = async () => {
     const c = pick(me.convs)
     const d = { id: uuid7(), conv_id: c.id, kind: 'text', content: { text: '我们今天下午开会，请大家带上材料' } }
-    out.sent++
+    out.sent.push(d.id)
     while (Date.now() < until - 1000) {
-      if (conn && (await attempt(out.events, '发消息', () => conn.request('msg.send', d, 5000)))) {
-        out.acked++
-        out.expected += c.expect
+      const at = Date.now()
+      const got = conn && (await attempt(out.events, '发消息', () => conn.request('msg.send', d, 5000)))
+      if (got) {
+        out.acked.push(d.id)
+        note(c.id, got.seq, false)
+        // 写进数据库的时间比这一次发出的早：上一次其实成了，只是没收到响应，服务端不再推送
+        if (Date.parse(got.created_at) < at) out.again.push([c.id, got.seq, c.expect])
+        else out.expected += c.expect
         return
       }
       await sleep(3000)
@@ -253,5 +279,6 @@ export async function chat() {
     await sleep(1000)
   }
   conn?.close()
+  out.holes = [...holes].map(([k, at]) => [...k.split(' ').map(Number), at])
   console.log(JSON.stringify(out))
 }
