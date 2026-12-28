@@ -91,7 +91,7 @@ export interface MessageVM {
   /** 直连消息的投递情况（代替已读人数）；已存档的没有。 */
   direct?: DeliveryVM
   /** 直连收发、服务器上还没有的文件：在本机的位置，或者可以向对方取。 */
-  localFile?: { path?: string; sealed?: true; canReceive: boolean }
+  localFile?: { path?: string; sealed?: true; canReceive: boolean; refused?: true }
   /** AI 的回答、转发的 AI 内容。 */
   ai?: AiVM
   /** 服务端写库时间（毫秒）；提醒未读只对 3 天内的消息有效。 */
@@ -201,7 +201,10 @@ function fileOf(msg: StoredMessage, ctx: RowContext): Pick<MessageVM, 'file' | '
   const { p2p } = msg
   if (!file || file.id || !p2p) return { file, localFile: undefined }
   const id = p2p.path && file.kind === 'image' ? (ctx.localImage?.(p2p.path) ?? 0) : 0
-  return { file: { ...file, id }, localFile: { path: p2p.path, sealed: p2p.sealed, canReceive: !p2p.path && !!p2p.raw && msg.sender_id !== ctx.meId } }
+  const missing = !p2p.path && msg.sender_id !== ctx.meId
+  // 服务端不给存档的不再收：发来的人可能已经不在会话里，或没有有效的证书
+  const refused = missing && p2p.state === 'rejected'
+  return { file: { ...file, id }, localFile: { path: p2p.path, sealed: p2p.sealed, canReceive: missing && !!p2p.raw && !refused, ...(refused && { refused }) } }
 }
 
 function quoteVM(quote: MsgQuote | undefined, byId: Map<string, StoredMessage>, ctx: RowContext): QuoteVM | undefined {

@@ -106,6 +106,18 @@ it('直连接着收上次没收完的文件：位置早就选好了，那里正�
   expect(toasts.value.map((t) => t.text)).toEqual(['对方恢复连接后会上传这个文件，到时再下载']) // 没有直连引擎时的回答：走到接收这一步了
 })
 
+it('直连发来的文件类型、大小不合规定：点接收只说明，不选位置也不收', async () => {
+  const files = [{ id: 0, name: '工具.exe', size: 9 }, { id: 0, name: '大文件.zip', size: 1001 }]
+  for (const file of files) {
+    await open([{ ...msg(1), kind: 'file', origin: 'p2p', p2p: { state: 'pending', raw: '{}', saving: 'D:\\收.zip' }, content: { file } } as unknown as StoredMessage])
+    button('接收', '.stream')!.click()
+    await flushPromises()
+    expect(toasts.value.map((t) => t.text)).toEqual(['管理员不允许接收这种文件'])
+    for (const t of [...toasts.value]) dismissToast(t.id)
+    document.body.innerHTML = ''
+  }
+})
+
 describe('消息列表', () => {
   it('打开时停在最新一条，只画屏幕附近的；看到的最大序号报已读，页面在后台时不报', async () => {
     const w = await open(upTo(400))

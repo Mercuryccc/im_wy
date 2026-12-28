@@ -4,6 +4,7 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State, Webview};
@@ -210,6 +211,62 @@ pub fn inbox_file(account: &Path, name: &str) -> Result<PathBuf, String> {
 pub async fn p2p_inbox_path(app: AppHandle, webview: Webview, state: State<'_, P2p>, name: String) -> Result<String, String> {
     main_only(&webview)?;
     Ok(inbox(&app, &state, &name)?.to_string_lossy().into_owned())
+}
+
+/// 收件目录现在有多大、所在的磁盘还剩多少，都是字节。
+#[derive(Debug, Serialize)]
+pub struct InboxRoom {
+    pub used: u64,
+    pub free: u64,
+}
+
+/// 自动收图片之前看还放不放得下。
+#[tauri::command]
+pub async fn p2p_inbox_room(app: AppHandle, webview: Webview, state: State<'_, P2p>) -> Result<InboxRoom, String> {
+    main_only(&webview)?;
+    let me = state.node(&app).me().ok_or("还没有登录")?;
+    inbox_room(&account_dir(&app, me.user_id)?)
+}
+
+pub fn inbox_room(account: &Path) -> Result<InboxRoom, String> {
+    let dir = account.join(INBOX_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败：{e}"))?;
+    let entries = std::fs::read_dir(&dir).map_err(|e| format!("读收件目录失败：{e}"))?;
+    let used = entries.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+    Ok(InboxRoom { used, free: free_space(&dir)? })
+}
+
+/// 本用户在这个目录所在的磁盘上还能写多少（有配额的按配额）。
+#[cfg(windows)]
+fn free_space(dir: &Path) -> Result<u64, String> {
+    use windows::{core::HSTRING, Win32::Storage::FileSystem::GetDiskFreeSpaceExW};
+    let mut free = 0;
+    // SAFETY: 路径和写结果的位置在调用期间都有效
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None) }.map_err(|e| format!("查不到磁盘剩余空间：{e}"))?;
+    Ok(free)
+}
+
+#[cfg(not(windows))]
+fn free_space(_: &Path) -> Result<u64, String> {
+    Err("只有 Windows 上能查磁盘剩余空间".into())
+}
+
+/// 删掉收件目录里的一个文件（服务端不给存档的消息自动收下的图片）；不在收件目录里的不动，返回 false。
+#[tauri::command]
+pub async fn p2p_inbox_remove(app: AppHandle, webview: Webview, state: State<'_, P2p>, path: String) -> Result<bool, String> {
+    main_only(&webview)?;
+    let me = state.node(&app).me().ok_or("还没有登录")?;
+    remove_received(&account_dir(&app, me.user_id)?, Path::new(&path))
+}
+
+pub fn remove_received(account: &Path, path: &Path) -> Result<bool, String> {
+    if path.parent() != Some(&account.join(INBOX_DIR)) || path.file_name().is_none() {
+        return Ok(false);
+    }
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("删除收下的图片失败：{e}")),
+        _ => Ok(true),
+    }
 }
 
 /// 聊天文件的保留期到了（ws.md 的 retention）：删掉收件目录里 before（毫秒时间）之前的文件。用户另存到别处的不动。

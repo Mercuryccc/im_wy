@@ -10,7 +10,8 @@ import { uuid7 } from '../uuid7'
 import type { StoredConversation, StoredMessage } from '../store-adapter'
 import type { DirectSender, OutgoingMessage, SyncEngine } from '../sync'
 import { parseHlc } from '../hlc'
-import { DirectFiles } from './files'
+import { DirectFiles, type DirectInbox } from './files'
+import { MessageRate } from './limits'
 import { DirectError, type DirectLink, type DirectRequest } from './link'
 import { decodeRaw, encodeRaw, identityMatches, sendProblem, signedContent, toStored, type ConvContext } from './message'
 import { Reach } from './reach'
@@ -52,6 +53,8 @@ export interface DirectOptions {
   upload?: (msg: StoredMessage) => Promise<number | undefined>
   /** 收到的图片存到哪里（自动取）；返回 undefined 就等用户点。 */
   imagePath?: (msg: StoredMessage) => Promise<string | undefined>
+  /** 存自动收到的图片的目录：看还放不放得下，删掉不要的。 */
+  inbox?: DirectInbox
   random?: () => number
   now?: () => number
 }
@@ -68,6 +71,7 @@ export class DirectEngine implements DirectSender {
   private readonly opts: DirectOptions
   private readonly now: () => number
   private readonly listeners = new Set<() => void>()
+  private readonly rate = new MessageRate()
   private meId = 0
   private running = false
   /** 本地数据读完了没有：读完之前连上、断开都先不处理。 */
@@ -99,7 +103,7 @@ export class DirectEngine implements DirectSender {
     this.now = opts.now ?? (() => Date.now())
     this.reach = new Reach(this.now)
     this.trust = new Trust({ link: opts.link, store: opts.sync.store, rest: opts.client.rest, convs: opts.client.convs, now: this.now, onChange: () => this.changed() })
-    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, saveViewed: () => this.saveViewed(), upload: opts.upload, onChange: () => this.changed() })
+    this.resync = new Resync({ client: opts.client, sync: opts.sync, viewed: this.viewed, saveViewed: () => this.saveViewed(), upload: opts.upload, onRejected: (m) => void this.files.rejected(m.conv_id, m.id), onChange: () => this.changed() })
     this.files = new DirectFiles({
       link: opts.link,
       sync: opts.sync,
@@ -109,6 +113,8 @@ export class DirectEngine implements DirectSender {
       },
       members: async (convId) => (await this.trust.membersOf(convId))?.items,
       imagePath: opts.imagePath,
+      inbox: opts.inbox,
+      now: this.now,
       onChange: () => this.changed(),
     })
     this.link.onRequest((req) => this.onRequest(req))
@@ -167,6 +173,7 @@ export class DirectEngine implements DirectSender {
     this.resync.pending = false
     this.trust.stop()
     this.reach.clear()
+    this.rate.clear()
     this.viewed.clear()
     this.listeners.clear()
     await this.link.close(true)
@@ -472,6 +479,8 @@ export class DirectEngine implements DirectSender {
 
   /** 收到一条消息：按 §6 的顺序查，全过才入库、确认。 */
   private async receive({ from, d, verified }: DirectRequest): Promise<{ id: string }> {
+    // 太快的先不收，对方按“一时处理不了”过一会再发
+    if (!this.rate.take(from.user_id, this.now())) throw new DirectError('busy')
     const { raw, sig } = (d ?? {}) as { raw?: string; sig?: string }
     const msg = decodeRaw(raw)
     if (!msg || typeof sig !== 'string') throw new DirectError('bad_format')

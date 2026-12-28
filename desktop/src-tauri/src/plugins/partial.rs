@@ -118,7 +118,7 @@ pub fn finish(path: &Path, sha256: &str, size: u64, replace: Option<&str>) -> Re
 }
 
 /// 标上“来自网络”：双击程序、打开文档时 Windows 会先提醒，和浏览器下载的一样。FAT32 的 U 盘记不下，不管。
-fn mark_downloaded(path: &Path) {
+pub(crate) fn mark_downloaded(path: &Path) {
     if cfg!(windows) {
         let mut stream = path.as_os_str().to_owned();
         stream.push(":Zone.Identifier");
