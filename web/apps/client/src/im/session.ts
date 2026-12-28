@@ -14,6 +14,7 @@ import type { ConvBrief, ConvMember, ConvMemberRead, FilePolicyResponse, Frame, 
 import {
   ApiError,
   OrgBook,
+  RECALL_WINDOW_MS,
   SearchRunner,
   SyncEngine,
   conversationCaps,
@@ -44,7 +45,7 @@ import { clearImages } from './images'
 import { blockedOffline, cachedMembers, directOn, rememberMembers, serverDown, startDirect, stopDirect, viewDirect } from './direct'
 import { beep, pushNotice, toast, toastError, type MessageNotice } from './notify'
 import { prefs, quietNow } from './prefs'
-import { presence } from './presence'
+import { presence, putPresence } from './presence'
 import { markStickersStale, resetStickers, stickersChanged } from './stickers'
 import { systemNotify, type SystemNotice } from './system-notify'
 import { desktopHooks, messageSender, networkRestored, policyStore, resetTransfers } from './transfers'
@@ -284,6 +285,7 @@ export function start(): void {
   offs.push(
     im.onStateChange(onClientState),
     im.onPush(onPush),
+    im.onRecallWindow((ms) => (recallWindowMs.value = ms)),
     engine.onConversations(() => void refreshConversations()),
     engine.onMessages((convId) => void onEngineMessages(convId)),
     engine.onRemind(onRemind),
@@ -1061,13 +1063,14 @@ export async function changePassword(oldPassword: string, newPassword: string): 
   }
 }
 
-/** 设置本人状态：busy、away，或 online（清除手动状态、恢复自动）。 */
-export async function setMyPresence(req: OrgSetPresenceRequest): Promise<void> {
+/** 设置本人状态：busy、away，或 online（清除手动状态、恢复自动）。返回有没有设成功。 */
+export async function setMyPresence(req: OrgSetPresenceRequest): Promise<boolean> {
   try {
-    const res = await im.org.setPresence(req)
-    presence.set(res.user_id, res)
+    putPresence(await im.org.setPresence(req))
+    return true
   } catch (e) {
     toastError(e, '状态没有设置')
+    return false
   }
 }
 
@@ -1131,6 +1134,9 @@ export async function sendTextTo(convId: number, text: string): Promise<void> {
 export function resend(convId: number, msgId: string, ask?: AskOptions): void {
   engine.resend(convId, msgId, ask)
 }
+
+/** 撤回时限（毫秒）：后台能改，连上时和改了以后由服务端告诉。 */
+export const recallWindowMs = ref(RECALL_WINDOW_MS)
 
 export async function recall(convId: number, msgId: string): Promise<void> {
   if (blockedOffline()) return

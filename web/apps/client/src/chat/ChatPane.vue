@@ -54,6 +54,7 @@ import {
   book,
   locateMessage,
   meId,
+  recallWindowMs,
   names,
   openConversation,
   openSearch,
@@ -98,6 +99,7 @@ import GroupInfoPanel from './GroupInfoPanel.vue'
 import GroupRobots from './GroupRobots.vue'
 import ImageViewer from './ImageViewer.vue'
 import MessageRow from './MessageRow.vue'
+import { togglePerson } from '../contacts/card'
 import RecordDialog from './RecordDialog.vue'
 import SelectBar from './SelectBar.vue'
 import TransferPanel from './TransferPanel.vue'
@@ -161,6 +163,7 @@ const rows = computed<RowVM[]>(() => {
     reads: activeReads.value,
     serverNow: im.serverNow() - Date.now() + wallNow.value, // 和 wallNow 同一时刻的
     wallNow: wallNow.value,
+    recallWindowMs: recallWindowMs.value,
     originalText,
     direct: conv.value ? { convType: conv.value.type, connected: connected.value, on: directOn.value, since: directOn.value || resyncing.value ? downAt.value : 0 } : undefined,
     localImage: desktop ? localImageId : undefined,
@@ -748,6 +751,7 @@ function openTransferConv(id: number): void {
               :file-state="fileStateOf(item)"
               :selecting="selecting"
               :selected="selecting && selectedKeys.has(item.key)"
+              @person="togglePerson"
               @quote="startQuote"
               @recall="(vm) => recall(convId, vm.key)"
               @reedit="reedit"
@@ -931,8 +935,10 @@ function openTransferConv(id: number): void {
       :conv="conv"
       :caps="caps"
       :members="activeMembers"
+      :me-id="meId"
       :name-of="names.nameOf"
       :avatar-of="avatarOf"
+      @person="(user, anchor) => togglePerson(user.id, user.display_name, anchor)"
       @close="showInfo = false"
       @edit-notice="openSettings('settings')"
       @manage="openSettings('members')"

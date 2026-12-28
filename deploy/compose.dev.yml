@@ -77,9 +77,9 @@ services:
       retries: 30
 
   gotenberg:
-    # 生产用自建镜像（加中文字体，见「工程与技术验证 · 验证：Office 预览」）；开发先用官方镜像。
-    # 固定版本：下面有的参数是较新的 8.x 才有的，旧镜像不认识会起不来；用不带 Chromium 的一种，只留 Office 转换。
-    image: gotenberg/gotenberg:8.40.0-libreoffice
+    # 官方镜像加上中文字体的对应，版本固定在 Dockerfile 里。
+    build:
+      context: ./gotenberg
     # 单个转换 120 秒（默认只有 30 秒，要和 server/internal/gotenberg 的 Timeout 一致）。文档里引用的外部图片、链接一律不取，
     # 免得有人用文档探测内网；用不到的“从网址下载”和回调也关掉。改了参数，ci.yml 里那份也要改。
     command:

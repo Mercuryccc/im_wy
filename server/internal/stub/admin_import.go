@@ -27,7 +27,7 @@ const (
 // adminImport 是一次导入。
 type adminImport struct {
 	info    protocol.AdminImport
-	rows    [][]string // 模拟的「人员」表数据行：姓名、工号、手机号、部门、职务、邮箱、入职日期；第 i 行是 Excel 第 i+2 行
+	rows    [][]string // 模拟的「人员」表数据行：姓名、工号、手机号、部门、职务、邮箱、入职日期、办公室；第 i 行是 Excel 第 i+2 行
 	ok      []bool     // 上传时校验通过的行
 	pw      [][]string // 新账号的初始密码：姓名、工号、主部门、初始密码；下载一次后清空
 	pwTaken bool
@@ -44,9 +44,9 @@ func adminImportRows(id int64) [][]string {
 	for row := 2; row <= 19; row++ {
 		switch row {
 		case 9:
-			rows = append(rows, []string{"张伟", "IT0012", "13700008812", "信息技术部/运维组", "运维工程师", "", ""})
+			rows = append(rows, []string{"张伟", "IT0012", "13700008812", "信息技术部/运维组", "运维工程师", "", "", ""})
 		case 16:
-			rows = append(rows, []string{"刘芳", fmt.Sprintf("IM%d99", id), fmt.Sprintf("199%04d9999", id%10000), "后勤处", "后勤专员", "", ""})
+			rows = append(rows, []string{"刘芳", fmt.Sprintf("IM%d99", id), fmt.Sprintf("199%04d9999", id%10000), "后勤处", "后勤专员", "", "", ""})
 		default:
 			dept, title := "信息技术部/运维组", "运维工程师"
 			if n%2 == 1 {
@@ -54,7 +54,7 @@ func adminImportRows(id int64) [][]string {
 			}
 			no := fmt.Sprintf("IM%d%02d", id, n+1)
 			rows = append(rows, []string{adminImportNames[n], no, fmt.Sprintf("199%04d%04d", id%10000, n+1), dept, title,
-				strings.ToLower(no) + "@corp.local", "2026-12-01"})
+				strings.ToLower(no) + "@corp.local", "2026-12-01", "三楼 306"})
 			n++
 		}
 	}
@@ -161,8 +161,8 @@ func adminImportBadFile(reason, msg string) *apiError {
 }
 
 func (s *Server) adminImportTemplate(_ *adminReq) (int, any, *apiError) {
-	users := [][]string{{"姓名", "工号", "手机号", "部门", "职务", "邮箱", "入职日期"},
-		{"示例：张三", "IT0100", "13800000100", "信息技术部/运维组、综合办公室", "运维工程师", "zhangsan@corp.local", "2026-12-01"}}
+	users := [][]string{{"姓名", "工号", "手机号", "部门", "职务", "邮箱", "入职日期", "办公室"},
+		{"示例：张三", "IT0100", "13800000100", "信息技术部/运维组、综合办公室", "运维工程师", "zhangsan@corp.local", "2026-12-01", "三楼 306"}}
 	depts := [][]string{{"部门路径", "部门编号"}, {"示例：信息技术部/运维组", "D-010201"}}
 	return http.StatusOK, &adminDownload{name: "人员导入模板.xlsx", mime: adminXLSXMime,
 		data: adminXLSX([]adminSheet{{name: "人员", rows: users}, {name: "部门", rows: depts}})}, nil
@@ -257,7 +257,7 @@ func (s *Server) adminImportIssues(r *adminReq) (int, any, *apiError) {
 	if e != nil {
 		return 0, nil, e
 	}
-	out := [][]string{{"姓名", "工号", "手机号", "部门", "职务", "邮箱", "入职日期", "问题", "处理"}}
+	out := [][]string{{"姓名", "工号", "手机号", "部门", "职务", "邮箱", "入职日期", "办公室", "问题", "处理"}}
 	for i, row := range imp.rows {
 		var msgs []string
 		action := "已跳过（需确认）"
@@ -341,7 +341,7 @@ func (s *Server) adminImportFinish(imp *adminImport, log auditInput) {
 		}
 		pw := s.adminNewPassword()
 		u := &user{id: s.newID(), username: row[1], name: row[0], password: pw, mustChange: st.login.Password.ForceChangeAfterReset,
-			roles: []protocol.AuthRole{}, depts: depts, phone: row[2], createdAt: now}
+			roles: []protocol.AuthRole{}, depts: depts, phone: row[2], office: row[7], createdAt: now}
 		s.users[u.id], s.byName[u.username] = u, u
 		st.meta[u.id] = &adminUserMeta{source: protocol.AdminSourceImport, email: row[5], joinedOn: row[6]}
 		s.adminDropRejectedReg(u.username)

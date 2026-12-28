@@ -3,7 +3,6 @@
  * 能做什么（引用、撤回）都在这里算好，行组件只负责显示和抛出事件。规则见 @im/core 的 present.ts。
  */
 import {
-  RECALL_WINDOW_MS,
   UNKNOWN_USER_NAME,
   aiCaption,
   appCopyText,
@@ -87,6 +86,8 @@ export interface MessageVM {
   canRecall: boolean
   /** 本人消息的撤回时限（本机墙钟）；群主、群管理员撤回群里的消息没有时限，自己的也一样。 */
   recallDeadline: number | undefined
+  /** 撤回时限（毫秒），说明文字用。 */
+  recallWindowMs: number
   /** 直连消息的投递情况（代替已读人数）；已存档的没有。 */
   direct?: DeliveryVM
   /** 直连收发、服务器上还没有的文件：在本机的位置，或者可以向对方取。 */
@@ -149,6 +150,8 @@ export interface RowContext {
   /** 服务器当前时间与本机墙钟（同一时刻取的），用来估算撤回时限。 */
   serverNow: number
   wallNow: number
+  /** 后台设的撤回时限（毫秒）。 */
+  recallWindowMs: number
   /** 本人撤回的文字消息原文（“重新编辑”用）。 */
   originalText: (msgId: string) => string | undefined
   /** 应用、机器人的图标和说明。 */
@@ -255,7 +258,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
   const createdAt = messageTime(msg)
   const anyTime = (ctx.caps?.canRecallAny ?? false) && senderKind !== 'system' && !msg.local
   const recallDeadline =
-    mine && !anyTime && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + RECALL_WINDOW_MS - ctx.serverNow) : undefined
+    mine && !anyTime && !msg.local && createdAt && msg.p2p?.state !== 'pending' ? ctx.wallNow + (createdAt + ctx.recallWindowMs - ctx.serverNow) : undefined
   const canRecall = recallDeadline !== undefined ? recallDeadline > ctx.wallNow : anyTime
   const reads =
     mine && msg.seq !== undefined && ctx.reads.length && !msg.local
@@ -296,6 +299,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     forward: forwardWay(msg),
     canRecall: canRecall && msg.seq !== undefined,
     recallDeadline,
+    recallWindowMs: ctx.recallWindowMs,
     createdAt,
   }
 }

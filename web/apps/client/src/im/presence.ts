@@ -14,6 +14,14 @@ let timer: ReturnType<typeof setInterval> | undefined
 let inFlight = false
 /** 查询进行中时名单又变了：查完后按新名单再查一次，否则新显示的人要等下一分钟才有状态。 */
 let queued = false
+/** 查询途中刚设过的：结果里的是设置前的，不用。 */
+const fresh = new Set<number>()
+
+/** 刚设好的本人状态。 */
+export function putPresence(p: OrgPresence): void {
+  fresh.add(p.user_id)
+  presence.set(p.user_id, p)
+}
 
 export function presenceOf(userId: number): OrgPresence | undefined {
   return presence.get(userId)
@@ -44,9 +52,10 @@ async function refresh(): Promise<void> {
     return
   }
   inFlight = true
+  fresh.clear()
   try {
     const items = await im.org.presence(ids)
-    for (const item of items) presence.set(item.user_id, item)
+    for (const item of items) if (!fresh.has(item.user_id)) presence.set(item.user_id, item)
   } catch {
     // 查不到就不显示状态；下一个周期再试
   } finally {

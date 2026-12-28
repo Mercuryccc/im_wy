@@ -28,7 +28,7 @@ vi.mock('../../im/session', async () => {
   const aiConvs = shallowRef<StoredConversation[]>([])
   return {
     activeConvId, aiConvs, activeConversation: computed(() => aiConvs.value.find((c) => c.id === activeConvId.value)), activeMessages: shallowRef<StoredMessage[]>([]),
-    meId: ref(9), names: ref({ nameOf: () => '王强', roleOf: () => undefined }), avatarOf: () => undefined, originalText: () => undefined,
+    meId: ref(9), recallWindowMs: ref(120_000), names: ref({ nameOf: () => '王强', roleOf: () => undefined }), avatarOf: () => undefined, originalText: () => undefined,
     engine: { epoch: 1, onSendState: () => () => undefined, markRead: vi.fn() }, hasOlder: ref(false), loadOlder: vi.fn(), locateTarget: ref(), locateMessage: vi.fn(), recall: vi.fn(), resend: vi.fn(),
     newAiChat: h.create, openConversation: h.open,
   }

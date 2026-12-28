@@ -160,11 +160,11 @@ func duplicate(err error) error {
 
 // newUser 是要新建的账号，字段都已检查过。
 type newUser struct {
-	name, no, phone, email, joinedOn string
-	source                           string
-	passwordHash                     string
-	mustChange                       bool
-	depts                            []protocol.OrgMembership
+	name, no, phone, email, joinedOn, office string
+	source                                   string
+	passwordHash                             string
+	mustChange                               bool
+	depts                                    []protocol.OrgMembership
 }
 
 // insertUser 建账号和所属关系，返回用户 ID。同一工号已退回的注册申请随之作废。
@@ -175,7 +175,8 @@ func (x *change) insertUser(ctx context.Context, n newUser) (int64, error) {
 	}
 	pinyin, _ := org.Pinyin(n.name)
 	id, err := x.q.InsertAdminUser(ctx, db.InsertAdminUserParams{Username: n.no, EmployeeNo: n.no, DisplayName: n.name, Pinyin: pinyin,
-		PasswordHash: n.passwordHash, Phone: n.phone, Email: nullString(n.email), JoinedOn: nullDate(n.joinedOn), Source: n.source,
+		PasswordHash: n.passwordHash, Phone: n.phone, Email: nullString(n.email), JoinedOn: nullDate(n.joinedOn),
+		Office: n.office, Source: n.source,
 		MustChangePassword: n.mustChange, OrgSeq: seq, CreatedAt: x.now, UpdatedAt: x.now})
 	if err != nil {
 		return 0, duplicate(err)

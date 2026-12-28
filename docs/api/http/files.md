@@ -659,6 +659,7 @@ X-Chunk-SHA256: 0c4e7d…（64 位）
   - 文档已损坏、加了密码时记为 `failed`（`convert_failed`），超时记为 `failed`（`convert_timeout`，库里是 `timeout`），都不重试。Gotenberg 返回 5xx 时最多转 3 次，仍不行记为 `convert_failed`，因为文档让 LibreOffice 崩溃时它也返回 500。
   - 连不上 Gotenberg、读写磁盘或数据库出错时退回 `queued`，由任务框架分级重试；仍失败进死信，这时停在 `queued`，在后台重新投递后再转换。
   - 文档里引用的外部图片、链接一律不取（启动参数 `--libreoffice-deny-private-ips`、`--libreoffice-deny-public-ips`），免得有人用文档探测内网，这些图片在预览里是空的。
+  - 服务器上没有宋体、微软雅黑这些字体：转换用的镜像（`deploy/gotenberg`）把宋体、仿宋、楷体类的换成思源宋体，黑体、雅黑、等线类的换成思源黑体（镜像自带的 Noto CJK，是同一套字形）。没有列出的字体由系统自己挑。字宽相近但不完全相同，换行和分页可能和原文不一样。
 - `GET …/thumbnail`：缩略图按 blob 的 `thumb_status` 返回：`none` 回 `preview_unavailable`（`type_unsupported`），`pending` 回 `preview_not_ready`，`failed` 回 `preview_unavailable`（`convert_failed`）。`ETag` 是缩略图 blob 的 ID。不记操作日志。
 - `GET …/preview/content`：图片、PDF 返回原文件，`Content-Type` 同 `preview.content_type`；Office 返回转换出来的 PDF，`ETag` 是那个 PDF 的 blob ID，`Content-Disposition` 里仍是原文件名；还在转换的回 `preview_not_ready`，不是 `ready` 的按 `preview.reason` 回 `preview_unavailable`。用票据不能取预览内容。
 - 文本预览：

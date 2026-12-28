@@ -72,12 +72,13 @@ jobs:
           docker run -d --name im-test-es --add-host host.docker.internal:host-gateway -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
             -e cluster.routing.allocation.disk.threshold_enabled=false -e "ES_JAVA_OPTS=-Xms1g -Xmx1g" im-elasticsearch
 
-      # 参数同 deploy/compose.dev.yml；要带启动参数，也不能写成服务容器。镜像较大，在后台拉取。
+      # 参数同 deploy/compose.dev.yml；要带启动参数，也不能写成服务容器。镜像较大，在后台构建和启动。
       - name: 启动 Gotenberg
         run: |
-          nohup docker run -d --name im-test-gotenberg --tmpfs /tmp:mode=1777 -p 127.0.0.1:3000:3000 gotenberg/gotenberg:8.40.0-libreoffice \
-            gotenberg --api-timeout=120s --api-disable-download-from=true --webhook-disable=true --libreoffice-auto-start=true \
-            --libreoffice-deny-private-ips=true --libreoffice-deny-public-ips=true > /tmp/gotenberg-run.log 2>&1 &
+          nohup sh -c "docker build --progress=plain -t im-gotenberg deploy/gotenberg \
+            && docker run -d --name im-test-gotenberg --tmpfs /tmp:mode=1777 -p 127.0.0.1:3000:3000 im-gotenberg \
+              gotenberg --api-timeout=120s --api-disable-download-from=true --webhook-disable=true --libreoffice-auto-start=true \
+              --libreoffice-deny-private-ips=true --libreoffice-deny-public-ips=true" > /tmp/gotenberg-run.log 2>&1 &
 
       - uses: actions/setup-go@v5
         with:
