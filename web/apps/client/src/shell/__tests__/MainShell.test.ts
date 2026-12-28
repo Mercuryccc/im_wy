@@ -174,7 +174,7 @@ it('预览文件库的文件：开着面板时标题栏不放按钮，焦点跟�
   openPreview({ file: { id: 1 } })
   await nextTick()
   expect([w.find('#ask-file').exists(), w.find('#file-ask').exists()]).toEqual([false, false])
-  openPreview({ file: { id: 2 }, library: true })
+  openPreview({ file: { id: 2, name: 'a.pdf' }, library: true })
   await nextTick()
   if (w.find('#ask-file').exists()) await w.get('#ask-file').trigger('click') // 窄窗口默认收起
   await flushPromises()

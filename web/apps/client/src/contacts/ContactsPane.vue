@@ -484,7 +484,7 @@ const orgMissing = orgFailed
             name="lock"
             :size="14"
           />
-          <span>手机号按单位规定脱敏显示；看不到的字段由管理员在可见性规则里设置。</span>
+          <span>看不到的字段由管理员在可见性规则里设置。</span>
         </p>
       </div>
     </aside>

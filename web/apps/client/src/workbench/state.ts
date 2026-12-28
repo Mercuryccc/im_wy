@@ -3,7 +3,7 @@
  * 每次进入工作台和重新连上时都重新取：接入系统的启用、停用和可登录范围变了没有推送。
  */
 import { computed, shallowRef, watch, type ShallowRef } from 'vue'
-import { primaryMembership } from '@im/core'
+import { primaryMembership, spaceTitle } from '@im/core'
 import {
   EventNoticeNew,
   EventNoticeRecalled,
@@ -63,7 +63,10 @@ const noticeSource = source<{ items: NoticeSummary[]; unread: number }>({ items:
 })
 const fileSource = source<{ spaces: Space[]; recent: SpaceRecentItem[] }>({ spaces: [], recent: [] }, async () => {
   const [spaces, recent] = await Promise.all([im.spaces.list(), im.spaces.recent(RECENT)])
-  return { spaces: cardSpaces(spaces.items), recent: recent.items }
+  // 本人的个人空间写“我的文件”，和文件库里一样
+  const names = new Map(spaces.items.map((s) => [s.id, spaceTitle(s, meId.value)]))
+  const named = cardSpaces(spaces.items).map((s) => ({ ...s, name: names.get(s.id)! }))
+  return { spaces: named, recent: recent.items.map((r) => ({ ...r, space_name: names.get(r.entry.space_id) ?? r.space_name })) }
 })
 
 /** 文件库卡片上显示容量的空间：本人主部门的空间和第一个群空间（原型 Workbench）。 */

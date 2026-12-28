@@ -9,6 +9,7 @@ import ImIcon from '../components/ImIcon.vue'
 import { fileTime } from '../files/rows'
 import { go } from './route'
 import { ack } from './state'
+import { summaryText } from './summary'
 
 const props = defineProps<{
   notice: Pick<NoticeSummary, 'id' | 'title' | 'summary' | 'publish_dept' | 'published_at' | 'attachment_count'>
@@ -21,8 +22,7 @@ const emit = defineEmits<{ close: [] }>()
 const busy = ref(false)
 const problem = ref('')
 const button = ref<HTMLButtonElement>()
-/** 摘要是正文的前 100 字，没写完的加省略号。 */
-const text = computed(() => (props.notice.summary.length >= 100 ? `${props.notice.summary}……` : props.notice.summary))
+const text = computed(() => summaryText(props.notice.summary))
 const label = computed(() => (props.notice.attachment_count ? '查看全文和附件' : '查看全文'))
 
 async function onAck(): Promise<void> {

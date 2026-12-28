@@ -8,6 +8,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { fileBadge, formatFileSize } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import SendDialog from '../files/SendDialog.vue'
+import { spaceName } from '../files/space-names'
 import { downloadFile } from '../im/transfers'
 import { ScriptMissing } from './script'
 import { closePreview, pdfFailed, reload, state, target } from './state'
@@ -29,7 +30,8 @@ const LEVELS = [10, 25, 50, 75, 100, 125, 150, 200, 300, 400]
 const file = computed(() => target.value?.file)
 const name = computed(() => file.value?.name ?? '文件')
 const badge = computed(() => fileBadge(file.value?.name, file.value?.mime))
-const line = computed(() => [target.value?.info, file.value?.size === undefined ? '' : formatFileSize(file.value.size)].filter(Boolean).join(' · '))
+const where = computed(() => (target.value?.space ? spaceName(target.value.space.id, target.value.space.name) : target.value?.info))
+const line = computed(() => [where.value, file.value?.size === undefined ? '' : formatFileSize(file.value.size)].filter(Boolean).join(' · '))
 const sending = ref(false)
 const backBtn = ref<HTMLButtonElement>()
 let restoreFocus: HTMLElement | null = null

@@ -31,9 +31,10 @@ import {
   shared,
   sharedStatus,
   sort,
-  spaces,
   type SortKey,
+  spaces,
 } from './state'
+import { spaceName } from './space-names'
 import { spaceUploads, uploadTo } from './uploads'
 
 const SORTS: Array<{ value: SortKey; label: string }> = [
@@ -77,14 +78,15 @@ function onPicked(): void {
 
 const trail = computed(() => crumbs(listing.value.path))
 
-function spaceName(id: number): string | undefined {
+/** 搜索结果里只有空间的编号，名称从列表里找；没有的是别人共享的。 */
+function listedName(id: number): string | undefined {
   const space = spaces.value.find((s) => s.id === id)
   return space && spaceTitle(space, meId.value)
 }
 
 const rows = computed<FileRow[]>(() => {
-  if (searching.value) return result.value.items.map((h) => hitRow(h, names.value.nameOf, spaceName))
-  if (route.value.at === 'recent') return recent.value.map(recentRow)
+  if (searching.value) return result.value.items.map((h) => hitRow(h, names.value.nameOf, listedName))
+  if (route.value.at === 'recent') return recent.value.map((r) => recentRow({ ...r, space_name: spaceName(r.entry.space_id, r.space_name) }))
   if (route.value.at === 'shared') return shared.value.map(sharedRow)
   return listing.value.items.map(entryRow)
 })
@@ -352,6 +354,7 @@ function loadNext(): void {
         </template>
         <template #foot>
           <span>{{ foot }}</span>
+          <span v-if="route.at !== 'shared' || searching">点文件名查看详情，双击打开</span>
           <button
             v-if="more"
             type="button"

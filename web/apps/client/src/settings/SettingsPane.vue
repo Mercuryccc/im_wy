@@ -280,7 +280,7 @@ function setDnd<K extends 'start' | 'end'>(key: K, value: string): void {
 // ---- 快捷键 ----
 
 const HOTKEY_ACTIONS: Array<{ action: HotkeyAction; hint?: string }> = [
-  { action: 'capture', hint: '框选后可标注，直接发到当前会话 · 桌面端提供' },
+  { action: 'capture', hint: '框选后可标注，直接发到当前会话' },
   { action: 'toggle' },
 ]
 /** 正在录入哪个全局快捷键（原型 Settings：按钮变成“请按下新的组合键…”，旁边“Esc 取消”）。 */
@@ -743,7 +743,7 @@ const serverTone = computed(() => (connection.value === 'online' || connection.v
             >
               <span class="pl">
                 <b>{{ HOTKEY_LABELS[action] }}</b>
-                <small v-if="hint">{{ hint }}</small>
+                <small v-if="hint || !desktop">{{ [hint, !desktop && '桌面端提供'].filter(Boolean).join(' · ') }}</small>
               </span>
               <span class="pv">
                 <button

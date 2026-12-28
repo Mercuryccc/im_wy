@@ -4,6 +4,8 @@ import { nextTick } from 'vue'
 import { resizeObservers, useFakeLayout } from '../../test/support'
 
 vi.mock('../../files/SendDialog.vue', () => ({ default: { render: () => null } }))
+vi.mock('../../client', () => ({ im: {} }))
+vi.mock('../../im/session', async () => ({ meId: (await import('vue')).ref(9) }))
 vi.mock('../../im/transfers', () => ({ downloadFile: vi.fn() }))
 vi.mock('../state', async () => {
   const { shallowRef } = await import('vue')
@@ -15,7 +17,8 @@ vi.mock('../state', async () => {
     reload: vi.fn(),
   }
 })
-const { reload, state } = await import('../state')
+const { reload, state, target } = await import('../state')
+const { spaces } = await import('../../files/space-names')
 const { default: FilePreview } = await import('../FilePreview.vue')
 
 useFakeLayout(596)
@@ -56,5 +59,15 @@ it('图片适应窗口：右侧面板打开、收起后按新的大小重算；�
   expect(shown()[0]).toBe('50%')
   await w.get('.zl').trigger('click')
   expect(shown()).toEqual(['53%', '848px'])
+  w.unmount()
+})
+
+it('从出处打开：空间列表晚到，标题下面的“某某的个人空间”换成“我的文件”', async () => {
+  target.value = { file: { id: 2, name: '报销说明.pdf' }, space: { id: 40, name: '王强的个人空间' }, library: true }
+  const w = mount(FilePreview)
+  expect(w.text()).toContain('王强的个人空间')
+  spaces.value = [{ id: 40, kind: 'personal', name: '王强的个人空间', owner: { id: 9 } }] as never
+  await nextTick()
+  expect([w.text().includes('我的文件'), w.text().includes('王强的个人空间')]).toEqual([true, false])
   w.unmount()
 })

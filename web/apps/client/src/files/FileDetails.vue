@@ -127,12 +127,12 @@ const place = computed(() => {
         <div class="pvf">
           <button
             type="button"
-            class="btn btn-sm"
+            class="btn btn-p"
             @click="preview(entry)"
           >
             <ImIcon
               name="eye"
-              :size="14"
+              :size="16"
             />在线预览
           </button>
           <small>{{ kind === 'office' ? '在服务器上转换后浏览，不下载到本机' : '直接浏览，不下载到本机' }}</small>

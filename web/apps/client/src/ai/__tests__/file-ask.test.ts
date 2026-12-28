@@ -104,17 +104,20 @@ describe('问这份文件', () => {
 
 describe('面板什么时候有', () => {
   it('只有文件库里能打开的文件；1K 及以上默认打开，窄窗口点了才打开', () => {
-    target.value = { file: { id: 1 } }
+    target.value = { file: { id: 1, name: 'a.pdf' } }
     aiStatus.value = {}
     expect(askable.value).toBe(false)
-    target.value = { file: { id: 2 }, library: true }
+    target.value = { file: { id: 2, name: 'a.pdf' }, library: true }
     expect([askable.value, askOpen.value]).toEqual([true, true])
     askOpen.value = false
-    target.value = { file: { id: 2, size: 9 }, library: true } // 补上大小：还是这个文件
+    target.value = { file: { id: 2, name: 'a.pdf', size: 9 }, library: true } // 补上大小：还是这个文件
     expect(askOpen.value).toBe(false)
     state.value = { at: 'gone' }
     expect(askable.value).toBe(false)
     state.value = { at: 'loading' }
+    const can = ['a.docx', 'a.TXT', 'a.png', 'a.zip', 'a.mp4', '没有扩展名'].map((name, i) => ((target.value = { file: { id: 10 + i, name }, library: true }), askable.value))
+    expect(can).toEqual([true, true, false, false, false, false]) // 图片、压缩包、音视频不进知识库
+    target.value = { file: { id: 2, name: 'a.pdf' }, library: true }
     aiStatus.value = undefined // 还不知道能不能用
     expect(askable.value).toBe(false)
     tier.value = 'narrow'
