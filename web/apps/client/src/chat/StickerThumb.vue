@@ -77,4 +77,8 @@ watchEffect(() => {
   font-size: 12px;
   cursor: pointer;
 }
+/* 消息里外层会裁掉超出的部分，焦点框画在里面 */
+.big:focus-visible {
+  outline-offset: -2px;
+}
 </style>

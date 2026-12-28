@@ -10,7 +10,16 @@
 import { reactive } from 'vue'
 import { ApiError } from '@im/core'
 import { im } from '../client'
-import { LOCAL_MAX_PIXELS, STICKER_MAX_EDGE, readImageSize, type ImageSize } from './image-size'
+
+export interface ImageSize {
+  width: number
+  height: number
+}
+
+/** 表情的边长上限（stickers.md）。 */
+const STICKER_MAX_EDGE = 2048
+/** 直连收到的图片：和服务端做缩略图的上限一样，约 6700 万像素。 */
+const LOCAL_MAX_PIXELS = 64 << 20
 
 export type ImageStatus = 'loading' | 'ready' | 'pending' | 'failed' | 'gone' | 'missing'
 
@@ -19,7 +28,7 @@ export interface ImageEntry {
   url?: string
   /** 本机文件生成的地址：缓存满了也不丢。 */
   local?: boolean
-  /** 别人发来的原图：从文件头读出的宽高，读不出来为 undefined。 */
+  /** 别人发来的原图：浏览器读出的宽高，读不出来为 undefined。 */
   size?: ImageSize
 }
 
@@ -58,6 +67,20 @@ let generation = 0
 export const imageFetchers = {
   thumb: (fileId: number): Promise<Blob> => im.files.thumbnail(fileId),
   original: (fileId: number): Promise<Blob> => im.files.previewContent(fileId),
+  measure,
+}
+
+/**
+ * 量宽高：放进页面才会解码，画布很大的图片文件可以很小，所以先用不放进页面的 Image 量。
+ * 不自己读文件头：各种格式的边角情况和浏览器对不齐。
+ */
+function measure(url: string): Promise<ImageSize | undefined> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve(img.naturalWidth && img.naturalHeight ? { width: img.naturalWidth, height: img.naturalHeight } : undefined)
+    img.onerror = () => resolve(undefined)
+    img.src = url
+  })
 }
 
 /** 缓存里的状态（响应式）；没取过为 undefined。 */
@@ -136,11 +159,13 @@ async function fetchOne(kind: Kind, fileId: number, key: string): Promise<void> 
   const cache = caches[kind]
   try {
     const blob = await (fileId < 0 ? readLocal(fileId) : imageFetchers[kind](fileId))
-    const size = kind === 'original' || fileId < 0 ? await readImageSize(blob) : undefined
     if (gen !== generation) return
+    const url = URL.createObjectURL(blob)
+    const size = kind === 'original' || fileId < 0 ? await imageFetchers.measure(url) : undefined
+    if (gen !== generation) return URL.revokeObjectURL(url)
     tries.delete(key)
     drop(kind, fileId)
-    cache.set(fileId, { status: 'ready', url: URL.createObjectURL(blob), size })
+    cache.set(fileId, { status: 'ready', url, size })
     trim(kind)
   } catch (e) {
     if (gen !== generation) return
