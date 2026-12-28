@@ -10,7 +10,7 @@ import (
 )
 
 // resources 把 mixed.sh 每隔一阵记下的用量汇总成表：第一行是列名，第一列是开始后的秒数，其余每行一次。
-// 一小时以上的，另外看有没有哪一项一直在涨，有就返回错误。
+// 三小时以上的，另外看有没有哪一项一直在涨，有就返回错误。
 func resources(path string, to io.Writer) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -45,16 +45,38 @@ func resources(path string, to io.Writer) error {
 		}
 		_, _ = fmt.Fprintf(to, "| %s | %.0f | %.0f | %.0f | %.0f |\n", names[i], rows[0][i], sum/float64(last-1), most, rows[last][i])
 	}
-	if rows[last][0] < 3600 {
+	switch ran := rows[last][0] / 3600; {
+	case ran >= 3:
+	case ran >= 1:
+		_, _ = fmt.Fprintf(to, "\n只挂了 %.1f 小时，不到 3 小时看不出有没有哪一项一直在涨，没有判断。\n", ran)
+		return nil
+	default:
 		return nil
 	}
 	return growth(names, rows[1:last], to)
 }
 
-// growth 去掉刚开始的一成（缓存、连接池还没到平时的样子），其余平分成四段比平均值。
-// 一段比一段高、最后一段又比第一段高出一成和 20 以上，就当作一直在涨：波动和很小的数不算。
+// warmup 是开头去掉多少秒：AI 任务的结果在 Redis 里留 1 小时，这类键头 1 小时只增不减；缓存、连接池也要一阵才到平时的样子。
+const warmup = 70 * 60
+
+// leak 是最后一段比第一段至少多多少、多几成，才当作一直在涨；波动和很小的数不算。
+// 协程、文件、连接和存活的堆在消息量不变时本来就平稳，只看多了多少；内存 MB 是进程占的，Go 本来就会慢慢变大，放宽到一成。
+func leak(name string) (least, ratio float64) {
+	switch {
+	case strings.HasSuffix(name, "协程"), strings.HasSuffix(name, "打开的文件"), strings.HasSuffix(name, "连接"):
+		return 50, 0
+	case strings.HasSuffix(name, "堆MB"):
+		return 10, 0
+	}
+	return 20, 0.1
+}
+
+// growth 去掉开头的 warmup（不到一成时去掉一成），其余平分成四段比平均值，一段比一段高、又多出 leak 那么多的算一直在涨。
 func growth(names []string, rows [][]float64, to io.Writer) error {
-	rows = rows[len(rows)/10:]
+	skip := max(warmup, rows[len(rows)-1][0]/10)
+	for len(rows) > 0 && rows[0][0] < skip {
+		rows = rows[1:]
+	}
 	if len(rows) < 8 {
 		return fmt.Errorf("只记到 %d 次用量，看不出有没有一直涨", len(rows))
 	}
@@ -73,7 +95,8 @@ func growth(names []string, rows [][]float64, to io.Writer) error {
 			hours = more / 3600
 			continue
 		}
-		if avg[0] < avg[1] && avg[1] < avg[2] && avg[2] < avg[3] && more >= 20 && more >= avg[0]/10 {
+		least, ratio := leak(names[i])
+		if avg[0] < avg[1] && avg[1] < avg[2] && avg[2] < avg[3] && more >= least && more >= avg[0]*ratio {
 			bad, note = true, "**一直在涨**"
 		}
 		_, _ = fmt.Fprintf(to, "| %s | %.0f | %.0f | %.0f | %.0f | %+.1f | %s |\n", names[i], avg[0], avg[1], avg[2], avg[3], more/hours, note)

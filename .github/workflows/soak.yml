@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       hours:
-        description: '挂几个小时，1 到 5（GitHub 一次最多 6 小时，造数还要一点时间）'
+        description: '挂几个小时，3 到 5（不到 3 小时看不出有没有一直涨；GitHub 一次最多 6 小时，造数还要一点时间）'
         default: '4'
 
 concurrency:
@@ -42,7 +42,7 @@ jobs:
           AI_PAUSE: "60"
           WORK_EVERY: "20"
         run: |
-          [[ $HOURS =~ ^[1-5]$ ]] || { echo "小时数只能是 1 到 5" >&2; exit 1; }
+          [[ $HOURS =~ ^[3-5]$ ]] || { echo "小时数只能是 3 到 5" >&2; exit 1; }
           bash tools/bench/mixed.sh "$RUNNER_TEMP/bench" "$((HOURS * 3600))" | tee "$RUNNER_TEMP/result.md" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: 结果另写成注释
