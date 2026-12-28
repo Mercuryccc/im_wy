@@ -48,6 +48,12 @@ func TestPresence(t *testing.T) {
 	if d, _ := rdb.PTTL(ctx, c.Key("presence:m:12")).Result(); d <= 6*24*time.Hour {
 		t.Errorf("手动状态应保留 7 天，剩 %v", d)
 	}
+	if err := p.SetManual(ctx, 12, protocol.OrgPresenceAway, "外出"); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(t, p, t0, 12)[12]; s.Status != protocol.OrgPresenceAway || s.Note != "外出" || !s.Manual {
+		t.Errorf("手动离开 = %+v", s)
+	}
 	// 恢复自动。
 	if err := p.SetManual(ctx, 12, protocol.OrgPresenceOnline, ""); err != nil {
 		t.Fatal(err)

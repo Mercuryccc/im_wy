@@ -145,7 +145,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			health.Check{Name: health.RabbitMQ, Required: true, Probe: mqc.Ping},
 		)
 		// 业务事务里写的 outbox 由本进程的投递协程发布（im-worker 也有一个，用 SKIP LOCKED 分开取）。
-		pub := task.NewPublisher(db, mqc, task.DefaultTopology(), slog.Default())
+		pub := task.NewPublisher(db, mqc, topology, slog.Default())
 		pubCtx, stopPub := context.WithCancel(context.WithoutCancel(ctx))
 		pubDone := make(chan struct{})
 		go func() { pub.Run(pubCtx); close(pubDone) }()
@@ -304,7 +304,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 			indexer = search.NewIndexer(db, index, fileSvc, orgSvc, slog.Default())
 		}
 		reg := tasks(fileSvc, spaceSvc, adminSvc, chain, notice.NewCards(db, orgSvc, nil), retention.New(retention.Config{DB: db, Settings: params}), ssoSvc, indexer)
-		topo := task.DefaultTopology()
+		topo := topology
 		openSvc.SetRequeue(func(ctx context.Context, id, by int64) (bool, error) {
 			done, _, err := task.Requeue(ctx, db, topo, reg, task.DeadAction{IDs: []int64{id}}, by, time.Now())
 			pub.Kick()
@@ -499,6 +499,9 @@ func migrateDB(ctx context.Context, cfg config.Config) error {
 	return nil
 }
 
+// topology 是 RabbitMQ 上的队列布置；测试里换一个前缀，不和别的服务抢任务。
+var topology = task.DefaultTopology()
+
 // tasks 返回异步任务和定时任务的登记表。im-server（列出队列和定时任务）和 im-worker（消费）用同一份；
 // 各业务交付项在这里登记自己的任务。
 func tasks(files *file.Service, spaces *space.Service, admins *admin.Service, chain *audit.Chain, cards *notice.Cards, cleaner *retention.Cleaner, signOn *sso.Service, indexer *search.Indexer) *task.Registry {
@@ -587,7 +590,7 @@ func worker(ctx context.Context, cfg config.Config) error {
 	signOn := sso.New(sso.Config{DB: db, Sealer: disk.KEK(), Issuer: issuer, Auditor: auditLog, Notices: sso.NoticeClient(root), Log: log})
 	reg := tasks(fileSvc, spaceSvc, adminSvc, audit.NewChain(db, auditLog, cfg.DataDir, log),
 		notice.NewCards(db, orgCache, im.NewAppSender(imStore, nil)), cleaner, signOn, indexer)
-	topo := task.DefaultTopology()
+	topo := topology
 	if indexer != nil {
 		indexer.Backlog = func(ctx context.Context) (int64, error) {
 			return task.Backlog(ctx, mqc, db, topo, search.QueueIndex, search.QueueKB)

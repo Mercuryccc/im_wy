@@ -288,4 +288,18 @@ func TestPassagesHitRate(t *testing.T) {
 	if list := ask("温度"); len(list) != 1 || !strings.Contains(list[0].Snippet, "温度") || list[0].Entry != entries["机房管理制度.pdf"] {
 		t.Errorf("温度 = %+v", list)
 	}
+	// 删掉以后马上找不到，这时索引里还有；索引跟上以后，索引里也没有了。
+	gone := entries["机房管理制度.pdf"]
+	e.exec(t, "UPDATE space_entries SET trash_id = id WHERE id = ?", gone)
+	if list := ask("温度"); len(list) != 0 || e.source(t, kb, entryKey(gone)) == nil {
+		t.Errorf("删掉文件以后还找到 %+v", list)
+	}
+	e.entriesChanged(t, gone)
+	if err := e.run(t); err != nil {
+		t.Fatal(err)
+	}
+	e.x.refresh(t, kb)
+	if d := e.source(t, kb, entryKey(gone)); d != nil {
+		t.Errorf("索引里还有 %v", d)
+	}
 }

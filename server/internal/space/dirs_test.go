@@ -132,7 +132,8 @@ func TestDelete(t *testing.T) {
 	top := e.mkdir(t, li, sp, 0, "上级")
 	a := e.mkdir(t, li, sp, top, "资料")
 	b := e.mkdir(t, li, sp, a, "内层")
-	f1, f2 := e.put(t, sp, b, "1.txt", 1, 0), e.put(t, sp, b, "2.txt", 2, 0)
+	f1 := e.put(t, sp, b, "1.txt", 1, 0)
+	f2, _ := e.putFile(t, li, sp, b, "2.txt", "ab")
 	e.share(t, sp, a, qian, "edit")
 	e.share(t, sp, b, wang, "view")
 	path := func(id int64) string { return fmt.Sprintf("/%d/entries/%d", sp, id) }
@@ -143,6 +144,14 @@ func TestDelete(t *testing.T) {
 	}
 	wantCode(t, e.call(t, qian, "POST", path(a)+"/move", fmt.Sprintf(`{"parent_id": %d}`, b), 403, nil), protocol.CodeForbidden)
 	wantCode(t, e.call(t, qian, "POST", path(b)+"/move", fmt.Sprintf(`{"parent_id": %d}`, top), 404, nil), protocol.CodeNotFound)
+	for _, id := range []int64{b, f2} { // 里面的能改名，只读的人不能
+		var out protocol.SpaceEntry
+		if e.call(t, qian, "PATCH", path(id), fmt.Sprintf(`{"name": "改过%d"}`, id), 200, &out); out.Name != fmt.Sprintf("改过%d", id) {
+			t.Errorf("改名后 = %+v", out)
+		}
+		wantCode(t, e.call(t, wang, "PATCH", path(id), `{"name": "x"}`, 403, nil), protocol.CodeSpaceReadOnly)
+	}
+	e.call(t, qian, "PATCH", path(b), `{"name": "内层"}`, 200, nil)
 	e.call(t, qian, "DELETE", path(f1), "", 204, nil)
 	e.flush()
 	e.call(t, li, "DELETE", path(a), "", 204, nil)
