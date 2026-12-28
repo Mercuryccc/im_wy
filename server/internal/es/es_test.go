@@ -54,15 +54,19 @@ func TestErrorsHideContent(t *testing.T) {
 }
 
 func TestUnavailable(t *testing.T) {
-	for status, want := range map[int]bool{429: true, 503: true, 400: false, 404: false, 500: false} {
+	for status, want := range map[int]bool{401: true, 429: true, 503: true, 400: false, 403: false, 404: false, 500: false} {
 		c, _, _ := fake(t, status, `{}`)
 		if err := c.Ping(context.Background()); errors.Is(err, ErrUnavailable) != want {
 			t.Errorf("状态 %d：err = %v，算作不可用应为 %v", status, err, want)
 		}
 	}
+	c, _, _ := fake(t, 401, `{"error":{"type":"security_exception"},"status":401}`)
+	if err := c.Ping(context.Background()); err == nil || !strings.Contains(err.Error(), "口令不对，或者刚启动") {
+		t.Errorf("401：err = %v，应当写明可能的原因", err)
+	}
 	hs := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer hs.Close()
-	c := New(hs.URL, "", "")
+	c = New(hs.URL, "", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := c.Ping(ctx); !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.DeadlineExceeded) {

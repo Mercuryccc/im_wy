@@ -80,6 +80,19 @@ func TestDegradedSearch(t *testing.T) {
 	if _, fail := e.search(t, 9, "q=评审"+conv); fail != "403 not_member" {
 		t.Errorf("不是成员 = %s", fail)
 	}
+	// 刚启动时，存用户的索引还没恢复，返回 401：也算不可用
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	e.x = NewIndex(es.New(srv.URL, "", ""), "")
+	if res, fail := e.search(t, 1, "q=评审"+conv); fail != "" || !res.Degraded || res.Total != 3 {
+		t.Errorf("401 时会话内搜索 = %+v，%s", res, fail)
+	}
+	if _, fail := e.search(t, 1, "q=评审"); fail != "503 unavailable" {
+		t.Errorf("401 时全局搜索 = %s", fail)
+	}
+	if st, _, err := e.x.Status(t.Context()); err != nil || st.Health != protocol.MonitorESUnavailable {
+		t.Errorf("401 时监控页的状态 = %+v，%v", st, err)
+	}
 	e.x = nil // 没有设置 Elasticsearch 时会话内搜索也能用
 	wantSeqs(t, "没有设置 Elasticsearch", e.found(t, 1, "q=评审"+conv), 6, 3, 1)
 }
