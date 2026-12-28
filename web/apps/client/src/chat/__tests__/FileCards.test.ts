@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import type { MessageFile, UploadSnapshot } from '@im/core'
+import type { DownloadSnapshot, MessageFile, UploadSnapshot } from '@im/core'
 import FileCard from '../FileCard.vue'
 import TransferPanel from '../TransferPanel.vue'
 import UploadCard from '../UploadCard.vue'
@@ -87,7 +87,11 @@ describe('文件消息卡片', () => {
   it('点过下载显示“已开始下载”；本人秒传发出的只显示秒传完成，没有操作', async () => {
     const wrapper = track(mount(FileCard, { props: { ...base, downloaded: true } }))
     expect(wrapper.get('.xff .ok').text()).toBe('已开始下载')
-    await wrapper.setProps({ mine: true, instant: true, downloaded: false })
+    // 桌面端断开了：不能打着勾说已开始
+    await wrapper.setProps({ interrupted: true })
+    expect(wrapper.get('.xff').text()).toContain('下载已中断')
+    expect(wrapper.find('.xff .ok').exists()).toBe(false)
+    await wrapper.setProps({ mine: true, instant: true, downloaded: false, interrupted: false })
     expect(wrapper.get('.xff .ok').text()).toBe('秒传完成（服务器已有相同文件）')
     expect(buttons(wrapper)).toEqual([])
   })
@@ -142,11 +146,38 @@ describe('传输列表', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
 
-  it('桌面端下载到本机的记录显示“已接收”，失败的显示“下载失败”', async () => {
-    const wrapper = track(mount(TransferPanel, { props: { uploads: [], downloads: [{ ...downloads[0]!, state: 'saved' as const }] } }))
-    expect(wrapper.get('.tq small').text()).toMatch(/^已接收 · 2\.4 MB · \d\d:\d\d$/)
-    await wrapper.setProps({ downloads: [{ ...downloads[0]!, state: 'failed' as const }] })
-    expect(wrapper.get('.tq small').text()).toMatch(/^下载失败 · /)
+  it('桌面端的下载：进行中显示进度，断开后能继续、能取消，下完显示“已接收”', async () => {
+    const job = (over: Partial<DownloadSnapshot>): DownloadRecord[] => [
+      { ...downloads[0]!, job: { id: 'd1', fileId: 502, name: 'V1 技术设计.docx', path: 'D:\\a.docx', size: 100 * MB, received: 58 * MB, speed: 46 * MB, phase: 'running', createdAt: 0, ...over } },
+    ]
+    const wrapper = track(mount(TransferPanel, { props: { uploads: [], downloads: job({}) } }))
+    expect(wrapper.get('.lb').text()).toBe('进行中1')
+    expect(wrapper.get('.tq small').text()).toBe('58% · 46 MB/s')
+    expect(wrapper.get('.prog i').attributes('style')).toContain('58%')
+    expect(buttons(wrapper).slice(1)).toEqual(['取消'])
+
+    await wrapper.setProps({ downloads: job({ phase: 'interrupted' }) })
+    expect(wrapper.get('.tq small').text()).toBe('网络中断，已暂停在 58%')
+    await wrapper.get('button[aria-label="继续下载 V1 技术设计.docx"]').trigger('click')
+    await wrapper.get('button[aria-label="取消下载 V1 技术设计.docx"]').trigger('click')
+    expect([wrapper.emitted('resume'), wrapper.emitted('cancel'), wrapper.emitted('open')]).toEqual([[['d1']], [['d1']], undefined])
+
+    await wrapper.setProps({ downloads: job({ phase: 'failed', error: new TypeError('x') }) })
+    expect(wrapper.get('.tq small').text()).toBe('网络连接失败，请稍后重试')
+    expect(buttons(wrapper).slice(1)).toEqual(['重试', '取消'])
+
+    await wrapper.setProps({ downloads: job({ phase: 'done', finishedAt: downloads[0]!.at }) })
+    expect(wrapper.get('.lb').text()).toBe('已完成1')
+    expect(wrapper.get('.tq small').text()).toMatch(/^已接收 · 100 MB · \d\d:\d\d$/)
+    expect(buttons(wrapper)).toHaveLength(1)
+  })
+
+  it('桌面端说明没下完就退出的怎么接着下；浏览器端没有这一条', () => {
+    const tips = () => track(mount(TransferPanel, { props: { uploads: [], downloads: [] } })).get('.tips').text()
+    expect(tips()).not.toContain('退出程序')
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    expect(tips()).toContain('没下完就退出程序的下载，重新点下载、选原来的位置，会接着下。')
+    vi.unstubAllGlobals()
   })
 
   it('网络中断的项文字用警示色；没有记录时给出说明', async () => {

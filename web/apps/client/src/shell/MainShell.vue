@@ -4,7 +4,7 @@
  * 这里把 session 接到各部分：会话列表 → 聊天区；通讯录；工作台；文件库；AI 助手；个人设置；搜索页（左栏仍是会话列表）。
  * 弹窗、抽屉都在工作区或窗口内部（原型：遮罩盖住工作区，不盖导航栏）。
  */
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import AiNav from '../ai/AiNav.vue'
 import AiPane from '../ai/AiPane.vue'
 import { askable, askOpen } from '../ai/file-ask'
@@ -25,6 +25,7 @@ import { APP_VERSION } from '../client'
 import { aiProblem, aiStatus, mayUsePublic, PUBLIC_NOTE } from '../im/ai'
 import { blockedOffline, groupOnline, needsServer, reachCount, serverDown, waiting } from '../im/direct'
 import { logout } from '../im/session'
+import { imageViewerOpen, transferPanelReachable } from '../im/transfers'
 import SettingsNav, { type SettingsSection } from '../settings/SettingsNav.vue'
 import SettingsPane from '../settings/SettingsPane.vue'
 import SearchPane from '../search/SearchPane.vue'
@@ -108,6 +109,9 @@ function openGroupSettings(convId: number, tab?: 'members' | 'robots' | 'setting
 }
 // 遮罩不盖会话列表和导航栏：换会话、换页面时一起关
 watch([view, activeConvId], () => drawer.value?.close())
+watchEffect(() => {
+  transferPanelReachable.value = view.value === 'messages' && !!activeConversation.value && !previewing.value && !imageViewerOpen.value
+})
 </script>
 
 <template>

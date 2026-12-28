@@ -8,6 +8,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect
 import { formatFileSize, type MessageFile } from '@im/core'
 import ImIcon from '../components/ImIcon.vue'
 import { imageEntry, loadImage } from '../im/images'
+import { imageViewerOpen } from '../im/transfers'
 
 const props = defineProps<{
   images: MessageFile[]
@@ -69,12 +70,14 @@ function onKey(e: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  imageViewerOpen.value = true
   restoreFocus = document.activeElement as HTMLElement | null
   document.addEventListener('keydown', onKey, true)
   void nextTick(() => closeBtn.value?.focus())
 })
 
 onBeforeUnmount(() => {
+  imageViewerOpen.value = false
   document.removeEventListener('keydown', onKey, true)
   restoreFocus?.focus?.()
 })

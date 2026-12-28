@@ -344,10 +344,11 @@ onMounted(() => props.keyboard && nextTick(() => menu.value?.querySelector<HTMLE
 .awa .btn svg {
   color: var(--ink3);
 }
+/* 这块底色比别处的 AI 卡片亮，--ink3 在深色下不够清楚 */
 .cap {
   margin: auto 0 0;
   font-size: 12px;
   line-height: 18px;
-  color: var(--ink3);
+  color: var(--ink2);
 }
 </style>

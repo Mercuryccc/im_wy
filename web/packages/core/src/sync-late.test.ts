@@ -799,6 +799,25 @@ describe('清理聊天记录缓存', () => {
     expect(await seqs()).toEqual(range(301, 500))
   })
 
+  it('缺文件的消息清掉以后补上了文件：不单独写回来，中间不缺一段', async () => {
+    const o = await logged(20)
+    const { s, msgs, engine, go, arrive, seqs } = o
+    arrive({ ...m(1, 21, 121, 'p2p'), kind: 'file', content: { file: { id: 0, name: '方案.zip', size: 1 } } } as StoredMessage)
+    await run()
+    // 正在重取时清理；之后又来了 300 条，最近一页里没有它
+    go('reconnecting')
+    msgs.get(1)!.push(...Array.from({ length: 300 }, (_, i) => m(1, 22 + i, 200 + i)))
+    msgs.get(1)![20] = { ...m(1, 21, 121, 'p2p'), kind: 'file', content: { file: { id: 7, name: '方案.zip', size: 1 } } } as StoredMessage
+    s.fail = () => new Promise((r) => setTimeout(r, 500, false))
+    go('online')
+    void engine.clearSynced()
+    await run(3000)
+    s.fail = undefined
+    await run(900_000)
+    expect(await seqs()).toEqual(range(122, 321))
+    expect(await o.store.getMeta('files.missing')).toBeUndefined()
+  })
+
   it('没清成：报错，作废的那一页照样补回来', async () => {
     const { store, engine, msgs, go, seqs } = await logged(20)
     go('reconnecting')
@@ -882,8 +901,8 @@ describe('清理聊天记录缓存', () => {
     expect(engine.myId).toBe(9)
   })
 
-  /** 第一次读完本地最大序号之后，马上清理完，再把读到的旧序号交回去。 */
-  const clearAfterRead = (o: Awaited<ReturnType<typeof logged>>) => {
+  /** 第一次读完本地最大序号之后马上清理，等清完（at 是 start 时等刚开始删）再把读到的旧序号交回去。 */
+  const clearAfterRead = (o: Awaited<ReturnType<typeof logged>>, at: 'start' | 'end' = 'end') => {
     const read = o.store.getLocalMaxSeq
     let done = false
     o.store.getLocalMaxSeq = async (id) => {
@@ -892,7 +911,10 @@ describe('清理聊天记录缓存', () => {
         done = true
         const clear = o.store.clearSynced!
         await new Promise<void>((cleared) => {
-          o.store.clearSynced = () => clear().finally(cleared)
+          o.store.clearSynced = () => {
+            if (at === 'start') cleared()
+            return clear().finally(cleared)
+          }
           void o.engine.clearSynced()
         })
       }
@@ -923,6 +945,15 @@ describe('清理聊天记录缓存', () => {
     await o.engine.sendMessage(1, 'text', { text: '刚发的' })
     await run(1_000)
     expect(await o.seqs()).toEqual(range(1, 41))
+  })
+
+  it.each(['start', 'end'] as const)('补传后补拉刚读完序号就清理（%s）：照样拉回最近一页，不会只剩新来的', async (at) => {
+    const o = await logged(500)
+    o.msgs.get(1)!.push(m(1, 501, 900))
+    clearAfterRead(o, at)
+    await o.engine.catchUp(1)
+    await run(1_000)
+    expect(await o.seqs()).toEqual(range(302, 501))
   })
 
   it('上一次对账还在写时清理：再完整对一次，期间新来的只算一条未读', async () => {
