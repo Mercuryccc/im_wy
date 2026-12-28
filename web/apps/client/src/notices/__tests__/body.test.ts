@@ -155,9 +155,19 @@ describe('公告正文', () => {
       expect(JSON.stringify(render(over))).toContain('第二行')
     })
 
-    it('跨行只算到表尾：每行一格 100 × 1000，只有一行时留着，多行时去掉', () => {
+    it('跨行只算到最后一行：每行一格 100 × 1000，只有一行时留着，多行时去掉', () => {
       expect(spans(table([cell(100, 1000)]))).toBe(2)
       expect(spans(table(...times(300, () => [cell(100, 1000)])))).toBe(0)
+    })
+
+    it('跨行不出所在的 thead、tbody：表头跨下来的不占正文的列，正文自己排得太宽的去掉', () => {
+      const parts = (head: Fake[][], body: Fake[][], tag = 'thead') => el('table', {}, ...[[tag, head], ['tbody', body]].map(([name, rows]) => el(name as string, {}, ...(rows as Fake[][]).map((cells) => el('tr', {}, ...cells)))))
+      expect(spans(parts([times(100, (c) => cell(1, 100 - c))], times(99, (k) => [cell(k + 1, 1000)])))).toBe(0)
+      const wide = [times(60, () => cell(1, 3))]
+      const body = times(5, () => times(60, () => cell(1, 1)))
+      expect([spans(parts(wide, body)), spans(parts(wide, body, 'tbody'))]).toEqual([60, 60])
+      // 表尾的标签会去掉，里面的行直接放在表里，也自成一组；连着的行仍算一组
+      expect([spans(parts(wide, body, 'tfoot')), spans(el('table', {}, ...[...wide, ...body].map((cells) => el('tr', {}, ...cells))))]).toEqual([60, 0])
     })
 
     it('每行 44 格、每格 20 × 50，共 45 行：去掉', () => {

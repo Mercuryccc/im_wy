@@ -16,27 +16,43 @@ const MAX_DEPTH = 100
 /** 一张表格算上跨列、跨行后最多多少列，和服务端 server/internal/notice/body.go 一致。 */
 const MAX_COLUMNS = 100
 
-/** 一张表里的各行；嵌套的表另算。 */
-function rowsOf(node: Node, tags: string[], out: Element[] = []): Element[] {
+/** 一行里的单元格；嵌套的表另算。 */
+function cellsOf(node: Node, out: Element[] = []): Element[] {
   for (const child of Array.from(node.childNodes)) {
     const tag = child.nodeName.toLowerCase()
-    if (tags.includes(tag)) out.push(child as Element)
-    else if (tag !== 'table' && !DROPPED.has(tag)) rowsOf(child, tags, out)
+    if (tag === 'td' || tag === 'th') out.push(child as Element)
+    else if (tag !== 'table' && !DROPPED.has(tag)) cellsOf(child, out)
+  }
+  return out
+}
+
+/** 一张表里的各行，按组分开：每个 thead、tbody 各是一组，直接放在表里、连着的行是一组（tfoot 的标签会去掉，里面的行也算）。 */
+function rowGroups(node: Node, out: Element[][] = [[]]): Element[][] {
+  for (const child of Array.from(node.childNodes)) {
+    const tag = child.nodeName.toLowerCase()
+    if (tag === 'tr') out.at(-1)!.push(child as Element)
+    else if (tag === 'thead' || tag === 'tbody') {
+      out.push([])
+      rowGroups(child, out).push([])
+    } else if (tag !== 'table' && !DROPPED.has(tag)) rowGroups(child, out)
   }
   return out
 }
 
 /**
- * 这张表的跨列、跨行能不能留：按 HTML 的占位规则逐行算每格落在第几列，跨行只算到表尾，超过 MAX_COLUMNS 列就不留。
+ * 这张表的跨列、跨行能不能留：按 HTML 的占位规则逐行算每格落在第几列，跨行只算到本组的最后一行，哪一组超过 MAX_COLUMNS 列就不留。
  * 只限单个单元格不够：上面各行跨下来的会把后面的往右挤，列数越来越多，浏览器排版很久。
  */
 function spansFit(table: Node): boolean {
-  const rows = rowsOf(table, ['tr'])
+  return rowGroups(table).every(groupFits)
+}
+
+function groupFits(rows: Element[]): boolean {
   /** 每一列还被上面的单元格占着几行。 */
   const held: number[] = []
   for (const [r, row] of rows.entries()) {
     let col = 0
-    for (const cell of rowsOf(row, ['td', 'th'])) {
+    for (const cell of cellsOf(row)) {
       const { colspan = 1, rowspan = 1 } = attrsOf('td', cell)
       while (held[col]) col += 1
       if (col + Number(colspan) > MAX_COLUMNS) return false
