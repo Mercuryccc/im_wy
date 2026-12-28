@@ -77,7 +77,7 @@ func TestDocumentedLimits(t *testing.T) {
 	orgH := org.NewHandler(org.New(org.Config{Presences: struct{ org.Presences }{}, Avatars: struct{ org.Avatars }{}}), login, user, device)
 	adminH := admin.NewHandler(admin.New(admin.Config{}), login, who)
 	auditH := audit.NewHandler(audit.NewService(nil, nil, audit.NewChain(nil, nil, "", nil), nil, nil, nil), login, user)
-	fileH := file.NewHandler(file.New(file.Config{}), login, who)
+	fileH := file.NewHandler(file.New(file.Config{}), login, func(c *gin.Context) (int64, string, []byte) { return user(c), device(c), nil })
 	searchH := search.NewHandler(search.NewService(nil, nil, nil, nil), login, user)
 	dir := t.TempDir()
 	if err := ca.Init(dir, []string{"im.internal"}, time.Now()); err != nil {
