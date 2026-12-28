@@ -37,12 +37,13 @@ function desktopDownload(t: Terminal) {
     segment: 1024 * 1024,
     sleep: async () => undefined,
     sink: {
+      target: async () => null,
       open: async () => part.length,
       write: async (_path, _sha, offset, data) => {
         part = Buffer.concat([part.subarray(0, offset), Buffer.from(data)])
         await hooks.written(part.length)
       },
-      finish: async (_path, sha, size) => part.length === size && sha256(part) === sha && saved.push(part) > 0,
+      finish: async (path, sha, size) => (part.length === size && sha256(part) === sha && saved.push(part) ? path : null),
       discard: async () => void (part = Buffer.alloc(0)),
     },
   })
