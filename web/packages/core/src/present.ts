@@ -408,6 +408,7 @@ const URL_AT = /https?:\/\/[^\s<>"'`，。；！？、（）【】《》“”]+
  * 高亮，http/https 网址可点击，其余按纯文本。从头到尾只扫一遍：@ 的人再多、正文再长也不慢。
  */
 export function splitText(text: string, mentions: MentionName[] = []): TextSegment[] {
+  if (!text) return [] // 没有正文的消息，内容里没有 text
   const named = new Map<string, MentionName>()
   for (const m of mentions) if (!m.all && m.name && !named.has(m.name)) named.set(m.name, m)
   // 姓名长的在前，避免“@王强”吃掉“@王强强”的前半段

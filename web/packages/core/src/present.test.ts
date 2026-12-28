@@ -261,6 +261,10 @@ describe('正文切分', () => {
     expect([answersMe(answer, { type: 'group' }, 9), answersMe(answer, { type: 'group' }, 17), answersMe(answer, { type: 'app' }, 9)]).toEqual([true, false, false])
   })
 
+  it('没有正文：没有片段', () => {
+    for (const text of ['', undefined as unknown as string]) expect(splitText(text, [{ name: '王强', userId: 9 }])).toEqual([])
+  })
+
   it('5000 字全是 @、被 @ 的有 500 人：很快切完', () => {
     const people = Array.from({ length: 500 }, (_, i) => ({ name: `王${String.fromCharCode(0x4e00 + i)}`, userId: i + 1 }))
     const start = performance.now()
