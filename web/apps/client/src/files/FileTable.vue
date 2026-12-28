@@ -14,6 +14,8 @@ withDefaults(
     rows: FileRow[]
     /** 后四列的表头。 */
     heads?: [string, string, string, string]
+    /** 最后一列是所在位置（最近、搜索结果）：比知识库状态长，给宽一些。 */
+    places?: boolean
     selected?: number
     label?: string
   }>(),
@@ -31,6 +33,7 @@ function onName(row: FileRow): void {
 <template>
   <section
     class="card tblw ftb"
+    :class="{ places }"
     :aria-label="label"
   >
     <table class="tbl">
@@ -172,6 +175,11 @@ function onName(row: FileRow): void {
 }
 .w-kb {
   width: 184px;
+}
+@container (min-width: 900px) {
+  .places .w-kb {
+    width: 296px;
+  }
 }
 .tbl td {
   height: 56px;

@@ -56,7 +56,7 @@ describe('列表', () => {
     expect(cells()).toEqual([
       '对话助手|deepseek-chatDeepSeek · 公网大模型没开，用不上|qwen-32b单位大模型平台 · 内网平台|qwen-72b（单位大模型平台）、deepseek-chat（DeepSeek）|允许|信息技术部、综合办公室',
       '会话总结|qwen-72b单位大模型平台 · 内网平台|deepseek-chatDeepSeek · 没有允许公网，用不上|—|关闭|—',
-      '写作辅助|old旧平台 · 已停用，用不上|—|qwen-32b（单位大模型平台）（不起作用）|允许|全员',
+      '写作辅助|old旧平台 · 已停用，用不上|—|不起作用：qwen-32b（单位大模型平台）|允许|全员',
       '知识库问答|未配置|—|不能选|允许|没有选部门',
     ])
     expect([off('知识库问答 首选模型'), off('知识库问答 备选模型')]).toEqual([false, true])

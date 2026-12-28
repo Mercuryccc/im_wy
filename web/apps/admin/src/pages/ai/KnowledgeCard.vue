@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 知识库索引（原型 AdminAIUsage）：文件库的文件进了多少、哪些没有进去、为什么。个人空间、群空间的文件不给文件名，不显示。 */
+import { fileBadge } from '@im/core'
 import type { AIKBJob, AIKBJobQuery } from '@im/protocol'
 import { computed, ref, watch } from 'vue'
 import { getKBStats, listKBJobs, rebuildKB, retryKB } from '../../api/ai'
@@ -156,7 +157,11 @@ async function rebuild(): Promise<void> {
       </template>
       <template #cell-file_name="{ row }">
         <template v-if="row.file_name">
-          {{ row.file_name }}
+          <span
+            class="type"
+            :class="fileBadge(row.file_name).cls"
+            aria-hidden="true"
+          >{{ fileBadge(row.file_name).label }}</span>{{ row.file_name }}
         </template><span
           v-else
           class="quiet"
@@ -197,6 +202,10 @@ dl > div:first-child { border-left: 0; }
 dd { margin: 0; font-size: 12px; }
 dd b { margin-right: 4px; font-size: 14px; font-weight: 700; color: var(--ink); }
 div:first-child > dd b { font-size: 20px; }
+.type { display: inline-block; width: 28px; height: 28px; margin-right: 8px; border-radius: 6px; background: var(--neu-bg); color: var(--neu-tx); font-size: 9px; line-height: 28px; font-weight: 700; text-align: center; vertical-align: middle; }
+.type.doc { background: var(--doc); color: var(--doc-tx); }
+.type.xls { background: var(--xls); color: var(--xls-tx); }
+.type.pdf { background: var(--pdf); color: var(--pdf-tx); }
 .quiet { color: var(--ink3); }
 .why { margin-left: 8px; font-size: 13px; }
 </style>

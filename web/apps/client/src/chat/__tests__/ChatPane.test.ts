@@ -341,7 +341,7 @@ describe('文件上传', () => {
     h.files.createUpload.mockRejectedValue(new ApiError(403, 'forbidden', ''))
     const w = await open(upTo(2))
     await w.get('.chat-pane').trigger('dragenter', { dataTransfer: drop([]) })
-    expect(w.get('.drop').text()).toContain('松开鼠标，发送给「运维值班」')
+    expect(w.get('.drop').text()).toContain('松开鼠标，发送给“运维值班”')
     await w.get('.chat-pane').trigger('drop', { dataTransfer: drop(['folder', new File(['1'], 'a.exe'), new File(['1'.repeat(1001)], 'b.txt'), new File(['1'], 'c.txt')]) })
     expect(w.find('.drop').exists()).toBe(false)
     await vi.waitFor(() => expect(w.get('.stream .xf .bad').text()).toContain('没有权限上传到这里'))

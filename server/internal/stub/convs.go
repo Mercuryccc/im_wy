@@ -126,6 +126,14 @@ func convMaxSeq(c *conv, m *member) int64 {
 	return m.leftSeq
 }
 
+// convNameSeen 是成员看到的群名：离开以后一直是离开时的。
+func convNameSeen(c *conv, m *member) string {
+	if convActive(m) {
+		return c.name
+	}
+	return m.leftName
+}
+
 // convVisible 判断序号为 seq 的消息是否在本人的可见范围内。
 func convVisible(c *conv, m *member, seq int64) bool {
 	return seq > m.joinedSeq && seq <= convMaxSeq(c, m)
@@ -290,7 +298,7 @@ func (s *Server) convDepart(c *conv, ids []int64, status string, sc protocol.Sys
 	msg := s.convSystem(c, sc)
 	for _, id := range ids {
 		m := c.members[id]
-		m.status, m.leftSeq, m.leftAt = status, msg.Seq, msg.CreatedAt
+		m.status, m.leftSeq, m.leftAt, m.leftName = status, msg.Seq, msg.CreatedAt, c.name
 		if status != protocol.ConvStatusDissolved {
 			m.role = protocol.ConvRoleMember
 		}
@@ -1426,7 +1434,7 @@ func (s *Server) convRecordTitle(src *conv, u *user) string {
 	var title string
 	switch src.typ {
 	case protocol.ConvTypeGroup:
-		title = src.name + "的聊天记录"
+		title = convNameSeen(src, src.members[u.id]) + "的聊天记录"
 	case protocol.ConvTypeDirect:
 		title = u.name + "和" + s.users[convPeer(src, u.id)].name + "的聊天记录"
 	case protocol.ConvTypeSelf:

@@ -12,7 +12,7 @@ const rows = computed(() => {
   return [
     ['自动备份', p.times.length ? `每天 ${p.times.join('、')}` : '没有设置'],
     ['下一次', next ? shortTime(next) : '—'],
-    ['保留', `最近 ${p.keep} 份`],
+    ['保留', p.keep ? `最近 ${p.keep} 份` : '没有设置'],
     ['备份到', p.target || '—'],
     ['剩余空间', p.target_free_bytes == null ? '不知道' : fileSize(p.target_free_bytes)],
   ]

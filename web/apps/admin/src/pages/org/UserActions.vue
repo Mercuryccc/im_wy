@@ -136,7 +136,7 @@ const finish = (all: AdminUser[]): Promise<void> => run(async () => {
 
 async function enable(u: AdminUser): Promise<void> {
   const detail = '可以用原来的密码登录，重新加入所属部门的部门群。禁用时撤销的管理角色、转走的群主、删除的文件夹共享都不恢复。'
-  if (!(await confirmDanger(`恢复${labelOf(u)}的账号？`, { title: '恢复账号', detail, confirmText: '恢复账号' }))) return
+  if (!(await confirmDanger(`恢复${labelOf(u)}的账号？`, { title: '恢复账号', detail, confirmText: '恢复账号', danger: false }))) return
   await run(async () => {
     emit('changed', await enableUser(u.id))
     okResult(`已恢复${u.display_name}的账号`)
@@ -213,7 +213,7 @@ async function saveRoles(): Promise<void> {
   const was = u.roles.some((r) => r.role === 'sysadmin')
   const question = was ? `撤销${labelOf(u)}的系统管理员？` : `把${labelOf(u)}设为系统管理员？`
   const detail = was ? '保存后立即不能再管理系统设置和全部人员。' : '系统管理员能管理全部人员、部门和系统设置，包括禁用其他系统管理员。'
-  if (was !== form.sysadmin && !(await confirmDanger(question, { title: '修改系统管理员', detail, confirmText: was ? '撤销' : '设为系统管理员' }))) return
+  if (was !== form.sysadmin && !(await confirmDanger(question, { title: was ? '撤销系统管理员' : '设为系统管理员', detail, confirmText: was ? '撤销' : '设为系统管理员' }))) return
   await run(async () => {
     const roles = [...(form.sysadmin ? [{ role: 'sysadmin' }] : []), ...form.admins.map((dept_id) => ({ role: 'dept_admin', dept_id }))]
     emit('changed', await setRoles(u.id, roles))
@@ -317,7 +317,7 @@ defineExpose({ start, resetting })
         kind="warn"
         class="more"
       >
-        调走后，{{ namesOf(losing) }}不再是「{{ store.path(form.from!) }}」的部门管理员，需要时在新部门重新任命。{{ unmanaged }}
+        调走后，{{ namesOf(losing) }}不再是“{{ store.path(form.from!) }}”的部门管理员，需要时在新部门重新任命。{{ unmanaged }}
       </NoteBar>
     </template>
     <template v-else-if="mode === 'roles'">

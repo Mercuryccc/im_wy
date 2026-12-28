@@ -13,7 +13,11 @@ const hits = ref<OpenGroupOption[]>([])
 const loading = ref(false)
 const { select, clear } = useHighlight()
 const options = computed(() => hits.value.filter((h) => !picked.value.some((g) => g.id === h.id)))
-const values = computed({ get: () => picked.value, set: (v: OpenGroupRef[]) => (picked.value = v.map(({ id, name }) => ({ id, name }))) })
+/** 下拉框的值带上群名：已保存的群不在选项里也能显示。 */
+const values = computed({
+  get: () => picked.value.map((g) => ({ ...g, label: g.name || `群 #${g.id}` })),
+  set: (v: OpenGroupRef[]) => (picked.value = v.map(({ id, name }) => ({ id, name }))),
+})
 
 let seq = 0
 async function search(q: string): Promise<void> {

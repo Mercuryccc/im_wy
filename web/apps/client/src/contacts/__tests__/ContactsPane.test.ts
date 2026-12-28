@@ -130,6 +130,14 @@ describe('通讯录', () => {
     expect(wrapper.get('.tfo').text().replace(/\s+/g, ' ')).toContain('共 3 人 · 在线 1 人')
   })
 
+  it('没有共同的群：说明用次要的颜色，有群名时不用', async () => {
+    vi.mocked(im.convs.commonGroups).mockResolvedValue({ items: [] })
+    const wrapper = mountPane()
+    await flushPromises()
+    await pick(wrapper, '李娜')
+    expect([wrapper.get('.gtx').text(), wrapper.get('.gtx').classes()]).toEqual(['还没有共同的群', ['gtx', 'none']])
+  })
+
   it('点一行打开资料卡：字段可见性同样生效；发消息走单聊', async () => {
     vi.mocked(im.org.user).mockResolvedValue(LI)
     const wrapper = mountPane()

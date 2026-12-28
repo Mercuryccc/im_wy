@@ -175,7 +175,7 @@ const reviewer = computed(() => {
 const status = computed(() => {
   const id = registration.value?.username ?? ''
   if (registration.value?.status === 'approved') {
-    return { kind: 's-ok', icon: 'check-circle' as IconName, label: '已通过', title: '账号已开通', text: `你的申请已审核通过，现在可以用工号 ${id} 和注册时设置的密码登录。首次登录后请在「个人设置」里完善签名和分机。` }
+    return { kind: 's-ok', icon: 'check-circle' as IconName, label: '已通过', title: '账号已开通', text: `你的申请已审核通过，现在可以用工号 ${id} 和注册时设置的密码登录。首次登录后请在“个人设置”里完善签名和分机。` }
   }
   if (registration.value?.status === 'rejected') {
     return { kind: 's-bad', icon: 'info' as IconName, label: '已退回', title: '申请被退回', text: '管理员没有通过这次申请，账号还不能登录。请按退回原因修改后重新提交。' }

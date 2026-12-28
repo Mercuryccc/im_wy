@@ -133,7 +133,7 @@ function onCreated(res: AdminUserCreateResponse): void {
       </el-button>
     </template>
     <NoteBar>
-      组织由本系统维护：人员和部门在这里新建和编辑{{ auth.isSysadmin ? '，也可以用 Excel 模板批量导入' : '' }}；自助注册的账号审核通过后加入。
+      组织由本系统维护：{{ auth.isSysadmin ? '人员和部门在这里新建和编辑，也可以用 Excel 模板批量导入' : '人员在这里新建和编辑，部门由系统管理员维护' }}；自助注册的账号审核通过后加入。
       <template
         v-if="auth.isSysadmin"
         #extra
@@ -180,7 +180,7 @@ function onCreated(res: AdminUserCreateResponse): void {
             type="primary"
             @click="deptActions?.showAdmins()"
           >
-            更换
+            {{ depts.byId.value.get(deptId)?.admins.length ? '更换' : '设置' }}
           </el-button>
         </template>
       </DeptTree>
@@ -213,7 +213,7 @@ function onCreated(res: AdminUserCreateResponse): void {
         <div class="account">
           <div>
             <b>账号状态</b>
-            <span v-if="user.builtin">内置管理员账号不受停用规则影响。</span>
+            <span v-if="user.builtin">内置管理员账号不受禁用规则影响。</span>
             <span v-else>{{ user.state === 'disabled' ? '禁用后不能登录，历史消息保留。' : '启用后可以登录桌面端、手机 App 和网页。' }}</span>
           </div>
           <template v-if="user.builtin">

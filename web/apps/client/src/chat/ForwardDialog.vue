@@ -77,7 +77,7 @@ async function submit(): Promise<void> {
     results.value = all
     return
   }
-  toast(all.length === 1 ? `已转发给「${all[0]!.target.name}」` : `已转发给 ${all.length} 个会话`, 'ok')
+  toast(all.length === 1 ? `已转发给“${all[0]!.target.name}”` : `已转发给 ${all.length} 个会话`, 'ok')
   emit('close')
 }
 
@@ -226,7 +226,7 @@ function dropBad(): void {
           </li>
         </ul>
         <p class="brief">
-          {{ brief }}
+          <span>{{ brief }}</span>
         </p>
       </div>
     </div>
@@ -344,6 +344,9 @@ function dropBad(): void {
   font-size: 13px;
   line-height: 20px;
   color: var(--ink3);
+}
+/* 截断写在里面一层：写在有内边距的那层，第 4 行会从下边露出一截 */
+.brief span {
   overflow: hidden;
   overflow-wrap: anywhere;
   display: -webkit-box;

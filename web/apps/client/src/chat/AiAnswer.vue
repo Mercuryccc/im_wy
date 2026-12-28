@@ -5,6 +5,7 @@
  */
 import ImIcon from '../components/ImIcon.vue'
 import ImMarkdown from '../components/ImMarkdown'
+import { isAppLink } from '../files/app-link'
 import AiSources from './AiSources.vue'
 import type { AISource } from '@im/protocol'
 import type { AiVM } from './rows'
@@ -46,6 +47,7 @@ const emit = defineEmits<{
       :class="{ live: vm.live === 'streaming' }"
       :text="vm.text"
       :cites="vm.sources?.map((s) => s.no)"
+      :linkable="isAppLink"
       @open="(e, href) => emit('open', e, href)"
       @cite="(no) => emit('source', vm.sources!.find((s) => s.no === no)!)"
     />

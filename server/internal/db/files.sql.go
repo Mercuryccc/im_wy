@@ -1302,6 +1302,28 @@ func (q *Queries) RenameFile(ctx context.Context, arg RenameFileParams) error {
 	return err
 }
 
+const renameMsgFile = `-- name: RenameMsgFile :exec
+UPDATE files SET name = ?, mime = ? WHERE id = ? AND msg_id = ?
+`
+
+type RenameMsgFileParams struct {
+	Name  string
+	Mime  string
+	ID    int64
+	MsgID sql.NullString
+}
+
+// 改消息 msg_id 里的文件名：补传的降级消息用签名里的文件名，不用上传时的。
+func (q *Queries) RenameMsgFile(ctx context.Context, arg RenameMsgFileParams) error {
+	_, err := q.db.ExecContext(ctx, renameMsgFile,
+		arg.Name,
+		arg.Mime,
+		arg.ID,
+		arg.MsgID,
+	)
+	return err
+}
+
 const renameUpload = `-- name: RenameUpload :exec
 UPDATE upload_sessions SET name = ? WHERE id = ?
 `

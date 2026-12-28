@@ -200,6 +200,22 @@ describe('消息与文件设置', () => {
     expect((byText('input', '单文件上限（MB）') as HTMLInputElement).value).toBe('2048')
   })
 
+  it('文件类型：只允许、不允许各举各的例子；保留期写明哪几类会自动清理', async () => {
+    await open(SettingsPage)
+    const hint = () => byText('textarea', '文件扩展名').getAttribute('placeholder')
+    expect(hint()).toBe('例如 exe, bat, msi')
+    await click('.seg button', '只允许列出的')
+    expect(hint()).toBe('例如 docx, xlsx, pdf')
+    expect(pageText()).toContain('聊天消息和文件开启后每天 01:00 清理')
+  })
+
+  it('恢复默认：现在就是默认设置时照实说', async () => {
+    await open(SettingsPage)
+    await click('button', '恢复默认')
+    await shows('现在就是默认设置')
+    expect(saveOff()).toBe(true)
+  })
+
   it('恢复默认：只填进表单，保存才生效', async () => {
     stored = { ...defaults, recall_window: 600, message_retention: { enabled: true, keep_years: 1 } }
     await open(SettingsPage)

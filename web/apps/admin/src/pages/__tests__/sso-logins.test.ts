@@ -34,7 +34,7 @@ describe('最近登录', () => {
     await open(SsoPage)
     const { from } = rangeOf(PERIODS[0]!)
     expect(sent(LOGINS)).toEqual([{ from, limit: 5 }])
-    expect(squash(document.querySelector('.recent h2')!.textContent)).toBe('最近登录今天 · 15 次，2 次没有成功')
+    expect(squash(document.querySelector('.recent h2')!.textContent)).toBe('最近登录今天登录 15 次，2 次未成功')
     expect(recent().map((r) => r.replace(/^\d\d:20\|/, ''))).toEqual([
       '李李娜|单点登录测试系统 · OIDC|成功',
       'IT0099|CAS 测试客户端 · CAS|密码错误',
@@ -59,6 +59,7 @@ describe('最近登录', () => {
   it('全部记录：按系统、结果、日期查，写明登录方式和来源', async () => {
     await open(SsoPage)
     await click('.recent button', '全部记录')
+    expect(squash(document.querySelector('.logins .bar')!.textContent)).toContain('（含退出和退出通知）')
     const row = [...document.querySelectorAll('.logins tbody tr')][4]!
     expect([...row.querySelectorAll('td')].slice(1).map((c) => squash(c.textContent))).toEqual(['李李娜', '单点登录测试系统 · OIDC', '已有会话', '10.10.3.21', '不是接入系统指定的账号'])
     byText('.logins input', '应用').closest<HTMLElement>('.el-select__wrapper')!.click()

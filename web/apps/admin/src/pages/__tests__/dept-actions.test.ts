@@ -24,7 +24,7 @@ describe('部门维护', () => {
     await open(UsersPage)
     await click('.dept', '信息技术部6')
     await click('button', '新建部门')
-    await shows('在「信息技术部」下新建部门')
+    await shows('在“信息技术部”下新建部门')
     on('POST /admin/depts', () => {
       throw new ApiError(409, 'conflict', '', { field: 'name' })
     })
@@ -38,6 +38,14 @@ describe('部门维护', () => {
     await click('button', '创建')
     expect(sent('POST /admin/depts').at(-1)).toEqual({ parent_id: 3, name: '应用开发组', code: undefined })
     expect(current()).toBe('应用开发组0')
+  })
+
+  it('部门管理员写上部门和职务；没有填的只写姓名', async () => {
+    const who = [{ id: 21, display_name: '李娜', dept_name: '信息技术部', title: '部门副主任' }, { id: 17, display_name: '张伟', dept_name: '运维组', title: '' }, { id: 9, display_name: '王强', dept_name: '', title: '' }]
+    on('GET /admin/depts', () => ({ items: DEPTS.map((d) => (d.id === 3 ? { ...d, admins: who } : d)) }))
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    expect([...document.querySelectorAll('.admin > span:last-child')].map((e) => [e.firstChild!.textContent, e.querySelector('small')?.textContent])).toEqual([['李娜', '信息技术部 · 部门副主任'], ['张伟', '运维组'], ['王强', undefined]])
   })
 
   it('编辑只提交改过的字段', async () => {
@@ -113,13 +121,22 @@ describe('部门维护', () => {
     await open(UsersPage)
     await click('.dept', '信息技术部6')
     await click('button', '更换')
-    await shows('「信息技术部」的部门管理员')
+    await shows('“信息技术部”的部门管理员')
     expect(sent('GET /admin/users').at(-1)).toMatchObject({ dept_id: 3, direct_only: true })
     expect(pageText()).not.toContain('将没有群管理员')
     document.querySelector<HTMLElement>('.el-dialog .el-tag__close')!.click()
     await shows('本部门的部门群将没有群管理员；如果开着全员禁言，要重新任命部门管理员才能关闭。')
     await click('button', '保存')
     expect(sent('PUT /admin/depts/3/admins')).toEqual([{ user_ids: [] }])
+  })
+
+  it('还没有部门管理员的写“设置”，有了写“更换”', async () => {
+    await open(UsersPage)
+    await click('.dept', '信息技术部6')
+    expect(byText('.admins-head button', '更换')).toBeTruthy()
+    await click('.dept', '本单位8')
+    await click('.admins-head button', '设置')
+    await shows('“本单位”的部门管理员')
   })
 
   it('更换部门管理员：别人刚换过时换成最新的，不会盖掉', async () => {

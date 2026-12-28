@@ -876,14 +876,14 @@ function openTransferConv(id: number): void {
             name="send-file"
             :size="28"
           />
-          <b>松开鼠标，发送给「{{ conversationTitle(conv) }}」</b>
+          <b>松开鼠标，发送给“{{ conversationTitle(conv) }}”</b>
           <span>单个文件最大 {{ maxFileText }}</span>
         </div>
       </div>
 
       <ImDialog
         v-if="pasted"
-        :title="`发送给「${conversationTitle(conv)}」`"
+        :title="`发送给“${conversationTitle(conv)}”`"
         confirm-text="发送"
         @confirm="confirmPasted"
         @cancel="closePasted"

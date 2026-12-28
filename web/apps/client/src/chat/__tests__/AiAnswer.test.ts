@@ -28,6 +28,15 @@ describe('AI 回答', () => {
     expect(show({ text: '文件库里没有找到相关内容' }).find('.cts').exists()).toBe(false)
   })
 
+  it('外部地址不能点，写出完整地址；本服务器的文件库、公告地址能点', () => {
+    const own = `${location.origin}/spaces/1/entries/2`
+    for (const live of [undefined, 'streaming'] as const) {
+      const w = show({ text: `[原文](https://a.example/x) https://b.example [制度](${own}) [后台](${location.origin}/admin/)`, live })
+      expect(w.findAll('.md a').map((a) => a.attributes('href'))).toEqual([own])
+      expect(w.get('.md').text()).toBe(`原文（https://a.example/x） https://b.example 制度 后台（${location.origin}/admin/）`)
+    }
+  })
+
   it('正在生成：能停止，不能停的只有说明；一直有“正在生成”的标记', async () => {
     const w = show({ text: '生成', live: 'streaming', status: '正在生成…', canStop: true }, true)
     expect([w.attributes('aria-busy'), buttons(w), w.get('.cap').text()]).toEqual(['true', ['停止生成'], '由 AI 生成，仅供参考 · 内网平台 · qwen'])

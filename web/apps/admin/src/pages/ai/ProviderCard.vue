@@ -6,14 +6,14 @@ import { deleteProvider, listProviders, testProvider, updateProvider } from '../
 import { AdminCard, AdminTable, StatusTag, confirmDanger, failResult, okResult, type ColumnDef } from '../../components/common'
 import MenuIcon from '../../components/MenuIcon.vue'
 import ProviderDrawer from './ProviderDrawer.vue'
-import { GONE, confirmSwitch, noteOf, stateOf, usedBy } from './providers'
+import { GONE, KINDS, confirmSwitch, noteOf, stateOf, usedBy } from './providers'
 
 /** 列表换了就告诉页面：能力路由要从这里选模型。 */
 /** used：没有做成，因为还有能力在用它。 */
 const emit = defineEmits<{ change: [rows: AIProvider[]]; used: [] }>()
 
 const columns: ColumnDef[] = [
-  { prop: 'name', label: '名称', width: 220, slot: true },
+  { prop: 'name', label: '名称', width: 264, slot: true },
   { prop: 'kind', label: '类型', width: 112, slot: true, tooltip: false },
   { prop: 'base_url', label: '接口地址', minWidth: 200, slot: true },
   { prop: 'models', label: '可用模型', minWidth: 168, slot: true },
@@ -135,7 +135,7 @@ const ACTIONS = { test, enable: (p: AIProvider) => turn(p, true), disable: (p: A
       </template>
       <template #cell-kind="{ row }">
         <StatusTag
-          :text="row.kind === 'public' ? '公网' : '内网平台'"
+          :text="KINDS.find((k) => k.key === row.kind)?.label ?? row.kind"
           :dot="false"
         />
       </template>

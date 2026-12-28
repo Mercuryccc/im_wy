@@ -76,8 +76,10 @@ function changed(e?: Event): void {
   const nodes = Array.from(box.value.childNodes)
   // 起草内容后面留给接着写的空段落，没写就不算进正文
   if (boxes.includes(nodes.at(-2) as HTMLElement) && isBlank(nodes.at(-1)!)) nodes.pop()
-  model.value = nodesToHtml(nodes)
-  empty.value = !hasText(model.value) && !box.value.querySelector('li, table, hr')
+  // 改完马上读 model 还是改之前的，要用刚算出来的判断
+  const html = nodesToHtml(nodes)
+  model.value = html
+  empty.value = !hasText(html) && !box.value.querySelector('li, table, hr')
   emit('drafted', drafted)
   if ((e as InputEvent | undefined)?.inputType?.startsWith('history')) nextStep()
   refreshState()

@@ -252,6 +252,20 @@ function aiVM(msg: StoredMessage, text: string, byId: Map<string, StoredMessage>
   }
 }
 
+/** 切好的正文：消息行经常整个重算，内容和 @ 到的名字没变就不重切。 */
+const segmented = new WeakMap<TextContent, { text: string; names: string; segments: TextSegment[] }>()
+
+function segmentsOf(content: TextContent, ctx: RowContext): TextSegment[] {
+  const mentions = mentionNames(content, ctx.nameOf)
+  const { text } = content
+  const names = JSON.stringify(mentions)
+  const known = segmented.get(content)
+  if (known && known.text === text && known.names === names) return known.segments
+  const segments = splitText(text, mentions)
+  segmented.set(content, { text, names, segments })
+  return segments
+}
+
 function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: RowContext): MessageVM {
   const mine = msg.sender_kind === 'user' && msg.sender_id === ctx.meId
   const isText = msg.kind === 'text'
@@ -287,7 +301,7 @@ function messageVM(msg: StoredMessage, byId: Map<string, StoredMessage>, ctx: Ro
     time: formatMessageTime(createdAt, ctx.wallNow),
     text: isText ? content.text : messageSummary(msg),
     copy: isText ? content.text : app ? appCopyText(app) : '',
-    segments: isText ? splitText(content.text, mentionNames(content, ctx.nameOf)) : [],
+    segments: isText ? segmentsOf(content, ctx) : [],
     summary: isText ? '' : messageSummary(msg),
     ...fileOf(msg, ctx),
     direct: mine ? delivery(msg, ctx) : undefined,
