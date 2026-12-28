@@ -85,13 +85,13 @@ describe('没打开的群收到系统消息：会话资料跟着变，不重取�
     expect(await (await group({ role: 'owner' })).push('group_dissolved')).toMatchObject({ status: 'dissolved', left_seq: 4, readonly_reason: 'dissolved' })
   })
 
-  it('被移出后又加回来：马上能用，再重取一次会话；没取到也不报错', async () => {
+  it('被移出后又加回来：马上能用，只能看这之后的，再重取一次会话；没取到也不报错', async () => {
     for (const online of [true, false]) {
       const { s, engine, push } = await group({ status: 'removed', left_seq: 3, readonly_reason: 'removed' })
       if (online) s.fetched = { ...s.base, status: 'active', left_seq: undefined, readonly_reason: undefined, joined_seq: 4, max_seq: 4 }
       const c = await push('members_added', { user_ids: [ME] })
       expect([c.status, c.left_seq, c.readonly_reason]).toEqual(['active', undefined, undefined])
-      await vi.waitFor(async () => expect([s.asked, (await engine.getConversation(1))?.joined_seq]).toEqual([['conv'], online ? 4 : 0]))
+      await vi.waitFor(async () => expect([s.asked, (await engine.getConversation(1))?.joined_seq]).toEqual([['conv'], online ? 4 : 3]))
     }
   })
 
