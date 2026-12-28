@@ -136,3 +136,26 @@ func TestFillStops(t *testing.T) {
 		t.Errorf("err = %v，读了 %d 次", err, n)
 	}
 }
+
+// im-worker 要停时重建正好在等 Elasticsearch 恢复：马上停下，不记成失败；下次从头再来，建了一半的删掉。
+func TestReindexStops(t *testing.T) {
+	e, audits := newKBEnv(t), &kbAudit{}
+	e.x.grace, e.in.Auditor = 0, audits
+	e.exec(t, "INSERT INTO job_runs (id, kind, `trigger`, status, started_at, stats) VALUES (1, 'search_reindex', 'imctl', 'running', NOW(3), '{}')")
+	stop := make(chan struct{})
+	close(stop)
+	e.es.refuse = "/im-msg-building/_settings" // 写完了，还没换上
+	if _, err := e.in.reindex(task.WithStop(t.Context(), stop), task.NewJobRun(e.conn, 1)); !errors.Is(err, task.ErrStopped) || len(*audits) != 0 {
+		t.Fatalf("要停时 = %v，操作日志 %v", err, *audits)
+	}
+	if l := e.layout(t, messages); l.buildRev != 1 || len(l.live) != 0 {
+		t.Errorf("停下时的索引 = %+v", l)
+	}
+	e.es.refuse = ""
+	if _, err := e.in.reindex(t.Context(), task.NewJobRun(e.conn, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if l := e.layout(t, messages); l.buildRev != 0 || len(l.orphans) != 0 || len(l.live) != 1 {
+		t.Errorf("再来一次以后的索引 = %+v", l)
+	}
+}
