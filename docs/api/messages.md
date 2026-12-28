@@ -265,7 +265,7 @@
 | `https://<服务器>/notices/{id}` | 公告详情 | 按 [http/notices.md](http/notices.md) 的公告详情接口判断 |
 | `https://<服务器>/spaces/{space_id}/entries/{entry_id}` | 文件库里的文件或文件夹（文件库的“复制链接”，即目录项详情的 `link` 字段） | 按 [http/spaces.md](http/spaces.md) 的空间权限判断：调 `GET /api/v1/spaces/{space_id}/entries/{entry_id}` |
 
-- 适用于卡片按钮、`link` 消息、Markdown 里的链接和文字消息里的网址。
+- 适用于卡片按钮、`link` 消息、Markdown 里的链接和文字消息里的网址。AI 写的内容里只有上表的地址能点，别的只显示文字和完整地址（[http/ai.md](http/ai.md)）。
 - 只认本服务器：地址的主机名和端口与客户端连接的服务器相同，路径完全符合上表。其他地址仍用系统浏览器打开（手机端用系统浏览器或 App 内浏览页）。
 - 打开时调对应的接口，按本人的权限判断；没有权限或已删除时提示“无权访问或内容已删除”，不显示任何内容。不做匿名链接，也不做给外部人员的链接。
 
