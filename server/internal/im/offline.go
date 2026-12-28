@@ -127,7 +127,7 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	if err != nil {
 		return err
 	}
-	if err := s.rateLimit(ctx, "sync.offline", strconv.FormatInt(m.SenderID, 10), limitOffline, "补传得太快了，请稍后再试"); err != nil {
+	if err := s.limitOfflineSender(ctx, m.SenderID); err != nil {
 		return err
 	}
 	msg.prepare = func(ctx context.Context, q *db.Queries, x *Message) error {
@@ -143,6 +143,9 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 		x.HLC = s.clock.clamp(hlc, now)
 		x.CreatedAt = now.UTC().Truncate(time.Millisecond)
 	})
+	if err != nil || dup { // 没有新入库的不算
+		s.refundOfflineSender(ctx, m.SenderID)
+	}
 	if errors.Is(err, ErrNotFound) {
 		return rejected(protocol.OfflineRejectConvNotFound)
 	}
@@ -156,6 +159,27 @@ func (s *Service) syncOffline(ctx context.Context, submitter int64, it protocol.
 	r.Result, r.Seq, r.HLC = protocol.OfflineResultCreated, stored.Seq, strconv.FormatInt(stored.HLC, 10)
 	r.FileAttached = attach != nil
 	return nil
+}
+
+// limitOfflineSender 给发送者算上一条新入库的。超出时 details 带上 sender_id：终端先交别人的，不用陪着等。
+// 在写库以前算，免得拿着会话行锁等 Redis。
+func (s *Service) limitOfflineSender(ctx context.Context, sender int64) error {
+	err := s.rateLimit(ctx, "sync.offline", strconv.FormatInt(sender, 10), limitOffline, "补传得太快了，请稍后再试")
+	var e *Error
+	if errors.As(err, &e) {
+		e.Body.Details["sender_id"] = sender
+	}
+	return err
+}
+
+// refundOfflineSender 还回算上的一条：几台终端同时补传同一条时都算过，只有一台入库。还不回去只是早一点被限，不影响这一条的结果。
+func (s *Service) refundOfflineSender(ctx context.Context, sender int64) {
+	if s.limiter == nil {
+		return
+	}
+	if err := s.limiter.Refund(context.WithoutCancel(ctx), "sync.offline", strconv.FormatInt(sender, 10), limitOffline, s.now()); err != nil {
+		s.log.WarnContext(ctx, "补传的限额没有还回去", "sender_id", sender, "err", err)
+	}
 }
 
 // offlineExists 是消息 ID 已经有了的结果：同一个人在同一个会话里的才算同一条，否则返回 id_conflict，让终端留着原文，

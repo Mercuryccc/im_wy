@@ -405,7 +405,7 @@ AI 对话里发消息的额外错误（额度、排队、暂不可用、所选�
 | `msg.send` | 每人每秒 20 条（技术设计「页面安全」），同一账号的全部终端合计，计数放 Redis | 返回 `rate_limited`，`details.retry_after` 为需要等待的秒数 |
 | `sync.msgs` | 每人每分钟 2000 次，可以一口气用完，之后约每秒补 33 次。留够了首次登录、离线很久以后逐个会话补齐的量 | 同上 |
 | `sync.convs` | 每人每分钟 120 次 | 同上 |
-| `sync.offline` | 新入库的消息按签名里的发送者计：持续每秒 20 条，突发 1000 条（[offline.md](offline.md#可调的默认值)）。同一连接一次只能补传一批 | 整帧返回 `rate_limited`，`retry_after` 同上；已入库的不撤回 |
+| `sync.offline` | 新入库的消息按签名里的发送者计：持续每秒 20 条，突发 1000 条（[offline.md](offline.md#可调的默认值)）。同一连接一次只能补传一批 | 整帧返回 `rate_limited`，`retry_after` 同上，另带 `sender_id`；已入库的不撤回 |
 
 其他帧不单独限频。
 
