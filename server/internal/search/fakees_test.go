@@ -33,6 +33,7 @@ type fakeES struct {
 	fresh   map[string]int             // 刷新时知识库每天有几份文档，比较时看到的是这个
 	limit   int                        // 批量写入的请求超过这么多字节时返回 413
 	batches []int                      // 收下的每次批量写入有几项
+	refused int                        // 返回了几次 413
 }
 
 type fdoc struct {
@@ -63,6 +64,7 @@ func (f *fakeES) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case name == "_bulk":
 		body, _ := io.ReadAll(r.Body)
 		if f.limit > 0 && len(body) > f.limit {
+			f.refused++
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}

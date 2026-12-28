@@ -28,8 +28,8 @@ func TestReindexLongText(t *testing.T) {
 	if got := docs["0193f2c4-0000-7000-8000-000000000001"]; len(docs) != 401 || !strings.Contains(got, `"text":"评审  安排 \n\t三楼 "`) {
 		t.Errorf("%d 份文档，%s", len(docs), got)
 	}
-	if len(e.es.batches) < 2 || len(e.es.batches) > 4 {
-		t.Errorf("写了 %v", e.es.batches)
+	if len(e.es.batches) < 2 || e.es.refused != 0 {
+		t.Errorf("写了 %v，有 %d 次太大", e.es.batches, e.es.refused)
 	}
 }
 
