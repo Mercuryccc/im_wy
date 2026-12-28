@@ -328,7 +328,17 @@ fn clear_conversation(conn: &Connection, conv_id: i64, joined: i64, removed: &mu
         let rows = stmt.query_map([conv_id, floor.unwrap_or(i64::MAX)], |r| r.get(0)).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)?
     };
-    for batch in gone.chunks(CLEAR_BATCH) {
+    // 全部删完才去掉最大序号：剩着一半时去掉的话，会从最近一页重新拉，和剩下的中间缺一段。
+    // 和最后一批一起提交：删空了、序号还在时程序被杀的话，会当作已经是最新的，断网时什么都看不到
+    let forget = |conn: &Connection| match floor {
+        Some(_) => Ok(0),
+        None => conn.execute("UPDATE conv_state SET local_max_seq = NULL WHERE conv_id = ?1", [conv_id]),
+    };
+    let mut batches = gone.chunks(CLEAR_BATCH).peekable();
+    if batches.peek().is_none() {
+        forget(conn).map_err(db_err)?;
+    }
+    while let Some(batch) = batches.next() {
         let tx = conn.unchecked_transaction().map_err(db_err)?;
         {
             let mut stmt = tx.prepare("DELETE FROM messages WHERE conv_id = ?1 AND id = ?2").map_err(db_err)?;
@@ -336,12 +346,11 @@ fn clear_conversation(conn: &Connection, conv_id: i64, joined: i64, removed: &mu
                 stmt.execute(params![conv_id, id]).map_err(db_err)?;
             }
         }
+        if batches.peek().is_none() {
+            forget(&tx).map_err(db_err)?;
+        }
         tx.commit().map_err(db_err)?;
         *removed += batch.len();
-    }
-    // 全部删完才去掉：剩着一半时去掉的话，会从最近一页重新拉，和剩下的中间缺一段
-    if floor.is_none() {
-        conn.execute("UPDATE conv_state SET local_max_seq = NULL WHERE conv_id = ?1", [conv_id]).map_err(db_err)?;
     }
     Ok(())
 }

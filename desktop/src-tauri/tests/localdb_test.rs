@@ -391,6 +391,22 @@ fn clear_synced_deletes_a_big_conversation_in_batches() {
     assert_eq!(db::get_local_max_seq(&conn, 1).unwrap(), None);
 }
 
+/// 最后一批和去掉最大序号一起提交：不会删空了还记着已经是最新的。
+#[test]
+fn clear_synced_forgets_the_max_seq_with_the_last_batch() {
+    let conn = open("clear-last-batch");
+    conv(&conn, 1, 0);
+    put(&conn, 1, 9, "s9", json!({}));
+    conn.execute_batch("CREATE TEMP TRIGGER stopped BEFORE UPDATE ON conv_state BEGIN SELECT RAISE(ABORT, 'stopped'); END;").unwrap();
+    assert!(db::clear_synced(&conn).unwrap_err().contains("stopped"));
+    assert_eq!((left(&conn, 1), db::get_local_max_seq(&conn, 1).unwrap()), (vec!["s9".to_string()], Some(9)));
+    conn.execute_batch("DROP TRIGGER temp.stopped;").unwrap();
+    // 本机已经没有消息、只剩序号的，也去掉
+    conv(&conn, 2, 0);
+    assert_eq!(db::clear_synced(&conn).unwrap(), 1);
+    assert_eq!((db::get_local_max_seq(&conn, 1).unwrap(), db::get_local_max_seq(&conn, 2).unwrap()), (None, None));
+}
+
 /// 库缩不小（磁盘写满）时也把日志收掉，不占着剩下的地方。
 #[test]
 fn clear_synced_empties_the_log_even_when_it_cannot_shrink() {
