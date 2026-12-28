@@ -293,16 +293,6 @@ type RefreshRequest struct {
 // Refresh 是 POST /api/v1/auth/refresh：刷新令牌一次性使用，换发新的访问令牌和刷新令牌，到期时间从现在起 30 天。
 // 旧的访问令牌同时失效。已换发过的旧刷新令牌再次出现时，吊销该终端的整个会话并以 4001 断开它的连接。
 func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*protocol.AuthRefreshResponse, error) {
-	if !req.Web && req.DeviceID != "" && req.Token != "" {
-		// 终端已被远程擦除时，即使会话已被吊销也要告诉它，让它清掉本地数据。
-		d, err := s.store.Device(ctx, req.DeviceID)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return nil, err
-		}
-		if err == nil && d.WipePending {
-			return nil, errOr(s.wipedDevice(ctx, s.store, d.ID))
-		}
-	}
 	sid, hash, ok := parseRefreshToken(req.Token)
 	if !ok {
 		return nil, errUnauthorized()
@@ -310,6 +300,7 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	var resp *protocol.AuthRefreshResponse
 	var reused *Session
 	var fail *Error
+	var wiped string // 这台终端已被远程擦除
 	err := s.store.InTx(ctx, func(tx Store) error {
 		now := s.now()
 		sess, err := tx.LockSession(ctx, sid)
@@ -319,6 +310,17 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 		}
 		if err != nil {
 			return err
+		}
+		if !req.Web && sess.DeviceID == req.DeviceID {
+			// 终端已被远程擦除时，即使会话已被吊销也要告诉它，让它清掉本地数据。
+			d, err := tx.Device(ctx, sess.DeviceID)
+			if err != nil {
+				return err
+			}
+			if d.WipePending {
+				wiped = d.ID
+				return nil
+			}
 		}
 		switch {
 		case sess.Revoked || !now.Before(sess.ExpiresAt):
@@ -353,6 +355,9 @@ func (s *Service) Refresh(ctx context.Context, req RefreshRequest, ip string) (*
 	})
 	if err != nil {
 		return nil, err
+	}
+	if wiped != "" {
+		return nil, errOr(s.wipedDevice(ctx, s.store, wiped))
 	}
 	if reused != nil {
 		s.notifier.Close(reused.DeviceID, protocol.WSCloseUnauthenticated, "refresh token reused")

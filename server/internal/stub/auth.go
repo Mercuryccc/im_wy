@@ -300,8 +300,8 @@ func (s *Server) refreshTokens(req protocol.AuthRefreshRequest, web bool) (*prot
 		}
 		return nil, unauthorized()
 	}
-	if e := s.adminCheckWiped(req.DeviceID); !web && req.RefreshToken != "" && e != nil { // 终端已被远程擦除
-		return nil, e
+	if w := s.adminDB().wiped[req.DeviceID]; !web && w != nil && w.refresh == req.RefreshToken { // 令牌是这台终端的，而它已被远程擦除
+		return nil, s.adminCheckWiped(req.DeviceID)
 	}
 	sess := s.refresh[req.RefreshToken]
 	now := s.now()

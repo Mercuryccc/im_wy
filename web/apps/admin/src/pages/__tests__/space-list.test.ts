@@ -33,7 +33,7 @@ describe('全部空间', () => {
   it('同名的写工号或上级部门；写明已满和比例；正常的空间不能删', async () => {
     await open(SpaceList)
     expect(row('IT0021').textContent).toContain('5 GB / 5 GB已满')
-    expect(row('IT0035').textContent).toContain('2 GB / 5 GB40%主人已停用')
+    expect(row('IT0035').textContent).toContain('2 GB / 5 GB40%主人已禁用')
     expect(row('综合组空间').textContent).toContain('信息技术部 / 综合组')
     expect(row('信息技术部空间').textContent).toContain('1 GB / 200 GB不到 1%正常')
     expect(['IT0021', 'IT0035', '综合组空间'].map((t) => row(t).textContent!.includes('删除'))).toEqual([false, true, false])

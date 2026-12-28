@@ -146,6 +146,9 @@ describe('人员的账号操作', () => {
     expect([byText('code', 'Q7#example'), byText('code', 'W8#example'), byText('.el-dialog__title', '初始密码（共 2 人）')]).toHaveLength(3)
     await inDialog('已保存，关闭')
     await pick('陈静', '恢复账号')
+    // 不破坏什么，不用红按钮
+    await shows('恢复陈静')
+    expect(byText('.el-message-box button', '恢复账号').classList.contains('el-button--danger')).toBe(false)
     await inDialog('恢复账号')
     expect(sent('POST /admin/users/35/enable')).toHaveLength(1)
   })
@@ -383,9 +386,20 @@ describe('人员的账号操作', () => {
     await click('.el-dialog .el-checkbox', '系统管理员')
     await inDialog('保存')
     await shows('把李娜（IT0002）设为系统管理员？')
+    expect(document.querySelector('.el-message-box__title')!.textContent).toBe('设为系统管理员')
     expect(sent('PUT /admin/users/2/roles')).toHaveLength(1)
     await inDialog('设为系统管理员')
     expect(sent('PUT /admin/users/2/roles').at(-1)).toEqual({ roles: [{ role: 'sysadmin' }] })
+  })
+
+  it('撤销系统管理员：标题写的是撤销', async () => {
+    people(user({ id: 2, display_name: '李娜', username: 'IT0002', roles: [{ role: 'sysadmin' }] }))
+    await open(UsersPage)
+    await pick('李娜', '设置角色')
+    await click('.el-dialog .el-checkbox', '系统管理员')
+    await inDialog('保存')
+    await shows('撤销李娜（IT0002）的系统管理员？')
+    expect(document.querySelector('.el-message-box__title')!.textContent).toBe('撤销系统管理员')
   })
 
   it('锁定的账号可以解锁；自己和内置账号不能禁用', async () => {

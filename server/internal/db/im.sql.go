@@ -545,7 +545,7 @@ func (q *Queries) GetForward(ctx context.Context, arg GetForwardParams) (GetForw
 
 const getMember = `-- name: GetMember :one
 SELECT conv_id, user_id, role, status, joined_seq, joined_at, read_seq, mention_seq, pinned, muted,
-       hidden_seq, left_seq, left_at
+       hidden_seq, left_seq, left_at, left_name
 FROM conversation_members
 WHERE conv_id = ? AND user_id = ?
 `
@@ -572,6 +572,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Conversat
 		&i.HiddenSeq,
 		&i.LeftSeq,
 		&i.LeftAt,
+		&i.LeftName,
 	)
 	return i, err
 }
@@ -711,7 +712,8 @@ const joinMember = `-- name: JoinMember :exec
 INSERT INTO conversation_members (conv_id, user_id, role, status, joined_seq, joined_at, read_seq)
 VALUES (?, ?, 'member', 'active', ?, ?, ?)
 ON DUPLICATE KEY UPDATE role = 'member', status = 'active', joined_seq = ?, joined_at = ?,
-                        read_seq = GREATEST(read_seq, ?), left_seq = NULL, left_at = NULL
+                        read_seq = GREATEST(read_seq, ?), left_seq = NULL, left_at = NULL,
+                        left_name = NULL
 `
 
 type JoinMemberParams struct {
@@ -811,7 +813,8 @@ func (q *Queries) LastMessages(ctx context.Context, userID int64) ([]LastMessage
 
 const leaveMembers = `-- name: LeaveMembers :exec
 UPDATE conversation_members
-SET status = ?, left_seq = ?, left_at = ?
+SET status = ?, left_seq = ?, left_at = ?,
+    left_name = (SELECT c.name FROM conversations c WHERE c.id = ?)
 WHERE conv_id = ? AND status = 'active' AND user_id IN (/*SLICE:user_ids*/?)
 `
 
@@ -823,13 +826,14 @@ type LeaveMembersParams struct {
 	UserIds []int64
 }
 
-// 退出、被移出、群解散：记下状态和 left_seq，只改还在会话中的。
+// 退出、被移出、群解散：记下状态、left_seq 和这时的群名，只改还在会话中的。
 func (q *Queries) LeaveMembers(ctx context.Context, arg LeaveMembersParams) error {
 	query := leaveMembers
 	var queryParams []interface{}
 	queryParams = append(queryParams, arg.Status)
 	queryParams = append(queryParams, arg.LeftSeq)
 	queryParams = append(queryParams, arg.LeftAt)
+	queryParams = append(queryParams, arg.ConvID)
 	queryParams = append(queryParams, arg.ConvID)
 	if len(arg.UserIds) > 0 {
 		for _, v := range arg.UserIds {
@@ -1969,7 +1973,7 @@ func (q *Queries) UpdateMemberSettings(ctx context.Context, arg UpdateMemberSett
 const userConvs = `-- name: UserConvs :many
 SELECT c.id, c.type, c.direct_key, c.name, c.owner_id, c.peer_app_id, c.dept_id, c.mute_all, c.title, c.max_seq,
        c.created_at, c.notice_text, c.notice_updated_by, c.notice_updated_at, m.role, m.status, m.joined_seq, m.joined_at, m.read_seq, m.mention_seq, m.pinned, m.muted,
-       m.hidden_seq, m.left_seq, m.left_at
+       m.hidden_seq, m.left_seq, m.left_at, m.left_name
 FROM conversation_members m
 JOIN conversations c ON c.id = m.conv_id
 WHERE m.user_id = ?
@@ -2001,6 +2005,7 @@ type UserConvsRow struct {
 	HiddenSeq       int64
 	LeftSeq         sql.NullInt64
 	LeftAt          sql.NullTime
+	LeftName        sql.NullString
 }
 
 // 本人的全部会话（含已退出、被移出、已解散的），带本人的成员状态。
@@ -2039,6 +2044,7 @@ func (q *Queries) UserConvs(ctx context.Context, userID int64) ([]UserConvsRow, 
 			&i.HiddenSeq,
 			&i.LeftSeq,
 			&i.LeftAt,
+			&i.LeftName,
 		); err != nil {
 			return nil, err
 		}
